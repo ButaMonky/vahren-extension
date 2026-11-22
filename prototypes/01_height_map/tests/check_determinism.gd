@@ -1,0 +1,33 @@
+# 画面なしで戦闘を最後まで回し、同じ種なら同じ結果になるかを確かめる。
+# 使い方（コマンドで）：godot --headless --path . --script res://tests/check_determinism.gd
+extends SceneTree
+
+const DataLoader := preload("res://scripts/data_loader.gd")
+const BattleMap := preload("res://scripts/battle_map.gd")
+const BattleSim := preload("res://scripts/battle_sim.gd")
+
+
+func run(data: Dictionary, p_seed: int):
+	var m := BattleMap.new()
+	m.setup(data["stage"], data["terrains"], data["rules"])
+	var sim := BattleSim.new()
+	sim.setup(m, data["stage"], data["units"], data["rules"], p_seed)
+	var t0 := Time.get_ticks_msec()
+	while sim.winner == -1:
+		sim.step()
+	var ms := Time.get_ticks_msec() - t0
+	print("種 %d：%d 刻み（%.1f 秒ぶん）で決着 winner=%d 青 %d 体 赤 %d 体（計算 %d ms）" % [
+		p_seed, sim.tick, sim.tick * sim.dt, sim.winner, sim.alive_count(0), sim.alive_count(1), ms])
+	return sim
+
+
+func _init() -> void:
+	var data := DataLoader.load_all()
+	var a = run(data, 12345)
+	var b = run(data, 12345)
+	var c = run(data, 999)
+	var same: bool = a.checksum() == b.checksum()
+	var diff: bool = a.checksum() != c.checksum()
+	print("同じ種で同じ結果：", "はい" if same else "いいえ")
+	print("別の種で違う結果：", "はい" if diff else "いいえ")
+	quit(0 if same else 1)
