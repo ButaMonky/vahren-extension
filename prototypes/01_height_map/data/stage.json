@@ -1,0 +1,235 @@
+{
+ "id": "proto_hills",
+ "name": "試作：丘と砦",
+ "legend": {
+  "g": "grass",
+  "d": "dirt",
+  "f": "forest",
+  "r": "rock",
+  "w": "water"
+ },
+ "terrain": [
+  "ggggggggggggggggggggggwwwggggggggggggggggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwggggggggggggggggggggggggggggggggggg",
+  "gggggggggggggggggggggggwwwgggggggggggggggggggggggggggggggggg",
+  "gggggggggggggggggggggggwwwggggggffgggggggggggggggggggggggggg",
+  "ggggggggggggggggffgggggwwwgggggffffffggggggggggggggggggggggg",
+  "gggggggggggggggffffggggwwwgggggffffffggggggggggggggggggggggg",
+  "gggggggggggggggfffffgggwwwggggfffffffgggggggggggrrrrrrrrrggg",
+  "gggggggggggggggffffggggwwwggggfffffffgggggggggggrrrrrrrrrggg",
+  "ggggggggggggggggffgggggwwwgggggfffffggggggggggggrrrrrrrrrggg",
+  "gggggggggggggggggggggggwwwgggggffffgggggggggddddrrrrrrrrrggg",
+  "gggggggggggggggggggggggwwwggggggggggggggggggddddrrrrrrrrrggg",
+  "gggggggggggggggggggggggwwwggggggggggggggggggddggrrrrrrrrrggg",
+  "ggggggggggggggggggggggwwwgggggggggggggggggggddggrrrrrrrrrggg",
+  "ggggggggggggggggggggggwwwgggggggggggggggggggddgggggggggggggg",
+  "gggggggggggggggggggggwwwggggggggggggggggggggddgggggggggggggg",
+  "gggggggggggggggggggggwwwggggggggggggggggggggddgggggggggggggg",
+  "gdddddddddddddddddddddddggggggggggggggggggggddgggggggggggggg",
+  "gdddddddddddddddddddddddgggggggggggrrgggggggddgggggggggggggg",
+  "gggggggggggggggggggggwwwgggggggggggrrrgggggggggggggggggggggg",
+  "gggggggggggggggggggggwwwgggggggggggrrrgggggggggggggggggggggg",
+  "gggggggfffgggggggggggwwwgggggggggggggggggggggggggggggggggggg",
+  "gggggggffffggggggggggwwwggggggggggggggggggggggggggfggggggggg",
+  "ggggggfffffggggggggggwwwggggggggggggggggggggggggfffffggggggg",
+  "ggggggfffffggfffgggggwwwggggdgggggggggggggggggggffffffgggggg",
+  "ggggggggffggffffffggggwwwgggddgggggggggggggggggfffffffgggggg",
+  "ggggggggggggffffffggggwwwgggddggggggggggggggggggfffffggggggg",
+  "gggggggggggfffffffggggwwwgggdddddddddddddddddgggfffffggfffgg",
+  "ggggggggggggfffffggggggwwwggdddddddddddddddddggggffffgffffgg",
+  "ggggggggggggfffffggggggwwwgggggggggggggrrrggggggggggggfffffg",
+  "ggggggggggggrffffggggggwwwgggggggggggggrrrggggggggggggffffgg",
+  "gggggggggggrrrgggggggggwwwggggggggggggrrrrrgggggggggggggffgg",
+  "ggggggggggggrrgggggggggwwwggggggggggggrrrrrggggggggggggggggg",
+  "gggggggggggggggggggggggwwwgggggggggggggrrrgggggggggggggggggg",
+  "gggggggggggggggggggggggwwwgggggggggggggggggggggggggggggggggg"
+ ],
+ "height": [
+  "000000000000000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000000000000000",
+  "000011111111000000000000000000000000000000000000000000000000",
+  "000011111111000000000000000000000000000000000000000000000000",
+  "000011222211000000000000000000000000000000000000333333333000",
+  "000011222211000000000000000000000000000000000000333336633000",
+  "000011222211000000000000000000000000000000000000333336633000",
+  "000011222211000000000000000000000000000000000123333333333000",
+  "000011111111000000000000000000000000000000000123333333333000",
+  "000011111111000000000000000000001111111140000000333333333000",
+  "000000000000000000000000000000111111111144400000333333333000",
+  "000000000000000000000000000001112222222244400000000000000000",
+  "000000000000000000000000000011122222222244400000000000000000",
+  "000000000000000000000000000011222333333344400000000000000000",
+  "000000000000000000000000000011223333333344400000000000000000",
+  "000000000000000000000000000012223344444344400000000000000000",
+  "000000000000000000000000000012223344444344400000000000000000",
+  "000000000000000000000000000012223344444344400000000000000000",
+  "000000000000000000000000000011223333333344400000000000000000",
+  "000000000000000000000000000011222333333344400000000000000000",
+  "000000000000000000000000000011122222222244400000000000000000",
+  "000000000000000000000000000001112222222244400000000000000000",
+  "000000000000000000000000000000111111111144400000000000000000",
+  "000000000000000000000000000000001111111140000000000000000000",
+  "000000000000000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000000000000000"
+ ],
+ "units": [
+  {
+   "team": 0,
+   "type": "soldier",
+   "x": 13,
+   "y": 12.0
+  },
+  {
+   "team": 0,
+   "type": "soldier",
+   "x": 15,
+   "y": 14.2
+  },
+  {
+   "team": 0,
+   "type": "soldier",
+   "x": 13,
+   "y": 16.4
+  },
+  {
+   "team": 0,
+   "type": "soldier",
+   "x": 15,
+   "y": 18.6
+  },
+  {
+   "team": 0,
+   "type": "soldier",
+   "x": 13,
+   "y": 20.8
+  },
+  {
+   "team": 0,
+   "type": "soldier",
+   "x": 15,
+   "y": 23.0
+  },
+  {
+   "team": 0,
+   "type": "soldier",
+   "x": 13,
+   "y": 25.200000000000003
+  },
+  {
+   "team": 0,
+   "type": "soldier",
+   "x": 15,
+   "y": 27.400000000000002
+  },
+  {
+   "team": 0,
+   "type": "archer",
+   "x": 9.5,
+   "y": 14.0
+  },
+  {
+   "team": 0,
+   "type": "archer",
+   "x": 9.5,
+   "y": 16.5
+  },
+  {
+   "team": 0,
+   "type": "archer",
+   "x": 9.5,
+   "y": 19.0
+  },
+  {
+   "team": 0,
+   "type": "archer",
+   "x": 9.5,
+   "y": 21.5
+  },
+  {
+   "team": 0,
+   "type": "archer",
+   "x": 7.5,
+   "y": 7.5
+  },
+  {
+   "team": 0,
+   "type": "griffin",
+   "x": 6,
+   "y": 20
+  },
+  {
+   "team": 0,
+   "type": "griffin",
+   "x": 6,
+   "y": 24
+  },
+  {
+   "team": 1,
+   "type": "soldier",
+   "x": 41,
+   "y": 20.0
+  },
+  {
+   "team": 1,
+   "type": "soldier",
+   "x": 43,
+   "y": 21.8
+  },
+  {
+   "team": 1,
+   "type": "soldier",
+   "x": 41,
+   "y": 23.6
+  },
+  {
+   "team": 1,
+   "type": "soldier",
+   "x": 43,
+   "y": 25.4
+  },
+  {
+   "team": 1,
+   "type": "soldier",
+   "x": 41,
+   "y": 27.2
+  },
+  {
+   "team": 1,
+   "type": "soldier",
+   "x": 43,
+   "y": 29.0
+  },
+  {
+   "team": 1,
+   "type": "archer",
+   "x": 36,
+   "y": 17
+  },
+  {
+   "team": 1,
+   "type": "archer",
+   "x": 38,
+   "y": 19
+  },
+  {
+   "team": 1,
+   "type": "archer",
+   "x": 53.5,
+   "y": 7.5
+  },
+  {
+   "team": 1,
+   "type": "boss",
+   "x": 51,
+   "y": 22
+  }
+ ]
+}

@@ -1,0 +1,30 @@
+{
+ "soldier": {
+  "name": "歩兵", "hp": 60, "atk": 14, "def": 4,
+  "range": 0.3, "ranged": false, "cooldown": 1.0,
+  "speed": 2.0, "move": "foot",
+  "radius": 0.9,
+  "chip": {"w": 32, "h": 32, "foot_x": 16, "foot_y": 30}
+ },
+ "archer": {
+  "name": "弓兵", "hp": 40, "atk": 12, "def": 2,
+  "range": 6.0, "ranged": true, "cooldown": 1.4,
+  "speed": 1.8, "move": "foot",
+  "radius": 0.8,
+  "chip": {"w": 32, "h": 32, "foot_x": 16, "foot_y": 30}
+ },
+ "griffin": {
+  "name": "グリフォン", "hp": 70, "atk": 16, "def": 5,
+  "range": 0.3, "ranged": false, "cooldown": 1.1,
+  "speed": 3.2, "move": "fly",
+  "radius": 1.0,
+  "chip": {"w": 40, "h": 36, "foot_x": 20, "foot_y": 34}
+ },
+ "boss": {
+  "name": "巨人（ボス）", "hp": 900, "atk": 40, "def": 10,
+  "range": 0.6, "ranged": false, "cooldown": 2.0,
+  "speed": 1.0, "move": "foot",
+  "radius": 3.0,
+  "chip": {"w": 112, "h": 120, "foot_x": 56, "foot_y": 116}
+ }
+}

@@ -1,0 +1,7 @@
+{
+ "grass":  {"name": "草地",   "color": "#5f9e4c", "move_cost": 10, "passable": true},
+ "dirt":   {"name": "土の道", "color": "#a9865b", "move_cost": 8,  "passable": true},
+ "forest": {"name": "林",     "color": "#3e6d39", "move_cost": 18, "passable": true},
+ "rock":   {"name": "岩場",   "color": "#8b8781", "move_cost": 13, "passable": true},
+ "water":  {"name": "水",     "color": "#3a6fb2", "move_cost": 10, "passable": false}
+}
