@@ -1,0 +1,17 @@
+{
+ "tick_rate": 30,
+ "cell_px": 16,
+ "height_px": 2,
+ "max_step": 6,
+ "uphill_cost": 2,
+ "uphill_speed": 0.7,
+ "downhill_speed": 1.1,
+ "melee_max_height_diff": 16,
+ "high_ground_damage_per_step": 0.012,
+ "high_ground_damage_max_steps": 25,
+ "ranged_range_per_step": 0.06,
+ "damage_random": 0.1,
+ "retarget_interval_ticks": 10,
+ "field_interval_ticks": 15,
+ "time_limit_sec": 240
+}
