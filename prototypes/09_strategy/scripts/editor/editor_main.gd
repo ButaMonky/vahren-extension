@@ -27,6 +27,7 @@ const TOOLS := [
 	preload("res://scripts/editor/tool_height.gd"),
 	preload("res://scripts/editor/tool_edge.gd"),
 	preload("res://scripts/editor/tool_object.gd"),
+	preload("res://scripts/editor/tool_select.gd"),
 	preload("res://scripts/editor/tool_point.gd"),
 	preload("res://scripts/editor/tool_area.gd"),
 	preload("res://scripts/editor/tool_zone.gd"),
@@ -93,7 +94,7 @@ class BrushOverlay extends Node2D:
 			return
 		e.draw_markers(self)
 		e.tools[e.tool_i].draw_preview(self)
-		if e._hover.x < 0:
+		if e._hover.x < 0 or not e.tools[e.tool_i].uses_brush() or e.tools[e.tool_i].uses_shape():
 			return
 		var r = e.view.renderer
 		var verts := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1)]
@@ -129,7 +130,13 @@ func _ready() -> void:
 	for T in TOOLS:
 		var t = T.new()
 		t.editor = self
+		if t.key == KEY_C:
+			continue
 		tools.append(t)
+	# 旧来の道具番号を保ち、ボタンだけ仕様順に並べる。
+	var select = preload("tool_select.gd").new()
+	select.editor = self
+	tools.append(select)
 	_build_ui()
 	var start := "res://data/maps/valley.json"
 	for a in OS.get_cmdline_user_args():
@@ -150,6 +157,28 @@ func _open_path(path: String) -> void:
 
 
 func _open_dict(m: Dictionary) -> void:
+	_load_map(m)
+	gimmick_docs.clear()
+	for p in map.gimmicks:
+		var gd = DataLoader.load_json("res://data/" + String(p))
+		if gd != null:
+			gimmick_docs.append({"path": String(p), "data": gd})
+	camera.position = view.map_center()
+	_apply_zoom()
+	_undo.clear()
+	_redo.clear()
+	dirty = false
+
+# 地形と表示だけを構築し、台本・履歴は呼び出し元が管理する。
+func _load_map(m: Dictionary) -> void:
+	revision += 1
+	_hover = Vector2i(-1,-1)
+	tools.back().reset_selection()
+	if map != null:
+		remove_child(view)
+		view.queue_free()
+		view = BattleView.new()
+		add_child(view)
 	map = BattleMap.new()
 	map.setup(m, data["terrains"], data["rules"], data["objects"])
 	sim = BattleSim.new()
@@ -162,16 +191,19 @@ func _open_dict(m: Dictionary) -> void:
 	view.setup(sim, tileset)
 	minimap.setup(view, camera, data["terrains"])
 	view.minimap = minimap
-	gimmick_docs.clear()
-	for p in map.gimmicks:
-		var gd = DataLoader.load_json("res://data/" + String(p))
-		if gd != null:
-			gimmick_docs.append({"path": String(p), "data": gd})
-	camera.position = view.map_center()
-	_apply_zoom()
-	_undo.clear()
-	_redo.clear()
-	dirty = false
+
+
+# 地図全体の交換を一回で元に戻せるようにする。
+func replace_map(d: Dictionary, record := true) -> void:
+	if record:
+		_undo.append({"snapshot_before": map.to_dict().duplicate(true), "snapshot_after": d.duplicate(true)})
+		if _undo.size() > UNDO_MAX:
+			_undo.pop_front()
+		_redo.clear()
+	_load_map(d)
+	_select_tool(tool_i)
+	dirty = true
+	_update_title()
 
 
 func _save(path: String) -> void:
@@ -348,12 +380,17 @@ func terrain_ids() -> Array[String]:
 
 
 # ---------- 塗る・元に戻す ----------
-func _begin_stroke() -> void:
+# クリックやキーによる一連の編集を記録する。
+func begin_edit() -> void:
 	_stroke = {}
 	_stroke_objects = map.objects.duplicate()
 	_stroke_objects_changed = false
 	_stroke_meta = _meta_state()
 	_stroke_meta_changed = false
+
+
+func _begin_stroke() -> void:
+	begin_edit()
 	_painting = true
 	_repeat_t = 0.0
 	_last_cells = []
@@ -362,6 +399,8 @@ func _begin_stroke() -> void:
 
 
 func _apply_tool() -> void:
+	if tools[tool_i].uses_shape():
+		return
 	var cells := brush_cells(_hover)
 	if cells.is_empty():
 		return
@@ -373,6 +412,12 @@ func _apply_tool() -> void:
 func _end_stroke() -> void:
 	tools[tool_i].end_stroke()
 	_painting = false
+	end_edit()
+
+
+# 差分を一件の履歴として確定し、再描画する。
+func end_edit() -> void:
+	flush()
 	if _stroke.is_empty() and not _stroke_objects_changed and not _stroke_meta_changed:
 		return
 	var rec := {"cells": {}, "objects_before": _stroke_objects if _stroke_objects_changed else null,
@@ -393,6 +438,10 @@ func _undo_redo(from: Array, to: Array, use_before: bool) -> void:
 	if _painting or from.is_empty():
 		return
 	var rec: Dictionary = from.pop_back()
+	if rec.has("snapshot_before"):
+		replace_map(rec["snapshot_before" if use_before else "snapshot_after"], false)
+		to.append(rec)
+		return
 	for i in rec["cells"]:
 		var v: Array = rec["cells"][i][0 if use_before else 1]
 		map.terrain[i] = v[0]
@@ -680,9 +729,15 @@ func draw_markers(node: Node2D) -> void:
 		_label(node, foot + Vector2(6, -24), String(n), Color(1, 1, 1, k_pt))
 
 
+# 地形表示と下書きを現在の内容に合わせる。
+func flush() -> void:
+	_flush()
+
+var revision := 0
 func _flush() -> void:
 	if _changed.is_empty():
 		return
+	revision += 1
 	if not view.batch_has_all_objects():
 		view.rebuild_batch()   # 新しい高さ・向きの箱の物の絵を作る
 	view.terrain_changed(_changed)
@@ -705,7 +760,7 @@ func _process(delta: float) -> void:
 		if map.in_bounds(c):
 			hover = c
 	_hover = hover
-	if _painting and _hover.x >= 0:
+	if _painting and _hover.x >= 0 and not tools[tool_i].uses_shape():
 		var iv: float = tools[tool_i].repeat_interval()
 		_repeat_t += delta
 		var moved := brush_cells(_hover) != _last_cells
@@ -732,6 +787,8 @@ func _update_status() -> void:
 			s += "　物 %s" % String(map.objects[k]["def"].get("name", map.objects[k]["id"]))
 	else:
 		s = "（地図の外）"
+	if Time.get_ticks_msec() < _notice_until:
+		s = _notice + "　｜　" + s
 	s += "　｜　描き直し %.1f ms" % view.patch_ms
 	var ts: String = tools[tool_i].status_text()
 	if ts != "":
@@ -743,6 +800,10 @@ func _update_status() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := event as InputEventKey
+		if tools[tool_i].handle_key(k):
+			return
+		if _painting:
+			return
 		if k.ctrl_pressed:
 			match k.keycode:
 				KEY_Z:
@@ -882,15 +943,20 @@ func _build_ui() -> void:
 	grid.columns = 2
 	col.add_child(grid)
 	_tool_buttons.clear()
-	for i in tools.size():
+	_tool_buttons.resize(tools.size())
+	for T in TOOLS:
+		var i := 0
+		while tools[i].get_script() != T:
+			i += 1
 		var b := Button.new()
 		b.text = "%s（%s）" % [tools[i].title, OS.get_keycode_string(tools[i].key)]
 		b.toggle_mode = true
 		b.custom_minimum_size = Vector2(124, 40)
 		b.pressed.connect(_select_tool.bind(i))
 		grid.add_child(b)
-		_tool_buttons.append(b)
-		if i == 3:
+		_tool_buttons[i] = b
+		if tools[i].key == KEY_C:
+			grid.add_child(Control.new())
 			# 地形づくりの道具と、印を置く道具の間に区切り
 			var sep := HSeparator.new()
 			grid.add_child(sep)
@@ -926,7 +992,11 @@ func _update_title() -> void:
 	_title.text = "　%s%s　%d×%d マス" % [n, "＊" if dirty else "", map.width if map else 0, map.height if map else 0]
 
 
+var _notice := ""
+var _notice_until := 0
 func _message(s: String) -> void:
+	_notice = s
+	_notice_until = Time.get_ticks_msec() + 4000
 	print(s)
 	if _title != null:
 		_title.text = "　" + s

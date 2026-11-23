@@ -65,3 +65,11 @@ func apply(_cells: Array[Vector2i]) -> void:
 # 右クリックの「スポイト」でマス c の中身を拾ったとき
 func pick(_c: Vector2i) -> void:
 	pass
+
+# 道具専用のキーなら処理する。
+func handle_key(_event: InputEventKey) -> bool:
+	return false
+
+# ドラッグ終了時にまとめて適用する道具の指定。
+func uses_shape() -> bool:
+	return false
