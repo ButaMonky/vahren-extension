@@ -6,4 +6,13 @@ if not exist "%GODOT%" (
   pause
   exit /b 1
 )
+if not exist "%~dp0.godot\extension_list.cfg" (
+  echo Preparing map editor assets...
+  "%GODOT%" --headless --path "%~dp0." --import
+  if errorlevel 1 (
+    echo Asset import failed.
+    pause
+    exit /b 1
+  )
+)
 start "" "%GODOT%" --path "%~dp0." res://scenes/editor.tscn

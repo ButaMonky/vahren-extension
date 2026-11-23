@@ -232,7 +232,7 @@ class HpLayer extends Node2D:
 		var cull: Rect2 = view.cull_rect
 		var sim = view.sim
 		for i in sim.n:
-			if sim.alive[i] == 0 or sim.eff[i] == 0:
+			if sim.alive[i] == 0 or (sim.eff[i] == 0 and sim.terrain_program.poison[i] == 0):
 				continue
 			if cull.has_point(view.foot_of(i)):
 				view.draw_effects(self, i)
@@ -898,7 +898,10 @@ func body_center(i: int) -> Vector2:
 func draw_effects(node: Node2D, i: int) -> void:
 	var chip: Dictionary = sim.types[sim.utype[i]]["chip"]
 	var foot := foot_of(i) - node.position
-	var tl := foot - Vector2(float(chip["foot_x"]), float(chip["foot_y"]))
+	var tl := foot - Vector2(float(chip.get("foot_x", 0)), float(chip.get("foot_y", 0)))
+	var dose: int = sim.terrain_program.poison[i]
+	if dose > 0:
+		node.draw_string(ThemeDB.fallback_font, Vector2(foot.x + 4, tl.y - 10), "毒 %d" % dose, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.PLUM)
 	var bits: int = sim.eff[i]
 	var names: Array = []
 	for b in sim.effect_names.size():

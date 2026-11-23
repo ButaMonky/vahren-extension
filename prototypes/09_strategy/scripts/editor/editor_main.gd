@@ -54,6 +54,7 @@ var brush := 1                      # ブラシの半径（0 = 1マス）
 var zoom_i := 1
 var current_path := ""
 var dirty := false                  # 保存していない変更があるか
+var _original_docs := {}            # 外部台本は変更されたものだけ地図内に保存する
 var gimmick_docs: Array = []        # マップギミックの台本 {"path": data からの相対パス, "data": 中身}
 var _bottom: Control                # 下の欄（マップギミックのタイムライン）
 var _record_bar: PanelContainer
@@ -171,10 +172,13 @@ func _open_path(path: String, backup := false) -> void:
 func _open_dict(m: Dictionary) -> void:
 	_load_map(m)
 	gimmick_docs.clear()
+	_original_docs.clear()
 	for p in map.gimmicks:
-		var gd = DataLoader.load_json("res://data/" + String(p))
-		if gd != null:
-			gimmick_docs.append({"path": String(p), "data": gd})
+		var loaded := DataLoader.load_gimmicks([p], map.gimmick_scripts)
+		if not loaded.is_empty():
+			if not map.gimmick_scripts.has(p):
+				_original_docs[p] = loaded[0].duplicate(true)
+			gimmick_docs.append({"path": String(p), "data": loaded[0]})
 	camera.position = view.map_center()
 	_apply_zoom()
 	_undo.clear()
@@ -223,27 +227,65 @@ func replace_map(d: Dictionary, record := true) -> void:
 	_update_title()
 
 
-func _save(path: String) -> void:
-	# マップギミックの台本は、ゲームの data フォルダに保存する（地図からは相対パスで呼ぶ）
+# プレビューや地形変化の下書き中でも、元の地形と編集済み台本を一緒に保存する。
+func map_for_save() -> Dictionary:
+	var tool = tools[tool_i]
+	var saved: Dictionary
+	if tool.has_method("seek") and tool._preview:
+		saved = map.to_dict(tool._snap_terrain, tool._snap_heights, tool._snap_edge)
+	elif _recording != null:
+		saved = map.to_dict(_recording._record_terrain, _recording._record_heights)
+	else:
+		saved = map.to_dict()
+	var embedded := {}
 	for d in gimmick_docs:
-		var gp := ProjectSettings.globalize_path("res://data/" + String(d["path"]))
-		DirAccess.make_dir_recursive_absolute(gp.get_base_dir())
-		var gf := FileAccess.open(gp, FileAccess.WRITE)
-		if gf != null:
-			gf.store_string(gimmick_to_text(d["data"]))
-			gf.close()
-	var text: String = BattleMap.dict_to_text(map.to_dict())
-	var f := FileAccess.open(path, FileAccess.WRITE)
+		if not _original_docs.has(d.path) or _original_docs[d.path] != d.data:
+			embedded[d.path] = d.data
+	if embedded.is_empty(): saved.erase("gimmick_scripts")
+	else: saved.gimmick_scripts = embedded
+	return saved
+
+
+func _save(path: String) -> void:
+	var text: String = BattleMap.dict_to_text(map_for_save())
+	var temp := path + ".%s.tmp" % str(Time.get_ticks_usec())
+	var f := FileAccess.open(temp, FileAccess.WRITE)
 	if f == null:
 		_message("保存できませんでした：%s" % path)
 		return
 	f.store_string(text)
+	f.flush()
+	var error := f.get_error()
 	f.close()
+	if error != OK or DirAccess.rename_absolute(temp, path) != OK:
+		DirAccess.remove_absolute(temp)
+		_message("保存できませんでした：%s" % path)
+		return
 	current_path = path
 	files.remember(path)
 	dirty = false
 	_update_title()
 	_message("保存しました：%s" % path)
+
+
+# 未保存の編集内容を独立した戦闘窓に渡す。読み終わった一時地図は子側で片付ける。
+func _test_battle() -> void:
+	var token := Crypto.new().generate_random_bytes(16).hex_encode()
+	var path := "user://editor_preview_%s.json" % token
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		_message("試験戦闘用の地図を作れませんでした")
+		return
+	file.store_string(BattleMap.dict_to_text(map_for_save()))
+	file.flush()
+	var error := file.get_error()
+	file.close()
+	var args := PackedStringArray(["--path", ProjectSettings.globalize_path("res://"), "res://scenes/main.tscn", "--", "editor_preview=" + token])
+	if error != OK or OS.create_process(OS.get_executable_path(), args) < 0:
+		DirAccess.remove_absolute(path)
+		_message("試験戦闘を起動できませんでした")
+		return
+	_message("編集中の地図で試験戦闘を開きました")
 
 
 func _ask_save_as() -> void:
@@ -355,19 +397,74 @@ func make_object(id: String, c: Vector2i, h: int, dir: int) -> Dictionary:
 
 # 個別の配置では足跡の重なりを調べてから登録する。
 func place_object(id: String, c: Vector2i, h := -1, dir := 0) -> bool:
-	var ob := make_object(id,c,h,dir)
-	var def: Dictionary = ob.def
-	for cc in map.object_cells(ob):
-		if not map.in_bounds(cc):
-			return false
-		for k in map.objects.size():
-			var o: Dictionary = map.objects[k]
-			if map.object_cells(o).has(cc) and not bool(o["def"].get("walkable", false)):
-				return false
-			if map.object_cells(o).has(cc) and o["id"] == id and int(o["x"]) == c.x and int(o["y"]) == c.y and map.object_height(o) == (h if h >= 0 else int(def.get("height", 0))):
-				return false   # 同じ物を同じ所に何度も積まない（ドラッグ中）
-	map.objects.append(ob)
-	_after_objects(map.object_cells(ob))
+	var sites: Array[Vector2i] = [c]
+	return place_object_line(id, sites, h, dir) == 1
+
+
+# 足場、重複、複数マスの衝突を調べ、一回の地図再構築で確定する。
+func place_object_line(id: String, sites: Array[Vector2i], h: int, dir: int) -> int:
+	if not map.object_defs.has(id):
+		return 0
+	var index := _placement_index(id, h)
+	var changed: Array[Vector2i] = []
+	var count := 0
+	for c in sites:
+		var ob := make_object(id, c, h, dir)
+		var cells := map.object_cells(ob)
+		if not _can_place(index, c, cells):
+			continue
+		map.objects.append(ob)
+		index.repeated[c] = true
+		if not bool(ob.def.get("walkable", false)):
+			for cell in cells:
+				index.occupied[cell] = true
+		changed.append_array(cells)
+		count += 1
+	if count > 0:
+		_after_objects(changed)
+	return count
+
+
+# 配置に使う占有マス。移動中の物だけは元の位置の占有から除く。
+func _placement_index(id: String, h: int, skip := -1) -> Dictionary:
+	var occupied := {}
+	var repeated := {}
+	var level := h if h >= 0 else int(map.object_defs[id].get("height", 0))
+	for k in map.objects.size():
+		if k == skip: continue
+		var existing: Dictionary = map.objects[k]
+		if not bool(map.obj_props(existing).get("walkable", false)):
+			for cell in map.object_cells(existing):
+				occupied[cell] = true
+		if existing.id == id and map.object_height(existing) == level:
+			repeated[Vector2i(existing.x, existing.y)] = true
+	return {"occupied": occupied, "repeated": repeated}
+
+
+func _can_place(index: Dictionary, origin: Vector2i, cells: Array[Vector2i]) -> bool:
+	if index.repeated.has(origin): return false
+	for cell in cells:
+		if not map.in_bounds(cell) or index.occupied.has(cell): return false
+	return true
+
+
+# つかんだマスからの移動量で移す。上に物が載った土台はその場に残す。
+func move_object(k: int, delta: Vector2i) -> bool:
+	if k < 0 or k >= map.objects.size() or delta == Vector2i.ZERO: return false
+	var old: Dictionary = map.objects[k]
+	var changed := map.object_cells(old)
+	for cell in changed:
+		if _object_at(cell) != k: return false
+	var dest := Vector2i(old.x, old.y) + delta
+	var moved := old.duplicate()
+	moved.x = dest.x
+	moved.y = dest.y
+	var cells := map.object_cells(moved)
+	if not _can_place(_placement_index(old.id, old.h, k), dest, cells): return false
+	map.objects.remove_at(k)
+	map.objects.append(moved)
+	changed.append_array(cells)
+	_after_objects(changed)
 	return true
 
 
@@ -519,7 +616,7 @@ func _undo_redo(from: Array, to: Array, use_before: bool) -> void:
 func _meta_state() -> Dictionary:
 	return {"points": map.points.duplicate(), "areas": map.areas.duplicate(),
 		"zones": map.zones.duplicate(true), "deploy": map.deploy.duplicate(true),
-		"gimmicks": map.gimmicks.duplicate(), "docs": gimmick_docs.duplicate(true)}
+		"terrain_scripts": map.terrain_scripts.duplicate(), "gimmicks": map.gimmicks.duplicate(), "docs": gimmick_docs.duplicate(true)}
 
 
 func _set_meta_state(m: Dictionary) -> void:
@@ -527,6 +624,9 @@ func _set_meta_state(m: Dictionary) -> void:
 	map.areas = (m["areas"] as Dictionary).duplicate()
 	map.zones = (m["zones"] as Array).duplicate(true)
 	map.deploy = (m["deploy"] as Array).duplicate(true)
+	map.terrain_scripts = m.terrain_scripts.duplicate()
+	map.refresh_terrain_scripts()
+	display.clear()
 	map.gimmicks = (m["gimmicks"] as Array).duplicate()
 	gimmick_docs = (m["docs"] as Array).duplicate(true)
 	if tools[tool_i].has_method("changed"):
@@ -587,9 +687,9 @@ static func gimmick_to_text(d: Dictionary) -> String:
 
 # 下の欄（タイムライン）を出す・しまう
 func set_bottom_panel(p: Control) -> void:
-	if _bottom != null and _bottom != p and is_instance_valid(_bottom):
-		_bottom.get_parent().remove_child(_bottom)
-	_bottom = p
+	if is_instance_valid(_bottom):
+		_bottom.hide()
+	_bottom = null
 	if p == null:
 		return
 	if p.get_parent() == null:
@@ -607,6 +707,7 @@ func set_bottom_panel(p: Control) -> void:
 	var h: Control = p.get_meta("holder")
 	if h.get_parent() == null:
 		_ui.add_child(h)
+	h.show()
 	_bottom = h
 
 
@@ -798,6 +899,41 @@ func _flush() -> void:
 	_changed = []
 
 
+# 画面の点から視線に沿って手前からマスをたどる。高い崖の天面・正面もそのマスを選ぶ。
+func ground_cell_at(point: Vector2) -> Vector2i:
+	var rel: Vector2 = point - view.off
+	var diff: float = rel.x / (tileset.tile_w * 0.5)
+	var total: float = rel.y / (tileset.tile_h * 0.5)
+	var floor_pos := Vector2(total + diff, total - diff) * 0.5
+	var rise := float(view.step) / tileset.tile_h
+	var start := maxf(0.0, maxf(-floor_pos.x, -floor_pos.y))
+	var end := minf(255.0 * rise, minf(map.width - floor_pos.x, map.height - floor_pos.y))
+	var first := floor_pos + Vector2.ONE * end
+	var cell := Vector2i(ceili(first.x) - 1, ceili(first.y) - 1)
+	while end >= start:
+		var near := floor_pos + Vector2.ONE * end
+		if not map.in_bounds(cell):
+			break
+		var back := maxf(start, maxf(cell.x - floor_pos.x, cell.y - floor_pos.y))
+		var far := floor_pos + Vector2.ONE * back
+		var corners: PackedFloat32Array = view.renderer.corners_of(cell)
+		# 視線上ではマスの対角線を横切らないので、面と視線の高さの差は一次式。
+		var a := near - Vector2(cell)
+		var b := far - Vector2(cell)
+		var grad: Vector2
+		if a.x >= a.y:
+			grad = Vector2(corners[1] - corners[0], corners[2] - corners[1])
+		else:
+			grad = Vector2(corners[2] - corners[3], corners[3] - corners[0])
+		if end / rise <= corners[0] + grad.dot(a) + 0.0001 or back / rise <= corners[0] + grad.dot(b) + 0.0001:
+			return cell
+		if back <= start: break
+		if cell.x - floor_pos.x >= back: cell.x -= 1
+		if cell.y - floor_pos.y >= back: cell.y -= 1
+		end = back
+	return Vector2i(-1, -1)
+
+
 # ---------- 毎フレーム ----------
 func _process(delta: float) -> void:
 	var pan := Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
@@ -809,10 +945,7 @@ func _process(delta: float) -> void:
 	var over_ui := get_viewport().gui_get_hovered_control() != null
 	var hover := Vector2i(-1, -1)
 	if not over_ui and map != null:
-		var p: Vector2 = view.screen_to_map(get_global_mouse_position())
-		var c := Vector2i(floori(p.x), floori(p.y))
-		if map.in_bounds(c):
-			hover = c
+		hover = ground_cell_at(get_global_mouse_position())
 	_hover = hover
 	if _painting and _hover.x >= 0 and not tools[tool_i].uses_shape():
 		var iv: float = tools[tool_i].repeat_interval()
@@ -854,10 +987,7 @@ func _update_status() -> void:
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
 	if _painting and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
-		if get_viewport().gui_get_hovered_control() == null:
-			var point: Vector2 = view.screen_to_map(get_global_mouse_position())
-			var c := Vector2i(point.floor())
-			if map.in_bounds(c): _hover = c
+		_hover = ground_cell_at(get_global_mouse_position()) if get_viewport().gui_get_hovered_control() == null else Vector2i(-1, -1)
 		_end_stroke()
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -913,13 +1043,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_MIDDLE:
 				_panning = mb.pressed
 			MOUSE_BUTTON_LEFT:
-				if mb.pressed and _hover.x >= 0:
-					_begin_stroke()
+				if mb.pressed:
+					_hover = ground_cell_at(get_global_mouse_position())
+					if _hover.x >= 0: _begin_stroke()
 				elif not mb.pressed and _painting:
 					_end_stroke()
 			MOUSE_BUTTON_RIGHT:
-				if mb.pressed and _hover.x >= 0:
-					tools[tool_i].pick(_hover)
+				if mb.pressed:
+					_hover = ground_cell_at(get_global_mouse_position())
+					if _hover.x >= 0: tools[tool_i].pick(_hover)
 	elif event is InputEventMouseMotion and _panning:
 		camera.position -= (event as InputEventMouseMotion).relative / camera.zoom.x
 
@@ -985,9 +1117,11 @@ func _build_ui() -> void:
 	bar.add_child(_button("大きさ", preload("resize_map.gd").ask.bind(self)))
 	bar.add_child(VSeparator.new())
 	_title = Label.new()
+	_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(display.menu())
 	bar.add_child(files.menu)
+	bar.add_child(_button("試験戦闘", _test_battle))
 	bar.add_child(_title)
 	bar.add_child(_button("？",_help))
 	# 左の欄
@@ -1145,7 +1279,10 @@ func object_texture(id: String, h := -1, dir := 0) -> Texture2D:
 func object_foot(id: String, h := -1, dir := 0) -> Vector2:
 	var def: Dictionary = map.object_defs[id]
 	if def.has("block"):
-		return BlockArt.make(def, h if h >= 0 else int(def.get("height", 6)), dir)[1]
+		var key := "足|%s|%d|%d" % [id, h, dir]
+		if not _ghost.has(key):
+			_ghost[key] = BlockArt.make(def, h if h >= 0 else int(def.get("height", 6)), dir)[1]
+		return _ghost[key]
 	return Vector2(def["foot"][0], def["foot"][1])
 
 

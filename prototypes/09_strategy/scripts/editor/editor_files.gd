@@ -78,7 +78,7 @@ func backup() -> void:
 	if seq >= 0: path = stem+"_%03d.json" % (seq+1)
 	var f := FileAccess.open(path+".tmp",FileAccess.WRITE)
 	if f == null: return
-	f.store_string(editor.BattleMap.dict_to_text(editor.map.to_dict()))
+	f.store_string(editor.BattleMap.dict_to_text(editor.map_for_save()))
 	f.flush()
 	var err := f.get_error()
 	f.close()

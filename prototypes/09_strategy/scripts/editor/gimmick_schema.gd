@@ -51,7 +51,7 @@ static func make(type: String, t: float, map) -> Dictionary:
 		"flood": return {"type": type, "t0": t, "t1": t + 15, "ease": "inout", "area": [[0, 0], [map.width - 1, map.height - 1]], "rise": 2, "terrain": "shallow", "splash": true}
 		"terrain": return {"type": type, "t0": t, "duration": 2.0, "ease": "in", "cells": []}
 		"particles": return {"type": type, "preset": "dust", "t0": t, "t1": t + 4, "area": area, "rate": [[t, 0, "out"], [t + 0.8, 1, "linear"], [t + 3, 1, "in"], [t + 4, 0]]}
-		"sprite": return {"type": type, "anim": "boulder", "fps": 14, "paths": [[[t, cx - 4, cy], [t + 2, cx + 4, cy]]]}
+		"sprite": return {"type": type, "anim": "boulder", "fps": 14, "playback": "loop", "appearance": {"bounce": 3.0}, "paths": [[[t, cx - 4, cy], [t + 2, cx + 4, cy]]]}
 		"hazard": return {"type": type, "t0": t, "t1": t + 3, "shape": "rect", "rect": area, "dps": 20, "push": [0, 0]}
 	return {"type": type}
 

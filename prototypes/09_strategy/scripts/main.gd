@@ -89,6 +89,11 @@ func _ready() -> void:
 	# 戦略画面から来たときは、渡された戦闘の設定を使う（種も戦略が決める）
 	var req: Dictionary = Bridge.battle_request
 	data = DataLoader.load_all(req.get("stage", {}))
+	if data.is_empty():
+		push_error("試験戦闘の地図を読み込めませんでした")
+		get_tree().quit(1)
+		set_process(false)
+		return
 	if not req.is_empty():
 		seed_value = int(req["stage"]["_seed"]) & 0x7fffffff
 	tileset = TilesetRes.new()

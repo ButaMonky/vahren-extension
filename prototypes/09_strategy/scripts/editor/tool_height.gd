@@ -4,7 +4,7 @@ extends "res://scripts/editor/shape_tool.gd"
 var mode := 0          # 0 上げる 1 下げる 2 平らに 3 なめらかに
 var amount := 2
 var _flat_h := 0
-var _flat_label: Label
+var _flat_spin: SpinBox
 
 
 func _init() -> void:
@@ -18,6 +18,9 @@ func build_options(box: VBoxContainer) -> void:
 	super(box)
 	box.add_child(editor.make_label("やり方"))
 	var group := ButtonGroup.new()
+	var methods := GridContainer.new()
+	methods.columns = 2
+	box.add_child(methods)
 	var names := ["上げる", "下げる", "平らにする", "なめらかにする"]
 	for i in names.size():
 		var b := Button.new()
@@ -25,25 +28,40 @@ func build_options(box: VBoxContainer) -> void:
 		b.toggle_mode = true
 		b.button_group = group
 		b.button_pressed = i == mode
-		b.custom_minimum_size = Vector2(0, 32)
-		b.pressed.connect(func() -> void: mode = i)
-		box.add_child(b)
-	box.add_child(editor.make_label("1回に変える量"))
-	var sp := SpinBox.new()
-	sp.min_value = 1
-	sp.max_value = 20
-	sp.value = amount
-	sp.value_changed.connect(func(v: float) -> void: amount = int(v))
-	box.add_child(sp)
-	_flat_label = editor.make_label("")
-	box.add_child(_flat_label)
-	_update_label()
+		b.custom_minimum_size = Vector2(118, 32)
+		b.pressed.connect(func() -> void:
+			mode = i
+			editor._select_tool(editor.tool_i))
+		methods.add_child(b)
+	if mode <= 1:
+		box.add_child(editor.make_label("1回に変える量"))
+		var sp: SpinBox = editor._spin(1, 20, amount)
+		sp.value_changed.connect(func(v: float) -> void: amount = int(v))
+		box.add_child(sp)
+	elif mode == 2:
+		box.add_child(editor.make_label("そろえる高さ（0～255）"))
+		_flat_spin = editor._spin(0, 255, _flat_h)
+		_flat_spin.value_changed.connect(func(v: float) -> void: _flat_h = int(v))
+		box.add_child(_flat_spin)
+		var slider := HSlider.new()
+		slider.max_value = 255
+		slider.step = 1
+		_flat_spin.share(slider)
+		box.add_child(slider)
+		box.add_child(editor.make_note("数値を入力するか、地図を右クリックして高さを採ります。"))
 	box.add_child(editor.make_note("高さ1 = 画面で2ピクセル。となりとの差が %d までなら斜面、それより大きいと崖になります" % int(editor.data["rules"]["max_step"])))
 
 
-func _update_label() -> void:
-	if _flat_label != null:
-		_flat_label.text = "平らにする高さ：%d" % _flat_h
+# 左下に現在地と次の操作の結果を出す。
+func status_text() -> String:
+	if not editor.map.in_bounds(editor._hover):
+		return ""
+	var before: int = editor.map.h_at(editor._hover)
+	match mode:
+		0: return "高さ %d → %d" % [before, mini(255, before + amount)]
+		1: return "高さ %d → %d" % [before, maxi(0, before - amount)]
+		2: return "高さ %d → %d" % [before, _flat_h]
+	return "高さ %d → %d" % [before, _smoothed(editor._hover)]
 
 
 func repeat_interval() -> float:
@@ -64,19 +82,25 @@ func apply(cells: Array[Vector2i]) -> void:
 			# まわり8マスとの平均に少し近づける
 			var next := {}
 			for c in cells:
-				var sum := 0
-				var cnt := 0
-				for dy in range(-1, 2):
-					for dx in range(-1, 2):
-						var n: Vector2i = c + Vector2i(dx, dy)
-						if m.in_bounds(n):
-							sum += m.h_at(n)
-							cnt += 1
-				next[c] = int(round(lerpf(float(m.h_at(c)), float(sum) / cnt, 0.5)))
+				next[c] = _smoothed(c)
 			for c in next:
 				editor.set_cell(c, "", next[c], -1)
 
 
+# 同じ計算を下見と確定に使い、複数マスはすべて計算した後に書き込む。
+func _smoothed(c: Vector2i) -> int:
+	var sum := 0
+	var count := 0
+	for y in range(-1, 2):
+		for x in range(-1, 2):
+			var n := c + Vector2i(x, y)
+			if editor.map.in_bounds(n):
+				sum += editor.map.h_at(n)
+				count += 1
+	return roundi(lerpf(editor.map.h_at(c), float(sum) / count, 0.5))
+
+
 func pick(c: Vector2i) -> void:
 	_flat_h = editor.map.h_at(c)
-	_update_label()
+	mode = 2
+	editor._select_tool(editor.tool_i)
