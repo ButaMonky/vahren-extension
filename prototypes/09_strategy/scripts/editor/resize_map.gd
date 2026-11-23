@@ -3,6 +3,9 @@ extends RefCounted
 
 # 地図の大きさ・固定する側・増えた部分の設定を聞く。
 static func ask(ed) -> void:
+	if ed._recording != null:
+		ed._message("地形変化の記録を決定するか、やめてから大きさを変えてください")
+		return
 	var dialog := ConfirmationDialog.new()
 	dialog.title = "地図の大きさ"
 	var box := VBoxContainer.new()
@@ -43,7 +46,7 @@ static func ask(ed) -> void:
 	dialog.confirmed.connect(func():
 		var k := group.get_pressed_button().get_index()
 		resize(ed,Vector2i(width.value,height.value),Vector2i(k%3,k/3),ids[terrain.selected],int(level.value),extend.button_pressed))
-	dialog.visibility_changed.connect(func(): 
+	dialog.visibility_changed.connect(func():
 		if not dialog.visible: dialog.queue_free())
 	ed._ui.add_child(dialog)
 	dialog.popup_centered()
@@ -58,6 +61,7 @@ static func _clip(pair: Array,delta: Vector2i,bounds: Rect2i) -> Array:
 
 # 新しい寸法で地形、物、印を組み立て、まとめて履歴に積む。
 static func resize(ed,size: Vector2i,anchor: Vector2i,id: String,level: int,extend: bool) -> void:
+	if ed.tools[ed.tool_i].has_method("stop"): ed.tools[ed.tool_i].stop()
 	var m = ed.map
 	var old_size := Vector2i(m.width,m.height)
 	if size == old_size: return

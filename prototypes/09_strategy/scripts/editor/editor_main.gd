@@ -175,6 +175,8 @@ func _open_dict(m: Dictionary) -> void:
 # 地形と表示だけを構築し、台本・履歴は呼び出し元が管理する。
 func _load_map(m: Dictionary) -> void:
 	if _painting: _end_stroke()
+	if _recording != null: _recording.finish_record(false)
+	if tools[tool_i].has_method("stop"): tools[tool_i].stop()
 	revision += 1
 	_hover = Vector2i(-1,-1)
 	for tool in tools:
@@ -276,7 +278,9 @@ func _open_dialog(backup: bool) -> void:
 	d.use_native_dialog = true
 	d.title = "バックアップを開く" if backup else "地図を開く"
 	if backup:
-		d.current_dir = ProjectSettings.globalize_path(files.backup_dir)
+		var dir := ProjectSettings.globalize_path(files.backup_dir)
+		DirAccess.make_dir_recursive_absolute(dir)
+		d.current_dir = dir
 	d.file_selected.connect(func(p: String) -> void:
 		_open_path(p,backup)
 		d.queue_free())
