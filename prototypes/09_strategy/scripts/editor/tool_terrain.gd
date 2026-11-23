@@ -3,6 +3,9 @@ extends "res://scripts/editor/shape_tool.gd"
 
 var current := "grass"
 var _buttons := {}
+var _categories: OptionButton
+var _grid: GridContainer
+const ORIGINAL := "従来の地形"
 
 
 func _init() -> void:
@@ -16,22 +19,55 @@ func build_options(box: VBoxContainer) -> void:
 	super(box)
 	_buttons.clear()
 	box.add_child(editor.make_label("塗る地形"))
-	var grid := GridContainer.new()
-	grid.columns = 2
-	box.add_child(grid)
+	_categories = OptionButton.new()
+	box.add_child(_categories)
+	for id in editor.terrain_ids():
+		var category := _category_of(id)
+		if _category_index(category) == -1:
+			_categories.add_item(category)
+	_categories.select(_category_index(_category_of(current)))
+	_categories.item_selected.connect(_show_category)
+	_grid = GridContainer.new()
+	box.add_child(_grid)
+	_show_category(_categories.selected)
+
+
+# 地形定義からパレットの分類を引く。
+func _category_of(id: String) -> String:
+	return String(editor.data.terrains.get(id, {}).get("category", ORIGINAL))
+
+
+func _category_index(category: String) -> int:
+	for i in _categories.item_count:
+		if _categories.get_item_text(i) == category:
+			return i
+	return -1
+
+
+# 選んだ分類の地形を実際のチップで表示する。
+func _show_category(index: int) -> void:
+	for child in _grid.get_children():
+		_grid.remove_child(child)
+		child.queue_free()
+	_buttons.clear()
+	_grid.columns = 2 if _categories.get_item_text(index) == ORIGINAL else 1
 	var group := ButtonGroup.new()
 	for id in editor.terrain_ids():
-		var def: Dictionary = editor.data["terrains"][id]
+		if _category_of(id) != _categories.get_item_text(index):
+			continue
+		var def: Dictionary = editor.data.terrains[id]
 		var b := Button.new()
 		b.toggle_mode = true
 		b.button_group = group
 		b.text = String(def.get("name", id))
-		b.icon = editor.swatch(Color(String(def.get("color", "#888888"))))
+		b.icon = ImageTexture.create_from_image(editor.tileset.layer_tiles[editor.tileset.layer_of(id)][15])
+		b.tooltip_text = b.text
+		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.custom_minimum_size = Vector2(118, 34)
+		b.custom_minimum_size = Vector2(118 if _grid.columns == 2 else 240, 30)
 		b.button_pressed = id == current
 		b.pressed.connect(func() -> void: current = id)
-		grid.add_child(b)
+		_grid.add_child(b)
 		_buttons[id] = b
 
 
@@ -42,5 +78,9 @@ func apply(cells: Array[Vector2i]) -> void:
 
 func pick(c: Vector2i) -> void:
 	current = editor.map.terrain[editor.map.idx(c)]
+	if not _buttons.has(current):
+		var index := _category_index(_category_of(current))
+		_categories.select(index)
+		_show_category(index)
 	if _buttons.has(current):
 		_buttons[current].button_pressed = true

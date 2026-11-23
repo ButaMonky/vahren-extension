@@ -437,7 +437,7 @@ func to_dict() -> Dictionary:
 	used.sort()
 	var pal_out := {}
 	for i in used.size():
-		var sym := symbols[i] if i < symbols.length() else char(65 + i)
+		var sym := symbols[i] if i < symbols.length() else char(0x100 + i - symbols.length())
 		palette[used[i]] = sym
 		pal_out[sym] = used[i]
 	var t_rows: Array[String] = []
