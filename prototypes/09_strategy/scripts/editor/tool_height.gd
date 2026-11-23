@@ -1,5 +1,5 @@
 # 高さを変える道具（上げる・下げる・平らに・なめらかに）
-extends "res://scripts/editor/editor_tool.gd"
+extends "res://scripts/editor/shape_tool.gd"
 
 var mode := 0          # 0 上げる 1 下げる 2 平らに 3 なめらかに
 var amount := 2
@@ -8,12 +8,14 @@ var _flat_label: Label
 
 
 func _init() -> void:
+	field = "heights"
 	title = "高さ"
 	hint = "[左ドラッグ] 高さを変える（押している間くり返す）　[右クリック] その場所の高さを「平らに」の高さにする"
 	key = KEY_H
 
 
 func build_options(box: VBoxContainer) -> void:
+	super(box)
 	box.add_child(editor.make_label("やり方"))
 	var group := ButtonGroup.new()
 	var names := ["上げる", "下げる", "平らにする", "なめらかにする"]
@@ -46,11 +48,6 @@ func _update_label() -> void:
 
 func repeat_interval() -> float:
 	return 0.09 if mode <= 1 else 0.0
-
-
-func begin_stroke(start: Vector2i) -> void:
-	if mode == 2 and not Input.is_key_pressed(KEY_SHIFT):
-		pass
 
 
 func apply(cells: Array[Vector2i]) -> void:

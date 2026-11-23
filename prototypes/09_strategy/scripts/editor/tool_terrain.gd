@@ -1,17 +1,19 @@
 # 地形を塗る道具
-extends "res://scripts/editor/editor_tool.gd"
+extends "res://scripts/editor/shape_tool.gd"
 
 var current := "grass"
 var _buttons := {}
 
 
 func _init() -> void:
+	field = "terrain"
 	title = "地形を塗る"
 	hint = "[左ドラッグ] 塗る　[右クリック] その場所の地形を拾う"
 	key = KEY_T
 
 
 func build_options(box: VBoxContainer) -> void:
+	super(box)
 	_buttons.clear()
 	box.add_child(editor.make_label("塗る地形"))
 	var grid := GridContainer.new()
