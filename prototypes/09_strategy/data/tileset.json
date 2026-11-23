@@ -54,6 +54,10 @@
    "image": "res://assets/tiles_iso/grass.png"
   },
   {
+   "id": "meadow",
+   "image": "res://assets/tiles_iso/meadow.png"
+  },
+  {
    "id": "dirt",
    "image": "res://assets/tiles_iso/dirt.png"
   },
@@ -67,6 +71,7 @@
   }
  ],
  "terrain_layer": {
+  "meadow": "meadow",
   "water": "water",
   "grass": "grass",
   "forest": "grass",

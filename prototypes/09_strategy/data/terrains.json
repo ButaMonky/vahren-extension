@@ -1,6 +1,7 @@
 {
  "comment": "地形の定義。move_cost=1マス進む重さ（10が普通）、passable=歩きで入れるか、effects=その上にいるユニットにかかる効果（effects.json の名前）",
  "grass": {"name": "草地", "color": "#5f9e4c", "move_cost": 10, "passable": true},
+ "meadow": {"name": "陽だまりの草地", "color": "#858b39", "move_cost": 10, "passable": true},
  "dirt": {"name": "土の道", "color": "#a9865b", "move_cost": 8, "passable": true},
  "forest": {"name": "林", "color": "#3e6d39", "move_cost": 18, "passable": true},
  "rock": {"name": "岩場", "color": "#8b8781", "move_cost": 13, "passable": true},

@@ -1,0 +1,50 @@
+{
+ "format": "vahren-library",
+ "version": 1,
+ "world": "meadow",
+ "atlas": "atlas.png",
+ "objects": {
+  "meadow_oak": {
+   "name": "草原の広葉樹",
+   "category": "自然",
+   "atlas": [
+    0,
+    0,
+    54,
+    56
+   ],
+   "foot": [
+    26,
+    53
+   ],
+   "cells": [
+    [
+     0,
+     0
+    ]
+   ],
+   "passable": false
+  },
+  "meadow_boulder": {
+   "name": "苔むした岩",
+   "category": "自然",
+   "atlas": [
+    57,
+    30,
+    32,
+    26
+   ],
+   "foot": [
+    16,
+    22
+   ],
+   "cells": [
+    [
+     0,
+     0
+    ]
+   ],
+   "passable": false
+  }
+ }
+}
