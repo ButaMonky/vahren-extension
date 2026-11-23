@@ -447,10 +447,11 @@ func _build_batch() -> void:
 	batcher.set_shadow_kind(kind_of[shadow_slot])
 	_add_statics()
 	# MultiMesh（絵の四角）
-	_sprite_mm = _make_multimesh(batcher.capacity())
+	_sprite_mm = _make_multimesh(0)
 	if _sprites != null and is_instance_valid(_sprites):
 		_sprites.multimesh = _sprite_mm
 		_sprites.texture = _atlas
+		_bar_mm.instance_count = 0
 		return
 	var smi := MultiMeshInstance2D.new()
 	_sprites = smi
@@ -464,7 +465,7 @@ func _build_batch() -> void:
 	smi.material = smat
 	add_child(smi)
 	# MultiMesh（体力バー）：絵なしで、四角の色をそのまま塗る
-	_bar_mm = _make_multimesh(batcher.bar_capacity())
+	_bar_mm = _make_multimesh(0)
 	var bmi := MultiMeshInstance2D.new()
 	bmi.multimesh = _bar_mm
 	bmi.z_index = 3
@@ -502,11 +503,6 @@ func _add_statics() -> void:
 			depth -= 0.9
 			margin += 0.9
 		batcher.add_static(_kind_of[_obj_slot[key]], at, depth, margin)
-	# 物の数が変わったら、絵の四角の入れ物（MultiMesh）も大きさを合わせる
-	if _sprite_mm != null and _sprite_mm.instance_count != batcher.capacity():
-		_sprite_mm = _make_multimesh(batcher.capacity())
-		if _sprites != null and is_instance_valid(_sprites):
-			_sprites.multimesh = _sprite_mm
 
 
 # アトラスの中の物の絵を探すための名前（箱の物は高さと向きも、傷んだ物は状態も含める）
@@ -879,6 +875,13 @@ func advance(delta: float) -> void:
 	batcher.set_selected(sel)
 	batcher.set_all_bars(show_zones)
 	var t0 := Time.get_ticks_usec()
+	# 本体は描画時に確保した最大件数ぶんを毎回送る。物を消した後も同じ大きさで受け取る。
+	var sprite_count: int = batcher.capacity()
+	var bar_count: int = batcher.bar_capacity()
+	if _sprite_mm.instance_count < sprite_count:
+		_sprite_mm.instance_count = sprite_count
+	if _bar_mm.instance_count < bar_count:
+		_bar_mm.instance_count = bar_count
 	batcher.update(cull_rect, delta, _sprite_mm.get_rid(), _bar_mm.get_rid())
 	sprite_ms = sprite_ms * 0.9 + (Time.get_ticks_usec() - t0) / 1000.0 * 0.1
 
