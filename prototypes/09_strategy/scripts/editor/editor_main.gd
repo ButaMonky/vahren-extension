@@ -917,6 +917,7 @@ func _build_ui() -> void:
 	bar.add_child(_button("やり直し", func() -> void: _undo_redo(_redo, _undo, false)))
 	bar.add_child(VSeparator.new())
 	bar.add_child(_button("マス目", func() -> void: view.set_grid(not view.show_grid)))
+	bar.add_child(_button("大きさ", preload("resize_map.gd").ask.bind(self)))
 	bar.add_child(VSeparator.new())
 	_title = Label.new()
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
