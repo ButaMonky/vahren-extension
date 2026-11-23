@@ -81,6 +81,8 @@ var _changed: Array[Vector2i] = []
 var _undo: Array = []
 var _redo: Array = []
 var _icons := {}
+var display := preload("map_overlay.gd").new()
+var files := preload("editor_files.gd").new()
 
 
 # ブラシの下のマスを地面に沿って描く
@@ -92,6 +94,7 @@ class BrushOverlay extends Node2D:
 		var e = editor
 		if e.view == null or e.map == null:
 			return
+		e.draw_overlays(self)
 		e.draw_markers(self)
 		e.tools[e.tool_i].draw_preview(self)
 		if e._hover.x < 0 or not e.tools[e.tool_i].uses_brush() or e.tools[e.tool_i].uses_shape():
@@ -127,16 +130,15 @@ func _ready() -> void:
 	_overlay.editor = self
 	_overlay.z_index = 4
 	add_child(_overlay)
-	for T in TOOLS:
-		var t = T.new()
-		t.editor = self
-		if t.key == KEY_C:
-			continue
-		tools.append(t)
-	# 旧来の道具番号を保ち、ボタンだけ仕様順に並べる。
-	var select = preload("tool_select.gd").new()
-	select.editor = self
-	tools.append(select)
+	# 既存の道具番号（地点から配置まで、および末尾の台本と素材）を保つ。
+	var order := TOOLS.duplicate()
+	order.erase(preload("tool_select.gd"))
+	order.insert(order.find(preload("tool_gimmick.gd")), preload("tool_select.gd"))
+	for T in order:
+		var tool = T.new()
+		tool.editor = self
+		tools.append(tool)
+	files.setup(self)
 	_build_ui()
 	var start := "res://data/maps/valley.json"
 	for a in OS.get_cmdline_user_args():
@@ -146,13 +148,14 @@ func _ready() -> void:
 
 
 # ---------- 地図を開く・作る・保存する ----------
-func _open_path(path: String) -> void:
+func _open_path(path: String, backup := false) -> void:
 	var m = DataLoader.load_json(path)
 	if m == null:
 		_message("開けませんでした：%s" % path)
 		return
 	_open_dict(m)
-	current_path = path
+	current_path = "" if backup else path
+	if not backup: files.remember(path)
 	_update_title()
 
 
@@ -171,9 +174,12 @@ func _open_dict(m: Dictionary) -> void:
 
 # 地形と表示だけを構築し、台本・履歴は呼び出し元が管理する。
 func _load_map(m: Dictionary) -> void:
+	if _painting: _end_stroke()
 	revision += 1
 	_hover = Vector2i(-1,-1)
-	tools.back().reset_selection()
+	for tool in tools:
+		if tool.key == KEY_C: tool.reset_selection()
+	display.clear()
 	if map != null:
 		remove_child(view)
 		view.queue_free()
@@ -223,6 +229,7 @@ func _save(path: String) -> void:
 	f.store_string(text)
 	f.close()
 	current_path = path
+	files.remember(path)
 	dirty = false
 	_update_title()
 	_message("保存しました：%s" % path)
@@ -244,15 +251,34 @@ func _ask_save_as() -> void:
 	d.popup_centered(Vector2i(900, 600))
 
 
+# 未保存の地図を離れる前に確認する。
+func confirm_open(action: Callable) -> void:
+	if not dirty:
+		action.call()
+		return
+	var d := ConfirmationDialog.new()
+	d.dialog_text = "保存していない変更があります。捨てて開きますか？"
+	d.confirmed.connect(action)
+	d.confirmed.connect(d.queue_free)
+	d.canceled.connect(d.queue_free)
+	_ui.add_child(d)
+	d.popup_centered()
+
 func _ask_open() -> void:
+	confirm_open(_open_dialog.bind(false))
+
+# 開く場所を通常の地図またはバックアップに合わせる。
+func _open_dialog(backup: bool) -> void:
 	var d := FileDialog.new()
 	d.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	d.access = FileDialog.ACCESS_FILESYSTEM
 	d.filters = PackedStringArray(["*.json ; 地図ファイル"])
 	d.use_native_dialog = true
-	d.title = "地図を開く"
+	d.title = "バックアップを開く" if backup else "地図を開く"
+	if backup:
+		d.current_dir = ProjectSettings.globalize_path(files.backup_dir)
 	d.file_selected.connect(func(p: String) -> void:
-		_open_path(p)
+		_open_path(p,backup)
 		d.queue_free())
 	d.canceled.connect(d.queue_free)
 	_ui.add_child(d)
@@ -260,6 +286,10 @@ func _ask_open() -> void:
 
 
 func _ask_new() -> void:
+	confirm_open(_new_dialog)
+
+# 新しい地図の寸法を聞く。
+func _new_dialog() -> void:
 	var d := ConfirmationDialog.new()
 	d.title = "新しい地図"
 	var box := VBoxContainer.new()
@@ -687,6 +717,12 @@ func _label(node: Node2D, at: Vector2, text: String, col: Color) -> void:
 
 
 # 地点・区域・効果範囲・配置区域の印。今の道具のものは濃く、ほかは薄く描く
+# 表示メニューで選んだ地形情報を印の下に描く。
+func draw_overlays(node: Node2D) -> void:
+	display.draw(self,node)
+
+
+# 地点と区域を重ねる。
 func draw_markers(node: Node2D) -> void:
 	var t: String = tools[tool_i].title
 	var k_area := 1.0 if t == "区域" else 0.45
@@ -738,6 +774,7 @@ func _flush() -> void:
 	if _changed.is_empty():
 		return
 	revision += 1
+	display.invalidate(_changed)
 	if not view.batch_has_all_objects():
 		view.rebuild_batch()   # 新しい高さ・向きの箱の物の絵を作る
 	view.terrain_changed(_changed)
@@ -797,6 +834,15 @@ func _update_status() -> void:
 
 
 # ---------- 入力 ----------
+# 欄の上でボタンを離してもドラッグの記録を閉じる。
+func _input(event: InputEvent) -> void:
+	if _painting and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		if get_viewport().gui_get_hovered_control() == null:
+			var point: Vector2 = view.screen_to_map(get_global_mouse_position())
+			var c := Vector2i(point.floor())
+			if map.in_bounds(c): _hover = c
+		_end_stroke()
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := event as InputEventKey
@@ -823,6 +869,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		match k.keycode:
 			KEY_BRACKETLEFT: _set_brush(brush - 1)
 			KEY_BRACKETRIGHT: _set_brush(brush + 1)
+			KEY_F1: _help()
 			KEY_G: view.set_grid(not view.show_grid)
 			KEY_SPACE:
 				if tools[tool_i].has_method("toggle_play"):
@@ -871,6 +918,7 @@ func _set_brush(v: int) -> void:
 
 
 func _select_tool(i: int) -> void:
+	if _painting: _end_stroke()
 	if i != tool_i:
 		tools[tool_i].deactivate()
 		tool_i = i
@@ -921,7 +969,10 @@ func _build_ui() -> void:
 	bar.add_child(VSeparator.new())
 	_title = Label.new()
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.add_child(display.menu())
+	bar.add_child(files.menu)
 	bar.add_child(_title)
+	bar.add_child(_button("？",_help))
 	# 左の欄
 	var left := PanelContainer.new()
 	left.anchor_top = 0
@@ -1093,3 +1144,22 @@ func object_icon(id: String) -> Texture2D:
 	img.resize(maxi(1, int(img.get_width() * s)), maxi(1, int(img.get_height() * s)), Image.INTERPOLATE_NEAREST)
 	_icons[id] = ImageTexture.create_from_image(img)
 	return _icons[id]
+
+# 現在の道具から操作一覧を作る。
+func _help() -> void:
+	var dialog := AcceptDialog.new()
+	dialog.title = "操作の一覧"
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(640,360)
+	var box := VBoxContainer.new()
+	scroll.add_child(box)
+	dialog.add_child(scroll)
+	for t in tools:
+		box.add_child(make_label("%s（%s）" % [t.title,OS.get_keycode_string(t.key)]))
+		box.add_child(make_note(t.hint))
+	box.add_child(make_label("共通の操作"))
+	box.add_child(make_note("Ctrl+N 新規・Ctrl+O 開く・Ctrl+S 保存・Ctrl+Shift+S 名前を付けて保存・Ctrl+Z 元に戻す・Ctrl+Y / Ctrl+Shift+Z やり直し。中ドラッグ / WASD 移動・ホイール 拡大縮小・[ ] ブラシ・G マス目・Q 物の向き・Space 再生。貼付中は R 回転・F 左右・V 上下・右クリック / Esc 中止。Esc 選択解除・Delete 物を削除・F1 操作一覧。"))
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	_ui.add_child(dialog)
+	dialog.popup_centered()
