@@ -1,0 +1,56 @@
+{
+ "comment": "設定の画面に並ぶ項目。ここに足すと画面にも出る。type は slider（数値）か toggle（入/切）。bus を書くと、その音の通り道（BGM・SE）の音量になる",
+ "items": [
+  {
+   "key": "bgm_volume",
+   "name": "BGM の音量",
+   "type": "slider",
+   "min": 0,
+   "max": 100,
+   "step": 5,
+   "default": 70,
+   "bus": "BGM"
+  },
+  {
+   "key": "se_volume",
+   "name": "効果音（SE）の音量",
+   "type": "slider",
+   "min": 0,
+   "max": 100,
+   "step": 5,
+   "default": 80,
+   "bus": "SE"
+  },
+  {
+   "key": "voice_volume",
+   "name": "歌・声の音量",
+   "type": "slider",
+   "min": 0,
+   "max": 100,
+   "step": 5,
+   "default": 80,
+   "bus": "VOICE"
+  },
+  {
+   "key": "skip_effects",
+   "name": "演出を飛ばす（CPU の動き・戦闘の切り替え）",
+   "type": "toggle",
+   "default": false
+  },
+  {
+   "key": "cpu_wait",
+   "name": "CPU の動きの待ち時間（ミリ秒）",
+   "type": "slider",
+   "min": 0,
+   "max": 800,
+   "step": 50,
+   "default": 250
+  },
+  {
+   "key": "auto_battle_default",
+   "name": "戦闘を最初から「おまかせ」にする",
+   "type": "toggle",
+   "default": false
+  }
+ ]
+}

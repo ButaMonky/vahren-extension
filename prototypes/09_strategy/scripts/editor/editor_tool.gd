@@ -1,0 +1,67 @@
+# マップエディターの「道具」のひな形。道具を増やすときは、これを extends したファイルを1つ作り、
+# editor_main.gd の TOOLS に足すだけでよい（ほかの道具や地図の作りにはさわらない）。
+extends RefCounted
+
+var editor                      # editor_main.gd
+var title := ""                 # ボタンに出す名前
+var hint := ""                  # 下の帯に出す使い方
+var key := KEY_NONE             # 切り替えのキー
+
+
+# 道具を選んだときに、左の欄に設定（色の一覧・数値など）を作る
+func build_options(_box: VBoxContainer) -> void:
+	pass
+
+
+# ブラシ（何マスかまとめて塗る）を使うか。false ならクリックしたマス1つだけ
+func uses_brush() -> bool:
+	return true
+
+
+# 押しっぱなしのとき、同じマスに何秒ごとにくり返しかけるか（0 = マスが変わったときだけ）
+func repeat_interval() -> float:
+	return 0.0
+
+
+# 左ボタンを押した瞬間（start = 押したマス）
+func begin_stroke(_start: Vector2i) -> void:
+	pass
+
+
+# 道具を選んだとき・ほかの道具に切り替えたとき
+func activate() -> void:
+	pass
+
+
+func deactivate() -> void:
+	pass
+
+
+# 毎フレーム（選んでいる間だけ）
+func process(_delta: float) -> void:
+	pass
+
+
+# 下の帯に出す、今の状態の説明（空なら出さない）
+func status_text() -> String:
+	return ""
+
+
+# 左ボタンを離したとき
+func end_stroke() -> void:
+	pass
+
+
+# 地図の上に描く下書き（四角を引いている途中など）。editor の重ね描きから呼ばれる
+func draw_preview(_node: Node2D) -> void:
+	pass
+
+
+# ブラシの下のマスにかける。変えるときは editor.set_cell(...) を使う（元に戻す の記録も自動）
+func apply(_cells: Array[Vector2i]) -> void:
+	pass
+
+
+# 右クリックの「スポイト」でマス c の中身を拾ったとき
+func pick(_c: Vector2i) -> void:
+	pass

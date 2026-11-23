@@ -1,0 +1,55 @@
+// 地形の作り直しと描く三角形づくり（native/core/terrain_mesh.*）を Godot につなぐ役。
+// GDScript からは TerrainNative として使う（scripts/slope_renderer.gd が窓口）。
+#pragma once
+
+#include "../core/terrain_mesh.h"
+
+#include <godot_cpp/classes/ref_counted.hpp>
+#include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/rect2.hpp>
+#include <godot_cpp/variant/rect2i.hpp>
+#include <godot_cpp/variant/rid.hpp>
+#include <godot_cpp/variant/vector2.hpp>
+
+namespace godot {
+
+class TerrainNative : public RefCounted {
+	GDCLASS(TerrainNative, RefCounted)
+
+	vx::TerrainMesh mesh;
+	std::vector<RID> textures;
+
+	void submit(const RID &item, const std::vector<vx::DrawBatch> &batches) const;
+
+protected:
+	static void _bind_methods();
+
+public:
+	// tiles：層ごとに16枚（番号0〜15）の RGBA8 のバイト列を、層の順に並べた配列
+	void setup(int w, int h, int tw, int th, float px, int climb, int ring, const PackedInt32Array &heights,
+			const PackedInt32Array &layers, const PackedByteArray &edge, const PackedByteArray &liquid, const Array &tiles);
+	Rect2i update_cells(const PackedInt32Array &cells, const PackedInt32Array &heights, const PackedInt32Array &layers,
+			const PackedByteArray &edge);
+	PackedInt32Array take_dirty_chunks();
+	PackedByteArray chunk_data(int kind, int k) const;
+	Vector2i chunk_size() const { return Vector2i(mesh.chunk_w(), mesh.chunk_h()); }
+	int chunk_count() const { return mesh.chunks_x * mesh.chunks_y; }
+	// テクスチャの番号の始まり（"atlas","shore","smask","liquid","cliff"）
+	Dictionary tex_base() const;
+	void set_textures(const Array &rids);
+
+	PackedFloat32Array corners(int x, int y) const;
+	PackedFloat32Array corners_rect(const Rect2i &r) const;
+	float ground_at(float cx, float cy) const { return mesh.ground_at(cx, cy); }
+	Rect2 screen_rect(const Rect2i &r, Vector2 off) const;
+	Array waterfalls(const Rect2i &r, Vector2 off) const;
+
+	// canvas_item（RID）に描く命令を足す。_draw() の中から呼ぶ
+	void draw_all(const RID &item, Vector2 off, bool depth) const;
+	void draw_rect(const RID &item, const Rect2 &rect, Vector2 off, bool depth) const;
+};
+
+} // namespace godot

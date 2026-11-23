@@ -1,0 +1,276 @@
+# 試作の入り口。データを読み、計算と表示をつなぎ、操作を受け付ける。
+#
+# 操作（青の陣営）
+#  - 左クリック：ユニットをクリックすると、その部隊を選ぶ（Shift を押しながらで追加）。何もない所なら選ぶのをやめる
+#  - 左ドラッグ：四角で囲んだ部隊をまとめて選ぶ
+#  - 右クリック：選んだ部隊に命令。敵のユニットの上なら「その部隊を攻撃」、地面なら「そこへ移動」
+#  - 命令していない部隊は CPU が動かす（[C] で青の CPU を切る）
+extends Node2D
+
+const DataLoader := preload("res://scripts/data_loader.gd")
+const BattleMap := preload("res://scripts/battle_map.gd")
+const BattleSim := preload("res://scripts/battle_sim.gd")
+const BattleView := preload("res://scripts/battle_view.gd")
+const TilesetRes := preload("res://scripts/tileset.gd")
+const Minimap := preload("res://scripts/minimap.gd")
+
+const ZOOMS := [1, 2, 3, 4]       # ドット絵がにじまないよう、整数倍だけ
+const SPEEDS := [1, 2, 4]
+const PLAYER_TEAM := 0
+
+
+# 左ドラッグ中の四角を画面に描く
+class BoxOverlay extends Control:
+	var start := Vector2.ZERO
+	var now := Vector2.ZERO
+	var active := false
+	func _draw() -> void:
+		if not active:
+			return
+		var r := Rect2(start, now - start).abs()
+		draw_rect(r, Color(1, 1, 0.5, 0.12))
+		draw_rect(r, Color(1, 1, 0.5, 0.9), false, 1.0)
+
+
+var data := {}
+var tileset: TilesetRes
+var sim
+var view
+var camera := Camera2D.new()
+var hud := Label.new()
+var minimap := Minimap.new()
+var box := BoxOverlay.new()
+var seed_value := 12345
+var zoom_i := 1
+var speed_i := 0
+var paused := false
+var _acc := 0.0
+var _panning := false
+var _left_down := false
+var _left_start := Vector2.ZERO
+var _fps_t := 0.0
+var _fps_frames := 0
+var _fps := 0.0
+var _step_ms := 0.0
+
+
+func _ready() -> void:
+	data = DataLoader.load_all()
+	tileset = TilesetRes.new()
+	tileset.setup(data["tileset"])
+	view = BattleView.new()
+	add_child(view)
+	add_child(camera)
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var font := SystemFont.new()
+	font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
+	hud.add_theme_font_override("font", font)
+	hud.add_theme_font_size_override("font_size", 18)
+	hud.add_theme_color_override("font_outline_color", Color.BLACK)
+	hud.add_theme_constant_override("outline_size", 4)
+	hud.position = Vector2(12, 8)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(box)
+	layer.add_child(hud)
+	layer.add_child(minimap)
+	_restart(seed_value)
+	camera.position = view.map_center()
+	_apply_zoom()
+
+
+func _restart(p_seed: int) -> void:
+	seed_value = p_seed
+	var m := BattleMap.new()
+	m.setup(data["map"], data["terrains"], data["rules"], data["objects"])
+	sim = BattleSim.new()
+	sim.setup(m, data["stage"], data["units"], data["rules"], seed_value)
+	view.effect_defs = data["effects"]
+	view.setup(sim, tileset)
+	view.selected = {}
+	minimap.setup(view, camera, data["terrains"])
+	_acc = 0.0
+
+
+func _process(delta: float) -> void:
+	if not paused:
+		_acc += delta * SPEEDS[speed_i]
+		var step_t: float = sim.dt
+		var guard := 0
+		while _acc >= step_t and guard < 8:
+			_acc -= step_t
+			var t0 := Time.get_ticks_usec()
+			sim.step()
+			_step_ms = _step_ms * 0.9 + (Time.get_ticks_usec() - t0) / 1000.0 * 0.1
+			view.on_step()
+			guard += 1
+		if guard >= 8:
+			_acc = 0.0   # 計算が追いつかないときは、遅れを捨てる（ゆっくり進む）
+	var pan := Vector2(
+		Input.get_axis("ui_left", "ui_right") + float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
+		Input.get_axis("ui_up", "ui_down") + float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
+	camera.position += pan * 600.0 * delta / camera.zoom.x
+	# 画面に映っている範囲（少し広めに）。この外のユニットや木は描かない
+	var vs := get_viewport_rect().size / camera.zoom
+	view.cull_rect = Rect2(camera.position - vs / 2 - Vector2(64, 64), vs + Vector2(128, 200))
+	# 倒れた部隊は選択から外す
+	for sid in view.selected.keys():
+		if sim.squad_alive[sid] == 0:
+			view.selected.erase(sid)
+	view.advance(delta)
+	_fps_t += delta
+	_fps_frames += 1
+	if _fps_t >= 0.5:
+		_fps = _fps_frames / _fps_t
+		_fps_t = 0.0
+		_fps_frames = 0
+	_update_hud()
+	minimap.position = Vector2(get_viewport_rect().size.x - minimap.size.x - 12, 12)
+
+
+func _update_hud() -> void:
+	var state := ""
+	match sim.winner:
+		0: state = "青の勝ち"
+		1: state = "赤の勝ち"
+		2: state = "時間切れ"
+		_: state = "一時停止中" if paused else "戦闘中"
+	hud.text = ("試作06 計算を C++ に　｜　%s　｜　経過 %.1f 秒　｜　速さ ×%d　｜　拡大 ×%d　｜　%.0f FPS・計算 %.1f ms・描く準備 %.1f ms\n" +
+		"青 %d 体　対　赤 %d 体　｜　選んだ部隊 %d　｜　青の CPU：%s\n" +
+		"[左クリック/ドラッグ] 部隊を選ぶ　[右クリック] 移動・攻撃　[Ctrl+A] 全部選ぶ　[Esc] やめる　[C] 青の CPU 切替\n" +
+		"[Space] 一時停止　[1][2][3] 速さ　[R] やり直し　[N] 別の種　[ホイール] 拡大縮小　[中ドラッグ / WASD] 移動　[G] マス目　[Z] 影響範囲") % [
+		state, sim.tick * sim.dt, SPEEDS[speed_i], ZOOMS[zoom_i], _fps, _step_ms, view.sprite_ms,
+		sim.alive_count(0), sim.alive_count(1), view.selected.size(), "入" if sim.auto_teams[PLAYER_TEAM] else "切"]
+
+
+func _apply_zoom() -> void:
+	var z: int = ZOOMS[zoom_i]
+	camera.zoom = Vector2(z, z)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_SPACE: paused = not paused
+			KEY_1: speed_i = 0
+			KEY_2: speed_i = 1
+			KEY_3: speed_i = 2
+			KEY_R: _restart(seed_value)
+			KEY_N: _restart(randi() % 100000)
+			KEY_G: view.set_grid(not view.show_grid)
+			KEY_Z: view.set_zones(not view.show_zones)
+			KEY_C: sim.set_auto(PLAYER_TEAM, not sim.auto_teams[PLAYER_TEAM])
+			KEY_ESCAPE: view.selected = {}
+			KEY_A:
+				if event.ctrl_pressed:
+					_select_all()
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+			zoom_i = mini(zoom_i + 1, ZOOMS.size() - 1)
+			_apply_zoom()
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
+			zoom_i = maxi(zoom_i - 1, 0)
+			_apply_zoom()
+		elif mb.button_index == MOUSE_BUTTON_MIDDLE:
+			_panning = mb.pressed
+		elif mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				_left_down = true
+				_left_start = mb.position
+				box.start = mb.position
+				box.now = mb.position
+			elif _left_down:
+				_left_down = false
+				box.active = false
+				box.queue_redraw()
+				if mb.position.distance_to(_left_start) < 6.0:
+					_click_select(get_global_mouse_position(), mb.shift_pressed)
+				else:
+					_box_select(_left_start, mb.position, mb.shift_pressed)
+		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
+			_command(get_global_mouse_position())
+	elif event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if _panning:
+			camera.position -= mm.relative / camera.zoom.x
+		if _left_down and mm.position.distance_to(_left_start) >= 6.0:
+			box.active = true
+			box.now = mm.position
+			box.queue_redraw()
+
+
+# マウスの下のユニット（一番手前のもの）の番号。tm を指定すればその陣営だけ。いなければ -1
+func _unit_at(wp: Vector2, tm: int) -> int:
+	var best := -1
+	var best_depth := -1.0
+	for i in sim.n:
+		if sim.alive[i] == 0 or (tm >= 0 and sim.team[i] != tm):
+			continue
+		var chip: Dictionary = sim.types[sim.utype[i]]["chip"]
+		var foot: Vector2 = view.foot_of(i)
+		var r := Rect2(foot - Vector2(float(chip["foot_x"]), float(chip["foot_y"])), Vector2(float(chip["w"]), float(chip["h"]))).grow(2)
+		if r.has_point(wp):
+			var p: Vector2 = sim.pos[i]
+			if p.x + p.y > best_depth:
+				best_depth = p.x + p.y
+				best = i
+	return best
+
+
+func _click_select(wp: Vector2, add: bool) -> void:
+	var u := _unit_at(wp, PLAYER_TEAM)
+	if not add:
+		view.selected = {}
+	if u >= 0:
+		view.selected[sim.squad_of[u]] = true
+
+
+func _box_select(a: Vector2, b: Vector2, add: bool) -> void:
+	if not add:
+		view.selected = {}
+	# 画面の四角 → 戦場の四角
+	var inv := get_viewport().get_canvas_transform().affine_inverse()
+	var r := Rect2(inv * a, Vector2.ZERO).expand(inv * b)
+	for s in sim.squad_n:
+		if sim.squad_alive[s] == 0 or sim.squad_team[s] != PLAYER_TEAM:
+			continue
+		for id in sim.squad_members[s]:
+			if sim.alive[id] == 1 and r.has_point(view.foot_of(id)):
+				view.selected[s] = true
+				break
+
+
+func _select_all() -> void:
+	view.selected = {}
+	for s in sim.squad_n:
+		if sim.squad_alive[s] == 1 and sim.squad_team[s] == PLAYER_TEAM:
+			view.selected[s] = true
+
+
+# 右クリック：敵の上なら攻撃、地面なら移動（いくつか選んでいれば横に並べて行き先をずらす）
+func _command(wp: Vector2) -> void:
+	if view.selected.is_empty():
+		return
+	var ids: Array = view.selected.keys()
+	ids.sort()
+	var enemy := _unit_at(wp, 1 - PLAYER_TEAM)
+	if enemy >= 0:
+		for sid in ids:
+			sim.order_attack(sid, sim.squad_of[enemy])
+		return
+	var p: Vector2 = view.screen_to_map(wp)
+	p = Vector2(clampf(p.x, 0.5, sim.map.width - 0.5), clampf(p.y, 0.5, sim.map.height - 0.5))
+	# 選んだ部隊の重心から見た向きに対して、横に並べる
+	var center := Vector2.ZERO
+	for sid in ids:
+		center += sim.pos[sim.squad_leader[sid]]
+	center /= ids.size()
+	var dir := (p - center).normalized() if p.distance_to(center) > 0.1 else Vector2.RIGHT
+	var side := Vector2(-dir.y, dir.x)
+	for i in ids.size():
+		var off_i := (i - (ids.size() - 1) * 0.5) * 5.0
+		var g: Vector2 = p + side * off_i
+		g = Vector2(clampf(g.x, 0.5, sim.map.width - 0.5), clampf(g.y, 0.5, sim.map.height - 0.5))
+		sim.order_move(ids[i], g)

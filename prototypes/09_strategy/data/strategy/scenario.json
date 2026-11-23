@@ -1,0 +1,834 @@
+{
+ "format": "vahren-strategy",
+ "version": 1,
+ "name": "試作：四つの国",
+ "map_image": "strategy/world.png",
+ "start": {
+  "year": 1,
+  "month": 3
+ },
+ "bases": [
+  {
+   "id": "b01",
+   "name": "アルデン城",
+   "x": 300,
+   "y": 230,
+   "kind": "castle",
+   "region": "north",
+   "income": 140,
+   "tags": [
+    "school"
+   ],
+   "maps": {
+    "default": "maps/st_castle.json",
+    "winter": "maps/st_castle_winter.json"
+   },
+   "owner": "blue"
+  },
+  {
+   "id": "b02",
+   "name": "ノルト村",
+   "x": 160,
+   "y": 380,
+   "kind": "town",
+   "region": "north",
+   "income": 60,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_field.json",
+    "winter": "maps/st_field_winter.json"
+   },
+   "owner": "blue"
+  },
+  {
+   "id": "b03",
+   "name": "白樺の砦",
+   "x": 450,
+   "y": 380,
+   "kind": "fort",
+   "region": "north",
+   "income": 70,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_castle.json",
+    "winter": "maps/st_castle_winter.json"
+   },
+   "owner": "blue"
+  },
+  {
+   "id": "b15",
+   "name": "雪原の砦",
+   "x": 760,
+   "y": 170,
+   "kind": "fort",
+   "region": "north",
+   "income": 70,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_castle.json",
+    "winter": "maps/st_castle_winter.json"
+   },
+   "owner": "wild"
+  },
+  {
+   "id": "b04",
+   "name": "カルム城",
+   "x": 1230,
+   "y": 250,
+   "kind": "castle",
+   "region": "east",
+   "income": 140,
+   "tags": [
+    "school"
+   ],
+   "maps": {
+    "default": "maps/st_castle.json",
+    "winter": "maps/st_castle_winter.json"
+   },
+   "owner": "red"
+  },
+  {
+   "id": "b05",
+   "name": "鉄の町",
+   "x": 1050,
+   "y": 390,
+   "kind": "town",
+   "region": "east",
+   "income": 110,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_field.json",
+    "winter": "maps/st_field_winter.json"
+   },
+   "owner": "red"
+  },
+  {
+   "id": "b06",
+   "name": "東の港",
+   "x": 1360,
+   "y": 500,
+   "kind": "town",
+   "region": "east",
+   "income": 100,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_field.json",
+    "winter": "maps/st_field_winter.json"
+   },
+   "owner": "red"
+  },
+  {
+   "id": "b16",
+   "name": "浜の村",
+   "x": 1150,
+   "y": 700,
+   "kind": "town",
+   "region": "east",
+   "income": 60,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_field.json",
+    "winter": "maps/st_field_winter.json"
+   },
+   "owner": ""
+  },
+  {
+   "id": "b07",
+   "name": "リーフ城",
+   "x": 780,
+   "y": 900,
+   "kind": "castle",
+   "region": "south",
+   "income": 140,
+   "tags": [
+    "school"
+   ],
+   "maps": {
+    "default": "maps/st_castle.json",
+    "winter": "maps/st_castle_winter.json"
+   },
+   "owner": "green"
+  },
+  {
+   "id": "b08",
+   "name": "麦の町",
+   "x": 560,
+   "y": 790,
+   "kind": "town",
+   "region": "south",
+   "income": 110,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_field.json",
+    "winter": "maps/st_field_winter.json"
+   },
+   "owner": "green"
+  },
+  {
+   "id": "b09",
+   "name": "湖畔の町",
+   "x": 990,
+   "y": 860,
+   "kind": "town",
+   "region": "south",
+   "income": 90,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_field.json",
+    "winter": "maps/st_field_winter.json"
+   },
+   "owner": "green"
+  },
+  {
+   "id": "b10",
+   "name": "夜霧城",
+   "x": 210,
+   "y": 820,
+   "kind": "castle",
+   "region": "west",
+   "income": 130,
+   "tags": [
+    "school"
+   ],
+   "maps": {
+    "default": "maps/st_castle.json",
+    "winter": "maps/st_castle_winter.json"
+   },
+   "owner": "purple"
+  },
+  {
+   "id": "b11",
+   "name": "沼の村",
+   "x": 360,
+   "y": 640,
+   "kind": "town",
+   "region": "west",
+   "income": 60,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_field.json",
+    "winter": "maps/st_field_winter.json"
+   },
+   "owner": "purple"
+  },
+  {
+   "id": "b12",
+   "name": "世界樹の森",
+   "x": 760,
+   "y": 560,
+   "kind": "forest",
+   "region": "center",
+   "income": 50,
+   "tags": [
+    "griffin_nest"
+   ],
+   "maps": {
+    "default": "maps/st_field.json",
+    "winter": "maps/st_field_winter.json"
+   },
+   "owner": "wild"
+  },
+  {
+   "id": "b13",
+   "name": "峠の関所",
+   "x": 600,
+   "y": 420,
+   "kind": "fort",
+   "region": "center",
+   "income": 70,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_castle.json",
+    "winter": "maps/st_castle_winter.json"
+   },
+   "owner": ""
+  },
+  {
+   "id": "b14",
+   "name": "古城跡",
+   "x": 920,
+   "y": 520,
+   "kind": "ruin",
+   "region": "center",
+   "income": 40,
+   "tags": [
+    "ruins"
+   ],
+   "maps": {
+    "default": "maps/st_field.json",
+    "winter": "maps/st_field_winter.json"
+   },
+   "owner": "wild"
+  }
+ ],
+ "roads": [
+  [
+   "b01",
+   "b02"
+  ],
+  [
+   "b01",
+   "b03"
+  ],
+  [
+   "b01",
+   "b15"
+  ],
+  [
+   "b02",
+   "b11"
+  ],
+  [
+   "b03",
+   "b13"
+  ],
+  [
+   "b15",
+   "b13"
+  ],
+  [
+   "b15",
+   "b05"
+  ],
+  [
+   "b04",
+   "b05"
+  ],
+  [
+   "b04",
+   "b06"
+  ],
+  [
+   "b05",
+   "b14"
+  ],
+  [
+   "b06",
+   "b16"
+  ],
+  [
+   "b05",
+   "b16"
+  ],
+  [
+   "b07",
+   "b08"
+  ],
+  [
+   "b07",
+   "b09"
+  ],
+  [
+   "b09",
+   "b16"
+  ],
+  [
+   "b08",
+   "b11"
+  ],
+  [
+   "b08",
+   "b12"
+  ],
+  [
+   "b12",
+   "b13"
+  ],
+  [
+   "b12",
+   "b14"
+  ],
+  [
+   "b12",
+   "b09"
+  ],
+  [
+   "b10",
+   "b11"
+  ],
+  [
+   "b10",
+   "b08"
+  ],
+  [
+   "b11",
+   "b13"
+  ],
+  [
+   "b14",
+   "b16"
+  ]
+ ],
+ "factions": [
+  {
+   "id": "blue",
+   "name": "アルデン王国",
+   "color": "#3b6fd8",
+   "initiative": 62,
+   "money": 600,
+   "player": true,
+   "capital": "b01"
+  },
+  {
+   "id": "red",
+   "name": "カルム帝国",
+   "color": "#d84a3b",
+   "initiative": 70,
+   "money": 600,
+   "capital": "b04"
+  },
+  {
+   "id": "green",
+   "name": "リーフ同盟",
+   "color": "#3fa64a",
+   "initiative": 55,
+   "money": 600,
+   "capital": "b07"
+  },
+  {
+   "id": "purple",
+   "name": "夜霧の国",
+   "color": "#8a4fc8",
+   "initiative": 66,
+   "money": 500,
+   "capital": "b10"
+  },
+  {
+   "id": "wild",
+   "name": "魔物",
+   "color": "#7a7a7a",
+   "neutral": true,
+   "money": 0
+  }
+ ],
+ "persons": [
+  {
+   "id": "p01",
+   "name": "イロロ",
+   "faction": "blue",
+   "base": "b01",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 10,
+   "level": 2,
+   "skills": [
+    "command"
+   ],
+   "cost": 0
+  },
+  {
+   "id": "p02",
+   "name": "ユトノハ",
+   "faction": "blue",
+   "base": "b02",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 8,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "p03",
+   "name": "ジノミ",
+   "faction": "blue",
+   "base": "b03",
+   "leader": "knight",
+   "troop": "archer",
+   "troops": 8,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0
+  },
+  {
+   "id": "p04",
+   "name": "オラカ",
+   "faction": "blue",
+   "base": "b01",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 8,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "p05",
+   "name": "ルジクロ",
+   "faction": "blue",
+   "base": "b02",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 8,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "p06",
+   "name": "ジノジア",
+   "faction": "blue",
+   "base": "b03",
+   "leader": "knight",
+   "troop": "archer",
+   "troops": 8,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0
+  },
+  {
+   "id": "p07",
+   "name": "カルルト",
+   "faction": "red",
+   "base": "b04",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 10,
+   "level": 2,
+   "skills": [
+    "command"
+   ],
+   "cost": 0
+  },
+  {
+   "id": "p08",
+   "name": "ジア",
+   "faction": "red",
+   "base": "b05",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 8,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "p09",
+   "name": "ヴロユ",
+   "faction": "red",
+   "base": "b06",
+   "leader": "knight",
+   "troop": "archer",
+   "troops": 8,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0
+  },
+  {
+   "id": "p10",
+   "name": "ハセ",
+   "faction": "red",
+   "base": "b04",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 8,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "p11",
+   "name": "オスアカ",
+   "faction": "red",
+   "base": "b05",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 8,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "p12",
+   "name": "リナイ",
+   "faction": "red",
+   "base": "b06",
+   "leader": "knight",
+   "troop": "archer",
+   "troops": 8,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0
+  },
+  {
+   "id": "p13",
+   "name": "リヴ",
+   "faction": "green",
+   "base": "b07",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 10,
+   "level": 2,
+   "skills": [
+    "command"
+   ],
+   "cost": 0
+  },
+  {
+   "id": "p14",
+   "name": "ハオ",
+   "faction": "green",
+   "base": "b08",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 8,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "p15",
+   "name": "カユ",
+   "faction": "green",
+   "base": "b09",
+   "leader": "knight",
+   "troop": "archer",
+   "troops": 8,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0
+  },
+  {
+   "id": "p16",
+   "name": "クミ",
+   "faction": "green",
+   "base": "b07",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 8,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "p17",
+   "name": "クカア",
+   "faction": "green",
+   "base": "b08",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 8,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "p18",
+   "name": "アトトル",
+   "faction": "green",
+   "base": "b09",
+   "leader": "knight",
+   "troop": "archer",
+   "troops": 8,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0
+  },
+  {
+   "id": "p19",
+   "name": "ククナ",
+   "faction": "purple",
+   "base": "b10",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 10,
+   "level": 2,
+   "skills": [
+    "command"
+   ],
+   "cost": 0
+  },
+  {
+   "id": "p20",
+   "name": "ユト",
+   "faction": "purple",
+   "base": "b11",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 8,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "p21",
+   "name": "リヴカオ",
+   "faction": "purple",
+   "base": "b10",
+   "leader": "knight",
+   "troop": "archer",
+   "troops": 8,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0
+  },
+  {
+   "id": "p22",
+   "name": "アナミ",
+   "faction": "purple",
+   "base": "b11",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 8,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "p23",
+   "name": "セミ",
+   "faction": "purple",
+   "base": "b10",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 8,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "p24",
+   "name": "ルロ",
+   "faction": "purple",
+   "base": "b11",
+   "leader": "knight",
+   "troop": "archer",
+   "troops": 8,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0
+  },
+  {
+   "id": "m01",
+   "name": "グリフォンの群れ",
+   "faction": "wild",
+   "base": "b12",
+   "leader": "griffin",
+   "troop": "griffin",
+   "troops": 8,
+   "level": 2,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "m02",
+   "name": "森の番人",
+   "faction": "wild",
+   "base": "b12",
+   "leader": "griffin",
+   "troop": "griffin",
+   "troops": 6,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "m03",
+   "name": "古城の巨人",
+   "faction": "wild",
+   "base": "b14",
+   "leader": "boss",
+   "troop": "soldier",
+   "troops": 0,
+   "level": 3,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "m04",
+   "name": "雪原の狼騎兵",
+   "faction": "wild",
+   "base": "b15",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 10,
+   "level": 2,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "p25",
+   "name": "ノイト",
+   "faction": "",
+   "base": "b13",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 0,
+   "level": 1,
+   "skills": [],
+   "cost": 150
+  },
+  {
+   "id": "p26",
+   "name": "ハトラ",
+   "faction": "",
+   "base": "b13",
+   "leader": "knight",
+   "troop": "archer",
+   "troops": 0,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 150
+  },
+  {
+   "id": "p27",
+   "name": "クミク",
+   "faction": "",
+   "base": "b16",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 0,
+   "level": 1,
+   "skills": [
+    "command"
+   ],
+   "cost": 150
+  },
+  {
+   "id": "p28",
+   "name": "トアリ",
+   "faction": "",
+   "base": "b06",
+   "leader": "knight",
+   "troop": "archer",
+   "troops": 0,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 150
+  },
+  {
+   "id": "p29",
+   "name": "オアトノ",
+   "faction": "",
+   "base": "b09",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 0,
+   "level": 1,
+   "skills": [
+    "beast_tamer"
+   ],
+   "cost": 150
+  }
+ ]
+}

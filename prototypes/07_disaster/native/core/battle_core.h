@@ -1,0 +1,200 @@
+// 戦闘の計算の中心（C++）。Godot に頼らない普通の C++ で書く。
+// Godot とのつなぎ役は native/godot/ にあり、この中身を呼ぶだけ。
+//
+// 守ること
+//  - 同じ地図・同じ配置・同じ命令・同じ乱数の種なら、どの PC でも同じ結果になる
+//      ・乱数は自前の PCG32 だけを使う
+//      ・ユニット・部隊はいつも番号（id）の順に処理する
+//      ・組み立てるときに浮動小数点の最適化（-ffast-math、FMA の自動使用）を切る（SConstruct）
+//  - 位置はマス単位（1マス = 1.0）。高さは整数（0〜255）
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace vx {
+
+struct Vec2 {
+	float x = 0.0f;
+	float y = 0.0f;
+	Vec2() = default;
+	Vec2(float p_x, float p_y) : x(p_x), y(p_y) {}
+	Vec2 operator+(const Vec2 &o) const { return Vec2(x + o.x, y + o.y); }
+	Vec2 operator-(const Vec2 &o) const { return Vec2(x - o.x, y - o.y); }
+	Vec2 operator*(float s) const { return Vec2(x * s, y * s); }
+	Vec2 operator/(float s) const { return Vec2(x / s, y / s); }
+	float length_sq() const { return x * x + y * y; }
+	float length() const;
+	float distance_to(const Vec2 &o) const { return (*this - o).length(); }
+	Vec2 normalized() const;
+};
+
+// 乱数（PCG32）。どの PC でも同じ列になる
+struct Rng {
+	uint64_t state = 0x853c49e6748fea9bULL;
+	uint64_t inc = 0xda3e39cb94b95bdbULL;
+	void seed(uint64_t s);
+	uint32_t next_u32();
+	float randf();                        // 0 以上 1 未満
+	float range(float a, float b) { return a + (b - a) * randf(); }
+};
+
+struct UnitType {
+	float hp = 1, atk = 1, def = 0, reach = 0.3f, cooldown = 1, speed = 1, radius = 0.5f;
+	bool ranged = false;
+	bool fly = false;
+};
+
+struct Zone {
+	int shape = 0;                        // 0 = 円、1 = 四角
+	float cx = 0, cy = 0, r = 0;          // 円
+	int x0 = 0, y0 = 0, x1 = 0, y1 = 0;   // 四角（両端のマスを含む）
+	uint32_t effect_bit = 0;
+};
+
+// 時間つきの当たり判定（災害ギミックなど）。t0 刻み目から t1 刻み目の手前まで有効。
+// 中にいるユニットは、毎秒 dps のダメージを受け、push（マス/秒）の向きに押し流される
+struct Hazard {
+	int shape = 0;                        // 0 = 円、1 = 四角
+	float cx = 0, cy = 0, r = 0;
+	int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+	int t0 = 0, t1 = 0;
+	float dps = 0;
+	Vec2 push;
+	bool hit_fly = false;                 // 飛んでいるユニットにも当たるか
+};
+
+struct Rules {
+	int tick_rate = 30;
+	int max_step = 6;
+	int uphill_cost = 2;
+	float uphill_speed = 0.7f;
+	float downhill_speed = 1.1f;
+	int melee_max_height_diff = 16;
+	float high_ground_damage_per_step = 0.012f;
+	int high_ground_damage_max_steps = 25;
+	float ranged_range_per_step = 0.06f;
+	float damage_random = 0.1f;
+	int retarget_interval_ticks = 10;
+	float engage_radius = 5.0f;
+	int time_limit_ticks = 9000;
+};
+
+struct Unit {
+	int id = 0, team = 0, type = 0, squad = -1;
+	Vec2 pos, facing{1, 0}, slot;         // slot = 隊列の中の位置（x = 前後、y = 左右）
+	float hp = 1, max_hp = 1, cooldown = 0, radius = 0.5f;
+	bool alive = true, fly = false;
+	int target = -1, next_search = 0, h = 0;
+	uint32_t effects = 0;                 // 今かかっている効果（ビット）
+};
+
+enum Order { ORDER_NONE = 0, ORDER_MOVE = 1, ORDER_ATTACK = 2 };
+
+struct Squad {
+	int id = 0, team = 0, leader = -1;
+	std::vector<int> members;             // 隊長も含む（id の順）
+	Vec2 facing{1, 0}, goal;
+	int order = ORDER_NONE, target_squad = -1;
+	std::vector<Vec2> path;
+	int path_i = 0, path_tick = -1000;
+	bool manual = false, alive = true;
+};
+
+// 表示側へ渡す「この刻みに起きたこと」
+enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3 };
+struct Event {
+	int type = 0, a = 0, b = 0, flags = 0;   // HIT: a=攻撃した b=された flags=1:飛び道具 2:高所  DEATH: a  PROMOTE: a=部隊 b=新しい隊長  HAZARD: b=受けた value=ダメージ
+	float value = 0;
+};
+
+class Battle {
+public:
+	// ---- 準備 ----
+	void set_map(int w, int h, const std::vector<int> &heights, const std::vector<uint8_t> &walk,
+			const std::vector<int> &move_cost, const std::vector<uint32_t> &terrain_effects);
+	void add_zone(const Zone &z) { zones.push_back(z); }
+	void add_hazard(const Hazard &hz) { hazards.push_back(hz); }
+	void set_rules(const Rules &r) { rules = r; }
+	int add_unit_type(const UnitType &t);
+	void begin(uint64_t seed);
+	int add_squad(int team, int leader_type, Vec2 pos, Vec2 facing);
+	void add_troops(int squad, const std::vector<int> &types);   // 隊列を組んで兵を並べる
+	void finish_setup();
+
+	// ---- 進める ----
+	void step();
+	// 戦闘の途中で地形を変える（氾濫・土砂崩れなど）。cells はマスの番号。
+	// 道の下ごしらえを作り直し、部隊の道を引き直させる
+	void set_cells(const std::vector<int> &cells, const std::vector<int> &heights, const std::vector<uint8_t> &walk,
+			const std::vector<int> &move_cost, const std::vector<uint32_t> &terrain_effects);
+	void order_move(int squad, Vec2 p);
+	void order_attack(int squad, int target);
+	bool auto_team[2] = {true, true};     // CPU が命令を出す陣営
+
+	// ---- 状態（表示側が読む） ----
+	std::vector<Unit> units;
+	std::vector<Squad> squads;
+	std::vector<Event> events;
+	int tick = 0;
+	int winner = -1;                      // -1:続行中 0:青の勝ち 1:赤の勝ち 2:時間切れ
+	int alive_count(int team) const;
+	std::string checksum() const;
+	std::vector<Vec2> find_path(int sx, int sy, int gx, int gy, bool fly);
+
+	// 測定用（マイクロ秒の合計）：グリッド・部隊・ユニット・押し合い
+	double prof[4] = {0, 0, 0, 0};
+
+private:
+	int W = 0, H = 0;
+	std::vector<int> hts, move_cost;
+	std::vector<uint8_t> walk;
+	std::vector<uint32_t> terrain_fx;
+	std::vector<Zone> zones;
+	std::vector<Hazard> hazards;
+	std::vector<UnitType> types;
+	Rules rules;
+	Rng rng;
+	float dt = 1.0f / 30.0f;
+
+	// 空間グリッド（1マス = 1区画）
+	std::vector<int> head, next;
+	// 道探しの下ごしらえ（マスごと8方向の「入って来られるマス」と重さ）
+	std::vector<int> in_nb[2], in_cost[2];
+	std::vector<int> a_g, a_next, a_seen;
+	int a_stamp = 0;
+	std::vector<int64_t> heap;
+
+	int cidx(Vec2 p) const;
+	bool in_map(Vec2 p) const { return p.x >= 0 && p.y >= 0 && p.x < W && p.y < H; }
+	bool ok(int a, int b, bool fly) const;
+	bool can_step(int ax, int ay, int bx, int by, bool fly) const;
+	void build_edges(int fly);
+	uint32_t effects_at(Vec2 p, bool fly) const;
+	std::vector<Vec2> formation(int n) const;
+	Vec2 slot_world(const Squad &sq, Vec2 leader_pos, Vec2 slot) const;
+	void build_grid();
+	int nearest_enemy(const Unit &u, float r) const;
+	void update_squad(Squad &sq);
+	void promote(Squad &sq);
+	void make_path(Squad &sq, const Unit &leader);
+	Vec2 leader_goal(Squad &sq, const Unit &leader);
+	void update_unit(Unit &u);
+	bool can_attack(const Unit &u, const Unit &o) const;
+	void attack(Unit &u, Unit &o);
+	void move_to(Unit &u, Vec2 goal, float mult);
+	void separate();
+	void push_pair(Unit &a, Unit &b);
+	void try_move(Unit &u, Vec2 p);
+	void apply_hazards();
+	void kill(Unit &o);
+	void check_end();
+	int add_unit(Squad &sq, int type, Vec2 p);
+	void heap_push(int64_t v);
+	int64_t heap_pop();
+	int octile(int a, int b) const;
+	int nearest_open(int c, bool fly) const;
+};
+
+} // namespace vx

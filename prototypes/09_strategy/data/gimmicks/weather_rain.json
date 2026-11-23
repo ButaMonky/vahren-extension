@@ -1,0 +1,47 @@
+{
+ "format": "vahren-gimmick",
+ "version": 1,
+ "name": "天気：雨",
+ "start": {
+  "type": "time",
+  "t": 0
+ },
+ "tracks": [
+  {
+   "type": "rain",
+   "keys": [
+    [
+     0,
+     0.6
+    ]
+   ]
+  },
+  {
+   "type": "screen",
+   "darken": [
+    [
+     0,
+     0.22
+    ]
+   ],
+   "tint": [
+    [
+     0,
+     "#c8d4ec"
+    ]
+   ]
+  },
+  {
+   "type": "sound",
+   "at": 0,
+   "loop": true,
+   "sound": "rain_loop",
+   "volume": [
+    [
+     0,
+     -14
+    ]
+   ]
+  }
+ ]
+}

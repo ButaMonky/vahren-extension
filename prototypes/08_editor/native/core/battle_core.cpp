@@ -1,0 +1,906 @@
+// 戦闘の計算の中心（C++）。考え方は試作05の battle_sim.gd と同じ（説明はそちらと README も参照）。
+#include "battle_core.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+
+namespace vx {
+
+static const int INF_I = 1 << 29;
+
+float Vec2::length() const { return std::sqrt(x * x + y * y); }
+
+Vec2 Vec2::normalized() const {
+	float l = length();
+	if (l <= 0.0f) {
+		return Vec2(0, 0);
+	}
+	return Vec2(x / l, y / l);
+}
+
+// ---- 乱数（PCG32） ----
+void Rng::seed(uint64_t s) {
+	state = 0;
+	inc = (s << 1u) | 1u;
+	next_u32();
+	state += 0x853c49e6748fea9bULL + s;
+	next_u32();
+}
+
+uint32_t Rng::next_u32() {
+	uint64_t old = state;
+	state = old * 6364136223846793005ULL + inc;
+	uint32_t xorshifted = (uint32_t)(((old >> 18u) ^ old) >> 27u);
+	uint32_t rot = (uint32_t)(old >> 59u);
+	return (xorshifted >> rot) | (xorshifted << ((-rot) & 31));
+}
+
+float Rng::randf() {
+	return (float)(next_u32() >> 8) * (1.0f / 16777216.0f);
+}
+
+static double now_us() {
+	return (double)std::chrono::duration_cast<std::chrono::microseconds>(
+			std::chrono::steady_clock::now().time_since_epoch())
+			.count();
+}
+
+// ---- 準備 ----
+void Battle::set_map(int w, int h, const std::vector<int> &heights, const std::vector<uint8_t> &p_walk,
+		const std::vector<int> &p_move_cost, const std::vector<uint32_t> &terrain_effects) {
+	W = w;
+	H = h;
+	hts = heights;
+	walk = p_walk;
+	move_cost = p_move_cost;
+	terrain_fx = terrain_effects;
+	zones.clear();
+}
+
+int Battle::add_unit_type(const UnitType &t) {
+	types.push_back(t);
+	return (int)types.size() - 1;
+}
+
+void Battle::begin(uint64_t seed) {
+	rng.seed(seed);
+	dt = 1.0f / (float)rules.tick_rate;
+	units.clear();
+	squads.clear();
+	events.clear();
+	tick = 0;
+	winner = -1;
+	for (double &p : prof) {
+		p = 0;
+	}
+}
+
+int Battle::add_unit(Squad &sq, int type, Vec2 p) {
+	const UnitType &t = types[type];
+	Unit u;
+	u.id = (int)units.size();
+	u.team = sq.team;
+	u.type = type;
+	u.squad = sq.id;
+	u.pos = p;
+	u.hp = t.hp;
+	u.max_hp = t.hp;
+	u.radius = t.radius;
+	u.fly = t.fly;
+	u.cooldown = rng.range(0.0f, t.cooldown);
+	u.facing = sq.facing;
+	u.next_search = u.id % std::max(1, rules.retarget_interval_ticks);
+	sq.members.push_back(u.id);
+	units.push_back(u);
+	return u.id;
+}
+
+int Battle::add_squad(int team, int leader_type, Vec2 pos, Vec2 facing) {
+	Squad sq;
+	sq.id = (int)squads.size();
+	sq.team = team;
+	sq.facing = facing.normalized();
+	squads.push_back(sq);
+	Squad &s = squads.back();
+	s.leader = add_unit(s, leader_type, pos);
+	return s.id;
+}
+
+void Battle::add_troops(int squad, const std::vector<int> &troop_types) {
+	Squad &sq = squads[squad];
+	Vec2 lp = units[sq.leader].pos;
+	std::vector<Vec2> slots = formation((int)troop_types.size(), sq.form);
+	for (size_t i = 0; i < troop_types.size(); i++) {
+		int id = add_unit(sq, troop_types[i], lp);
+		Unit &u = units[id];
+		u.slot = slots[i];
+		Vec2 p = slot_world(sq, lp, u.slot);
+		u.pos = in_map(p) ? p : lp;
+	}
+}
+
+void Battle::finish_setup() {
+	head.assign(W * H, -1);
+	next.assign(units.size(), -1);
+	for (Unit &u : units) {
+		u.effects = effects_at(u.pos, u.fly);
+	}
+	build_edges(0);
+	build_edges(1);
+	a_g.assign(W * H, 0);
+	a_next.assign(W * H, -1);
+	a_seen.assign(W * H, 0);
+}
+
+// 兵 n 人の隊列（隊長の後ろに、横 cols 人 × 何列か）
+std::vector<Vec2> Battle::formation(int n, int kind) const {
+	std::vector<Vec2> out;
+	if (n <= 0) {
+		return out;
+	}
+	if (kind == 1) {
+		// 横一列：隊長の右・左・右…と交互に並ぶ
+		for (int i = 0; i < n; i++) {
+			int k = i / 2 + 1;
+			out.emplace_back(0.0f, (i % 2 == 0 ? 1.0f : -1.0f) * k * 1.05f);
+		}
+		return out;
+	}
+	int cols = std::clamp((int)std::ceil(std::sqrt(n * 1.6)), 1, 6);
+	const float sp = 1.05f;
+	for (int i = 0; i < n; i++) {
+		int row = i / cols;
+		int col = i % cols;
+		int in_row = std::min(cols, n - row * cols);
+		out.emplace_back(-1.1f - row * sp, (col - (in_row - 1) * 0.5f) * sp);
+	}
+	return out;
+}
+
+Vec2 Battle::slot_world(const Squad &sq, Vec2 leader_pos, Vec2 slot) const {
+	Vec2 f = sq.facing;
+	Vec2 side(-f.y, f.x);
+	return leader_pos + f * slot.x + side * slot.y;
+}
+
+// ---- 命令 ----
+void Battle::order_move(int squad, Vec2 p) {
+	Squad &sq = squads[squad];
+	sq.manual = true;
+	sq.order = ORDER_MOVE;
+	sq.goal = p;
+	sq.target_squad = -1;
+	sq.path_tick = -1000;
+}
+
+void Battle::order_attack(int squad, int target) {
+	Squad &sq = squads[squad];
+	sq.manual = true;
+	sq.order = ORDER_ATTACK;
+	sq.target_squad = target;
+	sq.path_tick = -1000;
+}
+
+// ---- 地図の下調べ ----
+int Battle::cidx(Vec2 p) const {
+	int x = std::clamp((int)p.x, 0, W - 1);
+	int y = std::clamp((int)p.y, 0, H - 1);
+	return y * W + x;
+}
+
+bool Battle::ok(int a, int b, bool fly) const {
+	if (fly) {
+		return true;
+	}
+	return walk[b] == 1 && std::abs(hts[b] - hts[a]) <= rules.max_step;
+}
+
+bool Battle::can_step(int ax, int ay, int bx, int by, bool fly) const {
+	if (bx < 0 || by < 0 || bx >= W || by >= H) {
+		return false;
+	}
+	return ok(ay * W + ax, by * W + bx, fly);
+}
+
+static const int DIRS[8][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } };
+
+void Battle::build_edges(int fly) {
+	std::vector<int> &nb = in_nb[fly];
+	std::vector<int> &cost = in_cost[fly];
+	nb.assign(W * H * 8, -1);
+	cost.assign(W * H * 8, 0);
+	for (int i = 0; i < W * H; i++) {
+		int cx = i % W, cy = i / W;
+		for (int k = 0; k < 8; k++) {
+			int dx = DIRS[k][0], dy = DIRS[k][1];
+			int fx = cx - dx, fy = cy - dy;   // from から c へ進む
+			if (fx < 0 || fy < 0 || fx >= W || fy >= H || !can_step(fx, fy, cx, cy, fly)) {
+				continue;
+			}
+			bool diag = dx != 0 && dy != 0;
+			if (diag && (!can_step(fx, fy, fx + dx, fy, fly) || !can_step(fx, fy, fx, fy + dy, fly))) {
+				continue;
+			}
+			int base = fly ? 10 : move_cost[i];
+			int c = base * (diag ? 14 : 10) / 10;
+			if (!fly) {
+				int up = hts[i] - hts[fy * W + fx];
+				if (up > 0) {
+					c += rules.uphill_cost * up;
+				}
+			}
+			nb[i * 8 + k] = fy * W + fx;
+			cost[i * 8 + k] = c;
+		}
+	}
+}
+
+uint32_t Battle::effects_at(Vec2 p, bool fly) const {
+	uint32_t out = 0;
+	if (!fly && in_map(p)) {
+		out |= terrain_fx[cidx(p)];
+	}
+	for (const Zone &z : zones) {
+		bool in = false;
+		if (z.shape == 0) {
+			in = p.distance_to(Vec2(z.cx, z.cy)) <= z.r;
+		} else {
+			in = p.x >= z.x0 && p.y >= z.y0 && p.x < z.x1 + 1 && p.y < z.y1 + 1;
+		}
+		if (in) {
+			out |= z.effect_bit;
+		}
+	}
+	return out;
+}
+
+// ---- 1刻み ----
+void Battle::step() {
+	events.clear();
+	if (winner != -1) {
+		return;
+	}
+	tick++;
+	double t0 = now_us();
+	build_grid();
+	double t1 = now_us();
+	for (Squad &sq : squads) {
+		if (sq.alive) {
+			update_squad(sq);
+		}
+	}
+	double t2 = now_us();
+	for (Unit &u : units) {
+		if (u.alive) {
+			update_unit(u);
+		}
+	}
+	double t3 = now_us();
+	separate();
+	apply_hazards();
+	double t4 = now_us();
+	prof[0] += t1 - t0;
+	prof[1] += t2 - t1;
+	prof[2] += t3 - t2;
+	prof[3] += t4 - t3;
+	if (tick % 10 == 0) {
+		for (Unit &u : units) {
+			if (u.alive) {
+				u.effects = effects_at(u.pos, u.fly);
+			}
+		}
+	}
+	check_end();
+}
+
+void Battle::build_grid() {
+	std::fill(head.begin(), head.end(), -1);
+	for (int i = (int)units.size() - 1; i >= 0; i--) {   // 逆順に入れると、区画の中は id の小さい順に並ぶ
+		Unit &u = units[i];
+		if (!u.alive) {
+			continue;
+		}
+		int g = cidx(u.pos);
+		next[i] = head[g];
+		head[g] = i;
+		u.h = hts[g];
+	}
+}
+
+int Battle::nearest_enemy(const Unit &u, float r) const {
+	int best = -1;
+	float best_d = r;
+	int g0x = std::clamp((int)(u.pos.x - r), 0, W - 1);
+	int g1x = std::clamp((int)(u.pos.x + r), 0, W - 1);
+	int g0y = std::clamp((int)(u.pos.y - r), 0, H - 1);
+	int g1y = std::clamp((int)(u.pos.y + r), 0, H - 1);
+	for (int gy = g0y; gy <= g1y; gy++) {
+		for (int gx = g0x; gx <= g1x; gx++) {
+			int i = head[gy * W + gx];
+			while (i >= 0) {
+				const Unit &o = units[i];
+				if (o.team != u.team && (!o.fixed || o.auto_target)) {
+					float d = u.pos.distance_to(o.pos) - o.radius - u.radius;
+					if (d < best_d || (d == best_d && best >= 0 && o.id < best)) {
+						best_d = d;
+						best = o.id;
+					}
+				}
+				i = next[i];
+			}
+		}
+	}
+	return best;
+}
+
+// ---- 部隊 ----
+void Battle::update_squad(Squad &sq) {
+	if (!units[sq.leader].alive) {
+		promote(sq);
+		if (!sq.alive) {
+			return;
+		}
+	}
+	const Unit &leader = units[sq.leader];
+	if (leader.fixed) {
+		return;   // 建物の部隊は何もしない
+	}
+	// CPU の部隊は、ときどき一番近い敵の部隊を選び直す
+	if (auto_team[sq.team] && !sq.manual && !sq.hold && (tick + sq.id * 7) % 60 == 1) {
+		int best = -1;
+		float best_d = 1e30f;
+		for (const Squad &o : squads) {
+			if (!o.alive || o.team == sq.team) {
+				continue;
+			}
+			const Unit &ol = units[o.leader];
+			if (ol.fixed && !ol.auto_target) {
+				continue;   // 狙わない建物
+			}
+			float d = (leader.pos - units[o.leader].pos).length_sq();
+			if (d < best_d) {
+				best_d = d;
+				best = o.id;
+			}
+		}
+		if (best >= 0 && (sq.order != ORDER_ATTACK || sq.target_squad != best)) {
+			sq.order = ORDER_ATTACK;
+			sq.target_squad = best;
+			sq.path_tick = -1000;
+		}
+	}
+	if (sq.order == ORDER_ATTACK) {
+		if (sq.target_squad < 0 || !squads[sq.target_squad].alive) {
+			sq.order = ORDER_NONE;
+			if (auto_team[sq.team]) {
+				sq.manual = false;
+			}
+			sq.path.clear();
+			return;
+		}
+		Vec2 tgt = units[squads[sq.target_squad].leader].pos;
+		if (tick - sq.path_tick > 45 + (sq.id % 15) || sq.goal.distance_to(tgt) > 4.0f) {
+			sq.goal = tgt;
+			make_path(sq, leader);
+		}
+	} else if (sq.order == ORDER_MOVE) {
+		if (sq.path_tick < 0) {
+			make_path(sq, leader);
+		}
+	}
+}
+
+void Battle::promote(Squad &sq) {
+	for (int id : sq.members) {
+		if (!units[id].alive) {
+			continue;
+		}
+		sq.leader = id;
+		std::vector<int> rest;
+		for (int j : sq.members) {
+			if (j != id && units[j].alive) {
+				rest.push_back(j);
+			}
+		}
+		std::vector<Vec2> slots = formation((int)rest.size());
+		for (size_t k = 0; k < rest.size(); k++) {
+			units[rest[k]].slot = slots[k];
+		}
+		units[id].slot = Vec2(0, 0);
+		Event e;
+		e.type = EV_PROMOTE;
+		e.a = sq.id;
+		e.b = id;
+		events.push_back(e);
+		return;
+	}
+	sq.alive = false;
+}
+
+void Battle::make_path(Squad &sq, const Unit &leader) {
+	sq.path_tick = tick;
+	int s = cidx(leader.pos);
+	int g = cidx(sq.goal);
+	sq.path = find_path(s % W, s / W, g % W, g / W, leader.fly);
+	sq.path_i = 0;
+}
+
+Vec2 Battle::leader_goal(Squad &sq, const Unit &leader) {
+	while (sq.path_i < (int)sq.path.size() && leader.pos.distance_to(sq.path[sq.path_i]) < 0.6f) {
+		sq.path_i++;
+	}
+	if (sq.path_i < (int)sq.path.size()) {
+		return sq.path[sq.path_i];
+	}
+	return sq.goal;
+}
+
+// ---- 1体ぶんの行動 ----
+void Battle::update_unit(Unit &u) {
+	const UnitType &t = types[u.type];
+	u.cooldown = std::max(0.0f, u.cooldown - dt);
+	if (u.fixed) {
+		return;
+	}
+	Squad &sq = squads[u.squad];
+	bool is_leader = sq.leader == u.id;
+	int tgt = u.target;
+	if (tgt >= 0 && !units[tgt].alive) {
+		tgt = -1;
+		u.target = -1;
+		u.next_search = tick;      // 相手が倒れたら、すぐ次を探す
+	}
+	if (tick >= u.next_search) {
+		u.next_search = tick + rules.retarget_interval_ticks;
+		float r = rules.engage_radius + (t.ranged ? t.reach : 0.0f);
+		tgt = nearest_enemy(u, r);
+		u.target = tgt;
+	}
+	if (tgt >= 0) {
+		Unit &o = units[tgt];
+		if (can_attack(u, o)) {
+			Vec2 d = o.pos - u.pos;
+			if (d.length_sq() > 0.0f) {
+				u.facing = d.normalized();
+			}
+			if (u.cooldown <= 0.0f) {
+				attack(u, o);
+				u.cooldown = t.cooldown;
+			}
+			return;
+		}
+		if (!t.ranged) {
+			move_to(u, o.pos, 1.0f);
+			return;
+		}
+	}
+	if (is_leader) {
+		if (sq.order == ORDER_NONE) {
+			return;
+		}
+		Vec2 g = leader_goal(sq, u);
+		if (u.pos.distance_to(g) > 0.3f) {
+			Vec2 dir = (g - u.pos).normalized();
+			sq.facing = (sq.facing * 0.9f + dir * 0.1f).normalized();
+			move_to(u, g, 0.85f);
+		} else if (sq.order == ORDER_MOVE && sq.path_i >= (int)sq.path.size()) {
+			sq.order = ORDER_NONE;
+		}
+	} else {
+		const Unit &leader = units[sq.leader];
+		Vec2 slot_pos = slot_world(sq, leader.pos, u.slot);
+		float d = u.pos.distance_to(slot_pos);
+		if (d > 0.25f) {
+			move_to(u, slot_pos, d < 3.0f ? 1.0f : 1.25f);
+		}
+	}
+}
+
+bool Battle::can_attack(const Unit &u, const Unit &o) const {
+	const UnitType &t = types[u.type];
+	float gap = u.pos.distance_to(o.pos) - u.radius - o.radius;
+	int dh = u.h - o.h;
+	float reach = t.reach;
+	if (t.ranged) {
+		reach += rules.ranged_range_per_step * (float)std::max(0, dh);
+	} else if (std::abs(dh) > rules.melee_max_height_diff) {
+		return false;
+	}
+	return gap <= reach;
+}
+
+void Battle::attack(Unit &u, Unit &o) {
+	const UnitType &t = types[u.type];
+	const UnitType &ot = types[o.type];
+	int dh = std::clamp(u.h - o.h, 0, rules.high_ground_damage_max_steps);
+	float base = std::max(1.0f, t.atk - ot.def);
+	float high = 1.0f + rules.high_ground_damage_per_step * (float)dh;
+	float r = rules.damage_random;
+	float dmg = base * high * (1.0f + rng.range(-r, r));
+	o.hp -= dmg;
+	Event e;
+	e.type = EV_HIT;
+	e.a = u.id;
+	e.b = o.id;
+	e.flags = (t.ranged ? 1 : 0) | (dh > 0 ? 2 : 0);
+	e.value = dmg;
+	events.push_back(e);
+	if (o.hp <= 0.0f) {
+		kill(o);
+	}
+}
+
+void Battle::kill(Unit &o) {
+	o.alive = false;
+	o.hp = 0.0f;
+	Event d;
+	d.type = EV_DEATH;
+	d.a = o.id;
+	events.push_back(d);
+}
+
+void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std::vector<uint8_t> &p_walk,
+		const std::vector<int> &p_cost, const std::vector<uint32_t> &p_fx, const std::vector<Vec2> &positions) {
+	W = w;
+	H = h;
+	hts = heights;
+	walk = p_walk;
+	move_cost = p_cost;
+	terrain_fx = p_fx;
+	zones.clear();
+	hazards.clear();
+	for (Unit &u : units) {
+		if (u.id < (int)positions.size()) {
+			u.pos = positions[u.id];
+		}
+		u.target = -1;
+	}
+	head.assign(W * H, -1);
+	build_edges(0);
+	build_edges(1);
+	a_g.assign(W * H, 0);
+	a_next.assign(W * H, -1);
+	a_seen.assign(W * H, 0);
+	for (Squad &sq : squads) {
+		sq.path.clear();
+		sq.path_i = 0;
+		sq.path_tick = -1000;
+		if (sq.order == ORDER_MOVE) {
+			sq.order = ORDER_NONE;   // 前の地図での行き先は意味がないので取り消す
+		}
+	}
+	for (Unit &u : units) {
+		if (u.alive) {
+			u.effects = effects_at(u.pos, u.fly);
+		}
+	}
+}
+
+void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &heights, const std::vector<uint8_t> &p_walk,
+		const std::vector<int> &p_cost, const std::vector<uint32_t> &p_fx) {
+	if (cells.empty()) {
+		return;
+	}
+	for (size_t k = 0; k < cells.size(); k++) {
+		int i = cells[k];
+		if (i < 0 || i >= W * H) {
+			continue;
+		}
+		hts[i] = heights[k];
+		walk[i] = p_walk[k];
+		move_cost[i] = p_cost[k];
+		terrain_fx[i] = p_fx[k];
+	}
+	build_edges(0);   // 飛ぶユニットの道は地形で変わらない
+	for (Squad &sq : squads) {
+		if (sq.alive && sq.order != ORDER_NONE) {
+			sq.path_tick = -1000;   // 次の刻みで道を引き直す
+		}
+	}
+}
+
+// 時間つきの当たり判定。ユニットは番号の順、当たり判定は登録の順に処理する（同じ種なら同じ結果）
+void Battle::apply_hazards() {
+	for (const Hazard &hz : hazards) {
+		if (tick < hz.t0 || tick >= hz.t1) {
+			continue;
+		}
+		for (Unit &u : units) {
+			if (!u.alive || (u.fly && !hz.hit_fly)) {
+				continue;
+			}
+			bool in;
+			if (hz.shape == 0) {
+				in = (u.pos - Vec2(hz.cx, hz.cy)).length_sq() <= hz.r * hz.r;
+			} else {
+				int x = (int)std::floor(u.pos.x), y = (int)std::floor(u.pos.y);
+				in = x >= hz.x0 && x <= hz.x1 && y >= hz.y0 && y <= hz.y1;
+			}
+			if (!in) {
+				continue;
+			}
+			if (hz.push.x != 0.0f || hz.push.y != 0.0f) {
+				try_move(u, u.pos + hz.push * dt);
+			}
+			if (hz.dps > 0.0f) {
+				float dmg = hz.dps * dt;
+				u.hp -= dmg;
+				if (tick % 6 == 0) {   // 光る演出用。毎刻みだと多すぎるので間引く
+					Event e;
+					e.type = EV_HAZARD;
+					e.a = -1;
+					e.b = u.id;
+					e.value = dmg * 6.0f;
+					events.push_back(e);
+				}
+				if (u.hp <= 0.0f) {
+					kill(u);
+				}
+			}
+		}
+	}
+}
+
+void Battle::move_to(Unit &u, Vec2 goal, float mult) {
+	const UnitType &t = types[u.type];
+	Vec2 to = goal - u.pos;
+	float dist = to.length();
+	if (dist < 0.0001f) {
+		return;
+	}
+	int c = cidx(u.pos);
+	float spd = t.speed * mult;
+	if (!u.fly) {
+		spd *= 10.0f / (float)move_cost[c];
+	}
+	float step_len = std::min(dist, spd * dt);
+	Vec2 dir = to / dist;
+	u.facing = dir;
+	Vec2 np = u.pos + dir * step_len;
+	if (!in_map(np)) {
+		return;
+	}
+	int nc = cidx(np);
+	if (nc != c && !u.fly) {
+		int up = hts[nc] - hts[c];
+		if (up > 0) {
+			np = u.pos + dir * (step_len * rules.uphill_speed);
+		} else if (up < 0) {
+			np = u.pos + dir * (step_len * rules.downhill_speed);
+		}
+		nc = cidx(np);
+	}
+	if (nc == c || ok(c, nc, u.fly)) {
+		u.pos = np;
+		return;
+	}
+	// 壁沿いに滑る
+	if (std::fabs(dir.x) > 0.2f) {
+		Vec2 ap = u.pos + Vec2(dir.x > 0 ? step_len : -step_len, 0.0f);
+		int ac = cidx(ap);
+		if (in_map(ap) && (ac == c || ok(c, ac, u.fly))) {
+			u.pos = ap;
+			return;
+		}
+	}
+	if (std::fabs(dir.y) > 0.2f) {
+		Vec2 ap = u.pos + Vec2(0.0f, dir.y > 0 ? step_len : -step_len);
+		int ac = cidx(ap);
+		if (in_map(ap) && (ac == c || ok(c, ac, u.fly))) {
+			u.pos = ap;
+		}
+	}
+}
+
+// ---- 押し合い ----
+void Battle::separate() {
+	static const int FWD[4][2] = { { 1, 0 }, { -1, 1 }, { 0, 1 }, { 1, 1 } };
+	for (Unit &a : units) {
+		if (!a.alive) {
+			continue;
+		}
+		for (int j = next[a.id]; j >= 0; j = next[j]) {
+			push_pair(a, units[j]);
+		}
+		int gx = std::clamp((int)a.pos.x, 0, W - 1);
+		int gy = std::clamp((int)a.pos.y, 0, H - 1);
+		for (const auto &d : FWD) {
+			int nx = gx + d[0], ny = gy + d[1];
+			if (nx < 0 || ny >= H || nx >= W) {
+				continue;
+			}
+			for (int k = head[ny * W + nx]; k >= 0; k = next[k]) {
+				push_pair(a, units[k]);
+			}
+		}
+	}
+	// 大きいユニット（ボスなど）は隣の区画より遠くまで届くので、別に調べる
+	for (Unit &a : units) {
+		if (!a.alive || a.radius <= 1.0f) {
+			continue;
+		}
+		int reach = (int)std::ceil(a.radius * 2.0f) + 1;
+		int gx = std::clamp((int)a.pos.x, 0, W - 1);
+		int gy = std::clamp((int)a.pos.y, 0, H - 1);
+		for (int yy = std::max(0, gy - reach); yy <= std::min(H - 1, gy + reach); yy++) {
+			for (int xx = std::max(0, gx - reach); xx <= std::min(W - 1, gx + reach); xx++) {
+				if (std::abs(xx - gx) <= 1 && std::abs(yy - gy) <= 1) {
+					continue;
+				}
+				for (int j = head[yy * W + xx]; j >= 0; j = next[j]) {
+					if (j != a.id) {
+						push_pair(a, units[j]);
+					}
+				}
+			}
+		}
+	}
+}
+
+void Battle::push_pair(Unit &a, Unit &b) {
+	if (a.fly != b.fly || !a.alive || !b.alive || a.fixed || b.fixed) {
+		return;   // 建物は押し合わない（建物のマスはもともと通れない）
+	}
+	Vec2 d = b.pos - a.pos;
+	float min_d = a.radius + b.radius;
+	float ls = d.length_sq();
+	if (ls >= min_d * min_d) {
+		return;
+	}
+	float len = std::sqrt(ls);
+	Vec2 nrm = len > 0.0001f ? d / len : (a.id < b.id ? Vec2(1, 0) : Vec2(-1, 0));
+	float over = (min_d - len) * 0.5f;
+	float ra = a.radius * a.radius;
+	float rb = b.radius * b.radius;
+	float wa = rb / (ra + rb);
+	try_move(a, a.pos - nrm * (over * wa));
+	try_move(b, b.pos + nrm * (over * (1.0f - wa)));
+}
+
+void Battle::try_move(Unit &u, Vec2 p) {
+	if (!in_map(p)) {
+		return;
+	}
+	int c = cidx(u.pos);
+	int nc = cidx(p);
+	if (nc == c || ok(c, nc, u.fly)) {
+		u.pos = p;
+	}
+}
+
+void Battle::check_end() {
+	int alive[2] = { 0, 0 };
+	for (const Unit &u : units) {
+		if (u.alive && !u.fixed && u.team < 2) {
+			alive[u.team]++;   // 建物は勝ち負けに数えない
+		}
+	}
+	if (alive[0] == 0) {
+		winner = 1;
+	} else if (alive[1] == 0) {
+		winner = 0;
+	} else if (tick >= rules.time_limit_ticks) {
+		winner = 2;
+	}
+}
+
+int Battle::alive_count(int team) const {
+	int n = 0;
+	for (const Unit &u : units) {
+		if (u.alive && u.team == team && !u.fixed) {
+			n++;
+		}
+	}
+	return n;
+}
+
+std::string Battle::checksum() const {
+	// 位置と体力を細かく丸めて、ひとつの数（FNV-1a）にまとめる
+	uint64_t h = 1469598103934665603ULL;
+	auto mix = [&](int64_t v) {
+		for (int i = 0; i < 8; i++) {
+			h ^= (uint64_t)((v >> (i * 8)) & 0xff);
+			h *= 1099511628211ULL;
+		}
+	};
+	mix(tick);
+	mix(winner);
+	for (const Unit &u : units) {
+		mix((int64_t)std::llround(u.pos.x * 100000.0));
+		mix((int64_t)std::llround(u.pos.y * 100000.0));
+		mix((int64_t)std::llround(u.hp * 1000.0));
+	}
+	char buf[64];
+	std::snprintf(buf, sizeof(buf), "tick=%d winner=%d hash=%016llx", tick, winner, (unsigned long long)h);
+	return std::string(buf);
+}
+
+// ---- 道探し（A*）。行き先から逆向きに探す ----
+int Battle::octile(int a, int b) const {
+	int dx = std::abs(a % W - b % W);
+	int dy = std::abs(a / W - b / W);
+	return 10 * std::max(dx, dy) + 4 * std::min(dx, dy);
+}
+
+int Battle::nearest_open(int c, bool fly) const {
+	if (fly || (walk[c] == 1)) {
+		return c;
+	}
+	int cx = c % W, cy = c / W;
+	for (int r = 1; r < 6; r++) {
+		for (int dy = -r; dy <= r; dy++) {
+			for (int dx = -r; dx <= r; dx++) {
+				int x = cx + dx, y = cy + dy;
+				if (x >= 0 && y >= 0 && x < W && y < H && walk[y * W + x] == 1) {
+					return y * W + x;
+				}
+			}
+		}
+	}
+	return c;
+}
+
+void Battle::heap_push(int64_t v) {
+	heap.push_back(v);
+	std::push_heap(heap.begin(), heap.end(), std::greater<int64_t>());
+}
+
+int64_t Battle::heap_pop() {
+	std::pop_heap(heap.begin(), heap.end(), std::greater<int64_t>());
+	int64_t v = heap.back();
+	heap.pop_back();
+	return v;
+}
+
+std::vector<Vec2> Battle::find_path(int sx, int sy, int gx, int gy, bool fly) {
+	std::vector<Vec2> out;
+	if (sx < 0 || sy < 0 || sx >= W || sy >= H || gx < 0 || gy < 0 || gx >= W || gy >= H) {
+		return out;
+	}
+	const std::vector<int> &nb = in_nb[fly ? 1 : 0];
+	const std::vector<int> &cost = in_cost[fly ? 1 : 0];
+	int si = sy * W + sx;
+	int gi = nearest_open(gy * W + gx, fly);
+	a_stamp++;
+	heap.clear();
+	a_seen[gi] = a_stamp;
+	a_g[gi] = 0;
+	a_next[gi] = -1;
+	heap_push(((int64_t)octile(gi, si) << 20) | gi);
+	int expanded = 0;
+	bool found = false;
+	while (!heap.empty() && expanded < 20000) {
+		int64_t key = heap_pop();
+		int i = (int)(key & 0xFFFFF);
+		if (i == si) {
+			found = true;
+			break;
+		}
+		expanded++;
+		int gcur = a_g[i];
+		for (int k = 0; k < 8; k++) {
+			int from = nb[i * 8 + k];
+			if (from < 0) {
+				continue;
+			}
+			int ng = gcur + cost[i * 8 + k];
+			if (a_seen[from] != a_stamp || ng < a_g[from]) {
+				a_seen[from] = a_stamp;
+				a_g[from] = ng;
+				a_next[from] = i;
+				heap_push(((int64_t)(ng + octile(from, si)) << 20) | from);
+			}
+		}
+	}
+	if (!found) {
+		return out;
+	}
+	for (int i = a_next[si]; i >= 0; i = a_next[i]) {
+		out.emplace_back((float)(i % W) + 0.5f, (float)(i / W) + 0.5f);
+	}
+	return out;
+}
+
+} // namespace vx

@@ -1,0 +1,52 @@
+{
+ "format": "vahren-library",
+ "version": 1,
+ "world": "共通",
+ "comment": "素材ライブラリ。atlas.png に物の絵を詰めてある。block の物は高さに合わせてその場で絵を作る",
+ "atlas": "atlas.png",
+ "objects": {
+  "wall_wood": {"name": "木の柵", "category": "城", "atlas": [445, 0, 36, 50], "foot": [18, 40], "cells": [[0, 0]], "passable": false, "height": 12, "hp": 300, "armor": 3, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
+  "gate_wood": {"name": "木の門", "category": "城", "atlas": [207, 0, 36, 64], "foot": [18, 54], "cells": [[0, 0]], "passable": true, "hp": 700, "armor": 4, "burnable": true, "siege_target": true, "broken": {"passable": true, "walkable": false, "height": 0}},
+  "house": {"name": "家", "category": "町", "atlas": [101, 0, 68, 70], "foot": [34, 52], "cells": [[0, 0], [1, 0], [0, 1], [1, 1]], "anchor": [1.0, 1.0], "passable": false, "height": 16, "hp": 500, "armor": 3, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
+  "house_small": {"name": "小さな家", "category": "町", "atlas": [222, 203, 36, 45], "foot": [18, 35], "cells": [[0, 0]], "anchor": [0.5, 0.5], "passable": false, "height": 12, "hp": 300, "armor": 3, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
+  "house_long": {"name": "長い家", "category": "町", "atlas": [392, 0, 52, 55], "foot": [26, 41], "cells": [[0, 0], [1, 0]], "anchor": [1.0, 0.5], "passable": false, "height": 13, "hp": 400, "armor": 3, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
+  "tent_blue": {"name": "青い天幕", "category": "陣", "atlas": [111, 203, 36, 46], "foot": [18, 36], "cells": [[0, 0]], "passable": false, "height": 10, "hp": 120, "armor": 1, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
+  "tent_red": {"name": "赤い天幕", "category": "陣", "atlas": [148, 203, 36, 46], "foot": [18, 36], "cells": [[0, 0]], "passable": false, "height": 10, "hp": 120, "armor": 1, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
+  "barrel": {"name": "樽", "category": "小物", "atlas": [37, 254, 36, 36], "foot": [18, 26], "cells": [[0, 0]], "passable": true, "hp": 40, "armor": 0, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
+  "crates": {"name": "木箱", "category": "小物", "atlas": [259, 203, 36, 42], "foot": [18, 32], "cells": [[0, 0]], "passable": true, "hp": 40, "armor": 0, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
+  "haystack": {"name": "干し草", "category": "小物", "atlas": [0, 254, 36, 38], "foot": [18, 28], "cells": [[0, 0]], "passable": true, "hp": 30, "armor": 0, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
+  "well": {"name": "井戸", "category": "町", "atlas": [0, 203, 36, 50], "foot": [18, 40], "cells": [[0, 0]], "passable": false, "height": 8},
+  "torch": {"name": "松明", "category": "小物", "atlas": [37, 203, 36, 50], "foot": [18, 40], "cells": [[0, 0]], "passable": true},
+  "flag_blue": {"name": "青い旗", "category": "陣", "atlas": [281, 0, 36, 60], "foot": [18, 50], "cells": [[0, 0]], "passable": true},
+  "flag_red": {"name": "赤い旗", "category": "陣", "atlas": [318, 0, 36, 60], "foot": [18, 50], "cells": [[0, 0]], "passable": true},
+  "statue": {"name": "石像", "category": "町", "atlas": [244, 0, 36, 64], "foot": [18, 54], "cells": [[0, 0]], "passable": false, "height": 8, "hp": 600, "armor": 6, "broken": {"passable": true, "walkable": false, "height": 0}},
+  "cannon": {"name": "大砲（飾り）", "category": "陣", "atlas": [370, 203, 36, 40], "foot": [18, 30], "cells": [[0, 0]], "passable": true},
+  "cart": {"name": "荷車", "category": "小物", "atlas": [296, 203, 36, 42], "foot": [18, 32], "cells": [[0, 0]], "passable": false, "height": 8, "hp": 80, "armor": 1, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
+  "campfire": {"name": "たき火", "category": "陣", "atlas": [74, 254, 36, 36], "foot": [18, 26], "cells": [[0, 0]], "passable": true},
+  "rock_big": {"name": "大きな岩", "category": "自然", "atlas": [333, 203, 36, 42], "foot": [18, 32], "cells": [[0, 0]], "passable": false, "height": 8},
+  "pillar": {"name": "石の柱", "category": "遺跡", "atlas": [170, 0, 36, 66], "foot": [18, 56], "cells": [[0, 0]], "passable": false, "height": 5, "hp": 500, "armor": 6, "broken": {"passable": true, "walkable": false, "height": 0}},
+  "tree_round": {"name": "丸い木", "category": "自然", "atlas": [407, 203, 32, 40], "foot": [16, 37], "cells": [[0, 0]], "passable": true},
+  "tree_round2": {"name": "丸い木（大）", "category": "自然", "atlas": [440, 203, 32, 40], "foot": [16, 37], "cells": [[0, 0]], "passable": true},
+  "tree_pine": {"name": "針葉樹", "category": "自然", "atlas": [473, 203, 24, 40], "foot": [12, 37], "cells": [[0, 0]], "passable": true},
+  "tree_dead": {"name": "枯れ木", "category": "自然", "atlas": [355, 0, 36, 60], "foot": [18, 50], "cells": [[0, 0]], "passable": true},
+  "bush": {"name": "茂み", "category": "自然", "atlas": [111, 254, 36, 34], "foot": [18, 24], "cells": [[0, 0]], "passable": true},
+  "sign": {"name": "立て札", "category": "小物", "atlas": [185, 203, 36, 46], "foot": [18, 36], "cells": [[0, 0]], "passable": true},
+  "world_tree": {"name": "世界樹", "category": "自然", "atlas": [0, 0, 100, 202], "foot": [50, 176], "cells": [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1], [0, 2], [1, 2], [2, 2]], "anchor": [1.5, 1.5], "passable": false, "hp": 5000, "armor": 4, "burnable": true, "broken": {"passable": false, "walkable": false, "height": 0}},
+  "snowman": {"name": "雪だるま", "category": "小物", "atlas": [74, 203, 36, 50], "foot": [18, 40], "cells": [[0, 0]], "passable": false, "hp": 60, "armor": 0, "broken": {"passable": true, "walkable": false, "height": 0}, "rubble_color": "#eef3fb"},
+  "wall_stone": {"name": "石の城壁", "category": "城", "height": 18, "adjustable": true, "walkable": true, "block": {"top": "#b8b2a6", "side": "#9a948a", "pattern": "brick", "crenel": true}, "cells": [[0, 0]], "passable": false, "hp": 1200, "armor": 6, "broken": {"passable": true, "walkable": true, "height": 3}},
+  "wall_tower": {"name": "石の塔", "category": "城", "height": 28, "adjustable": true, "walkable": true, "block": {"top": "#c4beb2", "side": "#a49e92", "pattern": "brick", "crenel": true, "inset": 0.0}, "cells": [[0, 0]], "passable": false, "hp": 2000, "armor": 8, "broken": {"passable": true, "walkable": true, "height": 4}},
+  "stairs_stone": {"name": "石の階段", "category": "城", "height": 6, "adjustable": true, "walkable": true, "directional": true, "block": {"top": "#c8c2b6", "side": "#9a948a", "pattern": "steps"}, "cells": [[0, 0]], "passable": false},
+  "platform_wood": {"name": "木の足場", "category": "城", "height": 12, "adjustable": true, "walkable": true, "block": {"top": "#b8894e", "side": "#7a5530", "pattern": "planks", "legs": true}, "cells": [[0, 0]], "passable": false, "hp": 300, "armor": 2, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
+  "bridge_wood": {"name": "木の橋", "category": "道", "height": 2, "adjustable": true, "walkable": true, "block": {"top": "#a8743e", "side": "#6a4422", "pattern": "planks"}, "cells": [[0, 0]], "passable": false},
+  "block_dirt": {"name": "土の盛り土", "category": "地形", "height": 6, "adjustable": true, "walkable": true, "block": {"top": "#8a6a44", "side": "#6a4e30", "pattern": "plain"}, "cells": [[0, 0]], "passable": false}
+ },
+ "anims": {
+  "boulder": {"name": "転がる岩", "image": "anims/boulder.png", "frames": 8, "fps": 14, "foot": [12, 22]}
+ },
+ "sounds": {
+  "rain_loop": {"name": "rain_loop", "file": "sounds/rain_loop.wav"},
+  "rumble": {"name": "rumble", "file": "sounds/rumble.wav"},
+  "thunder": {"name": "thunder", "file": "sounds/thunder.wav"},
+  "water_rush": {"name": "water_rush", "file": "sounds/water_rush.wav"}
+ }
+}

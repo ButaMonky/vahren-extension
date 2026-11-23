@@ -1,0 +1,445 @@
+#include "sprite_batch.h"
+
+#include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/core/class_db.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+using namespace godot;
+
+static const int FLOATS = 16;   // 1つの四角あたり：形 8 + 色 4 + 追加の値 4
+
+void SpriteBatcher::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_battle", "battle"), &SpriteBatcher::set_battle);
+	ClassDB::bind_method(D_METHOD("set_projection", "off", "hw", "hh", "step", "bias"), &SpriteBatcher::set_projection);
+	ClassDB::bind_method(D_METHOD("set_ground", "w", "h", "corners"), &SpriteBatcher::set_ground);
+	ClassDB::bind_method(D_METHOD("add_kind", "uv", "size", "foot"), &SpriteBatcher::add_kind);
+	ClassDB::bind_method(D_METHOD("set_unit_kinds", "kinds"), &SpriteBatcher::set_unit_kinds);
+	ClassDB::bind_method(D_METHOD("set_shadow_kind", "kind"), &SpriteBatcher::set_shadow_kind);
+	ClassDB::bind_method(D_METHOD("add_static", "kind", "pos", "depth", "margin"), &SpriteBatcher::add_static);
+	ClassDB::bind_method(D_METHOD("clear_statics"), &SpriteBatcher::clear_statics);
+	ClassDB::bind_method(D_METHOD("add_flash", "unit", "t"), &SpriteBatcher::add_flash);
+	ClassDB::bind_method(D_METHOD("set_selected", "squads"), &SpriteBatcher::set_selected);
+	ClassDB::bind_method(D_METHOD("set_all_bars", "on"), &SpriteBatcher::set_all_bars);
+	ClassDB::bind_method(D_METHOD("update", "cull", "delta", "sprites", "bars"), &SpriteBatcher::update);
+	ClassDB::bind_method(D_METHOD("set_ground_rect", "x0", "y0", "rw", "rh", "corners"), &SpriteBatcher::set_ground_rect);
+	ClassDB::bind_method(D_METHOD("consume_events"), &SpriteBatcher::consume_events);
+	ClassDB::bind_method(D_METHOD("fill_minimap", "mm", "origin", "k", "scale", "pad"), &SpriteBatcher::fill_minimap);
+	ClassDB::bind_method(D_METHOD("capacity"), &SpriteBatcher::capacity);
+	ClassDB::bind_method(D_METHOD("bar_capacity"), &SpriteBatcher::bar_capacity);
+}
+
+void SpriteBatcher::set_battle(const Ref<BattleNative> &p_battle) {
+	battle = p_battle;
+	size_t n = battle.is_valid() ? battle->core().units.size() : 0;
+	flash.assign(n, 0.0f);
+	selected.assign(battle.is_valid() ? battle->core().squads.size() : 0, 0);
+}
+
+void SpriteBatcher::set_projection(Vector2 off, float p_hw, float p_hh, float p_step, float p_bias) {
+	off_x = off.x;
+	off_y = off.y;
+	hw = p_hw;
+	hh = p_hh;
+	step_px = p_step;
+	bias = p_bias;
+}
+
+void SpriteBatcher::set_ground(int w, int h, const PackedFloat32Array &p_corners) {
+	gw = w;
+	gh = h;
+	corners.resize(p_corners.size());
+	for (int i = 0; i < p_corners.size(); i++) {
+		corners[i] = p_corners[i];
+	}
+}
+
+void SpriteBatcher::set_ground_rect(int x0, int y0, int rw, int rh, const PackedFloat32Array &p_corners) {
+	int k = 0;
+	for (int y = y0; y < y0 + rh; y++) {
+		for (int x = x0; x < x0 + rw; x++) {
+			for (int j = 0; j < 4; j++, k++) {
+				if (x >= 0 && y >= 0 && x < gw && y < gh && k < p_corners.size()) {
+					corners[(y * gw + x) * 4 + j] = p_corners[k];
+				}
+			}
+		}
+	}
+}
+
+int SpriteBatcher::add_kind(Rect2 uv, Vector2 size, Vector2 foot) {
+	Kind k;
+	k.u = uv.position.x;
+	k.v = uv.position.y;
+	k.uw = uv.size.x;
+	k.vh = uv.size.y;
+	k.w = size.x;
+	k.h = size.y;
+	k.fx = foot.x;
+	k.fy = foot.y;
+	kinds.push_back(k);
+	return (int)kinds.size() - 1;
+}
+
+void SpriteBatcher::set_unit_kinds(const PackedInt32Array &k) {
+	unit_kind.resize(k.size());
+	for (int i = 0; i < k.size(); i++) {
+		unit_kind[i] = k[i];
+	}
+}
+
+void SpriteBatcher::add_static(int kind, Vector2 pos, float depth, float margin) {
+	Static s;
+	s.kind = kind;
+	s.x = pos.x;
+	s.y = pos.y;
+	s.depth = depth;
+	s.margin = margin;
+	statics.push_back(s);
+}
+
+void SpriteBatcher::add_flash(int unit, float t) {
+	if (unit >= 0 && unit < (int)flash.size()) {
+		flash[unit] = t;
+	}
+}
+
+void SpriteBatcher::set_selected(const PackedInt32Array &squads) {
+	std::fill(selected.begin(), selected.end(), 0);
+	for (int i = 0; i < squads.size(); i++) {
+		int s = squads[i];
+		if (s >= 0 && s < (int)selected.size()) {
+			selected[s] = 1;
+		}
+	}
+}
+
+int SpriteBatcher::capacity() const {
+	size_t n = battle.is_valid() ? battle->core().units.size() : 0;
+	return (int)(statics.size() + n * 2 + 16);
+}
+
+static const int MAX_FX = 600;
+
+int SpriteBatcher::bar_capacity() const {
+	size_t n = battle.is_valid() ? battle->core().units.size() : 0;
+	return (int)(n * 2 + MAX_FX * 2 + 16);
+}
+
+// ユニットの体の真ん中あたりの画面の位置（攻撃の線の端）
+void SpriteBatcher::body_xy(const vx::Unit &u, float &x, float &y) const {
+	float gh = ground_at(u.pos.x, u.pos.y);
+	x = (u.pos.x - u.pos.y) * hw + off_x;
+	y = (u.pos.x + u.pos.y) * hh - gh * step_px + off_y - (u.fly ? 14.0f : 0.0f);
+	int ki = unit_kind[u.type * 2 + (u.team & 1)];
+	if (ki >= 0) {
+		y -= kinds[ki].h * 0.45f;
+	}
+}
+
+void SpriteBatcher::consume_events() {
+	if (battle.is_null()) {
+		return;
+	}
+	const vx::Battle &b = battle->core();
+	for (const vx::Event &e : b.events) {
+		if (e.type == vx::EV_HAZARD) {
+			if (e.b >= 0 && e.b < (int)flash.size()) {
+				flash[e.b] = 0.12f;
+			}
+			continue;
+		}
+		if (e.type != vx::EV_HIT) {
+			continue;
+		}
+		if (e.b >= 0 && e.b < (int)flash.size()) {
+			flash[e.b] = 0.12f;
+		}
+		if ((int)fx.size() >= MAX_FX) {
+			continue;
+		}
+		Fx f;
+		body_xy(b.units[e.a], f.ax, f.ay);
+		body_xy(b.units[e.b], f.bx, f.by);
+		f.ranged = (e.flags & 1) != 0;
+		f.high = (e.flags & 2) != 0;
+		f.ttl = f.ranged ? 0.25f : 0.12f;
+		fx.push_back(f);
+	}
+}
+
+// 太さ width の線を、向きのついた四角1つで描く
+void SpriteBatcher::put_line(float *w, float ax, float ay, float bx, float by, float width, const float col[4]) const {
+	float dx = bx - ax, dy = by - ay;
+	float len = std::sqrt(dx * dx + dy * dy);
+	if (len < 0.001f) {
+		len = 0.001f;
+	}
+	float px = -dy / len * width, py = dx / len * width;   // 線に直角な向き（長さ = 太さ）
+	w[0] = dx;
+	w[1] = px;
+	w[2] = 0.0f;
+	w[3] = ax - px * 0.5f;
+	w[4] = dy;
+	w[5] = py;
+	w[6] = 0.0f;
+	w[7] = ay - py * 0.5f;
+	w[8] = col[0];
+	w[9] = col[1];
+	w[10] = col[2];
+	w[11] = col[3];
+	w[12] = 0.0f;
+	w[13] = 0.0f;
+	w[14] = 0.0f;
+	w[15] = 0.0f;
+}
+
+int SpriteBatcher::fill_minimap(RID mm, Vector2 origin, float k, float scale, Vector2 pad) {
+	if (battle.is_null()) {
+		return 0;
+	}
+	const vx::Battle &b = battle->core();
+	if (mini_buf.size() < (int64_t)b.units.size() * FLOATS) {
+		mini_buf.resize(b.units.size() * FLOATS);
+	}
+	float *w = mini_buf.ptrw();
+	int count = 0;
+	const Kind empty;
+	for (const vx::Unit &u : b.units) {
+		if (!u.alive || u.fixed) {
+			continue;
+		}
+		float x = ((u.pos.x - u.pos.y) * k + origin.x) * scale + pad.x;
+		float y = ((u.pos.x + u.pos.y) * k * 0.5f + origin.y) * scale + pad.y;
+		float r = std::max(1.5f, u.radius * k * scale * 0.9f);
+		float col[4];
+		if (u.team == 0) {
+			col[0] = 0.36f; col[1] = 0.61f; col[2] = 1.0f; col[3] = 1.0f;
+		} else {
+			col[0] = 1.0f; col[1] = 0.35f; col[2] = 0.31f; col[3] = 1.0f;
+		}
+		put(w + count * FLOATS, x - r, y - r * 0.6f, r * 2.0f, r * 1.2f, col, empty);
+		count++;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	rs->multimesh_set_buffer(mm, mini_buf);
+	rs->multimesh_set_visible_instances(mm, count);
+	return count;
+}
+
+// 描画側（battle_view.gd の renderer.ground_at）と同じ計算：上の角と下の角を結ぶ線で2枚の三角形に分ける
+float SpriteBatcher::ground_at(float cx, float cy) const {
+	int x = (int)std::floor(cx), y = (int)std::floor(cy);
+	if (x < 0 || y < 0 || x >= gw || y >= gh) {
+		return 0.0f;
+	}
+	const float *hs = &corners[(y * gw + x) * 4];
+	float u = cx - x, v = cy - y;
+	if (u >= v) {
+		return hs[0] + (hs[1] - hs[0]) * u + (hs[2] - hs[1]) * v;
+	}
+	return hs[0] + (hs[2] - hs[3]) * u + (hs[3] - hs[0]) * v;
+}
+
+// r = 奥行きの整数部分 / 255、g = 小数部分、b = (種類×4 + 陣営×2 + 光る) / 16、a = 余裕 / 4
+// 種類：0 = ユニット（隠れた所は影絵）、1 = 飾り・オブジェクト（隠れた所は描かない）、2 = 足元の影
+void SpriteBatcher::pack(float out[4], float depth, int kind_code, int team, bool lit, float margin) const {
+	float d = depth + bias;
+	float fl = std::floor(d);
+	int code = kind_code * 4 + team * 2 + (lit ? 1 : 0);
+	out[0] = fl / 255.0f;
+	out[1] = d - fl;
+	out[2] = ((float)code + 0.5f) / 16.0f;
+	out[3] = std::clamp(margin / 4.0f, 0.0f, 1.0f);
+}
+
+// 四角1つ：形（x 方向の大きさ sx・y 方向の大きさ sy・左上 tx, ty）・色・アトラスの場所
+void SpriteBatcher::put(float *w, float tx, float ty, float sx, float sy, const float col[4], const Kind &k) const {
+	w[0] = sx;
+	w[1] = 0.0f;
+	w[2] = 0.0f;
+	w[3] = tx;
+	w[4] = 0.0f;
+	w[5] = sy;
+	w[6] = 0.0f;
+	w[7] = ty;
+	w[8] = col[0];
+	w[9] = col[1];
+	w[10] = col[2];
+	w[11] = col[3];
+	w[12] = k.u;
+	w[13] = k.v;
+	w[14] = k.uw;
+	w[15] = k.vh;
+}
+
+PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID bars) {
+	PackedInt32Array result;
+	result.resize(2);
+	if (battle.is_null()) {
+		return result;
+	}
+	const vx::Battle &b = battle->core();
+	const size_t n = b.units.size();
+	if (flash.size() != n) {
+		flash.assign(n, 0.0f);
+	}
+	for (float &f : flash) {
+		if (f > 0.0f) {
+			f = std::max(0.0f, f - delta);
+		}
+	}
+	const float cx0 = cull.position.x, cy0 = cull.position.y;
+	const float cx1 = cx0 + cull.size.x, cy1 = cy0 + cull.size.y;
+	const uint32_t ns = (uint32_t)statics.size();
+	keys.clear();
+	for (uint32_t i = 0; i < ns; i++) {
+		const Static &s = statics[i];
+		const Kind &k = kinds[s.kind];
+		if (s.x + k.w < cx0 || s.x > cx1 || s.y + k.h < cy0 || s.y > cy1) {
+			continue;
+		}
+		keys.push_back(((uint64_t)(s.depth * 64.0f) << 24) | i);
+	}
+	// ユニットの足元の画面の位置はここで一度だけ計算して覚えておく
+	static thread_local std::vector<float> px_, py_;
+	px_.resize(n);
+	py_.resize(n);
+	for (size_t i = 0; i < n; i++) {
+		const vx::Unit &u = b.units[i];
+		if (!u.alive) {
+			continue;
+		}
+		float gh = ground_at(u.pos.x, u.pos.y);
+		px_[i] = (u.pos.x - u.pos.y) * hw + off_x;
+		py_[i] = (u.pos.x + u.pos.y) * hh - gh * step_px + off_y;
+		if (px_[i] < cx0 - 64 || px_[i] > cx1 + 64 || py_[i] < cy0 - 32 || py_[i] > cy1 + 140) {
+			continue;
+		}
+		if (u.fixed) {
+			continue;   // 建物のユニットは絵を持たない（物の絵が表示される）。体力バーだけ出す
+		}
+		keys.push_back(((uint64_t)((u.pos.x + u.pos.y) * 64.0f) << 24) | (uint64_t)(ns + i));
+	}
+	std::sort(keys.begin(), keys.end());
+
+	// ---- 絵の四角 ----
+	int cap = capacity();
+	if (buf.size() < cap * FLOATS) {
+		buf.resize(cap * FLOATS);
+	}
+	float *w = buf.ptrw();
+	int count = 0;
+	float col[4];
+	const Kind empty;
+	for (uint64_t key : keys) {
+		uint32_t i = (uint32_t)(key & 0xFFFFFF);
+		if (i < ns) {
+			const Static &s = statics[i];
+			const Kind &k = kinds[s.kind];
+			pack(col, s.depth, 1, 0, false, s.margin);
+			put(w + count * FLOATS, s.x, s.y, k.w, k.h, col, k);
+			count++;
+			continue;
+		}
+		size_t ui = i - ns;
+		const vx::Unit &u = b.units[ui];
+		float depth = u.pos.x + u.pos.y;
+		int ki = unit_kind[u.type * 2 + (u.team & 1)];
+		const Kind &k = ki >= 0 ? kinds[ki] : empty;
+		float gx = px_[ui], gy = py_[ui];
+		// 足元の影（戦場で占める広さに合わせただ円）
+		if (shadow_kind >= 0) {
+			const Kind &sk = kinds[shadow_kind];
+			float sw = u.radius * hw * 2.0f * 1.41f;
+			float sh = u.radius * hh * 2.0f * 1.41f;
+			pack(col, depth, 2, u.team & 1, false, 0.5f + u.radius);
+			put(w + count * FLOATS, gx - sw * 0.5f, gy - sh * 0.5f, sw, sh, col, sk);
+			count++;
+		}
+		float footy = gy - (u.fly ? 14.0f : 0.0f);
+		float tlx = gx - k.fx;
+		float tly = footy - k.fy;
+		pack(col, depth, 0, u.team & 1, flash[ui] > 0.0f, 0.5f);
+		// 画面上で左向きなら、足元を通る縦の線で鏡に映す（横の大きさをマイナスにして、左上をずらす）
+		if (u.facing.x - u.facing.y < 0.0f) {
+			put(w + count * FLOATS, 2.0f * gx - tlx, tly, -k.w, k.h, col, k);
+		} else {
+			put(w + count * FLOATS, tlx, tly, k.w, k.h, col, k);
+		}
+		count++;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	rs->multimesh_set_buffer(sprites, buf);
+	rs->multimesh_set_visible_instances(sprites, count);
+
+	// ---- 体力バー：減ったユニットと、選んだ部隊だけ ----
+	int bcap = bar_capacity();
+	if (bar_buf.size() < bcap * FLOATS) {
+		bar_buf.resize(bcap * FLOATS);
+	}
+	float *bw_ptr = bar_buf.ptrw();
+	int bars_n = 0;
+	for (size_t i = 0; i < n && bars_n + 2 <= bcap; i++) {
+		const vx::Unit &u = b.units[i];
+		if (!u.alive) {
+			continue;
+		}
+		bool sel = u.squad >= 0 && u.squad < (int)selected.size() && selected[u.squad];
+		if (u.hp >= u.max_hp && !sel && !all_bars) {
+			continue;
+		}
+		if (px_[i] < cx0 || px_[i] > cx1 || py_[i] < cy0 || py_[i] > cy1 + 120) {
+			continue;
+		}
+		int ki = unit_kind[u.type * 2 + (u.team & 1)];
+		const Kind &k = ki >= 0 ? kinds[ki] : empty;
+		float footy = py_[i] - (u.fly ? 14.0f : 0.0f);
+		float top = footy - k.fy - 4.0f;
+		float bw = std::max(12.0f, k.w * 0.6f);
+		float left = px_[i] - bw * 0.5f;
+		float ratio = std::clamp(u.hp / u.max_hp, 0.0f, 1.0f);
+		float back[4] = { 0.0f, 0.0f, 0.0f, 0.6f };
+		put(bw_ptr + bars_n * FLOATS, left, top, bw, 2.0f, back, empty);
+		bars_n++;
+		float fill[4];
+		if (ratio > 0.4f) {
+			fill[0] = 0.37f; fill[1] = 0.88f; fill[2] = 0.37f; fill[3] = 1.0f;
+		} else {
+			fill[0] = 0.88f; fill[1] = 0.75f; fill[2] = 0.25f; fill[3] = 1.0f;
+		}
+		put(bw_ptr + bars_n * FLOATS, left, top, bw * ratio, 2.0f, fill, empty);
+		bars_n++;
+	}
+	// 攻撃の線（近接はまっすぐ、飛び道具は山なり）
+	size_t keep = 0;
+	for (size_t i = 0; i < fx.size(); i++) {
+		Fx &f = fx[i];
+		f.ttl -= delta;
+		if (f.ttl <= 0.0f) {
+			continue;
+		}
+		fx[keep++] = f;
+		if (bars_n + 2 > bcap || f.bx < cx0 || f.bx > cx1 || f.by < cy0 || f.by > cy1) {
+			continue;
+		}
+		float col[4] = { 1.0f, 1.0f, f.high ? 0.6f : 1.0f, 0.85f };
+		if (f.ranged) {
+			float mx = (f.ax + f.bx) * 0.5f, my = (f.ay + f.by) * 0.5f - 18.0f;
+			put_line(bw_ptr + bars_n * FLOATS, f.ax, f.ay, mx, my, 1.0f, col);
+			bars_n++;
+			put_line(bw_ptr + bars_n * FLOATS, mx, my, f.bx, f.by, 1.0f, col);
+			bars_n++;
+		} else {
+			put_line(bw_ptr + bars_n * FLOATS, f.ax, f.ay, f.bx, f.by, 2.0f, col);
+			bars_n++;
+		}
+	}
+	fx.resize(keep);
+	rs->multimesh_set_buffer(bars, bar_buf);
+	rs->multimesh_set_visible_instances(bars, bars_n);
+	result.set(0, count);
+	result.set(1, bars_n);
+	return result;
+}

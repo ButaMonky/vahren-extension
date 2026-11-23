@@ -1,0 +1,81 @@
+# 戦略と戦闘のつなぎ役。「部隊と地図を渡すと結果が返る」部品として戦闘を使う。
+#   build_stage：出撃の中身から、戦闘の設定（stage）を作る（季節で地図、天気でマップギミックを選ぶ）
+#   run_auto：画面を出さずに戦闘の計算だけ回す（おまかせ）
+#   collect：戦い終わった戦闘の計算から、生き残りを戦略の形に直す
+extends RefCounted
+
+const DataLoader := preload("res://scripts/data_loader.gd")
+const BattleMap := preload("res://scripts/battle_map.gd")
+const BattleSim := preload("res://scripts/battle_sim.gd")
+
+const MAX_TICKS := 20000     # 念のための上限（ふつうは戦闘の決まりの時間切れ 300 秒で終わる。時間切れは守り側の勝ち）
+
+
+# player_side："attack" / "defend" / ""（プレイヤーが関わらない）。プレイヤー側をいつも青（0）にする
+static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
+	var to: Dictionary = core.bases[a["to"]]
+	var from: Dictionary = core.bases[a["from"]]
+	var sid: String = String(core.season()["id"])
+	var maps: Dictionary = to.get("maps", {})
+	var map_path := String(maps.get(sid, maps.get("default", "maps/st_field.json")))
+	var w: String = core.weather_of_base(a["to"])
+	var extra: Array = core.rules["weathers"].get(w, {}).get("gimmicks", [])
+	var att_team := 1 if player_side == "defend" else 0
+	# 攻め手の来る向き：戦略マップの上で、攻め先から見た出撃元の向き
+	var dx := float(from["x"]) - float(to["x"])
+	var dy := float(from["y"]) - float(to["y"])
+	var dir := ("west" if dx < 0 else "east") if absf(dx) > absf(dy) else ("north" if dy < 0 else "south")
+	# 地図に攻め口（配置区域）があって向きが合わないときは、地図の攻め口を使う
+	var md = DataLoader.load_json("res://data/" + map_path)
+	if md != null:
+		var dirs: Array = []
+		for d in md.get("deploy", []):
+			if String(d.get("role", "")) == "attack":
+				dirs.append(String(d.get("dir", "any")))
+		if not dirs.is_empty() and not dirs.has(dir) and not dirs.has("any"):
+			dir = dirs[0]
+	var squads: Array = []
+	var owners: Array = []      # 部隊の番号 → 人材の id
+	for side in ["attackers", "defenders"]:
+		var team := att_team if side == "attackers" else 1 - att_team
+		for id in a[side]:
+			var p: Dictionary = core.persons[id]
+			var troops: Array = []
+			if int(p["troops"]) > 0:
+				troops.append({"type": String(p["troop"]), "count": int(p["troops"])})
+			squads.append({"team": team, "leader": String(p["leader"]), "troops": troops})
+			owners.append(id)
+	var sides := {}
+	sides[str(att_team)] = {"role": "attack", "dir": dir}
+	sides[str(1 - att_team)] = {"role": "defend"}
+	return {
+		"id": "strategy_battle", "name": "%s の戦い（%s・%s）" % [to["name"], core.season()["name"], core.weather_name(w)],
+		"map": map_path, "sides": sides, "squads": squads, "extra_gimmicks": extra,
+		"_owners": owners, "_attack_team": att_team, "_seed": int(a["seed"]),
+	}
+
+
+# 画面なしで最後まで回す
+static func run_auto(stage: Dictionary) -> Dictionary:
+	var data := DataLoader.load_all(stage)
+	var m := BattleMap.new()
+	m.setup(data["map"], data["terrains"], data["rules"], data["objects"])
+	var sim := BattleSim.new()
+	sim.setup(m, data["stage"], data["units"], data["rules"], int(stage["_seed"]) & 0x7fffffff, data["gimmicks"])
+	while sim.winner == -1 and sim.tick < MAX_TICKS:
+		sim.step()
+	return collect(sim, stage)
+
+
+static func collect(sim, stage: Dictionary) -> Dictionary:
+	var att_team := int(stage["_attack_team"])
+	var owners: Array = stage["_owners"]
+	var res := {"winner": "attack" if sim.winner == att_team else "defend", "survivors": {}, "ticks": sim.tick}
+	for s in owners.size():
+		var leader: int = sim.squad_leader[s]
+		var left := 0
+		for u in sim.squad_members[s]:
+			if u != leader and sim.alive[u] == 1:
+				left += 1
+		res["survivors"][owners[s]] = {"leader": sim.alive[leader] == 1, "troops": left}
+	return res

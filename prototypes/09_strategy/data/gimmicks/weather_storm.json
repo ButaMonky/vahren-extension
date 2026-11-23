@@ -1,0 +1,66 @@
+{
+ "format": "vahren-gimmick",
+ "version": 1,
+ "name": "天気：嵐",
+ "start": {
+  "type": "time",
+  "t": 0
+ },
+ "tracks": [
+  {
+   "type": "rain",
+   "keys": [
+    [
+     0,
+     1.0
+    ]
+   ]
+  },
+  {
+   "type": "screen",
+   "darken": [
+    [
+     0,
+     0.36
+    ]
+   ],
+   "tint": [
+    [
+     0,
+     "#b8c8e8"
+    ]
+   ]
+  },
+  {
+   "type": "lightning",
+   "at": [
+    6,
+    17,
+    29,
+    41,
+    55,
+    70,
+    88,
+    104
+   ]
+  },
+  {
+   "type": "sound",
+   "at": 0,
+   "loop": true,
+   "sound": "rain_loop",
+   "volume": [
+    [
+     0,
+     -8
+    ]
+   ]
+  },
+  {
+   "type": "sound_each_lightning",
+   "sound": "thunder",
+   "delay": 0.6,
+   "volume": -2
+  }
+ ]
+}

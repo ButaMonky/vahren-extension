@@ -1,0 +1,28 @@
+{
+ "id": "proto_god_arrive",
+ "name": "試作：神との戦い（到着区域へ）",
+ "map": "maps/shrine.json",
+ "sides": {"0": {"role": "attack", "dir": "west"}, "1": {"role": "defend"}},
+ "events": [{"name": "神の城へ", "when": {"type": "squad_hp_below", "squad": 0, "ratio": 0.5}, "do": [{"type": "switch_map", "map": "maps/god_castle.json", "mode": "arrive", "delay": 1.2, "effect": "white"}]}],
+ "squads": [
+  {"team": 1, "leader": "boss", "troops": []},
+  {"team": 1, "leader": "knight", "troops": [{"type": "soldier", "count": 9}]},
+  {"team": 1, "leader": "knight", "troops": [{"type": "soldier", "count": 9}]},
+  {"team": 1, "leader": "knight", "troops": [{"type": "soldier", "count": 9}]},
+  {"team": 1, "leader": "knight", "troops": [{"type": "soldier", "count": 9}]},
+  {"team": 1, "leader": "knight", "troops": [{"type": "soldier", "count": 9}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "archer", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "archer", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "archer", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "archer", "count": 11}]},
+  {"team": 0, "leader": "griffin", "troops": [{"type": "griffin", "count": 4}]}
+ ]
+}

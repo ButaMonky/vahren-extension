@@ -1,0 +1,7 @@
+# C++ を組み立てたときの途中のファイル
+native/**/*.o
+native/**/*.obj
+native/.sconsign*.dblite
+bin/*.exp
+bin/*.lib
+native/**/*.os

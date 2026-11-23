@@ -1,0 +1,30 @@
+{
+ "id": "proto_siege",
+ "name": "試作：攻城戦",
+ "map": "maps/castle.json",
+ "sides": {"0": {"role": "attack", "dir": "west"}, "1": {"role": "defend"}},
+ "squads": [
+  {"team": 1, "leader": "knight", "troops": [{"type": "archer", "count": 5}]},
+  {"team": 1, "leader": "knight", "troops": [{"type": "soldier", "count": 9}]},
+  {"team": 1, "leader": "knight", "troops": [{"type": "archer", "count": 5}]},
+  {"team": 1, "leader": "knight", "troops": [{"type": "soldier", "count": 9}]},
+  {"team": 1, "leader": "knight", "troops": [{"type": "archer", "count": 5}]},
+  {"team": 1, "leader": "knight", "troops": [{"type": "soldier", "count": 9}]},
+  {"team": 1, "leader": "knight", "troops": [{"type": "archer", "count": 5}]},
+  {"team": 1, "leader": "knight", "troops": [{"type": "soldier", "count": 9}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "archer", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "archer", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "archer", "count": 11}]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "archer", "count": 11}]},
+  {"team": 0, "leader": "griffin", "troops": [{"type": "griffin", "count": 4}]}
+ ]
+}

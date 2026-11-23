@@ -1,0 +1,425 @@
+# 素材の道具：素材ライブラリに、自分の画像・コマ送りの絵・音を取り込む。
+#   世界（共通・迫真戦記 など大きな分け方）を選び、そこに取り込む。新しい世界も作れる
+#   物の画像：取り込むと、その世界のアトラス（1枚の大きな画像）に詰め直す。名前・分類・足元・通れるか・足場・高さを決める
+#   コマ送りの絵：横に並んだ連続画像（pixelfx などで作ったもの）。コマ数と速さを決める。マップギミックの「コマ送りの絵」で使える
+#   音：wav / ogg。マップギミックの「音」で使える
+extends "res://scripts/editor/editor_tool.gd"
+
+const Library := preload("res://scripts/library.gd")
+const TilesetRes := preload("res://scripts/tileset.gd")
+
+var world := "共通"
+var tab := 0                    # 0 物 1 コマ送りの絵 2 音
+var selected := ""
+var _box: VBoxContainer
+
+
+func _init() -> void:
+	title = "素材"
+	hint = "画像・コマ送りの絵・音を素材ライブラリに取り込む"
+	key = KEY_L
+
+
+func uses_brush() -> bool:
+	return false
+
+
+func _dir() -> String:
+	return "%s/%s" % [Library.root_dir(), world]
+
+
+func _lib() -> Dictionary:
+	var lib := Library.load_world(world)
+	if lib.is_empty():
+		lib = {"format": "vahren-library", "version": 1, "world": world, "atlas": "atlas.png", "objects": {}, "anims": {}, "sounds": {}}
+	for k in ["objects", "anims", "sounds"]:
+		if not lib.has(k):
+			lib[k] = {}
+	return lib
+
+
+func build_options(box: VBoxContainer) -> void:
+	_box = box
+	box.add_child(editor.make_note("素材ライブラリ（%s）に、世界ごとに素材をまとめます。ここに入れた素材は、どの地図・どのシナリオからも使えます" % ProjectSettings.globalize_path(Library.root_dir())))
+	box.add_child(editor.make_label("世界"))
+	var row := HBoxContainer.new()
+	var ob := OptionButton.new()
+	ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var ws := Library.worlds()
+	if not ws.has(world):
+		ws.append(world)
+	for i in ws.size():
+		ob.add_item(ws[i])
+		if ws[i] == world:
+			ob.selected = i
+	ob.item_selected.connect(func(i: int) -> void:
+		world = ws[i]
+		selected = ""
+		editor._select_tool(editor.tool_i))
+	row.add_child(ob)
+	box.add_child(row)
+	var nr := HBoxContainer.new()
+	var ne := LineEdit.new()
+	ne.placeholder_text = "新しい世界の名前"
+	ne.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nr.add_child(ne)
+	nr.add_child(editor._button("作る", func() -> void:
+		var n := ne.text.strip_edges()
+		if n == "":
+			return
+		world = n
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(_dir()))
+		_save(_lib(), [])
+		editor._select_tool(editor.tool_i)))
+	box.add_child(nr)
+	var tb := HBoxContainer.new()
+	var g := ButtonGroup.new()
+	for i in 3:
+		var b := Button.new()
+		b.text = ["物の画像", "コマ送り", "音"][i]
+		b.toggle_mode = true
+		b.button_group = g
+		b.button_pressed = i == tab
+		b.pressed.connect(func() -> void:
+			tab = i
+			selected = ""
+			editor._select_tool(editor.tool_i))
+		tb.add_child(b)
+	box.add_child(tb)
+	var lib := _lib()
+	match tab:
+		0:
+			box.add_child(editor._button("＋ 画像を取り込む（PNG、いくつでも）", func() -> void: _ask_files(["*.png ; PNG 画像"], _import_objects)))
+			_object_list(box, lib)
+		1:
+			box.add_child(editor._button("＋ コマ送りの絵を取り込む（横に並んだ PNG）", func() -> void: _ask_files(["*.png ; PNG 画像"], _import_anims)))
+			_anim_list(box, lib)
+		2:
+			box.add_child(editor._button("＋ 音を取り込む（wav / ogg）", func() -> void: _ask_files(["*.wav, *.ogg ; 音"], _import_sounds)))
+			for id in lib["sounds"]:
+				var r := HBoxContainer.new()
+				var l: Label = editor.make_label(String(id))
+				l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				r.add_child(l)
+				r.add_child(editor._button("消す", func() -> void:
+					lib["sounds"].erase(id)
+					_save(lib, [])
+					editor._select_tool(editor.tool_i)))
+				box.add_child(r)
+
+
+func _ask_files(filters: Array, cb: Callable) -> void:
+	var d := FileDialog.new()
+	d.file_mode = FileDialog.FILE_MODE_OPEN_FILES
+	d.access = FileDialog.ACCESS_FILESYSTEM
+	d.filters = PackedStringArray(filters)
+	d.use_native_dialog = true
+	d.title = "取り込むファイルを選ぶ"
+	d.files_selected.connect(func(ps: PackedStringArray) -> void:
+		cb.call(ps)
+		d.queue_free())
+	d.canceled.connect(d.queue_free)
+	editor._ui.add_child(d)
+	d.popup_centered(Vector2i(900, 600))
+
+
+# ---------- 物の画像 ----------
+func _object_list(box: VBoxContainer, lib: Dictionary) -> void:
+	var defs: Dictionary = lib["objects"]
+	var grid := GridContainer.new()
+	grid.columns = 2
+	var g := ButtonGroup.new()
+	for id in defs:
+		var def: Dictionary = defs[id]
+		var b := Button.new()
+		b.text = String(def.get("name", id))
+		b.toggle_mode = true
+		b.button_group = g
+		b.button_pressed = id == selected
+		b.icon = editor.object_icon(id) if editor.map.object_defs.has(id) else null
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.clip_text = true
+		b.custom_minimum_size = Vector2(124, 36)
+		b.pressed.connect(func() -> void:
+			selected = id
+			editor._select_tool(editor.tool_i))
+		grid.add_child(b)
+	if selected != "" and defs.has(selected):
+		_object_props(box, lib, selected)
+		box.add_child(HSeparator.new())
+	box.add_child(grid)
+
+
+func _object_props(box: VBoxContainer, lib: Dictionary, id: String) -> void:
+	var def: Dictionary = lib["objects"][id]
+	box.add_child(HSeparator.new())
+	box.add_child(editor.make_label("「%s」の性質（id：%s）" % [String(def.get("name", id)), id]))
+	var save := func() -> void:
+		_save(lib, [])
+		editor.reload_library()
+	var add_line := func(label: String, ctrl: Control) -> void:
+		var r := HBoxContainer.new()
+		var l: Label = editor.make_label(label)
+		l.custom_minimum_size = Vector2(96, 0)
+		r.add_child(l)
+		ctrl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		r.add_child(ctrl)
+		box.add_child(r)
+	var ne := LineEdit.new()
+	ne.text = String(def.get("name", id))
+	ne.text_submitted.connect(func(t: String) -> void:
+		def["name"] = t
+		save.call())
+	add_line.call("名前", ne)
+	var ce := LineEdit.new()
+	ce.text = String(def.get("category", "取り込んだ物"))
+	ce.text_submitted.connect(func(t: String) -> void:
+		def["category"] = t
+		save.call())
+	add_line.call("分類", ce)
+	if def.has("block"):
+		box.add_child(editor.make_note("この物は高さに合わせて絵を作る「箱の物」です（色・模様は library.json で変えられます）"))
+	else:
+		var fr := HBoxContainer.new()
+		var fx := SpinBox.new()
+		fx.max_value = 999
+		fx.value = float(def["foot"][0])
+		var fy := SpinBox.new()
+		fy.max_value = 999
+		fy.value = float(def["foot"][1])
+		fx.value_changed.connect(func(v: float) -> void:
+			def["foot"][0] = int(v)
+			save.call())
+		fy.value_changed.connect(func(v: float) -> void:
+			def["foot"][1] = int(v)
+			save.call())
+		fr.add_child(fx)
+		fr.add_child(fy)
+		add_line.call("足元の点", fr)
+		box.add_child(editor.make_note("足元の点：絵の中で、土台（マスのひし形）の中心に来る点（左上から何ピクセル）"))
+	var sr := HBoxContainer.new()
+	var sw := SpinBox.new()
+	sw.min_value = 1
+	sw.max_value = 8
+	var sh := SpinBox.new()
+	sh.min_value = 1
+	sh.max_value = 8
+	var cells: Array = def.get("cells", [[0, 0]])
+	var mx := 0
+	var my := 0
+	for c in cells:
+		mx = maxi(mx, int(c[0]))
+		my = maxi(my, int(c[1]))
+	sw.value = mx + 1
+	sh.value = my + 1
+	var set_cells := func() -> void:
+		var cs: Array = []
+		for y in int(sh.value):
+			for x in int(sw.value):
+				cs.append([x, y])
+		def["cells"] = cs
+		def["anchor"] = [sw.value / 2.0, sh.value / 2.0]
+		save.call()
+	sw.value_changed.connect(func(_v: float) -> void: set_cells.call())
+	sh.value_changed.connect(func(_v: float) -> void: set_cells.call())
+	sr.add_child(sw)
+	sr.add_child(editor.make_label("×"))
+	sr.add_child(sh)
+	add_line.call("占めるマス", sr)
+	var pc := CheckBox.new()
+	pc.text = "地面を歩いて通れる"
+	pc.button_pressed = bool(def.get("passable", true))
+	pc.toggled.connect(func(on: bool) -> void:
+		def["passable"] = on
+		save.call())
+	box.add_child(pc)
+	var wc := CheckBox.new()
+	wc.text = "足場（上に乗れる）"
+	wc.button_pressed = bool(def.get("walkable", false))
+	wc.toggled.connect(func(on: bool) -> void:
+		def["walkable"] = on
+		save.call())
+	box.add_child(wc)
+	var hs := SpinBox.new()
+	hs.max_value = 120
+	hs.value = float(def.get("height", 0))
+	hs.value_changed.connect(func(v: float) -> void:
+		def["height"] = int(v)
+		save.call())
+	add_line.call("上の面の高さ", hs)
+	var ac := CheckBox.new()
+	ac.text = "置くときに高さを変えられる"
+	ac.button_pressed = bool(def.get("adjustable", false))
+	ac.toggled.connect(func(on: bool) -> void:
+		def["adjustable"] = on
+		save.call())
+	box.add_child(ac)
+	box.add_child(editor._button("この物をライブラリから消す", func() -> void:
+		lib["objects"].erase(id)
+		selected = ""
+		_save(lib, [])
+		editor.reload_library()
+		editor._select_tool(editor.tool_i)))
+
+
+func _import_objects(paths: PackedStringArray) -> void:
+	var lib := _lib()
+	var fresh: Array = []
+	for p in paths:
+		var img := Image.load_from_file(p)
+		if img == null:
+			continue
+		img.convert(Image.FORMAT_RGBA8)
+		var used := img.get_used_rect()
+		if used.size.x > 0:
+			img = img.get_region(used)
+		var id := _unique_id(String(p.get_file().get_basename()), lib["objects"])
+		lib["objects"][id] = {"name": p.get_file().get_basename(), "category": "取り込んだ物",
+			"foot": [img.get_width() / 2, img.get_height() - 4], "cells": [[0, 0]], "passable": true}
+		fresh.append([id, img])
+		selected = id
+	_save(lib, fresh)
+	editor.reload_library()
+	editor._select_tool(editor.tool_i)
+
+
+func _unique_id(base: String, used: Dictionary) -> String:
+	var b := base.strip_edges().replace(" ", "_")
+	if b == "":
+		b = "item"
+	var id := b
+	var i := 2
+	while used.has(id) or editor.map.object_defs.has(id):
+		id = "%s_%d" % [b, i]
+		i += 1
+	return id
+
+
+# ライブラリを書き出す。物の画像は（新しいもの fresh も含めて）アトラスに詰め直す
+func _save(lib: Dictionary, fresh: Array) -> void:
+	var dir := ProjectSettings.globalize_path(_dir())
+	DirAccess.make_dir_recursive_absolute(dir)
+	var old: Image = null
+	if FileAccess.file_exists(_dir() + "/atlas.png"):
+		old = TilesetRes.load_png(_dir() + "/atlas.png")
+	var imgs: Array = []          # [id, Image]
+	for id in lib["objects"]:
+		var def: Dictionary = lib["objects"][id]
+		if def.has("atlas") and old != null:
+			var r: Array = def["atlas"]
+			imgs.append([id, old.get_region(Rect2i(int(r[0]), int(r[1]), int(r[2]), int(r[3])))])
+	for f in fresh:
+		imgs.append(f)
+	if not imgs.is_empty():
+		# 棚の詰め方（高い順に左から）
+		imgs.sort_custom(func(a, b): return (a[1] as Image).get_height() > (b[1] as Image).get_height())
+		var aw := 512
+		var x := 0
+		var y := 0
+		var row_h := 0
+		var pos := {}
+		for e in imgs:
+			var im: Image = e[1]
+			aw = maxi(aw, im.get_width())
+			if x + im.get_width() > aw:
+				x = 0
+				y += row_h + 1
+				row_h = 0
+			pos[e[0]] = Vector2i(x, y)
+			x += im.get_width() + 1
+			row_h = maxi(row_h, im.get_height())
+		var sheet := Image.create_empty(aw, maxi(1, y + row_h), false, Image.FORMAT_RGBA8)
+		sheet.fill(Color(0, 0, 0, 0))
+		for e in imgs:
+			var im: Image = e[1]
+			var p: Vector2i = pos[e[0]]
+			sheet.blit_rect(im, Rect2i(Vector2i.ZERO, im.get_size()), p)
+			lib["objects"][e[0]]["atlas"] = [p.x, p.y, im.get_width(), im.get_height()]
+		sheet.save_png(dir + "/atlas.png")
+		lib["atlas"] = "atlas.png"
+	var f := FileAccess.open(dir + "/library.json", FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(_to_text(lib))
+	f.close()
+
+
+static func _to_text(lib: Dictionary) -> String:
+	var parts: Array[String] = []
+	for k in lib:
+		var v = lib[k]
+		if k in ["objects", "anims", "sounds"] and v is Dictionary:
+			var rows: Array[String] = []
+			for kk in v:
+				rows.append('  "%s": %s' % [kk, JSON.stringify(v[kk])])
+			parts.append(' "%s": {\n%s\n }' % [k, ",\n".join(rows)])
+		else:
+			parts.append(' "%s": %s' % [k, JSON.stringify(v)])
+	return "{\n" + ",\n".join(parts) + "\n}\n"
+
+
+# ---------- コマ送りの絵 ----------
+func _anim_list(box: VBoxContainer, lib: Dictionary) -> void:
+	for id in lib["anims"]:
+		var a: Dictionary = lib["anims"][id]
+		box.add_child(HSeparator.new())
+		var r := HBoxContainer.new()
+		var l: Label = editor.make_label("%s（%s）" % [String(a.get("name", id)), id])
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		r.add_child(l)
+		r.add_child(editor._button("消す", func() -> void:
+			lib["anims"].erase(id)
+			_save(lib, [])
+			editor._select_tool(editor.tool_i)))
+		box.add_child(r)
+		var r2 := HBoxContainer.new()
+		r2.add_child(editor.make_label("コマ数"))
+		var fs := SpinBox.new()
+		fs.min_value = 1
+		fs.max_value = 128
+		fs.value = float(a.get("frames", 1))
+		fs.value_changed.connect(func(v: float) -> void:
+			a["frames"] = int(v)
+			_save(lib, []))
+		r2.add_child(fs)
+		r2.add_child(editor.make_label("1秒のコマ"))
+		var fp := SpinBox.new()
+		fp.min_value = 1
+		fp.max_value = 60
+		fp.value = float(a.get("fps", 12))
+		fp.value_changed.connect(func(v: float) -> void:
+			a["fps"] = int(v)
+			_save(lib, []))
+		r2.add_child(fp)
+		box.add_child(r2)
+
+
+func _import_anims(paths: PackedStringArray) -> void:
+	var lib := _lib()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(_dir() + "/anims"))
+	for p in paths:
+		var img := Image.load_from_file(p)
+		if img == null:
+			continue
+		var id := _unique_id(String(p.get_file().get_basename()), lib["anims"])
+		var file := "anims/%s.png" % id
+		img.save_png(ProjectSettings.globalize_path("%s/%s" % [_dir(), file]))
+		# コマ数の見当：正方形のコマが横に並んでいるとみなす
+		var frames := maxi(1, img.get_width() / maxi(1, img.get_height()))
+		lib["anims"][id] = {"name": p.get_file().get_basename(), "image": file, "frames": frames, "fps": 12,
+			"foot": [img.get_height() / 2, img.get_height() - 2]}
+	_save(lib, [])
+	editor._select_tool(editor.tool_i)
+
+
+# ---------- 音 ----------
+func _import_sounds(paths: PackedStringArray) -> void:
+	var lib := _lib()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(_dir() + "/sounds"))
+	for p in paths:
+		var id := _unique_id(String(p.get_file().get_basename()), lib["sounds"])
+		var file := "sounds/%s.%s" % [id, p.get_extension().to_lower()]
+		DirAccess.copy_absolute(p, ProjectSettings.globalize_path("%s/%s" % [_dir(), file]))
+		lib["sounds"][id] = {"name": p.get_file().get_basename(), "file": file}
+	_save(lib, [])
+	editor._select_tool(editor.tool_i)

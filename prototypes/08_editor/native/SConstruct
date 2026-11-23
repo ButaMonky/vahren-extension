@@ -1,0 +1,25 @@
+#!/usr/bin/env python
+# 試作06 の C++ 部分を組み立てる。使い方（作業用の環境で）：
+#   scons platform=linux  target=template_release   （Linux 用 .so：作業用の環境での確認に使う）
+#   scons platform=windows target=template_release use_mingw=yes   （Windows 用 .dll：PC 用）
+# godot-cpp の場所は GODOT_CPP（既定 /home/claude/godot-cpp）。tools/build_native.sh も参照
+import os
+
+godot_cpp = os.environ.get("GODOT_CPP", "/home/claude/godot-cpp")
+env = SConscript(os.path.join(godot_cpp, "SConstruct"))
+
+# 「同じ種なら同じ結果」のため、浮動小数点の最適化（式の並べ替え・FMA の自動使用）を切る
+env.Append(CCFLAGS=["-fno-fast-math", "-ffp-contract=off", "-O2"])
+if env["platform"] == "windows":
+    # .dll 1つで動くよう、C++ の実行用ライブラリを中に入れる
+    env.Append(LINKFLAGS=["-static", "-static-libgcc", "-static-libstdc++"])
+
+env.Append(CPPPATH=["core/", "godot/"])
+sources = Glob("core/*.cpp") + Glob("godot/*.cpp")
+
+if env["platform"] == "windows":
+    target = "../bin/libbattle.windows.x86_64.dll"   # mingw は名前の頭に lib を付ける
+else:
+    target = "../bin/libbattle.linux.x86_64.so"
+library = env.SharedLibrary(target, source=sources)
+Default(library)

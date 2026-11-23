@@ -1,0 +1,95 @@
+# クォータービュー（ひし形）のタイル素材を読み込む。
+# 画像は「ただの PNG ファイル」として読むので、後でユーザーのシナリオフォルダからも同じ仕組みで読める。
+extends RefCounted
+
+var tile_w := 32
+var tile_h := 16
+var step_px := 8                         # 高さ1段の画面上の高さ
+var layer_ids: Array[String] = []        # 下から順の地形の層（水→草→土→岩）
+var layer_tiles: Array = []              # 層ごとに、番号0〜15のタイル画像（32x16）
+var terrain_layer := {}                  # 地形ID → 層の番号
+var cliff := {}                          # "L"/"R" → 面1段ぶんの画像（16x16）
+var stairs := {}
+var stairs_on := {}
+var waterfall_frames: Array = []         # コマごとの {"L","R"}
+var waterfall_fps := 8.0
+var decos := {}
+var scatter := {}
+var _banks := {}
+
+
+static func load_png(path: String) -> Image:
+	var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+	if img == null:
+		push_error("画像が読めません: %s" % path)
+		return Image.create_empty(16, 16, false, Image.FORMAT_RGBA8)
+	img.convert(Image.FORMAT_RGBA8)
+	return img
+
+
+func setup(def: Dictionary) -> void:
+	tile_w = int(def.get("tile_w", 32))
+	tile_h = int(def.get("tile_h", 16))
+	step_px = int(def.get("height_px", 8))
+	for l in def["layers"]:
+		layer_ids.append(String(l["id"]))
+		var sheet := load_png(l["image"])
+		var tiles: Array[Image] = []
+		for bits in 16:
+			tiles.append(sheet.get_region(Rect2i((bits % 4) * tile_w, (bits / 4) * tile_h, tile_w, tile_h)))
+		layer_tiles.append(tiles)
+	for t in def["terrain_layer"]:
+		terrain_layer[String(t)] = layer_ids.find(String(def["terrain_layer"][t]))
+	cliff = _split_faces(load_png(def["cliff"]), 0)
+	stairs = _split_faces(load_png(def["stairs"]), 0)
+	for t in def.get("stairs_on", []):
+		stairs_on[layer_ids.find(String(t))] = true
+	var wf: Dictionary = def["waterfall"]
+	var wimg := load_png(wf["image"])
+	for f in int(wf.get("frames", 4)):
+		waterfall_frames.append(_split_faces(wimg, f))
+	waterfall_fps = float(wf.get("fps", 8))
+	for id in def.get("decorations", {}):
+		var d: Dictionary = def["decorations"][id]
+		var img := load_png(d["image"])
+		decos[id] = {"image": img, "texture": ImageTexture.create_from_image(img), "foot": Vector2(d["foot"][0], d["foot"][1])}
+	scatter = def.get("scatter", {})
+
+
+# 面の画像：左の面と右の面が横に並んでいる（コマがあればさらに横へ）
+func _split_faces(img: Image, frame: int) -> Dictionary:
+	var fw := tile_w / 2
+	var fh := img.get_height()   # 縦 = 8 + 段の高さ
+	return {
+		"L": img.get_region(Rect2i(frame * tile_w, 0, fw, fh)),
+		"R": img.get_region(Rect2i(frame * tile_w + fw, 0, fw, fh)),
+	}
+
+
+func layer_of(terrain_id: String) -> int:
+	return int(terrain_layer.get(terrain_id, 0))
+
+
+# 1段差の「土手」の面。素材が無くても、崖の形にその地形の色を塗って自動で作る
+func bank_face(layer: int, side: String) -> Image:
+	var key := "%d%s" % [layer, side]
+	if _banks.has(key):
+		return _banks[key]
+	var shape: Image = cliff[side]
+	var full: Image = layer_tiles[layer][15]
+	var img := Image.create_empty(shape.get_width(), shape.get_height(), false, Image.FORMAT_RGBA8)
+	var dark := 0.30 if side == "L" else 0.45
+	for y in shape.get_height():
+		for x in shape.get_width():
+			if shape.get_pixel(x, y).a < 0.5:
+				continue
+			var c := full.get_pixel(tile_w / 2 + (x % 8) - 4, tile_h / 2 + (y % 4) - 2).darkened(dark)
+			img.set_pixel(x, y, c)
+	# 上の縁を少し明るく
+	for x in shape.get_width():
+		for y in shape.get_height():
+			if shape.get_pixel(x, y).a >= 0.5:
+				img.set_pixel(x, y, img.get_pixel(x, y).lightened(0.25))
+				break
+	_banks[key] = img
+	return img

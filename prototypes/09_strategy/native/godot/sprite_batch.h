@@ -1,0 +1,90 @@
+// 画面に描く物（ユニット・足元の影・飾り・オブジェクト・体力バー）を集めて並べ、
+// MultiMesh（同じ四角をたくさん一度に描く仕組み）のバッファに詰める。表示のための部品で、計算には使わない。
+//
+//  - 絵は全部1枚の大きな画像（アトラス）に入っている。どこを切り取るかは「種類（kind）」ごとに覚えておく
+//  - 毎フレーム：画面に映っている物だけを集め、奥行き（地図の x + y）の順に並べ、1つのバッファに詰めて渡す
+//    → Godot は1回の描画で全部を描ける
+//  - 1つ1つの違い（奥行き・種類・陣営・光る・余裕）は、四角の色に詰める（sprite_batch.gdshader が読み戻す）
+#pragma once
+
+#include "battle_native.h"
+
+#include <godot_cpp/classes/ref_counted.hpp>
+#include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/rect2.hpp>
+#include <godot_cpp/variant/rid.hpp>
+#include <godot_cpp/variant/vector2.hpp>
+
+#include <vector>
+
+namespace godot {
+
+class SpriteBatcher : public RefCounted {
+	GDCLASS(SpriteBatcher, RefCounted)
+
+	struct Kind {
+		float u = 0, v = 0, uw = 0, vh = 0;   // アトラスの中の場所（0〜1）
+		float w = 0, h = 0;                   // 描く大きさ（ピクセル）
+		float fx = 0, fy = 0;                 // 足元の点（画像の左上から）
+	};
+	struct Static {
+		int kind = 0;
+		float x = 0, y = 0;                   // 描く位置（左上）
+		float depth = 0, margin = 0;
+	};
+
+	Ref<BattleNative> battle;
+	std::vector<Kind> kinds;
+	std::vector<Static> statics;
+	std::vector<int> unit_kind;               // 兵種 × 2 + 陣営 → 種類
+	int shadow_kind = -1;
+	float off_x = 0, off_y = 0, hw = 16, hh = 8, step_px = 2, bias = 16;
+	int gw = 0, gh = 0;
+	std::vector<float> corners;               // マスごとに4つの角の高さ（上・右・下・左）
+	std::vector<float> flash;                 // ユニットごとの、光る残り時間
+	std::vector<uint8_t> selected;            // 部隊ごとに、選ばれているか
+	bool all_bars = false;
+	struct Fx {
+		float ax, ay, bx, by, ttl;
+		bool ranged, high;
+	};
+	std::vector<Fx> fx;                       // 攻撃の線（当たった瞬間に少しだけ出す）
+	PackedFloat32Array mini_buf;
+	std::vector<uint64_t> keys;
+	PackedFloat32Array buf, bar_buf;
+
+	float ground_at(float cx, float cy) const;
+	void body_xy(const vx::Unit &u, float &x, float &y) const;
+	void put_line(float *w, float ax, float ay, float bx, float by, float width, const float col[4]) const;
+	void put(float *w, float tx, float ty, float sx, float sy, const float col[4], const Kind &k) const;
+	void pack(float out[4], float depth, int kind_code, int team, bool lit, float margin) const;
+
+protected:
+	static void _bind_methods();
+
+public:
+	void set_battle(const Ref<BattleNative> &p_battle);
+	void set_projection(Vector2 off, float p_hw, float p_hh, float p_step, float p_bias);
+	void set_ground(int w, int h, const PackedFloat32Array &p_corners);
+	// 地形が途中で変わったとき：四角 (x0, y0, rw, rh) の中のマスの角の高さだけ入れ直す（マスごとに4つ）
+	void set_ground_rect(int x0, int y0, int rw, int rh, const PackedFloat32Array &p_corners);
+	int add_kind(Rect2 uv, Vector2 size, Vector2 foot);
+	void set_unit_kinds(const PackedInt32Array &k);
+	void set_shadow_kind(int k) { shadow_kind = k; }
+	void add_static(int kind, Vector2 pos, float depth, float margin);
+	void clear_statics() { statics.clear(); }
+	void add_flash(int unit, float t);
+	void set_selected(const PackedInt32Array &squads);
+	void set_all_bars(bool on) { all_bars = on; }
+	// 計算の1刻みのあとに呼ぶ：その刻みの出来事（当たった）から、光る・攻撃の線を作る
+	void consume_events();
+	// ミニマップのユニットの点を MultiMesh に詰める（地図の (x, y) → ((x - y) * k, (x + y) * k / 2) + origin を scale 倍して pad を足す）
+	int fill_minimap(RID mm, Vector2 origin, float k, float scale, Vector2 pad);
+	// 描く物を集めてバッファに詰める。返り値 = [描いた四角の数, 体力バーと攻撃の線の四角の数]
+	PackedInt32Array update(Rect2 cull, float delta, RID sprites, RID bars);
+	int capacity() const;
+	int bar_capacity() const;
+};
+
+} // namespace godot

@@ -1,0 +1,24 @@
+{
+ "format": "vahren-gimmick",
+ "version": 1,
+ "name": "世界樹が燃える（試し）",
+ "start": {
+  "type": "time",
+  "t": 0
+ },
+ "tracks": [
+  {
+   "type": "hazard",
+   "comment": "世界樹に火がつく（毎秒のダメージ）",
+   "t0": 2,
+   "t1": 80,
+   "shape": "circle",
+   "center": [
+    23.5,
+    41.5
+   ],
+   "radius": 1.6,
+   "dps": 140
+  }
+ ]
+}

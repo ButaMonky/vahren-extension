@@ -1,0 +1,8 @@
+{
+ "comment": "地図の上に置く物の定義。image=画像 foot=画像の中で土台の中心に来る点 cells=占めるマス（置いた位置からのずれ） anchor=置いた位置のマスの左上から見た土台の中心（マス単位、省略時 [0.5,0.5]） passable=歩きのユニットが通れるか",
+ "wall_stone": {"name": "石の城壁", "image": "res://assets/objects/wall_stone.png", "foot": [16, 31], "cells": [[0, 0]], "passable": false},
+ "wall_wood": {"name": "木の柵", "image": "res://assets/objects/wall_wood.png", "foot": [16, 23], "cells": [[0, 0]], "passable": false},
+ "house": {"name": "家", "image": "res://assets/objects/house.png", "foot": [32, 51], "cells": [[0, 0], [1, 0], [0, 1], [1, 1]], "anchor": [1.0, 1.0], "passable": false},
+ "tree_round": {"name": "丸い木", "image": "res://assets/deco/tree_round.png", "foot": [16, 38], "cells": [[0, 0]], "passable": true},
+ "tree_pine": {"name": "針葉樹", "image": "res://assets/deco/tree_pine.png", "foot": [12, 38], "cells": [[0, 0]], "passable": true}
+}

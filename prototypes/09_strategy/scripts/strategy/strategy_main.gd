@@ -1,0 +1,1016 @@
+# 戦略画面（試作09）。左に戦略マップの1枚絵、右に拠点の情報と命令のボタン。
+#   計算は core.gd（Bridge.core）。この画面は見せる・聞く・頼むだけ。
+#   戦闘は「戦う」なら戦闘画面（main.tscn）へ移り、戻ってきたら結果を反映する。「おまかせ」は画面を出さずに計算する。
+extends Control
+
+const StrategyData := preload("res://scripts/strategy/strategy_data.gd")
+const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
+const DataLoader := preload("res://scripts/data_loader.gd")
+
+const MAP_W := 1500
+const PANEL_W := 420
+const QUICK_SLOT := 0
+const SLOTS := 6
+
+var core
+var font := SystemFont.new()
+var map_tex: Texture2D
+var overlay: MapOverlay
+var selected_base := ""
+var mode := ""                   # "" / "attack" / "move"：人材を選んだあと、行き先の拠点を選ぶところ
+var picked: Array = []           # 出撃・移動する人材の id
+var cpu_timer := 0.0
+var cpu_arrow := {}              # CPU の行動の矢印 {"from","to","color","t"}
+var waiting_player := false      # CPU の出撃に、プレイヤーの返事（戦う・おまかせ）を待っている
+var game_over_shown := false
+
+# 画面の部品
+var top_label := Label.new()
+var log_label := Label.new()
+var base_title := Label.new()
+var base_info := Label.new()
+var person_list := ItemList.new()
+var hint := Label.new()
+var buttons := {}
+var dialog_layer := Control.new()
+var dialog: PanelContainer = null
+
+
+# ---------- 戦略マップの上に描く物 ----------
+class MapOverlay extends Control:
+	var ui
+	var t := 0.0
+	func _process(d: float) -> void:
+		t += d
+		queue_redraw()
+	func _gui_input(e: InputEvent) -> void:
+		if e is InputEventMouseButton and e.pressed:
+			ui.on_map_click(e.position, e.button_index)
+	func _draw() -> void:
+		ui.draw_map(self, t)
+
+
+func _ready() -> void:
+	font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
+	var th := Theme.new()
+	th.default_font = font
+	th.default_font_size = 20
+	theme = th
+	# 1920×1080 の決まった並び。広い画面では真ん中に置く
+	set_anchors_preset(Control.PRESET_TOP_LEFT)
+	size = ScreenFit.BASE
+	position = ScreenFit.center_offset(self)
+	get_viewport().size_changed.connect(func(): position = ScreenFit.center_offset(self))
+	_build_ui()
+	if Bridge.core == null:
+		_open_title()
+	else:
+		core = Bridge.core
+		if not Bridge.battle_result.is_empty():
+			_apply_returned_battle()
+	_refresh()
+	_music()
+
+
+# 場面の曲：戦略画面（冬は冬の曲）。同じ曲なら何もしない
+func _music() -> void:
+	var winter: bool = core != null and String(core.season()["id"]) == "winter" and Audio.cues.has("strategy_winter")
+	Audio.cue("strategy_winter" if winter else "strategy", {"sync": "bar", "fade": 2.0})
+
+
+# ---------- 画面の組み立て ----------
+func _build_ui() -> void:
+	map_tex = load("res://data/strategy/world.png")
+	var bg := ColorRect.new()
+	bg.color = Color(0.08, 0.09, 0.12)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	var tr := TextureRect.new()
+	tr.texture = map_tex
+	tr.position = Vector2.ZERO
+	tr.size = Vector2(MAP_W, 1080)
+	tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	add_child(tr)
+	overlay = MapOverlay.new()
+	overlay.ui = self
+	overlay.size = Vector2(MAP_W, 1080)
+	add_child(overlay)
+	# 上の帯
+	var top_bg := ColorRect.new()
+	top_bg.color = Color(0, 0, 0, 0.55)
+	top_bg.size = Vector2(MAP_W, 70)
+	top_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(top_bg)
+	_outline(top_label, 22)
+	top_label.position = Vector2(14, 6)
+	top_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(top_label)
+	# 下の記録
+	var log_bg := ColorRect.new()
+	log_bg.color = Color(0, 0, 0, 0.5)
+	log_bg.position = Vector2(0, 1080 - 176)
+	log_bg.size = Vector2(760, 176)
+	log_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(log_bg)
+	_outline(log_label, 17)
+	log_label.position = Vector2(10, 1080 - 172)
+	log_label.size = Vector2(740, 168)
+	log_label.clip_text = true
+	log_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(log_label)
+	# 右の欄
+	var panel := PanelContainer.new()
+	panel.position = Vector2(MAP_W, 0)
+	panel.size = Vector2(PANEL_W, 1080)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.13, 0.12, 0.11)
+	sb.border_color = Color(0.45, 0.38, 0.28)
+	sb.border_width_left = 3
+	sb.content_margin_left = 14
+	sb.content_margin_right = 12
+	sb.content_margin_top = 12
+	sb.content_margin_bottom = 12
+	panel.add_theme_stylebox_override("panel", sb)
+	add_child(panel)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	panel.add_child(vb)
+	base_title.add_theme_font_size_override("font_size", 30)
+	vb.add_child(base_title)
+	base_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	base_info.add_theme_font_size_override("font_size", 18)
+	vb.add_child(base_info)
+	var pl := Label.new()
+	pl.text = "この拠点の人材（クリックで選ぶ・複数可）"
+	pl.add_theme_font_size_override("font_size", 16)
+	pl.modulate = Color(0.8, 0.8, 0.75)
+	vb.add_child(pl)
+	person_list.select_mode = ItemList.SELECT_MULTI
+	person_list.custom_minimum_size = Vector2(0, 330)
+	person_list.add_theme_font_size_override("font_size", 18)
+	person_list.multi_selected.connect(func(_i, _s): _refresh_buttons())
+	person_list.item_selected.connect(func(_i): _refresh_buttons())
+	vb.add_child(person_list)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	vb.add_child(grid)
+	for e in [["attack", "出撃"], ["move", "移動"], ["hire", "兵を補充"], ["recruit", "人材登用"], ["dom_person", "内政（人材）"], ["dom_base", "内政（拠点）"]]:
+		var b := Button.new()
+		b.text = e[1]
+		b.custom_minimum_size = Vector2(190, 46)
+		b.pressed.connect(func(): Audio.se("ui_decide"))
+		b.pressed.connect(_on_button.bind(e[0]))
+		grid.add_child(b)
+		buttons[e[0]] = b
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.add_theme_font_size_override("font_size", 17)
+	hint.modulate = Color(1.0, 0.9, 0.6)
+	hint.custom_minimum_size = Vector2(0, 70)
+	vb.add_child(hint)
+	var sp := Control.new()
+	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(sp)
+	for e in [["roster", "人材一覧"], ["system", "システム（セーブ・設定・ヘルプ）"], ["end", "ターン終了 [Enter]"]]:
+		var b := Button.new()
+		b.text = e[1]
+		b.custom_minimum_size = Vector2(0, 50)
+		b.pressed.connect(func(): Audio.se("ui_decide"))
+		b.pressed.connect(_on_button.bind(e[0]))
+		vb.add_child(b)
+		buttons[e[0]] = b
+	dialog_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dialog_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(dialog_layer)
+
+
+func _outline(l: Label, size: int) -> void:
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_outline_color", Color.BLACK)
+	l.add_theme_constant_override("outline_size", 5)
+
+
+# ---------- 毎フレーム：CPU の番を少しずつ進める ----------
+func _process(delta: float) -> void:
+	if core == null:
+		return
+	if not cpu_arrow.is_empty():
+		cpu_arrow["t"] = float(cpu_arrow["t"]) - delta
+		if float(cpu_arrow["t"]) <= 0.0:
+			cpu_arrow = {}
+	if core.game_over != "":
+		if not game_over_shown:
+			game_over_shown = true
+			_open_game_over()
+		return
+	if dialog != null or waiting_player or core.is_player_turn():
+		return
+	cpu_timer -= delta
+	if cpu_timer > 0.0:
+		return
+	var skip: bool = bool(Bridge.setting("skip_effects", false))
+	var wait := 0.0 if skip else float(Bridge.setting("cpu_wait", 250)) / 1000.0
+	# 待ち時間 0 のときは、1フレームにいくつか進める
+	for i in (12 if wait <= 0.0 else 1):
+		if not _cpu_step():
+			break
+		if dialog != null or waiting_player or core.is_player_turn() or core.game_over != "":
+			break
+	cpu_timer = wait
+	_refresh()
+
+
+# CPU の行動を1つ。戻り値：続けてよいか
+func _cpu_step() -> bool:
+	var fid: String = core.current_faction()
+	var act: Dictionary = core.cpu_next(fid)
+	match String(act["type"]):
+		"end":
+			core.end_faction_turn()
+			if core.is_player_turn():
+				_on_player_turn_start()
+			return true
+		"attack":
+			var at: Dictionary = core.make_attack(act["persons"], String(act["to"]))
+			cpu_arrow = {"from": at["from"], "to": at["to"], "color": core.faction_color(fid), "t": 1.2, "attack": true}
+			if at["defenders"].is_empty():
+				core.apply_battle(at, {"winner": "attack", "survivors": {}})
+			elif at["defender"] == core.player_faction():
+				# プレイヤーの拠点が攻められた：戦うか、おまかせか
+				selected_base = at["to"]
+				waiting_player = true
+				_open_battle_dialog(at, "defend")
+				return false
+			else:
+				core.apply_battle(at, core.quick_battle(at))
+			return true
+		"move":
+			cpu_arrow = {"from": core.persons[act["persons"][0]]["base"], "to": act["to"], "color": core.faction_color(fid), "t": 0.6, "attack": false}
+			core.cpu_exec(fid, act)
+			return true
+		_:
+			core.cpu_exec(fid, act)
+			return true
+
+
+func _on_player_turn_start() -> void:
+	var pf: String = core.player_faction()
+	if selected_base == "" or core.bases[selected_base]["owner"] != pf:
+		var own: Array = core.faction_bases(pf)
+		if not own.is_empty():
+			selected_base = own[0]
+	mode = ""
+	picked = []
+
+
+# ---------- 表示を最新にする ----------
+func _refresh() -> void:
+	if core == null:
+		top_label.text = ""
+		return
+	var pf: String = core.player_faction()
+	var f: Dictionary = core.faction(pf)
+	var cur: String = core.current_faction()
+	var order: Array = []
+	for i in core.turn_order.size():
+		var nm: String = core.faction_name(core.turn_order[i])
+		order.append(("【%s】" % nm) if i == core.turn_index else nm)
+	top_label.text = "%d年%d月（%s）　｜　いまの番：%s　｜　%s　お金 %d（収入 +%d／月）\n行動順：%s" % [
+		core.year, core.month, core.season()["name"], core.faction_name(cur) if cur != "" else "-", f.get("name", ""), int(f.get("money", 0)), core.income_of(pf),
+		" → ".join(order)]
+	_music()
+	var lines: Array = core.log_lines.slice(maxi(0, core.log_lines.size() - 8))
+	log_label.text = "\n".join(lines)
+	_refresh_panel()
+
+
+func _refresh_panel() -> void:
+	var prev := _selected_ids()
+	person_list.clear()
+	if selected_base == "":
+		base_title.text = "拠点を選んでください"
+		base_info.text = "地図の拠点をクリックすると、ここに情報と命令が出ます。"
+		_refresh_buttons()
+		return
+	var b: Dictionary = core.bases[selected_base]
+	base_title.text = String(b["name"])
+	var tags: Array = (b["tags"] as Array).map(func(t): return core._tag_name(String(t)))
+	var w: String = core.weather_of_base(selected_base)
+	base_info.text = "持ち主：%s　｜　%s\n収入 %d　｜　天気：%s（%s地方）\n施設：%s" % [
+		core.faction_name(String(b["owner"])), {"castle": "城", "fort": "砦", "town": "町・村", "forest": "森", "ruin": "遺跡"}.get(String(b["kind"]), b["kind"]),
+		int(b["income"]), core.weather_name(w), {"north": "北", "east": "東", "south": "南", "west": "西", "center": "中央"}.get(String(b["region"]), b["region"]),
+		"、".join(tags) if not tags.is_empty() else "なし"]
+	for p in core.persons_in(selected_base):
+		var fname: String = "在野" if p["faction"] == "" else core.faction_name(String(p["faction"]))
+		var mark := "　済" if bool(p["acted"]) and p["faction"] == core.player_faction() else ""
+		var txt := "%s  Lv%d  %s %d/%d  [%s]%s" % [p["name"], int(p["level"]), core.troop_name(String(p["troop"])), int(p["troops"]), core.max_troops(p), fname, mark]
+		var idx := person_list.add_item(txt)
+		person_list.set_item_metadata(idx, p["id"])
+		if p["faction"] != "":
+			person_list.set_item_custom_fg_color(idx, core.faction_color(String(p["faction"])).lightened(0.35))
+		if prev.has(p["id"]):
+			person_list.select(idx, false)
+	_refresh_buttons()
+
+
+func _selected_ids() -> Array:
+	var out: Array = []
+	for i in person_list.get_selected_items():
+		out.append(String(person_list.get_item_metadata(i)))
+	return out
+
+
+func _my_selected() -> Array:
+	var pf: String = core.player_faction()
+	return _selected_ids().filter(func(id): return core.persons[id]["faction"] == pf)
+
+
+func _refresh_buttons() -> void:
+	var my: bool = core != null and core.is_player_turn() and dialog == null
+	var own: bool = my and selected_base != "" and core.bases[selected_base]["owner"] == core.player_faction()
+	var sel: Array = _my_selected() if core != null else []
+	buttons["attack"].disabled = not own or sel.is_empty()
+	buttons["move"].disabled = not own or sel.is_empty()
+	buttons["hire"].disabled = not own or sel.size() != 1
+	buttons["recruit"].disabled = not own or core.persons_in(selected_base, "").is_empty()
+	buttons["dom_person"].disabled = not own or sel.size() != 1
+	buttons["dom_base"].disabled = not own
+	buttons["end"].disabled = not my
+	buttons["roster"].disabled = core == null
+	if core == null:
+		hint.text = ""
+	elif core.game_over != "":
+		hint.text = "ゲーム終了"
+	elif not core.is_player_turn():
+		hint.text = "%s が考えています……" % core.faction_name(core.current_faction())
+	elif mode == "attack":
+		hint.text = "出撃先の拠点をクリック（光っている所）。[Esc] やめる"
+	elif mode == "move":
+		hint.text = "移動先の拠点をクリック（光っている所）。[Esc] やめる"
+	else:
+		hint.text = "あなたの番です。人材を選んで命令しましょう。"
+
+
+# ---------- 戦略マップを描く ----------
+func base_pos(bid: String) -> Vector2:
+	var b: Dictionary = core.bases[bid]
+	return Vector2(float(b["x"]), float(b["y"]))
+
+
+func _targets() -> Array:
+	if mode == "" or picked.is_empty():
+		return []
+	var out: Array = []
+	for nb in core.roads[selected_base]:
+		var err: String = core.can_attack(picked, nb) if mode == "attack" else core.can_move(picked, nb)
+		if err == "":
+			out.append(nb)
+	return out
+
+
+func draw_map(c: CanvasItem, t: float) -> void:
+	if core == null:
+		return
+	# 道
+	for r in core.scenario["roads"]:
+		var a := base_pos(r[0])
+		var b := base_pos(r[1])
+		c.draw_line(a, b, Color(0.25, 0.18, 0.1, 0.9), 7.0)
+		c.draw_line(a, b, Color(0.86, 0.74, 0.5), 3.0)
+	var targets := _targets()
+	# CPU の行動の矢印
+	if not cpu_arrow.is_empty():
+		var a := base_pos(cpu_arrow["from"])
+		var b := base_pos(cpu_arrow["to"])
+		var col: Color = cpu_arrow["color"]
+		var k := clampf(1.0 - float(cpu_arrow["t"]) / 1.2, 0.0, 1.0)
+		var tip := a.lerp(b, 0.25 + 0.6 * k)
+		c.draw_line(a, tip, Color.BLACK, 10.0)
+		c.draw_line(a, tip, col.lightened(0.2), 6.0)
+		var dirv := (b - a).normalized()
+		var side := Vector2(-dirv.y, dirv.x)
+		c.draw_colored_polygon(PackedVector2Array([tip + dirv * 16, tip - dirv * 6 + side * 12, tip - dirv * 6 - side * 12]), col.lightened(0.2))
+	# 拠点
+	for bid in core.base_order:
+		var p := base_pos(bid)
+		var b: Dictionary = core.bases[bid]
+		var col: Color = core.faction_color(String(b["owner"]))
+		if bid == selected_base:
+			c.draw_circle(p, 34, Color(1, 1, 0.6, 0.35 + 0.15 * sin(t * 5.0)))
+		if targets.has(bid):
+			c.draw_arc(p, 30, 0, TAU, 32, Color(1, 0.4, 0.2) if mode == "attack" else Color(0.4, 1, 0.5), 5.0 + 2.0 * sin(t * 8.0))
+		_draw_base_icon(c, p, String(b["kind"]), col)
+		# 名前
+		var name := String(b["name"])
+		var fs := 18
+		var tw := font.get_string_size(name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		c.draw_string_outline(font, p + Vector2(-tw / 2, 36), name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 6, Color.BLACK)
+		c.draw_string(font, p + Vector2(-tw / 2, 36), name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+		# 人材の数
+		var n: int = core.persons_in(bid, String(b["owner"])).size() if b["owner"] != "" else 0
+		if n > 0:
+			var s := "%d" % n
+			c.draw_circle(p + Vector2(22, -18), 11, Color.BLACK)
+			c.draw_circle(p + Vector2(22, -18), 9, col)
+			c.draw_string(font, p + Vector2(22 - 5 * s.length(), -11), s, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color.WHITE)
+		var free: int = core.persons_in(bid, "").size()
+		if free > 0:
+			c.draw_string_outline(font, p + Vector2(-34, -16), "★", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, 5, Color.BLACK)
+			c.draw_string(font, p + Vector2(-34, -16), "★", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 0.9, 0.3))
+		_draw_weather(c, p + Vector2(-26, 14), core.weather_of_base(bid), t)
+
+
+# 拠点の印（ドット絵を3倍で描く。色は持ち主）
+const ICONS := {
+	"castle": ["..#.#.#..", "..#####..", "#.#####.#", "#########", "##.###.##", "#########", "####.####", "####.####"],
+	"fort": [".#.#.#.", ".#####.", ".#####.", ".##.##.", ".#####.", ".##.##."],
+	"town": ["...##...", "..####..", ".######.", "########", ".#....#.", ".#.##.#.", ".######."],
+	"forest": ["...#...", "..###..", ".#####.", "..###..", ".#####.", "#######", "...#..."],
+	"ruin": ["#...#..", "#.#.#.#", "#.#.###", "###.###", "#######"],
+}
+func _draw_base_icon(c: CanvasItem, p: Vector2, kind: String, col: Color) -> void:
+	var rows: Array = ICONS.get(kind, ICONS["town"])
+	var h := rows.size()
+	var w := String(rows[0]).length()
+	var px := 3.0
+	var o := p - Vector2(w * px / 2.0, h * px / 2.0)
+	for y in h:
+		for x in w:
+			if String(rows[y])[x] == "#":
+				c.draw_rect(Rect2(o + Vector2(x * px - 2, y * px - 2), Vector2(px + 4, px + 4)), Color.BLACK)
+	for y in h:
+		for x in w:
+			if String(rows[y])[x] == "#":
+				var shade := 1.0 - 0.18 * float(y) / h
+				c.draw_rect(Rect2(o + Vector2(x * px, y * px), Vector2(px, px)), Color(col.r * shade, col.g * shade, col.b * shade))
+
+
+func _draw_weather(c: CanvasItem, p: Vector2, w: String, t: float) -> void:
+	match w:
+		"clear":
+			c.draw_circle(p, 5, Color(1, 0.85, 0.25))
+		"rain":
+			for i in 3:
+				var x := p.x - 5 + i * 5
+				var yy := fmod(t * 18.0 + i * 4.0, 10.0)
+				c.draw_line(Vector2(x, p.y - 5 + yy), Vector2(x - 2, p.y + yy), Color(0.5, 0.7, 1.0), 2.0)
+		"storm":
+			c.draw_circle(p, 6, Color(0.3, 0.32, 0.45))
+			if fmod(t, 1.6) < 0.15:
+				c.draw_line(p + Vector2(-2, -4), p + Vector2(2, 6), Color(1, 1, 0.4), 2.0)
+		"snow":
+			for i in 3:
+				c.draw_rect(Rect2(p + Vector2(-5 + i * 4, -4 + fmod(t * 6.0 + i * 3.0, 8.0)), Vector2(2, 2)), Color.WHITE)
+
+
+# ---------- クリック ----------
+func on_map_click(pos: Vector2, button: int) -> void:
+	if core == null or dialog != null:
+		return
+	if button == MOUSE_BUTTON_RIGHT:
+		_cancel_mode()
+		return
+	if button != MOUSE_BUTTON_LEFT:
+		return
+	var hit := ""
+	for bid in core.base_order:
+		if base_pos(bid).distance_to(pos) < 30:
+			hit = bid
+	if hit == "":
+		return
+	if mode != "":
+		if _targets().has(hit):
+			if mode == "move":
+				var err: String = core.move(picked, hit)
+				_say(err)
+				selected_base = hit
+			else:
+				var at: Dictionary = core.make_attack(picked, hit)
+				if at["defenders"].is_empty():
+					core.apply_battle(at, {"winner": "attack", "survivors": {}})
+					selected_base = hit
+				else:
+					_open_battle_dialog(at, "attack")
+			mode = ""
+			picked = []
+			_refresh()
+		return
+	selected_base = hit
+	person_list.deselect_all()
+	_refresh()
+
+
+func _cancel_mode() -> void:
+	mode = ""
+	picked = []
+	_refresh()
+
+
+func _say(err: String) -> void:
+	if err != "":
+		hint.text = err
+
+
+func _on_button(id: String) -> void:
+	if core == null:
+		return
+	match id:
+		"attack", "move":
+			picked = _my_selected()
+			var err := ""
+			for pid in picked:
+				if bool(core.persons[pid]["acted"]):
+					err = "%s はもう行動した" % core.persons[pid]["name"]
+			if err != "":
+				_say(err)
+				return
+			mode = id
+			_refresh_buttons()
+			if _targets().is_empty():
+				mode = ""
+				_say("道でつながった行き先がありません")
+		"hire":
+			_open_hire(_my_selected()[0])
+		"recruit":
+			_open_recruit()
+		"dom_person":
+			_open_domestic("person", _my_selected()[0])
+		"dom_base":
+			_open_domestic("base", "")
+		"roster":
+			_open_roster()
+		"system":
+			_open_system()
+		"end":
+			if core.is_player_turn() and dialog == null:
+				mode = ""
+				picked = []
+				core.end_faction_turn()
+				cpu_timer = 0.2
+				_refresh()
+
+
+func _unhandled_input(e: InputEvent) -> void:
+	if not (e is InputEventKey and e.pressed and not e.echo):
+		return
+	match e.keycode:
+		KEY_ESCAPE:
+			if dialog != null and dialog.has_meta("closable"):
+				_close_dialog()
+			else:
+				_cancel_mode()
+		KEY_ENTER, KEY_KP_ENTER:
+			if dialog == null:
+				_on_button("end")
+		KEY_F5:
+			if core != null and Bridge.save_game(QUICK_SLOT):
+				core.add_log("（すばやくセーブしました：スロット %d）" % QUICK_SLOT)
+				_refresh()
+		KEY_F9:
+			if core != null and Bridge.load_game(QUICK_SLOT):
+				_after_load()
+
+
+# ---------- 小さな画面（ダイアログ） ----------
+func _open_dialog(title: String, w := 760, closable := true) -> VBoxContainer:
+	_remove_dialog()
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.45)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	dialog_layer.add_child(dim)
+	dialog = PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.16, 0.14, 0.12, 0.98)
+	sb.border_color = Color(0.75, 0.62, 0.4)
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(6)
+	sb.set_content_margin_all(18)
+	dialog.add_theme_stylebox_override("panel", sb)
+	dialog.custom_minimum_size = Vector2(w, 0)
+	dialog.set_meta("dim", dim)
+	if closable:
+		dialog.set_meta("closable", true)
+	dialog_layer.add_child(dialog)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	dialog.add_child(vb)
+	var tl := Label.new()
+	tl.text = title
+	tl.add_theme_font_size_override("font_size", 28)
+	tl.add_theme_color_override("font_color", Color(1, 0.9, 0.65))
+	vb.add_child(tl)
+	vb.add_child(HSeparator.new())
+	if closable:
+		vb.set_meta("close_row", true)
+	_refresh_buttons()
+	return vb
+
+
+func _finish_dialog(vb: VBoxContainer) -> void:
+	if vb.has_meta("close_row"):
+		var b := Button.new()
+		b.text = "閉じる [Esc]"
+		b.custom_minimum_size = Vector2(0, 44)
+		b.pressed.connect(_close_dialog)
+		vb.add_child(b)
+	# 真ん中に置く（中身の大きさが決まってから）
+	await get_tree().process_frame
+	if dialog != null and is_instance_valid(dialog):
+		dialog.reset_size()
+		dialog.position = (Vector2(1920, 1080) - dialog.size) / 2.0
+
+
+# 閉じる（タイトルの前なら、タイトルに戻る）
+func _close_dialog() -> void:
+	Audio.se("ui_cancel")
+	_remove_dialog()
+	if core == null:
+		_open_title()
+
+
+func _remove_dialog() -> void:
+	if dialog != null:
+		var dim = dialog.get_meta("dim")
+		if is_instance_valid(dim):
+			dim.queue_free()
+		dialog.queue_free()
+		dialog = null
+	_refresh()
+
+
+func _label(vb: Container, text: String, size := 19, col := Color(0.92, 0.9, 0.85)) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", col)
+	vb.add_child(l)
+	return l
+
+
+func _button(vb: Container, text: String, cb: Callable, disabled := false, tip := "") -> Button:
+	var b := Button.new()
+	b.pressed.connect(func(): Audio.se("ui_decide"))
+	b.text = text
+	b.custom_minimum_size = Vector2(0, 44)
+	b.disabled = disabled
+	b.tooltip_text = tip
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.pressed.connect(cb)
+	vb.add_child(b)
+	return b
+
+
+# ---------- タイトル（勢力を選んで始める・続きから） ----------
+func _open_title() -> void:
+	var vb := _open_dialog("試作09　戦略画面の雛形", 820, false)
+	var tmp = StrategyData.make_core()
+	_label(vb, "%s\nどの勢力で遊びますか？（行動順の値が大きいほど、毎月早く動けます）" % tmp.scenario["name"])
+	for f in tmp.scenario["factions"]:
+		if bool(f.get("neutral", false)):
+			continue
+		var bases: int = 0
+		for b in tmp.scenario["bases"]:
+			if b["owner"] == f["id"]:
+				bases += 1
+		var b := _button(vb, "%s　（拠点 %d・お金 %d・行動順の値 %d）" % [f["name"], bases, int(f["money"]), int(f["initiative"])], _start_new.bind(String(f["id"])))
+		b.add_theme_color_override("font_color", Color(String(f["color"])).lightened(0.4))
+	vb.add_child(HSeparator.new())
+	_button(vb, "続きから（ロード）", func(): _open_slots(false, true))
+	_button(vb, "設定", _open_settings)
+	_button(vb, "サウンドテスト", func(): get_tree().change_scene_to_file("res://scenes/sound_test.tscn"))
+	_button(vb, "ヘルプ", _open_help)
+	_finish_dialog(vb)
+
+
+func _start_new(fid: String) -> void:
+	core = StrategyData.make_core()
+	for f in core.scenario["factions"]:
+		f["player"] = f["id"] == fid
+	core.new_game(int(Time.get_unix_time_from_system()) % 1000000)
+	Bridge.core = core
+	selected_base = String(core.faction(fid).get("capital", ""))
+	game_over_shown = false
+	_close_dialog()
+	if core.is_player_turn():
+		_on_player_turn_start()
+
+
+func _after_load() -> void:
+	Bridge.core = core
+	mode = ""
+	picked = []
+	waiting_player = false
+	game_over_shown = false
+	_close_dialog()
+	if core.is_player_turn():
+		_on_player_turn_start()
+	_refresh()
+
+
+# ---------- 戦闘 ----------
+func _open_battle_dialog(at: Dictionary, side: String) -> void:
+	var vb := _open_dialog("戦闘：%s" % core.bases[at["to"]]["name"], 860, false)
+	var stage := StrategyBattle.build_stage(core, at, side)
+	var att: Array = at["attackers"].map(func(id): return core.persons[id])
+	var dfn: Array = at["defenders"].map(func(id): return core.persons[id])
+	_label(vb, "%s が %s から攻めてきた" % [core.faction_name(at["attacker"]), core.bases[at["from"]]["name"]] if side == "defend" else "%s へ出撃する" % core.bases[at["to"]]["name"], 22)
+	_label(vb, "季節：%s　天気：%s　地図：%s" % [core.season()["name"], core.weather_name(core.weather_of_base(at["to"])), stage["map"].get_file()], 18, Color(0.8, 0.85, 1))
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 24)
+	vb.add_child(hb)
+	for e in [["攻め：" + core.faction_name(at["attacker"]), att], ["守り：" + core.faction_name(at["defender"]), dfn]]:
+		var col := VBoxContainer.new()
+		col.custom_minimum_size = Vector2(380, 0)
+		hb.add_child(col)
+		_label(col, e[0], 20, Color(1, 0.9, 0.6))
+		for p in e[1]:
+			_label(col, "%s  Lv%d  %s %d" % [p["name"], int(p["level"]), core.troop_name(String(p["troop"])), int(p["troops"])], 18)
+		_label(col, "強さの見積もり %.0f" % core.power_of(e[1]), 16, Color(0.7, 0.7, 0.7))
+	vb.add_child(HSeparator.new())
+	_button(vb, "戦う（戦闘画面へ）", _fight.bind(at, stage))
+	_button(vb, "おまかせ（画面を出さずに計算で決着）", _auto_battle.bind(at, stage))
+	if side == "attack":
+		_button(vb, "やめる", func():
+			_close_dialog())
+	_finish_dialog(vb)
+	if bool(Bridge.setting("auto_battle_default", false)):
+		_auto_battle(at, stage)
+
+
+func _fight(at: Dictionary, stage: Dictionary) -> void:
+	Audio.se("army")
+	Bridge.battle_request = {"attack": at, "stage": stage}
+	Bridge.battle_result = {}
+	get_tree().change_scene_to_file("res://scenes/main.tscn")
+
+
+func _auto_battle(at: Dictionary, stage: Dictionary) -> void:
+	var vb := _open_dialog("おまかせで戦っています……", 600, false)
+	_label(vb, "しばらくお待ちください")
+	_finish_dialog(vb)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var res := StrategyBattle.run_auto(stage)
+	_show_result(at, res)
+
+
+func _apply_returned_battle() -> void:
+	var at: Dictionary = Bridge.battle_request["attack"]
+	var res: Dictionary = Bridge.battle_result
+	Bridge.battle_request = {}
+	Bridge.battle_result = {}
+	_show_result(at, res)
+
+
+func _show_result(at: Dictionary, res: Dictionary) -> void:
+	var before := {}
+	for id in at["attackers"] + at["defenders"]:
+		before[id] = int(core.persons[id]["troops"])
+	core.apply_battle(at, res)
+	waiting_player = false
+	var pf: String = core.player_faction()
+	var player_att: bool = at["attacker"] == pf
+	var won: bool = (String(res["winner"]) == "attack") == player_att
+	if won:
+		Audio.stinger("fanfare", {"sync": "beat"})
+	var vb := _open_dialog(("勝利！" if won else "敗北……") + "　%s の戦い" % core.bases[at["to"]]["name"], 760)
+	if res.get("retreat", false):
+		_label(vb, "退却しました", 20, Color(1, 0.7, 0.6))
+	for id in at["attackers"] + at["defenders"]:
+		var p: Dictionary = core.persons[id]
+		var s: Dictionary = res["survivors"].get(id, {"leader": true, "troops": before[id]})
+		_label(vb, "%s（%s）　兵 %d → %d%s" % [p["name"], core.faction_name(String(p["faction"])) if p["faction"] != "" else "在野", before[id], int(s["troops"]), "" if bool(s["leader"]) else "　隊長が倒れ、敗走"], 18)
+	_label(vb, "%s の持ち主：%s" % [core.bases[at["to"]]["name"], core.faction_name(String(core.bases[at["to"]]["owner"]))], 20, Color(1, 0.9, 0.6))
+	selected_base = at["to"] if String(core.bases[at["to"]]["owner"]) == pf else at["from"] if core.bases[at["from"]]["owner"] == pf else selected_base
+	_finish_dialog(vb)
+
+
+func _open_game_over() -> void:
+	var vb := _open_dialog("天下統一！" if core.game_over == "win" else "あなたの勢力は滅びました", 700, false)
+	_label(vb, "%d年%d月" % [core.year, core.month])
+	_button(vb, "タイトルへ", func():
+		Bridge.core = null
+		core = null
+		_open_title())
+	_finish_dialog(vb)
+
+
+# ---------- 兵の補充・人材登用 ----------
+func _open_hire(pid: String) -> void:
+	var p: Dictionary = core.persons[pid]
+	var vb := _open_dialog("兵を補充：%s" % p["name"])
+	_label(vb, "いまの兵：%s %d / %d　｜　お金 %d" % [core.troop_name(String(p["troop"])), int(p["troops"]), core.max_troops(p), int(core.faction(core.player_faction())["money"])])
+	var types: Array = core.rules["troops"].keys()
+	types.sort()
+	for ty in types:
+		var t: Dictionary = core.rules["troops"][ty]
+		if bool(t.get("special", false)):
+			continue
+		var err: String = core.can_hire_type(p, ty)
+		var n: int = core.max_troops(p) - (int(p["troops"]) if ty == p["troop"] else 0)
+		var txt := "%s　1人 %d 金　（満員まで %d 人・%d 金）%s" % [core.troop_name(ty), int(t["cost"]), n, n * int(t["cost"]), "" if ty == p["troop"] else "　※いまの兵は解散"]
+		_button(vb, txt + ("　― " + err if err != "" else ""), func():
+			var e := String(core.hire_troops(pid, ty))
+			_say(e)
+			if e == "":
+				Audio.se("coin")
+			_close_dialog(), err != "")
+	_label(vb, "グリフォンなどの特別な傭兵は「内政（人材）」から雇います。", 16, Color(0.7, 0.7, 0.7))
+	_finish_dialog(vb)
+
+
+func _open_recruit() -> void:
+	var vb := _open_dialog("人材登用：%s" % core.bases[selected_base]["name"])
+	for p in core.persons_in(selected_base, ""):
+		var sk: Array = (p["skills"] as Array).map(func(s): return core.skills.get(s, {}).get("name", s))
+		var pid := String(p["id"])
+		_button(vb, "%s  Lv%d  得意：%s  技：%s　― %d 金" % [p["name"], int(p["level"]), core.troop_name(String(p["troop"])), "、".join(sk) if not sk.is_empty() else "なし", int(p["cost"])], func():
+			_say(core.recruit(pid, core.player_faction()))
+			_close_dialog())
+	_finish_dialog(vb)
+
+
+# ---------- 内政（domestic.json のコマンドを並べる） ----------
+func _open_domestic(target: String, pid: String) -> void:
+	var p: Dictionary = core.persons[pid] if pid != "" else {}
+	var vb := _open_dialog("内政：%s" % (p["name"] if pid != "" else core.bases[selected_base]["name"]), 860)
+	_label(vb, "お金 %d　｜　コマンドは data/strategy/domestic.json に書かれています（足すとここに出ます）" % int(core.faction(core.player_faction())["money"]), 16, Color(0.75, 0.75, 0.7))
+	for c in core.domestic_for(target):
+		var err: String = core.domestic_check(c, p, selected_base, core.player_faction())
+		var cost: int = core.domestic_cost(c, p)
+		var cid := String(c["id"])
+		var b := _button(vb, "%s　（%d 金）%s" % [c["name"], cost, "　― " + err if err != "" else ""], func():
+			_say(core.run_domestic(cid, pid, selected_base, core.player_faction()))
+			_close_dialog(), err != "", String(c.get("help", "")))
+		_label(vb, "　　" + String(c.get("help", "")), 15, Color(0.7, 0.7, 0.68))
+	_finish_dialog(vb)
+
+
+# ---------- 人材一覧 ----------
+func _open_roster(filter := "mine") -> void:
+	var vb := _open_dialog("人材一覧", 1300)
+	var hb := HBoxContainer.new()
+	vb.add_child(hb)
+	for e in [["mine", "自分の勢力"], ["all", "すべて"], ["free", "在野"]]:
+		var b := Button.new()
+		b.text = e[1]
+		b.toggle_mode = true
+		b.button_pressed = filter == e[0]
+		b.pressed.connect(_open_roster.bind(e[0]))
+		hb.add_child(b)
+	var tree := Tree.new()
+	tree.custom_minimum_size = Vector2(1260, 620)
+	tree.columns = 8
+	tree.column_titles_visible = true
+	tree.hide_root = true
+	var heads := ["名前", "勢力", "いる拠点", "Lv", "兵", "兵の数", "技", "状態"]
+	var widths := [200, 180, 180, 60, 120, 110, 260, 120]
+	for i in heads.size():
+		tree.set_column_title(i, heads[i])
+		tree.set_column_custom_minimum_width(i, widths[i])
+		tree.set_column_expand(i, i == 6)
+	var root := tree.create_item()
+	var pf: String = core.player_faction()
+	for id in core.person_order:
+		var p: Dictionary = core.persons[id]
+		if p["base"] == "":
+			continue
+		if filter == "mine" and p["faction"] != pf:
+			continue
+		if filter == "free" and p["faction"] != "":
+			continue
+		var it := tree.create_item(root)
+		var sk: Array = (p["skills"] as Array).map(func(s): return core.skills.get(s, {}).get("name", s))
+		var vals := [p["name"], "在野" if p["faction"] == "" else core.faction_name(String(p["faction"])), core.bases[p["base"]]["name"], str(int(p["level"])),
+			core.troop_name(String(p["troop"])), "%d / %d" % [int(p["troops"]), core.max_troops(p)], "、".join(sk), "行動済み" if bool(p["acted"]) else ""]
+		for i in vals.size():
+			it.set_text(i, String(vals[i]))
+		if p["faction"] != "":
+			it.set_custom_color(0, core.faction_color(String(p["faction"])).lightened(0.4))
+		it.set_metadata(0, p["base"])
+	tree.item_activated.connect(func():
+		var it2 := tree.get_selected()
+		if it2 != null:
+			selected_base = String(it2.get_metadata(0))
+			_close_dialog())
+	vb.add_child(tree)
+	_label(vb, "行をダブルクリックすると、その人材のいる拠点を選びます。", 16, Color(0.7, 0.7, 0.7))
+	_finish_dialog(vb)
+
+
+# ---------- システム（セーブ・ロード・設定・ヘルプ）。項目は SYSTEM_ITEMS に足せる ----------
+const SYSTEM_ITEMS := [
+	["save", "セーブ"], ["load", "ロード"], ["settings", "設定"], ["sound_test", "サウンドテスト"], ["help", "ヘルプ"], ["title", "タイトルへ戻る"],
+]
+func _open_system() -> void:
+	var vb := _open_dialog("システム", 560)
+	for e in SYSTEM_ITEMS:
+		_button(vb, e[1], _system_item.bind(String(e[0])))
+	_finish_dialog(vb)
+
+
+func _system_item(id: String) -> void:
+	match id:
+		"save": _open_slots(true)
+		"load": _open_slots(false)
+		"settings": _open_settings()
+		"help": _open_help()
+		"sound_test": get_tree().change_scene_to_file("res://scenes/sound_test.tscn")
+		"title":
+			Bridge.core = null
+			core = null
+			_open_title()
+
+
+func _open_slots(saving: bool, from_title := false) -> void:
+	var vb := _open_dialog("セーブ" if saving else "ロード", 900, true)
+	for i in SLOTS:
+		var slot := i
+		var info: String = Bridge.save_info(i)
+		var empty := info.begins_with("（")
+		_button(vb, "%s %d：%s" % ["すばやく" if i == QUICK_SLOT else "スロット", i, info], func():
+			if saving:
+				Bridge.save_game(slot)
+				core.add_log("（スロット %d にセーブしました）" % slot)
+				_close_dialog()
+			else:
+				var fresh: bool = core == null
+				if fresh:
+					core = StrategyData.make_core()
+					Bridge.core = core
+				if Bridge.load_game(slot):
+					_after_load()
+				elif fresh:
+					core = null
+					Bridge.core = null, not saving and empty)
+	if from_title:
+		_button(vb, "戻る", _open_title)
+	_finish_dialog(vb)
+
+
+func _open_settings() -> void:
+	var back_to_title := core == null
+	var vb := _open_dialog("設定", 860)
+	_label(vb, "項目は data/system/settings.json に書かれています（足すとここに出ます）", 16, Color(0.7, 0.7, 0.7))
+	for it in Bridge.setting_items:
+		var key := String(it["key"])
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 16)
+		vb.add_child(hb)
+		var l := Label.new()
+		l.text = String(it["name"])
+		l.custom_minimum_size = Vector2(440, 0)
+		hb.add_child(l)
+		if String(it["type"]) == "slider":
+			var s := HSlider.new()
+			s.min_value = float(it["min"])
+			s.max_value = float(it["max"])
+			s.step = float(it.get("step", 1))
+			s.value = float(Bridge.setting(key, it["default"]))
+			s.custom_minimum_size = Vector2(260, 30)
+			var v := Label.new()
+			v.text = str(int(s.value))
+			s.value_changed.connect(func(x):
+				v.text = str(int(x))
+				Bridge.set_setting(key, x))
+			hb.add_child(s)
+			hb.add_child(v)
+		else:
+			var cb := CheckButton.new()
+			cb.button_pressed = bool(Bridge.setting(key, it["default"]))
+			cb.toggled.connect(func(on): Bridge.set_setting(key, on))
+			hb.add_child(cb)
+	if back_to_title:
+		_button(vb, "戻る", _open_title)
+	_finish_dialog(vb)
+
+
+func _open_help(page := 0) -> void:
+	var back_to_title := core == null
+	var d = DataLoader.load_json("res://data/system/help.json")
+	var pages: Array = d["pages"] if d != null else []
+	var vb := _open_dialog("ヘルプ", 1100)
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 18)
+	vb.add_child(hb)
+	var left := VBoxContainer.new()
+	left.custom_minimum_size = Vector2(240, 0)
+	hb.add_child(left)
+	for i in pages.size():
+		var b := Button.new()
+		b.text = String(pages[i]["title"])
+		b.toggle_mode = true
+		b.button_pressed = i == page
+		b.pressed.connect(_open_help.bind(i))
+		left.add_child(b)
+	var text := Label.new()
+	text.custom_minimum_size = Vector2(780, 360)
+	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	text.text = String(pages[page]["text"]) if page < pages.size() else ""
+	hb.add_child(text)
+	if back_to_title:
+		_button(vb, "戻る", _open_title)
+	_finish_dialog(vb)

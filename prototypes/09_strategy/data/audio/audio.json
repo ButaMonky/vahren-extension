@@ -1,0 +1,26 @@
+{
+ "comment": "音の設定。tracks（曲）・sounds（効果音）・cues（場面ごとに流す曲の名前）は、data/audio/local/*.json で足したり上書きしたりできる（local は手元専用でリポジトリに入れない）",
+ "buses": [
+  {"name": "BGM", "parent": "master", "setting": "bgm_volume"},
+  {"name": "STINGER", "parent": "BGM"},
+  {"name": "SE", "parent": "master", "setting": "se_volume"},
+  {"name": "VOICE", "parent": "master", "setting": "voice_volume"}
+ ],
+ "defaults": {"sync": "bar", "fade": 1.2, "curve": "equal_power", "duck_curve": "db", "song_fade": 0.8},
+ "curves_comment": "フェードの形：linear（直線）・equal_power（等パワー。2曲を重ねても音がへこまない。クロスフェードの基本）・s（S字）・db（耳に自然な dB の直線。音を小さくするとき向き）",
+ "presets_comment": "エフェクトの組み合わせ。効果音を「SE:プリセット名」のバスで鳴らす（ミニ化した部隊の声など）。lpf/hpf（cutoff Hz）・echo（delay 秒・feedback・wet・dry）・reverb（room・damping・width・wet・dry）・pitch（semitones：速さを変えずに高さだけ）・gain（db）",
+ "presets": {
+  "normal": [],
+  "mini": [{"type": "pitch", "semitones": 7}, {"type": "hpf", "cutoff": 280}],
+  "giant": [{"type": "pitch", "semitones": -7}, {"type": "reverb", "room": 0.85, "wet": 0.25}],
+  "cave": [{"type": "reverb", "room": 0.95, "damping": 0.25, "wet": 0.45}],
+  "echo": [{"type": "echo", "delay": 0.28, "feedback": 0.45, "wet": 0.5}],
+  "underwater": [{"type": "lpf", "cutoff": 450, "order": 4}, {"type": "reverb", "room": 0.6, "wet": 0.2}],
+  "radio": [{"type": "hpf", "cutoff": 500}, {"type": "lpf", "cutoff": 3000}, {"type": "gain", "db": 4}],
+  "far": [{"type": "lpf", "cutoff": 1400}, {"type": "reverb", "room": 0.5, "wet": 0.35}, {"type": "gain", "db": -6}]
+ },
+ "roots": {},
+ "tracks": {},
+ "sounds": {},
+ "cues": {}
+}

@@ -1,0 +1,28 @@
+{
+ "cell": 16,
+ "comment": "16枚形式（デュアルグリッド）。番号 = 左上×1 + 右上×2 + 左下×4 + 右下×8。4×4に左上から横へ並べる",
+ "layers": [
+  {"id": "water", "image": "res://assets/tiles/water.png"},
+  {"id": "grass", "image": "res://assets/tiles/grass.png"},
+  {"id": "dirt",  "image": "res://assets/tiles/dirt.png"},
+  {"id": "rock",  "image": "res://assets/tiles/rock.png"}
+ ],
+ "terrain_layer": {"water": "water", "grass": "grass", "forest": "grass", "dirt": "dirt", "rock": "rock"},
+ "cliff": "res://assets/tiles/cliff.png",
+ "stairs": "res://assets/tiles/stairs.png",
+ "stairs_on": ["dirt"],
+ "waterfall": {"image": "res://assets/tiles/waterfall.png", "frames": 4, "fps": 8},
+ "decorations": {
+  "tree_round":  {"image": "res://assets/deco/tree_round.png",  "foot": [16, 38]},
+  "tree_round2": {"image": "res://assets/deco/tree_round2.png", "foot": [16, 38]},
+  "tree_pine":   {"image": "res://assets/deco/tree_pine.png",   "foot": [12, 38]},
+  "rock":        {"image": "res://assets/deco/rock.png",        "foot": [7, 10]},
+  "flower":      {"image": "res://assets/deco/flower.png",      "foot": [5, 7]},
+  "grass":       {"image": "res://assets/deco/grass.png",       "foot": [5, 7]}
+ },
+ "scatter": {
+  "forest": [{"deco": "tree_round", "chance": 0.30}, {"deco": "tree_round2", "chance": 0.25}, {"deco": "tree_pine", "chance": 0.25}],
+  "grass":  [{"deco": "flower", "chance": 0.05}, {"deco": "grass", "chance": 0.08}, {"deco": "rock", "chance": 0.008}, {"deco": "tree_round", "chance": 0.01}],
+  "rock":   [{"deco": "rock", "chance": 0.18}]
+ }
+}

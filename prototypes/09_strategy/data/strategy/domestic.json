@@ -1,0 +1,194 @@
+[
+ {
+  "id": "learn_archery",
+  "name": "弓術を学ぶ",
+  "target": "person",
+  "cost": 150,
+  "uses_action": true,
+  "requires": [
+   {
+    "type": "base_tag",
+    "tag": "school"
+   },
+   {
+    "type": "not_skill",
+    "skill": "archery"
+   }
+  ],
+  "effects": [
+   {
+    "op": "add_skill",
+    "skill": "archery"
+   },
+   {
+    "op": "log",
+    "text": "{person} は弓術を身につけた"
+   }
+  ],
+  "help": "学校のある拠点で、弓術を学ぶ。弓兵を雇えるようになる"
+ },
+ {
+  "id": "learn_command",
+  "name": "統率を学ぶ",
+  "target": "person",
+  "cost": 250,
+  "uses_action": true,
+  "requires": [
+   {
+    "type": "base_tag",
+    "tag": "school"
+   },
+   {
+    "type": "not_skill",
+    "skill": "command"
+   },
+   {
+    "type": "min_level",
+    "value": 2
+   }
+  ],
+  "effects": [
+   {
+    "op": "add_skill",
+    "skill": "command"
+   },
+   {
+    "op": "log",
+    "text": "{person} は統率を身につけた"
+   }
+  ],
+  "help": "レベル2以上。率いる兵が増える"
+ },
+ {
+  "id": "learn_beast",
+  "name": "獣使いに弟子入り",
+  "target": "person",
+  "cost": 300,
+  "uses_action": true,
+  "requires": [
+   {
+    "type": "base_tag",
+    "tag": "griffin_nest"
+   },
+   {
+    "type": "not_skill",
+    "skill": "beast_tamer"
+   }
+  ],
+  "effects": [
+   {
+    "op": "add_skill",
+    "skill": "beast_tamer"
+   },
+   {
+    "op": "log",
+    "text": "{person} は獣使いの技を覚えた"
+   }
+  ],
+  "help": "グリフォンの巣のある拠点で、獣使いの技を覚える"
+ },
+ {
+  "id": "hire_griffin",
+  "name": "グリフォン傭兵を雇う",
+  "target": "person",
+  "cost": 0,
+  "uses_action": true,
+  "requires": [
+   {
+    "type": "base_tag",
+    "tag": "griffin_nest"
+   },
+   {
+    "type": "skill",
+    "skill": "beast_tamer"
+   }
+  ],
+  "effects": [
+   {
+    "op": "set_troops",
+    "type": "griffin",
+    "count": "max"
+   },
+   {
+    "op": "log",
+    "text": "{person} はグリフォンの傭兵を率いた"
+   }
+  ],
+  "price_per_troop": "griffin",
+  "help": "特別な傭兵。獣使いの技が要る。値段は1頭ごと"
+ },
+ {
+  "id": "hire_ruin_guard",
+  "name": "古城の亡霊兵を雇う",
+  "target": "person",
+  "cost": 200,
+  "uses_action": true,
+  "requires": [
+   {
+    "type": "base_tag",
+    "tag": "ruins"
+   }
+  ],
+  "effects": [
+   {
+    "op": "set_troops",
+    "type": "soldier",
+    "count": "max"
+   },
+   {
+    "op": "add_level",
+    "value": 1
+   },
+   {
+    "op": "log",
+    "text": "{person} は古城の亡霊兵を従えた（レベルが上がった）"
+   }
+  ],
+  "help": "古城跡でだけ雇える特別な兵。率いる者のレベルも上がる"
+ },
+ {
+  "id": "develop",
+  "name": "開発",
+  "target": "base",
+  "cost": 300,
+  "uses_action": false,
+  "once_per_turn": true,
+  "requires": [],
+  "effects": [
+   {
+    "op": "add_base",
+    "key": "income",
+    "value": 15
+   },
+   {
+    "op": "log",
+    "text": "{base} を開発した（収入 +15）"
+   }
+  ],
+  "help": "拠点の収入を増やす（1ターンに1回）"
+ },
+ {
+  "id": "build_school",
+  "name": "学校を建てる",
+  "target": "base",
+  "cost": 500,
+  "uses_action": false,
+  "requires": [
+   {
+    "type": "not_base_tag",
+    "tag": "school"
+   }
+  ],
+  "effects": [
+   {
+    "op": "add_tag",
+    "tag": "school"
+   },
+   {
+    "op": "log",
+    "text": "{base} に学校を建てた"
+   }
+  ],
+  "help": "技を学べるようになる"
+ }
+]

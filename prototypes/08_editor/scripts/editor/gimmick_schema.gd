@@ -1,0 +1,233 @@
+# マップギミックの台本の「トラックの型」の定義（エディター用）。
+# トラックの種類ごとに、名前・色・新しく作るときの中身・時間の幅・左の欄に出す設定の項目を決める。
+# 種類を増やすときは、ここに足し、計算（gimmick_runner.gd）か見た目（gimmick_view.gd）に動きを書く。
+extends RefCounted
+
+# [種類, 名前, 色, 説明]
+const TYPES := [
+	["rain", "雨", "#7fb2ff", "雨の強さ（0〜1）をキーフレームで変える"],
+	["screen", "画面の色", "#b8a0ff", "画面の暗さと色合い"],
+	["lightning", "雷", "#fff27a", "雷が落ちる時刻（◆）"],
+	["sound_each_lightning", "雷鳴", "#e8d870", "雷のたびに鳴らす音（時間なし）"],
+	["sound", "音", "#7fe0c0", "効果音。鳴らし始めと音量の変化"],
+	["shake", "画面の揺れ", "#ff9f7f", "揺れの大きさ（ピクセル）"],
+	["flood", "氾濫", "#4fa3ff", "水位が上がり、つながった低い土地が水につかる（計算に効く）"],
+	["terrain", "地形の変化", "#c49a6c", "土砂崩れなど。変化後の形を描いて作る（計算に効く）"],
+	["particles", "粒子", "#d8c8a8", "土煙・かけらなど。範囲の地面から出す"],
+	["sprite", "コマ送りの絵", "#e0a0d0", "転がる岩など。道筋に沿って動かす"],
+	["hazard", "当たり判定", "#ff5f5f", "中にいるユニットにダメージ・押し流し（計算に効く）"],
+]
+const EASES := ["linear", "in", "out", "inout", "step"]
+const EASE_NAMES := ["一定", "ゆっくり始まる", "ゆっくり終わる", "両方ゆっくり", "急に変わる"]
+
+
+static func info(type: String) -> Array:
+	for t in TYPES:
+		if t[0] == type:
+			return t
+	return [type, type, "#aaaaaa", ""]
+
+
+static func type_name(type: String) -> String:
+	return info(type)[1]
+
+
+static func color(type: String) -> Color:
+	return Color(info(type)[2])
+
+
+# 時間 t に新しく作るトラック
+static func make(type: String, t: float, map) -> Dictionary:
+	var cx: int = map.width / 2
+	var cy: int = map.height / 2
+	var area := [[cx - 5, cy - 5], [cx + 5, cy + 5]]
+	match type:
+		"rain": return {"type": type, "keys": [[t, 0, "in"], [t + 4, 1, "linear"], [t + 20, 1, "out"], [t + 26, 0]]}
+		"screen": return {"type": type, "darken": [[t, 0, "inout"], [t + 4, 0.35, "linear"], [t + 20, 0.35, "inout"], [t + 26, 0]], "tint": [[t, "#ffffff", "inout"], [t + 4, "#b8c8e8"]]}
+		"lightning": return {"type": type, "at": [t, t + 6]}
+		"sound_each_lightning": return {"type": type, "sound": "thunder", "delay": 0.6, "volume": -2}
+		"sound": return {"type": type, "at": t, "sound": "rain_loop", "loop": true, "volume": [[t, -30, "out"], [t + 3, -8]]}
+		"shake": return {"type": type, "keys": [[t, 0, "out"], [t + 0.5, 5, "in"], [t + 3, 0]]}
+		"flood": return {"type": type, "t0": t, "t1": t + 15, "ease": "inout", "area": [[0, 0], [map.width - 1, map.height - 1]], "rise": 2, "terrain": "shallow", "splash": true}
+		"terrain": return {"type": type, "t0": t, "duration": 2.0, "ease": "in", "cells": []}
+		"particles": return {"type": type, "preset": "dust", "t0": t, "t1": t + 4, "area": area, "rate": [[t, 0, "out"], [t + 0.8, 1, "linear"], [t + 3, 1, "in"], [t + 4, 0]]}
+		"sprite": return {"type": type, "anim": "boulder", "fps": 14, "paths": [[[t, cx - 4, cy], [t + 2, cx + 4, cy]]]}
+		"hazard": return {"type": type, "t0": t, "t1": t + 3, "shape": "rect", "rect": area, "dps": 20, "push": [0, 0]}
+	return {"type": type}
+
+
+# キーフレームの並びを持つ項目の名前
+static func key_lists(tr: Dictionary) -> Array:
+	var out: Array = []
+	for k in ["keys", "darken", "tint", "volume", "rate"]:
+		if tr.has(k) and tr[k] is Array:
+			out.append(k)
+	return out
+
+
+# 棒として描く時間の幅（無ければ Vector2(-1, -1)）
+static func span(tr: Dictionary) -> Vector2:
+	match String(tr["type"]):
+		"flood", "particles", "hazard":
+			return Vector2(float(tr["t0"]), float(tr["t1"]))
+		"terrain":
+			var md := 0.0
+			for c in tr.get("cells", []):
+				if c.size() > 4:
+					md = maxf(md, float(c[4]))
+			return Vector2(float(tr["t0"]), float(tr["t0"]) + float(tr["duration"]) + md)
+		"sound":
+			var e := float(tr["at"]) + 2.0
+			for k in tr.get("volume", []):
+				e = maxf(e, float(k[0]))
+			return Vector2(float(tr["at"]), e)
+		"sprite":
+			var a := INF
+			var b := -INF
+			for path in tr.get("paths", []):
+				for p in path:
+					a = minf(a, float(p[0]))
+					b = maxf(b, float(p[0]))
+			return Vector2(a, b) if a < INF else Vector2(-1, -1)
+		"rain", "shake", "screen":
+			var ks: Array = tr.get("keys", tr.get("darken", []))
+			if ks.size() > 0:
+				return Vector2(float(ks[0][0]), float(ks[ks.size() - 1][0]))
+	return Vector2(-1, -1)
+
+
+# ◆ で描く時刻（ドラッグで動かせる）。[項目の名前, 番号, 時刻] の並び
+static func marks(tr: Dictionary) -> Array:
+	var out: Array = []
+	if tr["type"] == "lightning":
+		for i in tr["at"].size():
+			out.append(["at", i, float(tr["at"][i])])
+		return out
+	for k in key_lists(tr):
+		if k == "tint":
+			continue
+		for i in tr[k].size():
+			out.append([k, i, float(tr[k][i][0])])
+	return out
+
+
+static func set_mark_time(tr: Dictionary, list: String, i: int, t: float) -> void:
+	t = maxf(0.0, snappedf(t, 0.1))
+	if list == "at":
+		tr["at"][i] = t
+		return
+	tr[list][i][0] = t
+	tr[list].sort_custom(func(a, b): return float(a[0]) < float(b[0]))
+
+
+# トラック全体の時間をずらす
+static func shift(tr: Dictionary, dt: float) -> void:
+	for k in ["t0", "t1", "at"]:
+		if tr.has(k) and not (tr[k] is Array):
+			tr[k] = maxf(0.0, snappedf(float(tr[k]) + dt, 0.1))
+	if tr.get("at") is Array:
+		for i in tr["at"].size():
+			tr["at"][i] = maxf(0.0, snappedf(float(tr["at"][i]) + dt, 0.1))
+	for k in key_lists(tr):
+		for key in tr[k]:
+			key[0] = maxf(0.0, snappedf(float(key[0]) + dt, 0.1))
+	if tr["type"] == "sprite":
+		for path in tr["paths"]:
+			for p in path:
+				p[0] = maxf(0.0, snappedf(float(p[0]) + dt, 0.1))
+
+
+# 棒の終わりを動かす（長さを変える）
+static func set_end(tr: Dictionary, t1: float) -> void:
+	match String(tr["type"]):
+		"flood", "particles", "hazard":
+			tr["t1"] = maxf(float(tr["t0"]) + 0.1, snappedf(t1, 0.1))
+		"terrain":
+			var md := span(tr).y - float(tr["t0"]) - float(tr["duration"])
+			tr["duration"] = maxf(0.1, snappedf(t1 - float(tr["t0"]) - md, 0.1))
+
+
+# 左の欄に出す設定の項目
+#   kind：number（数）/ text（文字）/ choice（選ぶ）/ bool（はい・いいえ）/ rect（地図の四角）/ keys（キーフレーム）/ times（時刻の並び）/ vec2（2つの数）
+static func fields(type: String) -> Array:
+	match type:
+		"rain":
+			return [{"key": "keys", "label": "雨の強さ", "kind": "keys", "min": 0, "max": 1, "step": 0.05}]
+		"screen":
+			return [{"key": "darken", "label": "暗さ（0〜1）", "kind": "keys", "min": 0, "max": 1, "step": 0.02},
+				{"key": "tint", "label": "色合い", "kind": "keys", "color": true}]
+		"lightning":
+			return [{"key": "at", "label": "雷の時刻（秒）", "kind": "times"}]
+		"sound_each_lightning":
+			return [{"key": "sound", "label": "音", "kind": "choice", "choices": "sounds"},
+				{"key": "delay", "label": "光ってから鳴るまで（秒）", "kind": "number", "min": 0, "max": 5, "step": 0.1},
+				{"key": "volume", "label": "音量（dB）", "kind": "number", "min": -60, "max": 12, "step": 1}]
+		"sound":
+			return [{"key": "sound", "label": "音", "kind": "choice", "choices": "sounds"},
+				{"key": "at", "label": "鳴らし始め（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "loop", "label": "くり返す", "kind": "bool"},
+				{"key": "volume", "label": "音量（dB）", "kind": "keys", "min": -60, "max": 12, "step": 1}]
+		"shake":
+			return [{"key": "keys", "label": "揺れの大きさ（ピクセル）", "kind": "keys", "min": 0, "max": 30, "step": 0.5}]
+		"flood":
+			return [{"key": "t0", "label": "始まり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "t1", "label": "終わり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "ease", "label": "水位の上がり方", "kind": "choice", "choices": "eases"},
+				{"key": "rise", "label": "上がる段数（高さ）", "kind": "number", "min": 1, "max": 30, "step": 1},
+				{"key": "terrain", "label": "つかった所の地形", "kind": "choice", "choices": "terrains"},
+				{"key": "area", "label": "広がってよい範囲", "kind": "rect"},
+				{"key": "splash", "label": "しぶきを出す", "kind": "bool"}]
+		"terrain":
+			return [{"key": "t0", "label": "始まり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "duration", "label": "1マスが変わりきる時間（秒）", "kind": "number", "min": 0.1, "max": 60, "step": 0.1},
+				{"key": "ease", "label": "変わり方", "kind": "choice", "choices": "eases"},
+				{"key": "cells", "label": "変わるマス", "kind": "cells"}]
+		"particles":
+			return [{"key": "preset", "label": "種類", "kind": "choice", "choices": "presets"},
+				{"key": "t0", "label": "始まり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "t1", "label": "終わり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "area", "label": "出す範囲", "kind": "rect"},
+				{"key": "rate", "label": "出す量（0〜1）", "kind": "keys", "min": 0, "max": 1, "step": 0.05}]
+		"sprite":
+			return [{"key": "anim", "label": "絵", "kind": "choice", "choices": "anims"},
+				{"key": "fps", "label": "1秒のコマ数", "kind": "number", "min": 1, "max": 60, "step": 1},
+				{"key": "paths", "label": "道筋", "kind": "paths"}]
+		"hazard":
+			return [{"key": "t0", "label": "始まり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "t1", "label": "終わり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "rect", "label": "範囲", "kind": "rect"},
+				{"key": "dps", "label": "1秒あたりのダメージ", "kind": "number", "min": 0, "max": 9999, "step": 1},
+				{"key": "push", "label": "押し流す向き（マス/秒）", "kind": "vec2"},
+				{"key": "hit_fly", "label": "飛んでいるユニットにも当たる", "kind": "bool"}]
+	return []
+
+
+static func choices(name: String, editor) -> Array:
+	match name:
+		"eases":
+			var out: Array = []
+			for i in EASES.size():
+				out.append([EASES[i], EASE_NAMES[i]])
+			return out
+		"terrains":
+			var out: Array = []
+			for id in editor.terrain_ids():
+				out.append([id, String(editor.data["terrains"][id].get("name", id))])
+			return out
+		"presets":
+			return [["dust", "土煙"], ["debris", "土砂のかけら"]]
+		"anims":
+			var out: Array = []
+			var anims: Dictionary = preload("res://scripts/library.gd").load_anims()
+			for id in anims:
+				out.append([id, "%s（%s）" % [String(anims[id].get("name", id)), anims[id].get("world", "")]])
+			if out.is_empty():
+				out.append(["boulder", "転がる岩"])
+			return out
+		"sounds":
+			var out: Array = []
+			var snd: Dictionary = preload("res://scripts/library.gd").sound_paths()
+			for id in snd:
+				out.append([id, id])
+			return out
+	return []

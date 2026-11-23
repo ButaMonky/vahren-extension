@@ -1,0 +1,772 @@
+# 戦略の計算（画面なしで動く）。拠点・勢力・人材・お金・季節・天気・行動順・CPU の考え。
+#   画面（strategy_main.gd）はこの中身を見て描き、命令はここの関数を呼ぶ。
+#   乱数は自分の RandomNumberGenerator だけを使い、種と状態をセーブに入れる → 同じ種なら同じ流れになる。
+#   一覧はいつもデータに書かれた順番で回す（辞書の並び順に結果を左右させない）。
+extends RefCounted
+
+var scenario := {}
+var rules := {}
+var skills := {}
+var domestic: Array = []
+var unit_defs := {}           # 戦闘の兵種（units.json）。強さの見積もりに使う
+
+var rng := RandomNumberGenerator.new()
+var seed_value := 0
+var year := 1
+var month := 3
+var round_no := 0
+var bases := {}               # id → 拠点
+var base_order: Array[String] = []
+var roads := {}               # id → つながった拠点の id の一覧
+var factions: Array = []      # データの順
+var persons := {}             # id → 人材
+var person_order: Array[String] = []
+var weather := {}             # 地方 → 天気の id
+var regions: Array[String] = []
+var turn_order: Array[String] = []
+var turn_index := 0
+var used_once := {}           # 「1ターンに1回」の内政：「コマンド|拠点」→ true
+var log_lines: Array[String] = []
+var game_over := ""           # "" / "win" / "lose"
+
+
+# ---------- 始める・読み込む ----------
+func setup_data(p_scenario: Dictionary, p_rules: Dictionary, p_skills: Dictionary, p_domestic: Array, p_units: Dictionary) -> void:
+	scenario = p_scenario
+	rules = p_rules
+	skills = p_skills
+	domestic = p_domestic
+	unit_defs = p_units
+
+
+func new_game(p_seed: int) -> void:
+	seed_value = p_seed
+	rng.seed = p_seed
+	year = int(scenario["start"]["year"])
+	month = int(scenario["start"]["month"])
+	round_no = 0
+	bases.clear()
+	base_order.clear()
+	regions.clear()
+	for b in scenario["bases"]:
+		var nb: Dictionary = b.duplicate(true)
+		bases[nb["id"]] = nb
+		base_order.append(nb["id"])
+		if not regions.has(String(nb["region"])):
+			regions.append(String(nb["region"]))
+	factions = []
+	for f in scenario["factions"]:
+		var nf: Dictionary = f.duplicate(true)
+		nf["alive"] = true
+		nf["money"] = int(nf.get("money", 0))
+		factions.append(nf)
+	persons.clear()
+	person_order.clear()
+	for p in scenario["persons"]:
+		var np: Dictionary = p.duplicate(true)
+		np["acted"] = false
+		np["exp"] = 0
+		persons[np["id"]] = np
+		person_order.append(np["id"])
+	_build_roads()
+	log_lines.clear()
+	game_over = ""
+	used_once.clear()
+	add_log("%d年%d月　%s が始まった" % [year, month, scenario.get("name", "")])
+	start_round()
+
+
+func _build_roads() -> void:
+	roads.clear()
+	for id in base_order:
+		roads[id] = []
+	for r in scenario["roads"]:
+		roads[r[0]].append(r[1])
+		roads[r[1]].append(r[0])
+
+
+func to_dict() -> Dictionary:
+	return {
+		"format": "vahren-strategy-save", "version": 1, "scenario_name": scenario.get("name", ""),
+		"seed": seed_value, "rng_state": str(rng.state), "year": year, "month": month, "round": round_no,
+		"bases": base_order.map(func(id): return bases[id]),
+		"factions": factions, "persons": person_order.map(func(id): return persons[id]),
+		"weather": weather, "turn_order": turn_order, "turn_index": turn_index, "used_once": used_once,
+		"log": log_lines.slice(maxi(0, log_lines.size() - 60)), "game_over": game_over,
+	}
+
+
+func from_dict(d: Dictionary) -> void:
+	seed_value = int(d["seed"])
+	rng.seed = seed_value
+	rng.state = int(String(d["rng_state"]))
+	year = int(d["year"])
+	month = int(d["month"])
+	round_no = int(d["round"])
+	bases.clear()
+	base_order.clear()
+	regions.clear()
+	for b in d["bases"]:
+		bases[b["id"]] = b
+		base_order.append(b["id"])
+		if not regions.has(String(b["region"])):
+			regions.append(String(b["region"]))
+	factions = d["factions"]
+	persons.clear()
+	person_order.clear()
+	for p in d["persons"]:
+		persons[p["id"]] = p
+		person_order.append(p["id"])
+	# JSON から読むと数は小数になるので、整数に戻す
+	for id in person_order:
+		var p: Dictionary = persons[id]
+		for k in ["troops", "level", "exp", "cost"]:
+			p[k] = int(p.get(k, 0))
+	for f in factions:
+		f["money"] = int(f.get("money", 0))
+	for id in base_order:
+		bases[id]["income"] = int(bases[id]["income"])
+	weather = d["weather"]
+	turn_order.assign(d["turn_order"])
+	turn_index = int(d["turn_index"])
+	used_once = d.get("used_once", {})
+	log_lines.assign(d.get("log", []))
+	game_over = String(d.get("game_over", ""))
+	_build_roads()
+
+
+func state_hash() -> String:
+	# 一度 JSON にして読み直してから比べる（整数と小数の違いで食い違わないように）
+	return JSON.stringify(JSON.parse_string(JSON.stringify(to_dict())), "", true).sha256_text().substr(0, 16)
+
+
+# ---------- 調べる ----------
+func faction(id: String) -> Dictionary:
+	for f in factions:
+		if f["id"] == id:
+			return f
+	return {}
+
+
+func faction_name(id: String) -> String:
+	if id == "":
+		return "空き地"
+	return String(faction(id).get("name", id))
+
+
+func faction_color(id: String) -> Color:
+	if id == "":
+		return Color(0.85, 0.85, 0.8)
+	return Color(String(faction(id).get("color", "#888888")))
+
+
+func player_faction() -> String:
+	for f in factions:
+		if bool(f.get("player", false)):
+			return f["id"]
+	return ""
+
+
+func current_faction() -> String:
+	if turn_index < turn_order.size():
+		return turn_order[turn_index]
+	return ""
+
+
+func is_player_turn() -> bool:
+	return game_over == "" and current_faction() == player_faction()
+
+
+func season() -> Dictionary:
+	for s in rules["seasons"]:
+		if (s["months"] as Array).has(month) or (s["months"] as Array).has(float(month)):
+			return s
+	return rules["seasons"][0]
+
+
+func weather_of_base(bid: String) -> String:
+	return String(weather.get(bases[bid]["region"], "clear"))
+
+
+func weather_name(w: String) -> String:
+	return String(rules["weathers"].get(w, {}).get("name", w))
+
+
+func persons_in(bid: String, fid = null) -> Array:
+	var out: Array = []
+	for id in person_order:
+		var p: Dictionary = persons[id]
+		if p["base"] == bid and (fid == null or p["faction"] == fid):
+			out.append(p)
+	return out
+
+
+func faction_bases(fid: String) -> Array:
+	var out: Array = []
+	for id in base_order:
+		if bases[id]["owner"] == fid:
+			out.append(id)
+	return out
+
+
+func faction_persons(fid: String) -> Array:
+	var out: Array = []
+	for id in person_order:
+		if persons[id]["faction"] == fid:
+			out.append(persons[id])
+	return out
+
+
+func income_of(fid: String) -> int:
+	var s := 0
+	for id in faction_bases(fid):
+		s += int(bases[id]["income"])
+	return s
+
+
+func max_troops(p: Dictionary) -> int:
+	var mt: Dictionary = rules["max_troops"]
+	var n := int(mt["base"]) + int(mt["per_level"]) * (int(p["level"]) - 1)
+	for sk in p["skills"]:
+		n += int(mt["skill_bonus"].get(sk, 0))
+	return n
+
+
+func troop_cost(type: String) -> int:
+	return int(rules["troops"].get(type, {}).get("cost", 10))
+
+
+func troop_name(type: String) -> String:
+	return String(unit_defs.get(type, {}).get("name", type))
+
+
+# 部隊の強さの見積もり（CPU の判断と、おまかせでない CPU 同士の戦いに使う）
+func unit_strength(type: String) -> float:
+	var u: Dictionary = unit_defs.get(type, {})
+	if u.is_empty():
+		return 1.0
+	var s := float(u["hp"]) / 60.0 * float(u["atk"]) / 14.0 * (1.0 + float(u["def"]) / 10.0)
+	if bool(u.get("ranged", false)):
+		s *= 1.15
+	return s
+
+
+func person_power(p: Dictionary) -> float:
+	return unit_strength(String(p["leader"])) * (1.0 + 0.1 * float(p["level"])) + unit_strength(String(p["troop"])) * float(p["troops"])
+
+
+func power_of(list: Array) -> float:
+	var s := 0.0
+	for p in list:
+		s += person_power(p)
+	return s
+
+
+func defend_bonus(bid: String) -> float:
+	var db: Dictionary = rules["defend_bonus"]
+	return float(db.get(String(bases[bid]["kind"]), db["default"]))
+
+
+func add_log(t: String) -> void:
+	log_lines.append(t)
+	if log_lines.size() > 300:
+		log_lines = log_lines.slice(log_lines.size() - 300)
+
+
+# ---------- ターンの流れ ----------
+# 月のはじめ：天気を決め、行動順を決める
+func start_round() -> void:
+	round_no += 1
+	var sid := String(season()["id"])
+	weather.clear()
+	for r in regions:
+		weather[r] = _roll_weather(r, sid)
+	# 行動順：行動順の値 ＋ ばらつき。同じなら乱数のくじ（データの順に引く）
+	var list: Array = []
+	var jitter := int(rules.get("initiative_jitter", 0))
+	for f in factions:
+		if not f["alive"] or bool(f.get("neutral", false)):
+			continue
+		var v := int(f.get("initiative", 50)) + (rng.randi_range(0, jitter) if jitter > 0 else 0)
+		list.append([v, rng.randf(), f["id"]])
+	list.sort_custom(func(a, b): return a[0] > b[0] or (a[0] == b[0] and a[1] > b[1]))
+	turn_order.clear()
+	for e in list:
+		turn_order.append(e[2])
+	turn_index = 0
+	var names: Array = turn_order.map(func(id): return faction_name(id))
+	add_log("―― %d年%d月（%s）　行動順：%s" % [year, month, season()["name"], " → ".join(names)])
+	begin_faction_turn()
+
+
+func _roll_weather(region: String, sid: String) -> String:
+	var wt: Dictionary = rules["weather_table"]
+	var table: Dictionary = wt.get(region, {}).get(sid, wt["default"].get(sid, {"clear": 1}))
+	var total := 0
+	var keys: Array = table.keys()
+	keys.sort()   # 辞書の並び順に頼らない
+	for k in keys:
+		total += int(table[k])
+	var r := rng.randi_range(1, maxi(1, total))
+	for k in keys:
+		r -= int(table[k])
+		if r <= 0:
+			return k
+	return "clear"
+
+
+# 勢力の番のはじめ：収入が入り、人材が行動できるようになる
+func begin_faction_turn() -> void:
+	var fid := current_faction()
+	if fid == "":
+		return
+	var f := faction(fid)
+	var inc := income_of(fid)
+	f["money"] = int(f["money"]) + inc
+	for p in faction_persons(fid):
+		p["acted"] = false
+	used_once.clear()
+
+
+func end_faction_turn() -> void:
+	turn_index += 1
+	while turn_index < turn_order.size() and not faction(turn_order[turn_index])["alive"]:
+		turn_index += 1
+	if turn_index >= turn_order.size():
+		month += 1
+		if month > 12:
+			month = 1
+			year += 1
+		start_round()
+	else:
+		begin_faction_turn()
+
+
+# ---------- 命令（成功なら ""、だめなら理由を返す） ----------
+func can_move(ids: Array, to: String) -> String:
+	if ids.is_empty():
+		return "人材を選んでください"
+	var from := String(persons[ids[0]]["base"])
+	var fid := String(persons[ids[0]]["faction"])
+	for id in ids:
+		var p: Dictionary = persons[id]
+		if p["acted"]:
+			return "%s はもう行動した" % p["name"]
+		if p["base"] != from:
+			return "同じ拠点の人材だけ選べます"
+	if not (roads[from] as Array).has(to):
+		return "道でつながっていません"
+	if bases[to]["owner"] != fid:
+		return "自分の拠点にだけ移動できます"
+	return ""
+
+
+func move(ids: Array, to: String) -> String:
+	var err := can_move(ids, to)
+	if err != "":
+		return err
+	for id in ids:
+		persons[id]["base"] = to
+		persons[id]["acted"] = true
+	add_log("%s が %s へ移動した" % [_names(ids), bases[to]["name"]])
+	return ""
+
+
+func refill_cost(p: Dictionary) -> int:
+	return maxi(0, max_troops(p) - int(p["troops"])) * troop_cost(String(p["troop"]))
+
+
+func can_hire_type(p: Dictionary, type: String) -> String:
+	var t: Dictionary = rules["troops"].get(type, {})
+	if t.is_empty() or bool(t.get("special", false)):
+		return "この兵はここでは雇えません（内政の特別な傭兵）"
+	var req := String(t.get("requires_skill", ""))
+	if req != "" and not (p["skills"] as Array).has(req):
+		return "技「%s」が要ります" % skills.get(req, {}).get("name", req)
+	return ""
+
+
+# 兵の補充：type を変えると、今の兵は解散して新しい兵を雇う
+func hire_troops(pid: String, type: String) -> String:
+	var p: Dictionary = persons[pid]
+	var f := faction(String(p["faction"]))
+	var err := can_hire_type(p, type)
+	if err != "":
+		return err
+	if type != p["troop"]:
+		p["troop"] = type
+		p["troops"] = 0
+	var need := maxi(0, max_troops(p) - int(p["troops"]))
+	if need == 0:
+		return "兵はもう満員です"
+	var per := troop_cost(type)
+	var can := mini(need, int(f["money"]) / maxi(1, per))
+	if can <= 0:
+		return "お金が足りません"
+	f["money"] = int(f["money"]) - can * per
+	p["troops"] = int(p["troops"]) + can
+	add_log("%s が %s を %d 人雇った（%d 金）" % [p["name"], troop_name(type), can, can * per])
+	return ""
+
+
+func recruit(pid: String, fid: String) -> String:
+	var p: Dictionary = persons[pid]
+	if p["faction"] != "":
+		return "在野の人材ではありません"
+	if bases[p["base"]]["owner"] != fid:
+		return "自分の拠点にいる在野の人材だけ雇えます"
+	var f := faction(fid)
+	if int(f["money"]) < int(p["cost"]):
+		return "お金が足りません（%d 金）" % int(p["cost"])
+	f["money"] = int(f["money"]) - int(p["cost"])
+	p["faction"] = fid
+	p["acted"] = true
+	add_log("%s が %s に仕えた" % [p["name"], faction_name(fid)])
+	return ""
+
+
+# ---------- 内政（domestic.json のコマンドを読んで動かす） ----------
+func domestic_for(target: String) -> Array:
+	var out: Array = []
+	for c in domestic:
+		if String(c.get("target", "person")) == target:
+			out.append(c)
+	return out
+
+
+func domestic_cost(c: Dictionary, p: Dictionary) -> int:
+	var cost := int(c.get("cost", 0))
+	if c.has("price_per_troop") and not p.is_empty():
+		cost += max_troops(p) * troop_cost(String(c["price_per_troop"]))
+	return cost
+
+
+# 条件を満たすか（だめなら理由）。p は人材（拠点のコマンドなら空）
+func domestic_check(c: Dictionary, p: Dictionary, bid: String, fid: String) -> String:
+	if not p.is_empty() and bool(c.get("uses_action", true)) and p["acted"]:
+		return "%s はもう行動した" % p["name"]
+	if bool(c.get("once_per_turn", false)) and used_once.has("%s|%s" % [c["id"], bid]):
+		return "このターンはもう行いました"
+	var b: Dictionary = bases[bid]
+	for r in c.get("requires", []):
+		match String(r["type"]):
+			"skill":
+				if p.is_empty() or not (p["skills"] as Array).has(r["skill"]):
+					return "技「%s」が要ります" % skills.get(r["skill"], {}).get("name", r["skill"])
+			"not_skill":
+				if not p.is_empty() and (p["skills"] as Array).has(r["skill"]):
+					return "もう覚えています"
+			"base_tag":
+				if not (b["tags"] as Array).has(r["tag"]):
+					return "この拠点ではできません（%s が要る）" % _tag_name(String(r["tag"]))
+			"not_base_tag":
+				if (b["tags"] as Array).has(r["tag"]):
+					return "もうあります"
+			"min_level":
+				if p.is_empty() or int(p["level"]) < int(r["value"]):
+					return "レベル %d 以上が要ります" % int(r["value"])
+			"season":
+				if not (r["is"] as Array).has(season()["id"]):
+					return "今の季節ではできません"
+			"flag":
+				if not (faction(fid).get("flags", {}) as Dictionary).has(r["flag"]):
+					return "まだできません"
+			"not_flag":
+				if (faction(fid).get("flags", {}) as Dictionary).has(r["flag"]):
+					return "もう行いました"
+	if int(faction(fid)["money"]) < domestic_cost(c, p):
+		return "お金が足りません（%d 金）" % domestic_cost(c, p)
+	return ""
+
+
+func run_domestic(cid: String, pid: String, bid: String, fid: String) -> String:
+	var c: Dictionary = {}
+	for x in domestic:
+		if x["id"] == cid:
+			c = x
+	if c.is_empty():
+		return "そのコマンドはありません"
+	var p: Dictionary = persons[pid] if pid != "" else {}
+	var err := domestic_check(c, p, bid, fid)
+	if err != "":
+		return err
+	var f := faction(fid)
+	f["money"] = int(f["money"]) - domestic_cost(c, p)
+	var b: Dictionary = bases[bid]
+	for e in c.get("effects", []):
+		match String(e["op"]):
+			"add_skill":
+				if not (p["skills"] as Array).has(e["skill"]):
+					p["skills"].append(e["skill"])
+			"remove_skill":
+				p["skills"].erase(e["skill"])
+			"set_troops":
+				p["troop"] = String(e["type"])
+				p["troops"] = max_troops(p) if String(e["count"]) == "max" else int(e["count"])
+			"add_troops":
+				p["troops"] = clampi(int(p["troops"]) + int(e["value"]), 0, max_troops(p))
+			"add_level":
+				p["level"] = int(p["level"]) + int(e["value"])
+			"add_base":
+				b[e["key"]] = int(b.get(e["key"], 0)) + int(e["value"])
+			"add_tag":
+				if not (b["tags"] as Array).has(e["tag"]):
+					b["tags"].append(e["tag"])
+			"add_money":
+				f["money"] = int(f["money"]) + int(e["value"])
+			"set_flag":
+				if not f.has("flags"):
+					f["flags"] = {}
+				f["flags"][e["flag"]] = true
+			"log":
+				add_log(String(e["text"]).replace("{person}", String(p.get("name", ""))).replace("{base}", String(b["name"])).replace("{faction}", faction_name(fid)))
+			_:
+				push_warning("内政の効果 %s はまだありません" % e["op"])
+	if not p.is_empty() and bool(c.get("uses_action", true)):
+		p["acted"] = true
+	if bool(c.get("once_per_turn", false)):
+		used_once["%s|%s" % [c["id"], bid]] = true
+	return ""
+
+
+func _tag_name(t: String) -> String:
+	return {"school": "学校", "griffin_nest": "グリフォンの巣", "ruins": "古城"}.get(t, t)
+
+
+# ---------- 出撃と戦闘の結果 ----------
+func can_attack(ids: Array, to: String) -> String:
+	if ids.is_empty():
+		return "出撃する人材を選んでください"
+	var from := String(persons[ids[0]]["base"])
+	var fid := String(persons[ids[0]]["faction"])
+	for id in ids:
+		var p: Dictionary = persons[id]
+		if p["acted"]:
+			return "%s はもう行動した" % p["name"]
+		if p["base"] != from:
+			return "同じ拠点の人材だけ選べます"
+	if not (roads[from] as Array).has(to):
+		return "道でつながっていません"
+	if bases[to]["owner"] == fid:
+		return "自分の拠点です（移動を使ってください）"
+	return ""
+
+
+# 出撃の中身。defenders が空なら、戦わずに取れる
+func make_attack(ids: Array, to: String) -> Dictionary:
+	var from := String(persons[ids[0]]["base"])
+	var att := String(persons[ids[0]]["faction"])
+	var def_f := String(bases[to]["owner"])
+	var defenders: Array = []
+	for p in persons_in(to, def_f):
+		if def_f != "":
+			defenders.append(p["id"])
+	return {"from": from, "to": to, "attacker": att, "defender": def_f, "attackers": ids.duplicate(), "defenders": defenders,
+		"seed": rng.randi()}
+
+
+# 画面を出さない簡単な戦い（CPU 同士）。結果の形は戦闘画面のものと同じ
+func quick_battle(a: Dictionary) -> Dictionary:
+	var ap := power_of(a["attackers"].map(func(id): return persons[id]))
+	var dp := power_of(a["defenders"].map(func(id): return persons[id])) * defend_bonus(String(a["to"]))
+	var r := ap / maxf(0.01, ap + dp)
+	var p_win := r * r / maxf(0.0001, r * r + (1.0 - r) * (1.0 - r))
+	var attack_wins := rng.randf() < p_win
+	var res := {"winner": "attack" if attack_wins else "defend", "survivors": {}}
+	var wl := (dp if attack_wins else ap) / maxf(0.01, ap if attack_wins else dp)
+	for side in ["attackers", "defenders"]:
+		var won: bool = (side == "attackers") == attack_wins
+		for id in a[side]:
+			var p: Dictionary = persons[id]
+			var loss := clampf(wl * (0.35 + 0.3 * rng.randf()), 0.05, 0.9) if won else clampf(0.55 + 0.35 * rng.randf(), 0.0, 1.0)
+			var left := int(round(float(p["troops"]) * (1.0 - loss)))
+			var leader_ok := won or rng.randf() > 0.25
+			res["survivors"][id] = {"leader": leader_ok, "troops": left}
+	return res
+
+
+# 戦闘の結果を戦略に戻す
+func apply_battle(a: Dictionary, res: Dictionary) -> void:
+	var to := String(a["to"])
+	var from := String(a["from"])
+	var attack_wins := String(res["winner"]) == "attack"
+	var surv: Dictionary = res.get("survivors", {})
+	for id in a["attackers"] + a["defenders"]:
+		var p: Dictionary = persons[id]
+		if surv.has(id):
+			p["troops"] = int(surv[id]["troops"])
+			if not bool(surv[id]["leader"]):
+				p["troops"] = 0
+				p["fled"] = true
+	for id in a["attackers"]:
+		persons[id]["acted"] = true
+	var tname := String(bases[to]["name"])
+	if attack_wins:
+		var old := String(bases[to]["owner"])
+		bases[to]["owner"] = a["attacker"]
+		for id in a["attackers"]:
+			var p: Dictionary = persons[id]
+			if not p.get("fled", false):
+				p["base"] = to
+				_gain_exp(p)
+		for id in a["defenders"]:
+			_retreat(persons[id], to)
+		# 拠点に残っていた魔物（中立）は消える
+		if old != "" and bool(faction(old).get("neutral", false)):
+			for p in persons_in(to, old):
+				p["base"] = ""
+				p["troops"] = 0
+		add_log("%s が %s を攻め落とした" % [faction_name(a["attacker"]), tname])
+		_check_fall(old)
+	else:
+		for id in a["defenders"]:
+			if not persons[id].get("fled", false):
+				_gain_exp(persons[id])
+		add_log("%s は %s の守りを破れなかった" % [faction_name(a["attacker"]), tname])
+	for id in a["attackers"] + a["defenders"]:
+		persons[id].erase("fled")
+	_check_end()
+
+
+func _gain_exp(p: Dictionary) -> void:
+	p["exp"] = int(p["exp"]) + int(rules.get("exp_per_win", 1))
+	if int(p["exp"]) >= int(rules.get("exp_per_level", 3)):
+		p["exp"] = 0
+		p["level"] = int(p["level"]) + 1
+		add_log("%s のレベルが %d になった" % [p["name"], p["level"]])
+
+
+# 負けた人材は、道でつながった味方の拠点へ逃げる。なければ在野になる
+func _retreat(p: Dictionary, from: String) -> void:
+	var fid := String(p["faction"])
+	if bool(faction(fid).get("neutral", false)):
+		return
+	for nb in roads[from]:
+		if bases[nb]["owner"] == fid:
+			p["base"] = nb
+			return
+	var own := faction_bases(fid)
+	if not own.is_empty():
+		p["base"] = own[0]
+		return
+	p["faction"] = ""
+	p["base"] = from
+	p["cost"] = 100 + 30 * int(p["level"])
+
+
+func _check_fall(fid: String) -> void:
+	if fid == "" or bool(faction(fid).get("neutral", false)):
+		return
+	if faction_bases(fid).is_empty():
+		faction(fid)["alive"] = false
+		for p in faction_persons(fid):
+			p["faction"] = ""
+			p["cost"] = 100 + 30 * int(p["level"])
+		add_log("%s は滅んだ" % faction_name(fid))
+
+
+func _check_end() -> void:
+	var pf := player_faction()
+	if pf != "" and not faction(pf)["alive"]:
+		game_over = "lose"
+		return
+	for f in factions:
+		if f["id"] != pf and f["alive"] and not bool(f.get("neutral", false)):
+			return
+	game_over = "win"
+
+
+func _names(ids: Array) -> String:
+	return "・".join(ids.map(func(id): return persons[id]["name"]))
+
+
+# ---------- CPU の考え（1回呼ぶごとに1つの行動を返す。なければ {"type":"end"}） ----------
+func cpu_next(fid: String) -> Dictionary:
+	var f := faction(fid)
+	var mine := faction_bases(fid)
+	# 1) 在野の人材を雇う
+	for bid in mine:
+		for p in persons_in(bid, ""):
+			if int(f["money"]) >= int(p["cost"]) + 100:
+				return {"type": "recruit", "person": p["id"]}
+	# 2) 兵の補充（お金が残る分だけ）
+	for p in faction_persons(fid):
+		if int(p["troops"]) < max_troops(p) and int(f["money"]) >= troop_cost(String(p["troop"])) * 2 and not used_once.has("cpuhire|" + String(p["id"])):
+			var type := String(p["troop"])
+			if can_hire_type(p, type) != "":
+				type = "soldier"
+			return {"type": "hire", "person": p["id"], "troop": type}
+	# 3) 攻める：となりの敵・空き地のうち、勝てそうなところ
+	var best := {}
+	var best_score := 0.0
+	for bid in mine:
+		var ready: Array = []
+		for p in persons_in(bid, fid):
+			if not p["acted"] and int(p["troops"]) >= 3:
+				ready.append(p)
+		if ready.is_empty():
+			continue
+		# 前線なら1人は残す
+		var front := false
+		for nb in roads[bid]:
+			if bases[nb]["owner"] != fid and bases[nb]["owner"] != "" and not bool(faction(String(bases[nb]["owner"])).get("neutral", false)):
+				front = true
+		ready.sort_custom(func(a, b): return person_power(a) > person_power(b))
+		if front and ready.size() == persons_in(bid, fid).size() and ready.size() > 1:
+			ready.pop_back()
+		var ap := power_of(ready)
+		for nb in roads[bid]:
+			if bases[nb]["owner"] == fid:
+				continue
+			var dl: Array = persons_in(nb, bases[nb]["owner"]) if bases[nb]["owner"] != "" else []
+			var dp := power_of(dl) * defend_bonus(nb)
+			var ratio := ap / maxf(0.5, dp)
+			if ratio < 1.3:
+				continue
+			var score := ratio + float(bases[nb]["income"]) / 100.0 + (3.0 if bases[nb]["owner"] == player_faction() else 0.0)
+			if score > best_score:
+				best_score = score
+				best = {"type": "attack", "persons": ready.map(func(p): return p["id"]), "to": nb}
+	if not best.is_empty():
+		return best
+	# 4) 開発（お金が余っていれば）
+	for bid in mine:
+		for c in domestic_for("base"):
+			if c["id"] == "develop" and int(f["money"]) > 900 and domestic_check(c, {}, bid, fid) == "":
+				return {"type": "domestic", "command": c["id"], "base": bid}
+	# 5) 後ろの拠点にいる人材を、前線へ送る
+	for bid in mine:
+		var front := false
+		for nb in roads[bid]:
+			if bases[nb]["owner"] != fid:
+				front = true
+		if front:
+			continue
+		for p in persons_in(bid, fid):
+			if p["acted"]:
+				continue
+			for nb in roads[bid]:
+				if bases[nb]["owner"] == fid:
+					return {"type": "move", "persons": [p["id"]], "to": nb}
+	return {"type": "end"}
+
+
+# CPU の行動を実行する（出撃は呼び出し側が戦闘を解決してから apply_battle する）
+func cpu_exec(fid: String, act: Dictionary) -> String:
+	match String(act["type"]):
+		"recruit":
+			return recruit(String(act["person"]), fid)
+		"hire":
+			var err := hire_troops(String(act["person"]), String(act["troop"]))
+			if err != "":
+				used_once["cpuhire|" + String(act["person"])] = true   # このターンは二度と選ばない
+			return err
+		"move":
+			var e2 := move(act["persons"], String(act["to"]))
+			if e2 != "":
+				for id in act["persons"]:
+					persons[id]["acted"] = true
+			return e2
+		"domestic":
+			return run_domestic(String(act["command"]), "", String(act["base"]), fid)
+	return ""

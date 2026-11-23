@@ -1,0 +1,11 @@
+{
+ "comment": "効果の定義。地形の effects や、地図の zones（影響範囲）から名前で使う。強さなどの数値は後で決める（今は「かかっているか」だけ）",
+ "burn":   {"name": "やけど",   "color": "#ff6a2a"},
+ "poison": {"name": "毒",       "color": "#a45cff"},
+ "slow":   {"name": "足止め",   "color": "#6aa0ff"},
+ "wet":    {"name": "ずぶぬれ", "color": "#5fd0f0"},
+ "chill":  {"name": "冷え",     "color": "#d8f0ff"},
+ "heal":   {"name": "回復",     "color": "#6cff8a"},
+ "guard":  {"name": "守り",     "color": "#ffe066"},
+ "blind":  {"name": "視界不良", "color": "#b0b0b0"}
+}

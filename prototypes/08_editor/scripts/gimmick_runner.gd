@@ -1,0 +1,207 @@
+# ギミックの台本のうち「計算に効く部分」を、刻み（tick）に合わせて進める。
+#   flood   … 川の水位が上がり、水とつながった低い土地が水につかる（地形と高さが変わる）
+#   terrain … マスごとに「高さの変化」と「変わった後の地形」を決めておき、時間をかけて変える（土砂崩れなど）
+#   hazard  … 時間つきの当たり判定（C++ に渡す）
+# 見た目（雨・音・粒子・画面の揺れなど）は gimmick_view.gd が受け持ち、ここには書かない。
+# 結果は刻みの番号だけで決まる（乱数も時刻も使わない）ので、同じ種なら同じ結果になる。
+extends RefCounted
+
+const Keyframes := preload("res://scripts/keyframes.gd")
+
+var sim
+var map
+var rate := 30
+var gimmicks: Array = []            # {"data": 台本, "start": 始まりの刻み}
+var changed: Array[Vector2i] = []   # 変わったマス（表示側が受け取って描き直したら空にする）
+var flooded_recent: Array[Vector2i] = []   # 新しく水につかったマス（しぶきの演出用。表示側が空にする）
+var _floods: Array = []
+var _slides: Array = []
+
+
+# base_tick：台本の「0秒」に当たる刻み（戦闘の途中で地図が切り替わったときは、その刻み）
+func setup(p_sim, list: Array, base_tick := 0) -> void:
+	sim = p_sim
+	map = sim.map
+	rate = int(sim.rules["tick_rate"])
+	for g in list:
+		var start := base_tick + int(round(float(g.get("start", {}).get("t", 0)) * rate))
+		gimmicks.append({"data": g, "start": start})
+		for tr in g.get("tracks", []):
+			match String(tr["type"]):
+				"flood":
+					_floods.append(_prepare_flood(tr, start))
+				"terrain":
+					_slides.append(_prepare_slide(tr, start))
+				"hazard":
+					_add_hazard(tr, start)
+
+
+func _tick_of(start: int, sec: float) -> int:
+	return start + int(round(sec * rate))
+
+
+# ---------- 氾濫 ----------
+# 水位を1ずつ上げる。水位 k の段で水につかるマスは、前もって「水から近い順」に並べておく
+func _prepare_flood(tr: Dictionary, start: int) -> Dictionary:
+	var a: Array = tr["area"]
+	var area := Rect2i(int(a[0][0]), int(a[0][1]), int(a[1][0]) - int(a[0][0]) + 1, int(a[1][1]) - int(a[0][1]) + 1)
+	area = area.intersection(Rect2i(0, 0, map.width, map.height))
+	var surface: Array[int] = []      # 水面が上がるマス（もとの水と、つかったマス）
+	var base := 255
+	for y in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
+			var i: int = y * map.width + x
+			if _is_liquid(i):
+				surface.append(i)
+				base = mini(base, map.heights[i])
+	var rise := int(tr.get("rise", 1))
+	var levels: Array = []
+	var taken := {}
+	for i in surface:
+		taken[i] = true
+	var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	for k in range(1, rise + 1):
+		var level := base + k
+		# 今の水（taken）から、水位より低いマスへ広げる（近い順）
+		var order: Array[int] = []
+		var queue: Array[int] = []
+		for i in taken.keys():
+			queue.append(i)
+		queue.sort()
+		var qi := 0
+		var seen := taken.duplicate()
+		while qi < queue.size():
+			var i: int = queue[qi]
+			qi += 1
+			var c := Vector2i(i % map.width, i / map.width)
+			for d in dirs:
+				var n: Vector2i = c + d
+				if not area.has_point(n):
+					continue
+				var j: int = n.y * map.width + n.x
+				if seen.has(j) or map.heights[j] >= level or map.blocked[j] == 1:
+					continue
+				seen[j] = true
+				order.append(j)
+				queue.append(j)
+		for j in order:
+			taken[j] = true
+		levels.append(order)
+	return {"t0": _tick_of(start, float(tr["t0"])), "t1": _tick_of(start, float(tr["t1"])),
+		"ease": String(tr.get("ease", "linear")), "rise": rise, "base": base, "terrain": String(tr.get("terrain", "shallow")),
+		"surface": surface, "levels": levels, "level": 0, "done": []}
+
+
+func _is_liquid(i: int) -> bool:
+	var td: Dictionary = map.terrain_defs.get(map.terrain[i], {})
+	return String(map.terrain[i]) in ["water", "shallow", "magma", "poison"] or bool(td.get("liquid", false))
+
+
+func _step_flood(f: Dictionary, tick: int, out: Dictionary) -> void:
+	if tick < f["t0"]:
+		return
+	var p := Keyframes.ease_t(f["ease"], float(tick - f["t0"]) / maxf(1.0, float(f["t1"] - f["t0"])))
+	var x: float = p * float(f["rise"])           # 0 〜 rise
+	var k := mini(int(f["rise"]), int(ceil(x - 0.0001)))   # 今の段（1〜rise。0 はまだ）
+	var levels: Array = f["levels"]
+	var done: Array = f["done"]
+	while done.size() < levels.size():
+		done.append(0)
+	while f["level"] < k:
+		# 前の段のマスを残らずつからせてから、水面を1つ上げる
+		var prev: int = f["level"]
+		if prev >= 1:
+			_flood_cells(f, prev, levels[prev - 1].size(), out)
+		f["level"] = prev + 1
+		var h: int = f["base"] + f["level"]
+		for i in f["surface"]:
+			out[i] = [h, ""]
+	if k >= 1:
+		var frac := clampf(x - float(k - 1), 0.0, 1.0)
+		_flood_cells(f, k, int(floor(frac * levels[k - 1].size())), out)
+
+
+func _flood_cells(f: Dictionary, k: int, upto: int, out: Dictionary) -> void:
+	var list: Array = f["levels"][k - 1]
+	var done: Array = f["done"]
+	var h: int = f["base"] + k
+	for n in range(done[k - 1], mini(upto, list.size())):
+		var i: int = list[n]
+		out[i] = [h, f["terrain"]]
+		(f["surface"] as Array).append(i)
+		flooded_recent.append(Vector2i(i % map.width, i / map.width))
+	done[k - 1] = maxi(done[k - 1], mini(upto, list.size()))
+
+
+# ---------- 地形の変化（土砂崩れなど） ----------
+func _prepare_slide(tr: Dictionary, start: int) -> Dictionary:
+	var cells: Array = []
+	for c in tr["cells"]:
+		var i: int = int(c[1]) * map.width + int(c[0])
+		cells.append({"i": i, "h0": map.heights[i], "dh": int(c[2]), "terrain": String(c[3]),
+			"delay": int(round(float(c[4]) * rate)) if c.size() > 4 else 0, "switched": false})
+	return {"t0": _tick_of(start, float(tr["t0"])), "dur": maxi(1, int(round(float(tr.get("duration", 1.0)) * rate))),
+		"ease": String(tr.get("ease", "linear")), "cells": cells}
+
+
+func _step_slide(sl: Dictionary, tick: int, out: Dictionary) -> void:
+	for c in sl["cells"]:
+		var t: int = tick - sl["t0"] - c["delay"]
+		if t < 0:
+			continue
+		var p := Keyframes.ease_t(sl["ease"], float(t) / float(sl["dur"]))
+		var i: int = c["i"]
+		var h: int = c["h0"] + int(round(float(c["dh"]) * p))
+		var ter := ""
+		if p >= 0.5 and not c["switched"] and c["terrain"] != "":
+			ter = c["terrain"]
+			c["switched"] = true
+		if h != map.heights[i] or ter != "":
+			out[i] = [h, ter]
+
+
+# ---------- 当たり判定 ----------
+func _add_hazard(tr: Dictionary, start: int) -> void:
+	var h := {"shape": String(tr.get("shape", "rect")), "t0": _tick_of(start, float(tr["t0"])), "t1": _tick_of(start, float(tr["t1"])),
+		"dps": float(tr.get("dps", 0)), "hit_fly": bool(tr.get("hit_fly", false))}
+	if tr.has("push"):
+		h["push"] = Vector2(float(tr["push"][0]), float(tr["push"][1]))
+	if h["shape"] == "circle":
+		h["center"] = Vector2(float(tr["center"][0]), float(tr["center"][1]))
+		h["radius"] = float(tr["radius"])
+	else:
+		var r: Array = tr["rect"]
+		h["rect"] = Rect2i(int(r[0][0]), int(r[0][1]), int(r[1][0]) - int(r[0][0]) + 1, int(r[1][1]) - int(r[0][1]) + 1)
+	sim.native.add_hazard(h)
+
+
+# ---------- 毎刻み ----------
+# 刻み tick の地形の変化を求めて、地図と C++ の計算の両方に入れる
+func step(tick: int) -> void:
+	var out := {}   # マスの番号 → [高さ, 地形（空なら変えない）]
+	for f in _floods:
+		_step_flood(f, tick, out)
+	for sl in _slides:
+		_step_slide(sl, tick, out)
+	if out.is_empty():
+		return
+	var keys: Array = out.keys()
+	keys.sort()   # 番号の順に入れる（辞書の並び順に頼らない）
+	var cells := PackedInt32Array()
+	var hs := PackedInt32Array()
+	var walk := PackedByteArray()
+	var cost := PackedInt32Array()
+	var fx := PackedInt32Array()
+	for i in keys:
+		var v: Array = out[i]
+		map.heights[i] = int(v[0])
+		if String(v[1]) != "":
+			map.terrain[i] = String(v[1])
+		var props: Array = sim.cell_props(i)
+		cells.append(i)
+		hs.append(map.surface_at(i))   # 計算には「歩ける面」（地面＋物）を渡す
+		walk.append(props[0])
+		cost.append(props[1])
+		fx.append(props[2])
+		changed.append(Vector2i(i % map.width, i / map.width))
+	sim.native.set_cells(cells, hs, walk, cost, fx)

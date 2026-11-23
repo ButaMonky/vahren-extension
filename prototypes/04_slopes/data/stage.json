@@ -1,0 +1,157 @@
+{
+ "id": "proto_slopes",
+ "name": "試作：なだらかな丘と砦",
+ "map": "maps/hill.json",
+ "units": [
+  {
+   "team": 0,
+   "type": "soldier",
+   "x": 13,
+   "y": 12.0
+  },
+  {
+   "team": 0,
+   "type": "soldier",
+   "x": 15,
+   "y": 14.2
+  },
+  {
+   "team": 0,
+   "type": "soldier",
+   "x": 13,
+   "y": 16.4
+  },
+  {
+   "team": 0,
+   "type": "soldier",
+   "x": 15,
+   "y": 18.6
+  },
+  {
+   "team": 0,
+   "type": "soldier",
+   "x": 13,
+   "y": 20.8
+  },
+  {
+   "team": 0,
+   "type": "soldier",
+   "x": 15,
+   "y": 23.0
+  },
+  {
+   "team": 0,
+   "type": "soldier",
+   "x": 13,
+   "y": 25.200000000000003
+  },
+  {
+   "team": 0,
+   "type": "soldier",
+   "x": 15,
+   "y": 27.400000000000002
+  },
+  {
+   "team": 0,
+   "type": "archer",
+   "x": 9.5,
+   "y": 14.0
+  },
+  {
+   "team": 0,
+   "type": "archer",
+   "x": 9.5,
+   "y": 16.5
+  },
+  {
+   "team": 0,
+   "type": "archer",
+   "x": 9.5,
+   "y": 19.0
+  },
+  {
+   "team": 0,
+   "type": "archer",
+   "x": 9.5,
+   "y": 21.5
+  },
+  {
+   "team": 0,
+   "type": "archer",
+   "x": 8,
+   "y": 8
+  },
+  {
+   "team": 0,
+   "type": "griffin",
+   "x": 6,
+   "y": 20
+  },
+  {
+   "team": 0,
+   "type": "griffin",
+   "x": 6,
+   "y": 24
+  },
+  {
+   "team": 1,
+   "type": "soldier",
+   "x": 39.0,
+   "y": 20.0
+  },
+  {
+   "team": 1,
+   "type": "soldier",
+   "x": 40.2,
+   "y": 21.8
+  },
+  {
+   "team": 1,
+   "type": "soldier",
+   "x": 39.0,
+   "y": 23.6
+  },
+  {
+   "team": 1,
+   "type": "soldier",
+   "x": 40.2,
+   "y": 25.4
+  },
+  {
+   "team": 1,
+   "type": "soldier",
+   "x": 39.0,
+   "y": 27.2
+  },
+  {
+   "team": 1,
+   "type": "soldier",
+   "x": 40.2,
+   "y": 29.0
+  },
+  {
+   "team": 1,
+   "type": "archer",
+   "x": 36,
+   "y": 17
+  },
+  {
+   "team": 1,
+   "type": "archer",
+   "x": 38,
+   "y": 19
+  },
+  {
+   "team": 1,
+   "type": "archer",
+   "x": 53.5,
+   "y": 7.5
+  },
+  {
+   "team": 1,
+   "type": "boss",
+   "x": 51,
+   "y": 22
+  }
+ ]
+}

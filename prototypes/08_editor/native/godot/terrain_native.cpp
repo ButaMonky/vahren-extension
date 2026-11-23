@@ -1,0 +1,188 @@
+#include "terrain_native.h"
+
+#include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_color_array.hpp>
+#include <godot_cpp/variant/packed_vector2_array.hpp>
+
+using namespace godot;
+
+void TerrainNative::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("setup", "w", "h", "tw", "th", "px", "climb", "ring", "heights", "layers", "edge", "liquid", "tiles"), &TerrainNative::setup);
+	ClassDB::bind_method(D_METHOD("update_cells", "cells", "heights", "layers", "edge"), &TerrainNative::update_cells);
+	ClassDB::bind_method(D_METHOD("take_dirty_chunks"), &TerrainNative::take_dirty_chunks);
+	ClassDB::bind_method(D_METHOD("chunk_data", "kind", "k"), &TerrainNative::chunk_data);
+	ClassDB::bind_method(D_METHOD("chunk_size"), &TerrainNative::chunk_size);
+	ClassDB::bind_method(D_METHOD("chunk_count"), &TerrainNative::chunk_count);
+	ClassDB::bind_method(D_METHOD("tex_base"), &TerrainNative::tex_base);
+	ClassDB::bind_method(D_METHOD("set_textures", "rids"), &TerrainNative::set_textures);
+	ClassDB::bind_method(D_METHOD("corners", "x", "y"), &TerrainNative::corners);
+	ClassDB::bind_method(D_METHOD("corners_rect", "r"), &TerrainNative::corners_rect);
+	ClassDB::bind_method(D_METHOD("ground_at", "cx", "cy"), &TerrainNative::ground_at);
+	ClassDB::bind_method(D_METHOD("screen_rect", "r", "off"), &TerrainNative::screen_rect);
+	ClassDB::bind_method(D_METHOD("waterfalls", "r", "off"), &TerrainNative::waterfalls);
+	ClassDB::bind_method(D_METHOD("draw_all", "item", "off", "depth"), &TerrainNative::draw_all);
+	ClassDB::bind_method(D_METHOD("draw_rect", "item", "rect", "off", "depth"), &TerrainNative::draw_rect);
+}
+
+void TerrainNative::setup(int w, int h, int tw, int th, float px, int climb, int ring, const PackedInt32Array &heights,
+		const PackedInt32Array &layers, const PackedByteArray &edge, const PackedByteArray &liquid, const Array &tiles) {
+	int n = w * h;
+	std::vector<int> hs(n), ls(n);
+	std::vector<uint8_t> es(n), lq(liquid.size());
+	for (int i = 0; i < n; i++) {
+		hs[i] = heights[i];
+		ls[i] = layers[i];
+		es[i] = edge[i];
+	}
+	for (int i = 0; i < liquid.size(); i++) {
+		lq[i] = liquid[i];
+	}
+	std::vector<std::vector<uint8_t>> ts(tiles.size());
+	for (int i = 0; i < tiles.size(); i++) {
+		PackedByteArray b = tiles[i];
+		ts[i].assign(b.ptr(), b.ptr() + b.size());
+	}
+	mesh.setup(w, h, tw, th, px, climb, ring, hs, ls, es, lq, ts);
+}
+
+Rect2i TerrainNative::update_cells(const PackedInt32Array &cells, const PackedInt32Array &heights, const PackedInt32Array &layers,
+		const PackedByteArray &edge) {
+	int n = cells.size();
+	std::vector<int> cs(n), hs(n), ls(n);
+	std::vector<uint8_t> es(n);
+	for (int i = 0; i < n; i++) {
+		cs[i] = cells[i];
+		hs[i] = heights[i];
+		ls[i] = layers[i];
+		es[i] = edge[i];
+	}
+	vx::IRect r = mesh.update_cells(cs, hs, ls, es);
+	return Rect2i(r.x, r.y, r.w, r.h);
+}
+
+PackedInt32Array TerrainNative::take_dirty_chunks() {
+	PackedInt32Array out;
+	for (int k : mesh.take_dirty_chunks()) {
+		out.push_back(k);
+	}
+	return out;
+}
+
+PackedByteArray TerrainNative::chunk_data(int kind, int k) const {
+	const std::vector<uint8_t> &src = mesh.chunk_pixels(kind, k);
+	PackedByteArray out;
+	out.resize((int64_t)src.size());
+	memcpy(out.ptrw(), src.data(), src.size());
+	return out;
+}
+
+Dictionary TerrainNative::tex_base() const {
+	Dictionary d;
+	d["atlas"] = mesh.TEX_ATLAS;
+	d["shore"] = mesh.TEX_SHORE;
+	d["smask"] = mesh.TEX_SMASK;
+	d["liquid"] = mesh.TEX_LIQUID;
+	d["cliff"] = mesh.TEX_CLIFF;
+	return d;
+}
+
+void TerrainNative::set_textures(const Array &rids) {
+	textures.resize(rids.size());
+	for (int i = 0; i < rids.size(); i++) {
+		textures[i] = rids[i];
+	}
+}
+
+PackedFloat32Array TerrainNative::corners(int x, int y) const {
+	float c[4];
+	mesh.corners(x, y, c);
+	PackedFloat32Array out;
+	out.resize(4);
+	for (int k = 0; k < 4; k++) {
+		out.set(k, c[k]);
+	}
+	return out;
+}
+
+PackedFloat32Array TerrainNative::corners_rect(const Rect2i &r) const {
+	PackedFloat32Array out;
+	out.resize((int64_t)r.size.x * r.size.y * 4);
+	float *w = out.ptrw();
+	int k = 0;
+	for (int y = r.position.y; y < r.position.y + r.size.y; y++) {
+		for (int x = r.position.x; x < r.position.x + r.size.x; x++) {
+			mesh.corners(x, y, w + k);
+			k += 4;
+		}
+	}
+	return out;
+}
+
+Rect2 TerrainNative::screen_rect(const Rect2i &r, Vector2 off) const {
+	float o[4];
+	mesh.screen_rect(vx::IRect{ r.position.x, r.position.y, r.size.x, r.size.y }, off.x, off.y, o);
+	return Rect2(o[0], o[1], o[2], o[3]);
+}
+
+Array TerrainNative::waterfalls(const Rect2i &r, Vector2 off) const {
+	Array out;
+	for (const vx::Waterfall &w : mesh.waterfalls(vx::IRect{ r.position.x, r.position.y, r.size.x, r.size.y }, off.x, off.y)) {
+		Dictionary d;
+		PackedVector2Array pts;
+		for (int k = 0; k < 4; k++) {
+			pts.push_back(Vector2(w.pts[k * 2], w.pts[k * 2 + 1]));
+		}
+		d["pts"] = pts;
+		d["x"] = w.x;
+		d["y"] = w.y;
+		d["shade"] = w.shade;
+		d["layer"] = w.layer;
+		d["da"] = w.da;
+		d["db"] = w.db;
+		out.push_back(d);
+	}
+	return out;
+}
+
+void TerrainNative::submit(const RID &item, const std::vector<vx::DrawBatch> &batches) const {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	for (const vx::DrawBatch &b : batches) {
+		int n = (int)b.pos.size() / 2;
+		if (n == 0) {
+			continue;
+		}
+		PackedInt32Array idx;
+		PackedVector2Array pts, uvs;
+		PackedColorArray cols;
+		idx.resize(n);
+		pts.resize(n);
+		uvs.resize(n);
+		cols.resize(n);
+		int32_t *ip = idx.ptrw();
+		Vector2 *pp = pts.ptrw();
+		Vector2 *up = uvs.ptrw();
+		Color *cp = cols.ptrw();
+		for (int i = 0; i < n; i++) {
+			ip[i] = i;
+			pp[i] = Vector2(b.pos[i * 2], b.pos[i * 2 + 1]);
+			up[i] = Vector2(b.uv[i * 2], b.uv[i * 2 + 1]);
+			cp[i] = Color(b.col[i * 4], b.col[i * 4 + 1], b.col[i * 4 + 2], b.col[i * 4 + 3]);
+		}
+		RID tex = (b.tex > 0 && b.tex < (int)textures.size()) ? textures[b.tex] : RID();
+		rs->canvas_item_add_triangle_array(item, idx, pts, cols, uvs, PackedInt32Array(), PackedFloat32Array(), tex);
+	}
+}
+
+void TerrainNative::draw_all(const RID &item, Vector2 off, bool depth) const {
+	std::vector<vx::DrawBatch> batches;
+	mesh.emit_all(off.x, off.y, depth, batches);
+	submit(item, batches);
+}
+
+void TerrainNative::draw_rect(const RID &item, const Rect2 &rect, Vector2 off, bool depth) const {
+	std::vector<vx::DrawBatch> batches;
+	mesh.emit_rect(rect.position.x, rect.position.y, rect.size.x, rect.size.y, off.x, off.y, depth, batches);
+	submit(item, batches);
+}

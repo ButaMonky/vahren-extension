@@ -23,3 +23,12 @@ mono_crash.*.json
 *.exe
 # Uncomment if your project does not version PCK files as runtime dependencies.
 # *.pck
+
+# 手元専用の音の設定（借りた曲を指す。リポジトリに入れない）
+prototypes/*/data/audio/local/
+
+# 作業用のフォルダ（受け渡し・削除待ち）
+_incoming/
+_to_delete/
+*.os
+.sconsign.dblite

@@ -1,0 +1,36 @@
+{
+ "format": "vahren-gimmick",
+ "version": 1,
+ "name": "天気：雪",
+ "start": {
+  "type": "time",
+  "t": 0
+ },
+ "tracks": [
+  {
+   "type": "rain",
+   "kind": "snow",
+   "keys": [
+    [
+     0,
+     0.7
+    ]
+   ]
+  },
+  {
+   "type": "screen",
+   "darken": [
+    [
+     0,
+     0.08
+    ]
+   ],
+   "tint": [
+    [
+     0,
+     "#e4ecff"
+    ]
+   ]
+  }
+ ]
+}

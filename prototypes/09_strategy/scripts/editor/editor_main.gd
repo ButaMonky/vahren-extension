@@ -1,0 +1,1024 @@
+# マップエディター（雛形）。地形・高さ・岸の形を塗り、物を置き、地図ファイル（vahren-map 版1）に保存する。
+#
+# 画面
+#   上：ファイル（新規・開く・保存）／元に戻す・やり直し／マス目
+#   左：道具の切り替えと、ブラシの大きさ、道具ごとの設定
+#   右上：ミニマップ（クリックでそこへ移動）
+#   下：カーソルの下のマスの情報と、今の道具の使い方
+# 操作
+#   左ドラッグ：今の道具を使う　右クリック：スポイト（その場所の地形・高さなどを拾う）
+#   中ドラッグ / WASD：画面を動かす　ホイール：拡大縮小　[ / ]：ブラシの大きさ
+#   Ctrl+Z：元に戻す　Ctrl+Y（Ctrl+Shift+Z）：やり直し　Ctrl+S：保存　G：マス目
+#
+# 道具は scripts/editor/tool_*.gd に1つずつ分かれている。増やすときは TOOLS に足す。
+extends Node2D
+
+const DataLoader := preload("res://scripts/data_loader.gd")
+const BattleMap := preload("res://scripts/battle_map.gd")
+const BattleSim := preload("res://scripts/battle_sim.gd")
+const BattleView := preload("res://scripts/battle_view.gd")
+const TilesetRes := preload("res://scripts/tileset.gd")
+const Minimap := preload("res://scripts/minimap.gd")
+const BlockArt := preload("res://scripts/block_art.gd")
+const Library := preload("res://scripts/library.gd")
+
+const TOOLS := [
+	preload("res://scripts/editor/tool_terrain.gd"),
+	preload("res://scripts/editor/tool_height.gd"),
+	preload("res://scripts/editor/tool_edge.gd"),
+	preload("res://scripts/editor/tool_object.gd"),
+	preload("res://scripts/editor/tool_point.gd"),
+	preload("res://scripts/editor/tool_area.gd"),
+	preload("res://scripts/editor/tool_zone.gd"),
+	preload("res://scripts/editor/tool_deploy.gd"),
+	preload("res://scripts/editor/tool_gimmick.gd"),
+	preload("res://scripts/editor/tool_assets.gd"),
+]
+const TEAM_COLORS := [Color("#5b9bff"), Color("#ff6a5e")]
+const ZOOMS := [1, 2, 3, 4]
+const UNDO_MAX := 200
+const PANEL_W := 280
+
+var data := {}
+var tileset: TilesetRes
+var map: BattleMap
+var sim
+var view
+var camera := Camera2D.new()
+var minimap := Minimap.new()
+var tools: Array = []
+var tool_i := 0
+var brush := 1                      # ブラシの半径（0 = 1マス）
+var zoom_i := 1
+var current_path := ""
+var dirty := false                  # 保存していない変更があるか
+var gimmick_docs: Array = []        # マップギミックの台本 {"path": data からの相対パス, "data": 中身}
+var _bottom: Control                # 下の欄（マップギミックのタイムライン）
+var _record_bar: PanelContainer
+var _recording = null
+
+var _ui: Control
+var _options: VBoxContainer
+var _tool_buttons: Array[Button] = []
+var _status: Label
+var _title: Label
+var _brush_label: Label
+var _overlay: BrushOverlay
+var _font: Font
+var _hover := Vector2i(-1, -1)
+var _painting := false
+var _panning := false
+var _last_cells: Array[Vector2i] = []
+var _repeat_t := 0.0
+var _stroke := {}                   # 塗っている間の「元に戻す」の記録：マス番号 → [地形, 高さ, 岸]
+var _stroke_objects: Array = []
+var _stroke_objects_changed := false
+var _stroke_meta = null            # 塗り始めの「地点・区域・効果範囲・配置区域」の写し
+var _stroke_meta_changed := false
+var _meta_edit = null
+var _changed: Array[Vector2i] = []
+var _undo: Array = []
+var _redo: Array = []
+var _icons := {}
+
+
+# ブラシの下のマスを地面に沿って描く
+class BrushOverlay extends Node2D:
+	var editor
+	func _process(_d: float) -> void:
+		queue_redraw()
+	func _draw() -> void:
+		var e = editor
+		if e.view == null or e.map == null:
+			return
+		e.draw_markers(self)
+		e.tools[e.tool_i].draw_preview(self)
+		if e._hover.x < 0:
+			return
+		var r = e.view.renderer
+		var verts := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1)]
+		for c in e.brush_cells(e._hover):
+			var hs: PackedFloat32Array = r.corners_of(c)
+			var pts := PackedVector2Array()
+			for k in 4:
+				var v: Vector2i = c + verts[k]
+				pts.append(e.view.world(v.x, v.y, hs[k]))
+			pts.append(pts[0])
+			draw_colored_polygon(pts, Color(1, 1, 0.6, 0.18))
+			draw_polyline(pts, Color(1, 1, 0.6, 0.9), 1.0)
+
+
+func _ready() -> void:
+	data = {
+		"rules": DataLoader.load_json("res://data/rules.json"),
+		"terrains": DataLoader.load_json("res://data/terrains.json"),
+		"units": DataLoader.load_json("res://data/units.json"),
+		"objects": Library.load_objects(),
+		"effects": DataLoader.load_json("res://data/effects.json"),
+		"tileset": DataLoader.load_json("res://data/tileset.json"),
+	}
+	tileset = TilesetRes.new()
+	tileset.setup(data["tileset"])
+	view = BattleView.new()
+	add_child(view)
+	add_child(camera)
+	_overlay = BrushOverlay.new()
+	_overlay.editor = self
+	_overlay.z_index = 4
+	add_child(_overlay)
+	for T in TOOLS:
+		var t = T.new()
+		t.editor = self
+		tools.append(t)
+	_build_ui()
+	var start := "res://data/maps/valley.json"
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("map="):
+			start = a.substr(4)
+	_open_path(start)
+
+
+# ---------- 地図を開く・作る・保存する ----------
+func _open_path(path: String) -> void:
+	var m = DataLoader.load_json(path)
+	if m == null:
+		_message("開けませんでした：%s" % path)
+		return
+	_open_dict(m)
+	current_path = path
+	_update_title()
+
+
+func _open_dict(m: Dictionary) -> void:
+	map = BattleMap.new()
+	map.setup(m, data["terrains"], data["rules"], data["objects"])
+	sim = BattleSim.new()
+	sim.setup(map, {"squads": []}, data["units"], data["rules"], 1, [])
+	var maxh := 0
+	for v in map.heights:
+		maxh = maxi(maxh, v)
+	view.headroom = 255 - maxh       # どこまで高くしても絵からはみ出さないように
+	view.effect_defs = data["effects"]
+	view.setup(sim, tileset)
+	minimap.setup(view, camera, data["terrains"])
+	view.minimap = minimap
+	gimmick_docs.clear()
+	for p in map.gimmicks:
+		var gd = DataLoader.load_json("res://data/" + String(p))
+		if gd != null:
+			gimmick_docs.append({"path": String(p), "data": gd})
+	camera.position = view.map_center()
+	_apply_zoom()
+	_undo.clear()
+	_redo.clear()
+	dirty = false
+
+
+func _save(path: String) -> void:
+	# マップギミックの台本は、ゲームの data フォルダに保存する（地図からは相対パスで呼ぶ）
+	for d in gimmick_docs:
+		var gp := ProjectSettings.globalize_path("res://data/" + String(d["path"]))
+		DirAccess.make_dir_recursive_absolute(gp.get_base_dir())
+		var gf := FileAccess.open(gp, FileAccess.WRITE)
+		if gf != null:
+			gf.store_string(gimmick_to_text(d["data"]))
+			gf.close()
+	var text: String = BattleMap.dict_to_text(map.to_dict())
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		_message("保存できませんでした：%s" % path)
+		return
+	f.store_string(text)
+	f.close()
+	current_path = path
+	dirty = false
+	_update_title()
+	_message("保存しました：%s" % path)
+
+
+func _ask_save_as() -> void:
+	var d := FileDialog.new()
+	d.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+	d.access = FileDialog.ACCESS_FILESYSTEM
+	d.filters = PackedStringArray(["*.json ; 地図ファイル"])
+	d.use_native_dialog = true
+	d.title = "地図を保存"
+	d.current_path = ProjectSettings.globalize_path(current_path) if current_path.begins_with("res://") else current_path
+	d.file_selected.connect(func(p: String) -> void:
+		_save(p)
+		d.queue_free())
+	d.canceled.connect(d.queue_free)
+	_ui.add_child(d)
+	d.popup_centered(Vector2i(900, 600))
+
+
+func _ask_open() -> void:
+	var d := FileDialog.new()
+	d.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	d.access = FileDialog.ACCESS_FILESYSTEM
+	d.filters = PackedStringArray(["*.json ; 地図ファイル"])
+	d.use_native_dialog = true
+	d.title = "地図を開く"
+	d.file_selected.connect(func(p: String) -> void:
+		_open_path(p)
+		d.queue_free())
+	d.canceled.connect(d.queue_free)
+	_ui.add_child(d)
+	d.popup_centered(Vector2i(900, 600))
+
+
+func _ask_new() -> void:
+	var d := ConfirmationDialog.new()
+	d.title = "新しい地図"
+	var box := VBoxContainer.new()
+	var w := _spin(8, 512, 64)
+	var h := _spin(8, 512, 48)
+	box.add_child(make_label("横のマス数"))
+	box.add_child(w)
+	box.add_child(make_label("縦のマス数"))
+	box.add_child(h)
+	box.add_child(make_note("全部「草地・高さ4」で始まります。いまの地図の保存していない変更は消えます"))
+	d.add_child(box)
+	d.ok_button_text = "作る"
+	d.cancel_button_text = "やめる"
+	d.confirmed.connect(func() -> void:
+		_open_dict(BattleMap.blank_dict(int(w.value), int(h.value)))
+		current_path = ""
+		_update_title()
+		d.queue_free())
+	d.canceled.connect(d.queue_free)
+	_ui.add_child(d)
+	d.popup_centered(Vector2i(360, 280))
+
+
+# ---------- 道具から呼ぶもの ----------
+# マス c を変える。terrain が "" なら地形はそのまま、h・e が -1 ならそのまま
+func set_cell(c: Vector2i, terrain: String, h: int, e: int) -> void:
+	if not map.in_bounds(c):
+		return
+	var i := map.idx(c)
+	var t0: String = map.terrain[i]
+	var h0: int = map.heights[i]
+	var e0: int = map.edge[i]
+	var t1 := terrain if terrain != "" else t0
+	var h1 := h if h >= 0 else h0
+	var e1 := e if e >= 0 else e0
+	if t1 == t0 and h1 == h0 and e1 == e0:
+		return
+	if not _stroke.has(i):
+		_stroke[i] = [t0, h0, e0]
+	map.terrain[i] = t1
+	map.heights[i] = h1
+	map.edge[i] = e1
+	_changed.append(c)
+
+
+# 物を置く。h = 高さ（-1 で定義のまま）、dir = 向き。
+# 足場の物（城壁など）の上には、さらに物を積める（松明・旗・塔・弓兵の足場など）。足場でない物とは重ねられない
+func place_object(id: String, c: Vector2i, h := -1, dir := 0) -> bool:
+	var def: Dictionary = map.object_defs[id]
+	var ob := {"id": id, "x": c.x, "y": c.y, "dx": 0.0, "dy": 0.0, "dir": dir, "h": h, "def": def, "base": 0}
+	for cc in map.object_cells(ob):
+		if not map.in_bounds(cc):
+			return false
+		for k in map.objects.size():
+			var o: Dictionary = map.objects[k]
+			if map.object_cells(o).has(cc) and not bool(o["def"].get("walkable", false)):
+				return false
+			if map.object_cells(o).has(cc) and o["id"] == id and int(o["x"]) == c.x and int(o["y"]) == c.y and map.object_height(o) == (h if h >= 0 else int(def.get("height", 0))):
+				return false   # 同じ物を同じ所に何度も積まない（ドラッグ中）
+	map.objects.append(ob)
+	_after_objects(map.object_cells(ob))
+	return true
+
+
+# いちばん上に積まれた物を取り除く
+func remove_object_at(c: Vector2i) -> void:
+	var k := -1
+	for i in map.objects.size():
+		if map.object_cells(map.objects[i]).has(c):
+			k = i
+	if k < 0:
+		return
+	var cells: Array[Vector2i] = map.object_cells(map.objects[k])
+	map.objects.remove_at(k)
+	_after_objects(cells)
+
+
+# マス c のいちばん上の物（無ければ -1）
+func _object_at(c: Vector2i) -> int:
+	var found := -1
+	for k in map.objects.size():
+		if map.object_cells(map.objects[k]).has(c):
+			found = k
+	return found
+
+
+func _after_objects(cells: Array[Vector2i]) -> void:
+	_stroke_objects_changed = true
+	_rebuild_blocked()
+	for cc in cells:
+		if map.in_bounds(cc):
+			_changed.append(cc)
+
+
+func _rebuild_blocked() -> void:
+	map.rebuild_objects()
+
+
+func brush_cells(center: Vector2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var r := brush if tools[tool_i].uses_brush() else 0
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			if dx * dx + dy * dy > r * r + r:
+				continue
+			var c := center + Vector2i(dx, dy)
+			if map != null and map.in_bounds(c):
+				out.append(c)
+	return out
+
+
+func terrain_ids() -> Array[String]:
+	var out: Array[String] = []
+	for id in data["terrains"]:
+		if typeof(data["terrains"][id]) == TYPE_DICTIONARY:
+			out.append(String(id))
+	return out
+
+
+# ---------- 塗る・元に戻す ----------
+func _begin_stroke() -> void:
+	_stroke = {}
+	_stroke_objects = map.objects.duplicate()
+	_stroke_objects_changed = false
+	_stroke_meta = _meta_state()
+	_stroke_meta_changed = false
+	_painting = true
+	_repeat_t = 0.0
+	_last_cells = []
+	tools[tool_i].begin_stroke(_hover)
+	_apply_tool()
+
+
+func _apply_tool() -> void:
+	var cells := brush_cells(_hover)
+	if cells.is_empty():
+		return
+	tools[tool_i].apply(cells)
+	_last_cells = cells
+	_flush()
+
+
+func _end_stroke() -> void:
+	tools[tool_i].end_stroke()
+	_painting = false
+	if _stroke.is_empty() and not _stroke_objects_changed and not _stroke_meta_changed:
+		return
+	var rec := {"cells": {}, "objects_before": _stroke_objects if _stroke_objects_changed else null,
+		"objects_after": map.objects.duplicate() if _stroke_objects_changed else null,
+		"meta_before": _stroke_meta if _stroke_meta_changed else null,
+		"meta_after": _meta_state() if _stroke_meta_changed else null}
+	for i in _stroke:
+		rec["cells"][i] = [_stroke[i], [map.terrain[i], map.heights[i], map.edge[i]]]
+	_undo.append(rec)
+	if _undo.size() > UNDO_MAX:
+		_undo.pop_front()
+	_redo.clear()
+	dirty = true
+	_update_title()
+
+
+func _undo_redo(from: Array, to: Array, use_before: bool) -> void:
+	if _painting or from.is_empty():
+		return
+	var rec: Dictionary = from.pop_back()
+	for i in rec["cells"]:
+		var v: Array = rec["cells"][i][0 if use_before else 1]
+		map.terrain[i] = v[0]
+		map.heights[i] = v[1]
+		map.edge[i] = v[2]
+		_changed.append(Vector2i(i % map.width, i / map.width))
+	var objs = rec["objects_before"] if use_before else rec["objects_after"]
+	if objs != null:
+		var cells: Array[Vector2i] = []
+		for ob in map.objects + objs:
+			cells.append_array(map.object_cells(ob))
+		map.objects = (objs as Array).duplicate()
+		_rebuild_blocked()
+		for cc in cells:
+			if map.in_bounds(cc):
+				_changed.append(cc)
+	var meta = rec.get("meta_before") if use_before else rec.get("meta_after")
+	if meta != null:
+		_set_meta_state(meta)
+		_select_tool(tool_i)   # 一覧を作り直す
+	to.append(rec)
+	dirty = true
+	_update_title()
+	_flush()
+
+
+# ---------- 地点・区域・効果範囲・配置区域 ----------
+func _meta_state() -> Dictionary:
+	return {"points": map.points.duplicate(), "areas": map.areas.duplicate(),
+		"zones": map.zones.duplicate(true), "deploy": map.deploy.duplicate(true),
+		"gimmicks": map.gimmicks.duplicate(), "docs": gimmick_docs.duplicate(true)}
+
+
+func _set_meta_state(m: Dictionary) -> void:
+	map.points = (m["points"] as Dictionary).duplicate()
+	map.areas = (m["areas"] as Dictionary).duplicate()
+	map.zones = (m["zones"] as Array).duplicate(true)
+	map.deploy = (m["deploy"] as Array).duplicate(true)
+	map.gimmicks = (m["gimmicks"] as Array).duplicate()
+	gimmick_docs = (m["docs"] as Array).duplicate(true)
+	if tools[tool_i].has_method("changed"):
+		tools[tool_i].changed()
+
+
+# 素材ライブラリを読み直す（素材を取り込んだ・性質を変えたとき）
+func reload_library() -> void:
+	data["objects"] = Library.load_objects()
+	map.object_defs = data["objects"]
+	var keep: Array = []
+	for ob in map.objects:
+		if map.object_defs.has(ob["id"]):
+			ob["def"] = map.object_defs[ob["id"]]
+			keep.append(ob)
+	map.objects = keep
+	map.rebuild_objects()
+	_icons.clear()
+	_ghost.clear()
+	view.rebuild_batch()
+
+
+# ---------- マップギミックの台本 ----------
+func new_gimmick_doc() -> void:
+	begin_meta_edit()
+	var base := current_path.get_file().get_basename() if current_path != "" else "new_map"
+	var names: Array = []
+	for d in gimmick_docs:
+		names.append(String(d["path"]))
+	var path := unique_name("gimmicks/%s_gimmick" % base, names.map(func(n): return String(n).trim_suffix(".json"))) + ".json"
+	gimmick_docs.append({"path": path, "data": {"format": "vahren-gimmick", "version": 1, "name": "新しい台本",
+		"start": {"type": "time", "t": 0}, "tracks": []}})
+	map.gimmicks.append(path)
+	end_meta_edit()
+
+
+static func gimmick_to_text(d: Dictionary) -> String:
+	var parts: Array[String] = []
+	for k in ["format", "version", "name", "start"]:
+		if d.has(k):
+			parts.append(' "%s": %s' % [k, JSON.stringify(d[k])])
+	var rows: Array[String] = []
+	for tr in d.get("tracks", []):
+		if tr.get("cells") is Array and tr["cells"].size() > 0:
+			var body: Dictionary = tr.duplicate()
+			var cells: Array = body["cells"]
+			body.erase("cells")
+			var head := JSON.stringify(body)
+			var cl: Array[String] = []
+			for c in cells:
+				cl.append("    " + JSON.stringify(c))
+			rows.append("  " + head.substr(0, head.length() - 1) + ', "cells": [\n' + ",\n".join(cl) + "\n  ]}")
+		else:
+			rows.append("  " + JSON.stringify(tr))
+	parts.append(' "tracks": [\n' + ",\n".join(rows) + "\n ]")
+	return "{\n" + ",\n".join(parts) + "\n}\n"
+
+
+# 下の欄（タイムライン）を出す・しまう
+func set_bottom_panel(p: Control) -> void:
+	if _bottom != null and _bottom != p and is_instance_valid(_bottom):
+		_bottom.get_parent().remove_child(_bottom)
+	_bottom = p
+	if p == null:
+		return
+	if p.get_parent() == null:
+		var holder := PanelContainer.new()
+		holder.add_theme_stylebox_override("panel", _panel_style(Color(0.11, 0.12, 0.14, 0.97)))
+		holder.anchor_left = 0
+		holder.anchor_right = 1
+		holder.anchor_top = 1
+		holder.anchor_bottom = 1
+		holder.offset_left = PANEL_W
+		holder.offset_top = -64 - 340
+		holder.offset_bottom = -64
+		holder.add_child(p)
+		p.set_meta("holder", holder)
+	var h: Control = p.get_meta("holder")
+	if h.get_parent() == null:
+		_ui.add_child(h)
+	_bottom = h
+
+
+# 地形の変化を描いて記録している間、上に「決定」「やめる」を出す
+func begin_recording(tool) -> void:
+	_recording = tool
+	if _record_bar == null:
+		_record_bar = PanelContainer.new()
+		_record_bar.add_theme_stylebox_override("panel", _panel_style(Color(0.55, 0.25, 0.1, 0.95)))
+		_record_bar.anchor_left = 0.5
+		_record_bar.anchor_right = 0.5
+		_record_bar.offset_left = -420
+		_record_bar.offset_right = 420
+		_record_bar.offset_top = 52
+		var row := HBoxContainer.new()
+		var l := Label.new()
+		l.text = "地形の変化を記録中：地形・高さの道具で「変化した後の形」を描いてください"
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(l)
+		row.add_child(_button("決定", func() -> void: _recording.finish_record(true)))
+		row.add_child(_button("やめる", func() -> void: _recording.finish_record(false)))
+		_record_bar.add_child(row)
+		_ui.add_child(_record_bar)
+	_record_bar.visible = true
+
+
+func end_recording() -> void:
+	_recording = null
+	if _record_bar != null:
+		_record_bar.visible = false
+
+
+# 道具がドラッグ中に地点などを変えたとき
+func meta_changed() -> void:
+	_stroke_meta_changed = true
+
+
+# ボタンなど、ドラッグ以外で地点などを変えるときは、begin と end で挟む（元に戻すに記録される）
+func begin_meta_edit() -> void:
+	_meta_edit = _meta_state()
+
+
+func end_meta_edit() -> void:
+	if _meta_edit == null:
+		return
+	_undo.append({"cells": {}, "objects_before": null, "objects_after": null, "meta_before": _meta_edit, "meta_after": _meta_state()})
+	_redo.clear()
+	_meta_edit = null
+	dirty = true
+	_update_title()
+
+
+func unique_name(base: String, names: Array) -> String:
+	if not names.has(base):
+		return base
+	var i := 2
+	while names.has("%s%d" % [base, i]):
+		i += 1
+	return "%s%d" % [base, i]
+
+
+func look_at_cell(p: Vector2) -> void:
+	camera.position = view.world(p.x, p.y, view.renderer.ground_at(p.x, p.y))
+
+
+func look_at_rect(r: Rect2i) -> void:
+	look_at_cell(Vector2(r.position) + Vector2(r.size) / 2.0)
+
+
+func deploy_label(d: Dictionary) -> String:
+	var t := ""
+	match String(d["role"]):
+		"attack":
+			t = "攻め側・%s" % {"north": "北から", "east": "東から", "south": "南から", "west": "西から", "any": "どこからでも"}.get(d["dir"], d["dir"])
+		"defend":
+			t = "守り側"
+		"arrive":
+			t = "到着"
+	if int(d["team"]) >= 0:
+		t += "・%s" % ["青", "赤"][int(d["team"])]
+	return t
+
+
+func _g(x: float, y: float) -> Vector2:
+	var cx := clampf(x, 0.0, map.width - 0.001)
+	var cy := clampf(y, 0.0, map.height - 0.001)
+	return view.world(x, y, view.renderer.ground_at(cx, cy))
+
+
+# 地面に沿って四角を描く（辺をマスごとに区切って、斜面でも浮かないように）
+func draw_ground_rect(node: Node2D, r: Rect2i, line: Color, fill: Color) -> void:
+	var pts := PackedVector2Array()
+	var x0 := float(r.position.x)
+	var y0 := float(r.position.y)
+	var x1 := float(r.end.x)
+	var y1 := float(r.end.y)
+	for i in r.size.x + 1:
+		pts.append(_g(x0 + i, y0))
+	for i in range(1, r.size.y + 1):
+		pts.append(_g(x1, y0 + i))
+	for i in range(1, r.size.x + 1):
+		pts.append(_g(x1 - i, y1))
+	for i in range(1, r.size.y + 1):
+		pts.append(_g(x0, y1 - i))
+	if fill.a > 0.0 and pts.size() >= 3:
+		node.draw_colored_polygon(pts, fill)
+	pts.append(pts[0])
+	node.draw_polyline(pts, line, 1.5)
+
+
+func draw_ground_circle(node: Node2D, c: Vector2, rad: float, line: Color, fill: Color) -> void:
+	var pts := PackedVector2Array()
+	for i in 40:
+		var a := TAU * i / 40.0
+		pts.append(_g(c.x + cos(a) * rad, c.y + sin(a) * rad))
+	if fill.a > 0.0:
+		node.draw_colored_polygon(pts, fill)
+	pts.append(pts[0])
+	node.draw_polyline(pts, line, 1.5)
+
+
+func _label(node: Node2D, at: Vector2, text: String, col: Color) -> void:
+	node.draw_string_outline(_font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 4, Color(0, 0, 0, 0.85))
+	node.draw_string(_font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, col)
+
+
+# 地点・区域・効果範囲・配置区域の印。今の道具のものは濃く、ほかは薄く描く
+func draw_markers(node: Node2D) -> void:
+	var t: String = tools[tool_i].title
+	var k_area := 1.0 if t == "区域" else 0.45
+	var k_zone := 1.0 if t == "効果範囲" else 0.45
+	var k_dep := 1.0 if t == "配置区域" else 0.45
+	var k_pt := 1.0 if t == "地点" else 0.6
+	for n in map.areas:
+		var r: Rect2i = map.areas[n]
+		var col := Color(1.0, 0.85, 0.3)
+		draw_ground_rect(node, r, Color(col, 0.9 * k_area), Color(col, 0.08 * k_area))
+		_label(node, _g(r.position.x, r.position.y) + Vector2(4, 14), "区域：" + String(n), Color(col, k_area))
+	for z in map.zones:
+		var col: Color = view.effect_color(String(z["effect"]))
+		var def = data["effects"].get(z["effect"], {})
+		var en: String = String(def.get("name", z["effect"])) if typeof(def) == TYPE_DICTIONARY else String(z["effect"])
+		if z["shape"] == "circle":
+			var c: Vector2 = z["center"]
+			draw_ground_circle(node, c, float(z["radius"]), Color(col, 0.95 * k_zone), Color(col, 0.18 * k_zone))
+			_label(node, _g(c.x, c.y), "%s（%s）" % [z["name"], en], Color(col.lightened(0.4), k_zone))
+		else:
+			var r: Rect2i = z["rect"]
+			draw_ground_rect(node, r, Color(col, 0.95 * k_zone), Color(col, 0.18 * k_zone))
+			_label(node, _g(r.position.x, r.position.y) + Vector2(4, 14), "%s（%s）" % [z["name"], en], Color(col.lightened(0.4), k_zone))
+	for d in map.deploy:
+		var col := Color(0.8, 0.8, 0.85)
+		if int(d["team"]) >= 0:
+			col = TEAM_COLORS[int(d["team"])]
+		elif d["role"] == "defend":
+			col = Color(0.95, 0.6, 0.3)
+		var r: Rect2i = d["rect"]
+		draw_ground_rect(node, r, Color(col, 0.95 * k_dep), Color(col, 0.12 * k_dep))
+		_label(node, _g(r.position.x, r.position.y) + Vector2(4, 14), "%s（%s）" % [d["name"], deploy_label(d)], Color(col.lightened(0.3), k_dep))
+	for n in map.points:
+		var p: Vector2 = map.points[n]
+		var foot := _g(p.x, p.y)
+		var col := Color(1.0, 0.95, 0.5, k_pt)
+		node.draw_line(foot, foot + Vector2(0, -22), Color(0.2, 0.15, 0.1, k_pt), 2.0)
+		node.draw_colored_polygon(PackedVector2Array([foot + Vector2(0, -22), foot + Vector2(12, -18), foot + Vector2(0, -14)]), col)
+		node.draw_circle(foot, 2.5, col)
+		_label(node, foot + Vector2(6, -24), String(n), Color(1, 1, 1, k_pt))
+
+
+func _flush() -> void:
+	if _changed.is_empty():
+		return
+	if not view.batch_has_all_objects():
+		view.rebuild_batch()   # 新しい高さ・向きの箱の物の絵を作る
+	view.terrain_changed(_changed)
+	_changed = []
+
+
+# ---------- 毎フレーム ----------
+func _process(delta: float) -> void:
+	var pan := Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
+		float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
+	if not Input.is_key_pressed(KEY_CTRL):
+		camera.position += pan * 700.0 * delta / camera.zoom.x
+	var vs := get_viewport_rect().size / camera.zoom
+	view.cull_rect = Rect2(camera.position - vs / 2 - Vector2(64, 64), vs + Vector2(128, 200))
+	var over_ui := get_viewport().gui_get_hovered_control() != null
+	var hover := Vector2i(-1, -1)
+	if not over_ui and map != null:
+		var p: Vector2 = view.screen_to_map(get_global_mouse_position())
+		var c := Vector2i(floori(p.x), floori(p.y))
+		if map.in_bounds(c):
+			hover = c
+	_hover = hover
+	if _painting and _hover.x >= 0:
+		var iv: float = tools[tool_i].repeat_interval()
+		_repeat_t += delta
+		var moved := brush_cells(_hover) != _last_cells
+		if moved or (iv > 0.0 and _repeat_t >= iv):
+			_repeat_t = 0.0
+			_apply_tool()
+	tools[tool_i].process(delta)
+	view.advance(delta)
+	minimap.position = Vector2(get_viewport_rect().size.x - minimap.size.x - 12, 56)
+	_update_status()
+
+
+func _update_status() -> void:
+	var s := ""
+	if _hover.x >= 0:
+		var i := map.idx(_hover)
+		var def: Dictionary = data["terrains"].get(map.terrain[i], {})
+		s = "マス (%d, %d)　高さ %d　地形 %s　岸 %s" % [_hover.x, _hover.y, map.heights[i], String(def.get("name", map.terrain[i])),
+			"段差を残す" if map.edge[i] == 1 else "なだらか"]
+		if map.obj_add[i] > 0:
+			s += "　歩ける面 %d（物の上）" % map.surface_at(i)
+		var k := _object_at(_hover)
+		if k >= 0:
+			s += "　物 %s" % String(map.objects[k]["def"].get("name", map.objects[k]["id"]))
+	else:
+		s = "（地図の外）"
+	s += "　｜　描き直し %.1f ms" % view.patch_ms
+	var ts: String = tools[tool_i].status_text()
+	if ts != "":
+		s = ts + "　｜　" + s
+	_status.text = s + "\n" + tools[tool_i].hint + "　[中ドラッグ/WASD] 動かす　[ホイール] 拡大　[ / ] ブラシ　Ctrl+Z 元に戻す　Ctrl+Y やり直し　Ctrl+S 保存"
+
+
+# ---------- 入力 ----------
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		var k := event as InputEventKey
+		if k.ctrl_pressed:
+			match k.keycode:
+				KEY_Z:
+					if k.shift_pressed:
+						_undo_redo(_redo, _undo, false)
+					else:
+						_undo_redo(_undo, _redo, true)
+				KEY_Y: _undo_redo(_redo, _undo, false)
+				KEY_S:
+					if current_path == "" or k.shift_pressed:
+						_ask_save_as()
+					else:
+						_save(current_path)
+				KEY_O: _ask_open()
+				KEY_N: _ask_new()
+			return
+		match k.keycode:
+			KEY_BRACKETLEFT: _set_brush(brush - 1)
+			KEY_BRACKETRIGHT: _set_brush(brush + 1)
+			KEY_G: view.set_grid(not view.show_grid)
+			KEY_SPACE:
+				if tools[tool_i].has_method("toggle_play"):
+					tools[tool_i].toggle_play()
+			KEY_Q:
+				if "dir" in tools[tool_i]:
+					tools[tool_i].dir = (int(tools[tool_i].dir) + 1) % 4
+					_select_tool(tool_i)
+			_:
+				for i in tools.size():
+					if tools[i].key == k.keycode:
+						_select_tool(i)
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		match mb.button_index:
+			MOUSE_BUTTON_WHEEL_UP:
+				if mb.pressed:
+					zoom_i = mini(zoom_i + 1, ZOOMS.size() - 1)
+					_apply_zoom()
+			MOUSE_BUTTON_WHEEL_DOWN:
+				if mb.pressed:
+					zoom_i = maxi(zoom_i - 1, 0)
+					_apply_zoom()
+			MOUSE_BUTTON_MIDDLE:
+				_panning = mb.pressed
+			MOUSE_BUTTON_LEFT:
+				if mb.pressed and _hover.x >= 0:
+					_begin_stroke()
+				elif not mb.pressed and _painting:
+					_end_stroke()
+			MOUSE_BUTTON_RIGHT:
+				if mb.pressed and _hover.x >= 0:
+					tools[tool_i].pick(_hover)
+	elif event is InputEventMouseMotion and _panning:
+		camera.position -= (event as InputEventMouseMotion).relative / camera.zoom.x
+
+
+func _apply_zoom() -> void:
+	camera.zoom = Vector2(ZOOMS[zoom_i], ZOOMS[zoom_i])
+
+
+func _set_brush(v: int) -> void:
+	brush = clampi(v, 0, 8)
+	if _brush_label != null:
+		_brush_label.text = "ブラシの大きさ：%d マス" % (brush * 2 + 1)
+
+
+func _select_tool(i: int) -> void:
+	if i != tool_i:
+		tools[tool_i].deactivate()
+		tool_i = i
+		tools[i].activate()
+	for k in _tool_buttons.size():
+		_tool_buttons[k].button_pressed = k == i
+	for ch in _options.get_children():
+		ch.queue_free()
+	tools[i].build_options(_options)
+
+
+# ---------- 画面の部品 ----------
+func _build_ui() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 2
+	add_child(layer)
+	_ui = Control.new()
+	_ui.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var font := SystemFont.new()
+	font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
+	_font = font
+	var theme := Theme.new()
+	theme.default_font = font
+	theme.default_font_size = 16
+	_ui.theme = theme
+	layer.add_child(_ui)
+	layer.add_child(minimap)
+	# 上の帯
+	var top := PanelContainer.new()
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.custom_minimum_size = Vector2(0, 44)
+	top.add_theme_stylebox_override("panel", _panel_style(Color(0.13, 0.14, 0.17, 0.96)))
+	_ui.add_child(top)
+	var bar := HBoxContainer.new()
+	bar.add_theme_constant_override("separation", 6)
+	top.add_child(bar)
+	for e in [["新規", _ask_new], ["開く", _ask_open], ["保存", func() -> void:
+			if current_path == "": _ask_save_as()
+			else: _save(current_path)], ["名前を付けて保存", _ask_save_as]]:
+		bar.add_child(_button(e[0], e[1]))
+	bar.add_child(VSeparator.new())
+	bar.add_child(_button("元に戻す", func() -> void: _undo_redo(_undo, _redo, true)))
+	bar.add_child(_button("やり直し", func() -> void: _undo_redo(_redo, _undo, false)))
+	bar.add_child(VSeparator.new())
+	bar.add_child(_button("マス目", func() -> void: view.set_grid(not view.show_grid)))
+	bar.add_child(VSeparator.new())
+	_title = Label.new()
+	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.add_child(_title)
+	# 左の欄
+	var left := PanelContainer.new()
+	left.anchor_top = 0
+	left.anchor_bottom = 1
+	left.offset_top = 48
+	left.offset_bottom = -64
+	left.offset_left = 0
+	left.offset_right = PANEL_W
+	left.add_theme_stylebox_override("panel", _panel_style(Color(0.13, 0.14, 0.17, 0.94)))
+	_ui.add_child(left)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left.add_child(scroll)
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", 6)
+	scroll.add_child(col)
+	col.add_child(make_label("道具"))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	col.add_child(grid)
+	_tool_buttons.clear()
+	for i in tools.size():
+		var b := Button.new()
+		b.text = "%s（%s）" % [tools[i].title, OS.get_keycode_string(tools[i].key)]
+		b.toggle_mode = true
+		b.custom_minimum_size = Vector2(124, 40)
+		b.pressed.connect(_select_tool.bind(i))
+		grid.add_child(b)
+		_tool_buttons.append(b)
+		if i == 3:
+			# 地形づくりの道具と、印を置く道具の間に区切り
+			var sep := HSeparator.new()
+			grid.add_child(sep)
+			grid.add_child(HSeparator.new())
+	_brush_label = make_label("")
+	col.add_child(_brush_label)
+	var sl := HSlider.new()
+	sl.min_value = 0
+	sl.max_value = 8
+	sl.value = brush
+	sl.value_changed.connect(func(v: float) -> void: _set_brush(int(v)))
+	col.add_child(sl)
+	_set_brush(brush)
+	col.add_child(HSeparator.new())
+	_options = VBoxContainer.new()
+	_options.add_theme_constant_override("separation", 6)
+	col.add_child(_options)
+	# 下の帯
+	var bottom := PanelContainer.new()
+	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	bottom.offset_top = -60
+	bottom.add_theme_stylebox_override("panel", _panel_style(Color(0.10, 0.11, 0.13, 0.96)))
+	_ui.add_child(bottom)
+	_status = Label.new()
+	bottom.add_child(_status)
+	_select_tool(0)
+
+
+func _update_title() -> void:
+	if _title == null:
+		return
+	var n := current_path.get_file() if current_path != "" else "（まだ保存していない地図）"
+	_title.text = "　%s%s　%d×%d マス" % [n, "＊" if dirty else "", map.width if map else 0, map.height if map else 0]
+
+
+func _message(s: String) -> void:
+	print(s)
+	if _title != null:
+		_title.text = "　" + s
+
+
+func _button(text: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(0, 34)
+	b.pressed.connect(cb)
+	return b
+
+
+func _spin(lo: int, hi: int, v: int) -> SpinBox:
+	var s := SpinBox.new()
+	s.min_value = lo
+	s.max_value = hi
+	s.value = v
+	return s
+
+
+func _panel_style(c: Color) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = c
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	return sb
+
+
+func make_label(s: String) -> Label:
+	var l := Label.new()
+	l.text = s
+	l.add_theme_color_override("font_color", Color(0.85, 0.9, 1.0))
+	return l
+
+
+func make_note(s: String) -> Label:
+	var l := Label.new()
+	l.text = s
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(PANEL_W - 30, 0)
+	l.add_theme_font_size_override("font_size", 13)
+	l.add_theme_color_override("font_color", Color(0.7, 0.72, 0.78))
+	return l
+
+
+func swatch(c: Color) -> ImageTexture:
+	var img := Image.create_empty(18, 18, false, Image.FORMAT_RGBA8)
+	img.fill(c)
+	for i in 18:
+		for j in [0, 17]:
+			img.set_pixel(i, j, Color(0, 0, 0, 0.6))
+			img.set_pixel(j, i, Color(0, 0, 0, 0.6))
+	return ImageTexture.create_from_image(img)
+
+
+# 物の絵（そのままの大きさ）。箱の物は高さと向きに合わせて作る
+func object_image(id: String, h := -1, dir := 0) -> Image:
+	var def: Dictionary = map.object_defs[id]
+	if def.has("block"):
+		return BlockArt.make(def, h if h >= 0 else int(def.get("height", 6)), dir)[0]
+	if def.has("_img"):
+		return def["_img"]
+	return TilesetRes.load_png(String(def.get("image", "")))
+
+
+var _ghost := {}
+func object_texture(id: String, h := -1, dir := 0) -> Texture2D:
+	var key := "%s|%d|%d" % [id, h, dir]
+	if not _ghost.has(key):
+		var img := object_image(id, h, dir)
+		_ghost[key] = ImageTexture.create_from_image(img) if img != null else null
+	return _ghost[key]
+
+
+func object_foot(id: String, h := -1, dir := 0) -> Vector2:
+	var def: Dictionary = map.object_defs[id]
+	if def.has("block"):
+		return BlockArt.make(def, h if h >= 0 else int(def.get("height", 6)), dir)[1]
+	return Vector2(def["foot"][0], def["foot"][1])
+
+
+func object_icon(id: String) -> Texture2D:
+	if _icons.has(id):
+		return _icons[id]
+	var img: Image = object_image(id)
+	if img == null:
+		return null
+	img = img.duplicate()
+	var s := 32.0 / maxf(img.get_width(), img.get_height())
+	img.resize(maxi(1, int(img.get_width() * s)), maxi(1, int(img.get_height() * s)), Image.INTERPOLATE_NEAREST)
+	_icons[id] = ImageTexture.create_from_image(img)
+	return _icons[id]

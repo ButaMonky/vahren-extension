@@ -1,0 +1,206 @@
+# 本当の傾斜で地図を描く（クォータービュー）。
+#
+# 考え方
+#  - マスの4つの角（上・右・下・左）それぞれに高さを持たせ、ひし形をその高さに合わせて傾けて描く
+#  - 角の高さ = その角に集まる4マスのうち「自分から登れる差（max_step）以内」のマスの高さの平均
+#      → 登れる差の隣とは角がそろってなめらかな斜面に、登れない差の隣とは角が離れて崖になる
+#  - 水のマスは平ら（角の高さ = 自分の高さ）。登れる差で水につながる陸の角は水面の高さにそろえる（なだらかな岸）
+#  - 「岸の形」が 1（段差を残す）のマスは、差が小さくても隣とつながず段差にする
+#  - 手前左・手前右の辺で、自分の角が手前のマスより高ければ、その間に面を描く
+#      差が登れない大きさなら崖の模様、小さければ土手（地形の色を暗くした面）、水なら滝
+#  - 地形の模様は、平らなひし形を「アトラス」（1枚の大きな画像）に組み立てておき、
+#    傾けた三角形にその画像を貼る（GPU が引き伸ばして描く）
+#  - 斜面は光の当たり方で明るさを変える（画面の左上から光が来る）
+#  - 深度の絵（各点の奥行き＝地図の x + y）も同じ形で描く。ユニットの隠れ判定に使う
+#
+# 試作08 から、重い所（角の高さ・岸・模様・描く三角形づくり）は C++ の TerrainNative（native/core/terrain_mesh.*）が行う。
+# このファイルは窓口：素材を C++ に渡し、模様の絵（テクスチャ）を作り、表示側からの問い合わせに答える。
+# 小さな飾り（草・花・森の木）をまくのは軽いので、ここ（GDScript）のまま。
+extends RefCounted
+
+const TilesetRes := preload("res://scripts/tileset.gd")
+
+const BASE_H := -6.0                 # 地図の外（台の下）の高さ
+const DEPTH_BIAS := 16.0             # 深度の絵に書く値を正の数にするための足し算
+
+var native                           # TerrainNative（C++）
+var cliff_tex: ImageTexture
+var waterfalls: Array = []           # {"pts": PackedVector2Array（画面）, "x","y","shade","colors","da","db"}
+var decos: Array = []
+var ring := 6
+
+var _map
+var _ts: TilesetRes
+var _hw := 16
+var _hh := 8
+var _px := 2.0                       # 高さ1単位の画面上のピクセル
+var _tex_kind: Array = []            # テクスチャの番号 → [種類, 区画]（種類 0=模様 1=岸の模様 2=岸の形）
+var _textures: Array = []            # テクスチャの番号 → ImageTexture
+var _chunk_tex := {}                 # [種類, 区画] → ImageTexture
+
+
+func proj(cx: float, cy: float, h: float) -> Vector2:
+	return Vector2((cx - cy) * _hw, (cx + cy) * _hh - h * _px)
+
+
+func setup(p_map, p_ts: TilesetRes, climb: int) -> void:
+	_map = p_map
+	_ts = p_ts
+	_hw = _ts.tile_w / 2
+	_hh = _ts.tile_h / 2
+	_px = float(_ts.step_px)
+	native = ClassDB.instantiate("TerrainNative")
+	var n: int = _map.width * _map.height
+	var layers := PackedInt32Array()
+	layers.resize(n)
+	for i in n:
+		layers[i] = _ts.layer_of(_map.terrain[i])
+	var liquid := PackedByteArray()
+	var tiles: Array = []
+	for l in _ts.layer_tiles.size():
+		liquid.append(1 if _ts.layer_liquid[l] else 0)
+		for bits in 16:
+			var img: Image = _ts.layer_tiles[l][bits]
+			img.convert(Image.FORMAT_RGBA8)
+			tiles.append(img.get_data())
+	native.setup(_map.width, _map.height, _ts.tile_w, _ts.tile_h, _px, climb, ring, _map.heights, layers, _map.edge, liquid, tiles)
+	cliff_tex = ImageTexture.create_from_image(_ts.cliff_pattern)
+	# テクスチャを番号の順に並べて C++ に教える（0 = テクスチャなし）
+	var base: Dictionary = native.tex_base()
+	var nc: int = native.chunk_count()
+	_textures.clear()
+	_textures.resize(int(base["cliff"]) + 1)
+	for kind in 3:
+		var start: int = base[["atlas", "shore", "smask"][kind]]
+		for k in nc:
+			var t := ImageTexture.create_from_image(_chunk_image(kind, k))
+			_textures[start + k] = t
+			_chunk_tex[Vector2i(kind, k)] = t
+	for l in _ts.layer_tiles.size():
+		_textures[int(base["liquid"]) + l] = ImageTexture.create_from_image(_ts.layer_tiles[l][15])
+	_textures[int(base["cliff"])] = cliff_tex
+	var rids: Array = []
+	for t in _textures:
+		rids.append(t.get_rid() if t != null else RID())
+	native.set_textures(rids)
+	native.take_dirty_chunks()
+	_scatter_decos(Rect2i(0, 0, _map.width, _map.height))
+
+
+func _chunk_image(kind: int, k: int) -> Image:
+	var sz: Vector2i = native.chunk_size()
+	return Image.create_from_data(sz.x, sz.y, false, Image.FORMAT_RGBA8, native.chunk_data(kind, k))
+
+
+# ---------- 地形が途中で変わったとき ----------
+# 変わったマスを C++ に渡し、まわりを作り直してもらう。戻り値：見た目が変わり得るマスの範囲
+func update_cells(cells: Array) -> Rect2i:
+	if cells.is_empty():
+		return Rect2i()
+	var idx := PackedInt32Array()
+	var hs := PackedInt32Array()
+	var ls := PackedInt32Array()
+	var es := PackedByteArray()
+	for c in cells:
+		var i: int = _map.idx(c)
+		idx.append(i)
+		hs.append(_map.heights[i])
+		ls.append(_ts.layer_of(_map.terrain[i]))
+		es.append(_map.edge[i])
+	var r2: Rect2i = native.update_cells(idx, hs, ls, es)
+	for k in native.take_dirty_chunks():
+		for kind in 3:
+			(_chunk_tex[Vector2i(kind, k)] as ImageTexture).update(_chunk_image(kind, k))
+	var b := Rect2i(cells[0], Vector2i.ONE)
+	for c in cells:
+		b = b.expand(c).expand(c + Vector2i.ONE)
+	_scatter_decos(b.intersection(Rect2i(0, 0, _map.width, _map.height)))
+	return r2
+
+
+# マスの範囲 r が、画面のどこを占めるか（地図の (0,0,0) を off に置いたとき）
+func screen_rect(r: Rect2i, off: Vector2) -> Rect2:
+	return native.screen_rect(r, off)
+
+
+func corners_of(c: Vector2i) -> PackedFloat32Array:
+	return native.corners(c.x, c.y)
+
+
+# 地図の中の好きな位置の地面の高さ（角の高さを混ぜる）。ユニットや飾りを斜面に沿わせるのに使う
+func ground_at(cx: float, cy: float) -> float:
+	return native.ground_at(cx, cy)
+
+
+# ---------- 描く（CanvasItem の _draw() の中から呼ぶ） ----------
+func draw_all(canvas: CanvasItem, off: Vector2, depth: bool) -> void:
+	native.draw_all(canvas.get_canvas_item(), off, depth)
+
+
+func draw_rect(canvas: CanvasItem, rect: Rect2, off: Vector2, depth: bool) -> void:
+	native.draw_rect(canvas.get_canvas_item(), rect, off, depth)
+
+
+# ---------- 滝 ----------
+func collect_waterfalls(off: Vector2) -> void:
+	waterfalls = _falls(Rect2i(0, 0, _map.width, _map.height), off)
+
+
+# 範囲 r の中のマスの滝だけを集め直す。戻り値：新しく集めた滝
+func collect_waterfalls_rect(off: Vector2, r: Rect2i) -> Array:
+	var keep: Array = []
+	for w in waterfalls:
+		if not r.has_point(Vector2i(w["x"], w["y"])):
+			keep.append(w)
+	var fresh := _falls(r, off)
+	waterfalls = keep + fresh
+	return fresh
+
+
+func _falls(r: Rect2i, off: Vector2) -> Array:
+	var out: Array = native.waterfalls(r, off)
+	for w in out:
+		w["colors"] = _ts.layer_fall[int(w["layer"])]
+	return out
+
+
+var _object_cells := {}
+
+
+# 小さな飾り（草・花・森の木）は地形から自動でまく。オブジェクトを置いたマスにはまかない
+func _scatter_decos(r: Rect2i) -> void:
+	var keep: Array = []
+	for d in decos:
+		var p: Vector2 = d["pos"]
+		if not r.has_point(Vector2i(floori(p.x), floori(p.y))):
+			keep.append(d)
+	decos = keep
+	_object_cells.clear()
+	for ob in _map.objects:
+		for cc in _map.object_cells(ob):
+			_object_cells[cc] = true
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			var c := Vector2i(x, y)
+			if _map.blocked[_map.idx(c)] == 1 or _object_cells.has(c):
+				continue
+			var tid: String = _map.terrain[_map.idx(c)]
+			var list: Array = _ts.scatter.get(tid, [])
+			if list.is_empty():
+				continue
+			var roll := _hash01(x, y, 1)
+			var acc := 0.0
+			for e in list:
+				acc += float(e["chance"])
+				if roll < acc:
+					var jx := 0.25 + _hash01(x, y, 2) * 0.5
+					var jy := 0.25 + _hash01(x, y, 3) * 0.5
+					decos.append({"id": String(e["deco"]), "pos": Vector2(x + jx, y + jy)})
+					break
+
+
+func _hash01(x: int, y: int, salt: int) -> float:
+	var hv := (x * 73856093) ^ (y * 19349663) ^ (salt * 83492791)
+	hv = (hv ^ (hv >> 13)) * 1274126177
+	hv = hv ^ (hv >> 16)
+	return float(hv & 0xFFFF) / 65535.0

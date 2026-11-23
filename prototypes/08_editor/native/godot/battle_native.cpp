@@ -1,0 +1,337 @@
+#include "battle_native.h"
+
+#include <godot_cpp/core/class_db.hpp>
+
+using namespace godot;
+
+void BattleNative::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_map", "w", "h", "heights", "walk", "move_cost", "terrain_effects"), &BattleNative::set_map);
+	ClassDB::bind_method(D_METHOD("add_zone_circle", "cx", "cy", "r", "effect_bit"), &BattleNative::add_zone_circle);
+	ClassDB::bind_method(D_METHOD("add_zone_rect", "x0", "y0", "x1", "y1", "effect_bit"), &BattleNative::add_zone_rect);
+	ClassDB::bind_method(D_METHOD("set_rules", "rules"), &BattleNative::set_rules);
+	ClassDB::bind_method(D_METHOD("add_unit_type", "def"), &BattleNative::add_unit_type);
+	ClassDB::bind_method(D_METHOD("begin", "seed"), &BattleNative::begin);
+	ClassDB::bind_method(D_METHOD("add_squad", "team", "leader_type", "pos", "facing"), &BattleNative::add_squad);
+	ClassDB::bind_method(D_METHOD("add_troops", "squad", "types"), &BattleNative::add_troops);
+	ClassDB::bind_method(D_METHOD("finish_setup"), &BattleNative::finish_setup);
+	ClassDB::bind_method(D_METHOD("step"), &BattleNative::step);
+	ClassDB::bind_method(D_METHOD("set_squad_formation", "squad", "kind"), &BattleNative::set_squad_formation);
+	ClassDB::bind_method(D_METHOD("set_squad_hold", "squad", "on"), &BattleNative::set_squad_hold);
+	ClassDB::bind_method(D_METHOD("set_unit_flags", "id", "fixed", "auto_target"), &BattleNative::set_unit_flags);
+	ClassDB::bind_method(D_METHOD("set_cells", "cells", "heights", "walk", "move_cost", "terrain_effects"), &BattleNative::set_cells);
+	ClassDB::bind_method(D_METHOD("add_hazard", "hazard"), &BattleNative::add_hazard);
+	ClassDB::bind_method(D_METHOD("switch_map", "w", "h", "heights", "walk", "move_cost", "terrain_effects", "positions"), &BattleNative::switch_map);
+	ClassDB::bind_method(D_METHOD("order_move", "squad", "p"), &BattleNative::order_move);
+	ClassDB::bind_method(D_METHOD("order_attack", "squad", "target"), &BattleNative::order_attack);
+	ClassDB::bind_method(D_METHOD("set_auto_team", "team", "on"), &BattleNative::set_auto_team);
+	ClassDB::bind_method(D_METHOD("get_tick"), &BattleNative::get_tick);
+	ClassDB::bind_method(D_METHOD("get_winner"), &BattleNative::get_winner);
+	ClassDB::bind_method(D_METHOD("alive_count", "team"), &BattleNative::alive_count);
+	ClassDB::bind_method(D_METHOD("checksum"), &BattleNative::checksum);
+	ClassDB::bind_method(D_METHOD("unit_count"), &BattleNative::unit_count);
+	ClassDB::bind_method(D_METHOD("squad_count"), &BattleNative::squad_count);
+	ClassDB::bind_method(D_METHOD("get_positions"), &BattleNative::get_positions);
+	ClassDB::bind_method(D_METHOD("get_facings"), &BattleNative::get_facings);
+	ClassDB::bind_method(D_METHOD("get_hp"), &BattleNative::get_hp);
+	ClassDB::bind_method(D_METHOD("get_alive"), &BattleNative::get_alive);
+	ClassDB::bind_method(D_METHOD("get_effects"), &BattleNative::get_effects);
+	ClassDB::bind_method(D_METHOD("get_unit_info"), &BattleNative::get_unit_info);
+	ClassDB::bind_method(D_METHOD("get_max_hp"), &BattleNative::get_max_hp);
+	ClassDB::bind_method(D_METHOD("get_squad_state"), &BattleNative::get_squad_state);
+	ClassDB::bind_method(D_METHOD("get_squad_goals"), &BattleNative::get_squad_goals);
+	ClassDB::bind_method(D_METHOD("get_squad_members", "squad"), &BattleNative::get_squad_members);
+	ClassDB::bind_method(D_METHOD("get_events"), &BattleNative::get_events);
+	ClassDB::bind_method(D_METHOD("get_profile"), &BattleNative::get_profile);
+	ClassDB::bind_method(D_METHOD("find_path", "start", "goal", "fly"), &BattleNative::find_path);
+}
+
+void BattleNative::set_map(int w, int h, const PackedInt32Array &heights, const PackedByteArray &walk,
+		const PackedInt32Array &move_cost, const PackedInt32Array &terrain_effects) {
+	int n = w * h;
+	std::vector<int> hs(n), mc(n);
+	std::vector<uint8_t> wk(n);
+	std::vector<uint32_t> fx(n);
+	for (int i = 0; i < n; i++) {
+		hs[i] = heights[i];
+		mc[i] = move_cost[i];
+		wk[i] = walk[i];
+		fx[i] = (uint32_t)terrain_effects[i];
+	}
+	battle.set_map(w, h, hs, wk, mc, fx);
+}
+
+void BattleNative::add_zone_circle(float cx, float cy, float r, int effect_bit) {
+	vx::Zone z;
+	z.shape = 0;
+	z.cx = cx;
+	z.cy = cy;
+	z.r = r;
+	z.effect_bit = (uint32_t)effect_bit;
+	battle.add_zone(z);
+}
+
+void BattleNative::add_zone_rect(int x0, int y0, int x1, int y1, int effect_bit) {
+	vx::Zone z;
+	z.shape = 1;
+	z.x0 = x0;
+	z.y0 = y0;
+	z.x1 = x1;
+	z.y1 = y1;
+	z.effect_bit = (uint32_t)effect_bit;
+	battle.add_zone(z);
+}
+
+void BattleNative::add_hazard(const Dictionary &h) {
+	vx::Hazard z;
+	z.shape = String(h.get("shape", "rect")) == "circle" ? 0 : 1;
+	Vector2 c = h.get("center", Vector2());
+	z.cx = c.x;
+	z.cy = c.y;
+	z.r = (float)(double)h.get("radius", 0.0);
+	Rect2i r = h.get("rect", Rect2i());
+	z.x0 = r.position.x;
+	z.y0 = r.position.y;
+	z.x1 = r.position.x + r.size.x - 1;
+	z.y1 = r.position.y + r.size.y - 1;
+	z.t0 = (int)h.get("t0", 0);
+	z.t1 = (int)h.get("t1", 0);
+	z.dps = (float)(double)h.get("dps", 0.0);
+	Vector2 p = h.get("push", Vector2());
+	z.push = vx::Vec2(p.x, p.y);
+	z.hit_fly = (bool)h.get("hit_fly", false);
+	battle.add_hazard(z);
+}
+
+void BattleNative::switch_map(int w, int h, const PackedInt32Array &heights, const PackedByteArray &walk,
+		const PackedInt32Array &move_cost, const PackedInt32Array &terrain_effects, const PackedVector2Array &positions) {
+	int n = w * h;
+	std::vector<int> hs(n), mc(n);
+	std::vector<uint8_t> wk(n);
+	std::vector<uint32_t> fx(n);
+	for (int i = 0; i < n; i++) {
+		hs[i] = heights[i];
+		mc[i] = move_cost[i];
+		wk[i] = walk[i];
+		fx[i] = (uint32_t)terrain_effects[i];
+	}
+	std::vector<vx::Vec2> ps(positions.size());
+	for (int i = 0; i < positions.size(); i++) {
+		ps[i] = vx::Vec2(positions[i].x, positions[i].y);
+	}
+	battle.switch_map(w, h, hs, wk, mc, fx, ps);
+}
+
+void BattleNative::set_cells(const PackedInt32Array &cells, const PackedInt32Array &heights, const PackedByteArray &walk,
+		const PackedInt32Array &move_cost, const PackedInt32Array &terrain_effects) {
+	int n = cells.size();
+	std::vector<int> cs(n), hs(n), mc(n);
+	std::vector<uint8_t> wk(n);
+	std::vector<uint32_t> fx(n);
+	for (int i = 0; i < n; i++) {
+		cs[i] = cells[i];
+		hs[i] = heights[i];
+		mc[i] = move_cost[i];
+		wk[i] = walk[i];
+		fx[i] = (uint32_t)terrain_effects[i];
+	}
+	battle.set_cells(cs, hs, wk, mc, fx);
+}
+
+void BattleNative::set_rules(const Dictionary &r) {
+	vx::Rules x;
+	x.tick_rate = (int)r.get("tick_rate", 30);
+	x.max_step = (int)r.get("max_step", 6);
+	x.uphill_cost = (int)r.get("uphill_cost", 2);
+	x.uphill_speed = (float)r.get("uphill_speed", 0.7);
+	x.downhill_speed = (float)r.get("downhill_speed", 1.1);
+	x.melee_max_height_diff = (int)r.get("melee_max_height_diff", 16);
+	x.high_ground_damage_per_step = (float)r.get("high_ground_damage_per_step", 0.012);
+	x.high_ground_damage_max_steps = (int)r.get("high_ground_damage_max_steps", 25);
+	x.ranged_range_per_step = (float)r.get("ranged_range_per_step", 0.06);
+	x.damage_random = (float)r.get("damage_random", 0.1);
+	x.retarget_interval_ticks = (int)r.get("retarget_interval_ticks", 10);
+	x.engage_radius = (float)r.get("engage_radius", 5.0);
+	x.time_limit_ticks = (int)((double)r.get("time_limit_sec", 300) * (double)x.tick_rate);
+	battle.set_rules(x);
+}
+
+int BattleNative::add_unit_type(const Dictionary &t) {
+	vx::UnitType u;
+	u.hp = (float)t.get("hp", 1);
+	u.atk = (float)t.get("atk", 1);
+	u.def = (float)t.get("def", 0);
+	u.reach = (float)t.get("range", 0.3);
+	u.cooldown = (float)t.get("cooldown", 1);
+	u.speed = (float)t.get("speed", 1);
+	u.radius = (float)t.get("radius", 0.5);
+	u.ranged = (bool)t.get("ranged", false);
+	u.fly = String(t.get("move", "foot")) == "fly";
+	return battle.add_unit_type(u);
+}
+
+void BattleNative::begin(int64_t seed) { battle.begin((uint64_t)seed); }
+
+int BattleNative::add_squad(int team, int leader_type, Vector2 pos, Vector2 facing) {
+	return battle.add_squad(team, leader_type, vx::Vec2(pos.x, pos.y), vx::Vec2(facing.x, facing.y));
+}
+
+void BattleNative::add_troops(int squad, const PackedInt32Array &types) {
+	std::vector<int> t(types.size());
+	for (int i = 0; i < types.size(); i++) {
+		t[i] = types[i];
+	}
+	battle.add_troops(squad, t);
+}
+
+void BattleNative::finish_setup() { battle.finish_setup(); }
+void BattleNative::step() { battle.step(); }
+void BattleNative::order_move(int squad, Vector2 p) { battle.order_move(squad, vx::Vec2(p.x, p.y)); }
+void BattleNative::order_attack(int squad, int target) { battle.order_attack(squad, target); }
+
+void BattleNative::set_auto_team(int team, bool on) {
+	if (team >= 0 && team < 3) {
+		battle.auto_team[team] = on;
+	}
+}
+
+String BattleNative::checksum() const { return String(battle.checksum().c_str()); }
+
+PackedVector2Array BattleNative::get_positions() const {
+	PackedVector2Array a;
+	a.resize(battle.units.size());
+	Vector2 *w = a.ptrw();
+	for (size_t i = 0; i < battle.units.size(); i++) {
+		w[i] = Vector2(battle.units[i].pos.x, battle.units[i].pos.y);
+	}
+	return a;
+}
+
+PackedVector2Array BattleNative::get_facings() const {
+	PackedVector2Array a;
+	a.resize(battle.units.size());
+	Vector2 *w = a.ptrw();
+	for (size_t i = 0; i < battle.units.size(); i++) {
+		w[i] = Vector2(battle.units[i].facing.x, battle.units[i].facing.y);
+	}
+	return a;
+}
+
+PackedFloat32Array BattleNative::get_hp() const {
+	PackedFloat32Array a;
+	a.resize(battle.units.size());
+	float *w = a.ptrw();
+	for (size_t i = 0; i < battle.units.size(); i++) {
+		w[i] = battle.units[i].hp;
+	}
+	return a;
+}
+
+PackedFloat32Array BattleNative::get_max_hp() const {
+	PackedFloat32Array a;
+	a.resize(battle.units.size());
+	float *w = a.ptrw();
+	for (size_t i = 0; i < battle.units.size(); i++) {
+		w[i] = battle.units[i].max_hp;
+	}
+	return a;
+}
+
+PackedByteArray BattleNative::get_alive() const {
+	PackedByteArray a;
+	a.resize(battle.units.size());
+	uint8_t *w = a.ptrw();
+	for (size_t i = 0; i < battle.units.size(); i++) {
+		w[i] = battle.units[i].alive ? 1 : 0;
+	}
+	return a;
+}
+
+PackedInt32Array BattleNative::get_effects() const {
+	PackedInt32Array a;
+	a.resize(battle.units.size());
+	int32_t *w = a.ptrw();
+	for (size_t i = 0; i < battle.units.size(); i++) {
+		w[i] = (int32_t)battle.units[i].effects;
+	}
+	return a;
+}
+
+PackedInt32Array BattleNative::get_unit_info() const {
+	PackedInt32Array a;
+	a.resize(battle.units.size() * 3);
+	int32_t *w = a.ptrw();
+	for (size_t i = 0; i < battle.units.size(); i++) {
+		w[i * 3] = battle.units[i].team;
+		w[i * 3 + 1] = battle.units[i].type;
+		w[i * 3 + 2] = battle.units[i].squad;
+	}
+	return a;
+}
+
+PackedInt32Array BattleNative::get_squad_state() const {
+	PackedInt32Array a;
+	a.resize(battle.squads.size() * 4);
+	int32_t *w = a.ptrw();
+	for (size_t i = 0; i < battle.squads.size(); i++) {
+		const vx::Squad &s = battle.squads[i];
+		w[i * 4] = s.alive ? 1 : 0;
+		w[i * 4 + 1] = s.leader;
+		w[i * 4 + 2] = s.order;
+		w[i * 4 + 3] = s.team;
+	}
+	return a;
+}
+
+PackedVector2Array BattleNative::get_squad_goals() const {
+	PackedVector2Array a;
+	a.resize(battle.squads.size());
+	Vector2 *w = a.ptrw();
+	for (size_t i = 0; i < battle.squads.size(); i++) {
+		w[i] = Vector2(battle.squads[i].goal.x, battle.squads[i].goal.y);
+	}
+	return a;
+}
+
+PackedInt32Array BattleNative::get_squad_members(int squad) const {
+	PackedInt32Array a;
+	if (squad < 0 || squad >= (int)battle.squads.size()) {
+		return a;
+	}
+	const std::vector<int> &m = battle.squads[squad].members;
+	a.resize(m.size());
+	for (size_t i = 0; i < m.size(); i++) {
+		a.set(i, m[i]);
+	}
+	return a;
+}
+
+PackedFloat32Array BattleNative::get_events() const {
+	PackedFloat32Array a;
+	a.resize(battle.events.size() * 5);
+	float *w = a.ptrw();
+	for (size_t i = 0; i < battle.events.size(); i++) {
+		const vx::Event &e = battle.events[i];
+		w[i * 5] = (float)e.type;
+		w[i * 5 + 1] = (float)e.a;
+		w[i * 5 + 2] = (float)e.b;
+		w[i * 5 + 3] = (float)e.flags;
+		w[i * 5 + 4] = e.value;
+	}
+	return a;
+}
+
+PackedFloat32Array BattleNative::get_profile() const {
+	PackedFloat32Array a;
+	for (double p : battle.prof) {
+		a.push_back((float)(p / 1000.0));
+	}
+	return a;
+}
+
+PackedVector2Array BattleNative::find_path(Vector2i start, Vector2i goal, bool fly) {
+	PackedVector2Array a;
+	for (const vx::Vec2 &p : battle.find_path(start.x, start.y, goal.x, goal.y, fly)) {
+		a.push_back(Vector2(p.x, p.y));
+	}
+	return a;
+}

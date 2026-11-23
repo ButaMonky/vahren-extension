@@ -1,0 +1,15 @@
+{
+ "id": "proto_army_small",
+ "name": "試作：小さな部隊戦",
+ "map": "maps/hill.json",
+ "squads": [
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 7}], "x": 14, "y": 14, "facing": [1, 0]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 7}], "x": 14, "y": 21, "facing": [1, 0]},
+  {"team": 0, "leader": "knight", "troops": [{"type": "archer", "count": 7}], "x": 9, "y": 17.5, "facing": [1, 0]},
+  {"team": 0, "leader": "griffin", "troops": [{"type": "griffin", "count": 2}], "x": 7, "y": 25, "facing": [1, 0]},
+  {"team": 1, "leader": "knight", "troops": [{"type": "soldier", "count": 7}], "x": 40, "y": 19, "facing": [-1, 0]},
+  {"team": 1, "leader": "knight", "troops": [{"type": "soldier", "count": 7}], "x": 40, "y": 26, "facing": [-1, 0]},
+  {"team": 1, "leader": "knight", "troops": [{"type": "archer", "count": 7}], "x": 36, "y": 15, "facing": [-1, 0]},
+  {"team": 1, "leader": "boss", "troops": [], "x": 51, "y": 22, "facing": [-1, 0]}
+ ]
+}

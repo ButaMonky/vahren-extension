@@ -1,0 +1,82 @@
+# 戦闘の設定（stage.json）の「イベント」を、刻みに合わせて調べて動かす（計算側。試作）。
+# マップギミック（地図ファイル側）とは別のもの。物語ごとに違う出来事を書く。
+#   {"name": 名前, "when": きっかけ, "do": [やること, ...]}
+#   きっかけ
+#     {"type": "time", "t": 秒}                                  … 戦闘が始まって t 秒
+#     {"type": "squad_hp_below", "squad": 部隊の番号, "ratio": 0.5} … 部隊の体力の合計が ratio を下回った
+#   やること
+#     {"type": "switch_map", "map": "maps/○○.json", "mode": "keep" か "arrive", "delay": 秒, "effect": "white"}
+#        … delay 秒の演出（画面が白くなる）のあと、地図を差し替える。戦闘はそのまま続く
+#          mode：keep（基本）同じ位置のまま／arrive 新しい地図の到着区域に並べ直す
+# 使う地図は戦闘の始めに読み込んでおく（途中でファイルを読まないので止まらない）。
+extends RefCounted
+
+const DataLoader := preload("res://scripts/data_loader.gd")
+
+var sim
+var events: Array = []
+var _fired := {}
+var _scheduled: Array = []          # [刻み, やること]
+var maps := {}                      # パス → 地図の中身（先に読んでおく）
+var gimmick_files := {}             # パス → その地図のマップギミックの台本
+
+
+func setup(p_sim, list: Array) -> void:
+	sim = p_sim
+	events = list
+	for e in events:
+		for a in e.get("do", []):
+			if String(a.get("type", "")) == "switch_map":
+				var path := String(a["map"])
+				if not maps.has(path):
+					var m = DataLoader.load_json("res://data/" + path)
+					if m != null:
+						maps[path] = m
+						gimmick_files[path] = DataLoader.load_gimmicks(m.get("gimmicks", []))
+
+
+# 刻み tick を進める前に呼ぶ（状態は1つ前の刻みのもの）
+func step(tick: int) -> void:
+	for k in events.size():
+		if _fired.has(k):
+			continue
+		if _check(events[k].get("when", {}), tick):
+			_fired[k] = true
+			for a in events[k].get("do", []):
+				var delay := int(round(float(a.get("delay", 0.0)) * sim.rate()))
+				_scheduled.append([tick + delay, a])
+				if String(a.get("type", "")) == "switch_map":
+					sim.view_events.append({"type": "switch_begin", "effect": String(a.get("effect", "white")), "ticks": delay})
+	var keep: Array = []
+	for s in _scheduled:
+		if int(s[0]) <= tick:
+			_do(s[1])
+		else:
+			keep.append(s)
+	_scheduled = keep
+
+
+func _check(w: Dictionary, tick: int) -> bool:
+	match String(w.get("type", "")):
+		"time":
+			return tick >= int(round(float(w["t"]) * sim.rate()))
+		"squad_hp_below":
+			var s := int(w["squad"])
+			if s < 0 or s >= sim.squad_n or sim.squad_alive[s] == 0:
+				return false
+			var hp := 0.0
+			var mx := 0.0
+			for id in sim.squad_members[s]:
+				hp += sim.hp[id]
+				mx += sim.max_hp[id]
+			return mx > 0.0 and hp / mx < float(w.get("ratio", 0.5))
+	return false
+
+
+func _do(a: Dictionary) -> void:
+	match String(a.get("type", "")):
+		"switch_map":
+			var path := String(a["map"])
+			if maps.has(path):
+				sim.switch_map(maps[path], gimmick_files[path], String(a.get("mode", "keep")))
+				sim.view_events.append({"type": "switch_done", "effect": String(a.get("effect", "white"))})
