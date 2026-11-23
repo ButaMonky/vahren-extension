@@ -27,6 +27,7 @@ const TOOLS := [
 	preload("res://scripts/editor/tool_height.gd"),
 	preload("res://scripts/editor/tool_edge.gd"),
 	preload("res://scripts/editor/tool_object.gd"),
+	preload("res://scripts/editor/tool_fort.gd"),
 	preload("res://scripts/editor/tool_select.gd"),
 	preload("res://scripts/editor/tool_point.gd"),
 	preload("res://scripts/editor/tool_area.gd"),
@@ -134,6 +135,8 @@ func _ready() -> void:
 	var order := TOOLS.duplicate()
 	order.erase(preload("tool_select.gd"))
 	order.insert(order.find(preload("tool_gimmick.gd")), preload("tool_select.gd"))
+	order.erase(preload("tool_fort.gd"))
+	order.insert(order.find(preload("tool_gimmick.gd")), preload("tool_fort.gd"))
 	for T in order:
 		var tool = T.new()
 		tool.editor = self
@@ -145,6 +148,12 @@ func _ready() -> void:
 		if a.begins_with("map="):
 			start = a.substr(4)
 	_open_path(start)
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("tool="):
+			for i in tools.size():
+				if OS.get_keycode_string(tools[i].key) == arg.substr(5):
+					_select_tool(i)
+					break
 
 
 # ---------- 地図を開く・作る・保存する ----------
@@ -339,11 +348,15 @@ func set_cell(c: Vector2i, terrain: String, h: int, e: int) -> void:
 	_changed.append(c)
 
 
-# 物を置く。h = 高さ（-1 で定義のまま）、dir = 向き。
-# 足場の物（城壁など）の上には、さらに物を積める（松明・旗・塔・弓兵の足場など）。足場でない物とは重ねられない
+# 個別の配置と砦の一括配置で同じ物のデータを作る。h=-1は素材の高さ。
+func make_object(id: String, c: Vector2i, h: int, dir: int) -> Dictionary:
+	return {"id": id, "x": c.x, "y": c.y, "dx": 0.0, "dy": 0.0, "dir": dir, "h": h, "def": map.object_defs[id], "base": 0}
+
+
+# 個別の配置では足跡の重なりを調べてから登録する。
 func place_object(id: String, c: Vector2i, h := -1, dir := 0) -> bool:
-	var def: Dictionary = map.object_defs[id]
-	var ob := {"id": id, "x": c.x, "y": c.y, "dx": 0.0, "dy": 0.0, "dir": dir, "h": h, "def": def, "base": 0}
+	var ob := make_object(id,c,h,dir)
+	var def: Dictionary = ob.def
 	for cc in map.object_cells(ob):
 		if not map.in_bounds(cc):
 			return false
@@ -1012,7 +1025,6 @@ func _build_ui() -> void:
 		grid.add_child(b)
 		_tool_buttons[i] = b
 		if tools[i].key == KEY_C:
-			grid.add_child(Control.new())
 			# 地形づくりの道具と、印を置く道具の間に区切り
 			var sep := HSeparator.new()
 			grid.add_child(sep)

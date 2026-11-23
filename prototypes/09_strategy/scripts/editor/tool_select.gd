@@ -4,6 +4,7 @@ extends "editor_tool.gd"
 var rect := Rect2i()
 var anchor := Vector2i.ZERO
 var dragging := false
+var moving := false
 var pasting := false
 var clip_size := Vector2i.ZERO
 var tiles := {}
@@ -24,11 +25,13 @@ func _init() -> void:
 func reset_selection() -> void:
 	rect = Rect2i()
 	dragging = false
+	moving = false
 	pasting = false
 
 # 道具を離れたら貼付を終了する。
 func deactivate() -> void:
 	dragging = false
+	moving = false
 	pasting = false
 
 # 範囲を直接指定する。
@@ -41,7 +44,9 @@ func uses_shape() -> bool:
 
 # 貼り付けか範囲選択を開始する。
 func begin_stroke(c: Vector2i) -> void:
-	if pasting:
+	if moving:
+		_move_to(c)
+	elif pasting:
 		_paste(c)
 	else:
 		anchor = c
@@ -67,6 +72,7 @@ func end_stroke() -> void:
 
 # 選択範囲の端と寸法を示す。
 func status_text() -> String:
+	if moving: return "移動先の範囲の左上マスをクリック　Escで取消"
 	if not rect.has_area(): return ""
 	return "選択 %s〜%s　%d×%d マス" % [rect.position,rect.end-Vector2i.ONE,rect.size.x,rect.size.y]
 
@@ -76,6 +82,7 @@ func _summary() -> String:
 
 # 貼り付ける要素と高さの指定。
 func build_options(box: VBoxContainer) -> void:
+	box.add_child(editor._button("選んだ範囲をまとめて移動",_start_move))
 	summary = editor.make_label(_summary())
 	box.add_child(summary)
 	for i in layers.size():
@@ -178,6 +185,9 @@ func _transform(k: int) -> void:
 func handle_key(event: InputEventKey) -> bool:
 	var k := event.keycode
 	if editor._painting: return false
+	if moving:
+		if k == KEY_ESCAPE: moving = false
+		return k == KEY_ESCAPE or event.ctrl_pressed
 	if event.ctrl_pressed and k == KEY_V:
 		pasting = not tiles.is_empty()
 		if not pasting: editor._message("コピーしたものがありません")
@@ -202,12 +212,18 @@ func handle_key(event: InputEventKey) -> bool:
 
 # 右クリックで貼り付けを終了。
 func pick(_c: Vector2i) -> void:
+	moving = false
 	pasting = false
 
 # 選択枠と貼り付け先の印を描く。
 func draw_preview(node: Node2D) -> void:
 	if rect.has_area():
 		editor.draw_ground_rect(node,rect,Color(0.4,0.8,1),Color(0.4,0.8,1,0.12))
+	if moving and editor.map.in_bounds(editor._hover):
+		var destination := Rect2i(editor._hover, rect.size)
+		var bounds := Rect2i(0,0,editor.map.width,editor.map.height)
+		var color := Color.GOLD if bounds.encloses(destination) else Color.SALMON
+		editor.draw_ground_rect(node,destination.intersection(bounds),color,Color(color,0.17))
 	if pasting and editor.map.in_bounds(editor._hover):
 		var bounds := Rect2i(0,0,editor.map.width,editor.map.height)
 		editor.draw_ground_rect(node,Rect2i(editor._hover,clip_size).intersection(bounds),Color.YELLOW,Color(Color.YELLOW,0.12))
@@ -216,3 +232,70 @@ func draw_preview(node: Node2D) -> void:
 				var c: Vector2i = editor._hover + ob.pos
 				if bounds.has_point(c):
 					node.draw_rect(Rect2(editor._g(c.x+0.5,c.y+0.5)-Vector2(2,2),Vector2(4,4)),Color.YELLOW)
+
+# 移動は地形・高さ・岸・物を一組として扱う。コピーとは独立させる。
+func _start_move() -> void:
+	if not rect.has_area():
+		editor._message("移動したい範囲を先にドラッグしてください。")
+		return
+	pasting = false
+	moving = true
+
+
+# 移動先の地面は空いた元位置へ返す。重なる移動でも読み出しは全て先に済ませる。
+func _move_to(at: Vector2i) -> void:
+	var dest := Rect2i(at,rect.size)
+	var delta := at-rect.position
+	if delta == Vector2i.ZERO:
+		moving = false
+		return
+	if not Rect2i(0,0,editor.map.width,editor.map.height).encloses(dest):
+		editor._message("移動先が地図の外です。")
+		return
+	var moved_objects := {}
+	var affected: Array[Vector2i] = []
+	for k in editor.map.objects.size():
+		var ob: Dictionary = editor.map.objects[k]
+		var cells: Array[Vector2i] = editor.map.object_cells(ob)
+		var selected := false
+		var outside := false
+		var occupied := false
+		for c in cells:
+			if rect.has_point(c): selected = true
+			else: outside = true
+			if dest.has_point(c): occupied = true
+		if selected and outside:
+			editor._message("範囲の縁にかかった物があります。物全体を囲んでください。")
+			return
+		if not selected and occupied:
+			editor._message("移動先に別の物があります。")
+			return
+		if selected:
+			var new_ob := ob.duplicate()
+			new_ob.x += delta.x
+			new_ob.y += delta.y
+			moved_objects[k] = new_ob
+			affected.append_array(cells)
+			affected.append_array(editor.map.object_cells(new_ob))
+	var writes := {}
+	for y in range(rect.position.y,rect.end.y):
+		for x in range(rect.position.x,rect.end.x):
+			var c := Vector2i(x,y)
+			writes[c+delta] = _ground(c)
+			if not dest.has_point(c):
+				var displaced := c+delta
+				while rect.has_point(displaced): displaced += delta
+				writes[c] = _ground(displaced)
+	for c in writes:
+		var ground: Array = writes[c]
+		editor.set_cell(c,ground[0],ground[1],ground[2])
+	for k in moved_objects: editor.map.objects[k] = moved_objects[k]
+	if not affected.is_empty(): editor._after_objects(affected)
+	rect = dest
+	moving = false
+	editor._message("地面と物を移動しました。移動先の地面は元の空き地に戻しました。")
+
+
+func _ground(c: Vector2i) -> Array:
+	var i: int = editor.map.idx(c)
+	return [editor.map.terrain[i],editor.map.heights[i],editor.map.edge[i]]
