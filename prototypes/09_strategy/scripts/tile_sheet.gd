@@ -4,6 +4,9 @@
 #   画面も Godot のノードも使わない（試験で画面なしに確かめられる）。
 extends RefCounted
 
+const STENCILS := ["smooth", "rough", "straight", "wavy"]
+const STENCIL_NAMES := ["なめらか", "ギザギザ", "まっすぐ", "波"]
+
 
 # ひし形の中の点か（タイルの中心＝マスの角からの地図の向きの座標 a, b が -0.5〜0.5）
 static func cell_coords(px: int, py: int, tw: int = 32, th: int = 16) -> Vector2:
@@ -130,7 +133,16 @@ static func _masked(full: Image, bits: int, tw: int, th: int) -> Image:
 	return img
 
 
-# 番号 bits のタイルの点 (px, py) が、いちばん近い角の地形になるか（境目がまっすぐ）
+# ---- 型紙（境目の形）。Claude が作った自作のもの ----
+# 0〜1 の決まった値を返す小さなハッシュ（乱数の種は使わない。同じ入力なら必ず同じ）
+static func hash01(x: int, y: int, s: int) -> float:
+	var h := (x * 374761393 + y * 668265263 + s * 1442695041) & 0xFFFFFFFF
+	h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+	h = h ^ (h >> 16)
+	return float(h & 0xFFFFFF) / float(0xFFFFFF)
+
+
+# 型紙 stencil で、番号 bits のタイルの点 (px, py) がこの地形になるか
 static func stencil_on(stencil: String, bits: int, px: int, py: int, tw: int = 32, th: int = 16) -> bool:
 	if bits == 0:
 		return false
@@ -139,9 +151,74 @@ static func stencil_on(stencil: String, bits: int, px: int, py: int, tw: int = 3
 	var ab := cell_coords(px, py, tw, th)
 	var u := ab.x + 0.5
 	var v := ab.y + 0.5
-	if u < 0.5:
-		return ((bits & 1) if v < 0.5 else (bits & 4)) != 0
-	return ((bits & 2) if v < 0.5 else (bits & 8)) != 0
+	var tl := float(bits & 1)
+	var tr := float((bits >> 1) & 1)
+	var bl := float((bits >> 2) & 1)
+	var br := float((bits >> 3) & 1)
+	if stencil == "straight":
+		# いちばん近い角に従う（境目がまっすぐ）
+		if u < 0.5:
+			return (tl if v < 0.5 else bl) > 0.5
+		return (tr if v < 0.5 else br) > 0.5
+	var f := tl * (1 - u) * (1 - v) + tr * u * (1 - v) + bl * (1 - u) * v + br * u * v
+	match stencil:
+		"rough":
+			f += (hash01(px >> 1, py, 77) - 0.5) * 0.14
+		"wavy":
+			f += 0.06 * sin((u - v) * 12.0)
+	return f > 0.5
+
+
+# 模様の画像 pattern（どんな大きさでもよい。くり返して使う）から 16 枚形式を作る。
+#   rim：境目の縁の色（透明なら縁なし）、rim_w：縁の太さ（0〜3）
+static func make(pattern: Image, stencil: String = "smooth", rim: Color = Color(0, 0, 0, 0), rim_w: int = 1, tw: int = 32, th: int = 16) -> Image:
+	var pat := pattern.duplicate() as Image
+	pat.convert(Image.FORMAT_RGBA8)
+	var pw := pat.get_width()
+	var ph := pat.get_height()
+	var sheet := Image.create_empty(tw * 4, th * 4, false, Image.FORMAT_RGBA8)
+	sheet.fill(Color(0, 0, 0, 0))
+	for bits in range(1, 16):
+		var on := PackedByteArray()
+		on.resize(tw * th)
+		for py in th:
+			for px in tw:
+				if inside(px, py, tw, th) and stencil_on(stencil, bits, px, py, tw, th):
+					on[py * tw + px] = 1
+		# 縁：この地形の点のうち、ひし形の中の「この地形でない点」から rim_w 以内のもの
+		var dist := PackedInt32Array()
+		dist.resize(tw * th)
+		for i in tw * th:
+			dist[i] = 99
+		for py in th:
+			for px in tw:
+				if on[py * tw + px] == 0 and inside(px, py, tw, th):
+					dist[py * tw + px] = 0
+		for k in rim_w:
+			var next := dist.duplicate()
+			for py in th:
+				for px in tw:
+					var i := py * tw + px
+					if on[i] == 0:
+						continue
+					for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+						var q: Vector2i = Vector2i(px, py) + d
+						if q.x >= 0 and q.y >= 0 and q.x < tw and q.y < th and dist[q.y * tw + q.x] == k:
+							next[i] = mini(next[i], k + 1)
+			dist = next
+		var ox := (bits % 4) * tw
+		var oy := (bits / 4) * th
+		for py in th:
+			for px in tw:
+				var i := py * tw + px
+				if on[i] == 0:
+					continue
+				var col := pat.get_pixel(px % pw, py % ph)
+				if rim.a > 0 and dist[i] <= rim_w:
+					col = rim
+				col.a = 1.0
+				sheet.set_pixel(ox + px, oy + py, col)
+	return sheet
 
 
 # 段を落ちるときの色（上・下）を、絵の 15 番の平均の色から作る

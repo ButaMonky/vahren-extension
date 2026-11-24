@@ -3,7 +3,7 @@
 #   物の画像：取り込むと、その世界のアトラス（1枚の大きな画像）に詰め直す。名前・分類・足元・通れるか・足場・高さを決める
 #   コマ送りの絵：横に並んだ連続画像（pixelfx などで作ったもの）。コマ数と速さを決める。マップギミックの「コマ送りの絵」で使える
 #   音：wav / ogg。マップギミックの「音」で使える
-#   地形タイル：16 枚形式の PNG を取り込む。間違いを調べ、境目の見本を出す（TASK-009）
+#   地形タイル：16 枚形式の PNG を取り込むか、模様の画像と型紙から作る。間違いを調べ、境目の見本を出す（TASK-009・010）
 extends "res://scripts/editor/editor_tool.gd"
 
 const Library := preload("res://scripts/library.gd")
@@ -15,7 +15,10 @@ var world := "共通"
 var tab := 0                    # 0 物 1 コマ送りの絵 2 音 3 地形タイル
 var selected := ""
 var _box: VBoxContainer
-# 地形タイル（見本の下の地形）
+# 地形タイル（模様から作るときの設定と、見本の下の地形）
+var make_stencil := "smooth"
+var make_rim := Color(0, 0, 0, 0)
+var make_rim_w := 1
 var preview_under := "grass"
 var last_message := ""
 
@@ -431,6 +434,32 @@ func _tile_tab(box: VBoxContainer) -> void:
 			for p in ps:
 				_show(import_tile(p))
 			editor._select_tool(editor.tool_i))))
+	box.add_child(editor.make_label("模様の画像から作る"))
+	var sb := OptionButton.new()
+	for k in TileSheet.STENCILS.size():
+		sb.add_item("型紙：" + TileSheet.STENCIL_NAMES[k])
+		if TileSheet.STENCILS[k] == make_stencil:
+			sb.selected = k
+	sb.item_selected.connect(func(k: int) -> void: make_stencil = TileSheet.STENCILS[k])
+	box.add_child(sb)
+	var rr := HBoxContainer.new()
+	rr.add_child(editor.make_label("縁の色"))
+	var cp := ColorPickerButton.new()
+	cp.color = make_rim
+	cp.custom_minimum_size = Vector2(48, 28)
+	cp.color_changed.connect(func(c: Color) -> void: make_rim = c)
+	rr.add_child(cp)
+	rr.add_child(editor.make_label("太さ"))
+	var ws: SpinBox = editor._spin(0, 3, make_rim_w)
+	ws.value_changed.connect(func(v: float) -> void: make_rim_w = int(v))
+	rr.add_child(ws)
+	box.add_child(rr)
+	box.add_child(editor.make_note("縁の色を透明にすると縁なし。模様の画像は、くり返してもつなぎ目が目立たない絵にしてください"))
+	box.add_child(editor._button("＋ 模様の画像を選んで作る", func() -> void:
+		_ask_files(["*.png ; PNG 画像"], func(ps: PackedStringArray) -> void:
+			for p in ps:
+				_show(make_tile(p))
+			editor._select_tool(editor.tool_i))))
 	if last_message != "":
 		box.add_child(editor.make_note(last_message))
 	var tiles := TileLibrary.tiles_of(world)
@@ -523,6 +552,18 @@ func import_tile(path: String, id: String = "") -> String:
 		id = tile_id_from(path)
 	var err := TileLibrary.import_png(world, id, path)
 	return _after_add(id, err)
+
+
+# 模様の画像から作る（型紙・縁は make_stencil・make_rim・make_rim_w）
+func make_tile(pattern_path: String, id: String = "") -> String:
+	var real := ProjectSettings.globalize_path(pattern_path) if pattern_path.begins_with("res://") or pattern_path.begins_with("user://") else pattern_path
+	var pat := Image.load_from_file(real) if FileAccess.file_exists(real) else null
+	if pat == null or pat.is_empty():
+		return "画像が読めません：%s" % pattern_path
+	if id == "":
+		id = tile_id_from(pattern_path)
+	var sheet := TileSheet.make(pat, make_stencil, make_rim, make_rim_w)
+	return _after_add(id, TileLibrary.add_image(world, id, sheet))
 
 
 func set_tile(id: String, key: String, value) -> String:
