@@ -40,6 +40,7 @@ const TEAM_COLORS := [Color("#5b9bff"), Color("#ff6a5e")]
 const ZOOMS := [1, 2, 3, 4]
 const UNDO_MAX := 200
 const PANEL_W := 280
+const PANELS := [preload("res://scripts/editor/panel_terrain_list.gd")]
 
 var data := {}
 var tileset: TilesetRes
@@ -80,8 +81,10 @@ var _stroke_meta = null            # 塗り始めの「地点・区域・効果�
 var _stroke_meta_changed := false
 var _meta_edit = null
 var _changed: Array[Vector2i] = []
-var _undo: Array = []
-var _redo: Array = []
+var history := preload("history.gd").new()   # 元に戻す・やり直しの記録
+var undo_button: Button
+var redo_button: Button
+var data_window: AcceptDialog
 var _icons := {}
 var display := preload("map_overlay.gd").new()
 var files := preload("editor_files.gd").new()
@@ -143,6 +146,8 @@ func _ready() -> void:
 		tool.editor = self
 		tools.append(tool)
 	files.setup(self)
+	history.max_steps = UNDO_MAX
+	history.changed.connect(_update_history_buttons)
 	_build_ui()
 	var start := "res://data/maps/valley.json"
 	for a in OS.get_cmdline_user_args():
@@ -181,8 +186,7 @@ func _open_dict(m: Dictionary) -> void:
 			gimmick_docs.append({"path": String(p), "data": loaded[0]})
 	camera.position = view.map_center()
 	_apply_zoom()
-	_undo.clear()
-	_redo.clear()
+	history.clear()
 	dirty = false
 
 # 地形と表示だけを構築し、台本・履歴は呼び出し元が管理する。
@@ -217,10 +221,7 @@ func _load_map(m: Dictionary) -> void:
 # 地図全体の交換を一回で元に戻せるようにする。
 func replace_map(d: Dictionary, record := true) -> void:
 	if record:
-		_undo.append({"snapshot_before": map.to_dict().duplicate(true), "snapshot_after": d.duplicate(true)})
-		if _undo.size() > UNDO_MAX:
-			_undo.pop_front()
-		_redo.clear()
+		_push_record({"snapshot_before": map.to_dict().duplicate(true), "snapshot_after": d.duplicate(true)}, "地図の入れ替え")
 	_load_map(d)
 	_select_tool(tool_i)
 	dirty = true
@@ -570,21 +571,49 @@ func end_edit() -> void:
 		"meta_after": _meta_state() if _stroke_meta_changed else null}
 	for i in _stroke:
 		rec["cells"][i] = [_stroke[i], [map.terrain[i], map.heights[i], map.edge[i]]]
-	_undo.append(rec)
-	if _undo.size() > UNDO_MAX:
-		_undo.pop_front()
-	_redo.clear()
+	_push_record(rec, tools[tool_i].title)
 	dirty = true
 	_update_title()
 
 
-func _undo_redo(from: Array, to: Array, use_before: bool) -> void:
-	if _painting or from.is_empty():
+# 元に戻す（塗っている途中は何もしない）
+func undo() -> void:
+	if not _painting:
+		history.undo()
+
+
+# やり直す（塗っている途中は何もしない）
+func redo() -> void:
+	if not _painting:
+		history.redo()
+
+
+# パネルなどが自分で変えた値を記録する（変更はもう済んでいる前提）
+func push_custom(label: String, undo_func: Callable, redo_func: Callable) -> void:
+	history.push(label, undo_func, redo_func)
+	dirty = true
+	_update_title()
+
+
+# 地図の編集の記録（end_edit などで作る辞書）を history に入れる
+func _push_record(rec: Dictionary, label: String) -> void:
+	history.push(label, _apply_record.bind(rec, true), _apply_record.bind(rec, false))
+
+
+# 元に戻す・やり直しのボタンを、押せるかどうかと説明に合わせる
+func _update_history_buttons() -> void:
+	if undo_button == null:
 		return
-	var rec: Dictionary = from.pop_back()
+	undo_button.disabled = history.undo_count() == 0
+	redo_button.disabled = history.redo_count() == 0
+	undo_button.tooltip_text = ("元に戻す：" + history.undo_label()) if history.undo_count() > 0 else "元に戻す"
+	redo_button.tooltip_text = ("やり直し：" + history.redo_label()) if history.redo_count() > 0 else "やり直し"
+
+
+# 記録しておいた編集前または編集後の状態を地図に反映する。
+func _apply_record(rec: Dictionary, use_before: bool) -> void:
 	if rec.has("snapshot_before"):
 		replace_map(rec["snapshot_before" if use_before else "snapshot_after"], false)
-		to.append(rec)
 		return
 	for i in rec["cells"]:
 		var v: Array = rec["cells"][i][0 if use_before else 1]
@@ -606,7 +635,6 @@ func _undo_redo(from: Array, to: Array, use_before: bool) -> void:
 	if meta != null:
 		_set_meta_state(meta)
 		_select_tool(tool_i)   # 一覧を作り直す
-	to.append(rec)
 	dirty = true
 	_update_title()
 	_flush()
@@ -753,8 +781,7 @@ func begin_meta_edit() -> void:
 func end_meta_edit() -> void:
 	if _meta_edit == null:
 		return
-	_undo.append({"cells": {}, "objects_before": null, "objects_after": null, "meta_before": _meta_edit, "meta_after": _meta_state()})
-	_redo.clear()
+	_push_record({"cells": {}, "objects_before": null, "objects_after": null, "meta_before": _meta_edit, "meta_after": _meta_state()}, "地点などの変更")
 	_meta_edit = null
 	dirty = true
 	_update_title()
@@ -1001,10 +1028,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			match k.keycode:
 				KEY_Z:
 					if k.shift_pressed:
-						_undo_redo(_redo, _undo, false)
+						redo()
 					else:
-						_undo_redo(_undo, _redo, true)
-				KEY_Y: _undo_redo(_redo, _undo, false)
+						undo()
+				KEY_Y: redo()
 				KEY_S:
 					if current_path == "" or k.shift_pressed:
 						_ask_save_as()
@@ -1110,8 +1137,12 @@ func _build_ui() -> void:
 			else: _save(current_path)], ["名前を付けて保存", _ask_save_as]]:
 		bar.add_child(_button(e[0], e[1]))
 	bar.add_child(VSeparator.new())
-	bar.add_child(_button("元に戻す", func() -> void: _undo_redo(_undo, _redo, true)))
-	bar.add_child(_button("やり直し", func() -> void: _undo_redo(_redo, _undo, false)))
+	undo_button = _button("元に戻す", undo)
+	redo_button = _button("やり直し", redo)
+	bar.add_child(undo_button)
+	bar.add_child(redo_button)
+	bar.add_child(_button("データ", open_data_window))
+	_update_history_buttons()
 	bar.add_child(VSeparator.new())
 	bar.add_child(_button("マス目", func() -> void: view.set_grid(not view.show_grid)))
 	bar.add_child(_button("大きさ", preload("resize_map.gd").ask.bind(self)))
@@ -1202,6 +1233,28 @@ func _message(s: String) -> void:
 	print(s)
 	if _title != null:
 		_title.text = "　" + s
+
+
+# データパネルをタブに並べ、すでに開いた窓は再利用する。
+func open_data_window() -> void:
+	if is_instance_valid(data_window):
+		data_window.popup_centered()
+		return
+	data_window = AcceptDialog.new()
+	data_window.title = "データ"
+	var tabs := TabContainer.new()
+	tabs.name = "Tabs"
+	tabs.custom_minimum_size = Vector2(720, 480)
+	data_window.add_child(tabs)
+	for panel_script in PANELS:
+		var panel = panel_script.new()
+		panel.editor = self
+		var box := VBoxContainer.new()
+		box.name = panel.title
+		tabs.add_child(box)
+		panel.build(box)
+	_ui.add_child(data_window)
+	data_window.popup_centered()
 
 
 func _button(text: String, cb: Callable) -> Button:
