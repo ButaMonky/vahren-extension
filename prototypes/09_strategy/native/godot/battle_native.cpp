@@ -9,6 +9,17 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_zone_circle", "cx", "cy", "r", "effect_bit"), &BattleNative::add_zone_circle);
 	ClassDB::bind_method(D_METHOD("add_zone_rect", "x0", "y0", "x1", "y1", "effect_bit"), &BattleNative::add_zone_rect);
 	ClassDB::bind_method(D_METHOD("set_rules", "rules"), &BattleNative::set_rules);
+	ClassDB::bind_method(D_METHOD("add_effect_def", "def"), &BattleNative::add_effect_def);
+	ClassDB::bind_method(D_METHOD("add_terrain_kind", "applies", "tags"), &BattleNative::add_terrain_kind);
+	ClassDB::bind_method(D_METHOD("set_cell_kinds", "kinds"), &BattleNative::set_cell_kinds);
+	ClassDB::bind_method(D_METHOD("set_cell_kinds_at", "cells", "kinds"), &BattleNative::set_cell_kinds_at);
+	ClassDB::bind_method(D_METHOD("add_zone_effect_circle", "cx", "cy", "r", "def", "stacks"), &BattleNative::add_zone_effect_circle);
+	ClassDB::bind_method(D_METHOD("add_zone_effect_rect", "x0", "y0", "x1", "y1", "def", "stacks"), &BattleNative::add_zone_effect_rect);
+	ClassDB::bind_method(D_METHOD("set_unit_type_resist", "type", "resist"), &BattleNative::set_unit_type_resist);
+	ClassDB::bind_method(D_METHOD("add_unit_type_tag_effect", "type", "tag", "def", "stacks"), &BattleNative::add_unit_type_tag_effect);
+	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks"), &BattleNative::apply_effect);
+	ClassDB::bind_method(D_METHOD("get_unit_effects", "unit"), &BattleNative::get_unit_effects);
+	ClassDB::bind_method(D_METHOD("get_unit_mods", "unit"), &BattleNative::get_unit_mods);
 	ClassDB::bind_method(D_METHOD("add_unit_type", "def"), &BattleNative::add_unit_type);
 	ClassDB::bind_method(D_METHOD("begin", "seed"), &BattleNative::begin);
 	ClassDB::bind_method(D_METHOD("add_squad", "team", "leader_type", "pos", "facing"), &BattleNative::add_squad);
@@ -350,5 +361,121 @@ PackedInt32Array BattleNative::get_targets() const {
 	PackedInt32Array a;
 	a.resize(battle.units.size());
 	for (size_t i = 0; i < battle.units.size(); i++) a.set(i, battle.units[i].target);
+	return a;
+}
+
+// ---- 効果 ----
+// 指定した秒数を最も近い戦闘の刻みに丸め、下限を守る。
+static int sec_to_ticks(double sec, int rate, int lo) {
+	int t = (int)std::llround(sec * (double)rate);
+	return t < lo ? lo : t;
+}
+
+int BattleNative::add_effect_def(const Dictionary &d) {
+	vx::EffectDef e;
+	String st = d.get("stack", "refresh");
+	e.stack = st == "add" ? 0 : (st == "max" ? 1 : 2);
+	e.max_stacks = MAX(1, (int)d.get("max_stacks", 1));
+	int rate = battle.tick_rate();
+	double dur = (double)d.get("duration_sec", 0.0);
+	e.duration_ticks = dur <= 0.0 ? 0 : sec_to_ticks(dur, rate, 1);
+	e.period_ticks = sec_to_ticks((double)d.get("period_sec", 1.0), rate, 1);
+	e.hp_per_period = (float)(double)d.get("hp_per_period", 0.0);
+	e.speed_mul = (float)(double)d.get("speed_mul", 1.0);
+	e.atk_mul = (float)(double)d.get("atk_mul", 1.0);
+	e.cooldown_mul = (float)(double)d.get("cooldown_mul", 1.0);
+	e.def_add = (float)(double)d.get("def_add", 0.0);
+	e.range_add = (float)(double)d.get("range_add", 0.0);
+	e.fly_immune = (bool)d.get("fly_immune", false);
+	e.resist = (int)d.get("resist", -1);
+	return battle.add_effect_def(e);
+}
+
+int BattleNative::add_terrain_kind(const Array &applies, int tags) {
+	vx::TerrainKind k;
+	for (int i = 0; i < applies.size(); i++) {
+		Dictionary a = applies[i];
+		vx::EffectApply ap;
+		ap.def = (int)a.get("def", -1);
+		ap.stacks = (int)a.get("stacks", 1);
+		k.applies.push_back(ap);
+	}
+	k.tags = (uint32_t)tags;
+	return battle.add_terrain_kind(k);
+}
+
+void BattleNative::set_cell_kinds(const PackedInt32Array &kinds) {
+	std::vector<int> v(kinds.size());
+	for (int i = 0; i < kinds.size(); i++) v[i] = kinds[i];
+	battle.set_cell_kinds(v);
+}
+
+void BattleNative::set_cell_kinds_at(const PackedInt32Array &cells, const PackedInt32Array &kinds) {
+	std::vector<int> c(cells.size()), k(kinds.size());
+	for (int i = 0; i < cells.size(); i++) c[i] = cells[i];
+	for (int i = 0; i < kinds.size(); i++) k[i] = kinds[i];
+	battle.set_cell_kinds_at(c, k);
+}
+
+void BattleNative::add_zone_effect_circle(float cx, float cy, float r, int def, int stacks) {
+	vx::Zone z;
+	z.shape = 0;
+	z.cx = cx;
+	z.cy = cy;
+	z.r = r;
+	z.effect_def = def;
+	z.stacks = stacks;
+	battle.add_zone(z);
+}
+
+void BattleNative::add_zone_effect_rect(int x0, int y0, int x1, int y1, int def, int stacks) {
+	vx::Zone z;
+	z.shape = 1;
+	z.x0 = x0;
+	z.y0 = y0;
+	z.x1 = x1;
+	z.y1 = y1;
+	z.effect_def = def;
+	z.stacks = stacks;
+	battle.add_zone(z);
+}
+
+void BattleNative::set_unit_type_resist(int type, const PackedFloat32Array &resist) {
+	std::vector<float> r(resist.size());
+	for (int i = 0; i < resist.size(); i++) r[i] = resist[i];
+	battle.set_unit_type_resist(type, r);
+}
+
+void BattleNative::add_unit_type_tag_effect(int type, int tag, int def, int stacks) {
+	vx::EffectApply ap;
+	ap.def = def;
+	ap.stacks = stacks;
+	battle.add_unit_type_tag_apply(type, tag, ap);
+}
+
+void BattleNative::apply_effect(int unit, int def, int stacks) {
+	battle.apply_effect(unit, def, stacks);
+}
+
+PackedInt32Array BattleNative::get_unit_effects(int unit) const {
+	PackedInt32Array a;
+	if (unit < 0 || unit >= (int)battle.units.size()) return a;
+	for (const vx::ActiveEffect &e : battle.units[unit].active) {
+		a.append(e.def);
+		a.append(e.stacks);
+		a.append(e.expire_tick - battle.tick);
+	}
+	return a;
+}
+
+PackedFloat32Array BattleNative::get_unit_mods(int unit) const {
+	PackedFloat32Array a;
+	if (unit < 0 || unit >= (int)battle.units.size()) return a;
+	const vx::Unit &u = battle.units[unit];
+	a.append(u.m_speed);
+	a.append(u.m_atk);
+	a.append(u.m_cooldown);
+	a.append(u.m_def);
+	a.append(u.m_range);
 	return a;
 }
