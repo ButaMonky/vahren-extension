@@ -3,15 +3,21 @@
 #   物の画像：取り込むと、その世界のアトラス（1枚の大きな画像）に詰め直す。名前・分類・足元・通れるか・足場・高さを決める
 #   コマ送りの絵：横に並んだ連続画像（pixelfx などで作ったもの）。コマ数と速さを決める。マップギミックの「コマ送りの絵」で使える
 #   音：wav / ogg。マップギミックの「音」で使える
+#   地形タイル：16 枚形式の PNG を取り込む。間違いを調べ、境目の見本を出す（TASK-009）
 extends "res://scripts/editor/editor_tool.gd"
 
 const Library := preload("res://scripts/library.gd")
 const TilesetRes := preload("res://scripts/tileset.gd")
+const TileLibrary := preload("res://scripts/editor/tile_library.gd")
+const TileSheet := preload("res://scripts/tile_sheet.gd")
 
 var world := "共通"
-var tab := 0                    # 0 物 1 コマ送りの絵 2 音
+var tab := 0                    # 0 物 1 コマ送りの絵 2 音 3 地形タイル
 var selected := ""
 var _box: VBoxContainer
+# 地形タイル（見本の下の地形）
+var preview_under := "grass"
+var last_message := ""
 
 
 func _init() -> void:
@@ -74,9 +80,9 @@ func build_options(box: VBoxContainer) -> void:
 	box.add_child(nr)
 	var tb := HBoxContainer.new()
 	var g := ButtonGroup.new()
-	for i in 3:
+	for i in 4:
 		var b := Button.new()
-		b.text = ["物の画像", "コマ送り", "音"][i]
+		b.text = ["物の画像", "コマ送り", "音", "地形タイル"][i]
 		b.toggle_mode = true
 		b.button_group = g
 		b.button_pressed = i == tab
@@ -106,6 +112,8 @@ func build_options(box: VBoxContainer) -> void:
 					_save(lib, [])
 					editor._select_tool(editor.tool_i)))
 				box.add_child(r)
+		3:
+			_tile_tab(box)
 
 
 func _ask_files(filters: Array, cb: Callable) -> void:
@@ -345,17 +353,7 @@ func _save(lib: Dictionary, fresh: Array) -> void:
 
 
 static func _to_text(lib: Dictionary) -> String:
-	var parts: Array[String] = []
-	for k in lib:
-		var v = lib[k]
-		if k in ["objects", "anims", "sounds"] and v is Dictionary:
-			var rows: Array[String] = []
-			for kk in v:
-				rows.append('  "%s": %s' % [kk, JSON.stringify(v[kk])])
-			parts.append(' "%s": {\n%s\n }' % [k, ",\n".join(rows)])
-		else:
-			parts.append(' "%s": %s' % [k, JSON.stringify(v)])
-	return "{\n" + ",\n".join(parts) + "\n}\n"
+	return TileLibrary.to_text(lib)
 
 
 # ---------- コマ送りの絵 ----------
@@ -423,3 +421,158 @@ func _import_sounds(paths: PackedStringArray) -> void:
 		lib["sounds"][id] = {"name": p.get_file().get_basename(), "file": file}
 	_save(lib, [])
 	editor._select_tool(editor.tool_i)
+
+
+# ---------- 地形タイル ----------
+func _tile_tab(box: VBoxContainer) -> void:
+	box.add_child(editor.make_note("地形タイルは 16 枚形式（横 4 × 縦 4 枚、1 枚 32×16、全体 128×64）の PNG です。地形の種類と同じ名前にすると、その地形をこの絵で描きます"))
+	box.add_child(editor._button("＋ 16 枚形式の PNG を取り込む", func() -> void:
+		_ask_files(["*.png ; PNG 画像"], func(ps: PackedStringArray) -> void:
+			for p in ps:
+				_show(import_tile(p))
+			editor._select_tool(editor.tool_i))))
+	if last_message != "":
+		box.add_child(editor.make_note(last_message))
+	var tiles := TileLibrary.tiles_of(world)
+	box.add_child(editor.make_label("この世界の地形タイル（%d）" % tiles.size()))
+	var list := ItemList.new()
+	list.custom_minimum_size = Vector2(0, 120)
+	var ids: Array = tiles.keys()
+	for k in ids.size():
+		list.add_item("%s（%s）" % [tiles[ids[k]].get("name", ids[k]), ids[k]])
+		if ids[k] == selected:
+			list.select(k)
+	list.item_selected.connect(func(k: int) -> void:
+		selected = ids[k]
+		editor._select_tool(editor.tool_i))
+	box.add_child(list)
+	if selected == "" or not tiles.has(selected):
+		return
+	var t: Dictionary = tiles[selected]
+	var ne := LineEdit.new()
+	ne.text = String(t.get("name", selected))
+	ne.text_submitted.connect(func(v: String) -> void: _show(set_tile(selected, "name", v)))
+	box.add_child(editor.make_label("名前"))
+	box.add_child(ne)
+	var lq := CheckBox.new()
+	lq.text = "水面のように平らな液体（水・マグマなど）"
+	lq.button_pressed = bool(t.get("liquid", false))
+	lq.toggled.connect(func(v: bool) -> void: _show(set_tile(selected, "liquid", v)))
+	box.add_child(lq)
+	box.add_child(editor.make_label("重なり順（この層のすぐ上に置く）"))
+	var ab := OptionButton.new()
+	ab.add_item("いちばん上")
+	var layers: Array[String] = editor.tileset.layer_ids
+	for k in layers.size():
+		if layers[k] == selected:
+			continue
+		ab.add_item(layers[k])
+		if layers[k] == String(t.get("above", "")):
+			ab.selected = ab.item_count - 1
+	ab.item_selected.connect(func(k: int) -> void: _show(set_tile(selected, "above", "" if k == 0 else ab.get_item_text(k))))
+	box.add_child(ab)
+	box.add_child(editor.make_label("この絵で描く地形（, で区切る。同じ名前の地形は書かなくてよい）"))
+	var te := LineEdit.new()
+	te.text = ", ".join(PackedStringArray(t.get("terrains", [])))
+	te.text_submitted.connect(func(v: String) -> void: _show(set_tile(selected, "terrains", Array(v.split(",", false)))))
+	box.add_child(te)
+	var img := TilesetRes.load_png("%s/%s" % [TileLibrary.dir_of(world), String(t["image"])])
+	for p in TileSheet.check(img):
+		box.add_child(editor.make_note("⚠ " + p))
+	box.add_child(editor.make_label("並び（0〜15 番）"))
+	var tr := TextureRect.new()
+	tr.texture = ImageTexture.create_from_image(_scaled(img, 2))
+	tr.stretch_mode = TextureRect.STRETCH_KEEP
+	box.add_child(tr)
+	var ur := HBoxContainer.new()
+	ur.add_child(editor.make_label("境目の見本　下の地形"))
+	var ub := OptionButton.new()
+	for k in layers.size():
+		ub.add_item(layers[k])
+		if layers[k] == preview_under:
+			ub.selected = k
+	ub.item_selected.connect(func(k: int) -> void:
+		preview_under = layers[k]
+		editor._select_tool(editor.tool_i))
+	ur.add_child(ub)
+	box.add_child(ur)
+	var pv := TextureRect.new()
+	pv.texture = ImageTexture.create_from_image(_scaled(preview_image(selected), 2))
+	pv.stretch_mode = TextureRect.STRETCH_KEEP
+	box.add_child(pv)
+	box.add_child(editor._button("このタイルを消す", func() -> void:
+		_show(remove_tile(selected))
+		editor._select_tool(editor.tool_i)))
+
+
+func _scaled(img: Image, k: int) -> Image:
+	var c := img.duplicate() as Image
+	c.resize(img.get_width() * k, img.get_height() * k, Image.INTERPOLATE_NEAREST)
+	return c
+
+
+func _show(msg: String) -> void:
+	last_message = msg if msg != "" else "できました"
+	if msg != "":
+		editor._message(msg)
+
+
+# 取り込み（ファイル名から名前を作る）。うまくいけば "" で、そのタイルを選ぶ
+func import_tile(path: String, id: String = "") -> String:
+	if id == "":
+		id = tile_id_from(path)
+	var err := TileLibrary.import_png(world, id, path)
+	return _after_add(id, err)
+
+
+func set_tile(id: String, key: String, value) -> String:
+	var err := TileLibrary.set_field(world, id, key, value)
+	if err == "":
+		editor.reload_tileset()
+	return err
+
+
+func remove_tile(id: String) -> String:
+	var err := TileLibrary.remove(world, id)
+	if err == "":
+		if selected == id:
+			selected = ""
+		editor.reload_tileset()
+	return err
+
+
+func _after_add(id: String, err: String) -> String:
+	if err == "":
+		selected = id
+		editor.reload_tileset()
+	return err
+
+
+# ファイル名から、使える名前（英小文字・数字・_）を作る
+static func tile_id_from(path: String) -> String:
+	var base := path.get_file().get_basename().to_lower()
+	var out := ""
+	for ch in base:
+		if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") or ch == "_":
+			out += ch
+		else:
+			out += "_"
+	if out == "" or not (out[0] >= "a" and out[0] <= "z"):
+		out = "tile_" + out
+	return out
+
+
+# 境目の見本（下の地形は preview_under）
+func preview_image(id: String) -> Image:
+	var t: Dictionary = TileLibrary.tiles_of(world).get(id, {})
+	if t.is_empty():
+		return Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
+	var img := TilesetRes.load_png("%s/%s" % [TileLibrary.dir_of(world), String(t["image"])])
+	var under: Image = null
+	var k: int = editor.tileset.layer_ids.find(preview_under)
+	if k >= 0 and k < editor.tileset.layer_tiles.size():
+		var sheet := Image.create_empty(128, 64, false, Image.FORMAT_RGBA8)
+		for b in 16:
+			sheet.blit_rect(editor.tileset.layer_tiles[k][b], Rect2i(0, 0, 32, 16), Vector2i((b % 4) * 32, (b / 4) * 16))
+		under = sheet
+	return TileSheet.preview(img, under)

@@ -75,7 +75,9 @@ func _split_faces(img: Image, frame: int) -> Dictionary:
 
 
 func layer_of(terrain_id: String) -> int:
-	return int(terrain_layer.get(terrain_id, 0))
+	if terrain_layer.has(terrain_id):
+		return int(terrain_layer[terrain_id])
+	return maxi(0, layer_ids.find(terrain_id))   # 地形と同じ id の層があればそれ（素材ライブラリのタイル）
 
 
 # 1段差の「土手」の面。素材が無くても、崖の形にその地形の色を塗って自動で作る
