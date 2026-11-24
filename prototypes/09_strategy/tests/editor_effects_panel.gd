@@ -60,6 +60,12 @@ func _initialize() -> void:
 	ed.map.zones.append({"name": "痺れの霧", "effect": "stun", "shape": "rect", "rect": Rect2i(0, 0, 2, 2)})
 	check("効果範囲が使っていると消せない", p.remove_effect("stun") != "", true)
 	ed.map.zones.pop_back()
+	ed.data.units.knight["on_tags"] = {"沼": ["stun"]}
+	check("兵種の on_tags が使っていると消せない", p.remove_effect("stun") != "", true)
+	check("使っている所に兵種が出る", p.used_by("stun"), ["兵種 knight（沼 の地形で）"])
+	ed.data.units.knight["on_tags"] = {"沼": [{"id": "stun", "stacks": 2}]}
+	check("on_tags が辞書の形でも見つける", p.used_by("stun").size(), 1)
+	ed.data.units.knight.erase("on_tags")
 	check("消す", [p.remove_effect("stun"), ed.data.effects.has("stun")], ["", false])
 	ed.undo()
 	check("消したのを元に戻す", ed.data.effects.has("stun"), true)
