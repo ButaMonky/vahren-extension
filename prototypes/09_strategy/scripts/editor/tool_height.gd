@@ -1,10 +1,18 @@
-# 高さを変える道具（上げる・下げる・平らに・なめらかに）
+# 高さを変える道具（上げる・下げる・平らに・なめらかに・坂を引く・段々を引く）
+#   坂・段々：始めのマスから終わりのマスへドラッグする。始めの高さはそのマスの今の高さ、終わりの高さは「終わりの高さ」
 extends "res://scripts/editor/shape_tool.gd"
 
-var mode := 0          # 0 上げる 1 下げる 2 平らに 3 なめらかに
+const HeightShapes := preload("res://scripts/editor/height_shapes.gd")
+const MODE_RAMP := 4
+const MODE_TERRACE := 5
+
+var mode := 0          # 0 上げる 1 下げる 2 平らに 3 なめらかに 4 坂を引く 5 段々を引く
 var amount := 2
 var _flat_h := 0
 var _flat_spin: SpinBox
+var end_h := 20        # 坂・段々の終わりの高さ
+var steps := 4         # 段々の段の数
+var _end_spin: SpinBox
 
 
 func _init() -> void:
@@ -21,7 +29,7 @@ func build_options(box: VBoxContainer) -> void:
 	var methods := GridContainer.new()
 	methods.columns = 2
 	box.add_child(methods)
-	var names := ["上げる", "下げる", "平らにする", "なめらかにする"]
+	var names := ["上げる", "下げる", "平らにする", "なめらかにする", "坂を引く", "段々を引く"]
 	for i in names.size():
 		var b := Button.new()
 		b.text = names[i]
@@ -49,6 +57,17 @@ func build_options(box: VBoxContainer) -> void:
 		_flat_spin.share(slider)
 		box.add_child(slider)
 		box.add_child(editor.make_note("数値を入力するか、地図を右クリックして高さを採ります。"))
+	elif mode >= MODE_RAMP:
+		box.add_child(editor.make_label("終わりの高さ（0～255）"))
+		_end_spin = editor._spin(0, 255, end_h)
+		_end_spin.value_changed.connect(func(v: float) -> void: end_h = int(v))
+		box.add_child(_end_spin)
+		if mode == MODE_TERRACE:
+			box.add_child(editor.make_label("段の数"))
+			var ss: SpinBox = editor._spin(2, 64, steps)
+			ss.value_changed.connect(func(v: float) -> void: steps = int(v))
+			box.add_child(ss)
+		box.add_child(editor.make_note("始めのマスから終わりのマスへドラッグします（幅はブラシの大きさ、Shift で45度刻み）。始めの高さはそのマスの今の高さ。右クリックで終わりの高さを採ります。表示 →「崖」で登れない段差が赤い線で出ます"))
 	box.add_child(editor.make_note("高さ1 = 画面で2ピクセル。となりとの差が %d までなら斜面、それより大きいと崖になります" % int(editor.data["rules"]["max_step"])))
 
 
@@ -61,7 +80,44 @@ func status_text() -> String:
 		0: return "高さ %d → %d" % [before, mini(255, before + amount)]
 		1: return "高さ %d → %d" % [before, maxi(0, before - amount)]
 		2: return "高さ %d → %d" % [before, _flat_h]
+	if mode >= MODE_RAMP:
+		if not editor._painting:
+			return "%s：ここから終わりの高さ %d へドラッグ（今の高さ %d）" % ["坂" if mode == MODE_RAMP else "段々", end_h, before]
+		var next := planned()
+		if next.is_empty():
+			return ""
+		var worst := HeightShapes.max_step_within(next)
+		var limit := int(editor.data["rules"]["max_step"])
+		return "%s：高さ %d → %d　中の段差 最大 %d（%s）" % ["坂" if mode == MODE_RAMP else "段々", editor.map.h_at(start), end_h, worst, "登れる" if worst <= limit else "登れない段差ができる"]
 	return "高さ %d → %d" % [before, _smoothed(editor._hover)]
+
+
+# 坂・段々はいつも直線の形で引く
+func uses_shape() -> bool:
+	return mode >= MODE_RAMP or super()
+
+
+func _prepare() -> void:
+	if mode >= MODE_RAMP and shape != 2:
+		shape = 2
+	super()
+
+
+# 今ドラッグしている坂・段々を確定したときの {マス: 高さ}
+func planned() -> Dictionary:
+	if mode < MODE_RAMP or not editor.map.in_bounds(start):
+		return {}
+	_prepare()
+	var end: Vector2i = Shapes.snapped(start, editor._hover) if Input.is_key_pressed(KEY_SHIFT) else editor._hover
+	return plan(start, end, cells)
+
+
+# 始め a・終わり b・塗るマス list の坂・段々の高さ（始めの高さは a の今の高さ）
+func plan(a: Vector2i, b: Vector2i, list: Array[Vector2i]) -> Dictionary:
+	var ha: int = editor.map.h_at(a)
+	if mode == MODE_TERRACE:
+		return HeightShapes.terraces(list, a, b, ha, end_h, steps)
+	return HeightShapes.ramp(list, a, b, ha, end_h)
 
 
 func repeat_interval() -> float:
@@ -85,6 +141,10 @@ func apply(cells: Array[Vector2i]) -> void:
 				next[c] = _smoothed(c)
 			for c in next:
 				editor.set_cell(c, "", next[c], -1)
+		4, 5:
+			var next := planned()
+			for c in next:
+				editor.set_cell(c, "", next[c], -1)
 
 
 # 同じ計算を下見と確定に使い、複数マスはすべて計算した後に書き込む。
@@ -101,6 +161,10 @@ func _smoothed(c: Vector2i) -> int:
 
 
 func pick(c: Vector2i) -> void:
+	if mode >= MODE_RAMP:
+		end_h = editor.map.h_at(c)
+		editor._select_tool(editor.tool_i)
+		return
 	_flat_h = editor.map.h_at(c)
 	mode = 2
 	editor._select_tool(editor.tool_i)
