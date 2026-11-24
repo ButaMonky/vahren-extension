@@ -1,0 +1,150 @@
+# エディターの「データ」の窓の「この地図」タブ（TASK-013）。
+#   地図の名前・世界・既定の天気・戦闘の曲の合図を決め、大きさを変え、地図を検査する。
+#   設定の変更は editor.push_custom で記録するので、元に戻す・やり直しができる。
+#   検査（scripts/map_check.gd）は、保存したときにも自動で行い、注意があれば知らせる。
+extends "res://scripts/editor/editor_panel.gd"
+
+const MapCheck := preload("res://scripts/map_check.gd")
+const Library := preload("res://scripts/library.gd")
+const SETTINGS := ["name", "world", "weather", "bgm"]
+const CUE_RULE := "^[a-z][a-z0-9_]*$"
+
+var results: Array = []          # 最後に検査した結果
+var _box: VBoxContainer
+
+
+func _init() -> void:
+	title = "この地図"
+
+
+# 天気の一覧 {id: 名前}（data/strategy/rules.json の weathers）
+func weathers() -> Dictionary:
+	var out := {}
+	var rules = JSON.parse_string(FileAccess.get_file_as_string("res://data/strategy/rules.json"))
+	if rules is Dictionary:
+		for id in rules.get("weathers", {}):
+			out[String(id)] = String(rules["weathers"][id].get("name", id))
+	return out
+
+
+func get_setting(key: String) -> String:
+	return String(editor.map.get(key))
+
+
+# 設定を変える。だめなときは理由の文字列を返し、何も変えない
+func set_setting(key: String, value) -> String:
+	if not SETTINGS.has(key):
+		return "変えられない項目です：%s" % key
+	var v := String(value).strip_edges()
+	match key:
+		"name":
+			if v == "":
+				return "名前が空です"
+		"world":
+			if v != "" and not Library.worlds().has(v):
+				return "素材ライブラリに「%s」という世界はありません" % v
+		"weather":
+			if v != "" and not weathers().has(v):
+				return "「%s」という天気はありません" % v
+		"bgm":
+			if v != "" and RegEx.create_from_string(CUE_RULE).search(v) == null:
+				return "曲の合図の名前は英小文字で始め、英小文字・数字・_ だけにしてください"
+	var before := get_setting(key)
+	if before == v:
+		return ""
+	_apply(key, v)
+	editor.push_custom("地図の設定（%s）" % key, _apply.bind(key, before), _apply.bind(key, v))
+	return ""
+
+
+func _apply(key: String, v: String) -> void:
+	editor.map.set(key, v)
+	editor.dirty = true
+	editor._update_title()
+	_refresh()
+
+
+func run_check() -> Array:
+	results = MapCheck.run(editor.map)
+	_refresh()
+	return results
+
+
+# 結果の場所へ画面を動かす
+func focus(r: Dictionary) -> void:
+	var cells: Array = r.get("cells", [])
+	if cells.is_empty():
+		return
+	var c: Vector2i = cells[0]
+	editor.camera.position = editor.view.world(c.x + 0.5, c.y + 0.5, editor.map.h_at(c))
+
+
+# ---------- 画面 ----------
+func build(box: VBoxContainer) -> void:
+	_box = box
+	box.visibility_changed.connect(_refresh)
+	_refresh()
+
+
+func _refresh() -> void:
+	if _box == null or not is_instance_valid(_box):
+		return
+	for ch in _box.get_children():
+		ch.queue_free()
+	var m = editor.map
+	var grid := GridContainer.new()
+	grid.columns = 2
+	_box.add_child(grid)
+	grid.add_child(editor.make_label("名前"))
+	var ne := LineEdit.new()
+	ne.text = m.name
+	ne.custom_minimum_size = Vector2(320, 0)
+	ne.text_submitted.connect(func(v: String) -> void: _show(set_setting("name", v)))
+	grid.add_child(ne)
+	grid.add_child(editor.make_label("世界（素材）"))
+	var wb := OptionButton.new()
+	wb.add_item("（決めない）")
+	var ws := Library.worlds()
+	for w in ws:
+		wb.add_item(w)
+		if w == m.world:
+			wb.selected = wb.item_count - 1
+	wb.item_selected.connect(func(k: int) -> void: _show(set_setting("world", "" if k == 0 else ws[k - 1])))
+	grid.add_child(wb)
+	grid.add_child(editor.make_label("既定の天気"))
+	var hb := OptionButton.new()
+	hb.add_item("（なし）")
+	var wt := weathers()
+	var wids: Array = wt.keys()
+	for id in wids:
+		hb.add_item("%s（%s）" % [wt[id], id])
+		if id == m.weather:
+			hb.selected = hb.item_count - 1
+	hb.item_selected.connect(func(k: int) -> void: _show(set_setting("weather", "" if k == 0 else wids[k - 1])))
+	grid.add_child(hb)
+	grid.add_child(editor.make_label("戦闘の曲の合図"))
+	var be := LineEdit.new()
+	be.text = m.bgm
+	be.placeholder_text = "空なら自動（battle_field など）"
+	be.text_submitted.connect(func(v: String) -> void: _show(set_setting("bgm", v)))
+	grid.add_child(be)
+	grid.add_child(editor.make_label("大きさ"))
+	var sr := HBoxContainer.new()
+	sr.add_child(editor.make_label("%d × %d マス" % [m.width, m.height]))
+	sr.add_child(editor._button("大きさを変える", func() -> void: preload("res://scripts/editor/resize_map.gd").ask(editor)))
+	grid.add_child(sr)
+	_box.add_child(editor.make_note("天気は、戦略画面から始めた戦闘では戦略画面の天気が使われます。曲の合図は、その名前の曲が設定に無ければ自動で選びます"))
+	_box.add_child(editor._button("地図を検査する", func() -> void: run_check()))
+	if results.is_empty():
+		_box.add_child(editor.make_note("検査の結果：まだ検査していないか、問題はありません"))
+	for r in results:
+		var b := Button.new()
+		b.text = ("✖ " if r["level"] == "error" else "⚠ ") + String(r["message"])
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.pressed.connect(focus.bind(r))
+		_box.add_child(b)
+
+
+func _show(msg: String) -> void:
+	if msg != "":
+		editor._message(msg)

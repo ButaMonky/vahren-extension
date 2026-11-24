@@ -5,6 +5,9 @@ extends RefCounted
 var width := 0
 var height := 0
 var name := ""
+var world := ""                      # どの世界の素材を主に使うか（素材ライブラリの世界の名前。空なら決めない）
+var weather := ""                    # 既定の天気（data/strategy/rules.json の weathers の id。空なら天気なし）
+var bgm := ""                        # 戦闘の曲の合図（data/audio の cues の名前。空なら自動で選ぶ）
 var terrain: Array[String] = []      # マスごとの地形ID
 var heights := PackedInt32Array()    # マスごとの高さ（0〜255）
 var edge := PackedByteArray()        # マスごとの「岸の形」 0=自動（登れる差ならなだらか） 1=段差を残す
@@ -39,6 +42,9 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 	if int(m.get("version", 0)) > VERSION:
 		push_error("新しすぎる地図ファイルです（version %d）" % int(m["version"]))
 	name = String(m.get("name", ""))
+	world = String(m.get("world", ""))
+	weather = String(m.get("weather", ""))
+	bgm = String(m.get("bgm", ""))
 	gimmick_scripts = m.gimmick_scripts.duplicate(true) if m.get("gimmick_scripts") is Dictionary else {}
 	terrain_overrides = m.terrain_overrides.duplicate(true) if m.get("terrain_overrides") is Dictionary else {}
 	if m.get("terrain_scripts") is Dictionary:   # 古い小さな言語は上書きに直す
@@ -523,6 +529,9 @@ func to_dict(ground: Array = terrain, levels: PackedInt32Array = heights, edges:
 	var result := {"format": FORMAT, "version": VERSION, "name": name, "size": [width, height],
 		"terrain_palette": pal_out, "terrain": t_rows, "height": h_rows, "edge": e_rows,
 		"objects": objs, "points": pts, "areas": ars, "zones": zs, "deploy": ds, "gimmicks": gimmicks}
+	for k in ["world", "weather", "bgm"]:
+		if String(get(k)) != "":
+			result[k] = String(get(k))
 	if not gimmick_scripts.is_empty():
 		result["gimmick_scripts"] = gimmick_scripts.duplicate(true)
 	if not terrain_overrides.is_empty():
@@ -532,7 +541,7 @@ func to_dict(ground: Array = terrain, levels: PackedInt32Array = heights, edges:
 
 # 地図ファイルの文字（行ごとに1行で、人が読みやすい形）
 static func dict_to_text(m: Dictionary) -> String:
-	var keys := ["format", "version", "name", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts"]
+	var keys := ["format", "version", "name", "world", "weather", "bgm", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts"]
 	var parts: Array[String] = []
 	for k in keys:
 		if not m.has(k):
