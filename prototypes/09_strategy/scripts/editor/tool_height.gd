@@ -27,9 +27,48 @@ func _init() -> void:
 	key = KEY_H
 
 
-func build_options(box: VBoxContainer) -> void:
-	super(box)
-	box.add_child(editor.make_label("やり方"))
+# 形の選択、やり方、やり方に応じた数値、それぞれの説明を分けて表示する。
+func sections() -> Array:
+	return [["形", build_options], ["やり方", _build_methods], ["数値", _build_values], ["説明", _build_help]]
+
+
+# 選んだやり方で使えるブラシの効き方、強さ、高さの刻みを上の帯に置く。
+func build_quick(bar: HBoxContainer) -> void:
+	if mode <= 3:
+		bar.add_child(editor.make_label("ブラシの効き方"))
+		var fb := OptionButton.new()
+		for k in HeightShapes.FALLOFFS.size():
+			fb.add_item(HeightShapes.FALLOFF_NAMES[k])
+			if HeightShapes.FALLOFFS[k] == falloff:
+				fb.selected = k
+		fb.item_selected.connect(func(k: int) -> void: falloff = HeightShapes.FALLOFFS[k])
+		bar.add_child(fb)
+		bar.add_child(editor.make_label("強さ"))
+		var sl := HSlider.new()
+		sl.min_value = 0.05
+		sl.max_value = 1.0
+		sl.step = 0.05
+		sl.value = strength
+		sl.custom_minimum_size.x = 140
+		var sv: Label = editor.make_label("%.2f" % strength)
+		sl.value_changed.connect(func(v: float) -> void:
+			strength = v
+			sv.text = "%.2f" % v)
+		bar.add_child(sl)
+		bar.add_child(sv)
+	if mode != MODE_RELAX:
+		bar.add_child(editor.make_label("高さの刻み（1 = 刻まない）"))
+		var ks: SpinBox = editor._spin(1, 32, snap_step)
+		ks.value_changed.connect(func(v: float) -> void: snap_step = int(v))
+		bar.add_child(ks)
+		for v in [1, 2, 3, int(editor.data["rules"]["max_step"])]:
+			bar.add_child(editor._button(str(v), func() -> void:
+				snap_step = v
+				ks.value = v))
+
+
+# 高さを変えるやり方を選び直したら、数値と説明も更新する。
+func _build_methods(box: VBoxContainer) -> void:
 	var group := ButtonGroup.new()
 	var methods := GridContainer.new()
 	methods.columns = 2
@@ -46,31 +85,10 @@ func build_options(box: VBoxContainer) -> void:
 			mode = i
 			editor._select_tool(editor.tool_i))
 		methods.add_child(b)
-	if mode <= 3:
-		box.add_child(editor.make_label("ブラシの効き方"))
-		var fb := OptionButton.new()
-		for k in HeightShapes.FALLOFFS.size():
-			fb.add_item(HeightShapes.FALLOFF_NAMES[k])
-			if HeightShapes.FALLOFFS[k] == falloff:
-				fb.selected = k
-		fb.item_selected.connect(func(k: int) -> void: falloff = HeightShapes.FALLOFFS[k])
-		box.add_child(fb)
-		box.add_child(editor.make_label("強さ"))
-		var sr := HBoxContainer.new()
-		var sl := HSlider.new()
-		sl.min_value = 0.05
-		sl.max_value = 1.0
-		sl.step = 0.05
-		sl.value = strength
-		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var sv: Label = editor.make_label("%.2f" % strength)
-		sl.value_changed.connect(func(v: float) -> void:
-			strength = v
-			sv.text = "%.2f" % v)
-		sr.add_child(sl)
-		sr.add_child(sv)
-		box.add_child(sr)
-		box.add_child(editor.make_note("効き方は「ブラシ」の形のときだけ使います。なめらか・丸・とがりは、真ん中ほど強く、端ほど弱く効きます。強さを下げると、何度もなぞって少しずつ変えられます"))
+
+
+# 選んだやり方で使う量、高さ、段の数の入力欄を作る。
+func _build_values(box: VBoxContainer) -> void:
 	if mode <= 1:
 		box.add_child(editor.make_label("1回に変える量"))
 		var sp: SpinBox = editor._spin(1, 20, amount)
@@ -86,9 +104,6 @@ func build_options(box: VBoxContainer) -> void:
 		slider.step = 1
 		_flat_spin.share(slider)
 		box.add_child(slider)
-		box.add_child(editor.make_note("数値を入力するか、地図を右クリックして高さを採ります。"))
-	elif mode == MODE_RELAX:
-		box.add_child(editor.make_note("なぞった所の段差を、となりとの差が %d 以下（登れる坂）になるまでならします。なぞった所の外は動かしません" % int(editor.data["rules"]["max_step"])))
 	elif mode == MODE_RAMP or mode == MODE_TERRACE:
 		box.add_child(editor.make_label("終わりの高さ（0～255）"))
 		_end_spin = editor._spin(0, 255, end_h)
@@ -99,18 +114,18 @@ func build_options(box: VBoxContainer) -> void:
 			var ss: SpinBox = editor._spin(2, 64, steps)
 			ss.value_changed.connect(func(v: float) -> void: steps = int(v))
 			box.add_child(ss)
+
+
+# やり方ごとの操作と、高低差が地図で持つ意味を表示する。
+func _build_help(box: VBoxContainer) -> void:
+	if mode <= 3:
+		box.add_child(editor.make_note("効き方は「ブラシ」の形のときだけ使います。なめらか・丸・とがりは、真ん中ほど強く、端ほど弱く効きます。強さを下げると、何度もなぞって少しずつ変えられます"))
+	if mode == 2:
+		box.add_child(editor.make_note("数値を入力するか、地図を右クリックして高さを採ります。"))
+	elif mode == MODE_RELAX:
+		box.add_child(editor.make_note("なぞった所の段差を、となりとの差が %d 以下（登れる坂）になるまでならします。なぞった所の外は動かしません" % int(editor.data["rules"]["max_step"])))
+	elif mode == MODE_RAMP or mode == MODE_TERRACE:
 		box.add_child(editor.make_note("始めのマスから終わりのマスへドラッグします（幅はブラシの大きさ、Shift で45度刻み）。始めの高さはそのマスの今の高さ。右クリックで終わりの高さを採ります。表示 →「崖」で登れない段差が赤い線で出ます"))
-	if mode != MODE_RELAX:
-		box.add_child(editor.make_label("高さの刻み（1 = 刻まない）"))
-		var kr := HBoxContainer.new()
-		var ks: SpinBox = editor._spin(1, 32, snap_step)
-		ks.value_changed.connect(func(v: float) -> void: snap_step = int(v))
-		kr.add_child(ks)
-		for v in [1, 2, 3, int(editor.data["rules"]["max_step"])]:
-			kr.add_child(editor._button(str(v), func() -> void:
-				snap_step = v
-				ks.value = v))
-		box.add_child(kr)
 	box.add_child(editor.make_note("高さ1 = 画面で2ピクセル。となりとの差が %d までなら斜面、それより大きいと崖になります" % int(editor.data["rules"]["max_step"])))
 
 

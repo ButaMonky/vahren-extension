@@ -2,8 +2,8 @@
 #
 # 画面
 #   上：ファイル（新規・開く・保存）／元に戻す・やり直し／マス目
-#   左：道具の切り替えと、ブラシの大きさ、道具ごとの設定
-#   右上：ミニマップ（クリックでそこへ移動）
+#   タブで作業モードを選び、その下の帯でブラシや道具の設定を変える。
+#   左：今のモードの道具　右：詳しい設定とミニマップ（クリックでそこへ移動）
 #   下：カーソルの下のマスの情報と、今の道具の使い方
 # 操作
 #   左ドラッグ：今の道具を使う　右クリック：スポイト（その場所の地形・高さなどを拾う）
@@ -23,6 +23,8 @@ const BlockArt := preload("res://scripts/block_art.gd")
 const Library := preload("res://scripts/library.gd")
 const EffectData := preload("res://scripts/effect_data.gd")
 
+const EditorModes := preload("res://scripts/editor/editor_modes.gd")
+
 const TOOLS := [
 	preload("res://scripts/editor/tool_terrain.gd"),
 	preload("res://scripts/editor/tool_height.gd"),
@@ -41,7 +43,8 @@ const TOOLS := [
 const TEAM_COLORS := [Color("#5b9bff"), Color("#ff6a5e")]
 const ZOOMS := [1, 2, 3, 4]
 const UNDO_MAX := 200
-const PANEL_W := 280
+const TOOL_STRIP_W := 150
+const INSPECTOR_W := 380
 const PANELS := [preload("res://scripts/editor/panel_map.gd"), preload("res://scripts/editor/panel_terrain_types.gd"), preload("res://scripts/editor/panel_effects.gd")]
 
 var data := {}
@@ -53,18 +56,28 @@ var camera := Camera2D.new()
 var minimap := Minimap.new()
 var tools: Array = []
 var tool_i := 0
+var mode := "terrain"
+var _last_tool := {}
+var _tool_numbers := {}             # スクリプト名 → 従来の道具番号
+var _folded := {}                    # 区画名 → 折りたたんでいるか
 var brush := 1                      # ブラシの半径（0 = 1マス）
 var zoom_i := 1
 var current_path := ""
 var dirty := false                  # 保存していない変更があるか
 var _original_docs := {}            # 外部台本は変更されたものだけ地図内に保存する
 var gimmick_docs: Array = []        # マップギミックの台本 {"path": data からの相対パス, "data": 中身}
-var _bottom: Control                # 下の欄（マップギミックのタイムライン）
+var _bottom_dock: PanelContainer
+var _section: Label
 var _record_bar: PanelContainer
 var _recording = null
 
 var _ui: Control
+var _mode_tabs: TabBar
+var _quick_bar: HBoxContainer
+var _tool_strip: VBoxContainer
+var _inspector: PanelContainer
 var _options: VBoxContainer
+var _brush_slider: HSlider
 var _tool_buttons: Array[Button] = []
 var _status: Label
 var _title: Label
@@ -148,6 +161,7 @@ func _ready() -> void:
 	for T in order:
 		var tool = T.new()
 		tool.editor = self
+		_tool_numbers[T.resource_path.get_file().get_basename()] = tools.size()
 		tools.append(tool)
 	files.setup(self)
 	history.max_steps = UNDO_MAX
@@ -769,29 +783,12 @@ static func gimmick_to_text(d: Dictionary) -> String:
 
 
 # 下の欄（タイムライン）を出す・しまう
-func set_bottom_panel(p: Control) -> void:
-	if is_instance_valid(_bottom):
-		_bottom.hide()
-	_bottom = null
-	if p == null:
-		return
-	if p.get_parent() == null:
-		var holder := PanelContainer.new()
-		holder.add_theme_stylebox_override("panel", _panel_style(Color(0.11, 0.12, 0.14, 0.97)))
-		holder.anchor_left = 0
-		holder.anchor_right = 1
-		holder.anchor_top = 1
-		holder.anchor_bottom = 1
-		holder.offset_left = PANEL_W
-		holder.offset_top = -64 - 340
-		holder.offset_bottom = -64
-		holder.add_child(p)
-		p.set_meta("holder", holder)
-	var h: Control = p.get_meta("holder")
-	if h.get_parent() == null:
-		_ui.add_child(h)
-	h.show()
-	_bottom = h
+func set_bottom_panel(panel: Control) -> void:
+	if panel != null and panel.get_parent() == null:
+		_bottom_dock.add_child(panel)
+	for child in _bottom_dock.get_children():
+		child.visible = child == panel
+	_bottom_dock.visible = panel != null
 
 
 # 地形の変化を描いて記録している間、上に「決定」「やめる」を出す
@@ -804,7 +801,7 @@ func begin_recording(tool) -> void:
 		_record_bar.anchor_right = 0.5
 		_record_bar.offset_left = -420
 		_record_bar.offset_right = 420
-		_record_bar.offset_top = 52
+		_record_bar.offset_top = 138
 		var row := HBoxContainer.new()
 		var l := Label.new()
 		l.text = "地形の変化を記録中：地形・高さの道具で「変化した後の形」を描いてください"
@@ -1038,7 +1035,7 @@ func _process(delta: float) -> void:
 			_apply_tool()
 	tools[tool_i].process(delta)
 	view.advance(delta)
-	minimap.position = Vector2(get_viewport_rect().size.x - minimap.size.x - 12, 56)
+	minimap.position = _inspector.global_position + Vector2(-minimap.size.x - 12, 8)
 	_update_status()
 
 
@@ -1075,6 +1072,9 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := event as InputEventKey
+		var focus := get_viewport().gui_get_focus_owner()
+		if focus is LineEdit or focus is TextEdit:
+			return
 		if tools[tool_i].handle_key(k):
 			return
 		if _painting:
@@ -1095,6 +1095,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				KEY_O: _ask_open()
 				KEY_N: _ask_new()
 			return
+		for definition in EditorModes.MODES:
+			if k.keycode == definition.key and not k.alt_pressed and not k.meta_pressed:
+				set_mode(definition.id)
+				return
 		match k.keycode:
 			KEY_BRACKETLEFT: _set_brush(brush - 1)
 			KEY_BRACKETRIGHT: _set_brush(brush + 1)
@@ -1146,19 +1150,87 @@ func _set_brush(v: int) -> void:
 	brush = clampi(v, 0, 8)
 	if _brush_label != null:
 		_brush_label.text = "ブラシの大きさ：%d マス" % (brush * 2 + 1)
+		_brush_slider.set_value_no_signal(brush)
 
 
+# モードの道具を仕様の順に並べ、前回使った道具を復元する。
+func set_mode(id: String) -> void:
+	var index := EditorModes.index_of(id)
+	if index < 0:
+		return
+	var definition: Dictionary = EditorModes.MODES[index]
+	mode = id
+	_mode_tabs.set_block_signals(true)
+	_mode_tabs.current_tab = index
+	_mode_tabs.set_block_signals(false)
+	for button in _tool_buttons:
+		button.hide()
+	for pos in definition.tools.size():
+		var number: int = _tool_numbers[definition.tools[pos]]
+		var button := _tool_buttons[number]
+		_tool_strip.move_child(button, pos)
+		button.show()
+	_select_tool(_last_tool.get(id, _tool_numbers[definition.tools[0]]))
+	match definition.bottom:
+		"section": set_bottom_panel(_section)
+		"": set_bottom_panel(null)
+
+
+# タブを押したときも、キーと同じ処理でモードを選ぶ。
+func _on_mode_tab(index: int) -> void:
+	set_mode(EditorModes.MODES[index].id)
+
+
+# どのモードからでも従来の道具番号で選べるようにする。
 func _select_tool(i: int) -> void:
+	var script_name: String = tools[i].get_script().resource_path.get_file().get_basename()
+	var definition: Dictionary = EditorModes.MODES[EditorModes.index_of(mode)]
+	if not definition.tools.has(script_name):
+		var target := EditorModes.mode_of_tool(script_name)
+		_last_tool[target] = i
+		set_mode(target)
+		return
 	if _painting: _end_stroke()
 	if i != tool_i:
 		tools[tool_i].deactivate()
 		tool_i = i
 		tools[i].activate()
+	_last_tool[mode] = i
 	for k in _tool_buttons.size():
-		_tool_buttons[k].button_pressed = k == i
-	for ch in _options.get_children():
-		ch.queue_free()
-	tools[i].build_options(_options)
+		_tool_buttons[k].set_pressed_no_signal(k == i)
+	_build_tool_options()
+
+
+# 道具の切替や設定の変更に合わせて、上の帯と右の区画を作り直す。
+func _build_tool_options() -> void:
+	for child in _quick_bar.get_children():
+		if child != _brush_label and child != _brush_slider:
+			_quick_bar.remove_child(child)
+			child.queue_free()
+	for child in _options.get_children():
+		# コードから折りたたんだ場合も、今の状態を持ち越す。
+		_folded[child.title] = child.folded
+		_options.remove_child(child)
+		child.queue_free()
+	var tool = tools[tool_i]
+	_brush_label.visible = tool.uses_brush()
+	_brush_slider.visible = _brush_label.visible
+	tool.build_quick(_quick_bar)
+	for section in tool.sections():
+		var fold := FoldableContainer.new()
+		fold.title = section[0]
+		fold.folded = _folded.get(fold.title, false)
+		fold.folding_changed.connect(_on_section_folded.bind(fold.title))
+		_options.add_child(fold)
+		var box := VBoxContainer.new()
+		fold.add_child(box)
+		var build: Callable = section[1]
+		build.call(box)
+
+
+# 同名の設定区画に戻ったとき、直前の開閉状態を復元する。
+func _on_section_folded(folded: bool, section_title: String) -> void:
+	_folded[section_title] = folded
 
 
 # ---------- 画面の部品 ----------
@@ -1178,12 +1250,16 @@ func _build_ui() -> void:
 	_ui.theme = theme
 	layer.add_child(_ui)
 	layer.add_child(minimap)
+	var layout := VBoxContainer.new()
+	layout.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layout.add_theme_constant_override("separation", 0)
+	layout.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui.add_child(layout)
 	# 上の帯
 	var top := PanelContainer.new()
-	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	top.custom_minimum_size = Vector2(0, 44)
 	top.add_theme_stylebox_override("panel", _panel_style(Color(0.13, 0.14, 0.17, 0.96)))
-	_ui.add_child(top)
+	layout.add_child(top)
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 6)
 	top.add_child(bar)
@@ -1210,67 +1286,106 @@ func _build_ui() -> void:
 	bar.add_child(_button("試験戦闘", _test_battle))
 	bar.add_child(_title)
 	bar.add_child(_button("？",_help))
-	# 左の欄
-	var left := PanelContainer.new()
-	left.anchor_top = 0
-	left.anchor_bottom = 1
-	left.offset_top = 48
-	left.offset_bottom = -64
-	left.offset_left = 0
-	left.offset_right = PANEL_W
-	left.add_theme_stylebox_override("panel", _panel_style(Color(0.13, 0.14, 0.17, 0.94)))
-	_ui.add_child(left)
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	left.add_child(scroll)
-	var col := VBoxContainer.new()
-	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.add_theme_constant_override("separation", 6)
-	scroll.add_child(col)
-	col.add_child(make_label("道具"))
-	var grid := GridContainer.new()
-	grid.columns = 2
-	col.add_child(grid)
-	_tool_buttons.clear()
-	_tool_buttons.resize(tools.size())
-	for T in TOOLS:
-		var i := 0
-		while tools[i].get_script() != T:
-			i += 1
-		var b := Button.new()
-		b.text = "%s（%s）" % [tools[i].title, OS.get_keycode_string(tools[i].key)]
-		b.toggle_mode = true
-		b.custom_minimum_size = Vector2(124, 40)
-		b.pressed.connect(_select_tool.bind(i))
-		grid.add_child(b)
-		_tool_buttons[i] = b
-		if tools[i].key == KEY_C:
-			# 地形づくりの道具と、印を置く道具の間に区切り
-			var sep := HSeparator.new()
-			grid.add_child(sep)
-			grid.add_child(HSeparator.new())
-	_brush_label = make_label("")
-	col.add_child(_brush_label)
-	var sl := HSlider.new()
-	sl.min_value = 0
-	sl.max_value = 8
-	sl.value = brush
-	sl.value_changed.connect(func(v: float) -> void: _set_brush(int(v)))
-	col.add_child(sl)
-	_set_brush(brush)
-	col.add_child(HSeparator.new())
-	_options = VBoxContainer.new()
-	_options.add_theme_constant_override("separation", 6)
-	col.add_child(_options)
+	_build_mode_layout(layout)
 	# 下の帯
 	var bottom := PanelContainer.new()
-	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.offset_top = -60
+	bottom.custom_minimum_size.y = 60
 	bottom.add_theme_stylebox_override("panel", _panel_style(Color(0.10, 0.11, 0.13, 0.96)))
-	_ui.add_child(bottom)
+	layout.add_child(bottom)
 	_status = Label.new()
 	bottom.add_child(_status)
-	_select_tool(0)
+	set_mode(mode)
+
+
+# 道具を置く左右の列を分け、地図の中央には入力を通す。
+func _build_mode_layout(layout: VBoxContainer) -> void:
+	var tab_panel := PanelContainer.new()
+	var tab_background := StyleBoxFlat.new()
+	tab_background.bg_color = Color(0.13, 0.14, 0.17, 0.96)
+	tab_panel.add_theme_stylebox_override("panel", tab_background)
+	layout.add_child(tab_panel)
+	_mode_tabs = TabBar.new()
+	_mode_tabs.name = "ModeTabs"
+	_mode_tabs.custom_minimum_size.y = 36
+	var active_tab := _panel_style(Color(0.23, 0.28, 0.33))
+	active_tab.border_width_bottom = 2
+	active_tab.border_color = Color(0.61, 0.77, 0.88)
+	_mode_tabs.add_theme_stylebox_override("tab_selected", active_tab)
+	tab_panel.add_child(_mode_tabs)
+	for definition in EditorModes.MODES:
+		_mode_tabs.add_tab(definition.name)
+	_mode_tabs.tab_changed.connect(_on_mode_tab)
+	var quick_panel := PanelContainer.new()
+	var quick_style := _panel_style(Color(0.13, 0.14, 0.17, 0.96))
+	quick_style.content_margin_top = 0
+	quick_style.content_margin_bottom = 0
+	quick_panel.add_theme_stylebox_override("panel", quick_style)
+	layout.add_child(quick_panel)
+	_quick_bar = HBoxContainer.new()
+	_quick_bar.name = "QuickBar"
+	_quick_bar.custom_minimum_size.y = 44
+	_quick_bar.add_theme_constant_override("separation", 8)
+	quick_panel.add_child(_quick_bar)
+	_brush_label = make_label("")
+	_quick_bar.add_child(_brush_label)
+	_brush_slider = HSlider.new()
+	_brush_slider.custom_minimum_size.x = 140
+	_brush_slider.max_value = 8
+	_brush_slider.value_changed.connect(func(v: float) -> void: _set_brush(int(v)))
+	_quick_bar.add_child(_brush_slider)
+	_set_brush(brush)
+
+	var middle := HBoxContainer.new()
+	middle.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	middle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layout.add_child(middle)
+	var left := PanelContainer.new()
+	left.custom_minimum_size.x = TOOL_STRIP_W
+	var side_style := _panel_style(Color(0.13, 0.14, 0.17, 0.94))
+	var strip_style: StyleBoxFlat = side_style.duplicate()
+	strip_style.content_margin_left = 0
+	strip_style.content_margin_right = 0
+	left.add_theme_stylebox_override("panel", strip_style)
+	middle.add_child(left)
+	_tool_strip = VBoxContainer.new()
+	_tool_strip.name = "ToolStrip"
+	left.add_child(_tool_strip)
+	for i in tools.size():
+		var button := _button(tools[i].title, _select_tool.bind(i))
+		button.tooltip_text = "%s（%s）" % [tools[i].title, OS.get_keycode_string(tools[i].key)]
+		button.toggle_mode = true
+		button.custom_minimum_size.y = 40
+		_tool_strip.add_child(button)
+		_tool_buttons.append(button)
+	var map_space := Control.new()
+	map_space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_space.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	middle.add_child(map_space)
+	_inspector = PanelContainer.new()
+	_inspector.name = "Inspector"
+	_inspector.custom_minimum_size.x = INSPECTOR_W
+	_inspector.add_theme_stylebox_override("panel", side_style)
+	middle.add_child(_inspector)
+	var scroll := ScrollContainer.new()
+	_inspector.add_child(scroll)
+	_options = VBoxContainer.new()
+	_options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_options.add_theme_constant_override("separation", 6)
+	scroll.add_child(_options)
+
+	_bottom_dock = PanelContainer.new()
+	_bottom_dock.name = "BottomDock"
+	_bottom_dock.custom_minimum_size.y = 300
+	_bottom_dock.add_theme_stylebox_override("panel", _panel_style(Color(0.11, 0.12, 0.14, 0.97)))
+	layout.add_child(_bottom_dock)
+	_section = make_label("断面の窓（TASK-038 で作ります）")
+	_bottom_dock.add_child(_section)
+	# find_child の既定の検索でたどれるよう、五つの区画とその親を登録する。
+	for region in [_mode_tabs, _quick_bar, _tool_strip, _inspector, _bottom_dock]:
+		var part: Node = region
+		while part != self and part.owner != self:
+			part.owner = self
+			part = part.get_parent()
 
 
 func _update_title() -> void:
@@ -1349,7 +1464,7 @@ func make_note(s: String) -> Label:
 	var l := Label.new()
 	l.text = s
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	l.custom_minimum_size = Vector2(PANEL_W - 30, 0)
+	l.custom_minimum_size = Vector2(250, 0)
 	l.add_theme_font_size_override("font_size", 13)
 	l.add_theme_color_override("font_color", Color(0.7, 0.72, 0.78))
 	return l
@@ -1419,7 +1534,7 @@ func _help() -> void:
 		box.add_child(make_label("%s（%s）" % [t.title,OS.get_keycode_string(t.key)]))
 		box.add_child(make_note(t.hint))
 	box.add_child(make_label("共通の操作"))
-	box.add_child(make_note("Ctrl+N 新規・Ctrl+O 開く・Ctrl+S 保存・Ctrl+Shift+S 名前を付けて保存・Ctrl+Z 元に戻す・Ctrl+Y / Ctrl+Shift+Z やり直し。中ドラッグ / WASD 移動・ホイール 拡大縮小・[ ] ブラシ・G マス目・Q 物の向き・Space 再生。貼付中は R 回転・F 左右・V 上下・右クリック / Esc 中止。Esc 選択解除・Delete 物を削除・F1 操作一覧。"))
+	box.add_child(make_note("Ctrl+N 新規・Ctrl+O 開く・Ctrl+S 保存・Ctrl+Shift+S 名前を付けて保存・Ctrl+Z 元に戻す・Ctrl+Y / Ctrl+Shift+Z やり直し。1〜6 モード切替・中ドラッグ / WASD 移動・ホイール 拡大縮小・[ ] ブラシ・G マス目・Q 物の向き・Space 再生。貼付中は R 回転・F 左右・V 上下・右クリック / Esc 中止。Esc 選択解除・Delete 物を削除・F1 操作一覧。"))
 	dialog.confirmed.connect(dialog.queue_free)
 	dialog.canceled.connect(dialog.queue_free)
 	_ui.add_child(dialog)
