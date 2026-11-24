@@ -4,6 +4,7 @@
 #   terrains_v2(生のJSON)  → 地形の名前 → 定義（cost / tags / effects。古い passable / move_cost も入れておく）
 #   apply_overrides(地形, 上書き) → 地図ごとの上書き（terrain_overrides）を当てた写し
 #   overrides_from_scripts(古い terrain_scripts) → 上書きに直す（「通行 可/不可」だけ。ほかは捨てて警告）
+#   move_types(生のJSON)   → 動き方の名前 → 定義（name / fly / max_step / tags）
 extends RefCounted
 
 const EFFECT_DEFAULTS := {
@@ -111,4 +112,26 @@ static func overrides_from_scripts(scripts) -> Dictionary:
 				out[String(id)] = {"cost": 10 if words[1] == "可" else null}
 			else:
 				push_warning("地形の小さな言語はもう使えません（%s：%s）。効果は terrain_overrides で指定してください" % [id, line])
+	return out
+
+
+# 動き方のファイルを、名前 → 定義にする。max_step は省略なら -1（rules.json の値を使う）。
+# tags の中は、印ごとに {"enter": null / true / false, "cost_mul", "speed_mul"} にそろえる
+static func move_types(raw) -> Dictionary:
+	var out := {}
+	if not raw is Dictionary:
+		return out
+	var src: Dictionary = raw["move_types"] if raw.get("move_types") is Dictionary else raw
+	for id in src:
+		if not src[id] is Dictionary:
+			continue
+		var s: Dictionary = src[id]
+		var d := {"name": String(s.get("name", id)), "fly": bool(s.get("fly", false)), "max_step": int(s.get("max_step", -1)), "tags": {}}
+		if s.get("tags") is Dictionary:
+			for tg in s["tags"]:
+				var r = s["tags"][tg]
+				if not r is Dictionary:
+					continue
+				d["tags"][String(tg)] = {"enter": r.get("enter", null), "cost_mul": float(r.get("cost_mul", 1.0)), "speed_mul": float(r.get("speed_mul", 1.0))}
+		out[String(id)] = d
 	return out

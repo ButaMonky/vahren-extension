@@ -59,6 +59,10 @@ public:
 	PackedInt32Array get_unit_effects(int unit) const;
 	// 速さ・攻撃・攻撃間隔・守り・射程の補正をこの順で返す。
 	PackedFloat32Array get_unit_mods(int unit) const;
+	// 動き方（2 以降を追加。set_rules の後、add_squad の前に）
+	void set_move_layer(int mt, int max_step, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed);
+	void set_layer_cells(int mt, const PackedInt32Array &cells, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed);
+	void set_unit_type_move(int type, int mt);
 	int add_unit_type(const Dictionary &t);
 	void begin(int64_t seed);
 	int add_squad(int team, int leader_type, Vector2 pos, Vector2 facing);
@@ -91,7 +95,7 @@ public:
 	PackedByteArray get_alive() const;
 	PackedInt32Array get_effects() const;
 	PackedInt32Array get_unit_info() const;        // ユニットごとに [陣営, 兵種, 部隊] の3つずつ（変わらない）
-	PackedInt32Array get_regions() const;          // マスの番号順に歩行区域を読み出す
+	PackedInt32Array get_regions(int mt = 0) const;          // マスの番号順に歩行区域を読み出す
 	PackedInt32Array get_targets() const;          // ユニットの番号順に現在の狙いを読み出す（対象なしは -1）
 	PackedFloat32Array get_max_hp() const;
 	PackedInt32Array get_squad_state() const;      // 部隊ごとに [生きているか, 隊長, 命令, 陣営] の4つずつ

@@ -150,7 +150,7 @@ func _restart(p_seed: int) -> void:
 	var m := BattleMap.new()
 	m.setup(data["map"], data["terrains"], data["rules"], data["objects"])
 	sim = BattleSim.new()
-	sim.setup(m, data["stage"], data["units"], data["rules"], seed_value, data["gimmicks"], data["effects"])
+	sim.setup(m, data["stage"], data["units"], data["rules"], seed_value, data["gimmicks"], data["effects"], data["move_types"])
 	view.effect_defs = data["effects"]
 	view.setup(sim, tileset)
 	view.selected = {}
