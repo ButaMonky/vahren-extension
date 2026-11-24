@@ -3,6 +3,7 @@
 #   library/<世界>/library.json … 物・コマ送りの絵・音の一覧と性質
 #   library/<世界>/atlas.png    … 物の絵を1枚に詰めた画像（アトラス）
 #   library/<世界>/anims/ sounds/ … コマ送りの絵・音
+#   library/<世界>/tiles/<id>.png … 地形タイル（16 枚形式）。library.json の "tiles" に名前・液体か・重なり順など
 # 物の id はライブラリ全体で1つ。同じ id があれば、後に読んだ世界のものが勝つ（共通 → 他の世界の順）。
 extends RefCounted
 
@@ -43,7 +44,7 @@ static func load_objects() -> Dictionary:
 	for w in worlds():
 		var lib := load_world(w)
 		var atlas: Image = null
-		if lib.has("atlas"):
+		if lib.has("atlas") and FileAccess.file_exists("%s/%s/%s" % [ROOT, w, lib["atlas"]]):
 			atlas = TilesetRes.load_png("%s/%s/%s" % [ROOT, w, lib["atlas"]])
 		for id in lib.get("objects", {}):
 			var def: Dictionary = lib["objects"][id].duplicate(true)
@@ -76,4 +77,57 @@ static func sound_paths() -> Dictionary:
 		var lib := load_world(w)
 		for id in lib.get("sounds", {}):
 			out[id] = "%s/%s/%s" % [ROOT, w, lib["sounds"][id]["file"]]
+	return out
+
+
+# 地形タイル [{"id","name","image"(res のパス),"liquid","fall","above","terrains","world"}]。
+#   世界の順（共通が先）、同じ世界の中は id の文字の順。同じ id は後の世界が勝つ
+static func load_tiles() -> Array:
+	var by_id := {}
+	var order: Array[String] = []
+	for w in worlds():
+		var lib := load_world(w)
+		var tiles: Dictionary = lib.get("tiles", {})
+		var ids: Array = tiles.keys()
+		ids.sort()
+		for id in ids:
+			var t: Dictionary = tiles[id]
+			var e := {"id": String(id), "name": String(t.get("name", id)),
+				"image": "%s/%s/%s" % [ROOT, w, String(t.get("image", "tiles/%s.png" % id))],
+				"liquid": bool(t.get("liquid", false)), "fall": t.get("fall", ["#73c7ed", "#4f9ed9"]),
+				"above": String(t.get("above", "")), "terrains": t.get("terrains", []), "world": w}
+			if not by_id.has(e["id"]):
+				order.append(e["id"])
+			by_id[e["id"]] = e
+	var out: Array = []
+	for id in order:
+		out.append(by_id[id])
+	return out
+
+
+# tileset.json の中身に、素材ライブラリの地形タイルを足した複製を返す。
+#   tileset に同じ id の層があれば、絵・液体か・落ちる色をライブラリの物にする（重なり順はそのまま）。
+#   無ければ above の層のすぐ上（above が空か見つからなければいちばん上）に足す。
+#   terrains に書いた地形は、この層で描く。書いていなくても、地形と同じ id の層があればそれで描く（tileset.gd）
+static func tileset_with_tiles(def: Dictionary, tiles: Array = load_tiles()) -> Dictionary:
+	var out := def.duplicate(true)
+	var layers: Array = out["layers"]
+	var tl: Dictionary = out["terrain_layer"]
+	for t in tiles:
+		var layer := {"id": t["id"], "image": t["image"], "liquid": t["liquid"], "fall": t["fall"]}
+		var at := -1
+		for k in layers.size():
+			if String(layers[k]["id"]) == String(t["id"]):
+				at = k
+		if at >= 0:
+			layers[at] = layer
+		else:
+			var pos := layers.size()
+			if String(t["above"]) != "":
+				for k in layers.size():
+					if String(layers[k]["id"]) == String(t["above"]):
+						pos = k + 1
+			layers.insert(pos, layer)
+		for tid in t["terrains"]:
+			tl[String(tid)] = t["id"]
 	return out

@@ -125,7 +125,7 @@ func _ready() -> void:
 		"units": DataLoader.load_json("res://data/units.json"),
 		"objects": Library.load_objects(),
 		"effects": EffectData.effects_v2(DataLoader.load_json("res://data/effects.json")),
-		"tileset": DataLoader.load_json("res://data/tileset.json"),
+		"tileset": Library.tileset_with_tiles(DataLoader.load_json("res://data/tileset.json")),
 	}
 	tileset = TilesetRes.new()
 	tileset.setup(data["tileset"])
@@ -217,6 +217,15 @@ func _load_map(m: Dictionary) -> void:
 	view.setup(sim, tileset)
 	minimap.setup(view, camera, data["terrains"])
 	view.minimap = minimap
+
+
+# 素材ライブラリの地形タイルが変わったら、タイルを読み直して描き直す（元に戻すの記録は変えない）
+func reload_tileset() -> void:
+	data["tileset"] = Library.tileset_with_tiles(DataLoader.load_json("res://data/tileset.json"))
+	tileset = TilesetRes.new()
+	tileset.setup(data["tileset"])
+	if map != null:
+		_load_map(map.to_dict())
 
 
 # 地図全体の交換を一回で元に戻せるようにする。
