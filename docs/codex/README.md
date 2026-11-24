@@ -1,26 +1,34 @@
 # Codex との共同作業
 
-Claude（Anthropic）と Codex（OpenAI）が同じフォルダ（`Documents\迫真戦記\vahren-extension`）で作業するためのきまり。
+Claude（Anthropic）と Codex（OpenAI）が同じリポジトリで作業するためのきまり。
+**受け渡しは GitHub（`ButaMonky/vahren-extension`）で行う。** Codex がどのフォルダで作業しても、結果は GitHub に集まる。
 
 ## 流れ
-1. Claude が仕様書を書く：`docs/codex/tasks/TASK-番号_名前.md`
+1. Claude が仕様書と合格の試験を書き、GitHub に push する：`docs/codex/tasks/TASK-番号_名前.md`
 2. ユーザーが Codex に頼む（下の「頼み方」）
-3. Codex は仕様書のブランチで作業し、コミットし、報告書を書く：`docs/codex/reports/日付_TASK-番号.md`
-4. ユーザーが Claude に「Codex が終わった」と伝える
-5. Claude が報告書と変更（`git diff 元のブランチ..Codex のブランチ`）を読み、試験を回して確認し、結果をユーザーに伝える
-6. ユーザーが良しとしたら、まとめる（merge）・GitHub へ送る（push）
+3. Codex は GitHub の最新を取り込み、仕様書のブランチ（`codex/...`）で作業し、報告書を書く：`docs/codex/reports/日付_TASK-番号.md`
+4. Codex は自分のブランチを push して、プルリクエストを出す（取り込みはしない）
+5. ユーザーが Claude に「TASK-番号 が終わった」と伝える
+6. Claude がそのブランチを取ってきて、報告書と差分を読み、試験を回して確認する。直しが要るときは、プルリクエストへのコメントか「直しの仕様書」で伝える
+7. Claude が OK を出したら、ユーザーがプルリクエストを取り込む（merge）
 
-## 頼み方（Codex への最初の一言の例）
+## 頼み方（Codex への一言の例）
 ```
-AGENTS.md と CLAUDE.md を読んでから、docs/codex/tasks/TASK-001_map-editor.md の仕様どおりに作業してください。
-作業が終わったら、AGENTS.md の 5 章に従って報告書を書いてコミットしてください。push はしないでください。
+TASK-003 をお願いします。
+1. AGENTS.md と CLAUDE.md を読む（AGENTS.md は GitHub の最新を読むこと）
+2. AGENTS.md 3 章の「始め方」どおりに、GitHub の最新からブランチを作る
+3. docs/codex/tasks/TASK-003_….md を最後まで読み、仕様どおりに作業する
+4. 仕様書の「確認の手順」を全部実行し、報告書を書いてコミットする
+5. AGENTS.md 3 章の「終わり方」どおりに push して、プルリクエストを出す（取り込みはしない）
 ```
 
 ## ぶつからないために
-- Codex が作業している間、Claude は Codex の仕様書に書いたファイル（今は `prototypes/09_strategy/scripts/editor/`）を変えない。
-- 同じ時に作業するときは、ブランチを分ける（Codex は `codex/...`、Claude は別のブランチ）。
+- Codex が作業している間、Claude はその仕様書の「さわってよいファイル」を変えない。
+- ブランチを分ける（Codex は `codex/...`、Claude は別のブランチ）。
+- 仕様書の順番と依存は、Claude Docs の「マップエディター完成までのロードマップ」の「作業の一覧」に書いてある。
 
 ## 一覧
 | 番号 | 内容 | 状態 |
 |---|---|---|
-| TASK-001 | マップエディターの編集機能（範囲のコピー・貼り付け・回転、図形で塗る、地図の大きさ、表示、バックアップ） | 依頼前 |
+| TASK-001 | マップエディターの編集機能（範囲のコピー・貼り付け・回転、図形で塗る、地図の大きさ、表示、バックアップ） | 作業済み。GitHub に出して確認待ち |
+| TASK-002 | テクスチャ（地形・崖・飾り・キャラチップ）を自作のドット絵で作り直す | 依頼済み |

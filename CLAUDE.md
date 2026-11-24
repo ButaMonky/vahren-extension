@@ -59,9 +59,11 @@
 - 次：イベントエディター（相談してから）。戦闘の AI（城壁の上の敵へ階段で向かう）。戦略マップのエディター。粒子の細かい動きを作る画面は後回し。
 
 ## Codex との共同作業
-- Codex（OpenAI）も同じフォルダで作業する。Codex 向けの説明書は `AGENTS.md`、きまりは `docs/codex/README.md`。
-- Claude が仕様書（`docs/codex/tasks/`）を書き、Codex は指定のブランチで作業して報告書（`docs/codex/reports/`）を書く。Claude は報告書と差分を読み、試験を回して確認する。
-- Codex が作業中のファイル（仕様書の「さわってよいファイル」）は、Claude は変えない。push・merge はユーザーが確認してから。
+- Codex（OpenAI）も同じリポジトリで作業する。受け渡しは GitHub（Codex は自分用のコピーで作業することがある）。Codex 向けの説明書は `AGENTS.md`、きまりは `docs/codex/README.md`。
+- Claude が仕様書（`docs/codex/tasks/`）と合格の試験を書いて push し、Codex は指定の `codex/...` ブランチで作業して報告書（`docs/codex/reports/`）を書き、push してプルリクエストを出す。Claude はブランチを取ってきて報告書と差分を読み、試験を回して確認する。
+- Codex が作業中のファイル（仕様書の「さわってよいファイル」）は、Claude は変えない。
+- Claude は push してよい（ユーザーが許可済み）。プルリクエストの取り込み（merge）はユーザーが行う。
+- Codex は性能に限りがあるので、仕様書はかなり細かく書く（データの形は完全な JSON の例、関数は型まで、画面は部品ごと、合格の試験は先に書いて渡す）。順番はロードマップ（Claude Docs）に従う。
 
 ## 試作・確認の仕方
 - 作業用の環境に Godot 4.7.2 を入れて、`godot --headless --path <プロジェクト> --script res://tests/...` で画面なしに確かめる。
