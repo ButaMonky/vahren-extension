@@ -1,0 +1,172 @@
+diff --git a/prototypes/09_strategy/native/core/battle_core.cpp b/prototypes/09_strategy/native/core/battle_core.cpp
+index 982e045..d9aa60a 100644
+--- a/prototypes/09_strategy/native/core/battle_core.cpp
++++ b/prototypes/09_strategy/native/core/battle_core.cpp
+@@ -129,6 +129,7 @@ void Battle::finish_setup() {
+ 	}
+ 	build_edges(0);
+ 	build_edges(1);
++	build_regions();
+ 	a_g.assign(W * H, 0);
+ 	a_next.assign(W * H, -1);
+ 	a_seen.assign(W * H, 0);
+@@ -295,6 +296,35 @@ void Battle::step() {
+ 	check_end();
+ }
+ 
++void Battle::build_regions() {
++	region.assign(W * H, -1);
++	std::vector<int> q;
++	int next_id = 0;
++	for (int i = 0; i < W * H; i++) {
++		if (walk[i] != 1 || region[i] >= 0) continue;
++		region[i] = next_id;
++		q.clear();
++		q.push_back(i);
++		for (size_t qi = 0; qi < q.size(); qi++) {
++			int c = q[qi];
++			for (int k = 0; k < 8; k++) {
++				int f = in_nb[0][c * 8 + k];
++				if (f >= 0 && walk[f] == 1 && region[f] < 0) { region[f] = next_id; q.push_back(f); }
++			}
++		}
++		next_id++;
++	}
++}
++
++bool Battle::same_region(const Unit &a, const Unit &b) const {
++	int ra = region[cidx(a.pos)], rb = region[cidx(b.pos)];
++	return ra < 0 || rb < 0 || ra == rb;
++}
++
++bool Battle::melee_walker(const Unit &u) const {
++	return !u.fly && !types[u.type].ranged;
++}
++
+ void Battle::build_grid() {
+ 	std::fill(head.begin(), head.end(), -1);
+ 	for (int i = (int)units.size() - 1; i >= 0; i--) {   // 逆順に入れると、区画の中は id の小さい順に並ぶ
+@@ -321,7 +351,7 @@ int Battle::nearest_enemy(const Unit &u, float r) const {
+ 			int i = head[gy * W + gx];
+ 			while (i >= 0) {
+ 				const Unit &o = units[i];
+-				if (o.team != u.team && (!o.fixed || o.auto_target)) {
++				if (o.team != u.team && (!o.fixed || o.auto_target) && (o.fixed || o.fly || !melee_walker(u) || same_region(u, o))) {
+ 					float d = u.pos.distance_to(o.pos) - o.radius - u.radius;
+ 					if (d < best_d || (d == best_d && best >= 0 && o.id < best)) {
+ 						best_d = d;
+@@ -359,6 +389,9 @@ void Battle::update_squad(Squad &sq) {
+ 			if (ol.fixed && !ol.auto_target) {
+ 				continue;   // 狙わない建物
+ 			}
++			if (melee_walker(leader) && !ol.fixed && !ol.fly && !same_region(leader, ol)) {
++				continue;   // 歩いて行けない所にいる部隊は選ばない
++			}
+ 			float d = (leader.pos - units[o.leader].pos).length_sq();
+ 			if (d < best_d) {
+ 				best_d = d;
+@@ -472,8 +505,16 @@ void Battle::update_unit(Unit &u) {
+ 			return;
+ 		}
+ 		if (!t.ranged) {
+-			move_to(u, o.pos, 1.0f);
+-			return;
++			if (u.fly || std::abs(u.h - o.h) <= rules.melee_max_height_diff) {
++				move_to(u, o.pos, 1.0f);
++				return;
++			}
++			if (auto_team[sq.team] && !sq.manual && !sq.hold && o.squad >= 0 && squads[o.squad].alive
++					&& (sq.order != ORDER_ATTACK || sq.target_squad != o.squad)) {
++				sq.order = ORDER_ATTACK;
++				sq.target_squad = o.squad;
++				sq.path_tick = -1000;
++			}
+ 		}
+ 	}
+ 	if (is_leader) {
+@@ -560,6 +601,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
+ 	head.assign(W * H, -1);
+ 	build_edges(0);
+ 	build_edges(1);
++	build_regions();
+ 	a_g.assign(W * H, 0);
+ 	a_next.assign(W * H, -1);
+ 	a_seen.assign(W * H, 0);
+@@ -594,6 +636,7 @@ void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &he
+ 		terrain_fx[i] = p_fx[k];
+ 	}
+ 	build_edges(0);   // 飛ぶユニットの道は地形で変わらない
++	build_regions();
+ 	for (Squad &sq : squads) {
+ 		if (sq.alive && sq.order != ORDER_NONE) {
+ 			sq.path_tick = -1000;   // 次の刻みで道を引き直す
+diff --git a/prototypes/09_strategy/native/core/battle_core.h b/prototypes/09_strategy/native/core/battle_core.h
+index 9e28ee2..17afff9 100644
+--- a/prototypes/09_strategy/native/core/battle_core.h
++++ b/prototypes/09_strategy/native/core/battle_core.h
+@@ -154,6 +154,7 @@ public:
+ 	int alive_count(int team) const;
+ 	std::string checksum() const;
+ 	std::vector<Vec2> find_path(int sx, int sy, int gx, int gy, bool fly);
++	const std::vector<int> &regions() const { return region; }
+ 
+ 	// 測定用（マイクロ秒の合計）：グリッド・部隊・ユニット・押し合い
+ 	double prof[4] = {0, 0, 0, 0};
+@@ -177,6 +178,10 @@ private:
+ 	std::vector<int> a_g, a_next, a_seen;
+ 	int a_stamp = 0;
+ 	std::vector<int64_t> heap;
++	std::vector<int> region;
++	void build_regions();
++	bool same_region(const Unit &a, const Unit &b) const;
++	bool melee_walker(const Unit &u) const;
+ 
+ 	int cidx(Vec2 p) const;
+ 	bool in_map(Vec2 p) const { return p.x >= 0 && p.y >= 0 && p.x < W && p.y < H; }
+diff --git a/prototypes/09_strategy/native/godot/battle_native.cpp b/prototypes/09_strategy/native/godot/battle_native.cpp
+index 624663f..2af5400 100644
+--- a/prototypes/09_strategy/native/godot/battle_native.cpp
++++ b/prototypes/09_strategy/native/godot/battle_native.cpp
+@@ -36,6 +36,8 @@ void BattleNative::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("get_alive"), &BattleNative::get_alive);
+ 	ClassDB::bind_method(D_METHOD("get_effects"), &BattleNative::get_effects);
+ 	ClassDB::bind_method(D_METHOD("get_unit_info"), &BattleNative::get_unit_info);
++	ClassDB::bind_method(D_METHOD("get_regions"), &BattleNative::get_regions);
++	ClassDB::bind_method(D_METHOD("get_targets"), &BattleNative::get_targets);
+ 	ClassDB::bind_method(D_METHOD("get_max_hp"), &BattleNative::get_max_hp);
+ 	ClassDB::bind_method(D_METHOD("get_squad_state"), &BattleNative::get_squad_state);
+ 	ClassDB::bind_method(D_METHOD("get_squad_goals"), &BattleNative::get_squad_goals);
+@@ -335,3 +337,18 @@ PackedVector2Array BattleNative::find_path(Vector2i start, Vector2i goal, bool f
+ 	}
+ 	return a;
+ }
++
++PackedInt32Array BattleNative::get_regions() const {
++	const std::vector<int> &r = battle.regions();
++	PackedInt32Array a;
++	a.resize(r.size());
++	for (size_t i = 0; i < r.size(); i++) a.set(i, r[i]);
++	return a;
++}
++
++PackedInt32Array BattleNative::get_targets() const {
++	PackedInt32Array a;
++	a.resize(battle.units.size());
++	for (size_t i = 0; i < battle.units.size(); i++) a.set(i, battle.units[i].target);
++	return a;
++}
+diff --git a/prototypes/09_strategy/native/godot/battle_native.h b/prototypes/09_strategy/native/godot/battle_native.h
+index 711926f..3b4b558 100644
+--- a/prototypes/09_strategy/native/godot/battle_native.h
++++ b/prototypes/09_strategy/native/godot/battle_native.h
+@@ -67,7 +67,9 @@ public:
+ 	PackedFloat32Array get_hp() const;
+ 	PackedByteArray get_alive() const;
+ 	PackedInt32Array get_effects() const;
+-	PackedInt32Array get_unit_info() const;        // ユニットごとに [陣営, 兵種, 部隊] の3つずつ（変わらない）
++	PackedInt32Array get_unit_info() const;
++	PackedInt32Array get_regions() const;
++	PackedInt32Array get_targets() const;        // ユニットごとに [陣営, 兵種, 部隊] の3つずつ（変わらない）
+ 	PackedFloat32Array get_max_hp() const;
+ 	PackedInt32Array get_squad_state() const;      // 部隊ごとに [生きているか, 隊長, 命令, 陣営] の4つずつ
+ 	PackedVector2Array get_squad_goals() const;
