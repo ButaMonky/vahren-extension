@@ -13,6 +13,9 @@ var _flat_spin: SpinBox
 var end_h := 20        # 坂・段々の終わりの高さ
 var steps := 4         # 段々の段の数
 var _end_spin: SpinBox
+var falloff := "flat"  # ブラシの効き方（HeightShapes.FALLOFFS）。四角・直線などの形では使わない
+var strength := 1.0    # 強さ 0.05〜1.0（上げる・下げる・平らに・なめらかに）
+var _float := {}       # なぞっている間の高さ（小数）。少しずつ変えても丸めで消えないように
 
 
 func _init() -> void:
@@ -41,6 +44,31 @@ func build_options(box: VBoxContainer) -> void:
 			mode = i
 			editor._select_tool(editor.tool_i))
 		methods.add_child(b)
+	if mode <= 3:
+		box.add_child(editor.make_label("ブラシの効き方"))
+		var fb := OptionButton.new()
+		for k in HeightShapes.FALLOFFS.size():
+			fb.add_item(HeightShapes.FALLOFF_NAMES[k])
+			if HeightShapes.FALLOFFS[k] == falloff:
+				fb.selected = k
+		fb.item_selected.connect(func(k: int) -> void: falloff = HeightShapes.FALLOFFS[k])
+		box.add_child(fb)
+		box.add_child(editor.make_label("強さ"))
+		var sr := HBoxContainer.new()
+		var sl := HSlider.new()
+		sl.min_value = 0.05
+		sl.max_value = 1.0
+		sl.step = 0.05
+		sl.value = strength
+		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var sv: Label = editor.make_label("%.2f" % strength)
+		sl.value_changed.connect(func(v: float) -> void:
+			strength = v
+			sv.text = "%.2f" % v)
+		sr.add_child(sl)
+		sr.add_child(sv)
+		box.add_child(sr)
+		box.add_child(editor.make_note("効き方は「ブラシ」の形のときだけ使います。なめらか・丸・とがりは、真ん中ほど強く、端ほど弱く効きます。強さを下げると、何度もなぞって少しずつ変えられます"))
 	if mode <= 1:
 		box.add_child(editor.make_label("1回に変える量"))
 		var sp: SpinBox = editor._spin(1, 20, amount)
@@ -120,6 +148,29 @@ func plan(a: Vector2i, b: Vector2i, list: Array[Vector2i]) -> Dictionary:
 	return HeightShapes.ramp(list, a, b, ha, end_h)
 
 
+func begin_stroke(c: Vector2i) -> void:
+	super(c)
+	_float = {}
+
+
+# ブラシの形（shape 0）のときの効き目。四角・直線・塗りつぶしは 1
+func weight_at(c: Vector2i) -> float:
+	if shape != 0:
+		return 1.0
+	return HeightShapes.brush_weight(falloff, c, editor._hover, editor.brush)
+
+
+# なぞっている間の小数の高さ
+func _current(c: Vector2i) -> float:
+	return float(_float.get(c, float(editor.map.h_at(c))))
+
+
+func _put(c: Vector2i, f: float) -> void:
+	f = clampf(f, 0.0, 255.0)
+	_float[c] = f
+	editor.set_cell(c, "", roundi(f), -1)
+
+
 func repeat_interval() -> float:
 	return 0.09 if mode <= 1 else 0.0
 
@@ -128,23 +179,36 @@ func apply(cells: Array[Vector2i]) -> void:
 	var m = editor.map
 	match mode:
 		0, 1:
-			var d := amount if mode == 0 else -amount
+			var d := float(amount if mode == 0 else -amount)
 			for c in cells:
-				editor.set_cell(c, "", clampi(m.h_at(c) + d, 0, 255), -1)
+				_put(c, _current(c) + d * strength * weight_at(c))
 		2:
 			for c in cells:
-				editor.set_cell(c, "", _flat_h, -1)
+				_put(c, lerpf(_current(c), float(_flat_h), strength * weight_at(c)))
 		3:
-			# まわり8マスとの平均に少し近づける
+			# まわり8マスとの平均に少し近づける（強さ 1・平らなら半分だけ近づける）
 			var next := {}
 			for c in cells:
-				next[c] = _smoothed(c)
+				next[c] = _smoothed_f(c, 0.5 * strength * weight_at(c))
 			for c in next:
-				editor.set_cell(c, "", next[c], -1)
+				_put(c, next[c])
 		4, 5:
 			var next := planned()
 			for c in next:
 				editor.set_cell(c, "", next[c], -1)
+
+
+# なめらかにした高さ（小数）。k はどれだけ平均に近づけるか
+func _smoothed_f(c: Vector2i, k: float) -> float:
+	var sum := 0
+	var count := 0
+	for y in range(-1, 2):
+		for x in range(-1, 2):
+			var n := c + Vector2i(x, y)
+			if editor.map.in_bounds(n):
+				sum += editor.map.h_at(n)
+				count += 1
+	return lerpf(_current(c), float(sum) / count, k)
 
 
 # 同じ計算を下見と確定に使い、複数マスはすべて計算した後に書き込む。

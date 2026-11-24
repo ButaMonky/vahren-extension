@@ -1,4 +1,5 @@
-# 高さの道具の「坂を引く」「段々を引く」の計算（TASK-011）。画面を使わない。
+# 高さの道具の計算。画面を使わない。
+#   「坂を引く」「段々を引く」（TASK-011）、ブラシの効き方の曲線（TASK-032）
 #   どちらも、始めのマス a から終わりのマス b へ向かう向きに、各マスの位置を 0〜1（t）に直して高さを決める。
 #   t = (c - a)・(b - a) / |b - a|²（0〜1 に切り詰める）。a と b が同じマスなら t = 0
 extends RefCounted
@@ -39,3 +40,26 @@ static func max_step_within(next: Dictionary) -> int:
 			if next.has(n):
 				worst = maxi(worst, absi(int(next[c]) - int(next[n])))
 	return worst
+
+
+# ---- ブラシの効き方の曲線（TASK-032） ----
+const FALLOFFS := ["flat", "smooth", "sphere", "sharp"]
+const FALLOFF_NAMES := ["平ら（どこも同じ）", "なめらか", "丸", "とがり"]
+
+
+# 真ん中からの距離 d（0 = 真ん中、1 = ブラシの外の端）での効き目 0〜1
+static func falloff_weight(kind: String, d: float) -> float:
+	var x := clampf(d, 0.0, 1.0)
+	match kind:
+		"smooth":
+			return 0.5 + 0.5 * cos(PI * x)
+		"sphere":
+			return sqrt(maxf(0.0, 1.0 - x * x))
+		"sharp":
+			return (1.0 - x) * (1.0 - x)
+	return 1.0
+
+
+# ブラシの真ん中 center・大きさ radius（エディターの brush）でのマス c の効き目
+static func brush_weight(kind: String, c: Vector2i, center: Vector2i, radius: int) -> float:
+	return falloff_weight(kind, Vector2(c - center).length() / float(radius + 1))
