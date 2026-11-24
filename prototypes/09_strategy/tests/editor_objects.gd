@@ -66,7 +66,7 @@ func _initialize() -> void:
 	ed._apply_zoom()
 	for k in 15:
 		await process_frame
-	root.get_viewport().get_texture().get_image().save_png("/tmp/editor_objects.png")
+	root.get_viewport().get_texture().get_image().save_png("user://editor_objects.png")
 	# テスト用の世界を片付ける
 	var d := ProjectSettings.globalize_path("res://library/テスト用")
 	for f in ["library.json", "atlas.png"]:

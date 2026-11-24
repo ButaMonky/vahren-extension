@@ -27,7 +27,7 @@ func _initialize() -> void:
 	ed._apply_zoom()
 	for k in 20:
 		await process_frame
-	root.get_viewport().get_texture().get_image().save_png("/tmp/gimmick_editor.png")
+	root.get_viewport().get_texture().get_image().save_png("user://gimmick_editor.png")
 	# 止めると地図が戻るか
 	tool.stop()
 	await process_frame
