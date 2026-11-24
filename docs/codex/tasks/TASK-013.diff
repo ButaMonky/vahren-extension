@@ -1,0 +1,397 @@
+diff --git a/prototypes/09_strategy/scripts/battle_map.gd b/prototypes/09_strategy/scripts/battle_map.gd
+index 0e0fb2a..0f35d67 100644
+--- a/prototypes/09_strategy/scripts/battle_map.gd
++++ b/prototypes/09_strategy/scripts/battle_map.gd
+@@ -5,6 +5,9 @@ extends RefCounted
+ var width := 0
+ var height := 0
+ var name := ""
++var world := ""                      # どの世界の素材を主に使うか（素材ライブラリの世界の名前。空なら決めない）
++var weather := ""                    # 既定の天気（data/strategy/rules.json の weathers の id。空なら天気なし）
++var bgm := ""                        # 戦闘の曲の合図（data/audio の cues の名前。空なら自動で選ぶ）
+ var terrain: Array[String] = []      # マスごとの地形ID
+ var heights := PackedInt32Array()    # マスごとの高さ（0〜255）
+ var edge := PackedByteArray()        # マスごとの「岸の形」 0=自動（登れる差ならなだらか） 1=段差を残す
+@@ -39,6 +42,9 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
+ 	if int(m.get("version", 0)) > VERSION:
+ 		push_error("新しすぎる地図ファイルです（version %d）" % int(m["version"]))
+ 	name = String(m.get("name", ""))
++	world = String(m.get("world", ""))
++	weather = String(m.get("weather", ""))
++	bgm = String(m.get("bgm", ""))
+ 	gimmick_scripts = m.gimmick_scripts.duplicate(true) if m.get("gimmick_scripts") is Dictionary else {}
+ 	terrain_overrides = m.terrain_overrides.duplicate(true) if m.get("terrain_overrides") is Dictionary else {}
+ 	if m.get("terrain_scripts") is Dictionary:   # 古い小さな言語は上書きに直す
+@@ -523,6 +529,9 @@ func to_dict(ground: Array = terrain, levels: PackedInt32Array = heights, edges:
+ 	var result := {"format": FORMAT, "version": VERSION, "name": name, "size": [width, height],
+ 		"terrain_palette": pal_out, "terrain": t_rows, "height": h_rows, "edge": e_rows,
+ 		"objects": objs, "points": pts, "areas": ars, "zones": zs, "deploy": ds, "gimmicks": gimmicks}
++	for k in ["world", "weather", "bgm"]:
++		if String(get(k)) != "":
++			result[k] = String(get(k))
+ 	if not gimmick_scripts.is_empty():
+ 		result["gimmick_scripts"] = gimmick_scripts.duplicate(true)
+ 	if not terrain_overrides.is_empty():
+@@ -532,7 +541,7 @@ func to_dict(ground: Array = terrain, levels: PackedInt32Array = heights, edges:
+ 
+ # 地図ファイルの文字（行ごとに1行で、人が読みやすい形）
+ static func dict_to_text(m: Dictionary) -> String:
+-	var keys := ["format", "version", "name", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts"]
++	var keys := ["format", "version", "name", "world", "weather", "bgm", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts"]
+ 	var parts: Array[String] = []
+ 	for k in keys:
+ 		if not m.has(k):
+diff --git a/prototypes/09_strategy/scripts/data_loader.gd b/prototypes/09_strategy/scripts/data_loader.gd
+index 11f050b..83f698c 100644
+--- a/prototypes/09_strategy/scripts/data_loader.gd
++++ b/prototypes/09_strategy/scripts/data_loader.gd
+@@ -53,6 +53,9 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
+ 		map_data = load_json("res://data/" + String(stage["map"]))
+ 	# マップギミックの台本：地図ファイルの "gimmicks" に data フォルダからの相対パスで並べる
+ 	var gimmicks: Array = load_gimmicks(map_data.get("gimmicks", []), map_data.get("gimmick_scripts", {})) + load_gimmicks(stage.get("extra_gimmicks", []))
++	# 地図の既定の天気（戦闘の設定に "weather" があれば、そちらを使う。戦略画面の戦闘は天気を自分で決めて渡す）
++	if not stage.has("weather") and String(map_data.get("weather", "")) != "":
++		gimmicks += load_gimmicks(weather_gimmicks(String(map_data["weather"])))
+ 	return {
+ 		"gimmicks": gimmicks,
+ 		"rules": load_json("res://data/rules.json"),
+@@ -74,3 +77,11 @@ static func load_gimmicks(paths: Array, embedded: Dictionary = {}) -> Array:
+ 		if gd != null:
+ 			out.append(gd)
+ 	return out
++
++
++# 天気の id から、その天気のマップギミックの台本（data フォルダからの相対パス）の一覧
++static func weather_gimmicks(id: String) -> Array:
++	var rules = load_json("res://data/strategy/rules.json")
++	if not rules is Dictionary:
++		return []
++	return rules.get("weathers", {}).get(id, {}).get("gimmicks", [])
+diff --git a/prototypes/09_strategy/scripts/editor/editor_main.gd b/prototypes/09_strategy/scripts/editor/editor_main.gd
+index c854b54..38dedba 100644
+--- a/prototypes/09_strategy/scripts/editor/editor_main.gd
++++ b/prototypes/09_strategy/scripts/editor/editor_main.gd
+@@ -41,7 +41,7 @@ const TEAM_COLORS := [Color("#5b9bff"), Color("#ff6a5e")]
+ const ZOOMS := [1, 2, 3, 4]
+ const UNDO_MAX := 200
+ const PANEL_W := 280
+-const PANELS := [preload("res://scripts/editor/panel_terrain_types.gd"), preload("res://scripts/editor/panel_effects.gd")]
++const PANELS := [preload("res://scripts/editor/panel_map.gd"), preload("res://scripts/editor/panel_terrain_types.gd"), preload("res://scripts/editor/panel_effects.gd")]
+ 
+ var data := {}
+ var tileset: TilesetRes
+@@ -276,7 +276,11 @@ func _save(path: String) -> void:
+ 	files.remember(path)
+ 	dirty = false
+ 	_update_title()
+-	_message("保存しました：%s" % path)
++	var probs: Array = preload("res://scripts/map_check.gd").run(map)
++	if probs.is_empty():
++		_message("保存しました：%s" % path)
++	else:
++		_message("保存しました：%s（地図の検査で注意が %d 件。データ →「この地図」で確かめられます）" % [path, probs.size()])
+ 
+ 
+ # 未保存の編集内容を独立した戦闘窓に渡す。読み終わった一時地図は子側で片付ける。
+diff --git a/prototypes/09_strategy/scripts/editor/panel_map.gd b/prototypes/09_strategy/scripts/editor/panel_map.gd
+new file mode 100644
+index 0000000..818ce9f
+--- /dev/null
++++ b/prototypes/09_strategy/scripts/editor/panel_map.gd
+@@ -0,0 +1,150 @@
++# エディターの「データ」の窓の「この地図」タブ（TASK-013）。
++#   地図の名前・世界・既定の天気・戦闘の曲の合図を決め、大きさを変え、地図を検査する。
++#   設定の変更は editor.push_custom で記録するので、元に戻す・やり直しができる。
++#   検査（scripts/map_check.gd）は、保存したときにも自動で行い、注意があれば知らせる。
++extends "res://scripts/editor/editor_panel.gd"
++
++const MapCheck := preload("res://scripts/map_check.gd")
++const Library := preload("res://scripts/library.gd")
++const SETTINGS := ["name", "world", "weather", "bgm"]
++const CUE_RULE := "^[a-z][a-z0-9_]*$"
++
++var results: Array = []          # 最後に検査した結果
++var _box: VBoxContainer
++
++
++func _init() -> void:
++	title = "この地図"
++
++
++# 天気の一覧 {id: 名前}（data/strategy/rules.json の weathers）
++func weathers() -> Dictionary:
++	var out := {}
++	var rules = JSON.parse_string(FileAccess.get_file_as_string("res://data/strategy/rules.json"))
++	if rules is Dictionary:
++		for id in rules.get("weathers", {}):
++			out[String(id)] = String(rules["weathers"][id].get("name", id))
++	return out
++
++
++func get_setting(key: String) -> String:
++	return String(editor.map.get(key))
++
++
++# 設定を変える。だめなときは理由の文字列を返し、何も変えない
++func set_setting(key: String, value) -> String:
++	if not SETTINGS.has(key):
++		return "変えられない項目です：%s" % key
++	var v := String(value).strip_edges()
++	match key:
++		"name":
++			if v == "":
++				return "名前が空です"
++		"world":
++			if v != "" and not Library.worlds().has(v):
++				return "素材ライブラリに「%s」という世界はありません" % v
++		"weather":
++			if v != "" and not weathers().has(v):
++				return "「%s」という天気はありません" % v
++		"bgm":
++			if v != "" and RegEx.create_from_string(CUE_RULE).search(v) == null:
++				return "曲の合図の名前は英小文字で始め、英小文字・数字・_ だけにしてください"
++	var before := get_setting(key)
++	if before == v:
++		return ""
++	_apply(key, v)
++	editor.push_custom("地図の設定（%s）" % key, _apply.bind(key, before), _apply.bind(key, v))
++	return ""
++
++
++func _apply(key: String, v: String) -> void:
++	editor.map.set(key, v)
++	editor.dirty = true
++	editor._update_title()
++	_refresh()
++
++
++func run_check() -> Array:
++	results = MapCheck.run(editor.map)
++	_refresh()
++	return results
++
++
++# 結果の場所へ画面を動かす
++func focus(r: Dictionary) -> void:
++	var cells: Array = r.get("cells", [])
++	if cells.is_empty():
++		return
++	var c: Vector2i = cells[0]
++	editor.camera.position = editor.view.world(c.x + 0.5, c.y + 0.5, editor.map.h_at(c))
++
++
++# ---------- 画面 ----------
++func build(box: VBoxContainer) -> void:
++	_box = box
++	box.visibility_changed.connect(_refresh)
++	_refresh()
++
++
++func _refresh() -> void:
++	if _box == null or not is_instance_valid(_box):
++		return
++	for ch in _box.get_children():
++		ch.queue_free()
++	var m = editor.map
++	var grid := GridContainer.new()
++	grid.columns = 2
++	_box.add_child(grid)
++	grid.add_child(editor.make_label("名前"))
++	var ne := LineEdit.new()
++	ne.text = m.name
++	ne.custom_minimum_size = Vector2(320, 0)
++	ne.text_submitted.connect(func(v: String) -> void: _show(set_setting("name", v)))
++	grid.add_child(ne)
++	grid.add_child(editor.make_label("世界（素材）"))
++	var wb := OptionButton.new()
++	wb.add_item("（決めない）")
++	var ws := Library.worlds()
++	for w in ws:
++		wb.add_item(w)
++		if w == m.world:
++			wb.selected = wb.item_count - 1
++	wb.item_selected.connect(func(k: int) -> void: _show(set_setting("world", "" if k == 0 else ws[k - 1])))
++	grid.add_child(wb)
++	grid.add_child(editor.make_label("既定の天気"))
++	var hb := OptionButton.new()
++	hb.add_item("（なし）")
++	var wt := weathers()
++	var wids: Array = wt.keys()
++	for id in wids:
++		hb.add_item("%s（%s）" % [wt[id], id])
++		if id == m.weather:
++			hb.selected = hb.item_count - 1
++	hb.item_selected.connect(func(k: int) -> void: _show(set_setting("weather", "" if k == 0 else wids[k - 1])))
++	grid.add_child(hb)
++	grid.add_child(editor.make_label("戦闘の曲の合図"))
++	var be := LineEdit.new()
++	be.text = m.bgm
++	be.placeholder_text = "空なら自動（battle_field など）"
++	be.text_submitted.connect(func(v: String) -> void: _show(set_setting("bgm", v)))
++	grid.add_child(be)
++	grid.add_child(editor.make_label("大きさ"))
++	var sr := HBoxContainer.new()
++	sr.add_child(editor.make_label("%d × %d マス" % [m.width, m.height]))
++	sr.add_child(editor._button("大きさを変える", func() -> void: preload("res://scripts/editor/resize_map.gd").ask(editor)))
++	grid.add_child(sr)
++	_box.add_child(editor.make_note("天気は、戦略画面から始めた戦闘では戦略画面の天気が使われます。曲の合図は、その名前の曲が設定に無ければ自動で選びます"))
++	_box.add_child(editor._button("地図を検査する", func() -> void: run_check()))
++	if results.is_empty():
++		_box.add_child(editor.make_note("検査の結果：まだ検査していないか、問題はありません"))
++	for r in results:
++		var b := Button.new()
++		b.text = ("✖ " if r["level"] == "error" else "⚠ ") + String(r["message"])
++		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
++		b.pressed.connect(focus.bind(r))
++		_box.add_child(b)
++
++
++func _show(msg: String) -> void:
++	if msg != "":
++		editor._message(msg)
+diff --git a/prototypes/09_strategy/scripts/main.gd b/prototypes/09_strategy/scripts/main.gd
+index 37f3e8f..36683d4 100644
+--- a/prototypes/09_strategy/scripts/main.gd
++++ b/prototypes/09_strategy/scripts/main.gd
+@@ -141,7 +141,11 @@ func _ready() -> void:
+ 		if String(s["leader"]) == "boss":
+ 			boss = true
+ 	var castle := String(data["stage"]["map"]).contains("castle")
+-	Audio.cue("battle_boss" if boss and Audio.cues.has("battle_boss") else ("battle_castle" if castle else "battle_field"), {"sync": "now", "fade": 1.0})
++	var cue := "battle_boss" if boss and Audio.cues.has("battle_boss") else ("battle_castle" if castle else "battle_field")
++	var map_bgm := String(data["map"].get("bgm", ""))
++	if map_bgm != "" and Audio.cues.has(map_bgm):   # 地図で曲を決めていれば、それを使う
++		cue = map_bgm
++	Audio.cue(cue, {"sync": "now", "fade": 1.0})
+ 	_apply_zoom()
+ 
+ 
+diff --git a/prototypes/09_strategy/scripts/map_check.gd b/prototypes/09_strategy/scripts/map_check.gd
+new file mode 100644
+index 0000000..1716bb2
+--- /dev/null
++++ b/prototypes/09_strategy/scripts/map_check.gd
+@@ -0,0 +1,110 @@
++# 地図の検査（TASK-013）。保存の前や「検査する」ボタンで、遊べない作りになっていないかを調べる。
++#   歩きのユニットで考える（飛ぶユニットはどこへでも行ける）。歩けるマス＝通れる地形か足場の物の上で、通れない物が無い所。
++#   となりへ進めるかは BattleMap.can_step（段差が max_step 以下）と同じ決まり。斜めは上下左右がどちらも進めるときだけなので、上下左右だけ調べれば十分。
++#   結果は {"level": "error"（遊べない）/ "warn"（たぶん間違い）, "kind", "message", "cells": [Vector2i…]} の配列。
++extends RefCounted
++
++const MIN_ISLAND := 4      # これより小さい「つながらない場所」は知らせない（柱の上などのため）
++const DIRS4: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
++
++
++# 歩いてつながっている所ごとの番号（歩けないマスは -1）。番号は左上から見つけた順に 0, 1, 2 …
++static func regions(map) -> PackedInt32Array:
++	var n: int = map.width * map.height
++	var out := PackedInt32Array()
++	out.resize(n)
++	out.fill(-1)
++	var next := 0
++	for i in n:
++		var c := Vector2i(i % map.width, i / map.width)
++		if out[i] != -1 or not map._open(c):
++			continue
++		out[i] = next
++		var queue: Array[Vector2i] = [c]
++		var head := 0
++		while head < queue.size():
++			var a: Vector2i = queue[head]
++			head += 1
++			for d in DIRS4:
++				var b: Vector2i = a + d
++				if not map.in_bounds(b):
++					continue
++				var j: int = map.idx(b)
++				if out[j] != -1:
++					continue
++				# 行き来できるときだけつなぐ（段差は向きによらないが、念のため両方見る）
++				if map.can_step(a, b, "foot") and map.can_step(b, a, "foot"):
++					out[j] = next
++					queue.append(b)
++		next += 1
++	return out
++
++
++static func _deploy_cells(map, d: Dictionary) -> Array[Vector2i]:
++	var out: Array[Vector2i] = []
++	var r: Rect2i = d["rect"]
++	for y in range(r.position.y, r.end.y):
++		for x in range(r.position.x, r.end.x):
++			var c := Vector2i(x, y)
++			if map.in_bounds(c):
++				out.append(c)
++	return out
++
++
++static func run(map) -> Array:
++	var out: Array = []
++	var reg := regions(map)
++	var attack := {}
++	var defend := {}
++	var used := {}
++	var has_side := false
++	for d in map.deploy:
++		var cells := _deploy_cells(map, d)
++		var open_cells: Array[Vector2i] = []
++		for c in cells:
++			var k: int = reg[map.idx(c)]
++			if k >= 0:
++				open_cells.append(c)
++				used[k] = true
++				if d["role"] == "attack":
++					attack[k] = true
++				elif d["role"] == "defend":
++					defend[k] = true
++		if d["role"] in ["attack", "defend"]:
++			has_side = true
++		if open_cells.is_empty():
++			out.append({"level": "error", "kind": "deploy_blocked", "cells": cells,
++				"message": "配置区域「%s」に歩けるマスがありません" % String(d["name"])})
++	if not has_side:
++		out.append({"level": "warn", "kind": "no_deploy", "cells": [],
++			"message": "攻め側・守り側の配置区域がありません（戦闘で部隊を置けません）"})
++	if not attack.is_empty() and not defend.is_empty():
++		var meet := false
++		for k in attack:
++			if defend.has(k):
++				meet = true
++		if not meet:
++			out.append({"level": "warn", "kind": "sides_apart", "cells": [],
++				"message": "攻め側の配置区域から守り側の配置区域へ歩いて行けません（近接の部隊が戦えません）"})
++	if not used.is_empty():
++		var sizes := {}
++		var first := {}
++		for i in reg.size():
++			var k: int = reg[i]
++			if k < 0 or used.has(k):
++				continue
++			sizes[k] = int(sizes.get(k, 0)) + 1
++			if not first.has(k):
++				first[k] = Vector2i(i % map.width, i / map.width)
++		var keys: Array = sizes.keys()
++		keys.sort()
++		for k in keys:
++			if sizes[k] < MIN_ISLAND:
++				continue
++			var cells: Array[Vector2i] = []
++			for i in reg.size():
++				if reg[i] == k:
++					cells.append(Vector2i(i % map.width, i / map.width))
++			out.append({"level": "warn", "kind": "island", "cells": cells,
++				"message": "どの配置区域からも歩いて行けない場所があります（%d マス。(%d, %d) のあたり）" % [sizes[k], first[k].x, first[k].y]})
++	return out
+diff --git a/prototypes/09_strategy/scripts/strategy/strategy_battle.gd b/prototypes/09_strategy/scripts/strategy/strategy_battle.gd
+index a2cd077..5436bdd 100644
+--- a/prototypes/09_strategy/scripts/strategy/strategy_battle.gd
++++ b/prototypes/09_strategy/scripts/strategy/strategy_battle.gd
+@@ -50,7 +50,7 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
+ 	sides[str(1 - att_team)] = {"role": "defend"}
+ 	return {
+ 		"id": "strategy_battle", "name": "%s の戦い（%s・%s）" % [to["name"], core.season()["name"], core.weather_name(w)],
+-		"map": map_path, "sides": sides, "squads": squads, "extra_gimmicks": extra,
++		"map": map_path, "sides": sides, "squads": squads, "extra_gimmicks": extra, "weather": w,
+ 		"_owners": owners, "_attack_team": att_team, "_seed": int(a["seed"]),
+ 	}
+ 

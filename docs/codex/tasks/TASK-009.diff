@@ -1,0 +1,682 @@
+diff --git a/prototypes/09_strategy/scripts/data_loader.gd b/prototypes/09_strategy/scripts/data_loader.gd
+index 05e8e1c..11f050b 100644
+--- a/prototypes/09_strategy/scripts/data_loader.gd
++++ b/prototypes/09_strategy/scripts/data_loader.gd
+@@ -63,7 +63,7 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
+ 		"move_types": EffectData.move_types(load_json("res://data/move_types.json")),
+ 		"stage": stage,
+ 		"map": map_data,
+-		"tileset": load_json("res://data/tileset.json"),
++		"tileset": Library.tileset_with_tiles(load_json("res://data/tileset.json")),
+ 	}
+ 
+ 
+diff --git a/prototypes/09_strategy/scripts/editor/editor_main.gd b/prototypes/09_strategy/scripts/editor/editor_main.gd
+index 7ef4955..c854b54 100644
+--- a/prototypes/09_strategy/scripts/editor/editor_main.gd
++++ b/prototypes/09_strategy/scripts/editor/editor_main.gd
+@@ -125,7 +125,7 @@ func _ready() -> void:
+ 		"units": DataLoader.load_json("res://data/units.json"),
+ 		"objects": Library.load_objects(),
+ 		"effects": EffectData.effects_v2(DataLoader.load_json("res://data/effects.json")),
+-		"tileset": DataLoader.load_json("res://data/tileset.json"),
++		"tileset": Library.tileset_with_tiles(DataLoader.load_json("res://data/tileset.json")),
+ 	}
+ 	tileset = TilesetRes.new()
+ 	tileset.setup(data["tileset"])
+@@ -219,6 +219,15 @@ func _load_map(m: Dictionary) -> void:
+ 	view.minimap = minimap
+ 
+ 
++# 素材ライブラリの地形タイルが変わったら、タイルを読み直して描き直す（元に戻すの記録は変えない）
++func reload_tileset() -> void:
++	data["tileset"] = Library.tileset_with_tiles(DataLoader.load_json("res://data/tileset.json"))
++	tileset = TilesetRes.new()
++	tileset.setup(data["tileset"])
++	if map != null:
++		_load_map(map.to_dict())
++
++
+ # 地図全体の交換を一回で元に戻せるようにする。
+ func replace_map(d: Dictionary, record := true) -> void:
+ 	if record:
+diff --git a/prototypes/09_strategy/scripts/editor/tile_library.gd b/prototypes/09_strategy/scripts/editor/tile_library.gd
+new file mode 100644
+index 0000000..0eafafc
+--- /dev/null
++++ b/prototypes/09_strategy/scripts/editor/tile_library.gd
+@@ -0,0 +1,150 @@
++# 素材ライブラリの地形タイルを足す・変える・消す（エディターの「素材」道具の「地形タイル」から使う）。
++#   library/<世界>/tiles/<id>.png に絵を、library.json の "tiles" に性質を書く。
++#   どれも、だめなときは理由の文字列を返して何も変えない（うまくいけば ""）。
++extends RefCounted
++
++const Library := preload("res://scripts/library.gd")
++const TileSheet := preload("res://scripts/tile_sheet.gd")
++const ID_RULE := "^[a-z][a-z0-9_]*$"
++const FIELDS := ["name", "liquid", "fall", "above", "terrains"]
++
++
++static func dir_of(world: String) -> String:
++	return "%s/%s" % [Library.root_dir(), world]
++
++
++static func load_lib(world: String) -> Dictionary:
++	var lib := Library.load_world(world)
++	if lib.is_empty():
++		lib = {"format": "vahren-library", "version": 1, "world": world, "objects": {}, "anims": {}, "sounds": {}}
++	if not lib.get("tiles") is Dictionary:
++		lib["tiles"] = {}
++	return lib
++
++
++static func tiles_of(world: String) -> Dictionary:
++	return load_lib(world)["tiles"]
++
++
++# 絵を足す（同じ id があれば絵と性質を置き換える）。絵は check に通ったものだけ
++static func add_image(world: String, id: String, img: Image, props: Dictionary = {}) -> String:
++	var re := RegEx.create_from_string(ID_RULE)
++	if re.search(id) == null:
++		return "名前は英小文字で始め、英小文字・数字・_ だけにしてください"
++	var problems := TileSheet.check(img)
++	if not problems.is_empty():
++		return "取り込めません：" + "／".join(PackedStringArray(problems))
++	var lib := load_lib(world)
++	var dir := ProjectSettings.globalize_path(dir_of(world))
++	DirAccess.make_dir_recursive_absolute(dir + "/tiles")
++	var rgba := img.duplicate() as Image
++	rgba.convert(Image.FORMAT_RGBA8)
++	if rgba.save_png("%s/tiles/%s.png" % [dir, id]) != OK:
++		return "絵を保存できませんでした"
++	var old: Dictionary = lib["tiles"].get(id, {})
++	var t := {"name": String(props.get("name", old.get("name", id))), "image": "tiles/%s.png" % id,
++		"liquid": bool(props.get("liquid", old.get("liquid", false))),
++		"fall": props.get("fall", TileSheet.fall_colors(rgba))}
++	for k in ["above", "terrains"]:
++		if props.has(k):
++			t[k] = props[k]
++		elif old.has(k):
++			t[k] = old[k]
++	lib["tiles"][id] = t
++	return _write(world, lib)
++
++
++# PNG のファイルを取り込む
++static func import_png(world: String, id: String, path: String, props: Dictionary = {}) -> String:
++	var real := ProjectSettings.globalize_path(path) if path.begins_with("res://") or path.begins_with("user://") else path
++	var img := Image.load_from_file(real) if FileAccess.file_exists(path) or FileAccess.file_exists(real) else null
++	if img == null or img.is_empty():
++		return "画像が読めません：%s" % path
++	return add_image(world, id, img, props)
++
++
++static func set_field(world: String, id: String, key: String, value) -> String:
++	var lib := load_lib(world)
++	if not lib["tiles"].has(id):
++		return "「%s」はありません" % id
++	if not FIELDS.has(key):
++		return "変えられない項目です：%s" % key
++	var t: Dictionary = lib["tiles"][id]
++	match key:
++		"name":
++			var s := String(value).strip_edges()
++			if s == "":
++				return "名前が空です"
++			t["name"] = s
++		"liquid":
++			t["liquid"] = bool(value)
++		"fall":
++			if not value is Array or value.size() != 2:
++				return "落ちる色は [上, 下] の 2 つです"
++			t["fall"] = ["#" + Color(value[0]).to_html(false), "#" + Color(value[1]).to_html(false)]
++		"above":
++			var s := String(value).strip_edges()
++			if s == id:
++				return "自分の上には置けません"
++			if s == "":
++				t.erase("above")
++			else:
++				t["above"] = s
++		"terrains":
++			if not value is Array:
++				return "地形の名前の一覧にしてください"
++			var list: Array = []
++			for v in value:
++				var s := String(v).strip_edges()
++				if s != "" and not list.has(s):
++					list.append(s)
++			list.sort()
++			if list.is_empty():
++				t.erase("terrains")
++			else:
++				t["terrains"] = list
++	return _write(world, lib)
++
++
++static func remove(world: String, id: String) -> String:
++	var lib := load_lib(world)
++	if not lib["tiles"].has(id):
++		return "「%s」はありません" % id
++	var file := "%s/%s" % [dir_of(world), String(lib["tiles"][id]["image"])]
++	lib["tiles"].erase(id)
++	var err := _write(world, lib)
++	if err == "":
++		DirAccess.remove_absolute(ProjectSettings.globalize_path(file))
++	return err
++
++
++static func _write(world: String, lib: Dictionary) -> String:
++	var dir := ProjectSettings.globalize_path(dir_of(world))
++	DirAccess.make_dir_recursive_absolute(dir)
++	# tiles は id の文字の順に並べる
++	var ids: Array = (lib["tiles"] as Dictionary).keys()
++	ids.sort()
++	var sorted := {}
++	for id in ids:
++		sorted[id] = lib["tiles"][id]
++	lib["tiles"] = sorted
++	var f := FileAccess.open(dir + "/library.json", FileAccess.WRITE)
++	if f == null:
++		return "library.json を書けませんでした"
++	f.store_string(to_text(lib))
++	f.close()
++	return ""
++
++
++static func to_text(lib: Dictionary) -> String:
++	var parts: Array[String] = []
++	for k in lib:
++		var v = lib[k]
++		if k in ["objects", "anims", "sounds", "tiles"] and v is Dictionary:
++			var rows: Array[String] = []
++			for kk in v:
++				rows.append('  "%s": %s' % [kk, JSON.stringify(v[kk])])
++			parts.append(' "%s": {\n%s\n }' % [k, ",\n".join(rows)])
++		else:
++			parts.append(' "%s": %s' % [k, JSON.stringify(v)])
++	return "{\n" + ",\n".join(parts) + "\n}\n"
+diff --git a/prototypes/09_strategy/scripts/editor/tool_assets.gd b/prototypes/09_strategy/scripts/editor/tool_assets.gd
+index d926173..2f48062 100644
+--- a/prototypes/09_strategy/scripts/editor/tool_assets.gd
++++ b/prototypes/09_strategy/scripts/editor/tool_assets.gd
+@@ -3,15 +3,21 @@
+ #   物の画像：取り込むと、その世界のアトラス（1枚の大きな画像）に詰め直す。名前・分類・足元・通れるか・足場・高さを決める
+ #   コマ送りの絵：横に並んだ連続画像（pixelfx などで作ったもの）。コマ数と速さを決める。マップギミックの「コマ送りの絵」で使える
+ #   音：wav / ogg。マップギミックの「音」で使える
++#   地形タイル：16 枚形式の PNG を取り込む。間違いを調べ、境目の見本を出す（TASK-009）
+ extends "res://scripts/editor/editor_tool.gd"
+ 
+ const Library := preload("res://scripts/library.gd")
+ const TilesetRes := preload("res://scripts/tileset.gd")
++const TileLibrary := preload("res://scripts/editor/tile_library.gd")
++const TileSheet := preload("res://scripts/tile_sheet.gd")
+ 
+ var world := "共通"
+-var tab := 0                    # 0 物 1 コマ送りの絵 2 音
++var tab := 0                    # 0 物 1 コマ送りの絵 2 音 3 地形タイル
+ var selected := ""
+ var _box: VBoxContainer
++# 地形タイル（見本の下の地形）
++var preview_under := "grass"
++var last_message := ""
+ 
+ 
+ func _init() -> void:
+@@ -74,9 +80,9 @@ func build_options(box: VBoxContainer) -> void:
+ 	box.add_child(nr)
+ 	var tb := HBoxContainer.new()
+ 	var g := ButtonGroup.new()
+-	for i in 3:
++	for i in 4:
+ 		var b := Button.new()
+-		b.text = ["物の画像", "コマ送り", "音"][i]
++		b.text = ["物の画像", "コマ送り", "音", "地形タイル"][i]
+ 		b.toggle_mode = true
+ 		b.button_group = g
+ 		b.button_pressed = i == tab
+@@ -106,6 +112,8 @@ func build_options(box: VBoxContainer) -> void:
+ 					_save(lib, [])
+ 					editor._select_tool(editor.tool_i)))
+ 				box.add_child(r)
++		3:
++			_tile_tab(box)
+ 
+ 
+ func _ask_files(filters: Array, cb: Callable) -> void:
+@@ -345,17 +353,7 @@ func _save(lib: Dictionary, fresh: Array) -> void:
+ 
+ 
+ static func _to_text(lib: Dictionary) -> String:
+-	var parts: Array[String] = []
+-	for k in lib:
+-		var v = lib[k]
+-		if k in ["objects", "anims", "sounds"] and v is Dictionary:
+-			var rows: Array[String] = []
+-			for kk in v:
+-				rows.append('  "%s": %s' % [kk, JSON.stringify(v[kk])])
+-			parts.append(' "%s": {\n%s\n }' % [k, ",\n".join(rows)])
+-		else:
+-			parts.append(' "%s": %s' % [k, JSON.stringify(v)])
+-	return "{\n" + ",\n".join(parts) + "\n}\n"
++	return TileLibrary.to_text(lib)
+ 
+ 
+ # ---------- コマ送りの絵 ----------
+@@ -423,3 +421,158 @@ func _import_sounds(paths: PackedStringArray) -> void:
+ 		lib["sounds"][id] = {"name": p.get_file().get_basename(), "file": file}
+ 	_save(lib, [])
+ 	editor._select_tool(editor.tool_i)
++
++
++# ---------- 地形タイル ----------
++func _tile_tab(box: VBoxContainer) -> void:
++	box.add_child(editor.make_note("地形タイルは 16 枚形式（横 4 × 縦 4 枚、1 枚 32×16、全体 128×64）の PNG です。地形の種類と同じ名前にすると、その地形をこの絵で描きます"))
++	box.add_child(editor._button("＋ 16 枚形式の PNG を取り込む", func() -> void:
++		_ask_files(["*.png ; PNG 画像"], func(ps: PackedStringArray) -> void:
++			for p in ps:
++				_show(import_tile(p))
++			editor._select_tool(editor.tool_i))))
++	if last_message != "":
++		box.add_child(editor.make_note(last_message))
++	var tiles := TileLibrary.tiles_of(world)
++	box.add_child(editor.make_label("この世界の地形タイル（%d）" % tiles.size()))
++	var list := ItemList.new()
++	list.custom_minimum_size = Vector2(0, 120)
++	var ids: Array = tiles.keys()
++	for k in ids.size():
++		list.add_item("%s（%s）" % [tiles[ids[k]].get("name", ids[k]), ids[k]])
++		if ids[k] == selected:
++			list.select(k)
++	list.item_selected.connect(func(k: int) -> void:
++		selected = ids[k]
++		editor._select_tool(editor.tool_i))
++	box.add_child(list)
++	if selected == "" or not tiles.has(selected):
++		return
++	var t: Dictionary = tiles[selected]
++	var ne := LineEdit.new()
++	ne.text = String(t.get("name", selected))
++	ne.text_submitted.connect(func(v: String) -> void: _show(set_tile(selected, "name", v)))
++	box.add_child(editor.make_label("名前"))
++	box.add_child(ne)
++	var lq := CheckBox.new()
++	lq.text = "水面のように平らな液体（水・マグマなど）"
++	lq.button_pressed = bool(t.get("liquid", false))
++	lq.toggled.connect(func(v: bool) -> void: _show(set_tile(selected, "liquid", v)))
++	box.add_child(lq)
++	box.add_child(editor.make_label("重なり順（この層のすぐ上に置く）"))
++	var ab := OptionButton.new()
++	ab.add_item("いちばん上")
++	var layers: Array[String] = editor.tileset.layer_ids
++	for k in layers.size():
++		if layers[k] == selected:
++			continue
++		ab.add_item(layers[k])
++		if layers[k] == String(t.get("above", "")):
++			ab.selected = ab.item_count - 1
++	ab.item_selected.connect(func(k: int) -> void: _show(set_tile(selected, "above", "" if k == 0 else ab.get_item_text(k))))
++	box.add_child(ab)
++	box.add_child(editor.make_label("この絵で描く地形（, で区切る。同じ名前の地形は書かなくてよい）"))
++	var te := LineEdit.new()
++	te.text = ", ".join(PackedStringArray(t.get("terrains", [])))
++	te.text_submitted.connect(func(v: String) -> void: _show(set_tile(selected, "terrains", Array(v.split(",", false)))))
++	box.add_child(te)
++	var img := TilesetRes.load_png("%s/%s" % [TileLibrary.dir_of(world), String(t["image"])])
++	for p in TileSheet.check(img):
++		box.add_child(editor.make_note("⚠ " + p))
++	box.add_child(editor.make_label("並び（0〜15 番）"))
++	var tr := TextureRect.new()
++	tr.texture = ImageTexture.create_from_image(_scaled(img, 2))
++	tr.stretch_mode = TextureRect.STRETCH_KEEP
++	box.add_child(tr)
++	var ur := HBoxContainer.new()
++	ur.add_child(editor.make_label("境目の見本　下の地形"))
++	var ub := OptionButton.new()
++	for k in layers.size():
++		ub.add_item(layers[k])
++		if layers[k] == preview_under:
++			ub.selected = k
++	ub.item_selected.connect(func(k: int) -> void:
++		preview_under = layers[k]
++		editor._select_tool(editor.tool_i))
++	ur.add_child(ub)
++	box.add_child(ur)
++	var pv := TextureRect.new()
++	pv.texture = ImageTexture.create_from_image(_scaled(preview_image(selected), 2))
++	pv.stretch_mode = TextureRect.STRETCH_KEEP
++	box.add_child(pv)
++	box.add_child(editor._button("このタイルを消す", func() -> void:
++		_show(remove_tile(selected))
++		editor._select_tool(editor.tool_i)))
++
++
++func _scaled(img: Image, k: int) -> Image:
++	var c := img.duplicate() as Image
++	c.resize(img.get_width() * k, img.get_height() * k, Image.INTERPOLATE_NEAREST)
++	return c
++
++
++func _show(msg: String) -> void:
++	last_message = msg if msg != "" else "できました"
++	if msg != "":
++		editor._message(msg)
++
++
++# 取り込み（ファイル名から名前を作る）。うまくいけば "" で、そのタイルを選ぶ
++func import_tile(path: String, id: String = "") -> String:
++	if id == "":
++		id = tile_id_from(path)
++	var err := TileLibrary.import_png(world, id, path)
++	return _after_add(id, err)
++
++
++func set_tile(id: String, key: String, value) -> String:
++	var err := TileLibrary.set_field(world, id, key, value)
++	if err == "":
++		editor.reload_tileset()
++	return err
++
++
++func remove_tile(id: String) -> String:
++	var err := TileLibrary.remove(world, id)
++	if err == "":
++		if selected == id:
++			selected = ""
++		editor.reload_tileset()
++	return err
++
++
++func _after_add(id: String, err: String) -> String:
++	if err == "":
++		selected = id
++		editor.reload_tileset()
++	return err
++
++
++# ファイル名から、使える名前（英小文字・数字・_）を作る
++static func tile_id_from(path: String) -> String:
++	var base := path.get_file().get_basename().to_lower()
++	var out := ""
++	for ch in base:
++		if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") or ch == "_":
++			out += ch
++		else:
++			out += "_"
++	if out == "" or not (out[0] >= "a" and out[0] <= "z"):
++		out = "tile_" + out
++	return out
++
++
++# 境目の見本（下の地形は preview_under）
++func preview_image(id: String) -> Image:
++	var t: Dictionary = TileLibrary.tiles_of(world).get(id, {})
++	if t.is_empty():
++		return Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
++	var img := TilesetRes.load_png("%s/%s" % [TileLibrary.dir_of(world), String(t["image"])])
++	var under: Image = null
++	var k: int = editor.tileset.layer_ids.find(preview_under)
++	if k >= 0 and k < editor.tileset.layer_tiles.size():
++		var sheet := Image.create_empty(128, 64, false, Image.FORMAT_RGBA8)
++		for b in 16:
++			sheet.blit_rect(editor.tileset.layer_tiles[k][b], Rect2i(0, 0, 32, 16), Vector2i((b % 4) * 32, (b / 4) * 16))
++		under = sheet
++	return TileSheet.preview(img, under)
+diff --git a/prototypes/09_strategy/scripts/library.gd b/prototypes/09_strategy/scripts/library.gd
+index 87e65f1..6b0c93c 100644
+--- a/prototypes/09_strategy/scripts/library.gd
++++ b/prototypes/09_strategy/scripts/library.gd
+@@ -3,6 +3,7 @@
+ #   library/<世界>/library.json … 物・コマ送りの絵・音の一覧と性質
+ #   library/<世界>/atlas.png    … 物の絵を1枚に詰めた画像（アトラス）
+ #   library/<世界>/anims/ sounds/ … コマ送りの絵・音
++#   library/<世界>/tiles/<id>.png … 地形タイル（16 枚形式）。library.json の "tiles" に名前・液体か・重なり順など
+ # 物の id はライブラリ全体で1つ。同じ id があれば、後に読んだ世界のものが勝つ（共通 → 他の世界の順）。
+ extends RefCounted
+ 
+@@ -43,7 +44,7 @@ static func load_objects() -> Dictionary:
+ 	for w in worlds():
+ 		var lib := load_world(w)
+ 		var atlas: Image = null
+-		if lib.has("atlas"):
++		if lib.has("atlas") and FileAccess.file_exists("%s/%s/%s" % [ROOT, w, lib["atlas"]]):
+ 			atlas = TilesetRes.load_png("%s/%s/%s" % [ROOT, w, lib["atlas"]])
+ 		for id in lib.get("objects", {}):
+ 			var def: Dictionary = lib["objects"][id].duplicate(true)
+@@ -77,3 +78,56 @@ static func sound_paths() -> Dictionary:
+ 		for id in lib.get("sounds", {}):
+ 			out[id] = "%s/%s/%s" % [ROOT, w, lib["sounds"][id]["file"]]
+ 	return out
++
++
++# 地形タイル [{"id","name","image"(res のパス),"liquid","fall","above","terrains","world"}]。
++#   世界の順（共通が先）、同じ世界の中は id の文字の順。同じ id は後の世界が勝つ
++static func load_tiles() -> Array:
++	var by_id := {}
++	var order: Array[String] = []
++	for w in worlds():
++		var lib := load_world(w)
++		var tiles: Dictionary = lib.get("tiles", {})
++		var ids: Array = tiles.keys()
++		ids.sort()
++		for id in ids:
++			var t: Dictionary = tiles[id]
++			var e := {"id": String(id), "name": String(t.get("name", id)),
++				"image": "%s/%s/%s" % [ROOT, w, String(t.get("image", "tiles/%s.png" % id))],
++				"liquid": bool(t.get("liquid", false)), "fall": t.get("fall", ["#73c7ed", "#4f9ed9"]),
++				"above": String(t.get("above", "")), "terrains": t.get("terrains", []), "world": w}
++			if not by_id.has(e["id"]):
++				order.append(e["id"])
++			by_id[e["id"]] = e
++	var out: Array = []
++	for id in order:
++		out.append(by_id[id])
++	return out
++
++
++# tileset.json の中身に、素材ライブラリの地形タイルを足した複製を返す。
++#   tileset に同じ id の層があれば、絵・液体か・落ちる色をライブラリの物にする（重なり順はそのまま）。
++#   無ければ above の層のすぐ上（above が空か見つからなければいちばん上）に足す。
++#   terrains に書いた地形は、この層で描く。書いていなくても、地形と同じ id の層があればそれで描く（tileset.gd）
++static func tileset_with_tiles(def: Dictionary, tiles: Array = load_tiles()) -> Dictionary:
++	var out := def.duplicate(true)
++	var layers: Array = out["layers"]
++	var tl: Dictionary = out["terrain_layer"]
++	for t in tiles:
++		var layer := {"id": t["id"], "image": t["image"], "liquid": t["liquid"], "fall": t["fall"]}
++		var at := -1
++		for k in layers.size():
++			if String(layers[k]["id"]) == String(t["id"]):
++				at = k
++		if at >= 0:
++			layers[at] = layer
++		else:
++			var pos := layers.size()
++			if String(t["above"]) != "":
++				for k in layers.size():
++					if String(layers[k]["id"]) == String(t["above"]):
++						pos = k + 1
++			layers.insert(pos, layer)
++		for tid in t["terrains"]:
++			tl[String(tid)] = t["id"]
++	return out
+diff --git a/prototypes/09_strategy/scripts/tile_sheet.gd b/prototypes/09_strategy/scripts/tile_sheet.gd
+new file mode 100644
+index 0000000..4fa7648
+--- /dev/null
++++ b/prototypes/09_strategy/scripts/tile_sheet.gd
+@@ -0,0 +1,159 @@
++# 地形タイルの 16 枚形式（ひし形・デュアルグリッド）を調べる・見本を描く・模様から作る。
++#   並べ方：番号 = 地図の左上×1 + 右上×2 + 左下×4 + 右下×8 を、左上から横に 0,1,2,3 / 4,5,6,7 …（4×4 枚）
++#   1 枚はマスの「角」を中心に描き、番号のビットが立っている角のマスがその地形になる。
++#   画面も Godot のノードも使わない（試験で画面なしに確かめられる）。
++extends RefCounted
++
++
++# ひし形の中の点か（タイルの中心＝マスの角からの地図の向きの座標 a, b が -0.5〜0.5）
++static func cell_coords(px: int, py: int, tw: int = 32, th: int = 16) -> Vector2:
++	var sx := (px + 0.5 - tw / 2.0) / (tw / 2.0)
++	var sy := (py + 0.5 - th / 2.0) / (th / 2.0)
++	return Vector2((sx + sy) / 2.0, (sy - sx) / 2.0)
++
++
++static func inside(px: int, py: int, tw: int = 32, th: int = 16) -> bool:
++	var ab := cell_coords(px, py, tw, th)
++	return absf(ab.x) <= 0.5 and absf(ab.y) <= 0.5
++
++
++# 16 枚に切り分ける（番号の順）
++static func split(sheet: Image, tw: int = 32, th: int = 16) -> Array[Image]:
++	var out: Array[Image] = []
++	for bits in 16:
++		out.append(sheet.get_region(Rect2i((bits % 4) * tw, (bits / 4) * th, tw, th)))
++	return out
++
++
++# 間違いの一覧（空なら問題なし）。大きさが違うときはそれだけを返す
++static func check(sheet: Image, tw: int = 32, th: int = 16) -> Array[String]:
++	var out: Array[String] = []
++	if sheet == null or sheet.is_empty():
++		out.append("画像が読めません")
++		return out
++	if sheet.get_width() != tw * 4 or sheet.get_height() != th * 4:
++		out.append("大きさが違います（%d×%d のはず。この画像は %d×%d）" % [tw * 4, th * 4, sheet.get_width(), sheet.get_height()])
++		return out
++	var img := sheet.duplicate() as Image
++	img.convert(Image.FORMAT_RGBA8)
++	var outside := 0
++	var holes := 0
++	var empty: Array[int] = []
++	for bits in 16:
++		var ox := (bits % 4) * tw
++		var oy := (bits / 4) * th
++		var filled := 0
++		for py in th:
++			for px in tw:
++				var a := img.get_pixel(ox + px, oy + py).a
++				if not inside(px, py, tw, th):
++					if a > 0.05:
++						outside += 1
++				else:
++					if a > 0.05:
++						filled += 1
++					elif bits == 15:
++						holes += 1
++		if bits == 0 and filled > 0:
++			out.append("0 番（どの角も無い）は空のはずですが、%d 点に色があります" % filled)
++		elif bits != 0 and filled == 0:
++			empty.append(bits)
++	if outside > 0:
++		out.append("ひし形の外に色があります（%d 点）。外は透明にしてください" % outside)
++	if holes > 0:
++		out.append("15 番（全部の角）に透明な穴があります（%d 点）" % holes)
++	if not empty.is_empty():
++		out.append("空の番号があります：%s" % ", ".join(PackedStringArray(empty.map(func(b): return str(b)))))
++	return out
++
++
++# 角 (cx, cy) の番号。cells(x, y) はそのマスがこの地形なら true（地図の外は false）
++static func corner_bits(cells: Callable, cx: int, cy: int) -> int:
++	var b := 0
++	if cells.call(cx - 1, cy - 1): b |= 1
++	if cells.call(cx, cy - 1): b |= 2
++	if cells.call(cx - 1, cy): b |= 4
++	if cells.call(cx, cy): b |= 8
++	return b
++
++
++# 見本：n×n マスの平らな地図に、下の地形（under の 15 番）を敷き、その上に新しい地形を丸く置いて境目を描く。
++#   under が空なら下は敷かない。返す絵の大きさは (n+1)*tw × (n+1)*th
++static func preview(sheet: Image, under: Image = null, n: int = 6, tw: int = 32, th: int = 16) -> Image:
++	var tiles := split(sheet, tw, th)
++	var under_full: Image = null
++	if under != null and not under.is_empty():
++		under_full = split(under, tw, th)[15]
++	var out := Image.create_empty((n + 1) * tw, (n + 1) * th, false, Image.FORMAT_RGBA8)
++	out.fill(Color(0, 0, 0, 0))
++	var c := (n - 1) / 2.0
++	var on := func(x: int, y: int) -> bool:
++		if x < 0 or y < 0 or x >= n or y >= n:
++			return false
++		return Vector2(x - c, y - c).length() <= n * 0.3
++	var full := func(x: int, y: int) -> bool:
++		return x >= 0 and y >= 0 and x < n and y < n
++	# 角は (0..n, 0..n)。画面の位置 = ((cx - cy) * tw/2, (cx + cy) * th/2) を、左端が 0 になるようにずらす
++	for layer in 2:
++		for cy in n + 1:
++			for cx in n + 1:
++				var img: Image
++				if layer == 0:
++					if under_full == null:
++						continue
++					if corner_bits(full, cx, cy) == 0:
++						continue
++					img = under_full
++					# 下の地形は地図の中だけ（端の角は欠ける）
++					var b := corner_bits(full, cx, cy)
++					if b != 15:
++						img = _masked(under_full, b, tw, th)
++				else:
++					var b := corner_bits(on, cx, cy)
++					if b == 0:
++						continue
++					img = tiles[b]
++				var sx := (cx - cy) * tw / 2 + n * tw / 2
++				var sy := (cx + cy) * th / 2
++				out.blend_rect(img, Rect2i(0, 0, tw, th), Vector2i(sx, sy))
++	return out
++
++
++# 15 番の絵から、番号 bits の角だけを残した絵（まっすぐの型紙）を作る。見本の地図の端に使う
++static func _masked(full: Image, bits: int, tw: int, th: int) -> Image:
++	var img := Image.create_empty(tw, th, false, Image.FORMAT_RGBA8)
++	img.fill(Color(0, 0, 0, 0))
++	for py in th:
++		for px in tw:
++			if inside(px, py, tw, th) and stencil_on("straight", bits, px, py, tw, th):
++				img.set_pixel(px, py, full.get_pixel(px, py))
++	return img
++
++
++# 番号 bits のタイルの点 (px, py) が、いちばん近い角の地形になるか（境目がまっすぐ）
++static func stencil_on(stencil: String, bits: int, px: int, py: int, tw: int = 32, th: int = 16) -> bool:
++	if bits == 0:
++		return false
++	if bits == 15:
++		return true
++	var ab := cell_coords(px, py, tw, th)
++	var u := ab.x + 0.5
++	var v := ab.y + 0.5
++	if u < 0.5:
++		return ((bits & 1) if v < 0.5 else (bits & 4)) != 0
++	return ((bits & 2) if v < 0.5 else (bits & 8)) != 0
++
++
++# 段を落ちるときの色（上・下）を、絵の 15 番の平均の色から作る
++static func fall_colors(sheet: Image, tw: int = 32, th: int = 16) -> Array:
++	var full := split(sheet, tw, th)[15]
++	var sum := Color(0, 0, 0, 0)
++	var count := 0
++	for py in th:
++		for px in tw:
++			if inside(px, py, tw, th):
++				var c := full.get_pixel(px, py)
++				sum += Color(c.r, c.g, c.b, 1)
++				count += 1
++	var avg := Color(sum.r / maxi(1, count), sum.g / maxi(1, count), sum.b / maxi(1, count))
++	return ["#" + avg.lightened(0.15).to_html(false), "#" + avg.darkened(0.2).to_html(false)]
+diff --git a/prototypes/09_strategy/scripts/tileset.gd b/prototypes/09_strategy/scripts/tileset.gd
+index 21f8089..68344c1 100644
+--- a/prototypes/09_strategy/scripts/tileset.gd
++++ b/prototypes/09_strategy/scripts/tileset.gd
+@@ -75,7 +75,9 @@ func _split_faces(img: Image, frame: int) -> Dictionary:
+ 
+ 
+ func layer_of(terrain_id: String) -> int:
+-	return int(terrain_layer.get(terrain_id, 0))
++	if terrain_layer.has(terrain_id):
++		return int(terrain_layer[terrain_id])
++	return maxi(0, layer_ids.find(terrain_id))   # 地形と同じ id の層があればそれ（素材ライブラリのタイル）
+ 
+ 
+ # 1段差の「土手」の面。素材が無くても、崖の形にその地形の色を塗って自動で作る
