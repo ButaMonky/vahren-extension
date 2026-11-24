@@ -201,7 +201,6 @@ func step(tick: int) -> void:
 		map.heights[i] = int(v[0])
 		if String(v[1]) != "":
 			map.terrain[i] = String(v[1])
-			sim.terrain_program.areas_dirty = true
 		var props: Array = sim.cell_props(i)
 		cells.append(i)
 		hs.append(map.surface_at(i))   # 計算には「歩ける面」（地面＋物）を渡す
@@ -210,3 +209,4 @@ func step(tick: int) -> void:
 		fx.append(props[2])
 		changed.append(Vector2i(i % map.width, i / map.width))
 	sim.native.set_cells(cells, hs, walk, cost, fx)
+	sim.update_cell_kinds(cells)

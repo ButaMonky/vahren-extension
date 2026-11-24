@@ -88,7 +88,6 @@ func step() -> void:
 		return
 	# 壊れた物の性質（通れる・瓦礫の高さ）を地図に入れて、計算にも知らせる
 	sim.map.rebuild_objects()
-	sim.terrain_program.areas_dirty = true
 	var cells := PackedInt32Array()
 	var hs := PackedInt32Array()
 	var walk := PackedByteArray()
@@ -107,4 +106,5 @@ func step() -> void:
 		cost.append(pr[1])
 		fx.append(pr[2])
 	sim.native.set_cells(cells, hs, walk, cost, fx)
+	sim.update_cell_kinds(cells)
 	sim.object_cells_changed.append_array(broken_cells)

@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Library := preload("res://scripts/library.gd")
+const EffectData := preload("res://scripts/effect_data.gd")
 
 
 static func load_json(path: String) -> Variant:
@@ -55,10 +56,10 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	return {
 		"gimmicks": gimmicks,
 		"rules": load_json("res://data/rules.json"),
-		"terrains": load_json("res://data/terrains.json"),
+		"terrains": EffectData.terrains_v2(load_json("res://data/terrains.json")),
 		"units": load_json("res://data/units.json"),
 		"objects": Library.load_objects(),   # 物は素材ライブラリから読む
-		"effects": load_json("res://data/effects.json"),
+		"effects": EffectData.effects_v2(load_json("res://data/effects.json")),
 		"stage": stage,
 		"map": map_data,
 		"tileset": load_json("res://data/tileset.json"),

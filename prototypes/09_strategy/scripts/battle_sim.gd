@@ -14,7 +14,7 @@ const EventRunner := preload("res://scripts/event_runner.gd")
 const Deploy := preload("res://scripts/deploy.gd")
 const Structures := preload("res://scripts/structures.gd")
 
-var terrain_program := preload("terrain_program.gd").new()
+const EffectData := preload("res://scripts/effect_data.gd")
 var map: BattleMap
 var gimmicks: GimmickRunner           # マップギミックの台本のうち、計算に効く部分（地形の変化・当たり判定）
 var stage_events: EventRunner         # 戦闘の設定のイベント（マップの切り替えなど）
@@ -31,6 +31,11 @@ var auto_teams := [true, true]
 var types: Array = []                 # 兵種の番号 → 定義（units.json の中身）
 var type_ids: Array[String] = []
 var effect_names: Array[String] = []  # 効果のビットの番号 → 名前
+var effect_defs := {}                # 効果の名前 → 定義（v2）。空なら効果の計算はしない
+var effect_ids: Array[String] = []   # C++ の効果の番号 → 名前（名前の文字の順）
+var resist_ids: Array[String] = []   # 耐性の番号 → 名前（名前の文字の順）
+var tag_ids: Array[String] = []      # 印の番号 → 名前（名前の文字の順、32 個まで）
+var _kind_index := {}                # 地形の名前 → C++ の地形の種類の番号（今の地図のもの）
 var order_log: Array = []
 var events: Array = []                # この刻みに起きたこと {"type","from","to","ranged","high"} など（want_events のときだけ作る）
 var want_events := false              # 表示の光る・攻撃の線は C++ の SpriteBatcher が直接読むので、ふだんは作らない
@@ -65,11 +70,12 @@ func cell_props(i: int) -> Array:
 		return [1, 10, 0]   # 足場の物の上：下の地形に関係なく歩ける。地形の効果もかからない
 	var bits := 0
 	for e in td.get("effects", []):
-		bits |= 1 << _effect_bit(String(e))
+		bits |= 1 << _effect_bit(String(e["id"]) if e is Dictionary else String(e))
 	return [w, int(td["move_cost"]), bits]
 
 
-func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: Dictionary, p_seed: int, p_gimmicks: Array = []) -> void:
+# p_effects：効果の定義（effects.json の中身。v1 でも v2 でもよい）。空なら効果の計算はしない
+func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: Dictionary, p_seed: int, p_gimmicks: Array = [], p_effects: Dictionary = {}) -> void:
 	map = p_map
 	rules = p_rules
 	dt = 1.0 / float(rules["tick_rate"])
@@ -92,9 +98,8 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: 
 		cost[i] = pr[1]
 		tfx[i] = pr[2]
 	native.set_map(map.width, map.height, map.surface_heights(), walk, cost, tfx)
-	_add_zones()
 	native.set_rules(rules)
-	_setup_rest(stage, unit_defs, p_seed, p_gimmicks)
+	_setup_rest(stage, unit_defs, p_seed, p_gimmicks, p_effects)
 
 
 func rate() -> int:
@@ -104,15 +109,131 @@ func rate() -> int:
 func _add_zones() -> void:
 	for z in map.zones:
 		var bit := 1 << _effect_bit(String(z["effect"]))
+		var e := effect_ids.find(String(z["effect"]))   # 効果の定義があれば、効果もかける
+		var stacks := int(z.get("stacks", 1))
 		if z["shape"] == "circle":
 			var c: Vector2 = z["center"]
 			native.add_zone_circle(c.x, c.y, float(z["radius"]), bit)
+			if e >= 0:
+				native.add_zone_effect_circle(c.x, c.y, float(z["radius"]), e, stacks)
 		else:
 			var r: Rect2i = z["rect"]
 			native.add_zone_rect(r.position.x, r.position.y, r.end.x - 1, r.end.y - 1, bit)
+			if e >= 0:
+				native.add_zone_effect_rect(r.position.x, r.position.y, r.end.x - 1, r.end.y - 1, e, stacks)
 
 
-func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array) -> void:
+# ---------- 効果（D-01） ----------
+# 効果・耐性・印・地形の種類・兵種の耐性と印の効果を C++ に登録する（効果の定義が無ければ何もしない）
+func _setup_effects(p_effects: Dictionary) -> void:
+	effect_defs = EffectData.effects_v2(p_effects)
+	effect_ids.clear()
+	resist_ids.clear()
+	tag_ids.clear()
+	_kind_index.clear()
+	if effect_defs.is_empty():
+		return
+	effect_ids.assign(effect_defs.keys())
+	effect_ids.sort()
+	# 耐性の名前：効果の resist と兵種の resist に出てくる名前を、文字の順に並べる
+	var rset := {}
+	for id in effect_ids:
+		if String(effect_defs[id]["resist"]) != "":
+			rset[String(effect_defs[id]["resist"])] = true
+	for t in types:
+		if t.get("resist") is Dictionary:
+			for r in t["resist"]:
+				rset[String(r)] = true
+	resist_ids.assign(rset.keys())
+	resist_ids.sort()
+	for id in effect_ids:
+		var d: Dictionary = effect_defs[id].duplicate()
+		d["resist"] = resist_ids.find(String(d["resist"])) if String(d["resist"]) != "" else -1
+		native.add_effect_def(d)
+	# 印の名前：地形の tags と兵種の on_tags に出てくる名前を、文字の順に（32 個まで）
+	var tset := {}
+	for id in map.terrain_defs:
+		for tg in map.terrain_defs[id].get("tags", []):
+			tset[String(tg)] = true
+	for t in types:
+		if t.get("on_tags") is Dictionary:
+			for tg in t["on_tags"]:
+				tset[String(tg)] = true
+	tag_ids.assign(tset.keys())
+	tag_ids.sort()
+	if tag_ids.size() > 32:
+		push_warning("地形の印は 32 個までです（%d 個あります）。後ろの印は使われません" % tag_ids.size())
+		tag_ids.resize(32)
+	_register_kinds()
+	# 兵種の耐性と、印の地形にいる間だけかかる効果
+	for ti in types.size():
+		var t: Dictionary = types[ti]
+		if t.get("resist") is Dictionary:
+			var arr := PackedFloat32Array()
+			arr.resize(resist_ids.size())
+			for r in t["resist"]:
+				var k := resist_ids.find(String(r))
+				if k >= 0:
+					arr[k] = float(t["resist"][r])
+			native.set_unit_type_resist(ti, arr)
+		if t.get("on_tags") is Dictionary:
+			var keys: Array = (t["on_tags"] as Dictionary).keys()
+			keys.sort()
+			for tg in keys:
+				var b := tag_ids.find(String(tg))
+				if b < 0:
+					continue
+				for a in EffectData.normalize_applies(t["on_tags"][tg]):
+					var e := effect_ids.find(String(a["id"]))
+					if e >= 0:
+						native.add_unit_type_tag_effect(ti, b, e, int(a["stacks"]))
+
+
+# 今の地図の地形ごとに「地形の種類」を C++ に登録し、マスごとの種類を渡す（地図を切り替えたときも呼ぶ）
+func _register_kinds() -> void:
+	_kind_index.clear()
+	if effect_ids.is_empty():
+		return
+	var ids: Array = map.terrain_defs.keys()
+	ids.sort()
+	for id in ids:
+		var td: Dictionary = map.terrain_defs[id]
+		var applies: Array = []
+		for a in td.get("effects", []):
+			var e := effect_ids.find(String(a["id"]))
+			if e >= 0:
+				applies.append({"def": e, "stacks": int(a.get("stacks", 1))})
+		var bits := 0
+		for tg in td.get("tags", []):
+			var b := tag_ids.find(String(tg))
+			if b >= 0:
+				bits |= 1 << b
+		_kind_index[id] = native.add_terrain_kind(applies, bits)
+	var all := PackedInt32Array()
+	all.resize(map.width * map.height)
+	for i in all.size():
+		all[i] = cell_kind(i)
+	native.set_cell_kinds(all)
+
+
+# マス i の地形の種類の番号（足場の物の上は地形の効果がかからないので -1）
+func cell_kind(i: int) -> int:
+	if i < map.obj_walk.size() and map.obj_walk[i] == 1:
+		return -1
+	return int(_kind_index.get(map.terrain[i], -1))
+
+
+# 地形が変わったマスの「地形の種類」を C++ に知らせる（set_cells と一緒に呼ぶ）
+func update_cell_kinds(cells: PackedInt32Array) -> void:
+	if _kind_index.is_empty():
+		return
+	var ks := PackedInt32Array()
+	for i in cells:
+		ks.append(cell_kind(i))
+	native.set_cell_kinds_at(cells, ks)
+
+
+func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}) -> void:
 	# 位置が書かれていない部隊は、配置区域に自動で並べる
 	Deploy.place_stage(map, stage, unit_defs)
 	# 兵種
@@ -126,6 +247,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		types.append(unit_defs[id])
 		type_ids.append(String(id))
 		native.add_unit_type(unit_defs[id])
+	_setup_effects(p_effects)
+	_add_zones()
 	structures = Structures.new()
 	structures.sim = self
 	# 地図の物の持ち主は「1 = 守り側」の約束。戦略で守り側が青（0）のときは入れ替える
@@ -153,9 +276,6 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	stage_events.setup(self, stage.get("events", []))
 	# 変わらない情報
 	n = native.unit_count()
-	terrain_program.configure(map, rate(), 0)
-	terrain_program.poison = PackedInt32Array()
-	terrain_program.poison.resize(n)
 	var info: PackedInt32Array = native.get_unit_info()
 	team.resize(n)
 	utype.resize(n)
@@ -216,11 +336,8 @@ func step() -> void:
 	if running:
 		stage_events.step(tick + 1)
 		gimmicks.step(tick + 1)
-		terrain_program.before_step(self, tick + 1)
 	native.step()
 	_pull()
-	if running:
-		terrain_program.after_step(self)
 	structures.step()
 	events.clear()
 	if not want_events:
@@ -256,9 +373,7 @@ func alive_count(t: int) -> int:
 
 
 func checksum() -> String:
-	var base: String = native.checksum()
-	if terrain_program.poison.count(0) == n: return base
-	return "%s poison=%s" % [base, terrain_program.poison.to_byte_array().hex_encode().sha256_text()]
+	return native.checksum()
 
 
 # 測定用：グリッド・部隊・ユニット・押し合いにかかった時間の合計（ms）
@@ -277,7 +392,6 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
 	nm.setup(m, map.base_terrain_defs, map.rules, map.object_defs)
 	var positions := Deploy.relocate(nm, self, mode)
 	map = nm
-	terrain_program.configure(map, rate(), tick)
 	var cells := map.width * map.height
 	var walk := PackedByteArray()
 	var cost := PackedInt32Array()
@@ -291,6 +405,7 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
 		cost[i] = pr[1]
 		tfx[i] = pr[2]
 	native.switch_map(map.width, map.height, map.surface_heights(), walk, cost, tfx, positions)
+	_register_kinds()
 	_add_zones()
 	# 新しい地図のマップギミックは、切り替えた刻みから数える
 	gimmicks = GimmickRunner.new()

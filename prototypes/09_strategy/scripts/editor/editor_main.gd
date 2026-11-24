@@ -21,6 +21,7 @@ const TilesetRes := preload("res://scripts/tileset.gd")
 const Minimap := preload("res://scripts/minimap.gd")
 const BlockArt := preload("res://scripts/block_art.gd")
 const Library := preload("res://scripts/library.gd")
+const EffectData := preload("res://scripts/effect_data.gd")
 
 const TOOLS := [
 	preload("res://scripts/editor/tool_terrain.gd"),
@@ -120,10 +121,10 @@ class BrushOverlay extends Node2D:
 func _ready() -> void:
 	data = {
 		"rules": DataLoader.load_json("res://data/rules.json"),
-		"terrains": DataLoader.load_json("res://data/terrains.json"),
+		"terrains": EffectData.terrains_v2(DataLoader.load_json("res://data/terrains.json")),
 		"units": DataLoader.load_json("res://data/units.json"),
 		"objects": Library.load_objects(),
-		"effects": DataLoader.load_json("res://data/effects.json"),
+		"effects": EffectData.effects_v2(DataLoader.load_json("res://data/effects.json")),
 		"tileset": DataLoader.load_json("res://data/tileset.json"),
 	}
 	tileset = TilesetRes.new()
@@ -644,7 +645,7 @@ func _apply_record(rec: Dictionary, use_before: bool) -> void:
 func _meta_state() -> Dictionary:
 	return {"points": map.points.duplicate(), "areas": map.areas.duplicate(),
 		"zones": map.zones.duplicate(true), "deploy": map.deploy.duplicate(true),
-		"terrain_scripts": map.terrain_scripts.duplicate(), "gimmicks": map.gimmicks.duplicate(), "docs": gimmick_docs.duplicate(true)}
+		"terrain_overrides": map.terrain_overrides.duplicate(true), "gimmicks": map.gimmicks.duplicate(), "docs": gimmick_docs.duplicate(true)}
 
 
 func _set_meta_state(m: Dictionary) -> void:
@@ -652,8 +653,8 @@ func _set_meta_state(m: Dictionary) -> void:
 	map.areas = (m["areas"] as Dictionary).duplicate()
 	map.zones = (m["zones"] as Array).duplicate(true)
 	map.deploy = (m["deploy"] as Array).duplicate(true)
-	map.terrain_scripts = m.terrain_scripts.duplicate()
-	map.refresh_terrain_scripts()
+	map.terrain_overrides = (m["terrain_overrides"] as Dictionary).duplicate(true)
+	map.refresh_terrain_overrides()
 	display.clear()
 	map.gimmicks = (m["gimmicks"] as Array).duplicate()
 	gimmick_docs = (m["docs"] as Array).duplicate(true)
