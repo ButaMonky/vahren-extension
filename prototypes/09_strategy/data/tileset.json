@@ -54,6 +54,10 @@
    "image": "res://assets/tiles_iso/grass.png"
   },
   {
+   "id": "meadow",
+   "image": "res://assets/tiles_iso/meadow.png"
+  },
+  {
    "id": "dirt",
    "image": "res://assets/tiles_iso/dirt.png"
   },
@@ -64,9 +68,845 @@
   {
    "id": "rock",
    "image": "res://assets/tiles_iso/rock.png"
+  },
+  {
+   "id": "farm_07",
+   "image": "res://assets/terrain_library/farm_07.png",
+   "liquid": true,
+   "fall": [
+    "#77787e",
+    "#77787e"
+   ]
+  },
+  {
+   "id": "farm_08",
+   "image": "res://assets/terrain_library/farm_08.png",
+   "liquid": true,
+   "fall": [
+    "#768987",
+    "#768987"
+   ]
+  },
+  {
+   "id": "river_01",
+   "image": "res://assets/terrain_library/river_01.png",
+   "liquid": true,
+   "fall": [
+    "#7c9983",
+    "#7c9983"
+   ]
+  },
+  {
+   "id": "river_02",
+   "image": "res://assets/terrain_library/river_02.png",
+   "liquid": true,
+   "fall": [
+    "#51736d",
+    "#51736d"
+   ]
+  },
+  {
+   "id": "river_03",
+   "image": "res://assets/terrain_library/river_03.png",
+   "liquid": true,
+   "fall": [
+    "#367f84",
+    "#367f84"
+   ]
+  },
+  {
+   "id": "river_04",
+   "image": "res://assets/terrain_library/river_04.png",
+   "liquid": true,
+   "fall": [
+    "#779eb0",
+    "#779eb0"
+   ]
+  },
+  {
+   "id": "river_05",
+   "image": "res://assets/terrain_library/river_05.png",
+   "liquid": true,
+   "fall": [
+    "#0c3d59",
+    "#0c3d59"
+   ]
+  },
+  {
+   "id": "river_06",
+   "image": "res://assets/terrain_library/river_06.png",
+   "liquid": true,
+   "fall": [
+    "#a17e44",
+    "#a17e44"
+   ]
+  },
+  {
+   "id": "river_07",
+   "image": "res://assets/terrain_library/river_07.png",
+   "liquid": true,
+   "fall": [
+    "#265c3d",
+    "#265c3d"
+   ]
+  },
+  {
+   "id": "river_08",
+   "image": "res://assets/terrain_library/river_08.png",
+   "liquid": true,
+   "fall": [
+    "#113055",
+    "#113055"
+   ]
+  },
+  {
+   "id": "river_09",
+   "image": "res://assets/terrain_library/river_09.png",
+   "liquid": true,
+   "fall": [
+    "#109a9b",
+    "#109a9b"
+   ]
+  },
+  {
+   "id": "river_10",
+   "image": "res://assets/terrain_library/river_10.png",
+   "liquid": true,
+   "fall": [
+    "#06323e",
+    "#06323e"
+   ]
+  },
+  {
+   "id": "coast_08",
+   "image": "res://assets/terrain_library/coast_08.png",
+   "liquid": true,
+   "fall": [
+    "#2c9897",
+    "#2c9897"
+   ]
+  },
+  {
+   "id": "coast_09",
+   "image": "res://assets/terrain_library/coast_09.png",
+   "liquid": true,
+   "fall": [
+    "#0b6c9f",
+    "#0b6c9f"
+   ]
+  },
+  {
+   "id": "coast_10",
+   "image": "res://assets/terrain_library/coast_10.png",
+   "liquid": true,
+   "fall": [
+    "#103887",
+    "#103887"
+   ]
+  },
+  {
+   "id": "volcano_08",
+   "image": "res://assets/terrain_library/volcano_08.png",
+   "liquid": true,
+   "fall": [
+    "#7a3931",
+    "#7a3931"
+   ]
+  },
+  {
+   "id": "volcano_09",
+   "image": "res://assets/terrain_library/volcano_09.png",
+   "liquid": true,
+   "fall": [
+    "#e25e21",
+    "#e25e21"
+   ]
+  },
+  {
+   "id": "volcano_10",
+   "image": "res://assets/terrain_library/volcano_10.png",
+   "liquid": true,
+   "fall": [
+    "#6cb5b4",
+    "#6cb5b4"
+   ]
+  },
+  {
+   "id": "cave_04",
+   "image": "res://assets/terrain_library/cave_04.png",
+   "liquid": true,
+   "fall": [
+    "#93a698",
+    "#93a698"
+   ]
+  },
+  {
+   "id": "blight_01",
+   "image": "res://assets/terrain_library/blight_01.png",
+   "liquid": true,
+   "fall": [
+    "#5f2174",
+    "#5f2174"
+   ]
+  },
+  {
+   "id": "blight_02",
+   "image": "res://assets/terrain_library/blight_02.png",
+   "liquid": true,
+   "fall": [
+    "#7b9520",
+    "#7b9520"
+   ]
+  },
+  {
+   "id": "blight_03",
+   "image": "res://assets/terrain_library/blight_03.png",
+   "liquid": true,
+   "fall": [
+    "#4a4a68",
+    "#4a4a68"
+   ]
+  },
+  {
+   "id": "blight_04",
+   "image": "res://assets/terrain_library/blight_04.png",
+   "liquid": true,
+   "fall": [
+    "#24232d",
+    "#24232d"
+   ]
+  },
+  {
+   "id": "grassland_01",
+   "image": "res://assets/terrain_library/grassland_01.png"
+  },
+  {
+   "id": "grassland_02",
+   "image": "res://assets/terrain_library/grassland_02.png"
+  },
+  {
+   "id": "grassland_03",
+   "image": "res://assets/terrain_library/grassland_03.png"
+  },
+  {
+   "id": "grassland_04",
+   "image": "res://assets/terrain_library/grassland_04.png"
+  },
+  {
+   "id": "grassland_05",
+   "image": "res://assets/terrain_library/grassland_05.png"
+  },
+  {
+   "id": "grassland_06",
+   "image": "res://assets/terrain_library/grassland_06.png"
+  },
+  {
+   "id": "grassland_07",
+   "image": "res://assets/terrain_library/grassland_07.png"
+  },
+  {
+   "id": "grassland_08",
+   "image": "res://assets/terrain_library/grassland_08.png"
+  },
+  {
+   "id": "grassland_09",
+   "image": "res://assets/terrain_library/grassland_09.png"
+  },
+  {
+   "id": "grassland_10",
+   "image": "res://assets/terrain_library/grassland_10.png"
+  },
+  {
+   "id": "woodland_01",
+   "image": "res://assets/terrain_library/woodland_01.png"
+  },
+  {
+   "id": "woodland_02",
+   "image": "res://assets/terrain_library/woodland_02.png"
+  },
+  {
+   "id": "woodland_03",
+   "image": "res://assets/terrain_library/woodland_03.png"
+  },
+  {
+   "id": "woodland_04",
+   "image": "res://assets/terrain_library/woodland_04.png"
+  },
+  {
+   "id": "woodland_05",
+   "image": "res://assets/terrain_library/woodland_05.png"
+  },
+  {
+   "id": "woodland_06",
+   "image": "res://assets/terrain_library/woodland_06.png"
+  },
+  {
+   "id": "woodland_07",
+   "image": "res://assets/terrain_library/woodland_07.png"
+  },
+  {
+   "id": "woodland_08",
+   "image": "res://assets/terrain_library/woodland_08.png"
+  },
+  {
+   "id": "woodland_09",
+   "image": "res://assets/terrain_library/woodland_09.png"
+  },
+  {
+   "id": "woodland_10",
+   "image": "res://assets/terrain_library/woodland_10.png"
+  },
+  {
+   "id": "earth_01",
+   "image": "res://assets/terrain_library/earth_01.png"
+  },
+  {
+   "id": "earth_02",
+   "image": "res://assets/terrain_library/earth_02.png"
+  },
+  {
+   "id": "earth_03",
+   "image": "res://assets/terrain_library/earth_03.png"
+  },
+  {
+   "id": "earth_04",
+   "image": "res://assets/terrain_library/earth_04.png"
+  },
+  {
+   "id": "earth_05",
+   "image": "res://assets/terrain_library/earth_05.png"
+  },
+  {
+   "id": "earth_06",
+   "image": "res://assets/terrain_library/earth_06.png"
+  },
+  {
+   "id": "earth_07",
+   "image": "res://assets/terrain_library/earth_07.png"
+  },
+  {
+   "id": "earth_08",
+   "image": "res://assets/terrain_library/earth_08.png"
+  },
+  {
+   "id": "earth_09",
+   "image": "res://assets/terrain_library/earth_09.png"
+  },
+  {
+   "id": "earth_10",
+   "image": "res://assets/terrain_library/earth_10.png"
+  },
+  {
+   "id": "farm_01",
+   "image": "res://assets/terrain_library/farm_01.png"
+  },
+  {
+   "id": "farm_02",
+   "image": "res://assets/terrain_library/farm_02.png"
+  },
+  {
+   "id": "farm_03",
+   "image": "res://assets/terrain_library/farm_03.png"
+  },
+  {
+   "id": "farm_04",
+   "image": "res://assets/terrain_library/farm_04.png"
+  },
+  {
+   "id": "farm_05",
+   "image": "res://assets/terrain_library/farm_05.png"
+  },
+  {
+   "id": "farm_06",
+   "image": "res://assets/terrain_library/farm_06.png"
+  },
+  {
+   "id": "farm_09",
+   "image": "res://assets/terrain_library/farm_09.png"
+  },
+  {
+   "id": "farm_10",
+   "image": "res://assets/terrain_library/farm_10.png"
+  },
+  {
+   "id": "desert_01",
+   "image": "res://assets/terrain_library/desert_01.png"
+  },
+  {
+   "id": "desert_02",
+   "image": "res://assets/terrain_library/desert_02.png"
+  },
+  {
+   "id": "desert_03",
+   "image": "res://assets/terrain_library/desert_03.png"
+  },
+  {
+   "id": "desert_04",
+   "image": "res://assets/terrain_library/desert_04.png"
+  },
+  {
+   "id": "desert_05",
+   "image": "res://assets/terrain_library/desert_05.png"
+  },
+  {
+   "id": "desert_06",
+   "image": "res://assets/terrain_library/desert_06.png"
+  },
+  {
+   "id": "desert_07",
+   "image": "res://assets/terrain_library/desert_07.png"
+  },
+  {
+   "id": "desert_08",
+   "image": "res://assets/terrain_library/desert_08.png"
+  },
+  {
+   "id": "desert_09",
+   "image": "res://assets/terrain_library/desert_09.png"
+  },
+  {
+   "id": "desert_10",
+   "image": "res://assets/terrain_library/desert_10.png"
+  },
+  {
+   "id": "alpine_01",
+   "image": "res://assets/terrain_library/alpine_01.png"
+  },
+  {
+   "id": "alpine_02",
+   "image": "res://assets/terrain_library/alpine_02.png"
+  },
+  {
+   "id": "alpine_03",
+   "image": "res://assets/terrain_library/alpine_03.png"
+  },
+  {
+   "id": "alpine_04",
+   "image": "res://assets/terrain_library/alpine_04.png"
+  },
+  {
+   "id": "alpine_05",
+   "image": "res://assets/terrain_library/alpine_05.png"
+  },
+  {
+   "id": "alpine_06",
+   "image": "res://assets/terrain_library/alpine_06.png"
+  },
+  {
+   "id": "alpine_07",
+   "image": "res://assets/terrain_library/alpine_07.png"
+  },
+  {
+   "id": "alpine_08",
+   "image": "res://assets/terrain_library/alpine_08.png"
+  },
+  {
+   "id": "alpine_09",
+   "image": "res://assets/terrain_library/alpine_09.png"
+  },
+  {
+   "id": "alpine_10",
+   "image": "res://assets/terrain_library/alpine_10.png"
+  },
+  {
+   "id": "wetland_01",
+   "image": "res://assets/terrain_library/wetland_01.png"
+  },
+  {
+   "id": "wetland_02",
+   "image": "res://assets/terrain_library/wetland_02.png"
+  },
+  {
+   "id": "wetland_03",
+   "image": "res://assets/terrain_library/wetland_03.png"
+  },
+  {
+   "id": "wetland_04",
+   "image": "res://assets/terrain_library/wetland_04.png"
+  },
+  {
+   "id": "wetland_05",
+   "image": "res://assets/terrain_library/wetland_05.png"
+  },
+  {
+   "id": "wetland_06",
+   "image": "res://assets/terrain_library/wetland_06.png"
+  },
+  {
+   "id": "wetland_07",
+   "image": "res://assets/terrain_library/wetland_07.png"
+  },
+  {
+   "id": "wetland_08",
+   "image": "res://assets/terrain_library/wetland_08.png"
+  },
+  {
+   "id": "wetland_09",
+   "image": "res://assets/terrain_library/wetland_09.png"
+  },
+  {
+   "id": "wetland_10",
+   "image": "res://assets/terrain_library/wetland_10.png"
+  },
+  {
+   "id": "coast_01",
+   "image": "res://assets/terrain_library/coast_01.png"
+  },
+  {
+   "id": "coast_02",
+   "image": "res://assets/terrain_library/coast_02.png"
+  },
+  {
+   "id": "coast_03",
+   "image": "res://assets/terrain_library/coast_03.png"
+  },
+  {
+   "id": "coast_04",
+   "image": "res://assets/terrain_library/coast_04.png"
+  },
+  {
+   "id": "coast_05",
+   "image": "res://assets/terrain_library/coast_05.png"
+  },
+  {
+   "id": "coast_06",
+   "image": "res://assets/terrain_library/coast_06.png"
+  },
+  {
+   "id": "coast_07",
+   "image": "res://assets/terrain_library/coast_07.png"
+  },
+  {
+   "id": "frost_01",
+   "image": "res://assets/terrain_library/frost_01.png"
+  },
+  {
+   "id": "frost_02",
+   "image": "res://assets/terrain_library/frost_02.png"
+  },
+  {
+   "id": "frost_03",
+   "image": "res://assets/terrain_library/frost_03.png"
+  },
+  {
+   "id": "frost_04",
+   "image": "res://assets/terrain_library/frost_04.png"
+  },
+  {
+   "id": "frost_05",
+   "image": "res://assets/terrain_library/frost_05.png"
+  },
+  {
+   "id": "frost_06",
+   "image": "res://assets/terrain_library/frost_06.png"
+  },
+  {
+   "id": "frost_07",
+   "image": "res://assets/terrain_library/frost_07.png"
+  },
+  {
+   "id": "frost_08",
+   "image": "res://assets/terrain_library/frost_08.png"
+  },
+  {
+   "id": "frost_09",
+   "image": "res://assets/terrain_library/frost_09.png"
+  },
+  {
+   "id": "frost_10",
+   "image": "res://assets/terrain_library/frost_10.png"
+  },
+  {
+   "id": "volcano_01",
+   "image": "res://assets/terrain_library/volcano_01.png"
+  },
+  {
+   "id": "volcano_02",
+   "image": "res://assets/terrain_library/volcano_02.png"
+  },
+  {
+   "id": "volcano_03",
+   "image": "res://assets/terrain_library/volcano_03.png"
+  },
+  {
+   "id": "volcano_04",
+   "image": "res://assets/terrain_library/volcano_04.png"
+  },
+  {
+   "id": "volcano_05",
+   "image": "res://assets/terrain_library/volcano_05.png"
+  },
+  {
+   "id": "volcano_06",
+   "image": "res://assets/terrain_library/volcano_06.png"
+  },
+  {
+   "id": "volcano_07",
+   "image": "res://assets/terrain_library/volcano_07.png"
+  },
+  {
+   "id": "cave_01",
+   "image": "res://assets/terrain_library/cave_01.png"
+  },
+  {
+   "id": "cave_02",
+   "image": "res://assets/terrain_library/cave_02.png"
+  },
+  {
+   "id": "cave_03",
+   "image": "res://assets/terrain_library/cave_03.png"
+  },
+  {
+   "id": "cave_05",
+   "image": "res://assets/terrain_library/cave_05.png"
+  },
+  {
+   "id": "cave_06",
+   "image": "res://assets/terrain_library/cave_06.png"
+  },
+  {
+   "id": "cave_07",
+   "image": "res://assets/terrain_library/cave_07.png"
+  },
+  {
+   "id": "cave_08",
+   "image": "res://assets/terrain_library/cave_08.png"
+  },
+  {
+   "id": "cave_09",
+   "image": "res://assets/terrain_library/cave_09.png"
+  },
+  {
+   "id": "cave_10",
+   "image": "res://assets/terrain_library/cave_10.png"
+  },
+  {
+   "id": "street_01",
+   "image": "res://assets/terrain_library/street_01.png"
+  },
+  {
+   "id": "street_02",
+   "image": "res://assets/terrain_library/street_02.png"
+  },
+  {
+   "id": "street_03",
+   "image": "res://assets/terrain_library/street_03.png"
+  },
+  {
+   "id": "street_04",
+   "image": "res://assets/terrain_library/street_04.png"
+  },
+  {
+   "id": "street_05",
+   "image": "res://assets/terrain_library/street_05.png"
+  },
+  {
+   "id": "street_06",
+   "image": "res://assets/terrain_library/street_06.png"
+  },
+  {
+   "id": "street_07",
+   "image": "res://assets/terrain_library/street_07.png"
+  },
+  {
+   "id": "street_08",
+   "image": "res://assets/terrain_library/street_08.png"
+  },
+  {
+   "id": "street_09",
+   "image": "res://assets/terrain_library/street_09.png"
+  },
+  {
+   "id": "street_10",
+   "image": "res://assets/terrain_library/street_10.png"
+  },
+  {
+   "id": "fort_01",
+   "image": "res://assets/terrain_library/fort_01.png"
+  },
+  {
+   "id": "fort_02",
+   "image": "res://assets/terrain_library/fort_02.png"
+  },
+  {
+   "id": "fort_03",
+   "image": "res://assets/terrain_library/fort_03.png"
+  },
+  {
+   "id": "fort_04",
+   "image": "res://assets/terrain_library/fort_04.png"
+  },
+  {
+   "id": "fort_05",
+   "image": "res://assets/terrain_library/fort_05.png"
+  },
+  {
+   "id": "fort_06",
+   "image": "res://assets/terrain_library/fort_06.png"
+  },
+  {
+   "id": "fort_07",
+   "image": "res://assets/terrain_library/fort_07.png"
+  },
+  {
+   "id": "fort_08",
+   "image": "res://assets/terrain_library/fort_08.png"
+  },
+  {
+   "id": "fort_09",
+   "image": "res://assets/terrain_library/fort_09.png"
+  },
+  {
+   "id": "fort_10",
+   "image": "res://assets/terrain_library/fort_10.png"
+  },
+  {
+   "id": "interior_01",
+   "image": "res://assets/terrain_library/interior_01.png"
+  },
+  {
+   "id": "interior_02",
+   "image": "res://assets/terrain_library/interior_02.png"
+  },
+  {
+   "id": "interior_03",
+   "image": "res://assets/terrain_library/interior_03.png"
+  },
+  {
+   "id": "interior_04",
+   "image": "res://assets/terrain_library/interior_04.png"
+  },
+  {
+   "id": "interior_05",
+   "image": "res://assets/terrain_library/interior_05.png"
+  },
+  {
+   "id": "interior_06",
+   "image": "res://assets/terrain_library/interior_06.png"
+  },
+  {
+   "id": "interior_07",
+   "image": "res://assets/terrain_library/interior_07.png"
+  },
+  {
+   "id": "interior_08",
+   "image": "res://assets/terrain_library/interior_08.png"
+  },
+  {
+   "id": "interior_09",
+   "image": "res://assets/terrain_library/interior_09.png"
+  },
+  {
+   "id": "interior_10",
+   "image": "res://assets/terrain_library/interior_10.png"
+  },
+  {
+   "id": "industrial_01",
+   "image": "res://assets/terrain_library/industrial_01.png"
+  },
+  {
+   "id": "industrial_02",
+   "image": "res://assets/terrain_library/industrial_02.png"
+  },
+  {
+   "id": "industrial_03",
+   "image": "res://assets/terrain_library/industrial_03.png"
+  },
+  {
+   "id": "industrial_04",
+   "image": "res://assets/terrain_library/industrial_04.png"
+  },
+  {
+   "id": "industrial_05",
+   "image": "res://assets/terrain_library/industrial_05.png"
+  },
+  {
+   "id": "industrial_06",
+   "image": "res://assets/terrain_library/industrial_06.png"
+  },
+  {
+   "id": "industrial_07",
+   "image": "res://assets/terrain_library/industrial_07.png"
+  },
+  {
+   "id": "industrial_08",
+   "image": "res://assets/terrain_library/industrial_08.png"
+  },
+  {
+   "id": "industrial_09",
+   "image": "res://assets/terrain_library/industrial_09.png"
+  },
+  {
+   "id": "industrial_10",
+   "image": "res://assets/terrain_library/industrial_10.png"
+  },
+  {
+   "id": "arcane_01",
+   "image": "res://assets/terrain_library/arcane_01.png"
+  },
+  {
+   "id": "arcane_02",
+   "image": "res://assets/terrain_library/arcane_02.png"
+  },
+  {
+   "id": "arcane_03",
+   "image": "res://assets/terrain_library/arcane_03.png"
+  },
+  {
+   "id": "arcane_04",
+   "image": "res://assets/terrain_library/arcane_04.png"
+  },
+  {
+   "id": "arcane_05",
+   "image": "res://assets/terrain_library/arcane_05.png"
+  },
+  {
+   "id": "arcane_06",
+   "image": "res://assets/terrain_library/arcane_06.png"
+  },
+  {
+   "id": "arcane_07",
+   "image": "res://assets/terrain_library/arcane_07.png"
+  },
+  {
+   "id": "arcane_08",
+   "image": "res://assets/terrain_library/arcane_08.png"
+  },
+  {
+   "id": "arcane_09",
+   "image": "res://assets/terrain_library/arcane_09.png"
+  },
+  {
+   "id": "arcane_10",
+   "image": "res://assets/terrain_library/arcane_10.png"
+  },
+  {
+   "id": "blight_05",
+   "image": "res://assets/terrain_library/blight_05.png"
+  },
+  {
+   "id": "blight_06",
+   "image": "res://assets/terrain_library/blight_06.png"
+  },
+  {
+   "id": "blight_07",
+   "image": "res://assets/terrain_library/blight_07.png"
+  },
+  {
+   "id": "blight_08",
+   "image": "res://assets/terrain_library/blight_08.png"
+  },
+  {
+   "id": "blight_09",
+   "image": "res://assets/terrain_library/blight_09.png"
+  },
+  {
+   "id": "blight_10",
+   "image": "res://assets/terrain_library/blight_10.png"
   }
  ],
  "terrain_layer": {
+  "meadow": "meadow",
   "water": "water",
   "grass": "grass",
   "forest": "grass",
@@ -77,7 +917,187 @@
   "shallow": "shallow",
   "marsh": "marsh",
   "sand": "sand",
-  "snow": "snow"
+  "snow": "snow",
+  "grassland_01": "grassland_01",
+  "grassland_02": "grassland_02",
+  "grassland_03": "grassland_03",
+  "grassland_04": "grassland_04",
+  "grassland_05": "grassland_05",
+  "grassland_06": "grassland_06",
+  "grassland_07": "grassland_07",
+  "grassland_08": "grassland_08",
+  "grassland_09": "grassland_09",
+  "grassland_10": "grassland_10",
+  "woodland_01": "woodland_01",
+  "woodland_02": "woodland_02",
+  "woodland_03": "woodland_03",
+  "woodland_04": "woodland_04",
+  "woodland_05": "woodland_05",
+  "woodland_06": "woodland_06",
+  "woodland_07": "woodland_07",
+  "woodland_08": "woodland_08",
+  "woodland_09": "woodland_09",
+  "woodland_10": "woodland_10",
+  "earth_01": "earth_01",
+  "earth_02": "earth_02",
+  "earth_03": "earth_03",
+  "earth_04": "earth_04",
+  "earth_05": "earth_05",
+  "earth_06": "earth_06",
+  "earth_07": "earth_07",
+  "earth_08": "earth_08",
+  "earth_09": "earth_09",
+  "earth_10": "earth_10",
+  "farm_01": "farm_01",
+  "farm_02": "farm_02",
+  "farm_03": "farm_03",
+  "farm_04": "farm_04",
+  "farm_05": "farm_05",
+  "farm_06": "farm_06",
+  "farm_07": "farm_07",
+  "farm_08": "farm_08",
+  "farm_09": "farm_09",
+  "farm_10": "farm_10",
+  "desert_01": "desert_01",
+  "desert_02": "desert_02",
+  "desert_03": "desert_03",
+  "desert_04": "desert_04",
+  "desert_05": "desert_05",
+  "desert_06": "desert_06",
+  "desert_07": "desert_07",
+  "desert_08": "desert_08",
+  "desert_09": "desert_09",
+  "desert_10": "desert_10",
+  "alpine_01": "alpine_01",
+  "alpine_02": "alpine_02",
+  "alpine_03": "alpine_03",
+  "alpine_04": "alpine_04",
+  "alpine_05": "alpine_05",
+  "alpine_06": "alpine_06",
+  "alpine_07": "alpine_07",
+  "alpine_08": "alpine_08",
+  "alpine_09": "alpine_09",
+  "alpine_10": "alpine_10",
+  "wetland_01": "wetland_01",
+  "wetland_02": "wetland_02",
+  "wetland_03": "wetland_03",
+  "wetland_04": "wetland_04",
+  "wetland_05": "wetland_05",
+  "wetland_06": "wetland_06",
+  "wetland_07": "wetland_07",
+  "wetland_08": "wetland_08",
+  "wetland_09": "wetland_09",
+  "wetland_10": "wetland_10",
+  "river_01": "river_01",
+  "river_02": "river_02",
+  "river_03": "river_03",
+  "river_04": "river_04",
+  "river_05": "river_05",
+  "river_06": "river_06",
+  "river_07": "river_07",
+  "river_08": "river_08",
+  "river_09": "river_09",
+  "river_10": "river_10",
+  "coast_01": "coast_01",
+  "coast_02": "coast_02",
+  "coast_03": "coast_03",
+  "coast_04": "coast_04",
+  "coast_05": "coast_05",
+  "coast_06": "coast_06",
+  "coast_07": "coast_07",
+  "coast_08": "coast_08",
+  "coast_09": "coast_09",
+  "coast_10": "coast_10",
+  "frost_01": "frost_01",
+  "frost_02": "frost_02",
+  "frost_03": "frost_03",
+  "frost_04": "frost_04",
+  "frost_05": "frost_05",
+  "frost_06": "frost_06",
+  "frost_07": "frost_07",
+  "frost_08": "frost_08",
+  "frost_09": "frost_09",
+  "frost_10": "frost_10",
+  "volcano_01": "volcano_01",
+  "volcano_02": "volcano_02",
+  "volcano_03": "volcano_03",
+  "volcano_04": "volcano_04",
+  "volcano_05": "volcano_05",
+  "volcano_06": "volcano_06",
+  "volcano_07": "volcano_07",
+  "volcano_08": "volcano_08",
+  "volcano_09": "volcano_09",
+  "volcano_10": "volcano_10",
+  "cave_01": "cave_01",
+  "cave_02": "cave_02",
+  "cave_03": "cave_03",
+  "cave_04": "cave_04",
+  "cave_05": "cave_05",
+  "cave_06": "cave_06",
+  "cave_07": "cave_07",
+  "cave_08": "cave_08",
+  "cave_09": "cave_09",
+  "cave_10": "cave_10",
+  "street_01": "street_01",
+  "street_02": "street_02",
+  "street_03": "street_03",
+  "street_04": "street_04",
+  "street_05": "street_05",
+  "street_06": "street_06",
+  "street_07": "street_07",
+  "street_08": "street_08",
+  "street_09": "street_09",
+  "street_10": "street_10",
+  "fort_01": "fort_01",
+  "fort_02": "fort_02",
+  "fort_03": "fort_03",
+  "fort_04": "fort_04",
+  "fort_05": "fort_05",
+  "fort_06": "fort_06",
+  "fort_07": "fort_07",
+  "fort_08": "fort_08",
+  "fort_09": "fort_09",
+  "fort_10": "fort_10",
+  "interior_01": "interior_01",
+  "interior_02": "interior_02",
+  "interior_03": "interior_03",
+  "interior_04": "interior_04",
+  "interior_05": "interior_05",
+  "interior_06": "interior_06",
+  "interior_07": "interior_07",
+  "interior_08": "interior_08",
+  "interior_09": "interior_09",
+  "interior_10": "interior_10",
+  "industrial_01": "industrial_01",
+  "industrial_02": "industrial_02",
+  "industrial_03": "industrial_03",
+  "industrial_04": "industrial_04",
+  "industrial_05": "industrial_05",
+  "industrial_06": "industrial_06",
+  "industrial_07": "industrial_07",
+  "industrial_08": "industrial_08",
+  "industrial_09": "industrial_09",
+  "industrial_10": "industrial_10",
+  "arcane_01": "arcane_01",
+  "arcane_02": "arcane_02",
+  "arcane_03": "arcane_03",
+  "arcane_04": "arcane_04",
+  "arcane_05": "arcane_05",
+  "arcane_06": "arcane_06",
+  "arcane_07": "arcane_07",
+  "arcane_08": "arcane_08",
+  "arcane_09": "arcane_09",
+  "arcane_10": "arcane_10",
+  "blight_01": "blight_01",
+  "blight_02": "blight_02",
+  "blight_03": "blight_03",
+  "blight_04": "blight_04",
+  "blight_05": "blight_05",
+  "blight_06": "blight_06",
+  "blight_07": "blight_07",
+  "blight_08": "blight_08",
+  "blight_09": "blight_09",
+  "blight_10": "blight_10"
  },
  "cliff": "res://assets/tiles_iso/cliff.png",
  "stairs": "res://assets/tiles_iso/stairs.png",

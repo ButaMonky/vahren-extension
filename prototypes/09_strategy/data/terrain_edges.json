@@ -1,0 +1,84 @@
+{
+ "groups": {
+  "grass": [
+   "grass",
+   "meadow",
+   "grassland_01",
+   "grassland_02",
+   "grassland_03",
+   "grassland_04",
+   "grassland_05",
+   "grassland_06",
+   "grassland_07",
+   "grassland_08",
+   "grassland_09",
+   "grassland_10"
+  ],
+  "sand": [
+   "sand",
+   "desert_01",
+   "desert_02",
+   "desert_03",
+   "desert_04",
+   "desert_05",
+   "desert_06",
+   "coast_01",
+   "coast_02"
+  ],
+  "water": [
+   "shallow",
+   "water",
+   "river_01",
+   "river_02",
+   "river_03",
+   "river_04",
+   "river_05",
+   "river_06",
+   "river_07",
+   "river_08",
+   "river_09",
+   "river_10",
+   "coast_08",
+   "coast_09",
+   "coast_10"
+  ],
+  "lava": [
+   "magma",
+   "volcano_08",
+   "volcano_09"
+  ],
+  "paving": [
+   "street_05",
+   "street_06",
+   "street_07",
+   "street_08",
+   "street_09"
+  ]
+ },
+ "rules": [
+  {
+   "surface": "grass",
+   "neighbor": "water",
+   "color": "#a5cc83",
+   "density": 42
+  },
+  {
+   "surface": "grass",
+   "neighbor": "sand",
+   "color": "#c5b76c",
+   "density": 65
+  },
+  {
+   "surface": "grass",
+   "neighbor": "lava",
+   "color": "#3d2924",
+   "density": 86
+  },
+  {
+   "surface": "paving",
+   "neighbor": "grass",
+   "color": "#729051",
+   "density": 46
+  }
+ ]
+}

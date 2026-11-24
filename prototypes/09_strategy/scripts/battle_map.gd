@@ -17,6 +17,9 @@ var areas := {}                      # 名前 → Rect2i（両端のマスを含
 var zones: Array = []                # 効果範囲 {"name","effect","shape","center","radius","rect"(Rect2i),"cells"}
 var deploy: Array = []               # 配置区域 {"name","role"（attack 攻め側 / defend 守り側 / arrive マップ切り替えの到着）,"dir"（攻め側が来る方角）,"team","rect"(Rect2i)}
 var gimmicks: Array = []             # マップギミックの台本のファイル（data フォルダからの相対パス）
+var gimmick_scripts := {}             # 地図内で作成・変更した台本
+var terrain_scripts := {}             # この地図だけの地形別台本（記述した地形だけ保存）
+var base_terrain_defs := {}          # マップを切り替える前の素材本来の性質
 var terrain_defs := {}               # 地形IDごとの定義（terrains.json）
 var object_defs := {}                # オブジェクトIDごとの定義（素材ライブラリの library.json）
 var rules := {}
@@ -27,7 +30,7 @@ const VERSION := 1
 
 # 地図ファイル（data/maps/*.json）を読む。形の説明は data/maps/README.md
 func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_object_defs: Dictionary) -> void:
-	terrain_defs = p_terrain_defs
+	base_terrain_defs = p_terrain_defs
 	object_defs = p_object_defs
 	rules = p_rules
 	if String(m.get("format", "")) != FORMAT:
@@ -35,6 +38,9 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 	if int(m.get("version", 0)) > VERSION:
 		push_error("新しすぎる地図ファイルです（version %d）" % int(m["version"]))
 	name = String(m.get("name", ""))
+	gimmick_scripts = m.gimmick_scripts.duplicate(true) if m.get("gimmick_scripts") is Dictionary else {}
+	terrain_scripts = m.terrain_scripts.duplicate() if m.get("terrain_scripts") is Dictionary else {}
+	refresh_terrain_scripts()
 	width = int(m["size"][0])
 	height = int(m["size"][1])
 	var n := width * height
@@ -237,6 +243,18 @@ func h_at_pos(pos: Vector2) -> int:
 	return h_at(cell_of(pos))
 
 
+# 地形の通行指定をこの地図にだけ反映する。
+func refresh_terrain_scripts() -> void:
+	terrain_defs = base_terrain_defs.duplicate()
+	for id in terrain_scripts:
+		if not terrain_defs.has(id) or not terrain_scripts[id] is String:
+			continue
+		var program := preload("terrain_program.gd").parse(terrain_scripts[id])
+		if program.error.is_empty() and program.passable != null:
+			terrain_defs[id] = base_terrain_defs[id].duplicate()
+			terrain_defs[id]["passable"] = program.passable
+
+
 func terrain_def(c: Vector2i) -> Dictionary:
 	return terrain_defs[terrain[idx(c)]]
 
@@ -427,17 +445,17 @@ func _a_pop() -> int:
 
 # ---------- 保存（マップエディター用） ----------
 # 読み込んだときと同じ形（vahren-map 版1）の辞書にする。地形は1文字の記号に置き換える
-func to_dict() -> Dictionary:
+func to_dict(ground: Array = terrain, levels: PackedInt32Array = heights, edges: PackedByteArray = edge) -> Dictionary:
 	var palette := {}      # 地形ID → 記号
 	var symbols := "gdfrwskmpnabcehijloqtuvxyz0123456789"
 	var used: Array[String] = []
-	for t in terrain:
+	for t in ground:
 		if not used.has(t):
 			used.append(t)
 	used.sort()
 	var pal_out := {}
 	for i in used.size():
-		var sym := symbols[i] if i < symbols.length() else char(65 + i)
+		var sym := symbols[i] if i < symbols.length() else char(0x100 + i - symbols.length())
 		palette[used[i]] = sym
 		pal_out[sym] = used[i]
 	var t_rows: Array[String] = []
@@ -449,9 +467,9 @@ func to_dict() -> Dictionary:
 		var er := ""
 		for x in width:
 			var i := y * width + x
-			tr += String(palette[terrain[i]])
-			hr += "%02x" % clampi(heights[i], 0, 255)
-			er += str(edge[i])
+			tr += String(palette[ground[i]])
+			hr += "%02x" % clampi(levels[i], 0, 255)
+			er += str(edges[i])
 		t_rows.append(tr)
 		h_rows.append(hr)
 		e_rows.append(er)
@@ -499,14 +517,19 @@ func to_dict() -> Dictionary:
 		if bool(d.get("hold", false)):
 			o["hold"] = true
 		ds.append(o)
-	return {"format": FORMAT, "version": VERSION, "name": name, "size": [width, height],
+	var result := {"format": FORMAT, "version": VERSION, "name": name, "size": [width, height],
 		"terrain_palette": pal_out, "terrain": t_rows, "height": h_rows, "edge": e_rows,
 		"objects": objs, "points": pts, "areas": ars, "zones": zs, "deploy": ds, "gimmicks": gimmicks}
+	if not gimmick_scripts.is_empty():
+		result["gimmick_scripts"] = gimmick_scripts.duplicate(true)
+	if not terrain_scripts.is_empty():
+		result["terrain_scripts"] = terrain_scripts.duplicate()
+	return result
 
 
 # 地図ファイルの文字（行ごとに1行で、人が読みやすい形）
 static func dict_to_text(m: Dictionary) -> String:
-	var keys := ["format", "version", "name", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks"]
+	var keys := ["format", "version", "name", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_scripts", "gimmick_scripts"]
 	var parts: Array[String] = []
 	for k in keys:
 		if not m.has(k):

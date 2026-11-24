@@ -15,6 +15,7 @@ var doc_i := 0                  # 編集中の台本（editor.gimmick_docs の�
 var selected := -1              # 選んでいるトラック
 var time := 0.0                 # 再生位置（秒）
 var playing := false
+var loop_span := false
 var speed := 1.0
 var picking := ""               # 地図で引いている項目（"area" など）。"path" は道筋をクリックで足す
 var _pick_start := Vector2i(-1, -1)
@@ -70,6 +71,8 @@ func tracks() -> Array:
 
 
 func select(i: int) -> void:
+	if selected != i:
+		picking = ""
 	selected = i
 	_build_props()
 	_redraw()
@@ -87,12 +90,15 @@ func edit_end() -> void:
 # 台本が変わった（再生中なら、その時間の様子を作り直す）
 func changed() -> void:
 	if _preview:
-		_restart_at(time)
+		if doc().is_empty():
+			stop()
+		else:
+			_restart_at(time)
 	_redraw()
 
 
 func _redraw() -> void:
-	if _timeline != null:
+	if is_instance_valid(_timeline):
 		_timeline.queue_redraw()
 
 
@@ -131,8 +137,16 @@ func _make_panel() -> void:
 	_time_label = Label.new()
 	_time_label.custom_minimum_size = Vector2(120, 0)
 	bar.add_child(_time_label)
+	bar.add_child(editor._button("◀ 1コマ", _step_frame.bind(-1)))
+	bar.add_child(editor._button("1コマ ▶", _step_frame.bind(1)))
+	var loop := CheckBox.new()
+	loop.text = "選択区間をループ"
+	loop.toggled.connect(func(on: bool): loop_span = on)
+	bar.add_child(loop)
 	var note := Label.new()
-	note.text = "Ctrl+ホイール：時間の拡大縮小　ホイール：時間を送る　Shift+ホイール：行を送る"
+	note.text = "Ctrl＋ホイールで時間軸を拡大"
+	note.clip_text = true
+	note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	note.add_theme_font_size_override("font_size", 12)
 	note.add_theme_color_override("font_color", Color(0.7, 0.72, 0.78))
 	bar.add_child(note)
@@ -343,6 +357,7 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 			row.add_child(editor._button("全部消す", func() -> void: _set_field(tr, k, [])))
 			_props.add_child(row)
 		"paths":
+			_props.add_child(editor._button("コマと道筋を編集…", _open_animation.bind(tr)))
 			_props.add_child(editor.make_note("道筋 %d 本。「道筋を足す」を押してから地図をクリックすると、点が足されます（1点ごとに 0.7 秒進む）。最初の点は再生位置の時刻です" % tr.get(k, []).size()))
 			var row := HBoxContainer.new()
 			row.add_child(editor._button("道筋を足す", func() -> void:
@@ -354,6 +369,19 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 				picking = "path"))
 			row.add_child(editor._button("全部消す", func() -> void: _set_field(tr, k, [])))
 			_props.add_child(row)
+
+
+# コマの順序・再生方式・道筋を一度の操作で変更する。
+func _open_animation(tr: Dictionary) -> void:
+	var dialog := preload("animation_dialog.gd").new()
+	editor._ui.add_child(dialog)
+	dialog.open_track(tr, editor.map)
+	dialog.applied.connect(func(values: Dictionary):
+		edit_begin()
+		tr.merge(values, true)
+		picking = ""
+		edit_end()
+		changed())
 
 
 func _add_keys(tr: Dictionary, k: String, f: Dictionary) -> void:
@@ -507,20 +535,39 @@ func status_text() -> String:
 # ---------- 再生 ----------
 func process(delta: float) -> void:
 	if playing:
-		seek(time + delta * speed)
+		var next := time + delta * speed
+		if loop_span and selected >= 0 and selected < tracks().size():
+			var bounds := Schema.span(tracks()[selected])
+			if bounds.x >= 0 and bounds.y > bounds.x:
+				if next < bounds.x: next = bounds.x
+				elif next >= bounds.y: next = bounds.x + fmod(next - bounds.x, bounds.y - bounds.x)
+		seek(next)
 	elif _preview and _gv != null:
 		_gv.update(time, delta)
 	if _time_label != null:
-		_time_label.text = "  %.1f 秒%s" % [time, "（再生中）" if playing else ("（止めている）" if _preview else "")]
+		_time_label.text = "台本 %.2f 秒%s" % [time, "（再生中）" if playing else ("（止めている）" if _preview else "")]
+
+
+# 再生を止め、選択した絵の速度で正確に1コマ進める・戻す。
+func _step_frame(direction: int) -> void:
+	if playing: toggle_play()
+	var fps := float(RATE)
+	if selected >= 0 and selected < tracks().size() and tracks()[selected].type == "sprite":
+		fps = maxf(1, float(tracks()[selected].get("fps", 12)))
+	seek(time + direction / fps)
 
 
 func toggle_play() -> void:
+	if not playing and doc().is_empty():
+		return
 	playing = not playing
 	if _play_button != null:
 		_play_button.text = "⏸ 一時停止" if playing else "▶ 再生"
 
 
 func seek(t: float) -> void:
+	if doc().is_empty():
+		return
 	var prev := time
 	time = maxf(0.0, t)
 	if not _preview:
@@ -551,7 +598,9 @@ func _start_preview() -> void:
 
 func _make_runner() -> void:
 	_psim = BattleSim.new()
-	_psim.setup(editor.map, {"squads": []}, editor.data["units"], editor.data["rules"], 1, [doc()])
+	var local_doc := doc().duplicate()
+	local_doc.start = {"type": "time", "t": 0}
+	_psim.setup(editor.map, {"squads": []}, editor.data["units"], editor.data["rules"], 1, [local_doc])
 	_ptick = 0
 	if _gv != null:
 		_gv.queue_free()
@@ -602,6 +651,7 @@ func stop() -> void:
 		return
 	_restore_map()
 	_preview = false
+	_psim = null
 	_snap_terrain = []
 	if _gv != null:
 		_gv.queue_free()

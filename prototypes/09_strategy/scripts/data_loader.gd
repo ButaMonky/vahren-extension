@@ -19,7 +19,25 @@ static func load_json(path: String) -> Variant:
 
 static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	var stage: Dictionary
-	if not stage_override.is_empty():
+	var map_data: Dictionary = {}
+	var preview_id := ""
+	if stage_override.is_empty():
+		for arg in OS.get_cmdline_user_args():
+			if arg.begins_with("editor_preview="):
+				preview_id = arg.trim_prefix("editor_preview=")
+	if not preview_id.is_empty():
+		if not preview_id.is_valid_hex_number() or preview_id.length() != 32:
+			return {}
+		var path := "user://editor_preview_%s.json" % preview_id
+		var snapshot = load_json(path)
+		if not snapshot is Dictionary or snapshot.get("format") != "vahren-map":
+			return {}
+		DirAccess.remove_absolute(path)
+		map_data = snapshot
+		stage = {"map": "編集地図", "sides": {"0": {"role": "attack", "dir": "west"}, "1": {"role": "defend"}},
+			"squads": [{"team": 0, "leader": "soldier", "troops": [{"type": "soldier", "count": 3}]},
+				{"team": 1, "leader": "soldier", "troops": [{"type": "soldier", "count": 3}]}]}
+	elif not stage_override.is_empty():
 		# 戦略画面から渡された戦闘（中身を書き換えるので複製する）
 		stage = stage_override.duplicate(true)
 	else:
@@ -30,10 +48,10 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 				stage_file = "stage_%s.json" % a.substr(6)
 		stage = load_json("res://data/" + stage_file)
 	# 戦闘の設定（stage.json）は「どの地図を使うか」を data フォルダからの相対パスで指す
-	var map_path := "res://data/" + String(stage["map"])
-	var map_data: Dictionary = load_json(map_path)
+	if map_data.is_empty():
+		map_data = load_json("res://data/" + String(stage["map"]))
 	# マップギミックの台本：地図ファイルの "gimmicks" に data フォルダからの相対パスで並べる
-	var gimmicks: Array = load_gimmicks(map_data.get("gimmicks", []) + stage.get("extra_gimmicks", []))
+	var gimmicks: Array = load_gimmicks(map_data.get("gimmicks", []), map_data.get("gimmick_scripts", {})) + load_gimmicks(stage.get("extra_gimmicks", []))
 	return {
 		"gimmicks": gimmicks,
 		"rules": load_json("res://data/rules.json"),
@@ -47,10 +65,10 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	}
 
 
-static func load_gimmicks(paths: Array) -> Array:
+static func load_gimmicks(paths: Array, embedded: Dictionary = {}) -> Array:
 	var out: Array = []
 	for g in paths:
-		var gd = load_json("res://data/" + String(g))
+		var gd = embedded[g].duplicate(true) if embedded.get(g) is Dictionary else load_json("res://data/" + String(g))
 		if gd != null:
 			out.append(gd)
 	return out

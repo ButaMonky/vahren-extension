@@ -29,6 +29,7 @@ var waterfalls: Array = []           # {"pts": PackedVector2Array（画面）, "
 var decos: Array = []
 var ring := 6
 
+var _edge_painter
 var _map
 var _ts: TilesetRes
 var _hw := 16
@@ -46,6 +47,8 @@ func proj(cx: float, cy: float, h: float) -> Vector2:
 func setup(p_map, p_ts: TilesetRes, climb: int) -> void:
 	_map = p_map
 	_ts = p_ts
+	_edge_painter = preload("res://scripts/terrain_edges.gd").new()
+	_edge_painter.setup(Vector2i(_ts.tile_w, _ts.tile_h))
 	_hw = _ts.tile_w / 2
 	_hh = _ts.tile_h / 2
 	_px = float(_ts.step_px)
@@ -89,7 +92,10 @@ func setup(p_map, p_ts: TilesetRes, climb: int) -> void:
 
 func _chunk_image(kind: int, k: int) -> Image:
 	var sz: Vector2i = native.chunk_size()
-	return Image.create_from_data(sz.x, sz.y, false, Image.FORMAT_RGBA8, native.chunk_data(kind, k))
+	var img := Image.create_from_data(sz.x, sz.y, false, Image.FORMAT_RGBA8, native.chunk_data(kind, k))
+	if kind == 0:
+		_edge_painter.paint(img, _map, k, Vector2i(_ts.tile_w, _ts.tile_h))
+	return img
 
 
 # ---------- 地形が途中で変わったとき ----------

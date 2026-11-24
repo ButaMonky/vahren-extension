@@ -8,7 +8,11 @@ extends RefCounted
 
 const Keyframes := preload("res://scripts/keyframes.gd")
 
-var sim
+# 計算本体がこの係を所有するので、逆向きの参照では寿命を延ばさない。
+var _sim_ref: WeakRef
+var sim:
+	get: return _sim_ref.get_ref() if _sim_ref != null else null
+	set(value): _sim_ref = weakref(value) if value != null else null
 var map
 var rate := 30
 var gimmicks: Array = []            # {"data": 台本, "start": 始まりの刻み}
@@ -197,6 +201,7 @@ func step(tick: int) -> void:
 		map.heights[i] = int(v[0])
 		if String(v[1]) != "":
 			map.terrain[i] = String(v[1])
+			sim.terrain_program.areas_dirty = true
 		var props: Array = sim.cell_props(i)
 		cells.append(i)
 		hs.append(map.surface_at(i))   # 計算には「歩ける面」（地面＋物）を渡す

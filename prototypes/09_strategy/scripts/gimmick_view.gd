@@ -109,6 +109,8 @@ func setup(p_view, p_camera: Camera2D, p_runner = null) -> void:
 					var anim := String(tr["anim"])
 					var lib_anim: Dictionary = _anims.get(anim, {})
 					for path in tr["paths"]:
+						if path.is_empty():
+							continue
 						var s := Sprite2D.new()
 						if not lib_anim.is_empty() and lib_anim.get("_img") != null:
 							s.texture = ImageTexture.create_from_image(lib_anim["_img"])
@@ -116,6 +118,12 @@ func setup(p_view, p_camera: Camera2D, p_runner = null) -> void:
 						else:
 							s.texture = _tex.get(anim, _tex["boulder"])
 							s.hframes = 8
+						if tr.has("appearance"):
+							var size := s.texture.get_size() / Vector2(s.hframes, 1)
+							var foot: Array = lib_anim.get("foot", [size.x * 0.5, size.y - 2])
+							s.centered = false
+							s.offset = -Vector2(foot[0], foot[1])
+							s.scale = Vector2.ONE * clampf(float(tr.appearance.get("scale", 1)), 0.1, 8.0)
 						s.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 						s.z_index = 1
 						s.visible = false
@@ -175,7 +183,7 @@ func update(t: float, delta: float) -> void:
 					pp.amount_ratio = clampf(Keyframes.sample(tr["rate"], tl), 0.0, 1.0)
 			"sprite":
 				for sp in it["sprites"]:
-					_move_sprite(sp, tl, float(tr.get("fps", 12)))
+					_move_sprite(sp, tl, tr)
 	# 雷
 	var flash := 0.0
 	for lt in _lightning:
@@ -385,15 +393,32 @@ func _set_points(p: GPUParticles2D, pts: Array[Vector2]) -> void:
 
 
 # ---------- コマ送りの絵（転がる岩） ----------
-func _move_sprite(sp: Dictionary, tl: float, fps: float) -> void:
+# 指定したコマ順から再生位置の素材番号を求める。空の順番は素材順。
+static func frame_at(tr: Dictionary, seconds: float, count: int) -> int:
+	var order: Array = tr.get("frames", [])
+	var length := maxi(1, count if order.is_empty() else order.size())
+	var index := maxi(0, floori(seconds * float(tr.get("fps", 12)) + 0.000001))
+	match tr.get("playback", "loop"):
+		"once": index = mini(index, length - 1)
+		"pingpong":
+			var cycle := maxi(1, length * 2 - 2)
+			index %= cycle
+			index = mini(index, cycle - index)
+		_: index %= length
+	return clampi(int(order[index]) if not order.is_empty() else index, 0, maxi(0, count - 1))
+
+
+func _move_sprite(sp: Dictionary, tl: float, tr: Dictionary) -> void:
 	var path: Array = sp["path"]
 	var s: Sprite2D = sp["node"]
 	var sh: Sprite2D = sp["shadow"]
 	var t0 := float(path[0][0])
 	var t1 := float(path[path.size() - 1][0])
-	var on := tl >= t0 and tl <= t1 + 0.4
+	var appearance: Dictionary = tr.get("appearance", {})
+	var tail := maxf(0.0, float(appearance.get("fade", 0.4)))
+	var on := tl >= t0 and tl <= t1 + tail
 	s.visible = on
-	sh.visible = on
+	sh.visible = on and bool(appearance.get("shadow", true))
 	if not on:
 		return
 	var x := float(path[0][1])
@@ -403,18 +428,20 @@ func _move_sprite(sp: Dictionary, tl: float, fps: float) -> void:
 		var b: Array = path[i + 1]
 		if tl <= float(b[0]):
 			var k := clampf((tl - float(a[0])) / maxf(0.001, float(b[0]) - float(a[0])), 0.0, 1.0)
+			if a.size() > 3: k = Keyframes.ease_t(String(a[3]), k)
 			x = lerpf(float(a[1]), float(b[1]), k)
 			y = lerpf(float(a[2]), float(b[2]), k)
 			break
 		x = float(b[1])
 		y = float(b[2])
 	var g: float = view.renderer.ground_at(x, y)
-	var hop := absf(sin(tl * 9.0)) * 3.0 * clampf(t1 - tl, 0.0, 1.0)   # 跳ねながら転がる
+	var hop := absf(sin(tl * 9.0)) * float(appearance.get("bounce", 3.0)) * clampf(t1 - tl, 0.0, 1.0)
 	var foot: Vector2 = view.world(x, y, g)
 	sh.position = foot
-	s.position = foot + Vector2(0, -10 - hop * view.step)
-	s.frame = int(tl * fps) % maxi(1, s.hframes)
-	var fade := clampf((t1 + 0.4 - tl) / 0.4, 0.0, 1.0)
+	var lift := float(appearance.get("lift", 10 if not tr.has("appearance") else 0))
+	s.position = foot + Vector2(0, -lift - hop * view.step)
+	s.frame = frame_at(tr, tl - t0 if tr.has("playback") or tr.has("frames") else tl, s.hframes)
+	var fade := clampf((t1 + tail - tl) / tail, 0.0, 1.0) if tail > 0 else 1.0
 	s.modulate.a = fade
 	sh.modulate.a = 0.55 * fade
 
@@ -441,8 +468,9 @@ func _play_later(sound: String, delay: float, vol: float) -> void:
 	p.volume_db = vol
 	add_child(p)
 	get_tree().create_timer(delay).timeout.connect(func() -> void:
-		p.play()
-		p.finished.connect(p.queue_free))
+		if is_instance_valid(p) and p.is_inside_tree() and not p.is_queued_for_deletion():
+			p.finished.connect(p.queue_free)
+			p.play())
 
 
 func _load_sound(id: String, loop: bool) -> AudioStream:

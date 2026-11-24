@@ -14,6 +14,7 @@ const EventRunner := preload("res://scripts/event_runner.gd")
 const Deploy := preload("res://scripts/deploy.gd")
 const Structures := preload("res://scripts/structures.gd")
 
+var terrain_program := preload("terrain_program.gd").new()
 var map: BattleMap
 var gimmicks: GimmickRunner           # マップギミックの台本のうち、計算に効く部分（地形の変化・当たり判定）
 var stage_events: EventRunner         # 戦闘の設定のイベント（マップの切り替えなど）
@@ -152,6 +153,9 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	stage_events.setup(self, stage.get("events", []))
 	# 変わらない情報
 	n = native.unit_count()
+	terrain_program.configure(map, rate(), 0)
+	terrain_program.poison = PackedInt32Array()
+	terrain_program.poison.resize(n)
 	var info: PackedInt32Array = native.get_unit_info()
 	team.resize(n)
 	utype.resize(n)
@@ -208,11 +212,15 @@ func _pull() -> void:
 
 
 func step() -> void:
-	if winner == -1:
+	var running := winner == -1
+	if running:
 		stage_events.step(tick + 1)
 		gimmicks.step(tick + 1)
+		terrain_program.before_step(self, tick + 1)
 	native.step()
 	_pull()
+	if running:
+		terrain_program.after_step(self)
 	structures.step()
 	events.clear()
 	if not want_events:
@@ -248,7 +256,9 @@ func alive_count(t: int) -> int:
 
 
 func checksum() -> String:
-	return native.checksum()
+	var base: String = native.checksum()
+	if terrain_program.poison.count(0) == n: return base
+	return "%s poison=%s" % [base, terrain_program.poison.to_byte_array().hex_encode().sha256_text()]
 
 
 # 測定用：グリッド・部隊・ユニット・押し合いにかかった時間の合計（ms）
@@ -264,9 +274,10 @@ func type_of(i: int) -> Dictionary:
 # 戦闘を続けたまま、地図を m（地図ファイルの中身）に差し替える。mode は keep（同じ位置）か arrive（到着区域）
 func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
 	var nm := BattleMap.new()
-	nm.setup(m, map.terrain_defs, map.rules, map.object_defs)
+	nm.setup(m, map.base_terrain_defs, map.rules, map.object_defs)
 	var positions := Deploy.relocate(nm, self, mode)
 	map = nm
+	terrain_program.configure(map, rate(), tick)
 	var cells := map.width * map.height
 	var walk := PackedByteArray()
 	var cost := PackedInt32Array()

@@ -13,7 +13,11 @@ extends RefCounted
 
 const DataLoader := preload("res://scripts/data_loader.gd")
 
-var sim
+# 計算本体がこの係を所有するので、逆向きの参照では寿命を延ばさない。
+var _sim_ref: WeakRef
+var sim:
+	get: return _sim_ref.get_ref() if _sim_ref != null else null
+	set(value): _sim_ref = weakref(value) if value != null else null
 var events: Array = []
 var _fired := {}
 var _scheduled: Array = []          # [刻み, やること]
@@ -32,7 +36,7 @@ func setup(p_sim, list: Array) -> void:
 					var m = DataLoader.load_json("res://data/" + path)
 					if m != null:
 						maps[path] = m
-						gimmick_files[path] = DataLoader.load_gimmicks(m.get("gimmicks", []))
+						gimmick_files[path] = DataLoader.load_gimmicks(m.get("gimmicks", []), m.get("gimmick_scripts", {}))
 
 
 # 刻み tick を進める前に呼ぶ（状態は1つ前の刻みのもの）

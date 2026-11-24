@@ -10,7 +10,11 @@ extends RefCounted
 const DAMAGED := 0.6         # これより体力の割合が下がると「傷」
 const BURNING := 0.35        # これより下がると「燃える」（burnable の物）
 
-var sim
+# 計算本体がこの係を所有するので、逆向きの参照では寿命を延ばさない。
+var _sim_ref: WeakRef
+var sim:
+	get: return _sim_ref.get_ref() if _sim_ref != null else null
+	set(value): _sim_ref = weakref(value) if value != null else null
 var list: Array = []         # {"ob": 物, "unit": ユニットの番号, "state": "normal"/"damaged"/"burning"/"broken"}
 var _type_of := {}           # 物の id → 兵種の番号
 var swap_teams := false      # 持ち主の 0 と 1 を入れ替える（戦略で守り側が青のとき）
@@ -84,6 +88,7 @@ func step() -> void:
 		return
 	# 壊れた物の性質（通れる・瓦礫の高さ）を地図に入れて、計算にも知らせる
 	sim.map.rebuild_objects()
+	sim.terrain_program.areas_dirty = true
 	var cells := PackedInt32Array()
 	var hs := PackedInt32Array()
 	var walk := PackedByteArray()

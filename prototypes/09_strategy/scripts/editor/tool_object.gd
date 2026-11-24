@@ -6,7 +6,11 @@
 extends "res://scripts/editor/editor_tool.gd"
 
 var current := ""
-var mode := 0                   # 0 置く 1 取り除く 2 階段を引く
+const Shapes := preload("shapes.gd")
+enum Mode { PLACE, REMOVE, STAIRS, LINE, MOVE }
+var mode := Mode.PLACE
+var spacing := 1
+var _moving := -1
 var height := -1                # -1 = 物の決まりの高さ
 var dir := 0                    # 向き（0 東 1 南 2 西 3 北）
 var category := "すべて"
@@ -19,7 +23,7 @@ var _box: VBoxContainer
 
 func _init() -> void:
 	title = "物を置く"
-	hint = "[左クリック/ドラッグ] 置く　[右クリック] その場所の物を拾う　[Q] 向きを回す"
+	hint = "[左ドラッグ] 配置・直線・移動　[右クリック] 物を拾う　[Q] 回転　[Esc] 直線・移動の取消"
 	key = KEY_O
 
 
@@ -39,21 +43,26 @@ func build_options(box: VBoxContainer) -> void:
 			current = id
 			break
 	box.add_child(editor.make_label("やり方"))
-	var row := HBoxContainer.new()
-	var g := ButtonGroup.new()
-	for i in 3:
-		var b := Button.new()
-		b.text = ["置く", "取り除く", "階段を引く"][i]
-		b.toggle_mode = true
-		b.button_group = g
-		b.button_pressed = i == mode
-		b.pressed.connect(func() -> void:
-			mode = i
-			if mode == 2 and not _def().get("block", {}).get("pattern", "") == "steps":
-				current = "stairs_stone"
-			editor._select_tool(editor.tool_i))
-		row.add_child(b)
-	box.add_child(row)
+	var modes := OptionButton.new()
+	for caption in ["置く", "取り除く", "階段を引く", "直線に並べる", "物を移す"]:
+		modes.add_item(caption)
+	modes.select(mode)
+	modes.item_selected.connect(func(i: int) -> void:
+		mode = i
+		if mode == Mode.STAIRS:
+			current = "stairs_stone"
+			height = -1
+		editor._select_tool(editor.tool_i))
+	box.add_child(modes)
+	if mode == Mode.MOVE:
+		box.add_child(editor.make_note("移したい物をつかみ、移動先で離します。Esc で取消。上に別の物が載っている土台は、上の物から移します。"))
+		return
+	if mode == Mode.LINE:
+		box.add_child(editor.make_label("配置間隔（マス）"))
+		var interval: SpinBox = editor._spin(1, 64, spacing)
+		interval.value_changed.connect(func(v: float) -> void: spacing = int(v))
+		box.add_child(interval)
+		box.add_child(editor.make_note("始点から終点へドラッグ。置ける場所に順に並べます。Esc で取消。"))
 	if mode == 2:
 		box.add_child(editor.make_note("階段を引く：下の端から上の端へドラッグします。上の端の高さは下の「高さ」で決めます（城壁と同じ高さにすると、そのまま城壁に登れます）。1段の差は登れる差（%d）以下になるよう、長さを決めてください" % int(editor.data["rules"]["max_step"])))
 	# 高さと向き
@@ -134,8 +143,8 @@ func _fill_list() -> void:
 		b.pressed.connect(func() -> void:
 			current = id
 			height = -1
-			if mode == 1:
-				mode = 0
+			if mode in [Mode.REMOVE, Mode.STAIRS]:
+				mode = Mode.PLACE
 			editor._select_tool(editor.tool_i))
 		grid.add_child(b)
 
@@ -146,6 +155,7 @@ func _h() -> int:
 
 func begin_stroke(start: Vector2i) -> void:
 	_stairs_start = start
+	_moving = editor._object_at(start) if mode == Mode.MOVE else -1
 	_stairs_end = start
 
 
@@ -161,9 +171,40 @@ func apply(cells: Array[Vector2i]) -> void:
 			_stairs_end = cells[0]
 
 
+# 配置予定のマスを、始点から指定した間隔で拾う。
+func _line_sites(last: Vector2i) -> Array[Vector2i]:
+	var sites: Array[Vector2i] = []
+	var path := Shapes.line_cells(_stairs_start, last, 0, editor.map)
+	for i in range(0, path.size(), spacing):
+		sites.append(path[i])
+	return sites
+
+
+# 下書きを消し、ボタンを離しても配置しない。
+func handle_key(event: InputEventKey) -> bool:
+	if editor._painting and event.keycode == KEY_ESCAPE and mode in [Mode.LINE, Mode.STAIRS, Mode.MOVE]:
+		_stairs_start = Vector2i(-1, -1)
+		return true
+	return false
+
+
 func end_stroke() -> void:
+	if mode == Mode.MOVE:
+		if _moving >= 0 and _stairs_start.x >= 0 and editor.map.in_bounds(editor._hover) and editor._hover != _stairs_start:
+			if not editor.move_object(_moving, editor._hover - _stairs_start):
+				editor._message("移せません。空き・地図の端・上に載った物を確認してください")
+		_moving = -1
+		return
+	if mode == Mode.LINE and _stairs_start.x >= 0 and editor.map.in_bounds(editor._hover):
+		var sites := _line_sites(editor._hover)
+		var placed: int = editor.place_object_line(current, sites, height if _def().get("adjustable", false) else -1, dir)
+		editor._message("%d 個配置・%d か所見送り" % [placed, sites.size() - placed])
+		_stairs_start = Vector2i(-1, -1)
+		return
 	if mode != 2 or _stairs_start.x < 0:
 		return
+	if editor.map.in_bounds(editor._hover):
+		_stairs_end = editor._hover
 	var line := _line(_stairs_start, _stairs_end)
 	var n := line.size()
 	if n == 0:
@@ -202,6 +243,7 @@ func pick(c: Vector2i) -> void:
 	if k < 0:
 		return
 	var o: Dictionary = editor.map.objects[k]
+	mode = Mode.PLACE
 	current = o["id"]
 	height = int(o.get("h", -1))
 	dir = int(o.get("dir", 0))
@@ -218,6 +260,17 @@ func status_text() -> String:
 func draw_preview(node: Node2D) -> void:
 	var c: Vector2i = editor._hover
 	if c.x < 0 or current == "":
+		return
+	if mode == Mode.MOVE:
+		if editor._painting and _moving >= 0 and _stairs_start.x >= 0:
+			var ob: Dictionary = editor.map.objects[_moving]
+			var dest := Vector2i(ob.x, ob.y) + c - _stairs_start
+			if editor.map.in_bounds(dest): _ghost(node, ob.id, dest, ob.h, ob.dir)
+		return
+	if mode == Mode.LINE and editor._painting:
+		if _stairs_start.x >= 0:
+			for site in _line_sites(c):
+				_ghost(node, current, site, height if _def().get("adjustable", false) else -1, dir)
 		return
 	if mode == 2 and editor._painting and _stairs_start.x >= 0:
 		var line := _line(_stairs_start, _stairs_end)
@@ -238,7 +291,11 @@ func _ghost(node: Node2D, id: String, c: Vector2i, h: int, d: int) -> void:
 		return
 	var anchor: Array = def.get("anchor", [0.5, 0.5])
 	var p := Vector2(c.x + float(anchor[0]), c.y + float(anchor[1]))
-	var i: int = editor.map.idx(c)
-	var base: float = editor.view.renderer.ground_at(p.x, p.y) + float(editor.map.obj_add[i])
+	var support := 0
+	for offset in def.get("cells", [[0, 0]]):
+		var cell := c + Vector2i(offset[0], offset[1])
+		if editor.map.in_bounds(cell):
+			support = maxi(support, editor.map.obj_add[editor.map.idx(cell)])
+	var base: float = editor.view.renderer.ground_at(p.x, p.y) + support
 	var at: Vector2 = editor.view.world(p.x, p.y, base) - editor.object_foot(id, h, d)
 	node.draw_texture(tex, at, Color(1, 1, 1, 0.55))

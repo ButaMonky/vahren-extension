@@ -1,16 +1,18 @@
 # 岸の形（段差を残す / なだらか）を決める道具
-extends "res://scripts/editor/editor_tool.gd"
+extends "res://scripts/editor/shape_tool.gd"
 
 var value := 1
 
 
 func _init() -> void:
+	field = "edge"
 	title = "岸の形"
 	hint = "[左ドラッグ] 岸の形を塗る　[右クリック] その場所の形を拾う"
 	key = KEY_E
 
 
 func build_options(box: VBoxContainer) -> void:
+	super(box)
 	box.add_child(editor.make_label("塗る形"))
 	var group := ButtonGroup.new()
 	var names := ["なだらか（登れる差なら斜面）", "段差を残す（低くても段にする）"]

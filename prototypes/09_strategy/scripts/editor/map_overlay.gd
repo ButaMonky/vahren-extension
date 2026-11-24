@@ -1,0 +1,121 @@
+# 表示範囲の地形を色と線に変換し、同じ範囲なら描画データを再利用する。
+extends RefCounted
+var flags := 0
+const BLOCK := 6
+var cache := {}
+var last_bounds := Rect2i()
+var last_flags := 0
+var mesh: ArrayMesh
+var lines := PackedVector2Array()
+var height_revision := -1
+var peak := 0
+var elapsed_us := 0
+
+# 表示メニューを作る。
+func menu() -> MenuButton:
+	var button := MenuButton.new()
+	button.text = "表示"
+	var popup := button.get_popup()
+	popup.hide_on_checkable_item_selection = false
+	for title in ["高さの色分け","通れない所","崖"]: popup.add_check_item(title)
+	popup.index_pressed.connect(func(i: int):
+		flags ^= 1 << i
+		popup.set_item_checked(i,(flags & (1 << i)) != 0))
+	return button
+
+# 高さを青・緑・黄・赤の間で補間する。
+func _color(h: int) -> Color:
+	var t := 3.0*h/maxi(1,peak)
+	var colors := [Color.BLUE,Color.GREEN,Color.YELLOW,Color.RED]
+	var i := mini(2,floori(t))
+	return Color(colors[i].lerp(colors[i+1],t-i),0.35)
+
+# 画面の四隅を地図に逆投影する。
+func _bounds(ed) -> Rect2i:
+	var screen: Rect2 = ed.view.cull_rect
+	var box := Rect2(ed.view.screen_to_map(screen.position),Vector2.ZERO)
+	for point in [screen.end,Vector2(screen.position.x,screen.end.y),Vector2(screen.end.x,screen.position.y)]:
+		box = box.expand(ed.view.screen_to_map(point))
+	var lo := Vector2i(box.position.floor())-Vector2i(2,2)
+	var hi := Vector2i(box.end.ceil())+Vector2i(3,3)
+	return Rect2i(lo,hi-lo).intersection(Rect2i(0,0,ed.map.width,ed.map.height))
+
+# 地形の頂点をまとめ、面と崖線を一括描画する。
+func draw(ed,node: Node2D) -> void:
+	if flags == 0: return
+	var tick := Time.get_ticks_usec()
+	var bounds := _bounds(ed)
+	if flags != last_flags:
+		clear()
+		last_flags = flags
+	if flags & 1 and height_revision != ed.revision:
+		height_revision = ed.revision
+		var maximum := 0
+		for h in ed.map.heights: maximum = maxi(maximum,h)
+		if maximum != peak: cache.clear()
+		peak = maximum
+	if bounds != last_bounds:
+		for area in cache.keys():
+			if not bounds.encloses(area) or area.size != Vector2i.ONE*BLOCK: cache.erase(area)
+		last_bounds = bounds
+	var first := bounds.position / BLOCK
+	var last := (bounds.end - Vector2i.ONE) / BLOCK
+	for y in range(first.y,last.y+1):
+		for x in range(first.x,last.x+1):
+			var area := Rect2i(Vector2i(x,y)*BLOCK,Vector2i.ONE*BLOCK).intersection(bounds)
+			if not cache.has(area):
+				if Time.get_ticks_usec()-tick > 2400: continue
+				_build(ed,area)
+				cache[area] = [mesh,lines]
+			var part: Array = cache[area]
+			if part[0] != null: node.draw_mesh(part[0],null)
+			if not part[1].is_empty(): node.draw_multiline(part[1],Color.RED,1.5)
+	elapsed_us = Time.get_ticks_usec()-tick
+
+# 地図の交換時には古い形状を解放する。
+func clear() -> void:
+	cache.clear()
+	height_revision = -1
+
+# 高さが周囲の角にも影響するため、変更部分の周囲を作り直す。
+func invalidate(changed: Array) -> void:
+	if cache.is_empty() or changed.is_empty(): return
+	var r := Rect2i(changed[0],Vector2i.ONE)
+	for c in changed: r = r.merge(Rect2i(c,Vector2i.ONE))
+	r = r.grow(2)
+	for area in cache.keys():
+		if r.intersects(area): cache.erase(area)
+
+# 見えている範囲だけ頂点を作る。
+func _build(ed,bounds: Rect2i) -> void:
+	var m = ed.map
+	var vertices := PackedVector2Array()
+	var colors := PackedColorArray()
+	var indices := PackedInt32Array()
+	lines = PackedVector2Array()
+	var step: int = ed.data.rules.max_step
+	for y in range(bounds.position.y,bounds.end.y):
+		for x in range(bounds.position.x,bounds.end.x):
+			var c := Vector2i(x,y)
+			var i: int = m.idx(c)
+			var hs: PackedFloat32Array = ed.view.renderer.corners_of(c)
+			var pts := PackedVector2Array([ed.view.world(x,y,hs[0]),ed.view.world(x+1,y,hs[1]),ed.view.world(x+1,y+1,hs[2]),ed.view.world(x,y+1,hs[3])])
+			var col := _color(m.heights[i]) if flags & 1 else Color.TRANSPARENT
+			if flags & 2 and not m._open(c): col = col.blend(Color(1,0,0,0.45))
+			if col.a > 0:
+				var off := vertices.size()
+				vertices.append_array(pts)
+				for k in 4: colors.append(col)
+				for k in [0,1,2,0,2,3]: indices.append(off+k)
+			if flags & 4:
+				if x+1 < m.width and absi(m.heights[i]-m.heights[i+1]) > step: lines.append_array([pts[1],pts[2]])
+				if y+1 < m.height and absi(m.heights[i]-m.heights[i+m.width]) > step: lines.append_array([pts[2],pts[3]])
+	mesh = null
+	if not indices.is_empty():
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = vertices
+		arrays[Mesh.ARRAY_COLOR] = colors
+		arrays[Mesh.ARRAY_INDEX] = indices
+		mesh = ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
