@@ -129,6 +129,7 @@ void Battle::finish_setup() {
 	}
 	build_edges(0);
 	build_edges(1);
+	build_regions();
 	a_g.assign(W * H, 0);
 	a_next.assign(W * H, -1);
 	a_seen.assign(W * H, 0);
@@ -295,6 +296,38 @@ void Battle::step() {
 	check_end();
 }
 
+// 歩行用の隣接表をたどり、つながったマスに走査順で同じ番号を付ける。
+void Battle::build_regions() {
+	region.assign(W * H, -1);
+	std::vector<int> q;
+	int next_id = 0;
+	for (int i = 0; i < W * H; i++) {
+		if (walk[i] != 1 || region[i] >= 0) continue;
+		region[i] = next_id;
+		q.clear();
+		q.push_back(i);
+		for (size_t qi = 0; qi < q.size(); qi++) {
+			int c = q[qi];
+			for (int k = 0; k < 8; k++) {
+				int f = in_nb[0][c * 8 + k];
+				if (f >= 0 && walk[f] == 1 && region[f] < 0) { region[f] = next_id; q.push_back(f); }
+			}
+		}
+		next_id++;
+	}
+}
+
+// 区域を比較する。歩けないマスにいる場合は従来の狙い方を使う。
+bool Battle::same_region(const Unit &a, const Unit &b) const {
+	int ra = region[cidx(a.pos)], rb = region[cidx(b.pos)];
+	return ra < 0 || rb < 0 || ra == rb;
+}
+
+// 徒歩で間合いまで近づく必要がある兵だけを区域判定の対象にする。
+bool Battle::melee_walker(const Unit &u) const {
+	return !u.fly && !types[u.type].ranged;
+}
+
 void Battle::build_grid() {
 	std::fill(head.begin(), head.end(), -1);
 	for (int i = (int)units.size() - 1; i >= 0; i--) {   // 逆順に入れると、区画の中は id の小さい順に並ぶ
@@ -321,7 +354,7 @@ int Battle::nearest_enemy(const Unit &u, float r) const {
 			int i = head[gy * W + gx];
 			while (i >= 0) {
 				const Unit &o = units[i];
-				if (o.team != u.team && (!o.fixed || o.auto_target)) {
+				if (o.team != u.team && (!o.fixed || o.auto_target) && (o.fixed || o.fly || !melee_walker(u) || same_region(u, o))) {
 					float d = u.pos.distance_to(o.pos) - o.radius - u.radius;
 					if (d < best_d || (d == best_d && best >= 0 && o.id < best)) {
 						best_d = d;
@@ -358,6 +391,9 @@ void Battle::update_squad(Squad &sq) {
 			const Unit &ol = units[o.leader];
 			if (ol.fixed && !ol.auto_target) {
 				continue;   // 狙わない建物
+			}
+			if (melee_walker(leader) && !ol.fixed && !ol.fly && !same_region(leader, ol)) {
+				continue;   // 歩いて行けない所にいる部隊は選ばない
 			}
 			float d = (leader.pos - units[o.leader].pos).length_sq();
 			if (d < best_d) {
@@ -472,8 +508,17 @@ void Battle::update_unit(Unit &u) {
 			return;
 		}
 		if (!t.ranged) {
-			move_to(u, o.pos, 1.0f);
-			return;
+			if (u.fly || std::abs(u.h - o.h) <= rules.melee_max_height_diff) {
+				move_to(u, o.pos, 1.0f);
+				return;
+			}
+			// 高低差が大きいときは部隊の道探しに任せ、階段へ回り込む。
+			if (auto_team[sq.team] && !sq.manual && !sq.hold && o.squad >= 0 && squads[o.squad].alive
+					&& (sq.order != ORDER_ATTACK || sq.target_squad != o.squad)) {
+				sq.order = ORDER_ATTACK;
+				sq.target_squad = o.squad;
+				sq.path_tick = -1000;
+			}
 		}
 	}
 	if (is_leader) {
@@ -560,6 +605,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	head.assign(W * H, -1);
 	build_edges(0);
 	build_edges(1);
+	build_regions();
 	a_g.assign(W * H, 0);
 	a_next.assign(W * H, -1);
 	a_seen.assign(W * H, 0);
@@ -594,6 +640,7 @@ void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &he
 		terrain_fx[i] = p_fx[k];
 	}
 	build_edges(0);   // 飛ぶユニットの道は地形で変わらない
+	build_regions();
 	for (Squad &sq : squads) {
 		if (sq.alive && sq.order != ORDER_NONE) {
 			sq.path_tick = -1000;   // 次の刻みで道を引き直す

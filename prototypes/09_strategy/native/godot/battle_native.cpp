@@ -36,6 +36,8 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_alive"), &BattleNative::get_alive);
 	ClassDB::bind_method(D_METHOD("get_effects"), &BattleNative::get_effects);
 	ClassDB::bind_method(D_METHOD("get_unit_info"), &BattleNative::get_unit_info);
+	ClassDB::bind_method(D_METHOD("get_regions"), &BattleNative::get_regions);
+	ClassDB::bind_method(D_METHOD("get_targets"), &BattleNative::get_targets);
 	ClassDB::bind_method(D_METHOD("get_max_hp"), &BattleNative::get_max_hp);
 	ClassDB::bind_method(D_METHOD("get_squad_state"), &BattleNative::get_squad_state);
 	ClassDB::bind_method(D_METHOD("get_squad_goals"), &BattleNative::get_squad_goals);
@@ -333,5 +335,20 @@ PackedVector2Array BattleNative::find_path(Vector2i start, Vector2i goal, bool f
 	for (const vx::Vec2 &p : battle.find_path(start.x, start.y, goal.x, goal.y, fly)) {
 		a.push_back(Vector2(p.x, p.y));
 	}
+	return a;
+}
+
+PackedInt32Array BattleNative::get_regions() const {
+	const std::vector<int> &r = battle.regions();
+	PackedInt32Array a;
+	a.resize(r.size());
+	for (size_t i = 0; i < r.size(); i++) a.set(i, r[i]);
+	return a;
+}
+
+PackedInt32Array BattleNative::get_targets() const {
+	PackedInt32Array a;
+	a.resize(battle.units.size());
+	for (size_t i = 0; i < battle.units.size(); i++) a.set(i, battle.units[i].target);
 	return a;
 }
