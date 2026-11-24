@@ -32,3 +32,4 @@ _incoming/
 _to_delete/
 *.os
 .sconsign.dblite
+__pycache__/
