@@ -1,0 +1,39 @@
+diff --git a/prototypes/09_strategy/scripts/editor/panel_effects.gd b/prototypes/09_strategy/scripts/editor/panel_effects.gd
+index 6d641de..3e807de 100644
+--- a/prototypes/09_strategy/scripts/editor/panel_effects.gd
++++ b/prototypes/09_strategy/scripts/editor/panel_effects.gd
+@@ -93,7 +93,7 @@ func add_effect(id: String) -> String:
+ 	return ""
+ 
+ 
+-# 効果を消す。地形（全体・この地図の上書き）や効果範囲が使っていたら消さない
++# 効果を消す。地形（全体・この地図の上書き）・効果範囲・兵種が使っていたら消さない
+ func remove_effect(id: String) -> String:
+ 	if not editor.data["effects"].has(id):
+ 		return "「%s」はありません" % id
+@@ -109,7 +109,7 @@ func remove_effect(id: String) -> String:
+ 	return ""
+ 
+ 
+-# その効果を使っている所（地形・この地図の上書き・効果範囲）の名前の一覧
++# その効果を使っている所（地形・この地図の上書き・効果範囲・兵種の on_tags）の名前の一覧
+ func used_by(id: String) -> Array:
+ 	var out: Array = []
+ 	for t in editor.data["terrains"]:
+@@ -123,6 +123,16 @@ func used_by(id: String) -> Array:
+ 	for z in editor.map.zones:
+ 		if String(z["effect"]) == id:
+ 			out.append("効果範囲 " + String(z["name"]))
++	var unit_ids: Array = (editor.data["units"] as Dictionary).keys()
++	unit_ids.sort()
++	for u in unit_ids:
++		var on_tags = editor.data["units"][u].get("on_tags")
++		if not on_tags is Dictionary:
++			continue
++		for tg in on_tags:
++			for a in EffectData.normalize_applies(on_tags[tg]):
++				if String(a["id"]) == id:
++					out.append("兵種 %s（%s の地形で）" % [String(u), String(tg)])
+ 	return out
+ 
+ 

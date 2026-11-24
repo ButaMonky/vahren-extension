@@ -39,9 +39,13 @@ deny: prototypes/09_strategy/bin/**
 | `scripts/editor/panel_effects.gd`（新規） | 「効果」パネル。`select`・`current`・`set_field(key, value)`（`NUMBERS` の範囲で確かめる）・`add_effect`・`remove_effect`・`used_by`・`to_file_dict`・`save_to` |
 | `scripts/editor/editor_main.gd` | `PANELS` に新しいパネルを足す（「地形の種類」の次） |
 
+**追加の差分 `TASK-012-fix.diff`**（2026-11-24。Codex の停止報告 PR #15 を受けて Claude が作った）：
+`used_by()` が兵種の `on_tags` を調べていなかった（仕様の「兵種が使う効果は消せない」と合っていなかった）。
+`TASK-012.diff` を当てた後に、続けて `git apply docs/codex/tasks/TASK-012-fix.diff` を当てる。合格の試験にもこの場合を 3 件足した（35 → 38 件）。
+
 ## 3. 確認の手順（全部やって、出力をそのまま報告書に貼る）
 画面あり：
-1. `res://tests/editor_effects_panel.gd` → `効果パネルの試験：成功 35、失敗 0`
+1. `res://tests/editor_effects_panel.gd` → `効果パネルの試験：成功 38、失敗 0`
 2. `editor_terrain_panel.gd`（成功 42）・`editor_history.gd`（成功 34）・`editor_authoring.gd`（成功 34）・`editor_check.gd`・`editor_codex_01.gd`（OK 40）を1回ずつ動かし、最後の行を貼る。
 3. データの窓の「効果」タブの画面写真を1枚（無理なら「撮れなかった」と書く）。
 
