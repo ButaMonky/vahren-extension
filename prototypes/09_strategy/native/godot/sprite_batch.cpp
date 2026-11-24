@@ -302,8 +302,7 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		}
 		keys.push_back(((uint64_t)(s.depth * 64.0f) << 24) | i);
 	}
-	// ユニットの足元の画面の位置はここで一度だけ計算して覚えておく
-	static thread_local std::vector<float> px_, py_;
+	// ユニットの足元の画面の位置はここで一度だけ計算して覚えておく（入れ物はメンバーの px_・py_ を使い回す）
 	px_.resize(n);
 	py_.resize(n);
 	for (size_t i = 0; i < n; i++) {
