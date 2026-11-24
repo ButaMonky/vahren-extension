@@ -110,7 +110,7 @@ func _initialize() -> void:
 		var names: Array[String] = []
 		for k in tabs.get_tab_count():
 			names.append(tabs.get_tab_title(k))
-		check("見本のパネル", names.has("地形の一覧"), true)
+		check("地形の種類のパネル", names.has("地形の種類"), true)
 	ed.open_data_window()
 	await process_frame
 	var count := 0
