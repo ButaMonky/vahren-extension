@@ -281,6 +281,7 @@ void Battle::step() {
 	double t3 = now_us();
 	separate();
 	apply_hazards();
+	update_effects();
 	double t4 = now_us();
 	prof[0] += t1 - t0;
 	prof[1] += t2 - t1;
@@ -503,7 +504,7 @@ void Battle::update_unit(Unit &u) {
 			}
 			if (u.cooldown <= 0.0f) {
 				attack(u, o);
-				u.cooldown = t.cooldown;
+				u.cooldown = t.cooldown * u.m_cooldown;
 			}
 			return;
 		}
@@ -547,7 +548,7 @@ bool Battle::can_attack(const Unit &u, const Unit &o) const {
 	const UnitType &t = types[u.type];
 	float gap = u.pos.distance_to(o.pos) - u.radius - o.radius;
 	int dh = u.h - o.h;
-	float reach = t.reach;
+	float reach = t.reach + u.m_range;
 	if (t.ranged) {
 		reach += rules.ranged_range_per_step * (float)std::max(0, dh);
 	} else if (std::abs(dh) > rules.melee_max_height_diff) {
@@ -560,7 +561,7 @@ void Battle::attack(Unit &u, Unit &o) {
 	const UnitType &t = types[u.type];
 	const UnitType &ot = types[o.type];
 	int dh = std::clamp(u.h - o.h, 0, rules.high_ground_damage_max_steps);
-	float base = std::max(1.0f, t.atk - ot.def);
+	float base = std::max(1.0f, t.atk * u.m_atk - (ot.def + o.m_def));
 	float high = 1.0f + rules.high_ground_damage_per_step * (float)dh;
 	float r = rules.damage_random;
 	float dmg = base * high * (1.0f + rng.range(-r, r));
@@ -574,6 +575,151 @@ void Battle::attack(Unit &u, Unit &o) {
 	events.push_back(e);
 	if (o.hp <= 0.0f) {
 		kill(o);
+	}
+}
+
+// ---- 効果 ----
+void Battle::set_cell_kinds_at(const std::vector<int> &cells, const std::vector<int> &kinds) {
+	for (size_t k = 0; k < cells.size() && k < kinds.size(); k++) {
+		if (cells[k] >= 0 && cells[k] < (int)cell_kind.size()) {
+			cell_kind[cells[k]] = kinds[k];
+		}
+	}
+}
+
+float Battle::resist_of(const Unit &u, const EffectDef &d) const {
+	const UnitType &t = types[u.type];
+	if (d.resist < 0 || d.resist >= (int)t.resist.size()) {
+		return 0.0f;
+	}
+	return t.resist[d.resist];
+}
+
+// 効果を stacks 重かける。ground = 地形・効果範囲から（飛んでいて fly_immune ならかからない）
+void Battle::add_stacks(Unit &u, int def, int stacks, bool ground) {
+	if (def < 0 || def >= (int)effect_defs.size() || stacks <= 0) {
+		return;
+	}
+	const EffectDef &d = effect_defs[def];
+	if (ground && u.fly && d.fly_immune) {
+		return;
+	}
+	if (resist_of(u, d) >= 1.0f) {
+		return;
+	}
+	int expire = d.duration_ticks > 0 ? tick + d.duration_ticks : tick + d.period_ticks + 1;
+	size_t k = 0;
+	while (k < u.active.size() && u.active[k].def < def) {
+		k++;
+	}
+	if (k < u.active.size() && u.active[k].def == def) {
+		ActiveEffect &a = u.active[k];
+		if (d.stack == 0) {
+			a.stacks = std::min(d.max_stacks, a.stacks + stacks);
+		} else if (d.stack == 1) {
+			a.stacks = std::max(a.stacks, std::min(d.max_stacks, stacks));
+		} else {
+			a.stacks = 1;
+		}
+		a.expire_tick = std::max(a.expire_tick, expire);
+		return;
+	}
+	ActiveEffect a;
+	a.def = def;
+	a.stacks = d.stack == 2 ? 1 : std::min(d.max_stacks, stacks);
+	a.expire_tick = expire;
+	u.active.insert(u.active.begin() + (long)k, a);
+}
+
+void Battle::apply_effect(int unit, int def, int stacks) {
+	if (unit >= 0 && unit < (int)units.size() && units[unit].alive) {
+		add_stacks(units[unit], def, stacks, false);
+	}
+}
+
+// 毎刻み：古い効果を消す → 地形・印・効果範囲からかける → 体力の増減 → 数値の計算し直し（ユニットの番号の順）
+void Battle::update_effects() {
+	if (effect_defs.empty()) {
+		return;
+	}
+	for (Unit &u : units) {
+		if (!u.alive) {
+			continue;
+		}
+		// 1) 古い効果を消す
+		for (size_t k = 0; k < u.active.size();) {
+			if (tick >= u.active[k].expire_tick) {
+				u.active.erase(u.active.begin() + (long)k);
+			} else {
+				k++;
+			}
+		}
+		// 2) 地形・印・効果範囲からかける（それぞれの効果の間隔が来た刻みだけ）
+		int c = cidx(u.pos);
+		int kind = c < (int)cell_kind.size() ? cell_kind[c] : -1;
+		if (kind >= 0 && kind < (int)terrain_kinds.size()) {
+			const TerrainKind &tk = terrain_kinds[kind];
+			for (const EffectApply &ap : tk.applies) {
+				if (ap.def >= 0 && ap.def < (int)effect_defs.size() && tick % effect_defs[ap.def].period_ticks == 0) {
+					add_stacks(u, ap.def, ap.stacks, true);
+				}
+			}
+			for (const auto &ta : types[u.type].tag_applies) {
+				if (ta.first >= 0 && ta.first < 32 && (tk.tags & (1u << ta.first)) != 0) {
+					const EffectApply &ap = ta.second;
+					if (ap.def >= 0 && ap.def < (int)effect_defs.size() && tick % effect_defs[ap.def].period_ticks == 0) {
+						add_stacks(u, ap.def, ap.stacks, false);
+					}
+				}
+			}
+		}
+		for (const Zone &z : zones) {
+			if (z.effect_def < 0 || z.effect_def >= (int)effect_defs.size() || tick % effect_defs[z.effect_def].period_ticks != 0) {
+				continue;
+			}
+			bool in;
+			if (z.shape == 0) {
+				in = (u.pos - Vec2(z.cx, z.cy)).length_sq() <= z.r * z.r;
+			} else {
+				int x = (int)std::floor(u.pos.x), y = (int)std::floor(u.pos.y);
+				in = x >= z.x0 && x <= z.x1 && y >= z.y0 && y <= z.y1;
+			}
+			if (in) {
+				add_stacks(u, z.effect_def, z.stacks, true);
+			}
+		}
+		// 3) 体力の増減と、4) 数値の計算し直し
+		float sp = 1, at = 1, cd = 1, df = 0, rg = 0;
+		float hp_change = 0;
+		for (const ActiveEffect &a : u.active) {
+			const EffectDef &d = effect_defs[a.def];
+			float f = 1.0f - resist_of(u, d);
+			if (d.hp_per_period != 0.0f && tick % d.period_ticks == 0) {
+				hp_change += d.hp_per_period * (float)a.stacks * f;
+			}
+			sp *= 1.0f + (d.speed_mul - 1.0f) * f;
+			at *= 1.0f + (d.atk_mul - 1.0f) * f;
+			cd *= 1.0f + (d.cooldown_mul - 1.0f) * f;
+			df += d.def_add * f;
+			rg += d.range_add * f;
+		}
+		u.m_speed = sp;
+		u.m_atk = at;
+		u.m_cooldown = cd;
+		u.m_def = df;
+		u.m_range = rg;
+		if (hp_change != 0.0f) {
+			u.hp = std::min(u.max_hp, u.hp + hp_change);
+			Event e;
+			e.type = EV_EFFECT;
+			e.a = -1;
+			e.b = u.id;
+			e.value = hp_change;
+			events.push_back(e);
+			if (u.hp <= 0.0f) {
+				kill(u);
+			}
+		}
 	}
 }
 
@@ -698,7 +844,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 		return;
 	}
 	int c = cidx(u.pos);
-	float spd = t.speed * mult;
+	float spd = t.speed * mult * u.m_speed;
 	if (!u.fly) {
 		spd *= 10.0f / (float)move_cost[c];
 	}

@@ -5,6 +5,7 @@
 #include "../core/battle_core.h"
 
 #include <godot_cpp/classes/ref_counted.hpp>
+#include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
@@ -36,6 +37,28 @@ public:
 	//   "t0","t1"（刻み）, "dps", "push"(Vector2 マス/秒), "hit_fly"}
 	void add_hazard(const Dictionary &h);
 	void set_rules(const Dictionary &r);
+	// 効果（set_rules の後、begin の前に）。秒は刻みに直す
+	int add_effect_def(const Dictionary &d);
+	// 地形に立ったときの効果と、その地形の分類を登録する。
+	int add_terrain_kind(const Array &applies, int tags);
+	// 地図全体の地形の種類をマスの番号順に渡す。
+	void set_cell_kinds(const PackedInt32Array &kinds);
+	// 地形が変わったマスの番号と新しい種類を対で渡す。
+	void set_cell_kinds_at(const PackedInt32Array &cells, const PackedInt32Array &kinds);
+	// 中心と半径を指定して、効果をかける円を置く。
+	void add_zone_effect_circle(float cx, float cy, float r, int def, int stacks);
+	// 対角のマスを指定して、効果をかける長方形を置く。
+	void add_zone_effect_rect(int x0, int y0, int x1, int y1, int def, int stacks);
+	// 指定の兵種に耐性の番号順で強さを設定する。
+	void set_unit_type_resist(int type, const PackedFloat32Array &resist);
+	// 指定の兵種が地形の印から受ける効果を登録する。
+	void add_unit_type_tag_effect(int type, int tag, int def, int stacks);
+	// 技などから対象に一度だけ効果をかける。
+	void apply_effect(int unit, int def, int stacks);
+	// 効果の番号・重なり・残りの刻みを効果ごとに返す。
+	PackedInt32Array get_unit_effects(int unit) const;
+	// 速さ・攻撃・攻撃間隔・守り・射程の補正をこの順で返す。
+	PackedFloat32Array get_unit_mods(int unit) const;
 	int add_unit_type(const Dictionary &t);
 	void begin(int64_t seed);
 	int add_squad(int team, int leader_type, Vector2 pos, Vector2 facing);

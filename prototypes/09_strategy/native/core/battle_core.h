@@ -40,10 +40,43 @@ struct Rng {
 	float range(float a, float b) { return a + (b - a) * randf(); }
 };
 
+// 効果の定義（effects.json の1つ分）。時間はすべて刻みに直してある
+struct EffectDef {
+	int stack = 2;                        // 重なり方：0 = add（足す）、1 = max（強い方）、2 = refresh（1重のまま時間を戻す）
+	// 足す方式と強い方を残す方式で許す重なりの上限。
+	int max_stacks = 1;
+	int duration_ticks = 0;               // 最後にかけられてから消えるまで。0 = かけ続けられている間だけ
+	int period_ticks = 30;                // 体力の増減と、地形・効果範囲からかける間隔
+	float hp_per_period = 0;              // 1重あたり、間隔ごとの体力の増減（負 = ダメージ）
+	// 速さ・攻撃・攻撃間隔は倍率、守り・射程は加算で補正する。
+	float speed_mul = 1, atk_mul = 1, cooldown_mul = 1;
+	float def_add = 0, range_add = 0;
+	bool fly_immune = false;              // 飛んでいるユニットには地形・効果範囲からかからない
+	int resist = -1;                      // 耐性の番号（-1 = 耐性で弱まらない）
+};
+
+// 効果を何重かける、という1件
+struct EffectApply {
+	int def = 0, stacks = 1;
+};
+
+// 地形の種類ごとの「上にいるとかかる効果」と分類の印（ビット）
+struct TerrainKind {
+	std::vector<EffectApply> applies;
+	uint32_t tags = 0;
+};
+
+// ユニットにかかっている効果1つ
+struct ActiveEffect {
+	int def = 0, stacks = 0, expire_tick = 0;
+};
+
 struct UnitType {
 	float hp = 1, atk = 1, def = 0, reach = 0.3f, cooldown = 1, speed = 1, radius = 0.5f;
 	bool ranged = false;
 	bool fly = false;
+	std::vector<float> resist;            // 耐性の番号ごとの強さ（1 = 効かない、負 = 弱点）
+	std::vector<std::pair<int, EffectApply>> tag_applies;   // （印の番号, 効果）：その印の地形にいる間だけかかる
 };
 
 struct Zone {
@@ -51,6 +84,7 @@ struct Zone {
 	float cx = 0, cy = 0, r = 0;          // 円
 	int x0 = 0, y0 = 0, x1 = 0, y1 = 0;   // 四角（両端のマスを含む）
 	uint32_t effect_bit = 0;
+	int effect_def = -1, stacks = 1;     // かける効果（-1 = 印だけ）
 };
 
 // 時間つきの当たり判定（災害ギミックなど）。t0 刻み目から t1 刻み目の手前まで有効。
@@ -90,6 +124,8 @@ struct Unit {
 	bool auto_target = true;              // 敵が自分から狙うか（建物は城門など一部だけ）
 	int target = -1, next_search = 0, h = 0;
 	uint32_t effects = 0;                 // 今かかっている効果（ビット）
+	std::vector<ActiveEffect> active;     // かかっている効果（効果の番号の順）
+	float m_speed = 1, m_atk = 1, m_cooldown = 1, m_def = 0, m_range = 0;   // 効果で変わった数値
 };
 
 enum Order { ORDER_NONE = 0, ORDER_MOVE = 1, ORDER_ATTACK = 2 };
@@ -107,7 +143,8 @@ struct Squad {
 };
 
 // 表示側へ渡す「この刻みに起きたこと」
-enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3 };
+// 効果による体力増減は EV_EFFECT で通知する。b は対象、value は増減量。
+enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4 };
 struct Event {
 	int type = 0, a = 0, b = 0, flags = 0;   // HIT: a=攻撃した b=された flags=1:飛び道具 2:高所  DEATH: a  PROMOTE: a=部隊 b=新しい隊長  HAZARD: b=受けた value=ダメージ
 	float value = 0;
@@ -121,6 +158,22 @@ public:
 	void add_zone(const Zone &z) { zones.push_back(z); }
 	void add_hazard(const Hazard &hz) { hazards.push_back(hz); }
 	void set_rules(const Rules &r) { rules = r; }
+	// 効果の秒数を戦闘の刻みに換算するための値を返す。
+	int tick_rate() const { return rules.tick_rate; }
+	// ---- 効果（begin より前に定義を足す。番号は足した順） ----
+	// 効果を登録し、地形や技から指定する番号を返す。
+	int add_effect_def(const EffectDef &d) { effect_defs.push_back(d); return (int)effect_defs.size() - 1; }
+	// 地形の効果と分類の印を組にして登録する。
+	int add_terrain_kind(const TerrainKind &k) { terrain_kinds.push_back(k); return (int)terrain_kinds.size() - 1; }
+	// マスの番号順に地形の種類を設定する。
+	void set_cell_kinds(const std::vector<int> &kinds) { cell_kind = kinds; }
+	// 地形が変化したマスだけ種類を差し替える。
+	void set_cell_kinds_at(const std::vector<int> &cells, const std::vector<int> &kinds);
+	// 兵種ごとに耐性を番号順に設定する。
+	void set_unit_type_resist(int type, const std::vector<float> &r) { if (type >= 0 && type < (int)types.size()) types[type].resist = r; }
+	// 指定の印がある地形で兵種にかかる効果を追加する。
+	void add_unit_type_tag_apply(int type, int tag, const EffectApply &a) { if (type >= 0 && type < (int)types.size()) types[type].tag_applies.push_back({tag, a}); }
+	void apply_effect(int unit, int def, int stacks);   // 技などから1回だけかける
 	int add_unit_type(const UnitType &t);
 	void begin(uint64_t seed);
 	int add_squad(int team, int leader_type, Vec2 pos, Vec2 facing);
@@ -179,6 +232,14 @@ private:
 	std::vector<int> a_g, a_next, a_seen;
 	int a_stamp = 0;
 	std::vector<int64_t> heap;
+	// 効果と地形の定義を登録順に保ち、その位置を番号として使う。
+	std::vector<EffectDef> effect_defs;
+	std::vector<TerrainKind> terrain_kinds;
+	std::vector<int> cell_kind;            // マスごとの地形の種類の番号（-1 = 効果なし）
+	// この兵種が持つ対象効果への耐性を返す。未設定はゼロ。
+	float resist_of(const Unit &u, const EffectDef &d) const;
+	void add_stacks(Unit &u, int def, int stacks, bool ground);
+	void update_effects();
 	std::vector<int> region;   // マスごとの歩行区域。歩けないマスは -1。
 	void build_regions();
 	bool same_region(const Unit &a, const Unit &b) const;
