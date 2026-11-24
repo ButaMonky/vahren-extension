@@ -34,6 +34,7 @@ const TOOLS := [
 	preload("res://scripts/editor/tool_area.gd"),
 	preload("res://scripts/editor/tool_zone.gd"),
 	preload("res://scripts/editor/tool_deploy.gd"),
+	preload("res://scripts/editor/tool_mask.gd"),
 	preload("res://scripts/editor/tool_gimmick.gd"),
 	preload("res://scripts/editor/tool_assets.gd"),
 ]
@@ -88,6 +89,8 @@ var redo_button: Button
 var data_window: AcceptDialog
 var _icons := {}
 var display := preload("map_overlay.gd").new()
+var mask := PackedByteArray()          # 守り（マスク）。1 = 守るマス。地図には保存しない
+var mask_enabled := true
 var files := preload("editor_files.gd").new()
 
 
@@ -191,7 +194,7 @@ func _open_dict(m: Dictionary) -> void:
 	dirty = false
 
 # 地形と表示だけを構築し、台本・履歴は呼び出し元が管理する。
-func _load_map(m: Dictionary) -> void:
+func _load_map(m: Dictionary, keep_mask := false) -> void:
 	if _painting: _end_stroke()
 	if _recording != null: _recording.finish_record(false)
 	if tools[tool_i].has_method("stop"): tools[tool_i].stop()
@@ -207,6 +210,9 @@ func _load_map(m: Dictionary) -> void:
 		add_child(view)
 	map = BattleMap.new()
 	map.setup(m, data["terrains"], data["rules"], data["objects"])
+	if not keep_mask or mask.size() != map.width * map.height:
+		mask = PackedByteArray()
+		mask.resize(map.width * map.height)
 	sim = BattleSim.new()
 	sim.setup(map, {"squads": []}, data["units"], data["rules"], 1, [])
 	var maxh := 0
@@ -225,7 +231,7 @@ func reload_tileset() -> void:
 	tileset = TilesetRes.new()
 	tileset.setup(data["tileset"])
 	if map != null:
-		_load_map(map.to_dict())
+		_load_map(map.to_dict(), true)
 
 
 # 地図全体の交換を一回で元に戻せるようにする。
@@ -389,6 +395,8 @@ func set_cell(c: Vector2i, terrain: String, h: int, e: int) -> void:
 	if not map.in_bounds(c):
 		return
 	var i := map.idx(c)
+	if mask_enabled and i < mask.size() and mask[i] == 1:
+		return
 	var t0: String = map.terrain[i]
 	var h0: int = map.heights[i]
 	var e0: int = map.edge[i]
@@ -403,6 +411,39 @@ func set_cell(c: Vector2i, terrain: String, h: int, e: int) -> void:
 	map.heights[i] = h1
 	map.edge[i] = e1
 	_changed.append(c)
+
+
+# ---------- 守り（マスク） ----------
+func mask_count() -> int:
+	return mask.count(1)
+
+
+func is_masked(c: Vector2i) -> bool:
+	return map.in_bounds(c) and mask[map.idx(c)] == 1
+
+
+func mask_set(cells: Array[Vector2i], on: bool) -> void:
+	var changed: Array = []
+	for c in cells:
+		if map.in_bounds(c):
+			var i := map.idx(c)
+			if mask[i] != int(on):
+				mask[i] = int(on)
+				changed.append(c)
+	display.invalidate(changed)
+
+
+# pred(マス番号) が true のマスを、on（true 守る / false 外す / null 反転）にする
+func mask_where(pred: Callable, on) -> void:
+	var changed: Array = []
+	for i in mask.size():
+		if not pred.call(i):
+			continue
+		var v: int = (1 - mask[i]) if on == null else int(on)
+		if mask[i] != v:
+			mask[i] = v
+			changed.append(Vector2i(i % map.width, i / map.width))
+	display.invalidate(changed)
 
 
 # 個別の配置と砦の一括配置で同じ物のデータを作る。h=-1は素材の高さ。
