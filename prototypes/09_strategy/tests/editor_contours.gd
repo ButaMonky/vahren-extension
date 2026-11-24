@@ -56,6 +56,7 @@ func _initialize() -> void:
 		titles.append(popup.get_item_text(i))
 	check("表示の項目に等高線", titles.has("等高線"), true)
 	check("間隔の項目", titles.has("高さ 20 ごと"), true)
+	menu.free()   # 木に入れていないメニュー（中のポップアップは窓なので画面の資源を持つ）を消す。消さないと終了時に解放漏れの ERROR が出る
 	d.flags = d.FLAG_CONTOUR
 	d._build(ed, Rect2i(0, 0, 10, 6))
 	check("線を作る（細い線）", d.clines.size(), 6 * 2)
