@@ -41,7 +41,7 @@ const TEAM_COLORS := [Color("#5b9bff"), Color("#ff6a5e")]
 const ZOOMS := [1, 2, 3, 4]
 const UNDO_MAX := 200
 const PANEL_W := 280
-const PANELS := [preload("res://scripts/editor/panel_terrain_list.gd")]
+const PANELS := [preload("res://scripts/editor/panel_terrain_types.gd")]
 
 var data := {}
 var tileset: TilesetRes
