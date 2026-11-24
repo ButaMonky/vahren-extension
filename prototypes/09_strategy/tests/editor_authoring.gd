@@ -36,11 +36,11 @@ func stroke(a: Vector2i, b: Vector2i) -> void:
 
 
 func undo() -> void:
-	ed._undo_redo(ed._undo, ed._redo, true)
+	ed.undo()
 
 
 func redo() -> void:
-	ed._undo_redo(ed._redo, ed._undo, false)
+	ed.redo()
 
 
 func run() -> void:

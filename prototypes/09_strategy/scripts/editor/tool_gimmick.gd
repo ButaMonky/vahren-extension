@@ -666,7 +666,7 @@ func start_record(i: int) -> void:
 	_record_track = i
 	_record_terrain = editor.map.terrain.duplicate()
 	_record_heights = editor.map.heights.duplicate()
-	_record_undo = editor._undo.size()
+	_record_undo = editor.history.undo_count()
 	editor.begin_recording(self)
 	editor._select_tool(1)   # 高さの道具に切り替える（地形の道具も使える）
 
@@ -696,8 +696,7 @@ func finish_record(ok: bool) -> void:
 			touched.append(Vector2i(i % m.width, i / m.width))
 	m.terrain = _record_terrain
 	m.heights = _record_heights
-	editor._undo.resize(_record_undo)
-	editor._redo.clear()
+	editor.history.truncate(_record_undo)
 	if not touched.is_empty():
 		editor.view.terrain_changed(touched)
 	editor.end_recording()

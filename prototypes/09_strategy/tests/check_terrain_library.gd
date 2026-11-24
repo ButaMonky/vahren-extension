@@ -52,7 +52,7 @@ func run() -> void:
 	brush.apply([Vector2i(0,0)] as Array[Vector2i])
 	ed.end_edit()
 	if ed.map.terrain[0] != "blight_10": quit(5); return
-	ed._undo_redo(ed._undo, ed._redo, true)
+	ed.undo()
 	if ed.map.terrain[0] != expected[0]: quit(6); return
 	print("確認済み：地形の塗り替えと取り消し。")
 	ed._open_path("res://data/maps/terrain_gallery.json")
