@@ -38,11 +38,14 @@ func _initialize() -> void:
 	print("高さブラシの描き直し %.1f ms" % ed.view.patch_ms)
 	print("物の数 ", ed.map.objects.size(), "　元に戻すの記録 ", ed.history.undo_count())
 	# 4) 保存して読み直し、同じか
-	ed._save("/tmp/editor_test.json")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://editor_test.json"))
+	ed._save("user://editor_test.json")
 	var before: String = ed.BattleMap.dict_to_text(ed.map.to_dict())
-	ed._open_path("/tmp/editor_test.json")
+	ed._open_path("user://editor_test.json")
 	var after: String = ed.BattleMap.dict_to_text(ed.map.to_dict())
-	print("保存して読み直しても同じ：", "はい" if before == after else "いいえ")
+	var saved := FileAccess.file_exists("user://editor_test.json")
+	print("保存できた：", "はい" if saved else "いいえ")
+	print("保存して読み直しても同じ：", "はい" if saved and before == after else "いいえ")
 	ed._hover = Vector2i(68, 24)
 	var c: Vector2 = ed.view.world(68.0, 24.0, ed.view.renderer.ground_at(68.0, 24.0))
 	ed.camera.position = c
@@ -50,5 +53,5 @@ func _initialize() -> void:
 	ed._apply_zoom()
 	for k in 30:
 		await process_frame
-	root.get_viewport().get_texture().get_image().save_png("/tmp/editor.png")
-	quit()
+	root.get_viewport().get_texture().get_image().save_png("user://editor.png")
+	quit(0 if saved and before == after else 1)
