@@ -15,11 +15,14 @@ Claude（Anthropic）も同じリポジトリで作業しています。**あな
 ## 2. 必ず守ること
 1. **書く文章はすべて日本語**：コードのコメント、画面の文字、コミットメッセージ、報告書。
 2. **頼まれた仕様の範囲だけを作業する**。ついでの書き換え・整理・名前の変更はしない。気づいたことは報告書の「気づいたこと」に書く。
-3. **さわってよいファイル・いけないファイル**は、作業の仕様書（`docs/codex/tasks/` の中）に書いてあります。書いていない場所は変えないでください。特に次は**絶対に変えない**：
-   - `prototypes/*/native/`（C++）、`prototypes/*/bin/`（組み立て済みの .dll / .so）。あなたの環境では C++ を組み立てられません。
+3. **さわってよいファイル**は、作業の仕様書（`docs/codex/tasks/` の中）の ```` ```scope ```` の欄に書いてあります（`allow:` が許すファイル、`deny:` が禁止するファイル。`*` は `/` をまたがない、`**` はまたぐ）。**欄に無い場所は変えないでください。** 報告書（`docs/codex/reports/`）はいつでも書いてよい。
+   次は、仕様書に何と書いてあっても**変えない**：
+   - `CLAUDE.md`、`AGENTS.md`、`.gitignore`、`docs/codex/tasks/`（仕様書）
    - `prototypes/01_height_map` 〜 `prototypes/08_editor`（過去の試作。記録として残す）
-   - `CLAUDE.md`、`AGENTS.md`、`tools/`、`.gitignore`
+   - `prototypes/*/native/SConstruct`（C++ の組み立ての設定）
    - `prototypes/09_strategy/data/audio/local/`（手元専用。中身は借り物の曲を指している）
+   - Claude が書いた合格の試験（仕様書に「変えてはいけない」と書いたもの）
+   `prototypes/*/native/`（C++）と `prototypes/*/bin/`（組み立て済みの .dll / .so）は、**仕様書で許したときだけ**変えてよい（7 章）。
 4. **地図ファイルの形式（vahren-map 版1）を壊さない**。今ある地図（`data/maps/*.json`）が今まで通り開けて、保存しても中身が変わらないこと。
 5. **素材**：リポジトリに入れてよいのは自作か、再配布してよいと確認できたものだけ。外から画像・音を持ってこない。
 6. **git**（くわしい手順は 3 章）：
@@ -42,6 +45,8 @@ Claude（Anthropic）も同じリポジトリで作業しています。**あな
 
 ### 終わり方（毎回この順に）
 1. 仕様書の「確認の手順」を全部実行し、結果を報告書に書く。報告書もコミットする。
+   `tools/check_scope.py` がある場合は、必ず回して NG 0 件を確かめ、出力を報告書に貼る：
+   `python tools/check_scope.py --spec docs/codex/tasks/<仕様書>.md --base origin/<元のブランチ>`
 2. `git status` がきれいなことを確かめる。
 3. `git push -u origin <作業ブランチ>`
 4. プルリクエストを出す。行き先（base）は元のブランチ。題名は `TASK-番号：内容`、本文は報告書の「1. まとめ」と報告書のファイル名。
@@ -49,7 +54,7 @@ Claude（Anthropic）も同じリポジトリで作業しています。**あな
    使えないときは push だけして、ユーザーに「GitHub でプルリクエストを出してください」と伝える。
 5. **取り込み（merge）はしない。**
 
-- Godot 4.7.2（C++ のコンパイラは無い）：
+- Godot 4.7.2：
   - 画面つき：`%LOCALAPPDATA%\Microsoft\WinGet\Packages\GodotEngine.GodotEngine_Microsoft.Winget.Source_8wekyb3d8bbwe\Godot_v4.7.2-stable_win64.exe`
   - コンソール（出力が見える）：同じフォルダの `Godot_v4.7.2-stable_win64_console.exe`
   - `godot` というコマンドは無いので、上の場所を直接呼ぶ。
@@ -91,3 +96,17 @@ Claude（Anthropic）も同じリポジトリで作業しています。**あな
 ## 6. 困ったとき
 - 仕様書と今のコードが合わないとき・仕様が曖昧なときは、**勝手に大きく変えず**、いちばん安全な方を選んで進め、報告書の「聞きたいこと」に書く。
 - どうしても進められないときは、そこまでの作業をコミットして、報告書に「どこで止まったか・何が分かれば進めるか」を書き、push してプルリクエストを出して終わる（題名の頭に「【途中】」を付ける）。
+
+## 7. C++ を変えるとき（仕様書で許したときだけ）
+- この PC には MinGW-w64・SCons・godot-cpp が入っていて、Windows 用の DLL を組み立てられる。
+- 組み立てのコマンドは次の1つだけ（`prototypes/09_strategy/native` で）：
+  `scons platform=windows target=template_release use_mingw=yes`
+  調べるときだけ `debug_symbols=yes` を足してよい。**その DLL はコミットしない**（最後に上のコマンドで作り直す）。
+- **`SConstruct` は変えない。** 引数で最適化の設定（`-ffast-math`・`-O3` など）を足さない。「同じ種なら同じ結果」を守るための設定（浮動小数点の最適化を切る）が入っているため。
+- 借りたライブラリ（`native/third_party/`）は変えない。
+- C++ の計算の中心（`native/core/`）は Godot に頼らない普通の C++ のまま書く。Godot の型を使うのは `native/godot/`（つなぎ役）だけ。
+- 乱数は自前のもの（`battle_core.h` の乱数）だけを使う。`rand()`・`std::random_device`・時刻を使わない。
+- 辞書（`std::unordered_map` など）の並び順で結果が変わる作りにしない。ユニットなどは番号の順に処理する。
+- 変えたら必ず、仕様書の「同じ種なら同じ結果」の試験を回す。**照合値が変わってよいのは、仕様書に「変わる」と書いたときだけ。**
+- Linux 用の `.so` は作らない・変えない（Claude が組み立て直して照合値を比べる）。
+- 報告書には、組み立てのコマンド・出力の最後の20行・使った MinGW / SCons / godot-cpp の版・照合値の出力を貼る。
