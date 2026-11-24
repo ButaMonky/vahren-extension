@@ -141,7 +141,11 @@ func _ready() -> void:
 		if String(s["leader"]) == "boss":
 			boss = true
 	var castle := String(data["stage"]["map"]).contains("castle")
-	Audio.cue("battle_boss" if boss and Audio.cues.has("battle_boss") else ("battle_castle" if castle else "battle_field"), {"sync": "now", "fade": 1.0})
+	var cue := "battle_boss" if boss and Audio.cues.has("battle_boss") else ("battle_castle" if castle else "battle_field")
+	var map_bgm := String(data["map"].get("bgm", ""))
+	if map_bgm != "" and Audio.cues.has(map_bgm):   # 地図で曲を決めていれば、それを使う
+		cue = map_bgm
+	Audio.cue(cue, {"sync": "now", "fade": 1.0})
 	_apply_zoom()
 
 

@@ -41,7 +41,7 @@ const TEAM_COLORS := [Color("#5b9bff"), Color("#ff6a5e")]
 const ZOOMS := [1, 2, 3, 4]
 const UNDO_MAX := 200
 const PANEL_W := 280
-const PANELS := [preload("res://scripts/editor/panel_terrain_types.gd"), preload("res://scripts/editor/panel_effects.gd")]
+const PANELS := [preload("res://scripts/editor/panel_map.gd"), preload("res://scripts/editor/panel_terrain_types.gd"), preload("res://scripts/editor/panel_effects.gd")]
 
 var data := {}
 var tileset: TilesetRes
@@ -276,7 +276,11 @@ func _save(path: String) -> void:
 	files.remember(path)
 	dirty = false
 	_update_title()
-	_message("保存しました：%s" % path)
+	var probs: Array = preload("res://scripts/map_check.gd").run(map)
+	if probs.is_empty():
+		_message("保存しました：%s" % path)
+	else:
+		_message("保存しました：%s（地図の検査で注意が %d 件。データ →「この地図」で確かめられます）" % [path, probs.size()])
 
 
 # 未保存の編集内容を独立した戦闘窓に渡す。読み終わった一時地図は子側で片付ける。

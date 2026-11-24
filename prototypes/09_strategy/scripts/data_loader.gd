@@ -53,6 +53,9 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 		map_data = load_json("res://data/" + String(stage["map"]))
 	# マップギミックの台本：地図ファイルの "gimmicks" に data フォルダからの相対パスで並べる
 	var gimmicks: Array = load_gimmicks(map_data.get("gimmicks", []), map_data.get("gimmick_scripts", {})) + load_gimmicks(stage.get("extra_gimmicks", []))
+	# 地図の既定の天気（戦闘の設定に "weather" があれば、そちらを使う。戦略画面の戦闘は天気を自分で決めて渡す）
+	if not stage.has("weather") and String(map_data.get("weather", "")) != "":
+		gimmicks += load_gimmicks(weather_gimmicks(String(map_data["weather"])))
 	return {
 		"gimmicks": gimmicks,
 		"rules": load_json("res://data/rules.json"),
@@ -74,3 +77,11 @@ static func load_gimmicks(paths: Array, embedded: Dictionary = {}) -> Array:
 		if gd != null:
 			out.append(gd)
 	return out
+
+
+# 天気の id から、その天気のマップギミックの台本（data フォルダからの相対パス）の一覧
+static func weather_gimmicks(id: String) -> Array:
+	var rules = load_json("res://data/strategy/rules.json")
+	if not rules is Dictionary:
+		return []
+	return rules.get("weathers", {}).get(id, {}).get("gimmicks", [])
