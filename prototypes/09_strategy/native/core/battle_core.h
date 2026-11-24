@@ -154,6 +154,8 @@ public:
 	int alive_count(int team) const;
 	std::string checksum() const;
 	std::vector<Vec2> find_path(int sx, int sy, int gx, int gy, bool fly);
+	// Godot に各マスの歩行区域を渡すための読み取り口。
+	const std::vector<int> &regions() const { return region; }
 
 	// 測定用（マイクロ秒の合計）：グリッド・部隊・ユニット・押し合い
 	double prof[4] = {0, 0, 0, 0};
@@ -177,6 +179,10 @@ private:
 	std::vector<int> a_g, a_next, a_seen;
 	int a_stamp = 0;
 	std::vector<int64_t> heap;
+	std::vector<int> region;   // マスごとの歩行区域。歩けないマスは -1。
+	void build_regions();
+	bool same_region(const Unit &a, const Unit &b) const;
+	bool melee_walker(const Unit &u) const;
 
 	int cidx(Vec2 p) const;
 	bool in_map(Vec2 p) const { return p.x >= 0 && p.y >= 0 && p.x < W && p.y < H; }

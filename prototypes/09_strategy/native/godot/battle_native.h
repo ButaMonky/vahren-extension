@@ -68,6 +68,8 @@ public:
 	PackedByteArray get_alive() const;
 	PackedInt32Array get_effects() const;
 	PackedInt32Array get_unit_info() const;        // ユニットごとに [陣営, 兵種, 部隊] の3つずつ（変わらない）
+	PackedInt32Array get_regions() const;          // マスの番号順に歩行区域を読み出す
+	PackedInt32Array get_targets() const;          // ユニットの番号順に現在の狙いを読み出す（対象なしは -1）
 	PackedFloat32Array get_max_hp() const;
 	PackedInt32Array get_squad_state() const;      // 部隊ごとに [生きているか, 隊長, 命令, 陣営] の4つずつ
 	PackedVector2Array get_squad_goals() const;
