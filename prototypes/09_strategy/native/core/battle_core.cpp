@@ -89,6 +89,7 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p) {
 	u.max_hp = t.hp;
 	u.radius = t.radius;
 	u.fly = t.fly;
+	u.mt = t.fly ? 1 : (layer(t.mt) != nullptr ? t.mt : 0);
 	u.cooldown = rng.range(0.0f, t.cooldown);
 	u.facing = sq.facing;
 	u.next_search = u.id % std::max(1, rules.retarget_interval_ticks);
@@ -191,25 +192,41 @@ int Battle::cidx(Vec2 p) const {
 	return y * W + x;
 }
 
-bool Battle::ok(int a, int b, bool fly) const {
-	if (fly) {
-		return true;
+bool Battle::ok(int a, int b, int mt) const {
+	if (mt == 1) {
+		return true;   // 飛行
+	}
+	if (const MoveLayer *L = layer(mt)) {
+		return L->walk[b] == 1 && std::abs(hts[b] - hts[a]) <= L->max_step;
 	}
 	return walk[b] == 1 && std::abs(hts[b] - hts[a]) <= rules.max_step;
 }
 
-bool Battle::can_step(int ax, int ay, int bx, int by, bool fly) const {
+// マス c にその動き方で入れるか
+bool Battle::walkable(int c, int mt) const {
+	if (mt == 1) {
+		return true;
+	}
+	if (const MoveLayer *L = layer(mt)) {
+		return L->walk[c] == 1;
+	}
+	return walk[c] == 1;
+}
+
+bool Battle::can_step(int ax, int ay, int bx, int by, int mt) const {
 	if (bx < 0 || by < 0 || bx >= W || by >= H) {
 		return false;
 	}
-	return ok(ay * W + ax, by * W + bx, fly);
+	return ok(ay * W + ax, by * W + bx, mt);
 }
 
 static const int DIRS[8][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } };
 
-void Battle::build_edges(int fly) {
-	std::vector<int> &nb = in_nb[fly];
-	std::vector<int> &cost = in_cost[fly];
+void Battle::build_edges(int mt) {
+	MoveLayer *L = mt >= 2 && mt - 2 < (int)extra.size() ? &extra[mt - 2] : nullptr;
+	std::vector<int> &nb = L ? L->in_nb : in_nb[mt];
+	std::vector<int> &cost = L ? L->in_cost : in_cost[mt];
+	bool fly = mt == 1;
 	nb.assign(W * H * 8, -1);
 	cost.assign(W * H * 8, 0);
 	for (int i = 0; i < W * H; i++) {
@@ -217,14 +234,14 @@ void Battle::build_edges(int fly) {
 		for (int k = 0; k < 8; k++) {
 			int dx = DIRS[k][0], dy = DIRS[k][1];
 			int fx = cx - dx, fy = cy - dy;   // from から c へ進む
-			if (fx < 0 || fy < 0 || fx >= W || fy >= H || !can_step(fx, fy, cx, cy, fly)) {
+			if (fx < 0 || fy < 0 || fx >= W || fy >= H || !can_step(fx, fy, cx, cy, mt)) {
 				continue;
 			}
 			bool diag = dx != 0 && dy != 0;
-			if (diag && (!can_step(fx, fy, fx + dx, fy, fly) || !can_step(fx, fy, fx, fy + dy, fly))) {
+			if (diag && (!can_step(fx, fy, fx + dx, fy, mt) || !can_step(fx, fy, fx, fy + dy, mt))) {
 				continue;
 			}
-			int base = fly ? 10 : move_cost[i];
+			int base = fly ? 10 : (L ? L->cost[i] : move_cost[i]);
 			int c = base * (diag ? 14 : 10) / 10;
 			if (!fly) {
 				int up = hts[i] - hts[fy * W + fx];
@@ -299,6 +316,21 @@ void Battle::step() {
 
 // 歩行用の隣接表をたどり、つながったマスに走査順で同じ番号を付ける。
 void Battle::build_regions() {
+	build_regions_mt(0);
+	for (int k = 0; k < (int)extra.size(); k++) {
+		build_regions_mt(k + 2);
+	}
+}
+
+// 動き方 mt の区域番号を作る（0 = 歩き、2 以降 = 追加した動き方。番号の付け方は歩きと同じ）
+void Battle::build_regions_mt(int mt) {
+	MoveLayer *L = mt >= 2 && mt - 2 < (int)extra.size() ? &extra[mt - 2] : nullptr;
+	if (mt == 1 || (mt >= 2 && !L)) {
+		return;
+	}
+	std::vector<int> &region = L ? L->region : this->region;
+	const std::vector<uint8_t> &walk = L ? L->walk : this->walk;
+	const std::vector<int> &in_nb0 = L ? L->in_nb : in_nb[0];
 	region.assign(W * H, -1);
 	std::vector<int> q;
 	int next_id = 0;
@@ -310,7 +342,7 @@ void Battle::build_regions() {
 		for (size_t qi = 0; qi < q.size(); qi++) {
 			int c = q[qi];
 			for (int k = 0; k < 8; k++) {
-				int f = in_nb[0][c * 8 + k];
+				int f = in_nb0[c * 8 + k];
 				if (f >= 0 && walk[f] == 1 && region[f] < 0) { region[f] = next_id; q.push_back(f); }
 			}
 		}
@@ -319,8 +351,20 @@ void Battle::build_regions() {
 }
 
 // 区域を比較する。歩けないマスにいる場合は従来の狙い方を使う。
+// 動き方 mt でのマス c の区域番号（飛行・分からないときは -1）
+int Battle::region_in(int mt, int c) const {
+	if (mt == 0) {
+		return c < (int)region.size() ? region[c] : -1;
+	}
+	if (const MoveLayer *L = layer(mt)) {
+		return c < (int)L->region.size() ? L->region[c] : -1;
+	}
+	return -1;
+}
+
+// a が自分の動き方で b のいるマスまで歩いて行けるか（分からないときは真）
 bool Battle::same_region(const Unit &a, const Unit &b) const {
-	int ra = region[cidx(a.pos)], rb = region[cidx(b.pos)];
+	int ra = region_in(a.mt, cidx(a.pos)), rb = region_in(a.mt, cidx(b.pos));
 	return ra < 0 || rb < 0 || ra == rb;
 }
 
@@ -460,7 +504,7 @@ void Battle::make_path(Squad &sq, const Unit &leader) {
 	sq.path_tick = tick;
 	int s = cidx(leader.pos);
 	int g = cidx(sq.goal);
-	sq.path = find_path(s % W, s / W, g % W, g / W, leader.fly);
+	sq.path = find_path_mt(s % W, s / W, g % W, g / W, leader.mt);
 	sq.path_i = 0;
 }
 
@@ -723,6 +767,55 @@ void Battle::update_effects() {
 	}
 }
 
+// ---- 追加した動き方 ----
+void Battle::set_move_layer(int mt, int max_step, const std::vector<uint8_t> &p_walk, const std::vector<int> &p_cost, const std::vector<float> &p_speed) {
+	if (mt < 2 || (int)p_walk.size() != W * H || (int)p_cost.size() != W * H || (int)p_speed.size() != W * H) {
+		return;
+	}
+	if ((int)extra.size() < mt - 1) {
+		extra.resize(mt - 1);
+	}
+	MoveLayer &L = extra[mt - 2];
+	L.max_step = max_step;
+	L.walk = p_walk;
+	L.cost = p_cost;
+	L.speed = p_speed;
+	build_edges(mt);
+	build_regions_mt(mt);
+}
+
+void Battle::set_layer_cells(int mt, const std::vector<int> &cells, const std::vector<uint8_t> &p_walk, const std::vector<int> &p_cost, const std::vector<float> &p_speed) {
+	if (mt < 2 || mt - 2 >= (int)extra.size()) {
+		return;
+	}
+	MoveLayer &L = extra[mt - 2];
+	for (size_t k = 0; k < cells.size() && k < p_walk.size() && k < p_cost.size() && k < p_speed.size(); k++) {
+		int i = cells[k];
+		if (i >= 0 && i < W * H) {
+			L.walk[i] = p_walk[k];
+			L.cost[i] = p_cost[k];
+			L.speed[i] = p_speed[k];
+		}
+	}
+	build_edges(mt);
+	build_regions_mt(mt);
+	for (Squad &sq : squads) {
+		if (sq.alive && sq.order != ORDER_NONE) {
+			sq.path_tick = -1000;
+		}
+	}
+}
+
+std::vector<int> Battle::regions_of(int mt) const {
+	if (mt == 0) {
+		return region;
+	}
+	if (const MoveLayer *L = layer(mt)) {
+		return L->region;
+	}
+	return std::vector<int>(W * H, -1);
+}
+
 void Battle::kill(Unit &o) {
 	o.alive = false;
 	o.hp = 0.0f;
@@ -751,6 +844,12 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	head.assign(W * H, -1);
 	build_edges(0);
 	build_edges(1);
+	for (int k = 0; k < (int)extra.size(); k++) {   // 追加した動き方は、新しいデータが来るまで歩きと同じにしておく
+		extra[k].walk = walk;
+		extra[k].cost = move_cost;
+		extra[k].speed.assign(W * H, 1.0f);
+		build_edges(k + 2);
+	}
 	build_regions();
 	a_g.assign(W * H, 0);
 	a_next.assign(W * H, -1);
@@ -786,6 +885,9 @@ void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &he
 		terrain_fx[i] = p_fx[k];
 	}
 	build_edges(0);   // 飛ぶユニットの道は地形で変わらない
+	for (int k = 0; k < (int)extra.size(); k++) {   // 追加した動き方も、高さが変わったので作り直す
+		build_edges(k + 2);
+	}
 	build_regions();
 	for (Squad &sq : squads) {
 		if (sq.alive && sq.order != ORDER_NONE) {
@@ -846,7 +948,11 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 	int c = cidx(u.pos);
 	float spd = t.speed * mult * u.m_speed;
 	if (!u.fly) {
-		spd *= 10.0f / (float)move_cost[c];
+		if (const MoveLayer *L = layer(u.mt)) {
+			spd *= 10.0f / (float)L->cost[c] * L->speed[c];
+		} else {
+			spd *= 10.0f / (float)move_cost[c];
+		}
 	}
 	float step_len = std::min(dist, spd * dt);
 	Vec2 dir = to / dist;
@@ -865,7 +971,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 		}
 		nc = cidx(np);
 	}
-	if (nc == c || ok(c, nc, u.fly)) {
+	if (nc == c || ok(c, nc, u.mt)) {
 		u.pos = np;
 		return;
 	}
@@ -873,7 +979,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 	if (std::fabs(dir.x) > 0.2f) {
 		Vec2 ap = u.pos + Vec2(dir.x > 0 ? step_len : -step_len, 0.0f);
 		int ac = cidx(ap);
-		if (in_map(ap) && (ac == c || ok(c, ac, u.fly))) {
+		if (in_map(ap) && (ac == c || ok(c, ac, u.mt))) {
 			u.pos = ap;
 			return;
 		}
@@ -881,7 +987,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 	if (std::fabs(dir.y) > 0.2f) {
 		Vec2 ap = u.pos + Vec2(0.0f, dir.y > 0 ? step_len : -step_len);
 		int ac = cidx(ap);
-		if (in_map(ap) && (ac == c || ok(c, ac, u.fly))) {
+		if (in_map(ap) && (ac == c || ok(c, ac, u.mt))) {
 			u.pos = ap;
 		}
 	}
@@ -958,7 +1064,7 @@ void Battle::try_move(Unit &u, Vec2 p) {
 	}
 	int c = cidx(u.pos);
 	int nc = cidx(p);
-	if (nc == c || ok(c, nc, u.fly)) {
+	if (nc == c || ok(c, nc, u.mt)) {
 		u.pos = p;
 	}
 }
@@ -1017,8 +1123,8 @@ int Battle::octile(int a, int b) const {
 	return 10 * std::max(dx, dy) + 4 * std::min(dx, dy);
 }
 
-int Battle::nearest_open(int c, bool fly) const {
-	if (fly || (walk[c] == 1)) {
+int Battle::nearest_open(int c, int mt) const {
+	if (walkable(c, mt)) {
 		return c;
 	}
 	int cx = c % W, cy = c / W;
@@ -1026,7 +1132,7 @@ int Battle::nearest_open(int c, bool fly) const {
 		for (int dy = -r; dy <= r; dy++) {
 			for (int dx = -r; dx <= r; dx++) {
 				int x = cx + dx, y = cy + dy;
-				if (x >= 0 && y >= 0 && x < W && y < H && walk[y * W + x] == 1) {
+				if (x >= 0 && y >= 0 && x < W && y < H && walkable(y * W + x, mt)) {
 					return y * W + x;
 				}
 			}
@@ -1048,14 +1154,20 @@ int64_t Battle::heap_pop() {
 }
 
 std::vector<Vec2> Battle::find_path(int sx, int sy, int gx, int gy, bool fly) {
+	return find_path_mt(sx, sy, gx, gy, fly ? 1 : 0);
+}
+
+// 動き方 mt で道を探す（A*。行き先から逆向き）
+std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt) {
 	std::vector<Vec2> out;
 	if (sx < 0 || sy < 0 || sx >= W || sy >= H || gx < 0 || gy < 0 || gx >= W || gy >= H) {
 		return out;
 	}
-	const std::vector<int> &nb = in_nb[fly ? 1 : 0];
-	const std::vector<int> &cost = in_cost[fly ? 1 : 0];
+	const MoveLayer *L = layer(mt);
+	const std::vector<int> &nb = L ? L->in_nb : in_nb[mt == 1 ? 1 : 0];
+	const std::vector<int> &cost = L ? L->in_cost : in_cost[mt == 1 ? 1 : 0];
 	int si = sy * W + sx;
-	int gi = nearest_open(gy * W + gx, fly);
+	int gi = nearest_open(gy * W + gx, L ? mt : (mt == 1 ? 1 : 0));
 	a_stamp++;
 	heap.clear();
 	a_seen[gi] = a_stamp;

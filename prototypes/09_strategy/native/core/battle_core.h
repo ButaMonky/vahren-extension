@@ -75,8 +75,18 @@ struct UnitType {
 	float hp = 1, atk = 1, def = 0, reach = 0.3f, cooldown = 1, speed = 1, radius = 0.5f;
 	bool ranged = false;
 	bool fly = false;
+	int mt = 0;                           // 動き方の番号（0 = 歩き、1 = 飛行、2 以降 = 追加した動き方）
 	std::vector<float> resist;            // 耐性の番号ごとの強さ（1 = 効かない、負 = 弱点）
 	std::vector<std::pair<int, EffectApply>> tag_applies;   // （印の番号, 効果）：その印の地形にいる間だけかかる
+};
+
+// 追加した動き方（水上歩行・騎馬など）の、マスごとの通りやすさと、道探しの下ごしらえ
+struct MoveLayer {
+	int max_step = 6;                     // 登れる段差
+	std::vector<uint8_t> walk;            // マスごとに入れるか
+	std::vector<int> cost;                // マスごとの進む重さ（10 が普通）
+	std::vector<float> speed;             // マスごとの速さの倍率
+	std::vector<int> in_nb, in_cost, region;
 };
 
 struct Zone {
@@ -120,6 +130,7 @@ struct Unit {
 	Vec2 pos, facing{1, 0}, slot;         // slot = 隊列の中の位置（x = 前後、y = 左右）
 	float hp = 1, max_hp = 1, cooldown = 0, radius = 0.5f;
 	bool alive = true, fly = false;
+	int mt = 0;                           // 動き方の番号（UnitType と同じ）
 	bool fixed = false;                   // 動かない物（城門・家・世界樹など、体力のある建物）。動かず、攻撃もしない
 	bool auto_target = true;              // 敵が自分から狙うか（建物は城門など一部だけ）
 	int target = -1, next_search = 0, h = 0;
@@ -174,6 +185,11 @@ public:
 	// 指定の印がある地形で兵種にかかる効果を追加する。
 	void add_unit_type_tag_apply(int type, int tag, const EffectApply &a) { if (type >= 0 && type < (int)types.size()) types[type].tag_applies.push_back({tag, a}); }
 	void apply_effect(int unit, int def, int stacks);   // 技などから1回だけかける
+	// ---- 動き方（2 以降を追加する。0 = 歩き・1 = 飛行は今まで通り） ----
+	void set_move_layer(int mt, int max_step, const std::vector<uint8_t> &walk, const std::vector<int> &cost, const std::vector<float> &speed);
+	void set_layer_cells(int mt, const std::vector<int> &cells, const std::vector<uint8_t> &walk, const std::vector<int> &cost, const std::vector<float> &speed);
+	void set_unit_type_move(int type, int mt) { if (type >= 0 && type < (int)types.size()) types[type].mt = mt; }
+	std::vector<int> regions_of(int mt) const;
 	int add_unit_type(const UnitType &t);
 	void begin(uint64_t seed);
 	int add_squad(int team, int leader_type, Vec2 pos, Vec2 facing);
@@ -247,9 +263,15 @@ private:
 
 	int cidx(Vec2 p) const;
 	bool in_map(Vec2 p) const { return p.x >= 0 && p.y >= 0 && p.x < W && p.y < H; }
-	bool ok(int a, int b, bool fly) const;
-	bool can_step(int ax, int ay, int bx, int by, bool fly) const;
-	void build_edges(int fly);
+	bool ok(int a, int b, int mt) const;
+	bool can_step(int ax, int ay, int bx, int by, int mt) const;
+	void build_edges(int mt);
+	std::vector<MoveLayer> extra;          // 追加した動き方（番号 2 が extra[0]）
+	const MoveLayer *layer(int mt) const { return mt >= 2 && mt - 2 < (int)extra.size() ? &extra[mt - 2] : nullptr; }
+	bool walkable(int c, int mt) const;
+	int region_in(int mt, int c) const;
+	void build_regions_mt(int mt);
+	std::vector<Vec2> find_path_mt(int sx, int sy, int gx, int gy, int mt);
 	uint32_t effects_at(Vec2 p, bool fly) const;
 	std::vector<Vec2> formation(int n, int kind = 0) const;
 	Vec2 slot_world(const Squad &sq, Vec2 leader_pos, Vec2 slot) const;
@@ -273,7 +295,7 @@ private:
 	void heap_push(int64_t v);
 	int64_t heap_pop();
 	int octile(int a, int b) const;
-	int nearest_open(int c, bool fly) const;
+	int nearest_open(int c, int mt) const;
 };
 
 } // namespace vx

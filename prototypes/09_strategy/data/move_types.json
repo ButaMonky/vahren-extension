@@ -1,0 +1,11 @@
+{
+ "comment": "動き方の定義（D-01 の 3 章）。兵種の move に名前で書く。foot（歩き）と fly（飛行）は特別：foot は地形の重さそのまま、fly は地形も高さも無視。それ以外は作者が足せる（最大 6 個）。tags の中は地形の印ごとに enter（入れるか）・cost_mul（道を選ぶときの重さの倍率）・speed_mul（速さの倍率）。max_step は登れる段差（省略 = rules.json の max_step）",
+ "format": "vahren-move-types",
+ "version": 1,
+ "move_types": {
+  "foot":    {"name": "歩き"},
+  "fly":     {"name": "飛行", "fly": true},
+  "aquatic": {"name": "水上歩行", "tags": {"水": {"enter": true, "cost_mul": 0.5, "speed_mul": 2.0}}},
+  "horse":   {"name": "騎馬", "max_step": 4, "tags": {"林": {"cost_mul": 1.7, "speed_mul": 0.6}, "沼": {"enter": false}}}
+ }
+}

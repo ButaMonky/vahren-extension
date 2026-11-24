@@ -36,6 +36,8 @@ var effect_ids: Array[String] = []   # C++ の効果の番号 → 名前（名�
 var resist_ids: Array[String] = []   # 耐性の番号 → 名前（名前の文字の順）
 var tag_ids: Array[String] = []      # 印の番号 → 名前（名前の文字の順、32 個まで）
 var _kind_index := {}                # 地形の名前 → C++ の地形の種類の番号（今の地図のもの）
+var move_defs := {}                  # 動き方の名前 → 定義（move_types.json）
+var move_ids: Array[String] = []     # 追加した動き方の名前（C++ の番号 2, 3, … の順。名前の文字の順）
 var order_log: Array = []
 var events: Array = []                # この刻みに起きたこと {"type","from","to","ranged","high"} など（want_events のときだけ作る）
 var want_events := false              # 表示の光る・攻撃の線は C++ の SpriteBatcher が直接読むので、ふだんは作らない
@@ -75,7 +77,8 @@ func cell_props(i: int) -> Array:
 
 
 # p_effects：効果の定義（effects.json の中身。v1 でも v2 でもよい）。空なら効果の計算はしない
-func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: Dictionary, p_seed: int, p_gimmicks: Array = [], p_effects: Dictionary = {}) -> void:
+# p_move_types：動き方の定義（move_types.json の中身）。空なら歩きと飛行だけ
+func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: Dictionary, p_seed: int, p_gimmicks: Array = [], p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
 	map = p_map
 	rules = p_rules
 	dt = 1.0 / float(rules["tick_rate"])
@@ -99,7 +102,7 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: 
 		tfx[i] = pr[2]
 	native.set_map(map.width, map.height, map.surface_heights(), walk, cost, tfx)
 	native.set_rules(rules)
-	_setup_rest(stage, unit_defs, p_seed, p_gimmicks, p_effects)
+	_setup_rest(stage, unit_defs, p_seed, p_gimmicks, p_effects, p_move_types)
 
 
 func rate() -> int:
@@ -223,17 +226,98 @@ func cell_kind(i: int) -> int:
 	return int(_kind_index.get(map.terrain[i], -1))
 
 
-# 地形が変わったマスの「地形の種類」を C++ に知らせる（set_cells と一緒に呼ぶ）
+# 地形が変わったマスの「地形の種類」と、追加した動き方の通りやすさを C++ に知らせる（set_cells と一緒に呼ぶ）
 func update_cell_kinds(cells: PackedInt32Array) -> void:
-	if _kind_index.is_empty():
-		return
-	var ks := PackedInt32Array()
-	for i in cells:
-		ks.append(cell_kind(i))
-	native.set_cell_kinds_at(cells, ks)
+	if not _kind_index.is_empty():
+		var ks := PackedInt32Array()
+		for i in cells:
+			ks.append(cell_kind(i))
+		native.set_cell_kinds_at(cells, ks)
+	for k in move_ids.size():
+		var d: Dictionary = move_defs[move_ids[k]]
+		var walk := PackedByteArray()
+		var cost := PackedInt32Array()
+		var speed := PackedFloat32Array()
+		for i in cells:
+			var v := move_cell(d, i)
+			walk.append(v[0])
+			cost.append(v[1])
+			speed.append(v[2])
+		native.set_layer_cells(k + 2, cells, walk, cost, speed)
 
 
-func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}) -> void:
+# ---------- 動き方（D-01 の 3 章） ----------
+# 追加した動き方（foot・fly 以外）を C++ に登録し、兵種に動き方を設定する
+func _setup_moves(p_move_types: Dictionary) -> void:
+	move_defs = EffectData.move_types(p_move_types)
+	move_ids.clear()
+	var ids: Array = move_defs.keys()
+	ids.sort()
+	for id in ids:
+		if id == "foot" or id == "fly":
+			continue
+		if bool(move_defs[id]["fly"]):
+			push_warning("飛ぶ動き方は fly だけです（%s は歩きとして扱います）" % id)
+			continue
+		if move_ids.size() >= 6:
+			push_warning("追加できる動き方は 6 個までです（%s は使われません）" % id)
+			continue
+		move_ids.append(String(id))
+	_send_layers()
+	for ti in types.size():
+		var k := move_ids.find(String(types[ti].get("move", "foot")))
+		if k >= 0:
+			native.set_unit_type_move(ti, k + 2)
+
+
+# 追加した動き方のマスごとの通りやすさを、今の地図で作って C++ に渡す（地図を切り替えたときも呼ぶ）
+func _send_layers() -> void:
+	var n_cells := map.width * map.height
+	for k in move_ids.size():
+		var d: Dictionary = move_defs[move_ids[k]]
+		var walk := PackedByteArray()
+		var cost := PackedInt32Array()
+		var speed := PackedFloat32Array()
+		walk.resize(n_cells)
+		cost.resize(n_cells)
+		speed.resize(n_cells)
+		for i in n_cells:
+			var v := move_cell(d, i)
+			walk[i] = v[0]
+			cost[i] = v[1]
+			speed[i] = v[2]
+		var step := int(d["max_step"]) if int(d["max_step"]) >= 0 else int(rules.get("max_step", 6))
+		native.set_move_layer(k + 2, step, walk, cost, speed)
+
+
+# 動き方 d でのマス i の [入れるか(0/1), 進む重さ, 速さの倍率]
+func move_cell(d: Dictionary, i: int) -> Array:
+	var pr := cell_props(i)
+	if i < map.obj_walk.size() and map.obj_walk[i] == 1:
+		return [1, 10, 1.0]   # 足場の物の上は、どの動き方でも普通に歩ける
+	var td: Dictionary = map.terrain_defs[map.terrain[i]]
+	var enter = null
+	var cmul := 1.0
+	var smul := 1.0
+	for tg in td.get("tags", []):
+		var r = d["tags"].get(String(tg))
+		if r == null:
+			continue
+		if r["enter"] == false:
+			enter = false
+		elif r["enter"] == true and enter != false:
+			enter = true
+		cmul *= float(r["cost_mul"])
+		smul *= float(r["speed_mul"])
+	var w: int = pr[0]
+	if enter == false:
+		w = 0
+	elif enter == true and map.blocked[i] == 0:
+		w = 1
+	return [w, maxi(1, roundi(float(pr[1]) * cmul)), smul]
+
+
+func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
 	# 位置が書かれていない部隊は、配置区域に自動で並べる
 	Deploy.place_stage(map, stage, unit_defs)
 	# 兵種
@@ -248,6 +332,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		type_ids.append(String(id))
 		native.add_unit_type(unit_defs[id])
 	_setup_effects(p_effects)
+	_setup_moves(p_move_types)
 	_add_zones()
 	structures = Structures.new()
 	structures.sim = self
@@ -406,6 +491,7 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
 		tfx[i] = pr[2]
 	native.switch_map(map.width, map.height, map.surface_heights(), walk, cost, tfx, positions)
 	_register_kinds()
+	_send_layers()
 	_add_zones()
 	# 新しい地図のマップギミックは、切り替えた刻みから数える
 	gimmicks = GimmickRunner.new()

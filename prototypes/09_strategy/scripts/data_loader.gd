@@ -60,6 +60,7 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 		"units": load_json("res://data/units.json"),
 		"objects": Library.load_objects(),   # 物は素材ライブラリから読む
 		"effects": EffectData.effects_v2(load_json("res://data/effects.json")),
+		"move_types": EffectData.move_types(load_json("res://data/move_types.json")),
 		"stage": stage,
 		"map": map_data,
 		"tileset": load_json("res://data/tileset.json"),

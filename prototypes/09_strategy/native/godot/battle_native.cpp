@@ -47,7 +47,10 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_alive"), &BattleNative::get_alive);
 	ClassDB::bind_method(D_METHOD("get_effects"), &BattleNative::get_effects);
 	ClassDB::bind_method(D_METHOD("get_unit_info"), &BattleNative::get_unit_info);
-	ClassDB::bind_method(D_METHOD("get_regions"), &BattleNative::get_regions);
+	ClassDB::bind_method(D_METHOD("get_regions", "mt"), &BattleNative::get_regions, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("set_move_layer", "mt", "max_step", "walk", "cost", "speed"), &BattleNative::set_move_layer);
+	ClassDB::bind_method(D_METHOD("set_layer_cells", "mt", "cells", "walk", "cost", "speed"), &BattleNative::set_layer_cells);
+	ClassDB::bind_method(D_METHOD("set_unit_type_move", "type", "mt"), &BattleNative::set_unit_type_move);
 	ClassDB::bind_method(D_METHOD("get_targets"), &BattleNative::get_targets);
 	ClassDB::bind_method(D_METHOD("get_max_hp"), &BattleNative::get_max_hp);
 	ClassDB::bind_method(D_METHOD("get_squad_state"), &BattleNative::get_squad_state);
@@ -349,8 +352,8 @@ PackedVector2Array BattleNative::find_path(Vector2i start, Vector2i goal, bool f
 	return a;
 }
 
-PackedInt32Array BattleNative::get_regions() const {
-	const std::vector<int> &r = battle.regions();
+PackedInt32Array BattleNative::get_regions(int mt) const {
+	std::vector<int> r = battle.regions_of(mt);
 	PackedInt32Array a;
 	a.resize(r.size());
 	for (size_t i = 0; i < r.size(); i++) a.set(i, r[i]);
@@ -478,4 +481,30 @@ PackedFloat32Array BattleNative::get_unit_mods(int unit) const {
 	a.append(u.m_def);
 	a.append(u.m_range);
 	return a;
+}
+
+// ---- 追加した動き方 ----
+void BattleNative::set_move_layer(int mt, int max_step, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed) {
+	std::vector<uint8_t> w(walk.size());
+	std::vector<int> c(cost.size());
+	std::vector<float> sp(speed.size());
+	for (int i = 0; i < walk.size(); i++) w[i] = walk[i];
+	for (int i = 0; i < cost.size(); i++) c[i] = cost[i];
+	for (int i = 0; i < speed.size(); i++) sp[i] = speed[i];
+	battle.set_move_layer(mt, max_step, w, c, sp);
+}
+
+void BattleNative::set_layer_cells(int mt, const PackedInt32Array &cells, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed) {
+	std::vector<int> cl(cells.size()), c(cost.size());
+	std::vector<uint8_t> w(walk.size());
+	std::vector<float> sp(speed.size());
+	for (int i = 0; i < cells.size(); i++) cl[i] = cells[i];
+	for (int i = 0; i < walk.size(); i++) w[i] = walk[i];
+	for (int i = 0; i < cost.size(); i++) c[i] = cost[i];
+	for (int i = 0; i < speed.size(); i++) sp[i] = speed[i];
+	battle.set_layer_cells(mt, cl, w, c, sp);
+}
+
+void BattleNative::set_unit_type_move(int type, int mt) {
+	battle.set_unit_type_move(type, mt);
 }
