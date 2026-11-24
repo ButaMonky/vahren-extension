@@ -1,0 +1,473 @@
+diff --git a/prototypes/09_strategy/native/core/battle_core.cpp b/prototypes/09_strategy/native/core/battle_core.cpp
+index 0adc479..56af8cd 100644
+--- a/prototypes/09_strategy/native/core/battle_core.cpp
++++ b/prototypes/09_strategy/native/core/battle_core.cpp
+@@ -281,6 +281,7 @@ void Battle::step() {
+ 	double t3 = now_us();
+ 	separate();
+ 	apply_hazards();
++	update_effects();
+ 	double t4 = now_us();
+ 	prof[0] += t1 - t0;
+ 	prof[1] += t2 - t1;
+@@ -503,7 +504,7 @@ void Battle::update_unit(Unit &u) {
+ 			}
+ 			if (u.cooldown <= 0.0f) {
+ 				attack(u, o);
+-				u.cooldown = t.cooldown;
++				u.cooldown = t.cooldown * u.m_cooldown;
+ 			}
+ 			return;
+ 		}
+@@ -547,7 +548,7 @@ bool Battle::can_attack(const Unit &u, const Unit &o) const {
+ 	const UnitType &t = types[u.type];
+ 	float gap = u.pos.distance_to(o.pos) - u.radius - o.radius;
+ 	int dh = u.h - o.h;
+-	float reach = t.reach;
++	float reach = t.reach + u.m_range;
+ 	if (t.ranged) {
+ 		reach += rules.ranged_range_per_step * (float)std::max(0, dh);
+ 	} else if (std::abs(dh) > rules.melee_max_height_diff) {
+@@ -560,7 +561,7 @@ void Battle::attack(Unit &u, Unit &o) {
+ 	const UnitType &t = types[u.type];
+ 	const UnitType &ot = types[o.type];
+ 	int dh = std::clamp(u.h - o.h, 0, rules.high_ground_damage_max_steps);
+-	float base = std::max(1.0f, t.atk - ot.def);
++	float base = std::max(1.0f, t.atk * u.m_atk - (ot.def + o.m_def));
+ 	float high = 1.0f + rules.high_ground_damage_per_step * (float)dh;
+ 	float r = rules.damage_random;
+ 	float dmg = base * high * (1.0f + rng.range(-r, r));
+@@ -577,6 +578,151 @@ void Battle::attack(Unit &u, Unit &o) {
+ 	}
+ }
+ 
++// ---- 効果 ----
++void Battle::set_cell_kinds_at(const std::vector<int> &cells, const std::vector<int> &kinds) {
++	for (size_t k = 0; k < cells.size() && k < kinds.size(); k++) {
++		if (cells[k] >= 0 && cells[k] < (int)cell_kind.size()) {
++			cell_kind[cells[k]] = kinds[k];
++		}
++	}
++}
++
++float Battle::resist_of(const Unit &u, const EffectDef &d) const {
++	const UnitType &t = types[u.type];
++	if (d.resist < 0 || d.resist >= (int)t.resist.size()) {
++		return 0.0f;
++	}
++	return t.resist[d.resist];
++}
++
++// 効果を stacks 重かける。ground = 地形・効果範囲から（飛んでいて fly_immune ならかからない）
++void Battle::add_stacks(Unit &u, int def, int stacks, bool ground) {
++	if (def < 0 || def >= (int)effect_defs.size() || stacks <= 0) {
++		return;
++	}
++	const EffectDef &d = effect_defs[def];
++	if (ground && u.fly && d.fly_immune) {
++		return;
++	}
++	if (resist_of(u, d) >= 1.0f) {
++		return;
++	}
++	int expire = d.duration_ticks > 0 ? tick + d.duration_ticks : tick + d.period_ticks + 1;
++	size_t k = 0;
++	while (k < u.active.size() && u.active[k].def < def) {
++		k++;
++	}
++	if (k < u.active.size() && u.active[k].def == def) {
++		ActiveEffect &a = u.active[k];
++		if (d.stack == 0) {
++			a.stacks = std::min(d.max_stacks, a.stacks + stacks);
++		} else if (d.stack == 1) {
++			a.stacks = std::max(a.stacks, std::min(d.max_stacks, stacks));
++		} else {
++			a.stacks = 1;
++		}
++		a.expire_tick = std::max(a.expire_tick, expire);
++		return;
++	}
++	ActiveEffect a;
++	a.def = def;
++	a.stacks = d.stack == 2 ? 1 : std::min(d.max_stacks, stacks);
++	a.expire_tick = expire;
++	u.active.insert(u.active.begin() + (long)k, a);
++}
++
++void Battle::apply_effect(int unit, int def, int stacks) {
++	if (unit >= 0 && unit < (int)units.size() && units[unit].alive) {
++		add_stacks(units[unit], def, stacks, false);
++	}
++}
++
++// 毎刻み：古い効果を消す → 地形・効果範囲・印からかける → 体力の増減 → 数値の計算し直し（ユニットの番号の順）
++void Battle::update_effects() {
++	if (effect_defs.empty()) {
++		return;
++	}
++	for (Unit &u : units) {
++		if (!u.alive) {
++			continue;
++		}
++		// 1) 古い効果を消す
++		for (size_t k = 0; k < u.active.size();) {
++			if (tick >= u.active[k].expire_tick) {
++				u.active.erase(u.active.begin() + (long)k);
++			} else {
++				k++;
++			}
++		}
++		// 2) 地形・効果範囲・印からかける（それぞれの効果の間隔が来た刻みだけ）
++		int c = cidx(u.pos);
++		int kind = c < (int)cell_kind.size() ? cell_kind[c] : -1;
++		if (kind >= 0 && kind < (int)terrain_kinds.size()) {
++			const TerrainKind &tk = terrain_kinds[kind];
++			for (const EffectApply &ap : tk.applies) {
++				if (ap.def >= 0 && ap.def < (int)effect_defs.size() && tick % effect_defs[ap.def].period_ticks == 0) {
++					add_stacks(u, ap.def, ap.stacks, true);
++				}
++			}
++			for (const auto &ta : types[u.type].tag_applies) {
++				if (ta.first >= 0 && ta.first < 32 && (tk.tags & (1u << ta.first)) != 0) {
++					const EffectApply &ap = ta.second;
++					if (ap.def >= 0 && ap.def < (int)effect_defs.size() && tick % effect_defs[ap.def].period_ticks == 0) {
++						add_stacks(u, ap.def, ap.stacks, false);
++					}
++				}
++			}
++		}
++		for (const Zone &z : zones) {
++			if (z.effect_def < 0 || z.effect_def >= (int)effect_defs.size() || tick % effect_defs[z.effect_def].period_ticks != 0) {
++				continue;
++			}
++			bool in;
++			if (z.shape == 0) {
++				in = (u.pos - Vec2(z.cx, z.cy)).length_sq() <= z.r * z.r;
++			} else {
++				int x = (int)std::floor(u.pos.x), y = (int)std::floor(u.pos.y);
++				in = x >= z.x0 && x <= z.x1 && y >= z.y0 && y <= z.y1;
++			}
++			if (in) {
++				add_stacks(u, z.effect_def, z.stacks, true);
++			}
++		}
++		// 3) 体力の増減と、4) 数値の計算し直し
++		float sp = 1, at = 1, cd = 1, df = 0, rg = 0;
++		float hp_change = 0;
++		for (const ActiveEffect &a : u.active) {
++			const EffectDef &d = effect_defs[a.def];
++			float f = 1.0f - resist_of(u, d);
++			if (d.hp_per_period != 0.0f && tick % d.period_ticks == 0) {
++				hp_change += d.hp_per_period * (float)a.stacks * f;
++			}
++			sp *= 1.0f + (d.speed_mul - 1.0f) * f;
++			at *= 1.0f + (d.atk_mul - 1.0f) * f;
++			cd *= 1.0f + (d.cooldown_mul - 1.0f) * f;
++			df += d.def_add * f;
++			rg += d.range_add * f;
++		}
++		u.m_speed = sp;
++		u.m_atk = at;
++		u.m_cooldown = cd;
++		u.m_def = df;
++		u.m_range = rg;
++		if (hp_change != 0.0f) {
++			u.hp = std::min(u.max_hp, u.hp + hp_change);
++			Event e;
++			e.type = EV_EFFECT;
++			e.a = -1;
++			e.b = u.id;
++			e.value = hp_change;
++			events.push_back(e);
++			if (u.hp <= 0.0f) {
++				kill(u);
++			}
++		}
++	}
++}
++
+ void Battle::kill(Unit &o) {
+ 	o.alive = false;
+ 	o.hp = 0.0f;
+@@ -698,7 +844,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
+ 		return;
+ 	}
+ 	int c = cidx(u.pos);
+-	float spd = t.speed * mult;
++	float spd = t.speed * mult * u.m_speed;
+ 	if (!u.fly) {
+ 		spd *= 10.0f / (float)move_cost[c];
+ 	}
+diff --git a/prototypes/09_strategy/native/core/battle_core.h b/prototypes/09_strategy/native/core/battle_core.h
+index 663b50e..bdfaf1a 100644
+--- a/prototypes/09_strategy/native/core/battle_core.h
++++ b/prototypes/09_strategy/native/core/battle_core.h
+@@ -40,10 +40,41 @@ struct Rng {
+ 	float range(float a, float b) { return a + (b - a) * randf(); }
+ };
+ 
++// 効果の定義（effects.json の1つ分）。時間はすべて刻みに直してある
++struct EffectDef {
++	int stack = 2;                        // 重なり方：0 = add（足す）、1 = max（強い方）、2 = refresh（1重のまま時間を戻す）
++	int max_stacks = 1;
++	int duration_ticks = 0;               // 最後にかけられてから消えるまで。0 = かけ続けられている間だけ
++	int period_ticks = 30;                // 体力の増減と、地形・効果範囲からかける間隔
++	float hp_per_period = 0;              // 1重あたり、間隔ごとの体力の増減（負 = ダメージ）
++	float speed_mul = 1, atk_mul = 1, cooldown_mul = 1;
++	float def_add = 0, range_add = 0;
++	bool fly_immune = false;              // 飛んでいるユニットには地形・効果範囲からかからない
++	int resist = -1;                      // 耐性の番号（-1 = 耐性で弱まらない）
++};
++
++// 効果を何重かける、という1件
++struct EffectApply {
++	int def = 0, stacks = 1;
++};
++
++// 地形の種類ごとの「上にいるとかかる効果」と分類の印（ビット）
++struct TerrainKind {
++	std::vector<EffectApply> applies;
++	uint32_t tags = 0;
++};
++
++// ユニットにかかっている効果1つ
++struct ActiveEffect {
++	int def = 0, stacks = 0, expire_tick = 0;
++};
++
+ struct UnitType {
+ 	float hp = 1, atk = 1, def = 0, reach = 0.3f, cooldown = 1, speed = 1, radius = 0.5f;
+ 	bool ranged = false;
+ 	bool fly = false;
++	std::vector<float> resist;            // 耐性の番号ごとの強さ（1 = 効かない、負 = 弱点）
++	std::vector<std::pair<int, EffectApply>> tag_applies;   // （印の番号, 効果）：その印の地形にいる間だけかかる
+ };
+ 
+ struct Zone {
+@@ -51,6 +82,7 @@ struct Zone {
+ 	float cx = 0, cy = 0, r = 0;          // 円
+ 	int x0 = 0, y0 = 0, x1 = 0, y1 = 0;   // 四角（両端のマスを含む）
+ 	uint32_t effect_bit = 0;
++	int effect_def = -1, stacks = 1;     // かける効果（-1 = 印だけ）
+ };
+ 
+ // 時間つきの当たり判定（災害ギミックなど）。t0 刻み目から t1 刻み目の手前まで有効。
+@@ -90,6 +122,8 @@ struct Unit {
+ 	bool auto_target = true;              // 敵が自分から狙うか（建物は城門など一部だけ）
+ 	int target = -1, next_search = 0, h = 0;
+ 	uint32_t effects = 0;                 // 今かかっている効果（ビット）
++	std::vector<ActiveEffect> active;     // かかっている効果（効果の番号の順）
++	float m_speed = 1, m_atk = 1, m_cooldown = 1, m_def = 0, m_range = 0;   // 効果で変わった数値
+ };
+ 
+ enum Order { ORDER_NONE = 0, ORDER_MOVE = 1, ORDER_ATTACK = 2 };
+@@ -107,7 +141,7 @@ struct Squad {
+ };
+ 
+ // 表示側へ渡す「この刻みに起きたこと」
+-enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3 };
++enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4 };
+ struct Event {
+ 	int type = 0, a = 0, b = 0, flags = 0;   // HIT: a=攻撃した b=された flags=1:飛び道具 2:高所  DEATH: a  PROMOTE: a=部隊 b=新しい隊長  HAZARD: b=受けた value=ダメージ
+ 	float value = 0;
+@@ -121,6 +155,15 @@ public:
+ 	void add_zone(const Zone &z) { zones.push_back(z); }
+ 	void add_hazard(const Hazard &hz) { hazards.push_back(hz); }
+ 	void set_rules(const Rules &r) { rules = r; }
++	int tick_rate() const { return rules.tick_rate; }
++	// ---- 効果（begin より前に定義を足す。番号は足した順） ----
++	int add_effect_def(const EffectDef &d) { effect_defs.push_back(d); return (int)effect_defs.size() - 1; }
++	int add_terrain_kind(const TerrainKind &k) { terrain_kinds.push_back(k); return (int)terrain_kinds.size() - 1; }
++	void set_cell_kinds(const std::vector<int> &kinds) { cell_kind = kinds; }
++	void set_cell_kinds_at(const std::vector<int> &cells, const std::vector<int> &kinds);
++	void set_unit_type_resist(int type, const std::vector<float> &r) { if (type >= 0 && type < (int)types.size()) types[type].resist = r; }
++	void add_unit_type_tag_apply(int type, int tag, const EffectApply &a) { if (type >= 0 && type < (int)types.size()) types[type].tag_applies.push_back({tag, a}); }
++	void apply_effect(int unit, int def, int stacks);   // 技などから1回だけかける
+ 	int add_unit_type(const UnitType &t);
+ 	void begin(uint64_t seed);
+ 	int add_squad(int team, int leader_type, Vec2 pos, Vec2 facing);
+@@ -179,6 +222,12 @@ private:
+ 	std::vector<int> a_g, a_next, a_seen;
+ 	int a_stamp = 0;
+ 	std::vector<int64_t> heap;
++	std::vector<EffectDef> effect_defs;
++	std::vector<TerrainKind> terrain_kinds;
++	std::vector<int> cell_kind;            // マスごとの地形の種類の番号（-1 = 効果なし）
++	float resist_of(const Unit &u, const EffectDef &d) const;
++	void add_stacks(Unit &u, int def, int stacks, bool ground);
++	void update_effects();
+ 	std::vector<int> region;   // マスごとの歩行区域。歩けないマスは -1。
+ 	void build_regions();
+ 	bool same_region(const Unit &a, const Unit &b) const;
+diff --git a/prototypes/09_strategy/native/godot/battle_native.cpp b/prototypes/09_strategy/native/godot/battle_native.cpp
+index 2af5400..c5a79d9 100644
+--- a/prototypes/09_strategy/native/godot/battle_native.cpp
++++ b/prototypes/09_strategy/native/godot/battle_native.cpp
+@@ -9,6 +9,17 @@ void BattleNative::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("add_zone_circle", "cx", "cy", "r", "effect_bit"), &BattleNative::add_zone_circle);
+ 	ClassDB::bind_method(D_METHOD("add_zone_rect", "x0", "y0", "x1", "y1", "effect_bit"), &BattleNative::add_zone_rect);
+ 	ClassDB::bind_method(D_METHOD("set_rules", "rules"), &BattleNative::set_rules);
++	ClassDB::bind_method(D_METHOD("add_effect_def", "def"), &BattleNative::add_effect_def);
++	ClassDB::bind_method(D_METHOD("add_terrain_kind", "applies", "tags"), &BattleNative::add_terrain_kind);
++	ClassDB::bind_method(D_METHOD("set_cell_kinds", "kinds"), &BattleNative::set_cell_kinds);
++	ClassDB::bind_method(D_METHOD("set_cell_kinds_at", "cells", "kinds"), &BattleNative::set_cell_kinds_at);
++	ClassDB::bind_method(D_METHOD("add_zone_effect_circle", "cx", "cy", "r", "def", "stacks"), &BattleNative::add_zone_effect_circle);
++	ClassDB::bind_method(D_METHOD("add_zone_effect_rect", "x0", "y0", "x1", "y1", "def", "stacks"), &BattleNative::add_zone_effect_rect);
++	ClassDB::bind_method(D_METHOD("set_unit_type_resist", "type", "resist"), &BattleNative::set_unit_type_resist);
++	ClassDB::bind_method(D_METHOD("add_unit_type_tag_effect", "type", "tag", "def", "stacks"), &BattleNative::add_unit_type_tag_effect);
++	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks"), &BattleNative::apply_effect);
++	ClassDB::bind_method(D_METHOD("get_unit_effects", "unit"), &BattleNative::get_unit_effects);
++	ClassDB::bind_method(D_METHOD("get_unit_mods", "unit"), &BattleNative::get_unit_mods);
+ 	ClassDB::bind_method(D_METHOD("add_unit_type", "def"), &BattleNative::add_unit_type);
+ 	ClassDB::bind_method(D_METHOD("begin", "seed"), &BattleNative::begin);
+ 	ClassDB::bind_method(D_METHOD("add_squad", "team", "leader_type", "pos", "facing"), &BattleNative::add_squad);
+@@ -352,3 +363,118 @@ PackedInt32Array BattleNative::get_targets() const {
+ 	for (size_t i = 0; i < battle.units.size(); i++) a.set(i, battle.units[i].target);
+ 	return a;
+ }
++
++// ---- 効果 ----
++static int sec_to_ticks(double sec, int rate, int lo) {
++	int t = (int)std::llround(sec * (double)rate);
++	return t < lo ? lo : t;
++}
++
++int BattleNative::add_effect_def(const Dictionary &d) {
++	vx::EffectDef e;
++	String st = d.get("stack", "refresh");
++	e.stack = st == "add" ? 0 : (st == "max" ? 1 : 2);
++	e.max_stacks = MAX(1, (int)d.get("max_stacks", 1));
++	int rate = battle.tick_rate();
++	double dur = (double)d.get("duration_sec", 0.0);
++	e.duration_ticks = dur <= 0.0 ? 0 : sec_to_ticks(dur, rate, 1);
++	e.period_ticks = sec_to_ticks((double)d.get("period_sec", 1.0), rate, 1);
++	e.hp_per_period = (float)(double)d.get("hp_per_period", 0.0);
++	e.speed_mul = (float)(double)d.get("speed_mul", 1.0);
++	e.atk_mul = (float)(double)d.get("atk_mul", 1.0);
++	e.cooldown_mul = (float)(double)d.get("cooldown_mul", 1.0);
++	e.def_add = (float)(double)d.get("def_add", 0.0);
++	e.range_add = (float)(double)d.get("range_add", 0.0);
++	e.fly_immune = (bool)d.get("fly_immune", false);
++	e.resist = (int)d.get("resist", -1);
++	return battle.add_effect_def(e);
++}
++
++int BattleNative::add_terrain_kind(const Array &applies, int tags) {
++	vx::TerrainKind k;
++	for (int i = 0; i < applies.size(); i++) {
++		Dictionary a = applies[i];
++		vx::EffectApply ap;
++		ap.def = (int)a.get("def", -1);
++		ap.stacks = (int)a.get("stacks", 1);
++		k.applies.push_back(ap);
++	}
++	k.tags = (uint32_t)tags;
++	return battle.add_terrain_kind(k);
++}
++
++void BattleNative::set_cell_kinds(const PackedInt32Array &kinds) {
++	std::vector<int> v(kinds.size());
++	for (int i = 0; i < kinds.size(); i++) v[i] = kinds[i];
++	battle.set_cell_kinds(v);
++}
++
++void BattleNative::set_cell_kinds_at(const PackedInt32Array &cells, const PackedInt32Array &kinds) {
++	std::vector<int> c(cells.size()), k(kinds.size());
++	for (int i = 0; i < cells.size(); i++) c[i] = cells[i];
++	for (int i = 0; i < kinds.size(); i++) k[i] = kinds[i];
++	battle.set_cell_kinds_at(c, k);
++}
++
++void BattleNative::add_zone_effect_circle(float cx, float cy, float r, int def, int stacks) {
++	vx::Zone z;
++	z.shape = 0;
++	z.cx = cx;
++	z.cy = cy;
++	z.r = r;
++	z.effect_def = def;
++	z.stacks = stacks;
++	battle.add_zone(z);
++}
++
++void BattleNative::add_zone_effect_rect(int x0, int y0, int x1, int y1, int def, int stacks) {
++	vx::Zone z;
++	z.shape = 1;
++	z.x0 = x0;
++	z.y0 = y0;
++	z.x1 = x1;
++	z.y1 = y1;
++	z.effect_def = def;
++	z.stacks = stacks;
++	battle.add_zone(z);
++}
++
++void BattleNative::set_unit_type_resist(int type, const PackedFloat32Array &resist) {
++	std::vector<float> r(resist.size());
++	for (int i = 0; i < resist.size(); i++) r[i] = resist[i];
++	battle.set_unit_type_resist(type, r);
++}
++
++void BattleNative::add_unit_type_tag_effect(int type, int tag, int def, int stacks) {
++	vx::EffectApply ap;
++	ap.def = def;
++	ap.stacks = stacks;
++	battle.add_unit_type_tag_apply(type, tag, ap);
++}
++
++void BattleNative::apply_effect(int unit, int def, int stacks) {
++	battle.apply_effect(unit, def, stacks);
++}
++
++PackedInt32Array BattleNative::get_unit_effects(int unit) const {
++	PackedInt32Array a;
++	if (unit < 0 || unit >= (int)battle.units.size()) return a;
++	for (const vx::ActiveEffect &e : battle.units[unit].active) {
++		a.append(e.def);
++		a.append(e.stacks);
++		a.append(e.expire_tick - battle.tick);
++	}
++	return a;
++}
++
++PackedFloat32Array BattleNative::get_unit_mods(int unit) const {
++	PackedFloat32Array a;
++	if (unit < 0 || unit >= (int)battle.units.size()) return a;
++	const vx::Unit &u = battle.units[unit];
++	a.append(u.m_speed);
++	a.append(u.m_atk);
++	a.append(u.m_cooldown);
++	a.append(u.m_def);
++	a.append(u.m_range);
++	return a;
++}
+diff --git a/prototypes/09_strategy/native/godot/battle_native.h b/prototypes/09_strategy/native/godot/battle_native.h
+index 21e7f8d..32b8f41 100644
+--- a/prototypes/09_strategy/native/godot/battle_native.h
++++ b/prototypes/09_strategy/native/godot/battle_native.h
+@@ -5,6 +5,7 @@
+ #include "../core/battle_core.h"
+ 
+ #include <godot_cpp/classes/ref_counted.hpp>
++#include <godot_cpp/variant/array.hpp>
+ #include <godot_cpp/variant/dictionary.hpp>
+ #include <godot_cpp/variant/packed_byte_array.hpp>
+ #include <godot_cpp/variant/packed_float32_array.hpp>
+@@ -36,6 +37,18 @@ public:
+ 	//   "t0","t1"（刻み）, "dps", "push"(Vector2 マス/秒), "hit_fly"}
+ 	void add_hazard(const Dictionary &h);
+ 	void set_rules(const Dictionary &r);
++	// 効果（set_rules の後、begin の前に）。秒は刻みに直す
++	int add_effect_def(const Dictionary &d);
++	int add_terrain_kind(const Array &applies, int tags);
++	void set_cell_kinds(const PackedInt32Array &kinds);
++	void set_cell_kinds_at(const PackedInt32Array &cells, const PackedInt32Array &kinds);
++	void add_zone_effect_circle(float cx, float cy, float r, int def, int stacks);
++	void add_zone_effect_rect(int x0, int y0, int x1, int y1, int def, int stacks);
++	void set_unit_type_resist(int type, const PackedFloat32Array &resist);
++	void add_unit_type_tag_effect(int type, int tag, int def, int stacks);
++	void apply_effect(int unit, int def, int stacks);
++	PackedInt32Array get_unit_effects(int unit) const;
++	PackedFloat32Array get_unit_mods(int unit) const;
+ 	int add_unit_type(const Dictionary &t);
+ 	void begin(int64_t seed);
+ 	int add_squad(int team, int leader_type, Vector2 pos, Vector2 facing);
