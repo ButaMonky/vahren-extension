@@ -2,6 +2,7 @@
 extends RefCounted
 var flags := 0
 const BLOCK := 6
+const FLAG_MASK := 8          # 守った所（TASK-033）
 var cache := {}
 var last_bounds := Rect2i()
 var last_flags := 0
@@ -17,10 +18,12 @@ func menu() -> MenuButton:
 	button.text = "表示"
 	var popup := button.get_popup()
 	popup.hide_on_checkable_item_selection = false
-	for title in ["高さの色分け","通れない所","崖"]: popup.add_check_item(title)
+	for title in ["高さの色分け","通れない所","崖","守った所"]: popup.add_check_item(title)
 	popup.index_pressed.connect(func(i: int):
 		flags ^= 1 << i
 		popup.set_item_checked(i,(flags & (1 << i)) != 0))
+	popup.about_to_popup.connect(func():
+		for i in popup.item_count: popup.set_item_checked(i,(flags & (1 << i)) != 0))
 	return button
 
 # 高さを青・緑・黄・赤の間で補間する。
@@ -102,6 +105,7 @@ func _build(ed,bounds: Rect2i) -> void:
 			var pts := PackedVector2Array([ed.view.world(x,y,hs[0]),ed.view.world(x+1,y,hs[1]),ed.view.world(x+1,y+1,hs[2]),ed.view.world(x,y+1,hs[3])])
 			var col := _color(m.heights[i]) if flags & 1 else Color.TRANSPARENT
 			if flags & 2 and not m._open(c): col = col.blend(Color(1,0,0,0.45))
+			if flags & FLAG_MASK and i < ed.mask.size() and ed.mask[i] == 1: col = col.blend(Color(0.2,0.45,1,0.45))
 			if col.a > 0:
 				var off := vertices.size()
 				vertices.append_array(pts)
