@@ -52,6 +52,7 @@ class SpriteBatcher : public RefCounted {
 	std::vector<Fx> fx;                       // 攻撃の線（当たった瞬間に少しだけ出す）
 	PackedFloat32Array mini_buf;
 	std::vector<uint64_t> keys;
+	std::vector<float> px_, py_;              // ユニットの足元の画面の位置（毎回使い回す）。thread_local にすると Windows（MinGW）で終了時に落ちるので、メンバーにする
 	PackedFloat32Array buf, bar_buf;
 
 	float ground_at(float cx, float cy) const;
