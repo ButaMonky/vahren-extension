@@ -31,12 +31,12 @@ func _initialize() -> void:
 	ed._hover = Vector2i(66, 24)
 	ed._begin_stroke()
 	ed._end_stroke()
-	ed._undo_redo(ed._undo, ed._redo, true)
-	ed._undo_redo(ed._redo, ed._undo, false)
+	ed.undo()
+	ed.redo()
 	for k in 6:
 		await process_frame
 	print("高さブラシの描き直し %.1f ms" % ed.view.patch_ms)
-	print("物の数 ", ed.map.objects.size(), "　元に戻すの記録 ", ed._undo.size())
+	print("物の数 ", ed.map.objects.size(), "　元に戻すの記録 ", ed.history.undo_count())
 	# 4) 保存して読み直し、同じか
 	ed._save("/tmp/editor_test.json")
 	var before: String = ed.BattleMap.dict_to_text(ed.map.to_dict())

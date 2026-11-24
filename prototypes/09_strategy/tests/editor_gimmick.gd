@@ -52,9 +52,9 @@ func _initialize() -> void:
 	print("記録した変わるマス ", tool.tracks()[ti]["cells"].size(), "　地図は戻った：", "はい" if ed.map.heights == orig else "いいえ")
 	# 元に戻す
 	var n_before: int = tool.tracks().size()
-	ed._undo_redo(ed._undo, ed._redo, true)
+	ed.undo()
 	print("元に戻す：変わるマス ", ed.gimmick_docs[0]["data"]["tracks"][ti]["cells"].size())
-	ed._undo_redo(ed._undo, ed._redo, true)
+	ed.undo()
 	print("もう1回：トラック ", ed.gimmick_docs[0]["data"]["tracks"].size(), "（前は ", n_before, "）")
 	# 台本の文字の形にしても同じ中身か
 	var txt: String = ed.gimmick_to_text(ed.gimmick_docs[0]["data"])

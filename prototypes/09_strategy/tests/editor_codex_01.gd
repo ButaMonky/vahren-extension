@@ -163,7 +163,7 @@ func _initialize() -> void:
 	ed._open_dict(ed.BattleMap.blank_dict(142,142))
 	terrain.shape = 3
 	stroke(Vector2i.ZERO,Vector2i.ZERO)
-	check("20000マス超は変更なし",[ed._undo.size(),ed.map.terrain.count("grass")],[0,142*142])
+	check("20000マス超は変更なし",[ed.history.undo_count(),ed.map.terrain.count("grass")],[0,142*142])
 	for path in DirAccess.get_files_at("res://data/maps"):
 		if not path.ends_with(".json"): continue
 		var source = ed.DataLoader.load_json("res://data/maps/"+path)

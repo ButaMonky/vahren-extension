@@ -35,9 +35,9 @@ func _initialize() -> void:
 	ed.tools[7].team = 0
 	_drag(ed, Vector2i(20, 2), Vector2i(40, 7))
 	print("地点 ", ed.map.points.keys(), "　区域 ", ed.map.areas.keys(), "　効果範囲 ", ed.map.zones.size(), "　配置区域 ", ed.map.deploy.size())
-	ed._undo_redo(ed._undo, ed._redo, true)
+	ed.undo()
 	print("元に戻した後の配置区域 ", ed.map.deploy.size())
-	ed._undo_redo(ed._redo, ed._undo, false)
+	ed.redo()
 	print("やり直した後の配置区域 ", ed.map.deploy.size())
 	ed._save("/tmp/marks.json")
 	var before: String = ed.BattleMap.dict_to_text(ed.map.to_dict())

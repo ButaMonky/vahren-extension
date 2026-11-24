@@ -46,9 +46,9 @@ func _initialize() -> void:
 	print("いちばん上の物 ", ed.map.objects[top]["id"], "　土台の上乗せ ", ed.map.objects[top]["base"])
 	# 元に戻す
 	var n: int = ed.map.objects.size()
-	ed._undo_redo(ed._undo, ed._redo, true)
+	ed.undo()
 	print("元に戻すで物 ", n, " → ", ed.map.objects.size())
-	ed._undo_redo(ed._redo, ed._undo, false)
+	ed.redo()
 	# 素材の取り込み（テスト用の世界に）
 	var ai: int = ed.TOOLS.size() - 1
 	ed._select_tool(ai)
