@@ -3,6 +3,11 @@ extends RefCounted
 var flags := 0
 const BLOCK := 6
 const FLAG_MASK := 8          # 守った所（TASK-033）
+const FLAG_CONTOUR := 16      # 等高線（TASK-035）
+const Contours := preload("contours.gd")
+var contour_step := 6
+var clines := PackedVector2Array()
+var cmajor := PackedVector2Array()
 var cache := {}
 var last_bounds := Rect2i()
 var last_flags := 0
@@ -18,12 +23,21 @@ func menu() -> MenuButton:
 	button.text = "表示"
 	var popup := button.get_popup()
 	popup.hide_on_checkable_item_selection = false
-	for title in ["高さの色分け","通れない所","崖","守った所"]: popup.add_check_item(title)
+	var titles := ["高さの色分け","通れない所","崖","守った所","等高線"]
+	for title in titles: popup.add_check_item(title)
+	popup.add_separator("等高線の間隔")
+	var first := popup.item_count
+	for st in Contours.STEPS: popup.add_radio_check_item("高さ %d ごと" % st)
+	var refresh := func():
+		for i in titles.size(): popup.set_item_checked(i,(flags & (1 << i)) != 0)
+		for k in Contours.STEPS.size(): popup.set_item_checked(first+k,Contours.STEPS[k] == contour_step)
 	popup.index_pressed.connect(func(i: int):
-		flags ^= 1 << i
-		popup.set_item_checked(i,(flags & (1 << i)) != 0))
-	popup.about_to_popup.connect(func():
-		for i in popup.item_count: popup.set_item_checked(i,(flags & (1 << i)) != 0))
+		if i < titles.size():
+			flags ^= 1 << i
+		elif i >= first:
+			set_contour_step(Contours.STEPS[i-first])
+		refresh.call())
+	popup.about_to_popup.connect(refresh)
 	return button
 
 # 高さを青・緑・黄・赤の間で補間する。
@@ -69,11 +83,20 @@ func draw(ed,node: Node2D) -> void:
 			if not cache.has(area):
 				if Time.get_ticks_usec()-tick > 2400: continue
 				_build(ed,area)
-				cache[area] = [mesh,lines]
+				cache[area] = [mesh,lines,clines,cmajor]
 			var part: Array = cache[area]
 			if part[0] != null: node.draw_mesh(part[0],null)
+			if not part[2].is_empty(): node.draw_multiline(part[2],Color(1,1,1,0.45),1.0)
+			if not part[3].is_empty(): node.draw_multiline(part[3],Color(1,1,1,0.8),2.0)
 			if not part[1].is_empty(): node.draw_multiline(part[1],Color.RED,1.5)
 	elapsed_us = Time.get_ticks_usec()-tick
+
+# 等高線の間隔を変える（描き直す）
+func set_contour_step(st: int) -> void:
+	if st != contour_step:
+		contour_step = st
+		cache.clear()
+
 
 # 地図の交換時には古い形状を解放する。
 func clear() -> void:
@@ -96,6 +119,8 @@ func _build(ed,bounds: Rect2i) -> void:
 	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
 	lines = PackedVector2Array()
+	clines = PackedVector2Array()
+	cmajor = PackedVector2Array()
 	var step: int = ed.data.rules.max_step
 	for y in range(bounds.position.y,bounds.end.y):
 		for x in range(bounds.position.x,bounds.end.x):
@@ -114,6 +139,15 @@ func _build(ed,bounds: Rect2i) -> void:
 			if flags & 4:
 				if x+1 < m.width and absi(m.heights[i]-m.heights[i+1]) > step: lines.append_array([pts[1],pts[2]])
 				if y+1 < m.height and absi(m.heights[i]-m.heights[i+m.width]) > step: lines.append_array([pts[2],pts[3]])
+	if flags & FLAG_CONTOUR:
+		for e in Contours.edges(m,bounds,contour_step):
+			var c: Vector2i = e[0]
+			var hs: PackedFloat32Array = ed.view.renderer.corners_of(c)
+			var seg: PackedVector2Array
+			if e[1] == 0: seg = PackedVector2Array([ed.view.world(c.x+1,c.y,hs[1]),ed.view.world(c.x+1,c.y+1,hs[2])])
+			else: seg = PackedVector2Array([ed.view.world(c.x+1,c.y+1,hs[2]),ed.view.world(c.x,c.y+1,hs[3])])
+			if e[2]: cmajor.append_array(seg)
+			else: clines.append_array(seg)
 	mesh = null
 	if not indices.is_empty():
 		var arrays := []
