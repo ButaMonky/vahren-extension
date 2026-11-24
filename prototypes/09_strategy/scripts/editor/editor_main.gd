@@ -24,6 +24,8 @@ const Library := preload("res://scripts/library.gd")
 const EffectData := preload("res://scripts/effect_data.gd")
 
 const EditorModes := preload("res://scripts/editor/editor_modes.gd")
+const TopView := preload("res://scripts/editor/top_view.gd")
+const TOP_CELL := 16
 
 const TOOLS := [
 	preload("res://scripts/editor/tool_terrain.gd"),
@@ -52,8 +54,11 @@ var tileset: TilesetRes
 var map: BattleMap
 var sim
 var view
+var view_mode := "iso"
+var top_view := TopView.new()
+var _top_button: Button
 var camera := Camera2D.new()
-var minimap := Minimap.new()
+var minimap := EditorMinimap.new()
 var tools: Array = []
 var tool_i := 0
 var mode := "terrain"
@@ -107,6 +112,50 @@ var mask_enabled := true
 var files := preload("editor_files.gd").new()
 
 
+# ひし形のミニマップを使い続け、真上の画面のクリック先と視野枠を合わせる。
+class EditorMinimap extends Minimap:
+	var editor
+
+	# ミニマップ内の点を地図の二つの軸に戻し、真上の描画座標に変換する。
+	func _mini_to_world(mpos: Vector2) -> Vector2:
+		if editor.view_mode == "iso":
+			return super(mpos)
+		var rel := (mpos - Vector2(PAD, PAD)) / _scale - _origin
+		var diff := rel.x / _k
+		var total := rel.y / (_k * 0.5)
+		return editor.to_screen((total + diff) * 0.5, (total - diff) * 0.5, 0.0)
+
+	# 四角い編集画面の隅が、ひし形の地図のどこに当たるかを求める。
+	func _world_to_mini(wpos: Vector2) -> Vector2:
+		if editor.view_mode == "iso":
+			return super(wpos)
+		var cell: Vector2 = editor.to_map(wpos)
+		var rel := Vector2((cell.x - cell.y) * _k, (cell.x + cell.y) * _k * 0.5)
+		return (rel + _origin) * _scale + Vector2(PAD, PAD)
+
+	# 真上の画面の視野は、ひし形のミニマップ上では斜めの四辺形になる。
+	func _draw() -> void:
+		if editor.view_mode == "iso":
+			super()
+			return
+		if _tex == null:
+			return
+		var bounds := Rect2(Vector2.ZERO, size)
+		draw_rect(bounds, Color(0, 0, 0, 0.55))
+		draw_rect(bounds, Color(1, 1, 1, 0.35), false, 1.0)
+		draw_texture_rect(_tex, Rect2(Vector2(PAD, PAD), _tex.get_size() * _scale), false)
+		var extent := get_viewport_rect().size / camera.zoom
+		var screen := Rect2(camera.position - extent * 0.5, extent)
+		var frame := PackedVector2Array()
+		var border := PackedVector2Array()
+		for unit: Vector2 in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN]:
+			frame.append(_world_to_mini(screen.position + screen.size * unit))
+			border.append(bounds.size * unit)
+		for polygon in Geometry2D.intersect_polygons(frame, border):
+			polygon.append(polygon[0])
+			draw_polyline(polygon, Color(1, 1, 1, 0.9), 1.0)
+
+
 # ブラシの下のマスを地面に沿って描く
 class BrushOverlay extends Node2D:
 	var editor
@@ -121,14 +170,13 @@ class BrushOverlay extends Node2D:
 		e.tools[e.tool_i].draw_preview(self)
 		if e._hover.x < 0 or not e.tools[e.tool_i].uses_brush() or e.tools[e.tool_i].uses_shape():
 			return
-		var r = e.view.renderer
 		var verts := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1)]
 		for c in e.brush_cells(e._hover):
-			var hs: PackedFloat32Array = r.corners_of(c)
+			var hs: PackedFloat32Array = e.corners(c)
 			var pts := PackedVector2Array()
 			for k in 4:
 				var v: Vector2i = c + verts[k]
-				pts.append(e.view.world(v.x, v.y, hs[k]))
+				pts.append(e.to_screen(v.x, v.y, hs[k]))
 			pts.append(pts[0])
 			draw_colored_polygon(pts, Color(1, 1, 0.6, 0.18))
 			draw_polyline(pts, Color(1, 1, 0.6, 0.9), 1.0)
@@ -147,6 +195,12 @@ func _ready() -> void:
 	tileset.setup(data["tileset"])
 	view = BattleView.new()
 	add_child(view)
+	top_view.name = "TopView"
+	top_view.editor = self
+	top_view.hide()
+	add_child(top_view)
+	top_view.owner = self
+	minimap.editor = self
 	add_child(camera)
 	_overlay = BrushOverlay.new()
 	_overlay.editor = self
@@ -202,7 +256,7 @@ func _open_dict(m: Dictionary) -> void:
 			if not map.gimmick_scripts.has(p):
 				_original_docs[p] = loaded[0].duplicate(true)
 			gimmick_docs.append({"path": String(p), "data": loaded[0]})
-	camera.position = view.map_center()
+	camera.position = to_screen(map.width * 0.5, map.height * 0.5, 0.0)
 	_apply_zoom()
 	history.clear()
 	dirty = false
@@ -235,6 +289,8 @@ func _load_map(m: Dictionary, keep_mask := false) -> void:
 	view.headroom = 255 - maxh       # どこまで高くしても絵からはみ出さないように
 	view.effect_defs = data["effects"]
 	view.setup(sim, tileset)
+	view.visible = view_mode == "iso"
+	top_view.queue_redraw()
 	minimap.setup(view, camera, data["terrains"])
 	view.minimap = minimap
 
@@ -848,8 +904,52 @@ func unique_name(base: String, names: Array) -> String:
 	return "%s%d" % [base, i]
 
 
+# 地図上の座標を、現在の表示での描画位置に変換する。
+func to_screen(x: float, y: float, h: float) -> Vector2:
+	if view_mode == "top":
+		return Vector2(x, y) * TOP_CELL
+	return view.world(x, y, h)
+
+
+# 描画位置から地図上の小数座標を求める。斜めでは従来どおり地面の高さを考慮する。
+func to_map(p: Vector2) -> Vector2:
+	if view_mode == "top":
+		return p / TOP_CELL
+	return view.screen_to_map(p)
+
+
+# 道具が描く四隅の高さ。真上から見ると高さは描画位置に影響しない。
+func corners(c: Vector2i) -> PackedFloat32Array:
+	if view_mode == "top":
+		return PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	return view.renderer.corners_of(c)
+
+
+# カメラの中心にある地図上の位置を保って表示を切り替える。
+func set_view_mode(m: String) -> void:
+	if m == view_mode or m not in ["iso", "top"]:
+		return
+	if _painting: _end_stroke()
+	var center := to_map(camera.position)
+	view_mode = m
+	view.visible = m == "iso"
+	top_view.visible = m == "top"
+	camera.position = _g(center.x, center.y)
+	camera.force_update_scroll()
+	_hover = Vector2i(-1, -1)
+	_top_button.set_pressed_no_signal(top_view.visible)
+	display.clear()
+	_overlay.queue_redraw()
+	minimap.queue_redraw()
+
+
+# 上の帯と F2 に共通の切り替え操作。
+func _toggle_view_mode() -> void:
+	set_view_mode("top" if view_mode == "iso" else "iso")
+
+
 func look_at_cell(p: Vector2) -> void:
-	camera.position = view.world(p.x, p.y, view.renderer.ground_at(p.x, p.y))
+	camera.position = to_screen(p.x, p.y, view.renderer.ground_at(p.x, p.y))
 
 
 func look_at_rect(r: Rect2i) -> void:
@@ -873,7 +973,7 @@ func deploy_label(d: Dictionary) -> String:
 func _g(x: float, y: float) -> Vector2:
 	var cx := clampf(x, 0.0, map.width - 0.001)
 	var cy := clampf(y, 0.0, map.height - 0.001)
-	return view.world(x, y, view.renderer.ground_at(cx, cy))
+	return to_screen(x, y, view.renderer.ground_at(cx, cy))
 
 
 # 地面に沿って四角を描く（辺をマスごとに区切って、斜面でも浮かないように）
@@ -980,6 +1080,9 @@ func _flush() -> void:
 
 # 画面の点から視線に沿って手前からマスをたどる。高い崖の天面・正面もそのマスを選ぶ。
 func ground_cell_at(point: Vector2) -> Vector2i:
+	if view_mode == "top":
+		var cell := Vector2i(to_map(point).floor())
+		return cell if map.in_bounds(cell) else Vector2i(-1, -1)
 	var rel: Vector2 = point - view.off
 	var diff: float = rel.x / (tileset.tile_w * 0.5)
 	var total: float = rel.y / (tileset.tile_h * 0.5)
@@ -995,16 +1098,16 @@ func ground_cell_at(point: Vector2) -> Vector2i:
 			break
 		var back := maxf(start, maxf(cell.x - floor_pos.x, cell.y - floor_pos.y))
 		var far := floor_pos + Vector2.ONE * back
-		var corners: PackedFloat32Array = view.renderer.corners_of(cell)
+		var heights := corners(cell)
 		# 視線上ではマスの対角線を横切らないので、面と視線の高さの差は一次式。
 		var a := near - Vector2(cell)
 		var b := far - Vector2(cell)
 		var grad: Vector2
 		if a.x >= a.y:
-			grad = Vector2(corners[1] - corners[0], corners[2] - corners[1])
+			grad = Vector2(heights[1] - heights[0], heights[2] - heights[1])
 		else:
-			grad = Vector2(corners[2] - corners[3], corners[3] - corners[0])
-		if end / rise <= corners[0] + grad.dot(a) + 0.0001 or back / rise <= corners[0] + grad.dot(b) + 0.0001:
+			grad = Vector2(heights[2] - heights[3], heights[3] - heights[0])
+		if end / rise <= heights[0] + grad.dot(a) + 0.0001 or back / rise <= heights[0] + grad.dot(b) + 0.0001:
 			return cell
 		if back <= start: break
 		if cell.x - floor_pos.x >= back: cell.x -= 1
@@ -1035,6 +1138,8 @@ func _process(delta: float) -> void:
 			_apply_tool()
 	tools[tool_i].process(delta)
 	view.advance(delta)
+	if view_mode == "top":
+		top_view.queue_redraw()
 	minimap.position = _inspector.global_position + Vector2(-minimap.size.x - 12, 8)
 	_update_status()
 
@@ -1103,6 +1208,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_BRACKETLEFT: _set_brush(brush - 1)
 			KEY_BRACKETRIGHT: _set_brush(brush + 1)
 			KEY_F1: _help()
+			KEY_F2: _toggle_view_mode()
 			KEY_G: view.set_grid(not view.show_grid)
 			KEY_SPACE:
 				if tools[tool_i].has_method("toggle_play"):
@@ -1275,6 +1381,10 @@ func _build_ui() -> void:
 	bar.add_child(_button("データ", open_data_window))
 	_update_history_buttons()
 	bar.add_child(VSeparator.new())
+	_top_button = _button("真上", _toggle_view_mode)
+	_top_button.toggle_mode = true
+	_top_button.tooltip_text = "真上／斜めに切り替える（F2）"
+	bar.add_child(_top_button)
 	bar.add_child(_button("マス目", func() -> void: view.set_grid(not view.show_grid)))
 	bar.add_child(_button("大きさ", preload("resize_map.gd").ask.bind(self)))
 	bar.add_child(VSeparator.new())
@@ -1534,7 +1644,7 @@ func _help() -> void:
 		box.add_child(make_label("%s（%s）" % [t.title,OS.get_keycode_string(t.key)]))
 		box.add_child(make_note(t.hint))
 	box.add_child(make_label("共通の操作"))
-	box.add_child(make_note("Ctrl+N 新規・Ctrl+O 開く・Ctrl+S 保存・Ctrl+Shift+S 名前を付けて保存・Ctrl+Z 元に戻す・Ctrl+Y / Ctrl+Shift+Z やり直し。1〜6 モード切替・中ドラッグ / WASD 移動・ホイール 拡大縮小・[ ] ブラシ・G マス目・Q 物の向き・Space 再生。貼付中は R 回転・F 左右・V 上下・右クリック / Esc 中止。Esc 選択解除・Delete 物を削除・F1 操作一覧。"))
+	box.add_child(make_note("Ctrl+N 新規・Ctrl+O 開く・Ctrl+S 保存・Ctrl+Shift+S 名前を付けて保存・Ctrl+Z 元に戻す・Ctrl+Y / Ctrl+Shift+Z やり直し。1〜6 モード切替・F2 真上／斜め・中ドラッグ / WASD 移動・ホイール 拡大縮小・[ ] ブラシ・G マス目・Q 物の向き・Space 再生。貼付中は R 回転・F 左右・V 上下・右クリック / Esc 中止。Esc 選択解除・Delete 物を削除・F1 操作一覧。"))
 	dialog.confirmed.connect(dialog.queue_free)
 	dialog.canceled.connect(dialog.queue_free)
 	_ui.add_child(dialog)

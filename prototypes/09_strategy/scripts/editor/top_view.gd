@@ -1,0 +1,89 @@
+# エディターで真上から見た地形を描く。高さは隣のマスとの高低差による陰影で示す。
+# 足場は明るくし、物はそれぞれが占める範囲の外周で示す。
+extends Node2D
+
+var editor
+
+
+# 左右・上下の高さの差で斜面を陰付けする。地図の端では自身の高さを使う。
+static func shade(map, c: Vector2i) -> float:
+	var left := Vector2i(maxi(c.x - 1, 0), c.y)
+	var right := Vector2i(mini(c.x + 1, map.width - 1), c.y)
+	var up := Vector2i(c.x, maxi(c.y - 1, 0))
+	var down := Vector2i(c.x, mini(c.y + 1, map.height - 1))
+	var dx: int = map.h_at(right) - map.h_at(left)
+	var dy: int = map.h_at(down) - map.h_at(up)
+	return clampf(1.0 + 0.025 * (dx + dy), 0.6, 1.4)
+
+
+# 地形の色に斜面の明るさを掛け、不透明な色にする。
+static func cell_color(map, terrains: Dictionary, c: Vector2i) -> Color:
+	var terrain: Dictionary = terrains.get(map.terrain[map.idx(c)], {})
+	var color := Color(String(terrain.get("color", "#808080")))
+	var light := shade(map, c)
+	return Color(clampf(color.r * light, 0, 1), clampf(color.g * light, 0, 1), clampf(color.b * light, 0, 1), 1)
+
+
+# 画面の四隅を地図に戻し、少しでも見えているマスだけを拾う。
+static func visible_cells(ed) -> Rect2i:
+	var screen: Rect2 = ed.get_viewport_rect()
+	var inverse: Transform2D = ed.get_canvas_transform().affine_inverse()
+	var box := Rect2(ed.to_map(inverse * screen.position), Vector2.ZERO)
+	for corner in [Vector2(screen.end.x, screen.position.y), screen.end, Vector2(screen.position.x, screen.end.y)]:
+		box = box.expand(ed.to_map(inverse * corner))
+	var first := Vector2i(box.position.floor())
+	var end := Vector2i(box.end.ceil())
+	return Rect2i(first, end - first).intersection(Rect2i(0, 0, ed.map.width, ed.map.height))
+
+
+# 地形・足場・格子・物の順に重ね、格子が物の外周を隠さないようにする。
+func _draw() -> void:
+	if editor == null or editor.map == null:
+		return
+	var map = editor.map
+	var bounds := visible_cells(editor)
+	if not bounds.has_area():
+		return
+	var size_px := Vector2.ONE * float(editor.TOP_CELL)
+	for y in range(bounds.position.y, bounds.end.y):
+		for x in range(bounds.position.x, bounds.end.x):
+			var c := Vector2i(x, y)
+			var color := cell_color(map, editor.data["terrains"], c)
+			if map.obj_walk[map.idx(c)] == 1:
+				color = color.lightened(0.15)
+			draw_rect(Rect2(editor.to_screen(x, y, 0), size_px), color)
+	if editor.view.show_grid:
+		_draw_grid(bounds)
+	_draw_objects(bounds)
+
+
+# 見えている行・列ごとに線を一本ずつ引き、格子の共有辺が二重にならないようにする。
+func _draw_grid(bounds: Rect2i) -> void:
+	var color := Color(0, 0, 0, 0.25)
+	for x in range(bounds.position.x, bounds.end.x + 1):
+		draw_line(editor.to_screen(x, bounds.position.y, 0), editor.to_screen(x, bounds.end.y, 0), color, 1)
+	for y in range(bounds.position.y, bounds.end.y + 1):
+		draw_line(editor.to_screen(bounds.position.x, y, 0), editor.to_screen(bounds.end.x, y, 0), color, 1)
+
+
+# 物の内側で接する辺を外し、画面内のマスの外周だけを描く。
+func _draw_objects(bounds: Rect2i) -> void:
+	var edges := PackedVector2Array()
+	var right := Vector2.RIGHT * float(editor.TOP_CELL)
+	var down := Vector2.DOWN * float(editor.TOP_CELL)
+	for ob in editor.map.objects:
+		var cells: Array[Vector2i] = editor.map.object_cells(ob)
+		for c in cells:
+			if not bounds.has_point(c):
+				continue
+			var p: Vector2 = editor.to_screen(c.x, c.y, 0)
+			if not cells.has(c + Vector2i.UP):
+				edges.append_array([p, p + right])
+			if not cells.has(c + Vector2i.RIGHT):
+				edges.append_array([p + right, p + right + down])
+			if not cells.has(c + Vector2i.DOWN):
+				edges.append_array([p + down, p + right + down])
+			if not cells.has(c + Vector2i.LEFT):
+				edges.append_array([p, p + down])
+	if not edges.is_empty():
+		draw_multiline(edges, Color(0.85, 0.85, 0.85), 1)

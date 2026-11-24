@@ -297,5 +297,5 @@ func _ghost(node: Node2D, id: String, c: Vector2i, h: int, d: int) -> void:
 		if editor.map.in_bounds(cell):
 			support = maxi(support, editor.map.obj_add[editor.map.idx(cell)])
 	var base: float = editor.view.renderer.ground_at(p.x, p.y) + support
-	var at: Vector2 = editor.view.world(p.x, p.y, base) - editor.object_foot(id, h, d)
+	var at: Vector2 = editor.to_screen(p.x, p.y, base) - editor.object_foot(id, h, d)
 	node.draw_texture(tex, at, Color(1, 1, 1, 0.55))
