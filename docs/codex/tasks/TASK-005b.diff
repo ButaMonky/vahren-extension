@@ -1,0 +1,750 @@
+diff --git a/prototypes/09_strategy/data/move_types.json b/prototypes/09_strategy/data/move_types.json
+new file mode 100644
+index 0000000..ab5bd91
+--- /dev/null
++++ b/prototypes/09_strategy/data/move_types.json
+@@ -0,0 +1,11 @@
++{
++ "comment": "動き方の定義（D-01 の 3 章）。兵種の move に名前で書く。foot（歩き）と fly（飛行）は特別：foot は地形の重さそのまま、fly は地形も高さも無視。それ以外は作者が足せる（最大 6 個）。tags の中は地形の印ごとに enter（入れるか）・cost_mul（道を選ぶときの重さの倍率）・speed_mul（速さの倍率）。max_step は登れる段差（省略 = rules.json の max_step）",
++ "format": "vahren-move-types",
++ "version": 1,
++ "move_types": {
++  "foot":    {"name": "歩き"},
++  "fly":     {"name": "飛行", "fly": true},
++  "aquatic": {"name": "水上歩行", "tags": {"水": {"enter": true, "cost_mul": 0.5, "speed_mul": 2.0}}},
++  "horse":   {"name": "騎馬", "max_step": 4, "tags": {"林": {"cost_mul": 1.7, "speed_mul": 0.6}, "沼": {"enter": false}}}
++ }
++}
+diff --git a/prototypes/09_strategy/data/terrains.json b/prototypes/09_strategy/data/terrains.json
+index 76eae84..30faf14 100644
+--- a/prototypes/09_strategy/data/terrains.json
++++ b/prototypes/09_strategy/data/terrains.json
+@@ -1,17 +1,17 @@
+ {
+- "comment": "地形の定義。move_cost=1マス進む重さ（10が普通）、passable=歩きで入れるか、effects=その上にいるユニットにかかる効果（effects.json の名前）",
++ "comment": "地形の定義。move_cost=1マス進む重さ（10が普通）、passable=歩きで入れるか、effects=その上にいるユニットにかかる効果（effects.json の名前）、tags=分類の印（動き方や兵種の on_tags が使う）",
+  "grass": {"name": "草地", "color": "#5f9e4c", "move_cost": 10, "passable": true},
+  "meadow": {"name": "陽だまりの草地", "color": "#858b39", "move_cost": 10, "passable": true},
+  "dirt": {"name": "土の道", "color": "#a9865b", "move_cost": 8, "passable": true},
+- "forest": {"name": "林", "color": "#3e6d39", "move_cost": 18, "passable": true},
+- "rock": {"name": "岩場", "color": "#8b8781", "move_cost": 13, "passable": true},
+- "water": {"name": "水", "color": "#3a6fb2", "move_cost": 10, "passable": false},
+- "magma": {"name": "マグマ", "color": "#e0581e", "move_cost": 10, "passable": false, "effects": ["burn"]},
+- "poison": {"name": "毒沼", "color": "#7a48c0", "move_cost": 22, "passable": true, "effects": ["poison", "slow"]},
+- "shallow": {"name": "浅瀬", "color": "#6fc6dc", "move_cost": 16, "passable": true, "effects": ["wet"]},
+- "marsh": {"name": "湿地", "color": "#58743a", "move_cost": 18, "passable": true, "effects": ["slow"]},
+- "sand": {"name": "砂浜", "color": "#e2c47e", "move_cost": 13, "passable": true},
+- "snow": {"name": "雪原", "color": "#e6eef8", "move_cost": 15, "passable": true, "effects": ["chill"]},
++ "forest": {"name": "林", "color": "#3e6d39", "move_cost": 18, "passable": true, "tags": ["林"]},
++ "rock": {"name": "岩場", "color": "#8b8781", "move_cost": 13, "passable": true, "tags": ["岩"]},
++ "water": {"name": "水", "color": "#3a6fb2", "move_cost": 10, "passable": false, "tags": ["水"]},
++ "magma": {"name": "マグマ", "color": "#e0581e", "move_cost": 10, "passable": false, "effects": ["burn"], "tags": ["火"]},
++ "poison": {"name": "毒沼", "color": "#7a48c0", "move_cost": 22, "passable": true, "effects": ["poison", "slow"], "tags": ["沼", "水"]},
++ "shallow": {"name": "浅瀬", "color": "#6fc6dc", "move_cost": 16, "passable": true, "effects": ["wet"], "tags": ["水", "浅瀬"]},
++ "marsh": {"name": "湿地", "color": "#58743a", "move_cost": 18, "passable": true, "effects": ["slow"], "tags": ["沼"]},
++ "sand": {"name": "砂浜", "color": "#e2c47e", "move_cost": 13, "passable": true, "tags": ["砂"]},
++ "snow": {"name": "雪原", "color": "#e6eef8", "move_cost": 15, "passable": true, "effects": ["chill"], "tags": ["雪"]},
+  "grassland_01": {"name": "短い青草", "color": "#508027", "move_cost": 10, "passable": true, "category": "草原・牧草地"},
+  "grassland_02": {"name": "背の高い草地", "color": "#60832e", "move_cost": 10, "passable": true, "category": "草原・牧草地"},
+  "grassland_03": {"name": "黄緑の春草", "color": "#76b00e", "move_cost": 10, "passable": true, "category": "草原・牧草地"},
+diff --git a/prototypes/09_strategy/native/core/battle_core.cpp b/prototypes/09_strategy/native/core/battle_core.cpp
+index 7416949..9acf502 100644
+--- a/prototypes/09_strategy/native/core/battle_core.cpp
++++ b/prototypes/09_strategy/native/core/battle_core.cpp
+@@ -89,6 +89,7 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p) {
+ 	u.max_hp = t.hp;
+ 	u.radius = t.radius;
+ 	u.fly = t.fly;
++	u.mt = t.fly ? 1 : (layer(t.mt) != nullptr ? t.mt : 0);
+ 	u.cooldown = rng.range(0.0f, t.cooldown);
+ 	u.facing = sq.facing;
+ 	u.next_search = u.id % std::max(1, rules.retarget_interval_ticks);
+@@ -191,25 +192,41 @@ int Battle::cidx(Vec2 p) const {
+ 	return y * W + x;
+ }
+ 
+-bool Battle::ok(int a, int b, bool fly) const {
+-	if (fly) {
+-		return true;
++bool Battle::ok(int a, int b, int mt) const {
++	if (mt == 1) {
++		return true;   // 飛行
++	}
++	if (const MoveLayer *L = layer(mt)) {
++		return L->walk[b] == 1 && std::abs(hts[b] - hts[a]) <= L->max_step;
+ 	}
+ 	return walk[b] == 1 && std::abs(hts[b] - hts[a]) <= rules.max_step;
+ }
+ 
+-bool Battle::can_step(int ax, int ay, int bx, int by, bool fly) const {
++// マス c にその動き方で入れるか
++bool Battle::walkable(int c, int mt) const {
++	if (mt == 1) {
++		return true;
++	}
++	if (const MoveLayer *L = layer(mt)) {
++		return L->walk[c] == 1;
++	}
++	return walk[c] == 1;
++}
++
++bool Battle::can_step(int ax, int ay, int bx, int by, int mt) const {
+ 	if (bx < 0 || by < 0 || bx >= W || by >= H) {
+ 		return false;
+ 	}
+-	return ok(ay * W + ax, by * W + bx, fly);
++	return ok(ay * W + ax, by * W + bx, mt);
+ }
+ 
+ static const int DIRS[8][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } };
+ 
+-void Battle::build_edges(int fly) {
+-	std::vector<int> &nb = in_nb[fly];
+-	std::vector<int> &cost = in_cost[fly];
++void Battle::build_edges(int mt) {
++	MoveLayer *L = mt >= 2 && mt - 2 < (int)extra.size() ? &extra[mt - 2] : nullptr;
++	std::vector<int> &nb = L ? L->in_nb : in_nb[mt];
++	std::vector<int> &cost = L ? L->in_cost : in_cost[mt];
++	bool fly = mt == 1;
+ 	nb.assign(W * H * 8, -1);
+ 	cost.assign(W * H * 8, 0);
+ 	for (int i = 0; i < W * H; i++) {
+@@ -217,14 +234,14 @@ void Battle::build_edges(int fly) {
+ 		for (int k = 0; k < 8; k++) {
+ 			int dx = DIRS[k][0], dy = DIRS[k][1];
+ 			int fx = cx - dx, fy = cy - dy;   // from から c へ進む
+-			if (fx < 0 || fy < 0 || fx >= W || fy >= H || !can_step(fx, fy, cx, cy, fly)) {
++			if (fx < 0 || fy < 0 || fx >= W || fy >= H || !can_step(fx, fy, cx, cy, mt)) {
+ 				continue;
+ 			}
+ 			bool diag = dx != 0 && dy != 0;
+-			if (diag && (!can_step(fx, fy, fx + dx, fy, fly) || !can_step(fx, fy, fx, fy + dy, fly))) {
++			if (diag && (!can_step(fx, fy, fx + dx, fy, mt) || !can_step(fx, fy, fx, fy + dy, mt))) {
+ 				continue;
+ 			}
+-			int base = fly ? 10 : move_cost[i];
++			int base = fly ? 10 : (L ? L->cost[i] : move_cost[i]);
+ 			int c = base * (diag ? 14 : 10) / 10;
+ 			if (!fly) {
+ 				int up = hts[i] - hts[fy * W + fx];
+@@ -299,6 +316,21 @@ void Battle::step() {
+ 
+ // 歩行用の隣接表をたどり、つながったマスに走査順で同じ番号を付ける。
+ void Battle::build_regions() {
++	build_regions_mt(0);
++	for (int k = 0; k < (int)extra.size(); k++) {
++		build_regions_mt(k + 2);
++	}
++}
++
++// 動き方 mt の区域番号を作る（0 = 歩き、2 以降 = 追加した動き方。番号の付け方は歩きと同じ）
++void Battle::build_regions_mt(int mt) {
++	MoveLayer *L = mt >= 2 && mt - 2 < (int)extra.size() ? &extra[mt - 2] : nullptr;
++	if (mt == 1 || (mt >= 2 && !L)) {
++		return;
++	}
++	std::vector<int> &region = L ? L->region : this->region;
++	const std::vector<uint8_t> &walk = L ? L->walk : this->walk;
++	const std::vector<int> &in_nb0 = L ? L->in_nb : in_nb[0];
+ 	region.assign(W * H, -1);
+ 	std::vector<int> q;
+ 	int next_id = 0;
+@@ -310,7 +342,7 @@ void Battle::build_regions() {
+ 		for (size_t qi = 0; qi < q.size(); qi++) {
+ 			int c = q[qi];
+ 			for (int k = 0; k < 8; k++) {
+-				int f = in_nb[0][c * 8 + k];
++				int f = in_nb0[c * 8 + k];
+ 				if (f >= 0 && walk[f] == 1 && region[f] < 0) { region[f] = next_id; q.push_back(f); }
+ 			}
+ 		}
+@@ -319,8 +351,20 @@ void Battle::build_regions() {
+ }
+ 
+ // 区域を比較する。歩けないマスにいる場合は従来の狙い方を使う。
++// 動き方 mt でのマス c の区域番号（飛行・分からないときは -1）
++int Battle::region_in(int mt, int c) const {
++	if (mt == 0) {
++		return c < (int)region.size() ? region[c] : -1;
++	}
++	if (const MoveLayer *L = layer(mt)) {
++		return c < (int)L->region.size() ? L->region[c] : -1;
++	}
++	return -1;
++}
++
++// a が自分の動き方で b のいるマスまで歩いて行けるか（分からないときは真）
+ bool Battle::same_region(const Unit &a, const Unit &b) const {
+-	int ra = region[cidx(a.pos)], rb = region[cidx(b.pos)];
++	int ra = region_in(a.mt, cidx(a.pos)), rb = region_in(a.mt, cidx(b.pos));
+ 	return ra < 0 || rb < 0 || ra == rb;
+ }
+ 
+@@ -460,7 +504,7 @@ void Battle::make_path(Squad &sq, const Unit &leader) {
+ 	sq.path_tick = tick;
+ 	int s = cidx(leader.pos);
+ 	int g = cidx(sq.goal);
+-	sq.path = find_path(s % W, s / W, g % W, g / W, leader.fly);
++	sq.path = find_path_mt(s % W, s / W, g % W, g / W, leader.mt);
+ 	sq.path_i = 0;
+ }
+ 
+@@ -723,6 +767,55 @@ void Battle::update_effects() {
+ 	}
+ }
+ 
++// ---- 追加した動き方 ----
++void Battle::set_move_layer(int mt, int max_step, const std::vector<uint8_t> &p_walk, const std::vector<int> &p_cost, const std::vector<float> &p_speed) {
++	if (mt < 2 || (int)p_walk.size() != W * H || (int)p_cost.size() != W * H || (int)p_speed.size() != W * H) {
++		return;
++	}
++	if ((int)extra.size() < mt - 1) {
++		extra.resize(mt - 1);
++	}
++	MoveLayer &L = extra[mt - 2];
++	L.max_step = max_step;
++	L.walk = p_walk;
++	L.cost = p_cost;
++	L.speed = p_speed;
++	build_edges(mt);
++	build_regions_mt(mt);
++}
++
++void Battle::set_layer_cells(int mt, const std::vector<int> &cells, const std::vector<uint8_t> &p_walk, const std::vector<int> &p_cost, const std::vector<float> &p_speed) {
++	if (mt < 2 || mt - 2 >= (int)extra.size()) {
++		return;
++	}
++	MoveLayer &L = extra[mt - 2];
++	for (size_t k = 0; k < cells.size() && k < p_walk.size() && k < p_cost.size() && k < p_speed.size(); k++) {
++		int i = cells[k];
++		if (i >= 0 && i < W * H) {
++			L.walk[i] = p_walk[k];
++			L.cost[i] = p_cost[k];
++			L.speed[i] = p_speed[k];
++		}
++	}
++	build_edges(mt);
++	build_regions_mt(mt);
++	for (Squad &sq : squads) {
++		if (sq.alive && sq.order != ORDER_NONE) {
++			sq.path_tick = -1000;
++		}
++	}
++}
++
++std::vector<int> Battle::regions_of(int mt) const {
++	if (mt == 0) {
++		return region;
++	}
++	if (const MoveLayer *L = layer(mt)) {
++		return L->region;
++	}
++	return std::vector<int>(W * H, -1);
++}
++
+ void Battle::kill(Unit &o) {
+ 	o.alive = false;
+ 	o.hp = 0.0f;
+@@ -751,6 +844,12 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
+ 	head.assign(W * H, -1);
+ 	build_edges(0);
+ 	build_edges(1);
++	for (int k = 0; k < (int)extra.size(); k++) {   // 追加した動き方は、新しいデータが来るまで歩きと同じにしておく
++		extra[k].walk = walk;
++		extra[k].cost = move_cost;
++		extra[k].speed.assign(W * H, 1.0f);
++		build_edges(k + 2);
++	}
+ 	build_regions();
+ 	a_g.assign(W * H, 0);
+ 	a_next.assign(W * H, -1);
+@@ -786,6 +885,9 @@ void Battle::set_cells(const std::vector<int> &cells, const std::vector<int> &he
+ 		terrain_fx[i] = p_fx[k];
+ 	}
+ 	build_edges(0);   // 飛ぶユニットの道は地形で変わらない
++	for (int k = 0; k < (int)extra.size(); k++) {   // 追加した動き方も、高さが変わったので作り直す
++		build_edges(k + 2);
++	}
+ 	build_regions();
+ 	for (Squad &sq : squads) {
+ 		if (sq.alive && sq.order != ORDER_NONE) {
+@@ -846,7 +948,11 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
+ 	int c = cidx(u.pos);
+ 	float spd = t.speed * mult * u.m_speed;
+ 	if (!u.fly) {
+-		spd *= 10.0f / (float)move_cost[c];
++		if (const MoveLayer *L = layer(u.mt)) {
++			spd *= 10.0f / (float)L->cost[c] * L->speed[c];
++		} else {
++			spd *= 10.0f / (float)move_cost[c];
++		}
+ 	}
+ 	float step_len = std::min(dist, spd * dt);
+ 	Vec2 dir = to / dist;
+@@ -865,7 +971,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
+ 		}
+ 		nc = cidx(np);
+ 	}
+-	if (nc == c || ok(c, nc, u.fly)) {
++	if (nc == c || ok(c, nc, u.mt)) {
+ 		u.pos = np;
+ 		return;
+ 	}
+@@ -873,7 +979,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
+ 	if (std::fabs(dir.x) > 0.2f) {
+ 		Vec2 ap = u.pos + Vec2(dir.x > 0 ? step_len : -step_len, 0.0f);
+ 		int ac = cidx(ap);
+-		if (in_map(ap) && (ac == c || ok(c, ac, u.fly))) {
++		if (in_map(ap) && (ac == c || ok(c, ac, u.mt))) {
+ 			u.pos = ap;
+ 			return;
+ 		}
+@@ -881,7 +987,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
+ 	if (std::fabs(dir.y) > 0.2f) {
+ 		Vec2 ap = u.pos + Vec2(0.0f, dir.y > 0 ? step_len : -step_len);
+ 		int ac = cidx(ap);
+-		if (in_map(ap) && (ac == c || ok(c, ac, u.fly))) {
++		if (in_map(ap) && (ac == c || ok(c, ac, u.mt))) {
+ 			u.pos = ap;
+ 		}
+ 	}
+@@ -958,7 +1064,7 @@ void Battle::try_move(Unit &u, Vec2 p) {
+ 	}
+ 	int c = cidx(u.pos);
+ 	int nc = cidx(p);
+-	if (nc == c || ok(c, nc, u.fly)) {
++	if (nc == c || ok(c, nc, u.mt)) {
+ 		u.pos = p;
+ 	}
+ }
+@@ -1017,8 +1123,8 @@ int Battle::octile(int a, int b) const {
+ 	return 10 * std::max(dx, dy) + 4 * std::min(dx, dy);
+ }
+ 
+-int Battle::nearest_open(int c, bool fly) const {
+-	if (fly || (walk[c] == 1)) {
++int Battle::nearest_open(int c, int mt) const {
++	if (walkable(c, mt)) {
+ 		return c;
+ 	}
+ 	int cx = c % W, cy = c / W;
+@@ -1026,7 +1132,7 @@ int Battle::nearest_open(int c, bool fly) const {
+ 		for (int dy = -r; dy <= r; dy++) {
+ 			for (int dx = -r; dx <= r; dx++) {
+ 				int x = cx + dx, y = cy + dy;
+-				if (x >= 0 && y >= 0 && x < W && y < H && walk[y * W + x] == 1) {
++				if (x >= 0 && y >= 0 && x < W && y < H && walkable(y * W + x, mt)) {
+ 					return y * W + x;
+ 				}
+ 			}
+@@ -1048,14 +1154,20 @@ int64_t Battle::heap_pop() {
+ }
+ 
+ std::vector<Vec2> Battle::find_path(int sx, int sy, int gx, int gy, bool fly) {
++	return find_path_mt(sx, sy, gx, gy, fly ? 1 : 0);
++}
++
++// 動き方 mt で道を探す（A*。行き先から逆向き）
++std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt) {
+ 	std::vector<Vec2> out;
+ 	if (sx < 0 || sy < 0 || sx >= W || sy >= H || gx < 0 || gy < 0 || gx >= W || gy >= H) {
+ 		return out;
+ 	}
+-	const std::vector<int> &nb = in_nb[fly ? 1 : 0];
+-	const std::vector<int> &cost = in_cost[fly ? 1 : 0];
++	const MoveLayer *L = layer(mt);
++	const std::vector<int> &nb = L ? L->in_nb : in_nb[mt == 1 ? 1 : 0];
++	const std::vector<int> &cost = L ? L->in_cost : in_cost[mt == 1 ? 1 : 0];
+ 	int si = sy * W + sx;
+-	int gi = nearest_open(gy * W + gx, fly);
++	int gi = nearest_open(gy * W + gx, L ? mt : (mt == 1 ? 1 : 0));
+ 	a_stamp++;
+ 	heap.clear();
+ 	a_seen[gi] = a_stamp;
+diff --git a/prototypes/09_strategy/native/core/battle_core.h b/prototypes/09_strategy/native/core/battle_core.h
+index 105a75c..7a11567 100644
+--- a/prototypes/09_strategy/native/core/battle_core.h
++++ b/prototypes/09_strategy/native/core/battle_core.h
+@@ -75,10 +75,20 @@ struct UnitType {
+ 	float hp = 1, atk = 1, def = 0, reach = 0.3f, cooldown = 1, speed = 1, radius = 0.5f;
+ 	bool ranged = false;
+ 	bool fly = false;
++	int mt = 0;                           // 動き方の番号（0 = 歩き、1 = 飛行、2 以降 = 追加した動き方）
+ 	std::vector<float> resist;            // 耐性の番号ごとの強さ（1 = 効かない、負 = 弱点）
+ 	std::vector<std::pair<int, EffectApply>> tag_applies;   // （印の番号, 効果）：その印の地形にいる間だけかかる
+ };
+ 
++// 追加した動き方（水上歩行・騎馬など）の、マスごとの通りやすさと、道探しの下ごしらえ
++struct MoveLayer {
++	int max_step = 6;                     // 登れる段差
++	std::vector<uint8_t> walk;            // マスごとに入れるか
++	std::vector<int> cost;                // マスごとの進む重さ（10 が普通）
++	std::vector<float> speed;             // マスごとの速さの倍率
++	std::vector<int> in_nb, in_cost, region;
++};
++
+ struct Zone {
+ 	int shape = 0;                        // 0 = 円、1 = 四角
+ 	float cx = 0, cy = 0, r = 0;          // 円
+@@ -120,6 +130,7 @@ struct Unit {
+ 	Vec2 pos, facing{1, 0}, slot;         // slot = 隊列の中の位置（x = 前後、y = 左右）
+ 	float hp = 1, max_hp = 1, cooldown = 0, radius = 0.5f;
+ 	bool alive = true, fly = false;
++	int mt = 0;                           // 動き方の番号（UnitType と同じ）
+ 	bool fixed = false;                   // 動かない物（城門・家・世界樹など、体力のある建物）。動かず、攻撃もしない
+ 	bool auto_target = true;              // 敵が自分から狙うか（建物は城門など一部だけ）
+ 	int target = -1, next_search = 0, h = 0;
+@@ -174,6 +185,11 @@ public:
+ 	// 指定の印がある地形で兵種にかかる効果を追加する。
+ 	void add_unit_type_tag_apply(int type, int tag, const EffectApply &a) { if (type >= 0 && type < (int)types.size()) types[type].tag_applies.push_back({tag, a}); }
+ 	void apply_effect(int unit, int def, int stacks);   // 技などから1回だけかける
++	// ---- 動き方（2 以降を追加する。0 = 歩き・1 = 飛行は今まで通り） ----
++	void set_move_layer(int mt, int max_step, const std::vector<uint8_t> &walk, const std::vector<int> &cost, const std::vector<float> &speed);
++	void set_layer_cells(int mt, const std::vector<int> &cells, const std::vector<uint8_t> &walk, const std::vector<int> &cost, const std::vector<float> &speed);
++	void set_unit_type_move(int type, int mt) { if (type >= 0 && type < (int)types.size()) types[type].mt = mt; }
++	std::vector<int> regions_of(int mt) const;
+ 	int add_unit_type(const UnitType &t);
+ 	void begin(uint64_t seed);
+ 	int add_squad(int team, int leader_type, Vec2 pos, Vec2 facing);
+@@ -247,9 +263,15 @@ private:
+ 
+ 	int cidx(Vec2 p) const;
+ 	bool in_map(Vec2 p) const { return p.x >= 0 && p.y >= 0 && p.x < W && p.y < H; }
+-	bool ok(int a, int b, bool fly) const;
+-	bool can_step(int ax, int ay, int bx, int by, bool fly) const;
+-	void build_edges(int fly);
++	bool ok(int a, int b, int mt) const;
++	bool can_step(int ax, int ay, int bx, int by, int mt) const;
++	void build_edges(int mt);
++	std::vector<MoveLayer> extra;          // 追加した動き方（番号 2 が extra[0]）
++	const MoveLayer *layer(int mt) const { return mt >= 2 && mt - 2 < (int)extra.size() ? &extra[mt - 2] : nullptr; }
++	bool walkable(int c, int mt) const;
++	int region_in(int mt, int c) const;
++	void build_regions_mt(int mt);
++	std::vector<Vec2> find_path_mt(int sx, int sy, int gx, int gy, int mt);
+ 	uint32_t effects_at(Vec2 p, bool fly) const;
+ 	std::vector<Vec2> formation(int n, int kind = 0) const;
+ 	Vec2 slot_world(const Squad &sq, Vec2 leader_pos, Vec2 slot) const;
+@@ -273,7 +295,7 @@ private:
+ 	void heap_push(int64_t v);
+ 	int64_t heap_pop();
+ 	int octile(int a, int b) const;
+-	int nearest_open(int c, bool fly) const;
++	int nearest_open(int c, int mt) const;
+ };
+ 
+ } // namespace vx
+diff --git a/prototypes/09_strategy/native/godot/battle_native.cpp b/prototypes/09_strategy/native/godot/battle_native.cpp
+index cb0a6ed..d3994cf 100644
+--- a/prototypes/09_strategy/native/godot/battle_native.cpp
++++ b/prototypes/09_strategy/native/godot/battle_native.cpp
+@@ -47,7 +47,10 @@ void BattleNative::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("get_alive"), &BattleNative::get_alive);
+ 	ClassDB::bind_method(D_METHOD("get_effects"), &BattleNative::get_effects);
+ 	ClassDB::bind_method(D_METHOD("get_unit_info"), &BattleNative::get_unit_info);
+-	ClassDB::bind_method(D_METHOD("get_regions"), &BattleNative::get_regions);
++	ClassDB::bind_method(D_METHOD("get_regions", "mt"), &BattleNative::get_regions, DEFVAL(0));
++	ClassDB::bind_method(D_METHOD("set_move_layer", "mt", "max_step", "walk", "cost", "speed"), &BattleNative::set_move_layer);
++	ClassDB::bind_method(D_METHOD("set_layer_cells", "mt", "cells", "walk", "cost", "speed"), &BattleNative::set_layer_cells);
++	ClassDB::bind_method(D_METHOD("set_unit_type_move", "type", "mt"), &BattleNative::set_unit_type_move);
+ 	ClassDB::bind_method(D_METHOD("get_targets"), &BattleNative::get_targets);
+ 	ClassDB::bind_method(D_METHOD("get_max_hp"), &BattleNative::get_max_hp);
+ 	ClassDB::bind_method(D_METHOD("get_squad_state"), &BattleNative::get_squad_state);
+@@ -349,8 +352,8 @@ PackedVector2Array BattleNative::find_path(Vector2i start, Vector2i goal, bool f
+ 	return a;
+ }
+ 
+-PackedInt32Array BattleNative::get_regions() const {
+-	const std::vector<int> &r = battle.regions();
++PackedInt32Array BattleNative::get_regions(int mt) const {
++	std::vector<int> r = battle.regions_of(mt);
+ 	PackedInt32Array a;
+ 	a.resize(r.size());
+ 	for (size_t i = 0; i < r.size(); i++) a.set(i, r[i]);
+@@ -479,3 +482,29 @@ PackedFloat32Array BattleNative::get_unit_mods(int unit) const {
+ 	a.append(u.m_range);
+ 	return a;
+ }
++
++// ---- 追加した動き方 ----
++void BattleNative::set_move_layer(int mt, int max_step, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed) {
++	std::vector<uint8_t> w(walk.size());
++	std::vector<int> c(cost.size());
++	std::vector<float> sp(speed.size());
++	for (int i = 0; i < walk.size(); i++) w[i] = walk[i];
++	for (int i = 0; i < cost.size(); i++) c[i] = cost[i];
++	for (int i = 0; i < speed.size(); i++) sp[i] = speed[i];
++	battle.set_move_layer(mt, max_step, w, c, sp);
++}
++
++void BattleNative::set_layer_cells(int mt, const PackedInt32Array &cells, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed) {
++	std::vector<int> cl(cells.size()), c(cost.size());
++	std::vector<uint8_t> w(walk.size());
++	std::vector<float> sp(speed.size());
++	for (int i = 0; i < cells.size(); i++) cl[i] = cells[i];
++	for (int i = 0; i < walk.size(); i++) w[i] = walk[i];
++	for (int i = 0; i < cost.size(); i++) c[i] = cost[i];
++	for (int i = 0; i < speed.size(); i++) sp[i] = speed[i];
++	battle.set_layer_cells(mt, cl, w, c, sp);
++}
++
++void BattleNative::set_unit_type_move(int type, int mt) {
++	battle.set_unit_type_move(type, mt);
++}
+diff --git a/prototypes/09_strategy/native/godot/battle_native.h b/prototypes/09_strategy/native/godot/battle_native.h
+index 1ac66e2..774a19f 100644
+--- a/prototypes/09_strategy/native/godot/battle_native.h
++++ b/prototypes/09_strategy/native/godot/battle_native.h
+@@ -59,6 +59,10 @@ public:
+ 	PackedInt32Array get_unit_effects(int unit) const;
+ 	// 速さ・攻撃・攻撃間隔・守り・射程の補正をこの順で返す。
+ 	PackedFloat32Array get_unit_mods(int unit) const;
++	// 動き方（2 以降を追加。set_rules の後、add_squad の前に）
++	void set_move_layer(int mt, int max_step, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed);
++	void set_layer_cells(int mt, const PackedInt32Array &cells, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed);
++	void set_unit_type_move(int type, int mt);
+ 	int add_unit_type(const Dictionary &t);
+ 	void begin(int64_t seed);
+ 	int add_squad(int team, int leader_type, Vector2 pos, Vector2 facing);
+@@ -91,7 +95,7 @@ public:
+ 	PackedByteArray get_alive() const;
+ 	PackedInt32Array get_effects() const;
+ 	PackedInt32Array get_unit_info() const;        // ユニットごとに [陣営, 兵種, 部隊] の3つずつ（変わらない）
+-	PackedInt32Array get_regions() const;          // マスの番号順に歩行区域を読み出す
++	PackedInt32Array get_regions(int mt = 0) const;          // マスの番号順に歩行区域を読み出す
+ 	PackedInt32Array get_targets() const;          // ユニットの番号順に現在の狙いを読み出す（対象なしは -1）
+ 	PackedFloat32Array get_max_hp() const;
+ 	PackedInt32Array get_squad_state() const;      // 部隊ごとに [生きているか, 隊長, 命令, 陣営] の4つずつ
+diff --git a/prototypes/09_strategy/scripts/battle_sim.gd b/prototypes/09_strategy/scripts/battle_sim.gd
+index 7be3fc2..9d112ab 100644
+--- a/prototypes/09_strategy/scripts/battle_sim.gd
++++ b/prototypes/09_strategy/scripts/battle_sim.gd
+@@ -36,6 +36,8 @@ var effect_ids: Array[String] = []   # C++ の効果の番号 → 名前（名
+ var resist_ids: Array[String] = []   # 耐性の番号 → 名前（名前の文字の順）
+ var tag_ids: Array[String] = []      # 印の番号 → 名前（名前の文字の順、32 個まで）
+ var _kind_index := {}                # 地形の名前 → C++ の地形の種類の番号（今の地図のもの）
++var move_defs := {}                  # 動き方の名前 → 定義（move_types.json）
++var move_ids: Array[String] = []     # 追加した動き方の名前（C++ の番号 2, 3, … の順。名前の文字の順）
+ var order_log: Array = []
+ var events: Array = []                # この刻みに起きたこと {"type","from","to","ranged","high"} など（want_events のときだけ作る）
+ var want_events := false              # 表示の光る・攻撃の線は C++ の SpriteBatcher が直接読むので、ふだんは作らない
+@@ -75,7 +77,8 @@ func cell_props(i: int) -> Array:
+ 
+ 
+ # p_effects：効果の定義（effects.json の中身。v1 でも v2 でもよい）。空なら効果の計算はしない
+-func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: Dictionary, p_seed: int, p_gimmicks: Array = [], p_effects: Dictionary = {}) -> void:
++# p_move_types：動き方の定義（move_types.json の中身）。空なら歩きと飛行だけ
++func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: Dictionary, p_seed: int, p_gimmicks: Array = [], p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
+ 	map = p_map
+ 	rules = p_rules
+ 	dt = 1.0 / float(rules["tick_rate"])
+@@ -99,7 +102,7 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules:
+ 		tfx[i] = pr[2]
+ 	native.set_map(map.width, map.height, map.surface_heights(), walk, cost, tfx)
+ 	native.set_rules(rules)
+-	_setup_rest(stage, unit_defs, p_seed, p_gimmicks, p_effects)
++	_setup_rest(stage, unit_defs, p_seed, p_gimmicks, p_effects, p_move_types)
+ 
+ 
+ func rate() -> int:
+@@ -223,17 +226,98 @@ func cell_kind(i: int) -> int:
+ 	return int(_kind_index.get(map.terrain[i], -1))
+ 
+ 
+-# 地形が変わったマスの「地形の種類」を C++ に知らせる（set_cells と一緒に呼ぶ）
++# 地形が変わったマスの「地形の種類」と、追加した動き方の通りやすさを C++ に知らせる（set_cells と一緒に呼ぶ）
+ func update_cell_kinds(cells: PackedInt32Array) -> void:
+-	if _kind_index.is_empty():
+-		return
+-	var ks := PackedInt32Array()
+-	for i in cells:
+-		ks.append(cell_kind(i))
+-	native.set_cell_kinds_at(cells, ks)
+-
+-
+-func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}) -> void:
++	if not _kind_index.is_empty():
++		var ks := PackedInt32Array()
++		for i in cells:
++			ks.append(cell_kind(i))
++		native.set_cell_kinds_at(cells, ks)
++	for k in move_ids.size():
++		var d: Dictionary = move_defs[move_ids[k]]
++		var walk := PackedByteArray()
++		var cost := PackedInt32Array()
++		var speed := PackedFloat32Array()
++		for i in cells:
++			var v := move_cell(d, i)
++			walk.append(v[0])
++			cost.append(v[1])
++			speed.append(v[2])
++		native.set_layer_cells(k + 2, cells, walk, cost, speed)
++
++
++# ---------- 動き方（D-01 の 3 章） ----------
++# 追加した動き方（foot・fly 以外）を C++ に登録し、兵種に動き方を設定する
++func _setup_moves(p_move_types: Dictionary) -> void:
++	move_defs = EffectData.move_types(p_move_types)
++	move_ids.clear()
++	var ids: Array = move_defs.keys()
++	ids.sort()
++	for id in ids:
++		if id == "foot" or id == "fly":
++			continue
++		if bool(move_defs[id]["fly"]):
++			push_warning("飛ぶ動き方は fly だけです（%s は歩きとして扱います）" % id)
++			continue
++		if move_ids.size() >= 6:
++			push_warning("追加できる動き方は 6 個までです（%s は使われません）" % id)
++			continue
++		move_ids.append(String(id))
++	_send_layers()
++	for ti in types.size():
++		var k := move_ids.find(String(types[ti].get("move", "foot")))
++		if k >= 0:
++			native.set_unit_type_move(ti, k + 2)
++
++
++# 追加した動き方のマスごとの通りやすさを、今の地図で作って C++ に渡す（地図を切り替えたときも呼ぶ）
++func _send_layers() -> void:
++	var n_cells := map.width * map.height
++	for k in move_ids.size():
++		var d: Dictionary = move_defs[move_ids[k]]
++		var walk := PackedByteArray()
++		var cost := PackedInt32Array()
++		var speed := PackedFloat32Array()
++		walk.resize(n_cells)
++		cost.resize(n_cells)
++		speed.resize(n_cells)
++		for i in n_cells:
++			var v := move_cell(d, i)
++			walk[i] = v[0]
++			cost[i] = v[1]
++			speed[i] = v[2]
++		var step := int(d["max_step"]) if int(d["max_step"]) >= 0 else int(rules.get("max_step", 6))
++		native.set_move_layer(k + 2, step, walk, cost, speed)
++
++
++# 動き方 d でのマス i の [入れるか(0/1), 進む重さ, 速さの倍率]
++func move_cell(d: Dictionary, i: int) -> Array:
++	var pr := cell_props(i)
++	if i < map.obj_walk.size() and map.obj_walk[i] == 1:
++		return [1, 10, 1.0]   # 足場の物の上は、どの動き方でも普通に歩ける
++	var td: Dictionary = map.terrain_defs[map.terrain[i]]
++	var enter = null
++	var cmul := 1.0
++	var smul := 1.0
++	for tg in td.get("tags", []):
++		var r = d["tags"].get(String(tg))
++		if r == null:
++			continue
++		if r["enter"] == false:
++			enter = false
++		elif r["enter"] == true and enter != false:
++			enter = true
++		cmul *= float(r["cost_mul"])
++		smul *= float(r["speed_mul"])
++	var w: int = pr[0]
++	if enter == false:
++		w = 0
++	elif enter == true and map.blocked[i] == 0:
++		w = 1
++	return [w, maxi(1, roundi(float(pr[1]) * cmul)), smul]
++
++
++func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
+ 	# 位置が書かれていない部隊は、配置区域に自動で並べる
+ 	Deploy.place_stage(map, stage, unit_defs)
+ 	# 兵種
+@@ -248,6 +332,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
+ 		type_ids.append(String(id))
+ 		native.add_unit_type(unit_defs[id])
+ 	_setup_effects(p_effects)
++	_setup_moves(p_move_types)
+ 	_add_zones()
+ 	structures = Structures.new()
+ 	structures.sim = self
+@@ -406,6 +491,7 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
+ 		tfx[i] = pr[2]
+ 	native.switch_map(map.width, map.height, map.surface_heights(), walk, cost, tfx, positions)
+ 	_register_kinds()
++	_send_layers()
+ 	_add_zones()
+ 	# 新しい地図のマップギミックは、切り替えた刻みから数える
+ 	gimmicks = GimmickRunner.new()
+diff --git a/prototypes/09_strategy/scripts/data_loader.gd b/prototypes/09_strategy/scripts/data_loader.gd
+index 4158e09..05e8e1c 100644
+--- a/prototypes/09_strategy/scripts/data_loader.gd
++++ b/prototypes/09_strategy/scripts/data_loader.gd
+@@ -60,6 +60,7 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
+ 		"units": load_json("res://data/units.json"),
+ 		"objects": Library.load_objects(),   # 物は素材ライブラリから読む
+ 		"effects": EffectData.effects_v2(load_json("res://data/effects.json")),
++		"move_types": EffectData.move_types(load_json("res://data/move_types.json")),
+ 		"stage": stage,
+ 		"map": map_data,
+ 		"tileset": load_json("res://data/tileset.json"),
+diff --git a/prototypes/09_strategy/scripts/effect_data.gd b/prototypes/09_strategy/scripts/effect_data.gd
+index 2e8e35a..f971327 100644
+--- a/prototypes/09_strategy/scripts/effect_data.gd
++++ b/prototypes/09_strategy/scripts/effect_data.gd
+@@ -4,6 +4,7 @@
+ #   terrains_v2(生のJSON)  → 地形の名前 → 定義（cost / tags / effects。古い passable / move_cost も入れておく）
+ #   apply_overrides(地形, 上書き) → 地図ごとの上書き（terrain_overrides）を当てた写し
+ #   overrides_from_scripts(古い terrain_scripts) → 上書きに直す（「通行 可/不可」だけ。ほかは捨てて警告）
++#   move_types(生のJSON)   → 動き方の名前 → 定義（name / fly / max_step / tags）
+ extends RefCounted
+ 
+ const EFFECT_DEFAULTS := {
+@@ -112,3 +113,25 @@ static func overrides_from_scripts(scripts) -> Dictionary:
+ 			else:
+ 				push_warning("地形の小さな言語はもう使えません（%s：%s）。効果は terrain_overrides で指定してください" % [id, line])
+ 	return out
++
++
++# 動き方のファイルを、名前 → 定義にする。max_step は省略なら -1（rules.json の値を使う）。
++# tags の中は、印ごとに {"enter": null / true / false, "cost_mul", "speed_mul"} にそろえる
++static func move_types(raw) -> Dictionary:
++	var out := {}
++	if not raw is Dictionary:
++		return out
++	var src: Dictionary = raw["move_types"] if raw.get("move_types") is Dictionary else raw
++	for id in src:
++		if not src[id] is Dictionary:
++			continue
++		var s: Dictionary = src[id]
++		var d := {"name": String(s.get("name", id)), "fly": bool(s.get("fly", false)), "max_step": int(s.get("max_step", -1)), "tags": {}}
++		if s.get("tags") is Dictionary:
++			for tg in s["tags"]:
++				var r = s["tags"][tg]
++				if not r is Dictionary:
++					continue
++				d["tags"][String(tg)] = {"enter": r.get("enter", null), "cost_mul": float(r.get("cost_mul", 1.0)), "speed_mul": float(r.get("speed_mul", 1.0))}
++		out[String(id)] = d
++	return out
+diff --git a/prototypes/09_strategy/scripts/main.gd b/prototypes/09_strategy/scripts/main.gd
+index 41b37be..37f3e8f 100644
+--- a/prototypes/09_strategy/scripts/main.gd
++++ b/prototypes/09_strategy/scripts/main.gd
+@@ -150,7 +150,7 @@ func _restart(p_seed: int) -> void:
+ 	var m := BattleMap.new()
+ 	m.setup(data["map"], data["terrains"], data["rules"], data["objects"])
+ 	sim = BattleSim.new()
+-	sim.setup(m, data["stage"], data["units"], data["rules"], seed_value, data["gimmicks"], data["effects"])
++	sim.setup(m, data["stage"], data["units"], data["rules"], seed_value, data["gimmicks"], data["effects"], data["move_types"])
+ 	view.effect_defs = data["effects"]
+ 	view.setup(sim, tileset)
+ 	view.selected = {}
+diff --git a/prototypes/09_strategy/scripts/strategy/strategy_battle.gd b/prototypes/09_strategy/scripts/strategy/strategy_battle.gd
+index a64ea11..a2cd077 100644
+--- a/prototypes/09_strategy/scripts/strategy/strategy_battle.gd
++++ b/prototypes/09_strategy/scripts/strategy/strategy_battle.gd
+@@ -61,7 +61,7 @@ static func run_auto(stage: Dictionary) -> Dictionary:
+ 	var m := BattleMap.new()
+ 	m.setup(data["map"], data["terrains"], data["rules"], data["objects"])
+ 	var sim := BattleSim.new()
+-	sim.setup(m, data["stage"], data["units"], data["rules"], int(stage["_seed"]) & 0x7fffffff, data["gimmicks"], data["effects"])
++	sim.setup(m, data["stage"], data["units"], data["rules"], int(stage["_seed"]) & 0x7fffffff, data["gimmicks"], data["effects"], data["move_types"])
+ 	while sim.winner == -1 and sim.tick < MAX_TICKS:
+ 		sim.step()
+ 	return collect(sim, stage)
