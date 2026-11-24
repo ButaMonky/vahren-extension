@@ -1,5 +1,5 @@
 # 高さの道具の計算。画面を使わない。
-#   「坂を引く」「段々を引く」（TASK-011）、ブラシの効き方の曲線（TASK-032）
+#   「坂を引く」「段々を引く」（TASK-011）、ブラシの効き方の曲線（TASK-032）、段差をなおす・高さの刻み（TASK-034）
 #   どちらも、始めのマス a から終わりのマス b へ向かう向きに、各マスの位置を 0〜1（t）に直して高さを決める。
 #   t = (c - a)・(b - a) / |b - a|²（0〜1 に切り詰める）。a と b が同じマスなら t = 0
 extends RefCounted
@@ -63,3 +63,66 @@ static func falloff_weight(kind: String, d: float) -> float:
 # ブラシの真ん中 center・大きさ radius（エディターの brush）でのマス c の効き目
 static func brush_weight(kind: String, c: Vector2i, center: Vector2i, radius: int) -> float:
 	return falloff_weight(kind, Vector2(c - center).length() / float(radius + 1))
+
+
+# ---- 段差をなおす・高さの刻み（TASK-034） ----
+const DIRS4: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+
+
+# 高さ h を刻み step の倍数にそろえる（step 1 ならそのまま）。0〜255
+static func snap(h: float, step: int) -> int:
+	var s := maxi(1, step)
+	return clampi(roundi(h / s) * s, 0, 255)
+
+
+# cells の中の段差を、となりとの差が limit 以下になるまでならす。cells の外のマスは動かさない。
+#   get_h(c) はマスの今の高さ、inside(c) は地図の中か。返す値は {マス: 新しい高さ}（cells の全部）
+#   決まった順（上の行から、左から）に調べ、変わらなくなるまで（最大 256 回）くり返す
+static func relax(cells: Array[Vector2i], limit: int, get_h: Callable, inside: Callable) -> Dictionary:
+	var order := cells.duplicate()
+	order.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
+	var h := {}
+	for c in order:
+		h[c] = int(get_h.call(c))
+	for pass_i in 256:
+		var changed := false
+		for c in order:
+			for d in DIRS4:
+				var n: Vector2i = c + d
+				if not inside.call(n):
+					continue
+				var mine: bool = h.has(n)
+				var hn: int = h[n] if mine else int(get_h.call(n))
+				var diff: int = h[c] - hn
+				if absi(diff) <= limit:
+					continue
+				var excess := absi(diff) - limit
+				var sgn := signi(diff)
+				if mine:
+					var half := (excess + 1) / 2
+					h[c] -= sgn * half
+					h[n] += sgn * (excess - half)
+				else:
+					h[c] -= sgn * excess
+				changed = true
+		if not changed:
+			break
+	return h
+
+
+# cells の中（と、まわりとの境目）で、となりとの差が limit を超える所の数
+static func count_steep(cells: Array[Vector2i], limit: int, get_h: Callable, inside: Callable) -> int:
+	var seen := {}
+	var n_steep := 0
+	for c in cells:
+		for d in DIRS4:
+			var n: Vector2i = c + d
+			if not inside.call(n):
+				continue
+			var key := [c, n] if (c.y < n.y or (c.y == n.y and c.x < n.x)) else [n, c]
+			if seen.has(key):
+				continue
+			seen[key] = true
+			if absi(int(get_h.call(c)) - int(get_h.call(n))) > limit:
+				n_steep += 1
+	return n_steep
