@@ -40,6 +40,7 @@ const TOOLS := [
 	preload("res://scripts/editor/tool_zone.gd"),
 	preload("res://scripts/editor/tool_deploy.gd"),
 	preload("res://scripts/editor/tool_mask.gd"),
+	preload("res://scripts/editor/tool_shape.gd"),
 	preload("res://scripts/editor/tool_gimmick.gd"),
 	preload("res://scripts/editor/tool_assets.gd"),
 ]
@@ -668,7 +669,7 @@ func begin_edit() -> void:
 
 
 func _begin_stroke() -> void:
-	if mode == "height" and _section.pick_endpoint(_hover):
+	if _section.is_visible_in_tree() and _section.pick_endpoint(_hover):
 		return
 	_section.finish_drag()
 	begin_edit()
@@ -856,6 +857,7 @@ static func gimmick_to_text(d: Dictionary) -> String:
 func set_bottom_panel(panel: Control) -> void:
 	if panel != null and panel.get_parent() == null:
 		_bottom_dock.add_child(panel)
+		panel.owner = self
 	for child in _bottom_dock.get_children():
 		child.visible = child == panel
 	_bottom_dock.visible = panel != null
@@ -1201,7 +1203,7 @@ func _input(event: InputEvent) -> void:
 	if _panning and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE and not event.pressed:
 		_panning = false
 	if _painting and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
-		_hover = ground_cell_at(get_global_mouse_position()) if get_viewport().gui_get_hovered_control() == null else Vector2i(-1, -1)
+		_hover = ground_cell_at(get_canvas_transform().affine_inverse() * event.position) if get_viewport().gui_get_hovered_control() == null else Vector2i(-1, -1)
 		_end_stroke()
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1254,7 +1256,7 @@ func _unhandled_input(event: InputEvent) -> void:
 						_select_tool(i)
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if _section.is_visible_in_tree() and _section.get_global_rect().has_point(mb.position):
+		if _bottom_dock.is_visible_in_tree() and _bottom_dock.get_global_rect().has_point(mb.position):
 			return
 		match mb.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
@@ -1310,9 +1312,6 @@ func set_mode(id: String) -> void:
 		_tool_strip.move_child(button, pos)
 		button.show()
 	_select_tool(_last_tool.get(id, _tool_numbers[definition.tools[0]]))
-	match definition.bottom:
-		"section": set_bottom_panel(_section)
-		"": set_bottom_panel(null)
 
 
 # タブを押したときも、キーと同じ処理でモードを選ぶ。
@@ -1335,6 +1334,9 @@ func _select_tool(i: int) -> void:
 		tools[tool_i].deactivate()
 		tool_i = i
 		tools[i].activate()
+	match definition.bottom:
+		"section": set_bottom_panel(tools[i].curve_panel() if script_name == "tool_shape" else _section)
+		"": set_bottom_panel(null)
 	_last_tool[mode] = i
 	for k in _tool_buttons.size():
 		_tool_buttons[k].set_pressed_no_signal(k == i)
