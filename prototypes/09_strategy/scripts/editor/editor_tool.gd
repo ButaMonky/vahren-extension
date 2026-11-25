@@ -76,6 +76,11 @@ func apply(_cells: Array[Vector2i]) -> void:
 func pick(_c: Vector2i) -> void:
 	pass
 
+
+# Alt＋左クリックで設定を採る。採る値がない道具でも地図には書き込まない。
+func sample_cell(_c: Vector2i) -> void:
+	pass
+
 # 道具専用のキーなら処理する。
 func handle_key(_event: InputEventKey) -> bool:
 	return false

@@ -262,6 +262,13 @@ func _smoothed(c: Vector2i) -> int:
 	return roundi(lerpf(editor.map.h_at(c), float(sum) / count, 0.5))
 
 
+# 地面の高さを両方の数値設定に採り、選択中のやり方は保つ。
+func sample_cell(c: Vector2i) -> void:
+	_flat_h = editor.map.h_at(c)
+	end_h = _flat_h
+	editor._select_tool(editor.tool_i)
+
+
 func pick(c: Vector2i) -> void:
 	if mode == MODE_RAMP or mode == MODE_TERRACE:
 		end_h = editor.map.h_at(c)
