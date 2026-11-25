@@ -1159,6 +1159,7 @@ func set_view_mode(m: String) -> void:
 	_top_button.set_pressed_no_signal(top_view.visible)
 	display.clear()
 	_overlay.queue_redraw()
+	_section.queue_redraw()
 	minimap.queue_redraw()
 
 
@@ -1769,6 +1770,13 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 	_section.editor = self
 	_bottom_dock.add_child(_section)
 	_section.owner = self
+	# 静止した帯は Godot の描画命令を再利用し、断面が変わった時だけ組み直す。
+	var band_overlay := Node2D.new()
+	band_overlay.show_behind_parent = true
+	_overlay.add_child(band_overlay)
+	band_overlay.draw.connect(_section.draw_map_influence.bind(band_overlay))
+	_section.draw.connect(band_overlay.queue_redraw)
+	_section.visibility_changed.connect(band_overlay.queue_redraw)
 	# find_child の既定の検索でたどれるよう、五つの区画とその親を登録する。
 	for region in [_mode_tabs, _quick_bar, _tool_strip, _inspector, _bottom_dock]:
 		var part: Node = region
