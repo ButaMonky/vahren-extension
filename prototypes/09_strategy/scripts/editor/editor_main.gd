@@ -101,6 +101,10 @@ var _font: Font
 var _top_label_bounds: Array[Rect2] = []
 var _hover := Vector2i(-1, -1)
 var _painting := false
+const SYMMETRY_MODES := ["none", "left_right", "up_down", "four"]
+var symmetry_mode := "none"
+var symmetry_center := Vector2.ZERO
+var _pick_symmetry_center := false
 var _ruler := preload("map_ruler.gd").new()
 var _ruler_held := false
 var _click_before := {}
@@ -181,6 +185,7 @@ class BrushOverlay extends Node2D:
 			return
 		e.draw_overlays(self)
 		e.draw_markers(self)
+		e._draw_symmetry_axes(self)
 		if not e._ruler.result.is_empty():
 			e._ruler.draw(self, e)
 			return
@@ -191,7 +196,9 @@ class BrushOverlay extends Node2D:
 		if e._hover.x < 0 or not e.tools[e.tool_i].uses_brush() or e.tools[e.tool_i].uses_shape():
 			return
 		var verts := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1)]
-		for c in e.brush_cells(e._hover):
+		var brush_sites: Array[Vector2i] = e.brush_cells(e._hover)
+		if e._uses_symmetry(): brush_sites = e.symmetry_cells(brush_sites)
+		for c in brush_sites:
 			var hs: PackedFloat32Array = e.corners(c)
 			var pts := PackedVector2Array()
 			for k in 4:
@@ -475,6 +482,8 @@ func _load_map(m: Dictionary, keep_mask := false) -> void:
 		add_child(view)
 	map = BattleMap.new()
 	map.setup(m, data["terrains"], data["rules"], data["objects"])
+	symmetry_center = Vector2(map.width - 1, map.height - 1) * 0.5
+	_pick_symmetry_center = false
 	if not keep_mask or mask.size() != map.width * map.height:
 		mask = PackedByteArray()
 		mask.resize(map.width * map.height)
@@ -832,6 +841,62 @@ func _rebuild_blocked() -> void:
 	map.rebuild_objects()
 
 
+# 中心はマス番号で表す。幅が偶数の地図では、初期軸が二つのマスの境を通る。
+func symmetry_targets(c: Vector2i) -> Array[Vector2i]:
+	var result: Array[Vector2i] = [c]
+	if symmetry_mode == "none": return result
+	var reflected := Vector2i((2.0 * symmetry_center).round()) - c
+	var images: Array[Vector2i] = []
+	if symmetry_mode in ["left_right", "four"]: images.append(Vector2i(reflected.x, c.y))
+	if symmetry_mode in ["up_down", "four"]: images.append(Vector2i(c.x, reflected.y))
+	if symmetry_mode == "four": images.append(reflected)
+	for target in images:
+		if map.in_bounds(target) and not result.has(target): result.append(target)
+	return result
+
+
+# 元の形が優先。鏡像と重なるマスも、同じ一回の適用中に二重には扱わない。
+func symmetry_sources(originals: Array) -> Dictionary:
+	var sources := {}
+	for c in originals: sources[c] = c
+	if symmetry_mode != "none":
+		for c in originals:
+			for target in symmetry_targets(c):
+				if not sources.has(target): sources[target] = c
+	return sources
+
+
+# 一筆のブラシ・四角・直線・塗りつぶしへ対称なマスを加える。
+func symmetry_cells(originals: Array[Vector2i]) -> Array[Vector2i]:
+	if symmetry_mode == "none": return originals
+	var sites: Array[Vector2i] = []
+	sites.assign(symmetry_sources(originals).keys())
+	return sites
+
+
+# 地形の編集と守りだけが対称ブラシの下見を使う。
+func _uses_symmetry() -> bool:
+	return tool_i in [_tool_numbers.tool_terrain, _tool_numbers.tool_height, _tool_numbers.tool_edge, _tool_numbers.tool_mask, _tool_numbers.tool_shape]
+
+
+# 格子上の中心軸を、斜面にも沿う点線で描く。
+func _draw_symmetry_axes(node: Node2D) -> void:
+	if symmetry_mode == "none": return
+	var center := symmetry_center + Vector2(0.5, 0.5)
+	var ink := Color(1, 0.62, 0.93, 0.95)
+	var unit := 1.0 / node.get_global_transform_with_canvas().get_scale().x
+	for vertical: bool in [true, false]:
+		if vertical and symmetry_mode == "up_down": continue
+		if not vertical and symmetry_mode == "left_right": continue
+		var previous := _g(center.x, 0) if vertical else _g(0, center.y)
+		for i in range(1, (map.height if vertical else map.width) + 1):
+			var point := _g(center.x, i) if vertical else _g(i, center.y)
+			if previous != point:
+				node.draw_dashed_line(previous, point, ink, 2 * unit, 4 * unit)
+			previous = point
+
+
+# 各道具が使う基本のブラシの範囲。
 func brush_cells(center: Vector2i) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	var r := brush if tools[tool_i].uses_brush() else 0
@@ -1501,6 +1566,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		var focus := get_viewport().gui_get_focus_owner()
 		if focus is LineEdit or focus is TextEdit:
 			return
+		if _pick_symmetry_center and k.keycode == KEY_ESCAPE:
+			_pick_symmetry_center = false
+			get_viewport().set_input_as_handled()
+			return
 		if k.keycode == KEY_U and not k.ctrl_pressed and not k.alt_pressed and not k.meta_pressed and not _painting and not _section.is_dragging():
 			_ruler_held = true
 			get_viewport().set_input_as_handled()
@@ -1579,6 +1648,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_LEFT:
 				if mb.pressed and not _panning:
 					_hover = ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
+					if _pick_symmetry_center and not mb.alt_pressed and not _ruler_held:
+						if map.in_bounds(_hover):
+							symmetry_center = Vector2(_hover)
+							_pick_symmetry_center = false
+						get_viewport().set_input_as_handled()
+						return
 					if mb.alt_pressed or _ruler_held:
 						if map.in_bounds(_hover):
 							if mb.alt_pressed: tools[tool_i].sample_cell(_hover)
@@ -1658,6 +1733,7 @@ func _on_mode_tab(index: int) -> void:
 # どのモードからでも従来の道具番号で選べるようにする。
 func _select_tool(i: int) -> void:
 	_click_before.clear()
+	_pick_symmetry_center = false
 	var script_name: String = tools[i].get_script().resource_path.get_file().get_basename()
 	var definition: Dictionary = EditorModes.MODES[EditorModes.index_of(mode)]
 	if not definition.tools.has(script_name):
@@ -1699,6 +1775,7 @@ func _build_tool_options() -> void:
 		selection.build_paste_quick(_quick_bar)
 	else:
 		tool.build_quick(_quick_bar)
+		if _uses_symmetry() or _section.is_visible_in_tree(): _build_symmetry_bar()
 	for section in tool.sections():
 		var fold := FoldableContainer.new()
 		fold.title = section[0]
@@ -1712,6 +1789,23 @@ func _build_tool_options() -> void:
 
 
 # 同名の設定区画に戻ったとき、直前の開閉状態を復元する。
+func _build_symmetry_bar() -> void:
+	_quick_bar.add_child(make_label("対称"))
+	var options := OptionButton.new()
+	options.name = "SymmetryMode"
+	for caption in ["なし", "左右", "上下", "4方向"]: options.add_item(caption)
+	options.select(SYMMETRY_MODES.find(symmetry_mode))
+	options.item_selected.connect(func(i: int) -> void:
+		symmetry_mode = SYMMETRY_MODES[i]
+		_section.queue_redraw())
+	_quick_bar.add_child(options)
+	var center := _button("中心をここに", func() -> void:
+		_pick_symmetry_center = true
+		_message("対称の中心にするマスをクリック（Esc で取消）"))
+	_quick_bar.add_child(center)
+
+
+# 区画を開いた状態を覚えておく。
 func _on_section_folded(folded: bool, section_title: String) -> void:
 	_folded[section_title] = folded
 

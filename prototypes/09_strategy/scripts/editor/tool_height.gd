@@ -191,7 +191,13 @@ func begin_stroke(c: Vector2i) -> void:
 func weight_at(c: Vector2i) -> float:
 	if shape != 0:
 		return 1.0
-	return HeightShapes.brush_weight(falloff, c, editor._hover, editor.brush)
+	if editor.symmetry_mode == "none":
+		return HeightShapes.brush_weight(falloff, c, editor._hover, editor.brush)
+	var nearest: Vector2i = c
+	for source: Vector2i in editor.symmetry_targets(c):
+		if source.distance_squared_to(editor._hover) < nearest.distance_squared_to(editor._hover):
+			nearest = source
+	return HeightShapes.brush_weight(falloff, nearest, editor._hover, editor.brush)
 
 
 # なぞっている間の小数の高さ
@@ -211,6 +217,7 @@ func repeat_interval() -> float:
 
 func apply(cells: Array[Vector2i]) -> void:
 	var m = editor.map
+	cells = editor.symmetry_cells(cells)
 	match mode:
 		0, 1:
 			var d := float(amount if mode == 0 else -amount)
@@ -228,8 +235,9 @@ func apply(cells: Array[Vector2i]) -> void:
 				_put(c, next[c])
 		4, 5:
 			var next := planned()
-			for c in next:
-				editor.set_cell(c, "", HeightShapes.snap(next[c], snap_step), -1)
+			var sources: Dictionary = editor.symmetry_sources(next.keys())
+			for c in sources:
+				editor.set_cell(c, "", HeightShapes.snap(next[sources[c]], snap_step), -1)
 		6:
 			var next := HeightShapes.relax(cells, int(editor.data["rules"]["max_step"]), editor.map.h_at, editor.map.in_bounds)
 			for c in next:

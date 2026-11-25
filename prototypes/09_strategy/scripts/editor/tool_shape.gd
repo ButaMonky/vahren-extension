@@ -36,6 +36,7 @@ var _start := UNSET
 var _base := 0
 var _preview_end := UNSET
 var _preview_bounds := Rect2i()
+var _preview_symmetry := []
 var _preview_mesh: ArrayMesh
 
 
@@ -249,7 +250,7 @@ func end_stroke() -> void:
 		radius = _radius_at(end)
 		if is_instance_valid(_radius_spin):
 			_radius_spin.set_value_no_signal(radius)
-		var plan := ShapeMath.compute(editor.map, kind, _start, end, radius, _base, height, shape, mode)
+		var plan := _height_plan(end, ShapeMath.WHOLE_MAP)
 		var step: int = editor.tools[1].snap_step
 		for cell in plan:
 			editor.set_cell(cell, "", HeightShapes.snap(plan[cell], step), -1)
@@ -272,14 +273,22 @@ func status_text() -> String:
 
 
 # 表示内の変わるマスだけに薄い色を重ねる。終点と表示範囲が同じ間は面を再利用する。
+func _height_plan(end: Vector2i, bounds: Rect2i) -> Dictionary:
+	var mirror: Callable = editor.symmetry_sources if editor.symmetry_mode != "none" else Callable()
+	return ShapeMath.compute(editor.map, kind, _start, end, _radius_at(end), _base, height, shape, mode, bounds, mirror)
+
+
+# 下書きと確定で同じ対称の形を使う。
 func draw_preview(node: Node2D) -> void:
 	var end: Vector2i = editor._hover
 	if not _can_draw(end):
 		return
 	var bounds: Rect2i = editor.display._bounds(editor)
-	if end != _preview_end or bounds != _preview_bounds:
+	var symmetry := [editor.symmetry_mode, editor.symmetry_center]
+	if end != _preview_end or bounds != _preview_bounds or symmetry != _preview_symmetry:
 		_preview_end = end
 		_preview_bounds = bounds
+		_preview_symmetry = symmetry
 		_preview_mesh = _make_preview(end, bounds)
 	if _preview_mesh != null:
 		node.draw_mesh(_preview_mesh, null, Transform2D.IDENTITY, Color(0.55, 0.86, 1.0, 0.35))
@@ -287,7 +296,7 @@ func draw_preview(node: Node2D) -> void:
 
 # 確定と同じ高さ・刻み・守りを使い、地面に沿う四角をまとめて一枚の下書きにする。
 func _make_preview(end: Vector2i, bounds: Rect2i) -> ArrayMesh:
-	var plan := ShapeMath.compute(editor.map, kind, _start, end, _radius_at(end), _base, height, shape, mode, bounds)
+	var plan := _height_plan(end, bounds)
 	var step: int = editor.tools[1].snap_step
 	var vertices := PackedVector2Array()
 	var indices := PackedInt32Array()

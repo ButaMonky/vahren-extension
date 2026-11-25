@@ -614,6 +614,7 @@ func _apply_changes(drawing: bool) -> void:
 		for k in profile.size():
 			if profile[k] != 0.0: deltas[k] = profile[k]
 	var next := {}
+	var shifts := {}
 	for k in deltas:
 		for pair in strips[_drag_cells[k]]:
 			var c: Vector2i = pair[0]
@@ -623,7 +624,16 @@ func _apply_changes(drawing: bool) -> void:
 			var h := base
 			if change != 0.0 or (drawing and c == _drag_cells[k]):
 				h = HeightShapes.snap(roundi(base + change), _height_tool.snap_step)
+			if editor.symmetry_mode != "none": shifts[c] = h - base
 			if h != base: next[c] = h
+	if not shifts.is_empty():
+		var sources: Dictionary = editor.symmetry_sources(shifts.keys())
+		for dest: Vector2i in sources:
+			var source: Vector2i = sources[dest]
+			if dest == source or shifts[source] == 0: continue
+			var base := _original(dest)
+			var h := clampi(base + int(shifts[source]), 0, 255)
+			if base != h: next[dest] = h
 	for c in _applied:
 		if not next.has(c): editor.set_cell(c, "", _original(c), -1)
 	for c in next:
@@ -722,8 +732,11 @@ func _submit_point(text: String) -> void:
 		return
 	var i: int = editor.map.idx(_input_cell)
 	var object_height: int = editor.map.obj_add[i] if editor.map.obj_walk[i] == 1 else 0
+	var target := clampi(text.to_int() - object_height, 0, 255)
+	var shift: int = target - editor.map.heights[i]
 	editor.begin_edit()
-	editor.set_cell(_input_cell, "", clampi(text.to_int() - object_height, 0, 255), -1)
+	for c in editor.symmetry_targets(_input_cell):
+		editor.set_cell(c, "", clampi(editor.map.h_at(c) + shift, 0, 255), -1)
 	editor.end_edit("断面の高さを数値で指定")
 	_point_input.hide()
 	queue_redraw()
