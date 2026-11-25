@@ -143,6 +143,13 @@ func sections() -> Array:
 
 
 # 地図から採る場合と、数値で決める場合を切り替える。
+func sample_cell(c: Vector2i) -> void:
+	base_h = editor.map.h_at(c)
+	base_from_click = false
+	editor._select_tool(editor.tool_i)
+
+
+# 固定した下の高さとその切り替えを詳細欄に出す。
 func _build_base(box: VBoxContainer) -> void:
 	var check := CheckBox.new()
 	check.text = "始点の地面の高さを使う"

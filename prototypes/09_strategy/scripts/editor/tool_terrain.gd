@@ -87,6 +87,11 @@ func apply(cells: Array[Vector2i]) -> void:
 		editor.set_cell(c, current, -1, -1)
 
 
+# 地形を採る二通りの操作で、同じ分類と地形をパレットに表示する。
+func sample_cell(c: Vector2i) -> void:
+	pick(c)
+
+
 func pick(c: Vector2i) -> void:
 	current = editor.map.terrain[editor.map.idx(c)]
 	if not _buttons.has(current):

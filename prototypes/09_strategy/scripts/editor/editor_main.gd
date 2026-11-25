@@ -101,6 +101,8 @@ var _font: Font
 var _top_label_bounds: Array[Rect2] = []
 var _hover := Vector2i(-1, -1)
 var _painting := false
+var _ruler := preload("map_ruler.gd").new()
+var _ruler_held := false
 var _click_before := {}
 var _click_pos := Vector2.ZERO
 var _panning := false
@@ -179,6 +181,9 @@ class BrushOverlay extends Node2D:
 			return
 		e.draw_overlays(self)
 		e.draw_markers(self)
+		if not e._ruler.result.is_empty():
+			e._ruler.draw(self, e)
+			return
 		if e.selection_tool().pasting:
 			e.selection_tool().draw_paste_preview(self)
 			return
@@ -325,6 +330,7 @@ func _add_tab(model: Dictionary, path: String) -> int:
 
 # 塗り・断面・台本の一時状態は、元の地図がまだ表示されている間に終了する。
 func _finish_map_input() -> void:
+	_clear_ruler()
 	_click_before.clear()
 	_section.finish_drag()
 	if _painting:
@@ -1422,18 +1428,47 @@ func _update_status() -> void:
 	if selection_tool().pasting:
 		_status.text = s + "\n[左クリック] 貼り付け　[R] 右回転　[H/V] 左右・上下反転　[ホイール] 高さ±1　[Shift+ホイール] 高さ±6　[Esc] やめる"
 		return
-	_status.text = s + "\n" + tools[tool_i].hint + "　[中ドラッグ/WASD] 動かす　[ホイール] 拡大　[ / ] ブラシ　Ctrl+Z 元に戻す　Ctrl+Y やり直し　Ctrl+S 保存"
+	if not _ruler.result.is_empty():
+		_status.text = _ruler.result.text + "\n[左ボタン／Uを離す] ものさしを閉じる"
+		return
+	_status.text = s + "\n" + tools[tool_i].hint + "　[Alt＋左] 採る　[U＋左ドラッグ] ものさし　[中ドラッグ/WASD] 動かす　[ホイール] 拡大　[ / ] ブラシ　Ctrl+Z 元に戻す　Ctrl+Y やり直し　Ctrl+S 保存"
+
+
+# 計測中だけ両端・距離・高低差・最大段差・登れるかを返す。
+func measurement() -> Dictionary:
+	return _ruler.result.duplicate()
+
+
+# 地図を切り替えたときや別の窓へ移ったときも、キー解放を取り逃がさない。
+func _clear_ruler() -> void:
+	_ruler_held = false
+	_ruler.result.clear()
+
+
+# 窓の外で U を離した場合に次の編集を計測扱いしない。
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_clear_ruler()
 
 
 # ---------- 入力 ----------
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
+	# 地図を離れて操作欄に移った後の解放でも線は消す。
+	if _ruler_held and event is InputEventKey and event.keycode == KEY_U and not event.pressed:
+		_clear_ruler()
+		get_viewport().set_input_as_handled()
+		return
+	if not _ruler.result.is_empty() and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		_ruler.result.clear()
+		get_viewport().set_input_as_handled()
+		return
 	# 単クリックは通常どおりすぐ反映し、次の押下がダブルクリックだった場合だけ一打目を取り消す。
 	if not _click_before.is_empty():
 		if event is InputEventMouseMotion and _painting and _click_pos.distance_to(event.position) >= 3:
 			_click_before.clear()
 		elif (event is InputEventMouseButton or event is InputEventKey) and event.pressed:
-			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.double_click and get_viewport().gui_get_hovered_control() == null:
+			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.double_click and not event.alt_pressed and not _ruler_held and get_viewport().gui_get_hovered_control() == null:
 				_revert_map_click()
 			_click_before.clear()
 	if _tab_shortcut(event):
@@ -1465,6 +1500,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		var k := event as InputEventKey
 		var focus := get_viewport().gui_get_focus_owner()
 		if focus is LineEdit or focus is TextEdit:
+			return
+		if k.keycode == KEY_U and not k.ctrl_pressed and not k.alt_pressed and not k.meta_pressed and not _painting and not _section.is_dragging():
+			_ruler_held = true
+			get_viewport().set_input_as_handled()
 			return
 		if not _painting and _section.handle_section_key(k, _hover):
 			get_viewport().set_input_as_handled()
@@ -1540,6 +1579,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_LEFT:
 				if mb.pressed and not _panning:
 					_hover = ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
+					if mb.alt_pressed or _ruler_held:
+						if map.in_bounds(_hover):
+							if mb.alt_pressed: tools[tool_i].sample_cell(_hover)
+							else: _ruler.measure(map, _hover, _hover, data.rules.max_step)
+						get_viewport().set_input_as_handled()
+						return
 					if not selection.pasting and _section.is_visible_in_tree() and get_viewport().gui_get_hovered_control() == null and not _section._picking:
 						if mb.double_click and map.in_bounds(_hover):
 							_section.center_on_map_cell(_hover)
@@ -1561,6 +1606,12 @@ func _unhandled_input(event: InputEvent) -> void:
 					_hover = ground_cell_at(get_global_mouse_position())
 					if _hover.x >= 0: tools[tool_i].pick(_hover)
 	elif event is InputEventMouseMotion:
+		if not _ruler.result.is_empty():
+			var c := ground_cell_at(get_canvas_transform().affine_inverse() * event.position)
+			if c != _ruler.result.end and map.in_bounds(c):
+				_ruler.measure(map, _ruler.result.start, c, data.rules.max_step)
+			get_viewport().set_input_as_handled()
+			return
 		if _section.is_moving_endpoint() and get_viewport().gui_get_hovered_control() == null:
 			_section.move_endpoint(ground_cell_at(get_canvas_transform().affine_inverse() * event.position))
 			get_viewport().set_input_as_handled()

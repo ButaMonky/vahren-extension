@@ -238,6 +238,15 @@ func _line(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
 	return out
 
 
+# Alt では最上段の物の種類を採り、高さ・向きの設定を保つ。
+func sample_cell(c: Vector2i) -> void:
+	var k: int = editor._object_at(c)
+	if k < 0: return
+	current = editor.map.objects[k]["id"]
+	if category != "すべて": category = _def().get("category", "その他")
+	editor._select_tool(editor.tool_i)
+
+
 func pick(c: Vector2i) -> void:
 	var k: int = editor._object_at(c)
 	if k < 0:
