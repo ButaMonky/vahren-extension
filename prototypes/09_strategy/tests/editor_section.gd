@@ -130,15 +130,15 @@ func test_profile() -> void:
 
 	# 4～7：段差、縦軸の上限、断面の点と番号・高さの往復。
 	row(5)
-	check("高さ４の縦軸", section.value_range(), Vector2i(0, 20))
+	check("平地の初期範囲は固定", section.value_range(), Vector2i(0, 64))
 	var peak := Vector2i(10, 5)
 	ed.set_cell(peak, "", 30, -1)
 	ed.flush()
 	check("山の両側に登れない段差", section.steep(), [9, 10])
-	check("高さ30の縦軸", section.value_range(), Vector2i(0, 40))
+	check("山を30にしても縦軸は固定", section.value_range(), Vector2i(0, 64))
 	ed.set_cell(peak, "", 41, -1)
 	ed.flush()
-	check("高さ41の縦軸", section.value_range(), Vector2i(0, 60))
+	check("山を41にしても縦軸は固定", section.value_range(), Vector2i(0, 64))
 	for pair in [Vector2i(0, 0), Vector2i(7, 13), Vector2i(18, 41), Vector2i(29, 60)]:
 		var p: Vector2 = section.point_of(pair.x, pair.y)
 		check("窓の点から元の番号へ %s" % pair, section.index_at(p.x), pair.x)
