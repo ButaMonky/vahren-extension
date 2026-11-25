@@ -40,7 +40,6 @@ var _col := 0
 var _picking := false
 var _dragging := false
 var _drag_cells: Array[Vector2i] = []
-var _drag_range := Vector2i.ZERO
 var _last_point := Vector2i.ZERO
 var _revision := -1
 var _last_hover := UNSET
@@ -55,6 +54,15 @@ var _end_label := Label.new()
 var _moving_end := ""
 var _geometry_key := []
 var _geometry := {}
+var _vertical := Vector2(0, 64)
+var _zoom_x := 1.0
+var _first_x := 0.0
+var _panning_plot := false
+var _pan_last := Vector2.ZERO
+var _scale_boxes: Array[SpinBox] = []
+var _padding_label := Label.new()
+var _point_input := LineEdit.new()
+var _input_cell := UNSET
 
 
 # 押したボタンが、そのまま今の断面の向きを示す。
@@ -98,6 +106,34 @@ func _ready() -> void:
 		button.pressed.connect(_choose_grip.bind(item[0]))
 		bar.add_child(button)
 	_height_tool = editor.tools[editor._tool_numbers.tool_height]
+	bar.add_child(VSeparator.new())
+	for upper: bool in [false, true]:
+		var box := SpinBox.new()
+		box.name = "ScaleUpper" if upper else "ScaleLower"
+		box.prefix = "上" if upper else "下"
+		box.max_value = 255
+		box.value = 64 if upper else 0
+		box.custom_minimum_size.x = 100
+		bar.add_child(box)
+		_scale_boxes.append(box)
+		box.value_changed.connect(_edit_limit.bind(upper))
+		box.get_line_edit().text_submitted.connect(func(_s: String) -> void: box.get_line_edit().release_focus())
+	for whole: bool in [false, true]:
+		var button := Button.new()
+		button.text = "全体" if whole else "自動"
+		button.tooltip_text = "縦横を全体に合わせる（Home）" if whole else "縦の目盛りを今の地形に合わせる"
+		button.pressed.connect(_fit_plot.bind(whole))
+		bar.add_child(button)
+	bar.add_child(_padding_label)
+	_padding_label.hide()
+	_point_input.name = "PointHeight"
+	_point_input.placeholder_text = "高さ"
+	_point_input.size.x = 85
+	add_child(_point_input)
+	_point_input.hide()
+	_point_input.text_submitted.connect(_submit_point)
+	_point_input.gui_input.connect(_point_input_event)
+	_point_input.focus_exited.connect(_point_input.hide)
 	_start_label.name = "StartCoordinate"
 	_end_label.name = "EndCoordinate"
 	for label in [_start_label, _end_label]:
@@ -193,6 +229,9 @@ func _step_section(direction: int) -> void:
 func handle_section_key(key: InputEventKey, cell: Vector2i) -> bool:
 	if not is_visible_in_tree() or _dragging or not _moving_end.is_empty(): return false
 	if key.ctrl_pressed or key.alt_pressed or key.meta_pressed: return false
+	if key.keycode == KEY_HOME:
+		_fit_plot(true)
+		return true
 	if key.keycode == KEY_I and editor.map.in_bounds(cell):
 		if line_mode == "line" or key.shift_pressed:
 			_choose_mode("column" if line_mode == "row" else "row")
@@ -320,22 +359,99 @@ func _steep_indices(values: PackedInt32Array) -> Array[int]:
 	return edges
 
 
-# 上に10以上の余白を取り、目盛りの上限を10の倍数にそろえる。
+# 目盛り欄に示す上下限。拡大・移動の計算では丸める前の値を使う。
 func value_range() -> Vector2i:
-	return _scale(heights())
+	return Vector2i(_vertical.round())
 
 
-# 断面が空のときも、高さ20までの座標軸を保つ。
-func _scale(values: PackedInt32Array) -> Vector2i:
+# 自動は一度だけ従来の目盛りに合わせ、全体では横の移動と倍率も戻す。
+func _fit_plot(whole: bool) -> void:
+	finish_drag()
 	var peak := 0
-	for h in values:
+	for h in heights():
 		peak = maxi(peak, h)
-	return Vector2i(0, maxi(20, ceili((peak + 10) / 10.0) * 10))
+	if whole:
+		_zoom_x = 1.0
+		_first_x = 0.0
+	var top := peak + 10 if whole else maxi(20, ceili((peak + 10) / 10.0) * 10)
+	_set_vertical(0, top, 265 if whole else 255)
+
+
+# 上下の欄のどちらを変えても、一単位以上の表示幅を保つ。
+func _edit_limit(value: float, upper: bool) -> void:
+	finish_drag()
+	var limits := value_range()
+	if upper: _set_vertical(limits.x, maxi(limits.x + 1, int(value)))
+	else:
+		var top := mini(255, limits.y)
+		_set_vertical(mini(top - 1, int(value)), top)
+
+
+# 高さの上限・下限に達したら、表示幅を保ったまま移動を止める。
+func _set_vertical(bottom: float, top: float, ceiling := 255.0) -> void:
+	var span := clampf(top - bottom, 1, ceiling)
+	var low := clampf(bottom, 0, minf(254, ceiling - span))
+	_vertical = Vector2(low, low + span)
+	var limits := value_range()
+	_scale_boxes[0].set_value_no_signal(limits.x)
+	_scale_boxes[1].set_value_no_signal(mini(255, limits.y))
+	_padding_label.visible = limits.y > 255
+	if _padding_label.visible: _padding_label.text = "余白込み %d" % limits.y
+	queue_redraw()
 
 
 # 操作の帯、説明、縦横の目盛りを除いた描画範囲。
 func _plot() -> Rect2:
-	return Rect2(42, 68, maxf(1, size.x - 60), maxf(1, size.y - 90))
+	return Rect2(42, 68, maxf(1, size.x - 60), maxf(1, size.y - 108))
+
+
+# 断面が短くなった場合にも、拡大した窓は最後のマスまでで止める。
+func _first_visible(n: int) -> float:
+	return clampf(_first_x, 0, maxf(0, n - n / _zoom_x))
+
+
+# 表示中の最初と最後の番号。左右に一部だけ見えるマスも数える。
+func visible_indices() -> Vector2i:
+	return _visible_span(cells().size())
+
+
+# マスの数をすでに持っている描画中は、同じ並びを何度も作らない。
+func _visible_span(n: int) -> Vector2i:
+	if n == 0: return UNSET
+	var left := _first_visible(n)
+	return Vector2i(floori(left), mini(n - 1, ceili(left + n / _zoom_x) - 1))
+
+
+# 縦横の拡大時も、マウスのすぐ下を基準に同じ地形を見続ける。
+func _zoom_plot(pos: Vector2, amount: int, vertical: bool) -> void:
+	var plot := _plot()
+	var factor := pow(1.4, amount)
+	if vertical:
+		var fraction := (plot.end.y - pos.y) / plot.size.y
+		var anchor := lerpf(_vertical.x, _vertical.y, fraction)
+		var ceiling := maxf(255, _vertical.y)
+		var span := clampf((_vertical.y - _vertical.x) / factor, 1, ceiling)
+		var low := anchor - span * fraction
+		_set_vertical(low, low + span, ceiling)
+	else:
+		var n := cells().size()
+		if n == 0: return
+		var fraction := (pos.x - plot.position.x) / plot.size.x
+		var anchor := _first_visible(n) + fraction * n / _zoom_x
+		_zoom_x = clampf(_zoom_x * factor, 1, n)
+		_first_x = clampf(anchor - fraction * n / _zoom_x, 0, n - n / _zoom_x)
+		queue_redraw()
+
+
+# 紙をつかんで動かす向きに合わせて横のマスと縦の高さを移動する。
+func _pan_plot(pos: Vector2) -> void:
+	var motion := pos - _pan_last
+	_pan_last = pos
+	var n := cells().size()
+	var plot := _plot()
+	_first_x = clampf(_first_visible(n) - motion.x * n / (_zoom_x * plot.size.x), 0, n - n / _zoom_x)
+	var dy := motion.y * (_vertical.y - _vertical.x) / plot.size.y
+	_set_vertical(_vertical.x + dy, _vertical.y + dy, maxf(255, _vertical.y))
 
 
 # 横座標をマスの番号に戻し、両端で止める。空の断面は -1。
@@ -344,22 +460,26 @@ func index_at(px: float) -> int:
 	if n == 0:
 		return -1
 	var plot := _plot()
-	return clampi(floori((px - plot.position.x) * n / plot.size.x), 0, n - 1)
+	return clampi(floori(_first_visible(n) + (px - plot.position.x) * n / (plot.size.x * _zoom_x)), 0, n - 1)
 
 
 # 縦座標を高さに戻す。なぞっている間は開始時の目盛りを使い続ける。
 func height_at(py: float) -> int:
 	var plot := _plot()
-	var limits := _drag_range if _dragging else value_range()
-	return clampi(roundi((plot.end.y - py) * limits.y / plot.size.y), 0, limits.y)
+	return clampi(roundi(lerpf(_vertical.x, _vertical.y, clampf((plot.end.y - py) / plot.size.y, 0, 1))), 0, 255)
+
+
+# 高さを描画座標に戻す。窓の外にある点は外側のまま返す。
+func _height_y(h: float) -> float:
+	var plot := _plot()
+	return plot.end.y - (h - _vertical.x) * plot.size.y / (_vertical.y - _vertical.x)
 
 
 # 断面の番号と高さを、そのマスの幅の中央の画面座標にする。
 func point_of(k: int, h: int) -> Vector2:
 	var plot := _plot()
 	var n := _drag_cells.size() if _dragging else cells().size()
-	var limits := _drag_range if _dragging else value_range()
-	return Vector2(plot.position.x + (k + 0.5) * plot.size.x / maxi(1, n), plot.end.y - h * plot.size.y / limits.y)
+	return Vector2(plot.position.x + (k + 0.5 - _first_visible(n)) * plot.size.x * _zoom_x / maxi(1, n), _height_y(h))
 
 
 # 直接の呼び出しも、なぞる操作と同じ補間・帯・刻みを使う。
@@ -456,11 +576,24 @@ func _notification(what: int) -> void:
 # 断面の上だけでホイールを受け取り、地図の倍率はそのまま保つ。
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_MIDDLE:
+			if event.pressed:
+				if _dragging or not _plot().has_point(event.position): return
+				_panning_plot = true
+				_pan_last = event.position
+			else:
+				_panning_plot = false
+			accept_event()
+			return
 		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			if not _dragging and not _plot().has_point(event.position): return
 			if event.pressed:
 				var amount := 1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1
-				if event.shift_pressed:
+				if event.ctrl_pressed or event.alt_pressed:
+					if not _dragging: _zoom_plot(event.position, amount, event.ctrl_pressed)
+					accept_event()
+					return
+				elif event.shift_pressed:
 					band_width = clampi(band_width + amount, 0, 32)
 				elif grip != "draw":
 					radius = clampi(radius + amount, 0, 64)
@@ -469,16 +602,22 @@ func _gui_input(event: InputEvent) -> void:
 				queue_redraw()
 			accept_event()
 			return
-		if event.button_index != MOUSE_BUTTON_LEFT: return
+		if event.button_index != MOUSE_BUTTON_LEFT or _panning_plot: return
 		if event.pressed and not _dragging:
 			if not _plot().grow(0.5).has_point(event.position): return
-			_start_drag(event.position)
+			if event.double_click:
+				_open_point_input(event.position)
+			else:
+				_start_drag(event.position)
 		elif not event.pressed and _dragging:
 			if not event.canceled: _drag_to(event.position)
 			finish_drag()
 		accept_event()
 	elif event is InputEventMouseMotion:
-		if _dragging:
+		if _panning_plot:
+			_pan_plot(event.position)
+			accept_event()
+		elif _dragging:
 			_drag_to(event.position)
 			accept_event()
 		else:
@@ -488,11 +627,46 @@ func _gui_input(event: InputEvent) -> void:
 				queue_redraw()
 
 
-# 地図の列・高さの目盛り・ドラッグの開始位置を固定する。
+# 点のそばに入力欄を出し、元の高さを選択してすぐ打ち替えられるようにする。
+func _open_point_input(pos: Vector2) -> void:
+	var path := cells()
+	var k := index_at(pos.x)
+	if k < 0: return
+	var h := heights()[k]
+	if absf(pos.y - _height_y(h)) > 8: return
+	_input_cell = path[k]
+	_point_input.text = str(h)
+	_point_input.position = (pos + Vector2(8, -16)).clamp(Vector2.ZERO, size - _point_input.size)
+	_point_input.show()
+	_point_input.grab_focus()
+	_point_input.select_all()
+
+
+# Esc は入力した文字を捨てる。フォーカス移動だけでも地図には書き込まない。
+func _point_input_event(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		_point_input.hide()
+		_point_input.accept_event()
+
+
+# 数字で指定した点だけを、守りと履歴を通して一度書き換える。
+func _submit_point(text: String) -> void:
+	if not text.strip_edges().is_valid_int():
+		_point_input.select_all()
+		return
+	var i: int = editor.map.idx(_input_cell)
+	var object_height: int = editor.map.obj_add[i] if editor.map.obj_walk[i] == 1 else 0
+	editor.begin_edit()
+	editor.set_cell(_input_cell, "", clampi(text.to_int() - object_height, 0, 255), -1)
+	editor.end_edit("断面の高さを数値で指定")
+	_point_input.hide()
+	queue_redraw()
+
+
+# 地図の列とドラッグの開始位置を固定する。
 func _start_drag(pos: Vector2) -> void:
 	_drag_cells = cells()
 	if _drag_cells.is_empty(): return
-	_drag_range = value_range()
 	_dragging = true
 	_start_pos = pos
 	_start_k = index_at(pos.x)
@@ -529,7 +703,7 @@ func _drag_to(pos: Vector2) -> void:
 			paint(_last_point.x, _last_point.y, next.x, next.y)
 			_last_point = next
 	else:
-		var next_h := roundi((_start_pos.y - pos.y) * _drag_range.y / _plot().size.y)
+		var next_h := roundi((_start_pos.y - pos.y) * (_vertical.y - _vertical.x) / _plot().size.y)
 		if _delta_h != next_h:
 			_delta_h = next_h
 			_apply_changes(false)
@@ -553,6 +727,8 @@ func _close_edit(label: String) -> void:
 # 一筆を閉じ、次の操作には新しい地面の高さを使う。
 func finish_drag() -> void:
 	_moving_end = ""
+	_panning_plot = false
+	_point_input.hide()
 	if _dragging:
 		_dragging = false
 		_close_edit("断面で動かす")
@@ -596,14 +772,16 @@ func _band_edges(path: Array[Vector2i]) -> PackedVector2Array:
 
 # 窓の並び順を描画・端の印・つかみ判定で共有する。点はカメラ適用前の描画座標。
 func map_overlay_geometry() -> Dictionary:
-	var signature := [editor.revision, editor.view_mode, line_mode, _row, _col, line_a, line_b, band_width]
+	var signature := [editor.revision, editor.view_mode, line_mode, _row, _col, line_a, line_b, band_width, _zoom_x, _first_x]
 	if _geometry_key == signature: return _geometry
 	var path := cells()
 	var points := PackedVector2Array()
 	for c in path:
 		points.append(editor._g(c.x + 0.5, c.y + 0.5))
+	var visible_range := _visible_span(path.size())
 	_geometry_key = signature
 	_geometry = {"cells": path, "points": points, "band_edges": _band_edges(path),
+		"visible_points": points.slice(visible_range.x, visible_range.y + 1) if not path.is_empty() else PackedVector2Array(),
 		"start": points[0] if not points.is_empty() else Vector2.ZERO,
 		"end": points[-1] if not points.is_empty() else Vector2.ZERO}
 	return _geometry
@@ -668,6 +846,11 @@ func draw_map_influence(node: Node2D) -> void:
 	var points: PackedVector2Array = geometry.points
 	if points.size() >= 2:
 		node.draw_polyline(points, SECTION_COLOR, 3.5 * pixel, true)
+		var shown: PackedVector2Array = geometry.visible_points
+		if shown.size() < points.size():
+			var light := SECTION_COLOR.lightened(0.32)
+			if shown.size() == 1: node.draw_circle(shown[0], 3.0 * pixel, light)
+			elif shown.size() > 1: node.draw_polyline(shown, light, 4.5 * pixel, true)
 		var k := maxi(1, floori(points.size() * 0.5))
 		var direction := points[k - 1].direction_to(points[k])
 		var tip := (points[k - 1] + points[k]) / 2.0 + direction * 4.0 * pixel
@@ -707,13 +890,29 @@ func _caption() -> String:
 	return "横の列 y = %d" % _row
 
 
-# 高さごとの目盛りに薄い補助線を引く。高さが大きい時も文字が重ならない間隔にする。
-func _draw_scale(plot: Rect2, maximum: int, font: Font) -> void:
-	var tick := maxi(10, ceili(maximum / 50.0) * 10)
-	for h in range(0, maximum + 1, tick):
-		var y := plot.end.y - plot.size.y * h / maximum
-		draw_line(Vector2(plot.position.x, y), Vector2(plot.end.x, y), Color(1, 1, 1, 0.15))
-		draw_string(font, Vector2(0, y + 4), str(h), HORIZONTAL_ALIGNMENT_RIGHT, plot.position.x - 8, 13)
+# 文字の高さを確保できるうち最も細かい目盛りを選ぶ。
+func grid_heights() -> Array[int]:
+	var unit := _plot().size.y / (_vertical.y - _vertical.x)
+	var step := 2 if 2 * unit >= 14 else (6 if 6 * unit >= 14 else 10)
+	var result: Array[int] = []
+	for h in range(ceili(_vertical.x / step) * step, floori(_vertical.y) + 1, step):
+		result.append(h)
+	return result
+
+
+# 六段ごとの線は少し濃くし、ほかの目盛りと重なるときも一度だけ引く。
+func _draw_scale(plot: Rect2, font: Font) -> void:
+	for h in range(ceili(_vertical.x / 6.0) * 6, floori(_vertical.y) + 1, 6):
+		var y := _height_y(h)
+		draw_line(Vector2(plot.position.x, y), Vector2(plot.end.x, y), Color(1, 1, 1, 0.27))
+	var last_y := INF
+	for h in grid_heights():
+		var y := _height_y(h)
+		if h % 6 != 0:
+			draw_line(Vector2(plot.position.x, y), Vector2(plot.end.x, y), Color(1, 1, 1, 0.14))
+		if last_y - y >= 12:
+			draw_string(font, Vector2(0, y + 4), str(h), HORIZONTAL_ALIGNMENT_RIGHT, plot.position.x - 8, 13)
+			last_y = y
 
 
 # 地形・水面・守り・崖を同じ座標で重ねて描く。
@@ -728,7 +927,6 @@ func _draw() -> void:
 	_end_label.text = str(path[-1]) if not path.is_empty() else ""
 	var values := heights()
 	var cliffs := _steep_indices(values)
-	var maximum := _drag_range.y if _dragging else _scale(values).y
 	var caption := _caption() + "　幅 %d（Shift＋ホイール）" % band_width
 	if grip != "draw": caption += "　半径 %d（ホイール）" % radius
 	if grip == "range": caption += "　横に引いて範囲を選択・範囲内で上下に移動"
@@ -736,38 +934,48 @@ func _draw() -> void:
 	draw_string(font, Vector2(4, 53), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
 	draw_string(font, Vector2(0, 53), "登れない段差 %d か所" % cliffs.size(), HORIZONTAL_ALIGNMENT_RIGHT, plot.end.x, 16)
 	draw_rect(plot, Color(0.075, 0.09, 0.11))
-	_draw_scale(plot, maximum, font)
+	_draw_scale(plot, font)
 	if path.is_empty():
 		return
-	var column_width := plot.size.x / path.size()
-	var unit_height := plot.size.y / maximum
-	for k in path.size():
+	var column_width := plot.size.x * _zoom_x / path.size()
+	var origin := plot.position.x - _first_visible(path.size()) * column_width
+	var shown := _visible_span(path.size())
+	for k in range(shown.x, shown.y + 1):
 		var c := path[k]
-		var x := plot.position.x + k * column_width
-		var top := maxf(plot.position.y, plot.end.y - values[k] * unit_height)
+		var edge := origin + k * column_width
+		var x := maxf(plot.position.x, edge)
+		var width := minf(plot.end.x, edge + column_width) - x
+		var top := clampf(_height_y(values[k]), plot.position.y, plot.end.y)
 		if editor.is_masked(c):
-			draw_rect(Rect2(x, plot.position.y, column_width, plot.size.y), Color(0.35, 0.57, 1, 0.25))
+			draw_rect(Rect2(x, plot.position.y, width, plot.size.y), Color(0.35, 0.57, 1, 0.25))
 		var terrain: Dictionary = editor.map.terrain_def(c)
 		var color := Color(String(terrain.get("color", "#808080")))
-		draw_rect(Rect2(x, top, column_width, plot.end.y - top), color)
-		if not terrain.get("passable", true):
-			draw_rect(Rect2(x, maxf(plot.position.y, top - 4), column_width, 4), Color(color, 0.55))
+		draw_rect(Rect2(x, top, width, plot.end.y - top), color)
+		if not terrain.get("passable", true) and values[k] >= _vertical.x:
+			draw_rect(Rect2(x, maxf(plot.position.y, top - 4), width, 4), Color(color, 0.55))
+		if edge >= plot.position.x:
+			draw_line(Vector2(edge, plot.position.y), Vector2(edge, plot.end.y), Color(1, 1, 1, 0.10))
+		var middle := edge + column_width * 0.5
+		if k % 5 == 0 and middle >= plot.position.x and middle <= plot.end.x:
+			draw_string(font, Vector2(middle - 16, plot.end.y + 14), str(k), HORIZONTAL_ALIGNMENT_CENTER, 32, 12)
 	var center := _preview_center()
 	if center >= 0:
 		var weights := _profile(path.size(), center, 1.0)
-		for k in weights.size():
+		for k in range(shown.x, shown.y + 1):
 			if weights[k] <= 0.0: continue
-			var column := Rect2(plot.position.x + k * column_width, plot.position.y, column_width, plot.size.y)
-			draw_rect(column, Color(0.28, 0.91, 0.85, 0.08 + 0.18 * weights[k]))
+			var column := Rect2(origin + k * column_width, plot.position.y, column_width, plot.size.y)
+			draw_rect(column.intersection(plot), Color(0.28, 0.91, 0.85, 0.08 + 0.18 * weights[k]))
 		if grip == "range" and _selected.x >= 0:
-			var chosen := Rect2(plot.position.x + _selected.x * column_width, plot.position.y, (_selected.y - _selected.x + 1) * column_width, plot.size.y)
-			draw_rect(chosen, Color(0.28, 0.91, 0.85), false, 2.0)
+			var chosen := Rect2(origin + _selected.x * column_width, plot.position.y, (_selected.y - _selected.x + 1) * column_width, plot.size.y)
+			if chosen.intersects(plot): draw_rect(chosen.intersection(plot), Color(0.28, 0.91, 0.85), false, 2.0)
 	for k in cliffs:
-		var x := plot.position.x + (k + 1) * column_width
-		var y0 := maxf(plot.position.y, plot.end.y - values[k] * unit_height)
-		var y1 := maxf(plot.position.y, plot.end.y - values[k + 1] * unit_height)
+		var x := origin + (k + 1) * column_width
+		if x < plot.position.x or x > plot.end.x: continue
+		var y0 := clampf(_height_y(values[k]), plot.position.y, plot.end.y)
+		var y1 := clampf(_height_y(values[k + 1]), plot.position.y, plot.end.y)
 		draw_line(Vector2(x, y0), Vector2(x, y1), Color.RED, 2)
 	var marker := path.find(editor._hover)
-	if marker >= 0:
-		var x := plot.position.x + (marker + 0.5) * column_width
+	if marker >= shown.x and marker <= shown.y:
+		var x := origin + (marker + 0.5) * column_width
+		if x < plot.position.x or x > plot.end.x: return
 		draw_line(Vector2(x, plot.position.y), Vector2(x, plot.end.y), Color.WHITE)
