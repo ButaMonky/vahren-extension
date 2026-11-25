@@ -246,6 +246,11 @@ func _paint_to(pos: Vector2) -> void:
 		_last_point = next
 
 
+# 地図の道具と断面の窓が同時に編集履歴を書かないよう、描いている間だけ知らせる。
+func is_dragging() -> bool:
+	return _dragging
+
+
 # ドラッグを閉じて、それまでの変更をまとめて履歴に残す。
 func finish_drag() -> void:
 	if _dragging:

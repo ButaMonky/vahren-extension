@@ -1196,7 +1196,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		var focus := get_viewport().gui_get_focus_owner()
 		if focus is LineEdit or focus is TextEdit:
 			return
-		if tools[tool_i].handle_key(k):
+		# 断面の一筆を記録中は、地図の道具が別の編集を始めるキーを受け取らない。
+		if not _section.is_dragging() and tools[tool_i].handle_key(k):
 			return
 		if _painting:
 			return

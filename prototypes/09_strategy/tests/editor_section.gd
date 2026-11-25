@@ -33,6 +33,10 @@ func _initialize() -> void:
 	ed = load("res://scenes/editor.tscn").instantiate()
 	root.add_child(ed)
 	await settle()
+	root.mode = Window.MODE_WINDOWED
+	root.size = Vector2i(1920, 1080)
+	await settle()
+	check("実際の描画領域が1920×1080", root.get_texture().get_size(), Vector2(1920, 1080))
 	var mouse_before := root.get_mouse_position()
 	ed.set_mode("height")
 	await settle()
@@ -67,6 +71,8 @@ func run_tests() -> void:
 	test_profile()
 	await test_drag()
 	await test_lock_and_line()
+	await test_drag_with_tool_key()
+	await test_profile_drawing()
 
 
 func row(y: int) -> void:
@@ -272,3 +278,69 @@ func test_lock_and_line() -> void:
 	check("終点を選んでも地図を塗らない", ed.map.heights == before, true)
 	check("線を引く二回のクリックは地図の編集履歴を増やさない", ed.history.undo_count(), count)
 	await RenderingServer.frame_post_draw
+
+# 一筆の途中に地図の道具のキーを押しても、断面の履歴を一件として戻せる。
+func test_drag_with_tool_key() -> void:
+	ed._open_dict(ed.BattleMap.blank_dict(30, 20))
+	for i in ed.tools.size():
+		if ed.tools[i].key == KEY_C:
+			ed._select_tool(i)
+			break
+	await settle()
+	row(5)
+	var before: PackedInt32Array = ed.map.heights.duplicate()
+	var at: Vector2 = section.get_global_transform_with_canvas() * section.point_of(6, 13)
+	await move_pointer(at)
+	send_button(at, true)
+	var key := InputEventKey.new()
+	key.keycode = KEY_DELETE
+	key.pressed = true
+	root.push_input(key, true)
+	send_button(at, false)
+	await settle()
+	check("選択の削除キーを押しても断面の高さを描ける", ed.map.h_at(Vector2i(6, 5)), 13)
+	check("削除キーで断面の記録を失わない", [ed.history.undo_count(), ed.history.undo_label()], [1, "断面で描く"])
+	ed.undo()
+	check("削除キーを挟んだ一筆を一回で戻す", ed.map.heights == before, true)
+
+
+# 描画後の画像は実ピクセル、部品の座標は画面の基準寸法なので倍率を合わせる。
+func sample_at(img: Image, local: Vector2) -> Color:
+	var viewport_pos: Vector2 = section.get_global_transform_with_canvas() * local
+	var pixel := Vector2i(viewport_pos * Vector2(img.get_size()) / root.get_visible_rect().size)
+	return img.get_pixelv(pixel)
+
+
+# 地形と通行不可の帯・段差・守り・カーソルを、描画された画像で識別する。
+func test_profile_drawing() -> void:
+	ed._open_dict(ed.BattleMap.blank_dict(30, 20))
+	row(5)
+	ed.set_cell(Vector2i(8, 5), "water", 8, -1)
+	ed.set_cell(Vector2i(10, 5), "", 30, -1)
+	ed.flush()
+	var mask: Array[Vector2i] = [Vector2i(12, 5)]
+	ed.mask_set(mask, true)
+	ed.camera.position = ed.to_screen(12.5, 5.5, 4)
+	ed.camera.force_update_scroll()
+	await move_pointer(map_pixel(Vector2i(14, 5)))
+	await RenderingServer.frame_post_draw
+	var img: Image = root.get_texture().get_image()
+	var grass := sample_at(img, section.point_of(7, 2))
+	var water := sample_at(img, section.point_of(8, 2))
+	check("断面の地面を草地の色で塗る", grass.to_html(false), Color(ed.data.terrains.grass.color).to_html(false))
+	check("断面の水を水地形の色で塗る", water.to_html(false), Color(ed.data.terrains.water.color).to_html(false))
+	var band := sample_at(img, section.point_of(8, 8) + Vector2.UP * 2)
+	var empty := sample_at(img, section.point_of(7, 8) + Vector2.UP * 2)
+	check("通れない水の上には、水色の薄い帯がある", band.b > empty.b + 0.1 and band.b < water.b, true)
+	var mask_color := sample_at(img, section.point_of(12, 17))
+	var clear_color := sample_at(img, section.point_of(13, 17))
+	check("守った列の地面より上を薄い青にする", mask_color.b > clear_color.b + 0.1 and mask_color.b > mask_color.r, true)
+	var edge: Vector2 = (section.point_of(9, 16) + section.point_of(10, 16)) / 2.0
+	var edge_color := sample_at(img, edge)
+	check("登れない段差の境目が赤く描かれる", edge_color.r > 0.85 and edge_color.g < 0.15 and edge_color.b < 0.15, true)
+	var mark: Vector2 = section.point_of(14, 17)
+	var white := false
+	for dx in [-1.0, 0.0, 1.0]:
+		var color := sample_at(img, mark + Vector2.RIGHT * dx)
+		white = white or (color.r > 0.9 and color.g > 0.9 and color.b > 0.9)
+	check("マウスの真下のマスに白い縦線を描く", white, true)
