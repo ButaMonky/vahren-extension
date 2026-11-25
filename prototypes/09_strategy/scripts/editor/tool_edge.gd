@@ -29,7 +29,7 @@ func build_options(box: VBoxContainer) -> void:
 
 
 func apply(cells: Array[Vector2i]) -> void:
-	for c in cells:
+	for c in editor.symmetry_cells(cells):
 		editor.set_cell(c, "", -1, value)
 
 

@@ -4,6 +4,7 @@
 extends "res://scripts/editor/shape_tool.gd"
 
 var mode := 0            # 0 守る 1 外す
+var _mask_stroke := {}
 var min_h := 20          # 条件「高さ □ 以上を守る」
 var max_h := 6           # 条件「高さ □ 以下を守る」
 var terrain_id := ""     # 条件「この地形を守る」
@@ -78,8 +79,30 @@ func status_text() -> String:
 	return "守っているマス %d" % editor.mask_count()
 
 
+# 対称を使った一筆については、実際に変えたマスだけを記録する。
+func begin_stroke(c: Vector2i) -> void:
+	super(c)
+	_mask_stroke.clear()
+
+
+# 同じマスを二度通っても、押した時の守りを一度だけ覚える。
 func apply(cells: Array[Vector2i]) -> void:
-	editor.mask_set(cells, mode == 0)
+	var sites: Array[Vector2i] = editor.symmetry_cells(cells)
+	var protect := mode == 0
+	if editor.symmetry_mode != "none" and editor._painting:
+		for c in sites:
+			if editor.is_masked(c) != protect: _mask_stroke[c] = true
+	editor.mask_set(sites, protect)
+
+
+# 元から守られていた場所はそのままに、鏡像と元を一緒に取り消せるようにする。
+func end_stroke() -> void:
+	super()
+	if _mask_stroke.is_empty(): return
+	var sites: Array[Vector2i] = []
+	sites.assign(_mask_stroke.keys())
+	editor.history.push("守りを対称に描く", editor.mask_set.bind(sites, mode != 0), editor.mask_set.bind(sites, mode == 0))
+	_mask_stroke.clear()
 
 
 func protect_height(lo: int, hi: int) -> void:

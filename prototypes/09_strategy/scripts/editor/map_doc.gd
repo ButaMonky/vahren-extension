@@ -23,6 +23,7 @@ var section_mode := "row"
 var section_locked := false
 var section_row := 0
 var section_col := 0
+var symmetry_pivot := Vector2(-1, -1)
 var line_a := Vector2i(-1, -1)
 var line_b := Vector2i(-1, -1)
 var picking_endpoint := false
@@ -67,6 +68,7 @@ func capture(ed) -> void:
 	section_locked = section.locked
 	section_row = section._row
 	section_col = section._col
+	symmetry_pivot = ed.symmetry_center
 	line_a = section.line_a
 	line_b = section.line_b
 	picking_endpoint = section._picking
@@ -99,6 +101,7 @@ func restore(ed) -> void:
 
 # 範囲・断面とその操作部品・台本の位置を、このタブの値に揃える。新規タブでは初期値になる。
 func restore_selection(ed) -> void:
+	if symmetry_pivot.x >= 0: ed.symmetry_center = symmetry_pivot
 	ed.mask_enabled = mask_enabled
 	ed.tools[ed._tool_numbers["tool_select"]].rect = selection
 	var section = ed._section

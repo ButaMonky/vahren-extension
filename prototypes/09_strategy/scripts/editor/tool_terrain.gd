@@ -83,7 +83,7 @@ func _show_category(index: int) -> void:
 
 # 選択した地形の台本を下書きし、検査を通ったときだけ履歴に加える。
 func apply(cells: Array[Vector2i]) -> void:
-	for c in cells:
+	for c in editor.symmetry_cells(cells):
 		editor.set_cell(c, current, -1, -1)
 
 

@@ -43,11 +43,12 @@ static func blend(mode: String, cur: int, target: float, amount: float) -> float
 
 
 # 対象マスだけの新しい高さを返す。元の地図はそのままなので、下見にも使える。
-static func compute(map, kind: String, a: Vector2i, b: Vector2i, radius: int, base_h: int, height: int, curve, mode: String, visible_bounds: Rect2i = WHOLE_MAP) -> Dictionary:
+static func compute(map, kind: String, a: Vector2i, b: Vector2i, radius: int, base_h: int, height: int, curve, mode: String, visible_bounds: Rect2i = WHOLE_MAP, mirror: Callable = Callable()) -> Dictionary:
 	var result := {}
+	var amounts := {}
 	radius = maxi(1, radius)
 	var bounds := Rect2i(0, 0, map.width, map.height)
-	if visible_bounds != WHOLE_MAP:
+	if visible_bounds != WHOLE_MAP and not mirror.is_valid():
 		bounds = bounds.intersection(visible_bounds)
 	var delta := b - a
 	var half_width := 0.0
@@ -85,6 +86,16 @@ static func compute(map, kind: String, a: Vector2i, b: Vector2i, radius: int, ba
 			if d > 1.0:
 				continue
 			var amount: float = height * curve.sample(d)
+			if mirror.is_valid():
+				amounts[c] = amount
+				continue
 			var h := blend(mode, map.h_at(c), base_h + amount, amount)
 			result[c] = clampi(roundi(h), 0, 255)
+	if mirror.is_valid():
+		# 同じカーブでも、足す・高い方・低い方は映した先の元の高さと混ぜる。
+		var sources: Dictionary = mirror.call(amounts.keys())
+		for dest: Vector2i in sources:
+			if visible_bounds != WHOLE_MAP and not visible_bounds.has_point(dest): continue
+			var amount: float = amounts[sources[dest]]
+			result[dest] = clampi(roundi(blend(mode, map.h_at(dest), base_h + amount, amount)), 0, 255)
 	return result
