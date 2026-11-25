@@ -70,6 +70,7 @@ var _tool_numbers := {}             # スクリプト名 → 従来の道具番�
 var _folded := {}                    # 区画名 → 折りたたんでいるか
 var brush := 1                      # ブラシの半径（0 = 1マス）
 var zoom_i := 1
+var clipboard := preload("clipboard.gd").new()
 var docs: Array[MapDoc] = []
 var doc_i := -1
 var _map_tabs: TabBar
@@ -176,6 +177,9 @@ class BrushOverlay extends Node2D:
 			return
 		e.draw_overlays(self)
 		e.draw_markers(self)
+		if e.selection_tool().pasting:
+			e.selection_tool().draw_paste_preview(self)
+			return
 		e.tools[e.tool_i].draw_preview(self)
 		if e._hover.x < 0 or not e.tools[e.tool_i].uses_brush() or e.tools[e.tool_i].uses_shape():
 			return
@@ -849,7 +853,22 @@ func begin_edit() -> void:
 	_stroke_meta_changed = false
 
 
+# どの道具からでも共通の選択範囲と貼り付けを使う。
+func selection_tool():
+	return tools[_tool_numbers["tool_select"]]
+
+
+# 指定したマスを左上にして、写した層を一件の履歴として貼る。
+func paste_at(cell: Vector2i, options: Dictionary) -> int:
+	return selection_tool().paste_at(cell, options)
+
+
 func _begin_stroke() -> void:
+	var selection = selection_tool()
+	if selection.pasting:
+		paste_at(_hover, {})
+		selection.set_pasting(false)
+		return
 	if _section.is_visible_in_tree() and _section.pick_endpoint(_hover):
 		return
 	_section.finish_drag()
@@ -873,6 +892,8 @@ func _apply_tool() -> void:
 
 
 func _end_stroke() -> void:
+	if not _painting:
+		return
 	tools[tool_i].end_stroke()
 	_painting = false
 	end_edit()
@@ -1375,6 +1396,9 @@ func _update_status() -> void:
 	var ts: String = tools[tool_i].status_text()
 	if ts != "":
 		s = ts + "　｜　" + s
+	if selection_tool().pasting:
+		_status.text = s + "\n[左クリック] 貼り付け　[R] 右回転　[H/V] 左右・上下反転　[ホイール] 高さ±1　[Shift+ホイール] 高さ±6　[Esc] やめる"
+		return
 	_status.text = s + "\n" + tools[tool_i].hint + "　[中ドラッグ/WASD] 動かす　[ホイール] 拡大　[ / ] ブラシ　Ctrl+Z 元に戻す　Ctrl+Y やり直し　Ctrl+S 保存"
 
 
@@ -1407,6 +1431,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if focus is LineEdit or focus is TextEdit:
 			return
 		# 断面の一筆を記録中は、地図の道具が別の編集を始めるキーを受け取らない。
+		if not _section.is_dragging() and selection_tool().handle_clip_key(k):
+			return
 		if not _section.is_dragging() and tools[tool_i].handle_key(k):
 			return
 		if _painting:
@@ -1452,6 +1478,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mb := event as InputEventMouseButton
 		if _bottom_dock.is_visible_in_tree() and _bottom_dock.get_global_rect().has_point(mb.position):
 			return
+		var selection = selection_tool()
+		if selection.pasting and mb.pressed:
+			if mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+				var direction := 1 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else -1
+				selection.set_offset(selection.offset + direction * (6 if mb.shift_pressed else 1))
+				return
+			if mb.button_index == MOUSE_BUTTON_RIGHT:
+				selection.set_pasting(false)
+				return
 		match mb.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
 				if mb.pressed:
@@ -1549,9 +1584,13 @@ func _build_tool_options() -> void:
 		_options.remove_child(child)
 		child.queue_free()
 	var tool = tools[tool_i]
-	_brush_label.visible = tool.uses_brush()
+	var selection = selection_tool()
+	_brush_label.visible = tool.uses_brush() and not selection.pasting
 	_brush_slider.visible = _brush_label.visible
-	tool.build_quick(_quick_bar)
+	if selection.pasting:
+		selection.build_paste_quick(_quick_bar)
+	else:
+		tool.build_quick(_quick_bar)
 	for section in tool.sections():
 		var fold := FoldableContainer.new()
 		fold.title = section[0]

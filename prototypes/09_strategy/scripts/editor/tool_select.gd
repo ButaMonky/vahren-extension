@@ -6,9 +6,18 @@ var anchor := Vector2i.ZERO
 var dragging := false
 var moving := false
 var pasting := false
-var clip_size := Vector2i.ZERO
-var tiles := {}
-var objects: Array = []
+# 既存の選択道具からもエディターで共有している写しを参照する。
+var clip_size: Vector2i:
+	get: return editor.clipboard.size
+var tiles: Dictionary:
+	get: return editor.clipboard.tiles
+var objects: Array:
+	get: return editor.clipboard.objects
+const LAYER_NAMES := ["地形", "高さ", "岸の形", "物"]
+const MIX_KEYS := ["replace", "add", "max", "min"]
+var mix := "replace"
+var offset_label: Label
+var flat_height := 0
 var layers := [true,true,true,true]
 var shift_height := false
 var offset := 0
@@ -19,7 +28,7 @@ var summary: Label
 func _init() -> void:
 	title = "範囲を選ぶ"
 	key = KEY_C
-	hint = "左ドラッグ 選択　Ctrl+C コピー　Ctrl+X 切り取り　Ctrl+V 貼付　R 回転・F 左右・V 上下　Delete 物を消す"
+	hint = "左ドラッグ 選択　Ctrl+C コピー　Ctrl+X 切り取り　Ctrl+V 貼付　R 回転・H 左右・V 上下　Delete 物を消す"
 
 # 地図を替えたときに選択を解除する。
 func reset_selection() -> void:
@@ -46,8 +55,6 @@ func uses_shape() -> bool:
 func begin_stroke(c: Vector2i) -> void:
 	if moving:
 		_move_to(c)
-	elif pasting:
-		_paste(c)
 	else:
 		anchor = c
 		rect = Rect2i(c,Vector2i.ONE)
@@ -72,6 +79,7 @@ func end_stroke() -> void:
 
 # 選択範囲の端と寸法を示す。
 func status_text() -> String:
+	if pasting: return "貼り付け　高さのずらし %+d　クリックで確定・Escで取消" % _active_offset()
 	if moving: return "移動先の範囲の左上マスをクリック　Escで取消"
 	if not rect.has_area(): return ""
 	return "選択 %s〜%s　%d×%d マス" % [rect.position,rect.end-Vector2i.ONE,rect.size.x,rect.size.y]
@@ -85,22 +93,19 @@ func build_options(box: VBoxContainer) -> void:
 	box.add_child(editor._button("選んだ範囲をまとめて移動",_start_move))
 	summary = editor.make_label(_summary())
 	box.add_child(summary)
-	for i in layers.size():
-		var check := CheckBox.new()
-		check.text = ["地形","高さ","岸","物"][i]
-		check.button_pressed = layers[i]
-		check.toggled.connect(func(on: bool): layers[i] = on)
-		box.add_child(check)
-	var choice := OptionButton.new()
-	choice.add_item("そのまま（コピーした高さ）")
-	choice.add_item("ずらす（そのまま＋数値）")
-	choice.select(int(shift_height))
-	choice.item_selected.connect(func(i: int): shift_height = i == 1)
-	box.add_child(choice)
-	var spin: SpinBox = editor._spin(-255,255,offset)
-	spin.value_changed.connect(func(v: float): offset = int(v))
-	box.add_child(spin)
-	flat = editor._spin(0,255,0)
+	if not pasting:
+		_add_layer_checks(box)
+		var choice := OptionButton.new()
+		choice.add_item("そのまま（コピーした高さ）")
+		choice.add_item("ずらす（そのまま＋数値）")
+		choice.select(int(shift_height))
+		choice.item_selected.connect(func(i: int): shift_height = i == 1)
+		box.add_child(choice)
+		var spin: SpinBox = editor._spin(-255,255,offset)
+		spin.value_changed.connect(func(v: float): offset = int(v))
+		box.add_child(spin)
+	flat = editor._spin(0,255,flat_height)
+	flat.value_changed.connect(func(v: float): flat_height = int(v))
 	box.add_child(flat)
 	box.add_child(editor._button("選んだ範囲を平らに（高さ N）",_flatten))
 
@@ -112,110 +117,246 @@ func _flatten() -> void:
 			editor.set_cell(Vector2i(x,y),"",int(flat.value),-1)
 	editor.end_edit()
 
-# 基準マスが範囲内の物だけを取り除く。
-func _erase(r: Rect2i) -> void:
+# 右の設定と貼り付け中の上の帯で同じ対象を切り替える。
+func _add_layer_checks(box: Container) -> void:
+	for i in layers.size():
+		var check := CheckBox.new()
+		check.text = LAYER_NAMES[i]
+		check.button_pressed = layers[i]
+		check.focus_mode = Control.FOCUS_NONE
+		check.toggled.connect(func(on: bool): layers[i] = on)
+		box.add_child(check)
+
+
+# 貼り付け中に使う対象・高さの混ぜ方と、ホイールによる補正を示す。
+func build_paste_quick(bar: HBoxContainer) -> void:
+	_add_layer_checks(bar)
+	var choice := OptionButton.new()
+	for caption in ["置き換え", "足す", "高い方", "低い方"]:
+		choice.add_item(caption)
+	choice.select(MIX_KEYS.find(mix))
+	choice.item_selected.connect(func(i: int): mix = MIX_KEYS[i])
+	bar.add_child(choice)
+	offset_label = editor.make_label("ずらし %+d" % _active_offset())
+	bar.add_child(offset_label)
+
+
+# 選んだ補正方法で実際に加える高さを返す。
+func _active_offset() -> int:
+	return offset if shift_height else 0
+
+
+# ホイールを回した瞬間に補正を有効にして表示にも反映する。
+func set_offset(value: int) -> void:
+	offset = clampi(value, -255, 255)
+	shift_height = true
+	if is_instance_valid(offset_label):
+		offset_label.text = "ずらし %+d" % offset
+
+
+# 地図タブや道具にかかわらず共通の貼り付け操作へ出入りする。
+func set_pasting(on: bool) -> void:
+	if pasting == on: return
+	pasting = on
+	moving = false
+	if on and not shift_height: offset = 0
+	editor._build_tool_options()
+
+
+# 対象の占有マスすべてが範囲内で、かつ書き換えられることを確認する。
+func _editable(cells: Array[Vector2i], area: Rect2i) -> bool:
+	for cell in cells:
+		if not area.has_point(cell) or (editor.mask_enabled and editor.is_masked(cell)):
+			return false
+	return not cells.is_empty()
+
+
+# Delete は基準マスで選ぶ。切り取りは占有マスがすべて範囲に入り、守られていない物を選ぶ。
+func _erase(r: Rect2i, cutting := false) -> void:
+	var area := r.intersection(Rect2i(0, 0, editor.map.width, editor.map.height))
 	var changed: Array[Vector2i] = []
-	for i in range(editor.map.objects.size()-1,-1,-1):
+	for i in range(editor.map.objects.size() - 1, -1, -1):
 		var ob: Dictionary = editor.map.objects[i]
-		if r.has_point(Vector2i(ob.x,ob.y)):
-			changed.append_array(editor.map.object_cells(ob))
+		var cells: Array[Vector2i] = editor.map.object_cells(ob)
+		if area.has_point(Vector2i(ob.x, ob.y)) and (not cutting or _editable(cells, area)):
+			changed.append_array(cells)
 			editor.map.objects.remove_at(i)
 	if not changed.is_empty():
 		editor._after_objects(changed)
 
-# 選択をエディター内のクリップボードに写す。
+
+# 範囲の写しと右側の寸法表示を更新する。
 func _copy() -> void:
-	clip_size = rect.size
-	tiles.clear()
-	objects.clear()
-	for y in rect.size.y:
-		for x in rect.size.x:
-			var p := Vector2i(x,y)
-			var i: int = editor.map.idx(rect.position+p)
-			tiles[p] = [editor.map.terrain[i],editor.map.heights[i],editor.map.edge[i]]
+	editor.clipboard.copy(editor.map, rect)
+	_refresh_summary()
+
+
+# ほかの道具を使っているときは、右側に寸法表示がなくても写せる。
+func _refresh_summary() -> void:
+	if is_instance_valid(summary):
+		summary.text = _summary()
+
+
+# 写してから地面を埋め、物を取り除くまでを一件にまとめる。
+func _cut() -> void:
+	var height: int = editor.clipboard.min_height
+	var terrain := ""
+	if editor._tool_numbers.has("tool_height"):
+		height = editor.tools[editor._tool_numbers.tool_height]._flat_h
+	if editor._tool_numbers.has("tool_terrain"):
+		terrain = editor.tools[editor._tool_numbers.tool_terrain].current
+	editor.begin_edit()
+	for p in tiles:
+		editor.set_cell(rect.position + p, terrain, height, -1)
+	_erase(rect, true)
+	editor.end_edit("切り取り")
+
+
+# 地面を混ぜた後に補正を加え、地図が持てる高さに収める。
+func _mixed_height(target: int, source: int, method: String, adjustment: int) -> int:
+	var h := source
+	match method:
+		"add": h = target + source - int(editor.clipboard.min_height)
+		"max": h = maxi(target, source)
+		"min": h = mini(target, source)
+	return clampi(h + adjustment, 0, 255)
+
+
+# どのマスの積み重なりが本当に変わったか、順序も含めて比較する。
+func _remember_object(stacks: Dictionary, cells: Array[Vector2i], ob: Dictionary) -> void:
+	var value := ob.duplicate()
+	value.erase("base")
+	value.erase("def")
+	for cell in cells:
+		if not stacks.has(cell): stacks[cell] = []
+		stacks[cell].append(value)
+
+
+# 元の並び順で写した物を置き、範囲の外へまたがる物や守られた物は残す。
+func _paste_objects(at: Vector2i, area: Rect2i, changed: Dictionary) -> void:
+	var keep: Array = []
+	var occupied := {}
+	var before := {}
+	var after := {}
 	for ob in editor.map.objects:
-		var pos := Vector2i(ob.x, ob.y)
-		if rect.has_point(pos):
-			var item: Dictionary = ob.duplicate()
-			item.erase("def")
-			item.erase("base")
-			item.pos = pos-rect.position
-			objects.append(item)
-	summary.text = _summary()
+		var cells: Array[Vector2i] = editor.map.object_cells(ob)
+		if area.has_point(Vector2i(ob.x, ob.y)) and _editable(cells, area):
+			_remember_object(before, cells, ob)
+		else:
+			keep.append(ob)
+			for c in cells: occupied[c] = true
+	var skipped := 0
+	var repeated := {}
+	for item in objects:
+		if not editor.map.object_defs.has(item.id):
+			skipped += 1
+			continue
+		var origin: Vector2i = at + item.pos
+		var ob: Dictionary = item.duplicate()
+		ob.erase("pos")
+		ob.erase("directional")
+		ob.x = origin.x
+		ob.y = origin.y
+		ob.def = editor.map.object_defs[ob.id]
+		ob.base = 0
+		var cells: Array[Vector2i] = editor.map.object_cells(ob)
+		var key_at_height := [origin, ob.id, editor.map.object_height(ob)]
+		var overlaps := cells.any(func(c: Vector2i) -> bool: return occupied.has(c))
+		if not area.has_point(origin) or not _editable(cells, area) or overlaps or repeated.has(key_at_height):
+			skipped += 1
+			continue
+		keep.append(ob)
+		repeated[key_at_height] = true
+		if not editor.map.obj_props(ob).get("walkable", false):
+			for c in cells: occupied[c] = true
+		_remember_object(after, cells, ob)
+	if skipped > 0: editor._message("置けずに飛ばした物：%d 個" % skipped)
+	var affected: Array[Vector2i] = []
+	var sites := before.duplicate()
+	sites.merge(after)
+	for c in sites:
+		if before.get(c, []) != after.get(c, []):
+			affected.append(c)
+			changed[editor.map.idx(c)] = true
+	if not affected.is_empty():
+		editor.map.objects.assign(keep)
+		editor._after_objects(affected)
 
-# ストロークの記録に含めて、選択した層を書き込む。
-func _paste(at: Vector2i) -> void:
-	for p in tiles:
-		var cell: Array = tiles[p]
-		editor.set_cell(at+p,cell[0] if layers[0] else "",clampi(cell[1]+(offset if shift_height else 0),0,255) if layers[1] else -1,cell[2] if layers[2] else -1)
-	if layers[3]:
-		_erase(Rect2i(at,clip_size))
-		var skipped := 0
-		for ob in objects:
-			if not editor.map.object_defs.has(ob.id) or not editor.place_object(ob.id,at+ob.pos,ob.h,ob.dir):
-				skipped += 1
-				continue
-			var placed: Dictionary = editor.map.objects.back()
-			for field in ["dx","dy","team"]:
-				if ob.has(field): placed[field] = ob[field]
-		editor._message("置けずに飛ばした物：%d 個" % skipped)
 
-# 一つの相対座標を回転・反転する。
-func _position(p: Vector2i, k: int) -> Vector2i:
-	match k:
-		KEY_R: return Vector2i(clip_size.y-1-p.y,p.x)
-		KEY_F: return Vector2i(clip_size.x-1-p.x,p.y)
-	return Vector2i(p.x,clip_size.y-1-p.y)
+# 指定を省いた層は画面の設定を使い、地面と物の変更を一件だけ記録する。
+func paste_at(at: Vector2i, options: Dictionary) -> int:
+	var area := Rect2i(at, clip_size).intersection(Rect2i(0, 0, editor.map.width, editor.map.height))
+	if not area.has_area(): return 0
+	var use_terrain: bool = options.get("terrain", layers[0])
+	var use_height: bool = options.get("height", layers[1])
+	var use_edge: bool = options.get("edge", layers[2])
+	var method: String = options.get("mix", mix)
+	var adjustment: int = options.get("offset", _active_offset())
+	editor.begin_edit()
+	for y in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
+			var c := Vector2i(x, y)
+			var tile: Array = tiles[c - at]
+			var height := _mixed_height(editor.map.h_at(c), tile[1], method, adjustment) if use_height else -1
+			editor.set_cell(c, tile[0] if use_terrain else "", height, tile[2] if use_edge else -1)
+	var changed: Dictionary = editor._stroke.duplicate()
+	if options.get("objects", layers[3]):
+		_paste_objects(at, area, changed)
+	editor.end_edit("貼り付け")
+	return changed.size()
 
-# マス、物の基準位置と向きを同時に変換する。
-func _transform(k: int) -> void:
-	var moved := {}
-	for p in tiles:
-		moved[_position(p,k)] = tiles[p]
-	tiles = moved
-	for ob in objects:
-		ob.pos = _position(ob.pos,k)
-		if k == KEY_R: ob.dir = (ob.dir+1)%4
-		elif k == KEY_F: ob.dir = posmod(2-ob.dir,4)
-		else: ob.dir = posmod(-ob.dir,4)
-	if k == KEY_R: clip_size = Vector2i(clip_size.y,clip_size.x)
-	summary.text = _summary()
 
-# 選択・貼り付けのキーボード操作。
-func handle_key(event: InputEventKey) -> bool:
-	var k := event.keycode
+# 全道具で共通のコピー・切り取り・貼り付けと下見の操作。
+func handle_clip_key(event: InputEventKey) -> bool:
 	if editor._painting: return false
-	if moving:
-		if k == KEY_ESCAPE: moving = false
-		return k == KEY_ESCAPE or event.ctrl_pressed
-	if event.ctrl_pressed and k == KEY_V:
-		pasting = not tiles.is_empty()
-		if not pasting: editor._message("コピーしたものがありません")
-	elif event.ctrl_pressed and k in [KEY_C,KEY_X]:
-		if rect.has_area():
-			_copy()
-			if k == KEY_X:
-				editor.begin_edit()
-				_erase(rect)
-				editor.end_edit()
-	elif event.ctrl_pressed: return false
-	elif k == KEY_ESCAPE:
-		if pasting: pasting = false
-		else: reset_selection()
-	elif k == KEY_DELETE:
-		editor.begin_edit()
-		_erase(rect)
-		editor.end_edit()
-	elif pasting and k in [KEY_R,KEY_F,KEY_V]: _transform(k)
-	else: return false
+	var k := event.keycode
+	if event.ctrl_pressed:
+		match k:
+			KEY_C, KEY_X:
+				if rect.has_area():
+					set_pasting(false)
+					_copy()
+					if k == KEY_X: _cut()
+				return true
+			KEY_V:
+				if not tiles.is_empty(): set_pasting(true)
+				return true
+		return false
+	if not pasting: return false
+	match k:
+		KEY_ESCAPE: set_pasting(false)
+		KEY_R: editor.clipboard = editor.clipboard.rotated(1)
+		KEY_H, KEY_F: editor.clipboard = editor.clipboard.flipped(true, false)
+		KEY_V: editor.clipboard = editor.clipboard.flipped(false, true)
+		_: return false
+	_refresh_summary()
 	return true
 
-# 右クリックで貼り付けを終了。
+
+# 移動をやめるキーと、範囲の物を消すキー。
+func handle_key(event: InputEventKey) -> bool:
+	if editor._painting: return false
+	if moving:
+		if event.keycode == KEY_ESCAPE: moving = false
+		return event.keycode == KEY_ESCAPE or event.ctrl_pressed
+	if event.ctrl_pressed: return false
+	match event.keycode:
+		KEY_ESCAPE: reset_selection()
+		KEY_DELETE:
+			editor.begin_edit()
+			_erase(rect)
+			editor.end_edit()
+		_: return false
+	return true
+
+
+# 右クリックで移動・貼り付けを終了する。
 func pick(_c: Vector2i) -> void:
 	moving = false
-	pasting = false
+	set_pasting(false)
 
-# 選択枠と貼り付け先の印を描く。
+
+# 範囲を選ぶ・移動する間は、元と行き先を描き分ける。
 func draw_preview(node: Node2D) -> void:
 	if rect.has_area():
 		editor.draw_ground_rect(node,rect,Color(0.4,0.8,1),Color(0.4,0.8,1,0.12))
@@ -224,21 +365,29 @@ func draw_preview(node: Node2D) -> void:
 		var bounds := Rect2i(0,0,editor.map.width,editor.map.height)
 		var color := Color.GOLD if bounds.encloses(destination) else Color.SALMON
 		editor.draw_ground_rect(node,destination.intersection(bounds),color,Color(color,0.17))
-	if pasting and editor.map.in_bounds(editor._hover):
-		var bounds := Rect2i(0,0,editor.map.width,editor.map.height)
-		editor.draw_ground_rect(node,Rect2i(editor._hover,clip_size).intersection(bounds),Color.YELLOW,Color(Color.YELLOW,0.12))
-		if layers[3]:
-			for ob in objects:
-				var c: Vector2i = editor._hover + ob.pos
-				if bounds.has_point(c):
-					node.draw_rect(Rect2(editor._g(c.x+0.5,c.y+0.5)-Vector2(2,2),Vector2(4,4)),Color.YELLOW)
+
+
+# 下見の間は地図内の半透明の枠と、範囲内の物・高さの補正を描く。
+func draw_paste_preview(node: Node2D) -> void:
+	if not editor.map.in_bounds(editor._hover): return
+	var bounds := Rect2i(0, 0, editor.map.width, editor.map.height)
+	var area := Rect2i(editor._hover, clip_size).intersection(bounds)
+	if not area.has_area(): return
+	editor.draw_ground_rect(node, area, Color.YELLOW, Color(Color.YELLOW, 0.17))
+	if layers[3]:
+		for ob in objects:
+			var c: Vector2i = editor._hover + ob.pos
+			if area.has_point(c):
+				node.draw_rect(Rect2(editor._g(c.x + 0.5, c.y + 0.5) - Vector2(2, 2), Vector2(4, 4)), Color.YELLOW)
+	editor._label(node, editor._g(area.position.x, area.position.y) + Vector2(4, -6), "高さ %+d" % _active_offset(), Color.YELLOW)
+
 
 # 移動は地形・高さ・岸・物を一組として扱う。コピーとは独立させる。
 func _start_move() -> void:
 	if not rect.has_area():
 		editor._message("移動したい範囲を先にドラッグしてください。")
 		return
-	pasting = false
+	set_pasting(false)
 	moving = true
 
 
