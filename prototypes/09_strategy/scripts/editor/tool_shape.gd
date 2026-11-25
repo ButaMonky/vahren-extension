@@ -3,6 +3,7 @@
 extends "editor_tool.gd"
 
 const ShapeMath := preload("shape_math.gd")
+const ShapePresets := preload("shape_presets.gd")
 const HeightShapes := preload("height_shapes.gd")
 const CurveEdit := preload("curve_edit.gd")
 const KINDS := {"revolve": "回す", "sweep": "沿わせる", "edge": "端から"}
@@ -22,7 +23,15 @@ var shape: ShapeCurve = ShapeCurve.preset("hill"):
 			_curve_edit.shape = value
 
 var _curve_edit: CurveEdit
+var _presets := {}
+var _selected_name := ""
+var _preset_option: OptionButton
+var _kind_option: OptionButton
+var _mode_option: OptionButton
+var _name_input: LineEdit
+var _delete_button: Button
 var _radius_spin: SpinBox
+var _height_spin: SpinBox
 var _start := UNSET
 var _base := 0
 var _preview_end := UNSET
@@ -58,21 +67,57 @@ func curve_panel() -> Control:
 
 # 形の作り方、半径、高さ、混ぜ方を上の帯から直接変えられるようにする。
 func build_quick(bar: HBoxContainer) -> void:
-	_choice(bar, "種類", KINDS, kind, _set_kind)
+	bar.add_child(editor.make_label("形"))
+	_preset_option = OptionButton.new()
+	_preset_option.fit_to_longest_item = false
+	_preset_option.clip_text = true
+	_preset_option.custom_minimum_size.x = 150
+	_preset_option.allow_reselect = true
+	_preset_option.item_selected.connect(func(i: int) -> void: _apply_named(_preset_option.get_item_text(i)))
+	bar.add_child(_preset_option)
+	_reload_presets()
+
+	_kind_option = _choice(bar, "種類", KINDS, kind, _set_kind)
 	bar.add_child(editor.make_label("半径"))
 	_radius_spin = editor._spin(1, 256, radius)
 	_radius_spin.editable = kind != "edge"
 	_radius_spin.value_changed.connect(func(v: float) -> void: radius = int(v))
 	bar.add_child(_radius_spin)
 	bar.add_child(editor.make_label("高さ"))
-	var height_spin: SpinBox = editor._spin(-255, 255, height)
-	height_spin.value_changed.connect(func(v: float) -> void: height = int(v))
-	bar.add_child(height_spin)
-	_choice(bar, "混ぜ方", MODES, mode, func(value: String) -> void: mode = value)
+	_height_spin = editor._spin(-255, 255, height)
+	_height_spin.value_changed.connect(func(v: float) -> void: height = int(v))
+	bar.add_child(_height_spin)
+	_mode_option = _choice(bar, "混ぜ方", MODES, mode, func(value: String) -> void: mode = value)
+
+
+# 保存や削除の直後にも、名前順の一覧と現在の選択をそろえる。
+func _reload_presets() -> void:
+	_presets = ShapePresets.load_all()
+	if not _presets.has(_selected_name):
+		_selected_name = ""
+	_preset_option.clear()
+	for preset_name: String in _presets:
+		_preset_option.add_item(preset_name)
+	_preset_option.select(_presets.keys().find(_selected_name))
+	if _selected_name.is_empty():
+		_preset_option.text = "形を選ぶ"
+
+
+# 選択した形を道具と下のカーブに適用し、上の帯に同じ値を示す。
+func _apply_named(preset_name: String) -> void:
+	_selected_name = preset_name
+	ShapePresets.apply(self, _presets[preset_name])
+	_kind_option.select(KINDS.keys().find(kind))
+	_mode_option.select(MODES.keys().find(mode))
+	_radius_spin.set_value_no_signal(radius)
+	_radius_spin.editable = kind != "edge"
+	_height_spin.set_value_no_signal(height)
+	_preview_end = UNSET
+	_show_save_name()
 
 
 # 選択肢の表示名と設定値を対応させる。
-func _choice(bar: HBoxContainer, caption: String, names: Dictionary, current: String, select: Callable) -> void:
+func _choice(bar: HBoxContainer, caption: String, names: Dictionary, current: String, select: Callable) -> OptionButton:
 	bar.add_child(editor.make_label(caption))
 	var options := OptionButton.new()
 	for id in names:
@@ -83,6 +128,7 @@ func _choice(bar: HBoxContainer, caption: String, names: Dictionary, current: St
 			options.select(index)
 	options.item_selected.connect(func(i: int) -> void: select.call(options.get_item_metadata(i)))
 	bar.add_child(options)
+	return options
 
 
 # 端からの斜面は地図いっぱいに届くため、半径の入力を休止する。
@@ -91,9 +137,9 @@ func _set_kind(value: String) -> void:
 	_radius_spin.editable = kind != "edge"
 
 
-# 詳細欄に基準の高さと操作の説明を出す。
+# 詳細欄で基準の高さを決め、形の保存と操作の説明を開けるようにする。
 func sections() -> Array:
-	return [["下の高さ", _build_base], ["説明", _build_help]]
+	return [["下の高さ", _build_base], ["形の保存", _build_save], ["説明", _build_help]]
 
 
 # 地図から採る場合と、数値で決める場合を切り替える。
@@ -109,6 +155,59 @@ func _build_base(box: VBoxContainer) -> void:
 	check.toggled.connect(func(on: bool) -> void:
 		base_from_click = on
 		spin.editable = not on)
+
+
+# 名前を付けた保存と、ユーザーが保存した形の削除を受け付ける。
+func _build_save(box: VBoxContainer) -> void:
+	_name_input = LineEdit.new()
+	_name_input.placeholder_text = "形の名前"
+	_name_input.text_changed.connect(_update_delete_button)
+	box.add_child(_name_input)
+	box.add_child(editor._button("今の設定を保存", _save_named))
+	_delete_button = editor._button("消す（自分の形だけ）", _remove_named)
+	box.add_child(_delete_button)
+	_show_save_name()
+
+
+# 名前欄には選んだ形を表示し、同じ名前で上書きできるようにする。
+func _show_save_name() -> void:
+	if is_instance_valid(_name_input):
+		_name_input.text = _selected_name
+		_update_delete_button(_selected_name)
+
+
+# 組み込みと同名の形は、自分で保存した方だけ消せる。
+func _update_delete_button(value: String) -> void:
+	if is_instance_valid(_delete_button):
+		_delete_button.disabled = not ShapePresets.has_user(value.strip_edges())
+
+
+# 画面のカーブと刻みを含めて保存し、上の帯からすぐに選べるようにする。
+func _save_named() -> void:
+	var preset_name := _name_input.text.strip_edges()
+	var reason := ShapePresets.save_user(preset_name, ShapePresets.from_tool(self))
+	if not reason.is_empty():
+		editor._message(reason)
+		return
+	_selected_name = preset_name
+	_reload_presets()
+	_show_save_name()
+	editor._message("「%s」を保存しました" % preset_name)
+
+
+# 選択中の上書きを消したら、元の組み込みの設定を画面にも戻す。
+func _remove_named() -> void:
+	var preset_name := _name_input.text.strip_edges()
+	var reason := ShapePresets.remove_user(preset_name)
+	if not reason.is_empty():
+		editor._message(reason)
+		return
+	_reload_presets()
+	if _selected_name == preset_name:
+		_apply_named(preset_name)
+	else:
+		_show_save_name()
+	editor._message("「%s」の保存を消しました" % preset_name)
 
 
 # 3種類の高さの付け方と、下のカーブの読み方を示す。
