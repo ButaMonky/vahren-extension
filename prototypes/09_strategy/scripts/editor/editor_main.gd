@@ -1408,6 +1408,11 @@ func _update_status() -> void:
 func _input(event: InputEvent) -> void:
 	if _tab_shortcut(event):
 		return
+	# 操作欄の上で離した場合も端をつかんだままにしない。
+	if _section != null and _section.is_moving_endpoint() and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		_section.finish_drag()
+		get_viewport().set_input_as_handled()
+		return
 	if _panning and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE and not event.pressed:
 		_panning = false
 	if _painting and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
@@ -1430,6 +1435,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		var k := event as InputEventKey
 		var focus := get_viewport().gui_get_focus_owner()
 		if focus is LineEdit or focus is TextEdit:
+			return
+		if not _painting and _section.handle_section_key(k, _hover):
+			get_viewport().set_input_as_handled()
 			return
 		# 断面の一筆を記録中は、地図の道具が別の編集を始めるキーを受け取らない。
 		if not _section.is_dragging() and selection_tool().handle_clip_key(k):
@@ -1501,6 +1509,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_panning = mb.pressed
 			MOUSE_BUTTON_LEFT:
 				if mb.pressed and not _panning:
+					if not selection.pasting and _section.is_visible_in_tree() and get_viewport().gui_get_hovered_control() == null and _section.begin_endpoint_drag(mb.position):
+						get_viewport().set_input_as_handled()
+						return
 					_hover = ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
 					if _hover.x >= 0: _begin_stroke()
 				elif not mb.pressed and _painting:
@@ -1509,8 +1520,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				if mb.pressed:
 					_hover = ground_cell_at(get_global_mouse_position())
 					if _hover.x >= 0: tools[tool_i].pick(_hover)
-	elif event is InputEventMouseMotion and _panning:
-		camera.position -= (event as InputEventMouseMotion).relative / camera.zoom.x
+	elif event is InputEventMouseMotion:
+		if _section.is_moving_endpoint() and get_viewport().gui_get_hovered_control() == null:
+			_section.move_endpoint(ground_cell_at(get_canvas_transform().affine_inverse() * event.position))
+			get_viewport().set_input_as_handled()
+		elif _panning:
+			camera.position -= (event as InputEventMouseMotion).relative / camera.zoom.x
 
 
 func _apply_zoom() -> void:
