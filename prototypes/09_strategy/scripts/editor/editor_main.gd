@@ -24,6 +24,7 @@ const Library := preload("res://scripts/library.gd")
 const EffectData := preload("res://scripts/effect_data.gd")
 
 const EditorModes := preload("res://scripts/editor/editor_modes.gd")
+const MapDoc := preload("res://scripts/editor/map_doc.gd")
 const TopView := preload("res://scripts/editor/top_view.gd")
 const SectionView := preload("res://scripts/editor/section_view.gd")
 const TOP_CELL := 16
@@ -69,6 +70,11 @@ var _tool_numbers := {}             # スクリプト名 → 従来の道具番�
 var _folded := {}                    # 区画名 → 折りたたんでいるか
 var brush := 1                      # ブラシの半径（0 = 1マス）
 var zoom_i := 1
+var docs: Array[MapDoc] = []
+var doc_i := -1
+var _map_tabs: TabBar
+var _close_dialog: ConfirmationDialog
+var _closing_doc: MapDoc
 var current_path := ""
 var dirty := false                  # 保存していない変更があるか
 var _original_docs := {}            # 外部台本は変更されたものだけ地図内に保存する
@@ -221,14 +227,13 @@ func _ready() -> void:
 		_tool_numbers[T.resource_path.get_file().get_basename()] = tools.size()
 		tools.append(tool)
 	files.setup(self)
-	history.max_steps = UNDO_MAX
-	history.changed.connect(_update_history_buttons)
 	_build_ui()
 	var start := "res://data/maps/valley.json"
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("map="):
 			start = a.substr(4)
-	_open_path(start)
+	if open_tab(start) < 0:
+		new_tab(64, 48)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("tool="):
 			for i in tools.size():
@@ -238,17 +243,190 @@ func _ready() -> void:
 
 
 # ---------- 地図を開く・作る・保存する ----------
+# 最近の一覧とファイル選択からも同じタブの開き方を使う。バックアップは別名で保存する。
 func _open_path(path: String, backup := false) -> void:
-	var m = DataLoader.load_json(path)
-	if m == null:
+	if backup:
+		_read_tab(path, true)
+	else:
+		open_tab(path)
+
+
+# 開いているファイルは今の編集内容のまま表示する。
+func open_tab(path: String) -> int:
+	var i := _find_path(path)
+	if i >= 0:
+		switch_tab(i)
+		return i
+	return _read_tab(path, false)
+
+
+# ダイアログの絶対パスと最近の一覧の res:// や user:// を同じファイルとして照合する。
+func _find_path(path: String) -> int:
+	if path.is_empty():
+		return -1
+	var target := ProjectSettings.globalize_path(path).simplify_path()
+	for i in docs.size():
+		var other := current_path if i == doc_i else docs[i].path
+		if other.is_empty():
+			continue
+		other = ProjectSettings.globalize_path(other).simplify_path()
+		if target == other or (OS.get_name() == "Windows" and target.nocasecmp_to(other) == 0):
+			return i
+	return -1
+
+
+# 読み込みに成功してからタブを増やし、失敗時は現在の地図を保つ。
+func _read_tab(path: String, backup: bool) -> int:
+	if not FileAccess.file_exists(path):
 		_message("開けませんでした：%s" % path)
+		return -1
+	var model = DataLoader.load_json(path)
+	if not model is Dictionary or not model.has("size") or not model.has("terrain"):
+		_message("地図を読み込めませんでした：%s" % path)
+		return -1
+	var i := _add_tab(model, "" if backup else path)
+	if not backup:
+		files.remember(path)
+	return i
+
+
+# 指定した幅と高さの地図を新しいタブに開く。
+func new_tab(w: int, h: int) -> int:
+	if w <= 0 or h <= 0:
+		return -1
+	return _add_tab(BattleMap.blank_dict(w, h), "")
+
+
+# 編集中のタブをしまい、新しい地図の履歴と表示位置を初期化する。
+func _add_tab(model: Dictionary, path: String) -> int:
+	_store_active_doc()
+	var doc := MapDoc.new()
+	docs.append(doc)
+	doc_i = docs.size() - 1
+	history = doc.history
+	history.max_steps = UNDO_MAX
+	history.changed.connect(_update_history_buttons)
+	current_path = path
+	zoom_i = 1
+	gimmick_docs = []
+	_original_docs = {}
+	_open_dict(model)
+	doc.restore_selection(self)
+	doc.capture(self)
+	_show_active_doc()
+	return doc_i
+
+
+# 塗り・断面・台本の一時状態は、元の地図がまだ表示されている間に終了する。
+func _finish_map_input() -> void:
+	_section.finish_drag()
+	if _painting:
+		_end_stroke()
+	if _recording != null:
+		var previous := tool_i
+		_recording.finish_record(false)
+		_select_tool(previous)
+	if tools[tool_i].has_method("stop"):
+		tools[tool_i].stop()
+	_panning = false
+
+
+# 別のタブへ移る直前のカメラ・地図・範囲・履歴をまとめて覚える。
+func _store_active_doc() -> void:
+	if doc_i >= 0:
+		_finish_map_input()
+		docs[doc_i].capture(self)
+
+
+# モード・道具はそのまま、地図とその地図に属する編集状態を戻す。
+func switch_tab(i: int) -> void:
+	if i < 0 or i >= docs.size() or i == doc_i:
 		return
-	_open_dict(m)
-	current_path = "" if backup else path
-	if not backup: files.remember(path)
+	_store_active_doc()
+	doc_i = i
+	docs[i].restore(self)
+	_show_active_doc()
+
+
+# タブの増減と選択をひとまとまりで反映し、ボタンと設定欄も表示中の地図に合わせる。
+func _show_active_doc() -> void:
+	_map_tabs.set_block_signals(true)
+	_map_tabs.clear_tabs()
+	for doc in docs:
+		_map_tabs.add_tab(doc.title())
+	_map_tabs.current_tab = doc_i
+	_map_tabs.tab_close_display_policy = TabBar.CLOSE_BUTTON_SHOW_ALWAYS if docs.size() > 1 else TabBar.CLOSE_BUTTON_SHOW_NEVER
+	_map_tabs.set_block_signals(false)
+	_update_history_buttons()
 	_update_title()
+	_select_tool(tool_i)
 
 
+# 未保存の地図は確認を挟む。最後の一枚は表示し続ける。
+func close_tab(i: int, force := false) -> bool:
+	if i < 0 or i >= docs.size() or docs.size() == 1:
+		return false
+	var doc := docs[i]
+	if i == doc_i:
+		_finish_map_input()
+		doc.sync_title(self)
+	if doc.dirty and not force:
+		_ask_close(doc)
+		return false
+	if _closing_doc == doc:
+		_dismiss_close()
+	if i == doc_i:
+		switch_tab(i + 1 if i + 1 < docs.size() else i - 1)
+	var active := docs[doc_i]
+	docs.remove_at(i)
+	doc_i = docs.find(active)
+	_show_active_doc()
+	return true
+
+
+# 対象の地図を名前で示し、保存・破棄・キャンセルを選べるようにする。
+func _ask_close(doc: MapDoc) -> void:
+	if _closing_doc == doc:
+		return
+	_dismiss_close()
+	_closing_doc = doc
+	_close_dialog = ConfirmationDialog.new()
+	_close_dialog.title = "地図を閉じる"
+	_close_dialog.dialog_text = "「%s」の変更を保存しますか？" % doc.title()
+	_close_dialog.ok_button_text = "保存"
+	_close_dialog.cancel_button_text = "キャンセル"
+	_close_dialog.add_button("保存せず閉じる", true, "discard")
+	_close_dialog.confirmed.connect(_save_before_close.bind(doc))
+	_close_dialog.custom_action.connect(func(action: StringName) -> void:
+		if action == &"discard": close_tab(docs.find(doc), true))
+	_close_dialog.canceled.connect(_dismiss_close)
+	_ui.add_child(_close_dialog)
+	_close_dialog.popup_centered()
+
+
+# 確認を取り消した時と、対象のタブを閉じた時に、同じ確認を残さない。
+func _dismiss_close() -> void:
+	if is_instance_valid(_close_dialog):
+		_close_dialog.hide()
+		_close_dialog.queue_free()
+	_close_dialog = null
+	_closing_doc = null
+
+
+# 名前のない地図は保存先を聞き、書き込みに成功した場合だけ閉じる。
+func _save_before_close(doc: MapDoc) -> void:
+	_dismiss_close()
+	var i := docs.find(doc)
+	if i < 0:
+		return
+	switch_tab(i)
+	if current_path.is_empty():
+		_ask_save_as(true)
+	elif _save(current_path):
+		close_tab(i, true)
+
+
+# タブ自体は保ったまま、渡された地図で編集内容と履歴を初期化する。
 func _open_dict(m: Dictionary) -> void:
 	_load_map(m)
 	gimmick_docs.clear()
@@ -263,22 +441,24 @@ func _open_dict(m: Dictionary) -> void:
 	_apply_zoom()
 	history.clear()
 	dirty = false
+	_update_title()
 
 # 地形と表示だけを構築し、台本・履歴は呼び出し元が管理する。
 func _load_map(m: Dictionary, keep_mask := false) -> void:
-	_section.finish_drag()
-	if _painting: _end_stroke()
-	if _recording != null: _recording.finish_record(false)
-	if tools[tool_i].has_method("stop"): tools[tool_i].stop()
+	_finish_map_input()
 	revision += 1
 	_hover = Vector2i(-1,-1)
 	for tool in tools:
 		if tool.key == KEY_C: tool.reset_selection()
 	display.clear()
 	if map != null:
+		var grid: bool = view.show_grid
+		var zones: bool = view.show_zones
 		remove_child(view)
 		view.queue_free()
 		view = BattleView.new()
+		view.show_grid = grid
+		view.show_zones = zones
 		add_child(view)
 	map = BattleMap.new()
 	map.setup(m, data["terrains"], data["rules"], data["objects"])
@@ -340,13 +520,17 @@ func map_for_save() -> Dictionary:
 	return saved
 
 
-func _save(path: String) -> void:
+func _save(path: String) -> bool:
+	var other := _find_path(path)
+	if other >= 0 and other != doc_i:
+		_message("ほかのタブで開いています：%s" % path)
+		return false
 	var text: String = BattleMap.dict_to_text(map_for_save())
 	var temp := path + ".%s.tmp" % str(Time.get_ticks_usec())
 	var f := FileAccess.open(temp, FileAccess.WRITE)
 	if f == null:
 		_message("保存できませんでした：%s" % path)
-		return
+		return false
 	f.store_string(text)
 	f.flush()
 	var error := f.get_error()
@@ -354,7 +538,7 @@ func _save(path: String) -> void:
 	if error != OK or DirAccess.rename_absolute(temp, path) != OK:
 		DirAccess.remove_absolute(temp)
 		_message("保存できませんでした：%s" % path)
-		return
+		return false
 	current_path = path
 	files.remember(path)
 	dirty = false
@@ -364,6 +548,7 @@ func _save(path: String) -> void:
 		_message("保存しました：%s" % path)
 	else:
 		_message("保存しました：%s（地図の検査で注意が %d 件。データ →「この地図」で確かめられます）" % [path, probs.size()])
+	return true
 
 
 # 未保存の編集内容を独立した戦闘窓に渡す。読み終わった一時地図は子側で片付ける。
@@ -386,7 +571,8 @@ func _test_battle() -> void:
 	_message("編集中の地図で試験戦闘を開きました")
 
 
-func _ask_save_as() -> void:
+func _ask_save_as(close_after := false) -> void:
+	var doc := docs[doc_i]
 	var d := FileDialog.new()
 	d.file_mode = FileDialog.FILE_MODE_SAVE_FILE
 	d.access = FileDialog.ACCESS_FILESYSTEM
@@ -395,28 +581,25 @@ func _ask_save_as() -> void:
 	d.title = "地図を保存"
 	d.current_path = ProjectSettings.globalize_path(current_path) if current_path.begins_with("res://") else current_path
 	d.file_selected.connect(func(p: String) -> void:
-		_save(p)
+		var i := docs.find(doc)
+		if i >= 0:
+			switch_tab(i)
+			if _save(p) and close_after:
+				close_tab(i, true)
 		d.queue_free())
 	d.canceled.connect(d.queue_free)
 	_ui.add_child(d)
 	d.popup_centered(Vector2i(900, 600))
 
 
-# 未保存の地図を離れる前に確認する。
+# 最近の一覧からの呼び出しも、今の地図をタブに残したまま開く。
 func confirm_open(action: Callable) -> void:
-	if not dirty:
-		action.call()
-		return
-	var d := ConfirmationDialog.new()
-	d.dialog_text = "保存していない変更があります。捨てて開きますか？"
-	d.confirmed.connect(action)
-	d.confirmed.connect(d.queue_free)
-	d.canceled.connect(d.queue_free)
-	_ui.add_child(d)
-	d.popup_centered()
+	action.call()
+
 
 func _ask_open() -> void:
-	confirm_open(_open_dialog.bind(false))
+	_open_dialog(false)
+
 
 # 開く場所を通常の地図またはバックアップに合わせる。
 func _open_dialog(backup: bool) -> void:
@@ -439,7 +622,7 @@ func _open_dialog(backup: bool) -> void:
 
 
 func _ask_new() -> void:
-	confirm_open(_new_dialog)
+	_new_dialog()
 
 # 新しい地図の寸法を聞く。
 func _new_dialog() -> void:
@@ -452,14 +635,12 @@ func _new_dialog() -> void:
 	box.add_child(w)
 	box.add_child(make_label("縦のマス数"))
 	box.add_child(h)
-	box.add_child(make_note("全部「草地・高さ4」で始まります。いまの地図の保存していない変更は消えます"))
+	box.add_child(make_note("新しいタブに、全部「草地・高さ4」の地図を作ります"))
 	d.add_child(box)
 	d.ok_button_text = "作る"
 	d.cancel_button_text = "やめる"
 	d.confirmed.connect(func() -> void:
-		_open_dict(BattleMap.blank_dict(int(w.value), int(h.value)))
-		current_path = ""
-		_update_title()
+		new_tab(int(w.value), int(h.value))
 		d.queue_free())
 	d.canceled.connect(d.queue_free)
 	_ui.add_child(d)
@@ -873,7 +1054,7 @@ func begin_recording(tool) -> void:
 		_record_bar.anchor_right = 0.5
 		_record_bar.offset_left = -420
 		_record_bar.offset_right = 420
-		_record_bar.offset_top = 138
+		_record_bar.offset_top = _inspector.global_position.y + 12
 		var row := HBoxContainer.new()
 		var l := Label.new()
 		l.text = "地形の変化を記録中：地形・高さの道具で「変化した後の形」を描いてください"
@@ -1200,13 +1381,26 @@ func _update_status() -> void:
 # ---------- 入力 ----------
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
+	if _tab_shortcut(event):
+		return
 	if _panning and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE and not event.pressed:
 		_panning = false
 	if _painting and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 		_hover = ground_cell_at(get_canvas_transform().affine_inverse() * event.position) if get_viewport().gui_get_hovered_control() == null else Vector2i(-1, -1)
 		_end_stroke()
 
+# 欄やタブにキーボードの操作先がある場合も、前後の地図に移れるようにする。
+func _tab_shortcut(event: InputEvent) -> bool:
+	if event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and event.keycode == KEY_TAB and not docs.is_empty():
+		switch_tab(posmod(doc_i + (-1 if event.shift_pressed else 1), docs.size()))
+		get_viewport().set_input_as_handled()
+		return true
+	return false
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if _tab_shortcut(event):
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := event as InputEventKey
 		var focus := get_viewport().gui_get_focus_owner()
@@ -1432,6 +1626,13 @@ func _build_ui() -> void:
 	bar.add_child(_button("試験戦闘", _test_battle))
 	bar.add_child(_title)
 	bar.add_child(_button("？",_help))
+	_map_tabs = TabBar.new()
+	_map_tabs.name = "MapTabs"
+	_map_tabs.custom_minimum_size.y = 32
+	layout.add_child(_map_tabs)
+	_map_tabs.owner = self
+	_map_tabs.tab_changed.connect(switch_tab)
+	_map_tabs.tab_close_pressed.connect(close_tab)
 	_build_mode_layout(layout)
 	# 下の帯
 	var bottom := PanelContainer.new()
@@ -1540,6 +1741,10 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 func _update_title() -> void:
 	if _title == null:
 		return
+	if doc_i >= 0:
+		docs[doc_i].sync_title(self)
+		if doc_i < _map_tabs.tab_count:
+			_map_tabs.set_tab_title(doc_i, docs[doc_i].title())
 	var n := current_path.get_file() if current_path != "" else "（まだ保存していない地図）"
 	_title.text = "　%s%s　%d×%d マス" % [n, "＊" if dirty else "", map.width if map else 0, map.height if map else 0]
 
@@ -1683,7 +1888,7 @@ func _help() -> void:
 		box.add_child(make_label("%s（%s）" % [t.title,OS.get_keycode_string(t.key)]))
 		box.add_child(make_note(t.hint))
 	box.add_child(make_label("共通の操作"))
-	box.add_child(make_note("Ctrl+N 新規・Ctrl+O 開く・Ctrl+S 保存・Ctrl+Shift+S 名前を付けて保存・Ctrl+Z 元に戻す・Ctrl+Y / Ctrl+Shift+Z やり直し。1〜6 モード切替・F2 真上／斜め・中ドラッグ / WASD 移動・ホイール 拡大縮小・[ ] ブラシ・G マス目・Q 物の向き・Space 再生。貼付中は R 回転・F 左右・V 上下・右クリック / Esc 中止。Esc 選択解除・Delete 物を削除・F1 操作一覧。"))
+	box.add_child(make_note("Ctrl+Tab 次の地図・Ctrl+Shift+Tab 前の地図・Ctrl+N 新規・Ctrl+O 開く・Ctrl+S 保存・Ctrl+Shift+S 名前を付けて保存・Ctrl+Z 元に戻す・Ctrl+Y / Ctrl+Shift+Z やり直し。1〜6 モード切替・F2 真上／斜め・中ドラッグ / WASD 移動・ホイール 拡大縮小・[ ] ブラシ・G マス目・Q 物の向き・Space 再生。貼付中は R 回転・F 左右・V 上下・右クリック / Esc 中止。Esc 選択解除・Delete 物を削除・F1 操作一覧。"))
 	dialog.confirmed.connect(dialog.queue_free)
 	dialog.canceled.connect(dialog.queue_free)
 	_ui.add_child(dialog)

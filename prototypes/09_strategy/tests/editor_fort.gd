@@ -119,7 +119,7 @@ func run() -> void:
 	ed.redo()
 	check(state()==moved,"移動をやり直して完全一致")
 	ed._save("user://fort_regression.json")
-	ed._open_path("user://fort_regression.json")
+	ed._open_dict(ed.DataLoader.load_json("user://fort_regression.json"))
 	check(state()==moved,"移動後の保存・再読込で全項目一致")
 	ed._open_path("res://data/maps/fort_workshop.json")
 	check(walk(Vector2i(16,27),Vector2i(16,12)) and walk(Vector2i(16,12),Vector2i(17,7)),"見本の浅瀬から門・中庭・城壁上へ到達")
