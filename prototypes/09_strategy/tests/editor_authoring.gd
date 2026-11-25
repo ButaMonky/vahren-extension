@@ -144,7 +144,7 @@ func run() -> void:
 	var file := "user://authoring_%d.json" % Time.get_ticks_usec()
 	ed._save(file)
 	ed._save(file)
-	ed._open_path(file)
+	ed._open_dict(ed.DataLoader.load_json(file))
 	check("台本とコマを保存し再読込", ed.gimmick_docs.size() == 1 and ed.gimmick_docs[0].data.tracks[0].frames[0] == 1 and ed.map.terrain_overrides.magma.cost == 10)
 	var from_disk = ed.DataLoader.load_json(file)
 	check("戦闘側も地図内のアニメーションを読む", ed.DataLoader.load_gimmicks(from_disk.gimmicks, from_disk.gimmick_scripts)[0].tracks[0].playback == "pingpong")

@@ -41,7 +41,7 @@ func _initialize() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://editor_test.json"))
 	ed._save("user://editor_test.json")
 	var before: String = ed.BattleMap.dict_to_text(ed.map.to_dict())
-	ed._open_path("user://editor_test.json")
+	ed._open_dict(ed.DataLoader.load_json("user://editor_test.json"))
 	var after: String = ed.BattleMap.dict_to_text(ed.map.to_dict())
 	var saved := FileAccess.file_exists("user://editor_test.json")
 	print("保存できた：", "はい" if saved else "いいえ")

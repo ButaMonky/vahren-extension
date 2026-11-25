@@ -117,5 +117,7 @@ func _init() -> void:
 	h5.undo()
 	check("元に戻す途中の push は無視", [h5.undo_count(), h5.redo_count()], [0, 1])
 
+	h5.clear()
+
 	print("履歴の試験：成功 %d、失敗 %d" % [ok, ng])
 	quit(0 if ng == 0 else 1)

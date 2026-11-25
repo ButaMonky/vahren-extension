@@ -84,11 +84,11 @@ func _initialize() -> void:
 	# 4) 上限は UNDO_MAX
 	check("上限", ed.history.max_steps, ed.UNDO_MAX)
 
-	# 5) 地図を開き直すと記録は空
+	# 5) 開いている同じパスを選ぶと、現在のタブの履歴と未保存の印を保つ
 	ed._open_path("res://data/maps/valley.json")
-	check("開き直すと空", [ed.history.undo_count(), ed.history.redo_count()], [0, 0])
-	check("開き直した後のボタン", [ed.undo_button.disabled, ed.redo_button.disabled], [true, true])
-	check("開き直すと保存していない印は消える", ed.dirty, false)
+	check("同じ地図を開くと履歴を保つ", [ed.history.undo_count(), ed.history.redo_count()], [3, 0])
+	check("同じタブの元に戻すボタンは有効", [ed.undo_button.disabled, ed.redo_button.disabled], [false, true])
+	check("同じタブの未保存の印を保つ", ed.dirty, true)
 
 	# 6) パネルの記録（push_custom）：パネルが自分で変えた値を元に戻せる
 	var box := {"v": 1}

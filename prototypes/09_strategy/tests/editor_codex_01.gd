@@ -134,7 +134,7 @@ func _initialize() -> void:
 	ed.dirty = true
 	ed._ask_new()
 	var prompt = ed._ui.get_child(-1)
-	check("新規の前に未保存を確認",prompt is ConfirmationDialog and prompt.dialog_text.contains("保存していない"),true)
+	check("未保存でも現在の地図を保って新規の寸法を選べる",prompt is ConfirmationDialog and prompt.title == "新しい地図" and ed.dirty,true)
 	prompt.hide()
 	prompt.canceled.emit()
 	press(KEY_F1)
@@ -147,7 +147,7 @@ func _initialize() -> void:
 	check("寸法の設定画面",dialog is ConfirmationDialog and dialog.title == "地図の大きさ",true)
 	dialog.hide()
 	after = snapshot()
-	ed._open_path(file)
+	ed._open_dict(ed.DataLoader.load_json(file))
 	check("保存・再読込",snapshot()==after,true)
 	ed.dirty = true
 	ed.files.backup_dir = "user://task001_backups_%d" % Time.get_ticks_usec()

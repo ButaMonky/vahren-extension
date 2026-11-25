@@ -38,7 +38,7 @@ func run() -> void:
 	if before.terrain_palette.size()!=180: quit(2); return
 	var path := "user://terrain_180_roundtrip.json"
 	ed._save(path)
-	ed._open_path(path)
+	ed._open_dict(ed.DataLoader.load_json(path))
 	if expected != Array(ed.map.terrain): quit(3); return
 	ed._select_tool(0)
 	var brush = ed.tools[0]
