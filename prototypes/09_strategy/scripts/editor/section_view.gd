@@ -7,6 +7,8 @@ const HeightShapes := preload("height_shapes.gd")
 const SectionMath := preload("section_math.gd")
 const CORNERS := [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.ONE, Vector2i.DOWN]
 const UNSET := Vector2i(-1, -1)
+const SECTION_COLOR := Color(1, 0.85, 0.2)
+const NEIGHBORS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 
 var editor
 var line_mode := "row":
@@ -30,7 +32,7 @@ var _applied := {}      # 前回の適用先。半径や幅から外れたマス
 var _band_key := []
 var _strips := {}
 var _height_tool
-var locked := false
+var locked := false  # 以前の地図タブの状態との互換用。断面の位置は常に手動で決める。
 var line_a := UNSET
 var line_b := UNSET
 var _row := 0
@@ -43,6 +45,16 @@ var _last_point := Vector2i.ZERO
 var _revision := -1
 var _last_hover := UNSET
 var _preview_settings := []
+var _mode_buttons := {}
+var _axis_controls := HBoxContainer.new()
+var _endpoint_controls := HBoxContainer.new()
+var _coordinates := {}
+var _control_state := []
+var _start_label := Label.new()
+var _end_label := Label.new()
+var _moving_end := ""
+var _geometry_key := []
+var _geometry := {}
 
 
 # 押したボタンが、そのまま今の断面の向きを示す。
@@ -62,11 +74,19 @@ func _ready() -> void:
 		button.button_pressed = line_mode == item[0]
 		button.pressed.connect(_choose_mode.bind(item[0]))
 		bar.add_child(button)
-	var lock_box := CheckBox.new()
-	lock_box.text = "固定"
-	lock_box.button_pressed = locked
-	lock_box.toggled.connect(func(on: bool) -> void: locked = on)
-	bar.add_child(lock_box)
+		_mode_buttons[item[0]] = button
+	bar.add_child(_axis_controls)
+	for n in [-1, 1]:
+		var step_button := Button.new()
+		step_button.name = "PreviousSection" if n < 0 else "NextSection"
+		step_button.text = "1つ上" if n < 0 else "1つ下"
+		step_button.tooltip_text = "前の列（PageUp）" if n < 0 else "次の列（PageDown）"
+		step_button.pressed.connect(_step_section.bind(n))
+		_axis_controls.add_child(step_button)
+	_add_coordinate(_axis_controls, "SectionIndex", "y")
+	bar.add_child(_endpoint_controls)
+	for item in [["StartX", "始 x"], ["StartY", "y"], ["EndX", "終 x"], ["EndY", "y"]]:
+		_add_coordinate(_endpoint_controls, item[0], item[1])
 	bar.add_child(VSeparator.new())
 	var grips := ButtonGroup.new()
 	for item in [["draw", "なぞる"], ["pull", "引っぱる"], ["range", "選んで動かす"]]:
@@ -78,7 +98,110 @@ func _ready() -> void:
 		button.pressed.connect(_choose_grip.bind(item[0]))
 		bar.add_child(button)
 	_height_tool = editor.tools[editor._tool_numbers.tool_height]
+	_start_label.name = "StartCoordinate"
+	_end_label.name = "EndCoordinate"
+	for label in [_start_label, _end_label]:
+		add_child(label)
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		label.add_theme_font_size_override("font_size", 13)
+		label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+		label.offset_left = 42
+		label.offset_right = -18
+		label.offset_top = -20
+	_end_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	mouse_exited.connect(_leave_plot)
+
+
+# Enter またはフォーカス移動で数値を確定し、地図の範囲に収める。
+func _add_coordinate(parent: HBoxContainer, field: String, prefix: String) -> void:
+	var box := SpinBox.new()
+	box.name = field
+	box.prefix = prefix
+	box.step = 1
+	box.custom_minimum_size.x = 100
+	parent.add_child(box)
+	_coordinates[field] = box
+	box.value_changed.connect(_edit_coordinate.bind(field))
+	box.get_line_edit().text_submitted.connect(_submit_coordinate.bind(field))
+
+
+# 初期表示の 0 をそのまま確定しても線を作れる。確定後は地図のキー操作に戻す。
+func _submit_coordinate(_text: String, field: String) -> void:
+	var box: SpinBox = _coordinates[field]
+	if line_mode == "line" and _picking:
+		_edit_coordinate(box.value, field)
+	box.get_line_edit().release_focus()
+
+
+# タブから復元した値も含めて、操作部品に今の向き・位置を映す。
+func _sync_coordinates() -> void:
+	if editor.map == null: return
+	var state := [line_mode, _row, _col, line_a, line_b, editor.map.width, editor.map.height]
+	if _control_state == state: return
+	_control_state = state
+	_axis_controls.visible = line_mode != "line"
+	_endpoint_controls.visible = line_mode == "line"
+	_mode_buttons[line_mode].set_pressed_no_signal(true)
+	if line_mode == "line":
+		for field: String in _coordinates:
+			if field == "SectionIndex": continue
+			var c := line_a if field.begins_with("Start") else line_b
+			var x_axis := field.ends_with("X")
+			_sync_box(_coordinates[field], c.x if x_axis else c.y, editor.map.width if x_axis else editor.map.height)
+	else:
+		var row := line_mode == "row"
+		var box: SpinBox = _coordinates.SectionIndex
+		box.prefix = "y" if row else "x"
+		_sync_box(box, _row if row else _col, editor.map.height if row else editor.map.width)
+
+
+# 地図交換で範囲が縮んでも、入力したことにはしない。
+func _sync_box(box: SpinBox, coord: int, extent: int) -> void:
+	box.set_block_signals(true)
+	box.max_value = extent - 1
+	box.set_value_no_signal(maxi(0, coord))
+	box.set_block_signals(false)
+
+
+# 線の選択途中に数値から指定した場合も、そのまま両端を入力できる。
+func _edit_coordinate(value: float, field: String) -> void:
+	finish_drag()
+	_selected = UNSET
+	if field == "SectionIndex":
+		if line_mode == "row": _row = clampi(int(value), 0, editor.map.height - 1)
+		elif line_mode == "column": _col = clampi(int(value), 0, editor.map.width - 1)
+	else:
+		if line_a == UNSET: line_a = Vector2i.ZERO
+		if line_b == UNSET: line_b = Vector2i.ZERO
+		var c := line_a if field.begins_with("Start") else line_b
+		if field.ends_with("X"): c.x = clampi(int(value), 0, editor.map.width - 1)
+		else: c.y = clampi(int(value), 0, editor.map.height - 1)
+		if field.begins_with("Start"): line_a = c
+		else: line_b = c
+		_picking = false
+	_sync_coordinates()
+	queue_redraw()
+
+
+# 前後のボタンとキーが同じ一マスの移動を使う。
+func _step_section(direction: int) -> void:
+	if line_mode == "line": return
+	_edit_coordinate((_row if line_mode == "row" else _col) + direction, "SectionIndex")
+
+
+# 地図の上の I で場所を指定し、Shift と組み合わせたら直交する列を指定する。
+func handle_section_key(key: InputEventKey, cell: Vector2i) -> bool:
+	if not is_visible_in_tree() or _dragging or not _moving_end.is_empty(): return false
+	if key.ctrl_pressed or key.alt_pressed or key.meta_pressed: return false
+	if key.keycode == KEY_I and editor.map.in_bounds(cell):
+		if line_mode == "line" or key.shift_pressed:
+			_choose_mode("column" if line_mode == "row" else "row")
+		_edit_coordinate(cell.y if line_mode == "row" else cell.x, "SectionIndex")
+		return true
+	if not key.shift_pressed and line_mode != "line" and key.keycode in [KEY_PAGEUP, KEY_PAGEDOWN]:
+		_step_section(-1 if key.keycode == KEY_PAGEUP else 1)
+		return true
+	return false
 
 
 # つかみ方を替える前に今の一筆を閉じる。
@@ -103,6 +226,7 @@ func _choose_mode(next: String) -> void:
 		_selected = UNSET
 		line_a = UNSET
 		line_b = UNSET
+	_sync_coordinates()
 	queue_redraw()
 
 
@@ -116,12 +240,15 @@ func pick_endpoint(c: Vector2i) -> bool:
 		else:
 			line_b = c
 			_picking = false
+		_sync_coordinates()
 		queue_redraw()
 	return true
 
 
 # 地図を交換したときには古い列を地図の中に収め、古い端点を消す。
 func reset_map() -> void:
+	_moving_end = ""
+	_geometry_key.clear()
 	_selected = UNSET
 	_hover_k = -1
 	_band_key.clear()
@@ -135,18 +262,13 @@ func reset_map() -> void:
 	queue_redraw()
 
 
-# 地図上にマウスがあれば列を追いかけ、位置または地図が変わったときに描き直す。
+# マウスの位置は、今の断面のどのマスを指しているかの表示にだけ使う。
 func _process(_delta: float) -> void:
 	if not is_visible_in_tree() or editor == null or editor.map == null:
 		return
 	var c: Vector2i = editor._hover
-	if not locked and not _dragging and editor.map.in_bounds(c):
-		if _row != c.y or _col != c.x:
-			_row = c.y
-			_col = c.x
-			queue_redraw()
 	# 帯の別描画にも、効き方・守り・視点を含めた表示条件の切り替えを伝える。
-	var settings := [grip, radius, band_width, _height_tool.falloff, editor.mask_enabled, editor.view_mode]
+	var settings := [grip, radius, band_width, _height_tool.falloff, editor.mask_enabled, editor.view_mode, editor.get_viewport().get_screen_transform().get_scale(), editor.camera.zoom]
 	if _revision != editor.revision or c != _last_hover or settings != _preview_settings:
 		_revision = editor.revision
 		_last_hover = c
@@ -430,6 +552,7 @@ func _close_edit(label: String) -> void:
 
 # 一筆を閉じ、次の操作には新しい地面の高さを使う。
 func finish_drag() -> void:
+	_moving_end = ""
 	if _dragging:
 		_dragging = false
 		_close_edit("断面で動かす")
@@ -444,13 +567,121 @@ func _preview_center() -> int:
 	return _hover_k
 
 
-# 斜め・真上とも同じマスを、地面に沿う半透明の色で示す。
+# 地面の傾斜や崖を含めて、このマス自身の四隅を現在の視点に映す。
+func _tile_points(cell: Vector2i) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	var hs: PackedFloat32Array = editor.corners(cell)
+	for j in 4:
+		var corner: Vector2i = cell + CORNERS[j]
+		points.append(editor.to_screen(corner.x, corner.y, hs[j]))
+	return points
+
+
+# 帯で実際に編集されるマスについて、隣に帯のマスがない辺だけを描く。
+func _band_edges(path: Array[Vector2i]) -> PackedVector2Array:
+	var edges := PackedVector2Array()
+	if path.is_empty() or band_width == 0: return edges
+	var inside := {}
+	for strip: Array in _bands(path).values():
+		for pair in strip: inside[pair[0]] = true
+	for c: Vector2i in inside:
+		var corners := PackedVector2Array()
+		for j in 4:
+			if inside.has(c + NEIGHBORS[j]): continue
+			if corners.is_empty(): corners = _tile_points(c)
+			edges.append(corners[j])
+			edges.append(corners[(j + 1) % 4])
+	return edges
+
+
+# 窓の並び順を描画・端の印・つかみ判定で共有する。点はカメラ適用前の描画座標。
+func map_overlay_geometry() -> Dictionary:
+	var signature := [editor.revision, editor.view_mode, line_mode, _row, _col, line_a, line_b, band_width]
+	if _geometry_key == signature: return _geometry
+	var path := cells()
+	var points := PackedVector2Array()
+	for c in path:
+		points.append(editor._g(c.x + 0.5, c.y + 0.5))
+	_geometry_key = signature
+	_geometry = {"cells": path, "points": points, "band_edges": _band_edges(path),
+		"start": points[0] if not points.is_empty() else Vector2.ZERO,
+		"end": points[-1] if not points.is_empty() else Vector2.ZERO}
+	return _geometry
+
+
+# 画面の拡大率と地図の倍率を両方含め、印の中心から実画面の8ピクセルで判定する。
+func begin_endpoint_drag(pos: Vector2) -> bool:
+	if line_mode != "line" or _picking or line_a == UNSET or line_b == UNSET: return false
+	var geometry := map_overlay_geometry()
+	var screen := get_viewport().get_screen_transform()
+	var transform: Transform2D = screen * editor.get_canvas_transform()
+	var start_dist := (screen * pos).distance_to(transform * geometry.start)
+	var end_dist := (screen * pos).distance_to(transform * geometry.end)
+	if minf(start_dist, end_dist) > 8.0001: return false
+	finish_drag()
+	_selected = UNSET
+	_moving_end = "start" if start_dist < end_dist else "end"
+	return true
+
+
+# 地図の通常の道具へ入力を渡す前に、端の移動中かを調べる。
+func is_moving_endpoint() -> bool:
+	return not _moving_end.is_empty()
+
+
+# ドラッグ中に地図の外へ出たときは、最後に通った有効なマスを保つ。
+func move_endpoint(c: Vector2i) -> void:
+	if not editor.map.in_bounds(c): return
+	if _moving_end == "start": line_a = c
+	elif _moving_end == "end": line_b = c
+	else: return
+	_sync_coordinates()
+	queue_redraw()
+
+
+# 端の印は線や地面と重なっても読めるように縁取りする。
+func _draw_endpoint(node: Node2D, pos: Vector2, caption: String, scale_factor: float, offset: Vector2) -> void:
+	node.draw_set_transform(pos, 0, Vector2.ONE * scale_factor)
+	node.draw_circle(Vector2.ZERO, 6.5, Color.BLACK)
+	node.draw_circle(Vector2.ZERO, 4.5, SECTION_COLOR)
+	node.draw_string_outline(editor._font, offset, caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 4, Color.BLACK)
+	node.draw_string(editor._font, offset, caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, SECTION_COLOR)
+	node.draw_set_transform(Vector2.ZERO)
+
+
+# 断面そのものは下見の有無に関わらず描く。線の太さと印の大きさを画面で一定に保つ。
 func draw_map_influence(node: Node2D) -> void:
 	if not is_visible_in_tree() or editor.map == null: return
+	var geometry := map_overlay_geometry()
+	var path: Array[Vector2i] = geometry.cells
+	var pixel := 1.0 / (get_viewport().get_screen_transform() * node.get_global_transform_with_canvas()).get_scale().x
+	if path.is_empty():
+		if line_mode == "line" and line_a != UNSET:
+			_draw_endpoint(node, editor._g(line_a.x + 0.5, line_a.y + 0.5), "始", pixel, Vector2(8, -5))
+		return
+	for c in path:
+		node.draw_primitive(_tile_points(c), PackedColorArray([Color(SECTION_COLOR, 0.22)]), PackedVector2Array())
+	_draw_influence_preview(node, path)
+	var edges: PackedVector2Array = geometry.band_edges
+	if not edges.is_empty():
+		node.draw_multiline(edges, Color(SECTION_COLOR, 0.85), 1.5 * pixel, true)
+	var points: PackedVector2Array = geometry.points
+	if points.size() >= 2:
+		node.draw_polyline(points, SECTION_COLOR, 3.5 * pixel, true)
+		var k := maxi(1, floori(points.size() * 0.5))
+		var direction := points[k - 1].direction_to(points[k])
+		var tip := (points[k - 1] + points[k]) / 2.0 + direction * 4.0 * pixel
+		var tail := tip - direction * 10.0 * pixel
+		var wing := direction.orthogonal() * 5.0 * pixel
+		node.draw_polyline(PackedVector2Array([tail - wing, tip, tail + wing]), SECTION_COLOR, 3 * pixel, true)
+	_draw_endpoint(node, geometry.start, "始", pixel, Vector2(-22, -5))
+	_draw_endpoint(node, geometry.end, "終", pixel, Vector2(8, -5))
+
+
+# なぞる・引っぱる操作の効き方を、断面の塗りに重ねる。
+func _draw_influence_preview(node: Node2D, path: Array[Vector2i]) -> void:
 	var center := _preview_center()
 	if center < 0: return
-	var path := _drag_cells if _dragging else cells()
-	if path.is_empty(): return
 	var strips := _bands(path)
 	var weights := _profile(path.size(), center, 1.0)
 	for k in weights.size():
@@ -458,13 +689,8 @@ func draw_map_influence(node: Node2D) -> void:
 		for pair in strips[path[k]]:
 			var c: Vector2i = pair[0]
 			if editor.mask_enabled and editor.is_masked(c): continue
-			var points := PackedVector2Array()
-			var hs: PackedFloat32Array = editor.corners(c)
-			for j in 4:
-				var corner: Vector2i = c + CORNERS[j]
-				points.append(editor.to_screen(corner.x, corner.y, hs[j]))
 			var color := Color(0.28, 0.91, 0.85, 0.12 + 0.26 * weights[k] * float(pair[1]))
-			node.draw_primitive(points, PackedColorArray([color]), PackedVector2Array())
+			node.draw_primitive(_tile_points(c), PackedColorArray([color]), PackedVector2Array())
 
 
 # 断面の説明と登れない段差の数を、操作の帯のすぐ下に示す。
@@ -494,15 +720,19 @@ func _draw_scale(plot: Rect2, maximum: int, font: Font) -> void:
 func _draw() -> void:
 	if editor == null or editor.map == null:
 		return
+	_sync_coordinates()
 	var plot := _plot()
 	var font := get_theme_default_font()
 	var path := cells()
+	_start_label.text = str(path[0]) if not path.is_empty() else ""
+	_end_label.text = str(path[-1]) if not path.is_empty() else ""
 	var values := heights()
 	var cliffs := _steep_indices(values)
 	var maximum := _drag_range.y if _dragging else _scale(values).y
 	var caption := _caption() + "　幅 %d（Shift＋ホイール）" % band_width
 	if grip != "draw": caption += "　半径 %d（ホイール）" % radius
 	if grip == "range": caption += "　横に引いて範囲を選択・範囲内で上下に移動"
+	if line_mode != "line": caption += "　地図上で I：この列を指定　Shift＋I：向きを切替"
 	draw_string(font, Vector2(4, 53), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
 	draw_string(font, Vector2(0, 53), "登れない段差 %d か所" % cliffs.size(), HORIZONTAL_ALIGNMENT_RIGHT, plot.end.x, 16)
 	draw_rect(plot, Color(0.075, 0.09, 0.11))
@@ -541,5 +771,3 @@ func _draw() -> void:
 	if marker >= 0:
 		var x := plot.position.x + (marker + 0.5) * column_width
 		draw_line(Vector2(x, plot.position.y), Vector2(x, plot.end.y), Color.WHITE)
-	draw_string(font, Vector2(plot.position.x, plot.end.y + 16), "0", HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
-	draw_string(font, Vector2(plot.position.x, plot.end.y + 16), str(path.size() - 1), HORIZONTAL_ALIGNMENT_RIGHT, plot.size.x, 13)

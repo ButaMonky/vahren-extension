@@ -70,7 +70,7 @@ func run_tests() -> void:
 		test_flat_and_paint(view)
 	test_profile()
 	await test_drag()
-	await test_lock_and_line()
+	await test_position_and_line()
 	await test_drag_with_tool_key()
 	await test_profile_drawing()
 
@@ -235,36 +235,36 @@ func map_pixel(c: Vector2i) -> Vector2:
 	return ed.get_canvas_transform() * world
 
 
-func test_lock_and_line() -> void:
+func test_position_and_line() -> void:
 	# 12～13：小さな帯のボタンも地図も、同じウィンドウの通常入力で操作。
 	var row_button := find_button("横の列")
 	var column_button := find_button("縦の列")
 	var lock_button := find_button("固定")
 	var line_button := find_button("線を引く")
-	check("横の列・縦の列・固定・線を引くのボタンを表示", row_button != null and column_button != null and lock_button != null and line_button != null, true)
-	if row_button == null or column_button == null or lock_button == null or line_button == null:
+	check("横の列・縦の列・線を引くを表示し、固定は廃止", row_button != null and column_button != null and lock_button == null and line_button != null, true)
+	if row_button == null or column_button == null or line_button == null:
 		return
 	await click(column_button.get_global_rect().get_center())
 	check("縦の列ボタンで断面の方向を変更", section.line_mode, "column")
 	await click(row_button.get_global_rect().get_center())
 	check("横の列ボタンで断面の方向を変更", section.line_mode, "row")
-	if lock_button.button_pressed:
-		await click(lock_button.get_global_rect().get_center())
-	section.locked = false
 	ed.camera.position = ed.to_screen(12.5, 8.5, 4)
 	ed.camera.force_update_scroll()
 	var a := Vector2i(9, 6)
 	var b := Vector2i(13, 10)
+	var original_row: int = section._row
 	await move_pointer(map_pixel(a))
-	check("固定前はマウスがある横の列", [ed._hover, section._row], [a, a.y])
-	await click(lock_button.get_global_rect().get_center())
-	check("固定チェックを入れた", section.locked, true)
+	check("地図にマウスを置いても横の列を維持", [ed._hover, section._row], [a, original_row])
+	var key := InputEventKey.new()
+	key.keycode = KEY_I
+	key.pressed = true
+	root.push_input(key, true)
+	check("Iで今のマスの横の列を指定", section._row, a.y)
 	await move_pointer(map_pixel(b))
-	check("固定中に別のマスへ移動した", ed._hover, b)
-	check("固定中は横の列を維持", section._row, a.y)
-	await click(lock_button.get_global_rect().get_center())
-	await move_pointer(map_pixel(b))
-	check("固定を外すと新しい横の列", [section.locked, section._row], [false, b.y])
+	check("断面を決めた後も別のマスへ移動できる", ed._hover, b)
+	check("別のマスへ移動しても選んだ横の列を維持", section._row, a.y)
+	root.push_input(key, true)
+	check("もう一度Iで新しい横の列を指定", section._row, b.y)
 
 	var before: PackedInt32Array = ed.map.heights.duplicate()
 	var count: int = ed.history.undo_count()
