@@ -218,7 +218,7 @@ func test_drag() -> void:
 	await settle()
 	check("一度の移動で飛び越えた番号を補間し、別の場所を塗らない", ed.map.heights == want, true)
 	check("ドラッグの履歴が一件増える", ed.history.undo_count(), count + 1)
-	check("ドラッグの履歴の名前", ed.history.undo_label(), "断面で描く")
+	check("ドラッグの履歴の名前", ed.history.undo_label(), "断面で動かす")
 	ed.undo()
 	check("ドラッグ全体を一回で取り消す", ed.map.heights == before, true)
 
@@ -299,7 +299,7 @@ func test_drag_with_tool_key() -> void:
 	send_button(at, false)
 	await settle()
 	check("選択の削除キーを押しても断面の高さを描ける", ed.map.h_at(Vector2i(6, 5)), 13)
-	check("削除キーで断面の記録を失わない", [ed.history.undo_count(), ed.history.undo_label()], [1, "断面で描く"])
+	check("削除キーで断面の記録を失わない", [ed.history.undo_count(), ed.history.undo_label()], [1, "断面で動かす"])
 	ed.undo()
 	check("削除キーを挟んだ一筆を一回で戻す", ed.map.heights == before, true)
 
