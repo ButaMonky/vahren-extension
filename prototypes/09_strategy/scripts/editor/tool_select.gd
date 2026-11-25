@@ -17,7 +17,7 @@ const LAYER_NAMES := ["地形", "高さ", "岸の形", "物"]
 const MIX_KEYS := ["replace", "add", "max", "min"]
 var mix := "replace"
 var offset_label: Label
-var flat_height := 0
+var flat_height := -1  # 範囲選択や数値入力がまだ無ければ、高さ道具の値を使う。
 var layers := [true,true,true,true]
 var shift_height := false
 var offset := 0
@@ -74,8 +74,9 @@ func end_stroke() -> void:
 		for y in range(rect.position.y, rect.end.y):
 			for x in range(rect.position.x, rect.end.x):
 				total += editor.map.h_at(Vector2i(x,y))
+		flat_height = roundi(float(total) / rect.get_area())
 		if is_instance_valid(flat):
-			flat.value = roundi(float(total)/rect.get_area())
+			flat.set_value_no_signal(flat_height)
 
 # 選択範囲の端と寸法を示す。
 func status_text() -> String:
@@ -104,7 +105,7 @@ func build_options(box: VBoxContainer) -> void:
 		var spin: SpinBox = editor._spin(-255,255,offset)
 		spin.value_changed.connect(func(v: float): offset = int(v))
 		box.add_child(spin)
-	flat = editor._spin(0,255,flat_height)
+	flat = editor._spin(0, 255, maxi(0, flat_height))
 	flat.value_changed.connect(func(v: float): flat_height = int(v))
 	box.add_child(flat)
 	box.add_child(editor._button("選んだ範囲を平らに（高さ N）",_flatten))
@@ -201,7 +202,9 @@ func _refresh_summary() -> void:
 func _cut() -> void:
 	var height: int = editor.clipboard.min_height
 	var terrain := ""
-	if editor._tool_numbers.has("tool_height"):
+	if flat_height >= 0:
+		height = flat_height
+	elif editor._tool_numbers.has("tool_height"):
 		height = editor.tools[editor._tool_numbers.tool_height]._flat_h
 	if editor._tool_numbers.has("tool_terrain"):
 		terrain = editor.tools[editor._tool_numbers.tool_terrain].current
@@ -247,6 +250,7 @@ func _paste_objects(at: Vector2i, area: Rect2i, changed: Dictionary) -> void:
 			for c in cells: occupied[c] = true
 	var skipped := 0
 	var repeated := {}
+	var map_bounds := Rect2i(0, 0, editor.map.width, editor.map.height)
 	for item in objects:
 		if not editor.map.object_defs.has(item.id):
 			skipped += 1
@@ -255,6 +259,8 @@ func _paste_objects(at: Vector2i, area: Rect2i, changed: Dictionary) -> void:
 		var ob: Dictionary = item.duplicate()
 		ob.erase("pos")
 		ob.erase("directional")
+		ob.erase("footprint")
+		ob.erase("footprint_offset")
 		ob.x = origin.x
 		ob.y = origin.y
 		ob.def = editor.map.object_defs[ob.id]
@@ -262,7 +268,8 @@ func _paste_objects(at: Vector2i, area: Rect2i, changed: Dictionary) -> void:
 		var cells: Array[Vector2i] = editor.map.object_cells(ob)
 		var key_at_height := [origin, ob.id, editor.map.object_height(ob)]
 		var overlaps := cells.any(func(c: Vector2i) -> bool: return occupied.has(c))
-		if not area.has_point(origin) or not _editable(cells, area) or overlaps or repeated.has(key_at_height):
+		# 長方形の素材は回しても元の形なので、足跡は貼る範囲で切らず地図の端で判定する。
+		if not map_bounds.has_point(origin) or not _editable(cells, map_bounds) or overlaps or repeated.has(key_at_height):
 			skipped += 1
 			continue
 		keep.append(ob)

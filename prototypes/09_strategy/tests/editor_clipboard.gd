@@ -60,6 +60,7 @@ func _initialize() -> void:
 		test_layers_and_heights()
 		test_bounds_and_mask()
 		await test_preview_input()
+		test_house_footprint()
 	else:
 		check("共有のクリップボードと貼り付け関数", false, true)
 	root.warp_mouse(saved_mouse)
@@ -177,6 +178,23 @@ func test_source() -> void:
 	check("切り取りは一手", ed.history.undo_count(), 2)
 	ed.undo()
 	check("一回で元の地面と全ての物に戻る", [ed.map.to_dict() == before, ed.history.undo_count(), ed.history.redo_count()], [true, 1, 1])
+	await keypress(KEY_C)
+	check("範囲の道具で平らにする高さの数値欄を開く", ed.tools[ed.tool_i] == selection and is_instance_valid(selection.flat), true)
+	if is_instance_valid(selection.flat):
+		var entry: LineEdit = selection.flat.get_line_edit()
+		entry.grab_focus()
+		entry.select_all()
+		entry.insert_text_at_caret("37")
+		await keypress(KEY_ENTER)
+		check("範囲欄で確定した高さは37、高さ道具の指定は19", [int(selection.flat.value), tool("tool_height")._flat_h], [37, 19])
+		entry.release_focus()
+		await keypress(KEY_T)
+		check("切り取り前に地形の道具へ戻る", ed.tools[ed.tool_i] == tool("tool_terrain"), true)
+		await keypress(KEY_X, true)
+		for i in 6:
+			check("道具を切り替えても範囲欄の高さと塗る地形で埋める %d" % i, ground_at(SRC.position + relative(i)).slice(0, 2), ["meadow", 37])
+		ed.undo()
+		check("範囲欄の高さを使った切り取りも一回で取り消せる", [ed.map.to_dict() == before, ed.history.undo_count()], [true, 1])
 	var guarded: Array[Vector2i] = [SRC.position]
 	ed.mask_set(guarded, true)
 	selection.rect = SRC
@@ -410,3 +428,42 @@ func test_preview_input() -> void:
 	check("帯で外した物は置かず、履歴は一件", [ed.map.objects.size(), ed.history.undo_count(), ed.history.undo_label()], [0, undo_count + 1, "貼り付け"])
 	ed.undo()
 	check("帯で設定した貼り付けも一回で元通り", ed.map.to_dict() == before, true)
+
+
+
+# 家の足跡と表示位置を別々に照合する。四回転は一回ずつ実際に合成する。
+func test_house_footprint() -> void:
+	var origin := Vector2i(12, 6)
+	ed.new_tab(24, 16)
+	ed.begin_edit()
+	check("四マスの家をコピー元に用意", ed.place_object("house", origin), true)
+	var house := object_at("house", origin)
+	house["dx"] = 0.25
+	house["dy"] = -0.5
+	ed.end_edit("家の準備")
+	ed.clipboard.copy(ed.map, Rect2i(origin, Vector2i(2, 2)))
+	var original = ed.clipboard
+	var four_turns = original
+	for i in 4:
+		four_turns = four_turns.rotated(1)
+	ed.new_tab(24, 16)
+	var objects_only := {"terrain": false, "height": false, "edge": false, "objects": true}
+	for row in [
+		["右回転", original.rotated(1), Vector2i(2, 2), Vector2(0.5, 0.25)],
+		["左右反転", original.flipped(true, false), Vector2i(6, 2), Vector2(-0.25, -0.5)],
+		["上下反転", original.flipped(false, true), Vector2i(10, 2), Vector2(0.25, 0.5)],
+		["四回転", four_turns, origin, Vector2(0.25, -0.5)],
+	]:
+		var label: String = row[0]
+		var target: Vector2i = row[2]
+		ed.clipboard = row[1]
+		check(label + "した家は貼り付けで四マスを占める", ed.paste_at(target, objects_only), 4)
+		var placed := object_at("house", target)
+		check(label + "した家は貼り先の左上を基準に残る", placed.is_empty(), false)
+		if placed.is_empty():
+			continue
+		var cells: Array[Vector2i] = ed.map.object_cells(placed)
+		check(label + "した家の占有数", cells.size(), 4)
+		for offset: Vector2i in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]:
+			check(label + "した家が貼り先の " + str(offset) + " を占める", cells.has(target + offset), true)
+		check(label + "した家の表示位置のずれ", Vector2(placed.dx, placed.dy), row[3])

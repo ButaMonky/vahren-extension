@@ -31,6 +31,15 @@ func copy(map, rect: Rect2i) -> void:
 		item.directional = bool(ob.def.get("directional", false))
 		item.erase("def")
 		item.erase("base")
+		# 素材の基準位置は固定。足跡は選択の座標で別に持ち、繰り返し変換できるようにする。
+		if cells.is_empty(): continue
+		var footprint: Array[Vector2i] = []
+		var first := cells[0]
+		for cell in cells:
+			footprint.append(cell - area.position)
+			first = first.min(cell)
+		item.footprint = footprint
+		item.footprint_offset = first - pos
 		item.pos = pos - area.position
 		item.x = item.pos.x
 		item.y = item.pos.y
@@ -67,7 +76,24 @@ func _transformed(turns: int, h: bool, v: bool):
 		result.tiles[_position(p, turns, h, v)] = tiles[p].duplicate()
 	for source in objects:
 		var item: Dictionary = source.duplicate(true)
-		item.pos = _position(item.pos, turns, h, v)
+		var footprint: Array[Vector2i] = item.footprint
+		var first := _position(footprint[0], turns, h, v)
+		for i in footprint.size():
+			footprint[i] = _position(footprint[i], turns, h, v)
+			first = first.min(footprint[i])
+		item.pos = first - item.footprint_offset
+		# 絵の微調整はマス内の相対量なので、地図サイズによる平行移動は加えない。
+		var dx: float = item.get("dx", 0.0)
+		var dy: float = item.get("dy", 0.0)
+		if dx != 0.0 or dy != 0.0:
+			if h: dx = -dx
+			if v: dy = -dy
+			for i in turns:
+				var previous_x := dx
+				dx = -dy
+				dy = previous_x
+			item.dx = dx
+			item.dy = dy
 		item.x = item.pos.x
 		item.y = item.pos.y
 		if item.directional:
