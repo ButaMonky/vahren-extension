@@ -4,7 +4,7 @@ extends RefCounted
 
 const MODES := [
 	{"id": "terrain", "name": "地形", "key": KEY_1, "tools": ["tool_terrain", "tool_edge", "tool_mask", "tool_select"], "bottom": ""},
-	{"id": "height", "name": "高さ", "key": KEY_2, "tools": ["tool_height", "tool_mask", "tool_select"], "bottom": "section"},
+	{"id": "height", "name": "高さ", "key": KEY_2, "tools": ["tool_height", "tool_shape", "tool_mask", "tool_select"], "bottom": "section"},
 	{"id": "object", "name": "物", "key": KEY_3, "tools": ["tool_object", "tool_fort", "tool_select"], "bottom": ""},
 	{"id": "region", "name": "区域・配置", "key": KEY_4, "tools": ["tool_point", "tool_area", "tool_zone", "tool_deploy", "tool_select"], "bottom": ""},
 	{"id": "gimmick", "name": "ギミック", "key": KEY_5, "tools": ["tool_gimmick"], "bottom": "timeline"},
