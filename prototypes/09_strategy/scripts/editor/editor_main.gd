@@ -25,6 +25,7 @@ const EffectData := preload("res://scripts/effect_data.gd")
 
 const EditorModes := preload("res://scripts/editor/editor_modes.gd")
 const TopView := preload("res://scripts/editor/top_view.gd")
+const SectionView := preload("res://scripts/editor/section_view.gd")
 const TOP_CELL := 16
 
 const TOOLS := [
@@ -72,7 +73,7 @@ var dirty := false                  # 保存していない変更があるか
 var _original_docs := {}            # 外部台本は変更されたものだけ地図内に保存する
 var gimmick_docs: Array = []        # マップギミックの台本 {"path": data からの相対パス, "data": 中身}
 var _bottom_dock: PanelContainer
-var _section: Label
+var _section: SectionView
 var _record_bar: PanelContainer
 var _recording = null
 
@@ -264,6 +265,7 @@ func _open_dict(m: Dictionary) -> void:
 
 # 地形と表示だけを構築し、台本・履歴は呼び出し元が管理する。
 func _load_map(m: Dictionary, keep_mask := false) -> void:
+	_section.finish_drag()
 	if _painting: _end_stroke()
 	if _recording != null: _recording.finish_record(false)
 	if tools[tool_i].has_method("stop"): tools[tool_i].stop()
@@ -294,6 +296,7 @@ func _load_map(m: Dictionary, keep_mask := false) -> void:
 	top_view.queue_redraw()
 	minimap.setup(view, camera, data["terrains"])
 	view.minimap = minimap
+	_section.reset_map()
 
 
 # 素材ライブラリの地形タイルが変わったら、タイルを読み直して描き直す（元に戻すの記録は変えない）
@@ -307,6 +310,8 @@ func reload_tileset() -> void:
 
 # 地図全体の交換を一回で元に戻せるようにする。
 func replace_map(d: Dictionary, record := true) -> void:
+	# 交換前の地図で描いた断面を、その地図の履歴として先に確定する。
+	_section.finish_drag()
 	if record:
 		_push_record({"snapshot_before": map.to_dict().duplicate(true), "snapshot_after": d.duplicate(true)}, "地図の入れ替え")
 	_load_map(d)
@@ -502,6 +507,7 @@ func mask_set(cells: Array[Vector2i], on: bool) -> void:
 				mask[i] = int(on)
 				changed.append(c)
 	display.invalidate(changed)
+	if not changed.is_empty(): _section.queue_redraw()
 
 
 # pred(マス番号) が true のマスを、on（true 守る / false 外す / null 反転）にする
@@ -515,6 +521,7 @@ func mask_where(pred: Callable, on) -> void:
 			mask[i] = v
 			changed.append(Vector2i(i % map.width, i / map.width))
 	display.invalidate(changed)
+	if not changed.is_empty(): _section.queue_redraw()
 
 
 # 個別の配置と砦の一括配置で同じ物のデータを作る。h=-1は素材の高さ。
@@ -661,6 +668,9 @@ func begin_edit() -> void:
 
 
 func _begin_stroke() -> void:
+	if mode == "height" and _section.pick_endpoint(_hover):
+		return
+	_section.finish_drag()
 	begin_edit()
 	_painting = true
 	_repeat_t = 0.0
@@ -686,8 +696,8 @@ func _end_stroke() -> void:
 	end_edit()
 
 
-# 差分を一件の履歴として確定し、再描画する。
-func end_edit() -> void:
+# 差分を一件の履歴として確定する。記録名を省略した道具では従来の道具名を使う。
+func end_edit(label := "") -> void:
 	flush()
 	if _stroke.is_empty() and not _stroke_objects_changed and not _stroke_meta_changed:
 		return
@@ -697,7 +707,7 @@ func end_edit() -> void:
 		"meta_after": _meta_state() if _stroke_meta_changed else null}
 	for i in _stroke:
 		rec["cells"][i] = [_stroke[i], [map.terrain[i], map.heights[i], map.edge[i]]]
-	_push_record(rec, tools[tool_i].title)
+	_push_record(rec, tools[tool_i].title if label.is_empty() else label)
 	dirty = true
 	_update_title()
 
@@ -705,12 +715,14 @@ func end_edit() -> void:
 # 元に戻す（塗っている途中は何もしない）
 func undo() -> void:
 	if not _painting:
+		_section.finish_drag()
 		history.undo()
 
 
 # やり直す（塗っている途中は何もしない）
 func redo() -> void:
 	if not _painting:
+		_section.finish_drag()
 		history.redo()
 
 
@@ -801,6 +813,7 @@ func reload_library() -> void:
 	_icons.clear()
 	_ghost.clear()
 	view.rebuild_batch()
+	_section.queue_redraw()
 
 
 # ---------- マップギミックの台本 ----------
@@ -930,6 +943,7 @@ func corners(c: Vector2i) -> PackedFloat32Array:
 func set_view_mode(m: String) -> void:
 	if m == view_mode or m not in ["iso", "top"]:
 		return
+	_section.finish_drag()
 	if _painting: _end_stroke()
 	var center := to_map(camera.position)
 	view_mode = m
@@ -1184,6 +1198,8 @@ func _update_status() -> void:
 # ---------- 入力 ----------
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
+	if _panning and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE and not event.pressed:
+		_panning = false
 	if _painting and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 		_hover = ground_cell_at(get_global_mouse_position()) if get_viewport().gui_get_hovered_control() == null else Vector2i(-1, -1)
 		_end_stroke()
@@ -1194,7 +1210,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		var focus := get_viewport().gui_get_focus_owner()
 		if focus is LineEdit or focus is TextEdit:
 			return
-		if tools[tool_i].handle_key(k):
+		# 断面の一筆を記録中は、地図の道具が別の編集を始めるキーを受け取らない。
+		if not _section.is_dragging() and tools[tool_i].handle_key(k):
 			return
 		if _painting:
 			return
@@ -1237,6 +1254,8 @@ func _unhandled_input(event: InputEvent) -> void:
 						_select_tool(i)
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if _section.is_visible_in_tree() and _section.get_global_rect().has_point(mb.position):
+			return
 		match mb.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
 				if mb.pressed:
@@ -1249,8 +1268,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_MIDDLE:
 				_panning = mb.pressed
 			MOUSE_BUTTON_LEFT:
-				if mb.pressed:
-					_hover = ground_cell_at(get_global_mouse_position())
+				if mb.pressed and not _panning:
+					_hover = ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
 					if _hover.x >= 0: _begin_stroke()
 				elif not mb.pressed and _painting:
 					_end_stroke()
@@ -1310,6 +1329,7 @@ func _select_tool(i: int) -> void:
 		_last_tool[target] = i
 		set_mode(target)
 		return
+	_section.finish_drag()
 	if _painting: _end_stroke()
 	if i != tool_i:
 		tools[tool_i].deactivate()
@@ -1502,8 +1522,11 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 	_bottom_dock.custom_minimum_size.y = 300
 	_bottom_dock.add_theme_stylebox_override("panel", _panel_style(Color(0.11, 0.12, 0.14, 0.97)))
 	layout.add_child(_bottom_dock)
-	_section = make_label("断面の窓（TASK-038 で作ります）")
+	_section = SectionView.new()
+	_section.name = "SectionView"
+	_section.editor = self
 	_bottom_dock.add_child(_section)
+	_section.owner = self
 	# find_child の既定の検索でたどれるよう、五つの区画とその親を登録する。
 	for region in [_mode_tabs, _quick_bar, _tool_strip, _inspector, _bottom_dock]:
 		var part: Node = region
