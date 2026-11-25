@@ -101,10 +101,8 @@ var _font: Font
 var _top_label_bounds: Array[Rect2] = []
 var _hover := Vector2i(-1, -1)
 var _painting := false
-var _click_cell := Vector2i(-1, -1)
+var _click_before := {}
 var _click_pos := Vector2.ZERO
-var _click_released := false
-var _click_time := 0
 var _panning := false
 var _last_cells: Array[Vector2i] = []
 var _repeat_t := 0.0
@@ -327,7 +325,7 @@ func _add_tab(model: Dictionary, path: String) -> int:
 
 # 塗り・断面・台本の一時状態は、元の地図がまだ表示されている間に終了する。
 func _finish_map_input() -> void:
-	_commit_map_click()
+	_click_before.clear()
 	_section.finish_drag()
 	if _painting:
 		_end_stroke()
@@ -512,7 +510,7 @@ func replace_map(d: Dictionary, record := true) -> void:
 
 # プレビューや地形変化の下書き中でも、元の地形と編集済み台本を一緒に保存する。
 func map_for_save() -> Dictionary:
-	_commit_map_click()
+	_click_before.clear()
 	var tool = tools[tool_i]
 	var saved: Dictionary
 	if tool.has_method("seek") and tool._preview:
@@ -903,17 +901,24 @@ func _end_stroke() -> void:
 	tools[tool_i].end_stroke()
 	_painting = false
 	end_edit()
+	if not _click_before.is_empty():
+		var previous: Array = _click_before.past
+		if not history._past.is_empty() and (previous.is_empty() or not is_same(previous.back(), history._past.back())):
+			_click_before.record = history._past.back()
 
 
-# 断面を開いた地図の単クリックを塗る。長押し・ドラッグなら通常の一筆に引き継ぐ。
-func _commit_map_click() -> void:
-	if _click_cell.x < 0: return
-	var previous := _hover
-	_hover = _click_cell
-	_click_cell = Vector2i(-1, -1)
-	_begin_stroke()
-	if _click_released: _end_stroke()
-	_hover = previous
+# ダブルクリックの一打目だけを戻す。上限で押し出された履歴と以前の「やり直し」も戻す。
+func _revert_map_click() -> void:
+	if _click_before.is_empty(): return
+	if _click_before.has("record"):
+		if history._past.is_empty() or not is_same(history._past.back(), _click_before.record): return
+		history.undo()
+		history._past.assign(_click_before.past)
+		history._future.assign(_click_before.future)
+		history.changed.emit()
+		dirty = _click_before.dirty
+		_update_title()
+	selection_tool().rect = _click_before.selection
 
 
 # 差分を一件の履歴として確定する。記録名を省略した道具では従来の道具名を使う。
@@ -1368,8 +1373,6 @@ func ground_cell_at(point: Vector2) -> Vector2i:
 
 # ---------- 毎フレーム ----------
 func _process(delta: float) -> void:
-	if _click_cell.x >= 0 and Time.get_ticks_msec() - _click_time >= 550:
-		_commit_map_click()
 	var pan := Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
 		float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
 	if not Input.is_key_pressed(KEY_CTRL):
@@ -1425,16 +1428,14 @@ func _update_status() -> void:
 # ---------- 入力 ----------
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
-	# ダブルクリックなら最初のクリックも地図に書かない。別の操作に移る前には確定する。
-	if _click_cell.x >= 0:
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
-			_click_released = true
-		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and event.double_click and get_viewport().gui_get_hovered_control() == null:
-			_click_cell = Vector2i(-1, -1)
-		elif event is InputEventMouseMotion:
-			if not _click_released and _click_pos.distance_to(event.position) >= 3: _commit_map_click()
+	# 単クリックは通常どおりすぐ反映し、次の押下がダブルクリックだった場合だけ一打目を取り消す。
+	if not _click_before.is_empty():
+		if event is InputEventMouseMotion and _painting and _click_pos.distance_to(event.position) >= 3:
+			_click_before.clear()
 		elif (event is InputEventMouseButton or event is InputEventKey) and event.pressed:
-			_commit_map_click()
+			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.double_click and get_viewport().gui_get_hovered_control() == null:
+				_revert_map_click()
+			_click_before.clear()
 	if _tab_shortcut(event):
 		return
 	# 操作欄の上で離した場合も端をつかんだままにしない。
@@ -1545,10 +1546,11 @@ func _unhandled_input(event: InputEvent) -> void:
 						elif _section.begin_endpoint_drag(mb.position):
 							pass
 						elif map.in_bounds(_hover):
-							_click_cell = _hover
 							_click_pos = mb.position
-							_click_released = false
-							_click_time = Time.get_ticks_msec()
+							# 記録本体は複製せず、取り消し前の並びだけを一時的に保存する。
+							_click_before = {"past": history._past.duplicate(), "future": history._future.duplicate(),
+								"dirty": dirty, "selection": selection_tool().rect}
+							_begin_stroke()
 						get_viewport().set_input_as_handled()
 						return
 					if _hover.x >= 0: _begin_stroke()
@@ -1604,7 +1606,7 @@ func _on_mode_tab(index: int) -> void:
 
 # どのモードからでも従来の道具番号で選べるようにする。
 func _select_tool(i: int) -> void:
-	_commit_map_click()
+	_click_before.clear()
 	var script_name: String = tools[i].get_script().resource_path.get_file().get_basename()
 	var definition: Dictionary = EditorModes.MODES[EditorModes.index_of(mode)]
 	if not definition.tools.has(script_name):
