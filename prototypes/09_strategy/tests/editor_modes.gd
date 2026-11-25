@@ -59,13 +59,7 @@ func button_titles() -> Array:
 	var result := []
 	for button: Button in strip.find_children("*", "Button", true, false):
 		if button.is_visible_in_tree():
-			# 道具名の後ろには従来のショートカット表示が付くことがある。
-			var caption := button.text
-			for tool in ed.tools:
-				if caption == "%s（%s）" % [tool.title, OS.get_keycode_string(tool.key)]:
-					caption = tool.title
-					break
-			result.append(caption)
+			result.append(button.text)
 	return result
 
 
@@ -106,12 +100,13 @@ func smooth_index(button: OptionButton) -> int:
 	return -1
 
 
-func send_key(code: Key, character: int) -> void:
+func send_key(code: Key, character: int, ctrl := false) -> void:
 	for down in [true, false]:
 		var event := InputEventKey.new()
 		event.keycode = code
 		event.physical_keycode = code
 		event.unicode = character
+		event.ctrl_pressed = ctrl
 		event.pressed = down
 		root.push_input(event, true)
 	await settle()
@@ -150,11 +145,11 @@ func test_modes() -> void:
 	check("ギミックの番号", modes.index_of("gimmick"), 4)
 	check("未知のモードの番号", modes.index_of("x"), -1)
 	check("起動時のモードと道具", [ed.mode, selected_title()], ["terrain", "地形を塗る"])
-	tabs = ed.find_child("ModeTabs", true, false) as TabBar
-	quick = ed.find_child("QuickBar", true, false) as HBoxContainer
-	strip = ed.find_child("ToolStrip", true, false) as VBoxContainer
-	inspector = ed.find_child("Inspector", true, false) as PanelContainer
-	dock = ed.find_child("BottomDock", true, false) as PanelContainer
+	tabs = ed.find_child("ModeTabs") as TabBar
+	quick = ed.find_child("QuickBar") as HBoxContainer
+	strip = ed.find_child("ToolStrip") as VBoxContainer
+	inspector = ed.find_child("Inspector") as PanelContainer
+	dock = ed.find_child("BottomDock") as PanelContainer
 	for pair in [["モードのタブ", tabs], ["よく使う設定の帯", quick], ["道具の列", strip], ["詳しい設定", inspector], ["下の窓", dock]]:
 		check(pair[0] + "の部品を取得", is_instance_valid(pair[1]), true)
 	if tabs == null or quick == null or strip == null or inspector == null or dock == null:
@@ -168,6 +163,7 @@ func test_modes() -> void:
 	# 5～8：実際に見える道具、道具の記憶、自動切替、下の窓。
 	for i in IDS.size():
 		await switch_to(IDS[i])
+		check(NAMES[i] + "の初回には先頭の道具を選ぶ", selected_title(), TOOLS[i][0])
 		check(NAMES[i] + "の表示中の道具（順序・数）", button_titles(), TOOLS[i])
 		check(NAMES[i] + "のタブを選択", tabs.current_tab, i)
 		if IDS[i] in ["terrain", "object", "region", "assets"]:
@@ -199,6 +195,7 @@ func test_modes() -> void:
 	await test_options()
 	await test_input()
 	await test_map()
+	await test_clicks_and_layout()
 
 
 func test_options() -> void:
@@ -210,7 +207,9 @@ func test_options() -> void:
 		if brush != null:
 			check(tool_title + "：ブラシの表示", brush.is_visible_in_tree(), tool_title in ["地形を塗る", "高さ", "守り"])
 			if tool_title == "地形を塗る":
-				brush.value = 3
+				check("横棒はブラシの見出しの直後で帯の左端にある", [quick.get_child(0) is Label, quick.get_child(1) == brush], [true, true])
+				var track := brush.get_global_rect()
+				await click_at(track.position + track.size * Vector2(0.375, 0.5))
 				check("横棒でブラシの半径を変更", ed.brush, 3)
 
 	# 10～11：高さの各欄と、操作した値が道具に届くこと。
@@ -238,21 +237,31 @@ func test_options() -> void:
 			duplicates += 1
 	check("詳しい設定には効き方を重ねて置かない", duplicates, 0)
 	if strength != null:
-		strength.value = 0.5
+		var track := strength.get_global_rect()
+		await click_at(track.position + track.size * Vector2(0.475, 0.5))
 		check("横棒を動かすと強さが半分になる", is_equal_approx(tool.strength, 0.5), true)
 	if snap != null:
-		snap.value = 6
+		await click_at(snap.get_line_edit().get_global_rect().get_center())
+		check("刻みの数値欄をクリックして入力できる", snap.get_line_edit().has_focus(), true)
+		await send_key(KEY_A, 0, true)
+		await send_key(KEY_6, 54)
+		await send_key(KEY_ENTER, 0)
 		check("入力で高さの刻みを六に変更", tool.snap_step, 6)
 	if falloff != null:
 		var index := smooth_index(falloff)
-		falloff.get_popup().index_pressed.emit(index)
+		await click_at(falloff.get_global_rect().get_center())
+		var popup := falloff.get_popup()
+		check("効き方の一覧が実際に開く", popup.visible, true)
+		if popup.visible:
+			var row_center := Vector2(popup.size.x * 0.5, popup.size.y * (index + 0.5) / popup.item_count)
+			await click_at(Vector2(popup.position) + row_center)
 		check("効き方の選択欄に「なめらか」が表示される", falloff.selected, index)
 		check("なめらかを選んで効き方を変更", tool.falloff, "smooth")
 
 	# 12～13：折りたたみ状態と、道具固有・既定の区画。
 	var section := method_section()
 	if section != null:
-		section.fold()
+		await click_at(section.get_global_rect().position + Vector2(24, 12))
 		check("やり方を折りたたんだ", section.folded, true)
 	await choose("地形を塗る")
 	check("地形を塗る道具の区画", section_titles(), ["形", "地形", "説明"])
@@ -297,3 +306,53 @@ func test_map() -> void:
 		check(NAMES[i] + "を表示できる", ed.is_inside_tree() and ed.mode == IDS[i], true)
 		check(NAMES[i] + "で地図を保持", ed.map == original and ed.map.to_dict() == data, true)
 		check(NAMES[i] + "で元に戻す記録を保持", ed.history.undo_count(), history_size)
+
+
+# OS のカーソルを動かさず、この試験の画面に左クリックを送る。
+func click_at(point: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	root.push_input(motion, true)
+	for down in [true, false]:
+		var press := InputEventMouseButton.new()
+		press.position = point
+		press.global_position = point
+		press.button_index = MOUSE_BUTTON_LEFT
+		press.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+		press.pressed = down
+		root.push_input(press, true)
+	await settle()
+
+
+# 指定の寸法、入力を受け取るタブと道具、ボタンが作り直されないことを確かめる。
+func test_clicks_and_layout() -> void:
+	var buttons_before := strip.get_children()
+	for i in IDS.size():
+		await click_at(tabs.get_global_transform_with_canvas() * tabs.get_tab_rect(i).get_center())
+		check(NAMES[i] + "のタブ中央をクリック", [ed.mode, tabs.current_tab], [IDS[i], i])
+		check(NAMES[i] + "の帯と左右の幅", [tabs.size.y, quick.size.y, strip.size.x, inspector.size.x], [36.0, 44.0, 150.0, 380.0])
+		var fits := Rect2(Vector2.ZERO, Vector2(root.size)).encloses(inspector.get_global_rect())
+		check(NAMES[i] + "の詳細欄は画面内、ミニマップと重ならない", fits and not inspector.get_global_rect().intersects(ed.minimap.get_global_rect()), true)
+		if IDS[i] in ["height", "gimmick"]:
+			check(NAMES[i] + "の下の窓の高さ", dock.size.y, 300.0)
+		var clicked := []
+		var all_reachable := true
+		for button: Button in strip.get_children():
+			if button.is_visible_in_tree():
+				await click_at(button.get_global_rect().get_center())
+				all_reachable = all_reachable and root.gui_get_hovered_control() == button
+				clicked.append(selected_title())
+		check(NAMES[i] + "のボタンの中央に別の部品が重ならない", all_reachable, true)
+		check(NAMES[i] + "の各ボタンで道具を選べる", clicked, TOOLS[i])
+	var same_buttons := strip.get_child_count() == buttons_before.size()
+	for old in buttons_before:
+		same_buttons = same_buttons and is_instance_valid(old) and old.get_parent() == strip
+	check("すべての道具ボタンをそのまま再利用", same_buttons, true)
+	ed.set_mode("存在しないモード")
+	check("未知のモードでは現在の選択を保つ", [ed.mode, selected_title()], ["assets", "素材"])
+
+	# 全数字の対応を、定義のキーを参照せずに実入力で調べる。
+	for i in IDS.size():
+		await send_key(KEY_1 + i, 49 + i)
+		check(NAMES[i] + "の数字キーを押す", [ed.mode, tabs.current_tab], [IDS[i], i])
