@@ -8,7 +8,17 @@ var hint := ""                  # 下の帯に出す使い方
 var key := KEY_NONE             # 切り替えのキー
 
 
-# 道具を選んだときに、左の欄に設定（色の一覧・数値など）を作る
+# よく使う設定を上の帯に置く。専用の設定がある道具だけで作る。
+func build_quick(_bar: HBoxContainer) -> void:
+	pass
+
+
+# 詳しい設定の区画名と、その中身を作る関数を返す。
+func sections() -> Array:
+	return [["設定", build_options]]
+
+
+# 道具を選んだときに、詳しい設定（色の一覧・数値など）を作る
 func build_options(_box: VBoxContainer) -> void:
 	pass
 

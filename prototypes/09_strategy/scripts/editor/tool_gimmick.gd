@@ -1,5 +1,5 @@
 # マップギミックの台本を作る道具。選ぶと画面の下にタイムラインが出る。
-#   左の欄：台本の選択・トラックを足す・選んだトラックの設定
+#   右の設定欄：台本の選択・トラックを足す・選んだトラックの設定
 #   下：タイムライン（timeline_view.gd）と再生ボタン
 #   地図：選んだトラックの範囲・道筋・変わるマスを描く。「地図で引く」ボタンのあとは、左ドラッグで四角を引く
 # 再生すると、地図の上で台本を実際に動かす（計算に効く部分も、見た目の部分も）。止めると地図はもとに戻る。
@@ -106,15 +106,14 @@ func _redraw() -> void:
 func activate() -> void:
 	if _panel == null:
 		_make_panel()
-	_panel.visible = true
 	editor.set_bottom_panel(_panel)
+	_panel.owner = editor
+	_timeline.owner = editor
 
 
 func deactivate() -> void:
 	stop()
 	picking = ""
-	if _panel != null:
-		_panel.visible = false
 	editor.set_bottom_panel(null)
 
 
@@ -152,6 +151,7 @@ func _make_panel() -> void:
 	bar.add_child(note)
 	v.add_child(bar)
 	_timeline = TimelineView.new()
+	_timeline.name = "TimelineView"
 	_timeline.tool = self
 	_timeline.font = editor._font
 	_timeline.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -160,7 +160,7 @@ func _make_panel() -> void:
 	_panel = v
 
 
-# ---------- 左の欄 ----------
+# ---------- 右の設定欄 ----------
 func build_options(box: VBoxContainer) -> void:
 	_box = box
 	box.add_child(editor.make_note("地図に入れる仕掛け（雨・氾濫・土砂崩れなど）の台本です。地図と一緒に保存され、この地図を使う戦闘ではいつも同じように動きます"))

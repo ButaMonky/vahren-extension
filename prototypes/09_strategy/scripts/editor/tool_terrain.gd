@@ -15,8 +15,18 @@ func _init() -> void:
 	key = KEY_T
 
 
-func build_options(box: VBoxContainer) -> void:
-	super(box)
+# 形の選択には、図形道具に共通の設定を使う。
+func sections() -> Array:
+	return [["形", build_options], ["地形", _build_terrain], ["説明", _build_help]]
+
+
+# 道具の操作方法を詳しい設定からも読めるようにする。
+func _build_help(box: VBoxContainer) -> void:
+	box.add_child(editor.make_note(hint))
+
+
+# 地形を分類ごとに選べる一覧を作る。
+func _build_terrain(box: VBoxContainer) -> void:
 	_buttons.clear()
 	box.add_child(editor.make_label("塗る地形"))
 	_categories = OptionButton.new()
