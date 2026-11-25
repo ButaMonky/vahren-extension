@@ -5,6 +5,7 @@ const BLOCK := 6
 const FLAG_MASK := 8          # 守った所（TASK-033）
 const FLAG_CONTOUR := 16      # 等高線（TASK-035）
 const Contours := preload("contours.gd")
+const TopView := preload("top_view.gd")
 var contour_step := 6
 var clines := PackedVector2Array()
 var cmajor := PackedVector2Array()
@@ -49,10 +50,12 @@ func _color(h: int) -> Color:
 
 # 画面の四隅を地図に逆投影する。
 func _bounds(ed) -> Rect2i:
+	if ed.view_mode == "top":
+		return TopView.visible_cells(ed)
 	var screen: Rect2 = ed.view.cull_rect
-	var box := Rect2(ed.view.screen_to_map(screen.position),Vector2.ZERO)
+	var box := Rect2(ed.to_map(screen.position),Vector2.ZERO)
 	for point in [screen.end,Vector2(screen.position.x,screen.end.y),Vector2(screen.end.x,screen.position.y)]:
-		box = box.expand(ed.view.screen_to_map(point))
+		box = box.expand(ed.to_map(point))
 	var lo := Vector2i(box.position.floor())-Vector2i(2,2)
 	var hi := Vector2i(box.end.ceil())+Vector2i(3,3)
 	return Rect2i(lo,hi-lo).intersection(Rect2i(0,0,ed.map.width,ed.map.height))
@@ -126,8 +129,8 @@ func _build(ed,bounds: Rect2i) -> void:
 		for x in range(bounds.position.x,bounds.end.x):
 			var c := Vector2i(x,y)
 			var i: int = m.idx(c)
-			var hs: PackedFloat32Array = ed.view.renderer.corners_of(c)
-			var pts := PackedVector2Array([ed.view.world(x,y,hs[0]),ed.view.world(x+1,y,hs[1]),ed.view.world(x+1,y+1,hs[2]),ed.view.world(x,y+1,hs[3])])
+			var hs: PackedFloat32Array = ed.corners(c)
+			var pts := PackedVector2Array([ed.to_screen(x,y,hs[0]),ed.to_screen(x+1,y,hs[1]),ed.to_screen(x+1,y+1,hs[2]),ed.to_screen(x,y+1,hs[3])])
 			var col := _color(m.heights[i]) if flags & 1 else Color.TRANSPARENT
 			if flags & 2 and not m._open(c): col = col.blend(Color(1,0,0,0.45))
 			if flags & FLAG_MASK and i < ed.mask.size() and ed.mask[i] == 1: col = col.blend(Color(0.2,0.45,1,0.45))
@@ -142,10 +145,10 @@ func _build(ed,bounds: Rect2i) -> void:
 	if flags & FLAG_CONTOUR:
 		for e in Contours.edges(m,bounds,contour_step):
 			var c: Vector2i = e[0]
-			var hs: PackedFloat32Array = ed.view.renderer.corners_of(c)
+			var hs: PackedFloat32Array = ed.corners(c)
 			var seg: PackedVector2Array
-			if e[1] == 0: seg = PackedVector2Array([ed.view.world(c.x+1,c.y,hs[1]),ed.view.world(c.x+1,c.y+1,hs[2])])
-			else: seg = PackedVector2Array([ed.view.world(c.x+1,c.y+1,hs[2]),ed.view.world(c.x,c.y+1,hs[3])])
+			if e[1] == 0: seg = PackedVector2Array([ed.to_screen(c.x+1,c.y,hs[1]),ed.to_screen(c.x+1,c.y+1,hs[2])])
+			else: seg = PackedVector2Array([ed.to_screen(c.x+1,c.y+1,hs[2]),ed.to_screen(c.x,c.y+1,hs[3])])
 			if e[2]: cmajor.append_array(seg)
 			else: clines.append_array(seg)
 	mesh = null

@@ -76,7 +76,7 @@ func focus(r: Dictionary) -> void:
 	if cells.is_empty():
 		return
 	var c: Vector2i = cells[0]
-	editor.camera.position = editor.view.world(c.x + 0.5, c.y + 0.5, editor.map.h_at(c))
+	editor.camera.position = editor.to_screen(c.x + 0.5, c.y + 0.5, editor.map.h_at(c))
 
 
 # ---------- 画面 ----------
