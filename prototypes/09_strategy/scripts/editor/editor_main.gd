@@ -89,6 +89,7 @@ var _title: Label
 var _brush_label: Label
 var _overlay: BrushOverlay
 var _font: Font
+var _top_label_bounds: Array[Rect2] = []
 var _hover := Vector2i(-1, -1)
 var _painting := false
 var _panning := false
@@ -1009,6 +1010,18 @@ func draw_ground_circle(node: Node2D, c: Vector2, rad: float, line: Color, fill:
 
 
 func _label(node: Node2D, at: Vector2, text: String, col: Color) -> void:
+	if view_mode == "top":
+		# 実際のフォントと縁取りで測り、既に描いた名前に重なる場合だけ下へ移す。
+		var text_size := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
+		var bounds := Rect2(at - Vector2(0, _font.get_ascent(13)), text_size).grow(4)
+		var original_y := bounds.position.y
+		# 下端の順なら、移動先が一度通り過ぎた名前に重なることはない。
+		for occupied in _top_label_bounds:
+			if bounds.intersects(occupied):
+				bounds.position.y = occupied.end.y + 1
+		var index := _top_label_bounds.bsearch_custom(bounds, func(a: Rect2, b: Rect2) -> bool: return a.end.y < b.end.y)
+		_top_label_bounds.insert(index, bounds)
+		at.y += bounds.position.y - original_y
 	node.draw_string_outline(_font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 4, Color(0, 0, 0, 0.85))
 	node.draw_string(_font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, col)
 
@@ -1021,6 +1034,7 @@ func draw_overlays(node: Node2D) -> void:
 
 # 地点と区域を重ねる。
 func draw_markers(node: Node2D) -> void:
+	_top_label_bounds.clear()
 	var t: String = tools[tool_i].title
 	var k_area := 1.0 if t == "区域" else 0.45
 	var k_zone := 1.0 if t == "効果範囲" else 0.45

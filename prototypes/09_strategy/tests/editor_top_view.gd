@@ -92,6 +92,7 @@ func run_tests() -> void:
 	await test_overlays()
 	await test_toggles()
 	await test_replacement(top)
+	await test_castle_captions()
 	await test_rendered_map(top_script)
 
 
@@ -406,3 +407,33 @@ func test_overlay_pixels() -> void:
 		check("指定マスに重ねて描画：" + item[0], sample(on, item[1]) != sample(off, item[1]), true)
 		popup.index_pressed.emit(index)
 		await actual_frame()
+
+
+# 城壁の右側を採る。ここには城壁の配置枠が入らず、城の区域の名前だけが残る。
+func test_castle_captions() -> void:
+	ed.set_mode("assets")
+	ed.camera.position = Vector2(43, 15) * 16
+	ed.camera.force_update_scroll()
+	var area: Rect2i = ed.map.areas["城の中"]
+	var west_index := -1
+	for i in ed.map.deploy.size():
+		if ed.map.deploy[i].name == "西の城壁の上（弓兵）":
+			west_index = i
+			break
+	check("城の区域と西の城壁が横に１マス離れている", west_index >= 0 and ed.map.deploy[west_index].rect.position == area.position - Vector2i.RIGHT, true)
+	if west_index < 0:
+		return
+	var both := await actual_frame()
+	var west: Dictionary = ed.map.deploy.pop_at(west_index)
+	var area_only := await actual_frame()
+	var transform: Transform2D = ed.get_canvas_transform()
+	var corner := Vector2(area.position) * 16
+	var original := Rect2i(transform * Rect2(corner + Vector2(8, 1), Vector2(55, 17)))
+	check("城壁の名前が城の区域名の文字に重ならない", both.get_region(original).get_data() == area_only.get_region(original).get_data(), true)
+	var vicinity := Rect2i(transform * Rect2(corner + Vector2(8, -28), Vector2(30, 76)))
+	check("城壁の配置名も近くに描かれる", both.get_region(vicinity).get_data() != area_only.get_region(vicinity).get_data(), true)
+	ed.map.areas.erase("城の中")
+	var no_labels := await actual_frame()
+	check("城の区域名は従来の地図位置に描かれる", area_only.get_region(original).get_data() != no_labels.get_region(original).get_data(), true)
+	ed.map.areas["城の中"] = area
+	ed.map.deploy.insert(west_index, west)
