@@ -8,6 +8,7 @@ const SectionMath := preload("section_math.gd")
 const CORNERS := [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.ONE, Vector2i.DOWN]
 const UNSET := Vector2i(-1, -1)
 const SECTION_COLOR := Color(1, 0.85, 0.2)
+const RANGE_COLOR := Color(0.28, 0.91, 0.85)
 const NEIGHBORS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 
 var editor
@@ -57,6 +58,9 @@ var _geometry := {}
 var _vertical := Vector2(0, 64)
 var _zoom_x := 1.0
 var _first_x := 0.0
+var _center_edges := false
+var _shadow := PackedInt32Array()
+var _details := Label.new()
 var _panning_plot := false
 var _pan_last := Vector2.ZERO
 var _scale_boxes: Array[SpinBox] = []
@@ -143,8 +147,16 @@ func _ready() -> void:
 		label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 		label.offset_left = 42
 		label.offset_right = -18
-		label.offset_top = -20
+		label.offset_top = -40
+		label.offset_bottom = -20
 	_end_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_details.name = "HoverDetails"
+	add_child(_details)
+	_details.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_details.add_theme_font_size_override("font_size", 14)
+	_details.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_details.offset_left = 42
+	_details.offset_top = -21
 	mouse_exited.connect(_leave_plot)
 
 
@@ -286,6 +298,7 @@ func pick_endpoint(c: Vector2i) -> bool:
 
 # 地図を交換したときには古い列を地図の中に収め、古い端点を消す。
 func reset_map() -> void:
+	_center_edges = false
 	_moving_end = ""
 	_geometry_key.clear()
 	_selected = UNSET
@@ -373,6 +386,7 @@ func _fit_plot(whole: bool) -> void:
 	if whole:
 		_zoom_x = 1.0
 		_first_x = 0.0
+		_center_edges = false
 	var top := peak + 10 if whole else maxi(20, ceili((peak + 10) / 10.0) * 10)
 	_set_vertical(0, top, 265 if whole else 255)
 
@@ -402,11 +416,14 @@ func _set_vertical(bottom: float, top: float, ceiling := 255.0) -> void:
 
 # 操作の帯、説明、縦横の目盛りを除いた描画範囲。
 func _plot() -> Rect2:
-	return Rect2(42, 68, maxf(1, size.x - 60), maxf(1, size.y - 108))
+	return Rect2(42, 68, maxf(1, size.x - 60), maxf(1, size.y - 128))
 
 
 # 断面が短くなった場合にも、拡大した窓は最後のマスまでで止める。
 func _first_visible(n: int) -> float:
+	if _center_edges and n > 0:
+		var half_width := n / (2 * _zoom_x)
+		return clampf(_first_x, 0.5 - half_width, n - 0.5 - half_width)
 	return clampf(_first_x, 0, maxf(0, n - n / _zoom_x))
 
 
@@ -419,7 +436,7 @@ func visible_indices() -> Vector2i:
 func _visible_span(n: int) -> Vector2i:
 	if n == 0: return UNSET
 	var left := _first_visible(n)
-	return Vector2i(floori(left), mini(n - 1, ceili(left + n / _zoom_x) - 1))
+	return Vector2i(maxi(0, floori(left)), mini(n - 1, ceili(left + n / _zoom_x) - 1))
 
 
 # 縦横の拡大時も、マウスのすぐ下を基準に同じ地形を見続ける。
@@ -439,7 +456,8 @@ func _zoom_plot(pos: Vector2, amount: int, vertical: bool) -> void:
 		var fraction := (pos.x - plot.position.x) / plot.size.x
 		var anchor := _first_visible(n) + fraction * n / _zoom_x
 		_zoom_x = clampf(_zoom_x * factor, 1, n)
-		_first_x = clampf(anchor - fraction * n / _zoom_x, 0, n - n / _zoom_x)
+		_first_x = anchor - fraction * n / _zoom_x
+		_first_x = _first_visible(n)
 		queue_redraw()
 
 
@@ -449,7 +467,8 @@ func _pan_plot(pos: Vector2) -> void:
 	_pan_last = pos
 	var n := cells().size()
 	var plot := _plot()
-	_first_x = clampf(_first_visible(n) - motion.x * n / (_zoom_x * plot.size.x), 0, n - n / _zoom_x)
+	_first_x = _first_visible(n) - motion.x * n / (_zoom_x * plot.size.x)
+	_first_x = _first_visible(n)
 	var dy := motion.y * (_vertical.y - _vertical.x) / plot.size.y
 	_set_vertical(_vertical.x + dy, _vertical.y + dy, maxf(255, _vertical.y))
 
@@ -461,6 +480,15 @@ func index_at(px: float) -> int:
 		return -1
 	var plot := _plot()
 	return clampi(floori(_first_visible(n) + (px - plot.position.x) * n / (plot.size.x * _zoom_x)), 0, n - 1)
+
+
+# 地図の端を中央にした時の左右の余白は、マスを指したり編集したりする場所から除く。
+func _occupied_plot_index(pos: Vector2) -> int:
+	var plot := _plot()
+	if not plot.grow(0.5).has_point(pos): return -1
+	var n := cells().size()
+	var k := floori(_first_visible(n) + (pos.x - plot.position.x) * n / (plot.size.x * _zoom_x))
+	return k if k >= 0 and k < n else -1
 
 
 # 縦座標を高さに戻す。なぞっている間は開始時の目盛りを使い続ける。
@@ -480,6 +508,44 @@ func point_of(k: int, h: int) -> Vector2:
 	var plot := _plot()
 	var n := _drag_cells.size() if _dragging else cells().size()
 	return Vector2(plot.position.x + (k + 0.5 - _first_visible(n)) * plot.size.x * _zoom_x / maxi(1, n), _height_y(h))
+
+
+# 断面の操作中は地図の同じマスに白い枠を出す。
+func map_marker_cell() -> Vector2i:
+	var path := _drag_cells if _dragging else cells()
+	return path[_hover_k] if _hover_k >= 0 and _hover_k < path.size() else UNSET
+
+
+# 地図で指しているマスが断面にある場合だけ縦の案内線を出す。
+func plot_marker_index() -> int:
+	return cells().find(editor._hover)
+
+
+# 選んだ範囲を断面の左から順に地図にも渡す。
+func selected_map_cells() -> Array[Vector2i]:
+	if grip != "range" or _selected == UNSET: return []
+	return cells().slice(_selected.x, _selected.y + 1)
+
+
+# 一筆の前に表示していた高さを、左端から同じ順番で返す。
+func shadow_heights() -> PackedInt32Array:
+	return _shadow
+
+
+# 既に線に載っていればそのまま中央に寄せ、列なら向きを保って場所を合わせる。
+func center_on_map_cell(c: Vector2i) -> void:
+	if not editor.map.in_bounds(c): return
+	finish_drag()
+	if line_mode == "line" and not cells().has(c):
+		_choose_mode("row")
+	if line_mode != "line":
+		_edit_coordinate(c.x if line_mode == "column" else c.y, "SectionIndex")
+	var path := cells()
+	var k := path.find(c)
+	if k < 0: return
+	_center_edges = true
+	_first_x = k + 0.5 - path.size() / (2 * _zoom_x)
+	queue_redraw()
 
 
 # 直接の呼び出しも、なぞる操作と同じ補間・帯・刻みを使う。
@@ -604,7 +670,7 @@ func _gui_input(event: InputEvent) -> void:
 			return
 		if event.button_index != MOUSE_BUTTON_LEFT or _panning_plot: return
 		if event.pressed and not _dragging:
-			if not _plot().grow(0.5).has_point(event.position): return
+			if _occupied_plot_index(event.position) < 0: return
 			if event.double_click:
 				_open_point_input(event.position)
 			else:
@@ -621,7 +687,7 @@ func _gui_input(event: InputEvent) -> void:
 			_drag_to(event.position)
 			accept_event()
 		else:
-			var next_k := index_at(event.position.x) if _plot().has_point(event.position) else -1
+			var next_k := _occupied_plot_index(event.position)
 			if next_k != _hover_k:
 				_hover_k = next_k
 				queue_redraw()
@@ -667,6 +733,7 @@ func _submit_point(text: String) -> void:
 func _start_drag(pos: Vector2) -> void:
 	_drag_cells = cells()
 	if _drag_cells.is_empty(): return
+	_shadow = heights()
 	_dragging = true
 	_start_pos = pos
 	_start_k = index_at(pos.x)
@@ -731,6 +798,7 @@ func finish_drag() -> void:
 	_point_input.hide()
 	if _dragging:
 		_dragging = false
+		_shadow.clear()
 		_close_edit("断面で動かす")
 		_action = ""
 		queue_redraw()
@@ -859,6 +927,13 @@ func draw_map_influence(node: Node2D) -> void:
 		node.draw_polyline(PackedVector2Array([tail - wing, tip, tail + wing]), SECTION_COLOR, 3 * pixel, true)
 	_draw_endpoint(node, geometry.start, "始", pixel, Vector2(-22, -5))
 	_draw_endpoint(node, geometry.end, "終", pixel, Vector2(8, -5))
+	for c in selected_map_cells():
+		node.draw_primitive(_tile_points(c), PackedColorArray([Color(RANGE_COLOR, 0.32)]), PackedVector2Array())
+	var marker := map_marker_cell()
+	if marker != UNSET:
+		var outline := _tile_points(marker)
+		outline.append(outline[0])
+		node.draw_polyline(outline, Color.WHITE, 2.5 * pixel, true)
 
 
 # なぞる・引っぱる操作の効き方を、断面の塗りに重ねる。
@@ -915,6 +990,37 @@ func _draw_scale(plot: Rect2, font: Font) -> void:
 			last_y = y
 
 
+# 左隣（始点では右隣）に対する高さの差を、実際に断面に描いた面から求める。
+func _update_details(path: Array[Vector2i], values: PackedInt32Array, k: int) -> void:
+	if k < 0 or k >= path.size():
+		_details.text = ""
+		return
+	var c := path[k]
+	var terrain: Dictionary = editor.map.terrain_def(c)
+	var delta_text := "隣なし"
+	if path.size() > 1:
+		var neighbor := k - 1 if k > 0 else 1
+		delta_text = "%sとの差 %+d" % ["左隣" if k > 0 else "右隣", values[k] - values[neighbor]]
+	_details.text = "マス %s　高さ %d　地形 %s　%s" % [c, values[k], terrain.get("name", ""), delta_text]
+
+
+# ドラッグ前の折れ線を窓の方眼内に切り取る。上下とも窓の外の線は描かない。
+func _draw_shadow(plot: Rect2, origin: float, pitch: float, shown: Vector2i) -> void:
+	if _shadow.is_empty(): return
+	var left := maxi(0, shown.x - 1)
+	var right := mini(_shadow.size() - 1, shown.y + 1)
+	var points := PackedVector2Array()
+	for k in range(left, right + 1):
+		points.append(Vector2(origin + (k + 0.5) * pitch, _height_y(_shadow[k])))
+	var ink := Color(0.88, 0.92, 1, 0.55)
+	if points.size() == 1:
+		if plot.has_point(points[0]): draw_circle(points[0], 2, ink)
+		return
+	var bounds := PackedVector2Array([plot.position, Vector2(plot.end.x, plot.position.y), plot.end, Vector2(plot.position.x, plot.end.y)])
+	for line in Geometry2D.intersect_polyline_with_polygon(points, bounds):
+		if line.size() > 1: draw_polyline(line, ink, 1.5, true)
+
+
 # 地形・水面・守り・崖を同じ座標で重ねて描く。
 func _draw() -> void:
 	if editor == null or editor.map == null:
@@ -926,6 +1032,8 @@ func _draw() -> void:
 	_start_label.text = str(path[0]) if not path.is_empty() else ""
 	_end_label.text = str(path[-1]) if not path.is_empty() else ""
 	var values := heights()
+	var marker := plot_marker_index()
+	_update_details(path, values, _hover_k if _hover_k >= 0 else marker)
 	var cliffs := _steep_indices(values)
 	var caption := _caption() + "　幅 %d（Shift＋ホイール）" % band_width
 	if grip != "draw": caption += "　半径 %d（ホイール）" % radius
@@ -967,14 +1075,14 @@ func _draw() -> void:
 			draw_rect(column.intersection(plot), Color(0.28, 0.91, 0.85, 0.08 + 0.18 * weights[k]))
 		if grip == "range" and _selected.x >= 0:
 			var chosen := Rect2(origin + _selected.x * column_width, plot.position.y, (_selected.y - _selected.x + 1) * column_width, plot.size.y)
-			if chosen.intersects(plot): draw_rect(chosen.intersection(plot), Color(0.28, 0.91, 0.85), false, 2.0)
+			if chosen.intersects(plot): draw_rect(chosen.intersection(plot), RANGE_COLOR, false, 2.0)
 	for k in cliffs:
 		var x := origin + (k + 1) * column_width
 		if x < plot.position.x or x > plot.end.x: continue
 		var y0 := clampf(_height_y(values[k]), plot.position.y, plot.end.y)
 		var y1 := clampf(_height_y(values[k + 1]), plot.position.y, plot.end.y)
 		draw_line(Vector2(x, y0), Vector2(x, y1), Color.RED, 2)
-	var marker := path.find(editor._hover)
+	_draw_shadow(plot, origin, column_width, shown)
 	if marker >= shown.x and marker <= shown.y:
 		var x := origin + (marker + 0.5) * column_width
 		if x < plot.position.x or x > plot.end.x: return
