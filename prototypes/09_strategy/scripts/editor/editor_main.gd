@@ -1431,7 +1431,7 @@ func _update_status() -> void:
 	if not _ruler.result.is_empty():
 		_status.text = _ruler.result.text + "\n[左ボタン／Uを離す] ものさしを閉じる"
 		return
-	_status.text = s + "\n" + tools[tool_i].hint + "　[Alt＋左] 採る　[U＋左ドラッグ] ものさし　[中ドラッグ/WASD] 動かす　[ホイール] 拡大　[ / ] ブラシ　Ctrl+Z 元に戻す　Ctrl+Y やり直し　Ctrl+S 保存"
+	_status.text = s + "\n" + tools[tool_i].hint + "　[中ドラッグ/WASD] 動かす　[ホイール] 拡大　[ / ] ブラシ　Ctrl+Z 元に戻す　Ctrl+Y やり直し　Ctrl+S 保存"
 
 
 # 計測中だけ両端・距離・高低差・最大段差・登れるかを返す。
@@ -2042,6 +2042,7 @@ func _help() -> void:
 		box.add_child(make_label("%s（%s）" % [t.title,OS.get_keycode_string(t.key)]))
 		box.add_child(make_note(t.hint))
 	box.add_child(make_label("共通の操作"))
+	box.add_child(make_note("Alt＋左クリックで地形・高さ・形の下の高さ・物の種類を採る。U を押しながら地図を左ドラッグすると、ものさしで距離と段差を測れる。"))
 	box.add_child(make_note("Ctrl+Tab 次の地図・Ctrl+Shift+Tab 前の地図・Ctrl+N 新規・Ctrl+O 開く・Ctrl+S 保存・Ctrl+Shift+S 名前を付けて保存・Ctrl+Z 元に戻す・Ctrl+Y / Ctrl+Shift+Z やり直し。1〜6 モード切替・F2 真上／斜め・中ドラッグ / WASD 移動・ホイール 拡大縮小・[ ] ブラシ・G マス目・Q 物の向き・Space 再生。貼付中は R 回転・F 左右・V 上下・右クリック / Esc 中止。Esc 選択解除・Delete 物を削除・F1 操作一覧。"))
 	dialog.confirmed.connect(dialog.queue_free)
 	dialog.canceled.connect(dialog.queue_free)
