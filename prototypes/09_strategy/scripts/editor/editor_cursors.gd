@@ -68,7 +68,7 @@ func resolve(ed,id:String) -> String:
 		var guide:int=ed.guides.hit_guide(pos)
 		if guide>=0:return "guide-horizontal" if int(ed.guides.items()[guide][0])==0 else "guide-vertical"
 	if not ed.map.in_bounds(cell):return "move-forbid" if id=="move" else "arrow"
-	if id=="path":
+	if id in ed.path_tool.TOOL_IDS:
 		var path=ed.path_tool
 		if path.line_index<0 or path.active().get("lines",[]).is_empty():return "path-add"
 		var line:Dictionary=path.current_line()

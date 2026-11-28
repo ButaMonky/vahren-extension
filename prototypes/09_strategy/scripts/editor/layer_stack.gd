@@ -11,6 +11,8 @@ var sample_merged := true
 var groups:=preload("layer_groups.gd").new()
 var editor
 var native
+# changed 通知中、その操作で見本の画素が変わったかを一覧に伝える。
+var keep_thumbnails:=false
 var modes := ["normal","lighten","darken","add","subtract","multiply"]
 
 func sheet(title: String, size: Vector2i, background := false) -> Dictionary:
@@ -92,13 +94,20 @@ func compose(ed, dirty: Rect2i, terrain := true) -> void:
 			for x in range(r.position.x,r.end.x): ed.overview._write_terrain(Vector2i(x,y))
 		ed.overview.terrain_texture.update(ed.overview.terrain_image)
 
-func _structure(ed, items: Array[Dictionary], index: int, rect: Rect2i,terrain:=true) -> void:
+# 入れ子の通知でも、それぞれの変更に合った一覧を更新する。
+func _notify_changed(reuse_thumbnails:bool) -> void:
+	var previous:=keep_thumbnails
+	keep_thumbnails=reuse_thumbnails
+	changed.emit()
+	keep_thumbnails=previous
+
+func _structure(ed, items: Array[Dictionary], index: int, rect: Rect2i,terrain:=true,reuse_thumbnails:=false) -> void:
 	groups.editing={}
 	groups.showing=false
 	layers = items.duplicate()
 	selected = index
 	compose(ed,rect,terrain)
-	changed.emit()
+	_notify_changed(reuse_thumbnails)
 
 func structure_edit(ed,items: Array[Dictionary],index: int,rect: Rect2i,label: String) -> void:
 	var undo_edit := _structure.bind(ed,layers.duplicate(),selected,rect)
@@ -138,7 +147,7 @@ func _property(ed,layer: Dictionary,key: String,value: Variant) -> void:
 		rect=area(layers[0])
 	layer[key] = value
 	if key in ["offset","mode","visible","opacity"]: compose(ed,rect.merge(area(layer)),layer.has_terrain or groups.group_id(layer)!="")
-	changed.emit()
+	_notify_changed(true)
 
 func shift_children(layer: Dictionary,delta: Vector2i) -> void:
 	for l in groups.family(layers,layer):

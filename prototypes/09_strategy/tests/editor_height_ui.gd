@@ -2,7 +2,7 @@
 extends SceneTree
 
 const MENUS := ["ファイル", "編集", "選択", "表示", "地図", "レイヤー", "色", "ツール", "フィルター", "ウィンドウ", "ヘルプ"]
-const SELECTION_MENU := ["すべて選択", "選択の解除", "選択範囲の反転", "選択範囲のフロート化", "色域の選択", "パスを選択範囲に", "選択範囲エディター", "境界をぼかす", "境界の明確化", "選択範囲の縮小", "選択範囲の拡大", "縁取り選択", "穴の削除", "角を丸める", "選択範囲を歪める", "クイックマスク", "チャンネルに保存", "選択範囲をパスに", "選択の表示の切り替え", "空白にする", "地図にする"]
+const SELECTION_MENU := ["すべて選択", "選択の解除", "選択範囲の反転", "選択範囲のフロート化", "色域の選択", "パスを選択範囲に", "選択範囲エディター", "境界をぼかす", "境界の明確化", "選択範囲の縮小", "選択範囲の拡大", "縁取り選択", "穴の削除", "角を丸める", "選択範囲を歪める", "クイックマスク", "チャンネルに保存", "選択範囲をパスに", "選択の表示の切り替え", "空白にする", "地図にする", "坂/崖"]
 # 章ごとの見出しだけ残して項目を落とす回帰も検出する。
 const CONTENTS := {
 	"編集": ["元に戻す", "やり直し", "履歴", "切り取り", "コピー", "貼り付け", "新しいレイヤーとして貼る", "消去", "選択範囲を塗りつぶす", "境界線を描く", "パスをなぞる", "道具の設定のプリセット"],
@@ -12,7 +12,7 @@ const CONTENTS := {
 	"色": ["トーンカーブ", "レベル", "しきい値", "段差（ポスタリゼーション）", "反転"],
 	"フィルター": ["ぼかし各種", "シャープ", "エッジ強調", "ノイズで描く", "模様"],
 }
-const LIVE_MENUS := {
+const REQUIRED_ITEMS := {
 	"フィルター": ["ノイズで描く","パスに沿って彫る","ぼかし各種","シャープ","エッジ強調","ノイズ","地形"],
 	"色": ["トーンカーブ", "レベル", "しきい値", "段差（ポスタリゼーション）", "反転"],
 	"レイヤー": preload("res://scripts/editor/layer_ops.gd").MENU,
@@ -24,7 +24,7 @@ const LIVE_MENUS := {
 	"ウィンドウ": ["選択範囲エディター","履歴", "地形の種類", "効果", "断面の窓", "ミニマップ", "左右のパネルを隠す", "左のパネル", "右のパネル"],
 	"ヘルプ": ["キー操作の一覧", "使い方ガイド"],
 }
-const TOOL_IDS := ["rect", "ellipse", "free", "scissors", "fuzzy", "by_color", "pencil", "brush", "airbrush", "ink", "eraser", "fill", "gradient", "stamp", "heal", "blur", "smudge", "dodge", "move", "crop", "unified", "rotate", "scale", "shear", "flip", "perspective", "transform3d", "handles", "path", "pick", "ruler", "zoom", "ramp", "terrace", "fix", "shape", "footprint", "edge_slope"]
+const TOOL_IDS := ["rect", "ellipse", "free", "scissors", "fuzzy", "by_color", "pencil", "brush", "airbrush", "ink", "eraser", "fill", "gradient", "stamp", "heal", "blur", "smudge", "dodge", "move", "crop", "unified", "rotate", "scale", "shear", "flip", "perspective", "transform3d", "handles", "path", "path_height", "pick", "ruler", "zoom", "ramp", "terrace", "fix", "shape", "footprint", "edge_slope"]
 const BLENDS := ["標準", "比較（明）", "比較（暗）", "加算", "減算", "乗算"]
 var ed
 var grid: GridContainer
@@ -54,7 +54,7 @@ func _initialize() -> void:
 	display = control("HeightDisplay") as OptionButton
 	var resources := control("HeightResources")
 	var choose_brush := control("BrushShapeChoice") as Button
-	if choose_brush: await click(choose_brush.get_global_rect().get_center())
+	if choose_brush: await click_control(choose_brush)
 	var brushes := control("HeightBrushes")
 	var layers := control("HeightLayers")
 	if bar and grid and options and display and resources and brushes and layers:
@@ -63,7 +63,7 @@ func _initialize() -> void:
 		var layer_text := labels(layers)
 		for label in ["高さ", "モード", "不透明度"]:
 			check("レイヤーに「%s」を表示" % label, label in layer_text)
-		if choose_brush: await click(choose_brush.get_global_rect().get_center())
+		if choose_brush: await click_control(choose_brush)
 		await test_menus(bar)
 		await test_grid()
 		await test_settings()
@@ -115,14 +115,27 @@ func labels(parent: Node) -> Array[String]:
 		if not node.is_visible_in_tree(): continue
 		if node is Label or node is Button:
 			texts.append(node.text)
+		if node is SpinBox and not node.prefix.is_empty(): texts.append(node.prefix)
 		if node is OptionButton:
 			for i in node.item_count:
 				texts.append(node.get_item_text(i))
 	return texts
 
 
+# スクロール内の設定を実際に見える位置へ出してから押す。
+func click_control(target: Control) -> void:
+	var parent := target.get_parent_control()
+	while parent and not parent is ScrollContainer: parent = parent.get_parent_control()
+	if parent:
+		(parent as ScrollContainer).ensure_control_visible(target)
+		await settle()
+	await click(target.get_global_rect().get_center())
+
+
 # エディターの画面へ押下と解放の両方を送る。
 func click(point: Vector2, which := MOUSE_BUTTON_LEFT) -> void:
+	root.warp_mouse(point)
+	await process_frame
 	var motion := InputEventMouseMotion.new()
 	motion.position = point
 	motion.global_position = point
@@ -167,35 +180,45 @@ func test_menus(bar: Control) -> void:
 		var popup := menu.get_popup()
 		var names := item_names(popup)
 		check(menu.text + "に項目がある", not names.is_empty())
-		if CONTENTS.has(menu.text):
-			for required: String in CONTENTS[menu.text]:
-				check("%sに「%s」がある" % [menu.text, required], required in names)
+		for required: String in CONTENTS.get(menu.text, []) + REQUIRED_ITEMS.get(menu.text, []):
+			check("%sに「%s」がある" % [menu.text, required], required in names)
 		if menu.text == "選択":
 			var clean: Array[String] = []
 			for name_text in names:
 				clean.append(name_text.split("　")[0])
 			check("選択の項目と並び", clean == SELECTION_MENU)
+		# メニュー入力が発する項目番号を検査する間だけ本体の処理を外す。
+		# 復元窓や地図の変更など、各項目の効果は専用の画面試験が確認する。
+		var handler := Callable(ed._height_ui, "_menu_choice").bind(menu.text)
+		check(menu.text + "に本体の処理がつながっている", popup.id_pressed.is_connected(handler))
+		if not popup.id_pressed.is_connected(handler): continue
+		popup.id_pressed.disconnect(handler)
 		for i in popup.item_count:
 			if popup.is_item_separator(i): continue
 			await click(menu.get_global_rect().get_center())
 			check("%sの一覧を開く" % menu.text, popup.visible)
-			# 実装された操作は統合メニューと選択メニューの専用試験で実行する。
-			# 試作の残りは従来どおり、ポップアップを Enter で実際に選ぶ。
-			if popup.get_item_text(i) in LIVE_MENUS.get(menu.text, []):
-				var background_size: bool = menu.text == "レイヤー" and popup.get_item_text(i) in preload("res://scripts/editor/layer_size.gd").MENU and ed.layer_stack.selected == 0
-				check("%s → %s の有効状態" % [menu.text,popup.get_item_text(i)],popup.is_item_disabled(i)==background_size)
-				var esc := InputEventKey.new()
-				esc.keycode = KEY_ESCAPE
-				esc.pressed = true
-				root.push_input(esc, true)
-				esc.pressed = false
-				root.push_input(esc, true)
+			var caption := popup.get_item_text(i)
+			var title := "%s → %s" % [menu.text, caption]
+			var background_size: bool = menu.text == "レイヤー" and caption in preload("res://scripts/editor/layer_size.gd").MENU and ed.layer_stack.selected == 0
+			check(title + " の有効状態", popup.is_item_disabled(i) == background_size)
+			if popup.is_item_disabled(i):
+				popup.hide()
+			elif popup.get_item_submenu_node(i) != null:
+				var submenu := popup.get_item_submenu_node(i)
+				popup.set_focused_item(i)
+				for down in [true, false]:
+					var arrow := InputEventKey.new()
+					arrow.keycode = KEY_RIGHT
+					arrow.pressed = down
+					root.push_input(arrow, true)
 				await settle()
+				check(title + "の子メニューを開く", submenu.visible)
+				submenu.hide()
+				popup.hide()
 			else:
-				await choose_item(popup, i, "%s → %s" % [menu.text, popup.get_item_text(i)])
-			if menu.text == "選択" and popup.get_item_text(i).begins_with("選択範囲のフロート化"):
-				check("仮の選択機能は下の帯に未実装を表示", ed._status.text.contains("まだ作っていません"))
-				check("仮の選択機能で地図が変わらない", ed.map.to_dict() == original)
+				await choose_item(popup, i, title)
+		popup.id_pressed.connect(handler)
+	check("メニュー入力の検査中に地図が変わらない", ed.map.to_dict() == original)
 	check("11メニューの名前と並び", actual == MENUS)
 
 
@@ -223,7 +246,7 @@ func test_grid() -> void:
 	seen.sort()
 	var want := TOOL_IDS.duplicate()
 	want.sort()
-	check("高さの道具32種類を重複なく選べる", seen == want)
+	check("高さの道具を重複なく選べる", seen == want)
 
 
 # 初回と同じグループの右クリックから指定の道具を選び直す。

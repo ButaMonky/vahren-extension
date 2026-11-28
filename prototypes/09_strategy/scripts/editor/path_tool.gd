@@ -1,4 +1,6 @@
 extends RefCounted
+const TOOL_IDS := ["path", "path_height"]
+const HEIGHT_HINT := "地図に点を2つ以上置きます。ドラッグで曲げ、Enterで高さ曲線を開きます。"
 const Model:=preload("path_model.gd")
 const Edit:=preload("path_editing.gd")
 var segment_index:=-1
@@ -153,6 +155,22 @@ func stroke_path() -> void:
 			for point in points:tip.move(ed,point,false)
 			tip.finish(ed)
 
+# 専用道具から、新規の作図と選択中のパスの縦断編集を続けて行う。
+func height_controls(box: Container) -> void:
+	box.add_child(ed.make_note(HEIGHT_HINT))
+	box.add_child(ed._button("高さを決める", open_height_profile))
+	box.add_child(ed._button("別のパスを描く", command.bind("新規")))
+
+# 作図途中なら操作を案内し、線があれば従来の高さ曲線を開く。
+func open_height_profile() -> void:
+	var lines: Array = active().get("lines", [])
+	if line_index < 0 and not lines.is_empty():
+		line_index = lines.size() - 1
+	if current_line().get("nodes", []).size() < 2:
+		ed._message(HEIGHT_HINT)
+		return
+	use_path("高さを決める")
+
 func controls(box: Container) -> void:
 	box.add_child(ed.make_label("このパスで…"))
 	var uses:=HFlowContainer.new();box.add_child(uses)
@@ -182,6 +200,9 @@ func pointer(event: InputEvent) -> bool:
 		if event.pressed and not event.echo and event.keycode==KEY_DELETE:
 			edit_action("点を消す");return true
 		if event.pressed and event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
+			if ed._height_ui.selected_id == "path_height":
+				if not event.echo: open_height_profile()
+				return true
 			line_index=-1
 			return true
 		return false
@@ -274,7 +295,7 @@ func draw(node: Node2D, projection=null) -> void:
 					var height:=roundi(profile_window.level_at(point)+v*510-255 if profile_window.opts.get("relative",false) else v*255)
 					var pos:Vector2=canvas._g(point.x,point.y)+Vector2(4,-5)/canvas.camera.zoom.x
 					node.draw_string(ThemeDB.fallback_font,pos,str(clampi(height,0,255)),HORIZONTAL_ALIGNMENT_LEFT,-1,maxi(10,roundi(16/canvas.camera.zoom.x)),Color.GOLD)
-			if ed._height_ui.selected_id=="path" and path==active():
+			if ed._height_ui.selected_id in TOOL_IDS and path==active():
 				for i in line.nodes.size():
 					var n:Array=line.nodes[i]
 					var p:=Model.point(n)

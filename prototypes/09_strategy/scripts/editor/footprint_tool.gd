@@ -6,6 +6,7 @@ const CORNERS := [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.ONE, Vector2i.DOWN]
 var pending: Dictionary = {}
 var painting := false
 var erase := false
+var erase_selected := false
 var sampler := preload("cell_brush_stroke.gd").new()
 var outline: Dictionary = {}
 var preview_bounds := Rect2i()
@@ -54,7 +55,7 @@ func pointer(ed,event: InputEvent) -> bool:
 			outline.clear()
 			preview_bounds = Rect2i()
 			painting = true
-			erase = event.ctrl_pressed
+			erase = erase_selected or event.ctrl_pressed
 			sampler.begin(ed,cell)
 			stamp(ed,cell)
 			ed._overlay.queue_redraw()
@@ -169,6 +170,19 @@ func draw_fill(ed,node: Node2D) -> void:
 		node.draw_multiline(lines,Color(tint,0.8),2.0/ed.camera.zoom.x)
 
 func controls(ed,box: Container) -> void:
+	var modes := HBoxContainer.new()
+	box.add_child(modes)
+	var group := ButtonGroup.new()
+	for remove:bool in [false,true]:
+		var button := Button.new()
+		button.text = "足場を消す" if remove else "足場を戻す"
+		button.name = "EraseGround" if remove else "RestoreGround"
+		button.toggle_mode = true
+		button.button_group = group
+		button.button_pressed = erase_selected == remove
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.pressed.connect(func(): erase_selected = remove)
+		modes.add_child(button)
 	for pair in [["地図の外に描いたら広げる","expand_void"],["保存時に外周の空白を切る","trim_void"],["空白を市松模様で表示","show_void"]]:
 		var b:=CheckButton.new()
 		b.text=pair[0]
@@ -179,4 +193,4 @@ func controls(ed,box: Container) -> void:
 			ed.top_view.queue_redraw()
 			ed._overlay.queue_redraw()
 			ed.overview.material.set_shader_parameter("show_void",ed.show_void))
-	box.add_child(ed.make_note("塗ると地図、Ctrlを押して塗ると空白になります。"))
+	box.add_child(ed.make_note("「足場を消す」でなぞると穴になります。「足場を戻す」でも Ctrl を押している間は消せます。"))

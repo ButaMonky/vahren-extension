@@ -88,6 +88,9 @@ func _initialize() -> void:
 # 通常の道具箱から描画・背景を別々に変え、海面や交換にも追従するかを見る。
 func height_sliders() -> void:
 	var ui = ed._height_ui
+	ui.select_tool("brush")
+	await settle()
+	var reference=panel_control("PaintOpacity")
 	var old_sea: int = ed.map.sea
 	ed.map.sea = 100
 	ui.refresh_paint_values()
@@ -95,6 +98,9 @@ func height_sliders() -> void:
 		var id := "BackgroundHeightSlider" if background else "ForegroundHeightSlider"
 		var knob = ui._swatches.find_child(id, true, false)
 		await accessible(knob)
+		var row_height:float=knob.get_parent().size.y
+		print("%s %.0f px / 標準 %.0f px"%[id,row_height,reference.size.y])
+		check(id+" 行全体が不透明度と同じ高さ",is_equal_approx(row_height,reference.size.y) and is_equal_approx(knob.size.y,reference.size.y))
 		var rect: Rect2 = knob.bar.get_global_rect()
 		var start := rect.position + Vector2(1, rect.size.y * .5)
 		var fraction := .2 if background else .7

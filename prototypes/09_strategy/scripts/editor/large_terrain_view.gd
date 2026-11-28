@@ -35,6 +35,11 @@ func terrain_changed(cells:Array) -> void:
 	if not cells.is_empty(): renderer.update_cells(cells)
 	redraw_needed=true
 
+# 表示用の地形と更新範囲が重なった場合だけ、次の描画で地形を作り直す。
+func terrain_rect_changed(rect:Rect2i) -> void:
+	if renderer.bounds.intersects(rect):renderer.patch=null
+	redraw_needed=true
+
 func advance(_delta:float) -> void:
 	if cull_rect!=previous_bounds or redraw_needed:
 		previous_bounds=cull_rect

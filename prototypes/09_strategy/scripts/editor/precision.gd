@@ -121,10 +121,11 @@ func coordinates(screen:Vector2,plane:bool) -> Vector2:
 	var c:Vector2i=ed.ground_cell_at(world)
 	return preload("free_selection.gd")._ground_point(ed,screen,c) if ed.map.in_bounds(c) else ed.to_map(world)
 
-func inspect_tools(box:Container,id:String) -> void:
+func inspect_tools(box:Container,id:String,prepend:=true) -> void:
 	active_id=id;target=id;index=0;edit_side=0;panel=null
 	if id not in ["shape","path","rect","ellipse","gradient","move"] and id not in ed.transform_tools.IDS and not (is_instance_valid(ed._section) and ed._section.is_visible_in_tree()):return
-	var point_box:=VBoxContainer.new();box.add_child(point_box);box.move_child(point_box,0)
+	var point_box:=VBoxContainer.new();box.add_child(point_box)
+	if prepend: box.move_child(point_box,0)
 	box=point_box
 	var choose:=OptionButton.new()
 	var targets:=[id]

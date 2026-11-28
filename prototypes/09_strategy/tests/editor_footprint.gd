@@ -6,6 +6,19 @@ func _initialize() -> void:
 	DirAccess.make_dir_recursive_absolute(temp_dir)
 	await start_editor()
 	await fresh_map()
+	ed._height_ui.select_tool("footprint")
+	await settle()
+	var c:=Vector2i(16,12)
+	for remove:bool in [true,false]:
+		var button:=panel_control("EraseGround" if remove else "RestoreGround") as Button
+		await accessible(button)
+		await tap(button.get_global_rect().get_center())
+		await tap(pos_at(c))
+		check(button.text+" を選んで通常クリック",button.button_pressed and ed.map.is_void(c)==remove)
+	await tap(pos_at(c),true)
+	check("戻すを選んでいる間もCtrlで消せる",ed.map.is_void(c))
+	ed.undo()
+	check("足場を一筆ずつ元に戻す",not ed.map.is_void(c))
 	var m: Dictionary=ed.BattleMap.blank_dict(5,3)
 	m.points={"旗":[1,1]}
 	m.deploy=[{"name":"入口","role":"attack","rect":[[1,0],[2,0]]}]

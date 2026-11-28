@@ -28,8 +28,52 @@ func find_button(node:Node,title:String) -> Button:
 		if b.text==title:return b
 	return null
 
+# 空の地図から実際に曲線を引き、同じアイコンで既存の縦断曲線も開く。
+func test_height_icon() -> void:
+	var icon := ed._height_ui.grid.get_node_or_null("Group_path_height") as Button
+	check("道具箱に専用のベジェ高さアイコンがある", icon != null and icon.icon != null and icon.is_visible_in_tree())
+	if not icon: return
+	await accessible(icon)
+	await tap(icon.get_global_rect().get_center())
+	check("空の地図でパスの作図を開始", ed._height_ui.selected_id == "path_height" and ed.path_tool.paths().is_empty())
+	var start := pos_at(Vector2i(9, 10))
+	var handle := pos_at(Vector2i(12, 8))
+	await motion(start, root.get_mouse_position())
+	mouse(start, true)
+	drag_event(start, handle)
+	mouse(handle, false)
+	await tap(pos_at(Vector2i(23, 14)))
+	var nodes: Array = ed.path_tool.current_line().get("nodes", [])
+	check("ドラッグでベジェの取っ手を作れる", nodes.size() == 2 and Vector2(nodes[0][4], nodes[0][5]).length() > 1)
+	await key(KEY_ENTER)
+	await settle()
+	var dialog = ed.path_tool.profile_window
+	check("Enterで新規パスの縦断曲線を開く", is_instance_valid(dialog) and dialog.visible)
+	if not is_instance_valid(dialog): return
+	dialog.longitudinal.curve.configure(PackedVector2Array([Vector2(0,.2),Vector2(1,.8)]),PackedByteArray([0,0]))
+	dialog.longitudinal.update_curve()
+	dialog.confirmed.emit()
+	await settle()
+	check("新しいパスに高さ曲線を記録する", ed.path_tool.current_line().has("absolute_height"))
+	ed._height_ui.select_tool("brush")
+	await accessible(icon)
+	await tap(icon.get_global_rect().get_center())
+	dialog = ed.path_tool.profile_window
+	check("既存パスはアイコンから保存した高さ曲線を直接開く", is_instance_valid(dialog) and dialog.visible and is_equal_approx(dialog.longitudinal.curve.sample(1.0), .8))
+	if is_instance_valid(dialog): dialog.canceled.emit()
+	await settle()
+	ed._height_ui.select_tool("brush")
+	await choose("ツール", "ベジェパスで高さを決める")
+	dialog = ed.path_tool.profile_window
+	check("ツールメニューからも専用道具を選べる", ed._height_ui.selected_id == "path_height" and is_instance_valid(dialog) and dialog.visible)
+	if is_instance_valid(dialog): dialog.canceled.emit()
+	await settle()
+
 func _initialize() -> void:
-	await launch();ed.set_mode("height");ed._height_ui.select_tool("path")
+	await launch()
+	ed.set_mode("height")
+	await test_height_icon()
+	ed._height_ui.select_tool("path")
 	ed.path_tool.command("新規")
 	var m=ed.path_tool.Model
 	ed.path_tool.active().lines=[{"nodes":[m.node(Vector2(8.5,12.5)),m.node(Vector2(24.5,12.5))],"closed":false}]
