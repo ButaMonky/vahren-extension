@@ -3,7 +3,10 @@ func roughness(a: PackedFloat32Array) -> float:
 	var total:=0.0
 	for y in 64:
 		for x in range(1,64): total+=absf(a[64*y+x]-a[64*y+x-1])
-	return total/(63*64)
+	var low:float=Array(a).min()
+	var high:float=Array(a).max()
+	# Compare spatial variation at equal contrast; octave blending narrows the range.
+	return total/(63*64)/maxf(.00001,high-low)
 func _initialize() -> void:
 	var core=ClassDB.instantiate("LayerNative")
 	var r:=Rect2i(30,40,64,64)

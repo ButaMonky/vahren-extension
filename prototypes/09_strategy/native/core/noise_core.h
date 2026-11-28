@@ -79,7 +79,7 @@ inline double sample(double x,double y,const Options &o) {
 		const double dy=perlin(x-8.5,y+1.25,o.seed+71);
 		x+=o.warp*dx; y+=o.warp*dy;
 	}
-	double sum=0,weight=1,weights=0,energy=0;
+	double sum=0,weight=1,weights=0;
 	const int count=o.kind==Perlin?1:o.octaves;
 	for(int i=0;i<count;++i) {
 		const uint32_t seed=o.seed+uint32_t(i)*101u;
@@ -93,12 +93,9 @@ inline double sample(double x,double y,const Options &o) {
 		if(o.kind==Hybrid && i>0)v=lerp(.5,v,std::clamp(sum/weights*1.5,0.,1.));
 		sum+=std::clamp(v,0.0,1.0)*weight;
 		weights+=weight;
-		energy+=weight*weight;
 		weight*=o.persistence;
 		x*=o.lacunarity; y*=o.lacunarity;
 	}
-	// Preserve the contrast of fractal detail as octaves are added.
-	if(o.kind==Fractal)return std::clamp(.5+(sum-.5*weights)/std::sqrt(energy),0.,1.);
 	return sum/weights;
 }
 }
