@@ -19,6 +19,7 @@ var _swatches: PaintSwatches
 var settings := preload("editor_settings.gd").new()
 var panels := preload("slim_panels.gd").new()
 const LayerPanel := preload("layer_panel.gd")
+var history_panel: VBoxContainer
 var layer_panel: LayerPanel
 var dock_tabs: TabContainer
 var _groups: Array = []
@@ -181,7 +182,7 @@ func _build_menu(popup: PopupMenu, category: String) -> void:
 			popup.add_check_item(caption)
 		elif category == "表示" and caption in ["1 画面","2 画面（左に真上・右に斜め）"]:
 			popup.add_radio_check_item(caption)
-		elif category == "表示" and (caption in Catalog.OVERLAYS or caption in ["マス目","見ている所を合わせる"]):
+		elif category == "表示" and (caption in Catalog.OVERLAYS or caption in ["マス目","見ている所を合わせる","定規","ガイドの表示","ガイドに吸着"]):
 			popup.add_check_item(caption)
 		else:
 			popup.add_item(caption)
@@ -200,6 +201,8 @@ func _refresh_display(popup: PopupMenu) -> void:
 			popup.set_item_checked(i,editor.split_view.enabled == (caption != "1 画面"))
 		elif caption == "見ている所を合わせる":
 			popup.set_item_checked(i,editor.split_view.linked)
+		elif caption in ["定規","ガイドの表示","ガイドに吸着"]:
+			popup.set_item_checked(i,editor.guides.get({"定規":"rulers","ガイドの表示":"shown","ガイドに吸着":"snap_enabled"}[caption]))
 		elif caption == "マス目":
 			popup.set_item_checked(i, editor.view.show_grid)
 		elif caption in ["選択範囲", "選択の表示の切り替え"]:
@@ -270,7 +273,7 @@ func _menu_choice(item: int, category: String) -> void:
 	elif caption == "履歴":
 		editor._inspector.show()
 		dock_tabs.current_tab = 3
-		_unavailable(caption)
+		history_panel.refresh()
 	elif category == "ウィンドウ" and caption == "道具の設定":
 		_left_panel.show()
 	elif category == "ウィンドウ" and caption == "レイヤー":
@@ -851,11 +854,15 @@ func _build_resources() -> void:
 	dock_tabs.add_child(layer_panel)
 	layer_panel.setup(editor)
 	dock_tabs.set_tab_title(0, "レイヤー")
-	for caption in ["チャンネル", "パス", "履歴"]:
+	for caption in ["チャンネル", "パス"]:
 		var tab := VBoxContainer.new()
 		tab.name = caption
 		dock_tabs.add_child(tab)
 		tab.add_child(editor.make_note("まだ作っていません"))
+	history_panel=preload("history_panel.gd").new()
+	history_panel.name="履歴"
+	dock_tabs.add_child(history_panel)
+	history_panel.setup(editor)
 	dock_tabs.current_tab = 0
 
 

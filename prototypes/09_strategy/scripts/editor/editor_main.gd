@@ -62,6 +62,7 @@ var view_mode := "iso"
 var height_display_mode := "gray"
 var top_view := TopView.new()
 var _deferred_height_rect := Rect2i()
+var guides:=preload("canvas_guides.gd").new()
 var split_view := preload("editor_split.gd").new()
 var overview := preload("zoom_overview.gd").new()
 var _top_button: Button
@@ -404,6 +405,9 @@ func _read_tab(path: String, backup: bool) -> int:
 		return -1
 	var previous := doc_i
 	var i := _add_tab(model, "" if backup else path)
+	if is_work:
+		for g in model.get("editor_guides",[]):
+			if g is Array and g.size()==2 and int(g[0]) in [0,1]: docs[i].guides.append([int(g[0]),int(g[1])])
 	if is_work and not layer_stack.import_layers(self, model.editor_layers):
 		close_tab(i, true)
 		switch_tab(previous)
@@ -1388,6 +1392,7 @@ func _push_record(rec: Dictionary, label: String) -> void:
 
 # 元に戻す・やり直しのボタンを、押せるかどうかと説明に合わせる
 func _update_history_buttons() -> void:
+	if is_instance_valid(_height_ui.history_panel): _height_ui.history_panel.refresh()
 	if undo_button == null:
 		return
 	undo_button.disabled = history.undo_count() == 0
@@ -1985,6 +1990,11 @@ func _selection_drag_cell(position_on_screen: Vector2) -> Vector2i:
 
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
+	if guides.ed!=null and guides.input(event):
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventMouse and mode=="height" and guides.ed!=null and guides.needs_snap(event.shift_pressed):
+		event.position=guides.snap(event.position)
 	if _height_ui.panels.consume_input(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -2081,6 +2091,7 @@ func _tab_shortcut(event: InputEvent) -> bool:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouse and mode=="height" and guides.ed!=null and guides.needs_snap(event.shift_pressed): event.position=guides.snap(event.position)
 	if map == null:
 		if event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and not (event.alt_pressed or event.shift_pressed or event.meta_pressed):
 			match event.keycode:
@@ -2727,6 +2738,8 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 	_map_space.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	middle.add_child(_map_space)
 	split_view.setup(self,_map_space)
+	_map_space.add_child(guides)
+	guides.setup(self)
 	_map_space.resized.connect(_refresh_zoom_limits)
 	_inspector = PanelContainer.new()
 	_inspector.name = "Inspector"

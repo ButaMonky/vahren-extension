@@ -38,6 +38,10 @@ static func run(ed, action: String, value = null) -> void:
 			ed.zoom_i = ed.ZOOMS.find(1)
 			ed._apply_zoom()
 		"fit", "center": ed.frame_map(action == "fit")
+		"guides": ed.guides.menu()
+		"rulers": ed.guides.rulers=not ed.guides.rulers
+		"show_guides": ed.guides.shown=not ed.guides.shown
+		"snap_guides": ed.guides.snap_enabled=not ed.guides.snap_enabled
 		"resize": ResizeMap.ask(ed)
 		"map_settings": ed.open_data_window(0)
 		"terrain_types": ed.open_data_window(1)
@@ -168,6 +172,8 @@ static func shortcut(ed, event: InputEventKey) -> bool:
 				KEY_A: action = "select_none"
 				KEY_E: action = "export_as"
 				KEY_J: action = "fit"
+				KEY_R: action = "rulers"
+				KEY_T: action = "show_guides"
 				KEY_S: action = "save_as"
 				KEY_W: action = "close_all"
 				KEY_Z: action = "redo"
