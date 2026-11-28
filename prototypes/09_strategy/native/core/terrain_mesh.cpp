@@ -152,6 +152,7 @@ const std::vector<uint8_t> &TerrainMesh::chunk_pixels(int kind, int k) const {
 // ---------- つながり ----------
 // 隣り合う2マスの地面をつなげるか（つなぐ＝なめらかな斜面、つながない＝段差・崖）
 bool TerrainMesh::linked(int ax, int ay, int bx, int by) const {
+	if ((edg[id(ax, ay)] | edg[id(bx, by)]) & 2) return false;
 	int ha = h_at(ax, ay), hb = h_at(bx, by);
 	if (ha == hb) {
 		return true;
@@ -633,6 +634,7 @@ void TerrainMesh::screen_rect(const IRect &r, float offx, float offy, float out[
 
 // ---------- 描く ----------
 void TerrainMesh::draw_cell(Emitter &e, int x, int y, float offx, float offy, bool depth, std::vector<Waterfall> *falls) const {
+	if (edg[id(x,y)] & 2) return;
 	float hs[4];
 	corners(x, y, hs);
 	float pts[8], uv[8];

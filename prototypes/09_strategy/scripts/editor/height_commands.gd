@@ -62,6 +62,7 @@ static func run(ed, action: String, value = null) -> void:
 		"fill_fg": _fill_selection(ed, ed._height_ui.foreground_height, "描画の高さで塗る")
 		"fill_bg": _fill_selection(ed, ed._height_ui.background_height, "背景の高さで塗る")
 		"select_all", "select_none", "invert": _select(ed, action)
+		"make_void", "make_ground": ed.footprint.set_selected(ed,action == "make_ground")
 		"selection_visible": ed.toggle_selection_visibility()
 		"feather", "shrink", "grow", "border", "round", "sharpen", "remove_holes":
 			SelectionMenu.run(ed, action)

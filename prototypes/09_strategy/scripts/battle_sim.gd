@@ -66,6 +66,7 @@ var squad_members: Array[PackedInt32Array] = []
 
 # マス i の [歩けるか(0/1), 進む重さ, 地形の効果のビット]
 func cell_props(i: int) -> Array:
+	if not map.void_cells.is_empty() and map.void_cells[i]: return [2,10,0]
 	var td: Dictionary = map.terrain_defs[map.terrain[i]]
 	var w := 1 if bool(td.get("passable", true)) and map.blocked[i] == 0 else 0
 	if i < map.obj_walk.size() and map.obj_walk[i] == 1:
@@ -292,6 +293,7 @@ func _send_layers() -> void:
 
 # 動き方 d でのマス i の [入れるか(0/1), 進む重さ, 速さの倍率]
 func move_cell(d: Dictionary, i: int) -> Array:
+	if not map.void_cells.is_empty() and map.void_cells[i]: return [0,10,1.0]
 	var pr := cell_props(i)
 	if i < map.obj_walk.size() and map.obj_walk[i] == 1:
 		return [1, 10, 1.0]   # 足場の物の上は、どの動き方でも普通に歩ける
@@ -342,6 +344,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	# 部隊
 	native.begin(p_seed)
 	for s in stage["squads"]:
+		if not map.void_cells.is_empty() and map.nearest_land(Vector2i(int(s.x),int(s.y)),"fly").x<0: continue
 		var sid: int = native.add_squad(int(s["team"]), type_index[String(s["leader"])],
 			Vector2(float(s["x"]), float(s["y"])), Vector2(float(s["facing"][0]), float(s["facing"][1])))
 		var troops := PackedInt32Array()

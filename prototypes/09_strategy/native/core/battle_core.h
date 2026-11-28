@@ -296,6 +296,8 @@ private:
 	int64_t heap_pop();
 	int octile(int a, int b) const;
 	int nearest_open(int c, int mt) const;
+	int nearest_land(int c, int mt) const;
+	Vec2 landing(Vec2 p, int mt) const;
 };
 
 } // namespace vx

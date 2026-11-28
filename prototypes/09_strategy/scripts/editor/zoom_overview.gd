@@ -29,7 +29,7 @@ func _build(ed) -> void:
 		palette[id] = Color(String(ed.data.terrains[id].get("color","#808080")))
 	var w: int = source.width
 	var h: int = source.height
-	terrain_image = Image.create_empty(w,h,false,Image.FORMAT_RGB8)
+	terrain_image = Image.create_empty(w,h,false,Image.FORMAT_RGBA8)
 	height_bytes.resize(w*h)
 	var heights: PackedInt32Array = source.heights
 	for i in heights.size(): height_bytes[i] = heights[i]
@@ -69,7 +69,7 @@ func _build(ed) -> void:
 
 func _write_terrain(c: Vector2i) -> void:
 	var i: int = c.y*source.width+c.x
-	terrain_image.set_pixelv(c,palette.get(source.terrain[i],Color.GRAY))
+	terrain_image.set_pixelv(c,Color.TRANSPARENT if source.is_void(c) else palette.get(source.terrain[i],Color.GRAY))
 
 # 等倍へ戻ると従来の詳しい地形描画を再開する。
 func sync(ed) -> void:

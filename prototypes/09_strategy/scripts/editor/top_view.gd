@@ -101,6 +101,9 @@ func _draw() -> void:
 	for y in range(bounds.position.y, bounds.end.y):
 		for x in range(bounds.position.x, bounds.end.x):
 			var c := Vector2i(x, y)
+			if map.is_void(c):
+				if editor.show_void: draw_rect(Rect2(editor.to_screen(x,y,0),size_px),Color(0.6,0.6,0.6,0.16 if (x+y)%2 else 0.08))
+				continue
 			var color := _height_color(map, c, display)
 			if display == "terrain" and map.obj_walk[map.idx(c)] == 1:
 				color = color.lightened(0.15)

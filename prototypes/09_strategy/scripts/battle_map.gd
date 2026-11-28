@@ -10,6 +10,9 @@ var weather := ""                    # 既定の天気（data/strategy/rules.jso
 var bgm := ""                        # 戦闘の曲の合図（data/audio の cues の名前。空なら自動で選ぶ）
 var terrain: Array[String] = []      # マスごとの地形ID
 var heights := PackedInt32Array()    # マスごとの高さ（0〜255）
+const Footprint := preload("res://scripts/map_footprint.gd")
+var void_cells := PackedByteArray()
+var sea := 64
 var edge := PackedByteArray()        # マスごとの「岸の形」 0=自動（登れる差ならなだらか） 1=段差を残す
 var blocked := PackedByteArray()     # 通れないオブジェクトが置かれたマス = 1（歩きのユニットは入れない）
 var objects: Array = []              # 置かれたオブジェクト {"id","x","y","dx","dy","dir","h"（高さ。-1 で定義のまま）,"def","base"}
@@ -39,7 +42,7 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 	rules = p_rules
 	if String(m.get("format", "")) != FORMAT:
 		push_error("地図ファイルではありません（format が %s ではない）" % FORMAT)
-	if int(m.get("version", 0)) > VERSION:
+	if int(m.get("version", 0)) > 2:
 		push_error("新しすぎる地図ファイルです（version %d）" % int(m["version"]))
 	name = String(m.get("name", ""))
 	world = String(m.get("world", ""))
@@ -56,6 +59,8 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 	width = int(m["size"][0])
 	height = int(m["size"][1])
 	var n := width * height
+	sea=clampi(int(m.get("sea",64)),0,255)
+	void_cells=Footprint.decode(m.get("void",[]),n)
 	terrain.resize(n)
 	heights.resize(n)
 	edge.resize(n)
@@ -274,6 +279,7 @@ func can_step(a: Vector2i, b: Vector2i, move: String) -> bool:
 		return false
 	if move == "fly":
 		return true
+	if is_void(a) or is_void(b): return false
 	if not _open(b):
 		return false
 	return absi(surface_at(idx(b)) - surface_at(idx(a))) <= int(rules["max_step"])
@@ -342,6 +348,9 @@ func find_path(start: Vector2i, goal: Vector2i, move: String) -> PackedVector2Ar
 	var out := PackedVector2Array()
 	if not in_bounds(start) or not in_bounds(goal):
 		return out
+	if is_void(goal):
+		goal=nearest_land(goal,move)
+		if not in_bounds(goal): return out
 	goal = _nearest_open(goal, move)
 	var n := width * height
 	if _a_g.size() != n:
@@ -408,7 +417,25 @@ func _nearest_open(c: Vector2i, move: String) -> Vector2i:
 	return c
 
 
+func is_void(c: Vector2i) -> bool:
+	return in_bounds(c) and not void_cells.is_empty() and void_cells[idx(c)]!=0
+
+func nearest_land(c: Vector2i,move: String) -> Vector2i:
+	if not is_void(c): return c
+	var best:=Vector2i(-1,-1)
+	var distance:=INF
+	for i in void_cells.size():
+		if void_cells[i]: continue
+		var p:=Vector2i(i%width,i/width)
+		if move!="fly" and not _open(p): continue
+		var d:=c.distance_squared_to(p)
+		if d<distance:
+			best=p
+			distance=d
+	return best
+
 func _open(c: Vector2i) -> bool:
+	if is_void(c): return false
 	if obj_walk.size() > idx(c) and obj_walk[idx(c)] == 1:
 		return true
 	return bool(terrain_def(c).get("passable", true)) and blocked[idx(c)] == 0
@@ -534,6 +561,8 @@ func to_dict(ground: Array = terrain, levels: PackedInt32Array = heights, edges:
 			result[k] = String(get(k))
 	if not gimmick_scripts.is_empty():
 		result["gimmick_scripts"] = gimmick_scripts.duplicate(true)
+	if sea!=64: result.sea=sea
+	Footprint.set_ranges(result,void_cells)
 	if not terrain_overrides.is_empty():
 		result["terrain_overrides"] = terrain_overrides.duplicate(true)
 	return result
@@ -541,7 +570,7 @@ func to_dict(ground: Array = terrain, levels: PackedInt32Array = heights, edges:
 
 # 地図ファイルの文字（行ごとに1行で、人が読みやすい形）
 static func dict_to_text(m: Dictionary) -> String:
-	var keys := ["format", "version", "name", "world", "weather", "bgm", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts"]
+	var keys := ["format", "version", "sea", "void", "edges", "slope_threshold", "name", "world", "weather", "bgm", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts"]
 	var parts: Array[String] = []
 	for k in keys:
 		if not m.has(k):

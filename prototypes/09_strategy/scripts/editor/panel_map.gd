@@ -95,6 +95,16 @@ func _refresh() -> void:
 	var grid := GridContainer.new()
 	grid.columns = 2
 	_box.add_child(grid)
+	grid.add_child(editor.make_label("基準の高さ（海面）"))
+	var sea := SpinBox.new()
+	sea.max_value = 255
+	sea.value = m.sea
+	grid.add_child(sea)
+	sea.value_changed.connect(func(v):
+		var old: int=m.sea
+		var apply:=func(level): m.sea=level; editor.layer_stack.compose(editor,Rect2i(0,0,m.width,m.height))
+		apply.call(int(v))
+		editor.push_custom("基準の高さ",apply.bind(old),apply.bind(int(v))))
 	grid.add_child(editor.make_label("名前"))
 	var ne := LineEdit.new()
 	ne.text = m.name
