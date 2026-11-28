@@ -316,7 +316,8 @@ func test_drags() -> void:
 # 11：高さの道具の入力欄で指定した刻みを引き継ぎ、保護マスだけは上書きしない。
 func test_mask_and_snap() -> void:
 	flat_map(6)
-	await keypress(KEY_H, true)
+	ed._height_ui.select_tool("ramp")
+	await settle()
 	var snap := quick_number(1,32)
 	check("高さの刻みの入力欄がある", snap != null, true)
 	if snap == null:
@@ -337,7 +338,8 @@ func test_mask_and_snap() -> void:
 			break
 	check("刻み６で地図全体が６の倍数", multiples, true)
 	ed.undo()
-	await keypress(KEY_H, true)
+	ed._height_ui.select_tool("ramp")
+	await settle()
 	quick_number(1,32).value = 1
 	await keypress(KEY_J)
 

@@ -2,6 +2,7 @@
 #include "battle_native.h"
 #include "sprite_batch.h"
 #include "terrain_native.h"
+#include "paint_native.h"
 #include "audio_native.h"
 
 #include <gdextension_interface.h>
@@ -18,6 +19,7 @@ static void initialize_battle_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(BattleNative);
 	GDREGISTER_CLASS(SpriteBatcher);
 	GDREGISTER_CLASS(TerrainNative);
+	GDREGISTER_CLASS(PaintNative);
 	GDREGISTER_CLASS(AudioNative);
 }
 

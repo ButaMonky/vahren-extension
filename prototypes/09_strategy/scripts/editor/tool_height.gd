@@ -35,6 +35,8 @@ func _init() -> void:
 
 # 形の選択、やり方、やり方に応じた数値、それぞれの説明を分けて表示する。
 func sections() -> Array:
+	if editor != null and editor.mode == "height" and mode >= MODE_RAMP:
+		return [["形", build_options], ["数値", _build_values], ["説明", _build_help]]
 	return [["形", build_options], ["やり方", _build_methods], ["数値", _build_values], ["説明", _build_help]]
 
 

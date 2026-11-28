@@ -111,6 +111,9 @@ func invalidate(changed: Array) -> void:
 	if cache.is_empty() or changed.is_empty(): return
 	var r := Rect2i(changed[0],Vector2i.ONE)
 	for c in changed: r = r.merge(Rect2i(c,Vector2i.ONE))
+	invalidate_rect(r)
+
+func invalidate_rect(r: Rect2i) -> void:
 	r = r.grow(2)
 	for area in cache.keys():
 		if r.intersects(area): cache.erase(area)

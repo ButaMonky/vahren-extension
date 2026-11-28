@@ -22,7 +22,7 @@ const LIVE_MENUS := {
 	"ヘルプ": ["キー操作の一覧", "使い方ガイド"],
 }
 const TOOL_IDS := ["rect", "ellipse", "free", "scissors", "fuzzy", "by_color", "pencil", "brush", "airbrush", "ink", "eraser", "fill", "gradient", "stamp", "heal", "blur", "smudge", "dodge", "move", "crop", "rotate", "scale", "shear", "flip", "path", "pick", "ruler", "zoom", "ramp", "terrace", "fix", "shape"]
-const BLENDS := ["標準", "ディザー合成", "後ろ", "色消しゴム", "消しゴム", "統合", "分割", "上書き", "比較（明）", "輝度のみ明るく", "スクリーン", "覆い焼き", "加算", "比較（暗）", "輝度のみ暗く", "乗算", "焼き込み", "線形", "オーバーレイ", "ソフトライト", "ハードライト", "ビビッドライト", "ピンライト", "リニアライト", "ハードミックス", "差の絶対値", "除外", "減算", "微粒取り出し", "微粒結合", "除算"]
+const BLENDS := ["標準", "比較（明）", "比較（暗）", "加算", "減算", "乗算"]
 var ed
 var grid: GridContainer
 var options: Control
@@ -55,7 +55,7 @@ func _initialize() -> void:
 	var layers := control("HeightLayers")
 	if bar and grid and options and display and resources and brushes and layers:
 		check("道具の下の設定にブラシ、右にレイヤー", grid.global_position.y < options.global_position.y and options.is_ancestor_of(brushes) and brushes.global_position.x < layers.global_position.x)
-		check("ブラシ見本を8種表示", brushes.find_children("*", "BaseButton", true, false).size() == 8)
+		check("ブラシ見本を4種表示", brushes.find_children("*", "BaseButton", true, false).size() == 4)
 		var layer_text := labels(layers)
 		for label in ["高さ", "モード", "不透明度"]:
 			check("レイヤーに「%s」を表示" % label, label in layer_text)
@@ -247,14 +247,16 @@ func test_settings() -> void:
 	if await tool("pencil"):
 		var names := labels(options)
 		var last := -1
-		for word in ["モード", "不透明度", "ブラシ", "サイズ", "縦横比", "角度", "間隔", "硬さ", "動的特性", "フェード", "散布", "手ぶれ補正", "ストローク中の重ね塗り"]:
+		for word in ["モード", "不透明度", "ブラシ", "サイズ"]:
 			var i := names.find(word)
 			check("描く設定の順番：" + word, i > last)
 			last = i
+		for unavailable in ["硬さ", "動的特性", "フェード", "散布", "ストローク中の重ね塗り"]:
+			check("鉛筆で効かない設定を表示しない：" + unavailable, unavailable not in names)
 		var matches := 0
 		for button: OptionButton in options.find_children("*", "OptionButton", true, false):
 			if item_names(button.get_popup()) == BLENDS: matches += 1
-		check("描画モード31種類を選ぶ欄が一つある", matches == 1)
+		check("描画モード6種類を選ぶ欄が一つある", matches == 1)
 		var cell := Vector2i(18, 12)
 		ed.set_view_mode("top")
 		ed.look_at_cell(Vector2(cell) + Vector2(0.5, 0.5))

@@ -34,6 +34,10 @@ var _tab_back: Node2D
 var _tools: Array[Button] = []
 var _current: Array[String] = []
 var _title: Label
+var _paint := {
+	"mode": "normal", "opacity": 1.0, "hardness": 1.0, "aspect": 1.0, "angle": 0.0,
+	"spacing": 10.0, "incremental": false, "factor": 0.5, "smoothing": false, "smooth_strength": 0.5,
+}
 var _brush_choice := 0
 var _brush_buttons: Array[Button] = []
 
@@ -415,13 +419,15 @@ func _show_tool(id: String) -> void:
 		if _groups[i].has(id): _current[i] = id
 		_update_group(i)
 	_title.text = "道具の設定　／　" + str(Catalog.NAMES[id])
-	editor._options.visible = id in Catalog.WORKING and not gimp_selection_active
-	editor._quick_bar.get_parent().visible = id in Catalog.WORKING and not gimp_selection_active
+	var legacy_options: bool = id in Catalog.WORKING and id != "brush" and not gimp_selection_active
+	editor._options.visible = legacy_options
+	editor._quick_bar.get_parent().visible = legacy_options
 	for child in _preview.get_children():
 		_preview.remove_child(child)
 		child.queue_free()
 	if id in Catalog.SELECTION: _selection_options(id)
-	elif id in Catalog.PAINT: _paint_options()
+	elif id in PaintInput.NATIVE_TOOLS: _paint_options()
+	elif id in PaintInput.TARGET_TOOLS: _paint_size()
 	elif id == "pick": _preview.add_child(editor.make_note("マスをクリックして高さを拾います。"))
 	elif id == "ruler": _preview.add_child(editor.make_note("左ドラッグで距離と段差を測ります。"))
 	elif id not in Catalog.WORKING: _preview.add_child(editor.make_note("この道具の操作は試作中です。"))
@@ -471,49 +477,115 @@ func _selection_options(id: String) -> void:
 	_row(_preview, "ぼかす半径", _number(4, 0, 255, "マス"))
 
 
-# 描く道具の合成と筆先の設定。ブラシの大きさは既存道具にだけ反映する。
+# 道具固有の固定値も含め、筆を始めたときとポインターの予測で同じ値を渡す。
+func paint_options() -> Dictionary:
+	var opts := _paint.duplicate()
+	opts.tool = selected_id
+	opts.diameter = editor.brush_diameter
+	opts.shape = Catalog.BRUSH_IDS[_brush_choice]
+	if selected_id in ["pencil", "ink"]: opts.hardness = 1.0
+	if selected_id == "eraser": opts.mode = "normal"
+	return opts
+
+
+# 本体は不透明度などを0～1で持ち、画面では百分率を入力する。
+func _paint_number(parent: VBoxContainer, caption: String, node_name: String, key: String,
+		low: float, high: float, step: float, unit := "", scale_value := 1.0) -> SpinBox:
+	var box := _number(0, low, high, unit)
+	box.name = node_name
+	box.step = step
+	box.value = float(_paint[key]) * scale_value
+	box.value_changed.connect(func(value: float) -> void: _paint[key] = value / scale_value)
+	_row(parent, caption, box)
+	return box
+
+
+func _paint_size() -> void:
+	var box := _number(editor.brush_diameter, 1, editor.brush_limit(), "マス")
+	box.name = "HeightBrushSize"
+	box.value_changed.connect(func(v: float) -> void: editor.set_brush_diameter(roundi(v)))
+	var controls := HBoxContainer.new()
+	var slider := HSlider.new()
+	slider.name = "HeightBrushSlider"
+	slider.custom_minimum_size.x = 48
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	controls.add_child(slider)
+	controls.add_child(box)
+	_row(_preview, "サイズ", controls)
+	box.share(slider)
+
+
+func _paint_toggle(parent: VBoxContainer, caption: String, node_name: String, key: String) -> CheckBox:
+	var box := CheckBox.new()
+	box.name = node_name
+	box.text = caption
+	box.button_pressed = bool(_paint[key])
+	box.toggled.connect(func(on: bool) -> void: _paint[key] = on)
+	parent.add_child(box)
+	return box
+
+
+# 各道具で結果に影響する項目だけを設定欄に並べる。
 func _paint_options() -> void:
-	_row(_preview, "モード", _choice(Catalog.BLENDS))
-	_row(_preview, "不透明度", _number(100, 0, 100, "%"))
+	var mode_picker: OptionButton
+	if selected_id != "eraser":
+		mode_picker = _choice(Catalog.PAINT_MODES)
+		mode_picker.name = "PaintMode"
+		mode_picker.select(Catalog.MODE_IDS.find(_paint.mode))
+		_row(_preview, "モード", mode_picker)
+		var factor := _paint_number(_preview, "倍率", "PaintFactor", "factor", 0, 4, 0.05)
+		factor.get_parent().visible = _paint.mode == "multiply"
+		mode_picker.item_selected.connect(func(i: int) -> void:
+			_paint.mode = Catalog.MODE_IDS[i]
+			factor.get_parent().visible = _paint.mode == "multiply")
+	_paint_number(_preview, "不透明度", "PaintOpacity", "opacity", 0, 100, 1, "%", 100)
 	var choice := Button.new()
 	choice.name = "BrushShapeChoice"
 	choice.text = Catalog.BRUSHES[_brush_choice]
 	choice.pressed.connect(_toggle_brushes)
 	_row(_preview, "ブラシ", choice)
 	_build_brushes()
-	var size_box := _number(editor.brush_diameter, 1, editor.brush_limit(), "マス")
-	size_box.name = "HeightBrushSize"
-	if selected_id == "brush" or selected_id in PaintInput.TARGET_TOOLS:
-		size_box.step = 1
-		size_box.value_changed.connect(func(v: float) -> void: editor.set_brush_diameter(roundi(v)))
-	_row(_preview, "サイズ", size_box)
-	_row(_preview, "縦横比", _number(0, -20, 20))
-	_row(_preview, "角度", _number(0, -180, 180, "°"))
-	_row(_preview, "間隔", _number(10, 1, 1000, "%"))
-	_row(_preview, "硬さ", _number(80, 0, 100, "%"))
-	_row(_preview, "動的特性", _choice(["なし", "筆圧"]))
-	_row(_preview, "フェード", _number(0, 0, 1000, "マス"))
-	_row(_preview, "散布", _number(0, 0, 100, "%"))
-	for text in ["手ぶれ補正", "ストローク中の重ね塗り"]:
-		var check := CheckBox.new()
-		check.text = text
-		_preview.add_child(check)
+	_paint_size()
+	if selected_id in ["brush", "eraser"]:
+		_paint_number(_preview, "硬さ", "PaintHardness", "hardness", 0, 100, 1, "%", 100)
+	var disclosure := Button.new()
+	disclosure.name = "PaintDetails"
+	disclosure.toggle_mode = true
+	disclosure.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	disclosure.button_pressed = settings.paint_details
+	disclosure.text = "▾ 詳しく" if settings.paint_details else "▸ 詳しく"
+	_preview.add_child(disclosure)
+	var details := VBoxContainer.new()
+	details.name = "PaintDetailsBody"
+	details.visible = settings.paint_details
+	_preview.add_child(details)
+	disclosure.toggled.connect(func(open: bool) -> void:
+		settings.set_paint_details(open)
+		disclosure.text = "▾ 詳しく" if open else "▸ 詳しく"
+		details.visible = open)
+	_paint_number(details, "縦横比", "PaintAspect", "aspect", 0.1, 10, 0.1)
+	_paint_number(details, "角度", "PaintAngle", "angle", -180, 180, 1, "°")
+	_paint_number(details, "間隔", "PaintSpacing", "spacing", 1, 1000, 1, "%")
+	if selected_id in ["brush", "eraser"]:
+		_paint_toggle(details, "ストローク中の重ね塗り", "PaintIncremental", "incremental")
+	var smoothing := _paint_toggle(details, "手ぶれ補正", "PaintSmoothing", "smoothing")
+	var strength := _paint_number(details, "補正の強さ", "PaintSmoothStrength", "smooth_strength", 1, 99, 1, "%", 100)
+	strength.get_parent().visible = smoothing.button_pressed
+	smoothing.toggled.connect(func(on: bool) -> void: strength.get_parent().visible = on)
 
 
-# 丸い筆跡を大きさ・輪郭・濃さで区別できるよう、見本の画像を組み立てる。
+# 格子で選んだ筆先と同じ形を、地図に使う前に見比べられるようにする。
 func _tip_texture(index: int) -> ImageTexture:
 	var img := Image.create_empty(48, 48, false, Image.FORMAT_RGBA8)
-	var radii := [18.0, 18.0, 8.0, 17.0, 17.0, 12.0, 21.0, 18.0]
 	for y in 48:
 		for x in 48:
-			var r := Vector2(x - 23.5, y - 23.5).length()
-			var radius: float = radii[index]
-			var alpha := 1.0 - smoothstep(radius - 1, radius + 1, r)
-			match index:
-				0: alpha = 1.0 - smoothstep(0, radius, r)
-				3: alpha *= smoothstep(radius - 4, radius - 2, r)
-				4: alpha *= maxf(smoothstep(radius - 4, radius - 2, r), 1.0 - smoothstep(1, 3, absf(r - 8)))
-				7: alpha *= 0.45 * (1 - smoothstep(0, radius, r))
+			var p := (Vector2(x, y) - Vector2(23.5, 23.5)).abs()
+			var r := p.length()
+			match Catalog.BRUSH_IDS[index]:
+				"square": r = maxf(p.x, p.y)
+				"diamond": r = p.x + p.y
+				"ring": r = absf(r - 14) + 13
+			var alpha := 1.0 - smoothstep(17, 18, r)
 			img.set_pixel(x, y, Color(0.92, 0.94, 0.95, alpha))
 	return ImageTexture.create_from_image(img)
 
@@ -598,7 +670,7 @@ func _toggle_brushes() -> void:
 	brushes.visible = not brushes.visible
 
 
-# 描く道具の設定内に八種類の筆先を並べる。
+# 描く道具の設定内に、実際に使える筆先を並べる。
 func _build_brushes() -> void:
 	_brush_buttons.clear()
 	var brushes := GridContainer.new()
@@ -650,7 +722,7 @@ func _build_resources() -> void:
 # 既存の帯や [・] で大きさを変えた時も、同じ筆先の幅を左の欄に示す。
 func sync_brush_size(diameter: int) -> void:
 	if _preview == null or editor.mode != "height": return
-	if selected_id != "brush" and selected_id not in PaintInput.TARGET_TOOLS: return
+	if selected_id not in PaintInput.TARGET_TOOLS: return
 	var size_box := _preview.find_child("HeightBrushSize", true, false) as SpinBox
 	if size_box != null:
 		size_box.max_value = editor.brush_limit()

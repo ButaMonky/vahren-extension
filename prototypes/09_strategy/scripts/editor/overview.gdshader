@@ -11,15 +11,14 @@ uniform float step_px;
 uniform vec2 origin;
 uniform int display_mode;
 varying flat vec4 ink;
+varying vec2 map_point;
 
 float height_at(ivec2 p) {
 	return round(255.0 * texelFetch(elevation, clamp(p, ivec2(0), dimensions - 1), 0).r);
 }
 
-void vertex() {
-	ivec2 cell = ivec2(INSTANCE_ID % dimensions.x, INSTANCE_ID / dimensions.x);
-	float h = height_at(cell);
-	vec2 corner = vec2(cell) + VERTEX;
+// 真上は地図全体を一枚の四角で描き、一マスずつの頂点処理を省く。
+vec3 surface_color(ivec2 cell, float h) {
 	vec3 rgb = texelFetch(terrain, cell, 0).rgb;
 	float dx = height_at(cell + ivec2(1,0)) - height_at(cell - ivec2(1,0));
 	float dy = height_at(cell + ivec2(0,1)) - height_at(cell - ivec2(0,1));
@@ -36,6 +35,14 @@ void vertex() {
 	} else {
 		rgb *= clamp(1.0 + .025 * (dx + dy), .6, 1.4);
 	}
+	return rgb;
+}
+
+void vertex() {
+	ivec2 cell = ivec2(INSTANCE_ID % dimensions.x, INSTANCE_ID / dimensions.x);
+	float h = height_at(cell);
+	vec2 corner = vec2(cell) + VERTEX;
+	vec3 rgb = surface_color(cell,h);
 	if (iso) {
 		// UV.x は面（0 天面、1 右、2 手前）、UV.y は崖の下端。
 		if (UV.x > .5) {
@@ -46,10 +53,16 @@ void vertex() {
 		}
 		VERTEX = origin + vec2((corner.x-corner.y)*tile_half.x,(corner.x+corner.y)*tile_half.y - h*step_px);
 	} else {
-		VERTEX = corner * top_cell;
+		map_point = VERTEX * vec2(dimensions);
+		VERTEX = map_point * top_cell;
 	}
 	ink = vec4(rgb,1.0);
 }
 void fragment() {
-	COLOR = ink;
+	if (iso) {
+		COLOR = ink;
+	} else {
+		ivec2 cell = clamp(ivec2(map_point),ivec2(0),dimensions-1);
+		COLOR = vec4(surface_color(cell,height_at(cell)),1.0);
+	}
 }

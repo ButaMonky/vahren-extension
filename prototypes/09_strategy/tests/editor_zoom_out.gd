@@ -132,7 +132,7 @@ func peak_fit() -> void:
 func brush_sizes() -> void:
 	ed.set_view_mode("top")
 	await key(KEY_P)
-	var spin := ed.find_child("BrushDiameter",true,false) as SpinBox
+	var spin := ed._height_ui._preview.find_child("HeightBrushSize",true,false) as SpinBox
 	check("300×40の地図でブラシ直径を数値入力できる",spin != null and spin.is_visible_in_tree())
 	if spin == null: return
 	check("数値で選べる最大径は長辺300マス",int(spin.max_value) == 300)
@@ -140,7 +140,7 @@ func brush_sizes() -> void:
 	spin.apply()
 	await settle()
 	check("入力した300マスの筆を選べる",ed.brush_diameter == 300)
-	var slider := ed._brush_slider
+	var slider := ed._height_ui._preview.find_child("HeightBrushSlider",true,false) as HSlider
 	slider.value = slider.min_value
 	slider.value = slider.max_value
 	await settle()

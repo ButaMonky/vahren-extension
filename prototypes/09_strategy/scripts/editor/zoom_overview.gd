@@ -75,11 +75,13 @@ func _write_terrain(c: Vector2i) -> void:
 func sync(ed) -> void:
 	var show_small: bool = ed.map != null and ed.camera.zoom.x < DETAIL_ZOOM
 	if show_small:
-		if source != ed.map: _build(ed)
+		var rebuilt: bool = source != ed.map
+		if rebuilt: _build(ed)
 		var iso: bool = ed.view_mode == "iso"
 		var mode: String = ed.height_display_mode if not iso and ed.mode == "height" else "terrain"
-		if not visible or iso != _iso or mode != _mode:
+		if rebuilt or not visible or iso != _iso or mode != _mode:
 			_iso = iso
+			multimesh.visible_instance_count = -1 if iso else 1
 			_mode = mode
 			material.set_shader_parameter("iso",iso)
 			material.set_shader_parameter("display_mode",maxi(0,["terrain","gray","bands","shade","slope"].find(mode)))
@@ -102,4 +104,14 @@ func update_cells(cells: Array[Vector2i], terrain_changed: bool) -> void:
 	height_image.set_data(width,source.height,false,Image.FORMAT_R8,height_bytes)
 	height_texture.update(height_image)
 	last_update_cells = cells.size()
+	update_count += 1
+
+
+# 高さだけの筆はC++から届いた矩形を一括転送する。
+func update_height_patch(rect: Rect2i, bytes: PackedByteArray, changed_count: int) -> void:
+	var patch := Image.create_from_data(rect.size.x,rect.size.y,false,Image.FORMAT_R8,bytes)
+	height_image.blit_rect(patch,Rect2i(Vector2i.ZERO,rect.size),rect.position)
+	height_texture.update(height_image)
+	height_bytes = height_image.get_data()
+	last_update_cells = changed_count
 	update_count += 1

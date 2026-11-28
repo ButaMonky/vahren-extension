@@ -319,6 +319,8 @@ func _process(_delta: float) -> void:
 	if not is_visible_in_tree() or editor == null or editor.map == null:
 		return
 	var c: Vector2i = editor._hover
+	if (line_mode == "row" and c.y != _row) or (line_mode == "column" and c.x != _col):
+		c = UNSET
 	# 帯の別描画にも、効き方・守り・視点を含めた表示条件の切り替えを伝える。
 	var settings := [grip, radius, band_width, _height_tool.falloff, editor.mask_enabled, editor.view_mode, editor.get_viewport().get_screen_transform().get_scale(), editor.camera.zoom]
 	if _revision != editor.revision or c != _last_hover or settings != _preview_settings:
@@ -326,6 +328,18 @@ func _process(_delta: float) -> void:
 		_last_hover = c
 		_preview_settings = settings
 		queue_redraw()
+
+
+# 断面とその隣の角に掛からない筆では、同じ断面を再構築しない。
+func height_patch_changed(rect: Rect2i) -> void:
+	var area := rect.grow(band_width + 1)
+	var affects := true
+	if line_mode == "row": affects = _row >= area.position.y and _row < area.end.y
+	elif line_mode == "column": affects = _col >= area.position.x and _col < area.end.x
+	if affects:
+		queue_redraw()
+	elif _revision == editor.revision - 1:
+		_revision = editor.revision
 
 
 # 選んだ向きに並ぶマスを、断面の左から右の順で返す。
