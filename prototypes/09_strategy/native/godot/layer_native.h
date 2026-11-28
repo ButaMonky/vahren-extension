@@ -14,6 +14,7 @@ class LayerNative : public RefCounted {
 protected:
 	static void _bind_methods();
 public:
+	PackedFloat32Array noise_field(Rect2i rect,const Dictionary &settings) const;
 	Dictionary compose_rect(const Array &layers, Rect2i rect, int sea) const;
 	Dictionary compose_into(const Array &layers, Rect2i rect, int sea, Vector2i map_size,
 			PackedInt32Array map_heights, Array map_terrain, bool update_terrain) const;

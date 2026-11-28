@@ -243,7 +243,9 @@ func _menu_choice(item: int, category: String) -> void:
 	var popup := menu.get_popup()
 	var index := popup.get_item_index(item)
 	var caption := popup.get_item_text(index)
-	if category == "色":
+	if caption == "ノイズで描く":
+		preload("height_noise.gd").show_noise(editor)
+	elif category == "色":
 		preload("height_adjust.gd").open(editor,caption)
 	elif caption == "レイヤーとして開く":
 		preload("image_layer_dialog.gd").choose(editor)
