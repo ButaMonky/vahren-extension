@@ -92,6 +92,9 @@ func sync(ed) -> void:
 	var show_small: bool = ed.map != null and ed.camera.zoom.x < DETAIL_ZOOM
 	var detailed_top:bool=ed.map!=null and ed.view_mode=="top" and ed.display.flags!=0
 	show_small=show_small or detailed_top
+	var quick:bool=ed.map!=null and ed.mode=="height" and ed.selection_extras.quick()
+	var only_mask:=quick and not show_small
+	show_small=show_small or quick
 	if show_small:
 		var rebuilt: bool = source != ed.map
 		if rebuilt: _build(ed)
@@ -103,8 +106,13 @@ func sync(ed) -> void:
 			_mode = mode
 			material.set_shader_parameter("iso",iso)
 			material.set_shader_parameter("display_mode",maxi(0,["terrain","gray","bands","shade","slope"].find(mode)))
-		ed.view.hide()
-		ed.top_view.visible=detailed_top and ed.camera.zoom.x>=DETAIL_ZOOM
+		material.set_shader_parameter("quick_mask",quick)
+		material.set_shader_parameter("only_mask",only_mask)
+		if quick:
+			ed.selection_extras.mask_gpu.sync(ed.selection_mask);ed.selection_extras.mask_gpu.bind(material)
+		z_index=2 if only_mask else 0
+		ed.view.visible=only_mask and iso
+		ed.top_view.visible=(only_mask and not iso) or detailed_top and ed.camera.zoom.x>=DETAIL_ZOOM
 		if ed.top_view.visible:ed.top_view.z_index=1
 		bind_marks(ed,material)
 	elif visible and ed.map != null:

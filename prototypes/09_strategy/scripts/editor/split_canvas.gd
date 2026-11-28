@@ -208,7 +208,12 @@ func _sync_selection() -> void:
 	var mask = editor.selection_mask
 	if editor.mode == "height" and editor.selection_ui.preview_mask != null: mask = editor.selection_ui.preview_mask
 	var on: bool = mask != null and mask.active and editor.selection_tool().selection_visible
-	if on:
+	var quick:bool=editor.mode=="height" and editor.selection_extras.quick()
+	if quick:
+		var gpu=editor.selection_extras.mask_gpu
+		gpu.sync(mask);gpu.bind(_material)
+		_selection_bounds=gpu.bounds();on=on and _selection_bounds.has_area()
+	elif on:
 		var shared = editor.overview
 		var cache: Dictionary = shared.get_meta("split_selection",{})
 		if cache.get("mask") != mask or cache.get("revision",-1) != mask.revision:

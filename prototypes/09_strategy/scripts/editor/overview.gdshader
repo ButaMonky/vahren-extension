@@ -5,6 +5,14 @@ uniform sampler2D terrain : filter_nearest, repeat_disable;
 uniform int height_tile=32;
 uniform sampler2DArray elevation : filter_nearest, repeat_disable;
 uniform ivec2 dimensions;
+uniform sampler2DArray mask_tiles:filter_nearest,repeat_disable;
+uniform int mask_tile=32;
+float mask_weight(ivec2 cell){
+	ivec2 block=cell/mask_tile;
+	int layer=block.y*((dimensions.x+mask_tile-1)/mask_tile)+block.x;
+	return texelFetch(mask_tiles,ivec3(cell%mask_tile,layer),0).r;
+}
+
 uniform bool iso;
 uniform bool show_void = true;
 vec4 empty_color(ivec2 cell) {
@@ -71,6 +79,8 @@ void vertex() {
 	}
 	ink = hole ? empty_color(cell) : vec4(rgb,1.0);
 }
+uniform bool quick_mask=false;
+uniform bool only_mask=false;
 void fragment() {
 	if (iso) {
 		ivec2 c=clamp(ivec2(map_point),ivec2(0),dimensions-1);
@@ -78,5 +88,9 @@ void fragment() {
 	} else {
 		ivec2 cell = clamp(ivec2(map_point),ivec2(0),dimensions-1);
 		COLOR = texelFetch(terrain,cell,0).a < .5 ? empty_color(cell) : vec4(marked_surface(surface_color(cell,height_at(cell)),cell,map_point),1.0);
+	}
+	if(quick_mask){
+		float alpha=.4*(1.-mask_weight(clamp(ivec2(map_point),ivec2(0),dimensions-1)));
+		COLOR=only_mask ? vec4(1.,0.,0.,alpha) : vec4(mix(COLOR.rgb,vec3(1.,0.,0.),alpha),COLOR.a);
 	}
 }

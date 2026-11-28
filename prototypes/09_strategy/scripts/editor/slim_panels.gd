@@ -15,6 +15,11 @@ var _temporary_hide := false
 var _states := {"left": "normal", "right": "slim"}
 var _rails := {}
 var _edges := {}
+var _edge_columns:={}
+var _grips:={}
+var resize_side:=""
+var drag_start:=0.0
+var width_start:=0.0
 var _normal := {}
 var _overlay: Control
 var _popup: PanelContainer
@@ -52,7 +57,20 @@ func setup(wb) -> void:
 		edge.focus_mode = Control.FOCUS_NONE
 		edge.size = Vector2(26, 30)
 		edge.pressed.connect(_cycle.bind(side))
-		_overlay.add_child(edge)
+		var column:=VBoxContainer.new()
+		column.custom_minimum_size.x=24;column.size_flags_vertical=Control.SIZE_EXPAND_FILL
+		parent.add_child(column)
+		parent.move_child(column,_normal[side].get_index()+1 if side=="left" else bar.get_index())
+		column.add_child(edge)
+		var grip:=Control.new();grip.name="PanelWidthGrip"
+		grip.size_flags_vertical=Control.SIZE_EXPAND_FILL;grip.mouse_default_cursor_shape=Control.CURSOR_HSIZE
+		grip.tooltip_text="ドラッグでパネルの幅を変える"
+		column.add_child(grip)
+		grip.gui_input.connect(_resize_input.bind(side,grip))
+		grip.draw.connect(func():
+			var x:=grip.size.x*.5;var y:=grip.size.y*.5
+			grip.draw_line(Vector2(x,y-16),Vector2(x,y+16),Color.SLATE_GRAY,3))
+		_edge_columns[side]=column;_grips[side]=grip
 		_edges[side] = edge
 	_build_popup()
 	editor._map_space.item_rect_changed.connect(_place)
@@ -142,7 +160,8 @@ func _apply() -> void:
 	for side: String in ["left", "right"]:
 		_normal[side].visible = not _enabled or state(side) == "normal"
 		_rails[side].visible = _enabled and state(side) == "slim"
-		_edges[side].visible = _enabled and not _temporary_hide
+		_edge_columns[side].visible = _enabled and not _temporary_hide
+		_grips[side].visible=state(side)=="normal"
 		var toward_map := state(side) == "hidden"
 		_edges[side].text = "›" if (side == "left") == toward_map else "‹"
 		var next := (STATES.find(state(side)) + 1) % STATES.size()
@@ -160,9 +179,6 @@ func _place() -> void:
 		close_popup()
 		return
 	var rect: Rect2 = editor._map_space.get_global_rect()
-	var y: float = rect.position.y + (rect.size.y - _edges.left.size.y) * 0.5
-	_edges.left.global_position = Vector2(rect.position.x, roundf(y))
-	_edges.right.global_position = Vector2(rect.end.x - _edges.right.size.x, roundf(y))
 	if popup_side.is_empty(): return
 	var width := minf(editor.INSPECTOR_W, rect.size.x)
 	_popup.size = Vector2(width, minf(620, rect.size.y))
@@ -219,3 +235,13 @@ func consume_input(event: InputEvent) -> bool:
 			_dismiss_button = event.button_index
 			return true
 	return false
+
+func _resize_input(event:InputEvent,side:String,grip:Control) -> void:
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
+		resize_side=side if event.pressed else ""
+		drag_start=event.global_position.x;width_start=_normal[side].size.x
+		grip.accept_event()
+	elif event is InputEventMouseMotion and resize_side==side:
+		var delta:float=(event.global_position.x-drag_start)*(1 if side=="left" else -1)
+		_normal[side].custom_minimum_size.x=clampf(width_start+delta,180,editor.get_viewport_rect().size.x*.45)
+		grip.accept_event()
