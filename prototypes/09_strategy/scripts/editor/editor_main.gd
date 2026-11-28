@@ -277,6 +277,9 @@ class BrushOverlay extends Node2D:
 
 
 func _ready() -> void:
+	get_window().files_dropped.connect(func(paths):
+		if map != null and not paths.is_empty() and paths[0].get_extension().to_lower() in ["png","jpg","jpeg","webp","bmp"]:
+			preload("image_layer_dialog.gd").open_image(paths[0],self,mode=="terrain"))
 	data = {
 		"rules": DataLoader.load_json("res://data/rules.json"),
 		"terrains": EffectData.terrains_v2(DataLoader.load_json("res://data/terrains.json")),
@@ -2004,6 +2007,10 @@ func _input(event: InputEvent) -> void:
 			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.double_click and not event.alt_pressed and not _ruler_held and get_viewport().gui_get_hovered_control() == null:
 				_revert_map_click()
 			_click_before.clear()
+	if event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and event.alt_pressed and event.keycode==KEY_O:
+		preload("image_layer_dialog.gd").choose(self,mode=="terrain")
+		get_viewport().set_input_as_handled()
+		return
 	if _tab_shortcut(event):
 		return
 	# Tab は操作欄内のフォーカス移動に先立って左右の列を切り替える。
@@ -2393,6 +2400,7 @@ func set_mode(id: String) -> void:
 	mode = id
 	for item in _top_bar.get_children():
 		item.visible = mode != "height" or (item is Button and item.name == &"TestBattle")
+	_top_bar.get_node("TerrainFileMenu").visible = mode=="terrain"
 	if mode != "height":
 		_tool_strip.get_parent().show()
 		_inspector.show()
@@ -2556,6 +2564,12 @@ func _build_ui() -> void:
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(display.menu(self))
 	bar.add_child(files.menu)
+	var terrain_file := MenuButton.new()
+	terrain_file.name="TerrainFileMenu"
+	terrain_file.text="ファイル"
+	terrain_file.get_popup().add_item("画像から地形を作る")
+	terrain_file.get_popup().id_pressed.connect(func(_id): preload("image_layer_dialog.gd").choose(self,true))
+	bar.add_child(terrain_file)
 	var battle_button := _button("試験戦闘", _test_battle)
 	battle_button.name = "TestBattle"
 	bar.add_child(battle_button)

@@ -241,7 +241,11 @@ func _menu_choice(item: int, category: String) -> void:
 	var popup := menu.get_popup()
 	var index := popup.get_item_index(item)
 	var caption := popup.get_item_text(index)
-	if category == "レイヤー" and caption in editor.layer_ops.MENU:
+	if caption == "レイヤーとして開く":
+		preload("image_layer_dialog.gd").choose(editor)
+	elif caption == "高さを画像に書き出す":
+		preload("image_layer_export.gd").choose(editor)
+	elif category == "レイヤー" and caption in editor.layer_ops.MENU:
 		editor.layer_ops.command(editor,caption)
 	elif category == "ツール":
 		select_tool(popup.get_item_metadata(index))

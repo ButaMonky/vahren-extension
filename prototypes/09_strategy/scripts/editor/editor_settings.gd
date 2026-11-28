@@ -4,6 +4,10 @@ extends AcceptDialog
 
 signal grouping_changed
 var storage_path := "user://editor_settings.json"
+const THUMB_SIZES := [48,64,96,128]
+signal thumb_changed
+var thumb_size := 64
+var thumb_picker := OptionButton.new()
 var grouped := true
 var paint_details := false
 var left_panel := "normal"
@@ -28,12 +32,27 @@ func _ready() -> void:
 	if FileAccess.file_exists(storage_path):
 		var prefs = JSON.parse_string(FileAccess.get_file_as_string(storage_path))
 		if prefs is Dictionary:
+			if prefs.get("thumb_size",64) in THUMB_SIZES: thumb_size=int(prefs.get("thumb_size",64))
 			if prefs.get("grouped") is bool: grouped = prefs.grouped
 			if prefs.get("paint_details") is bool: paint_details = prefs.paint_details
 			if prefs.get("left_panel") in ["normal","slim","hidden"]: left_panel = prefs.left_panel
 			if prefs.get("right_panel") in ["normal","slim","hidden"]: right_panel = prefs.right_panel
 	_picker.select(0 if grouped else 1)
 	_picker.item_selected.connect(_choose)
+	var thumb_label:=Label.new()
+	thumb_label.text="レイヤーの絵"
+	row.add_child(thumb_label)
+	row.add_child(thumb_picker)
+	for px in THUMB_SIZES: thumb_picker.add_item("%d px"%px)
+	thumb_picker.select(THUMB_SIZES.find(thumb_size))
+	thumb_picker.item_selected.connect(func(i): set_thumb_size(THUMB_SIZES[i]))
+
+func set_thumb_size(px: int) -> void:
+	if not px in THUMB_SIZES: return
+	thumb_size=px
+	thumb_picker.select(THUMB_SIZES.find(px))
+	_save()
+	thumb_changed.emit()
 
 
 # 選択した表示方法を次回の起動に引き継ぐ。
@@ -57,4 +76,4 @@ func set_panel_state(side: String, value: String) -> void:
 func _save() -> void:
 	var file := FileAccess.open(storage_path, FileAccess.WRITE)
 	if file:
-		file.store_string(JSON.stringify({"grouped": grouped, "paint_details": paint_details, "left_panel": left_panel, "right_panel": right_panel}))
+		file.store_string(JSON.stringify({"thumb_size":thumb_size,"grouped": grouped, "paint_details": paint_details, "left_panel": left_panel, "right_panel": right_panel}))
