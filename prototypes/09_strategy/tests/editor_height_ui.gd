@@ -59,7 +59,7 @@ func _initialize() -> void:
 	var layers := control("HeightLayers")
 	if bar and grid and options and display and resources and brushes and layers:
 		check("道具の下の設定にブラシ、右にレイヤー", grid.global_position.y < options.global_position.y and options.is_ancestor_of(brushes) and brushes.global_position.x < layers.global_position.x)
-		check("ブラシ見本を4種表示", brushes.find_children("*", "BaseButton", true, false).size() == 4)
+		check("ブラシ見本を6種表示", brushes.find_children("*", "BaseButton", true, false).size() == 6)
 		var layer_text := labels(layers)
 		for label in ["高さ", "モード", "不透明度"]:
 			check("レイヤーに「%s」を表示" % label, label in layer_text)

@@ -28,6 +28,8 @@ vx::PaintOptions settings(const Dictionary &d, Vector2i size = {}) {
 	const String shape = d.get("shape", "round");
 	if (shape == "square") p.shape = vx::PaintShape::Square;
 	else if (shape == "diamond") p.shape = vx::PaintShape::Diamond;
+	else if (shape == "star") p.shape = vx::PaintShape::Star;
+	else if (shape == "rough") p.shape = vx::PaintShape::Rough;
 	else if (shape == "ring") p.shape = vx::PaintShape::Ring;
 	p.target = number(d, "target", p.target);
 	p.factor = number(d, "factor", p.factor);

@@ -51,6 +51,12 @@ func click_control(id: String) -> void:
 	await tap(c.get_global_rect().get_center())
 
 func number(id: String,v: float) -> void:
+	if id=="PaintHardness":
+		var opened:=not shown("PaintBlur")
+		if opened:await click_control("BrushShapeChoice")
+		await number("PaintBlur",100-v)
+		if opened:await click_control("BrushShapeChoice")
+		return
 	var knob := panel_control(id) as Range
 	if not knob or not knob.is_visible_in_tree():
 		check("使える数値欄："+id,false)
@@ -116,7 +122,7 @@ func sample(path: Array, during := false) -> PackedInt32Array:
 	return while_drawing if during else result
 
 func panel_and_tools() -> void:
-	for id in ["PaintMode","PaintOpacity","BrushShapeChoice","HeightBrushSize","PaintHardness","PaintDetails"]:
+	for id in ["PaintMode","PaintOpacity","BrushShapeChoice","HeightBrushSize","PaintIncremental","PaintDetails"]:
 		check("いつも見える筆の設定：" + id,shown(id))
 	check("初期は詳しくを閉じる",not shown("PaintAspect") and not shown("PaintSpacing"))
 	var texts: Array[String] = []
@@ -185,7 +191,7 @@ func panel_and_tools() -> void:
 		var painted := await sample([PROBE])
 		check(tool[1]+"は硬い縁で中間値なし",painted.count(4)+painted.count(84) == painted.size() and painted.count(84)>0)
 	await key(KEY_E,false,true)
-	check("消しゴムはモードを出さず硬さ・不透明度がある",not shown("PaintMode") and shown("PaintHardness") and shown("PaintOpacity"))
+	check("消しゴムはモードを出さず硬さ・不透明度がある",not shown("PaintMode") and panel_control("PaintBlur")!=null and shown("PaintOpacity"))
 	await number("PaintOpacity",100)
 	var erased := await sample([PROBE])
 	check("高さの消しゴムが0にする",at(erased,PROBE) == 0)

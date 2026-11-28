@@ -132,7 +132,7 @@ func left_cases() -> void:
 		vertical = vertical and absf(tools[i].global_position.x-tools[0].global_position.x) < 2 and tools[i].global_position.y > tools[i-1].global_position.y
 	check("道具のアイコンを帯に縦一列に並べる",vertical)
 	await hit("SlimTool_brush")
-	check("左の帯でブラシを選ぶと実際のサイズ・硬さ設定を開く",ed._height_ui.selected_id == "brush" and flyout("left","HeightOptions") and shown("HeightBrushSize") and shown("PaintHardness"))
+	check("左の帯でブラシを選ぶと実際のサイズ・硬さ設定を開く",ed._height_ui.selected_id == "brush" and flyout("left","HeightOptions") and shown("HeightBrushSize") and panel_control("PaintBlur")!=null)
 	await number("HeightBrushSize",7)
 	check("一時的な設定から筆の直径を変更",ed.brush_diameter == 7)
 	await key(KEY_ESCAPE)

@@ -393,7 +393,7 @@ func test_layout_and_settings() -> void:
 		picker.pressed.emit()
 		await settle()
 		var brush_grid := ed._height_ui.options.find_child("HeightBrushes", true, false) as Control
-		check("左のボタンで四つの形を開く", brush_grid != null and brush_grid.is_visible_in_tree() and brush_grid.get_child_count() == 4)
+		check("左のボタンで六つの形を開く", brush_grid != null and brush_grid.is_visible_in_tree() and brush_grid.get_child_count() == 6)
 		check("右からブラシの一覧が消えている", ed._inspector.find_child("HeightBrushes", true, false) == null)
 	await choose("編集", "エディターの設定")
 	var win := dialog("エディターの設定")

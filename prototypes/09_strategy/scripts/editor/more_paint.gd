@@ -25,18 +25,20 @@ var ground: Array
 var stamp:=PackedByteArray()
 var stamp_width:=0
 var changed:=Rect2i()
+var incremental:=true
 var low:=0
 var high:=0
 var from_doc: WeakRef
 
 func controls(ed,box: Container) -> void:
 	var id:String=ed._height_ui.selected_id
-	for entry in [["大きさ","diameter",1,512,ed.brush_diameter],["硬さ（%）","hardness",0,100,ed._height_ui._paint.hardness*100],["不透明度（%）","opacity",0,100,ed._height_ui._paint.opacity*100],["間隔（%）","spacing",1,1000,ed._height_ui._paint.spacing]]:
+	for entry in [["大きさ","diameter",1,512,ed.brush_diameter],["ぼかし（%）","hardness",0,100,(1-ed._height_ui._paint.hardness)*100],["不透明度（%）","opacity",0,100,ed._height_ui._paint.opacity*100],["間隔（%）","spacing",1,1000,ed._height_ui._paint.spacing]]:
 		var field:SpinBox=ed._spin(entry[2],entry[3],entry[4])
 		ed._height_ui._row(box,entry[0],field)
 		var key:String=entry[1]
 		field.value_changed.connect(func(v):
 			if key=="diameter": ed.set_brush_diameter(int(v))
+			elif key=="hardness":ed._height_ui._paint.hardness=1.0-v/100.0
 			else: ed._height_ui._paint[key]=v if key=="spacing" else v/100.0)
 	if id in ["stamp","heal"]:
 		box.add_child(ed.make_note("Ctrl＋クリックで写す元を決めます。"))
@@ -45,6 +47,7 @@ func controls(ed,box: Container) -> void:
 		if id=="stamp": toggle(box,"地形も写す","terrain")
 	elif id=="smudge": percent(ed,box,"割合","rate")
 	else:
+		toggle(box,"ストローク中の重ね塗り","incremental")
 		choice(ed,box,"対象",["低い所","中くらい","高い所"],"band")
 		toggle(box,"焼き込み（Ctrlで入れ替え）","burn")
 		percent(ed,box,"露光量","exposure")
@@ -123,7 +126,7 @@ func dab(ed,center: Vector2i,id: String,ctrl: bool) -> void:
 			if i<0 or not ed.map.in_bounds(c):continue
 			strength*=ed.selection_weight(c)
 			if strength<=0:continue
-			var value:float=layer.heights[i]
+			var value:float=initial.heights[i] if id=="dodge" and not incremental else layer.heights[i]
 			var incoming:=sample(ed,src+delta) if id in ["stamp","heal"] else []
 			if id in ["stamp","heal"] and incoming.is_empty():continue
 			if id=="heal": sum_src+=incoming[0]*strength; sum_dst+=value*strength; total+=strength

@@ -54,7 +54,6 @@ func press(ed, id: String, cell: Vector2i, ground: Vector2, ctrl: bool) -> bool:
 	_stroke.label = TITLES[id]
 	match id:
 		"airbrush":
-			_options.incremental = true
 			if not _stroke.prepare(ed,_weights,_options):
 				active_id = ""
 				return false
