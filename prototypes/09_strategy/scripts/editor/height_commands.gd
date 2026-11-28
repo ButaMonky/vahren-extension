@@ -24,7 +24,9 @@ static func run(ed, action: String, value = null) -> void:
 		"undo": ed.undo()
 		"redo": ed.redo()
 		"cut", "copy", "paste":
-			if not ed._section.is_dragging(): ed.selection_tool().clipboard_action(action)
+			if not ed._section.is_dragging():
+				if action == "paste": ed.layer_ops.paste(ed)
+				else: ed.layer_ops.copy_cells(ed,false,action == "cut")
 		"grid": ed.view.set_grid(not ed.view.show_grid)
 		"view": ed._toggle_view_mode()
 		"overlay":
@@ -55,9 +57,7 @@ static func run(ed, action: String, value = null) -> void:
 		"export", "export_as": ed._export_current(action == "export_as")
 
 		"paste_in_place":
-			if not ed.clipboard.tiles.is_empty():
-				ed.selection_tool().set_pasting(false)
-				ed.paste_at(ed.clipboard.source_origin, {})
+			ed.layer_ops.paste(ed,true)
 		"erase_height": _fill_selection(ed, 0, "選択範囲を消去")
 		"fill_fg": _fill_selection(ed, ed._height_ui.foreground_height, "描画の高さで塗る")
 		"fill_bg": _fill_selection(ed, ed._height_ui.background_height, "背景の高さで塗る")

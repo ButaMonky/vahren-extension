@@ -216,19 +216,14 @@ func test_edit(kb: bool) -> void:
 	var selection = ed.selection_tool()
 	selection.rect = Rect2i(p, Vector2i.ONE)
 	await run_command(kb, "編集", "コピー", KEY_C, true)
-	check(route + "のコピーは選んだ高さを保持する", ed.clipboard.size == Vector2i.ONE and ed.clipboard.min_height == 42)
+	check(route + "のコピーは選んだ高さを保持する", ed.layer_ops.clip.size == Vector2i.ONE and ed.layer_ops.clip.heights[0] == 42)
 	selection.flat_height = 7
 	await run_command(kb, "編集", "切り取り", KEY_X, true)
-	check(route + "の切り取りは元を埋め、コピー元の高さを保持する", ed.map.h_at(p) == 7 and ed.clipboard.min_height == 42)
+	check(route + "の切り取りは元を埋め、コピー元の高さを保持する", ed.map.h_at(p) == 0 and ed.layer_ops.clip.heights[0] == 42)
 	await run_command(kb, "編集", "貼り付け", KEY_V, true)
-	check(route + "の貼り付けで位置を指定できる", selection.pasting)
-	if selection.pasting:
-		var target := Vector2i(5, 5)
-		ed._hover = target
-		ed._begin_stroke()
-		ed._end_stroke()
-		check(route + "の貼り付け先の高さが42", ed.map.h_at(target) == 42)
-		await key(KEY_ESCAPE)
+	check(route + "の貼り付けで移動に切り替わる", ed._height_ui.selected_id=="move")
+	var pasted: Dictionary = ed.layer_stack.layers.back()
+	check(route + "の貼り付け先の高さが42", pasted.name=="貼り付け" and ed.map.h_at(pasted.offset)==42)
 	ed.dirty = false
 	ed.docs[ed.doc_i].sync_title(ed)
 

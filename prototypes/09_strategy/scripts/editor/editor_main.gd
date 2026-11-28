@@ -103,6 +103,7 @@ var _ui: Control
 var selection_ui := preload("height_selection_ui.gd").new()
 var selection_outline := preload("selection_outline.gd").new()
 var _selection_capture := false
+var layer_ops := preload("layer_ops.gd").new()
 var layer_stack := preload("layer_stack.gd").new()
 var paint_input := preload("height_paint_input.gd").new()
 var _height_ui := preload("height_workbench.gd").new()
@@ -451,6 +452,7 @@ func _add_tab(model: Dictionary, path: String) -> int:
 
 # 塗り・断面・台本の一時状態は、元の地図がまだ表示されている間に終了する。
 func _finish_map_input() -> void:
+	if layer_ops.dragging: layer_ops.finish_drag(self)
 	_selection_capture = false
 	selection_ui.reset(self)
 	paint_input.reset(self)
@@ -1954,6 +1956,10 @@ func _input(event: InputEvent) -> void:
 		return
 	if split_view.enabled and event is InputEventMouse:
 		split_view.activate_at(event.position)
+	if layer_ops.dragging and event is InputEventMouse:
+		if layer_ops.pointer(self,event,_selection_drag_cell(event.position)):
+			get_viewport().set_input_as_handled()
+			return
 	if map == null: return
 	if mode == "height":
 		if _selection_capture and event is InputEventMouseMotion:
@@ -2043,6 +2049,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		var k := event as InputEventKey
 		var focus := get_viewport().gui_get_focus_owner()
 		if focus is LineEdit or focus is TextEdit:
+			return
+		if not _section.is_dragging() and layer_ops.key(self,k):
+			get_viewport().set_input_as_handled()
 			return
 		if k.keycode == KEY_F2 and k.shift_pressed and not (k.ctrl_pressed or k.alt_pressed or k.meta_pressed):
 			split_view.toggle()
@@ -2142,6 +2151,9 @@ func _unhandled_input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 					return
 				_remember_click(mb.position)
+			if _height_ui.selected_id == "move" and map.in_bounds(cell) and layer_ops.pointer(self,mb,cell):
+				get_viewport().set_input_as_handled()
+				return
 			if paint_input.press(self, mb, cell):
 				get_viewport().set_input_as_handled()
 				return
