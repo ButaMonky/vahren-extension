@@ -73,7 +73,11 @@ static func run(ed, action: String, value = null) -> void:
 		"selection_visible": ed.toggle_selection_visibility()
 		"feather", "shrink", "grow", "border", "round", "sharpen", "remove_holes":
 			SelectionMenu.run(ed, action)
-		"quick_mask": ed._height_ui._unavailable("クイックマスク")
+		"quick_mask": ed.selection_extras.toggle()
+		"float_selection": ed.selection_extras.float_selection()
+		"save_channel": ed.selection_extras.channel("保存")
+		"mask_editor": ed.selection_extras.selection_editor()
+		"distort_selection": ed.selection_extras.distortion_dialog()
 		"swap_values": ed._height_ui.swap_paint_values()
 		"reset_values": ed._height_ui.reset_paint_values()
 		"previous_zoom":
@@ -178,6 +182,7 @@ static func shortcut(ed, event: InputEventKey) -> bool:
 				KEY_A: action = "select_none"
 				KEY_E: action = "export_as"
 				KEY_J: action = "fit"
+				KEY_L: action = "float_selection"
 				KEY_R: action = "rulers"
 				KEY_T: action = "show_guides"
 				KEY_S: action = "save_as"

@@ -51,7 +51,7 @@ func refresh() -> void:
 		else:
 			var absolute: int = workbench.background_height if i == 1 else workbench.foreground_height
 			var g=workbench.editor.layer_stack.groups
-			var mask_edit:bool=not g.editing.is_empty()
+			var mask_edit:bool=not g.editing.is_empty() or workbench.editor.selection_extras.quick()
 			if mask_edit: absolute=g.background if i==1 else g.foreground
 			var relative: int = absolute - workbench.sea_level()
 			square.text = ("白" if absolute>=128 else "黒") if mask_edit else "%+d" % relative
