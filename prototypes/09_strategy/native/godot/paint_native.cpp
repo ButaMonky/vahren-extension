@@ -33,6 +33,7 @@ vx::PaintOptions settings(const Dictionary &d, Vector2i size = {}) {
 	p.factor = number(d, "factor", p.factor);
 	p.diameter = number(d, "diameter", p.diameter);
 	p.opacity = number(d, "opacity", p.opacity);
+	p.flow = number(d, "flow", p.flow);
 	p.hardness = number(d, "hardness", p.hardness);
 	p.aspect = number(d, "aspect", p.aspect);
 	p.angle = number(d, "angle", p.angle);
@@ -131,7 +132,7 @@ PackedInt32Array PaintNative::apply_patch(PackedInt32Array heights, Vector2i siz
 int PaintNative::preview(int original, int sea, double selection, const Dictionary &options) const {
 	const vx::PaintTip tip(settings(options));
 	const Vector2 offset = options.get("sample_offset", Vector2());
-	return tip.blend(original, sea, tip.weight(offset.x, offset.y), selection);
+	return tip.blend(original, sea, tip.settings().flow * tip.weight(offset.x, offset.y), selection);
 }
 
 } // namespace godot

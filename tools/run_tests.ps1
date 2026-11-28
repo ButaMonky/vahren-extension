@@ -95,28 +95,38 @@ func _initialize() -> void:
     quit()
 '@)
 $results = @()
+$failures = @()
 foreach ($name in $Tests) {
-    if ($name -in @('editor_height_ui','editor_section_line')) {
-        $null = Invoke-Godot "pointer-$name" "$window --script `"$LogDir/pointer.gd`""
+    try {
+        if ($name -in @('editor_height_ui','editor_section_line')) {
+            $null = Invoke-Godot "pointer-$name" "$window --script `"$LogDir/pointer.gd`""
+        }
+        $mode = if ($name.StartsWith('editor_') -or $name -eq 'check_terrain_library') { $window } else { '--headless' }
+        $lines = @(Invoke-Godot $name "$mode --script res://tests/$name.gd")
+        $hash = ''
+        if ($golden.Contains($name)) {
+            $entry = @($lines | Where-Object { $_.StartsWith($prefix[$name]) -and $_ -match 'hash=' })
+            if ($entry.Count -ne 1 -or $entry[0] -notmatch 'hash=([0-9a-f]+)\b') { throw "$name 照合値が取得できませんでした。" }
+            $hash = $Matches[1]
+            if ($hash -cne $golden[$name]) { throw "$name 照合値が変わりました 期待 $($golden[$name]) 実際 $hash" }
+        }
+        $count = '合格'
+        if ($terminal.ContainsKey($name)) {
+            if ($terminal[$name] -notin $lines) { throw "$name 完了行がありません。" }
+        } else {
+            $summary = $lines | Where-Object { $_ -match '(?:成功|OK)\s*(\d+)(?:\s*件)?[、,]\s*(?:失敗|NG)\s*0\b' } | Select-Object -Last 1
+            if (!$summary -or $summary -notmatch '(?:成功|OK)\s*(\d+)' -or [int]$Matches[1] -lt 1) { throw "$name 成功数を確認できませんでした。" }
+            $count = $Matches[1]
+        }
+        Write-Host "$name  成功 $count  失敗 0  $hash"
+        $results += [pscustomobject]@{Test=$name; Success=$count; Failed=0; Hash=$hash}
+    } catch {
+        if ($_.Exception.Message -match '照合値が変わりました') { throw }
+        $failures += $name
+        Write-Host $_.Exception.Message
+        $results += [pscustomobject]@{Test=$name; Success=''; Failed=1; Hash=''}
     }
-    $mode = if ($name.StartsWith('editor_') -or $name -eq 'check_terrain_library') { $window } else { '--headless' }
-    $lines = @(Invoke-Godot $name "$mode --script res://tests/$name.gd")
-    $hash = ''
-    if ($golden.Contains($name)) {
-        $entry = @($lines | Where-Object { $_.StartsWith($prefix[$name]) -and $_ -match 'hash=' })
-        if ($entry.Count -ne 1 -or $entry[0] -notmatch 'hash=([0-9a-f]+)\b') { throw "$name 照合値が取得できませんでした。" }
-        $hash = $Matches[1]
-        if ($hash -cne $golden[$name]) { throw "$name 照合値が変わりました 期待 $($golden[$name]) 実際 $hash" }
-    }
-    $count = '合格'
-    if ($terminal.ContainsKey($name)) {
-        if ($terminal[$name] -notin $lines) { throw "$name 完了行がありません。" }
-    } else {
-        $summary = $lines | Where-Object { $_ -match '(?:成功|OK)\s*(\d+)(?:\s*件)?[、,]\s*(?:失敗|NG)\s*0\b' } | Select-Object -Last 1
-        if (!$summary -or $summary -notmatch '(?:成功|OK)\s*(\d+)' -or [int]$Matches[1] -lt 1) { throw "$name 成功数を確認できませんでした。" }
-        $count = $Matches[1]
-    }
-    Write-Host "$name  成功 $count  失敗 0  $hash"
-    $results += [pscustomobject]@{Test=$name; Success=$count; Failed=0; Hash=$hash}
     $results | Export-Csv -LiteralPath "$LogDir/results.csv" -NoTypeInformation -Encoding UTF8
 }
+
+if ($failures.Count) { throw ('再確認する試験 ' + ($failures -join ', ')) }

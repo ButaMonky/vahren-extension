@@ -226,7 +226,10 @@ class BrushOverlay extends Node2D:
 				mask = e.selection_ui.preview_mask
 			e.selection_outline.draw(self, e, mask)
 			if e.mode == "height": e.selection_ui.draw_handles(self, e)
-		if e.mode == "height": e.paint_input.draw_guide(self, e)
+		if e.mode == "height":
+			e.paint_input.draw_guide(self, e)
+			e.paint_input.extra.draw_preview(self,e)
+			if e._height_ui.selected_id in ["fill","gradient"]: return
 		if not e._ruler.result.is_empty():
 			e._ruler.draw(self, e)
 			return
@@ -1712,6 +1715,7 @@ func ground_cell_at(point: Vector2) -> Vector2i:
 # ---------- 毎フレーム ----------
 func _process(delta: float) -> void:
 	if map == null: return
+	if paint_input.extra.active_id == "airbrush": paint_input.extra.advance(self,delta)
 	overview.sync(self)
 	if not overview.visible and _deferred_height_rect.has_area():
 		_queue_height_rect(_deferred_height_rect)
@@ -1778,7 +1782,11 @@ func _update_status() -> void:
 	if mode == "height" and _height_ui.selected_id in ["pick", "ruler"]:
 		_status.text = s + ("\n地図をクリックして高さを採る" if _height_ui.selected_id == "pick" else "\n地図を左ドラッグして距離と段差を測る")
 		return
-	if mode == "height" and _height_ui.selected_id in paint_input.TARGET_TOOLS:
+	if mode == "height" and _height_ui.selected_id in paint_input.EXTRA_TOOLS:
+		var hints := {"airbrush":"[左長押し] 少しずつ吹く","fill":"[クリック] 塗りつぶす","gradient":"[左ドラッグ] 下見　[離す] 確定","blur":"[左ドラッグ] ぼかす　[Ctrl＋左ドラッグ] シャープ"}
+		_status.text = s + "\n" + hints[_height_ui.selected_id]
+		return
+	if mode == "height" and _height_ui.selected_id in paint_input.NATIVE_TOOLS:
 		_status.text = s + "\n[左ドラッグ] 描く　[Shift] 直線　[Ctrl+Shift] 15度刻み　[Ctrl+クリック] 高さを採る"
 		return
 	if mode == "height" and _height_ui.gimp_selection_active:
