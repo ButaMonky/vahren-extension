@@ -1,10 +1,13 @@
 extends VBoxContainer
 signal changed
-var curve := preload("../common/curve01.gd").new()
+var curve := preload("repeat_curve.gd").new()
 var histogram := PackedInt32Array()
 var readout:=Label.new()
 var canvas:=Control.new()
 var selected:=-1
+var drag_part:=0
+var dragging:=false
+var repeat_controls:=HBoxContainer.new()
 var preset_path:="user://height-curve.json"
 
 func _ready() -> void:
@@ -31,6 +34,20 @@ func _ready() -> void:
 			elif FileAccess.file_exists(preset_path):
 				var data=JSON.parse_string(FileAccess.get_file_as_string(preset_path))
 				if data is Dictionary and curve.from_dict(data): update_curve())
+	var repeat_button:=CheckButton.new()
+	repeat_button.text="くり返し";bar.add_child(repeat_button)
+	add_child(repeat_controls);repeat_controls.visible=false
+	repeat_button.toggled.connect(func(v):repeat_controls.visible=v)
+	var count:=SpinBox.new();count.prefix="回数";count.min_value=1;count.max_value=256;count.value=curve.cycles;repeat_controls.add_child(count)
+	var span:=SpinBox.new();span.prefix="長さ";span.suffix="マス";span.max_value=4096;span.step=.1;span.value=curve.length_cells;span.tooltip_text="0 は回数指定";repeat_controls.add_child(span)
+	var mirrors:=CheckButton.new();mirrors.text="鏡映し";mirrors.button_pressed=curve.mirror;repeat_controls.add_child(mirrors)
+	var stack:=CheckButton.new();stack.text="終点から続ける";stack.button_pressed=curve.accumulate;repeat_controls.add_child(stack)
+	count.value_changed.connect(func(v):curve.cycles=int(v);update_curve())
+	span.value_changed.connect(func(v):curve.length_cells=v;update_curve())
+	mirrors.toggled.connect(func(v):curve.mirror=v;update_curve())
+	stack.toggled.connect(func(v):curve.accumulate=v;update_curve())
+	var expand:=Button.new();expand.text="くり返しを広げる";repeat_controls.add_child(expand)
+	expand.pressed.connect(func():curve.expand_repeats();count.set_value_no_signal(1);span.set_value_no_signal(0);mirrors.set_pressed_no_signal(false);stack.set_pressed_no_signal(false);selected=-1;update_curve())
 	_coord(0)
 
 func update_curve() -> void:
@@ -58,6 +75,16 @@ func _draw_chart() -> void:
 	var path:=PackedVector2Array()
 	for i in 129: path.append(_pos(Vector2(i/128.0,curve.sample(i/128.0))))
 	canvas.draw_polyline(path,Color.WHITE,2,true)
+	if curve.periods()!=1:
+		var base:=PackedVector2Array()
+		for i in 129:base.append(_pos(Vector2(i/128.,curve.unit_sample(i/128.))))
+		canvas.draw_polyline(base,Color.SKY_BLUE,1)
+	if selected>=0 and selected<curve.nodes.size():
+		for side in [-1,1]:
+			if selected+side<0 or selected+side>=curve.nodes.size():continue
+			var grip:=_pos(curve.control(selected,side))
+			canvas.draw_line(_pos(curve.nodes[selected]),grip,Color.GOLD)
+			canvas.draw_rect(Rect2(grip-Vector2.ONE*3,Vector2.ONE*6),Color.GOLD)
 	for p in curve.nodes: canvas.draw_circle(_pos(p),4,Color.SKY_BLUE)
 
 func _input_chart(ev: InputEvent) -> void:
@@ -69,8 +96,14 @@ func _input_chart(ev: InputEvent) -> void:
 	var flags:=curve.smooth.duplicate()
 	if ev is InputEventMouseButton:
 		if not ev.pressed:
-			selected=-1
+			dragging=false
 			return
+		dragging=ev.button_index==MOUSE_BUTTON_LEFT
+		drag_part=0
+		if dragging and selected>=0 and selected<pts.size():
+			for side in [-1,1]:
+				if selected+side>=0 and selected+side<pts.size() and _pos(curve.control(selected,side)).distance_to(ev.position)<7:
+					drag_part=side;return
 		selected=-1
 		for i in pts.size():
 			if _pos(pts[i]).distance_to(ev.position)<9:
@@ -82,13 +115,15 @@ func _input_chart(ev: InputEvent) -> void:
 				flags.remove_at(selected)
 			selected=-1
 		elif ev.button_index==MOUSE_BUTTON_LEFT:
-			if selected>=0 and ev.double_click: flags[selected]=1-flags[selected]
+			if selected>=0 and ev.double_click: flags[selected]=1-flags[selected];curve.handles.erase(selected)
 			elif selected<0 and uv.x>0 and uv.x<1:
 				selected=0
 				while pts[selected].x<uv.x: selected+=1
 				pts.insert(selected,uv)
 				flags.insert(selected,1)
-	elif selected>=0:
+	elif selected>=0 and dragging:
+		if drag_part!=0:
+			curve.set_control(selected,drag_part,uv);update_curve();return
 		if selected==0 or selected==pts.size()-1: uv.x=pts[selected].x
 		else: uv.x=clampf(uv.x,pts[selected-1].x+0.000001,pts[selected+1].x-0.000001)
 		pts[selected]=uv

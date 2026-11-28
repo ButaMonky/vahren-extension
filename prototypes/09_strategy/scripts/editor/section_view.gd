@@ -23,8 +23,11 @@ var grip := "draw"
 var radius := 5
 var band_width := 0
 var band_blur := -1
-var band_curve=preload("../common/curve01.gd").new()
+var band_curve=preload("repeat_curve.gd").new()
 var point_relative := false
+var profile_curve=preload("repeat_curve.gd").new()
+var profile_relative:=false
+var profile_initialized:=false
 
 func move_through(c:Vector2i) -> void:
 	if line_mode=="row": _row=c.y
@@ -129,6 +132,7 @@ func _ready() -> void:
 	settings_button.text="幅・ぼかし・高さ"
 	settings_button.pressed.connect(section_options)
 	bar.add_child(settings_button)
+	bar.add_child(editor._button("ベジェ",open_profile))
 	band_curve.preset(3)
 	var group := ButtonGroup.new()
 	for item in [["row", "横の列"], ["column", "縦の列"], ["line", "線を引く"],["path","パスに沿う"]]:
@@ -646,7 +650,7 @@ func _record_draw_span(k0: int, h0: int, k1: int, h1: int) -> void:
 
 # ひとつの断面と幅の割り当てを、連続した入力・下見で共有する。
 func _bands(path: Array[Vector2i]) -> Dictionary:
-	var signature := [path.front(), path.back(), band_width, band_blur, _height_tool.falloff]
+	var signature := [path, editor.map, band_width, band_blur, _height_tool.falloff]
 	if _band_key != signature:
 		_band_key = signature
 		_strips = SectionMath.band(path,band_width,_height_tool.falloff,editor.map,band_width if band_blur<0 else band_blur,band_curve)
@@ -935,6 +939,7 @@ func _band_edges(path: Array[Vector2i]) -> PackedVector2Array:
 # 窓の並び順を描画・端の印・つかみ判定で共有する。点はカメラ適用前の描画座標。
 func map_overlay_geometry() -> Dictionary:
 	var signature := [editor.revision, editor.view_mode, line_mode, _row, _col, line_a, line_b, band_width, _zoom_x, _first_x]
+	if line_mode=="path":signature.append(editor.path_tool.current_line().hash())
 	if _geometry_key == signature: return _geometry
 	var path := cells()
 	var points := PackedVector2Array()
@@ -1186,3 +1191,47 @@ func _draw() -> void:
 		var x := origin + (marker + 0.5) * column_width
 		if x < plot.position.x or x > plot.end.x: return
 		draw_line(Vector2(x, plot.position.y), Vector2(x, plot.end.y), Color.WHITE)
+
+func open_profile() -> void:
+	var path:=cells()
+	if path.is_empty():return
+	var dialog:=ConfirmationDialog.new()
+	dialog.title="断面のベジェ";dialog.exclusive=true
+	var box:=VBoxContainer.new();dialog.add_child(box)
+	var relative:=CheckButton.new();relative.text="相対（今の高さから増減）";relative.button_pressed=point_relative;box.add_child(relative)
+	var chart=preload("curve_editor.gd").new()
+	chart.name="SectionBezier"
+	chart.curve.span_cells=maxi(1,path.size()-1)
+	var initialize:=func(rel:bool):
+		if profile_initialized and rel==profile_relative:chart.curve.from_dict(profile_curve.to_dict())
+		else:
+			var a:float=.5 if rel else editor.map.h_at(path[0])/255.
+			var b:float=.5 if rel else editor.map.h_at(path.back())/255.
+			chart.curve=preload("repeat_curve.gd").new()
+			chart.curve.span_cells=maxi(1,path.size()-1)
+			chart.curve.configure(PackedVector2Array([Vector2(0,a),Vector2(1,b)]),PackedByteArray([1,1]))
+		chart.update_curve()
+	initialize.call(point_relative)
+	box.add_child(chart)
+	relative.toggled.connect(initialize)
+	var source=editor.map
+	dialog.confirmed.connect(func():
+		if editor.map==source:
+			profile_curve=chart.curve;profile_relative=relative.button_pressed;point_relative=profile_relative;profile_initialized=true
+			apply_bezier(path,profile_curve,point_relative)
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free);add_child(dialog);dialog.popup_centered()
+
+func apply_bezier(path:Array[Vector2i],shape,relative:bool) -> void:
+	if path.is_empty():return
+	finish_drag()
+	_drag_cells=path.duplicate()
+	shape.span_cells=maxi(1,path.size()-1)
+	editor.begin_edit()
+	for k in path.size():
+		var t:=float(k)/maxi(1,path.size()-1)
+		var v:float=shape.sample(t)
+		var i:int=editor.map.idx(path[k])
+		var obj:int=editor.map.obj_add[i] if editor.map.obj_walk[i] else 0
+		_draw_targets[k]=clampf(_original(path[k])+v*510.-255. if relative else v*255.-obj,0,255)
+	_apply_changes(true);_close_edit("断面のベジェ");queue_redraw()

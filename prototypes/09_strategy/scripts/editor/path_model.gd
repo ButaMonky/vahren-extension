@@ -69,8 +69,9 @@ static func from_selection(mask: EditorSelectionMask) -> Array:
 
 # 横軸は曲線の弧長で正規化し、表示と彫り込みで同じ値を使う。
 static func profile(line:Dictionary, level:Callable, relative:bool):
-	var shape:=preload("../common/curve01.gd").new()
+	var shape:=preload("repeat_curve.gd").new()
 	var key:="relative_height" if relative else "absolute_height"
+	shape.span_cells=maxf(1.,curve(line).get_baked_length())
 	if line.has(key):
 		shape.from_dict(line[key])
 	elif line.nodes.size()>0:

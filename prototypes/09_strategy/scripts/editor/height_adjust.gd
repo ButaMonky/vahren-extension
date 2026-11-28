@@ -1,6 +1,6 @@
 # 高さの調整は作業中のレイヤーに適用する。下見ごとに開始時の値からやり直す。
 extends ConfirmationDialog
-const Curve01 := preload("../common/curve01.gd")
+const Curve01 := preload("repeat_curve.gd")
 const Chart := preload("curve_editor.gd")
 const MENU := ["レベル","トーンカーブ","しきい値","段差（ポスタリゼーション）","反転"]
 

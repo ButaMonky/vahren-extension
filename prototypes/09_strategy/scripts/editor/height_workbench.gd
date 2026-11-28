@@ -42,7 +42,7 @@ var _paint := {
 	"mode": "normal", "opacity": 1.0, "hardness": 1.0, "aspect": 1.0, "angle": 0.0,
 	"air_incremental": true, "spacing": 10.0, "incremental": false, "factor": 0.5, "smoothing": false, "smooth_strength": 0.5,
 }
-var gradient_curve := preload("../common/curve01.gd").new()
+var gradient_curve := preload("repeat_curve.gd").new()
 var gradient_curved := false
 var _extra := {
 	"rate": 0.8, "flow": 0.1, "fill_scope": "selection", "threshold": 4, "diagonal": false,
