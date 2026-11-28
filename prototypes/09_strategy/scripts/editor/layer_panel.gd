@@ -65,6 +65,16 @@ func setup(editor) -> void:
 	tree.item_selected.connect(_select)
 	tree.item_activated.connect(_start_name_edit)
 	tree.gui_input.connect(_name_input)
+	var context := PopupMenu.new()
+	tree.add_child(context)
+	for title in ed.layer_ops.MENU: context.add_item(title)
+	context.index_pressed.connect(func(i: int): ed.layer_ops.command(ed,ed.layer_ops.MENU[i]))
+	tree.gui_input.connect(func(event):
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+			var row := tree.get_item_at_position(event.position)
+			if row: stack.select(ed,row.get_metadata(1))
+			context.position = DisplayServer.mouse_get_position()
+			context.popup())
 	tree.button_clicked.connect(_eye_clicked)
 	tree.set_drag_forwarding(_drag, _can_drop, _drop)
 	var buttons := HBoxContainer.new()
@@ -74,7 +84,7 @@ func setup(editor) -> void:
 	up.pressed.connect(func() -> void: stack.reorder(ed, stack.selected, stack.selected + 1))
 	down = _button(buttons, "LayerDown", "↓", "下へ")
 	down.pressed.connect(func() -> void: stack.reorder(ed, stack.selected, stack.selected - 1))
-	_button(buttons, "LayerDuplicate", "複製", "レイヤーを複製").disabled = true
+	_button(buttons, "LayerDuplicate", "複製", "レイヤーを複製").pressed.connect(func(): ed.layer_ops.command(ed,"レイヤーの複製"))
 	remove = _button(buttons, "LayerRemove", "削除", "レイヤーを削除")
 	remove.pressed.connect(func() -> void: stack.remove(ed, stack.selected))
 	visibility_changed.connect(_on_shown)

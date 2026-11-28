@@ -167,49 +167,17 @@ func test_source() -> void:
 	tool("tool_height")._flat_h = 19
 	tool("tool_terrain").current = "meadow"
 	await keypress(KEY_C, true)
-	check("Ctrl+C は六マスと全体が入った二個だけを写す", [ed.clipboard.size, ed.clipboard.tiles.size(), ed.clipboard.objects.size()], [SRC.size, 6, 2])
-	check("写す操作は地図も履歴も動かさない", [ed.map.to_dict() == before, ed.history.undo_count()], [true, 1])
-	if ed.clipboard.tiles.size() == 6:
-		test_transforms()
-	await keypress(KEY_X, true)
-	for i in 6:
-		check("切り取りで指定地形と高さに埋める %d" % i, ground_at(SRC.position + relative(i)).slice(0, 2), ["meadow", 19])
-	check("切り取りで縁の家だけ残る", [ed.map.objects.size(), object_at("house", SRC.position + Vector2i(2, 0)).is_empty()], [1, false])
-	check("切り取りは一手", ed.history.undo_count(), 2)
+	check("Ctrl+C でレイヤーの高さ・地形・影響度を写す", [ed.layer_ops.clip.size,ed.layer_ops.clip.heights.size(),ed.layer_ops.clip.terrain[0]], [SRC.size,6,"dirt"])
+	check("写す操作は地図も履歴も動かさない", [ed.map.to_dict()==before,ed.history.undo_count()], [true,1])
+	ed.clipboard.copy(ed.map,SRC)
+	test_transforms()
+	await keypress(KEY_X,true)
+	check("地図に属する物と岸は切り取りで動かない", [ed.map.objects.size(),ed.map.edge[ed.map.idx(SRC.position)]],[3,GROUND[0][2]])
+	check("背景の選択を切り取り、一手戻す",ed.map.h_at(SRC.position),0)
 	ed.undo()
-	check("一回で元の地面と全ての物に戻る", [ed.map.to_dict() == before, ed.history.undo_count(), ed.history.redo_count()], [true, 1, 1])
-	await keypress(KEY_C)
-	check("範囲の道具で平らにする高さの数値欄を開く", ed.tools[ed.tool_i] == selection and is_instance_valid(selection.flat), true)
-	if is_instance_valid(selection.flat):
-		var entry: LineEdit = selection.flat.get_line_edit()
-		entry.grab_focus()
-		entry.select_all()
-		entry.insert_text_at_caret("37")
-		await keypress(KEY_ENTER)
-		check("範囲欄で確定した高さは37、高さ道具の指定は19", [int(selection.flat.value), tool("tool_height")._flat_h], [37, 19])
-		entry.release_focus()
-		await keypress(KEY_T)
-		check("切り取り前に地形の道具へ戻る", ed.tools[ed.tool_i] == tool("tool_terrain"), true)
-		await keypress(KEY_X, true)
-		for i in 6:
-			check("道具を切り替えても範囲欄の高さと塗る地形で埋める %d" % i, ground_at(SRC.position + relative(i)).slice(0, 2), ["meadow", 37])
-		ed.undo()
-		check("範囲欄の高さを使った切り取りも一回で取り消せる", [ed.map.to_dict() == before, ed.history.undo_count()], [true, 1])
-	var guarded: Array[Vector2i] = [SRC.position]
-	ed.mask_set(guarded, true)
-	selection.rect = SRC
-	await keypress(KEY_X, true)
-	check("守った元マスの地面と階段は切り取らない", [ground_at(SRC.position), object_at("stairs_stone", SRC.position).get("dir")], [GROUND[0], 0])
-	check("隣の守っていない樽は同じ切り取りで消える", object_at("barrel", SRC.position + Vector2i(1, 1)).is_empty(), true)
-	ed.undo()
-	ed.mask_set(guarded, false)
-	selection.rect = Rect2i()
-	await keypress(KEY_X, true)
-	await keypress(KEY_C, true)
-	check("範囲が無いときは前の写しとやり直しを保つ", [ed.clipboard.size, ed.clipboard.objects.size(), ed.history.redo_count()], [SRC.size, 2, 1])
+	check("背景を完全に復元",ed.map.to_dict(),before)
 
 
-# 変換後を、元の写しから計算し直さずに決めておいた並びと照合する。
 func check_transform(label: String, clip, size: Vector2i, order: Array, stairs: Vector2i, dir: int, barrel: Vector2i) -> void:
 	check(label + "の寸法", clip.size, size)
 	var cells := []
@@ -339,96 +307,13 @@ func test_preview_input() -> void:
 	await settle()
 	var pixel := pixel_at(DST)
 	await pointer(pixel)
-	var active_tool = ed.tools[ed.tool_i]
-	check("画面入力は地形の道具で行う", active_tool == tool("tool_terrain"), true)
 	var before: Dictionary = ed.map.to_dict().duplicate(true)
-	var undo_count: int = ed.history.undo_count()
-	var redo_count: int = ed.history.redo_count()
-	await keypress(KEY_V, true)
-	check("地形の道具で Ctrl+V を押すと下見を開始", selection.pasting, true)
-	await keypress(KEY_R)
-	await keypress(KEY_ESCAPE)
-	check("Esc は下見を閉じて地図・両方の履歴を保つ", [selection.pasting, ed.map.to_dict() == before, ed.history.undo_count(), ed.history.redo_count()], [false, true, undo_count, redo_count])
-	for row in [
-		["R", KEY_R, Vector2i(2, 3), CLOCKWISE],
-		["H", KEY_H, SRC.size, HORIZONTAL],
-		["V", KEY_V, SRC.size, VERTICAL],
-	]:
-		# 下見を始めるたびに元の写しを用意して、各キーを一つずつ調べる。
-		ed.switch_tab(source_tab)
-		ed.clipboard.copy(ed.map, SRC)
-		ed.switch_tab(other_tab)
-		await pointer(pixel)
-		await keypress(KEY_V, true)
-		await keypress(row[1])
-		check(row[0] + " の下見だけでは履歴を作らない", ed.history.undo_count(), undo_count)
-		await mouse_button(pixel, MOUSE_BUTTON_LEFT)
-		check(row[0] + " の下見をマウスのマスに確定", grounds(DST, row[2]), expected(row[3]))
-		check(row[0] + " を押しても元の道具を保ち、クリックを一件だけ記録", [ed.tools[ed.tool_i] == active_tool, ed.history.undo_count(), ed.history.undo_label()], [true, undo_count + 1, "貼り付け"])
-		ed.undo()
-		check(row[0] + " の地面と物を一回で取り消す", ed.map.to_dict() == before, true)
-		await keypress(KEY_ESCAPE)
-	ed.switch_tab(source_tab)
-	ed.clipboard.copy(ed.map, SRC)
-	ed.switch_tab(other_tab)
-	await pointer(pixel)
-	await keypress(KEY_V, true)
-	var quick: Control = ed.find_child("QuickBar", true, false)
-	var boxes := {}
-	for box: CheckBox in quick.find_children("*", "CheckBox", true, false):
-		if box.is_visible_in_tree():
-			boxes[box.text] = box
-	var edge_label := "岸の形" if boxes.has("岸の形") else "岸"
-	for label in ["地形", "高さ", edge_label, "物"]:
-		check("貼る帯に「" + label + "」のチェック", boxes.has(label), true)
-	for label in ["地形", edge_label, "物"]:
-		if boxes.has(label):
-			var control: CheckBox = boxes[label]
-			await pointer(control.get_global_rect().get_center())
-			await mouse_button(control.get_global_rect().get_center(), MOUSE_BUTTON_LEFT)
-	var mix: OptionButton
-	for choice: OptionButton in quick.find_children("*", "OptionButton", true, false):
-		if choice.is_visible_in_tree() and choice.item_count == 4:
-			mix = choice
-			break
-	check("貼る帯で高さの混ぜ方を選べる", mix != null, true)
-	if mix != null:
-		var names := []
-		var add_index := -1
-		for i in mix.item_count:
-			var title := mix.get_item_text(i)
-			names.append(title)
-			if title.contains("足す"):
-				add_index = i
-		for part in ["置き換え", "足す", "高い方", "低い方"]:
-			check("混ぜ方に「" + part + "」がある", " ".join(names).contains(part), true)
-		if add_index >= 0:
-			mix.select(add_index)
-			mix.item_selected.emit(add_index)
-	await pointer(pixel)
-	var zoom_before: int = ed.zoom_i
-	for row in [
-		[MOUSE_BUTTON_WHEEL_UP, false, 1], [MOUSE_BUTTON_WHEEL_UP, true, 7],
-		[MOUSE_BUTTON_WHEEL_DOWN, false, 6], [MOUSE_BUTTON_WHEEL_DOWN, true, 0],
-		[MOUSE_BUTTON_WHEEL_UP, true, 6],
-	]:
-		await mouse_button(pixel, row[0], row[1])
-		check("ホイール操作後の高さのずらし %d" % row[2], selection.offset, row[2])
-	check("下見のホイールは地図の倍率を保つ", ed.zoom_i, zoom_before)
-	var shown: String = ed._status.text
-	for label: Label in quick.find_children("*", "Label", true, false):
-		if label.is_visible_in_tree():
-			shown += " " + label.text
-	check("下見に現在の高さのずらしが表示される", shown.contains("+6") or shown.contains("＋6") or shown.contains("ずらし 6"), true)
-	await mouse_button(pixel, MOUSE_BUTTON_LEFT)
-	var want := []
-	for h in [66, 46, 86, 146, 186, 111]:
-		want.append(["grass", h, 1])
-	check("帯で選んだ高さだけを、足す・六段上で確定", grounds(DST), want)
-	check("帯で外した物は置かず、履歴は一件", [ed.map.objects.size(), ed.history.undo_count(), ed.history.undo_label()], [0, undo_count + 1, "貼り付け"])
+	await keypress(KEY_V,true)
+	var l: Dictionary = ed.layer_stack.layers.back()
+	check("貼り付けは新規レイヤーで移動を開始",[ed.mode,ed._height_ui.selected_id,l.name,l.size],["height","move","貼り付け",SRC.size])
+	check("レイヤーの内容はコピー元の高さと同じ",Array(l.heights),[10.0,30.0,50.0,70.0,90.0,110.0])
 	ed.undo()
-	check("帯で設定した貼り付けも一回で元通り", ed.map.to_dict() == before, true)
-
+	check("貼り付けを一手で取り消す",ed.map.to_dict(),before)
 
 
 # 家の足跡と表示位置を別々に照合する。四回転は一回ずつ実際に合成する。

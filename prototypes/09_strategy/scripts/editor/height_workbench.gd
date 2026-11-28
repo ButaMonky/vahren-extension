@@ -239,7 +239,9 @@ func _menu_choice(item: int, category: String) -> void:
 	var popup := menu.get_popup()
 	var index := popup.get_item_index(item)
 	var caption := popup.get_item_text(index)
-	if category == "ツール":
+	if category == "レイヤー" and caption in editor.layer_ops.MENU:
+		editor.layer_ops.command(editor,caption)
+	elif category == "ツール":
 		select_tool(popup.get_item_metadata(index))
 	elif category == "選択" and caption == "色域の選択":
 		select_tool("by_color")
@@ -404,7 +406,7 @@ func select_tool(id: String) -> void:
 		if editor._painting: editor._end_stroke()
 		editor.set_bottom_panel(null)
 		_show_tool(id)
-		if id not in ["pick", "ruler"] and id not in PaintInput.TARGET_TOOLS:
+		if id not in ["pick", "ruler","move"] and id not in PaintInput.TARGET_TOOLS:
 			_unavailable(Catalog.NAMES[id])
 
 
@@ -449,6 +451,12 @@ func _show_tool(id: String) -> void:
 	if id in Catalog.SELECTION: _selection_options(id)
 	elif id in PaintInput.EXTRA_TOOLS: _extra_tool_options()
 	elif id in PaintInput.NATIVE_TOOLS: _paint_options()
+	elif id == "move":
+		var picker := OptionButton.new()
+		for title in ["押した所のレイヤーをつかむ","選んでいるレイヤーを動かす","選択範囲を動かす"]: picker.add_item(title)
+		picker.select(editor.layer_ops.move_mode)
+		picker.item_selected.connect(func(i: int): editor.layer_ops.move_mode=i)
+		_preview.add_child(picker)
 	elif id == "pick":
 		_preview.add_child(editor.make_note("マスをクリックして高さを拾います。"))
 		var merged := CheckBox.new()
