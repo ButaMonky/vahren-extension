@@ -194,6 +194,7 @@ func _gradient_target(point: Vector2) -> float:
 		"triangle": t = 1.0 - absf(fposmod(t,2.0) - 1.0)
 		_: t = clampf(t,0.0,1.0)
 	if _options.reverse: t = 1.0 - t
+	if _options.has("gradient_curve"): t=_options.gradient_curve.sample(t)
 	return lerpf(_options.target,_background,t)
 
 
