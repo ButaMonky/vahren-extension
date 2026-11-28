@@ -158,11 +158,13 @@ func _build_menu(popup: PopupMenu, category: String) -> void:
 					sub.add_radio_check_item("高さ %d ごと" % step_value, step_value)
 				sub.about_to_popup.connect(_refresh_steps.bind(sub))
 				sub.id_pressed.connect(_set_contour_step)
+		elif caption in ["選択範囲", "選択の表示の切り替え"]:
+			popup.add_check_item(caption)
 		elif category == "表示" and (caption in Catalog.OVERLAYS or caption == "マス目"):
 			popup.add_check_item(caption)
 		else:
 			popup.add_item(caption)
-	if category == "表示":
+	if category in ["選択", "表示"]:
 		popup.about_to_popup.connect(_refresh_display.bind(popup))
 
 
@@ -175,6 +177,8 @@ func _refresh_display(popup: PopupMenu) -> void:
 			popup.set_item_checked(i, (editor.display.flags & (1 << flag_index)) != 0)
 		elif caption == "マス目":
 			popup.set_item_checked(i, editor.view.show_grid)
+		elif caption in ["選択範囲", "選択の表示の切り替え"]:
+			popup.set_item_checked(i, editor.selection_tool().selection_visible)
 
 
 # 最近使った順に、ファイル名と対応する番号を並べる。

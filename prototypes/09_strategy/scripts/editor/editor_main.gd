@@ -1007,11 +1007,11 @@ func selection_weight(c: Vector2i) -> float:
 # 選択だけを履歴に残す。地図ファイルには保存しないため、未保存の印は変えない。
 func apply_selection(next, label: String) -> void:
 	if next.dimensions != Vector2i(map.width, map.height): return
-	if selection_mask.active == next.active and selection_mask.values == next.values: return
-	var before = selection_mask.copy()
 	var old_rect: Rect2i = selection_tool().rect
+	var new_rect: Rect2i = next.bounds() if next.active else Rect2i()
+	if old_rect == new_rect and selection_mask.active == next.active and selection_mask.values == next.values: return
+	var before = selection_mask.copy()
 	var after = next.copy()
-	var new_rect: Rect2i = after.bounds() if after.active else Rect2i()
 	_restore_selection(after, new_rect)
 	history.push(label, _restore_selection.bind(before, old_rect), _restore_selection.bind(after, new_rect))
 
@@ -1020,6 +1020,19 @@ func apply_selection(next, label: String) -> void:
 func _restore_selection(saved, rect: Rect2i) -> void:
 	selection_mask = saved.copy()
 	selection_tool().rect = rect
+	_overlay.queue_redraw()
+
+
+# 選択の表示状態もこの地図の履歴に記録し、選択率と地図の保存状態は保つ。
+func toggle_selection_visibility() -> void:
+	var before: bool = selection_tool().selection_visible
+	_set_selection_visibility(not before)
+	history.push("選択の表示の切り替え", _set_selection_visibility.bind(before), _set_selection_visibility.bind(not before))
+
+
+# 取り消し・やり直しも同じ表示の切り替えを使う。
+func _set_selection_visibility(on: bool) -> void:
+	selection_tool().selection_visible = on
 	_overlay.queue_redraw()
 
 

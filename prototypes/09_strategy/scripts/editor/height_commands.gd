@@ -3,6 +3,7 @@
 extends RefCounted
 
 const ResizeMap := preload("resize_map.gd")
+const SelectionMenu := preload("selection_menu.gd")
 const Catalog := preload("height_workbench_catalog.gd")
 const Search := preload("height_command_search.gd")
 
@@ -66,10 +67,9 @@ static func run(ed, action: String, value = null) -> void:
 		"fill_fg": _fill_selection(ed, ed._height_ui.foreground_height, "描画の高さで塗る")
 		"fill_bg": _fill_selection(ed, ed._height_ui.background_height, "背景の高さで塗る")
 		"select_all", "select_none", "invert": _select(ed, action)
-		"selection_visible":
-			var selection = ed.selection_tool()
-			selection.selection_visible = not selection.selection_visible
-			ed._overlay.queue_redraw()
+		"selection_visible": ed.toggle_selection_visibility()
+		"feather", "shrink", "grow", "border", "round", "sharpen", "remove_holes":
+			SelectionMenu.run(ed, action)
 		"quick_mask": ed._height_ui._unavailable("クイックマスク")
 		"swap_values": ed._height_ui.swap_paint_values()
 		"reset_values": ed._height_ui.reset_paint_values()
@@ -223,7 +223,6 @@ static func _select(ed, action: String) -> void:
 		"select_none":
 			next.clear()
 			ed.apply_selection(next, "選択の解除")
-			ed.selection_tool().rect = Rect2i()
 		"select_all":
 			next.all()
 			ed.apply_selection(next, "すべて選択")
