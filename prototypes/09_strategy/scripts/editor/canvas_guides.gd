@@ -63,7 +63,11 @@ func _process(_delta: float) -> void:
 func _draw() -> void:
 	if not ed or not ed.is_node_ready(): return
 	var r:=bounds()
-	if not r.has_area(): return
+	if not r.has_area():
+		if ed.doc_i>=0 and ed.mode=="height" and ed.view_mode=="iso" and not ed.split_view.enabled:
+			var area:Rect2i=ed.display._bounds(ed)
+			draw_projected(self,func(p):return ed.screen_at_ground(p)-global_position,area,ed.camera.zoom.x)
+		return
 	var lo:=r.position-global_position
 	var hi:=r.end-global_position
 	if rulers:
@@ -170,3 +174,26 @@ func menu() -> void:
 	popup.popup_hide.connect(popup.queue_free)
 	popup.position=DisplayServer.mouse_get_position()
 	popup.popup()
+
+# 斜め画面の定規はマスの二つの軸に沿わせる。
+func draw_projected(node:CanvasItem,project:Callable,area:Rect2i,zoom:float) -> void:
+	if not area.has_area():return
+	var base:=Vector2(area.position)
+	if ed.map.in_bounds(ed._hover):base=Vector2(ed._hover)
+	else:base=Vector2(area.get_center())
+	for axis_id in 2:
+		if shown:
+			for g in items():
+				if int(g[0])!=axis_id:continue
+				var a:=Vector2(area.position);var b:=Vector2(area.end)
+				a[axis_id]=g[1];b[axis_id]=g[1]
+				node.draw_line(project.call(a),project.call(b),Color("#65cbdc"),1)
+		if rulers:
+			var spacing:=maxi(1,ceili(2/maxf(.01,zoom)))
+			for k in range(-2,3):
+				var cell:=base
+				cell[axis_id]+=k*spacing
+				if not area.has_point(Vector2i(cell)):continue
+				var pos:Vector2=project.call(cell)
+				node.draw_line(pos,pos+Vector2(0,-4),Color.SILVER,1)
+				node.draw_string(ThemeDB.fallback_font,pos+Vector2(2,-5),str(int(cell[axis_id])),HORIZONTAL_ALIGNMENT_LEFT,-1,10,Color.WHITE)

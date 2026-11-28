@@ -64,6 +64,7 @@ func _color(h: int) -> Color:
 
 # 画面の四隅を地図に逆投影する。
 func _bounds(ed) -> Rect2i:
+	if ed.has_method("visible_map_bounds"):return ed.visible_map_bounds()
 	if ed.view_mode == "top":
 		return TopView.visible_cells(ed)
 	var screen: Rect2 = ed.view.cull_rect
