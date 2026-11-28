@@ -421,7 +421,7 @@ func select_tool(id: String) -> void:
 		if editor._painting: editor._end_stroke()
 		editor.set_bottom_panel(null)
 		_show_tool(id)
-		if id not in editor.transform_tools.IDS and id not in ["pick", "ruler","move","footprint","edge_slope","path"] and id not in PaintInput.TARGET_TOOLS:
+		if id not in editor.more_paint.IDS and id not in editor.transform_tools.IDS and id not in ["pick", "ruler","move","footprint","edge_slope","path"] and id not in PaintInput.TARGET_TOOLS:
 			_unavailable(Catalog.NAMES[id])
 
 
@@ -467,6 +467,7 @@ func _show_tool(id: String) -> void:
 	if id in Catalog.SELECTION: _selection_options(id)
 	elif id in PaintInput.EXTRA_TOOLS: _extra_tool_options()
 	elif id in PaintInput.NATIVE_TOOLS: _paint_options()
+	elif id in editor.more_paint.IDS: editor.more_paint.controls(editor,_preview)
 	elif id=="path": editor.path_tool.controls(_preview)
 	elif id == "edge_slope": editor.edge_slope.controls(editor,_preview)
 	elif id == "footprint": editor.footprint.controls(editor,_preview)
