@@ -126,7 +126,7 @@ var _quick_bar: HBoxContainer
 var _tool_strip: VBoxContainer
 var _inspector: PanelContainer
 var _options: VBoxContainer
-var _brush_slider: HSlider
+var _brush_slider: SpinBox
 var _brush_number: SpinBox
 var _tool_buttons: Array[Button] = []
 var _status: Label
@@ -2814,7 +2814,7 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 	quick_panel.add_child(_quick_bar)
 	_brush_label = make_label("ブラシの大きさ")
 	_quick_bar.add_child(_brush_label)
-	_brush_slider = HSlider.new()
+	_brush_slider = preload("number_slider.gd").new()
 	_brush_slider.custom_minimum_size.x = 140
 	_brush_slider.name = "BrushSlider"
 	_brush_slider.step = 0.5
@@ -2956,8 +2956,8 @@ func _button(text: String, cb: Callable) -> Button:
 	return b
 
 
-func _spin(lo: int, hi: int, v: int) -> SpinBox:
-	var s := SpinBox.new()
+func _spin(lo: float, hi: float, v: float) -> SpinBox:
+	var s := preload("number_slider.gd").new()
 	s.min_value = lo
 	s.max_value = hi
 	s.value = v

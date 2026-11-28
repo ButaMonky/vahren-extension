@@ -93,18 +93,21 @@ func build_quick(bar: HBoxContainer) -> void:
 	var kind_height:=OptionButton.new()
 	kind_height.add_item("相対");kind_height.add_item("絶対");kind_height.select(int(absolute_height))
 	bar.add_child(kind_height)
-	var absolute_input:=LineEdit.new()
+	var absolute_knob:=preload("number_slider.gd").new()
+	absolute_knob.max_value=255;absolute_knob.value=absolute_target;absolute_knob.prefix="絶対高度"
+	var absolute_input:=absolute_knob.formatted_input()
 	absolute_input.custom_minimum_size.x=72
 	absolute_input.text="〔%d〕"%absolute_target
 	absolute_input.tooltip_text="〔絶対高度〕または海面からの差"
-	bar.add_child(absolute_input)
-	absolute_input.visible=absolute_height
+	bar.add_child(absolute_knob)
+	absolute_knob.value_changed.connect(func(v): absolute_target=roundi(v);_preview_symmetry=[])
+	absolute_knob.visible=absolute_height
 	_height_spin.visible=not absolute_height
 	absolute_input.text_changed.connect(func(s):
 		if s.begins_with("〔") and s.ends_with("〕"):s=s.trim_prefix("〔").trim_suffix("〕")
 		elif s.is_valid_int():s=str(editor._height_ui.sea_level()+int(s))
 		if s.is_valid_int():absolute_target=clampi(int(s),0,255);_preview_symmetry=[])
-	kind_height.item_selected.connect(func(i):absolute_height=bool(i);absolute_input.visible=absolute_height;_height_spin.visible=not absolute_height;_preview_symmetry=[])
+	kind_height.item_selected.connect(func(i):absolute_height=bool(i);absolute_knob.visible=absolute_height;_height_spin.visible=not absolute_height;_preview_symmetry=[])
 	_mode_option = _choice(bar, "混ぜ方", MODES, mode, func(value: String) -> void: mode = value)
 
 

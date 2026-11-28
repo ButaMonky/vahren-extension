@@ -52,7 +52,7 @@ func build_quick(bar: HBoxContainer) -> void:
 		fb.item_selected.connect(func(k: int) -> void: falloff = HeightShapes.FALLOFFS[k])
 		bar.add_child(fb)
 		bar.add_child(editor.make_label("強さ"))
-		var sl := HSlider.new()
+		var sl := preload("number_slider.gd").new()
 		sl.min_value = 0.05
 		sl.max_value = 1.0
 		sl.step = 0.05
@@ -107,7 +107,7 @@ func _build_values(box: VBoxContainer) -> void:
 		_flat_spin = editor._spin(0, 255, _flat_h)
 		_flat_spin.value_changed.connect(func(v: float) -> void: _flat_h = int(v))
 		box.add_child(_flat_spin)
-		var slider := HSlider.new()
+		var slider := preload("number_slider.gd").new()
 		slider.max_value = 255
 		slider.step = 1
 		_flat_spin.share(slider)

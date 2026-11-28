@@ -91,7 +91,7 @@ func _edit(background: bool) -> void:
 		var label := Label.new()
 		label.text = "海面との差"
 		row.add_child(label)
-		var number := SpinBox.new()
+		var number := preload("number_slider.gd").new()
 		number.name = "RelativeHeight"
 		number.min_value = -sea
 		number.max_value = 255 - sea

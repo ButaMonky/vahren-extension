@@ -12,9 +12,9 @@ var picture := TextureRect.new()
 var readout := Label.new()
 var paths := ItemList.new()
 var points := ItemList.new()
-var seconds := SpinBox.new()
-var coord_x := SpinBox.new()
-var coord_y := SpinBox.new()
+var seconds := preload("number_slider.gd").new()
+var coord_x := preload("number_slider.gd").new()
+var coord_y := preload("number_slider.gd").new()
 var path_index := -1
 var point_index := -1
 var easing := OptionButton.new()
@@ -96,7 +96,7 @@ func _build_frames(tabs: Control) -> void:
 			var i := _selected_frame()
 			draft.frames.remove_at(i)
 			_refresh_sequence(i))
-	var speed := SpinBox.new()
+	var speed := preload("number_slider.gd").new()
 	speed.min_value = 1
 	speed.max_value = 60
 	speed.value = draft.fps
@@ -138,7 +138,7 @@ func _build_appearance(tabs: Control, track: Dictionary) -> void:
 		label.text = item[1]
 		label.custom_minimum_size.x = 280
 		row.add_child(label)
-		var spin := SpinBox.new()
+		var spin := preload("number_slider.gd").new()
 		spin.min_value = item[3]
 		spin.max_value = item[4]
 		spin.step = item[5]

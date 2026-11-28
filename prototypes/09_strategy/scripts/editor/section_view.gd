@@ -22,7 +22,7 @@ var line_mode := "row":
 var grip := "draw"
 var radius := 5
 var band_width := 0
-var band_blur := -1
+var band_blur := -1.0
 var band_curve=preload("repeat_curve.gd").new()
 var point_relative := false
 var profile_curve=preload("repeat_curve.gd").new()
@@ -58,10 +58,12 @@ func section_options() -> void:
 	dialog.add_child(column)
 	var w:SpinBox=editor._spin(0,32,band_width)
 	var b:SpinBox=editor._spin(0,band_width,band_width if band_blur<0 else mini(band_width,band_blur))
+	b.step=0.1
+	b.value=band_width if band_blur<0 else minf(band_width,band_blur)
 	w.prefix="幅"; b.prefix="ぼかし"
 	column.add_child(w);column.add_child(b)
 	w.value_changed.connect(func(v):band_width=int(v);b.max_value=v;queue_redraw())
-	b.value_changed.connect(func(v):band_blur=int(v);queue_redraw())
+	b.value_changed.connect(func(v):band_blur=v;queue_redraw())
 	var mode:=OptionButton.new()
 	mode.add_item("絶対（〔高度〕／基準からの差）");mode.add_item("相対（今の高さに足す）")
 	mode.select(int(point_relative));column.add_child(mode)
@@ -117,7 +119,8 @@ var _panning_plot := false
 var _pan_last := Vector2.ZERO
 var _scale_boxes: Array[SpinBox] = []
 var _padding_label := Label.new()
-var _point_input := LineEdit.new()
+var _point_slider:=preload("number_slider.gd").new()
+var _point_input := _point_slider.formatted_input()
 var _input_cell := UNSET
 
 
@@ -169,7 +172,7 @@ func _ready() -> void:
 	_height_tool = editor.tools[editor._tool_numbers.tool_height]
 	bar.add_child(VSeparator.new())
 	for upper: bool in [false, true]:
-		var box := SpinBox.new()
+		var box := preload("number_slider.gd").new()
 		box.name = "ScaleUpper" if upper else "ScaleLower"
 		box.prefix = "上" if upper else "下"
 		box.max_value = 255
@@ -190,11 +193,13 @@ func _ready() -> void:
 	_point_input.name = "PointHeight"
 	_point_input.placeholder_text = "高さ"
 	_point_input.size.x = 85
-	add_child(_point_input)
-	_point_input.hide()
+	_point_slider.min_value=-255;_point_slider.max_value=255
+	add_child(_point_slider)
+	_point_slider.value_changed.connect(func(v): if _point_slider.visible and not _point_slider.editing: _submit_point(str(roundi(v))))
+	_point_slider.hide()
 	_point_input.text_submitted.connect(_submit_point)
 	_point_input.gui_input.connect(_point_input_event)
-	_point_input.focus_exited.connect(_point_input.hide)
+	_point_input.focus_exited.connect(func(): if not _point_slider.get_global_rect().has_point(get_global_mouse_position()): _point_slider.hide())
 	_start_label.name = "StartCoordinate"
 	_end_label.name = "EndCoordinate"
 	for label in [_start_label, _end_label]:
@@ -219,7 +224,7 @@ func _ready() -> void:
 
 # Enter またはフォーカス移動で数値を確定し、地図の範囲に収める。
 func _add_coordinate(parent: HBoxContainer, field: String, prefix: String) -> void:
-	var box := SpinBox.new()
+	var box := preload("number_slider.gd").new()
 	box.name = field
 	box.prefix = prefix
 	box.step = 1
@@ -790,8 +795,11 @@ func _open_point_input(pos: Vector2) -> void:
 	if absf(pos.y - _height_y(h)) > 8: return
 	_input_cell = path[k]
 	_point_input.text = "0" if point_relative else "〔%d〕"%h
-	_point_input.position = (pos + Vector2(8, -16)).clamp(Vector2.ZERO, size - _point_input.size)
-	_point_input.show()
+	_point_slider.position = (pos + Vector2(8, -16)).clamp(Vector2.ZERO, size - _point_input.size)
+	_point_slider.set_value_no_signal(0 if point_relative else h)
+	_point_slider.show()
+	_point_slider._edit()
+	_point_input.text="0" if point_relative else "〔%d〕"%h
 	_point_input.grab_focus()
 	_point_input.select_all()
 
@@ -799,7 +807,7 @@ func _open_point_input(pos: Vector2) -> void:
 # Esc は入力した文字を捨てる。フォーカス移動だけでも地図には書き込まない。
 func _point_input_event(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-		_point_input.hide()
+		_point_slider.hide()
 		_point_input.accept_event()
 
 
@@ -823,7 +831,7 @@ func _submit_point(text: String) -> void:
 			edits[c]=clampi(editor.map.h_at(c)+roundi(shift*pair[1]),0,255)
 	for c in edits:editor.set_cell(c,"",edits[c],-1)
 	editor.end_edit("断面の高さを数値で指定")
-	_point_input.hide()
+	_point_slider.hide()
 	queue_redraw()
 
 
@@ -893,7 +901,7 @@ func _close_edit(label: String) -> void:
 func finish_drag() -> void:
 	_moving_end = ""
 	_panning_plot = false
-	_point_input.hide()
+	_point_slider.hide()
 	if _dragging:
 		_dragging = false
 		_shadow.clear()

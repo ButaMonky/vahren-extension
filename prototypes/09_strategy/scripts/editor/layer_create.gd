@@ -3,9 +3,9 @@ extends "height_noise.gd"
 var content:=OptionButton.new()
 var layer_name:=LineEdit.new()
 var blend:=OptionButton.new()
-var alpha:=SpinBox.new()
-var width:=SpinBox.new()
-var height_box:=SpinBox.new()
+var alpha:=preload("number_slider.gd").new()
+var width:=preload("number_slider.gd").new()
+var height_box:=preload("number_slider.gd").new()
 var form:VBoxContainer
 var noise_scroll:=ScrollContainer.new()
 
@@ -18,6 +18,7 @@ func build() -> void:
 	layer_name.text="レイヤー %d"%source.size()
 	for name_text in ed.layer_ops.MODE_NAMES:blend.add_item(name_text)
 	for name_text in ["空","基準の高さで埋める","描画の高さで埋める","背景の高さで埋める","ノイズ"]:content.add_item(name_text)
+	alpha.step=.1
 	alpha.max_value=100
 	alpha.value=100
 	for field in [width,height_box]:

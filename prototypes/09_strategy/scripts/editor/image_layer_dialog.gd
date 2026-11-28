@@ -56,6 +56,7 @@ func number(parent: Container,label: String,v: float,lo: int,hi: int,changed: Ca
 	parent.add_child(row)
 	row.add_child(ed.make_label(label))
 	var spin: SpinBox=ed._spin(lo,hi,v)
+	if label.contains("半径"): spin.step=0.1; spin.value=v
 	row.add_child(spin)
 	spin.value_changed.connect(changed)
 	return spin
@@ -110,7 +111,7 @@ func setup(editor,image: Image,title_text: String,terrain: bool) -> void:
 		number(fields,"最低の高さ（基準との差）",0,-255,255,func(v): opts.low=v; schedule())
 		number(fields,"最高の高さ（基準との差）",64,-255,255,func(v): opts.high=v; schedule())
 		toggle(fields,"高さを反転",false,func(v): opts.invert=v; schedule())
-	number(fields,"なめらかにする半径",opts.radius,0,8,func(v): opts.radius=int(v); schedule())
+	number(fields,"なめらかにする半径",opts.radius,0,8,func(v): opts.radius=v; schedule())
 	toggle(fields,"透明さを影響度にする",true,func(v): opts.alpha=v; schedule())
 	toggle(fields,"この色を透明に",false,func(v): opts.key=v; schedule())
 	var key:=ColorPickerButton.new()

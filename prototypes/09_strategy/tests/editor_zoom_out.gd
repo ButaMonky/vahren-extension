@@ -140,7 +140,7 @@ func brush_sizes() -> void:
 	spin.apply()
 	await settle()
 	check("入力した300マスの筆を選べる",ed.brush_diameter == 300)
-	var slider := ed._height_ui._preview.find_child("HeightBrushSlider",true,false) as HSlider
+	var slider := ed._height_ui._preview.find_child("HeightBrushSize",true,false) as SpinBox
 	slider.value = slider.min_value
 	slider.value = slider.max_value
 	await settle()

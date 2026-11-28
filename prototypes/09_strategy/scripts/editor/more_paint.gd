@@ -34,6 +34,7 @@ func controls(ed,box: Container) -> void:
 	var id:String=ed._height_ui.selected_id
 	for entry in [["大きさ","diameter",1,512,ed.brush_diameter],["ぼかし（%）","hardness",0,100,(1-ed._height_ui._paint.hardness)*100],["不透明度（%）","opacity",0,100,ed._height_ui._paint.opacity*100],["間隔（%）","spacing",1,1000,ed._height_ui._paint.spacing]]:
 		var field:SpinBox=ed._spin(entry[2],entry[3],entry[4])
+		if entry[1] in ["opacity","hardness"]: field.step=.1; field.value=entry[4]
 		ed._height_ui._row(box,entry[0],field)
 		var key:String=entry[1]
 		field.value_changed.connect(func(v):
@@ -68,6 +69,8 @@ func toggle(box: Container,title: String,key: String) -> void:
 
 func percent(ed,box,title: String,key: String) -> void:
 	var v:SpinBox=ed._spin(0,100,get(key)*100)
+	v.step=.1
+	v.value=get(key)*100
 	ed._height_ui._row(box,title,v)
 	v.value_changed.connect(func(n): set(key,n/100.0))
 

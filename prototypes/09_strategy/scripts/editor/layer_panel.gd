@@ -8,7 +8,7 @@ var thumb_size: int:
 var ed
 var stack
 var mode_picker := OptionButton.new()
-var opacity := SpinBox.new()
+var opacity := preload("number_slider.gd").new()
 var contents := CheckButton.new()
 var position_lock := CheckButton.new()
 var color_picker := OptionButton.new()
@@ -32,6 +32,7 @@ func setup(editor) -> void:
 	_row( "モード", mode_picker)
 	mode_picker.item_selected.connect(func(i: int) -> void: _set_property("mode", Catalog.MODE_IDS[i]))
 	opacity.name = "LayerOpacity"
+	opacity.step = 0.1
 	opacity.max_value = 100
 	opacity.suffix = "%"
 	_row( "不透明度", opacity)

@@ -104,7 +104,7 @@ func _refresh() -> void:
 	grid.columns = 2
 	_box.add_child(grid)
 	grid.add_child(editor.make_label("坂か段差かのしきい値（見た目）"))
-	var threshold:=SpinBox.new()
+	var threshold:=preload("number_slider.gd").new()
 	threshold.max_value=255
 	threshold.value=m.visual_threshold
 	grid.add_child(threshold)
@@ -113,7 +113,7 @@ func _refresh() -> void:
 		_set_threshold(int(v))
 		editor.push_custom("坂か段差かのしきい値",_set_threshold.bind(old),_set_threshold.bind(int(v))))
 	grid.add_child(editor.make_label("基準の高さ（海面）"))
-	var sea := SpinBox.new()
+	var sea := preload("number_slider.gd").new()
 	sea.max_value = 255
 	sea.value = m.sea
 	grid.add_child(sea)

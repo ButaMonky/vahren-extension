@@ -27,7 +27,7 @@ static func show_filter(editor,label: String,options: Dictionary={},immediate:=f
 
 func build() -> void:
 	chart.hide()
-	if id in [0,1,2,3,6]:spin("半径","radius",1,1,8 if id==6 else 24)
+	if id in [0,1,2,3,6]:spin("半径","radius",1,1,8 if id==6 else 24,0.1 if id<4 else 1.0)
 	if id in [1,3,5,7]:spin("崩れる差" if id==7 else "差のしきい値","threshold",6,0,255)
 	if id in [3,4]:spin("量","amount",1,0,4 if id==3 else 255,0.1)
 	if id in [4,6]:spin("種","seed",1,0,2147483647)
@@ -88,7 +88,17 @@ func refresh() -> void:
 	if not active or running:return
 	var l:Dictionary=source[index]
 	var count:=mini(500,int(opts.get("drops",50000))) if id==6 else mini(6,int(opts.get("steps",64)))
-	apply_values(ed.layer_stack.compositor().filter_heights(id,l.size,l.heights,opts,0,count))
+	var engine=ed.layer_stack.compositor()
+	var radius:=float(opts.get("radius",1))
+	var lower:=opts.duplicate()
+	lower.radius=floori(radius)
+	var values:PackedFloat32Array=engine.filter_heights(id,l.size,l.heights,lower,0,count)
+	if id<4 and radius>lower.radius:
+		var upper:=opts.duplicate()
+		upper.radius=ceili(radius)
+		var next:PackedFloat32Array=engine.filter_heights(id,l.size,l.heights,upper,0,count)
+		for i in values.size(): values[i]=lerpf(values[i],next[i],radius-lower.radius)
+	apply_values(values)
 
 func finish(apply: bool) -> void:
 	if not active:return

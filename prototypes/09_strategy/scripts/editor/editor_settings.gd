@@ -75,7 +75,7 @@ func _ready() -> void:
 	for pair in [["自動保存の間隔（分）","autosave_minutes",120],["地図ごとに残す数","autosave_keep",50],["履歴の上限（MB）","history_mb",4096]]:
 		var line:=HBoxContainer.new();layout.add_child(line)
 		var caption:=Label.new();caption.text=pair[0];line.add_child(caption)
-		var spin:=SpinBox.new();spin.min_value=1;spin.max_value=pair[2];spin.value=get(pair[1]);line.add_child(spin)
+		var spin:=preload("number_slider.gd").new();spin.min_value=1;spin.max_value=pair[2];spin.value=get(pair[1]);line.add_child(spin)
 		spin.value_changed.connect(func(v):set(pair[1],int(v));_save())
 
 func set_thumb_size(px: int) -> void:

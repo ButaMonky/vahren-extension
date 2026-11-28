@@ -70,7 +70,7 @@ func build_options(box: VBoxContainer) -> void:
 	if bool(d.get("adjustable", false)) or mode == 2:
 		var hr := HBoxContainer.new()
 		hr.add_child(editor.make_label("高さ"))
-		_h_spin = SpinBox.new()
+		_h_spin = preload("number_slider.gd").new()
 		_h_spin.min_value = 1
 		_h_spin.max_value = 120
 		_h_spin.value = height if height >= 0 else int(d.get("height", 6))
