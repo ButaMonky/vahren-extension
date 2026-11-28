@@ -23,6 +23,7 @@ func command(ed,title: String) -> void:
 			if s.layers[k].has("noise_recipe"):
 				var options:Dictionary=s.layers[k].noise_recipe.duplicate(true)
 				options.target=1;options.rebuild=true
+				options.layer_size=s.layers[k].size
 				preload("height_noise.gd").show_noise(ed,options)
 			else:ed._message("ノイズの部品を持つレイヤーを選んでください")
 		"レイヤーマスク","レイヤーグループ","カラータグ": s.groups.dialog(ed,title)
