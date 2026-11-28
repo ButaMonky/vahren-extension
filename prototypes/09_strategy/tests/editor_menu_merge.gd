@@ -292,9 +292,9 @@ func test_view(kb: bool) -> void:
 	await run_command(kb, "ヘルプ", "キー操作の一覧", KEY_F1)
 	await close_dialog(dialog("操作の一覧"))
 	await run_command(kb, "ウィンドウ", "左右のパネルを隠す", KEY_TAB)
-	check(route + "で左右両方を隠す", not ed._height_ui.grid.is_visible_in_tree() and not ed._inspector.is_visible_in_tree())
+	check(route + "で左右両方を隠す", not ed._height_ui.grid.is_visible_in_tree() and not ed._inspector.is_visible_in_tree() and not ed._height_ui.panels.rail("right").is_visible_in_tree())
 	await run_command(kb, "ウィンドウ", "左右のパネルを隠す", KEY_TAB)
-	check(route + "で左右両方が戻る", ed._height_ui.grid.is_visible_in_tree() and ed._inspector.is_visible_in_tree())
+	check(route + "で左右両方が戻る", ed._height_ui.grid.is_visible_in_tree() and ed._height_ui.panels.rail("right").is_visible_in_tree())
 
 func buttons(parent: Node, caption: String) -> Array[Button]:
 	var found: Array[Button] = []

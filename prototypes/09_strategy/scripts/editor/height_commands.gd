@@ -51,10 +51,7 @@ static func run(ed, action: String, value = null) -> void:
 			ed._section.finish_drag()
 			ed.set_bottom_panel(null if ed._section.is_visible_in_tree() else ed._section)
 		"minimap": ed.minimap.visible = not ed.minimap.visible
-		"panels":
-			var show_panels: bool = not ed._inspector.visible
-			ed._inspector.visible = show_panels
-			ed._tool_strip.get_parent().visible = show_panels
+		"panels": ed._height_ui.panels.toggle_temporary()
 		"help": ed._help()
 		"guide": _guide(ed)
 		"export": ed._height_ui._unavailable("ゲーム用の地図を書き出す")
