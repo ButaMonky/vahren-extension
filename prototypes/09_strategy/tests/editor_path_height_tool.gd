@@ -69,6 +69,116 @@ func test_height_icon() -> void:
 	if is_instance_valid(dialog): dialog.canceled.emit()
 	await settle()
 
+# 表示されている選択肢から選び、通常の操作と同じ通知を送る。
+func pick_option(parent: Node, title: String) -> bool:
+	for menu: OptionButton in parent.find_children("*","OptionButton",true,false):
+		for i in menu.item_count:
+			if menu.get_item_text(i) == title:
+				menu.select(i)
+				menu.item_selected.emit(i)
+				return true
+	return false
+
+# 地図上で蛇行する線と、路面が上下する縦断を別々に作って確かめる。
+func test_road_waves() -> void:
+	await fresh_map()
+	var tool = ed.path_tool
+	var model = tool.Model
+	tool.command("新規")
+	var line := {"nodes":[model.node(Vector2(4.5,12.5)),model.node(Vector2(28.5,12.5))],"closed":false}
+	var unused := {"nodes":[model.node(Vector2(4.5,2.5)),model.node(Vector2(28.5,2.5))],"closed":false,"absolute_height":{"points":[[0,.9,false],[1,.9,false]]}}
+	tool.active().lines = [line,unused]
+	tool.line_index = 0
+	ed._height_ui.select_tool("path_height")
+	tool.profile_window.finish(false)
+	await settle()
+	var pattern_button := find_button(ed._height_ui._preview,"地図上の波形")
+	check("専用道具に地図上の波形の設定がある",pattern_button!=null)
+	if not pattern_button: return
+	pattern_button.button_pressed = true
+	line.nodes[0][5]=6.0
+	check("地図上でベジェを選ぶと取っ手が線を曲げる",pick_option(ed._height_ui._preview,"ベジェ") and model.curve(line).get_baked_length()>24.1)
+	check("直線にすると同じ2点を直結する",pick_option(ed._height_ui._preview,"直線（折れ線）") and is_equal_approx(model.curve(line).get_baked_length(),24.0))
+	tool.set_pattern("repeat",1)
+	tool.set_pattern("amplitude",6)
+	for title in ["サイン波","コサイン波","三角波"]:
+		check(title+"を地図上の波形に選べる",pick_option(ed._height_ui._preview,title))
+		var curve: Curve2D = model.curve(line)
+		if title=="コサイン波":
+			var actual = model.profile(line,func(p):return int(floor(p.y)),false)
+			check("コサイン波の縦断の初期値は実際に通る始点・終点の地面高",roundi(actual.sample(0)*255)==18 and roundi(actual.sample(1)*255)==18)
+		var y: float = 12.5 + (3.0 if title=="三角波" else 6.0*sin(PI/4.0))
+		check(title+"の中心線が八分の一周期の指定位置を通る",curve.get_closest_point(Vector2(7.5,y)).distance_to(Vector2(7.5,y))<0.12)
+		tool.open_height_profile()
+		var preview = tool.profile_window
+		preview.opts.width=1
+		preview.opts.soft=0
+		preview.longitudinal.curve.configure(PackedVector2Array([Vector2(0,.4),Vector2(1,.4)]),PackedByteArray([0,0]))
+		preview.longitudinal.update_curve()
+		preview.refresh()
+		var peak_x := 4 if title=="コサイン波" else 10
+		check(title+"で蛇行した道が山・谷を通る",ed.map.h_at(Vector2i(peak_x,18))==102 and ed.map.h_at(Vector2i(peak_x+12,6))==102 and ed.map.h_at(Vector2i(peak_x,12))!=102)
+		check("選んでいない線はそのまま",ed.map.h_at(Vector2i(12,2))==4)
+		preview.finish(false)
+		await settle()
+	check("地図上の波形から直線に一回で戻せる",pick_option(ed._height_ui._preview,"直線（折れ線）") and line.pattern.wave==0)
+	var terrain: Array = ed.map.terrain
+	for i in terrain.size(): terrain[i] = "grass" if i%2==0 else "dirt"
+	ed.map.heights.fill(64)
+	for title in ["サイン波","コサイン波","三角波"]:
+		tool.open_height_profile()
+		var preview = tool.profile_window
+		var terrain_before: Array = terrain.duplicate()
+		check(title+"を縦断の高さに選べる",pick_option(preview.longitudinal,title))
+		check("断面に平ら（道）を選べる",pick_option(preview.panel,"平ら（道）"))
+		preview.opts.width=3
+		preview.opts.soft=0
+		preview.refresh()
+		var slope: int = 72 if title=="三角波" else 75
+		var peak_x := 4 if title=="コサイン波" else 10
+		check(title+"の縦断が路面全幅に反映される",ed.map.h_at(Vector2i(7,12))==slope and ed.map.h_at(Vector2i(peak_x,15))==80 and ed.map.h_at(Vector2i(peak_x+12,12))==48 and ed.map.h_at(Vector2i(peak_x,16))==64)
+		check("道の下見で全マスの地形を保持",ed.map.terrain==terrain_before and not preview.result.has_terrain)
+		preview.finish(true)
+		await settle()
+		check("確定後も地形を保持して高さレイヤーに道と命名",ed.map.terrain==terrain_before and ed.layer_stack.layers.back().name=="道")
+		var saved = model.profile(line,func(_p):return 0,false)
+		check(title+"の高さ曲線が保存される",roundi(saved.sample(.125)*255)==slope)
+
+	tool.open_height_profile()
+	var feather = tool.profile_window
+	pick_option(feather.panel,"平ら（道）")
+	check("縦断で直線を選ぶと始点と終点を直結する",pick_option(feather.longitudinal,"直線") and feather.longitudinal.curve.nodes.size()==2)
+	check("縦断でベジェを選ぶと取っ手を動かせる",pick_option(feather.longitudinal,"ベジェ") and feather.longitudinal.curve.smooth[0]==1)
+	feather.longitudinal.curve.set_control(0,1,Vector2(.33,.8))
+	check("縦断のベジェの取っ手が途中の高さを変える",feather.longitudinal.curve.sample(.25)>feather.longitudinal.curve.nodes[0].y+.05)
+	feather.longitudinal.curve.handles.clear()
+	feather.opts.width=6
+	feather.opts.soft=4
+	feather.longitudinal.curve.configure(PackedVector2Array([Vector2(0,120.0/255),Vector2(1,120.0/255)]),PackedByteArray([0,0]))
+	feather.longitudinal.update_curve()
+	feather.refresh()
+	check("ぼかしの内側は平らな路面",ed.map.h_at(Vector2i(16,12))==120 and ed.map.h_at(Vector2i(16,10))==120 and ed.map.h_at(Vector2i(16,14))==120)
+	check("左右ともぼかしの中間で元の高さと半分ずつ混合",ed.map.h_at(Vector2i(16,8))==92 and ed.map.h_at(Vector2i(16,16))==92)
+	check("左右とも指定幅の端と外は元の高さ",ed.map.h_at(Vector2i(16,6))==64 and ed.map.h_at(Vector2i(16,18))==64 and ed.map.h_at(Vector2i(16,19))==64)
+	feather.finish(false)
+	await settle()
+	var selected: Dictionary = ed.layer_stack.layers[ed.layer_stack.selected]
+	selected.name = "既存の丘"
+	var mark: int = 12*ed.map.width+16
+	selected.terrain[mark] = "dirt"
+	selected.has_terrain = true
+	selected.influence[mark] = .1
+	ed.layer_stack.compose(ed,ed.layer_stack.area(selected))
+	var before_ids: Array = ed.map.terrain.duplicate()
+	tool.open_height_profile()
+	var inplace = tool.profile_window
+	pick_option(inplace.panel,"平ら（道）")
+	inplace.opts.new=false
+	inplace.schedule()
+	inplace.finish(true)
+	await settle()
+	check("既存レイヤーの名前と地形・地形の濃さを保持",ed.layer_stack.layers.back().name=="既存の丘" and ed.map.terrain==before_ids and is_equal_approx(ed.layer_stack.layers.back().influence[mark],.1))
+
 func _initialize() -> void:
 	await launch()
 	ed.set_mode("height")
@@ -94,11 +204,13 @@ func _initialize() -> void:
 		check(kind+" 同じ縦断の窓",is_instance_valid(d) and d.visible and d.height_controls.is_visible_in_tree())
 		if not is_instance_valid(d):continue
 		var headings:Array=[]
-		for label in d.panel.get_children():
-			if label is Label:headings.append(label.text)
-		check(kind+" 4つの欄",headings==["中心の高さ（縦断）","断面の形","幅とぼかし","地形も塗る"])
+		for label in d.panel.find_children("*","Label",true,false):
+			headings.append(label.text)
+		check(kind+" 高さの3つの欄",headings.has("中心の高さ（縦断）") and headings.has("断面の形") and headings.has("幅とぼかし") and find_button(d.panel,"地形も塗る")==null)
+		check(kind+" 地図を上に残して下画面に縦断を表示",d.position.y>=root.size.y/2 and ed._section.line_mode=="path")
 		d.longitudinal.curve.configure(PackedVector2Array([Vector2(0,.2),Vector2(1,.8)]),PackedByteArray([0,0]))
 		d.longitudinal.update_curve();await settle();d.get_ok_button().pressed.emit();if d.active:d.confirmed.emit()
 		await settle()
 		check(kind+" 曲線の高さ",abs(ed.map.h_at(Vector2i(8,12))-51)<=1 and abs(ed.map.h_at(Vector2i(16,12))-128)<=1 and abs(ed.map.h_at(Vector2i(24,12))-204)<=1)
+	await test_road_waves()
 	await finish("パスで高さを決める")

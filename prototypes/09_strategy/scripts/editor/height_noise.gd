@@ -112,7 +112,7 @@ func _update_pixels(area:Rect2i,parts:Array,sea:float,curve:Dictionary) -> bool:
 			if not is_instance_valid(parts_ui):
 				parts_ui=preload("noise_parts.gd").new();add_child(parts_ui);parts_ui.setup(self)
 			parts_ui.parts=parts
-			cached_field=parts_ui.render(area.size,area.size).back()
+			cached_field=parts_ui.final_field(area.size,area.size)
 		else:
 			var settings:=opts.duplicate()
 			if not settings.has("scale"):settings.scale=48
@@ -173,7 +173,8 @@ func refresh() -> void:
 		noise.noise_recipe=opts.duplicate(true)
 		for key in ["target","creating","rebuild","layer_size"]:noise.noise_recipe.erase(key)
 		noise.noise_recipe.curve=curve
-	var reuse_icons:bool=new_layer and not new_heights and target_index==index+1 and target_index<stack.layers.size() and is_same(stack.layers[target_index],result)
+	var next_index:=index+1 if new_layer and not opts.get("rebuild",false) else index
+	var same_slot:bool=target_index==next_index and target_index<stack.layers.size() and is_same(stack.layers[target_index],result)
 	generated=source.duplicate()
 	if opts.get("rebuild",false):
 		result=old.duplicate()
@@ -206,7 +207,9 @@ func refresh() -> void:
 		result.heights=merged
 		result.influence=weights
 		generated[index]=result
-	stack._structure(ed,generated,target_index,area,not new_layer and old.has_terrain,reuse_icons)
+	stack._structure(ed,generated,target_index,area,not new_layer and old.has_terrain,same_slot)
+	# 連続した下見は対象行だけが変わる。ほかのレイヤーの絵はそのまま使う。
+	if same_slot and (new_heights or not new_layer):stack.layer_preview.emit(result)
 
 func finish(apply: bool) -> void:
 	if not active: return

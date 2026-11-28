@@ -80,12 +80,14 @@ static func from_selection(mask: EditorSelectionMask) -> Array:
 static func profile(line:Dictionary, level:Callable, relative:bool):
 	var shape:=preload("repeat_curve.gd").new()
 	var key:="relative_height" if relative else "absolute_height"
-	shape.span_cells=maxf(1.,curve(line).get_baked_length())
+	var path:=curve(line)
+	var length:=path.get_baked_length()
+	shape.span_cells=maxf(1.,length)
 	if line.has(key):
 		shape.from_dict(line[key])
 	elif line.nodes.size()>0:
-		var a:=.5 if relative else float(level.call(point(line.nodes.front())))/255.0
-		var b:=.5 if relative else float(level.call(point(line.nodes.back())))/255.0
+		var a:=.5 if relative else float(level.call(path.sample_baked(0)))/255.0
+		var b:=.5 if relative else float(level.call(path.sample_baked(length)))/255.0
 		shape.configure(PackedVector2Array([Vector2(0,a),Vector2(1,b)]),PackedByteArray([0,0]))
 	return shape
 

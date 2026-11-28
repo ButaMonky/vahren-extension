@@ -113,6 +113,37 @@ func from_dict(data:Dictionary) -> bool:
 	if r.size()==4:cycles=clampi(int(r[0]),1,256);length_cells=maxf(0,r[1]);mirror=bool(r[2]);accumulate=bool(r[3])
 	return true
 
+# 縦断の波は編集可能な点で表し、従来の高さ曲線と同じ形式で保存する。
+func set_height_shape(shape: String, relative: bool) -> void:
+	if shape=="ベジェ":
+		var flags:=smooth.duplicate()
+		flags.fill(1)
+		configure(nodes,flags)
+		return
+	handles.clear()
+	if shape=="直線":
+		configure(PackedVector2Array([nodes[0],nodes[-1]]),PackedByteArray([0,0]))
+		return
+	var amplitude:=16.0/(510.0 if relative else 255.0)
+	var lowest:=nodes[0].y
+	var highest:=lowest
+	for point in nodes:
+		lowest=minf(lowest,point.y)
+		highest=maxf(highest,point.y)
+	var center:=clampf((lowest+highest)*0.5,amplitude,1.0-amplitude)
+	var triangle:=shape=="三角波"
+	var segments:=4 if triangle else 16
+	var points:=PackedVector2Array()
+	var flags:=PackedByteArray()
+	for i in range(segments+1):
+		var t:=float(i)/segments
+		var value:=sin(TAU*t)
+		if shape=="コサイン波": value=cos(TAU*t)
+		elif triangle: value=1.0-4.0*absf(fposmod(t+0.25,1.0)-0.5)
+		points.append(Vector2(t,center+amplitude*value))
+		flags.append(0 if triangle else 1)
+	configure(points,flags)
+
 func preset(index:int) -> void:
 	handles.clear()
 	super.preset(index)

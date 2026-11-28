@@ -78,7 +78,7 @@ func relief(values:PackedFloat32Array,dims:Vector2i) -> ImageTexture:
 			previous=v
 			var px:=n+x-y;var py:=43+(x+y)/2-roundi(v*40)
 			var col:=Color(shade*.8,shade*.91,shade)
-			for k in range(py,44+(x+y)/2):img.set_pixel(px,k,col.darkened(.25))
+			img.fill_rect(Rect2i(px,py,1,44+(x+y)/2-py),col.darkened(.25))
 			img.set_pixel(px,py,col);img.set_pixel(px+1,py,col)
 	return ImageTexture.create_from_image(img)
 
@@ -196,5 +196,5 @@ func redraw() -> void:
 	refresh_gallery()
 	var world:=preview_world()
 	var shape:=world.min(Vector2i(96,96))
-	var values:=sample(host.parts_ui.parts,shape,world,int(host.opts.get("seed",1)))
+	var values:PackedFloat32Array=host.parts_ui.final_field(shape,world)
 	top.texture=gray(values,shape);iso.texture=relief(values,shape)
