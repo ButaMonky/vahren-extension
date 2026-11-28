@@ -148,6 +148,7 @@ void LayerNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("warp_layer","layer","corners","bounds","method"),&LayerNative::warp_layer);
 	ClassDB::bind_method(D_METHOD("noise_field","rect","settings"),&LayerNative::noise_field);
 	ClassDB::bind_method(D_METHOD("compose_rect", "layers", "rect", "sea"), &LayerNative::compose_rect);
+	ClassDB::bind_method(D_METHOD("terrain_runs","height","size","rect"), &LayerNative::terrain_runs);
 	ClassDB::bind_method(D_METHOD("filter_heights","kind","size","values","options","first","count"), &LayerNative::filter_heights);
 	ClassDB::bind_method(D_METHOD("compose_into", "layers", "rect", "sea", "map_size", "map_heights", "map_terrain", "update_terrain"), &LayerNative::compose_into);
 	ClassDB::bind_method(D_METHOD("apply_layer_patch", "layer", "rect", "patch"), &LayerNative::apply_layer_patch);
@@ -183,6 +184,27 @@ Dictionary LayerNative::compose_into(const Array &layers, Rect2i rect, int sea, 
 	Dictionary result;
 	result["heights"] = map_heights;
 	result["bytes"] = bytes;
+	return result;
+}
+
+// 行内の平らな天面を一枚にする。崖が生じる手前・右端は一マスのまま描く。
+PackedFloat32Array LayerNative::terrain_runs(const PackedByteArray &height,Vector2i size,Rect2i rect) const {
+	PackedFloat32Array result;
+	if (size.x<=0 || size.y<=0 || height.size()!=int64_t(size.x)*size.y) return result;
+	rect=rect.intersection(Rect2i(Vector2i(),size));
+	const uint8_t *h=height.ptr();
+	std::vector<float> instances;
+	for (int y=rect.position.y;y<rect.get_end().y;++y) {
+		for (int x=rect.position.x;x<rect.get_end().x;) {
+			const int begin=x, level=h[y*size.x+x];
+			while (x<rect.get_end().x && y+1<size.y && x+1<size.x &&
+					h[y*size.x+x]==level && h[y*size.x+x+1]==level && h[(y+1)*size.x+x]==level) ++x;
+			if (x==begin) ++x;
+			instances.insert(instances.end(),{1,0,0,0,0,1,0,0,float(begin),float(y),float(x-begin),0});
+		}
+	}
+	result.resize(instances.size());
+	if (!instances.empty()) std::copy(instances.begin(),instances.end(),result.ptrw());
 	return result;
 }
 

@@ -8,6 +8,10 @@ const THUMB_SIZES := [48,64,96,128]
 signal thumb_changed
 var thumb_size := 64
 var thumb_picker := OptionButton.new()
+var autosave_enabled:=true
+var autosave_minutes:=3
+var autosave_keep:=5
+var history_mb:=512
 var grouped := true
 var paint_details := false
 var left_panel := "normal"
@@ -32,6 +36,10 @@ func _ready() -> void:
 	if FileAccess.file_exists(storage_path):
 		var prefs = JSON.parse_string(FileAccess.get_file_as_string(storage_path))
 		if prefs is Dictionary:
+			autosave_enabled=bool(prefs.get("autosave_enabled",true))
+			autosave_minutes=clampi(int(prefs.get("autosave_minutes",3)),1,120)
+			autosave_keep=clampi(int(prefs.get("autosave_keep",5)),1,50)
+			history_mb=clampi(int(prefs.get("history_mb",512)),1,4096)
 			if prefs.get("thumb_size",64) in THUMB_SIZES: thumb_size=int(prefs.get("thumb_size",64))
 			if prefs.get("grouped") is bool: grouped = prefs.grouped
 			if prefs.get("paint_details") is bool: paint_details = prefs.paint_details
@@ -46,6 +54,18 @@ func _ready() -> void:
 	for px in THUMB_SIZES: thumb_picker.add_item("%d px"%px)
 	thumb_picker.select(THUMB_SIZES.find(thumb_size))
 	thumb_picker.item_selected.connect(func(i): set_thumb_size(THUMB_SIZES[i]))
+	var layout:=VBoxContainer.new()
+	remove_child(row);add_child(layout);layout.add_child(row)
+	var enabled:=CheckButton.new()
+	enabled.text="自動保存"
+	enabled.button_pressed=autosave_enabled
+	layout.add_child(enabled)
+	enabled.toggled.connect(func(v): autosave_enabled=v; _save())
+	for pair in [["自動保存の間隔（分）","autosave_minutes",120],["地図ごとに残す数","autosave_keep",50],["履歴の上限（MB）","history_mb",4096]]:
+		var line:=HBoxContainer.new();layout.add_child(line)
+		var caption:=Label.new();caption.text=pair[0];line.add_child(caption)
+		var spin:=SpinBox.new();spin.min_value=1;spin.max_value=pair[2];spin.value=get(pair[1]);line.add_child(spin)
+		spin.value_changed.connect(func(v):set(pair[1],int(v));_save())
 
 func set_thumb_size(px: int) -> void:
 	if not px in THUMB_SIZES: return
@@ -76,4 +96,4 @@ func set_panel_state(side: String, value: String) -> void:
 func _save() -> void:
 	var file := FileAccess.open(storage_path, FileAccess.WRITE)
 	if file:
-		file.store_string(JSON.stringify({"thumb_size":thumb_size,"grouped": grouped, "paint_details": paint_details, "left_panel": left_panel, "right_panel": right_panel}))
+		file.store_string(JSON.stringify({"autosave_enabled":autosave_enabled,"autosave_minutes":autosave_minutes,"autosave_keep":autosave_keep,"history_mb":history_mb,"thumb_size":thumb_size,"grouped": grouped, "paint_details": paint_details, "left_panel": left_panel, "right_panel": right_panel}))

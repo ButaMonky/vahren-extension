@@ -5,6 +5,7 @@ extends RefCounted
 const SECTION_MODES := {"横の列": "row", "縦の列": "column", "線を引く": "line"}
 
 var channels:Array=[]
+var autosave_id:=str(ResourceUID.create_id())
 var quick_mask:=false
 var paths: Array=[]
 var guides: Array=[]

@@ -63,6 +63,7 @@ var height_display_mode := "gray"
 var top_view := TopView.new()
 var _deferred_height_rect := Rect2i()
 var more_paint:=preload("more_paint.gd").new()
+var autosave:=preload("autosave.gd").new()
 var selection_extras:=preload("selection_extras.gd").new()
 var path_tool:=preload("path_tool.gd").new()
 var guides:=preload("canvas_guides.gd").new()
@@ -332,6 +333,8 @@ func _ready() -> void:
 		tools.append(tool)
 	files.setup(self)
 	_build_ui()
+	add_child(autosave)
+	autosave.setup(self)
 	var start := "res://data/maps/valley.json"
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("map="):
@@ -416,7 +419,7 @@ func _read_tab(path: String, backup: bool) -> int:
 		if model.get("editor_paths") is Array: docs[i].paths=model.editor_paths.duplicate(true)
 		for g in model.get("editor_guides",[]):
 			if g is Array and g.size()==2 and int(g[0]) in [0,1]: docs[i].guides.append([int(g[0]),int(g[1])])
-	if is_work and not layer_stack.import_layers(self, model.editor_layers):
+	if is_work and not layer_stack.import_layers(self, preload("work_archive.gd").unpack(model.editor_layers)):
 		close_tab(i, true)
 		switch_tab(previous)
 		_message("作業ファイルのレイヤーを読み込めませんでした：%s" % path)
@@ -707,12 +710,13 @@ func _load_map(m: Dictionary, keep_mask := false) -> void:
 	for tool in tools:
 		if tool.key == KEY_C: tool.reset_selection()
 	display.clear()
-	if map != null:
+	var large:bool=int(m.size[0])+int(m.size[1])>512
+	if map != null or large:
 		var grid: bool = view.show_grid
 		var zones: bool = view.show_zones
 		remove_child(view)
 		view.queue_free()
-		view = BattleView.new()
+		view = preload("large_terrain_view.gd").new() if large else BattleView.new()
 		view.show_grid = grid
 		view.show_zones = zones
 		add_child(view)
@@ -1402,6 +1406,7 @@ func _push_record(rec: Dictionary, label: String) -> void:
 
 # 元に戻す・やり直しのボタンを、押せるかどうかと説明に合わせる
 func _update_history_buttons() -> void:
+	history.byte_limit=_height_ui.settings.history_mb*1048576
 	if is_instance_valid(_height_ui.history_panel): _height_ui.history_panel.refresh()
 	if undo_button == null:
 		return
@@ -2868,7 +2873,7 @@ func open_data_window(tab := -1) -> void:
 
 # 高さモードのメニューとショートカットを同じ操作に結び付ける。
 func height_command(action: String, value = null) -> void:
-	if map == null and action not in ["new", "open", "recent", "backup"]: return
+	if map == null and action not in ["new", "open", "recent", "backup","autosaves"]: return
 	preload("height_commands.gd").run(self, action, value)
 
 

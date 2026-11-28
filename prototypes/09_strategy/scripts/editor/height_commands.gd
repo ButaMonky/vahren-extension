@@ -41,6 +41,7 @@ static func run(ed, action: String, value = null) -> void:
 		"path_selection": ed.path_tool.command("選択範囲に")
 		"selection_path": ed.path_tool.command("選択範囲をパスに")
 		"carve_path": preload("path_carve.gd").show_for(ed)
+		"autosaves": ed.autosave.open_list()
 		"guides": ed.guides.menu()
 		"rulers": ed.guides.rulers=not ed.guides.rulers
 		"show_guides": ed.guides.shown=not ed.guides.shown

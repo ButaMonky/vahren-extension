@@ -3,6 +3,7 @@ extends RefCounted
 
 signal changed
 signal preview
+signal layer_preview(layer: Dictionary)
 
 var layers: Array[Dictionary] = []
 var selected := 0
@@ -157,12 +158,12 @@ func set_property(ed,index: int,key: String,value: Variant) -> void:
 func restore_patch(ed,layer: Dictionary,r: Rect2i,patch: Dictionary) -> void:
 	compositor().apply_layer_patch(layer,r,patch)
 	compose(ed,Rect2i(r.position+layer.offset,r.size),layer.has_terrain or patch.has("terrain"))
-	preview.emit()
+	layer_preview.emit(layer)
 
 func record_patch(ed,layer: Dictionary,r: Rect2i,before: Dictionary,after: Dictionary,label: String) -> void:
 	if not r.has_area(): return
 	ed.push_custom(label,restore_patch.bind(ed,layer,r,before),restore_patch.bind(ed,layer,r,after))
-	preview.emit()
+	layer_preview.emit(layer)
 
 func snapshot_rect(layer: Dictionary,rect: Rect2i) -> Dictionary:
 	var patch := {}

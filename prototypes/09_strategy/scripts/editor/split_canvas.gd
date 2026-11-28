@@ -12,6 +12,8 @@ var overlay_items := {}
 var _ground := MultiMeshInstance2D.new()
 var _marks := Node2D.new()
 var _batch := MultiMesh.new()
+var _runs:=MultiMesh.new()
+var _run_update:=-1
 var _material := ShaderMaterial.new()
 var _source
 var _world_center := Vector2.ZERO
@@ -35,6 +37,8 @@ func setup(ed, kind: String) -> void:
 	clip_contents = true
 	_material.shader = SHADER
 	_batch.transform_format = MultiMesh.TRANSFORM_2D
+	_runs.transform_format=MultiMesh.TRANSFORM_2D
+	_runs.use_custom_data=true
 	_ground.material = _material
 	_ground.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(_ground)
@@ -148,6 +152,8 @@ func sync() -> void:
 		_objects_key = ""
 		_ground.multimesh = _batch
 		_batch.mesh = shared.multimesh.mesh
+		_runs.mesh=_batch.mesh
+		_run_update=-1
 		_batch.custom_aabb = shared.multimesh.custom_aabb
 		_material.set_shader_parameter("elevation",shared.height_texture)
 		_material.set_shader_parameter("terrain",shared.terrain_texture)
@@ -159,12 +165,24 @@ func sync() -> void:
 		_slice = Rect2i()
 		var ext := float((editor.map.width+editor.map.height+512)*editor.tileset.tile_w)
 		_batch.custom_aabb = AABB(Vector3(-ext,-ext,-1),Vector3(2*ext,2*ext,2))
+		_runs.custom_aabb=_batch.custom_aabb
 	_world_center = _world(map_center,_height(map_center))
 	_ground.scale = Vector2.ONE*zoom_value
 	_ground.position = size*0.5-_world_center*zoom_value
 	_area = _visible_cells()
 	var draw_slice := _area if projection == "iso" else Rect2i(0,0,1,1)
-	if draw_slice != _slice:
+	var compact:bool=projection=="iso" and editor.map.width*editor.map.height>=131072 and maxi(editor.map.width,editor.map.height)<=2048
+	if compact and (draw_slice!=_slice or shared.update_count!=_run_update):
+		var buf:PackedFloat32Array=editor.layer_stack.compositor().terrain_runs(shared.height_bytes,Vector2i(editor.map.width,editor.map.height),draw_slice)
+		_runs.instance_count=buf.size()/12
+		if not buf.is_empty():_runs.buffer=buf
+		_ground.multimesh=_runs
+		_material.set_shader_parameter("compact",true)
+		_run_update=shared.update_count
+		_slice=draw_slice
+	elif not compact and (draw_slice != _slice or _ground.multimesh!=_batch):
+		_ground.multimesh=_batch
+		_material.set_shader_parameter("compact",false)
 		_slice = draw_slice
 		var count := maxi(0,_slice.get_area())
 		_reserve(count)

@@ -49,10 +49,28 @@ var _previous_zooms := {}
 var _last_camera_position := Vector2.ZERO
 var _last_camera_zoom := 1.0
 var _revision := -1
+var _fast_present := false
+var _prior_vsync := DisplayServer.VSYNC_ENABLED
+var _prior_fps := 0
+
+# 大きい二画面では入力後に垂直同期をもう一回待つのを避ける。終了時は元の設定へ戻す。
+func _set_fast_present(on: bool) -> void:
+	if _fast_present == on or DisplayServer.get_name() == "headless": return
+	_fast_present = on
+	if on:
+		_prior_vsync = DisplayServer.window_get_vsync_mode()
+		_prior_fps = Engine.max_fps
+		if _prior_fps == 0: Engine.max_fps = maxi(60,roundi(DisplayServer.screen_get_refresh_rate()))
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	else:
+		DisplayServer.window_set_vsync_mode(_prior_vsync)
+		Engine.max_fps = _prior_fps
+
 
 
 func setup(ed, map_space: Control) -> void:
 	editor = ed
+	editor.tree_exiting.connect(_set_fast_present.bind(false))
 	space = map_space
 	_container = Control.new()
 	_container.name = "SplitWorkspace"
@@ -137,6 +155,7 @@ func set_enabled(on: bool) -> void:
 	else:
 		_capture_camera()
 		enabled = false
+		_set_fast_present(false)
 		_container.hide()
 		_divider.dragging = false
 		var pos: Vector2 = _world_center() + _screen_shift(space.get_global_rect()) / editor.camera.zoom
@@ -276,6 +295,7 @@ func _capture_camera() -> void:
 
 func sync() -> void:
 	if not enabled or editor.map == null: return
+	_set_fast_present(editor.map.width * editor.map.height >= 131072)
 	_capture_camera()
 	_refresh_panes()
 
@@ -297,6 +317,7 @@ func snapshot() -> Dictionary:
 
 
 func reset() -> void:
+	_set_fast_present(false)
 	# 最後のタブは既に一覧から外れている場合があるので、ここでは状態を読み戻さない。
 	if enabled:
 		_container.hide()
