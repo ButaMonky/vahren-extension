@@ -11,7 +11,7 @@ static func curve(line: Dictionary) -> Curve2D:
 	c.bake_interval=0.25
 	for n in line.nodes: c.add_point(point(n),Vector2(n[2],n[3]),Vector2(n[4],n[5]))
 	if line.closed and c.point_count>1: c.add_point(c.get_point_position(0),c.get_point_in(0),c.get_point_out(0))
-	return c
+	return preload("path_pattern.gd").apply(c,line) if line.has("pattern") else c
 
 static func split(line: Dictionary,p: Vector2) -> void:
 	# de Casteljau 分割で元の曲線を変えずに点を足す。

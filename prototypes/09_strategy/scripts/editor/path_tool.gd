@@ -1,6 +1,7 @@
 extends RefCounted
 const Model:=preload("path_model.gd")
 var ed
+var next_pattern:Dictionary={}
 var panel:=VBoxContainer.new()
 var rows:=ItemList.new()
 var name_box:=LineEdit.new()
@@ -92,7 +93,53 @@ func edit_node_height(value:int,relative:bool) -> void:
 	line["relative_height" if relative else "absolute_height"]=shape.to_dict()
 	finish(old)
 
+func current_line() -> Dictionary:
+	if active().is_empty() or active().lines.is_empty():return {"pattern":next_pattern}
+	return active().lines[clampi(line_index,0,active().lines.size()-1)]
+
+func set_pattern(key:String,value) -> void:
+	var old:=paths().duplicate(true)
+	var line:=current_line()
+	var config:Dictionary=line.get("pattern",{}).duplicate()
+	config[key]=value
+	next_pattern=config.duplicate(true);line.pattern=config
+	finish(old)
+
+func freeze_pattern() -> void:
+	var line:=current_line()
+	if not line.has("nodes") or not line.has("pattern"):return
+	var old:=paths().duplicate(true)
+	var points:=Model.curve(line).get_baked_points()
+	line.nodes=[]
+	for point in points:line.nodes.append(Model.node(point))
+	line.erase("pattern");next_pattern={}
+	finish(old)
+
+func stroke_path() -> void:
+	var id:String=ed._height_ui.selected_id
+	if id not in ["brush","pencil","ink","airbrush","eraser"] and id not in ed.more_paint.IDS:
+		ed._message("パスをなぞる描画道具を選んでください");return
+	for line in active().get("lines",[]):
+		var points:=Model.curve(line).get_baked_points()
+		if points.is_empty():continue
+		var tip=ed.paint_input.stroke
+		var extra=ed.paint_input.extra
+		if id in ed.more_paint.IDS:
+			ed.more_paint.start(ed,Vector2i(points[0].floor()),id,false)
+			if not ed.more_paint.dragging:continue
+			for point in points:ed.more_paint.motion(ed,point,id,false)
+			ed.more_paint.finish(ed,id)
+		elif id=="airbrush":
+			if not extra.press(ed,id,Vector2i(points[0].floor()),points[0],false):continue
+			for point in points:
+				extra.move(ed,Vector2i(point.floor()),point,false);extra.advance(ed,1.0/extra.MAX_SPRAYS_PER_SECOND)
+			extra.release(ed)
+		elif tip.start(ed,points[0],"パスをなぞる"):
+			for point in points:tip.move(ed,point,false)
+			tip.finish(ed)
+
 func controls(box: Container) -> void:
+	preload("path_pattern.gd").controls(self,box)
 	var point_mode:=OptionButton.new()
 	point_mode.add_item("点の絶対高度");point_mode.add_item("点の相対高度")
 	box.add_child(point_mode)
@@ -131,7 +178,7 @@ func pointer(event: InputEvent) -> bool:
 			selected=0
 		var path:=active()
 		if path.lines.is_empty() or line_index<0:
-			path.lines.append({"closed":false,"nodes":[]})
+			path.lines.append({"closed":false,"nodes":[],"pattern":next_pattern.duplicate(true)})
 			line_index=path.lines.size()-1
 		line_index=clampi(line_index,0,path.lines.size()-1)
 		var line:Dictionary=path.lines[line_index]
@@ -152,7 +199,7 @@ func pointer(event: InputEvent) -> bool:
 		elif event.ctrl_pressed or tool_mode==1: Model.split(line,p); finish(before)
 		else:
 			if event.shift_pressed and not line.nodes.is_empty():
-				path.lines.append({"closed":false,"nodes":[]}); line_index=path.lines.size()-1; line=path.lines[line_index]
+				path.lines.append({"closed":false,"nodes":[],"pattern":next_pattern.duplicate(true)}); line_index=path.lines.size()-1; line=path.lines[line_index]
 			line.nodes.append(Model.node(p))
 			held=line.nodes.size()-1; axis_handle=4; drag="new"
 		ed._overlay.queue_redraw()
