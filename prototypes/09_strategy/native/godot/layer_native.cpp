@@ -1,3 +1,4 @@
+#include "../core/noise_core.h"
 #include "layer_native.h"
 #include "../core/layer_core.h"
 
@@ -78,7 +79,26 @@ void compose(const Array &layers, Rect2i rect, int sea, int stride, int32_t *out
 
 }
 
+PackedFloat32Array LayerNative::noise_field(Rect2i rect,const Dictionary &settings) const {
+	const height_noise::Options options{
+		height_noise::Kind(std::clamp(int(settings.get("kind", 1)),0,6)),
+		uint32_t(int64_t(settings.get("seed", 1))),
+		std::max(1.0,double(settings.get("scale", 32.0))),
+		std::clamp(double(settings.get("lacunarity", 2.0)),1.0,3.0),
+		std::clamp(double(settings.get("persistence", 0.5)),0.0,1.0),
+		std::clamp(double(settings.get("warp", 2.0)),0.0,16.0),
+		std::clamp(int(settings.get("octaves", 3)),1,8)};
+	PackedFloat32Array values;
+	if(rect.size.x<=0 || rect.size.y<=0) return values;
+	values.resize(int64_t(rect.size.x)*rect.size.y);
+	float *data=values.ptrw();
+	for(int y=0;y<rect.size.y;++y) for(int x=0;x<rect.size.x;++x)
+		data[y*rect.size.x+x]=float(height_noise::sample(rect.position.x+x+0.5,rect.position.y+y+0.5,options));
+	return values;
+}
+
 void LayerNative::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("noise_field","rect","settings"),&LayerNative::noise_field);
 	ClassDB::bind_method(D_METHOD("compose_rect", "layers", "rect", "sea"), &LayerNative::compose_rect);
 	ClassDB::bind_method(D_METHOD("compose_into", "layers", "rect", "sea", "map_size", "map_heights", "map_terrain", "update_terrain"), &LayerNative::compose_into);
 	ClassDB::bind_method(D_METHOD("apply_layer_patch", "layer", "rect", "patch"), &LayerNative::apply_layer_patch);
