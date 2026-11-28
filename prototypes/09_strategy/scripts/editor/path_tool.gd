@@ -115,10 +115,13 @@ func current_line() -> Dictionary:
 	return active().lines[clampi(line_index,0,active().lines.size()-1)]
 
 func set_pattern(key:String,value) -> void:
+	set_pattern_options({key:value})
+
+# 道筋を選び直したとき、土台と波形をまとめて一度で元に戻せるようにする。
+func set_pattern_options(values: Dictionary) -> void:
 	var old:=paths().duplicate(true)
 	var line:=current_line()
-	var config:Dictionary=line.get("pattern",{}).duplicate()
-	config[key]=value
+	var config:Dictionary=line.get("pattern",{}).merged(values,true)
 	next_pattern=config.duplicate(true);line.pattern=config
 	finish(old)
 
@@ -160,6 +163,17 @@ func height_controls(box: Container) -> void:
 	box.add_child(ed.make_note(HEIGHT_HINT))
 	box.add_child(ed._button("高さを決める", open_height_profile))
 	box.add_child(ed._button("別のパスを描く", command.bind("新規")))
+	var wave_button := CheckButton.new()
+	wave_button.text = "地図上の波形"
+	wave_button.tooltip_text = "ベジェ、直線、サイン波、コサイン波、三角波などで道筋を作ります。"
+	box.add_child(wave_button)
+	var settings := VBoxContainer.new()
+	box.add_child(settings)
+	wave_button.toggled.connect(func(on: bool):
+		for child in settings.get_children():
+			settings.remove_child(child)
+			child.queue_free()
+		if on: preload("path_pattern.gd").controls(self,settings,true))
 
 # 作図途中なら操作を案内し、線があれば従来の高さ曲線を開く。
 func open_height_profile() -> void:

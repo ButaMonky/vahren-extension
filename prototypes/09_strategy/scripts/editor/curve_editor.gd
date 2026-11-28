@@ -10,6 +10,7 @@ var drag_part:=0
 var dragging:=false
 var repeat_controls:=HBoxContainer.new()
 var preset_path:="user://height-curve.json"
+var height_waves:=false
 
 func _ready() -> void:
 	canvas.custom_minimum_size=Vector2(256,144)
@@ -22,8 +23,18 @@ func _ready() -> void:
 	add_child(bar)
 	var choices:=OptionButton.new()
 	for name_text in ["直線","ゆるやか","急","S字","階段4段"]: choices.add_item(name_text)
+	if height_waves:
+		for name_text in ["ベジェ","サイン波","コサイン波","三角波"]: choices.add_item(name_text)
+		choices.tooltip_text="縦断の形。波の振れ幅は上下16から始め、点を動かして調整できます。"
+		choices.select(-1)
+		choices.text="縦断の形を選ぶ"
 	bar.add_child(choices)
-	choices.item_selected.connect(func(i): curve.preset(i); update_curve())
+	choices.item_selected.connect(func(i):
+		if height_waves and (i==0 or i>=5):
+			curve.set_height_shape(choices.get_item_text(i),precision.relative)
+		else: curve.preset(i)
+		selected=-1
+		update_curve())
 	for writing in [true,false]:
 		var b:=Button.new()
 		b.text="曲線を保存" if writing else "曲線を開く"

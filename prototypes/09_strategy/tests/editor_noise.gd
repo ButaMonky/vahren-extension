@@ -21,6 +21,7 @@ func _initialize() -> void:
 	ed.undo()
 	check("取り消し",ed.layer_stack.layers[1].heights==before)
 	check_live_noise()
+	await check_top_preview()
 	ed.queue_free()
 	await settle()
 	print("ノイズフィルターの試験：成功 %d、失敗 %d"%[ok,ng])
@@ -61,3 +62,19 @@ func check_live_noise() -> void:
 	check("表示変更を戻して合成結果を復元",stack.layers[1].visible and ed.map.heights==ground)
 	ed.redo()
 	check("表示変更をやり直す",not stack.layers[1].visible)
+
+# 真上の編集中は斜め用の地面を組み立てず、斜めに戻したとき最新の高さを描く。
+func check_top_preview() -> void:
+	await fresh_map()
+	ed.set_mode("height")
+	ed.set_view_mode("top")
+	ed.camera.zoom=Vector2.ONE
+	await settle()
+	var base:int=ed.map.h_at(Vector2i(8,8))
+	var constant:={"points":[[0,0,false],[1,0,false]]}
+	NoiseDialog.show_noise(ed,{"low":12,"high":40,"curve":constant,"blend":3},true)
+	await settle()
+	check("真上は合成済み、斜めの更新範囲は保留",ed.map.h_at(Vector2i(8,8))==base+12 and ed._deferred_height_rect.has_point(Vector2i(8,8)))
+	ed.set_view_mode("iso")
+	await settle()
+	check("斜めに戻ると合成後の高さを表示",not ed._deferred_height_rect.has_area() and is_equal_approx(ed.view.renderer.ground_at(8.5,8.5),float(base+12)))

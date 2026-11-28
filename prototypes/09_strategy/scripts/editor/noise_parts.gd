@@ -42,6 +42,8 @@ var preview_ms:=0.0
 var store_path:="user://noise-parts.json"
 var parts:Array=[]
 var root_ground:=PackedInt32Array()
+# 実寸と縮小下見で直前の曲線の入力を一枚ずつ持つ。
+var curve_fields:Array[Dictionary]=[{},{}]
 
 func setup(dialog) -> void:
 	host=dialog
@@ -150,6 +152,38 @@ func prepared(list:Array) -> Array:
 
 func render(pixels:Vector2i,world:Vector2i) -> Array:
 	return host.ed.layer_stack.compositor().noise_stages(pixels,world,prepared(parts),int(host.opts.get("seed",1)))
+
+# 末尾の曲線だけを変えたときは、直前の段を同じ補間表で変換する。
+func final_field(pixels:Vector2i,world:Vector2i) -> PackedFloat32Array:
+	if parts.is_empty():
+		var empty_field:=PackedFloat32Array()
+		empty_field.resize(pixels.x*pixels.y)
+		return empty_field
+	var last:Dictionary=parts.back()
+	if parts.size()<2 or last.size()!=2 or last.get("op")!=18 or not last.has("curve"):
+		return render(pixels,world).back()
+	var prefix:Array=parts.slice(0,-1)
+	var key:Array=[pixels,world,int(host.opts.get("seed",1)),prefix]
+	var cache:Dictionary=curve_fields[0 if pixels==world else 1]
+	if cache.get("key")!=key:
+		var stages:=render(pixels,world)
+		cache.key=key.duplicate(true)
+		cache.base=stages[-2]
+		cache.field=stages[-1]
+	elif cache.curve!=last.curve:
+		var lut:PackedFloat32Array=prepared([last])[0].lut
+		var base:PackedFloat32Array=cache.base
+		var field:=PackedFloat32Array()
+		field.resize(base.size())
+		for i in field.size():
+			var t:=base[i]*(lut.size()-1)
+			var j:=mini(int(t),lut.size()-2)
+			field[i]=lerpf(lut[j],lut[j+1],t-j)
+		cache.field=field
+	else:
+		return cache.field
+	cache.curve=last.curve.duplicate(true)
+	return cache.field
 
 func refresh(notify:=true) -> void:
 	selected=clampi(selected,0,maxi(0,parts.size()-1))

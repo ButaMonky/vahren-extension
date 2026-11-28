@@ -1,7 +1,7 @@
 extends RefCounted
 
 const BASES:=["ベジェ","直線（折れ線）","円／円弧","らせん"]
-const WAVES:=["なし","サイン波","三角波","矩形波","のこぎり波","ジグザグ","ゆらぎ"]
+const WAVES:=["なし","サイン波","三角波","矩形波","のこぎり波","ジグザグ","ゆらぎ","コサイン波"]
 const DEFAULTS:={"base":0,"wave":0,"amplitude":2.0,"by_length":0,"repeat":3.0,"period":10.0,"phase":0.0,"envelope":0,"side":0,"seed":1,"arc":360.0,"turns":2.0}
 
 static func wave(index:int,cycle:float,noise:FastNoiseLite) -> float:
@@ -13,6 +13,7 @@ static func wave(index:int,cycle:float,noise:FastNoiseLite) -> float:
 		4:return 2*t-1
 		5:return 4*absf(t-.5)-1
 		6:return noise.get_noise_1d(cycle)
+		7:return cos(TAU*t)
 	return 0
 
 static func apply(base:Curve2D,line:Dictionary) -> Curve2D:
@@ -57,10 +58,23 @@ static func apply(base:Curve2D,line:Dictionary) -> Curve2D:
 		result.add_point(base.sample_baked(distance)+Vector2(-axis.y,axis.x).normalized()*value*float(config.amplitude)*envelope)
 	return result
 
-static func controls(tool,box:Container) -> void:
+static func controls(tool,box:Container,height_tool:=false) -> void:
 	var line=tool.current_line()
 	var config:Dictionary=DEFAULTS.merged(line.get("pattern",{}),true)
-	for field in [["土台","base",BASES],["波","wave",WAVES],["繰り返し","by_length",["回数","1回の距離"]],["振れ幅の変わり方","envelope",["一定","両端で小さく","曲線"]],["向き","side",["両側","片側"]]]:
+	var fields: Array=[]
+	if height_tool:
+		# 専用道具では、波からベジェや直線に一回で戻せるよう一つの一覧にまとめる。
+		var shape:=OptionButton.new()
+		for item in BASES+WAVES.slice(1): shape.add_item(item)
+		shape.select(int(config.base) if int(config.wave)==0 else BASES.size()+int(config.wave)-1)
+		tool.ed._height_ui._row(box,"道筋の形",shape)
+		shape.item_selected.connect(func(i):
+			if i<BASES.size(): tool.set_pattern_options({"base":i,"wave":0})
+			else: tool.set_pattern("wave",i-BASES.size()+1))
+	else:
+		fields=[["土台","base",BASES],["波","wave",WAVES]]
+	fields.append_array([["繰り返し","by_length",["回数","1回の距離"]],["振れ幅の変わり方","envelope",["一定","両端で小さく","曲線"]],["向き","side",["両側","片側"]]])
+	for field in fields:
 		var key:String=field[1]
 		var menu:=OptionButton.new()
 		for item in field[2]:menu.add_item(item)

@@ -48,6 +48,7 @@ func _initialize() -> void:
 				knob.value=knob.value+(7 if k!="seed" else 1);await settle()
 				check(k+" が地図に効く",old!=d.result.heights)
 				check(k+" 絵付きの説明",knob.bar.picture!=null and not knob.bar.tooltip_text.is_empty())
+			await check_height_drag(d,easy)
 		else:
 			await push_button(d,easy.category_buttons["水辺・谷"])
 			await push_button(d,easy.buttons["島"])
@@ -71,6 +72,22 @@ func _initialize() -> void:
 		d.finish(false);await settle()
 	await layer_dialog_and_thumbnails()
 	await finish("かんたんノイズ")
+
+# 高さだけを続けて変え、下見と地図を通常の部品計算と照合する。
+func check_height_drag(dialog,easy) -> void:
+	var dims:Vector2i=dialog.result.size
+	var sea:float=ed._height_ui.sea_level()
+	var exact:=true
+	for value:int in [1,2,3,64,191,255]:
+		easy.knobs.height.value=value
+		await settle()
+		var expected:PackedFloat32Array=easy.sample(dialog.opts.parts,dims,dims,int(dialog.opts.seed))
+		exact=exact and dialog.cached_field==expected
+		exact=exact and easy.top.texture.get_image().get_data()==easy.gray(expected,dims).get_image().get_data()
+		exact=exact and easy.iso.texture.get_image().get_data()==easy.relief(expected,dims).get_image().get_data()
+		for i in expected.size():
+			if not is_equal_approx(dialog.result.heights[i],clampf(sea+255*expected[i],0,255)):exact=false
+	check("高さ1～255の下見と地図が部品の計算と一致",exact)
 
 # 全分類で一覧の絵、選択した下見、実際の高さが各地形に対応するか確かめる。
 func check_presets(dialog,easy) -> void:
@@ -147,9 +164,24 @@ func layer_dialog_and_thumbnails() -> void:
 	check("小さい作成窓でも確定できる",Rect2(Vector2.ZERO,Vector2(dialog.size)).encloses(dialog.get_ok_button().get_global_rect()))
 	root.size=Vector2i(1920,1080)
 	await settle()
+	var panel=ui.layer_panel
+	var background:Texture2D=panel._rows[0].get_icon(1)
+	var previous:Texture2D=panel._rows[1].get_icon(1)
+	easy.knobs.height.value=3
+	await settle()
+	check("高さ変更はノイズ自身の見本だけ更新",panel._rows[0].get_icon(1)==background and panel._rows[1].get_icon(1)!=previous)
+	easy.knobs.height.value=2
+	var dims:Vector2i=dialog.result.size
+	var expected:PackedFloat32Array=easy.sample(dialog.opts.parts,dims,dims,int(dialog.opts.seed))
+	var sea:float=ed._height_ui.sea_level()
+	for i in expected.size():expected[i]=clampf(sea+255*expected[i],0,255)
 	dialog.confirmed.emit()
 	await settle()
-	var panel=ui.layer_panel
+	check("操作直後の確定にも最後の高さと設定を使う",ed.layer_stack.layers[1].heights==expected and ed.layer_stack.layers[1].noise_recipe.easy_values.height==2)
+	ed.undo()
+	check("高さ変更をまとめて元に戻せる",ed.layer_stack.layers.size()==1)
+	ed.redo()
+	check("やり直しで確定した高さに戻る",ed.layer_stack.layers[1].heights==expected)
 	var img:Image=panel._rows[1].get_icon(1).get_image()
 	check("選択範囲2×10のノイズに読める幅と濃淡がある",readable(img))
 	var saved:Dictionary=ed.layer_stack.export_layers()
@@ -159,7 +191,7 @@ func layer_dialog_and_thumbnails() -> void:
 	ui.dock_tabs.current_tab=0
 	await settle()
 	var reopened:Image=panel._rows[1].get_icon(1).get_image()
-	check("再読込とタブ復帰で同じ見本",reopened.get_data()==img.get_data())
+	check("再読込とタブ復帰で同じ見本と高さ設定",reopened.get_data()==img.get_data() and ed.layer_stack.layers[1].noise_recipe.easy_values.height==2)
 	var thin:Dictionary=ed.layer_stack.sheet("細いノイズ",Vector2i(1,256))
 	thin.noise_recipe={}
 	thin.influence.fill(1.0)

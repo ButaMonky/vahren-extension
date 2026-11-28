@@ -1878,10 +1878,12 @@ func refresh_height_patch(rect: Rect2i, bytes: PackedByteArray, changed_count: i
 	precision.grid.invalidate(rect)
 	if (overview.visible or split_view.enabled) and overview.source == map:
 		overview.update_height_patch(rect,bytes,changed_count)
-		_deferred_height_rect = rect if not _deferred_height_rect.has_area() else rect.merge(_deferred_height_rect)
 	else:
 		overview.source = null
+	if view_mode == "iso" and not split_view.enabled and not overview.visible:
 		_queue_height_rect(rect)
+	else:
+		_deferred_height_rect = rect if not _deferred_height_rect.has_area() else rect.merge(_deferred_height_rect)
 	_section.height_patch_changed(rect)
 
 func _queue_height_rect(rect: Rect2i) -> void:
@@ -1974,7 +1976,8 @@ func _process(delta: float) -> void:
 		split_view.sync()
 	else:
 		overview.sync(self)
-	if not split_view.enabled and not overview.visible and _deferred_height_rect.has_area():
+	var detailed_iso := view_mode == "iso" and not split_view.enabled and not overview.visible
+	if detailed_iso and _deferred_height_rect.has_area():
 		_queue_height_rect(_deferred_height_rect)
 		_deferred_height_rect = Rect2i()
 	var pan := Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
@@ -1997,7 +2000,7 @@ func _process(delta: float) -> void:
 			_repeat_t = 0.0
 			_apply_tool()
 	tools[tool_i].process(delta)
-	if not split_view.enabled and not overview.visible: view.advance(delta)
+	if detailed_iso: view.advance(delta)
 	if view_mode == "top" and not split_view.enabled and not overview.visible:
 		top_view.queue_redraw()
 	minimap.position = Vector2(_map_space.get_global_rect().end.x - minimap.size.x - 12, _map_space.global_position.y + 8)
