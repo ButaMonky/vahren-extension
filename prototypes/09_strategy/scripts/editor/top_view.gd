@@ -2,6 +2,8 @@
 # 足場は明るくし、物はそれぞれが占める範囲の外周で示す。
 extends Node2D
 
+const SUN_DIRECTION := Vector3(-0.45, -0.55, 0.70)
+
 var editor
 
 
@@ -24,6 +26,56 @@ static func cell_color(map, terrains: Dictionary, c: Vector2i) -> Color:
 	return Color(clampf(color.r * light, 0, 1), clampf(color.g * light, 0, 1), clampf(color.b * light, 0, 1), 1)
 
 
+# 絶対高度を色帯に振り分ける。色帯の間隔はすべての地図で共通にする。
+const HEIGHT_BANDS := [
+	Color("#233b55"), Color("#36596b"), Color("#4d756f"), Color("#75916c"),
+	Color("#a8a56e"), Color("#c5ab80"), Color("#ccbaa8"), Color("#e5ded2"),
+]
+
+
+# 作業用の配色。地形や戦闘用の高さは書き換えない。
+func _height_color(map, c: Vector2i, display: String) -> Color:
+	var h: int = map.h_at(c)
+	match display:
+		"gray":
+			var level := clampf(h / 255.0, 0.0, 1.0)
+			return Color(level, level, level)
+		"bands":
+			return HEIGHT_BANDS[clampi(h >> 5, 0, HEIGHT_BANDS.size() - 1)]
+		"shade":
+			# 高さ6を1マス幅とみなして面の向きを求め、北西の光で尾根を照らす。
+			var left_height: int = map.h_at(Vector2i(maxi(c.x - 1, 0), c.y))
+			var right_height: int = map.h_at(Vector2i(mini(c.x + 1, map.width - 1), c.y))
+			var north_height: int = map.h_at(Vector2i(c.x, maxi(c.y - 1, 0)))
+			var south_height: int = map.h_at(Vector2i(c.x, mini(c.y + 1, map.height - 1)))
+			var normal := Vector3(left_height - right_height, north_height - south_height, 12.0).normalized()
+			var light := 0.18 + 0.79 * maxf(0, normal.dot(SUN_DIRECTION))
+			return Color(light, light, light)
+		"slope":
+			var level := 0.32 + h / 600.0
+			return Color(level * 0.78, level, level * 0.92)
+	return cell_color(map, editor.data["terrains"], c)
+
+
+# 傾き表示では既存の段差基準を超える境界を赤く描く。
+func _draw_steep_edges(map, bounds: Rect2i) -> void:
+	var segments := PackedVector2Array()
+	var limit: int = editor.data.rules.max_step
+	for y in range(bounds.position.y, bounds.end.y):
+		for x in range(bounds.position.x, bounds.end.x):
+			var c := Vector2i(x, y)
+			var h: int = map.h_at(c)
+			var corner: Vector2 = editor.to_screen(x + 1, y + 1, 0)
+			if x + 1 < map.width and absi(h - map.h_at(c + Vector2i.RIGHT)) > limit:
+				segments.append(editor.to_screen(x + 1, y, 0))
+				segments.append(corner)
+			if y + 1 < map.height and absi(h - map.h_at(c + Vector2i.DOWN)) > limit:
+				segments.append(editor.to_screen(x, y + 1, 0))
+				segments.append(corner)
+	if not segments.is_empty():
+		draw_multiline(segments, Color("#fd816f"), 2)
+
+
 # 画面の四隅を地図に戻し、少しでも見えているマスだけを拾う。
 static func visible_cells(ed) -> Rect2i:
 	var screen: Rect2 = ed.get_viewport_rect()
@@ -44,16 +96,19 @@ func _draw() -> void:
 	var bounds := visible_cells(editor)
 	if not bounds.has_area():
 		return
+	var display: String = editor.height_display_mode if editor.mode == "height" else "terrain"
 	var size_px := Vector2.ONE * float(editor.TOP_CELL)
 	for y in range(bounds.position.y, bounds.end.y):
 		for x in range(bounds.position.x, bounds.end.x):
 			var c := Vector2i(x, y)
-			var color := cell_color(map, editor.data["terrains"], c)
-			if map.obj_walk[map.idx(c)] == 1:
+			var color := _height_color(map, c, display)
+			if display == "terrain" and map.obj_walk[map.idx(c)] == 1:
 				color = color.lightened(0.15)
 			draw_rect(Rect2(editor.to_screen(x, y, 0), size_px), color)
 	if editor.view.show_grid:
 		_draw_grid(bounds)
+	if display == "slope":
+		_draw_steep_edges(map, bounds)
 	_draw_objects(bounds)
 
 

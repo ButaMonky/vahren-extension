@@ -213,18 +213,21 @@ func test_tool() -> void:
 	if ed.tools[ed.tool_i].title != "形を作る":
 		return
 	tool = ed.tools[ed.tool_i]
-	var strip: Control = ed.find_child("ToolStrip",true,false)
-	var titles := []
-	for b: Button in strip.find_children("*","Button",true,false):
-		if b.is_visible_in_tree():
-			titles.append(b.text.get_slice("（",0))
-	check("高さのすぐ次に形を作る道具を表示", titles, ["高さ","形を作る","守り","範囲を選ぶ"])
+	var grid: Control = ed.find_child("HeightToolGrid",true,false)
+	var legacy_items := []
+	for button: Button in grid.get_children():
+		if not button.is_visible_in_tree(): continue
+		for popup: PopupMenu in button.find_children("*", "PopupMenu", false, false):
+			for i in popup.item_count:
+				var caption := popup.get_item_text(i)
+				if caption in ["矩形選択", "ブラシ", "形を作る", "守り"]: legacy_items.append(caption)
+	check("高さの格子に従来の四道具が並び、形を作る道具を選択", [legacy_items, ed._height_ui.selected_id], [["矩形選択", "ブラシ", "形を作る", "守り"], "shape"])
 	check("道具の初期設定", [tool.kind,tool.radius,tool.height,tool.base_from_click,tool.mode], ["revolve",12,24,true,"max"])
 	check("道具の初期カーブは丘", tool.shape.to_points(), CurveModel.preset("hill").to_points())
 	var status: String = ed._status.text
 	check("状態欄に種類・半径・高さ・混ぜ方を表示", status.contains("回す") and status.contains("12") and status.contains("+24") and status.contains("高い方"), true)
 	var headings := []
-	var inspector: Control = ed.find_child("Inspector",true,false)
+	var inspector: Control = ed.find_child("HeightOptions",true,false)
 	for fold: FoldableContainer in inspector.find_children("*","FoldableContainer",true,false):
 		if fold.is_visible_in_tree():
 			headings.append(fold.title)
@@ -370,7 +373,7 @@ func test_base_controls() -> void:
 	await pick_option("回す")
 	var use_ground: CheckBox
 	var base: SpinBox
-	var inspector: Control = ed.find_child("Inspector",true,false)
+	var inspector: Control = ed.find_child("HeightOptions",true,false)
 	for option: CheckBox in inspector.find_children("*","CheckBox",true,false):
 		if option.is_visible_in_tree():
 			use_ground = option
@@ -380,6 +383,11 @@ func test_base_controls() -> void:
 	check("詳細の下の高さに切替と数値入力を表示", use_ground != null and base != null, true)
 	if use_ground == null or base == null:
 		return
+	var scroll: Node = use_ground.get_parent()
+	while scroll != null and not (scroll is ScrollContainer): scroll = scroll.get_parent()
+	if scroll is ScrollContainer:
+		scroll.ensure_control_visible(use_ground)
+		await settle()
 	var at := use_ground.get_global_rect().get_center()
 	button(at,true)
 	button(at,false)
