@@ -2,7 +2,7 @@
 extends SceneTree
 
 const MENUS := ["ファイル", "編集", "選択", "表示", "地図", "レイヤー", "高さ", "ツール", "フィルター", "ウィンドウ", "ヘルプ"]
-const SELECTION_MENU := ["すべて選択", "選択の解除", "選択範囲の反転", "選択範囲のフロート化", "色域の選択", "パスを選択範囲に", "選択範囲エディター", "境界をぼかす", "境界の明確化", "選択範囲の縮小", "選択範囲の拡大", "縁取り選択", "穴の削除", "角を丸める", "選択範囲を歪める", "クイックマスク", "チャンネルに保存", "選択範囲をパスに"]
+const SELECTION_MENU := ["すべて選択", "選択の解除", "選択範囲の反転", "選択範囲のフロート化", "色域の選択", "パスを選択範囲に", "選択範囲エディター", "境界をぼかす", "境界の明確化", "選択範囲の縮小", "選択範囲の拡大", "縁取り選択", "穴の削除", "角を丸める", "選択範囲を歪める", "クイックマスク", "チャンネルに保存", "選択範囲をパスに", "選択の表示の切り替え"]
 # 章ごとの見出しだけ残して項目を落とす回帰も検出する。
 const CONTENTS := {
 	"編集": ["元に戻す", "やり直し", "履歴", "切り取り", "コピー", "貼り付け", "新しいレイヤーとして貼る", "消去", "選択範囲を塗りつぶす", "境界線を描く", "道具の設定のプリセット"],
@@ -13,6 +13,7 @@ const CONTENTS := {
 	"フィルター": ["ぼかし各種", "シャープ", "エッジ強調", "ノイズ", "模様"],
 }
 const LIVE_MENUS := {
+	"選択": ["すべて選択", "選択の解除", "選択範囲の反転", "色域の選択", "境界をぼかす", "境界の明確化", "選択範囲の縮小", "選択範囲の拡大", "縁取り選択", "穴の削除", "角を丸める", "選択の表示の切り替え"],
 	"ファイル": ["新規作成", "開く", "最近開いたファイル", "保存", "名前を付けて保存", "閉じる", "すべて閉じる"],
 	"編集": ["元に戻す", "やり直し", "履歴", "切り取り", "コピー", "貼り付け", "エディターの設定", "キー操作の一覧"],
 	"表示": ["白黒", "段彩", "陰影", "傾き", "地形の色", "マス目", "真上/斜め", "高さの色分け", "通れない所", "崖", "守った所", "等高線", "等高線の間隔", "拡大", "縮小", "1:1", "画面に合わせる", "中央に"],
@@ -169,12 +170,12 @@ func test_menus(bar: Control) -> void:
 			var clean: Array[String] = []
 			for name_text in names:
 				clean.append(name_text.split("　")[0])
-			check("選択の18項目と並び", clean == SELECTION_MENU)
+			check("選択の19項目と並び", clean == SELECTION_MENU)
 		for i in popup.item_count:
 			if popup.is_item_separator(i): continue
 			await click(menu.get_global_rect().get_center())
 			check("%sの一覧を開く" % menu.text, popup.visible)
-			# 実装された操作だけは editor_menu_merge の一時地図で実行する。
+			# 実装された操作は統合メニューと選択メニューの専用試験で実行する。
 			# 試作の残りは従来どおり、ポップアップを Enter で実際に選ぶ。
 			if popup.get_item_text(i) in LIVE_MENUS.get(menu.text, []):
 				check("%s → %s を選べる" % [menu.text, popup.get_item_text(i)], not popup.is_item_disabled(i))
@@ -187,7 +188,7 @@ func test_menus(bar: Control) -> void:
 				await settle()
 			else:
 				await choose_item(popup, i, "%s → %s" % [menu.text, popup.get_item_text(i)])
-			if menu.text == "選択" and popup.get_item_text(i).begins_with("境界をぼかす"):
+			if menu.text == "選択" and popup.get_item_text(i).begins_with("選択範囲のフロート化"):
 				check("仮の選択機能は下の帯に未実装を表示", ed._status.text.contains("まだ作っていません"))
 				check("仮の選択機能で地図が変わらない", ed.map.to_dict() == original)
 	check("11メニューの名前と並び", actual == MENUS)

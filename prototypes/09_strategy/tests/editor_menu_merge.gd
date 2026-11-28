@@ -197,10 +197,12 @@ func test_files(kb: bool) -> void:
 		recent_paths.erase(expected)
 		recent_paths.push_front(expected)
 	await run_command(kb, "ファイル", "すべて閉じる", KEY_W, true, true)
-	check(route + "のすべて閉じるで保存済みのタブがすべて閉じる", ed.docs.size() == 1 and ed.current_path.is_empty())
+	check(route + "のすべて閉じるで保存済みのタブがすべて閉じる", ed.docs.is_empty() and ed.map == null and ed.current_path.is_empty())
 
 # 一件の編集を戻して進める。コピー・切り取りは中身、貼り付けは地図上の高さで判定する。
 func test_edit(kb: bool) -> void:
+	ed.new_tab(64,48)
+	await settle()
 	var route := "キー" if kb else "メニュー"
 	var p := Vector2i(2, 2)
 	var initial := ed.map.h_at(p)

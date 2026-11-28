@@ -361,8 +361,5 @@ func test_keys_and_close() -> void:
 	check("もう一枚を閉じられる", ed.close_tab(1, true), true)
 	var closed: bool = ed.close_tab(0, true)
 	await settle()
-	check("最後の一枚を閉じても空の帯にならない", [tabs.tab_count, ed.docs.size(), ed.doc_i, tabs.current_tab], [1, 1, 0, 0])
-	if closed:
-		check("最後を閉じた場合は新しい空の地図", [ed.current_path, tabs.get_tab_title(0), ed.history.undo_count()], ["", "新しい地図", 0])
-	else:
-		check("最後を閉じなかった場合は城の内容を保持", [ed.current_path, tabs.get_tab_title(0), ed.map.h_at(CELL)], [save_path, B_NAME, 74])
+	check("最後の一枚を閉じると地図もタブも残らない", [closed, tabs.tab_count, ed.docs.size(), ed.doc_i, tabs.current_tab], [true, 0, 0, -1, -1])
+	check("最後を閉じれば保存先と履歴も空に戻る", [ed.map, ed.current_path, ed.history.undo_count()], [null, "", 0])
