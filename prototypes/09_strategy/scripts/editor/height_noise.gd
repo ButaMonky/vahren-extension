@@ -121,7 +121,7 @@ func refresh() -> void:
 		if ed.selection_mask.active:ink[i]=ed.selection_weight(area.position+Vector2i(i%area.size.x,i/area.size.x))
 	if not parts.is_empty():
 		noise.noise_recipe=opts.duplicate(true)
-		for key in ["target","creating","rebuild"]:noise.noise_recipe.erase(key)
+		for key in ["target","creating","rebuild","layer_size"]:noise.noise_recipe.erase(key)
 		noise.noise_recipe.curve=chart.curve.to_dict()
 	noise.heights=h
 	noise.influence=ink
