@@ -2,9 +2,11 @@
 # 一本のドラッグを、一回で戻せる地図の編集として扱う。
 extends RefCounted
 
-const MapBrush := preload("map_brush.gd")
+const Ground := preload("free_selection.gd")
 const NATIVE_TOOLS := ["pencil","brush","eraser","ink"]
-const TARGET_TOOLS := ["pencil","brush","eraser","ink","airbrush","fill","gradient"]
+const EXTRA_TOOLS := ["airbrush","fill","gradient","blur"]
+const TARGET_TOOLS := NATIVE_TOOLS + EXTRA_TOOLS
+var extra := preload("height_paint_tools.gd").new()
 var stroke := preload("height_stroke.gd").new()
 var native_active := false
 var anchor := Vector2i(-1, -1)
@@ -21,6 +23,9 @@ var selection_modifiers := {}
 
 # 地図やモードを離れる前に、続いていた一筆を確定して始点を忘れる。
 func reset(ed) -> void:
+	if extra.active_id != "":
+		extra.cancel(ed)
+		drawing = false
 	finish(ed)
 	anchor = Vector2i(-1, -1)
 	guide = anchor
@@ -53,7 +58,7 @@ func modifier(ed, key: InputEventKey) -> bool:
 func update_guide(ed, cell: Vector2i, shift: bool, ctrl: bool) -> void:
 	guide = Vector2i(-1, -1)
 	if not shift or anchor.x < 0 or not ed.map.in_bounds(cell): return
-	if ed._height_ui.selected_id not in TARGET_TOOLS and ed._height_ui.selected_id != "brush": return
+	if ed._height_ui.selected_id not in NATIVE_TOOLS: return
 	var delta := Vector2(cell - anchor)
 	angle = rad_to_deg(delta.angle())
 	if ctrl:
@@ -76,18 +81,9 @@ func finish(ed) -> void:
 			ed._finish_click_record()
 			native_active = false
 		else:
-			ed.end_edit(str(ed._height_ui.Catalog.NAMES[ed._height_ui.selected_id]))
+			extra.release(ed)
 	panning = false
 	selecting = false
-
-
-# クリックした筆先と、前回の筆先との間を同じ値・同じ太さで塗る。
-func _paint(ed, a: Vector2i, b: Vector2i) -> void:
-	var cells := MapBrush.line(a, b, ed.brush_diameter, ed.map)
-	var target: int = 0 if ed._height_ui.selected_id == "eraser" else ed._height_ui.foreground_height
-	for cell in ed.symmetry_cells(cells):
-		ed.set_cell(cell, "", target, -1)
-	ed.flush()
 
 
 # 選択開始前の修飾と、ドラッグの開始後に足された修飾を分けて記録する。
@@ -112,35 +108,25 @@ func press(ed, event: InputEventMouseButton, cell: Vector2i) -> bool:
 	if id in ed._height_ui.Catalog.SELECTION:
 		_start_selection(event)
 		return event.alt_pressed
-	if id not in TARGET_TOOLS and id != "brush": return false
+	if id not in TARGET_TOOLS: return false
 	if event.alt_pressed or ed._ruler_held: return false
 	update_guide(ed, cell, event.shift_pressed, event.ctrl_pressed)
-	if event.ctrl_pressed and not event.shift_pressed:
+	if event.ctrl_pressed and not event.shift_pressed and id != "blur":
 		ed._height_ui.set_paint_height(ed.map.h_at(cell), id == "eraser")
 		return true
-	if id in NATIVE_TOOLS:
-		if event.shift_pressed and anchor.x >= 0:
-			var offset := Vector2.ONE * (1.0 if ed.brush_diameter % 2 == 0 else 0.5)
-			if stroke.start(ed,Vector2(anchor)+offset,"直線"):
-				stroke.move(ed,Vector2(guide)+offset,false)
-				stroke.finish(ed)
-			anchor = guide
-		else:
-			anchor = cell
-			native_active = stroke.start(ed,stroke.center(ed,cell,event.position),str(ed._height_ui.Catalog.NAMES[id]))
-			drawing = native_active
+	if id in EXTRA_TOOLS:
+		drawing = extra.press(ed,id,cell,Ground._ground_point(ed,event.position,cell),event.ctrl_pressed)
 		return true
 	if event.shift_pressed and anchor.x >= 0:
-		ed.begin_edit()
-		_paint(ed, anchor, guide)
+		var offset := Vector2.ONE * (1.0 if ed.brush_diameter % 2 == 0 else 0.5)
+		if stroke.start(ed,Vector2(anchor)+offset,"直線"):
+			stroke.move(ed,Vector2(guide)+offset,false)
+			stroke.finish(ed)
 		anchor = guide
-		ed.end_edit("直線")
-		return true
-	anchor = cell
-	if id == "brush": return false
-	drawing = true
-	ed.begin_edit()
-	_paint(ed, cell, cell)
+	else:
+		anchor = cell
+		native_active = stroke.start(ed,stroke.center(ed,cell,event.position),str(ed._height_ui.Catalog.NAMES[id]))
+		drawing = native_active
 	return true
 
 
@@ -156,9 +142,8 @@ func motion(ed, event: InputEventMouseMotion) -> bool:
 	if drawing and native_active and ed.map.in_bounds(cell):
 		stroke.move(ed,stroke.center(ed,cell,event.position),true)
 		anchor = cell
-	elif drawing and ed.map.in_bounds(cell) and anchor != cell:
-		_paint(ed, anchor, cell)
-		anchor = cell
+	elif drawing and extra.active_id != "" and ed.map.in_bounds(cell):
+		extra.move(ed,cell,Ground._ground_point(ed,event.position,cell),event.ctrl_pressed or holding_ctrl)
 	elif ed._painting and ed._height_ui.selected_id == "brush" and ed.map.in_bounds(cell):
 		anchor = cell
 	update_guide(ed, cell, event.shift_pressed or holding_shift, event.ctrl_pressed or holding_ctrl)

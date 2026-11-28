@@ -26,6 +26,7 @@ PaintTip::PaintTip(PaintOptions p) : options(p) {
 	options.diameter = std::max(0.01, p.diameter);
 	options.hardness = std::clamp(p.hardness, 0.0, 1.0);
 	options.opacity = std::clamp(p.opacity, 0.0, 1.0);
+	options.flow = std::clamp(p.flow, 0.0, 1.0);
 	options.factor = std::clamp(p.factor, 0.0, 4.0);
 	options.aspect = std::clamp(p.aspect, 0.01, 100.0);
 	const double radians = p.angle * (3.14159265358979323846 / 180.0);
@@ -132,7 +133,7 @@ void PaintStroke::stamp_copy(double x, double y, bool flip_x, bool flip_y, bool 
 		for (int cx = x0; cx < x1; ++cx) {
 			const double dx = cx + 0.5 - x;
 			const double dy = cy + 0.5 - y;
-			const double w = tip.weight(flip_x ? -dx : dx, flip_y ? -dy : dy);
+			const double w = tip.settings().flow * tip.weight(flip_x ? -dx : dx, flip_y ? -dy : dy);
 			if (w <= 0.0) continue;
 			if (!combine) {
 				paint_cell(cx, cy, w);

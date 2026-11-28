@@ -38,6 +38,10 @@ var _paint := {
 	"mode": "normal", "opacity": 1.0, "hardness": 1.0, "aspect": 1.0, "angle": 0.0,
 	"spacing": 10.0, "incremental": false, "factor": 0.5, "smoothing": false, "smooth_strength": 0.5,
 }
+var _extra := {
+	"rate": 0.8, "flow": 0.1, "fill_scope": "selection", "threshold": 4, "diagonal": false,
+	"gradient_shape": "linear", "reverse": false, "repeat_mode": "none", "blur_strength": 0.5,
+}
 var _brush_choice := 0
 var _brush_buttons: Array[Button] = []
 
@@ -426,8 +430,8 @@ func _show_tool(id: String) -> void:
 		_preview.remove_child(child)
 		child.queue_free()
 	if id in Catalog.SELECTION: _selection_options(id)
+	elif id in PaintInput.EXTRA_TOOLS: _extra_tool_options()
 	elif id in PaintInput.NATIVE_TOOLS: _paint_options()
-	elif id in PaintInput.TARGET_TOOLS: _paint_size()
 	elif id == "pick": _preview.add_child(editor.make_note("マスをクリックして高さを拾います。"))
 	elif id == "ruler": _preview.add_child(editor.make_note("左ドラッグで距離と段差を測ります。"))
 	elif id not in Catalog.WORKING: _preview.add_child(editor.make_note("この道具の操作は試作中です。"))
@@ -488,14 +492,23 @@ func paint_options() -> Dictionary:
 	return opts
 
 
+# 新しい四つの道具も、描画モード・不透明度・選択の値を筆と同じ単位で使う。
+func extra_options() -> Dictionary:
+	var opts := paint_options()
+	opts.merge(_extra)
+	if selected_id == "airbrush": opts.incremental = true
+	return opts
+
+
 # 本体は不透明度などを0～1で持ち、画面では百分率を入力する。
 func _paint_number(parent: VBoxContainer, caption: String, node_name: String, key: String,
 		low: float, high: float, step: float, unit := "", scale_value := 1.0) -> SpinBox:
 	var box := _number(0, low, high, unit)
 	box.name = node_name
 	box.step = step
-	box.value = float(_paint[key]) * scale_value
-	box.value_changed.connect(func(value: float) -> void: _paint[key] = value / scale_value)
+	var values := _extra if _extra.has(key) else _paint
+	box.value = float(values[key]) * scale_value
+	box.value_changed.connect(func(value: float) -> void: values[key] = value / scale_value)
 	_row(parent, caption, box)
 	return box
 
@@ -519,14 +532,15 @@ func _paint_toggle(parent: VBoxContainer, caption: String, node_name: String, ke
 	var box := CheckBox.new()
 	box.name = node_name
 	box.text = caption
-	box.button_pressed = bool(_paint[key])
-	box.toggled.connect(func(on: bool) -> void: _paint[key] = on)
+	var values := _extra if _extra.has(key) else _paint
+	box.button_pressed = bool(values[key])
+	box.toggled.connect(func(on: bool) -> void: values[key] = on)
 	parent.add_child(box)
 	return box
 
 
-# 各道具で結果に影響する項目だけを設定欄に並べる。
-func _paint_options() -> void:
+# 描く道具共通のモード・乗算倍率・不透明度。
+func _paint_mode() -> void:
 	var mode_picker: OptionButton
 	if selected_id != "eraser":
 		mode_picker = _choice(Catalog.PAINT_MODES)
@@ -539,6 +553,9 @@ func _paint_options() -> void:
 			_paint.mode = Catalog.MODE_IDS[i]
 			factor.get_parent().visible = _paint.mode == "multiply")
 	_paint_number(_preview, "不透明度", "PaintOpacity", "opacity", 0, 100, 1, "%", 100)
+
+
+func _paint_tip() -> void:
 	var choice := Button.new()
 	choice.name = "BrushShapeChoice"
 	choice.text = Catalog.BRUSHES[_brush_choice]
@@ -546,8 +563,11 @@ func _paint_options() -> void:
 	_row(_preview, "ブラシ", choice)
 	_build_brushes()
 	_paint_size()
-	if selected_id in ["brush", "eraser"]:
+	if selected_id in ["brush", "eraser", "airbrush"]:
 		_paint_number(_preview, "硬さ", "PaintHardness", "hardness", 0, 100, 1, "%", 100)
+
+
+func _paint_details() -> VBoxContainer:
 	var disclosure := Button.new()
 	disclosure.name = "PaintDetails"
 	disclosure.toggle_mode = true
@@ -563,8 +583,20 @@ func _paint_options() -> void:
 		settings.set_paint_details(open)
 		disclosure.text = "▾ 詳しく" if open else "▸ 詳しく"
 		details.visible = open)
+	return details
+
+
+func _paint_geometry(details: VBoxContainer) -> void:
 	_paint_number(details, "縦横比", "PaintAspect", "aspect", 0.1, 10, 0.1)
 	_paint_number(details, "角度", "PaintAngle", "angle", -180, 180, 1, "°")
+
+
+# 各道具で結果に影響する項目だけを設定欄に並べる。
+func _paint_options() -> void:
+	_paint_mode()
+	_paint_tip()
+	var details := _paint_details()
+	_paint_geometry(details)
 	_paint_number(details, "間隔", "PaintSpacing", "spacing", 1, 1000, 1, "%")
 	if selected_id in ["brush", "eraser"]:
 		_paint_toggle(details, "ストローク中の重ね塗り", "PaintIncremental", "incremental")
@@ -572,6 +604,45 @@ func _paint_options() -> void:
 	var strength := _paint_number(details, "補正の強さ", "PaintSmoothStrength", "smooth_strength", 1, 99, 1, "%", 100)
 	strength.get_parent().visible = smoothing.button_pressed
 	smoothing.toggled.connect(func(on: bool) -> void: strength.get_parent().visible = on)
+
+
+# 道具の設定画面では日本語名を、計算へ渡すときは一定の識別子を使う。
+func _extra_choice(parent: VBoxContainer, caption: String, node_name: String, key: String,
+		labels: Array, ids: Array) -> OptionButton:
+	var picker := _choice(labels)
+	picker.name = node_name
+	picker.select(ids.find(_extra[key]))
+	picker.item_selected.connect(func(index: int) -> void: _extra[key] = ids[index])
+	_row(parent, caption, picker)
+	return picker
+
+
+func _extra_tool_options() -> void:
+	_paint_mode()
+	match selected_id:
+		"airbrush":
+			_paint_tip()
+			_paint_number(_preview, "速さ", "AirRate", "rate", 0, 100, 1, "%", 100)
+			_paint_number(_preview, "流量", "AirFlow", "flow", 0, 100, 1, "%", 100)
+			_paint_geometry(_paint_details())
+		"fill":
+			var scope_picker := _extra_choice(_preview, "塗る範囲", "FillScope", "fill_scope",
+					["選択範囲の全部", "似た高さのつながった所"], ["selection", "similar"])
+			var similar := VBoxContainer.new()
+			_preview.add_child(similar)
+			_paint_number(similar, "しきい値", "FillThreshold", "threshold", 0, 255, 1)
+			_paint_toggle(similar, "斜めもつながりとみなす", "FillDiagonal", "diagonal")
+			similar.visible = _extra.fill_scope == "similar"
+			scope_picker.item_selected.connect(func(index: int) -> void: similar.visible = index == 1)
+		"gradient":
+			_extra_choice(_preview, "形", "GradientShape", "gradient_shape",
+					["直線", "両方向（山の背）", "円（円すいの山）", "四角（ピラミッド）"], ["linear", "bilinear", "radial", "square"])
+			var details := _paint_details()
+			_paint_toggle(details, "反転", "GradientReverse", "reverse")
+			_extra_choice(details, "繰り返し", "GradientRepeat", "repeat_mode", ["なし", "のこぎり", "三角"], ["none", "saw", "triangle"])
+		"blur":
+			_paint_size()
+			_paint_number(_preview, "強さ", "BlurStrength", "blur_strength", 0, 100, 1, "%", 100)
 
 
 # 格子で選んだ筆先と同じ形を、地図に使う前に見比べられるようにする。

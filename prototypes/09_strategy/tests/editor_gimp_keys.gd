@@ -138,7 +138,19 @@ func swatches() -> void:
 		await key(pair[0],false,pair[1])
 		var cell := Vector2i(15,12)
 		ed.set_cell(cell,"",4,-1)
-		await tap(pos_at(cell))
+		if ui.selected_id == "airbrush":
+			var flow := ui._preview.find_child("AirFlow",true,false) as SpinBox
+			flow.value = 100
+		if ui.selected_id == "gradient":
+			var start := pos_at(cell)
+			var end := pos_at(cell + Vector2i(3,0))
+			await motion(start,root.get_mouse_position())
+			mouse(start,true)
+			await motion(end,start,true)
+			mouse(end,false)
+			await settle()
+		else:
+			await tap(pos_at(cell))
 		check("描く道具は描画の高さを使う：" + ui.selected_id, ed.map.h_at(cell) == sea + 21)
 	ed.set_cell(Vector2i(15,12),"",4,-1)
 	await key(KEY_P)
