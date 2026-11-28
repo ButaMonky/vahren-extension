@@ -12,6 +12,7 @@ var autosave_enabled:=true
 var autosave_minutes:=3
 var autosave_keep:=5
 var history_mb:=512
+var tool_cursors:=true
 var grouped := true
 var paint_details := false
 var left_panel := "normal"
@@ -36,6 +37,7 @@ func _ready() -> void:
 	if FileAccess.file_exists(storage_path):
 		var prefs = JSON.parse_string(FileAccess.get_file_as_string(storage_path))
 		if prefs is Dictionary:
+			tool_cursors=bool(prefs.get("tool_cursors",true))
 			autosave_enabled=bool(prefs.get("autosave_enabled",true))
 			autosave_minutes=clampi(int(prefs.get("autosave_minutes",3)),1,120)
 			autosave_keep=clampi(int(prefs.get("autosave_keep",5)),1,50)
@@ -58,6 +60,8 @@ func _ready() -> void:
 	thumb_picker.select(THUMB_SIZES.find(thumb_size))
 	thumb_picker.item_selected.connect(func(i): set_thumb_size(THUMB_SIZES[i]))
 	var layout:=VBoxContainer.new()
+	var cursors:=CheckBox.new();cursors.text="マウスの形を道具ごとに変える";cursors.button_pressed=tool_cursors
+	layout.add_child(cursors);cursors.toggled.connect(func(on):tool_cursors=on;_save())
 	remove_child(row);add_child(layout);layout.add_child(row)
 	var enabled:=CheckButton.new()
 	enabled.text="自動保存"
@@ -99,4 +103,4 @@ func set_panel_state(side: String, value: String) -> void:
 func _save() -> void:
 	var file := FileAccess.open(storage_path, FileAccess.WRITE)
 	if file:
-		file.store_string(JSON.stringify({"autosave_enabled":autosave_enabled,"autosave_minutes":autosave_minutes,"autosave_keep":autosave_keep,"history_mb":history_mb,"thumb_size":thumb_size,"grouped": grouped, "paint_details": paint_details, "left_panel": left_panel, "right_panel_v2":true,"right_panel": right_panel}))
+		file.store_string(JSON.stringify({"tool_cursors":tool_cursors,"autosave_enabled":autosave_enabled,"autosave_minutes":autosave_minutes,"autosave_keep":autosave_keep,"history_mb":history_mb,"thumb_size":thumb_size,"grouped": grouped, "paint_details": paint_details, "left_panel": left_panel, "right_panel_v2":true,"right_panel": right_panel}))

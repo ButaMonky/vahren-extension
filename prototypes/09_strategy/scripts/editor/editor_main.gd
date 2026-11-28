@@ -105,6 +105,7 @@ var _record_bar: PanelContainer
 var _recording = null
 
 var _ui: Control
+var tool_cursor:=preload("editor_cursors.gd").new()
 var edge_slope:=preload("edge_slope_tool.gd").new()
 var footprint := preload("footprint_tool.gd").new()
 var selection_ui := preload("height_selection_ui.gd").new()
@@ -341,6 +342,7 @@ func _ready() -> void:
 	tileset.setup(data["tileset"])
 	view = BattleView.new()
 	add_child(view)
+	tree_exiting.connect(tool_cursor.apply.bind("arrow"))
 	top_view.name = "TopView"
 	top_view.editor = self
 	top_view.hide()
@@ -1925,6 +1927,7 @@ func ground_cell_at(point: Vector2) -> Vector2i:
 
 # ---------- 毎フレーム ----------
 func _process(delta: float) -> void:
+	tool_cursor.update(self)
 	if map == null: return
 	if paint_input.extra.active_id == "airbrush": paint_input.extra.advance(self,delta)
 	if split_view.enabled:
@@ -2052,6 +2055,7 @@ func _selection_drag_cell(position_on_screen: Vector2) -> Vector2i:
 
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
+	tool_cursor.event(self,event)
 	if guides.ed!=null and guides.input(event):
 		get_viewport().set_input_as_handled()
 		return

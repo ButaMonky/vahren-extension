@@ -204,7 +204,7 @@ func _begin(ed, event: InputEventMouseButton, cell: Vector2i) -> void:
 	_shift_first = event.shift_pressed
 	_ctrl_first = event.ctrl_pressed
 	ed.paint_input._start_selection(event)
-	if event.alt_pressed:
+	if event.alt_pressed or (hit<0 and ed._height_ui.selected_id in ["rect","ellipse"] and mode=="replace" and not event.shift_pressed and not event.ctrl_pressed and rect.has_point(cell) and ed.selection_mask.active and ed.selection_weight(cell)>0):
 		if not ed.selection_mask.active: return
 		_gesture = "move"
 		_delta = Vector2i.ZERO
