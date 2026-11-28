@@ -339,8 +339,11 @@ func _preview(ed) -> void:
 # 道具で得た選択率に境界のぼかしを掛け、開始時点のマスクと合成する。
 func _combine_preview(ed, next) -> void:
 	if feathered and feather_radius > 0: next.feather(feather_radius)
-	preview_mask = _source.copy()
-	preview_mask.combine(next, _combined)
+	if _combined == "replace":
+		preview_mask = next
+	else:
+		preview_mask = _source.copy()
+		preview_mask.combine(next, _combined)
 	_sync_fields()
 	ed._overlay.queue_redraw()
 

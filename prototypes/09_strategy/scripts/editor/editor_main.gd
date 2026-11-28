@@ -1643,6 +1643,7 @@ func deploy_label(d: Dictionary) -> String:
 
 
 func _g(x: float, y: float) -> Vector2:
+	if view_mode == "top": return Vector2(x,y)*TOP_CELL
 	var cx := clampf(x, 0.0, map.width - 0.001)
 	var cy := clampf(y, 0.0, map.height - 0.001)
 	if (overview.visible or split_view.enabled) and overview.source == map:
@@ -1652,6 +1653,12 @@ func _g(x: float, y: float) -> Vector2:
 
 # 地面に沿って四角を描く（辺をマスごとに区切って、斜面でも浮かないように）
 func draw_ground_rect(node: Node2D, r: Rect2i, line: Color, fill: Color) -> void:
+	if not r.has_area(): return
+	if view_mode == "top":
+		var screen := Rect2(Vector2(r.position)*TOP_CELL,Vector2(r.size)*TOP_CELL)
+		if fill.a > 0: node.draw_rect(screen,fill)
+		node.draw_rect(screen,line,false,1.5)
+		return
 	var pts := PackedVector2Array()
 	var x0 := float(r.position.x)
 	var y0 := float(r.position.y)
