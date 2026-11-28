@@ -41,6 +41,8 @@ var _paint := {
 	"mode": "normal", "opacity": 1.0, "hardness": 1.0, "aspect": 1.0, "angle": 0.0,
 	"spacing": 10.0, "incremental": false, "factor": 0.5, "smoothing": false, "smooth_strength": 0.5,
 }
+var gradient_curve := preload("../common/curve01.gd").new()
+var gradient_curved := false
 var _extra := {
 	"rate": 0.8, "flow": 0.1, "fill_scope": "selection", "threshold": 4, "diagonal": false,
 	"gradient_shape": "linear", "reverse": false, "repeat_mode": "none", "blur_strength": 0.5,
@@ -241,7 +243,9 @@ func _menu_choice(item: int, category: String) -> void:
 	var popup := menu.get_popup()
 	var index := popup.get_item_index(item)
 	var caption := popup.get_item_text(index)
-	if caption == "レイヤーとして開く":
+	if category == "色":
+		preload("height_adjust.gd").open(editor,caption)
+	elif caption == "レイヤーとして開く":
 		preload("image_layer_dialog.gd").choose(editor)
 	elif caption == "高さを画像に書き出す":
 		preload("image_layer_export.gd").choose(editor)
@@ -535,6 +539,7 @@ func paint_options() -> Dictionary:
 func extra_options() -> Dictionary:
 	var opts := paint_options()
 	opts.merge(_extra)
+	if gradient_curved: opts.gradient_curve=gradient_curve
 	if selected_id == "airbrush": opts.incremental = true
 	return opts
 
@@ -674,6 +679,16 @@ func _extra_tool_options() -> void:
 			similar.visible = _extra.fill_scope == "similar"
 			scope_picker.item_selected.connect(func(index: int) -> void: similar.visible = index == 1)
 		"gradient":
+			var curve_mode:=OptionButton.new()
+			curve_mode.add_item("直線")
+			curve_mode.add_item("曲線")
+			curve_mode.select(int(gradient_curved))
+			_row(_preview,"変わり方",curve_mode)
+			var curve_box:=preload("curve_editor.gd").new()
+			curve_box.curve=gradient_curve
+			_preview.add_child(curve_box)
+			curve_box.visible=gradient_curved
+			curve_mode.item_selected.connect(func(i): gradient_curved=i==1; curve_box.visible=gradient_curved)
 			_extra_choice(_preview, "形", "GradientShape", "gradient_shape",
 					["直線", "両方向（山の背）", "円（円すいの山）", "四角（ピラミッド）"], ["linear", "bilinear", "radial", "square"])
 			var details := _paint_details()

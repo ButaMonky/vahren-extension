@@ -103,6 +103,7 @@ var _ui: Control
 var selection_ui := preload("height_selection_ui.gd").new()
 var selection_outline := preload("selection_outline.gd").new()
 var _selection_capture := false
+var last_height_filter := {}
 var layer_ops := preload("layer_ops.gd").new()
 var layer_stack := preload("layer_stack.gd").new()
 var paint_input := preload("height_paint_input.gd").new()
@@ -2056,6 +2057,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		var k := event as InputEventKey
 		var focus := get_viewport().gui_get_focus_owner()
 		if focus is LineEdit or focus is TextEdit:
+			return
+		if mode=="height" and k.ctrl_pressed and not k.alt_pressed and k.keycode==KEY_F and not last_height_filter.is_empty():
+			preload("height_adjust.gd").open(self,last_height_filter.name,last_height_filter.options,not k.shift_pressed)
+			get_viewport().set_input_as_handled()
 			return
 		if not _section.is_dragging() and layer_ops.key(self,k):
 			get_viewport().set_input_as_handled()
