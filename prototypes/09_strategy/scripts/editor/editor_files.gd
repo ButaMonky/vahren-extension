@@ -28,6 +28,12 @@ func work_text() -> String:
 	if editor.trim_void and area.size!=Vector2i(editor.map.width,editor.map.height):
 		model["editor_layers"]=preload("resize_map.gd").layer_data(editor,area.size,-area.position)
 	else: model["editor_layers"] = editor.layer_stack.export_layers()
+	if editor.doc_i>=0 and not editor.path_tool.paths().is_empty():
+		model.editor_paths=editor.path_tool.paths().duplicate(true)
+		if editor.trim_void:
+			for path in model.editor_paths:
+				for line in path.lines:
+					for n in line.nodes: n[0]-=area.position.x; n[1]-=area.position.y
 	if editor.doc_i>=0 and not editor.guides.items().is_empty():
 		var guides: Array=editor.guides.items().duplicate(true)
 		if editor.trim_void:

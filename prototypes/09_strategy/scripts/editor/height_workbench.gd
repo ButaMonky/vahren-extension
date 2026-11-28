@@ -421,7 +421,7 @@ func select_tool(id: String) -> void:
 		if editor._painting: editor._end_stroke()
 		editor.set_bottom_panel(null)
 		_show_tool(id)
-		if id not in editor.transform_tools.IDS and id not in ["pick", "ruler","move","footprint","edge_slope"] and id not in PaintInput.TARGET_TOOLS:
+		if id not in editor.transform_tools.IDS and id not in ["pick", "ruler","move","footprint","edge_slope","path"] and id not in PaintInput.TARGET_TOOLS:
 			_unavailable(Catalog.NAMES[id])
 
 
@@ -467,6 +467,7 @@ func _show_tool(id: String) -> void:
 	if id in Catalog.SELECTION: _selection_options(id)
 	elif id in PaintInput.EXTRA_TOOLS: _extra_tool_options()
 	elif id in PaintInput.NATIVE_TOOLS: _paint_options()
+	elif id=="path": editor.path_tool.controls(_preview)
 	elif id == "edge_slope": editor.edge_slope.controls(editor,_preview)
 	elif id == "footprint": editor.footprint.controls(editor,_preview)
 	elif id in editor.transform_tools.IDS: editor.transform_tools.options(editor,_preview)
@@ -854,11 +855,12 @@ func _build_resources() -> void:
 	dock_tabs.add_child(layer_panel)
 	layer_panel.setup(editor)
 	dock_tabs.set_tab_title(0, "レイヤー")
-	for caption in ["チャンネル", "パス"]:
+	for caption in ["チャンネル"]:
 		var tab := VBoxContainer.new()
 		tab.name = caption
 		dock_tabs.add_child(tab)
 		tab.add_child(editor.make_note("まだ作っていません"))
+	editor.path_tool.setup(editor,dock_tabs)
 	history_panel=preload("history_panel.gd").new()
 	history_panel.name="履歴"
 	dock_tabs.add_child(history_panel)

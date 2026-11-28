@@ -1,0 +1,68 @@
+extends RefCounted
+
+static func node(p: Vector2) -> Array:
+	return [p.x,p.y,0.0,0.0,0.0,0.0]
+
+static func point(n: Array) -> Vector2:
+	return Vector2(n[0],n[1])
+
+static func curve(line: Dictionary) -> Curve2D:
+	var c:=Curve2D.new()
+	c.bake_interval=0.25
+	for n in line.nodes: c.add_point(point(n),Vector2(n[2],n[3]),Vector2(n[4],n[5]))
+	if line.closed and c.point_count>1: c.add_point(c.get_point_position(0),c.get_point_in(0),c.get_point_out(0))
+	return c
+
+static func split(line: Dictionary,p: Vector2) -> void:
+	# de Casteljau 分割で元の曲線を変えずに点を足す。
+	var best:=INF
+	var segment:=-1
+	var t:=0.5
+	for i in line.nodes.size()-(0 if line.closed else 1):
+		var a:Array=line.nodes[i]
+		var b:Array=line.nodes[(i+1)%line.nodes.size()]
+		for k in range(1,32):
+			var u:=k/32.0
+			var v:=point(a).bezier_interpolate(point(a)+Vector2(a[4],a[5]),point(b)+Vector2(b[2],b[3]),point(b),u)
+			var d:=v.distance_squared_to(p)
+			if d<best: best=d; segment=i; t=u
+	if segment<0: return
+	var a:Array=line.nodes[segment]
+	var b:Array=line.nodes[(segment+1)%line.nodes.size()]
+	var p0:=point(a)
+	var p3:=point(b)
+	var p1:=p0+Vector2(a[4],a[5])
+	var p2:=p3+Vector2(b[2],b[3])
+	var v0:=p0.lerp(p1,t)
+	var v1:=p1.lerp(p2,t)
+	var v2:=p2.lerp(p3,t)
+	var left:=v0.lerp(v1,t)
+	var right:=v1.lerp(v2,t)
+	var mid:=left.lerp(right,t)
+	a[4]=v0.x-p0.x; a[5]=v0.y-p0.y
+	b[2]=v2.x-p3.x; b[3]=v2.y-p3.y
+	line.nodes.insert(segment+1,[mid.x,mid.y,left.x-mid.x,left.y-mid.y,right.x-mid.x,right.y-mid.y])
+
+static func selection(path: Dictionary,size: Vector2i) -> EditorSelectionMask:
+	var mask:=EditorSelectionMask.new(size)
+	for line in path.lines:
+		if not line.closed or line.nodes.size()<3: continue
+		var poly:=curve(line).get_baked_points()
+		for y in size.y:
+			for x in size.x:
+				var p:=Vector2i(x,y)
+				if Geometry2D.is_point_in_polygon(Vector2(p)+Vector2.ONE*0.5,poly): mask.set_value(p,1-mask.value(p))
+	return mask
+
+static func from_selection(mask: EditorSelectionMask) -> Array:
+	var bits:=BitMap.new()
+	bits.create(mask.dimensions)
+	for y in mask.dimensions.y:
+		for x in mask.dimensions.x:
+			bits.set_bit(x,y,mask.value(Vector2i(x,y))>=0.5)
+	var lines: Array=[]
+	for polygon in bits.opaque_to_polygons(Rect2i(Vector2i.ZERO,mask.dimensions),0.1):
+		var nodes: Array=[]
+		for p in polygon: nodes.append(node(p))
+		lines.append({"closed":true,"nodes":nodes})
+	return lines
