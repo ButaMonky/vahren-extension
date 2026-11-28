@@ -3,10 +3,13 @@
 extends RefCounted
 
 const ResizeMap := preload("resize_map.gd")
+const Catalog := preload("height_workbench_catalog.gd")
+const Search := preload("height_command_search.gd")
 
 
 # メニューとキーから、同じ地図・表示・窓の操作を呼ぶ。
 static func run(ed, action: String, value = null) -> void:
+	var was_zoom: Vector2 = ed.camera.zoom
 	match action:
 		"new": ed._ask_new()
 		"open": ed._ask_open()
@@ -55,17 +58,112 @@ static func run(ed, action: String, value = null) -> void:
 		"guide": _guide(ed)
 		"export": ed._height_ui._unavailable("ゲーム用の地図を書き出す")
 
+		"paste_in_place":
+			if not ed.clipboard.tiles.is_empty():
+				ed.selection_tool().set_pasting(false)
+				ed.paste_at(ed.clipboard.source_origin, {})
+		"erase_height": _fill_selection(ed, 0, "選択範囲を消去")
+		"fill_fg": _fill_selection(ed, ed._height_ui.foreground_height, "描画の高さで塗る")
+		"fill_bg": _fill_selection(ed, ed._height_ui.background_height, "背景の高さで塗る")
+		"select_all", "select_none", "invert": _select(ed, action)
+		"selection_visible":
+			var selection = ed.selection_tool()
+			selection.selection_visible = not selection.selection_visible
+			ed._overlay.queue_redraw()
+		"quick_mask": ed._height_ui._unavailable("クイックマスク")
+		"swap_values": ed._height_ui.swap_paint_values()
+		"reset_values": ed._height_ui.reset_paint_values()
+		"previous_zoom":
+			var previous: Vector2 = ed.docs[ed.doc_i].previous_zoom
+			if previous.x > 0:
+				ed.camera.zoom = previous
+				ed.zoom_i = 0
+				for i in ed.ZOOMS.size():
+					if ed.ZOOMS[i] <= previous.x: ed.zoom_i = i
+		"fullscreen":
+			var window: Window = ed.get_window()
+			if window.mode in [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]:
+				window.mode = window.get_meta("height_previous_window_mode", Window.MODE_WINDOWED)
+			else:
+				window.set_meta("height_previous_window_mode", window.mode)
+				window.mode = Window.MODE_FULLSCREEN
+		"search":
+			var search := Search.new()
+			ed._ui.add_child(search)
+			search.open(ed._height_ui.menu_bar)
+	if action in ["zoom_one", "zoom_in", "zoom_out", "fit", "previous_zoom"] and ed.doc_i >= 0 and was_zoom != ed.camera.zoom:
+		ed.docs[ed.doc_i].previous_zoom = was_zoom
 
-# 編集欄やメニューから使える、高さモードに固有のキーを判定する。
+
+# 四つの方向は画面上の方向で指定し、拡大率にかかわらず同じ量だけ見える範囲をずらす。
+static func pan(ed, direction: Vector2, fast: bool) -> void:
+	ed.camera.position += direction * (192.0 if fast else 48.0) / ed.camera.zoom
+	ed.camera.force_update_scroll()
+
+
+# 貼り付けの高さ補正と断面の入力を除き、地図上のホイールを上下・左右・倍率に振り分ける。
+static func wheel(ed, event: InputEventMouseButton) -> bool:
+	if event.button_index not in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]: return false
+	if event.pressed:
+		var up := event.button_index == MOUSE_BUTTON_WHEEL_UP
+		if event.ctrl_pressed:
+			run(ed, "zoom_in" if up else "zoom_out")
+		else:
+			var direction := Vector2.LEFT if event.shift_pressed else Vector2.UP
+			pan(ed, direction * (1.0 if up else -1.0) * event.factor, false)
+	return true
+
+
+# 4方向のキー番号から、画面の向きを得る。
+static func _direction(key: Key) -> Vector2:
+	match key:
+		KEY_LEFT: return Vector2.LEFT
+		KEY_RIGHT: return Vector2.RIGHT
+		KEY_UP: return Vector2.UP
+		KEY_DOWN: return Vector2.DOWN
+	return Vector2.ZERO
+
+
+# 旧操作を Alt を添えたキーで呼ぶ。断面には従来と同じ向き変更の指定だけを渡す。
+static func _relocated(ed, event: InputEventKey) -> bool:
+	var key := event.keycode
+	if event.ctrl_pressed:
+		if key == KEY_V and not event.shift_pressed:
+			run(ed, "paste_in_place")
+			return true
+		return false
+	if key == KEY_I:
+		var old_key := event.duplicate() as InputEventKey
+		old_key.alt_pressed = false
+		ed._section.handle_section_key(old_key, ed._hover)
+		return true
+	if event.shift_pressed: return false
+	if Catalog.MOVED_TOOLS.has(key):
+		ed._select_tool(ed._tool_numbers[Catalog.MOVED_TOOLS[key]])
+		return true
+	match key:
+		KEY_1: ed.set_mode("terrain")
+		KEY_G: run(ed, "grid")
+		KEY_U: ed._ruler_held = true
+		KEY_DELETE:
+			var selection = ed.selection_tool()
+			if ed.tools[ed.tool_i] == selection:
+				selection.handle_key(event)
+		_: return false
+	return true
+
+
+# 高さモードのキーは修飾キーを含めて完全一致させ、別の組み合わせが誤作動しないようにする。
 static func shortcut(ed, event: InputEventKey) -> bool:
 	if event.meta_pressed: return false
+	if event.alt_pressed: return _relocated(ed, event)
 	var key := event.keycode
-	if event.alt_pressed:
-		if event.ctrl_pressed or event.shift_pressed: return false
-		match key:
-			KEY_1: ed.set_mode("terrain")
-			KEY_O: ed._select_tool(ed._tool_numbers.tool_object)
-			_: return false
+	var chord := event.get_keycode_with_modifiers()
+	if Catalog.TOOL_KEYS.has(chord):
+		ed._height_ui.select_tool(Catalog.TOOL_KEYS[chord])
+		return true
+	if not event.ctrl_pressed and _direction(key) != Vector2.ZERO:
+		pan(ed, _direction(key), event.shift_pressed)
 		return true
 	var action := ""
 	if event.ctrl_pressed:
@@ -74,12 +172,18 @@ static func shortcut(ed, event: InputEventKey) -> bool:
 			return true
 		if event.shift_pressed:
 			match key:
+				KEY_A: action = "select_none"
 				KEY_J: action = "fit"
 				KEY_S: action = "save_as"
 				KEY_W: action = "close_all"
 				KEY_Z: action = "redo"
 		else:
 			match key:
+				KEY_A: action = "select_all"
+				KEY_I: action = "invert"
+				KEY_T: action = "selection_visible"
+				KEY_COMMA: action = "fill_fg"
+				KEY_PERIOD: action = "fill_bg"
 				KEY_N: action = "new"
 				KEY_O: action = "open"
 				KEY_S: action = "save"
@@ -91,23 +195,77 @@ static func shortcut(ed, event: InputEventKey) -> bool:
 		action = "zoom_in"
 	elif event.shift_pressed:
 		match key:
+			KEY_Q: action = "quick_mask"
 			KEY_J: action = "center"
-			KEY_M:
-				ed._height_ui.select_tool("ruler")
-				return true
 	else:
 		match key:
+			KEY_X: action = "swap_values"
+			KEY_D: action = "reset_values"
+			KEY_DELETE: action = "erase_height"
+			KEY_QUOTELEFT: action = "previous_zoom"
+			KEY_F11: action = "fullscreen"
+			KEY_SLASH: action = "search"
 			KEY_MINUS, KEY_KP_SUBTRACT: action = "zoom_out"
 			KEY_1: action = "zoom_one"
 			KEY_F1: action = "help"
 			KEY_F2: action = "view"
 			KEY_TAB: action = "panels"
-			KEY_O:
-				ed._height_ui.select_tool("pick")
-				return true
 	if action.is_empty(): return false
 	run(ed, action)
 	return true
+
+
+# 既存の矩形を基に、選択・解除・反転を行う。
+static func _select(ed, action: String) -> void:
+	var selection = ed.selection_tool()
+	var full := Rect2i(0, 0, ed.map.width, ed.map.height)
+	if action == "select_none" or (action == "invert" and selection.rect == full):
+		selection.rect = Rect2i()
+		selection.inverted = false
+	elif action == "select_all" or not selection.rect.has_area():
+		selection.rect = full
+		selection.inverted = false
+	else:
+		selection.inverted = not selection.inverted
+	ed._overlay.queue_redraw()
+
+
+# 反転した矩形の周囲は、重ならない最大四つの領域に分けて扱う。
+static func _areas(ed) -> Array[Rect2i]:
+	var selection = ed.selection_tool()
+	var result: Array[Rect2i] = []
+	var full := Rect2i(0, 0, ed.map.width, ed.map.height)
+	var rect: Rect2i = selection.rect.intersection(full)
+	if not selection.inverted:
+		if rect.has_area(): result.append(rect)
+		return result
+	for area: Rect2i in [
+		Rect2i(0, 0, full.size.x, rect.position.y),
+		Rect2i(0, rect.end.y, full.size.x, full.end.y - rect.end.y),
+		Rect2i(0, rect.position.y, rect.position.x, rect.size.y),
+		Rect2i(rect.end.x, rect.position.y, full.end.x - rect.end.x, rect.size.y)
+	]:
+		if area.has_area(): result.append(area)
+	return result
+
+
+# 明示的に選んだ範囲だけを指定した高さにし、一件の編集履歴にまとめる。
+static func _fill_selection(ed, height: int, label: String) -> void:
+	var areas := _areas(ed)
+	if areas.is_empty(): return
+	ed.begin_edit()
+	for area in areas:
+		for y in range(area.position.y, area.end.y):
+			for x in range(area.position.x, area.end.x):
+				ed.set_cell(Vector2i(x, y), "", height, -1)
+	ed.end_edit(label)
+
+
+# 道具を切り替えても選択範囲の表示と編集範囲をそろえる。
+static func draw_selection(node: Node2D, ed) -> void:
+	if not ed.selection_tool().selection_visible: return
+	for area in _areas(ed):
+		ed.draw_ground_rect(node, area, Color(0.4, 0.8, 1.0), Color(0.4, 0.8, 1.0, 0.12))
 
 
 # 全体表示の倍率からも現在の倍率に近い側の段階へ移る。

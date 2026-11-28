@@ -73,7 +73,7 @@ func button_titles() -> Array:
 					names.append(popup.get_item_text(i))
 			result.append(names)
 		return result
-	for button: Button in strip.find_children("*", "Button", true, false):
+	for button: Button in strip.find_children("*", "Button", false, false):
 		if button.is_visible_in_tree():
 			result.append(button.text)
 	return result
@@ -354,7 +354,7 @@ func click_at(point: Vector2) -> void:
 
 # 指定の寸法、入力を受け取るタブと道具、ボタンが作り直されないことを確かめる。
 func test_clicks_and_layout() -> void:
-	var buttons_before := strip.get_children()
+	var buttons_before := strip.find_children("*", "Button", false, false)
 	for i in IDS.size():
 		await click_at(tabs.get_global_transform_with_canvas() * tabs.get_tab_rect(i).get_center())
 		check(NAMES[i] + "のタブ中央をクリック", [ed.mode, tabs.current_tab], [IDS[i], i])
@@ -370,7 +370,7 @@ func test_clicks_and_layout() -> void:
 		var clicked := []
 		var all_reachable := true
 		var area: Control = ed.find_child("HeightToolGrid", true, false) if IDS[i] == "height" else strip as Control
-		for button: Button in area.get_children():
+		for button: Button in area.find_children("*", "Button", false, false):
 			if button.is_visible_in_tree():
 				var displayed_id := ""
 				if IDS[i] == "height" and button.icon != null:
@@ -386,7 +386,7 @@ func test_clicks_and_layout() -> void:
 					clicked.append(selected_title())
 		check(NAMES[i] + "のボタンの中央に別の部品が重ならない", all_reachable, true)
 		check(NAMES[i] + "の各ボタンで道具を選べる", clicked, HEIGHT_GROUPS if IDS[i] == "height" else TOOLS[i])
-	var same_buttons := strip.get_child_count() == buttons_before.size()
+	var same_buttons := strip.find_children("*", "Button", false, false).size() == buttons_before.size()
 	for old in buttons_before:
 		same_buttons = same_buttons and is_instance_valid(old) and old.get_parent() == strip
 	check("すべての道具ボタンをそのまま再利用", same_buttons, true)

@@ -6,12 +6,14 @@ var size := Vector2i.ZERO
 var tiles := {}
 var objects: Array = []
 var min_height := 0
+var source_origin := Vector2i.ZERO
 
 
 # 地図の中にあるマスと、範囲に丸ごと収まる物を写す。
 func copy(map, rect: Rect2i) -> void:
 	var area := rect.intersection(Rect2i(0, 0, map.width, map.height))
 	size = area.size
+	source_origin = area.position
 	tiles.clear()
 	objects.clear()
 	min_height = 255 if area.has_area() else 0
@@ -72,6 +74,7 @@ func _transformed(turns: int, h: bool, v: bool):
 	var result = get_script().new()
 	result.size = Vector2i(size.y, size.x) if turns % 2 else size
 	result.min_height = min_height
+	result.source_origin = source_origin
 	for p in tiles:
 		result.tiles[_position(p, turns, h, v)] = tiles[p].duplicate()
 	for source in objects:

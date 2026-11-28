@@ -266,10 +266,12 @@ func test_settings() -> void:
 		motion.global_position = point
 		root.push_input(motion, true)
 		await settle()
-		check("仮の鉛筆で試す座標はパネルに隠れていない", root.get_visible_rect().has_point(point) and root.gui_get_hovered_control() == null)
+		check("鉛筆で試す座標はパネルに隠れていない", root.get_visible_rect().has_point(point) and root.gui_get_hovered_control() == null)
 		var before: Dictionary = ed.map.to_dict().duplicate(true)
 		await click(point)
-		check("仮の鉛筆を押しても地図を描き換えない", ed.map.to_dict() == before)
+		check("鉛筆を押すと描画の高さになる", ed.map.h_at(cell) == ed._height_ui.foreground_height)
+		ed.undo()
+		check("鉛筆の一筆を戻すと地図全体が元どおり", ed.map.to_dict() == before)
 
 
 # マスの中心をエディターの画面座標に変換する。

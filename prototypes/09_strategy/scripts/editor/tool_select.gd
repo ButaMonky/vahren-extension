@@ -2,6 +2,8 @@
 extends "editor_tool.gd"
 
 var rect := Rect2i()
+var inverted := false
+var selection_visible := true
 var anchor := Vector2i.ZERO
 var dragging := false
 var moving := false
@@ -33,6 +35,7 @@ func _init() -> void:
 # 地図を替えたときに選択を解除する。
 func reset_selection() -> void:
 	rect = Rect2i()
+	inverted = false
 	dragging = false
 	moving = false
 	pasting = false
@@ -57,6 +60,7 @@ func begin_stroke(c: Vector2i) -> void:
 		_move_to(c)
 	else:
 		anchor = c
+		inverted = false
 		rect = Rect2i(c,Vector2i.ONE)
 		dragging = true
 
@@ -371,7 +375,7 @@ func pick(_c: Vector2i) -> void:
 
 # 範囲を選ぶ・移動する間は、元と行き先を描き分ける。
 func draw_preview(node: Node2D) -> void:
-	if rect.has_area():
+	if rect.has_area() and editor.mode != "height":
 		editor.draw_ground_rect(node,rect,Color(0.4,0.8,1),Color(0.4,0.8,1,0.12))
 	if moving and editor.map.in_bounds(editor._hover):
 		var destination := Rect2i(editor._hover, rect.size)

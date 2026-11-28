@@ -57,6 +57,24 @@ const COMMANDS := {
 	"キャンバスサイズの変更":"resize", "地図の設定":"map_settings", "地図の検査":"check_map",
 	"対称に描く":"symmetry", "試験戦闘":"battle", "地形の種類":"terrain_types", "効果":"effects",
 	"断面の窓":"section", "ミニマップ":"minimap", "左右のパネルを隠す":"panels",
-	"キー操作の一覧":"help", "使い方ガイド":"guide",
+	"キー操作の一覧":"help", "使い方ガイド":"guide", "消去":"erase_height",
+	"選択範囲を塗りつぶす":"fill_fg", "すべて選択":"select_all", "選択の解除":"select_none",
+	"選択範囲の反転":"invert", "選択範囲":"selection_visible", "クイックマスク":"quick_mask",
 }
 const OVERLAYS := ["高さの色分け", "通れない所", "崖", "守った所", "等高線"]
+
+# 高さモードの道具。修飾キーを含む値をキーにすると通常押しと区別できる。
+const TOOL_KEYS := {
+	KEY_R: "rect", KEY_E: "ellipse", KEY_F: "free", KEY_U: "fuzzy", KEY_MASK_SHIFT | KEY_O: "by_color",
+	KEY_I: "scissors", KEY_MASK_SHIFT | KEY_B: "fill", KEY_G: "gradient", KEY_N: "pencil",
+	KEY_P: "brush", KEY_MASK_SHIFT | KEY_E: "eraser", KEY_A: "airbrush", KEY_K: "ink",
+	KEY_C: "stamp", KEY_H: "heal", KEY_MASK_SHIFT | KEY_U: "blur", KEY_S: "smudge",
+	KEY_MASK_SHIFT | KEY_D: "dodge", KEY_M: "move", KEY_MASK_SHIFT | KEY_C: "crop",
+	KEY_MASK_SHIFT | KEY_R: "rotate", KEY_MASK_SHIFT | KEY_S: "scale", KEY_MASK_SHIFT | KEY_H: "shear",
+	KEY_MASK_SHIFT | KEY_F: "flip", KEY_B: "path", KEY_O: "pick", KEY_MASK_SHIFT | KEY_M: "ruler", KEY_Z: "zoom",
+}
+const MOVED_TOOLS := {
+	KEY_O: "tool_object", KEY_E: "tool_edge", KEY_H: "tool_height", KEY_C: "tool_select",
+	KEY_P: "tool_point", KEY_R: "tool_area", KEY_Z: "tool_zone", KEY_B: "tool_deploy",
+	KEY_K: "tool_fort", KEY_M: "tool_gimmick",
+}

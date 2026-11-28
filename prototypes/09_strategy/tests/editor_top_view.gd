@@ -327,6 +327,7 @@ func test_tool_keys() -> void:
 			[KEY_R,"区域"], [KEY_Z,"効果範囲"], [KEY_B,"配置区域"], [KEY_M,"マップギミック"], [KEY_L,"素材"]]:
 		for down in [true, false]:
 			var key := InputEventKey.new()
+			key.alt_pressed = item[0] == KEY_E  # 高さモードから従来の「岸の形」へ。
 			key.keycode = item[0]
 			key.physical_keycode = item[0]
 			key.pressed = down

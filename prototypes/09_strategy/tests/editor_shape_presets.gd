@@ -370,6 +370,13 @@ func test_save_buttons() -> void:
 	check("自分の形の削除ボタンを表示", remove != null, true)
 	if remove == null:
 		return
+	# 高さの四角が広がった後も、スクロールして利用者が見える位置で押す。
+	var scroll := remove.get_parent_control()
+	while scroll and not scroll is ScrollContainer:
+		scroll = scroll.get_parent_control()
+	if scroll:
+		(scroll as ScrollContainer).ensure_control_visible(remove)
+		await settle()
 	await click(remove.get_global_rect().get_center())
 	check("削除ボタンで一時ファイルから消える", read_document(presets.user_path).get("presets", {}).has(UI_NAME), false)
 	var select := shape_selector()

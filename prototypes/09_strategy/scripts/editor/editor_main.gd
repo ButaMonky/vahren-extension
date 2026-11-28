@@ -88,6 +88,7 @@ var _record_bar: PanelContainer
 var _recording = null
 
 var _ui: Control
+var paint_input := preload("height_paint_input.gd").new()
 var _height_ui := preload("height_workbench.gd").new()
 var _mode_tabs: TabBar
 var _top_bar: HBoxContainer
@@ -192,6 +193,9 @@ class BrushOverlay extends Node2D:
 		e.draw_overlays(self)
 		e.draw_markers(self)
 		e._draw_symmetry_axes(self)
+		if e.mode == "height":
+			preload("height_commands.gd").draw_selection(self, e)
+			e.paint_input.draw_guide(self, e)
 		if not e._ruler.result.is_empty():
 			e._ruler.draw(self, e)
 			return
@@ -345,6 +349,7 @@ func _add_tab(model: Dictionary, path: String) -> int:
 
 # 塗り・断面・台本の一時状態は、元の地図がまだ表示されている間に終了する。
 func _finish_map_input() -> void:
+	paint_input.reset(self)
 	_clear_ruler()
 	_click_before.clear()
 	_section.finish_drag()
@@ -1497,7 +1502,7 @@ func ground_cell_at(point: Vector2) -> Vector2i:
 func _process(delta: float) -> void:
 	var pan := Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
 		float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
-	if not Input.is_key_pressed(KEY_CTRL):
+	if mode != "height" and not Input.is_key_pressed(KEY_CTRL):
 		camera.position += pan * 700.0 * delta / camera.zoom.x
 	var vs := get_viewport_rect().size / camera.zoom
 	view.cull_rect = Rect2(camera.position - vs / 2 - Vector2(64, 64), vs + Vector2(128, 200))
@@ -1535,6 +1540,11 @@ func _update_status() -> void:
 			s += "　物 %s" % String(map.objects[k]["def"].get("name", map.objects[k]["id"]))
 	else:
 		s = "（地図の外）"
+	if mode == "height" and map.in_bounds(_hover):
+		var absolute: int = map.h_at(_hover)
+		s = "高さ %+d〔%d〕　" % [absolute - _height_ui.sea_level(), absolute] + s
+	if mode == "height" and paint_input.guide.x >= 0:
+		s = "長さ %.1f マス、角度 %.0f°　" % [Vector2(paint_input.guide - paint_input.anchor).length(), paint_input.angle] + s
 	if Time.get_ticks_msec() < _notice_until:
 		s = _notice + "　｜　" + s
 	s += "　｜　描き直し %.1f ms" % view.patch_ms
@@ -1550,10 +1560,15 @@ func _update_status() -> void:
 	if mode == "height" and _height_ui.selected_id in ["pick", "ruler"]:
 		_status.text = s + ("\n地図をクリックして高さを採る" if _height_ui.selected_id == "pick" else "\n地図を左ドラッグして距離と段差を測る")
 		return
+	if mode == "height" and _height_ui.selected_id in paint_input.TARGET_TOOLS:
+		_status.text = s + "\n[左ドラッグ] 描く　[Shift] 直線　[Ctrl+Shift] 15度刻み　[Ctrl+クリック] 高さを採る"
+		return
 	if _height_ui.is_preview():
 		_status.text = s + "\n" + str(_height_ui.Catalog.NAMES[_height_ui.selected_id]) + "　道具の試作"
 		return
-	_status.text = s + "\n" + tools[tool_i].hint + "　[中ドラッグ/WASD] 動かす　[ホイール] 拡大　[ / ] ブラシ　Ctrl+Z 元に戻す　Ctrl+Y やり直し　Ctrl+S 保存"
+	var navigation := "[中ドラッグ/WASD] 動かす　[ホイール] 拡大"
+	if mode == "height": navigation = "[矢印/Space+ドラッグ] 動かす　[Ctrl+ホイール] 拡大縮小"
+	_status.text = s + "\n" + tools[tool_i].hint + "　" + navigation + "　[ / ] ブラシ　Ctrl+Z 元に戻す　Ctrl+Y やり直し　Ctrl+S 保存"
 
 
 # 計測中だけ両端・距離・高低差・最大段差・登れるかを返す。
@@ -1571,11 +1586,26 @@ func _clear_ruler() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		_clear_ruler()
+		if mode == "height" and paint_input != null:
+			paint_input.space = false
+			paint_input.finish(self)
 
 
 # ---------- 入力 ----------
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
+	if mode == "height":
+		if event is InputEventKey:
+			var owner := get_viewport().gui_get_focus_owner()
+			if not (owner is LineEdit or owner is TextEdit) and paint_input.modifier(self, event):
+				get_viewport().set_input_as_handled()
+				return
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			var was_drawing := paint_input.drawing or paint_input.panning
+			paint_input.finish(self)
+			if was_drawing:
+				get_viewport().set_input_as_handled()
+				return
 	# 地図を離れて操作欄に移った後の解放でも線は消す。
 	if _ruler_held and event is InputEventKey and event.keycode == KEY_U and not event.pressed:
 		_clear_ruler()
@@ -1625,10 +1655,20 @@ func _tab_shortcut(event: InputEvent) -> bool:
 func _unhandled_input(event: InputEvent) -> void:
 	if _tab_shortcut(event):
 		return
+	if paint_input.drawing and event is InputEventKey: return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := event as InputEventKey
 		var focus := get_viewport().gui_get_focus_owner()
 		if focus is LineEdit or focus is TextEdit:
+			return
+		if mode == "height" and selection_tool().pasting and not k.ctrl_pressed and not k.alt_pressed and k.keycode in [KEY_R, KEY_H, KEY_F, KEY_V, KEY_ESCAPE]:
+			selection_tool().handle_clip_key(k)
+			get_viewport().set_input_as_handled()
+			return
+		if mode == "terrain" and tools[tool_i].get_script().resource_path.ends_with("/tool_terrain.gd") and not (k.ctrl_pressed or k.alt_pressed or k.shift_pressed) and k.keycode in [KEY_X, KEY_D]:
+			if k.keycode == KEY_X: _height_ui.swap_paint_values()
+			else: _height_ui.reset_paint_values()
+			get_viewport().set_input_as_handled()
 			return
 		if mode == "height" and not _painting and not _section.is_dragging() and preload("height_commands.gd").shortcut(self, k):
 			get_viewport().set_input_as_handled()
@@ -1693,6 +1733,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _bottom_dock.is_visible_in_tree() and _bottom_dock.get_global_rect().has_point(mb.position):
 			return
 		var selection = selection_tool()
+		if mode == "height" and _ruler_held and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and not selection.pasting:
+			var ruler_cell := ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
+			if map.in_bounds(ruler_cell): _ruler.measure(map, ruler_cell, ruler_cell, data.rules.max_step)
+			get_viewport().set_input_as_handled()
+			return
+		if mode == "height" and not selection.pasting and not _pick_symmetry_center and not _section._picking:
+			var cell := ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
+			if paint_input.press(self, mb, cell):
+				get_viewport().set_input_as_handled()
+				return
 		if mode == "height" and _height_ui.selected_id in ["pick", "ruler"] and mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT] and not selection.pasting and not _pick_symmetry_center:
 			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
 				_hover = ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
@@ -1716,6 +1766,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			if mb.button_index == MOUSE_BUTTON_RIGHT:
 				selection.set_pasting(false)
 				return
+		if mode == "height" and preload("height_commands.gd").wheel(self, mb):
+			get_viewport().set_input_as_handled()
+			return
 		match mb.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
 				if mb.pressed:
@@ -1763,6 +1816,9 @@ func _unhandled_input(event: InputEvent) -> void:
 					_hover = ground_cell_at(get_global_mouse_position())
 					if _hover.x >= 0: tools[tool_i].pick(_hover)
 	elif event is InputEventMouseMotion:
+		if mode == "height" and paint_input.motion(self, event):
+			get_viewport().set_input_as_handled()
+			return
 		if not _ruler.result.is_empty():
 			var c := ground_cell_at(get_canvas_transform().affine_inverse() * event.position)
 			if c != _ruler.result.end and map.in_bounds(c):
@@ -1790,6 +1846,7 @@ func _set_brush(v: int) -> void:
 
 # モードの道具を仕様の順に並べ、前回使った道具を復元する。
 func set_mode(id: String) -> void:
+	if mode == "height" and id != mode: paint_input.reset(self)
 	var index := EditorModes.index_of(id)
 	if index < 0:
 		return
@@ -1844,6 +1901,7 @@ func _select_tool(i: int) -> void:
 	for k in _tool_buttons.size():
 		_tool_buttons[k].set_pressed_no_signal(k == i)
 	_build_tool_options()
+	_height_ui.place_swatches(script_name)
 
 
 # 道具の切替や設定の変更に合わせて、上の帯と右の区画を作り直す。
@@ -2235,15 +2293,28 @@ func _help() -> void:
 	var box := VBoxContainer.new()
 	scroll.add_child(box)
 	dialog.add_child(scroll)
-	for t in tools:
-		box.add_child(make_label("%s（%s）" % [t.title,OS.get_keycode_string(t.key)]))
-		box.add_child(make_note(t.hint))
-	if mode == "height":
-		box.add_child(make_label("高さモードの操作"))
-		box.add_child(make_note("O スポイト・Shift+M 定規・Alt+O 物の道具・1 等倍・Alt+1 地形モード・+ / - 拡大縮小・Shift+J 中央・Ctrl+Shift+J 全体表示・Tab 左右のパネル。Ctrl+1〜9 最近の地図・Ctrl+W 閉じる・Ctrl+Shift+W すべて閉じる・Ctrl+E ゲーム用の書き出し（準備中）。"))
 	box.add_child(make_label("共通の操作"))
-	box.add_child(make_note("Alt＋左クリックで地形・高さ・形の下の高さ・物の種類を採る。U を押しながら地図を左ドラッグすると、ものさしで距離と段差を測れる。"))
-	box.add_child(make_note("Ctrl+Tab 次の地図・Ctrl+Shift+Tab 前の地図・Ctrl+N 新規・Ctrl+O 開く・Ctrl+S 保存・Ctrl+Shift+S 名前を付けて保存・Ctrl+Z 元に戻す・Ctrl+Y / Ctrl+Shift+Z やり直し。1〜6 モード切替・F2 真上／斜め・中ドラッグ / WASD 移動・ホイール 拡大縮小・[ ] ブラシ・G マス目・Q 物の向き・Space 再生。貼付中は R 回転・F 左右・V 上下・右クリック / Esc 中止。Esc 選択解除・Delete 物を削除・F1 操作一覧。"))
+	box.add_child(make_note("Ctrl+Tab 次の地図・Ctrl+Shift+Tab 前の地図・Ctrl+N 新規・Ctrl+O 開く・Ctrl+S 保存・Ctrl+Shift+S 名前を付けて保存・Ctrl+Z 元に戻す・Ctrl+Y / Ctrl+Shift+Z やり直し・F2 真上／斜め・中ドラッグ 移動・[ ] ブラシ・F1 操作一覧。貼付中は R 回転・H / F 左右反転・V 上下反転・右クリック / Esc 中止。"))
+	if mode == "height":
+		var catalog := preload("height_workbench_catalog.gd")
+		box.add_child(make_label("高さモードの操作"))
+		box.add_child(make_note("矢印 移動（Shift で速く）・ホイール 上下・Shift+ホイール 左右・Ctrl+ホイール 拡大縮小・+ / - 拡大縮小・1 等倍・` 前の倍率・Shift+J 中央・Ctrl+Shift+J 全体表示・Tab 左右のパネル・F11 全画面・/ コマンドの検索。"))
+		box.add_child(make_note("Ctrl+1〜9 最近の地図・Ctrl+W 閉じる・Ctrl+Shift+W すべて閉じる・Ctrl+E ゲーム用の書き出し（準備中）。Ctrl+C / X / V コピー・切り取り・貼り付け・Ctrl+Alt+V 同じ位置に貼り付け・Delete 選択範囲を高さ0にする・Ctrl+, 描画の高さで塗る・Ctrl+. 背景の高さで塗る。"))
+		box.add_child(make_note("X 描画と背景を交換・D 初期化・Shift+クリック 直線・Ctrl+Shift+クリック 15度刻み・Ctrl+クリック 高さを採る。Ctrl+A すべて選択・Ctrl+Shift+A 解除・Ctrl+I 反転・Ctrl+T 選択の表示・Shift+Q クイックマスク（準備中）。"))
+		box.add_child(make_label("道具のキー"))
+		for code in catalog.TOOL_KEYS:
+			box.add_child(make_note(OS.get_keycode_string(code) + "　" + catalog.NAMES[catalog.TOOL_KEYS[code]]))
+		box.add_child(make_label("高さモードで移したキー"))
+		box.add_child(make_note("地形モード 1 → Alt+1・マス目 G → Alt+G・断面の指定 I → Alt+I・断面の向きを切り替えて指定 Shift+I → Alt+Shift+I・一時ものさし U → Alt+U・選んだ物を消す Delete → Alt+Delete・画面移動 WASD → 矢印・倍率 ホイール → Ctrl+ホイール。"))
+		for code in catalog.MOVED_TOOLS:
+			var tool = tools[_tool_numbers[catalog.MOVED_TOOLS[code]]]
+			var old_key := OS.get_keycode_string(code)
+			box.add_child(make_note("%s　%s → Alt+%s" % [tool.title, old_key, old_key]))
+	else:
+		for t in tools:
+			box.add_child(make_label("%s（%s）" % [t.title,OS.get_keycode_string(t.key)]))
+			box.add_child(make_note(t.hint))
+		box.add_child(make_note("Alt＋左クリックで地形・高さ・形の下の高さ・物の種類を採る。U を押しながら地図を左ドラッグすると、ものさしで距離と段差を測れる。1〜6 モード切替・WASD 移動・ホイール 拡大縮小・G マス目・Q 物の向き・Space 再生・Esc 選択解除・Delete 物を削除。"))
 	dialog.confirmed.connect(dialog.queue_free)
 	dialog.canceled.connect(dialog.queue_free)
 	_ui.add_child(dialog)

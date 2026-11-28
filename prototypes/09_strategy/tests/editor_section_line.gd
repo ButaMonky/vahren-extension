@@ -124,8 +124,9 @@ func click(pos: Vector2) -> void:
 func key(code: Key, shift := false, ctrl := false, character := 0) -> void:
 	for down in [true, false]:
 		var event := InputEventKey.new()
-		event.keycode = code
-		event.physical_keycode = code
+		event.alt_pressed = bool(code & KEY_MASK_ALT)
+		event.keycode = code & ~KEY_MASK_ALT
+		event.physical_keycode = event.keycode
 		event.unicode = character
 		event.pressed = down
 		event.shift_pressed = shift
@@ -172,9 +173,9 @@ func labels(a: Vector2i, b: Vector2i) -> void:
 func test_rows() -> void:
 	await click(button_with("横の列").get_global_rect().get_center())
 	await point(pixel(Vector2i(7, 5)))
-	await key(KEY_I)
+	await key(KEY_MASK_ALT | KEY_I)
 	var expected := expected_axis(5, false)
-	check("Iでマウス下を通る横の列", section.cells(), expected)
+	check("Alt+Iでマウス下を通る横の列", section.cells(), expected)
 	await point(pixel(Vector2i(10, 8)))
 	check("別のマスを指しても列を保持", [ed._hover, section.cells()], [Vector2i(10, 8), expected])
 	var plot: Vector2 = section.get_global_transform_with_canvas() * section.point_of(7, 8)
@@ -183,19 +184,19 @@ func test_rows() -> void:
 	labels(Vector2i(0, 5), Vector2i(23, 5))
 	await test_row_band(plot)
 	await point(pixel(Vector2i(11, 9)))
-	await key(KEY_I, true)
-	check("Shift+Iで縦の列に切り替わる", section.line_mode, "column")
-	await key(KEY_I)
-	check("Iでマウス下を通る縦の列", section.cells(), expected_axis(11, true))
+	await key(KEY_MASK_ALT | KEY_I, true)
+	check("Alt+Shift+Iで縦の列に切り替わる", section.line_mode, "column")
+	await key(KEY_MASK_ALT | KEY_I)
+	check("Alt+Iでマウス下を通る縦の列", section.cells(), expected_axis(11, true))
 	await key(KEY_PAGEUP)
 	check("PageUpで縦の列を一つ戻す", section.cells(), expected_axis(10, true))
 	await key(KEY_PAGEDOWN)
 	check("PageDownで縦の列を一つ進める", section.cells(), expected_axis(11, true))
-	await key(KEY_I, true)
-	check("Shift+Iでもう一度横の列になる", section.line_mode, "row")
+	await key(KEY_MASK_ALT | KEY_I, true)
+	check("Alt+Shift+Iでもう一度横の列になる", section.line_mode, "row")
 	# I は押した時の実マウス位置を読むため、ボタンの確認に使う9行目を改めて指す。
 	await point(pixel(Vector2i(11, 9)))
-	await key(KEY_I)
+	await key(KEY_MASK_ALT | KEY_I)
 	var prev: Button = section.find_child("PreviousSection", true, false)
 	var next: Button = section.find_child("NextSection", true, false)
 	await click(prev.get_global_rect().get_center())
