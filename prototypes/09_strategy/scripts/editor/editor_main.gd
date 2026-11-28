@@ -104,6 +104,7 @@ var selection_ui := preload("height_selection_ui.gd").new()
 var selection_outline := preload("selection_outline.gd").new()
 var _selection_capture := false
 var last_height_filter := {}
+var transform_tools := preload("transform_tools.gd").new()
 var layer_ops := preload("layer_ops.gd").new()
 var layer_stack := preload("layer_stack.gd").new()
 var paint_input := preload("height_paint_input.gd").new()
@@ -231,6 +232,7 @@ class BrushOverlay extends Node2D:
 			e.selection_outline.draw(self, e, mask)
 			if e.mode == "height": e.selection_ui.draw_handles(self, e)
 		if e.mode == "height":
+			if e._height_ui.selected_id in e.transform_tools.IDS: e.transform_tools.draw(self,e)
 			e.paint_input.draw_guide(self, e)
 			e.paint_input.extra.draw_preview(self,e)
 			if e._height_ui.selected_id in ["fill","gradient"]: return
@@ -456,6 +458,7 @@ func _add_tab(model: Dictionary, path: String) -> int:
 
 # 塗り・断面・台本の一時状態は、元の地図がまだ表示されている間に終了する。
 func _finish_map_input() -> void:
+	transform_tools.cancel(self)
 	if layer_ops.dragging: layer_ops.finish_drag(self)
 	_selection_capture = false
 	selection_ui.reset(self)
@@ -782,6 +785,7 @@ func _save_current() -> void:
 
 # レイヤーと台本を含む作業ファイルを保存し、このタブの未保存の印を消す。
 func _save(path: String) -> bool:
+	transform_tools.cancel(self)
 	var other := _find_path(path)
 	if other >= 0 and other != doc_i:
 		_message("ほかのタブで開いています：%s" % path)
@@ -807,6 +811,7 @@ func _save(path: String) -> bool:
 
 # 重ねた地図を従来の形式で書き出す。作業ファイルの未保存の印は保つ。
 func _export_map(path: String) -> bool:
+	transform_tools.cancel(self)
 	if files.is_work_path(path) or (not docs[doc_i].work_path.is_empty() and _find_path(path) == doc_i):
 		_message("ゲーム用の地図には作業ファイルと別の名前を指定してください")
 		return false
@@ -1339,6 +1344,7 @@ func end_edit(label := "") -> void:
 
 # 元に戻す（塗っている途中は何もしない）
 func undo() -> void:
+	transform_tools.cancel(self)
 	if not _painting:
 		_section.finish_drag()
 		history.undo()
@@ -1346,6 +1352,7 @@ func undo() -> void:
 
 # やり直す（塗っている途中は何もしない）
 func redo() -> void:
+	transform_tools.cancel(self)
 	if not _painting:
 		_section.finish_drag()
 		history.redo()
@@ -1960,6 +1967,9 @@ func _input(event: InputEvent) -> void:
 		return
 	if split_view.enabled and event is InputEventMouse:
 		split_view.activate_at(event.position)
+	if transform_tools.dragging and event is InputEventMouse and transform_tools.on_canvas(self,event):
+		get_viewport().set_input_as_handled()
+		return
 	if layer_ops.dragging and event is InputEventMouse:
 		if layer_ops.pointer(self,event,_selection_drag_cell(event.position)):
 			get_viewport().set_input_as_handled()
@@ -2058,6 +2068,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		var focus := get_viewport().gui_get_focus_owner()
 		if focus is LineEdit or focus is TextEdit:
 			return
+		if mode=="height" and transform_tools.active and transform_tools.on_canvas(self,k):
+			get_viewport().set_input_as_handled()
+			return
 		if mode=="height" and k.ctrl_pressed and not k.alt_pressed and k.keycode==KEY_F and not last_height_filter.is_empty():
 			if last_height_filter.name=="ノイズで描く": preload("height_noise.gd").show_noise(self,last_height_filter.options,not k.shift_pressed)
 			else: preload("height_adjust.gd").open(self,last_height_filter.name,last_height_filter.options,not k.shift_pressed)
@@ -2151,6 +2164,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if mode == "height" and not selection.pasting and not _pick_symmetry_center and not _section._picking:
 			var cell := ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
+			if not paint_input.space and transform_tools.on_canvas(self,mb):
+				get_viewport().set_input_as_handled()
+				return
 			if not paint_input.space and selection_ui.button(self, mb, cell):
 				_selection_capture = mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT
 				get_viewport().set_input_as_handled()
@@ -2396,6 +2412,7 @@ func set_brush_diameter(value: int) -> void:
 func set_mode(id: String) -> void:
 	if _empty_workspace != null and _empty_workspace.visible: return
 	if mode == "height" and id != mode:
+		transform_tools.cancel(self)
 		_selection_capture = false
 		selection_ui.reset(self)
 		paint_input.reset(self)

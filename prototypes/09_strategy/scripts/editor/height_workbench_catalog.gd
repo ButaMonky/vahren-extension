@@ -6,7 +6,7 @@ const GROUPS := [
 	["rect", "ellipse"], ["free", "scissors"], ["fuzzy", "by_color"],
 	["brush", "pencil", "airbrush", "ink"], ["eraser"], ["fill", "gradient"],
 	["stamp", "heal"], ["blur", "smudge", "dodge"], ["move", "crop"],
-	["rotate", "scale", "shear", "flip"], ["path"], ["pick", "ruler", "zoom"],
+	["unified", "rotate", "scale", "shear", "flip", "perspective", "transform3d", "handles"], ["path"], ["pick", "ruler", "zoom"],
 	["ramp", "terrace", "fix"], ["shape"],
 ]
 
@@ -16,7 +16,7 @@ const NAMES := {
 	"airbrush":"エアブラシ", "ink":"インク", "eraser":"消しゴム", "fill":"塗りつぶし",
 	"gradient":"グラデーション", "stamp":"スタンプ", "heal":"修復ブラシ", "blur":"ぼかし/シャープ",
 	"smudge":"にじみ", "dodge":"覆い焼き/焼き込み", "move":"移動", "crop":"地図の範囲の切り抜き",
-	"rotate":"回転", "scale":"拡大縮小", "shear":"傾け", "flip":"反転", "path":"パス",
+	"unified":"統合変形", "perspective":"遠近法", "transform3d":"3D変形", "handles":"ハンドル変形", "rotate":"回転", "scale":"拡大縮小", "shear":"傾け", "flip":"反転", "path":"パス",
 	"pick":"スポイト", "ruler":"定規", "zoom":"ズーム", "ramp":"坂", "terrace":"段々",
 	"fix":"段差をなおす", "shape":"形を作る", "mask":"守り",
 }
@@ -78,6 +78,7 @@ const TOOL_KEYS := {
 	KEY_P: "brush", KEY_MASK_SHIFT | KEY_E: "eraser", KEY_A: "airbrush", KEY_K: "ink",
 	KEY_C: "stamp", KEY_H: "heal", KEY_MASK_SHIFT | KEY_U: "blur", KEY_S: "smudge",
 	KEY_MASK_SHIFT | KEY_D: "dodge", KEY_M: "move", KEY_MASK_SHIFT | KEY_C: "crop",
+	KEY_MASK_SHIFT | KEY_T: "unified", KEY_MASK_SHIFT | KEY_P: "perspective", KEY_MASK_SHIFT | KEY_W: "transform3d", KEY_MASK_SHIFT | KEY_L: "handles",
 	KEY_MASK_SHIFT | KEY_R: "rotate", KEY_MASK_SHIFT | KEY_S: "scale", KEY_MASK_SHIFT | KEY_H: "shear",
 	KEY_MASK_SHIFT | KEY_F: "flip", KEY_B: "path", KEY_O: "pick", KEY_MASK_SHIFT | KEY_M: "ruler", KEY_Z: "zoom",
 }

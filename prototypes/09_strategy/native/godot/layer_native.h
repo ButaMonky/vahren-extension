@@ -14,6 +14,8 @@ class LayerNative : public RefCounted {
 protected:
 	static void _bind_methods();
 public:
+	PackedVector2Array project_handles(const PackedVector2Array &source,const PackedVector2Array &target,const PackedVector2Array &points) const;
+	Dictionary warp_layer(const Dictionary &layer, const PackedVector2Array &corners, Rect2i bounds, int method) const;
 	PackedFloat32Array noise_field(Rect2i rect,const Dictionary &settings) const;
 	Dictionary compose_rect(const Array &layers, Rect2i rect, int sea) const;
 	Dictionary compose_into(const Array &layers, Rect2i rect, int sea, Vector2i map_size,

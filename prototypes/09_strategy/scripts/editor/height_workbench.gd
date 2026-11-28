@@ -418,7 +418,7 @@ func select_tool(id: String) -> void:
 		if editor._painting: editor._end_stroke()
 		editor.set_bottom_panel(null)
 		_show_tool(id)
-		if id not in ["pick", "ruler","move"] and id not in PaintInput.TARGET_TOOLS:
+		if id not in editor.transform_tools.IDS and id not in ["pick", "ruler","move"] and id not in PaintInput.TARGET_TOOLS:
 			_unavailable(Catalog.NAMES[id])
 
 
@@ -447,6 +447,7 @@ func is_preview() -> bool:
 # 選択状態と設定欄をまとめて切り替える。
 func _show_tool(id: String) -> void:
 	if selected_id != id:
+		editor.transform_tools.cancel(editor)
 		editor.selection_ui.reset(editor)
 	if id not in Catalog.ACTIVE_SELECTION: gimp_selection_active = false
 	selected_id = id
@@ -463,6 +464,7 @@ func _show_tool(id: String) -> void:
 	if id in Catalog.SELECTION: _selection_options(id)
 	elif id in PaintInput.EXTRA_TOOLS: _extra_tool_options()
 	elif id in PaintInput.NATIVE_TOOLS: _paint_options()
+	elif id in editor.transform_tools.IDS: editor.transform_tools.options(editor,_preview)
 	elif id == "move":
 		var picker := OptionButton.new()
 		for title in ["押した所のレイヤーをつかむ","選んでいるレイヤーを動かす","選択範囲を動かす"]: picker.add_item(title)
