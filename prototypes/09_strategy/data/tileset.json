@@ -903,6 +903,10 @@
   {
    "id": "blight_10",
    "image": "res://assets/terrain_library/blight_10.png"
+  },
+  {
+   "id": "unset",
+   "image": "res://assets/tiles_iso/unset.png"
   }
  ],
  "terrain_layer": {

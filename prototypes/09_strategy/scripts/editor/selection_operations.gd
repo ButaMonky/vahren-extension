@@ -19,9 +19,14 @@ static func transform(source: EditorSelectionMask, action: String, radius: int =
 		"grow", "shrink":
 			result = _disk(source, reach, action == "grow")
 		"border":
-			var inside := _disk(source, reach, false)
+			# 幅を内外に分ける。奇数幅の余った1マスは内側に取る。
+			var width := maxi(radius, 0)
+			var outer_width := mini(width >> 1, extent)
+			var inner_width := mini((width >> 1) + (width % 2), extent)
+			result = _disk(source, outer_width, true)
+			var inner := _disk(source, inner_width, false)
 			for i in result.values.size():
-				result.values[i] -= inside.values[i]
+				result.values[i] -= inner.values[i]
 			if soft and reach > 0: result.feather(maxf(1.0, reach * 0.5))
 		"remove_holes": _fill_holes(result)
 		"round":

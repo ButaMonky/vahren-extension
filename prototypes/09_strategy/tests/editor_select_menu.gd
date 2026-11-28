@@ -159,19 +159,24 @@ func morphology_items() -> void:
 	check("小数の一点を拡大すると半径3の円盤の内側だけ0.75",good)
 	await reversible("選択範囲の拡大",initial)
 	source = box_mask()
-	initial = start_case(source)
-	await amount("縁取り選択",2)
-	good = true
-	for y in ed.map.height:
-		for x in ed.map.width:
-			var c := Vector2i(x,y)
-			var stripe := BOX.has_point(c) and not BOX.grow(-2).has_point(c)
-			good = good and ed.selection_mask.value(c) == (1.0 if stripe else 0.0)
-	check("硬い縁取りは内側幅2の帯だけを残す",good)
-	await reversible("縁取り選択（ぼかしなし）",initial)
+	# 直線部分では内側が切り上げ、外側が切り捨て。角は円盤までの距離で判定する。
+	for width: int in [1, 2, 3, 4, 5]:
+		initial = start_case(source)
+		await amount("縁取り選択",width)
+		good = true
+		var outer_width := floori(width / 2.0)
+		var inner_width := ceili(width / 2.0)
+		for y in ed.map.height:
+			for x in ed.map.width:
+				var c := Vector2i(x,y)
+				var nearest := c.clamp(BOX.position, BOX.end - Vector2i.ONE)
+				var stripe := c.distance_squared_to(nearest) <= outer_width * outer_width and not BOX.grow(-inner_width).has_point(c)
+				good = good and ed.selection_mask.value(c) == (1.0 if stripe else 0.0)
+		check("幅%dの縁は内側%dマス・外側%dマス" % [width,inner_width,outer_width],good)
+		await reversible("縁取り選択（幅%d）" % width,initial)
 	initial = start_case(source)
 	await amount("縁取り選択",2,true)
-	var outside: float = ed.selection_mask.value(Vector2i(7,11))
+	var outside: float = ed.selection_mask.value(Vector2i(6,11))
 	var edge: float = ed.selection_mask.value(Vector2i(8,11))
 	check("柔らかい縁取りは帯の境界に小数があり中央・遠い外側は空", outside > 0 and outside < edge and edge < 1 and ed.selection_mask.value(Vector2i(14,11)) < 0.05 and ed.selection_mask.value(Vector2i(3,11)) < 0.01)
 	await reversible("縁取り選択（ぼかし付き）",initial)

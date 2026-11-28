@@ -248,11 +248,22 @@ func commands_and_tabs() -> void:
 	var weight := Mask.new(Vector2i(ed.map.width,ed.map.height))
 	for y in range(6,15):
 		for x in range(9,20): weight.set_value(Vector2i(x,y),0.5)
+	# ちょうど50%の面の隣に、しきい値をわずかに下回る面を作る。
+	for y in range(6,15): weight.set_value(Vector2i(8,y),0.499)
 	ed.apply_selection(weight,"表示用の範囲")
 	await key(KEY_P)
 	await settle()
 	var region := Rect2i(Vector2i(pos_at(Vector2i(8,5))),Vector2i(pos_at(Vector2i(21,16))-pos_at(Vector2i(8,5))))
 	var shown_image := await sample_region(region)
+	var edges: Array[Vector2i] = ed.selection_outline._edges
+	var half_edge := false
+	var weak_edge := false
+	for i in range(0,edges.size(),2):
+		var left: Vector2i = edges[i].min(edges[i+1])
+		var right: Vector2i = edges[i].max(edges[i+1])
+		if left == Vector2i(9,10) and right == Vector2i(9,11): half_edge = true
+		if left == Vector2i(8,10) and right == Vector2i(8,11): weak_edge = true
+	check("点線は50%の境界にあり、49.9%の外端にはない",half_edge and not weak_edge)
 	await create_timer(0.21).timeout
 	var animated := await sample_region(region)
 	check("同じ形の点線が時間とともに移動する",shown_image.get_data() != animated.get_data())
@@ -260,6 +271,8 @@ func commands_and_tabs() -> void:
 	var hidden := await sample_region(region)
 	var inside := Vector2i(pos_at(Vector2i(14,10)))-region.position
 	check("半分選んだマスの薄い色が表示切替で消える",hidden.get_pixelv(inside) != shown_image.get_pixelv(inside))
+	var weak := Vector2i(pos_at(Vector2i(8,10))) - region.position
+	check("点線より外の49.9%のマスにも薄い色が付く",hidden.get_pixelv(weak) != shown_image.get_pixelv(weak))
 	await key(KEY_T,true)
 
 func sample_region(rect: Rect2i) -> Image:

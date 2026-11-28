@@ -75,6 +75,9 @@ var clipboard := preload("clipboard.gd").new()
 var docs: Array[MapDoc] = []
 var doc_i := -1
 var _map_tabs: TabBar
+const EmptyWorkspace := preload("empty_workspace.gd")
+var _empty_workspace: EmptyWorkspace
+var _minimap_before_close := true
 var _close_dialog: ConfirmationDialog
 var _closing_doc: MapDoc
 var _close_targets: Array[MapDoc] = []
@@ -338,6 +341,7 @@ func new_tab(w: int, h: int) -> int:
 # 編集中のタブをしまい、新しい地図の履歴と表示位置を初期化する。
 func _add_tab(model: Dictionary, path: String) -> int:
 	_store_active_doc()
+	var reopening := _empty_workspace.visible
 	var doc := MapDoc.new()
 	docs.append(doc)
 	doc_i = docs.size() - 1
@@ -349,6 +353,15 @@ func _add_tab(model: Dictionary, path: String) -> int:
 	gimmick_docs = []
 	_original_docs = {}
 	_open_dict(model)
+	if reopening:
+		_empty_workspace.hide()
+		var layout := _map_tabs.get_parent() as Control
+		layout.process_mode = Node.PROCESS_MODE_INHERIT
+		layout.show()
+		_overlay.show()
+		top_view.visible = view_mode == "top"
+		minimap.set_process(true)
+		minimap.visible = _minimap_before_close
 	doc.restore_selection(self)
 	doc.capture(self)
 	_show_active_doc()
@@ -398,16 +411,16 @@ func _show_active_doc() -> void:
 	for doc in docs:
 		_map_tabs.add_tab(doc.title())
 	_map_tabs.current_tab = doc_i
-	_map_tabs.tab_close_display_policy = TabBar.CLOSE_BUTTON_SHOW_ALWAYS if docs.size() > 1 else TabBar.CLOSE_BUTTON_SHOW_NEVER
+	_map_tabs.tab_close_display_policy = TabBar.CLOSE_BUTTON_SHOW_ALWAYS
 	_map_tabs.set_block_signals(false)
 	_update_history_buttons()
 	_update_title()
 	_select_tool(tool_i)
 
 
-# 未保存の地図は確認を挟む。メニューから最後の一枚を閉じたら空の地図を開く。
+# 未保存の地図は確認を挟む。最後の一枚はファイルの操作だけできる空の画面へ戻す。
 func close_tab(i: int, force := false) -> bool:
-	if i < 0 or i >= docs.size() or (docs.size() == 1 and not _close_targets.has(docs[i])):
+	if i < 0 or i >= docs.size():
 		return false
 	var doc := docs[i]
 	if i == doc_i:
@@ -419,17 +432,65 @@ func close_tab(i: int, force := false) -> bool:
 	if _closing_doc == doc:
 		_dismiss_close()
 	if docs.size() == 1:
-		new_tab(64, 48)
-	if i == doc_i:
-		switch_tab(i + 1 if i + 1 < docs.size() else i - 1)
-	var active := docs[doc_i]
-	docs.remove_at(i)
-	doc_i = docs.find(active)
-	_show_active_doc()
+		docs.remove_at(i)
+		_show_empty_workspace()
+	else:
+		if i == doc_i:
+			switch_tab(i + 1 if i + 1 < docs.size() else i - 1)
+		var active := docs[doc_i]
+		docs.remove_at(i)
+		doc_i = docs.find(active)
+		_show_active_doc()
 	if _close_targets.has(doc):
 		_close_targets.erase(doc)
 		_close_next.call_deferred()
 	return true
+
+
+# 地図・描画・履歴の参照を外し、閉じた地図に道具やパネルから触れない状態にする。
+func _show_empty_workspace() -> void:
+	doc_i = -1
+	current_path = ""
+	dirty = false
+	_map_tabs.clear_tabs()
+	_hover = Vector2i(-1,-1)
+	_notice = ""
+	_notice_until = 0
+	history = preload("history.gd").new()
+	selection_mask = preload("selection_mask.gd").new()
+	selection_tool().reset_selection()
+	mask.clear()
+	display.clear()
+	gimmick_docs.clear()
+	_original_docs.clear()
+	# 開いたままの寸法・データなどの窓から、閉じた地図を変更できないようにする。
+	for window: Window in _ui.find_children("*", "Window", false, false):
+		window.hide()
+		window.queue_free()
+	data_window = null
+	_map_panel = null
+	var layout := _map_tabs.get_parent() as Control
+	layout.hide()
+	layout.process_mode = Node.PROCESS_MODE_DISABLED
+	_minimap_before_close = minimap.visible
+	minimap.set_process(false)
+	minimap.hide()
+	minimap.view = null
+	top_view.hide()
+	_overlay.hide()
+	# 次の地図は初回と同じ未設定の描画部品から組み立てる。
+	var old_view = view
+	view = BattleView.new()
+	view.show_grid = old_view.show_grid
+	view.show_zones = old_view.show_zones
+	remove_child(old_view)
+	old_view.queue_free()
+	add_child(view)
+	view.hide()
+	map = null
+	sim = null
+	_empty_workspace.note.text = EmptyWorkspace.INITIAL_NOTE
+	_empty_workspace.show()
 
 
 # メニューを押した時点の地図だけを順に閉じる。確認で取り消したら残りを保つ。
@@ -1563,6 +1624,7 @@ func ground_cell_at(point: Vector2) -> Vector2i:
 
 # ---------- 毎フレーム ----------
 func _process(delta: float) -> void:
+	if map == null: return
 	var pan := Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
 		float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
 	if mode != "height" and not Input.is_key_pressed(KEY_CTRL):
@@ -1671,6 +1733,7 @@ func _selection_drag_cell(position_on_screen: Vector2) -> Vector2i:
 
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
+	if map == null: return
 	if mode == "height":
 		if _selection_capture and event is InputEventMouseMotion:
 			var cell := _selection_drag_cell(event.position)
@@ -1744,6 +1807,14 @@ func _tab_shortcut(event: InputEvent) -> bool:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if map == null:
+		if event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and not (event.alt_pressed or event.shift_pressed or event.meta_pressed):
+			match event.keycode:
+				KEY_N: _ask_new()
+				KEY_O: _ask_open()
+				_: return
+			get_viewport().set_input_as_handled()
+		return
 	if _tab_shortcut(event):
 		return
 	if paint_input.drawing and event is InputEventKey: return
@@ -1952,6 +2023,7 @@ func _set_brush(v: int) -> void:
 
 # モードの道具を仕様の順に並べ、前回使った道具を復元する。
 func set_mode(id: String) -> void:
+	if _empty_workspace != null and _empty_workspace.visible: return
 	if mode == "height" and id != mode:
 		_selection_capture = false
 		selection_ui.reset(self)
@@ -1987,6 +2059,7 @@ func _on_mode_tab(index: int) -> void:
 
 # どのモードからでも従来の道具番号で選べるようにする。
 func _select_tool(i: int) -> void:
+	if _empty_workspace != null and _empty_workspace.visible: return
 	_click_before.clear()
 	_pick_symmetry_center = false
 	var script_name: String = tools[i].get_script().resource_path.get_file().get_basename()
@@ -2144,6 +2217,10 @@ func _build_ui() -> void:
 	layout.add_child(bottom)
 	_status = Label.new()
 	bottom.add_child(_status)
+	_empty_workspace = EmptyWorkspace.new()
+	_ui.add_child(_empty_workspace)
+	_empty_workspace.setup(self)
+	_empty_workspace.hide()
 	set_mode(mode)
 
 
@@ -2265,6 +2342,8 @@ func _message(s: String) -> void:
 	_notice = s
 	_notice_until = Time.get_ticks_msec() + 4000
 	print(s)
+	if _empty_workspace != null and _empty_workspace.visible:
+		_empty_workspace.note.text = s
 	if _title != null:
 		_title.text = "　" + s
 
@@ -2296,6 +2375,7 @@ func open_data_window(tab := -1) -> void:
 
 # 高さモードのメニューとショートカットを同じ操作に結び付ける。
 func height_command(action: String, value = null) -> void:
+	if map == null and action not in ["new", "open", "recent", "backup"]: return
 	preload("height_commands.gd").run(self, action, value)
 
 

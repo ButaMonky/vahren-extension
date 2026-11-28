@@ -6,6 +6,8 @@ var current := "grass":
 		current = value
 		if editor != null and "_height_ui" in editor:
 			editor._height_ui.refresh_paint_values()
+var erasing := false
+var _eraser: CheckButton
 var _buttons := {}
 var _categories: OptionButton
 var _grid: GridContainer
@@ -17,6 +19,26 @@ func _init() -> void:
 	title = "地形を塗る"
 	hint = "[左ドラッグ] 塗る　[右クリック] その場所の地形を拾う"
 	key = KEY_T
+
+
+# 地形の消しゴムは、同じブラシや図形で背景の地形を書き戻す。
+func build_quick(bar: HBoxContainer) -> void:
+	_eraser = CheckButton.new()
+	_eraser.name = "TerrainEraser"
+	_eraser.text = "消しゴム"
+	_eraser.tooltip_text = "背景の地形に戻す（Shift+E）"
+	_eraser.button_pressed = erasing
+	_eraser.toggled.connect(func(on: bool) -> void: erasing = on)
+	bar.add_child(_eraser)
+
+
+# 地形を塗る道具でのみ消しゴムを切り替える。
+func handle_key(event: InputEventKey) -> bool:
+	if event.keycode != KEY_E or not event.shift_pressed or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+		return false
+	erasing = not erasing
+	if is_instance_valid(_eraser): _eraser.set_pressed_no_signal(erasing)
+	return true
 
 
 # 形の選択には、図形道具に共通の設定を使う。
@@ -87,8 +109,9 @@ func _show_category(index: int) -> void:
 
 # 選択した地形の台本を下書きし、検査を通ったときだけ履歴に加える。
 func apply(cells: Array[Vector2i]) -> void:
+	var terrain: String = editor._height_ui.background_terrain if erasing else current
 	for c in editor.symmetry_cells(cells):
-		editor.set_cell(c, current, -1, -1)
+		editor.set_cell(c, terrain, -1, -1)
 
 
 # 地形を採る二通りの操作で、同じ分類と地形をパレットに表示する。

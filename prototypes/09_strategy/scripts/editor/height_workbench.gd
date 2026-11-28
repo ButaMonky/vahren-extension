@@ -13,7 +13,7 @@ var foreground_height: int:
 	get:
 		if editor == null: return SEA_HEIGHT + 16
 		return editor.tools[editor._tool_numbers.tool_height]._flat_h
-var background_terrain := "grass"
+var background_terrain := "unset"
 const PaintSwatches := preload("paint_swatches.gd")
 var _swatches: PaintSwatches
 var settings := preload("editor_settings.gd").new()
@@ -554,11 +554,11 @@ func swap_paint_values() -> void:
 		set_paint_height(fg, true)
 
 
-# 高さは海面＋16と海面へ、地形はもとの草地へ戻す。
+# 高さは海面＋16と海面へ、地形は描画を草地・背景を未設定へ戻す。
 func reset_paint_values() -> void:
 	if editor.mode == "terrain":
 		set_paint_terrain("grass")
-		set_paint_terrain("grass", true)
+		set_paint_terrain("unset", true)
 	else:
 		set_paint_height(sea_level() + 16)
 		set_paint_height(sea_level(), true)

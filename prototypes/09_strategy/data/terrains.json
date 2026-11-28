@@ -191,5 +191,6 @@
  "blight_07": {"name": "胞子に覆われた地面", "color": "#754769", "move_cost": 10, "passable": true, "category": "毒・腐敗・生体地形"},
  "blight_08": {"name": "骨片の堆積地", "color": "#6a5356", "move_cost": 10, "passable": true, "category": "毒・腐敗・生体地形"},
  "blight_09": {"name": "脈動する肉の床", "color": "#98384c", "move_cost": 10, "passable": true, "category": "毒・腐敗・生体地形"},
- "blight_10": {"name": "甲殻に覆われた生体床", "color": "#7b4a65", "move_cost": 10, "passable": true, "category": "毒・腐敗・生体地形"}
+ "blight_10": {"name": "甲殻に覆われた生体床", "color": "#7b4a65", "move_cost": 10, "passable": true, "category": "毒・腐敗・生体地形"},
+ "unset": {"name": "未設定", "color": "#929292", "move_cost": 10, "passable": true}
 }
