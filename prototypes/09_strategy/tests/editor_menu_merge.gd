@@ -300,7 +300,7 @@ func buttons(parent: Node, caption: String) -> Array[Button]:
 # 各窓の内容、従来の上の帯、試験戦闘の呼び先も確認する。
 func test_windows() -> void:
 	await choose("編集", "履歴")
-	check("履歴を選ぶと未実装を通知", ed._notice.contains("まだ"))
+	check("履歴を選ぶと操作一覧を開く",ed._height_ui.dock_tabs.current_tab==3 and ed._height_ui.history_panel.list.item_count>0)
 	await choose("編集", "キー操作の一覧")
 	await close_dialog(dialog("操作の一覧"))
 	await choose("ヘルプ", "使い方ガイド")

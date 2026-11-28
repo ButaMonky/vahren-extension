@@ -28,6 +28,11 @@ func work_text() -> String:
 	if editor.trim_void and area.size!=Vector2i(editor.map.width,editor.map.height):
 		model["editor_layers"]=preload("resize_map.gd").layer_data(editor,area.size,-area.position)
 	else: model["editor_layers"] = editor.layer_stack.export_layers()
+	if editor.doc_i>=0 and not editor.guides.items().is_empty():
+		var guides: Array=editor.guides.items().duplicate(true)
+		if editor.trim_void:
+			for g in guides: g[1]-=area.position[int(g[0])]
+		model.editor_guides=guides
 	return JSON.stringify(model, "", false, true)
 
 # 一時ファイルを書き終えてから差し替え、失敗時は元のファイルを保つ。
