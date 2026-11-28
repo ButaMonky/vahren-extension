@@ -33,8 +33,7 @@ func build() -> void:
 		var next: Dictionary=PRESETS[i].duplicate()
 		next.preset=i
 		next.seed=opts.get("seed",1)
-		finish(false)
-		show_noise(ed,next))
+		choose_preset(next))
 	choice("種類",STYLES,"kind",1)
 	var field:=spin("種","seed",1,0,2147483647)
 	button("さいころ",func(): field.value=randi()&0x7fffffff)
@@ -45,9 +44,14 @@ func build() -> void:
 	spin("ワープの強さ","warp",2,0,16,0.1)
 	spin("最低（基準との差）","low",-16,-255,255)
 	spin("最高（基準との差）","high",32,-255,255)
-	choice("描画モード",ed.layer_ops.MODE_NAMES,"blend",3)
-	spin("不透明度（%）","opacity",100,0,100)
-	choice("かかる先",["新しいレイヤー","選んでいるレイヤー"],"target",0)
+	if not opts.get("creating",false):
+		choice("描画モード",ed.layer_ops.MODE_NAMES,"blend",3)
+		spin("不透明度（%）","opacity",100,0,100)
+		choice("かかる先",["新しいレイヤー","選んでいるレイヤー"],"target",0)
+
+func choose_preset(next:Dictionary) -> void:
+	finish(false)
+	show_noise(ed,next)
 
 func refresh() -> void:
 	queued=false
@@ -62,11 +66,11 @@ func refresh() -> void:
 		generated.clear()
 		return
 	get_ok_button().disabled=false
-	var area:=Rect2i(0,0,ed.map.width,ed.map.height) if new_layer else Rect2i(old.offset,old.size)
+	var area:=Rect2i(Vector2i.ZERO,opts.get("layer_size",Vector2i(ed.map.width,ed.map.height))) if new_layer else Rect2i(old.offset,old.size)
 	var settings:=opts.duplicate()
 	if not settings.has("scale"): settings.scale=48
 	var field: PackedFloat32Array=stack.compositor().noise_field(area,settings)
-	var noise: Dictionary=stack.sheet("ノイズ",area.size)
+	var noise: Dictionary=stack.sheet(opts.get("layer_name","ノイズ"),area.size)
 	noise.offset=area.position
 	noise.mode=stack.modes[int(opts.get("blend",3))]
 	noise.opacity=float(opts.get("opacity",100))/100

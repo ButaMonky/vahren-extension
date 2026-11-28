@@ -68,26 +68,9 @@ func command(ed,title: String) -> void:
 		_: ed._message(title+" はまだ使えません")
 
 func creation_dialog(ed) -> void:
-	var d := ConfirmationDialog.new()
-	d.title = MENU[0]
-	var box := VBoxContainer.new()
-	d.add_child(box)
-	var name_box := LineEdit.new()
-	name_box.text = "レイヤー %d" % ed.layer_stack.layers.size()
-	var mode := OptionButton.new()
-	for item in MODE_NAMES: mode.add_item(item)
-	var fill := OptionButton.new()
-	for item in ["空","基準の高さで埋める","描画の高さで埋める","背景の高さで埋める"]: fill.add_item(item)
-	var opacity: SpinBox = ed._spin(0,100,100)
-	var w: SpinBox = ed._spin(1,4096,ed.map.width)
-	var h: SpinBox = ed._spin(1,4096,ed.map.height)
-	for pair in [["名前",name_box],["モード",mode],["不透明度（%）",opacity],["中身",fill],["幅",w],["高さ",h]]:
-		box.add_child(ed.make_label(pair[0]))
-		box.add_child(pair[1])
-	d.confirmed.connect(func(): create(ed,name_box.text,Vector2i(int(w.value),int(h.value)),fill.selected,mode.selected,opacity.value/100.0))
-	ed.add_child(d)
-	d.visibility_changed.connect(func(): if not d.visible: d.queue_free())
-	d.popup_centered()
+	var dialog=preload("layer_create.gd").new()
+	ed.add_child(dialog)
+	dialog.setup(ed,MENU[0],{},false)
 
 func create(ed,title: String,size: Vector2i,fill: int,mode: int,opacity: float) -> void:
 	var s = ed.layer_stack

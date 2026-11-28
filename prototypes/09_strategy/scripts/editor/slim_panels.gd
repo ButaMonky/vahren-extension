@@ -75,7 +75,8 @@ func _build_popup() -> void:
 	header.add_child(_caption)
 	var pin := Button.new()
 	pin.name = "PinPanel"
-	pin.text = "ピンで固定"
+	pin.text = "◆ 固定する"
+	pin.modulate = Color("#ffd680")
 	pin.tooltip_text = "ふつうのパネルに戻して固定"
 	pin.pressed.connect(_pin)
 	header.add_child(pin)
@@ -208,6 +209,8 @@ func consume_input(event: InputEvent) -> bool:
 		close_popup()
 		return true
 	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
+		var hovered:Control=editor.get_viewport().gui_get_hovered_control()
+		if hovered and (_popup==hovered or _popup.is_ancestor_of(hovered)):return false
 		if _popup.get_global_rect().has_point(event.position): return false
 		close_popup()
 		if editor._map_space.get_global_rect().has_point(event.position):

@@ -39,6 +39,11 @@ func _initialize() -> void:
 func press_layer_button(id: String) -> void:
 	var button: Button = panel.find_child(id, true, false)
 	await tap(button.get_global_rect().get_center())
+	if id=="LayerNew":
+		for window in ed.get_children():
+			if window is ConfirmationDialog and window.visible and window.title=="新しいレイヤーの追加":
+				window.get_ok_button().pressed.emit()
+				await settle()
 
 
 # 一覧の項目について画面上のクリック位置を求める。
