@@ -279,7 +279,7 @@ func _draw_marks() -> void:
 	if not editor._ruler.result.is_empty():
 		editor._ruler.draw(_marks,self)
 	elif editor.map.in_bounds(editor._hover): _draw_brush()
-	if active and editor._section.is_visible_in_tree(): _draw_section()
+	if editor._section.is_visible_in_tree(): _draw_section()
 
 
 # 物の絵と足元は斜め画面と同じ素材を使用。真上では占有範囲の外周を描く。
@@ -383,6 +383,11 @@ func _draw_section() -> void:
 	var section = editor._section
 	var path: Array[Vector2i] = section.cells()
 	var points := PackedVector2Array()
+	if section.band_width>0 and not path.is_empty():
+		for strip in section._bands(path).values():
+			for pair in strip:
+				var cell:Vector2i=pair[0]
+				if _area.has_point(cell):_marks.draw_colored_polygon(_rect_points(Rect2i(cell,Vector2i.ONE)).slice(0,4),Color(section.SECTION_COLOR,.04+.08*float(pair[1])))
 	for c in path: points.append(project_ground(Vector2(c)+Vector2(.5,.5)))
 	if points.size() > 1:
 		_marks.draw_polyline(points,section.SECTION_COLOR,3,true)
