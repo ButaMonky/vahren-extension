@@ -24,57 +24,41 @@ func choice(caption: String,labels: Array,key: String,initial: int) -> OptionBut
 	field.item_selected.connect(func(i): opts[key]=i; schedule())
 	return field
 
+var easy
+var advanced:=CheckButton.new()
+
 func build() -> void:
-	var legacy:Array[Control]=[]
-	var open_parts:=CheckButton.new()
-	open_parts.text="部品を積む"
-	open_parts.button_pressed=not opts.get("parts",[]).is_empty()
-	panel.add_child(open_parts)
-	var scroll:=ScrollContainer.new()
-	scroll.custom_minimum_size=Vector2(420,310)
-	scroll.visible=open_parts.button_pressed
-	panel.add_child(scroll)
-	parts_ui=preload("noise_parts.gd").new()
-	scroll.add_child(parts_ui);parts_ui.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	parts_ui.setup(self)
-	open_parts.toggled.connect(func(v):
-		scroll.visible=v
-		for row in legacy:row.visible=not v
-		size=Vector2i.ZERO
-		if v and parts_ui.parts.is_empty():parts_ui.apply_preset("なだらかな丘")
-		elif not v:opts.erase("parts");schedule()
-		else:opts.parts=parts_ui.parts;queued=true)
-	chart.histogram.clear()
-	chart.changed.connect(schedule)
-	var preset:=OptionButton.new()
-	for text in ["なだらかな丘","山脈","岩場","砂丘"]: preset.add_item(text)
-	panel.add_child(preset)
-	preset.select(opts.get("preset",0))
-	preset.item_selected.connect(func(i):
-		var next: Dictionary=PRESETS[i].duplicate()
-		next.preset=i
-		next.seed=opts.get("seed",1)
-		choose_preset(next))
-	legacy.append(preset)
-	choice("種類",STYLES,"kind",1)
-	legacy.append(panel.get_child(-1))
-	var field:=spin("種","seed",1,0,2147483647)
-	button("さいころ",func(): field.value=randi()&0x7fffffff)
-	field.value_changed.connect(func(_s):if is_instance_valid(parts_ui) and not parts_ui.parts.is_empty():parts_ui.schedule())
-	var first_setting:=panel.get_child_count()
-	spin("大きさ（マス）","scale",48,1,4096)
-	spin("重ねる回数","octaves",3,1,8)
-	spin("細かくなる倍率","lacunarity",2,1,3,0.1)
-	spin("弱くなる割合","persistence",0.5,0,1,0.05)
-	spin("ワープの強さ","warp",2,0,16,0.1)
-	for i in range(first_setting,panel.get_child_count()):legacy.append(panel.get_child(i))
-	for row in legacy:row.visible=not open_parts.button_pressed
-	spin("最低（基準との差）","low",-16,-255,255)
-	spin("最高（基準との差）","high",32,-255,255)
+	var outer:=panel
+	outer.remove_child(chart)
+	advanced.text="くわしく";advanced.tooltip_text="オフ：かんたん　オン：部品を積む"
+	var modes:=HBoxContainer.new();outer.add_child(modes);modes.add_child(ed.make_label("かんたん"));modes.add_child(advanced)
+	var scroll:=ScrollContainer.new();scroll.custom_minimum_size=Vector2(600,440);outer.add_child(scroll)
+	var body:=VBoxContainer.new();body.size_flags_horizontal=Control.SIZE_EXPAND_FILL;scroll.add_child(body)
+	easy=preload("noise_easy.gd").new();body.add_child(easy)
+	var detail:=VBoxContainer.new();body.add_child(detail);detail.hide()
+	panel=detail
+	parts_ui=preload("noise_parts.gd").new();detail.add_child(parts_ui);parts_ui.setup(self)
+	detail.add_child(chart);chart.changed.connect(schedule)
+	spin("最低（基準との差）","low",opts.get("low",0),-255,255).name="NoiseLow"
+	spin("最高（基準との差）","high",opts.get("high",255),-255,255).name="NoiseHigh"
+	var seed_box:=spin("種","seed",1,0,2147483647)
+	seed_box.value_changed.connect(func(_v):parts_ui.schedule())
+	easy.setup(self)
+	advanced.toggled.connect(func(on):
+		easy.visible=not on;detail.visible=on
+		if on:
+			detail.find_child("NoiseLow",true,false).set_value_no_signal(opts.get("low",0))
+			detail.find_child("NoiseHigh",true,false).set_value_no_signal(opts.get("high",255))
+			seed_box.set_value_no_signal(opts.get("seed",1))
+			parts_ui.refresh(false)
+		else:easy.redraw())
+	panel=outer
 	if not opts.get("creating",false):
-		choice("描画モード",ed.layer_ops.MODE_NAMES,"blend",3)
-		spin("不透明度（%）","opacity",100,0,100)
 		choice("かかる先",["新しいレイヤー","選んでいるレイヤー"],"target",0)
+		choice("描画モード",ed.layer_ops.MODE_NAMES,"blend",3)
+		spin("不透明度（%）","opacity",100,0,100,.1)
+	opts.selection_only=opts.get("selection_only",true)
+	toggle("選択範囲の中だけ","selection_only")
 
 func choose_preset(next:Dictionary) -> void:
 	finish(false)
@@ -114,11 +98,12 @@ func refresh() -> void:
 	var linear:bool=chart.curve.handles.is_empty() and chart.curve.periods()==1.0 and chart.curve.nodes==PackedVector2Array([Vector2.ZERO,Vector2.ONE])
 	var lower:float=opts.get("low",-16)
 	var upper:float=opts.get("high",32)
-	if not ed.selection_mask.active:ink.fill(1.0)
+	var limited:bool=opts.get("selection_only",true) and ed.selection_mask.active
+	if not limited:ink.fill(1.0)
 	for i in field.size():
 		var t:float=field[i] if linear else chart.curve.sample(field[i])
 		h[i]=clampf(sea+lerpf(lower,upper,t),0,255)
-		if ed.selection_mask.active:ink[i]=ed.selection_weight(area.position+Vector2i(i%area.size.x,i/area.size.x))
+		if limited:ink[i]=ed.selection_weight(area.position+Vector2i(i%area.size.x,i/area.size.x))
 	if not parts.is_empty():
 		noise.noise_recipe=opts.duplicate(true)
 		for key in ["target","creating","rebuild","layer_size"]:noise.noise_recipe.erase(key)

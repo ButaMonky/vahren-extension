@@ -5,7 +5,14 @@ var scale_limit := INF
 var curved := false
 var initial: float
 var digits := -1
-var bar := Control.new()
+class ScaleBar extends Control:
+	var picture:Texture2D
+	func _make_custom_tooltip(text:String) -> Object:
+		if not picture:return null
+		var row:=HBoxContainer.new();var icon:=TextureRect.new();icon.texture=picture;row.add_child(icon)
+		var label:=Label.new();label.text=text;row.add_child(label);return row
+
+var bar:=ScaleBar.new()
 var strip := HBoxContainer.new()
 var origin := Vector2.ZERO
 var start_value := 0.0

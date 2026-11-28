@@ -2,7 +2,7 @@ extends VBoxContainer
 
 const TYPES:=["パーリン","フラクタル","リッジ","ボロノイ F1","ボロノイ F2","F2−F1","ワープノイズ","シンプレックス","値ノイズ","ビロー","ハイブリッド多重フラクタル","セルの値","白色ノイズ","直線グラデーション","円グラデーション","今の高さ","レイヤー","画像","曲線","段差","絶対値","反転","しきい値","","範囲を合わせる","島の形","台地","クレーター","ぼかし","ドメインワープ","浸食","タイル状にする","グループ"]
 const MIX:=["標準","比較（明）","比較（暗）","加算","減算","乗算","最大","最小","平均"]
-const PRESETS:={"なだらかな丘":[1,28],"山脈":[2,29],"島":[1,25],"群島":[7,22,25],"峡谷":[1,20,21],"台地（メサ）":[11,26],"砂丘":[6,28],"岩場":[5,3],"クレーター":[1,27],"川の流れる谷":[2,29,21],"段々畑":[1,19]}
+const PRESETS:={"なだらかな丘":[1,28],"山脈":[2,29],"島":[1,25],"群島":[7,22,25],"峡谷":[1,20,21],"台地（メサ）":[11,26],"砂丘":[6,28],"岩場":[5,3],"クレーター":[1,27],"川の流れる谷":[2,29,21],"段々畑":[1,19],"平原の起伏":[0]}
 var host
 var items:=ItemList.new()
 var details:=VBoxContainer.new()
@@ -24,14 +24,15 @@ func setup(dialog) -> void:
 	add_child(presets)
 	presets.item_selected.connect(func(i):
 		if i>0:apply_preset(presets.get_item_text(i)))
-	items.custom_minimum_size=Vector2(0,110);items.fixed_icon_size=Vector2i(44,32)
+	items.custom_minimum_size=Vector2(0,182);items.fixed_icon_size=Vector2i(80,54)
 	add_child(items)
 	items.item_selected.connect(func(i):selected=i;fields())
-	add_child(types)
+	add_child(types);types.hide()
 	for i in TYPES.size():
 		if TYPES[i]!="" and i!=32:types.add_item(TYPES[i],i)
 	var bar:=HFlowContainer.new();add_child(bar)
-	for action in ["追加","複製","削除","↑","↓","まとめ","展開","保存","読込"]:
+	bar.add_child(host.ed._button("＋ 部品を追加",open_gallery))
+	for action in ["複製","削除","↑","↓","まとめ","展開","保存","読込"]:
 		bar.add_child(host.ed._button(action,command.bind(action)))
 	add_child(details)
 	refresh(false)
@@ -104,6 +105,13 @@ func prepared(list:Array) -> Array:
 			for i in lut.size():lut[i]=shape.sample(i/1024.0)
 			p.lut=lut
 		if op==32:p.children=prepared(p.get("children",[]))
+		if op==28 and not is_equal_approx(float(p.get("radius",2)),roundf(p.get("radius",2))):
+			# ひとつ前の段を同じ入力にし、隣り合う半径の結果を補間する。
+			var radius:=float(p.radius)
+			var low:=result.duplicate();low.append({"op":28,"radius":floori(radius)})
+			var high:=result.duplicate();high.append({"op":28,"radius":ceili(radius)})
+			low.append({"op":32,"children":high,"alpha":radius-floorf(radius)})
+			p.op=32;p.children=low
 		result.append(p)
 	return result
 
@@ -123,13 +131,14 @@ func refresh(notify:=true) -> void:
 		var values:PackedFloat32Array=stages[i]
 		for k in bytes.size():bytes[k]=roundi(values[k]*255)
 		img.set_data(size.x,size.y,false,Image.FORMAT_L8,bytes)
-		items.add_item(TYPES[int(parts[i].get("op",1))],ImageTexture.create_from_image(img))
+		var op:=int(parts[i].get("op",1))
+		items.add_item(TYPES[op]+"　"+describe(op),ImageTexture.create_from_image(img))
 	if not parts.is_empty():items.select(selected)
 	preview_ms=(Time.get_ticks_usec()-start)/1000.0
 	fields()
 	if notify:
 		host.opts.parts=parts
-		host.queued=true
+		host.schedule()
 
 func schedule() -> void:
 	if pending:return
@@ -145,6 +154,7 @@ func fields() -> void:
 	if parts.is_empty():return
 	var row:Dictionary=parts[selected]
 	var op:int=row.get("op",1)
+	details.add_child(host.ed.make_note(describe(op)))
 	var eye:=CheckButton.new();eye.text="有効";eye.button_pressed=row.get("visible",true)
 	details.add_child(eye)
 	eye.toggled.connect(func(v):row.visible=v;schedule())
@@ -155,7 +165,7 @@ func fields() -> void:
 	for spec in [["不透明度","alpha",0,1,1,.05],["マスクの段（−1でなし）","mask",-1,selected-1,-1,1],["種","seed",0,2147483647,0,1],["大きさ","scale",1,4096,32,1],["強さ／境界","amount",0,1,.5,.01],["段数","steps",2,256,5,1],["クレーター数","count",0,256,5,1],["半径","radius",1,256,6,1],["ワープ量","warp",0,128,2,.1],["ワープの段","source",-1,selected-1,-1,1],["浸食回数","iterations",1,256,8,1],["レイヤー番号","layer",0,host.source.size()-1,host.index,1]]:
 		var key:String=spec[1]
 		if (key=="layer" and op!=16) or (key=="steps" and op!=19) or (key=="count" and op!=27) or (key=="radius" and op not in [27,28]) or (key=="iterations" and op!=30) or (key in ["warp","source"] and op!=29):continue
-		var field:SpinBox=host.ed._spin(spec[2],spec[3],row.get(key,spec[4]));field.step=spec[5]
+		var field:SpinBox=host.ed._spin(spec[2],spec[3],row.get(key,spec[4]));field.step=.1 if key=="radius" else spec[5];field.value=row.get(key,spec[4])
 		host.ed._height_ui._row(details,spec[0],field)
 		field.value_changed.connect(func(v):
 			row[key]=v
@@ -184,3 +194,23 @@ func load_image(row:Dictionary) -> void:
 		capture(row,values,image.get_size());schedule())
 	d.visibility_changed.connect(func():if not d.visible:d.queue_free())
 	d.popup_centered_ratio(.6)
+
+func describe(i:int) -> String:
+	return ["大きな起伏を作ります。","細かい起伏を重ねます。","とがった稜線を作ります。","近い中心からの距離を使います。","2番目の中心までの距離を使います。","領域の境を強調します。","起伏の位置をゆがめます。","なめらかに変化する模様です。","点の値を滑らかにつなぎます。","丸く膨らむ丘を作ります。","高さに応じて細部を重ねます。","区域ごとに一定の値を使います。","マスごとに独立した値を選びます。","端から端へ傾けます。","中心から外へ低くします。","今見える地図の高さを使います。","選んだレイヤーを読みます。","画像の明るさを高さにします。","曲線で高さを置き換えます。","高さを階段状にします。","中央の高さからの距離を使います。","高低を逆転します。","しきい値で二分します。","","最低と最高の間に広げます。","外周を下げて島にします。","上部を平らにします。","丸いくぼみと縁を作ります。","近くのマスをなじませます。","前の段の模様をゆがめます。","急な斜面を削ります。","繰り返しても縁がつながります。","複数の段をまとめます。"][i]
+
+func open_gallery() -> void:
+	var dialog:=AcceptDialog.new();dialog.title="追加する部品"
+	var grid:=GridContainer.new();grid.columns=5;dialog.add_child(grid)
+	var size:=Vector2i(54,36)
+	for i in types.item_count:
+		var op:=types.get_item_id(i)
+		var sample_parts:Array=[{"op":1,"scale":18},{"op":op}]
+		var rendered:Array=host.ed.layer_stack.compositor().noise_stages(size,Vector2i(96,80),prepared(sample_parts),1)
+		var bytes:=PackedByteArray();bytes.resize(size.x*size.y)
+		for j in bytes.size():bytes[j]=roundi(rendered.back()[j]*255)
+		var b:=Button.new();b.text=TYPES[op];b.tooltip_text=describe(op)
+		b.icon=ImageTexture.create_from_image(Image.create_from_data(size.x,size.y,false,Image.FORMAT_L8,bytes))
+		b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP;grid.add_child(b)
+		b.pressed.connect(func():types.select(i);command("追加");dialog.queue_free())
+	dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free)
+	host.add_child(dialog);dialog.popup_centered()
