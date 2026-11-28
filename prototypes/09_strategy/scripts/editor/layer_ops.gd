@@ -257,7 +257,7 @@ func key(ed,k: InputEventKey) -> bool:
 		else: return false
 		return true
 	if ed.mode != "height": return false
-	if k.keycode in [KEY_PAGEUP,KEY_PAGEDOWN]:
+	if s.layers.size() > 1 and k.keycode in [KEY_PAGEUP,KEY_PAGEDOWN]:
 		s.select(ed,clampi(s.selected+(1 if k.keycode == KEY_PAGEUP else -1),0,s.layers.size()-1))
 		return true
 	if ed._height_ui.selected_id != "move": return false
