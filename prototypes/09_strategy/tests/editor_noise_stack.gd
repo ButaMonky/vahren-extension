@@ -54,7 +54,7 @@ func _initialize() -> void:
 		await settle()
 		var toggle:CheckButton
 		for control in d.panel.find_children("*","CheckButton",true,false):
-			if control.text=="部品を積む":toggle=control
+			if control.text=="くわしく":toggle=control
 		toggle.grab_focus()
 		var hover:=InputEventMouseMotion.new();hover.position=toggle.get_global_rect().get_center();d.push_input(hover,true)
 		for pressed in [true,false]:
