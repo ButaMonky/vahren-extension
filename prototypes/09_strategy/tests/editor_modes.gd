@@ -224,12 +224,12 @@ func test_options() -> void:
 	var detail := detail_parent()
 	var shape := detail.find_child("BrushShapeChoice", true, false) as Button
 	var opacity := detail.find_child("PaintOpacity", true, false) as SpinBox
-	var hardness := detail.find_child("PaintHardness", true, false) as SpinBox
+	var hardness := detail.find_child("PaintBlur", true, false) as SpinBox
 	var scale_box := detail.find_child("HeightBrushSize", true, false) as SpinBox
 	var mode_picker := detail.find_child("PaintMode", true, false) as OptionButton
 	var more := detail.find_child("PaintDetails", true, false) as Button
 	check("高さの左に形の選択", shape != null and shape.is_visible_in_tree(), true)
-	check("高さの左に硬さの入力", hardness != null and hardness.is_visible_in_tree(), true)
+	check("高さの左に一覧から開くぼかしの入力", hardness != null and not hardness.is_visible_in_tree(), true)
 	check("高さの左に不透明度の入力", opacity != null and opacity.is_visible_in_tree(), true)
 	check("高さの左にサイズの入力", scale_box != null and scale_box.is_visible_in_tree(), true)
 	check("高さの左にモード選択", mode_picker != null and mode_picker.is_visible_in_tree(), true)

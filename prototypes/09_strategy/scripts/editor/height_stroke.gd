@@ -162,7 +162,12 @@ func draw_shaped_outline(ed, node: Node2D) -> bool:
 		"square": path = PackedVector2Array([Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)])
 		"diamond": path = PackedVector2Array([Vector2.LEFT,Vector2.UP,Vector2.RIGHT,Vector2.DOWN])
 		_:
-			for i in 48: path.append(Vector2.from_angle(TAU*i/48.0))
+			for i in 120:
+				var angle:=TAU*i/120.0
+				var r:=1.0
+				if opt.shape=="star": r=.7+.3*cos(5*(angle+PI/2))
+				elif opt.shape=="rough": r=.78+.13*cos(13*angle)+.09*cos(23*angle)
+				path.append(Vector2.from_angle(angle)*r)
 	path.append(path[0])
 	for mirror: Vector2 in mirrors:
 		for scale_value: float in ([1.0,0.5] if opt.shape == "ring" else [1.0]):

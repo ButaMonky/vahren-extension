@@ -40,7 +40,7 @@ var _current: Array[String] = []
 var _title: Label
 var _paint := {
 	"mode": "normal", "opacity": 1.0, "hardness": 1.0, "aspect": 1.0, "angle": 0.0,
-	"spacing": 10.0, "incremental": false, "factor": 0.5, "smoothing": false, "smooth_strength": 0.5,
+	"air_incremental": true, "spacing": 10.0, "incremental": false, "factor": 0.5, "smoothing": false, "smooth_strength": 0.5,
 }
 var gradient_curve := preload("../common/curve01.gd").new()
 var gradient_curved := false
@@ -554,7 +554,7 @@ func extra_options() -> Dictionary:
 	var opts := paint_options()
 	opts.merge(_extra)
 	if gradient_curved: opts.gradient_curve=gradient_curve
-	if selected_id == "airbrush": opts.incremental = true
+	if selected_id == "airbrush": opts.incremental = _paint.air_incremental
 	return opts
 
 
@@ -566,7 +566,9 @@ func _paint_number(parent: VBoxContainer, caption: String, node_name: String, ke
 	box.step = step
 	var values := _extra if _extra.has(key) else _paint
 	box.value = float(values[key]) * scale_value
-	box.value_changed.connect(func(value: float) -> void: values[key] = value / scale_value)
+	box.value_changed.connect(func(value: float) -> void:
+		values[key] = value / scale_value
+		if key in ["angle","aspect"]:_refresh_tips())
 	_row(parent, caption, box)
 	return box
 
@@ -616,13 +618,19 @@ func _paint_mode() -> void:
 func _paint_tip() -> void:
 	var choice := Button.new()
 	choice.name = "BrushShapeChoice"
-	choice.text = Catalog.BRUSHES[_brush_choice]
+	choice.icon = _tip_texture(_brush_choice)
+	choice.tooltip_text = Catalog.BRUSHES[_brush_choice]
+	choice.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	choice.pressed.connect(_toggle_brushes)
 	_row(_preview, "ブラシ", choice)
 	_build_brushes()
 	_paint_size()
-	if selected_id in ["brush", "eraser", "airbrush"]:
-		_paint_number(_preview, "硬さ", "PaintHardness", "hardness", 0, 100, 1, "%", 100)
+	if selected_id not in ["pencil","ink"]:
+		var blur:=_number(100*(1.0-float(_paint.hardness)),0,100,"%")
+		blur.name="PaintBlur"
+		_row(_preview,"ぼかし",blur)
+		blur.get_parent().hide()
+		blur.value_changed.connect(func(value): _paint.hardness=1.0-value/100.0; _refresh_tips())
 
 
 func _paint_details() -> VBoxContainer:
@@ -657,7 +665,7 @@ func _paint_options() -> void:
 	_paint_geometry(details)
 	_paint_number(details, "間隔", "PaintSpacing", "spacing", 1, 1000, 1, "%")
 	if selected_id in ["brush", "eraser"]:
-		_paint_toggle(details, "ストローク中の重ね塗り", "PaintIncremental", "incremental")
+		_paint_toggle(_preview, "ストローク中の重ね塗り", "PaintIncremental", "incremental")
 	var smoothing := _paint_toggle(details, "手ぶれ補正", "PaintSmoothing", "smoothing")
 	var strength := _paint_number(details, "補正の強さ", "PaintSmoothStrength", "smooth_strength", 1, 99, 1, "%", 100)
 	strength.get_parent().visible = smoothing.button_pressed
@@ -680,6 +688,7 @@ func _extra_tool_options() -> void:
 	match selected_id:
 		"airbrush":
 			_paint_tip()
+			_paint_toggle(_preview,"ストローク中の重ね塗り","PaintIncremental","air_incremental")
 			_paint_number(_preview, "速さ", "AirRate", "rate", 0, 100, 1, "%", 100)
 			_paint_number(_preview, "流量", "AirFlow", "flow", 0, 100, 1, "%", 100)
 			_paint_geometry(_paint_details())
@@ -715,17 +724,16 @@ func _extra_tool_options() -> void:
 
 # 格子で選んだ筆先と同じ形を、地図に使う前に見比べられるようにする。
 func _tip_texture(index: int) -> ImageTexture:
-	var img := Image.create_empty(48, 48, false, Image.FORMAT_RGBA8)
+	var size:=Vector2i(48,48)
+	var blank:=PackedInt32Array()
+	blank.resize(size.x*size.y)
+	var painter=ClassDB.instantiate("PaintNative")
+	painter.begin(size,blank,0,PackedFloat32Array(),{"diameter":43,"target":255,"shape":Catalog.BRUSH_IDS[index],"tool":selected_id,"hardness":_paint.hardness,"aspect":_paint.aspect,"angle":_paint.angle})
+	painter.dab(Vector2(size)*0.5)
+	var alpha:PackedByteArray=painter.get_height_bytes(Rect2i(Vector2i.ZERO,size))
+	var img:=Image.create_empty(48,48,false,Image.FORMAT_RGBA8)
 	for y in 48:
-		for x in 48:
-			var p := (Vector2(x, y) - Vector2(23.5, 23.5)).abs()
-			var r := p.length()
-			match Catalog.BRUSH_IDS[index]:
-				"square": r = maxf(p.x, p.y)
-				"diamond": r = p.x + p.y
-				"ring": r = absf(r - 14) + 13
-			var alpha := 1.0 - smoothstep(17, 18, r)
-			img.set_pixel(x, y, Color(0.92, 0.94, 0.95, alpha))
+		for x in 48: img.set_pixel(x,y,Color(.92,.94,.95,alpha[y*48+x]/255.0))
 	return ImageTexture.create_from_image(img)
 
 
@@ -817,14 +825,25 @@ func _choose_brush(index: int) -> void:
 	for i in _brush_buttons.size():
 		_brush_buttons[i].set_pressed_no_signal(i == index)
 	var choice := _preview.find_child("BrushShapeChoice", true, false) as Button
-	choice.text = Catalog.BRUSHES[index]
+	choice.icon = _tip_texture(index)
+	choice.tooltip_text = Catalog.BRUSHES[index]
 	_preview.get_node("HeightBrushes").hide()
+	var blur:=_preview.find_child("PaintBlur",true,false) as SpinBox
+	if blur:blur.get_parent().hide()
 
 
 # 筆先を選ぶ間だけ、設定欄に見本を展開する。
+func _refresh_tips() -> void:
+	for i in _brush_buttons.size():
+		if is_instance_valid(_brush_buttons[i]): _brush_buttons[i].icon=_tip_texture(i)
+	var choice:=_preview.find_child("BrushShapeChoice",true,false) as Button
+	if choice: choice.icon=_tip_texture(_brush_choice)
+
 func _toggle_brushes() -> void:
 	var brushes := _preview.get_node("HeightBrushes") as GridContainer
 	brushes.visible = not brushes.visible
+	var blur:=_preview.find_child("PaintBlur",true,false) as SpinBox
+	if blur: blur.get_parent().visible=brushes.visible
 
 
 # 描く道具の設定内に、実際に使える筆先を並べる。

@@ -45,10 +45,13 @@ PaintTip::PaintTip(PaintOptions p) : options(p) {
 double PaintTip::weight(double dx, double dy) const {
 	const double x = std::abs((cos_angle * dx + sin_angle * dy) * inv_x);
 	const double y = std::abs((-sin_angle * dx + cos_angle * dy) * inv_y);
+	const double angle = std::atan2((-sin_angle * dx + cos_angle * dy) * inv_y, (cos_angle * dx + sin_angle * dy) * inv_x);
 	double d;
 	switch (options.shape) {
 		case PaintShape::Square: d = std::max(x, y); break;
 		case PaintShape::Diamond: d = x + y; break;
+		case PaintShape::Star: d = std::hypot(x, y) / (0.70 + 0.30 * std::cos(5 * (angle + 1.5707963267948966))); break;
+		case PaintShape::Rough: d = std::hypot(x, y) / (0.78 + 0.13 * std::cos(13 * angle) + 0.09 * std::cos(23 * angle)); break;
 		case PaintShape::Ring: d = std::abs(std::sqrt(x * x + y * y) - 0.75) * 4.0; break;
 		default: d = std::sqrt(x * x + y * y); break;
 	}
@@ -135,24 +138,33 @@ void PaintStroke::new_event() {
 
 void PaintStroke::paint_cell(int x, int y, double weight) {
 	const int i = y * width_ + x;
-	const double old = coverage[i];
-	const double next = tip.settings().incremental ? old + (1.0 - old) * weight : std::max(old, weight);
-	if (next <= old) return;
-	coverage[i] = next;
 	const double selection = mask.empty() ? 1.0 : std::clamp(double(mask[i]), 0.0, 1.0);
+	const auto &options = tip.settings();
+	const double dab = weight * options.opacity * selection;
+	const double old = coverage[i];
+	double strength = std::max(old, dab);
+	if (options.incremental) {
+		if (options.tool != PaintTool::Eraser && (options.mode == PaintMode::Add || options.mode == PaintMode::Subtract))
+			strength = old + dab;
+		else if (options.tool != PaintTool::Eraser && options.mode == PaintMode::Multiply && options.factor != 1.0)
+			strength = ((1.0 + (options.factor - 1.0) * old) * (1.0 + (options.factor - 1.0) * dab) - 1.0) / (options.factor - 1.0);
+		else
+			strength = old + (1.0 - old) * dab;
+	}
+	if (strength <= old) return;
+	coverage[i] = strength;
 	if (start_heights.empty()) {
-		const int h = tip.blend(original[i], sea, next, selection);
+		const int h = static_cast<int>(std::lround(tip.blend_height(original[i], sea, strength)));
 		if (h == current[i]) return;
 		current[i] = h;
 	} else if (start_influence.empty()) {
-		const float h = static_cast<float>(tip.blend(static_cast<int>(std::lround(start_heights[i])), sea, next, selection));
+		const float h = static_cast<float>(std::lround(tip.blend_height(start_heights[i], sea, strength)));
 		if (h == layer_current[i]) return;
 		layer_current[i] = h;
 	} else {
-		const double strength = next * tip.settings().opacity * selection;
 		if (strength <= 0.0) return;
 		const bool erase = tip.settings().tool == PaintTool::Eraser;
-		const float a = paint_influence(start_influence[i], strength, erase);
+		const float a = paint_influence(start_influence[i], std::min(1.0, strength), erase);
 		const double base = start_influence[i] > 0 ? start_heights[i] : sea;
 		const float h = erase ? start_heights[i] : static_cast<float>(tip.blend_height(base, sea, strength));
 		if (h == layer_current[i] && a == influence_current[i]) return;

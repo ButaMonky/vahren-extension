@@ -14,7 +14,7 @@ struct PaintRect {
 };
 
 enum class PaintMode { Normal, Lighten, Darken, Add, Subtract, Multiply };
-enum class PaintShape { Round, Square, Diamond, Ring };
+enum class PaintShape { Round, Square, Diamond, Ring, Star, Rough };
 enum class PaintTool { Brush, Pencil, Ink, Eraser };
 
 struct PaintOptions {
