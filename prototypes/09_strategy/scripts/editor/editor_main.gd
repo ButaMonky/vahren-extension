@@ -58,6 +58,7 @@ var map: BattleMap
 var sim
 var view
 var view_mode := "iso"
+var height_display_mode := "gray"
 var top_view := TopView.new()
 var _top_button: Button
 var camera := Camera2D.new()
@@ -86,6 +87,7 @@ var _record_bar: PanelContainer
 var _recording = null
 
 var _ui: Control
+var _height_ui := preload("height_workbench.gd").new()
 var _mode_tabs: TabBar
 var _quick_bar: HBoxContainer
 var _tool_strip: VBoxContainer
@@ -192,6 +194,7 @@ class BrushOverlay extends Node2D:
 		if e.selection_tool().pasting:
 			e.selection_tool().draw_paste_preview(self)
 			return
+		if e._height_ui.is_preview(): return
 		e.tools[e.tool_i].draw_preview(self)
 		if e._hover.x < 0 or not e.tools[e.tool_i].uses_brush() or e.tools[e.tool_i].uses_shape():
 			return
@@ -1256,6 +1259,15 @@ func set_view_mode(m: String) -> void:
 	minimap.queue_redraw()
 
 
+# 高さモードの見本を選ぶと、同じ地図を真上から指定の配色で見られる。
+func set_height_display_mode(id: String) -> void:
+	if mode != "height" or id not in ["gray", "bands", "shade", "slope", "terrain"]:
+		return
+	height_display_mode = id
+	set_view_mode("top")
+	top_view.queue_redraw()
+
+
 # 上の帯と F2 に共通の切り替え操作。
 func _toggle_view_mode() -> void:
 	set_view_mode("top" if view_mode == "iso" else "iso")
@@ -1496,6 +1508,9 @@ func _update_status() -> void:
 	if not _ruler.result.is_empty():
 		_status.text = _ruler.result.text + "\n[左ボタン／Uを離す] ものさしを閉じる"
 		return
+	if _height_ui.is_preview():
+		_status.text = s + "\n" + str(_height_ui.Catalog.NAMES[_height_ui.selected_id]) + "　道具の試作"
+		return
 	_status.text = s + "\n" + tools[tool_i].hint + "　[中ドラッグ/WASD] 動かす　[ホイール] 拡大　[ / ] ブラシ　Ctrl+Z 元に戻す　Ctrl+Y やり直し　Ctrl+S 保存"
 
 
@@ -1580,7 +1595,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		# 断面の一筆を記録中は、地図の道具が別の編集を始めるキーを受け取らない。
 		if not _section.is_dragging() and selection_tool().handle_clip_key(k):
 			return
-		if not _section.is_dragging() and tools[tool_i].handle_key(k):
+		if not _height_ui.is_preview() and not _section.is_dragging() and tools[tool_i].handle_key(k):
 			return
 		if _painting:
 			return
@@ -1626,6 +1641,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _bottom_dock.is_visible_in_tree() and _bottom_dock.get_global_rect().has_point(mb.position):
 			return
 		var selection = selection_tool()
+		if _height_ui.is_preview() and mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+			if mb.pressed: _height_ui._unavailable(_height_ui.Catalog.NAMES[_height_ui.selected_id])
+			get_viewport().set_input_as_handled()
+			return
 		if selection.pasting and mb.pressed:
 			if mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 				var direction := 1 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else -1
@@ -1700,6 +1719,7 @@ func _apply_zoom() -> void:
 
 func _set_brush(v: int) -> void:
 	brush = clampi(v, 0, 8)
+	_height_ui.sync_brush_size(brush * 2 + 1)
 	if _brush_label != null:
 		_brush_label.text = "ブラシの大きさ：%d マス" % (brush * 2 + 1)
 		_brush_slider.set_value_no_signal(brush)
@@ -1712,6 +1732,7 @@ func set_mode(id: String) -> void:
 		return
 	var definition: Dictionary = EditorModes.MODES[index]
 	mode = id
+	_height_ui.activate(mode == "height")
 	_mode_tabs.set_block_signals(true)
 	_mode_tabs.current_tab = index
 	_mode_tabs.set_block_signals(false)
@@ -1750,6 +1771,7 @@ func _select_tool(i: int) -> void:
 	match definition.bottom:
 		"section": set_bottom_panel(tools[i].curve_panel() if script_name == "tool_shape" else _section)
 		"": set_bottom_panel(null)
+	if mode == "height": _height_ui.sync_tool(script_name)
 	_last_tool[mode] = i
 	for k in _tool_buttons.size():
 		_tool_buttons[k].set_pressed_no_signal(k == i)
@@ -1875,6 +1897,7 @@ func _build_ui() -> void:
 	_map_tabs.tab_changed.connect(switch_tab)
 	_map_tabs.tab_close_pressed.connect(close_tab)
 	_build_mode_layout(layout)
+	_height_ui.setup(self, layout)
 	# 下の帯
 	var bottom := PanelContainer.new()
 	bottom.custom_minimum_size.y = 60

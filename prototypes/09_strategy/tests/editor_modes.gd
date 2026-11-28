@@ -11,6 +11,14 @@ const TOOLS := [
 	["マップギミック"],
 	["素材"],
 ]
+# 高さモードでは左の各アイコンから、同じまとまりの全道具へ進める。
+const HEIGHT_GROUPS := [
+	["矩形選択", "楕円選択"], ["自由選択", "電脳はさみ"], ["ファジー選択", "色域の選択"],
+	["ブラシ", "鉛筆", "エアブラシ", "インク"], ["消しゴム"], ["塗りつぶし", "グラデーション"],
+	["スタンプ", "修復ブラシ"], ["ぼかし/シャープ", "にじみ", "覆い焼き/焼き込み"], ["移動", "地図の範囲の切り抜き"],
+	["回転", "拡大縮小", "傾け", "反転"], ["パス"], ["スポイト", "定規", "ズーム"],
+	["坂", "段々", "段差をなおす"], ["形を作る"], ["守り"],
+]
 const TimelineView := preload("res://scripts/editor/timeline_view.gd")
 
 var ed
@@ -57,22 +65,35 @@ func selected_title() -> String:
 
 func button_titles() -> Array:
 	var result := []
+	if ed.mode == "height":
+		for b: Button in ed.find_child("HeightToolGrid", true, false).get_children():
+			var names := []
+			for popup: PopupMenu in b.find_children("*", "PopupMenu", false, false):
+				for i in popup.item_count:
+					names.append(popup.get_item_text(i))
+			result.append(names)
+		return result
 	for button: Button in strip.find_children("*", "Button", true, false):
 		if button.is_visible_in_tree():
 			result.append(button.text)
 	return result
 
 
+# 高さモードだけ、既存の詳細設定が左の道具設定に移る。
+func detail_parent() -> Control:
+	return ed.find_child("HeightOptions", true, false) if ed.mode == "height" else inspector
+
+
 func section_titles() -> Array:
 	var result := []
-	for section: FoldableContainer in inspector.find_children("*", "FoldableContainer", true, false):
+	for section: FoldableContainer in detail_parent().find_children("*", "FoldableContainer", true, false):
 		if section.is_visible_in_tree():
 			result.append(section.title)
 	return result
 
 
 func method_section() -> FoldableContainer:
-	for section: FoldableContainer in inspector.find_children("*", "FoldableContainer", true, false):
+	for section: FoldableContainer in detail_parent().find_children("*", "FoldableContainer", true, false):
 		if section.title == "やり方" and section.is_visible_in_tree():
 			return section
 	return null
@@ -164,7 +185,7 @@ func test_modes() -> void:
 	for i in IDS.size():
 		await switch_to(IDS[i])
 		check(NAMES[i] + "の初回には先頭の道具を選ぶ", selected_title(), TOOLS[i][0])
-		check(NAMES[i] + "の表示中の道具（順序・数）", button_titles(), TOOLS[i])
+		check(NAMES[i] + "の表示中の道具（順序・数）", button_titles(), HEIGHT_GROUPS if IDS[i] == "height" else TOOLS[i])
 		check(NAMES[i] + "のタブを選択", tabs.current_tab, i)
 		if IDS[i] in ["terrain", "object", "region", "assets"]:
 			check(NAMES[i] + "では下の窓を隠す", dock.is_visible_in_tree(), false)
@@ -232,7 +253,7 @@ func test_options() -> void:
 	check("高さの帯に刻みの入力", is_instance_valid(snap), true)
 	check("高さの折りたたみ区画の順序と数", section_titles(), ["形", "やり方", "数値", "説明"])
 	var duplicates := 0
-	for button: OptionButton in inspector.find_children("*", "OptionButton", true, false):
+	for button: OptionButton in detail_parent().find_children("*", "OptionButton", true, false):
 		if smooth_index(button) >= 0:
 			duplicates += 1
 	check("詳しい設定には効き方を重ねて置かない", duplicates, 0)
@@ -261,6 +282,12 @@ func test_options() -> void:
 	# 12～13：折りたたみ状態と、道具固有・既定の区画。
 	var section := method_section()
 	if section != null:
+		var scroll: Node = section.get_parent()
+		while scroll != null and not (scroll is ScrollContainer):
+			scroll = scroll.get_parent()
+		if scroll is ScrollContainer:
+			scroll.ensure_control_visible(section)
+			await settle()
 		await click_at(section.get_global_rect().position + Vector2(24, 12))
 		check("やり方を折りたたんだ", section.folded, true)
 	await choose("地形を塗る")
@@ -331,20 +358,31 @@ func test_clicks_and_layout() -> void:
 	for i in IDS.size():
 		await click_at(tabs.get_global_transform_with_canvas() * tabs.get_tab_rect(i).get_center())
 		check(NAMES[i] + "のタブ中央をクリック", [ed.mode, tabs.current_tab], [IDS[i], i])
-		check(NAMES[i] + "の帯と左右の幅", [tabs.size.y, quick.size.y, strip.size.x, inspector.size.x], [36.0, 44.0, 150.0, 380.0])
+		if IDS[i] == "height":
+			var grid: Control = ed.find_child("HeightToolGrid", true, false)
+			check("高さの帯と左右の作業欄を表示", [tabs.size.y, quick.size.y, grid.is_visible_in_tree(), inspector.is_visible_in_tree()], [36.0, 44.0, true, true])
+		else:
+			check(NAMES[i] + "の帯と左右の幅", [tabs.size.y, quick.size.y, strip.size.x, inspector.size.x], [36.0, 44.0, 150.0, 380.0])
 		var fits := Rect2(Vector2.ZERO, Vector2(root.size)).encloses(inspector.get_global_rect())
 		check(NAMES[i] + "の詳細欄は画面内、ミニマップと重ならない", fits and not inspector.get_global_rect().intersects(ed.minimap.get_global_rect()), true)
 		if IDS[i] in ["height", "gimmick"]:
 			check(NAMES[i] + "の下の窓の高さ", dock.size.y, 300.0)
 		var clicked := []
 		var all_reachable := true
-		for button: Button in strip.get_children():
+		var area: Control = ed.find_child("HeightToolGrid", true, false) if IDS[i] == "height" else strip as Control
+		for button: Button in area.get_children():
 			if button.is_visible_in_tree():
 				await click_at(button.get_global_rect().get_center())
 				all_reachable = all_reachable and root.gui_get_hovered_control() == button
-				clicked.append(selected_title())
+				if IDS[i] == "height":
+					var names := []
+					for popup: PopupMenu in button.find_children("*", "PopupMenu", false, false):
+						for row in popup.item_count: names.append(popup.get_item_text(row))
+					clicked.append(names if button.button_pressed and button.tooltip_text.split("（")[0] in names else [])
+				else:
+					clicked.append(selected_title())
 		check(NAMES[i] + "のボタンの中央に別の部品が重ならない", all_reachable, true)
-		check(NAMES[i] + "の各ボタンで道具を選べる", clicked, TOOLS[i])
+		check(NAMES[i] + "の各ボタンで道具を選べる", clicked, HEIGHT_GROUPS if IDS[i] == "height" else TOOLS[i])
 	var same_buttons := strip.get_child_count() == buttons_before.size()
 	for old in buttons_before:
 		same_buttons = same_buttons and is_instance_valid(old) and old.get_parent() == strip

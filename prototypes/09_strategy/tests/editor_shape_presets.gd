@@ -254,7 +254,7 @@ func curve_pixels(panel: Control) -> PackedByteArray:
 
 # 詳細欄の「形の保存」を現在の画面から探す。
 func save_section() -> FoldableContainer:
-	var inspector: Control = ed.find_child("Inspector", true, false)
+	var inspector: Control = ed.find_child("HeightOptions", true, false)
 	for fold: FoldableContainer in inspector.find_children("*", "FoldableContainer", true, false):
 		if fold.is_visible_in_tree() and fold.title == "形の保存":
 			return fold
@@ -341,7 +341,7 @@ func test_terraces() -> void:
 # 名前を入力して保存し、自作の形を選び直してから削除する。
 func test_save_buttons() -> void:
 	var fold := save_section()
-	check("右の詳細欄に形の保存を表示", fold != null, true)
+	check("高さの左の詳細欄に形の保存を表示", fold != null, true)
 	if fold == null:
 		return
 	if fold.folded:
