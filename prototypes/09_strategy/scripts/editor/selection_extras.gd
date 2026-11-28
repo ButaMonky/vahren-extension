@@ -9,6 +9,8 @@ var contour:=PackedVector2Array()
 var closed:=false
 var held:=-1
 var brush
+var mask_gpu:=preload("quick_mask_texture.gd").new()
+var previous_bounds:=Rect2i()
 var before:EditorSelectionMask
 var last:=Vector2.ZERO
 var quick_button:CheckButton
@@ -50,6 +52,7 @@ func quick() -> bool:
 func toggle() -> void:
 	if ed.doc_i<0:return
 	ed.docs[ed.doc_i].quick_mask=not quick()
+	if quick():mask_gpu.sync(ed.selection_mask)
 	ed._message("クイックマスク "+("オン" if quick() else "オフ"))
 	ed._overlay.queue_redraw()
 	ed._height_ui.refresh_paint_values()
@@ -152,21 +155,22 @@ func quick_paint(event,c: Vector2i) -> bool:
 	var p:=Vector2(c)+Vector2.ONE*0.5
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		if event.pressed:
+			mask_gpu.sync(ed.selection_mask)
+			previous_bounds=mask_gpu.bounds()
 			before=ed.selection_mask.copy()
 			var config:Dictionary=ed._height_ui.paint_options().duplicate()
 			config.target=ed.layer_stack.groups.background if ed._height_ui.selected_id=="eraser" else ed.layer_stack.groups.foreground
 			config.tool="brush"
-			var bytes:=PackedInt32Array()
-			bytes.resize(before.values.size())
-			for i in bytes.size():bytes[i]=roundi(before.values[i]*255)
 			brush=ClassDB.instantiate("PaintNative")
-			brush.begin(before.dimensions,bytes,0,PackedFloat32Array(),config)
+			brush.begin(before.dimensions,mask_gpu.pixels,0,PackedFloat32Array(),config)
 			last=p
 			update_mask(brush.dab(p))
 		elif before:
 			var next:EditorSelectionMask=ed.selection_mask.copy()
-			ed._restore_selection(before,before.bounds())
-			ed.apply_selection(next,"クイックマスク")
+			var bounds:=mask_gpu.bounds()
+			ed.selection_tool().rect=bounds
+			if before.active!=next.active or before.values!=next.values:
+				ed.history.push("クイックマスク",ed._restore_selection.bind(before,previous_bounds),ed._restore_selection.bind(next,bounds))
 			before=null;brush=null
 		return true
 	if before and event is InputEventMouseMotion:
@@ -176,19 +180,12 @@ func quick_paint(event,c: Vector2i) -> bool:
 func update_mask(rect: Rect2i) -> void:
 	if not rect.has_area():return
 	var bytes:PackedByteArray=brush.get_height_bytes(rect)
-	for y in rect.size.y:
-		for x in rect.size.x:ed.selection_mask.set_value(rect.position+Vector2i(x,y),bytes[y*rect.size.x+x]/255.0)
+	mask_gpu.update(rect,bytes)
 	ed._overlay.queue_redraw()
 
 func draw(node: Node2D,projection=null) -> void:
 	var canvas=ed if projection==null else projection
 	if not ed or ed.doc_i<0:return
-	if quick() and projection==null:
-		var r:Rect2i=ed.display._bounds(ed)
-		for y in range(r.position.y,r.end.y):
-			for x in range(r.position.x,r.end.x):
-				var alpha:=0.4*(1.0-float(ed.selection_mask.value(Vector2i(x,y))))
-				if alpha>0:node.draw_colored_polygon(PackedVector2Array([canvas._g(x,y),canvas._g(x+1,y),canvas._g(x+1,y+1),canvas._g(x,y+1)]),Color(1,0,0,alpha))
 	if ed._height_ui.selected_id=="scissors":
 		var pts:=PackedVector2Array()
 		for p in contour:pts.append(canvas._g(p.x,p.y))

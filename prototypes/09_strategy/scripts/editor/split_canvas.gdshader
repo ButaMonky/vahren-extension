@@ -5,6 +5,14 @@ uniform sampler2D terrain : filter_nearest, repeat_disable;
 uniform int height_tile=32;
 uniform sampler2DArray elevation : filter_nearest, repeat_disable;
 uniform ivec2 dimensions;
+uniform sampler2DArray mask_tiles:filter_nearest,repeat_disable;
+uniform int mask_tile=32;
+float mask_weight(ivec2 cell){
+	ivec2 block=cell/mask_tile;
+	int layer=block.y*((dimensions.x+mask_tile-1)/mask_tile)+block.x;
+	return texelFetch(mask_tiles,ivec3(cell%mask_tile,layer),0).r;
+}
+
 uniform bool iso;
 uniform bool compact=false;
 uniform ivec2 first_cell;
@@ -71,7 +79,7 @@ void vertex() {
 // 選択の境界は隣接値を同じ画像で参照する。点線の移動にもCPUの再走査は要らない。
 float weight_at(ivec2 cell) {
 	if (any(lessThan(cell,ivec2(0))) || any(greaterThanEqual(cell,dimensions))) return 0.0;
-	return texelFetch(selection_tex,cell,0).r;
+	return quick_mask ? mask_weight(cell) : texelFetch(selection_tex,cell,0).r;
 }
 
 void fragment() {
@@ -93,6 +101,6 @@ void fragment() {
 			if (edge) color = vec3(step(.5,fract((FRAGCOORD.x+FRAGCOORD.y)*.125+TIME*1.8)));
 		}
 	}
-	if (quick_mask) color=mix(color,vec3(1.,0.,0.),.4*(1.-(show_selection ? weight_at(cell) : 0.)));
+	if (quick_mask) color=mix(color,vec3(1.,0.,0.),.4*(1.-mask_weight(cell)));
 	COLOR = vec4(color,1.0);
 }
