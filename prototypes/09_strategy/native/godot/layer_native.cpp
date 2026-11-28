@@ -1,3 +1,4 @@
+#include "../core/transform_core.h"
 #include "../core/noise_core.h"
 #include "layer_native.h"
 #include "../core/layer_core.h"
@@ -97,7 +98,53 @@ PackedFloat32Array LayerNative::noise_field(Rect2i rect,const Dictionary &settin
 	return values;
 }
 
+PackedVector2Array LayerNative::project_handles(const PackedVector2Array &source,const PackedVector2Array &target,const PackedVector2Array &points) const {
+	if(source.size()!=4 || target.size()!=4) return {};
+	transform_core::Quad a,b;
+	for(int i=0;i<4;++i) { a[i]={source[i].x,source[i].y}; b[i]={target[i].x,target[i].y}; }
+	transform_core::Projection forward;
+	if(!forward.solve(a,b)) return {};
+	PackedVector2Array result;
+	for(int i=0;i<points.size();++i) {
+		transform_core::Point p;
+		if(!forward.apply({points[i].x,points[i].y},p)) return {};
+		result.push_back(Vector2(p.x,p.y));
+	}
+	return result;
+}
+
+Dictionary LayerNative::warp_layer(const Dictionary &layer,const PackedVector2Array &corners,Rect2i bounds,int method) const {
+	const Vector2i size=layer["size"];
+	const int w=size.x,h=size.y;
+	if(corners.size()!=4 || w<=0 || h<=0 || bounds.size.x<=0 || bounds.size.y<=0 || int64_t(bounds.size.x)*bounds.size.y>16777216) return {};
+	transform_core::Quad dest,src{{{0,0},{double(w),0},{double(w),double(h)},{0,double(h)}}};
+	for(int i=0;i<4;++i) dest[i]={corners[i].x,corners[i].y};
+	transform_core::Projection inverse;
+	if(!inverse.solve(dest,src)) return {};
+	const PackedFloat32Array heights=layer["heights"],influence=layer["influence"];
+	const Array terrain=layer["terrain"];
+	if(heights.size()!=int64_t(w)*h || (!influence.is_empty() && influence.size()!=heights.size()) || terrain.size()!=heights.size()) return {};
+	PackedFloat32Array out_h,out_w;
+	Array out_t=terrain.duplicate();
+	const int n=bounds.size.x*bounds.size.y;
+	out_h.resize(n);out_w.resize(n);out_t.resize(n);out_t.fill(String());
+	out_h.fill(64);
+	for(int y=0;y<bounds.size.y;++y) for(int x=0;x<bounds.size.x;++x) {
+		transform_core::Point p;
+		if(!inverse.apply({bounds.position.x+x+0.5,bounds.position.y+y+0.5},p) || p.x<0 || p.x>=w || p.y<0 || p.y>=h) continue;
+		const int i=y*bounds.size.x+x;
+		out_t[i]=terrain[int(p.y)*w+int(p.x)];
+		out_h.set(i,float(std::clamp(transform_core::sample(heights.ptr(),w,h,p.x-0.5,p.y-0.5,method),0.0,255.0)));
+		out_w.set(i,influence.is_empty()?1.0f:float(std::clamp(transform_core::sample(influence.ptr(),w,h,p.x-0.5,p.y-0.5,method),0.0,1.0)));
+	}
+	Dictionary out=layer.duplicate();
+	out["size"]=bounds.size;out["offset"]=bounds.position;out["heights"]=out_h;out["influence"]=out_w;out["terrain"]=out_t;
+	return out;
+}
+
 void LayerNative::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("project_handles","source","target","points"),&LayerNative::project_handles);
+	ClassDB::bind_method(D_METHOD("warp_layer","layer","corners","bounds","method"),&LayerNative::warp_layer);
 	ClassDB::bind_method(D_METHOD("noise_field","rect","settings"),&LayerNative::noise_field);
 	ClassDB::bind_method(D_METHOD("compose_rect", "layers", "rect", "sea"), &LayerNative::compose_rect);
 	ClassDB::bind_method(D_METHOD("compose_into", "layers", "rect", "sea", "map_size", "map_heights", "map_terrain", "update_terrain"), &LayerNative::compose_into);

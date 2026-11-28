@@ -24,7 +24,7 @@ const LIVE_MENUS := {
 	"ウィンドウ": ["履歴", "地形の種類", "効果", "断面の窓", "ミニマップ", "左右のパネルを隠す", "左のパネル", "右のパネル"],
 	"ヘルプ": ["キー操作の一覧", "使い方ガイド"],
 }
-const TOOL_IDS := ["rect", "ellipse", "free", "scissors", "fuzzy", "by_color", "pencil", "brush", "airbrush", "ink", "eraser", "fill", "gradient", "stamp", "heal", "blur", "smudge", "dodge", "move", "crop", "rotate", "scale", "shear", "flip", "path", "pick", "ruler", "zoom", "ramp", "terrace", "fix", "shape"]
+const TOOL_IDS := ["rect", "ellipse", "free", "scissors", "fuzzy", "by_color", "pencil", "brush", "airbrush", "ink", "eraser", "fill", "gradient", "stamp", "heal", "blur", "smudge", "dodge", "move", "crop", "unified", "rotate", "scale", "shear", "flip", "perspective", "transform3d", "handles", "path", "pick", "ruler", "zoom", "ramp", "terrace", "fix", "shape"]
 const BLENDS := ["標準", "比較（明）", "比較（暗）", "加算", "減算", "乗算"]
 var ed
 var grid: GridContainer
