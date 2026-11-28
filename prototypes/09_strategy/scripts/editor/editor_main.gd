@@ -292,14 +292,15 @@ class BrushOverlay extends Node2D:
 		if e.selection_tool().pasting:
 			e.selection_tool().draw_paste_preview(self)
 			return
-		var height_stamp: bool = e.mode == "height" and e._height_ui.selected_id in e.paint_input.TARGET_TOOLS
+		var edge_brush:bool=e.mode=="height" and e._height_ui.selected_id=="edge_slope" and e.edge_slope.method==1
+		var height_stamp: bool = edge_brush or e.mode == "height" and e._height_ui.selected_id in e.paint_input.TARGET_TOOLS
 		if e.mode == "height" and e._height_ui.gimp_selection_active: return
 		if not height_stamp:
 			if e._height_ui.is_preview(): return
 			e.tools[e.tool_i].draw_preview(self)
 			if not e.tools[e.tool_i].uses_brush() or e.tools[e.tool_i].uses_shape(): return
 		if e._hover.x < 0: return
-		if height_stamp and e._height_ui.selected_id in e.paint_input.NATIVE_TOOLS and e.paint_input.stroke.draw_shaped_outline(e,self): return
+		if (edge_brush or height_stamp and e._height_ui.selected_id in e.paint_input.NATIVE_TOOLS) and e.paint_input.stroke.draw_shaped_outline(e,self): return
 		var symmetric: bool = height_stamp or e._uses_symmetry()
 		if e.brush_diameter > 17 or e.camera.zoom.x < 1.0:
 			var mode: String = e.symmetry_mode if symmetric else "none"

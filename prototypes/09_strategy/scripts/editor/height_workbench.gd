@@ -478,9 +478,15 @@ func _show_tool(id: String) -> void:
 	elif id in Catalog.SELECTION: _selection_options(id)
 	elif id in PaintInput.EXTRA_TOOLS: _extra_tool_options()
 	elif id in PaintInput.NATIVE_TOOLS: _paint_options()
-	elif id in editor.more_paint.IDS: editor.more_paint.controls(editor,_preview)
+	elif id in editor.more_paint.IDS:
+		_paint_tip()
+		editor.more_paint.controls(editor,_preview)
 	elif id=="path": editor.path_tool.controls(_preview)
-	elif id == "edge_slope": editor.edge_slope.controls(editor,_preview)
+	elif id == "edge_slope":
+		editor.edge_slope.controls(editor,_preview)
+		if editor.edge_slope.method==1:
+			_paint_tip()
+			_paint_geometry(_preview)
 	elif id == "footprint": editor.footprint.controls(editor,_preview)
 	elif id in editor.transform_tools.IDS: editor.transform_tools.options(editor,_preview)
 	elif id == "move":
@@ -553,7 +559,8 @@ func paint_options() -> Dictionary:
 	opts.tool = selected_id
 	opts.diameter = editor.brush_diameter
 	opts.shape = Catalog.BRUSH_IDS[_brush_choice]
-	if selected_id in ["pencil", "ink"]: opts.hardness = 1.0
+	if selected_id=="pencil": opts.hardness=1.0
+	elif selected_id=="ink" and opts.hardness<1: opts.tool="brush"
 	if selected_id == "eraser": opts.mode = "normal"
 	return opts
 
@@ -626,16 +633,15 @@ func _paint_tip() -> void:
 	choice.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	choice.pressed.connect(_toggle_brushes)
 	_row(_preview, "ブラシ", choice)
-	_build_brushes()
-	_paint_size()
-	if selected_id not in ["pencil","ink"]:
+	if selected_id not in ["pencil","edge_slope"]:
 		var blur:=_number(100*(1.0-float(_paint.hardness)),0,100,"%")
 		blur.step=0.1
 		blur.value=100*(1.0-float(_paint.hardness))
 		blur.name="PaintBlur"
 		_row(_preview,"ぼかし",blur)
-		blur.get_parent().hide()
 		blur.value_changed.connect(func(value): _paint.hardness=1.0-value/100.0; _refresh_tips())
+	_build_brushes()
+	_paint_size()
 
 
 func _paint_details() -> VBoxContainer:
@@ -733,7 +739,7 @@ func _tip_texture(index: int) -> ImageTexture:
 	var blank:=PackedInt32Array()
 	blank.resize(size.x*size.y)
 	var painter=ClassDB.instantiate("PaintNative")
-	painter.begin(size,blank,0,PackedFloat32Array(),{"diameter":43,"target":255,"shape":Catalog.BRUSH_IDS[index],"tool":selected_id,"hardness":_paint.hardness,"aspect":_paint.aspect,"angle":_paint.angle})
+	painter.begin(size,blank,0,PackedFloat32Array(),{"diameter":43,"target":255,"shape":Catalog.BRUSH_IDS[index],"tool":"pencil" if selected_id=="pencil" else "brush","hardness":1.0 if selected_id=="edge_slope" else _paint.hardness,"aspect":_paint.aspect,"angle":_paint.angle})
 	painter.dab(Vector2(size)*0.5)
 	var alpha:PackedByteArray=painter.get_height_bytes(Rect2i(Vector2i.ZERO,size))
 	var img:=Image.create_empty(48,48,false,Image.FORMAT_RGBA8)
@@ -833,8 +839,6 @@ func _choose_brush(index: int) -> void:
 	choice.icon = _tip_texture(index)
 	choice.tooltip_text = Catalog.BRUSHES[index]
 	_preview.get_node("HeightBrushes").hide()
-	var blur:=_preview.find_child("PaintBlur",true,false) as SpinBox
-	if blur:blur.get_parent().hide()
 
 
 # 筆先を選ぶ間だけ、設定欄に見本を展開する。
@@ -847,8 +851,6 @@ func _refresh_tips() -> void:
 func _toggle_brushes() -> void:
 	var brushes := _preview.get_node("HeightBrushes") as GridContainer
 	brushes.visible = not brushes.visible
-	var blur:=_preview.find_child("PaintBlur",true,false) as SpinBox
-	if blur: blur.get_parent().visible=brushes.visible
 
 
 # 描く道具の設定内に、実際に使える筆先を並べる。

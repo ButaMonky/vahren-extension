@@ -26,7 +26,8 @@ func controls(ed,box: Container) -> void:
 		method=i;act.visible=i>=2;choice.visible=i!=4
 		act.text="決まりと下見…" if i==4 else "選択範囲に適用"
 		hint.text=["境目をなぞります。Shift で直線。","[ と ] でブラシの大きさを変更。","両側とも半分以上選んだ境目。","選択の内と外が接する境目。","高さの差か地形の組み合わせで決めます。"][i]
-	methods.item_selected.connect(update);update.call(method)
+	update.call(method)
+	methods.item_selected.connect(func(i): update.call(i);ed._height_ui._show_tool.call_deferred("edge_slope"))
 
 func endpoints(ed,key: Vector3i) -> PackedVector2Array:
 	var p:=Vector2i(key.x,key.y)
@@ -145,6 +146,8 @@ func draw(ed,node: Node2D) -> void:
 
 const METHODS:=["なぞる","ブラシ","選択範囲の中","選択範囲の縁","決まりで"]
 const LABELS:=["指定なし","坂","崖"]
+var stamp_key:Array=[]
+var stamp_offsets:Array[Vector2i]=[]
 var method:=0
 var previewing:=false
 
@@ -181,7 +184,26 @@ func matching(ed,kind:int,v:int,threshold:=0,selected_only:=true,terrain_a:="",t
 
 func brush(ed,c:Vector2i) -> void:
 	var cells:Dictionary={}
-	for a in ed.brush_cells(c):cells[a]=true
+	var options:Dictionary=ed._height_ui.paint_options()
+	if options.shape=="round" and is_equal_approx(options.aspect,1):
+		for a in ed.brush_cells(c): cells[a]=true
+	else:
+		var signature:=[options.shape,options.aspect,options.angle,ed.brush_diameter]
+		if signature!=stamp_key:
+			stamp_key=signature
+			stamp_offsets.clear()
+			var side:int=ed.brush_diameter+4
+			var middle:=Vector2i(side/2,side/2)
+			var blank:=PackedInt32Array();blank.resize(side*side)
+			options.merge({"hardness":1.0,"opacity":1.0,"tool":"brush","target":255,"mode":"normal"},true)
+			var engine=ClassDB.instantiate("PaintNative")
+			engine.begin(Vector2i(side,side),blank,0,PackedFloat32Array(),options)
+			engine.dab(Vector2(middle)+Vector2.ONE*.5)
+			var alpha:PackedByteArray=engine.get_height_bytes(Rect2i(0,0,side,side))
+			for i in alpha.size():
+				if alpha[i]>0:stamp_offsets.append(Vector2i(i%side,i/side)-middle)
+		for offset in stamp_offsets:
+			if ed.map.in_bounds(c+offset):cells[c+offset]=true
 	for a:Vector2i in cells:
 		for axis in 2:
 			if cells.has(a+(Vector2i.RIGHT if axis==0 else Vector2i.DOWN)):
