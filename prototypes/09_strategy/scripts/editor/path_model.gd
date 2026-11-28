@@ -94,3 +94,24 @@ static func station(line:Dictionary,i:int) -> float:
 	if i==0:return 0
 	if i==line.nodes.size()-1 and not line.closed:return 1
 	return path.get_closest_offset(point(line.nodes[i]))/maxf(.0001,path.get_baked_length())
+
+# Keep height knots attached to their stations when a path node or handle moves.
+static func remap_profile(before:Dictionary,line:Dictionary) -> void:
+	if before.nodes.size()!=line.nodes.size() or line.nodes.size()<2 or line.nodes==before.nodes:return
+	for key in ["absolute_height","relative_height"]:
+		if not line.has(key):continue
+		var profile:Dictionary=line[key].duplicate(true)
+		var repeat:Array=profile.get("repeat_settings",[1,0,false,false])
+		if repeat[0]!=1 or repeat[1]!=0:continue
+		var old:=[0.];var next:=[0.]
+		for i in range(1,line.nodes.size()):
+			var a:=station(before,i);var b:=station(line,i)
+			if a>old.back() and b>next.back():old.append(a);next.append(b)
+		if old.back()<1. and next.back()<1.:old.append(1.);next.append(1.)
+		for row in profile.get("points",[]):
+			var x:=float(row[0])
+			if x<=0. or x>=1.:continue
+			for j in range(1,old.size()):
+				if x<=old[j]+.000001:
+					row[0]=lerpf(next[j-1],next[j],clampf(inverse_lerp(old[j-1],old[j],x),0,1));break
+		line[key]=profile

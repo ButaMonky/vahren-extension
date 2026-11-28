@@ -120,6 +120,10 @@ func write(ed,values: Dictionary) -> void:
 	ed.map._edges.clear()
 	ed.view.terrain_changed(cells)
 	ed.display.invalidate(cells)
+	if not ed.precision.grid.chunks.is_empty() and not cells.is_empty():
+		var dirty:=Rect2i(cells[0],Vector2i.ONE)
+		for c in cells:dirty=dirty.merge(Rect2i(c,Vector2i.ONE))
+		ed.precision.grid.invalidate(dirty)
 	ed.top_view.queue_redraw()
 	ed._overlay.queue_redraw()
 

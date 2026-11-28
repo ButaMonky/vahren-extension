@@ -194,7 +194,7 @@ func sync() -> void:
 	if display != _display:
 		_display = display
 		_material.set_shader_parameter("display_mode",display)
-	var grid: bool = editor.view.show_grid and zoom_value*editor.TOP_CELL >= 6
+	var grid: bool = (projection!="iso" or editor.mode!="height") and editor.view.show_grid and zoom_value*editor.TOP_CELL >= 6
 	if grid != _grid:
 		_grid = grid
 		_material.set_shader_parameter("show_grid",grid)
@@ -278,6 +278,8 @@ func _draw_marks() -> void:
 	overlay_items = {"brush":PackedVector2Array(),"selection":PackedVector2Array(),"line":PackedVector2Array(),"gradient":PackedVector2Array()}
 	_draw_objects()
 	_draw_markers()
+	editor.precision.grid.draw(editor,_marks,self,editor.precision)
+	editor.precision.draw_marker(_marks,self)
 	display.flags=editor.display.flags
 	editor.footprint.draw(self,_marks)
 	editor.edge_slope.draw(self,_marks)

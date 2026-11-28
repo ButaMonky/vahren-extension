@@ -16,6 +16,8 @@ var shape: ShapeCurve:
 
 var _drag_index := -1
 var _drag_offset := Vector2.ZERO
+var _raw_previous:=Vector2.ZERO
+var _filtered:=Vector2.ZERO
 
 
 # 数字と端の点が窓から切れないように余白を確保する。
@@ -114,6 +116,8 @@ func _gui_input(event: InputEvent) -> void:
 	if not mouse.pressed or _drag_index >= 0:
 		return
 	var index := _hit_point(mouse.position)
+	var editor=find_editor()
+	if index>=0 and editor!=null:editor.precision.pick(index)
 	match mouse.button_index:
 		MOUSE_BUTTON_LEFT:
 			if index >= 0 and mouse.ctrl_pressed:
@@ -122,6 +126,7 @@ func _gui_input(event: InputEvent) -> void:
 				_notify_change()
 			elif index >= 0:
 				_drag_index = index
+				_filtered=shape.curve.get_point_position(index);_raw_previous=_filtered
 				_drag_offset = to_view(shape.curve.get_point_position(index)) - mouse.position
 				queue_redraw()
 			elif mouse.double_click and _plot().grow(0.5).has_point(mouse.position):
@@ -139,6 +144,18 @@ func _gui_input(event: InputEvent) -> void:
 # 他の点を横切ると番号が変わるため、移動後の番号で同じ点を追い続ける。
 func _move_drag(v: Vector2) -> void:
 	var p := from_view(v + _drag_offset).clamp(Vector2.ZERO, Vector2.ONE)
+	var ed=find_editor()
+	if ed!=null:
+		var old:Vector2=shape.curve.get_point_position(_drag_index)
+		_filtered+=(p-_raw_previous)*(.1 if Input.is_key_pressed(KEY_SHIFT) or ed.precision.fine else 1.)
+		_raw_previous=p;p=_filtered.clamp(Vector2.ZERO,Vector2.ONE)
+		if not Input.is_key_pressed(KEY_CTRL) and not ed.precision.bypass:
+			var scale:=Vector2(maxf(1,ed.tools[ed.tool_i].radius),maxf(1,absf(ed.tools[ed.tool_i].height)))
+			var others:Array=[]
+			for j in shape.curve.point_count:
+				if j!=_drag_index:others.append(shape.curve.get_point_position(j)*scale)
+			var adjusted:Vector2=ed.precision.snap(p*scale,old*scale,others,[],8.*scale.x/_plot().size.x,false)
+			adjusted.y=ed.precision.snap_height(adjusted.y);p=adjusted/scale
 	if _drag_index == 0:
 		p.x = 0.0
 	elif _drag_index == shape.curve.point_count - 1:
@@ -154,6 +171,8 @@ func _move_drag(v: Vector2) -> void:
 func _notify_change() -> void:
 	queue_redraw()
 	changed.emit()
+	var ed=find_editor()
+	if ed!=null:ed.precision.later()
 
 
 # 別の窓や道具へ切り替わったら、離す入力が届かなくてもドラッグを閉じる。
@@ -161,3 +180,8 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or (what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree()):
 		_drag_index = -1
 		queue_redraw()
+
+func find_editor():
+	var node=get_parent()
+	while node!=null and not node.has_method("screen_at_ground"):node=node.get_parent()
+	return node

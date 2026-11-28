@@ -58,6 +58,11 @@ func restore(ref: WeakRef,data: Array) -> void:
 	refresh()
 
 func finish(old: Array) -> void:
+	if selected>=0 and selected<old.size() and selected<paths().size():
+		var previous:Array=old[selected].get("lines",[])
+		var lines:Array=paths()[selected].get("lines",[])
+		if line_index>=0 and line_index<previous.size() and line_index<lines.size():
+			Model.remap_profile(previous[line_index],lines[line_index])
 	refresh()
 	if old==paths(): return
 	var ref:=weakref(ed.docs[ed.doc_i]) as WeakRef
@@ -185,6 +190,7 @@ func pointer(event: InputEvent) -> bool:
 		var cursor=ed.tool_cursor
 		var hit:Vector2i=cursor.path_hit(line,event.position,ed.screen_at_ground,tool_mode==1 or event.ctrl_pressed)
 		held=hit.x;axis_handle=hit.y
+		if held>=0:ed.precision.edit_side=axis_handle
 		last=p
 		if event.alt_pressed or tool_mode==2: drag="path"
 		elif event.ctrl_pressed and event.shift_pressed and held>=0: line.nodes.remove_at(held); finish(before)

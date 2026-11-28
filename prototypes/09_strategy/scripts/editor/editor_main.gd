@@ -105,6 +105,7 @@ var _record_bar: PanelContainer
 var _recording = null
 
 var _ui: Control
+var precision:=preload("precision.gd").new()
 var tool_cursor:=preload("editor_cursors.gd").new()
 var edge_slope:=preload("edge_slope_tool.gd").new()
 var footprint := preload("footprint_tool.gd").new()
@@ -264,6 +265,8 @@ class BrushOverlay extends Node2D:
 		if e.view == null or e.map == null:
 			return
 		e.draw_overlays(self)
+		e.precision.grid.draw(e,self,null,e.precision)
+		e.precision.draw_marker(self,null)
 		e.draw_markers(self)
 		e.footprint.draw(e,self)
 		e.edge_slope.draw(e,self)
@@ -367,7 +370,10 @@ func _ready() -> void:
 		_tool_numbers[T.resource_path.get_file().get_basename()] = tools.size()
 		tools.append(tool)
 	files.setup(self)
+	precision.ed=self
 	_build_ui()
+	precision.setup(self)
+	_height_ui.settings.precision_requested.connect(precision.settings)
 	add_child(autosave)
 	autosave.setup(self)
 	var start := "res://data/maps/valley.json"
@@ -1850,6 +1856,7 @@ var revision := 0
 func refresh_height_patch(rect: Rect2i, bytes: PackedByteArray, changed_count: int) -> void:
 	revision += 1
 	display.invalidate_height_rect(rect)
+	precision.grid.invalidate(rect)
 	if (overview.visible or split_view.enabled) and overview.source == map:
 		overview.update_height_patch(rect,bytes,changed_count)
 		_deferred_height_rect = rect if not _deferred_height_rect.has_area() else rect.merge(_deferred_height_rect)
@@ -1872,6 +1879,10 @@ func _flush() -> void:
 	var start_usec := Time.get_ticks_usec()
 	revision += 1
 	display.invalidate(_changed)
+	if not precision.grid.chunks.is_empty():
+		var dirty:=Rect2i(_changed[0],Vector2i.ONE)
+		for c in _changed:dirty=dirty.merge(Rect2i(c,Vector2i.ONE))
+		precision.grid.invalidate(dirty)
 	if not view.batch_has_all_objects():
 		view.rebuild_batch()   # 新しい高さ・向きの箱の物の絵を作る
 	view.terrain_changed(_changed)
@@ -1927,7 +1938,9 @@ func ground_cell_at(point: Vector2) -> Vector2i:
 
 # ---------- 毎フレーム ----------
 func _process(delta: float) -> void:
+	precision.sync_document()
 	tool_cursor.update(self)
+	if view!=null and is_instance_valid(view._grid_layer):view._grid_layer.modulate.a=0. if mode=="height" and view_mode=="iso" else 1.
 	if map == null: return
 	if paint_input.extra.active_id == "airbrush": paint_input.extra.advance(self,delta)
 	if split_view.enabled:
@@ -2055,11 +2068,12 @@ func _selection_drag_cell(position_on_screen: Vector2) -> Vector2i:
 
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
+	if precision.input(event):get_viewport().set_input_as_handled();return
 	tool_cursor.event(self,event)
 	if guides.ed!=null and guides.input(event):
 		get_viewport().set_input_as_handled()
 		return
-	if event is InputEventMouse and mode=="height" and guides.ed!=null and guides.needs_snap(event.shift_pressed):
+	if event is InputEventMouse and mode=="height" and guides.ed!=null and guides.needs_snap(event.shift_pressed) and not precision.bypass and not event.ctrl_pressed:
 		event.position=guides.snap(event.position)
 	if _height_ui.panels.consume_input(event):
 		get_viewport().set_input_as_handled()
