@@ -1203,6 +1203,7 @@ func open_profile() -> void:
 	chart.name="SectionBezier"
 	chart.curve.span_cells=maxi(1,path.size()-1)
 	var initialize:=func(rel:bool):
+		chart.precision.relative=rel
 		if profile_initialized and rel==profile_relative:chart.curve.from_dict(profile_curve.to_dict())
 		else:
 			var a:float=.5 if rel else editor.map.h_at(path[0])/255.

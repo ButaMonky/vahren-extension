@@ -18,6 +18,7 @@ func load_profile() -> void:
 	if line.is_empty():return
 	var relative:bool=opts.get("relative",false)
 	var key:="relative_height" if relative else "absolute_height"
+	longitudinal.precision.relative=relative
 	longitudinal.curve=preload("path_model.gd").profile(line,level_at,relative)
 	if edited_profiles.has(key):longitudinal.curve.from_dict(edited_profiles[key])
 	station_label.text="始点 0 ～ 終点 %.1f マス　高さ %s"%[preload("path_model.gd").curve(line).get_baked_length(),"−255 ～ +255" if relative else "0 ～ 255"]

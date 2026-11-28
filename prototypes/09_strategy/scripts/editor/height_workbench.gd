@@ -166,6 +166,8 @@ func _build_menu(popup: PopupMenu, category: String) -> void:
 	for caption: String in Catalog.MENUS[category]:
 		if category == "ウィンドウ" and caption in ["左のパネル", "右のパネル"]:
 			panels.add_menu(popup, caption, "left" if caption == "左のパネル" else "right")
+		elif category=="表示" and caption=="吸着":
+			var sub:=PopupMenu.new();editor.precision.menu(sub);popup.add_submenu_node_item(caption,sub)
 		elif category=="選択" and caption=="坂/崖":
 			var sub:=PopupMenu.new()
 			for region in ["中の境目","縁の境目"]:
@@ -497,6 +499,7 @@ func _show_tool(id: String) -> void:
 		_preview.add_child(merged)
 	elif id == "ruler": _preview.add_child(editor.make_note("左ドラッグで距離と段差を測ります。"))
 	elif id not in Catalog.WORKING: _preview.add_child(editor.make_note("この道具の操作は試作中です。"))
+	editor.precision.inspect_tools(_preview,id)
 	panels.refresh_left()
 
 

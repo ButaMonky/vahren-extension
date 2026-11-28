@@ -4,6 +4,7 @@ var curve := preload("repeat_curve.gd").new()
 var histogram := PackedInt32Array()
 var readout:=Label.new()
 var canvas:=Control.new()
+var precision:=preload("curve_precision.gd").new()
 var selected:=-1
 var drag_part:=0
 var dragging:=false
@@ -48,6 +49,7 @@ func _ready() -> void:
 	stack.toggled.connect(func(v):curve.accumulate=v;update_curve())
 	var expand:=Button.new();expand.text="くり返しを広げる";repeat_controls.add_child(expand)
 	expand.pressed.connect(func():curve.expand_repeats();count.set_value_no_signal(1);span.set_value_no_signal(0);mirrors.set_pressed_no_signal(false);stack.set_pressed_no_signal(false);selected=-1;update_curve())
+	precision.setup(self)
 	_coord(0)
 
 func update_curve() -> void:
@@ -88,9 +90,13 @@ func _draw_chart() -> void:
 	for p in curve.nodes: canvas.draw_circle(_pos(p),4,Color.SKY_BLUE)
 
 func _input_chart(ev: InputEvent) -> void:
+	if ev is InputEventKey:
+		if precision.key(ev):canvas.accept_event()
+		return
 	if not(ev is InputEventMouseButton or ev is InputEventMouseMotion): return
 	var uv: Vector2=(ev.position/canvas.size).clamp(Vector2.ZERO,Vector2.ONE)
 	uv.y=1-uv.y
+	uv=precision.adjust(uv,ev)
 	_coord(uv.x)
 	var pts:=curve.nodes.duplicate()
 	var flags:=curve.smooth.duplicate()
