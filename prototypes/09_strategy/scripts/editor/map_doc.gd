@@ -20,7 +20,7 @@ var previous_zoom := Vector2.ZERO
 var mask := PackedByteArray()
 var mask_enabled := true
 var selection := Rect2i()
-var selection_inverted := false
+var weighted_selection
 var section_mode := "row"
 var section_locked := false
 var section_row := 0
@@ -65,7 +65,7 @@ func capture(ed) -> void:
 	mask = ed.mask.duplicate()
 	mask_enabled = ed.mask_enabled
 	selection = ed.selection_tool().rect
-	selection_inverted = ed.selection_tool().inverted
+	weighted_selection = ed.selection_mask.copy()
 	var section = ed._section
 	section_mode = section.line_mode
 	section_locked = section.locked
@@ -107,7 +107,7 @@ func restore_selection(ed) -> void:
 	if symmetry_pivot.x >= 0: ed.symmetry_center = symmetry_pivot
 	ed.mask_enabled = mask_enabled
 	ed.selection_tool().rect = selection
-	ed.selection_tool().inverted = selection_inverted
+	if weighted_selection != null: ed.selection_mask = weighted_selection.copy()
 	var section = ed._section
 	section.line_mode = section_mode
 	section.locked = section_locked

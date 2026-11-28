@@ -10,7 +10,7 @@ var source_origin := Vector2i.ZERO
 
 
 # 地図の中にあるマスと、範囲に丸ごと収まる物を写す。
-func copy(map, rect: Rect2i) -> void:
+func copy(map, rect: Rect2i, selection = null) -> void:
 	var area := rect.intersection(Rect2i(0, 0, map.width, map.height))
 	size = area.size
 	source_origin = area.position
@@ -21,6 +21,7 @@ func copy(map, rect: Rect2i) -> void:
 	for y in size.y:
 		for x in size.x:
 			var p := Vector2i(x, y)
+			if selection != null and selection.value(area.position + p) <= 0.0: continue
 			var i: int = map.idx(area.position + p)
 			tiles[p] = [map.terrain[i], map.heights[i], map.edge[i]]
 			min_height = mini(min_height, map.heights[i])
@@ -29,6 +30,7 @@ func copy(map, rect: Rect2i) -> void:
 		if not area.has_point(pos): continue
 		var cells: Array[Vector2i] = map.object_cells(ob)
 		if not cells.all(area.has_point): continue
+		if selection != null and cells.any(func(c: Vector2i) -> bool: return selection.value(c) < 0.5): continue
 		var item: Dictionary = ob.duplicate()
 		item.directional = bool(ob.def.get("directional", false))
 		item.erase("def")

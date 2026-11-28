@@ -215,57 +215,37 @@ static func shortcut(ed, event: InputEventKey) -> bool:
 	return true
 
 
-# 既存の矩形を基に、選択・解除・反転を行う。
+# 新しい選択が無い場合だけ従来の範囲を引き継ぎ、演算自体は共通の選択量に対して行う。
 static func _select(ed, action: String) -> void:
-	var selection = ed.selection_tool()
-	var full := Rect2i(0, 0, ed.map.width, ed.map.height)
-	if action == "select_none" or (action == "invert" and selection.rect == full):
-		selection.rect = Rect2i()
-		selection.inverted = false
-	elif action == "select_all" or not selection.rect.has_area():
-		selection.rect = full
-		selection.inverted = false
-	else:
-		selection.inverted = not selection.inverted
-	ed._overlay.queue_redraw()
+	var next = ed.selection_mask.copy()
+	var legacy: Rect2i = ed.selection_tool().rect
+	match action:
+		"select_none":
+			next.clear()
+			ed.apply_selection(next, "選択の解除")
+			ed.selection_tool().rect = Rect2i()
+		"select_all":
+			next.all()
+			ed.apply_selection(next, "すべて選択")
+		"invert":
+			if not next.active and legacy.has_area():
+				var area := legacy.intersection(Rect2i(Vector2i.ZERO, next.dimensions))
+				for y in range(area.position.y, area.end.y):
+					for x in range(area.position.x, area.end.x):
+						next.set_value(Vector2i(x, y), 1.0)
+			next.invert()
+			ed.apply_selection(next, "選択範囲の反転")
 
 
-# 反転した矩形の周囲は、重ならない最大四つの領域に分けて扱う。
-static func _areas(ed) -> Array[Rect2i]:
-	var selection = ed.selection_tool()
-	var result: Array[Rect2i] = []
-	var full := Rect2i(0, 0, ed.map.width, ed.map.height)
-	var rect: Rect2i = selection.rect.intersection(full)
-	if not selection.inverted:
-		if rect.has_area(): result.append(rect)
-		return result
-	for area: Rect2i in [
-		Rect2i(0, 0, full.size.x, rect.position.y),
-		Rect2i(0, rect.end.y, full.size.x, full.end.y - rect.end.y),
-		Rect2i(0, rect.position.y, rect.position.x, rect.size.y),
-		Rect2i(rect.end.x, rect.position.y, full.end.x - rect.end.x, rect.size.y)
-	]:
-		if area.has_area(): result.append(area)
-	return result
-
-
-# 明示的に選んだ範囲だけを指定した高さにし、一件の編集履歴にまとめる。
+# 明示的に選んだ範囲だけを塗る。強さの重みはほかの道具と同じ set_cell が一度だけ掛ける。
 static func _fill_selection(ed, height: int, label: String) -> void:
-	var areas := _areas(ed)
-	if areas.is_empty(): return
+	var area: Rect2i = ed.selection_mask.bounds() if ed.selection_mask.active else ed.selection_tool().rect
+	if not area.has_area(): return
 	ed.begin_edit()
-	for area in areas:
-		for y in range(area.position.y, area.end.y):
-			for x in range(area.position.x, area.end.x):
-				ed.set_cell(Vector2i(x, y), "", height, -1)
+	for y in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
+			ed.set_cell(Vector2i(x, y), "", height, -1)
 	ed.end_edit(label)
-
-
-# 道具を切り替えても選択範囲の表示と編集範囲をそろえる。
-static func draw_selection(node: Node2D, ed) -> void:
-	if not ed.selection_tool().selection_visible: return
-	for area in _areas(ed):
-		ed.draw_ground_rect(node, area, Color(0.4, 0.8, 1.0), Color(0.4, 0.8, 1.0, 0.12))
 
 
 # 全体表示の倍率からも現在の倍率に近い側の段階へ移る。
