@@ -20,13 +20,19 @@ func _initialize() -> void:
 	checks.append(roughness(core.noise_field(r,opts))>roughness(one))
 	var prior:=[]
 	var valid:=true
-	for kind in 7:
+	for kind in 13:
 		opts.kind=kind
 		var values: PackedFloat32Array=core.noise_field(r,opts)
 		valid=valid and values not in prior
 		for v in values: valid=valid and v>=0 and v<=1
 		prior.append(values)
 	checks.append(valid)
+	for kind in range(7,13):
+		var config:={"kind":kind,"seed":831}
+		var a:PackedFloat32Array=core.noise_field(r,config)
+		checks.append(a==core.noise_field(r,config))
+		config.seed=832
+		checks.append(a!=core.noise_field(r,config))
 	var n:=checks.count(true)
 	print("ノイズ計算の試験：成功 %d、失敗 %d"%[n,checks.size()-n])
 	quit(int(n!=checks.size()))
