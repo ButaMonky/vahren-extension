@@ -120,7 +120,13 @@ func sample_cell(c: Vector2i) -> void:
 
 
 func pick(c: Vector2i) -> void:
-	select_terrain(editor.map.terrain[editor.map.idx(c)])
+	var stack = editor.layer_stack
+	if stack.layers.size() > 1 and not stack.sample_merged:
+		var layer: Dictionary = stack.layers[stack.selected]
+		var i: int = stack.local_index(layer,c)
+		var id: String = layer.terrain[i] if i >= 0 else ""
+		select_terrain(id if not id.is_empty() else "unset")
+	else: select_terrain(editor.map.terrain[editor.map.idx(c)])
 
 
 # 二つの四角・スポイト・パレットで同じ地形を選び、表示中の分類もそろえる。

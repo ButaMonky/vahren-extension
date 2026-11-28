@@ -29,6 +29,7 @@ var _gradient_image: ImageTexture
 func press(ed, id: String, cell: Vector2i, ground: Vector2, ctrl: bool) -> bool:
 	if not TITLES.has(id) or not ed.map.in_bounds(cell) or _stroke._engine() == null: return false
 	if active_id != "": release(ed)
+	if ed.layer_stack.locked(ed): return false
 	active_id = id
 	_options = ed._height_ui.extra_options().duplicate()
 	_options.target = ed._height_ui.foreground_height
@@ -43,13 +44,18 @@ func press(ed, id: String, cell: Vector2i, ground: Vector2, ctrl: bool) -> bool:
 	_phase = 0.0
 	_changed = Rect2i()
 	_base = ed.map.heights
+	if id != "airbrush" and ed.layer_stack.layers.size() > 1:
+		ed.layer_stack.touched.clear()
+		_base = _base.duplicate()
+		for y in _size.y:
+			for x in _size.x: _base[y*_size.x+x] = roundi(ed.layer_stack.field_height(Vector2i(x,y),_sea))
 	_values = _base.duplicate()
 	_weights = _selection(ed)
 	_stroke.label = TITLES[id]
 	match id:
 		"airbrush":
 			_options.incremental = true
-			if not _stroke.engine.begin(_size,_base,_sea,_weights,_options):
+			if not _stroke.prepare(ed,_weights,_options):
 				active_id = ""
 				return false
 			_stroke.position = _brush_center(ground)
@@ -58,7 +64,7 @@ func press(ed, id: String, cell: Vector2i, ground: Vector2, ctrl: bool) -> bool:
 		"fill":
 			var similar: EditorSelectionMask
 			if _options.fill_scope == "similar":
-				similar = Similarity.select(ed.map,cell,"height",_options.threshold,true,_options.diagonal,false)
+				similar = Similarity.select(ed.map,cell,"height",_options.threshold,true,_options.diagonal,false,_base)
 			_fill_field(ed,similar)
 		"blur":
 			if _blur_mask == null: _blur_mask = ClassDB.instantiate("PaintNative")
@@ -111,7 +117,7 @@ func advance(ed, delta: float) -> void:
 	for i in pulses:
 		# 一コマの途中で吹いた分は、その時刻に通った線上に置く。
 		var fraction := clampf((i + 1.0 - previous_phase) / elapsed,0.0,1.0)
-		var area: Rect2i = _stroke.engine.dab(_air_previous.lerp(_stroke.position,fraction))
+		var area: Rect2i = _stroke.engine.dab(_air_previous.lerp(_stroke.position,fraction) - _stroke.offset)
 		if area.has_area(): dirty = dirty.merge(area) if dirty.has_area() else area
 	_air_previous = _stroke.position
 	if dirty.has_area(): _stroke._publish(ed,dirty)
@@ -123,10 +129,13 @@ func release(ed) -> bool:
 	if active_id == "gradient" and not _start.is_equal_approx(_position): _fill_field(ed,null)
 	if active_id == "airbrush":
 		_stroke.finish(ed)
+	elif ed.layer_stack.layers.size() > 1:
+		ed.layer_stack.finish_cells(ed,TITLES[active_id])
 	elif _changed.has_area():
 		var before := _packed_rect(_base,_changed)
 		var after := _packed_rect(_values,_changed)
 		if before != after:
+			ed.layer_stack.preview.emit()
 			ed.history.push(TITLES[active_id],_stroke.restore.bind(ed,_changed,before),_stroke.restore.bind(ed,_changed,after))
 			ed.dirty = true
 			ed._update_title()
@@ -200,6 +209,9 @@ func _fill_field(ed, similar: EditorSelectionMask) -> void:
 			var alpha := _weight(i)
 			if alpha <= 0.0 or (similar != null and similar.values[i] == 0.0): continue
 			var target: float = _gradient_target(Vector2(x+0.5,y+0.5)) if active_id == "gradient" else _options.target
+			if ed.layer_stack.layers.size() > 1:
+				ed.layer_stack.paint_field(Vector2i(x,y),target,alpha,_sea,_options)
+				continue
 			var value := _blend(_base[i],target,alpha,args,cache)
 			if value == _values[i]: continue
 			_values[i] = value
@@ -218,6 +230,10 @@ func _blur(ed, a: Vector2, b: Vector2, sharpen: bool) -> void:
 	if not rect.has_area(): return
 	var stamp: PackedByteArray = _blur_mask.get_height_bytes(rect)
 	var before := _values.duplicate()
+	var layered: bool = ed.layer_stack.layers.size() > 1
+	var plane: Dictionary = ed.layer_stack.layers[ed.layer_stack.selected] if layered else {}
+	var prior: PackedFloat32Array = plane.heights.duplicate() if layered else PackedFloat32Array()
+	var coverage: PackedFloat32Array = plane.influence.duplicate() if layered else PackedFloat32Array()
 	var args := _blend_args()
 	var cache := {}
 	var count := 0
@@ -228,16 +244,25 @@ func _blur(ed, a: Vector2, b: Vector2, sharpen: bool) -> void:
 			var ink := stamp[(y - rect.position.y) * rect.size.x + x - rect.position.x] / 255.0
 			var alpha: float = ink * _weight(i) * _options.blur_strength
 			if alpha <= 0.0: continue
-			var total := 0
+			var li: int = ed.layer_stack.local_index(plane,Vector2i(x,y)) if layered else -1
+			if layered and (li < 0 or (not coverage.is_empty() and coverage[li] <= 0.0)): continue
+			var total := 0.0
 			var neighbors := 0
 			for ny in range(maxi(0,y - 1),mini(_size.y,y + 2)):
 				for nx in range(maxi(0,x - 1),mini(_size.x,x + 2)):
 					if nx == x and ny == y: continue
-					total += before[ny * _size.x + nx]
+					if layered:
+						var ni: int = ed.layer_stack.local_index(plane,Vector2i(nx,ny))
+						if ni < 0 or (not coverage.is_empty() and coverage[ni] <= 0): continue
+						total += prior[ni]
+					else: total += before[ny * _size.x + nx]
 					neighbors += 1
 			if neighbors == 0: continue
 			var average := float(total) / neighbors
 			var target := 2.0 * before[i] - average if sharpen else average
+			if layered:
+				ed.layer_stack.paint_field(Vector2i(x,y),2.0*prior[li]-average if sharpen else average,alpha,_sea,_options)
+				continue
 			var value := _blend(before[i],target,alpha,args,cache)
 			if value == before[i]: continue
 			_values[i] = value
@@ -256,6 +281,9 @@ func _packed_rect(values: PackedInt32Array, rect: Rect2i) -> PackedInt32Array:
 
 
 func _publish(ed, rect: Rect2i, count: int) -> void:
+	if ed.layer_stack.layers.size() > 1:
+		ed.layer_stack.flush_cells(ed)
+		return
 	if count == 0: return
 	_changed = _changed.merge(rect) if _changed.has_area() else rect
 	ed.map.heights = _values

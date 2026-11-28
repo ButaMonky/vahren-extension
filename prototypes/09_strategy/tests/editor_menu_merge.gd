@@ -154,7 +154,7 @@ func test_files(kb: bool) -> void:
 	await run_command(kb, "ファイル", "名前を付けて保存", KEY_S, true, true)
 	var save_as := dialog("地図を保存") as FileDialog
 	if not save_as: return
-	var file := temp_dir.path_join(route + ".json")
+	var file := temp_dir.path_join(route + ".work.json")
 	save_as.file_selected.emit(file)
 	await settle()
 	check(route + "の名前を付けて保存で新しいファイルを作る", FileAccess.file_exists(file) and ed.current_path == file)
@@ -174,7 +174,7 @@ func test_files(kb: bool) -> void:
 	await run_command(kb, "ファイル", "閉じる", KEY_W, true)
 	var recent_paths: Array[String] = []
 	for n in 9:
-		var path := temp_dir.path_join("recent_%d.json" % n)
+		var path := temp_dir.path_join("recent_%d.work.json" % n)
 		var write := FileAccess.open(path, FileAccess.WRITE)
 		write.store_string(saved)
 		write.close()
@@ -358,9 +358,10 @@ func test_windows() -> void:
 		await settle()
 		for label in ["新規", "開く", "保存", "名前を付けて保存", "元に戻す", "やり直し", "データ", "マス目", "大きさ"]:
 			check(mode + "での旧上帯の「" + label + "」の表示", (buttons(bar,label).size() == 1) == (mode == "terrain"))
-	for label in ["作業ファイルとして保存", "ゲーム用の地図を書き出す"]:
-		await choose("ファイル", label)
-		check(label + "は予定の項目", ed._notice.contains("まだ"))
+	await choose("ファイル", "作業ファイルとして保存")
+	await close_dialog(dialog("地図を保存"))
+	await choose("ファイル", "ゲーム用の地図を書き出す")
+	await close_dialog(dialog("ゲーム用の地図を書き出す"))
 
 # 格子の全道具を独立に数え、設定を作り直したエディターに引き継ぐ。
 func grid_names() -> Array[String]:

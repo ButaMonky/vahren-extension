@@ -1,0 +1,257 @@
+# レイヤーの設定と描画順を表示する。画面の上の行ほど後から重ねる。
+# 見本は各レイヤーの全領域を真上から見る。市松模様が影響度を表す。
+extends VBoxContainer
+
+const Catalog := preload("height_workbench_catalog.gd")
+const THUMB_SIZE := 48
+var ed
+var stack
+var mode_picker := OptionButton.new()
+var opacity := SpinBox.new()
+var contents := CheckButton.new()
+var position_lock := CheckButton.new()
+var color_picker := OptionButton.new()
+var tree := Tree.new()
+var up: Button
+var down: Button
+var remove: Button
+var _eye: ImageTexture
+var _hidden_eye: ImageTexture
+var _rows: Array[TreeItem] = []
+var _syncing := false
+var _dirty := true
+
+
+# タブの上に設定、中央に一覧、下に操作ボタンを置く。
+func setup(editor) -> void:
+	ed = editor
+	add_theme_constant_override("separation", 6)
+	mode_picker.name = "LayerMode"
+	for title: String in Catalog.PAINT_MODES: mode_picker.add_item(title)
+	ed._height_ui._row(self, "モード", mode_picker)
+	mode_picker.item_selected.connect(func(i: int) -> void: _set_property("mode", Catalog.MODE_IDS[i]))
+	opacity.name = "LayerOpacity"
+	opacity.max_value = 100
+	opacity.suffix = "%"
+	ed._height_ui._row(self, "不透明度", opacity)
+	opacity.value_changed.connect(func(v: float) -> void: _set_property("opacity", v / 100.0))
+	var locks := HBoxContainer.new()
+	ed._height_ui._row(self, "鍵", locks)
+	for toggle in [contents, position_lock]: locks.add_child(toggle)
+	contents.name = "LayerContentLock"
+	contents.text = "中身"
+	contents.toggled.connect(func(on: bool) -> void: _set_property("lock_content", on))
+	position_lock.name = "LayerPositionLock"
+	position_lock.text = "位置"
+	position_lock.toggled.connect(func(on: bool) -> void: _set_property("lock_position", on))
+	color_picker.name = "LayerThumbnailView"
+	for title in ["高さ", "地形"]: color_picker.add_item(title)
+	ed._height_ui._row(self, "見本", color_picker)
+	color_picker.item_selected.connect(func(_i: int) -> void: _refresh())
+	_eye = _eye_icon(false)
+	_hidden_eye = _eye_icon(true)
+	tree.name = "LayerList"
+	tree.hide_root = true
+	tree.hide_folding = true
+	tree.select_mode = Tree.SELECT_ROW
+	tree.allow_search = false
+	tree.custom_minimum_size.y = 160
+	tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tree.columns = 2
+	tree.set_column_expand(0, false)
+	tree.set_column_custom_minimum_width(0, 32)
+	tree.set_column_expand(1, true)
+	add_child(tree)
+	tree.item_selected.connect(_select)
+	tree.item_activated.connect(_start_name_edit)
+	tree.gui_input.connect(_name_input)
+	tree.button_clicked.connect(_eye_clicked)
+	tree.set_drag_forwarding(_drag, _can_drop, _drop)
+	var buttons := HBoxContainer.new()
+	add_child(buttons)
+	_button(buttons, "LayerNew", "＋", "新しいレイヤー").pressed.connect(func() -> void: stack.add(ed))
+	up = _button(buttons, "LayerUp", "↑", "上へ")
+	up.pressed.connect(func() -> void: stack.reorder(ed, stack.selected, stack.selected + 1))
+	down = _button(buttons, "LayerDown", "↓", "下へ")
+	down.pressed.connect(func() -> void: stack.reorder(ed, stack.selected, stack.selected - 1))
+	_button(buttons, "LayerDuplicate", "複製", "レイヤーを複製").disabled = true
+	remove = _button(buttons, "LayerRemove", "削除", "レイヤーを削除")
+	remove.pressed.connect(func() -> void: stack.remove(ed, stack.selected))
+	visibility_changed.connect(_on_shown)
+	bind_stack()
+
+
+# 地図の切り替え時には前の地図の通知を外す。
+func bind_stack() -> void:
+	if stack != ed.layer_stack:
+		if stack != null:
+			stack.changed.disconnect(_refresh)
+			stack.preview.disconnect(_refresh)
+		stack = ed.layer_stack
+		if stack != null:
+			stack.changed.connect(_refresh)
+			stack.preview.connect(_refresh)
+	var sample := ed._height_ui.options.find_child("SampleMerged", true, false) as CheckBox
+	if sample != null and stack != null: sample.set_pressed_no_signal(stack.sample_merged)
+	_refresh()
+
+
+# 折りたたんでいた間に変わった見本を戻す。
+func _on_shown() -> void:
+	if _dirty and is_visible_in_tree(): _refresh()
+
+
+# 瞳と斜線の有無で、フォントに依存せず表示状態を伝える。
+func _eye_icon(off: bool) -> ImageTexture:
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="18" viewBox="0 0 20 18"><g fill="none" stroke="#c2c9cd" stroke-width="1.5"><path d="M1 9 Q10 -3 19 9 Q10 21 1 9Z"/><circle cx="10" cy="9" r="2.5"/>'
+	if off: svg += '<path d="M2 2L18 16" stroke="#687179" stroke-width="3"/>'
+	var pic := Image.new()
+	pic.load_svg_from_string(svg + "</g></svg>")
+	return ImageTexture.create_from_image(pic)
+
+
+# 操作名は幅が狭くてもヒントで読めるようにする。
+func _button(parent: HBoxContainer, id: String, title: String, hint: String) -> Button:
+	var button := Button.new()
+	button.name = id
+	button.text = title
+	button.tooltip_text = hint
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(button)
+	return button
+
+
+# 設定欄を同期している間は処理や履歴を増やさない。
+func _set_property(key: String, value: Variant) -> void:
+	if not _syncing and stack != null: stack.set_property(ed, stack.selected, key, value)
+
+
+# 同じ数の行は再利用し、選択直後のダブルクリックも受け取る。
+func _refresh() -> void:
+	_dirty = true
+	if not is_visible_in_tree() or stack == null or stack.layers.is_empty(): return
+	_dirty = false
+	stack.sync_background()
+	_syncing = true
+	var count: int = stack.layers.size()
+	if count != _rows.size():
+		_rows.clear()
+		tree.clear()
+		var base := tree.create_item()
+		_rows.resize(count)
+		for i in range(count - 1, -1, -1):
+			var row := tree.create_item(base)
+			row.set_metadata(1, i)
+			row.set_selectable(0, false)
+			row.set_editable(1, false)
+			row.add_button(0, _eye, 0, i == 0, "表示を切り替え")
+			_rows[i] = row
+	for i in count:
+		var layer: Dictionary = stack.layers[i]
+		var row := _rows[i]
+		row.set_button(0, 0, _eye if layer.visible else _hidden_eye)
+		row.set_text(1, layer.name)
+		row.set_icon(1, thumbnail(layer))
+	var index: int = stack.selected
+	var current: Dictionary = stack.layers[index]
+	_rows[index].select(1)
+	mode_picker.disabled = index == 0
+	opacity.editable = index > 0
+	position_lock.disabled = index == 0
+	mode_picker.select(Catalog.MODE_IDS.find(current.mode))
+	opacity.set_value_no_signal(float(current.opacity) * 100.0)
+	contents.set_pressed_no_signal(current.lock_content)
+	position_lock.set_pressed_no_signal(current.lock_position)
+	up.disabled = index == 0 or index == count - 1
+	down.disabled = index <= 1
+	remove.disabled = index == 0
+	_syncing = false
+
+
+# 正方形の枠の中で縦横比を保ち、真上から高さまたは地形色を見る。
+func thumbnail(layer: Dictionary) -> ImageTexture:
+	var dims: Vector2i = layer.size
+	var factor := float(THUMB_SIZE) / maxi(1, maxi(dims.x, dims.y))
+	var pixels := Vector2i(maxi(1, roundi(dims.x * factor)), maxi(1, roundi(dims.y * factor)))
+	var pic := Image.create_empty(THUMB_SIZE, THUMB_SIZE, false, Image.FORMAT_RGBA8)
+	var margin := (Vector2i(THUMB_SIZE, THUMB_SIZE) - pixels) / 2
+	var heights: PackedFloat32Array = layer.heights
+	var influence: PackedFloat32Array = layer.influence
+	var terrain: Array = layer.terrain
+	for y in pixels.y:
+		var sy := mini(dims.y - 1, floori((y + 0.5) * dims.y / pixels.y))
+		for x in pixels.x:
+			var sx := mini(dims.x - 1, floori((x + 0.5) * dims.x / pixels.x))
+			var i := sy * dims.x + sx
+			var gray := clampf(heights[i] / 255.0, 0, 1)
+			var color := Color(gray, gray, gray)
+			if color_picker.selected == 1 and ed.data.terrains.has(terrain[i]):
+				color = Color(String(ed.data.terrains[terrain[i]].get("color", "#808080")))
+			var back := Color("#929292") if ((x / 6 + y / 6) % 2) == 0 else Color("#636363")
+			pic.set_pixel(x + margin.x, y + margin.y, color if influence.is_empty() else back.lerp(color, influence[i]))
+	return ImageTexture.create_from_image(pic)
+
+
+# 選択・改名・目のボタンは、その行に結びついた実際のレイヤーへ反映する。
+func _select() -> void:
+	if not _syncing and tree.get_selected():
+		stack.select(ed, tree.get_selected().get_metadata(1))
+
+
+# ダブルクリックで名前欄にカーソルを移す。
+func _name_input(event: InputEvent) -> void:
+	if not event is InputEventMouseButton or not event.double_click or not event.pressed or event.button_index != MOUSE_BUTTON_LEFT: return
+	var row := tree.get_item_at_position(event.position)
+	if row == null or tree.get_column_at_position(event.position) != 1: return
+	_edit_name.call_deferred(row.get_metadata(1))
+	tree.accept_event()
+
+func _start_name_edit() -> void:
+	var row := tree.get_selected()
+	if row != null: _edit_name.call_deferred(row.get_metadata(1))
+
+func _edit_name(index: int) -> void:
+	if tree.get_node_or_null("LayerNameEdit") != null or index < 0 or index >= _rows.size(): return
+	stack.select(ed,index)
+	var row: TreeItem = _rows[index]
+	var field := LineEdit.new()
+	field.name = "LayerNameEdit"
+	tree.add_child(field)
+	var rect := tree.get_item_area_rect(row,1)
+	field.position = rect.position
+	field.size = rect.size
+	field.text = row.get_text(1)
+	field.select_all()
+	field.grab_focus()
+	field.text_submitted.connect(func(value: String):
+		if not value.strip_edges().is_empty(): stack.set_property(ed,index,"name",value.strip_edges())
+		field.queue_free())
+	field.focus_exited.connect(field.queue_free)
+
+
+func _eye_clicked(row: TreeItem, _col: int, _id: int, mouse_button: int) -> void:
+	if mouse_button == MOUSE_BUTTON_LEFT:
+		var i: int = row.get_metadata(1)
+		stack.set_property(ed, i, "visible", not stack.layers[i].visible)
+
+
+# ドラッグ元の地図も識別して別タブへの誤移動を防ぐ。
+func _drag(point: Vector2) -> Variant:
+	var row := tree.get_item_at_position(point)
+	if row == null or int(row.get_metadata(1)) == 0: return null
+	var label := Label.new()
+	label.text = row.get_text(1)
+	tree.set_drag_preview(label)
+	return {"layer_stack": stack, "index": row.get_metadata(1)}
+
+
+# 背景は常に一番下に置く。
+func _can_drop(point: Vector2, payload: Variant) -> bool:
+	var row := tree.get_item_at_position(point)
+	return payload is Dictionary and payload.get("layer_stack") == stack and row != null and int(row.get_metadata(1)) > 0
+
+
+# 落とした行の順番へ移す。
+func _drop(point: Vector2, payload: Variant) -> void:
+	if _can_drop(point, payload):
+		stack.reorder(ed, payload.index, tree.get_item_at_position(point).get_metadata(1))

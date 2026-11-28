@@ -1,4 +1,5 @@
 #include "paint_core.h"
+#include "layer_core.h"
 
 #include <algorithm>
 #include <cmath>
@@ -59,6 +60,10 @@ double PaintTip::weight(double dx, double dy) const {
 
 int PaintTip::blend(int original, int sea, double coverage, double selection) const {
 	const double a = coverage * options.opacity * std::clamp(selection, 0.0, 1.0);
+	return static_cast<int>(std::lround(blend_height(original, sea, a)));
+}
+
+double PaintTip::blend_height(double original, int sea, double a) const {
 	const double target = options.tool == PaintTool::Eraser ? 0.0 : options.target;
 	const double normal = original + (target - original) * a;
 	double result = normal;
@@ -70,19 +75,40 @@ int PaintTip::blend(int original, int sea, double coverage, double selection) co
 		case PaintMode::Multiply: result = sea + (original - sea) * (1.0 + (options.factor - 1.0) * a); break;
 		default: break;
 	}
-	return static_cast<int>(std::lround(std::clamp(result, 0.0, 255.0)));
+	return std::clamp(result, 0.0, 255.0);
 }
 
 bool PaintStroke::begin(int w, int h, const int32_t *heights, int sea_level, const float *selection, PaintOptions options) {
+	if (!heights || !initialize(w, h, sea_level, selection, options)) return false;
+	original.assign(heights, heights + w * h);
+	current = original;
+	start_heights.clear();
+	layer_current.clear();
+	start_influence.clear();
+	influence_current.clear();
+	return true;
+}
+
+bool PaintStroke::begin_layer(int w, int h, const float *heights, const float *influence, int sea_level, const float *selection, PaintOptions options) {
+	if (!heights || !initialize(w, h, sea_level, selection, options)) return false;
+	original.clear();
+	current.clear();
+	start_heights.assign(heights, heights + w * h);
+	start_influence.clear();
+	if (influence) start_influence.assign(influence, influence + w * h);
+	layer_current = start_heights;
+	influence_current = start_influence;
+	return true;
+}
+
+bool PaintStroke::initialize(int w, int h, int sea_level, const float *selection, PaintOptions options) {
 	active = false;
 	const int64_t n = int64_t(w) * h;
-	if (w <= 0 || h <= 0 || n > std::numeric_limits<int>::max() || !heights) return false;
+	if (w <= 0 || h <= 0 || n > std::numeric_limits<int>::max()) return false;
 	width_ = w;
 	height_ = h;
 	sea = sea_level;
 	tip = PaintTip(options);
-	original.assign(heights, heights + n);
-	current = original;
 	mask.clear();
 	if (selection) mask.assign(selection, selection + n);
 	coverage.assign(n, 0.0);
@@ -113,9 +139,26 @@ void PaintStroke::paint_cell(int x, int y, double weight) {
 	const double next = tip.settings().incremental ? old + (1.0 - old) * weight : std::max(old, weight);
 	if (next <= old) return;
 	coverage[i] = next;
-	const int h = tip.blend(original[i], sea, next, mask.empty() ? 1.0 : mask[i]);
-	if (h == current[i]) return;
-	current[i] = h;
+	const double selection = mask.empty() ? 1.0 : std::clamp(double(mask[i]), 0.0, 1.0);
+	if (start_heights.empty()) {
+		const int h = tip.blend(original[i], sea, next, selection);
+		if (h == current[i]) return;
+		current[i] = h;
+	} else if (start_influence.empty()) {
+		const float h = static_cast<float>(tip.blend(static_cast<int>(std::lround(start_heights[i])), sea, next, selection));
+		if (h == layer_current[i]) return;
+		layer_current[i] = h;
+	} else {
+		const double strength = next * tip.settings().opacity * selection;
+		if (strength <= 0.0) return;
+		const bool erase = tip.settings().tool == PaintTool::Eraser;
+		const float a = paint_influence(start_influence[i], strength, erase);
+		const double base = start_influence[i] > 0 ? start_heights[i] : sea;
+		const float h = erase ? start_heights[i] : static_cast<float>(tip.blend_height(base, sea, strength));
+		if (h == layer_current[i] && a == influence_current[i]) return;
+		layer_current[i] = h;
+		influence_current[i] = a;
+	}
 	dirty.include(x, y);
 	if (changed_event[i] != event) {
 		changed_event[i] = event;

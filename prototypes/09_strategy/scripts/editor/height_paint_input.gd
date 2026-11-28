@@ -112,7 +112,7 @@ func press(ed, event: InputEventMouseButton, cell: Vector2i) -> bool:
 	if event.alt_pressed or ed._ruler_held: return false
 	update_guide(ed, cell, event.shift_pressed, event.ctrl_pressed)
 	if event.ctrl_pressed and not event.shift_pressed and id != "blur":
-		ed._height_ui.set_paint_height(ed.map.h_at(cell), id == "eraser")
+		ed._height_ui.set_paint_height(ed.layer_stack.sampled_height(ed,cell), id == "eraser")
 		return true
 	if id in EXTRA_TOOLS:
 		drawing = extra.press(ed,id,cell,Ground._ground_point(ed,event.position,cell),event.ctrl_pressed)

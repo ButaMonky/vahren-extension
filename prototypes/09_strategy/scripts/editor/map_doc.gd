@@ -7,6 +7,11 @@ const SECTION_MODES := {"横の列": "row", "縦の列": "column", "線を引く
 var map_data := {}
 var map_name := ""
 var path := ""
+var work_path := ""
+var game_path := ""
+var original_game_text := ""
+var original_game_digest := ""
+var layer_stack
 var dirty := false
 var history := preload("history.gd").new()
 
@@ -59,6 +64,7 @@ func sync_title(ed) -> void:
 func capture(ed) -> void:
 	sync_title(ed)
 	map_data = ed.map.to_dict().duplicate(true)
+	layer_stack = ed.layer_stack
 	history = ed.history
 	camera_position = ed.camera.position
 	camera_cell = ed.to_map(camera_position)
@@ -94,6 +100,8 @@ func restore(ed) -> void:
 	ed.split_view.reset()
 	var grid_visible: bool = ed.view.show_grid
 	ed._load_map(map_data)
+	ed.layer_stack = layer_stack
+	ed._bind_layer_panel()
 	ed.view.set_grid(grid_visible)
 	ed.history = history
 	ed.current_path = path
