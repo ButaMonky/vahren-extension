@@ -131,7 +131,7 @@ func _ready() -> void:
 	bar.add_child(settings_button)
 	band_curve.preset(3)
 	var group := ButtonGroup.new()
-	for item in [["row", "横の列"], ["column", "縦の列"], ["line", "線を引く"]]:
+	for item in [["row", "横の列"], ["column", "縦の列"], ["line", "線を引く"],["path","パスに沿う"]]:
 		var button := Button.new()
 		button.text = item[1]
 		button.toggle_mode = true
@@ -240,7 +240,7 @@ func _sync_coordinates() -> void:
 	var state := [line_mode, _row, _col, line_a, line_b, editor.map.width, editor.map.height]
 	if _control_state == state: return
 	_control_state = state
-	_axis_controls.visible = line_mode != "line"
+	_axis_controls.visible = line_mode in ["column","row"]
 	_endpoint_controls.visible = line_mode == "line"
 	_mode_buttons[line_mode].set_pressed_no_signal(true)
 	if line_mode == "line":
@@ -402,6 +402,13 @@ func cells() -> Array[Vector2i]:
 		return result
 	var map = editor.map
 	match line_mode:
+		"path":
+			var lines:Array=editor.path_tool.active().get("lines",[])
+			if not lines.is_empty():
+				var line:Dictionary=lines[clampi(editor.path_tool.line_index,0,lines.size()-1)]
+				for p in preload("path_model.gd").curve(line).get_baked_points():
+					var cell:=Vector2i(p.floor())
+					if map.in_bounds(cell) and (result.is_empty() or result.back()!=cell):result.append(cell)
 		"row":
 			for x in map.width:
 				result.append(Vector2i(x, _row))
@@ -1044,6 +1051,7 @@ func _draw_influence_preview(node: Node2D, path: Array[Vector2i]) -> void:
 
 # 断面の説明と登れない段差の数を、操作の帯のすぐ下に示す。
 func _caption() -> String:
+	if line_mode=="path":return "パスに沿う"
 	match line_mode:
 		"column":
 			return "縦の列 x = %d" % _col

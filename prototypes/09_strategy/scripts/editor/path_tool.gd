@@ -82,7 +82,27 @@ func command(action: String) -> void:
 			"選択範囲に": ed.apply_selection(Model.selection(path,Vector2i(ed.map.width,ed.map.height)),"パスを選択範囲に")
 	finish(old)
 
+func edit_node_height(value:int,relative:bool) -> void:
+	if active().is_empty() or line_index<0 or line_index>=active().lines.size():return
+	var line:Dictionary=active().lines[line_index]
+	if held<0 or held>=line.nodes.size():return
+	var old:=paths().duplicate(true)
+	var shape=Model.profile(line,func(p):return ed.map.h_at(Vector2i(p.floor())),relative)
+	Model.profile_point(shape,Model.station(line,held),(value+255.0)/510 if relative else value/255.0)
+	line["relative_height" if relative else "absolute_height"]=shape.to_dict()
+	finish(old)
+
 func controls(box: Container) -> void:
+	var point_mode:=OptionButton.new()
+	point_mode.add_item("点の絶対高度");point_mode.add_item("点の相対高度")
+	box.add_child(point_mode)
+	var point_height:=SpinBox.new()
+	point_height.name="PathNodeHeight";point_height.min_value=-255;point_height.max_value=255
+	box.add_child(point_height)
+	var enter:=Button.new()
+	enter.text="選んだ点に高さを設定"
+	box.add_child(enter)
+	enter.pressed.connect(func():edit_node_height(int(point_height.value),point_mode.selected==1))
 	var mode:=OptionButton.new()
 	for label in ["作る","直す（Ctrl）","動かす（Alt）"]: mode.add_item(label)
 	mode.select(tool_mode)

@@ -66,3 +66,30 @@ static func from_selection(mask: EditorSelectionMask) -> Array:
 		for p in polygon: nodes.append(node(p))
 		lines.append({"closed":true,"nodes":nodes})
 	return lines
+
+# 横軸は曲線の弧長で正規化し、表示と彫り込みで同じ値を使う。
+static func profile(line:Dictionary, level:Callable, relative:bool):
+	var shape:=preload("../common/curve01.gd").new()
+	var key:="relative_height" if relative else "absolute_height"
+	if line.has(key):
+		shape.from_dict(line[key])
+	elif line.nodes.size()>0:
+		var a:=.5 if relative else float(level.call(point(line.nodes.front())))/255.0
+		var b:=.5 if relative else float(level.call(point(line.nodes.back())))/255.0
+		shape.configure(PackedVector2Array([Vector2(0,a),Vector2(1,b)]),PackedByteArray([0,0]))
+	return shape
+
+static func profile_point(shape,t:float,h:float) -> void:
+	var points:PackedVector2Array=shape.nodes.duplicate()
+	var flags:PackedByteArray=shape.smooth.duplicate()
+	var i:=0
+	while i<points.size() and points[i].x<t-0.00001:i+=1
+	if i<points.size() and absf(points[i].x-t)<0.00001:points[i].y=h
+	else:points.insert(i,Vector2(t,h));flags.insert(i,1)
+	shape.configure(points,flags)
+
+static func station(line:Dictionary,i:int) -> float:
+	var path:=curve(line)
+	if i==0:return 0
+	if i==line.nodes.size()-1 and not line.closed:return 1
+	return path.get_closest_offset(point(line.nodes[i]))/maxf(.0001,path.get_baked_length())
