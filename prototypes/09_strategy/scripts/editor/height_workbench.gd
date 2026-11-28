@@ -256,6 +256,8 @@ func _menu_choice(item: int, category: String) -> void:
 		preload("image_layer_export.gd").choose(editor)
 	elif category == "レイヤー" and caption in editor.layer_ops.MENU:
 		editor.layer_ops.command(editor,caption)
+	elif category=="フィルター" and caption in preload("terrain_filters.gd").CATEGORIES:
+		preload("terrain_filters.gd").submenu(editor,caption)
 	elif category == "ツール":
 		select_tool(popup.get_item_metadata(index))
 	elif category == "選択" and caption == "色域の選択":

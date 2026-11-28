@@ -1,3 +1,4 @@
+#include "../core/filter_core.h"
 #include "../core/transform_core.h"
 #include "../core/noise_core.h"
 #include "layer_native.h"
@@ -147,6 +148,7 @@ void LayerNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("warp_layer","layer","corners","bounds","method"),&LayerNative::warp_layer);
 	ClassDB::bind_method(D_METHOD("noise_field","rect","settings"),&LayerNative::noise_field);
 	ClassDB::bind_method(D_METHOD("compose_rect", "layers", "rect", "sea"), &LayerNative::compose_rect);
+	ClassDB::bind_method(D_METHOD("filter_heights","kind","size","values","options","first","count"), &LayerNative::filter_heights);
 	ClassDB::bind_method(D_METHOD("compose_into", "layers", "rect", "sea", "map_size", "map_heights", "map_terrain", "update_terrain"), &LayerNative::compose_into);
 	ClassDB::bind_method(D_METHOD("apply_layer_patch", "layer", "rect", "patch"), &LayerNative::apply_layer_patch);
 }
@@ -182,6 +184,26 @@ Dictionary LayerNative::compose_into(const Array &layers, Rect2i rect, int sea, 
 	result["heights"] = map_heights;
 	result["bytes"] = bytes;
 	return result;
+}
+
+PackedFloat32Array LayerNative::filter_heights(int kind, Vector2i size, PackedFloat32Array values,
+		const Dictionary &o, int first, int count) const {
+	if (size.x<=0 || size.y<=0 || int64_t(size.x)*size.y!=values.size()) return {};
+	const int radius = o.get("radius",1);
+	const float limit = o.get("threshold",6);
+	const uint32_t seed = int64_t(o.get("seed",1));
+	if (kind==6) {
+		height_filter::Rain rain;
+		rain.erosion=o.get("erosion",.25); rain.deposition=o.get("deposition",.25);
+		rain.evaporation=o.get("evaporation",.06); rain.inertia=o.get("inertia",.25);rain.radius=radius;
+		height_filter::rain(values.ptrw(),size.x,size.y,first,count,seed,rain);
+	} else if (kind==7) {
+		height_filter::thermal(values.ptrw(),size.x,size.y,limit,count);
+	} else if (kind>=0 && kind<6) {
+		auto out=height_filter::apply(values.ptr(), size.x,size.y,static_cast<height_filter::Kind>(kind),radius,limit,float(o.get("amount",1.0)),seed);
+		std::copy(out.begin(),out.end(),values.ptrw());
+	}
+	return values;
 }
 
 void LayerNative::apply_layer_patch(Dictionary layer, Rect2i rect, const Dictionary &patch) const {

@@ -2126,6 +2126,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if mode=="height" and k.ctrl_pressed and not k.alt_pressed and k.keycode==KEY_F and not last_height_filter.is_empty():
 			if last_height_filter.name=="ノイズで描く": preload("height_noise.gd").show_noise(self,last_height_filter.options,not k.shift_pressed)
+			elif last_height_filter.name in preload("terrain_filters.gd").NAMES: preload("terrain_filters.gd").show_filter(self,last_height_filter.name,last_height_filter.options,not k.shift_pressed)
 			else: preload("height_adjust.gd").open(self,last_height_filter.name,last_height_filter.options,not k.shift_pressed)
 			get_viewport().set_input_as_handled()
 			return
