@@ -27,7 +27,7 @@ func work_text() -> String:
 	var area:=preload("../map_footprint.gd").ground_bounds(editor.map)
 	if editor.trim_void and area.size!=Vector2i(editor.map.width,editor.map.height):
 		model["editor_layers"]=preload("resize_map.gd").layer_data(editor,area.size,-area.position)
-	else: model["editor_layers"] = editor.layer_stack.export_layers()
+	else: model["editor_layers"] = editor.layer_stack.export_layers(editor.map.width*editor.map.height>=65536)
 	if editor.doc_i>=0 and not editor.docs[editor.doc_i].channels.is_empty(): model.editor_channels=editor.docs[editor.doc_i].channels
 	if editor.doc_i>=0 and not editor.path_tool.paths().is_empty():
 		model.editor_paths=editor.path_tool.paths().duplicate(true)

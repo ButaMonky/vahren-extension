@@ -169,6 +169,40 @@ var files := preload("editor_files.gd").new()
 
 # ひし形のミニマップを使い続け、真上の画面のクリック先と視野枠を合わせる。
 class EditorMinimap extends Minimap:
+	func setup(p_view,p_camera:Camera2D,terrain_defs:Dictionary) -> void:
+		if p_view.sim.map.width*p_view.sim.map.height<131072:
+			super(p_view,p_camera,terrain_defs)
+			return
+		view=p_view;camera=p_camera
+		var m=view.sim.map
+		_k=2
+		var diag:int=m.width+m.height
+		var pixels:=Vector2i(diag*2+1,diag+1)
+		_origin=Vector2(m.height*2,0)
+		_scale=MAX_W/pixels.x
+		var reduced:=Vector2i(int(MAX_W),ceili(pixels.y*_scale))
+		_img=Image.create_empty(reduced.x,reduced.y,false,Image.FORMAT_RGBA8)
+		_maxh=1
+		for h in m.heights:_maxh=maxi(_maxh,h)
+		var palette:Dictionary={}
+		for id in terrain_defs:palette[id]=Color(String(terrain_defs[id].get("color","#808080")))
+		for y in reduced.y:
+			for x in reduced.x:
+				var diff:=((x+.5)/_scale-_origin.x)/2.0
+				var sum:float=(y+.5)/_scale
+				var c:=Vector2i(floori((sum+diff)*.5),floori((sum-diff)*.5))
+				if m.in_bounds(c):
+					var i:int=m.idx(c)
+					var col:Color=palette.get(m.terrain[i],Color.GRAY)
+					col=col.lightened(.35*clampf(float(m.heights[i])/_maxh,0,1))
+					_img.set_pixel(x,y,col.darkened(.45) if m.blocked[i] else col)
+		_img.resize(pixels.x,pixels.y,Image.INTERPOLATE_NEAREST)
+		_tex=ImageTexture.create_from_image(_img)
+		custom_minimum_size=Vector2(pixels)*_scale+Vector2.ONE*PAD*2
+		size=custom_minimum_size
+		mouse_filter=Control.MOUSE_FILTER_STOP
+		if _dots!=null:_dots.queue_free();_dots=null;_dots_mm=null
+
 	var editor
 
 	# ミニマップ内の点を地図の二つの軸に戻し、真上の描画座標に変換する。

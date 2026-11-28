@@ -38,6 +38,6 @@ static func stack_snapshot(stack,map=null) -> RefCounted:
 		l.terrain=row.terrain.duplicate() if row.has_terrain else []
 		copy.layers.append(l)
 	if map!=null and copy.layers.size()==1:
-		copy.layers[0].heights=PackedFloat32Array(map.heights)
+		copy.layers[0].heights=PackedFloat32Array(Array(map.heights))
 		copy.layers[0].terrain=map.terrain
 	return copy

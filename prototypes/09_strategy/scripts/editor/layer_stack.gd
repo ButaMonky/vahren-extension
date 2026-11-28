@@ -92,12 +92,12 @@ func compose(ed, dirty: Rect2i, terrain := true) -> void:
 			for x in range(r.position.x,r.end.x): ed.overview._write_terrain(Vector2i(x,y))
 		ed.overview.terrain_texture.update(ed.overview.terrain_image)
 
-func _structure(ed, items: Array[Dictionary], index: int, rect: Rect2i) -> void:
+func _structure(ed, items: Array[Dictionary], index: int, rect: Rect2i,terrain:=true) -> void:
 	groups.editing={}
 	groups.showing=false
 	layers = items.duplicate()
 	selected = index
-	compose(ed,rect)
+	compose(ed,rect,terrain)
 	changed.emit()
 
 func structure_edit(ed,items: Array[Dictionary],index: int,rect: Rect2i,label: String) -> void:
@@ -137,7 +137,7 @@ func _property(ed,layer: Dictionary,key: String,value: Variant) -> void:
 		shift_children(layer,Vector2i(value)-Vector2i(layer.offset))
 		rect=area(layers[0])
 	layer[key] = value
-	if key in ["offset","mode","visible","opacity"]: compose(ed,rect.merge(area(layer)))
+	if key in ["offset","mode","visible","opacity"]: compose(ed,rect.merge(area(layer)),layer.has_terrain or groups.group_id(layer)!="")
 	changed.emit()
 
 func shift_children(layer: Dictionary,delta: Vector2i) -> void:
@@ -176,13 +176,20 @@ func snapshot_rect(layer: Dictionary,rect: Rect2i) -> Dictionary:
 		patch[key] = values
 	return patch
 
-func export_layers() -> Dictionary:
+func export_layers(compact:=false) -> Dictionary:
 	sync_background()
 	var encoded := []
 	for l in layers:
 		var row := l.duplicate()
 		row.erase("has_terrain")
 		for key in ["offset","size"]: row[key] = [l[key].x,l[key].y]
+		if compact:
+			if not l.has_terrain:
+				row.terrain={"fill":""}
+			elif not l.terrain.is_empty() and l.terrain.count(l.terrain[0])==l.terrain.size():
+				row.terrain={"fill":l.terrain[0]}
+			encoded.append(row)
+			continue
 		for key in ["mask","coverage"]:
 			if l.has(key): row[key]=Marshalls.raw_to_base64(l[key].to_byte_array())
 		for key in ["heights","influence"]: row[key] = "" if l[key].is_empty() else Marshalls.raw_to_base64(l[key].to_byte_array())
@@ -201,21 +208,25 @@ func import_layers(ed,data: Dictionary) -> bool:
 		row.size = Vector2i(int(raw.size[0]),int(raw.size[1]))
 		row.offset = Vector2i(int(raw.offset[0]),int(raw.offset[1]))
 		var n: int = row.size.x * row.size.y
-		if row.size.x < 1 or row.size.y < 1 or not raw.terrain is Array or raw.terrain.size() != n: return false
+		if row.size.x<1 or row.size.y<1 or row.size.x>4096 or row.size.y>4096:return false
+		var uniform:bool=raw.terrain is Dictionary and raw.terrain.get("fill") is String
+		if not uniform and (not raw.terrain is Array or raw.terrain.size()!=n):return false
 		if decoded.is_empty() and (row.size != Vector2i(ed.map.width,ed.map.height) or row.offset != Vector2i.ZERO): return false
 		for key in ["heights","influence"]:
+			if raw[key] is PackedFloat32Array:continue
 			if not raw[key] is String: return false
 			row[key] = Marshalls.base64_to_raw(raw[key]).to_float32_array() if raw[key] != "" else PackedFloat32Array()
 		for key in ["mask","coverage"]:
 			if not row.has(key): continue
-			if not row[key] is String: return false
-			row[key]=Marshalls.base64_to_raw(row[key]).to_float32_array()
+			if row[key] is String:row[key]=Marshalls.base64_to_raw(row[key]).to_float32_array()
+			elif not row[key] is PackedFloat32Array:return false
 			if row[key].size()!=n: return false
 		if row.heights.size() != n or row.influence.size() != (0 if decoded.is_empty() else n): return false
 		var ids: Array[String] = []
-		ids.assign(raw.terrain)
+		if uniform:ids.resize(n);ids.fill(raw.terrain["fill"])
+		else:ids.assign(raw.terrain)
 		row.terrain = ids
-		row.has_terrain = ids.count("") < n
+		row.has_terrain = raw.terrain["fill"]!="" if uniform else ids.count("")<n
 		decoded.append(row)
 	if decoded.is_empty(): return false
 	editor = ed

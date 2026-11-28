@@ -77,10 +77,14 @@ func refresh() -> void:
 	var sea: float=ed._height_ui.sea_level()
 	var ink: PackedFloat32Array=noise.influence
 	var h: PackedFloat32Array=noise.heights
+	var linear:bool=chart.curve.nodes==PackedVector2Array([Vector2.ZERO,Vector2.ONE])
+	var lower:float=opts.get("low",-16)
+	var upper:float=opts.get("high",32)
+	if not ed.selection_mask.active:ink.fill(1.0)
 	for i in field.size():
-		var t: float=chart.curve.sample(field[i])
-		h[i]=clampf(sea+lerpf(opts.get("low",-16),opts.get("high",32),t),0,255)
-		ink[i]=ed.selection_weight(area.position+Vector2i(i%area.size.x,i/area.size.x)) if ed.selection_mask.active else 1.0
+		var t:float=field[i] if linear else chart.curve.sample(field[i])
+		h[i]=clampf(sea+lerpf(lower,upper,t),0,255)
+		if ed.selection_mask.active:ink[i]=ed.selection_weight(area.position+Vector2i(i%area.size.x,i/area.size.x))
 	noise.heights=h
 	noise.influence=ink
 	generated=source.duplicate()
@@ -104,16 +108,17 @@ func refresh() -> void:
 			result.heights[i]=clampf(lerpf(base,dst,alpha),0,255)
 			if index>0: result.influence[i]=old.influence[i]+alpha*(1-old.influence[i])
 		generated[index]=result
-	stack._structure(ed,generated,target_index,area)
+	stack._structure(ed,generated,target_index,area,not new_layer and old.has_terrain)
 
 func finish(apply: bool) -> void:
 	if not active: return
 	if apply and (queued or result.is_empty()): refresh()
 	active=false
 	var area:=Rect2i(0,0,ed.map.width,ed.map.height)
-	ed.layer_stack._structure(ed,source,index,area)
-	if apply and not generated.is_empty():
-		ed.layer_stack.structure_edit(ed,generated,target_index,area,NAME)
+	var terrain_changed:bool=int(opts.get("target",0))!=0 and source[index].has_terrain
+	if not apply:ed.layer_stack._structure(ed,source,index,area,terrain_changed)
+	elif not generated.is_empty():
+		ed.push_custom(NAME,ed.layer_stack._structure.bind(ed,source,index,area,terrain_changed),ed.layer_stack._structure.bind(ed,generated,target_index,area,terrain_changed))
 		opts.curve=chart.curve.to_dict()
 		ed.last_height_filter={"name":NAME,"options":opts.duplicate(true)}
 	queue_free()
