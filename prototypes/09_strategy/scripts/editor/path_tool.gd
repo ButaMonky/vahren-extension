@@ -2,6 +2,7 @@ extends RefCounted
 const Model:=preload("path_model.gd")
 const Edit:=preload("path_editing.gd")
 var segment_index:=-1
+var profile_window:Window
 var last_brush:="brush"
 var ed
 var next_pattern:Dictionary={}
@@ -266,6 +267,13 @@ func draw(node: Node2D, projection=null) -> void:
 			var pts:=PackedVector2Array()
 			for p in Model.curve(line).get_baked_points(): pts.append(canvas._g(p.x,p.y))
 			if pts.size()>1: node.draw_polyline(pts,Color("#60d2e3"),1.5/canvas.camera.zoom.x,true)
+			if is_instance_valid(profile_window) and profile_window.visible and path==active() and line==current_line():
+				for i in line.nodes.size():
+					var point:=Model.point(line.nodes[i])
+					var v:float=profile_window.longitudinal.curve.sample(Model.station(line,i))
+					var height:=roundi(profile_window.level_at(point)+v*510-255 if profile_window.opts.get("relative",false) else v*255)
+					var pos:Vector2=canvas._g(point.x,point.y)+Vector2(4,-5)/canvas.camera.zoom.x
+					node.draw_string(ThemeDB.fallback_font,pos,str(clampi(height,0,255)),HORIZONTAL_ALIGNMENT_LEFT,-1,maxi(10,roundi(16/canvas.camera.zoom.x)),Color.GOLD)
 			if ed._height_ui.selected_id=="path" and path==active():
 				for i in line.nodes.size():
 					var n:Array=line.nodes[i]
