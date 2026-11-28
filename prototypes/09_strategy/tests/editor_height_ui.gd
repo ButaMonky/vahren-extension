@@ -241,7 +241,7 @@ func tool(id: String) -> bool:
 func test_settings() -> void:
 	if await tool("fuzzy"):
 		var names := labels(options)
-		for word in ["モード", "アンチエイリアス", "境界をぼかす", "ぼかす半径", "しきい値", "高さ", "地形", "新規作成または置き換え", "加算", "減算", "交差したところ", "斜めもつながりとみなす"]:
+		for word in ["モード", "アンチエイリアス", "境界をぼかす", "ぼかす半径", "しきい値", "何で比べるか", "高さ", "地形", "両方", "置き換え", "加算", "減算", "交差", "斜めもつながりとみなす", "全部の層を見る"]:
 			check("ファジー選択の設定：" + word, word in names)
 	if await tool("pencil"):
 		var names := labels(options)

@@ -1613,6 +1613,9 @@ func _update_status() -> void:
 	if mode == "height" and _height_ui.selected_id in paint_input.TARGET_TOOLS:
 		_status.text = s + "\n[左ドラッグ] 描く　[Shift] 直線　[Ctrl+Shift] 15度刻み　[Ctrl+クリック] 高さを採る"
 		return
+	if mode == "height" and _height_ui.gimp_selection_active:
+		_status.text = s + "\n" + selection_ui.hint(self)
+		return
 	if _height_ui.is_preview():
 		_status.text = s + "\n" + str(_height_ui.Catalog.NAMES[_height_ui.selected_id]) + "　道具の試作"
 		return
@@ -1836,6 +1839,9 @@ func _unhandled_input(event: InputEvent) -> void:
 						_ruler.measure(map, _hover, _hover, data.rules.max_step)
 			get_viewport().set_input_as_handled()
 			return
+		if mode == "height" and _height_ui.gimp_selection_active and not selection.pasting and mb.button_index == MOUSE_BUTTON_RIGHT:
+			get_viewport().set_input_as_handled()
+			return
 		if not selection.pasting and not _pick_symmetry_center and _height_ui.is_preview() and mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 			if mb.pressed: _height_ui._unavailable(_height_ui.Catalog.NAMES[_height_ui.selected_id])
 			get_viewport().set_input_as_handled()
@@ -1898,6 +1904,11 @@ func _unhandled_input(event: InputEvent) -> void:
 					_hover = ground_cell_at(get_global_mouse_position())
 					if _hover.x >= 0: tools[tool_i].pick(_hover)
 	elif event is InputEventMouseMotion:
+		if mode == "height" and _height_ui.gimp_selection_active and not _selection_capture and not paint_input.panning and not selection_tool().pasting:
+			var cell := ground_cell_at(get_canvas_transform().affine_inverse() * event.position)
+			if selection_ui.motion(self, event, cell):
+				get_viewport().set_input_as_handled()
+				return
 		if mode == "height" and paint_input.motion(self, event):
 			get_viewport().set_input_as_handled()
 			return

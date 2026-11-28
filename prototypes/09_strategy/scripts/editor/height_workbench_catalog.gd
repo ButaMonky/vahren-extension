@@ -22,6 +22,7 @@ const NAMES := {
 }
 
 const SELECTION := ["rect", "ellipse", "free", "scissors", "fuzzy", "by_color"]
+const ACTIVE_SELECTION := ["rect","ellipse","free","fuzzy","by_color"]
 const PAINT := ["pencil", "brush", "airbrush", "ink", "eraser", "fill", "gradient", "stamp", "heal", "blur", "smudge", "dodge"]
 const WORKING := ["rect", "brush", "ramp", "terrace", "fix", "shape", "mask"]
 const VIEWS := ["白黒", "段彩", "陰影", "傾き", "地形の色"]

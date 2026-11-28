@@ -349,7 +349,7 @@ func _group_choice(item: int, index: int) -> void:
 # 道具箱とツールメニューで共用する。既存の道具番号を維持する。
 func select_tool(id: String) -> void:
 	if not Catalog.NAMES.has(id): return
-	if id in ["rect", "ellipse"]:
+	if id in Catalog.ACTIVE_SELECTION:
 		editor._select_tool(editor._tool_numbers.tool_select)
 		gimp_selection_active = true
 		_show_tool(id)
@@ -405,7 +405,7 @@ func is_preview() -> bool:
 func _show_tool(id: String) -> void:
 	if selected_id != id:
 		editor.selection_ui.reset(editor)
-	if id not in ["rect", "ellipse"]: gimp_selection_active = false
+	if id not in Catalog.ACTIVE_SELECTION: gimp_selection_active = false
 	selected_id = id
 	for i in _groups.size():
 		if _groups[i].has(id): _current[i] = id
@@ -454,7 +454,7 @@ func _number(initial: float, low: float, high: float, unit: String = "") -> Spin
 
 # 選択の合成、輪郭、似ているマスの判定をこの順で出す。
 func _selection_options(id: String) -> void:
-	if id in ["rect", "ellipse"] and gimp_selection_active:
+	if gimp_selection_active:
 		editor.selection_ui.build_options(editor, self, _preview, id)
 		return
 	var choice := _choice(["新規作成または置き換え", "加算", "減算", "交差したところ"])
@@ -465,12 +465,6 @@ func _selection_options(id: String) -> void:
 		toggle.text = text
 		_preview.add_child(toggle)
 	_row(_preview, "ぼかす半径", _number(4, 0, 255, "マス"))
-	if id in ["fuzzy", "by_color"]:
-		_row(_preview, "しきい値", _number(10, 0, 255))
-		_row(_preview, "比較するもの", _choice(["高さ", "地形"]))
-		var diagonal := CheckBox.new()
-		diagonal.text = "斜めもつながりとみなす"
-		_preview.add_child(diagonal)
 
 
 # 描く道具の合成と筆先の設定。ブラシの大きさは既存道具にだけ反映する。
