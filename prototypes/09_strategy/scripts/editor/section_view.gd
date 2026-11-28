@@ -100,6 +100,7 @@ var _revision := -1
 var _last_hover := UNSET
 var _preview_settings := []
 var _mode_buttons := {}
+var path_height_button:=Button.new()
 var _axis_controls := HBoxContainer.new()
 var _endpoint_controls := HBoxContainer.new()
 var _coordinates := {}
@@ -147,6 +148,9 @@ func _ready() -> void:
 		button.pressed.connect(_choose_mode.bind(item[0]))
 		bar.add_child(button)
 		_mode_buttons[item[0]] = button
+	path_height_button.text="パスで高さを決める"
+	path_height_button.pressed.connect(func():editor.path_tool.use_path("高さを決める"))
+	bar.add_child(path_height_button)
 	bar.add_child(_axis_controls)
 	for n in [-1, 1]:
 		var step_button := Button.new()
@@ -250,6 +254,7 @@ func _sync_coordinates() -> void:
 	if _control_state == state: return
 	_control_state = state
 	_axis_controls.visible = line_mode in ["column","row"]
+	path_height_button.visible=line_mode=="path"
 	_endpoint_controls.visible = line_mode == "line"
 	_mode_buttons[line_mode].set_pressed_no_signal(true)
 	if line_mode == "line":

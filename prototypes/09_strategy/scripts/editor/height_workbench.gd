@@ -166,6 +166,10 @@ func _build_menu(popup: PopupMenu, category: String) -> void:
 	for caption: String in Catalog.MENUS[category]:
 		if category == "ウィンドウ" and caption in ["左のパネル", "右のパネル"]:
 			panels.add_menu(popup, caption, "left" if caption == "左のパネル" else "right")
+		elif category=="フィルター" and caption=="パス":
+			var sub:=PopupMenu.new();sub.add_item("パスで高さを決める")
+			sub.index_pressed.connect(func(_i):editor.path_tool.use_path("高さを決める"))
+			popup.add_submenu_node_item(caption,sub)
 		elif category=="表示" and caption=="吸着":
 			var sub:=PopupMenu.new();editor.precision.menu(sub);popup.add_submenu_node_item(caption,sub)
 		elif category=="選択" and caption=="坂/崖":

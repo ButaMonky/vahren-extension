@@ -31,7 +31,7 @@ static func show_for(editor,height_mode:=false) -> void:
 	editor.add_child(d)
 	d.ground=editor.map.heights.duplicate()
 	d.width=editor.map.width
-	d.setup(editor,"パスで高さを決める" if height_mode else "パスに沿って彫る",{"new":true,"road":true,"mode":3 if height_mode else 0},false)
+	d.setup(editor,"パスで高さを決める" if height_mode else "パスに沿って彫る",{"new":true,"road":not height_mode,"mode":3 if height_mode else 0},false)
 
 func choice(caption: String,names: Array,key: String) -> OptionButton:
 	var row:=HBoxContainer.new()
@@ -57,6 +57,7 @@ func preset(i: int) -> void:
 	schedule()
 
 func build() -> void:
+	if action=="パスで高さを決める":height_form();return
 	var profiles:=choice("断面",["U 字","V 字","平ら（道）","台形"],"profile")
 	profiles.item_selected.connect(preset)
 	preset(0)
@@ -68,6 +69,19 @@ func build() -> void:
 	var drop:=spin("下がる量の最小値","drop",1,1,255)
 	drop.get_parent().hide()
 	panel.add_child(height_controls)
+	build_longitudinal()
+	height_controls.hide()
+	height_mode.item_selected.connect(func(i):
+		drop.get_parent().visible=i==2
+		height_controls.visible=i==3
+		if i==3:load_profile())
+	if opts.get("mode",0)==3:
+		height_mode.select(3);height_controls.show();load_profile()
+	toggle("道の段差をなめらかにする","road")
+	build_terrain()
+	toggle("新しいレイヤーに作る","new")
+
+func build_longitudinal() -> void:
 	height_controls.add_child(station_label)
 	height_controls.add_child(longitudinal)
 	var relative:=OptionButton.new()
@@ -86,14 +100,8 @@ func build() -> void:
 			var t:=preload("path_model.gd").station(line,i)
 			preload("path_model.gd").profile_point(longitudinal.curve,t,longitudinal.curve.sample(t))
 		longitudinal.update_curve())
-	height_controls.hide()
-	height_mode.item_selected.connect(func(i):
-		drop.get_parent().visible=i==2
-		height_controls.visible=i==3
-		if i==3:load_profile())
-	if opts.get("mode",0)==3:
-		height_mode.select(3);height_controls.show();load_profile()
-	toggle("道の段差をなめらかにする","road")
+
+func build_terrain() -> void:
 	toggle("地形も塗る","paint")
 	terrain_ids=ed.terrain_ids()
 	var selector:=choice("地形",terrain_ids,"terrain")
@@ -102,7 +110,27 @@ func build() -> void:
 	selector.get_parent().hide()
 	terrain_width.get_parent().hide()
 	paint.toggled.connect(func(v): selector.get_parent().visible=v; terrain_width.get_parent().visible=v)
-	toggle("新しいレイヤーに作る","new")
+
+func heading(text:String) -> void:
+	var label:=Label.new();label.text=text;label.add_theme_font_size_override("font_size",18)
+	panel.add_child(label)
+
+func height_form() -> void:
+	var outer:=panel
+	outer.remove_child(chart)
+	outer.add_child(ed.make_note("地図に引いたパスの中心の高さを、下の曲線で決めます"))
+	var scroll:=ScrollContainer.new();scroll.custom_minimum_size=Vector2(490,570)
+	outer.add_child(scroll)
+	panel=VBoxContainer.new();panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL;scroll.add_child(panel)
+	heading("中心の高さ（縦断）")
+	panel.add_child(height_controls);build_longitudinal();load_profile()
+	heading("断面の形")
+	var profiles:=choice("形",["U 字","V 字","平ら（道）","台形"],"profile")
+	profiles.item_selected.connect(preset);panel.add_child(chart);preset(0);chart.changed.connect(schedule)
+	heading("幅とぼかし")
+	spin("幅（マス）","width",6,1,128);spin("ぼかし","soft",1,0,64,.1)
+	heading("地形も塗る");build_terrain();toggle("新しいレイヤーに作る","new")
+	ed.path_tool.profile_window=self
 
 func level_at(p: Vector2) -> int:
 	var c:=Vector2i(p.floor()).clamp(Vector2i.ZERO,Vector2i(width-1,ground.size()/width-1))
