@@ -160,6 +160,15 @@ func test_road_waves() -> void:
 	check("ぼかしの内側は平らな路面",ed.map.h_at(Vector2i(16,12))==120 and ed.map.h_at(Vector2i(16,10))==120 and ed.map.h_at(Vector2i(16,14))==120)
 	check("左右ともぼかしの中間で元の高さと半分ずつ混合",ed.map.h_at(Vector2i(16,8))==92 and ed.map.h_at(Vector2i(16,16))==92)
 	check("左右とも指定幅の端と外は元の高さ",ed.map.h_at(Vector2i(16,6))==64 and ed.map.h_at(Vector2i(16,18))==64 and ed.map.h_at(Vector2i(16,19))==64)
+	feather.opts.width=2
+	feather.opts.soft=0
+	feather.refresh()
+	check("道幅を縮めると以前の縁が元に戻る",ed.map.h_at(Vector2i(16,16))==64 and ed.map.h_at(Vector2i(16,14))==120)
+	feather.opts.width=6
+	feather.opts.soft=4
+	feather.refresh()
+	check("道幅とぼかしを戻すと縁の高さが再現する",ed.map.h_at(Vector2i(16,16))==92)
+
 	feather.finish(false)
 	await settle()
 	var selected: Dictionary = ed.layer_stack.layers[ed.layer_stack.selected]

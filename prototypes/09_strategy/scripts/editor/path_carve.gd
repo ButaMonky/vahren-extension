@@ -8,6 +8,10 @@ var longitudinal=preload("curve_editor.gd").new()
 var station_label:=Label.new()
 var height_controls:=VBoxContainer.new()
 var edited_profiles:Dictionary={}
+var footprint_key:Array=[]
+# 各セルに、中心線までの距離と、その距離を与えた測点番号を保存する。
+var nearest_station:Dictionary[Vector2i,Vector2]={}
+var stations:=PackedVector2Array()
 
 func selected_line() -> Dictionary:
 	var lines:Array=ed.path_tool.active().get("lines",[])
@@ -192,12 +196,77 @@ func refresh() -> void:
 	var flat_road := height_only and int(opts.get("profile",0))==2
 	var layer_name := "川" if opts.get("depth",-8)<0 else "土手"
 	if flat_road: layer_name="道"
+	var next_index:=index+1 if fresh else index
+	var same_slot:bool=height_only and target_index==next_index and target_index<s.layers.size() and is_same(s.layers[target_index],result)
 	result=s.sheet(layer_name,Vector2i(width,ground.size()/width)) if fresh else source[index].duplicate(true)
+	if height_only:
+		preview_profile(fresh)
+	else:
+		preview_carve(fresh)
+	var items:=source.duplicate()
+	target_index=next_index
+	if fresh: items.insert(target_index,result)
+	else: items[index]=result
+	s._structure(ed,items,target_index,s.area(result),not height_only,same_slot)
+	if same_slot:s.layer_preview.emit(result)
+
+# 同じ道筋と幅なら、縦断や縁のぼかしを変えても各マスに最も近い測点は変わらない。
+func cache_stations(line:Dictionary,extent:float,bounds:Rect2i) -> void:
+	var key:=[line.nodes,line.closed,line.get("pattern",{}),extent,bounds]
+	if key==footprint_key:return
+	footprint_key=key.duplicate(true)
+	nearest_station.clear()
+	stations.clear()
+	var curve:=preload("path_model.gd").curve(line)
+	var length:=curve.get_baked_length()
+	if length<0.01:return
+	var samples:=maxi(1,ceili(length*2))
+	var reach:=ceili(extent)
+	for j in range(samples+1):
+		var pos:=curve.sample_baked(length*(float(j)/samples))
+		stations.append(pos)
+		var start:=Vector2i(pos.floor())-Vector2i(reach,reach)
+		var area:=Rect2i(start,Vector2i.ONE*(2*reach+1)).intersection(bounds)
+		for y in range(area.position.y,area.end.y):
+			for x in range(area.position.x,area.end.x):
+				var cell:=Vector2i(x,y)
+				var distance:=pos.distance_to(Vector2(cell)+Vector2.ONE*0.5)
+				if distance<=extent and distance<nearest_station.get(cell,Vector2(INF,0)).x:
+					nearest_station[cell]=Vector2(distance,j)
+
+func preview_profile(fresh:bool) -> void:
+	var line:=selected_line()
+	if line.is_empty():return
+	var extent:=float(opts.get("width",6))
+	var bounds:=Rect2i(result.offset,result.size).intersection(Rect2i(0,0,width,ground.size()/width))
+	cache_stations(line,extent,bounds)
+	var heights:=PackedFloat64Array()
+	heights.resize(stations.size())
+	var relative:=bool(opts.get("relative",false))
+	for j in stations.size():
+		var v:float=longitudinal.curve.sample(float(j)/(stations.size()-1))
+		heights[j]=clampf(level_at(stations[j])+v*510-255 if relative else v*255,0,255)
+	var feather:=minf(extent,float(opts.get("soft",1)))
+	for cell in nearest_station:
+		var weight:float=ed.selection_weight(cell)
+		if weight<=0:continue
+		var hit:=nearest_station[cell]
+		if feather>0:
+			weight*=chart.curve.sample(clampf((hit.x-extent+feather)/feather,0,1))
+		var k:int=ed.layer_stack.local_index(result,cell)
+		var desired:=heights[int(hit.y)]
+		result.heights[k]=desired if fresh else lerpf(source[index].heights[k],desired,weight)
+		if not result.influence.is_empty() and result.terrain[k]=="":
+			var initial:float=0 if fresh else source[index].influence[k]
+			result.influence[k]=lerpf(initial,1,weight)
+
+func preview_carve(fresh:bool) -> void:
+	var s=ed.layer_stack
 	var radius:=float(opts.get("width",6))*0.5
 	var soft:=float(opts.get("soft",1))
 	var closest:Dictionary={}
 	var current:=selected_line()
-	var lines: Array = [current] if height_only and not current.is_empty() else ed.path_tool.active().get("lines",[])
+	var lines:Array=ed.path_tool.active().get("lines",[])
 	for line in lines:
 		var curve:=preload("path_model.gd").curve(line)
 		var length:=curve.get_baked_length()
@@ -223,7 +292,7 @@ func refresh() -> void:
 				h=clampf(h,last_height-limit,last_height+limit)
 			last_height=h
 			var extent:=float(opts.get("width",6)) if mode==3 else radius+soft
-			var reach:=ceili(extent if height_only else radius+soft)
+			var reach:=ceili(radius+soft)
 			for y in range(floori(pos.y)-reach,floori(pos.y)+reach+1):
 				for x in range(floori(pos.x)-reach,floori(pos.x)+reach+1):
 					var c:=Vector2i(x,y)
@@ -246,17 +315,12 @@ func refresh() -> void:
 					desired=clampf(desired,0,255)
 					var base:float=ground[c.y*width+c.x] if fresh else source[index].heights[k]
 					result.heights[k]=desired if fresh else lerpf(base,desired,weight)
-					if not result.influence.is_empty() and (not height_only or result.terrain[k]==""):
+					if not result.influence.is_empty():
 						var initial:float=0 if fresh else source[index].influence[k]
 						result.influence[k]=lerpf(initial,1,weight)
-					if not height_only and opts.get("paint",false) and distance<=float(opts.get("terrain_width",2))*0.5 and weight>=0.5:
+					if opts.get("paint",false) and distance<=float(opts.get("terrain_width",2))*0.5 and weight>=0.5:
 						result.terrain[k]=terrain_ids[int(opts.get("terrain",0))]
 						result.has_terrain=true
-	var items:=source.duplicate()
-	target_index=index+1 if fresh else index
-	if fresh: items.insert(target_index,result)
-	else: items[index]=result
-	s._structure(ed,items,target_index,s.area(result))
 
 func finish(apply: bool) -> void:
 	if not active:return
