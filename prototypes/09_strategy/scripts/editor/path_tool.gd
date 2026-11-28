@@ -182,21 +182,15 @@ func pointer(event: InputEvent) -> bool:
 			line_index=path.lines.size()-1
 		line_index=clampi(line_index,0,path.lines.size()-1)
 		var line:Dictionary=path.lines[line_index]
-		held=-1
-		var distance:=9.0
-		for i in line.nodes.size():
-			var n:Array=line.nodes[i]
-			for part in ([0,2,4] if tool_mode==1 or event.ctrl_pressed else [0]):
-				var pos:=Model.point(n)+(Vector2(n[part],n[part+1]) if part else Vector2.ZERO)
-				var screen:Vector2=ed.screen_at_ground(pos)
-				var d:=screen.distance_to(event.position)
-				if d<distance: held=i; axis_handle=part; distance=d
+		var cursor=ed.tool_cursor
+		var hit:Vector2i=cursor.path_hit(line,event.position,ed.screen_at_ground,tool_mode==1 or event.ctrl_pressed)
+		held=hit.x;axis_handle=hit.y
 		last=p
 		if event.alt_pressed or tool_mode==2: drag="path"
 		elif event.ctrl_pressed and event.shift_pressed and held>=0: line.nodes.remove_at(held); finish(before)
 		elif event.ctrl_pressed and held==0 and line.nodes.size()>=3: line.closed=true; finish(before)
 		elif held>=0: drag="node" if axis_handle==0 else "handle"
-		elif event.ctrl_pressed or tool_mode==1: Model.split(line,p); finish(before)
+		elif event.ctrl_pressed or tool_mode==1 or cursor.on_line(line,event.position,ed.screen_at_ground): Model.split(line,p); finish(before)
 		else:
 			if event.shift_pressed and not line.nodes.is_empty():
 				path.lines.append({"closed":false,"nodes":[],"pattern":next_pattern.duplicate(true)}); line_index=path.lines.size()-1; line=path.lines[line_index]

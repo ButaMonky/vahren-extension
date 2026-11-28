@@ -1,0 +1,131 @@
+extends RefCounted
+
+const Model:=preload("path_model.gd")
+const ROOT:="res://assets/editor_icons/cursors/"
+const HOTSPOT:=Vector2(2,2)
+var current:="arrow"
+var textures:={}
+var pos:=Vector2(-100,-100)
+var ctrl:=false
+var shift:=false
+var alt:=false
+var refresh_key:Array=[]
+
+func apply(id:String) -> void:
+	if id==current:return
+	current=id
+	if id=="arrow":
+		Input.set_custom_mouse_cursor(null)
+		return
+	if not textures.has(id):textures[id]=load(ROOT+id+".svg")
+	Input.set_custom_mouse_cursor(textures[id],Input.CURSOR_ARROW,HOTSPOT)
+
+func event(ed,e:InputEvent) -> void:
+	if e is InputEventMouse:pos=e.position
+	if e is InputEventWithModifiers:
+		ctrl=e.ctrl_pressed;shift=e.shift_pressed;alt=e.alt_pressed
+		if e is InputEventKey:
+			if e.keycode==KEY_CTRL:ctrl=e.pressed
+			if e.keycode==KEY_SHIFT:shift=e.pressed
+			if e.keycode==KEY_ALT:alt=e.pressed
+		refresh_key.clear()
+		update(ed)
+
+func update(ed) -> void:
+	if ed.map==null or ed.mode!="height" or ed._height_ui==null or not ed._height_ui.settings.tool_cursors:
+		apply("arrow");refresh_key.clear();return
+	var id:String=ed._height_ui.selected_id
+	var stack=ed.layer_stack
+	if stack.layers.is_empty():apply("arrow");return
+	var state:=[pos,ctrl,shift,alt,id,ed.map,ed.revision,ed.view_mode,ed.camera.position,ed.camera.zoom,stack.selected,stack.layers[stack.selected].lock_content,ed.selection_ui.mode,ed.selection_ui.rect,ed.split_view.enabled,ed.get_viewport().gui_get_hovered_control()]
+	if state==refresh_key:return
+	refresh_key=state
+	apply(resolve(ed,id))
+
+func resolve(ed,id:String) -> String:
+	var section=ed._section
+	if section.is_visible_in_tree() and section.get_global_rect().has_point(pos):
+		if section._occupied_plot_index(pos-section.global_position)>=0:return "section-hand"
+		return "arrow"
+	if not ed._map_space.get_global_rect().has_point(pos):return "arrow"
+	var over=ed.get_viewport().gui_get_hovered_control()
+	if over and over!=ed._map_space and not ed._map_space.is_ancestor_of(over):return "arrow"
+	if ed.minimap.visible and ed.minimap.get_global_rect().has_point(pos):return "arrow"
+	var pane=null
+	var cell:Vector2i
+	if ed.split_view.enabled:
+		var kind:String=ed.split_view.kind_at(pos)
+		if kind=="":return "arrow"
+		pane=ed.split_view.pane(kind)
+		cell=pane.pick(pos-pane.global_position)
+	else:cell=ed.ground_cell_at(ed.get_canvas_transform().affine_inverse()*pos)
+	var project:=func(p:Vector2)->Vector2:
+		return ed.screen_at_ground(p) if pane==null else pane.global_position+pane.project_ground(p)
+	if section.is_visible_in_tree() and section.line_mode=="line":
+		for c:Vector2i in [section.line_a,section.line_b]:
+			if ed.map.in_bounds(c) and pos.distance_to(project.call(Vector2(c)+Vector2.ONE*.5))<=8:return "section-hand"
+	if ed.guides.shown and id=="move" and ed.guides.bounds().has_point(pos):
+		for g in ed.guides.items():
+			var axis:=int(g[0])
+			if absf(ed.guides.screen(Vector2.ONE*float(g[1]))[axis]-pos[axis])<=ed.guides.SNAP_PX:
+				return "guide-horizontal" if axis==0 else "guide-vertical"
+	if not ed.map.in_bounds(cell):return "move-forbid" if id=="move" else "arrow"
+	if id=="path":
+		var path=ed.path_tool
+		if path.line_index<0 or path.active().get("lines",[]).is_empty():return "path-add"
+		var line:Dictionary=path.current_line()
+		var hit:=path_hit(line,pos,project,ctrl or path.tool_mode==1)
+		if hit.x>=0:
+			if ctrl and shift:return "path-delete"
+			if ctrl and hit.x==0 and line.nodes.size()>=3:return "path-close"
+			return "path-handle" if hit.y>0 else "path-node"
+		return "path-insert" if on_line(line,pos,project) else "path-add"
+	if ed._height_ui.gimp_selection_active:
+		var ui=ed.selection_ui
+		if id in ["rect","ellipse"] and ui.rect.has_area() and not (ctrl or shift or alt):
+			for i in ui.DIRECTIONS.size():
+				var p:=Vector2(ui.rect.position)+(Vector2(ui.DIRECTIONS[i])+Vector2.ONE)*.5*Vector2(ui.rect.size)
+				if pos.distance_to(project.call(p))<8:return "select-"+["nw","vertical","ne","horizontal","nw","vertical","ne","horizontal"][i]
+		if (alt or (id in ["rect","ellipse"] and ui.rect.has_point(cell) and not ctrl and not shift and ui.mode=="replace")) and ed.selection_weight(cell)>0 and ed.selection_mask.active:return "select-move"
+		return "select-"+("intersect" if shift and ctrl else "add" if shift else "subtract" if ctrl else ui.mode)
+	if id=="move":
+		var mode:int=ed.layer_ops.move_mode
+		if shift:mode=0 if mode==1 else 1
+		if alt or mode==2:return "move-hand" if ed.selection_mask.active and ed.selection_weight(cell)>0 else "move-forbid"
+		var k:int=ed.layer_ops.hit(ed,cell) if mode==0 else ed.layer_stack.selected
+		return "move-hand" if k>0 and not ed.layer_stack.layers[k].lock_position else "move-forbid"
+	if id in ed.transform_tools.IDS:
+		var tr=ed.transform_tools
+		if id=="unified" and tr.quad.size()==4:
+			for i in 4:
+				if pos.distance_to(project.call(tr.quad[i]))<15:return "transform-scale"
+				if pos.distance_to(project.call(tr.quad[i].lerp(tr.quad[(i+1)%4],.5)))<15:return "transform-shear"
+			return "transform-move" if Geometry2D.is_point_in_polygon(Vector2(cell)+Vector2.ONE*.5,tr.quad) else "transform-rotate"
+		return "transform-"+str({"unified":"scale","rotate":"rotate","scale":"scale","shear":"shear","flip":"scale","perspective":"perspective","transform3d":"rotate","handles":"pin"}[id])
+	if id=="edge_slope":return "edge-edge"
+	if id=="pick":return "paint-dropper"
+	if id in ed.paint_input.TARGET_TOOLS or id in ed.more_paint.IDS or id=="eraser":
+		if ed.layer_stack.layers[ed.layer_stack.selected].lock_content:return "paint-forbid"
+		return "paint-dropper" if ctrl else "paint-line" if shift else "paint-brush"
+	return "arrow"
+
+static func path_hit(line:Dictionary,at:Vector2,project:Callable,handles:bool) -> Vector2i:
+	var result:=Vector2i(-1,0)
+	var best:=9.
+	for i in line.nodes.size():
+		var n:Array=line.nodes[i]
+		for part in ([0,2,4] if handles else [0]):
+			var p:=Model.point(n)+(Vector2(n[part],n[part+1]) if part else Vector2.ZERO)
+			var d:=at.distance_to(project.call(p))
+			if d<best:result=Vector2i(i,part);best=d
+	return result
+
+static func on_line(line:Dictionary,at:Vector2,project:Callable) -> bool:
+	var points:=Model.curve(line).get_baked_points()
+	if points.size()<2:return false
+	var a:Vector2=project.call(points[0])
+	for i in range(1,points.size()):
+		var b:Vector2=project.call(points[i])
+		if a!=b and at.distance_squared_to(Geometry2D.get_closest_point_to_segment(at,a,b))<=36:return true
+		a=b
+	return false
