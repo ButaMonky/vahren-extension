@@ -2,19 +2,25 @@
 # 地形を塗るときは同じ二つのボタンで地形を選ぶ。
 extends BoxContainer
 
+const NumberSlider := preload("number_slider.gd")
+
 var workbench
 var terrain := false
 var _buttons: Array[Button] = []
 var _captions: Array[Label] = []
+var _sliders: Array[NumberSlider] = []
 
 
 # 同じ部品の位置と表示を、高さモードと地形の道具で切り替える。
 func setup(owner_ui) -> void:
 	workbench = owner_ui
 	name = "HeightSwatches"
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add_child(column)
 	for i in 2:
 		var pair := HBoxContainer.new()
-		add_child(pair)
+		column.add_child(pair)
 		var square := Button.new()
 		square.name = ["ForegroundHeight", "BackgroundHeight"][i]
 		square.custom_minimum_size = Vector2(46, 46)
@@ -26,6 +32,13 @@ func setup(owner_ui) -> void:
 		var caption := Label.new()
 		pair.add_child(caption)
 		_captions.append(caption)
+		var slider := NumberSlider.new()
+		slider.name = ["ForegroundHeightSlider", "BackgroundHeightSlider"][i]
+		slider.prefix = _caption(i == 1)
+		slider.step = 1
+		pair.add_child(slider)
+		slider.value_changed.connect(_slide_height.bind(i == 1))
+		_sliders.append(slider)
 	refresh()
 
 
@@ -41,6 +54,8 @@ func refresh() -> void:
 		var square := _buttons[i]
 		var caption := _caption(i == 1)
 		_captions[i].text = caption
+		_captions[i].visible = terrain
+		_sliders[i].visible = not terrain
 		if terrain:
 			var ed = workbench.editor
 			var id: String = workbench.background_terrain if i == 1 else ed.tools[ed._tool_numbers.tool_terrain].current
@@ -49,13 +64,22 @@ func refresh() -> void:
 			square.tooltip_text = caption + "：" + str(ed.data.terrains.get(id, {}).get("name", id))
 			for state in ["normal", "hover", "pressed"]: square.remove_theme_stylebox_override(state)
 		else:
-			var absolute: int = workbench.background_height if i == 1 else workbench.foreground_height
-			var g=workbench.editor.layer_stack.groups
-			var mask_edit:bool=not g.editing.is_empty() or workbench.editor.selection_extras.quick()
-			if mask_edit: absolute=g.background if i==1 else g.foreground
-			var relative: int = absolute - workbench.sea_level()
-			square.text = ("白" if absolute>=128 else "黒") if mask_edit else "%+d" % relative
-			square.tooltip_text = "%s：%+d〔%d〕" % [caption, relative, absolute]
+			var mask_edit := _editing_mask()
+			var absolute := _paint_value(i == 1)
+			var sea := 0 if mask_edit else int(workbench.sea_level())
+			var relative := absolute - sea
+			var slider := _sliders[i]
+			slider.set_block_signals(true)
+			slider.min_value = -sea
+			slider.max_value = 255 - sea
+			slider.signed_value = not mask_edit
+			slider.prefix = ("背景の濃さ" if i == 1 else "描画の濃さ") if mask_edit else caption
+			slider.initial = (0 if i == 1 else 255) if mask_edit else (0 if i == 1 else 16)
+			slider.set_value_no_signal(relative)
+			slider.set_block_signals(false)
+			slider.bar.queue_redraw()
+			square.text = ("白" if absolute >= 128 else "黒") if mask_edit else "%+d" % relative
+			square.tooltip_text = ("%s：%d" % [slider.prefix, absolute]) if mask_edit else ("%s：%+d〔%d〕" % [caption, relative, absolute])
 			square.icon = null
 			var tone := absolute / 255.0
 			var fill := StyleBoxFlat.new()
@@ -65,6 +89,25 @@ func refresh() -> void:
 			for state in ["normal", "hover", "pressed"]: square.add_theme_stylebox_override(state, fill)
 			for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 				square.add_theme_color_override(state, Color.BLACK if absolute >= 128 else Color.WHITE)
+
+
+# レイヤーマスクとクイックマスクでは海面を使わず、黒から白の濃さを選ぶ。
+func _editing_mask() -> bool:
+	return not workbench.editor.layer_stack.groups.editing.is_empty() or workbench.editor.selection_extras.quick()
+
+
+# 四角・スライダー・入力窓が同じ描画値を共有する。
+func _paint_value(background: bool) -> int:
+	if _editing_mask():
+		var groups = workbench.editor.layer_stack.groups
+		return groups.background if background else groups.foreground
+	return workbench.background_height if background else workbench.foreground_height
+
+
+# スライダーの表示値を、道具が使う絶対値に戻す。
+func _slide_height(relative: float, background: bool) -> void:
+	var sea := 0 if _editing_mask() else int(workbench.sea_level())
+	workbench.set_paint_height(roundi(relative) + sea, background)
 
 
 # 背景の値も同じ手順で変更する。キャンセルでは確定前の値を残す。
@@ -86,12 +129,13 @@ func _edit(background: bool) -> void:
 		row.add_child(choice)
 		dialog.confirmed.connect(_confirm_terrain.bind(choice, background))
 	else:
-		var sea: int = workbench.sea_level()
-		var absolute: int = workbench.background_height if background else workbench.foreground_height
+		var sea := 0 if _editing_mask() else int(workbench.sea_level())
+		var absolute := _paint_value(background)
 		var label := Label.new()
-		label.text = "海面との差"
+		label.text = "濃さ" if _editing_mask() else "海面との差"
 		row.add_child(label)
-		var number := preload("number_slider.gd").new()
+		var number := NumberSlider.new()
+		number.signed_value = not _editing_mask()
 		number.name = "RelativeHeight"
 		number.min_value = -sea
 		number.max_value = 255 - sea
@@ -111,7 +155,7 @@ func _edit(background: bool) -> void:
 # 相対表示を絶対高度に直してから従来の高さ道具と共有する。
 func _confirm_height(number: SpinBox, background: bool) -> void:
 	number.apply()
-	workbench.set_paint_height(int(number.value) + workbench.sea_level(), background)
+	_slide_height(number.value, background)
 
 
 # 地形の表示名に重複があっても固有のIDで選ぶ。

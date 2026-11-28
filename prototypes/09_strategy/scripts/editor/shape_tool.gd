@@ -73,10 +73,13 @@ func end_stroke() -> void:
 
 # 大きな下書きは外形だけ描く。
 func draw_preview(node: Node2D) -> void:
+	draw_projected_preview(node,editor)
+
+func draw_projected_preview(node:Node2D,surface) -> void:
 	if shape == 0 or (shape != 3 and not editor._painting): return
 	_prepare()
 	var fill := Color(Color.YELLOW,0.14)
 	if outline.has_area():
-		editor.draw_ground_rect(node,outline,Color.YELLOW,fill)
+		editor.draw_ground_rect(node,outline,Color.YELLOW,fill,surface)
 	else:
-		for c in cells: editor.draw_ground_rect(node,Rect2i(c,Vector2i.ONE),Color.YELLOW,fill)
+		for c in cells: editor.draw_ground_rect(node,Rect2i(c,Vector2i.ONE),Color.YELLOW,fill,surface)

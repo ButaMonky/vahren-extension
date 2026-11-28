@@ -12,9 +12,8 @@ var noise_scroll:=ScrollContainer.new()
 func build() -> void:
 	form=panel
 	form.remove_child(chart)
-	var grid:=GridContainer.new()
-	grid.columns=2
-	form.add_child(grid)
+	var fields:=HFlowContainer.new()
+	form.add_child(fields)
 	layer_name.text="レイヤー %d"%source.size()
 	for name_text in ed.layer_ops.MODE_NAMES:blend.add_item(name_text)
 	for name_text in ["空","基準の高さで埋める","描画の高さで埋める","背景の高さで埋める","ノイズ"]:content.add_item(name_text)
@@ -25,18 +24,25 @@ func build() -> void:
 		field.min_value=1;field.max_value=4096
 	width.value=ed.map.width;height_box.value=ed.map.height
 	for pair in [["名前",layer_name],["モード",blend],["不透明度（%）",alpha],["中身",content],["幅",width],["高さ",height_box]]:
-		grid.add_child(ed.make_label(pair[0]))
-		grid.add_child(pair[1])
+		var row:=HBoxContainer.new()
+		row.custom_minimum_size.x=236
+		row.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		fields.add_child(row)
+		row.add_child(ed.make_label(pair[0]))
+		pair[1].size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		row.add_child(pair[1])
 	content.item_selected.connect(func(i):
 		noise_scroll.visible=i==4
 		if i==4: blend.select(3)
 		else:ed.layer_stack._structure(ed,source,index,Rect2i(0,0,ed.map.width,ed.map.height))
-		schedule();reset_size())
+		schedule();fit_dialog())
 	blend.item_selected.connect(func(_i):schedule())
 	layer_name.text_changed.connect(func(_t):schedule())
-	for field in [width,height_box,alpha]:field.value_changed.connect(func(_v):schedule())
+	alpha.value_changed.connect(func(_v):schedule())
+	for field in [width,height_box]:field.value_changed.connect(_dimensions_changed)
 	form.add_child(noise_scroll)
-	noise_scroll.custom_minimum_size=Vector2(420,340)
+	noise_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	noise_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	noise_scroll.hide()
 	panel=VBoxContainer.new()
 	noise_scroll.add_child(panel)
@@ -44,6 +50,16 @@ func build() -> void:
 	panel.add_child(chart)
 	opts.creating=true
 	super.build()
+
+# ノイズを選ぶと一覧と二つの下見を並べる広さを確保する。
+func preferred_size() -> Vector2i:
+	return Vector2i(1180,860) if content.selected==4 else Vector2i(780,205)
+
+# 幅と高さは地図へ適用する値と二つの下見に同時に伝える。
+func _dimensions_changed(_value:float) -> void:
+	opts.layer_size=Vector2i(int(width.value),int(height_box.value))
+	schedule()
+	if content.selected==4 and is_instance_valid(easy):easy.redraw.call_deferred()
 
 func choose_preset(next:Dictionary) -> void:
 	for child in panel.get_children():

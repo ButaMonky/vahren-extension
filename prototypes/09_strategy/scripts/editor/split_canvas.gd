@@ -75,7 +75,7 @@ func project(point: Vector2, height: float) -> Vector2:
 func _height(point: Vector2) -> float:
 	if projection == "top": return 0.0
 	var c := Vector2i(point.floor()).clamp(Vector2i.ZERO,Vector2i(editor.map.width-1,editor.map.height-1))
-	return editor.map.h_at(c)
+	return 0.0 if editor.map.is_void(c) else editor.map.h_at(c)
 
 
 func project_ground(point: Vector2) -> Vector2:
@@ -88,6 +88,9 @@ func _g(x: float, y: float) -> Vector2:
 
 
 # 正面から手前の地形を順に調べ、天面と崖を描いたのと同じマスへ戻す。
+func ground_plane(local_px:Vector2) -> Vector2:
+	return _unproject(_world_center+(local_px-size*.5)/zoom_value,0.0)
+
 func ground(local_px: Vector2) -> Vector2:
 	if editor == null or editor.map == null: return Vector2(-1,-1)
 	var world := _world_center + (local_px-size*0.5)/zoom_value
@@ -101,7 +104,7 @@ func ground(local_px: Vector2) -> Vector2:
 	var cell := Vector2i(ceili(pos.x)-1,ceili(pos.y)-1)
 	while end >= begin and map.in_bounds(cell):
 		var back := maxf(begin,maxf(cell.x-floor_point.x,cell.y-floor_point.y))
-		var surface: float = map.h_at(cell)*rise
+		var surface: float = _height(Vector2(cell))*rise
 		if surface+0.00001 >= back:
 			var at := floor_point+Vector2.ONE*clampf(surface,back,end)
 			return at.clamp(Vector2(cell),Vector2(cell+Vector2i.ONE)-Vector2(0.0001,0.0001))
@@ -198,6 +201,7 @@ func sync() -> void:
 	if grid != _grid:
 		_grid = grid
 		_material.set_shader_parameter("show_grid",grid)
+	_material.set_shader_parameter("show_void",editor.show_void)
 	shared.bind_marks(editor,_material)
 	_sync_selection()
 	_marks.queue_redraw()
@@ -236,6 +240,10 @@ func _draw() -> void:
 
 
 # 既存の手描き下見はローカル画素で扱い、線幅を二重に拡大しない。
+var TOP_CELL: int:
+	get: return editor.TOP_CELL
+var edge_slope:
+	get: return editor.edge_slope
 var display:=preload("map_overlay.gd").new()
 var _projection_state:=[]
 var data:
@@ -255,7 +263,7 @@ var mask:PackedByteArray:
 func visible_map_bounds() -> Rect2i:
 	return _area
 func corners(c:Vector2i) -> PackedFloat32Array:
-	var h:=float(map.h_at(c)) if projection=="iso" else 0.0
+	var h:=_height(Vector2(c))
 	return PackedFloat32Array([h,h,h,h])
 var camera := {"zoom":Vector2.ONE}
 var map:
@@ -290,6 +298,11 @@ func _draw_marks() -> void:
 	editor.edge_slope.draw(self,_marks)
 	editor.layer_stack.groups.draw(self,_marks)
 	if editor.mode=="height":
+		editor._draw_symmetry_axes(_marks,self)
+		var tool=editor.tools[editor.tool_i]
+		if tool.has_method("draw_projected_preview") and tool.uses_shape():tool.draw_projected_preview(_marks,self)
+		if editor.selection_tool().pasting:editor.selection_tool().draw_paste_preview(_marks,self)
+		if not editor.brush_tools.enabled(editor):editor.brush_tools.target(editor,_marks,self)
 		editor.path_tool.draw(_marks,self)
 		editor.selection_extras.draw(_marks,self)
 		if editor._height_ui.selected_id in editor.transform_tools.IDS:editor.transform_tools.draw(_marks,self)
@@ -361,12 +374,15 @@ func _draw_brush() -> void:
 	var tool = editor.tools[editor.tool_i]
 	var id: String = editor._height_ui.selected_id
 	if editor.mode == "height" and editor._height_ui.gimp_selection_active: return
-	var native_brush: bool = editor.mode == "height" and (id in ["pencil","brush","ink","eraser","airbrush","blur"] or id=="edge_slope" and editor.edge_slope.method==1)
-	if not native_brush and (not tool.uses_brush() or tool.uses_shape()): return
-	if editor.mode == "height" and id in ["fill","gradient"]: return
-	var opt: Dictionary = editor._height_ui.paint_options() if native_brush and id != "blur" else {"shape":"round","aspect":1.0,"angle":0.0}
+	if editor.mode=="height":
+		if editor.brush_tools.enabled(editor):
+			_brush_paths.assign(editor.brush_tools.draw(editor,_marks,self))
+			for path in _brush_paths:overlay_items.brush.append_array(path)
+		return
+	if not tool.uses_brush() or tool.uses_shape():return
+	var opt:Dictionary={"shape":"round","angle":0.0,"aspect":1.0}
 	var mirrors: Array[Vector2i] = [Vector2i.ZERO]
-	if native_brush or editor._uses_symmetry():
+	if editor._uses_symmetry():
 		if editor.symmetry_mode in ["left_right","four"]: mirrors.append(Vector2i.RIGHT)
 		if editor.symmetry_mode in ["up_down","four"]: mirrors.append(Vector2i.DOWN)
 		if editor.symmetry_mode == "four": mirrors.append(Vector2i.ONE)

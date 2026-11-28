@@ -387,18 +387,22 @@ func draw_preview(node: Node2D) -> void:
 
 
 # 下見の間は地図内の半透明の枠と、範囲内の物・高さの補正を描く。
-func draw_paste_preview(node: Node2D) -> void:
+func draw_paste_preview(node: Node2D,surface=null) -> void:
+	if surface==null:surface=editor
 	if not editor.map.in_bounds(editor._hover): return
 	var bounds := Rect2i(0, 0, editor.map.width, editor.map.height)
 	var area := Rect2i(editor._hover, clip_size).intersection(bounds)
 	if not area.has_area(): return
-	editor.draw_ground_rect(node, area, Color.YELLOW, Color(Color.YELLOW, 0.17))
+	editor.draw_ground_rect(node, area, Color.YELLOW, Color(Color.YELLOW, 0.17),surface)
 	if layers[3]:
 		for ob in objects:
 			var c: Vector2i = editor._hover + ob.pos
 			if area.has_point(c):
-				node.draw_rect(Rect2(editor._g(c.x + 0.5, c.y + 0.5) - Vector2(2, 2), Vector2(4, 4)), Color.YELLOW)
-	editor._label(node, editor._g(area.position.x, area.position.y) + Vector2(4, -6), "高さ %+d" % _active_offset(), Color.YELLOW)
+				node.draw_rect(Rect2(surface._g(c.x + 0.5, c.y + 0.5) - Vector2(2, 2), Vector2(4, 4)), Color.YELLOW)
+	var point:Vector2=surface._g(area.position.x,area.position.y)+Vector2(4,-6)
+	var text:="高さ %+d" % _active_offset()
+	if surface==editor:editor._label(node,point,text,Color.YELLOW)
+	else:node.draw_string(ThemeDB.fallback_font,point,text,HORIZONTAL_ALIGNMENT_LEFT,-1,14,Color.YELLOW)
 
 
 # 移動は地形・高さ・岸・物を一組として扱う。コピーとは独立させる。

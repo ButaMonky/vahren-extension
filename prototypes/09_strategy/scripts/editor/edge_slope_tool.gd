@@ -35,14 +35,19 @@ func endpoints(ed,key: Vector3i) -> PackedVector2Array:
 	var b:=p+Vector2i.ONE
 	return PackedVector2Array([ed._g(a.x,a.y),ed._g(b.x,b.y)])
 
+# 操作している画面の投影で、最寄りの辺を選ぶ。
 func pick(ed,point: Vector2) -> Vector3i:
 	var c: Vector2i=ed.ground_cell_at(point)
 	var best:=Vector3i(-1,-1,-1)
 	if not ed.map.in_bounds(c): return best
+	var canvas = ed
+	if ed.split_view.enabled:
+		canvas = ed.split_view.pane(ed.split_view.active)
+		point = ed.get_canvas_transform()*point-canvas.global_position
 	var distance:=INF
 	for key: Vector3i in [Vector3i(c.x,c.y,0),Vector3i(c.x-1,c.y,0),Vector3i(c.x,c.y,1),Vector3i(c.x,c.y-1,1)]:
 		if not valid(ed,key): continue
-		var line:=endpoints(ed,key)
+		var line:=endpoints(canvas,key)
 		var d:=point.distance_squared_to(Geometry2D.get_closest_point_to_segment(point,line[0],line[1]))
 		if d<distance:
 			best=key
@@ -79,7 +84,10 @@ func pointer(ed,event: InputEvent) -> bool:
 			last=k
 			changed.clear()
 			if method==0:changed[k]=value
-			else:brush(ed,cell)
+			else:
+				sampler.begin(ed,cell)
+				brush(ed,cell)
+				ed._overlay.queue_redraw()
 		elif dragging:
 			if method==0:record(ed,k,event.shift_pressed)
 			elif k.z>=0:brush_line(ed,cell)
@@ -109,16 +117,19 @@ func commit(ed) -> void:
 	ed._message("坂 %d か所・崖 %d か所を変えました（指定なし %d か所）"%[counts[1],counts[2],counts[0]])
 
 func write(ed,values: Dictionary) -> void:
-	var cells: Array[Vector2i]=[]
+	var touched := {}
 	for k: Vector3i in values:
 		var table: Dictionary=ed.map.borders.horizontal if k.z==0 else ed.map.borders.vertical
 		var a:=Vector2i(k.x,k.y)
 		var i: int=ed.map.idx(a)
 		if values[k]==0: table.erase(i)
 		else: table[i]=values[k]
-		cells.append(a)
-		cells.append(a+(Vector2i.RIGHT if k.z==0 else Vector2i.DOWN))
+		touched[a] = true
+		touched[a+(Vector2i.RIGHT if k.z==0 else Vector2i.DOWN)] = true
+	var cells: Array[Vector2i] = []
+	cells.assign(touched.keys())
 	ed.map._edges.clear()
+	ed.revision += 1
 	ed.view.terrain_changed(cells)
 	ed.display.invalidate(cells)
 	if not ed.precision.grid.chunks.is_empty() and not cells.is_empty():
@@ -139,15 +150,17 @@ func draw(ed,node: Node2D) -> void:
 					var k:=Vector3i(x,y,axis)
 					if changed.has(k):keys.append(k)
 	else:keys=changed.keys()
+	var batches: Array[PackedVector2Array] = [PackedVector2Array(),PackedVector2Array(),PackedVector2Array()]
 	for k:Vector3i in keys:
-		if not visible.has_point(Vector2i(k.x,k.y)):continue
-		var line:=endpoints(ed,k)
-		node.draw_line(line[0],line[1],COLORS[changed[k]] if previewing else Color.WHITE,3.0/ed.camera.zoom.x)
+		if not visible.has_point(Vector2i(k.x,k.y)): continue
+		batches[int(changed[k])].append_array(endpoints(ed,k))
+	for i in batches.size():
+		if not batches[i].is_empty():
+			node.draw_multiline(batches[i],COLORS[i] if previewing else Color.WHITE,3.0/ed.camera.zoom.x)
 
 const METHODS:=["なぞる","ブラシ","選択範囲の中","選択範囲の縁","決まりで"]
 const LABELS:=["指定なし","坂","崖"]
-var stamp_key:Array=[]
-var stamp_offsets:Array[Vector2i]=[]
+var sampler := preload("cell_brush_stroke.gd").new()
 var method:=0
 var previewing:=false
 
@@ -182,32 +195,13 @@ func matching(ed,kind:int,v:int,threshold:=0,selected_only:=true,terrain_a:="",t
 				if ed.map.borders.get_value(a,b,ed.map.width)!=v:result[Vector3i(x,y,axis)]=v
 	return result
 
+# 共通の筆先で両隣のマスが含まれる境目だけを選ぶ。
 func brush(ed,c:Vector2i) -> void:
-	var cells:Dictionary={}
-	var options:Dictionary=ed._height_ui.paint_options()
-	if options.shape=="round" and is_equal_approx(options.aspect,1):
-		for a in ed.brush_cells(c): cells[a]=true
-	else:
-		var signature:=[options.shape,options.aspect,options.angle,ed.brush_diameter]
-		if signature!=stamp_key:
-			stamp_key=signature
-			stamp_offsets.clear()
-			var side:int=ed.brush_diameter+4
-			var middle:=Vector2i(side/2,side/2)
-			var blank:=PackedInt32Array();blank.resize(side*side)
-			options.merge({"hardness":1.0,"opacity":1.0,"tool":"brush","target":255,"mode":"normal"},true)
-			var engine=ClassDB.instantiate("PaintNative")
-			engine.begin(Vector2i(side,side),blank,0,PackedFloat32Array(),options)
-			engine.dab(Vector2(middle)+Vector2.ONE*.5)
-			var alpha:PackedByteArray=engine.get_height_bytes(Rect2i(0,0,side,side))
-			for i in alpha.size():
-				if alpha[i]>0:stamp_offsets.append(Vector2i(i%side,i/side)-middle)
-		for offset in stamp_offsets:
-			if ed.map.in_bounds(c+offset):cells[c+offset]=true
-	for a:Vector2i in cells:
-		for axis in 2:
-			if cells.has(a+(Vector2i.RIGHT if axis==0 else Vector2i.DOWN)):
-				changed[Vector3i(a.x,a.y,axis)]=value
+	var cells := {}
+	for p: Vector2i in ed.brush_tools.stamp_cells(ed,c): cells[p] = true
+	for p: Vector2i in cells:
+		if cells.has(p+Vector2i.RIGHT): changed[Vector3i(p.x,p.y,0)] = value
+		if cells.has(p+Vector2i.DOWN): changed[Vector3i(p.x,p.y,1)] = value
 
 func rules(ed) -> void:
 	if ed.map==null:return
@@ -241,8 +235,8 @@ func rules(ed) -> void:
 	dialog.confirmed.connect(close.bind(true));dialog.canceled.connect(close.bind(false))
 	ed.add_child(dialog);previewing=true;refresh.call();dialog.popup_centered()
 
+# 移動量を引き継ぎ、イベントの回数と無関係な間隔で境目を塗る。
 func brush_line(ed,to:Vector2i) -> void:
-	var from:=Vector2i(last.x,last.y)
-	var steps:=maxi(1,maxi(absi(to.x-from.x),absi(to.y-from.y)))
-	for i in range(1,steps+1):brush(ed,Vector2i(Vector2(from).lerp(Vector2(to),float(i)/steps).round()))
-	last=Vector3i(to.x,to.y,0)
+	for cell in sampler.advance(to): brush(ed,cell)
+	last = Vector3i(to.x,to.y,0)
+	ed._overlay.queue_redraw()

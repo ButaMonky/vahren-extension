@@ -425,7 +425,9 @@ func select_tool(id: String) -> void:
 				match id:
 					"ramp": height.mode = height.MODE_RAMP
 					"terrace": height.mode = height.MODE_TERRACE
-					"fix": height.mode = height.MODE_RELAX
+					"fix":
+						height.mode = height.MODE_RELAX
+						height.shape = 0
 					"brush":
 						height.mode = 2
 						height.shape = 0
@@ -484,14 +486,10 @@ func _show_tool(id: String) -> void:
 	elif id in PaintInput.EXTRA_TOOLS: _extra_tool_options()
 	elif id in PaintInput.NATIVE_TOOLS: _paint_options()
 	elif id in editor.more_paint.IDS:
-		_paint_tip()
 		editor.more_paint.controls(editor,_preview)
 	elif id=="path": editor.path_tool.controls(_preview)
 	elif id == "edge_slope":
 		editor.edge_slope.controls(editor,_preview)
-		if editor.edge_slope.method==1:
-			_paint_tip()
-			_paint_geometry(_preview)
 	elif id == "footprint": editor.footprint.controls(editor,_preview)
 	elif id in editor.transform_tools.IDS: editor.transform_tools.options(editor,_preview)
 	elif id == "move":
@@ -510,6 +508,7 @@ func _show_tool(id: String) -> void:
 		_preview.add_child(merged)
 	elif id == "ruler": _preview.add_child(editor.make_note("左ドラッグで距離と段差を測ります。"))
 	elif id not in Catalog.WORKING: _preview.add_child(editor.make_note("この道具の操作は試作中です。"))
+	if editor.brush_tools.enabled(editor):editor.brush_tools.settings(self)
 	editor.precision.inspect_tools(_preview,id)
 	panels.refresh_left()
 
@@ -574,6 +573,8 @@ func paint_options() -> Dictionary:
 func extra_options() -> Dictionary:
 	var opts := paint_options()
 	opts.merge(_extra)
+	if selected_id=="gradient" and int(_extra.get("gradient_map",0))>0:
+		opts.gradient_heights=preload("gradient_maps.gd").table(_extra.gradient_map)
 	if gradient_curved: opts.gradient_curve=gradient_curve
 	if selected_id == "airbrush": opts.incremental = _paint.air_incremental
 	return opts
@@ -638,7 +639,7 @@ func _paint_tip() -> void:
 	choice.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	choice.pressed.connect(_toggle_brushes)
 	_row(_preview, "ブラシ", choice)
-	if selected_id not in ["pencil","edge_slope"]:
+	if selected_id not in editor.brush_tools.HARD:
 		var blur:=_number(100*(1.0-float(_paint.hardness)),0,100,"%")
 		blur.step=0.1
 		blur.value=100*(1.0-float(_paint.hardness))
@@ -676,10 +677,7 @@ func _paint_geometry(details: VBoxContainer) -> void:
 # 各道具で結果に影響する項目だけを設定欄に並べる。
 func _paint_options() -> void:
 	_paint_mode()
-	_paint_tip()
 	var details := _paint_details()
-	_paint_geometry(details)
-	_paint_number(details, "間隔", "PaintSpacing", "spacing", 1, 1000, 1, "%")
 	if selected_id in ["brush", "eraser"]:
 		_paint_toggle(_preview, "ストローク中の重ね塗り", "PaintIncremental", "incremental")
 	var smoothing := _paint_toggle(details, "手ぶれ補正", "PaintSmoothing", "smoothing")
@@ -703,11 +701,9 @@ func _extra_tool_options() -> void:
 	_paint_mode()
 	match selected_id:
 		"airbrush":
-			_paint_tip()
 			_paint_toggle(_preview,"ストローク中の重ね塗り","PaintIncremental","air_incremental")
 			_paint_number(_preview, "速さ", "AirRate", "rate", 0, 100, 1, "%", 100)
 			_paint_number(_preview, "流量", "AirFlow", "flow", 0, 100, 1, "%", 100)
-			_paint_geometry(_paint_details())
 		"fill":
 			var scope_picker := _extra_choice(_preview, "塗る範囲", "FillScope", "fill_scope",
 					["選択範囲の全部", "似た高さのつながった所"], ["selection", "similar"])
@@ -718,6 +714,10 @@ func _extra_tool_options() -> void:
 			similar.visible = _extra.fill_scope == "similar"
 			scope_picker.item_selected.connect(func(index: int) -> void: similar.visible = index == 1)
 		"gradient":
+			var map_picker:=preload("gradient_maps.gd").new()
+			map_picker.setup(self,_extra.get("gradient_map",0))
+			map_picker.item_selected.connect(func(i:int):_extra.gradient_map=i)
+			_row(_preview,"高さマップ",map_picker)
 			var curve_mode:=OptionButton.new()
 			curve_mode.add_item("直線")
 			curve_mode.add_item("曲線")
@@ -734,7 +734,6 @@ func _extra_tool_options() -> void:
 			_paint_toggle(details, "反転", "GradientReverse", "reverse")
 			_extra_choice(details, "繰り返し", "GradientRepeat", "repeat_mode", ["なし", "のこぎり", "三角"], ["none", "saw", "triangle"])
 		"blur":
-			_paint_size()
 			_paint_number(_preview, "強さ", "BlurStrength", "blur_strength", 0, 100, 1, "%", 100)
 
 

@@ -2,7 +2,18 @@ extends VBoxContainer
 
 const TYPES:=["パーリン","フラクタル","リッジ","ボロノイ F1","ボロノイ F2","F2−F1","ワープノイズ","シンプレックス","値ノイズ","ビロー","ハイブリッド多重フラクタル","セルの値","白色ノイズ","直線グラデーション","円グラデーション","今の高さ","レイヤー","画像","曲線","段差","絶対値","反転","しきい値","","範囲を合わせる","島の形","台地","クレーター","ぼかし","ドメインワープ","浸食","タイル状にする","グループ"]
 const MIX:=["標準","比較（明）","比較（暗）","加算","減算","乗算","最大","最小","平均"]
-const PRESETS:={"なだらかな丘":[1,28],"山脈":[2,29],"島":[1,25],"群島":[7,22,25],"峡谷":[1,20,21],"台地（メサ）":[11,26],"砂丘":[6,28],"岩場":[5,3],"クレーター":[1,27],"川の流れる谷":[2,29,21],"段々畑":[1,19],"平原の起伏":[0]}
+# 地形ごとの部品と設定。単純な段は番号、個別の設定がある段は辞書で表す。
+const PRESETS := {
+	"なだらかな丘":[1,28], "山脈":[2,29], "島":[1,25], "群島":[7,{"op":22,"amount":.42},25],
+	"峡谷":[1,20,21], "台地（メサ）":[11,26], "砂丘":[6,28], "岩場":[5,{"op":3,"blend":8}],
+	"クレーター":[1,27], "川の流れる谷":[2,29,21], "段々畑":[1,19], "平原の起伏":[0],
+	"海岸段丘":[13,{"op":19,"steps":5},{"op":29,"warp":12}],
+	"カルデラ":[14,{"op":18,"curve":{"points":[[0,0,true],[.38,.15,true],[.63,1,true],[.82,.23,true],[1,.18,true]]}}],
+	"すり鉢盆地":[14,21,{"op":2,"blend":5,"alpha":.25}],
+	"溶岩の岩棚":[11,{"op":19,"steps":4},{"op":5,"blend":4,"alpha":.22}],
+	"環礁":[14,{"op":18,"curve":{"points":[[0,0,true],[.24,0,true],[.38,1,true],[.54,.06,true],[1,0,true]]}},{"op":1,"blend":5}],
+	"分水嶺":[5,24,21,{"op":18,"curve":{"points":[[0,0,true],[.75,.1,true],[1,1,true]]}}],
+}
 var host
 var items:=ItemList.new()
 var details:=VBoxContainer.new()
@@ -37,11 +48,15 @@ func setup(dialog) -> void:
 	add_child(details)
 	refresh(false)
 
+# かんたんと詳細の両方で、同じ地形の部品を独立した配列に展開する。
+static func preset_stages(title:String) -> Array:
+	var stages:Array=[]
+	for stage in PRESETS[title]:
+		stages.append(stage.duplicate(true) if stage is Dictionary else {"op":stage})
+	return stages
+
 func apply_preset(title:String) -> void:
-	parts=[]
-	for op in PRESETS[title]:parts.append({"op":op})
-	if title=="群島":parts[1].amount=.42
-	if title=="岩場":parts[1].blend=8
+	parts=preset_stages(title)
 	selected=0
 	refresh()
 
@@ -200,8 +215,12 @@ func describe(i:int) -> String:
 
 func open_gallery() -> void:
 	var dialog:=AcceptDialog.new();dialog.title="追加する部品"
-	var grid:=GridContainer.new();grid.columns=5;dialog.add_child(grid)
-	var size:=Vector2i(54,36)
+	dialog.unresizable=false
+	var scroll:=ScrollContainer.new()
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	dialog.add_child(scroll)
+	var grid:=HFlowContainer.new();grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL;scroll.add_child(grid)
+	var size:=Vector2i(88,54)
 	for i in types.item_count:
 		var op:=types.get_item_id(i)
 		var sample_parts:Array=[{"op":1,"scale":18},{"op":op}]
@@ -213,4 +232,5 @@ func open_gallery() -> void:
 		b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP;grid.add_child(b)
 		b.pressed.connect(func():types.select(i);command("追加");dialog.queue_free())
 	dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free)
-	host.add_child(dialog);dialog.popup_centered()
+	host.add_child(dialog)
+	dialog.popup_centered(Vector2i(950,620).min(host.size-Vector2i(24,48)))

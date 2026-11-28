@@ -194,6 +194,9 @@ func _gradient_target(point: Vector2) -> float:
 		_: t = clampf(t,0.0,1.0)
 	if _options.reverse: t = 1.0 - t
 	if _options.has("gradient_curve"): t=_options.gradient_curve.sample(t)
+	if _options.has("gradient_heights"):
+		var heights:PackedInt32Array=_options.gradient_heights
+		return mini(255,heights[clampi(roundi(t*256),0,256)])
 	return lerpf(_options.target,_background,t)
 
 
@@ -223,8 +226,8 @@ func _fill_field(ed, similar: EditorSelectionMask) -> void:
 
 # 隣接平均は一動作の前の写しから読む。右へなぞっても左へなぞっても同じ式になる。
 func _blur(ed, a: Vector2, b: Vector2, sharpen: bool) -> void:
-	var brush := {"diameter":_options.diameter,"target":255,"symmetry":_options.symmetry,
-		"symmetry_center":_options.symmetry_center}
+	var brush:=_options.duplicate()
+	brush.merge({"tool":"brush","mode":"normal","target":255,"opacity":1.0},true)
 	if not _blur_mask.begin(_size,_zero,0,PackedFloat32Array(),brush): return
 	var rect: Rect2i = _blur_mask.line(_brush_center(a),_brush_center(b))
 	if not rect.has_area(): return

@@ -16,7 +16,7 @@ const HEIGHT_GROUPS := [
 	["矩形選択"], ["楕円選択"], ["自由選択"], ["電脳はさみ"], ["ファジー選択"], ["色域の選択"],
 	["ブラシ"], ["鉛筆"], ["エアブラシ"], ["インク"], ["消しゴム"], ["塗りつぶし"], ["グラデーション"],
 	["スタンプ"], ["修復ブラシ"], ["ぼかし/シャープ"], ["にじみ"], ["覆い焼き/焼き込み"], ["移動", "地図の範囲の切り抜き"],
-	["回転", "拡大縮小", "傾け", "反転"], ["パス"], ["スポイト", "定規", "ズーム"],
+	["統合変形", "回転", "拡大縮小", "傾け", "反転", "遠近法", "3D変形", "ハンドル変形"], ["パス"], ["スポイト", "定規", "ズーム"],
 	["坂", "段々", "段差をなおす"], ["形を作る"], ["地図の形"], ["坂/崖"],
 ]
 const TimelineView := preload("res://scripts/editor/timeline_view.gd")
@@ -178,10 +178,10 @@ func test_modes() -> void:
 		elif IDS[i] == "height":
 			check("高さで下の窓を表示", dock.is_visible_in_tree(), true)
 			var found := false
-			for label: Label in dock.find_children("*", "Label", true, false):
-				if label.is_visible_in_tree() and label.text.contains("断面の窓"):
+			for button: Button in dock.find_children("*", "Button", true, false):
+				if button.is_visible_in_tree() and button.text == "幅・ぼかし・高さ":
 					found = true
-			check("高さの下の窓に断面の見出しを表示", found, true)
+			check("高さの下の窓に断面の設定ボタンを表示", found, true)
 		elif IDS[i] == "gimmick":
 			check("ギミックで下の窓を表示", dock.is_visible_in_tree(), true)
 			check("下の窓にタイムラインを表示", visible_timeline(dock), true)
@@ -215,7 +215,8 @@ func test_options() -> void:
 			check(tool_title + "：ブラシの表示", brush.is_visible_in_tree(), tool_title in ["地形を塗る", "守り"])
 			if tool_title == "地形を塗る":
 				check("横棒はブラシの見出しの直後で帯の左端にある", [quick.get_child(0) is Label, quick.get_child(1) == brush], [true, true])
-				var track := brush.get_global_rect()
+				var brush_bar: Control = brush.get("bar")
+				var track := brush_bar.get_global_rect()
 				await click_at(Vector2(track.end.x - 1, track.get_center().y))
 				check("横棒の端でブラシの直径を地図の長辺に変更", ed.brush_diameter, maxi(ed.map.width, ed.map.height))
 
@@ -229,14 +230,16 @@ func test_options() -> void:
 	var mode_picker := detail.find_child("PaintMode", true, false) as OptionButton
 	var more := detail.find_child("PaintDetails", true, false) as Button
 	check("高さの左に形の選択", shape != null and shape.is_visible_in_tree(), true)
-	check("高さの左に一覧から開くぼかしの入力", hardness != null and not hardness.is_visible_in_tree(), true)
+	check("高さの左にいつも見えるぼかしの入力", hardness != null and hardness.is_visible_in_tree(), true)
 	check("高さの左に不透明度の入力", opacity != null and opacity.is_visible_in_tree(), true)
 	check("高さの左にサイズの入力", scale_box != null and scale_box.is_visible_in_tree(), true)
 	check("高さの左にモード選択", mode_picker != null and mode_picker.is_visible_in_tree(), true)
 	if not shape or not hardness or not opacity or not scale_box or not mode_picker or not more: return
 	check("旧ブラシの折りたたみ区画は表示しない", section_titles(), [])
 	check("詳しい設定には筆先の選択を重ねて置かない", detail.find_children("BrushShapeChoice", "Button", true, false).size(), 1)
-	await click_at(opacity.get_line_edit().get_global_rect().get_center())
+	var opacity_bar: Control = opacity.get("bar")
+	var opacity_rect := opacity_bar.get_global_rect()
+	await click_at(Vector2(opacity_rect.end.x - 7, opacity_rect.get_center().y))
 	check("不透明度の欄をクリックして入力できる", opacity.get_line_edit().has_focus(), true)
 	await send_key(KEY_A, 0, true)
 	await send_key(KEY_5, 53)
@@ -303,12 +306,13 @@ func test_map() -> void:
 		check(NAMES[i] + "で元に戻す記録を保持", ed.history.undo_count(), history_size)
 
 
-# OS のカーソルを動かさず、この試験の画面に左クリックを送る。
-func click_at(point: Vector2) -> void:
+# クリック直前に中央を受け取る部品を返す。選択後は設定欄の配置が変わる。
+func click_at(point: Vector2) -> Control:
 	var motion := InputEventMouseMotion.new()
 	motion.position = point
 	motion.global_position = point
 	root.push_input(motion, true)
+	var hit := root.gui_get_hovered_control()
 	for down in [true, false]:
 		var press := InputEventMouseButton.new()
 		press.position = point
@@ -318,6 +322,7 @@ func click_at(point: Vector2) -> void:
 		press.pressed = down
 		root.push_input(press, true)
 	await settle()
+	return hit if is_instance_valid(hit) else null
 
 
 # 指定の寸法、入力を受け取るタブと道具、ボタンが作り直されないことを確かめる。
@@ -326,7 +331,7 @@ func test_clicks_and_layout() -> void:
 	for i in IDS.size():
 		await click_at(tabs.get_global_transform_with_canvas() * tabs.get_tab_rect(i).get_center())
 		check(NAMES[i] + "のタブ中央をクリック", [ed.mode, tabs.current_tab], [IDS[i], i])
-		var right: Control = ed._height_ui.panels.rail("right") if IDS[i] == "height" else inspector
+		var right: Control = inspector
 		if IDS[i] == "height":
 			var grid: Control = ed.find_child("HeightToolGrid", true, false)
 			check("高さの帯と左右の作業欄を表示", [tabs.size.y, quick.size.y, grid.is_visible_in_tree(), right.is_visible_in_tree()], [36.0, 44.0, true, true])
@@ -344,8 +349,11 @@ func test_clicks_and_layout() -> void:
 				var displayed_id := ""
 				if IDS[i] == "height" and button.icon != null:
 					displayed_id = button.icon.resource_path.get_file().trim_suffix("_a_32.png")
-				await click_at(button.get_global_rect().get_center())
-				all_reachable = all_reachable and root.gui_get_hovered_control() == button
+				var center := button.get_global_rect().get_center()
+				var hit := await click_at(center)
+				if hit != button:
+					all_reachable = false
+					print("受け取り先の違い ", button.text, " 中央 ", center, " 部品 ", hit.get_path() if hit else "<なし>")
 				if IDS[i] == "height":
 					var names := []
 					for popup: PopupMenu in button.find_children("*", "PopupMenu", false, false):

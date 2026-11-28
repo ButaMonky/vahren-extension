@@ -54,10 +54,44 @@ func needs_snap(shift: bool) -> bool:
 	var tool: String=ed._height_ui.selected_id
 	return tool in ed._height_ui.Catalog.ACTIVE_SELECTION or tool in ed.transform_tools.IDS or tool=="move" or (shift and tool in ed.paint_input.TARGET_TOOLS)
 
+# 表示した線までの画面上の距離で、ズームや投影にかかわらず同じ幅でつかめるようにする。
+func hit_guide(p:Vector2) -> int:
+	if not shown or ed.doc_i<0 or ed.mode!="height" or items().is_empty():return -1
+	var kind:String=ed.split_view.kind_at(p) if ed.split_view.enabled else ed.view_mode
+	if kind=="" or not ed._map_space.get_global_rect().has_point(p):return -1
+	var pane=ed.split_view.pane(kind) if ed.split_view.enabled else null
+	var area:Rect2i=Rect2i()
+	if kind=="iso":area=pane.visible_map_bounds() if pane!=null else ed.display._bounds(ed)
+	var best:=SNAP_PX
+	var picked:=-1
+	for i in items().size():
+		var g:Array=items()[i]
+		var a:=int(g[0])
+		var distance:float
+		if kind=="top":
+			distance=absf(screen(Vector2.ONE*float(g[1]))[a]-p[a])
+		else:
+			if not area.has_area():continue
+			var ends:=projected_ends(g,area)
+			var first:Vector2=ed.screen_at_ground(ends[0]) if pane==null else pane.global_position+pane.project_ground(ends[0])
+			var last:Vector2=ed.screen_at_ground(ends[1]) if pane==null else pane.global_position+pane.project_ground(ends[1])
+			distance=p.distance_to(Geometry2D.get_closest_point_to_segment(p,first,last))
+		if distance<=best:
+			best=distance;picked=i
+	return picked
+
+# 描画と操作で同じガイドの両端を使う。
+func projected_ends(g:Array,area:Rect2i) -> PackedVector2Array:
+	var a:=Vector2(area.position);var b:=Vector2(area.end)
+	a[int(g[0])]=g[1];b[int(g[0])]=g[1]
+	return PackedVector2Array([a,b])
+
 func _process(_delta: float) -> void:
 	if not ed or not ed.is_node_ready(): return
 	var r:=bounds()
 	var state:=[r,screen(Vector2.ZERO) if r.has_area() else Vector2.ZERO,screen(Vector2.ONE) if r.has_area() else Vector2.ZERO,rulers,shown,ed.doc_i]
+	if ed.map!=null and ed.mode=="height" and ed.view_mode=="iso" and not ed.split_view.enabled:
+		state.append_array([ed.get_canvas_transform(),ed._hover,ed.revision])
 	if state!=last_state: last_state=state; queue_redraw()
 
 func _draw() -> void:
@@ -123,11 +157,8 @@ func input(event) -> bool:
 	if rulers and p.y-r.position.y<BAND: axis=1
 	elif rulers and p.x-r.position.x<BAND: axis=0
 	elif shown and ed._height_ui.selected_id=="move":
-		var distance:=SNAP_PX
-		for i in items().size():
-			var g:Array=items()[i]
-			var d:=absf(screen(Vector2.ONE*float(g[1]))[int(g[0])]-p[int(g[0])])
-			if d<=distance: axis=int(g[0]); index=i; distance=d
+		index=hit_guide(p)
+		if index>=0:axis=int(items()[index][0])
 	if axis<0: return false
 	previous=items().duplicate(true)
 	cursor=ground(p)[axis]
@@ -185,9 +216,8 @@ func draw_projected(node:CanvasItem,project:Callable,area:Rect2i,zoom:float) -> 
 		if shown:
 			for g in items():
 				if int(g[0])!=axis_id:continue
-				var a:=Vector2(area.position);var b:=Vector2(area.end)
-				a[axis_id]=g[1];b[axis_id]=g[1]
-				node.draw_line(project.call(a),project.call(b),Color("#65cbdc"),1)
+				var ends:=projected_ends(g,area)
+				node.draw_line(project.call(ends[0]),project.call(ends[1]),Color("#65cbdc"),1)
 		if rulers:
 			var spacing:=maxi(1,ceili(2/maxf(.01,zoom)))
 			for k in range(-2,3):

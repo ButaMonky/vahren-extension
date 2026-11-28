@@ -328,7 +328,9 @@ func edit_action(title:String) -> void:
 	finish(old)
 
 func popup_actions() -> void:
-	var menu:=PopupMenu.new();ed.add_child(menu)
+	var menu := PopupMenu.new()
+	menu.name = "PathActions"
+	ed._ui.add_child(menu)
 	for title in Edit.USES:menu.add_item(title)
 	menu.add_separator()
 	for title in Edit.OPERATIONS:menu.add_item(title)
@@ -336,7 +338,9 @@ func popup_actions() -> void:
 		var title:=menu.get_item_text(i)
 		if title in Edit.USES:use_path(title)
 		else:edit_action(title))
-	menu.popup_hide.connect(menu.queue_free);menu.position=DisplayServer.mouse_get_position();menu.popup()
+	menu.popup_hide.connect(menu.queue_free)
+	menu.position = Vector2i(ed._ui.get_viewport().get_mouse_position()) if menu.is_embedded() else DisplayServer.mouse_get_position()
+	menu.popup()
 
 func use_path(title:String) -> void:
 	if active().is_empty() or active().lines.is_empty():

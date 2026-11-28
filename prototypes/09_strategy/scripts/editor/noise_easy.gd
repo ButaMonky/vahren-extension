@@ -9,16 +9,25 @@ var top:=TextureRect.new()
 var iso:=TextureRect.new()
 var syncing:=false
 var pending:=false
+var gallery:=HFlowContainer.new()
+const THUMB := Vector2i(104,62)
+# 広さ、高さ、でこぼこ、とがり、ゆがみの順。既存の地形は元の初期値を保つ。
+const INITIAL := {
+	"なだらかな丘":[44,55,22,26,2], "山脈":[32,172,35,68,10], "島":[48,90,12,33,3],
+	"群島":[17,78,18,35,4], "峡谷":[26,140,25,55,5], "台地（メサ）":[31,110,8,25,2],
+	"砂丘":[34,70,10,44,6], "岩場":[14,92,48,45,3], "クレーター":[25,85,8,42,1],
+	"川の流れる谷":[42,126,18,60,9], "段々畑":[36,78,5,24,2], "平原の起伏":[60,26,14,20,2],
+	"海岸段丘":[46,115,6,34,5], "カルデラ":[50,180,16,42,6], "すり鉢盆地":[52,105,14,32,4],
+	"溶岩の岩棚":[18,138,10,40,3], "環礁":[38,84,9,36,8], "分水嶺":[26,155,20,58,4],
+}
 
 func defaults(preset:String) -> Dictionary:
-	var i:=Parts.PRESETS.keys().find(preset)
-	return {"scale":[44,32,48,17,26,31,34,14,25,42,36,60][i],"height":[55,172,90,78,140,110,70,92,85,126,78,26][i],"detail":[22,35,12,18,25,8,10,48,8,18,5,14][i],"sharp":[26,68,33,35,55,25,44,45,42,60,24,20][i],"warp":[2,10,3,4,5,2,6,3,1,9,2,2][i],"seed":1}
+	var v:Array=INITIAL[preset]
+	return {"scale":v[0],"height":v[1],"detail":v[2],"sharp":v[3],"warp":v[4],"seed":1}
 
 func recipe(preset:String,values:Dictionary) -> Array:
-	var stages:Array=[]
-	for op in Parts.PRESETS[preset]:stages.append({"op":op,"scale":values.scale})
-	if preset=="群島":stages[1].amount=.42
-	if preset=="岩場":stages[1].blend=8
+	var stages:=Parts.preset_stages(preset)
+	for stage in stages:stage.scale=values.scale
 	stages.append({"op":1,"scale":maxf(1,values.scale*.17),"seed":97,"blend":8,"alpha":values.detail/100.})
 	stages.append({"op":29,"scale":values.scale*.55,"warp":values.warp})
 	var peak:float=values.height/255.
@@ -50,30 +59,49 @@ func relief(values:PackedFloat32Array,n:int) -> ImageTexture:
 
 func setup(dialog) -> void:
 	host=dialog
-	var grid:=GridContainer.new();grid.columns=6;add_child(grid)
+	var views:=HFlowContainer.new();add_child(views)
+	for view:TextureRect in [top,iso]:
+		var box:=VBoxContainer.new()
+		box.custom_minimum_size.x=205;box.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		views.add_child(box)
+		box.add_child(host.ed.make_label("真上から" if view==top else "斜めから"))
+		view.custom_minimum_size.y=146;view.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+		view.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;box.add_child(view)
+	add_child(gallery)
 	for preset:String in Parts.PRESETS:
 		var b:=Button.new();b.text=preset;b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP
 		b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER;b.toggle_mode=true
-		b.icon=gray(sample(recipe(preset,defaults(preset)),Vector2i(54,38),Vector2i(96,80),1),Vector2i(54,38))
-		grid.add_child(b);buttons[preset]=b;b.pressed.connect(choose.bind(preset))
-	var views:=HBoxContainer.new();add_child(views)
-	for view in [top,iso]:
-		view.custom_minimum_size=Vector2(230,128);view.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
-		view.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;view.size_flags_horizontal=Control.SIZE_EXPAND_FILL;views.add_child(view)
+		var terrain:=sample(recipe(preset,defaults(preset)),THUMB,Vector2i(96,80),1)
+		b.icon=contrast_thumbnail(terrain,THUMB)
+		gallery.add_child(b);buttons[preset]=b;b.pressed.connect(choose.bind(preset))
+	var controls:=HFlowContainer.new();add_child(controls)
 	for spec in FIELDS:
 		var knob:=preload("number_slider.gd").new()
-		knob.prefix=spec[0];knob.min_value=spec[2];knob.max_value=spec[3];knob.step=spec[5];knob.value=spec[4];add_child(knob)
+		knob.prefix=spec[0];knob.min_value=spec[2];knob.max_value=spec[3];knob.step=spec[5];knob.value=spec[4]
+		knob.custom_minimum_size.x=212;controls.add_child(knob)
 		knobs[spec[1]]=knob
 		knob.bar.tooltip_text=spec[6]
 		var preview:=defaults(title)
 		preview[spec[1]]=spec[3]
 		knob.bar.picture=gray(sample(recipe(title,preview),Vector2i(64,40),Vector2i(96,80),int(preview.seed)),Vector2i(64,40))
 		knob.value_changed.connect(func(_v): if not syncing: change())
-	var dice:=Button.new();dice.text="種をさいころで選ぶ";add_child(dice);dice.pressed.connect(func():knobs.seed.value=randi_range(0,999999))
+	var dice:=Button.new();dice.text="種をさいころで選ぶ";controls.add_child(dice);dice.pressed.connect(func():knobs.seed.value=randi_range(0,999999))
 	if host.opts.has("parts") and not host.opts.parts.is_empty():
 		var saved:Dictionary=host.opts.get("easy_values",defaults(title))
 		title=host.opts.get("easy_title",title);set_values(saved);redraw()
 	else:choose(title)
+
+# 低い丘の見本にも濃淡をつけ、一覧で形を読めるようにする。
+static func contrast_thumbnail(values:PackedFloat32Array,dims:Vector2i) -> ImageTexture:
+	var low_height:=1.0
+	var high_height:=0.0
+	for value in values:
+		low_height=minf(low_height,value)
+		high_height=maxf(high_height,value)
+	var span:=maxf(.001,high_height-low_height)
+	var bytes:=PackedByteArray();bytes.resize(values.size())
+	for i in bytes.size():bytes[i]=roundi(26+200*(values[i]-low_height)/span)
+	return ImageTexture.create_from_image(Image.create_from_data(dims.x,dims.y,false,Image.FORMAT_L8,bytes))
 
 func set_values(values:Dictionary) -> void:
 	syncing=true
