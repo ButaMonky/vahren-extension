@@ -1,13 +1,23 @@
-# 高さモードの矩形・楕円を選ぶ操作と設定。操作中は下見だけを更新する。
+# 高さモードの選択道具を操作し、各道具の結果を共通の設定で合成する。
 # 矩形の端はマスの境界、ドラッグの開始・終了マスは両方とも選択に含む。
 extends RefCounted
 
 const Shape := preload("selection_shape.gd")
+const Similarity := preload("selection_similarity.gd")
+const CRITERIA := ["height", "terrain", "both"]
+const DRAG_PIXELS := 8.0
 const DIRECTIONS := [Vector2i(-1,-1), Vector2i(0,-1), Vector2i(1,-1), Vector2i(1,0),
 	Vector2i(1,1), Vector2i(0,1), Vector2i(-1,1), Vector2i(-1,0)]
 const MODES := ["replace","add","subtract","intersect"]
 const TITLES := ["置き換え","加算","減算","交差"]
 var mode := "replace"
+var criterion := "height"
+var threshold := 4
+var diagonal := false
+var freehand := preload("free_selection.gd").new()
+var _threshold_field: SpinBox
+var _initial_threshold := 4
+var _initial_screen_x := 0.0
 var antialias := true
 var feathered := false
 var feather_radius := 3.0
@@ -51,13 +61,17 @@ func build_options(ed, wb, box: VBoxContainer, id: String) -> void:
 	blur.name = "SelectionFeatherRadius"
 	blur.value_changed.connect(_set_setting.bind("feather_radius"))
 	wb._row(box, "ぼかす半径", blur)
+	_fields.clear()
+	if id in ["fuzzy","by_color"]:
+		_similarity_options(wb, box, id)
+		return
+	if id == "free": return
 	if id == "rect":
 		_check(box, "角を丸める", rounded, "rounded")
 		var radius: SpinBox = wb._number(corner_radius, 0, 255, "マス")
 		radius.name = "SelectionCornerRadius"
 		radius.value_changed.connect(_set_setting.bind("corner_radius"))
 		wb._row(box, "角の半径", radius)
-	_fields.clear()
 	var limits: Array = [ed.map.width-1, ed.map.height-1, ed.map.width, ed.map.height]
 	for i in 4:
 		var field: SpinBox = wb._number(0, 0 if i < 2 else 1, limits[i], "マス")
@@ -72,6 +86,39 @@ func build_options(ed, wb, box: VBoxContainer, id: String) -> void:
 	actions.add_child(ed._button("確定", _commit.bind(ed)))
 	actions.add_child(ed._button("取り消す", _cancel.bind(ed)))
 	_sync_fields()
+
+
+# 両方の道具で比較条件・しきい値を共有する。離れた地形も選ぶ色域には連結の設定を出さない。
+func _similarity_options(wb, box: VBoxContainer, id: String) -> void:
+	var choice: OptionButton = wb._choice(["高さ","地形","両方"])
+	choice.name = "SelectionCriterion"
+	choice.select(CRITERIA.find(criterion))
+	choice.item_selected.connect(_choose_criterion)
+	wb._row(box, "何で比べるか", choice)
+	_threshold_field = wb._number(threshold, 0, 255)
+	_threshold_field.name = "SelectionThreshold"
+	_threshold_field.value_changed.connect(_set_setting.bind("threshold"))
+	wb._row(box, "しきい値", _threshold_field)
+	if id == "fuzzy":
+		_check(box, "斜めもつながりとみなす", diagonal, "diagonal")
+	var layers := CheckBox.new()
+	layers.text = "全部の層を見る"
+	layers.disabled = true
+	layers.tooltip_text = "複数のレイヤーが使えるようになると選べます。"
+	box.add_child(layers)
+
+
+# 画面の並びに対応する比較対象を選ぶ。
+func _choose_criterion(index: int) -> void:
+	criterion = CRITERIA[index]
+
+
+# 道具名に合う操作を下の帯で案内する。
+func hint(ed) -> String:
+	match ed._height_ui.selected_id:
+		"free": return "ドラッグで手描き、クリックで頂点。最初の点・ダブルクリック・Enterで閉じる。Backspaceで最後の点を消す。"
+		"fuzzy", "by_color": return "地図をクリックして似たマスを選択。右へドラッグでしきい値を大きく、左へドラッグで小さく。"
+		_: return "ドラッグで選択。取っ手と数字で調整、Enterで確定、Escで取り消し。"
 
 
 # 選択範囲を合成する方法を記憶する。
@@ -95,7 +142,7 @@ func _set_setting(value, property: String) -> void:
 
 # 表示中の新しい選択の道具だけが地図のクリックを扱う。
 func _enabled(ed) -> bool:
-	return ed.mode == "height" and ed._height_ui.gimp_selection_active and ed._height_ui.selected_id in ["rect","ellipse"]
+	return ed.mode == "height" and ed._height_ui.gimp_selection_active
 
 
 # マスを含む長方形。選択後に押したShiftは縦横をそろえ、Ctrlは開始点を中心にする。
@@ -147,7 +194,9 @@ func _hit_handle(ed, point: Vector2) -> int:
 # 新規の選択ではドラッグ開始時のマスクと修飾キーを保存する。
 func _begin(ed, event: InputEventMouseButton, cell: Vector2i) -> void:
 	_external_change(ed)
-	var hit := -1 if event.alt_pressed or event.shift_pressed or event.ctrl_pressed else _hit_handle(ed, event.position)
+	var hit := -1
+	if ed._height_ui.selected_id in ["rect","ellipse"] and not (event.alt_pressed or event.shift_pressed or event.ctrl_pressed):
+		hit = _hit_handle(ed, event.position)
 	if preview_mask != null and hit < 0: _commit(ed)
 	_anchor = cell
 	_last = cell
@@ -173,38 +222,81 @@ func _begin(ed, event: InputEventMouseButton, cell: Vector2i) -> void:
 		_gesture = "resize"
 		_side = DIRECTIONS[hit]
 		return
+	start_tool(ed,event)
+	if _shape in ["fuzzy","by_color"]:
+		_gesture = "similarity"
+		_initial_screen_x = event.position.x
+		_initial_threshold = threshold
+		_preview_similarity(ed)
+		return
+	_gesture = "new"
+	rect = Rect2i(cell,Vector2i.ONE)
+	_preview(ed)
+
+
+# 最初のクリック時点で元の選択と合成方法を固定し、ドラッグ中に何度も加減算しない。
+func start_tool(ed, event: InputEventMouseButton) -> void:
 	_source = ed.selection_mask.copy()
 	_applied = ed.selection_mask
 	_shape = ed._height_ui.selected_id
 	_combined = mode
-	if _shift_first and _ctrl_first: _combined = "intersect"
-	elif _shift_first: _combined = "add"
-	elif _ctrl_first: _combined = "subtract"
-	_gesture = "new"
-	rect = Rect2i(cell,Vector2i.ONE)
-	_preview(ed)
+	if event.shift_pressed and event.ctrl_pressed: _combined = "intersect"
+	elif event.shift_pressed: _combined = "add"
+	elif event.ctrl_pressed: _combined = "subtract"
+
+
+# 道具固有の形を確定する時も、共通のぼかし・合成・履歴を使う。
+func finish_tool(ed, raw_mask) -> void:
+	_combine_preview(ed, raw_mask)
+	_commit(ed)
+
+
+# 最初に押したマスを基準に、今の高さ差・地形の指定で選び直す。
+func _preview_similarity(ed) -> void:
+	var raw = Similarity.select(ed.map, _anchor, criterion, threshold, _shape == "fuzzy", diagonal, antialias)
+	_combine_preview(ed, raw)
+
+
+# 倍率にかかわらず、画面の横方向8ピクセルごとにしきい値を一つ変える。
+func _drag_threshold(ed, screen_x: float) -> void:
+	var value := clampi(_initial_threshold + int((screen_x-_initial_screen_x)/DRAG_PIXELS), 0, 255)
+	if value == threshold: return
+	threshold = value
+	if is_instance_valid(_threshold_field): _threshold_field.set_value_no_signal(value)
+	_preview_similarity(ed)
 
 
 # 新規選択は離した時に一件だけ記録する。既存選択の大きさはEnterまで下見にする。
 func button(ed, event: InputEventMouseButton, cell: Vector2i) -> bool:
 	if not _enabled(ed) or event.button_index != MOUSE_BUTTON_LEFT: return false
 	if ed.paint_input.space or ed.paint_input.panning: return false
+	_external_change(ed)
+	if ed._height_ui.selected_id == "free" and _gesture != "move":
+		if event.alt_pressed and event.pressed:
+			freehand.reset()
+		else:
+			return freehand.button(ed,event,cell)
 	if event.pressed:
 		if not ed.map.in_bounds(cell): return false
 		_begin(ed, event, cell)
 	elif not _gesture.is_empty():
-		_update(ed, cell, event.shift_pressed, event.ctrl_pressed)
+		if _gesture == "similarity": _drag_threshold(ed,event.position.x)
+		else: _update(ed, cell, event.shift_pressed, event.ctrl_pressed)
 		var operation := _gesture
 		_gesture = ""
 		ed.paint_input.selecting = false
-		if operation in ["new","move"]: _commit(ed)
+		if operation in ["new","move","similarity"]: _commit(ed)
 	return true
 
 
 # マウスの移動と、同じ場所での修飾キーの押し直しを共通の処理へ渡す。
 func motion(ed, event: InputEventMouseMotion, cell: Vector2i) -> bool:
-	if _gesture.is_empty() or not _enabled(ed): return false
-	_update(ed, cell, event.shift_pressed, event.ctrl_pressed)
+	if not _enabled(ed): return false
+	if ed._height_ui.selected_id == "free" and _gesture != "move":
+		return freehand.motion(ed,event,cell)
+	if _gesture.is_empty(): return false
+	if _gesture == "similarity": _drag_threshold(ed,event.position.x)
+	else: _update(ed, cell, event.shift_pressed, event.ctrl_pressed)
 	return true
 
 
@@ -241,6 +333,11 @@ func _update(ed, cell: Vector2i, shift: bool, ctrl: bool) -> void:
 func _preview(ed) -> void:
 	var dimensions := Vector2i(ed.map.width, ed.map.height)
 	var next = Shape.raster(dimensions, rect, _shape == "ellipse", corner_radius if rounded and _shape == "rect" else 0.0, antialias)
+	_combine_preview(ed,next)
+
+
+# 道具で得た選択率に境界のぼかしを掛け、開始時点のマスクと合成する。
+func _combine_preview(ed, next) -> void:
 	if feathered and feather_radius > 0: next.feather(feather_radius)
 	preview_mask = _source.copy()
 	preview_mask.combine(next, _combined)
@@ -290,7 +387,9 @@ func _sync_fields() -> void:
 # 入力の途中でも修飾を反映する。Enter・Escは未確定の選択だけに働く。
 func key(ed, event: InputEventKey) -> bool:
 	if not _enabled(ed): return false
-	if not _gesture.is_empty() and event.keycode in [KEY_SHIFT,KEY_CTRL]:
+	if ed._height_ui.selected_id == "free" and _gesture != "move":
+		return freehand.key(ed,event)
+	if _gesture in ["new","resize"] and event.keycode in [KEY_SHIFT,KEY_CTRL]:
 		_update(ed, _last, event.shift_pressed, event.ctrl_pressed)
 		return false
 	if not event.pressed or (preview_mask == null and _gesture.is_empty()): return false
@@ -305,7 +404,7 @@ func key(ed, event: InputEventKey) -> bool:
 func _commit(ed) -> void:
 	_external_change(ed)
 	if preview_mask == null: return
-	ed.apply_selection(preview_mask, "矩形選択" if _shape == "rect" else "楕円選択")
+	ed.apply_selection(preview_mask, ed._height_ui.Catalog.NAMES[_shape])
 	if _delta != Vector2i.ZERO:
 		if _source != null:
 			_source = Shape.shifted(_source, _delta)
@@ -323,7 +422,10 @@ func _commit(ed) -> void:
 
 # 元の選択を地図に書き戻さず、確定前の下見だけを破棄する。
 func _cancel(ed) -> void:
-	if _gesture == "new":
+	if _gesture == "similarity":
+		threshold = _initial_threshold
+		if is_instance_valid(_threshold_field): _threshold_field.set_value_no_signal(threshold)
+	if _gesture in ["new","similarity"]:
 		reset(ed)
 		return
 	_gesture = ""
@@ -337,6 +439,7 @@ func _cancel(ed) -> void:
 
 # 地図・モードが変わる時は、前の地図に属する取っ手や下見を捨てる。
 func reset(ed) -> void:
+	freehand.reset()
 	rect = Rect2i()
 	_committed_rect = rect
 	_source = null
@@ -358,7 +461,10 @@ func _external_change(ed) -> void:
 func draw_handles(node: Node2D, ed) -> void:
 	if not _enabled(ed) or not ed.selection_tool().selection_visible: return
 	_external_change(ed)
-	if not rect.has_area(): return
+	if ed._height_ui.selected_id == "free":
+		freehand.draw(node,ed)
+		return
+	if ed._height_ui.selected_id not in ["rect","ellipse"] or not rect.has_area(): return
 	var width: float = 7.0 / ed.camera.zoom.x
 	var side := Vector2.ONE * width
 	for p in handle_positions(ed):
