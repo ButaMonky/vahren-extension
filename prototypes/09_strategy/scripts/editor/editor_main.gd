@@ -27,6 +27,7 @@ const EditorModes := preload("res://scripts/editor/editor_modes.gd")
 const MapDoc := preload("res://scripts/editor/map_doc.gd")
 const TopView := preload("res://scripts/editor/top_view.gd")
 const SectionView := preload("res://scripts/editor/section_view.gd")
+const MapBrush := preload("map_brush.gd")
 const TOP_CELL := 16
 
 const TOOLS := [
@@ -60,6 +61,7 @@ var view
 var view_mode := "iso"
 var height_display_mode := "gray"
 var top_view := TopView.new()
+var overview := preload("zoom_overview.gd").new()
 var _top_button: Button
 var camera := Camera2D.new()
 var minimap := EditorMinimap.new()
@@ -69,8 +71,13 @@ var mode := "terrain"
 var _last_tool := {}
 var _tool_numbers := {}             # スクリプト名 → 従来の道具番号
 var _folded := {}                    # 区画名 → 折りたたんでいるか
-var brush := 1                      # ブラシの半径（0 = 1マス）
+var brush_diameter := 3
+# 従来の道具・呼び出し元には整数の半径を渡す。直接指定された半径は従来どおり奇数の直径にする。
+var brush: int:
+	get: return floori((brush_diameter - 1) * 0.5)
+	set(radius): set_brush_diameter(radius * 2 + 1)
 var zoom_i := 1
+var zoom_alignment := ""   # 全体合わせ・縮小下限を使ったタブだけ、区画変更後も合わせ直す。
 var clipboard := preload("clipboard.gd").new()
 var docs: Array[MapDoc] = []
 var doc_i := -1
@@ -105,6 +112,7 @@ var _tool_strip: VBoxContainer
 var _inspector: PanelContainer
 var _options: VBoxContainer
 var _brush_slider: HSlider
+var _brush_number: SpinBox
 var _tool_buttons: Array[Button] = []
 var _status: Label
 var _title: Label
@@ -123,7 +131,8 @@ var _ruler_held := false
 var _click_before := {}
 var _click_pos := Vector2.ZERO
 var _panning := false
-var _last_cells: Array[Vector2i] = []
+var _last_brush_center := Vector2i(-1, -1)
+var _last_brush_diameter := 0
 var _repeat_t := 0.0
 var _stroke := {}                   # 塗っている間の「元に戻す」の記録：マス番号 → [地形, 高さ, 岸]
 var _stroke_objects: Array = []
@@ -132,6 +141,7 @@ var _stroke_meta = null            # 塗り始めの「地点・区域・効果�
 var _stroke_meta_changed := false
 var _meta_edit = null
 var _changed: Array[Vector2i] = []
+var _terrain_color_changed := false
 var history := preload("history.gd").new()   # 元に戻す・やり直しの記録
 var undo_button: Button
 var redo_button: Button
@@ -167,7 +177,7 @@ class EditorMinimap extends Minimap:
 
 	# 真上の画面の視野は、ひし形のミニマップ上では斜めの四辺形になる。
 	func _draw() -> void:
-		if editor.view_mode == "iso":
+		if editor.view_mode == "iso" and not editor.overview.visible:
 			super()
 			return
 		if _tex == null:
@@ -175,7 +185,13 @@ class EditorMinimap extends Minimap:
 		var bounds := Rect2(Vector2.ZERO, size)
 		draw_rect(bounds, Color(0, 0, 0, 0.55))
 		draw_rect(bounds, Color(1, 1, 1, 0.35), false, 1.0)
-		draw_texture_rect(_tex, Rect2(Vector2(PAD, PAD), _tex.get_size() * _scale), false)
+		if editor.overview.visible:
+			var transform := Transform2D(Vector2(_k,_k*0.5)*_scale,Vector2(-_k,_k*0.5)*_scale,Vector2(PAD,PAD)+_origin*_scale)
+			draw_set_transform_matrix(transform)
+			draw_texture(editor.overview.terrain_texture,Vector2.ZERO)
+			draw_set_transform_matrix(Transform2D.IDENTITY)
+		else:
+			draw_texture_rect(_tex, Rect2(Vector2(PAD, PAD), _tex.get_size() * _scale), false)
 		var extent := get_viewport_rect().size / camera.zoom
 		var screen := Rect2(camera.position - extent * 0.5, extent)
 		var frame := PackedVector2Array()
@@ -191,14 +207,17 @@ class EditorMinimap extends Minimap:
 # ブラシの下のマスを地面に沿って描く
 class BrushOverlay extends Node2D:
 	var editor
+	var _outline_key := []
+	var _outlines: Array[PackedVector2Array] = []
 	func _process(_d: float) -> void:
 		queue_redraw()
 	func _draw() -> void:
 		var e = editor
 		if e.view == null or e.map == null:
 			return
-		e.draw_overlays(self)
-		e.draw_markers(self)
+		if not e.overview.visible:
+			e.draw_overlays(self)
+			e.draw_markers(self)
 		e._draw_symmetry_axes(self)
 		if e.selection_tool().selection_visible:
 			var mask: EditorSelectionMask = e.selection_mask
@@ -213,13 +232,31 @@ class BrushOverlay extends Node2D:
 		if e.selection_tool().pasting:
 			e.selection_tool().draw_paste_preview(self)
 			return
-		if e._height_ui.is_preview() or (e.mode == "height" and e._height_ui.gimp_selection_active): return
-		e.tools[e.tool_i].draw_preview(self)
-		if e._hover.x < 0 or not e.tools[e.tool_i].uses_brush() or e.tools[e.tool_i].uses_shape():
+		var height_stamp: bool = e.mode == "height" and e._height_ui.selected_id in e.paint_input.TARGET_TOOLS
+		if e.mode == "height" and e._height_ui.gimp_selection_active: return
+		if not height_stamp:
+			if e._height_ui.is_preview(): return
+			e.tools[e.tool_i].draw_preview(self)
+			if not e.tools[e.tool_i].uses_brush() or e.tools[e.tool_i].uses_shape(): return
+		if e._hover.x < 0: return
+		var symmetric: bool = height_stamp or e._uses_symmetry()
+		if e.brush_diameter > 17 or e.camera.zoom.x < 1.0:
+			var mode: String = e.symmetry_mode if symmetric else "none"
+			var key := [e._hover, e.brush_diameter, e.view_mode, e.camera.zoom.x, e.revision, mode, e.symmetry_center]
+			if key != _outline_key:
+				_outline_key = key
+				_outlines.assign([e.get_brush_outline(e._hover)])
+				if mode in ["left_right", "four"]: _outlines.append(MapBrush.outline(e, e._hover, Vector2i(1, 0)))
+				if mode in ["up_down", "four"]: _outlines.append(MapBrush.outline(e, e._hover, Vector2i(0, 1)))
+				if mode == "four": _outlines.append(MapBrush.outline(e, e._hover, Vector2i.ONE))
+			for points in _outlines:
+				if points.size() < 2: continue
+				draw_polyline(points, Color("#222222"), 3.0 / e.camera.zoom.x)
+				draw_polyline(points, Color("#fff394"), 1.5 / e.camera.zoom.x)
 			return
 		var verts := [Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1)]
-		var brush_sites: Array[Vector2i] = e.brush_cells(e._hover)
-		if e._uses_symmetry(): brush_sites = e.symmetry_cells(brush_sites)
+		var brush_sites := MapBrush.cells(e._hover, e.brush_diameter, e.map)
+		if symmetric: brush_sites = e.symmetry_cells(brush_sites)
 		for c in brush_sites:
 			var hs: PackedFloat32Array = e.corners(c)
 			var pts := PackedVector2Array()
@@ -248,6 +285,7 @@ func _ready() -> void:
 	top_view.editor = self
 	top_view.hide()
 	add_child(top_view)
+	add_child(overview)
 	top_view.owner = self
 	minimap.editor = self
 	add_child(camera)
@@ -349,6 +387,7 @@ func _add_tab(model: Dictionary, path: String) -> int:
 	history.max_steps = UNDO_MAX
 	history.changed.connect(_update_history_buttons)
 	current_path = path
+	zoom_alignment = ""
 	zoom_i = 1
 	gimmick_docs = []
 	_original_docs = {}
@@ -416,6 +455,7 @@ func _show_active_doc() -> void:
 	_update_history_buttons()
 	_update_title()
 	_select_tool(tool_i)
+	_refresh_zoom_limits()
 
 
 # 未保存の地図は確認を挟む。最後の一枚はファイルの操作だけできる空の画面へ戻す。
@@ -488,6 +528,8 @@ func _show_empty_workspace() -> void:
 	add_child(view)
 	view.hide()
 	map = null
+	overview.sync(self)
+	overview.source = null
 	sim = null
 	_empty_workspace.note.text = EmptyWorkspace.INITIAL_NOTE
 	_empty_workspace.show()
@@ -620,6 +662,7 @@ func _load_map(m: Dictionary, keep_mask := false) -> void:
 	minimap.setup(view, camera, data["terrains"])
 	view.minimap = minimap
 	_section.reset_map()
+	_refresh_zoom_limits()
 
 
 # 素材ライブラリの地形タイルが変わったら、タイルを読み直して描き直す（元に戻すの記録は変えない）
@@ -818,6 +861,7 @@ func set_cell(c: Vector2i, terrain: String, h: int, e: int) -> void:
 		return
 	if not _stroke.has(i):
 		_stroke[i] = [t0, h0, e0]
+	if t0 != t1: _terrain_color_changed = true
 	map.terrain[i] = t1
 	map.heights[i] = h1
 	map.edge[i] = e1
@@ -1030,16 +1074,14 @@ func _draw_symmetry_axes(node: Node2D) -> void:
 
 # 各道具が使う基本のブラシの範囲。
 func brush_cells(center: Vector2i) -> Array[Vector2i]:
-	var out: Array[Vector2i] = []
-	var r := brush if tools[tool_i].uses_brush() else 0
-	for dy in range(-r, r + 1):
-		for dx in range(-r, r + 1):
-			if dx * dx + dy * dy > r * r + r:
-				continue
-			var c := center + Vector2i(dx, dy)
-			if map != null and map.in_bounds(c):
-				out.append(c)
-	return out
+	if map == null: return []
+	var diameter := brush_diameter if tools[tool_i].uses_brush() else 1
+	return MapBrush.cells(center, diameter, map)
+
+
+# 縮小時にも読める筆先の外周を、真上または斜めの描画座標で返す。
+func get_brush_outline(center: Vector2i) -> PackedVector2Array:
+	return MapBrush.outline(self, center)
 
 
 func terrain_ids() -> Array[String]:
@@ -1119,7 +1161,7 @@ func _begin_stroke() -> void:
 	begin_edit()
 	_painting = true
 	_repeat_t = 0.0
-	_last_cells = []
+	_last_brush_center = Vector2i(-1, -1)
 	tools[tool_i].begin_stroke(_hover)
 	_apply_tool()
 
@@ -1131,7 +1173,8 @@ func _apply_tool() -> void:
 	if cells.is_empty():
 		return
 	tools[tool_i].apply(cells)
-	_last_cells = cells
+	_last_brush_center = _hover
+	_last_brush_diameter = brush_diameter
 	_flush()
 
 
@@ -1222,6 +1265,7 @@ func _apply_record(rec: Dictionary, use_before: bool) -> void:
 		return
 	for i in rec["cells"]:
 		var v: Array = rec["cells"][i][0 if use_before else 1]
+		if map.terrain[i] != v[0]: _terrain_color_changed = true
 		map.terrain[i] = v[0]
 		map.heights[i] = v[1]
 		map.edge[i] = v[2]
@@ -1404,6 +1448,9 @@ func to_map(p: Vector2) -> Vector2:
 func corners(c: Vector2i) -> PackedFloat32Array:
 	if view_mode == "top":
 		return PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	if overview.visible and overview.source == map:
+		var h := float(map.h_at(c))
+		return PackedFloat32Array([h,h,h,h])
 	return view.renderer.corners_of(c)
 
 
@@ -1418,6 +1465,7 @@ func set_view_mode(m: String) -> void:
 	view.visible = m == "iso"
 	top_view.visible = m == "top"
 	camera.position = _g(center.x, center.y)
+	_refresh_zoom_limits()
 	camera.force_update_scroll()
 	_hover = Vector2i(-1, -1)
 	_top_button.set_pressed_no_signal(top_view.visible)
@@ -1466,6 +1514,8 @@ func deploy_label(d: Dictionary) -> String:
 func _g(x: float, y: float) -> Vector2:
 	var cx := clampf(x, 0.0, map.width - 0.001)
 	var cy := clampf(y, 0.0, map.height - 0.001)
+	if overview.visible and overview.source == map:
+		return to_screen(x, y, map.h_at(Vector2i(cx,cy)))
 	return to_screen(x, y, view.renderer.ground_at(cx, cy))
 
 
@@ -1576,11 +1626,18 @@ var revision := 0
 func _flush() -> void:
 	if _changed.is_empty():
 		return
+	var start_usec := Time.get_ticks_usec()
 	revision += 1
 	display.invalidate(_changed)
 	if not view.batch_has_all_objects():
 		view.rebuild_batch()   # 新しい高さ・向きの箱の物の絵を作る
 	view.terrain_changed(_changed)
+	if overview.visible and overview.source == map:
+		overview.update_cells(_changed,_terrain_color_changed)
+		overview.last_update_ms = (Time.get_ticks_usec() - start_usec) / 1000.0
+	elif overview.source == map:
+		overview.source = null
+	_terrain_color_changed = false
 	_changed = []
 
 
@@ -1625,6 +1682,7 @@ func ground_cell_at(point: Vector2) -> Vector2i:
 # ---------- 毎フレーム ----------
 func _process(delta: float) -> void:
 	if map == null: return
+	overview.sync(self)
 	var pan := Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
 		float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
 	if mode != "height" and not Input.is_key_pressed(KEY_CTRL):
@@ -1639,13 +1697,13 @@ func _process(delta: float) -> void:
 	if _painting and _hover.x >= 0 and not tools[tool_i].uses_shape():
 		var iv: float = tools[tool_i].repeat_interval()
 		_repeat_t += delta
-		var moved := brush_cells(_hover) != _last_cells
+		var moved := _hover != _last_brush_center or brush_diameter != _last_brush_diameter
 		if moved or (iv > 0.0 and _repeat_t >= iv):
 			_repeat_t = 0.0
 			_apply_tool()
 	tools[tool_i].process(delta)
-	view.advance(delta)
-	if view_mode == "top":
+	if not overview.visible: view.advance(delta)
+	if view_mode == "top" and not overview.visible:
 		top_view.queue_redraw()
 	minimap.position = Vector2(_map_space.get_global_rect().end.x - minimap.size.x - 12, _map_space.global_position.y + 8)
 	_update_status()
@@ -1877,8 +1935,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				set_mode(definition.id)
 				return
 		match k.keycode:
-			KEY_BRACKETLEFT: _set_brush(brush - 1)
-			KEY_BRACKETRIGHT: _set_brush(brush + 1)
+			KEY_BRACKETLEFT: change_brush_size(-1)
+			KEY_BRACKETRIGHT: change_brush_size(1)
 			KEY_F1: _help()
 			KEY_F2: _toggle_view_mode()
 			KEY_G: view.set_grid(not view.show_grid)
@@ -1944,12 +2002,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		match mb.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
 				if mb.pressed:
-					zoom_i = mini(zoom_i + 1, ZOOMS.size() - 1)
-					_apply_zoom()
+					step_zoom(true)
 			MOUSE_BUTTON_WHEEL_DOWN:
 				if mb.pressed:
-					zoom_i = maxi(zoom_i - 1, 0)
-					_apply_zoom()
+					step_zoom(false)
 			MOUSE_BUTTON_MIDDLE:
 				_panning = mb.pressed
 			MOUSE_BUTTON_LEFT:
@@ -2009,16 +2065,133 @@ func _unhandled_input(event: InputEvent) -> void:
 			camera.position -= (event as InputEventMouseMotion).relative / camera.zoom.x
 
 
+# 高度0の外周と、各マスの実際の位置・高さを包む。台座の飾りは含めない。
+func _projected_map_bounds() -> Rect2:
+	var bounds := Rect2(to_screen(0,0,0),Vector2.ZERO)
+	for x in [0,map.width]:
+		for y in [0,map.height]:
+			bounds = bounds.expand(to_screen(x,y,0))
+	if view_mode == "top": return bounds
+	# 高さで変わるのは画面の上端だけ。手前に進んで最高高度255でも
+	# 既に見つけた上端に届かなくなれば、残りのマスを調べる必要はない。
+	var origin_y: float = view.off.y
+	var half_tile_y: float = tileset.tile_h * 0.5
+	var top := bounds.position.y
+	for y in map.height:
+		if origin_y + y * half_tile_y - 255.0 * view.step >= top: break
+		for x in map.width:
+			var ground_y := origin_y + (x + y) * half_tile_y
+			if ground_y - 255.0 * view.step >= top: break
+			var h: int = map.heights[y * map.width + x]
+			top = minf(top, ground_y - h * view.step)
+	return bounds.expand(Vector2(bounds.position.x, top))
+
+
+# 左右の道具と下の断面を除いた区画に、ちょうど地図が収まる倍率。
+func _scale_to_canvas() -> float:
+	if _map_space == null or not _map_space.get_rect().has_area(): return camera.zoom.x
+	var bounds := _projected_map_bounds()
+	var canvas: Vector2 = _map_space.size
+	return minf(canvas.x / bounds.size.x, canvas.y / bounds.size.y)
+
+
+func fit_zoom() -> float:
+	return minf(float(ZOOMS.back()), _scale_to_canvas())
+
+
+# 地図がごく小さい時も、拡大の上限だけは従来のままにする。
+func minimum_zoom() -> float:
+	return minf(float(ZOOMS.back()), _scale_to_canvas() * 0.5)
+
+
+# 倍率そのものを保存し、旧来の整数倍率の番号も互換用に合わせる。
+func set_zoom_scale(requested: float) -> void:
+	var minimum := minimum_zoom()
+	var scale_value := clampf(requested,minimum,float(ZOOMS.back()))
+	zoom_alignment = "minimum" if scale_value <= minimum else ""
+	camera.zoom = Vector2.ONE * scale_value
+	zoom_i = 0
+	for i in ZOOMS.size():
+		if ZOOMS[i] <= scale_value: zoom_i = i
+	if zoom_alignment == "minimum": _center_map()
+	camera.force_update_scroll()
+
+
+# 等倍未満の段階は半分ずつ追加し、最後の段階だけ地図固有の下限にそろえる。
+func step_zoom(expand: bool) -> void:
+	var lower := minimum_zoom()
+	var levels: Array[float] = [lower]
+	var small := 0.5
+	while small > lower:
+		levels.append(small)
+		small *= 0.5
+	levels.sort()
+	for level: int in ZOOMS:
+		if level > lower: levels.append(float(level))
+	var current := camera.zoom.x
+	if not expand: levels.reverse()
+	for level in levels:
+		if is_equal_approx(level,current): continue
+		if (expand and level > current) or (not expand and level < current):
+			set_zoom_scale(level)
+			return
+	if not expand: set_zoom_scale(lower)
+
+
+# 画面の中央と編集区画の中央がずれる分を、世界のカメラ位置に戻す。
+func _center_map() -> void:
+	var shift := get_viewport_rect().get_center() - _map_space.get_global_rect().get_center()
+	camera.position = _projected_map_bounds().get_center() + shift / camera.zoom
+	camera.force_update_scroll()
+
+
+# 全体合わせでは倍率も変え、中央に戻すだけの操作では倍率を保つ。
+func frame_map(fit: bool) -> void:
+	if fit:
+		set_zoom_scale(fit_zoom())
+		zoom_alignment = "fit"
+	_center_map()
+
+
+# タブ・視点・地図寸法や実際の描画区画が変わった時の下限を適用する。
+func _refresh_zoom_limits() -> void:
+	if map == null or _map_space == null or not _map_space.get_rect().has_area(): return
+	if zoom_alignment == "fit": frame_map(true)
+	elif zoom_alignment == "minimum" or camera.zoom.x < minimum_zoom():
+		set_zoom_scale(minimum_zoom())
+
+
+# 旧来の整数の段階を指定する呼び出しも同じ下限を使う。
 func _apply_zoom() -> void:
-	camera.zoom = Vector2(ZOOMS[zoom_i], ZOOMS[zoom_i])
+	set_zoom_scale(float(ZOOMS[zoom_i]))
 
 
-func _set_brush(v: int) -> void:
-	brush = clampi(v, 0, 8)
-	_height_ui.sync_brush_size(brush * 2 + 1)
-	if _brush_label != null:
-		_brush_label.text = "ブラシの大きさ：%d マス" % (brush * 2 + 1)
-		_brush_slider.set_value_no_signal(brush)
+# 地図を開く前は現在値を保ち、地図を開いたら長い方の辺を上限にする。
+func brush_limit() -> int:
+	return maxi(map.width, map.height) if map != null else maxi(1, brush_diameter)
+
+
+# 従来の半径を受け取る道具と試験に、同じ筆先を保つ。
+func _set_brush(radius: int) -> void:
+	set_brush_diameter(radius * 2 + 1)
+
+
+# 大きい筆先ほど一回のキーで大きく動かす。
+func change_brush_size(direction: int) -> void:
+	var step := maxi(1, roundi(brush_diameter * 0.1))
+	set_brush_diameter(brush_diameter + direction * step)
+
+
+# 帯・数値入力・高さ道具のサイズを同じ直径にそろえる。
+func set_brush_diameter(value: int) -> void:
+	var limit := brush_limit()
+	brush_diameter = clampi(value, 1, limit)
+	_height_ui.sync_brush_size(brush_diameter)
+	if _brush_number != null:
+		_brush_slider.max_value = (limit - 1) * 0.5
+		_brush_slider.set_value_no_signal((brush_diameter - 1) * 0.5)
+		_brush_number.max_value = limit
+		_brush_number.set_value_no_signal(brush_diameter)
 
 
 # モードの道具を仕様の順に並べ、前回使った道具を復元する。
@@ -2088,8 +2261,9 @@ func _select_tool(i: int) -> void:
 
 # 道具の切替や設定の変更に合わせて、上の帯と右の区画を作り直す。
 func _build_tool_options() -> void:
+	set_brush_diameter(brush_diameter)
 	for child in _quick_bar.get_children():
-		if child != _brush_label and child != _brush_slider:
+		if child != _brush_label and child != _brush_slider and child != _brush_number:
 			_quick_bar.remove_child(child)
 			child.queue_free()
 	for child in _options.get_children():
@@ -2101,6 +2275,7 @@ func _build_tool_options() -> void:
 	var selection = selection_tool()
 	_brush_label.visible = tool.uses_brush() and not selection.pasting
 	_brush_slider.visible = _brush_label.visible
+	_brush_number.visible = _brush_label.visible
 	if selection.pasting:
 		selection.build_paste_quick(_quick_bar)
 	else:
@@ -2253,14 +2428,20 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 	_quick_bar.custom_minimum_size.y = 44
 	_quick_bar.add_theme_constant_override("separation", 8)
 	quick_panel.add_child(_quick_bar)
-	_brush_label = make_label("")
+	_brush_label = make_label("ブラシの大きさ")
 	_quick_bar.add_child(_brush_label)
 	_brush_slider = HSlider.new()
 	_brush_slider.custom_minimum_size.x = 140
-	_brush_slider.max_value = 8
-	_brush_slider.value_changed.connect(func(v: float) -> void: _set_brush(int(v)))
+	_brush_slider.name = "BrushSlider"
+	_brush_slider.step = 0.5
+	_brush_slider.value_changed.connect(func(v: float) -> void: set_brush_diameter(roundi(v * 2 + 1)))
 	_quick_bar.add_child(_brush_slider)
-	_set_brush(brush)
+	_brush_number = _spin(1, brush_limit(), brush_diameter)
+	_brush_number.name = "BrushDiameter"
+	_brush_number.suffix = "マス"
+	_brush_number.value_changed.connect(func(v: float) -> void: set_brush_diameter(roundi(v)))
+	_quick_bar.add_child(_brush_number)
+	set_brush_diameter(brush_diameter)
 
 	var middle := HBoxContainer.new()
 	middle.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2288,6 +2469,7 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 	_map_space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_map_space.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	middle.add_child(_map_space)
+	_map_space.resized.connect(_refresh_zoom_limits)
 	_inspector = PanelContainer.new()
 	_inspector.name = "Inspector"
 	_inspector.custom_minimum_size.x = INSPECTOR_W

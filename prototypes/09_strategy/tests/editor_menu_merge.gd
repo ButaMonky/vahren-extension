@@ -236,13 +236,17 @@ func test_edit(kb: bool) -> void:
 # 地図を画面に合わせた後、四隅の投影が編集領域の内側に収まるか調べる。
 func framed(center_only: bool) -> bool:
 	var space := ed._map_space.get_global_rect()
-	var corners := Rect2()
+	# 地図の足元と実在する地面の投影を囲む。最高点が地図の四隅にあるとは限らない。
+	var canvas := ed.get_canvas_transform()
+	var corners := Rect2(canvas * ed.to_screen(0,0,0),Vector2.ZERO)
 	for x in [0, ed.map.width]:
 		for y in [0, ed.map.height]:
-			for h in [0, Array(ed.map.heights).max()]:
-				var point: Vector2 = ed.get_canvas_transform() * ed.to_screen(x, y, h)
-				if x == 0 and y == 0 and h == 0: corners = Rect2(point, Vector2.ZERO)
-				else: corners = corners.expand(point)
+			corners = corners.expand(canvas * ed.to_screen(x,y,0))
+	if ed.view_mode == "iso":
+		for y in ed.map.height:
+			for x in ed.map.width:
+				var height: int = ed.map.h_at(Vector2i(x,y))
+				corners = corners.expand(canvas * ed.to_screen(x,y,height))
 	if center_only: return corners.get_center().distance_to(space.get_center()) < 2
 	return space.grow(2).encloses(corners) and corners.get_center().distance_to(space.get_center()) < 2
 

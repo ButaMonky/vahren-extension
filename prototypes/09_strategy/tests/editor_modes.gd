@@ -107,11 +107,8 @@ func visible_timeline(parent: Node) -> bool:
 
 
 func brush_slider() -> HSlider:
-	# ブラシの半径は従来どおり 0～8。強さの横棒と取り違えない。
-	for slider: HSlider in quick.find_children("*", "HSlider", true, false):
-		if slider.min_value == 0 and slider.max_value == 8:
-			return slider
-	return null
+	# 地図の大きさで上限が変わるので、ブラシの帯にある名前で見分ける。
+	return quick.find_child("BrushSlider", true, false) as HSlider
 
 
 func smooth_index(button: OptionButton) -> int:
@@ -230,8 +227,8 @@ func test_options() -> void:
 			if tool_title == "地形を塗る":
 				check("横棒はブラシの見出しの直後で帯の左端にある", [quick.get_child(0) is Label, quick.get_child(1) == brush], [true, true])
 				var track := brush.get_global_rect()
-				await click_at(track.position + track.size * Vector2(0.375, 0.5))
-				check("横棒でブラシの半径を変更", ed.brush, 3)
+				await click_at(Vector2(track.end.x - 1, track.get_center().y))
+				check("横棒の端でブラシの直径を地図の長辺に変更", ed.brush_diameter, maxi(ed.map.width, ed.map.height))
 
 	# 10～11：高さの各欄と、操作した値が道具に届くこと。
 	await choose("高さ")

@@ -195,15 +195,15 @@ func begin_stroke(c: Vector2i) -> void:
 
 # ブラシの形（shape 0）のときの効き目。四角・直線・塗りつぶしは 1
 func weight_at(c: Vector2i) -> float:
-	if shape != 0:
+	if shape != 0 or falloff == "flat":
 		return 1.0
-	if editor.symmetry_mode == "none":
-		return HeightShapes.brush_weight(falloff, c, editor._hover, editor.brush)
-	var nearest: Vector2i = c
-	for source: Vector2i in editor.symmetry_targets(c):
-		if source.distance_squared_to(editor._hover) < nearest.distance_squared_to(editor._hover):
-			nearest = source
-	return HeightShapes.brush_weight(falloff, nearest, editor._hover, editor.brush)
+	var center := Vector2(editor._hover)
+	if editor.brush_diameter % 2 == 0: center += Vector2(0.5, 0.5)
+	var distance := Vector2(c).distance_to(center)
+	if editor.symmetry_mode != "none":
+		for source: Vector2i in editor.symmetry_targets(c):
+			distance = minf(distance, Vector2(source).distance_to(center))
+	return HeightShapes.falloff_weight(falloff, distance / ((editor.brush_diameter + 1) * 0.5))
 
 
 # なぞっている間の小数の高さ
@@ -230,8 +230,13 @@ func apply(cells: Array[Vector2i]) -> void:
 			for c in cells:
 				_put(c, _current(c) + d * strength * weight_at(c))
 		2:
-			for c in cells:
-				_put(c, lerpf(_current(c), float(_flat_h), strength * weight_at(c)))
+			# 強さ1・平らな筆の目標値は全マスで共通。途中の小数を保持する必要がない。
+			if strength == 1.0 and (falloff == "flat" or shape != 0):
+				var level := HeightShapes.snap(_flat_h, snap_step)
+				for c in cells: editor.set_cell(c, "", level, -1)
+			else:
+				for c in cells:
+					_put(c, lerpf(_current(c), float(_flat_h), strength * weight_at(c)))
 		3:
 			# まわり8マスとの平均に少し近づける（強さ 1・平らなら半分だけ近づける）
 			var next := {}

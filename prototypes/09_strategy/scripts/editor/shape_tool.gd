@@ -1,6 +1,7 @@
 # 地形・高さ・岸で共通の図形選択と下書き。変更内容は各道具の apply で決まる。
 extends "editor_tool.gd"
 const Shapes := preload("shapes.gd")
+const MapBrush := preload("map_brush.gd")
 var shape := 0
 var field := "terrain"
 var start := Vector2i.ZERO
@@ -38,7 +39,7 @@ func begin_stroke(c: Vector2i) -> void:
 # 変化のあるときだけプレビューの対象を計算する。
 func _prepare() -> void:
 	var at: Vector2i = start if shape == 3 and editor._painting else editor._hover
-	var stamp := [editor.revision,shape,at,start,editor.brush,Input.is_key_pressed(KEY_SHIFT)]
+	var stamp := [editor.revision,shape,at,start,editor.brush_diameter,Input.is_key_pressed(KEY_SHIFT)]
 	if stamp == cached_key: return
 	cached_key = stamp
 	cells.clear()
@@ -50,7 +51,7 @@ func _prepare() -> void:
 			outline = Rect2i(start.min(at),(start-at).abs()+Vector2i.ONE)
 		2:
 			var end := Shapes.snapped(start,at) if Input.is_key_pressed(KEY_SHIFT) else at
-			cells = Shapes.line_cells(start,end,editor.brush,editor.map)
+			cells = MapBrush.line(start,end,editor.brush_diameter,editor.map)
 		3:
 			var values = editor.map.get(field)
 			var value = values[editor.map.idx(at)]
