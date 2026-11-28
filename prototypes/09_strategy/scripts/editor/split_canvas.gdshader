@@ -11,6 +11,7 @@ uniform int visible_columns = 1;
 uniform bool show_grid = false;
 uniform sampler2D selection_tex : filter_nearest, repeat_disable;
 uniform bool show_selection = false;
+uniform bool quick_mask=false;
 uniform vec2 tile_half;
 uniform float top_cell;
 uniform float step_px;
@@ -85,5 +86,6 @@ void fragment() {
 			if (edge) color = vec3(step(.5,fract((FRAGCOORD.x+FRAGCOORD.y)*.125+TIME*1.8)));
 		}
 	}
+	if (quick_mask) color=mix(color,vec3(1.,0.,0.),.4*(1.-(show_selection ? weight_at(cell) : 0.)));
 	COLOR = vec4(color,1.0);
 }

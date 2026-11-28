@@ -180,19 +180,20 @@ func update_mask(rect: Rect2i) -> void:
 		for x in rect.size.x:ed.selection_mask.set_value(rect.position+Vector2i(x,y),bytes[y*rect.size.x+x]/255.0)
 	ed._overlay.queue_redraw()
 
-func draw(node: Node2D) -> void:
+func draw(node: Node2D,projection=null) -> void:
+	var canvas=ed if projection==null else projection
 	if not ed or ed.doc_i<0:return
-	if quick():
+	if quick() and projection==null:
 		var r:Rect2i=ed.display._bounds(ed)
 		for y in range(r.position.y,r.end.y):
 			for x in range(r.position.x,r.end.x):
 				var alpha:=0.4*(1.0-float(ed.selection_mask.value(Vector2i(x,y))))
-				if alpha>0:node.draw_colored_polygon(PackedVector2Array([ed._g(x,y),ed._g(x+1,y),ed._g(x+1,y+1),ed._g(x,y+1)]),Color(1,0,0,alpha))
+				if alpha>0:node.draw_colored_polygon(PackedVector2Array([canvas._g(x,y),canvas._g(x+1,y),canvas._g(x+1,y+1),canvas._g(x,y+1)]),Color(1,0,0,alpha))
 	if ed._height_ui.selected_id=="scissors":
 		var pts:=PackedVector2Array()
-		for p in contour:pts.append(ed._g(p.x,p.y))
-		if pts.size()>1:node.draw_polyline(pts,Color.GOLD,2/ed.camera.zoom.x)
-		for p in pins:node.draw_circle(ed._g(p.x+0.5,p.y+0.5),3/ed.camera.zoom.x,Color.WHITE)
+		for p in contour:pts.append(canvas._g(p.x,p.y))
+		if pts.size()>1:node.draw_polyline(pts,Color.GOLD,2/canvas.camera.zoom.x)
+		for p in pins:node.draw_circle(canvas._g(p.x+0.5,p.y+0.5),3/canvas.camera.zoom.x,Color.WHITE)
 
 func float_selection() -> void:
 	if ed.layer_ops.copy_cells(ed,false,true):

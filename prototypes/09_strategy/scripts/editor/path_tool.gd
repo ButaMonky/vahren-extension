@@ -141,7 +141,7 @@ func pointer(event: InputEvent) -> bool:
 			var n:Array=line.nodes[i]
 			for part in ([0,2,4] if tool_mode==1 or event.ctrl_pressed else [0]):
 				var pos:=Model.point(n)+(Vector2(n[part],n[part+1]) if part else Vector2.ZERO)
-				var screen:Vector2=ed.get_canvas_transform()*ed._g(pos.x,pos.y)
+				var screen:Vector2=ed.screen_at_ground(pos)
 				var d:=screen.distance_to(event.position)
 				if d<distance: held=i; axis_handle=part; distance=d
 		last=p
@@ -177,20 +177,21 @@ func pointer(event: InputEvent) -> bool:
 		return true
 	return false
 
-func draw(node: Node2D) -> void:
+func draw(node: Node2D, projection=null) -> void:
+	var canvas=ed if projection==null else projection
 	if not ed: return
 	for path in paths():
 		if not path.visible: continue
 		for line in path.lines:
 			var pts:=PackedVector2Array()
-			for p in Model.curve(line).get_baked_points(): pts.append(ed._g(p.x,p.y))
-			if pts.size()>1: node.draw_polyline(pts,Color("#60d2e3"),1.5/ed.camera.zoom.x,true)
+			for p in Model.curve(line).get_baked_points(): pts.append(canvas._g(p.x,p.y))
+			if pts.size()>1: node.draw_polyline(pts,Color("#60d2e3"),1.5/canvas.camera.zoom.x,true)
 			if ed._height_ui.selected_id=="path" and path==active():
 				for n in line.nodes:
 					var p:=Model.point(n)
-					var center:Vector2=ed._g(p.x,p.y)
-					node.draw_circle(center,3/ed.camera.zoom.x,Color.WHITE)
+					var center:Vector2=canvas._g(p.x,p.y)
+					node.draw_circle(center,3/canvas.camera.zoom.x,Color.WHITE)
 					for k in [2,4]:
-						var end:Vector2=ed._g(p.x+n[k],p.y+n[k+1])
+						var end:Vector2=canvas._g(p.x+n[k],p.y+n[k+1])
 						node.draw_line(center,end,Color.LIGHT_BLUE,1)
-						node.draw_circle(end,2/ed.camera.zoom.x,Color.LIGHT_BLUE)
+						node.draw_circle(end,2/canvas.camera.zoom.x,Color.LIGHT_BLUE)

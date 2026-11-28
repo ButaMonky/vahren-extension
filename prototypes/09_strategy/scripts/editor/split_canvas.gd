@@ -218,6 +218,7 @@ func _sync_selection() -> void:
 			_selected_texture = cache.texture
 			_material.set_shader_parameter("selection_tex",_selected_texture)
 		on = _selection_bounds.has_area()
+	_material.set_shader_parameter("quick_mask",editor.mode=="height" and editor.selection_extras.quick())
 	if on != _show_selection:
 		_show_selection = on
 		_material.set_shader_parameter("show_selection",on)
@@ -228,6 +229,27 @@ func _draw() -> void:
 
 
 # 既存の手描き下見はローカル画素で扱い、線幅を二重に拡大しない。
+var display:=preload("map_overlay.gd").new()
+var _projection_state:=[]
+var data:
+	get:return editor.data
+var revision:int:
+	get:return editor.revision
+var layer_stack:
+	get:return editor.layer_stack
+var selection_mask:
+	get:return editor.selection_mask
+var overview:
+	get:return editor.overview
+var show_void:bool:
+	get:return editor.show_void
+var mask:PackedByteArray:
+	get:return editor.mask
+func visible_map_bounds() -> Rect2i:
+	return _area
+func corners(c:Vector2i) -> PackedFloat32Array:
+	var h:=float(map.h_at(c)) if projection=="iso" else 0.0
+	return PackedFloat32Array([h,h,h,h])
 var camera := {"zoom":Vector2.ONE}
 var map:
 	get: return editor.map
@@ -253,7 +275,24 @@ func _draw_marks() -> void:
 	if editor == null or editor.map == null or _source == null: return
 	overlay_items = {"brush":PackedVector2Array(),"selection":PackedVector2Array(),"line":PackedVector2Array(),"gradient":PackedVector2Array()}
 	_draw_objects()
-	if active: _draw_markers()
+	_draw_markers()
+	var signature:=[_source,_world_center,zoom_value,size,editor.revision,editor.display.flags,editor.display.contour_step]
+	if signature!=_projection_state:
+		_projection_state=signature
+		display.clear()
+	display.flags=editor.display.flags
+	display.contour_step=editor.display.contour_step
+	display.draw(self,_marks)
+	editor.footprint.draw(self,_marks)
+	editor.edge_slope.draw(self,_marks)
+	editor.layer_stack.groups.draw(self,_marks)
+	if editor.mode=="height":
+		editor.path_tool.draw(_marks,self)
+		editor.selection_extras.draw(_marks,self)
+		if editor._height_ui.selected_id in editor.transform_tools.IDS:editor.transform_tools.draw(_marks,self)
+	if projection=="iso" and editor.mode=="height":
+		editor.guides.draw_projected(_marks,project_ground,_area,zoom_value)
+
 	if _show_selection:
 		overlay_items.selection = _rect_points(_selection_bounds)
 	if editor.mode == "height":

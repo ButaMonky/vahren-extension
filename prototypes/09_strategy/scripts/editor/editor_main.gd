@@ -228,9 +228,8 @@ class BrushOverlay extends Node2D:
 		var e = editor
 		if e.view == null or e.map == null:
 			return
-		if not e.overview.visible:
-			e.draw_overlays(self)
-			e.draw_markers(self)
+		e.draw_overlays(self)
+		e.draw_markers(self)
 		e.footprint.draw(e,self)
 		e.edge_slope.draw(e,self)
 		if e.mode=="height":
@@ -1678,6 +1677,12 @@ func deploy_label(d: Dictionary) -> String:
 	return t
 
 
+func screen_at_ground(p:Vector2) -> Vector2:
+	if split_view.enabled:
+		var pane=split_view.pane(split_view.active)
+		return pane.global_position+pane.project_ground(p)
+	return get_canvas_transform()*_g(p.x,p.y)
+
 func _g(x: float, y: float) -> Vector2:
 	if view_mode == "top": return Vector2(x,y)*TOP_CELL
 	var cx := clampf(x, 0.0, map.width - 0.001)
@@ -1709,7 +1714,15 @@ func draw_ground_rect(node: Node2D, r: Rect2i, line: Color, fill: Color) -> void
 	for i in range(1, r.size.y + 1):
 		pts.append(_g(x0, y1 - i))
 	if fill.a > 0.0 and pts.size() >= 3:
-		node.draw_colored_polygon(pts, fill)
+		if not Geometry2D.triangulate_polygon(pts).is_empty():
+			node.draw_colored_polygon(pts,fill)
+		else:
+			var visible:=r.intersection(display._bounds(self))
+			for y in range(visible.position.y,visible.end.y):
+				for x in range(visible.position.x,visible.end.x):
+					var h:=corners(Vector2i(x,y))
+					var tile:=PackedVector2Array([to_screen(x,y,h[0]),to_screen(x+1,y,h[1]),to_screen(x+1,y+1,h[2]),to_screen(x,y+1,h[3])])
+					node.draw_primitive(tile,PackedColorArray([fill]),PackedVector2Array())
 	pts.append(pts[0])
 	node.draw_polyline(pts, line, 1.5)
 

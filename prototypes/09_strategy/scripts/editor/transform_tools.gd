@@ -218,7 +218,7 @@ func cancel(ed) -> void:
 		reset()
 
 func screen(ed,p: Vector2) -> Vector2:
-	return ed.get_canvas_transform()*ed._g(p.x,p.y)
+	return ed.screen_at_ground(p)
 
 func on_canvas(ed,ev: InputEvent) -> bool:
 	if not ed._height_ui.selected_id in IDS: return false
@@ -228,7 +228,10 @@ func on_canvas(ed,ev: InputEvent) -> bool:
 	if not (ev is InputEventMouseButton or ev is InputEventMouseMotion): return false
 	var world: Vector2=ed.get_canvas_transform().affine_inverse()*ev.position
 	var cell: Vector2=ed.to_map(world)
-	if ed.view_mode!="top":
+	if ed.split_view.enabled:
+		var pane=ed.split_view.pane(ed.split_view.active)
+		cell=pane.ground(ev.position-pane.global_position)
+	elif ed.view_mode!="top":
 		var ground: Vector2i=ed.ground_cell_at(world)
 		if ed.map.in_bounds(ground): cell=Vector2(ground)+Vector2(0.5,0.5)
 	if ev is InputEventMouseButton:
