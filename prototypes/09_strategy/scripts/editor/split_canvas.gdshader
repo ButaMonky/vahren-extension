@@ -5,6 +5,7 @@ uniform sampler2D terrain : filter_nearest, repeat_disable;
 uniform sampler2D elevation : filter_nearest, repeat_disable;
 uniform ivec2 dimensions;
 uniform bool iso;
+uniform bool compact=false;
 uniform ivec2 first_cell;
 uniform int visible_columns = 1;
 uniform bool show_grid = false;
@@ -40,8 +41,9 @@ vec3 surface_color(ivec2 cell, float h) {
 
 void vertex() {
 	ivec2 cell = first_cell + ivec2(INSTANCE_ID % visible_columns, INSTANCE_ID / visible_columns);
+	if (compact) cell=ivec2(round(INSTANCE_CUSTOM.xy));
 	float h = height_at(cell);
-	vec2 corner = vec2(cell) + VERTEX;
+	vec2 corner = vec2(cell) + VERTEX*vec2(compact ? INSTANCE_CUSTOM.z : 1.0,1.0);
 	tile_cell = cell;
 	face_light = 1.0;
 	map_point = corner;
@@ -67,7 +69,7 @@ float weight_at(ivec2 cell) {
 
 void fragment() {
 	ivec2 cell = clamp(ivec2(floor(map_point)),ivec2(0),dimensions-1);
-	ivec2 source = iso ? tile_cell : cell;
+	ivec2 source = iso && face_light < 1.0 ? tile_cell : cell;
 	vec3 color = surface_color(source, height_at(source)) * face_light;
 	vec2 cell_uv = fract(map_point);
 	vec2 line_width = clamp(fwidth(map_point),vec2(.002),vec2(.2));

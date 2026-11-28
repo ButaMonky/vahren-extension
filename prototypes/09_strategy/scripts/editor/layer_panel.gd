@@ -106,10 +106,12 @@ func bind_stack() -> void:
 		if stack != null:
 			stack.changed.disconnect(_refresh)
 			stack.preview.disconnect(_refresh)
+			stack.layer_preview.disconnect(_refresh_layer)
 		stack = ed.layer_stack
 		if stack != null:
 			stack.changed.connect(_refresh)
 			stack.preview.connect(_refresh)
+			stack.layer_preview.connect(_refresh_layer)
 	var sample := ed._height_ui.options.find_child("SampleMerged", true, false) as CheckBox
 	if sample != null and stack != null: sample.set_pressed_no_signal(stack.sample_merged)
 	_refresh()
@@ -146,6 +148,17 @@ func _set_property(key: String, value: Variant) -> void:
 
 
 # 同じ数の行は再利用し、選択直後のダブルクリックも受け取る。
+func _refresh_layer(layer: Dictionary) -> void:
+	if not is_visible_in_tree():
+		_dirty = true
+		return
+	for i in _rows.size():
+		if is_same(stack.layers[i],layer):
+			if i == 0: stack.sync_background()
+			_rows[i].set_icon(1,thumbnail(layer))
+			if layer.has("mask"): _rows[i].set_icon(2,mask_thumbnail(layer))
+			return
+
 func _refresh() -> void:
 	_dirty = true
 	if not is_visible_in_tree() or stack == null or stack.layers.is_empty(): return

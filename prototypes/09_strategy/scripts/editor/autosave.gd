@@ -1,0 +1,149 @@
+extends Node
+const Archive:=preload("work_archive.gd")
+var ed
+var directory:="user://autosave"
+var marker:=""
+var worker:Thread
+var elapsed:=0.0
+var pending:=false
+var last_snapshot_ms:=0.0
+var recovery:AcceptDialog
+var previous_marks:Array[String]=[]
+
+func setup(editor) -> void:
+	ed=editor
+	var base:=ProjectSettings.globalize_path(directory)
+	DirAccess.make_dir_recursive_absolute(base)
+	for file in DirAccess.get_files_at(base):
+		if file.begins_with("running-") and file.ends_with(".mark") and not OS.is_process_running(file.trim_prefix("running-").trim_suffix(".mark").to_int()):
+			previous_marks.append(base.path_join(file))
+	marker=base.path_join("running-%d.mark"%OS.get_process_id())
+	var f:=FileAccess.open(marker,FileAccess.WRITE)
+	if f:f.store_string(str(Time.get_unix_time_from_system()))
+	if not previous_marks.is_empty():open_list.call_deferred(true)
+
+func _exit_tree() -> void:
+	if worker and worker.is_started():worker.wait_to_finish()
+	if marker!="" and FileAccess.file_exists(marker):DirAccess.remove_absolute(marker)
+
+func busy() -> bool:
+	return ed._painting or ed.paint_input.drawing or ed.more_paint.dragging or ed.footprint.painting or ed.edge_slope.dragging or ed.layer_ops.dragging or ed.transform_tools.dragging or ed._section.is_dragging() or ed.path_tool.drag!="" or ed.selection_extras.before!=null
+
+func _process(delta:float) -> void:
+	if not ed or not ed.is_node_ready():return
+	if worker and not worker.is_alive():
+		var success=worker.wait_to_finish()
+		if not success:ed._message("自動保存できませんでした")
+		worker=null
+	if not ed._height_ui.settings.autosave_enabled:return
+	elapsed+=delta
+	if elapsed>=ed._height_ui.settings.autosave_minutes*60:
+		elapsed=0
+		pending=true
+	if pending and not worker and not busy():capture()
+
+func capture() -> void:
+	if worker or busy():pending=true;return
+	pending=false
+	var start:=Time.get_ticks_usec()
+	var snapshots:Array=[]
+	for i in ed.docs.size():
+		var doc=ed.docs[i]
+		var live:bool=i==ed.doc_i
+		if not (ed.dirty if live else doc.dirty):continue
+		var model=Archive.map_snapshot(ed.map) if live else doc.map_data.duplicate(true)
+		if live:
+			for script in ed.gimmick_docs:
+				if not ed._original_docs.has(script.path) or ed._original_docs[script.path]!=script.data:model.gimmick_scripts[script.path]=script.data.duplicate(true)
+		var stack=Archive.stack_snapshot(ed.layer_stack,model) if live else Archive.stack_snapshot(doc.layer_stack)
+		snapshots.append({"id":doc.autosave_id,"model":model,"stack":stack,"guides":doc.guides.duplicate(true),"paths":doc.paths.duplicate(true),"channels":doc.channels.duplicate(true)})
+	last_snapshot_ms=(Time.get_ticks_usec()-start)/1000.0
+	if snapshots.is_empty():return
+	var path:=ProjectSettings.globalize_path(directory)
+	var keep:int=ed._height_ui.settings.autosave_keep
+	worker=Thread.new()
+	if worker.start(_write.bind(snapshots,path,keep))!=OK:
+		worker=null;ed._message("自動保存を開始できませんでした")
+
+func _write(batch: Array,path: String,keep: int) -> bool:
+	for snap in batch:
+		var model:Dictionary=snap.model if snap.model is Dictionary else snap.model.to_dict()
+		var size:=Vector2i(model.size[0],model.size[1])
+		for row in snap.stack.layers:
+			if row.terrain.is_empty():
+				var ids: Array[String]=[]
+				ids.resize(row.size.x*row.size.y)
+				ids.fill("")
+				row.terrain=ids
+		var layers:Dictionary=snap.stack.export_layers()
+		model.editor_layers=Archive.pack(layers) if size.x*size.y>=65536 else layers
+		for key in ["guides","paths","channels"]:
+			if not snap[key].is_empty():model["editor_"+key]=snap[key]
+		var stem: String=snap.id+"-"+str(int(Time.get_unix_time_from_system()*1000))+"-"+str(Time.get_ticks_usec())
+		var dest:=path.path_join(stem+".work.json")
+		var temp:=dest+".tmp"
+		var f:=FileAccess.open(temp,FileAccess.WRITE)
+		if not f:return false
+		f.store_string(JSON.stringify(model,"",false,true));f.flush()
+		var err:=f.get_error();f.close()
+		if err!=OK or DirAccess.rename_absolute(temp,dest)!=OK:
+			DirAccess.remove_absolute(temp);return false
+		var img:=Image.create_empty(56,40,false,Image.FORMAT_RGB8)
+		for y in 40:
+			var row:String=model.height[mini(size.y-1,y*size.y/40)]
+			for x in 56:
+				var v:=row.substr(2*mini(size.x-1,x*size.x/56),2).hex_to_int()/255.0
+				img.set_pixel(x,y,Color(v,v,v))
+		img.save_png(path.path_join(stem+".png"))
+		var info:=FileAccess.open(path.path_join(stem+".meta"),FileAccess.WRITE)
+		if info:info.store_string(model.name);info.close()
+		var backups:=Array(DirAccess.get_files_at(path)).filter(func(n):return n.begins_with(snap.id+"-") and n.ends_with(".work.json"))
+		backups.sort()
+		for i in maxi(0,backups.size()-keep):discard(path.path_join(backups[i]))
+	return true
+
+func discard(file: String) -> void:
+	for extension in [".work.json",".png",".meta"]:
+		var path:=file.trim_suffix(".work.json")+String(extension)
+		if FileAccess.file_exists(path):DirAccess.remove_absolute(path)
+
+func open_list(after_crash:=false) -> void:
+	var base:=ProjectSettings.globalize_path(directory)
+	var entries:=Array(DirAccess.get_files_at(base)).filter(func(n):return n.ends_with(".work.json"))
+	if after_crash and entries.is_empty():
+		acknowledge()
+		return
+	if is_instance_valid(recovery):recovery.popup_centered();return
+	recovery=AcceptDialog.new()
+	recovery.title="復元できる作業があります" if after_crash else "自動保存から開く"
+	recovery.get_ok_button().text="後で"
+	var box:=VBoxContainer.new()
+	recovery.add_child(box)
+	var list:=ItemList.new()
+	list.custom_minimum_size=Vector2(500,220)
+	box.add_child(list)
+	entries.sort();entries.reverse()
+	for n in entries:
+		var file:=base.path_join(n)
+		var stem:=file.trim_suffix(".work.json")
+		var name_text:String=FileAccess.get_file_as_string(stem+".meta") if FileAccess.file_exists(stem+".meta") else n
+		var pic:=Image.load_from_file(stem+".png") if FileAccess.file_exists(stem+".png") else null
+		var time:=Time.get_datetime_string_from_unix_time(FileAccess.get_modified_time(file)+int(Time.get_time_zone_from_system().bias)*60,true)
+		list.add_item(name_text+"　"+time,ImageTexture.create_from_image(pic) if pic and not pic.is_empty() else null)
+	if entries.size():list.select(0)
+	var row:=HBoxContainer.new();box.add_child(row)
+	row.add_child(ed._button("復元",func():
+		var chosen:=list.get_selected_items()
+		if chosen.size() and ed._read_tab(base.path_join(entries[chosen[0]]),true)>=0:acknowledge();recovery.hide()))
+	row.add_child(ed._button("捨てる",func():
+		var chosen:=list.get_selected_items()
+		if chosen.size():discard(base.path_join(entries[chosen[0]]));entries.remove_at(chosen[0]);list.remove_item(chosen[0])
+		if entries.is_empty():acknowledge();recovery.hide()))
+	ed._ui.add_child(recovery)
+	recovery.visibility_changed.connect(func():if is_instance_valid(recovery) and not recovery.visible:recovery.queue_free())
+	recovery.popup_centered()
+
+func acknowledge() -> void:
+	for file in previous_marks:
+		if FileAccess.file_exists(file):DirAccess.remove_absolute(file)
+	previous_marks.clear()

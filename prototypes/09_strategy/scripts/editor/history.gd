@@ -4,6 +4,7 @@ extends RefCounted
 
 signal changed
 
+var byte_limit:=512*1048576
 var max_steps := 200
 var _past: Array[Dictionary] = []
 var _future: Array[Dictionary] = []
@@ -14,9 +15,10 @@ var _busy := false
 func push(label: String, undo_func: Callable, redo_func: Callable) -> void:
 	if _busy:
 		return
-	_past.append({"label": label, "undo": undo_func, "redo": redo_func})
+	var bytes:=128+estimate(undo_func.get_bound_arguments())+estimate(redo_func.get_bound_arguments())
+	_past.append({"label": label, "undo": undo_func, "redo": redo_func, "bytes":bytes})
 	_future.clear()
-	while _past.size() > maxi(0, max_steps):
+	while not _past.is_empty() and (_past.size() > maxi(0,max_steps) or memory_bytes()>byte_limit):
 		_past.pop_front()
 	changed.emit()
 
@@ -79,3 +81,30 @@ func undo_label() -> String:
 # 次にやり直す操作の名前を返す。
 func redo_label() -> String:
 	return "" if _future.is_empty() else _future.back()["label"]
+
+func estimate(value: Variant,depth:=0) -> int:
+	if depth>8:return 32
+	match typeof(value):
+		TYPE_PACKED_BYTE_ARRAY:return value.size()
+		TYPE_PACKED_FLOAT32_ARRAY,TYPE_PACKED_INT32_ARRAY:return value.size()*4
+		TYPE_PACKED_FLOAT64_ARRAY,TYPE_PACKED_VECTOR2_ARRAY,TYPE_PACKED_INT64_ARRAY:return value.size()*8
+		TYPE_ARRAY:
+			if value.is_typed() and value.get_typed_builtin() in [TYPE_STRING,TYPE_VECTOR2I,TYPE_VECTOR2,TYPE_INT,TYPE_FLOAT]:return 24*value.size()
+			if value.size()>64:return 24*value.size()+int(value.size()/8.0)*estimate(value.slice(0,8),depth+1)
+			var sum:=0
+			for entry in value:sum+=estimate(entry,depth+1)
+			return sum
+		TYPE_DICTIONARY:
+			var sum:=48
+			for key in value:sum+=24+estimate(value[key],depth+1)
+			return sum
+		TYPE_STRING:return value.length()*4
+		TYPE_OBJECT:
+			if value is EditorSelectionMask:return 80+value.values.size()*4
+	return 16
+
+func memory_bytes() -> int:
+	var sum:=0
+	for r in _past:sum+=int(r.get("bytes",0))
+	for r in _future:sum+=int(r.get("bytes",0))
+	return sum

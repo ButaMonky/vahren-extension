@@ -1,0 +1,58 @@
+extends "../battle_view.gd"
+# 大きな地図では世界全体の色・深度テクスチャを作らず、カメラの矩形を地形部品に渡す。
+var previous_bounds:=Rect2()
+var sorted_objects:Array=[]
+var redraw_needed:=true
+
+func setup(p_sim,p_ts: TilesetRes) -> void:
+	sim=p_sim
+	ts=p_ts
+	step=ts.step_px
+	renderer=preload("large_slope_renderer.gd").new()
+	renderer.setup(sim.map,ts,int(sim.rules.max_step))
+	var ring:int=renderer.ring
+	off=Vector2((sim.map.height+2*ring)*ts.tile_w/2,ring*ts.tile_h+255*step+16)
+	rebuild_batch()
+	_grid_layer=GridLayer.new()
+	_grid_layer.view=self
+	_grid_layer.z_index=2
+	_grid_layer.visible=show_grid
+	add_child(_grid_layer)
+	_zone_layer=ZoneLayer.new()
+	_zone_layer.view=self
+	_zone_layer.visible=show_zones
+	add_child(_zone_layer)
+
+func batch_has_all_objects() -> bool:
+	return sorted_objects.size()==sim.map.objects.size()
+
+func rebuild_batch() -> void:
+	sorted_objects=sim.map.objects.duplicate()
+	sorted_objects.sort_custom(func(a,b): return a.x+a.y+a.dx+a.dy<b.x+b.y+b.dx+b.dy)
+	redraw_needed=true
+
+func terrain_changed(cells:Array) -> void:
+	if not cells.is_empty(): renderer.update_cells(cells)
+	redraw_needed=true
+
+func advance(_delta:float) -> void:
+	if cull_rect!=previous_bounds or redraw_needed:
+		previous_bounds=cull_rect
+		redraw_needed=false
+		queue_redraw()
+		if show_grid:_grid_layer.queue_redraw()
+		if show_zones:_zone_layer.queue_redraw()
+
+func _draw() -> void:
+	if renderer==null or not cull_rect.has_area():return
+	renderer.draw_rect(self,cull_rect,off,false)
+	for ob in sorted_objects:
+		var key:=ob_key(ob)
+		var img:Image=_obj_img.get(key,ob["def"].get("_img"))
+		if img==null:continue
+		var anchor:Array=ob["def"].get("anchor",[0.5,0.5])
+		var p:=Vector2(ob.x+ob.dx+anchor[0],ob.y+ob.dy+anchor[1])
+		var pos:=world(p.x,p.y,renderer.ground_at(p.x,p.y)+float(ob.base))-batcher_foot(key,ob["def"])
+		if not cull_rect.intersects(Rect2(pos,Vector2(img.get_size()))):continue
+		if not _obj_tex.has(key):_obj_tex[key]=ImageTexture.create_from_image(img)
+		draw_texture(_obj_tex[key],pos)

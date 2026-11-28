@@ -1,11 +1,13 @@
 extends VBoxContainer
 
 var ed
+var memory:=Label.new()
 var list:=ItemList.new()
 var updating:=false
 
 func setup(editor) -> void:
 	ed=editor
+	add_child(memory)
 	list.name="HistorySteps"
 	list.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	add_child(list)
@@ -20,6 +22,7 @@ func setup(editor) -> void:
 
 func refresh() -> void:
 	if not is_visible_in_tree() or not ed or updating: return
+	memory.text="履歴の使用量（概算） %.2f MB / %d MB"%[ed.history.memory_bytes()/1048576.0,ed._height_ui.settings.history_mb]
 	list.clear()
 	if ed.doc_i<0: return
 	var past: Array=ed.history._past

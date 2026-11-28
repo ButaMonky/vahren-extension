@@ -1,0 +1,43 @@
+extends RefCounted
+const Map:=preload("../battle_map.gd")
+const Layers:=preload("layer_stack.gd")
+const CODEC:="layers-zstd-1"
+
+static func pack(data: Dictionary) -> Dictionary:
+	if data.is_empty():return data
+	var raw:=var_to_bytes(data)
+	return {"codec":CODEC,"raw":raw.size(),"bytes":Marshalls.raw_to_base64(raw.compress(FileAccess.COMPRESSION_ZSTD))}
+
+static func unpack(data: Dictionary) -> Dictionary:
+	if not data.has("codec"):return data
+	if data.codec!=CODEC:return {}
+	var length:=int(data.get("raw",0))
+	if length<1 or length>1073741824:return {}
+	var compressed:=Marshalls.base64_to_raw(data.get("bytes",""))
+	var bytes:=compressed.decompress(length,FileAccess.COMPRESSION_ZSTD)
+	if bytes.size()!=length:return {}
+	var result=bytes_to_var(bytes)
+	return result if result is Dictionary else {}
+
+# メイン側では参照型の一覧だけをコピーし、大きな連続配列は書き込み時コピーを利用する。
+static func map_snapshot(source) -> RefCounted:
+	var map:=Map.new()
+	for key in ["name","world","weather","bgm","width","height","sea","visual_threshold","heights","edge","void_cells"]:
+		map.set(key,source.get(key))
+	for key in ["terrain","objects","points","areas","zones","deploy","gimmicks","terrain_overrides","gimmick_scripts"]:
+		map.set(key,source.get(key).duplicate(true))
+	map.borders.horizontal=source.borders.horizontal.duplicate()
+	map.borders.vertical=source.borders.vertical.duplicate()
+	return map
+
+static func stack_snapshot(stack,map=null) -> RefCounted:
+	var copy:=Layers.new()
+	copy.selected=stack.selected
+	for row in stack.layers:
+		var l:Dictionary=row.duplicate()
+		l.terrain=row.terrain.duplicate() if row.has_terrain else []
+		copy.layers.append(l)
+	if map!=null and copy.layers.size()==1:
+		copy.layers[0].heights=PackedFloat32Array(map.heights)
+		copy.layers[0].terrain=map.terrain
+	return copy

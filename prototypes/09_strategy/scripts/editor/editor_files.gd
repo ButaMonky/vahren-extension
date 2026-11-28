@@ -40,6 +40,7 @@ func work_text() -> String:
 		if editor.trim_void:
 			for g in guides: g[1]-=area.position[int(g[0])]
 		model.editor_guides=guides
+	if editor.map.width*editor.map.height>=65536: model.editor_layers=preload("work_archive.gd").pack(model.editor_layers)
 	return JSON.stringify(model, "", false, true)
 
 # 一時ファイルを書き終えてから差し替え、失敗時は元のファイルを保つ。
@@ -66,10 +67,7 @@ func setup(ed) -> void:
 	menu.text = "最近"
 	menu.get_popup().id_pressed.connect(_selected)
 	_refresh()
-	var timer := Timer.new()
-	editor.add_child(timer)
-	timer.timeout.connect(backup)
-	timer.start(180)
+
 
 # 履歴を重複させず先頭に追加する。
 func remember(path: String) -> void:
