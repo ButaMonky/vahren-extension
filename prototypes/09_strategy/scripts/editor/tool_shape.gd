@@ -36,6 +36,8 @@ var _start := UNSET
 var _base := 0
 var _preview_end := UNSET
 var _preview_bounds := Rect2i()
+var absolute_height:=false
+var absolute_target:=64
 var _preview_symmetry := []
 var _preview_mesh: ArrayMesh
 
@@ -88,6 +90,21 @@ func build_quick(bar: HBoxContainer) -> void:
 	_height_spin = editor._spin(-255, 255, height)
 	_height_spin.value_changed.connect(func(v: float) -> void: height = int(v))
 	bar.add_child(_height_spin)
+	var kind_height:=OptionButton.new()
+	kind_height.add_item("相対");kind_height.add_item("絶対");kind_height.select(int(absolute_height))
+	bar.add_child(kind_height)
+	var absolute_input:=LineEdit.new()
+	absolute_input.custom_minimum_size.x=72
+	absolute_input.text="〔%d〕"%absolute_target
+	absolute_input.tooltip_text="〔絶対高度〕または海面からの差"
+	bar.add_child(absolute_input)
+	absolute_input.visible=absolute_height
+	_height_spin.visible=not absolute_height
+	absolute_input.text_changed.connect(func(s):
+		if s.begins_with("〔") and s.ends_with("〕"):s=s.trim_prefix("〔").trim_suffix("〕")
+		elif s.is_valid_int():s=str(editor._height_ui.sea_level()+int(s))
+		if s.is_valid_int():absolute_target=clampi(int(s),0,255);_preview_symmetry=[])
+	kind_height.item_selected.connect(func(i):absolute_height=bool(i);absolute_input.visible=absolute_height;_height_spin.visible=not absolute_height;_preview_symmetry=[])
 	_mode_option = _choice(bar, "混ぜ方", MODES, mode, func(value: String) -> void: mode = value)
 
 
@@ -275,7 +292,7 @@ func status_text() -> String:
 # 表示内の変わるマスだけに薄い色を重ねる。終点と表示範囲が同じ間は面を再利用する。
 func _height_plan(end: Vector2i, bounds: Rect2i) -> Dictionary:
 	var mirror: Callable = editor.symmetry_sources if editor.symmetry_mode != "none" else Callable()
-	return ShapeMath.compute(editor.map, kind, _start, end, _radius_at(end), _base, height, shape, mode, bounds, mirror)
+	return ShapeMath.compute(editor.map, kind, _start, end, _radius_at(end), _base, absolute_target-_base if absolute_height else height, shape, "replace" if absolute_height else mode, bounds, mirror)
 
 
 # 下書きと確定で同じ対称の形を使う。

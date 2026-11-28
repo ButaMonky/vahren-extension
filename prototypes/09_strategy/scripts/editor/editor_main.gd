@@ -2015,6 +2015,12 @@ func _input(event: InputEvent) -> void:
 		return
 	if split_view.enabled and event is InputEventMouse:
 		split_view.activate_at(event.position)
+	if event is InputEventMouseButton and event.pressed and event.double_click and event.button_index==MOUSE_BUTTON_RIGHT and _section.is_visible_in_tree() and _map_space.get_global_rect().has_point(event.position):
+		var target:=ground_cell_at(get_canvas_transform().affine_inverse()*event.position)
+		if map.in_bounds(target):
+			_section.move_through(target)
+			get_viewport().set_input_as_handled()
+			return
 	if (selection_extras.before!=null or selection_extras.held>=0) and event is InputEventMouse and selection_extras.pointer(event):
 		get_viewport().set_input_as_handled()
 		return

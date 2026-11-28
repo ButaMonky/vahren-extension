@@ -22,6 +22,55 @@ var line_mode := "row":
 var grip := "draw"
 var radius := 5
 var band_width := 0
+var band_blur := -1
+var band_curve=preload("../common/curve01.gd").new()
+var point_relative := false
+
+func move_through(c:Vector2i) -> void:
+	if line_mode=="row": _row=c.y
+	elif line_mode=="column": _col=c.x
+	else:
+		if line_a==UNSET or line_b==UNSET: return
+		var path:=cells()
+		var nearest:=path[0]
+		for cell in path:
+			if cell.distance_squared_to(c)<nearest.distance_squared_to(c):nearest=cell
+		var delta:=c-nearest
+		var size:=Vector2i(editor.map.width,editor.map.height)
+		# 平行移動で外へ出た端は、移動した直線上で切り詰める。
+		for cell in path:
+			if Rect2i(Vector2i.ZERO,size).has_point(cell+delta):
+				line_a=cell+delta;break
+		for i in range(path.size()-1,-1,-1):
+			if Rect2i(Vector2i.ZERO,size).has_point(path[i]+delta):
+				line_b=path[i]+delta;break
+	_sync_coordinates()
+	_geometry_key=[]
+	queue_redraw()
+
+func section_options() -> void:
+	var dialog:=AcceptDialog.new()
+	dialog.title="断面の幅と高さ"
+	var column:=VBoxContainer.new()
+	dialog.add_child(column)
+	var w:SpinBox=editor._spin(0,32,band_width)
+	var b:SpinBox=editor._spin(0,band_width,band_width if band_blur<0 else mini(band_width,band_blur))
+	w.prefix="幅"; b.prefix="ぼかし"
+	column.add_child(w);column.add_child(b)
+	w.value_changed.connect(func(v):band_width=int(v);b.max_value=v;queue_redraw())
+	b.value_changed.connect(func(v):band_blur=int(v);queue_redraw())
+	var mode:=OptionButton.new()
+	mode.add_item("絶対（〔高度〕／基準からの差）");mode.add_item("相対（今の高さに足す）")
+	mode.select(int(point_relative));column.add_child(mode)
+	mode.item_selected.connect(func(i):point_relative=bool(i))
+	var chart=preload("curve_editor.gd").new()
+	chart.curve=band_curve
+	column.add_child(chart)
+	chart.changed.connect(func():_band_key=[];_geometry_key=[];queue_redraw())
+	add_child(dialog)
+	dialog.visibility_changed.connect(func():if not dialog.visible:dialog.queue_free())
+	dialog.popup_centered()
+
 var _selected := UNSET
 var _hover_k := -1
 var _action := ""
@@ -76,7 +125,11 @@ func _ready() -> void:
 	var bar := HBoxContainer.new()
 	bar.add_theme_constant_override("separation", 8)
 	add_child(bar)
-	bar.add_child(editor.make_label("断面の窓"))
+	var settings_button:=Button.new()
+	settings_button.text="幅・ぼかし・高さ"
+	settings_button.pressed.connect(section_options)
+	bar.add_child(settings_button)
+	band_curve.preset(3)
 	var group := ButtonGroup.new()
 	for item in [["row", "横の列"], ["column", "縦の列"], ["line", "線を引く"]]:
 		var button := Button.new()
@@ -586,10 +639,10 @@ func _record_draw_span(k0: int, h0: int, k1: int, h1: int) -> void:
 
 # ひとつの断面と幅の割り当てを、連続した入力・下見で共有する。
 func _bands(path: Array[Vector2i]) -> Dictionary:
-	var signature := [path.front(), path.back(), band_width, _height_tool.falloff]
+	var signature := [path.front(), path.back(), band_width, band_blur, _height_tool.falloff]
 	if _band_key != signature:
 		_band_key = signature
-		_strips = SectionMath.band(path, band_width, _height_tool.falloff, editor.map)
+		_strips = SectionMath.band(path,band_width,_height_tool.falloff,editor.map,band_width if band_blur<0 else band_blur,band_curve)
 	return _strips
 
 
@@ -725,7 +778,7 @@ func _open_point_input(pos: Vector2) -> void:
 	var h := heights()[k]
 	if absf(pos.y - _height_y(h)) > 8: return
 	_input_cell = path[k]
-	_point_input.text = str(h)
+	_point_input.text = "0" if point_relative else "〔%d〕"%h
 	_point_input.position = (pos + Vector2(8, -16)).clamp(Vector2.ZERO, size - _point_input.size)
 	_point_input.show()
 	_point_input.grab_focus()
@@ -741,16 +794,23 @@ func _point_input_event(event: InputEvent) -> void:
 
 # 数字で指定した点だけを、守りと履歴を通して一度書き換える。
 func _submit_point(text: String) -> void:
-	if not text.strip_edges().is_valid_int():
+	var value:=text.strip_edges()
+	var signed_value:=value.begins_with("+") or value.begins_with("-")
+	value=value.trim_prefix("〔").trim_suffix("〕")
+	if not value.is_valid_int():
 		_point_input.select_all()
 		return
 	var i: int = editor.map.idx(_input_cell)
 	var object_height: int = editor.map.obj_add[i] if editor.map.obj_walk[i] == 1 else 0
-	var target := clampi(text.to_int() - object_height, 0, 255)
+	var reference:int=editor.map.heights[i]+object_height if point_relative else (editor._height_ui.sea_level() if signed_value else 0)
+	var target := clampi(reference+value.to_int()-object_height,0,255)
 	var shift: int = target - editor.map.heights[i]
 	editor.begin_edit()
-	for c in editor.symmetry_targets(_input_cell):
-		editor.set_cell(c, "", clampi(editor.map.h_at(c) + shift, 0, 255), -1)
+	var edits:Dictionary={}
+	for pair in _bands(cells()).get(_input_cell,[]):
+		for c in editor.symmetry_targets(pair[0]):
+			edits[c]=clampi(editor.map.h_at(c)+roundi(shift*pair[1]),0,255)
+	for c in edits:editor.set_cell(c,"",edits[c],-1)
 	editor.end_edit("断面の高さを数値で指定")
 	_point_input.hide()
 	queue_redraw()
@@ -934,6 +994,10 @@ func draw_map_influence(node: Node2D) -> void:
 		return
 	for c in path:
 		node.draw_primitive(_tile_points(c), PackedColorArray([Color(SECTION_COLOR, 0.22)]), PackedVector2Array())
+	if band_width>0:
+		for strip in _bands(path).values():
+			for pair in strip:
+				node.draw_colored_polygon(_tile_points(pair[0]),Color(SECTION_COLOR,.035+.085*float(pair[1])))
 	_draw_influence_preview(node, path)
 	var edges: PackedVector2Array = geometry.band_edges
 	if not edges.is_empty():
