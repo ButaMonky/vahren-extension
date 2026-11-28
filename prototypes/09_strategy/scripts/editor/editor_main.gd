@@ -61,6 +61,7 @@ var view
 var view_mode := "iso"
 var height_display_mode := "gray"
 var top_view := TopView.new()
+var _deferred_height_rect := Rect2i()
 var overview := preload("zoom_overview.gd").new()
 var _top_button: Button
 var camera := Camera2D.new()
@@ -239,6 +240,7 @@ class BrushOverlay extends Node2D:
 			e.tools[e.tool_i].draw_preview(self)
 			if not e.tools[e.tool_i].uses_brush() or e.tools[e.tool_i].uses_shape(): return
 		if e._hover.x < 0: return
+		if height_stamp and e._height_ui.selected_id in e.paint_input.NATIVE_TOOLS and e.paint_input.stroke.draw_shaped_outline(e,self): return
 		var symmetric: bool = height_stamp or e._uses_symmetry()
 		if e.brush_diameter > 17 or e.camera.zoom.x < 1.0:
 			var mode: String = e.symmetry_mode if symmetric else "none"
@@ -637,6 +639,7 @@ func _load_map(m: Dictionary, keep_mask := false) -> void:
 		view.show_grid = grid
 		view.show_zones = zones
 		add_child(view)
+	_deferred_height_rect = Rect2i()
 	map = BattleMap.new()
 	map.setup(m, data["terrains"], data["rules"], data["objects"])
 	var dimensions := Vector2i(map.width, map.height)
@@ -1184,6 +1187,9 @@ func _end_stroke() -> void:
 	tools[tool_i].end_stroke()
 	_painting = false
 	end_edit()
+	_finish_click_record()
+
+func _finish_click_record() -> void:
 	if not _click_before.is_empty():
 		var previous: Array = _click_before.past
 		if not history._past.is_empty() and (previous.is_empty() or not is_same(previous.back(), history._past.back())):
@@ -1191,6 +1197,11 @@ func _end_stroke() -> void:
 
 
 # ダブルクリックの一打目だけを戻す。上限で押し出された履歴と以前の「やり直し」も戻す。
+func _remember_click(point: Vector2) -> void:
+	_click_pos = point
+	_click_before = {"past":history._past.duplicate(),"future":history._future.duplicate(),
+		"dirty":dirty,"selection":selection_tool().rect}
+
 func _revert_map_click() -> void:
 	if _click_before.is_empty(): return
 	if _click_before.has("record"):
@@ -1623,6 +1634,25 @@ func flush() -> void:
 	_flush()
 
 var revision := 0
+# 大きな筆は矩形のまま画像へ送る。詳しい斜面と物の絵は必要になった時に更新する。
+func refresh_height_patch(rect: Rect2i, bytes: PackedByteArray, changed_count: int) -> void:
+	revision += 1
+	display.invalidate_rect(rect)
+	if overview.visible and overview.source == map:
+		overview.update_height_patch(rect,bytes,changed_count)
+		_deferred_height_rect = rect if not _deferred_height_rect.has_area() else rect.merge(_deferred_height_rect)
+	else:
+		overview.source = null
+		_queue_height_rect(rect)
+	_section.height_patch_changed(rect)
+
+func _queue_height_rect(rect: Rect2i) -> void:
+	var cells: Array[Vector2i] = []
+	for y in range(rect.position.y,rect.end.y):
+		for x in range(rect.position.x,rect.end.x):
+			cells.append(Vector2i(x,y))
+	view.terrain_changed(cells)
+
 func _flush() -> void:
 	if _changed.is_empty():
 		return
@@ -1683,6 +1713,9 @@ func ground_cell_at(point: Vector2) -> Vector2i:
 func _process(delta: float) -> void:
 	if map == null: return
 	overview.sync(self)
+	if not overview.visible and _deferred_height_rect.has_area():
+		_queue_height_rect(_deferred_height_rect)
+		_deferred_height_rect = Rect2i()
 	var pan := Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
 		float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
 	if mode != "height" and not Input.is_key_pressed(KEY_CTRL):
@@ -1726,6 +1759,8 @@ func _update_status() -> void:
 	if mode == "height" and map.in_bounds(_hover):
 		var absolute: int = map.h_at(_hover)
 		s = "高さ %+d〔%d〕　" % [absolute - _height_ui.sea_level(), absolute] + s
+		if _height_ui.selected_id in paint_input.NATIVE_TOOLS:
+			s += "　%d → %d" % [absolute,paint_input.stroke.preview(self,_hover)]
 	if mode == "height" and paint_input.guide.x >= 0:
 		s = "長さ %.1f マス、角度 %.0f°　" % [Vector2(paint_input.guide - paint_input.anchor).length(), paint_input.angle] + s
 	if Time.get_ticks_msec() < _notice_until:
@@ -1829,7 +1864,7 @@ func _input(event: InputEvent) -> void:
 		return
 	# 単クリックは通常どおりすぐ反映し、次の押下がダブルクリックだった場合だけ一打目を取り消す。
 	if not _click_before.is_empty():
-		if event is InputEventMouseMotion and _painting and _click_pos.distance_to(event.position) >= 3:
+		if event is InputEventMouseMotion and (_painting or paint_input.drawing) and _click_pos.distance_to(event.position) >= 3:
 			_click_before.clear()
 		elif (event is InputEventMouseButton or event is InputEventKey) and event.pressed:
 			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.double_click and not event.alt_pressed and not _ruler_held and get_viewport().gui_get_hovered_control() == null:
@@ -1967,6 +2002,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				_selection_capture = mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT
 				get_viewport().set_input_as_handled()
 				return
+			if _height_ui.selected_id in paint_input.NATIVE_TOOLS and _section.is_visible_in_tree() and map.in_bounds(cell) and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and not (mb.alt_pressed or mb.shift_pressed or mb.ctrl_pressed or paint_input.space):
+				if mb.double_click:
+					_section.center_on_map_cell(cell)
+					get_viewport().set_input_as_handled()
+					return
+				if _section.begin_endpoint_drag(mb.position):
+					get_viewport().set_input_as_handled()
+					return
+				_remember_click(mb.position)
 			if paint_input.press(self, mb, cell):
 				get_viewport().set_input_as_handled()
 				return
@@ -2029,10 +2073,7 @@ func _unhandled_input(event: InputEvent) -> void:
 						elif _section.begin_endpoint_drag(mb.position):
 							pass
 						elif map.in_bounds(_hover):
-							_click_pos = mb.position
-							# 記録本体は複製せず、取り消し前の並びだけを一時的に保存する。
-							_click_before = {"past": history._past.duplicate(), "future": history._future.duplicate(),
-								"dirty": dirty, "selection": selection_tool().rect}
+							_remember_click(mb.position)
 							_begin_stroke()
 						get_viewport().set_input_as_handled()
 						return
@@ -2232,6 +2273,7 @@ func _on_mode_tab(index: int) -> void:
 
 # どのモードからでも従来の道具番号で選べるようにする。
 func _select_tool(i: int) -> void:
+	if paint_input.drawing: paint_input.finish(self)
 	if _empty_workspace != null and _empty_workspace.visible: return
 	_click_before.clear()
 	_pick_symmetry_center = false

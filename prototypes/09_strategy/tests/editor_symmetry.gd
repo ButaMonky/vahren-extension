@@ -166,6 +166,11 @@ func test_center() -> void:
 # 奇数の地図では軸の上のマスを重ねて加算しない。対称先の元の高さと守りも確認する。
 func test_height_and_mask() -> void:
 	await key(KEY_H)
+	# 旧「上げる」の +2 と同じ筆を現在の加算モードで指定する。
+	var mode := ed._height_ui._preview.find_child("PaintMode",true,false) as OptionButton
+	mode.select(3)
+	mode.item_selected.emit(3)
+	ed._height_ui.set_paint_height(ed._height_ui.sea_level() + 2)
 	await symmetry(3)
 	check("奇数の地図の中心は中央のマス", ed.symmetry_center, Vector2(7, 5))
 	var before: PackedInt32Array = ed.map.heights.duplicate()

@@ -5,6 +5,7 @@ extends AcceptDialog
 signal grouping_changed
 var storage_path := "user://editor_settings.json"
 var grouped := true
+var paint_details := false
 var _picker: OptionButton
 
 
@@ -24,8 +25,9 @@ func _ready() -> void:
 	row.add_child(_picker)
 	if FileAccess.file_exists(storage_path):
 		var prefs = JSON.parse_string(FileAccess.get_file_as_string(storage_path))
-		if prefs is Dictionary and prefs.get("grouped") is bool:
-			grouped = prefs.grouped
+		if prefs is Dictionary:
+			if prefs.get("grouped") is bool: grouped = prefs.grouped
+			if prefs.get("paint_details") is bool: paint_details = prefs.paint_details
 	_picker.select(0 if grouped else 1)
 	_picker.item_selected.connect(_choose)
 
@@ -33,7 +35,16 @@ func _ready() -> void:
 # 選択した表示方法を次回の起動に引き継ぐ。
 func _choose(index: int) -> void:
 	grouped = index == 0
+	_save()
+	grouping_changed.emit()
+
+
+func set_paint_details(expanded: bool) -> void:
+	paint_details = expanded
+	_save()
+
+
+func _save() -> void:
 	var file := FileAccess.open(storage_path, FileAccess.WRITE)
 	if file:
-		file.store_string(JSON.stringify({"grouped": grouped}))
-	grouping_changed.emit()
+		file.store_string(JSON.stringify({"grouped": grouped, "paint_details": paint_details}))

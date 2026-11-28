@@ -92,13 +92,6 @@ func section_titles() -> Array:
 	return result
 
 
-func method_section() -> FoldableContainer:
-	for section: FoldableContainer in detail_parent().find_children("*", "FoldableContainer", true, false):
-		if section.title == "やり方" and section.is_visible_in_tree():
-			return section
-	return null
-
-
 func visible_timeline(parent: Node) -> bool:
 	for item in parent.find_children("*", "Control", true, false):
 		if item is TimelineView and item.is_visible_in_tree():
@@ -109,13 +102,6 @@ func visible_timeline(parent: Node) -> bool:
 func brush_slider() -> HSlider:
 	# 地図の大きさで上限が変わるので、ブラシの帯にある名前で見分ける。
 	return quick.find_child("BrushSlider", true, false) as HSlider
-
-
-func smooth_index(button: OptionButton) -> int:
-	for i in button.item_count:
-		if button.get_item_text(i) == "なめらか":
-			return i
-	return -1
 
 
 func send_key(code: Key, character: int, ctrl := false) -> void:
@@ -137,6 +123,8 @@ func _initialize() -> void:
 	await settle()
 	root.size = Vector2i(1920, 1080)
 	ed = load("res://scenes/editor.tscn").instantiate()
+	var prefs := OS.get_temp_dir().path_join("editor-modes-%d-%d.json" % [OS.get_process_id(), Time.get_ticks_usec()])
+	ed._height_ui.settings.storage_path = prefs
 	root.add_child(ed)
 	await settle()
 	check("モードを切り替える関数がある", ed.has_method("set_mode"), true)
@@ -144,6 +132,7 @@ func _initialize() -> void:
 		await test_modes()
 	ed.queue_free()
 	await settle()
+	if FileAccess.file_exists(prefs): DirAccess.remove_absolute(prefs)
 	print("モードの試験：成功 %d、失敗 %d" % [ok, ng])
 	quit(0 if ng == 0 else 1)
 
@@ -223,75 +212,57 @@ func test_options() -> void:
 		var brush := brush_slider()
 		check(tool_title + "：帯の中にブラシの横棒がある", is_instance_valid(brush), true)
 		if brush != null:
-			check(tool_title + "：ブラシの表示", brush.is_visible_in_tree(), tool_title in ["地形を塗る", "高さ", "守り"])
+			check(tool_title + "：ブラシの表示", brush.is_visible_in_tree(), tool_title in ["地形を塗る", "守り"])
 			if tool_title == "地形を塗る":
 				check("横棒はブラシの見出しの直後で帯の左端にある", [quick.get_child(0) is Label, quick.get_child(1) == brush], [true, true])
 				var track := brush.get_global_rect()
 				await click_at(Vector2(track.end.x - 1, track.get_center().y))
 				check("横棒の端でブラシの直径を地図の長辺に変更", ed.brush_diameter, maxi(ed.map.width, ed.map.height))
 
-	# 10～11：高さの各欄と、操作した値が道具に届くこと。
+	# 10～11：高さモードでは旧来の帯を置き換え、左の実際の筆に設定を集める。
 	await choose("高さ")
-	var tool = ed.tools[ed.tool_i]
-	var falloff: OptionButton
-	for button: OptionButton in quick.find_children("*", "OptionButton", true, false):
-		if button.is_visible_in_tree() and smooth_index(button) >= 0:
-			falloff = button
-	var strength: HSlider
-	for slider: HSlider in quick.find_children("*", "HSlider", true, false):
-		if slider.is_visible_in_tree() and slider != brush_slider():
-			strength = slider
-	var snap: SpinBox
-	for spin: SpinBox in quick.find_children("*", "SpinBox", true, false):
-		if spin.is_visible_in_tree():
-			snap = spin
-	check("高さの帯に効き方の選択", is_instance_valid(falloff), true)
-	check("高さの帯に強さの横棒", is_instance_valid(strength), true)
-	check("高さの帯に刻みの入力", is_instance_valid(snap), true)
-	check("高さの折りたたみ区画の順序と数", section_titles(), ["形", "やり方", "数値", "説明"])
-	var duplicates := 0
-	for button: OptionButton in detail_parent().find_children("*", "OptionButton", true, false):
-		if smooth_index(button) >= 0:
-			duplicates += 1
-	check("詳しい設定には効き方を重ねて置かない", duplicates, 0)
-	if strength != null:
-		var track := strength.get_global_rect()
-		await click_at(track.position + track.size * Vector2(0.475, 0.5))
-		check("横棒を動かすと強さが半分になる", is_equal_approx(tool.strength, 0.5), true)
-	if snap != null:
-		await click_at(snap.get_line_edit().get_global_rect().get_center())
-		check("刻みの数値欄をクリックして入力できる", snap.get_line_edit().has_focus(), true)
-		await send_key(KEY_A, 0, true)
-		await send_key(KEY_6, 54)
-		await send_key(KEY_ENTER, 0)
-		check("入力で高さの刻みを六に変更", tool.snap_step, 6)
-	if falloff != null:
-		var index := smooth_index(falloff)
-		await click_at(falloff.get_global_rect().get_center())
-		var popup := falloff.get_popup()
-		check("効き方の一覧が実際に開く", popup.visible, true)
-		if popup.visible:
-			var row_center := Vector2(popup.size.x * 0.5, popup.size.y * (index + 0.5) / popup.item_count)
-			await click_at(Vector2(popup.position) + row_center)
-		check("効き方の選択欄に「なめらか」が表示される", falloff.selected, index)
-		check("なめらかを選んで効き方を変更", tool.falloff, "smooth")
+	var detail := detail_parent()
+	var shape := detail.find_child("BrushShapeChoice", true, false) as Button
+	var opacity := detail.find_child("PaintOpacity", true, false) as SpinBox
+	var hardness := detail.find_child("PaintHardness", true, false) as SpinBox
+	var scale_box := detail.find_child("HeightBrushSize", true, false) as SpinBox
+	var mode_picker := detail.find_child("PaintMode", true, false) as OptionButton
+	var more := detail.find_child("PaintDetails", true, false) as Button
+	check("高さの左に形の選択", shape != null and shape.is_visible_in_tree(), true)
+	check("高さの左に硬さの入力", hardness != null and hardness.is_visible_in_tree(), true)
+	check("高さの左に不透明度の入力", opacity != null and opacity.is_visible_in_tree(), true)
+	check("高さの左にサイズの入力", scale_box != null and scale_box.is_visible_in_tree(), true)
+	check("高さの左にモード選択", mode_picker != null and mode_picker.is_visible_in_tree(), true)
+	if not shape or not hardness or not opacity or not scale_box or not mode_picker or not more: return
+	check("旧ブラシの折りたたみ区画は表示しない", section_titles(), [])
+	check("詳しい設定には筆先の選択を重ねて置かない", detail.find_children("BrushShapeChoice", "Button", true, false).size(), 1)
+	await click_at(opacity.get_line_edit().get_global_rect().get_center())
+	check("不透明度の欄をクリックして入力できる", opacity.get_line_edit().has_focus(), true)
+	await send_key(KEY_A, 0, true)
+	await send_key(KEY_5, 53)
+	await send_key(KEY_0, 48)
+	await send_key(KEY_ENTER, 0)
+	check("入力で不透明度を半分に変更", ed._height_ui.paint_options().opacity, 0.5)
+	await click_at(mode_picker.get_global_rect().get_center())
+	var popup := mode_picker.get_popup()
+	check("モードの一覧が実際に開く", popup.visible, true)
+	if popup.visible:
+		var index := 3  # 加算
+		var row_center := Vector2(popup.size.x * 0.5, popup.size.y * (index + 0.5) / popup.item_count)
+		await click_at(Vector2(popup.position) + row_center)
+		check("モードの欄に加算が表示される", mode_picker.selected, index)
+		check("加算を選んで実際の描画モードを変更", ed._height_ui.paint_options().mode, "add")
 
-	# 12～13：折りたたみ状態と、道具固有・既定の区画。
-	var section := method_section()
-	if section != null:
-		var scroll: Node = section.get_parent()
-		while scroll != null and not (scroll is ScrollContainer):
-			scroll = scroll.get_parent()
-		if scroll is ScrollContainer:
-			scroll.ensure_control_visible(section)
-			await settle()
-		await click_at(section.get_global_rect().position + Vector2(24, 12))
-		check("やり方を折りたたんだ", section.folded, true)
+	# 12～13：詳しくの開け閉めを、他のモードへ移動しても保つ。
+	var scroll := detail.get_parent() as ScrollContainer
+	scroll.ensure_control_visible(more)
+	await settle()
+	await click_at(more.get_global_rect().get_center())
+	check("高さの『詳しく』を開いた", more.button_pressed and detail.find_child("PaintAspect", true, false).is_visible_in_tree(), true)
 	await choose("地形を塗る")
 	check("地形を塗る道具の区画", section_titles(), ["形", "地形", "説明"])
 	await switch_to("height")
-	section = method_section()
-	check("高さに戻ってもやり方が折りたたまれている", section != null and section.folded, true)
+	check("高さに戻っても『詳しく』の展開を保つ", detail_parent().find_child("PaintAspect", true, false).is_visible_in_tree(), true)
 	await choose("地点")
 	check("地点は既定の一区画", section_titles(), ["設定"])
 
