@@ -20,6 +20,7 @@ public:
 	Dictionary compose_rect(const Array &layers, Rect2i rect, int sea) const;
 	Dictionary compose_into(const Array &layers, Rect2i rect, int sea, Vector2i map_size,
 			PackedInt32Array map_heights, Array map_terrain, bool update_terrain) const;
+	PackedFloat32Array filter_heights(int kind, Vector2i size, PackedFloat32Array values, const Dictionary &options, int first, int count) const;
 	void apply_layer_patch(Dictionary layer, Rect2i rect, const Dictionary &patch) const;
 };
 

@@ -1,0 +1,30 @@
+extends "res://tests/editor_paint_engine.gd"
+const Filter:=preload("res://scripts/editor/terrain_filters.gd")
+func _initialize() -> void:
+	await settle()
+	temp_dir=OS.get_temp_dir().path_join("editor-filters-%d"%OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(temp_dir)
+	await start_editor()
+	await fresh_map()
+	var engine=ed.layer_stack.compositor()
+	var a:=PackedFloat32Array([0,0,100,0,0])
+	var size:=Vector2i(5,1)
+	for id in 6:
+		var v:PackedFloat32Array=engine.filter_heights(id,size,a,{"seed":91,"threshold":5,"amount":2},0,1)
+		match id:
+			0: check("ガウス分布が左右対称に広がる",v[1]>0 and v[1]==v[3] and v[2]<100)
+			1: check("選択的ぼかしは段差を保つ",v==a)
+			2: check("中央値で小さな突起を消す",v[2]==0)
+			3: check("アンシャープで輪郭が強まる",v[2]>100)
+			4: check("ノイズの幅と種",v==engine.filter_heights(id,size,a,{"seed":91,"amount":2},0,1) and absf(v[2]-100)<=2 and v!=a)
+			5: check("段差のある所のみ",v==PackedFloat32Array([0,1,1,1,0]))
+	ed.map.heights[10]=128
+	Filter.show_filter(ed,Filter.NAMES[5],{"selection":true},true)
+	check("段差を選択範囲へ",ed.selection_mask.value(Vector2i(10,0))==1 and ed.selection_mask.value(Vector2i(1,1))==0)
+	ed.undo()
+	check("選択を元に戻せる",not ed.selection_mask.active)
+	ed.queue_free()
+	await settle()
+	DirAccess.remove_absolute(temp_dir)
+	print("高さフィルターの試験：成功 %d、失敗 %d"%[ok,ng])
+	quit(int(ng>0))
