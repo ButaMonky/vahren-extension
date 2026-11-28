@@ -2,7 +2,8 @@
 shader_type canvas_item;
 render_mode unshaded;
 uniform sampler2D terrain : filter_nearest, repeat_disable;
-uniform sampler2D elevation : filter_nearest, repeat_disable;
+uniform int height_tile=32;
+uniform sampler2DArray elevation : filter_nearest, repeat_disable;
 uniform ivec2 dimensions;
 uniform bool iso;
 uniform bool show_void = true;
@@ -18,10 +19,15 @@ varying flat vec4 ink;
 varying vec2 map_point;
 
 float height_at(ivec2 p) {
-	return round(255.0 * texelFetch(elevation, clamp(p, ivec2(0), dimensions - 1), 0).r);
+	p=clamp(p,ivec2(0),dimensions-1);
+	ivec2 block=p/height_tile;
+	int layer=block.y*((dimensions.x+height_tile-1)/height_tile)+block.x;
+	return round(255.*texelFetch(elevation,ivec3(p%height_tile,layer),0).r);
 }
 
 // 真上は地図全体を一枚の四角で描き、一マスずつの頂点処理を省く。
+#include "overlay_surface.gdshaderinc"
+
 vec3 surface_color(ivec2 cell, float h) {
 	vec3 rgb = texelFetch(terrain, cell, 0).rgb;
 	float dx = height_at(cell + ivec2(1,0)) - height_at(cell - ivec2(1,0));
@@ -48,6 +54,7 @@ void vertex() {
 	bool hole = texelFetch(terrain,cell,0).a < .5;
 	if (hole) h = 0.0;
 	vec2 corner = vec2(cell) + VERTEX;
+	map_point=corner;
 	vec3 rgb = surface_color(cell,h);
 	if (iso) {
 		// UV.x は面（0 天面、1 右、2 手前）、UV.y は崖の下端。
@@ -66,9 +73,10 @@ void vertex() {
 }
 void fragment() {
 	if (iso) {
-		COLOR = ink;
+		ivec2 c=clamp(ivec2(map_point),ivec2(0),dimensions-1);
+		COLOR=vec4(marked_surface(ink.rgb,c,map_point),ink.a);
 	} else {
 		ivec2 cell = clamp(ivec2(map_point),ivec2(0),dimensions-1);
-		COLOR = texelFetch(terrain,cell,0).a < .5 ? empty_color(cell) : vec4(surface_color(cell,height_at(cell)),1.0);
+		COLOR = texelFetch(terrain,cell,0).a < .5 ? empty_color(cell) : vec4(marked_surface(surface_color(cell,height_at(cell)),cell,map_point),1.0);
 	}
 }

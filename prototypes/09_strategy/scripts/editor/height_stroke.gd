@@ -104,8 +104,12 @@ func _publish(ed, rect: Rect2i) -> void:
 		ed.layer_stack.compose(ed,Rect2i(rect.position+layer.offset,rect.size),layer.has_terrain and ed.layer_stack.selected > 0)
 		return
 	var tick := Time.get_ticks_usec()
-	ed.map.heights = engine.get_heights()
-	ed.refresh_height_patch(rect,engine.get_height_bytes(rect),engine.get_changed_count())
+	var bytes:PackedByteArray=engine.get_height_bytes(rect)
+	if rect.get_area()<=256:
+		for y in rect.size.y:
+			for x in rect.size.x:ed.map.heights[(rect.position.y+y)*ed.map.width+rect.position.x+x]=bytes[y*rect.size.x+x]
+	else:ed.map.heights=engine.get_heights()
+	ed.refresh_height_patch(rect,bytes,engine.get_changed_count())
 	ed.overview.last_update_ms = (Time.get_ticks_usec() - tick) / 1000.0
 
 func finish(ed) -> void:

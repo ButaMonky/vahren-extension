@@ -156,6 +156,7 @@ func sync() -> void:
 		_run_update=-1
 		_batch.custom_aabb = shared.multimesh.custom_aabb
 		_material.set_shader_parameter("elevation",shared.height_texture)
+		_material.set_shader_parameter("height_tile",shared.tile_size)
 		_material.set_shader_parameter("terrain",shared.terrain_texture)
 		_material.set_shader_parameter("dimensions",Vector2i(editor.map.width,editor.map.height))
 		_material.set_shader_parameter("iso",projection == "iso")
@@ -197,6 +198,7 @@ func sync() -> void:
 	if grid != _grid:
 		_grid = grid
 		_material.set_shader_parameter("show_grid",grid)
+	shared.bind_marks(editor,_material)
 	_sync_selection()
 	_marks.queue_redraw()
 
@@ -276,13 +278,7 @@ func _draw_marks() -> void:
 	overlay_items = {"brush":PackedVector2Array(),"selection":PackedVector2Array(),"line":PackedVector2Array(),"gradient":PackedVector2Array()}
 	_draw_objects()
 	_draw_markers()
-	var signature:=[_source,_world_center,zoom_value,size,editor.revision,editor.display.flags,editor.display.contour_step]
-	if signature!=_projection_state:
-		_projection_state=signature
-		display.clear()
 	display.flags=editor.display.flags
-	display.contour_step=editor.display.contour_step
-	display.draw(self,_marks)
 	editor.footprint.draw(self,_marks)
 	editor.edge_slope.draw(self,_marks)
 	editor.layer_stack.groups.draw(self,_marks)
