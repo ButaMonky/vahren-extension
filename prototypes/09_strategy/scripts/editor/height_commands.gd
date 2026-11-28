@@ -21,6 +21,7 @@ static func run(ed, action: String, value = null) -> void:
 		"save": ed._save_current()
 		"save_as": ed._ask_save_as()
 		"close", "close_all": ed.close_from_menu(action == "close_all")
+		"stroke_path": ed.path_tool.stroke_path()
 		"undo": ed.undo()
 		"redo": ed.redo()
 		"cut", "copy", "paste":
