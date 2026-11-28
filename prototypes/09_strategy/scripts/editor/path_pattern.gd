@@ -43,7 +43,7 @@ static func apply(base:Curve2D,line:Dictionary) -> Curve2D:
 	var count:=clampi(ceili(maxf(length*4,cycles*36)),2,65536)
 	var noise:=FastNoiseLite.new()
 	noise.seed=int(config.seed);noise.frequency=1
-	var profile:=preload("../common/curve01.gd").new()
+	var profile:=preload("repeat_curve.gd").new()
 	if config.has("curve"):profile.from_dict(config.curve)
 	var result:=Curve2D.new()
 	result.bake_interval=.25

@@ -98,7 +98,7 @@ func prepared(list:Array) -> Array:
 			p.input=Marshalls.base64_to_raw(row.bytes).to_float32_array()
 			p.input_size=Vector2i(row.dim[0],row.dim[1]);p.offset=Vector2i(row.loc[0],row.loc[1])
 		if op==18:
-			var shape=preload("../common/curve01.gd").new()
+			var shape=preload("repeat_curve.gd").new()
 			if p.has("curve"):shape.from_dict(p.curve)
 			var lut:=PackedFloat32Array();lut.resize(1025)
 			for i in lut.size():lut[i]=shape.sample(i/1024.0)

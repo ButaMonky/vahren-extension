@@ -111,7 +111,7 @@ func refresh() -> void:
 	var sea: float=ed._height_ui.sea_level()
 	var ink: PackedFloat32Array=noise.influence
 	var h: PackedFloat32Array=noise.heights
-	var linear:bool=chart.curve.nodes==PackedVector2Array([Vector2.ZERO,Vector2.ONE])
+	var linear:bool=chart.curve.handles.is_empty() and chart.curve.periods()==1.0 and chart.curve.nodes==PackedVector2Array([Vector2.ZERO,Vector2.ONE])
 	var lower:float=opts.get("low",-16)
 	var upper:float=opts.get("high",32)
 	if not ed.selection_mask.active:ink.fill(1.0)
