@@ -60,16 +60,16 @@ func _height_color(map, c: Vector2i, display: String) -> Color:
 # 傾き表示では既存の段差基準を超える境界を赤く描く。
 func _draw_steep_edges(map, bounds: Rect2i) -> void:
 	var segments := PackedVector2Array()
-	var limit: int = editor.data.rules.max_step
+
 	for y in range(bounds.position.y, bounds.end.y):
 		for x in range(bounds.position.x, bounds.end.x):
 			var c := Vector2i(x, y)
 			var h: int = map.h_at(c)
 			var corner: Vector2 = editor.to_screen(x + 1, y + 1, 0)
-			if x + 1 < map.width and absi(h - map.h_at(c + Vector2i.RIGHT)) > limit:
+			if x + 1 < map.width and map.looks_steep(c,c+Vector2i.RIGHT):
 				segments.append(editor.to_screen(x + 1, y, 0))
 				segments.append(corner)
-			if y + 1 < map.height and absi(h - map.h_at(c + Vector2i.DOWN)) > limit:
+			if y + 1 < map.height and map.looks_steep(c,c+Vector2i.DOWN):
 				segments.append(editor.to_screen(x, y + 1, 0))
 				segments.append(corner)
 	if not segments.is_empty():

@@ -186,6 +186,7 @@ public:
 	void add_unit_type_tag_apply(int type, int tag, const EffectApply &a) { if (type >= 0 && type < (int)types.size()) types[type].tag_applies.push_back({tag, a}); }
 	void apply_effect(int unit, int def, int stacks);   // 技などから1回だけかける
 	// ---- 動き方（2 以降を追加する。0 = 歩き・1 = 飛行は今まで通り） ----
+	void set_traversal(const std::vector<uint8_t> &borders, const std::vector<int> &up, const std::vector<int> &down);
 	void set_move_layer(int mt, int max_step, const std::vector<uint8_t> &walk, const std::vector<int> &cost, const std::vector<float> &speed);
 	void set_layer_cells(int mt, const std::vector<int> &cells, const std::vector<uint8_t> &walk, const std::vector<int> &cost, const std::vector<float> &speed);
 	void set_unit_type_move(int type, int mt) { if (type >= 0 && type < (int)types.size()) types[type].mt = mt; }
@@ -231,6 +232,8 @@ public:
 
 private:
 	int W = 0, H = 0;
+	std::vector<uint8_t> borders;
+	std::vector<int> step_limit, drop_limit;
 	std::vector<int> hts, move_cost;
 	std::vector<uint8_t> walk;
 	std::vector<uint32_t> terrain_fx;

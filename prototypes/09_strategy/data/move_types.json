@@ -1,5 +1,5 @@
 {
- "comment": "動き方の定義（D-01 の 3 章）。兵種の move に名前で書く。foot（歩き）と fly（飛行）は特別：foot は地形の重さそのまま、fly は地形も高さも無視。それ以外は作者が足せる（最大 6 個）。tags の中は地形の印ごとに enter（入れるか）・cost_mul（道を選ぶときの重さの倍率）・speed_mul（速さの倍率）。max_step は登れる段差（省略 = rules.json の max_step）",
+ "comment": "動き方の定義（D-01 の 3 章）。兵種の move に名前で書く。foot（歩き）と fly（飛行）は特別：foot は地形の重さそのまま、fly は地形と崖の指定を越えられる。それ以外は作者が足せる（最大 6 個）。tags の中は地形の印ごとに enter（入れるか）・cost_mul（道を選ぶときの重さの倍率）・speed_mul（速さの倍率）。max_step は上りの上限（省略時、歩行は rules.json の max_step、飛行は無制限）。max_drop は下りの上限（省略時は max_step と同じ）。指定した坂は歩行の高さ制限を解除し、指定した崖は歩行を止める。飛行も明示した上り・下りの上限に従う",
  "format": "vahren-move-types",
  "version": 1,
  "move_types": {

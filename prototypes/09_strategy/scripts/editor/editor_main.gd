@@ -100,6 +100,7 @@ var _record_bar: PanelContainer
 var _recording = null
 
 var _ui: Control
+var edge_slope:=preload("edge_slope_tool.gd").new()
 var footprint := preload("footprint_tool.gd").new()
 var selection_ui := preload("height_selection_ui.gd").new()
 var selection_outline := preload("selection_outline.gd").new()
@@ -226,6 +227,7 @@ class BrushOverlay extends Node2D:
 			e.draw_overlays(self)
 			e.draw_markers(self)
 		e.footprint.draw(e,self)
+		e.edge_slope.draw(e,self)
 		e._draw_symmetry_axes(self)
 		if e.selection_tool().selection_visible:
 			var mask: EditorSelectionMask = e.selection_mask
@@ -702,6 +704,7 @@ func _load_map(m: Dictionary, keep_mask := false) -> void:
 	_deferred_height_rect = Rect2i()
 	map = BattleMap.new()
 	map.setup(m, data["terrains"], data["rules"], data["objects"])
+	map.moves = data.get("move_types",{})
 	var dimensions := Vector2i(map.width, map.height)
 	if not keep_mask or selection_mask.dimensions != dimensions:
 		selection_mask = preload("selection_mask.gd").new(dimensions)
@@ -1986,6 +1989,9 @@ func _input(event: InputEvent) -> void:
 		return
 	if split_view.enabled and event is InputEventMouse:
 		split_view.activate_at(event.position)
+	if edge_slope.dragging and event is InputEventMouse and edge_slope.pointer(self,event):
+		get_viewport().set_input_as_handled()
+		return
 	if footprint.painting and event is InputEventMouse and footprint.pointer(self,event):
 		get_viewport().set_input_as_handled()
 		return
@@ -2186,6 +2192,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if mode == "height" and not selection.pasting and not _pick_symmetry_center and not _section._picking:
 			var cell := ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
+			if not paint_input.space and _height_ui.selected_id == "edge_slope" and edge_slope.pointer(self,mb):
+				get_viewport().set_input_as_handled()
+				return
 			if not paint_input.space and _height_ui.selected_id == "footprint" and footprint.pointer(self,mb):
 				get_viewport().set_input_as_handled()
 				return

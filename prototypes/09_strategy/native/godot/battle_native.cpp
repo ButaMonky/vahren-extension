@@ -48,6 +48,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_effects"), &BattleNative::get_effects);
 	ClassDB::bind_method(D_METHOD("get_unit_info"), &BattleNative::get_unit_info);
 	ClassDB::bind_method(D_METHOD("get_regions", "mt"), &BattleNative::get_regions, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("set_traversal","borders","up","down"), &BattleNative::set_traversal);
 	ClassDB::bind_method(D_METHOD("set_move_layer", "mt", "max_step", "walk", "cost", "speed"), &BattleNative::set_move_layer);
 	ClassDB::bind_method(D_METHOD("set_layer_cells", "mt", "cells", "walk", "cost", "speed"), &BattleNative::set_layer_cells);
 	ClassDB::bind_method(D_METHOD("set_unit_type_move", "type", "mt"), &BattleNative::set_unit_type_move);
@@ -484,6 +485,15 @@ PackedFloat32Array BattleNative::get_unit_mods(int unit) const {
 }
 
 // ---- 追加した動き方 ----
+void BattleNative::set_traversal(const PackedByteArray &flags, const PackedInt32Array &up, const PackedInt32Array &down) {
+	if (up.size() != down.size()) return;
+	std::vector<uint8_t> bytes(flags.size());
+	for (int i=0; i<flags.size(); ++i) bytes[i]=flags[i];
+	std::vector<int> rise(up.size()), drop(up.size());
+	for (int i=0; i<up.size(); ++i) { rise[i]=up[i]; drop[i]=down[i]; }
+	battle.set_traversal(bytes,rise,drop);
+}
+
 void BattleNative::set_move_layer(int mt, int max_step, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed) {
 	std::vector<uint8_t> w(walk.size());
 	std::vector<int> c(cost.size());

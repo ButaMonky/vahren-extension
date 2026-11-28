@@ -12,6 +12,9 @@ var terrain: Array[String] = []      # マスごとの地形ID
 var heights := PackedInt32Array()    # マスごとの高さ（0〜255）
 const Footprint := preload("res://scripts/map_footprint.gd")
 var void_cells := PackedByteArray()
+var borders:=preload("map_borders.gd").new()
+var visual_threshold:=6
+var moves: Dictionary={}
 var sea := 64
 var edge := PackedByteArray()        # マスごとの「岸の形」 0=自動（登れる差ならなだらか） 1=段差を残す
 var blocked := PackedByteArray()     # 通れないオブジェクトが置かれたマス = 1（歩きのユニットは入れない）
@@ -60,6 +63,9 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 	height = int(m["size"][1])
 	var n := width * height
 	sea=clampi(int(m.get("sea",64)),0,255)
+	visual_threshold=clampi(int(m.get("slope_threshold",6)),0,255)
+	borders.read(m.get("edges",{}),Vector2i(width,height))
+	_edges.clear()
 	void_cells=Footprint.decode(m.get("void",[]),n)
 	terrain.resize(n)
 	heights.resize(n)
@@ -274,15 +280,33 @@ func terrain_def(c: Vector2i) -> Dictionary:
 # マス a から隣のマス b へ進めるか。
 # 歩きは「水に入れない」「通れないオブジェクトのマスに入れない」「高さの差が max_step より大きい所（崖）は越えられない」。
 # 飛ぶユニットは地図の中ならどこでも通れる。
-func can_step(a: Vector2i, b: Vector2i, move: String) -> bool:
-	if not in_bounds(b):
-		return false
-	if move == "fly":
-		return true
+func movement_limits(move: String) -> Vector2i:
+	var definition: Dictionary=moves.get(move,{})
+	var up:=int(definition.get("max_step",-1))
+	if up<0 and move!="fly": up=int(rules.get("max_step",6))
+	var down:=int(definition.get("max_drop",-1))
+	return Vector2i(up,up if down<0 else down)
+
+func looks_steep(a: Vector2i,b: Vector2i) -> bool:
 	if is_void(a) or is_void(b): return false
-	if not _open(b):
-		return false
-	return absi(surface_at(idx(b)) - surface_at(idx(a))) <= int(rules["max_step"])
+	var value:=borders.get_value(a,b,width)
+	if value!=0: return value==2
+	var diff:=absi(h_at(a)-h_at(b))
+	return diff>0 and (edge[idx(a)]==1 or edge[idx(b)]==1 or diff>visual_threshold)
+
+func can_step(a: Vector2i, b: Vector2i, move: String) -> bool:
+	if not in_bounds(a) or not in_bounds(b): return false
+	if move!="fly":
+		if is_void(a) or is_void(b) or not _open(b): return false
+		var value:=borders.get_value(a,b,width)
+		if value!=0: return value==1
+		if a.x!=b.x and a.y!=b.y and (not borders.horizontal.is_empty() or not borders.vertical.is_empty()):
+			var c:=Vector2i(b.x,a.y)
+			var d:=Vector2i(a.x,b.y)
+			return can_step(a,c,move) and can_step(c,b,move) and can_step(a,d,move) and can_step(d,b,move)
+	var limits:=movement_limits(move)
+	var diff:=surface_at(idx(b))-surface_at(idx(a))
+	return (limits.x<0 or diff<=limits.x) and (limits.y<0 or -diff<=limits.y)
 
 
 # 流れ場を速く作るための下ごしらえ。マスごとに「そこへ入って来られる隣のマス」と
@@ -562,6 +586,9 @@ func to_dict(ground: Array = terrain, levels: PackedInt32Array = heights, edges:
 	if not gimmick_scripts.is_empty():
 		result["gimmick_scripts"] = gimmick_scripts.duplicate(true)
 	if sea!=64: result.sea=sea
+	var overrides:=borders.export_at(width,Vector2i(width,height))
+	if not overrides.is_empty(): result.edges=overrides
+	if visual_threshold!=6: result.slope_threshold=visual_threshold
 	Footprint.set_ranges(result,void_cells)
 	if not terrain_overrides.is_empty():
 		result["terrain_overrides"] = terrain_overrides.duplicate(true)

@@ -40,11 +40,14 @@ var _textures: Array = []            # テクスチャの番号 → ImageTexture
 var _chunk_tex := {}                 # [種類, 区画] → ImageTexture
 
 
+func _render_flags(i: int) -> int:
+	return _map.edge[i] | (0 if _map.void_cells.is_empty() else _map.void_cells[i]<<1) | (int(_map.borders.horizontal.get(i,0))<<2) | (int(_map.borders.vertical.get(i,0))<<4)
+
 func proj(cx: float, cy: float, h: float) -> Vector2:
 	return Vector2((cx - cy) * _hw, (cx + cy) * _hh - h * _px)
 
 
-func setup(p_map, p_ts: TilesetRes, climb: int) -> void:
+func setup(p_map, p_ts: TilesetRes, _climb: int) -> void:
 	_map = p_map
 	_ts = p_ts
 	_edge_painter = preload("res://scripts/terrain_edges.gd").new()
@@ -67,10 +70,11 @@ func setup(p_map, p_ts: TilesetRes, climb: int) -> void:
 			img.convert(Image.FORMAT_RGBA8)
 			tiles.append(img.get_data())
 	var flags: PackedByteArray = _map.edge
-	if not _map.void_cells.is_empty():
+	var borders: PackedByteArray = _map.borders.packed(flags.size())
+	if not _map.void_cells.is_empty() or not borders.is_empty():
 		flags = flags.duplicate()
-		for i in flags.size(): flags[i] |= _map.void_cells[i] << 1
-	native.setup(_map.width, _map.height, _ts.tile_w, _ts.tile_h, _px, climb, ring, _map.heights, layers, flags, liquid, tiles)
+		for i in flags.size(): flags[i]=_render_flags(i)
+	native.setup(_map.width, _map.height, _ts.tile_w, _ts.tile_h, _px, _map.visual_threshold, ring, _map.heights, layers, flags, liquid, tiles)
 	cliff_tex = ImageTexture.create_from_image(_ts.cliff_pattern)
 	# テクスチャを番号の順に並べて C++ に教える（0 = テクスチャなし）
 	var base: Dictionary = native.tex_base()
@@ -116,7 +120,7 @@ func update_cells(cells: Array) -> Rect2i:
 		idx.append(i)
 		hs.append(_map.heights[i])
 		ls.append(_ts.layer_of(_map.terrain[i]))
-		es.append(_map.edge[i] | (0 if _map.void_cells.is_empty() else _map.void_cells[i] << 1))
+		es.append(_render_flags(i))
 	var r2: Rect2i = native.update_cells(idx, hs, ls, es)
 	for k in native.take_dirty_chunks():
 		for kind in 3:
