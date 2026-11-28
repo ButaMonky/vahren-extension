@@ -115,7 +115,7 @@ static func path_hit(line:Dictionary,at:Vector2,project:Callable,handles:bool) -
 	for i in line.nodes.size():
 		var n:Array=line.nodes[i]
 		for part in ([0,2,4] if handles else [0]):
-			var p:=Model.point(n)+(Vector2(n[part],n[part+1]) if part else Vector2.ZERO)
+			var p:=Model.grip(line,i,part) if part else Model.point(n)
 			var d:=at.distance_to(project.call(p))
 			if d<best:result=Vector2i(i,part);best=d
 	return result

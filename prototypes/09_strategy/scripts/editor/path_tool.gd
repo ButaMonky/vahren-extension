@@ -1,5 +1,8 @@
 extends RefCounted
 const Model:=preload("path_model.gd")
+const Edit:=preload("path_editing.gd")
+var segment_index:=-1
+var last_brush:="brush"
 var ed
 var next_pattern:Dictionary={}
 var panel:=VBoxContainer.new()
@@ -31,10 +34,15 @@ func setup(editor,parent) -> void:
 	panel.add_child(name_box)
 	name_box.placeholder_text="パスの名前"
 	name_box.text_submitted.connect(func(v): if not active().is_empty(): var old:=paths().duplicate(true); active().name=v; finish(old))
-	rows.item_selected.connect(func(i): selected=i; line_index=0; refresh())
+	rows.select_mode=ItemList.SELECT_MULTI
+	rows.allow_rmb_select=true
+	rows.multi_selected.connect(func(i,on):
+		if on:selected=i;line_index=0;held=-1;name_box.text=active().name;ed._overlay.queue_redraw())
+	rows.item_clicked.connect(func(i,_pos,button):
+		if button==MOUSE_BUTTON_RIGHT:selected=i;popup_actions())
 	var row:=HFlowContainer.new()
 	panel.add_child(row)
-	for label in ["新規","複製","削除","表示","選択範囲に"]: row.add_child(ed._button(label,command.bind(label)))
+	for label in ["新規","複製","削除","表示","選択範囲に","つなぐ"]: row.add_child(ed._button(label,command.bind(label)))
 	panel.visibility_changed.connect(refresh)
 	refresh()
 
@@ -70,6 +78,7 @@ func finish(old: Array) -> void:
 
 func command(action: String) -> void:
 	if ed.doc_i<0: return
+	if action=="つなぐ":edit_action(action);return
 	var old:=paths().duplicate(true)
 	var path:=active()
 	if action=="新規" or action=="選択範囲をパスに":
@@ -144,6 +153,11 @@ func stroke_path() -> void:
 			tip.finish(ed)
 
 func controls(box: Container) -> void:
+	box.add_child(ed.make_label("このパスで…"))
+	var uses:=HFlowContainer.new();box.add_child(uses)
+	for title in Edit.USES:uses.add_child(ed._button(title,use_path.bind(title)))
+	var edits:=HFlowContainer.new();box.add_child(edits)
+	for title in Edit.OPERATIONS:edits.add_child(ed._button(title,edit_action.bind(title)))
 	preload("path_pattern.gd").controls(self,box)
 	var point_mode:=OptionButton.new()
 	point_mode.add_item("点の絶対高度");point_mode.add_item("点の相対高度")
@@ -164,6 +178,8 @@ func controls(box: Container) -> void:
 
 func pointer(event: InputEvent) -> bool:
 	if event is InputEventKey:
+		if event.pressed and not event.echo and event.keycode==KEY_DELETE:
+			edit_action("点を消す");return true
 		if event.pressed and event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
 			line_index=-1
 			return true
@@ -172,6 +188,12 @@ func pointer(event: InputEvent) -> bool:
 	var world:Vector2=ed.get_canvas_transform().affine_inverse()*event.position
 	var cell:Vector2i=ed.ground_cell_at(world)
 	var p:Vector2=preload("free_selection.gd")._ground_point(ed,event.position,cell) if ed.map.in_bounds(cell) else ed.to_map(world)
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
+		var l:=current_line()
+		if l.has("nodes"):
+			held=ed.tool_cursor.path_hit(l,event.position,ed.screen_at_ground,false).x
+			segment_index=Edit.segment(l,p)
+		popup_actions();return true
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		if not event.pressed:
 			if drag!="": finish(before)
@@ -189,11 +211,21 @@ func pointer(event: InputEvent) -> bool:
 		var line:Dictionary=path.lines[line_index]
 		var cursor=ed.tool_cursor
 		var hit:Vector2i=cursor.path_hit(line,event.position,ed.screen_at_ground,tool_mode==1 or event.ctrl_pressed)
+		if event.ctrl_pressed and not event.shift_pressed and held in [0,line.nodes.size()-1] and held>=0:
+			for pi in paths().size():
+				if not paths()[pi].visible:continue
+				for li in paths()[pi].lines.size():
+					if pi==selected and li==line_index:continue
+					var other:Dictionary=paths()[pi].lines[li]
+					var end:Vector2i=cursor.path_hit(other,event.position,ed.screen_at_ground,false)
+					if end.x>=0 and end.x in [0,other.nodes.size()-1] and Edit.join(self,selected,line_index,held,pi,li,end.x):
+						finish(before);return true
 		held=hit.x;axis_handle=hit.y
+		segment_index=Edit.segment(line,p) if line.nodes.size()>1 and cursor.on_line(line,event.position,ed.screen_at_ground) else -1
 		if held>=0:ed.precision.edit_side=axis_handle
 		last=p
 		if event.alt_pressed or tool_mode==2: drag="path"
-		elif event.ctrl_pressed and event.shift_pressed and held>=0: line.nodes.remove_at(held); finish(before)
+		elif event.ctrl_pressed and event.shift_pressed:edit_action("点を消す" if held>=0 else "線を消す")
 		elif event.ctrl_pressed and held==0 and line.nodes.size()>=3: line.closed=true; finish(before)
 		elif held>=0: drag="node" if axis_handle==0 else "handle"
 		elif event.ctrl_pressed or tool_mode==1 or cursor.on_line(line,event.position,ed.screen_at_ground): Model.split(line,p); finish(before)
@@ -216,9 +248,10 @@ func pointer(event: InputEvent) -> bool:
 			else:
 				var delta:=p-Model.point(n)
 				n[axis_handle]=delta.x; n[axis_handle+1]=delta.y
-				if event.shift_pressed or drag=="new":
+				if event.shift_pressed or drag=="new" or n.size()>6 and n[6] in ["なめらか","左右対称"]:
 					var other:=6-axis_handle
-					n[other]=-delta.x; n[other+1]=-delta.y
+					var paired:Vector2=-delta.normalized()*Vector2(n[other],n[other+1]).length() if n.size()>6 and n[6]=="なめらか" else -delta
+					n[other]=paired.x;n[other+1]=paired.y
 		last=p
 		ed._overlay.queue_redraw()
 		return true
@@ -234,11 +267,87 @@ func draw(node: Node2D, projection=null) -> void:
 			for p in Model.curve(line).get_baked_points(): pts.append(canvas._g(p.x,p.y))
 			if pts.size()>1: node.draw_polyline(pts,Color("#60d2e3"),1.5/canvas.camera.zoom.x,true)
 			if ed._height_ui.selected_id=="path" and path==active():
-				for n in line.nodes:
+				for i in line.nodes.size():
+					var n:Array=line.nodes[i]
 					var p:=Model.point(n)
 					var center:Vector2=canvas._g(p.x,p.y)
 					node.draw_circle(center,3/canvas.camera.zoom.x,Color.WHITE)
 					for k in [2,4]:
-						var end:Vector2=canvas._g(p.x+n[k],p.y+n[k+1])
+						var grip:=Model.grip(line,i,k)
+						var end:Vector2=canvas._g(grip.x,grip.y)
 						node.draw_line(center,end,Color.LIGHT_BLUE,1)
 						node.draw_circle(end,2/canvas.camera.zoom.x,Color.LIGHT_BLUE)
+
+func edit_action(title:String) -> void:
+	if active().is_empty():return
+	if title in ["複製","削除"]:command(title);return
+	if title=="ふつうのパスにする":freeze_pattern();return
+	if title=="名前を変更":
+		var dialog:=ConfirmationDialog.new();dialog.title=title
+		var field:=LineEdit.new();field.text=active().name;dialog.add_child(field)
+		dialog.confirmed.connect(func():
+			var old:=paths().duplicate(true);active().name=field.text;finish(old);dialog.queue_free())
+		dialog.canceled.connect(dialog.queue_free);ed.add_child(dialog);dialog.popup_centered();field.grab_focus();return
+	var l:=current_line()
+	if not l.has("nodes"):return
+	var old:=paths().duplicate(true)
+	match title:
+		"つなぐ":
+			var chosen:=rows.get_selected_items()
+			if chosen.size()==2:Edit.nearest_join(self,chosen[0],chosen[1])
+			elif not Edit.nearest_join(self,selected,selected):ed._message("一覧で2本をCtrl＋クリックして選びます")
+		"閉じる・開く":
+			if l.nodes.size()>1:l.closed=not l.closed
+		"向きを逆に":Edit.reverse(l);held=l.nodes.size()-1-held if held>=0 else -1
+		"線を消す":Edit.cut(active(),line_index,segment_index if segment_index>=0 else held,false)
+		"点で分ける":Edit.cut(active(),line_index,held,true)
+		"点を消す":
+			if held>=0 and held<l.nodes.size():
+				l.nodes.remove_at(held);held=-1
+				if l.nodes.is_empty():active().lines.remove_at(line_index);line_index=0
+				elif l.nodes.size()<3:l.closed=false
+		"なめらか","角","左右対称":
+			if held>=0 and held<l.nodes.size():
+				var n:Array=l.nodes[held]
+				if n.size()==6:n.append(title)
+				else:n[6]=title
+				if title!="角":
+					var a:=Model.grip(l,held,2)-Model.point(n);var b:=Model.grip(l,held,4)-Model.point(n)
+					var direction:Vector2=b.normalized() if b.length()>0 else -a.normalized()
+					if direction==Vector2.ZERO and l.nodes.size()>1:direction=(Model.point(l.nodes[mini(held+1,l.nodes.size()-1)])-Model.point(l.nodes[maxi(held-1,0)])).normalized()
+					b=direction*maxf(1,b.length());a=-direction*(b.length() if title=="左右対称" else maxf(1,a.length()))
+					n[2]=a.x;n[3]=a.y;n[4]=b.x;n[5]=b.y
+	finish(old)
+
+func popup_actions() -> void:
+	var menu:=PopupMenu.new();ed.add_child(menu)
+	for title in Edit.USES:menu.add_item(title)
+	menu.add_separator()
+	for title in Edit.OPERATIONS:menu.add_item(title)
+	menu.index_pressed.connect(func(i):
+		var title:=menu.get_item_text(i)
+		if title in Edit.USES:use_path(title)
+		else:edit_action(title))
+	menu.popup_hide.connect(menu.queue_free);menu.position=DisplayServer.mouse_get_position();menu.popup()
+
+func use_path(title:String) -> void:
+	if active().is_empty() or active().lines.is_empty():
+		ed._message("地図に点を置いてパスを作るか、一覧でパスを選びます");return
+	if title in ["高さを決める","彫る/盛る"]:
+		preload("path_carve.gd").show_for(ed,title=="高さを決める");return
+	var dialog:=ConfirmationDialog.new();dialog.title=title
+	dialog.dialog_text="「%s」を選択範囲にします"%active().name if title=="選択範囲にする" else "「%s」を選んだ筆でなぞります"%active().name
+	var picker:=OptionButton.new()
+	if title=="なぞって描く":
+		for id in ["brush","pencil","ink","airbrush","eraser"]+ed.more_paint.IDS:
+			picker.add_item(ed._height_ui.Catalog.NAMES[id]);picker.set_item_metadata(picker.item_count-1,id)
+			if id==last_brush:picker.select(picker.item_count-1)
+		dialog.add_child(picker)
+	else:picker.free()
+	dialog.confirmed.connect(func():
+		if title=="選択範囲にする":command("選択範囲に")
+		else:
+			var original:String=ed._height_ui.selected_id
+			ed._height_ui.select_tool(picker.get_item_metadata(picker.selected));stroke_path();ed._height_ui.select_tool(original)
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free);ed.add_child(dialog);dialog.popup_centered()
