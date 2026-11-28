@@ -64,11 +64,9 @@ func resolve(ed,id:String) -> String:
 	if section.is_visible_in_tree() and section.line_mode=="line":
 		for c:Vector2i in [section.line_a,section.line_b]:
 			if ed.map.in_bounds(c) and pos.distance_to(project.call(Vector2(c)+Vector2.ONE*.5))<=8:return "section-hand"
-	if ed.guides.shown and id=="move" and ed.guides.bounds().has_point(pos):
-		for g in ed.guides.items():
-			var axis:=int(g[0])
-			if absf(ed.guides.screen(Vector2.ONE*float(g[1]))[axis]-pos[axis])<=ed.guides.SNAP_PX:
-				return "guide-horizontal" if axis==0 else "guide-vertical"
+	if id=="move":
+		var guide:int=ed.guides.hit_guide(pos)
+		if guide>=0:return "guide-horizontal" if int(ed.guides.items()[guide][0])==0 else "guide-vertical"
 	if not ed.map.in_bounds(cell):return "move-forbid" if id=="move" else "arrow"
 	if id=="path":
 		var path=ed.path_tool
@@ -102,7 +100,10 @@ func resolve(ed,id:String) -> String:
 				if pos.distance_to(project.call(tr.quad[i].lerp(tr.quad[(i+1)%4],.5)))<15:return "transform-shear"
 			return "transform-move" if Geometry2D.is_point_in_polygon(Vector2(cell)+Vector2.ONE*.5,tr.quad) else "transform-rotate"
 		return "transform-"+str({"unified":"scale","rotate":"rotate","scale":"scale","shear":"shear","flip":"scale","perspective":"perspective","transform3d":"rotate","handles":"pin"}[id])
-	if id=="edge_slope":return "edge-edge"
+	if id=="edge_slope":return "paint-brush" if ed.edge_slope.method==1 else "edge-edge"
+	if id in ["footprint","mask","fix"]:return "paint-brush"
+	if id in ["ramp","terrace","ruler","shape"]:return "paint-line"
+	if id=="scissors":return "select-replace"
 	if id=="pick":return "paint-dropper"
 	if id in ed.paint_input.TARGET_TOOLS or id in ed.more_paint.IDS or id=="eraser":
 		if ed.layer_stack.layers[ed.layer_stack.selected].lock_content:return "paint-forbid"

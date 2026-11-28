@@ -333,6 +333,13 @@ func input(e:InputEvent) -> bool:
 		edit("x" if axis==0 else "y",list[index][axis]+amount*(-1 if e.keycode in [KEY_LEFT,KEY_UP] else 1));return true
 	if not e is InputEventMouse:return false
 	pointer=e.position
+	if iso_guide>=0 and e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT and not e.pressed:
+		var next:Array=ed.guides.items().duplicate(true)
+		ed.docs[ed.doc_i].guides=guide_start
+		ed.guides.edit(next)
+		iso_guide=-1
+		ed.guides.queue_redraw()
+		return true
 	var inside:bool=ed._map_space.get_global_rect().has_point(pointer) and not (ed.minimap.is_visible_in_tree() and ed.minimap.get_global_rect().has_point(pointer))
 	if not inside:
 		tip.hide()
@@ -351,16 +358,18 @@ func input(e:InputEvent) -> bool:
 	if target=="guides" and (ed.split_view.kind_at(pointer)=="iso" or not ed.split_view.enabled and ed.view_mode=="iso"):
 		if e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT:
 			if e.pressed:
-				for j in ed.guides.items().size():
-					var g:Array=ed.guides.items()[j]
-					if absf(p[int(g[0])]-float(g[1]))*ed.TOP_CELL*ed.camera.zoom.x<7:
-						index=j;iso_guide=j;guide_start=ed.guides.items().duplicate(true);raw_previous=p;filtered=p;return true
-			elif iso_guide>=0:
-				var next:Array=ed.guides.items().duplicate(true)
-				ed.docs[ed.doc_i].guides=guide_start;ed.guides.edit(next);iso_guide=-1;return true
+				var picked:int=ed.guides.hit_guide(pointer)
+				if picked>=0:
+					ed.split_view.activate_at(pointer)
+					index=picked;iso_guide=picked;guide_start=ed.guides.items().duplicate(true)
+					raw_previous=p;filtered=p
+					var g:Array=guide_start[picked]
+					filtered[int(g[0])]=g[1]
+					return true
 		elif e is InputEventMouseMotion and iso_guide>=0:
 			filtered+=(p-raw_previous)*(.1 if fine or e.shift_pressed else 1.);raw_previous=p
 			var g:Array=ed.guides.items()[iso_guide];g[1]=snap(filtered,p,[],[],.3,bypass or e.ctrl_pressed)[int(g[0])]
+			ed.guides.queue_redraw()
 			later();return true
 	if e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT and e.pressed:
 		anchor=p;raw_previous=p;filtered=p;dragging=true

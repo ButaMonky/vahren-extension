@@ -14,6 +14,7 @@ float mask_weight(ivec2 cell){
 }
 
 uniform bool iso;
+uniform bool show_void = true;
 uniform bool compact=false;
 uniform ivec2 first_cell;
 uniform int visible_columns = 1;
@@ -54,10 +55,15 @@ vec3 surface_color(ivec2 cell, float h) {
 	return texelFetch(terrain, cell, 0).rgb * clamp(1.0 + .025 * (dx + dy), .6, 1.4);
 }
 
+// 空白では地形の高さを残しても、描く面だけを高さ 0 に置く。
+float surface_height(ivec2 cell) {
+	return texelFetch(terrain,cell,0).a < .5 ? 0.0 : height_at(cell);
+}
+
 void vertex() {
 	ivec2 cell = first_cell + ivec2(INSTANCE_ID % visible_columns, INSTANCE_ID / visible_columns);
 	if (compact) cell=ivec2(round(INSTANCE_CUSTOM.xy));
-	float h = height_at(cell);
+	float h = surface_height(cell);
 	vec2 corner = vec2(cell) + VERTEX*vec2(compact ? INSTANCE_CUSTOM.z : 1.0,1.0);
 	tile_cell = cell;
 	face_light = 1.0;
@@ -66,7 +72,7 @@ void vertex() {
 		// UV.x は面（0 天面、1 右、2 手前）、UV.y は崖の下端。
 		if (UV.x > .5) {
 			ivec2 adjacent = cell + (UV.x < 1.5 ? ivec2(1,0) : ivec2(0,1));
-			float base = any(greaterThanEqual(adjacent, dimensions)) ? 0.0 : height_at(adjacent);
+			float base = any(greaterThanEqual(adjacent, dimensions)) ? 0.0 : surface_height(adjacent);
 			h = mix(h, min(base, h), UV.y);
 			face_light = UV.x < 1.5 ? .72 : .60;
 		}
@@ -102,5 +108,10 @@ void fragment() {
 		}
 	}
 	if (quick_mask) color=mix(color,vec3(1.,0.,0.),.4*(1.-mask_weight(cell)));
-	COLOR = vec4(color,1.0);
+	if (texelFetch(terrain,source,0).a < .5) {
+		float alpha = show_void ? .08 * float(1 + (source.x + source.y) % 2) : 0.0;
+		COLOR = vec4(vec3(.6),alpha);
+	} else {
+		COLOR = vec4(color,1.0);
+	}
 }

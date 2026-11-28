@@ -27,13 +27,41 @@ func choice(caption: String,labels: Array,key: String,initial: int) -> OptionBut
 var easy
 var advanced:=CheckButton.new()
 
+# 親の表示領域に合わせ、開いた後もウィンドウの大きさを変更できるようにする。
+func setup(editor,kind:String,options:Dictionary,immediate:bool) -> void:
+	super.setup(editor,kind,options,immediate)
+	if not immediate:
+		unresizable=false
+		fit_dialog()
+		ed.get_window().size_changed.connect(fit_dialog)
+
+# レイヤー作成画面は中身に応じて希望寸法を切り替える。
+func preferred_size() -> Vector2i:
+	return Vector2i(1140,850)
+
+# 埋め込みの子窓は親の描画座標を、独立した子窓は親の実寸を使う。
+func fit_dialog() -> void:
+	if not visible:return
+	var owner_window:Window=ed.get_window()
+	var available:=owner_window.size.min(Vector2i(owner_window.get_visible_rect().size))
+	if not is_embedded():available=available.min(DisplayServer.screen_get_usable_rect(owner_window.current_screen).size)
+	var fitted:=preferred_size().min((available-Vector2i(40,72)).max(Vector2i(1,1)))
+	popup_centered(fitted)
+
 func build() -> void:
 	var outer:=panel
 	outer.remove_child(chart)
 	advanced.text="くわしく";advanced.tooltip_text="オフ：かんたん　オン：部品を積む"
 	var modes:=HBoxContainer.new();outer.add_child(modes);modes.add_child(ed.make_label("かんたん"));modes.add_child(advanced)
-	var scroll:=ScrollContainer.new();scroll.custom_minimum_size=Vector2(600,440);outer.add_child(scroll)
-	var body:=VBoxContainer.new();body.size_flags_horizontal=Control.SIZE_EXPAND_FILL;scroll.add_child(body)
+	var body:=VBoxContainer.new()
+	body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if opts.get("creating",false):
+		outer.add_child(body)
+	else:
+		var scroll:=ScrollContainer.new()
+		scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+		scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+		outer.add_child(scroll);scroll.add_child(body)
 	easy=preload("noise_easy.gd").new();body.add_child(easy)
 	var detail:=VBoxContainer.new();body.add_child(detail);detail.hide()
 	panel=detail

@@ -253,8 +253,16 @@ func apply(cells: Array[Vector2i]) -> void:
 				editor.set_cell(c, "", HeightShapes.snap(next[sources[c]], snap_step), -1)
 		6:
 			var next := HeightShapes.relax(cells, int(editor.data["rules"]["max_step"]), editor.map.h_at, editor.map.in_bounds)
+			var tip:Dictionary=editor._height_ui.paint_options() if editor.mode=="height" and shape==0 and editor._height_ui.selected_id=="fix" else {}
 			for c in next:
-				editor.set_cell(c, "", next[c], -1)
+				var target:int=next[c]
+				if not tip.is_empty():
+					var w:float=editor.brush_tools.weight(tip,c,editor._cell_tip_center)
+					if editor.symmetry_mode!="none":
+						for mirror:Vector2i in editor.symmetry_targets(c):
+							w=maxf(w,editor.brush_tools.weight(tip,mirror,editor._cell_tip_center))
+					target=roundi(lerpf(editor.map.h_at(c),target,w))
+				editor.set_cell(c,"",target,-1)
 
 
 # なめらかにした高さ（小数）。k はどれだけ平均に近づけるか

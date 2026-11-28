@@ -4,6 +4,7 @@ extends MultiMeshInstance2D
 const DETAIL_ZOOM := 0.5
 var source
 var terrain_image: Image
+# 斜めの縮小表示で平らな部分をまとめる高さ。空白は地面のない高さ 0 とする。
 var height_bytes := PackedByteArray()
 var height_image: Image
 var terrain_texture: ImageTexture
@@ -85,7 +86,9 @@ func _build(ed) -> void:
 
 func _write_terrain(c: Vector2i) -> void:
 	var i: int = c.y*source.width+c.x
-	terrain_image.set_pixelv(c,Color.TRANSPARENT if source.is_void(c) else palette.get(source.terrain[i],Color.GRAY))
+	var hole: bool = source.is_void(c)
+	terrain_image.set_pixelv(c,Color.TRANSPARENT if hole else palette.get(source.terrain[i],Color.GRAY))
+	height_bytes[i] = 0 if hole else source.heights[i]
 
 # 等倍へ戻ると従来の詳しい地形描画を再開する。
 func sync(ed) -> void:
@@ -120,6 +123,13 @@ func sync(ed) -> void:
 		ed.top_view.visible = ed.view_mode == "top"
 	visible = show_small
 
+# 空白の変更では地形画像の透明度だけを更新し、高さとその分割画像をそのまま使う。
+func update_footprint(cells: Array[Vector2i]) -> void:
+	for cell in cells: _write_terrain(cell)
+	terrain_texture.update(terrain_image)
+	last_update_cells = cells.size()
+	update_count += 1
+
 func update_cells(cells: Array[Vector2i], terrain_changed: bool) -> void:
 	var heights: PackedInt32Array = source.heights
 	var width: int = source.width
@@ -127,7 +137,7 @@ func update_cells(cells: Array[Vector2i], terrain_changed: bool) -> void:
 	for cell in cells:
 		dirty=dirty.expand(cell).merge(Rect2i(cell,Vector2i.ONE))
 		var i := cell.y*width+cell.x
-		height_bytes[i] = heights[i]
+		height_bytes[i] = 0 if source.is_void(cell) else heights[i]
 		height_image.set_pixelv(cell,Color8(heights[i],0,0))
 	if terrain_changed:
 		for cell in cells: _write_terrain(cell)
@@ -142,10 +152,12 @@ func update_height_patch(rect: Rect2i, bytes: PackedByteArray, changed_count: in
 	var patch := Image.create_from_data(rect.size.x,rect.size.y,false,Image.FORMAT_R8,bytes)
 	height_image.blit_rect(patch,Rect2i(Vector2i.ZERO,rect.size),rect.position)
 	upload_tiles(rect)
-	if rect.get_area()<=256:
+	if rect.get_area() <= 256 or not source.void_cells.is_empty():
 		for y in rect.size.y:
-			for x in rect.size.x:height_bytes[(rect.position.y+y)*source.width+rect.position.x+x]=bytes[y*rect.size.x+x]
-	else:height_bytes=height_image.get_data()
+			for x in rect.size.x:
+				var cell := rect.position + Vector2i(x,y)
+				height_bytes[cell.y*source.width+cell.x] = 0 if source.is_void(cell) else bytes[y*rect.size.x+x]
+	else: height_bytes = height_image.get_data()
 	last_update_cells = changed_count
 	update_count += 1
 

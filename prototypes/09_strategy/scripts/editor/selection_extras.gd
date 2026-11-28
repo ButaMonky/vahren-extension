@@ -21,6 +21,9 @@ func setup(editor,tabs) -> void:
 	ed=editor
 	panel.name="チャンネル"
 	tabs.add_child(panel)
+	var help: Label = ed.make_note("いまの選択範囲に名前を付けて保存できます。保存した範囲は、あとから呼び出したり、今の選択に足したり引いたりできます。")
+	help.custom_minimum_size.x = 0
+	panel.add_child(help)
 	panel.add_child(list)
 	list.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	panel.add_child(name_field)

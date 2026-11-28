@@ -39,6 +39,7 @@ var _preview_bounds := Rect2i()
 var absolute_height:=false
 var absolute_target:=64
 var _preview_symmetry := []
+var _pane_previews:Dictionary={}
 var _preview_mesh: ArrayMesh
 
 
@@ -282,6 +283,7 @@ func deactivate() -> void:
 	_start = UNSET
 	_preview_end = UNSET
 	_preview_mesh = null
+	_pane_previews.clear()
 
 
 # 下の帯に、今の形と地図に加える高さを示す。
@@ -315,7 +317,18 @@ func draw_preview(node: Node2D) -> void:
 
 
 # 確定と同じ高さ・刻み・守りを使い、地面に沿う四角をまとめて一枚の下書きにする。
-func _make_preview(end: Vector2i, bounds: Rect2i) -> ArrayMesh:
+func draw_projected_preview(node:Node2D,pane) -> void:
+	var end:Vector2i=editor._hover
+	if not _can_draw(end):return
+	var key:=[end,pane._area,pane.map_center,pane.zoom_value,pane.size,editor.revision,editor.symmetry_mode,editor.symmetry_center,kind,radius,height,absolute_target,absolute_height,mode]
+	var cached:Array=_pane_previews.get(pane.projection,[])
+	if cached.is_empty() or cached[0]!=key:
+		cached=[key,_make_preview(end,pane._area,pane)]
+		_pane_previews[pane.projection]=cached
+	if cached[1]!=null:node.draw_mesh(cached[1],null,Transform2D.IDENTITY,Color(0.55,0.86,1.0,0.35))
+
+func _make_preview(end: Vector2i, bounds: Rect2i,surface=null) -> ArrayMesh:
+	if surface==null:surface=editor
 	var plan := _height_plan(end, bounds)
 	var step: int = editor.tools[1].snap_step
 	var vertices := PackedVector2Array()
@@ -325,12 +338,12 @@ func _make_preview(end: Vector2i, bounds: Rect2i) -> ArrayMesh:
 			continue
 		if HeightShapes.snap(plan[cell], step) == editor.map.h_at(cell):
 			continue
-		var hs: PackedFloat32Array = editor.corners(cell)
+		var hs: PackedFloat32Array = surface.corners(cell)
 		var first := vertices.size()
-		vertices.append(editor.to_screen(cell.x, cell.y, hs[0]))
-		vertices.append(editor.to_screen(cell.x + 1, cell.y, hs[1]))
-		vertices.append(editor.to_screen(cell.x + 1, cell.y + 1, hs[2]))
-		vertices.append(editor.to_screen(cell.x, cell.y + 1, hs[3]))
+		vertices.append(surface.to_screen(cell.x, cell.y, hs[0]))
+		vertices.append(surface.to_screen(cell.x + 1, cell.y, hs[1]))
+		vertices.append(surface.to_screen(cell.x + 1, cell.y + 1, hs[2]))
+		vertices.append(surface.to_screen(cell.x, cell.y + 1, hs[3]))
 		indices.append_array([first, first + 1, first + 2, first, first + 2, first + 3])
 	if vertices.is_empty():
 		return null

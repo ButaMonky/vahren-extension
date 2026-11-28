@@ -107,6 +107,7 @@ var _recording = null
 var _ui: Control
 var precision:=preload("precision.gd").new()
 var tool_cursor:=preload("editor_cursors.gd").new()
+var brush_tools:=preload("brush_tools.gd").new()
 var edge_slope:=preload("edge_slope_tool.gd").new()
 var footprint := preload("footprint_tool.gd").new()
 var selection_ui := preload("height_selection_ui.gd").new()
@@ -283,6 +284,8 @@ class BrushOverlay extends Node2D:
 			if e.mode == "height": e.selection_ui.draw_handles(self, e)
 		if e.mode == "height":
 			if e._height_ui.selected_id in e.transform_tools.IDS: e.transform_tools.draw(self,e)
+			if e.brush_tools.enabled(e):e.brush_tools.draw(e,self)
+			else:e.brush_tools.target(e,self)
 			e.paint_input.draw_guide(self, e)
 			e.paint_input.extra.draw_preview(self,e)
 			if e._height_ui.selected_id in ["fill","gradient"]: return
@@ -292,16 +295,12 @@ class BrushOverlay extends Node2D:
 		if e.selection_tool().pasting:
 			e.selection_tool().draw_paste_preview(self)
 			return
-		var edge_brush:bool=e.mode=="height" and e._height_ui.selected_id=="edge_slope" and e.edge_slope.method==1
-		var height_stamp: bool = edge_brush or e.mode == "height" and e._height_ui.selected_id in e.paint_input.TARGET_TOOLS
-		if e.mode == "height" and e._height_ui.gimp_selection_active: return
-		if not height_stamp:
-			if e._height_ui.is_preview(): return
-			e.tools[e.tool_i].draw_preview(self)
-			if not e.tools[e.tool_i].uses_brush() or e.tools[e.tool_i].uses_shape(): return
-		if e._hover.x < 0: return
-		if (edge_brush or height_stamp and e._height_ui.selected_id in e.paint_input.NATIVE_TOOLS) and e.paint_input.stroke.draw_shaped_outline(e,self): return
-		var symmetric: bool = height_stamp or e._uses_symmetry()
+		if e.brush_tools.enabled(e):return
+		if e.mode=="height" and e._height_ui.gimp_selection_active:return
+		if e._height_ui.is_preview():return
+		e.tools[e.tool_i].draw_preview(self)
+		if not e.tools[e.tool_i].uses_brush() or e.tools[e.tool_i].uses_shape() or e._hover.x<0:return
+		var symmetric:bool=e._uses_symmetry()
 		if e.brush_diameter > 17 or e.camera.zoom.x < 1.0:
 			var mode: String = e.symmetry_mode if symmetric else "none"
 			var key := [e._hover, e.brush_diameter, e.view_mode, e.camera.zoom.x, e.revision, mode, e.symmetry_center]
@@ -1243,17 +1242,18 @@ func _uses_symmetry() -> bool:
 
 
 # 格子上の中心軸を、斜面にも沿う点線で描く。
-func _draw_symmetry_axes(node: Node2D) -> void:
+func _draw_symmetry_axes(node: Node2D, surface=null) -> void:
 	if symmetry_mode == "none": return
+	if surface==null:surface=self
 	var center := symmetry_center + Vector2(0.5, 0.5)
 	var ink := Color(1, 0.62, 0.93, 0.95)
 	var unit := 1.0 / node.get_global_transform_with_canvas().get_scale().x
 	for vertical: bool in [true, false]:
 		if vertical and symmetry_mode == "up_down": continue
 		if not vertical and symmetry_mode == "left_right": continue
-		var previous := _g(center.x, 0) if vertical else _g(0, center.y)
+		var previous:Vector2 = surface._g(center.x, 0) if vertical else surface._g(0, center.y)
 		for i in range(1, (map.height if vertical else map.width) + 1):
-			var point := _g(center.x, i) if vertical else _g(i, center.y)
+			var point:Vector2 = surface._g(center.x, i) if vertical else surface._g(i, center.y)
 			if previous != point:
 				node.draw_dashed_line(previous, point, ink, 2 * unit, 4 * unit)
 			previous = point
@@ -1337,6 +1337,9 @@ func paste_at(cell: Vector2i, options: Dictionary) -> int:
 	return selection_tool().paste_at(cell, options)
 
 
+func _captures_endpoint() -> bool:
+	return _painting and mode=="height" and _height_ui.selected_id in ["ramp","terrace","shape"]
+
 func _begin_stroke() -> void:
 	var selection = selection_tool()
 	if selection.pasting:
@@ -1350,17 +1353,31 @@ func _begin_stroke() -> void:
 	_painting = true
 	_repeat_t = 0.0
 	_last_brush_center = Vector2i(-1, -1)
+	_cell_tip_first=true
 	tools[tool_i].begin_stroke(_hover)
 	_apply_tool()
 
 
+var _cell_tip_path:=preload("cell_brush_stroke.gd").new()
+var _cell_tip_first:=true
+var _cell_tip_center:=Vector2i.ZERO
+
 func _apply_tool() -> void:
 	if tools[tool_i].uses_shape():
 		return
-	var cells := brush_cells(_hover)
-	if cells.is_empty():
-		return
-	tools[tool_i].apply(cells)
+	if brush_tools.enabled(self) and _height_ui.selected_id in ["mask","fix"]:
+		var centers:Array[Vector2i]=[]
+		if _cell_tip_first:
+			_cell_tip_first=false
+			_cell_tip_path.begin(self,_hover)
+			centers.append(_hover)
+		else:
+			centers=_cell_tip_path.advance(_hover)
+		for center in centers:
+			_cell_tip_center=center
+			tools[tool_i].apply(brush_tools.stamp_cells(self,center))
+	else:
+		tools[tool_i].apply(brush_cells(_hover))
 	_last_brush_center = _hover
 	_last_brush_diameter = brush_diameter
 	_flush()
@@ -1736,9 +1753,10 @@ func _g(x: float, y: float) -> Vector2:
 
 
 # 地面に沿って四角を描く（辺をマスごとに区切って、斜面でも浮かないように）
-func draw_ground_rect(node: Node2D, r: Rect2i, line: Color, fill: Color) -> void:
+func draw_ground_rect(node: Node2D, r: Rect2i, line: Color, fill: Color, surface=null) -> void:
 	if not r.has_area(): return
-	if view_mode == "top":
+	if surface==null:surface=self
+	if surface==self and view_mode == "top":
 		var screen := Rect2(Vector2(r.position)*TOP_CELL,Vector2(r.size)*TOP_CELL)
 		if fill.a > 0: node.draw_rect(screen,fill)
 		node.draw_rect(screen,line,false,1.5)
@@ -1749,22 +1767,22 @@ func draw_ground_rect(node: Node2D, r: Rect2i, line: Color, fill: Color) -> void
 	var x1 := float(r.end.x)
 	var y1 := float(r.end.y)
 	for i in r.size.x + 1:
-		pts.append(_g(x0 + i, y0))
+		pts.append(surface._g(x0 + i, y0))
 	for i in range(1, r.size.y + 1):
-		pts.append(_g(x1, y0 + i))
+		pts.append(surface._g(x1, y0 + i))
 	for i in range(1, r.size.x + 1):
-		pts.append(_g(x1 - i, y1))
+		pts.append(surface._g(x1 - i, y1))
 	for i in range(1, r.size.y + 1):
-		pts.append(_g(x0, y1 - i))
+		pts.append(surface._g(x0, y1 - i))
 	if fill.a > 0.0 and pts.size() >= 3:
 		if not Geometry2D.triangulate_polygon(pts).is_empty():
 			node.draw_colored_polygon(pts,fill)
 		else:
-			var visible:=r.intersection(display._bounds(self))
+			var visible:=r.intersection(display._bounds(self) if surface==self else surface._area)
 			for y in range(visible.position.y,visible.end.y):
 				for x in range(visible.position.x,visible.end.x):
-					var h:=corners(Vector2i(x,y))
-					var tile:=PackedVector2Array([to_screen(x,y,h[0]),to_screen(x+1,y,h[1]),to_screen(x+1,y+1,h[2]),to_screen(x,y+1,h[3])])
+					var h:PackedFloat32Array=surface.corners(Vector2i(x,y))
+					var tile:=PackedVector2Array([surface.to_screen(x,y,h[0]),surface.to_screen(x+1,y,h[1]),surface.to_screen(x+1,y+1,h[2]),surface.to_screen(x,y+1,h[3])])
 					node.draw_primitive(tile,PackedColorArray([fill]),PackedVector2Array())
 	pts.append(pts[0])
 	node.draw_polyline(pts, line, 1.5)
@@ -1965,7 +1983,8 @@ func _process(delta: float) -> void:
 	var hover := Vector2i(-1, -1)
 	if not over_ui and map != null and (not split_view.enabled or split_view.area(split_view.active).has_point(get_viewport().get_mouse_position())):
 		hover = ground_cell_at(get_global_mouse_position())
-	_hover = hover
+	if not _captures_endpoint():
+		_hover = hover
 	if _painting and _hover.x >= 0 and not tools[tool_i].uses_shape():
 		var iv: float = tools[tool_i].repeat_interval()
 		_repeat_t += delta
@@ -2061,6 +2080,12 @@ func _notification(what: int) -> void:
 # ---------- 入力 ----------
 # ドラッグ中に地図の外へ出たら、その方角の端までを選択する。
 func _selection_drag_cell(position_on_screen: Vector2) -> Vector2i:
+	if split_view.enabled:
+		var pane=split_view.pane(split_view.active)
+		var local:Vector2=position_on_screen-pane.global_position
+		var hit:Vector2i=pane.pick(local)
+		if map.in_bounds(hit):return hit
+		return Vector2i(pane.ground_plane(local).floor()).clamp(Vector2i.ZERO,Vector2i(map.width-1,map.height-1))
 	var point := get_canvas_transform().affine_inverse() * position_on_screen
 	var cell := ground_cell_at(point)
 	if map.in_bounds(cell): return cell
@@ -2076,10 +2101,22 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouse and mode=="height" and guides.ed!=null and guides.needs_snap(event.shift_pressed) and not precision.bypass and not event.ctrl_pressed:
 		event.position=guides.snap(event.position)
+	# 始めた画面の投影を保ち、窓の外から戻った場合も最後の入力位置を終点に使う。
+	if _captures_endpoint():
+		if event is InputEventMouseMotion:
+			_hover = _selection_drag_cell(event.position)
+			if _click_pos.distance_to(event.position) >= 3: _click_before.clear()
+			get_viewport().set_input_as_handled()
+			return
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			_hover = _selection_drag_cell(event.position)
+			_end_stroke()
+			get_viewport().set_input_as_handled()
+			return
 	if _height_ui.panels.consume_input(event):
 		get_viewport().set_input_as_handled()
 		return
-	if split_view.enabled and event is InputEventMouse:
+	if split_view.enabled and event is InputEventMouse and not (_painting or edge_slope.dragging or footprint.painting):
 		split_view.activate_at(event.position)
 	if event is InputEventMouseButton and event.pressed and event.double_click and event.button_index==MOUSE_BUTTON_RIGHT and _section.is_visible_in_tree() and _map_space.get_global_rect().has_point(event.position):
 		var target:=ground_cell_at(get_canvas_transform().affine_inverse()*event.position)
@@ -2185,7 +2222,7 @@ func _input(event: InputEvent) -> void:
 	if _panning and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE and not event.pressed:
 		_panning = false
 	if _painting and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
-		_hover = ground_cell_at(get_canvas_transform().affine_inverse() * event.position) if get_viewport().gui_get_hovered_control() == null else Vector2i(-1, -1)
+		_hover = ground_cell_at(get_canvas_transform().affine_inverse()*event.position) if get_viewport().gui_get_hovered_control()==null else Vector2i(-1,-1)
 		_end_stroke()
 
 # 欄やタブにキーボードの操作先がある場合も、前後の地図に移れるようにする。
@@ -2210,6 +2247,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _tab_shortcut(event):
 		return
 	if paint_input.drawing and event is InputEventKey: return
+	if event is InputEventKey and event.pressed and event.echo and event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed and event.keycode in [KEY_Y,KEY_Z]:
+		var owner:=get_viewport().gui_get_focus_owner()
+		if owner is LineEdit or owner is TextEdit or _painting or _section.is_dragging():return
+		if event.keycode==KEY_Y or event.shift_pressed:redo()
+		else:undo()
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := event as InputEventKey
 		var focus := get_viewport().gui_get_focus_owner()

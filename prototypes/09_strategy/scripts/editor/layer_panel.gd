@@ -1,5 +1,5 @@
 # レイヤーの設定と描画順を表示する。画面の上の行ほど後から重ねる。
-# 見本は各レイヤーの全領域を真上から見る。市松模様が影響度を表す。
+# 見本は真上から見る。ノイズは有効な範囲を拡大し、市松模様で影響度を表す。
 extends VBoxContainer
 
 const Catalog := preload("height_workbench_catalog.gd")
@@ -210,6 +210,7 @@ func _refresh() -> void:
 		row.visible=shown
 		if stack.groups.group_id(layer)!="": prefix+=("▾ " if layer.get("open",true) else "▸ ")
 		row.set_text(1,prefix+layer.name)
+		row.set_tooltip_text(1,layer.name+"\nノイズの有効範囲を拡大した見本" if layer.has("noise_recipe") else layer.name)
 		row.set_custom_bg_color(1,Color(stack.groups.COLORS[int(layer.get("tag",0))]))
 		row.set_icon(2,mask_thumbnail(layer) if layer.has("mask") else null)
 		row.set_custom_bg_color(2,Color("#4e9779") if is_same(stack.groups.editing,layer) else Color.TRANSPARENT)
@@ -230,22 +231,48 @@ func _refresh() -> void:
 	_syncing = false
 
 
-# 正方形の枠の中で縦横比を保ち、真上から高さまたは地形色を見る。
+# 選択生成したノイズが縮小時に消えないよう、実際に高さを持つ範囲を求める。
+func _noise_area(dims:Vector2i,weights:PackedFloat32Array) -> Rect2i:
+	var whole:=Rect2i(Vector2i.ZERO,dims)
+	if weights.is_empty() or (weights[0]>0 and weights[-1]>0):return whole
+	var selection:=EditorSelectionMask.new()
+	selection.dimensions=dims
+	selection.values=weights
+	selection.active=true
+	var used:=selection.bounds()
+	return used if used.has_area() else whole
+
+# ノイズの非常に細長い地形には最低限の表示幅を持たせ、弱い起伏も読み取れるようにする。
 func thumbnail(layer: Dictionary) -> ImageTexture:
 	var dims: Vector2i = layer.size
-	var factor := float(thumb_size) / maxi(1, maxi(dims.x, dims.y))
-	var pixels := Vector2i(maxi(1, roundi(dims.x * factor)), maxi(1, roundi(dims.y * factor)))
-	var pic := Image.create_empty(thumb_size, thumb_size, false, Image.FORMAT_RGBA8)
-	var margin := (Vector2i(thumb_size, thumb_size) - pixels) / 2
 	var heights: PackedFloat32Array = layer.heights
 	var influence: PackedFloat32Array = layer.influence
+	var noise:bool=layer.has("noise_recipe")
+	var area:=_noise_area(dims,influence) if noise else Rect2i(Vector2i.ZERO,dims)
+	var factor:=float(thumb_size)/maxi(area.size.x,area.size.y)
+	var minimum:=maxi(1,thumb_size/3) if noise else 1
+	var pixels:=Vector2i((Vector2(area.size)*factor).round()).max(Vector2i(minimum,minimum))
+	var pic := Image.create_empty(thumb_size, thumb_size, false, Image.FORMAT_RGBA8)
+	var margin := (Vector2i(thumb_size, thumb_size) - pixels) / 2
 	var terrain: Array = layer.terrain
+	var sample_x:=PackedInt32Array()
+	var sample_y:=PackedInt32Array()
+	for x in pixels.x:sample_x.append(area.position.x+floori((x+.5)*area.size.x/pixels.x))
+	for y in pixels.y:sample_y.append((area.position.y+floori((y+.5)*area.size.y/pixels.y))*dims.x)
+	var low_height:=255.0
+	var high_height:=0.0
+	if noise:
+		for row in sample_y:
+			for column in sample_x:
+				var i:=row+column
+				if influence.is_empty() or influence[i]>0:
+					low_height=minf(low_height,heights[i]);high_height=maxf(high_height,heights[i])
 	for y in pixels.y:
-		var sy := mini(dims.y - 1, floori((y + 0.5) * dims.y / pixels.y))
 		for x in pixels.x:
-			var sx := mini(dims.x - 1, floori((x + 0.5) * dims.x / pixels.x))
-			var i := sy * dims.x + sx
+			var i:=sample_y[y]+sample_x[x]
 			var gray := clampf(heights[i] / 255.0, 0, 1)
+			if noise and high_height>low_height:
+				gray=lerpf(.10,.90,clampf(inverse_lerp(low_height,high_height,heights[i]),0,1))
 			var color := Color(gray, gray, gray)
 			if color_picker.selected == 1 and ed.data.terrains.has(terrain[i]):
 				color = Color(String(ed.data.terrains[terrain[i]].get("color", "#808080")))

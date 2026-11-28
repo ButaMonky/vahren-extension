@@ -1,8 +1,9 @@
-# 数値の入力と二段のドラッグを一つの横棒で扱う。
+# 数値の入力と位置に合わせるドラッグを一つの横棒で扱う。
 extends SpinBox
 
 var scale_limit := INF
 var curved := false
+var signed_value := false
 var initial: float
 var digits := -1
 class ScaleBar extends Control:
@@ -17,7 +18,7 @@ var strip := HBoxContainer.new()
 var origin := Vector2.ZERO
 var start_value := 0.0
 var held := false
-var dragging := false
+var pending_text_click := false
 var editing := false
 var formatted:LineEdit
 
@@ -54,7 +55,7 @@ func _ready() -> void:
 	strip.add_theme_constant_override("separation", 0)
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.mouse_default_cursor_shape = Control.CURSOR_HSIZE
-	bar.tooltip_text = "上をドラッグ：位置で指定　下：微調整　Shift：さらに細かく　クリック：数字を入力"
+	bar.tooltip_text = "クリック・ドラッグ：位置で指定　Shift：微調整　文字をクリック：直接入力"
 	strip.add_child(bar)
 	bar.draw.connect(_draw_bar)
 	bar.gui_input.connect(_input_bar)
@@ -89,11 +90,43 @@ func _draw_bar() -> void:
 	var font := get_theme_default_font()
 	var fs := get_theme_default_font_size()
 	var baseline := (bar.size.y-font.get_height(fs))*0.5+font.get_ascent(fs)
+	var bounds := _number_bounds()
+	var label_bounds := _label_bounds(bounds)
+	if label_bounds.size.x > 0:
+		bar.draw_string(font, Vector2(label_bounds.position.x, baseline), prefix, HORIZONTAL_ALIGNMENT_LEFT, label_bounds.size.x, fs)
+	bar.draw_string(font, Vector2(bounds.position.x, baseline), _display_number(), HORIZONTAL_ALIGNMENT_LEFT, bounds.size.x, fs)
+
+# 符号が必要な高さは海面より上の値にも「+」を付ける。
+func _display_number() -> String:
 	var places := digits if digits >= 0 else step_decimals(step)
-	var number := String.num(value, places)+suffix
-	var remaining := bar.size.x-font.get_string_size(number,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x-10
-	if remaining > 0: bar.draw_string(font,Vector2(4,baseline),prefix,HORIZONTAL_ALIGNMENT_LEFT,remaining,fs)
-	bar.draw_string(font,Vector2(2,baseline),number,HORIZONTAL_ALIGNMENT_RIGHT,maxf(0,bar.size.x-6),fs)
+	var sign_text := "+" if signed_value and value >= 0 else ""
+	return sign_text + String.num(value, places) + suffix
+
+# 描画と当たり判定で同じ文字の幅を使う。
+func _number_bounds() -> Rect2:
+	var font := get_theme_default_font()
+	var fs := get_theme_default_font_size()
+	var width := minf(font.get_string_size(_display_number(), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x, maxf(0, bar.size.x - 4))
+	var height := font.get_height(fs)
+	return Rect2(bar.size.x - 4 - width, (bar.size.y - height) * 0.5, width, height)
+
+# 名前も文字が見えている部分だけを直接入力の入口にする。
+func _label_bounds(number_bounds: Rect2) -> Rect2:
+	var width := get_theme_default_font().get_string_size(prefix, HORIZONTAL_ALIGNMENT_LEFT, -1, get_theme_default_font_size()).x
+	return Rect2(4, number_bounds.position.y, clampf(width, 0, maxf(0, number_bounds.position.x - 8)), number_bounds.size.y)
+
+# 棒の右外にも一幅ぶん目盛りを延ばし、画面内の短い移動で入力上限に届かせる。
+func _at_position(x: float, fine: bool) -> void:
+	var high := minf(scale_limit, max_value)
+	var width := maxf(bar.size.x, 1)
+	var fraction := clampf(x / maxf(width - 1, 1), 0, 1)
+	if x > width: fraction += minf((x - width) / width, 1)
+	var absolute: float
+	if fraction > 1:
+		absolute = lerpf(high, max_value, fraction - 1)
+	else:
+		absolute = lerpf(min_value, high, fraction * fraction if curved else fraction)
+	value = lerpf(start_value, absolute, 0.1 if fine else 1.0)
 
 func _input_bar(event: InputEvent) -> void:
 	if not editable: return
@@ -103,24 +136,19 @@ func _input_bar(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
 				held = true
-				dragging = false
 				origin = event.position
 				start_value = value
+				var bounds := _number_bounds()
+				pending_text_click = bounds.has_point(origin) or _label_bounds(bounds).has_point(origin)
+				if not pending_text_click: _at_position(origin.x, event.shift_pressed)
 			elif held:
 				held = false
-				if not dragging: _edit()
+				if pending_text_click: _edit()
 		else: return
 	elif event is InputEventMouseMotion and held:
-		var dx: float = event.position.x-origin.x
-		if not dragging and absf(dx)<2: return
-		dragging = true
-		var high := minf(scale_limit,max_value)
-		if origin.y < bar.size.y*0.5:
-			var t := clampf(event.position.x/bar.size.x,0,1)
-			var absolute := lerpf(min_value,high,t*t if curved else t)
-			value = lerpf(start_value,absolute,0.1 if event.shift_pressed else 1.0)
-		else:
-			value = start_value+dx/bar.size.x*(high-min_value)*(0.01 if event.shift_pressed else 0.1)
+		if pending_text_click and absf(event.position.x - origin.x) < 2: return
+		pending_text_click = false
+		_at_position(event.position.x, event.shift_pressed)
 	else: return
 	bar.accept_event()
 
@@ -133,7 +161,7 @@ func _edit() -> void:
 	field.mouse_filter = Control.MOUSE_FILTER_STOP
 	field.self_modulate.a = 1
 	field.grab_focus()
-	if not formatted: field.text = str(value)
+	if not formatted: field.text = ("+" if signed_value and value >= 0 else "") + str(value)
 	field.select_all()
 
 func _edit_key(event: InputEvent) -> void:
