@@ -126,7 +126,7 @@ static func move_types(raw) -> Dictionary:
 		if not src[id] is Dictionary:
 			continue
 		var s: Dictionary = src[id]
-		var d := {"name": String(s.get("name", id)), "fly": bool(s.get("fly", false)), "max_step": int(s.get("max_step", -1)), "tags": {}}
+		var d := {"name": String(s.get("name", id)), "fly": bool(s.get("fly", false)), "max_step": int(s.get("max_step", -1)), "max_drop": int(s.get("max_drop",-1)), "tags": {}}
 		if s.get("tags") is Dictionary:
 			for tg in s["tags"]:
 				var r = s["tags"][tg]

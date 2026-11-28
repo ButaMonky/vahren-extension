@@ -105,6 +105,9 @@ static func model(m,size: Vector2i,delta: Vector2i,id: String,level: int,extend:
 		d.terrain.append(tr)
 		d.height.append(hr)
 		d.edge.append(er)
+	var borders: Dictionary=m.borders.export_at(m.width,size,delta)
+	if borders.is_empty(): d.erase("edges")
+	else: d.edges=borders
 	preload("../map_footprint.gd").set_ranges(d,empty)
 	for j in range(d.objects.size()-1,-1,-1):
 		var clipped := false

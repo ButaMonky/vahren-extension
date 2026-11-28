@@ -153,11 +153,16 @@ const std::vector<uint8_t> &TerrainMesh::chunk_pixels(int kind, int k) const {
 // 隣り合う2マスの地面をつなげるか（つなぐ＝なめらかな斜面、つながない＝段差・崖）
 bool TerrainMesh::linked(int ax, int ay, int bx, int by) const {
 	if ((edg[id(ax, ay)] | edg[id(bx, by)]) & 2) return false;
+	int ia=id(ax,ay), ib=id(bx,by);
+	if (ia!=ib) {
+		int forced=(edg[std::min(ia,ib)] >> (ay==by ? 2 : 4)) & 3;
+		if (forced) return forced==1;
+	}
 	int ha = h_at(ax, ay), hb = h_at(bx, by);
 	if (ha == hb) {
 		return true;
 	}
-	if (edg[id(ax, ay)] == 1 || edg[id(bx, by)] == 1) {
+	if ((edg[id(ax, ay)] | edg[id(bx, by)]) & 1) {
 		return false;
 	}
 	if (water(ax, ay) && water(bx, by)) {

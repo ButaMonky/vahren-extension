@@ -76,6 +76,20 @@ static func run(map) -> Array:
 		groups.sort_custom(func(a,b): return a.size()>b.size())
 		for i in range(1,groups.size()):
 			out.append({"level":"warn","kind":"void_island","cells":groups[i],"message":"空白に囲まれて行けない所があります"})
+	var misleading: Array[Vector2i]=[]
+	var seen: Dictionary={}
+	for y in map.height:
+		for x in map.width:
+			var a:=Vector2i(x,y)
+			for direction in [Vector2i.RIGHT,Vector2i.DOWN]:
+				var b: Vector2i=a+direction
+				if not map.in_bounds(b) or not map.looks_steep(a,b) or not map._open(a) or not map._open(b): continue
+				if map.can_step(a,b,"foot") or map.can_step(b,a,"foot"):
+					for c in [a,b]:
+						if not seen.has(c):
+							misleading.append(c)
+							seen[c]=true
+	if not misleading.is_empty(): out.append({"level":"warn","kind":"visual_step_walkable","cells":misleading,"message":"段差に見えるが通れる所があります（歩き）"})
 	var reg := regions(map)
 	var attack := {}
 	var defend := {}

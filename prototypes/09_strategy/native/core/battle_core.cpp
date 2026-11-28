@@ -50,6 +50,7 @@ static double now_us() {
 // ---- 準備 ----
 void Battle::set_map(int w, int h, const std::vector<int> &heights, const std::vector<uint8_t> &p_walk,
 		const std::vector<int> &p_move_cost, const std::vector<uint32_t> &terrain_effects) {
+	borders.clear();
 	W = w;
 	H = h;
 	hts = heights;
@@ -192,15 +193,36 @@ int Battle::cidx(Vec2 p) const {
 	return y * W + x;
 }
 
+void Battle::set_traversal(const std::vector<uint8_t> &flags, const std::vector<int> &up, const std::vector<int> &down) {
+	borders = flags.size() == size_t(W * H) ? flags : std::vector<uint8_t>{};
+	step_limit = up;
+	drop_limit = down;
+	if (!in_nb[0].empty()) {
+		build_edges(0);
+		build_edges(1);
+		build_regions_mt(0);
+	}
+}
+
 bool Battle::ok(int a, int b, int mt) const {
-	if (mt == 1) {
-		return true;   // 飛行
+	const MoveLayer *L = layer(mt);
+	int up = mt == 1 ? -1 : (L ? L->max_step : rules.max_step);
+	if (mt >= 0 && mt < int(step_limit.size())) up = step_limit[mt];
+	int down = mt >= 0 && mt < int(drop_limit.size()) ? drop_limit[mt] : up;
+	if (mt != 1) {
+		if (walk[a] == 2 || walk[b] == 2 || !walkable(b, mt)) return false;
+		if (!borders.empty() && a != b) {
+			const int dx = b % W - a % W, dy = b / W - a / W;
+			if (dx && dy) {
+				const int c = a + dx, d = a + dy * W;
+				return ok(a,c,mt) && ok(c,b,mt) && ok(a,d,mt) && ok(d,b,mt);
+			}
+			const int value = (borders[std::min(a,b)] >> (dy ? 2 : 0)) & 3;
+			if (value) return value == 1;
+		}
 	}
-	if (walk[a]==2 || walk[b]==2) return false;
-	if (const MoveLayer *L = layer(mt)) {
-		return L->walk[b] == 1 && std::abs(hts[b] - hts[a]) <= L->max_step;
-	}
-	return walk[b] == 1 && std::abs(hts[b] - hts[a]) <= rules.max_step;
+	const int diff = hts[b] - hts[a];
+	return (up < 0 || diff <= up) && (down < 0 || -diff <= down);
 }
 
 // マス c にその動き方で入れるか
@@ -346,6 +368,11 @@ void Battle::build_regions_mt(int mt) {
 			int c = q[qi];
 			for (int k = 0; k < 8; k++) {
 				int f = in_nb0[c * 8 + k];
+				// 下りだけ可能な道も区域には含める。実際の進行方向は経路表で判定する。
+				if (f < 0 && mt < int(step_limit.size()) && step_limit[mt] != drop_limit[mt]) {
+					int x = c%W + DIRS[k][0], y = c/W + DIRS[k][1];
+					if (x >= 0 && x < W && y >= 0 && y < H && in_nb0[(y*W+x)*8+k] == c) f = y*W+x;
+				}
 				if (f >= 0 && walk[f] == 1 && region[f] < 0) { region[f] = next_id; q.push_back(f); }
 			}
 		}
@@ -830,6 +857,7 @@ void Battle::kill(Unit &o) {
 
 void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std::vector<uint8_t> &p_walk,
 		const std::vector<int> &p_cost, const std::vector<uint32_t> &p_fx, const std::vector<Vec2> &positions) {
+	borders.clear();
 	W = w;
 	H = h;
 	hts = heights;

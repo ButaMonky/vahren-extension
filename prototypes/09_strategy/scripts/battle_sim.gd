@@ -273,6 +273,15 @@ func _setup_moves(p_move_types: Dictionary) -> void:
 
 # 追加した動き方のマスごとの通りやすさを、今の地図で作って C++ に渡す（地図を切り替えたときも呼ぶ）
 func _send_layers() -> void:
+	map.moves=move_defs
+	map._edges.clear()
+	var up:=PackedInt32Array()
+	var down:=PackedInt32Array()
+	for id in ["foot","fly"] + Array(move_ids):
+		var limits:=map.movement_limits(id)
+		up.append(limits.x)
+		down.append(limits.y)
+	native.set_traversal(map.borders.packed(map.width*map.height),up,down)
 	var n_cells := map.width * map.height
 	for k in move_ids.size():
 		var d: Dictionary = move_defs[move_ids[k]]
@@ -478,6 +487,7 @@ func type_of(i: int) -> Dictionary:
 func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
 	var nm := BattleMap.new()
 	nm.setup(m, map.base_terrain_defs, map.rules, map.object_defs)
+	nm.moves=move_defs
 	var positions := Deploy.relocate(nm, self, mode)
 	map = nm
 	var cells := map.width * map.height

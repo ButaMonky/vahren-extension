@@ -64,6 +64,14 @@ func _apply(key: String, v: String) -> void:
 	_refresh()
 
 
+func _set_threshold(value: int) -> void:
+	editor.map.visual_threshold=value
+	editor.view.renderer.setup(editor.map,editor.tileset,value)
+	editor._queue_height_rect(Rect2i(0,0,editor.map.width,editor.map.height))
+	editor.display.clear()
+	editor.top_view.queue_redraw()
+	editor._overlay.queue_redraw()
+
 func run_check() -> Array:
 	results = MapCheck.run(editor.map)
 	_refresh()
@@ -95,6 +103,15 @@ func _refresh() -> void:
 	var grid := GridContainer.new()
 	grid.columns = 2
 	_box.add_child(grid)
+	grid.add_child(editor.make_label("坂か段差かのしきい値（見た目）"))
+	var threshold:=SpinBox.new()
+	threshold.max_value=255
+	threshold.value=m.visual_threshold
+	grid.add_child(threshold)
+	threshold.value_changed.connect(func(v):
+		var old:int=m.visual_threshold
+		_set_threshold(int(v))
+		editor.push_custom("坂か段差かのしきい値",_set_threshold.bind(old),_set_threshold.bind(int(v))))
 	grid.add_child(editor.make_label("基準の高さ（海面）"))
 	var sea := SpinBox.new()
 	sea.max_value = 255

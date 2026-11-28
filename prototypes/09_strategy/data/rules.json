@@ -2,6 +2,7 @@
  "tick_rate": 30,
  "cell_px": 16,
  "height_px": 2,
+ "comment_max_step": "歩行の既定の上り上限。動き方ごとに max_step と下りの max_drop を指定できる。地図の見た目のしきい値は別に設定する。",
  "max_step": 6,
  "uphill_cost": 2,
  "uphill_speed": 0.7,

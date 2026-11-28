@@ -24,7 +24,7 @@ func menu(ed = null) -> MenuButton:
 	button.text = "表示"
 	var popup := button.get_popup()
 	popup.hide_on_checkable_item_selection = false
-	var titles := ["高さの色分け","通れない所","崖","守った所","等高線"]
+	var titles := ["高さの色分け","通れない所","崖","守った所","等高線","坂/崖の指定"]
 	for title in titles: popup.add_check_item(title)
 	popup.add_separator("等高線の間隔")
 	var first := popup.item_count
