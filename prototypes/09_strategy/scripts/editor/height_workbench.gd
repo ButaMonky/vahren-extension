@@ -423,7 +423,7 @@ func select_tool(id: String) -> void:
 		if editor._painting: editor._end_stroke()
 		editor.set_bottom_panel(null)
 		_show_tool(id)
-		if id not in editor.more_paint.IDS and id not in editor.transform_tools.IDS and id not in ["pick", "ruler","move","footprint","edge_slope","path"] and id not in PaintInput.TARGET_TOOLS:
+		if id not in editor.more_paint.IDS and id not in editor.transform_tools.IDS and id not in ["pick", "ruler","move","footprint","edge_slope","path","scissors"] and id not in PaintInput.TARGET_TOOLS:
 			_unavailable(Catalog.NAMES[id])
 
 
@@ -466,7 +466,8 @@ func _show_tool(id: String) -> void:
 	for child in _preview.get_children():
 		_preview.remove_child(child)
 		child.queue_free()
-	if id in Catalog.SELECTION: _selection_options(id)
+	if id=="scissors": editor.selection_extras.scissors_controls(_preview)
+	elif id in Catalog.SELECTION: _selection_options(id)
 	elif id in PaintInput.EXTRA_TOOLS: _extra_tool_options()
 	elif id in PaintInput.NATIVE_TOOLS: _paint_options()
 	elif id in editor.more_paint.IDS: editor.more_paint.controls(editor,_preview)
@@ -735,7 +736,7 @@ func sea_level() -> int:
 
 # 描画の高さは従来の「そろえる高さ」を共通の値として使う。
 func set_paint_height(value: int, background := false) -> void:
-	if not editor.layer_stack.groups.editing.is_empty():
+	if not editor.layer_stack.groups.editing.is_empty() or editor.selection_extras.quick():
 		editor.layer_stack.groups.set("background" if background else "foreground",clampi(value,0,255))
 		refresh_paint_values()
 		return
@@ -759,7 +760,7 @@ func set_paint_terrain(id: String, background := false) -> void:
 # 現在の道具に合わせて二つの四角の値を交換する。
 func swap_paint_values() -> void:
 	var g=editor.layer_stack.groups
-	if not g.editing.is_empty():
+	if not g.editing.is_empty() or editor.selection_extras.quick():
 		var old:int=g.foreground
 		g.foreground=g.background
 		g.background=old
@@ -778,7 +779,7 @@ func swap_paint_values() -> void:
 # 高さは海面＋16と海面へ、地形は描画を草地・背景を未設定へ戻す。
 func reset_paint_values() -> void:
 	var g=editor.layer_stack.groups
-	if not g.editing.is_empty():
+	if not g.editing.is_empty() or editor.selection_extras.quick():
 		g.foreground=255
 		g.background=0
 		refresh_paint_values()
@@ -858,11 +859,7 @@ func _build_resources() -> void:
 	dock_tabs.add_child(layer_panel)
 	layer_panel.setup(editor)
 	dock_tabs.set_tab_title(0, "レイヤー")
-	for caption in ["チャンネル"]:
-		var tab := VBoxContainer.new()
-		tab.name = caption
-		dock_tabs.add_child(tab)
-		tab.add_child(editor.make_note("まだ作っていません"))
+	editor.selection_extras.setup(editor,dock_tabs)
 	editor.path_tool.setup(editor,dock_tabs)
 	history_panel=preload("history_panel.gd").new()
 	history_panel.name="履歴"

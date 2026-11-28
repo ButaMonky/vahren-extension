@@ -63,6 +63,7 @@ var height_display_mode := "gray"
 var top_view := TopView.new()
 var _deferred_height_rect := Rect2i()
 var more_paint:=preload("more_paint.gd").new()
+var selection_extras:=preload("selection_extras.gd").new()
 var path_tool:=preload("path_tool.gd").new()
 var guides:=preload("canvas_guides.gd").new()
 var split_view := preload("editor_split.gd").new()
@@ -231,7 +232,9 @@ class BrushOverlay extends Node2D:
 			e.draw_markers(self)
 		e.footprint.draw(e,self)
 		e.edge_slope.draw(e,self)
-		if e.mode=="height": e.path_tool.draw(self)
+		if e.mode=="height":
+			e.path_tool.draw(self)
+			e.selection_extras.draw(self)
 		e.layer_stack.groups.draw(e,self)
 		e._draw_symmetry_axes(self)
 		if e.selection_tool().selection_visible:
@@ -409,6 +412,7 @@ func _read_tab(path: String, backup: bool) -> int:
 	var previous := doc_i
 	var i := _add_tab(model, "" if backup else path)
 	if is_work:
+		if model.get("editor_channels") is Array: docs[i].channels=model.editor_channels.duplicate(true)
 		if model.get("editor_paths") is Array: docs[i].paths=model.editor_paths.duplicate(true)
 		for g in model.get("editor_guides",[]):
 			if g is Array and g.size()==2 and int(g[0]) in [0,1]: docs[i].guides.append([int(g[0]),int(g[1])])
@@ -690,6 +694,8 @@ func _open_dict(m: Dictionary) -> void:
 
 # 新しい地図・復元したタブの一覧を、現在のレイヤーに結び直す。
 func _bind_layer_panel() -> void:
+	if selection_extras.ed: selection_extras.refresh()
+	if path_tool.ed: path_tool.refresh()
 	if is_instance_valid(_height_ui.layer_panel):
 		_height_ui.layer_panel.bind_stack()
 
@@ -2004,6 +2010,9 @@ func _input(event: InputEvent) -> void:
 		return
 	if split_view.enabled and event is InputEventMouse:
 		split_view.activate_at(event.position)
+	if (selection_extras.before!=null or selection_extras.held>=0) and event is InputEventMouse and selection_extras.pointer(event):
+		get_viewport().set_input_as_handled()
+		return
 	if more_paint.dragging and event is InputEventMouse and more_paint.pointer(self,event):
 		get_viewport().set_input_as_handled()
 		return
@@ -2071,6 +2080,14 @@ func _input(event: InputEvent) -> void:
 		preload("image_layer_dialog.gd").choose(self,mode=="terrain")
 		get_viewport().set_input_as_handled()
 		return
+	if mode=="height" and event is InputEventKey and event.pressed and event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
+		if _height_ui.selected_id=="scissors": selection_extras.commit_scissors(); get_viewport().set_input_as_handled(); return
+		if not selection_extras.floating.is_empty():
+			selection_extras.floating.name="選択範囲"
+			selection_extras.floating={}
+			layer_stack.changed.emit()
+			get_viewport().set_input_as_handled()
+			return
 	if mode=="height" and event is InputEventKey and _height_ui.selected_id=="path" and path_tool.pointer(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -2218,6 +2235,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if mode == "height" and not selection.pasting and not _pick_symmetry_center and not _section._picking:
 			var cell := ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
+			if not paint_input.space and selection_extras.pointer(mb):
+				get_viewport().set_input_as_handled()
+				return
 			if not paint_input.space and _height_ui.selected_id in more_paint.IDS and more_paint.pointer(self,mb):
 				get_viewport().set_input_as_handled()
 				return
