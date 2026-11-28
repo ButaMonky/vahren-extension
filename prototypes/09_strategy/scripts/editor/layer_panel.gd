@@ -173,10 +173,12 @@ func _refresh_layer(layer: Dictionary) -> void:
 			return
 
 func _refresh() -> void:
-	_dirty = true
-	if not is_visible_in_tree() or stack == null or stack.layers.is_empty(): return
+	if not is_visible_in_tree() or stack == null or stack.layers.is_empty():
+		_dirty = true
+		return
+	var redraw_icons:bool=_dirty or not stack.keep_thumbnails or stack.layers.size()!=_rows.size()
 	_dirty = false
-	stack.sync_background()
+	if redraw_icons:stack.sync_background()
 	_syncing = true
 	var count: int = stack.layers.size()
 	if count != _rows.size():
@@ -212,9 +214,10 @@ func _refresh() -> void:
 		row.set_text(1,prefix+layer.name)
 		row.set_tooltip_text(1,layer.name+"\nノイズの有効範囲を拡大した見本" if layer.has("noise_recipe") else layer.name)
 		row.set_custom_bg_color(1,Color(stack.groups.COLORS[int(layer.get("tag",0))]))
-		row.set_icon(2,mask_thumbnail(layer) if layer.has("mask") else null)
 		row.set_custom_bg_color(2,Color("#4e9779") if is_same(stack.groups.editing,layer) else Color.TRANSPARENT)
-		row.set_icon(1, thumbnail(layer))
+		if redraw_icons:
+			row.set_icon(1,thumbnail(layer))
+			row.set_icon(2,mask_thumbnail(layer) if layer.has("mask") else null)
 	var index: int = stack.selected
 	var current: Dictionary = stack.layers[index]
 	_rows[index].select(1)

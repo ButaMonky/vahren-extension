@@ -11,18 +11,39 @@ var syncing:=false
 var pending:=false
 var gallery:=HFlowContainer.new()
 const THUMB := Vector2i(104,62)
-# 広さ、高さ、でこぼこ、とがり、ゆがみの順。既存の地形は元の初期値を保つ。
-const INITIAL := {
-	"なだらかな丘":[44,55,22,26,2], "山脈":[32,172,35,68,10], "島":[48,90,12,33,3],
-	"群島":[17,78,18,35,4], "峡谷":[26,140,25,55,5], "台地（メサ）":[31,110,8,25,2],
-	"砂丘":[34,70,10,44,6], "岩場":[14,92,48,45,3], "クレーター":[25,85,8,42,1],
-	"川の流れる谷":[42,126,18,60,9], "段々畑":[36,78,5,24,2], "平原の起伏":[60,26,14,20,2],
-	"海岸段丘":[46,115,6,34,5], "カルデラ":[50,180,16,42,6], "すり鉢盆地":[52,105,14,32,4],
-	"溶岩の岩棚":[18,138,10,40,3], "環礁":[38,84,9,36,8], "分水嶺":[26,155,20,58,4],
+var category_buttons:={}
+var category:="平野・丘陵"
+var gallery_world:=Vector2i.ZERO
+# 広さ、高さ、でこぼこ、とがり、ゆがみの順。各分類に地形の初期値をまとめる。
+const GROUPS := {
+	"平野・丘陵":{
+		"なだらかな丘":[44,55,22,26,2], "平原の起伏":[60,26,14,20,2], "砂丘":[34,70,10,44,6],
+		"段々畑":[36,78,5,24,2], "すり鉢盆地":[52,105,14,32,4], "風紋":[32,48,3,36,3],
+		"円形の棚田":[36,106,3,22,2], "礫原":[12,38,12,35,0], "傾いた台地":[40,112,7,32,2],
+		"湿地の窪み":[18,34,7,24,3], "岩の散る草原":[19,80,10,38,2], "片裾の丘":[45,148,8,25,2],
+	},
+	"山岳・岩地":{
+		"山脈":[32,172,35,68,10], "台地（メサ）":[31,110,8,25,2], "岩場":[14,92,48,45,3],
+		"クレーター":[25,85,8,42,1], "カルデラ":[50,180,16,42,6], "溶岩の岩棚":[18,138,10,40,3],
+		"分水嶺":[26,155,20,58,4], "孤立峰":[42,220,12,64,2], "柱状節理":[11,140,4,33,1],
+		"二重火口":[44,155,8,40,2], "溶岩ドーム":[28,175,10,34,3], "断層崖":[38,132,9,34,3],
+	},
+	"水辺・谷":{
+		"島":[48,90,12,33,3], "群島":[17,78,18,35,4], "峡谷":[26,140,25,55,5],
+		"川の流れる谷":[42,126,18,60,9], "海岸段丘":[46,115,6,34,5], "環礁":[38,84,9,36,8],
+		"砂州の海岸":[44,64,5,36,4], "湖心島":[38,102,8,29,4], "入り江":[27,108,9,40,8],
+		"蛇行河川":[46,90,5,32,6], "網状の谷":[24,106,12,48,5], "干潟の水路":[34,42,5,36,4],
+	},
 }
 
+# 地形を含む分類を探し、保存済みの地形も該当するページで開く。
+func group_for(preset:String) -> String:
+	for group:String in GROUPS:
+		if GROUPS[group].has(preset):return group
+	return "平野・丘陵"
+
 func defaults(preset:String) -> Dictionary:
-	var v:Array=INITIAL[preset]
+	var v:Array=GROUPS[group_for(preset)][preset]
 	return {"scale":v[0],"height":v[1],"detail":v[2],"sharp":v[3],"warp":v[4],"seed":1}
 
 func recipe(preset:String,values:Dictionary) -> Array:
@@ -45,12 +66,16 @@ func gray(values:PackedFloat32Array,dims:Vector2i) -> ImageTexture:
 	for i in bytes.size():bytes[i]=roundi(255*clampf(values[i],0,1))
 	return ImageTexture.create_from_image(Image.create_from_data(dims.x,dims.y,false,Image.FORMAT_L8,bytes))
 
-func relief(values:PackedFloat32Array,n:int) -> ImageTexture:
+func relief(values:PackedFloat32Array,dims:Vector2i) -> ImageTexture:
+	var n:=96
 	var img:=Image.create_empty(n*2+2,n+46,false,Image.FORMAT_RGB8);img.fill(Color("#222831"))
 	for y in n:
+		var row:=mini(dims.y-1,y*dims.y/n)*dims.x
+		var previous:=values[row]
 		for x in n:
-			var v:=values[y*n+x]
-			var shade:=clampf(.48+v*.35+(v-values[y*n+maxi(0,x-1)])*4,.12,1.)
+			var v:=values[row+mini(dims.x-1,x*dims.x/n)]
+			var shade:=clampf(.48+v*.35+(v-previous)*4,.12,1.)
+			previous=v
 			var px:=n+x-y;var py:=43+(x+y)/2-roundi(v*40)
 			var col:=Color(shade*.8,shade*.91,shade)
 			for k in range(py,44+(x+y)/2):img.set_pixel(px,k,col.darkened(.25))
@@ -67,13 +92,25 @@ func setup(dialog) -> void:
 		box.add_child(host.ed.make_label("真上から" if view==top else "斜めから"))
 		view.custom_minimum_size.y=146;view.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 		view.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;box.add_child(view)
+	var categories:=HFlowContainer.new()
+	add_child(categories)
 	add_child(gallery)
-	for preset:String in Parts.PRESETS:
-		var b:=Button.new();b.text=preset;b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP
-		b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER;b.toggle_mode=true
-		var terrain:=sample(recipe(preset,defaults(preset)),THUMB,Vector2i(96,80),1)
-		b.icon=contrast_thumbnail(terrain,THUMB)
-		gallery.add_child(b);buttons[preset]=b;b.pressed.connect(choose.bind(preset))
+	for group:String in GROUPS:
+		var tab:=Button.new()
+		tab.text=group
+		tab.toggle_mode=true
+		categories.add_child(tab)
+		category_buttons[group]=tab
+		tab.pressed.connect(show_category.bind(group))
+		for preset:String in GROUPS[group]:
+			var b:=Button.new()
+			b.text=preset
+			b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP
+			b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
+			b.toggle_mode=true
+			gallery.add_child(b)
+			buttons[preset]=b
+			b.pressed.connect(choose.bind(preset))
 	var controls:=HFlowContainer.new();add_child(controls)
 	for spec in FIELDS:
 		var knob:=preload("number_slider.gd").new()
@@ -90,6 +127,36 @@ func setup(dialog) -> void:
 		var saved:Dictionary=host.opts.get("easy_values",defaults(title))
 		title=host.opts.get("easy_title",title);set_values(saved);redraw()
 	else:choose(title)
+	show_category(group_for(title))
+	visibility_changed.connect(refresh_gallery)
+
+# 分類を切り替えても地形の選択や編集中の値はそのまま使う。
+func show_category(group:String) -> void:
+	category=group
+	for group_name:String in category_buttons:
+		category_buttons[group_name].set_pressed_no_signal(group_name==group)
+	for preset:String in buttons:
+		buttons[preset].visible=GROUPS[group].has(preset)
+	refresh_gallery()
+
+# 下見と同じ地図の広さで、表示中の分類だけ見本を作る。
+func refresh_gallery() -> void:
+	if not is_visible_in_tree() or not is_instance_valid(host) or not host.active:return
+	var world:Vector2i=preview_world()
+	if gallery_world!=world:
+		for button:Button in buttons.values():button.icon=null
+		gallery_world=world
+	var dims:=world.min(THUMB)
+	for preset:String in GROUPS[category]:
+		var button:Button=buttons[preset]
+		if button.icon!=null:continue
+		var values:=sample(recipe(preset,defaults(preset)),dims,world,1)
+		button.icon=contrast_thumbnail(values,dims)
+
+# 今回描くレイヤーの広さを下見と一覧で共有する。
+func preview_world() -> Vector2i:
+	if int(host.opts.get("target",0))!=0:return host.source[host.index].size
+	return host.opts.get("layer_size",Vector2i(host.ed.map.width,host.ed.map.height))
 
 # 低い丘の見本にも濃淡をつけ、一覧で形を読めるようにする。
 static func contrast_thumbnail(values:PackedFloat32Array,dims:Vector2i) -> ImageTexture:
@@ -101,7 +168,9 @@ static func contrast_thumbnail(values:PackedFloat32Array,dims:Vector2i) -> Image
 	var span:=maxf(.001,high_height-low_height)
 	var bytes:=PackedByteArray();bytes.resize(values.size())
 	for i in bytes.size():bytes[i]=roundi(26+200*(values[i]-low_height)/span)
-	return ImageTexture.create_from_image(Image.create_from_data(dims.x,dims.y,false,Image.FORMAT_L8,bytes))
+	var img:=Image.create_from_data(dims.x,dims.y,false,Image.FORMAT_L8,bytes)
+	if dims!=THUMB:img.resize(THUMB.x,THUMB.y,Image.INTERPOLATE_NEAREST)
+	return ImageTexture.create_from_image(img)
 
 func set_values(values:Dictionary) -> void:
 	syncing=true
@@ -124,6 +193,8 @@ func change() -> void:
 func redraw() -> void:
 	pending=false
 	if not is_instance_valid(host) or not host.active or host.parts_ui.parts.is_empty():return
-	var shape:=Vector2i(96,96);var world:Vector2i=host.opts.get("layer_size",Vector2i(host.ed.map.width,host.ed.map.height))
+	refresh_gallery()
+	var world:=preview_world()
+	var shape:=world.min(Vector2i(96,96))
 	var values:=sample(host.parts_ui.parts,shape,world,int(host.opts.get("seed",1)))
-	top.texture=gray(values,shape);iso.texture=relief(values,shape.x)
+	top.texture=gray(values,shape);iso.texture=relief(values,shape)

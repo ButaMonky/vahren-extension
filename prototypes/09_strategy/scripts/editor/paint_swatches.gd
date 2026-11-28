@@ -23,7 +23,6 @@ func setup(owner_ui) -> void:
 		column.add_child(pair)
 		var square := Button.new()
 		square.name = ["ForegroundHeight", "BackgroundHeight"][i]
-		square.custom_minimum_size = Vector2(46, 46)
 		square.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		square.expand_icon = true
 		square.pressed.connect(_edit.bind(i == 1))
@@ -52,6 +51,7 @@ func refresh() -> void:
 	if _buttons.size() != 2: return
 	for i in 2:
 		var square := _buttons[i]
+		square.custom_minimum_size = Vector2(46, 46 if terrain else 0)
 		var caption := _caption(i == 1)
 		_captions[i].text = caption
 		_captions[i].visible = terrain

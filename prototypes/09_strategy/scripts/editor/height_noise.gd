@@ -5,7 +5,11 @@ const PRESETS := [{"kind":1,"scale":48,"octaves":3},{"kind":2,"scale":30,"octave
 var generated: Array[Dictionary]
 var target_index: int
 var parts_ui
-var last_parts_seed:=-1
+# この窓の直前の模様と高さだけを保持し、合成設定を変えた下見で再利用する。
+var field_settings:Array=[]
+var cached_field:=PackedFloat32Array()
+var height_settings:Array=[]
+var cached_sheet:Dictionary={}
 
 static func show_noise(editor,options: Dictionary={},immediate:=false) -> void:
 	if editor.map==null: return
@@ -21,11 +25,14 @@ func choice(caption: String,labels: Array,key: String,initial: int) -> OptionBut
 	for text in labels: field.add_item(text)
 	field.select(int(opts.get(key,initial)))
 	row.add_child(field)
-	field.item_selected.connect(func(i): opts[key]=i; schedule())
+	field.item_selected.connect(func(i):
+		opts[key]=i
+		schedule()
+		if key=="target":easy.redraw.call_deferred())
 	return field
 
 var easy
-var advanced:=CheckButton.new()
+var advanced:CheckButton
 
 # 親の表示領域に合わせ、開いた後もウィンドウの大きさを変更できるようにする。
 func setup(editor,kind:String,options:Dictionary,immediate:bool) -> void:
@@ -51,6 +58,7 @@ func fit_dialog() -> void:
 func build() -> void:
 	var outer:=panel
 	outer.remove_child(chart)
+	advanced=CheckButton.new()
 	advanced.text="くわしく";advanced.tooltip_text="オフ：かんたん　オン：部品を積む"
 	var modes:=HBoxContainer.new();outer.add_child(modes);modes.add_child(ed.make_label("かんたん"));modes.add_child(advanced)
 	var body:=VBoxContainer.new()
@@ -92,6 +100,50 @@ func choose_preset(next:Dictionary) -> void:
 	finish(false)
 	show_noise(ed,next)
 
+# 模様の設定と、高さ・選択範囲の設定を別々に見て、必要な部分だけを作り直す。
+func _update_pixels(area:Rect2i,parts:Array,sea:float,curve:Dictionary) -> bool:
+	var field_key:Array=[area,parts,int(opts.get("seed",1))]
+	if parts.is_empty():
+		for key in ["kind","scale","lacunarity","persistence","warp","octaves"]:
+			field_key.append(opts.get(key))
+	var new_field:=field_key!=field_settings
+	if new_field:
+		if not parts.is_empty():
+			if not is_instance_valid(parts_ui):
+				parts_ui=preload("noise_parts.gd").new();add_child(parts_ui);parts_ui.setup(self)
+			parts_ui.parts=parts
+			cached_field=parts_ui.render(area.size,area.size).back()
+		else:
+			var settings:=opts.duplicate()
+			if not settings.has("scale"):settings.scale=48
+			cached_field=ed.layer_stack.compositor().noise_field(area,settings)
+		# 部品の設定は画面上で直接書き換わるため、計算後の状態を控える。
+		field_settings=field_key.duplicate(true)
+	var limited:bool=opts.get("selection_only",true) and ed.selection_mask.active
+	var lower:float=opts.get("low",-16)
+	var upper:float=opts.get("high",32)
+	var height_key:Array=[sea,lower,upper,curve,chart.curve.periods()]
+	if limited:height_key.append_array([ed.selection_mask,ed.selection_mask.revision])
+	var new_heights:=new_field or height_key!=height_settings
+	if new_heights:
+		cached_sheet=ed.layer_stack.sheet("",area.size)
+		var values:PackedFloat32Array=cached_sheet.heights
+		var linear:bool=chart.curve.handles.is_empty() and chart.curve.periods()==1.0 and chart.curve.nodes==PackedVector2Array([Vector2.ZERO,Vector2.ONE])
+		for i in cached_field.size():
+			var t:float=cached_field[i] if linear else chart.curve.sample(cached_field[i])
+			values[i]=clampf(sea+lerpf(lower,upper,t),0,255)
+		cached_sheet.heights=values
+		var weights:PackedFloat32Array=cached_sheet.influence
+		if not limited:weights.fill(1.0)
+		elif area==Rect2i(Vector2i.ZERO,ed.selection_mask.dimensions):
+			weights=ed.selection_mask.values.duplicate()
+		else:
+			for i in weights.size():
+				weights[i]=ed.selection_weight(area.position+Vector2i(i%area.size.x,i/area.size.x))
+		cached_sheet.influence=weights
+		height_settings=height_key
+	return new_heights
+
 func refresh() -> void:
 	queued=false
 	if not active: return
@@ -106,38 +158,22 @@ func refresh() -> void:
 		return
 	get_ok_button().disabled=false
 	var area:=Rect2i(Vector2i.ZERO,opts.get("layer_size",Vector2i(ed.map.width,ed.map.height))) if new_layer else Rect2i(old.offset,old.size)
-	var settings:=opts.duplicate()
-	if not settings.has("scale"): settings.scale=48
-	var field:PackedFloat32Array
 	var parts:Array=opts.get("parts",[])
-	if not parts.is_empty():
-		if not is_instance_valid(parts_ui):
-			parts_ui=preload("noise_parts.gd").new();add_child(parts_ui);parts_ui.setup(self)
-		parts_ui.parts=parts
-		field=parts_ui.render(area.size,area.size).back()
-	else:field=stack.compositor().noise_field(area,settings)
-	var noise: Dictionary=stack.sheet(opts.get("layer_name","ノイズ"),area.size)
+	var sea:float=ed._height_ui.sea_level()
+	var curve:Dictionary=chart.curve.to_dict()
+	var new_heights:=_update_pixels(area,parts,sea,curve)
+	var noise:=cached_sheet.duplicate()
+	noise.name=opts.get("layer_name","ノイズ")
 	noise.offset=area.position
 	noise.mode=stack.modes[int(opts.get("blend",3))]
 	noise.opacity=float(opts.get("opacity",100))/100
-	var sea: float=ed._height_ui.sea_level()
-	var ink: PackedFloat32Array=noise.influence
-	var h: PackedFloat32Array=noise.heights
-	var linear:bool=chart.curve.handles.is_empty() and chart.curve.periods()==1.0 and chart.curve.nodes==PackedVector2Array([Vector2.ZERO,Vector2.ONE])
-	var lower:float=opts.get("low",-16)
-	var upper:float=opts.get("high",32)
-	var limited:bool=opts.get("selection_only",true) and ed.selection_mask.active
-	if not limited:ink.fill(1.0)
-	for i in field.size():
-		var t:float=field[i] if linear else chart.curve.sample(field[i])
-		h[i]=clampf(sea+lerpf(lower,upper,t),0,255)
-		if limited:ink[i]=ed.selection_weight(area.position+Vector2i(i%area.size.x,i/area.size.x))
+	var ink:PackedFloat32Array=noise.influence
+	var h:PackedFloat32Array=noise.heights
 	if not parts.is_empty():
 		noise.noise_recipe=opts.duplicate(true)
 		for key in ["target","creating","rebuild","layer_size"]:noise.noise_recipe.erase(key)
-		noise.noise_recipe.curve=chart.curve.to_dict()
-	noise.heights=h
-	noise.influence=ink
+		noise.noise_recipe.curve=curve
+	var reuse_icons:bool=new_layer and not new_heights and target_index==index+1 and target_index<stack.layers.size() and is_same(stack.layers[target_index],result)
 	generated=source.duplicate()
 	if opts.get("rebuild",false):
 		result=old.duplicate()
@@ -150,21 +186,27 @@ func refresh() -> void:
 		generated.insert(target_index,result)
 	else:
 		target_index=index
-		result=old.duplicate(true)
+		result=old.duplicate()
+		var merged:PackedFloat32Array=old.heights.duplicate()
+		var weights:PackedFloat32Array=old.influence.duplicate()
+		var mode:String=noise.mode
+		var opacity:float=noise.opacity
 		for i in h.size():
-			var base: float=old.heights[i]
+			var base:=merged[i]
 			var dst:=h[i]
-			match noise.mode:
+			match mode:
 				"lighten": dst=maxf(base,dst)
 				"darken": dst=minf(base,dst)
 				"add": dst=base+dst-sea
 				"subtract": dst=base-dst+sea
 				"multiply": dst=sea+(base-sea)*(1+(dst-sea)/32.0)
-			var alpha: float=ink[i]*noise.opacity
-			result.heights[i]=clampf(lerpf(base,dst,alpha),0,255)
-			if index>0: result.influence[i]=old.influence[i]+alpha*(1-old.influence[i])
+			var alpha: float=ink[i]*opacity
+			merged[i]=clampf(lerpf(base,dst,alpha),0,255)
+			if index>0: weights[i]+=alpha*(1-weights[i])
+		result.heights=merged
+		result.influence=weights
 		generated[index]=result
-	stack._structure(ed,generated,target_index,area,not new_layer and old.has_terrain)
+	stack._structure(ed,generated,target_index,area,not new_layer and old.has_terrain,reuse_icons)
 
 func finish(apply: bool) -> void:
 	if not active: return

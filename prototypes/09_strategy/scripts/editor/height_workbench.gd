@@ -437,7 +437,10 @@ func select_tool(id: String) -> void:
 		if editor._painting: editor._end_stroke()
 		editor.set_bottom_panel(null)
 		_show_tool(id)
-		if id not in editor.more_paint.IDS and id not in editor.transform_tools.IDS and id not in ["pick", "ruler","move","footprint","edge_slope","path","scissors"] and id not in PaintInput.TARGET_TOOLS:
+		if id == "path_height":
+			editor.path_tool.tool_mode = 0
+			editor.path_tool.open_height_profile()
+		elif id not in editor.more_paint.IDS and id not in editor.transform_tools.IDS and id not in ["pick", "ruler","move","footprint","edge_slope","path","scissors"] and id not in PaintInput.TARGET_TOOLS:
 			_unavailable(Catalog.NAMES[id])
 
 
@@ -487,6 +490,7 @@ func _show_tool(id: String) -> void:
 	elif id in PaintInput.NATIVE_TOOLS: _paint_options()
 	elif id in editor.more_paint.IDS:
 		editor.more_paint.controls(editor,_preview)
+	elif id == "path_height": editor.path_tool.height_controls(_preview)
 	elif id=="path": editor.path_tool.controls(_preview)
 	elif id == "edge_slope":
 		editor.edge_slope.controls(editor,_preview)
@@ -509,7 +513,7 @@ func _show_tool(id: String) -> void:
 	elif id == "ruler": _preview.add_child(editor.make_note("左ドラッグで距離と段差を測ります。"))
 	elif id not in Catalog.WORKING: _preview.add_child(editor.make_note("この道具の操作は試作中です。"))
 	if editor.brush_tools.enabled(editor):editor.brush_tools.settings(self)
-	editor.precision.inspect_tools(_preview,id)
+	editor.precision.inspect_tools(_preview, "path" if id == "path_height" else id, id != "path_height")
 	panels.refresh_left()
 
 

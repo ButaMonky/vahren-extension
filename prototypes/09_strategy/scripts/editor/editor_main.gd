@@ -1885,6 +1885,10 @@ func refresh_height_patch(rect: Rect2i, bytes: PackedByteArray, changed_count: i
 	_section.height_patch_changed(rect)
 
 func _queue_height_rect(rect: Rect2i) -> void:
+	# 大きな地図は画面の周りだけを保持しているので、矩形のまま更新できる。
+	if view.has_method("terrain_rect_changed"):
+		view.terrain_rect_changed(rect)
+		return
 	var cells: Array[Vector2i] = []
 	for y in range(rect.position.y,rect.end.y):
 		for x in range(rect.position.x,rect.end.x):
@@ -2202,7 +2206,7 @@ func _input(event: InputEvent) -> void:
 			layer_stack.changed.emit()
 			get_viewport().set_input_as_handled()
 			return
-	if mode=="height" and event is InputEventKey and _height_ui.selected_id=="path" and path_tool.pointer(event):
+	if mode=="height" and event is InputEventKey and _height_ui.selected_id in path_tool.TOOL_IDS and path_tool.pointer(event):
 		get_viewport().set_input_as_handled()
 		return
 	if _tab_shortcut(event):
@@ -2362,7 +2366,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if not paint_input.space and _height_ui.selected_id in more_paint.IDS and more_paint.pointer(self,mb):
 				get_viewport().set_input_as_handled()
 				return
-			if not paint_input.space and _height_ui.selected_id=="path" and path_tool.pointer(mb):
+			if not paint_input.space and _height_ui.selected_id in path_tool.TOOL_IDS and path_tool.pointer(mb):
 				get_viewport().set_input_as_handled()
 				return
 			if not paint_input.space and _height_ui.selected_id == "edge_slope" and edge_slope.pointer(self,mb):

@@ -39,12 +39,8 @@ func _initialize() -> void:
 		var d=ed.get_child(-1);var easy=d.easy
 		check(kind+" かんたんが初期",easy.visible and not d.advanced.button_pressed)
 		if kind=="single":
-			var images:Dictionary={}
-			for preset in easy.buttons:
-				await push_button(d,easy.buttons[preset])
-				check(preset+" が選べる",easy.title==preset)
-				images[easy.top.texture.get_image().get_data().hex_encode().sha256_text()]=true
-			check("18種以上が異なる下見",images.size()>=18 and images.size()==easy.buttons.size())
+			await check_presets(d,easy)
+			await push_button(d,easy.category_buttons["山岳・岩地"])
 			await push_button(d,easy.buttons["山脈"])
 			for k in easy.knobs:
 				var old:PackedFloat32Array=d.result.heights.duplicate()
@@ -52,7 +48,9 @@ func _initialize() -> void:
 				knob.value=knob.value+(7 if k!="seed" else 1);await settle()
 				check(k+" が地図に効く",old!=d.result.heights)
 				check(k+" 絵付きの説明",knob.bar.picture!=null and not knob.bar.tooltip_text.is_empty())
-		else:await push_button(d,easy.buttons["島"])
+		else:
+			await push_button(d,easy.category_buttons["水辺・谷"])
+			await push_button(d,easy.buttons["島"])
 		check(kind+" 2枚の下見",easy.top.texture!=null and easy.iso.texture!=null)
 		var output:PackedFloat32Array=d.result.heights.duplicate();var recipe:Array=d.parts_ui.parts.duplicate(true)
 		await push_button(d,d.advanced)
@@ -74,6 +72,45 @@ func _initialize() -> void:
 	await layer_dialog_and_thumbnails()
 	await finish("かんたんノイズ")
 
+# 全分類で一覧の絵、選択した下見、実際の高さが各地形に対応するか確かめる。
+func check_presets(dialog,easy) -> void:
+	var thumbs:={}
+	var previews:={}
+	var outputs:={}
+	var total:int=easy.Parts.PRESETS.size()
+	var all_selected:=true
+	var thumbnails_match:=true
+	var ground_matches:=true
+	var last_icon:Texture2D
+	for group:String in easy.GROUPS:
+		var previous_title:String=easy.title
+		await push_button(dialog,easy.category_buttons[group])
+		all_selected=all_selected and easy.title==previous_title
+		for preset:String in easy.GROUPS[group]:
+			var button:Button=easy.buttons[preset]
+			await push_button(dialog,button)
+			check(preset+" が選べる",button.is_visible_in_tree() and easy.title==preset and button.button_pressed)
+			var heights:PackedFloat32Array=dialog.result.heights
+			var dims:Vector2i=dialog.result.size
+			var field:PackedFloat32Array=easy.sample(dialog.parts_ui.parts,dims,dims,int(dialog.opts.seed))
+			var sea:float=ed._height_ui.sea_level()
+			for i in heights.size():
+				if not is_equal_approx(heights[i],clampf(sea+255*field[i],0,255)):ground_matches=false
+			var reference:Image=easy.contrast_thumbnail(field,dims).get_image()
+			var actual:Image=button.icon.get_image()
+			var top_view:Image=easy.top.texture.get_image()
+			thumbnails_match=thumbnails_match and actual.get_data()==reference.get_data() and top_view.get_data()==easy.gray(field,dims).get_image().get_data()
+			thumbs[actual.get_data().hex_encode().sha256_text()]=true
+			previews[easy.top.texture.get_image().get_data().hex_encode().sha256_text()]=true
+			outputs[heights.to_byte_array().hex_encode().sha256_text()]=true
+			last_icon=button.icon
+	check("36種類を分類から選べる",all_selected and total>=36 and easy.buttons.size()==total)
+	check("地形一覧・下見・実地図がすべて異なる",thumbs.size()==total and previews.size()==total and outputs.size()==total)
+	check("各見本が選んだ地形の実寸の模様に一致する",thumbnails_match and ground_matches)
+	await push_button(dialog,easy.category_buttons["平野・丘陵"])
+	await push_button(dialog,easy.category_buttons["水辺・谷"])
+	check("同じ広さでは見本を再利用",easy.buttons["干潟の水路"].icon==last_icon)
+
 # 作成窓の実際の幅と折り返し、行に割り当てられた画像を確かめる。
 func layer_dialog_and_thumbnails() -> void:
 	await fresh_map()
@@ -92,16 +129,20 @@ func layer_dialog_and_thumbnails() -> void:
 	var top_view:Rect2=easy.top.get_global_rect()
 	var iso_view:Rect2=easy.iso.get_global_rect()
 	var first:Button=easy.buttons["なだらかな丘"]
-	var last:Button=easy.buttons["分水嶺"]
+	var last:Button=easy.buttons["片裾の丘"]
 	check("1920×1080の作成窓で両方の下見と地形一覧を表示",
 		dialog.size.x>=1000 and dialog.size.y<=1080 and scroll.get_global_rect().encloses(top_view)
 		and scroll.get_global_rect().encloses(iso_view) and scroll.get_global_rect().encloses(last.get_global_rect()))
 	check("地形の絵の幅は100画素以上",first.icon.get_width()>=100)
-	var wide_rows:int=easy.gallery.get_line_count()
+	check("未表示の分類は見本の計算を待つ",easy.buttons["山脈"].icon==null and easy.buttons["島"].icon==null)
+	var wide_columns:=first_row_count(easy)
 	root.size=Vector2i(760,640)
 	await settle()
 	check("小さい親窓に作成窓が収まる",dialog.size.x<=root.size.x and dialog.size.y<=root.size.y)
-	check("小さい作成窓で地形の絵が折り返す",easy.gallery.get_line_count()>wide_rows
+	var narrow_columns:=first_row_count(easy)
+	check("小さい作成窓で地形の絵が折り返す（先頭行 %d→%d枚・右端 %d／%d）"%[
+		wide_columns,narrow_columns,roundi(last.get_global_rect().end.x),roundi(scroll.get_global_rect().end.x)],
+		narrow_columns<wide_columns and easy.gallery.get_line_count()>1
 		and last.get_global_rect().end.x<=scroll.get_global_rect().end.x+1)
 	check("小さい作成窓でも確定できる",Rect2(Vector2.ZERO,Vector2(dialog.size)).encloses(dialog.get_ok_button().get_global_rect()))
 	root.size=Vector2i(1920,1080)
@@ -124,6 +165,14 @@ func layer_dialog_and_thumbnails() -> void:
 	thin.influence.fill(1.0)
 	for i in 256:thin.heights[i]=65.0+i/255.0
 	check("幅1マス・高低差1でもノイズを判別",readable(panel.thumbnail(thin).get_image()))
+
+# 最初の行に実際に並んだ枚数を数え、ウィンドウ幅で列数が変わるか調べる。
+func first_row_count(easy) -> int:
+	var count:=0
+	var first_y:float=easy.buttons["なだらかな丘"].get_global_rect().position.y
+	for button:Button in easy.buttons.values():
+		if button.visible and is_equal_approx(button.get_global_rect().position.y,first_y):count+=1
+	return count
 
 # 透明な余白以外に十分な幅と明暗差が実際にあるかを見る。
 func readable(img:Image) -> bool:
