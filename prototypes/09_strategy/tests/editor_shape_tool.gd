@@ -122,11 +122,12 @@ func test_compute(math) -> void:
 
 
 # 道具キーの押下と解放を実際のウィンドウに送る。
-func keypress(code: Key) -> void:
+func keypress(code: Key, alt := false) -> void:
 	for down in [true, false]:
 		var event := InputEventKey.new()
 		event.keycode = code
 		event.physical_keycode = code
+		event.alt_pressed = alt
 		event.pressed = down
 		root.push_input(event, true)
 	await settle()
@@ -315,7 +316,7 @@ func test_drags() -> void:
 # 11：高さの道具の入力欄で指定した刻みを引き継ぎ、保護マスだけは上書きしない。
 func test_mask_and_snap() -> void:
 	flat_map(6)
-	await keypress(KEY_H)
+	await keypress(KEY_H, true)
 	var snap := quick_number(1,32)
 	check("高さの刻みの入力欄がある", snap != null, true)
 	if snap == null:
@@ -336,7 +337,7 @@ func test_mask_and_snap() -> void:
 			break
 	check("刻み６で地図全体が６の倍数", multiples, true)
 	ed.undo()
-	await keypress(KEY_H)
+	await keypress(KEY_H, true)
 	quick_number(1,32).value = 1
 	await keypress(KEY_J)
 
@@ -344,7 +345,7 @@ func test_mask_and_snap() -> void:
 # 12：同じ地図の同じ位置をカーブ編集前後にクリックして比較する。
 func test_curve() -> void:
 	flat_map()
-	await keypress(KEY_H)
+	await keypress(KEY_H, true)
 	check("高さの道具へ戻すと断面を表示", visible_dock_item(SectionView) != null and visible_dock_item(CurveEdit) == null, true)
 	await keypress(KEY_J)
 	var edit = visible_dock_item(CurveEdit)

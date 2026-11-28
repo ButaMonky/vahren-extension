@@ -74,13 +74,14 @@ func _initialize() -> void:
 
 
 # 直接キー処理を呼ばず、通常のウィンドウ入力へ渡す。
-func keypress(code: Key, ctrl := false, shift := false) -> void:
+func keypress(code: Key, ctrl := false, shift := false, alt := false) -> void:
 	for down in [true, false]:
 		var event := InputEventKey.new()
 		event.keycode = code
 		event.physical_keycode = code
 		event.ctrl_pressed = ctrl
 		event.shift_pressed = shift
+		event.alt_pressed = alt
 		event.pressed = down
 		root.push_input(event, true)
 	await settle()
@@ -215,7 +216,7 @@ func mark_document(center: Vector2i, zoom: int, guarded: Array[Vector2i], area: 
 	ed.camera.position = (Vector2(center) + Vector2(0.5, 0.5)) * 16
 	ed.camera.force_update_scroll()
 	ed.mask_set(guarded, true)
-	await keypress(KEY_H)
+	await keypress(KEY_H, false, false, ed.mode == "height")
 	var draw_line: Button
 	for child: Button in ed._section.find_children("*", "Button", true, false):
 		if child.is_visible_in_tree() and child.text == "線を引く":
@@ -226,7 +227,7 @@ func mark_document(center: Vector2i, zoom: int, guarded: Array[Vector2i], area: 
 		await click_at(draw_line.get_global_rect().get_center())
 		await click_at(cell_pixel(ends[0]))
 		await click_at(cell_pixel(ends[1]))
-	await keypress(KEY_C)
+	await keypress(KEY_C, false, false, true)
 	var first := cell_pixel(area.position)
 	var last := cell_pixel(area.end - Vector2i.ONE)
 	await move_to(first)
@@ -273,7 +274,7 @@ func test_local_state() -> void:
 	check("城の守りは谷から引き継がない", ed.mask_count(), 0)
 	await mark_document(bc, 3, bm, br, bl)
 	verify_marks("城で指定した直後", bc, 3, bm, br, bl)
-	await keypress(KEY_H)
+	await keypress(KEY_H, false, false, ed.mode == "height")
 	ed._set_brush(4)
 	ed.display.flags = 9
 	ed.view.set_grid(true)

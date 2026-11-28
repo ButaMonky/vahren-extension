@@ -9,7 +9,13 @@ const MODE_RELAX := 6
 
 var mode := 0          # 0 上げる 1 下げる 2 平らに 3 なめらかに 4 坂を引く 5 段々を引く 6 段差をなおす
 var amount := 2
-var _flat_h := 0
+var _flat_h := 80:
+	set(value):
+		_flat_h = clampi(value, 0, 255)
+		if is_instance_valid(_flat_spin):
+			_flat_spin.set_value_no_signal(_flat_h)
+		if editor != null and "_height_ui" in editor:
+			editor._height_ui.refresh_paint_values()
 var _flat_spin: SpinBox
 var end_h := 20        # 坂・段々の終わりの高さ
 var steps := 4         # 段々の段の数

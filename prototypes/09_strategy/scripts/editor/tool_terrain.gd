@@ -1,7 +1,11 @@
 # 地形を塗る道具
 extends "res://scripts/editor/shape_tool.gd"
 
-var current := "grass"
+var current := "grass":
+	set(value):
+		current = value
+		if editor != null and "_height_ui" in editor:
+			editor._height_ui.refresh_paint_values()
 var _buttons := {}
 var _categories: OptionButton
 var _grid: GridContainer
@@ -93,7 +97,13 @@ func sample_cell(c: Vector2i) -> void:
 
 
 func pick(c: Vector2i) -> void:
-	current = editor.map.terrain[editor.map.idx(c)]
+	select_terrain(editor.map.terrain[editor.map.idx(c)])
+
+
+# 二つの四角・スポイト・パレットで同じ地形を選び、表示中の分類もそろえる。
+func select_terrain(id: String) -> void:
+	current = id
+	if not is_instance_valid(_categories) or not is_instance_valid(_grid): return
 	if not _buttons.has(current):
 		var index := _category_index(_category_of(current))
 		_categories.select(index)

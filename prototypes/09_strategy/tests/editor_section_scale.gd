@@ -22,7 +22,7 @@ func _initialize() -> void:
 	ed.camera.force_update_scroll()
 	await settle()
 	await point(pixel(Vector2i(20, ROW)))
-	await key(KEY_I)
+	await key(KEY_MASK_ALT | KEY_I)
 	ed.set_cell(Vector2i(42, ROW), "", 37, -1)
 	ed.flush()
 	await settle()

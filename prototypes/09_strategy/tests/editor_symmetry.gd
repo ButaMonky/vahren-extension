@@ -203,7 +203,7 @@ func test_height_and_mask() -> void:
 	for c: Vector2i in cells: check("対称の守りを外す %s" % c, ed.is_masked(c), false)
 	check("対称の守りを外す操作も一件", ed.history.undo_count(), count + 2)
 	count = ed.history.undo_count()
-	await key(KEY_H)
+	await key(KEY_MASK_ALT | KEY_H)
 	ed.map.heights[ed.map.idx(cells[1])] = 19
 	ed.mask[ed.map.idx(cells[2])] = 1
 	before = ed.map.heights.duplicate()
@@ -238,10 +238,10 @@ func test_shape_and_section() -> void:
 	check("二つの丘は履歴一件", ed.history.undo_count(), count + 1)
 	ed.undo()
 	check("一度で二つの丘を戻す", ed.map.heights == before, true)
-	await key(KEY_H)
+	await key(KEY_MASK_ALT | KEY_H)
 	await symmetry(2)
 	await point(pixel(Vector2i(5, 3)))
-	await key(KEY_I)
+	await key(KEY_MASK_ALT | KEY_I)
 	await click(button_with("引っぱる").get_global_rect().get_center())
 	section.radius = 0
 	section.band_width = 0

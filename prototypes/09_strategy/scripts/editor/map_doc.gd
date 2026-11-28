@@ -15,10 +15,12 @@ var camera_cell := Vector2.ZERO
 var camera_view := "iso"
 var camera_zoom := Vector2.ONE
 var zoom_i := 0
+var previous_zoom := Vector2.ZERO
 
 var mask := PackedByteArray()
 var mask_enabled := true
 var selection := Rect2i()
+var selection_inverted := false
 var section_mode := "row"
 var section_locked := false
 var section_row := 0
@@ -62,7 +64,8 @@ func capture(ed) -> void:
 	zoom_i = ed.zoom_i
 	mask = ed.mask.duplicate()
 	mask_enabled = ed.mask_enabled
-	selection = ed.tools[ed._tool_numbers["tool_select"]].rect
+	selection = ed.selection_tool().rect
+	selection_inverted = ed.selection_tool().inverted
 	var section = ed._section
 	section_mode = section.line_mode
 	section_locked = section.locked
@@ -103,7 +106,8 @@ func restore(ed) -> void:
 func restore_selection(ed) -> void:
 	if symmetry_pivot.x >= 0: ed.symmetry_center = symmetry_pivot
 	ed.mask_enabled = mask_enabled
-	ed.tools[ed._tool_numbers["tool_select"]].rect = selection
+	ed.selection_tool().rect = selection
+	ed.selection_tool().inverted = selection_inverted
 	var section = ed._section
 	section.line_mode = section_mode
 	section.locked = section_locked

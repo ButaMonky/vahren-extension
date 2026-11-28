@@ -6,6 +6,16 @@ const Catalog := preload("height_workbench_catalog.gd")
 const ACCENT := Color("#8edcc9")
 const ICON_DIR := "res://assets/editor_icons/proposals/"
 var editor
+const SEA_HEIGHT := 64
+const PaintInput := preload("height_paint_input.gd")
+var background_height := SEA_HEIGHT
+var foreground_height: int:
+	get:
+		if editor == null: return SEA_HEIGHT + 16
+		return editor.tools[editor._tool_numbers.tool_height]._flat_h
+var background_terrain := "grass"
+const PaintSwatches := preload("paint_swatches.gd")
+var _swatches: PaintSwatches
 var settings := preload("editor_settings.gd").new()
 var dock_tabs: TabContainer
 var _groups: Array = []
@@ -69,7 +79,9 @@ func setup(ed, layout: VBoxContainer) -> void:
 	editor.add_child(settings)
 	settings.grouping_changed.connect(_make_groups)
 	_make_groups()
-	_build_height_swatches()
+	_swatches = PaintSwatches.new()
+	_left.add_child(_swatches)
+	_swatches.setup(self)
 	_left.add_child(HSeparator.new())
 	_title = _heading("道具の設定")
 	_left.add_child(_title)
@@ -349,16 +361,15 @@ func select_tool(id: String) -> void:
 					"terrace": height.mode = height.MODE_TERRACE
 					"fix": height.mode = height.MODE_RELAX
 					"brush":
-						if height.mode >= height.MODE_RAMP:
-							height.mode = 0
-							height.shape = 0
+						height.mode = 2
+						height.shape = 0
 		editor._select_tool(editor._tool_numbers[script_id])
 	else:
 		editor._section.finish_drag()
 		if editor._painting: editor._end_stroke()
 		editor.set_bottom_panel(null)
 		_show_tool(id)
-		if id not in ["pick", "ruler"]:
+		if id not in ["pick", "ruler"] and id not in PaintInput.TARGET_TOOLS:
 			_unavailable(Catalog.NAMES[id])
 
 
@@ -460,7 +471,7 @@ func _paint_options() -> void:
 	_build_brushes()
 	var size_box := _number(editor.brush * 2 + 1, 1, 17, "マス")
 	size_box.name = "HeightBrushSize"
-	if selected_id == "brush":
+	if selected_id == "brush" or selected_id in PaintInput.TARGET_TOOLS:
 		size_box.step = 2
 		size_box.value_changed.connect(func(v: float) -> void: editor._set_brush(int(v) / 2))
 	_row(_preview, "サイズ", size_box)
@@ -495,18 +506,68 @@ func _tip_texture(index: int) -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
-# 地図に描く値と背景の値を示す二つの高さ見本を左に置く。
-func _build_height_swatches() -> void:
-	var row := HBoxContainer.new()
-	row.name = "HeightSwatches"
-	_left.add_child(row)
-	for i in 2:
-		var square := ColorRect.new()
-		square.name = ["ForegroundHeight", "BackgroundHeight"][i]
-		square.custom_minimum_size = Vector2(26, 26)
-		square.color = [Color("#aaaaaa"), Color("#444444")][i]
-		row.add_child(square)
-		row.add_child(editor.make_label(["描画の高さ", "背景の高さ"][i]))
+# 旧形式の地図も共通の海面を基準に、絶対高度との差を表示する。
+func sea_level() -> int:
+	return SEA_HEIGHT
+
+
+# 描画の高さは従来の「そろえる高さ」を共通の値として使う。
+func set_paint_height(value: int, background := false) -> void:
+	if background:
+		background_height = clampi(value, 0, 255)
+		refresh_paint_values()
+	else:
+		editor.tools[editor._tool_numbers.tool_height]._flat_h = clampi(value, 0, 255)
+
+
+# 地形を塗る道具と描画・背景の地形の見本を同期する。
+func set_paint_terrain(id: String, background := false) -> void:
+	if not editor.data.terrains.has(id): return
+	if background:
+		background_terrain = id
+		refresh_paint_values()
+	else:
+		editor.tools[editor._tool_numbers.tool_terrain].select_terrain(id)
+
+
+# 現在の道具に合わせて二つの四角の値を交換する。
+func swap_paint_values() -> void:
+	if editor.mode == "terrain":
+		var fg: String = editor.tools[editor._tool_numbers.tool_terrain].current
+		set_paint_terrain(background_terrain)
+		set_paint_terrain(fg, true)
+	else:
+		var fg := foreground_height
+		set_paint_height(background_height)
+		set_paint_height(fg, true)
+
+
+# 高さは海面＋16と海面へ、地形はもとの草地へ戻す。
+func reset_paint_values() -> void:
+	if editor.mode == "terrain":
+		set_paint_terrain("grass")
+		set_paint_terrain("grass", true)
+	else:
+		set_paint_height(sea_level() + 16)
+		set_paint_height(sea_level(), true)
+
+
+# 平坦化の欄・地形パレット・スポイトから変えた値も表示に戻す。
+func refresh_paint_values() -> void:
+	if is_instance_valid(_swatches) and _swatches.is_inside_tree(): _swatches.refresh()
+
+
+# 高さでは格子の直下、地形を塗る道具では道具選択の直下で同じ見本を使う。
+func place_swatches(script_id: String) -> void:
+	var terrain: bool = editor.mode == "terrain" and script_id == "tool_terrain"
+	var target: Container = editor._tool_strip if terrain else _left
+	if _swatches.get_parent() != target:
+		_swatches.reparent(target, false)
+		if not terrain: target.move_child(_swatches, grid.get_index() + 1)
+	_swatches.visible = terrain or editor.mode == "height"
+	_swatches.terrain = terrain
+	_swatches.vertical = terrain
+	refresh_paint_values()
 
 
 # 選んだ筆先を設定欄に戻し、一覧を閉じる。
@@ -576,6 +637,7 @@ func _build_resources() -> void:
 
 # 既存の帯や [・] で大きさを変えた時も、同じ筆先の幅を左の欄に示す。
 func sync_brush_size(diameter: int) -> void:
-	if _preview == null or editor.mode != "height" or selected_id != "brush": return
+	if _preview == null or editor.mode != "height": return
+	if selected_id != "brush" and selected_id not in PaintInput.TARGET_TOOLS: return
 	var size_box := _preview.find_child("HeightBrushSize", true, false) as SpinBox
 	if size_box != null: size_box.set_value_no_signal(diameter)

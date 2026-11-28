@@ -257,14 +257,15 @@ func test_position_and_line() -> void:
 	check("地図にマウスを置いても横の列を維持", [ed._hover, section._row], [a, original_row])
 	var key := InputEventKey.new()
 	key.keycode = KEY_I
+	key.alt_pressed = true
 	key.pressed = true
 	root.push_input(key, true)
-	check("Iで今のマスの横の列を指定", section._row, a.y)
+	check("Alt+Iで今のマスの横の列を指定", section._row, a.y)
 	await move_pointer(map_pixel(b))
 	check("断面を決めた後も別のマスへ移動できる", ed._hover, b)
 	check("別のマスへ移動しても選んだ横の列を維持", section._row, a.y)
 	root.push_input(key, true)
-	check("もう一度Iで新しい横の列を指定", section._row, b.y)
+	check("もう一度Alt+Iで新しい横の列を指定", section._row, b.y)
 
 	var before: PackedInt32Array = ed.map.heights.duplicate()
 	var count: int = ed.history.undo_count()
