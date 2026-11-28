@@ -62,6 +62,7 @@ var view_mode := "iso"
 var height_display_mode := "gray"
 var top_view := TopView.new()
 var _deferred_height_rect := Rect2i()
+var more_paint:=preload("more_paint.gd").new()
 var path_tool:=preload("path_tool.gd").new()
 var guides:=preload("canvas_guides.gd").new()
 var split_view := preload("editor_split.gd").new()
@@ -2003,6 +2004,9 @@ func _input(event: InputEvent) -> void:
 		return
 	if split_view.enabled and event is InputEventMouse:
 		split_view.activate_at(event.position)
+	if more_paint.dragging and event is InputEventMouse and more_paint.pointer(self,event):
+		get_viewport().set_input_as_handled()
+		return
 	if path_tool.drag!="" and event is InputEventMouse and path_tool.pointer(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -2213,6 +2217,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if mode == "height" and not selection.pasting and not _pick_symmetry_center and not _section._picking:
 			var cell := ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
+			if not paint_input.space and _height_ui.selected_id in more_paint.IDS and more_paint.pointer(self,mb):
+				get_viewport().set_input_as_handled()
+				return
 			if not paint_input.space and _height_ui.selected_id=="path" and path_tool.pointer(mb):
 				get_viewport().set_input_as_handled()
 				return
