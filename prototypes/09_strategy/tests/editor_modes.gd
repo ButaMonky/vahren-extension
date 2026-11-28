@@ -99,9 +99,9 @@ func visible_timeline(parent: Node) -> bool:
 	return false
 
 
-func brush_slider() -> HSlider:
+func brush_slider() -> SpinBox:
 	# 地図の大きさで上限が変わるので、ブラシの帯にある名前で見分ける。
-	return quick.find_child("BrushSlider", true, false) as HSlider
+	return quick.find_child("BrushSlider", true, false) as SpinBox
 
 
 func send_key(code: Key, character: int, ctrl := false) -> void:

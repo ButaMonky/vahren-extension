@@ -117,18 +117,20 @@ static func convert(ed,img: Image,opts: Dictionary) -> Dictionary:
 				if opts.get("invert",false): value=1.0-value
 				l.heights[i]=clampf(sea+lerpf(opts.get("low",0),opts.get("high",64),value),0,255)
 			l.influence[i]=w
-	var radius: int=opts.get("radius",0 if img.get_meta("gray16",false) else 1)
+	var radius: float=opts.get("radius",0 if img.get_meta("gray16",false) else 1)
 	if radius>0:
+		var reach:=ceili(radius)
 		var src: PackedFloat32Array=l.heights
 		for y in dims.y:
 			for x in dims.x:
 				var sum := 0.0
 				var weight := 0.0
-				for yy in range(maxi(0,y-radius),mini(dims.y,y+radius+1)):
-					for xx in range(maxi(0,x-radius),mini(dims.x,x+radius+1)):
+				for yy in range(maxi(0,y-reach),mini(dims.y,y+reach+1)):
+					for xx in range(maxi(0,x-reach),mini(dims.x,x+reach+1)):
 						var j:=yy*dims.x+xx
-						sum+=src[j]*l.influence[j]
-						weight+=l.influence[j]
+						var coverage:float=clampf(radius+1-absi(x-xx),0,1)*clampf(radius+1-absi(y-yy),0,1)*l.influence[j]
+						sum+=src[j]*coverage
+						weight+=coverage
 				if weight>0: l.heights[y*dims.x+x]=sum/weight
 	var size: Vector2i=opts.get("size",dims)
 	if opts.get("fit",false):

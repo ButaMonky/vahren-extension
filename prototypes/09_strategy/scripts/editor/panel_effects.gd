@@ -235,7 +235,7 @@ func _refresh() -> void:
 	_row("重なり方", stack)
 	for key in NUMBERS:
 		var r: Array = NUMBERS[key]
-		var sp := SpinBox.new()
+		var sp := preload("number_slider.gd").new()
 		sp.min_value = float(r[1])
 		sp.max_value = float(r[2])
 		sp.step = float(r[3])

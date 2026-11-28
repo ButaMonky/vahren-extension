@@ -192,10 +192,10 @@ func _object_props(box: VBoxContainer, lib: Dictionary, id: String) -> void:
 		box.add_child(editor.make_note("この物は高さに合わせて絵を作る「箱の物」です（色・模様は library.json で変えられます）"))
 	else:
 		var fr := HBoxContainer.new()
-		var fx := SpinBox.new()
+		var fx := preload("number_slider.gd").new()
 		fx.max_value = 999
 		fx.value = float(def["foot"][0])
-		var fy := SpinBox.new()
+		var fy := preload("number_slider.gd").new()
 		fy.max_value = 999
 		fy.value = float(def["foot"][1])
 		fx.value_changed.connect(func(v: float) -> void:
@@ -209,10 +209,10 @@ func _object_props(box: VBoxContainer, lib: Dictionary, id: String) -> void:
 		add_line.call("足元の点", fr)
 		box.add_child(editor.make_note("足元の点：絵の中で、土台（マスのひし形）の中心に来る点（左上から何ピクセル）"))
 	var sr := HBoxContainer.new()
-	var sw := SpinBox.new()
+	var sw := preload("number_slider.gd").new()
 	sw.min_value = 1
 	sw.max_value = 8
-	var sh := SpinBox.new()
+	var sh := preload("number_slider.gd").new()
 	sh.min_value = 1
 	sh.max_value = 8
 	var cells: Array = def.get("cells", [[0, 0]])
@@ -251,7 +251,7 @@ func _object_props(box: VBoxContainer, lib: Dictionary, id: String) -> void:
 		def["walkable"] = on
 		save.call())
 	box.add_child(wc)
-	var hs := SpinBox.new()
+	var hs := preload("number_slider.gd").new()
 	hs.max_value = 120
 	hs.value = float(def.get("height", 0))
 	hs.value_changed.connect(func(v: float) -> void:
@@ -375,7 +375,7 @@ func _anim_list(box: VBoxContainer, lib: Dictionary) -> void:
 		box.add_child(r)
 		var r2 := HBoxContainer.new()
 		r2.add_child(editor.make_label("コマ数"))
-		var fs := SpinBox.new()
+		var fs := preload("number_slider.gd").new()
 		fs.min_value = 1
 		fs.max_value = 128
 		fs.value = float(a.get("frames", 1))
@@ -384,7 +384,7 @@ func _anim_list(box: VBoxContainer, lib: Dictionary) -> void:
 			_save(lib, []))
 		r2.add_child(fs)
 		r2.add_child(editor.make_label("1秒のコマ"))
-		var fp := SpinBox.new()
+		var fp := preload("number_slider.gd").new()
 		fp.min_value = 1
 		fp.max_value = 60
 		fp.value = float(a.get("fps", 12))

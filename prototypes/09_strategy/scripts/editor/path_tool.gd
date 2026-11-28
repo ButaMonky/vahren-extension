@@ -148,7 +148,7 @@ func controls(box: Container) -> void:
 	var point_mode:=OptionButton.new()
 	point_mode.add_item("点の絶対高度");point_mode.add_item("点の相対高度")
 	box.add_child(point_mode)
-	var point_height:=SpinBox.new()
+	var point_height:=preload("number_slider.gd").new()
 	point_height.name="PathNodeHeight";point_height.min_value=-255;point_height.max_value=255
 	box.add_child(point_height)
 	var enter:=Button.new()

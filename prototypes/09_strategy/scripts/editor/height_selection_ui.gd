@@ -58,6 +58,8 @@ func build_options(ed, wb, box: VBoxContainer, id: String) -> void:
 	_check(box, "アンチエイリアス", antialias, "antialias")
 	_check(box, "境界をぼかす", feathered, "feathered")
 	var blur: SpinBox = wb._number(feather_radius, 0, 255, "マス")
+	blur.step = 0.1
+	blur.value = feather_radius
 	blur.name = "SelectionFeatherRadius"
 	blur.value_changed.connect(_set_setting.bind("feather_radius"))
 	wb._row(box, "ぼかす半径", blur)

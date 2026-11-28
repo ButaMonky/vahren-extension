@@ -16,7 +16,12 @@ func setup(can_list:bool,handles:bool) -> void:
 		if pair[0] in ["length","angle"] and not handles:continue
 		var row:=HBoxContainer.new();bar.add_child(row)
 		var label:=Label.new();label.text=pair[1];row.add_child(label)
-		var input:=LineEdit.new();input.custom_minimum_size.x=65;input.name="Point_"+pair[0];row.add_child(input)
+		var knob:=preload("number_slider.gd").new()
+		knob.min_value=-4096;knob.max_value=4096;knob.step=.001
+		if pair[0]=="length": knob.min_value=0
+		knob.name="Point_"+pair[0];row.add_child(knob)
+		var input:=knob.formatted_input()
+		knob.value_changed.connect(func(v): if not syncing: edited.emit(pair[0],v))
 		fields[pair[0]]=input
 		input.text_changed.connect(func(s):
 			if syncing:return
@@ -42,8 +47,8 @@ func setup(can_list:bool,handles:bool) -> void:
 func show_values(values:Dictionary,absolute:float) -> void:
 	syncing=true
 	for key in fields:
-		var field:LineEdit=fields[key];field.get_parent().visible=values.has(key)
-		if values.has(key) and not field.has_focus():field.text=String.num(values[key],3)
+		var field:LineEdit=fields[key];field.get_parent().get_parent().visible=values.has(key)
+		if values.has(key) and not field.has_focus():field.text=String.num(values[key],3);field.get_parent().set_value_no_signal(values[key]);field.get_parent().bar.queue_redraw()
 	height_label.text=("高さ %+d〔%d〕"%[roundi(values.h),roundi(absolute)]) if values.has("h") else ""
 	syncing=false
 

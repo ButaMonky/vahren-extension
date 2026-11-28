@@ -6,13 +6,13 @@ const Mask := preload("selection_mask.gd")
 
 
 # 半径はマス単位。地図の対角線を覆う円盤より大きな計算領域を作らない。
-static func transform(source: EditorSelectionMask, action: String, radius: int = 1, soft: bool = false) -> EditorSelectionMask:
+static func transform(source: EditorSelectionMask, action: String, radius: float = 1, soft: bool = false) -> EditorSelectionMask:
 	var result := source.copy()
 	if source.is_empty(): return result
 	var extent := ceili(Vector2(source.dimensions).length())
 	var reach := clampi(radius, 0, extent)
 	match action:
-		"feather": result.feather(reach)
+		"feather": result.feather(clampf(radius,0,extent))
 		"sharpen":
 			for i in result.values.size():
 				result.values[i] = 1.0 if result.values[i] >= 0.5 else 0.0

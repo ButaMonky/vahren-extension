@@ -200,7 +200,7 @@ func build_options(box: VBoxContainer) -> void:
 	box.add_child(name_edit)
 	var start_row := HBoxContainer.new()
 	start_row.add_child(editor.make_label("始まり：戦闘開始の"))
-	var st := SpinBox.new()
+	var st := preload("number_slider.gd").new()
 	st.min_value = 0
 	st.max_value = 9999
 	st.step = 0.5
@@ -275,7 +275,7 @@ func _set_field(tr: Dictionary, k: String, v) -> void:
 
 
 func _spin(v: float, lo: float, hi: float, st: float, cb: Callable) -> SpinBox:
-	var s := SpinBox.new()
+	var s := preload("number_slider.gd").new()
 	s.min_value = lo
 	s.max_value = hi
 	s.step = st

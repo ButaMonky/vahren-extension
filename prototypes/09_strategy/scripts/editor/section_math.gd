@@ -27,7 +27,7 @@ static func move_range(n: int, k0: int, k1: int, dh: float, radius: int, falloff
 
 # 線に近い順に両側を割り当てる。四つの効き方はいずれも近いほど重みが大きい。
 # 同じ重みなら線に近いマス、それも同じなら断面に先に現れるマスが受け持つ。
-static func band(cells: Array[Vector2i], width: int, falloff: String, map, blur: int = -1, curve = null) -> Dictionary:
+static func band(cells: Array[Vector2i], width: int, falloff: String, map, blur: float = -1, curve = null) -> Dictionary:
 	var strips := {}
 	if cells.is_empty():
 		return strips
@@ -43,7 +43,7 @@ static func band(cells: Array[Vector2i], width: int, falloff: String, map, blur:
 	for distance in range(1, reach + 1):
 		var weight := HeightShapes.falloff_weight(falloff, float(distance) / (reach + 1))
 		if blur>=0:
-			var feather:=mini(blur,reach)
+			var feather:=minf(blur,reach)
 			var t:=clampf(float(distance-reach+feather)/(feather+1),0,1)
 			weight=1.0-(curve.sample(t) if curve!=null else smoothstep(0,1,t))
 		for source in cells:

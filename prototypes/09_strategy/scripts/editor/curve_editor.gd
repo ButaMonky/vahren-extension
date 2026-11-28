@@ -39,8 +39,8 @@ func _ready() -> void:
 	repeat_button.text="くり返し";bar.add_child(repeat_button)
 	add_child(repeat_controls);repeat_controls.visible=false
 	repeat_button.toggled.connect(func(v):repeat_controls.visible=v)
-	var count:=SpinBox.new();count.prefix="回数";count.min_value=1;count.max_value=256;count.value=curve.cycles;repeat_controls.add_child(count)
-	var span:=SpinBox.new();span.prefix="長さ";span.suffix="マス";span.max_value=4096;span.step=.1;span.value=curve.length_cells;span.tooltip_text="0 は回数指定";repeat_controls.add_child(span)
+	var count:=preload("number_slider.gd").new();count.prefix="回数";count.min_value=1;count.max_value=256;count.value=curve.cycles;repeat_controls.add_child(count)
+	var span:=preload("number_slider.gd").new();span.prefix="長さ";span.suffix="マス";span.max_value=4096;span.step=.1;span.value=curve.length_cells;span.tooltip_text="0 は回数指定";repeat_controls.add_child(span)
 	var mirrors:=CheckButton.new();mirrors.text="鏡映し";mirrors.button_pressed=curve.mirror;repeat_controls.add_child(mirrors)
 	var stack:=CheckButton.new();stack.text="終点から続ける";stack.button_pressed=curve.accumulate;repeat_controls.add_child(stack)
 	count.value_changed.connect(func(v):curve.cycles=int(v);update_curve())

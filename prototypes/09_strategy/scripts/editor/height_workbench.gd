@@ -524,7 +524,7 @@ func _choice(labels: Array) -> OptionButton:
 
 # 試作の数値欄に単位と範囲を表示する。
 func _number(initial: float, low: float, high: float, unit: String = "") -> SpinBox:
-	var box := SpinBox.new()
+	var box := preload("number_slider.gd").new()
 	box.min_value = low
 	box.max_value = high
 	box.value = initial
@@ -572,7 +572,7 @@ func _paint_number(parent: VBoxContainer, caption: String, node_name: String, ke
 		low: float, high: float, step: float, unit := "", scale_value := 1.0) -> SpinBox:
 	var box := _number(0, low, high, unit)
 	box.name = node_name
-	box.step = step
+	box.step = minf(step,0.1) if key in ["opacity","smooth_strength","flow","rate","blur_strength"] else step
 	var values := _extra if _extra.has(key) else _paint
 	box.value = float(values[key]) * scale_value
 	box.value_changed.connect(func(value: float) -> void:
@@ -585,16 +585,10 @@ func _paint_number(parent: VBoxContainer, caption: String, node_name: String, ke
 func _paint_size() -> void:
 	var box := _number(editor.brush_diameter, 1, editor.brush_limit(), "マス")
 	box.name = "HeightBrushSize"
+	box.set("scale_limit",256)
+	box.set("curved",true)
 	box.value_changed.connect(func(v: float) -> void: editor.set_brush_diameter(roundi(v)))
-	var controls := HBoxContainer.new()
-	var slider := HSlider.new()
-	slider.name = "HeightBrushSlider"
-	slider.custom_minimum_size.x = 48
-	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	controls.add_child(slider)
-	controls.add_child(box)
-	_row(_preview, "サイズ", controls)
-	box.share(slider)
+	_row(_preview, "サイズ", box)
 
 
 func _paint_toggle(parent: VBoxContainer, caption: String, node_name: String, key: String) -> CheckBox:
@@ -636,6 +630,8 @@ func _paint_tip() -> void:
 	_paint_size()
 	if selected_id not in ["pencil","ink"]:
 		var blur:=_number(100*(1.0-float(_paint.hardness)),0,100,"%")
+		blur.step=0.1
+		blur.value=100*(1.0-float(_paint.hardness))
 		blur.name="PaintBlur"
 		_row(_preview,"ぼかし",blur)
 		blur.get_parent().hide()

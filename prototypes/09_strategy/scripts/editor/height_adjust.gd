@@ -115,7 +115,7 @@ func spin(caption: String,key: String,initial: float,minimum: float,maximum: flo
 	var row:=HBoxContainer.new()
 	panel.add_child(row)
 	row.add_child(ed.make_label(caption))
-	var field:=SpinBox.new()
+	var field:=preload("number_slider.gd").new()
 	field.min_value=minimum
 	field.max_value=maximum
 	field.step=step

@@ -23,10 +23,11 @@ static func run(ed, action: String) -> void:
 	var caption := "縁の幅" if action == "border" else "半径"
 	if action in ["grow", "shrink"]: caption = "縁を動かす距離"
 	row.add_child(ed.make_label(caption))
-	var number := SpinBox.new()
+	var number := preload("number_slider.gd").new()
 	number.name = "SelectionRadius"
 	number.min_value = 1
 	number.max_value = maxi(255, maxi(ed.map.width, ed.map.height))
+	number.step = 0.1 if action == "feather" else 1.0
 	number.value = 3 if action == "feather" else 1
 	number.suffix = "マス"
 	number.select_all_on_focus = true
@@ -50,11 +51,11 @@ static func run(ed, action: String) -> void:
 static func _confirmed(ed, doc, action: String, title: String, number: SpinBox, soft: CheckBox) -> void:
 	if ed.doc_i < 0 or ed.docs[ed.doc_i] != doc: return
 	number.apply()
-	_apply(ed, action, title, int(number.value), soft != null and soft.button_pressed)
+	_apply(ed, action, title, number.value, soft != null and soft.button_pressed)
 
 
 # 以前の矩形道具が作った選択にも同じ演算を使う。何も選んでいないときは記録を増やさない。
-static func _apply(ed, action: String, title: String, radius: int, soft: bool) -> void:
+static func _apply(ed, action: String, title: String, radius: float, soft: bool) -> void:
 	var source: EditorSelectionMask = ed.selection_mask
 	if not source.active:
 		var legacy: Rect2i = ed.selection_tool().rect.intersection(Rect2i(Vector2i.ZERO, source.dimensions))

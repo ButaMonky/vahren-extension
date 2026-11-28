@@ -194,7 +194,7 @@ func rules(ed) -> void:
 	var rule:=OptionButton.new()
 	for s in ["差が指定以上なら崖","差が指定以下なら坂","地形の組み合わせを崖"]:rule.add_item(s)
 	box.add_child(rule)
-	var number:=SpinBox.new();number.max_value=255;number.value=ed.map.visual_threshold;box.add_child(number)
+	var number:=preload("number_slider.gd").new();number.max_value=255;number.value=ed.map.visual_threshold;box.add_child(number)
 	var terrains:=HBoxContainer.new();box.add_child(terrains)
 	var left:=OptionButton.new();var right:=OptionButton.new()
 	for id in ed.data.terrains:

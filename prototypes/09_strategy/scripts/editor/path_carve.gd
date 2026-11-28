@@ -63,7 +63,7 @@ func build() -> void:
 	chart.changed.connect(schedule)
 	spin("幅（マス）","width",6,1,128)
 	spin("深さ／高さ","depth",-8,-255,255)
-	spin("縁をなじませる幅","soft",1,0,64)
+	spin("縁をなじませる幅","soft",1,0,64,0.1)
 	var height_mode:=choice("高さの決め方",["地面に沿う","平らにならす","下流へ下げる","曲線で決める（縦断）"],"mode")
 	var drop:=spin("下がる量の最小値","drop",1,1,255)
 	drop.get_parent().hide()
