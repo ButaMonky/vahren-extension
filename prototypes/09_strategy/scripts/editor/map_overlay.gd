@@ -13,8 +13,11 @@ var cache := {}
 var last_bounds := Rect2i()
 var last_flags := 0
 var mesh: ArrayMesh
+var border_lines:Array=[]
 var lines := PackedVector2Array()
 var height_revision := -1
+var aux_dirty:=Rect2i()
+var aux_reset:=true
 var peak := 0
 var elapsed_us := 0
 
@@ -99,14 +102,17 @@ func draw(ed,node: Node2D) -> void:
 		for x in range(first.x,last.x+1):
 			var area := Rect2i(Vector2i(x,y)*BLOCK,Vector2i.ONE*BLOCK).intersection(bounds)
 			if not cache.has(area):
-				if Time.get_ticks_usec()-tick > 2400: continue
+				if bounds.get_area()>1024 and Time.get_ticks_usec()-tick > 2400: continue
 				_build(ed,area)
-				cache[area] = [mesh,lines,clines,cmajor]
+				cache[area] = [mesh,lines,clines,cmajor,border_lines]
 			var part: Array = cache[area]
 			if part[0] != null: node.draw_mesh(part[0],null)
 			if not part[2].is_empty(): node.draw_multiline(part[2],Color(1,1,1,0.45),1.0)
 			if not part[3].is_empty(): node.draw_multiline(part[3],Color(1,1,1,0.8),2.0)
 			if not part[1].is_empty(): node.draw_multiline(part[1],Color.RED,1.5)
+			if flags&32 and ed.camera.zoom.x*ed.TOP_CELL>=2:
+				for v in 3:
+					if not part[4][v].is_empty():node.draw_multiline(part[4][v],ed.edge_slope.COLORS[v],2./ed.camera.zoom.x)
 	elapsed_us = Time.get_ticks_usec()-tick
 
 # 等高線の間隔を変える（描き直す）
@@ -118,17 +124,22 @@ func set_contour_step(st: int) -> void:
 
 # 地図の交換時には古い形状を解放する。
 func clear() -> void:
+	aux_reset=true
 	cache.clear()
 	height_revision = -1
 
 # 高さが周囲の角にも影響するため、変更部分の周囲を作り直す。
 func invalidate(changed: Array) -> void:
-	if cache.is_empty() or changed.is_empty(): return
+	if changed.is_empty(): return
 	var r := Rect2i(changed[0],Vector2i.ONE)
 	for c in changed: r = r.merge(Rect2i(c,Vector2i.ONE))
 	invalidate_rect(r)
 
 func invalidate_rect(r: Rect2i) -> void:
+	aux_dirty=aux_dirty.merge(r) if aux_dirty.has_area() else r
+	invalidate_height_rect(r)
+
+func invalidate_height_rect(r:Rect2i) -> void:
 	r = r.grow(2)
 	for area in cache.keys():
 		if r.intersects(area): cache.erase(area)
@@ -136,6 +147,7 @@ func invalidate_rect(r: Rect2i) -> void:
 # 見えている範囲だけ頂点を作る。
 func _build(ed,bounds: Rect2i) -> void:
 	var m = ed.map
+	border_lines=[PackedVector2Array(),PackedVector2Array(),PackedVector2Array()]
 	var vertices := PackedVector2Array()
 	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
@@ -149,6 +161,12 @@ func _build(ed,bounds: Rect2i) -> void:
 			var i: int = m.idx(c)
 			var hs: PackedFloat32Array = ed.corners(c)
 			var pts := PackedVector2Array([ed.to_screen(x,y,hs[0]),ed.to_screen(x+1,y,hs[1]),ed.to_screen(x+1,y+1,hs[2]),ed.to_screen(x,y+1,hs[3])])
+			if flags&32:
+				for axis in 2:
+					var b:=c+(Vector2i.RIGHT if axis==0 else Vector2i.DOWN)
+					if not m.in_bounds(b):continue
+					var value:int=m.borders.get_value(c,b,m.width)
+					if value!=0 or m.looks_steep(c,b):border_lines[value].append_array(ed.edge_slope.endpoints(ed,Vector3i(x,y,axis)))
 			var col := _color(m.heights[i]) if flags & 1 else Color.TRANSPARENT
 			if flags & 2 and not m._open(c): col = col.blend(Color(1,0,0,0.45))
 			if flags & FLAG_MASK and i < ed.mask.size() and ed.mask[i] == 1: col = col.blend(Color(0.2,0.45,1,0.45))

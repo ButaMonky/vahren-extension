@@ -31,7 +31,13 @@ func snap(area:Rect2) -> PackedByteArray:
 	return img.get_data()
 
 func overlay_ready(kind:String,flag:int) -> bool:
-	var overlay=ed.split_view.pane(kind).display if ed.split_view.enabled else ed.display
+	await process_frame
+	await RenderingServer.frame_post_draw
+	if ed.split_view.enabled or ed.overview.visible:
+		await RenderingServer.frame_post_draw
+		var mat=ed.split_view.pane(kind)._material if ed.split_view.enabled else ed.overview.material
+		return mat.get_shader_parameter("overlay_flags") & flag != 0
+	var overlay=ed.display
 	for frame in 90:
 		await process_frame
 		for block in overlay.cache.values():

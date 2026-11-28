@@ -7,11 +7,18 @@ var terrain_image: Image
 var height_bytes := PackedByteArray()
 var height_image: Image
 var terrain_texture: ImageTexture
-var height_texture: ImageTexture
+var height_texture: Texture2DArray
+var tile_size:=32
+var tile_cols:=1
+var tile_max:=PackedByteArray()
 var palette := {}
 var last_update_ms := 0.0
 var last_update_cells := 0
 var update_count := 0
+var aux_image:Image
+var aux_texture:ImageTexture
+var cached_peak:=1
+var peak_update:=-1
 var _mode := ""
 var _iso := false
 
@@ -24,6 +31,8 @@ func _init() -> void:
 # 天面と二つの側面をGPUで各マスに繰り返し描く。
 func _build(ed) -> void:
 	source = ed.map
+	aux_image=null
+	peak_update=-1
 	palette.clear()
 	for id in ed.data.terrains:
 		palette[id] = Color(String(ed.data.terrains[id].get("color","#808080")))
@@ -38,7 +47,14 @@ func _build(ed) -> void:
 		for x in w:
 			_write_terrain(Vector2i(x,y))
 	terrain_texture = ImageTexture.create_from_image(terrain_image)
-	height_texture = ImageTexture.create_from_image(height_image)
+	tile_size=maxi(32,ceili(maxi(w,h)/16.0))
+	tile_cols=ceili(float(w)/tile_size)
+	var tiles:Array[Image]=[]
+	tile_max.resize(tile_cols*ceili(float(h)/tile_size))
+	for i in tile_max.size():tiles.append(height_tile(i))
+	height_texture=Texture2DArray.new()
+	height_texture.create_from_images(tiles)
+	material.set_shader_parameter("height_tile",tile_size)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	var a := Vector2.ZERO
@@ -74,6 +90,8 @@ func _write_terrain(c: Vector2i) -> void:
 # 等倍へ戻ると従来の詳しい地形描画を再開する。
 func sync(ed) -> void:
 	var show_small: bool = ed.map != null and ed.camera.zoom.x < DETAIL_ZOOM
+	var detailed_top:bool=ed.map!=null and ed.view_mode=="top" and ed.display.flags!=0
+	show_small=show_small or detailed_top
 	if show_small:
 		var rebuilt: bool = source != ed.map
 		if rebuilt: _build(ed)
@@ -86,7 +104,9 @@ func sync(ed) -> void:
 			material.set_shader_parameter("iso",iso)
 			material.set_shader_parameter("display_mode",maxi(0,["terrain","gray","bands","shade","slope"].find(mode)))
 		ed.view.hide()
-		ed.top_view.hide()
+		ed.top_view.visible=detailed_top and ed.camera.zoom.x>=DETAIL_ZOOM
+		if ed.top_view.visible:ed.top_view.z_index=1
+		bind_marks(ed,material)
 	elif visible and ed.map != null:
 		ed.view.visible = ed.view_mode == "iso"
 		ed.top_view.visible = ed.view_mode == "top"
@@ -95,14 +115,16 @@ func sync(ed) -> void:
 func update_cells(cells: Array[Vector2i], terrain_changed: bool) -> void:
 	var heights: PackedInt32Array = source.heights
 	var width: int = source.width
+	var dirty:=Rect2i(cells[0],Vector2i.ONE)
 	for cell in cells:
+		dirty=dirty.expand(cell).merge(Rect2i(cell,Vector2i.ONE))
 		var i := cell.y*width+cell.x
 		height_bytes[i] = heights[i]
+		height_image.set_pixelv(cell,Color8(heights[i],0,0))
 	if terrain_changed:
 		for cell in cells: _write_terrain(cell)
 		terrain_texture.update(terrain_image)
-	height_image.set_data(width,source.height,false,Image.FORMAT_R8,height_bytes)
-	height_texture.update(height_image)
+	upload_tiles(dirty)
 	last_update_cells = cells.size()
 	update_count += 1
 
@@ -111,7 +133,64 @@ func update_cells(cells: Array[Vector2i], terrain_changed: bool) -> void:
 func update_height_patch(rect: Rect2i, bytes: PackedByteArray, changed_count: int) -> void:
 	var patch := Image.create_from_data(rect.size.x,rect.size.y,false,Image.FORMAT_R8,bytes)
 	height_image.blit_rect(patch,Rect2i(Vector2i.ZERO,rect.size),rect.position)
-	height_texture.update(height_image)
-	height_bytes = height_image.get_data()
+	upload_tiles(rect)
+	if rect.get_area()<=256:
+		for y in rect.size.y:
+			for x in rect.size.x:height_bytes[(rect.position.y+y)*source.width+rect.position.x+x]=bytes[y*rect.size.x+x]
+	else:height_bytes=height_image.get_data()
 	last_update_cells = changed_count
 	update_count += 1
+
+# Both panes sample the same flags. Editing a cell updates its source rectangle once.
+func bind_marks(ed,mat:ShaderMaterial) -> void:
+	var flags:int=ed.display.flags
+	mat.set_shader_parameter("overlay_flags",flags)
+	if flags==0 and ed.height_display_mode!="slope":return
+	var size:=Vector2i(source.width,source.height)
+	var bounds:=Rect2i(Vector2i.ZERO,size)
+	var dirty:Rect2i=ed.display.aux_dirty.intersection(bounds)
+	if aux_image==null or ed.display.aux_reset:
+		dirty=bounds
+		if aux_image==null:aux_image=Image.create_empty(size.x,size.y,false,Image.FORMAT_RGBA8)
+	if dirty.has_area():
+		for y in range(dirty.position.y,dirty.end.y):
+			for x in range(dirty.position.x,dirty.end.x):
+				var c:=Vector2i(x,y)
+				var i:=y*size.x+x
+				var bits:=int(not source._open(c))
+				if i<ed.mask.size() and ed.mask[i]!=0:bits|=2
+				if source.edge[i]==1:bits|=4
+				if source.is_void(c):bits|=8
+				aux_image.set_pixelv(c,Color8(bits,source.borders.horizontal.get(i,0),source.borders.vertical.get(i,0),255))
+		if aux_texture==null or aux_texture.get_size()!=Vector2(size):aux_texture=ImageTexture.create_from_image(aux_image)
+		else:aux_texture.update(aux_image)
+		ed.display.aux_reset=false
+		ed.display.aux_dirty=Rect2i()
+	if flags&1 and peak_update!=update_count:
+		var sorted:=tile_max.duplicate()
+		sorted.sort()
+		cached_peak=sorted[-1]
+		peak_update=update_count
+	mat.set_shader_parameter("overlay_data",aux_texture)
+	mat.set_shader_parameter("highest",float(cached_peak))
+	mat.set_shader_parameter("contour_interval",ed.display.contour_step)
+	mat.set_shader_parameter("walk_step",int(ed.data.rules.max_step))
+	mat.set_shader_parameter("visual_step",int(source.visual_threshold))
+
+func height_tile(i:int) -> Image:
+	var start:=Vector2i(i%tile_cols,i/tile_cols)*tile_size
+	var area:=Rect2i(start,Vector2i.ONE*tile_size).intersection(Rect2i(Vector2i.ZERO,height_image.get_size()))
+	var tile:=Image.create_empty(tile_size,tile_size,false,Image.FORMAT_R8)
+	tile.blit_rect(height_image,area,Vector2i.ZERO)
+	var values:=tile.get_data()
+	values.sort()
+	tile_max[i]=values[-1]
+	return tile
+
+func upload_tiles(rect:Rect2i) -> void:
+	var first:=rect.position/tile_size
+	var last:=(rect.end-Vector2i.ONE)/tile_size
+	for y in range(first.y,last.y+1):
+		for x in range(first.x,last.x+1):
+			var index:=y*tile_cols+x
+			height_texture.update_layer(height_tile(index),index)

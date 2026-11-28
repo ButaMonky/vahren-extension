@@ -1792,7 +1792,7 @@ func _label(node: Node2D, at: Vector2, text: String, col: Color) -> void:
 # 地点・区域・効果範囲・配置区域の印。今の道具のものは濃く、ほかは薄く描く
 # 表示メニューで選んだ地形情報を印の下に描く。
 func draw_overlays(node: Node2D) -> void:
-	display.draw(self,node)
+	if not overview.visible:display.draw(self,node)
 
 
 # 地点と区域を重ねる。
@@ -1847,7 +1847,7 @@ var revision := 0
 # 大きな筆は矩形のまま画像へ送る。詳しい斜面と物の絵は必要になった時に更新する。
 func refresh_height_patch(rect: Rect2i, bytes: PackedByteArray, changed_count: int) -> void:
 	revision += 1
-	display.invalidate_rect(rect)
+	display.invalidate_height_rect(rect)
 	if (overview.visible or split_view.enabled) and overview.source == map:
 		overview.update_height_patch(rect,bytes,changed_count)
 		_deferred_height_rect = rect if not _deferred_height_rect.has_area() else rect.merge(_deferred_height_rect)

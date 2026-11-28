@@ -60,7 +60,7 @@ func _set_fast_present(on: bool) -> void:
 	if on:
 		_prior_vsync = DisplayServer.window_get_vsync_mode()
 		_prior_fps = Engine.max_fps
-		if _prior_fps == 0: Engine.max_fps = maxi(60,roundi(DisplayServer.screen_get_refresh_rate()))
+		if _prior_fps == 0: Engine.max_fps = maxi(120,roundi(DisplayServer.screen_get_refresh_rate()))
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	else:
 		DisplayServer.window_set_vsync_mode(_prior_vsync)

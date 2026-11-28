@@ -96,6 +96,10 @@ func _draw() -> void:
 	var bounds := visible_cells(editor)
 	if not bounds.has_area():
 		return
+	if editor.overview.visible:
+		if editor.view.show_grid:_draw_grid(bounds)
+		_draw_objects(bounds)
+		return
 	var display: String = editor.height_display_mode if editor.mode == "height" else "terrain"
 	var size_px := Vector2.ONE * float(editor.TOP_CELL)
 	for y in range(bounds.position.y, bounds.end.y):

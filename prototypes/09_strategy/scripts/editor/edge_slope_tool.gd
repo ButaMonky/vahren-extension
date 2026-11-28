@@ -102,19 +102,6 @@ func write(ed,values: Dictionary) -> void:
 
 func draw(ed,node: Node2D) -> void:
 	if not (ed.display.flags & 32) and not dragging: return
-	if ed.display.flags & 32:
-		var bounds: Rect2i=ed.display._bounds(ed)
-		for y in range(bounds.position.y,bounds.end.y):
-			for x in range(bounds.position.x,bounds.end.x):
-				for axis in 2:
-					var k:=Vector3i(x,y,axis)
-					if not valid(ed,k): continue
-					var a:=Vector2i(x,y)
-					var b:=a+(Vector2i.RIGHT if axis==0 else Vector2i.DOWN)
-					var v:int=ed.map.borders.get_value(a,b,ed.map.width)
-					if v==0 and not ed.map.looks_steep(a,b): continue
-					var points:=endpoints(ed,k)
-					node.draw_line(points[0],points[1],COLORS[v],2.0/ed.camera.zoom.x)
 	for k: Vector3i in changed:
 		var line:=endpoints(ed,k)
 		node.draw_line(line[0],line[1],Color.WHITE,3.0/ed.camera.zoom.x)
