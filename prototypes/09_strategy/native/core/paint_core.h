@@ -32,6 +32,7 @@ class PaintTip {
 public:
 	explicit PaintTip(PaintOptions options = {});
 	double weight(double dx, double dy) const;
+	double blend_height(double original, int sea, double strength) const;
 	int blend(int original, int sea, double coverage, double selection) const;
 	const PaintOptions &settings() const { return options; }
 	double step() const { return spacing; }
@@ -46,6 +47,7 @@ private:
 class PaintStroke {
 public:
 	bool begin(int w, int h, const int32_t *heights, int sea_level, const float *selection, PaintOptions options);
+	bool begin_layer(int w, int h, const float *heights, const float *influence, int sea_level, const float *selection, PaintOptions options);
 	PaintRect dab(double x, double y);
 	PaintRect line(double x0, double y0, double x1, double y1);
 	PaintRect end();
@@ -55,8 +57,11 @@ public:
 	int changed_count() const { return changes; }
 	const std::vector<int32_t> &before() const { return original; }
 	const std::vector<int32_t> &after() const { return current; }
+	const std::vector<float> &layer_heights(bool before) const { return before ? start_heights : layer_current; }
+	const std::vector<float> &layer_influence(bool before) const { return before ? start_influence : influence_current; }
 
 private:
+	bool initialize(int w, int h, int sea_level, const float *selection, PaintOptions options);
 	void new_event();
 	void stamp(double x, double y);
 	void stamp_copy(double x, double y, bool flip_x, bool flip_y, bool combine);
@@ -67,6 +72,7 @@ private:
 	double last_x = 0, last_y = 0, remaining = 0;
 	PaintTip tip;
 	std::vector<int32_t> original, current;
+	std::vector<float> start_heights, layer_current, start_influence, influence_current;
 	std::vector<double> coverage, mirror_weight;
 	std::vector<float> mask;
 	std::vector<int> mirror_cells;

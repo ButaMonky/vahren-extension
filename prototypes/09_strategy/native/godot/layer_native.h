@@ -1,0 +1,23 @@
+// 地図座標で指定した矩形だけを合成し、編集画面と履歴の配列へ渡す。
+#pragma once
+
+#include <godot_cpp/classes/ref_counted.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/rect2i.hpp>
+
+namespace godot {
+
+class LayerNative : public RefCounted {
+	GDCLASS(LayerNative, RefCounted)
+protected:
+	static void _bind_methods();
+public:
+	Dictionary compose_rect(const Array &layers, Rect2i rect, int sea) const;
+	Dictionary compose_into(const Array &layers, Rect2i rect, int sea, Vector2i map_size,
+			PackedInt32Array map_heights, Array map_terrain, bool update_terrain) const;
+	void apply_layer_patch(Dictionary layer, Rect2i rect, const Dictionary &patch) const;
+};
+
+}

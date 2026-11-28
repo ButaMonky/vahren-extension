@@ -21,9 +21,12 @@ protected:
 
 public:
 	bool begin(Vector2i size, const PackedInt32Array &heights, int sea, const PackedFloat32Array &selection, const Dictionary &options);
+	bool begin_layer(const Dictionary &layer, int sea, const PackedFloat32Array &selection, const Dictionary &options);
 	Rect2i dab(Vector2 position);
 	Rect2i line(Vector2 from, Vector2 to);
 	Dictionary end();
+	void write_layer_rect(Dictionary layer, Rect2i rect) const;
+	Dictionary end_layer();
 	PackedInt32Array get_heights() const;
 	PackedByteArray get_height_bytes(Rect2i rect) const;
 	int get_dab_count() const { return stroke.dab_count(); }

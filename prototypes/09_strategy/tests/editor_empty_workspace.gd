@@ -194,7 +194,7 @@ func unsaved() -> void:
 	await key(KEY_ENTER)
 	save = dialog("地図を保存") as FileDialog
 	if not save: return
-	var path := temp_dir.path_join("saved.json")
+	var path := temp_dir.path_join("saved.work.json")
 	save.file_selected.emit(path)
 	await settle()
 	check("保存が成功してから最後のタブを閉じる",empty_state() and FileAccess.file_exists(path))

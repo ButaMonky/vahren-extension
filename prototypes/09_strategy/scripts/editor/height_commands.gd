@@ -18,9 +18,7 @@ static func run(ed, action: String, value = null) -> void:
 			if int(value) >= 0 and int(value) < ed.files.paths.size():
 				ed.files._selected(int(value))
 		"backup": ed._open_dialog(true)
-		"save":
-			if ed.current_path.is_empty(): ed._ask_save_as()
-			else: ed._save(ed.current_path)
+		"save": ed._save_current()
 		"save_as": ed._ask_save_as()
 		"close", "close_all": ed.close_from_menu(action == "close_all")
 		"undo": ed.undo()
@@ -54,7 +52,7 @@ static func run(ed, action: String, value = null) -> void:
 		"panels": ed._height_ui.panels.toggle_temporary()
 		"help": ed._help()
 		"guide": _guide(ed)
-		"export": ed._height_ui._unavailable("ゲーム用の地図を書き出す")
+		"export", "export_as": ed._export_current(action == "export_as")
 
 		"paste_in_place":
 			if not ed.clipboard.tiles.is_empty():
@@ -167,6 +165,7 @@ static func shortcut(ed, event: InputEventKey) -> bool:
 		if event.shift_pressed:
 			match key:
 				KEY_A: action = "select_none"
+				KEY_E: action = "export_as"
 				KEY_J: action = "fit"
 				KEY_S: action = "save_as"
 				KEY_W: action = "close_all"

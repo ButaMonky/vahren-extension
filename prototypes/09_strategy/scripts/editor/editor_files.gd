@@ -6,6 +6,40 @@ var paths: Array[String] = []
 var menu := MenuButton.new()
 var editor
 
+# ゲーム用と作業用が同じ名前でも、拡張子で区別する。
+static func is_work_path(path: String) -> bool:
+	return path.to_lower().ends_with(".work.json")
+
+# 同じフォルダーに置く作業ファイルの名前を作る。
+static func work_path_for(path: String) -> String:
+	if path.is_empty() or is_work_path(path): return path
+	var base := path.get_basename() if path.to_lower().ends_with(".json") else path
+	return base + ".work.json"
+
+# 作業ファイル名から通常の地図の名前を取り出す。
+static func game_path_for(path: String) -> String:
+	if is_work_path(path): return path.left(-".work.json".length()) + ".json"
+	return path
+
+# レイヤーを含む作業用の辞書は、通常の地図の書き出しとは独立して組み立てる。
+func work_text() -> String:
+	var model: Dictionary = editor.map_for_save()
+	model["editor_layers"] = editor.layer_stack.export_layers()
+	return JSON.stringify(model, "", false, true)
+
+# 一時ファイルを書き終えてから差し替え、失敗時は元のファイルを保つ。
+func write_text(path: String, content: String) -> bool:
+	var temp := path + ".%s.tmp" % str(Time.get_ticks_usec())
+	var file := FileAccess.open(temp, FileAccess.WRITE)
+	if file == null: return false
+	file.store_string(content)
+	file.flush()
+	var error := file.get_error()
+	file.close()
+	if error == OK and DirAccess.rename_absolute(temp, path) == OK: return true
+	DirAccess.remove_absolute(temp)
+	return false
+
 # 一覧を読み、三分間隔のタイマーを開始する。
 func setup(ed) -> void:
 	editor = ed
@@ -64,30 +98,24 @@ func backup() -> void:
 	if DirAccess.make_dir_recursive_absolute(dir) != OK:
 		editor._message("バックアップフォルダーを作成できません")
 		return
-	var base: String = editor.current_path.get_file().get_basename()
+	var base: String = game_path_for(editor.current_path).get_file().get_basename()
 	if base.is_empty(): base = "untitled"
 	var now := Time.get_datetime_string_from_system()
 	var stamp := now.replace("-","").replace(":","").replace("T","_")
 	var stem := dir.path_join(base+"_"+stamp)
-	var path := stem+".json"
+	var path := stem+".work.json"
 	var seq := -1
 	for file in DirAccess.get_files_at(dir):
 		if file == path.get_file(): seq = maxi(seq,0)
-		elif file.begins_with(stem.get_file()+"_") and file.ends_with(".json"):
-			seq = maxi(seq,int(file.get_basename().get_slice("_",file.get_basename().count("_"))))
-	if seq >= 0: path = stem+"_%03d.json" % (seq+1)
-	var f := FileAccess.open(path+".tmp",FileAccess.WRITE)
-	if f == null: return
-	f.store_string(editor.BattleMap.dict_to_text(editor.map_for_save()))
-	f.flush()
-	var err := f.get_error()
-	f.close()
-	if err != OK or DirAccess.rename_absolute(path+".tmp",path) != OK:
+		elif file.begins_with(stem.get_file()+"_") and file.ends_with(".work.json"):
+			seq = maxi(seq,int(file.trim_suffix(".work.json").get_slice("_",file.count("_"))))
+	if seq >= 0: path = stem+"_%03d.work.json" % (seq+1)
+	if not write_text(path, work_text()):
 		editor._message("バックアップを保存できません")
 		return
 	var entries := []
 	var pattern := RegEx.new()
-	pattern.compile("_(\\d{8}_\\d{6})(?:_(\\d+))?\\.json$")
+	pattern.compile("_(\\d{8}_\\d{6})(?:_(\\d+))?(?:\\.work)?\\.json$")
 	for file in DirAccess.get_files_at(dir):
 		var hit := pattern.search(file)
 		if hit: entries.append([hit.get_string(1),int(hit.get_string(2)),file])

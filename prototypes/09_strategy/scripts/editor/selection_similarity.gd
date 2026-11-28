@@ -8,13 +8,14 @@ const CORNERS := [Vector2i(-1,-1), Vector2i(1,-1), Vector2i(1,1), Vector2i(-1,1)
 
 # 地図に触れず、一つの未合成マスクを返す。地図の外を指定すると空になる。
 static func select(map, start: Vector2i, criterion: String, threshold: int, connected: bool,
-		diagonal: bool, antialias: bool) -> EditorSelectionMask:
+		diagonal: bool, antialias: bool, source := PackedInt32Array()) -> EditorSelectionMask:
 	var size_in_cells := Vector2i(map.width, map.height)
 	var mask := EditorSelectionMask.new(size_in_cells)
 	mask.active = true
 	if not map.in_bounds(start): return mask
 	var origin: int = map.idx(start)
-	var height: int = map.heights[origin]
+	if source.is_empty(): source = map.heights
+	var height: int = source[origin]
 	var terrain: String = map.terrain[origin]
 	var compare_height := criterion != "terrain"
 	var compare_terrain := criterion != "height"
@@ -29,7 +30,7 @@ static func select(map, start: Vector2i, criterion: String, threshold: int, conn
 		while head < queue.size():
 			var index := queue[head]
 			head += 1
-			if not _matches(map, index, height, terrain, tolerance, compare_height, compare_terrain): continue
+			if not _matches(source,map, index, height, terrain, tolerance, compare_height, compare_terrain): continue
 			mask.values[index] = 1.0
 			var cell := Vector2i(index % size_in_cells.x, floori(float(index) / size_in_cells.x))
 			for offset: Vector2i in offsets:
@@ -41,16 +42,16 @@ static func select(map, start: Vector2i, criterion: String, threshold: int, conn
 				queue.append(next)
 	else:
 		for i in mask.values.size():
-			if _matches(map, i, height, terrain, tolerance, compare_height, compare_terrain):
+			if _matches(source,map, i, height, terrain, tolerance, compare_height, compare_terrain):
 				mask.values[i] = 1.0
 	if antialias: _smooth_corners(mask)
 	return mask
 
 
 # 高さ・地形はそれぞれ指定されている場合だけ判定する。しきい値と等しい差も含む。
-static func _matches(map, index: int, height: int, terrain: String, threshold: int,
+static func _matches(source: PackedInt32Array,map, index: int, height: int, terrain: String, threshold: int,
 		compare_height: bool, compare_terrain: bool) -> bool:
-	return (not compare_height or absi(map.heights[index] - height) <= threshold) and (not compare_terrain or map.terrain[index] == terrain)
+	return (not compare_height or absi(source[index] - height) <= threshold) and (not compare_terrain or map.terrain[index] == terrain)
 
 
 # 加わったマスの凸角を半径半マスの円弧で滑らかにし、外にある不適合マスには広げない。

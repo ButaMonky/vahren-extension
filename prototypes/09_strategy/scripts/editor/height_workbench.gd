@@ -18,6 +18,8 @@ const PaintSwatches := preload("paint_swatches.gd")
 var _swatches: PaintSwatches
 var settings := preload("editor_settings.gd").new()
 var panels := preload("slim_panels.gd").new()
+const LayerPanel := preload("layer_panel.gd")
+var layer_panel: LayerPanel
 var dock_tabs: TabContainer
 var _groups: Array = []
 var selected_id := "brush"
@@ -447,7 +449,14 @@ func _show_tool(id: String) -> void:
 	if id in Catalog.SELECTION: _selection_options(id)
 	elif id in PaintInput.EXTRA_TOOLS: _extra_tool_options()
 	elif id in PaintInput.NATIVE_TOOLS: _paint_options()
-	elif id == "pick": _preview.add_child(editor.make_note("マスをクリックして高さを拾います。"))
+	elif id == "pick":
+		_preview.add_child(editor.make_note("マスをクリックして高さを拾います。"))
+		var merged := CheckBox.new()
+		merged.name = "SampleMerged"
+		merged.text = "見えている結果から拾う"
+		merged.button_pressed = editor.layer_stack.sample_merged
+		merged.toggled.connect(func(on: bool) -> void: editor.layer_stack.sample_merged = on)
+		_preview.add_child(merged)
 	elif id == "ruler": _preview.add_child(editor.make_note("左ドラッグで距離と段差を測ります。"))
 	elif id not in Catalog.WORKING: _preview.add_child(editor.make_note("この道具の操作は試作中です。"))
 	panels.refresh_left()
@@ -785,20 +794,11 @@ func _build_resources() -> void:
 	dock_tabs.name = "HeightDockTabs"
 	dock_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	resources.add_child(dock_tabs)
-	var layers := VBoxContainer.new()
-	layers.name = "HeightLayers"
-	layers.add_theme_constant_override("separation", 8)
-	dock_tabs.add_child(layers)
+	layer_panel = LayerPanel.new()
+	layer_panel.name = "HeightLayers"
+	dock_tabs.add_child(layer_panel)
+	layer_panel.setup(editor)
 	dock_tabs.set_tab_title(0, "レイヤー")
-	var layer := Button.new()
-	layer.text = "高さ"
-	layer.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	layer.toggle_mode = true
-	layer.set_pressed_no_signal(true)
-	layer.pressed.connect(func() -> void: layer.set_pressed_no_signal(true))
-	layers.add_child(layer)
-	_row(layers, "モード", _choice(Catalog.BLENDS))
-	_row(layers, "不透明度", _number(100, 0, 100, "%"))
 	for caption in ["チャンネル", "パス", "履歴"]:
 		var tab := VBoxContainer.new()
 		tab.name = caption

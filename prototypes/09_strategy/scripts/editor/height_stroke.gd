@@ -5,6 +5,8 @@ var engine
 var options := {}
 var position := Vector2.ZERO
 var label := ""
+var layer := {}
+var offset := Vector2.ZERO
 
 func settings(ed) -> Dictionary:
 	var config: Dictionary = ed._height_ui.paint_options()
@@ -38,35 +40,67 @@ func start(ed, point: Vector2, text: String) -> bool:
 			weights.fill(1.0)
 		for i in ed.mask.size():
 			if ed.mask[i]: weights[i] = 0.0
-	if not engine.begin(Vector2i(ed.map.width,ed.map.height),ed.map.heights,ed._height_ui.sea_level(),weights,options): return false
+	if not prepare(ed,weights,options): return false
 	label = text
 	position = point
 	stamp(ed)
 	return true
 
+# 複数枚のときはレイヤーの座標で筆を動かし、地図の外を選択から外す。
+func prepare(ed, weights: PackedFloat32Array, config: Dictionary) -> bool:
+	layer = {}
+	offset = Vector2.ZERO
+	if ed.layer_stack.locked(ed): return false
+	if ed.layer_stack.layers.size() <= 1:
+		return engine.begin(Vector2i(ed.map.width,ed.map.height),ed.map.heights,ed._height_ui.sea_level(),weights,config)
+	layer = ed.layer_stack.layers[ed.layer_stack.selected]
+	offset = Vector2(layer.offset)
+	if layer.offset != Vector2i.ZERO or layer.size != Vector2i(ed.map.width,ed.map.height):
+		var local := PackedFloat32Array()
+		local.resize(layer.size.x * layer.size.y)
+		var clip := Rect2i(layer.offset,layer.size).intersection(Rect2i(0,0,ed.map.width,ed.map.height))
+		for y in range(clip.position.y,clip.end.y):
+			for x in range(clip.position.x,clip.end.x):
+				var i: int = (y-layer.offset.y)*layer.size.x+x-layer.offset.x
+				local[i] = 1.0 if weights.is_empty() else weights[y*ed.map.width+x]
+		weights = local
+	config = config.duplicate()
+	config.symmetry_center = Vector2(config.symmetry_center) - offset
+	return engine.begin_layer(layer,ed._height_ui.sea_level(),weights,config)
+
 func stamp(ed) -> void:
-	var rect: Rect2i = engine.dab(position)
+	var rect: Rect2i = engine.dab(position - offset)
 	_publish(ed,rect)
 
 func move(ed, point: Vector2, smooth: bool) -> void:
 	if smooth and options.get("smoothing",false):
 		point = position.lerp(point,1.0 - 0.9 * float(options.smooth_strength))
 	if point == position: return
-	var rect: Rect2i = engine.line(position,point)
+	var rect: Rect2i = engine.line(position-offset,point-offset)
 	position = point
 	_publish(ed,rect)
 
 func _publish(ed, rect: Rect2i) -> void:
 	if not rect.has_area(): return
+	if not layer.is_empty():
+		engine.write_layer_rect(layer,rect)
+		ed.layer_stack.compose(ed,Rect2i(rect.position+layer.offset,rect.size),layer.has_terrain and ed.layer_stack.selected > 0)
+		return
 	var tick := Time.get_ticks_usec()
 	ed.map.heights = engine.get_heights()
 	ed.refresh_height_patch(rect,engine.get_height_bytes(rect),engine.get_changed_count())
 	ed.overview.last_update_ms = (Time.get_ticks_usec() - tick) / 1000.0
 
 func finish(ed) -> void:
+	if not layer.is_empty():
+		var diff: Dictionary = engine.end_layer()
+		ed.layer_stack.record_patch(ed,layer,diff.rect,diff.before,diff.after,label)
+		layer = {}
+		return
 	var patch: Dictionary = engine.end()
 	var rect: Rect2i = patch.rect
 	if not rect.has_area(): return
+	ed.layer_stack.preview.emit()
 	ed.history.push(label,restore.bind(ed,rect,patch.before),restore.bind(ed,rect,patch.after))
 	ed.dirty = true
 	ed._update_title()
@@ -74,6 +108,7 @@ func finish(ed) -> void:
 func restore(ed, rect: Rect2i, values: PackedInt32Array) -> void:
 	ed.map.heights = engine.apply_patch(ed.map.heights,Vector2i(ed.map.width,ed.map.height),rect,values)
 	ed.refresh_height_patch(rect,PackedByteArray(Array(values)),rect.get_area())
+	ed.layer_stack.preview.emit()
 
 func preview(ed, cell: Vector2i) -> int:
 	var height: int = ed.map.h_at(cell)

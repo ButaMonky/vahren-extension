@@ -50,14 +50,15 @@ vx::PaintOptions settings(const Dictionary &d, Vector2i size = {}) {
 
 Rect2i godot_rect(vx::PaintRect r) { return Rect2i(r.x, r.y, r.w, r.h); }
 
-PackedInt32Array pack_rect(const std::vector<int32_t> &buffer, int width, vx::PaintRect rect) {
-	PackedInt32Array packed;
-	if (rect.empty()) return packed;
+template <typename Packed, typename Value>
+Packed pack_rect(const std::vector<Value> &buffer, int width, vx::PaintRect rect) {
+	Packed packed;
+	if (rect.empty() || buffer.empty()) return packed;
 	packed.resize(int64_t(rect.w) * rect.h);
-	int32_t *out = packed.ptrw();
+	Value *out = packed.ptrw();
 	for (int y = 0; y < rect.h; ++y) {
 		const int i = (rect.y + y) * width + rect.x;
-		std::memcpy(out + y * rect.w, buffer.data() + i, rect.w * sizeof(int32_t));
+		std::copy_n(buffer.data() + i, rect.w, out + y * rect.w);
 	}
 	return packed;
 }
@@ -66,6 +67,9 @@ PackedInt32Array pack_rect(const std::vector<int32_t> &buffer, int width, vx::Pa
 
 void PaintNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("begin", "size", "heights", "sea", "selection", "options"), &PaintNative::begin);
+	ClassDB::bind_method(D_METHOD("begin_layer", "layer", "sea", "selection", "options"), &PaintNative::begin_layer);
+	ClassDB::bind_method(D_METHOD("write_layer_rect", "layer", "rect"), &PaintNative::write_layer_rect);
+	ClassDB::bind_method(D_METHOD("end_layer"), &PaintNative::end_layer);
 	ClassDB::bind_method(D_METHOD("dab", "position"), &PaintNative::dab);
 	ClassDB::bind_method(D_METHOD("line", "from", "to"), &PaintNative::line);
 	ClassDB::bind_method(D_METHOD("end"), &PaintNative::end);
@@ -93,8 +97,56 @@ Dictionary PaintNative::end() {
 	const vx::PaintRect r = stroke.end();
 	Dictionary result;
 	result["rect"] = godot_rect(r);
-	result["before"] = pack_rect(stroke.before(), stroke.width(), r);
-	result["after"] = pack_rect(stroke.after(), stroke.width(), r);
+	result["before"] = pack_rect<PackedInt32Array>(stroke.before(), stroke.width(), r);
+	result["after"] = pack_rect<PackedInt32Array>(stroke.after(), stroke.width(), r);
+	return result;
+}
+
+bool PaintNative::begin_layer(const Dictionary &layer, int sea, const PackedFloat32Array &selection, const Dictionary &options) {
+	const Vector2i size = layer.get("size", Vector2i());
+	const PackedFloat32Array heights = layer.get("heights", PackedFloat32Array());
+	const PackedFloat32Array influence = layer.get("influence", PackedFloat32Array());
+	const int64_t n = int64_t(size.x) * size.y;
+	if (bool(layer.get("lock_content", false)) || size.x <= 0 || size.y <= 0 ||
+			heights.size() != n || (!influence.is_empty() && influence.size() != n) || (!selection.is_empty() && selection.size() != n)) {
+		stroke = {};
+		return false;
+	}
+	return stroke.begin_layer(size.x, size.y, heights.ptr(), influence.is_empty() ? nullptr : influence.ptr(), sea,
+			selection.is_empty() ? nullptr : selection.ptr(), settings(options, size));
+}
+
+void PaintNative::write_layer_rect(Dictionary layer, Rect2i rect) const {
+	const Vector2i size(stroke.width(), stroke.height());
+	if (Vector2i(layer.get("size", Vector2i())) != size || bool(layer.get("lock_content", false))) return;
+	rect = rect.intersection(Rect2i(Vector2i(), size));
+	if (!rect.has_area() || stroke.layer_heights(false).empty()) return;
+	for (bool height : {true, false}) {
+		const char *key = height ? "heights" : "influence";
+		const auto &source = height ? stroke.layer_heights(false) : stroke.layer_influence(false);
+		PackedFloat32Array target = layer.get(key, PackedFloat32Array());
+		if (source.empty() || target.size() != static_cast<int64_t>(source.size())) continue;
+		float *out = target.ptrw();
+		for (int y = 0; y < rect.size.y; ++y) {
+			const int start = (rect.position.y + y) * size.x + rect.position.x;
+			std::copy_n(source.data() + start, rect.size.x, out + start);
+		}
+		layer[key] = target;
+	}
+}
+
+Dictionary PaintNative::end_layer() {
+	const vx::PaintRect r = stroke.end();
+	Dictionary result;
+	result["rect"] = godot_rect(r);
+	for (bool before : {true, false}) {
+		Dictionary patch;
+		patch["heights"] = pack_rect<PackedFloat32Array>(stroke.layer_heights(before), stroke.width(), r);
+		if (!stroke.layer_influence(before).empty()) {
+			patch["influence"] = pack_rect<PackedFloat32Array>(stroke.layer_influence(before), stroke.width(), r);
+		}
+		result[before ? "before" : "after"] = patch;
+	}
 	return result;
 }
 
@@ -108,7 +160,7 @@ PackedInt32Array PaintNative::get_heights() const {
 PackedByteArray PaintNative::get_height_bytes(Rect2i rect) const {
 	rect = rect.intersection(Rect2i(0, 0, stroke.width(), stroke.height()));
 	PackedByteArray bytes;
-	if (!rect.has_area()) return bytes;
+	if (!rect.has_area() || stroke.after().empty()) return bytes;
 	bytes.resize(int64_t(rect.size.x) * rect.size.y);
 	uint8_t *out = bytes.ptrw();
 	for (int y = 0; y < rect.size.y; ++y) {

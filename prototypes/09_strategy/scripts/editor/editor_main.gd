@@ -103,6 +103,7 @@ var _ui: Control
 var selection_ui := preload("height_selection_ui.gd").new()
 var selection_outline := preload("selection_outline.gd").new()
 var _selection_capture := false
+var layer_stack := preload("layer_stack.gd").new()
 var paint_input := preload("height_paint_input.gd").new()
 var _height_ui := preload("height_workbench.gd").new()
 var _mode_tabs: TabBar
@@ -331,6 +332,22 @@ func _ready() -> void:
 func _open_path(path: String, backup := false) -> void:
 	if backup:
 		_read_tab(path, true)
+	elif not files.is_work_path(path) and FileAccess.file_exists(files.work_path_for(path)):
+		var choice := ConfirmationDialog.new()
+		choice.title = "開くファイルを選ぶ"
+		choice.dialog_text = "「%s」にはレイヤーを含む作業ファイルもあります。" % path.get_file()
+		choice.ok_button_text = "作業ファイルを開く"
+		choice.cancel_button_text = "キャンセル"
+		choice.add_button("ゲーム用の地図を開く", true, "game")
+		choice.confirmed.connect(func() -> void:
+			open_tab(files.work_path_for(path))
+			choice.queue_free())
+		choice.custom_action.connect(func(action: StringName) -> void:
+			if action == &"game": open_tab(path)
+			choice.queue_free())
+		choice.canceled.connect(choice.queue_free)
+		_ui.add_child(choice)
+		choice.popup_centered()
 	else:
 		open_tab(path)
 
@@ -369,8 +386,26 @@ func _read_tab(path: String, backup: bool) -> int:
 	if not model is Dictionary or not model.has("size") or not model.has("terrain"):
 		_message("地図を読み込めませんでした：%s" % path)
 		return -1
+	var is_work: bool = model.has("editor_layers")
+	if (files.is_work_path(path) and not is_work) or (is_work and not model.editor_layers is Dictionary):
+		_message("作業ファイルのレイヤーを読み込めませんでした：%s" % path)
+		return -1
+	var previous := doc_i
 	var i := _add_tab(model, "" if backup else path)
+	if is_work and not layer_stack.import_layers(self, model.editor_layers):
+		close_tab(i, true)
+		switch_tab(previous)
+		_message("作業ファイルのレイヤーを読み込めませんでした：%s" % path)
+		return -1
+	_bind_layer_panel()
 	if not backup:
+		var doc := docs[i]
+		doc.game_path = files.game_path_for(path)
+		if is_work:
+			doc.work_path = path
+		else:
+			doc.original_game_text = FileAccess.get_file_as_string(path)
+			doc.original_game_digest = BattleMap.dict_to_text(map_for_save()).sha256_text()
 		files.remember(path)
 	return i
 
@@ -603,9 +638,9 @@ func _save_before_close(doc: MapDoc) -> void:
 	if i < 0:
 		return
 	switch_tab(i)
-	if current_path.is_empty():
+	if _work_destination().is_empty():
 		_ask_save_as(true)
-	elif _save(current_path):
+	elif _save(_work_destination()):
 		close_tab(i, true)
 	else:
 		_cancel_close()
@@ -614,6 +649,9 @@ func _save_before_close(doc: MapDoc) -> void:
 # タブ自体は保ったまま、渡された地図で編集内容と履歴を初期化する。
 func _open_dict(m: Dictionary) -> void:
 	_load_map(m)
+	layer_stack = preload("layer_stack.gd").new()
+	layer_stack.reset(self)
+	_bind_layer_panel()
 	gimmick_docs.clear()
 	_original_docs.clear()
 	for p in map.gimmicks:
@@ -627,6 +665,11 @@ func _open_dict(m: Dictionary) -> void:
 	history.clear()
 	dirty = false
 	_update_title()
+
+# 新しい地図・復元したタブの一覧を、現在のレイヤーに結び直す。
+func _bind_layer_panel() -> void:
+	if is_instance_valid(_height_ui.layer_panel):
+		_height_ui.layer_panel.bind_stack()
 
 # 地形と表示だけを構築し、台本・履歴は呼び出し元が管理する。
 func _load_map(m: Dictionary, keep_mask := false) -> void:
@@ -688,9 +731,10 @@ func replace_map(d: Dictionary, record := true) -> void:
 	# 交換前の地図で描いた断面を、その地図の履歴として先に確定する。
 	_section.finish_drag()
 	if record:
-		_push_record({"snapshot_before": map.to_dict().duplicate(true), "snapshot_after": d.duplicate(true),
+		_push_record({"layers_before":layer_stack.export_layers() if layer_stack.layers.size() > 1 else {}, "snapshot_before": map.to_dict().duplicate(true), "snapshot_after": d.duplicate(true),
 			"selection_before": selection_mask.copy(), "rect_before": selection_tool().rect}, "地図の入れ替え")
 	_load_map(d)
+	layer_stack.reset(self)
 	_select_tool(tool_i)
 	dirty = true
 	_update_title()
@@ -716,25 +760,33 @@ func map_for_save() -> Dictionary:
 	return saved
 
 
+# 作業中の地図の保存先。初めてなら元の地図の隣に作る。
+func _work_destination() -> String:
+	var doc := docs[doc_i]
+	if not doc.work_path.is_empty(): return doc.work_path
+	return files.work_path_for(doc.game_path if current_path.is_empty() else current_path)
+
+
+# 保存先のない新規地図だけ名前を聞く。
+func _save_current() -> void:
+	var path := _work_destination()
+	if path.is_empty(): _ask_save_as()
+	else: _save(path)
+
+
+# レイヤーと台本を含む作業ファイルを保存し、このタブの未保存の印を消す。
 func _save(path: String) -> bool:
 	var other := _find_path(path)
 	if other >= 0 and other != doc_i:
 		_message("ほかのタブで開いています：%s" % path)
 		return false
-	var text: String = BattleMap.dict_to_text(map_for_save())
-	var temp := path + ".%s.tmp" % str(Time.get_ticks_usec())
-	var f := FileAccess.open(temp, FileAccess.WRITE)
-	if f == null:
+	if not files.write_text(path, files.work_text()):
 		_message("保存できませんでした：%s" % path)
 		return false
-	f.store_string(text)
-	f.flush()
-	var error := f.get_error()
-	f.close()
-	if error != OK or DirAccess.rename_absolute(temp, path) != OK:
-		DirAccess.remove_absolute(temp)
-		_message("保存できませんでした：%s" % path)
-		return false
+	var doc := docs[doc_i]
+	if path != _work_destination() or doc.game_path.is_empty():
+		doc.game_path = files.game_path_for(path)
+	doc.work_path = path
 	current_path = path
 	files.remember(path)
 	dirty = false
@@ -745,6 +797,33 @@ func _save(path: String) -> bool:
 	else:
 		_message("保存しました：%s（地図の検査で注意が %d 件。データ →「この地図」で確かめられます）" % [path, probs.size()])
 	return true
+
+
+# 重ねた地図を従来の形式で書き出す。作業ファイルの未保存の印は保つ。
+func _export_map(path: String) -> bool:
+	if files.is_work_path(path) or (not docs[doc_i].work_path.is_empty() and _find_path(path) == doc_i):
+		_message("ゲーム用の地図には作業ファイルと別の名前を指定してください")
+		return false
+	var other := _find_path(path)
+	if other >= 0 and other != doc_i:
+		_message("ほかのタブで開いています：%s" % path)
+		return false
+	var doc := docs[doc_i]
+	var content := BattleMap.dict_to_text(map_for_save())
+	if content.sha256_text() == doc.original_game_digest:
+		content = doc.original_game_text
+	if not files.write_text(path, content):
+		_message("書き出せませんでした：%s" % path)
+		return false
+	doc.game_path = path
+	_message("ゲーム用の地図を書き出しました：%s" % path)
+	return true
+
+
+# 初めての書き出しと名前を付けて書き出す操作は保存先を聞く。
+func _export_current(choose := false) -> void:
+	if choose or docs[doc_i].game_path.is_empty(): _ask_save_as(false, true)
+	else: _export_map(docs[doc_i].game_path)
 
 
 # 未保存の編集内容を独立した戦闘窓に渡す。読み終わった一時地図は子側で片付ける。
@@ -767,20 +846,24 @@ func _test_battle() -> void:
 	_message("編集中の地図で試験戦闘を開きました")
 
 
-func _ask_save_as(close_after := false) -> void:
+func _ask_save_as(close_after := false, game := false) -> void:
 	var doc := docs[doc_i]
 	var d := FileDialog.new()
 	d.file_mode = FileDialog.FILE_MODE_SAVE_FILE
 	d.access = FileDialog.ACCESS_FILESYSTEM
-	d.filters = PackedStringArray(["*.json ; 地図ファイル"])
+	d.filters = PackedStringArray(["*.json ; ゲーム用の地図" if game else "*.work.json ; 作業ファイル"])
 	d.use_native_dialog = true
-	d.title = "地図を保存"
-	d.current_path = ProjectSettings.globalize_path(current_path) if current_path.begins_with("res://") else current_path
+	d.title = "ゲーム用の地図を書き出す" if game else "地図を保存"
+	var target := doc.game_path if game else _work_destination()
+	if not target.is_empty():
+		d.current_path = ProjectSettings.globalize_path(target)
+	else:
+		d.current_file = map.name.validate_filename() + (".json" if game else ".work.json")
 	d.file_selected.connect(func(p: String) -> void:
 		var i := docs.find(doc)
 		if i >= 0:
 			switch_tab(i)
-			var saved := _save(p)
+			var saved := _export_map(p) if game else _save(files.work_path_for(p))
 			if close_after:
 				if saved: close_tab(i, true)
 				else: _cancel_close()
@@ -805,7 +888,7 @@ func _open_dialog(backup: bool) -> void:
 	var d := FileDialog.new()
 	d.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	d.access = FileDialog.ACCESS_FILESYSTEM
-	d.filters = PackedStringArray(["*.json ; 地図ファイル"])
+	d.filters = PackedStringArray(["*.json ; 地図・作業ファイル", "*.work.json ; 作業ファイル"])
 	d.use_native_dialog = true
 	d.title = "バックアップを開く" if backup else "地図を開く"
 	if backup:
@@ -859,6 +942,14 @@ func set_cell(c: Vector2i, terrain: String, h: int, e: int) -> void:
 	var e0: int = map.edge[i]
 	var weight := selection_weight(c)
 	if weight <= 0.0: return
+	if (terrain != "" or h >= 0) and not layer_stack.layers.is_empty():
+		if layer_stack.locked(self): return
+		if layer_stack.layers.size() > 1:
+			var erase: bool = terrain != "" and tool_i == _tool_numbers.tool_terrain and tools[tool_i].erasing
+			layer_stack.edit_cell(self,c,terrain,h,weight,erase)
+			if e < 0: return
+			h = -1
+			terrain = ""
 	var t1 := terrain if terrain != "" and weight >= 0.5 else t0
 	var h1 := h if h >= 0 else h0
 	if h >= 0 and weight < 1.0:
@@ -1104,6 +1195,7 @@ func terrain_ids() -> Array[String]:
 # ---------- 塗る・元に戻す ----------
 # クリックやキーによる一連の編集を記録する。
 func begin_edit() -> void:
+	layer_stack.touched.clear()
 	_stroke = {}
 	_stroke_objects = map.objects.duplicate()
 	_stroke_objects_changed = false
@@ -1224,6 +1316,7 @@ func _revert_map_click() -> void:
 # 差分を一件の履歴として確定する。記録名を省略した道具では従来の道具名を使う。
 func end_edit(label := "") -> void:
 	flush()
+	layer_stack.finish_cells(self,tools[tool_i].title if label.is_empty() else label)
 	if _stroke.is_empty() and not _stroke_objects_changed and not _stroke_meta_changed:
 		return
 	var rec := {"cells": {}, "objects_before": _stroke_objects if _stroke_objects_changed else null,
@@ -1232,6 +1325,7 @@ func end_edit(label := "") -> void:
 		"meta_after": _meta_state() if _stroke_meta_changed else null}
 	for i in _stroke:
 		rec["cells"][i] = [_stroke[i], [map.terrain[i], map.heights[i], map.edge[i]]]
+	layer_stack.preview.emit()
 	_push_record(rec, tools[tool_i].title if label.is_empty() else label)
 	dirty = true
 	_update_title()
@@ -1277,6 +1371,7 @@ func _update_history_buttons() -> void:
 func _apply_record(rec: Dictionary, use_before: bool) -> void:
 	if rec.has("snapshot_before"):
 		replace_map(rec["snapshot_before" if use_before else "snapshot_after"], false)
+		if use_before and not rec.get("layers_before",{}).is_empty(): layer_stack.import_layers(self,rec.layers_before)
 		if use_before and rec.has("selection_before"):
 			_restore_selection(rec.selection_before, rec.rect_before)
 		return
@@ -1666,6 +1761,7 @@ func _queue_height_rect(rect: Rect2i) -> void:
 	view.terrain_changed(cells)
 
 func _flush() -> void:
+	layer_stack.flush_cells(self)
 	if _changed.is_empty():
 		return
 	var start_usec := Time.get_ticks_usec()
@@ -1994,10 +2090,9 @@ func _unhandled_input(event: InputEvent) -> void:
 						undo()
 				KEY_Y: redo()
 				KEY_S:
-					if current_path == "" or k.shift_pressed:
-						_ask_save_as()
-					else:
-						_save(current_path)
+					if k.shift_pressed: _ask_save_as()
+					else: _save_current()
+				KEY_E: _export_current(k.shift_pressed)
 				KEY_O: _ask_open()
 				KEY_N: _ask_new()
 			return
@@ -2426,9 +2521,8 @@ func _build_ui() -> void:
 	_top_bar = bar
 	bar.add_theme_constant_override("separation", 6)
 	top.add_child(bar)
-	for e in [["新規", _ask_new], ["開く", _ask_open], ["保存", func() -> void:
-			if current_path == "": _ask_save_as()
-			else: _save(current_path)], ["名前を付けて保存", _ask_save_as]]:
+	for e in [["新規", _ask_new], ["開く", _ask_open], ["保存", _save_current],
+			["名前を付けて保存", _ask_save_as], ["ゲーム用に書き出す", _export_current]]:
 		bar.add_child(_button(e[0], e[1]))
 	bar.add_child(VSeparator.new())
 	undo_button = _button("元に戻す", undo)
@@ -2745,12 +2839,12 @@ func _help() -> void:
 	scroll.add_child(box)
 	dialog.add_child(scroll)
 	box.add_child(make_label("共通の操作"))
-	box.add_child(make_note("Ctrl+Tab 次の地図・Ctrl+Shift+Tab 前の地図・Ctrl+N 新規・Ctrl+O 開く・Ctrl+S 保存・Ctrl+Shift+S 名前を付けて保存・Ctrl+Z 元に戻す・Ctrl+Y / Ctrl+Shift+Z やり直し・F2 真上／斜め・中ドラッグ 移動・[ ] ブラシ・F1 操作一覧。貼付中は R 回転・H / F 左右反転・V 上下反転・右クリック / Esc 中止。"))
+	box.add_child(make_note("Ctrl+Tab 次の地図・Ctrl+Shift+Tab 前の地図・Ctrl+N 新規・Ctrl+O 開く・Ctrl+S 作業ファイルに保存・Ctrl+Shift+S 名前を付けて保存・Ctrl+E ゲーム用の地図を書き出す・Ctrl+Shift+E 名前を付けて書き出す・Ctrl+Z 元に戻す・Ctrl+Y / Ctrl+Shift+Z やり直し・F2 真上／斜め・中ドラッグ 移動・[ ] ブラシ・F1 操作一覧。貼付中は R 回転・H / F 左右反転・V 上下反転・右クリック / Esc 中止。"))
 	if mode == "height":
 		var catalog := preload("height_workbench_catalog.gd")
 		box.add_child(make_label("高さモードの操作"))
 		box.add_child(make_note("矢印 移動（Shift で速く）・ホイール 上下・Shift+ホイール 左右・Ctrl+ホイール 拡大縮小・+ / - 拡大縮小・1 等倍・` 前の倍率・Shift+J 中央・Ctrl+Shift+J 全体表示・Tab 左右のパネル・F11 全画面・/ コマンドの検索。"))
-		box.add_child(make_note("Ctrl+1〜9 最近の地図・Ctrl+W 閉じる・Ctrl+Shift+W すべて閉じる・Ctrl+E ゲーム用の書き出し（準備中）。Ctrl+C / X / V コピー・切り取り・貼り付け・Ctrl+Alt+V 同じ位置に貼り付け・Delete 選択範囲を高さ0にする・Ctrl+, 描画の高さで塗る・Ctrl+. 背景の高さで塗る。"))
+		box.add_child(make_note("Ctrl+1〜9 最近の地図・Ctrl+W 閉じる・Ctrl+Shift+W すべて閉じる。Ctrl+C / X / V コピー・切り取り・貼り付け・Ctrl+Alt+V 同じ位置に貼り付け・Delete 選択範囲を高さ0にする・Ctrl+, 描画の高さで塗る・Ctrl+. 背景の高さで塗る。"))
 		box.add_child(make_note("X 描画と背景を交換・D 初期化・Shift+クリック 直線・Ctrl+Shift+クリック 15度刻み・Ctrl+クリック 高さを採る。Ctrl+A すべて選択・Ctrl+Shift+A 解除・Ctrl+I 反転・Ctrl+T 選択の表示・Shift+Q クイックマスク（準備中）。"))
 		box.add_child(make_label("道具のキー"))
 		for code in catalog.TOOL_KEYS:
