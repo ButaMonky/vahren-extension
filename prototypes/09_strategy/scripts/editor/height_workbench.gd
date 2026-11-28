@@ -6,6 +6,9 @@ const Catalog := preload("height_workbench_catalog.gd")
 const ACCENT := Color("#8edcc9")
 const ICON_DIR := "res://assets/editor_icons/proposals/"
 var editor
+var settings := preload("editor_settings.gd").new()
+var dock_tabs: TabContainer
+var _groups: Array = []
 var selected_id := "brush"
 var menu_bar: HBoxContainer
 var grid: GridContainer
@@ -61,9 +64,12 @@ func setup(ed, layout: VBoxContainer) -> void:
 	_left.add_theme_constant_override("separation", 6)
 	_left.add_child(_heading("道具箱"))
 	grid.name = "HeightToolGrid"
-	grid.columns = 5
+	grid.columns = 6
 	_left.add_child(grid)
+	editor.add_child(settings)
+	settings.grouping_changed.connect(_make_groups)
 	_make_groups()
+	_build_height_swatches()
 	_left.add_child(HSeparator.new())
 	_title = _heading("道具の設定")
 	_left.add_child(_title)
@@ -127,13 +133,69 @@ func _build_menu(popup: PopupMenu, category: String) -> void:
 				popup.set_item_metadata(popup.item_count - 1, id)
 		return
 	for caption: String in Catalog.MENUS[category]:
-		if category == "表示" and caption == "等高線": popup.add_separator("重ねて表示")
-		popup.add_item(caption)
-		if category == "地図" and caption == "新規作成":
-			popup.set_item_tooltip(popup.item_count - 1, "テンプレート、大きさ、基準の高さ、初めの地形「未設定」を選ぶ予定です。")
+		if caption in ["最近開いたファイル", "等高線の間隔"]:
+			var sub := PopupMenu.new()
+			sub.name = "RecentFiles" if caption == "最近開いたファイル" else "ContourSteps"
+			popup.add_submenu_node_item(caption, sub)
+			if caption == "最近開いたファイル":
+				popup.about_to_popup.connect(_refresh_recent.bind(sub))
+				sub.id_pressed.connect(_open_recent)
+			else:
+				for step_value: int in editor.display.Contours.STEPS:
+					sub.add_radio_check_item("高さ %d ごと" % step_value, step_value)
+				sub.about_to_popup.connect(_refresh_steps.bind(sub))
+				sub.id_pressed.connect(_set_contour_step)
+		elif category == "表示" and (caption in Catalog.OVERLAYS or caption == "マス目"):
+			popup.add_check_item(caption)
+		else:
+			popup.add_item(caption)
+	if category == "表示":
+		popup.about_to_popup.connect(_refresh_display.bind(popup))
 
 
-# 試作の項目に地図の保存・消去等を結び付けず、今使える操作だけを振り分ける。
+# メニューを開くたびに現在の重ね表示と方眼の状態を反映する。
+func _refresh_display(popup: PopupMenu) -> void:
+	for i in popup.item_count:
+		var caption := popup.get_item_text(i)
+		var flag_index := Catalog.OVERLAYS.find(caption)
+		if flag_index >= 0:
+			popup.set_item_checked(i, (editor.display.flags & (1 << flag_index)) != 0)
+		elif caption == "マス目":
+			popup.set_item_checked(i, editor.view.show_grid)
+
+
+# 最近使った順に、ファイル名と対応する番号を並べる。
+func _refresh_recent(popup: PopupMenu) -> void:
+	popup.clear()
+	for i in mini(9, editor.files.paths.size()):
+		var path: String = editor.files.paths[i]
+		popup.add_item("%s　Ctrl+%d" % [path.get_file(), i + 1], i)
+		popup.set_item_tooltip(i, ProjectSettings.globalize_path(path))
+	if popup.item_count > 0:
+		popup.add_separator()
+	popup.add_item("バックアップを開く…", 100)
+
+
+# 最近のファイルを開く操作とバックアップ復元を同じ入口に送る。
+func _open_recent(item: int) -> void:
+	if item == 100:
+		editor.height_command("backup")
+	else:
+		editor.height_command("recent", item)
+
+
+# 選択中の間隔に印を付ける。
+func _refresh_steps(popup: PopupMenu) -> void:
+	for i in popup.item_count:
+		popup.set_item_checked(i, popup.get_item_id(i) == editor.display.contour_step)
+
+
+# 等高線の間隔は表示メニューと同じ値を使う。
+func _set_contour_step(value: int) -> void:
+	editor.height_command("contour_step", value)
+
+
+# メニューを既存の編集操作につなぎ、未実装の項目は下の帯に表示する。
 func _menu_choice(item: int, category: String) -> void:
 	var menu := menu_bar.get_child(Catalog.MENUS.keys().find(category)) as MenuButton
 	var popup := menu.get_popup()
@@ -143,16 +205,27 @@ func _menu_choice(item: int, category: String) -> void:
 		select_tool(popup.get_item_metadata(index))
 	elif category == "選択" and caption == "色域の選択":
 		select_tool("by_color")
-	elif category == "編集" and caption in ["元に戻す", "やり直し"]:
-		if caption == "元に戻す": editor.undo()
-		else: editor.redo()
 	elif category == "表示" and caption in Catalog.VIEWS:
 		_choose_view(Catalog.VIEWS.find(caption))
-	elif category == "表示" and caption == "マス目":
-		editor.view.set_grid(not editor.view.show_grid)
-	elif category == "表示" and caption == "等高線":
-		editor.display.flags ^= editor.display.FLAG_CONTOUR
-		editor.display.clear()
+	elif category == "表示" and caption in Catalog.OVERLAYS:
+		editor.height_command("overlay", Catalog.OVERLAYS.find(caption))
+	elif caption == "エディターの設定":
+		settings.popup_centered()
+	elif caption == "履歴":
+		editor._inspector.show()
+		dock_tabs.current_tab = 3
+		_unavailable(caption)
+	elif category == "ウィンドウ" and caption == "道具の設定":
+		_left_panel.show()
+	elif category == "ウィンドウ" and caption == "レイヤー":
+		editor._inspector.show()
+		dock_tabs.current_tab = 0
+	elif category == "ウィンドウ" and caption == "ブラシ":
+		_left_panel.show()
+		select_tool("brush")
+		_toggle_brushes()
+	elif Catalog.COMMANDS.has(caption):
+		editor.height_command(Catalog.COMMANDS[caption])
 	else:
 		_unavailable(caption)
 
@@ -170,8 +243,20 @@ func _choose_view(index: int) -> void:
 
 # ボタンの中の余白を使って、右クリックできるまとまりだけに小さな角印を出す。
 func _make_groups() -> void:
-	for index in Catalog.GROUPS.size():
-		var members: Array = Catalog.GROUPS[index]
+	for child in grid.get_children():
+		grid.remove_child(child)
+		child.queue_free()
+	_current.clear()
+	_tools.clear()
+	_groups.clear()
+	for members: Array in Catalog.GROUPS:
+		if not settings.grouped or members[0] in Catalog.SELECTION or members[0] in Catalog.PAINT:
+			for id: String in members:
+				_groups.append([id])
+		else:
+			_groups.append(members)
+	for index in _groups.size():
+		var members: Array = _groups[index]
 		var button := Button.new()
 		button.name = "Group_" + str(members[0])
 		button.custom_minimum_size = Vector2(54, 44)
@@ -181,7 +266,7 @@ func _make_groups() -> void:
 		button.pressed.connect(_group_pressed.bind(index))
 		grid.add_child(button)
 		_tools.append(button)
-		_current.append(members[0])
+		_current.append(selected_id if selected_id in members else members[0])
 		var popup := PopupMenu.new()
 		button.add_child(popup)
 		for id: String in members:
@@ -196,6 +281,13 @@ func _make_groups() -> void:
 			button.add_child(marker)
 			marker.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 			marker.position -= Vector2(3, 0)
+			var timer := Timer.new()
+			timer.one_shot = true
+			timer.wait_time = 0.5
+			button.add_child(timer)
+			button.button_down.connect(timer.start)
+			button.button_up.connect(timer.stop)
+			timer.timeout.connect(_open_group.bind(button, popup))
 			button.gui_input.connect(_group_input.bind(button, popup))
 		_update_group(index)
 
@@ -211,9 +303,9 @@ func _update_group(index: int) -> void:
 	var button := _tools[index]
 	button.icon = _icon(id, 32)
 	button.tooltip_text = Catalog.NAMES[id]
-	if Catalog.GROUPS[index].size() > 1:
+	if _groups[index].size() > 1:
 		var titles := PackedStringArray()
-		for member: String in Catalog.GROUPS[index]: titles.append(Catalog.NAMES[member])
+		for member: String in _groups[index]: titles.append(Catalog.NAMES[member])
 		button.tooltip_text += "\n右クリックで選択　" + "・".join(titles)
 	button.set_pressed_no_signal(id == selected_id)
 
@@ -227,13 +319,18 @@ func _group_pressed(index: int) -> void:
 func _group_input(event: InputEvent, button: Button, popup: PopupMenu) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 		button.accept_event()
-		var bounds := button.get_screen_transform() * Rect2(Vector2.ZERO, button.size)
-		popup.popup(Rect2i(Vector2i(bounds.position.x, bounds.end.y), Vector2i.ZERO))
+		_open_group(button, popup)
+
+
+# 長押しと右クリックのどちらでも同じ位置に候補を開く。
+func _open_group(button: Button, popup: PopupMenu) -> void:
+	var bounds := button.get_screen_transform() * Rect2(Vector2.ZERO, button.size)
+	popup.popup(Rect2i(Vector2i(bounds.position.x, bounds.end.y), Vector2i.ZERO))
 
 
 # まとまりの中で選んだ道具をボタンの表に出す。
 func _group_choice(item: int, index: int) -> void:
-	select_tool(Catalog.GROUPS[index][item])
+	select_tool(_groups[index][item])
 
 
 # 道具箱とツールメニューで共用する。既存の道具番号を維持する。
@@ -261,7 +358,8 @@ func select_tool(id: String) -> void:
 		if editor._painting: editor._end_stroke()
 		editor.set_bottom_panel(null)
 		_show_tool(id)
-		_unavailable(Catalog.NAMES[id])
+		if id not in ["pick", "ruler"]:
+			_unavailable(Catalog.NAMES[id])
 
 
 # キー操作や既存の設定欄から道具を変えたときも、格子のアイコンと設定を合わせる。
@@ -287,8 +385,8 @@ func is_preview() -> bool:
 # 選択状態と設定欄をまとめて切り替える。
 func _show_tool(id: String) -> void:
 	selected_id = id
-	for i in Catalog.GROUPS.size():
-		if Catalog.GROUPS[i].has(id): _current[i] = id
+	for i in _groups.size():
+		if _groups[i].has(id): _current[i] = id
 		_update_group(i)
 	_title.text = "道具の設定　／　" + str(Catalog.NAMES[id])
 	editor._options.visible = id in Catalog.WORKING
@@ -298,6 +396,8 @@ func _show_tool(id: String) -> void:
 		child.queue_free()
 	if id in Catalog.SELECTION: _selection_options(id)
 	elif id in Catalog.PAINT: _paint_options()
+	elif id == "pick": _preview.add_child(editor.make_note("マスをクリックして高さを拾います。"))
+	elif id == "ruler": _preview.add_child(editor.make_note("左ドラッグで距離と段差を測ります。"))
 	elif id not in Catalog.WORKING: _preview.add_child(editor.make_note("この道具の操作は試作中です。"))
 
 
@@ -352,11 +452,12 @@ func _selection_options(id: String) -> void:
 func _paint_options() -> void:
 	_row(_preview, "モード", _choice(Catalog.BLENDS))
 	_row(_preview, "不透明度", _number(100, 0, 100, "%"))
-	var brushes := _choice(Catalog.BRUSHES)
-	brushes.name = "BrushShapeChoice"
-	brushes.select(_brush_choice)
-	brushes.item_selected.connect(_choose_brush)
-	_row(_preview, "ブラシ", brushes)
+	var choice := Button.new()
+	choice.name = "BrushShapeChoice"
+	choice.text = Catalog.BRUSHES[_brush_choice]
+	choice.pressed.connect(_toggle_brushes)
+	_row(_preview, "ブラシ", choice)
+	_build_brushes()
 	var size_box := _number(editor.brush * 2 + 1, 1, 17, "マス")
 	size_box.name = "HeightBrushSize"
 	if selected_id == "brush":
@@ -394,22 +495,44 @@ func _tip_texture(index: int) -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
-# 左のブラシ欄と右の見本を同じ選択にする。
+# 地図に描く値と背景の値を示す二つの高さ見本を左に置く。
+func _build_height_swatches() -> void:
+	var row := HBoxContainer.new()
+	row.name = "HeightSwatches"
+	_left.add_child(row)
+	for i in 2:
+		var square := ColorRect.new()
+		square.name = ["ForegroundHeight", "BackgroundHeight"][i]
+		square.custom_minimum_size = Vector2(26, 26)
+		square.color = [Color("#aaaaaa"), Color("#444444")][i]
+		row.add_child(square)
+		row.add_child(editor.make_label(["描画の高さ", "背景の高さ"][i]))
+
+
+# 選んだ筆先を設定欄に戻し、一覧を閉じる。
 func _choose_brush(index: int) -> void:
 	_brush_choice = index
-	for i in _brush_buttons.size(): _brush_buttons[i].set_pressed_no_signal(i == index)
-	var box := _preview.find_child("BrushShapeChoice", true, false) as OptionButton
-	if box != null: box.select(index)
+	for i in _brush_buttons.size():
+		_brush_buttons[i].set_pressed_no_signal(i == index)
+	var choice := _preview.find_child("BrushShapeChoice", true, false) as Button
+	choice.text = Catalog.BRUSHES[index]
+	_preview.get_node("HeightBrushes").hide()
 
 
-# 右の上に八種類の丸い筆先、下に高さ一枚のレイヤー見本を置く。
-func _build_resources() -> void:
-	resources.add_theme_constant_override("separation", 10)
-	resources.add_child(_heading("ブラシ"))
+# 筆先を選ぶ間だけ、設定欄に見本を展開する。
+func _toggle_brushes() -> void:
+	var brushes := _preview.get_node("HeightBrushes") as GridContainer
+	brushes.visible = not brushes.visible
+
+
+# 描く道具の設定内に八種類の筆先を並べる。
+func _build_brushes() -> void:
+	_brush_buttons.clear()
 	var brushes := GridContainer.new()
 	brushes.name = "HeightBrushes"
 	brushes.columns = 4
-	resources.add_child(brushes)
+	_preview.add_child(brushes)
+	brushes.hide()
 	for i in Catalog.BRUSHES.size():
 		var brush := Button.new()
 		brush.custom_minimum_size = Vector2(66, 55)
@@ -418,15 +541,22 @@ func _build_resources() -> void:
 		brush.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		brush.tooltip_text = Catalog.BRUSHES[i]
 		brush.pressed.connect(_choose_brush.bind(i))
-		brush.set_pressed_no_signal(i == 0)
+		brush.set_pressed_no_signal(i == _brush_choice)
 		brushes.add_child(brush)
 		_brush_buttons.append(brush)
-	resources.add_child(HSeparator.new())
+
+
+# レイヤーを初期タブにし、残りのタブには実装状況を表示する。
+func _build_resources() -> void:
+	dock_tabs = TabContainer.new()
+	dock_tabs.name = "HeightDockTabs"
+	dock_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	resources.add_child(dock_tabs)
 	var layers := VBoxContainer.new()
 	layers.name = "HeightLayers"
 	layers.add_theme_constant_override("separation", 8)
-	resources.add_child(layers)
-	layers.add_child(_heading("レイヤー"))
+	dock_tabs.add_child(layers)
+	dock_tabs.set_tab_title(0, "レイヤー")
 	var layer := Button.new()
 	layer.text = "高さ"
 	layer.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -436,6 +566,12 @@ func _build_resources() -> void:
 	layers.add_child(layer)
 	_row(layers, "モード", _choice(Catalog.BLENDS))
 	_row(layers, "不透明度", _number(100, 0, 100, "%"))
+	for caption in ["チャンネル", "パス", "履歴"]:
+		var tab := VBoxContainer.new()
+		tab.name = caption
+		dock_tabs.add_child(tab)
+		tab.add_child(editor.make_note("まだ作っていません"))
+	dock_tabs.current_tab = 0
 
 
 # 既存の帯や [・] で大きさを変えた時も、同じ筆先の幅を左の欄に示す。

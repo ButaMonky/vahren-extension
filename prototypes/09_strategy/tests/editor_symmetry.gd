@@ -47,16 +47,40 @@ func make_map(w: int, h: int) -> void:
 	await settle()
 
 
-# 帯の選択メニューを開き、表示された項目を選んだときの通知を送る。
+# 高さは地図メニューの窓、それ以外は帯で、同じ四つの対称設定を選ぶ。
 func symmetry(index: int) -> void:
 	var selector: OptionButton = bar.find_child("SymmetryMode", true, false)
-	await click(selector.get_global_rect().get_center())
+	var dialog: AcceptDialog
+	if ed.mode == "height":
+		for button: MenuButton in ed._height_ui.menu_bar.find_children("*", "MenuButton", false, false):
+			if button.text != "地図": continue
+			await click(button.get_global_rect().get_center())
+			var actions := button.get_popup()
+			for row in actions.item_count:
+				if actions.get_item_text(row) == "対称に描く":
+					actions.id_pressed.emit(actions.get_item_id(row))
+					break
+			actions.hide()
+			break
+		for window: AcceptDialog in ed._ui.find_children("*", "AcceptDialog", true, false):
+			if window.visible and window.title == "対称に描く": dialog = window
+		if not is_instance_valid(dialog):
+			check("地図メニューから対称の窓が開く", false, true)
+			return
+		selector = dialog.find_child("SymmetryMode", true, false)
+		selector.show_popup()
+	else:
+		await click(selector.get_global_rect().get_center())
 	var menu := selector.get_popup()
 	check("対称の選択メニューを開く", menu.visible, true)
 	menu.index_pressed.emit(index)
 	menu.hide()
 	await settle()
-	check("選んだ対称が帯に反映", selector.selected, index)
+	check("選んだ対称が設定欄に反映", selector.selected, index)
+	if is_instance_valid(dialog):
+		dialog.hide()
+		dialog.confirmed.emit()
+		await settle()
 
 
 # 指定したマス以外を含め、全マスと一手の履歴を元通りにできるか比較する。

@@ -7,12 +7,20 @@ const SELECTION_MENU := ["すべて選択", "選択の解除", "選択範囲の�
 const CONTENTS := {
 	"編集": ["元に戻す", "やり直し", "履歴", "切り取り", "コピー", "貼り付け", "新しいレイヤーとして貼る", "消去", "選択範囲を塗りつぶす", "境界線を描く", "道具の設定のプリセット"],
 	"表示": ["白黒", "段彩", "陰影", "傾き", "地形の色", "等高線", "マス目", "選択範囲", "陰影を重ねる", "基準の高さの線"],
-	"地図": ["新規作成", "キャンバスサイズの変更", "選択範囲で切り抜き", "内容で切り抜き", "ガイド", "グリッドの設定", "地図の情報"],
+	"地図": ["新規作成", "キャンバスサイズの変更", "選択範囲で切り抜き", "内容で切り抜き", "ガイド", "グリッドの設定", "地図の設定"],
 	"レイヤー": ["高さのレイヤー", "画像のレイヤー", "他の地図から作る", "描画モード", "不透明度", "レイヤーマスク", "表示", "ロック", "並べ替え", "下のレイヤーと統合", "画像の統合（地図に書く）"],
 	"高さ": ["トーンカーブ", "レベル", "しきい値", "ポスタリゼーション", "反転"],
 	"フィルター": ["ぼかし各種", "シャープ", "エッジ強調", "ノイズ", "模様"],
 }
-const TOOL_IDS := ["rect", "ellipse", "free", "scissors", "fuzzy", "by_color", "pencil", "brush", "airbrush", "ink", "eraser", "fill", "gradient", "stamp", "heal", "blur", "smudge", "dodge", "move", "crop", "rotate", "scale", "shear", "flip", "path", "pick", "ruler", "zoom", "ramp", "terrace", "fix", "shape", "mask"]
+const LIVE_MENUS := {
+	"ファイル": ["新規作成", "開く", "最近開いたファイル", "保存", "名前を付けて保存", "閉じる", "すべて閉じる"],
+	"編集": ["元に戻す", "やり直し", "履歴", "切り取り", "コピー", "貼り付け", "エディターの設定", "キー操作の一覧"],
+	"表示": ["白黒", "段彩", "陰影", "傾き", "地形の色", "マス目", "真上/斜め", "高さの色分け", "通れない所", "崖", "守った所", "等高線", "等高線の間隔", "拡大", "縮小", "1:1", "画面に合わせる", "中央に"],
+	"地図": ["新規作成", "キャンバスサイズの変更", "地図の設定", "地図の検査", "対称に描く", "試験戦闘"],
+	"ウィンドウ": ["履歴", "地形の種類", "効果", "断面の窓", "ミニマップ", "左右のパネルを隠す"],
+	"ヘルプ": ["キー操作の一覧", "使い方ガイド"],
+}
+const TOOL_IDS := ["rect", "ellipse", "free", "scissors", "fuzzy", "by_color", "pencil", "brush", "airbrush", "ink", "eraser", "fill", "gradient", "stamp", "heal", "blur", "smudge", "dodge", "move", "crop", "rotate", "scale", "shear", "flip", "path", "pick", "ruler", "zoom", "ramp", "terrace", "fix", "shape"]
 const BLENDS := ["標準", "ディザー合成", "後ろ", "色消しゴム", "消しゴム", "統合", "分割", "上書き", "比較（明）", "輝度のみ明るく", "スクリーン", "覆い焼き", "加算", "比較（暗）", "輝度のみ暗く", "乗算", "焼き込み", "線形", "オーバーレイ", "ソフトライト", "ハードライト", "ビビッドライト", "ピンライト", "リニアライト", "ハードミックス", "差の絶対値", "除外", "減算", "微粒取り出し", "微粒結合", "除算"]
 var ed
 var grid: GridContainer
@@ -40,14 +48,17 @@ func _initialize() -> void:
 	options = control("HeightOptions")
 	display = control("HeightDisplay") as OptionButton
 	var resources := control("HeightResources")
+	var choose_brush := control("BrushShapeChoice") as Button
+	if choose_brush: await click(choose_brush.get_global_rect().get_center())
 	var brushes := control("HeightBrushes")
 	var layers := control("HeightLayers")
 	if bar and grid and options and display and resources and brushes and layers:
-		check("道具の下に設定、右上にブラシ、右下にレイヤー", grid.global_position.y < options.global_position.y and brushes.global_position.y < layers.global_position.y and grid.global_position.x < brushes.global_position.x)
+		check("道具の下の設定にブラシ、右にレイヤー", grid.global_position.y < options.global_position.y and options.is_ancestor_of(brushes) and brushes.global_position.x < layers.global_position.x)
 		check("ブラシ見本を8種表示", brushes.find_children("*", "BaseButton", true, false).size() == 8)
 		var layer_text := labels(layers)
 		for label in ["高さ", "モード", "不透明度"]:
 			check("レイヤーに「%s」を表示" % label, label in layer_text)
+		if choose_brush: await click(choose_brush.get_global_rect().get_center())
 		await test_menus(bar)
 		await test_grid()
 		await test_settings()
@@ -163,7 +174,19 @@ func test_menus(bar: Control) -> void:
 			if popup.is_item_separator(i): continue
 			await click(menu.get_global_rect().get_center())
 			check("%sの一覧を開く" % menu.text, popup.visible)
-			await choose_item(popup, i, "%s → %s" % [menu.text, popup.get_item_text(i)])
+			# 実装された操作だけは editor_menu_merge の一時地図で実行する。
+			# 試作の残りは従来どおり、ポップアップを Enter で実際に選ぶ。
+			if popup.get_item_text(i) in LIVE_MENUS.get(menu.text, []):
+				check("%s → %s を選べる" % [menu.text, popup.get_item_text(i)], not popup.is_item_disabled(i))
+				var esc := InputEventKey.new()
+				esc.keycode = KEY_ESCAPE
+				esc.pressed = true
+				root.push_input(esc, true)
+				esc.pressed = false
+				root.push_input(esc, true)
+				await settle()
+			else:
+				await choose_item(popup, i, "%s → %s" % [menu.text, popup.get_item_text(i)])
 			if menu.text == "選択" and popup.get_item_text(i).begins_with("境界をぼかす"):
 				check("仮の選択機能は下の帯に未実装を表示", ed._status.text.contains("まだ作っていません"))
 				check("仮の選択機能で地図が変わらない", ed.map.to_dict() == original)
@@ -194,7 +217,7 @@ func test_grid() -> void:
 	seen.sort()
 	var want := TOOL_IDS.duplicate()
 	want.sort()
-	check("高さの道具33種類を重複なく選べる", seen == want)
+	check("高さの道具32種類を重複なく選べる", seen == want)
 
 
 # 初回と同じグループの右クリックから指定の道具を選び直す。
@@ -238,6 +261,10 @@ func test_settings() -> void:
 		await settle()
 		var point := cell_pixel(cell)
 		root.warp_mouse(point)
+		var motion := InputEventMouseMotion.new()
+		motion.position = point
+		motion.global_position = point
+		root.push_input(motion, true)
 		await settle()
 		check("仮の鉛筆で試す座標はパネルに隠れていない", root.get_visible_rect().has_point(point) and root.gui_get_hovered_control() == null)
 		var before: Dictionary = ed.map.to_dict().duplicate(true)
@@ -326,6 +353,7 @@ func test_existing_tools() -> void:
 		var before: int = ed.map.h_at(start)
 		stroke(start, start)
 		check("形を作る道具で丘ができる", ed.map.h_at(start) > before)
-	if await tool("mask"):
-		stroke(start, start)
-		check("守りを塗るとそのマスが守られる", ed.is_masked(start))
+	ed.set_mode("terrain")
+	ed._select_tool(ed._tool_numbers.tool_mask)
+	stroke(start, start)
+	check("地形の守りを塗るとそのマスが守られる", ed.is_masked(start))

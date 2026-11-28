@@ -13,7 +13,7 @@ func setup(ed) -> void:
 		var saved = JSON.parse_string(FileAccess.get_file_as_string(recent_path))
 		if saved is Array:
 			for path in saved:
-				if path is String and not paths.has(path) and paths.size()<8: paths.append(path)
+				if path is String and not paths.has(path) and paths.size()<9: paths.append(path)
 	menu.text = "最近"
 	menu.get_popup().id_pressed.connect(_selected)
 	_refresh()
@@ -27,7 +27,7 @@ func remember(path: String) -> void:
 	path = ProjectSettings.localize_path(path)
 	paths.erase(path)
 	paths.push_front(path)
-	paths.resize(mini(8,paths.size()))
+	paths.resize(mini(9,paths.size()))
 	_store()
 
 # 最近の一覧を記録する。

@@ -131,7 +131,8 @@ func _refresh() -> void:
 	grid.add_child(editor.make_label("大きさ"))
 	var sr := HBoxContainer.new()
 	sr.add_child(editor.make_label("%d × %d マス" % [m.width, m.height]))
-	sr.add_child(editor._button("大きさを変える", func() -> void: preload("res://scripts/editor/resize_map.gd").ask(editor)))
+	if editor.mode != "height":
+		sr.add_child(editor._button("大きさを変える", func() -> void: preload("res://scripts/editor/resize_map.gd").ask(editor)))
 	grid.add_child(sr)
 	_box.add_child(editor.make_note("天気は、戦略画面から始めた戦闘では戦略画面の天気が使われます。曲の合図は、その名前の曲が設定に無ければ自動で選びます"))
 	_box.add_child(editor._button("地図を検査する", func() -> void: run_check()))
