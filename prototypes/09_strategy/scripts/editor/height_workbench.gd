@@ -17,6 +17,7 @@ var background_terrain := "unset"
 const PaintSwatches := preload("paint_swatches.gd")
 var _swatches: PaintSwatches
 var settings := preload("editor_settings.gd").new()
+var panels := preload("slim_panels.gd").new()
 var dock_tabs: TabContainer
 var _groups: Array = []
 var selected_id := "brush"
@@ -105,6 +106,7 @@ func setup(ed, layout: VBoxContainer) -> void:
 	resources.name = "HeightResources"
 	editor._inspector.add_child(resources)
 	_build_resources()
+	panels.setup(self)
 	activate(false)
 
 
@@ -123,6 +125,7 @@ func activate(on: bool) -> void:
 	if not on:
 		editor._options.show()
 		editor._quick_bar.get_parent().show()
+	panels.activate(on)
 
 
 # 明るい地図の上でもメニューと地図タブの文字が読めるよう、帯の背面だけを塗る。
@@ -154,7 +157,9 @@ func _build_menu(popup: PopupMenu, category: String) -> void:
 				popup.set_item_metadata(popup.item_count - 1, id)
 		return
 	for caption: String in Catalog.MENUS[category]:
-		if caption in ["最近開いたファイル", "等高線の間隔"]:
+		if category == "ウィンドウ" and caption in ["左のパネル", "右のパネル"]:
+			panels.add_menu(popup, caption, "left" if caption == "左のパネル" else "right")
+		elif caption in ["最近開いたファイル", "等高線の間隔"]:
 			var sub := PopupMenu.new()
 			sub.name = "RecentFiles" if caption == "最近開いたファイル" else "ContourSteps"
 			popup.add_submenu_node_item(caption, sub)
@@ -445,6 +450,7 @@ func _show_tool(id: String) -> void:
 	elif id == "pick": _preview.add_child(editor.make_note("マスをクリックして高さを拾います。"))
 	elif id == "ruler": _preview.add_child(editor.make_note("左ドラッグで距離と段差を測ります。"))
 	elif id not in Catalog.WORKING: _preview.add_child(editor.make_note("この道具の操作は試作中です。"))
+	panels.refresh_left()
 
 
 # 小さな欄をそろえ、設定名と値を同じ行に置く。
@@ -720,6 +726,7 @@ func reset_paint_values() -> void:
 # 平坦化の欄・地形パレット・スポイトから変えた値も表示に戻す。
 func refresh_paint_values() -> void:
 	if is_instance_valid(_swatches) and _swatches.is_inside_tree(): _swatches.refresh()
+	panels.refresh_left()
 
 
 # 高さでは格子の直下、地形を塗る道具では道具選択の直下で同じ見本を使う。

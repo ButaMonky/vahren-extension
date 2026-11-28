@@ -326,13 +326,14 @@ func test_clicks_and_layout() -> void:
 	for i in IDS.size():
 		await click_at(tabs.get_global_transform_with_canvas() * tabs.get_tab_rect(i).get_center())
 		check(NAMES[i] + "のタブ中央をクリック", [ed.mode, tabs.current_tab], [IDS[i], i])
+		var right: Control = ed._height_ui.panels.rail("right") if IDS[i] == "height" else inspector
 		if IDS[i] == "height":
 			var grid: Control = ed.find_child("HeightToolGrid", true, false)
-			check("高さの帯と左右の作業欄を表示", [tabs.size.y, quick.size.y, grid.is_visible_in_tree(), inspector.is_visible_in_tree()], [36.0, 44.0, true, true])
+			check("高さの帯と左右の作業欄を表示", [tabs.size.y, quick.size.y, grid.is_visible_in_tree(), right.is_visible_in_tree()], [36.0, 44.0, true, true])
 		else:
 			check(NAMES[i] + "の帯と左右の幅", [tabs.size.y, quick.size.y, strip.size.x, inspector.size.x], [36.0, 44.0, 150.0, 380.0])
-		var fits := Rect2(Vector2.ZERO, Vector2(root.size)).encloses(inspector.get_global_rect())
-		check(NAMES[i] + "の詳細欄は画面内、ミニマップと重ならない", fits and not inspector.get_global_rect().intersects(ed.minimap.get_global_rect()), true)
+		var fits := Rect2(Vector2.ZERO, Vector2(root.size)).encloses(right.get_global_rect())
+		check(NAMES[i] + "の詳細欄は画面内、ミニマップと重ならない", fits and not right.get_global_rect().intersects(ed.minimap.get_global_rect()), true)
 		if IDS[i] in ["height", "gimmick"]:
 			check(NAMES[i] + "の下の窓の高さ", dock.size.y, 300.0)
 		var clicked := []

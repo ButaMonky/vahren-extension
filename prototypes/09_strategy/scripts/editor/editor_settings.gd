@@ -6,6 +6,8 @@ signal grouping_changed
 var storage_path := "user://editor_settings.json"
 var grouped := true
 var paint_details := false
+var left_panel := "normal"
+var right_panel := "slim"
 var _picker: OptionButton
 
 
@@ -28,6 +30,8 @@ func _ready() -> void:
 		if prefs is Dictionary:
 			if prefs.get("grouped") is bool: grouped = prefs.grouped
 			if prefs.get("paint_details") is bool: paint_details = prefs.paint_details
+			if prefs.get("left_panel") in ["normal","slim","hidden"]: left_panel = prefs.left_panel
+			if prefs.get("right_panel") in ["normal","slim","hidden"]: right_panel = prefs.right_panel
 	_picker.select(0 if grouped else 1)
 	_picker.item_selected.connect(_choose)
 
@@ -44,7 +48,13 @@ func set_paint_details(expanded: bool) -> void:
 	_save()
 
 
+func set_panel_state(side: String, value: String) -> void:
+	if side == "left": left_panel = value
+	else: right_panel = value
+	_save()
+
+
 func _save() -> void:
 	var file := FileAccess.open(storage_path, FileAccess.WRITE)
 	if file:
-		file.store_string(JSON.stringify({"grouped": grouped, "paint_details": paint_details}))
+		file.store_string(JSON.stringify({"grouped": grouped, "paint_details": paint_details, "left_panel": left_panel, "right_panel": right_panel}))

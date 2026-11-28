@@ -1853,6 +1853,9 @@ func _selection_drag_cell(position_on_screen: Vector2) -> Vector2i:
 
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
+	if _height_ui.panels.consume_input(event):
+		get_viewport().set_input_as_handled()
+		return
 	if split_view.enabled and event is InputEventMouse:
 		split_view.activate_at(event.position)
 	if map == null: return

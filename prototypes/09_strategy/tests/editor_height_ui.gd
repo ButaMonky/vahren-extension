@@ -18,7 +18,7 @@ const LIVE_MENUS := {
 	"編集": ["元に戻す", "やり直し", "履歴", "切り取り", "コピー", "貼り付け", "エディターの設定", "キー操作の一覧"],
 	"表示": ["白黒", "段彩", "陰影", "傾き", "地形の色", "マス目", "真上/斜め", "1 画面", "2 画面（左に真上・右に斜め）", "見ている所を合わせる", "高さの色分け", "通れない所", "崖", "守った所", "等高線", "等高線の間隔", "拡大", "縮小", "1:1", "画面に合わせる", "中央に"],
 	"地図": ["新規作成", "キャンバスサイズの変更", "地図の設定", "地図の検査", "対称に描く", "試験戦闘"],
-	"ウィンドウ": ["履歴", "地形の種類", "効果", "断面の窓", "ミニマップ", "左右のパネルを隠す"],
+	"ウィンドウ": ["履歴", "地形の種類", "効果", "断面の窓", "ミニマップ", "左右のパネルを隠す", "左のパネル", "右のパネル"],
 	"ヘルプ": ["キー操作の一覧", "使い方ガイド"],
 }
 const TOOL_IDS := ["rect", "ellipse", "free", "scissors", "fuzzy", "by_color", "pencil", "brush", "airbrush", "ink", "eraser", "fill", "gradient", "stamp", "heal", "blur", "smudge", "dodge", "move", "crop", "rotate", "scale", "shear", "flip", "path", "pick", "ruler", "zoom", "ramp", "terrace", "fix", "shape"]
@@ -43,6 +43,7 @@ func _initialize() -> void:
 	root.add_child(ed)
 	await settle()
 	ed.set_mode("height")
+	ed._height_ui.panels.set_state("right","normal",false)
 	await settle()
 	var bar := control("HeightMenuBar")
 	grid = control("HeightToolGrid") as GridContainer
