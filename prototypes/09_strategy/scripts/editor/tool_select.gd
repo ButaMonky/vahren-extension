@@ -72,9 +72,11 @@ func end_stroke() -> void:
 		process(0)
 		dragging = false
 		var total := 0
+		var heights: PackedInt32Array = editor.map.heights
+		var width: int = editor.map.width
 		for y in range(rect.position.y, rect.end.y):
-			for x in range(rect.position.x, rect.end.x):
-				total += editor.map.h_at(Vector2i(x,y))
+			for i in range(y*width+rect.position.x,y*width+rect.end.x):
+				total += heights[i]
 		flat_height = roundi(float(total) / rect.get_area())
 		if is_instance_valid(flat):
 			flat.set_value_no_signal(flat_height)

@@ -13,15 +13,47 @@ static func raster(dimensions: Vector2i, rect: Rect2i, ellipse: bool, rounded: f
 	var half := Vector2(rect.size) * 0.5
 	var center := Vector2(rect.position) + half
 	var radius := clampf(rounded, 0, minf(half.x, half.y))
-	for y in range(clipped.position.y, clipped.end.y):
-		for x in range(clipped.position.x, clipped.end.x):
-			var amount := 1.0
-			if ellipse or radius > 0:
-				var offset := Vector2(x+0.5, y+0.5) - center
-				amount = _coverage(offset, half, ellipse, radius, smooth_edge)
-			result.values[y * dimensions.x + x] = amount
+	if not clipped.has_area(): return result
+	var zero := PackedFloat32Array()
+	var one := PackedFloat32Array()
+	zero.resize(dimensions.x)
+	one.resize(dimensions.x)
+	one.fill(1)
+	var output := PackedFloat32Array()
+	var standard_row := zero.slice(0,clipped.position.x) + one.slice(0,clipped.size.x) + zero.slice(clipped.end.x)
+	for y in dimensions.y:
+		if y < clipped.position.y or y >= clipped.end.y:
+			output.append_array(zero)
+			continue
+		if not ellipse and radius == 0:
+			output.append_array(standard_row)
+			continue
+		# 各行で完全に内側の区間は一括で埋める。丸めの境界には両側1マスの余裕を残す。
+		var dy := absf(y+0.5-center.y)
+		var margin := 0.5 if smooth_edge else 0.0
+		var outer := _span(maxf(0,dy-margin),half,ellipse,radius)+margin+1
+		var inner := _span(dy+margin,half,ellipse,radius)-margin-1
+		var left := clampi(ceili(center.x-0.5-outer),clipped.position.x,clipped.end.x)
+		var right := clampi(floori(center.x-0.5+outer)+1,left,clipped.end.x)
+		var first := clampi(ceili(center.x-0.5-inner),left,right)
+		var last := clampi(floori(center.x-0.5+inner)+1,first,right)
+		var row := zero.slice(0,left)
+		for x in range(left,first):
+			row.append(_coverage(Vector2(x+0.5,y+0.5)-center,half,ellipse,radius,smooth_edge))
+		row.append_array(one.slice(0,last-first))
+		for x in range(last,right):
+			row.append(_coverage(Vector2(x+0.5,y+0.5)-center,half,ellipse,radius,smooth_edge))
+		row.append_array(zero.slice(right))
+		output.append_array(row)
+	result.values = output
 	return result
 
+
+static func _span(dy: float,half: Vector2,ellipse: bool,radius: float) -> float:
+	if dy > half.y: return -1
+	if ellipse: return half.x*sqrt(maxf(0,1-pow(dy/half.y,2)))
+	var corner_y := maxf(0,dy-half.y+radius)
+	return half.x-radius+sqrt(maxf(0,radius*radius-corner_y*corner_y))
 
 # 対称な形なので、中心からの距離の絶対値で最短点・最遠点を調べられる。
 static func _inside(point: Vector2, half: Vector2, ellipse: bool, radius: float) -> bool:

@@ -86,15 +86,25 @@ func combine(other: EditorSelectionMask, mode: String) -> void:
 # 正の選択量を持つ全マスを囲む最小の矩形。終端は含まない。
 func bounds() -> Rect2i:
 	if not active: return Rect2i()
-	var low := dimensions
-	var high := Vector2i(-1, -1)
-	for i in values.size():
-		if values[i] <= 0.0: continue
-		var c := Vector2i(i % dimensions.x, floori(float(i) / dimensions.x))
-		low = low.min(c)
-		high = high.max(c)
-	if high.x < 0: return Rect2i()
-	return Rect2i(low, high - low + Vector2i.ONE)
+	var left := dimensions.x
+	var top := dimensions.y
+	var right := -1
+	var bottom := -1
+	var weights := values
+	var width := dimensions.x
+	for y in dimensions.y:
+		var row := y*width
+		var x := 0
+		while x < width and weights[row+x] <= 0: x+=1
+		if x == width: continue
+		left = mini(left,x)
+		top = mini(top,y)
+		bottom = y
+		x = width-1
+		while x > right and weights[row+x] <= 0: x-=1
+		right = maxi(right,x)
+	if bottom < 0: return Rect2i()
+	return Rect2i(left,top,right-left+1,bottom-top+1)
 
 
 # 編集対象を限定する状態かとは別に、一点でも選ばれているかを調べる。
