@@ -158,6 +158,8 @@ func _build_menu(popup: PopupMenu, category: String) -> void:
 				popup.add_item(Catalog.NAMES[id])
 				popup.set_item_metadata(popup.item_count - 1, id)
 		return
+	if category == "レイヤー":
+		popup.about_to_popup.connect(editor.layer_ops.SizeTools.refresh_menu.bind(editor,popup))
 	for caption: String in Catalog.MENUS[category]:
 		if category == "ウィンドウ" and caption in ["左のパネル", "右のパネル"]:
 			panels.add_menu(popup, caption, "left" if caption == "左のパネル" else "right")

@@ -68,6 +68,7 @@ func setup(editor) -> void:
 	var context := PopupMenu.new()
 	tree.add_child(context)
 	for title in ed.layer_ops.MENU: context.add_item(title)
+	context.about_to_popup.connect(ed.layer_ops.SizeTools.refresh_menu.bind(ed,context))
 	context.index_pressed.connect(func(i: int): ed.layer_ops.command(ed,ed.layer_ops.MENU[i]))
 	tree.gui_input.connect(func(event):
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
