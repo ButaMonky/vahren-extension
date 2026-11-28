@@ -295,7 +295,7 @@ func _capture_camera() -> void:
 
 func sync() -> void:
 	if not enabled or editor.map == null: return
-	_set_fast_present(editor.map.width * editor.map.height >= 131072)
+	_set_fast_present(editor.map.width * editor.map.height >= 131072 or editor._height_ui.selected_id=="airbrush")
 	_capture_camera()
 	_refresh_panes()
 
