@@ -18,6 +18,9 @@ func reset() -> void:
 # 真上では投影を戻すだけ。斜めではヒットしたマスの三角形の地表面にポインターを逆投影する。
 # 崖の垂直面に当たった場合は、同じ画面Xにあるマスの端が地図上の位置になる。
 static func _ground_point(ed, screen: Vector2, cell: Vector2i) -> Vector2:
+	if ed.split_view.enabled:
+		var pane = ed.split_view.pane(ed.split_view.active)
+		return pane.ground(screen - pane.global_position)
 	var world: Vector2 = ed.get_canvas_transform().affine_inverse()*screen
 	if ed.view_mode == "top": return ed.to_map(world)
 	var heights: PackedFloat32Array = ed.corners(cell)

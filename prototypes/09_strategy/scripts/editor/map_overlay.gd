@@ -19,7 +19,7 @@ var peak := 0
 var elapsed_us := 0
 
 # 表示メニューを作る。
-func menu() -> MenuButton:
+func menu(ed = null) -> MenuButton:
 	var button := MenuButton.new()
 	button.text = "表示"
 	var popup := button.get_popup()
@@ -29,13 +29,27 @@ func menu() -> MenuButton:
 	popup.add_separator("等高線の間隔")
 	var first := popup.item_count
 	for st in Contours.STEPS: popup.add_radio_check_item("高さ %d ごと" % st)
+	var split_start := popup.item_count
+	if ed != null:
+		popup.add_separator()
+		split_start = popup.item_count
+		popup.add_radio_check_item("1 画面")
+		popup.add_radio_check_item("2 画面（左に真上・右に斜め）")
+		popup.add_check_item("見ている所を合わせる")
 	var refresh := func():
+		if ed != null:
+			popup.set_item_checked(split_start,not ed.split_view.enabled)
+			popup.set_item_checked(split_start+1,ed.split_view.enabled)
+			popup.set_item_checked(split_start+2,ed.split_view.linked)
 		for i in titles.size(): popup.set_item_checked(i,(flags & (1 << i)) != 0)
 		for k in Contours.STEPS.size(): popup.set_item_checked(first+k,Contours.STEPS[k] == contour_step)
 	popup.index_pressed.connect(func(i: int):
 		if i < titles.size():
 			flags ^= 1 << i
-		elif i >= first:
+		elif ed != null and i >= split_start:
+			if i == split_start+2: ed.split_view.set_linked(not ed.split_view.linked)
+			else: ed.split_view.set_enabled(i == split_start+1)
+		elif i >= first and i < first+Contours.STEPS.size():
 			set_contour_step(Contours.STEPS[i-first])
 		refresh.call())
 	popup.about_to_popup.connect(refresh)

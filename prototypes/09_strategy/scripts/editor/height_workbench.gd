@@ -168,7 +168,9 @@ func _build_menu(popup: PopupMenu, category: String) -> void:
 				sub.id_pressed.connect(_set_contour_step)
 		elif caption in ["選択範囲", "選択の表示の切り替え"]:
 			popup.add_check_item(caption)
-		elif category == "表示" and (caption in Catalog.OVERLAYS or caption == "マス目"):
+		elif category == "表示" and caption in ["1 画面","2 画面（左に真上・右に斜め）"]:
+			popup.add_radio_check_item(caption)
+		elif category == "表示" and (caption in Catalog.OVERLAYS or caption in ["マス目","見ている所を合わせる"]):
 			popup.add_check_item(caption)
 		else:
 			popup.add_item(caption)
@@ -183,6 +185,10 @@ func _refresh_display(popup: PopupMenu) -> void:
 		var flag_index := Catalog.OVERLAYS.find(caption)
 		if flag_index >= 0:
 			popup.set_item_checked(i, (editor.display.flags & (1 << flag_index)) != 0)
+		elif caption in ["1 画面","2 画面（左に真上・右に斜め）"]:
+			popup.set_item_checked(i,editor.split_view.enabled == (caption != "1 画面"))
+		elif caption == "見ている所を合わせる":
+			popup.set_item_checked(i,editor.split_view.linked)
 		elif caption == "マス目":
 			popup.set_item_checked(i, editor.view.show_grid)
 		elif caption in ["選択範囲", "選択の表示の切り替え"]:
@@ -230,6 +236,10 @@ func _menu_choice(item: int, category: String) -> void:
 		select_tool(popup.get_item_metadata(index))
 	elif category == "選択" and caption == "色域の選択":
 		select_tool("by_color")
+	elif category == "表示" and caption in ["1 画面","2 画面（左に真上・右に斜め）"]:
+		editor.split_view.set_enabled(caption != "1 画面")
+	elif category == "表示" and caption == "見ている所を合わせる":
+		editor.split_view.set_linked(not editor.split_view.linked)
 	elif category == "表示" and caption in Catalog.VIEWS:
 		_choose_view(Catalog.VIEWS.find(caption))
 	elif category == "表示" and caption in Catalog.OVERLAYS:

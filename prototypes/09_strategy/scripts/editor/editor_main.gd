@@ -62,6 +62,7 @@ var view_mode := "iso"
 var height_display_mode := "gray"
 var top_view := TopView.new()
 var _deferred_height_rect := Rect2i()
+var split_view := preload("editor_split.gd").new()
 var overview := preload("zoom_overview.gd").new()
 var _top_button: Button
 var camera := Camera2D.new()
@@ -384,6 +385,7 @@ func new_tab(w: int, h: int) -> int:
 # 編集中のタブをしまい、新しい地図の履歴と表示位置を初期化する。
 func _add_tab(model: Dictionary, path: String) -> int:
 	_store_active_doc()
+	split_view.reset()
 	var reopening := _empty_workspace.visible
 	var doc := MapDoc.new()
 	docs.append(doc)
@@ -494,6 +496,7 @@ func close_tab(i: int, force := false) -> bool:
 
 # 地図・描画・履歴の参照を外し、閉じた地図に道具やパネルから触れない状態にする。
 func _show_empty_workspace() -> void:
+	split_view.reset()
 	doc_i = -1
 	current_path = ""
 	dirty = false
@@ -1462,7 +1465,7 @@ func to_map(p: Vector2) -> Vector2:
 func corners(c: Vector2i) -> PackedFloat32Array:
 	if view_mode == "top":
 		return PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
-	if overview.visible and overview.source == map:
+	if (overview.visible or split_view.enabled) and overview.source == map:
 		var h := float(map.h_at(c))
 		return PackedFloat32Array([h,h,h,h])
 	return view.renderer.corners_of(c)
@@ -1470,6 +1473,9 @@ func corners(c: Vector2i) -> PackedFloat32Array:
 
 # カメラの中心にある地図上の位置を保って表示を切り替える。
 func set_view_mode(m: String) -> void:
+	if split_view.enabled and m in ["top","iso"]:
+		split_view.activate_kind(m)
+		return
 	if m == view_mode or m not in ["iso", "top"]:
 		return
 	_section.finish_drag()
@@ -1504,6 +1510,9 @@ func _toggle_view_mode() -> void:
 
 
 func look_at_cell(p: Vector2) -> void:
+	if split_view.enabled:
+		split_view.look_at(p)
+		return
 	camera.position = to_screen(p.x, p.y, view.renderer.ground_at(p.x, p.y))
 
 
@@ -1528,7 +1537,7 @@ func deploy_label(d: Dictionary) -> String:
 func _g(x: float, y: float) -> Vector2:
 	var cx := clampf(x, 0.0, map.width - 0.001)
 	var cy := clampf(y, 0.0, map.height - 0.001)
-	if overview.visible and overview.source == map:
+	if (overview.visible or split_view.enabled) and overview.source == map:
 		return to_screen(x, y, map.h_at(Vector2i(cx,cy)))
 	return to_screen(x, y, view.renderer.ground_at(cx, cy))
 
@@ -1641,7 +1650,7 @@ var revision := 0
 func refresh_height_patch(rect: Rect2i, bytes: PackedByteArray, changed_count: int) -> void:
 	revision += 1
 	display.invalidate_rect(rect)
-	if overview.visible and overview.source == map:
+	if (overview.visible or split_view.enabled) and overview.source == map:
 		overview.update_height_patch(rect,bytes,changed_count)
 		_deferred_height_rect = rect if not _deferred_height_rect.has_area() else rect.merge(_deferred_height_rect)
 	else:
@@ -1665,7 +1674,7 @@ func _flush() -> void:
 	if not view.batch_has_all_objects():
 		view.rebuild_batch()   # 新しい高さ・向きの箱の物の絵を作る
 	view.terrain_changed(_changed)
-	if overview.visible and overview.source == map:
+	if (overview.visible or split_view.enabled) and overview.source == map:
 		overview.update_cells(_changed,_terrain_color_changed)
 		overview.last_update_ms = (Time.get_ticks_usec() - start_usec) / 1000.0
 	elif overview.source == map:
@@ -1676,6 +1685,9 @@ func _flush() -> void:
 
 # 画面の点から視線に沿って手前からマスをたどる。高い崖の天面・正面もそのマスを選ぶ。
 func ground_cell_at(point: Vector2) -> Vector2i:
+	if split_view.enabled:
+		var pane = split_view.pane(split_view.active)
+		return pane.pick(get_canvas_transform() * point - pane.global_position)
 	if view_mode == "top":
 		var cell := Vector2i(to_map(point).floor())
 		return cell if map.in_bounds(cell) else Vector2i(-1, -1)
@@ -1716,8 +1728,15 @@ func ground_cell_at(point: Vector2) -> Vector2i:
 func _process(delta: float) -> void:
 	if map == null: return
 	if paint_input.extra.active_id == "airbrush": paint_input.extra.advance(self,delta)
-	overview.sync(self)
-	if not overview.visible and _deferred_height_rect.has_area():
+	if split_view.enabled:
+		if overview.source != map: overview._build(self)
+		view.hide()
+		top_view.hide()
+		overview.hide()
+		split_view.sync()
+	else:
+		overview.sync(self)
+	if not split_view.enabled and not overview.visible and _deferred_height_rect.has_area():
 		_queue_height_rect(_deferred_height_rect)
 		_deferred_height_rect = Rect2i()
 	var pan := Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
@@ -1728,7 +1747,7 @@ func _process(delta: float) -> void:
 	view.cull_rect = Rect2(camera.position - vs / 2 - Vector2(64, 64), vs + Vector2(128, 200))
 	var over_ui := get_viewport().gui_get_hovered_control() != null
 	var hover := Vector2i(-1, -1)
-	if not over_ui and map != null:
+	if not over_ui and map != null and (not split_view.enabled or split_view.area(split_view.active).has_point(get_viewport().get_mouse_position())):
 		hover = ground_cell_at(get_global_mouse_position())
 	_hover = hover
 	if _painting and _hover.x >= 0 and not tools[tool_i].uses_shape():
@@ -1739,8 +1758,8 @@ func _process(delta: float) -> void:
 			_repeat_t = 0.0
 			_apply_tool()
 	tools[tool_i].process(delta)
-	if not overview.visible: view.advance(delta)
-	if view_mode == "top" and not overview.visible:
+	if not split_view.enabled and not overview.visible: view.advance(delta)
+	if view_mode == "top" and not split_view.enabled and not overview.visible:
 		top_view.queue_redraw()
 	minimap.position = Vector2(_map_space.get_global_rect().end.x - minimap.size.x - 12, _map_space.global_position.y + 8)
 	_update_status()
@@ -1834,6 +1853,8 @@ func _selection_drag_cell(position_on_screen: Vector2) -> Vector2i:
 
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
+	if split_view.enabled and event is InputEventMouse:
+		split_view.activate_at(event.position)
 	if map == null: return
 	if mode == "height":
 		if _selection_capture and event is InputEventMouseMotion:
@@ -1923,6 +1944,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		var k := event as InputEventKey
 		var focus := get_viewport().gui_get_focus_owner()
 		if focus is LineEdit or focus is TextEdit:
+			return
+		if k.keycode == KEY_F2 and k.shift_pressed and not (k.ctrl_pressed or k.alt_pressed or k.meta_pressed):
+			split_view.toggle()
+			get_viewport().set_input_as_handled()
 			return
 		if mode == "height" and not selection_tool().pasting and selection_ui.key(self, k):
 			get_viewport().set_input_as_handled()
@@ -2140,7 +2165,7 @@ func _projected_map_bounds() -> Rect2:
 func _scale_to_canvas() -> float:
 	if _map_space == null or not _map_space.get_rect().has_area(): return camera.zoom.x
 	var bounds := _projected_map_bounds()
-	var canvas: Vector2 = _map_space.size
+	var canvas: Vector2 = split_view.area(split_view.active).size if split_view.enabled else _map_space.size
 	return minf(canvas.x / bounds.size.x, canvas.y / bounds.size.y)
 
 
@@ -2189,7 +2214,8 @@ func step_zoom(expand: bool) -> void:
 
 # 画面の中央と編集区画の中央がずれる分を、世界のカメラ位置に戻す。
 func _center_map() -> void:
-	var shift := get_viewport_rect().get_center() - _map_space.get_global_rect().get_center()
+	var area: Rect2 = split_view.area(split_view.active) if split_view.enabled else _map_space.get_global_rect()
+	var shift := get_viewport_rect().get_center() - area.get_center()
 	camera.position = _projected_map_bounds().get_center() + shift / camera.zoom
 	camera.force_update_scroll()
 
@@ -2419,7 +2445,7 @@ func _build_ui() -> void:
 	_title = Label.new()
 	_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bar.add_child(display.menu())
+	bar.add_child(display.menu(self))
 	bar.add_child(files.menu)
 	var battle_button := _button("試験戦闘", _test_battle)
 	battle_button.name = "TestBattle"
@@ -2519,6 +2545,7 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 	_map_space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_map_space.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	middle.add_child(_map_space)
+	split_view.setup(self,_map_space)
 	_map_space.resized.connect(_refresh_zoom_limits)
 	_inspector = PanelContainer.new()
 	_inspector.name = "Inspector"
