@@ -59,7 +59,7 @@ func panel_menu(side: String, value: String) -> void:
 	if i >= 0: await press_item(child,i)
 
 func state_cases() -> void:
-	check("初回は左ふつう・右細い帯",displays("normal","slim") and on_screen("HeightToolGrid") and on_screen("RightSlimRail") and not on_screen("LeftSlimRail"))
+	check("初回は左右ともふつう",displays("normal","normal") and on_screen("HeightToolGrid") and not on_screen("RightSlimRail") and not on_screen("LeftSlimRail"))
 	for side in ["left","right"]:
 		await panel_menu(side,"normal")
 		var other := "right" if side == "left" else "left"

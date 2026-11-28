@@ -15,7 +15,7 @@ var history_mb:=512
 var grouped := true
 var paint_details := false
 var left_panel := "normal"
-var right_panel := "slim"
+var right_panel := "normal"
 var _picker: OptionButton
 
 
@@ -45,6 +45,9 @@ func _ready() -> void:
 			if prefs.get("paint_details") is bool: paint_details = prefs.paint_details
 			if prefs.get("left_panel") in ["normal","slim","hidden"]: left_panel = prefs.left_panel
 			if prefs.get("right_panel") in ["normal","slim","hidden"]: right_panel = prefs.right_panel
+			if not prefs.has("right_panel_v2"):
+				if right_panel=="slim":right_panel="normal"
+				_save()
 	_picker.select(0 if grouped else 1)
 	_picker.item_selected.connect(_choose)
 	var thumb_label:=Label.new()
@@ -96,4 +99,4 @@ func set_panel_state(side: String, value: String) -> void:
 func _save() -> void:
 	var file := FileAccess.open(storage_path, FileAccess.WRITE)
 	if file:
-		file.store_string(JSON.stringify({"autosave_enabled":autosave_enabled,"autosave_minutes":autosave_minutes,"autosave_keep":autosave_keep,"history_mb":history_mb,"thumb_size":thumb_size,"grouped": grouped, "paint_details": paint_details, "left_panel": left_panel, "right_panel": right_panel}))
+		file.store_string(JSON.stringify({"autosave_enabled":autosave_enabled,"autosave_minutes":autosave_minutes,"autosave_keep":autosave_keep,"history_mb":history_mb,"thumb_size":thumb_size,"grouped": grouped, "paint_details": paint_details, "left_panel": left_panel, "right_panel_v2":true,"right_panel": right_panel}))

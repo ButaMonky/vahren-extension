@@ -26,18 +26,18 @@ var _dirty := true
 # タブの上に設定、中央に一覧、下に操作ボタンを置く。
 func setup(editor) -> void:
 	ed = editor
-	add_theme_constant_override("separation", 6)
+	add_theme_constant_override("separation", 2)
 	mode_picker.name = "LayerMode"
 	for title: String in Catalog.PAINT_MODES: mode_picker.add_item(title)
-	ed._height_ui._row(self, "モード", mode_picker)
+	_row( "モード", mode_picker)
 	mode_picker.item_selected.connect(func(i: int) -> void: _set_property("mode", Catalog.MODE_IDS[i]))
 	opacity.name = "LayerOpacity"
 	opacity.max_value = 100
 	opacity.suffix = "%"
-	ed._height_ui._row(self, "不透明度", opacity)
+	_row( "不透明度", opacity)
 	opacity.value_changed.connect(func(v: float) -> void: _set_property("opacity", v / 100.0))
 	var locks := HBoxContainer.new()
-	ed._height_ui._row(self, "鍵", locks)
+	_row( "鍵", locks)
 	for toggle in [contents, position_lock]: locks.add_child(toggle)
 	contents.name = "LayerContentLock"
 	contents.text = "中身"
@@ -47,7 +47,7 @@ func setup(editor) -> void:
 	position_lock.toggled.connect(func(on: bool) -> void: _set_property("lock_position", on))
 	color_picker.name = "LayerThumbnailView"
 	for title in ["高さ", "地形"]: color_picker.add_item(title)
-	ed._height_ui._row(self, "見本", color_picker)
+	_row( "見本", color_picker)
 	color_picker.item_selected.connect(func(_i: int) -> void: _refresh())
 	_eye = _eye_icon(false)
 	_hidden_eye = _eye_icon(true)
@@ -88,14 +88,15 @@ func setup(editor) -> void:
 	tree.set_drag_forwarding(_drag, _can_drop, _drop)
 	var buttons := HBoxContainer.new()
 	add_child(buttons)
-	_button(buttons, "LayerNew", "＋", "新しいレイヤー").pressed.connect(func() -> void: stack.add(ed))
+	_button(buttons, "LayerNew", "＋", "新しいレイヤー").pressed.connect(func() -> void: ed.layer_ops.creation_dialog(ed))
 	up = _button(buttons, "LayerUp", "↑", "上へ")
 	up.pressed.connect(func() -> void: stack.reorder(ed, stack.selected, stack.selected + 1))
 	down = _button(buttons, "LayerDown", "↓", "下へ")
 	down.pressed.connect(func() -> void: stack.reorder(ed, stack.selected, stack.selected - 1))
-	_button(buttons, "LayerDuplicate", "複製", "レイヤーを複製").pressed.connect(func(): ed.layer_ops.command(ed,"レイヤーの複製"))
-	remove = _button(buttons, "LayerRemove", "削除", "レイヤーを削除")
+	_button(buttons, "LayerDuplicate", "⧉", "レイヤーを複製").pressed.connect(func(): ed.layer_ops.command(ed,"レイヤーの複製"))
+	remove = _button(buttons, "LayerRemove", "×", "レイヤーを削除")
 	remove.pressed.connect(func() -> void: stack.remove(ed, stack.selected))
+	_button(buttons,"LayerMask","◐","レイヤーマスク").pressed.connect(func(): ed.layer_ops.command(ed,"レイヤーマスク"))
 	visibility_changed.connect(_on_shown)
 	bind_stack()
 
@@ -123,6 +124,17 @@ func _on_shown() -> void:
 
 
 # 瞳と斜線の有無で、フォントに依存せず表示状態を伝える。
+func _row(caption:String,field:Control) -> void:
+	var line:=HBoxContainer.new()
+	add_child(line)
+	var label:=Label.new()
+	label.text=caption
+	label.custom_minimum_size.x=54
+	line.add_child(label)
+	field.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if field is OptionButton:field.fit_to_longest_item=false;field.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	line.add_child(field)
+
 func _eye_icon(off: bool) -> ImageTexture:
 	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="18" viewBox="0 0 20 18"><g fill="none" stroke="#c2c9cd" stroke-width="1.5"><path d="M1 9 Q10 -3 19 9 Q10 21 1 9Z"/><circle cx="10" cy="9" r="2.5"/>'
 	if off: svg += '<path d="M2 2L18 16" stroke="#687179" stroke-width="3"/>'
