@@ -77,6 +77,7 @@ var doc_i := -1
 var _map_tabs: TabBar
 var _close_dialog: ConfirmationDialog
 var _closing_doc: MapDoc
+var _close_targets: Array[MapDoc] = []
 var current_path := ""
 var dirty := false                  # 保存していない変更があるか
 var _original_docs := {}            # 外部台本は変更されたものだけ地図内に保存する
@@ -89,6 +90,9 @@ var _recording = null
 var _ui: Control
 var _height_ui := preload("height_workbench.gd").new()
 var _mode_tabs: TabBar
+var _top_bar: HBoxContainer
+var _map_space: Control
+var _map_panel
 var _quick_bar: HBoxContainer
 var _tool_strip: VBoxContainer
 var _inspector: PanelContainer
@@ -277,6 +281,7 @@ func open_tab(path: String) -> int:
 	var i := _find_path(path)
 	if i >= 0:
 		switch_tab(i)
+		files.remember(path)
 		return i
 	return _read_tab(path, false)
 
@@ -385,9 +390,9 @@ func _show_active_doc() -> void:
 	_select_tool(tool_i)
 
 
-# 未保存の地図は確認を挟む。最後の一枚は表示し続ける。
+# 未保存の地図は確認を挟む。メニューから最後の一枚を閉じたら空の地図を開く。
 func close_tab(i: int, force := false) -> bool:
-	if i < 0 or i >= docs.size() or docs.size() == 1:
+	if i < 0 or i >= docs.size() or (docs.size() == 1 and not _close_targets.has(docs[i])):
 		return false
 	var doc := docs[i]
 	if i == doc_i:
@@ -398,13 +403,42 @@ func close_tab(i: int, force := false) -> bool:
 		return false
 	if _closing_doc == doc:
 		_dismiss_close()
+	if docs.size() == 1:
+		new_tab(64, 48)
 	if i == doc_i:
 		switch_tab(i + 1 if i + 1 < docs.size() else i - 1)
 	var active := docs[doc_i]
 	docs.remove_at(i)
 	doc_i = docs.find(active)
 	_show_active_doc()
+	if _close_targets.has(doc):
+		_close_targets.erase(doc)
+		_close_next.call_deferred()
 	return true
+
+
+# メニューを押した時点の地図だけを順に閉じる。確認で取り消したら残りを保つ。
+func close_from_menu(all_tabs: bool) -> void:
+	if not _close_targets.is_empty() or docs.is_empty():
+		return
+	if all_tabs:
+		_close_targets.assign(docs)
+		_close_targets.reverse()
+	else:
+		_close_targets.append(docs[doc_i])
+	_close_next()
+
+
+# 閉じた後の番号に左右されないように、地図そのものを使って次へ進む。
+func _close_next() -> void:
+	if not _close_targets.is_empty():
+		close_tab(docs.find(_close_targets.front()))
+
+
+# 保存せずに中断すると、後ろに残るタブも開いたままにする。
+func _cancel_close() -> void:
+	_close_targets.clear()
+	_dismiss_close()
 
 
 # 対象の地図を名前で示し、保存・破棄・キャンセルを選べるようにする。
@@ -422,7 +456,7 @@ func _ask_close(doc: MapDoc) -> void:
 	_close_dialog.confirmed.connect(_save_before_close.bind(doc))
 	_close_dialog.custom_action.connect(func(action: StringName) -> void:
 		if action == &"discard": close_tab(docs.find(doc), true))
-	_close_dialog.canceled.connect(_dismiss_close)
+	_close_dialog.canceled.connect(_cancel_close)
 	_ui.add_child(_close_dialog)
 	_close_dialog.popup_centered()
 
@@ -447,6 +481,8 @@ func _save_before_close(doc: MapDoc) -> void:
 		_ask_save_as(true)
 	elif _save(current_path):
 		close_tab(i, true)
+	else:
+		_cancel_close()
 
 
 # タブ自体は保ったまま、渡された地図で編集内容と履歴を初期化する。
@@ -610,9 +646,12 @@ func _ask_save_as(close_after := false) -> void:
 		var i := docs.find(doc)
 		if i >= 0:
 			switch_tab(i)
-			if _save(p) and close_after:
-				close_tab(i, true)
+			var saved := _save(p)
+			if close_after:
+				if saved: close_tab(i, true)
+				else: _cancel_close()
 		d.queue_free())
+	if close_after: d.canceled.connect(_cancel_close)
 	d.canceled.connect(d.queue_free)
 	_ui.add_child(d)
 	d.popup_centered(Vector2i(900, 600))
@@ -1478,7 +1517,7 @@ func _process(delta: float) -> void:
 	view.advance(delta)
 	if view_mode == "top":
 		top_view.queue_redraw()
-	minimap.position = _inspector.global_position + Vector2(-minimap.size.x - 12, 8)
+	minimap.position = Vector2(_map_space.get_global_rect().end.x - minimap.size.x - 12, _map_space.global_position.y + 8)
 	_update_status()
 
 
@@ -1507,6 +1546,9 @@ func _update_status() -> void:
 		return
 	if not _ruler.result.is_empty():
 		_status.text = _ruler.result.text + "\n[左ボタン／Uを離す] ものさしを閉じる"
+		return
+	if mode == "height" and _height_ui.selected_id in ["pick", "ruler"]:
+		_status.text = s + ("\n地図をクリックして高さを採る" if _height_ui.selected_id == "pick" else "\n地図を左ドラッグして距離と段差を測る")
 		return
 	if _height_ui.is_preview():
 		_status.text = s + "\n" + str(_height_ui.Catalog.NAMES[_height_ui.selected_id]) + "　道具の試作"
@@ -1553,6 +1595,13 @@ func _input(event: InputEvent) -> void:
 			_click_before.clear()
 	if _tab_shortcut(event):
 		return
+	# Tab は操作欄内のフォーカス移動に先立って左右の列を切り替える。
+	if mode == "height" and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_TAB and not event.ctrl_pressed and not event.alt_pressed and not event.shift_pressed and not event.meta_pressed:
+		var focus := get_viewport().gui_get_focus_owner()
+		if not (focus is LineEdit or focus is TextEdit):
+			height_command("panels")
+			get_viewport().set_input_as_handled()
+			return
 	# 操作欄の上で離した場合も端をつかんだままにしない。
 	if _section != null and _section.is_moving_endpoint() and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 		_section.finish_drag()
@@ -1580,6 +1629,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		var k := event as InputEventKey
 		var focus := get_viewport().gui_get_focus_owner()
 		if focus is LineEdit or focus is TextEdit:
+			return
+		if mode == "height" and not _painting and not _section.is_dragging() and preload("height_commands.gd").shortcut(self, k):
+			get_viewport().set_input_as_handled()
 			return
 		if _pick_symmetry_center and k.keycode == KEY_ESCAPE:
 			_pick_symmetry_center = false
@@ -1641,7 +1693,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _bottom_dock.is_visible_in_tree() and _bottom_dock.get_global_rect().has_point(mb.position):
 			return
 		var selection = selection_tool()
-		if _height_ui.is_preview() and mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		if mode == "height" and _height_ui.selected_id in ["pick", "ruler"] and mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT] and not selection.pasting and not _pick_symmetry_center:
+			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				_hover = ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
+				if map.in_bounds(_hover):
+					if _height_ui.selected_id == "pick":
+						tools[_tool_numbers.tool_height].sample_cell(_hover)
+						_height_ui.select_tool("pick")
+					else:
+						_ruler.measure(map, _hover, _hover, data.rules.max_step)
+			get_viewport().set_input_as_handled()
+			return
+		if not selection.pasting and not _pick_symmetry_center and _height_ui.is_preview() and mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 			if mb.pressed: _height_ui._unavailable(_height_ui.Catalog.NAMES[_height_ui.selected_id])
 			get_viewport().set_input_as_handled()
 			return
@@ -1732,6 +1795,11 @@ func set_mode(id: String) -> void:
 		return
 	var definition: Dictionary = EditorModes.MODES[index]
 	mode = id
+	for item in _top_bar.get_children():
+		item.visible = mode != "height" or (item is Button and item.name == &"TestBattle")
+	if mode != "height":
+		_tool_strip.get_parent().show()
+		_inspector.show()
 	_height_ui.activate(mode == "height")
 	_mode_tabs.set_block_signals(true)
 	_mode_tabs.current_tab = index
@@ -1797,7 +1865,8 @@ func _build_tool_options() -> void:
 		selection.build_paste_quick(_quick_bar)
 	else:
 		tool.build_quick(_quick_bar)
-		if _uses_symmetry() or _section.is_visible_in_tree(): _build_symmetry_bar()
+		if mode != "height" and (_uses_symmetry() or _section.is_visible_in_tree()):
+			_build_symmetry_bar(_quick_bar)
 	for section in tool.sections():
 		var fold := FoldableContainer.new()
 		fold.title = section[0]
@@ -1811,8 +1880,8 @@ func _build_tool_options() -> void:
 
 
 # 同名の設定区画に戻ったとき、直前の開閉状態を復元する。
-func _build_symmetry_bar() -> void:
-	_quick_bar.add_child(make_label("対称"))
+func _build_symmetry_bar(bar: Container) -> void:
+	bar.add_child(make_label("対称"))
 	var options := OptionButton.new()
 	options.name = "SymmetryMode"
 	for caption in ["なし", "左右", "上下", "4方向"]: options.add_item(caption)
@@ -1820,11 +1889,11 @@ func _build_symmetry_bar() -> void:
 	options.item_selected.connect(func(i: int) -> void:
 		symmetry_mode = SYMMETRY_MODES[i]
 		_section.queue_redraw())
-	_quick_bar.add_child(options)
+	bar.add_child(options)
 	var center := _button("中心をここに", func() -> void:
 		_pick_symmetry_center = true
 		_message("対称の中心にするマスをクリック（Esc で取消）"))
-	_quick_bar.add_child(center)
+	bar.add_child(center)
 
 
 # 区画を開いた状態を覚えておく。
@@ -1860,6 +1929,7 @@ func _build_ui() -> void:
 	top.add_theme_stylebox_override("panel", _panel_style(Color(0.13, 0.14, 0.17, 0.96)))
 	layout.add_child(top)
 	var bar := HBoxContainer.new()
+	_top_bar = bar
 	bar.add_theme_constant_override("separation", 6)
 	top.add_child(bar)
 	for e in [["新規", _ask_new], ["開く", _ask_open], ["保存", func() -> void:
@@ -1886,7 +1956,9 @@ func _build_ui() -> void:
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(display.menu())
 	bar.add_child(files.menu)
-	bar.add_child(_button("試験戦闘", _test_battle))
+	var battle_button := _button("試験戦闘", _test_battle)
+	battle_button.name = "TestBattle"
+	bar.add_child(battle_button)
 	bar.add_child(_title)
 	bar.add_child(_button("？",_help))
 	_map_tabs = TabBar.new()
@@ -1968,10 +2040,10 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 		button.custom_minimum_size.y = 40
 		_tool_strip.add_child(button)
 		_tool_buttons.append(button)
-	var map_space := Control.new()
-	map_space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	map_space.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	middle.add_child(map_space)
+	_map_space = Control.new()
+	_map_space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_map_space.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	middle.add_child(_map_space)
 	_inspector = PanelContainer.new()
 	_inspector.name = "Inspector"
 	_inspector.custom_minimum_size.x = INSPECTOR_W
@@ -2031,8 +2103,9 @@ func _message(s: String) -> void:
 
 
 # データパネルをタブに並べ、すでに開いた窓は再利用する。
-func open_data_window() -> void:
+func open_data_window(tab := -1) -> void:
 	if is_instance_valid(data_window):
+		if tab >= 0: data_window.get_node("Tabs").current_tab = tab
 		data_window.popup_centered()
 		return
 	data_window = AcceptDialog.new()
@@ -2044,12 +2117,19 @@ func open_data_window() -> void:
 	for panel_script in PANELS:
 		var panel = panel_script.new()
 		panel.editor = self
+		if panel_script == PANELS[0]: _map_panel = panel
 		var box := VBoxContainer.new()
 		box.name = panel.title
 		tabs.add_child(box)
 		panel.build(box)
 	_ui.add_child(data_window)
+	if tab >= 0: tabs.current_tab = tab
 	data_window.popup_centered()
+
+
+# 高さモードのメニューとショートカットを同じ操作に結び付ける。
+func height_command(action: String, value = null) -> void:
+	preload("height_commands.gd").run(self, action, value)
 
 
 func _button(text: String, cb: Callable) -> Button:
@@ -2158,6 +2238,9 @@ func _help() -> void:
 	for t in tools:
 		box.add_child(make_label("%s（%s）" % [t.title,OS.get_keycode_string(t.key)]))
 		box.add_child(make_note(t.hint))
+	if mode == "height":
+		box.add_child(make_label("高さモードの操作"))
+		box.add_child(make_note("O スポイト・Shift+M 定規・Alt+O 物の道具・1 等倍・Alt+1 地形モード・+ / - 拡大縮小・Shift+J 中央・Ctrl+Shift+J 全体表示・Tab 左右のパネル。Ctrl+1〜9 最近の地図・Ctrl+W 閉じる・Ctrl+Shift+W すべて閉じる・Ctrl+E ゲーム用の書き出し（準備中）。"))
 	box.add_child(make_label("共通の操作"))
 	box.add_child(make_note("Alt＋左クリックで地形・高さ・形の下の高さ・物の種類を採る。U を押しながら地図を左ドラッグすると、ものさしで距離と段差を測れる。"))
 	box.add_child(make_note("Ctrl+Tab 次の地図・Ctrl+Shift+Tab 前の地図・Ctrl+N 新規・Ctrl+O 開く・Ctrl+S 保存・Ctrl+Shift+S 名前を付けて保存・Ctrl+Z 元に戻す・Ctrl+Y / Ctrl+Shift+Z やり直し。1〜6 モード切替・F2 真上／斜め・中ドラッグ / WASD 移動・ホイール 拡大縮小・[ ] ブラシ・G マス目・Q 物の向き・Space 再生。貼付中は R 回転・F 左右・V 上下・右クリック / Esc 中止。Esc 選択解除・Delete 物を削除・F1 操作一覧。"))

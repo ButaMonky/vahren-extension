@@ -221,7 +221,7 @@ func test_tool() -> void:
 			for i in popup.item_count:
 				var caption := popup.get_item_text(i)
 				if caption in ["矩形選択", "ブラシ", "形を作る", "守り"]: legacy_items.append(caption)
-	check("高さの格子に従来の四道具が並び、形を作る道具を選択", [legacy_items, ed._height_ui.selected_id], [["矩形選択", "ブラシ", "形を作る", "守り"], "shape"])
+	check("高さの格子に従来の三道具が並び、守りを除き、形を作る道具を選択", [legacy_items, ed._height_ui.selected_id], [["矩形選択", "ブラシ", "形を作る"], "shape"])
 	check("道具の初期設定", [tool.kind,tool.radius,tool.height,tool.base_from_click,tool.mode], ["revolve",12,24,true,"max"])
 	check("道具の初期カーブは丘", tool.shape.to_points(), CurveModel.preset("hill").to_points())
 	var status: String = ed._status.text

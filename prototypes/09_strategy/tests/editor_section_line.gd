@@ -193,6 +193,8 @@ func test_rows() -> void:
 	check("PageDownで縦の列を一つ進める", section.cells(), expected_axis(11, true))
 	await key(KEY_I, true)
 	check("Shift+Iでもう一度横の列になる", section.line_mode, "row")
+	# I は押した時の実マウス位置を読むため、ボタンの確認に使う9行目を改めて指す。
+	await point(pixel(Vector2i(11, 9)))
 	await key(KEY_I)
 	var prev: Button = section.find_child("PreviousSection", true, false)
 	var next: Button = section.find_child("NextSection", true, false)

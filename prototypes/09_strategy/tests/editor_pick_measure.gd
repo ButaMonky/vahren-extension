@@ -94,7 +94,15 @@ func test_pick() -> void:
 	await pick_at(SAMPLE, true)
 	check("形の下の高さに地面14を採って使用する", [shape.base_from_click, shape.base_h], [false, 14])
 	check("形のスポイトで地図と履歴を維持", baseline() == previous, true)
-	await key(KEY_O)
+	# 高さモードの O はスポイト。物を置く道具へは移動先の Alt+O を使う。
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = KEY_O
+		event.physical_keycode = KEY_O
+		event.alt_pressed = true
+		event.pressed = down
+		root.push_input(event, true)
+	await settle()
 	var object_tool = ed.tools[ed.tool_i]
 	object_tool.dir = 2
 	object_tool.height = 18

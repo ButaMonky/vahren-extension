@@ -313,22 +313,28 @@ func paste_at(at: Vector2i, options: Dictionary) -> int:
 	return changed.size()
 
 
+# メニューとキーに共通の、選んだ範囲の切り取り・コピー・貼り付け。
+func clipboard_action(action: String) -> void:
+	if editor._painting: return
+	if action == "paste":
+		if not tiles.is_empty(): set_pasting(true)
+	elif rect.has_area():
+		set_pasting(false)
+		_copy()
+		if action == "cut": _cut()
+
+
 # 全道具で共通のコピー・切り取り・貼り付けと下見の操作。
 func handle_clip_key(event: InputEventKey) -> bool:
 	if editor._painting: return false
 	var k := event.keycode
 	if event.ctrl_pressed:
 		match k:
-			KEY_C, KEY_X:
-				if rect.has_area():
-					set_pasting(false)
-					_copy()
-					if k == KEY_X: _cut()
-				return true
-			KEY_V:
-				if not tiles.is_empty(): set_pasting(true)
-				return true
-		return false
+			KEY_C: clipboard_action("copy")
+			KEY_X: clipboard_action("cut")
+			KEY_V: clipboard_action("paste")
+			_: return false
+		return true
 	if not pasting: return false
 	match k:
 		KEY_ESCAPE: set_pasting(false)
