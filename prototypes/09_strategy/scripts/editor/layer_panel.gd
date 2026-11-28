@@ -58,7 +58,9 @@ func setup(editor) -> void:
 	tree.allow_search = false
 	tree.custom_minimum_size.y = 160
 	tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	tree.columns = 2
+	tree.columns = 3
+	tree.set_column_expand(2,false)
+	tree.set_column_custom_minimum_width(2,40)
 	tree.set_column_expand(0, false)
 	tree.set_column_custom_minimum_width(0, 32)
 	tree.set_column_expand(1, true)
@@ -167,7 +169,24 @@ func _refresh() -> void:
 		var layer: Dictionary = stack.layers[i]
 		var row := _rows[i]
 		row.set_button(0, 0, _eye if layer.visible else _hidden_eye)
-		row.set_text(1, layer.name)
+		var parent: String=layer.get("parent","")
+		var prefix: String=""
+		var shown:=true
+		var visited: Dictionary={}
+		while parent!="" and not visited.has(parent):
+			visited[parent]=true
+			var index_of_group:int=stack.layers.find_custom(func(l): return l.get("group_id","")==parent)
+			if index_of_group<0: break
+			var owner_layer: Dictionary=stack.layers[index_of_group]
+			shown=shown and bool(owner_layer.get("open",true))
+			prefix+="　"
+			parent=owner_layer.get("parent","")
+		row.visible=shown
+		if stack.groups.group_id(layer)!="": prefix+=("▾ " if layer.get("open",true) else "▸ ")
+		row.set_text(1,prefix+layer.name)
+		row.set_custom_bg_color(1,Color(stack.groups.COLORS[int(layer.get("tag",0))]))
+		row.set_icon(2,mask_thumbnail(layer) if layer.has("mask") else null)
+		row.set_custom_bg_color(2,Color("#4e9779") if is_same(stack.groups.editing,layer) else Color.TRANSPARENT)
 		row.set_icon(1, thumbnail(layer))
 	var index: int = stack.selected
 	var current: Dictionary = stack.layers[index]
@@ -210,6 +229,15 @@ func thumbnail(layer: Dictionary) -> ImageTexture:
 
 
 # 選択・改名・目のボタンは、その行に結びついた実際のレイヤーへ反映する。
+func mask_thumbnail(layer: Dictionary) -> ImageTexture:
+	var size:=thumb_size
+	var pic:=Image.create_empty(size,size,false,Image.FORMAT_RGB8)
+	for y in size:
+		for x in size:
+			var v:float=layer.mask[int(y*layer.size.y/size)*layer.size.x+int(x*layer.size.x/size)]
+			pic.set_pixel(x,y,Color(v,v,v))
+	return ImageTexture.create_from_image(pic)
+
 func _select() -> void:
 	if not _syncing and tree.get_selected():
 		stack.select(ed, tree.get_selected().get_metadata(1))
@@ -217,6 +245,29 @@ func _select() -> void:
 
 # ダブルクリックで名前欄にカーソルを移す。
 func _name_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
+		var item:=tree.get_item_at_position(event.position)
+		var col:=tree.get_column_at_position(event.position)
+		if item:
+			var k:int=item.get_metadata(1)
+			var l:Dictionary=stack.layers[k]
+			if col==2 and l.has("mask"):
+				stack.select(ed,k)
+				stack.groups.editing=l
+				if event.shift_pressed: stack.groups.mask(ed,"無効化")
+				ed._height_ui.refresh_paint_values()
+				_refresh()
+				tree.accept_event()
+				return
+			if col==1:
+				stack.groups.editing={}
+				stack.groups.showing=false
+				if event.double_click and stack.groups.group_id(l)!="":
+					stack.groups.change(ed,l,"open",not l.get("open",true),"グループの開閉")
+					tree.accept_event()
+					return
+				ed._height_ui.refresh_paint_values()
+				_refresh()
 	if not event is InputEventMouseButton or not event.double_click or not event.pressed or event.button_index != MOUSE_BUTTON_LEFT: return
 	var row := tree.get_item_at_position(event.position)
 	if row == null or tree.get_column_at_position(event.position) != 1: return
@@ -271,4 +322,6 @@ func _can_drop(point: Vector2, payload: Variant) -> bool:
 # 落とした行の順番へ移す。
 func _drop(point: Vector2, payload: Variant) -> void:
 	if _can_drop(point, payload):
-		stack.reorder(ed, payload.index, tree.get_item_at_position(point).get_metadata(1))
+		var to:int=tree.get_item_at_position(point).get_metadata(1)
+		if stack.groups.group_id(stack.layers[to])!="": stack.groups.enter(ed,payload.index,to)
+		else: stack.reorder(ed,payload.index,to)

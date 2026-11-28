@@ -50,8 +50,11 @@ func refresh() -> void:
 			for state in ["normal", "hover", "pressed"]: square.remove_theme_stylebox_override(state)
 		else:
 			var absolute: int = workbench.background_height if i == 1 else workbench.foreground_height
+			var g=workbench.editor.layer_stack.groups
+			var mask_edit:bool=not g.editing.is_empty()
+			if mask_edit: absolute=g.background if i==1 else g.foreground
 			var relative: int = absolute - workbench.sea_level()
-			square.text = "%+d" % relative
+			square.text = ("白" if absolute>=128 else "黒") if mask_edit else "%+d" % relative
 			square.tooltip_text = "%s：%+d〔%d〕" % [caption, relative, absolute]
 			square.icon = null
 			var tone := absolute / 255.0

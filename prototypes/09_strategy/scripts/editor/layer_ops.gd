@@ -19,8 +19,12 @@ func command(ed,title: String) -> void:
 	var s = ed.layer_stack
 	var k: int = s.selected
 	match title:
+		"レイヤーマスク","レイヤーグループ","カラータグ": s.groups.dialog(ed,title)
 		"新しいレイヤーの追加": creation_dialog(ed)
 		"レイヤーの複製":
+			if s.groups.group_id(s.layers[k])!="":
+				s.groups.duplicate_group(ed,s.layers[k])
+				return
 			s.sync_background()
 			var l: Dictionary = s.layers[k].duplicate(true)
 			l.name += " のコピー"
@@ -109,7 +113,7 @@ func merge_layers(ed,action: String) -> void:
 			if l.visible: r = r.merge(s.area(l))
 	var bg := (down and k == 1) or action in ["画像の統合","見えているレイヤーの統合"]
 	if bg: r = s.area(items[0])
-	var pixels: Dictionary = s.compositor().compose_rect(items.slice(0,k+1),r,ed._height_ui.sea_level())
+	var pixels: Dictionary = s.compositor().compose_rect(s.groups.effective(s,r,ed._height_ui.sea_level(),"",items.slice(0,k+1)),r,ed._height_ui.sea_level())
 	var merged: Dictionary = s.sheet("背景" if bg else "統合したレイヤー",r.size,bg)
 	merged.offset = r.position
 	merged.heights = PackedFloat32Array(Array(pixels.heights))
@@ -222,6 +226,7 @@ func pointer(ed,event,cell: Vector2i) -> bool:
 		else:
 			var l: Dictionary = ed.layer_stack.layers[index]
 			var old: Rect2i = ed.layer_stack.area(l)
+			if ed.layer_stack.groups.group_id(l)!="": ed.layer_stack.shift_children(l,start+cell-origin-Vector2i(l.offset))
 			l.offset = start+cell-origin
 			ed.layer_stack.compose(ed,old.merge(ed.layer_stack.area(l)),l.has_terrain)
 		return true
@@ -237,6 +242,7 @@ func finish_drag(ed) -> void:
 	elif index >= 0:
 		var l: Dictionary = ed.layer_stack.layers[index]
 		var end: Vector2i = l.offset
+		if ed.layer_stack.groups.group_id(l)!="": ed.layer_stack.shift_children(l,start-end)
 		l.offset = start
 		ed.layer_stack.set_property(ed,index,"offset",end)
 	index = -1
