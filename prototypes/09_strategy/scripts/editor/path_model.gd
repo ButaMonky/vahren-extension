@@ -6,6 +6,15 @@ static func node(p: Vector2) -> Array:
 static func point(n: Array) -> Vector2:
 	return Vector2(n[0],n[1])
 
+# 長さ0の端でも直線上に取っ手を示し、初めて傾ける位置を見せる。
+static func grip(line:Dictionary,i:int,k:int) -> Vector2:
+	var n:Array=line.nodes[i]
+	var delta:=Vector2(n[k],n[k+1])
+	if delta==Vector2.ZERO and not line.closed and line.nodes.size()>1:
+		if i==0 and k==4:delta=(point(line.nodes[1])-point(n))/3
+		if i==line.nodes.size()-1 and k==2:delta=(point(line.nodes[i-1])-point(n))/3
+	return point(n)+delta
+
 static func curve(line: Dictionary) -> Curve2D:
 	var c:=Curve2D.new()
 	c.bake_interval=0.25

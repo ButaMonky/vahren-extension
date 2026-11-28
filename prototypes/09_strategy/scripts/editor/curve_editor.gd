@@ -86,7 +86,11 @@ func _draw_chart() -> void:
 			if selected+side<0 or selected+side>=curve.nodes.size():continue
 			var grip:=_pos(curve.control(selected,side))
 			canvas.draw_line(_pos(curve.nodes[selected]),grip,Color.GOLD)
-			canvas.draw_rect(Rect2(grip-Vector2.ONE*3,Vector2.ONE*6),Color.GOLD)
+			canvas.draw_circle(grip,4,Color.GOLD)
+	for i in [0,curve.nodes.size()-1]:
+		if i==selected or curve.nodes.size()<2:continue
+		var end:=_pos(curve.control(i,1 if i==0 else -1))
+		canvas.draw_line(_pos(curve.nodes[i]),end,Color.GOLD);canvas.draw_circle(end,4,Color.GOLD)
 	for p in curve.nodes: canvas.draw_circle(_pos(p),4,Color.SKY_BLUE)
 
 func _input_chart(ev: InputEvent) -> void:
@@ -110,6 +114,10 @@ func _input_chart(ev: InputEvent) -> void:
 			for side in [-1,1]:
 				if selected+side>=0 and selected+side<pts.size() and _pos(curve.control(selected,side)).distance_to(ev.position)<7:
 					drag_part=side;return
+		if dragging and pts.size()>1:
+			for i in [0,pts.size()-1]:
+				var side:=1 if i==0 else -1
+				if _pos(curve.control(i,side)).distance_to(ev.position)<7:selected=i;drag_part=side;return
 		selected=-1
 		for i in pts.size():
 			if _pos(pts[i]).distance_to(ev.position)<9:

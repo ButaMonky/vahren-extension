@@ -459,6 +459,7 @@ func is_preview() -> bool:
 
 # 選択状態と設定欄をまとめて切り替える。
 func _show_tool(id: String) -> void:
+	if id in ["brush","ink","pencil","eraser","airbrush"] or id in editor.more_paint.IDS:editor.path_tool.last_brush=id
 	if selected_id != id:
 		editor.transform_tools.cancel(editor)
 		editor.selection_ui.reset(editor)

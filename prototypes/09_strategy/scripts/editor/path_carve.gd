@@ -25,13 +25,13 @@ func load_profile() -> void:
 	longitudinal.update_curve()
 
 
-static func show_for(editor) -> void:
+static func show_for(editor,height_mode:=false) -> void:
 	if editor.path_tool.active().is_empty() or editor.layer_stack.locked(editor): return
 	var d=load("res://scripts/editor/path_carve.gd").new()
 	editor.add_child(d)
 	d.ground=editor.map.heights.duplicate()
 	d.width=editor.map.width
-	d.setup(editor,"パスに沿って彫る",{"new":true,"road":true},false)
+	d.setup(editor,"パスで高さを決める" if height_mode else "パスに沿って彫る",{"new":true,"road":true,"mode":3 if height_mode else 0},false)
 
 func choice(caption: String,names: Array,key: String) -> OptionButton:
 	var row:=HBoxContainer.new()
@@ -91,6 +91,8 @@ func build() -> void:
 		drop.get_parent().visible=i==2
 		height_controls.visible=i==3
 		if i==3:load_profile())
+	if opts.get("mode",0)==3:
+		height_mode.select(3);height_controls.show();load_profile()
 	toggle("道の段差をなめらかにする","road")
 	toggle("地形も塗る","paint")
 	terrain_ids=ed.terrain_ids()
