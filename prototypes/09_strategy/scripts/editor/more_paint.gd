@@ -32,7 +32,7 @@ var from_doc: WeakRef
 
 func controls(ed,box: Container) -> void:
 	var id:String=ed._height_ui.selected_id
-	for entry in [["大きさ","diameter",1,512,ed.brush_diameter],["ぼかし（%）","hardness",0,100,(1-ed._height_ui._paint.hardness)*100],["不透明度（%）","opacity",0,100,ed._height_ui._paint.opacity*100],["間隔（%）","spacing",1,1000,ed._height_ui._paint.spacing]]:
+	for entry in [["不透明度（%）","opacity",0,100,ed._height_ui._paint.opacity*100],["間隔（%）","spacing",1,1000,ed._height_ui._paint.spacing]]:
 		var field:SpinBox=ed._spin(entry[2],entry[3],entry[4])
 		if entry[1] in ["opacity","hardness"]: field.step=.1; field.value=entry[4]
 		ed._height_ui._row(box,entry[0],field)

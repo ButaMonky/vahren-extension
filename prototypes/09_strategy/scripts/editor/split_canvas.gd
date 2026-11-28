@@ -356,7 +356,7 @@ func _draw_brush() -> void:
 	var tool = editor.tools[editor.tool_i]
 	var id: String = editor._height_ui.selected_id
 	if editor.mode == "height" and editor._height_ui.gimp_selection_active: return
-	var native_brush: bool = editor.mode == "height" and id in ["pencil","brush","ink","eraser","airbrush","blur"]
+	var native_brush: bool = editor.mode == "height" and (id in ["pencil","brush","ink","eraser","airbrush","blur"] or id=="edge_slope" and editor.edge_slope.method==1)
 	if not native_brush and (not tool.uses_brush() or tool.uses_shape()): return
 	if editor.mode == "height" and id in ["fill","gradient"]: return
 	var opt: Dictionary = editor._height_ui.paint_options() if native_brush and id != "blur" else {"shape":"round","aspect":1.0,"angle":0.0}
