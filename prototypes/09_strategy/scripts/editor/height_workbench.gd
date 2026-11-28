@@ -166,6 +166,12 @@ func _build_menu(popup: PopupMenu, category: String) -> void:
 	for caption: String in Catalog.MENUS[category]:
 		if category == "ウィンドウ" and caption in ["左のパネル", "右のパネル"]:
 			panels.add_menu(popup, caption, "left" if caption == "左のパネル" else "right")
+		elif category=="選択" and caption=="坂/崖":
+			var sub:=PopupMenu.new()
+			for region in ["中の境目","縁の境目"]:
+				for type in editor.edge_slope.LABELS:sub.add_item(region+"を"+type+"に")
+			sub.index_pressed.connect(func(i):editor.edge_slope.selection_bulk(editor,i>=3,i%3))
+			popup.add_submenu_node_item(caption,sub)
 		elif caption in ["最近開いたファイル", "等高線の間隔"]:
 			var sub := PopupMenu.new()
 			sub.name = "RecentFiles" if caption == "最近開いたファイル" else "ContourSteps"
