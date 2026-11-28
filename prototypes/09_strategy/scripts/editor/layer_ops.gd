@@ -1,7 +1,7 @@
 # 編集用レイヤーの一覧操作、コピー、貼り付けと移動。
 extends RefCounted
 const SizeTools := preload("layer_size.gd")
-const MENU := ["新しいレイヤーの追加","レイヤーの複製","レイヤーの削除","レイヤー名の変更","上へ","下へ","一番上へ","一番下へ","下のレイヤーと統合","見えているレイヤーを重ねて新しいレイヤーに","見えているレイヤーの統合","画像の統合","影響度を選択範囲に","固定","レイヤーマスク","レイヤーグループ","カラータグ"] + SizeTools.MENU
+const MENU := ["新しいレイヤーの追加","レイヤーの複製","レイヤーの削除","レイヤー名の変更","上へ","下へ","一番上へ","一番下へ","下のレイヤーと統合","見えているレイヤーを重ねて新しいレイヤーに","見えているレイヤーの統合","画像の統合","影響度を選択範囲に","固定","レイヤーマスク","レイヤーグループ","カラータグ","ノイズを直す"] + SizeTools.MENU
 const MODE_NAMES := ["標準","比較（明）","比較（暗）","加算","減算","乗算"]
 var clip := {}
 var move_mode := 0
@@ -19,6 +19,13 @@ func command(ed,title: String) -> void:
 	var s = ed.layer_stack
 	var k: int = s.selected
 	match title:
+		"ノイズを直す":
+			if s.layers[k].has("noise_recipe"):
+				var options:Dictionary=s.layers[k].noise_recipe.duplicate(true)
+				options.target=1;options.rebuild=true
+				options.layer_size=s.layers[k].size
+				preload("height_noise.gd").show_noise(ed,options)
+			else:ed._message("ノイズの部品を持つレイヤーを選んでください")
 		"レイヤーマスク","レイヤーグループ","カラータグ": s.groups.dialog(ed,title)
 		"新しいレイヤーの追加": creation_dialog(ed)
 		"レイヤーの複製":

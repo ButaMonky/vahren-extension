@@ -81,9 +81,85 @@ void compose(const Array &layers, Rect2i rect, int sea, int stride, int32_t *out
 
 }
 
+// 各段の結果を返す。編集画面の小さい下見も地図と同じ座標を標本化する。
+Array LayerNative::noise_stages(Vector2i pixels,Vector2i world,const Array &parts,int global_seed) const {
+	Array stages;
+	int w=pixels.x,h=pixels.y;
+	if(w<=0 || h<=0 || int64_t(w)*h>16777216 || world.x<=0 || world.y<=0) return stages;
+	PackedFloat32Array current;
+	current.resize(w*h);
+	current.fill(0);
+	for(int k=0;k<parts.size();++k) {
+		Dictionary part=parts[k];
+		if(!bool(part.get("visible",true))){stages.append(current);continue;}
+		int op=part.get("op",1),blend=part.get("blend",0),mask_index=part.get("mask",-1);
+		double alpha=std::clamp(double(part.get("alpha",1.)),0.,1.), power=part.get("amount",.5);
+		uint32_t seed=uint32_t(global_seed)+uint32_t(int64_t(part.get("seed",0)));
+		height_noise::Options opts{height_noise::Kind(std::clamp(op,0,12)),seed,std::max(0.01,double(part.get("scale",32.))),
+			2.,.5,double(part.get("warp",2.)),std::clamp(int(part.get("octaves",3)),1,8)};
+		PackedFloat32Array prev=current, mask, input=part.get("input",PackedFloat32Array()),lut=part.get("lut",PackedFloat32Array());
+		Vector2i input_size=part.get("input_size",world),offset=part.get("offset",Vector2i());
+		if(mask_index>=0 && mask_index<stages.size()) mask=stages[mask_index];
+		const float *src=prev.ptr(),*m=mask.is_empty()?nullptr:mask.ptr(),*external=input.is_empty()?nullptr:input.ptr();
+		float *out=current.ptrw();
+		auto at=[&](int x,int y){return src[std::clamp(y,0,h-1)*w+std::clamp(x,0,w-1)];};
+		float lo=0,hi=1;
+		if(op==24){auto mm=std::minmax_element(src,src+w*h);lo=*mm.first;hi=*mm.second;}
+		std::vector<float> filtered;
+		if(op==28)filtered=height_filter::apply(src,w,h,height_filter::Kind::Gaussian,std::clamp(int(part.get("radius",2)),1,16),0,0,seed);
+		if(op==30){
+			filtered.assign(src,src+w*h);
+			for(float &v:filtered)v*=255;
+			height_filter::thermal(filtered.data(),w,h,std::max(0.,power*32),std::clamp(int(part.get("iterations",8)),1,256));
+			for(float &v:filtered)v/=255;
+		}
+		if(op==32){Array nested=noise_stages(pixels,world,part.get("children",Array()),global_seed);
+			if(!nested.is_empty()){input=nested.back();external=input.ptr();input_size=pixels;offset=Vector2i();}}
+		for(int y=0;y<h;++y) for(int x=0;x<w;++x){
+			int i=y*w+x;
+			double u=double(x)/std::max(1,w-1),v=double(y)/std::max(1,h-1),xx=u*(world.x-1),yy=v*(world.y-1);
+			double a=src[i],b=a;
+			if(op<=12)b=height_noise::sample(xx,yy,opts);
+			else if(op==13)b=u;
+			else if(op==14)b=std::clamp(1.-std::hypot(2*u-1,2*v-1),0.,1.);
+			else if(op>=15 && op<=17 || op==32){
+				int sx=op==32?x:(op==17?int(u*(input_size.x-1)):int(xx)-offset.x);
+				int sy=op==32?y:(op==17?int(v*(input_size.y-1)):int(yy)-offset.y);
+				b=external && sx>=0 && sx<input_size.x && sy>=0 && sy<input_size.y && int64_t(input_size.x)*input_size.y==input.size()?external[sy*input_size.x+sx]:0;
+			}
+			else if(op==18 && lut.size()>1){double t=a*(lut.size()-1);int j=std::clamp(int(t),0,int(lut.size()-2));b=height_noise::lerp(lut[j],lut[j+1],t-j);}
+			else if(op==19){int n=std::clamp(int(part.get("steps",5)),2,256)-1;b=std::round(a*n)/n;}
+			else if(op==20)b=std::abs(2*a-1);
+			else if(op==21)b=1-a;
+			else if(op==22)b=a>=power?1:0;
+			else if(op==24)b=hi>lo?(a-lo)/(hi-lo):0;
+			else if(op==25){double d=bool(part.get("square",false))?std::max(std::abs(2*u-1),std::abs(2*v-1)):std::hypot(2*u-1,2*v-1);b=a*height_noise::fade(std::clamp((1-d)/std::max(.001,power),0.,1.));}
+			else if(op==26)b=std::min(a,power);
+			else if(op==27){
+				int n=std::clamp(int(part.get("count",5)),0,256);
+				double r=std::max(1.,double(part.get("radius",6)));
+				for(int j=0;j<n;++j){double cx=height_noise::hash(j,0,seed)/4294967295.*(world.x-1),cy=height_noise::hash(j,1,seed)/4294967295.*(world.y-1);
+					double d=std::hypot(xx-cx,yy-cy)/r;if(d<1)b-=power*(1-d*d);else if(d<1.2)b+=power*(1.2-d);}}
+			else if(op==28 || op==30)b=filtered[i];
+			else if(op==29){int field=part.get("source",-1);double dx,dy;
+				if(field>=0 && field<stages.size()){PackedFloat32Array basis=stages[field];dx=2*basis[i]-1;dy=2*basis[(i+w+1)%(w*h)]-1;}
+				else{dx=height_noise::perlin(xx/opts.scale,yy/opts.scale,seed);dy=height_noise::perlin(xx/opts.scale,yy/opts.scale,seed+1);}
+				b=at(x+int(dx*opts.warp*w/world.x),y+int(dy*opts.warp*h/world.y));}
+			else if(op==31){
+				double sx=height_noise::fade(u),sy=height_noise::fade(v);
+				b=height_noise::lerp(height_noise::lerp(a,at(w-1-x,y),sx),height_noise::lerp(at(x,h-1-y),at(w-1-x,h-1-y),sx),sy);}
+			switch(blend){case 1:case 6:b=std::max(a,b);break;case 2:case 7:b=std::min(a,b);break;
+				case 3:b=a+b;break;case 4:b=a-b;break;case 5:b=a*b;break;case 8:b=(a+b)*.5;break;}
+			out[i]=float(std::clamp(height_noise::lerp(a,b,alpha*(m?m[i]:1.)),0.,1.));
+		}
+		stages.append(current);
+	}
+	return stages;
+}
+
 PackedFloat32Array LayerNative::noise_field(Rect2i rect,const Dictionary &settings) const {
 	const height_noise::Options options{
-		height_noise::Kind(std::clamp(int(settings.get("kind", 1)),0,6)),
+		height_noise::Kind(std::clamp(int(settings.get("kind", 1)),0,int(height_noise::White))),
 		uint32_t(int64_t(settings.get("seed", 1))),
 		std::max(1.0,double(settings.get("scale", 32.0))),
 		std::clamp(double(settings.get("lacunarity", 2.0)),1.0,3.0),
@@ -146,6 +222,7 @@ Dictionary LayerNative::warp_layer(const Dictionary &layer,const PackedVector2Ar
 void LayerNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("project_handles","source","target","points"),&LayerNative::project_handles);
 	ClassDB::bind_method(D_METHOD("warp_layer","layer","corners","bounds","method"),&LayerNative::warp_layer);
+	ClassDB::bind_method(D_METHOD("noise_stages","pixels","world","parts","global_seed"),&LayerNative::noise_stages);
 	ClassDB::bind_method(D_METHOD("noise_field","rect","settings"),&LayerNative::noise_field);
 	ClassDB::bind_method(D_METHOD("compose_rect", "layers", "rect", "sea"), &LayerNative::compose_rect);
 	ClassDB::bind_method(D_METHOD("terrain_runs","height","size","rect"), &LayerNative::terrain_runs);
