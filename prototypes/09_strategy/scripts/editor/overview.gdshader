@@ -5,6 +5,10 @@ uniform sampler2D terrain : filter_nearest, repeat_disable;
 uniform sampler2D elevation : filter_nearest, repeat_disable;
 uniform ivec2 dimensions;
 uniform bool iso;
+uniform bool show_void = true;
+vec4 empty_color(ivec2 cell) {
+ return vec4(vec3(.6), show_void ? .08 * float(1+(cell.x+cell.y)%2) : 0.0);
+}
 uniform vec2 tile_half;
 uniform float top_cell;
 uniform float step_px;
@@ -41,6 +45,8 @@ vec3 surface_color(ivec2 cell, float h) {
 void vertex() {
 	ivec2 cell = ivec2(INSTANCE_ID % dimensions.x, INSTANCE_ID / dimensions.x);
 	float h = height_at(cell);
+	bool hole = texelFetch(terrain,cell,0).a < .5;
+	if (hole) h = 0.0;
 	vec2 corner = vec2(cell) + VERTEX;
 	vec3 rgb = surface_color(cell,h);
 	if (iso) {
@@ -56,13 +62,13 @@ void vertex() {
 		map_point = VERTEX * vec2(dimensions);
 		VERTEX = map_point * top_cell;
 	}
-	ink = vec4(rgb,1.0);
+	ink = hole ? empty_color(cell) : vec4(rgb,1.0);
 }
 void fragment() {
 	if (iso) {
 		COLOR = ink;
 	} else {
 		ivec2 cell = clamp(ivec2(map_point),ivec2(0),dimensions-1);
-		COLOR = vec4(surface_color(cell,height_at(cell)),1.0);
+		COLOR = texelFetch(terrain,cell,0).a < .5 ? empty_color(cell) : vec4(surface_color(cell,height_at(cell)),1.0);
 	}
 }

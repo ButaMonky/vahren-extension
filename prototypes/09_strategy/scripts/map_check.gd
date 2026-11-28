@@ -53,6 +53,29 @@ static func _deploy_cells(map, d: Dictionary) -> Array[Vector2i]:
 
 static func run(map) -> Array:
 	var out: Array = []
+	if not map.void_cells.is_empty():
+		var ground:=PackedByteArray()
+		ground.resize(map.width*map.height)
+		var groups: Array=[]
+		for i in ground.size():
+			if ground[i] or map.void_cells[i]: continue
+			var island: Array[Vector2i]=[Vector2i(i%map.width,i/map.width)]
+			ground[i]=1
+			var head:=0
+			while head<island.size():
+				var a:=island[head]
+				head+=1
+				for direction in DIRS4:
+					var b:=a+direction
+					if not map.in_bounds(b) or map.is_void(b): continue
+					var j: int=map.idx(b)
+					if not ground[j]:
+						ground[j]=1
+						island.append(b)
+			groups.append(island)
+		groups.sort_custom(func(a,b): return a.size()>b.size())
+		for i in range(1,groups.size()):
+			out.append({"level":"warn","kind":"void_island","cells":groups[i],"message":"空白に囲まれて行けない所があります"})
 	var reg := regions(map)
 	var attack := {}
 	var defend := {}
@@ -60,6 +83,9 @@ static func run(map) -> Array:
 	var has_side := false
 	for d in map.deploy:
 		var cells := _deploy_cells(map, d)
+		if not map.void_cells.is_empty():
+			var empty:=cells.filter(func(c): return map.is_void(c))
+			if not empty.is_empty(): out.append({"level":"warn","kind":"deploy_void","cells":empty,"message":"配置区域が空白にかかっています"})
 		var open_cells: Array[Vector2i] = []
 		for c in cells:
 			var k: int = reg[map.idx(c)]

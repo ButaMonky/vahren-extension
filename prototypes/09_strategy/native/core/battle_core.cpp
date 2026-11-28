@@ -84,7 +84,7 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p) {
 	u.team = sq.team;
 	u.type = type;
 	u.squad = sq.id;
-	u.pos = p;
+	u.pos = landing(p,t.fly ? 1 : t.mt);
 	u.hp = t.hp;
 	u.max_hp = t.hp;
 	u.radius = t.radius;
@@ -118,7 +118,7 @@ void Battle::add_troops(int squad, const std::vector<int> &troop_types) {
 		Unit &u = units[id];
 		u.slot = slots[i];
 		Vec2 p = slot_world(sq, lp, u.slot);
-		u.pos = in_map(p) ? p : lp;
+		u.pos = landing(in_map(p) ? p : lp,u.mt);
 	}
 }
 
@@ -172,7 +172,7 @@ void Battle::order_move(int squad, Vec2 p) {
 	Squad &sq = squads[squad];
 	sq.manual = true;
 	sq.order = ORDER_MOVE;
-	sq.goal = p;
+	sq.goal = landing(p,units[sq.leader].mt);
 	sq.target_squad = -1;
 	sq.path_tick = -1000;
 }
@@ -196,6 +196,7 @@ bool Battle::ok(int a, int b, int mt) const {
 	if (mt == 1) {
 		return true;   // 飛行
 	}
+	if (walk[a]==2 || walk[b]==2) return false;
 	if (const MoveLayer *L = layer(mt)) {
 		return L->walk[b] == 1 && std::abs(hts[b] - hts[a]) <= L->max_step;
 	}
@@ -292,7 +293,9 @@ void Battle::step() {
 	double t2 = now_us();
 	for (Unit &u : units) {
 		if (u.alive) {
+			const Vec2 before=u.pos;
 			update_unit(u);
+			if (u.fly && in_map(u.pos) && walk[cidx(u.pos)]==2 && (u.pos-before).length_sq()<1e-12f) u.pos=landing(u.pos,u.mt);
 		}
 	}
 	double t3 = now_us();
@@ -837,7 +840,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	hazards.clear();
 	for (Unit &u : units) {
 		if (u.id < (int)positions.size()) {
-			u.pos = positions[u.id];
+			u.pos = landing(positions[u.id],u.mt);
 		}
 		u.target = -1;
 	}
@@ -1123,7 +1126,26 @@ int Battle::octile(int a, int b) const {
 	return 10 * std::max(dx, dy) + 4 * std::min(dx, dy);
 }
 
+// 旧版の通行データは 0/1 のみ。2 は版2の空白で、飛行の着地点には使わない。
+int Battle::nearest_land(int c, int mt) const {
+	if (walk[c] != 2) return c;
+	int best=-1;
+	int64_t score=INT64_MAX;
+	for (int i=0;i<W*H;++i) {
+		if (walk[i]==2 || !walkable(i,mt)) continue;
+		const int64_t dx=i%W-c%W, dy=i/W-c/W;
+		const int64_t d=dx*dx+dy*dy;
+		if (d<score) {score=d;best=i;}
+	}
+	return best;
+}
+Vec2 Battle::landing(Vec2 p,int mt) const {
+	if (!in_map(p) || walk[cidx(p)]!=2) return p;
+	const int i=nearest_land(cidx(p),mt);
+	return i<0 ? p : Vec2(i%W+0.5f,i/W+0.5f);
+}
 int Battle::nearest_open(int c, int mt) const {
+	if (walk[c]==2) return nearest_land(c,mt);
 	if (walkable(c, mt)) {
 		return c;
 	}
@@ -1168,6 +1190,7 @@ std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt) {
 	const std::vector<int> &cost = L ? L->in_cost : in_cost[mt == 1 ? 1 : 0];
 	int si = sy * W + sx;
 	int gi = nearest_open(gy * W + gx, L ? mt : (mt == 1 ? 1 : 0));
+	if (gi<0) return out;
 	a_stamp++;
 	heap.clear();
 	a_seen[gi] = a_stamp;

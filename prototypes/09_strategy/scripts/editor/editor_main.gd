@@ -100,6 +100,7 @@ var _record_bar: PanelContainer
 var _recording = null
 
 var _ui: Control
+var footprint := preload("footprint_tool.gd").new()
 var selection_ui := preload("height_selection_ui.gd").new()
 var selection_outline := preload("selection_outline.gd").new()
 var _selection_capture := false
@@ -224,6 +225,7 @@ class BrushOverlay extends Node2D:
 		if not e.overview.visible:
 			e.draw_overlays(self)
 			e.draw_markers(self)
+		e.footprint.draw(e,self)
 		e._draw_symmetry_axes(self)
 		if e.selection_tool().selection_visible:
 			var mask: EditorSelectionMask = e.selection_mask
@@ -750,6 +752,10 @@ func replace_map(d: Dictionary, record := true) -> void:
 
 
 # プレビューや地形変化の下書き中でも、元の地形と編集済み台本を一緒に保存する。
+var trim_void := true
+var show_void := true
+var expand_void := true
+
 func map_for_save() -> Dictionary:
 	_click_before.clear()
 	var tool = tools[tool_i]
@@ -766,6 +772,12 @@ func map_for_save() -> Dictionary:
 			embedded[d.path] = d.data
 	if embedded.is_empty(): saved.erase("gimmick_scripts")
 	else: saved.gimmick_scripts = embedded
+	if trim_void and not map.void_cells.is_empty():
+		var box:=preload("../map_footprint.gd").ground_bounds(map)
+		if box.size!=Vector2i(map.width,map.height):
+			var working:=BattleMap.new()
+			working.setup(saved,map.base_terrain_defs,map.rules,map.object_defs)
+			saved=preload("resize_map.gd").model(working,box.size,-box.position,"grass",map.sea,false,false,[0,0,0,0,0])
 	return saved
 
 
@@ -1974,6 +1986,9 @@ func _input(event: InputEvent) -> void:
 		return
 	if split_view.enabled and event is InputEventMouse:
 		split_view.activate_at(event.position)
+	if footprint.painting and event is InputEventMouse and footprint.pointer(self,event):
+		get_viewport().set_input_as_handled()
+		return
 	if transform_tools.dragging and event is InputEventMouse and transform_tools.on_canvas(self,event):
 		get_viewport().set_input_as_handled()
 		return
@@ -2171,6 +2186,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if mode == "height" and not selection.pasting and not _pick_symmetry_center and not _section._picking:
 			var cell := ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
+			if not paint_input.space and _height_ui.selected_id == "footprint" and footprint.pointer(self,mb):
+				get_viewport().set_input_as_handled()
+				return
 			if not paint_input.space and transform_tools.on_canvas(self,mb):
 				get_viewport().set_input_as_handled()
 				return

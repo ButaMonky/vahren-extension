@@ -2,7 +2,7 @@
 extends SceneTree
 
 const MENUS := ["ファイル", "編集", "選択", "表示", "地図", "レイヤー", "色", "ツール", "フィルター", "ウィンドウ", "ヘルプ"]
-const SELECTION_MENU := ["すべて選択", "選択の解除", "選択範囲の反転", "選択範囲のフロート化", "色域の選択", "パスを選択範囲に", "選択範囲エディター", "境界をぼかす", "境界の明確化", "選択範囲の縮小", "選択範囲の拡大", "縁取り選択", "穴の削除", "角を丸める", "選択範囲を歪める", "クイックマスク", "チャンネルに保存", "選択範囲をパスに", "選択の表示の切り替え"]
+const SELECTION_MENU := ["すべて選択", "選択の解除", "選択範囲の反転", "選択範囲のフロート化", "色域の選択", "パスを選択範囲に", "選択範囲エディター", "境界をぼかす", "境界の明確化", "選択範囲の縮小", "選択範囲の拡大", "縁取り選択", "穴の削除", "角を丸める", "選択範囲を歪める", "クイックマスク", "チャンネルに保存", "選択範囲をパスに", "選択の表示の切り替え", "空白にする", "地図にする"]
 # 章ごとの見出しだけ残して項目を落とす回帰も検出する。
 const CONTENTS := {
 	"編集": ["元に戻す", "やり直し", "履歴", "切り取り", "コピー", "貼り付け", "新しいレイヤーとして貼る", "消去", "選択範囲を塗りつぶす", "境界線を描く", "道具の設定のプリセット"],
@@ -16,7 +16,7 @@ const LIVE_MENUS := {
 	"フィルター": ["ノイズで描く"],
 	"色": ["トーンカーブ", "レベル", "しきい値", "段差（ポスタリゼーション）", "反転"],
 	"レイヤー": preload("res://scripts/editor/layer_ops.gd").MENU,
-	"選択": ["すべて選択", "選択の解除", "選択範囲の反転", "色域の選択", "境界をぼかす", "境界の明確化", "選択範囲の縮小", "選択範囲の拡大", "縁取り選択", "穴の削除", "角を丸める", "選択の表示の切り替え"],
+	"選択": ["すべて選択", "選択の解除", "選択範囲の反転", "色域の選択", "境界をぼかす", "境界の明確化", "選択範囲の縮小", "選択範囲の拡大", "縁取り選択", "穴の削除", "角を丸める", "選択の表示の切り替え", "空白にする", "地図にする"],
 	"ファイル": ["レイヤーとして開く","高さを画像に書き出す","新規作成", "開く", "最近開いたファイル", "保存", "名前を付けて保存", "閉じる", "すべて閉じる"],
 	"編集": ["元に戻す", "やり直し", "履歴", "切り取り", "コピー", "貼り付け", "エディターの設定", "キー操作の一覧"],
 	"表示": ["白黒", "段彩", "陰影", "傾き", "地形の色", "マス目", "真上/斜め", "1 画面", "2 画面（左に真上・右に斜め）", "見ている所を合わせる", "高さの色分け", "通れない所", "崖", "守った所", "等高線", "等高線の間隔", "拡大", "縮小", "1:1", "画面に合わせる", "中央に"],
@@ -24,7 +24,7 @@ const LIVE_MENUS := {
 	"ウィンドウ": ["履歴", "地形の種類", "効果", "断面の窓", "ミニマップ", "左右のパネルを隠す", "左のパネル", "右のパネル"],
 	"ヘルプ": ["キー操作の一覧", "使い方ガイド"],
 }
-const TOOL_IDS := ["rect", "ellipse", "free", "scissors", "fuzzy", "by_color", "pencil", "brush", "airbrush", "ink", "eraser", "fill", "gradient", "stamp", "heal", "blur", "smudge", "dodge", "move", "crop", "unified", "rotate", "scale", "shear", "flip", "perspective", "transform3d", "handles", "path", "pick", "ruler", "zoom", "ramp", "terrace", "fix", "shape"]
+const TOOL_IDS := ["rect", "ellipse", "free", "scissors", "fuzzy", "by_color", "pencil", "brush", "airbrush", "ink", "eraser", "fill", "gradient", "stamp", "heal", "blur", "smudge", "dodge", "move", "crop", "unified", "rotate", "scale", "shear", "flip", "perspective", "transform3d", "handles", "path", "pick", "ruler", "zoom", "ramp", "terrace", "fix", "shape", "footprint"]
 const BLENDS := ["標準", "比較（明）", "比較（暗）", "加算", "減算", "乗算"]
 var ed
 var grid: GridContainer
@@ -174,7 +174,7 @@ func test_menus(bar: Control) -> void:
 			var clean: Array[String] = []
 			for name_text in names:
 				clean.append(name_text.split("　")[0])
-			check("選択の19項目と並び", clean == SELECTION_MENU)
+			check("選択の項目と並び", clean == SELECTION_MENU)
 		for i in popup.item_count:
 			if popup.is_item_separator(i): continue
 			await click(menu.get_global_rect().get_center())

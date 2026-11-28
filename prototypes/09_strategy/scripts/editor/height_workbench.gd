@@ -418,7 +418,7 @@ func select_tool(id: String) -> void:
 		if editor._painting: editor._end_stroke()
 		editor.set_bottom_panel(null)
 		_show_tool(id)
-		if id not in editor.transform_tools.IDS and id not in ["pick", "ruler","move"] and id not in PaintInput.TARGET_TOOLS:
+		if id not in editor.transform_tools.IDS and id not in ["pick", "ruler","move","footprint"] and id not in PaintInput.TARGET_TOOLS:
 			_unavailable(Catalog.NAMES[id])
 
 
@@ -464,6 +464,7 @@ func _show_tool(id: String) -> void:
 	if id in Catalog.SELECTION: _selection_options(id)
 	elif id in PaintInput.EXTRA_TOOLS: _extra_tool_options()
 	elif id in PaintInput.NATIVE_TOOLS: _paint_options()
+	elif id == "footprint": editor.footprint.controls(editor,_preview)
 	elif id in editor.transform_tools.IDS: editor.transform_tools.options(editor,_preview)
 	elif id == "move":
 		var picker := OptionButton.new()
@@ -721,7 +722,7 @@ func _tip_texture(index: int) -> ImageTexture:
 
 # 旧形式の地図も共通の海面を基準に、絶対高度との差を表示する。
 func sea_level() -> int:
-	return SEA_HEIGHT
+	return editor.map.sea if editor!=null and editor.map!=null else SEA_HEIGHT
 
 
 # 描画の高さは従来の「そろえる高さ」を共通の値として使う。

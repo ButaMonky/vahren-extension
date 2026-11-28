@@ -24,7 +24,10 @@ static func game_path_for(path: String) -> String:
 # レイヤーを含む作業用の辞書は、通常の地図の書き出しとは独立して組み立てる。
 func work_text() -> String:
 	var model: Dictionary = editor.map_for_save()
-	model["editor_layers"] = editor.layer_stack.export_layers()
+	var area:=preload("../map_footprint.gd").ground_bounds(editor.map)
+	if editor.trim_void and area.size!=Vector2i(editor.map.width,editor.map.height):
+		model["editor_layers"]=preload("resize_map.gd").layer_data(editor,area.size,-area.position)
+	else: model["editor_layers"] = editor.layer_stack.export_layers()
 	return JSON.stringify(model, "", false, true)
 
 # 一時ファイルを書き終えてから差し替え、失敗時は元のファイルを保つ。
