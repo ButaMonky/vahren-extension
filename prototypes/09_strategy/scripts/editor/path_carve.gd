@@ -4,6 +4,25 @@ var ground:=PackedInt32Array()
 var width:=0
 var terrain_ids: Array=[]
 var target_index:=0
+var longitudinal=preload("curve_editor.gd").new()
+var station_label:=Label.new()
+var height_controls:=VBoxContainer.new()
+var edited_profiles:Dictionary={}
+
+func selected_line() -> Dictionary:
+	var lines:Array=ed.path_tool.active().get("lines",[])
+	return {} if lines.is_empty() else lines[clampi(ed.path_tool.line_index,0,lines.size()-1)]
+
+func load_profile() -> void:
+	var line:=selected_line()
+	if line.is_empty():return
+	var relative:bool=opts.get("relative",false)
+	var key:="relative_height" if relative else "absolute_height"
+	longitudinal.curve=preload("path_model.gd").profile(line,level_at,relative)
+	if edited_profiles.has(key):longitudinal.curve.from_dict(edited_profiles[key])
+	station_label.text="始点 0 ～ 終点 %.1f マス　高さ %s"%[preload("path_model.gd").curve(line).get_baked_length(),"−255 ～ +255" if relative else "0 ～ 255"]
+	longitudinal.update_curve()
+
 
 static func show_for(editor) -> void:
 	if editor.path_tool.active().is_empty() or editor.layer_stack.locked(editor): return
@@ -44,10 +63,33 @@ func build() -> void:
 	spin("幅（マス）","width",6,1,128)
 	spin("深さ／高さ","depth",-8,-255,255)
 	spin("縁をなじませる幅","soft",1,0,64)
-	var height_mode:=choice("高さの決め方",["地面に沿う","平らにならす","下流へ下げる"],"mode")
+	var height_mode:=choice("高さの決め方",["地面に沿う","平らにならす","下流へ下げる","曲線で決める（縦断）"],"mode")
 	var drop:=spin("下がる量の最小値","drop",1,1,255)
 	drop.get_parent().hide()
-	height_mode.item_selected.connect(func(i): drop.get_parent().visible=i==2)
+	panel.add_child(height_controls)
+	height_controls.add_child(station_label)
+	height_controls.add_child(longitudinal)
+	var relative:=OptionButton.new()
+	relative.add_item("絶対");relative.add_item("相対")
+	height_controls.add_child(relative)
+	relative.item_selected.connect(func(i):opts.relative=bool(i);load_profile();schedule())
+	longitudinal.changed.connect(func():
+		edited_profiles["relative_height" if opts.get("relative",false) else "absolute_height"]=longitudinal.curve.to_dict()
+		schedule())
+	var align:=Button.new()
+	align.text="パスの点の位置に曲線の点を合わせる"
+	height_controls.add_child(align)
+	align.pressed.connect(func():
+		var line:=selected_line()
+		for i in line.get("nodes",[]).size():
+			var t:=preload("path_model.gd").station(line,i)
+			preload("path_model.gd").profile_point(longitudinal.curve,t,longitudinal.curve.sample(t))
+		longitudinal.update_curve())
+	height_controls.hide()
+	height_mode.item_selected.connect(func(i):
+		drop.get_parent().visible=i==2
+		height_controls.visible=i==3
+		if i==3:load_profile())
 	toggle("道の段差をなめらかにする","road")
 	toggle("地形も塗る","paint")
 	terrain_ids=ed.terrain_ids()
@@ -79,6 +121,8 @@ func refresh() -> void:
 		var first:=level_at(curve.sample_baked(0))
 		var final:=level_at(curve.sample_baked(length))
 		var last_height:=float(first)
+		var relative:bool=opts.get("relative",false)
+		var profile_curve=longitudinal.curve if is_same(line,selected_line()) else preload("path_model.gd").profile(line,level_at,relative)
 		var samples:=maxi(1,ceili(length*2))
 		for j in range(samples+1):
 			var t:=float(j)/samples
@@ -87,6 +131,9 @@ func refresh() -> void:
 			var mode:=int(opts.get("mode",0))
 			if mode==1: h=lerpf(first,final,t)
 			if mode==2: h=minf(last_height,lerpf(first,mini(final,first-int(opts.get("drop",1))),t))
+			if mode==3:
+				var v:float=profile_curve.sample(t)
+				h=h+v*510-255 if relative else v*255
 			if opts.get("road",true) and j>0:
 				var limit:=float(ed.map.movement_limits("foot").x)*length/samples
 				h=clampf(h,last_height-limit,last_height+limit)
@@ -98,14 +145,18 @@ func refresh() -> void:
 					var k:int=s.local_index(result,c)
 					if k<0 or not ed.map.in_bounds(c): continue
 					var distance:=pos.distance_to(Vector2(c)+Vector2.ONE*0.5)
-					if distance>radius+soft or distance>=float(closest.get(c,INF)): continue
+					if distance>(float(opts.get("width",6)) if mode==3 else radius+soft) or distance>=float(closest.get(c,INF)): continue
 					closest[c]=distance
 					var weight:float=ed.selection_weight(c)
 					if weight<=0: continue
 					var factor:float=chart.curve.sample(clampf(distance/radius,0,1))
-					if soft>0: weight*=1-smoothstep(radius,radius+soft,distance)
+					if mode==3:
+						var outer:=float(opts.get("width",6))
+						var feather:=minf(outer,soft)
+						if feather>0:weight*=chart.curve.sample(clampf((distance-outer+feather)/feather,0,1))
+					elif soft>0: weight*=1-smoothstep(radius,radius+soft,distance)
 					var base:float=ground[c.y*width+c.x] if fresh else source[index].heights[k]
-					var desired:=clampf(h+float(opts.get("depth",-8))*factor,0,255)
+					var desired:=clampf(h if mode==3 else h+float(opts.get("depth",-8))*factor,0,255)
 					result.heights[k]=desired if fresh else lerpf(base,desired,weight)
 					if not result.influence.is_empty():
 						var initial:float=0 if fresh else source[index].influence[k]
@@ -127,5 +178,11 @@ func finish(apply: bool) -> void:
 	var items: Array[Dictionary]=s.layers.duplicate()
 	var r:Rect2i=s.area(source[0])
 	s._structure(ed,source,index,r)
+	if apply and opts.get("mode",0)==3:
+		var line:=selected_line()
+		if not line.is_empty():
+			var old:Array=ed.path_tool.paths().duplicate(true)
+			line.merge(edited_profiles,true)
+			ed.path_tool.finish(old)
 	if apply:s.structure_edit(ed,items,target_index,r,action)
 	queue_free()
