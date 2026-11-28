@@ -87,7 +87,7 @@ func focused_name_editor(parent: Node) -> LineEdit:
 # 一枚の中で透明部分と高さの白黒が正しい位置に出ることを確かめる。
 func check_thumbnail(index: int) -> void:
 	var img: Image = panel._rows[index].get_icon(1).get_image()
-	var center := img.get_pixel(24, 24)
+	var center := img.get_pixel(panel.ed._height_ui.settings.thumb_size/2,panel.ed._height_ui.settings.thumb_size/2)
 	var check_a := img.get_pixel(1, 8)
 	var check_b := img.get_pixel(7, 8)
 	check("高さの見本は真上の白黒で透明な縁だけ市松模様",
@@ -96,7 +96,7 @@ func check_thumbnail(index: int) -> void:
 	var bg: Image = panel._rows[0].get_icon(1).get_image()
 	var id: String = ed.map.terrain[ed.map.idx(CELL)]
 	var expected := Color(String(ed.data.terrains[id].color))
-	var sample := bg.get_pixel(24, 24)
+	var sample := bg.get_pixel(panel.ed._height_ui.settings.thumb_size/2,panel.ed._height_ui.settings.thumb_size/2)
 	check("地形の見本は背景の地形色に切り替わる", sample.to_html(false) == expected.to_html(false))
 	await press_item(panel.color_picker.get_popup(), 0)
 

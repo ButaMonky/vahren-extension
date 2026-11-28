@@ -3,7 +3,8 @@
 extends VBoxContainer
 
 const Catalog := preload("height_workbench_catalog.gd")
-const THUMB_SIZE := 48
+var thumb_size: int:
+	get: return ed._height_ui.settings.thumb_size
 var ed
 var stack
 var mode_picker := OptionButton.new()
@@ -69,7 +70,12 @@ func setup(editor) -> void:
 	tree.add_child(context)
 	for title in ed.layer_ops.MENU: context.add_item(title)
 	context.about_to_popup.connect(ed.layer_ops.SizeTools.refresh_menu.bind(ed,context))
-	context.index_pressed.connect(func(i: int): ed.layer_ops.command(ed,ed.layer_ops.MENU[i]))
+	var submenu:=PopupMenu.new()
+	for px in ed._height_ui.settings.THUMB_SIZES: submenu.add_item("%d px"%px,px)
+	context.add_submenu_node_item("レイヤーの絵の大きさ",submenu)
+	submenu.id_pressed.connect(ed._height_ui.settings.set_thumb_size)
+	ed._height_ui.settings.thumb_changed.connect(_refresh)
+	context.index_pressed.connect(func(i: int): if i<ed.layer_ops.MENU.size(): ed.layer_ops.command(ed,ed.layer_ops.MENU[i]))
 	tree.gui_input.connect(func(event):
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 			var row := tree.get_item_at_position(event.position)
@@ -182,10 +188,10 @@ func _refresh() -> void:
 # 正方形の枠の中で縦横比を保ち、真上から高さまたは地形色を見る。
 func thumbnail(layer: Dictionary) -> ImageTexture:
 	var dims: Vector2i = layer.size
-	var factor := float(THUMB_SIZE) / maxi(1, maxi(dims.x, dims.y))
+	var factor := float(thumb_size) / maxi(1, maxi(dims.x, dims.y))
 	var pixels := Vector2i(maxi(1, roundi(dims.x * factor)), maxi(1, roundi(dims.y * factor)))
-	var pic := Image.create_empty(THUMB_SIZE, THUMB_SIZE, false, Image.FORMAT_RGBA8)
-	var margin := (Vector2i(THUMB_SIZE, THUMB_SIZE) - pixels) / 2
+	var pic := Image.create_empty(thumb_size, thumb_size, false, Image.FORMAT_RGBA8)
+	var margin := (Vector2i(thumb_size, thumb_size) - pixels) / 2
 	var heights: PackedFloat32Array = layer.heights
 	var influence: PackedFloat32Array = layer.influence
 	var terrain: Array = layer.terrain

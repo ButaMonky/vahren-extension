@@ -54,6 +54,7 @@ func _build_help(box: VBoxContainer) -> void:
 # 地形を分類ごとに選べる一覧を作る。
 func _build_terrain(box: VBoxContainer) -> void:
 	_buttons.clear()
+	box.add_child(editor._button("画像から地形を作る",preload("image_layer_dialog.gd").choose.bind(editor,true)))
 	box.add_child(editor.make_label("塗る地形"))
 	_categories = OptionButton.new()
 	box.add_child(_categories)
