@@ -1,0 +1,87 @@
+// 共有の高さ・地形・選択の画像から、ペインに見える行列だけを投影する。
+shader_type canvas_item;
+render_mode unshaded;
+uniform sampler2D terrain : filter_nearest, repeat_disable;
+uniform sampler2D elevation : filter_nearest, repeat_disable;
+uniform ivec2 dimensions;
+uniform bool iso;
+uniform ivec2 first_cell;
+uniform int visible_columns = 1;
+uniform bool show_grid = false;
+uniform sampler2D selection_tex : filter_nearest, repeat_disable;
+uniform bool show_selection = false;
+uniform vec2 tile_half;
+uniform float top_cell;
+uniform float step_px;
+
+uniform int display_mode;
+varying flat ivec2 tile_cell;
+varying flat float face_light;
+varying vec2 map_point;
+
+float height_at(ivec2 p) {
+	return round(255.0 * texelFetch(elevation, clamp(p, ivec2(0), dimensions - 1), 0).r);
+}
+
+// 真上は地図全体を一枚の四角で描き、一マスずつの頂点処理を省く。
+vec3 surface_color(ivec2 cell, float h) {
+	if (display_mode == 1) return vec3(h / 255.0);
+	if (display_mode == 2) {
+		const vec3 bands[8] = vec3[8](vec3(.137,.231,.333),vec3(.212,.349,.420),vec3(.302,.459,.435),vec3(.459,.569,.424),
+			vec3(.659,.647,.431),vec3(.773,.671,.502),vec3(.800,.729,.659),vec3(.898,.871,.824));
+		return bands[int(h) / 32];
+	}
+	if (display_mode == 4) return vec3(.78,1.0,.92) * (.32 + h / 600.0);
+	float dx = height_at(cell + ivec2(1,0)) - height_at(cell - ivec2(1,0));
+	float dy = height_at(cell + ivec2(0,1)) - height_at(cell - ivec2(0,1));
+	if (display_mode == 3) return vec3(.18 + .79 * max(0.0, dot(normalize(vec3(-dx,-dy,12.0)),vec3(-.45,-.55,.70))));
+	return texelFetch(terrain, cell, 0).rgb * clamp(1.0 + .025 * (dx + dy), .6, 1.4);
+}
+
+void vertex() {
+	ivec2 cell = first_cell + ivec2(INSTANCE_ID % visible_columns, INSTANCE_ID / visible_columns);
+	float h = height_at(cell);
+	vec2 corner = vec2(cell) + VERTEX;
+	tile_cell = cell;
+	face_light = 1.0;
+	map_point = corner;
+	if (iso) {
+		// UV.x は面（0 天面、1 右、2 手前）、UV.y は崖の下端。
+		if (UV.x > .5) {
+			ivec2 adjacent = cell + (UV.x < 1.5 ? ivec2(1,0) : ivec2(0,1));
+			float base = any(greaterThanEqual(adjacent, dimensions)) ? 0.0 : height_at(adjacent);
+			h = mix(h, min(base, h), UV.y);
+			face_light = UV.x < 1.5 ? .72 : .60;
+		}
+		VERTEX = vec2((corner.x-corner.y)*tile_half.x,(corner.x+corner.y)*tile_half.y - h*step_px);
+	} else {
+		map_point = VERTEX * vec2(dimensions);
+		VERTEX = map_point * top_cell;
+	}
+}
+// 選択の境界は隣接値を同じ画像で参照する。点線の移動にもCPUの再走査は要らない。
+float weight_at(ivec2 cell) {
+	if (any(lessThan(cell,ivec2(0))) || any(greaterThanEqual(cell,dimensions))) return 0.0;
+	return texelFetch(selection_tex,cell,0).r;
+}
+
+void fragment() {
+	ivec2 cell = clamp(ivec2(floor(map_point)),ivec2(0),dimensions-1);
+	ivec2 source = iso ? tile_cell : cell;
+	vec3 color = surface_color(source, height_at(source)) * face_light;
+	vec2 cell_uv = fract(map_point);
+	vec2 line_width = clamp(fwidth(map_point),vec2(.002),vec2(.2));
+	if (show_grid && any(lessThan(cell_uv,line_width*.65))) color *= .75;
+	if (show_selection) {
+		float w = weight_at(cell);
+		if (w > 0.0 && w < 1.0) color = mix(color,vec3(.45,.79,1.0),.35*w);
+		if (w >= .5) {
+			bool edge = (cell_uv.x < line_width.x*1.7 && weight_at(cell-ivec2(1,0)) < .5)
+				|| (1.0-cell_uv.x < line_width.x*1.7 && weight_at(cell+ivec2(1,0)) < .5)
+				|| (cell_uv.y < line_width.y*1.7 && weight_at(cell-ivec2(0,1)) < .5)
+				|| (1.0-cell_uv.y < line_width.y*1.7 && weight_at(cell+ivec2(0,1)) < .5);
+			if (edge) color = vec3(step(.5,fract((FRAGCOORD.x+FRAGCOORD.y)*.125+TIME*1.8)));
+		}
+	}
+	COLOR = vec4(color,1.0);
+}

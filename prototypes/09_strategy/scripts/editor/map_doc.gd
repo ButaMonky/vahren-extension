@@ -16,6 +16,7 @@ var camera_view := "iso"
 var camera_zoom := Vector2.ONE
 var zoom_i := 0
 var zoom_alignment := ""
+var split_state := {}
 var previous_zoom := Vector2.ZERO
 
 var mask := PackedByteArray()
@@ -65,6 +66,7 @@ func capture(ed) -> void:
 	camera_zoom = ed.camera.zoom
 	zoom_i = ed.zoom_i
 	zoom_alignment = ed.zoom_alignment
+	split_state = ed.split_view.snapshot()
 	mask = ed.mask.duplicate()
 	mask_enabled = ed.mask_enabled
 	selection = ed.selection_tool().rect
@@ -89,6 +91,7 @@ func capture(ed) -> void:
 
 # 地図の描画を作り直してから、その地図専用の履歴・カメラ・台本・選択を戻す。
 func restore(ed) -> void:
+	ed.split_view.reset()
 	var grid_visible: bool = ed.view.show_grid
 	ed._load_map(map_data)
 	ed.view.set_grid(grid_visible)
@@ -105,6 +108,7 @@ func restore(ed) -> void:
 	ed.camera.position = camera_position if ed.view_mode == camera_view else ed._g(camera_cell.x, camera_cell.y)
 	ed.camera.force_update_scroll()
 	restore_selection(ed)
+	ed.split_view.restore(split_state)
 
 
 # 範囲・断面とその操作部品・台本の位置を、このタブの値に揃える。新規タブでは初期値になる。
