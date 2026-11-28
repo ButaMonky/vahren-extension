@@ -33,11 +33,11 @@ static func run(ed, action: String, value = null) -> void:
 			ed.display.flags ^= 1 << int(value)
 			ed.display.clear()
 		"contour_step": ed.display.set_contour_step(int(value))
-		"zoom_in", "zoom_out": _zoom_step(ed, action == "zoom_in")
+		"zoom_in", "zoom_out": ed.step_zoom(action == "zoom_in")
 		"zoom_one":
 			ed.zoom_i = ed.ZOOMS.find(1)
 			ed._apply_zoom()
-		"fit", "center": _frame_map(ed, action == "fit")
+		"fit", "center": ed.frame_map(action == "fit")
 		"resize": ResizeMap.ask(ed)
 		"map_settings": ed.open_data_window(0)
 		"terrain_types": ed.open_data_window(1)
@@ -76,10 +76,7 @@ static func run(ed, action: String, value = null) -> void:
 		"previous_zoom":
 			var previous: Vector2 = ed.docs[ed.doc_i].previous_zoom
 			if previous.x > 0:
-				ed.camera.zoom = previous
-				ed.zoom_i = 0
-				for i in ed.ZOOMS.size():
-					if ed.ZOOMS[i] <= previous.x: ed.zoom_i = i
+				ed.set_zoom_scale(previous.x)
 		"fullscreen":
 			var window: Window = ed.get_window()
 			if window.mode in [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]:
@@ -245,40 +242,6 @@ static func _fill_selection(ed, height: int, label: String) -> void:
 		for x in range(area.position.x, area.end.x):
 			ed.set_cell(Vector2i(x, y), "", height, -1)
 	ed.end_edit(label)
-
-
-# 全体表示の倍率からも現在の倍率に近い側の段階へ移る。
-static func _zoom_step(ed, expand: bool) -> void:
-	var levels: Array = ed.ZOOMS
-	if not expand:
-		levels = levels.duplicate()
-		levels.reverse()
-	for level in levels:
-		if (expand and level > ed.camera.zoom.x) or (not expand and level < ed.camera.zoom.x):
-			ed.zoom_i = ed.ZOOMS.find(level)
-			ed._apply_zoom()
-			return
-
-
-# 高さも含む地図の四隅を、左右・上下の操作欄の間に収める。
-static func _frame_map(ed, fit: bool) -> void:
-	var bounds := Rect2(ed.to_screen(0, 0, 0), Vector2.ZERO)
-	var peak := 0
-	if ed.view_mode == "iso":
-		for height in ed.map.heights: peak = maxi(peak, height)
-	for x in [0, ed.map.width]:
-		for y in [0, ed.map.height]:
-			for height in [0, peak]:
-				bounds = bounds.expand(ed.to_screen(x, y, height))
-	var canvas: Rect2 = ed._map_space.get_global_rect()
-	if fit:
-		var scale_to_fit := minf(canvas.size.x / maxf(bounds.size.x, 1.0), canvas.size.y / maxf(bounds.size.y, 1.0))
-		ed.camera.zoom = Vector2.ONE * clampf(scale_to_fit, 0.001, ed.ZOOMS.back())
-		ed.zoom_i = 0
-		for i in ed.ZOOMS.size():
-			if ed.ZOOMS[i] <= ed.camera.zoom.x: ed.zoom_i = i
-	ed.camera.position = bounds.get_center() + (ed.get_viewport_rect().get_center() - canvas.get_center()) / ed.camera.zoom
-	ed.camera.force_update_scroll()
 
 
 # 描き方と中心の指定には、ほかのモードの対称設定と同じ部品を使う。

@@ -2,7 +2,7 @@
 # 一本のドラッグを、一回で戻せる地図の編集として扱う。
 extends RefCounted
 
-const Shapes := preload("shapes.gd")
+const MapBrush := preload("map_brush.gd")
 const TARGET_TOOLS := ["pencil", "airbrush", "eraser", "fill", "gradient"]
 var anchor := Vector2i(-1, -1)
 var guide := Vector2i(-1, -1)
@@ -75,7 +75,7 @@ func finish(ed) -> void:
 
 # クリックした筆先と、前回の筆先との間を同じ値・同じ太さで塗る。
 func _paint(ed, a: Vector2i, b: Vector2i) -> void:
-	var cells := Shapes.line_cells(a, b, ed.brush, ed.map)
+	var cells := MapBrush.line(a, b, ed.brush_diameter, ed.map)
 	var target: int = 0 if ed._height_ui.selected_id == "eraser" else ed._height_ui.foreground_height
 	for cell in ed.symmetry_cells(cells):
 		ed.set_cell(cell, "", target, -1)

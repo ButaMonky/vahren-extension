@@ -15,6 +15,7 @@ var camera_cell := Vector2.ZERO
 var camera_view := "iso"
 var camera_zoom := Vector2.ONE
 var zoom_i := 0
+var zoom_alignment := ""
 var previous_zoom := Vector2.ZERO
 
 var mask := PackedByteArray()
@@ -63,6 +64,7 @@ func capture(ed) -> void:
 	camera_view = ed.view_mode
 	camera_zoom = ed.camera.zoom
 	zoom_i = ed.zoom_i
+	zoom_alignment = ed.zoom_alignment
 	mask = ed.mask.duplicate()
 	mask_enabled = ed.mask_enabled
 	selection = ed.selection_tool().rect
@@ -97,6 +99,7 @@ func restore(ed) -> void:
 	ed._original_docs = original_docs.duplicate(true)
 	ed.mask = mask.duplicate()
 	ed.zoom_i = zoom_i
+	ed.zoom_alignment = zoom_alignment
 	ed.camera.zoom = camera_zoom
 	# 別タブで視点が変わった場合だけ、覚えていたマスを現在の投影で映す。
 	ed.camera.position = camera_position if ed.view_mode == camera_view else ed._g(camera_cell.x, camera_cell.y)

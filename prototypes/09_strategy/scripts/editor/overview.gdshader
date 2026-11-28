@@ -1,0 +1,55 @@
+// 縮小時は地形と高さを一マス一画素から読み、同じ部品で天面と手前の崖を描く。
+shader_type canvas_item;
+render_mode unshaded;
+uniform sampler2D terrain : filter_nearest, repeat_disable;
+uniform sampler2D elevation : filter_nearest, repeat_disable;
+uniform ivec2 dimensions;
+uniform bool iso;
+uniform vec2 tile_half;
+uniform float top_cell;
+uniform float step_px;
+uniform vec2 origin;
+uniform int display_mode;
+varying flat vec4 ink;
+
+float height_at(ivec2 p) {
+	return round(255.0 * texelFetch(elevation, clamp(p, ivec2(0), dimensions - 1), 0).r);
+}
+
+void vertex() {
+	ivec2 cell = ivec2(INSTANCE_ID % dimensions.x, INSTANCE_ID / dimensions.x);
+	float h = height_at(cell);
+	vec2 corner = vec2(cell) + VERTEX;
+	vec3 rgb = texelFetch(terrain, cell, 0).rgb;
+	float dx = height_at(cell + ivec2(1,0)) - height_at(cell - ivec2(1,0));
+	float dy = height_at(cell + ivec2(0,1)) - height_at(cell - ivec2(0,1));
+	if (display_mode == 1) {
+		rgb = vec3(h / 255.0);
+	} else if (display_mode == 2) {
+		const vec3 bands[8] = vec3[8](vec3(.137,.231,.333),vec3(.212,.349,.420),vec3(.302,.459,.435),vec3(.459,.569,.424),
+			vec3(.659,.647,.431),vec3(.773,.671,.502),vec3(.800,.729,.659),vec3(.898,.871,.824));
+		rgb = bands[int(h) / 32];
+	} else if (display_mode == 3) {
+		rgb = vec3(.18 + .79 * max(0.0, dot(normalize(vec3(-dx,-dy,12.0)),vec3(-.45,-.55,.70))));
+	} else if (display_mode == 4) {
+		rgb = vec3(.78,1.0,.92) * (.32 + h / 600.0);
+	} else {
+		rgb *= clamp(1.0 + .025 * (dx + dy), .6, 1.4);
+	}
+	if (iso) {
+		// UV.x は面（0 天面、1 右、2 手前）、UV.y は崖の下端。
+		if (UV.x > .5) {
+			ivec2 adjacent = cell + (UV.x < 1.5 ? ivec2(1,0) : ivec2(0,1));
+			float base = any(greaterThanEqual(adjacent, dimensions)) ? 0.0 : height_at(adjacent);
+			h = mix(h, min(base, h), UV.y);
+			rgb *= UV.x < 1.5 ? .72 : .60;
+		}
+		VERTEX = origin + vec2((corner.x-corner.y)*tile_half.x,(corner.x+corner.y)*tile_half.y - h*step_px);
+	} else {
+		VERTEX = corner * top_cell;
+	}
+	ink = vec4(rgb,1.0);
+}
+void fragment() {
+	COLOR = ink;
+}

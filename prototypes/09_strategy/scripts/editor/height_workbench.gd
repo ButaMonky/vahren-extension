@@ -481,11 +481,11 @@ func _paint_options() -> void:
 	choice.pressed.connect(_toggle_brushes)
 	_row(_preview, "ブラシ", choice)
 	_build_brushes()
-	var size_box := _number(editor.brush * 2 + 1, 1, 17, "マス")
+	var size_box := _number(editor.brush_diameter, 1, editor.brush_limit(), "マス")
 	size_box.name = "HeightBrushSize"
 	if selected_id == "brush" or selected_id in PaintInput.TARGET_TOOLS:
-		size_box.step = 2
-		size_box.value_changed.connect(func(v: float) -> void: editor._set_brush(int(v) / 2))
+		size_box.step = 1
+		size_box.value_changed.connect(func(v: float) -> void: editor.set_brush_diameter(roundi(v)))
 	_row(_preview, "サイズ", size_box)
 	_row(_preview, "縦横比", _number(0, -20, 20))
 	_row(_preview, "角度", _number(0, -180, 180, "°"))
@@ -652,4 +652,6 @@ func sync_brush_size(diameter: int) -> void:
 	if _preview == null or editor.mode != "height": return
 	if selected_id != "brush" and selected_id not in PaintInput.TARGET_TOOLS: return
 	var size_box := _preview.find_child("HeightBrushSize", true, false) as SpinBox
-	if size_box != null: size_box.set_value_no_signal(diameter)
+	if size_box != null:
+		size_box.max_value = editor.brush_limit()
+		size_box.set_value_no_signal(diameter)
