@@ -1,0 +1,176 @@
+extends RefCounted
+const Model:=preload("path_model.gd")
+var ed
+var panel:=VBoxContainer.new()
+var rows:=ItemList.new()
+var name_box:=LineEdit.new()
+var selected:=0
+var line_index:=0
+var tool_mode:=0
+var drag:=""
+var held:=-1
+var axis_handle:=4
+var last:=Vector2.ZERO
+var before: Array=[]
+
+func paths() -> Array:
+	return ed.docs[ed.doc_i].paths if ed.doc_i>=0 else []
+
+func active() -> Dictionary:
+	if paths().is_empty(): return {}
+	selected=clampi(selected,0,paths().size()-1)
+	return paths()[selected]
+
+func setup(editor,parent) -> void:
+	ed=editor
+	panel.name="パス"
+	parent.add_child(panel)
+	rows.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	panel.add_child(rows)
+	panel.add_child(name_box)
+	name_box.placeholder_text="パスの名前"
+	name_box.text_submitted.connect(func(v): if not active().is_empty(): var old:=paths().duplicate(true); active().name=v; finish(old))
+	rows.item_selected.connect(func(i): selected=i; line_index=0; refresh())
+	var row:=HFlowContainer.new()
+	panel.add_child(row)
+	for label in ["新規","複製","削除","表示","選択範囲に"]: row.add_child(ed._button(label,command.bind(label)))
+	panel.visibility_changed.connect(refresh)
+	refresh()
+
+func refresh() -> void:
+	if not ed: return
+	rows.clear()
+	for path in paths():
+		var image:=Image.create_empty(24,24,false,Image.FORMAT_RGBA8)
+		for line in path.lines:
+			var pts:=Model.curve(line).get_baked_points()
+			for p in pts:
+				image.set_pixel(clampi(int(24*p.x/ed.map.width),0,23),clampi(int(24*p.y/ed.map.height),0,23),Color.WHITE)
+		rows.add_item(("● " if path.visible else "○ ")+path.name,ImageTexture.create_from_image(image))
+	if not active().is_empty(): rows.select(selected); name_box.text=active().name
+	else: name_box.text=""
+	if is_instance_valid(ed._overlay): ed._overlay.queue_redraw()
+
+func restore(ref: WeakRef,data: Array) -> void:
+	var doc=ref.get_ref()
+	if doc: doc.paths=data.duplicate(true)
+	refresh()
+
+func finish(old: Array) -> void:
+	refresh()
+	if old==paths(): return
+	var ref:=weakref(ed.docs[ed.doc_i]) as WeakRef
+	ed.push_custom("パス",restore.bind(ref,old),restore.bind(ref,paths().duplicate(true)))
+
+func command(action: String) -> void:
+	if ed.doc_i<0: return
+	var old:=paths().duplicate(true)
+	var path:=active()
+	if action=="新規" or action=="選択範囲をパスに":
+		paths().append({"name":"パス %d"%(paths().size()+1),"visible":true,"lines":Model.from_selection(ed.selection_mask) if action=="選択範囲をパスに" else []})
+		selected=paths().size()-1
+		line_index=0
+	elif not path.is_empty():
+		match action:
+			"複製":
+				var copy:=path.duplicate(true)
+				copy.name+=" のコピー"
+				paths().append(copy)
+				selected=paths().size()-1
+			"削除": paths().remove_at(selected)
+			"表示": path.visible=not path.visible
+			"選択範囲に": ed.apply_selection(Model.selection(path,Vector2i(ed.map.width,ed.map.height)),"パスを選択範囲に")
+	finish(old)
+
+func controls(box: Container) -> void:
+	var mode:=OptionButton.new()
+	for label in ["作る","直す（Ctrl）","動かす（Alt）"]: mode.add_item(label)
+	mode.select(tool_mode)
+	mode.item_selected.connect(func(i): tool_mode=i)
+	box.add_child(mode)
+	box.add_child(ed.make_note("点を置いて引くと曲線。Ctrl＋始点で閉じ、Enterで確定。"))
+
+func pointer(event: InputEvent) -> bool:
+	if event is InputEventKey:
+		if event.pressed and event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
+			line_index=-1
+			return true
+		return false
+	if not event is InputEventMouse: return false
+	var world:Vector2=ed.get_canvas_transform().affine_inverse()*event.position
+	var cell:Vector2i=ed.ground_cell_at(world)
+	var p:Vector2=preload("free_selection.gd")._ground_point(ed,event.position,cell) if ed.map.in_bounds(cell) else ed.to_map(world)
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
+		if not event.pressed:
+			if drag!="": finish(before)
+			drag=""
+			return true
+		before=paths().duplicate(true)
+		if active().is_empty():
+			paths().append({"name":"パス 1","visible":true,"lines":[]})
+			selected=0
+		var path:=active()
+		if path.lines.is_empty() or line_index<0:
+			path.lines.append({"closed":false,"nodes":[]})
+			line_index=path.lines.size()-1
+		line_index=clampi(line_index,0,path.lines.size()-1)
+		var line:Dictionary=path.lines[line_index]
+		held=-1
+		var distance:=9.0
+		for i in line.nodes.size():
+			var n:Array=line.nodes[i]
+			for part in ([0,2,4] if tool_mode==1 or event.ctrl_pressed else [0]):
+				var pos:=Model.point(n)+(Vector2(n[part],n[part+1]) if part else Vector2.ZERO)
+				var screen:Vector2=ed.get_canvas_transform()*ed._g(pos.x,pos.y)
+				var d:=screen.distance_to(event.position)
+				if d<distance: held=i; axis_handle=part; distance=d
+		last=p
+		if event.alt_pressed or tool_mode==2: drag="path"
+		elif event.ctrl_pressed and event.shift_pressed and held>=0: line.nodes.remove_at(held); finish(before)
+		elif event.ctrl_pressed and held==0 and line.nodes.size()>=3: line.closed=true; finish(before)
+		elif held>=0: drag="node" if axis_handle==0 else "handle"
+		elif event.ctrl_pressed or tool_mode==1: Model.split(line,p); finish(before)
+		else:
+			if event.shift_pressed and not line.nodes.is_empty():
+				path.lines.append({"closed":false,"nodes":[]}); line_index=path.lines.size()-1; line=path.lines[line_index]
+			line.nodes.append(Model.node(p))
+			held=line.nodes.size()-1; axis_handle=4; drag="new"
+		ed._overlay.queue_redraw()
+		return true
+	if event is InputEventMouseMotion and drag!="":
+		var path:=active()
+		var line:Dictionary=path.lines[line_index]
+		if drag=="path":
+			for sub in path.lines:
+				for n in sub.nodes: n[0]+=p.x-last.x; n[1]+=p.y-last.y
+		else:
+			var n:Array=line.nodes[held]
+			if drag=="node": n[0]=p.x; n[1]=p.y
+			else:
+				var delta:=p-Model.point(n)
+				n[axis_handle]=delta.x; n[axis_handle+1]=delta.y
+				if event.shift_pressed or drag=="new":
+					var other:=6-axis_handle
+					n[other]=-delta.x; n[other+1]=-delta.y
+		last=p
+		ed._overlay.queue_redraw()
+		return true
+	return false
+
+func draw(node: Node2D) -> void:
+	if not ed: return
+	for path in paths():
+		if not path.visible: continue
+		for line in path.lines:
+			var pts:=PackedVector2Array()
+			for p in Model.curve(line).get_baked_points(): pts.append(ed._g(p.x,p.y))
+			if pts.size()>1: node.draw_polyline(pts,Color("#60d2e3"),1.5/ed.camera.zoom.x,true)
+			if ed._height_ui.selected_id=="path" and path==active():
+				for n in line.nodes:
+					var p:=Model.point(n)
+					var center:Vector2=ed._g(p.x,p.y)
+					node.draw_circle(center,3/ed.camera.zoom.x,Color.WHITE)
+					for k in [2,4]:
+						var end:Vector2=ed._g(p.x+n[k],p.y+n[k+1])
+						node.draw_line(center,end,Color.LIGHT_BLUE,1)
+						node.draw_circle(end,2/ed.camera.zoom.x,Color.LIGHT_BLUE)

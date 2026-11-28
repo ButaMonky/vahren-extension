@@ -38,6 +38,9 @@ static func run(ed, action: String, value = null) -> void:
 			ed.zoom_i = ed.ZOOMS.find(1)
 			ed._apply_zoom()
 		"fit", "center": ed.frame_map(action == "fit")
+		"path_selection": ed.path_tool.command("選択範囲に")
+		"selection_path": ed.path_tool.command("選択範囲をパスに")
+		"carve_path": preload("path_carve.gd").show_for(ed)
 		"guides": ed.guides.menu()
 		"rulers": ed.guides.rulers=not ed.guides.rulers
 		"show_guides": ed.guides.shown=not ed.guides.shown
@@ -161,6 +164,9 @@ static func shortcut(ed, event: InputEventKey) -> bool:
 		return true
 	if not event.ctrl_pressed and _direction(key) != Vector2.ZERO:
 		pan(ed, _direction(key), event.shift_pressed)
+		return true
+	if key==KEY_V and event.shift_pressed and not event.ctrl_pressed and not event.alt_pressed:
+		run(ed,"path_selection")
 		return true
 	var action := ""
 	if event.ctrl_pressed:

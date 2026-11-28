@@ -62,6 +62,7 @@ var view_mode := "iso"
 var height_display_mode := "gray"
 var top_view := TopView.new()
 var _deferred_height_rect := Rect2i()
+var path_tool:=preload("path_tool.gd").new()
 var guides:=preload("canvas_guides.gd").new()
 var split_view := preload("editor_split.gd").new()
 var overview := preload("zoom_overview.gd").new()
@@ -229,6 +230,7 @@ class BrushOverlay extends Node2D:
 			e.draw_markers(self)
 		e.footprint.draw(e,self)
 		e.edge_slope.draw(e,self)
+		if e.mode=="height": e.path_tool.draw(self)
 		e.layer_stack.groups.draw(e,self)
 		e._draw_symmetry_axes(self)
 		if e.selection_tool().selection_visible:
@@ -406,6 +408,7 @@ func _read_tab(path: String, backup: bool) -> int:
 	var previous := doc_i
 	var i := _add_tab(model, "" if backup else path)
 	if is_work:
+		if model.get("editor_paths") is Array: docs[i].paths=model.editor_paths.duplicate(true)
 		for g in model.get("editor_guides",[]):
 			if g is Array and g.size()==2 and int(g[0]) in [0,1]: docs[i].guides.append([int(g[0]),int(g[1])])
 	if is_work and not layer_stack.import_layers(self, model.editor_layers):
@@ -2000,6 +2003,9 @@ func _input(event: InputEvent) -> void:
 		return
 	if split_view.enabled and event is InputEventMouse:
 		split_view.activate_at(event.position)
+	if path_tool.drag!="" and event is InputEventMouse and path_tool.pointer(event):
+		get_viewport().set_input_as_handled()
+		return
 	if edge_slope.dragging and event is InputEventMouse and edge_slope.pointer(self,event):
 		get_viewport().set_input_as_handled()
 		return
@@ -2059,6 +2065,9 @@ func _input(event: InputEvent) -> void:
 			_click_before.clear()
 	if event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and event.alt_pressed and event.keycode==KEY_O:
 		preload("image_layer_dialog.gd").choose(self,mode=="terrain")
+		get_viewport().set_input_as_handled()
+		return
+	if mode=="height" and event is InputEventKey and _height_ui.selected_id=="path" and path_tool.pointer(event):
 		get_viewport().set_input_as_handled()
 		return
 	if _tab_shortcut(event):
@@ -2204,6 +2213,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if mode == "height" and not selection.pasting and not _pick_symmetry_center and not _section._picking:
 			var cell := ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
+			if not paint_input.space and _height_ui.selected_id=="path" and path_tool.pointer(mb):
+				get_viewport().set_input_as_handled()
+				return
 			if not paint_input.space and _height_ui.selected_id == "edge_slope" and edge_slope.pointer(self,mb):
 				get_viewport().set_input_as_handled()
 				return
