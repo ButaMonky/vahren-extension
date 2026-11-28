@@ -372,13 +372,16 @@ func test_clicks_and_layout() -> void:
 		var area: Control = ed.find_child("HeightToolGrid", true, false) if IDS[i] == "height" else strip as Control
 		for button: Button in area.get_children():
 			if button.is_visible_in_tree():
+				var displayed_id := ""
+				if IDS[i] == "height" and button.icon != null:
+					displayed_id = button.icon.resource_path.get_file().trim_suffix("_a_32.png")
 				await click_at(button.get_global_rect().get_center())
 				all_reachable = all_reachable and root.gui_get_hovered_control() == button
 				if IDS[i] == "height":
 					var names := []
 					for popup: PopupMenu in button.find_children("*", "PopupMenu", false, false):
 						for row in popup.item_count: names.append(popup.get_item_text(row))
-					clicked.append(names if button.button_pressed and button.tooltip_text.split("（")[0] in names else [])
+					clicked.append(names if button.button_pressed and ed._height_ui.selected_id == displayed_id else [])
 				else:
 					clicked.append(selected_title())
 		check(NAMES[i] + "のボタンの中央に別の部品が重ならない", all_reachable, true)
