@@ -7,6 +7,7 @@ var position := Vector2.ZERO
 var label := ""
 var layer := {}
 var offset := Vector2.ZERO
+var mask_before:=PackedFloat32Array()
 
 func settings(ed) -> Dictionary:
 	var config: Dictionary = ed._height_ui.paint_options()
@@ -66,6 +67,15 @@ func prepare(ed, weights: PackedFloat32Array, config: Dictionary) -> bool:
 		weights = local
 	config = config.duplicate()
 	config.symmetry_center = Vector2(config.symmetry_center) - offset
+	if is_same(ed.layer_stack.groups.editing,layer) and layer.has("mask"):
+		mask_before=layer.mask.duplicate()
+		var gray:=PackedInt32Array()
+		gray.resize(mask_before.size())
+		for i in gray.size(): gray[i]=roundi(255*mask_before[i])
+		config.target=ed.layer_stack.groups.foreground
+		if config.get("tool","brush")=="eraser": config.tool="brush"; config.target=ed.layer_stack.groups.background
+		return engine.begin(layer.size,gray,0,weights,config)
+	if ed.layer_stack.groups.group_id(layer)!="": return false
 	return engine.begin_layer(layer,ed._height_ui.sea_level(),weights,config)
 
 func stamp(ed) -> void:
@@ -83,7 +93,14 @@ func move(ed, point: Vector2, smooth: bool) -> void:
 func _publish(ed, rect: Rect2i) -> void:
 	if not rect.has_area(): return
 	if not layer.is_empty():
-		engine.write_layer_rect(layer,rect)
+		if not mask_before.is_empty():
+			var gray:PackedInt32Array=engine.get_heights()
+			for y in range(rect.position.y,rect.end.y):
+				for x in range(rect.position.x,rect.end.x):
+					var i:int=y*layer.size.x+x
+					layer.mask[i]=gray[i]/255.0
+			ed._overlay.queue_redraw()
+		else: engine.write_layer_rect(layer,rect)
 		ed.layer_stack.compose(ed,Rect2i(rect.position+layer.offset,rect.size),layer.has_terrain and ed.layer_stack.selected > 0)
 		return
 	var tick := Time.get_ticks_usec()
@@ -92,6 +109,16 @@ func _publish(ed, rect: Rect2i) -> void:
 	ed.overview.last_update_ms = (Time.get_ticks_usec() - tick) / 1000.0
 
 func finish(ed) -> void:
+	if not mask_before.is_empty():
+		engine.end()
+		var g=ed.layer_stack.groups
+		var after:PackedFloat32Array=layer.mask
+		if after!=mask_before:
+			ed.push_custom("マスクに描く",g.restore.bind(ed,layer,"mask",mask_before),g.restore.bind(ed,layer,"mask",after))
+		mask_before=PackedFloat32Array()
+		layer={}
+		ed.layer_stack.preview.emit()
+		return
 	if not layer.is_empty():
 		var diff: Dictionary = engine.end_layer()
 		ed.layer_stack.record_patch(ed,layer,diff.rect,diff.before,diff.after,label)

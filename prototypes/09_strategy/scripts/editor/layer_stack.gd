@@ -7,6 +7,7 @@ signal preview
 var layers: Array[Dictionary] = []
 var selected := 0
 var sample_merged := true
+var groups:=preload("layer_groups.gd").new()
 var editor
 var native
 var modes := ["normal","lighten","darken","add","subtract","multiply"]
@@ -24,6 +25,8 @@ func sheet(title: String, size: Vector2i, background := false) -> Dictionary:
 		"offset":Vector2i.ZERO,"size":size,"heights":h,"terrain":terrain,"influence":w,"has_terrain":background}
 
 func reset(ed) -> void:
+	groups.editing={}
+	groups.showing=false
 	editor = ed
 	layers = [sheet("背景",Vector2i(ed.map.width,ed.map.height),true)]
 	selected = 0
@@ -47,6 +50,8 @@ func sync_background() -> void:
 
 func select(_ed, index: int) -> void:
 	if index >= 0 and index < layers.size() and selected != index:
+		groups.editing={}
+		groups.showing=false
 		selected = index
 		changed.emit()
 
@@ -77,7 +82,8 @@ func compose(ed, dirty: Rect2i, terrain := true) -> void:
 	var size := Vector2i(ed.map.width,ed.map.height)
 	var r := dirty.intersection(Rect2i(Vector2i.ZERO,size))
 	if not r.has_area(): return
-	var result: Dictionary = compositor().compose_into(layers,r,ed._height_ui.sea_level(),size,ed.map.heights,ed.map.terrain,terrain)
+	var prepared:=groups.effective(self,r,ed._height_ui.sea_level())
+	var result: Dictionary = compositor().compose_into(prepared,r,ed._height_ui.sea_level(),size,ed.map.heights,ed.map.terrain,terrain)
 	ed.map.heights = result.heights
 	ed.refresh_height_patch(r,result.bytes,r.get_area())
 	if terrain and ed.overview.source == ed.map:
@@ -86,6 +92,8 @@ func compose(ed, dirty: Rect2i, terrain := true) -> void:
 		ed.overview.terrain_texture.update(ed.overview.terrain_image)
 
 func _structure(ed, items: Array[Dictionary], index: int, rect: Rect2i) -> void:
+	groups.editing={}
+	groups.showing=false
 	layers = items.duplicate()
 	selected = index
 	compose(ed,rect)
@@ -111,7 +119,7 @@ func insert(ed,layer: Dictionary,index: int,label: String) -> void:
 func remove(ed,index: int) -> void:
 	if index <= 0 or index >= layers.size(): return
 	var items := layers.duplicate()
-	items.remove_at(index)
+	for member in groups.family(layers,layers[index]): items.erase(member)
 	structure_edit(ed,items,mini(index,items.size()-1),area(layers[index]),"レイヤーを削除")
 
 func reorder(ed,from: int,to: int) -> void:
@@ -124,9 +132,16 @@ func reorder(ed,from: int,to: int) -> void:
 
 func _property(ed,layer: Dictionary,key: String,value: Variant) -> void:
 	var rect := area(layer)
+	if key=="offset" and groups.group_id(layer)!="":
+		shift_children(layer,Vector2i(value)-Vector2i(layer.offset))
+		rect=area(layers[0])
 	layer[key] = value
 	if key in ["offset","mode","visible","opacity"]: compose(ed,rect.merge(area(layer)))
 	changed.emit()
+
+func shift_children(layer: Dictionary,delta: Vector2i) -> void:
+	for l in groups.family(layers,layer):
+		if not is_same(l,layer): l.offset+=delta
 
 func set_property(ed,index: int,key: String,value: Variant) -> void:
 	if index < 0 or index >= layers.size() or key not in ["name","visible","lock_content","lock_position","mode","opacity","offset"]: return
@@ -167,6 +182,8 @@ func export_layers() -> Dictionary:
 		var row := l.duplicate()
 		row.erase("has_terrain")
 		for key in ["offset","size"]: row[key] = [l[key].x,l[key].y]
+		for key in ["mask","coverage"]:
+			if l.has(key): row[key]=Marshalls.raw_to_base64(l[key].to_byte_array())
 		for key in ["heights","influence"]: row[key] = "" if l[key].is_empty() else Marshalls.raw_to_base64(l[key].to_byte_array())
 		encoded.append(row)
 	return {"selected":selected,"layers":encoded}
@@ -188,6 +205,11 @@ func import_layers(ed,data: Dictionary) -> bool:
 		for key in ["heights","influence"]:
 			if not raw[key] is String: return false
 			row[key] = Marshalls.base64_to_raw(raw[key]).to_float32_array() if raw[key] != "" else PackedFloat32Array()
+		for key in ["mask","coverage"]:
+			if not row.has(key): continue
+			if not row[key] is String: return false
+			row[key]=Marshalls.base64_to_raw(row[key]).to_float32_array()
+			if row[key].size()!=n: return false
 		if row.heights.size() != n or row.influence.size() != (0 if decoded.is_empty() else n): return false
 		var ids: Array[String] = []
 		ids.assign(raw.terrain)

@@ -228,6 +228,7 @@ class BrushOverlay extends Node2D:
 			e.draw_markers(self)
 		e.footprint.draw(e,self)
 		e.edge_slope.draw(e,self)
+		e.layer_stack.groups.draw(e,self)
 		e._draw_symmetry_axes(self)
 		if e.selection_tool().selection_visible:
 			var mask: EditorSelectionMask = e.selection_mask

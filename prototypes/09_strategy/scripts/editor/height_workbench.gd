@@ -728,6 +728,10 @@ func sea_level() -> int:
 
 # 描画の高さは従来の「そろえる高さ」を共通の値として使う。
 func set_paint_height(value: int, background := false) -> void:
+	if not editor.layer_stack.groups.editing.is_empty():
+		editor.layer_stack.groups.set("background" if background else "foreground",clampi(value,0,255))
+		refresh_paint_values()
+		return
 	if background:
 		background_height = clampi(value, 0, 255)
 		refresh_paint_values()
@@ -747,6 +751,13 @@ func set_paint_terrain(id: String, background := false) -> void:
 
 # 現在の道具に合わせて二つの四角の値を交換する。
 func swap_paint_values() -> void:
+	var g=editor.layer_stack.groups
+	if not g.editing.is_empty():
+		var old:int=g.foreground
+		g.foreground=g.background
+		g.background=old
+		refresh_paint_values()
+		return
 	if editor.mode == "terrain":
 		var fg: String = editor.tools[editor._tool_numbers.tool_terrain].current
 		set_paint_terrain(background_terrain)
@@ -759,6 +770,12 @@ func swap_paint_values() -> void:
 
 # 高さは海面＋16と海面へ、地形は描画を草地・背景を未設定へ戻す。
 func reset_paint_values() -> void:
+	var g=editor.layer_stack.groups
+	if not g.editing.is_empty():
+		g.foreground=255
+		g.background=0
+		refresh_paint_values()
+		return
 	if editor.mode == "terrain":
 		set_paint_terrain("grass")
 		set_paint_terrain("unset", true)
