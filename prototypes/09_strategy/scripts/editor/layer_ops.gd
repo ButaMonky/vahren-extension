@@ -1,6 +1,7 @@
 # 編集用レイヤーの一覧操作、コピー、貼り付けと移動。
 extends RefCounted
-const MENU := ["新しいレイヤーの追加","レイヤーの複製","レイヤーの削除","レイヤー名の変更","上へ","下へ","一番上へ","一番下へ","下のレイヤーと統合","見えているレイヤーを重ねて新しいレイヤーに","見えているレイヤーの統合","画像の統合","影響度を選択範囲に","固定","レイヤーマスク","レイヤーグループ","カラータグ"]
+const SizeTools := preload("layer_size.gd")
+const MENU := ["新しいレイヤーの追加","レイヤーの複製","レイヤーの削除","レイヤー名の変更","上へ","下へ","一番上へ","一番下へ","下のレイヤーと統合","見えているレイヤーを重ねて新しいレイヤーに","見えているレイヤーの統合","画像の統合","影響度を選択範囲に","固定","レイヤーマスク","レイヤーグループ","カラータグ"] + SizeTools.MENU
 const MODE_NAMES := ["標準","比較（明）","比較（暗）","加算","減算","乗算"]
 var clip := {}
 var move_mode := 0
@@ -12,6 +13,9 @@ var move_mask: EditorSelectionMask
 var modifiers := "replace"
 
 func command(ed,title: String) -> void:
+	if title in SizeTools.MENU:
+		SizeTools.command(ed,title)
+		return
 	var s = ed.layer_stack
 	var k: int = s.selected
 	match title:

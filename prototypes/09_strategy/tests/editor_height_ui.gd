@@ -180,7 +180,8 @@ func test_menus(bar: Control) -> void:
 			# 実装された操作は統合メニューと選択メニューの専用試験で実行する。
 			# 試作の残りは従来どおり、ポップアップを Enter で実際に選ぶ。
 			if popup.get_item_text(i) in LIVE_MENUS.get(menu.text, []):
-				check("%s → %s を選べる" % [menu.text, popup.get_item_text(i)], not popup.is_item_disabled(i))
+				var background_size: bool = menu.text == "レイヤー" and popup.get_item_text(i) in preload("res://scripts/editor/layer_size.gd").MENU and ed.layer_stack.selected == 0
+				check("%s → %s の有効状態" % [menu.text,popup.get_item_text(i)],popup.is_item_disabled(i)==background_size)
 				var esc := InputEventKey.new()
 				esc.keycode = KEY_ESCAPE
 				esc.pressed = true
