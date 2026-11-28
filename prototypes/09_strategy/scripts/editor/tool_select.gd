@@ -2,7 +2,6 @@
 extends "editor_tool.gd"
 
 var rect := Rect2i()
-var inverted := false
 var selection_visible := true
 var anchor := Vector2i.ZERO
 var dragging := false
@@ -35,7 +34,6 @@ func _init() -> void:
 # 地図を替えたときに選択を解除する。
 func reset_selection() -> void:
 	rect = Rect2i()
-	inverted = false
 	dragging = false
 	moving = false
 	pasting = false
@@ -60,7 +58,6 @@ func begin_stroke(c: Vector2i) -> void:
 		_move_to(c)
 	else:
 		anchor = c
-		inverted = false
 		rect = Rect2i(c,Vector2i.ONE)
 		dragging = true
 
@@ -171,7 +168,7 @@ func set_pasting(on: bool) -> void:
 # 対象の占有マスすべてが範囲内で、かつ書き換えられることを確認する。
 func _editable(cells: Array[Vector2i], area: Rect2i) -> bool:
 	for cell in cells:
-		if not area.has_point(cell) or (editor.mask_enabled and editor.is_masked(cell)):
+		if not area.has_point(cell) or editor.selection_weight(cell) < 0.5 or (editor.mask_enabled and editor.is_masked(cell)):
 			return false
 	return not cells.is_empty()
 
@@ -183,7 +180,9 @@ func _erase(r: Rect2i, cutting := false) -> void:
 	for i in range(editor.map.objects.size() - 1, -1, -1):
 		var ob: Dictionary = editor.map.objects[i]
 		var cells: Array[Vector2i] = editor.map.object_cells(ob)
-		if area.has_point(Vector2i(ob.x, ob.y)) and (not cutting or _editable(cells, area)):
+		if not area.has_point(Vector2i(ob.x, ob.y)): continue
+		if cells.any(func(c: Vector2i) -> bool: return editor.selection_weight(c) < 0.5): continue
+		if not cutting or _editable(cells, area):
 			changed.append_array(cells)
 			editor.map.objects.remove_at(i)
 	if not changed.is_empty():
@@ -192,7 +191,7 @@ func _erase(r: Rect2i, cutting := false) -> void:
 
 # 範囲の写しと右側の寸法表示を更新する。
 func _copy() -> void:
-	editor.clipboard.copy(editor.map, rect)
+	editor.clipboard.copy(editor.map, rect, editor.selection_mask if editor.selection_mask.active else null)
 	_refresh_summary()
 
 
@@ -247,7 +246,7 @@ func _paste_objects(at: Vector2i, area: Rect2i, changed: Dictionary) -> void:
 	var after := {}
 	for ob in editor.map.objects:
 		var cells: Array[Vector2i] = editor.map.object_cells(ob)
-		if area.has_point(Vector2i(ob.x, ob.y)) and _editable(cells, area):
+		if area.has_point(Vector2i(ob.x, ob.y)) and _editable(cells, area) and cells.all(func(c: Vector2i) -> bool: return tiles.has(c - at)):
 			_remember_object(before, cells, ob)
 		else:
 			keep.append(ob)
@@ -307,6 +306,7 @@ func paste_at(at: Vector2i, options: Dictionary) -> int:
 	for y in range(area.position.y, area.end.y):
 		for x in range(area.position.x, area.end.x):
 			var c := Vector2i(x, y)
+			if not tiles.has(c - at): continue
 			var tile: Array = tiles[c - at]
 			var height := _mixed_height(editor.map.h_at(c), tile[1], method, adjustment) if use_height else -1
 			editor.set_cell(c, tile[0] if use_terrain else "", height, tile[2] if use_edge else -1)
@@ -375,7 +375,7 @@ func pick(_c: Vector2i) -> void:
 
 # 範囲を選ぶ・移動する間は、元と行き先を描き分ける。
 func draw_preview(node: Node2D) -> void:
-	if rect.has_area() and editor.mode != "height":
+	if rect.has_area() and not editor.selection_mask.active and selection_visible:
 		editor.draw_ground_rect(node,rect,Color(0.4,0.8,1),Color(0.4,0.8,1,0.12))
 	if moving and editor.map.in_bounds(editor._hover):
 		var destination := Rect2i(editor._hover, rect.size)

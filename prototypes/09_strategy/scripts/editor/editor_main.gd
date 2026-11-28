@@ -88,6 +88,9 @@ var _record_bar: PanelContainer
 var _recording = null
 
 var _ui: Control
+var selection_ui := preload("height_selection_ui.gd").new()
+var selection_outline := preload("selection_outline.gd").new()
+var _selection_capture := false
 var paint_input := preload("height_paint_input.gd").new()
 var _height_ui := preload("height_workbench.gd").new()
 var _mode_tabs: TabBar
@@ -134,6 +137,7 @@ var _icons := {}
 var display := preload("map_overlay.gd").new()
 var mask := PackedByteArray()          # 守り（マスク）。1 = 守るマス。地図には保存しない
 var mask_enabled := true
+var selection_mask := preload("selection_mask.gd").new()
 var files := preload("editor_files.gd").new()
 
 
@@ -193,16 +197,20 @@ class BrushOverlay extends Node2D:
 		e.draw_overlays(self)
 		e.draw_markers(self)
 		e._draw_symmetry_axes(self)
-		if e.mode == "height":
-			preload("height_commands.gd").draw_selection(self, e)
-			e.paint_input.draw_guide(self, e)
+		if e.selection_tool().selection_visible:
+			var mask: EditorSelectionMask = e.selection_mask
+			if e.mode == "height" and e.selection_ui.preview_mask != null:
+				mask = e.selection_ui.preview_mask
+			e.selection_outline.draw(self, e, mask)
+			if e.mode == "height": e.selection_ui.draw_handles(self, e)
+		if e.mode == "height": e.paint_input.draw_guide(self, e)
 		if not e._ruler.result.is_empty():
 			e._ruler.draw(self, e)
 			return
 		if e.selection_tool().pasting:
 			e.selection_tool().draw_paste_preview(self)
 			return
-		if e._height_ui.is_preview(): return
+		if e._height_ui.is_preview() or (e.mode == "height" and e._height_ui.gimp_selection_active): return
 		e.tools[e.tool_i].draw_preview(self)
 		if e._hover.x < 0 or not e.tools[e.tool_i].uses_brush() or e.tools[e.tool_i].uses_shape():
 			return
@@ -349,6 +357,8 @@ func _add_tab(model: Dictionary, path: String) -> int:
 
 # 塗り・断面・台本の一時状態は、元の地図がまだ表示されている間に終了する。
 func _finish_map_input() -> void:
+	_selection_capture = false
+	selection_ui.reset(self)
 	paint_input.reset(self)
 	_clear_ruler()
 	_click_before.clear()
@@ -526,6 +536,11 @@ func _load_map(m: Dictionary, keep_mask := false) -> void:
 		add_child(view)
 	map = BattleMap.new()
 	map.setup(m, data["terrains"], data["rules"], data["objects"])
+	var dimensions := Vector2i(map.width, map.height)
+	if not keep_mask or selection_mask.dimensions != dimensions:
+		selection_mask = preload("selection_mask.gd").new(dimensions)
+	elif selection_mask.active:
+		selection_tool().rect = selection_mask.bounds()
 	symmetry_center = Vector2(map.width - 1, map.height - 1) * 0.5
 	_pick_symmetry_center = false
 	if not keep_mask or mask.size() != map.width * map.height:
@@ -560,7 +575,8 @@ func replace_map(d: Dictionary, record := true) -> void:
 	# 交換前の地図で描いた断面を、その地図の履歴として先に確定する。
 	_section.finish_drag()
 	if record:
-		_push_record({"snapshot_before": map.to_dict().duplicate(true), "snapshot_after": d.duplicate(true)}, "地図の入れ替え")
+		_push_record({"snapshot_before": map.to_dict().duplicate(true), "snapshot_after": d.duplicate(true),
+			"selection_before": selection_mask.copy(), "rect_before": selection_tool().rect}, "地図の入れ替え")
 	_load_map(d)
 	_select_tool(tool_i)
 	dirty = true
@@ -728,9 +744,15 @@ func set_cell(c: Vector2i, terrain: String, h: int, e: int) -> void:
 	var t0: String = map.terrain[i]
 	var h0: int = map.heights[i]
 	var e0: int = map.edge[i]
-	var t1 := terrain if terrain != "" else t0
+	var weight := selection_weight(c)
+	if weight <= 0.0: return
+	var t1 := terrain if terrain != "" and weight >= 0.5 else t0
 	var h1 := h if h >= 0 else h0
-	var e1 := e if e >= 0 else e0
+	if h >= 0 and weight < 1.0:
+		# 同じ一筆で下見の目標値を何度更新しても、重みは元の高さに対し一度だけ掛ける。
+		var base: int = _stroke[i][1] if _stroke.has(i) else h0
+		h1 = clampi(base + roundi((h - base) * weight), 0, 255)
+	var e1 := e if e >= 0 and weight >= 0.5 else e0
 	if t1 == t0 and h1 == h0 and e1 == e0:
 		return
 	if not _stroke.has(i):
@@ -830,7 +852,7 @@ func _placement_index(id: String, h: int, skip := -1) -> Dictionary:
 func _can_place(index: Dictionary, origin: Vector2i, cells: Array[Vector2i]) -> bool:
 	if index.repeated.has(origin): return false
 	for cell in cells:
-		if not map.in_bounds(cell) or index.occupied.has(cell): return false
+		if not map.in_bounds(cell) or index.occupied.has(cell) or selection_weight(cell) < 0.5: return false
 	return true
 
 
@@ -840,7 +862,7 @@ func move_object(k: int, delta: Vector2i) -> bool:
 	var old: Dictionary = map.objects[k]
 	var changed := map.object_cells(old)
 	for cell in changed:
-		if _object_at(cell) != k: return false
+		if _object_at(cell) != k or selection_weight(cell) < 0.5: return false
 	var dest := Vector2i(old.x, old.y) + delta
 	var moved := old.duplicate()
 	moved.x = dest.x
@@ -863,6 +885,8 @@ func remove_object_at(c: Vector2i) -> void:
 	if k < 0:
 		return
 	var cells: Array[Vector2i] = map.object_cells(map.objects[k])
+	for cell in cells:
+		if selection_weight(cell) < 0.5: return
 	map.objects.remove_at(k)
 	_after_objects(cells)
 
@@ -973,6 +997,30 @@ func begin_edit() -> void:
 	_stroke_objects_changed = false
 	_stroke_meta = _meta_state()
 	_stroke_meta_changed = false
+
+
+# 未選択なら全マスに、選択中ならそのマスの割合だけ編集を効かせる。
+func selection_weight(c: Vector2i) -> float:
+	return selection_mask.value(c) if selection_mask.active else 1.0
+
+
+# 選択だけを履歴に残す。地図ファイルには保存しないため、未保存の印は変えない。
+func apply_selection(next, label: String) -> void:
+	if next.dimensions != Vector2i(map.width, map.height): return
+	if selection_mask.active == next.active and selection_mask.values == next.values: return
+	var before = selection_mask.copy()
+	var old_rect: Rect2i = selection_tool().rect
+	var after = next.copy()
+	var new_rect: Rect2i = after.bounds() if after.active else Rect2i()
+	_restore_selection(after, new_rect)
+	history.push(label, _restore_selection.bind(before, old_rect), _restore_selection.bind(after, new_rect))
+
+
+# 旧来の矩形を使うコピー・移動の道具にも、現在の選択の外接矩形を渡す。
+func _restore_selection(saved, rect: Rect2i) -> void:
+	selection_mask = saved.copy()
+	selection_tool().rect = rect
+	_overlay.queue_redraw()
 
 
 # どの道具からでも共通の選択範囲と貼り付けを使う。
@@ -1095,6 +1143,8 @@ func _update_history_buttons() -> void:
 func _apply_record(rec: Dictionary, use_before: bool) -> void:
 	if rec.has("snapshot_before"):
 		replace_map(rec["snapshot_before" if use_before else "snapshot_after"], false)
+		if use_before and rec.has("selection_before"):
+			_restore_selection(rec.selection_before, rec.rect_before)
 		return
 	for i in rec["cells"]:
 		var v: Array = rec["cells"][i][0 if use_before else 1]
@@ -1585,6 +1635,9 @@ func _clear_ruler() -> void:
 # 窓の外で U を離した場合に次の編集を計測扱いしない。
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		if _selection_capture:
+			_selection_capture = false
+			selection_ui.reset(self)
 		_clear_ruler()
 		if mode == "height" and paint_input != null:
 			paint_input.space = false
@@ -1592,14 +1645,36 @@ func _notification(what: int) -> void:
 
 
 # ---------- 入力 ----------
+# ドラッグ中に地図の外へ出たら、その方角の端までを選択する。
+func _selection_drag_cell(position_on_screen: Vector2) -> Vector2i:
+	var point := get_canvas_transform().affine_inverse() * position_on_screen
+	var cell := ground_cell_at(point)
+	if map.in_bounds(cell): return cell
+	return Vector2i(to_map(point).floor()).clamp(Vector2i.ZERO, Vector2i(map.width - 1, map.height - 1))
+
+
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
 	if mode == "height":
+		if _selection_capture and event is InputEventMouseMotion:
+			var cell := _selection_drag_cell(event.position)
+			if selection_ui.motion(self, event, cell):
+				get_viewport().set_input_as_handled()
+				return
+		if _selection_capture and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			_selection_capture = false
+			var cell := _selection_drag_cell(event.position)
+			if selection_ui.button(self, event, cell):
+				paint_input.finish(self)
+				get_viewport().set_input_as_handled()
+				return
 		if event is InputEventKey:
 			var owner := get_viewport().gui_get_focus_owner()
 			if not (owner is LineEdit or owner is TextEdit) and paint_input.modifier(self, event):
 				get_viewport().set_input_as_handled()
 				return
+			if _selection_capture and event.keycode in [KEY_SHIFT, KEY_CTRL]:
+				selection_ui.key(self, event)
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 			var was_drawing := paint_input.drawing or paint_input.panning
 			paint_input.finish(self)
@@ -1660,6 +1735,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		var k := event as InputEventKey
 		var focus := get_viewport().gui_get_focus_owner()
 		if focus is LineEdit or focus is TextEdit:
+			return
+		if mode == "height" and not selection_tool().pasting and selection_ui.key(self, k):
+			get_viewport().set_input_as_handled()
 			return
 		if mode == "height" and selection_tool().pasting and not k.ctrl_pressed and not k.alt_pressed and k.keycode in [KEY_R, KEY_H, KEY_F, KEY_V, KEY_ESCAPE]:
 			selection_tool().handle_clip_key(k)
@@ -1740,6 +1818,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if mode == "height" and not selection.pasting and not _pick_symmetry_center and not _section._picking:
 			var cell := ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
+			if not paint_input.space and selection_ui.button(self, mb, cell):
+				_selection_capture = mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT
+				get_viewport().set_input_as_handled()
+				return
 			if paint_input.press(self, mb, cell):
 				get_viewport().set_input_as_handled()
 				return
@@ -1846,7 +1928,10 @@ func _set_brush(v: int) -> void:
 
 # モードの道具を仕様の順に並べ、前回使った道具を復元する。
 func set_mode(id: String) -> void:
-	if mode == "height" and id != mode: paint_input.reset(self)
+	if mode == "height" and id != mode:
+		_selection_capture = false
+		selection_ui.reset(self)
+		paint_input.reset(self)
 	var index := EditorModes.index_of(id)
 	if index < 0:
 		return

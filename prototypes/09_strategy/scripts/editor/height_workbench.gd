@@ -20,6 +20,7 @@ var settings := preload("editor_settings.gd").new()
 var dock_tabs: TabContainer
 var _groups: Array = []
 var selected_id := "brush"
+var gimp_selection_active := false
 var menu_bar: HBoxContainer
 var grid: GridContainer
 var options: VBoxContainer
@@ -348,6 +349,11 @@ func _group_choice(item: int, index: int) -> void:
 # 道具箱とツールメニューで共用する。既存の道具番号を維持する。
 func select_tool(id: String) -> void:
 	if not Catalog.NAMES.has(id): return
+	if id in ["rect", "ellipse"]:
+		editor._select_tool(editor._tool_numbers.tool_select)
+		gimp_selection_active = true
+		_show_tool(id)
+		return
 	if id in Catalog.WORKING:
 		var script_id := "tool_height"
 		match id:
@@ -375,6 +381,8 @@ func select_tool(id: String) -> void:
 
 # キー操作や既存の設定欄から道具を変えたときも、格子のアイコンと設定を合わせる。
 func sync_tool(script_id: String) -> void:
+	if gimp_selection_active: editor.selection_ui.reset(editor)
+	gimp_selection_active = false
 	var id := "brush"
 	match script_id:
 		"tool_shape": id = "shape"
@@ -395,13 +403,16 @@ func is_preview() -> bool:
 
 # 選択状態と設定欄をまとめて切り替える。
 func _show_tool(id: String) -> void:
+	if selected_id != id:
+		editor.selection_ui.reset(editor)
+	if id not in ["rect", "ellipse"]: gimp_selection_active = false
 	selected_id = id
 	for i in _groups.size():
 		if _groups[i].has(id): _current[i] = id
 		_update_group(i)
 	_title.text = "道具の設定　／　" + str(Catalog.NAMES[id])
-	editor._options.visible = id in Catalog.WORKING
-	editor._quick_bar.get_parent().visible = id in Catalog.WORKING
+	editor._options.visible = id in Catalog.WORKING and not gimp_selection_active
+	editor._quick_bar.get_parent().visible = id in Catalog.WORKING and not gimp_selection_active
 	for child in _preview.get_children():
 		_preview.remove_child(child)
 		child.queue_free()
@@ -443,6 +454,9 @@ func _number(initial: float, low: float, high: float, unit: String = "") -> Spin
 
 # 選択の合成、輪郭、似ているマスの判定をこの順で出す。
 func _selection_options(id: String) -> void:
+	if id in ["rect", "ellipse"] and gimp_selection_active:
+		editor.selection_ui.build_options(editor, self, _preview, id)
+		return
 	var choice := _choice(["新規作成または置き換え", "加算", "減算", "交差したところ"])
 	choice.tooltip_text = "Shift：加算　Ctrl：減算　Shift＋Ctrl：交差"
 	_row(_preview, "モード", choice)
