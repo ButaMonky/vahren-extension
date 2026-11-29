@@ -238,8 +238,7 @@ func sync() -> void:
 
 # 二つの画面で同じ選択画像を共有し、マスクの作り直しは一度だけ行う。
 func _sync_selection() -> void:
-	var mask = editor.edit_selection()
-	if editor.mode == "height" and editor.selection_ui.preview_mask != null: mask = editor.selection_ui.preview_mask
+	var mask = editor.selection_ui.display_mask(editor)
 	var on: bool = mask != null and mask.active and editor.selection_tool().selection_visible
 	var quick:bool=editor.mode=="height" and editor.selection_extras.quick()
 	if quick:

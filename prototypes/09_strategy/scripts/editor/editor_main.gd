@@ -336,9 +336,7 @@ class BrushOverlay extends Node2D:
 		e.layer_stack.groups.draw(e,self)
 		e._draw_symmetry_axes(self)
 		if e.selection_tool().selection_visible:
-			var mask: EditorSelectionMask = e.edit_selection()
-			if e.mode == "height" and e.selection_ui.preview_mask != null:
-				mask = e.selection_ui.preview_mask
+			var mask:EditorSelectionMask=e.selection_ui.display_mask(e)
 			e.selection_outline.draw(self, e, mask)
 			if e.mode == "height": e.selection_ui.draw_handles(self, e)
 		if e.mode == "height":
@@ -2184,6 +2182,13 @@ func _selection_drag_cell(position_on_screen: Vector2) -> Vector2i:
 	return Vector2i(to_map(point).floor()).clamp(Vector2i.ZERO, Vector2i(map.width - 1, map.height - 1))
 
 
+# 地形の四角選択だけが余白からドラッグできる。貼付・移動には実在するマスが必要。
+func _terrain_rectangle() -> bool:
+	if mode != "terrain" or tools[tool_i] != selection_tool(): return false
+	var tool = selection_tool()
+	return tool.terrain_choice == 0 and not tool.pasting and not tool.moving
+
+
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
 	var split_drag := split_view.enabled and event is InputEventMouse and split_view.constrain_drag(event)
@@ -2204,6 +2209,13 @@ func _input(event: InputEvent) -> void:
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 			_hover = _selection_drag_cell(event.position)
 			_end_stroke()
+			get_viewport().set_input_as_handled()
+			return
+	if _painting and _terrain_rectangle() and selection_tool().dragging and event is InputEventMouse:
+		if event is InputEventMouseMotion or (event.button_index == MOUSE_BUTTON_LEFT and not event.pressed):
+			var hit := ground_cell_at(get_canvas_transform().affine_inverse() * event.position)
+			selection_tool().drag_to(preload("selection_projection.gd").cell_at(self,event.position,hit))
+			if event is InputEventMouseButton: _end_stroke()
 			get_viewport().set_input_as_handled()
 			return
 	if _height_ui.panels.consume_input(event):
@@ -2242,13 +2254,13 @@ func _input(event: InputEvent) -> void:
 	if map == null: return
 	if mode == "height":
 		if _selection_capture and event is InputEventMouseMotion:
-			var cell := _selection_drag_cell(event.position)
+			var cell := ground_cell_at(get_canvas_transform().affine_inverse() * event.position)
 			if selection_ui.motion(self, event, cell):
 				get_viewport().set_input_as_handled()
 				return
 		if _selection_capture and event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 			_selection_capture = false
-			var cell := _selection_drag_cell(event.position)
+			var cell := ground_cell_at(get_canvas_transform().affine_inverse() * event.position)
 			if selection_ui.button(self, event, cell):
 				paint_input.finish(self)
 				get_viewport().set_input_as_handled()
@@ -2549,7 +2561,10 @@ func _unhandled_input(event: InputEvent) -> void:
 							_begin_stroke()
 						get_viewport().set_input_as_handled()
 						return
-					if _hover.x >= 0: _begin_stroke()
+					if _terrain_rectangle() and _map_space.get_global_rect().has_point(mb.position):
+						_hover = preload("selection_projection.gd").cell_at(self,mb.position,_hover)
+						_begin_stroke()
+					elif map.in_bounds(_hover): _begin_stroke()
 				elif not mb.pressed and _painting:
 					_end_stroke()
 			MOUSE_BUTTON_RIGHT:
