@@ -121,12 +121,40 @@ func _edit(background: bool) -> void:
 		var choice := OptionButton.new()
 		choice.name = "TerrainChoice"
 		var active: String = workbench.background_terrain if background else ed.tools[ed._tool_numbers.tool_terrain].current
-		for id: String in ed.terrain_ids():
-			var def: Dictionary = ed.data.terrains[id]
-			choice.add_item(str(def.get("name", id)))
-			choice.set_item_metadata(choice.item_count - 1, id)
-			if id == active: choice.select(choice.item_count - 1)
-		row.add_child(choice)
+		var filters := VBoxContainer.new()
+		row.add_child(filters)
+		var category := OptionButton.new()
+		category.name = "TerrainChoiceCategory"
+		category.add_item("すべての分類")
+		var groups: Array[String] = []
+		for id in ed.terrain_ids():
+			var group := str(ed.data.terrains[id].get("category", "元の地形"))
+			if group not in groups:
+				groups.append(group)
+				category.add_item(group)
+		filters.add_child(category)
+		var search := LineEdit.new()
+		search.name = "TerrainChoiceSearch"
+		search.placeholder_text = "名前・IDで検索"
+		filters.add_child(search)
+		filters.add_child(choice)
+		filters.custom_minimum_size.x = 310
+		var refill := func():
+			var keep: String = str(choice.get_item_metadata(choice.selected)) if choice.selected >= 0 else active
+			choice.clear()
+			for id in ed.terrain_ids():
+				var item: Dictionary = ed.data.terrains[id]
+				var label := str(item.get("name", id))
+				if category.selected > 0 and category.text != str(item.get("category", "元の地形")): continue
+				if not search.text.is_empty() and not (label+" "+id).containsn(search.text): continue
+				var tile: Image = ed.tileset.layer_tiles[ed.tileset.layer_of(id)][15]
+				choice.add_icon_item(ImageTexture.create_from_image(tile), label)
+				choice.set_item_metadata(choice.item_count-1, id)
+				if id == keep: choice.select(choice.item_count-1)
+			dialog.get_ok_button().disabled = choice.item_count == 0
+		category.item_selected.connect(func(_index): refill.call())
+		search.text_changed.connect(func(_text): refill.call())
+		refill.call()
 		dialog.confirmed.connect(_confirm_terrain.bind(choice, background))
 	else:
 		var sea := 0 if _editing_mask() else int(workbench.sea_level())

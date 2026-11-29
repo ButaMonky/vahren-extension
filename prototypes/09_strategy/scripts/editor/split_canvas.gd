@@ -325,6 +325,9 @@ func _draw_marks() -> void:
 	editor.footprint.draw(self,_marks)
 	editor.edge_slope.draw(self,_marks)
 	editor.layer_stack.groups.draw(self,_marks)
+	if editor.mode == "terrain" and editor.tool_i == editor._tool_numbers.tool_terrain:
+		var terrain_tool = editor.tools[editor.tool_i]
+		if terrain_tool.uses_shape(): terrain_tool.draw_projected_preview(_marks,self)
 	if editor.mode=="height":
 		editor._draw_symmetry_axes(_marks,self)
 		var tool=editor.tools[editor.tool_i]

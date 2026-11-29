@@ -30,6 +30,28 @@ static var _tables:Dictionary={}
 var workbench
 var ends:=Vector2i(-1,-1)
 
+# 高さと地形の勾配で同じ座標・形・反復・曲線を使う。
+static func fraction(point:Vector2, start:Vector2, end:Vector2, options:Dictionary) -> float:
+	var direction := end - start
+	var relative := point - start
+	var length_sq := direction.length_squared()
+	if length_sq <= 0.0: return 0.0
+	var t := relative.dot(direction) / length_sq
+	match options.get("gradient_shape", "linear"):
+		"bilinear": t = absf(t)
+		"radial": t = sqrt(relative.length_squared() / length_sq)
+		"square": t = maxf(absf(t), absf(relative.cross(direction) / length_sq))
+	match options.get("repeat_mode", "none"):
+		"saw":
+			var part := fposmod(t, 1.0)
+			t = 1.0 if t > 0.0 and is_zero_approx(part) else part
+		"triangle": t = 1.0 - absf(fposmod(t, 2.0) - 1.0)
+		_: t = clampf(t, 0.0, 1.0)
+	if options.get("reverse", false): t = 1.0 - t
+	if options.get("gradient_curve") != null and options.get("gradient_curved", true):
+		t = options.gradient_curve.sample(t)
+	return t
+
 # 下見も選択結果も同じ番号で読み出す。先頭はこれまでの描画高さから背景高さ。
 func setup(ui,selected_map:int) -> void:
 	workbench=ui

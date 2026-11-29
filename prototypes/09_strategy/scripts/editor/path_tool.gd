@@ -138,6 +138,13 @@ func freeze_pattern() -> void:
 	finish(old)
 
 func stroke_path() -> void:
+	if ed.mode == "terrain":
+		var tool = ed.tools[ed._tool_numbers.tool_terrain]
+		tool.paint_engine.begin()
+		ed.begin_edit()
+		tool.paint_engine.stroke_path(ed, active().get("lines", []), tool.current, ed.brush_diameter)
+		ed.end_edit("地形でパスをなぞる")
+		return
 	var id:String=ed._height_ui.selected_id
 	if id not in ["brush","pencil","ink","airbrush","eraser"] and id not in ed.more_paint.IDS:
 		ed._message("パスをなぞる描画道具を選んでください");return
@@ -452,7 +459,7 @@ func use_path(title:String) -> void:
 	var dialog:=ConfirmationDialog.new();dialog.title=title
 	dialog.dialog_text="「%s」を選択範囲にします"%active().name if title=="選択範囲にする" else "「%s」を選んだ筆でなぞります"%active().name
 	var picker:=OptionButton.new()
-	if title=="なぞって描く":
+	if title=="なぞって描く" and ed.mode!="terrain":
 		for id in ["brush","pencil","ink","airbrush","eraser"]+ed.more_paint.IDS:
 			picker.add_item(ed._height_ui.Catalog.NAMES[id]);picker.set_item_metadata(picker.item_count-1,id)
 			if id==last_brush:picker.select(picker.item_count-1)
@@ -460,6 +467,7 @@ func use_path(title:String) -> void:
 	else:picker.free()
 	dialog.confirmed.connect(func():
 		if title=="選択範囲にする":command("選択範囲に")
+		elif ed.mode=="terrain":stroke_path()
 		else:
 			var original:String=ed._height_ui.selected_id
 			ed._height_ui.select_tool(picker.get_item_metadata(picker.selected));stroke_path();ed._height_ui.select_tool(original)

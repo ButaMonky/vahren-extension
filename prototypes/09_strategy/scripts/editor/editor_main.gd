@@ -1444,7 +1444,7 @@ var _cell_tip_path:=preload("cell_brush_stroke.gd").new()
 var _cell_tip_first:=true
 var _cell_tip_center:=Vector2i.ZERO
 
-func _apply_tool() -> void:
+func _apply_tool(held_seconds := 0.0) -> void:
 	if tools[tool_i].uses_shape():
 		return
 	if brush_tools.terrain_brush(self) or (brush_tools.enabled(self) and _height_ui.selected_id in ["mask","fix"]):
@@ -1455,9 +1455,13 @@ func _apply_tool() -> void:
 			centers.append(_hover)
 		else:
 			centers=_cell_tip_path.advance(_hover)
+		var spray: bool = mode == "terrain" and tools[tool_i].paint_kind == "airbrush"
+		if spray and centers.is_empty(): centers.append(_hover)
 		for center in centers:
 			_cell_tip_center=center
-			tools[tool_i].apply(brush_cells(center) if mode == "terrain" else brush_tools.stamp_cells(self,center))
+			var sites := brush_cells(center) if mode == "terrain" else brush_tools.stamp_cells(self,center)
+			if spray and held_seconds > 0: tools[tool_i].spray(sites,held_seconds / centers.size())
+			else: tools[tool_i].apply(sites)
 	else:
 		tools[tool_i].apply(brush_cells(_hover))
 	_last_brush_center = _hover
@@ -1468,6 +1472,9 @@ func _apply_tool() -> void:
 func _end_stroke() -> void:
 	if not _painting:
 		return
+	# 解放までに次の描画フレームが来なくても、地形ブラシは終点まで塗る。
+	if brush_tools.terrain_brush(self) and map.in_bounds(_hover) and _hover != _last_brush_center:
+		_apply_tool(_repeat_t)
 	tools[tool_i].end_stroke()
 	_painting = false
 	end_edit()
@@ -2079,8 +2086,8 @@ func _process(delta: float) -> void:
 		_repeat_t += delta
 		var moved := _hover != _last_brush_center or brush_diameter != _last_brush_diameter
 		if moved or (iv > 0.0 and _repeat_t >= iv):
+			_apply_tool(_repeat_t)
 			_repeat_t = 0.0
-			_apply_tool()
 	tools[tool_i].process(delta)
 	if detailed_iso: view.advance(delta)
 	if top_view.visible and not split_view.enabled:
@@ -2543,6 +2550,10 @@ func _unhandled_input(event: InputEvent) -> void:
 						if map.in_bounds(_hover):
 							symmetry_center = Vector2(_hover)
 							_pick_symmetry_center = false
+						get_viewport().set_input_as_handled()
+						return
+					if mb.ctrl_pressed and mode == "terrain" and tool_i == _tool_numbers.tool_terrain and not selection.pasting:
+						if map.in_bounds(_hover): tools[tool_i].sample_terrain(_hover)
 						get_viewport().set_input_as_handled()
 						return
 					if mb.alt_pressed or _ruler_held:
