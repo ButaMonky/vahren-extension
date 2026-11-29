@@ -3,6 +3,9 @@ extends "editor_tool.gd"
 
 var rect := Rect2i()
 var selection_visible := true
+const TERRAIN_CHOICES := ["四角（ドラッグ）","つながる同じ地形","地図全体の同じ地形"]
+var terrain_choice := 0
+var _previous_rect := Rect2i()
 var anchor := Vector2i.ZERO
 var dragging := false
 var moving := false
@@ -56,7 +59,11 @@ func uses_shape() -> bool:
 func begin_stroke(c: Vector2i) -> void:
 	if moving:
 		_move_to(c)
+	elif editor.mode == "terrain" and terrain_choice != 0:
+		var next := preload("selection_similarity.gd").select(editor.map,c,"terrain",0,terrain_choice == 1,false,false)
+		editor.apply_selection(next,TERRAIN_CHOICES[terrain_choice])
 	else:
+		_previous_rect = rect
 		anchor = c
 		rect = Rect2i(c,Vector2i.ONE)
 		dragging = true
@@ -80,6 +87,11 @@ func end_stroke() -> void:
 		flat_height = roundi(float(total) / rect.get_area())
 		if is_instance_valid(flat):
 			flat.set_value_no_signal(flat_height)
+		if editor.mode == "terrain":
+			var next = preload("selection_shape.gd").raster(Vector2i(editor.map.width,editor.map.height),rect,false,0,false)
+			rect = _previous_rect
+			editor.apply_selection(next,"四角で選ぶ")
+
 
 # 選択範囲の端と寸法を示す。
 func status_text() -> String:
@@ -94,6 +106,15 @@ func _summary() -> String:
 
 # 貼り付ける要素と高さの指定。
 func build_options(box: VBoxContainer) -> void:
+	if editor.mode == "terrain":
+		box.add_child(editor.make_label("選び方"))
+		var method := OptionButton.new()
+		method.name = "TerrainSelectionMethod"
+		for label in TERRAIN_CHOICES: method.add_item(label)
+		method.select(terrain_choice)
+		method.item_selected.connect(func(i: int): terrain_choice = i)
+		box.add_child(method)
+		box.add_child(editor._button("選択を解除",func(): editor.apply_selection(EditorSelectionMask.new(Vector2i(editor.map.width,editor.map.height)),"選択を解除")))
 	box.add_child(editor._button("選んだ範囲をまとめて移動",_start_move))
 	summary = editor.make_label(_summary())
 	box.add_child(summary)
@@ -193,7 +214,7 @@ func _erase(r: Rect2i, cutting := false) -> void:
 
 # 範囲の写しと右側の寸法表示を更新する。
 func _copy() -> void:
-	editor.clipboard.copy(editor.map, rect, editor.selection_mask if editor.selection_mask.active else null)
+	editor.clipboard.copy(editor.map, rect, editor.edit_selection() if editor.selection_mask.active else null)
 	_refresh_summary()
 
 

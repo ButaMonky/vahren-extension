@@ -8,7 +8,14 @@ var projections:Dictionary={}
 var outline_key:Array=[]
 var loops:Array[PackedVector2Array]=[]
 
+func terrain_brush(ed) -> bool:
+	return ed.mode == "terrain" and ed.tool_i == ed._tool_numbers.tool_terrain and not ed.tools[ed.tool_i].uses_shape()
+
+func options(ed) -> Dictionary:
+	return ed.tools[ed.tool_i].tip_options() if terrain_brush(ed) else ed._height_ui.paint_options()
+
 func enabled(ed) -> bool:
+	if terrain_brush(ed): return true
 	var id:String=ed._height_ui.selected_id
 	return ed.mode=="height" and id in TOOLS and (id!="edge_slope" or ed.edge_slope.method==1)
 
@@ -18,7 +25,7 @@ func settings(wb) -> void:
 	wb._paint_number(wb._preview,"間隔","PaintSpacing","spacing",1,1000,1,"%")
 
 func stamp_cells(ed,center:Vector2i,clip:=true) -> Array[Vector2i]:
-	var opt:Dictionary=ed._height_ui.paint_options()
+	var opt:Dictionary=options(ed)
 	var signature:=[ed.brush_diameter,opt.shape,opt.angle,opt.aspect]
 	if signature!=stamp_key:
 		stamp_key=signature;offsets.clear()
@@ -81,7 +88,7 @@ func project(ed,canvas,point:Vector2) -> Vector2:
 func draw(ed,node:Node2D,canvas=null) -> Array[PackedVector2Array]:
 	var lines:Array[PackedVector2Array]=[]
 	if not ed.map.in_bounds(ed._hover):return lines
-	var opt:Dictionary=ed._height_ui.paint_options()
+	var opt:Dictionary=options(ed)
 	var center:=Vector2(ed._hover)+Vector2.ONE*(1. if ed.brush_diameter%2==0 else .5)
 	if opt.tool in ["brush","airbrush","ink","eraser"] and not ed._height_ui.selected_id in HARD:
 		# 実際の一筆と同じ小数の入力座標を使い、画面の整数画素への丸めを挟まない。
@@ -90,7 +97,7 @@ func draw(ed,node:Node2D,canvas=null) -> Array[PackedVector2Array]:
 		center=ed.paint_input.stroke.center(ed,ed._hover,pointer)
 	var axis:Vector2=ed.symmetry_center+Vector2.ONE*.5
 	var mirrors:=[Vector2.ONE]
-	if ed._height_ui.selected_id not in ["footprint","edge_slope"]:
+	if opt.tool == "terrain" or ed._height_ui.selected_id not in ["footprint","edge_slope"]:
 		if ed.symmetry_mode in ["left_right","four"]:mirrors.append(Vector2(-1,1))
 		if ed.symmetry_mode in ["up_down","four"]:mirrors.append(Vector2(1,-1))
 		if ed.symmetry_mode=="four":mirrors.append(-Vector2.ONE)
