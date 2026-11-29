@@ -15,14 +15,14 @@ func _initialize() -> void:
 	var old_pointer := root.get_mouse_position()
 	ed.set_view_mode("top")
 	await make_map(16, 12)
-	bar = ed.find_child("QuickBar", true, false)
+	bar = ed.find_child("TerrainQuickSettings", true, false)
 	section = ed.find_child("SectionView", true, false)
 	var selector: OptionButton = bar.find_child("SymmetryMode", true, false) if bar != null else null
-	check("上の帯で対称を選べる", selector != null and selector.is_visible_in_tree(), true)
+	check("地形の左の道具設定で対称を選べる", selector != null and selector.is_visible_in_tree(), true)
 	if selector != null:
 		var names := []
 		for i in selector.item_count: names.append(selector.get_item_text(i).replace(" ", "").replace("　", ""))
-		check("帯の4つの選択肢", names, ["なし", "左右", "上下", "4方向"])
+		check("道具設定に4つの選択肢", names, ["なし", "左右", "上下", "4方向"])
 		check("最初は対称なし", selector.selected, 0)
 		await test_even_map()
 		await test_center()
@@ -47,7 +47,7 @@ func make_map(w: int, h: int) -> void:
 	await settle()
 
 
-# 高さは地図メニューの窓、それ以外は帯で、同じ四つの対称設定を選ぶ。
+# 高さは地図メニューの窓、地形は左の道具設定で、同じ四つの対称設定を選ぶ。
 func symmetry(index: int) -> void:
 	var selector: OptionButton = bar.find_child("SymmetryMode", true, false)
 	var dialog: AcceptDialog
@@ -116,7 +116,7 @@ func test_even_map() -> void:
 	await terrain_stroke(c, [c, Vector2i(3, 7)], "上下")
 	await symmetry(3)
 	await terrain_stroke(c, [c, Vector2i(12, 4), Vector2i(3, 7), Vector2i(12, 7)], "4方向")
-	await key(KEY_E)
+	await key(KEY_MASK_ALT | KEY_E)
 	var count: int = ed.history.undo_count()
 	var before = ed.map.edge.duplicate()
 	var want = before.duplicate()
