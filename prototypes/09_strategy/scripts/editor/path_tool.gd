@@ -242,6 +242,23 @@ func _node_height_controls(box:Container) -> void:
 	box.add_child(enter)
 	enter.pressed.connect(func():edit_node_height(int(point_height.value),point_mode.selected==1))
 
+# 描画中の全線から、画面上で一番近い点・取っ手を拾う。Enterで線を終えた後も選べる。
+func visible_control_at(pos:Vector2, project:Callable) -> Vector3i:
+	var path:=active()
+	var best:=Vector3i(-1,-1,0)
+	var best_distance:=81.0
+	if not path.get("visible",false):return best
+	for i in path.lines.size():
+		var line:Dictionary=path.lines[i]
+		var hit:Vector2i=ed.tool_cursor.path_hit(line,pos,project,true)
+		if hit.x<0:continue
+		var point:=Model.point(line.nodes[hit.x]) if hit.y==0 else Model.grip(line,hit.x,hit.y)
+		var distance:=pos.distance_squared_to(project.call(point))
+		if distance<best_distance or (distance==best_distance and i==line_index):
+			best_distance=distance
+			best=Vector3i(i,hit.x,hit.y)
+	return best
+
 func pointer(event: InputEvent) -> bool:
 	if event is InputEventKey:
 		if event.pressed and not event.echo and event.keycode==KEY_DELETE:
@@ -258,9 +275,11 @@ func pointer(event: InputEvent) -> bool:
 	var cell:Vector2i=ed.ground_cell_at(world)
 	var p:Vector2=preload("free_selection.gd")._ground_point(ed,event.position,cell) if ed.map.in_bounds(cell) else ed.to_map(world)
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
+		var control:=visible_control_at(event.position,ed.screen_at_ground)
+		if control.x>=0:line_index=control.x
+		held=control.y;axis_handle=control.z
 		var l:=current_line()
 		if l.has("nodes"):
-			held=ed.tool_cursor.path_hit(l,event.position,ed.screen_at_ground,false).x
 			segment_index=Edit.segment(l,p)
 		popup_actions();return true
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
@@ -273,14 +292,8 @@ func pointer(event: InputEvent) -> bool:
 			paths().append({"name":"パス 1","visible":true,"lines":[]})
 			selected=0
 		var path:=active()
-		if path.lines.is_empty() or line_index<0:
-			path.lines.append({"closed":false,"nodes":[],"pattern":next_pattern.duplicate(true)})
-			line_index=path.lines.size()-1
-		line_index=clampi(line_index,0,path.lines.size()-1)
-		var line:Dictionary=path.lines[line_index]
 		var cursor=ed.tool_cursor
-		var hit:Vector2i=cursor.path_hit(line,event.position,ed.screen_at_ground,tool_mode==1 or event.ctrl_pressed)
-		if event.ctrl_pressed and not event.shift_pressed and held in [0,line.nodes.size()-1] and held>=0:
+		if event.ctrl_pressed and not event.shift_pressed and line_index>=0 and line_index<path.lines.size() and held>=0 and held in [0,path.lines[line_index].nodes.size()-1]:
 			for pi in paths().size():
 				if not paths()[pi].visible:continue
 				for li in paths()[pi].lines.size():
@@ -289,7 +302,14 @@ func pointer(event: InputEvent) -> bool:
 					var end:Vector2i=cursor.path_hit(other,event.position,ed.screen_at_ground,false)
 					if end.x>=0 and end.x in [0,other.nodes.size()-1] and Edit.join(self,selected,line_index,held,pi,li,end.x):
 						finish(before);return true
-		held=hit.x;axis_handle=hit.y
+		var control:=visible_control_at(event.position,ed.screen_at_ground)
+		if control.x>=0:line_index=control.x
+		elif path.lines.is_empty() or line_index<0:
+			path.lines.append({"closed":false,"nodes":[],"pattern":next_pattern.duplicate(true)})
+			line_index=path.lines.size()-1
+		line_index=clampi(line_index,0,path.lines.size()-1)
+		var line:Dictionary=path.lines[line_index]
+		held=control.y;axis_handle=control.z
 		var pane=ed.split_view.pane(ed.split_view.active) if ed.split_view.enabled else null
 		var near_line:bool=line.nodes.size()>1 and on_line(line,event.position,pane)
 		segment_index=Edit.segment(line,p) if near_line else -1
@@ -297,7 +317,7 @@ func pointer(event: InputEvent) -> bool:
 		last=p
 		if event.alt_pressed or tool_mode==2: drag="path"
 		elif event.ctrl_pressed and event.shift_pressed:edit_action("点を消す" if held>=0 else "線を消す")
-		elif event.ctrl_pressed and held==0 and line.nodes.size()>=3: line.closed=true; finish(before)
+		elif event.ctrl_pressed and held==0 and axis_handle==0 and line.nodes.size()>=3: line.closed=true; finish(before)
 		elif held>=0: drag="node" if axis_handle==0 else "handle"
 		elif event.ctrl_pressed or tool_mode==1 or near_line: Model.split(line,p); finish(before)
 		else:

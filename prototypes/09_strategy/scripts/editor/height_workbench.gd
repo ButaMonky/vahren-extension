@@ -222,6 +222,8 @@ func _rebuild_menus() -> void:
 		var menu := MenuButton.new()
 		menu.text = category
 		menu.switch_on_hover = true
+		# キーは文字入力や道具の状態を確認するエディター側で一度だけ処理する。
+		menu.set_disable_shortcuts(true)
 		menu_bar.add_child(menu)
 		menu_bar.move_child(menu,at)
 		at += 1
@@ -257,6 +259,7 @@ func _build_menu(popup: PopupMenu, category: String) -> void:
 			for id: String in members:
 				popup.add_item(Catalog.NAMES[id])
 				popup.set_item_metadata(popup.item_count - 1, id)
+				Catalog.menu_hint(popup, popup.item_count - 1, Catalog.tool_key(id))
 		if editor.mode == "terrain":
 			popup.add_separator()
 			for id: String in ["edge","mask","legacy_select"]:
@@ -300,6 +303,9 @@ func _build_menu(popup: PopupMenu, category: String) -> void:
 			popup.add_check_item(caption)
 		else:
 			popup.add_item(caption)
+		Catalog.menu_hint(popup, popup.item_count - 1, Catalog.menu_key(caption, editor.mode))
+		if caption in ["1 画面","2 画面（左に真上・右に斜め）"]:
+			popup.set_item_tooltip(popup.item_count - 1, "1画面と2画面を切り替える（Shift+F2）")
 	if category in ["選択", "表示"]:
 		popup.about_to_popup.connect(_refresh_display.bind(popup))
 
@@ -315,7 +321,9 @@ func _refresh_display(popup: PopupMenu) -> void:
 		if flag_index >= 0:
 			popup.set_item_checked(i, (editor.display.flags & (1 << flag_index)) != 0)
 		elif caption in ["1 画面","2 画面（左に真上・右に斜め）"]:
-			popup.set_item_checked(i,editor.split_view.enabled == (caption != "1 画面"))
+			var current: bool = editor.split_view.enabled == (caption != "1 画面")
+			popup.set_item_checked(i,current)
+			popup.set_item_accelerator(i,0 if current else KEY_MASK_SHIFT | KEY_F2)
 		elif caption == "見ている所を合わせる":
 			popup.set_item_checked(i,editor.split_view.linked)
 		elif caption in ["定規","ガイドの表示","ガイドに吸着"]:
@@ -333,8 +341,8 @@ func _refresh_recent(popup: PopupMenu) -> void:
 	popup.clear()
 	for i in mini(9, editor.files.paths.size()):
 		var path: String = editor.files.paths[i]
-		popup.add_item("%s　Ctrl+%d" % [path.get_file(), i + 1], i)
-		popup.set_item_tooltip(i, ProjectSettings.globalize_path(path))
+		popup.add_item(path.get_file(), i)
+		Catalog.menu_hint(popup, i, KEY_MASK_CTRL | (KEY_1 + i), ProjectSettings.globalize_path(path))
 	if popup.item_count > 0:
 		popup.add_separator()
 	popup.add_item("バックアップを開く…", 100)
@@ -466,6 +474,7 @@ func _make_groups() -> void:
 		button.add_child(popup)
 		for id: String in members:
 			popup.add_icon_item(_icon(id, 16), Catalog.NAMES[id])
+			Catalog.menu_hint(popup, popup.item_count - 1, Catalog.tool_key(id))
 		popup.id_pressed.connect(_group_choice.bind(index))
 		if members.size() > 1:
 			var marker := Label.new()
@@ -499,10 +508,10 @@ func _update_group(index: int) -> void:
 	var id := _current[index]
 	var button := _tools[index]
 	button.icon = _icon(id, 32)
-	button.tooltip_text = Catalog.NAMES[id]
+	button.tooltip_text = Catalog.hint(Catalog.NAMES[id], Catalog.tool_key(id))
 	if _groups[index].size() > 1:
 		var titles := PackedStringArray()
-		for member: String in _groups[index]: titles.append(Catalog.NAMES[member])
+		for member: String in _groups[index]: titles.append(Catalog.hint(Catalog.NAMES[member], Catalog.tool_key(member)))
 		button.tooltip_text += "\n右クリックで選択　" + "・".join(titles)
 	button.set_pressed_no_signal(id == selected_id)
 

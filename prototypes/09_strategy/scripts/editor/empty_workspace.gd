@@ -15,10 +15,13 @@ func setup(ed) -> void:
 	var menu := MenuButton.new()
 	menu.name = "EmptyFileMenu"
 	menu.text = "ファイル"
+	menu.set_disable_shortcuts(true)
 	bar.add_child(menu)
 	var popup := menu.get_popup()
 	popup.add_item("新規作成")
 	popup.add_item("開く")
+	for i in popup.item_count:
+		ed._height_ui.Catalog.menu_hint(popup,i,ed._height_ui.Catalog.menu_key(popup.get_item_text(i),ed.mode))
 	popup.id_pressed.connect(func(i: int) -> void: ed.height_command("new" if i == 0 else "open"))
 	var center := CenterContainer.new()
 	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
