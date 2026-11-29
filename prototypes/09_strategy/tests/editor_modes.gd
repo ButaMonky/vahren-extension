@@ -116,6 +116,7 @@ func visible_timeline(parent: Node) -> bool:
 
 func brush_slider() -> SpinBox:
 	# 地図の大きさで上限が変わるので、ブラシの帯にある名前で見分ける。
+	if ed.mode == "terrain": return ed._height_ui.options.find_child("BrushDiameter",true,false) as SpinBox
 	return quick.find_child("BrushSlider", true, false) as SpinBox
 
 
@@ -225,11 +226,11 @@ func test_options() -> void:
 	for tool_title in ["地形を塗る", "高さ", "守り", "地点", "素材"]:
 		await choose(tool_title)
 		var brush := brush_slider()
-		check(tool_title + "：帯の中にブラシの横棒がある", is_instance_valid(brush), true)
+		check(tool_title + "：ブラシの大きさの欄がある", is_instance_valid(brush), true)
 		if brush != null:
 			check(tool_title + "：ブラシの表示", brush.is_visible_in_tree(), tool_title in ["地形を塗る", "守り"])
 			if tool_title == "地形を塗る":
-				check("横棒はブラシの見出しの直後で帯の左端にある", [quick.get_child(0) is Label, quick.get_child(1) == brush], [true, true])
+				check("地形の筆の直径は左の設定だけに表示", [ed._height_ui.options.is_ancestor_of(brush),quick.is_visible_in_tree(),brush.suffix], [true,false,"マス"])
 				var brush_bar: Control = brush.get("bar")
 				var track := brush_bar.get_global_rect()
 				await click_at(Vector2(track.end.x - 1, track.get_center().y))
@@ -350,7 +351,8 @@ func test_clicks_and_layout() -> void:
 		var workbench: bool = IDS[i] in ["height", "terrain"]
 		if workbench:
 			var grid: Control = ed.find_child("HeightToolGrid", true, false)
-			check(NAMES[i] + "の帯と左右の作業欄を表示", [tabs.size.y, quick.size.y, grid.is_visible_in_tree(), right.is_visible_in_tree()], [36.0, 44.0, true, true])
+			check(NAMES[i] + "のタブと左右の作業欄を表示", [tabs.size.y, grid.is_visible_in_tree(), right.is_visible_in_tree()], [36.0, true, true])
+			if IDS[i]=="terrain": check("地形の操作欄は地図の上に帯を追加しない",quick.is_visible_in_tree(),false)
 		else:
 			check(NAMES[i] + "の帯と左右の幅", [tabs.size.y, quick.size.y, strip.size.x, inspector.size.x], [36.0, 44.0, 150.0, 380.0])
 		var fits := Rect2(Vector2.ZERO, Vector2(root.size)).encloses(right.get_global_rect())

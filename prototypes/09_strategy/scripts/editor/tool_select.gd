@@ -171,7 +171,7 @@ func _add_layer_checks(box: Container) -> void:
 
 
 # 貼り付け中に使う対象・高さの混ぜ方と、ホイールによる補正を示す。
-func build_paste_quick(bar: HBoxContainer) -> void:
+func build_paste_quick(bar: Container) -> void:
 	_add_layer_checks(bar)
 	var choice := OptionButton.new()
 	for caption in ["置き換え", "足す", "高い方", "低い方"]:
