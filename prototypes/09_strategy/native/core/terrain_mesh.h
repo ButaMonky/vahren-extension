@@ -64,6 +64,7 @@ public:
 	// マスの中身を入れ直してから、まわりを作り直す。戻り値：見た目が変わり得るマスの範囲
 	IRect update_cells(const std::vector<int> &cells, const std::vector<int> &heights, const std::vector<int> &layers,
 			const std::vector<uint8_t> &edge);
+	void set_face(int cell, int side, int lip);
 	std::vector<int> take_dirty_chunks();
 
 	// ---- 読む ----
@@ -87,7 +88,7 @@ public:
 private:
 	int W = 0, H = 0, tw = 32, th = 16, hw = 16, hh = 8, climb = 6, ring = 6, L = 0;
 	float px = 2.0f;
-	std::vector<int> hts, lay;
+	std::vector<int> hts, lay, side_texture, lip_texture;
 	std::vector<uint8_t> edg, liq;
 	std::vector<std::vector<uint8_t>> tiles;   // [層 * 16 + 番号]
 	std::vector<uint8_t> masks[4];             // T, R, B, L の4分の1（1 = 使う）

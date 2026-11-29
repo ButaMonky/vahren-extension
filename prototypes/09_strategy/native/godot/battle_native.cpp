@@ -2,10 +2,13 @@
 
 #include <godot_cpp/core/class_db.hpp>
 
+#include <algorithm>
+
 using namespace godot;
 
 void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_map", "w", "h", "heights", "walk", "move_cost", "terrain_effects"), &BattleNative::set_map);
+	ClassDB::bind_method(D_METHOD("set_terrain_layers", "ground", "cover", "cells"), &BattleNative::set_terrain_layers);
 	ClassDB::bind_method(D_METHOD("add_zone_circle", "cx", "cy", "r", "effect_bit"), &BattleNative::add_zone_circle);
 	ClassDB::bind_method(D_METHOD("add_zone_rect", "x0", "y0", "x1", "y1", "effect_bit"), &BattleNative::add_zone_rect);
 	ClassDB::bind_method(D_METHOD("set_rules", "rules"), &BattleNative::set_rules);
@@ -75,6 +78,17 @@ void BattleNative::set_map(int w, int h, const PackedInt32Array &heights, const 
 		fx[i] = (uint32_t)terrain_effects[i];
 	}
 	battle.set_map(w, h, hs, wk, mc, fx);
+}
+
+PackedInt32Array BattleNative::set_terrain_layers(const PackedInt32Array &ground, const PackedInt32Array &cover, const PackedInt32Array &cells) {
+	auto numbers = [](const PackedInt32Array &a) {
+		return a.is_empty() ? std::vector<int>() : std::vector<int>(a.ptr(), a.ptr() + a.size());
+	};
+	const auto selected = battle.set_terrain_layers(numbers(ground), numbers(cover), numbers(cells));
+	PackedInt32Array result;
+	result.resize(selected.size());
+	if (!selected.empty()) std::copy(selected.begin(), selected.end(), result.ptrw());
+	return result;
 }
 
 void BattleNative::add_zone_circle(float cx, float cy, float r, int effect_bit) {

@@ -62,7 +62,7 @@ func _paint_map(m) -> void:
 	for y in range(m.height):
 		for x in width:
 			var i := y * width + x
-			var id := terrain[i]
+			var id: String = m.cover.get(i, terrain[i])
 			if not colors.has(id):
 				colors[id] = {}
 				palette[id] = Color(String(m.terrain_defs[id].get("color", "#808080")))

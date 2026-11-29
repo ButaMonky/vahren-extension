@@ -132,6 +132,8 @@ func write(ed,values: Dictionary) -> void:
 	ed.map._edges.clear()
 	ed.revision += 1
 	ed.view.terrain_changed(cells)
+	if ed.overview.source == ed.map:
+		for c in cells: ed.overview.art.write(c)
 	ed.display.invalidate(cells)
 	if not ed.precision.grid.chunks.is_empty() and not cells.is_empty():
 		var dirty:=Rect2i(cells[0],Vector2i.ONE)

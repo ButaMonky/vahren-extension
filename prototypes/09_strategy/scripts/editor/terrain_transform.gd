@@ -10,6 +10,7 @@ static func cut(ed, layer: Dictionary, area: Rect2i, mask: EditorSelectionMask, 
 	image.offset = area.position
 	var left := layer.duplicate()
 	left.terrain = layer.terrain.duplicate()
+	for key in stack.Surfaces.KEYS: left[key] = layer[key].duplicate()
 	var empty: String = "unset" if background else ""
 	for y in area.size.y:
 		for x in area.size.x:
@@ -22,6 +23,10 @@ static func cut(ed, layer: Dictionary, area: Rect2i, mask: EditorSelectionMask, 
 			image.terrain[i] = layer.terrain[j]
 			image.influence[i] = 1.0
 			left.terrain[j] = empty
+			for key in stack.Surfaces.KEYS:
+				if layer[key].has(j):
+					image[key][i] = layer[key][j]
+					left[key].erase(j)
 	return [image, left]
 
 
@@ -30,6 +35,7 @@ static func _expanded(stack, layer: Dictionary, area: Rect2i) -> Dictionary:
 	var result := layer.duplicate()
 	if stack.area(layer) == area:
 		result.terrain = layer.terrain.duplicate()
+		for key in stack.Surfaces.KEYS: result[key] = layer[key].duplicate()
 		return result
 	var arrays: Dictionary = stack.sheet(layer.name, area.size)
 	var keys := ["heights", "influence", "terrain"]
@@ -43,6 +49,9 @@ static func _expanded(stack, layer: Dictionary, area: Rect2i) -> Dictionary:
 	for key in keys: result[key] = arrays[key]
 	result.size = area.size
 	result.offset = area.position
+	for key in stack.Surfaces.KEYS:
+		result[key] = {}
+		stack.Surfaces.overlay(result[key],area,layer[key],stack.area(layer),area)
 	var delta: Vector2i = layer.offset - area.position
 	for y in layer.size.y:
 		for x in layer.size.x:
@@ -66,8 +75,11 @@ static func place(ed, left: Dictionary, warped: Dictionary, background: bool) ->
 			var cell := Vector2i(x,y)
 			if ed.mask_enabled and ed.is_masked(cell): continue
 			var src: int = stack.local_index(warped,cell)
-			if warped.influence[src] < 0.5 or warped.terrain[src] == "": continue
+			if warped.influence[src] < 0.5: continue
 			var to: int = stack.local_index(result,cell)
-			if to >= 0: result.terrain[to] = warped.terrain[src]
+			if to < 0: continue
+			if warped.terrain[src] != "": result.terrain[to] = warped.terrain[src]
+			for key in stack.Surfaces.KEYS:
+				if warped[key].has(src): result[key][to] = warped[key][src]
 	result.has_terrain = background or result.terrain.count("") < result.terrain.size()
 	return result

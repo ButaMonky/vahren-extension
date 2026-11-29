@@ -1,4 +1,5 @@
 extends RefCounted
+const Surfaces := preload("layer_surfaces.gd")
 
 const TAGS:=["なし","青","緑","黄","橙","茶","赤","紫","灰"]
 const COLORS:=["transparent","#6295c3","#67a576","#d7be63","#c9935b","#987151","#cd6e72","#a78ac4","#9c9c9c"]
@@ -39,6 +40,9 @@ func effective(s,rect: Rect2i,sea: int,parent: String="",subset: Array=[]) -> Ar
 		layer.opacity=l.opacity
 		var children: Array[Dictionary]=[]
 		if not id.is_empty(): children=effective(s,area,sea,id)
+		for key in Surfaces.KEYS:
+			if id.is_empty(): Surfaces.overlay(layer[key],area,l[key],s.area(l),area)
+			else: Surfaces.compose(layer[key],area,children,area,key)
 		for y in area.size.y:
 			for x in area.size.x:
 				var pos:=area.position+Vector2i(x,y)
@@ -65,7 +69,10 @@ func effective(s,rect: Rect2i,sea: int,parent: String="",subset: Array=[]) -> Ar
 					layer.heights[i]=height
 				if l.has("coverage"): mask_value*=l.coverage[j]
 				layer.influence[i]=influence*mask_value
-				if mask_value*l.opacity < 0.5: layer.terrain[i]=""
+				if mask_value*l.opacity < 0.5:
+					layer.terrain[i]=""
+					layer.cover.erase(i)
+					layer.side.erase(i)
 		output.append(layer)
 	return output
 
@@ -202,13 +209,23 @@ func mask(ed,action: String,kind:=0) -> void:
 func apply_mask(ed,l: Dictionary,key: String,old: Variant,next: Variant,terrain_after:Array=[]) -> void:
 	var terrain_before:Array=l.terrain
 	var before: PackedFloat32Array=l.mask
-	var apply:=func(v,m,ids):
-		if not terrain_after.is_empty(): l.terrain=ids
+	var original := {}
+	var kept := {}
+	if not terrain_after.is_empty():
+		for field in Surfaces.KEYS:
+			original[field] = l[field]
+			kept[field] = l[field].duplicate()
+			for i: int in l[field]:
+				if l.opacity*before[i] < 0.5: kept[field].erase(i)
+	var apply:=func(v,m,ids,materials):
+		if not terrain_after.is_empty():
+			l.terrain=ids
+			for field in materials: l[field]=materials[field]
 		if v==null: l.erase(key)
 		else: l[key]=v
 		restore(ed,l,"mask",m)
-	apply.call(next,null,terrain_after)
-	ed.push_custom("レイヤーマスクを適用",apply.bind(old,before,terrain_before),apply.bind(next,null,terrain_after))
+	apply.call(next,null,terrain_after,kept)
+	ed.push_custom("レイヤーマスクを適用",apply.bind(old,before,terrain_before,original),apply.bind(next,null,terrain_after,kept))
 
 func dialog(ed,title: String) -> void:
 	var s=ed.layer_stack

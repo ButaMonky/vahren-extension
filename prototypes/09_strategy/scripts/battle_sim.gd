@@ -36,6 +36,9 @@ var effect_ids: Array[String] = []   # C++ の効果の番号 → 名前（名�
 var resist_ids: Array[String] = []   # 耐性の番号 → 名前（名前の文字の順）
 var tag_ids: Array[String] = []      # 印の番号 → 名前（名前の文字の順、32 個まで）
 var _kind_index := {}                # 地形の名前 → C++ の地形の種類の番号（今の地図のもの）
+var _terrain_ids: Array[String] = []  # この地図の地形番号 → 名前
+var _terrain_numbers := {}           # 名前 → 地形番号
+var _selected := PackedInt32Array()  # C++ が地面・覆いから選んだ地形番号
 var move_defs := {}                  # 動き方の名前 → 定義（move_types.json）
 var move_ids: Array[String] = []     # 追加した動き方の名前（C++ の番号 2, 3, … の順。名前の文字の順）
 var order_log: Array = []
@@ -65,9 +68,9 @@ var squad_members: Array[PackedInt32Array] = []
 
 
 # マス i の [歩けるか(0/1), 進む重さ, 地形の効果のビット]
-func cell_props(i: int) -> Array:
+func cell_props(i: int, terrain_id: String = "") -> Array:
 	if not map.void_cells.is_empty() and map.void_cells[i]: return [2,10,0]
-	var td: Dictionary = map.terrain_defs[map.terrain[i]]
+	var td: Dictionary = map.terrain_defs[terrain_id] if terrain_id != "" else map.terrain_def(Vector2i(i % map.width, i / map.width))
 	var w := 1 if bool(td.get("passable", true)) and map.blocked[i] == 0 else 0
 	if i < map.obj_walk.size() and map.obj_walk[i] == 1:
 		return [1, 10, 0]   # 足場の物の上：下の地形に関係なく歩ける。地形の効果もかからない
@@ -85,21 +88,57 @@ func _fill_cell_properties(walk: PackedByteArray, cost: PackedInt32Array, tfx: P
 	tfx.resize(cells)
 	var plain := {}
 	for i in cells:
+		var id: String = _terrain_ids[_selected[i]]
 		var props: Array
 		if map.blocked[i] or (i < map.obj_walk.size() and map.obj_walk[i]) or (not map.void_cells.is_empty() and map.void_cells[i]):
-			props = cell_props(i)
+			props = cell_props(i, id)
 		else:
-			var id: String = map.terrain[i]
-			if not plain.has(id): plain[id] = cell_props(i)
+			if not plain.has(id): plain[id] = cell_props(i, id)
 			props = plain[id]
 		walk[i] = props[0]
 		cost[i] = props[1]
 		tfx[i] = props[2]
 
 
+# 地図全体または変更分の地面と覆いを渡し、各判定が参照する番号をそろえる。
+func _select_terrains(cells: PackedInt32Array = PackedInt32Array()) -> void:
+	var whole := cells.is_empty()
+	if whole:
+		_terrain_ids.assign(map.terrain_defs.keys())
+		_terrain_ids.sort()
+		_terrain_numbers.clear()
+		for k in _terrain_ids.size():
+			_terrain_numbers[_terrain_ids[k]] = k
+	var count := map.terrain.size() if whole else cells.size()
+	var ground := PackedInt32Array()
+	ground.resize(count)
+	var cover := PackedInt32Array()
+	if not map.cover.is_empty():
+		cover.resize(count)
+	for k in count:
+		var i := k if whole else cells[k]
+		ground[k] = _terrain_numbers[map.terrain[i]]
+		if not cover.is_empty():
+			cover[k] = _terrain_numbers.get(map.cover.get(i, ""), -1)
+	var selected: PackedInt32Array = native.set_terrain_layers(ground, cover, cells)
+	if whole:
+		_selected = selected
+	else:
+		for k in count:
+			_selected[cells[k]] = selected[k]
+
+
+# 覆いの塗り替えを、戦闘中の道探しと表示の両方に知らせる。
+func _on_cover_changed(cell: Vector2i) -> void:
+	update_cell_kinds(PackedInt32Array([map.idx(cell)]))
+	gimmicks.changed.append(cell)
+
+
 # p_effects：効果の定義（effects.json の中身。v1 でも v2 でもよい）。空なら効果の計算はしない
 # p_move_types：動き方の定義（move_types.json の中身）。空なら歩きと飛行だけ
 func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: Dictionary, p_seed: int, p_gimmicks: Array = [], p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
+	if map != null and map.cover_changed.is_connected(_on_cover_changed):
+		map.cover_changed.disconnect(_on_cover_changed)
 	map = p_map
 	rules = p_rules
 	dt = 1.0 / float(rules["tick_rate"])
@@ -112,10 +151,12 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: 
 	var cost := PackedInt32Array()
 	var tfx := PackedInt32Array()
 	effect_names.clear()
+	_select_terrains()
 	_fill_cell_properties(walk, cost, tfx)
 	native.set_map(map.width, map.height, map.surface_heights(), walk, cost, tfx)
 	native.set_rules(rules)
 	_setup_rest(stage, unit_defs, p_seed, p_gimmicks, p_effects, p_move_types)
+	map.cover_changed.connect(_on_cover_changed)
 
 
 func rate() -> int:
@@ -236,11 +277,25 @@ func _register_kinds() -> void:
 func cell_kind(i: int) -> int:
 	if i < map.obj_walk.size() and map.obj_walk[i] == 1:
 		return -1
-	return int(_kind_index.get(map.terrain[i], -1))
+	return int(_kind_index.get(_terrain_ids[_selected[i]], -1))
 
 
-# 地形が変わったマスの「地形の種類」と、追加した動き方の通りやすさを C++ に知らせる（set_cells と一緒に呼ぶ）
+# 地面・覆い・足場が変わったマスの道、移動速度、印、効果をまとめて更新する。
 func update_cell_kinds(cells: PackedInt32Array) -> void:
+	if cells.is_empty(): return
+	_select_terrains(cells)
+	map._edges.clear()
+	var heights := PackedInt32Array()
+	var foot := PackedByteArray()
+	var weights := PackedInt32Array()
+	var effects := PackedInt32Array()
+	for i in cells:
+		var props := cell_props(i, _terrain_ids[_selected[i]])
+		heights.append(map.surface_at(i))
+		foot.append(props[0])
+		weights.append(props[1])
+		effects.append(props[2])
+	native.set_cells(cells, heights, foot, weights, effects)
 	if not _kind_index.is_empty():
 		var ks := PackedInt32Array()
 		for i in cells:
@@ -252,7 +307,7 @@ func update_cell_kinds(cells: PackedInt32Array) -> void:
 		var cost := PackedInt32Array()
 		var speed := PackedFloat32Array()
 		for i in cells:
-			var v := move_cell(d, i)
+			var v := move_cell(d, i, _terrain_ids[_selected[i]])
 			walk.append(v[0])
 			cost.append(v[1])
 			speed.append(v[2])
@@ -304,7 +359,7 @@ func _send_layers() -> void:
 		cost.resize(n_cells)
 		speed.resize(n_cells)
 		for i in n_cells:
-			var v := move_cell(d, i)
+			var v := move_cell(d, i, _terrain_ids[_selected[i]])
 			walk[i] = v[0]
 			cost[i] = v[1]
 			speed[i] = v[2]
@@ -313,12 +368,12 @@ func _send_layers() -> void:
 
 
 # 動き方 d でのマス i の [入れるか(0/1), 進む重さ, 速さの倍率]
-func move_cell(d: Dictionary, i: int) -> Array:
+func move_cell(d: Dictionary, i: int, terrain_id: String = "") -> Array:
 	if not map.void_cells.is_empty() and map.void_cells[i]: return [0,10,1.0]
-	var pr := cell_props(i)
+	var pr := cell_props(i, terrain_id)
 	if i < map.obj_walk.size() and map.obj_walk[i] == 1:
 		return [1, 10, 1.0]   # 足場の物の上は、どの動き方でも普通に歩ける
-	var td: Dictionary = map.terrain_defs[map.terrain[i]]
+	var td: Dictionary = map.terrain_defs[terrain_id] if terrain_id != "" else map.terrain_def(Vector2i(i % map.width, i / map.width))
 	var enter = null
 	var cmul := 1.0
 	var smul := 1.0
@@ -501,10 +556,12 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
 	nm.setup(m, map.common_terrain_defs, map.rules, map.object_defs, map.terrain_library_root)
 	nm.moves=move_defs
 	var positions := Deploy.relocate(nm, self, mode)
+	map.cover_changed.disconnect(_on_cover_changed)
 	map = nm
 	var walk := PackedByteArray()
 	var cost := PackedInt32Array()
 	var tfx := PackedInt32Array()
+	_select_terrains()
 	_fill_cell_properties(walk, cost, tfx)
 	native.switch_map(map.width, map.height, map.surface_heights(), walk, cost, tfx, positions)
 	_register_kinds()
@@ -513,5 +570,6 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
 	# 新しい地図のマップギミックは、切り替えた刻みから数える
 	gimmicks = GimmickRunner.new()
 	gimmicks.setup(self, gimmick_list, tick)
+	map.cover_changed.connect(_on_cover_changed)
 	map_switches += 1
 	_pull()

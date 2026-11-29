@@ -18,6 +18,8 @@ var tool_cursors:=true
 var grouped := true
 var paint_details := false
 var terrain_height_shading := false
+const SURFACES := ["effective", "ground", "cover"]
+var top_surface := "effective"
 var left_panel := "normal"
 var right_panel := "normal"
 var _picker: OptionButton
@@ -49,6 +51,7 @@ func _ready() -> void:
 			if prefs.get("thumb_size",64) in THUMB_SIZES: thumb_size=int(prefs.get("thumb_size",64))
 			if prefs.get("grouped") is bool: grouped = prefs.grouped
 			if prefs.get("paint_details") is bool: paint_details = prefs.paint_details
+			if prefs.get("top_surface") in SURFACES: top_surface = prefs.top_surface
 			if prefs.get("terrain_height_shading") is bool: terrain_height_shading = prefs.terrain_height_shading
 			if prefs.get("left_panel") in ["normal","slim","hidden"]: left_panel = prefs.left_panel
 			if prefs.get("right_panel") in ["normal","slim","hidden"]: right_panel = prefs.right_panel
@@ -69,6 +72,17 @@ func _ready() -> void:
 	var cursors:=CheckBox.new();cursors.text="マウスの形を道具ごとに変える";cursors.button_pressed=tool_cursors
 	layout.add_child(cursors);cursors.toggled.connect(func(on):tool_cursors=on;_save())
 	remove_child(row);add_child(layout);layout.add_child(row)
+	var surface_row := HBoxContainer.new()
+	layout.add_child(surface_row)
+	var surface_label := Label.new()
+	surface_label.text = "真上に表示する地形"
+	surface_row.add_child(surface_label)
+	var surface_pick := OptionButton.new()
+	surface_pick.name = "TopTerrainSurface"
+	for caption in ["ゲームで使う地形", "地面だけ", "覆いだけ"]: surface_pick.add_item(caption)
+	surface_pick.select(SURFACES.find(top_surface))
+	surface_pick.item_selected.connect(func(i): top_surface = SURFACES[i]; _save())
+	surface_row.add_child(surface_pick)
 	var enabled:=CheckButton.new()
 	enabled.text="自動保存"
 	enabled.button_pressed=autosave_enabled
@@ -115,4 +129,4 @@ func set_panel_state(side: String, value: String) -> void:
 func _save() -> void:
 	var file := FileAccess.open(storage_path, FileAccess.WRITE)
 	if file:
-		file.store_string(JSON.stringify({"precision":precision_settings,"tool_cursors":tool_cursors,"autosave_enabled":autosave_enabled,"autosave_minutes":autosave_minutes,"autosave_keep":autosave_keep,"history_mb":history_mb,"thumb_size":thumb_size,"grouped": grouped, "paint_details": paint_details, "terrain_height_shading": terrain_height_shading, "left_panel": left_panel, "right_panel_v2":true,"right_panel": right_panel}))
+		file.store_string(JSON.stringify({"precision":precision_settings,"tool_cursors":tool_cursors,"autosave_enabled":autosave_enabled,"autosave_minutes":autosave_minutes,"autosave_keep":autosave_keep,"history_mb":history_mb,"thumb_size":thumb_size,"grouped": grouped, "paint_details": paint_details, "top_surface": top_surface, "terrain_height_shading": terrain_height_shading, "left_panel": left_panel, "right_panel_v2":true,"right_panel": right_panel}))

@@ -166,6 +166,8 @@ public:
 	// ---- 準備 ----
 	void set_map(int w, int h, const std::vector<int> &heights, const std::vector<uint8_t> &walk,
 			const std::vector<int> &move_cost, const std::vector<uint32_t> &terrain_effects);
+	// 地面と覆いを記録して、移動・印・効果に共通に使う地形番号を返す。cells が空なら地図全体。
+	std::vector<int> set_terrain_layers(const std::vector<int> &ground, const std::vector<int> &cover, const std::vector<int> &cells);
 	void add_zone(const Zone &z) { zones.push_back(z); }
 	void add_hazard(const Hazard &hz) { hazards.push_back(hz); }
 	void set_rules(const Rules &r) { rules = r; }
@@ -234,6 +236,11 @@ private:
 	int W = 0, H = 0;
 	std::vector<uint8_t> borders;
 	std::vector<int> step_limit, drop_limit;
+	struct TerrainCell {
+		int ground = -1, cover = -1;
+		int effective() const { return cover >= 0 ? cover : ground; }
+	};
+	std::vector<TerrainCell> terrain_cells;
 	std::vector<int> hts, move_cost;
 	std::vector<uint8_t> walk;
 	std::vector<uint32_t> terrain_fx;

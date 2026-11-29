@@ -182,7 +182,6 @@ func sync() -> void:
 		_batch.custom_aabb = shared.multimesh.custom_aabb
 		_material.set_shader_parameter("height_shift",shared.tile_shift)
 		_material.set_shader_parameter("height_columns",shared.tile_cols)
-		_material.set_shader_parameter("terrain",shared.terrain_texture)
 		_material.set_shader_parameter("dimensions",Vector2i(editor.map.width,editor.map.height))
 		_material.set_shader_parameter("iso",projection == "iso")
 		_material.set_shader_parameter("tile_half",Vector2(editor.tileset.tile_w,editor.tileset.tile_h)*0.5)
@@ -192,6 +191,8 @@ func sync() -> void:
 		var ext := float((editor.map.width+editor.map.height+512)*editor.tileset.tile_w)
 		_batch.custom_aabb = AABB(Vector3(-ext,-ext,-1),Vector3(2*ext,2*ext,2))
 		_runs.custom_aabb=_batch.custom_aabb
+	if projection == "iso": shared.art.bind(_material)
+	_material.set_shader_parameter("terrain", shared.surface_texture(editor._height_ui.settings.top_surface if projection == "top" else "effective"))
 	_world_center = _world(map_center,_height(map_center))
 	_ground.scale = Vector2.ONE*zoom_value
 	_ground.position = size*0.5-_world_center*zoom_value

@@ -97,8 +97,9 @@ func _prepare_flood(tr: Dictionary, start: int) -> Dictionary:
 
 
 func _is_liquid(i: int) -> bool:
-	var td: Dictionary = map.terrain_defs.get(map.terrain[i], {})
-	return String(map.terrain[i]) in ["water", "shallow", "magma", "poison"] or bool(td.get("liquid", false))
+	var id: String = map.effective_terrain_at(Vector2i(i % map.width, i / map.width))
+	var td: Dictionary = map.terrain_defs.get(id, {})
+	return id in ["water", "shallow", "magma", "poison"] or bool(td.get("liquid", false))
 
 
 func _step_flood(f: Dictionary, tick: int, out: Dictionary) -> void:
@@ -192,21 +193,11 @@ func step(tick: int) -> void:
 	var keys: Array = out.keys()
 	keys.sort()   # 番号の順に入れる（辞書の並び順に頼らない）
 	var cells := PackedInt32Array()
-	var hs := PackedInt32Array()
-	var walk := PackedByteArray()
-	var cost := PackedInt32Array()
-	var fx := PackedInt32Array()
 	for i in keys:
 		var v: Array = out[i]
 		map.heights[i] = int(v[0])
 		if String(v[1]) != "":
 			map.terrain[i] = String(v[1])
-		var props: Array = sim.cell_props(i)
 		cells.append(i)
-		hs.append(map.surface_at(i))   # 計算には「歩ける面」（地面＋物）を渡す
-		walk.append(props[0])
-		cost.append(props[1])
-		fx.append(props[2])
 		changed.append(Vector2i(i % map.width, i / map.width))
-	sim.native.set_cells(cells, hs, walk, cost, fx)
 	sim.update_cell_kinds(cells)

@@ -29,6 +29,9 @@ var waterfalls: Array = []           # {"pts": PackedVector2Array（画面）, "
 var decos: Array = []
 var ring := 6
 
+var _standard_cliff := 0
+var _side_textures := {}
+var _lip_textures := {}
 var _edge_painter
 var _map
 var _ts: TilesetRes
@@ -60,7 +63,7 @@ func setup(p_map, p_ts: TilesetRes, _climb: int) -> void:
 	var layers := PackedInt32Array()
 	layers.resize(n)
 	for i in n:
-		layers[i] = _ts.layer_of(_map.terrain[i])
+		layers[i] = _ts.layer_of(_map.cover.get(i, _map.terrain[i]))
 	var liquid := PackedByteArray()
 	var tiles: Array = []
 	for l in _ts.layer_tiles.size():
@@ -90,12 +93,54 @@ func setup(p_map, p_ts: TilesetRes, _climb: int) -> void:
 	for l in _ts.layer_tiles.size():
 		_textures[int(base["liquid"]) + l] = ImageTexture.create_from_image(_ts.layer_tiles[l][15])
 	_textures[int(base["cliff"])] = cliff_tex
+	# 崖と縁の素材は地形ごとに指定し、同じ絵を複数の地形で共用する。
+	_side_textures.clear()
+	_lip_textures.clear()
+	var artwork := {}
+	for id: String in _map.terrain_defs:
+		var definition: Dictionary = _map.terrain_defs[id]
+		var side_id: String = definition.get("cliff_tile", "")
+		var lip_id: String = definition.get("lip_tile", "")
+		if lip_id.is_empty(): lip_id = _ts.layer_ids[_ts.layer_of(id)]
+		if _ts.layer_ids.has(side_id):
+			_side_textures[id] = _face_texture(side_id, false, artwork)
+		if definition.get("lip_enabled", false) and _ts.layer_ids.has(lip_id):
+			_lip_textures[id] = _face_texture(lip_id, true, artwork)
+	_standard_cliff = int(base["cliff"])
+	if not _map.side.is_empty() or not _map.cover.is_empty() or not _side_textures.is_empty() or not _lip_textures.is_empty():
+		var styled := PackedInt32Array()
+		for i in n:
+			if _map.side.has(i) or _map.cover.has(i) or _side_textures.has(_map.terrain[i]) or _lip_textures.has(_map.cover.get(i, _map.terrain[i])):
+				styled.append(i)
+		_set_faces(styled)
 	var rids: Array = []
 	for t in _textures:
 		rids.append(t.get_rid() if t != null else RID())
 	native.set_textures(rids)
 	native.take_dirty_chunks()
 	_scatter_decos(Rect2i(0, 0, _map.width, _map.height))
+
+
+func _face_texture(id: String, lip: bool, artwork: Dictionary) -> int:
+	var key := [id, lip]
+	if not artwork.has(key):
+		var tile: Image = _ts.layer_tiles[_ts.layer_ids.find(id)][15]
+		var pattern := TilesetRes.face_pattern(tile, lip)
+		artwork[key] = _textures.size()
+		_textures.append(ImageTexture.create_from_image(pattern))
+	return artwork[key]
+
+
+func _set_faces(indices: PackedInt32Array) -> void:
+	if indices.is_empty(): return
+	var sides := PackedInt32Array()
+	var lips := PackedInt32Array()
+	for i in indices:
+		var lip: int = _lip_textures.get(_map.cover.get(i, _map.terrain[i]), 0)
+		var fallback := _standard_cliff if _map.side.has(i) or _map.cover.has(i) or lip != 0 else 0
+		sides.append(_side_textures.get(_map.side.get(i, _map.terrain[i]), fallback))
+		lips.append(lip)
+	native.set_faces(indices, sides, lips)
 
 
 func _chunk_image(kind: int, k: int) -> Image:
@@ -119,8 +164,9 @@ func update_cells(cells: Array) -> Rect2i:
 		var i: int = _map.idx(c)
 		idx.append(i)
 		hs.append(_map.heights[i])
-		ls.append(_ts.layer_of(_map.terrain[i]))
+		ls.append(_ts.layer_of(_map.effective_terrain_at(c)))
 		es.append(_render_flags(i))
+	_set_faces(idx)
 	var r2: Rect2i = native.update_cells(idx, hs, ls, es)
 	for k in native.take_dirty_chunks():
 		for kind in 3:
@@ -198,7 +244,7 @@ func _scatter_decos(r: Rect2i) -> void:
 			var c := Vector2i(x, y)
 			if _map.blocked[_map.idx(c)] == 1 or _object_cells.has(c):
 				continue
-			var tid: String = _map.terrain[_map.idx(c)]
+			var tid: String = _map.effective_terrain_at(c)
 			var list: Array = _ts.scatter.get(tid, [])
 			if list.is_empty():
 				continue

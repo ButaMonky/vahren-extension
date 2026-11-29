@@ -89,22 +89,12 @@ func step() -> void:
 	# 壊れた物の性質（通れる・瓦礫の高さ）を地図に入れて、計算にも知らせる
 	sim.map.rebuild_objects()
 	var cells := PackedInt32Array()
-	var hs := PackedInt32Array()
-	var walk := PackedByteArray()
-	var cost := PackedInt32Array()
-	var fx := PackedInt32Array()
 	var seen := {}
 	for c in broken_cells:
 		if not sim.map.in_bounds(c) or seen.has(c):
 			continue
 		seen[c] = true
 		var i: int = sim.map.idx(c)
-		var pr: Array = sim.cell_props(i)
 		cells.append(i)
-		hs.append(sim.map.surface_at(i))
-		walk.append(pr[0])
-		cost.append(pr[1])
-		fx.append(pr[2])
-	sim.native.set_cells(cells, hs, walk, cost, fx)
 	sim.update_cell_kinds(cells)
 	sim.object_cells_changed.append_array(broken_cells)

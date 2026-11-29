@@ -26,7 +26,10 @@ static func set_ranges(d: Dictionary,cells: PackedByteArray) -> void:
 	var ranges:=encode(cells)
 	if ranges.is_empty(): d.erase("void")
 	else: d["void"]=ranges
-	d.version=2 if d.has("sea") or d.has("void") or d.has("edges") or d.has("slope_threshold") else 1
+	set_version(d)
+
+static func set_version(d: Dictionary) -> void:
+	d.version=2 if d.has("cover") or d.has("side") or d.has("sea") or d.has("void") or d.has("edges") or d.has("slope_threshold") else 1
 
 static func ground_bounds(m) -> Rect2i:
 	var size:=Vector2i(m.width,m.height)

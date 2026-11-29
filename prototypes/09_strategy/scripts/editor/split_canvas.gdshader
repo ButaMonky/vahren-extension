@@ -41,6 +41,7 @@ float height_at(ivec2 p) {
 
 // 真上は地図全体を一枚の四角で描き、一マスずつの頂点処理を省く。
 #include "overlay_surface.gdshaderinc"
+#include "surface_art.gdshaderinc"
 
 vec3 surface_color(ivec2 cell, float h) {
 	if (display_mode == 5) return texelFetch(terrain, cell, 0).rgb;
@@ -70,11 +71,14 @@ void vertex() {
 	tile_cell = cell;
 	face_light = 1.0;
 	map_point = corner;
+	surface_face = int(UV.x);
+	surface_drop = 0.0;
 	if (iso) {
 		// UV.x は面（0 天面、1 右、2 手前）、UV.y は崖の下端。
 		if (UV.x > .5) {
 			ivec2 adjacent = cell + (UV.x < 1.5 ? ivec2(1,0) : ivec2(0,1));
 			float base = any(greaterThanEqual(adjacent, dimensions)) ? 0.0 : surface_height(adjacent);
+			surface_drop = (h - min(base, h)) * UV.y * step_px;
 			h = mix(h, min(base, h), UV.y);
 			face_light = UV.x < 1.5 ? .72 : .60;
 		}
@@ -94,6 +98,7 @@ void fragment() {
 	ivec2 cell = clamp(ivec2(floor(map_point)),ivec2(0),dimensions-1);
 	ivec2 source = iso && face_light < 1.0 ? tile_cell : cell;
 	vec3 color = surface_color(source, height_at(source)) * face_light;
+	if(iso) color = painted_surface(color, source, map_point, face_light);
 	if(face_light==1.) color=marked_surface(color,source,map_point);
 	vec2 cell_uv = fract(map_point);
 	vec2 line_width = clamp(fwidth(map_point),vec2(.002),vec2(.2));

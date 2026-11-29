@@ -2,6 +2,8 @@
 # 位置はすべて「マス単位」（1マス＝1.0）。高さは整数（試作04では 0〜255、1単位＝画面で2px）。
 extends RefCounted
 
+signal cover_changed(cell: Vector2i)
+
 var width := 0
 var height := 0
 var name := ""
@@ -9,6 +11,9 @@ var world := ""                      # どの世界の素材を主に使うか�
 var weather := ""                    # 既定の天気（data/strategy/rules.json の weathers の id。空なら天気なし）
 var bgm := ""                        # 戦闘の曲の合図（data/audio の cues の名前。空なら自動で選ぶ）
 var terrain: Array[String] = []      # マスごとの地形ID
+const Surface := preload("map_surface.gd")
+var cover := {}                      # マス番号 → 地面にかぶせる地形
+var side := {}                       # マス番号 → 崖の縦の面に描く地形
 var heights := PackedInt32Array()    # マスごとの高さ（0〜255）
 const Footprint := preload("res://scripts/map_footprint.gd")
 var void_cells := PackedByteArray()
@@ -67,6 +72,12 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 	width = int(m["size"][0])
 	height = int(m["size"][1])
 	var n := width * height
+	cover = Surface.decode(m.get("cover", []), n)
+	side = Surface.decode(m.get("side", []), n)
+	for i in cover.keys():
+		if not terrain_defs.get(cover[i], {}).get("can_cover", false): cover.erase(i)
+	for i in side.keys():
+		if not terrain_defs.has(side[i]): side.erase(i)
 	sea=clampi(int(m.get("sea",64)),0,255)
 	visual_threshold=clampi(int(m.get("slope_threshold",6)),0,255)
 	borders.read(m.get("edges",{}),Vector2i(width,height))
@@ -291,8 +302,30 @@ func refresh_terrain_overrides() -> void:
 	terrain_defs = EffectData.apply_overrides(base_terrain_defs, terrain_overrides)
 
 
+func effective_terrain_at(c: Vector2i) -> String:
+	var i := idx(c)
+	return cover.get(i, terrain[i])
+
+
+func side_terrain_at(c: Vector2i) -> String:
+	var i := idx(c)
+	return side.get(i, terrain[i])
+
+
+func set_cover_at(c: Vector2i, id: String) -> bool:
+	if not in_bounds(c): return false
+	if not id.is_empty() and not terrain_defs.get(id, {}).get("can_cover", false): return false
+	var i := idx(c)
+	if cover.get(i, "") == id: return false
+	if id.is_empty(): cover.erase(i)
+	else: cover[i] = id
+	_edges.clear()
+	cover_changed.emit(c)
+	return true
+
+
 func terrain_def(c: Vector2i) -> Dictionary:
-	return terrain_defs[terrain[idx(c)]]
+	return terrain_defs[effective_terrain_at(c)]
 
 
 # マス a から隣のマス b へ進めるか。
@@ -637,6 +670,8 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 	var overrides:=borders.export_at(width,Vector2i(width,height))
 	if not overrides.is_empty(): result.edges=overrides
 	if visual_threshold!=6: result.slope_threshold=visual_threshold
+	if not cover.is_empty(): result.cover = Surface.encode(cover)
+	if not side.is_empty(): result.side = Surface.encode(side)
 	if save_holes:
 		Footprint.set_ranges(result,void_cells)
 	if not terrain_overrides.is_empty():
@@ -646,7 +681,7 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 
 # 地図ファイルの文字（行ごとに1行で、人が読みやすい形）
 static func dict_to_text(m: Dictionary) -> String:
-	var keys := ["format", "version", "sea", "void", "edges", "slope_threshold", "name", "world", "weather", "bgm", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts"]
+	var keys := ["format", "version", "sea", "void", "edges", "cover", "side", "slope_threshold", "name", "world", "weather", "bgm", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts"]
 	var parts: Array[String] = []
 	for k in keys:
 		if not m.has(k):

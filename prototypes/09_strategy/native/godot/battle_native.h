@@ -31,6 +31,8 @@ public:
 	// 準備
 	void set_map(int w, int h, const PackedInt32Array &heights, const PackedByteArray &walk,
 			const PackedInt32Array &move_cost, const PackedInt32Array &terrain_effects);
+	// 地面・覆いの番号をまとめて渡し、戦闘が採用した地形を受け取る。
+	PackedInt32Array set_terrain_layers(const PackedInt32Array &ground, const PackedInt32Array &cover, const PackedInt32Array &cells);
 	void add_zone_circle(float cx, float cy, float r, int effect_bit);
 	void add_zone_rect(int x0, int y0, int x1, int y1, int effect_bit);
 	// 時間つきの当たり判定。h = {"shape":"circle"/"rect", "center","radius" / "rect"(Rect2i: 両端を含む),

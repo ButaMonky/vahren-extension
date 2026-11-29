@@ -24,7 +24,7 @@ static func map_snapshot(source) -> RefCounted:
 	var map:=Map.new()
 	for key in ["name","world","weather","bgm","width","height","sea","visual_threshold","heights","edge","void_cells"]:
 		map.set(key,source.get(key))
-	for key in ["terrain","objects","points","areas","zones","deploy","gimmicks","terrain_overrides","gimmick_scripts"]:
+	for key in ["terrain","cover","side","objects","points","areas","zones","deploy","gimmicks","terrain_overrides","gimmick_scripts"]:
 		map.set(key,source.get(key).duplicate(true))
 	map.borders.horizontal=source.borders.horizontal.duplicate()
 	map.borders.vertical=source.borders.vertical.duplicate()
@@ -36,8 +36,10 @@ static func stack_snapshot(stack,map=null) -> RefCounted:
 	for row in stack.layers:
 		var l:Dictionary=row.duplicate()
 		l.terrain=row.terrain.duplicate() if row.has_terrain else []
+		for key in Layers.Surfaces.KEYS: l[key]=row[key].duplicate()
 		copy.layers.append(l)
 	if map!=null and copy.layers.size()==1:
 		copy.layers[0].heights=PackedFloat32Array(Array(map.heights))
 		copy.layers[0].terrain=map.terrain
+		for key in Layers.Surfaces.KEYS: copy.layers[0][key]=map.get(key).duplicate()
 	return copy

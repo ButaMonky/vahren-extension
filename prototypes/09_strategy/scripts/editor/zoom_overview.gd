@@ -4,11 +4,16 @@ extends MultiMeshInstance2D
 const DETAIL_ZOOM := 0.5
 const TopView := preload("top_view.gd")
 var source
+var art := preload("surface_art.gd").new()
 var terrain_image: Image
 # 斜めの縮小表示で平らな部分をまとめる高さ。空白は地面のない高さ 0 とする。
 var height_bytes := PackedByteArray()
 var height_image: Image
 var terrain_texture: ImageTexture
+var _top_image: Image
+var _top_texture: ImageTexture
+var _top_surface := "effective"
+var _top_dirty := false
 var height_texture: Texture2DArray
 var tile_size:=32
 var tile_cols:=1
@@ -37,6 +42,11 @@ func _build(ed, shift := Vector2i.ZERO, added: Dictionary = {}) -> void:
 	var old_colors := terrain_image
 	var old_height := height_image
 	source = ed.map
+	art = preload("surface_art.gd").new()
+	art.setup(source, ed.tileset)
+	_top_image = null
+	_top_texture = null
+	_top_surface = "effective"
 	aux_image=null
 	peak_update=-1
 	palette.clear()
@@ -108,10 +118,35 @@ func _build(ed, shift := Vector2i.ZERO, added: Dictionary = {}) -> void:
 	material.set_shader_parameter("origin",ed.view.off)
 
 func _write_terrain(c: Vector2i) -> void:
+	art.write(c)
 	var i: int = c.y*source.width+c.x
 	var hole: bool = source.is_void(c)
-	terrain_image.set_pixelv(c,Color.TRANSPARENT if hole else palette.get(source.terrain[i],Color.GRAY))
+	terrain_image.set_pixelv(c,Color.TRANSPARENT if hole else palette.get(source.cover.get(i, source.terrain[i]), Color.GRAY))
+	if _top_image != null:
+		_write_top(c)
+		_top_dirty = true
 	height_bytes[i] = 0 if hole else source.heights[i]
+
+func _write_top(c: Vector2i) -> void:
+	var i: int = source.idx(c)
+	var id: String = source.terrain[i] if _top_surface == "ground" else source.cover.get(i, "")
+	_top_image.set_pixelv(c, Color.TRANSPARENT if source.is_void(c) else palette.get(id, TopView.NO_COVER))
+
+
+# 真上の色だけ切り替える。斜め画面と戦闘は常に覆いを含む地形を使う。
+func surface_texture(surface: String) -> ImageTexture:
+	if surface == "effective": return terrain_texture
+	if _top_surface != surface or _top_image == null:
+		_top_surface = surface
+		_top_image = Image.create_empty(source.width, source.height, false, Image.FORMAT_RGBA8)
+		for y in source.height:
+			for x in source.width: _write_top(Vector2i(x, y))
+		_top_texture = ImageTexture.create_from_image(_top_image)
+		_top_dirty = false
+	elif _top_dirty:
+		_top_texture.update(_top_image)
+		_top_dirty = false
+	return _top_texture
 
 # 等倍へ戻ると従来の詳しい地形描画を再開する。
 func sync(ed) -> void:
@@ -125,7 +160,9 @@ func sync(ed) -> void:
 		var rebuilt: bool = source != ed.map
 		if rebuilt: _build(ed)
 		var iso: bool = ed.view_mode == "iso"
+		if iso: art.bind(material)
 		var mode := TopView.display_for(ed, not iso)
+		material.set_shader_parameter("terrain", surface_texture("effective" if iso else ed._height_ui.settings.top_surface))
 		if rebuilt or not visible or iso != _iso or mode != _mode:
 			if iso and multimesh.instance_count != source.width*source.height:
 				multimesh.instance_count = source.width*source.height
@@ -166,6 +203,8 @@ func update_cells(cells: Array[Vector2i], terrain_changed: bool) -> void:
 		var i := cell.y*width+cell.x
 		height_bytes[i] = 0 if source.is_void(cell) else heights[i]
 		height_image.set_pixelv(cell,Color8(heights[i],0,0))
+	if not terrain_changed and art.cells != null:
+		for cell in cells: art.write(cell)
 	if terrain_changed:
 		for cell in cells: _write_terrain(cell)
 		terrain_texture.update(terrain_image)
