@@ -2,7 +2,6 @@
 extends "res://tests/editor_selection_tools.gd"
 
 const BOX := Rect2i(8,6,13,11)
-const FUTURE := ["選択範囲のフロート化", "パスを選択範囲に", "選択範囲エディター", "選択範囲を歪める", "クイックマスク", "チャンネルに保存", "選択範囲をパスに"]
 
 func _initialize() -> void:
 	await settle()
@@ -17,7 +16,7 @@ func _initialize() -> void:
 	await fresh_map()
 	await basic_items()
 	await morphology_items()
-	await deferred_items()
+	await additional_items()
 	ed.queue_free()
 	await settle()
 	root.warp_mouse(cursor)
@@ -208,14 +207,63 @@ func morphology_items() -> void:
 	check("角を丸めると四隅が外れ、四辺の中央と内部は残る",good)
 	await reversible("角を丸める",initial)
 
-func deferred_items() -> void:
-	start_case(box_mask())
+# 選択の表示・保存・変換をメニューから実行し、地図の中身は保持されることを確かめる。
+func additional_items() -> void:
+	var source := box_mask()
+	start_case(source)
 	var original := state()
 	var map_state: Dictionary = ed.map.to_dict().duplicate(true)
-	var count := ed.history.undo_count()
-	for label: String in FUTURE:
-		ed._notice = ""
-		await choose("選択",label)
-		check(label+"が未実装であると画面に出す",ed._notice.contains("まだ") and ed._notice.contains(label))
-		check(label+"は選択・地図・履歴に影響しない",state() == original and ed.map.to_dict() == map_state and ed.history.undo_count() == count)
+	var count: int = ed.history.undo_count()
+	for enabled in [true, false]:
+		await choose("選択","クイックマスク")
+		check("クイックマスクを切り替えても選択と履歴を保つ",ed.selection_extras.quick() == enabled and state() == original and ed.history.undo_count() == count)
+
+	var doc = ed.docs[ed.doc_i]
+	var channels: int = doc.channels.size()
+	await choose("選択","チャンネルに保存")
+	check("チャンネルに全マスの濃さを保存して選択を保つ", doc.channels.size() == channels+1 and Marshalls.base64_to_raw(doc.channels.back().weights).to_float32_array() == source.values and state() == original)
+
+	var paths: int = doc.paths.size()
+	await choose("選択","選択範囲をパスに")
+	var lines: Array = ed.path_tool.active().get("lines",[])
+	check("矩形から閉じたパスを作り、選択を保つ", doc.paths.size() == paths+1 and lines.size() == 1 and lines[0].closed and lines[0].nodes.size() >= 4 and state() == original)
+	var saved_paths: Array = doc.paths.duplicate(true)
+	var initial := start_case(new_mask())
+	await choose("選択","パスを選択範囲に")
+	check("パスを保って元の矩形を全マス復元",ed.selection_mask.values == source.values and doc.paths == saved_paths)
+	await reversible("パスを選択範囲に",initial)
+
+	await choose("選択","選択範囲エディター")
+	var win := dialog("選択範囲エディター")
+	if win:
+		var invert := buttons(win,"反転")
+		check("選択範囲エディターに反転ボタンがある", invert.size() == 1)
+		if invert.size() == 1:
+			await tap(Vector2(win.position) + invert[0].get_global_rect().get_center())
+			var expected := source.values.duplicate()
+			for i in expected.size(): expected[i] = 1.0 - expected[i]
+			check("エディターで矩形の内外を反転",ed.selection_mask.values == expected)
+		await close_dialog(win)
+
+	initial = start_case(source)
+	await choose("選択","選択範囲を歪める")
+	win = dialog("選択範囲を歪める")
+	if win:
+		var fields := win.find_children("*","SpinBox",true,false)
+		check("歪める量・細かさ・種を指定できる", fields.size() == 3)
+		if fields.size() == 3:
+			fields[0].value = 8
+			var preview: PackedFloat32Array = ed.selection_mask.values.duplicate()
+			check("歪みの下見は選択だけを変更", preview != source.values and ed.history.undo_count() == initial.count)
+			await tap(Vector2(win.position) + win.get_ok_button().get_global_rect().get_center())
+			check("歪みを確定すると下見の範囲になる", ed.selection_mask.values == preview)
+			await reversible("選択範囲を歪める",initial)
+		else: await close_dialog(win)
+
+	initial = start_case(source)
+	var layers: int = ed.layer_stack.layers.size()
+	await choose("選択","選択範囲のフロート化")
+	var layer: Dictionary = ed.selection_extras.floating
+	check("矩形だけを同じ位置に浮かせて移動道具を選ぶ", ed.layer_stack.layers.size() == layers+1 and layer.get("name") == "浮動選択" and layer.get("offset") == BOX.position and layer.get("size") == BOX.size and ed._height_ui.selected_id == "move")
+	check("浮動選択は選択範囲を保ち、全操作で地図の高さと地形を保持", state() == initial.state and ed.map.to_dict() == map_state)
 

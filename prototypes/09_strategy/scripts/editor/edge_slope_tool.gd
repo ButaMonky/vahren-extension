@@ -63,6 +63,7 @@ func record(ed,k: Vector3i,straight: bool) -> void:
 	if straight:
 		changed.clear()
 		last=first
+		changed[first]=value
 		k=Vector3i(first.x,k.y,0) if first.z==0 else Vector3i(k.x,first.y,1)
 	var length:=maxi(1,maxi(absi(k.x-last.x),absi(k.y-last.y)))
 	for step in range(1,length+1):

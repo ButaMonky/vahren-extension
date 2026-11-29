@@ -49,27 +49,16 @@ func _initialize() -> void:
 	quit(0 if ng == 0 else 1)
 
 
-# 数値欄をクリックして数字を入れる。上下が逆転する入力は、順序が保たれるか別に確かめる。
-func enter_bound(id: String, value: int) -> void:
-	var spin: SpinBox = section.find_child(id, true, false)
-	await click(spin.get_line_edit().get_global_rect().get_center())
-	await key(KEY_A, false, true)
-	for digit in str(value):
-		var code: int = digit.unicode_at(0)
-		await key(code as Key, false, false, code)
-	await key(KEY_ENTER)
-
-
 # 目盛りの位置が2・6・10の格子に並び、倍率を変えると3種類すべてが現れることを確かめる。
 func test_limits_and_grid() -> void:
 	check("高さ37の山があっても初期の縦軸は0～64", section.value_range(), Vector2i(0, 64))
 	await type_number("ScaleUpper", 53)
 	await type_number("ScaleLower", 11)
 	check("上下を手入力すると11～53", section.value_range(), Vector2i(11, 53))
-	await enter_bound("ScaleLower", 99)
+	await enter_number("ScaleLower", 99)
 	var bounds: Vector2i = section.value_range()
 	check("下に上限より高い値を入れても正の範囲", bounds.x >= 0 and bounds.x < bounds.y and bounds.y <= 255, true)
-	await enter_bound("ScaleUpper", 0)
+	await enter_number("ScaleUpper", 0)
 	bounds = section.value_range()
 	check("上に0を入れても正の範囲", bounds.x >= 0 and bounds.x < bounds.y and bounds.y <= 255, true)
 	await click(button_with("自動").get_global_rect().get_center())

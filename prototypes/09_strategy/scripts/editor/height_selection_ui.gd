@@ -463,16 +463,17 @@ func _external_change(ed) -> void:
 
 
 # マップが拡大・縮小されても、各取っ手は同じピクセル幅で描く。
-func draw_handles(node: Node2D, ed) -> void:
+func draw_handles(node: Node2D, ed, surface = null) -> void:
 	if not _enabled(ed) or not ed.selection_tool().selection_visible: return
 	_external_change(ed)
+	if surface == null: surface = ed
 	if ed._height_ui.selected_id == "free":
-		freehand.draw(node,ed)
+		freehand.draw(node,surface)
 		return
 	if ed._height_ui.selected_id not in ["rect","ellipse"] or not rect.has_area(): return
-	var width: float = 7.0 / ed.camera.zoom.x
+	var width: float = 7.0 / surface.camera.zoom.x
 	var side := Vector2.ONE * width
-	for p in handle_positions(ed):
+	for p in handle_positions(surface):
 		var box := Rect2(p-side*0.5,side)
 		node.draw_rect(box, Color.WHITE)
-		node.draw_rect(box, Color.BLACK, false, 1.0 / ed.camera.zoom.x)
+		node.draw_rect(box, Color.BLACK, false, 1.0 / surface.camera.zoom.x)

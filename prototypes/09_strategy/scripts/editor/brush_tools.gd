@@ -84,7 +84,10 @@ func draw(ed,node:Node2D,canvas=null) -> Array[PackedVector2Array]:
 	var opt:Dictionary=ed._height_ui.paint_options()
 	var center:=Vector2(ed._hover)+Vector2.ONE*(1. if ed.brush_diameter%2==0 else .5)
 	if opt.tool in ["brush","airbrush","ink","eraser"] and not ed._height_ui.selected_id in HARD:
-		center=ed.paint_input.stroke.center(ed,ed._hover,ed.get_viewport().get_mouse_position())
+		# 実際の一筆と同じ小数の入力座標を使い、画面の整数画素への丸めを挟まない。
+		var pointer: Vector2 = ed.tool_cursor.pos
+		if not ed.get_viewport_rect().has_point(pointer): pointer = ed.get_viewport().get_mouse_position()
+		center=ed.paint_input.stroke.center(ed,ed._hover,pointer)
 	var axis:Vector2=ed.symmetry_center+Vector2.ONE*.5
 	var mirrors:=[Vector2.ONE]
 	if ed._height_ui.selected_id not in ["footprint","edge_slope"]:

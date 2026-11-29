@@ -794,6 +794,16 @@ func terrain_changed(cells: Array) -> void:
 		_pending_cells[c] = true
 
 
+# 右端と下端のマスも含む外接矩形を作る。
+func _cell_bounds(cells:Array) -> Rect2i:
+	var low:Vector2i=cells[0]
+	var high:=low
+	for c:Vector2i in cells:
+		low=low.min(c)
+		high=high.max(c)
+	return Rect2i(low,high-low+Vector2i.ONE)
+
+
 func _apply_terrain_changes() -> void:
 	if _pending_cells.is_empty():
 		return
@@ -801,22 +811,27 @@ func _apply_terrain_changes() -> void:
 	# 変わったマスを「つながったかたまり」ごとに分け、1フレームには1かたまりだけ描き直す。
 	# 離れた2か所（川と丘など）を1つの大きな四角で描き直さないように。残りは次のフレームに回す
 	var keys: Array = _pending_cells.keys()
-	keys.sort()
-	var cells: Array = [keys[0]]
-	_pending_cells.erase(keys[0])
-	var qi := 0
-	while qi < cells.size():
-		var c: Vector2i = cells[qi]
-		qi += 1
-		for dy in range(-2, 3):
-			for dx in range(-2, 3):
-				var n: Vector2i = c + Vector2i(dx, dy)
-				if _pending_cells.has(n):
-					_pending_cells.erase(n)
-					cells.append(n)
-	var b := Rect2i(cells[0], Vector2i.ONE)
-	for c in cells:
-		b = b.expand(c).expand(c + Vector2i.ONE)
+	var b:=_cell_bounds(keys)
+	var cells:Array
+	if b.get_area()==keys.size():
+		# 高さの下見は隙間のない矩形で届く。連結しているので各マスの近傍探索は不要。
+		cells=keys
+		_pending_cells.clear()
+	else:
+		keys.sort()
+		cells=[keys[0]]
+		_pending_cells.erase(keys[0])
+		var qi:=0
+		while qi<cells.size():
+			var c:Vector2i=cells[qi]
+			qi+=1
+			for dy in range(-2,3):
+				for dx in range(-2,3):
+					var n:=c+Vector2i(dx,dy)
+					if _pending_cells.has(n):
+						_pending_cells.erase(n)
+						cells.append(n)
+		b=_cell_bounds(cells)
 	var all := Rect2i(0, 0, sim.map.width, sim.map.height)
 	var before := renderer.screen_rect(b.grow(2).intersection(all), off)
 	var tq := Time.get_ticks_usec()

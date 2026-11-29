@@ -125,7 +125,8 @@ func shapes_and_modifiers() -> void:
 		for spec in [["置き換え","replace",false,false],["加算","add",false,true],["減算","subtract",true,false],["交差","intersect",true,true]]:
 			await make_rectangle(FIRST)
 			if not by_key: await press_option(spec[0])
-			await drag_region(SECOND.position,SECOND.end-Vector2i.ONE,by_key and spec[2],by_key and spec[3])
+			# 既存選択の内側は移動の操作になるので、外にある角から同じ矩形を引く。
+			await drag_region(SECOND.end-Vector2i.ONE,SECOND.position,by_key and spec[2],by_key and spec[3])
 			var good := matches_ranges(SECOND) if spec[1] == "replace" else matches_ranges(FIRST,SECOND,spec[1])
 			check(("開始前の修飾" if by_key else "左のボタン") + "の" + spec[0] + "を地図全体で比較",good)
 	await make_rectangle(FIRST)

@@ -19,6 +19,7 @@ var held:=-1
 var axis_handle:=4
 var last:=Vector2.ZERO
 var before: Array=[]
+var _geometry:Array[Dictionary]=[]
 
 func paths() -> Array:
 	return ed.docs[ed.doc_i].paths if ed.doc_i>=0 else []
@@ -51,11 +52,12 @@ func setup(editor,parent) -> void:
 
 func refresh() -> void:
 	if not ed: return
+	_geometry.clear()
 	rows.clear()
 	for path in paths():
 		var image:=Image.create_empty(24,24,false,Image.FORMAT_RGBA8)
 		for line in path.lines:
-			var pts:=Model.curve(line).get_baked_points()
+			var pts:PackedVector2Array=geometry(line).curve.get_baked_points()
 			for p in pts:
 				image.set_pixel(clampi(int(24*p.x/ed.map.width),0,23),clampi(int(24*p.y/ed.map.height),0,23),Color.WHITE)
 		rows.add_item(("● " if path.visible else "○ ")+path.name,ImageTexture.create_from_image(image))
@@ -257,14 +259,16 @@ func pointer(event: InputEvent) -> bool:
 					if end.x>=0 and end.x in [0,other.nodes.size()-1] and Edit.join(self,selected,line_index,held,pi,li,end.x):
 						finish(before);return true
 		held=hit.x;axis_handle=hit.y
-		segment_index=Edit.segment(line,p) if line.nodes.size()>1 and cursor.on_line(line,event.position,ed.screen_at_ground) else -1
+		var pane=ed.split_view.pane(ed.split_view.active) if ed.split_view.enabled else null
+		var near_line:bool=line.nodes.size()>1 and on_line(line,event.position,pane)
+		segment_index=Edit.segment(line,p) if near_line else -1
 		if held>=0:ed.precision.edit_side=axis_handle
 		last=p
 		if event.alt_pressed or tool_mode==2: drag="path"
 		elif event.ctrl_pressed and event.shift_pressed:edit_action("点を消す" if held>=0 else "線を消す")
 		elif event.ctrl_pressed and held==0 and line.nodes.size()>=3: line.closed=true; finish(before)
 		elif held>=0: drag="node" if axis_handle==0 else "handle"
-		elif event.ctrl_pressed or tool_mode==1 or cursor.on_line(line,event.position,ed.screen_at_ground): Model.split(line,p); finish(before)
+		elif event.ctrl_pressed or tool_mode==1 or near_line: Model.split(line,p); finish(before)
 		else:
 			if event.shift_pressed and not line.nodes.is_empty():
 				path.lines.append({"closed":false,"nodes":[],"pattern":next_pattern.duplicate(true)}); line_index=path.lines.size()-1; line=path.lines[line_index]
@@ -293,19 +297,82 @@ func pointer(event: InputEvent) -> bool:
 		return true
 	return false
 
+# 地図・断面・カーソルで焼き直した曲線を共有する。点や取っ手の直接編集も検出する。
+func geometry(line:Dictionary) -> Dictionary:
+	var entry:Dictionary={}
+	for saved in _geometry:
+		if is_same(saved.line,line):
+			entry=saved
+			break
+	if entry.is_empty():
+		entry={"line":line}
+		_geometry.append(entry)
+	var key:=[line.nodes,line.closed,line.get("pattern",{})]
+	if entry.get("key",[])!=key:
+		entry.key=key.duplicate(true)
+		entry.curve=Model.curve(line)
+		entry.projections={}
+		entry.erase("section_cells")
+	return entry
+
+# 同じ地面と視点なら、線を描く時と線の挿入位置を探す時に同じ画面座標を使う。
+func projected_line(line:Dictionary,pane) -> Dictionary:
+	var entry:=geometry(line)
+	var canvas=ed if pane==null else pane
+	var key:=[ed.map,ed.revision,canvas.view_mode]
+	if pane==null:
+		key.append_array([ed.overview.visible,ed.view.patch_count])
+		if ed.view.has_method("terrain_rect_changed"):key.append(ed.view.renderer.bounds)
+	else:
+		key.append_array([pane.size,pane._world_center,pane.zoom_value])
+	var projected:Dictionary=entry.projections.get(canvas,{})
+	if projected.get("key",[])==key:return projected
+	var points:=PackedVector2Array()
+	var blocks:Array[Rect2]=[]
+	var rect:=Rect2()
+	for p:Vector2 in entry.curve.get_baked_points():
+		var q:Vector2=canvas._g(p.x,p.y)
+		var i:=points.size()
+		if i==0:rect=Rect2(q,Vector2.ZERO)
+		else:
+			if (i-1)%32==0:rect=Rect2(points[i-1],Vector2.ZERO)
+			rect=rect.expand(q)
+			if i%32==0:blocks.append(rect)
+		points.append(q)
+	if points.size()>1 and (points.size()-1)%32!=0:blocks.append(rect)
+	projected={"key":key,"points":points,"blocks":blocks}
+	entry.projections[canvas]=projected
+	return projected
+
+# 32区間ごとの枠で遠い線を除く。曲線の挿入判定は画面上で6ピクセル。
+func on_line(line:Dictionary,screen:Vector2,pane) -> bool:
+	var geometry_on_screen:=projected_line(line,pane)
+	var points:PackedVector2Array=geometry_on_screen.points
+	var blocks:Array=geometry_on_screen.blocks
+	var at:Vector2=screen-pane.global_position if pane!=null else ed.get_canvas_transform().affine_inverse()*screen
+	var reach:float=6. if pane!=null else 6./ed.get_canvas_transform().get_scale().x
+	for k in blocks.size():
+		var rect:Rect2=blocks[k]
+		if not rect.grow(reach).intersects(Rect2(at,Vector2.ZERO),true):continue
+		for i in range(k*32+1,mini((k+1)*32+1,points.size())):
+			var a:=points[i-1]
+			var b:=points[i]
+			if a!=b and at.distance_squared_to(Geometry2D.get_closest_point_to_segment(at,a,b))<=reach*reach:return true
+	return false
+
 func draw(node: Node2D, projection=null) -> void:
 	var canvas=ed if projection==null else projection
 	if not ed: return
 	for path in paths():
 		if not path.visible: continue
 		for line in path.lines:
-			var pts:=PackedVector2Array()
-			for p in Model.curve(line).get_baked_points(): pts.append(canvas._g(p.x,p.y))
+			var pts:PackedVector2Array=projected_line(line,projection).points
 			if pts.size()>1: node.draw_polyline(pts,Color("#60d2e3"),1.5/canvas.camera.zoom.x,true)
 			if is_instance_valid(profile_window) and profile_window.visible and path==active() and line==current_line():
+				var curve:Curve2D=geometry(line).curve
 				for i in line.nodes.size():
 					var point:=Model.point(line.nodes[i])
-					var v:float=profile_window.longitudinal.curve.sample(Model.station(line,i))
+					var v:float=profile_window.longitudinal.curve.sample(Model.station(line,i,curve))
 					var height:=roundi(profile_window.level_at(point)+v*510-255 if profile_window.opts.get("relative",false) else v*255)
 					var pos:Vector2=canvas._g(point.x,point.y)+Vector2(4,-5)/canvas.camera.zoom.x
 					node.draw_string(ThemeDB.fallback_font,pos,str(clampi(height,0,255)),HORIZONTAL_ALIGNMENT_LEFT,-1,maxi(10,roundi(16/canvas.camera.zoom.x)),Color.GOLD)

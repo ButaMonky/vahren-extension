@@ -157,7 +157,6 @@ func _edit() -> void:
 	editing = true
 	strip.hide()
 	var field := formatted if formatted else get_line_edit()
-	if formatted: formatted.move_to_front()
 	field.mouse_filter = Control.MOUSE_FILTER_STOP
 	field.self_modulate.a = 1
 	field.grab_focus()
@@ -176,7 +175,6 @@ func _end_edit() -> void:
 	if formatted:
 		formatted.self_modulate.a=0
 		formatted.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		strip.move_to_front()
 	get_line_edit().mouse_filter = Control.MOUSE_FILTER_IGNORE
 	get_line_edit().self_modulate.a = 0
 	strip.show()

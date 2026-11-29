@@ -28,6 +28,58 @@ func find_button(node:Node,title:String) -> Button:
 		if b.text==title:return b
 	return null
 
+# 親窓の表示倍率を含め、編集面の四辺と地図の下端を実際の配置と照合する。
+func check_dock(dialog: ConfirmationDialog, kind: String) -> void:
+	var dock: Rect2 = ed._bottom_dock.get_global_rect()
+	var bounds := dock
+	if not dialog.is_embedded():
+		bounds = root.get_final_transform() * dock
+		bounds.position += Vector2(root.position)
+	var actual := Rect2(dialog.position, dialog.size)
+	check(kind+" 編集面の四辺が下部ドックに一致", dialog.borderless and actual.position.distance_to(bounds.position)<2 and actual.end.distance_to(bounds.end)<2)
+	check(kind+" 地図と縦断の領域が重ならない", ed._map_space.get_global_rect().end.y <= dock.position.y + 1)
+	check(kind+" 適用とキャンセルが表示範囲内", dialog.get_visible_rect().encloses(dialog.get_ok_button().get_global_rect()) and dialog.get_visible_rect().encloses(dialog.get_cancel_button().get_global_rect()))
+
+# 表示中のボタンを実際に押して、下見を確定・取り消す。
+func press_form_button(dialog: Window, button: Button) -> void:
+	var point := button.get_global_rect().get_center()
+	if dialog.is_embedded():
+		# 親窓でのヒット判定を通すと、埋め込み窓のボタンにマウスが入る。
+		await tap(Vector2(dialog.position) + dialog.get_final_transform() * point)
+		return
+	# 独立した窓のヒット判定では Windows 上のマウス位置も使う。
+	dialog.warp_mouse(point)
+	await settle()
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+		event.pressed = down
+		event.window_id = dialog.get_window_id()
+		event.position = point
+		event.global_position = point
+		dialog.push_input(event, true)
+	await settle()
+
+# Windows の独立した子窓でも親を縮小した後の実ピクセルと倍率が合う。
+func test_native_dock() -> void:
+	if not DisplayServer.has_feature(DisplayServer.FEATURE_SUBWINDOWS): return
+	var embedded := root.gui_embed_subwindows
+	root.gui_embed_subwindows = false
+	ed.path_tool.open_height_profile()
+	await settle()
+	var dialog = ed.path_tool.profile_window
+	check("独立した子窓で縦断を開く", is_instance_valid(dialog) and not dialog.is_embedded())
+	if is_instance_valid(dialog):
+		root.size = Vector2i(1366,768)
+		await settle()
+		check_dock(dialog, "独立した子窓・縮小")
+		await press_form_button(dialog, dialog.get_cancel_button())
+		check("独立した子窓のキャンセルで下見が閉じる", not is_instance_valid(dialog))
+	root.gui_embed_subwindows = embedded
+	root.size = Vector2i(1920,1080)
+	await settle()
+
 # 空の地図から実際に曲線を引き、同じアイコンで既存の縦断曲線も開く。
 func test_height_icon() -> void:
 	var icon := ed._height_ui.grid.get_node_or_null("Group_path_height") as Button
@@ -52,16 +104,23 @@ func test_height_icon() -> void:
 	if not is_instance_valid(dialog): return
 	dialog.longitudinal.curve.configure(PackedVector2Array([Vector2(0,.2),Vector2(1,.8)]),PackedByteArray([0,0]))
 	dialog.longitudinal.update_curve()
-	dialog.confirmed.emit()
-	await settle()
+	await press_form_button(dialog, dialog.get_ok_button())
 	check("新しいパスに高さ曲線を記録する", ed.path_tool.current_line().has("absolute_height"))
 	ed._height_ui.select_tool("brush")
+	var saved_heights: PackedInt32Array = ed.map.heights.duplicate()
 	await accessible(icon)
 	await tap(icon.get_global_rect().get_center())
 	dialog = ed.path_tool.profile_window
 	check("既存パスはアイコンから保存した高さ曲線を直接開く", is_instance_valid(dialog) and dialog.visible and is_equal_approx(dialog.longitudinal.curve.sample(1.0), .8))
-	if is_instance_valid(dialog): dialog.canceled.emit()
-	await settle()
+	if is_instance_valid(dialog):
+		dialog.longitudinal.curve.preset(0)
+		dialog.longitudinal.update_curve()
+		await settle()
+		check("取り消す前に曲線の下見が地図に出る",ed.map.heights != saved_heights)
+		ed.path_tool.open_height_profile()
+		check("重ねて開いても下見が一つだけ", ed.path_tool.profile_window == dialog)
+		await press_form_button(dialog, dialog.get_cancel_button())
+		check("キャンセルで元の高さに戻る", ed.map.heights == saved_heights)
 	ed._height_ui.select_tool("brush")
 	await choose("ツール", "ベジェパスで高さを決める")
 	dialog = ed.path_tool.profile_window
@@ -216,10 +275,17 @@ func _initialize() -> void:
 		for label in d.panel.find_children("*","Label",true,false):
 			headings.append(label.text)
 		check(kind+" 高さの3つの欄",headings.has("中心の高さ（縦断）") and headings.has("断面の形") and headings.has("幅とぼかし") and find_button(d.panel,"地形も塗る")==null)
-		check(kind+" 地図を上に残して下画面に縦断を表示",d.position.y>=root.size.y/2 and ed._section.line_mode=="path")
-		d.longitudinal.curve.configure(PackedVector2Array([Vector2(0,.2),Vector2(1,.8)]),PackedByteArray([0,0]))
-		d.longitudinal.update_curve();await settle();d.get_ok_button().pressed.emit();if d.active:d.confirmed.emit()
+		check(kind+" 断面は選択中のパスに沿う",ed._section.line_mode=="path")
+		check_dock(d, kind)
+		root.size=Vector2i(1366,768)
 		await settle()
+		check_dock(d, kind+" 窓を縮小")
+		root.size=Vector2i(1920,1080)
+		await settle()
+		d.longitudinal.curve.configure(PackedVector2Array([Vector2(0,.2),Vector2(1,.8)]),PackedByteArray([0,0]))
+		d.longitudinal.update_curve();await settle()
+		await press_form_button(d, d.get_ok_button())
 		check(kind+" 曲線の高さ",abs(ed.map.h_at(Vector2i(8,12))-51)<=1 and abs(ed.map.h_at(Vector2i(16,12))-128)<=1 and abs(ed.map.h_at(Vector2i(24,12))-204)<=1)
+	await test_native_dock()
 	await test_road_waves()
 	await finish("パスで高さを決める")

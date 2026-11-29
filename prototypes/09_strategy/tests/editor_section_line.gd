@@ -137,16 +137,24 @@ func key(code: Key, shift := false, ctrl := false, character := 0) -> void:
 
 # 現在表示されている数値を選択し、キーで打ち替えて Enter で決定する。
 func type_number(id: String, number: int) -> void:
+	await enter_number(id, number)
 	var spin: SpinBox = section.find_child(id, true, false)
+	check(id + "の確定値", int(spin.value), clampi(number, int(spin.min_value), int(spin.max_value)))
+
+
+# 境界を越える値も実際に打ち込み、補正結果は呼び出し元で照合する。
+func enter_number(id: String, number: int) -> void:
+	var spin = section.find_child(id, true, false)
 	check(id + "の入力欄を表示", spin.is_visible_in_tree(), true)
-	var field := spin.get_line_edit()
-	await click(field.get_global_rect().get_center())
+	# 数字をクリックして横棒を直接入力に切り替えてから、実際のキーで打ち替える。
+	var bar: Rect2 = spin.bar.get_global_rect()
+	await click(Vector2(bar.end.x - 7, bar.get_center().y))
+	check(id + "の数字から直接入力", spin.get_line_edit().has_focus(), true)
 	await key(KEY_A, false, true)
 	for letter in str(number):
 		var code: int = letter.unicode_at(0)
 		await key(code as Key, false, false, code)
 	await key(KEY_ENTER)
-	check(id + "の確定値", int(spin.value), clampi(number, int(spin.min_value), int(spin.max_value)))
 
 
 # 座標から横一列または縦一列の期待値を作る。

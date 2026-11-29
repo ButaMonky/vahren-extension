@@ -100,10 +100,10 @@ static func profile_point(shape,t:float,h:float) -> void:
 	else:points.insert(i,Vector2(t,h));flags.insert(i,1)
 	shape.configure(points,flags)
 
-static func station(line:Dictionary,i:int) -> float:
-	var path:=curve(line)
+static func station(line:Dictionary,i:int,path:Curve2D=null) -> float:
 	if i==0:return 0
 	if i==line.nodes.size()-1 and not line.closed:return 1
+	if path==null:path=curve(line)
 	return path.get_closest_offset(point(line.nodes[i]))/maxf(.0001,path.get_baked_length())
 
 # Keep height knots attached to their stations when a path node or handle moves.

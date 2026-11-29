@@ -41,6 +41,7 @@ var ratio := 0.5
 var active := "top"
 var _container: Control
 var _divider: Divider
+var _drag_button := MOUSE_BUTTON_NONE
 var _panes := {}
 var _centers := {}
 var _zooms := {}
@@ -129,6 +130,33 @@ func activate_at(pos: Vector2) -> bool:
 	return true
 
 
+# 地図で押したボタンを覚え、ドラッグが終わるまで同じ投影で座標を読む。
+func begin_pointer(event: InputEventMouse) -> void:
+	# 地図に重なる入力欄から始めたドラッグは、欄の外でもそのまま欄に渡す。
+	var hovered := space.get_viewport().gui_get_hovered_control()
+	if hovered != null and hovered != _divider: return
+	if event is InputEventMouseMotion and event.button_mask != 0: return
+	if not activate_at(event.position): return
+	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_MIDDLE]:
+		_drag_button = event.button_index
+
+
+# 仕切りをまたいだ部分は開始側の表示端にそろえる。欄の上での解放は通常どおり扱う。
+func constrain_drag(event: InputEventMouse) -> bool:
+	if _drag_button == MOUSE_BUTTON_NONE: return false
+	var rect := area(active)
+	if space.get_global_rect().has_point(event.position) and not rect.has_point(event.position):
+		event.position = event.position.clamp(rect.position, rect.end - Vector2.ONE)
+	if event is InputEventMouseButton and event.button_index == _drag_button and not event.pressed:
+		clear_pointer()
+	return true
+
+
+# フォーカスや地図を離れるときにも、前のボタンを次の操作へ持ち越さない。
+func clear_pointer() -> void:
+	_drag_button = MOUSE_BUTTON_NONE
+
+
 func _other() -> String:
 	return "iso" if active == "top" else "top"
 
@@ -169,6 +197,7 @@ func set_enabled(on: bool) -> void:
 
 
 func _finish_drag() -> void:
+	clear_pointer()
 	if editor.paint_input.drawing: editor.paint_input.reset(editor)
 	if editor._painting: editor._end_stroke()
 	if editor._selection_capture:
@@ -317,6 +346,7 @@ func snapshot() -> Dictionary:
 
 
 func reset() -> void:
+	clear_pointer()
 	_set_fast_present(false)
 	# 最後のタブは既に一覧から外れている場合があるので、ここでは状態を読み戻さない。
 	if enabled:

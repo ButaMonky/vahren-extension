@@ -261,11 +261,11 @@ func test_options() -> void:
 	scroll.ensure_control_visible(more)
 	await settle()
 	await click_at(more.get_global_rect().get_center())
-	check("高さの『詳しく』を開いた", more.button_pressed and detail.find_child("PaintAspect", true, false).is_visible_in_tree(), true)
+	check("高さの『詳しく』を開いた", more.button_pressed and detail.find_child("PaintSmoothing", true, false).is_visible_in_tree(), true)
 	await choose("地形を塗る")
 	check("地形を塗る道具の区画", section_titles(), ["形", "地形", "説明"])
 	await switch_to("height")
-	check("高さに戻っても『詳しく』の展開を保つ", detail_parent().find_child("PaintAspect", true, false).is_visible_in_tree(), true)
+	check("高さに戻っても『詳しく』の展開を保つ", detail_parent().find_child("PaintSmoothing", true, false).is_visible_in_tree(), true)
 	await choose("地点")
 	check("地点は既定の一区画", section_titles(), ["設定"])
 

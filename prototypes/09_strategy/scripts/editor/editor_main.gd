@@ -2001,7 +2001,7 @@ func _process(delta: float) -> void:
 			_apply_tool()
 	tools[tool_i].process(delta)
 	if detailed_iso: view.advance(delta)
-	if view_mode == "top" and not split_view.enabled and not overview.visible:
+	if top_view.visible and not split_view.enabled:
 		top_view.queue_redraw()
 	minimap.position = Vector2(_map_space.get_global_rect().end.x - minimap.size.x - 12, _map_space.global_position.y + 8)
 	_update_status()
@@ -2075,6 +2075,7 @@ func _clear_ruler() -> void:
 # 窓の外で U を離した場合に次の編集を計測扱いしない。
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		split_view.clear_pointer()
 		if _selection_capture:
 			_selection_capture = false
 			selection_ui.reset(self)
@@ -2101,6 +2102,7 @@ func _selection_drag_cell(position_on_screen: Vector2) -> Vector2i:
 
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
+	var split_drag := split_view.enabled and event is InputEventMouse and split_view.constrain_drag(event)
 	if precision.input(event):get_viewport().set_input_as_handled();return
 	tool_cursor.event(self,event)
 	if guides.ed!=null and guides.input(event):
@@ -2123,8 +2125,8 @@ func _input(event: InputEvent) -> void:
 	if _height_ui.panels.consume_input(event):
 		get_viewport().set_input_as_handled()
 		return
-	if split_view.enabled and event is InputEventMouse and not (_painting or edge_slope.dragging or footprint.painting):
-		split_view.activate_at(event.position)
+	if split_view.enabled and event is InputEventMouse and not split_drag:
+		split_view.begin_pointer(event)
 	if event is InputEventMouseButton and event.pressed and event.double_click and event.button_index==MOUSE_BUTTON_RIGHT and _section.is_visible_in_tree() and _map_space.get_global_rect().has_point(event.position):
 		var target:=ground_cell_at(get_canvas_transform().affine_inverse()*event.position)
 		if map.in_bounds(target):
@@ -2635,8 +2637,7 @@ func set_mode(id: String) -> void:
 		return
 	var definition: Dictionary = EditorModes.MODES[index]
 	mode = id
-	for item in _top_bar.get_children():
-		item.visible = mode != "height" or (item is Button and item.name == &"TestBattle")
+	_top_bar.get_parent().visible = mode != "height"
 	_top_bar.get_node("TerrainFileMenu").visible = mode=="terrain"
 	if mode != "height":
 		_tool_strip.get_parent().show()

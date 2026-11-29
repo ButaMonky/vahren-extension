@@ -77,7 +77,7 @@ func resolve(ed,id:String) -> String:
 			if ctrl and shift:return "path-delete"
 			if ctrl and hit.x==0 and line.nodes.size()>=3:return "path-close"
 			return "path-handle" if hit.y>0 else "path-node"
-		return "path-insert" if on_line(line,pos,project) else "path-add"
+		return "path-insert" if path.on_line(line,pos,pane) else "path-add"
 	if ed._height_ui.gimp_selection_active:
 		var ui=ed.selection_ui
 		if id in ["rect","ellipse"] and ui.rect.has_area() and not (ctrl or shift or alt):
@@ -120,13 +120,3 @@ static func path_hit(line:Dictionary,at:Vector2,project:Callable,handles:bool) -
 			var d:=at.distance_to(project.call(p))
 			if d<best:result=Vector2i(i,part);best=d
 	return result
-
-static func on_line(line:Dictionary,at:Vector2,project:Callable) -> bool:
-	var points:=Model.curve(line).get_baked_points()
-	if points.size()<2:return false
-	var a:Vector2=project.call(points[0])
-	for i in range(1,points.size()):
-		var b:Vector2=project.call(points[i])
-		if a!=b and at.distance_squared_to(Geometry2D.get_closest_point_to_segment(at,a,b))<=36:return true
-		a=b
-	return false

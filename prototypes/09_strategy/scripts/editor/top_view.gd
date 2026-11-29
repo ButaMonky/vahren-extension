@@ -96,11 +96,67 @@ func _draw() -> void:
 	var bounds := visible_cells(editor)
 	if not bounds.has_area():
 		return
-	if editor.overview.visible:
+	# 地形まで下の層が描く時だけ省く。クイックマスク単独ならその下の地形が要る。
+	if editor.overview.visible and not editor.overview.only_mask:
 		if editor.view.show_grid:_draw_grid(bounds)
 		_draw_objects(bounds)
 		return
 	var display: String = editor.height_display_mode if editor.mode == "height" else "terrain"
+	if display in ["gray", "bands"]:
+		_draw_height_rows(map, bounds, display == "bands")
+	else:
+		_draw_individual_cells(map, bounds, display)
+	if editor.view.show_grid:
+		_draw_grid(bounds)
+	if display == "slope":
+		_draw_steep_edges(map, bounds)
+	_draw_objects(bounds)
+
+
+# 白黒と色帯は高さだけで決まる。横に同じ色が続く所を一枚で描く。
+const ROW_END := -4
+const VOID_HIDDEN := -3
+const VOID_DARK := -2
+const VOID_LIGHT := -1
+
+func _draw_height_rows(map, bounds: Rect2i, bands: bool) -> void:
+	var heights: PackedInt32Array = map.heights
+	var holes: PackedByteArray = map.void_cells
+	var show_void: bool = editor.show_void
+	var stride: int = map.width
+	var cell_size: int = editor.TOP_CELL
+	for y in range(bounds.position.y, bounds.end.y):
+		var start := bounds.position.x
+		var previous := ROW_END
+		for x in range(start, bounds.end.x + 1):
+			var current := ROW_END
+			if x < bounds.end.x:
+				var index := y * stride + x
+				if not holes.is_empty() and holes[index] != 0:
+					current = VOID_HIDDEN
+					if show_void:
+						current = VOID_LIGHT if (x + y) % 2 else VOID_DARK
+				else:
+					current = clampi(heights[index], 0, 255)
+					if bands:
+						current = current >> 5
+			if current == previous:
+				continue
+			if previous != ROW_END and previous != VOID_HIDDEN:
+				var color: Color
+				if previous < 0:
+					color = Color(0.6, 0.6, 0.6, 0.16 if previous == VOID_LIGHT else 0.08)
+				elif bands:
+					color = HEIGHT_BANDS[previous]
+				else:
+					var level := previous / 255.0
+					color = Color(level, level, level)
+				draw_rect(Rect2(start * cell_size, y * cell_size, (x - start) * cell_size, cell_size), color)
+			start = x
+			previous = current
+
+
+func _draw_individual_cells(map, bounds: Rect2i, display: String) -> void:
 	var size_px := Vector2.ONE * float(editor.TOP_CELL)
 	for y in range(bounds.position.y, bounds.end.y):
 		for x in range(bounds.position.x, bounds.end.x):
@@ -112,12 +168,6 @@ func _draw() -> void:
 			if display == "terrain" and map.obj_walk[map.idx(c)] == 1:
 				color = color.lightened(0.15)
 			draw_rect(Rect2(editor.to_screen(x, y, 0), size_px), color)
-	if editor.view.show_grid:
-		_draw_grid(bounds)
-	if display == "slope":
-		_draw_steep_edges(map, bounds)
-	_draw_objects(bounds)
-
 
 # 見えている行・列ごとに線を一本ずつ引き、格子の共有辺が二重にならないようにする。
 func _draw_grid(bounds: Rect2i) -> void:

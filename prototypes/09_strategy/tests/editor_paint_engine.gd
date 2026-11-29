@@ -72,7 +72,7 @@ func switched(id: String,want: bool) -> void:
 	if b.button_pressed != want: await click_control(id)
 
 func details(want: bool) -> void:
-	if shown("PaintAspect") != want: await click_control("PaintDetails")
+	await switched("PaintDetails",want)
 
 func mode(index: int) -> void:
 	var choices := panel_control("PaintMode") as OptionButton
@@ -122,9 +122,9 @@ func sample(path: Array, during := false) -> PackedInt32Array:
 	return while_drawing if during else result
 
 func panel_and_tools() -> void:
-	for id in ["PaintMode","PaintOpacity","BrushShapeChoice","HeightBrushSize","PaintIncremental","PaintDetails"]:
+	for id in ["PaintMode","PaintOpacity","BrushShapeChoice","HeightBrushSize","PaintBlur","PaintAspect","PaintAngle","PaintSpacing","PaintIncremental","PaintDetails"]:
 		check("いつも見える筆の設定：" + id,shown(id))
-	check("初期は詳しくを閉じる",not shown("PaintAspect") and not shown("PaintSpacing"))
+	check("初期は詳しくを閉じ、手ぶれ補正と強さを隠す",not shown("PaintDetailsBody") and not shown("PaintSmoothing") and not shown("PaintSmoothStrength"))
 	var texts: Array[String] = []
 	for c in ed._height_ui.options.find_children("*","Control",true,false):
 		if (c is Button or c is Label) and c.is_visible_in_tree(): texts.append(c.text)
@@ -219,8 +219,7 @@ func changed_box(values: PackedInt32Array,base := 4) -> Rect2i:
 
 func detailed_settings() -> void:
 	await details(true)
-	for id in ["PaintAspect","PaintAngle","PaintSpacing","PaintIncremental","PaintSmoothing"]:
-		check("詳しくの中だけにある設定："+id,shown(id))
+	check("詳しくで手ぶれ補正を開く",shown("PaintDetailsBody") and shown("PaintSmoothing"))
 	check("初めの間隔10%、初めの重ね塗りなし",panel_control("PaintSpacing") is Range and (panel_control("PaintSpacing") as Range).value == 10 and not (panel_control("PaintIncremental") as BaseButton).button_pressed)
 	await shape("丸")
 	await number("HeightBrushSize",11)
@@ -275,9 +274,9 @@ func detailed_settings() -> void:
 	await start_editor()
 	await fresh_map()
 	await key(KEY_P)
-	check("再び起動すると詳しくが開いた状態に戻る",shown("PaintAspect"))
+	check("再び起動すると詳しくが開いた状態に戻る",shown("PaintDetailsBody") and shown("PaintSmoothing"))
 	await details(false)
-	check("閉じた状態も更新される",not shown("PaintAspect") and not JSON.parse_string(FileAccess.get_file_as_string(file)).get("paint_details",true))
+	check("閉じた状態も更新される",not shown("PaintDetailsBody") and not shown("PaintSmoothing") and shown("PaintAspect") and shown("PaintSpacing") and not JSON.parse_string(FileAccess.get_file_as_string(file)).get("paint_details",true))
 
 func gestures_and_history() -> void:
 	await key(KEY_P)

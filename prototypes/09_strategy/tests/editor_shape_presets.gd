@@ -338,6 +338,15 @@ func test_terraces() -> void:
 	check("棚田には四種類以上の高さ", levels.size() >= 4, true)
 
 
+func reveal(control: Control) -> void:
+	var parent := control.get_parent_control()
+	while parent and not parent is ScrollContainer:
+		parent = parent.get_parent_control()
+	if parent:
+		(parent as ScrollContainer).ensure_control_visible(control)
+		await settle()
+
+
 # 名前を入力して保存し、自作の形を選び直してから削除する。
 func test_save_buttons() -> void:
 	var fold := save_section()
@@ -345,6 +354,7 @@ func test_save_buttons() -> void:
 	if fold == null:
 		return
 	if fold.folded:
+		await reveal(fold)
 		await click(fold.get_global_rect().position + Vector2(20, 12))
 	var entries := fold.find_children("*", "LineEdit", true, false)
 	var save := named_button(fold, "今の設定を保存")
@@ -352,12 +362,16 @@ func test_save_buttons() -> void:
 	if entries.is_empty() or save == null:
 		return
 	var entry: LineEdit = entries[0]
+	await reveal(entry)
 	await click(entry.get_global_rect().get_center())
+	check("スクロール後の名前欄に入力フォーカスがある", entry.has_focus(), true)
+	if not entry.has_focus(): return
 	entry.select_all()
 	for i in UI_NAME.length():
 		keypress(UI_NAME.unicode_at(i) as Key, UI_NAME.unicode_at(i))
 	await settle()
 	check("名前を入力欄に入力できる", entry.text, UI_NAME)
+	await reveal(save)
 	await click(save.get_global_rect().get_center())
 	var book: Dictionary = read_document(presets.user_path).get("presets", {})
 	check("保存ボタンから書き込んだ設定とカーブ", same_preset(book.get(UI_NAME), presets.from_tool(tool)), true)
@@ -371,12 +385,7 @@ func test_save_buttons() -> void:
 	if remove == null:
 		return
 	# 高さの四角が広がった後も、スクロールして利用者が見える位置で押す。
-	var scroll := remove.get_parent_control()
-	while scroll and not scroll is ScrollContainer:
-		scroll = scroll.get_parent_control()
-	if scroll:
-		(scroll as ScrollContainer).ensure_control_visible(remove)
-		await settle()
+	await reveal(remove)
 	await click(remove.get_global_rect().get_center())
 	check("削除ボタンで一時ファイルから消える", read_document(presets.user_path).get("presets", {}).has(UI_NAME), false)
 	var select := shape_selector()

@@ -71,7 +71,12 @@ func section_options() -> void:
 	var chart=preload("curve_editor.gd").new()
 	chart.curve=band_curve
 	column.add_child(chart)
-	chart.changed.connect(func():_band_key=[];_geometry_key=[];queue_redraw())
+	chart.changed.connect(func():
+		if band_blur < 0: band_blur = band_width
+		_band_key = []
+		_geometry_key = []
+		queue_redraw()
+	)
 	add_child(dialog)
 	dialog.visibility_changed.connect(func():if not dialog.visible:dialog.queue_free())
 	dialog.popup_centered()
@@ -196,7 +201,7 @@ func _ready() -> void:
 	_padding_label.hide()
 	_point_input.name = "PointHeight"
 	_point_input.placeholder_text = "高さ"
-	_point_input.size.x = 85
+	_point_slider.custom_minimum_size.x = 85
 	_point_slider.min_value=-255;_point_slider.max_value=255
 	add_child(_point_slider)
 	_point_slider.value_changed.connect(func(v): if _point_slider.visible and not _point_slider.editing: _submit_point(str(roundi(v))))
@@ -420,9 +425,14 @@ func cells() -> Array[Vector2i]:
 			var lines:Array=editor.path_tool.active().get("lines",[])
 			if not lines.is_empty():
 				var line:Dictionary=lines[clampi(editor.path_tool.line_index,0,lines.size()-1)]
-				for p in preload("path_model.gd").curve(line).get_baked_points():
+				var data:Dictionary=editor.path_tool.geometry(line)
+				var dims:=Vector2i(map.width,map.height)
+				if data.has("section_cells") and data.dimensions==dims:return data.section_cells
+				for p:Vector2 in data.curve.get_baked_points():
 					var cell:=Vector2i(p.floor())
 					if map.in_bounds(cell) and (result.is_empty() or result.back()!=cell):result.append(cell)
+				data.section_cells=result
+				data.dimensions=dims
 		"row":
 			for x in map.width:
 				result.append(Vector2i(x, _row))
@@ -663,7 +673,7 @@ func _bands(path: Array[Vector2i]) -> Dictionary:
 	var signature := [path, editor.map, band_width, band_blur, _height_tool.falloff]
 	if _band_key != signature:
 		_band_key = signature
-		_strips = SectionMath.band(path,band_width,_height_tool.falloff,editor.map,band_width if band_blur<0 else band_blur,band_curve)
+		_strips = SectionMath.band(path,band_width,_height_tool.falloff,editor.map,band_blur,band_curve)
 	return _strips
 
 
@@ -800,7 +810,7 @@ func _open_point_input(pos: Vector2) -> void:
 	if absf(pos.y - _height_y(h)) > 8: return
 	_input_cell = path[k]
 	_point_input.text = "0" if point_relative else "〔%d〕"%h
-	_point_slider.position = (pos + Vector2(8, -16)).clamp(Vector2.ZERO, size - _point_input.size)
+	_point_slider.position = (pos + Vector2(8, -16)).clamp(Vector2.ZERO, size - _point_slider.size)
 	_point_slider.set_value_no_signal(0 if point_relative else h)
 	_point_slider.show()
 	_point_slider._edit()
@@ -897,7 +907,7 @@ func _close_edit(label: String) -> void:
 	for i in editor._stroke.keys():
 		if editor.map.heights[i] == editor._stroke[i][1]: editor._stroke.erase(i)
 	editor.end_edit(label)
-	_drag_cells.clear()
+	_drag_cells = []
 	_applied.clear()
 	_draw_targets.clear()
 
@@ -1019,7 +1029,7 @@ func draw_map_influence(node: Node2D) -> void:
 		return
 	for c in path:
 		node.draw_primitive(_tile_points(c), PackedColorArray([Color(SECTION_COLOR, 0.22)]), PackedVector2Array())
-	if band_width>0:
+	if band_width > 0 and _action.is_empty():
 		for strip in _bands(path).values():
 			for pair in strip:
 				node.draw_colored_polygon(_tile_points(pair[0]),Color(SECTION_COLOR,.035+.085*float(pair[1])))
