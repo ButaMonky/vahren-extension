@@ -46,9 +46,9 @@ func _build(ed, shift := Vector2i.ZERO, added: Dictionary = {}) -> void:
 	var old_height := height_image
 	source = ed.map
 	art = preload("surface_art.gd").new()
-	art.setup(source, ed.tileset)
 	blends = preload("blend_surface.gd").new()
 	blends.setup(source, ed.tileset)
+	art.setup(source, ed.tileset, blends.sampler)
 	_top_image = null
 	_top_texture = null
 	_top_surface = "effective"
@@ -165,8 +165,10 @@ func sync(ed) -> void:
 		var rebuilt: bool = source != ed.map
 		if rebuilt: _build(ed)
 		var iso: bool = ed.view_mode == "iso"
-		if iso: art.bind(material)
 		var mode := TopView.display_for(ed, not iso)
+		var top_variants: bool = source.has_tile_variants and mode in ["terrain","terrain_flat"] and ed._height_ui.settings.top_surface == "effective"
+		material.set_shader_parameter("top_variant_art", top_variants)
+		if iso or top_variants: art.bind(material)
 		blends.bind(material, ed.map.show_terrain_blend and mode in ["terrain","terrain_flat"] and (iso or ed._height_ui.settings.top_surface == "effective"))
 		material.set_shader_parameter("terrain", surface_texture("effective" if iso else ed._height_ui.settings.top_surface))
 		if rebuilt or not visible or iso != _iso or mode != _mode:
@@ -245,6 +247,18 @@ func update_cells(cells: Array[Vector2i], terrain_changed: bool) -> void:
 	upload_tiles(dirty)
 	last_update_cells = cells.size()
 	update_count += 1
+
+
+# 種または固定した絵を変えたときは、上面・崖の素材と隣の縁を同期する。
+func refresh_tile_variants(rect: Rect2i) -> void:
+	if source == null: return
+	var bounds := Rect2i(0,0,source.width,source.height)
+	var dirty := rect.intersection(bounds) if rect.has_area() else bounds
+	if art.cells != null:
+		for y in range(dirty.position.y,dirty.end.y):
+			for x in range(dirty.position.x,dirty.end.x): art.write(Vector2i(x,y))
+	blends.refresh(dirty)
+	queue_redraw()
 
 
 # 高さだけの筆はC++から届いた矩形を一括転送する。

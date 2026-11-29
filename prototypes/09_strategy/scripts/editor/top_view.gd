@@ -181,7 +181,8 @@ func _draw_height_rows(map, bounds: Rect2i, bands: bool) -> void:
 func _draw_individual_cells(map, bounds: Rect2i, display: String) -> void:
 	var size_px := Vector2.ONE * float(editor.TOP_CELL)
 	var blend: bool = map.show_terrain_blend and display in ["terrain","terrain_flat"] and editor._height_ui.settings.top_surface == "effective"
-	if blend: editor.overview.blends.setup(map, editor.tileset)
+	var variants: bool = map.has_tile_variants and display in ["terrain","terrain_flat"] and editor._height_ui.settings.top_surface == "effective"
+	if blend or variants: editor.overview.blends.setup(map, editor.tileset)
 	for y in range(bounds.position.y, bounds.end.y):
 		for x in range(bounds.position.x, bounds.end.x):
 			var c := Vector2i(x, y)
@@ -193,6 +194,12 @@ func _draw_individual_cells(map, bounds: Rect2i, display: String) -> void:
 				color = color.lightened(0.15)
 			var rect := Rect2(editor.to_screen(x, y, 0), size_px)
 			draw_rect(rect, color)
+			if variants:
+				var sampler = editor.overview.blends.sampler
+				var layer: int = sampler.variant_layer(c)
+				if layer >= 0:
+					var shade_factor := 1.0 if display == "terrain_flat" else shade(map,c)
+					draw_texture_rect(sampler.top_variant_texture(layer),rect,false,Color(shade_factor,shade_factor,shade_factor))
 			if blend:
 				var tex: Texture2D = editor.overview.blends.texture_at(c)
 				if tex != null: draw_texture_rect(tex,rect,false)

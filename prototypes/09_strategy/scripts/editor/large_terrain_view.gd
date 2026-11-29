@@ -57,6 +57,13 @@ func set_blend_enabled(enabled: bool) -> void:
 	queue_redraw()
 
 
+# 表示中の区画だけに、新しい絵の種・固定を反映する。
+func refresh_tile_variants(rect: Rect2i) -> void:
+	renderer.refresh_tile_variants(rect)
+	redraw_needed = true
+	queue_redraw()
+
+
 func advance(_delta:float) -> void:
 	_auto_layer.sync(self, false, 0, get_parent().revision, off, 1.0)
 	if cull_rect!=previous_bounds or redraw_needed:

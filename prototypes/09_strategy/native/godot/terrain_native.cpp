@@ -17,6 +17,7 @@ void TerrainNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("chunk_count"), &TerrainNative::chunk_count);
 	ClassDB::bind_method(D_METHOD("tex_base"), &TerrainNative::tex_base);
 	ClassDB::bind_method(D_METHOD("set_faces", "cells", "sides", "lips"), &TerrainNative::set_faces);
+	ClassDB::bind_method(D_METHOD("set_shore_art", "cells", "layers", "redraw"), &TerrainNative::set_shore_art);
 	ClassDB::bind_method(D_METHOD("set_textures", "rids"), &TerrainNative::set_textures);
 	ClassDB::bind_method(D_METHOD("corners", "x", "y"), &TerrainNative::corners);
 	ClassDB::bind_method(D_METHOD("corners_rect", "r"), &TerrainNative::corners_rect);
@@ -99,6 +100,12 @@ void TerrainNative::set_textures(const Array &rids) {
 	for (int i = 0; i < rids.size(); i++) {
 		textures[i] = rids[i];
 	}
+}
+
+// 元の地形の種類とは別に、岸に見せる素材の番号を渡す。
+void TerrainNative::set_shore_art(const PackedInt32Array &cells, const PackedInt32Array &layers, bool redraw) {
+	ERR_FAIL_COND(cells.size() != layers.size());
+	mesh.set_shore_art(cells.ptr(),layers.ptr(),cells.size(),redraw);
 }
 
 PackedFloat32Array TerrainNative::corners(int x, int y) const {

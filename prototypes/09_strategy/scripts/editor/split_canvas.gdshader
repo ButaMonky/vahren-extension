@@ -100,6 +100,7 @@ void fragment() {
 	ivec2 source = iso && face_light < 1.0 ? tile_cell : cell;
 	vec3 color = surface_color(source, height_at(source)) * face_light;
 	if(iso) color = painted_surface(color, source, map_point, face_light);
+	else color = variant_surface(color,source,map_point);
 	if(!iso || surface_face == 0) color = blend_ground(color,source,map_point);
 	if(face_light==1.) color=marked_surface(color,source,map_point);
 	vec2 cell_uv = fract(map_point);

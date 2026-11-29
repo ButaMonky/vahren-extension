@@ -29,6 +29,9 @@ func build(needed:Rect2i) -> void:
 	m.visual_threshold=_map.visual_threshold
 	m.show_terrain_blend=_blend_enabled
 	m.terrain_defs=_map.terrain_defs
+	m.visual_seed=_map.visual_seed
+	m.variant_origin=_map.variant_origin+bounds.position
+	m.refresh_variant_rules()
 	var size:=bounds.get_area()
 	m.terrain.resize(size);m.heights.resize(size);m.edge.resize(size);m.blocked.resize(size)
 	if not _map.void_cells.is_empty():m.void_cells.resize(size)
@@ -37,6 +40,7 @@ func build(needed:Rect2i) -> void:
 		for x in m.width:
 			var i:=y*m.width+x
 			m.terrain[i]=_map.terrain[j+x];m.heights[i]=_map.heights[j+x];m.edge[i]=_map.edge[j+x];m.blocked[i]=_map.blocked[j+x]
+			if _map.variant_pins.has(j+x): m.variant_pins[i] = _map.variant_pins[j+x]
 			if not m.void_cells.is_empty():m.void_cells[i]=_map.void_cells[j+x]
 			if _map.cover.has(j+x): m.cover[i] = _map.cover[j+x]
 			if _map.side.has(j+x): m.side[i] = _map.side[j+x]
@@ -95,6 +99,8 @@ func _update_dirty_patch() -> void:
 			local.heights[target] = _map.heights[src]
 			local.edge[target] = _map.edge[src]
 			local.blocked[target] = _map.blocked[src]
+			if _map.variant_pins.has(src): local.variant_pins[target] = _map.variant_pins[src]
+			else: local.variant_pins.erase(target)
 			if not local.void_cells.is_empty(): local.void_cells[target] = int(_map.is_void(cell))
 			for key in ["cover","side"]:
 				var values: Dictionary = local.get(key)
@@ -115,3 +121,20 @@ func set_blend_enabled(enabled: bool) -> void:
 	if patch:
 		patch._map.show_terrain_blend = enabled
 		patch.set_blend_enabled(enabled)
+
+
+# 今の区画の種と固定を同期する。画面の外は次にその区画を開いたときに読む。
+func refresh_tile_variants(rect: Rect2i) -> void:
+	if patch == null: return
+	var area := rect.intersection(bounds) if rect.has_area() else bounds
+	if not area.has_area(): return
+	var m = patch._map
+	m.visual_seed = _map.visual_seed
+	for y in range(area.position.y,area.end.y):
+		for x in range(area.position.x,area.end.x):
+			var c := Vector2i(x,y)
+			var index: int = _map.idx(c)
+			var small: int = m.idx(c-bounds.position)
+			if _map.variant_pins.has(index): m.variant_pins[small] = _map.variant_pins[index]
+			else: m.variant_pins.erase(small)
+	patch.refresh_tile_variants(Rect2i(area.position-bounds.position,area.size))

@@ -95,8 +95,7 @@ func _donors(cell: Vector2i, id: String) -> Dictionary:
 
 
 # 素材一覧の並びと同じ中央の絵を、四つの頂点から中心へ組み直す。
-func _base(id: String) -> Image:
-	var layer: int = _definition(id).layer
+func _base(layer: int) -> Image:
 	if not _regular.has(layer):
 		var tile: Image = _tiles.layer_tiles[layer][15]
 		var result := Image.create_empty(_size.x,_size.y,false,Image.FORMAT_RGBA8)
@@ -136,13 +135,13 @@ func _procedural(uv: Vector2, mask: int, width: float, shape: String) -> bool:
 
 
 # 同じ種類・方向の組み合わせに一枚だけ切り抜きを持つ。
-func _cut(id: String, mask: int) -> Image:
-	var key := [id,mask]
+func _cut(id: String, mask: int, layer: int) -> Image:
+	var key := [id,mask,layer]
 	if _cuts.has(key): return _cuts[key]
 	var d := _definition(id)
 	var result := Image.create_empty(_size.x,_size.y,false,Image.FORMAT_RGBA8)
 	var sheet: int = d.sheet
-	var base := _base(id)
+	var base := _base(layer)
 	var bits := [_sheet_bits(mask,0),_sheet_bits(mask,1),_sheet_bits(mask,2),_sheet_bits(mask,3)]
 	for i in _pixel.size():
 		var p := Vector2i(_pixel[i])
@@ -170,14 +169,28 @@ func _overlay(cell: Vector2i, id: String) -> Image:
 	var donors := _donors(cell,id)
 	if donors.is_empty(): return null
 	var ids := donors.keys()
-	if ids.size() == 1: return _cut(ids[0],donors[ids[0]])
+	if ids.size() == 1 and not _map.has_tile_variants:
+		return _cut(ids[0],donors[ids[0]],_definition(ids[0]).layer)
 	ids.sort_custom(_below)
 	var key := []
-	for other: String in ids: key.append([other,donors[other]])
+	for other: String in ids:
+		var mask: int = donors[other]
+		var d := _definition(other)
+		# 同じ地形の隣でも別の絵が選ばれる。自動の縁に、実際に接する側の絵を使う。
+		if _map.has_tile_variants and d.sheet < 0:
+			var by_art := {}
+			for i in NEIGHBORS.size():
+				if (mask & (1<<i)) == 0: continue
+				var chosen := variant_layer(cell+NEIGHBORS[i])
+				if chosen < 0: chosen = d.layer
+				by_art[chosen] = int(by_art.get(chosen,0)) | (1<<i)
+			for layer: int in by_art: key.append([other,by_art[layer],layer])
+		else: key.append([other,mask,d.layer])
+	if key.size() == 1: return _cut(key[0][0],key[0][1],key[0][2])
 	if not _overlays.has(key):
 		var img := Image.create_empty(_size.x,_size.y,false,Image.FORMAT_RGBA8)
-		for other: String in ids:
-			img.blend_rect(_cut(other,donors[other]),Rect2i(Vector2i.ZERO,_size),Vector2i.ZERO)
+		for part: Array in key:
+			img.blend_rect(_cut(part[0],part[1],part[2]),Rect2i(Vector2i.ZERO,_size),Vector2i.ZERO)
 		_overlays[key] = img
 	return _overlays[key]
 
@@ -185,7 +198,8 @@ func _overlay(cell: Vector2i, id: String) -> Image:
 # 斜めの詳細表示・戦闘に渡す上面。オフのときは境目を含まない。
 func tile_for(cell: Vector2i, enabled := true) -> Image:
 	var id: String = _map.effective_terrain_at(cell)
-	var base := _base(id)
+	var layer := variant_layer(cell)
+	var base := _base(layer if layer >= 0 else int(_definition(id).layer))
 	var edge: Image = _overlay(cell,id) if enabled else null
 	if edge == null: return base
 	var key := [base.get_instance_id(),edge.get_instance_id()]
@@ -194,6 +208,28 @@ func tile_for(cell: Vector2i, enabled := true) -> Image:
 		result.blend_rect(edge,Rect2i(Vector2i.ZERO,_size),Vector2i.ZERO)
 		_composites[key] = result
 	return _composites[key]
+
+
+# 表示用の絵の番号。未設定や素材がないときは従来の地形の表示を使う。
+func variant_layer(cell: Vector2i) -> int:
+	if not _map.has_tile_variants: return -1
+	var chosen: String = _map.variant_tile_at(cell,"top")
+	if chosen.is_empty(): return -1
+	var layer: int = _tiles.layer_ids.find(chosen)
+	var id: String = _map.effective_terrain_at(cell)
+	# もとの絵一枚を明示しただけなら、色で表す真上や水際も従来の表示を保つ。
+	if layer == _definition(id).layer and _map.variant_sampler.choice_count(id,"top") <= 1: return -1
+	return layer
+
+
+# 正方形の上面を通常の真上・縮小・二画面で共用する。
+func top_variant_image(layer: int) -> Image:
+	return _unproject(_base(layer))
+
+
+# 通常倍率の真上で使う、選ばれた素材のテクスチャ。
+func top_variant_texture(layer: int) -> Texture2D:
+	return _texture(top_variant_image(layer))
 
 
 # ひし形の同じ画素を、真上から見た正方形へ写す。

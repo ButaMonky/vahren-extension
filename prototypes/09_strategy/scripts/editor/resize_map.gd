@@ -140,7 +140,7 @@ static func _move_features(m, d: Dictionary, size: Vector2i, delta: Vector2i, lo
 	var borders: Dictionary=m.borders.export_at(m.width,size,delta)
 	if borders.is_empty(): d.erase("edges")
 	else: d.edges=borders
-	for field in ["cover", "side"]:
+	for field in ["cover", "side", "variant_pins"]:
 		if not d.has(field): continue
 		var shifted := preload("../map_surface.gd").shifted(m.get(field), m.width, size, delta)
 		if shifted.is_empty(): d.erase(field)

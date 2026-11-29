@@ -25,6 +25,13 @@ var edge := PackedByteArray()        # マスごとの「岸の形」 0=自動�
 var blocked := PackedByteArray()     # 通れないオブジェクトが置かれたマス = 1（歩きのユニットは入れない）
 signal auto_objects_changed(region: Rect2i)
 var variation_seed := 0              # 景観の変化に使う地図の種。省略した地図は0
+const Variants := preload("terrain_variants.gd")
+var visual_seed := 0                 # 地形画像専用の種。景観の炎や戦闘の乱数とは独立
+var variant_pins := {}               # マス番号 → 上面・崖面の対象地形と固定素材
+var variant_origin := Vector2i.ZERO  # 詳細表示で切り出した地図の元の座標
+var variant_sampler := Variants.new()
+var has_tile_variants: bool:
+	get: return not variant_pins.is_empty() or not variant_sampler.is_empty()
 var auto_exclusions := {}            # 自動の物を再配置しないマス番号
 var show_auto_objects := true
 var show_terrain_blend := true        # 地形表示の設定。地図ファイルには書き込まない。
@@ -68,6 +75,8 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 	_auto_physical.clear()
 	_manual_cells.clear()
 	objects.clear()
+	visual_seed = int(m.get("visual_seed",0))
+	variant_origin = Vector2i.ZERO
 	variation_seed = int(m.get("variation_seed", 0))
 	terrain_library_root=library_root
 	common_terrain_defs = EffectData.terrains_v2(p_terrain_defs)
@@ -101,6 +110,7 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 	width = int(m["size"][0])
 	height = int(m["size"][1])
 	var n := width * height
+	variant_pins = Variants.decode_pins(m.get("variant_pins",[]),n,terrain_aliases)
 	cover = Surface.decode(m.get("cover", []), n)
 	side = Surface.decode(m.get("side", []), n)
 	if not terrain_aliases.is_empty():
@@ -530,7 +540,40 @@ func h_at_pos(pos: Vector2) -> int:
 # 地図ごとの上書き（terrain_overrides）を当てて、この地図で使う地形の定義を作り直す
 func refresh_terrain_overrides() -> void:
 	terrain_defs = EffectData.apply_overrides(base_terrain_defs, terrain_overrides)
+	refresh_variant_rules()
 	if auto_placement != null and not _auto_frozen: refresh_auto_objects()
+
+
+# 地形の種類を設定し直した時だけ、絵の抽選表も作り直す。
+func refresh_variant_rules() -> void:
+	variant_sampler.setup(terrain_defs)
+
+
+# 上面には覆いを含む地形、崖面には指定された崖の地形か地面を使う。
+func variant_tile_at(cell: Vector2i, face := "top", fallback := "") -> String:
+	if not in_bounds(cell) or face not in Variants.FACES: return fallback
+	var id := effective_terrain_at(cell) if face == "top" else side_terrain_at(cell)
+	if not variant_pins.is_empty():
+		var pin: Dictionary = variant_pins.get(idx(cell),{}).get(face,{})
+		if pin.get("terrain") == id: return pin.tile
+	return variant_sampler.choose(id,cell + variant_origin,face,visual_seed,fallback)
+
+
+# 今の面の種類と一緒に絵を固定する。別の地形に塗り替えた間は固定を使わない。
+func pin_tile_variant(cell: Vector2i, face: String, tile: String) -> bool:
+	if not in_bounds(cell) or face not in Variants.FACES: return false
+	var i := idx(cell)
+	var facets: Dictionary = variant_pins.get(i,{}).duplicate()
+	if tile.is_empty():
+		if not facets.erase(face): return false
+	else:
+		var id := effective_terrain_at(cell) if face=="top" else side_terrain_at(cell)
+		var pin := {"terrain":id,"tile":tile}
+		if facets.get(face) == pin: return false
+		facets[face] = pin
+	if facets.is_empty(): variant_pins.erase(i)
+	else: variant_pins[i] = facets
+	return true
 
 
 func effective_terrain_at(c: Vector2i) -> String:
@@ -893,6 +936,8 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 		ds.append(o)
 	var result := {"format": FORMAT, "version": VERSION, "name": name, "size": [width, height]}
 	result.merge(grid)
+	if visual_seed != 0: result.visual_seed = visual_seed
+	if not variant_pins.is_empty(): result.variant_pins = Surface.encode(variant_pins).duplicate(true)
 	if variation_seed != 0: result.variation_seed = variation_seed
 	if not auto_exclusions.is_empty():
 		var indices := auto_exclusions.keys()
@@ -919,7 +964,7 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 
 # 地図ファイルの文字（行ごとに1行で、人が読みやすい形）
 static func dict_to_text(m: Dictionary) -> String:
-	var keys := ["format", "version", "sea", "void", "edges", "cover", "side", "slope_threshold", "variation_seed", "auto_exclusions", "name", "world", "weather", "bgm", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts"]
+	var keys := ["format", "version", "sea", "void", "edges", "cover", "side", "slope_threshold", "variation_seed", "visual_seed", "variant_pins", "auto_exclusions", "name", "world", "weather", "bgm", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts"]
 	var parts: Array[String] = []
 	for k in keys:
 		if not m.has(k):

@@ -98,7 +98,8 @@ void fragment() {
 		COLOR=vec4(marked_surface(color,c,map_point),ink.a);
 	} else {
 		ivec2 cell = clamp(ivec2(map_point),ivec2(0),dimensions-1);
-		vec3 color = blend_ground(surface_color(cell,height_at(cell)),cell,map_point);
+		vec3 color = variant_surface(surface_color(cell,height_at(cell)),cell,map_point);
+		color = blend_ground(color,cell,map_point);
 		COLOR = texelFetch(terrain,cell,0).a < .5 ? empty_color(cell) : vec4(marked_surface(color,cell,map_point),1.0);
 	}
 	if(quick_mask){

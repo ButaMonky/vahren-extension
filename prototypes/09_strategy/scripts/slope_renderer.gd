@@ -31,6 +31,7 @@ var ring := 6
 
 var _standard_cliff := 0
 var _side_textures := {}
+var _face_artwork := {}              # 崖・縁の素材IDと用途 → 描画用の番号
 var _lip_textures := {}
 var terrain_blend := preload("res://scripts/terrain_blend.gd").new()
 var _blend_images := {}              # 色のアトラス。部分更新で変更外の模様を保持する
@@ -81,6 +82,11 @@ func setup(p_map, p_ts: TilesetRes, _climb: int) -> void:
 		flags = flags.duplicate()
 		for i in flags.size(): flags[i]=_render_flags(i)
 	native.setup(_map.width, _map.height, _ts.tile_w, _ts.tile_h, _px, _map.visual_threshold, ring, _map.heights, layers, flags, liquid, tiles)
+	if _map.has_tile_variants:
+		var all := PackedInt32Array()
+		all.resize(n)
+		for i in n: all[i] = i
+		_set_shore_art(all,true)
 	cliff_tex = ImageTexture.create_from_image(_ts.cliff_pattern)
 	# テクスチャを番号の順に並べて C++ に教える（0 = テクスチャなし）
 	var base: Dictionary = native.tex_base()
@@ -98,28 +104,25 @@ func setup(p_map, p_ts: TilesetRes, _climb: int) -> void:
 	_textures[int(base["cliff"])] = cliff_tex
 	# 崖と縁の素材は地形ごとに指定し、同じ絵を複数の地形で共用する。
 	_side_textures.clear()
+	_face_artwork.clear()
 	_lip_textures.clear()
-	var artwork := {}
 	for id: String in _map.terrain_defs:
 		var definition: Dictionary = _map.terrain_defs[id]
 		var side_id: String = definition.get("cliff_tile", "")
 		var lip_id: String = definition.get("lip_tile", "")
 		if lip_id.is_empty(): lip_id = _ts.layer_ids[_ts.layer_of(id)]
 		if _ts.layer_ids.has(side_id):
-			_side_textures[id] = _face_texture(side_id, false, artwork)
+			_side_textures[id] = _face_texture(side_id, false, _face_artwork)
 		if definition.get("lip_enabled", false) and _ts.layer_ids.has(lip_id):
-			_lip_textures[id] = _face_texture(lip_id, true, artwork)
+			_lip_textures[id] = _face_texture(lip_id, true, _face_artwork)
 	_standard_cliff = int(base["cliff"])
-	if not _map.side.is_empty() or not _map.cover.is_empty() or not _side_textures.is_empty() or not _lip_textures.is_empty():
+	if not _map.side.is_empty() or not _map.cover.is_empty() or not _side_textures.is_empty() or not _lip_textures.is_empty() or _map.has_tile_variants:
 		var styled := PackedInt32Array()
 		for i in n:
-			if _map.side.has(i) or _map.cover.has(i) or _side_textures.has(_map.terrain[i]) or _lip_textures.has(_map.cover.get(i, _map.terrain[i])):
+			if _map.has_tile_variants or _map.side.has(i) or _map.cover.has(i) or _side_textures.has(_map.terrain[i]) or _lip_textures.has(_map.cover.get(i, _map.terrain[i])):
 				styled.append(i)
 		_set_faces(styled)
-	var rids: Array = []
-	for t in _textures:
-		rids.append(t.get_rid() if t != null else RID())
-	native.set_textures(rids)
+	_bind_textures()
 	native.take_dirty_chunks()
 	_scatter_decos(Rect2i(0, 0, _map.width, _map.height))
 
@@ -134,16 +137,39 @@ func _face_texture(id: String, lip: bool, artwork: Dictionary) -> int:
 	return artwork[key]
 
 
+# 新しい固定素材が初めて指定された場合も、同じ描画一覧に加える。
+func _bind_textures() -> void:
+	var rids: Array = []
+	for t in _textures: rids.append(t.get_rid() if t != null else RID())
+	native.set_textures(rids)
+
+
 func _set_faces(indices: PackedInt32Array) -> void:
 	if indices.is_empty(): return
 	var sides := PackedInt32Array()
 	var lips := PackedInt32Array()
+	var texture_count := _textures.size()
 	for i in indices:
 		var lip: int = _lip_textures.get(_map.cover.get(i, _map.terrain[i]), 0)
 		var fallback := _standard_cliff if _map.side.has(i) or _map.cover.has(i) or lip != 0 else 0
-		sides.append(_side_textures.get(_map.side.get(i, _map.terrain[i]), fallback))
+		var side: int = _side_textures.get(_map.side.get(i, _map.terrain[i]), fallback)
+		if _map.has_tile_variants:
+			var chosen: String = _map.variant_tile_at(Vector2i(i % _map.width,i / _map.width),"cliff")
+			if not chosen.is_empty() and _ts.layer_ids.has(chosen): side = _face_texture(chosen,false,_face_artwork)
+		sides.append(side)
 		lips.append(lip)
 	native.set_faces(indices, sides, lips)
+	if _textures.size() != texture_count: _bind_textures()
+
+
+# 水面の位置と岸の輪郭を保ち、上面と同じ素材を水際にも使う。
+func _set_shore_art(indices: PackedInt32Array, redraw: bool) -> void:
+	var chosen := PackedInt32Array()
+	chosen.resize(indices.size())
+	for k in indices.size():
+		var i := indices[k]
+		chosen[k] = terrain_blend.variant_layer(Vector2i(i%_map.width,i/_map.width))
+	native.set_shore_art(indices,chosen,redraw)
 
 
 # 上面の絵は高さ・崖・縁とは独立。変更範囲だけを既存の区画に貼り直す。
@@ -177,6 +203,28 @@ func set_blend_enabled(enabled: bool) -> void:
 		(_chunk_tex[Vector2i(0,k)] as ImageTexture).update(_chunk_image(0,k))
 
 
+# 種の変更は全域、固定の変更はそのマスと縁を含む区画だけに反映する。
+func refresh_tile_variants(rect: Rect2i) -> void:
+	var size := Vector2i(_map.width,_map.height)
+	var all := Rect2i(Vector2i.ZERO,size)
+	var dirty := rect.grow(1).intersection(all) if rect.has_area() else all
+	if not dirty.has_area(): return
+	var faces := PackedInt32Array()
+	for y in range(dirty.position.y,dirty.end.y):
+		for x in range(dirty.position.x,dirty.end.x): faces.append(y*size.x+x)
+	_set_faces(faces)
+	_set_shore_art(faces,true)
+	var span: Vector2i = native.chunk_size() / Vector2i(_ts.tile_w,_ts.tile_h)
+	var cols := ceili(float(size.x)/span.x)
+	var start := dirty.position / span
+	var last := (dirty.end-Vector2i.ONE) / span
+	for y in range(start.y,last.y+1):
+		for x in range(start.x,last.x+1):
+			var k := y*cols+x
+			(_chunk_tex[Vector2i(0,k)] as ImageTexture).update(_chunk_image(0,k,dirty))
+			(_chunk_tex[Vector2i(1,k)] as ImageTexture).update(_chunk_image(1,k))
+
+
 # ---------- 地形が途中で変わったとき ----------
 # 変わったマスを C++ に渡し、まわりを作り直してもらう。戻り値：見た目が変わり得るマスの範囲
 func update_cells(cells: Array) -> Rect2i:
@@ -193,6 +241,7 @@ func update_cells(cells: Array) -> Rect2i:
 		ls.append(_ts.layer_of(_map.effective_terrain_at(c)))
 		es.append(_render_flags(i))
 	_set_faces(idx)
+	if _map.has_tile_variants: _set_shore_art(idx,false)
 	var r2: Rect2i = native.update_cells(idx, hs, ls, es)
 	for k in native.take_dirty_chunks():
 		for kind in 3:

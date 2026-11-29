@@ -920,6 +920,18 @@ func terrain_changed(cells: Array) -> void:
 func set_blend_enabled(enabled: bool) -> void:
 	if renderer == null: return
 	renderer.set_blend_enabled(enabled)
+	_redraw_surface()
+
+
+# 表示専用の種・固定の変更を、戦闘の地図や部隊を作り直さずに描き直す。
+func refresh_tile_variants(rect: Rect2i) -> void:
+	if renderer == null: return
+	renderer.refresh_tile_variants(rect)
+	_redraw_surface()
+
+
+# 地面の色と絵に変化があったときだけ、背景を再描画する。
+func _redraw_surface() -> void:
 	if not is_instance_valid(_bg_full): return
 	_bg_patch.visible = false
 	_bg_full.visible = true
