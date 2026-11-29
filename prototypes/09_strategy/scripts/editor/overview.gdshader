@@ -39,6 +39,7 @@ float height_at(ivec2 p) {
 
 vec3 surface_color(ivec2 cell, float h) {
 	vec3 rgb = texelFetch(terrain, cell, 0).rgb;
+	if (display_mode == 5) return rgb;
 	float dx = height_at(cell + ivec2(1,0)) - height_at(cell - ivec2(1,0));
 	float dy = height_at(cell + ivec2(0,1)) - height_at(cell - ivec2(0,1));
 	if (display_mode == 1) {

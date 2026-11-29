@@ -62,14 +62,15 @@ func build_options(ed, wb, box: VBoxContainer, id: String) -> void:
 		choice.button_pressed = mode == MODES[i]
 		choice.pressed.connect(_set_mode.bind(MODES[i]))
 		row.add_child(choice)
-	_check(box, "アンチエイリアス", antialias, "antialias")
-	_check(box, "境界をぼかす", feathered, "feathered")
-	var blur: SpinBox = wb._number(feather_radius, 0, 255, "マス")
-	blur.step = 0.1
-	blur.value = feather_radius
-	blur.name = "SelectionFeatherRadius"
-	blur.value_changed.connect(_set_setting.bind("feather_radius"))
-	wb._row(box, "ぼかす半径", blur)
+	if ed.mode == "height":
+		_check(box, "アンチエイリアス", antialias, "antialias")
+		_check(box, "境界をぼかす", feathered, "feathered")
+		var blur: SpinBox = wb._number(feather_radius, 0, 255, "マス")
+		blur.step = 0.1
+		blur.value = feather_radius
+		blur.name = "SelectionFeatherRadius"
+		blur.value_changed.connect(_set_setting.bind("feather_radius"))
+		wb._row(box, "ぼかす半径", blur)
 	_fields.clear()
 	if id in ["fuzzy","by_color"]:
 		build_range_options(ed,wb,box,id)
@@ -126,7 +127,7 @@ func refresh_range() -> void:
 	var cell:=_anchor
 	if not _range_editor.map.in_bounds(cell): cell=Vector2i.ZERO
 	var raw:=range_result(_range_editor,cell,_range_tool=="fuzzy")
-	if feathered and feather_radius>0: raw.feather(feather_radius)
+	if _range_editor.mode=="height" and feathered and feather_radius>0: raw.feather(feather_radius)
 	if _range_editor.mode=="terrain": raw=raw.binary_view().copy()
 	for i in raw.values.size(): raw.values[i]*=.35
 	range_hint=raw
@@ -205,7 +206,7 @@ func _set_setting(value, property: String) -> void:
 
 # 表示中の新しい選択の道具だけが地図のクリックを扱う。
 func _enabled(ed) -> bool:
-	return ed.mode == "height" and ed._height_ui.gimp_selection_active
+	return ed.mode in ["height","terrain"] and ed._height_ui.gimp_selection_active
 
 
 # マスを含む長方形。選択後に押したShiftは縦横をそろえ、Ctrlは開始点を中心にする。
@@ -397,13 +398,13 @@ func _update(ed, cell: Vector2i, shift: bool, ctrl: bool) -> void:
 # 形・縁を決め、操作開始時のマスクとの合成を毎回同じ土台から計算する。
 func _preview(ed) -> void:
 	var dimensions := Vector2i(ed.map.width, ed.map.height)
-	var next = Shape.raster(dimensions, rect, _shape == "ellipse", corner_radius if rounded and _shape == "rect" else 0.0, antialias)
+	var next = Shape.raster(dimensions, rect, _shape == "ellipse", corner_radius if rounded and _shape == "rect" else 0.0, antialias and ed.mode=="height")
 	_combine_preview(ed,next)
 
 
 # 道具で得た選択率に境界のぼかしを掛け、開始時点のマスクと合成する。
 func _combine_preview(ed, next) -> void:
-	if feathered and feather_radius > 0: next.feather(feather_radius)
+	if ed.mode == "height" and feathered and feather_radius > 0: next.feather(feather_radius)
 	if ed.mode=="terrain": next=next.binary_view().copy()
 	if _combined == "replace":
 		preview_mask = next

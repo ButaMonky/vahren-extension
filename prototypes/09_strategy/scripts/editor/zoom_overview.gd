@@ -2,6 +2,7 @@
 extends MultiMeshInstance2D
 
 const DETAIL_ZOOM := 0.5
+const TopView := preload("top_view.gd")
 var source
 var terrain_image: Image
 # 斜めの縮小表示で平らな部分をまとめる高さ。空白は地面のない高さ 0 とする。
@@ -117,14 +118,14 @@ func sync(ed) -> void:
 	var show_small: bool = ed.map != null and ed.camera.zoom.x < DETAIL_ZOOM
 	var detailed_top:bool=ed.map!=null and ed.view_mode=="top" and ed.display.flags!=0
 	show_small=show_small or detailed_top
-	var quick:bool=ed.map!=null and ed.mode=="height" and ed.selection_extras.quick()
+	var quick:bool=ed.map!=null and ed.mode in ["height","terrain"] and ed.selection_extras.quick()
 	only_mask = quick and not show_small
 	show_small=show_small or quick
 	if show_small:
 		var rebuilt: bool = source != ed.map
 		if rebuilt: _build(ed)
 		var iso: bool = ed.view_mode == "iso"
-		var mode: String = ed.height_display_mode if not iso and ed.mode == "height" else "terrain"
+		var mode := TopView.display_for(ed, not iso)
 		if rebuilt or not visible or iso != _iso or mode != _mode:
 			if iso and multimesh.instance_count != source.width*source.height:
 				multimesh.instance_count = source.width*source.height
@@ -134,7 +135,7 @@ func sync(ed) -> void:
 			multimesh.visible_instance_count = -1 if iso else 1
 			_mode = mode
 			material.set_shader_parameter("iso",iso)
-			material.set_shader_parameter("display_mode",maxi(0,["terrain","gray","bands","shade","slope"].find(mode)))
+			material.set_shader_parameter("display_mode", maxi(0, TopView.DISPLAY_MODES.find(mode)))
 		material.set_shader_parameter("quick_mask",quick)
 		material.set_shader_parameter("only_mask",only_mask)
 		if quick:

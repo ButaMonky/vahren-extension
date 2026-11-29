@@ -47,7 +47,7 @@ func poll(ed) -> void:
 	update(ed)
 
 func update(ed) -> void:
-	if ed.map==null or ed.mode!="height" or ed._height_ui==null or not ed._height_ui.settings.tool_cursors:
+	if ed.map==null or ed.mode not in ["height","terrain"] or ed._height_ui==null or not ed._height_ui.settings.tool_cursors:
 		apply("arrow");refresh_key.clear();return
 	var id:String=ed._height_ui.selected_id
 	var stack=ed.layer_stack

@@ -1,5 +1,6 @@
 extends RefCounted
 const IDS := ["unified","rotate","scale","shear","flip","perspective","transform3d","handles"]
+const Terrain := preload("terrain_transform.gd")
 var target:=0
 var method:=1
 var clip:=false
@@ -32,6 +33,10 @@ static func corners(r: Rect2i) -> PackedVector2Array:
 func options(ed,box: Container) -> void:
 	for key in ["target","method"]:
 		var pick:=OptionButton.new()
+		if key=="method" and ed.mode=="terrain":
+			pick.free()
+			box.add_child(ed.make_note("地形は最も近いマスの種類を使います。"))
+			continue
 		for label in (["レイヤー","選択範囲の中身","選択範囲の形だけ"] if key=="target" else ["最近傍","線形","3次"]): pick.add_item(label)
 		pick.select(get(key))
 		box.add_child(ed.make_label("対象" if key=="target" else "補間"))
@@ -57,21 +62,31 @@ func begin(ed) -> bool:
 	id=ed._height_ui.selected_id
 	s.sync_background()
 	index=s.selected
+	if ed.mode=="terrain" and target!=2 and not s.groups.group_id(s.layers[index]).is_empty():
+		ed._message("変形する地形のレイヤーをグループの中から選んでください")
+		return false
 	original=s.layers.duplicate()
 	layers=original.duplicate()
 	image=original[index]
 	mask_before=ed.selection_mask
+	var selection:EditorSelectionMask=ed.edit_selection()
 	if target!=0:
-		if not mask_before.active or mask_before.is_empty():
+		if not selection.active or selection.is_empty():
 			ed._message("先に範囲を選んでください")
 			return false
-		area=mask_before.bounds()
+		area=selection.bounds()
+	else: area=s.area(image)
+	if ed.mode=="terrain" and target!=2:
+		var pieces:=Terrain.cut(ed,image,area,selection if target==1 else null,index==0)
+		image=pieces[0]
+		layers[index]=pieces[1]
+	elif target!=0:
 		var cut: Dictionary=s.sheet("変形した選択",area.size)
 		cut.offset=area.position
 		var left: Dictionary=image.duplicate(true)
 		for i in cut.heights.size():
 			var cell:=area.position+Vector2i(i%area.size.x,i/area.size.x)
-			var w:=mask_before.value(cell)
+			var w:=selection.value(cell)
 			var j: int=s.local_index(image,cell)
 			if target==2:
 				cut.influence[i]=w
@@ -86,7 +101,6 @@ func begin(ed) -> bool:
 		cut.has_terrain=cut.terrain.count("")<cut.terrain.size()
 		layers[index]=left
 		image=cut
-	else: area=s.area(image)
 	base=corners(area)
 	quad=base.duplicate()
 	pivot=Vector2(area.position)+Vector2(area.size)*0.5
@@ -155,7 +169,7 @@ func preview(ed) -> void:
 		valid=false
 		return
 	var s=ed.layer_stack
-	var warped: Dictionary=s.compositor().warp_layer(image,quad,r,method)
+	var warped: Dictionary=s.compositor().warp_layer(image,quad,r,0 if ed.mode=="terrain" else method)
 	valid=not warped.is_empty()
 	if not valid: return
 	if target==2:
@@ -168,7 +182,16 @@ func preview(ed) -> void:
 		ed._restore_selection(mask_after,mask_after.bounds())
 	else:
 		var next:=layers.duplicate()
-		if target==1: next.insert(index+1,warped)
+		var selected:=index
+		if ed.mode=="terrain":
+			var placed:=Terrain.place(ed,layers[index],warped,index==0)
+			if placed.is_empty():
+				valid=false
+				return
+			next[index]=placed
+		elif target==1:
+			next.insert(index+1,warped)
+			selected+=1
 		else:
 			if index==0:
 				for i in warped.terrain.size():
@@ -176,7 +199,7 @@ func preview(ed) -> void:
 				warped.influence=PackedFloat32Array()
 			next[index]=warped
 		var dirty: Rect2i=s.area(s.layers[s.selected]).merge(r).merge(area)
-		s._structure(ed,next,index+1 if target==1 else index,dirty)
+		s._structure(ed,next,selected,dirty)
 	ed._overlay.queue_redraw()
 
 func restore(ed) -> void:
@@ -329,16 +352,17 @@ func update_drag(ed,cell: Vector2,shift: bool,ctrl: bool) -> void:
 			"shear": quad[i]=prior[i]+Vector2(diff.x*(prior[i].y-pivot.y)/maxf(1,area.size.y*0.5),diff.y*(prior[i].x-pivot.x)/maxf(1,area.size.x*0.5))
 			_: quad[i]=prior[i]+diff
 
-func draw(node: Node2D,ed) -> void:
+func draw(node: Node2D,ed,projection=null) -> void:
 	var s=ed.layer_stack
 	if s.layers.is_empty(): return
-	var points:=quad if active else corners(s.area(s.layers[s.selected]) if target==0 else ed.selection_mask.bounds())
+	var surface=ed if projection==null else projection
+	var points:=quad if active else corners(s.area(s.layers[s.selected]) if target==0 else ed.edit_selection().bounds())
 	var line:=PackedVector2Array()
-	for v in points: line.append(ed._g(v.x,v.y))
+	for v in points: line.append(surface._g(v.x,v.y))
 	line.append(line[0])
-	node.draw_polyline(line,Color.SKY_BLUE,2/ed.camera.zoom.x)
+	node.draw_polyline(line,Color.SKY_BLUE,2/surface.camera.zoom.x)
 	for i in 4:
-		for p in [line[i],line[i].lerp(line[i+1],0.5)]: node.draw_circle(p,4/ed.camera.zoom.x,Color.WHITE)
+		for p in [line[i],line[i].lerp(line[i+1],0.5)]: node.draw_circle(p,4/surface.camera.zoom.x,Color.WHITE)
 	if active:
-		for v in moved: node.draw_circle(ed._g(v.x,v.y),5/ed.camera.zoom.x,Color.GOLD)
-		node.draw_circle(ed._g(pivot.x,pivot.y),3/ed.camera.zoom.x,Color.ORANGE)
+		for v in moved: node.draw_circle(surface._g(v.x,v.y),5/surface.camera.zoom.x,Color.GOLD)
+		node.draw_circle(surface._g(pivot.x,pivot.y),3/surface.camera.zoom.x,Color.ORANGE)

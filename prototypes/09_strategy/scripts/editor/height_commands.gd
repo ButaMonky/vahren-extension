@@ -10,6 +10,9 @@ const Search := preload("height_command_search.gd")
 
 # メニューとキーから、同じ地図・表示・窓の操作を呼ぶ。
 static func run(ed, action: String, value = null) -> void:
+	if ed.mode == "terrain" and action in ["erase_height", "fill_fg", "fill_bg", "stroke_selection"]:
+		_fill_terrain(ed, action)
+		return
 	var was_zoom: Vector2 = ed.camera.zoom
 	match action:
 		"new": ed._ask_new()
@@ -41,7 +44,8 @@ static func run(ed, action: String, value = null) -> void:
 		"fit", "center": ed.frame_map(action == "fit")
 		"path_selection": ed.path_tool.command("選択範囲に")
 		"selection_path": ed.path_tool.command("選択範囲をパスに")
-		"carve_path": preload("path_carve.gd").show_for(ed)
+		"carve_path":
+			if ed.mode=="height": preload("path_carve.gd").show_for(ed)
 		"autosaves": ed.autosave.open_list()
 		"guides": ed.guides.menu()
 		"rulers": ed.guides.rulers=not ed.guides.rulers
@@ -166,7 +170,11 @@ static func shortcut(ed, event: InputEventKey) -> bool:
 	var key := event.keycode
 	var chord := event.get_keycode_with_modifiers()
 	if Catalog.TOOL_KEYS.has(chord):
-		ed._height_ui.select_tool(Catalog.TOOL_KEYS[chord])
+		var id: String = Catalog.TOOL_KEYS[chord]
+		if ed.mode == "terrain":
+			if not Catalog.terrain_has(id): return false
+			if id == "eraser" and ed._height_ui.selected_id == "eraser": id = "brush"
+		ed._height_ui.select_tool(id)
 		return true
 	if not event.ctrl_pressed and _direction(key) != Vector2.ZERO:
 		pan(ed, _direction(key), event.shift_pressed)
@@ -247,6 +255,28 @@ static func _select(ed, action: String) -> void:
 						next.set_value(Vector2i(x, y), 1.0)
 			next.invert()
 			ed.apply_selection(next, "選択範囲の反転")
+
+
+# 地形の消去・描画は、選択したマスの地形だけを更新する。
+static func _fill_terrain(ed, action: String) -> void:
+	var mask = ed.edit_selection()
+	var area: Rect2i = mask.bounds() if mask.active else ed.selection_tool().rect
+	area = area.intersection(Rect2i(0, 0, ed.map.width, ed.map.height))
+	if not area.has_area(): return
+	var tool = ed.tools[ed._tool_numbers.tool_terrain]
+	var terrain: String = tool.current if action in ["fill_fg","stroke_selection"] else ed._height_ui.background_terrain
+	ed.begin_edit()
+	for y in range(area.position.y, area.end.y):
+		for x in range(area.position.x, area.end.x):
+			var cell := Vector2i(x,y)
+			if mask.active and mask.value(cell) < 0.5: continue
+			if action == "stroke_selection":
+				var border := false
+				for dir in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+					if not area.has_point(cell+dir) or (mask.active and mask.value(cell+dir)<0.5): border = true
+				if not border: continue
+			ed.set_cell(cell, terrain, -1, -1, action == "erase_height")
+	ed.end_edit("選択範囲の地形を消す" if action == "erase_height" else "選択範囲の地形を塗る")
 
 
 # 明示的に選んだ範囲だけを塗る。強さの重みはほかの道具と同じ set_cell が一度だけ掛ける。

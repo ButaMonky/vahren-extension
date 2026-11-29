@@ -87,7 +87,7 @@ func command(action: String) -> void:
 	var old:=paths().duplicate(true)
 	var path:=active()
 	if action=="新規" or action=="選択範囲をパスに":
-		paths().append({"name":"パス %d"%(paths().size()+1),"visible":true,"lines":Model.from_selection(ed.selection_mask) if action=="選択範囲をパスに" else []})
+		paths().append({"name":"パス %d"%(paths().size()+1),"visible":true,"lines":Model.from_selection(ed.edit_selection()) if action=="選択範囲をパスに" else []})
 		selected=paths().size()-1
 		line_index=0
 	elif not path.is_empty():
@@ -103,6 +103,7 @@ func command(action: String) -> void:
 	finish(old)
 
 func edit_node_height(value:int,relative:bool) -> void:
+	if ed.mode=="terrain":return
 	if active().is_empty() or line_index<0 or line_index>=active().lines.size():return
 	var line:Dictionary=active().lines[line_index]
 	if held<0 or held>=line.nodes.size():return
@@ -142,7 +143,8 @@ func stroke_path() -> void:
 		var tool = ed.tools[ed._tool_numbers.tool_terrain]
 		tool.paint_engine.begin()
 		ed.begin_edit()
-		tool.paint_engine.stroke_path(ed, active().get("lines", []), tool.current, ed.brush_diameter)
+		var terrain:String=ed._height_ui.background_terrain if tool.erasing else tool.current
+		tool.paint_engine.stroke_path(ed, active().get("lines", []), terrain, ed.brush_diameter)
 		ed.end_edit("地形でパスをなぞる")
 		return
 	var id:String=ed._height_ui.selected_id
@@ -197,10 +199,24 @@ func open_height_profile() -> void:
 func controls(box: Container) -> void:
 	box.add_child(ed.make_label("このパスで…"))
 	var uses:=HFlowContainer.new();box.add_child(uses)
-	for title in Edit.USES:uses.add_child(ed._button(title,use_path.bind(title)))
+	for title in available_uses():uses.add_child(ed._button(title,use_path.bind(title)))
 	var edits:=HFlowContainer.new();box.add_child(edits)
 	for title in Edit.OPERATIONS:edits.add_child(ed._button(title,edit_action.bind(title)))
 	preload("path_pattern.gd").controls(self,box)
+	if ed.mode!="terrain": _node_height_controls(box)
+	var mode:=OptionButton.new()
+	for label in ["作る","直す（Ctrl）","動かす（Alt）"]: mode.add_item(label)
+	mode.select(tool_mode)
+	mode.item_selected.connect(func(i): tool_mode=i)
+	box.add_child(mode)
+	box.add_child(ed.make_note("点を置いて引くと曲線。Ctrl＋始点で閉じ、Enterで確定。"))
+
+# 地形の描画では標高や彫刻の項目を出さず、選択と地形でのなぞりを使う。
+func available_uses() -> Array:
+	return ["選択範囲にする","なぞって描く"] if ed.mode=="terrain" else Edit.USES
+
+# 点の高さ指定は高さモードの道具欄から開く。
+func _node_height_controls(box:Container) -> void:
 	var point_mode:=OptionButton.new()
 	point_mode.add_item("点の絶対高度");point_mode.add_item("点の相対高度")
 	box.add_child(point_mode)
@@ -211,12 +227,6 @@ func controls(box: Container) -> void:
 	enter.text="選んだ点に高さを設定"
 	box.add_child(enter)
 	enter.pressed.connect(func():edit_node_height(int(point_height.value),point_mode.selected==1))
-	var mode:=OptionButton.new()
-	for label in ["作る","直す（Ctrl）","動かす（Alt）"]: mode.add_item(label)
-	mode.select(tool_mode)
-	mode.item_selected.connect(func(i): tool_mode=i)
-	box.add_child(mode)
-	box.add_child(ed.make_note("点を置いて引くと曲線。Ctrl＋始点で閉じ、Enterで確定。"))
 
 func pointer(event: InputEvent) -> bool:
 	if event is InputEventKey:
@@ -440,7 +450,7 @@ func popup_actions() -> void:
 	var menu := PopupMenu.new()
 	menu.name = "PathActions"
 	ed._ui.add_child(menu)
-	for title in Edit.USES:menu.add_item(title)
+	for title in available_uses():menu.add_item(title)
 	menu.add_separator()
 	for title in Edit.OPERATIONS:menu.add_item(title)
 	menu.index_pressed.connect(func(i):
@@ -452,6 +462,7 @@ func popup_actions() -> void:
 	menu.popup()
 
 func use_path(title:String) -> void:
+	if title not in available_uses():return
 	if active().is_empty() or active().lines.is_empty():
 		ed._message("地図に点を置いてパスを作るか、一覧でパスを選びます");return
 	if title in ["高さを決める","彫る/盛る"]:
