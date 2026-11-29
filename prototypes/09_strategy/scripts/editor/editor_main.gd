@@ -2905,7 +2905,9 @@ func _build_tool_options() -> void:
 	_brush_label.visible = tool.uses_brush() and not selection.pasting
 	_brush_slider.visible = _brush_label.visible
 	_brush_number.visible = _brush_label.visible
-	if selection.pasting:
+	if mode=="terrain":
+		_height_ui.build_terrain_quick(tool,selection)
+	elif selection.pasting:
 		selection.build_paste_quick(_quick_bar)
 	else:
 		tool.build_quick(_quick_bar)

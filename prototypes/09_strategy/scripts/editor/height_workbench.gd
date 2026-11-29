@@ -37,6 +37,10 @@ var _choosing_terrain := false
 var display_picker: OptionButton
 var _left: VBoxContainer
 var _preview: VBoxContainer
+var _terrain_quick := VBoxContainer.new()
+var _terrain_size := HBoxContainer.new()
+var _terrain_buttons := HBoxContainer.new()
+var _terrain_actions := HFlowContainer.new()
 var _old_scroll: ScrollContainer
 var _left_panel: PanelContainer
 var _tab_back: Node2D
@@ -107,6 +111,12 @@ func setup(ed, layout: VBoxContainer) -> void:
 	options.name = "HeightOptions"
 	options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(options)
+	_terrain_quick.name = "TerrainQuickSettings"
+	options.add_child(_terrain_quick)
+	_terrain_quick.add_child(_terrain_size)
+	_terrain_size.add_child(editor.make_label("筆の直径"))
+	_terrain_quick.add_child(_terrain_buttons)
+	_terrain_quick.add_child(_terrain_actions)
 	options.add_child(_preview)
 	resources.name = "HeightResources"
 	editor._inspector.add_child(resources)
@@ -124,6 +134,12 @@ func activate(on: bool) -> void:
 		_make_groups()
 	_display_title.visible = editor.mode != "terrain"
 	display_picker.visible = editor.mode != "terrain"
+	var terrain: bool = on and editor.mode=="terrain"
+	var brush_parent: Container = _terrain_size if terrain else editor._quick_bar
+	if editor._brush_number.get_parent() != brush_parent:
+		editor._brush_number.reparent(brush_parent,false)
+		if not terrain: brush_parent.move_child(editor._brush_number,2)
+	_terrain_quick.visible = terrain
 	_tab_back.visible = on
 	menu_bar.visible = on
 	_left.visible = on
@@ -138,6 +154,29 @@ func activate(on: bool) -> void:
 		editor._options.show()
 		editor._quick_bar.get_parent().show()
 	panels.activate(on)
+
+
+# 地形の筆径は位置と直接入力を兼ねる一つの欄にまとめ、対称・貼付の項目は左列の幅で折り返す。
+func build_terrain_quick(tool, selection) -> void:
+	for row in [_terrain_buttons,_terrain_actions]:
+		for child in row.get_children():
+			row.remove_child(child)
+			child.queue_free()
+	_terrain_quick.visible = selection.pasting or selected_id in Catalog.TERRAIN_PAINT or selected_id in ["edge","mask","legacy_select"]
+	sync_terrain_size(tool)
+	if selection.pasting:
+		selection.build_paste_quick(_terrain_actions)
+	else:
+		tool.build_quick(_terrain_buttons)
+		if editor._uses_symmetry() and not (tool==editor.tools[editor._tool_numbers.tool_terrain] and tool.paint_kind in ["fill","gradient"]):
+			editor._build_symmetry_bar(_terrain_actions)
+	_terrain_buttons.visible = _terrain_buttons.get_child_count()>0
+	_terrain_actions.visible = _terrain_actions.get_child_count()>0
+
+
+# 線やブラシなど、実際に筆幅を使う形にだけ直径を表示する。
+func sync_terrain_size(tool) -> void:
+	_terrain_size.visible = tool.uses_brush() and not editor.selection_tool().pasting and (not tool.uses_shape() or tool.get("shape")==2)
 
 
 # 明るい地図の上でもメニューと地図タブの文字が読めるよう、帯の背面だけを塗る。
@@ -580,7 +619,8 @@ func _show_tool(id: String) -> void:
 	var legacy_options: bool = id in Catalog.WORKING and id != "brush" and not gimp_selection_active
 	if terrain: legacy_options = id in Catalog.TERRAIN_PAINT or id in ["edge","mask","legacy_select"]
 	editor._options.visible = legacy_options
-	editor._quick_bar.get_parent().visible = legacy_options
+	editor._quick_bar.get_parent().visible = legacy_options and not terrain
+	_terrain_quick.visible = terrain and (legacy_options or editor.selection_tool().pasting)
 	for child in _preview.get_children():
 		_preview.remove_child(child)
 		child.queue_free()

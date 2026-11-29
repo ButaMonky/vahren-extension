@@ -30,6 +30,10 @@ func _initialize() -> void:
 	await settle()
 	check("共通の上メニューから地形で使う10項目を表示", menu_names(wb.menu_bar)==height_menus and height_menus.size()==10)
 	check("左の道具箱・道具設定、中央の地図、右の4枚のパネル",wb.grid.is_visible_in_tree() and wb.options.is_visible_in_tree() and wb.resources.is_visible_in_tree() and wb.grid.global_position.x < ed._map_space.get_global_rect().get_center().x and ed._map_space.get_global_rect().get_center().x < wb.resources.global_position.x and wb.dock_tabs==tabs)
+	wb.select_tool("brush")
+	await settle()
+	var quick := wb.options.find_child("TerrainQuickSettings",true,false) as Control
+	check("地形の上段に旧操作帯を残さず、左に筆径・消しゴム・対称を置く",not ed._quick_bar.get_parent().is_visible_in_tree() and quick.is_visible_in_tree() and quick.find_child("BrushDiameter",true,false).is_visible_in_tree() and quick.find_child("TerrainEraser",true,false).is_visible_in_tree() and quick.find_child("SymmetryMode",true,false).is_visible_in_tree())
 	var visible_ids := []
 	for group in wb._groups: visible_ids.append_array(group)
 	for id in REQUIRED: check("地形にある道具 "+id,id in visible_ids)
@@ -72,6 +76,16 @@ func _initialize() -> void:
 		await tap(pos)
 		check("2画面の"+kind+"で地形だけを塗る",ed.map.terrain[ed.map.idx(cell)]=="rock" and ed.map.heights==h)
 		ed.undo()
+	# 報告用の画面は、地形の塗り分けと高低差がある同梱の谷を両側に表示する。
+	ed.replace_map(ed.DataLoader.load_json("res://data/maps/valley.json"),false)
+	wb.select_tool("brush")
+	ed.split_view.set_enabled(true)
+	for kind: String in ["top","iso"]:
+		ed.split_view.activate_kind(kind)
+		ed.set_zoom_scale(0.65)
+		await settle()
+		ed.look_at_cell(Vector2(ed.map.width,ed.map.height)*0.5)
+		await settle()
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png("user://task-103.png")
 	ed.split_view.set_enabled(false)
