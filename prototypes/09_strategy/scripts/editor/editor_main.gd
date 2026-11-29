@@ -45,6 +45,7 @@ const TOOLS := [
 	preload("res://scripts/editor/tool_shape.gd"),
 	preload("res://scripts/editor/tool_gimmick.gd"),
 	preload("res://scripts/editor/tool_assets.gd"),
+	preload("res://scripts/editor/tool_terrain_maker.gd"),
 ]
 const TEAM_COLORS := [Color("#5b9bff"), Color("#ff6a5e")]
 const ZOOMS := [1, 2, 3, 4]
@@ -54,6 +55,10 @@ const INSPECTOR_W := 380
 const PANELS := [preload("res://scripts/editor/panel_map.gd"), preload("res://scripts/editor/panel_terrain_types.gd"), preload("res://scripts/editor/panel_effects.gd")]
 
 var data := {}
+var terrain_library_root:=Library.ROOT
+var common_terrain_defs:Dictionary={}
+var _tile_world:=""
+var _tile_root:=Library.ROOT
 var tileset: TilesetRes
 var map: BattleMap
 var sim
@@ -121,6 +126,9 @@ var paint_input := preload("height_paint_input.gd").new()
 var _height_ui := preload("height_workbench.gd").new()
 var _mode_tabs: TabBar
 var _top_bar: HBoxContainer
+var terrain_maker
+var _maker_page: PanelContainer
+var _maker_minimap_visible := true
 var _map_space: Control
 var _map_panel
 var _quick_bar: HBoxContainer
@@ -391,6 +399,7 @@ class BrushOverlay extends Node2D:
 func _ready() -> void:
 	get_window().files_dropped.connect(func(paths):
 		var images := preload("image_layer_dialog.gd")
+		if mode == "terrain_maker": return
 		if mode == "height":
 			images.drop_images(paths,self)
 		elif map != null and not paths.is_empty() and paths[0].get_extension().to_lower() in ["png","jpg","jpeg","webp","bmp"]:
@@ -403,6 +412,7 @@ func _ready() -> void:
 		"effects": EffectData.effects_v2(DataLoader.load_json("res://data/effects.json")),
 		"tileset": Library.tileset_with_tiles(DataLoader.load_json("res://data/tileset.json")),
 	}
+	common_terrain_defs=data.terrains
 	tileset = TilesetRes.new()
 	tileset.setup(data["tileset"])
 	view = BattleView.new()
@@ -629,6 +639,7 @@ func _show_active_doc() -> void:
 	_update_history_buttons()
 	_update_title()
 	_select_tool(tool_i)
+	if mode == "terrain_maker" and terrain_maker != null: _show_maker(true)
 	_refresh_zoom_limits()
 
 
@@ -828,7 +839,8 @@ func _load_map(m: Dictionary, keep_mask := false, expanding_footprint := false) 
 		add_child(view)
 	_deferred_height_rect = Rect2i()
 	map = BattleMap.new()
-	map.setup(m, data["terrains"], data["rules"], data["objects"])
+	map.setup(m, common_terrain_defs, data["rules"], data["objects"],terrain_library_root)
+	_sync_world_assets()
 	map.moves = data.get("move_types",{})
 	var dimensions := Vector2i(map.width, map.height)
 	if not keep_mask or selection_mask.dimensions != dimensions:
@@ -857,7 +869,7 @@ func _load_map(m: Dictionary, keep_mask := false, expanding_footprint := false) 
 	view.setup(sim, tileset)
 	view.visible = view_mode == "iso"
 	top_view.queue_redraw()
-	minimap.setup(view, camera, data["terrains"])
+	minimap.setup(view, camera, map.terrain_defs)
 	view.minimap = minimap
 	_section.reset_map()
 	_refresh_zoom_limits()
@@ -865,11 +877,38 @@ func _load_map(m: Dictionary, keep_mask := false, expanding_footprint := false) 
 
 # 素材ライブラリの地形タイルが変わったら、タイルを読み直して描き直す（元に戻すの記録は変えない）
 func reload_tileset() -> void:
-	data["tileset"] = Library.tileset_with_tiles(DataLoader.load_json("res://data/tileset.json"))
-	tileset = TilesetRes.new()
-	tileset.setup(data["tileset"])
+	_tile_root=""
 	if map != null:
 		_load_map(map.to_dict(), true)
+
+
+# 世界の地形定義と表示用タイルをそろえる。違う世界で使った同名のタイルは再利用しない。
+func _sync_world_assets() -> void:
+	if _tile_world!=map.world or _tile_root!=terrain_library_root:
+		_tile_world=map.world
+		_tile_root=terrain_library_root
+		data.tileset=Library.tileset_with_tiles(DataLoader.load_json("res://data/tileset.json"),Library.load_tiles(terrain_library_root,map.world))
+		tileset=TilesetRes.new()
+		tileset.setup(data.tileset)
+	data.terrains=map.base_terrain_defs
+	tileset.apply_terrain_definitions(map.terrain_defs)
+
+
+# 作者の保存後と地図の世界変更後に、編集中のマス・レイヤー・履歴を保って表示を更新する。
+func refresh_world_terrains() -> void:
+	if map==null:return
+	map.common_terrain_defs=common_terrain_defs
+	map.base_terrain_defs=preload("../terrain_world.gd").resolve(common_terrain_defs,map.world,terrain_library_root)
+	map.refresh_terrain_overrides()
+	_tile_root=""
+	_sync_world_assets()
+	view.setup(sim,tileset)
+	minimap.setup(view,camera,map.terrain_defs)
+	view.minimap=minimap
+	overview.source=null
+	revision+=1
+	top_view.queue_redraw()
+	_overlay.queue_redraw()
 
 
 # 地図全体の交換を一回で元に戻せるようにする。
@@ -912,7 +951,7 @@ func map_for_save() -> Dictionary:
 		var box:=preload("../map_footprint.gd").ground_bounds(map)
 		if box.size!=Vector2i(map.width,map.height):
 			var working:=BattleMap.new()
-			working.setup(saved,map.base_terrain_defs,map.rules,map.object_defs)
+			working.setup(saved,map.common_terrain_defs,map.rules,map.object_defs,map.terrain_library_root)
 			saved=preload("resize_map.gd").model(working,box.size,-box.position,"grass",map.sea,false,false,[0,0,0,0,0])
 	return saved
 
@@ -1612,6 +1651,7 @@ func _set_meta_state(m: Dictionary) -> void:
 	map.deploy = (m["deploy"] as Array).duplicate(true)
 	map.terrain_overrides = (m["terrain_overrides"] as Dictionary).duplicate(true)
 	map.refresh_terrain_overrides()
+	_sync_world_assets()
 	display.clear()
 	map.gimmicks = (m["gimmicks"] as Array).duplicate()
 	gimmick_docs = (m["docs"] as Array).duplicate(true)
@@ -2052,6 +2092,7 @@ func ground_cell_at(point: Vector2) -> Vector2i:
 
 # ---------- 毎フレーム ----------
 func _process(delta: float) -> void:
+	if mode == "terrain_maker": return
 	precision.sync_document()
 	tool_cursor.poll(self)
 	if view!=null and is_instance_valid(view._grid_layer):view._grid_layer.modulate.a=0. if mode=="height" and view_mode=="iso" else 1.
@@ -2199,6 +2240,7 @@ func _terrain_rectangle() -> bool:
 
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
+	if mode == "terrain_maker": return
 	var split_drag := split_view.enabled and event is InputEventMouse and split_view.constrain_drag(event)
 	if precision.input(event):get_viewport().set_input_as_handled();return
 	tool_cursor.event(self,event)
@@ -2358,6 +2400,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	if _tab_shortcut(event):
+		return
+	if mode == "terrain_maker":
+		if event is InputEventKey and event.pressed and not event.echo:
+			var owner := get_viewport().gui_get_focus_owner()
+			if event.ctrl_pressed and event.keycode == KEY_S:
+				terrain_maker.save_current()
+				get_viewport().set_input_as_handled()
+			elif not (owner is LineEdit or owner is TextEdit or event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
+				for definition in EditorModes.MODES:
+					if event.keycode == definition.key:
+						set_mode(definition.id)
+						get_viewport().set_input_as_handled()
+						break
 		return
 	if paint_input.drawing and event is InputEventKey: return
 	if event is InputEventKey and event.pressed and event.echo and event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed and event.keycode in [KEY_Y,KEY_Z]:
@@ -2779,6 +2834,24 @@ func set_mode(id: String, requested_tool := -1) -> void:
 		button.show()
 	_select_tool(requested_tool if requested_tool >= 0 else _last_tool.get(id, _tool_numbers[definition.tools[0]]))
 	if requested_tool < 0 and _document_tools.has(id): _height_ui.select_tool(_document_tools[id])
+	_show_maker(id == "terrain_maker")
+
+
+# モードのタブと地図タブを残し、中央の作業領域を定義の編集に切り替える。
+func _show_maker(on: bool) -> void:
+	if on:
+		if not _maker_page.visible: _maker_minimap_visible = minimap.visible
+		if terrain_maker == null:
+			terrain_maker = preload("terrain_maker.gd").new()
+			_maker_page.add_child(terrain_maker)
+			terrain_maker.setup(self)
+		terrain_maker.open()
+		minimap.hide()
+		_quick_bar.get_parent().hide()
+	elif _maker_page.visible:
+		minimap.visible = _maker_minimap_visible
+	_maker_page.visible = on
+	_map_space.get_parent().visible = not on
 
 
 # タブを押したときも、キーと同じ処理でモードを選ぶ。
@@ -3046,6 +3119,12 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 	_options.add_theme_constant_override("separation", 6)
 	scroll.add_child(_options)
 
+	_maker_page = PanelContainer.new()
+	_maker_page.name = "TerrainMakerPage"
+	_maker_page.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_maker_page.add_theme_stylebox_override("panel", _panel_style(Color("#20232a")))
+	layout.add_child(_maker_page)
+	_maker_page.hide()
 	_bottom_dock = PanelContainer.new()
 	_bottom_dock.name = "BottomDock"
 	_bottom_dock.custom_minimum_size.y = 300

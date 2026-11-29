@@ -40,8 +40,8 @@ func _build(ed, shift := Vector2i.ZERO, added: Dictionary = {}) -> void:
 	aux_image=null
 	peak_update=-1
 	palette.clear()
-	for id in ed.data.terrains:
-		palette[id] = Color(String(ed.data.terrains[id].get("color","#808080")))
+	for id in ed.map.terrain_defs:
+		palette[id] = Color(String(ed.map.terrain_defs[id].get("color","#808080")))
 	var w: int = source.width
 	var h: int = source.height
 	terrain_image = Image.create_empty(w,h,false,Image.FORMAT_RGBA8)

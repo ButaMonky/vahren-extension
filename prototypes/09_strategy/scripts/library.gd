@@ -15,13 +15,13 @@ static func root_dir() -> String:
 	return ROOT
 
 
-static func worlds() -> Array[String]:
+static func worlds(root:=ROOT) -> Array[String]:
 	var out: Array[String] = []
-	var d := DirAccess.open(ROOT)
+	var d := DirAccess.open(root)
 	if d == null:
 		return out
 	for n in d.get_directories():
-		if FileAccess.file_exists("%s/%s/library.json" % [ROOT, n]):
+		if FileAccess.file_exists("%s/%s/library.json" % [root, n]):
 			out.append(n)
 	out.sort()
 	if out.has("共通"):
@@ -30,8 +30,8 @@ static func worlds() -> Array[String]:
 	return out
 
 
-static func load_world(world: String) -> Dictionary:
-	var text := FileAccess.get_file_as_string("%s/%s/library.json" % [ROOT, world])
+static func load_world(world: String,root:=ROOT) -> Dictionary:
+	var text := FileAccess.get_file_as_string("%s/%s/library.json" % [root, world])
 	if text.is_empty():
 		return {}
 	var v = JSON.parse_string(text)
@@ -82,18 +82,22 @@ static func sound_paths() -> Dictionary:
 
 # 地形タイル [{"id","name","image"(res のパス),"liquid","fall","above","terrains","world"}]。
 #   世界の順（共通が先）、同じ世界の中は id の文字の順。同じ id は後の世界が勝つ
-static func load_tiles() -> Array:
+static func load_tiles(root:=ROOT,preferred_world:="") -> Array:
 	var by_id := {}
 	var order: Array[String] = []
-	for w in worlds():
-		var lib := load_world(w)
+	var sources:=worlds(root)
+	if preferred_world!="" and sources.has(preferred_world):
+		sources.erase(preferred_world)
+		sources.append(preferred_world)
+	for w in sources:
+		var lib := load_world(w,root)
 		var tiles: Dictionary = lib.get("tiles", {})
 		var ids: Array = tiles.keys()
 		ids.sort()
 		for id in ids:
 			var t: Dictionary = tiles[id]
 			var e := {"id": String(id), "name": String(t.get("name", id)),
-				"image": "%s/%s/%s" % [ROOT, w, String(t.get("image", "tiles/%s.png" % id))],
+				"image": "%s/%s/%s" % [root, w, String(t.get("image", "tiles/%s.png" % id))],
 				"liquid": bool(t.get("liquid", false)), "fall": t.get("fall", ["#73c7ed", "#4f9ed9"]),
 				"above": String(t.get("above", "")), "terrains": t.get("terrains", []), "world": w}
 			if not by_id.has(e["id"]):

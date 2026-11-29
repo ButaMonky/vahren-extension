@@ -253,6 +253,7 @@ class GridLayer extends Node2D:
 func setup(p_sim, p_ts: TilesetRes) -> void:
 	sim = p_sim
 	ts = p_ts
+	ts.apply_terrain_definitions(sim.map.terrain_defs)
 	step = ts.step_px
 	for ch in get_children():
 		ch.queue_free()
@@ -296,7 +297,8 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	for w in renderer.waterfalls:
 		_add_fall(w)
 	# 最初の1回を描き終わったら、全部を描く係は隠す（以後は描き直す係だけが描く）
-	RenderingServer.frame_post_draw.connect(_hide_full, CONNECT_ONE_SHOT)
+	if not RenderingServer.frame_post_draw.is_connected(_hide_full):
+		RenderingServer.frame_post_draw.connect(_hide_full, CONNECT_ONE_SHOT)
 	_zone_layer = ZoneLayer.new()
 	_zone_layer.view = self
 	_zone_layer.visible = show_zones

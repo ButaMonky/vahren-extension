@@ -5,6 +5,8 @@ var sorted_objects:Array=[]
 var redraw_needed:=true
 
 func setup(p_sim,p_ts: TilesetRes) -> void:
+	# 地形の世界定義を更新した後は現在の格子・区域を新しい描画に入れ替える。
+	for child in get_children():child.queue_free()
 	sim=p_sim
 	ts=p_ts
 	step=ts.step_px

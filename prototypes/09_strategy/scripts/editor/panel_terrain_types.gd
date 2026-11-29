@@ -41,7 +41,7 @@ func set_mode(m: int) -> void:
 func current() -> Dictionary:
 	if mode == MODE_MAP:
 		return editor.map.terrain_defs.get(selected, {})
-	return editor.data["terrains"].get(selected, {})
+	return editor.common_terrain_defs.get(selected, {})
 
 
 # 名前を変える（全体だけ）。うまくいけば ""、だめなら理由
@@ -124,8 +124,8 @@ func add_terrain(id: String) -> String:
 # 保存する形（v2）。passable / move_cost（読み込み用に足したもの）は書かない
 func to_file_dict() -> Dictionary:
 	var terrains := {}
-	for id in editor.data["terrains"]:
-		var d: Dictionary = editor.data["terrains"][id]
+	for id in editor.common_terrain_defs:
+		var d: Dictionary = editor.common_terrain_defs[id]
 		var o := {}
 		for k in d:
 			if k != "passable" and k != "move_cost":
@@ -150,10 +150,10 @@ func save_to(path: String = SAVE_PATH) -> bool:
 # ---------- 中の仕組み ----------
 # 全体の定義を fn で変え、元に戻せるように記録する
 func _change_all(label: String, fn: Callable) -> String:
-	if not editor.data["terrains"].has(selected):
+	if not editor.common_terrain_defs.has(selected):
 		return "地形を選んでください"
 	var id := selected
-	var before: Dictionary = (editor.data["terrains"][id] as Dictionary).duplicate(true)
+	var before: Dictionary = (editor.common_terrain_defs[id] as Dictionary).duplicate(true)
 	var after: Dictionary = before.duplicate(true)
 	fn.call(after)
 	EffectData.finish_terrain(after)
@@ -178,12 +178,11 @@ func _change_override(label: String, key: String, value) -> String:
 # 全体の定義を入れる（null なら消す）。地図の定義も作り直す
 func _set_terrain(id: String, d) -> void:
 	if d == null:
-		editor.data["terrains"].erase(id)
+		editor.common_terrain_defs.erase(id)
 	else:
-		editor.data["terrains"][id] = (d as Dictionary).duplicate(true)
+		editor.common_terrain_defs[id] = (d as Dictionary).duplicate(true)
 	unsaved = true
-	editor.map.base_terrain_defs = EffectData.terrains_v2(editor.data["terrains"])
-	editor.map.refresh_terrain_overrides()
+	editor.refresh_world_terrains()
 	_refresh()
 
 
@@ -194,6 +193,7 @@ func _set_override(id: String, o) -> void:
 	else:
 		editor.map.terrain_overrides[id] = (o as Dictionary).duplicate(true)
 	editor.map.refresh_terrain_overrides()
+	editor._sync_world_assets()
 	_refresh()
 
 
@@ -239,7 +239,7 @@ func _refresh() -> void:
 	if _list == null or not is_instance_valid(_list):
 		return
 	_list.clear()
-	for id in editor.terrain_ids():
+	for id in (editor.common_terrain_defs.keys() if mode==MODE_ALL else editor.terrain_ids()):
 		var mark := "　＊" if editor.map.terrain_overrides.has(id) else ""
 		var i := _list.add_item("%s（%s）%s" % [editor.data["terrains"][id].get("name", id), id, mark])
 		_list.set_item_metadata(i, id)

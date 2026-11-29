@@ -10,6 +10,7 @@ var layer_tiles: Array = []              # 層ごとに、番号0〜15のタイ�
 var layer_liquid: Array[bool] = []       # 層ごとに、水面のように平らな液体か（水・マグマ・毒沼・浅瀬）
 var layer_fall: Array = []               # 層ごとに、段を落ちるときの色 [上, 下]
 var terrain_layer := {}                  # 地形ID → 層の番号
+var _original_layers := {}
 var cliff := {}                          # "L"/"R" → 面1段ぶんの画像（16x16）
 var stairs := {}
 var cliff_pattern: Image                 # 斜面の崖に貼る、くり返せる模様
@@ -46,6 +47,7 @@ func setup(def: Dictionary) -> void:
 		layer_tiles.append(tiles)
 	for t in def["terrain_layer"]:
 		terrain_layer[String(t)] = layer_ids.find(String(def["terrain_layer"][t]))
+	_original_layers=terrain_layer.duplicate()
 	cliff = _split_faces(load_png(def["cliff"]), 0)
 	stairs = _split_faces(load_png(def["stairs"]), 0)
 	if def.has("cliff_pattern"):
@@ -78,6 +80,16 @@ func layer_of(terrain_id: String) -> int:
 	if terrain_layer.has(terrain_id):
 		return int(terrain_layer[terrain_id])
 	return maxi(0, layer_ids.find(terrain_id))   # 地形と同じ id の層があればそれ（素材ライブラリのタイル）
+
+
+# 地図を切り替えるたび素材本来の対応から始め、明示された地形タイルだけ差し替える。
+func apply_terrain_definitions(definitions:Dictionary) -> void:
+	terrain_layer=_original_layers.duplicate()
+	for id in definitions:
+		var tile: String=definitions[id].get("tile","")
+		if tile.is_empty(): continue
+		var layer:=layer_ids.find(tile)
+		if layer>=0: terrain_layer[id]=layer
 
 
 # 1段差の「土手」の面。素材が無くても、崖の形にその地形の色を塗って自動で作る

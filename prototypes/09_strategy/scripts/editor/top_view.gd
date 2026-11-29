@@ -45,7 +45,7 @@ const HEIGHT_BANDS := [
 # 作業用の配色。地形や戦闘用の高さは書き換えない。
 func _height_color(map, c: Vector2i, display: String) -> Color:
 	if display == "terrain_flat":
-		return cell_color(map, editor.data["terrains"], c, false)
+		return cell_color(map, map.terrain_defs, c, false)
 	var h: int = map.h_at(c)
 	match display:
 		"gray":
@@ -65,7 +65,7 @@ func _height_color(map, c: Vector2i, display: String) -> Color:
 		"slope":
 			var level := 0.32 + h / 600.0
 			return Color(level * 0.78, level, level * 0.92)
-	return cell_color(map, editor.data["terrains"], c)
+	return cell_color(map, map.terrain_defs, c)
 
 
 # 傾き表示では既存の段差基準を超える境界を赤く描く。
