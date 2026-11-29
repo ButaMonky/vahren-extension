@@ -29,6 +29,8 @@ func stroke(a: Vector2i,b: Vector2i) -> void:
 	ed._hover = a
 	ed._begin_stroke()
 	ed._hover = b
+	# 地形の範囲選択は、画面のドラッグで投影し直した終点を受け取る。
+	if ed.mode == "terrain" and ed.selection_tool().dragging: ed.selection_tool().drag_to(b)
 	ed._end_stroke()
 
 # 地図を比較できる文字列にする。
