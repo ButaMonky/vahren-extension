@@ -498,7 +498,7 @@ func type_of(i: int) -> Dictionary:
 # 戦闘を続けたまま、地図を m（地図ファイルの中身）に差し替える。mode は keep（同じ位置）か arrive（到着区域）
 func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
 	var nm := BattleMap.new()
-	nm.setup(m, map.base_terrain_defs, map.rules, map.object_defs)
+	nm.setup(m, map.common_terrain_defs, map.rules, map.object_defs, map.terrain_library_root)
 	nm.moves=move_defs
 	var positions := Deploy.relocate(nm, self, mode)
 	map = nm

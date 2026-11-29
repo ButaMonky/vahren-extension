@@ -31,7 +31,7 @@ func _initialize() -> void:
 	ed.replace_map(ed.BattleMap.blank_dict(20, 16), false)
 	var mi := tool_index(ed, "守り")
 	check("守りの道具は配置区域の次", mi, 8)
-	check("今までの道具の番号は変わらない", [ed.tools[0].title, ed.tools[1].title, ed.tools[3].title, ed.tools[7].title, ed.tools[ed.tools.size() - 1].title], ["地形を塗る", "高さ", "物を置く", "配置区域", "素材"])
+	check("今までの道具の番号は変わらない", [ed.tools[0].title, ed.tools[1].title, ed.tools[3].title, ed.tools[7].title, ed.tools[13].title], ["地形を塗る", "高さ", "物を置く", "配置区域", "素材"])
 	var mt = ed.tools[mi]
 	check("キー", mt.key, KEY_V)
 	check("初めは何も守っていない", [ed.mask.size(), ed.mask_count()], [20 * 16, 0])

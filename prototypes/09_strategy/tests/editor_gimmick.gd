@@ -7,7 +7,7 @@ func _initialize() -> void:
 	for k in 3:
 		await process_frame
 	var orig: PackedInt32Array = ed.map.heights.duplicate()
-	var gi: int = ed.TOOLS.size() - 2
+	var gi: int = ed._tool_numbers.tool_gimmick
 	ed._select_tool(gi)
 	var tool = ed.tools[gi]
 	print("台本 ", ed.gimmick_docs.size(), " 本　トラック ", tool.tracks().size(), " 本")

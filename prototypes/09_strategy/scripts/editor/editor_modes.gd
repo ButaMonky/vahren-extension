@@ -9,6 +9,7 @@ const MODES := [
 	{"id": "region", "name": "区域・配置", "key": KEY_4, "tools": ["tool_point", "tool_area", "tool_zone", "tool_deploy", "tool_select"], "bottom": ""},
 	{"id": "gimmick", "name": "ギミック", "key": KEY_5, "tools": ["tool_gimmick"], "bottom": "timeline"},
 	{"id": "assets", "name": "素材", "key": KEY_6, "tools": ["tool_assets"], "bottom": ""},
+	{"id": "terrain_maker", "name": "地形を作る", "key": KEY_7, "tools": ["tool_terrain_maker"], "bottom": ""},
 ]
 
 

@@ -29,6 +29,8 @@ var gimmicks: Array = []             # マップギミックの台本のファ�
 var gimmick_scripts := {}             # 地図内で作成・変更した台本
 var terrain_overrides := {}           # この地図だけの地形の上書き（地形の名前 → 変える項目。D-01 の 4 章）
 var base_terrain_defs := {}          # マップを切り替える前の素材本来の性質
+var common_terrain_defs := {}        # 別世界への地図切り替えではこちらから解決し直す
+var terrain_library_root := preload("library.gd").ROOT
 var terrain_defs := {}               # 地形IDごとの定義（terrains.json）
 var object_defs := {}                # オブジェクトIDごとの定義（素材ライブラリの library.json）
 var rules := {}
@@ -39,8 +41,10 @@ const VERSION := 1
 
 
 # 地図ファイル（data/maps/*.json）を読む。形の説明は data/maps/README.md
-func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_object_defs: Dictionary) -> void:
-	base_terrain_defs = EffectData.terrains_v2(p_terrain_defs)
+func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_object_defs: Dictionary,
+		library_root:=preload("library.gd").ROOT) -> void:
+	terrain_library_root=library_root
+	common_terrain_defs = EffectData.terrains_v2(p_terrain_defs)
 	object_defs = p_object_defs
 	rules = p_rules
 	if String(m.get("format", "")) != FORMAT:
@@ -49,6 +53,7 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 		push_error("新しすぎる地図ファイルです（version %d）" % int(m["version"]))
 	name = String(m.get("name", ""))
 	world = String(m.get("world", ""))
+	base_terrain_defs=preload("terrain_world.gd").resolve(common_terrain_defs,world,terrain_library_root)
 	weather = String(m.get("weather", ""))
 	bgm = String(m.get("bgm", ""))
 	gimmick_scripts = m.gimmick_scripts.duplicate(true) if m.get("gimmick_scripts") is Dictionary else {}

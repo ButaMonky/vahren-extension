@@ -1,0 +1,149 @@
+# 地形の下書きの中身を編集する。世界に書き込む前に中央の下見にも変更を渡す。
+# 効果を選び直すとき、元から付いていた効果の重なり数を保つ。
+extends VBoxContainer
+
+signal edited(key: String, value: Variant)
+signal import_requested
+var id_field := LineEdit.new()
+var title_field := LineEdit.new()
+var category := LineEdit.new()
+var color_field := ColorPickerButton.new()
+var tile := OptionButton.new()
+var passable := CheckBox.new()
+var cost := preload("number_slider.gd").new()
+var tags := LineEdit.new()
+var effects := MenuButton.new()
+var description := TextEdit.new()
+var _effect_list: Array = []
+var _effect_defs := {}
+var _loading := false
+
+
+# 編集項目に一定の幅のラベルを付ける。
+func _row(title: String, field: Control, id: String) -> void:
+	var row := HBoxContainer.new()
+	var label := Label.new()
+	label.text = title
+	label.custom_minimum_size.x = 70
+	row.add_child(label)
+	field.name = "TerrainMaker"+id
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(field)
+	add_child(row)
+
+
+# スライダーの数値とチェック欄の状態を、下書きの項目に対応させる。
+func setup(defs: Dictionary) -> void:
+	_effect_defs = defs
+	_row("ID",id_field,"Id")
+	_row("名前",title_field,"Name")
+	_row("分類",category,"Category")
+	_row("地図での色",color_field,"Color")
+	color_field.edit_alpha = false
+	_row("タイル",tile,"Tile")
+	tile.fit_to_longest_item = false
+	tile.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var import_button := Button.new()
+	import_button.name = "TerrainMakerImport"
+	import_button.text = "タイル画像を取り込む…"
+	import_button.pressed.connect(func(): import_requested.emit())
+	add_child(import_button)
+	passable.name = "TerrainMakerPassable"
+	passable.text = "歩いて通れる"
+	add_child(passable)
+	cost.min_value = 1
+	cost.max_value = 100
+	cost.allow_greater = true
+	cost.step = 1
+	cost.initial = 10
+	_row("移動の重さ",cost,"Cost")
+	tags.placeholder_text = "複数の印は読点で区切る"
+	_row("印",tags,"Tags")
+	_row("効果",effects,"Effects")
+	effects.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var popup := effects.get_popup()
+	popup.hide_on_checkable_item_selection = false
+	for id: String in defs:
+		popup.add_check_item(String(defs[id].get("name",id)))
+		popup.set_item_metadata(popup.item_count-1,id)
+	popup.index_pressed.connect(_toggle_effect)
+	description.custom_minimum_size.y = 76
+	description.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_row("説明",description,"Description")
+	var note := Label.new()
+	note.text = "スクリプト（Lua）は後で対応"
+	add_child(note)
+	title_field.text_changed.connect(func(value): _change("name",value))
+	category.text_changed.connect(func(value): _change("category",value))
+	color_field.color_changed.connect(func(value: Color): _change("color","#"+value.to_html(false)))
+	tile.item_selected.connect(func(i): _change("tile",tile.get_item_metadata(i)))
+	passable.toggled.connect(func(on): cost.editable=on; _change("passable",on))
+	cost.value_changed.connect(func(value): _change("move_cost",roundi(value)))
+	tags.text_changed.connect(_set_tags)
+	description.text_changed.connect(func(): _change("description",description.text))
+
+
+# 下書きを画面に写す間は、保存前の変更として扱わない。
+func _change(key: String, value: Variant) -> void:
+	if not _loading: edited.emit(key,value)
+
+
+# 読点またはカンマで印を区切り、空欄と重複を取り除く。
+func _set_tags(value: String) -> void:
+	var items: Array[String] = []
+	for entry in value.replace("、",",").replace("，",",").split(",",false):
+		var label := entry.strip_edges()
+		if not label.is_empty() and label not in items: items.append(label)
+	_change("tags",items)
+
+
+# タイルの一覧にライブラリの絵と名前を並べる。
+func set_tiles(layers: Array, icons: Dictionary) -> void:
+	tile.clear()
+	for layer: Dictionary in layers:
+		var id := String(layer.id)
+		tile.add_icon_item(icons.get(id),String(layer.get("name",id)))
+		tile.set_item_metadata(tile.item_count-1,id)
+
+
+# 名前・色・印・選んだ見た目を編集欄へ写す。
+func show_record(id: String, record: Dictionary, tile_id: String, is_new: bool) -> void:
+	_loading = true
+	id_field.text = id
+	id_field.editable = is_new
+	title_field.text = String(record.get("name",id))
+	category.text = String(record.get("category","従来の地形"))
+	color_field.color = Color.from_string(String(record.get("color","#777777")),Color.GRAY)
+	for i in tile.item_count:
+		if tile.get_item_metadata(i)==tile_id: tile.select(i); break
+	passable.set_pressed_no_signal(bool(record.get("passable",true)))
+	cost.editable = passable.button_pressed
+	cost.set_value_no_signal(int(record.get("move_cost",10)))
+	tags.text = "、".join(PackedStringArray(record.get("tags",[])))
+	description.text = String(record.get("description",""))
+	_effect_list = preload("res://scripts/effect_data.gd").normalize_applies(record.get("effects",[]))
+	_sync_effects()
+	_loading = false
+
+
+# 既存の効果はその定義ごと残し、指定した効果だけを追加・削除する。
+func _toggle_effect(index: int) -> void:
+	var id := String(effects.get_popup().get_item_metadata(index))
+	var previous := _effect_list.size()
+	_effect_list = _effect_list.filter(func(item): return item.id!=id)
+	if _effect_list.size()==previous: _effect_list.append({"id":id,"stacks":1})
+	_sync_effects()
+	_change("effects",_effect_list.duplicate(true))
+
+
+# 複数の効果名を選択ボタンとチェックに反映する。
+func _sync_effects() -> void:
+	var ids := []
+	var names := PackedStringArray()
+	for entry in _effect_list:
+		var id := String(entry.id)
+		ids.append(id)
+		names.append(String(_effect_defs.get(id,{}).get("name",id)))
+	var popup := effects.get_popup()
+	for i in popup.item_count: popup.set_item_checked(i,popup.get_item_metadata(i) in ids)
+	effects.text = "なし" if ids.is_empty() else "、".join(names)

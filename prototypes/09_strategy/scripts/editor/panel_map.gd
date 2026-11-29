@@ -41,8 +41,11 @@ func set_setting(key: String, value) -> String:
 			if v == "":
 				return "名前が空です"
 		"world":
-			if v != "" and not Library.worlds().has(v):
+			if v != "" and not preload("../terrain_world.gd").worlds(editor.terrain_library_root).has(v):
 				return "素材ライブラリに「%s」という世界はありません" % v
+			var available:=preload("../terrain_world.gd").resolve(editor.common_terrain_defs,v,editor.terrain_library_root)
+			for id in editor.map.terrain:
+				if not available.has(id):return "この地図で使っている地形「%s」が選んだ世界にありません"%id
 		"weather":
 			if v != "" and not weathers().has(v):
 				return "「%s」という天気はありません" % v
@@ -59,6 +62,7 @@ func set_setting(key: String, value) -> String:
 
 func _apply(key: String, v: String) -> void:
 	editor.map.set(key, v)
+	if key=="world": editor.refresh_world_terrains()
 	editor.dirty = true
 	editor._update_title()
 	_refresh()
@@ -131,7 +135,7 @@ func _refresh() -> void:
 	grid.add_child(editor.make_label("世界（素材）"))
 	var wb := OptionButton.new()
 	wb.add_item("（決めない）")
-	var ws := Library.worlds()
+	var ws := preload("../terrain_world.gd").worlds(editor.terrain_library_root)
 	for w in ws:
 		wb.add_item(w)
 		if w == m.world:
