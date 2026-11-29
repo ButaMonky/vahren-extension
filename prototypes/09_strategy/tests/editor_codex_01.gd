@@ -78,6 +78,8 @@ func _initialize() -> void:
 	press(KEY_DELETE)
 	check("削除で物を消す",m.objects.size(),0)
 	press(KEY_Z,true)
+	# 次の図形は、直前に物を選んだ5×4マスの外に描く。
+	ed.apply_selection(EditorSelectionMask.new(Vector2i(m.width,m.height)),"選択を解除")
 	press(KEY_T)
 	var terrain = ed.tools[ed.tool_i]
 	terrain.current = "sand"

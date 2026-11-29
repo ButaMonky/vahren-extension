@@ -49,7 +49,13 @@ func press_form_button(dialog: Window, button: Button) -> void:
 		return
 	# 独立した窓のヒット判定では Windows 上のマウス位置も使う。
 	dialog.warp_mouse(point)
-	await settle()
+	# ウィンドウ管理側の移動が届いてから押す。別のアプリの上ではクリックしない。
+	var deadline := Time.get_ticks_msec()+1500
+	while dialog.gui_get_hovered_control()!=button and Time.get_ticks_msec()<deadline:
+		await process_frame
+	var target := DisplayServer.get_window_at_screen_position(DisplayServer.mouse_get_position())
+	check("独立窓のクリック位置にキャンセルボタンがある",target==dialog.get_window_id() and dialog.gui_get_hovered_control()==button)
+	if target!=dialog.get_window_id() or dialog.gui_get_hovered_control()!=button: return
 	for down in [true, false]:
 		var event := InputEventMouseButton.new()
 		event.button_index = MOUSE_BUTTON_LEFT
@@ -61,24 +67,54 @@ func press_form_button(dialog: Window, button: Button) -> void:
 		dialog.push_input(event, true)
 	await settle()
 
-# Windows の独立した子窓でも親を縮小した後の実ピクセルと倍率が合う。
+# Windows の独立した子窓では、クリック位置に実際にある窓でホバーが決まる。
 func test_native_dock() -> void:
 	if not DisplayServer.has_feature(DisplayServer.FEATURE_SUBWINDOWS): return
 	var embedded := root.gui_embed_subwindows
+	var topmost := root.always_on_top
+	var original_size := root.size
 	root.gui_embed_subwindows = false
+	root.always_on_top = true
+	for direct_signal in [false,true]:
+		root.size = original_size
+		await settle()
+		await check_native_cancel(direct_signal)
+	root.always_on_top = topmost
+	root.gui_embed_subwindows = embedded
+	root.size = original_size
+	await settle()
+
+func check_native_cancel(direct_signal:bool) -> void:
+	var via := "ボタンの信号" if direct_signal else "クリック"
+	var heights:PackedInt32Array=ed.map.heights.duplicate()
+	var terrain:Array=ed.map.terrain.duplicate()
+	var past:Array=ed.history._past.duplicate()
+	var future:Array=ed.history._future.duplicate()
 	ed.path_tool.open_height_profile()
 	await settle()
-	var dialog = ed.path_tool.profile_window
-	check("独立した子窓で縦断を開く", is_instance_valid(dialog) and not dialog.is_embedded())
-	if is_instance_valid(dialog):
-		root.size = Vector2i(1366,768)
-		await settle()
-		check_dock(dialog, "独立した子窓・縮小")
-		await press_form_button(dialog, dialog.get_cancel_button())
-		check("独立した子窓のキャンセルで下見が閉じる", not is_instance_valid(dialog))
-	root.gui_embed_subwindows = embedded
-	root.size = Vector2i(1920,1080)
+	var dialog=ed.path_tool.profile_window
+	check(via+"で試す独立した子窓が開く",is_instance_valid(dialog) and not dialog.is_embedded())
+	if not is_instance_valid(dialog): return
+	root.size = Vector2i(1366,768)
 	await settle()
+	check_dock(dialog,via+"・縮小")
+	dialog.longitudinal.curve.configure(PackedVector2Array([Vector2(0,.72),Vector2(1,.94)]),PackedByteArray([0,0]))
+	dialog.longitudinal.update_curve()
+	await settle()
+	check(via+"の直前に地図に下見が反映される",ed.map.heights!=heights)
+	var cancel:Button=dialog.get_cancel_button()
+	if direct_signal:
+		cancel.pressed.emit()
+		await settle()
+	else:
+		await press_form_button(dialog,cancel)
+	check(via+"で独立した子窓が閉じる",not is_instance_valid(dialog))
+	check(via+"で全マスの高さと地形が元に戻る",ed.map.heights==heights and ed.map.terrain==terrain)
+	check(via+"で取り消し・やり直しの履歴を保つ",ed.history._past==past and ed.history._future==future)
+	if is_instance_valid(dialog):
+		# 失敗した下見を次の試験に持ち込まない。
+		dialog.finish(false)
+		await settle()
 
 # 空の地図から実際に曲線を引き、同じアイコンで既存の縦断曲線も開く。
 func test_height_icon() -> void:

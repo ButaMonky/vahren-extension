@@ -123,6 +123,10 @@ func draw(ed,node:Node2D,canvas=null) -> Array[PackedVector2Array]:
 					for point in footprint: path.append(ed._g(point.x,point.y))
 				lines.append(path)
 		projections[slot]=[key,lines]
+	# 1マスの地形の筆では、輪郭に加えて実際に塗るマスの内側も示す。
+	if opt.tool=="terrain" and opt.diameter==1:
+		for cell in ed.symmetry_cells(stamp_cells(ed,ed._hover)):
+			ed.draw_ground_rect(node,Rect2i(cell,Vector2i.ONE),Color.TRANSPARENT,Color(color,0.16),canvas)
 	for path in lines:
 		node.draw_polyline(path,Color("#25272b"),3.*scale_value)
 		node.draw_polyline(path,color,1.4*scale_value)
