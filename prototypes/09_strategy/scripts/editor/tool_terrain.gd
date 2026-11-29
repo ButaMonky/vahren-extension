@@ -3,9 +3,10 @@ extends "res://scripts/editor/shape_tool.gd"
 
 var current := "grass":
 	set(value):
-		current = value
-		if editor != null and "_height_ui" in editor:
-			editor._height_ui.refresh_paint_values()
+		if editor!=null and "_height_ui" in editor and not value.is_empty():
+			var palette=editor._height_ui.palette
+			if palette.selected!=value and not palette.add(value):return
+		current=value
 const Tips := preload("height_workbench_catalog.gd")
 var tip_index := 0
 var _tip_row: HBoxContainer
@@ -39,12 +40,12 @@ func _init() -> void:
 	key = KEY_T
 
 
-# 地形の消しゴムは、同じブラシや図形で背景の地形を書き戻す。
+# 消しゴムは現在のレイヤーの地形だけを消す。
 func build_quick(bar: HBoxContainer) -> void:
 	_eraser = CheckButton.new()
 	_eraser.name = "TerrainEraser"
 	_eraser.text = "消しゴム"
-	_eraser.tooltip_text = "背景の地形に戻す（Shift+E）"
+	_eraser.tooltip_text = "背景では未設定に、上のレイヤーでは地形を消す（Shift+E）"
 	_eraser.button_pressed = erasing
 	_eraser.toggled.connect(func(on: bool) -> void: erasing = on)
 	bar.add_child(_eraser)
@@ -169,6 +170,7 @@ func _show_category(index: int) -> void:
 			continue
 		var def: Dictionary = editor.data.terrains[id]
 		var b := Button.new()
+		b.set_drag_forwarding(func(_at):return {"terrain_id":id},Callable(),Callable())
 		b.toggle_mode = true
 		b.button_group = group
 		b.text = String(def.get("name", id))
@@ -199,14 +201,14 @@ func begin_stroke(c: Vector2i) -> void:
 	paint_engine.begin()
 
 
-# 選択の範囲、背景の地形と筆先を使い、最後に既存の履歴へまとめる。
+# 選択範囲に合わせて一筆分の結果を履歴にまとめる。
 func end_stroke() -> void:
 	match paint_kind:
 		"fill": paint_engine.fill(editor,start,current)
 		"gradient":
-			if editor.map.in_bounds(editor._hover) and start != editor._hover:
+			if not current.is_empty() and not editor._height_ui.palette.gradient_end.is_empty() and editor.map.in_bounds(editor._hover) and start != editor._hover:
 				var middle := Vector2(0.5,0.5)
-				paint_engine.gradient(editor,Vector2(start)+middle,Vector2(editor._hover)+middle,current,editor._height_ui.background_terrain,settings)
+				paint_engine.gradient(editor,Vector2(start)+middle,Vector2(editor._hover)+middle,current,editor._height_ui.palette.gradient_end,settings)
 		_: super.end_stroke()
 
 
@@ -227,7 +229,7 @@ func apply(sites: Array[Vector2i]) -> void:
 	match paint_kind:
 		"airbrush": paint_engine.airbrush(editor,targets,current,AIR_INTERVAL)
 		"stamp": paint_engine.stamp(editor,targets,start)
-		_: paint_engine.paint(editor,targets,editor._height_ui.background_terrain if erasing else current)
+		_: paint_engine.paint(editor,targets,"unset" if erasing else current)
 
 
 # エアブラシはフレーム数にかかわらず、各マスに筆先を重ねた時間を記録する。
@@ -256,10 +258,10 @@ func pick(c: Vector2i) -> void:
 	else: select_terrain(editor.map.terrain[editor.map.idx(c)])
 
 
-# 二つの四角・スポイト・パレットで同じ地形を選び、表示中の分類もそろえる。
+# パレットと地形一覧で選択をそろえる。
 func select_terrain(id: String) -> void:
 	current = id
-	if not is_instance_valid(_categories) or not is_instance_valid(_grid): return
+	if id.is_empty() or not is_instance_valid(_categories) or not is_instance_valid(_grid): return
 	if not _buttons.has(current):
 		var index := _category_index(_category_of(current))
 		_categories.select(index)

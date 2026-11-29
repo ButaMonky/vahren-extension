@@ -79,6 +79,17 @@ static func _set_option(value, key: String, config: Dictionary, changed: Callabl
 
 # 高さ側の40種の見本と点を動かせる曲線を、地形の混ざり具合に使う。
 static func _gradient(wb, box: VBoxContainer, config: Dictionary, changed: Callable) -> void:
+	var row:=HBoxContainer.new()
+	var end:=GradientEnd.new()
+	row.add_child(end)
+	end.setup(wb)
+	var swap:=Button.new()
+	swap.name="TerrainGradientSwap"
+	swap.text="⇄"
+	swap.tooltip_text="始まりと終わりの地形を入れ替える"
+	swap.pressed.connect(wb.palette.swap_gradient)
+	row.add_child(swap)
+	wb._row(box,"終わりの地形",row)
 	var shape: OptionButton = wb._choice(["直線", "両方向", "円", "四角"])
 	shape.name = "TerrainGradientShape"
 	shape.select(maxi(0, SHAPES.find(config.get("gradient_shape", "linear"))))
@@ -88,7 +99,7 @@ static func _gradient(wb, box: VBoxContainer, config: Dictionary, changed: Calla
 	picker.name = "TerrainGradientMap"
 	picker.fit_to_longest_item = false
 	picker.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	picker.add_item("描画の地形 → 背景の地形")
+	picker.add_item("選んだ地形 → 終わりの地形")
 	for i in GradientMaps.MAPS.size():
 		var values := GradientMaps.height_bytes(GradientMaps.table(i + 1))
 		picker.add_icon_item(GradientMaps.strip(values), GradientMaps.MAPS[i][0])
@@ -135,3 +146,26 @@ static func _show_comparison(ed, wb, box: VBoxContainer, active: bool) -> void:
 		ed.selection_ui.build_range_options(ed, wb, box, "fuzzy")
 		box.find_child("RangeChoose", true, false).hide()
 	else: ed.selection_ui.queue_range()
+
+# 組やスポイトで選択が変わっても、現在の組の終点を表示する。
+class GradientEnd extends Button:
+	var workbench
+
+	func setup(wb) -> void:
+		workbench=wb
+		name="TerrainGradientEnd"
+		custom_minimum_size=Vector2(38,30)
+		expand_icon=true
+		icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		wb.palette.changed.connect(refresh)
+		pressed.connect(_choose)
+		refresh()
+
+	func refresh() -> void:
+		var id:String=workbench.palette.gradient_end
+		disabled=id.is_empty()
+		icon=null if disabled else workbench.palette_view.tile_texture(id)
+		tooltip_text="パレットに地形を追加してください" if disabled else str(workbench.editor.data.terrains.get(id,{}).get("name",id))
+
+	func _choose() -> void:
+		workbench.palette_view.choose_endpoint(self,workbench.palette.gradient_end,workbench.palette.set_gradient_end)

@@ -96,7 +96,7 @@ func begin(ed) -> bool:
 				cut.influence[i]=w if index==0 else w*image.influence[j]
 				if index==0:
 					left.heights[j]*=1-w
-					if w>=0.5: left.terrain[j]=ed._height_ui.background_terrain
+					if w>=0.5: left.terrain[j]="unset"
 				else: left.influence[j]*=1-w
 		cut.has_terrain=cut.terrain.count("")<cut.terrain.size()
 		layers[index]=left
@@ -195,7 +195,7 @@ func preview(ed) -> void:
 		else:
 			if index==0:
 				for i in warped.terrain.size():
-					if warped.terrain[i]=="": warped.terrain[i]=ed._height_ui.background_terrain
+					if warped.terrain[i]=="": warped.terrain[i]="unset"
 				warped.influence=PackedFloat32Array()
 			next[index]=warped
 		var dirty: Rect2i=s.area(s.layers[s.selected]).merge(r).merge(area)

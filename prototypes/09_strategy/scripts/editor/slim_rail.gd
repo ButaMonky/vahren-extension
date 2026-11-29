@@ -16,6 +16,7 @@ var rail_side: String
 var _column: VBoxContainer
 var _buttons: Array[Button] = []
 var _swatches: Array[Button] = []
+var _terrain_chip: Button
 
 
 func setup(owner_ui, side: String, manager) -> void:
@@ -107,6 +108,9 @@ func _select_member(item: int, group: int) -> void:
 
 
 func _make_swatches() -> void:
+	_terrain_chip=_button(self,"SlimTerrainPalette")
+	_terrain_chip.toggle_mode=false
+	_terrain_chip.pressed.connect(panels.set_state.bind("left","normal"))
 	for i in 2:
 		var button := _button(self, ["SlimForegroundHeight", "SlimBackgroundHeight"][i])
 		button.toggle_mode = false
@@ -146,7 +150,17 @@ func refresh() -> void:
 		button.icon = source.icon
 		button.tooltip_text = source.tooltip_text
 		button.set_pressed_no_signal(source.button_pressed)
+	var terrain:bool=workbench.editor.mode=="terrain"
+	if is_instance_valid(_terrain_chip):
+		_terrain_chip.visible=terrain
+		if terrain:
+			var id:String=workbench.palette.selected
+			_terrain_chip.text="＋" if id.is_empty() else ""
+			_terrain_chip.icon=null if id.is_empty() else workbench.palette_view.tile_texture(id)
+			_terrain_chip.tooltip_text="地形パレットを開く"
 	for i in _swatches.size():
+		_swatches[i].visible=not terrain
+		if terrain:continue
 		var source: Button = workbench._swatches._buttons[i]
 		var button := _swatches[i]
 		button.text = source.text

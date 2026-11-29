@@ -161,32 +161,9 @@ func swatches() -> void:
 	check("ブラシのそろえる高さが描画の高さにつながる", ed.map.h_at(Vector2i(15,12)) == sea + 21)
 	ed.set_mode("terrain")
 	await settle()
-	for back in [false, true]:
-		var square := ed.find_child("BackgroundHeight" if back else "ForegroundHeight", true, false) as Button
-		check("地形を塗る道具でも四角を表示", square != null and square.is_visible_in_tree())
-		if not square: continue
-		await tap(square.get_global_rect().get_center())
-		var win := dialog("背景の地形" if back else "描画の地形")
-		if not win: continue
-		var picker := win.find_child("TerrainChoice", true, false) as OptionButton
-		if picker and picker.item_count >= 2:
-			var idx := (picker.selected + 1) % picker.item_count
-			var chosen: String = picker.get_item_metadata(idx)
-			picker.select(idx)
-			picker.item_selected.emit(idx)
-			win.confirmed.emit()
-			win.hide()
-			await settle()
-			if not back:
-				check("描画の地形が既存の選択に反映", ed.tools[ed._tool_numbers.tool_terrain].current == chosen)
-			else:
-				await tap(square.get_global_rect().get_center())
-				win = dialog("背景の地形")
-				if win:
-					picker = win.find_child("TerrainChoice", true, false) as OptionButton
-					check("背景の地形を再び開くと選択を保持", picker.get_item_metadata(picker.selected) == chosen)
-					await close_dialog(win)
-		else: check("地形から二種以上選べる", false)
+	var square := ed.find_child("BackgroundHeight", true, false) as Button
+	var palette := ed.find_child("TerrainPalette", true, false) as Control
+	check("地形に切り替えると高さの四角を隠してパレットを表示", (not square or not square.is_visible_in_tree()) and palette != null and palette.is_visible_in_tree())
 	ed.set_mode("height")
 	await settle()
 

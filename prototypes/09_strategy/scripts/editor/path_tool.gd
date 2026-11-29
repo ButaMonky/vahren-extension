@@ -153,7 +153,7 @@ func stroke_path() -> void:
 		var tool = ed.tools[ed._tool_numbers.tool_terrain]
 		tool.paint_engine.begin()
 		ed.begin_edit()
-		var terrain:String=ed._height_ui.background_terrain if tool.erasing else tool.current
+		var terrain:String="unset" if tool.erasing else tool.current
 		tool.paint_engine.stroke_path(ed, active().get("lines", []), terrain, ed.brush_diameter)
 		ed.end_edit("地形でパスをなぞる")
 		return
@@ -204,7 +204,10 @@ func open_height_profile() -> void:
 	if current_line().get("nodes", []).size() < 2:
 		ed._message(TERRAIN_HINT if ed.mode=="terrain" else HEIGHT_HINT)
 		return
-	if ed.mode=="terrain": preload("path_carve.gd").show_for(ed,true)
+	if ed.mode=="terrain":
+		if ed._height_ui.palette.selected.is_empty():
+			ed._message("パレットに地形を追加してください");return
+		preload("path_carve.gd").show_for(ed,true)
 	else: use_path("高さを決める")
 
 func controls(box: Container) -> void:

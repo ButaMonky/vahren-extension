@@ -166,6 +166,20 @@ static func _relocated(ed, event: InputEventKey) -> bool:
 # 高さモードのキーは修飾キーを含めて完全一致させ、別の組み合わせが誤作動しないようにする。
 static func shortcut(ed, event: InputEventKey) -> bool:
 	if event.meta_pressed: return false
+	if ed.mode=="terrain" and not (event.shift_pressed or event.ctrl_pressed):
+		if event.alt_pressed and event.keycode==KEY_1:
+			run(ed,"zoom_one")
+			return true
+		if not event.alt_pressed:
+			if event.keycode>=KEY_0 and event.keycode<=KEY_9:
+				var slot:=9 if event.keycode==KEY_0 else event.keycode-KEY_1
+				var entries:Array=ed._height_ui.palette.ids()
+				if slot<entries.size(): ed._height_ui.palette.select(entries[slot])
+				return true
+			if event.keycode==KEY_X:
+				ed._height_ui.palette.swap_previous()
+				return true
+			if event.keycode==KEY_D:return true
 	if event.alt_pressed: return _relocated(ed, event)
 	var key := event.keycode
 	var chord := event.get_keycode_with_modifiers()
@@ -204,7 +218,9 @@ static func shortcut(ed, event: InputEventKey) -> bool:
 				KEY_I: action = "invert"
 				KEY_T: action = "selection_visible"
 				KEY_COMMA: action = "fill_fg"
-				KEY_PERIOD: action = "fill_bg"
+				KEY_PERIOD:
+					if ed.mode=="terrain":return false
+					action = "fill_bg"
 				KEY_N: action = "new"
 				KEY_O: action = "open"
 				KEY_S: action = "save"
@@ -264,7 +280,7 @@ static func _fill_terrain(ed, action: String) -> void:
 	area = area.intersection(Rect2i(0, 0, ed.map.width, ed.map.height))
 	if not area.has_area(): return
 	var tool = ed.tools[ed._tool_numbers.tool_terrain]
-	var terrain: String = tool.current if action in ["fill_fg","stroke_selection"] else ed._height_ui.background_terrain
+	var terrain: String = tool.current if action in ["fill_fg","stroke_selection"] else "unset"
 	ed.begin_edit()
 	for y in range(area.position.y, area.end.y):
 		for x in range(area.position.x, area.end.x):

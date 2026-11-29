@@ -5,6 +5,7 @@ extends RefCounted
 const SECTION_MODES := {"横の列": "row", "縦の列": "column", "線を引く": "line"}
 
 var channels:Array=[]
+var palette_group := ""
 var autosave_id:=str(ResourceUID.create_id())
 var quick_mask:=false
 var paths: Array=[]
@@ -68,6 +69,8 @@ func sync_title(ed) -> void:
 # このタブを離れる直前に呼ぶ。描画プレビューや編集中の一筆は呼び出し元で閉じておく。
 func capture(ed) -> void:
 	sync_title(ed)
+	ed._height_ui.palette.flush_selection()
+	palette_group = ed._height_ui.palette.active_group
 	map_snapshot = preload("work_archive.gd").map_snapshot(ed.map)
 	layer_stack = ed.layer_stack
 	history = ed.history
@@ -105,6 +108,7 @@ func restore(ed) -> void:
 	ed.split_view.reset()
 	var grid_visible: bool = ed.view.show_grid
 	ed._load_map(map_snapshot.editor_snapshot())
+	ed._height_ui.palette.restore_group(palette_group)
 	ed.layer_stack = layer_stack
 	ed._bind_layer_panel()
 	ed.view.set_grid(grid_visible)
