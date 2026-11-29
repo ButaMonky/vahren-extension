@@ -1045,11 +1045,15 @@ func _test_battle() -> void:
 	var error := file.get_error()
 	file.close()
 	var args := PackedStringArray(["--path", ProjectSettings.globalize_path("res://"), "res://scenes/main.tscn", "--", "editor_preview=" + token])
-	if error != OK or OS.create_process(OS.get_executable_path(), args) < 0:
+	if error != OK or _launch_test_battle(args) < 0:
 		DirAccess.remove_absolute(path)
 		_message("試験戦闘を起動できませんでした")
 		return
 	_message("編集中の地図で試験戦闘を開きました")
+
+
+func _launch_test_battle(args: PackedStringArray) -> int:
+	return OS.create_process(OS.get_executable_path(), args)
 
 
 func _ask_save_as(close_after := false, game := false) -> void:

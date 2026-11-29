@@ -25,7 +25,7 @@ foreach ($file in $files) {
 [void][IO.Directory]::CreateDirectory("$LogDir/docs")
 Copy-Item -LiteralPath "$root/docs/editor-guide.md" -Destination "$LogDir/docs"
 [void][IO.Directory]::CreateDirectory("$project/.godot")
-[IO.File]::WriteAllText("$project/.godot/extension_list.cfg","res://battle.gdextension`n")
+[IO.File]::WriteAllText("$project/.godot/extension_list.cfg","res://battle.gdextension`nres://addons/luaAPI/luaAPI.gdextension`n")
 $golden = [ordered]@{
     check_determinism='cb28a9fe94cc8b20'; check_switch='cff916ab0a8e1e91'
     check_strategy='dcedb91280542acf'; check_climb='13ab8986ad71cb77'

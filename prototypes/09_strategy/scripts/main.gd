@@ -157,6 +157,7 @@ func _restart(p_seed: int) -> void:
 	m.setup(data["map"], data["terrains"], data["rules"], data["objects"])
 	sim = BattleSim.new()
 	sim.setup(m, data["stage"], data["units"], data["rules"], seed_value, data["gimmicks"], data["effects"], data["move_types"])
+	preload("terrain_lua.gd").battle_start(m)
 	view.effect_defs = data["effects"]
 	_sync_tiles_for(m.world)
 	view.setup(sim, tileset)
