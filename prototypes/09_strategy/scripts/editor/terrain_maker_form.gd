@@ -4,6 +4,7 @@ extends VBoxContainer
 
 signal edited(key: String, value: Variant)
 signal import_requested
+var advanced := Button.new()
 var id_field := LineEdit.new()
 var title_field := LineEdit.new()
 var category := LineEdit.new()
@@ -39,8 +40,16 @@ func _row(title: String, field: Control, id: String) -> void:
 # スライダーの数値とチェック欄の状態を、下書きの項目に対応させる。
 func setup(defs: Dictionary) -> void:
 	_effect_defs = defs
-	_row("ID",id_field,"Id")
-	_row("名前",title_field,"Name")
+	_row("表示名",title_field,"Name")
+	advanced.name = "TerrainMakerAdvanced"
+	advanced.text = "詳しい設定"
+	advanced.toggle_mode = true
+	add_child(advanced)
+	_row("地形ID",id_field,"Id")
+	var id_row := id_field.get_parent() as HBoxContainer
+	id_row.hide()
+	advanced.toggled.connect(id_row.set_visible)
+	id_field.tooltip_text = "地図・パレット・台本で使うID。保存すると使用箇所を確認できます。"
 	_row("分類",category,"Category")
 	_row("地図での色",color_field,"Color")
 	color_field.edit_alpha = false
@@ -133,10 +142,9 @@ func set_tiles(layers: Array, icons: Dictionary, cliff_icon: Texture2D) -> void:
 
 
 # 名前・色・印・選んだ見た目を編集欄へ写す。
-func show_record(id: String, record: Dictionary, tile_id: String, is_new: bool) -> void:
+func show_record(id: String, record: Dictionary, tile_id: String) -> void:
 	_loading = true
 	id_field.text = id
-	id_field.editable = is_new
 	title_field.text = String(record.get("name",id))
 	category.text = String(record.get("category","従来の地形"))
 	color_field.color = Color.from_string(String(record.get("color","#777777")),Color.GRAY)

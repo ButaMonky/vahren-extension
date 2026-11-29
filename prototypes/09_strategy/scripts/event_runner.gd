@@ -36,7 +36,7 @@ func setup(p_sim, list: Array) -> void:
 					var m = DataLoader.load_json("res://data/" + path)
 					if m != null:
 						maps[path] = m
-						gimmick_files[path] = DataLoader.load_gimmicks(m.get("gimmicks", []), m.get("gimmick_scripts", {}))
+						gimmick_files[path] = DataLoader.load_gimmicks(m.get("gimmicks", []), m.get("gimmick_scripts", {}), DataLoader.TerrainWorld.rename_aliases(m.get("world","")))
 
 
 # 刻み tick を進める前に呼ぶ（状態は1つ前の刻みのもの）

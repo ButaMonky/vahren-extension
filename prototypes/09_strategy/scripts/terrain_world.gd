@@ -52,14 +52,27 @@ static func _read(world:String,root:String) -> Dictionary:
 		return {"error":"世界の地形定義を読み込めません：%s"%world}
 	for id in data.terrains:
 		if not valid_id(str(id)) or not data.terrains[id] is Dictionary: return {"error":"世界の地形定義が正しくありません：%s"%world}
+	var aliases = data.get("renamed_ids",{})
+	if not aliases is Dictionary: return {"error":"世界の地形IDの変更履歴が正しくありません：%s"%world}
+	for old in aliases:
+		var dest = aliases[old]
+		if not valid_id(str(old)) or not dest is String or not valid_id(dest) or aliases.has(dest):
+			return {"error":"世界の地形IDの変更履歴が正しくありません：%s"%world}
 	return data
+
+# 世界の外で共有する台本は、この対応表を使って地形の参照だけを読み替える。
+static func rename_aliases(world: String,root:=Library.ROOT) -> Dictionary:
+	return _read("共通" if world.is_empty() else world,root).get("renamed_ids",{})
 
 
 # 世界に記録した項目だけ共通に重ね、作者の並び順に返す。
-static func resolve(common:Dictionary,world:String,root:=Library.ROOT) -> Dictionary:
+static func resolve(common:Dictionary,world:String,root:=Library.ROOT,aliases:Dictionary={}) -> Dictionary:
 	var data:=_read("共通" if world.is_empty() else world,root)
+	aliases.clear()
 	if data.has("error"): return common.duplicate(true)
+	aliases.merge(data.get("renamed_ids",{}))
 	var merged:=common.duplicate(true)
+	for old in aliases: merged.erase(old)
 	for id in data.terrains:
 		var def:Dictionary=merged.get(id,{}).merged(data.terrains[id],true)
 		def=Effects.terrains_v2({"format":"vahren-terrains","terrains":{id:def}})[id]
@@ -103,6 +116,9 @@ static func save(world:String,id:String,definition:Dictionary,root:=Library.ROOT
 		def.cost=def.get("move_cost",10) if def.get("passable",true) else null
 	def.erase("passable")
 	def.erase("move_cost")
+	if data.has("renamed_ids"):
+		data.renamed_ids.erase(id)
+		if data.renamed_ids.is_empty(): data.erase("renamed_ids")
 	data.terrains[id]=def
 	return _write(world,data,root)
 
@@ -113,6 +129,10 @@ static func remove(world:String,id:String,root:=Library.ROOT) -> String:
 	if data.has("error"):return data.error
 	if not valid_id(id) or not data.terrains.erase(id):return "共通の地形は削除できません"
 	data.order.erase(id)
+	if data.has("renamed_ids"):
+		for old in data.renamed_ids.keys():
+			if data.renamed_ids[old]==id: data.renamed_ids.erase(old)
+		if data.renamed_ids.is_empty(): data.erase("renamed_ids")
 	return _write(world,data,root)
 
 

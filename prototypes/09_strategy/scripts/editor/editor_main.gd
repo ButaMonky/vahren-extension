@@ -802,7 +802,7 @@ func _open_dict(m: Dictionary) -> void:
 	gimmick_docs.clear()
 	_original_docs.clear()
 	for p in map.gimmicks:
-		var loaded := DataLoader.load_gimmicks([p], map.gimmick_scripts)
+		var loaded := DataLoader.load_gimmicks([p], map.gimmick_scripts,map.terrain_aliases)
 		if not loaded.is_empty():
 			if not map.gimmick_scripts.has(p):
 				_original_docs[p] = loaded[0].duplicate(true)
@@ -903,7 +903,7 @@ func _sync_world_assets() -> void:
 func refresh_world_terrains() -> void:
 	if map==null:return
 	map.common_terrain_defs=common_terrain_defs
-	map.base_terrain_defs=preload("../terrain_world.gd").resolve(common_terrain_defs,map.world,terrain_library_root)
+	map.base_terrain_defs=preload("../terrain_world.gd").resolve(common_terrain_defs,map.world,terrain_library_root,map.terrain_aliases)
 	map.refresh_terrain_overrides()
 	_tile_root=""
 	_sync_world_assets()
@@ -2171,8 +2171,9 @@ func _update_status() -> void:
 	var s := ""
 	if _hover.x >= 0:
 		var i := map.idx(_hover)
-		var def: Dictionary = data["terrains"].get(map.terrain[i], {})
-		s = "マス (%d, %d)　高さ %d　地形 %s　岸 %s" % [_hover.x, _hover.y, map.heights[i], String(def.get("name", map.terrain[i])),
+		var terrain_id: String = map.effective_terrain_at(_hover)
+		var def: Dictionary = map.terrain_defs.get(terrain_id, {})
+		s = "マス (%d, %d)　高さ %d　地形 %s　岸 %s" % [_hover.x, _hover.y, map.heights[i], String(def.get("name", terrain_id)),
 			"段差を残す" if map.edge[i] == 1 else "なだらか"]
 		if map.obj_add[i] > 0:
 			s += "　歩ける面 %d（物の上）" % map.surface_at(i)

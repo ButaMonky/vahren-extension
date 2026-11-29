@@ -349,7 +349,9 @@ func paste_at(at: Vector2i, options: Dictionary) -> int:
 			if not tiles.has(c - at): continue
 			var tile: Array = tiles[c - at]
 			var height := _mixed_height(editor.map.h_at(c), tile[1], method, adjustment) if use_height else -1
-			editor.set_cell(c, tile[0] if use_terrain else "", height, tile[2] if use_edge else -1)
+			# 共通の写しはそのまま持ち、貼る世界で改名されたIDだけを読み替える。
+			var terrain_id: String = editor.map.terrain_aliases.get(tile[0],tile[0]) if use_terrain else ""
+			editor.set_cell(c, terrain_id, height, tile[2] if use_edge else -1)
 	var changed: Dictionary = editor._stroke.duplicate()
 	if options.get("objects", layers[3]):
 		_paste_objects(at, area, changed)

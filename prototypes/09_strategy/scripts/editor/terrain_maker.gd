@@ -2,6 +2,7 @@
 # 共通の定義や開いている地図の上書きは書き換えない。
 extends VBoxContainer
 
+const Rename := preload("terrain_rename.gd")
 const Store := preload("res://scripts/terrain_world.gd")
 const Library := preload("res://scripts/library.gd")
 const Data := preload("res://scripts/data_loader.gd")
@@ -13,6 +14,10 @@ var selected_id := ""
 var draft: Dictionary = {}
 var _original: Dictionary = {}
 var _new := false
+var _explicit_id := false
+var _rename_confirm := ConfirmationDialog.new()
+var _rename_plan := {}
+var _rename_id := ""
 var _common := {}
 var _definitions := {}
 var _tileset := {}
@@ -98,7 +103,9 @@ func setup(ed) -> void:
 	scroll.add_child(form)
 	form.setup(ed.data.effects)
 	form.edited.connect(_edited)
-	form.id_field.text_changed.connect(func(_value): _update_save())
+	form.id_field.text_changed.connect(func(_value):
+		if _new: _explicit_id = true
+		_update_save())
 	form.import_requested.connect(_import_dialog)
 	_save.name = "TerrainMakerSave"
 	_save.text = "この世界に保存"
@@ -117,6 +124,13 @@ func setup(ed) -> void:
 	_delete.title = "世界の地形を削除"
 	_delete.confirmed.connect(_delete_confirmed)
 	add_child(_delete)
+	_rename_confirm.name = "TerrainMakerRenameConfirm"
+	_rename_confirm.title = "地形IDの変更"
+	_rename_confirm.ok_button_text = "全部書き換える"
+	_rename_confirm.cancel_button_text = "やめる"
+	_rename_confirm.confirmed.connect(_confirm_rename)
+	_rename_confirm.canceled.connect(_cancel_rename)
+	add_child(_rename_confirm)
 	_discard.title = "未保存の変更"
 	_discard.dialog_text = "この下書きの変更を破棄しますか？"
 	_discard.ok_button_text = "破棄して続ける"
@@ -174,7 +188,7 @@ func _button(parent: Container, label: String, id: String, action: Callable) -> 
 
 # タブを閉じるだけでは捨てず、別の地形を表示するときに下書きを確認する。
 func _dirty() -> bool:
-	return _new or draft != _original
+	return _new or draft != _original or form.id_field.text.strip_edges() != selected_id
 
 
 # 進行中の操作の取り消しで、選択中の地形や入力した値を失わないようにする。
@@ -243,6 +257,7 @@ func _load_tiles() -> void:
 	_icons.clear()
 	for layer: Dictionary in _tileset.layers:
 		if asset_names.has(layer.id): layer["name"] = asset_names[layer.id]
+		elif _definitions.has(layer.id): layer["name"] = _definitions[layer.id].get("name", layer.id)
 		var path := String(layer.image)
 		if not FileAccess.file_exists(path): continue
 		var sheet := Image.load_from_file(ProjectSettings.globalize_path(path))
@@ -279,7 +294,7 @@ func _rebuild_tree() -> void:
 		var item := _tree.create_item(groups[cat])
 		item.set_text(0,title)
 		item.set_metadata(0,id)
-		item.set_tooltip_text(0,id)
+		item.set_tooltip_text(0,title)
 		item.set_icon(0,_icons.get(Store.tile_id(id,record,_tileset)))
 		item.set_custom_bg_color(1,Color.from_string(String(record.get("color","#777777")),Color.GRAY))
 		if id == selected_id: item.select(0)
@@ -323,7 +338,7 @@ func _load_record(id: String) -> void:
 # 現在の名前とタイル、保存ボタンの状態を合わせる。
 func _show_record() -> void:
 	var tile_id := Store.tile_id(selected_id,draft,_tileset)
-	form.show_record(selected_id,draft,tile_id,_new)
+	form.show_record(selected_id,draft,tile_id)
 	_rebuild_tree()
 	_preview()
 	_update_save()
@@ -351,6 +366,9 @@ func _update_save() -> void:
 # 通行と移動コストは両形式の定義を一緒に更新する。
 func _edited(key: String, value: Variant) -> void:
 	draft[key] = value
+	if key == "name" and _new and not _explicit_id:
+		selected_id = _auto_id(value)
+		form.id_field.text = selected_id
 	if key in ["passable","move_cost"]:
 		draft.cost = int(draft.get("move_cost",10)) if draft.get("passable",true) else null
 	_message.text = ""
@@ -364,6 +382,26 @@ func _unique(base: String, used: Dictionary) -> String:
 	var suffix := 2
 	while used.has(base+"_"+str(suffix)): suffix+=1
 	return base+"_"+str(suffix)
+
+
+# ラテン文字と数字は読める形を保ち、それ以外の名前も同じ入力から同じ候補を作る。
+func _auto_id(title: String) -> String:
+	var name_text := title.strip_edges().to_lower()
+	var slug := ""
+	var separator := false
+	for n in name_text.length():
+		var code := name_text.unicode_at(n)
+		if (code >= 97 and code <= 122) or (code >= 48 and code <= 57):
+			if separator and not slug.is_empty(): slug += "_"
+			slug += String.chr(code)
+			separator = false
+		else:
+			separator = true
+	if slug.is_empty():
+		slug = "terrain_" + name_text.sha256_text().left(10)
+	elif slug.unicode_at(0) < 97:
+		slug = "terrain_" + slug
+	return _unique(slug, _definitions)
 
 
 # 新規作成も保存するまでは世界のライブラリを書き換えない。
@@ -384,14 +422,12 @@ func _start_new(copy: bool) -> void:
 	var source_id := selected_id
 	var record: Dictionary = _definitions.get(source_id,{}).duplicate(true) if copy else {}
 	if copy:
-		selected_id = _unique(source_id+"_copy",_definitions)
 		record.name = String(record.get("name",source_id))+" の複製"
 		record.tile = Store.tile_id(source_id,record,_tileset)
 	else:
-		var number := 1
-		while _definitions.has("terrain_"+str(number)): number+=1
-		selected_id = "terrain_"+str(number)
 		record = {"name":"新しい地形","category":ORIGINAL,"color":"#5f9e4c","tile":Store.tile_id("grass",_definitions.get("grass",{}),_tileset),"move_cost":10,"passable":true,"cost":10,"tags":[],"effects":[]}
+	selected_id = _auto_id(record.name)
+	_explicit_id = false
 	draft = record
 	_new = true
 	_message.text = ""
@@ -400,19 +436,23 @@ func _start_new(copy: bool) -> void:
 
 # 新規IDの衝突・入力エラー・書き込み失敗では下書きと元ファイルを維持する。
 func save_current() -> bool:
-	var id := form.id_field.text.strip_edges() if _new else selected_id
+	if _rename_confirm.visible: return false
+	var id := form.id_field.text.strip_edges()
 	if not Store.valid_id(id):
 		_message.text = "IDは英小文字で始め、英小文字・数字・_で入力してください。"
 		return false
 	var existing := Store.resolve(_common,world,editor.terrain_library_root)
-	if _new and existing.has(id):
+	if (_new or id != selected_id) and existing.has(id):
 		_message.text = "このIDは既に使われています。"
 		return false
-	if not _new and existing.get(id) != _original:
+	if not _new and existing.get(selected_id) != _original:
 		_message.text = "この地形は別の操作で変わりました。選び直してから保存してください。"
 		return false
 	if String(draft.get("name","")).strip_edges().is_empty():
 		_message.text = "地形の名前を入力してください。"
+		return false
+	if not _new and id != selected_id:
+		_request_rename(id)
 		return false
 	var error := Store.save(world,id,draft,editor.terrain_library_root)
 	if not error.is_empty():
@@ -420,6 +460,42 @@ func save_current() -> bool:
 		return false
 	_after_write(id,"この世界に保存しました。")
 	return true
+
+
+# 確認中は地図・作業ファイル・世界の定義をそのまま保持する。
+func _request_rename(id: String) -> void:
+	_rename_plan = Rename.plan(editor, world, selected_id, id, draft)
+	if _rename_plan.has("error"):
+		_message.text = _rename_plan.error
+		_rename_plan = {}
+		return
+	_rename_id = id
+	var counts: Dictionary = _rename_plan.counts
+	_rename_confirm.dialog_text = "「%s」のIDを %s から %s に変更します。\n\n地図　%d か所\n作業レイヤー　%d か所\nパレット　%d か所\n台本　%d か所" % [
+		draft.name, selected_id, id, counts.map, counts.layer, counts.palette, counts.script]
+	var histories := int(_rename_plan.get("histories", 0))
+	if histories > 0:
+		_rename_confirm.dialog_text += "\n\n変更後は、この世界の地図タブ %d 件の「元に戻す・やり直し」履歴を消去します。" % histories
+	_rename_confirm.popup_centered()
+
+
+func _cancel_rename() -> void:
+	_rename_plan = {}
+	_rename_id = ""
+	form.id_field.text = selected_id
+	_update_save()
+
+
+func _confirm_rename() -> void:
+	if _rename_plan.is_empty(): return
+	var error := Rename.apply(editor, _rename_plan)
+	_rename_plan = {}
+	if not error.is_empty():
+		_message.text = error
+		return
+	_load_world(world, _rename_id)
+	_rename_id = ""
+	_message.text = "地形IDと使用箇所を書き換えました。"
 
 
 # 編集後は、この地図に有効な世界と地図側の上書きをもう一度適用する。
@@ -514,5 +590,5 @@ func import_tile(path: String) -> void:
 		return
 	_load_tiles()
 	_edited("tile",id)
-	form.show_record(selected_id,draft,id,_new)
+	form.show_record(form.id_field.text,draft,id)
 	_message.text = "タイルを取り込みました。"

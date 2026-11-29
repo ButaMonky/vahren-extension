@@ -2,6 +2,8 @@
 extends RefCounted
 
 const Library := preload("res://scripts/library.gd")
+const TerrainWorld := preload("res://scripts/terrain_world.gd")
+const TerrainScriptRefs := preload("res://scripts/terrain_script_refs.gd")
 const EffectData := preload("res://scripts/effect_data.gd")
 
 
@@ -52,10 +54,11 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	if map_data.is_empty():
 		map_data = load_json("res://data/" + String(stage["map"]))
 	# マップギミックの台本：地図ファイルの "gimmicks" に data フォルダからの相対パスで並べる
-	var gimmicks: Array = load_gimmicks(map_data.get("gimmicks", []), map_data.get("gimmick_scripts", {})) + load_gimmicks(stage.get("extra_gimmicks", []))
+	var aliases := TerrainWorld.rename_aliases(map_data.get("world", ""))
+	var gimmicks: Array = load_gimmicks(map_data.get("gimmicks", []), map_data.get("gimmick_scripts", {}), aliases) + load_gimmicks(stage.get("extra_gimmicks", []), {}, aliases)
 	# 地図の既定の天気（戦闘の設定に "weather" があれば、そちらを使う。戦略画面の戦闘は天気を自分で決めて渡す）
 	if not stage.has("weather") and String(map_data.get("weather", "")) != "":
-		gimmicks += load_gimmicks(weather_gimmicks(String(map_data["weather"])))
+		gimmicks += load_gimmicks(weather_gimmicks(String(map_data["weather"])), {}, aliases)
 	return {
 		"gimmicks": gimmicks,
 		"rules": load_json("res://data/rules.json"),
@@ -70,11 +73,14 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	}
 
 
-static func load_gimmicks(paths: Array, embedded: Dictionary = {}) -> Array:
+# 天気・戦略など複数世界で共有する台本は、読み込む世界の地形IDに解決する。
+static func load_gimmicks(paths: Array, embedded: Dictionary = {}, aliases: Dictionary = {}) -> Array:
 	var out: Array = []
 	for g in paths:
 		var gd = embedded[g].duplicate(true) if embedded.get(g) is Dictionary else load_json("res://data/" + String(g))
 		if gd != null:
+			for old_id: String in aliases:
+				gd = TerrainScriptRefs.rewrite_script(gd, old_id, aliases[old_id]).data
 			out.append(gd)
 	return out
 
