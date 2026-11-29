@@ -1115,6 +1115,7 @@
  },
  "decorations": {
   "tree_round": {
+   "object": {"id": "scenery_tree_round", "name": "丸い木", "category": "景観", "scenery": true, "hp": 100, "burnable": true, "passable": true},
    "image": "res://assets/deco/tree_round.png",
    "foot": [
     16,
@@ -1122,6 +1123,7 @@
    ]
   },
   "tree_round2": {
+   "object": {"id": "scenery_tree_round2", "name": "丸い木（大）", "category": "景観", "scenery": true, "hp": 100, "burnable": true, "passable": true},
    "image": "res://assets/deco/tree_round2.png",
    "foot": [
     16,
@@ -1129,6 +1131,7 @@
    ]
   },
   "tree_pine": {
+   "object": {"id": "scenery_tree_pine", "name": "針葉樹", "category": "景観", "scenery": true, "hp": 100, "burnable": true, "passable": true},
    "image": "res://assets/deco/tree_pine.png",
    "foot": [
     12,

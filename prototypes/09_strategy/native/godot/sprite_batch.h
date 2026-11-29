@@ -17,6 +17,9 @@
 #include <godot_cpp/variant/vector2.hpp>
 
 #include <vector>
+#include <unordered_map>
+#include <godot_cpp/variant/packed_vector2_array.hpp>
+#include <godot_cpp/variant/rect2i.hpp>
 
 namespace godot {
 
@@ -32,11 +35,22 @@ class SpriteBatcher : public RefCounted {
 		int kind = 0;
 		float x = 0, y = 0;                   // 描く位置（左上）
 		float depth = 0, margin = 0;
+		float cos_scale = 1, sin_scale = 0;
+	};
+	struct Scenery {
+		int cell = 0, kind = 0;
+		Vector2 foot;
+		float cos_scale = 1, sin_scale = 0;
 	};
 
 	Ref<BattleNative> battle;
 	std::vector<Kind> kinds;
 	std::vector<Static> statics;
+	std::vector<Scenery> scenery;
+	std::unordered_map<int, size_t> scenery_slot;
+	bool scenery_visible = true;
+	Static projected(const Scenery &s, bool top, float cell_size, float height) const;
+	void put_static(float *w, const Static &s, const float col[4]) const;
 	std::vector<int> unit_kind;               // 兵種 × 2 + 陣営 → 種類
 	int shadow_kind = -1;
 	float off_x = 0, off_y = 0, hw = 16, hh = 8, step_px = 2, bias = 16;
@@ -75,6 +89,11 @@ public:
 	void set_shadow_kind(int k) { shadow_kind = k; }
 	void add_static(int kind, Vector2 pos, float depth, float margin);
 	void clear_statics() { statics.clear(); }
+	void add_transformed_static(int kind, Vector2 foot, float depth, float margin, float scale, float angle);
+	void set_scenery_region(Rect2i region, int width, const PackedInt32Array &types, const PackedVector2Array &points, const PackedVector2Array &transforms, const PackedInt32Array &kind_by_type);
+	void clear_scenery() { scenery.clear(); scenery_slot.clear(); }
+	void set_scenery_visible(bool on) { scenery_visible = on; }
+	PackedFloat32Array scenery_buffer(bool top, float cell_size, const PackedInt32Array &heights) const;
 	void add_flash(int unit, float t);
 	void set_selected(const PackedInt32Array &squads);
 	void set_all_bars(bool on) { all_bars = on; }

@@ -18,6 +18,11 @@ void SpriteBatcher::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_unit_kinds", "kinds"), &SpriteBatcher::set_unit_kinds);
 	ClassDB::bind_method(D_METHOD("set_shadow_kind", "kind"), &SpriteBatcher::set_shadow_kind);
 	ClassDB::bind_method(D_METHOD("add_static", "kind", "pos", "depth", "margin"), &SpriteBatcher::add_static);
+	ClassDB::bind_method(D_METHOD("add_transformed_static", "kind", "foot", "depth", "margin", "scale", "angle"), &SpriteBatcher::add_transformed_static);
+	ClassDB::bind_method(D_METHOD("set_scenery_region", "region", "width", "types", "points", "transforms", "kind_by_type"), &SpriteBatcher::set_scenery_region);
+	ClassDB::bind_method(D_METHOD("clear_scenery"), &SpriteBatcher::clear_scenery);
+	ClassDB::bind_method(D_METHOD("set_scenery_visible", "on"), &SpriteBatcher::set_scenery_visible);
+	ClassDB::bind_method(D_METHOD("scenery_buffer", "top", "cell_size", "heights"), &SpriteBatcher::scenery_buffer);
 	ClassDB::bind_method(D_METHOD("clear_statics"), &SpriteBatcher::clear_statics);
 	ClassDB::bind_method(D_METHOD("add_flash", "unit", "t"), &SpriteBatcher::add_flash);
 	ClassDB::bind_method(D_METHOD("set_selected", "squads"), &SpriteBatcher::set_selected);
@@ -99,6 +104,93 @@ void SpriteBatcher::add_static(int kind, Vector2 pos, float depth, float margin)
 	statics.push_back(s);
 }
 
+// 配置表のうち筆が通った矩形だけを取り込み、空いた枠には末尾の物を移す。
+void SpriteBatcher::set_scenery_region(Rect2i region, int width, const PackedInt32Array &types,
+		const PackedVector2Array &points, const PackedVector2Array &transforms, const PackedInt32Array &kind_by_type) {
+	if (width <= 0 || types.is_empty() || types.size() != points.size() || types.size() != transforms.size()) return;
+	region = region.intersection(Rect2i(0, 0, width, types.size() / width));
+	const auto *ids = types.ptr();
+	const auto *feet = points.ptr();
+	const auto *settings = transforms.ptr();
+	const auto *slots = kind_by_type.ptr();
+	for (int y = region.position.y; y < region.get_end().y; ++y) {
+		for (int x = region.position.x; x < region.get_end().x; ++x) {
+			int cell = y * width + x, type = ids[cell];
+			int kind = type > 0 && type < kind_by_type.size() ? slots[type] : -1;
+			auto it = scenery_slot.find(cell);
+			if (kind < 0 || kind >= (int)kinds.size()) {
+				if (it != scenery_slot.end()) {
+					size_t index = it->second;
+					scenery[index] = scenery.back();
+					scenery_slot[scenery[index].cell] = index;
+					scenery_slot.erase(cell);
+					scenery.pop_back();
+				}
+				continue;
+			}
+			size_t index;
+			if (it == scenery_slot.end()) {
+				index = scenery.size();
+				scenery_slot[cell] = index;
+				scenery.emplace_back();
+			} else index = it->second;
+			float angle = settings[cell].y * 0.01745329252f;
+			scenery[index] = {cell, kind, feet[cell], settings[cell].x * std::cos(angle), settings[cell].x * std::sin(angle)};
+		}
+	}
+}
+
+// 足元を固定して絵を回し、同じ倍率で縦横を伸ばす。
+void SpriteBatcher::add_transformed_static(int kind, Vector2 foot, float depth, float margin, float scale, float angle) {
+	if (kind < 0 || kind >= (int)kinds.size()) return;
+	float a = angle * 0.01745329252f;
+	float c = scale * std::cos(a), s = scale * std::sin(a);
+	const Kind &k = kinds[kind];
+	statics.push_back({kind, foot.x - c * k.fx + s * k.fy, foot.y - s * k.fx - c * k.fy, depth, margin, c, s});
+}
+
+// 編集画面は地図原点を別に与える。真上では各マスの中に絵の中心を置く。
+SpriteBatcher::Static SpriteBatcher::projected(const Scenery &s, bool top, float cell_size, float height) const {
+	const Kind &k = kinds[s.kind];
+	float x = s.foot.x, y = s.foot.y;
+	float c = s.cos_scale, sn = s.sin_scale;
+	float fx = k.fx, fy = k.fy;
+	float px = (x - y) * hw, py = (x + y) * hh - height * step_px;
+	if (top) {
+		px = x * cell_size;
+		py = y * cell_size;
+		float fit = cell_size / std::max(1.0f, std::max(k.w, k.h));
+		c *= fit;
+		sn *= fit;
+		fx = k.w * 0.5f;
+		fy = k.h * 0.5f;
+	}
+	return {s.kind, px - c * fx + sn * fy, py - sn * fx - c * fy, x + y, 0.3f, c, sn};
+}
+
+// 絵の順序は足元の奥行き、同じ奥行きならマス番号で決める。
+PackedFloat32Array SpriteBatcher::scenery_buffer(bool top, float cell_size, const PackedInt32Array &heights) const {
+	PackedFloat32Array result;
+	if (scenery.empty() || !scenery_visible) return result;
+	std::vector<const Scenery *> ordered;
+	ordered.reserve(scenery.size());
+	for (const auto &s : scenery) ordered.push_back(&s);
+	std::sort(ordered.begin(), ordered.end(), [](const Scenery *a, const Scenery *b) {
+		float da = a->foot.x + a->foot.y, db = b->foot.x + b->foot.y;
+		return da == db ? a->cell < b->cell : da < db;
+	});
+	const int *h = heights.ptr();
+	result.resize(ordered.size() * FLOATS);
+	float *dst = result.ptrw();
+	const float white[4] = {1, 1, 1, 1};
+	for (const auto *s : ordered) {
+		float height = !top && s->cell < heights.size() ? h[s->cell] : 0;
+		put_static(dst, projected(*s, top, cell_size, height), white);
+		dst += FLOATS;
+	}
+	return result;
+}
+
 void SpriteBatcher::add_flash(int unit, float t) {
 	if (unit >= 0 && unit < (int)flash.size()) {
 		flash[unit] = t;
@@ -117,7 +209,7 @@ void SpriteBatcher::set_selected(const PackedInt32Array &squads) {
 
 int SpriteBatcher::capacity() const {
 	size_t n = battle.is_valid() ? battle->core().units.size() : 0;
-	return (int)(statics.size() + n * 2 + 16);
+	return (int)(statics.size() + scenery.size() + n * 2 + 16);
 }
 
 static const int MAX_FX = 600;
@@ -274,6 +366,14 @@ void SpriteBatcher::put(float *w, float tx, float ty, float sx, float sy, const 
 	w[15] = k.vh;
 }
 
+// 絵の大きさと回転をインスタンスの二つの軸に書く。
+void SpriteBatcher::put_static(float *w, const Static &s, const float col[4]) const {
+	const Kind &k = kinds[s.kind];
+	put(w, s.x, s.y, s.cos_scale * k.w, s.cos_scale * k.h, col, k);
+	w[1] = -s.sin_scale * k.h;
+	w[4] = s.sin_scale * k.w;
+}
+
 PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID bars) {
 	PackedInt32Array result;
 	result.resize(2);
@@ -292,12 +392,24 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 	}
 	const float cx0 = cull.position.x, cy0 = cull.position.y;
 	const float cx1 = cx0 + cull.size.x, cy1 = cy0 + cull.size.y;
-	const uint32_t ns = (uint32_t)statics.size();
+	const uint32_t fixed_count = (uint32_t)statics.size();
+	const uint32_t ns = fixed_count + (scenery_visible ? (uint32_t)scenery.size() : 0);
+	auto sprite_at = [&](uint32_t i) -> Static {
+		if (i < fixed_count) return statics[i];
+		const Scenery &s = scenery[i - fixed_count];
+		Static p = projected(s, false, 0, ground_at(s.foot.x, s.foot.y));
+		p.x += off_x;
+		p.y += off_y;
+		return p;
+	};
 	keys.clear();
 	for (uint32_t i = 0; i < ns; i++) {
-		const Static &s = statics[i];
+		const Static s = sprite_at(i);
 		const Kind &k = kinds[s.kind];
-		if (s.x + k.w < cx0 || s.x > cx1 || s.y + k.h < cy0 || s.y > cy1) {
+		float ax = s.cos_scale * k.w, bx = -s.sin_scale * k.h;
+		float ay = s.sin_scale * k.w, by = s.cos_scale * k.h;
+		if (s.x + std::max(0.f, ax) + std::max(0.f, bx) < cx0 || s.x + std::min(0.f, ax) + std::min(0.f, bx) > cx1 ||
+			s.y + std::max(0.f, ay) + std::max(0.f, by) < cy0 || s.y + std::min(0.f, ay) + std::min(0.f, by) > cy1) {
 			continue;
 		}
 		keys.push_back(((uint64_t)(s.depth * 64.0f) << 24) | i);
@@ -335,10 +447,9 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 	for (uint64_t key : keys) {
 		uint32_t i = (uint32_t)(key & 0xFFFFFF);
 		if (i < ns) {
-			const Static &s = statics[i];
-			const Kind &k = kinds[s.kind];
+			const Static s = sprite_at(i);
 			pack(col, s.depth, 1, 0, false, s.margin);
-			put(w + count * FLOATS, s.x, s.y, k.w, k.h, col, k);
+			put_static(w + count * FLOATS, s, col);
 			count++;
 			continue;
 		}

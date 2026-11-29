@@ -55,6 +55,7 @@ static func run(ed, action: String, value = null) -> void:
 		"map_settings": ed.open_data_window(0)
 		"terrain_types": ed.open_data_window(1)
 		"effects": ed.open_data_window(2)
+		"clear_auto_marks": preload("auto_object_actions.gd").clear_marks(ed)
 		"check_map":
 			ed.open_data_window(0)
 			ed._map_panel.run_check()

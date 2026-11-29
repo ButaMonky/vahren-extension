@@ -1,5 +1,5 @@
 # 体力のある物（城門・家・城壁・世界樹・雪だるま など）を、戦闘の計算に「動かないユニット」として入れる。
-#   物の定義に hp があると、置かれた物ごとに1体の動かないユニットができる（C++ の fixed）
+#   物の定義に hp があると、置かれた物ごとに1体の動かないユニットができる（景観物は scenery.gd が扱う）
 #   持ち主：置いた物の team（0 青 / 1 赤）。書いていなければ「どちらでもない」（2）
 #   敵が自分から狙うか：定義の siege_target（城門など）。狙わない物も、命令や範囲の攻撃（マップギミックなど）で傷つく
 #   体力が減ると状態が変わる：damaged（傷）→ burning（燃える。burnable の物だけ）→ broken（壊れた）
@@ -24,7 +24,7 @@ var swap_teams := false      # 持ち主の 0 と 1 を入れ替える（戦略�
 func add_types(map, types: Array, type_ids: Array) -> void:
 	for ob in map.objects:
 		var def: Dictionary = ob["def"]
-		if not def.has("hp") or _type_of.has(String(ob["id"])):
+		if not def.has("hp") or def.get("scenery", false) or _type_of.has(String(ob["id"])):
 			continue
 		var cells: Array = def.get("cells", [[0, 0]])
 		var r := 0.45 * sqrt(float(cells.size()))
@@ -40,7 +40,7 @@ func add_types(map, types: Array, type_ids: Array) -> void:
 func add_units(map) -> void:
 	for ob in map.objects:
 		var def: Dictionary = ob["def"]
-		if not def.has("hp"):
+		if not def.has("hp") or def.get("scenery", false):
 			continue
 		var anchor: Array = def.get("anchor", [0.5, 0.5])
 		var p := Vector2(float(ob["x"]) + float(anchor[0]), float(ob["y"]) + float(anchor[1]))
@@ -60,8 +60,7 @@ func link_units() -> void:
 
 
 # 刻みごとに体力を見て、状態を変える。壊れたら地図の物を変える
-func step() -> void:
-	var broken_cells: Array[Vector2i] = []
+func step(broken_cells: Array[Vector2i] = []) -> void:
 	for k in list.size():
 		var s: Dictionary = list[k]
 		if s["state"] == "broken":

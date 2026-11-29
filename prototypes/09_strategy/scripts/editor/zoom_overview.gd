@@ -30,8 +30,10 @@ var peak_update:=-1
 var _mode := ""
 var _iso := false
 var only_mask := false
+var _auto_layer := preload("auto_objects_layer.gd").new()
 
 func _init() -> void:
+	add_child(_auto_layer)
 	hide()
 	material = ShaderMaterial.new()
 	material.shader = preload("overview.gdshader")
@@ -181,6 +183,9 @@ func sync(ed) -> void:
 		ed.view.visible=only_mask and iso
 		ed.top_view.visible=(only_mask and not iso) or detailed_top and ed.camera.zoom.x>=DETAIL_ZOOM
 		if ed.top_view.visible:ed.top_view.z_index=1
+		if not only_mask and not ed.top_view.visible:
+			_auto_layer.sync(ed.view, not iso, ed.TOP_CELL, ed.revision, ed.view.off if iso else Vector2.ZERO, 1.0)
+		else: _auto_layer.hide()
 		bind_marks(ed,material)
 	elif visible and ed.map != null:
 		ed.view.visible = ed.view_mode == "iso"
@@ -192,6 +197,24 @@ func update_footprint(cells: Array[Vector2i]) -> void:
 	for cell in cells: _write_terrain(cell)
 	terrain_texture.update(terrain_image)
 	last_update_cells = cells.size()
+	update_count += 1
+
+
+# 背景全面の地形だけが変わった。高さの分割画像はそのまま使用する。
+func update_ground(ground: Variant) -> void:
+	var uniform: bool = ground is String and source.cover.is_empty() and source.side.is_empty() and not source.void_cells.has(1)
+	if uniform:
+		var color: Color = palette.get(ground, Color.GRAY)
+		terrain_image.fill(color)
+		if _top_image != null and _top_surface == "ground":
+			_top_image.fill(color)
+			_top_dirty = true
+		art.fill_ground()
+	else:
+		for y in source.height:
+			for x in source.width: _write_terrain(Vector2i(x, y))
+	terrain_texture.update(terrain_image)
+	last_update_cells = source.width * source.height
 	update_count += 1
 
 func update_cells(cells: Array[Vector2i], terrain_changed: bool) -> void:

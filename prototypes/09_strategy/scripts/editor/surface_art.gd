@@ -111,3 +111,14 @@ func bind(mat: ShaderMaterial) -> void:
 	mat.set_shader_parameter("surface_cells", cells_tex)
 	mat.set_shader_parameter("surface_atlas", atlas_tex)
 	mat.set_shader_parameter("visual_step", source.visual_threshold)
+
+
+# 覆い・側面のない単一地形は同じ素材を共有する。個別の境界線があればその印を保つ。
+func fill_ground() -> void:
+	if cells == null: return
+	if not source.borders.horizontal.is_empty() or not source.borders.vertical.is_empty() or source.edge.has(1):
+		for y in source.height:
+			for x in source.width: write(Vector2i(x, y))
+	else:
+		write(Vector2i.ZERO)
+		cells.fill(cells.get_pixel(0, 0))

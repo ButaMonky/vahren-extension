@@ -7,6 +7,12 @@ const DISPLAY_MODES := ["terrain", "gray", "bands", "shade", "slope", "terrain_f
 
 const NO_COVER := Color("#34363b")
 var editor
+var _auto_layer := preload("auto_objects_layer.gd").new()
+
+
+# 自動の物は地形の上、手置きの物の印と同じ座標で描く。
+func _ready() -> void:
+	add_child(_auto_layer)
 
 
 # 真上の地形色と陰影は単画面・縮小・二画面で共通にし、斜めの光はそのまま使う。
@@ -108,6 +114,7 @@ func _draw() -> void:
 	if editor == null or editor.map == null:
 		return
 	var map = editor.map
+	_auto_layer.sync(editor.view, true, editor.TOP_CELL, editor.revision, Vector2.ZERO, 1.0)
 	var bounds := visible_cells(editor)
 	if not bounds.has_area():
 		return
@@ -199,6 +206,7 @@ func _draw_objects(bounds: Rect2i) -> void:
 	var right := Vector2.RIGHT * float(editor.TOP_CELL)
 	var down := Vector2.DOWN * float(editor.TOP_CELL)
 	for ob in editor.map.objects:
+		if ob["def"].get("scenery", false): continue
 		var cells: Array[Vector2i] = editor.map.object_cells(ob)
 		for c in cells:
 			if not bounds.has_point(c):

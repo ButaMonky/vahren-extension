@@ -62,7 +62,7 @@ func setup(def: Dictionary) -> void:
 	for id in def.get("decorations", {}):
 		var d: Dictionary = def["decorations"][id]
 		var img := load_png(d["image"])
-		decos[id] = {"image": img, "texture": ImageTexture.create_from_image(img), "foot": Vector2(d["foot"][0], d["foot"][1])}
+		decos[id] = {"image": img, "texture": ImageTexture.create_from_image(img), "foot": Vector2(d["foot"][0], d["foot"][1]), "object": d.has("object")}
 	scatter = def.get("scatter", {})
 
 

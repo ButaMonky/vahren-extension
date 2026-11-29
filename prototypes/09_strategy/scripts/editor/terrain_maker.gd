@@ -338,6 +338,7 @@ func _load_record(id: String) -> void:
 # 現在の名前とタイル、保存ボタンの状態を合わせる。
 func _show_record() -> void:
 	var tile_id := Store.tile_id(selected_id,draft,_tileset)
+	form.object_defs = editor.map.object_defs if editor.map != null else editor.data.objects
 	form.show_record(selected_id,draft,tile_id)
 	_rebuild_tree()
 	_preview()

@@ -22,9 +22,9 @@ static func unpack(data: Dictionary) -> Dictionary:
 # メイン側では参照型の一覧だけをコピーし、大きな連続配列は書き込み時コピーを利用する。
 static func map_snapshot(source) -> RefCounted:
 	var map:=Map.new()
-	for key in ["name","world","weather","bgm","width","height","sea","visual_threshold","heights","edge","void_cells"]:
+	for key in ["name","world","weather","bgm","width","height","sea","visual_threshold","variation_seed","heights","edge","void_cells"]:
 		map.set(key,source.get(key))
-	for key in ["terrain","cover","side","objects","points","areas","zones","deploy","gimmicks","terrain_overrides","gimmick_scripts"]:
+	for key in ["terrain","cover","side","auto_exclusions","objects","points","areas","zones","deploy","gimmicks","terrain_overrides","gimmick_scripts"]:
 		map.set(key,source.get(key).duplicate(true))
 	map.borders.horizontal=source.borders.horizontal.duplicate()
 	map.borders.vertical=source.borders.vertical.duplicate()

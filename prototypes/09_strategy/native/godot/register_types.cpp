@@ -4,6 +4,7 @@
 #include "terrain_native.h"
 #include "paint_native.h"
 #include "layer_native.h"
+#include "auto_placement_native.h"
 #include "audio_native.h"
 
 #include <gdextension_interface.h>
@@ -22,6 +23,7 @@ static void initialize_battle_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(TerrainNative);
 	GDREGISTER_CLASS(PaintNative);
 	GDREGISTER_CLASS(LayerNative);
+	GDREGISTER_CLASS(AutoPlacementNative);
 	GDREGISTER_CLASS(AudioNative);
 }
 

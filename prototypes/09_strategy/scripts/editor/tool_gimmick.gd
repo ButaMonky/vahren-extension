@@ -600,7 +600,7 @@ func _make_runner() -> void:
 	_psim = BattleSim.new()
 	var local_doc := doc().duplicate()
 	local_doc.start = {"type": "time", "t": 0}
-	_psim.setup(editor.map, {"squads": []}, editor.data["units"], editor.data["rules"], 1, [local_doc])
+	_psim.setup(editor.map, {"squads": []}, editor.data["units"], editor.data["rules"], 1, [local_doc], {}, {}, false)
 	_ptick = 0
 	if _gv != null:
 		_gv.queue_free()

@@ -15,7 +15,7 @@
 #
 # 試作08 から、重い所（角の高さ・岸・模様・描く三角形づくり）は C++ の TerrainNative（native/core/terrain_mesh.*）が行う。
 # このファイルは窓口：素材を C++ に渡し、模様の絵（テクスチャ）を作り、表示側からの問い合わせに答える。
-# 小さな飾り（草・花・森の木）をまくのは軽いので、ここ（GDScript）のまま。
+# 小さな飾り（草・花・石）をまくのは軽いので、ここ（GDScript）のまま。
 extends RefCounted
 
 const TilesetRes := preload("res://scripts/tileset.gd")
@@ -227,7 +227,7 @@ func _falls(r: Rect2i, off: Vector2) -> Array:
 var _object_cells := {}
 
 
-# 小さな飾り（草・花・森の木）は地形から自動でまく。オブジェクトを置いたマスにはまかない
+# 草・花・石の従来の抽選区間を保つ。木の区間を引いたら、自動配置の物に描画を任せる。
 func _scatter_decos(r: Rect2i) -> void:
 	var keep: Array = []
 	for d in decos:
@@ -253,6 +253,7 @@ func _scatter_decos(r: Rect2i) -> void:
 			for e in list:
 				acc += float(e["chance"])
 				if roll < acc:
+					if _ts.decos.get(e.deco, {}).get("object", false): break
 					var jx := 0.25 + _hash01(x, y, 2) * 0.5
 					var jy := 0.25 + _hash01(x, y, 3) * 0.5
 					decos.append({"id": String(e["deco"]), "pos": Vector2(x + jx, y + jy)})

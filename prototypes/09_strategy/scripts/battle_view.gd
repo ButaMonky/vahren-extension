@@ -60,6 +60,9 @@ var _fall_nodes: Array = []
 var _kind_of: Array[int] = []
 var _deco_slot := {}
 var _obj_slot := {}
+var _scenery_version := 0
+var _scenery_meshes := {}
+var _scenery_state_dirty := false
 var patch_ms := 0.0                  # 測定用：地形の描き直しの準備にかかった時間（最後の1回）
 var patch_count := 0
 var last_info := ""
@@ -311,6 +314,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_sel_layer.view = self
 	add_child(_sel_layer)
 	_build_batch()
+	_watch_auto_objects()
 	_grid_layer = GridLayer.new()
 	_grid_layer.view = self
 	_grid_layer.z_index = 2
@@ -386,6 +390,7 @@ func _build_batch() -> void:
 	batcher.set_ground(sim.map.width, sim.map.height, ground_corners(Rect2i(0, 0, sim.map.width, sim.map.height)))
 	if not reuse:
 		_build_atlas()
+	_prepare_auto_objects()
 	_add_statics()
 	# MultiMesh（絵の四角）
 	_sprite_mm = _make_multimesh(0)
@@ -411,6 +416,70 @@ func _build_batch() -> void:
 	bmi.multimesh = _bar_mm
 	bmi.z_index = 3
 	add_child(bmi)
+
+
+# 置かれた物の形に応じて一枚だけ素材を登録する。
+func _register_object_art(ob: Dictionary, slots: Dictionary, images: Array) -> void:
+	var key := ob_key(ob)
+	if slots.has(key): return
+	var art := _ob_art(ob)
+	_obj_foot[key] = art[1]
+	_obj_img[key] = art[0]
+	slots[key] = images.size()
+	images.append(art)
+
+
+# 地図の配置変更を描画に伝える。地形の変化だけで戦場の物を作り直さない。
+func _watch_auto_objects() -> void:
+	if not sim.map.auto_objects_changed.is_connected(_sync_auto_region):
+		sim.map.auto_objects_changed.connect(_sync_auto_region)
+
+
+# 素材を組み直した場合は、種類番号も新しいアトラスの番号に合わせる。
+func _prepare_auto_objects() -> void:
+	batcher.clear_scenery()
+	_sync_auto_region(Rect2i(0, 0, sim.map.width, sim.map.height))
+	refresh_auto_objects()
+
+
+# 変更されたマスだけをネイティブの描画一覧に移す。
+func _sync_auto_region(region: Rect2i) -> void:
+	if batcher == null: return
+	var placement = sim.map.auto_placement
+	if placement == null: return
+	var slots := PackedInt32Array()
+	for id: String in placement.type_ids():
+		var slot := -1
+		if sim.map.object_defs.has(id):
+			var def: Dictionary = sim.map.object_defs[id]
+			var key := obj_key(id, def, int(def.get("height", 0)), 0)
+			if _obj_slot.has(key): slot = _kind_of[_obj_slot[key]]
+		slots.append(slot)
+	batcher.set_scenery_region(region, sim.map.width, placement.instance_types(), placement.positions(), placement.transforms(), slots)
+	_scenery_version += 1
+
+
+# 通常の物は表示したまま、自動の物の表示だけを切り替える。
+func refresh_auto_objects() -> void:
+	if batcher != null: batcher.set_scenery_visible(sim.map.show_auto_objects)
+	_scenery_version += 1
+
+
+# 別のカメラから同じ地図を見るときに、投影ごとの四角形の並びを共有する。
+func projected_scenery(top: bool, top_cell: int, height_revision: int) -> MultiMesh:
+	var cached: Dictionary = _scenery_meshes.get(top, {})
+	var signature := Vector2i(_scenery_version, 0 if top else height_revision)
+	if cached.get("signature") != signature:
+		var mm: MultiMesh = cached.get("mesh")
+		if mm == null: mm = _make_multimesh(0)
+		var buffer: PackedFloat32Array = batcher.scenery_buffer(top, top_cell, sim.map.heights)
+		var count := buffer.size() / 16
+		if mm.instance_count != count: mm.instance_count = count
+		if count > 0: mm.buffer = buffer
+		mm.visible_instance_count = count
+		cached = {"signature":signature, "mesh":mm}
+		_scenery_meshes[top] = cached
+	return cached.mesh
 
 
 func _build_atlas() -> void:
@@ -451,17 +520,17 @@ func _build_atlas() -> void:
 			images.append([def["_img"], Vector2(def["foot"][0], def["foot"][1])])
 		elif def.has("image"):
 			obj_slot[key] = images.size()
-			images.append([TilesetRes.load_png(String(def["image"])), Vector2(def["foot"][0], def["foot"][1])])
+			var img := TilesetRes.load_png(String(def["image"]))
+			_obj_img[key] = img
+			images.append([img, Vector2(def["foot"][0], def["foot"][1])])
+	# 自動配置で選ばれる箱は標準の高さ・向きの素材も用意する。
+	for id: String in sim.map.object_defs:
+		var def: Dictionary = sim.map.object_defs[id]
+		if not def.has("block"): continue
+		var ob := {"id":id, "def":def, "h":-1, "dir":0}
+		_register_object_art(ob, obj_slot, images)
 	for ob in sim.map.objects:
-		var def: Dictionary = ob["def"]
-		var key := ob_key(ob)
-		if obj_slot.has(key):
-			continue
-		var art: Array = _ob_art(ob)
-		_obj_foot[key] = art[1]
-		_obj_img[key] = art[0]
-		obj_slot[key] = images.size()
-		images.append([art[0], art[1]])
+		_register_object_art(ob, obj_slot, images)
 	# 棚に並べるように詰める（横幅 1024、高さは足りるだけ）
 	var aw := 1024
 	var x0 := 1
@@ -526,7 +595,13 @@ func _add_statics() -> void:
 			# 足場の物は少し先に描く（上に乗ったユニット・物が、物の後に描かれるように）
 			depth -= 0.9
 			margin += 0.9
-		batcher.add_static(_kind_of[_obj_slot[key]], at, depth, margin)
+		if def.get("scenery", false) and ob.get("state", "") == "broken": continue
+		var scale_factor := float(ob.get("scale", 1.0))
+		var angle := float(ob.get("angle", 0.0))
+		if scale_factor == 1.0 and angle == 0.0:
+			batcher.add_static(_kind_of[_obj_slot[key]], at, depth, margin)
+		else:
+			batcher.add_transformed_static(_kind_of[_obj_slot[key]], at + foot, depth, margin, scale_factor, angle)
 
 
 # アトラスの中の物の絵を探すための名前（箱の物は高さと向きも、傷んだ物は状態も含める）
@@ -557,6 +632,25 @@ func _ob_art(ob: Dictionary) -> Array:
 	return BlockArt.state_image(base[0], base[1], st, def)
 
 
+# 素材の足元を基準に、固定済みの物も配置時と同じ大きさ・向きで編集画面に描く。
+func draw_projected_object(canvas: CanvasItem, ob: Dictionary, point: Vector2, zoom: float, top_cell := 0) -> void:
+	var def: Dictionary = ob["def"]
+	if def.get("scenery", false) and ob.get("state", "") == "broken": return
+	var key := ob_key(ob)
+	if not _obj_tex.has(key):
+		var image: Image = _obj_img.get(key, def.get("_img"))
+		if image == null: image = _ob_art(ob)[0]
+		_obj_tex[key] = ImageTexture.create_from_image(image)
+	var tex: Texture2D = _obj_tex[key]
+	var foot := batcher_foot(key, def)
+	if top_cell > 0:
+		zoom *= float(top_cell) / maxi(tex.get_width(), tex.get_height())
+		foot = tex.get_size() * 0.5
+	canvas.draw_set_transform(point, deg_to_rad(float(ob.get("angle", 0))), Vector2.ONE * zoom * float(ob.get("scale", 1)))
+	canvas.draw_texture(tex, -foot)
+	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
 var _obj_foot := {}
 var _obj_img := {}
 var _obj_tex := {}
@@ -565,11 +659,14 @@ var _fires := {}                     # 燃えている物の番号 → 火と煙
 
 # 物の状態が変わった（傷・燃える・壊れた）：絵を差し替え、深度の絵も描き直し、火と煙を出す
 func on_object_state(ob: Dictionary, st: String) -> void:
-	if not batch_has_all_objects():
+	if ob["def"].get("scenery", false):
+		# 同じ刻みに多数の木が燃えても、アトラス・描画一覧の更新は一回にまとめる。
+		_scenery_state_dirty = true
+	elif not batch_has_all_objects():
 		rebuild_batch()
 	else:
 		_add_statics()
-	terrain_changed(sim.map.object_cells(ob))
+	if not ob["def"].get("scenery", false): terrain_changed(sim.map.object_cells(ob))
 	var id := "%s:%d:%d" % [ob["id"], int(ob["x"]), int(ob["y"])]
 	if st == "burning" and not _fires.has(id):
 		_fires[id] = _make_fire(ob)
@@ -586,7 +683,7 @@ func on_object_state(ob: Dictionary, st: String) -> void:
 func _make_fire(ob: Dictionary) -> Array:
 	var def: Dictionary = ob["def"]
 	var anchor: Array = def.get("anchor", [0.5, 0.5])
-	var p := Vector2(float(ob["x"]) + float(anchor[0]), float(ob["y"]) + float(anchor[1]))
+	var p := Vector2(float(ob["x"]) + float(anchor[0]) + float(ob["dx"]), float(ob["y"]) + float(anchor[1]) + float(ob["dy"]))
 	var foot := world(p.x, p.y, renderer.ground_at(p.x, p.y) + float(ob["base"]))
 	var size := float(def.get("cells", [[0, 0]]).size())
 	var dot := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
@@ -671,6 +768,7 @@ func batcher_foot(key: String, def: Dictionary) -> Vector2:
 # 物の絵がアトラスにそろっているか（エディターで新しい高さの城壁を置いたときなど）
 func batch_has_all_objects() -> bool:
 	for ob in sim.map.objects:
+		if ob["def"].get("scenery", false) and ob.get("state", "") == "broken": continue
 		if not _obj_slot.has(ob_key(ob)):
 			return false
 	return true
@@ -904,6 +1002,10 @@ func on_step() -> void:
 
 
 func advance(delta: float) -> void:
+	if _scenery_state_dirty:
+		_scenery_state_dirty = false
+		if not batch_has_all_objects(): rebuild_batch()
+		else: _add_statics()
 	_apply_terrain_changes()
 	anim_time += delta
 	_hp_layer.queue_redraw()
