@@ -16,11 +16,12 @@ func check(label: String,actual,expected) -> void:
 		print("NG：%s（期待 %s 実際 %s）" % [label,expected,actual])
 
 # キーをエディターに送る。
-func press(k: Key,ctrl := false) -> void:
+func press(k: Key,ctrl := false,alt := false) -> void:
 	var event := InputEventKey.new()
 	event.pressed = true
 	event.keycode = k
 	event.ctrl_pressed = ctrl
+	event.alt_pressed = alt
 	ed._unhandled_input(event)
 
 # 指定マスの間をドラッグする。
@@ -48,7 +49,9 @@ func _initialize() -> void:
 	ed.place_object("house",Vector2i(1,1))
 	ed.map.points["地点"] = Vector2(1,1)
 	ed.end_edit()
-	press(KEY_C)
+	# 高さと地形を一緒に写す。Alt+C は従来の矩形範囲を選ぶ。
+	ed.set_mode("height")
+	press(KEY_C,false,true)
 	stroke(Vector2i.ZERO,Vector2i(4,3))
 	var before := snapshot()
 	press(KEY_C,true)
@@ -73,9 +76,9 @@ func _initialize() -> void:
 	press(KEY_Z,true)
 	check("切り取りを戻す",snapshot()==before,true)
 	ed.set_mode("terrain")
-	press(KEY_C)
+	press(KEY_C,false,true)
 	stroke(Vector2i.ZERO,Vector2i(4,3))
-	press(KEY_DELETE)
+	press(KEY_DELETE,false,true)
 	check("削除で物を消す",m.objects.size(),0)
 	press(KEY_Z,true)
 	# 次の図形は、直前に物を選んだ5×4マスの外に描く。
