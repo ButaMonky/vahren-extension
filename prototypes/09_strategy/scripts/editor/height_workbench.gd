@@ -3,6 +3,11 @@
 extends RefCounted
 
 signal tool_groups_changed
+signal terrain_target_changed
+var terrain_target := preload("terrain_target.gd").new()
+var surface_preview := preload("terrain_face_preview.gd").new()
+const TargetCube := preload("paint_target_cube.gd")
+var _target_row: TargetCube
 
 const Catalog := preload("height_workbench_catalog.gd")
 const ACCENT := Color("#8edcc9")
@@ -116,6 +121,7 @@ func setup(ed, layout: VBoxContainer) -> void:
 	options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(options)
 	_terrain_quick.name = "TerrainQuickSettings"
+	_target_row = add_target_cube(options)
 	options.add_child(_terrain_quick)
 	_terrain_quick.add_child(_terrain_size)
 	_terrain_size.add_child(editor.make_label("筆の直径"))
@@ -144,6 +150,7 @@ func activate(on: bool) -> void:
 		editor._brush_number.reparent(brush_parent,false)
 		if not terrain: brush_parent.move_child(editor._brush_number,2)
 	_terrain_quick.visible = terrain
+	_target_row.visible = terrain and is_surface_tool()
 	_tab_back.visible = on
 	menu_bar.visible = on
 	_left.visible = on
@@ -621,6 +628,11 @@ func _show_tool(id: String) -> void:
 		editor.selection_ui.reset(editor)
 	if id not in Catalog.ACTIVE_SELECTION: gimp_selection_active = false
 	selected_id = id
+	if terrain_target.cover and not cover_choice_allowed():
+		terrain_target.cover = false
+		terrain_target_changed.emit()
+	_target_row.visible = editor.mode == "terrain" and is_surface_tool()
+	if _target_row.visible: _target_row.sync()
 	for i in _groups.size():
 		if _groups[i].has(id): _current[i] = id
 		_update_group(i)
@@ -932,10 +944,37 @@ func set_paint_terrain(id:String) -> void:
 	if editor.data.terrains.has(id): palette.add(id)
 
 func _palette_changed() -> void:
+	if terrain_target.cover and not cover_choice_allowed():
+		terrain_target.cover = false
+		terrain_target_changed.emit()
 	if editor._tool_numbers.has("tool_terrain"):
 		var tool=editor.tools[editor._tool_numbers.tool_terrain]
 		if tool.current!=palette.selected: tool.select_terrain(palette.selected)
 	panels.refresh_left()
+
+# 地図の筆と、パスやノイズの設定の窓で塗り先を共有する。
+func add_target_cube(parent: Container) -> TargetCube:
+	var row := TargetCube.new()
+	parent.add_child(row)
+	row.setup(self)
+	return row
+
+func is_surface_tool() -> bool:
+	return selected_id in Catalog.TERRAIN_PAINT or selected_id in ["path", "path_terrain"]
+
+func cover_choice_allowed() -> bool:
+	return selected_id in ["eraser", "stamp"] or (editor.map != null and editor.map.terrain_defs.get(palette.selected, {}).get("can_cover", false))
+
+func cycle_target() -> void:
+	if terrain_target.top and not terrain_target.side:
+		terrain_target.top = false
+		terrain_target.side = true
+	elif not terrain_target.top:
+		terrain_target.top = true
+	else:
+		terrain_target.side = false
+	terrain_target_changed.emit()
+
 
 func swap_paint_values() -> void:
 	if editor.mode=="terrain":

@@ -307,6 +307,18 @@ var touched := {}
 var pending_rect := Rect2i()
 var pending_terrain := false
 
+# 地形道具は現在の面だけを書き換え、筆を重ねる前の指定を一度だけ覚える。
+func edit_material(ed,c: Vector2i,id: String,erase: bool,channel: String) -> void:
+	var l := layers[selected]
+	var i := local_index(l,c)
+	if i<0: return
+	var first: Array = touched.get(i,[l.heights[i],l.terrain[i],1.0 if selected==0 else l.influence[i],l.cover.get(i,""),l.side.get(i,"")])
+	if not ed._height_ui.terrain_target.write_layer(ed,l,c,id,erase,channel): return
+	touched[i] = first
+	pending_terrain = true
+	var pixel := Rect2i(c,Vector2i.ONE)
+	pending_rect = pending_rect.merge(pixel) if pending_rect.has_area() else pixel
+
 func edit_cell(ed,c: Vector2i,terrain: String,height: int,weight: float,erase_terrain := false) -> void:
 	var l := layers[selected]
 	var i := local_index(l,c)
@@ -351,6 +363,12 @@ func finish_cells(ed,label: String) -> void:
 		before.heights[k] = touched[i][0]
 		before.terrain[k] = touched[i][1]
 		if selected > 0: before.influence[k] = touched[i][2]
+		if touched[i].size()>=5:
+			for field in Surfaces.KEYS.size():
+				var key: String = Surfaces.KEYS[field]
+				var original: String = touched[i][field+3]
+				if original.is_empty(): before[key].erase(k)
+				else: before[key][k]=original
 	touched.clear()
 	record_patch(ed,l,rect,before,after,label)
 

@@ -154,7 +154,7 @@ func stroke_path() -> void:
 		tool.paint_engine.begin()
 		ed.begin_edit()
 		var terrain:String="unset" if tool.erasing else tool.current
-		tool.paint_engine.stroke_path(ed, active().get("lines", []), terrain, ed.brush_diameter)
+		tool.paint_engine.stroke_path(ed, active().get("lines", []), terrain, ed.brush_diameter,tool.erasing)
 		ed.end_edit("地形でパスをなぞる")
 		return
 	var id:String=ed._height_ui.selected_id
@@ -546,13 +546,23 @@ func use_path(title:String) -> void:
 		preload("path_carve.gd").show_for(ed,title=="高さを決める");return
 	var dialog:=ConfirmationDialog.new();dialog.title=title
 	dialog.dialog_text="「%s」を選択範囲にします"%active().name if title=="選択範囲にする" else "「%s」を選んだ筆でなぞります"%active().name
-	var picker:=OptionButton.new()
+	var picker: OptionButton
 	if title=="なぞって描く" and ed.mode!="terrain":
+		picker = OptionButton.new()
 		for id in ["brush","pencil","ink","airbrush","eraser"]+ed.more_paint.IDS:
 			picker.add_item(ed._height_ui.Catalog.NAMES[id]);picker.set_item_metadata(picker.item_count-1,id)
 			if id==last_brush:picker.select(picker.item_count-1)
 		dialog.add_child(picker)
-	else:picker.free()
+	if title=="なぞって描く" and ed.mode=="terrain":
+		var panel:=VBoxContainer.new()
+		dialog.dialog_text=""
+		dialog.add_child(panel)
+		ed._height_ui.add_target_cube(panel)
+		panel.add_child(ed.make_label("「%s」を選んだ筆でなぞります"%active().name))
+		var engine = ed.tools[ed._tool_numbers.tool_terrain].paint_engine
+		var cells: Array[Vector2i] = engine.path_cells(ed, active().lines, ed.brush_diameter)
+		ed._height_ui.surface_preview.set_cells(ed, cells)
+		dialog.tree_exiting.connect(ed._height_ui.surface_preview.clear_cells.bind(ed))
 	dialog.confirmed.connect(func():
 		if title=="選択範囲にする":command("選択範囲に")
 		elif ed.mode=="terrain":stroke_path()

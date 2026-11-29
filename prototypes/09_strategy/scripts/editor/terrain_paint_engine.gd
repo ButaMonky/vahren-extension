@@ -5,6 +5,7 @@ extends RefCounted
 const Maps := preload("gradient_maps.gd")
 const Brush := preload("map_brush.gd")
 const Paths := preload("path_model.gd")
+var paint_target := preload("terrain_target.gd").new()
 
 var config: Dictionary = {"scatter": 100, "seed": 1, "accumulate": false, "target": "all",
 	"ids": [], "fill": "selection", "gradient_shape": "linear", "gradient_map": 0}
@@ -16,6 +17,8 @@ var _stamp_source := Vector2i(-1,-1)
 var _stamp_map: WeakRef
 var _stamp_size := Vector2i.ZERO
 var _stamp_ids: Array[String] = []
+var _stamp_cover := {}
+var _stamp_side := {}
 
 
 # 同じ筆の中では種を固定し、重ね塗りを選んだときだけ次の筆の種を変える。
@@ -34,21 +37,17 @@ static func _unit(cell: Vector2i, salt: int) -> float:
 
 
 # 地形のないレイヤーのマスも「未設定」として扱う。
-func _terrain_at(ed, cell: Vector2i, merged: bool) -> String:
-	var stack = ed.layer_stack
-	if merged or stack.layers.size() < 2: return ed.map.terrain[ed.map.idx(cell)]
-	var layer: Dictionary = stack.layers[stack.selected]
-	var i: int = stack.local_index(layer, cell)
-	var terrain: String = layer.terrain[i] if i >= 0 else ""
+func _terrain_at(ed, cell: Vector2i, merged: bool,channel := "") -> String:
+	var terrain: String = paint_target.sample(ed,cell,merged,channel)
 	return "unset" if terrain.is_empty() else terrain
 
 
 # 上書きする地形は書き込み先レイヤーの値で判定する。
-func _allowed(ed, cell: Vector2i) -> bool:
+func _allowed(ed, cell: Vector2i,channel: String) -> bool:
 	if not ed.map.in_bounds(cell): return false
 	var target: String = config.get("target", "all")
 	if target == "all": return true
-	var before := _terrain_at(ed, cell, false)
+	var before := _terrain_at(ed, cell, false,channel)
 	match target:
 		"unset": return before == "unset" or before.is_empty()
 		"only": return before in config.get("ids", [])
@@ -57,16 +56,21 @@ func _allowed(ed, cell: Vector2i) -> bool:
 
 
 # 両端の百分率は、乱数を計算せずに全部塗る／一つも塗らない。
-func _write(ed, cell: Vector2i, terrain: String, coverage: float) -> void:
-	if coverage <= 0.0 or not _allowed(ed, cell): return
+func _write(ed, cell: Vector2i, terrain: String, coverage: float,erase := false,channel := "") -> void:
+	if coverage <= 0.0: return
 	if coverage < 1.0 and _unit(cell, _seed) >= coverage: return
-	ed.set_cell(cell, terrain, -1, -1)
+	if channel.is_empty() and paint_target.top and paint_target.side and config.get("target","all")!="all":
+		for key: String in [paint_target.top_channel(),"side"]:
+			if _allowed(ed,cell,key): ed.paint_material(cell,terrain,erase,key)
+	elif _allowed(ed,cell,channel):
+		if ed.has_method("paint_material"): ed.paint_material(cell,terrain,erase,channel)
+		else: ed.set_cell(cell,"unset" if erase else terrain,-1,-1)
 
 
 # ブラシ・鉛筆・消しゴムは同じ座標には同じ散らばり方で描く。
-func paint(ed, cells: Array[Vector2i], terrain: String) -> void:
+func paint(ed, cells: Array[Vector2i], terrain: String,erase := false) -> void:
 	var coverage := clampf(float(config.get("scatter", 100)) / 100.0, 0.0, 1.0)
-	for cell in cells: _write(ed, cell, terrain, coverage)
+	for cell in cells: _write(ed, cell, terrain, coverage,erase)
 
 
 # 0.1秒を一噴射として、そのマスに滞在した時間から累積の被覆率を求める。
@@ -125,10 +129,19 @@ func set_stamp_source(ed, cell: Vector2i) -> void:
 	_stamp_size = Vector2i(ed.map.width, ed.map.height)
 	if ed.layer_stack.sample_merged or ed.layer_stack.layers.size() < 2:
 		_stamp_ids = ed.map.terrain.duplicate()
+		_stamp_cover=ed.map.cover.duplicate()
+		_stamp_side=ed.map.side.duplicate()
 	else:
 		_stamp_ids.resize(_stamp_size.x * _stamp_size.y)
+		_stamp_cover={}
+		_stamp_side={}
+		var stack = ed.layer_stack
+		var layer: Dictionary = stack.layers[stack.selected]
+		var bounds := Rect2i(Vector2i.ZERO,_stamp_size)
+		stack.Surfaces.overlay(_stamp_cover,bounds,layer.cover,stack.area(layer),bounds)
+		stack.Surfaces.overlay(_stamp_side,bounds,layer.side,stack.area(layer),bounds)
 		for y in _stamp_size.y:
-			for x in _stamp_size.x: _stamp_ids[y * _stamp_size.x + x] = _terrain_at(ed, Vector2i(x,y), false)
+			for x in _stamp_size.x: _stamp_ids[y * _stamp_size.x + x] = _terrain_at(ed, Vector2i(x,y), false,"terrain")
 
 
 # 筆の開始位置からの差を複写元に足し、地図内に収まる地形だけを書く。
@@ -138,11 +151,18 @@ func stamp(ed, cells: Array[Vector2i], anchor: Vector2i) -> void:
 	var bounds := Rect2i(Vector2i.ZERO, _stamp_size)
 	for cell in cells:
 		var source := _stamp_source + cell - anchor
-		if bounds.has_point(source): _write(ed, cell, _stamp_ids[source.y * _stamp_size.x + source.x], coverage)
+		if not bounds.has_point(source): continue
+		var i := source.y * _stamp_size.x + source.x
+		if paint_target.top:
+			var id: String = _stamp_cover.get(i,"") if paint_target.cover else _stamp_ids[i]
+			_write(ed,cell,id,coverage,id.is_empty(),paint_target.top_channel())
+		if paint_target.side:
+			var id: String = _stamp_side.get(i,"")
+			_write(ed,cell,id,coverage,id.is_empty(),"side")
 
 
 # 曲線に沿ったマスを筆の直径で太らせる。重ねた曲線や太い筆で同じマスを二度塗らない。
-func stroke_path(ed, lines: Array, terrain: String, diameter: int) -> void:
+func path_cells(ed, lines: Array, diameter: int) -> Array[Vector2i]:
 	var centers := {}
 	var covered := {}
 	for line: Dictionary in lines:
@@ -156,4 +176,8 @@ func stroke_path(ed, lines: Array, terrain: String, diameter: int) -> void:
 			for c in Brush.cells(center, maxi(1, diameter), ed.map): covered[c] = true
 	var cells: Array[Vector2i] = []
 	cells.assign(covered.keys())
-	paint(ed, ed.symmetry_cells(cells), terrain)
+	return ed.symmetry_cells(cells)
+
+# パスをなぞる筆とその下見が同じマスを使う。
+func stroke_path(ed, lines: Array, terrain: String, diameter: int,erase := false) -> void:
+	paint(ed,path_cells(ed,lines,diameter),terrain,erase)

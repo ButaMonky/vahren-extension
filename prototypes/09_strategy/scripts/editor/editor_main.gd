@@ -338,6 +338,7 @@ class BrushOverlay extends Node2D:
 		e.draw_markers(self)
 		e.footprint.draw(e,self)
 		e.edge_slope.draw(e,self)
+		e._height_ui.surface_preview.draw(e,self)
 		if e.mode in ["height","terrain"]:
 			e.path_tool.draw(self)
 			e.selection_extras.draw(self)
@@ -441,6 +442,7 @@ func _ready() -> void:
 		tool.editor = self
 		_tool_numbers[T.resource_path.get_file().get_basename()] = tools.size()
 		tools.append(tool)
+	tools[_tool_numbers.tool_terrain].paint_engine.paint_target = _height_ui.terrain_target
 	files.setup(self)
 	precision.ed=self
 	_build_ui()
@@ -1131,6 +1133,22 @@ func _new_dialog() -> void:
 
 
 # ---------- 道具から呼ぶもの ----------
+# 地形を塗る一筆には、地面と一緒に覆い・崖の面の変更前後も残す。
+func paint_material(cell: Vector2i,id: String,erase := false,channel := "") -> void:
+	if not map.in_bounds(cell) or map.is_void(cell) or selection_weight(cell)<0.5: return
+	if (mask_enabled and is_masked(cell)) or layer_stack.locked(self): return
+	if layer_stack.layers.size()>1:
+		layer_stack.edit_material(self,cell,id,erase,channel)
+		return
+	var i := map.idx(cell)
+	var old: Array = _stroke.get(i,[map.terrain[i],map.heights[i],map.edge[i]])
+	if old.size()==3: old=old+[map.cover.get(i,""),map.side.get(i,"")]
+	if not _height_ui.terrain_target.write_map(self,cell,id,erase,channel): return
+	_stroke[i]=old
+	_terrain_color_changed=true
+	map._edges.clear()
+	_changed.append(cell)
+
 # マス c を変える。terrain が "" なら地形はそのまま、h・e が -1 ならそのまま
 func set_cell(c: Vector2i, terrain: String, h: int, e: int, erase_override = null) -> void:
 	if not map.in_bounds(c):
@@ -1560,6 +1578,8 @@ func end_edit(label := "") -> void:
 		"meta_after": _meta_state() if _stroke_meta_changed else null}
 	for i in _stroke:
 		rec["cells"][i] = [_stroke[i], [map.terrain[i], map.heights[i], map.edge[i]]]
+		if _stroke[i].size()>=5:
+			rec["cells"][i][1].append_array([map.cover.get(i,""),map.side.get(i,"")])
 	layer_stack.preview.emit()
 	_push_record(rec, tools[tool_i].title if label.is_empty() else label)
 	dirty = true
@@ -1620,6 +1640,13 @@ func _apply_record(rec: Dictionary, use_before: bool) -> void:
 		map.terrain[i] = v[0]
 		map.heights[i] = v[1]
 		map.edge[i] = v[2]
+		if v.size()>=5:
+			for field in layer_stack.Surfaces.KEYS.size():
+				var key: String = layer_stack.Surfaces.KEYS[field]
+				if v[field+3]=="": map.get(key).erase(i)
+				else: map.get(key)[i]=v[field+3]
+			_terrain_color_changed=true
+			map._edges.clear()
 		_changed.append(Vector2i(i % map.width, i / map.width))
 	var objs = rec["objects_before"] if use_before else rec["objects_after"]
 	if objs != null:
@@ -2163,6 +2190,9 @@ func _update_status() -> void:
 		s = "長さ %.1f マス、角度 %.0f°　" % [Vector2(paint_input.guide - paint_input.anchor).length(), paint_input.angle] + s
 	if Time.get_ticks_msec() < _notice_until:
 		s = _notice + "　｜　" + s
+	if _height_ui.surface_preview.active(self):
+		_height_ui.surface_preview.refresh(self)
+		s += "　｜　崖の面 %d か所" % _height_ui.surface_preview.count
 	s += "　｜　描き直し %.1f ms" % view.patch_ms
 	var ts: String = tools[tool_i].status_text()
 	if ts != "":
@@ -2460,6 +2490,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if not _section.is_dragging() and layer_ops.key(self,k):
+			get_viewport().set_input_as_handled()
+			return
+		if k.keycode == KEY_F4 and not (k.shift_pressed or k.ctrl_pressed or k.alt_pressed or k.meta_pressed) and mode == "terrain" and _height_ui.is_surface_tool():
+			_height_ui.cycle_target()
 			get_viewport().set_input_as_handled()
 			return
 		if k.keycode == KEY_F2 and k.shift_pressed and not (k.ctrl_pressed or k.alt_pressed or k.meta_pressed):
@@ -3328,7 +3362,7 @@ func _help() -> void:
 	scroll.add_child(box)
 	dialog.add_child(scroll)
 	box.add_child(make_label("共通の操作"))
-	box.add_child(make_note("Ctrl+Tab 次の地図・Ctrl+Shift+Tab 前の地図・Ctrl+N 新規・Ctrl+O 開く・Ctrl+S 作業ファイルに保存・Ctrl+Shift+S 名前を付けて保存・Ctrl+E ゲーム用の地図を書き出す・Ctrl+Shift+E 名前を付けて書き出す・Ctrl+Z 元に戻す・Ctrl+Y / Ctrl+Shift+Z やり直し・F2 真上／斜め・中ドラッグ 移動・[ ] ブラシ・F1 操作一覧。貼付中は R 回転・H / F 左右反転・V 上下反転・右クリック / Esc 中止。"))
+	box.add_child(make_note("Ctrl+Tab 次の地図・Ctrl+Shift+Tab 前の地図・Ctrl+N 新規・Ctrl+O 開く・Ctrl+S 作業ファイルに保存・Ctrl+Shift+S 名前を付けて保存・Ctrl+E ゲーム用の地図を書き出す・Ctrl+Shift+E 名前を付けて書き出す・Ctrl+Z 元に戻す・Ctrl+Y / Ctrl+Shift+Z やり直し・F2 真上／斜め・F4 地形の塗り先（天井／崖の面／両方）・中ドラッグ 移動・[ ] ブラシ・F1 操作一覧。貼付中は R 回転・H / F 左右反転・V 上下反転・右クリック / Esc 中止。"))
 	if mode == "height":
 		var catalog := preload("height_workbench_catalog.gd")
 		box.add_child(make_label("高さモードの操作"))
