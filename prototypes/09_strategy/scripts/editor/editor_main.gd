@@ -390,8 +390,11 @@ class BrushOverlay extends Node2D:
 
 func _ready() -> void:
 	get_window().files_dropped.connect(func(paths):
-		if map != null and not paths.is_empty() and paths[0].get_extension().to_lower() in ["png","jpg","jpeg","webp","bmp"]:
-			preload("image_layer_dialog.gd").open_image(paths[0],self,mode=="terrain"))
+		var images := preload("image_layer_dialog.gd")
+		if mode == "height":
+			images.drop_images(paths,self)
+		elif map != null and not paths.is_empty() and paths[0].get_extension().to_lower() in ["png","jpg","jpeg","webp","bmp"]:
+			images.open_image(paths[0],self,mode=="terrain"))
 	data = {
 		"rules": DataLoader.load_json("res://data/rules.json"),
 		"terrains": EffectData.terrains_v2(DataLoader.load_json("res://data/terrains.json")),

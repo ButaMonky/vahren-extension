@@ -460,9 +460,13 @@ func heights() -> PackedInt32Array:
 func _path_heights(path: Array[Vector2i]) -> PackedInt32Array:
 	var values := PackedInt32Array()
 	var map = editor.map
-	for c in path:
-		var i: int = map.idx(c)
-		values.append(map.surface_at(i) if map.obj_walk[i] == 1 else map.heights[i])
+	var width: int = map.width
+	var ground: PackedInt32Array = map.heights
+	var walk: PackedByteArray = map.obj_walk
+	values.resize(path.size())
+	for k in path.size():
+		var i := path[k].y * width + path[k].x
+		values[k] = map.surface_at(i) if walk[i] == 1 else ground[i]
 	return values
 
 

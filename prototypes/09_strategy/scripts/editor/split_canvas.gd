@@ -199,8 +199,16 @@ func sync() -> void:
 	var compact:bool=projection=="iso" and editor.map.width*editor.map.height>=131072 and maxi(editor.map.width,editor.map.height)<=2048
 	if compact and (draw_slice!=_slice or shared.update_count!=_run_update):
 		var buf:PackedFloat32Array=editor.layer_stack.compositor().terrain_runs(shared.height_bytes,Vector2i(editor.map.width,editor.map.height),draw_slice)
-		_runs.instance_count=buf.size()/12
-		if not buf.is_empty():_runs.buffer=buf
+		var count := buf.size()/12
+		# 一筆で面の数が少し増減しても表示用メモリーを使い回す。
+		var capacity := _runs.instance_count
+		if count > capacity or count*2 < capacity:
+			capacity = ceili(float(count)/128.0)*128
+			if capacity != _runs.instance_count: _runs.instance_count = capacity
+		if count > 0:
+			buf.resize(capacity*12)
+			_runs.buffer = buf
+		_runs.visible_instance_count = count
 		_ground.multimesh=_runs
 		_material.set_shader_parameter("compact",true)
 		_run_update=shared.update_count

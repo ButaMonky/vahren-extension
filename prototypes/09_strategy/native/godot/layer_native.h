@@ -16,6 +16,7 @@ protected:
 public:
 	PackedVector2Array project_handles(const PackedVector2Array &source,const PackedVector2Array &target,const PackedVector2Array &points) const;
 	Dictionary warp_layer(const Dictionary &layer, const PackedVector2Array &corners, Rect2i bounds, int method) const;
+	Dictionary blend_noise(const Dictionary &layer, const Dictionary &noise, double sea) const;
 	Array noise_stages(Vector2i pixels,Vector2i world,const Array &parts,int global_seed) const;
 	PackedFloat32Array noise_field(Rect2i rect,const Dictionary &settings) const;
 	Dictionary compose_rect(const Array &layers, Rect2i rect, int sea) const;

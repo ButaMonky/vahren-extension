@@ -51,7 +51,7 @@ func capture() -> void:
 		var doc=ed.docs[i]
 		var live:bool=i==ed.doc_i
 		if not (ed.dirty if live else doc.dirty):continue
-		var model=Archive.map_snapshot(ed.map) if live else doc.map_data.duplicate(true)
+		var model=Archive.map_snapshot(ed.map) if live else doc.map_snapshot
 		if live:
 			for script in ed.gimmick_docs:
 				if not ed._original_docs.has(script.path) or ed._original_docs[script.path]!=script.data:model.gimmick_scripts[script.path]=script.data.duplicate(true)

@@ -85,6 +85,27 @@ void compose(const Array &layers, Rect2i rect, int sea, int stride, int32_t *out
 
 }
 
+Dictionary LayerNative::blend_noise(const Dictionary &layer, const Dictionary &noise, double sea) const {
+	PackedFloat32Array levels = layer["heights"], weights = layer["influence"];
+	const PackedFloat32Array source = noise["heights"], mask = noise["influence"];
+	const int64_t n = levels.size();
+	if (source.size() != n || mask.size() != n || (!weights.is_empty() && weights.size() != n)) return {};
+	const auto mode = read_mode(noise["mode"]);
+	const double opacity = noise["opacity"];
+	float *height = levels.ptrw();
+	float *weight = weights.is_empty() ? nullptr : weights.ptrw();
+	const float *upper = source.ptr(), *influence = mask.ptr();
+	for (int64_t i = 0; i < n; ++i) {
+		const double alpha = influence[i] * opacity;
+		height[i] = float(vx::compose_height(mode, height[i], upper[i], sea, alpha));
+		if (weight) weight[i] = vx::paint_influence(weight[i], alpha, false);
+	}
+	Dictionary result;
+	result["heights"] = levels;
+	result["influence"] = weights;
+	return result;
+}
+
 // 各段の結果を返す。編集画面の小さい下見も地図と同じ座標を標本化する。
 Array LayerNative::noise_stages(Vector2i pixels,Vector2i world,const Array &parts,int global_seed) const {
 	Array stages;
@@ -226,6 +247,7 @@ Dictionary LayerNative::warp_layer(const Dictionary &layer,const PackedVector2Ar
 void LayerNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("project_handles","source","target","points"),&LayerNative::project_handles);
 	ClassDB::bind_method(D_METHOD("warp_layer","layer","corners","bounds","method"),&LayerNative::warp_layer);
+	ClassDB::bind_method(D_METHOD("blend_noise","layer","noise","sea"), &LayerNative::blend_noise);
 	ClassDB::bind_method(D_METHOD("noise_stages","pixels","world","parts","global_seed"),&LayerNative::noise_stages);
 	ClassDB::bind_method(D_METHOD("noise_field","rect","settings"),&LayerNative::noise_field);
 	ClassDB::bind_method(D_METHOD("compose_rect", "layers", "rect", "sea"), &LayerNative::compose_rect);

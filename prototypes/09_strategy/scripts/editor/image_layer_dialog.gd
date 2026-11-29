@@ -30,6 +30,27 @@ static func choose(editor,terrain := false) -> void:
 	file.visibility_changed.connect(func(): if not file.visible: file.queue_free())
 	file.popup_centered_ratio(0.7)
 
+# ドロップした画像はファイル順に、選択行の上へ新規レイヤーとして積む。
+static func drop_images(paths: PackedStringArray, editor) -> void:
+	var added := 0
+	var skipped := PackedStringArray()
+	for path in paths:
+		if path.get_extension().to_lower() not in ["png","jpg","jpeg","webp","bmp"]:
+			skipped.append(path.get_file())
+			continue
+		var img := PNG.load_image(path)
+		if img == null or img.is_empty() or maxi(img.get_width(),img.get_height()) > 4096:
+			skipped.append(path.get_file())
+			continue
+		if editor.map == null:
+			editor.new_tab(img.get_width(),img.get_height())
+		var layer := Convert.convert(editor,img,{"name":path.get_file().get_basename()})
+		editor.layer_stack.insert(editor,layer,editor.layer_stack.selected+1,"画像をレイヤーに取り込む")
+		added += 1
+	var message := "画像を%d枚、レイヤーに追加しました" % added
+	if not skipped.is_empty(): message += "（取り込めなかったファイル：" + "、".join(skipped) + "）"
+	editor._message(message)
+
 static func open_image(path: String,editor,terrain := false) -> void:
 	if editor.map==null or (terrain and editor.layer_stack.locked(editor)): return
 	var image := PNG.load_image(path)

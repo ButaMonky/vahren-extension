@@ -1,0 +1,35 @@
+extends "res://tests/editor_paint_engine.gd"
+
+func _initialize() -> void:
+	await settle()
+	await start_editor()
+	await fresh_map()
+	ed.set_mode("height")
+	var folder := OS.get_temp_dir().path_join("drop-layers-%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(folder)
+	var first := folder.path_join("白い丘.PNG")
+	var second := folder.path_join("透明な谷.png")
+	var img := Image.create_empty(2,2,false,Image.FORMAT_RGBA8)
+	img.fill(Color.WHITE)
+	img.save_png(first)
+	img.fill(Color.TRANSPARENT)
+	img.save_png(second)
+	var stack = ed.layer_stack
+	var count: int = stack.layers.size()
+	var terrain: Array = ed.map.terrain.duplicate()
+	ed.get_window().files_dropped.emit(PackedStringArray([folder.path_join("説明.txt"),first,second]))
+	check("一度に落とした画像をファイル順に追加",stack.layers.size()==count+2 and stack.layers[count].name=="白い丘" and stack.layers[count+1].name=="透明な谷")
+	var light: Dictionary = stack.layers[count]
+	var clear: Dictionary = stack.layers[count+1]
+	check("画像の明るさを高さ、透明度を影響度にする",light.heights[0]==ed.map.sea+64 and light.influence[0]==1 and clear.influence[0]==0 and ed.map.terrain==terrain)
+	ed.undo()
+	check("ドロップした画像を一枚ずつ取り消せる",stack.layers.size()==count+1 and stack.layers.back().name=="白い丘")
+	ed.redo()
+	check("やり直しで画像が戻る",stack.layers.size()==count+2 and stack.layers.back().name=="透明な谷")
+	ed.queue_free()
+	await settle()
+	DirAccess.remove_absolute(first)
+	DirAccess.remove_absolute(second)
+	DirAccess.remove_absolute(folder)
+	print("画像ドロップの試験：成功 %d、失敗 %d"%[ok,ng])
+	quit(int(ng>0))

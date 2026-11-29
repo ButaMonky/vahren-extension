@@ -86,11 +86,16 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 			var tr := String(t_rows[y])
 			var hr := String(h_rows[y])
 			var er := String(e_rows[y]) if y < e_rows.size() else ""
+			# 正規の高さの行は一括でバイト列に戻す。古い短い行は従来通り個別に読む。
+			var levels := PackedByteArray()
+			if hr.length() == width*2 and hr.is_valid_hex_number(false) and not hr.begins_with("-") and not hr.begins_with("+"):
+				levels = hr.hex_decode()
 			for x in width:
 				var i := y * width + x
 				terrain[i] = String(palette[tr[x]])
-				heights[i] = hr.substr(x * 2, 2).hex_to_int()
-				edge[i] = er[x].to_int() if x < er.length() else 0
+				heights[i] = levels[x] if x < levels.size() else hr.substr(x*2,2).hex_to_int()
+				var digit := er.unicode_at(x)-48 if x < er.length() else 0
+				edge[i] = digit if digit >= 0 and digit <= 9 else 0
 	blocked.resize(n)
 	for o in m.get("objects", []):
 		var id := String(o["id"])
@@ -534,18 +539,24 @@ func _encode_rows(ground: Array, levels: PackedInt32Array, edges: PackedByteArra
 	var t_rows: Array[String] = []
 	var h_rows: Array[String] = []
 	var e_rows: Array[String] = []
+	var terrain_row := PackedStringArray()
+	var edge_row := PackedStringArray()
+	var level_row := PackedByteArray()
+	terrain_row.resize(width)
+	edge_row.resize(width)
+	level_row.resize(width)
+	var edge_symbols := PackedStringArray()
+	for value in 256: edge_symbols.append(str(value))
 	for y in height:
-		var tr := ""
-		var hr := ""
-		var er := ""
+		var start := y * width
 		for x in width:
-			var i := y * width + x
-			tr += String(palette[ground[i]])
-			hr += "%02x" % clampi(levels[i], 0, 255)
-			er += str(edges[i])
-		t_rows.append(tr)
-		h_rows.append(hr)
-		e_rows.append(er)
+			var i := start + x
+			terrain_row[x] = palette[ground[i]]
+			level_row[x] = clampi(levels[i],0,255)
+			edge_row[x] = edge_symbols[edges[i]]
+		t_rows.append("".join(terrain_row))
+		h_rows.append(level_row.hex_encode())
+		e_rows.append("".join(edge_row))
 	return {"terrain_palette": pal_out, "terrain": t_rows, "height": h_rows, "edge": e_rows}
 
 
