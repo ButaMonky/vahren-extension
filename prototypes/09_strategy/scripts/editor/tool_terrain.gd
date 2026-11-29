@@ -89,6 +89,7 @@ func select_kind(id: String) -> void:
 	settings["tool"] = id
 	shape = 0
 	_sync_options()
+	if editor != null: editor._height_ui.terrain_kind_changed(id)
 
 
 # 道具の設定画面で種類を変えた場合だけ、筆跡の作り方を切り替える。

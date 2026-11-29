@@ -3,8 +3,17 @@
 extends Node2D
 
 const SUN_DIRECTION := Vector3(-0.45, -0.55, 0.70)
+const DISPLAY_MODES := ["terrain", "gray", "bands", "shade", "slope", "terrain_flat"]
 
 var editor
+
+
+# 真上の地形色と陰影は単画面・縮小・二画面で共通にし、斜めの光はそのまま使う。
+static func display_for(ed, top: bool) -> String:
+	if top and ed.mode == "height": return ed.height_display_mode
+	if top and ed.mode == "terrain" and not ed._height_ui.settings.terrain_height_shading:
+		return "terrain_flat"
+	return "terrain"
 
 
 # 左右・上下の高さの差で斜面を陰付けする。地図の端では自身の高さを使う。
@@ -19,10 +28,10 @@ static func shade(map, c: Vector2i) -> float:
 
 
 # 地形の色に斜面の明るさを掛け、不透明な色にする。
-static func cell_color(map, terrains: Dictionary, c: Vector2i) -> Color:
+static func cell_color(map, terrains: Dictionary, c: Vector2i, shaded := true) -> Color:
 	var terrain: Dictionary = terrains.get(map.terrain[map.idx(c)], {})
 	var color := Color(String(terrain.get("color", "#808080")))
-	var light := shade(map, c)
+	var light := shade(map, c) if shaded else 1.0
 	return Color(clampf(color.r * light, 0, 1), clampf(color.g * light, 0, 1), clampf(color.b * light, 0, 1), 1)
 
 
@@ -35,6 +44,8 @@ const HEIGHT_BANDS := [
 
 # 作業用の配色。地形や戦闘用の高さは書き換えない。
 func _height_color(map, c: Vector2i, display: String) -> Color:
+	if display == "terrain_flat":
+		return cell_color(map, editor.data["terrains"], c, false)
 	var h: int = map.h_at(c)
 	match display:
 		"gray":
@@ -101,7 +112,7 @@ func _draw() -> void:
 		if editor.view.show_grid:_draw_grid(bounds)
 		_draw_objects(bounds)
 		return
-	var display: String = editor.height_display_mode if editor.mode == "height" else "terrain"
+	var display := display_for(editor, true)
 	if display in ["gray", "bands"]:
 		_draw_height_rows(map, bounds, display == "bands")
 	else:
@@ -165,7 +176,7 @@ func _draw_individual_cells(map, bounds: Rect2i, display: String) -> void:
 				if editor.show_void: draw_rect(Rect2(editor.to_screen(x,y,0),size_px),Color(0.6,0.6,0.6,0.16 if (x+y)%2 else 0.08))
 				continue
 			var color := _height_color(map, c, display)
-			if display == "terrain" and map.obj_walk[map.idx(c)] == 1:
+			if display in ["terrain", "terrain_flat"] and map.obj_walk[map.idx(c)] == 1:
 				color = color.lightened(0.15)
 			draw_rect(Rect2(editor.to_screen(x, y, 0), size_px), color)
 

@@ -43,6 +43,7 @@ float height_at(ivec2 p) {
 #include "overlay_surface.gdshaderinc"
 
 vec3 surface_color(ivec2 cell, float h) {
+	if (display_mode == 5) return texelFetch(terrain, cell, 0).rgb;
 	if (display_mode == 1) return vec3(h / 255.0);
 	if (display_mode == 2) {
 		const vec3 bands[8] = vec3[8](vec3(.137,.231,.333),vec3(.212,.349,.420),vec3(.302,.459,.435),vec3(.459,.569,.424),

@@ -2,6 +2,7 @@
 extends Control
 
 const MapBrush := preload("map_brush.gd")
+const TopView := preload("top_view.gd")
 const SHADER := preload("split_canvas.gdshader")
 var editor
 var projection := "top"
@@ -222,7 +223,7 @@ func sync() -> void:
 		_batch.visible_instance_count = count
 		_material.set_shader_parameter("first_cell",_slice.position)
 		_material.set_shader_parameter("visible_columns",maxi(1,_slice.size.x))
-	var display := maxi(0,["terrain","gray","bands","shade","slope"].find(editor.height_display_mode)) if projection == "top" and editor.mode == "height" else 0
+	var display := maxi(0, TopView.DISPLAY_MODES.find(TopView.display_for(editor, projection == "top")))
 	if display != _display:
 		_display = display
 		_material.set_shader_parameter("display_mode",display)
@@ -240,7 +241,7 @@ func sync() -> void:
 func _sync_selection() -> void:
 	var mask = editor.selection_ui.display_mask(editor)
 	var on: bool = mask != null and mask.active and editor.selection_tool().selection_visible
-	var quick:bool=editor.mode=="height" and editor.selection_extras.quick()
+	var quick:bool=editor.mode in ["height","terrain"] and editor.selection_extras.quick()
 	if quick:
 		var gpu=editor.selection_extras.mask_gpu
 		gpu.sync(mask);gpu.bind(_material)
@@ -257,7 +258,7 @@ func _sync_selection() -> void:
 			_selected_texture = cache.texture
 			_material.set_shader_parameter("selection_tex",_selected_texture)
 		on = _selection_bounds.has_area()
-	_material.set_shader_parameter("quick_mask",editor.mode=="height" and editor.selection_extras.quick())
+	_material.set_shader_parameter("quick_mask",editor.mode in ["height","terrain"] and editor.selection_extras.quick())
 	if on != _show_selection:
 		_show_selection = on
 		_material.set_shader_parameter("show_selection",on)
@@ -325,19 +326,16 @@ func _draw_marks() -> void:
 	editor.footprint.draw(self,_marks)
 	editor.edge_slope.draw(self,_marks)
 	editor.layer_stack.groups.draw(self,_marks)
-	if editor.mode == "terrain" and editor.tool_i == editor._tool_numbers.tool_terrain:
-		var terrain_tool = editor.tools[editor.tool_i]
-		if terrain_tool.uses_shape(): terrain_tool.draw_projected_preview(_marks,self)
-	if editor.mode=="height":
+	if editor.mode in ["height","terrain"]:
 		editor._draw_symmetry_axes(_marks,self)
 		var tool=editor.tools[editor.tool_i]
 		if tool.has_method("draw_projected_preview") and tool.uses_shape():tool.draw_projected_preview(_marks,self)
 		if editor.selection_tool().pasting:editor.selection_tool().draw_paste_preview(_marks,self)
-		if not editor.brush_tools.enabled(editor):editor.brush_tools.target(editor,_marks,self)
+		if editor.mode=="height" and not editor.brush_tools.enabled(editor):editor.brush_tools.target(editor,_marks,self)
 		editor.path_tool.draw(_marks,self)
 		editor.selection_extras.draw(_marks,self)
 		if editor._height_ui.selected_id in editor.transform_tools.IDS:editor.transform_tools.draw(_marks,self)
-	if projection=="iso" and editor.mode=="height":
+	if projection=="iso" and editor.mode in ["height","terrain"]:
 		editor.guides.draw_projected(_marks,project_ground,_area,zoom_value)
 
 	if _show_selection:
@@ -353,7 +351,7 @@ func _draw_marks() -> void:
 				project_ground(Vector2(paint.anchor)+Vector2(.5,.5)),project_ground(Vector2(paint.guide)+Vector2(.5,.5))])
 			_marks.draw_polyline(overlay_items.line,Color.BLACK,3)
 			_marks.draw_polyline(overlay_items.line,Color.WHITE,1)
-		editor.selection_ui.draw_handles(_marks,editor,self)
+	if editor.mode in ["height","terrain"]: editor.selection_ui.draw_handles(_marks,editor,self)
 	if not editor._ruler.result.is_empty():
 		editor._ruler.draw(_marks,self)
 	elif editor.map.in_bounds(editor._hover): _draw_brush()
@@ -396,7 +394,7 @@ func _draw_objects() -> void:
 func _draw_brush() -> void:
 	var tool = editor.tools[editor.tool_i]
 	var id: String = editor._height_ui.selected_id
-	if editor.mode == "height" and editor._height_ui.gimp_selection_active: return
+	if editor.mode in ["height","terrain"] and editor._height_ui.gimp_selection_active: return
 	if editor.mode=="height" or editor.brush_tools.terrain_brush(editor):
 		if editor.brush_tools.enabled(editor):
 			_brush_paths.assign(editor.brush_tools.draw(editor,_marks,self))

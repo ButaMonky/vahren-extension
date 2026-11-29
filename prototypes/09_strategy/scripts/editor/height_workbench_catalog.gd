@@ -10,7 +10,22 @@ const GROUPS := [
 	["ramp", "terrace", "fix"], ["shape"], ["footprint"], ["edge_slope"],
 ]
 
+const TERRAIN_GROUPS := [
+	["rect","ellipse"], ["free","scissors"], ["fuzzy","by_color"],
+	["brush","pencil","airbrush","eraser"], ["fill","gradient"], ["stamp"],
+	["move"], ["crop"], ["unified","rotate","scale","shear","flip","perspective","transform3d","handles"],
+	["path"], ["pick","ruler","zoom"], ["footprint"]
+]
+const TERRAIN_PAINT := ["brush","pencil","airbrush","eraser","fill","gradient","stamp"]
+
+# 地形モードの道具箱・メニュー・キーで同じ道具の可否を調べる。
+static func terrain_has(id: String) -> bool:
+	for members: Array in TERRAIN_GROUPS:
+		if id in members: return true
+	return false
+
 const NAMES := {
+	"legacy_select":"従来の範囲選択","edge":"岸の形",
 	"rect":"矩形選択", "ellipse":"楕円選択", "free":"自由選択", "scissors":"電脳はさみ",
 	"fuzzy":"ファジー選択", "by_color":"色域の選択", "pencil":"鉛筆", "brush":"ブラシ",
 	"airbrush":"エアブラシ", "ink":"インク", "eraser":"消しゴム", "fill":"塗りつぶし",

@@ -330,7 +330,7 @@ class BrushOverlay extends Node2D:
 		e.draw_markers(self)
 		e.footprint.draw(e,self)
 		e.edge_slope.draw(e,self)
-		if e.mode=="height":
+		if e.mode in ["height","terrain"]:
 			e.path_tool.draw(self)
 			e.selection_extras.draw(self)
 		e.layer_stack.groups.draw(e,self)
@@ -338,9 +338,9 @@ class BrushOverlay extends Node2D:
 		if e.selection_tool().selection_visible:
 			var mask:EditorSelectionMask=e.selection_ui.display_mask(e)
 			e.selection_outline.draw(self, e, mask)
-			if e.mode == "height": e.selection_ui.draw_handles(self, e)
+			if e.mode in ["height","terrain"]: e.selection_ui.draw_handles(self, e)
+		if e.mode in ["height","terrain"] and e._height_ui.selected_id in e.transform_tools.IDS: e.transform_tools.draw(self,e)
 		if e.mode == "height":
-			if e._height_ui.selected_id in e.transform_tools.IDS: e.transform_tools.draw(self,e)
 			if e.brush_tools.enabled(e):e.brush_tools.draw(e,self)
 			else:e.brush_tools.target(e,self)
 			e.paint_input.draw_guide(self, e)
@@ -355,7 +355,7 @@ class BrushOverlay extends Node2D:
 		if e.brush_tools.enabled(e):
 			if e.mode == "terrain": e.brush_tools.draw(e,self)
 			return
-		if e.mode=="height" and e._height_ui.gimp_selection_active:return
+		if e.mode in ["height","terrain"] and e._height_ui.gimp_selection_active:return
 		if e._height_ui.is_preview():return
 		e.tools[e.tool_i].draw_preview(self)
 		if not e.tools[e.tool_i].uses_brush() or e.tools[e.tool_i].uses_shape() or e._hover.x<0:return
@@ -1090,7 +1090,7 @@ func _new_dialog() -> void:
 
 # ---------- 道具から呼ぶもの ----------
 # マス c を変える。terrain が "" なら地形はそのまま、h・e が -1 ならそのまま
-func set_cell(c: Vector2i, terrain: String, h: int, e: int) -> void:
+func set_cell(c: Vector2i, terrain: String, h: int, e: int, erase_override = null) -> void:
 	if not map.in_bounds(c):
 		return
 	var i := map.idx(c)
@@ -1105,7 +1105,7 @@ func set_cell(c: Vector2i, terrain: String, h: int, e: int) -> void:
 		if layer_stack.locked(self): return
 		if layer_stack.layers.size() > 1:
 			var erase: bool = terrain != "" and tool_i == _tool_numbers.tool_terrain and tools[tool_i].erasing
-			layer_stack.edit_cell(self,c,terrain,h,weight,erase)
+			layer_stack.edit_cell(self,c,terrain,h,weight,erase if erase_override == null else bool(erase_override))
 			if e < 0: return
 			h = -1
 			terrain = ""
@@ -2071,7 +2071,7 @@ func _process(delta: float) -> void:
 		_deferred_height_rect = Rect2i()
 	var pan := Vector2(float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
 		float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
-	if mode != "height" and not Input.is_key_pressed(KEY_CTRL):
+	if mode not in ["height","terrain"] and not Input.is_key_pressed(KEY_CTRL):
 		camera.position += pan * 700.0 * delta / camera.zoom.x
 	var vs := get_viewport_rect().size / camera.zoom
 	view.cull_rect = Rect2(camera.position - vs / 2 - Vector2(64, 64), vs + Vector2(128, 200))
@@ -2129,8 +2129,9 @@ func _update_status() -> void:
 	if not _ruler.result.is_empty():
 		_status.text = _ruler.result.text + "\n[左ボタン／Uを離す] ものさしを閉じる"
 		return
-	if mode == "height" and _height_ui.selected_id in ["pick", "ruler"]:
-		_status.text = s + ("\n地図をクリックして高さを採る" if _height_ui.selected_id == "pick" else "\n地図を左ドラッグして距離と段差を測る")
+	if mode in ["height","terrain"] and _height_ui.selected_id in ["pick", "ruler"]:
+		var pick_hint := "地図をクリックして地形を拾う" if mode=="terrain" else "地図をクリックして高さを採る"
+		_status.text = s + "\n" + (pick_hint if _height_ui.selected_id == "pick" else "地図を左ドラッグして距離と段差を測る")
 		return
 	if mode == "height" and _height_ui.selected_id in paint_input.EXTRA_TOOLS:
 		var hints := {"airbrush":"[左長押し] 少しずつ吹く","fill":"[クリック] 塗りつぶす","gradient":"[左ドラッグ] 下見　[離す] 確定","blur":"[左ドラッグ] ぼかす　[Ctrl＋左ドラッグ] シャープ"}
@@ -2139,14 +2140,14 @@ func _update_status() -> void:
 	if mode == "height" and _height_ui.selected_id in paint_input.NATIVE_TOOLS:
 		_status.text = s + "\n[左ドラッグ] 描く　[Shift] 直線　[Ctrl+Shift] 15度刻み　[Ctrl+クリック] 高さを採る"
 		return
-	if mode == "height" and _height_ui.gimp_selection_active:
+	if mode in ["height","terrain"] and _height_ui.gimp_selection_active:
 		_status.text = s + "\n" + selection_ui.hint(self)
 		return
 	if _height_ui.is_preview():
-		_status.text = s + "\n" + str(_height_ui.Catalog.NAMES[_height_ui.selected_id]) + "　道具の試作"
+		_status.text = s + "\n" + str(_height_ui.Catalog.NAMES[_height_ui.selected_id])
 		return
 	var navigation := "[中ドラッグ/WASD] 動かす　[ホイール] 拡大"
-	if mode == "height": navigation = "[矢印/Space+ドラッグ] 動かす　[Ctrl+ホイール] 拡大縮小"
+	if mode in ["height","terrain"]: navigation = "[矢印/Space+ドラッグ] 動かす　[Ctrl+ホイール] 拡大縮小"
 	_status.text = s + "\n" + tools[tool_i].hint + "　" + navigation + "　[ / ] ブラシ　Ctrl+Z 元に戻す　Ctrl+Y やり直し　Ctrl+S 保存"
 
 
@@ -2169,7 +2170,7 @@ func _notification(what: int) -> void:
 			_selection_capture = false
 			selection_ui.reset(self)
 		_clear_ruler()
-		if mode == "height" and paint_input != null:
+		if mode in ["height","terrain"] and paint_input != null:
 			paint_input.space = false
 			paint_input.finish(self)
 
@@ -2204,7 +2205,7 @@ func _input(event: InputEvent) -> void:
 	if guides.ed!=null and guides.input(event):
 		get_viewport().set_input_as_handled()
 		return
-	if event is InputEventMouse and mode=="height" and guides.ed!=null and guides.needs_snap(event.shift_pressed) and not precision.bypass and not event.ctrl_pressed:
+	if event is InputEventMouse and mode in ["height","terrain"] and guides.ed!=null and guides.needs_snap(event.shift_pressed) and not precision.bypass and not event.ctrl_pressed:
 		event.position=guides.snap(event.position)
 	# 始めた画面の投影を保ち、窓の外から戻った場合も最後の入力位置を終点に使う。
 	if _captures_endpoint():
@@ -2259,7 +2260,7 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	if map == null: return
-	if mode == "height":
+	if mode in ["height","terrain"]:
 		if _selection_capture and event is InputEventMouseMotion:
 			var cell := ground_cell_at(get_canvas_transform().affine_inverse() * event.position)
 			if selection_ui.motion(self, event, cell):
@@ -2320,7 +2321,7 @@ func _input(event: InputEvent) -> void:
 	if _tab_shortcut(event):
 		return
 	# Tab は操作欄内のフォーカス移動に先立って左右の列を切り替える。
-	if mode == "height" and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_TAB and not event.ctrl_pressed and not event.alt_pressed and not event.shift_pressed and not event.meta_pressed:
+	if mode in ["height", "terrain"] and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_TAB and not event.ctrl_pressed and not event.alt_pressed and not event.shift_pressed and not event.meta_pressed:
 		var focus := get_viewport().gui_get_focus_owner()
 		if not (focus is LineEdit or focus is TextEdit):
 			height_command("panels")
@@ -2347,7 +2348,7 @@ func _tab_shortcut(event: InputEvent) -> bool:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouse and mode=="height" and guides.ed!=null and guides.needs_snap(event.shift_pressed): event.position=guides.snap(event.position)
+	if event is InputEventMouse and mode in ["height","terrain"] and guides.ed!=null and guides.needs_snap(event.shift_pressed): event.position=guides.snap(event.position)
 	if map == null:
 		if event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and not (event.alt_pressed or event.shift_pressed or event.meta_pressed):
 			match event.keycode:
@@ -2371,7 +2372,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var focus := get_viewport().gui_get_focus_owner()
 		if focus is LineEdit or focus is TextEdit:
 			return
-		if mode=="height" and transform_tools.active and transform_tools.on_canvas(self,k):
+		if mode in ["height","terrain"] and transform_tools.active and transform_tools.on_canvas(self,k):
 			get_viewport().set_input_as_handled()
 			return
 		if mode=="height" and k.ctrl_pressed and not k.alt_pressed and k.keycode==KEY_F and not last_height_filter.is_empty():
@@ -2387,10 +2388,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			split_view.toggle()
 			get_viewport().set_input_as_handled()
 			return
-		if mode == "height" and not selection_tool().pasting and selection_ui.key(self, k):
+		if mode in ["height", "terrain"] and not selection_tool().pasting and selection_ui.key(self, k):
 			get_viewport().set_input_as_handled()
 			return
-		if mode == "height" and selection_tool().pasting and not k.ctrl_pressed and not k.alt_pressed and k.keycode in [KEY_R, KEY_H, KEY_F, KEY_V, KEY_ESCAPE]:
+		if mode in ["height", "terrain"] and selection_tool().pasting and not k.ctrl_pressed and not k.alt_pressed and k.keycode in [KEY_R, KEY_H, KEY_F, KEY_V, KEY_ESCAPE]:
 			selection_tool().handle_clip_key(k)
 			get_viewport().set_input_as_handled()
 			return
@@ -2399,7 +2400,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			else: _height_ui.reset_paint_values()
 			get_viewport().set_input_as_handled()
 			return
-		if mode == "height" and not _painting and not _section.is_dragging() and preload("height_commands.gd").shortcut(self, k):
+		if mode in ["height", "terrain"] and not _painting and not _section.is_dragging() and preload("height_commands.gd").shortcut(self, k):
 			get_viewport().set_input_as_handled()
 			return
 		if _pick_symmetry_center and k.keycode == KEY_ESCAPE:
@@ -2461,17 +2462,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _bottom_dock.is_visible_in_tree() and _bottom_dock.get_global_rect().has_point(mb.position):
 			return
 		var selection = selection_tool()
-		if mode == "height" and _ruler_held and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and not selection.pasting:
+		if mode in ["height","terrain"] and _ruler_held and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and not selection.pasting:
 			var ruler_cell := ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
 			if map.in_bounds(ruler_cell): _ruler.measure(map, ruler_cell, ruler_cell, data.rules.max_step)
 			get_viewport().set_input_as_handled()
 			return
-		if mode == "height" and not selection.pasting and not _pick_symmetry_center and not _section._picking:
+		if mode in ["height","terrain"] and not selection.pasting and not _pick_symmetry_center and not _section._picking:
 			var cell := ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
 			if not paint_input.space and selection_extras.pointer(mb):
 				get_viewport().set_input_as_handled()
 				return
-			if not paint_input.space and _height_ui.selected_id in more_paint.IDS and more_paint.pointer(self,mb):
+			if mode == "height" and not paint_input.space and _height_ui.selected_id in more_paint.IDS and more_paint.pointer(self,mb):
 				get_viewport().set_input_as_handled()
 				return
 			if not paint_input.space and _height_ui.selected_id in path_tool.TOOL_IDS and path_tool.pointer(mb):
@@ -2490,7 +2491,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_selection_capture = mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT
 				get_viewport().set_input_as_handled()
 				return
-			if _height_ui.selected_id in paint_input.NATIVE_TOOLS and _section.is_visible_in_tree() and map.in_bounds(cell) and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and not (mb.alt_pressed or mb.shift_pressed or mb.ctrl_pressed or paint_input.space):
+			if mode == "height" and _height_ui.selected_id in paint_input.NATIVE_TOOLS and _section.is_visible_in_tree() and map.in_bounds(cell) and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and not (mb.alt_pressed or mb.shift_pressed or mb.ctrl_pressed or paint_input.space):
 				if mb.double_click:
 					_section.center_on_map_cell(cell)
 					get_viewport().set_input_as_handled()
@@ -2502,25 +2503,34 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _height_ui.selected_id == "move" and map.in_bounds(cell) and layer_ops.pointer(self,mb,cell):
 				get_viewport().set_input_as_handled()
 				return
-			if paint_input.press(self, mb, cell):
+			if mode == "terrain" and paint_input.space and mb.button_index == MOUSE_BUTTON_LEFT:
+				paint_input.panning = mb.pressed
 				get_viewport().set_input_as_handled()
 				return
-		if mode == "height" and _height_ui.selected_id in ["pick", "ruler"] and mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT] and not selection.pasting and not _pick_symmetry_center:
+			if mode == "height" and paint_input.press(self, mb, cell):
+				get_viewport().set_input_as_handled()
+				return
+		if mode in ["height","terrain"] and _height_ui.selected_id == "zoom" and mb.button_index == MOUSE_BUTTON_LEFT and not selection.pasting:
+			if mb.pressed: height_command("zoom_out" if mb.ctrl_pressed else "zoom_in")
+			get_viewport().set_input_as_handled()
+			return
+		if mode in ["height","terrain"] and _height_ui.selected_id in ["pick", "ruler"] and mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT] and not selection.pasting and not _pick_symmetry_center:
 			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
 				_hover = ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
 				if map.in_bounds(_hover):
 					if _height_ui.selected_id == "pick":
-						tools[_tool_numbers.tool_height].sample_cell(_hover)
+						if mode == "terrain": tools[_tool_numbers.tool_terrain].pick(_hover)
+						else: tools[_tool_numbers.tool_height].sample_cell(_hover)
 						_height_ui.select_tool("pick")
 					else:
 						_ruler.measure(map, _hover, _hover, data.rules.max_step)
 			get_viewport().set_input_as_handled()
 			return
-		if mode == "height" and _height_ui.gimp_selection_active and not selection.pasting and mb.button_index == MOUSE_BUTTON_RIGHT:
+		if mode in ["height","terrain"] and _height_ui.gimp_selection_active and not selection.pasting and mb.button_index == MOUSE_BUTTON_RIGHT:
 			get_viewport().set_input_as_handled()
 			return
 		if not selection.pasting and not _pick_symmetry_center and _height_ui.is_preview() and mb.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
-			if mb.pressed: _height_ui._unavailable(_height_ui.Catalog.NAMES[_height_ui.selected_id])
+			if mode == "height" and mb.pressed: _height_ui._unavailable(_height_ui.Catalog.NAMES[_height_ui.selected_id])
 			get_viewport().set_input_as_handled()
 			return
 		if selection.pasting and mb.pressed:
@@ -2531,7 +2541,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if mb.button_index == MOUSE_BUTTON_RIGHT:
 				selection.set_pasting(false)
 				return
-		if mode == "height" and preload("height_commands.gd").wheel(self, mb):
+		if mode in ["height","terrain"] and preload("height_commands.gd").wheel(self, mb):
 			get_viewport().set_input_as_handled()
 			return
 		match mb.button_index:
@@ -2583,12 +2593,12 @@ func _unhandled_input(event: InputEvent) -> void:
 					_hover = ground_cell_at(get_global_mouse_position())
 					if _hover.x >= 0: tools[tool_i].pick(_hover)
 	elif event is InputEventMouseMotion:
-		if mode == "height" and _height_ui.gimp_selection_active and not _selection_capture and not paint_input.panning and not selection_tool().pasting:
+		if mode in ["height","terrain"] and _height_ui.gimp_selection_active and not _selection_capture and not paint_input.panning and not selection_tool().pasting:
 			var cell := ground_cell_at(get_canvas_transform().affine_inverse() * event.position)
 			if selection_ui.motion(self, event, cell):
 				get_viewport().set_input_as_handled()
 				return
-		if mode == "height" and paint_input.motion(self, event):
+		if (mode == "height" or (mode == "terrain" and paint_input.panning)) and paint_input.motion(self, event):
 			get_viewport().set_input_as_handled()
 			return
 		if not _ruler.result.is_empty():
@@ -2735,9 +2745,13 @@ func set_brush_diameter(value: int) -> void:
 
 
 # モードの道具を仕様の順に並べ、前回使った道具を復元する。
-func set_mode(id: String) -> void:
+var _document_tools := {}
+
+func set_mode(id: String, requested_tool := -1) -> void:
 	if _empty_workspace != null and _empty_workspace.visible: return
-	if mode == "height" and id != mode:
+	if mode in ["height","terrain"]: _document_tools[mode] = _height_ui.selected_id
+	if mode in ["height","terrain"] and id != mode:
+		if _painting: _end_stroke()
 		transform_tools.cancel(self)
 		_selection_capture = false
 		selection_ui.reset(self)
@@ -2747,12 +2761,12 @@ func set_mode(id: String) -> void:
 		return
 	var definition: Dictionary = EditorModes.MODES[index]
 	mode = id
-	_top_bar.get_parent().visible = mode != "height"
+	_top_bar.get_parent().visible = mode not in ["height","terrain"]
 	_top_bar.get_node("TerrainFileMenu").visible = mode=="terrain"
 	if mode != "height":
 		_tool_strip.get_parent().show()
 		_inspector.show()
-	_height_ui.activate(mode == "height")
+	_height_ui.activate(mode in ["height","terrain"])
 	_mode_tabs.set_block_signals(true)
 	_mode_tabs.current_tab = index
 	_mode_tabs.set_block_signals(false)
@@ -2763,7 +2777,8 @@ func set_mode(id: String) -> void:
 		var button := _tool_buttons[number]
 		_tool_strip.move_child(button, pos)
 		button.show()
-	_select_tool(_last_tool.get(id, _tool_numbers[definition.tools[0]]))
+	_select_tool(requested_tool if requested_tool >= 0 else _last_tool.get(id, _tool_numbers[definition.tools[0]]))
+	if requested_tool < 0 and _document_tools.has(id): _height_ui.select_tool(_document_tools[id])
 
 
 # タブを押したときも、キーと同じ処理でモードを選ぶ。
@@ -2781,8 +2796,7 @@ func _select_tool(i: int) -> void:
 	var definition: Dictionary = EditorModes.MODES[EditorModes.index_of(mode)]
 	if not definition.tools.has(script_name):
 		var target := EditorModes.mode_of_tool(script_name)
-		_last_tool[target] = i
-		set_mode(target)
+		set_mode(target,i)
 		return
 	_section.finish_drag()
 	if _painting: _end_stroke()
@@ -2793,7 +2807,7 @@ func _select_tool(i: int) -> void:
 	match definition.bottom:
 		"section": set_bottom_panel(tools[i].curve_panel() if script_name == "tool_shape" else _section)
 		"": set_bottom_panel(null)
-	if mode == "height": _height_ui.sync_tool(script_name)
+	if mode in ["height","terrain"]: _height_ui.sync_tool(script_name)
 	_last_tool[mode] = i
 	for k in _tool_buttons.size():
 		_tool_buttons[k].set_pressed_no_signal(k == i)
@@ -2818,7 +2832,9 @@ func _build_tool_options() -> void:
 	_brush_label.visible = tool.uses_brush() and not selection.pasting
 	_brush_slider.visible = _brush_label.visible
 	_brush_number.visible = _brush_label.visible
-	if selection.pasting:
+	if mode=="terrain":
+		_height_ui.build_terrain_quick(tool,selection)
+	elif selection.pasting:
 		selection.build_paste_quick(_quick_bar)
 	else:
 		tool.build_quick(_quick_bar)

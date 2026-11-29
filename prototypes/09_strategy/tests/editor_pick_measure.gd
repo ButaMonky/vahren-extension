@@ -95,14 +95,7 @@ func test_pick() -> void:
 	check("形の下の高さに地面14を採って使用する", [shape.base_from_click, shape.base_h], [false, 14])
 	check("形のスポイトで地図と履歴を維持", baseline() == previous, true)
 	# 高さモードの O はスポイト。物を置く道具へは移動先の Alt+O を使う。
-	for down in [true, false]:
-		var event := InputEventKey.new()
-		event.keycode = KEY_O
-		event.physical_keycode = KEY_O
-		event.alt_pressed = true
-		event.pressed = down
-		root.push_input(event, true)
-	await settle()
+	await legacy_key(KEY_O)
 	var object_tool = ed.tools[ed.tool_i]
 	object_tool.dir = 2
 	object_tool.height = 18
@@ -118,11 +111,24 @@ func test_pick() -> void:
 	check("選択道具のAltクリックでは範囲も地図も変えない", [ed.selection_tool().rect.has_area(), baseline() == previous], [false, true])
 
 
-# ものさしキーを押し続ける。押下と解放は別の操作で送る。
+# 地形と高さの道具箱では、従来の道具には Alt を添えて切り替える。
+func legacy_key(code: Key) -> void:
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.physical_keycode = code
+		event.alt_pressed = true
+		event.pressed = down
+		root.push_input(event, true)
+	await settle()
+
+
+# 地形の U はファジー選択。従来の一時ものさしは Alt+U の押下と解放を別々に送る。
 func hold_ruler(down: bool) -> void:
 	var event := InputEventKey.new()
 	event.keycode = KEY_U
 	event.physical_keycode = KEY_U
+	event.alt_pressed = true
 	event.pressed = down
 	root.push_input(event, true)
 	await settle()
@@ -184,5 +190,5 @@ func test_measure() -> void:
 	await measure(SAMPLE, SECOND, 1.0, -4, 4, true, true)
 	await measure(Vector2i(10, 12), Vector2i(10, 12), 0.0, 0, 0, true, false)
 	check("ものさしはどの方向でも地図と履歴を維持", baseline() == before, true)
-	await key(KEY_M)
-	check("Mキーは従来どおりマップギミック", ed.tools[ed.tool_i].key, KEY_M)
+	await legacy_key(KEY_M)
+	check("Alt+Mで従来のマップギミックを選ぶ", ed.tools[ed.tool_i].key, KEY_M)

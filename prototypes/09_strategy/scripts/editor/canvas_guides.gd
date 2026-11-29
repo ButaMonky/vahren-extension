@@ -23,7 +23,7 @@ func items() -> Array:
 	return ed.docs[ed.doc_i].guides if ed.doc_i>=0 else []
 
 func bounds() -> Rect2:
-	if ed.doc_i<0 or ed.mode!="height": return Rect2()
+	if ed.doc_i<0 or ed.mode not in ["height","terrain"]: return Rect2()
 	if ed.split_view.enabled: return ed.split_view.area("top")
 	return ed._map_space.get_global_rect() if ed.view_mode=="top" else Rect2()
 
@@ -56,7 +56,7 @@ func needs_snap(shift: bool) -> bool:
 
 # 表示した線までの画面上の距離で、ズームや投影にかかわらず同じ幅でつかめるようにする。
 func hit_guide(p:Vector2) -> int:
-	if not shown or ed.doc_i<0 or ed.mode!="height" or items().is_empty():return -1
+	if not shown or ed.doc_i<0 or ed.mode not in ["height","terrain"] or items().is_empty():return -1
 	var kind:String=ed.split_view.kind_at(p) if ed.split_view.enabled else ed.view_mode
 	if kind=="" or not ed._map_space.get_global_rect().has_point(p):return -1
 	var pane=ed.split_view.pane(kind) if ed.split_view.enabled else null
@@ -90,7 +90,7 @@ func _process(_delta: float) -> void:
 	if not ed or not ed.is_node_ready(): return
 	var r:=bounds()
 	var state:=[r,screen(Vector2.ZERO) if r.has_area() else Vector2.ZERO,screen(Vector2.ONE) if r.has_area() else Vector2.ZERO,rulers,shown,ed.doc_i]
-	if ed.map!=null and ed.mode=="height" and ed.view_mode=="iso" and not ed.split_view.enabled:
+	if ed.map!=null and ed.mode in ["height","terrain"] and ed.view_mode=="iso" and not ed.split_view.enabled:
 		state.append_array([ed.get_canvas_transform(),ed._hover,ed.revision])
 	if state!=last_state: last_state=state; queue_redraw()
 
@@ -98,7 +98,7 @@ func _draw() -> void:
 	if not ed or not ed.is_node_ready(): return
 	var r:=bounds()
 	if not r.has_area():
-		if ed.doc_i>=0 and ed.mode=="height" and ed.view_mode=="iso" and not ed.split_view.enabled:
+		if ed.doc_i>=0 and ed.mode in ["height","terrain"] and ed.view_mode=="iso" and not ed.split_view.enabled:
 			var area:Rect2i=ed.display._bounds(ed)
 			draw_projected(self,func(p):return ed.screen_at_ground(p)-global_position,area,ed.camera.zoom.x)
 		return

@@ -91,7 +91,7 @@ func _finish(ed) -> void:
 	var direction := points[1]-first
 	for point in points:
 		if not is_zero_approx(direction.cross(point-first)):
-			var raw := Raster.raster(Vector2i(ed.map.width,ed.map.height),points,ed.selection_ui.antialias)
+			var raw := Raster.raster(Vector2i(ed.map.width,ed.map.height),points,ed.selection_ui.antialias and ed.mode == "height")
 			ed.selection_ui.finish_tool(ed,raw)
 			reset()
 			ed._overlay.queue_redraw()

@@ -10,6 +10,8 @@ var origin := Vector2i.ZERO
 var start := Vector2i.ZERO
 var index := -1
 var move_mask: EditorSelectionMask
+var terrain_drag := false
+var _previous_target := 0
 var modifiers := "replace"
 
 func command(ed,title: String) -> void:
@@ -129,7 +131,7 @@ func merge_layers(ed,action: String) -> void:
 func copy_cells(ed,visible := false,cut := false) -> bool:
 	var s = ed.layer_stack
 	s.sync_background()
-	var r: Rect2i = ed.selection_mask.bounds() if ed.selection_mask.active else ed.selection_tool().rect
+	var r: Rect2i = ed.edit_selection().bounds() if ed.selection_mask.active else ed.selection_tool().rect
 	r = r.intersection(Rect2i(0,0,ed.map.width,ed.map.height))
 	if not r.has_area() or (cut and s.locked(ed)): return false
 	var source: Dictionary = s.layers[s.selected]
@@ -144,15 +146,17 @@ func copy_cells(ed,visible := false,cut := false) -> bool:
 			var p := y*r.size.x+x
 			var w: float = ed.selection_weight(c)
 			if w <= 0 or (not visible and i < 0): continue
-			l.heights[p] = ed.map.h_at(c) if visible else source.heights[i]
+			if ed.mode!="terrain":
+				l.heights[p] = ed.map.h_at(c) if visible else source.heights[i]
 			if w >= 0.5: l.terrain[p] = ed.map.terrain[ed.map.idx(c)] if visible else source.terrain[i]
-			l.influence[p] = w if visible or s.selected == 0 else w*source.influence[i]
-			if cut and not (ed.mask_enabled and ed.is_masked(c)):
+			if ed.mode!="terrain":
+				l.influence[p] = w if visible or s.selected == 0 else w*source.influence[i]
+			if cut and i>=0 and not (ed.mask_enabled and ed.is_masked(c)):
 				if s.selected != 0:
-					source.influence[i] *= 1-w
+					if ed.mode!="terrain": source.influence[i] *= 1-w
 					if w >= 0.5: source.terrain[i] = ""
 				else:
-					source.heights[i] *= 1-w
+					if ed.mode!="terrain": source.heights[i] *= 1-w
 					if w >= 0.5: source.terrain[i] = ed._height_ui.background_terrain
 	l.has_terrain = l.terrain.count("") < l.terrain.size()
 	clip = l
@@ -164,13 +168,14 @@ func copy_cells(ed,visible := false,cut := false) -> bool:
 func paste(ed,same := false) -> void:
 	if clip.is_empty(): return
 	var l := clip.duplicate(true)
+	if ed.mode=="terrain": l.influence.fill(0.0)
 	if not same:
 		var area: Rect2 = ed.split_view.area(ed.split_view.active) if ed.split_view.enabled else ed._map_space.get_global_rect()
 		var c: Vector2i = ed.ground_cell_at(ed.get_canvas_transform().affine_inverse()*area.get_center())
 		if not ed.map.in_bounds(c): c = Vector2i(ed.map.width/2,ed.map.height/2)
 		l.offset = c - Vector2i(l.size.x/2,l.size.y/2)
 	ed.layer_stack.insert(ed,l,ed.layer_stack.selected+1,"貼り付け")
-	ed.set_mode("height")
+	if ed.mode!="terrain": ed.set_mode("height")
 	ed._height_ui.select_tool("move")
 
 func hit(ed,cell: Vector2i) -> int:
@@ -178,7 +183,12 @@ func hit(ed,cell: Vector2i) -> int:
 	for k in range(s.layers.size()-1,0,-1):
 		var l: Dictionary = s.layers[k]
 		var i: int = s.local_index(l,cell)
-		if l.visible and i >= 0 and (l.influence[i] >= 0.5 or l.terrain[i] != ""): return k
+		if not l.visible or i<0: continue
+		if ed.mode=="terrain":
+			var alpha:float=l.opacity
+			if l.has("mask") and not l.get("mask_disabled",false): alpha*=l.mask[i]
+			if alpha>=0.5 and l.terrain[i]!="": return k
+		elif l.influence[i] >= 0.5 or l.terrain[i] != "": return k
 	return 0
 
 func movable(ed,k: int) -> bool:
@@ -200,6 +210,10 @@ func pointer(ed,event,cell: Vector2i) -> bool:
 		var mode := move_mode
 		if event.ctrl_pressed and event.alt_pressed: mode = 2
 		elif event.shift_pressed: mode = 0 if mode == 1 else 1
+		if ed.mode=="terrain":
+			var k:int=hit(ed,cell) if mode==0 else ed.layer_stack.selected
+			_start_terrain_move(ed,k,mode==2)
+			return true
 		if mode == 2:
 			var previous := clip
 			if not copy_cells(ed,false,true): return true
@@ -212,8 +226,11 @@ func pointer(ed,event,cell: Vector2i) -> bool:
 		dragging = true
 		return true
 	if event is InputEventMouseMotion and dragging:
-		if move_mask != null:
-			var next = preload("selection_shape.gd").shifted(move_mask,cell-origin)
+		if terrain_drag:
+			_translate_terrain(ed,cell-origin)
+		elif move_mask != null:
+			var source=move_mask.binary_view() if ed.mode=="terrain" else move_mask
+			var next = preload("selection_shape.gd").shifted(source,cell-origin)
 			ed._restore_selection(next,next.bounds())
 		else:
 			var l: Dictionary = ed.layer_stack.layers[index]
@@ -226,7 +243,12 @@ func pointer(ed,event,cell: Vector2i) -> bool:
 
 func finish_drag(ed) -> void:
 	dragging = false
-	if move_mask != null:
+	if terrain_drag:
+		if ed.transform_tools.valid: ed.transform_tools.commit(ed)
+		else: ed.transform_tools.cancel(ed)
+		ed.transform_tools.target=_previous_target
+		terrain_drag=false
+	elif move_mask != null:
 		var next = ed.selection_mask.copy()
 		ed._restore_selection(move_mask,move_mask.bounds())
 		ed.apply_selection(next,"選択の形の移動")
@@ -239,6 +261,28 @@ func finish_drag(ed) -> void:
 		ed.layer_stack.set_property(ed,index,"offset",end)
 	index = -1
 
+# 地形モードの移動はレイヤー内の地形だけを運び、元の高さや守りを残す。
+func _start_terrain_move(ed,k:int,selected_contents:bool) -> bool:
+	var s=ed.layer_stack
+	if k>0 and s.layers[k].lock_position:
+		ed._message("位置に鍵がかかっています")
+		return false
+	s.select(ed,k)
+	_previous_target=ed.transform_tools.target
+	ed.transform_tools.target=1 if selected_contents else 0
+	if not ed.transform_tools.begin(ed):
+		ed.transform_tools.target=_previous_target
+		return false
+	terrain_drag=true
+	dragging=true
+	return true
+
+# 開始時の四角形から絶対的な差を付け、ドラッグの途中経路に依存させない。
+func _translate_terrain(ed,delta:Vector2i) -> void:
+	var transform=ed.transform_tools
+	for i in 4: transform.quad[i]=transform.base[i]+Vector2(delta)
+	transform.preview(ed)
+
 func key(ed,k: InputEventKey) -> bool:
 	var s = ed.layer_stack
 	if k.ctrl_pressed:
@@ -248,18 +292,23 @@ func key(ed,k: InputEventKey) -> bool:
 		if k.keycode in [KEY_C,KEY_X] and not k.alt_pressed:
 			copy_cells(ed,k.shift_pressed,k.keycode == KEY_X)
 			return true
-		if ed.mode != "height": return false
+		if ed.mode not in ["height","terrain"]: return false
 		if k.shift_pressed and k.keycode in [KEY_N,KEY_D]: command(ed,MENU[0 if k.keycode == KEY_N else 1])
 		elif k.keycode == KEY_H: command(ed,"固定")
 		elif k.keycode == KEY_M: command(ed,"見えているレイヤーの統合")
 		else: return false
 		return true
-	if ed.mode != "height": return false
+	if ed.mode not in ["height","terrain"]: return false
 	if s.layers.size() > 1 and k.keycode in [KEY_PAGEUP,KEY_PAGEDOWN]:
 		s.select(ed,clampi(s.selected+(1 if k.keycode == KEY_PAGEUP else -1),0,s.layers.size()-1))
 		return true
 	if ed._height_ui.selected_id != "move": return false
 	var dirs := {KEY_LEFT:Vector2i.LEFT,KEY_RIGHT:Vector2i.RIGHT,KEY_UP:Vector2i.UP,KEY_DOWN:Vector2i.DOWN}
 	if not dirs.has(k.keycode): return false
+	if ed.mode=="terrain":
+		if _start_terrain_move(ed,s.selected,move_mode==2):
+			_translate_terrain(ed,dirs[k.keycode]*(10 if k.shift_pressed else 1))
+			finish_drag(ed)
+		return true
 	if movable(ed,s.selected): s.set_property(ed,s.selected,"offset",s.layers[s.selected].offset+dirs[k.keycode]*(10 if k.shift_pressed else 1))
 	return true

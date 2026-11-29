@@ -20,7 +20,7 @@ func open(bar: Control) -> void:
 	_results.custom_minimum_size = Vector2(460, 300)
 	box.add_child(_results)
 	for button: MenuButton in bar.find_children("*", "MenuButton", false, false):
-		_collect(button.get_popup(), button.text)
+		if button.visible: _collect(button.get_popup(), button.text)
 	_query.text_changed.connect(_filter)
 	_query.text_submitted.connect(func(_text: String) -> void: _run_selected())
 	_query.gui_input.connect(_navigate)

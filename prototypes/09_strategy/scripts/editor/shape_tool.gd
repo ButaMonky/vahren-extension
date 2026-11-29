@@ -27,6 +27,7 @@ func build_options(box: VBoxContainer) -> void:
 # 形を切り替える。
 func _choose(i: int) -> void:
 	shape = i
+	if editor.mode == "terrain": editor._height_ui.sync_terrain_size(self)
 
 # ブラシ以外は離したときに塗る。
 func uses_shape() -> bool:

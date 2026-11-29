@@ -17,6 +17,7 @@ var precision_settings:Dictionary={}
 var tool_cursors:=true
 var grouped := true
 var paint_details := false
+var terrain_height_shading := false
 var left_panel := "normal"
 var right_panel := "normal"
 var _picker: OptionButton
@@ -48,6 +49,7 @@ func _ready() -> void:
 			if prefs.get("thumb_size",64) in THUMB_SIZES: thumb_size=int(prefs.get("thumb_size",64))
 			if prefs.get("grouped") is bool: grouped = prefs.grouped
 			if prefs.get("paint_details") is bool: paint_details = prefs.paint_details
+			if prefs.get("terrain_height_shading") is bool: terrain_height_shading = prefs.terrain_height_shading
 			if prefs.get("left_panel") in ["normal","slim","hidden"]: left_panel = prefs.left_panel
 			if prefs.get("right_panel") in ["normal","slim","hidden"]: right_panel = prefs.right_panel
 			if not prefs.has("right_panel_v2"):
@@ -98,6 +100,12 @@ func set_paint_details(expanded: bool) -> void:
 	_save()
 
 
+# 地図データとは別に、地形色に高さの陰影を重ねる好みを保存する。
+func set_terrain_height_shading(enabled: bool) -> void:
+	terrain_height_shading = enabled
+	_save()
+
+
 func set_panel_state(side: String, value: String) -> void:
 	if side == "left": left_panel = value
 	else: right_panel = value
@@ -107,4 +115,4 @@ func set_panel_state(side: String, value: String) -> void:
 func _save() -> void:
 	var file := FileAccess.open(storage_path, FileAccess.WRITE)
 	if file:
-		file.store_string(JSON.stringify({"precision":precision_settings,"tool_cursors":tool_cursors,"autosave_enabled":autosave_enabled,"autosave_minutes":autosave_minutes,"autosave_keep":autosave_keep,"history_mb":history_mb,"thumb_size":thumb_size,"grouped": grouped, "paint_details": paint_details, "left_panel": left_panel, "right_panel_v2":true,"right_panel": right_panel}))
+		file.store_string(JSON.stringify({"precision":precision_settings,"tool_cursors":tool_cursors,"autosave_enabled":autosave_enabled,"autosave_minutes":autosave_minutes,"autosave_keep":autosave_keep,"history_mb":history_mb,"thumb_size":thumb_size,"grouped": grouped, "paint_details": paint_details, "terrain_height_shading": terrain_height_shading, "left_panel": left_panel, "right_panel_v2":true,"right_panel": right_panel}))

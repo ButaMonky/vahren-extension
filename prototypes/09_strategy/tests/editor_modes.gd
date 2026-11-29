@@ -19,6 +19,13 @@ const HEIGHT_GROUPS := [
 	["統合変形", "回転", "拡大縮小", "傾け", "反転", "遠近法", "3D変形", "ハンドル変形"], ["パス"], ["ベジェパスで高さを決める"], ["スポイト", "定規", "ズーム"],
 	["坂", "段々", "段差をなおす"], ["形を作る"], ["地図の形"], ["坂/崖"],
 ]
+# 地形モードで実際に押せるアイコンと、そのアイコンから選べる道具の順序。
+const TERRAIN_GROUPS := [
+	["矩形選択"], ["楕円選択"], ["自由選択"], ["電脳はさみ"], ["ファジー選択"], ["色域の選択"],
+	["ブラシ"], ["鉛筆"], ["エアブラシ"], ["消しゴム"], ["塗りつぶし"], ["グラデーション"], ["スタンプ"],
+	["移動"], ["地図の範囲の切り抜き"], ["統合変形", "回転", "拡大縮小", "傾け", "反転", "遠近法", "3D変形", "ハンドル変形"],
+	["パス"], ["スポイト", "定規", "ズーム"], ["地図の形"],
+]
 const TimelineView := preload("res://scripts/editor/timeline_view.gd")
 
 var ed
@@ -63,9 +70,17 @@ func selected_title() -> String:
 	return ed.tools[ed.tool_i].title
 
 
+# 表示とクリック結果を、設定ファイルから独立した同じ期待値と比べる。
+func expected_tools(index: int) -> Array:
+	match IDS[index]:
+		"height": return HEIGHT_GROUPS
+		"terrain": return TERRAIN_GROUPS
+	return TOOLS[index]
+
+
 func button_titles() -> Array:
 	var result := []
-	if ed.mode == "height":
+	if ed.mode in ["height", "terrain"]:
 		for b: Button in ed.find_child("HeightToolGrid", true, false).get_children():
 			var names := []
 			for popup: PopupMenu in b.find_children("*", "PopupMenu", false, false):
@@ -79,9 +94,9 @@ func button_titles() -> Array:
 	return result
 
 
-# 高さモードだけ、既存の詳細設定が左の道具設定に移る。
+# 高さと地形では、既存の詳細設定も左の道具設定に入る。
 func detail_parent() -> Control:
-	return ed.find_child("HeightOptions", true, false) if ed.mode == "height" else inspector
+	return ed.find_child("HeightOptions", true, false) if ed.mode in ["height", "terrain"] else inspector
 
 
 func section_titles() -> Array:
@@ -101,6 +116,7 @@ func visible_timeline(parent: Node) -> bool:
 
 func brush_slider() -> SpinBox:
 	# 地図の大きさで上限が変わるので、ブラシの帯にある名前で見分ける。
+	if ed.mode == "terrain": return ed._height_ui.options.find_child("BrushDiameter",true,false) as SpinBox
 	return quick.find_child("BrushSlider", true, false) as SpinBox
 
 
@@ -171,7 +187,7 @@ func test_modes() -> void:
 	for i in IDS.size():
 		await switch_to(IDS[i])
 		check(NAMES[i] + "の初回には先頭の道具を選ぶ", selected_title(), TOOLS[i][0])
-		check(NAMES[i] + "の表示中の道具（順序・数）", button_titles(), HEIGHT_GROUPS if IDS[i] == "height" else TOOLS[i])
+		check(NAMES[i] + "の表示中の道具（順序・数）", button_titles(), expected_tools(i))
 		check(NAMES[i] + "のタブを選択", tabs.current_tab, i)
 		if IDS[i] in ["terrain", "object", "region", "assets"]:
 			check(NAMES[i] + "では下の窓を隠す", dock.is_visible_in_tree(), false)
@@ -210,11 +226,11 @@ func test_options() -> void:
 	for tool_title in ["地形を塗る", "高さ", "守り", "地点", "素材"]:
 		await choose(tool_title)
 		var brush := brush_slider()
-		check(tool_title + "：帯の中にブラシの横棒がある", is_instance_valid(brush), true)
+		check(tool_title + "：ブラシの大きさの欄がある", is_instance_valid(brush), true)
 		if brush != null:
 			check(tool_title + "：ブラシの表示", brush.is_visible_in_tree(), tool_title in ["地形を塗る", "守り"])
 			if tool_title == "地形を塗る":
-				check("横棒はブラシの見出しの直後で帯の左端にある", [quick.get_child(0) is Label, quick.get_child(1) == brush], [true, true])
+				check("地形の筆の直径は左の設定だけに表示", [ed._height_ui.options.is_ancestor_of(brush),quick.is_visible_in_tree(),brush.suffix], [true,false,"マス"])
 				var brush_bar: Control = brush.get("bar")
 				var track := brush_bar.get_global_rect()
 				await click_at(Vector2(track.end.x - 1, track.get_center().y))
@@ -332,9 +348,11 @@ func test_clicks_and_layout() -> void:
 		await click_at(tabs.get_global_transform_with_canvas() * tabs.get_tab_rect(i).get_center())
 		check(NAMES[i] + "のタブ中央をクリック", [ed.mode, tabs.current_tab], [IDS[i], i])
 		var right: Control = inspector
-		if IDS[i] == "height":
+		var workbench: bool = IDS[i] in ["height", "terrain"]
+		if workbench:
 			var grid: Control = ed.find_child("HeightToolGrid", true, false)
-			check("高さの帯と左右の作業欄を表示", [tabs.size.y, quick.size.y, grid.is_visible_in_tree(), right.is_visible_in_tree()], [36.0, 44.0, true, true])
+			check(NAMES[i] + "のタブと左右の作業欄を表示", [tabs.size.y, grid.is_visible_in_tree(), right.is_visible_in_tree()], [36.0, true, true])
+			if IDS[i]=="terrain": check("地形の操作欄は地図の上に帯を追加しない",quick.is_visible_in_tree(),false)
 		else:
 			check(NAMES[i] + "の帯と左右の幅", [tabs.size.y, quick.size.y, strip.size.x, inspector.size.x], [36.0, 44.0, 150.0, 380.0])
 		var fits := Rect2(Vector2.ZERO, Vector2(root.size)).encloses(right.get_global_rect())
@@ -343,18 +361,18 @@ func test_clicks_and_layout() -> void:
 			check(NAMES[i] + "の下の窓の高さ", dock.size.y, 300.0)
 		var clicked := []
 		var all_reachable := true
-		var area: Control = ed.find_child("HeightToolGrid", true, false) if IDS[i] == "height" else strip as Control
+		var area: Control = ed.find_child("HeightToolGrid", true, false) if workbench else strip as Control
 		for button: Button in area.find_children("*", "Button", false, false):
 			if button.is_visible_in_tree():
 				var displayed_id := ""
-				if IDS[i] == "height" and button.icon != null:
+				if workbench and button.icon != null:
 					displayed_id = button.icon.resource_path.get_file().trim_suffix("_a_32.png")
 				var center := button.get_global_rect().get_center()
 				var hit := await click_at(center)
 				if hit != button:
 					all_reachable = false
 					print("受け取り先の違い ", button.text, " 中央 ", center, " 部品 ", hit.get_path() if hit else "<なし>")
-				if IDS[i] == "height":
+				if workbench:
 					var names := []
 					for popup: PopupMenu in button.find_children("*", "PopupMenu", false, false):
 						for row in popup.item_count: names.append(popup.get_item_text(row))
@@ -362,7 +380,7 @@ func test_clicks_and_layout() -> void:
 				else:
 					clicked.append(selected_title())
 		check(NAMES[i] + "のボタンの中央に別の部品が重ならない", all_reachable, true)
-		check(NAMES[i] + "の各ボタンで道具を選べる", clicked, HEIGHT_GROUPS if IDS[i] == "height" else TOOLS[i])
+		check(NAMES[i] + "の各ボタンで道具を選べる", clicked, expected_tools(i))
 	var same_buttons := strip.find_children("*", "Button", false, false).size() == buttons_before.size()
 	for old in buttons_before:
 		same_buttons = same_buttons and is_instance_valid(old) and old.get_parent() == strip

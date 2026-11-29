@@ -36,7 +36,7 @@ func setup(owner_ui, side: String, manager) -> void:
 		_column.add_theme_constant_override("separation", 1)
 		scroll.add_child(_column)
 		_build_tools()
-		workbench.settings.grouping_changed.connect(_build_tools)
+		workbench.tool_groups_changed.connect(_build_tools)
 		add_child(HSeparator.new())
 		_make_swatches()
 	else:

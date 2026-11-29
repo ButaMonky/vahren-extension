@@ -27,10 +27,10 @@ static func start_tool(ed, tool: String) -> void:
 
 
 # 高さ4の平地に対し、左右・上の余白から操作する。
-static func run(ed, check: Callable) -> void:
+static func run(ed, check: Callable, mode_name := "height") -> void:
 	ed.split_view.set_enabled(false)
 	ed.replace_map(ed.BattleMap.blank_dict(12,10),false)
-	ed.set_mode("height")
+	ed.set_mode(mode_name)
 	for split in [false,true]:
 		ed.split_view.set_enabled(split)
 		for view_kind: String in ["top","iso"]:
@@ -72,6 +72,7 @@ static func run(ed, check: Callable) -> void:
 			button(ed,Vector2(-2.5,2.5),false)
 			check.call(label+"・地図外をファジー選択の見本にしない",ed.history.undo_count()==before and ed.selection_mask.values==before_values)
 	ed.split_view.set_enabled(false)
+	if mode_name == "terrain": return
 	ed.set_mode("terrain")
 	ed._select_tool(ed._tool_numbers.tool_select)
 	ed.selection_tool().terrain_choice = 0

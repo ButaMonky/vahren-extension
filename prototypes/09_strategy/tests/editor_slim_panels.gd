@@ -262,10 +262,13 @@ func save_image(filename: String) -> void:
 	print("画面写真 "+ProjectSettings.globalize_path(path))
 
 func other_modes() -> void:
-	for id in ["terrain","object","region","gimmick","assets"]:
+	ed.set_mode("terrain")
+	await settle()
+	check("地形でも共通設定の左右の細い帯を表示", ed.mode == "terrain" and displays("slim","slim") and on_screen("LeftSlimRail") and on_screen("RightSlimRail") and not ed._tool_strip.is_visible_in_tree() and not ed._inspector.is_visible_in_tree())
+	for id in ["object","region","gimmick","assets"]:
 		ed.set_mode(id)
 		await settle()
-		check("高さ以外の"+id+"は従来の道具と設定を表示",ed.mode == id and ed._tool_strip.get_parent().is_visible_in_tree() and ed._inspector.is_visible_in_tree() and not on_screen("LeftSlimRail") and not on_screen("RightSlimRail") and not on_screen("LeftPanelEdge") and not on_screen("RightPanelEdge"))
+		check(id+"は従来の道具と設定を表示",ed.mode == id and ed._tool_strip.get_parent().is_visible_in_tree() and ed._inspector.is_visible_in_tree() and not on_screen("LeftSlimRail") and not on_screen("RightSlimRail") and not on_screen("LeftPanelEdge") and not on_screen("RightPanelEdge"))
 	ed.set_mode("height")
 	await settle()
 	check("高さモードに戻ると両側の帯を復元",displays("slim","slim") and on_screen("LeftSlimRail") and on_screen("RightSlimRail"))
