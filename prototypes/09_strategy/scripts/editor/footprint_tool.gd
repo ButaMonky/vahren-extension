@@ -82,19 +82,17 @@ func apply(ed) -> void:
 		apply_inside(ed,bounds)
 		return
 	var delta := -bounds.position
-	var previous: Dictionary = ed.map.to_dict()
-	var d: Dictionary = preload("resize_map.gd").model(ed.map,bounds.size,delta,"grass",ed.map.sea,false,true,[0,0,0,0,0],previous)
-	var fp := preload("../map_footprint.gd")
-	var bytes := fp.decode(d.get("void",[]),bounds.get_area())
-	if bytes.is_empty(): bytes.resize(bounds.get_area())
-	for p: Vector2i in pending:
-		if bounds.has_point(p):
-			var at := p + delta
-			bytes[at.y*bounds.size.x+at.x] = int(not pending[p])
-	fp.set_ranges(d,bytes)
-	pending.clear()
+	var old_map = ed.map
+	var previous: Dictionary = old_map.editor_snapshot()
+	var d: Dictionary = preload("resize_map.gd").grow_footprint(ed.map, previous, bounds.size, delta, pending)
+	var marks := pending
+	pending = {}
+	var single_layer: bool = ed.layer_stack.layers.size() == 1
+	if single_layer: ed.minimap.prepare_growth(ed, delta)
 	var selected := String(ed._height_ui.selected_id)
 	preload("resize_map.gd").apply(ed,d,delta,previous,selected == "footprint")
+	if single_layer and ed.split_view.enabled and ed.overview.source == old_map:
+		ed.overview._build(ed, delta, marks)
 
 # 変更のあるマスだけを履歴に保存する。各マスは必ず反対の値に戻せる。
 func apply_inside(ed, bounds: Rect2i) -> void:

@@ -43,15 +43,18 @@ PaintTip::PaintTip(PaintOptions p) : options(p) {
 }
 
 double PaintTip::weight(double dx, double dy) const {
-	const double x = std::abs((cos_angle * dx + sin_angle * dy) * inv_x);
-	const double y = std::abs((-sin_angle * dx + cos_angle * dy) * inv_y);
-	const double angle = std::atan2((-sin_angle * dx + cos_angle * dy) * inv_y, (cos_angle * dx + sin_angle * dy) * inv_x);
+	const double local_x = (cos_angle * dx + sin_angle * dy) * inv_x;
+	const double local_y = (-sin_angle * dx + cos_angle * dy) * inv_y;
+	const double x = std::abs(local_x), y = std::abs(local_y);
 	double d;
 	switch (options.shape) {
 		case PaintShape::Square: d = std::max(x, y); break;
 		case PaintShape::Diamond: d = x + y; break;
-		case PaintShape::Star: d = std::hypot(x, y) / (0.70 + 0.30 * std::cos(5 * (angle + 1.5707963267948966))); break;
-		case PaintShape::Rough: d = std::hypot(x, y) / (0.78 + 0.13 * std::cos(13 * angle) + 0.09 * std::cos(23 * angle)); break;
+		case PaintShape::Star: d = std::hypot(x, y) / (0.70 + 0.30 * std::cos(5 * (std::atan2(local_y, local_x) + 1.5707963267948966))); break;
+		case PaintShape::Rough: {
+			const double angle = std::atan2(local_y, local_x);
+			d = std::hypot(x, y) / (0.78 + 0.13 * std::cos(13 * angle) + 0.09 * std::cos(23 * angle)); break;
+		}
 		case PaintShape::Ring: d = std::abs(std::sqrt(x * x + y * y) - 0.75) * 4.0; break;
 		default: d = std::sqrt(x * x + y * y); break;
 	}
@@ -85,26 +88,28 @@ bool PaintStroke::begin(int w, int h, const int32_t *heights, int sea_level, con
 	if (!heights || !initialize(w, h, sea_level, selection, options)) return false;
 	original.assign(heights, heights + w * h);
 	current = original;
-	start_heights.clear();
-	layer_current.clear();
-	start_influence.clear();
-	influence_current.clear();
 	return true;
 }
 
 bool PaintStroke::begin_layer(int w, int h, const float *heights, const float *influence, int sea_level, const float *selection, PaintOptions options) {
-	if (!heights || !initialize(w, h, sea_level, selection, options)) return false;
+	if (!heights || !initialize(w, h, sea_level, selection, options, true)) return false;
 	original.clear();
 	current.clear();
-	start_heights.assign(heights, heights + w * h);
-	start_influence.clear();
-	if (influence) start_influence.assign(influence, influence + w * h);
-	layer_current = start_heights;
-	influence_current = start_influence;
+	start_heights = heights;
+	start_influence = influence;
+	rows.resize(h);
 	return true;
 }
 
-bool PaintStroke::initialize(int w, int h, int sea_level, const float *selection, PaintOptions options) {
+const float *PaintStroke::layer_row(int y, bool influence, bool before) const {
+	const float *src = influence ? start_influence : start_heights;
+	if (!src || y < 0 || y >= height_) return nullptr;
+	const auto &row = rows[y];
+	if (before || row.heights.empty()) return src + y * width_;
+	return influence ? row.influence.data() : row.heights.data();
+}
+
+bool PaintStroke::initialize(int w, int h, int sea_level, const float *selection, PaintOptions options, bool layer) {
 	active = false;
 	const int64_t n = int64_t(w) * h;
 	if (w <= 0 || h <= 0 || n > std::numeric_limits<int>::max()) return false;
@@ -114,8 +119,10 @@ bool PaintStroke::initialize(int w, int h, int sea_level, const float *selection
 	tip = PaintTip(options);
 	mask.clear();
 	if (selection) mask.assign(selection, selection + n);
-	coverage.assign(n, 0.0);
-	changed_event.assign(n, 0);
+	rows.clear();
+	start_heights = start_influence = nullptr;
+	coverage.assign(layer ? 0 : n, 0.0);
+	changed_event.assign(layer ? 0 : n, 0);
 	mirror_weight.clear();
 	mirror_cells.clear();
 	if (options.mirror_x || options.mirror_y) mirror_weight.assign(n, 0.0);
@@ -132,6 +139,7 @@ void PaintStroke::new_event() {
 	changes = 0;
 	if (++event == 0) {
 		std::fill(changed_event.begin(), changed_event.end(), 0);
+		for (auto &row : rows) std::fill(row.changed.begin(), row.changed.end(), 0);
 		event = 1;
 	}
 }
@@ -141,7 +149,17 @@ void PaintStroke::paint_cell(int x, int y, double weight) {
 	const double selection = mask.empty() ? 1.0 : std::clamp(double(mask[i]), 0.0, 1.0);
 	const auto &options = tip.settings();
 	const double dab = weight * options.opacity * selection;
-	const double old = coverage[i];
+	if (dab <= 0.0) return;
+	LayerRow *row = start_heights ? &rows[y] : nullptr;
+	if (row && row->heights.empty()) {
+		const int offset = y * width_;
+		row->heights.assign(start_heights + offset, start_heights + offset + width_);
+		if (start_influence) row->influence.assign(start_influence + offset, start_influence + offset + width_);
+		row->coverage.resize(width_);
+		row->changed.resize(width_);
+	}
+	double &covered = row ? row->coverage[x] : coverage[i];
+	const double old = covered;
 	double strength = std::max(old, dab);
 	if (options.incremental) {
 		if (options.tool != PaintTool::Eraser && (options.mode == PaintMode::Add || options.mode == PaintMode::Subtract))
@@ -152,28 +170,29 @@ void PaintStroke::paint_cell(int x, int y, double weight) {
 			strength = old + (1.0 - old) * dab;
 	}
 	if (strength <= old) return;
-	coverage[i] = strength;
-	if (start_heights.empty()) {
+	covered = strength;
+	if (!row) {
 		const int h = static_cast<int>(std::lround(tip.blend_height(original[i], sea, strength)));
 		if (h == current[i]) return;
 		current[i] = h;
-	} else if (start_influence.empty()) {
+	} else if (!start_influence) {
 		const float h = static_cast<float>(std::lround(tip.blend_height(start_heights[i], sea, strength)));
-		if (h == layer_current[i]) return;
-		layer_current[i] = h;
+		if (h == row->heights[x]) return;
+		row->heights[x] = h;
 	} else {
 		if (strength <= 0.0) return;
 		const bool erase = tip.settings().tool == PaintTool::Eraser;
 		const float a = paint_influence(start_influence[i], std::min(1.0, strength), erase);
 		const double base = start_influence[i] > 0 ? start_heights[i] : sea;
 		const float h = erase ? start_heights[i] : static_cast<float>(tip.blend_height(base, sea, strength));
-		if (h == layer_current[i] && a == influence_current[i]) return;
-		layer_current[i] = h;
-		influence_current[i] = a;
+		if (h == row->heights[x] && a == row->influence[x]) return;
+		row->heights[x] = h;
+		row->influence[x] = a;
 	}
 	dirty.include(x, y);
-	if (changed_event[i] != event) {
-		changed_event[i] = event;
+	auto &last_event = row ? row->changed[x] : changed_event[i];
+	if (last_event != event) {
+		last_event = event;
 		++changes;
 	}
 }

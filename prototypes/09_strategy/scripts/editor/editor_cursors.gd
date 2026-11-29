@@ -10,6 +10,7 @@ var ctrl:=false
 var shift:=false
 var alt:=false
 var refresh_key:Array=[]
+var viewport_pos := Vector2.INF
 
 func apply(id:String) -> void:
 	if id==current:return
@@ -17,7 +18,13 @@ func apply(id:String) -> void:
 	if id=="arrow":
 		Input.set_custom_mouse_cursor(null)
 		return
-	if not textures.has(id):textures[id]=load(ROOT+id+".svg")
+	if not textures.has(id):
+		var path := ROOT+id+".svg"
+		var image := Image.new()
+		# Windows のポインターへ直接渡し、切り替える度に GPU の読戻しを待つのを避ける。
+		if not FileAccess.file_exists(path) or image.load_svg_from_string(FileAccess.get_file_as_string(path)) != OK:
+			image = (load(path) as Texture2D).get_image()
+		textures[id] = image
 	Input.set_custom_mouse_cursor(textures[id],Input.CURSOR_ARROW,HOTSPOT)
 
 func event(ed,e:InputEvent) -> void:
@@ -30,6 +37,14 @@ func event(ed,e:InputEvent) -> void:
 			if e.keycode==KEY_ALT:alt=e.pressed
 		refresh_key.clear()
 		update(ed)
+
+# フォーカス復帰やワープで移動イベントが省略されても、次のクリック前にカーソルを切り替える。
+func poll(ed) -> void:
+	var at: Vector2 = ed.get_viewport().get_mouse_position()
+	if at != viewport_pos:
+		viewport_pos = at
+		pos = at
+	update(ed)
 
 func update(ed) -> void:
 	if ed.map==null or ed.mode!="height" or ed._height_ui==null or not ed._height_ui.settings.tool_cursors:

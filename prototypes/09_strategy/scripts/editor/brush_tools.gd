@@ -105,8 +105,15 @@ func draw(ed,node:Node2D,canvas=null) -> Array[PackedVector2Array]:
 	else:
 		for mirror:Vector2 in mirrors:
 			for loop in contours(opt):
-				var path:=PackedVector2Array()
-				for offset in loop:path.append(project(ed,canvas,axis+(center+offset-axis)*mirror))
+				var placement := Transform2D(Vector2(mirror.x,0),Vector2(0,mirror.y),axis+(center-axis)*mirror)
+				var footprint: PackedVector2Array = placement * loop
+				var path := PackedVector2Array()
+				if canvas:
+					path = canvas.project_ground_line(footprint)
+				elif ed.view_mode == "top":
+					path = Transform2D.IDENTITY.scaled(Vector2.ONE*ed.TOP_CELL) * footprint
+				else:
+					for point in footprint: path.append(ed._g(point.x,point.y))
 				lines.append(path)
 		projections[slot]=[key,lines]
 	for path in lines:

@@ -2,7 +2,8 @@
 shader_type canvas_item;
 render_mode unshaded;
 uniform sampler2D terrain : filter_nearest, repeat_disable;
-uniform int height_tile=32;
+uniform int height_shift=5;
+uniform int height_columns=1;
 uniform sampler2DArray elevation : filter_nearest, repeat_disable;
 uniform ivec2 dimensions;
 uniform sampler2DArray mask_tiles:filter_nearest,repeat_disable;
@@ -28,9 +29,9 @@ varying vec2 map_point;
 
 float height_at(ivec2 p) {
 	p=clamp(p,ivec2(0),dimensions-1);
-	ivec2 block=p/height_tile;
-	int layer=block.y*((dimensions.x+height_tile-1)/height_tile)+block.x;
-	return round(255.*texelFetch(elevation,ivec3(p%height_tile,layer),0).r);
+	ivec2 block=p >> ivec2(height_shift);
+	int layer=block.y*height_columns+block.x;
+	return round(255.*texelFetch(elevation,ivec3(p-(block << ivec2(height_shift)),layer),0).r);
 }
 
 // 真上は地図全体を一枚の四角で描き、一マスずつの頂点処理を省く。

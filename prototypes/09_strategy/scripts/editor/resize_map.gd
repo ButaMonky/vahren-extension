@@ -130,10 +130,16 @@ static func model(m,size: Vector2i,delta: Vector2i,id: String,level: int,extend:
 			d.terrain.append(tr)
 			d.height.append(hr)
 			d.edge.append(er)
+	preload("../map_footprint.gd").set_ranges(d,empty)
+	_move_features(m, d, size, delta, lost)
+	return d
+
+
+static func _move_features(m, d: Dictionary, size: Vector2i, delta: Vector2i, lost: Array) -> void:
+	var bounds := Rect2i(Vector2i.ZERO, size)
 	var borders: Dictionary=m.borders.export_at(m.width,size,delta)
 	if borders.is_empty(): d.erase("edges")
 	else: d.edges=borders
-	preload("../map_footprint.gd").set_ranges(d,empty)
 	for j in range(d.objects.size()-1,-1,-1):
 		var clipped := false
 		for c in m.object_cells(m.objects[j]):
@@ -169,7 +175,51 @@ static func model(m,size: Vector2i,delta: Vector2i,id: String,level: int,extend:
 				if not item.rect.is_empty(): continue
 			items.remove_at(j)
 			lost[3 if field == "zones" else 4] += 1
-	return d
+
+
+# 各行は配列の一括コピーで移す。地図外に描いた部分以外の新しいマスは空白。
+static func grow_footprint(m, before: Dictionary, size: Vector2i, offset: Vector2i, marks: Dictionary) -> Dictionary:
+	var result := before.duplicate(true)
+	var grid = m.EditorGrid.new()
+	var old_size := Vector2i(m.width, m.height)
+	var old = before["_editor_grid"]
+	grid.heights = _pad_bytes(old.heights.to_byte_array(), Image.FORMAT_RGBA8, old_size, size, offset, Color8(m.sea,0,0,0)).to_int32_array()
+	grid.edge = _pad_bytes(old.edge, Image.FORMAT_R8, old_size, size, offset, Color.BLACK)
+	grid.holes = _pad_bytes(old.holes, Image.FORMAT_R8, old_size, size, offset, Color8(1,0,0))
+	var row: Array[String] = []
+	row.resize(size.x)
+	row.fill("grass")
+	var left := row.slice(0, offset.x)
+	var right := row.slice(offset.x + old_size.x)
+	for y in size.y:
+		var src := y - offset.y
+		if src < 0 or src >= old_size.y:
+			grid.terrain.append_array(row)
+		else:
+			grid.terrain.append_array(left)
+			grid.terrain.append_array(old.terrain.slice(src * old_size.x, (src + 1) * old_size.x))
+			grid.terrain.append_array(right)
+	for p: Vector2i in marks:
+		var c := p + offset
+		if Rect2i(Vector2i.ZERO,size).has_point(c):
+			grid.holes[c.y * size.x + c.x] = int(not marks[p])
+	if not grid.holes.has(1): grid.holes.clear()
+	result.size = [size.x,size.y]
+	result["_editor_grid"] = grid
+	_move_features(m, result, size, offset, [0,0,0,0,0])
+	return result
+
+
+static func _pad_bytes(data: PackedByteArray, format: Image.Format, old_size: Vector2i, size: Vector2i, offset: Vector2i, fill: Color) -> PackedByteArray:
+	var image := Image.create_empty(size.x, size.y, false, format)
+	image.fill(fill)
+	if data.is_empty():
+		image.fill_rect(Rect2i(offset, old_size), Color.BLACK)
+	else:
+		var old := Image.create_from_data(old_size.x, old_size.y, false, format, data)
+		image.blit_rect(old, Rect2i(Vector2i.ZERO, old_size), offset)
+	return image.get_data()
+
 
 # 背景だけを新しい枠へ切り出し、他のレイヤーは地図の原点の移動に追従する。
 static func layer_data(ed,size: Vector2i,delta: Vector2i, source: Dictionary = {}) -> Dictionary:
