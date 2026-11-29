@@ -180,6 +180,8 @@ func _draw_height_rows(map, bounds: Rect2i, bands: bool) -> void:
 
 func _draw_individual_cells(map, bounds: Rect2i, display: String) -> void:
 	var size_px := Vector2.ONE * float(editor.TOP_CELL)
+	var blend: bool = map.show_terrain_blend and display in ["terrain","terrain_flat"] and editor._height_ui.settings.top_surface == "effective"
+	if blend: editor.overview.blends.setup(map, editor.tileset)
 	for y in range(bounds.position.y, bounds.end.y):
 		for x in range(bounds.position.x, bounds.end.x):
 			var c := Vector2i(x, y)
@@ -189,7 +191,11 @@ func _draw_individual_cells(map, bounds: Rect2i, display: String) -> void:
 			var color := _height_color(map, c, display)
 			if display in ["terrain", "terrain_flat"] and map.obj_walk[map.idx(c)] == 1:
 				color = color.lightened(0.15)
-			draw_rect(Rect2(editor.to_screen(x, y, 0), size_px), color)
+			var rect := Rect2(editor.to_screen(x, y, 0), size_px)
+			draw_rect(rect, color)
+			if blend:
+				var tex: Texture2D = editor.overview.blends.texture_at(c)
+				if tex != null: draw_texture_rect(tex,rect,false)
 
 # 見えている行・列ごとに線を一本ずつ引き、格子の共有辺が二重にならないようにする。
 func _draw_grid(bounds: Rect2i) -> void:

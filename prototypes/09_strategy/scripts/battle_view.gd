@@ -916,6 +916,20 @@ func terrain_changed(cells: Array) -> void:
 		_pending_cells[c] = true
 
 
+# 表示の切り替え時は、奥行きを変えずに背景の色だけを一度描き直す。
+func set_blend_enabled(enabled: bool) -> void:
+	if renderer == null: return
+	renderer.set_blend_enabled(enabled)
+	if not is_instance_valid(_bg_full): return
+	_bg_patch.visible = false
+	_bg_full.visible = true
+	_bg_full.queue_redraw()
+	_bg_vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ONCE
+	_bg_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if not RenderingServer.frame_post_draw.is_connected(_hide_full):
+		RenderingServer.frame_post_draw.connect(_hide_full, CONNECT_ONE_SHOT)
+
+
 # 右端と下端のマスも含む外接矩形を作る。
 func _cell_bounds(cells:Array) -> Rect2i:
 	var low:Vector2i=cells[0]

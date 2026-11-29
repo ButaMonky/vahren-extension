@@ -39,18 +39,21 @@ func menu(ed = null) -> MenuButton:
 		popup.add_radio_check_item("1 画面")
 		popup.add_radio_check_item("2 画面（左に真上・右に斜め）")
 		popup.add_check_item("見ている所を合わせる")
+		popup.add_check_item("境目のなじませ")
 	var refresh := func():
 		if ed != null:
 			popup.set_item_checked(split_start,not ed.split_view.enabled)
 			popup.set_item_checked(split_start+1,ed.split_view.enabled)
 			popup.set_item_checked(split_start+2,ed.split_view.linked)
+			popup.set_item_checked(split_start+3,ed.terrain_blend_enabled)
 		for i in titles.size(): popup.set_item_checked(i,(flags & (1 << i)) != 0)
 		for k in Contours.STEPS.size(): popup.set_item_checked(first+k,Contours.STEPS[k] == contour_step)
 	popup.index_pressed.connect(func(i: int):
 		if i < titles.size():
 			flags ^= 1 << i
 		elif ed != null and i >= split_start:
-			if i == split_start+2: ed.split_view.set_linked(not ed.split_view.linked)
+			if i == split_start+3: ed.set_terrain_blend_enabled(not ed.terrain_blend_enabled)
+			elif i == split_start+2: ed.split_view.set_linked(not ed.split_view.linked)
 			else: ed.split_view.set_enabled(i == split_start+1)
 		elif i >= first and i < first+Contours.STEPS.size():
 			set_contour_step(Contours.STEPS[i-first])

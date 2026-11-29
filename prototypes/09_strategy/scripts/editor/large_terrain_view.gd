@@ -47,8 +47,15 @@ func terrain_changed(cells:Array) -> void:
 
 # 表示用の地形と更新範囲が重なった場合だけ、次の描画で地形を作り直す。
 func terrain_rect_changed(rect:Rect2i) -> void:
-	if renderer.bounds.intersects(rect):renderer.patch=null
+	renderer.mark_dirty(rect)
 	redraw_needed=true
+
+# 詳細画面の色を切り替えた直後に、現在のカメラの範囲だけ再描画する。
+func set_blend_enabled(enabled: bool) -> void:
+	renderer.set_blend_enabled(enabled)
+	redraw_needed = true
+	queue_redraw()
+
 
 func advance(_delta:float) -> void:
 	_auto_layer.sync(self, false, 0, get_parent().revision, off, 1.0)

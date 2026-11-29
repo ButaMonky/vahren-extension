@@ -42,6 +42,7 @@ float height_at(ivec2 p) {
 // 真上は地図全体を一枚の四角で描き、一マスずつの頂点処理を省く。
 #include "overlay_surface.gdshaderinc"
 #include "surface_art.gdshaderinc"
+#include "blend_surface.gdshaderinc"
 
 vec3 surface_color(ivec2 cell, float h) {
 	if (display_mode == 5) return texelFetch(terrain, cell, 0).rgb;
@@ -99,6 +100,7 @@ void fragment() {
 	ivec2 source = iso && face_light < 1.0 ? tile_cell : cell;
 	vec3 color = surface_color(source, height_at(source)) * face_light;
 	if(iso) color = painted_surface(color, source, map_point, face_light);
+	if(!iso || surface_face == 0) color = blend_ground(color,source,map_point);
 	if(face_light==1.) color=marked_surface(color,source,map_point);
 	vec2 cell_uv = fract(map_point);
 	vec2 line_width = clamp(fwidth(map_point),vec2(.002),vec2(.2));

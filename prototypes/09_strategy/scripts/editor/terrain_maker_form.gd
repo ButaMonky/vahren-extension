@@ -14,6 +14,12 @@ var can_cover := CheckBox.new()
 var cliff_tile := OptionButton.new()
 var lip_enabled := CheckBox.new()
 var lip_tile := OptionButton.new()
+var blend_group := VBoxContainer.new()
+var blend_priority := SpinBox.new()
+var blend_width := SpinBox.new()
+var blend_shape := OptionButton.new()
+var blend_tile := OptionButton.new()
+var _priority_explicit := false
 var passable := CheckBox.new()
 var cost := preload("number_slider.gd").new()
 var tags := LineEdit.new()
@@ -27,7 +33,7 @@ var _loading := false
 
 
 # 編集項目に一定の幅のラベルを付ける。
-func _row(title: String, field: Control, id: String) -> void:
+func _row(title: String, field: Control, id: String, parent: Container = null) -> void:
 	var row := HBoxContainer.new()
 	var label := Label.new()
 	label.text = title
@@ -36,7 +42,8 @@ func _row(title: String, field: Control, id: String) -> void:
 	field.name = "TerrainMaker"+id
 	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(field)
-	add_child(row)
+	if parent == null: add_child(row)
+	else: parent.add_child(row)
 
 
 # スライダーの数値とチェック欄の状態を、下書きの項目に対応させる。
@@ -78,6 +85,7 @@ func setup(defs: Dictionary) -> void:
 	cliff_tile.item_selected.connect(func(i): _change("cliff_tile", cliff_tile.get_item_metadata(i)))
 	lip_enabled.toggled.connect(func(on): lip_tile.disabled = not on; _change("lip_enabled", on))
 	lip_tile.item_selected.connect(func(i): _change("lip_tile", lip_tile.get_item_metadata(i)))
+	_setup_blend()
 	auto_objects.setup()
 	add_child(auto_objects)
 	auto_objects.edited.connect(func(rule): _change("auto_objects", rule))
@@ -109,11 +117,55 @@ func setup(defs: Dictionary) -> void:
 	title_field.text_changed.connect(func(value): _change("name",value))
 	category.text_changed.connect(func(value): _change("category",value))
 	color_field.color_changed.connect(func(value: Color): _change("color","#"+value.to_html(false)))
-	tile.item_selected.connect(func(i): _change("tile",tile.get_item_metadata(i)))
+	tile.item_selected.connect(_tile_changed)
 	passable.toggled.connect(func(on): cost.editable=on; _change("passable",on))
 	cost.value_changed.connect(func(value): _change("move_cost",roundi(value)))
 	tags.text_changed.connect(_set_tags)
 	description.text_changed.connect(func(): _change("description",description.text))
+
+
+# 境目の設定だけを開けるようにし、作成済みの16枚素材と自動の型を選べるようにする。
+func _setup_blend() -> void:
+	var toggle := Button.new()
+	toggle.name = "TerrainMakerBlend"
+	toggle.text = "境目のなじませ"
+	toggle.toggle_mode = true
+	add_child(toggle)
+	add_child(blend_group)
+	blend_group.hide()
+	toggle.toggled.connect(blend_group.set_visible)
+	blend_priority.min_value = -9999
+	blend_priority.max_value = 9999
+	blend_priority.allow_lesser = true
+	blend_priority.allow_greater = true
+	blend_priority.tooltip_text = "大きい数字の地形が、隣の地形にはみ出します。"
+	_row("重なりの順番", blend_priority, "BlendPriority", blend_group)
+	blend_width.min_value = 0
+	blend_width.max_value = 8
+	blend_width.suffix = "px"
+	blend_width.tooltip_text = "自動の型の幅です。16枚素材を指定したときは絵の幅を使います。0にすると、どちらもはみ出しません。"
+	_row("はみ出す幅", blend_width, "BlendWidth", blend_group)
+	for style in [["smooth", "なめらか"], ["jagged", "ぎざぎざ"], ["noise", "ノイズ"]]:
+		blend_shape.add_item(style[1])
+		blend_shape.set_item_metadata(blend_shape.item_count - 1, style[0])
+	_row("自動の型", blend_shape, "BlendShape", blend_group)
+	blend_tile.fit_to_longest_item = false
+	blend_tile.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_row("境目の絵", blend_tile, "BlendTile", blend_group)
+	blend_priority.value_changed.connect(func(value):
+		_priority_explicit = true
+		_change("blend_priority", roundi(value)))
+	blend_width.value_changed.connect(func(value): _change("blend_width", roundi(value)))
+	blend_shape.item_selected.connect(func(i): _change("blend_shape", blend_shape.get_item_metadata(i)))
+	blend_tile.item_selected.connect(func(i):
+		blend_shape.disabled = i != 0
+		_change("blend_tile", blend_tile.get_item_metadata(i)))
+
+
+# 順番を指定していない地形は、タイルを替えるときも素材本来の並びを使う。
+func _tile_changed(index: int) -> void:
+	if not _priority_explicit: blend_priority.set_value_no_signal(index)
+	_change("tile", tile.get_item_metadata(index))
 
 
 # 下書きを画面に写す間は、保存前の変更として扱わない。
@@ -133,6 +185,9 @@ func _set_tags(value: String) -> void:
 # タイルの一覧にライブラリの絵と名前を並べる。
 func set_tiles(layers: Array, icons: Dictionary, cliff_icon: Texture2D) -> void:
 	tile.clear()
+	blend_tile.clear()
+	blend_tile.add_item("型から自動で作る")
+	blend_tile.set_item_metadata(0, "")
 	cliff_tile.clear()
 	cliff_tile.add_icon_item(cliff_icon, "標準の崖")
 	cliff_tile.set_item_metadata(0, "")
@@ -141,7 +196,7 @@ func set_tiles(layers: Array, icons: Dictionary, cliff_icon: Texture2D) -> void:
 	lip_tile.set_item_metadata(0, "")
 	for layer: Dictionary in layers:
 		var id := String(layer.id)
-		for choice in [tile, cliff_tile, lip_tile]:
+		for choice in [tile, cliff_tile, lip_tile, blend_tile]:
 			choice.add_icon_item(icons.get(id), String(layer.get("name", id)))
 			choice.set_item_metadata(choice.item_count-1, id)
 
@@ -156,14 +211,20 @@ func show_record(id: String, record: Dictionary, tile_id: String) -> void:
 	color_field.color = Color.from_string(String(record.get("color","#777777")),Color.GRAY)
 	for i in tile.item_count:
 		if tile.get_item_metadata(i)==tile_id: tile.select(i); break
+	_priority_explicit = record.has("blend_priority")
+	blend_priority.set_value_no_signal(record.get("blend_priority", maxi(tile.selected,0)))
+	blend_width.set_value_no_signal(record.get("blend_width", 3))
+	for i in blend_shape.item_count:
+		if blend_shape.get_item_metadata(i) == record.get("blend_shape", "smooth"): blend_shape.select(i); break
 	can_cover.set_pressed_no_signal(record.get("can_cover", false))
 	lip_enabled.set_pressed_no_signal(record.get("lip_enabled", false))
 	lip_tile.disabled = not lip_enabled.button_pressed
-	for pair in [[cliff_tile, "cliff_tile"], [lip_tile, "lip_tile"]]:
+	for pair in [[cliff_tile, "cliff_tile"], [lip_tile, "lip_tile"], [blend_tile, "blend_tile"]]:
 		var choice: OptionButton = pair[0]
 		choice.select(0)
 		for i in choice.item_count:
 			if choice.get_item_metadata(i) == record.get(pair[1], ""): choice.select(i); break
+	blend_shape.disabled = blend_tile.selected > 0
 	passable.set_pressed_no_signal(bool(record.get("passable",true)))
 	cost.editable = passable.button_pressed
 	cost.set_value_no_signal(int(record.get("move_cost",10)))

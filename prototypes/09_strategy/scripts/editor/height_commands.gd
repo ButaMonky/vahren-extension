@@ -31,6 +31,7 @@ static func run(ed, action: String, value = null) -> void:
 			if not ed._section.is_dragging():
 				if action == "paste": ed.layer_ops.paste(ed)
 				else: ed.layer_ops.copy_cells(ed,false,action == "cut")
+		"terrain_blend": ed.set_terrain_blend_enabled(not ed.terrain_blend_enabled)
 		"grid": ed.view.set_grid(not ed.view.show_grid)
 		"view": ed._toggle_view_mode()
 		"overlay":

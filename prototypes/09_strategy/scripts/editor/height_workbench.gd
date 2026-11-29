@@ -296,7 +296,7 @@ func _build_menu(popup: PopupMenu, category: String) -> void:
 			popup.add_check_item(caption)
 		elif category == "表示" and caption in ["1 画面","2 画面（左に真上・右に斜め）"]:
 			popup.add_radio_check_item(caption)
-		elif category == "表示" and (caption in Catalog.OVERLAYS or caption in ["マス目","見ている所を合わせる","定規","ガイドの表示","ガイドに吸着"]):
+		elif category == "表示" and (caption in Catalog.OVERLAYS or caption in ["境目のなじませ","マス目","見ている所を合わせる","定規","ガイドの表示","ガイドに吸着"]):
 			popup.add_check_item(caption)
 		else:
 			popup.add_item(caption)
@@ -320,6 +320,8 @@ func _refresh_display(popup: PopupMenu) -> void:
 			popup.set_item_checked(i,editor.split_view.linked)
 		elif caption in ["定規","ガイドの表示","ガイドに吸着"]:
 			popup.set_item_checked(i,editor.guides.get({"定規":"rulers","ガイドの表示":"shown","ガイドに吸着":"snap_enabled"}[caption]))
+		elif caption == "境目のなじませ":
+			popup.set_item_checked(i, editor.terrain_blend_enabled)
 		elif caption == "マス目":
 			popup.set_item_checked(i, editor.view.show_grid)
 		elif caption in ["選択範囲", "選択の表示の切り替え"]:
