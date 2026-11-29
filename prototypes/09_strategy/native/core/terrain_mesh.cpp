@@ -69,6 +69,8 @@ void TerrainMesh::setup(int w, int h, int p_tw, int p_th, float p_px, int p_clim
 		layer_bank[l] = Rgba(t[o] / 255.0f, t[o + 1] / 255.0f, t[o + 2] / 255.0f, t[o + 3] / 255.0f);
 	}
 	int n = W * H;
+	side_texture.assign(n, 0);
+	lip_texture.assign(n, 0);
 	ch.assign(n * 4, 0.0f);
 	bright.assign(n, 1.0f);
 	vcol.assign(n * 4, 1.0f);
@@ -91,6 +93,12 @@ void TerrainMesh::setup(int w, int h, int p_tw, int p_th, float p_px, int p_clim
 	find_shores(all);
 	build_atlas(all);
 	build_shore_atlas(all);
+}
+
+void TerrainMesh::set_face(int cell, int side, int lip) {
+	if (cell < 0 || cell >= W * H) return;
+	side_texture[cell] = side;
+	lip_texture[cell] = lip;
 }
 
 IRect TerrainMesh::update_cells(const std::vector<int> &cells, const std::vector<int> &heights, const std::vector<int> &layers,
@@ -742,7 +750,7 @@ void TerrainMesh::draw_face(Emitter &e, int x, int y, const float hs[4], int ka,
 	float diff = std::max(ha - la, hb - lb);
 	bool inside = inb(nx, ny);
 	if (falls != nullptr) {
-		if (water(x, y) && inside) {
+		if (water(x, y) && inside && !side_texture[id(x, y)]) {
 			Waterfall w;
 			std::copy(q, q + 8, w.pts);
 			w.x = x;
@@ -762,17 +770,18 @@ void TerrainMesh::draw_face(Emitter &e, int x, int y, const float hs[4], int ka,
 		e.quad(0, q, uv, w);
 		return;
 	}
-	if (water(x, y) && inside) {
+	if (water(x, y) && inside && !side_texture[id(x, y)]) {
 		return;   // 滝は表示側が動く絵として描く
 	}
-	if (diff > climb || !inside) {
+	int cell = id(x, y);
+	if (diff > climb || !inside || side_texture[cell]) {
 		float uv[8];
 		for (int i = 0; i < 8; i++) {
 			uv[i] = q[i] / 16.0f;
 		}
 		Rgba s(shade, shade, shade);
 		Rgba c[4] = { s, s, s, s };
-		e.quad(TEX_CLIFF, q, uv, c);
+		e.quad(side_texture[cell] ? side_texture[cell] : TEX_CLIFF, q, uv, c);
 	} else {
 		Rgba bc = layer_bank[lay[id(x, y)]];
 		Rgba top = bc.darkened(1.0f - shade + 0.15f);
@@ -780,6 +789,18 @@ void TerrainMesh::draw_face(Emitter &e, int x, int y, const float hs[4], int ka,
 		Rgba c[4] = { top, top, bot, bot };
 		float uv[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 		e.quad(0, q, uv, c);
+	}
+	if (lip_texture[cell]) {
+		// 縁の帯を段差の高さで切り詰め、坂や隣の地面に垂らさない。
+		float strip = 4.0f;
+		float drop_a = std::min(strip, q[7] - q[1]);
+		float drop_b = std::min(strip, q[5] - q[3]);
+		q[5] = q[3] + drop_b;
+		q[7] = q[1] + drop_a;
+		float uv[8] = {0, 0, 1, 0, 1, drop_b / strip, 0, drop_a / strip};
+		Rgba tint(shade, shade, shade);
+		Rgba colors[4] = {tint, tint, tint, tint};
+		e.quad(lip_texture[cell], q, uv, colors);
 	}
 }
 

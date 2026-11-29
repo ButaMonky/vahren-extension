@@ -45,7 +45,7 @@ static func transform(ed,action: String,size := Vector2i.ZERO,shift := Vector2i.
 			var lo := src
 			var hi := Vector2i(-1,-1)
 			for i in old.influence.size():
-				if old.influence[i] > 0:
+				if old.influence[i] > 0 or old.terrain[i] != "" or old.cover.has(i) or old.side.has(i):
 					var c := Vector2i(i%src.x,i/src.x)
 					lo = lo.min(c)
 					hi = hi.max(c)
@@ -70,7 +70,10 @@ static func transform(ed,action: String,size := Vector2i.ZERO,shift := Vector2i.
 				var p := (Vector2(c)+Vector2(0.5,0.5))*Vector2(src)/Vector2(size)-Vector2(0.5,0.5)
 				result.heights[i] = clampf(sample(old.heights,src,p,method),0,255)
 				result.influence[i] = clampf(sample(old.influence,src,p,method),0,1)
-				result.terrain[i] = old.terrain[index_at(src,roundi(p.x),roundi(p.y))]
+				var nearest := index_at(src,roundi(p.x),roundi(p.y))
+				result.terrain[i] = old.terrain[nearest]
+				for key in s.Surfaces.KEYS:
+					if old[key].has(nearest): result[key][i] = old[key][nearest]
 				continue
 			match op:
 				1,2,3: c -= shift
@@ -82,6 +85,8 @@ static func transform(ed,action: String,size := Vector2i.ZERO,shift := Vector2i.
 			if not Rect2i(Vector2i.ZERO,src).has_point(c): continue
 			var j := c.y*src.x+c.x
 			for key in ["heights","terrain","influence"]: result[key][i] = old[key][j]
+			for key in s.Surfaces.KEYS:
+				if old[key].has(j): result[key][i] = old[key][j]
 	var layers: Array[Dictionary] = s.layers.duplicate()
 	layers[s.selected] = result
 	s.structure_edit(ed,layers,s.selected,s.area(old).merge(s.area(result)),action)

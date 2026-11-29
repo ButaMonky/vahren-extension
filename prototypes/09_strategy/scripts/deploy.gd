@@ -26,7 +26,7 @@ static func walkable(map, c: Vector2i) -> bool:
 	var i: int = map.idx(c)
 	if map.obj_walk.size() > i and map.obj_walk[i] == 1:
 		return true
-	var td: Dictionary = map.terrain_defs.get(map.terrain[i], {})
+	var td: Dictionary = map.terrain_def(c)
 	return bool(td.get("passable", true)) and map.blocked[i] == 0
 
 

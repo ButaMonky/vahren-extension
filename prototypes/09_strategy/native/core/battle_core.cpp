@@ -60,6 +60,23 @@ void Battle::set_map(int w, int h, const std::vector<int> &heights, const std::v
 	zones.clear();
 }
 
+// マスごとの地面を保ち、覆いが外れたときは現在の地面の性質を使う。
+std::vector<int> Battle::set_terrain_layers(const std::vector<int> &ground, const std::vector<int> &cover, const std::vector<int> &cells) {
+	if ((!cover.empty() && cover.size() != ground.size()) || (!cells.empty() && cells.size() != ground.size())) return {};
+	for (int i : cells) {
+		if (i < 0 || i >= (int)terrain_cells.size()) return {};
+	}
+	if (cells.empty()) terrain_cells.resize(ground.size());
+	std::vector<int> selected(ground.size());
+	for (size_t k = 0; k < ground.size(); ++k) {
+		auto &cell = terrain_cells[cells.empty() ? k : cells[k]];
+		cell.ground = ground[k];
+		cell.cover = cover.empty() ? -1 : cover[k];
+		selected[k] = cell.effective();
+	}
+	return selected;
+}
+
 int Battle::add_unit_type(const UnitType &t) {
 	types.push_back(t);
 	return (int)types.size() - 1;

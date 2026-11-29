@@ -140,6 +140,12 @@ static func _move_features(m, d: Dictionary, size: Vector2i, delta: Vector2i, lo
 	var borders: Dictionary=m.borders.export_at(m.width,size,delta)
 	if borders.is_empty(): d.erase("edges")
 	else: d.edges=borders
+	for field in ["cover", "side"]:
+		if not d.has(field): continue
+		var shifted := preload("../map_surface.gd").shifted(m.get(field), m.width, size, delta)
+		if shifted.is_empty(): d.erase(field)
+		else: d[field] = preload("../map_surface.gd").encode(shifted)
+	preload("../map_footprint.gd").set_version(d)
 	for j in range(d.objects.size()-1,-1,-1):
 		var clipped := false
 		for c in m.object_cells(m.objects[j]):
@@ -244,6 +250,10 @@ static func layer_data(ed,size: Vector2i,delta: Vector2i, source: Dictionary = {
 	row.size = [size.x, size.y]
 	row.heights = Marshalls.raw_to_base64(heights.to_byte_array())
 	row.terrain = terrain
+	for key in ed.layer_stack.Surfaces.KEYS:
+		var shifted: Dictionary = ed.layer_stack.SurfaceFile.shifted(bg[key],bg.size.x,size,delta)
+		if shifted.is_empty(): row.erase(key)
+		else: row[key] = ed.layer_stack.SurfaceFile.encode(shifted)
 	for key in ["mask", "coverage"]:
 		if not bg.has(key): continue
 		var old_values: PackedFloat32Array = bg[key]

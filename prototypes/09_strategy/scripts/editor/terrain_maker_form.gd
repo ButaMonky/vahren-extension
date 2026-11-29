@@ -9,6 +9,10 @@ var title_field := LineEdit.new()
 var category := LineEdit.new()
 var color_field := ColorPickerButton.new()
 var tile := OptionButton.new()
+var can_cover := CheckBox.new()
+var cliff_tile := OptionButton.new()
+var lip_enabled := CheckBox.new()
+var lip_tile := OptionButton.new()
 var passable := CheckBox.new()
 var cost := preload("number_slider.gd").new()
 var tags := LineEdit.new()
@@ -48,6 +52,21 @@ func setup(defs: Dictionary) -> void:
 	import_button.text = "タイル画像を取り込む…"
 	import_button.pressed.connect(func(): import_requested.emit())
 	add_child(import_button)
+	can_cover.name = "TerrainMakerCanCover"
+	can_cover.text = "覆いにできる"
+	add_child(can_cover)
+	_row("崖の面の絵", cliff_tile, "CliffTile")
+	lip_enabled.name = "TerrainMakerLipEnabled"
+	lip_enabled.text = "上の縁に飾りを付ける"
+	add_child(lip_enabled)
+	_row("縁の飾りの絵", lip_tile, "LipTile")
+	for choice in [cliff_tile, lip_tile]:
+		choice.fit_to_longest_item = false
+		choice.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	can_cover.toggled.connect(func(on): _change("can_cover", on))
+	cliff_tile.item_selected.connect(func(i): _change("cliff_tile", cliff_tile.get_item_metadata(i)))
+	lip_enabled.toggled.connect(func(on): lip_tile.disabled = not on; _change("lip_enabled", on))
+	lip_tile.item_selected.connect(func(i): _change("lip_tile", lip_tile.get_item_metadata(i)))
 	passable.name = "TerrainMakerPassable"
 	passable.text = "歩いて通れる"
 	add_child(passable)
@@ -98,12 +117,19 @@ func _set_tags(value: String) -> void:
 
 
 # タイルの一覧にライブラリの絵と名前を並べる。
-func set_tiles(layers: Array, icons: Dictionary) -> void:
+func set_tiles(layers: Array, icons: Dictionary, cliff_icon: Texture2D) -> void:
 	tile.clear()
+	cliff_tile.clear()
+	cliff_tile.add_icon_item(cliff_icon, "標準の崖")
+	cliff_tile.set_item_metadata(0, "")
+	lip_tile.clear()
+	lip_tile.add_item("上の面と同じ絵")
+	lip_tile.set_item_metadata(0, "")
 	for layer: Dictionary in layers:
 		var id := String(layer.id)
-		tile.add_icon_item(icons.get(id),String(layer.get("name",id)))
-		tile.set_item_metadata(tile.item_count-1,id)
+		for choice in [tile, cliff_tile, lip_tile]:
+			choice.add_icon_item(icons.get(id), String(layer.get("name", id)))
+			choice.set_item_metadata(choice.item_count-1, id)
 
 
 # 名前・色・印・選んだ見た目を編集欄へ写す。
@@ -116,6 +142,14 @@ func show_record(id: String, record: Dictionary, tile_id: String, is_new: bool) 
 	color_field.color = Color.from_string(String(record.get("color","#777777")),Color.GRAY)
 	for i in tile.item_count:
 		if tile.get_item_metadata(i)==tile_id: tile.select(i); break
+	can_cover.set_pressed_no_signal(record.get("can_cover", false))
+	lip_enabled.set_pressed_no_signal(record.get("lip_enabled", false))
+	lip_tile.disabled = not lip_enabled.button_pressed
+	for pair in [[cliff_tile, "cliff_tile"], [lip_tile, "lip_tile"]]:
+		var choice: OptionButton = pair[0]
+		choice.select(0)
+		for i in choice.item_count:
+			if choice.get_item_metadata(i) == record.get(pair[1], ""): choice.select(i); break
 	passable.set_pressed_no_signal(bool(record.get("passable",true)))
 	cost.editable = passable.button_pressed
 	cost.set_value_no_signal(int(record.get("move_cost",10)))

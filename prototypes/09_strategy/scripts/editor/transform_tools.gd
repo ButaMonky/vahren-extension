@@ -93,6 +93,11 @@ func begin(ed) -> bool:
 			elif j>=0 and w>0:
 				cut.heights[i]=image.heights[j]
 				cut.terrain[i]=image.terrain[j]
+				if w>=0.5:
+					for key in s.Surfaces.KEYS:
+						if image[key].has(j):
+							cut[key][i]=image[key][j]
+							left[key].erase(j)
 				cut.influence[i]=w if index==0 else w*image.influence[j]
 				if index==0:
 					left.heights[j]*=1-w

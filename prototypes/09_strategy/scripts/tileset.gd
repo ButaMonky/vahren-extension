@@ -76,6 +76,21 @@ func _split_faces(img: Image, frame: int) -> Dictionary:
 	}
 
 
+# ひし形の中央の不透明な範囲を縦面に使う。縁は4画素の短い帯にする。
+static func face_pattern(tile: Image, lip: bool) -> Image:
+	var size := tile.get_size()
+	var pattern := tile.get_region(Rect2i(size / 4, size / 2))
+	if lip:
+		pattern.resize(16, 4, Image.INTERPOLATE_NEAREST)
+		# 下端の凹凸は絵の明るさに従い、帯の下にある崖の面を少し見せる。
+		for x in pattern.get_width():
+			var bottom := 2 + roundi(2 * pattern.get_pixel(x, 2).get_luminance())
+			for y in range(bottom, 4): pattern.set_pixel(x, y, Color.TRANSPARENT)
+	else:
+		pattern.resize(16, 16, Image.INTERPOLATE_NEAREST)
+	return pattern
+
+
 func layer_of(terrain_id: String) -> int:
 	if terrain_layer.has(terrain_id):
 		return int(terrain_layer[terrain_id])

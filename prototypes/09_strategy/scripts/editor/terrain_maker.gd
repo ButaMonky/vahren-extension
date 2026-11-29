@@ -16,6 +16,7 @@ var _new := false
 var _common := {}
 var _definitions := {}
 var _tileset := {}
+var _cliff_image: Image
 var _images := {}
 var _icons := {}
 var _folded := {}
@@ -251,7 +252,8 @@ func _load_tiles() -> void:
 		var tile := sheet.get_region(Rect2i(size*3,size))
 		_images[layer.id] = tile
 		_icons[layer.id] = ImageTexture.create_from_image(tile)
-	form.set_tiles(_tileset.layers,_icons)
+	_cliff_image = preload("../tileset.gd").load_png(_tileset.cliff_pattern)
+	form.set_tiles(_tileset.layers, _icons, ImageTexture.create_from_image(_cliff_image))
 
 
 # 折りたたみ状態を保ちながら、名前・ID・分類のいずれかで地形を探す。
@@ -330,7 +332,15 @@ func _show_record() -> void:
 # 形や効果を変えたら同じ下書きを下見へ反映する。
 func _preview() -> void:
 	var tile_id := Store.tile_id(selected_id,draft,_tileset)
-	preview.set_terrain(selected_id,draft,_images.get(tile_id))
+	var side: Image = _images.get(draft.get("cliff_tile", ""))
+	if side != null: side = preload("../tileset.gd").face_pattern(side, false)
+	else: side = _cliff_image
+	var lip: Image
+	if draft.get("lip_enabled", false):
+		var lip_id: String = draft.get("lip_tile", "")
+		var source: Image = _images.get(tile_id if lip_id.is_empty() else lip_id)
+		if source != null: lip = preload("../tileset.gd").face_pattern(source, true)
+	preview.set_terrain(selected_id, draft, _images.get(tile_id), side, lip)
 
 
 # 作成中と保存済みをボタンの状態で区別する。
@@ -425,7 +435,12 @@ func request_delete() -> void:
 	var count := 0
 	var map_world: String = editor.map.world if editor.map!=null else ""
 	if (map_world==world or (map_world.is_empty() and world=="共通")) and editor.map!=null:
+		var painted_cells := {}
 		count = editor.map.terrain.count(selected_id)
+		for painted: Dictionary in [editor.map.cover, editor.map.side]:
+			for i in painted:
+				if painted[i] == selected_id and editor.map.terrain[i] != selected_id: painted_cells[i] = true
+		count += painted_cells.size()
 	var usage := "この地図の %d マスで使っています。" % count if count>0 else ""
 	if _new or not Store.has_local(world,selected_id,editor.terrain_library_root):
 		_message.text = usage+"この世界に保存した地形だけを削除できます。"

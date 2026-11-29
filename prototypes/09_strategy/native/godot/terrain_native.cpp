@@ -16,6 +16,7 @@ void TerrainNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("chunk_size"), &TerrainNative::chunk_size);
 	ClassDB::bind_method(D_METHOD("chunk_count"), &TerrainNative::chunk_count);
 	ClassDB::bind_method(D_METHOD("tex_base"), &TerrainNative::tex_base);
+	ClassDB::bind_method(D_METHOD("set_faces", "cells", "sides", "lips"), &TerrainNative::set_faces);
 	ClassDB::bind_method(D_METHOD("set_textures", "rids"), &TerrainNative::set_textures);
 	ClassDB::bind_method(D_METHOD("corners", "x", "y"), &TerrainNative::corners);
 	ClassDB::bind_method(D_METHOD("corners_rect", "r"), &TerrainNative::corners_rect);
@@ -86,6 +87,11 @@ Dictionary TerrainNative::tex_base() const {
 	d["liquid"] = mesh.TEX_LIQUID;
 	d["cliff"] = mesh.TEX_CLIFF;
 	return d;
+}
+
+void TerrainNative::set_faces(const PackedInt32Array &cells, const PackedInt32Array &sides, const PackedInt32Array &lips) {
+	ERR_FAIL_COND(cells.size() != sides.size() || cells.size() != lips.size());
+	for (int i = 0; i < cells.size(); i++) mesh.set_face(cells[i], sides[i], lips[i]);
 }
 
 void TerrainNative::set_textures(const Array &rids) {

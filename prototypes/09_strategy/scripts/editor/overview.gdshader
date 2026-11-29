@@ -25,6 +25,7 @@ uniform float step_px;
 uniform vec2 origin;
 uniform int display_mode;
 varying flat vec4 ink;
+varying flat ivec2 style_cell;
 varying vec2 map_point;
 
 float height_at(ivec2 p) {
@@ -36,6 +37,7 @@ float height_at(ivec2 p) {
 
 // 真上は地図全体を一枚の四角で描き、一マスずつの頂点処理を省く。
 #include "overlay_surface.gdshaderinc"
+#include "surface_art.gdshaderinc"
 
 vec3 surface_color(ivec2 cell, float h) {
 	vec3 rgb = texelFetch(terrain, cell, 0).rgb;
@@ -66,11 +68,15 @@ void vertex() {
 	vec2 corner = vec2(cell) + VERTEX;
 	map_point=corner;
 	vec3 rgb = surface_color(cell,h);
+	style_cell = cell;
+	surface_face = int(UV.x);
+	surface_drop = 0.0;
 	if (iso) {
 		// UV.x は面（0 天面、1 右、2 手前）、UV.y は崖の下端。
 		if (UV.x > .5) {
 			ivec2 adjacent = cell + (UV.x < 1.5 ? ivec2(1,0) : ivec2(0,1));
 			float base = any(greaterThanEqual(adjacent, dimensions)) ? 0.0 : height_at(adjacent);
+			surface_drop = (h - min(base, h)) * UV.y * step_px;
 			h = mix(h, min(base, h), UV.y);
 			rgb *= UV.x < 1.5 ? .72 : .60;
 		}
@@ -86,7 +92,8 @@ uniform bool only_mask=false;
 void fragment() {
 	if (iso) {
 		ivec2 c=clamp(ivec2(map_point),ivec2(0),dimensions-1);
-		COLOR=vec4(marked_surface(ink.rgb,c,map_point),ink.a);
+		vec3 color = painted_surface(ink.rgb, style_cell, map_point, surface_face == 1 ? .72 : .60);
+		COLOR=vec4(marked_surface(color,c,map_point),ink.a);
 	} else {
 		ivec2 cell = clamp(ivec2(map_point),ivec2(0),dimensions-1);
 		COLOR = texelFetch(terrain,cell,0).a < .5 ? empty_color(cell) : vec4(marked_surface(surface_color(cell,height_at(cell)),cell,map_point),1.0);

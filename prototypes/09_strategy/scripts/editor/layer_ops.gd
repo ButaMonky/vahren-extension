@@ -105,12 +105,14 @@ func merge_layers(ed,action: String) -> void:
 			if l.visible: r = r.merge(s.area(l))
 	var bg := (down and k == 1) or action in ["画像の統合","見えているレイヤーの統合"]
 	if bg: r = s.area(items[0])
-	var pixels: Dictionary = s.compositor().compose_rect(s.groups.effective(s,r,ed._height_ui.sea_level(),"",items.slice(0,k+1)),r,ed._height_ui.sea_level())
+	var prepared: Array = s.groups.effective(s,r,ed._height_ui.sea_level(),"",items.slice(0,k+1))
+	var pixels: Dictionary = s.compositor().compose_rect(prepared,r,ed._height_ui.sea_level())
 	var merged: Dictionary = s.sheet("背景" if bg else "統合したレイヤー",r.size,bg)
 	merged.offset = r.position
 	merged.heights = PackedFloat32Array(Array(pixels.heights))
 	merged.terrain.assign(pixels.terrain)
 	merged.has_terrain = merged.terrain.count("") < merged.terrain.size()
+	for key in s.Surfaces.KEYS: s.Surfaces.compose(merged[key],r,prepared,r,key)
 	if not bg: merged.influence.fill(1)
 	var at := 0
 	if down:
@@ -148,10 +150,17 @@ func copy_cells(ed,visible := false,cut := false) -> bool:
 			if w <= 0 or (not visible and i < 0): continue
 			if ed.mode!="terrain":
 				l.heights[p] = ed.map.h_at(c) if visible else source.heights[i]
-			if w >= 0.5: l.terrain[p] = ed.map.terrain[ed.map.idx(c)] if visible else source.terrain[i]
+			if w >= 0.5:
+				l.terrain[p] = ed.map.terrain[ed.map.idx(c)] if visible else source.terrain[i]
+				for key in s.Surfaces.KEYS:
+					var values: Dictionary = ed.map.get(key) if visible else source[key]
+					var src: int = ed.map.idx(c) if visible else i
+					if values.has(src): l[key][p] = values[src]
 			if ed.mode!="terrain":
 				l.influence[p] = w if visible or s.selected == 0 else w*source.influence[i]
 			if cut and i>=0 and not (ed.mask_enabled and ed.is_masked(c)):
+				if w >= 0.5:
+					for key in s.Surfaces.KEYS: source[key].erase(i)
 				if s.selected != 0:
 					if ed.mode!="terrain": source.influence[i] *= 1-w
 					if w >= 0.5: source.terrain[i] = ""
@@ -187,8 +196,8 @@ func hit(ed,cell: Vector2i) -> int:
 		if ed.mode=="terrain":
 			var alpha:float=l.opacity
 			if l.has("mask") and not l.get("mask_disabled",false): alpha*=l.mask[i]
-			if alpha>=0.5 and l.terrain[i]!="": return k
-		elif l.influence[i] >= 0.5 or l.terrain[i] != "": return k
+			if alpha>=0.5 and (l.terrain[i]!="" or l.cover.has(i) or l.side.has(i)): return k
+		elif l.influence[i] >= 0.5 or l.terrain[i] != "" or l.cover.has(i) or l.side.has(i): return k
 	return 0
 
 func movable(ed,k: int) -> bool:
@@ -237,7 +246,7 @@ func pointer(ed,event,cell: Vector2i) -> bool:
 			var old: Rect2i = ed.layer_stack.area(l)
 			if ed.layer_stack.groups.group_id(l)!="": ed.layer_stack.shift_children(l,start+cell-origin-Vector2i(l.offset))
 			l.offset = start+cell-origin
-			ed.layer_stack.compose(ed,old.merge(ed.layer_stack.area(l)),l.has_terrain)
+			ed.layer_stack.compose(ed,old.merge(ed.layer_stack.area(l)),ed.layer_stack.has_material(l))
 		return true
 	return false
 

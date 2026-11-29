@@ -224,6 +224,8 @@ Dictionary LayerNative::warp_layer(const Dictionary &layer,const PackedVector2Ar
 	if(!inverse.solve(dest,src)) return {};
 	const PackedFloat32Array heights=layer["heights"],influence=layer["influence"];
 	const Array terrain=layer["terrain"];
+	const Dictionary cover=layer.get("cover",Dictionary()), side=layer.get("side",Dictionary());
+	Dictionary out_cover,out_side;
 	if(heights.size()!=int64_t(w)*h || (!influence.is_empty() && influence.size()!=heights.size()) || terrain.size()!=heights.size()) return {};
 	PackedFloat32Array out_h,out_w;
 	Array out_t=terrain.duplicate();
@@ -234,11 +236,15 @@ Dictionary LayerNative::warp_layer(const Dictionary &layer,const PackedVector2Ar
 		transform_core::Point p;
 		if(!inverse.apply({bounds.position.x+x+0.5,bounds.position.y+y+0.5},p) || p.x<0 || p.x>=w || p.y<0 || p.y>=h) continue;
 		const int i=y*bounds.size.x+x;
-		out_t[i]=terrain[int(p.y)*w+int(p.x)];
+		const int source=int(p.y)*w+int(p.x);
+		out_t[i]=terrain[source];
+		if (!cover.is_empty() && cover.has(source)) out_cover[i]=cover[source];
+		if (!side.is_empty() && side.has(source)) out_side[i]=side[source];
 		out_h.set(i,float(std::clamp(transform_core::sample(heights.ptr(),w,h,p.x-0.5,p.y-0.5,method),0.0,255.0)));
 		out_w.set(i,influence.is_empty()?1.0f:float(std::clamp(transform_core::sample(influence.ptr(),w,h,p.x-0.5,p.y-0.5,method),0.0,1.0)));
 	}
 	Dictionary out=layer.duplicate();
+	out["cover"]=out_cover;out["side"]=out_side;
 	out["size"]=bounds.size;out["offset"]=bounds.position;out["heights"]=out_h;out["influence"]=out_w;out["terrain"]=out_t;
 	return out;
 }

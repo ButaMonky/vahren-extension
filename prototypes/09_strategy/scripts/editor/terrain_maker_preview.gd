@@ -16,6 +16,8 @@ var editor
 var terrain_id := ""
 var definition := {}
 var tile_texture: Texture2D
+var cliff_texture: Texture2D
+var lip_texture: Texture2D
 var unit_texture: Texture2D
 var ground := Control.new()
 var swatch := ColorRect.new()
@@ -88,11 +90,13 @@ func setup(ed) -> void:
 
 
 # 選択中の地形や未保存の下書きが変わったとき、タイル画像と試走用の値を更新する。
-func set_terrain(id: String, draft: Dictionary, tile: Image) -> void:
+func set_terrain(id: String, draft: Dictionary, tile: Image, cliff: Image = null, lip: Image = null) -> void:
 	terrain_id = id
 	definition = draft.duplicate(true)
 	swatch.color = Color.from_string(String(draft.get("color", "#808080")), Color.GRAY)
 	tile_texture = ImageTexture.create_from_image(tile) if tile != null and not tile.is_empty() else null
+	cliff_texture = ImageTexture.create_from_image(cliff) if cliff != null else null
+	lip_texture = ImageTexture.create_from_image(lip) if lip != null else null
 	play_button.disabled = terrain_id.is_empty()
 	_reset_trial()
 
@@ -224,13 +228,25 @@ func _draw_cell(x: int, y: int) -> void:
 	if x == 7:
 		var e := _project(x+1, y+1, -3)
 		var f := _project(x+1, y, -3)
-		ground.draw_colored_polygon(PackedVector2Array([b,c,e,f]), base.darkened(0.48))
+		_draw_face(b, c, e, f, 0.62)
 	if y == 3 or y == 7:
 		var below := _elevation(x+1, false) if y == 3 else -3.0
 		var below_left := _elevation(x, false) if y == 3 else -3.0
 		var e := _project(x+1, y+1, below)
 		var f := _project(x, y+1, below_left)
-		ground.draw_colored_polygon(PackedVector2Array([d,c,e,f]), base.darkened(0.32))
+		_draw_face(d, c, e, f, 0.82)
 	var points := PackedVector2Array([a,b,c,d])
 	if tile_texture == null: ground.draw_colored_polygon(points, base)
 	else: ground.draw_colored_polygon(points, Color.WHITE, PackedVector2Array(TILE_UV), tile_texture)
+
+
+# 同じ崖の絵と縁の帯を、下見の段差にも高さに合わせて貼る。
+func _draw_face(a: Vector2, b: Vector2, c: Vector2, d: Vector2, light: float) -> void:
+	var points := PackedVector2Array([a,b,c,d])
+	var tint := Color(light, light, light)
+	var uv := PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN])
+	ground.draw_colored_polygon(points, tint, uv, cliff_texture)
+	if lip_texture == null: return
+	points[2].y = minf(c.y, b.y + 4 * _scale)
+	points[3].y = minf(d.y, a.y + 4 * _scale)
+	ground.draw_colored_polygon(points, tint, uv, lip_texture)

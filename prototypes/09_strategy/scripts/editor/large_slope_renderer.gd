@@ -35,6 +35,8 @@ func build(needed:Rect2i) -> void:
 			var i:=y*m.width+x
 			m.terrain[i]=_map.terrain[j+x];m.heights[i]=_map.heights[j+x];m.edge[i]=_map.edge[j+x];m.blocked[i]=_map.blocked[j+x]
 			if not m.void_cells.is_empty():m.void_cells[i]=_map.void_cells[j+x]
+			if _map.cover.has(j+x): m.cover[i] = _map.cover[j+x]
+			if _map.side.has(j+x): m.side[i] = _map.side[j+x]
 	m.borders.read(_map.borders.export_at(_map.width,bounds.size,-bounds.position),bounds.size)
 	patch=preload("../slope_renderer.gd").new()
 	patch.setup(m,_ts,_map.visual_threshold)

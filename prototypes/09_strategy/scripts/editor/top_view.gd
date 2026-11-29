@@ -5,6 +5,7 @@ extends Node2D
 const SUN_DIRECTION := Vector3(-0.45, -0.55, 0.70)
 const DISPLAY_MODES := ["terrain", "gray", "bands", "shade", "slope", "terrain_flat"]
 
+const NO_COVER := Color("#34363b")
 var editor
 
 
@@ -28,8 +29,11 @@ static func shade(map, c: Vector2i) -> float:
 
 
 # 地形の色に斜面の明るさを掛け、不透明な色にする。
-static func cell_color(map, terrains: Dictionary, c: Vector2i, shaded := true) -> Color:
-	var terrain: Dictionary = terrains.get(map.terrain[map.idx(c)], {})
+static func cell_color(map, terrains: Dictionary, c: Vector2i, shaded := true, surface := "effective") -> Color:
+	var index: int = map.idx(c)
+	var id: String = map.terrain[index] if surface == "ground" else map.cover.get(index, "" if surface == "cover" else map.terrain[index])
+	if id.is_empty(): return NO_COVER
+	var terrain: Dictionary = terrains.get(id, {})
 	var color := Color(String(terrain.get("color", "#808080")))
 	var light := shade(map, c) if shaded else 1.0
 	return Color(clampf(color.r * light, 0, 1), clampf(color.g * light, 0, 1), clampf(color.b * light, 0, 1), 1)
@@ -45,7 +49,7 @@ const HEIGHT_BANDS := [
 # 作業用の配色。地形や戦闘用の高さは書き換えない。
 func _height_color(map, c: Vector2i, display: String) -> Color:
 	if display == "terrain_flat":
-		return cell_color(map, map.terrain_defs, c, false)
+		return cell_color(map, map.terrain_defs, c, false, editor._height_ui.settings.top_surface)
 	var h: int = map.h_at(c)
 	match display:
 		"gray":
@@ -65,7 +69,7 @@ func _height_color(map, c: Vector2i, display: String) -> Color:
 		"slope":
 			var level := 0.32 + h / 600.0
 			return Color(level * 0.78, level, level * 0.92)
-	return cell_color(map, map.terrain_defs, c)
+	return cell_color(map, map.terrain_defs, c, true, editor._height_ui.settings.top_surface)
 
 
 # 傾き表示では既存の段差基準を超える境界を赤く描く。

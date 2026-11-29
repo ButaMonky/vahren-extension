@@ -1,5 +1,7 @@
 # 地図ごとの編集用レイヤー。ゲーム用地図には重ねた結果だけを渡す。
 extends RefCounted
+const Surfaces := preload("layer_surfaces.gd")
+const SurfaceFile := preload("../map_surface.gd")
 
 signal changed
 signal preview
@@ -26,7 +28,7 @@ func sheet(title: String, size: Vector2i, background := false) -> Dictionary:
 	terrain.resize(h.size())
 	terrain.fill("")
 	return {"name":title,"visible":true,"lock_content":false,"lock_position":background,"mode":"normal","opacity":1.0,
-		"offset":Vector2i.ZERO,"size":size,"heights":h,"terrain":terrain,"influence":w,"has_terrain":background}
+		"offset":Vector2i.ZERO,"size":size,"heights":h,"terrain":terrain,"influence":w,"has_terrain":background,"cover":{},"side":{}}
 
 func reset(ed) -> void:
 	groups.editing={}
@@ -51,6 +53,7 @@ func sync_background() -> void:
 			t = editor._recording._record_terrain
 	layers[0].heights = PackedFloat32Array(Array(h))
 	layers[0].terrain = t.duplicate()
+	for key in Surfaces.KEYS: layers[0][key] = editor.map.get(key).duplicate()
 
 func select(_ed, index: int) -> void:
 	if index >= 0 and index < layers.size() and selected != index:
@@ -89,6 +92,10 @@ func compose(ed, dirty: Rect2i, terrain := true) -> void:
 	var prepared:=groups.effective(self,r,ed._height_ui.sea_level())
 	var result: Dictionary = compositor().compose_into(prepared,r,ed._height_ui.sea_level(),size,ed.map.heights,ed.map.terrain,terrain)
 	ed.map.heights = result.heights
+	if terrain:
+		for key in Surfaces.KEYS:
+			Surfaces.compose(ed.map.get(key),Rect2i(Vector2i.ZERO,size),prepared,r,key)
+		ed.map._edges.clear()
 	ed.refresh_height_patch(r,result.bytes,r.get_area())
 	if terrain and ed.overview.source == ed.map:
 		for y in range(r.position.y,r.end.y):
@@ -153,8 +160,12 @@ func _property(ed,layer: Dictionary,key: String,value: Variant) -> void:
 		shift_children(layer,Vector2i(value)-Vector2i(layer.offset))
 		rect=area(layers[0])
 	layer[key] = value
-	if key in ["offset","mode","visible","opacity"]: compose(ed,rect.merge(area(layer)),layer.has_terrain or groups.group_id(layer)!="")
+	if key in ["offset","mode","visible","opacity"]: compose(ed,rect.merge(area(layer)),has_material(layer))
 	_notify_changed(true)
+
+# 高さの更新だけで済むレイヤーかどうかを判定する。
+func has_material(layer: Dictionary) -> bool:
+	return layer.has_terrain or not layer.cover.is_empty() or not layer.side.is_empty() or groups.group_id(layer)!=""
 
 func shift_children(layer: Dictionary,delta: Vector2i) -> void:
 	for l in groups.family(layers,layer):
@@ -173,7 +184,11 @@ func set_property(ed,index: int,key: String,value: Variant) -> void:
 # 元に戻す記録には筆が変えた四角と、その範囲の値だけを残す。
 func restore_patch(ed,layer: Dictionary,r: Rect2i,patch: Dictionary) -> void:
 	compositor().apply_layer_patch(layer,r,patch)
-	compose(ed,Rect2i(r.position+layer.offset,r.size),layer.has_terrain or patch.has("terrain"))
+	for key in Surfaces.KEYS:
+		if patch.has(key):
+			var saved := {"offset":r.position,"size":r.size,"opacity":1.0,key:patch[key]}
+			Surfaces.compose(layer[key],Rect2i(Vector2i.ZERO,layer.size),[saved],r,key)
+	compose(ed,Rect2i(r.position+layer.offset,r.size),has_material(layer) or patch.has("terrain") or patch.has("cover") or patch.has("side"))
 	_notify_patch(layer,r)
 
 func record_patch(ed,layer: Dictionary,r: Rect2i,before: Dictionary,after: Dictionary,label: String) -> void:
@@ -196,6 +211,9 @@ func snapshot_rect(layer: Dictionary,rect: Rect2i) -> Dictionary:
 			var i: int = y * layer.size.x + rect.position.x
 			values.append_array(layer[key].slice(i,i+rect.size.x))
 		patch[key] = values
+	for key in Surfaces.KEYS:
+		patch[key] = {}
+		Surfaces.overlay(patch[key],rect,layer[key],Rect2i(Vector2i.ZERO,layer.size),rect)
 	return patch
 
 func export_layers(compact:=false) -> Dictionary:
@@ -204,6 +222,9 @@ func export_layers(compact:=false) -> Dictionary:
 	for l in layers:
 		var row := l.duplicate()
 		row.erase("has_terrain")
+		for key in Surfaces.KEYS:
+			if l[key].is_empty(): row.erase(key)
+			else: row[key] = SurfaceFile.encode(l[key])
 		for key in ["offset","size"]: row[key] = [l[key].x,l[key].y]
 		if compact:
 			if not l.has_terrain:
@@ -235,6 +256,7 @@ func import_layers(ed,data: Dictionary) -> bool:
 		row.offset = Vector2i(int(raw.offset[0]),int(raw.offset[1]))
 		var n: int = row.size.x * row.size.y
 		if row.size.x<1 or row.size.y<1 or row.size.x>4096 or row.size.y>4096:return false
+		for key in Surfaces.KEYS: row[key] = SurfaceFile.decode(raw.get(key,[]),n)
 		var uniform:bool=raw.terrain is Dictionary and raw.terrain.get("fill") is String
 		if not uniform and (not raw.terrain is Array or raw.terrain.size()!=n):return false
 		if decoded.is_empty() and (row.size != Vector2i(ed.map.width,ed.map.height) or row.offset != Vector2i.ZERO): return false

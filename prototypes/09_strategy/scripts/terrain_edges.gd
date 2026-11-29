@@ -42,7 +42,7 @@ func paint(img: Image, map, chunk: int, tile: Vector2i) -> void:
 		for x in range(origin.x, mini(width, origin.x + span.x)):
 			var cell := Vector2i(x, y)
 			var index:=y*width+x
-			var id: String = terrain[index]
+			var id: String = map.cover.get(index, terrain[index])
 			if not _pairs.has(id):
 				continue
 			var pairs: Dictionary = _pairs[id]
@@ -51,9 +51,10 @@ func paint(img: Image, map, chunk: int, tile: Vector2i) -> void:
 				if neighbor.x<0 or neighbor.x>=width or neighbor.y<0 or neighbor.y>=height:
 					continue
 				var n:=neighbor.y*width+neighbor.x
-				if heights[n]!=heights[index] or not pairs.has(terrain[n]):
+				var neighbor_id: String = map.cover.get(n, terrain[n])
+				if heights[n]!=heights[index] or not pairs.has(neighbor_id):
 					continue
-				var rule: Array = pairs[terrain[n]]
+				var rule: Array = pairs[neighbor_id]
 				var offset := (cell - origin) * tile
 				for pixel: Vector2i in _strips[side]:
 					if posmod(hash(Vector4i(x, y, pixel.x, pixel.y)), 100) >= int(rule[1]):
