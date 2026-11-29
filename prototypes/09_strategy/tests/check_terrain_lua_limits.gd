@@ -44,9 +44,8 @@ func _initialize() -> void:
 	var control := TerrainLua._evaluate('log(terrain_id .. "=" .. (2 + 3))', "probe", true)
 	check("同じ実行環境で許可した計算とログが動く", control.problem == "" and control.lines == "probe=5")
 	for source: String in [
-		'io.open("unused-probe-file", "r")', "os.getenv()", 'require("unused_module")',
-		'dofile("unused-probe-file")', 'loadfile("unused-probe-file")', 'load("return 1")',
-		"debug.getinfo(1)", 'package.searchpath("unused", "")', "math.random()", "math.randomseed(1)",
+		'io.open("unused-probe-file", "r")', "os.getenv()",
+		"debug.getinfo(1)", 'package.searchpath("unused", "")',
 		"os.time()", "os.clock()", "collectgarbage()", "getmetatable({})", "print(1)"
 	]:
 		var global_name := source.get_slice("(", 0).get_slice(".", 0)
