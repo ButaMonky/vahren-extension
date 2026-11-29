@@ -5,6 +5,7 @@ const DETAIL_ZOOM := 0.5
 const TopView := preload("top_view.gd")
 var source
 var art := preload("surface_art.gd").new()
+var blends := preload("blend_surface.gd").new()
 var terrain_image: Image
 # 斜めの縮小表示で平らな部分をまとめる高さ。空白は地面のない高さ 0 とする。
 var height_bytes := PackedByteArray()
@@ -46,6 +47,8 @@ func _build(ed, shift := Vector2i.ZERO, added: Dictionary = {}) -> void:
 	source = ed.map
 	art = preload("surface_art.gd").new()
 	art.setup(source, ed.tileset)
+	blends = preload("blend_surface.gd").new()
+	blends.setup(source, ed.tileset)
 	_top_image = null
 	_top_texture = null
 	_top_surface = "effective"
@@ -164,6 +167,7 @@ func sync(ed) -> void:
 		var iso: bool = ed.view_mode == "iso"
 		if iso: art.bind(material)
 		var mode := TopView.display_for(ed, not iso)
+		blends.bind(material, ed.map.show_terrain_blend and mode in ["terrain","terrain_flat"] and (iso or ed._height_ui.settings.top_surface == "effective"))
 		material.set_shader_parameter("terrain", surface_texture("effective" if iso else ed._height_ui.settings.top_surface))
 		if rebuilt or not visible or iso != _iso or mode != _mode:
 			if iso and multimesh.instance_count != source.width*source.height:
@@ -194,7 +198,12 @@ func sync(ed) -> void:
 
 # 空白の変更では地形画像の透明度だけを更新し、高さとその分割画像をそのまま使う。
 func update_footprint(cells: Array[Vector2i]) -> void:
-	for cell in cells: _write_terrain(cell)
+	if cells.is_empty(): return
+	var dirty := Rect2i(cells[0],Vector2i.ONE)
+	for cell in cells:
+		_write_terrain(cell)
+		dirty = dirty.merge(Rect2i(cell,Vector2i.ONE))
+	blends.refresh_cells(cells,dirty)
 	terrain_texture.update(terrain_image)
 	last_update_cells = cells.size()
 	update_count += 1
@@ -202,6 +211,7 @@ func update_footprint(cells: Array[Vector2i]) -> void:
 
 # 背景全面の地形だけが変わった。高さの分割画像はそのまま使用する。
 func update_ground(ground: Variant) -> void:
+	blends.refresh(Rect2i(0,0,source.width,source.height))
 	var uniform: bool = ground is String and source.cover.is_empty() and source.side.is_empty() and not source.void_cells.has(1)
 	if uniform:
 		var color: Color = palette.get(ground, Color.GRAY)
@@ -231,6 +241,7 @@ func update_cells(cells: Array[Vector2i], terrain_changed: bool) -> void:
 	if terrain_changed:
 		for cell in cells: _write_terrain(cell)
 		terrain_texture.update(terrain_image)
+	blends.refresh_cells(cells,dirty)
 	upload_tiles(dirty)
 	last_update_cells = cells.size()
 	update_count += 1
@@ -238,6 +249,7 @@ func update_cells(cells: Array[Vector2i], terrain_changed: bool) -> void:
 
 # 高さだけの筆はC++から届いた矩形を一括転送する。
 func update_height_patch(rect: Rect2i, bytes: PackedByteArray, changed_count: int) -> void:
+	blends.refresh(rect)
 	var patch := Image.create_from_data(rect.size.x,rect.size.y,false,Image.FORMAT_R8,bytes)
 	height_image.blit_rect(patch,Rect2i(Vector2i.ZERO,rect.size),rect.position)
 	upload_tiles(rect)

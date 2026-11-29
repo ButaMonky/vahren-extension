@@ -65,6 +65,7 @@ var sim
 var view
 var view_mode := "iso"
 var height_display_mode := "gray"
+var terrain_blend_enabled := true
 var top_view := TopView.new()
 var _deferred_height_rect := Rect2i()
 var more_paint:=preload("more_paint.gd").new()
@@ -844,6 +845,7 @@ func _load_map(m: Dictionary, keep_mask := false, expanding_footprint := false) 
 		add_child(view)
 	_deferred_height_rect = Rect2i()
 	map = BattleMap.new()
+	map.show_terrain_blend = terrain_blend_enabled
 	map.setup(m, common_terrain_defs, data["rules"], data["objects"],terrain_library_root)
 	_sync_world_assets()
 	map.moves = data.get("move_types",{})
@@ -1877,6 +1879,18 @@ func set_view_mode(m: String) -> void:
 	_overlay.queue_redraw()
 	_section.queue_redraw()
 	minimap.queue_redraw()
+
+
+# 編集表示の好みはタブを切り替えても保ち、通常・縮小・二画面を同じ状態にする。
+func set_terrain_blend_enabled(enabled: bool) -> void:
+	if terrain_blend_enabled == enabled: return
+	terrain_blend_enabled = enabled
+	if map == null: return
+	map.show_terrain_blend = enabled
+	view.set_blend_enabled(enabled)
+	top_view.queue_redraw()
+	overview.queue_redraw()
+	if split_view.enabled: split_view._refresh_panes()
 
 
 # 高さモードの見本を選ぶと、同じ地図を真上から指定の配色で見られる。

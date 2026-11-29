@@ -194,6 +194,8 @@ func sync() -> void:
 		_batch.custom_aabb = AABB(Vector3(-ext,-ext,-1),Vector3(2*ext,2*ext,2))
 		_runs.custom_aabb=_batch.custom_aabb
 	if projection == "iso": shared.art.bind(_material)
+	var use_blend: bool = editor.map.show_terrain_blend and TopView.display_for(editor,projection == "top") in ["terrain","terrain_flat"]
+	shared.blends.bind(_material,use_blend and (projection == "iso" or editor._height_ui.settings.top_surface == "effective"))
 	_material.set_shader_parameter("terrain", shared.surface_texture(editor._height_ui.settings.top_surface if projection == "top" else "effective"))
 	_world_center = _world(map_center,_height(map_center))
 	_ground.scale = Vector2.ONE*zoom_value

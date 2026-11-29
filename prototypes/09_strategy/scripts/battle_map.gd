@@ -27,6 +27,7 @@ signal auto_objects_changed(region: Rect2i)
 var variation_seed := 0              # 景観の変化に使う地図の種。省略した地図は0
 var auto_exclusions := {}            # 自動の物を再配置しないマス番号
 var show_auto_objects := true
+var show_terrain_blend := true        # 地形表示の設定。地図ファイルには書き込まない。
 var auto_placement                   # 地形から作った物はマスごとの軽い配列に保持する
 var _auto_frozen := false
 var _manual_cells := {}

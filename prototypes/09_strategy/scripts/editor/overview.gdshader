@@ -38,6 +38,7 @@ float height_at(ivec2 p) {
 // 真上は地図全体を一枚の四角で描き、一マスずつの頂点処理を省く。
 #include "overlay_surface.gdshaderinc"
 #include "surface_art.gdshaderinc"
+#include "blend_surface.gdshaderinc"
 
 vec3 surface_color(ivec2 cell, float h) {
 	vec3 rgb = texelFetch(terrain, cell, 0).rgb;
@@ -93,10 +94,12 @@ void fragment() {
 	if (iso) {
 		ivec2 c=clamp(ivec2(map_point),ivec2(0),dimensions-1);
 		vec3 color = painted_surface(ink.rgb, style_cell, map_point, surface_face == 1 ? .72 : .60);
+		if(surface_face == 0) color = blend_ground(color,style_cell,map_point);
 		COLOR=vec4(marked_surface(color,c,map_point),ink.a);
 	} else {
 		ivec2 cell = clamp(ivec2(map_point),ivec2(0),dimensions-1);
-		COLOR = texelFetch(terrain,cell,0).a < .5 ? empty_color(cell) : vec4(marked_surface(surface_color(cell,height_at(cell)),cell,map_point),1.0);
+		vec3 color = blend_ground(surface_color(cell,height_at(cell)),cell,map_point);
+		COLOR = texelFetch(terrain,cell,0).a < .5 ? empty_color(cell) : vec4(marked_surface(color,cell,map_point),1.0);
 	}
 	if(quick_mask){
 		float alpha=.4*(1.-mask_weight(clamp(ivec2(map_point),ivec2(0),dimensions-1)));

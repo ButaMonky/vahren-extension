@@ -32,7 +32,9 @@ var ring := 6
 var _standard_cliff := 0
 var _side_textures := {}
 var _lip_textures := {}
-var _edge_painter
+var terrain_blend := preload("res://scripts/terrain_blend.gd").new()
+var _blend_images := {}              # 色のアトラス。部分更新で変更外の模様を保持する
+var _blend_enabled := true
 var _map
 var _ts: TilesetRes
 var _hw := 16
@@ -53,8 +55,9 @@ func proj(cx: float, cy: float, h: float) -> Vector2:
 func setup(p_map, p_ts: TilesetRes, _climb: int) -> void:
 	_map = p_map
 	_ts = p_ts
-	_edge_painter = preload("res://scripts/terrain_edges.gd").new()
-	_edge_painter.setup(Vector2i(_ts.tile_w, _ts.tile_h))
+	terrain_blend.setup(_map,_ts)
+	_blend_images.clear()
+	_blend_enabled = _map.show_terrain_blend
 	_hw = _ts.tile_w / 2
 	_hh = _ts.tile_h / 2
 	_px = float(_ts.step_px)
@@ -143,12 +146,35 @@ func _set_faces(indices: PackedInt32Array) -> void:
 	native.set_faces(indices, sides, lips)
 
 
-func _chunk_image(kind: int, k: int) -> Image:
+# 上面の絵は高さ・崖・縁とは独立。変更範囲だけを既存の区画に貼り直す。
+func _chunk_image(kind: int, k: int, dirty := Rect2i()) -> Image:
 	var sz: Vector2i = native.chunk_size()
-	var img := Image.create_from_data(sz.x, sz.y, false, Image.FORMAT_RGBA8, native.chunk_data(kind, k))
-	if kind == 0:
-		_edge_painter.paint(img, _map, k, Vector2i(_ts.tile_w, _ts.tile_h))
+	if kind != 0:
+		return Image.create_from_data(sz.x,sz.y,false,Image.FORMAT_RGBA8,native.chunk_data(kind,k))
+	var tile := Vector2i(_ts.tile_w,_ts.tile_h)
+	var span := sz / tile
+	var across := ceili(float(_map.width)/span.x)
+	var origin := Vector2i(k % across,k / across)*span
+	var rect := Rect2i(origin,span).intersection(Rect2i(0,0,_map.width,_map.height))
+	if not _blend_images.has(k):
+		_blend_images[k] = Image.create_empty(sz.x,sz.y,false,Image.FORMAT_RGBA8)
+	elif dirty.has_area():
+		rect = rect.intersection(dirty)
+	var img: Image = _blend_images[k]
+	var source := Rect2i(Vector2i.ZERO,tile)
+	for y in range(rect.position.y,rect.end.y):
+		for x in range(rect.position.x,rect.end.x):
+			var c := Vector2i(x,y)
+			img.blit_rect(terrain_blend.tile_for(c,_blend_enabled),source,(c-origin)*tile)
 	return img
+
+
+# 地面の色だけを更新する。角の高さ・側面・深度はそのまま使う。
+func set_blend_enabled(enabled: bool) -> void:
+	if _blend_enabled == enabled: return
+	_blend_enabled = enabled
+	for k: int in _blend_images:
+		(_chunk_tex[Vector2i(0,k)] as ImageTexture).update(_chunk_image(0,k))
 
 
 # ---------- 地形が途中で変わったとき ----------
@@ -170,7 +196,7 @@ func update_cells(cells: Array) -> Rect2i:
 	var r2: Rect2i = native.update_cells(idx, hs, ls, es)
 	for k in native.take_dirty_chunks():
 		for kind in 3:
-			(_chunk_tex[Vector2i(kind, k)] as ImageTexture).update(_chunk_image(kind, k))
+			(_chunk_tex[Vector2i(kind, k)] as ImageTexture).update(_chunk_image(kind, k, r2))
 	var b := Rect2i(cells[0], Vector2i.ONE)
 	for c in cells:
 		b = b.expand(c).expand(c + Vector2i.ONE)
