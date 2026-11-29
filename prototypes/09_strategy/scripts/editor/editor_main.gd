@@ -2369,9 +2369,12 @@ func _input(event: InputEvent) -> void:
 		preload("image_layer_dialog.gd").choose(self,mode=="terrain")
 		get_viewport().set_input_as_handled()
 		return
-	if mode=="height" and event is InputEventKey and event.pressed and event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
-		if _height_ui.selected_id=="scissors": selection_extras.commit_scissors(); get_viewport().set_input_as_handled(); return
-		if not selection_extras.floating.is_empty():
+	if mode in ["height", "terrain"] and event is InputEventKey and event.pressed and event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
+		if _height_ui.selected_id == "scissors":
+			selection_extras.commit_scissors()
+			get_viewport().set_input_as_handled()
+			return
+		if mode == "height" and not selection_extras.floating.is_empty():
 			selection_extras.floating.name="選択範囲"
 			selection_extras.floating={}
 			layer_stack.changed.emit()

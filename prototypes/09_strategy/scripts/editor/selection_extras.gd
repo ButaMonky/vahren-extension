@@ -3,6 +3,8 @@ var ed
 var list:=ItemList.new()
 var name_field:=LineEdit.new()
 var panel:=VBoxContainer.new()
+enum Boundary { TERRAIN, CATEGORY, HEIGHT }
+var boundary_by_mode := {"terrain": Boundary.TERRAIN, "height": Boundary.HEIGHT}
 var strength:=0.85
 var pins:Array[Vector2i]=[]
 var contour:=PackedVector2Array()
@@ -99,20 +101,50 @@ func channels_set(ref: WeakRef,items: Array) -> void:
 	refresh()
 
 func scissors_controls(box: Container) -> void:
+	var picker := OptionButton.new()
+	picker.name = "ScissorsBoundary"
+	for title in ["地形の種類の境目", "分類の境目", "高さの段差"]:
+		picker.add_item(title)
+	picker.select(boundary_by_mode[ed.mode])
+	ed._height_ui._row(box, "追う境目", picker)
+	picker.item_selected.connect(func(index):
+		boundary_by_mode[ed.mode] = index
+		trace())
 	var amount:SpinBox=ed._spin(0,100,strength*100)
-	ed._height_ui._row(box,"段差に沿う強さ（%）",amount)
+	ed._height_ui._row(box,"境目に沿う強さ（%）",amount)
 	amount.value_changed.connect(func(v):strength=v/100.0; trace())
-	box.add_child(ed.make_note("段差のそばに点を置き、最初の点で閉じて Enter。"))
+	box.add_child(ed.make_note("境目のそばに点を置き、最初の点で閉じて Enter。"))
+	if not pins.is_empty(): trace()
 
-# 余白を通る部分は直線で結び、実際の地形に重なる区間だけ段差をたどる。
+
+# 地図外の区間は直線で結ぶ。地形の境目は格子の辺、高さの段差は従来のマス中心をたどる。
 func trace() -> void:
 	contour.clear()
+	var edges
+	var boundary: int = boundary_by_mode.get(ed.mode, Boundary.HEIGHT)
+	if boundary != Boundary.HEIGHT and strength > 0.0 and pins.size() >= 2:
+		edges = preload("scissors_terrain_edges.gd").new()
+		edges.setup(ed.map, ed.map.terrain_defs, boundary == Boundary.CATEGORY, strength)
 	for i in pins.size()-(0 if closed else 1):
 		var a := Vector2(pins[i])+Vector2(0.5,0.5)
 		var b := Vector2(pins[(i+1)%pins.size()])+Vector2(0.5,0.5)
-		contour.append(a)
 		var dims := Vector2i(ed.map.width,ed.map.height)
 		var cut := _clip_segment(a,b,Vector2(dims))
+		if edges != null and cut.x <= cut.y:
+			var entry := a.lerp(b, cut.x)
+			var exit_point := a.lerp(b, cut.y)
+			if cut.x > 0:
+				contour.append(a)
+				contour.append(entry)
+			contour.append_array(edges.segment(entry, exit_point))
+			if cut.y < 1:
+				contour.append(exit_point)
+				contour.append(b)
+			continue
+		contour.append(a)
+		if boundary != Boundary.HEIGHT:
+			contour.append(b)
+			continue
 		if cut.x <= cut.y:
 			var entry := a.lerp(b,cut.x)
 			var exit_point := a.lerp(b,cut.y)
