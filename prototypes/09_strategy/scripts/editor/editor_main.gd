@@ -744,7 +744,7 @@ func _bind_layer_panel() -> void:
 		_height_ui.layer_panel.bind_stack()
 
 # 地形と表示だけを構築し、台本・履歴は呼び出し元が管理する。
-func _load_map(m: Dictionary, keep_mask := false) -> void:
+func _load_map(m: Dictionary, keep_mask := false, expanding_footprint := false) -> void:
 	_finish_map_input()
 	revision += 1
 	_hover = Vector2i(-1,-1)
@@ -755,9 +755,12 @@ func _load_map(m: Dictionary, keep_mask := false) -> void:
 	if map != null or large:
 		var grid: bool = view.show_grid
 		var zones: bool = view.show_zones
-		remove_child(view)
-		view.queue_free()
+		var previous_view = view
+		remove_child(previous_view)
 		view = preload("large_terrain_view.gd").new() if large else BattleView.new()
+		if expanding_footprint and not large:
+			view.inherit_batch_assets(previous_view)
+		previous_view.queue_free()
 		view.show_grid = grid
 		view.show_zones = zones
 		add_child(view)
@@ -776,7 +779,14 @@ func _load_map(m: Dictionary, keep_mask := false) -> void:
 		mask = PackedByteArray()
 		mask.resize(map.width * map.height)
 	sim = BattleSim.new()
-	sim.setup(map, {"squads": []}, data["units"], data["rules"], 1, [])
+	# 足場の拡張では部隊を配置しない。体力を持つ建物は従来通り部隊として描く。
+	if expanding_footprint and not map.objects.any(func(ob): return ob["def"].has("hp")):
+		sim.map = map
+		map.moves = BattleSim.EffectData.move_types({})
+		sim.rules = data["rules"]
+		sim.native = ClassDB.instantiate("BattleNative")
+	else:
+		sim.setup(map, {"squads": []}, data["units"], data["rules"], 1, [])
 	var maxh := 0
 	for v in map.heights:
 		maxh = maxi(maxh, v)
@@ -801,15 +811,16 @@ func reload_tileset() -> void:
 
 
 # 地図全体の交換を一回で元に戻せるようにする。
-func replace_map(d: Dictionary, record := true) -> void:
+func replace_map(d: Dictionary, record := true, previous: Dictionary = {}, keep_footprint := false) -> void:
 	# 交換前の地図で描いた断面を、その地図の履歴として先に確定する。
 	_section.finish_drag()
 	if record:
-		_push_record({"layers_before":layer_stack.export_layers() if layer_stack.layers.size() > 1 else {}, "snapshot_before": map.to_dict().duplicate(true), "snapshot_after": d.duplicate(true),
+		_push_record({"layers_before":layer_stack.export_layers() if layer_stack.layers.size() > 1 else {}, "snapshot_before": map.to_dict().duplicate(true) if previous.is_empty() else previous.duplicate(true), "snapshot_after": d.duplicate(true),
 			"selection_before": selection_mask.copy(), "rect_before": selection_tool().rect}, "地図の入れ替え")
-	_load_map(d)
+	_load_map(d, false, keep_footprint)
 	layer_stack.reset(self)
-	_select_tool(tool_i)
+	if not keep_footprint:
+		_select_tool(tool_i)
 	dirty = true
 	_update_title()
 

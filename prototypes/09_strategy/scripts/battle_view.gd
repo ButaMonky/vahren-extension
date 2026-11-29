@@ -360,11 +360,58 @@ func _make_depth(R: int) -> void:
 # 1) 絵を全部1枚のアトラスに詰める（兵種×陣営のチップ・足元の影・飾り・オブジェクト）
 # 2) C++ の SpriteBatcher に「どの絵がアトラスのどこか」と、動かない物（飾り・オブジェクト）の位置を教える
 # 3) MultiMesh を2つ作る（絵の四角用・体力バー用）
+# エディターで外周だけを広げた直後は、登録済みの絵とその番号を引き継げる。
+var _inherited_types: Variant = null
+
+func inherit_batch_assets(previous) -> void:
+	if previous.batcher == null or previous._atlas == null: return
+	batcher = previous.batcher
+	_inherited_types = previous.sim.type_ids
+	_atlas = previous._atlas
+	_deco_slot = previous._deco_slot
+	_obj_slot = previous._obj_slot
+	_kind_of = previous._kind_of
+	_obj_foot = previous._obj_foot
+	_obj_img = previous._obj_img
+
 func _build_batch() -> void:
-	batcher = ClassDB.instantiate("SpriteBatcher")
+	var reuse: bool = _inherited_types != null and (sim.types.is_empty() or _inherited_types == sim.type_ids) and batch_has_all_objects()
+	_inherited_types = null
+	if not reuse:
+		batcher = ClassDB.instantiate("SpriteBatcher")
 	batcher.set_battle(sim.native)
 	batcher.set_projection(off, ts.tile_w / 2.0, ts.tile_h / 2.0, float(step), renderer.DEPTH_BIAS)
 	batcher.set_ground(sim.map.width, sim.map.height, ground_corners(Rect2i(0, 0, sim.map.width, sim.map.height)))
+	if not reuse:
+		_build_atlas()
+	_add_statics()
+	# MultiMesh（絵の四角）
+	_sprite_mm = _make_multimesh(0)
+	if _sprites != null and is_instance_valid(_sprites):
+		_sprites.multimesh = _sprite_mm
+		_sprites.texture = _atlas
+		_bar_mm.instance_count = 0
+		return
+	var smi := MultiMeshInstance2D.new()
+	_sprites = smi
+	smi.multimesh = _sprite_mm
+	smi.texture = _atlas
+	var smat := ShaderMaterial.new()
+	smat.shader = SpriteBatch
+	smat.set_shader_parameter("depth_tex", depth_tex)
+	smat.set_shader_parameter("ghost0", TEAM_COLORS[0].lightened(0.5))
+	smat.set_shader_parameter("ghost1", TEAM_COLORS[1].lightened(0.5))
+	smi.material = smat
+	add_child(smi)
+	# MultiMesh（体力バー）：絵なしで、四角の色をそのまま塗る
+	_bar_mm = _make_multimesh(0)
+	var bmi := MultiMeshInstance2D.new()
+	bmi.multimesh = _bar_mm
+	bmi.z_index = 3
+	add_child(bmi)
+
+
+func _build_atlas() -> void:
 	# 詰める絵の一覧：[画像, 足元の点]
 	var images: Array = []
 	var unit_slot := PackedInt32Array()          # 兵種 × 2 + 陣営 → images の番号
@@ -445,31 +492,6 @@ func _build_batch() -> void:
 		uk.append(kind_of[slot] if slot >= 0 else -1)
 	batcher.set_unit_kinds(uk)
 	batcher.set_shadow_kind(kind_of[shadow_slot])
-	_add_statics()
-	# MultiMesh（絵の四角）
-	_sprite_mm = _make_multimesh(0)
-	if _sprites != null and is_instance_valid(_sprites):
-		_sprites.multimesh = _sprite_mm
-		_sprites.texture = _atlas
-		_bar_mm.instance_count = 0
-		return
-	var smi := MultiMeshInstance2D.new()
-	_sprites = smi
-	smi.multimesh = _sprite_mm
-	smi.texture = _atlas
-	var smat := ShaderMaterial.new()
-	smat.shader = SpriteBatch
-	smat.set_shader_parameter("depth_tex", depth_tex)
-	smat.set_shader_parameter("ghost0", TEAM_COLORS[0].lightened(0.5))
-	smat.set_shader_parameter("ghost1", TEAM_COLORS[1].lightened(0.5))
-	smi.material = smat
-	add_child(smi)
-	# MultiMesh（体力バー）：絵なしで、四角の色をそのまま塗る
-	_bar_mm = _make_multimesh(0)
-	var bmi := MultiMeshInstance2D.new()
-	bmi.multimesh = _bar_mm
-	bmi.z_index = 3
-	add_child(bmi)
 
 
 # 動かない物（飾り・オブジェクト）を SpriteBatcher に登録する。地形が変わったら全部入れ直す
