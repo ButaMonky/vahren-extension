@@ -62,6 +62,11 @@ func setup(map, tiles) -> void:
 			_corner.append(q)
 
 
+# 素材と地形定義を保った外周拡張では、絵の組み合わせを使い続ける。
+func use_grown_map(map) -> void:
+	_map = map
+
+
 # 資料にないIDは従来の素材への割り当てを使う。
 func _definition(id: String) -> Dictionary:
 	if not _definitions.has(id):

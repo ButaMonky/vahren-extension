@@ -71,14 +71,52 @@ func _number(cell: Vector2i) -> int:
 # 画像の番号を地図一枚分用意する。単色の地図なら地形境界の探索を省く。
 func _build() -> void:
 	var size := Vector2i(source.width,source.height)
-	_block = maxi(32,nearest_po2(ceili(float(maxi(size.x,size.y))/8.0)))
-	_cols = ceili(float(size.x)/_block)
-	for i in _cols * ceili(float(size.y)/_block):
-		_indices.append(Image.create_empty(_block,_block,false,Image.FORMAT_RF))
+	_allocate_indices(size)
 	_index_tex = Texture2DArray.new()
 	_index_tex.create_from_images(_indices)
 	if not source.cover.is_empty() or source.terrain.count(source.terrain[0]) != source.terrain.size():
 		refresh(Rect2i(Vector2i.ZERO,size))
+
+
+# 寸法に合わせて、素材番号を入れる分割画像を用意する。
+func _allocate_indices(size: Vector2i) -> void:
+	_indices.clear()
+	_block = maxi(32,nearest_po2(ceili(float(maxi(size.x,size.y))/8.0)))
+	_cols = ceili(float(size.x)/_block)
+	for i in _cols * ceili(float(size.y)/_block):
+		_indices.append(Image.create_empty(_block,_block,false,Image.FORMAT_RF))
+
+
+# 旧地面の境目を画像のまま移し、足場の変化したマスとその隣だけを調べる。
+func grow(map, tiles, shift: Vector2i, marks: Dictionary) -> void:
+	if _indices.is_empty() or _tiles != tiles or _defs != map.terrain_defs or (map.has_tile_variants and shift != Vector2i.ZERO):
+		setup(map,tiles)
+		return
+	var prior: Image
+	if _count > 0:
+		prior = Image.create_empty(source.width,source.height,false,Image.FORMAT_RF)
+		for i in _indices.size():
+			var dest := Vector2i(i%_cols,i/_cols)*_block
+			prior.blit_rect(_indices[i],Rect2i(Vector2i.ZERO,_indices[i].get_size()),dest)
+	source = map
+	_defs = map.terrain_defs
+	sampler.use_grown_map(map)
+	_allocate_indices(Vector2i(map.width,map.height))
+	if prior != null:
+		for i in _indices.size():
+			var origin := Vector2i(i%_cols,i/_cols)*_block
+			_indices[i].blit_rect(prior,Rect2i(Vector2i.ZERO,prior.get_size()),shift-origin)
+	_index_tex = Texture2DArray.new()
+	_index_tex.create_from_images(_indices)
+	var changed: Array[Vector2i] = []
+	var rect := Rect2i()
+	for cell: Vector2i in marks:
+		var moved := cell+shift
+		if not map.in_bounds(moved): continue
+		changed.append(moved)
+		var pixel := Rect2i(moved,Vector2i.ONE)
+		rect = rect.merge(pixel) if rect.has_area() else pixel
+	refresh_cells(changed,rect)
 
 
 # 絵が同じマスと、転送済みの分割画像は二度更新しない。

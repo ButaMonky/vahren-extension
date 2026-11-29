@@ -46,8 +46,11 @@ func _build(ed, shift := Vector2i.ZERO, added: Dictionary = {}, fill_height := -
 	var old_height := height_image
 	source = ed.map
 	art = preload("surface_art.gd").new()
-	blends = preload("blend_surface.gd").new()
-	blends.setup(source, ed.tileset)
+	if added.is_empty():
+		blends = preload("blend_surface.gd").new()
+		blends.setup(source,ed.tileset)
+	else:
+		blends.grow(source,ed.tileset,shift,added)
 	art.setup(source, ed.tileset, blends.sampler)
 	_top_image = null
 	_top_texture = null

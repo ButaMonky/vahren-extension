@@ -254,20 +254,29 @@ class EditorMinimap extends Minimap:
 		_scale=MAX_W/pixels.x
 		var reduced:=Vector2i(int(MAX_W),ceili(pixels.y*_scale))
 		_img=Image.create_empty(reduced.x,reduced.y,false,Image.FORMAT_RGBA8)
-		_maxh=1
-		for h in m.heights:_maxh=maxi(_maxh,h)
-		var palette:Dictionary={}
-		for id in terrain_defs:palette[id]=Color(String(terrain_defs[id].get("color","#808080")))
+		var width: int = m.width
+		var height: int = m.height
+		var heights: PackedInt32Array = m.heights
+		var terrain: Array[String] = m.terrain
+		var blocked: PackedByteArray = m.blocked
+		_maxh = 1
+		for h in heights: _maxh = maxi(_maxh,h)
+		var palette: Dictionary = {}
+		for id in terrain_defs: palette[id] = Color(String(terrain_defs[id].get("color","#808080")))
+		# 同じ画面列の座標を使い回し、各画素で地図の辞書を引き直す処理を省く。
+		var differences := PackedFloat64Array()
+		for x in reduced.x: differences.append(((x+.5)/_scale-_origin.x)/2.0)
 		for y in reduced.y:
+			var sum_y := (y+.5)/_scale
 			for x in reduced.x:
-				var diff:=((x+.5)/_scale-_origin.x)/2.0
-				var sum:float=(y+.5)/_scale
-				var c:=Vector2i(floori((sum+diff)*.5),floori((sum-diff)*.5))
-				if m.in_bounds(c):
-					var i:int=m.idx(c)
-					var col:Color=palette.get(m.terrain[i],Color.GRAY)
-					col=col.lightened(.35*clampf(float(m.heights[i])/_maxh,0,1))
-					_img.set_pixel(x,y,col.darkened(.45) if m.blocked[i] else col)
+				var diff := differences[x]
+				var column := floori((sum_y+diff)*.5)
+				var row := floori((sum_y-diff)*.5)
+				if column<0 or column>=width or row<0 or row>=height: continue
+				var i := row*width+column
+				var col: Color = palette.get(terrain[i],Color.GRAY)
+				col = col.lightened(.35*clampf(float(heights[i])/_maxh,0,1))
+				_img.set_pixel(x,y,col.darkened(.45) if blocked[i] else col)
 		_img.resize(pixels.x,pixels.y,Image.INTERPOLATE_NEAREST)
 		_tex=ImageTexture.create_from_image(_img)
 		custom_minimum_size=Vector2(pixels)*_scale+Vector2.ONE*PAD*2
@@ -920,14 +929,14 @@ func refresh_world_terrains() -> void:
 
 
 # 地図全体の交換を一回で元に戻せるようにする。
-func replace_map(d: Dictionary, record := true, previous: Dictionary = {}, keep_footprint := false) -> void:
+func replace_map(d: Dictionary, record := true, previous: Dictionary = {}, keep_footprint := false, keep_layers := false) -> void:
 	# 交換前の地図で描いた断面を、その地図の履歴として先に確定する。
 	_section.finish_drag()
 	if record:
 		_push_record({"layers_before":layer_stack.export_layers() if layer_stack.layers.size() > 1 else {}, "snapshot_before": map.to_dict().duplicate(true) if previous.is_empty() else previous.duplicate(true), "snapshot_after": d.duplicate(true),
 			"selection_before": selection_mask.copy(), "rect_before": selection_tool().rect}, "地図の入れ替え")
 	_load_map(d, false, keep_footprint)
-	layer_stack.reset(self)
+	if not keep_layers: layer_stack.reset(self)
 	if not keep_footprint:
 		_select_tool(tool_i)
 	dirty = true
