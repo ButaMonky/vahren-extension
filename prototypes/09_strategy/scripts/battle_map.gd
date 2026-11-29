@@ -36,6 +36,7 @@ var terrain_overrides := {}           # この地図だけの地形の上書き�
 var base_terrain_defs := {}          # マップを切り替える前の素材本来の性質
 var common_terrain_defs := {}        # 別世界への地図切り替えではこちらから解決し直す
 var terrain_library_root := preload("library.gd").ROOT
+var terrain_aliases := {}            # 開いた世界で過去に変更した地形IDと現在のID
 var terrain_defs := {}               # 地形IDごとの定義（terrains.json）
 var object_defs := {}                # オブジェクトIDごとの定義（素材ライブラリの library.json）
 var rules := {}
@@ -58,22 +59,33 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 		push_error("新しすぎる地図ファイルです（version %d）" % int(m["version"]))
 	name = String(m.get("name", ""))
 	world = String(m.get("world", ""))
-	base_terrain_defs=preload("terrain_world.gd").resolve(common_terrain_defs,world,terrain_library_root)
+	base_terrain_defs=preload("terrain_world.gd").resolve(common_terrain_defs,world,terrain_library_root,terrain_aliases)
 	weather = String(m.get("weather", ""))
 	bgm = String(m.get("bgm", ""))
 	gimmick_scripts = m.gimmick_scripts.duplicate(true) if m.get("gimmick_scripts") is Dictionary else {}
 	terrain_overrides = m.terrain_overrides.duplicate(true) if m.get("terrain_overrides") is Dictionary else {}
+	for old in terrain_aliases:
+		for path in gimmick_scripts:
+			if gimmick_scripts[path] is Dictionary:
+				gimmick_scripts[path]=preload("terrain_script_refs.gd").rewrite_script(gimmick_scripts[path],old,terrain_aliases[old]).data
+		if terrain_overrides.has(old):
+			var current: String = terrain_aliases[old]
+			if not terrain_overrides.has(current): terrain_overrides[current]=terrain_overrides[old]
+			terrain_overrides.erase(old)
 	if m.get("terrain_scripts") is Dictionary:   # 古い小さな言語は上書きに直す
 		var old := EffectData.overrides_from_scripts(m["terrain_scripts"])
 		for id in old:
-			if not terrain_overrides.has(id):
-				terrain_overrides[id] = old[id]
+			var current: String = terrain_aliases.get(id,id)
+			if not terrain_overrides.has(current): terrain_overrides[current] = old[id]
 	refresh_terrain_overrides()
 	width = int(m["size"][0])
 	height = int(m["size"][1])
 	var n := width * height
 	cover = Surface.decode(m.get("cover", []), n)
 	side = Surface.decode(m.get("side", []), n)
+	if not terrain_aliases.is_empty():
+		for values in [cover,side]:
+			for i in values: values[i]=terrain_aliases.get(values[i],values[i])
 	for i in cover.keys():
 		if not terrain_defs.get(cover[i], {}).get("can_cover", false): cover.erase(i)
 	for i in side.keys():
@@ -86,6 +98,8 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 	if working is EditorGrid:
 		# 履歴の配列は不変。編集中の地図だけが書き換えられるようにする。
 		terrain = working.terrain.duplicate()
+		if not terrain_aliases.is_empty():
+			for i in terrain.size(): terrain[i]=terrain_aliases.get(terrain[i],terrain[i])
 		heights = working.heights.duplicate()
 		edge = working.edge.duplicate()
 		void_cells = working.holes.duplicate()
@@ -95,6 +109,9 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 		heights.resize(n)
 		edge.resize(n)
 		var palette: Dictionary = m["terrain_palette"]
+		if not terrain_aliases.is_empty():
+			palette=palette.duplicate()
+			for symbol in palette: palette[symbol]=terrain_aliases.get(palette[symbol],palette[symbol])
 		var t_rows: Array = m["terrain"]
 		var h_rows: Array = m["height"]
 		var e_rows: Array = m.get("edge", [])

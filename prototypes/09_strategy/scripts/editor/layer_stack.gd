@@ -256,7 +256,11 @@ func import_layers(ed,data: Dictionary) -> bool:
 		row.offset = Vector2i(int(raw.offset[0]),int(raw.offset[1]))
 		var n: int = row.size.x * row.size.y
 		if row.size.x<1 or row.size.y<1 or row.size.x>4096 or row.size.y>4096:return false
-		for key in Surfaces.KEYS: row[key] = SurfaceFile.decode(raw.get(key,[]),n)
+		var aliases: Dictionary = ed.map.terrain_aliases
+		for key in Surfaces.KEYS:
+			row[key] = SurfaceFile.decode(raw.get(key,[]),n)
+			if not aliases.is_empty():
+				for i in row[key]: row[key][i]=aliases.get(row[key][i],row[key][i])
 		var uniform:bool=raw.terrain is Dictionary and raw.terrain.get("fill") is String
 		if not uniform and (not raw.terrain is Array or raw.terrain.size()!=n):return false
 		if decoded.is_empty() and (row.size != Vector2i(ed.map.width,ed.map.height) or row.offset != Vector2i.ZERO): return false
@@ -271,8 +275,13 @@ func import_layers(ed,data: Dictionary) -> bool:
 			if row[key].size()!=n: return false
 		if row.heights.size() != n or row.influence.size() != (0 if decoded.is_empty() else n): return false
 		var ids: Array[String] = []
-		if uniform:ids.resize(n);ids.fill(raw.terrain["fill"])
-		else:ids.assign(raw.terrain)
+		if uniform:
+			ids.resize(n)
+			ids.fill(aliases.get(raw.terrain["fill"],raw.terrain["fill"]))
+		else:
+			ids.assign(raw.terrain)
+			if not aliases.is_empty():
+				for i in ids.size(): ids[i]=aliases.get(ids[i],ids[i])
 		row.terrain = ids
 		row.has_terrain = raw.terrain["fill"]!="" if uniform else ids.count("")<n
 		if version == 1 and row.has_terrain and not decoded.is_empty():

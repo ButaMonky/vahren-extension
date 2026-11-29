@@ -45,7 +45,9 @@ func set_setting(key: String, value) -> String:
 				return "素材ライブラリに「%s」という世界はありません" % v
 			var available:=preload("../terrain_world.gd").resolve(editor.common_terrain_defs,v,editor.terrain_library_root)
 			for id in editor.map.terrain:
-				if not available.has(id):return "この地図で使っている地形「%s」が選んだ世界にありません"%id
+				if not available.has(id):
+					var title: String = editor.map.terrain_defs.get(id, {}).get("name", id)
+					return "この地図で使っている地形「%s」が選んだ世界にありません" % title
 		"weather":
 			if v != "" and not weathers().has(v):
 				return "「%s」という天気はありません" % v

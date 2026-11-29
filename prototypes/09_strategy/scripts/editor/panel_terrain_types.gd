@@ -12,7 +12,7 @@ const SAVE_PATH := "res://data/terrains.json"
 const ID_RULE := "^[a-z][a-z0-9_]*$"
 
 var mode := MODE_ALL
-var selected := ""                  # 選んでいる地形の名前
+var selected := ""                  # 選んでいる地形ID
 var unsaved := false                # data/terrains.json に保存していない変更があるか
 var _box: VBoxContainer
 var _list: ItemList
@@ -106,12 +106,12 @@ func clear_override() -> String:
 	return ""
 
 
-# 新しい地形を足す（草地の写しから始める）。名前は小文字の英字で始まり、英数字と _ だけ
+# 新しい地形を足す（草地の写しから始める）。IDは小文字の英字で始まり、英数字と _ だけ
 func add_terrain(id: String) -> String:
 	if not RegEx.create_from_string(ID_RULE).search(id):
-		return "名前は小文字の英字で始め、英数字と _ だけにしてください"
+		return "地形IDは小文字の英字で始め、英数字と _ だけにしてください"
 	if editor.data["terrains"].has(id):
-		return "「%s」はもうあります" % id
+		return "地形ID「%s」は既に使われています" % id
 	var d: Dictionary = {"name": id, "color": "#808080", "cost": 10, "tags": [], "effects": []}
 	EffectData.finish_terrain(d)
 	_set_terrain(id, d)
@@ -209,7 +209,7 @@ func build(box: VBoxContainer) -> void:
 	modes.item_selected.connect(func(i: int) -> void: set_mode(i))
 	top.add_child(modes)
 	var new_id := LineEdit.new()
-	new_id.placeholder_text = "新しい地形の名前（英字）"
+	new_id.placeholder_text = "新しい地形ID（英数字）"
 	new_id.custom_minimum_size = Vector2(200, 0)
 	top.add_child(new_id)
 	top.add_child(editor._button("地形を足す", func() -> void: _show(add_terrain(new_id.text))))
@@ -241,7 +241,7 @@ func _refresh() -> void:
 	_list.clear()
 	for id in (editor.common_terrain_defs.keys() if mode==MODE_ALL else editor.terrain_ids()):
 		var mark := "　＊" if editor.map.terrain_overrides.has(id) else ""
-		var i := _list.add_item("%s（%s）%s" % [editor.data["terrains"][id].get("name", id), id, mark])
+		var i := _list.add_item("%s%s" % [editor.data["terrains"][id].get("name", id), mark])
 		_list.set_item_metadata(i, id)
 		if id == selected:
 			_list.select(i)
@@ -255,7 +255,7 @@ func _refresh() -> void:
 		var name_edit := LineEdit.new()
 		name_edit.text = String(d.get("name", ""))
 		name_edit.text_submitted.connect(func(s: String) -> void: _show(set_name(s)))
-		_row("名前", name_edit)
+		_row("表示名", name_edit)
 		var color := ColorPickerButton.new()
 		color.color = Color(String(d.get("color", "#808080")))
 		color.custom_minimum_size = Vector2(80, 30)
