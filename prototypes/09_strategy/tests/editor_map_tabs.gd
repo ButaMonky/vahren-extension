@@ -129,12 +129,17 @@ func test_open() -> void:
 	check("最初のタブは谷の地図名", tabs.get_tab_title(0), A_NAME)
 	check("起動時のパスと寸法", [ed.current_path, ed.map.width, ed.map.height], [VALLEY, 96, 64])
 	var modes: TabBar = ed.find_child("ModeTabs", true, false)
-	var open_button: Button
-	for item: Button in ed.find_children("*", "Button", true, false):
-		if item.text == "開く" and item.is_visible_in_tree():
-			open_button = item
+	var file_menu: MenuButton
+	for item: MenuButton in ed.find_children("*", "MenuButton", true, false):
+		if item.text == "ファイル" and item.is_visible_in_tree():
+			file_menu = item
 			break
-	check("地図のタブは上の帯とモードの間に表示", open_button != null and modes != null and open_button.get_global_rect().end.y <= tabs.get_global_rect().position.y and tabs.get_global_rect().end.y <= modes.get_global_rect().position.y, true)
+	var can_open := false
+	if file_menu:
+		var popup := file_menu.get_popup()
+		for i in popup.item_count:
+			if popup.get_item_text(i) == "開く": can_open = not popup.is_item_disabled(i)
+	check("地図を開けるメニュー帯とモードの間に地図タブを表示", can_open and modes != null and file_menu.get_global_rect().end.y <= tabs.get_global_rect().position.y and tabs.get_global_rect().end.y <= modes.get_global_rect().position.y, true)
 	var b: int = ed.open_tab(CASTLE)
 	await settle()
 	check("城を開くと二番目を選ぶ", [b, ed.doc_i, tabs.current_tab, tabs.tab_count, ed.docs.size()], [1, 1, 1, 2, 2])
