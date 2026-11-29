@@ -51,7 +51,8 @@ func _initialize() -> void:
 	source_tab = ed.new_tab(32, 24)
 	ed.set_view_mode("top")
 	selection = tool("tool_select")
-	ed.set_mode("terrain")
+	# 高さと地形を一緒に写す従来のショートカットを検査する。
+	ed.set_mode("height")
 	await settle()
 	check("範囲選択以外の道具で開始", ed.tools[ed.tool_i] == selection, false)
 	if "clipboard" in ed and ed.has_method("paste_at"):
@@ -301,6 +302,7 @@ func test_preview_input() -> void:
 	# 関数試験に失敗しても、画面操作の試験は独立した貼り先から始める。
 	other_tab = ed.new_tab(32, 24)
 	prepare_destination()
+	ed.set_mode("height")
 	ed.set_view_mode("top")
 	ed.look_at_cell(Vector2(DST) + Vector2(0.5, 0.5))
 	ed.camera.force_update_scroll()
