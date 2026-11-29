@@ -36,6 +36,7 @@ func setup(editor,tabs) -> void:
 	panel.visibility_changed.connect(refresh)
 	quick_button=CheckButton.new()
 	quick_button.text="クイックマスク"
+	quick_button.tooltip_text = ed._height_ui.Catalog.hint(quick_button.text, ed._height_ui.Catalog.menu_key(quick_button.text, ed.mode))
 	ed._height_ui._left.add_child(quick_button)
 	quick_button.pressed.connect(toggle)
 	refresh()

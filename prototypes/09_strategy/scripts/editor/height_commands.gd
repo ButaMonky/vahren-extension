@@ -127,7 +127,7 @@ static func wheel(ed, event: InputEventMouseButton) -> bool:
 
 
 # 4方向のキー番号から、画面の向きを得る。
-static func _direction(key: Key) -> Vector2:
+static func direction_for_key(key: Key) -> Vector2:
 	match key:
 		KEY_LEFT: return Vector2.LEFT
 		KEY_RIGHT: return Vector2.RIGHT
@@ -192,63 +192,14 @@ static func shortcut(ed, event: InputEventKey) -> bool:
 			if id == "eraser" and ed._height_ui.selected_id == "eraser": id = "brush"
 		ed._height_ui.select_tool(id)
 		return true
-	if not event.ctrl_pressed and _direction(key) != Vector2.ZERO:
-		pan(ed, _direction(key), event.shift_pressed)
+	if not event.ctrl_pressed and direction_for_key(key) != Vector2.ZERO:
+		pan(ed, direction_for_key(key), event.shift_pressed)
 		return true
-	if key==KEY_V and event.shift_pressed and not event.ctrl_pressed and not event.alt_pressed:
-		run(ed,"path_selection")
+	if event.ctrl_pressed and not event.shift_pressed and key >= KEY_1 and key <= KEY_9:
+		run(ed, "recent", key - KEY_1)
 		return true
-	var action := ""
-	if event.ctrl_pressed:
-		if not event.shift_pressed and key >= KEY_1 and key <= KEY_9:
-			run(ed, "recent", key - KEY_1)
-			return true
-		if event.shift_pressed:
-			match key:
-				KEY_A: action = "select_none"
-				KEY_E: action = "export_as"
-				KEY_J: action = "fit"
-				KEY_L: action = "float_selection"
-				KEY_R: action = "rulers"
-				KEY_T: action = "show_guides"
-				KEY_S: action = "save_as"
-				KEY_W: action = "close_all"
-				KEY_Z: action = "redo"
-		else:
-			match key:
-				KEY_A: action = "select_all"
-				KEY_I: action = "invert"
-				KEY_T: action = "selection_visible"
-				KEY_COMMA: action = "fill_fg"
-				KEY_PERIOD:
-					if ed.mode=="terrain":return false
-					action = "fill_bg"
-				KEY_N: action = "new"
-				KEY_O: action = "open"
-				KEY_S: action = "save"
-				KEY_W: action = "close"
-				KEY_Z: action = "undo"
-				KEY_Y: action = "redo"
-				KEY_E: action = "export"
-	elif key == KEY_PLUS or key == KEY_KP_ADD or (key == KEY_EQUAL and event.shift_pressed):
-		action = "zoom_in"
-	elif event.shift_pressed:
-		match key:
-			KEY_Q: action = "quick_mask"
-			KEY_J: action = "center"
-	else:
-		match key:
-			KEY_X: action = "swap_values"
-			KEY_D: action = "reset_values"
-			KEY_DELETE: action = "erase_height"
-			KEY_QUOTELEFT: action = "previous_zoom"
-			KEY_F11: action = "fullscreen"
-			KEY_SLASH: action = "search"
-			KEY_MINUS, KEY_KP_SUBTRACT: action = "zoom_out"
-			KEY_1: action = "zoom_one"
-			KEY_F1: action = "help"
-			KEY_F2: action = "view"
-			KEY_TAB: action = "panels"
+	if ed.mode == "terrain" and chord == (KEY_MASK_CTRL | KEY_PERIOD): return false
+	var action: String = Catalog.ACTION_KEYS.get(chord, "")
 	if action.is_empty(): return false
 	run(ed, action)
 	return true
