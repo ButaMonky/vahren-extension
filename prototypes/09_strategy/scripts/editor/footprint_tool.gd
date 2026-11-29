@@ -7,6 +7,8 @@ var pending: Dictionary = {}
 var painting := false
 var erase := false
 var erase_selected := false
+var new_terrain := "grass"
+var new_height := -1  # 選ぶまでは開いている地図の海面を使う。
 var sampler := preload("cell_brush_stroke.gd").new()
 var outline: Dictionary = {}
 var preview_bounds := Rect2i()
@@ -84,15 +86,17 @@ func apply(ed) -> void:
 	var delta := -bounds.position
 	var old_map = ed.map
 	var previous: Dictionary = old_map.editor_snapshot()
-	var d: Dictionary = preload("resize_map.gd").grow_footprint(ed.map, previous, bounds.size, delta, pending)
+	var terrain_id := growth_terrain(ed)
+	var level := growth_height(ed)
+	var d: Dictionary = preload("resize_map.gd").grow_footprint(ed.map, previous, bounds.size, delta, pending, terrain_id, level)
 	var marks := pending
 	pending = {}
 	var single_layer: bool = ed.layer_stack.layers.size() == 1
 	if single_layer: ed.minimap.prepare_growth(ed, delta)
 	var selected := String(ed._height_ui.selected_id)
-	preload("resize_map.gd").apply(ed,d,delta,previous,selected == "footprint")
+	preload("resize_map.gd").apply(ed,d,delta,previous,selected == "footprint",terrain_id,level)
 	if single_layer and ed.split_view.enabled and ed.overview.source == old_map:
-		ed.overview._build(ed, delta, marks)
+		ed.overview._build(ed, delta, marks, level)
 
 # 変更のあるマスだけを履歴に保存する。各マスは必ず反対の値に戻せる。
 func apply_inside(ed, bounds: Rect2i) -> void:
@@ -168,7 +172,18 @@ func draw_fill(ed,node: Node2D) -> void:
 		var tint := Color.SALMON if erase else Color.SKY_BLUE
 		node.draw_multiline(lines,Color(tint,0.8),2.0/ed.camera.zoom.x)
 
+func growth_height(ed) -> int:
+	return ed.map.sea if new_height < 0 else new_height
+
+
+func growth_terrain(ed) -> String:
+	if ed.map.terrain_defs.has(new_terrain): return new_terrain
+	if ed.map.terrain_defs.has("grass"): return "grass"
+	return ed.map.terrain_defs.keys().front()
+
+
 func controls(ed,box: Container) -> void:
+	if ed.map == null: return
 	var modes := HBoxContainer.new()
 	box.add_child(modes)
 	var group := ButtonGroup.new()
@@ -192,4 +207,26 @@ func controls(ed,box: Container) -> void:
 			ed.top_view.queue_redraw()
 			ed._overlay.queue_redraw()
 			ed.overview.material.set_shader_parameter("show_void",ed.show_void))
+	var settings := GridContainer.new()
+	settings.columns = 2
+	box.add_child(settings)
+	settings.add_child(ed.make_label("外周に足す地形"))
+	var terrain := OptionButton.new()
+	terrain.name = "NewGroundTerrain"
+	terrain.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var selected := growth_terrain(ed)
+	for id: String in ed.map.terrain_defs:
+		terrain.add_item(ed.map.terrain_defs[id].get("name", id))
+		terrain.set_item_metadata(terrain.item_count - 1, id)
+		if id == selected: terrain.select(terrain.item_count - 1)
+	terrain.item_selected.connect(func(i: int): new_terrain = terrain.get_item_metadata(i))
+	settings.add_child(terrain)
+	settings.add_child(ed.make_label("外周に足す高さ"))
+	var height: SpinBox = ed._spin(0, 255, growth_height(ed))
+	height.name = "NewGroundHeight"
+	height.tooltip_text = "絶対高度 0〜255（この地図の海面は %d）" % ed.map.sea
+	height.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	height.value_changed.connect(func(v: float): new_height = int(v))
+	settings.add_child(height)
+	box.add_child(ed.make_note("高さは絶対高度です。消した足場は元の地形・高さに戻ります。"))
 	box.add_child(ed.make_note("「足場を消す」でなぞると穴になります。「足場を戻す」でも Ctrl を押している間は消せます。"))

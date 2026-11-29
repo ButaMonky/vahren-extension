@@ -8,13 +8,25 @@ func _initialize() -> void:
 	await fresh_map()
 	ed._height_ui.select_tool("footprint")
 	await settle()
+	var terrain := panel_control("NewGroundTerrain") as OptionButton
+	var height := panel_control("NewGroundHeight") as SpinBox
+	check("外周の初期値は草地と地図の海面",terrain.get_selected_metadata()=="grass" and height.value==ed.map.sea)
+	for i in terrain.item_count:
+		if terrain.get_item_metadata(i) == "sand":
+			await accessible(terrain)
+			await press_item(terrain.get_popup(), i)
+			break
+	await number("NewGroundHeight",137)
 	var c:=Vector2i(16,12)
+	var original_height: int = ed.map.h_at(c)
+	var original_ground: String = ed.map.terrain[ed.map.idx(c)]
 	for remove:bool in [true,false]:
 		var button:=panel_control("EraseGround" if remove else "RestoreGround") as Button
 		await accessible(button)
 		await tap(button.get_global_rect().get_center())
 		await tap(pos_at(c))
 		check(button.text+" を選んで通常クリック",button.button_pressed and ed.map.is_void(c)==remove)
+	check("消して戻した既存マスは選んだ追加値で塗り替わらない",ed.map.h_at(c)==original_height and ed.map.terrain[ed.map.idx(c)]==original_ground)
 	await tap(pos_at(c),true)
 	check("戻すを選んでいる間もCtrlで消せる",ed.map.is_void(c))
 	ed.undo()
@@ -35,6 +47,7 @@ func _initialize() -> void:
 	ed.footprint.pending[Vector2i(-2,1)]=true
 	ed.footprint.apply(ed)
 	check("外に描いて広がり地点も移る",ed.map.width==7 and ed.map.points["旗"]==Vector2(3,1) and ed.map.is_void(Vector2i(1,1)))
+	check("外周に足した一層の地図は指定した砂と絶対高度137",ed.map.terrain[ed.map.idx(Vector2i(0,1))]=="sand" and ed.map.h_at(Vector2i(0,1))==137)
 	ed.footprint.pending[Vector2i(0,1)]=false
 	ed.footprint.apply(ed)
 	check("保存時の外周だけを切る",ed.map_for_save().size==[5,3] and ed.map_for_save().points["旗"]==[1.0,1.0])
@@ -81,6 +94,7 @@ func check_layered_growth() -> void:
 	var elevation: int = ed.map.h_at(Vector2i(4,5))
 	ed.footprint.pending[Vector2i(-3,-2)] = true
 	ed.footprint.apply(ed)
+	check("複数レイヤーの背景にも追加値を保存",ed.map.terrain[0]=="sand" and ed.map.heights[0]==137 and stack.layers[0].terrain[0]=="sand" and stack.layers[0].heights[0]==137)
 	check("左上への拡張は押したマスだけを足場にする",ed.map.width==21 and ed.map.height==14 and not ed.map.is_void(Vector2i.ZERO) and ed.map.is_void(Vector2i(1,0)))
 	check("拡張の後も足場の道具と選択レイヤーを保つ",ed._height_ui.selected_id=="footprint" and stack.selected==1 and stack.layers.size()==2)
 	check("レイヤーと地点と高さは同じ距離だけ移動",stack.layers[1].offset==Vector2i(6,6) and ed.map.points["旗"]==Vector2(7,7) and ed.map.h_at(Vector2i(7,7))==elevation)
@@ -125,6 +139,8 @@ func check_repeated_growth() -> void:
 		ed.footprint.apply(ed)
 		await settle()
 		states.append(ed.map.to_dict())
+	var last := Vector2i(39,0)
+	check("二画面で連続拡張しても指定した追加値を保持",ed.map.h_at(last)==137 and ed.map.terrain[ed.map.idx(last)]=="sand")
 	var shared = ed.overview
 	var colors: PackedByteArray = shared.terrain_image.get_data()
 	var heights: PackedByteArray = shared.height_image.get_data()

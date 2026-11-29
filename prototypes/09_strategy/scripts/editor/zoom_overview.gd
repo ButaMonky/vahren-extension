@@ -41,7 +41,7 @@ func _init() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
 # 天面と二つの側面をGPUで各マスに繰り返し描く。
-func _build(ed, shift := Vector2i.ZERO, added: Dictionary = {}) -> void:
+func _build(ed, shift := Vector2i.ZERO, added: Dictionary = {}, fill_height := -1) -> void:
 	var old_colors := terrain_image
 	var old_height := height_image
 	source = ed.map
@@ -74,7 +74,7 @@ func _build(ed, shift := Vector2i.ZERO, added: Dictionary = {}) -> void:
 		terrain_image.fill(Color.TRANSPARENT)
 		terrain_image.blit_rect(old_colors, rect, shift)
 		height_image = Image.create_empty(w,h,false,Image.FORMAT_R8)
-		height_image.fill(Color8(source.sea,0,0))
+		height_image.fill(Color8(source.sea if fill_height < 0 else fill_height,0,0))
 		height_image.blit_rect(old_height, rect, shift)
 		var old_ground := Image.create_from_data(rect.size.x,rect.size.y,false,Image.FORMAT_R8,height_bytes)
 		var ground := Image.create_empty(w,h,false,Image.FORMAT_R8)
