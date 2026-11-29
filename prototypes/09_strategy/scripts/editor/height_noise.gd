@@ -39,6 +39,7 @@ var advanced:CheckButton
 
 # 親の表示領域に合わせ、開いた後もウィンドウの大きさを変更できるようにする。
 func setup(editor,kind:String,options:Dictionary,immediate:bool) -> void:
+	defer_histogram=immediate
 	super.setup(editor,kind,options,immediate)
 	if not immediate:
 		unresizable=false
@@ -170,8 +171,6 @@ func refresh() -> void:
 	noise.offset=area.position
 	noise.mode=stack.modes[int(opts.get("blend",3))]
 	noise.opacity=float(opts.get("opacity",100))/100
-	var ink:PackedFloat32Array=noise.influence
-	var h:PackedFloat32Array=noise.heights
 	if not parts.is_empty():
 		noise.noise_recipe=opts.duplicate(true)
 		for key in ["target","creating","rebuild","layer_size"]:noise.noise_recipe.erase(key)
@@ -191,24 +190,8 @@ func refresh() -> void:
 	else:
 		target_index=index
 		result=old.duplicate()
-		var merged:PackedFloat32Array=old.heights.duplicate()
-		var weights:PackedFloat32Array=old.influence.duplicate()
-		var mode:String=noise.mode
-		var opacity:float=noise.opacity
-		for i in h.size():
-			var base:=merged[i]
-			var dst:=h[i]
-			match mode:
-				"lighten": dst=maxf(base,dst)
-				"darken": dst=minf(base,dst)
-				"add": dst=base+dst-sea
-				"subtract": dst=base-dst+sea
-				"multiply": dst=sea+(base-sea)*(1+(dst-sea)/32.0)
-			var alpha: float=ink[i]*opacity
-			merged[i]=clampf(lerpf(base,dst,alpha),0,255)
-			if index>0: weights[i]+=alpha*(1-weights[i])
-		result.heights=merged
-		result.influence=weights
+		var pixels:Dictionary=stack.compositor().blend_noise(old,noise,sea)
+		result.merge(pixels,true)
 		generated[index]=result
 	stack._structure(ed,generated,target_index,area,not new_layer and old.has_terrain,same_slot)
 	# 連続した下見は対象行だけが変わる。ほかのレイヤーの絵はそのまま使う。

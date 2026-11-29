@@ -1,4 +1,4 @@
-# 地図タブ一枚分の編集状態。地図は保存用の辞書で保持し、履歴は同じインスタンスを使い続ける。
+# 地図タブ一枚分の編集状態。地図はメモリー上の写しで保持し、履歴は同じインスタンスを使い続ける。
 # モードや道具・クリップボードなど、複数のタブで使う設定はエディター側に残す。
 extends RefCounted
 
@@ -9,7 +9,7 @@ var autosave_id:=str(ResourceUID.create_id())
 var quick_mask:=false
 var paths: Array=[]
 var guides: Array=[]
-var map_data := {}
+var map_snapshot: RefCounted
 var map_name := ""
 var path := ""
 var work_path := ""
@@ -68,7 +68,7 @@ func sync_title(ed) -> void:
 # このタブを離れる直前に呼ぶ。描画プレビューや編集中の一筆は呼び出し元で閉じておく。
 func capture(ed) -> void:
 	sync_title(ed)
-	map_data = ed.map.to_dict().duplicate(true)
+	map_snapshot = preload("work_archive.gd").map_snapshot(ed.map)
 	layer_stack = ed.layer_stack
 	history = ed.history
 	camera_position = ed.camera.position
@@ -104,7 +104,7 @@ func capture(ed) -> void:
 func restore(ed) -> void:
 	ed.split_view.reset()
 	var grid_visible: bool = ed.view.show_grid
-	ed._load_map(map_data)
+	ed._load_map(map_snapshot.editor_snapshot())
 	ed.layer_stack = layer_stack
 	ed._bind_layer_panel()
 	ed.view.set_grid(grid_visible)

@@ -77,6 +77,26 @@ func cell_props(i: int) -> Array:
 	return [w, int(td["move_cost"]), bits]
 
 
+# 同じ地形の通常マスでは、通行・費用・効果をまとめて再利用する。
+func _fill_cell_properties(walk: PackedByteArray, cost: PackedInt32Array, tfx: PackedInt32Array) -> void:
+	var cells := map.width * map.height
+	walk.resize(cells)
+	cost.resize(cells)
+	tfx.resize(cells)
+	var plain := {}
+	for i in cells:
+		var props: Array
+		if map.blocked[i] or (i < map.obj_walk.size() and map.obj_walk[i]) or (not map.void_cells.is_empty() and map.void_cells[i]):
+			props = cell_props(i)
+		else:
+			var id: String = map.terrain[i]
+			if not plain.has(id): plain[id] = cell_props(i)
+			props = plain[id]
+		walk[i] = props[0]
+		cost[i] = props[1]
+		tfx[i] = props[2]
+
+
 # p_effects：効果の定義（effects.json の中身。v1 でも v2 でもよい）。空なら効果の計算はしない
 # p_move_types：動き方の定義（move_types.json の中身）。空なら歩きと飛行だけ
 func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: Dictionary, p_seed: int, p_gimmicks: Array = [], p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
@@ -88,19 +108,11 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: 
 		push_error("C++ の部品（BattleNative）が読み込めません。bin フォルダの .dll / .so と battle.gdextension を確かめてください")
 		return
 	# 地図：高さ・歩けるか・進む重さ・地形の効果（ビット）
-	var cells := map.width * map.height
 	var walk := PackedByteArray()
 	var cost := PackedInt32Array()
 	var tfx := PackedInt32Array()
-	walk.resize(cells)
-	cost.resize(cells)
-	tfx.resize(cells)
 	effect_names.clear()
-	for i in cells:
-		var pr := cell_props(i)
-		walk[i] = pr[0]
-		cost[i] = pr[1]
-		tfx[i] = pr[2]
+	_fill_cell_properties(walk, cost, tfx)
 	native.set_map(map.width, map.height, map.surface_heights(), walk, cost, tfx)
 	native.set_rules(rules)
 	_setup_rest(stage, unit_defs, p_seed, p_gimmicks, p_effects, p_move_types)
@@ -490,18 +502,10 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
 	nm.moves=move_defs
 	var positions := Deploy.relocate(nm, self, mode)
 	map = nm
-	var cells := map.width * map.height
 	var walk := PackedByteArray()
 	var cost := PackedInt32Array()
 	var tfx := PackedInt32Array()
-	walk.resize(cells)
-	cost.resize(cells)
-	tfx.resize(cells)
-	for i in cells:
-		var pr := cell_props(i)
-		walk[i] = pr[0]
-		cost[i] = pr[1]
-		tfx[i] = pr[2]
+	_fill_cell_properties(walk, cost, tfx)
 	native.switch_map(map.width, map.height, map.surface_heights(), walk, cost, tfx, positions)
 	_register_kinds()
 	_send_layers()
