@@ -24,6 +24,8 @@ var palette := {}
 var last_update_ms := 0.0
 var last_update_cells := 0
 var update_count := 0
+# 斜め画面の平らな地面をまとめ直すのは、高さか足場が変わったときだけ。
+var geometry_revision := 0
 var aux_image:Image
 var aux_texture:ImageTexture
 var cached_peak:=1
@@ -204,6 +206,7 @@ func sync(ed) -> void:
 # 空白の変更では地形画像の透明度だけを更新し、高さとその分割画像をそのまま使う。
 func update_footprint(cells: Array[Vector2i]) -> void:
 	if cells.is_empty(): return
+	geometry_revision += 1
 	var dirty := Rect2i(cells[0],Vector2i.ONE)
 	for cell in cells:
 		_write_terrain(cell)
@@ -236,18 +239,24 @@ func update_cells(cells: Array[Vector2i], terrain_changed: bool) -> void:
 	var heights: PackedInt32Array = source.heights
 	var width: int = source.width
 	var dirty:=Rect2i(cells[0],Vector2i.ONE)
+	var height_dirty := Rect2i()
 	for cell in cells:
 		dirty=dirty.expand(cell).merge(Rect2i(cell,Vector2i.ONE))
 		var i := cell.y*width+cell.x
-		height_bytes[i] = 0 if source.is_void(cell) else heights[i]
-		height_image.set_pixelv(cell,Color8(heights[i],0,0))
+		var level := heights[i]
+		if height_image.get_pixelv(cell).r8 != level:
+			height_image.set_pixelv(cell,Color8(level,0,0))
+			var pixel := Rect2i(cell,Vector2i.ONE)
+			height_dirty = height_dirty.merge(pixel) if height_dirty.has_area() else pixel
+		height_bytes[i] = 0 if source.is_void(cell) else level
 	if not terrain_changed and art.cells != null:
 		for cell in cells: art.write(cell)
 	if terrain_changed:
 		for cell in cells: _write_terrain(cell)
 		terrain_texture.update(terrain_image)
 	blends.refresh_cells(cells,dirty)
-	upload_tiles(dirty)
+	if height_dirty.has_area():
+		upload_tiles(height_dirty)
 	last_update_cells = cells.size()
 	update_count += 1
 
@@ -327,6 +336,7 @@ func height_tile(i:int) -> Image:
 	return tile
 
 func upload_tiles(rect:Rect2i) -> void:
+	geometry_revision += 1
 	var first:=rect.position/tile_size
 	var last:=(rect.end-Vector2i.ONE)/tile_size
 	for y in range(first.y,last.y+1):
