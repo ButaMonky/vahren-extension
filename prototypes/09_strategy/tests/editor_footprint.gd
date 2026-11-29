@@ -49,8 +49,59 @@ func _initialize() -> void:
 	stack.layers.append(sheet)
 	stack.compose(ed,Rect2i(0,0,1,1),false)
 	check("海面を表示・重ね方に使う",ed._height_ui.sea_level()==90 and ed.map.heights[0]==int(stack.layers[0].heights[0])+10)
+	await check_layered_growth()
 	ed.queue_free()
 	await settle()
 	DirAccess.remove_absolute(temp_dir)
 	print("地図の形の試験：成功 %d、失敗 %d"%[ok,ng])
 	quit(int(ng>0))
+
+# 左上へ広げたときに、既存のレイヤー・印・編集結果を一筆分だけずらす。
+func check_layered_growth() -> void:
+	var source: Dictionary = ed.BattleMap.blank_dict(18,12)
+	source.points = {"旗":[4,5]}
+	ed.replace_map(source, false)
+	ed._height_ui.select_tool("footprint")
+	var stack = ed.layer_stack
+	var mask := PackedFloat32Array()
+	mask.resize(18*12)
+	mask.fill(1.0)
+	mask[5*18+4] = 0.5
+	stack.layers[0].mask = mask
+	var sheet: Dictionary = stack.sheet("丘", Vector2i(3,2))
+	sheet.offset = Vector2i(3,4)
+	sheet.heights.fill(48)
+	sheet.influence.fill(1)
+	stack.layers.append(sheet)
+	stack.select(ed,1)
+	stack.compose(ed,Rect2i(3,4,3,2),false)
+	var old_map: Dictionary = ed.map.to_dict()
+	var old_layers: Dictionary = stack.export_layers().duplicate(true)
+	var elevation: int = ed.map.h_at(Vector2i(4,5))
+	ed.footprint.pending[Vector2i(-3,-2)] = true
+	ed.footprint.apply(ed)
+	check("左上への拡張は押したマスだけを足場にする",ed.map.width==21 and ed.map.height==14 and not ed.map.is_void(Vector2i.ZERO) and ed.map.is_void(Vector2i(1,0)))
+	check("拡張の後も足場の道具と選択レイヤーを保つ",ed._height_ui.selected_id=="footprint" and stack.selected==1 and stack.layers.size()==2)
+	check("レイヤーと地点と高さは同じ距離だけ移動",stack.layers[1].offset==Vector2i(6,6) and ed.map.points["旗"]==Vector2(7,7) and ed.map.h_at(Vector2i(7,7))==elevation)
+	check("背景マスクを新しい行幅に移す",stack.layers[0].mask.size()==21*14 and stack.layers[0].mask[7*21+7]==0.5)
+	var grown: Dictionary = ed.map.to_dict()
+	var grown_layers: Dictionary = stack.export_layers().duplicate(true)
+	ed.undo()
+	check("拡張を一回取り消すと地図とレイヤーが元通り",ed.map.to_dict()==old_map and stack.export_layers()==old_layers)
+	ed.redo()
+	check("やり直すと足場とレイヤーが再現する",ed.map.to_dict()==grown and stack.export_layers()==grown_layers)
+	ed.minimap.setup(ed.view,ed.camera,ed.data["terrains"])
+	var img: Image = ed.minimap._img
+	var fast := img.get_data()
+	img.fill(Color(0,0,0,0))
+	for y in ed.map.height:
+		for x in ed.map.width: ed.minimap._paint(Vector2i(x,y))
+	check("ミニマップを全マスの従来描画と画素ごとに比較",img.get_data()==fast)
+	var fortified: Dictionary = ed.BattleMap.blank_dict(32,24)
+	fortified.objects = [{"id":"gate_wood", "x":8, "y":6}]
+	ed.replace_map(fortified, false)
+	ed._height_ui.select_tool("footprint")
+	var units_before: int = ed.sim.n
+	ed.footprint.pending[Vector2i(-2,2)] = true
+	ed.footprint.apply(ed)
+	check("門のある地図では建物とその戦闘用の表示を引き継ぐ",units_before>0 and ed.sim.n==units_before and ed.map.objects[0].x==10 and ed.view.batch_has_all_objects())

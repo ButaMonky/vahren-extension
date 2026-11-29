@@ -82,7 +82,8 @@ func apply(ed) -> void:
 		apply_inside(ed,bounds)
 		return
 	var delta := -bounds.position
-	var d: Dictionary = preload("resize_map.gd").model(ed.map,bounds.size,delta,"grass",ed.map.sea,false,true,[0,0,0,0,0])
+	var previous: Dictionary = ed.map.to_dict()
+	var d: Dictionary = preload("resize_map.gd").model(ed.map,bounds.size,delta,"grass",ed.map.sea,false,true,[0,0,0,0,0],previous)
 	var fp := preload("../map_footprint.gd")
 	var bytes := fp.decode(d.get("void",[]),bounds.get_area())
 	if bytes.is_empty(): bytes.resize(bounds.get_area())
@@ -93,8 +94,7 @@ func apply(ed) -> void:
 	fp.set_ranges(d,bytes)
 	pending.clear()
 	var selected := String(ed._height_ui.selected_id)
-	preload("resize_map.gd").apply(ed,d,delta)
-	if selected == "footprint": ed._height_ui.select_tool(selected)
+	preload("resize_map.gd").apply(ed,d,delta,previous,selected == "footprint")
 
 # 変更のあるマスだけを履歴に保存する。各マスは必ず反対の値に戻せる。
 func apply_inside(ed, bounds: Rect2i) -> void:

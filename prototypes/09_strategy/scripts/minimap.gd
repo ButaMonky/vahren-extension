@@ -43,6 +43,41 @@ func _paint(c: Vector2i) -> void:
 				_img.set_pixel(ix, iy, col)
 
 
+# 同じ高さ・地形・通行状態のマスは同一の色になる。ひし形の横幅も各行で共通。
+func _paint_map(m) -> void:
+	var palette := {}
+	var strips: Array[Rect2i] = []
+	var half_height := _k / 2
+	for y in _k:
+		var half_width := roundi(_k * (1.0 - absf(y + 0.5 - half_height) / half_height))
+		if not strips.is_empty() and strips[-1].size.x == 2 * half_width:
+			strips[-1].size.y += 1
+		else:
+			strips.append(Rect2i(-half_width, y, 2 * half_width, 1))
+	var colors := {}
+	var width: int = m.width
+	var heights: PackedInt32Array = m.heights
+	var blocked: PackedByteArray = m.blocked
+	var terrain: Array[String] = m.terrain
+	for y in range(m.height):
+		for x in width:
+			var i := y * width + x
+			var id := terrain[i]
+			if not colors.has(id):
+				colors[id] = {}
+				palette[id] = Color(String(m.terrain_defs[id].get("color", "#808080")))
+			var shades: Dictionary = colors[id]
+			var key := heights[i] * 2 + int(blocked[i] == 1)
+			if not shades.has(key):
+				var col: Color = palette[id]
+				col = col.lightened(0.35 * clampf(float(heights[i]) / _maxh, 0, 1))
+				shades[key] = col.darkened(0.45) if blocked[i] == 1 else col
+			var origin := Vector2i(int(_origin.x) + (x - y) * _k, (x + y) * half_height)
+			var color: Color = shades[key]
+			for strip in strips:
+				_img.fill_rect(Rect2i(origin + strip.position, strip.size), color)
+
+
 # 地形が途中で変わったとき、範囲 r（マス）だけ塗り直す
 func update_cells(r: Rect2i) -> void:
 	for y in range(r.position.y, r.end.y):
@@ -69,9 +104,7 @@ func setup(p_view, p_camera: Camera2D, terrain_defs: Dictionary) -> void:
 	for v in m.heights:
 		_maxh = maxi(_maxh, v)
 	_img = img
-	for y in m.height:
-		for x in m.width:
-			_paint(Vector2i(x, y))
+	_paint_map(m)
 	_tex = ImageTexture.create_from_image(img)
 	# 横幅が MAX_W になるよう拡大・縮小する
 	_scale = MAX_W / float(img.get_width())

@@ -74,10 +74,21 @@ static func resize(ed,size: Vector2i,anchor: Vector2i,id: String,level: int,exte
 	apply(ed,d,delta)
 	ed._message("地図の外に出たため削除：物 %d・地点 %d・区域 %d・効果範囲 %d・配置区域 %d" % lost)
 
-static func model(m,size: Vector2i,delta: Vector2i,id: String,level: int,extend: bool,holes: bool,lost: Array) -> Dictionary:
+# 既存の横一列をそのまま新しい枠に入れる。高さは一マス二文字のまま扱う。
+static func _grow_rows(rows: Array, size: Vector2i, delta: Vector2i, old_size: Vector2i, fill: String) -> Array[String]:
+	var result: Array[String] = []
+	var left := fill.repeat(delta.x)
+	var right := fill.repeat(size.x - old_size.x - delta.x)
+	var full := fill.repeat(size.x)
+	for y in size.y:
+		var src_y := y - delta.y
+		result.append(left + rows[src_y] + right if src_y >= 0 and src_y < old_size.y else full)
+	return result
+
+static func model(m,size: Vector2i,delta: Vector2i,id: String,level: int,extend: bool,holes: bool,lost: Array, previous: Dictionary = {}) -> Dictionary:
 	var old_size:=Vector2i(m.width,m.height)
 	var bounds:=Rect2i(Vector2i.ZERO,size)
-	var d: Dictionary=m.to_dict()
+	var d: Dictionary = m.to_dict() if previous.is_empty() else previous.duplicate(true)
 	var empty:=PackedByteArray()
 	if holes or not m.void_cells.is_empty(): empty.resize(size.x*size.y)
 	var pal: Dictionary = d.terrain_palette
@@ -89,22 +100,36 @@ static func model(m,size: Vector2i,delta: Vector2i,id: String,level: int,extend:
 	var symbols := {}
 	for k in pal: symbols[pal[k]] = k
 	d.size = [size.x,size.y]
-	for field in ["terrain","height","edge"]: d[field] = []
-	for y in size.y:
-		var tr := ""
-		var hr := ""
-		var er := ""
-		for x in size.x:
-			var src := Vector2i(x,y)-delta
-			var inside: bool = m.in_bounds(src)
-			var i: int = m.idx(src.clamp(Vector2i.ZERO,old_size-Vector2i.ONE))
-			if not empty.is_empty(): empty[y*size.x+x]=int(m.is_void(src) if inside else holes)
-			tr += str(symbols[m.terrain[i]] if inside or extend else symbol)
-			hr += "%02x" % (m.heights[i] if inside or extend else level)
-			er += str(m.edge[i] if inside else 0)
-		d.terrain.append(tr)
-		d.height.append(hr)
-		d.edge.append(er)
+	# 外周を広げるときは、保存済みの行をそのまま新しい行に挟む。
+	if not extend and bounds.encloses(Rect2i(delta, old_size)):
+		d.terrain = _grow_rows(d.terrain, size, delta, old_size, str(symbol))
+		d.height = _grow_rows(d.height, size, delta, old_size, "%02x" % level)
+		d.edge = _grow_rows(d.edge, size, delta, old_size, "0")
+		if not empty.is_empty():
+			var old_void: PackedByteArray = m.void_cells
+			var fill := int(holes)
+			empty.fill(fill)
+			for y in old_size.y:
+				var offset := (y + delta.y) * size.x + delta.x
+				for x in old_size.x:
+					empty[offset + x] = 0 if old_void.is_empty() else old_void[y * old_size.x + x]
+	else:
+		for field in ["terrain","height","edge"]: d[field] = []
+		for y in size.y:
+			var tr := ""
+			var hr := ""
+			var er := ""
+			for x in size.x:
+				var src := Vector2i(x,y)-delta
+				var inside: bool = m.in_bounds(src)
+				var i: int = m.idx(src.clamp(Vector2i.ZERO,old_size-Vector2i.ONE))
+				if not empty.is_empty(): empty[y*size.x+x]=int(m.is_void(src) if inside else holes)
+				tr += str(symbols[m.terrain[i]] if inside or extend else symbol)
+				hr += "%02x" % (m.heights[i] if inside or extend else level)
+				er += str(m.edge[i] if inside else 0)
+			d.terrain.append(tr)
+			d.height.append(hr)
+			d.edge.append(er)
 	var borders: Dictionary=m.borders.export_at(m.width,size,delta)
 	if borders.is_empty(): d.erase("edges")
 	else: d.edges=borders
@@ -147,39 +172,55 @@ static func model(m,size: Vector2i,delta: Vector2i,id: String,level: int,extend:
 	return d
 
 # 背景だけを新しい枠へ切り出し、他のレイヤーは地図の原点の移動に追従する。
-static func layer_data(ed,size: Vector2i,delta: Vector2i) -> Dictionary:
-	var data: Dictionary=ed.layer_stack.export_layers()
+static func layer_data(ed,size: Vector2i,delta: Vector2i, source: Dictionary = {}) -> Dictionary:
+	var data: Dictionary = ed.layer_stack.export_layers() if source.is_empty() else source.duplicate(true)
 	var bg: Dictionary=ed.layer_stack.layers[0]
-	var base: Dictionary=ed.layer_stack.sheet("背景",size,true)
-	for y in size.y:
-		for x in size.x:
-			var c:=Vector2i(x,y)-delta
-			var i:=y*size.x+x
-			if ed.map.in_bounds(c):
-				var j: int=ed.map.idx(c)
-				base.heights[i]=bg.heights[j]
-				base.terrain[i]=bg.terrain[j]
-			else:
-				base.heights[i]=ed.map.sea
-				base.terrain[i]="grass"
-	var row: Dictionary=data.layers[0]
-	row.size=[size.x,size.y]
-	row.heights=Marshalls.raw_to_base64(base.heights.to_byte_array())
-	row.terrain=base.terrain
+	var overlap := Rect2i(Vector2i.ZERO, size).intersection(Rect2i(delta, bg.size))
+	var heights := PackedFloat32Array()
+	heights.resize(size.x * size.y)
+	heights.fill(ed.map.sea)
+	var terrain: Array[String] = []
+	terrain.resize(heights.size())
+	terrain.fill("grass")
+	var old_heights: PackedFloat32Array = bg.heights
+	var old_terrain: Array[String] = bg.terrain
+	for y in range(overlap.position.y, overlap.end.y):
+		var src: int = (y - delta.y) * bg.size.x + overlap.position.x - delta.x
+		var dest := y * size.x + overlap.position.x
+		for x in overlap.size.x:
+			heights[dest + x] = old_heights[src + x]
+			terrain[dest + x] = old_terrain[src + x]
+	var row: Dictionary = data.layers[0]
+	row.size = [size.x, size.y]
+	row.heights = Marshalls.raw_to_base64(heights.to_byte_array())
+	row.terrain = terrain
+	for key in ["mask", "coverage"]:
+		if not bg.has(key): continue
+		var old_values: PackedFloat32Array = bg[key]
+		var values := PackedFloat32Array()
+		values.resize(heights.size())
+		values.fill(1.0)
+		for y in range(overlap.position.y, overlap.end.y):
+			var src: int = (y - delta.y) * bg.size.x + overlap.position.x - delta.x
+			var dest := y * size.x + overlap.position.x
+			for x in overlap.size.x:
+				values[dest + x] = old_values[src + x]
+		row[key] = Marshalls.raw_to_base64(values.to_byte_array())
 	for i in range(1,data.layers.size()):
 		data.layers[i].offset[0]+=delta.x
 		data.layers[i].offset[1]+=delta.y
 	return data
 
-static func apply(ed,d: Dictionary,delta: Vector2i) -> void:
-	var before: Dictionary=ed.map.to_dict()
-	var layers: Dictionary=ed.layer_stack.export_layers()
-	if layers.layers.size()==1:
-		ed.replace_map(d)
+static func apply(ed,d: Dictionary,delta: Vector2i, previous: Dictionary = {}, keep_footprint := false) -> void:
+	if ed.layer_stack.layers.size() == 1:
+		ed.replace_map(d, true, previous, keep_footprint)
 		return
-	var next:=layer_data(ed,Vector2i(d.size[0],d.size[1]),delta) if layers.layers.size()>1 else {}
+	var before: Dictionary = ed.map.to_dict() if previous.is_empty() else previous
+	var layers: Dictionary = ed.layer_stack.export_layers()
+	var next:=layer_data(ed,Vector2i(d.size[0],d.size[1]),delta,layers)
 	var restore:=func(model,stack):
 		ed.replace_map(model,false)
 		if not stack.is_empty(): ed.layer_stack.import_layers(ed,stack)
-	restore.call(d,next)
+	ed.replace_map(d, false, {}, keep_footprint)
+	ed.layer_stack.import_layers(ed,next)
 	ed.push_custom("地図の形",restore.bind(before,layers),restore.bind(d,next))
