@@ -50,7 +50,7 @@ func _initialize() -> void:
 	print("元に戻すで物 ", n, " → ", ed.map.objects.size())
 	ed.redo()
 	# 素材の取り込み（テスト用の世界に）
-	var ai: int = ed.TOOLS.size() - 1
+	var ai: int = ed._tool_numbers.tool_assets
 	ed._select_tool(ai)
 	var at = ed.tools[ai]
 	at.world = "テスト用"
