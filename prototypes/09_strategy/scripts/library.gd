@@ -41,6 +41,15 @@ static func load_world(world: String,root:=ROOT) -> Dictionary:
 # 物の定義をまとめて読む。絵（_img）はアトラスから切り出しておく
 static func load_objects() -> Dictionary:
 	var out := {}
+	# 地形が置く景観物は、従来の飾りと同じ絵・足元を共有する。
+	var tiles: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/tileset.json"))
+	for art: Dictionary in tiles.get("decorations", {}).values():
+		if not art.has("object"): continue
+		var scenery: Dictionary = art.object.duplicate()
+		scenery.image = art.image
+		scenery.foot = art.foot
+		scenery.world = "共通"
+		out[scenery.id] = scenery
 	for w in worlds():
 		var lib := load_world(w)
 		var atlas: Image = null

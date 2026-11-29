@@ -145,6 +145,13 @@ static func _move_features(m, d: Dictionary, size: Vector2i, delta: Vector2i, lo
 		var shifted := preload("../map_surface.gd").shifted(m.get(field), m.width, size, delta)
 		if shifted.is_empty(): d.erase(field)
 		else: d[field] = preload("../map_surface.gd").encode(shifted)
+	if d.has("auto_exclusions"):
+		var shifted := preload("../map_surface.gd").shifted(m.auto_exclusions, m.width, size, delta)
+		if shifted.is_empty(): d.erase("auto_exclusions")
+		else:
+			var indices := shifted.keys()
+			indices.sort()
+			d.auto_exclusions = indices
 	preload("../map_footprint.gd").set_version(d)
 	for j in range(d.objects.size()-1,-1,-1):
 		var clipped := false

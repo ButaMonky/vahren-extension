@@ -121,6 +121,7 @@ func write_inside(ed, cells: Array[Vector2i], values: PackedByteArray, dirty: Re
 		if v != 0: made_void = true
 	if not made_void and not m.void_cells.has(1): m.void_cells.clear()
 	m._edges.clear()
+	m.refresh_auto_objects(dirty)
 	ed.revision += 1
 	ed.display.invalidate_rect(dirty)
 	ed.precision.grid.invalidate(dirty)

@@ -178,6 +178,7 @@ func _add_hazard(tr: Dictionary, start: int) -> void:
 		var r: Array = tr["rect"]
 		h["rect"] = Rect2i(int(r[0][0]), int(r[0][1]), int(r[1][0]) - int(r[0][0]) + 1, int(r[1][1]) - int(r[0][1]) + 1)
 	sim.native.add_hazard(h)
+	sim.scenery.add_hazard(h)
 
 
 # ---------- 毎刻み ----------

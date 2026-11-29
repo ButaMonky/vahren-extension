@@ -161,6 +161,7 @@ var _repeat_t := 0.0
 var _stroke := {}                   # 塗っている間の「元に戻す」の記録：マス番号 → [地形, 高さ, 岸]
 var _stroke_objects: Array = []
 var _stroke_objects_changed := false
+var _auto_marks_before: Variant = null
 var _stroke_meta = null            # 塗り始めの「地点・区域・効果範囲・配置区域」の写し
 var _stroke_meta_changed := false
 var _meta_edit = null
@@ -858,13 +859,13 @@ func _load_map(m: Dictionary, keep_mask := false, expanding_footprint := false) 
 		mask.resize(map.width * map.height)
 	sim = BattleSim.new()
 	# 足場の拡張では部隊を配置しない。体力を持つ建物は従来通り部隊として描く。
-	if expanding_footprint and not map.objects.any(func(ob): return ob["def"].has("hp")):
+	if expanding_footprint and not map.objects.any(func(ob): return ob["def"].has("hp") and not ob["def"].get("scenery",false)):
 		sim.map = map
 		map.moves = BattleSim.EffectData.move_types({})
 		sim.rules = data["rules"]
 		sim.native = ClassDB.instantiate("BattleNative")
 	else:
-		sim.setup(map, {"squads": []}, data["units"], data["rules"], 1, [])
+		sim.setup(map, {"squads": []}, data["units"], data["rules"], 1, [], {}, {}, false)
 	var maxh := 0
 	for v in map.heights:
 		maxh = maxi(maxh, v)
@@ -1307,6 +1308,14 @@ func remove_object_at(c: Vector2i) -> void:
 		if map.object_cells(map.objects[i]).has(c):
 			k = i
 	if k < 0:
+		var origin: int = map.auto_source_at(c) if map.show_auto_objects else -1
+		if origin >= 0:
+			for part in map.object_cells(map.auto_object_at(origin)):
+				if selection_weight(part) < 0.5: return
+			remember_auto_marks()
+			if map.remove_auto_object(origin):
+				_stroke_objects_changed = true
+				_changed.append(c)
 		return
 	var cells: Array[Vector2i] = map.object_cells(map.objects[k])
 	for cell in cells:
@@ -1314,6 +1323,10 @@ func remove_object_at(c: Vector2i) -> void:
 	map.objects.remove_at(k)
 	_after_objects(cells)
 
+
+# 自動の物の位置を固定・削除する操作だけに、除外位置の履歴を持たせる。
+func remember_auto_marks() -> void:
+	if _auto_marks_before == null: _auto_marks_before = map.auto_exclusions.duplicate()
 
 # マス c のいちばん上の物（無ければ -1）
 func _object_at(c: Vector2i) -> int:
@@ -1420,6 +1433,7 @@ func begin_edit() -> void:
 	layer_stack.touched.clear()
 	_stroke = {}
 	_stroke_objects = map.objects.duplicate()
+	_auto_marks_before = null
 	_stroke_objects_changed = false
 	_stroke_meta = _meta_state()
 	_stroke_meta_changed = false
@@ -1568,6 +1582,7 @@ func _revert_map_click() -> void:
 
 # 差分を一件の履歴として確定する。記録名を省略した道具では従来の道具名を使う。
 func end_edit(label := "") -> void:
+	if tools[_tool_numbers.tool_terrain].paint_engine.finish_fill(self, tools[tool_i].title if label.is_empty() else label): return
 	flush()
 	layer_stack.finish_cells(self,tools[tool_i].title if label.is_empty() else label)
 	if _stroke.is_empty() and not _stroke_objects_changed and not _stroke_meta_changed:
@@ -1576,6 +1591,9 @@ func end_edit(label := "") -> void:
 		"objects_after": map.objects.duplicate() if _stroke_objects_changed else null,
 		"meta_before": _stroke_meta if _stroke_meta_changed else null,
 		"meta_after": _meta_state() if _stroke_meta_changed else null}
+	if _auto_marks_before != null:
+		rec.marks_before = _auto_marks_before
+		rec.marks_after = map.auto_exclusions.duplicate()
 	for i in _stroke:
 		rec["cells"][i] = [_stroke[i], [map.terrain[i], map.heights[i], map.edge[i]]]
 		if _stroke[i].size()>=5:
@@ -1653,7 +1671,10 @@ func _apply_record(rec: Dictionary, use_before: bool) -> void:
 		var cells: Array[Vector2i] = []
 		for ob in map.objects + objs:
 			cells.append_array(map.object_cells(ob))
+		if rec.has("marks_before"):
+			map.auto_exclusions = rec["marks_before" if use_before else "marks_after"].duplicate()
 		map.objects = (objs as Array).duplicate()
+		if rec.has("marks_before"): map.refresh_auto_objects()
 		_rebuild_blocked()
 		for cc in cells:
 			if map.in_bounds(cc):
@@ -1700,6 +1721,7 @@ func reload_library() -> void:
 			keep.append(ob)
 	map.objects = keep
 	map.rebuild_objects()
+	map.refresh_auto_objects()
 	_icons.clear()
 	_ghost.clear()
 	view.rebuild_batch()
@@ -2062,6 +2084,10 @@ func _flush() -> void:
 		return
 	var start_usec := Time.get_ticks_usec()
 	revision += 1
+	if _terrain_color_changed:
+		var area := Rect2i(_changed[0],Vector2i.ONE)
+		for cell in _changed: area = area.merge(Rect2i(cell,Vector2i.ONE))
+		map.refresh_auto_objects(area)
 	display.invalidate(_changed)
 	if not precision.grid.chunks.is_empty():
 		var dirty:=Rect2i(_changed[0],Vector2i.ONE)

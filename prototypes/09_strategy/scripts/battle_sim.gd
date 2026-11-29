@@ -13,6 +13,7 @@ const GimmickRunner := preload("res://scripts/gimmick_runner.gd")
 const EventRunner := preload("res://scripts/event_runner.gd")
 const Deploy := preload("res://scripts/deploy.gd")
 const Structures := preload("res://scripts/structures.gd")
+const Scenery := preload("res://scripts/scenery.gd")
 
 const EffectData := preload("res://scripts/effect_data.gd")
 var map: BattleMap
@@ -21,6 +22,7 @@ var stage_events: EventRunner         # 戦闘の設定のイベント（マッ�
 var view_events: Array = []           # 表示側への知らせ（マップ切り替えの演出など）。表示側が読んだら空にする
 var map_switches := 0                 # マップを切り替えた回数（表示側が作り直しに使う）
 var structures: Structures            # 体力のある物（城門・家・世界樹など）
+var scenery := Scenery.new()           # 景観物の体力と火（部隊の計算から独立）
 var object_cells_changed: Array[Vector2i] = []   # 物が壊れて変わったマス（表示側が描き直したら空にする）
 var rules := {}
 var native                            # BattleNative（C++）
@@ -136,10 +138,15 @@ func _on_cover_changed(cell: Vector2i) -> void:
 
 # p_effects：効果の定義（effects.json の中身。v1 でも v2 でもよい）。空なら効果の計算はしない
 # p_move_types：動き方の定義（move_types.json の中身）。空なら歩きと飛行だけ
-func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: Dictionary, p_seed: int, p_gimmicks: Array = [], p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
+# freeze_objects：編集用の地図をそのまま表示・下見するときだけ false にする。
+func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: Dictionary, p_seed: int, p_gimmicks: Array = [], p_effects: Dictionary = {}, p_move_types: Dictionary = {}, freeze_objects := true) -> void:
 	if map != null and map.cover_changed.is_connected(_on_cover_changed):
 		map.cover_changed.disconnect(_on_cover_changed)
 	map = p_map
+	scenery = Scenery.new()
+	if freeze_objects:
+		map.freeze_auto_objects()
+		scenery.setup(map)
 	rules = p_rules
 	dt = 1.0 / float(rules["tick_rate"])
 	native = ClassDB.instantiate("BattleNative")
@@ -283,6 +290,7 @@ func cell_kind(i: int) -> int:
 # 地面・覆い・足場が変わったマスの道、移動速度、印、効果をまとめて更新する。
 func update_cell_kinds(cells: PackedInt32Array) -> void:
 	if cells.is_empty(): return
+	scenery.terrain_changed(cells)
 	_select_terrains(cells)
 	map._edges.clear()
 	var heights := PackedInt32Array()
@@ -502,7 +510,9 @@ func step() -> void:
 		gimmicks.step(tick + 1)
 	native.step()
 	_pull()
-	structures.step()
+	var broken_cells: Array[Vector2i] = []
+	if running: scenery.step(tick, dt, view_events, broken_cells)
+	structures.step(broken_cells)
 	events.clear()
 	if not want_events:
 		return
@@ -554,6 +564,8 @@ func type_of(i: int) -> Dictionary:
 func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
 	var nm := BattleMap.new()
 	nm.setup(m, map.common_terrain_defs, map.rules, map.object_defs, map.terrain_library_root)
+	nm.freeze_auto_objects()
+	scenery.setup(nm)
 	nm.moves=move_defs
 	var positions := Deploy.relocate(nm, self, mode)
 	map.cover_changed.disconnect(_on_cover_changed)

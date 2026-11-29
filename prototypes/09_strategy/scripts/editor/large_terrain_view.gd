@@ -1,5 +1,6 @@
 extends "../battle_view.gd"
 # 大きな地図では世界全体の色・深度テクスチャを作らず、カメラの矩形を地形部品に渡す。
+var _auto_layer
 var previous_bounds:=Rect2()
 var sorted_objects:Array=[]
 var redraw_needed:=true
@@ -14,7 +15,12 @@ func setup(p_sim,p_ts: TilesetRes) -> void:
 	renderer.setup(sim.map,ts,int(sim.rules.max_step))
 	var ring:int=renderer.ring
 	off=Vector2((sim.map.height+2*ring)*ts.tile_w/2,ring*ts.tile_h+255*step+16)
+	batcher = ClassDB.instantiate("SpriteBatcher")
+	batcher.set_projection(off, ts.tile_w * 0.5, ts.tile_h * 0.5, step, renderer.DEPTH_BIAS)
 	rebuild_batch()
+	_watch_auto_objects()
+	_auto_layer = preload("auto_objects_layer.gd").new()
+	add_child(_auto_layer)
 	_grid_layer=GridLayer.new()
 	_grid_layer.view=self
 	_grid_layer.z_index=2
@@ -29,6 +35,8 @@ func batch_has_all_objects() -> bool:
 	return sorted_objects.size()==sim.map.objects.size()
 
 func rebuild_batch() -> void:
+	_build_atlas()
+	_prepare_auto_objects()
 	sorted_objects=sim.map.objects.duplicate()
 	sorted_objects.sort_custom(func(a,b): return a.x+a.y+a.dx+a.dy<b.x+b.y+b.dx+b.dy)
 	redraw_needed=true
@@ -43,6 +51,7 @@ func terrain_rect_changed(rect:Rect2i) -> void:
 	redraw_needed=true
 
 func advance(_delta:float) -> void:
+	_auto_layer.sync(self, false, 0, get_parent().revision, off, 1.0)
 	if cull_rect!=previous_bounds or redraw_needed:
 		previous_bounds=cull_rect
 		redraw_needed=false
@@ -54,6 +63,7 @@ func _draw() -> void:
 	if renderer==null or not cull_rect.has_area():return
 	renderer.draw_rect(self,cull_rect,off,false)
 	for ob in sorted_objects:
+		if ob["def"].get("scenery", false): continue
 		var key:=ob_key(ob)
 		var img:Image=_obj_img.get(key,ob["def"].get("_img"))
 		if img==null:continue
@@ -61,5 +71,4 @@ func _draw() -> void:
 		var p:=Vector2(ob.x+ob.dx+anchor[0],ob.y+ob.dy+anchor[1])
 		var pos:=world(p.x,p.y,renderer.ground_at(p.x,p.y)+float(ob.base))-batcher_foot(key,ob["def"])
 		if not cull_rect.intersects(Rect2(pos,Vector2(img.get_size()))):continue
-		if not _obj_tex.has(key):_obj_tex[key]=ImageTexture.create_from_image(img)
-		draw_texture(_obj_tex[key],pos)
+		draw_projected_object(self, ob, pos + batcher_foot(key, ob["def"]), 1.0)

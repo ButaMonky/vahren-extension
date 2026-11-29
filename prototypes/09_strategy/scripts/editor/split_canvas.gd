@@ -11,6 +11,7 @@ var zoom_value := 1.0
 var active := false
 var overlay_items := {}
 var _ground := MultiMeshInstance2D.new()
+var _auto_layer := preload("auto_objects_layer.gd").new()
 var _marks := Node2D.new()
 var _batch := MultiMesh.new()
 var _runs:=MultiMesh.new()
@@ -43,6 +44,7 @@ func setup(ed, kind: String) -> void:
 	_ground.material = _material
 	_ground.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(_ground)
+	add_child(_auto_layer)
 	add_child(_marks)
 	_marks.draw.connect(_draw_marks)
 
@@ -196,6 +198,7 @@ func sync() -> void:
 	_world_center = _world(map_center,_height(map_center))
 	_ground.scale = Vector2.ONE*zoom_value
 	_ground.position = size*0.5-_world_center*zoom_value
+	_auto_layer.sync(editor.view, projection == "top", editor.TOP_CELL, editor.revision, _ground.position, zoom_value)
 	_area = _visible_cells()
 	var draw_slice := _area if projection == "iso" else Rect2i(0,0,1,1)
 	var compact:bool=projection=="iso" and editor.map.width*editor.map.height>=131072 and maxi(editor.map.width,editor.map.height)<=2048
@@ -372,6 +375,7 @@ func _draw_objects() -> void:
 	for ob in _sorted_objects:
 		var c := Vector2i(ob.x,ob.y)
 		if not visible_area.has_point(c): continue
+		if ob["def"].get("scenery", false): continue
 		if projection == "top":
 			var cells: Array[Vector2i] = map.object_cells(ob)
 			for cell in cells:
@@ -380,16 +384,10 @@ func _draw_objects() -> void:
 					var step: Vector2i = [Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN,Vector2i.LEFT][j]
 					if not cells.has(cell+step): _marks.draw_line(points[j],points[j+1],Color("#e5e1c9"),1)
 		else:
-			var view = editor.view
-			var object_key: String = view.ob_key(ob)
-			var img: Image = view._obj_img.get(object_key,ob["def"].get("_img"))
-			if img == null: continue
-			if not view._obj_tex.has(object_key): view._obj_tex[object_key] = ImageTexture.create_from_image(img)
 			var anchor: Array = ob["def"].get("anchor",[0.5,0.5])
 			var point := Vector2(ob.x+ob.dx+anchor[0],ob.y+ob.dy+anchor[1])
-			var foot: Vector2 = view.batcher_foot(object_key,ob["def"])
-			var pos := project(point,_height(point)+float(ob.get("base",0))) - foot*zoom_value
-			_marks.draw_texture_rect(view._obj_tex[object_key],Rect2(pos,Vector2(img.get_size())*zoom_value),false)
+			var pos := project(point,_height(point)+float(ob.get("base",0)))
+			editor.view.draw_projected_object(_marks, ob, pos, zoom_value)
 
 
 # 選択していない画面の筆先は水色にする。左右で同じ実効サイズと対称位置を表示する。

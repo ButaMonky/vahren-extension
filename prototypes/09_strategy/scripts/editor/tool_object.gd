@@ -6,11 +6,13 @@
 extends "res://scripts/editor/editor_tool.gd"
 
 var current := ""
+const Auto := preload("auto_object_actions.gd")
 const Shapes := preload("shapes.gd")
 enum Mode { PLACE, REMOVE, STAIRS, LINE, MOVE }
 var mode := Mode.PLACE
 var spacing := 1
 var _moving := -1
+var _auto_move := false
 var height := -1                # -1 = 物の決まりの高さ
 var dir := 0                    # 向き（0 東 1 南 2 西 3 北）
 var category := "すべて"
@@ -42,6 +44,22 @@ func build_options(box: VBoxContainer) -> void:
 		for id in defs:
 			current = id
 			break
+	var toggle := CheckButton.new()
+	toggle.name = "ShowAutoObjects"
+	toggle.text = "自動の物を表示"
+	toggle.button_pressed = editor.map.show_auto_objects
+	toggle.toggled.connect(func(on: bool): Auto.show_objects(editor,on))
+	box.add_child(toggle)
+	var buttons := HBoxContainer.new()
+	box.add_child(buttons)
+	var select := Button.new()
+	select.text = "自動の物を選ぶ"
+	select.pressed.connect(func(): Auto.select_all(editor))
+	buttons.add_child(select)
+	var fix := Button.new()
+	fix.text = "すべて固定"
+	fix.pressed.connect(func(): Auto.fix(editor,Vector2i.ZERO,true))
+	buttons.add_child(fix)
 	box.add_child(editor.make_label("やり方"))
 	var modes := OptionButton.new()
 	for caption in ["置く", "取り除く", "階段を引く", "直線に並べる", "物を移す"]:
@@ -156,6 +174,7 @@ func _h() -> int:
 func begin_stroke(start: Vector2i) -> void:
 	_stairs_start = start
 	_moving = editor._object_at(start) if mode == Mode.MOVE else -1
+	_auto_move = mode == Mode.MOVE and _moving < 0 and editor.map.show_auto_objects and editor.map.auto_source_at(start) >= 0
 	_stairs_end = start
 
 
@@ -190,7 +209,10 @@ func handle_key(event: InputEventKey) -> bool:
 
 func end_stroke() -> void:
 	if mode == Mode.MOVE:
-		if _moving >= 0 and _stairs_start.x >= 0 and editor.map.in_bounds(editor._hover) and editor._hover != _stairs_start:
+		if _auto_move and _stairs_start.x >= 0:
+			if editor._hover != _stairs_start and not Auto.move(editor,_stairs_start,editor._hover):
+				editor._message("移せません。空きと地図の端を確認してください")
+		elif _moving >= 0 and _stairs_start.x >= 0 and editor.map.in_bounds(editor._hover) and editor._hover != _stairs_start:
 			if not editor.move_object(_moving, editor._hover - _stairs_start):
 				editor._message("移せません。空き・地図の端・上に載った物を確認してください")
 		_moving = -1
@@ -250,6 +272,16 @@ func sample_cell(c: Vector2i) -> void:
 func pick(c: Vector2i) -> void:
 	var k: int = editor._object_at(c)
 	if k < 0:
+		if editor.map.show_auto_objects and editor.map.auto_source_at(c) >= 0:
+			var menu := PopupMenu.new()
+			menu.add_item("固定にする")
+			var map_ref: WeakRef = weakref(editor.map)
+			menu.id_pressed.connect(func(_id):
+				if map_ref.get_ref() == editor.map: Auto.fix(editor,c))
+			menu.popup_hide.connect(menu.queue_free)
+			editor._ui.add_child(menu)
+			menu.position = Vector2i(editor.get_viewport().get_mouse_position())
+			menu.popup()
 		return
 	var o: Dictionary = editor.map.objects[k]
 	mode = Mode.PLACE
@@ -271,7 +303,12 @@ func draw_preview(node: Node2D) -> void:
 	if c.x < 0 or current == "":
 		return
 	if mode == Mode.MOVE:
-		if editor._painting and _moving >= 0 and _stairs_start.x >= 0:
+		if editor._painting and _auto_move and _stairs_start.x >= 0:
+			var ob: Dictionary = editor.map.auto_object_at(editor.map.auto_source_at(_stairs_start))
+			if not ob.is_empty():
+				var pos := Vector2i(ob.x,ob.y) + c - _stairs_start
+				if editor.map.in_bounds(pos): _ghost(node,ob.id,pos,ob.h,ob.dir)
+		elif editor._painting and _moving >= 0 and _stairs_start.x >= 0:
 			var ob: Dictionary = editor.map.objects[_moving]
 			var dest := Vector2i(ob.x, ob.y) + c - _stairs_start
 			if editor.map.in_bounds(dest): _ghost(node, ob.id, dest, ob.h, ob.dir)

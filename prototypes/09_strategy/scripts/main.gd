@@ -189,10 +189,12 @@ func _process(delta: float) -> void:
 				_flash_in = _flash_len
 			"switch_done":
 				_rebuild_after_switch()
-			"object_state":
-				view.on_object_state(sim.structures.list[int(ev["index"])]["ob"], String(ev["state"]))
+			"object_state", "scenery_state":
+				if ev.get("map", sim.map) != sim.map: continue
+				var ob: Dictionary = ev["ob"] if ev.has("ob") else sim.structures.list[int(ev["index"])]["ob"]
+				view.on_object_state(ob, String(ev["state"]))
 				match String(ev["state"]):
-					"broken": Audio.se("collapse" if int(sim.structures.list[int(ev["index"])]["ob"]["def"].get("hp", 0)) >= 500 else "break")
+					"broken": Audio.se("collapse" if int(ob["def"].get("hp", 0)) >= 500 else "break")
 					"burning": Audio.se("fire")
 	sim.view_events.clear()
 	if _flash_in > 0.0:

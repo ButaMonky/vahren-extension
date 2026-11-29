@@ -6,6 +6,7 @@ const Maps := preload("gradient_maps.gd")
 const Brush := preload("map_brush.gd")
 const Paths := preload("path_model.gd")
 var paint_target := preload("terrain_target.gd").new()
+var _ground_fill := preload("ground_fill.gd").new()
 
 var config: Dictionary = {"scatter": 100, "seed": 1, "accumulate": false, "target": "all",
 	"ids": [], "fill": "selection", "gradient_shape": "linear", "gradient_map": 0}
@@ -83,9 +84,16 @@ func airbrush(ed, cells: Array[Vector2i], terrain: String, delta: float) -> void
 		_write(ed, cell, terrain, 1.0 - pow(1.0 - coverage, seconds * 10.0))
 
 
+# 全面塗りつぶしのときだけ、確定時にまとめて表示・履歴を更新する。
+func finish_fill(ed, label: String) -> bool:
+	return _ground_fill.finish(ed, label)
+
+
 # 選択内の全マス、またはTASK-101と同じ条件で開始位置につながる所を塗る。
 func fill(ed, start: Vector2i, terrain: String) -> void:
 	if not ed.map.in_bounds(start): return
+	if config.get("fill", "selection") == "selection" and config.get("target", "all") == "all" and config.get("scatter", 100) >= 100:
+		if paint_target.top and not paint_target.cover and not paint_target.side and _ground_fill.begin(ed, terrain): return
 	var similar: EditorSelectionMask
 	if config.get("fill", "selection") == "similar":
 		similar = ed.selection_ui.range_result(ed, start, true)

@@ -96,6 +96,7 @@ func compose(ed, dirty: Rect2i, terrain := true) -> void:
 		for key in Surfaces.KEYS:
 			Surfaces.compose(ed.map.get(key),Rect2i(Vector2i.ZERO,size),prepared,r,key)
 		ed.map._edges.clear()
+		ed.map.refresh_auto_objects(r)
 	ed.refresh_height_patch(r,result.bytes,r.get_area())
 	if terrain and ed.overview.source == ed.map:
 		for y in range(r.position.y,r.end.y):

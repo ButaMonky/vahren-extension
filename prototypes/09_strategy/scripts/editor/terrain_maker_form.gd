@@ -19,6 +19,8 @@ var cost := preload("number_slider.gd").new()
 var tags := LineEdit.new()
 var effects := MenuButton.new()
 var description := TextEdit.new()
+var auto_objects := preload("auto_objects_form.gd").new()
+var object_defs := {}
 var _effect_list: Array = []
 var _effect_defs := {}
 var _loading := false
@@ -76,6 +78,9 @@ func setup(defs: Dictionary) -> void:
 	cliff_tile.item_selected.connect(func(i): _change("cliff_tile", cliff_tile.get_item_metadata(i)))
 	lip_enabled.toggled.connect(func(on): lip_tile.disabled = not on; _change("lip_enabled", on))
 	lip_tile.item_selected.connect(func(i): _change("lip_tile", lip_tile.get_item_metadata(i)))
+	auto_objects.setup()
+	add_child(auto_objects)
+	auto_objects.edited.connect(func(rule): _change("auto_objects", rule))
 	passable.name = "TerrainMakerPassable"
 	passable.text = "歩いて通れる"
 	add_child(passable)
@@ -144,6 +149,7 @@ func set_tiles(layers: Array, icons: Dictionary, cliff_icon: Texture2D) -> void:
 # 名前・色・印・選んだ見た目を編集欄へ写す。
 func show_record(id: String, record: Dictionary, tile_id: String) -> void:
 	_loading = true
+	auto_objects.show_rule(record.get("auto_objects", {}), object_defs)
 	id_field.text = id
 	title_field.text = String(record.get("name",id))
 	category.text = String(record.get("category","従来の地形"))

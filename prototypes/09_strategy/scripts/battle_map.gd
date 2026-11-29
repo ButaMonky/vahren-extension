@@ -23,6 +23,18 @@ var moves: Dictionary={}
 var sea := 64
 var edge := PackedByteArray()        # マスごとの「岸の形」 0=自動（登れる差ならなだらか） 1=段差を残す
 var blocked := PackedByteArray()     # 通れないオブジェクトが置かれたマス = 1（歩きのユニットは入れない）
+signal auto_objects_changed(region: Rect2i)
+var variation_seed := 0              # 景観の変化に使う地図の種。省略した地図は0
+var auto_exclusions := {}            # 自動の物を再配置しないマス番号
+var show_auto_objects := true
+var auto_placement                   # 地形から作った物はマスごとの軽い配列に保持する
+var _auto_frozen := false
+var _manual_cells := {}
+var _auto_hit_offsets := {}           # 足元以外の占有マス → その形を持つ物の番号
+var _manual_blocked := PackedByteArray()
+var _manual_walk := PackedByteArray()
+var _manual_add := PackedInt32Array()
+var _auto_physical := {}             # 足場・障害物の自動配置が占めているマス
 var objects: Array = []              # 置かれたオブジェクト {"id","x","y","dx","dy","dir","h"（高さ。-1 で定義のまま）,"def","base"}
 var obj_add := PackedInt32Array()    # マスごとの「物の上の面」の高さ（地面からの上乗せ）。歩ける面 = 地面の高さ + これ
 var obj_walk := PackedByteArray()    # 1 = 足場の物の上（地形が水でも歩ける）
@@ -49,6 +61,13 @@ const VERSION := 1
 # 地図ファイル（data/maps/*.json）を読む。形の説明は data/maps/README.md
 func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_object_defs: Dictionary,
 		library_root:=preload("library.gd").ROOT) -> void:
+	auto_placement = null
+	_auto_frozen = false
+	auto_exclusions.clear()
+	_auto_physical.clear()
+	_manual_cells.clear()
+	objects.clear()
+	variation_seed = int(m.get("variation_seed", 0))
 	terrain_library_root=library_root
 	common_terrain_defs = EffectData.terrains_v2(p_terrain_defs)
 	object_defs = p_object_defs
@@ -129,6 +148,10 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 				heights[i] = levels[x] if x < levels.size() else hr.substr(x*2,2).hex_to_int()
 				var digit := er.unicode_at(x)-48 if x < er.length() else 0
 				edge[i] = digit if digit >= 0 and digit <= 9 else 0
+	for number in m.get("auto_exclusions", []):
+		if typeof(number) not in [TYPE_INT, TYPE_FLOAT]: continue
+		var i := int(number)
+		if i == number and i >= 0 and i < n: auto_exclusions[i] = true
 	blocked.resize(n)
 	for o in m.get("objects", []):
 		var id := String(o["id"])
@@ -138,10 +161,14 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 		var def: Dictionary = object_defs[id]
 		var ob := {"id": id, "x": int(o["x"]), "y": int(o["y"]), "dx": float(o.get("dx", 0.0)), "dy": float(o.get("dy", 0.0)),
 			"dir": int(o.get("dir", 0)), "h": int(o.get("h", -1)), "def": def, "base": 0}
+		for key in ["scale", "angle"]:
+			if o.has(key): ob[key] = float(o[key])
 		if o.has("team"):
 			ob["team"] = int(o["team"])
 		objects.append(ob)
 	rebuild_objects()
+	auto_placement = ClassDB.instantiate("AutoPlacementNative")
+	refresh_auto_objects()
 	for k in m.get("points", {}):
 		var p: Array = m["points"][k]
 		points[String(k)] = Vector2(float(p[0]), float(p[1]))
@@ -251,6 +278,8 @@ func rebuild_objects() -> void:
 	obj_walk.fill(0)
 	blocked.resize(n)
 	blocked.fill(0)
+	var previous_cells := _manual_cells
+	_manual_cells = {}
 	for ob in objects:
 		var def: Dictionary = obj_props(ob)
 		var cells := object_cells(ob)
@@ -258,6 +287,7 @@ func rebuild_objects() -> void:
 		for cc in cells:
 			if in_bounds(cc):
 				base = maxi(base, obj_add[idx(cc)])
+				if not _auto_frozen: _manual_cells[idx(cc)] = true
 		ob["base"] = base
 		var h := object_height(ob)
 		var walkable := bool(def.get("walkable", false))
@@ -271,6 +301,188 @@ func rebuild_objects() -> void:
 				blocked[i] = 0
 			elif not bool(def.get("passable", true)):
 				blocked[i] = 1
+	if _auto_frozen: return
+	_manual_blocked = blocked
+	_manual_walk = obj_walk
+	_manual_add = obj_add
+	if auto_placement == null: return
+	# 手置きの占有が変わった範囲だけ、自動の物との重なりを調べ直す。
+	var dirty := Rect2i()
+	for i: int in previous_cells:
+		if not _manual_cells.has(i): dirty = _include_cell(dirty, i)
+	for i: int in _manual_cells:
+		if not previous_cells.has(i): dirty = _include_cell(dirty, i)
+	for entry: Dictionary in _auto_physical.values(): _apply_physical(entry)
+	if dirty.has_area(): refresh_auto_objects(dirty)
+
+
+# 変更したマス番号を、描き直す四角に含める。
+func _include_cell(rect: Rect2i, i: int) -> Rect2i:
+	var cell := Rect2i(i % width, i / width, 1, 1)
+	return rect.merge(cell) if rect.has_area() else cell
+
+
+# 全体を指定した時は設定も読み直す。一筆では最終地形が変わった範囲だけ渡す。
+func refresh_auto_objects(region := Rect2i()) -> void:
+	if _auto_frozen or auto_placement == null: return
+	if not region.has_area():
+		region = Rect2i(0, 0, width, height)
+		auto_placement.configure(region.size, terrain_defs, object_defs)
+		_auto_hit_offsets.clear()
+		var ids: PackedStringArray = auto_placement.type_ids()
+		for type in range(1, ids.size()):
+			for c in object_defs[ids[type]].get("cells", []):
+				var offset := Vector2i(int(c[0]), int(c[1]))
+				if offset == Vector2i.ZERO: continue
+				if not _auto_hit_offsets.has(offset): _auto_hit_offsets[offset] = {}
+				_auto_hit_offsets[offset][type] = true
+	var changed: Rect2i = auto_placement.refresh(region, terrain, cover, void_cells, _manual_cells, auto_exclusions)
+	if not changed.has_area(): return
+	if auto_placement.has_physics() or not _auto_physical.is_empty():
+		_refresh_auto_physics(changed)
+	auto_objects_changed.emit(changed)
+
+
+# 地図順で現在の自動配置を取得する。通常の物を混ぜない。
+func auto_object_indices() -> PackedInt32Array:
+	return auto_placement.indices() if auto_placement != null else PackedInt32Array()
+
+
+# 描画や一覧の件数だけが要る場合は配列を組み立てない。
+func auto_object_count() -> int:
+	return auto_placement.count() if auto_placement != null else 0
+
+
+# 複数マスの物は、つかんだマスから元の配置マスを求める。
+func auto_source_at(cell: Vector2i) -> int:
+	if auto_placement == null or not in_bounds(cell): return -1
+	var types: PackedInt32Array = auto_placement.instance_types()
+	var origin := idx(cell)
+	if types[origin] != 0: return origin
+	for offset: Vector2i in _auto_hit_offsets:
+		var source := cell - offset
+		if not in_bounds(source): continue
+		var i := idx(source)
+		if _auto_hit_offsets[offset].has(types[i]): return i
+	return -1
+
+
+# 選んだ自動の物だけを、手で置いた物と同じ辞書に戻す。
+func auto_object_at(i: int) -> Dictionary:
+	if auto_placement == null or i < 0 or i >= width * height: return {}
+	var types: PackedInt32Array = auto_placement.instance_types()
+	if types[i] == 0: return {}
+	return _auto_record(i, auto_placement.type_ids()[types[i]], auto_placement.positions()[i], auto_placement.transforms()[i])
+
+
+# 描画・戦闘で使う位置は定義の足元を基準にし、地形とマスの印も付けて渡す。
+func _auto_record(i: int, id: String, position: Vector2, variation: Vector2) -> Dictionary:
+	var def: Dictionary = object_defs[id]
+	var anchor: Array = def.get("anchor", [0.5, 0.5])
+	var x := i % width
+	var y := i / width
+	return {"id":id, "x":x, "y":y, "dx":position.x - x - float(anchor[0]),
+		"dy":position.y - y - float(anchor[1]), "dir":0, "h":-1, "def":def, "base":0,
+		"scale":variation.x, "angle":variation.y, "auto_cell":i, "auto_terrain":cover.get(i, terrain[i])}
+
+
+# 地図で実際に通行や高さを変える種類だけ、占有するマスを控える。
+func _refresh_auto_physics(region: Rect2i) -> void:
+	var types: PackedInt32Array = auto_placement.instance_types()
+	var ids: PackedStringArray = auto_placement.type_ids()
+	var next := {}
+	for y in range(region.position.y, region.end.y):
+		for x in range(region.position.x, region.end.x):
+			var i := y * width + x
+			if _auto_physical.has(i):
+				for c: int in _auto_physical[i].cells:
+					blocked[c] = _manual_blocked[c]
+					obj_add[c] = _manual_add[c]
+					obj_walk[c] = _manual_walk[c]
+				_auto_physical.erase(i)
+			if types[i] == 0: continue
+			var def: Dictionary = object_defs[ids[types[i]]]
+			var walk: bool = def.get("walkable", false)
+			if not walk and def.get("passable", true): continue
+			var cells := PackedInt32Array()
+			for cell in def.get("cells", [[0,0]]):
+				cells.append((y + int(cell[1])) * width + x + int(cell[0]))
+			next[i] = {"cells":cells, "walk":walk, "height":int(def.get("height", 0))}
+	for entry: Dictionary in next.values(): _apply_physical(entry)
+	_auto_physical.merge(next)
+	_edges.clear()
+
+
+# 自動配置同士や手置きの物との重なりは配置時に解決済み。
+func _apply_physical(entry: Dictionary) -> void:
+	for c: int in entry.cells:
+		if entry.walk:
+			obj_walk[c] = 1
+			obj_add[c] = entry.height
+			blocked[c] = 0
+		else: blocked[c] = 1
+
+
+# 消した場所に印を残し、塗り直しても同じ位置からは生えないようにする。
+func remove_auto_object(i: int) -> bool:
+	if auto_object_at(i).is_empty(): return false
+	auto_exclusions[i] = true
+	refresh_auto_objects(_include_cell(Rect2i(), i))
+	return true
+
+
+# 固定の物は通常の一覧へ移し、移動後も元の位置で複製されないようにする。
+func fix_auto_object(i: int) -> Dictionary:
+	var ob := auto_object_at(i)
+	if ob.is_empty(): return {}
+	auto_exclusions[i] = true
+	ob.erase("auto_cell")
+	ob.erase("auto_terrain")
+	objects.append(ob)
+	rebuild_objects()
+	return ob
+
+
+# 一括固定では個々の物を追加するたびに通行や配置を作り直さない。
+func fix_all_auto_objects() -> void:
+	if auto_object_count() == 0: return
+	_transfer_auto_objects(true)
+	rebuild_objects()
+
+
+# 地図の印を消すと、現在の地形と手置きの物を基に再び配置する。
+func clear_auto_exclusions() -> void:
+	if auto_exclusions.is_empty(): return
+	var dirty := Rect2i()
+	for i: int in auto_exclusions: dirty = _include_cell(dirty, i)
+	auto_exclusions.clear()
+	refresh_auto_objects(dirty)
+
+
+# 戦闘に渡すときだけ通常の物に変え、その後の地形変化では作り直さない。
+func freeze_auto_objects() -> void:
+	if _auto_frozen: return
+	_auto_frozen = true
+	if auto_placement == null: return
+	_transfer_auto_objects(false)
+	auto_placement = null
+	_auto_physical.clear()
+	_manual_cells.clear()
+	rebuild_objects()
+
+
+# 連続配列を一度だけ取得して、地図順に普通の物へ書き出す。
+func _transfer_auto_objects(remember: bool) -> void:
+	var types: PackedInt32Array = auto_placement.instance_types()
+	var ids: PackedStringArray = auto_placement.type_ids()
+	var positions: PackedVector2Array = auto_placement.positions()
+	var transforms: PackedVector2Array = auto_placement.transforms()
+	for i in auto_object_indices():
+		var ob := _auto_record(i, ids[types[i]], positions[i], transforms[i])
+		ob.erase("auto_cell")
+		ob.erase("auto_terrain")
+		objects.append(ob)
+		if remember: auto_exclusions[i] = true
 
 
 # マス i の歩ける面の高さ（地面＋物）
@@ -317,6 +529,7 @@ func h_at_pos(pos: Vector2) -> int:
 # 地図ごとの上書き（terrain_overrides）を当てて、この地図で使う地形の定義を作り直す
 func refresh_terrain_overrides() -> void:
 	terrain_defs = EffectData.apply_overrides(base_terrain_defs, terrain_overrides)
+	if auto_placement != null and not _auto_frozen: refresh_auto_objects()
 
 
 func effective_terrain_at(c: Vector2i) -> String:
@@ -640,6 +853,8 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 			o["dir"] = ob["dir"]
 		if int(ob.get("h", -1)) >= 0:
 			o["h"] = ob["h"]
+		if float(ob.get("scale", 1.0)) != 1.0: o.scale = ob.scale
+		if float(ob.get("angle", 0.0)) != 0.0: o.angle = ob.angle
 		if ob.has("team"):
 			o["team"] = ob["team"]
 		objs.append(o)
@@ -677,6 +892,11 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 		ds.append(o)
 	var result := {"format": FORMAT, "version": VERSION, "name": name, "size": [width, height]}
 	result.merge(grid)
+	if variation_seed != 0: result.variation_seed = variation_seed
+	if not auto_exclusions.is_empty():
+		var indices := auto_exclusions.keys()
+		indices.sort()
+		result.auto_exclusions = indices
 	result.merge({"objects": objs, "points": pts, "areas": ars, "zones": zs, "deploy": ds, "gimmicks": gimmicks})
 	for k in ["world", "weather", "bgm"]:
 		if String(get(k)) != "":
@@ -698,7 +918,7 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 
 # 地図ファイルの文字（行ごとに1行で、人が読みやすい形）
 static func dict_to_text(m: Dictionary) -> String:
-	var keys := ["format", "version", "sea", "void", "edges", "cover", "side", "slope_threshold", "name", "world", "weather", "bgm", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts"]
+	var keys := ["format", "version", "sea", "void", "edges", "cover", "side", "slope_threshold", "variation_seed", "auto_exclusions", "name", "world", "weather", "bgm", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts"]
 	var parts: Array[String] = []
 	for k in keys:
 		if not m.has(k):
