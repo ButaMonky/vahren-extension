@@ -43,4 +43,52 @@
 
 作業の起点は prototypes-02-09 の d20b508。作業ブランチは codex/terrain-lua-hook。
 
-依頼範囲との照合：結果：OK 17 件、NG 0 件
+初回の範囲検査は OK 17 件、NG 0 件。
+
+## マージ前の確認
+
+### 同梱した Lua
+
+標準の Lua 5.4.5（PUC-Rio）を、Godot LuaAPI v2.1-beta11 の通常版 `gdextension.zip` から組み込んだ。Windows x86_64 の DLL と Linux x86_64 の SO の両方で、埋め込みの版表示が `Lua 5.4.5` だった。両ファイルと同梱の LICENSE は配布アーカイブ内のものとバイト単位で一致した。アーカイブの SHA-256 は `d27808165e0573c85450862948cf502a4ae6b21ba1b33271ab67ad49c04ef157`。Lua と LuaAPI はともに MIT ライセンスで、配布元の著作権表示・許諾文を同梱した。[LuaAPI の配布版](https://github.com/WeaselGames/godot_luaAPI/releases/tag/v2.1-beta11)・[Lua のライセンス](https://www.lua.org/license.html)
+
+### PR に含まれるファイル
+
+| 区分 | リポジトリのルートからのパス |
+| --- | --- |
+| 追加 | `docs/codex/reports/2026-11-30_terrain-lua.md` |
+| 追加 | `docs/codex/reports/images/terrain-lua-maker.png` |
+| 更新 | `docs/editor-guide.md` |
+| 追加 | `prototypes/09_strategy/addons/luaAPI/LICENSE` |
+| 追加 | `prototypes/09_strategy/addons/luaAPI/README.md` |
+| 追加 | `prototypes/09_strategy/addons/luaAPI/bin/.gdignore` |
+| 追加 | `prototypes/09_strategy/addons/luaAPI/bin/libluaapi.linux.template_release.x86_64.so` |
+| 追加 | `prototypes/09_strategy/addons/luaAPI/bin/libluaapi.windows.template_release.x86_64.dll` |
+| 追加 | `prototypes/09_strategy/addons/luaAPI/luaAPI.gdextension` |
+| 更新 | `prototypes/09_strategy/scripts/editor/editor_main.gd` |
+| 更新 | `prototypes/09_strategy/scripts/editor/terrain_maker.gd` |
+| 更新 | `prototypes/09_strategy/scripts/editor/terrain_maker_form.gd` |
+| 更新 | `prototypes/09_strategy/scripts/main.gd` |
+| 更新 | `prototypes/09_strategy/scripts/strategy/strategy_battle.gd` |
+| 追加 | `prototypes/09_strategy/scripts/terrain_lua.gd` |
+| 追加 | `prototypes/09_strategy/tests/check_terrain_lua_limits.gd` |
+| 追加 | `prototypes/09_strategy/tests/editor_terrain_lua.gd` |
+| 更新 | `tools/run_tests.ps1` |
+
+### 作者のスクリプトの実行範囲
+
+各地形の開始時に新しい Lua 環境を用意する。作者に渡す名前はログを書く `log` と地形 ID の `terrain_id` の2つ。ゲーム側は本文の読み込みと命令数の監視のために `load` と `debug.sethook` を使う。作者の本文は専用の環境でテキストとして読み込む。
+
+| 確認対象 | 試験で呼び出したもの |
+| --- | --- |
+| ファイル・OS・外部モジュール | `io.open`、`os.getenv`、`require`、`dofile`、`loadfile`、`package.searchpath` |
+| 文字列の実行・内部の参照 | `load`、`debug.getinfo`、`getmetatable` |
+| 乱数・時刻 | `math.random`、`math.randomseed`、`os.time`、`os.clock` はすべて無効 |
+| その他の組み込み関数 | `collectgarbage`、`print` |
+
+各呼び出しの前後にログを置き、直前のログだけが残ること、エラーが本文の2行目と利用できない名前を指すことを個別に検査した。許可した計算とログ出力は同じ入口で確認した。
+
+| マージ前に追加した試験 | 成功 | 失敗 |
+| --- | ---: | ---: |
+| check_terrain_lua_limits（通常の計算とログ1項目、禁止した呼び出し15項目、同じ種での戦闘2項目） | 18 | 0 |
+
+種 `12345` で草地に開始スクリプトを設定し、戦闘を2回、決着まで実行した。どちらも草地のログは `[地形Lua:grass] grass=6` の1行、戦闘結果は `tick=3246 winner=1 hash=51d5af49ae1cb90c` だった。この試験は途中で部隊に命令を出さずに進める。上表の従来の戦闘照合7本は初回に確認済み。今回の追加差分は試験と報告書の2ファイル。最終の範囲検査は OK 18 件、NG 0 件。
