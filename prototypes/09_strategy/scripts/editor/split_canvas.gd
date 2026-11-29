@@ -206,7 +206,7 @@ func sync() -> void:
 	_area = _visible_cells()
 	var draw_slice := _area if projection == "iso" else Rect2i(0,0,1,1)
 	var compact:bool=projection=="iso" and editor.map.width*editor.map.height>=131072 and maxi(editor.map.width,editor.map.height)<=2048
-	if compact and (draw_slice!=_slice or shared.update_count!=_run_update):
+	if compact and (draw_slice!=_slice or shared.geometry_revision!=_run_update):
 		var buf:PackedFloat32Array=editor.layer_stack.compositor().terrain_runs(shared.height_bytes,Vector2i(editor.map.width,editor.map.height),draw_slice)
 		var count := buf.size()/12
 		# 一筆で面の数が少し増減しても表示用メモリーを使い回す。
@@ -220,7 +220,7 @@ func sync() -> void:
 		_runs.visible_instance_count = count
 		_ground.multimesh=_runs
 		_material.set_shader_parameter("compact",true)
-		_run_update=shared.update_count
+		_run_update=shared.geometry_revision
 		_slice=draw_slice
 	elif not compact and (draw_slice != _slice or _ground.multimesh!=_batch):
 		_ground.multimesh=_batch

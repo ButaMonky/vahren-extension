@@ -199,19 +199,7 @@ static func grow_footprint(m, before: Dictionary, size: Vector2i, offset: Vector
 	grid.heights = _pad_bytes(old.heights.to_byte_array(), Image.FORMAT_RGBA8, old_size, size, offset, Color8(level,0,0,0)).to_int32_array()
 	grid.edge = _pad_bytes(old.edge, Image.FORMAT_R8, old_size, size, offset, Color.BLACK)
 	grid.holes = _pad_bytes(old.holes, Image.FORMAT_R8, old_size, size, offset, Color8(1,0,0))
-	var row: Array[String] = []
-	row.resize(size.x)
-	row.fill(terrain_id)
-	var left := row.slice(0, offset.x)
-	var right := row.slice(offset.x + old_size.x)
-	for y in size.y:
-		var src := y - offset.y
-		if src < 0 or src >= old_size.y:
-			grid.terrain.append_array(row)
-		else:
-			grid.terrain.append_array(left)
-			grid.terrain.append_array(old.terrain.slice(src * old_size.x, (src + 1) * old_size.x))
-			grid.terrain.append_array(right)
+	grid.terrain = _pad_terrain(old.terrain,old_size,size,offset,terrain_id)
 	for p: Vector2i in marks:
 		var c := p + offset
 		if Rect2i(Vector2i.ZERO,size).has_point(c):
@@ -220,6 +208,25 @@ static func grow_footprint(m, before: Dictionary, size: Vector2i, offset: Vector
 	result.size = [size.x,size.y]
 	result["_editor_grid"] = grid
 	_move_features(m, result, size, offset, [0,0,0,0,0])
+	return result
+
+
+# 旧地図の各行を左右の余白と合わせ、地形名をまとめて移す。
+static func _pad_terrain(source: Array[String], old_size: Vector2i, size: Vector2i, offset: Vector2i, fill: String) -> Array[String]:
+	var result: Array[String] = []
+	var row: Array[String] = []
+	row.resize(size.x)
+	row.fill(fill)
+	var left := row.slice(0, offset.x)
+	var right := row.slice(offset.x + old_size.x)
+	for y in size.y:
+		var src := y - offset.y
+		if src < 0 or src >= old_size.y:
+			result.append_array(row)
+		else:
+			result.append_array(left)
+			result.append_array(source.slice(src * old_size.x, (src + 1) * old_size.x))
+			result.append_array(right)
 	return result
 
 
@@ -277,6 +284,86 @@ static func layer_data(ed,size: Vector2i,delta: Vector2i, source: Dictionary = {
 		data.layers[i].offset[0]+=delta.x
 		data.layers[i].offset[1]+=delta.y
 	return data
+
+# 背景だけを拡張する。他のレイヤーの画素や編集履歴が参照している辞書はそのまま使う。
+static func _grown_background(stack, old: Dictionary, size: Vector2i, delta: Vector2i, terrain_id: String, level: int) -> Dictionary:
+	var bg := old.duplicate()
+	bg.size = size
+	bg.terrain = _pad_terrain(old.terrain,old.size,size,delta,terrain_id)
+	for key in ["heights","mask","coverage"]:
+		if not old.has(key): continue
+		var values: PackedFloat32Array = old[key]
+		var fill := float(level) if key == "heights" else 1.0
+		bg[key] = _pad_bytes(values.to_byte_array(),Image.FORMAT_RF,old.size,size,delta,Color(fill,0,0)).to_float32_array()
+	for key in stack.Surfaces.KEYS:
+		bg[key] = stack.SurfaceFile.shifted(old[key],old.size.x,size,delta)
+	return bg
+
+
+# レイヤーをずらした状態で、元の地図からはみ出していた部分だけを新しい背景に重ねる。
+static func _compose_growth_bands(ed, model: Dictionary, old: Rect2i) -> bool:
+	var stack = ed.layer_stack
+	var bg: Dictionary = stack.layers[0]
+	var size: Vector2i = bg.size
+	var bounds := Rect2i(Vector2i.ZERO,size)
+	var bands := [Rect2i(0,0,size.x,old.position.y),Rect2i(0,old.end.y,size.x,size.y-old.end.y),
+		Rect2i(0,old.position.y,old.position.x,old.size.y),Rect2i(old.end.x,old.position.y,size.x-old.end.x,old.size.y)]
+	var grid = model["_editor_grid"]
+	var recomposed := false
+	for band: Rect2i in bands:
+		if not band.has_area(): continue
+		# 通常の背景には指定した地形・高さがすでに入っている。
+		var needed: bool = not bg.visible or bg.mode != "normal" or bg.opacity != 1.0 or bg.has("group_id") or bg.get("parent","") != ""
+		for i in range(1,stack.layers.size()):
+			if stack.layers[i].visible and stack.area(stack.layers[i]).intersects(band):
+				needed = true
+				break
+		if not needed: continue
+		var prepared: Array = stack.groups.effective(stack,band,ed.map.sea)
+		var result: Dictionary = stack.compositor().compose_into(prepared,band,ed.map.sea,size,grid.heights,grid.terrain,true)
+		grid.heights = result.heights
+		for key in stack.Surfaces.KEYS:
+			var surfaces: Dictionary = stack.SurfaceFile.decode(model.get(key,[]),bounds.get_area())
+			stack.Surfaces.compose(surfaces,bounds,prepared,band,key)
+			if surfaces.is_empty(): model.erase(key)
+			else: model[key] = stack.SurfaceFile.encode(surfaces)
+		recomposed = true
+	return recomposed
+
+
+# 繰り返し拡張・取り消し・やり直しで同じ上層を使い、位置だけを戻せるようにする。
+static func _position_layers(stack, bg: Dictionary, delta: Vector2i, selected: int) -> void:
+	stack.layers[0] = bg
+	for i in range(1,stack.layers.size()): stack.layers[i].offset += delta
+	stack.selected = selected
+	stack.groups.editing = {}
+	stack.groups.showing = false
+
+
+# 記録済みの合成結果と背景を戻す。取り消した先の筆も当時のレイヤーに届く。
+static func _restore_growth(ed, model: Dictionary, bg: Dictionary, delta: Vector2i, selected: int) -> void:
+	_position_layers(ed.layer_stack,bg,delta,selected)
+	ed.replace_map(model,false,{},ed._height_ui.selected_id == "footprint",true)
+	ed.layer_stack._notify_changed(true)
+	ed.layer_stack._notify_patch(bg,Rect2i())
+
+
+# 複数レイヤーでも以前の合成結果を移し、必要な外周だけを計算する。
+static func apply_layered_growth(ed, before: Dictionary, after: Dictionary, delta: Vector2i, terrain_id: String, level: int) -> bool:
+	var stack = ed.layer_stack
+	var selected: int = stack.selected
+	var old: Dictionary = stack.layers[0]
+	var size := Vector2i(after.size[0],after.size[1])
+	var bg := _grown_background(stack,old,size,delta,terrain_id,level)
+	_position_layers(stack,bg,delta,selected)
+	var changed_band := _compose_growth_bands(ed,after,Rect2i(delta,old.size))
+	if not changed_band: ed.minimap.prepare_growth(ed,delta)
+	ed.replace_map(after,false,{},ed._height_ui.selected_id == "footprint",true)
+	stack._notify_changed(true)
+	stack._notify_patch(bg,Rect2i())
+	ed.push_custom("地図の形",_restore_growth.bind(ed,before,old,-delta,selected),_restore_growth.bind(ed,after,bg,delta,selected))
+	return not changed_band
+
 
 static func apply(ed,d: Dictionary,delta: Vector2i, previous: Dictionary = {}, keep_footprint := false, fill_terrain := "grass", fill_height := -1) -> void:
 	if ed.layer_stack.layers.size() == 1:

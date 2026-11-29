@@ -234,7 +234,25 @@ class EditorMinimap extends Minimap:
 		size = custom_minimum_size
 		return true
 
+	# 最近傍拡大で、見本の各画素が最終画像のどこから始まるかを求める。
+	# Godotで1行だけ拡大するので、端や半画素の丸めも元の画像処理とそろう。
+	func _nearest_edges(samples:int, pixels:int) -> PackedInt32Array:
+		var numbers := PackedFloat32Array()
+		numbers.resize(samples)
+		for i in samples: numbers[i] = i
+		var strip := Image.create_from_data(samples,1,false,Image.FORMAT_RF,numbers.to_byte_array())
+		strip.resize(pixels,1,Image.INTERPOLATE_NEAREST)
+		var expanded := strip.get_data().to_float32_array()
+		var edges := PackedInt32Array([0])
+		for i in range(1,pixels):
+			if expanded[i] != expanded[i-1]: edges.append(i)
+		edges.append(pixels)
+		return edges
+
 	func setup(p_view,p_camera:Camera2D,terrain_defs:Dictionary) -> void:
+		setup_map(p_view,p_camera,terrain_defs,-1)
+
+	func setup_map(p_view,p_camera:Camera2D,terrain_defs:Dictionary,peak:int) -> void:
 		var old := old_area
 		old_area = Rect2i()
 		growth_revision = -1
@@ -242,7 +260,7 @@ class EditorMinimap extends Minimap:
 			_remember_map(p_view.sim.map)
 			return
 		if p_view.sim.map.width*p_view.sim.map.height<131072:
-			super(p_view,p_camera,terrain_defs)
+			super.setup(p_view,p_camera,terrain_defs)
 			_remember_map(p_view.sim.map)
 			return
 		view=p_view;camera=p_camera
@@ -253,22 +271,58 @@ class EditorMinimap extends Minimap:
 		_origin=Vector2(m.height*2,0)
 		_scale=MAX_W/pixels.x
 		var reduced:=Vector2i(int(MAX_W),ceili(pixels.y*_scale))
-		_img=Image.create_empty(reduced.x,reduced.y,false,Image.FORMAT_RGBA8)
-		_maxh=1
-		for h in m.heights:_maxh=maxi(_maxh,h)
-		var palette:Dictionary={}
-		for id in terrain_defs:palette[id]=Color(String(terrain_defs[id].get("color","#808080")))
-		for y in reduced.y:
-			for x in reduced.x:
-				var diff:=((x+.5)/_scale-_origin.x)/2.0
-				var sum:float=(y+.5)/_scale
-				var c:=Vector2i(floori((sum+diff)*.5),floori((sum-diff)*.5))
-				if m.in_bounds(c):
-					var i:int=m.idx(c)
-					var col:Color=palette.get(m.terrain[i],Color.GRAY)
-					col=col.lightened(.35*clampf(float(m.heights[i])/_maxh,0,1))
-					_img.set_pixel(x,y,col.darkened(.45) if m.blocked[i] else col)
-		_img.resize(pixels.x,pixels.y,Image.INTERPOLATE_NEAREST)
+		_img=Image.create_empty(pixels.x,pixels.y,false,Image.FORMAT_RGBA8)
+		var left := _nearest_edges(reduced.x,pixels.x)
+		var top := _nearest_edges(reduced.y,pixels.y)
+		var width: int = m.width
+		var height: int = m.height
+		var heights: PackedInt32Array = m.heights
+		var terrain: Array[String] = m.terrain
+		var blocked: PackedByteArray = m.blocked
+		# 読み込み時に、描画用に調べた最高点をミニマップでも使う。
+		_maxh = maxi(1,peak)
+		if peak < 0:
+			for h: int in heights: _maxh = maxi(_maxh,h)
+		var palette: Dictionary = {}
+		for id in terrain_defs: palette[id] = Color(String(terrain_defs[id].get("color","#808080")))
+		# 同じ画面列の座標を使い回し、各画素で地図の辞書を引き直す処理を省く。
+		var differences := PackedFloat64Array()
+		for x in reduced.x: differences.append(((x+.5)/_scale-_origin.x)/2.0)
+		# 隣り合う画素が同じ地形・高さなら、色を一度だけ求めて一列まとめて描く。
+		for y: int in reduced.y:
+			var sum_y := (y+.5)/_scale
+			var y0 := top[y]
+			var span := top[y+1]-y0
+			var run := -1
+			var last_id := ""
+			var last_height := 0
+			var last_wall := 0
+			var color := Color.TRANSPARENT
+			for x: int in reduced.x:
+				var diff := differences[x]
+				var column := floori((sum_y+diff)*.5)
+				var row := floori((sum_y-diff)*.5)
+				if column<0 or column>=width or row<0 or row>=height:
+					if run >= 0:
+						_img.fill_rect(Rect2i(left[run],y0,left[x]-left[run],span),color)
+						run = -1
+						break
+					continue
+				var i := row*width+column
+				var id := terrain[i]
+				var level := heights[i]
+				var wall := blocked[i]
+				if run >= 0:
+					if id == last_id and level == last_height and wall == last_wall: continue
+					_img.fill_rect(Rect2i(left[run],y0,left[x]-left[run],span),color)
+				run = x
+				last_id = id
+				last_height = level
+				last_wall = wall
+				color = palette.get(id,Color.GRAY)
+				color = color.lightened(.35*clampf(float(level)/_maxh,0,1))
+				if wall: color = color.darkened(.45)
+			if run >= 0: _img.fill_rect(Rect2i(left[run],y0,pixels.x-left[run],span),color)
 		_tex=ImageTexture.create_from_image(_img)
 		custom_minimum_size=Vector2(pixels)*_scale+Vector2.ONE*PAD*2
 		size=custom_minimum_size
@@ -876,7 +930,7 @@ func _load_map(m: Dictionary, keep_mask := false, expanding_footprint := false) 
 	view.setup(sim, tileset)
 	view.visible = view_mode == "iso"
 	top_view.queue_redraw()
-	minimap.setup(view, camera, map.terrain_defs)
+	minimap.setup_map(view, camera, map.terrain_defs,maxh)
 	view.minimap = minimap
 	_section.reset_map()
 	_refresh_zoom_limits()
@@ -920,14 +974,14 @@ func refresh_world_terrains() -> void:
 
 
 # 地図全体の交換を一回で元に戻せるようにする。
-func replace_map(d: Dictionary, record := true, previous: Dictionary = {}, keep_footprint := false) -> void:
+func replace_map(d: Dictionary, record := true, previous: Dictionary = {}, keep_footprint := false, keep_layers := false) -> void:
 	# 交換前の地図で描いた断面を、その地図の履歴として先に確定する。
 	_section.finish_drag()
 	if record:
 		_push_record({"layers_before":layer_stack.export_layers() if layer_stack.layers.size() > 1 else {}, "snapshot_before": map.to_dict().duplicate(true) if previous.is_empty() else previous.duplicate(true), "snapshot_after": d.duplicate(true),
 			"selection_before": selection_mask.copy(), "rect_before": selection_tool().rect}, "地図の入れ替え")
 	_load_map(d, false, keep_footprint)
-	layer_stack.reset(self)
+	if not keep_layers: layer_stack.reset(self)
 	if not keep_footprint:
 		_select_tool(tool_i)
 	dirty = true

@@ -17,6 +17,8 @@ var _source := PackedVector2Array()
 var _corner := PackedByteArray()
 var _regular := {}
 var _cuts := {}
+var _stencils := {}
+var _top_indices := PackedInt32Array()
 var _composites := {}
 var _overlays := {}
 var _top := {}
@@ -34,6 +36,7 @@ func setup(map, tiles) -> void:
 	_definitions.clear()
 	_regular.clear()
 	_cuts.clear()
+	_stencils.clear()
 	_composites.clear()
 	_overlays.clear()
 	_top.clear()
@@ -62,6 +65,23 @@ func setup(map, tiles) -> void:
 			_corner.append(q)
 
 
+	# 地図内の全素材に共通する、ひし形から真上の一画素への対応。
+	var top_size := _size.x/2
+	_top_indices.resize(top_size*top_size)
+	for y in top_size:
+		for x in top_size:
+			var u := (x+.5)/top_size
+			var v := (y+.5)/top_size
+			var sx := clampi(floori((1+u-v)*.5*_size.x),0,_size.x-1)
+			var sy := clampi(floori((u+v)*.5*_size.y),0,_size.y-1)
+			_top_indices[y*top_size+x] = sy*_size.x+sx
+
+
+# 素材と地形定義を保った外周拡張では、絵の組み合わせを使い続ける。
+func use_grown_map(map) -> void:
+	_map = map
+
+
 # 資料にないIDは従来の素材への割り当てを使う。
 func _definition(id: String) -> Dictionary:
 	if not _definitions.has(id):
@@ -83,10 +103,17 @@ func _connected(a: Vector2i, b: Vector2i) -> bool:
 func _donors(cell: Vector2i, id: String) -> Dictionary:
 	var found := {}
 	var own_priority: int = _definition(id).priority
+	var width: int = _map.width
+	var height: int = _map.height
+	var ground: Array[String] = _map.terrain
+	var cover: Dictionary = _map.cover
+	var holes: PackedByteArray = _map.void_cells
 	for k in NEIGHBORS.size():
 		var c: Vector2i = cell + NEIGHBORS[k]
-		if not _map.in_bounds(c) or _map.is_void(c): continue
-		var other: String = _map.effective_terrain_at(c)
+		if c.x<0 or c.x>=width or c.y<0 or c.y>=height: continue
+		var index := c.y*width+c.x
+		if not holes.is_empty() and holes[index] != 0: continue
+		var other: String = cover.get(index,ground[index])
 		if other == id: continue
 		var d := _definition(other)
 		if d.priority <= own_priority or d.width <= 0 or not _connected(cell,c): continue
@@ -134,6 +161,18 @@ func _procedural(uv: Vector2, mask: int, width: float, shape: String) -> bool:
 	return (mask & diagonal) != 0 and uv.distance_to(corner)*16 <= _edge_depth(shape,width,uv.x+uv.y,4)
 
 
+# 一方向の境目の型を素材間で共有し、組み合わせが増えても同じ輪郭を計算し直さない。
+func _stencil(shape: String, width: float, direction: int) -> Image:
+	var key := [shape,width,direction]
+	if not _stencils.has(key):
+		var mask := Image.create_empty(_size.x,_size.y,false,Image.FORMAT_RGBA8)
+		for i in _pixel.size():
+			if _procedural(_uv[i],direction,width,shape):
+				mask.set_pixelv(Vector2i(_pixel[i]),Color.WHITE)
+		_stencils[key] = mask
+	return _stencils[key]
+
+
 # 同じ種類・方向の組み合わせに一枚だけ切り抜きを持つ。
 func _cut(id: String, mask: int, layer: int) -> Image:
 	var key := [id,mask,layer]
@@ -142,16 +181,19 @@ func _cut(id: String, mask: int, layer: int) -> Image:
 	var result := Image.create_empty(_size.x,_size.y,false,Image.FORMAT_RGBA8)
 	var sheet: int = d.sheet
 	var base := _base(layer)
-	var bits := [_sheet_bits(mask,0),_sheet_bits(mask,1),_sheet_bits(mask,2),_sheet_bits(mask,3)]
-	for i in _pixel.size():
-		var p := Vector2i(_pixel[i])
-		if sheet >= 0:
+	if sheet >= 0:
+		var bits := [_sheet_bits(mask,0),_sheet_bits(mask,1),_sheet_bits(mask,2),_sheet_bits(mask,3)]
+		for i in _pixel.size():
 			var variant: int = bits[_corner[i]]
 			if variant:
 				var art: Image = _tiles.layer_tiles[sheet][variant]
-				result.set_pixelv(p,art.get_pixelv(Vector2i(_source[i])))
-		elif _procedural(_uv[i],mask,d.width,d.shape):
-			result.set_pixelv(p,base.get_pixelv(p))
+				result.set_pixelv(Vector2i(_pixel[i]),art.get_pixelv(Vector2i(_source[i])))
+	else:
+		var bounds := Rect2i(Vector2i.ZERO,_size)
+		for side in NEIGHBORS.size():
+			var direction := 1 << side
+			if mask & direction:
+				result.blit_rect_mask(base,_stencil(d.shape,d.width,direction),bounds,Vector2i.ZERO)
 	_cuts[key] = result
 	return result
 
@@ -238,15 +280,12 @@ func _unproject(image: Image) -> Image:
 	var key := image.get_instance_id()
 	if not _top.has(key):
 		var w := _size.x / 2
-		var img := Image.create_empty(w,w,false,Image.FORMAT_RGBA8)
-		for y in w:
-			for x in w:
-				var u := (x+.5)/w
-				var v := (y+.5)/w
-				var sx := clampi(floori((1+u-v)*.5*_size.x),0,_size.x-1)
-				var sy := clampi(floori((u+v)*.5*_size.y),0,_size.y-1)
-				img.set_pixel(x,y,image.get_pixel(sx,sy))
-		_top[key] = img
+		# RGBA8の四成分を一組で写し、元の半透明の画素もそのまま保つ。
+		var rgba := image.get_data().to_int32_array()
+		var pixels := PackedInt32Array()
+		pixels.resize(_top_indices.size())
+		for i in pixels.size(): pixels[i] = rgba[_top_indices[i]]
+		_top[key] = Image.create_from_data(w,w,false,Image.FORMAT_RGBA8,pixels.to_byte_array())
 	return _top[key]
 
 

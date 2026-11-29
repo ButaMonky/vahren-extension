@@ -91,11 +91,13 @@ func apply(ed) -> void:
 	var d: Dictionary = preload("resize_map.gd").grow_footprint(ed.map, previous, bounds.size, delta, pending, terrain_id, level)
 	var marks := pending
 	pending = {}
-	var single_layer: bool = ed.layer_stack.layers.size() == 1
-	if single_layer: ed.minimap.prepare_growth(ed, delta)
-	var selected := String(ed._height_ui.selected_id)
-	preload("resize_map.gd").apply(ed,d,delta,previous,selected == "footprint",terrain_id,level)
-	if single_layer and ed.split_view.enabled and ed.overview.source == old_map:
+	var reuse_images := true
+	if ed.layer_stack.layers.size() == 1:
+		ed.minimap.prepare_growth(ed,delta)
+		ed.replace_map(d,true,previous,ed._height_ui.selected_id == "footprint")
+	else:
+		reuse_images = preload("resize_map.gd").apply_layered_growth(ed,previous,d,delta,terrain_id,level)
+	if reuse_images and ed.split_view.enabled and ed.overview.source == old_map:
 		ed.overview._build(ed, delta, marks, level)
 
 # 変更のあるマスだけを履歴に保存する。各マスは必ず反対の値に戻せる。
