@@ -44,7 +44,7 @@ $terminal = @{
     editor_objects='取り込んだ物が使える：はい'; editor_gimmick='台本の書き出しと読み直しが同じ：はい'; editor_fort='砦の試験　失敗 0 件'
 }
 $available = @(Get-ChildItem -LiteralPath "$project/tests" -Filter '*.gd' | Where-Object {
-    ($_.BaseName -match '^(editor_|check_)' -or $_.BaseName -in @('paint_core','layer_core','curve_core','noise_core','map_v2','edge_slopes','erosion_core','cover_core','terrain_id_name')) -and $_.BaseName -notin @('check_audio','check_fx_gap')
+    ($_.BaseName -match '^(editor_|check_)' -or $_.BaseName -in @('paint_core','layer_core','curve_core','noise_core','map_v2','edge_slopes','erosion_core','cover_core','terrain_id_name','lua_trusted')) -and $_.BaseName -notin @('check_audio','check_fx_gap')
 } | ForEach-Object BaseName)
 if (!$Tests) { $Tests = @($golden.Keys) + @($available | Where-Object { !$golden.Contains($_) } | Sort-Object) }
 foreach ($name in $Tests) { if ($name -notin $available) { throw "指定した試験がありません $name" } }
