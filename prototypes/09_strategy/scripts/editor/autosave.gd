@@ -27,6 +27,7 @@ func _exit_tree() -> void:
 	if marker!="" and FileAccess.file_exists(marker):DirAccess.remove_absolute(marker)
 
 func busy() -> bool:
+	if ed.has_node("TerrainNoiseScatter"): return true
 	return ed._painting or ed.paint_input.drawing or ed.more_paint.dragging or ed.footprint.painting or ed.edge_slope.dragging or ed.layer_ops.dragging or ed.transform_tools.dragging or ed._section.is_dragging() or ed.path_tool.drag!="" or ed.selection_extras.before!=null
 
 func _process(delta:float) -> void:

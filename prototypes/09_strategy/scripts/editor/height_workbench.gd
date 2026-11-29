@@ -238,7 +238,7 @@ func _menu_items(category: String) -> Array:
 		"表示":
 			for label in Catalog.VIEWS + ["高さの色分け","坂/崖の指定","基準の高さの線"]: result.erase(label)
 		"地図": result.append("地形タイル")
-		"フィルター": return ["選択範囲を歪める"]
+		"フィルター": return ["ノイズで地形を散らす", "選択範囲を歪める"]
 		"ウィンドウ": result.erase("断面の窓")
 	return result
 
@@ -369,6 +369,8 @@ func _menu_choice(item: int, category: String) -> void:
 		editor.set_mode("assets")
 	elif caption == "画像から地形を作る":
 		preload("image_layer_dialog.gd").choose(editor,true)
+	elif caption == "ノイズで地形を散らす":
+		preload("terrain_noise_scatter.gd").open(editor)
 	elif caption == "ノイズで描く":
 		preload("height_noise.gd").show_noise(editor)
 	elif category == "色":
