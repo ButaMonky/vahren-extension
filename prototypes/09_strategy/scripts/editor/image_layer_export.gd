@@ -42,6 +42,6 @@ static func write(ed,path: String,merged: bool,format: int,stretch: bool,alpha: 
 	var img:=Image.create_empty(l.size.x,l.size.y,false,Image.FORMAT_RGBA8)
 	for i in l.terrain.size():
 		var c:=Color.from_string(ed.data.terrains.get(l.terrain[i],{}).get("color","#808080"),Color.GRAY)
-		if alpha and not l.influence.is_empty(): c.a=l.influence[i]
+		if alpha: c.a=0.0 if l.terrain[i]=="" else 1.0
 		img.set_pixel(i%l.size.x,i/l.size.x,c)
 	return img.save_png(path)

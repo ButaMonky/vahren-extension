@@ -251,7 +251,8 @@ func thumbnail(layer: Dictionary, row: TreeItem = null, dirty := Rect2i()) -> Im
 	var dims: Vector2i = layer.size
 	var heights: PackedFloat32Array = layer.heights
 	var influence: PackedFloat32Array = layer.influence
-	var noise:bool=layer.has("noise_recipe")
+	var show_terrain := color_picker.selected == 1
+	var noise:bool=layer.has("noise_recipe") and not show_terrain
 	var area:=_noise_area(dims,influence) if noise else Rect2i(Vector2i.ZERO,dims)
 	var factor:=float(thumb_size)/maxi(area.size.x,area.size.y)
 	var minimum:=maxi(1,thumb_size/3) if noise else 1
@@ -279,7 +280,6 @@ func thumbnail(layer: Dictionary, row: TreeItem = null, dirty := Rect2i()) -> Im
 		start = Vector2i(sample_x.bsearch(dirty.position.x),sample_y.bsearch(dirty.position.y*dims.x))
 		stop = Vector2i(sample_x.bsearch(dirty.end.x),sample_y.bsearch(dirty.end.y*dims.x))
 		if start.x >= stop.x or start.y >= stop.y: return row.get_icon(1)
-	var show_terrain := color_picker.selected == 1
 	for y in range(start.y,stop.y):
 		for x in range(start.x,stop.x):
 			var i:=sample_y[y]+sample_x[x]
@@ -290,7 +290,9 @@ func thumbnail(layer: Dictionary, row: TreeItem = null, dirty := Rect2i()) -> Im
 			if show_terrain and ed.data.terrains.has(terrain[i]):
 				color = Color(String(ed.data.terrains[terrain[i]].get("color", "#808080")))
 			var back := Color("#929292") if ((x / 6 + y / 6) % 2) == 0 else Color("#636363")
-			pic.set_pixel(x + margin.x, y + margin.y, color if influence.is_empty() else back.lerp(color, influence[i]))
+			if show_terrain: color=back if terrain[i]=="" else color
+			elif not influence.is_empty(): color=back.lerp(color,influence[i])
+			pic.set_pixel(x + margin.x, y + margin.y, color)
 	if patch:
 		var icon := row.get_icon(1) as ImageTexture
 		icon.update(pic)

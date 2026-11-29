@@ -49,7 +49,7 @@ void compose(const Array &layers, Rect2i rect, int sea, int stride, int32_t *out
 		const PackedFloat32Array influence = layer.get("influence", PackedFloat32Array());
 		if (values.size() != pixels || (!influence.is_empty() && influence.size() != pixels)) continue;
 		const Array ids = terrain ? Array(layer.get("terrain", Array())) : Array();
-		const bool has_ids = terrain && ids.size() == pixels;
+		const bool has_ids = terrain && vx::covers_terrain(opacity) && ids.size() == pixels;
 		const float *source = values.ptr();
 		const float *mask = influence.is_empty() ? nullptr : influence.ptr();
 		const vx::PaintMode mode = read_mode(layer.get("mode", "normal"));
@@ -65,9 +65,8 @@ void compose(const Array &layers, Rect2i rect, int sea, int stride, int32_t *out
 			const int label_start = first_terrain + (dest.y + y) * stride + dest.x;
 			for (int x = 0; x < overlap.size.x; ++x) {
 				const double a = mask ? mask[i + x] * opacity : opacity;
-				if (a <= 0.0) continue;
-				row[x] = vx::compose_height(mode, row[x], source[i + x], sea, a);
-				if (has_ids && vx::covers_terrain(a) && (index == 0 || !String(ids[i + x]).is_empty())) {
+				if (a > 0.0) row[x] = vx::compose_height(mode, row[x], source[i + x], sea, a);
+				if (has_ids && !String(ids[i + x]).is_empty()) {
 					(*terrain)[label_start + x] = ids[i + x];
 				}
 			}

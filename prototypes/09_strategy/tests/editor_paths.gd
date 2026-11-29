@@ -40,10 +40,10 @@ func _initialize() -> void:
 		check("断面の中心と縁 %d"%i,is_equal_approx(d.chart.curve.sample(0),1) and is_equal_approx(d.chart.curve.sample(1),0) and d.result.heights[8*32+3]==56)
 	d.opts.mode=1
 	d.opts.paint=true
-	d.opts.terrain=d.terrain_ids.find("grass")
+	d.opts.terrain=0
 	d.opts.terrain_width=2
 	d.refresh()
-	check("両端を結び中心に地形",d.result.heights[8*32+20]==32 and d.result.terrain[8*32+8]=="grass" and d.result.terrain[10*32+8]=="")
+	check("高さモードで両端を結んでも地形は塗らない",d.result.heights[8*32+20]==32 and d.result.terrain[8*32+8]=="" and d.result.terrain[10*32+8]=="")
 	d.opts.mode=2
 	d.refresh()
 	var descending:=true

@@ -3,7 +3,6 @@ extends RefCounted
 const IDS:=["stamp","heal","smudge","dodge"]
 var align:=0
 var merged:=true
-var terrain:=false
 var rate:=0.5
 var exposure:=0.1
 var band:=1
@@ -21,7 +20,6 @@ var options: Dictionary
 var layer: Dictionary
 var initial: Dictionary
 var surface:=PackedInt32Array()
-var ground: Array
 var stamp:=PackedByteArray()
 var stamp_width:=0
 var changed:=Rect2i()
@@ -45,7 +43,6 @@ func controls(ed,box: Container) -> void:
 		box.add_child(ed.make_note("Ctrl＋クリックで写す元を決めます。"))
 		choice(ed,box,"位置合わせ",["なし","あり","固定"],"align")
 		toggle(box,"見えている結果から写す","merged")
-		if id=="stamp": toggle(box,"地形も写す","terrain")
 	elif id=="smudge": percent(ed,box,"割合","rate")
 	else:
 		toggle(box,"ストローク中の重ね塗り","incremental")
@@ -84,7 +81,6 @@ func start(ed,c: Vector2i,id: String,ctrl: bool) -> void:
 	if ed.layer_stack.groups.group_id(layer)!="": return
 	initial=layer.duplicate(true)
 	surface=ed.map.heights.duplicate()
-	ground=ed.map.terrain.duplicate()
 	low=surface[0]; high=low
 	if id=="dodge":
 		for v in surface: low=mini(low,v); high=maxi(high,v)
@@ -107,10 +103,10 @@ func start(ed,c: Vector2i,id: String,ctrl: bool) -> void:
 
 func sample(ed,c: Vector2i) -> Array:
 	if not ed.map.in_bounds(c):return []
-	if merged:return [surface[ed.map.idx(c)],ground[ed.map.idx(c)],1.0]
+	if merged:return [surface[ed.map.idx(c)],1.0]
 	var i:int=ed.layer_stack.local_index(initial,c)
 	if i<0:return []
-	return [initial.heights[i],initial.terrain[i],1.0 if initial.influence.is_empty() else initial.influence[i]]
+	return [initial.heights[i],1.0 if initial.influence.is_empty() else initial.influence[i]]
 
 func dab(ed,center: Vector2i,id: String,ctrl: bool) -> void:
 	var cells: Array=[]
@@ -146,8 +142,7 @@ func dab(ed,center: Vector2i,id: String,ctrl: bool) -> void:
 		match id:
 			"stamp","heal":
 				next=incoming[0]+((sum_dst-sum_src)/maxf(total,0.0001) if id=="heal" else 0.0)
-				coverage=incoming[2]
-				if id=="stamp" and terrain and weight>=0.5: layer.terrain[i]=incoming[1]; layer.has_terrain=true
+				coverage=incoming[1]
 			"smudge":
 				next=reservoir.get(delta,old)
 				reservoir[delta]=lerpf(old,next,rate)
@@ -160,7 +155,7 @@ func dab(ed,center: Vector2i,id: String,ctrl: bool) -> void:
 		if not layer.influence.is_empty():layer.influence[i]=lerpf(layer.influence[i],coverage,weight)
 		area=area.merge(Rect2i(c,Vector2i.ONE)) if area.has_area() else Rect2i(c,Vector2i.ONE)
 	if area.has_area():
-		ed.layer_stack.compose(ed,area,terrain)
+		ed.layer_stack.compose(ed,area,false)
 		changed=changed.merge(area) if changed.has_area() else area
 	last_cell=center
 
@@ -196,4 +191,4 @@ func finish(ed,id: String) -> void:
 		var r:=Rect2i(changed.position-Vector2i(layer.offset),changed.size)
 		var s=ed.layer_stack
 		s.record_patch(ed,layer,r,s.snapshot_rect(initial,r),s.snapshot_rect(layer,r),ed._height_ui.Catalog.NAMES[id])
-	initial={}; layer={}; surface=PackedInt32Array(); ground=[]
+	initial={}; layer={}; surface=PackedInt32Array()

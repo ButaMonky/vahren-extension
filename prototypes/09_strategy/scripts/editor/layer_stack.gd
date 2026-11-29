@@ -216,9 +216,11 @@ func export_layers(compact:=false) -> Dictionary:
 			if l.has(key): row[key]=Marshalls.raw_to_base64(l[key].to_byte_array())
 		for key in ["heights","influence"]: row[key] = "" if l[key].is_empty() else Marshalls.raw_to_base64(l[key].to_byte_array())
 		encoded.append(row)
-	return {"selected":selected,"layers":encoded}
+	return {"terrain_version":2,"selected":selected,"layers":encoded}
 
 func import_layers(ed,data: Dictionary) -> bool:
+	var version := int(data.get("terrain_version",1))
+	if version not in [1,2]: return false
 	var decoded: Array[Dictionary] = []
 	if not data.get("layers") is Array: return false
 	for raw in data.layers:
@@ -251,14 +253,32 @@ func import_layers(ed,data: Dictionary) -> bool:
 		else:ids.assign(raw.terrain)
 		row.terrain = ids
 		row.has_terrain = raw.terrain["fill"]!="" if uniform else ids.count("")<n
+		if version == 1 and row.has_terrain and not decoded.is_empty():
+			migrate_terrain(row)
 		decoded.append(row)
 	if decoded.is_empty(): return false
 	editor = ed
 	layers = decoded
+	if version == 1: groups.migrate_group_terrain(self,ed._height_ui.sea_level())
 	selected = clampi(int(data.get("selected",0)),0,layers.size()-1)
 	compose(ed,area(layers[0]))
 	changed.emit()
 	return true
+
+# 旧版では、マスクを掛けた高さの影響度を単精度に格納してから不透明度を掛けていた。
+func migrate_terrain(row:Dictionary) -> void:
+	var masked:bool=row.has("mask") and not row.get("mask_disabled",false)
+	var weights:PackedFloat32Array=row.influence
+	if masked:
+		weights=weights.duplicate()
+		for i in weights.size(): weights[i]*=row.mask[i]
+	var opacity:float=row.opacity
+	for i in row.terrain.size():
+		if row.terrain[i]=="": continue
+		var mask_value:float=row.mask[i] if masked else 1.0
+		if row.influence[i]*opacity < 0.5 or (mask_value*opacity >= 0.5 and weights[i]*opacity < 0.5):
+			row.terrain[i]=""
+	row.has_terrain=row.terrain.count("")<row.terrain.size()
 
 # 従来のセル単位の道具では、筆の開始時の値を変更セルごとに一度だけ保持する。
 var touched := {}
@@ -278,15 +298,15 @@ func edit_cell(ed,c: Vector2i,terrain: String,height: int,weight: float,erase_te
 	var t := old_t
 	var a := old_a
 	if height >= 0: h = lerpf(float(first[0]),height,weight)
-	if terrain != "": t = "" if erase_terrain and selected > 0 else terrain
-	if selected > 0 and not erase_terrain: a = first[2]+weight*(1.0-float(first[2]))
+	if terrain != "" and weight >= 0.5: t = "" if erase_terrain and selected > 0 else terrain
+	if selected > 0 and height >= 0: a = first[2]+weight*(1.0-float(first[2]))
 	if h == old_h and t == old_t and a == old_a: return
 	touched[i] = first
 	l.heights[i] = h
 	l.terrain[i] = t
 	if selected > 0: l.influence[i] = a
 	if t != "": l.has_terrain = true
-	pending_terrain = pending_terrain or t != old_t or (l.has_terrain and selected > 0 and a != old_a)
+	pending_terrain = pending_terrain or t != old_t
 	var pixel := Rect2i(c,Vector2i.ONE)
 	pending_rect = pending_rect.merge(pixel) if pending_rect.has_area() else pixel
 
@@ -339,6 +359,6 @@ func paint_field(c: Vector2i,target: float,alpha: float,sea: int,config: Diction
 	if not touched.has(i): touched[i] = [l.heights[i],l.terrain[i],a]
 	l.heights[i] = value
 	if selected > 0: l.influence[i] = strength
-	pending_terrain = pending_terrain or (selected > 0 and l.has_terrain and strength != a)
+
 	var pixel := Rect2i(c,Vector2i.ONE)
 	pending_rect = pending_rect.merge(pixel) if pending_rect.has_area() else pixel

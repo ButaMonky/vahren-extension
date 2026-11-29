@@ -101,7 +101,7 @@ func build() -> void:
 	if opts.get("mode",0)==3:
 		height_mode.select(3);height_controls.show();load_profile()
 	toggle("道の段差をなめらかにする","road")
-	build_terrain()
+	if ed.mode!="height": build_terrain()
 	toggle("新しいレイヤーに作る","new")
 
 # 縦断専用の編集面では測点・高さの基準を一行にまとめ、曲線の表示領域を確保する。
@@ -254,7 +254,7 @@ func refresh() -> void:
 	var bounds:=Rect2i(result.offset,result.size).intersection(Rect2i(0,0,width,ground.size()/width))
 	var clip:=ceili(radius+soft) if not height_only and mode==3 and ceili(radius+soft)<ceili(extent) else -1
 	cache_stations(lines,extent,bounds,clip)
-	var paint:=not height_only and bool(opts.get("paint",false))
+	var paint:bool=ed.mode!="height" and not height_only and bool(opts.get("paint",false))
 	var changes_terrain:=paint or (not height_only and not fresh and bool(result.has_terrain))
 	apply_stations(lines,mode,radius,soft,fresh,height_only,paint)
 	var dirty:=footprint.area
@@ -352,7 +352,7 @@ func apply_stations(lines:Array,mode:int,radius:float,soft:float,fresh:bool,heig
 		var j:=local.y*stride+local.x
 		desired=clampf(desired,0,255)
 		output[j]=desired if fresh else lerpf(output[j],desired,weight)
-		if not influence.is_empty() and (not height_only or terrain[j]==""):
+		if not influence.is_empty():
 			influence[j]=lerpf(influence[j],1,weight)
 		if paint and not paint_edges and distance<=paint_radius and weight>=.5:
 			terrain[j]=terrain_ids[int(opts.get("terrain",0))]

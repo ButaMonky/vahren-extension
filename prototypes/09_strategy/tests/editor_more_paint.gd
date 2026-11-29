@@ -18,13 +18,13 @@ func _initialize() -> void:
 	ed.map.heights[ed.map.idx(a)]=80
 	ed.map.heights[ed.map.idx(a+Vector2i.RIGHT)]=90
 	ed.map.terrain[ed.map.idx(a)]="water"
-	t.terrain=true
+	var terrain_before:Array=ed.map.terrain.duplicate()
 	for mode in 3:
 		t.align=mode
 		tap_brush(t,"stamp",a,true)
 		tap_brush(t,"stamp",b)
 		tap_brush(t,"stamp",b+Vector2i.RIGHT)
-		check("位置合わせ %d と地形"%mode,ed.map.h_at(b)==80 and ed.map.h_at(b+Vector2i.RIGHT)==(90 if mode==1 else 80) and ed.map.terrain[ed.map.idx(b)]=="water")
+		check("位置合わせ %d で高さだけを転写"%mode,ed.map.h_at(b)==80 and ed.map.h_at(b+Vector2i.RIGHT)==(90 if mode==1 else 80) and ed.map.terrain==terrain_before)
 	ed.layer_stack.add(ed)
 	t.merged=true
 	tap_brush(t,"stamp",a,true)

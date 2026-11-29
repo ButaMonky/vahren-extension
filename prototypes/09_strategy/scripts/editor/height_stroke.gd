@@ -101,7 +101,7 @@ func _publish(ed, rect: Rect2i) -> void:
 					layer.mask[i]=gray[i]/255.0
 			ed._overlay.queue_redraw()
 		else: engine.write_layer_rect(layer,rect)
-		ed.layer_stack.compose(ed,Rect2i(rect.position+layer.offset,rect.size),layer.has_terrain and ed.layer_stack.selected > 0)
+		ed.layer_stack.compose(ed,Rect2i(rect.position+layer.offset,rect.size),not mask_before.is_empty())
 		return
 	var tick := Time.get_ticks_usec()
 	var bytes:PackedByteArray=engine.get_height_bytes(rect)

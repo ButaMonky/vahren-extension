@@ -44,6 +44,7 @@ func effective(s,rect: Rect2i,sea: int,parent: String="",subset: Array=[]) -> Ar
 				var pos:=area.position+Vector2i(x,y)
 				var j:int=s.local_index(l,pos)
 				var i:=y*area.size.x+x
+				var mask_value:float = l.mask[j] if masked else 1.0
 				var influence:float=1.0 if l.influence.is_empty() else l.influence[j]
 				if id.is_empty():
 					layer.heights[i]=l.heights[j]
@@ -55,17 +56,50 @@ func effective(s,rect: Rect2i,sea: int,parent: String="",subset: Array=[]) -> Ar
 						var k:int=s.local_index(child,pos)
 						if k<0: continue
 						var a:float=child.opacity*(1.0 if child.influence.is_empty() else child.influence[k])
+						if child.opacity >= 0.5 and child.terrain[k]!="": layer.terrain[i]=child.terrain[k]
 						if a<=0: continue
 						var combined:=a+influence*(1-a)
 						var upper:=blend(child.mode,height,child.heights[k],sea) if influence>0 else float(child.heights[k])
 						height=lerpf(height,upper,a/combined)
 						influence=combined
-						if a>=0.5 and child.terrain[k]!="": layer.terrain[i]=child.terrain[k]
 					layer.heights[i]=height
-				if l.has("coverage"): influence*=l.coverage[j]
-				layer.influence[i]=influence*(float(l.mask[j]) if masked else 1.0)
+				if l.has("coverage"): mask_value*=l.coverage[j]
+				layer.influence[i]=influence*mask_value
+				if mask_value*l.opacity < 0.5: layer.terrain[i]=""
 		output.append(layer)
 	return output
+
+# 旧グループは、子の高さの合成影響度でも地形を隠していた。
+func migrate_group_terrain(stack,sea:int) -> void:
+	for group:Dictionary in stack.layers:
+		if group_id(group).is_empty(): continue
+		var members:=family(stack.layers,group)
+		var leaves:Array[Dictionary]=[]
+		var visible_parents:Dictionary={}
+		visible_parents[group_id(group)]=true
+		for member:Dictionary in members:
+			if not member.visible or not visible_parents.has(member.get("parent","")): continue
+			if group_id(member)!="": visible_parents[group_id(member)]=true
+			elif member.has_terrain: leaves.append(member)
+		if leaves.is_empty(): continue
+		var visible_group:=group.duplicate()
+		visible_group.visible=true
+		var area:Rect2i=stack.area(group)
+		var prepared:=effective(stack,area,sea,group.get("parent",""),[visible_group])
+		if prepared.is_empty(): continue
+		var weights:PackedFloat32Array=prepared[0].influence
+		for l:Dictionary in leaves:
+			var overlap:=area.intersection(stack.area(l))
+			for y in range(overlap.position.y,overlap.end.y):
+				for x in range(overlap.position.x,overlap.end.x):
+					var pos:=Vector2i(x,y)
+					var j:int=stack.local_index(group,pos)
+					var gate:float=group.opacity
+					if group.has("coverage"): gate*=group.coverage[j]
+					if group.has("mask") and not group.get("mask_disabled",false): gate*=group.mask[j]
+					if gate >= 0.5 and weights[j]*group.opacity < 0.5:
+						l.terrain[stack.local_index(l,pos)]=""
+			l.has_terrain=l.terrain.count("")<l.terrain.size()
 
 func blend(mode: String,base: float,upper: float,sea: float) -> float:
 	match mode:
@@ -156,20 +190,25 @@ func mask(ed,action: String,kind:=0) -> void:
 				else:
 					var next: PackedFloat32Array=l.influence.duplicate()
 					for i in next.size(): next[i]*=l.mask[i]
-					apply_mask(ed,l,"influence",l.influence,next)
+					var ids:Array=l.terrain.duplicate()
+					for i in ids.size():
+						if l.opacity*l.mask[i]<0.5: ids[i]=""
+					apply_mask(ed,l,"influence",l.influence,next,ids)
 			"選択範囲に":
 				var selected:=EditorSelectionMask.new(Vector2i(ed.map.width,ed.map.height))
 				for i in l.mask.size(): selected.set_value(l.offset+Vector2i(i%l.size.x,i/l.size.x),l.mask[i])
 				ed.apply_selection(selected,"マスクを選択範囲に")
 
-func apply_mask(ed,l: Dictionary,key: String,old: Variant,next: Variant) -> void:
+func apply_mask(ed,l: Dictionary,key: String,old: Variant,next: Variant,terrain_after:Array=[]) -> void:
+	var terrain_before:Array=l.terrain
 	var before: PackedFloat32Array=l.mask
-	var apply:=func(v,m):
+	var apply:=func(v,m,ids):
+		if not terrain_after.is_empty(): l.terrain=ids
 		if v==null: l.erase(key)
 		else: l[key]=v
 		restore(ed,l,"mask",m)
-	apply.call(next,null)
-	ed.push_custom("レイヤーマスクを適用",apply.bind(old,before),apply.bind(next,null))
+	apply.call(next,null,terrain_after)
+	ed.push_custom("レイヤーマスクを適用",apply.bind(old,before,terrain_before),apply.bind(next,null,terrain_after))
 
 func dialog(ed,title: String) -> void:
 	var s=ed.layer_stack
