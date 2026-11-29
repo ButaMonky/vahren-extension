@@ -191,17 +191,17 @@ static func _move_features(m, d: Dictionary, size: Vector2i, delta: Vector2i, lo
 
 
 # 各行は配列の一括コピーで移す。地図外に描いた部分以外の新しいマスは空白。
-static func grow_footprint(m, before: Dictionary, size: Vector2i, offset: Vector2i, marks: Dictionary) -> Dictionary:
+static func grow_footprint(m, before: Dictionary, size: Vector2i, offset: Vector2i, marks: Dictionary, terrain_id: String, level: int) -> Dictionary:
 	var result := before.duplicate(true)
 	var grid = m.EditorGrid.new()
 	var old_size := Vector2i(m.width, m.height)
 	var old = before["_editor_grid"]
-	grid.heights = _pad_bytes(old.heights.to_byte_array(), Image.FORMAT_RGBA8, old_size, size, offset, Color8(m.sea,0,0,0)).to_int32_array()
+	grid.heights = _pad_bytes(old.heights.to_byte_array(), Image.FORMAT_RGBA8, old_size, size, offset, Color8(level,0,0,0)).to_int32_array()
 	grid.edge = _pad_bytes(old.edge, Image.FORMAT_R8, old_size, size, offset, Color.BLACK)
 	grid.holes = _pad_bytes(old.holes, Image.FORMAT_R8, old_size, size, offset, Color8(1,0,0))
 	var row: Array[String] = []
 	row.resize(size.x)
-	row.fill("grass")
+	row.fill(terrain_id)
 	var left := row.slice(0, offset.x)
 	var right := row.slice(offset.x + old_size.x)
 	for y in size.y:
@@ -235,16 +235,16 @@ static func _pad_bytes(data: PackedByteArray, format: Image.Format, old_size: Ve
 
 
 # 背景だけを新しい枠へ切り出し、他のレイヤーは地図の原点の移動に追従する。
-static func layer_data(ed,size: Vector2i,delta: Vector2i, source: Dictionary = {}) -> Dictionary:
+static func layer_data(ed,size: Vector2i,delta: Vector2i, source: Dictionary = {}, fill_terrain := "grass", fill_height := -1) -> Dictionary:
 	var data: Dictionary = ed.layer_stack.export_layers() if source.is_empty() else source.duplicate(true)
 	var bg: Dictionary=ed.layer_stack.layers[0]
 	var overlap := Rect2i(Vector2i.ZERO, size).intersection(Rect2i(delta, bg.size))
 	var heights := PackedFloat32Array()
 	heights.resize(size.x * size.y)
-	heights.fill(ed.map.sea)
+	heights.fill(ed.map.sea if fill_height < 0 else fill_height)
 	var terrain: Array[String] = []
 	terrain.resize(heights.size())
-	terrain.fill("grass")
+	terrain.fill(fill_terrain)
 	var old_heights: PackedFloat32Array = bg.heights
 	var old_terrain: Array[String] = bg.terrain
 	for y in range(overlap.position.y, overlap.end.y):
@@ -278,13 +278,13 @@ static func layer_data(ed,size: Vector2i,delta: Vector2i, source: Dictionary = {
 		data.layers[i].offset[1]+=delta.y
 	return data
 
-static func apply(ed,d: Dictionary,delta: Vector2i, previous: Dictionary = {}, keep_footprint := false) -> void:
+static func apply(ed,d: Dictionary,delta: Vector2i, previous: Dictionary = {}, keep_footprint := false, fill_terrain := "grass", fill_height := -1) -> void:
 	if ed.layer_stack.layers.size() == 1:
 		ed.replace_map(d, true, previous, keep_footprint)
 		return
 	var before: Dictionary = ed.map.to_dict() if previous.is_empty() else previous
 	var layers: Dictionary = ed.layer_stack.export_layers()
-	var next:=layer_data(ed,Vector2i(d.size[0],d.size[1]),delta,layers)
+	var next:=layer_data(ed,Vector2i(d.size[0],d.size[1]),delta,layers,fill_terrain,fill_height)
 	var restore:=func(model,stack):
 		ed.replace_map(model,false)
 		if not stack.is_empty(): ed.layer_stack.import_layers(ed,stack)
