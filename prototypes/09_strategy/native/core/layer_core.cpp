@@ -17,6 +17,13 @@ double compose_height(PaintMode mode, double lower, double upper, double sea, do
 	return std::clamp(lower + (mixed - lower) * alpha, 0.0, 255.0);
 }
 
+void compose_normal_row(double *row, const float *upper, const float *mask, double opacity, int count) {
+	for (int x = 0; x < count; ++x) {
+		const double alpha = mask ? mask[x] * opacity : opacity;
+		if (alpha > 0.0) row[x] = std::clamp(row[x] + (upper[x] - row[x]) * alpha, 0.0, 255.0);
+	}
+}
+
 bool covers_terrain(double alpha) { return alpha >= 0.5; }
 
 float paint_influence(float original, double strength, bool erase) {

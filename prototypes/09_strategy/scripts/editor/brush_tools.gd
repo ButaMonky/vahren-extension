@@ -110,6 +110,8 @@ func draw(ed,node:Node2D,canvas=null) -> Array[PackedVector2Array]:
 				var path := PackedVector2Array()
 				if canvas:
 					path = canvas.project_ground_line(footprint)
+				elif ed.view_mode == "top":
+					path = Transform2D.IDENTITY.scaled(Vector2.ONE*ed.TOP_CELL) * footprint
 				else:
 					for point in footprint: path.append(ed._g(point.x,point.y))
 				lines.append(path)

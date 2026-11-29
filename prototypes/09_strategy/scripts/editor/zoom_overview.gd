@@ -11,7 +11,8 @@ var terrain_texture: ImageTexture
 var height_texture: Texture2DArray
 var tile_size:=32
 var tile_cols:=1
-var tile_max:=PackedByteArray()
+var tile_shift:=5
+var tile_max:=PackedInt32Array()
 var palette := {}
 var last_update_ms := 0.0
 var last_update_cells := 0
@@ -67,14 +68,17 @@ func _build(ed, shift := Vector2i.ZERO, added: Dictionary = {}) -> void:
 			var moved := cell + shift
 			if source.in_bounds(moved): _write_terrain(moved)
 	terrain_texture = ImageTexture.create_from_image(terrain_image)
-	tile_size=maxi(32,ceili(maxi(w,h)/16.0))
+	tile_size=maxi(32,nearest_po2(ceili(maxi(w,h)/8.0)))
+	tile_shift=roundi(log(tile_size)/log(2.0))
 	tile_cols=ceili(float(w)/tile_size)
 	var tiles:Array[Image]=[]
 	tile_max.resize(tile_cols*ceili(float(h)/tile_size))
+	tile_max.fill(-1)
 	for i in tile_max.size():tiles.append(height_tile(i))
 	height_texture=Texture2DArray.new()
 	height_texture.create_from_images(tiles)
-	material.set_shader_parameter("height_tile",tile_size)
+	material.set_shader_parameter("height_shift",tile_shift)
+	material.set_shader_parameter("height_columns",tile_cols)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	var a := Vector2.ZERO
@@ -209,9 +213,13 @@ func bind_marks(ed,mat:ShaderMaterial) -> void:
 		ed.display.aux_reset=false
 		ed.display.aux_dirty=Rect2i()
 	if flags&1 and peak_update!=update_count:
-		var sorted:=tile_max.duplicate()
-		sorted.sort()
-		cached_peak=sorted[-1]
+		cached_peak = 0
+		for i in tile_max.size():
+			if tile_max[i] < 0:
+				var values := height_tile(i).get_data()
+				values.sort()
+				tile_max[i] = values[-1]
+			cached_peak = maxi(cached_peak,tile_max[i])
 		peak_update=update_count
 	mat.set_shader_parameter("overlay_data",aux_texture)
 	mat.set_shader_parameter("highest",float(cached_peak))
@@ -224,9 +232,6 @@ func height_tile(i:int) -> Image:
 	var area:=Rect2i(start,Vector2i.ONE*tile_size).intersection(Rect2i(Vector2i.ZERO,height_image.get_size()))
 	var tile:=Image.create_empty(tile_size,tile_size,false,Image.FORMAT_R8)
 	tile.blit_rect(height_image,area,Vector2i.ZERO)
-	var values:=tile.get_data()
-	values.sort()
-	tile_max[i]=values[-1]
 	return tile
 
 func upload_tiles(rect:Rect2i) -> void:
@@ -235,4 +240,5 @@ func upload_tiles(rect:Rect2i) -> void:
 	for y in range(first.y,last.y+1):
 		for x in range(first.x,last.x+1):
 			var index:=y*tile_cols+x
+			tile_max[index] = -1
 			height_texture.update_layer(height_tile(index),index)

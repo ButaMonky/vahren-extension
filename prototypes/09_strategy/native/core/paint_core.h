@@ -47,6 +47,7 @@ private:
 class PaintStroke {
 public:
 	bool begin(int w, int h, const int32_t *heights, int sea_level, const float *selection, PaintOptions options);
+	// The caller retains the immutable layer arrays until the next begin or until the patch is read.
 	bool begin_layer(int w, int h, const float *heights, const float *influence, int sea_level, const float *selection, PaintOptions options);
 	PaintRect dab(double x, double y);
 	PaintRect line(double x0, double y0, double x1, double y1);
@@ -57,11 +58,10 @@ public:
 	int changed_count() const { return changes; }
 	const std::vector<int32_t> &before() const { return original; }
 	const std::vector<int32_t> &after() const { return current; }
-	const std::vector<float> &layer_heights(bool before) const { return before ? start_heights : layer_current; }
-	const std::vector<float> &layer_influence(bool before) const { return before ? start_influence : influence_current; }
+	const float *layer_row(int y, bool influence, bool before) const;
 
 private:
-	bool initialize(int w, int h, int sea_level, const float *selection, PaintOptions options);
+	bool initialize(int w, int h, int sea_level, const float *selection, PaintOptions options, bool layer = false);
 	void new_event();
 	void stamp(double x, double y);
 	void stamp_copy(double x, double y, bool flip_x, bool flip_y, bool combine);
@@ -72,7 +72,13 @@ private:
 	double last_x = 0, last_y = 0, remaining = 0;
 	PaintTip tip;
 	std::vector<int32_t> original, current;
-	std::vector<float> start_heights, layer_current, start_influence, influence_current;
+	struct LayerRow {
+		std::vector<float> heights, influence;
+		std::vector<double> coverage;
+		std::vector<uint32_t> changed;
+	};
+	const float *start_heights = nullptr, *start_influence = nullptr;
+	std::vector<LayerRow> rows;
 	std::vector<double> coverage, mirror_weight;
 	std::vector<float> mask;
 	std::vector<int> mirror_cells;

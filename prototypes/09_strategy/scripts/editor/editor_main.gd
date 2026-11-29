@@ -2034,7 +2034,7 @@ func ground_cell_at(point: Vector2) -> Vector2i:
 # ---------- 毎フレーム ----------
 func _process(delta: float) -> void:
 	precision.sync_document()
-	tool_cursor.update(self)
+	tool_cursor.poll(self)
 	if view!=null and is_instance_valid(view._grid_layer):view._grid_layer.modulate.a=0. if mode=="height" and view_mode=="iso" else 1.
 	if map == null: return
 	if paint_input.extra.active_id == "airbrush": paint_input.extra.advance(self,delta)

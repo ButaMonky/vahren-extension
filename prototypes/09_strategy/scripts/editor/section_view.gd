@@ -414,6 +414,9 @@ func height_patch_changed(rect: Rect2i) -> void:
 		_revision = editor.revision
 
 
+var _axis_cells: Array[Vector2i] = []
+var _axis_key := Vector3i(-1,-1,-1)
+
 # 選んだ向きに並ぶマスを、断面の左から右の順で返す。
 func cells() -> Array[Vector2i]:
 	var result: Array[Vector2i] = []
@@ -433,12 +436,17 @@ func cells() -> Array[Vector2i]:
 					if map.in_bounds(cell) and (result.is_empty() or result.back()!=cell):result.append(cell)
 				data.section_cells=result
 				data.dimensions=dims
-		"row":
-			for x in map.width:
-				result.append(Vector2i(x, _row))
-		"column":
-			for y in map.height:
-				result.append(Vector2i(_col, y))
+		"row", "column":
+			var row := line_mode == "row"
+			var length: int = map.width if row else map.height
+			var coordinate := _row if row else _col
+			var key := Vector3i(int(row),coordinate,length)
+			if key != _axis_key:
+				_axis_key = key
+				_axis_cells.resize(length)
+				for i in length:
+					_axis_cells[i] = Vector2i(i,coordinate) if row else Vector2i(coordinate,i)
+			return _axis_cells.duplicate()
 		"line":
 			if map.in_bounds(line_a) and map.in_bounds(line_b):
 				return Shapes.line_cells(line_a, line_b, 0, map)
@@ -447,9 +455,12 @@ func cells() -> Array[Vector2i]:
 
 # 地面から物の上に歩いて乗れるマスでは、足元の面の高さを採る。
 func heights() -> PackedInt32Array:
+	return _path_heights(cells())
+
+func _path_heights(path: Array[Vector2i]) -> PackedInt32Array:
 	var values := PackedInt32Array()
-	for c in cells():
-		var map = editor.map
+	var map = editor.map
+	for c in path:
 		var i: int = map.idx(c)
 		values.append(map.surface_at(i) if map.obj_walk[i] == 1 else map.heights[i])
 	return values
@@ -610,6 +621,7 @@ func point_of(k: int, h: int) -> Vector2:
 
 # 断面の操作中は地図の同じマスに白い枠を出す。
 func map_marker_cell() -> Vector2i:
+	if _hover_k < 0: return UNSET
 	var path := _drag_cells if _dragging else cells()
 	return path[_hover_k] if _hover_k >= 0 and _hover_k < path.size() else UNSET
 
@@ -1158,8 +1170,8 @@ func _draw() -> void:
 	var path := cells()
 	_start_label.text = str(path[0]) if not path.is_empty() else ""
 	_end_label.text = str(path[-1]) if not path.is_empty() else ""
-	var values := heights()
-	var marker := plot_marker_index()
+	var values := _path_heights(path)
+	var marker := path.find(editor._hover)
 	_update_details(path, values, _hover_k if _hover_k >= 0 else marker)
 	var cliffs := _steep_indices(values)
 	var caption := _caption() + "　幅 %d（Shift＋ホイール）" % band_width
@@ -1175,24 +1187,41 @@ func _draw() -> void:
 	var column_width := plot.size.x * _zoom_x / path.size()
 	var origin := plot.position.x - _first_visible(path.size()) * column_width
 	var shown := _visible_span(path.size())
-	for k in range(shown.x, shown.y + 1):
-		var c := path[k]
-		var edge := origin + k * column_width
-		var x := maxf(plot.position.x, edge)
-		var width := minf(plot.end.x, edge + column_width) - x
-		var top := clampf(_height_y(values[k]), plot.position.y, plot.end.y)
-		if editor.is_masked(c):
-			draw_rect(Rect2(x, plot.position.y, width, plot.size.y), Color(0.35, 0.57, 1, 0.25))
-		var terrain: Dictionary = editor.map.terrain_def(c)
-		var color := Color(String(terrain.get("color", "#808080")))
-		draw_rect(Rect2(x, top, width, plot.end.y - top), color)
-		if not terrain.get("passable", true) and values[k] >= _vertical.x:
-			draw_rect(Rect2(x, maxf(plot.position.y, top - 4), width, 4), Color(color, 0.55))
-		if edge >= plot.position.x:
-			draw_line(Vector2(edge, plot.position.y), Vector2(edge, plot.end.y), Color(1, 1, 1, 0.10))
-		var middle := edge + column_width * 0.5
-		if k % 5 == 0 and middle >= plot.position.x and middle <= plot.end.x:
-			draw_string(font, Vector2(middle - 16, plot.end.y + 14), str(k), HORIZONTAL_ALIGNMENT_CENTER, 32, 12)
+	# 同じ高さ・地形・守りの横続きは一枚の棒にする。区切り線と数字を別に描く。
+	var start := shown.x
+	var map = editor.map
+	while start <= shown.y:
+		var cell := path[start]
+		var id: String = map.terrain[map.idx(cell)]
+		var masked: bool = editor.is_masked(cell)
+		var level := values[start]
+		var stop := start+1
+		while stop <= shown.y and values[stop] == level:
+			var next := path[stop]
+			if map.terrain[map.idx(next)] != id or editor.is_masked(next) != masked: break
+			stop += 1
+		var x := maxf(plot.position.x,origin+start*column_width)
+		var width := minf(plot.end.x,origin+stop*column_width)-x
+		var top := clampf(plot.end.y-(level-_vertical.x)*plot.size.y/(_vertical.y-_vertical.x),plot.position.y,plot.end.y)
+		if masked:
+			draw_rect(Rect2(x,plot.position.y,width,plot.size.y),Color(0.35,0.57,1,0.25))
+		var terrain: Dictionary = map.terrain_def(cell)
+		var color := Color(String(terrain.get("color","#808080")))
+		draw_rect(Rect2(x,top,width,plot.end.y-top),color)
+		if not terrain.get("passable",true) and level>=_vertical.x:
+			draw_rect(Rect2(x,maxf(plot.position.y,top-4),width,4),Color(color,0.55))
+		start = stop
+	var grid := PackedVector2Array()
+	for k in range(shown.x,shown.y+1):
+		var edge := origin+k*column_width
+		if edge>=plot.position.x:
+			grid.append(Vector2(edge,plot.position.y))
+			grid.append(Vector2(edge,plot.end.y))
+	if not grid.is_empty(): draw_multiline(grid,Color(1,1,1,0.10))
+	for k in range(shown.x+posmod(-shown.x,5),shown.y+1,5):
+		var middle := origin+(k+0.5)*column_width
+		if middle>=plot.position.x and middle<=plot.end.x:
+			draw_string(font,Vector2(middle-16,plot.end.y+14),str(k),HORIZONTAL_ALIGNMENT_CENTER,32,12)
 	var center := _preview_center()
 	if center >= 0:
 		var weights := _profile(path.size(), center, 1.0)

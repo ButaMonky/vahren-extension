@@ -10,6 +10,7 @@ var ctrl:=false
 var shift:=false
 var alt:=false
 var refresh_key:Array=[]
+var viewport_pos := Vector2.INF
 
 func apply(id:String) -> void:
 	if id==current:return
@@ -36,6 +37,14 @@ func event(ed,e:InputEvent) -> void:
 			if e.keycode==KEY_ALT:alt=e.pressed
 		refresh_key.clear()
 		update(ed)
+
+# フォーカス復帰やワープで移動イベントが省略されても、次のクリック前にカーソルを切り替える。
+func poll(ed) -> void:
+	var at: Vector2 = ed.get_viewport().get_mouse_position()
+	if at != viewport_pos:
+		viewport_pos = at
+		pos = at
+	update(ed)
 
 func update(ed) -> void:
 	if ed.map==null or ed.mode!="height" or ed._height_ui==null or not ed._height_ui.settings.tool_cursors:

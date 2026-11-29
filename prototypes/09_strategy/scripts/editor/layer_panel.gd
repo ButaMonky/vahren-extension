@@ -162,14 +162,15 @@ func _set_property(key: String, value: Variant) -> void:
 
 # 同じ数の行は再利用し、選択直後のダブルクリックも受け取る。
 func _refresh_layer(layer: Dictionary) -> void:
+	var rect: Rect2i = stack.preview_rect
 	if not is_visible_in_tree():
 		_dirty = true
 		return
 	for i in _rows.size():
 		if is_same(stack.layers[i],layer):
 			if i == 0: stack.sync_background()
-			_rows[i].set_icon(1,thumbnail(layer))
-			if layer.has("mask"): _rows[i].set_icon(2,mask_thumbnail(layer))
+			_rows[i].set_icon(1,thumbnail(layer,_rows[i],rect))
+			if layer.has("mask") and not rect.has_area(): _rows[i].set_icon(2,mask_thumbnail(layer))
 			return
 
 func _refresh() -> void:
@@ -216,7 +217,7 @@ func _refresh() -> void:
 		row.set_custom_bg_color(1,Color(stack.groups.COLORS[int(layer.get("tag",0))]))
 		row.set_custom_bg_color(2,Color("#4e9779") if is_same(stack.groups.editing,layer) else Color.TRANSPARENT)
 		if redraw_icons:
-			row.set_icon(1,thumbnail(layer))
+			row.set_icon(1,thumbnail(layer,row))
 			row.set_icon(2,mask_thumbnail(layer) if layer.has("mask") else null)
 	var index: int = stack.selected
 	var current: Dictionary = stack.layers[index]
@@ -246,7 +247,7 @@ func _noise_area(dims:Vector2i,weights:PackedFloat32Array) -> Rect2i:
 	return used if used.has_area() else whole
 
 # ノイズの非常に細長い地形には最低限の表示幅を持たせ、弱い起伏も読み取れるようにする。
-func thumbnail(layer: Dictionary) -> ImageTexture:
+func thumbnail(layer: Dictionary, row: TreeItem = null, dirty := Rect2i()) -> ImageTexture:
 	var dims: Vector2i = layer.size
 	var heights: PackedFloat32Array = layer.heights
 	var influence: PackedFloat32Array = layer.influence
@@ -255,7 +256,9 @@ func thumbnail(layer: Dictionary) -> ImageTexture:
 	var factor:=float(thumb_size)/maxi(area.size.x,area.size.y)
 	var minimum:=maxi(1,thumb_size/3) if noise else 1
 	var pixels:=Vector2i((Vector2(area.size)*factor).round()).max(Vector2i(minimum,minimum))
-	var pic := Image.create_empty(thumb_size, thumb_size, false, Image.FORMAT_RGBA8)
+	# 普通の筆は変更矩形に入る見本の画素だけを再計算する。ノイズの濃淡は全体の範囲で決まる。
+	var patch: bool = row != null and dirty.has_area() and not noise and row.has_meta("thumbnail_image")
+	var pic: Image = row.get_meta("thumbnail_image") if patch else Image.create_empty(thumb_size,thumb_size,false,Image.FORMAT_RGBA8)
 	var margin := (Vector2i(thumb_size, thumb_size) - pixels) / 2
 	var terrain: Array = layer.terrain
 	var sample_x:=PackedInt32Array()
@@ -265,22 +268,34 @@ func thumbnail(layer: Dictionary) -> ImageTexture:
 	var low_height:=255.0
 	var high_height:=0.0
 	if noise:
-		for row in sample_y:
+		for offset in sample_y:
 			for column in sample_x:
-				var i:=row+column
+				var i:=offset+column
 				if influence.is_empty() or influence[i]>0:
 					low_height=minf(low_height,heights[i]);high_height=maxf(high_height,heights[i])
-	for y in pixels.y:
-		for x in pixels.x:
+	var start := Vector2i.ZERO
+	var stop := pixels
+	if patch:
+		start = Vector2i(sample_x.bsearch(dirty.position.x),sample_y.bsearch(dirty.position.y*dims.x))
+		stop = Vector2i(sample_x.bsearch(dirty.end.x),sample_y.bsearch(dirty.end.y*dims.x))
+		if start.x >= stop.x or start.y >= stop.y: return row.get_icon(1)
+	var show_terrain := color_picker.selected == 1
+	for y in range(start.y,stop.y):
+		for x in range(start.x,stop.x):
 			var i:=sample_y[y]+sample_x[x]
 			var gray := clampf(heights[i] / 255.0, 0, 1)
 			if noise and high_height>low_height:
 				gray=lerpf(.10,.90,clampf(inverse_lerp(low_height,high_height,heights[i]),0,1))
 			var color := Color(gray, gray, gray)
-			if color_picker.selected == 1 and ed.data.terrains.has(terrain[i]):
+			if show_terrain and ed.data.terrains.has(terrain[i]):
 				color = Color(String(ed.data.terrains[terrain[i]].get("color", "#808080")))
 			var back := Color("#929292") if ((x / 6 + y / 6) % 2) == 0 else Color("#636363")
 			pic.set_pixel(x + margin.x, y + margin.y, color if influence.is_empty() else back.lerp(color, influence[i]))
+	if patch:
+		var icon := row.get_icon(1) as ImageTexture
+		icon.update(pic)
+		return icon
+	if row != null: row.set_meta("thumbnail_image",pic)
 	return ImageTexture.create_from_image(pic)
 
 

@@ -14,6 +14,7 @@ namespace godot {
 
 class PaintNative : public RefCounted {
 	GDCLASS(PaintNative, RefCounted)
+	PackedFloat32Array layer_start_heights, layer_start_influence;
 	vx::PaintStroke stroke;
 
 protected:

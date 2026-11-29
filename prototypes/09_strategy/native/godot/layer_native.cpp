@@ -58,6 +58,10 @@ void compose(const Array &layers, Rect2i rect, int sea, int stride, int32_t *out
 		for (int y = 0; y < overlap.size.y; ++y) {
 			const int64_t i = int64_t(first.y + y) * size.x + first.x;
 			double *row = heights.data() + (dest.y + y) * rect.size.x + dest.x;
+			if (!has_ids && mode == vx::PaintMode::Normal) {
+				vx::compose_normal_row(row, source + i, mask ? mask + i : nullptr, opacity, overlap.size.x);
+				continue;
+			}
 			const int label_start = first_terrain + (dest.y + y) * stride + dest.x;
 			for (int x = 0; x < overlap.size.x; ++x) {
 				const double a = mask ? mask[i + x] * opacity : opacity;

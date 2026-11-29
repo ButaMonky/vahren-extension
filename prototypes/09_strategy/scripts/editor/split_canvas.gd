@@ -171,6 +171,7 @@ func sync() -> void:
 	if shared.source != editor.map or shared.height_texture == null: return
 	if _source != shared.height_texture:
 		_source = shared.height_texture
+		_material.set_shader_parameter("elevation",shared.height_texture)
 		_sorted_objects.clear()
 		_objects_key = ""
 		_ground.multimesh = _batch
@@ -178,8 +179,8 @@ func sync() -> void:
 		_runs.mesh=_batch.mesh
 		_run_update=-1
 		_batch.custom_aabb = shared.multimesh.custom_aabb
-		_material.set_shader_parameter("elevation",shared.height_texture)
-		_material.set_shader_parameter("height_tile",shared.tile_size)
+		_material.set_shader_parameter("height_shift",shared.tile_shift)
+		_material.set_shader_parameter("height_columns",shared.tile_cols)
 		_material.set_shader_parameter("terrain",shared.terrain_texture)
 		_material.set_shader_parameter("dimensions",Vector2i(editor.map.width,editor.map.height))
 		_material.set_shader_parameter("iso",projection == "iso")
@@ -458,7 +459,12 @@ func _draw_section() -> void:
 			for pair in strip:
 				var cell:Vector2i=pair[0]
 				if _area.has_point(cell):_marks.draw_colored_polygon(_rect_points(Rect2i(cell,Vector2i.ONE)).slice(0,4),Color(section.SECTION_COLOR,.04+.08*float(pair[1])))
-	for c in path: points.append(project_ground(Vector2(c)+Vector2(.5,.5)))
+	if projection == "top" and section.line_mode in ["row","column"] and path.size()>1:
+		points = PackedVector2Array([Vector2(path[0])+Vector2(.5,.5), Vector2(path[-1])+Vector2(.5,.5)])
+	else:
+		points.resize(path.size())
+		for i in path.size(): points[i] = Vector2(path[i])+Vector2(.5,.5)
+	points = project_ground_line(points)
 	if points.size() > 1:
 		_marks.draw_polyline(points,section.SECTION_COLOR,3,true)
 		section._draw_endpoint(_marks,points[0],"始",1.0,Vector2(-22,-5))

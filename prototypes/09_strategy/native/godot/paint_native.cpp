@@ -89,6 +89,8 @@ bool PaintNative::begin(Vector2i size, const PackedInt32Array &heights, int sea,
 		stroke = {};
 		return false;
 	}
+	layer_start_heights.clear();
+	layer_start_influence.clear();
 	return stroke.begin(size.x, size.y, heights.ptr(), sea, selection.is_empty() ? nullptr : selection.ptr(), settings(options, size));
 }
 
@@ -114,7 +116,9 @@ bool PaintNative::begin_layer(const Dictionary &layer, int sea, const PackedFloa
 		stroke = {};
 		return false;
 	}
-	return stroke.begin_layer(size.x, size.y, heights.ptr(), influence.is_empty() ? nullptr : influence.ptr(), sea,
+	layer_start_heights = heights;
+	layer_start_influence = influence;
+	return stroke.begin_layer(size.x, size.y, layer_start_heights.ptr(), influence.is_empty() ? nullptr : layer_start_influence.ptr(), sea,
 			selection.is_empty() ? nullptr : selection.ptr(), settings(options, size));
 }
 
@@ -122,30 +126,41 @@ void PaintNative::write_layer_rect(Dictionary layer, Rect2i rect) const {
 	const Vector2i size(stroke.width(), stroke.height());
 	if (Vector2i(layer.get("size", Vector2i())) != size || bool(layer.get("lock_content", false))) return;
 	rect = rect.intersection(Rect2i(Vector2i(), size));
-	if (!rect.has_area() || stroke.layer_heights(false).empty()) return;
+	if (!rect.has_area()) return;
 	for (bool height : {true, false}) {
 		const char *key = height ? "heights" : "influence";
-		const auto &source = height ? stroke.layer_heights(false) : stroke.layer_influence(false);
+		if (!stroke.layer_row(rect.position.y, !height, false)) continue;
 		PackedFloat32Array target = layer.get(key, PackedFloat32Array());
-		if (source.empty() || target.size() != static_cast<int64_t>(source.size())) continue;
+		if (target.size() != int64_t(size.x) * size.y) continue;
+		// Drop this dictionary's reference before detaching. A history snapshot, if present,
+		// still owns its copy; an unshared layer can update its rows in place.
+		layer[key] = PackedFloat32Array();
 		float *out = target.ptrw();
 		for (int y = 0; y < rect.size.y; ++y) {
 			const int start = (rect.position.y + y) * size.x + rect.position.x;
-			std::copy_n(source.data() + start, rect.size.x, out + start);
+			std::copy_n(stroke.layer_row(rect.position.y + y, !height, false) + rect.position.x, rect.size.x, out + start);
 		}
 		layer[key] = target;
 	}
 }
 
 Dictionary PaintNative::end_layer() {
-	const vx::PaintRect r = stroke.end();
+	vx::PaintRect r = stroke.end();
+	if (!r.empty() && !stroke.layer_row(r.y, false, true)) r = {};
 	Dictionary result;
 	result["rect"] = godot_rect(r);
 	for (bool before : {true, false}) {
 		Dictionary patch;
-		patch["heights"] = pack_rect<PackedFloat32Array>(stroke.layer_heights(before), stroke.width(), r);
-		if (!stroke.layer_influence(before).empty()) {
-			patch["influence"] = pack_rect<PackedFloat32Array>(stroke.layer_influence(before), stroke.width(), r);
+		for (bool influence : {false, true}) {
+			if (influence && layer_start_influence.is_empty()) continue;
+			PackedFloat32Array values;
+			values.resize(int64_t(r.w) * r.h);
+			if (!r.empty()) {
+				float *dest = values.ptrw();
+				for (int y = 0; y < r.h; ++y)
+					std::copy_n(stroke.layer_row(r.y + y, influence, before) + r.x, r.w, dest + y * r.w);
+			}
+			patch[influence ? "influence" : "heights"] = values;
 		}
 		result[before ? "before" : "after"] = patch;
 	}
