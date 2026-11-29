@@ -22,6 +22,7 @@ var cached_peak:=1
 var peak_update:=-1
 var _mode := ""
 var _iso := false
+var only_mask := false
 
 func _init() -> void:
 	hide()
@@ -96,7 +97,7 @@ func sync(ed) -> void:
 	var detailed_top:bool=ed.map!=null and ed.view_mode=="top" and ed.display.flags!=0
 	show_small=show_small or detailed_top
 	var quick:bool=ed.map!=null and ed.mode=="height" and ed.selection_extras.quick()
-	var only_mask:=quick and not show_small
+	only_mask = quick and not show_small
 	show_small=show_small or quick
 	if show_small:
 		var rebuilt: bool = source != ed.map

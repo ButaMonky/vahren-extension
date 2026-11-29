@@ -181,7 +181,8 @@ func test_overlays() -> void:
 	var area := Rect2i(8, 6, 8, 6)
 	ed.set_cell(Vector2i(12, 8), "", 40, -1)
 	ed.set_cell(Vector2i(13, 8), "", 14, -1)
-	ed.mask[ed.map.idx(Vector2i(11, 8))] = 1
+	var protected_cells: Array[Vector2i] = [Vector2i(11, 8)]
+	ed.mask_set(protected_cells, true)
 	ed.flush()
 	var d = ed.display
 	d.flags = 4 | d.FLAG_MASK | d.FLAG_CONTOUR
@@ -366,7 +367,8 @@ func test_overlay_pixels() -> void:
 	ed.set_mode("assets")
 	ed.set_cell(Vector2i(28, 17), "", 30, -1)
 	ed.set_cell(Vector2i(32, 17), "water", -1, -1)
-	ed.mask[ed.map.idx(Vector2i(34, 17))] = 1
+	var protected_cells: Array[Vector2i] = [Vector2i(34, 17)]
+	ed.mask_set(protected_cells, true)
 	ed.flush()
 	ed.display.flags = 0
 	var off := await actual_frame()

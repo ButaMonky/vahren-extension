@@ -2,7 +2,7 @@ extends "height_adjust.gd"
 const NAMES:=["ガウスぼかし","選択的ガウスぼかし","中央値","アンシャープマスク","ノイズを加える","段差の検出","水の浸食","熱の浸食"]
 const CATEGORIES:={"ぼかし各種":[0,1,2],"シャープ":[3],"エッジ強調":[5],"ノイズ":[4],"地形":[6,7]}
 var id:=0
-var progress:=ProgressBar.new()
+var progress:ProgressBar
 var steps:=0
 var running:=false
 var final_result:=false
@@ -25,6 +25,11 @@ static func show_filter(editor,label: String,options: Dictionary={},immediate:=f
 	d.id=NAMES.find(label)
 	d.setup(editor,label,options,immediate)
 
+func ensure_progress() -> void:
+	if progress==null:
+		progress=ProgressBar.new()
+		panel.add_child(progress)
+
 func build() -> void:
 	chart.hide()
 	if id in [0,1,2,3,6]:spin("半径","radius",1,1,8 if id==6 else 24,0.1 if id<4 else 1.0)
@@ -38,7 +43,7 @@ func build() -> void:
 	if id==7:spin("回数","steps",64,1,512)
 	if id>=6:
 		toggle("選んでいるレイヤーにかける（オフで加算レイヤー）","current")
-		panel.add_child(progress)
+		ensure_progress()
 	button("プリセットを保存",save_preset)
 	button("プリセットを開く",read_preset)
 
@@ -107,6 +112,7 @@ func finish(apply: bool) -> void:
 	var l:Dictionary=source[index]
 	if apply and id>=6:
 		running=true
+		ensure_progress()
 		popup_centered()
 		get_ok_button().disabled=true
 		var values:PackedFloat32Array=l.heights

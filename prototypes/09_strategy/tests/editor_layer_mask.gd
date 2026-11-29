@@ -57,8 +57,24 @@ func _initialize() -> void:
 	g.change(ed,s.layers[s.selected],"tag",2,"カラータグ")
 	var saved:Dictionary=s.export_layers()
 	check("作業ファイルの往復",s.import_layers(ed,JSON.parse_string(JSON.stringify(saved))) and s.export_layers()==saved)
+	# マスクを持つグループを作業ファイルに保存し、別のタブで読み直す。
+	g.mask(ed,"追加",1)
+	var masked:Dictionary=s.layers[s.selected]
+	masked.mask[0]=0.25
+	masked.mask[2]=1.0
+	s.compose(ed,rect)
+	var expected_layers:Dictionary=s.export_layers()
+	var expected_heights:PackedInt32Array=ed.map.heights.duplicate()
+	var expected_terrain:Array=ed.map.terrain.duplicate()
+	var file:=temp_dir.path_join("group-mask.work.json")
+	var original_tab:int=ed.doc_i
+	var written:bool=ed.files.write_text(file,ed.files.work_text())
+	var read_tab:int=ed.open_tab(file) if written else -1
+	check("実ファイルを別タブで読み、マスク・タグ・階層を保持",read_tab>=0 and read_tab!=original_tab and ed.layer_stack.export_layers()==expected_layers)
+	check("読み直した階層からすべての高さ・地形を再現",read_tab>=0 and ed.map.heights==expected_heights and ed.map.terrain==expected_terrain)
 	ed.queue_free()
 	await settle()
+	for filename in DirAccess.get_files_at(temp_dir):DirAccess.remove_absolute(temp_dir.path_join(filename))
 	DirAccess.remove_absolute(temp_dir)
 	print("レイヤーマスクとグループの試験：成功 %d、失敗 %d"%[ok,ng])
 	quit(int(ng>0))

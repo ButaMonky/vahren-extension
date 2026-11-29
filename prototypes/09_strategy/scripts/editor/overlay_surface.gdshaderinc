@@ -30,9 +30,9 @@ vec3 marked_surface(vec3 base, ivec2 c, vec2 point) {
 		int edge=axis==0?a.g:a.b;
 		bool steep=edge==2 || (edge==0 && diff>0. && (((a.r|b.r)&4)!=0 || diff>float(visual_step)));
 		if(display_mode==4 && steep && ((a.r|b.r)&8)==0) base=vec3(.992,.506,.435);
-		float step_size=float(contour_interval);
-		if((overlay_flags&16)!=0 && floor(v/step_size)!=floor(w/step_size)) {
-			bool major=floor(v/(step_size*5.))!=floor(w/(step_size*5.));
+		int step_size=max(contour_interval,1);
+		if((overlay_flags&16)!=0 && int(v)/step_size!=int(w)/step_size) {
+			bool major=int(v)/(step_size*5)!=int(w)/(step_size*5);
 			if(major || distance_to_edge<=.5) base=mix(base,vec3(1),major?.8:.45);
 		}
 		if((overlay_flags&4)!=0 && diff>float(walk_step) && distance_to_edge<=.75) base=vec3(1,0,0);

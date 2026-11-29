@@ -1,5 +1,6 @@
 extends "height_adjust.gd"
 const NAME := "ノイズで描く"
+const Easy:=preload("noise_easy.gd")
 const STYLES := ["パーリン","フラクタル","リッジ","ボロノイ F1","ボロノイ F2","ボロノイ F2−F1","ドメインワープ"]
 const PRESETS := [{"kind":1,"scale":48,"octaves":3},{"kind":2,"scale":30,"octaves":5},{"kind":5,"scale":12,"octaves":2},{"kind":6,"scale":32,"warp":6}]
 var generated: Array[Dictionary]
@@ -15,6 +16,8 @@ static func show_noise(editor,options: Dictionary={},immediate:=false) -> void:
 	if editor.map==null: return
 	var dialog=load("res://scripts/editor/height_noise.gd").new()
 	editor.add_child(dialog)
+	if immediate and options.is_empty():
+		options=Easy.preset_options(Easy.INITIAL_PRESET,Easy.defaults(Easy.INITIAL_PRESET))
 	dialog.setup(editor,NAME,options,immediate)
 
 func choice(caption: String,labels: Array,key: String,initial: int) -> OptionButton:
@@ -70,7 +73,7 @@ func build() -> void:
 		scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 		scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 		outer.add_child(scroll);scroll.add_child(body)
-	easy=preload("noise_easy.gd").new();body.add_child(easy)
+	easy=Easy.new();body.add_child(easy)
 	var detail:=VBoxContainer.new();body.add_child(detail);detail.hide()
 	panel=detail
 	parts_ui=preload("noise_parts.gd").new();detail.add_child(parts_ui);parts_ui.setup(self)

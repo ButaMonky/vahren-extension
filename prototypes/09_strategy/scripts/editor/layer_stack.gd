@@ -115,6 +115,12 @@ func structure_edit(ed,items: Array[Dictionary],index: int,rect: Rect2i,label: S
 	redo_edit.call()
 	ed.push_custom(label,undo_edit,redo_edit)
 
+# 下見としてすでに重ねた結果を、再合成せず履歴に登録する。
+func record_preview(ed,before:Array[Dictionary],before_index:int,rect:Rect2i,terrain:bool,label:String) -> void:
+	var undo_edit:=_structure.bind(ed,before.duplicate(),before_index,rect,terrain)
+	var redo_edit:=_structure.bind(ed,layers.duplicate(),selected,rect,terrain)
+	ed.push_custom(label,undo_edit,redo_edit)
+
 func add(ed) -> void:
 	sync_background()
 	var layer := sheet("レイヤー %d" % layers.size(),Vector2i(ed.map.width,ed.map.height))
@@ -214,6 +220,8 @@ func import_layers(ed,data: Dictionary) -> bool:
 			if not raw.has(key): return false
 		if raw.mode not in modes or not raw.size is Array or raw.size.size() != 2 or not raw.offset is Array or raw.offset.size() != 2: return false
 		var row: Dictionary = raw.duplicate()
+		# JSONの数値は実数として読まれる。カラータグは一覧の整数番号に戻す。
+		if row.get("tag") is float:row.tag=int(row.tag)
 		row.size = Vector2i(int(raw.size[0]),int(raw.size[1]))
 		row.offset = Vector2i(int(raw.offset[0]),int(raw.offset[1]))
 		var n: int = row.size.x * row.size.y

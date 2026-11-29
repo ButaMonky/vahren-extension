@@ -322,15 +322,7 @@ func _draw_marks() -> void:
 				project_ground(Vector2(paint.anchor)+Vector2(.5,.5)),project_ground(Vector2(paint.guide)+Vector2(.5,.5))])
 			_marks.draw_polyline(overlay_items.line,Color.BLACK,3)
 			_marks.draw_polyline(overlay_items.line,Color.WHITE,1)
-		if editor._height_ui.gimp_selection_active:
-			var selection = editor.selection_ui
-			if editor._height_ui.selected_id == "free" and not selection.freehand.points.is_empty():
-				selection.freehand.draw(_marks,self)
-			elif editor._height_ui.selected_id in ["rect","ellipse"] and selection.rect.has_area():
-				for handle in selection.handle_positions(self):
-					var box := Rect2(handle-Vector2(3.5,3.5),Vector2(7,7))
-					_marks.draw_rect(box,Color.WHITE)
-					_marks.draw_rect(box,Color.BLACK,false,1)
+		editor.selection_ui.draw_handles(_marks,editor,self)
 	if not editor._ruler.result.is_empty():
 		editor._ruler.draw(_marks,self)
 	elif editor.map.in_bounds(editor._hover): _draw_brush()

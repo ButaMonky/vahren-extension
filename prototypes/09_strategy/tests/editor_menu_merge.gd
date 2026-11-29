@@ -286,10 +286,11 @@ func test_view(kb: bool) -> void:
 	check(route + "の画面に合わせる、で地図全体が編集領域に収まる", framed(false) and ed.camera.zoom.x < 12)
 	await run_command(kb, "ヘルプ", "キー操作の一覧", KEY_F1)
 	await close_dialog(dialog("操作の一覧"))
+	var previous_panels:=[ed._height_ui.grid.is_visible_in_tree(), ed._inspector.is_visible_in_tree(), ed._height_ui.panels.rail("right").is_visible_in_tree()]
 	await run_command(kb, "ウィンドウ", "左右のパネルを隠す", KEY_TAB)
 	check(route + "で左右両方を隠す", not ed._height_ui.grid.is_visible_in_tree() and not ed._inspector.is_visible_in_tree() and not ed._height_ui.panels.rail("right").is_visible_in_tree())
 	await run_command(kb, "ウィンドウ", "左右のパネルを隠す", KEY_TAB)
-	check(route + "で左右両方が戻る", ed._height_ui.grid.is_visible_in_tree() and ed._height_ui.panels.rail("right").is_visible_in_tree())
+	check(route + "で左右両方が戻る", [ed._height_ui.grid.is_visible_in_tree(), ed._inspector.is_visible_in_tree(), ed._height_ui.panels.rail("right").is_visible_in_tree()] == previous_panels)
 
 func buttons(parent: Node, caption: String) -> Array[Button]:
 	var found: Array[Button] = []
@@ -343,7 +344,10 @@ func test_windows() -> void:
 	await choose("ウィンドウ", "ミニマップ")
 	var trial := buttons(ed._ui, "試験戦闘")
 	check("高さモードに試験戦闘のボタンが一つ", trial.size() == 1)
-	if trial.size() == 1: trial[0].pressed.emit()
+	if trial.size() == 1:
+		var help:=ed._height_ui.menu_bar.get_child(ed._height_ui.Catalog.MENUS.keys().find("ヘルプ"))
+		check("試験戦闘はヘルプのすぐ右、旧上帯は高さを取らない",trial[0].get_parent()==ed._height_ui.menu_bar and trial[0].get_index()==help.get_index()+1 and not ed._top_bar.get_parent().is_visible_in_tree())
+		trial[0].pressed.emit()
 	check("試験戦闘ボタンが起動につながる", ed.battles == 1)
 	await choose("地図", "試験戦闘")
 	check("地図メニューの試験戦闘も同じ起動につながる", ed.battles == 2)

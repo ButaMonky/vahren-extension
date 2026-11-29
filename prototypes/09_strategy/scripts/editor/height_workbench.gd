@@ -76,6 +76,7 @@ func setup(ed, layout: VBoxContainer) -> void:
 		menu_bar.add_child(menu)
 		_build_menu(menu.get_popup(), category)
 		menu.get_popup().id_pressed.connect(_menu_choice.bind(category))
+	menu_bar.add_child(editor._button("試験戦闘",editor._test_battle))
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE

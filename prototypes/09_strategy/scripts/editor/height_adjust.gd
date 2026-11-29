@@ -14,6 +14,7 @@ var queued:=false
 var panel:=VBoxContainer.new()
 var chart=Chart.new()
 var counts:=PackedInt32Array()
+var defer_histogram:=false
 var low:=0
 var high:=255
 var result: Dictionary
@@ -21,12 +22,15 @@ var result: Dictionary
 static func histogram(layer: Dictionary,editor) -> PackedInt32Array:
 	var bins:=PackedInt32Array()
 	bins.resize(256)
-	var size: Vector2i=layer.size
-	for i in layer.heights.size():
-		if not layer.influence.is_empty() and layer.influence[i]<=0: continue
-		var cell: Vector2i=layer.offset+Vector2i(i%size.x,i/size.x)
-		if editor.selection_mask.active and editor.selection_weight(cell)<=0: continue
-		bins[clampi(roundi(layer.heights[i]),0,255)]+=1
+	var heights:PackedFloat32Array=layer.heights
+	var influence:PackedFloat32Array=layer.influence
+	var selected:bool=editor.selection_mask.active
+	var stride:int=layer.size.x
+	var offset:Vector2i=layer.offset
+	for i in heights.size():
+		if not influence.is_empty() and influence[i]<=0:continue
+		if selected and editor.selection_weight(offset+Vector2i(i%stride,i/stride))<=0:continue
+		bins[clampi(roundi(heights[i]),0,255)]+=1
 	return bins
 
 static func mapped(name_text: String,h: float,o: Dictionary,curve,sea: float,lo: int,hi: int) -> float:
@@ -64,10 +68,7 @@ func setup(editor,kind: String,options: Dictionary,immediate: bool) -> void:
 	s.sync_background()
 	source=s.layers.duplicate()
 	index=s.selected
-	counts=histogram(source[index],ed)
-	while low<255 and not counts[low]: low+=1
-	while high>low and not counts[high]: high-=1
-	chart.histogram=counts
+	if not defer_histogram:prepare_histogram()
 	if opts.has("curve"): chart.curve.from_dict(opts.curve)
 	add_child(panel)
 	panel.add_child(chart)
@@ -80,6 +81,18 @@ func setup(editor,kind: String,options: Dictionary,immediate: bool) -> void:
 	canceled.connect(finish.bind(false))
 	close_requested.connect(finish.bind(false))
 	refresh()
+	show_form()
+
+# 非表示の断面グラフは初めて表示するときにだけ集計する。
+func prepare_histogram() -> void:
+	if not counts.is_empty():return
+	counts=histogram(source[index],ed)
+	while low<255 and not counts[low]: low+=1
+	while high>low and not counts[high]: high-=1
+	chart.histogram=counts
+
+# 通常の調整は中央に開く。地図と並べる道具は表示場所を指定できる。
+func show_form() -> void:
 	popup_centered()
 
 func build() -> void:
@@ -154,7 +167,11 @@ func read_preset() -> void:
 func schedule() -> void:
 	if not queued:
 		queued=true
-		refresh.call_deferred()
+		_refresh_if_queued.call_deferred()
+
+# 確定や初回表示ですでに計算した下見を同じフレームで作り直さない。
+func _refresh_if_queued() -> void:
+	if queued:refresh()
 
 func refresh() -> void:
 	queued=false
@@ -163,14 +180,26 @@ func refresh() -> void:
 	result=old.duplicate()
 	var heights: PackedFloat32Array=old.heights.duplicate()
 	var sea: float=ed._height_ui.sea_level()
+	# 地図の整数の高さは256通り。レイヤー内の中間値は丸めず個別に評価する。
+	var table:=PackedFloat64Array()
+	table.resize(256)
+	for h in 256:table[h]=mapped(action,h,opts,chart.curve,sea,low,high)
+	var selection:EditorSelectionMask=ed.selection_mask
+	var offset:Vector2i=old.offset
+	var stride:int=old.size.x
 	for i in heights.size():
-		var c: Vector2i=old.offset+Vector2i(i%old.size.x,i/old.size.x)
-		var w: float=ed.selection_weight(c) if ed.selection_mask.active else 1.0
-		if w>0: heights[i]=lerpf(heights[i],mapped(action,heights[i],opts,chart.curve,sea,low,high),w)
+		var weight:=1.
+		if selection.active:
+			weight=selection.value(offset+Vector2i(i%stride,i/stride))
+			if weight<=0:continue
+		var value:=heights[i]
+		var h:=int(value)
+		var target:=table[h] if h>=0 and h<256 and h==value else mapped(action,value,opts,chart.curve,sea,low,high)
+		heights[i]=lerpf(value,target,weight)
 	result.heights=heights
 	var items:=source.duplicate()
 	items[index]=result
-	ed.layer_stack._structure(ed,items,index,ed.layer_stack.area(result))
+	ed.layer_stack._structure(ed,items,index,ed.layer_stack.area(result),false)
 
 func finish(apply: bool) -> void:
 	if not active: return
@@ -178,11 +207,10 @@ func finish(apply: bool) -> void:
 	active=false
 	var s=ed.layer_stack
 	var area: Rect2i=s.area(source[index])
-	s._structure(ed,source,index,area)
 	if apply:
-		var items:=source.duplicate()
-		items[index]=result
-		s.structure_edit(ed,items,index,area,action)
+		s.record_preview(ed,source,index,area,false,action)
 		opts.curve=chart.curve.to_dict()
 		ed.last_height_filter={"name":action,"options":opts.duplicate(true)}
+	else:
+		s._structure(ed,source,index,area,false)
 	queue_free()

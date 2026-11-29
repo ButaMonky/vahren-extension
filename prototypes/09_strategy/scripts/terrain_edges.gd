@@ -32,24 +32,28 @@ func setup(tile_size: Vector2i) -> void:
 # 高さが同じ隣だけを調べ、透明部分と崖面はそのままにする。
 func paint(img: Image, map, chunk: int, tile: Vector2i) -> void:
 	var span := img.get_size() / tile
-	var across := ceili(float(map.width) / span.x)
+	var width:int=map.width
+	var height:int=map.height
+	var heights:PackedInt32Array=map.heights
+	var terrain:Array=map.terrain
+	var across := ceili(float(width) / span.x)
 	var origin := Vector2i(chunk % across, chunk / across) * span
-	for y in range(origin.y, mini(map.height, origin.y + span.y)):
-		for x in range(origin.x, mini(map.width, origin.x + span.x)):
+	for y in range(origin.y, mini(height, origin.y + span.y)):
+		for x in range(origin.x, mini(width, origin.x + span.x)):
 			var cell := Vector2i(x, y)
-			var index: int = map.idx(cell)
-			var id: String = map.terrain[index]
+			var index:=y*width+x
+			var id: String = terrain[index]
 			if not _pairs.has(id):
 				continue
 			var pairs: Dictionary = _pairs[id]
 			for side in 4:
 				var neighbor: Vector2i = cell + DIRECTIONS[side]
-				if not map.in_bounds(neighbor):
+				if neighbor.x<0 or neighbor.x>=width or neighbor.y<0 or neighbor.y>=height:
 					continue
-				var n: int = map.idx(neighbor)
-				if map.heights[n] != map.heights[index] or not pairs.has(map.terrain[n]):
+				var n:=neighbor.y*width+neighbor.x
+				if heights[n]!=heights[index] or not pairs.has(terrain[n]):
 					continue
-				var rule: Array = pairs[map.terrain[n]]
+				var rule: Array = pairs[terrain[n]]
 				var offset := (cell - origin) * tile
 				for pixel: Vector2i in _strips[side]:
 					if posmod(hash(Vector4i(x, y, pixel.x, pixel.y)), 100) >= int(rule[1]):

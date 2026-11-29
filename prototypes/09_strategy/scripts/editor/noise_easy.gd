@@ -2,7 +2,8 @@ extends VBoxContainer
 const Parts:=preload("noise_parts.gd")
 const FIELDS:=[["広さ","scale",2,192,32,1,"大きくすると山が大きく、少なくなります。"],["高さ","height",1,255,96,1,"一番高い所の、基準からの高さを決めます。"],["でこぼこ","detail",0,100,32,.1,"増やすと細かな起伏が重なります。"],["とがり","sharp",0,100,40,.1,"増やすと山頂が細く尖ります。"],["ゆがみ","warp",0,40,6,.1,"増やすと尾根や谷が曲がります。"],["種","seed",0,999999,1,1,"同じ設定で山や谷の位置だけを変えます。"]]
 var host
-var title:="なだらかな丘"
+const INITIAL_PRESET:="なだらかな丘"
+var title:=INITIAL_PRESET
 var knobs:={}
 var buttons:={}
 var top:=TextureRect.new()
@@ -37,16 +38,16 @@ const GROUPS := {
 }
 
 # 地形を含む分類を探し、保存済みの地形も該当するページで開く。
-func group_for(preset:String) -> String:
+static func group_for(preset:String) -> String:
 	for group:String in GROUPS:
 		if GROUPS[group].has(preset):return group
 	return "平野・丘陵"
 
-func defaults(preset:String) -> Dictionary:
+static func defaults(preset:String) -> Dictionary:
 	var v:Array=GROUPS[group_for(preset)][preset]
 	return {"scale":v[0],"height":v[1],"detail":v[2],"sharp":v[3],"warp":v[4],"seed":1}
 
-func recipe(preset:String,values:Dictionary) -> Array:
+static func recipe(preset:String,values:Dictionary) -> Array:
 	var stages:=Parts.preset_stages(preset)
 	for stage in stages:stage.scale=values.scale
 	stages.append({"op":1,"scale":maxf(1,values.scale*.17),"seed":97,"blend":8,"alpha":values.detail/100.})
@@ -181,12 +182,16 @@ func set_values(values:Dictionary) -> void:
 func choose(preset:String) -> void:
 	title=preset;set_values(defaults(preset));change()
 
+# 下見を開かずに適用する場合も、同じ地形の部品、種、高さの範囲を渡す。
+static func preset_options(preset:String,values:Dictionary) -> Dictionary:
+	return {"easy_values":values,"easy_title":preset,"seed":int(values.seed),
+		"low":0,"high":255,"parts":recipe(preset,values)}
+
 func change() -> void:
 	var values:={}
 	for key in knobs:values[key]=knobs[key].value
-	host.opts.easy_values=values;host.opts.easy_title=title;host.opts.seed=int(values.seed)
-	host.opts.low=0;host.opts.high=255
-	host.parts_ui.parts=recipe(title,values);host.opts.parts=host.parts_ui.parts
+	host.opts.merge(preset_options(title,values),true)
+	host.parts_ui.parts=host.opts.parts
 	host.schedule()
 	if not pending:pending=true;redraw.call_deferred()
 

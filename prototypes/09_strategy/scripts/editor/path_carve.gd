@@ -9,9 +9,14 @@ var station_label:=Label.new()
 var height_controls:=VBoxContainer.new()
 var edited_profiles:Dictionary={}
 var footprint_key:Array=[]
-# 各セルに、中心線までの距離と、その距離を与えた測点番号を保存する。
-var nearest_station:Dictionary[Vector2i,Vector2]={}
-var stations:=PackedVector2Array()
+# 作図・幅が同じ下見では、測点と各マスへの距離をそのまま使う。
+const Footprint:=preload("path_footprint.gd")
+var footprint:=Footprint.new()
+var line_lengths:=PackedFloat64Array()
+var line_offsets:=PackedInt32Array()
+var empty_layer:Dictionary={}
+var preview_dirty:=Rect2i()
+var preview_painted:=false
 
 func selected_line() -> Dictionary:
 	var lines:Array=ed.path_tool.active().get("lines",[])
@@ -30,17 +35,16 @@ func load_profile() -> void:
 
 
 static func show_for(editor,height_mode:=false) -> void:
+	if is_instance_valid(editor.path_tool.profile_window) and editor.path_tool.profile_window.active:
+		return
 	if editor.path_tool.active().is_empty() or editor.layer_stack.locked(editor): return
 	var d=load("res://scripts/editor/path_carve.gd").new()
 	editor.add_child(d)
+	d.set_process(false)
 	d.ground=editor.map.heights.duplicate()
 	d.width=editor.map.width
+	d.defer_histogram=height_mode
 	d.setup(editor,"パスで高さを決める" if height_mode else "パスに沿って彫る",{"new":true,"road":not height_mode,"mode":3 if height_mode else 0},false)
-	if height_mode:
-		editor.set_bottom_panel(editor._section)
-		editor._section._choose_mode("path")
-		d.fit_height_form()
-		editor.get_window().size_changed.connect(d.fit_height_form)
 
 
 func choice(caption: String,names: Array,key: String) -> OptionButton:
@@ -100,25 +104,32 @@ func build() -> void:
 	build_terrain()
 	toggle("新しいレイヤーに作る","new")
 
-func build_longitudinal() -> void:
-	height_controls.add_child(station_label)
-	height_controls.add_child(longitudinal)
+# 縦断専用の編集面では測点・高さの基準を一行にまとめ、曲線の表示領域を確保する。
+func build_longitudinal(docked := false) -> void:
+	var controls: Container = height_controls
+	if docked:
+		controls = HBoxContainer.new()
+		height_controls.add_child(controls)
+		heading("中心の高さ（縦断）", controls)
+	controls.add_child(station_label)
+	if not docked: height_controls.add_child(longitudinal)
 	var relative:=OptionButton.new()
 	relative.add_item("絶対");relative.add_item("相対")
-	height_controls.add_child(relative)
+	controls.add_child(relative)
 	relative.item_selected.connect(func(i):opts.relative=bool(i);load_profile();schedule())
 	longitudinal.changed.connect(func():
 		edited_profiles["relative_height" if opts.get("relative",false) else "absolute_height"]=longitudinal.curve.to_dict()
 		schedule())
 	var align:=Button.new()
 	align.text="パスの点の位置に曲線の点を合わせる"
-	height_controls.add_child(align)
+	controls.add_child(align)
 	align.pressed.connect(func():
 		var line:=selected_line()
 		for i in line.get("nodes",[]).size():
 			var t:=preload("path_model.gd").station(line,i)
 			preload("path_model.gd").profile_point(longitudinal.curve,t,longitudinal.curve.sample(t))
 		longitudinal.update_curve())
+	if docked: height_controls.add_child(longitudinal)
 
 func build_terrain() -> void:
 	toggle("地形も塗る","paint")
@@ -130,19 +141,49 @@ func build_terrain() -> void:
 	terrain_width.get_parent().hide()
 	paint.toggled.connect(func(v): selector.get_parent().visible=v; terrain_width.get_parent().visible=v)
 
-func heading(text:String) -> void:
+func heading(text:String, parent:Container = null) -> void:
 	var label:=Label.new();label.text=text;label.add_theme_font_size_override("font_size",18)
-	panel.add_child(label)
+	if parent == null: parent = panel
+	parent.add_child(label)
 
-# 縦断は画面の下部に置き、上に地図の下見を残す。
+# 縦断の下見中は他の編集を止め、地図のすぐ下にあるドックを編集面に使う。
+func show_form() -> void:
+	if action != "パスで高さを決める":
+		super.show_form()
+		return
+	ed.set_bottom_panel(ed._section)
+	ed._section._choose_mode("path")
+	borderless = true
+	unresizable = true
+	theme = ed._ui.theme
+	if not is_embedded():
+		content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	get_ok_button().text = "適用"
+	get_cancel_button().text = "キャンセル"
+	ed._bottom_dock.item_rect_changed.connect(fit_height_form)
+	ed.get_window().size_changed.connect(fit_height_form, CONNECT_DEFERRED)
+	fit_height_form()
+	show()
+	# 独立した窓では親の移動だけで画面上の座標が変わる。
+	set_process(not is_embedded())
+
+# ドックの実寸を使い、画面の倍率・ウィンドウ枠・余白を二重に数えない。
 func fit_height_form() -> void:
-	if not visible: return
-	var parent_window:Window=ed.get_window()
-	var available:=Vector2i(parent_window.get_visible_rect().size) if is_embedded() else parent_window.size
-	var margin:=Vector2i(10,12)
-	size=Vector2i(maxi(1,available.x-2*margin.x), mini(420,maxi(1,roundi(available.y*0.46))))
-	position=Vector2i(margin.x,available.y-size.y-margin.y)
-	if not is_embedded(): position+=parent_window.position
+	if not active: return
+	var dock: Control = ed._bottom_dock
+	var bounds := dock.get_screen_transform() * Rect2(Vector2.ZERO, dock.size)
+	var origin := Vector2i(bounds.position.round())
+	var extent := Vector2i(bounds.end.round()) - origin
+	if extent.x <= 0 or extent.y <= 0: return
+	var logical_size := Vector2i(dock.size.round())
+	if not is_embedded() and content_scale_size != logical_size:
+		content_scale_size = logical_size
+	if position != origin: position = origin
+	if size != extent: size = extent
+
+# 親が別画面に移動した場合も縦断の位置を合わせる。
+func _process(_delta: float) -> void:
+	fit_height_form()
 
 func height_form() -> void:
 	var outer:=panel
@@ -158,10 +199,9 @@ func height_form() -> void:
 	panel=VBoxContainer.new()
 	panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	columns.add_child(panel)
-	heading("中心の高さ（縦断）")
 	longitudinal.height_waves=true
 	panel.add_child(height_controls)
-	build_longitudinal()
+	build_longitudinal(true)
 	load_profile()
 	panel=VBoxContainer.new()
 	columns.add_child(panel)
@@ -177,7 +217,9 @@ func height_form() -> void:
 	panel.add_child(edit_shape)
 	panel.add_child(chart)
 	chart.hide()
-	edit_shape.toggled.connect(chart.set_visible)
+	edit_shape.toggled.connect(func(shown):
+		if shown:prepare_histogram()
+		chart.visible=shown)
 	preset(0)
 	chart.changed.connect(schedule)
 	panel=outer
@@ -189,152 +231,160 @@ func level_at(p: Vector2) -> int:
 
 func refresh() -> void:
 	queued=false
-	if not active: return
+	if not active:return
 	var s=ed.layer_stack
 	var fresh:=bool(opts.get("new",true))
-	var height_only := action=="パスで高さを決める"
-	var flat_road := height_only and int(opts.get("profile",0))==2
-	var layer_name := "川" if opts.get("depth",-8)<0 else "土手"
-	if flat_road: layer_name="道"
+	var height_only:=action=="パスで高さを決める"
+	var flat_road:=height_only and int(opts.get("profile",0))==2
+	var layer_name:="道" if flat_road else ("川" if opts.get("depth",-8)<0 else "土手")
 	var next_index:=index+1 if fresh else index
-	var same_slot:bool=height_only and target_index==next_index and target_index<s.layers.size() and is_same(s.layers[target_index],result)
-	result=s.sheet(layer_name,Vector2i(width,ground.size()/width)) if fresh else source[index].duplicate(true)
+	var same_slot:bool=target_index==next_index and target_index<s.layers.size() and is_same(s.layers[target_index],result)
+	if fresh and empty_layer.is_empty():empty_layer=s.sheet(layer_name,Vector2i(width,ground.size()/width))
+	# 空の地形配列を下見間で共有し、編集する配列は適用前に複製する。
+	result=empty_layer.duplicate() if fresh else source[index].duplicate()
+	if fresh:result.name=layer_name
+	var lines:Array=ed.path_tool.active().get("lines",[])
 	if height_only:
-		preview_profile(fresh)
-	else:
-		preview_carve(fresh)
+		var line:=selected_line()
+		lines=[] if line.is_empty() else [line]
+	var mode:=3 if height_only else int(opts.get("mode",0))
+	var radius:=float(opts.get("width",6))*.5
+	var soft:=float(opts.get("soft",1))
+	var extent:=radius*2 if mode==3 else radius+soft
+	var bounds:=Rect2i(result.offset,result.size).intersection(Rect2i(0,0,width,ground.size()/width))
+	var clip:=ceili(radius+soft) if not height_only and mode==3 and ceili(radius+soft)<ceili(extent) else -1
+	cache_stations(lines,extent,bounds,clip)
+	var paint:=not height_only and bool(opts.get("paint",false))
+	var changes_terrain:=paint or (not height_only and not fresh and bool(result.has_terrain))
+	apply_stations(lines,mode,radius,soft,fresh,height_only,paint)
+	var dirty:=footprint.area
+	if preview_dirty.has_area():dirty=dirty.merge(preview_dirty) if dirty.has_area() else preview_dirty
 	var items:=source.duplicate()
 	target_index=next_index
-	if fresh: items.insert(target_index,result)
-	else: items[index]=result
-	s._structure(ed,items,target_index,s.area(result),not height_only,same_slot)
+	if fresh:items.insert(target_index,result)
+	else:items[index]=result
+	s._structure(ed,items,target_index,dirty,changes_terrain or preview_painted,same_slot)
 	if same_slot:s.layer_preview.emit(result)
+	preview_dirty=footprint.area
+	preview_painted=changes_terrain
 
-# 同じ道筋と幅なら、縦断や縁のぼかしを変えても各マスに最も近い測点は変わらない。
-func cache_stations(line:Dictionary,extent:float,bounds:Rect2i) -> void:
-	var key:=[line.nodes,line.closed,line.get("pattern",{}),extent,bounds]
+# 複数の線が重なる場合も、すべての測点の中で一番近い点を選ぶ。
+func cache_stations(lines:Array,extent:float,bounds:Rect2i,clip:=-1) -> void:
+	var key:=[extent,bounds,clip]
+	for line:Dictionary in lines:key.append([line.nodes,line.closed,line.get("pattern",{})])
 	if key==footprint_key:return
 	footprint_key=key.duplicate(true)
-	nearest_station.clear()
-	stations.clear()
-	var curve:=preload("path_model.gd").curve(line)
-	var length:=curve.get_baked_length()
-	if length<0.01:return
-	var samples:=maxi(1,ceili(length*2))
-	var reach:=ceili(extent)
-	for j in range(samples+1):
-		var pos:=curve.sample_baked(length*(float(j)/samples))
-		stations.append(pos)
-		var start:=Vector2i(pos.floor())-Vector2i(reach,reach)
-		var area:=Rect2i(start,Vector2i.ONE*(2*reach+1)).intersection(bounds)
-		for y in range(area.position.y,area.end.y):
-			for x in range(area.position.x,area.end.x):
-				var cell:=Vector2i(x,y)
-				var distance:=pos.distance_to(Vector2(cell)+Vector2.ONE*0.5)
-				if distance<=extent and distance<nearest_station.get(cell,Vector2(INF,0)).x:
-					nearest_station[cell]=Vector2(distance,j)
+	footprint=Footprint.new()
+	line_offsets.clear()
+	line_lengths.clear()
+	for line:Dictionary in lines:
+		line_offsets.append(footprint.stations.size())
+		var curve:=preload("path_model.gd").curve(line)
+		line_lengths.append(curve.get_baked_length())
+		footprint.add_curve(curve)
+	line_offsets.append(footprint.stations.size())
+	if clip>=0:footprint.raster_clipped(extent,bounds,clip)
+	else:footprint.raster(extent,bounds)
 
-func preview_profile(fresh:bool) -> void:
-	var line:=selected_line()
-	if line.is_empty():return
-	var extent:=float(opts.get("width",6))
-	var bounds:=Rect2i(result.offset,result.size).intersection(Rect2i(0,0,width,ground.size()/width))
-	cache_stations(line,extent,bounds)
+# 縦断と勾配制限は測点ごとに一度だけ計算し、同じ測点のマスに配る。
+func station_heights(lines:Array,mode:int,height_only:bool) -> PackedFloat64Array:
+	var stations:=footprint.stations
 	var heights:=PackedFloat64Array()
 	heights.resize(stations.size())
 	var relative:=bool(opts.get("relative",false))
-	for j in stations.size():
-		var v:float=longitudinal.curve.sample(float(j)/(stations.size()-1))
-		heights[j]=clampf(level_at(stations[j])+v*510-255 if relative else v*255,0,255)
-	var feather:=minf(extent,float(opts.get("soft",1)))
-	for cell in nearest_station:
-		var weight:float=ed.selection_weight(cell)
-		if weight<=0:continue
-		var hit:=nearest_station[cell]
-		if feather>0:
-			weight*=chart.curve.sample(clampf((hit.x-extent+feather)/feather,0,1))
-		var k:int=ed.layer_stack.local_index(result,cell)
-		var desired:=heights[int(hit.y)]
-		result.heights[k]=desired if fresh else lerpf(source[index].heights[k],desired,weight)
-		if not result.influence.is_empty() and result.terrain[k]=="":
-			var initial:float=0 if fresh else source[index].influence[k]
-			result.influence[k]=lerpf(initial,1,weight)
-
-func preview_carve(fresh:bool) -> void:
-	var s=ed.layer_stack
-	var radius:=float(opts.get("width",6))*0.5
-	var soft:=float(opts.get("soft",1))
-	var closest:Dictionary={}
+	var road:=not height_only and bool(opts.get("road",true))
+	var step_limit:=float(ed.map.movement_limits("foot").x) if road else 0.
 	var current:=selected_line()
-	var lines:Array=ed.path_tool.active().get("lines",[])
-	for line in lines:
-		var curve:=preload("path_model.gd").curve(line)
-		var length:=curve.get_baked_length()
-		if length<0.01: continue
-		var first:=level_at(curve.sample_baked(0))
-		var final:=level_at(curve.sample_baked(length))
-		var last_height:=float(first)
-		var relative:bool=opts.get("relative",false)
-		var profile_curve=longitudinal.curve if is_same(line,current) else preload("path_model.gd").profile(line,level_at,relative)
-		var samples:=maxi(1,ceili(length*2))
-		for j in range(samples+1):
-			var t:=float(j)/samples
-			var pos:=curve.sample_baked(length*t)
-			var h:=float(level_at(pos))
-			var mode:=int(opts.get("mode",0))
-			if mode==1: h=lerpf(first,final,t)
-			if mode==2: h=minf(last_height,lerpf(first,mini(final,first-int(opts.get("drop",1))),t))
-			if mode==3:
-				var v:float=profile_curve.sample(t)
-				h=h+v*510-255 if relative else v*255
-			if opts.get("road",true) and j>0:
-				var limit:=float(ed.map.movement_limits("foot").x)*length/samples
-				h=clampf(h,last_height-limit,last_height+limit)
-			last_height=h
-			var extent:=float(opts.get("width",6)) if mode==3 else radius+soft
-			var reach:=ceili(radius+soft)
-			for y in range(floori(pos.y)-reach,floori(pos.y)+reach+1):
-				for x in range(floori(pos.x)-reach,floori(pos.x)+reach+1):
-					var c:=Vector2i(x,y)
-					var k:int=s.local_index(result,c)
-					if k<0 or not ed.map.in_bounds(c): continue
-					var distance:=pos.distance_to(Vector2(c)+Vector2.ONE*0.5)
-					if distance>extent or distance>=float(closest.get(c,INF)): continue
-					closest[c]=distance
-					var weight:float=ed.selection_weight(c)
-					if weight<=0: continue
-					var desired:=h
-					if mode==3:
-						var feather:=minf(extent,soft)
-						if feather>0:
-							var edge:=clampf((distance-extent+feather)/feather,0,1)
-							weight*=chart.curve.sample(edge)
-					else:
-						desired+=float(opts.get("depth",-8))*chart.curve.sample(clampf(distance/radius,0,1))
-						if soft>0: weight*=1-smoothstep(radius,radius+soft,distance)
-					desired=clampf(desired,0,255)
-					var base:float=ground[c.y*width+c.x] if fresh else source[index].heights[k]
-					result.heights[k]=desired if fresh else lerpf(base,desired,weight)
-					if not result.influence.is_empty():
-						var initial:float=0 if fresh else source[index].influence[k]
-						result.influence[k]=lerpf(initial,1,weight)
-					if opts.get("paint",false) and distance<=float(opts.get("terrain_width",2))*0.5 and weight>=0.5:
-						result.terrain[k]=terrain_ids[int(opts.get("terrain",0))]
-						result.has_terrain=true
+	for k in lines.size():
+		var start:=line_offsets[k]
+		var end:=line_offsets[k+1]-1
+		if end<=start:continue
+		var line:Dictionary=lines[k]
+		var shape=longitudinal.curve
+		if mode==3 and not is_same(line,current):shape=preload("path_model.gd").profile(line,level_at,relative)
+		var first:=level_at(stations[start])
+		var final:=level_at(stations[end])
+		if mode==2:final=mini(final,first-int(opts.get("drop",1)))
+		var last:=float(first)
+		var limit:=step_limit*line_lengths[k]/(end-start) if road else 0.
+		for j in range(start,end+1):
+			var t:=float(j-start)/(end-start)
+			var h:=float(level_at(stations[j]))
+			match mode:
+				1:h=lerpf(first,final,t)
+				2:h=minf(last,lerpf(first,final,t))
+				3:
+					var value:float=shape.sample(t)
+					h=h+value*510-255 if relative else value*255
+			if road and j>start:h=clampf(h,last-limit,last+limit)
+			heights[j]=h
+			last=h
+	return heights
 
-func finish(apply: bool) -> void:
+# 選択・ぼかし・地形塗りは幾何計算と分け、各マスに一度だけ適用する。
+func apply_stations(lines:Array,mode:int,radius:float,soft:float,fresh:bool,height_only:bool,paint:bool) -> void:
+	var heights:=station_heights(lines,mode,height_only)
+	var output:PackedFloat32Array=result.heights.duplicate()
+	var influence:PackedFloat32Array=result.influence.duplicate()
+	var terrain:Array=result.terrain.duplicate() if paint else result.terrain
+	var offset:Vector2i=result.offset
+	var stride:int=result.size.x
+	var selection:EditorSelectionMask=ed.selection_mask
+	var depth:=float(opts.get("depth",-8))
+	var extent:=radius*2
+	var feather:=minf(extent,soft)
+	var inner_weight:float=chart.curve.sample(0.) if mode==3 and feather>0 else 1.
+	var paint_radius:=float(opts.get("terrain_width",2))*.5
+	var paint_edges:=paint and mode==3 and feather>0 and paint_radius>extent-feather
+	for i in footprint.cells.size():
+		var cell:=footprint.cells[i]
+		var weight:=selection.values[cell.y*width+cell.x] if selection.active else 1.
+		if weight<=0:continue
+		var distance:=footprint.distances[i]
+		var desired:=heights[footprint.indices[i]]
+		if mode==3:
+			if feather>0:
+				weight*=inner_weight if distance<=extent-feather else chart.curve.sample((distance-extent+feather)/feather)
+		else:
+			desired+=depth*chart.curve.sample(clampf(distance/radius,0.,1.))
+			if soft>0:weight*=1-smoothstep(radius,radius+soft,distance)
+		var local:=cell-offset
+		var j:=local.y*stride+local.x
+		desired=clampf(desired,0,255)
+		output[j]=desired if fresh else lerpf(output[j],desired,weight)
+		if not influence.is_empty() and (not height_only or terrain[j]==""):
+			influence[j]=lerpf(influence[j],1,weight)
+		if paint and not paint_edges and distance<=paint_radius and weight>=.5:
+			terrain[j]=terrain_ids[int(opts.get("terrain",0))]
+			result.has_terrain=true
+	if paint_edges:
+		# 任意の断面曲線では、遠い測点で塗った地形を後の弱い測点でも残す。
+		var bounds:=Rect2i(result.offset,result.size).intersection(Rect2i(0,0,width,ground.size()/width))
+		var visit:=func(cell:Vector2i,_station:int,d:float):
+			var weight:=selection.value(cell) if selection.active else 1.
+			if weight*chart.curve.sample(clampf((d-extent+feather)/feather,0,1))>=.5:
+				var local:=cell-offset
+				terrain[local.y*stride+local.x]=terrain_ids[int(opts.get("terrain",0))]
+				result.has_terrain=true
+		footprint.stamp_hits(minf(paint_radius,extent),bounds,mini(ceili(paint_radius),ceili(radius+soft)),visit)
+	result.heights=output
+	result.influence=influence
+	if paint:result.terrain=terrain
+
+func finish(apply:bool) -> void:
 	if not active:return
-	if apply and (queued or result.is_empty()): refresh()
+	if apply and (queued or result.is_empty()):refresh()
 	active=false
 	var s=ed.layer_stack
-	var items: Array[Dictionary]=s.layers.duplicate()
-	var r:Rect2i=s.area(source[0])
-	s._structure(ed,source,index,r)
-	if apply and opts.get("mode",0)==3:
-		var line:=selected_line()
-		if not line.is_empty():
-			var old:Array=ed.path_tool.paths().duplicate(true)
-			line.merge(edited_profiles,true)
-			ed.path_tool.finish(old)
-	if apply:s.structure_edit(ed,items,target_index,r,action)
+	if not apply:
+		s._structure(ed,source,index,preview_dirty,preview_painted)
+	else:
+		if opts.get("mode",0)==3:
+			var line:=selected_line()
+			if not line.is_empty():
+				var old:Array=ed.path_tool.paths().duplicate(true)
+				line.merge(edited_profiles,true)
+				ed.path_tool.finish(old)
+		# 画面には確定済みの下見があるので、再合成は元に戻す・やり直す時だけ。
+		s.record_preview(ed,source,index,preview_dirty,preview_painted,action)
 	queue_free()
