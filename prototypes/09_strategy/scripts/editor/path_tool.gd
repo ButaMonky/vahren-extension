@@ -1,8 +1,11 @@
 extends RefCounted
-const TOOL_IDS := ["path", "path_height"]
+const TOOL_IDS := ["path", "path_height", "path_terrain"]
+const TERRAIN_HINT := "地図に点を2つ以上置きます。ドラッグで道筋を曲げ、Enterで片幅を決めます。幅の内側に描画中の地形を塗ります。"
 const HEIGHT_HINT := "地図に点を2つ以上置きます。ドラッグで曲げ、Enterで高さ曲線を開きます。"
 const Model:=preload("path_model.gd")
 const Edit:=preload("path_editing.gd")
+const RoadOverlay:=preload("path_road_overlay.gd")
+const SelectionProjection:=preload("selection_projection.gd")
 var segment_index:=-1
 var profile_window:Window
 var last_brush:="brush"
@@ -70,6 +73,11 @@ func restore(ref: WeakRef,data: Array) -> void:
 	if doc: doc.paths=data.duplicate(true)
 	refresh()
 
+# 地形の道は片幅の曲線と塗った結果を一つの履歴で復元する。
+func restore_terrain_road(ref:WeakRef, saved_paths:Array, layers:Array[Dictionary], index:int, dirty_area:Rect2i) -> void:
+	restore(ref,saved_paths)
+	ed.layer_stack._structure(ed,layers,index,dirty_area,true)
+
 func finish(old: Array) -> void:
 	if selected>=0 and selected<old.size() and selected<paths().size():
 		var previous:Array=old[selected].get("lines",[])
@@ -109,7 +117,9 @@ func edit_node_height(value:int,relative:bool) -> void:
 	if held<0 or held>=line.nodes.size():return
 	var old:=paths().duplicate(true)
 	var shape=Model.profile(line,func(p):return ed.map.h_at(Vector2i(p.floor())),relative)
-	Model.profile_point(shape,Model.station(line,held),(value+255.0)/510 if relative else value/255.0)
+	var limits := Model.height_range(line,relative)
+	var normalized := inverse_lerp(limits.x,limits.y,clampf(value,limits.x,limits.y)) if limits.x != limits.y else 0.0
+	Model.profile_point(shape,Model.station(line,held),normalized)
 	line["relative_height" if relative else "absolute_height"]=shape.to_dict()
 	finish(old)
 
@@ -171,8 +181,8 @@ func stroke_path() -> void:
 
 # 専用道具から、新規の作図と選択中のパスの縦断編集を続けて行う。
 func height_controls(box: Container) -> void:
-	box.add_child(ed.make_note(HEIGHT_HINT))
-	box.add_child(ed._button("高さを決める", open_height_profile))
+	box.add_child(ed.make_note(TERRAIN_HINT if ed.mode=="terrain" else HEIGHT_HINT))
+	box.add_child(ed._button("幅を決めて地形を塗る" if ed.mode=="terrain" else "高さを決める", open_height_profile))
 	box.add_child(ed._button("別のパスを描く", command.bind("新規")))
 	var wave_button := CheckButton.new()
 	wave_button.text = "地図上の波形"
@@ -192,9 +202,10 @@ func open_height_profile() -> void:
 	if line_index < 0 and not lines.is_empty():
 		line_index = lines.size() - 1
 	if current_line().get("nodes", []).size() < 2:
-		ed._message(HEIGHT_HINT)
+		ed._message(TERRAIN_HINT if ed.mode=="terrain" else HEIGHT_HINT)
 		return
-	use_path("高さを決める")
+	if ed.mode=="terrain": preload("path_carve.gd").show_for(ed,true)
+	else: use_path("高さを決める")
 
 func controls(box: Container) -> void:
 	box.add_child(ed.make_label("このパスで…"))
@@ -233,7 +244,7 @@ func pointer(event: InputEvent) -> bool:
 		if event.pressed and not event.echo and event.keycode==KEY_DELETE:
 			edit_action("点を消す");return true
 		if event.pressed and event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
-			if ed._height_ui.selected_id == "path_height":
+			if ed._height_ui.selected_id in ["path_height","path_terrain"]:
 				if not event.echo: open_height_profile()
 				return true
 			line_index=-1
@@ -345,9 +356,11 @@ func projected_line(line:Dictionary,pane) -> Dictionary:
 	var projected:Dictionary=entry.projections.get(canvas,{})
 	if projected.get("key",[])==key:return projected
 	var points:=PackedVector2Array()
+	var offsets:=PackedFloat64Array()
+	var ground_points:PackedVector2Array=entry.curve.get_baked_points()
 	var blocks:Array[Rect2]=[]
 	var rect:=Rect2()
-	for p:Vector2 in entry.curve.get_baked_points():
+	for p:Vector2 in ground_points:
 		var q:Vector2=canvas._g(p.x,p.y)
 		var i:=points.size()
 		if i==0:rect=Rect2(q,Vector2.ZERO)
@@ -356,26 +369,66 @@ func projected_line(line:Dictionary,pane) -> Dictionary:
 			rect=rect.expand(q)
 			if i%32==0:blocks.append(rect)
 		points.append(q)
+		offsets.append(0. if i==0 else offsets[i-1]+p.distance_to(ground_points[i-1]))
 	if points.size()>1 and (points.size()-1)%32!=0:blocks.append(rect)
-	projected={"key":key,"points":points,"blocks":blocks}
+	projected={"key":key,"points":points,"blocks":blocks,"offsets":offsets}
 	entry.projections[canvas]=projected
 	return projected
 
-# 32区間ごとの枠で遠い線を除く。曲線の挿入判定は画面上で6ピクセル。
+# 32区間ごとの枠で遠い線を除く。描かれた線までの距離の二乗と地図上の弧長を返す。
+func _line_hit(projected:Dictionary,local_point:Vector2,reach:float) -> Vector2:
+	var points:PackedVector2Array=projected.points
+	var offsets:PackedFloat64Array=projected.offsets
+	var hit:=Vector2(reach*reach,-1.)
+	for block in projected.blocks.size():
+		var bounds:Rect2=projected.blocks[block]
+		if not bounds.grow(reach).has_point(local_point):continue
+		for i in range(block*32+1,mini((block+1)*32+1,points.size())):
+			var a:=points[i-1]
+			var delta:=points[i]-a
+			if delta==Vector2.ZERO:continue
+			var fraction:=clampf((local_point-a).dot(delta)/delta.length_squared(),0.,1.)
+			var d:=local_point.distance_squared_to(a+fraction*delta)
+			if d<=hit.x:
+				hit=Vector2(d,lerpf(offsets[i-1],offsets[i],fraction))
+	return hit
+
+# 曲線の挿入判定は、どちらの表示面でも画面上で6ピクセル。
 func on_line(line:Dictionary,screen:Vector2,pane) -> bool:
-	var geometry_on_screen:=projected_line(line,pane)
-	var points:PackedVector2Array=geometry_on_screen.points
-	var blocks:Array=geometry_on_screen.blocks
 	var at:Vector2=screen-pane.global_position if pane!=null else ed.get_canvas_transform().affine_inverse()*screen
 	var reach:float=6. if pane!=null else 6./ed.get_canvas_transform().get_scale().x
-	for k in blocks.size():
-		var rect:Rect2=blocks[k]
-		if not rect.grow(reach).intersects(Rect2(at,Vector2.ZERO),true):continue
-		for i in range(k*32+1,mini((k+1)*32+1,points.size())):
-			var a:=points[i-1]
-			var b:=points[i]
-			if a!=b and at.distance_squared_to(Geometry2D.get_closest_point_to_segment(at,a,b))<=reach*reach:return true
-	return false
+	return _line_hit(projected_line(line,pane),at,reach).y>=0.
+
+# 地図に描いた中心線は画面上の距離で拾い、道路内は地表に戻して弧長を測る。
+# 単画面は地図の描画座標、分割画面は各表示面の左上からの座標を受ける。
+func pick_profile_station(local_point:Vector2,projection=null) -> bool:
+	if not is_instance_valid(profile_window) or not profile_window.visible:return false
+	var tracks=profile_window.tracks_panel
+	if not is_instance_valid(tracks) or tracks.section_shown:return false
+	var line:Dictionary=profile_window.selected_line()
+	if line.is_empty() or not active().get("visible",false):return false
+	var curve:Curve2D=geometry(line).curve
+	var length:=curve.get_baked_length()
+	if length<.01:return false
+	var unit:float=1./ed.camera.zoom.x if projection==null else 1.
+	var hit:=_line_hit(projected_line(line,projection),local_point,6.*unit)
+	var offset:=hit.y
+	if offset<0. or hit.x>unit*unit:
+		var ground:=Vector2(-1,-1)
+		if projection!=null:
+			ground=projection.ground(local_point)
+		else:
+			var cell:Vector2i=ed.ground_cell_at(local_point)
+			if ed.map.in_bounds(cell):
+				ground=SelectionProjection.ground_point(ed,ed.get_canvas_transform()*local_point,cell)
+		if ed.map.in_bounds(Vector2i(ground.floor())):
+			var along:=curve.get_closest_offset(ground)
+			var measure:Vector2=profile_window.sample_road_measures(along/length,profile_window.track_range("width"),Vector2.ZERO)
+			if ground.distance_to(curve.sample_baked(along))<=measure.x:offset=along
+	if offset<0.:return false
+	tracks.charts[tracks.active_id].precision.hover.hide()
+	tracks.select_station(clampf(offset/length,0.,1.))
+	return true
 
 func draw(node: Node2D, projection=null) -> void:
 	var canvas=ed if projection==null else projection
@@ -383,14 +436,19 @@ func draw(node: Node2D, projection=null) -> void:
 	for path in paths():
 		if not path.visible: continue
 		for line in path.lines:
-			var pts:PackedVector2Array=projected_line(line,projection).points
+			var projected:=projected_line(line,projection)
+			var pts:PackedVector2Array=projected.points
+			var editing:bool=is_instance_valid(profile_window) and profile_window.visible and is_same(path,active()) and is_same(line,current_line())
+			var tracks=profile_window.tracks_panel if editing else null
+			var unit:float=1./canvas.camera.zoom.x
 			if pts.size()>1: node.draw_polyline(pts,Color("#60d2e3"),1.5/canvas.camera.zoom.x,true)
-			if is_instance_valid(profile_window) and profile_window.visible and path==active() and line==current_line():
+			if is_instance_valid(tracks) and not tracks.section_shown and tracks.active_id in ["width","soft"]:
+				RoadOverlay.draw(node,canvas,projected,geometry(line).curve,line.closed,profile_window,unit)
+			if editing and not profile_window.terrain_path:
 				var curve:Curve2D=geometry(line).curve
 				for i in line.nodes.size():
 					var point:=Model.point(line.nodes[i])
-					var v:float=profile_window.longitudinal.curve.sample(Model.station(line,i,curve))
-					var height:=roundi(profile_window.level_at(point)+v*510-255 if profile_window.opts.get("relative",false) else v*255)
+					var height:=roundi(profile_window.sample_profile_height(Model.station(line,i,curve),profile_window.level_at(point)))
 					var pos:Vector2=canvas._g(point.x,point.y)+Vector2(4,-5)/canvas.camera.zoom.x
 					node.draw_string(ThemeDB.fallback_font,pos,str(clampi(height,0,255)),HORIZONTAL_ALIGNMENT_LEFT,-1,maxi(10,roundi(16/canvas.camera.zoom.x)),Color.GOLD)
 			if ed._height_ui.selected_id in TOOL_IDS and path==active():
@@ -404,6 +462,22 @@ func draw(node: Node2D, projection=null) -> void:
 						var end:Vector2=canvas._g(grip.x,grip.y)
 						node.draw_line(center,end,Color.LIGHT_BLUE,1)
 						node.draw_circle(end,2/canvas.camera.zoom.x,Color.LIGHT_BLUE)
+
+			if is_instance_valid(tracks) and tracks.station >= 0:
+				var curve: Curve2D = geometry(line).curve
+				var point := curve.sample_baked(curve.get_baked_length()*tracks.station)
+				var position: Vector2 = canvas._g(point.x, point.y)
+				node.draw_circle(position, 6*unit, Color("#171c20"), true, -1, true)
+				node.draw_arc(position, 6*unit, 0, TAU, 24, tracks.active_color(), 2*unit, true)
+				node.draw_circle(position, 2*unit, Color.WHITE)
+
+# 曲線上の位置が動いたら、地形の再合成をせず両方の地図の印だけ更新する。
+func refresh_profile_marker() -> void:
+	if not is_instance_valid(ed): return
+	ed._overlay.queue_redraw()
+	if ed.split_view.enabled:
+		for kind in ["top","iso"]:
+			ed.split_view.pane(kind)._marks.queue_redraw()
 
 func edit_action(title:String) -> void:
 	if active().is_empty():return

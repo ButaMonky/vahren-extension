@@ -1,5 +1,5 @@
 # 高さを変える道具（上げる・下げる・平らに・なめらかに・坂を引く・段々を引く・段差をなおす）
-#   坂・段々：始めのマスから終わりのマスへドラッグする。始めの高さはそのマスの今の高さ、終わりの高さは「終わりの高さ」
+#   坂はドラッグを始めたマスから指定した高低差で引く。終点の高さを直接指定することもできる。
 extends "res://scripts/editor/shape_tool.gd"
 
 const HeightShapes := preload("res://scripts/editor/height_shapes.gd")
@@ -17,7 +17,14 @@ var _flat_h := 80:
 		if editor != null and "_height_ui" in editor:
 			editor._height_ui.refresh_paint_values()
 var _flat_spin: SpinBox
-var end_h := 20        # 坂・段々の終わりの高さ
+var ramp_relative := true
+var ramp_delta := 20
+var _stroke_start_h := 0
+var end_h := 20:       # 段々と、終点を直接指定した坂の終わりの高さ
+	set(value):
+		end_h = clampi(value, 0, 255)
+		if mode == MODE_RAMP:
+			ramp_relative = false
 var steps := 4         # 段々の段の数
 var _end_spin: SpinBox
 var falloff := "flat"  # ブラシの効き方（HeightShapes.FALLOFFS）。四角・直線などの形では使わない
@@ -113,9 +120,23 @@ func _build_values(box: VBoxContainer) -> void:
 		_flat_spin.share(slider)
 		box.add_child(slider)
 	elif mode == MODE_RAMP or mode == MODE_TERRACE:
-		box.add_child(editor.make_label("終わりの高さ（0～255）"))
-		_end_spin = editor._spin(0, 255, end_h)
-		_end_spin.value_changed.connect(func(v: float) -> void: end_h = int(v))
+		if mode == MODE_RAMP:
+			var target := OptionButton.new()
+			target.add_item("始点からの高低差")
+			target.add_item("終わりの高さ")
+			target.select(0 if ramp_relative else 1)
+			target.item_selected.connect(func(i: int) -> void:
+				ramp_relative = i == 0
+				editor._select_tool(editor.tool_i))
+			box.add_child(target)
+		if mode == MODE_RAMP and ramp_relative:
+			box.add_child(editor.make_label("高低差（＋で上り、－で下り）"))
+			_end_spin = editor._spin(-255, 255, ramp_delta)
+			_end_spin.value_changed.connect(func(v: float) -> void: ramp_delta = int(v))
+		else:
+			box.add_child(editor.make_label("終わりの高さ（0～255）"))
+			_end_spin = editor._spin(0, 255, end_h)
+			_end_spin.value_changed.connect(func(v: float) -> void: end_h = int(v))
 		box.add_child(_end_spin)
 		if mode == MODE_TERRACE:
 			box.add_child(editor.make_label("段の数"))
@@ -133,7 +154,9 @@ func _build_help(box: VBoxContainer) -> void:
 	elif mode == MODE_RELAX:
 		box.add_child(editor.make_note("なぞった所の段差を、となりとの差が %d 以下（登れる坂）になるまでならします。なぞった所の外は動かしません" % int(editor.data["rules"]["max_step"])))
 	elif mode == MODE_RAMP or mode == MODE_TERRACE:
-		box.add_child(editor.make_note("始めのマスから終わりのマスへドラッグします（幅はブラシの大きさ、Shift で45度刻み）。始めの高さはそのマスの今の高さ。右クリックで終わりの高さを採ります。表示 →「崖」で登れない段差が赤い線で出ます"))
+		if mode == MODE_RAMP and ramp_relative:
+			box.add_child(editor.make_note("前の坂の先端から引くと、その高さから続く坂を作れます。高さを刻んでも両端の高さは保ちます。"))
+		box.add_child(editor.make_note("始めのマスから終わりのマスへドラッグします（幅はブラシの大きさ、Shift で45度刻み）。右クリックでそのマスの高さを終点に指定します。表示 →「崖」で登れない段差が赤い線で出ます"))
 	box.add_child(editor.make_note("高さ1 = 画面で2ピクセル。となりとの差が %d までなら斜面、それより大きいと崖になります" % int(editor.data["rules"]["max_step"])))
 
 
@@ -151,14 +174,16 @@ func status_text() -> String:
 		var limit_r := int(editor.data["rules"]["max_step"])
 		return "段差をなおす：ブラシの中の登れない段差 %d か所" % HeightShapes.count_steep(cells_r, limit_r, editor.map.h_at, editor.map.in_bounds)
 	if mode == MODE_RAMP or mode == MODE_TERRACE:
+		var title_ := "坂" if mode == MODE_RAMP else "段々"
 		if not editor._painting:
-			return "%s：ここから終わりの高さ %d へドラッグ（今の高さ %d）" % ["坂" if mode == MODE_RAMP else "段々", end_h, before]
+			return "%s：ここから終わりの高さ %d へドラッグ（今の高さ %d）" % [title_, _target_height(before), before]
 		var next := planned()
 		if next.is_empty():
 			return ""
 		var worst := HeightShapes.max_step_within(next)
 		var limit := int(editor.data["rules"]["max_step"])
-		return "%s：高さ %d → %d　中の段差 最大 %d（%s）" % ["坂" if mode == MODE_RAMP else "段々", editor.map.h_at(start), end_h, worst, "登れる" if worst <= limit else "登れない段差ができる"]
+		var end := Shapes.snapped(start, editor._hover) if Input.is_key_pressed(KEY_SHIFT) else Vector2i(editor._hover)
+		return "%s：高さ %d → %d　中の段差 最大 %d（%s）" % [title_, next[start], next.get(end, _target_height(_stroke_start_h)), worst, "登れる" if worst <= limit else "登れない段差ができる"]
 	return "高さ %d → %d" % [before, _smoothed(editor._hover)]
 
 
@@ -182,16 +207,37 @@ func planned() -> Dictionary:
 	return plan(start, end, cells)
 
 
-# 始め a・終わり b・塗るマス list の坂・段々の高さ（始めの高さは a の今の高さ）
+func _target_height(base: int) -> int:
+	if mode == MODE_RAMP and ramp_relative:
+		return clampi(base + ramp_delta, 0, 255)
+	return HeightShapes.snap(end_h, snap_step)
+
+
+# 下見と確定で同じ始点・高低差・刻みを使う。
 func plan(a: Vector2i, b: Vector2i, list: Array[Vector2i]) -> Dictionary:
-	var ha: int = editor.map.h_at(a)
+	var ha: int = _stroke_start_h if editor._painting and a == start else editor.map.h_at(a)
+	var relative := mode == MODE_RAMP and ramp_relative
+	var hb := _target_height(ha) if relative else end_h
+	var next: Dictionary
 	if mode == MODE_TERRACE:
-		return HeightShapes.terraces(list, a, b, ha, end_h, steps)
-	return HeightShapes.ramp(list, a, b, ha, end_h)
+		next = HeightShapes.terraces(list, a, b, ha, hb, steps)
+	else:
+		next = HeightShapes.ramp(list, a, b, ha, hb)
+	if snap_step > 1:
+		for c in next:
+			var h: int = next[c]
+			if relative:
+				if h != ha and h != hb:
+					next[c] = clampi(HeightShapes.snap(h, snap_step), mini(ha, hb), maxi(ha, hb))
+			else:
+				next[c] = HeightShapes.snap(h, snap_step)
+	return next
 
 
 func begin_stroke(c: Vector2i) -> void:
 	super(c)
+	if (mode == MODE_RAMP or mode == MODE_TERRACE) and editor.map.in_bounds(c):
+		_stroke_start_h = editor.map.h_at(c)
 	_float = {}
 
 
@@ -250,7 +296,7 @@ func apply(cells: Array[Vector2i]) -> void:
 			var next := planned()
 			var sources: Dictionary = editor.symmetry_sources(next.keys())
 			for c in sources:
-				editor.set_cell(c, "", HeightShapes.snap(next[sources[c]], snap_step), -1)
+				editor.set_cell(c, "", next[sources[c]], -1)
 		6:
 			var next := HeightShapes.relax(cells, int(editor.data["rules"]["max_step"]), editor.map.h_at, editor.map.in_bounds)
 			var tip:Dictionary=editor._height_ui.paint_options() if editor.mode=="height" and shape==0 and editor._height_ui.selected_id=="fix" else {}

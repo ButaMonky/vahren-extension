@@ -7,6 +7,7 @@ var fields:Dictionary={}
 var table:Tree
 var table_button:CheckButton
 var height_label:=Label.new()
+var value_caption: Label
 var last_rows:Array=[]
 var syncing:=false
 
@@ -16,6 +17,7 @@ func setup(can_list:bool,handles:bool) -> void:
 		if pair[0] in ["length","angle"] and not handles:continue
 		var row:=HBoxContainer.new();bar.add_child(row)
 		var label:=Label.new();label.text=pair[1];row.add_child(label)
+		if pair[0]=="h": value_caption=label
 		var knob:=preload("number_slider.gd").new()
 		knob.min_value=-4096;knob.max_value=4096;knob.step=.001
 		if pair[0]=="length": knob.min_value=0
@@ -51,6 +53,12 @@ func show_values(values:Dictionary,absolute:float) -> void:
 		if values.has(key) and not field.has_focus():field.text=String.num(values[key],3);field.get_parent().set_value_no_signal(values[key]);field.get_parent().bar.queue_redraw()
 	height_label.text=("高さ %+d〔%d〕"%[roundi(values.h),roundi(absolute)]) if values.has("h") else ""
 	syncing=false
+
+# 縦断編集では、入力欄と表に選択中の量と単位を使う。
+func set_value_caption(caption:String,readout:String) -> void:
+	value_caption.text=caption
+	height_label.text=readout
+	if table:table.set_column_title(3,caption)
 
 func rows(data:Array,index:int) -> void:
 	if not table.visible or not table.is_inside_tree():return
