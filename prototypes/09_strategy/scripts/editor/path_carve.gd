@@ -25,6 +25,8 @@ var line_offsets:=PackedInt32Array()
 var empty_layer:Dictionary={}
 var preview_dirty:=Rect2i()
 var preview_painted:=false
+var preview_top := false
+var preview_cells: Array[Vector2i] = []
 
 func selected_line() -> Dictionary:
 	var lines:Array=ed.path_tool.active().get("lines",[])
@@ -192,7 +194,12 @@ func build_longitudinal(docked := false) -> void:
 		tracks_panel = preload("path_tracks_panel.gd").new()
 		height_controls.add_child(tracks_panel)
 		tracks_panel.setup(self)
-		if not terrain_path: longitudinal.changed.connect(track_curve_changed.bind("height"))
+		if terrain_path:
+			var row: Control = ed._height_ui.add_target_cube(tracks_panel.header)
+			tracks_panel.header.move_child(row, 0)
+			ed._height_ui.terrain_target_changed.connect(schedule)
+		else:
+			longitudinal.changed.connect(track_curve_changed.bind("height"))
 		return
 	var controls: Container = height_controls
 	controls.add_child(station_label)
@@ -331,6 +338,12 @@ func refresh() -> void:
 	queued=false
 	if not active:return
 	var s=ed.layer_stack
+	# 滝のある地形を直前の下見で変えていても、次の縦面は元の地図から拾う。
+	if terrain_path:
+		var target = ed._height_ui.terrain_target
+		if preview_top and target.side and preview_dirty.has_area():
+			s._structure(ed, source, index, preview_dirty, true, true)
+		preview_top = target.top
 	var fresh:=bool(opts.get("new",true))
 	var height_only:=action=="パスで高さを決める"
 	var flat_road:=height_only and int(opts.get("profile",0))==2
@@ -339,8 +352,11 @@ func refresh() -> void:
 	var same_slot:bool=target_index==next_index and target_index<s.layers.size() and is_same(s.layers[target_index],result)
 	if fresh and empty_layer.is_empty():empty_layer=s.sheet(layer_name,Vector2i(width,ground.size()/width))
 	# 空の地形配列を下見間で共有し、編集する配列は適用前に複製する。
-	result=empty_layer.duplicate() if fresh else source[index].duplicate()
-	if fresh:result.name=layer_name
+	if terrain_path: result = ed._height_ui.terrain_target.editable_layer(source[index])
+	elif fresh:
+		result=empty_layer.duplicate()
+		result.name=layer_name
+	else: result=source[index].duplicate()
 	var lines:Array=ed.path_tool.active().get("lines",[])
 	if height_only or terrain_path:
 		var line:=selected_line()
@@ -364,13 +380,15 @@ func refresh() -> void:
 	if fresh:items.insert(target_index,result)
 	else:items[index]=result
 	s._structure(ed,items,target_index,dirty,changes_terrain or preview_painted,same_slot)
+	if terrain_path: ed._height_ui.surface_preview.set_cells(ed, preview_cells)
 	if same_slot:s.layer_preview.emit(result)
 	preview_dirty=footprint.area
 	preview_painted=changes_terrain
 
 # マスの中心で片幅を判定して地形だけを置く。高さとその影響度は共有したまま。
 func apply_terrain_width() -> void:
-	var terrain: Array = result.terrain.duplicate()
+	preview_cells.clear()
+	var target = ed._height_ui.terrain_target
 	var selected: String = ed.tools[ed._tool_numbers.tool_terrain].current
 	var limits := track_range("width")
 	for i in footprint.cells.size():
@@ -380,10 +398,8 @@ func apply_terrain_width() -> void:
 		if ed.map.is_void(cell) or ed.selection_weight(cell)<0.5:continue
 		var k:int=ed.map.idx(cell)
 		if ed.mask_enabled and k<ed.mask.size() and ed.mask[k]==1:continue
-		var local:Vector2i=cell-result.offset
-		terrain[local.y*result.size.x+local.x]=selected
-		result.has_terrain=true
-	result.terrain=terrain
+		target.write_layer(ed, result, cell, selected)
+		if target.side: preview_cells.append(cell)
 
 # 複数の線が重なる場合も、すべての測点の中で一番近い点を選ぶ。
 func cache_stations(lines:Array,extent:float,bounds:Rect2i,clip:=-1) -> void:
@@ -539,7 +555,9 @@ func finish(apply:bool) -> void:
 	if apply and tracks_panel!=null:tracks_panel.charts[tracks_panel.active_id].finish_lane_click()
 	if apply and (queued or result.is_empty()):refresh()
 	active=false
-	if terrain_path: ed.set_bottom_panel(previous_bottom_panel)
+	if terrain_path:
+		ed._height_ui.surface_preview.clear_cells(ed)
+		ed.set_bottom_panel(previous_bottom_panel)
 	var s=ed.layer_stack
 	if not apply:
 		s._structure(ed,source,index,preview_dirty,preview_painted)

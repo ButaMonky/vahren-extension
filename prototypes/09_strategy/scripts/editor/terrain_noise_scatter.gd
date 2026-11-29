@@ -16,6 +16,7 @@ var field := PackedFloat32Array()
 var field_key := Vector2i(-1, -1)
 var queued := false
 var changed_cells := 0
+var preview_top := false
 var finished := false
 
 
@@ -52,6 +53,8 @@ func setup(editor, id: String) -> void:
 	cancel_button_text = "キャンセル"
 	var panel := VBoxContainer.new()
 	add_child(panel)
+	ed._height_ui.add_target_cube(panel)
+	ed._height_ui.terrain_target_changed.connect(schedule)
 	panel.add_child(ed.make_label("塗る地形　" + str(ed.data.terrains[id].get("name", id))))
 	threshold_input = control(panel, "しきい値（%）", 0, 100, 55)
 	scale_input = control(panel, "模様の大きさ（マス）", 1, 256, 16)
@@ -62,7 +65,7 @@ func setup(editor, id: String) -> void:
 	close_requested.connect(finish.bind(false))
 	var parent := ed.get_window() as Window
 	var origin := Vector2i.ZERO if parent.gui_embed_subwindows else parent.position
-	popup(Rect2i(origin + Vector2i(12, maxi(40, parent.size.y / 3)), Vector2i(320, 230)))
+	popup(Rect2i(origin + Vector2i(12, maxi(40, parent.size.y / 3)), Vector2i(320, 290)))
 	refresh()
 
 
@@ -77,7 +80,7 @@ func control(panel: Container, label_text: String, low: int, high: int, initial:
 	return input
 
 
-func schedule(_value: float) -> void:
+func schedule(_value: float = 0.0) -> void:
 	if queued: return
 	queued = true
 	refresh.call_deferred()
@@ -88,38 +91,41 @@ func refresh() -> void:
 	queued = false
 	var previous_count := changed_cells
 	changed_cells = 0
+	var preview_cells: Array[Vector2i] = []
+	var target = ed._height_ui.terrain_target
+	# 水同士の段差は滝になる。直前の天井の下見でその縦面が消えていても、元の地図で判定する。
+	if previous_count > 0 and preview_top and target.side:
+		ed.layer_stack._structure(ed, original, index, region, true, true)
+		previous_count = 0
+	preview_top = target.top
 	if region.has_area():
 		var key := Vector2i(int(seed_input.value), int(scale_input.value))
 		if key != field_key:
 			field = ed.layer_stack.compositor().noise_field(region, {"seed": key.x, "scale": key.y})
 			field_key = key
-		var layer := original[index]
-		var tiles: Array[String] = layer.terrain.duplicate()
+		var layer: Dictionary = target.editable_layer(original[index])
 		var threshold := threshold_input.value / 100.0
 		for y in region.size.y:
 			for x in region.size.x:
 				if field[y * region.size.x + x] <= threshold: continue
 				var p := region.position + Vector2i(x, y)
 				if ed.map.is_void(p) or (ed.mask_enabled and ed.is_masked(p)) or ed.selection_weight(p) < 0.5: continue
-				var local: Vector2i = p - layer.offset
-				var i: int = local.y * layer.size.x + local.x
-				if tiles[i] == terrain: continue
-				tiles[i] = terrain
-				changed_cells += 1
+				if target.side: preview_cells.append(p)
+				if target.write_layer(ed, layer, p, terrain): changed_cells += 1
 		if changed_cells > 0:
 			var next := original.duplicate()
-			next[index] = layer.duplicate()
-			next[index].terrain = tiles
-			next[index].has_terrain = true
+			next[index] = layer
 			ed.layer_stack._structure(ed, next, index, region)
 	if changed_cells == 0 and previous_count > 0:
 		ed.layer_stack._structure(ed, original, index, region)
+	ed._height_ui.surface_preview.set_cells(ed, preview_cells)
 
 
 func finish(apply: bool) -> void:
 	if finished: return
 	if apply and queued: refresh()
 	finished = true
+	ed._height_ui.surface_preview.clear_cells(ed)
 	if changed_cells > 0:
 		if apply:
 			ed.layer_stack.record_preview(ed, original, index, region, true, TITLE)

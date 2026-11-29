@@ -291,7 +291,7 @@ static func _fill_terrain(ed, action: String) -> void:
 				for dir in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
 					if not area.has_point(cell+dir) or (mask.active and mask.value(cell+dir)<0.5): border = true
 				if not border: continue
-			ed.set_cell(cell, terrain, -1, -1, action == "erase_height")
+			ed.paint_material(cell, terrain, action == "erase_height")
 	ed.end_edit("選択範囲の地形を消す" if action == "erase_height" else "選択範囲の地形を塗る")
 
 

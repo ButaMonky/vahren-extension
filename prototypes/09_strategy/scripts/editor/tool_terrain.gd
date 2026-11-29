@@ -229,7 +229,7 @@ func apply(sites: Array[Vector2i]) -> void:
 	match paint_kind:
 		"airbrush": paint_engine.airbrush(editor,targets,current,AIR_INTERVAL)
 		"stamp": paint_engine.stamp(editor,targets,start)
-		_: paint_engine.paint(editor,targets,"unset" if erasing else current)
+		_: paint_engine.paint(editor,targets,current,erasing)
 
 
 # エアブラシはフレーム数にかかわらず、各マスに筆先を重ねた時間を記録する。
@@ -249,13 +249,10 @@ func sample_cell(c: Vector2i) -> void:
 
 
 func pick(c: Vector2i) -> void:
-	var stack = editor.layer_stack
-	if stack.layers.size() > 1 and not stack.sample_merged:
-		var layer: Dictionary = stack.layers[stack.selected]
-		var i: int = stack.local_index(layer,c)
-		var id: String = layer.terrain[i] if i >= 0 else ""
-		select_terrain(id if not id.is_empty() else "unset")
-	else: select_terrain(editor.map.terrain[editor.map.idx(c)])
+	var target = editor._height_ui.terrain_target
+	if not target.top and target.face_edges(editor,c).is_empty(): return
+	var id: String = target.sample(editor,c,editor.layer_stack.sample_merged,"",true)
+	select_terrain(id if not id.is_empty() else "unset")
 
 
 # パレットと地形一覧で選択をそろえる。

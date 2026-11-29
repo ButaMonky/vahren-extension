@@ -326,6 +326,7 @@ func _draw_marks() -> void:
 	display.flags=editor.display.flags
 	editor.footprint.draw(self,_marks)
 	editor.edge_slope.draw(self,_marks)
+	editor._height_ui.surface_preview.draw(editor,_marks,self)
 	editor.layer_stack.groups.draw(self,_marks)
 	if editor.mode in ["height","terrain"]:
 		editor._draw_symmetry_axes(_marks,self)
