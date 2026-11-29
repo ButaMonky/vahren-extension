@@ -41,6 +41,7 @@ public:
 	Dictionary tex_base() const;
 	void set_textures(const Array &rids);
 	void set_faces(const PackedInt32Array &cells, const PackedInt32Array &sides, const PackedInt32Array &lips);
+	void set_shore_art(const PackedInt32Array &cells, const PackedInt32Array &layers, bool redraw);
 
 	PackedFloat32Array corners(int x, int y) const;
 	PackedFloat32Array corners_rect(const Rect2i &r) const;

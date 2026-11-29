@@ -57,6 +57,7 @@ void TerrainMesh::setup(int w, int h, int p_tw, int p_th, float p_px, int p_clim
 	ring = p_ring;
 	hts = heights;
 	lay = layers;
+	shore_art.clear();
 	edg = p_edge;
 	liq = p_liquid;
 	tiles = p_tiles;
@@ -99,6 +100,28 @@ void TerrainMesh::set_face(int cell, int side, int lip) {
 	if (cell < 0 || cell >= W * H) return;
 	side_texture[cell] = side;
 	lip_texture[cell] = lip;
+}
+
+// 岸の形と水陸判定を保持し、指定マスの表示素材だけを変える。
+void TerrainMesh::set_shore_art(const int32_t *cells, const int32_t *layers, int count, bool redraw) {
+	int left = W, top = H, right = -1, bottom = -1;
+	for (int k = 0; k < count; ++k) {
+		const int i = cells[k];
+		if (i < 0 || i >= W * H) continue;
+		const int layer = layers[k] >= 0 && layers[k] < L ? layers[k] : -1;
+		if (shore_art.empty()) {
+			if (layer < 0) continue;
+			shore_art.assign(W * H, -1);
+		}
+		if (shore_art[i] == layer) continue;
+		shore_art[i] = layer;
+		if (!redraw) continue;
+		left = std::min(left,i % W);
+		right = std::max(right,i % W);
+		top = std::min(top,i / W);
+		bottom = std::max(bottom,i / W);
+	}
+	if (right >= left) build_shore_atlas(IRect{left,top,right-left+1,bottom-top+1}.grow(1).clip(W,H));
 }
 
 IRect TerrainMesh::update_cells(const std::vector<int> &cells, const std::vector<int> &heights, const std::vector<int> &layers,
@@ -382,7 +405,8 @@ void TerrainMesh::make_masks() {
 }
 
 // Godot の Image.blend_rect_mask と同じ重ね方（Color.blend → 8bit に切り捨て）
-void TerrainMesh::blend_quarter(std::vector<uint8_t> &img, const std::vector<uint8_t> &tile, int q, int ax, int ay) const {
+void TerrainMesh::blend_quarter(std::vector<uint8_t> &img, const std::vector<uint8_t> &tile, int q, int ax, int ay,
+		const std::vector<uint8_t> *paint) const {
 	int iw = chunk_w(), ih = chunk_h();
 	for (int sy = 0; sy < th; sy++) {
 		int dy = ay + sy;
@@ -400,6 +424,8 @@ void TerrainMesh::blend_quarter(std::vector<uint8_t> &img, const std::vector<uin
 			}
 			uint8_t *d = &img[(dy * iw + dx) * 4];
 			float sa = s[3] / 255.0f, da = d[3] / 255.0f;
+			// 透明度は元の16枚の岸の形、色はそのマスに選ばれた絵から取る。
+			if (paint && (*paint)[(sy * tw + sx) * 4 + 3]) s = &(*paint)[(sy * tw + sx) * 4];
 			float inv = 1.0f - sa;
 			float ra = da * inv + sa;
 			if (ra == 0.0f) {
@@ -494,6 +520,7 @@ void TerrainMesh::find_shores(const IRect &r) {
 					info.high = std::max(info.high, (float)h_at(lx, ly));
 					if (!has_liq || (float)h_at(qx, qy) <= info.low) {
 						info.liquid = lay[id(qx, qy)];
+						info.liquid_cell = id(qx,qy);
 						has_liq = true;
 					}
 					info.bank = layer_bank[lay[id(lx, ly)]];
@@ -550,14 +577,19 @@ void TerrainMesh::build_shore_atlas(const IRect &r) {
 					int vx = x + CQ_V[ci][0], vy = y + CQ_V[ci][1];
 					float mine = hs[ci];
 					int bits = 0;
+					int donor = lay[id(x,y)] == p ? id(x,y) : -1;
 					for (int a = 0; a < 4; a++) {
-						int l = shore_layer(x, y, vx + AROUND[a][0], vy + AROUND[a][1], vx, vy, mine);
+						int nx = vx + AROUND[a][0], ny = vy + AROUND[a][1];
+						int l = shore_layer(x, y, nx, ny, vx, vy, mine);
 						if (l >= p && !liq[l]) {
 							bits |= 1 << a;
+							if (donor < 0 && l == p && inb(nx,ny) && lay[id(nx,ny)] == p) donor = id(nx,ny);
 						}
 					}
 					if (bits) {
-						blend_quarter(img, tiles[p * 16 + bits], CQ_Q[ci], bx + off[ci][0], by + off[ci][1]);
+						const int art = !shore_art.empty() && donor >= 0 ? shore_art[donor] : -1;
+						blend_quarter(img, tiles[p * 16 + bits], CQ_Q[ci], bx + off[ci][0], by + off[ci][1],
+								art >= 0 ? &tiles[art * 16 + 15] : nullptr);
 					}
 				}
 			}
@@ -699,7 +731,8 @@ void TerrainMesh::draw_shore(Emitter &e, int x, int y, const float hs[4], float 
 		float luv[8] = { 0.5f, 0, 1, 0.5f, 0.5f, 1, 0, 0.5f };
 		Rgba wc(0.92f, 0.92f, 0.92f);
 		Rgba wcs[4] = { wc, wc, wc, wc };
-		e.quad(TEX_LIQUID + info.liquid, wpts, luv, wcs);
+		int art = !shore_art.empty() && info.liquid_cell >= 0 ? shore_art[info.liquid_cell] : -1;
+		e.quad(TEX_LIQUID + (art >= 0 ? art : info.liquid), wpts, luv, wcs);
 	}
 	float depthv = 0.0f;
 	for (float t : top) {

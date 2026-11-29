@@ -10,15 +10,17 @@ var cells_tex: ImageTexture
 var atlas_tex: ImageTexture
 var source
 var tiles: Tiles
+var sampler
 var definitions := false
 var _patterns := {}
 var _dirty := false
 var _atlas_dirty := false
 
 
-func setup(map, tileset: Tiles) -> void:
+func setup(map, tileset: Tiles, blend_sampler) -> void:
 	source = map
 	tiles = tileset
+	sampler = blend_sampler
 	for def: Dictionary in map.terrain_defs.values():
 		if def.get("lip_enabled", false) or not String(def.get("cliff_tile", "")).is_empty():
 			definitions = true
@@ -26,12 +28,12 @@ func setup(map, tileset: Tiles) -> void:
 
 
 func needed() -> bool:
-	return definitions or not source.cover.is_empty() or not source.side.is_empty()
+	return source.has_tile_variants or definitions or not source.cover.is_empty() or not source.side.is_empty()
 
 
 func _prepare() -> void:
 	cells = Image.create_empty(source.width, source.height, false, Image.FORMAT_RGBAF)
-	var rows := ceili((2.0 + tiles.layer_ids.size() * 3) / COLUMNS)
+	var rows := ceili((2.0 + tiles.layer_ids.size() * 4) / COLUMNS)
 	atlas = Image.create_empty(COLUMNS * SIZE, rows * SIZE, false, Image.FORMAT_RGBA8)
 	var standard := tiles.cliff_pattern.duplicate() as Image
 	standard.resize(SIZE, SIZE, Image.INTERPOLATE_NEAREST)
@@ -48,7 +50,7 @@ func _put(index: int, img: Image) -> void:
 
 # 斜めタイルのひし形を正方形に戻し、マス内の座標で引けるようにする。
 func _pattern(layer: int, kind: int) -> int:
-	var index := 2 + layer * 3 + kind
+	var index := 2 + layer * 3 + kind if kind < 3 else 2 + tiles.layer_ids.size()*3 + layer
 	if _patterns.has(index): return index
 	var tile: Image = tiles.layer_tiles[layer][15]
 	var img: Image
@@ -65,6 +67,11 @@ func _pattern(layer: int, kind: int) -> int:
 					pos += (tile.get_size() / 2 - pos).sign()
 					pixel = tile.get_pixelv(pos)
 				img.set_pixel(x, y, pixel)
+	elif kind == 3:
+		img = sampler.top_variant_image(layer)
+		if img.get_size() != Vector2i(SIZE,SIZE):
+			img = img.duplicate() as Image
+			img.resize(SIZE,SIZE,Image.INTERPOLATE_NEAREST)
 	else:
 		img = Tiles.face_pattern(tile, kind == 2)
 		img.resize(SIZE, SIZE, Image.INTERPOLATE_NEAREST)
@@ -82,8 +89,13 @@ func write(c: Vector2i) -> void:
 	var cliff: String = side.get("cliff_tile", "")
 	var lip: String = def.get("lip_tile", "")
 	var top_layer := tiles.layer_of(top)
+	var variant := -1
+	if source.has_tile_variants:
+		variant = sampler.variant_layer(c)
+		cliff = source.variant_tile_at(c,"cliff",cliff)
 	var painted: bool = source.cover.has(i) or source.side.has(i)
 	var top_art := _pattern(top_layer, 0) if source.cover.has(i) else 0
+	if variant >= 0: top_art = _pattern(variant,3)
 	var side_art := 1 if painted or def.get("lip_enabled", false) else 0
 	if tiles.layer_ids.has(cliff): side_art = _pattern(tiles.layer_ids.find(cliff), 1)
 	var lip_art := 0
@@ -91,6 +103,7 @@ func write(c: Vector2i) -> void:
 		var layer := top_layer if lip.is_empty() else tiles.layer_ids.find(lip)
 		if layer >= 0: lip_art = _pattern(layer, 2)
 	var flags: int = source.edge[i] | (int(source.borders.horizontal.get(i, 0)) << 1) | (int(source.borders.vertical.get(i, 0)) << 3)
+	if variant >= 0: flags |= 64
 	cells.set_pixelv(c, Color(top_art, side_art, lip_art, flags))
 	_dirty = true
 
@@ -116,7 +129,7 @@ func bind(mat: ShaderMaterial) -> void:
 # 覆い・側面のない単一地形は同じ素材を共有する。個別の境界線があればその印を保つ。
 func fill_ground() -> void:
 	if cells == null: return
-	if not source.borders.horizontal.is_empty() or not source.borders.vertical.is_empty() or source.edge.has(1):
+	if source.has_tile_variants or not source.borders.horizontal.is_empty() or not source.borders.vertical.is_empty() or source.edge.has(1):
 		for y in source.height:
 			for x in source.width: write(Vector2i(x, y))
 	else:

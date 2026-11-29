@@ -1894,6 +1894,16 @@ func set_terrain_blend_enabled(enabled: bool) -> void:
 
 
 # 高さモードの見本を選ぶと、同じ地図を真上から指定の配色で見られる。
+# 固定したマスまたは種が変わった地図全体の見た目を更新する。
+func refresh_tile_variants(rect := Rect2i()) -> void:
+	if not map: return
+	view.refresh_tile_variants(rect)
+	overview.refresh_tile_variants(rect)
+	revision += 1
+	top_view.queue_redraw()
+	if split_view.enabled: split_view._refresh_panes()
+
+
 func set_height_display_mode(id: String) -> void:
 	if mode != "height" or id not in ["gray", "bands", "shade", "slope", "terrain"]:
 		return
@@ -2739,6 +2749,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_RIGHT:
 				if mb.pressed:
 					_hover = ground_cell_at(get_global_mouse_position())
+					if mode == "terrain" and map.in_bounds(_hover) and preload("tile_pin_menu.gd").open(self,_hover):
+						get_viewport().set_input_as_handled()
+						return
 					if _hover.x >= 0: tools[tool_i].pick(_hover)
 	elif event is InputEventMouseMotion:
 		if mode in ["height","terrain"] and _height_ui.gimp_selection_active and not _selection_capture and not paint_input.panning and not selection_tool().pasting:

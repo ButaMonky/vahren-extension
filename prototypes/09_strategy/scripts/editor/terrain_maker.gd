@@ -107,6 +107,7 @@ func setup(ed) -> void:
 		if _new: _explicit_id = true
 		_update_save())
 	form.import_requested.connect(_import_dialog)
+	form.variant_import_requested.connect(_import_dialog)
 	_save.name = "TerrainMakerSave"
 	_save.text = "この世界に保存"
 	_save.pressed.connect(save_current)
@@ -356,7 +357,7 @@ func _preview() -> void:
 		var lip_id: String = draft.get("lip_tile", "")
 		var source: Image = _images.get(tile_id if lip_id.is_empty() else lip_id)
 		if source != null: lip = preload("../tileset.gd").face_pattern(source, true)
-	preview.set_terrain(selected_id, draft, _images.get(tile_id), side, lip)
+	preview.set_terrain(selected_id, draft, _images.get(tile_id), side, lip, _icons, _images)
 
 
 # 作成中と保存済みをボタンの状態で区別する。
@@ -561,7 +562,7 @@ func move_current(direction: int) -> void:
 
 
 # タイル素材に16枚形式のPNGを取り込んで、作成中の地形の見た目に選ぶ。
-func _import_dialog() -> void:
+func _import_dialog(face := "") -> void:
 	var dialog := FileDialog.new()
 	dialog.title = "地形タイルを取り込む"
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
@@ -569,13 +570,13 @@ func _import_dialog() -> void:
 	dialog.filters = PackedStringArray(["*.png ; PNG画像"])
 	dialog.use_native_dialog = true
 	add_child(dialog)
-	dialog.file_selected.connect(func(path): import_tile(path); dialog.queue_free())
+	dialog.file_selected.connect(func(path): import_tile(path, face); dialog.queue_free())
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.popup_centered_ratio(0.7)
 
 
 # PNGの検査に失敗したときは、使っていたタイルのまま理由を表示する。
-func import_tile(path: String) -> void:
+func import_tile(path: String, face := "") -> void:
 	var base := path.get_file().get_basename().to_lower()
 	if not Store.valid_id(base): base="tile"
 	var used := {}
@@ -590,6 +591,7 @@ func import_tile(path: String) -> void:
 		_message.text = error
 		return
 	_load_tiles()
-	_edited("tile",id)
-	form.show_record(form.id_field.text,draft,id)
+	if face in ["top", "cliff"]: form.variants.add_tile(face, id)
+	else: _edited("tile",id)
+	form.show_record(form.id_field.text,draft,Store.tile_id(selected_id,draft,_tileset))
 	_message.text = "タイルを取り込みました。"

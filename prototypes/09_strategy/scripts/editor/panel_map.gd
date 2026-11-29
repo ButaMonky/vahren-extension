@@ -78,6 +78,15 @@ func _set_threshold(value: int) -> void:
 	editor.top_view.queue_redraw()
 	editor._overlay.queue_redraw()
 
+# 絵の種は戦闘や木の火に使う種と別に保存する。
+func _apply_visual_seed(value: int) -> void:
+	editor.map.visual_seed = value
+	editor.refresh_tile_variants()
+	if is_instance_valid(_box):
+		var input := _box.find_child("VisualSeed", true, false) as SpinBox
+		if input: input.set_value_no_signal(value)
+
+
 func run_check() -> Array:
 	results = MapCheck.run(editor.map)
 	_refresh()
@@ -128,6 +137,18 @@ func _refresh() -> void:
 		var apply:=func(level): m.sea=level; editor.layer_stack.compose(editor,Rect2i(0,0,m.width,m.height))
 		apply.call(int(v))
 		editor.push_custom("基準の高さ",apply.bind(old),apply.bind(int(v))))
+	grid.add_child(editor.make_label("絵のばらつきの種"))
+	var seed_field := SpinBox.new()
+	seed_field.name = "VisualSeed"
+	seed_field.min_value = -2147483648
+	seed_field.max_value = 2147483647
+	seed_field.value = m.visual_seed
+	grid.add_child(seed_field)
+	seed_field.value_changed.connect(func(next: float):
+		var before: int = editor.map.visual_seed
+		if before != int(next):
+			_apply_visual_seed(int(next))
+			editor.push_custom("絵のばらつきの種",_apply_visual_seed.bind(before),_apply_visual_seed.bind(int(next))))
 	grid.add_child(editor.make_label("名前"))
 	var ne := LineEdit.new()
 	ne.text = m.name

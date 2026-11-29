@@ -65,6 +65,7 @@ public:
 	IRect update_cells(const std::vector<int> &cells, const std::vector<int> &heights, const std::vector<int> &layers,
 			const std::vector<uint8_t> &edge);
 	void set_face(int cell, int side, int lip);
+	void set_shore_art(const int32_t *cells, const int32_t *layers, int count, bool redraw);
 	std::vector<int> take_dirty_chunks();
 
 	// ---- 読む ----
@@ -89,6 +90,7 @@ private:
 	int W = 0, H = 0, tw = 32, th = 16, hw = 16, hh = 8, climb = 6, ring = 6, L = 0;
 	float px = 2.0f;
 	std::vector<int> hts, lay, side_texture, lip_texture;
+	std::vector<int> shore_art;         // 岸の色だけを差し替える素材番号。-1 は従来の絵
 	std::vector<uint8_t> edg, liq;
 	std::vector<std::vector<uint8_t>> tiles;   // [層 * 16 + 番号]
 	std::vector<uint8_t> masks[4];             // T, R, B, L の4分の1（1 = 使う）
@@ -100,6 +102,7 @@ private:
 		bool on = false;
 		float low = 0, high = 0;
 		int liquid = 0;
+		int liquid_cell = -1;
 		Rgba bank;
 	};
 	std::vector<Shore> shores;
@@ -120,7 +123,8 @@ private:
 	void build_atlas(const IRect &r);
 	void build_shore_atlas(const IRect &r);
 	void mark_dirty(const IRect &r);
-	void blend_quarter(std::vector<uint8_t> &img, const std::vector<uint8_t> &tile, int q, int ax, int ay) const;
+	void blend_quarter(std::vector<uint8_t> &img, const std::vector<uint8_t> &tile, int q, int ax, int ay,
+			const std::vector<uint8_t> *paint = nullptr) const;
 	void box_of(int x, int y, int &bx, int &by) const { bx = (x % CHUNK) * tw; by = (y % CHUNK) * th; }
 	int chunk_of(int x, int y) const { return (y / CHUNK) * chunks_x + x / CHUNK; }
 	void proj(float cx, float cy, float h, float offx, float offy, float &sx, float &sy) const {

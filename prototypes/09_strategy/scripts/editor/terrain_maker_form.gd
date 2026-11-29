@@ -4,6 +4,7 @@ extends VBoxContainer
 
 signal edited(key: String, value: Variant)
 signal import_requested
+signal variant_import_requested(face: String)
 var advanced := Button.new()
 var id_field := LineEdit.new()
 var title_field := LineEdit.new()
@@ -25,6 +26,7 @@ var cost := preload("number_slider.gd").new()
 var tags := LineEdit.new()
 var effects := MenuButton.new()
 var description := TextEdit.new()
+var variants := preload("tile_variants_form.gd").new()
 var auto_objects := preload("auto_objects_form.gd").new()
 var object_defs := {}
 var _effect_list: Array = []
@@ -85,6 +87,10 @@ func setup(defs: Dictionary) -> void:
 	cliff_tile.item_selected.connect(func(i): _change("cliff_tile", cliff_tile.get_item_metadata(i)))
 	lip_enabled.toggled.connect(func(on): lip_tile.disabled = not on; _change("lip_enabled", on))
 	lip_tile.item_selected.connect(func(i): _change("lip_tile", lip_tile.get_item_metadata(i)))
+	variants.setup()
+	add_child(variants)
+	variants.edited.connect(_change)
+	variants.import_requested.connect(func(face): variant_import_requested.emit(face))
 	_setup_blend()
 	auto_objects.setup()
 	add_child(auto_objects)
@@ -170,7 +176,9 @@ func _tile_changed(index: int) -> void:
 
 # 下書きを画面に写す間は、保存前の変更として扱わない。
 func _change(key: String, value: Variant) -> void:
-	if not _loading: edited.emit(key,value)
+	if _loading: return
+	if key in ["tile", "cliff_tile"]: variants.set_fallback("top" if key == "tile" else "cliff", String(value))
+	edited.emit(key,value)
 
 
 # 読点またはカンマで印を区切り、空欄と重複を取り除く。
@@ -184,6 +192,7 @@ func _set_tags(value: String) -> void:
 
 # タイルの一覧にライブラリの絵と名前を並べる。
 func set_tiles(layers: Array, icons: Dictionary, cliff_icon: Texture2D) -> void:
+	variants.set_tiles(layers, icons)
 	tile.clear()
 	blend_tile.clear()
 	blend_tile.add_item("型から自動で作る")
@@ -204,6 +213,7 @@ func set_tiles(layers: Array, icons: Dictionary, cliff_icon: Texture2D) -> void:
 # 名前・色・印・選んだ見た目を編集欄へ写す。
 func show_record(id: String, record: Dictionary, tile_id: String) -> void:
 	_loading = true
+	variants.show_record(record, tile_id)
 	auto_objects.show_rule(record.get("auto_objects", {}), object_defs)
 	id_field.text = id
 	title_field.text = String(record.get("name",id))

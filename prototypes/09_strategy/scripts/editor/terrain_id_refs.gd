@@ -71,6 +71,9 @@ static func rewrite_map(data: Dictionary,old_id: String,new_id: String) -> Dicti
 		counts.map+=_ids(next.terrain,old_id,new_id)
 		copy._editor_grid=next
 	for key in ["cover","side"]: counts.map+=_surface(copy.get(key),old_id,new_id)
+	for pair in copy.get("variant_pins",[]):
+		if pair is Array and pair.size()==2 and pair[1] is Dictionary:
+			counts.map += BattleMap.Variants.rename_pin_terrain(pair[1],old_id,new_id)
 	for key in ["terrain_overrides","terrain_scripts"]:
 		var table: Dictionary = copy.get(key,{})
 		if not table.has(old_id): continue
@@ -96,6 +99,8 @@ static func rewrite_map(data: Dictionary,old_id: String,new_id: String) -> Dicti
 static func apply_live_map(map,old_id: String,new_id: String) -> void:
 	_ids(map.terrain,old_id,new_id)
 	for key in ["cover","side"]: _surface(map.get(key),old_id,new_id)
+	for facets: Dictionary in map.variant_pins.values():
+		BattleMap.Variants.rename_pin_terrain(facets,old_id,new_id)
 	if map.terrain_overrides.has(old_id):
 		map.terrain_overrides[new_id]=map.terrain_overrides[old_id]
 		map.terrain_overrides.erase(old_id)

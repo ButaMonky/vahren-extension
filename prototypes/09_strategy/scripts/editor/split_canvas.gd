@@ -193,7 +193,9 @@ func sync() -> void:
 		var ext := float((editor.map.width+editor.map.height+512)*editor.tileset.tile_w)
 		_batch.custom_aabb = AABB(Vector3(-ext,-ext,-1),Vector3(2*ext,2*ext,2))
 		_runs.custom_aabb=_batch.custom_aabb
-	if projection == "iso": shared.art.bind(_material)
+	var top_variants: bool = editor.map.has_tile_variants and TopView.display_for(editor,true) in ["terrain","terrain_flat"] and editor._height_ui.settings.top_surface == "effective"
+	_material.set_shader_parameter("top_variant_art",top_variants)
+	if projection == "iso" or top_variants: shared.art.bind(_material)
 	var use_blend: bool = editor.map.show_terrain_blend and TopView.display_for(editor,projection == "top") in ["terrain","terrain_flat"]
 	shared.blends.bind(_material,use_blend and (projection == "iso" or editor._height_ui.settings.top_surface == "effective"))
 	_material.set_shader_parameter("terrain", shared.surface_texture(editor._height_ui.settings.top_surface if projection == "top" else "effective"))

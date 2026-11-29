@@ -1,5 +1,6 @@
 // マス内の位置と崖の上端からの距離で、斜めの縮小図にも同じ素材を貼る。
 uniform bool surface_art = false;
+uniform bool top_variant_art = false;
 uniform sampler2D surface_cells : filter_nearest, repeat_disable;
 uniform sampler2D surface_atlas : filter_nearest, repeat_disable;
 varying flat int surface_face;
@@ -9,6 +10,20 @@ vec4 artwork(int index, vec2 uv) {
 	ivec2 offset = ivec2(index % 32, index / 32) * 16;
 	ivec2 texel = clamp(ivec2(uv * 16.0), ivec2(0), ivec2(15));
 	return texelFetch(surface_atlas, offset + texel, 0);
+}
+
+// 真上では、ばらつきの指定があるマスだけ実際の絵に差し替える。
+vec3 variant_surface(vec3 base, ivec2 cell, vec2 point) {
+	if (!top_variant_art || !surface_art) return base;
+	vec4 styles = texelFetch(surface_cells,cell,0);
+	if ((int(styles.a) & 64) == 0) return base;
+	float shade = 1.0;
+	if (display_mode != 5) {
+		float dx = height_at(cell+ivec2(1,0))-height_at(cell-ivec2(1,0));
+		float dy = height_at(cell+ivec2(0,1))-height_at(cell-ivec2(0,1));
+		shade = clamp(1.0+.025*(dx+dy),.6,1.4);
+	}
+	return artwork(int(styles.r),fract(point)).rgb * shade;
 }
 
 vec3 painted_surface(vec3 base, ivec2 cell, vec2 point, float light) {
