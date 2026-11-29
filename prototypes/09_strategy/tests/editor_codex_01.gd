@@ -74,7 +74,7 @@ func _initialize() -> void:
 	press(KEY_Z,true)
 	ed.selection_tool().rect=Rect2i(0,0,5,4)
 	press(KEY_X,true)
-	check("切り取りで背景の高さと地形に戻す",[m.objects.size(),m.terrain[0],m.heights[0]],[1,ed._height_ui.background_terrain,0])
+	check("切り取りで背景の高さを0、地形を未設定に戻す",[m.objects.size(),m.terrain[0],m.heights[0]],[1,"unset",0])
 	press(KEY_Z,true)
 	check("切り取りを戻す",snapshot()==before,true)
 	ed.set_mode("terrain")

@@ -56,15 +56,19 @@ func _initialize() -> void:
 	ed.set_mode("terrain")
 	ed._height_ui.select_tool("brush")
 	await settle()
-	var fg = ed.find_child("ForegroundHeight",true,false)
-	await tap(fg.get_global_rect().get_center())
-	var win = dialog("描画の地形")
+	var add = ed._height_ui.palette_view.find_child("PaletteAdd",true,false)
+	var palette_scroll := ed._height_ui.palette_view.find_child("PaletteScroll",true,false) as ScrollContainer
+	palette_scroll.ensure_control_visible(add)
+	await settle()
+	await tap(add.get_global_rect().get_center())
+	var catalog = ed._height_ui.palette_view.find_child("PaletteCatalog",true,false)
 	var found := false
-	if win:
-		var palette = win.find_child("TerrainChoice",true,false)
-		for i in palette.item_count:
-			if palette.get_item_metadata(i)==copy_id: found=true
-		await close_dialog(win)
+	check("地形のパレットの一覧を画面に開く", catalog != null and catalog.is_visible_in_tree())
+	if catalog and catalog.is_visible_in_tree():
+		var entries: ItemList = catalog.find_child("PaletteTerrainList",true,false)
+		for i in entries.item_count:
+			if entries.get_item_metadata(i)==copy_id: found=true
+		await tap(catalog.find_child("PaletteCloseCatalog",true,false).get_global_rect().get_center())
 	check("保存直後に描画地形の一覧へ反映",found)
 	ed.begin_edit()
 	ed.set_cell(Vector2i(1,1),copy_id,-1,-1)

@@ -47,6 +47,7 @@ func capture() -> void:
 	pending=false
 	var start:=Time.get_ticks_usec()
 	var snapshots:Array=[]
+	ed._height_ui.palette.flush_selection()
 	for i in ed.docs.size():
 		var doc=ed.docs[i]
 		var live:bool=i==ed.doc_i
@@ -56,7 +57,8 @@ func capture() -> void:
 			for script in ed.gimmick_docs:
 				if not ed._original_docs.has(script.path) or ed._original_docs[script.path]!=script.data:model.gimmick_scripts[script.path]=script.data.duplicate(true)
 		var stack=Archive.stack_snapshot(ed.layer_stack,model) if live else Archive.stack_snapshot(doc.layer_stack)
-		snapshots.append({"id":doc.autosave_id,"model":model,"stack":stack,"guides":doc.guides.duplicate(true),"paths":doc.paths.duplicate(true),"channels":doc.channels.duplicate(true)})
+		var palette_group: String = ed._height_ui.palette.active_group if live else doc.palette_group
+		snapshots.append({"id":doc.autosave_id,"model":model,"stack":stack,"palette_group":palette_group,"guides":doc.guides.duplicate(true),"paths":doc.paths.duplicate(true),"channels":doc.channels.duplicate(true)})
 	last_snapshot_ms=(Time.get_ticks_usec()-start)/1000.0
 	if snapshots.is_empty():return
 	var path:=ProjectSettings.globalize_path(directory)
@@ -68,6 +70,7 @@ func capture() -> void:
 func _write(batch: Array,path: String,keep: int) -> bool:
 	for snap in batch:
 		var model:Dictionary=snap.model if snap.model is Dictionary else snap.model.to_dict()
+		model.editor_palette_group = snap.palette_group
 		var size:=Vector2i(model.size[0],model.size[1])
 		for row in snap.stack.layers:
 			if row.terrain.is_empty():

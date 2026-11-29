@@ -573,7 +573,9 @@ func _add_tab(model: Dictionary, path: String) -> int:
 	zoom_i = 1
 	gimmick_docs = []
 	_original_docs = {}
+	doc.palette_group = str(model.get("editor_palette_group",""))
 	_open_dict(model)
+	_height_ui.palette.restore_group(doc.palette_group)
 	if reopening:
 		_empty_workspace.hide()
 		var layout := _map_tabs.get_parent() as Control
@@ -892,6 +894,7 @@ func _sync_world_assets() -> void:
 		tileset.setup(data.tileset)
 	data.terrains=map.base_terrain_defs
 	tileset.apply_terrain_definitions(map.terrain_defs)
+	_height_ui.palette.sync_world(self)
 
 
 # 作者の保存後と地図の世界変更後に、編集中のマス・レイヤー・履歴を保って表示を更新する。
@@ -2467,11 +2470,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			selection_tool().handle_clip_key(k)
 			get_viewport().set_input_as_handled()
 			return
-		if mode == "terrain" and tools[tool_i].get_script().resource_path.ends_with("/tool_terrain.gd") and not (k.ctrl_pressed or k.alt_pressed or k.shift_pressed) and k.keycode in [KEY_X, KEY_D]:
-			if k.keycode == KEY_X: _height_ui.swap_paint_values()
-			else: _height_ui.reset_paint_values()
-			get_viewport().set_input_as_handled()
-			return
 		if mode in ["height", "terrain"] and not _painting and not _section.is_dragging() and preload("height_commands.gd").shortcut(self, k):
 			get_viewport().set_input_as_handled()
 			return
@@ -3344,10 +3342,16 @@ func _help() -> void:
 			var old_key := OS.get_keycode_string(code)
 			box.add_child(make_note("%s　%s → Alt+%s" % [tool.title, old_key, old_key]))
 	else:
+		if mode=="terrain":
+			box.add_child(make_label("地形モードの操作"))
+			box.add_child(make_note("1〜9・0 パレットの先頭から10番目までを選ぶ（0は10番目）・Alt+1 等倍・X 直前の地形と交換・Ctrl＋クリック 地形を拾う・Shift+E 消しゴム。モードの切り替えは上のタブで行えます。"))
 		for t in tools:
 			box.add_child(make_label("%s（%s）" % [t.title,OS.get_keycode_string(t.key)]))
 			box.add_child(make_note(t.hint))
-		box.add_child(make_note("Alt＋左クリックで地形・高さ・形の下の高さ・物の種類を採る。U を押しながら地図を左ドラッグすると、ものさしで距離と段差を測れる。1〜6 モード切替・WASD 移動・ホイール 拡大縮小・G マス目・Q 物の向き・Space 再生・Esc 選択解除・Delete 物を削除。"))
+		if mode=="terrain":
+			box.add_child(make_note("U を押しながら地図を左ドラッグすると、ものさしで距離と段差を測れます。矢印 移動・Ctrl+ホイール 拡大縮小。"))
+		else:
+			box.add_child(make_note("Alt＋左クリックで地形・高さ・形の下の高さ・物の種類を採る。U を押しながら地図を左ドラッグすると、ものさしで距離と段差を測れる。1〜6 モード切替・WASD 移動・ホイール 拡大縮小・G マス目・Q 物の向き・Space 再生・Esc 選択解除・Delete 物を削除。"))
 	dialog.confirmed.connect(dialog.queue_free)
 	dialog.canceled.connect(dialog.queue_free)
 	_ui.add_child(dialog)

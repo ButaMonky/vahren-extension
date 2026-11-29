@@ -15,7 +15,8 @@ var foreground_height: int:
 	get:
 		if editor == null: return SEA_HEIGHT + 16
 		return editor.tools[editor._tool_numbers.tool_height]._flat_h
-var background_terrain := "unset"
+var palette := preload("terrain_palette.gd").new()
+var palette_view := preload("terrain_palette_view.gd").new()
 const PaintSwatches := preload("paint_swatches.gd")
 var _swatches: PaintSwatches
 var settings := preload("editor_settings.gd").new()
@@ -101,6 +102,9 @@ func setup(ed, layout: VBoxContainer) -> void:
 	_swatches = PaintSwatches.new()
 	_left.add_child(_swatches)
 	_swatches.setup(self)
+	_left.add_child(palette_view)
+	palette_view.setup(self)
+	palette.changed.connect(_palette_changed)
 	_left.add_child(HSeparator.new())
 	_title = _heading("道具の設定")
 	_left.add_child(_title)
@@ -921,18 +925,20 @@ func set_paint_height(value: int, background := false) -> void:
 		editor.tools[editor._tool_numbers.tool_height]._flat_h = clampi(value, 0, 255)
 
 
-# 地形を塗る道具と描画・背景の地形の見本を同期する。
-func set_paint_terrain(id: String, background := false) -> void:
-	if not editor.data.terrains.has(id): return
-	if background:
-		background_terrain = id
-		refresh_paint_values()
-	else:
-		editor.tools[editor._tool_numbers.tool_terrain].select_terrain(id)
+# 一覧・地図のスポイトのどちらからも、現在の組に追加して選ぶ。
+func set_paint_terrain(id:String) -> void:
+	if editor.data.terrains.has(id): palette.add(id)
 
+func _palette_changed() -> void:
+	if editor._tool_numbers.has("tool_terrain"):
+		var tool=editor.tools[editor._tool_numbers.tool_terrain]
+		if tool.current!=palette.selected: tool.select_terrain(palette.selected)
+	panels.refresh_left()
 
-# 現在の道具に合わせて二つの四角の値を交換する。
 func swap_paint_values() -> void:
+	if editor.mode=="terrain":
+		palette.swap_previous()
+		return
 	var g=editor.layer_stack.groups
 	if not g.editing.is_empty() or editor.selection_extras.quick():
 		var old:int=g.foreground
@@ -940,30 +946,20 @@ func swap_paint_values() -> void:
 		g.background=old
 		refresh_paint_values()
 		return
-	if editor.mode == "terrain":
-		var fg: String = editor.tools[editor._tool_numbers.tool_terrain].current
-		set_paint_terrain(background_terrain)
-		set_paint_terrain(fg, true)
-	else:
-		var fg := foreground_height
-		set_paint_height(background_height)
-		set_paint_height(fg, true)
+	var fg := foreground_height
+	set_paint_height(background_height)
+	set_paint_height(fg, true)
 
-
-# 高さは海面＋16と海面へ、地形は描画を草地・背景を未設定へ戻す。
 func reset_paint_values() -> void:
+	if editor.mode=="terrain":return
 	var g=editor.layer_stack.groups
 	if not g.editing.is_empty() or editor.selection_extras.quick():
 		g.foreground=255
 		g.background=0
 		refresh_paint_values()
 		return
-	if editor.mode == "terrain":
-		set_paint_terrain("grass")
-		set_paint_terrain("unset", true)
-	else:
-		set_paint_height(sea_level() + 16)
-		set_paint_height(sea_level(), true)
+	set_paint_height(sea_level() + 16)
+	set_paint_height(sea_level(), true)
 
 
 # 平坦化の欄・地形パレット・スポイトから変えた値も表示に戻す。
@@ -974,8 +970,8 @@ func refresh_paint_values() -> void:
 
 # 高さでは格子の直下、地形を塗る道具では道具選択の直下で同じ見本を使う。
 func place_swatches(_script_id: String) -> void:
-	_swatches.visible = editor.mode in ["terrain","height"]
-	_swatches.terrain = editor.mode == "terrain"
+	_swatches.visible = editor.mode == "height"
+	palette_view.visible = editor.mode == "terrain"
 	_swatches.vertical = false
 	refresh_paint_values()
 

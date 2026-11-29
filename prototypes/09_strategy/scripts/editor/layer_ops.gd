@@ -157,7 +157,7 @@ func copy_cells(ed,visible := false,cut := false) -> bool:
 					if w >= 0.5: source.terrain[i] = ""
 				else:
 					if ed.mode!="terrain": source.heights[i] *= 1-w
-					if w >= 0.5: source.terrain[i] = ed._height_ui.background_terrain
+					if w >= 0.5: source.terrain[i] = "unset"
 	l.has_terrain = l.terrain.count("") < l.terrain.size()
 	clip = l
 	if not before.is_empty():

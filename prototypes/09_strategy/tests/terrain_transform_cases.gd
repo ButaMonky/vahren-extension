@@ -31,7 +31,7 @@ static func run(ed, check: Callable) -> void:
 		if ok:
 			for i in 4: xform.quad[i]=xform.base[i]+Vector2.RIGHT
 			xform.preview(ed)
-			ok=xform.valid and m.terrain[m.idx(a)]=="sand" and m.terrain[m.idx(b)]==ed._height_ui.background_terrain and m.terrain[m.idx(c)]=="sand"
+			ok=xform.valid and m.terrain[m.idx(a)]=="sand" and m.terrain[m.idx(b)]=="unset" and m.terrain[m.idx(c)]=="sand"
 			ok=ok and m.heights==heights and m.edge==edge
 			xform.cancel(ed)
 		check.call("地形の%sは半分以上のIDだけを変形し、高さを保つ"%ed._height_ui.Catalog.NAMES[id],ok and m.terrain==before)
@@ -46,7 +46,7 @@ static func run(ed, check: Callable) -> void:
 	ed.undo()
 	check.call("地形の移動を一手で元に戻す",m.terrain==before and m.heights==heights)
 	var ok:bool=move.copy_cells(ed,false,true)
-	check.call("地形の切り取りは高さと岸を保つ",ok and m.heights==heights and m.edge==edge and m.terrain[m.idx(a)]=="sand" and m.terrain[m.idx(b)]==ed._height_ui.background_terrain)
+	check.call("地形の切り取りは高さと岸を保つ",ok and m.heights==heights and m.edge==edge and m.terrain[m.idx(a)]=="sand" and m.terrain[m.idx(b)]=="unset")
 	move.paste(ed,true)
 	check.call("貼り付けた地形には高さの影響がない",ed.mode=="terrain" and m.heights==heights and m.terrain==before and ed.layer_stack.layers.back().influence.count(0.0)==ed.layer_stack.layers.back().influence.size())
 	var stack=ed.layer_stack

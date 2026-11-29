@@ -22,6 +22,8 @@ var _folded := {}
 var _worlds := OptionButton.new()
 var _search := LineEdit.new()
 var _tree := Tree.new()
+var _palette_view := preload("terrain_palette_view.gd").new()
+var _other_palette := preload("terrain_palette.gd").new()
 var _message := Label.new()
 var _save := Button.new()
 var _world_dialog := ConfirmationDialog.new()
@@ -70,6 +72,7 @@ func setup(ed) -> void:
 	list.add_child(_tree)
 	_tree.item_selected.connect(_tree_chosen)
 	_tree.item_collapsed.connect(_fold)
+	_tree.set_drag_forwarding(_drag_terrain, Callable(), Callable())
 	var actions := HFlowContainer.new()
 	list.add_child(actions)
 	_button(actions,"新規","New",new_terrain)
@@ -77,6 +80,8 @@ func setup(ed) -> void:
 	_button(actions,"削除","Delete",request_delete)
 	_button(actions,"上へ","Up",move_current.bind(-1))
 	_button(actions,"下へ","Down",move_current.bind(1))
+	list.add_child(_palette_view)
+	_palette_view.setup(editor._height_ui, self)
 	preview.name = "TerrainMakerPreview"
 	preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	columns.add_child(preview)
@@ -125,6 +130,36 @@ func open() -> void:
 		_load_world("共通" if editor.map == null or editor.map.world.is_empty() else editor.map.world)
 	elif not _dirty():
 		_load_world(world,selected_id)
+	else:
+		_sync_palette()
+
+
+# パレットの右クリックで開く場合も、別の世界や地形へ移る前に下書きを保護する。
+func open_record(source_world: String, id: String) -> void:
+	if world == source_world:
+		select_terrain(id)
+	else:
+		_leave(_load_world.bind(source_world, id))
+
+
+# 地図と同じ世界では選択も共有し、別世界の作成中はその素材の組を使う。
+func _sync_palette() -> void:
+	if editor._height_ui.palette.world == world:
+		_palette_view.set_model(editor._height_ui.palette)
+	else:
+		_other_palette.bind_world(editor, world, _definitions)
+		_palette_view.set_model(_other_palette)
+
+
+# 分類の見出しを除き、押している行の地形をパレットへ運べるようにする。
+func _drag_terrain(point: Vector2) -> Variant:
+	var row := _tree.get_item_at_position(point)
+	if row == null or row.get_metadata(0) == null: return null
+	var id: String = row.get_metadata(0)
+	var image := TextureRect.new()
+	image.texture = _palette_view.tile_texture(id)
+	_tree.set_drag_preview(image)
+	return {"terrain_id": id, "world": world}
 
 
 # 一覧と画面から同じ操作を実行するボタンを作る。
@@ -191,6 +226,7 @@ func _load_world(value: String, preferred := "") -> void:
 		_worlds.add_item(label)
 		if label==world: _worlds.select(_worlds.item_count-1)
 	_load_tiles()
+	_sync_palette()
 	var id := preferred if _definitions.has(preferred) else "grass"
 	if not _definitions.has(id) and not _definitions.is_empty(): id = _definitions.keys()[0]
 	_load_record(id)

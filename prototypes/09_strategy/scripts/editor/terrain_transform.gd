@@ -10,7 +10,7 @@ static func cut(ed, layer: Dictionary, area: Rect2i, mask: EditorSelectionMask, 
 	image.offset = area.position
 	var left := layer.duplicate()
 	left.terrain = layer.terrain.duplicate()
-	var empty: String = ed._height_ui.background_terrain if background else ""
+	var empty: String = "unset" if background else ""
 	for y in area.size.y:
 		for x in area.size.x:
 			var c := area.position + Vector2i(x,y)
