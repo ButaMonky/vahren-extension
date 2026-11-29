@@ -46,6 +46,29 @@ func _initialize() -> void:
 		key_mod(KEY_CTRL,true,true,false);check(pane+" 最初の点を閉じる",ed.tool_cursor.current=="path-close")
 		key_mod(KEY_SHIFT,true,true,true);check(pane+" 点を消す",ed.tool_cursor.current=="path-delete")
 		key_mod(KEY_SHIFT,false,true,false);key_mod(KEY_CTRL,false,false,false)
+		var second:={"closed":false,"nodes":[Model.node(Vector2(13.5,13.5)),Model.node(Vector2(17.5,13.5))]}
+		second.nodes[0][5]=-2.0
+		path.active().lines.append(second)
+		path.line_index=-1
+		var grip:=pixel(Vector2i(13,11),pane)
+		var anchor:=pixel(Vector2i(13,13),pane)
+		await motion(grip,root.get_mouse_position())
+		check(pane+" 終了した線の取っ手に四方向矢印",ed.tool_cursor.current=="path-handle")
+		mouse(grip,true)
+		check(pane+" 修飾キーなしで取っ手をつかむ",path.drag=="handle" and path.line_index==1)
+		var target:=pixel(Vector2i(14,11),pane)
+		await motion(target,grip,true)
+		mouse(target,false)
+		check(pane+" 取っ手だけ動く",absf(second.nodes[0][4])>0.4 and Model.point(second.nodes[0])==Vector2(13.5,13.5))
+		path.line_index=0
+		await motion(anchor,root.get_mouse_position())
+		check(pane+" 別の線の点に手のひら",ed.tool_cursor.current=="path-node")
+		mouse(anchor,true)
+		target=pixel(Vector2i(14,13),pane)
+		await motion(target,anchor,true)
+		mouse(target,false)
+		check(pane+" 点を増やさず移動",second.nodes.size()==2 and Model.point(second.nodes[0]).x>14.0 and path.active().lines.size()==2)
+		path.active().lines.pop_back();path.line_index=0
 		ed._height_ui.select_tool("rect");await settle()
 		await motion(pixel(Vector2i(14,12),pane),root.get_mouse_position())
 		check(pane+" 選択置き換え",ed.tool_cursor.current=="select-replace")
