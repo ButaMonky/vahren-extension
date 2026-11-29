@@ -17,7 +17,13 @@ func apply(id:String) -> void:
 	if id=="arrow":
 		Input.set_custom_mouse_cursor(null)
 		return
-	if not textures.has(id):textures[id]=load(ROOT+id+".svg")
+	if not textures.has(id):
+		var path := ROOT+id+".svg"
+		var image := Image.new()
+		# Windows のポインターへ直接渡し、切り替える度に GPU の読戻しを待つのを避ける。
+		if not FileAccess.file_exists(path) or image.load_svg_from_string(FileAccess.get_file_as_string(path)) != OK:
+			image = (load(path) as Texture2D).get_image()
+		textures[id] = image
 	Input.set_custom_mouse_cursor(textures[id],Input.CURSOR_ARROW,HOTSPOT)
 
 func event(ed,e:InputEvent) -> void:

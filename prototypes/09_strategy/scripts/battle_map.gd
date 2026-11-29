@@ -66,24 +66,32 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 	visual_threshold=clampi(int(m.get("slope_threshold",6)),0,255)
 	borders.read(m.get("edges",{}),Vector2i(width,height))
 	_edges.clear()
-	void_cells=Footprint.decode(m.get("void",[]),n)
-	terrain.resize(n)
-	heights.resize(n)
-	edge.resize(n)
+	var working = m.get("_editor_grid")
+	if working is EditorGrid:
+		# 履歴の配列は不変。編集中の地図だけが書き換えられるようにする。
+		terrain = working.terrain.duplicate()
+		heights = working.heights.duplicate()
+		edge = working.edge.duplicate()
+		void_cells = working.holes.duplicate()
+	else:
+		void_cells=Footprint.decode(m.get("void",[]),n)
+		terrain.resize(n)
+		heights.resize(n)
+		edge.resize(n)
+		var palette: Dictionary = m["terrain_palette"]
+		var t_rows: Array = m["terrain"]
+		var h_rows: Array = m["height"]
+		var e_rows: Array = m.get("edge", [])
+		for y in height:
+			var tr := String(t_rows[y])
+			var hr := String(h_rows[y])
+			var er := String(e_rows[y]) if y < e_rows.size() else ""
+			for x in width:
+				var i := y * width + x
+				terrain[i] = String(palette[tr[x]])
+				heights[i] = hr.substr(x * 2, 2).hex_to_int()
+				edge[i] = er[x].to_int() if x < er.length() else 0
 	blocked.resize(n)
-	var palette: Dictionary = m["terrain_palette"]
-	var t_rows: Array = m["terrain"]
-	var h_rows: Array = m["height"]
-	var e_rows: Array = m.get("edge", [])
-	for y in height:
-		var tr := String(t_rows[y])
-		var hr := String(h_rows[y])
-		var er := String(e_rows[y]) if y < e_rows.size() else ""
-		for x in width:
-			var i := y * width + x
-			terrain[i] = String(palette[tr[x]])
-			heights[i] = hr.substr(x * 2, 2).hex_to_int()
-			edge[i] = er[x].to_int() if x < er.length() else 0
 	for o in m.get("objects", []):
 		var id := String(o["id"])
 		if not object_defs.has(id):
@@ -501,9 +509,16 @@ func _a_pop() -> int:
 	return top
 
 
+# 外周を広げる履歴の中だけで使う。ゲーム用・作業用ファイルは従来の文字列で保存する。
+class EditorGrid:
+	var terrain: Array[String]
+	var heights: PackedInt32Array
+	var edge: PackedByteArray
+	var holes: PackedByteArray
+
 # ---------- 保存（マップエディター用） ----------
 # 読み込んだときと同じ形（vahren-map 版1）の辞書にする。地形は1文字の記号に置き換える
-func to_dict(ground: Array = terrain, levels: PackedInt32Array = heights, edges: PackedByteArray = edge) -> Dictionary:
+func _encode_rows(ground: Array, levels: PackedInt32Array, edges: PackedByteArray) -> Dictionary:
 	var palette := {}      # 地形ID → 記号
 	var symbols := "gdfrwskmpnabcehijloqtuvxyz0123456789"
 	var used: Array[String] = []
@@ -531,6 +546,23 @@ func to_dict(ground: Array = terrain, levels: PackedInt32Array = heights, edges:
 		t_rows.append(tr)
 		h_rows.append(hr)
 		e_rows.append(er)
+	return {"terrain_palette": pal_out, "terrain": t_rows, "height": h_rows, "edge": e_rows}
+
+
+func editor_snapshot() -> Dictionary:
+	var grid := EditorGrid.new()
+	grid.terrain = terrain.duplicate()
+	grid.heights = heights.duplicate()
+	grid.edge = edge.duplicate()
+	grid.holes = void_cells.duplicate()
+	return _map_dict({"_editor_grid": grid}, false)
+
+
+func to_dict(ground: Array = terrain, levels: PackedInt32Array = heights, edges: PackedByteArray = edge) -> Dictionary:
+	return _map_dict(_encode_rows(ground, levels, edges), true)
+
+
+func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 	var objs: Array = []
 	for ob in objects:
 		var o := {"id": ob["id"], "x": ob["x"], "y": ob["y"]}
@@ -577,9 +609,9 @@ func to_dict(ground: Array = terrain, levels: PackedInt32Array = heights, edges:
 		if bool(d.get("hold", false)):
 			o["hold"] = true
 		ds.append(o)
-	var result := {"format": FORMAT, "version": VERSION, "name": name, "size": [width, height],
-		"terrain_palette": pal_out, "terrain": t_rows, "height": h_rows, "edge": e_rows,
-		"objects": objs, "points": pts, "areas": ars, "zones": zs, "deploy": ds, "gimmicks": gimmicks}
+	var result := {"format": FORMAT, "version": VERSION, "name": name, "size": [width, height]}
+	result.merge(grid)
+	result.merge({"objects": objs, "points": pts, "areas": ars, "zones": zs, "deploy": ds, "gimmicks": gimmicks})
 	for k in ["world", "weather", "bgm"]:
 		if String(get(k)) != "":
 			result[k] = String(get(k))
@@ -589,7 +621,8 @@ func to_dict(ground: Array = terrain, levels: PackedInt32Array = heights, edges:
 	var overrides:=borders.export_at(width,Vector2i(width,height))
 	if not overrides.is_empty(): result.edges=overrides
 	if visual_threshold!=6: result.slope_threshold=visual_threshold
-	Footprint.set_ranges(result,void_cells)
+	if save_holes:
+		Footprint.set_ranges(result,void_cells)
 	if not terrain_overrides.is_empty():
 		result["terrain_overrides"] = terrain_overrides.duplicate(true)
 	return result

@@ -31,7 +31,9 @@ func _init() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
 # 天面と二つの側面をGPUで各マスに繰り返し描く。
-func _build(ed) -> void:
+func _build(ed, shift := Vector2i.ZERO, added: Dictionary = {}) -> void:
+	var old_colors := terrain_image
+	var old_height := height_image
 	source = ed.map
 	aux_image=null
 	peak_update=-1
@@ -41,13 +43,29 @@ func _build(ed) -> void:
 	var w: int = source.width
 	var h: int = source.height
 	terrain_image = Image.create_empty(w,h,false,Image.FORMAT_RGBA8)
-	height_bytes.resize(w*h)
-	var heights: PackedInt32Array = source.heights
-	for i in heights.size(): height_bytes[i] = heights[i]
-	height_image = Image.create_from_data(w,h,false,Image.FORMAT_R8,height_bytes)
-	for y in h:
-		for x in w:
-			_write_terrain(Vector2i(x,y))
+	if added.is_empty():
+		height_bytes.resize(w*h)
+		var heights: PackedInt32Array = source.heights
+		for i in heights.size(): height_bytes[i] = heights[i]
+		height_image = Image.create_from_data(w,h,false,Image.FORMAT_R8,height_bytes)
+		for y in h:
+			for x in w:
+				_write_terrain(Vector2i(x,y))
+	else:
+		# 古い地図は新しい枠にすべて入る。外周は空白で始め、筆のマスだけを描く。
+		var rect := Rect2i(Vector2i.ZERO, old_colors.get_size())
+		terrain_image.fill(Color.TRANSPARENT)
+		terrain_image.blit_rect(old_colors, rect, shift)
+		height_image = Image.create_empty(w,h,false,Image.FORMAT_R8)
+		height_image.fill(Color8(source.sea,0,0))
+		height_image.blit_rect(old_height, rect, shift)
+		var old_ground := Image.create_from_data(rect.size.x,rect.size.y,false,Image.FORMAT_R8,height_bytes)
+		var ground := Image.create_empty(w,h,false,Image.FORMAT_R8)
+		ground.blit_rect(old_ground,rect,shift)
+		height_bytes = ground.get_data()
+		for cell: Vector2i in added:
+			var moved := cell + shift
+			if source.in_bounds(moved): _write_terrain(moved)
 	terrain_texture = ImageTexture.create_from_image(terrain_image)
 	tile_size=maxi(32,ceili(maxi(w,h)/16.0))
 	tile_cols=ceili(float(w)/tile_size)
@@ -71,9 +89,8 @@ func _build(ed) -> void:
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_2D
 	batch.mesh = tile
-	batch.instance_count = w*h
-	for i in batch.instance_count:
-		batch.set_instance_transform_2d(i,Transform2D.IDENTITY)
+	batch.instance_count = 1
+	batch.set_instance_transform_2d(0,Transform2D.IDENTITY)
 	var extent := float(w+h+512) * maxf(ed.tileset.tile_w, ed.TOP_CELL)
 	batch.custom_aabb = AABB(Vector3(-extent,-extent,-1),Vector3(2*extent,2*extent,2))
 	multimesh = batch
@@ -105,6 +122,10 @@ func sync(ed) -> void:
 		var iso: bool = ed.view_mode == "iso"
 		var mode: String = ed.height_display_mode if not iso and ed.mode == "height" else "terrain"
 		if rebuilt or not visible or iso != _iso or mode != _mode:
+			if iso and multimesh.instance_count != source.width*source.height:
+				multimesh.instance_count = source.width*source.height
+				for i in multimesh.instance_count:
+					multimesh.set_instance_transform_2d(i,Transform2D.IDENTITY)
 			_iso = iso
 			multimesh.visible_instance_count = -1 if iso else 1
 			_mode = mode

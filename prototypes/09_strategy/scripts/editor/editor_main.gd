@@ -172,9 +172,68 @@ var files := preload("editor_files.gd").new()
 
 # ひし形のミニマップを使い続け、真上の画面のクリック先と視野枠を合わせる。
 class EditorMinimap extends Minimap:
+	var growth_revision := -1
+	var old_area := Rect2i()
+	var latest_map: WeakRef
+	var last_terrain: Array[String]
+	var last_heights: PackedInt32Array
+	var last_blocked: PackedByteArray
+	var last_colors := {}
+
+	func _remember_map(m) -> void:
+		latest_map = weakref(m)
+		growth_revision = editor.revision if editor != null else -1
+		last_terrain = m.terrain.duplicate()
+		last_heights = m.heights.duplicate()
+		last_blocked = m.blocked.duplicate()
+		last_colors.clear()
+		for id in m.terrain_defs: last_colors[id] = m.terrain_defs[id].get("color","#808080")
+
+	func prepare_growth(ed, shift: Vector2i) -> void:
+		old_area = Rect2i()
+		if growth_revision != ed.revision or latest_map == null or latest_map.get_ref() != ed.map: return
+		if last_terrain != ed.map.terrain or last_heights != ed.map.heights or last_blocked != ed.map.blocked: return
+		old_area = Rect2i(shift, Vector2i(ed.map.width,ed.map.height))
+
+	func _reuse_growth(p_view, p_camera: Camera2D, old: Rect2i) -> bool:
+		var m = p_view.sim.map
+		var diag: int = m.width + m.height
+		var k := maxi(2, floori(MAX_W / diag / 2.0) * 2)
+		if old.get_area() >= 131072 or m.width*m.height >= 131072 or k != _k or p_view.sim.n or view.sim.n:
+			return false
+		for id in m.terrain_defs:
+			if last_colors.get(id) != m.terrain_defs[id].get("color","#808080"): return false
+		if maxi(1,255-p_view.headroom) != _maxh: return false
+		var next_origin := Vector2i(m.height*k,0)
+		var pos := next_origin - Vector2i(_origin) + Vector2i((old.position.x-old.position.y)*k,(old.position.x+old.position.y)*(k/2))
+		var img := Image.create_empty(diag*k+1,diag*(k/2)+1,false,Image.FORMAT_RGBA8)
+		img.blit_rect(_img, Rect2i(Vector2i.ZERO,_img.get_size()),pos)
+		_img = img
+		view = p_view
+		camera = p_camera
+		_origin = next_origin
+		for y in m.height:
+			if y < old.position.y or y >= old.end.y:
+				for x in m.width: _paint(Vector2i(x,y))
+			else:
+				for x in old.position.x: _paint(Vector2i(x,y))
+				for x in range(old.end.x,m.width): _paint(Vector2i(x,y))
+		_tex = ImageTexture.create_from_image(img)
+		_scale = MAX_W / img.get_width()
+		custom_minimum_size = Vector2(img.get_size()) * _scale + Vector2.ONE*PAD*2
+		size = custom_minimum_size
+		return true
+
 	func setup(p_view,p_camera:Camera2D,terrain_defs:Dictionary) -> void:
+		var old := old_area
+		old_area = Rect2i()
+		growth_revision = -1
+		if old.has_area() and _reuse_growth(p_view,p_camera,old):
+			_remember_map(p_view.sim.map)
+			return
 		if p_view.sim.map.width*p_view.sim.map.height<131072:
 			super(p_view,p_camera,terrain_defs)
+			_remember_map(p_view.sim.map)
 			return
 		view=p_view;camera=p_camera
 		var m=view.sim.map

@@ -50,6 +50,7 @@ func _initialize() -> void:
 	stack.compose(ed,Rect2i(0,0,1,1),false)
 	check("海面を表示・重ね方に使う",ed._height_ui.sea_level()==90 and ed.map.heights[0]==int(stack.layers[0].heights[0])+10)
 	await check_layered_growth()
+	await check_repeated_growth()
 	ed.queue_free()
 	await settle()
 	DirAccess.remove_absolute(temp_dir)
@@ -105,3 +106,37 @@ func check_layered_growth() -> void:
 	ed.footprint.pending[Vector2i(-2,2)] = true
 	ed.footprint.apply(ed)
 	check("門のある地図では建物とその戦闘用の表示を引き継ぐ",units_before>0 and ed.sim.n==units_before and ed.map.objects[0].x==10 and ed.view.batch_has_all_objects())
+
+# 共有画像を移して使い続けても、全画面を作り直したときと同じ画素になる。
+func check_repeated_growth() -> void:
+	var fixture: Dictionary = ed.BattleMap.blank_dict(32,24)
+	fixture.height[9] = fixture.height[9].left(18) + "c8" + fixture.height[9].substr(20)
+	fixture.points = {"目印":[4,6]}
+	ed.replace_map(fixture,false)
+	ed.set_mode("height")
+	ed.split_view.set_enabled(true)
+	ed._height_ui.select_tool("footprint")
+	await settle()
+	var states: Array[Dictionary] = [ed.map.to_dict()]
+	var cells := [Vector2i(-2,-3),Vector2i(-1,5),Vector2i(36,29),Vector2i(39,-1)]
+	for cell: Vector2i in cells:
+		ed.footprint.pending[cell] = true
+		ed.footprint.pending[Vector2i(9,9)] = false
+		ed.footprint.apply(ed)
+		await settle()
+		states.append(ed.map.to_dict())
+	var shared = ed.overview
+	var colors: PackedByteArray = shared.terrain_image.get_data()
+	var heights: PackedByteArray = shared.height_image.get_data()
+	var ground: PackedByteArray = shared.height_bytes
+	var mini: PackedByteArray = ed.minimap._img.get_data()
+	shared._build(ed)
+	ed.minimap.setup(ed.view,ed.camera,ed.data.terrains)
+	check("連続拡張の共有画像と空白の高さが全再描画と一致",colors==shared.terrain_image.get_data() and heights==shared.height_image.get_data() and ground==shared.height_bytes)
+	check("連続拡張で原点が動いてもミニマップの全画素が一致",mini==ed.minimap._img.get_data())
+	for i in range(cells.size()-1,-1,-1):
+		ed.undo()
+		check("連続拡張を一筆ずつ取り消す %d"%i,ed.map.to_dict()==states[i])
+	for i in range(1,states.size()):
+		ed.redo()
+		check("連続拡張を一筆ずつ再現する %d"%i,ed.map.to_dict()==states[i])

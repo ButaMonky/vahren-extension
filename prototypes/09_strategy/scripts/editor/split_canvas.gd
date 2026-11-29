@@ -82,6 +82,26 @@ func project_ground(point: Vector2) -> Vector2:
 	return project(point,_height(point))
 
 
+# 大きな筆の輪郭も一列で投影し、斜めのときは各頂点の足場の高さを反映する。
+func project_ground_line(points: PackedVector2Array) -> PackedVector2Array:
+	var origin := size*0.5 - _world_center*zoom_value
+	if projection == "top":
+		var scale_xy: float = editor.TOP_CELL*zoom_value
+		return Transform2D(Vector2(scale_xy,0),Vector2(0,scale_xy),origin) * points
+	var half_x: float = editor.tileset.tile_w*0.5*zoom_value
+	var half_y: float = editor.tileset.tile_h*0.5*zoom_value
+	var line := Transform2D(Vector2(half_x,half_y),Vector2(-half_x,half_y),origin) * points
+	var elevation: float = editor.view.step*zoom_value
+	var heights: PackedInt32Array = editor.map.heights
+	var holes: PackedByteArray = editor.map.void_cells
+	var w: int = editor.map.width
+	var h: int = editor.map.height
+	for n in points.size():
+		var i := clampi(floori(points[n].y),0,h-1)*w + clampi(floori(points[n].x),0,w-1)
+		if holes.is_empty() or holes[i] == 0: line[n].y -= heights[i]*elevation
+	return line
+
+
 # 下見・ものさしからは通常画面と同じ地面投影の窓口を使う。
 func _g(x: float, y: float) -> Vector2:
 	return project_ground(Vector2(x,y))
