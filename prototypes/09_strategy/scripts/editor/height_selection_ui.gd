@@ -2,6 +2,7 @@
 # 矩形の端はマスの境界、ドラッグの開始・終了マスは両方とも選択に含む。
 extends RefCounted
 
+const SelectionProjection := preload("selection_projection.gd")
 const Shape := preload("selection_shape.gd")
 const Similarity := preload("selection_similarity.gd")
 const CRITERIA := ["height", "terrain", "both"]
@@ -12,6 +13,12 @@ const MODES := ["replace","add","subtract","intersect"]
 const TITLES := ["置き換え","加算","減算","交差"]
 var mode := "replace"
 var criterion := "height"
+var range_config:Dictionary={"near":true}
+var range_hint:EditorSelectionMask
+var _range_editor
+var _range_box:WeakRef
+var _range_tool:=""
+var _range_queued:=false
 var threshold := 4
 var diagonal := false
 var freehand := preload("free_selection.gd").new()
@@ -65,7 +72,7 @@ func build_options(ed, wb, box: VBoxContainer, id: String) -> void:
 	wb._row(box, "ぼかす半径", blur)
 	_fields.clear()
 	if id in ["fuzzy","by_color"]:
-		_similarity_options(wb, box, id)
+		build_range_options(ed,wb,box,id)
 		return
 	if id == "free": return
 	if id == "rect":
@@ -77,6 +84,8 @@ func build_options(ed, wb, box: VBoxContainer, id: String) -> void:
 	var limits: Array = [ed.map.width-1, ed.map.height-1, ed.map.width, ed.map.height]
 	for i in 4:
 		var field: SpinBox = wb._number(0, 0 if i < 2 else 1, limits[i], "マス")
+		field.allow_lesser = i < 2
+		field.allow_greater = true
 		field.name = ["SelectionX","SelectionY","SelectionWidth","SelectionHeight"][i]
 		field.value_changed.connect(_number_edit.bind(i, ed))
 		field.get_line_edit().text_submitted.connect(_number_enter.bind(field, ed))
@@ -91,6 +100,56 @@ func build_options(ed, wb, box: VBoxContainer, id: String) -> void:
 
 
 # 両方の道具で比較条件・しきい値を共有する。離れた地形も選ぶ色域には連結の設定を出さない。
+func build_range_options(ed,wb,box:VBoxContainer,id:String) -> void:
+	_range_editor=ed
+	_range_box=weakref(box)
+	_range_tool=id
+	preload("selection_range_options.gd").build(ed,wb,box,range_config,queue_range,choose_range)
+	_similarity_options(wb,box,id)
+	queue_range()
+
+func _range_visible() -> bool:
+	var box=_range_box.get_ref() if _range_box else null
+	return is_instance_valid(box) and box.is_visible_in_tree()
+
+func range_result(ed,cell:Vector2i,connected:bool) -> EditorSelectionMask:
+	return preload("selection_range.gd").select(ed.map,cell,criterion,threshold,connected,diagonal,antialias and ed.mode=="height",range_config,ed.data.terrains)
+
+func queue_range() -> void:
+	if _range_queued:return
+	_range_queued=true
+	refresh_range.call_deferred()
+
+func refresh_range() -> void:
+	_range_queued=false
+	if not _range_visible() or _range_editor.map==null: return
+	var cell:=_anchor
+	if not _range_editor.map.in_bounds(cell): cell=Vector2i.ZERO
+	var raw:=range_result(_range_editor,cell,_range_tool=="fuzzy")
+	if feathered and feather_radius>0: raw.feather(feather_radius)
+	if _range_editor.mode=="terrain": raw=raw.binary_view().copy()
+	for i in raw.values.size(): raw.values[i]*=.35
+	range_hint=raw
+	_range_editor._overlay.queue_redraw()
+
+func choose_range() -> void:
+	apply_range(_range_editor,_anchor,_range_tool=="fuzzy")
+
+func apply_range(ed,cell:Vector2i,connected:bool) -> void:
+	_anchor=cell
+	var event:=InputEventMouseButton.new()
+	event.shift_pressed=Input.is_key_pressed(KEY_SHIFT)
+	event.ctrl_pressed=Input.is_key_pressed(KEY_CTRL)
+	start_tool(ed,event)
+	_shape="fuzzy" if connected else "by_color"
+	finish_tool(ed,range_result(ed,cell,connected))
+	range_hint=null
+
+func display_mask(ed) -> EditorSelectionMask:
+	if preview_mask!=null and _enabled(ed):return preview_mask
+	if range_hint!=null and _range_visible():return range_hint
+	return ed.edit_selection()
+
 func _similarity_options(wb, box: VBoxContainer, id: String) -> void:
 	var choice: OptionButton = wb._choice(["高さ","地形","両方"])
 	choice.name = "SelectionCriterion"
@@ -113,6 +172,7 @@ func _similarity_options(wb, box: VBoxContainer, id: String) -> void:
 # 画面の並びに対応する比較対象を選ぶ。
 func _choose_criterion(index: int) -> void:
 	criterion = CRITERIA[index]
+	refresh_range()
 
 
 # 道具名に合う操作を下の帯で案内する。
@@ -140,6 +200,7 @@ func _check(box: Control, title: String, value: bool, property: String) -> void:
 # 境界の設定は次に作る形から使う。
 func _set_setting(value, property: String) -> void:
 	set(property, value)
+	refresh_range()
 
 
 # 表示中の新しい選択の道具だけが地図のクリックを扱う。
@@ -173,8 +234,7 @@ func handle_positions(ed) -> Array[Vector2]:
 	var result: Array[Vector2] = []
 	for dir: Vector2i in DIRECTIONS:
 		var p := Vector2(rect.position) + (Vector2(dir)+Vector2.ONE) * 0.5 * Vector2(rect.size)
-		var c := Vector2i(p.floor()).clampi(0, 2147483647).min(Vector2i(ed.map.width-1,ed.map.height-1))
-		result.append(ed.to_screen(p.x, p.y, ed.map.h_at(c)))
+		result.append(ed._g(p.x,p.y))
 	return result
 
 
@@ -184,7 +244,9 @@ func _hit_handle(ed, point: Vector2) -> int:
 	var trans: Transform2D = ed.get_canvas_transform()
 	var closest := 8.0
 	var found := -1
-	var points := handle_positions(ed)
+	var surface = ed.split_view.pane(ed.split_view.active) if ed.split_view.enabled else ed
+	if ed.split_view.enabled: trans = Transform2D(0,surface.global_position)
+	var points := handle_positions(surface)
 	for i in points.size():
 		var distance := point.distance_to(trans * points[i])
 		if distance < closest:
@@ -255,7 +317,8 @@ func finish_tool(ed, raw_mask) -> void:
 
 # 最初に押したマスを基準に、今の高さ差・地形の指定で選び直す。
 func _preview_similarity(ed) -> void:
-	var raw = Similarity.select(ed.map, _anchor, criterion, threshold, _shape == "fuzzy", diagonal, antialias)
+	range_hint=null
+	var raw := range_result(ed,_anchor,_shape=="fuzzy")
 	_combine_preview(ed, raw)
 
 
@@ -278,8 +341,11 @@ func button(ed, event: InputEventMouseButton, cell: Vector2i) -> bool:
 			freehand.reset()
 		else:
 			return freehand.button(ed,event,cell)
+	if ed._height_ui.selected_id in ["rect","ellipse","free"]:
+		cell = SelectionProjection.cell_at(ed,event.position,cell)
+	elif event.pressed and not ed.map.in_bounds(cell):
+		return true
 	if event.pressed:
-		if not ed.map.in_bounds(cell): return false
 		_begin(ed, event, cell)
 	elif not _gesture.is_empty():
 		if _gesture == "similarity": _drag_threshold(ed,event.position.x)
@@ -298,14 +364,12 @@ func motion(ed, event: InputEventMouseMotion, cell: Vector2i) -> bool:
 		return freehand.motion(ed,event,cell)
 	if _gesture.is_empty(): return false
 	if _gesture == "similarity": _drag_threshold(ed,event.position.x)
-	else: _update(ed, cell, event.shift_pressed, event.ctrl_pressed)
+	else: _update(ed, SelectionProjection.cell_at(ed,event.position,cell), event.shift_pressed, event.ctrl_pressed)
 	return true
 
 
-# 地図の範囲を超えた選択は実際に存在するマスだけに切り詰める。
+# 楕円の中心や半径、取っ手の位置には地図外の部分も含む。マスクを作る段階で切り取る。
 func _update(ed, cell: Vector2i, shift: bool, ctrl: bool) -> void:
-	var dimensions := Vector2i(ed.map.width, ed.map.height)
-	cell = cell.clampi(0,2147483647).min(dimensions-Vector2i.ONE)
 	_last = cell
 	var next := rect
 	match _gesture:
@@ -313,7 +377,7 @@ func _update(ed, cell: Vector2i, shift: bool, ctrl: bool) -> void:
 			var delta := cell-_anchor
 			if delta != _delta:
 				_delta = delta
-				rect = Rect2i(_start_rect.position+delta, _start_rect.size).intersection(Rect2i(Vector2i.ZERO,dimensions))
+				rect = Rect2i(_start_rect.position+delta, _start_rect.size)
 				preview_mask = Shape.shifted(ed.selection_mask, delta)
 				_sync_fields()
 				ed._overlay.queue_redraw()
@@ -325,7 +389,6 @@ func _update(ed, cell: Vector2i, shift: bool, ctrl: bool) -> void:
 			ed.paint_input.selection_modifiers.constrain = square
 			ed.paint_input.selection_modifiers.center = centered
 			next = _drag_rect(cell,square,centered)
-	next = next.intersection(Rect2i(Vector2i.ZERO, dimensions))
 	if next != rect:
 		rect = next
 		_preview(ed)
@@ -341,6 +404,7 @@ func _preview(ed) -> void:
 # 道具で得た選択率に境界のぼかしを掛け、開始時点のマスクと合成する。
 func _combine_preview(ed, next) -> void:
 	if feathered and feather_radius > 0: next.feather(feather_radius)
+	if ed.mode=="terrain": next=next.binary_view().copy()
 	if _combined == "replace":
 		preview_mask = next
 	else:
@@ -359,11 +423,10 @@ func _number_edit(value: float, index: int, ed) -> void:
 		_applied = ed.selection_mask
 		_shape = ed._height_ui.selected_id
 		_combined = mode
-	var dims := Vector2i(ed.map.width, ed.map.height)
 	if index < 2:
-		rect.position[index] = clampi(int(value), 0, dims[index]-rect.size[index])
+		rect.position[index] = int(value)
 	else:
-		rect.size[index-2] = clampi(int(value), 1, dims[index-2]-rect.position[index-2])
+		rect.size[index-2] = maxi(1,int(value))
 	_preview(ed)
 
 
@@ -444,6 +507,7 @@ func _cancel(ed) -> void:
 
 # 地図・モードが変わる時は、前の地図に属する取っ手や下見を捨てる。
 func reset(ed) -> void:
+	range_hint=null
 	freehand.reset()
 	rect = Rect2i()
 	_committed_rect = rect

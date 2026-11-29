@@ -1,6 +1,7 @@
 # 手描きとクリックの頂点は地表上の小数座標で保持する。表示倍率を変えても形を保つ。
 extends RefCounted
 
+const SelectionProjection := preload("selection_projection.gd")
 const Raster := preload("free_selection_raster.gd")
 var points: Array[Vector2] = []
 var _held := false
@@ -15,25 +16,9 @@ func reset() -> void:
 	_cursor_valid = false
 
 
-# 真上では投影を戻すだけ。斜めではヒットしたマスの三角形の地表面にポインターを逆投影する。
-# 崖の垂直面に当たった場合は、同じ画面Xにあるマスの端が地図上の位置になる。
+# ペンやパスなど、同じ地表座標を必要とする道具からも使えるようにする。
 static func _ground_point(ed, screen: Vector2, cell: Vector2i) -> Vector2:
-	if ed.split_view.enabled:
-		var pane = ed.split_view.pane(ed.split_view.active)
-		return pane.ground(screen - pane.global_position)
-	var world: Vector2 = ed.get_canvas_transform().affine_inverse()*screen
-	if ed.view_mode == "top": return ed.to_map(world)
-	var heights: PackedFloat32Array = ed.corners(cell)
-	var origin: Vector2 = ed.to_screen(cell.x,cell.y,heights[0])
-	var offset := world-origin
-	var grad := Vector2(heights[1]-heights[0],heights[2]-heights[1]) if offset.x >= 0 else Vector2(heights[2]-heights[3],heights[3]-heights[0])
-	var right: Vector2 = ed.to_screen(cell.x+1,cell.y,heights[0]+grad.x)-origin
-	var down: Vector2 = ed.to_screen(cell.x,cell.y+1,heights[0]+grad.y)-origin
-	var det := right.cross(down)
-	var diff := clampf(offset.x/right.x,-1,1)
-	var front := minf(1,1+diff)
-	var x := front if is_zero_approx(det) else clampf(offset.cross(down)/det,maxf(0,diff),front)
-	return Vector2(cell)+Vector2(x,x-diff)
+	return SelectionProjection.ground_point(ed,screen,cell)
 
 
 # 同じ座標での押下・移動・解放を重ねず、同じマス内の異なる点はすべて保持する。
@@ -46,19 +31,16 @@ func _at_start(ed, screen: Vector2) -> bool:
 	if points.size() < 3: return false
 	var first := points[0]
 	if _cursor == first: return true
-	var projected: Vector2 = ed.get_canvas_transform()*ed._g(first.x,first.y)
+	var projected: Vector2 = SelectionProjection.screen_point(ed,first)
 	return projected.distance_to(screen) <= 0.5
 
 
 # クリックは頂点を増やす。最初の点の再クリックまたはダブルクリックで閉じる。
 func button(ed, event: InputEventMouseButton, cell: Vector2i) -> bool:
 	if event.button_index != MOUSE_BUTTON_LEFT: return false
-	var valid: bool = ed.map.in_bounds(cell)
-	if valid:
-		_cursor = _ground_point(ed,event.position,cell)
-		_cursor_valid = true
+	_cursor = _ground_point(ed,event.position,cell)
+	_cursor_valid = true
 	if event.pressed:
-		if not valid: return false
 		if points.is_empty():
 			if event.double_click: return true
 			ed.selection_ui.start_tool(ed,event)
@@ -70,19 +52,18 @@ func button(ed, event: InputEventMouseButton, cell: Vector2i) -> bool:
 		if event.double_click: _finish(ed)
 	elif _held:
 		_held = false
-		if valid:
-			if _at_start(ed,event.position): _finish(ed)
-			else: _append(_cursor)
+		if _at_start(ed,event.position): _finish(ed)
+		else: _append(_cursor)
 	ed._overlay.queue_redraw()
 	return true
 
 
 # 動いているポインターの位置までを下見に出し、ドラッグ中だけ点として残す。
 func motion(ed, event: InputEventMouseMotion, cell: Vector2i) -> bool:
-	_cursor_valid = ed.map.in_bounds(cell)
-	if _cursor_valid:
-		_cursor = _ground_point(ed,event.position,cell)
-		if _held: _append(_cursor)
+	if points.is_empty(): return false
+	_cursor_valid = true
+	_cursor = _ground_point(ed,event.position,cell)
+	if _held: _append(_cursor)
 	if not points.is_empty(): ed._overlay.queue_redraw()
 	return _held
 

@@ -60,18 +60,23 @@ func begin_stroke(c: Vector2i) -> void:
 	if moving:
 		_move_to(c)
 	elif editor.mode == "terrain" and terrain_choice != 0:
-		var next := preload("selection_similarity.gd").select(editor.map,c,"terrain",0,terrain_choice == 1,false,false)
-		editor.apply_selection(next,TERRAIN_CHOICES[terrain_choice])
+		editor.selection_ui.apply_range(editor,c,terrain_choice==1)
 	else:
 		_previous_rect = rect
 		anchor = c
-		rect = Rect2i(c,Vector2i.ONE)
+		drag_to(c)
 		dragging = true
 
 # 選択の終点を追う。
 func process(_delta: float) -> void:
-	if dragging and editor.map.in_bounds(editor._hover):
-		rect = Rect2i(anchor.min(editor._hover), anchor.max(editor._hover)-anchor.min(editor._hover)+Vector2i.ONE)
+	if dragging and editor.mode != "terrain" and editor.map.in_bounds(editor._hover):
+		drag_to(editor._hover)
+
+
+# 始点と終点は余白を含む座標のまま、コピーや平均高度に使う矩形を地図内に切り取る。
+func drag_to(cell: Vector2i) -> void:
+	var shape := Rect2i(anchor.min(cell),(cell-anchor).abs()+Vector2i.ONE)
+	rect = shape.intersection(Rect2i(0,0,editor.map.width,editor.map.height))
 
 # 選択が決まったら平均の高さを示す。
 func end_stroke() -> void:
@@ -84,9 +89,9 @@ func end_stroke() -> void:
 		for y in range(rect.position.y, rect.end.y):
 			for i in range(y*width+rect.position.x,y*width+rect.end.x):
 				total += heights[i]
-		flat_height = roundi(float(total) / rect.get_area())
-		if is_instance_valid(flat):
-			flat.set_value_no_signal(flat_height)
+		if rect.has_area():
+			flat_height = roundi(float(total) / rect.get_area())
+			if is_instance_valid(flat): flat.set_value_no_signal(flat_height)
 		if editor.mode == "terrain":
 			var next = preload("selection_shape.gd").raster(Vector2i(editor.map.width,editor.map.height),rect,false,0,false)
 			rect = _previous_rect
@@ -112,8 +117,20 @@ func build_options(box: VBoxContainer) -> void:
 		method.name = "TerrainSelectionMethod"
 		for label in TERRAIN_CHOICES: method.add_item(label)
 		method.select(terrain_choice)
-		method.item_selected.connect(func(i: int): terrain_choice = i)
 		box.add_child(method)
+		var filters:=VBoxContainer.new()
+		box.add_child(filters)
+		filters.visible=terrain_choice!=0
+		if terrain_choice!=0:
+			editor.selection_ui.build_range_options(editor,editor._height_ui,filters,"fuzzy" if terrain_choice==1 else "by_color")
+		method.item_selected.connect(func(i:int):
+			terrain_choice=i
+			for child in filters.get_children():filters.remove_child(child);child.queue_free()
+			filters.visible=i!=0
+			if i!=0:
+				editor.selection_ui.criterion="terrain"
+				editor.selection_ui.build_range_options(editor,editor._height_ui,filters,"fuzzy" if i==1 else "by_color")
+				editor.selection_ui.refresh_range())
 		box.add_child(editor._button("選択を解除",func(): editor.apply_selection(EditorSelectionMask.new(Vector2i(editor.map.width,editor.map.height)),"選択を解除")))
 	box.add_child(editor._button("選んだ範囲をまとめて移動",_start_move))
 	summary = editor.make_label(_summary())

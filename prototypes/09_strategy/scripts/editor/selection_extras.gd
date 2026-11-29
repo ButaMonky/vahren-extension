@@ -104,32 +104,66 @@ func scissors_controls(box: Container) -> void:
 	amount.value_changed.connect(func(v):strength=v/100.0; trace())
 	box.add_child(ed.make_note("段差のそばに点を置き、最初の点で閉じて Enter。"))
 
+# 余白を通る部分は直線で結び、実際の地形に重なる区間だけ段差をたどる。
 func trace() -> void:
 	contour.clear()
 	for i in pins.size()-(0 if closed else 1):
-		var a:=pins[i]
-		var b:=pins[(i+1)%pins.size()]
-		var rect:=Rect2i(a,Vector2i.ONE).merge(Rect2i(b,Vector2i.ONE)).grow(8).intersection(Rect2i(0,0,ed.map.width,ed.map.height))
-		var grid:=AStarGrid2D.new()
-		grid.region=rect
-		grid.diagonal_mode=AStarGrid2D.DIAGONAL_MODE_ALWAYS
-		grid.update()
-		for y in range(rect.position.y,rect.end.y):
-			for x in range(rect.position.x,rect.end.x):
-				var p:=Vector2i(x,y)
-				var steep:=0
-				for d in [Vector2i.RIGHT,Vector2i.DOWN,Vector2i.LEFT,Vector2i.UP]:
-					var n:Vector2i=p+d
-					if ed.map.in_bounds(n):steep=maxi(steep,absi(ed.map.h_at(p)-ed.map.h_at(n)))
-				grid.set_point_weight_scale(p,1+strength*12/(1.0+steep))
-		for p in grid.get_id_path(a,b):contour.append(Vector2(p)+Vector2.ONE*0.5)
+		var a := Vector2(pins[i])+Vector2(0.5,0.5)
+		var b := Vector2(pins[(i+1)%pins.size()])+Vector2(0.5,0.5)
+		contour.append(a)
+		var dims := Vector2i(ed.map.width,ed.map.height)
+		var cut := _clip_segment(a,b,Vector2(dims))
+		if cut.x <= cut.y:
+			var entry := a.lerp(b,cut.x)
+			var exit_point := a.lerp(b,cut.y)
+			if cut.x > 0: contour.append(entry)
+			var last_cell := dims-Vector2i.ONE
+			_trace_cells(Vector2i(entry.floor()).clamp(Vector2i.ZERO,last_cell),
+				Vector2i(exit_point.floor()).clamp(Vector2i.ZERO,last_cell))
+			if cut.y < 1: contour.append(exit_point)
+		contour.append(b)
 	ed._overlay.queue_redraw()
+
+
+# 線分のうち地図の矩形と重なる区間を、始点からの比率で返す。
+static func _clip_segment(a: Vector2, b: Vector2, dims: Vector2) -> Vector2:
+	var delta := b-a
+	var low := 0.0
+	var high := 1.0
+	for axis in 2:
+		if is_zero_approx(delta[axis]):
+			if a[axis] < 0 or a[axis] >= dims[axis]: return Vector2(1,0)
+		else:
+			var first := -a[axis]/delta[axis]
+			var last := (dims[axis]-a[axis])/delta[axis]
+			low = maxf(low,minf(first,last))
+			high = minf(high,maxf(first,last))
+	return Vector2(low,high)
+
+
+# 探索範囲と高さの読み取りは、入口・出口付近の地図内だけに限る。
+func _trace_cells(a: Vector2i, b: Vector2i) -> void:
+	var rect:=Rect2i(a,Vector2i.ONE).merge(Rect2i(b,Vector2i.ONE)).grow(8).intersection(Rect2i(0,0,ed.map.width,ed.map.height))
+	var grid:=AStarGrid2D.new()
+	grid.region=rect
+	grid.diagonal_mode=AStarGrid2D.DIAGONAL_MODE_ALWAYS
+	grid.update()
+	for y in range(rect.position.y,rect.end.y):
+		for x in range(rect.position.x,rect.end.x):
+			var p:=Vector2i(x,y)
+			var steep:=0
+			for d in [Vector2i.RIGHT,Vector2i.DOWN,Vector2i.LEFT,Vector2i.UP]:
+				var n:Vector2i=p+d
+				if ed.map.in_bounds(n):steep=maxi(steep,absi(ed.map.h_at(p)-ed.map.h_at(n)))
+			grid.set_point_weight_scale(p,1+strength*12/(1.0+steep))
+	for p in grid.get_id_path(a,b):contour.append(Vector2(p)+Vector2.ONE*0.5)
 
 func commit_scissors() -> void:
 	if pins.size()<3:return
 	closed=true
 	trace()
 	var mask:=EditorSelectionMask.new(Vector2i(ed.map.width,ed.map.height))
+	mask.active = true
 	for y in ed.map.height:
 		for x in ed.map.width:
 			var c:=Vector2i(x,y)
@@ -140,18 +174,22 @@ func commit_scissors() -> void:
 func pointer(event: InputEvent) -> bool:
 	if not event is InputEventMouse:return false
 	var c:Vector2i=ed.ground_cell_at(ed.get_canvas_transform().affine_inverse()*event.position)
-	if not ed.map.in_bounds(c) and (before==null and held<0):return false
-	if quick() and ed._height_ui.selected_id in ed._height_ui.Catalog.PAINT:return quick_paint(event,c)
+	if quick() and ed._height_ui.selected_id in ed._height_ui.Catalog.PAINT:
+		if before == null and not ed.map.in_bounds(c): return false
+		return quick_paint(event,c)
 	if ed._height_ui.selected_id!="scissors":return false
+	c = preload("selection_projection.gd").cell_at(ed,event.position,c)
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			held=pins.find(c)
 			if held==0 and pins.size()>=3:closed=true;held=-1
 			elif held<0:pins.append(c);held=pins.size()-1
-		else:held=-1
+		else:
+			if held >= 0: pins[held] = c
+			held = -1
 		trace()
 		return true
-	if held>=0 and event is InputEventMouseMotion and ed.map.in_bounds(c):pins[held]=c;trace();return true
+	if held>=0 and event is InputEventMouseMotion:pins[held]=c;trace();return true
 	return false
 
 func quick_paint(event,c: Vector2i) -> bool:
