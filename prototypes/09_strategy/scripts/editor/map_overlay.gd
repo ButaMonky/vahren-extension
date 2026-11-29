@@ -25,6 +25,7 @@ var elapsed_us := 0
 func menu(ed = null) -> MenuButton:
 	var button := MenuButton.new()
 	button.text = "表示"
+	button.set_disable_shortcuts(true)
 	var popup := button.get_popup()
 	popup.hide_on_checkable_item_selection = false
 	var titles := ["高さの色分け","通れない所","崖","守った所","等高線","坂/崖の指定"]
@@ -42,6 +43,10 @@ func menu(ed = null) -> MenuButton:
 		popup.add_check_item("境目のなじませ")
 	var refresh := func():
 		if ed != null:
+			for i in 2:
+				var target := split_start + i
+				popup.set_item_accelerator(target, KEY_MASK_SHIFT | KEY_F2 if (i == 1) != ed.split_view.enabled else 0)
+				popup.set_item_tooltip(target, "1画面と2画面を切り替える（Shift+F2）")
 			popup.set_item_checked(split_start,not ed.split_view.enabled)
 			popup.set_item_checked(split_start+1,ed.split_view.enabled)
 			popup.set_item_checked(split_start+2,ed.split_view.linked)

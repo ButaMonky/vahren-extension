@@ -1647,7 +1647,9 @@ func _update_history_buttons() -> void:
 	undo_button.disabled = history.undo_count() == 0
 	redo_button.disabled = history.redo_count() == 0
 	undo_button.tooltip_text = ("元に戻す：" + history.undo_label()) if history.undo_count() > 0 else "元に戻す"
+	undo_button.tooltip_text += "（Ctrl+Z）"
 	redo_button.tooltip_text = ("やり直し：" + history.redo_label()) if history.redo_count() > 0 else "やり直し"
+	redo_button.tooltip_text += "（Ctrl+Y）"
 
 
 # 記録しておいた編集前または編集後の状態を地図に反映する。
@@ -2327,6 +2329,23 @@ func _terrain_rectangle() -> bool:
 
 
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
+# 道具ボタンにフォーカスが残っていても、地図を矢印で動かせる。
+func _pan_arrow(event: InputEventKey, dedicated: bool) -> bool:
+	if map == null or not event.pressed or event.meta_pressed: return false
+	if event.ctrl_pressed != dedicated or event.alt_pressed != dedicated: return false
+	var direction := preload("height_commands.gd").direction_for_key(event.keycode)
+	if direction == Vector2.ZERO: return false
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus is LineEdit or focus is TextEdit: return false
+	if not dedicated:
+		if focus != null and (not focus is Button or focus is OptionButton): return false
+		if mode in ["height","terrain"] and (_height_ui.selected_id == "move" or transform_tools.active): return false
+		if _painting or paint_input.drawing or _section.is_dragging(): return false
+	preload("height_commands.gd").pan(self, direction, event.shift_pressed)
+	get_viewport().set_input_as_handled()
+	return true
+
+
 func _input(event: InputEvent) -> void:
 	# 下見中は地図で測点を選べる。親窓のほかの道具は確定・取消まで休止する。
 	var form = path_tool.profile_window
@@ -2346,6 +2365,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if mode == "terrain_maker": return
+	if event is InputEventKey and _pan_arrow(event, true): return
 	var split_drag := split_view.enabled and event is InputEventMouse and split_view.constrain_drag(event)
 	if precision.input(event):get_viewport().set_input_as_handled();return
 	tool_cursor.event(self,event)
@@ -2468,6 +2488,7 @@ func _input(event: InputEvent) -> void:
 	if mode in ["height","terrain"] and event is InputEventKey and _height_ui.selected_id in path_tool.TOOL_IDS and path_tool.pointer(event):
 		get_viewport().set_input_as_handled()
 		return
+	if event is InputEventKey and _pan_arrow(event, false): return
 	if _tab_shortcut(event):
 		return
 	# Tab は操作欄内のフォーカス移動に先立って左右の列を切り替える。
@@ -3090,7 +3111,10 @@ func _build_ui() -> void:
 	top.add_child(bar)
 	for e in [["新規", _ask_new], ["開く", _ask_open], ["保存", _save_current],
 			["名前を付けて保存", _ask_save_as], ["ゲーム用に書き出す", _export_current]]:
-		bar.add_child(_button(e[0], e[1]))
+		var button := _button(e[0], e[1])
+		var caption: String = {"新規":"新規作成","ゲーム用に書き出す":"ゲーム用の地図を書き出す"}.get(e[0],e[0])
+		button.tooltip_text = _height_ui.Catalog.hint(e[0], _height_ui.Catalog.menu_key(caption, mode))
+		bar.add_child(button)
 	bar.add_child(VSeparator.new())
 	undo_button = _button("元に戻す", undo)
 	redo_button = _button("やり直し", redo)
@@ -3103,7 +3127,9 @@ func _build_ui() -> void:
 	_top_button.toggle_mode = true
 	_top_button.tooltip_text = "真上／斜めに切り替える（F2）"
 	bar.add_child(_top_button)
-	bar.add_child(_button("マス目", func() -> void: view.set_grid(not view.show_grid)))
+	var grid_button := _button("マス目", func() -> void: view.set_grid(not view.show_grid))
+	grid_button.tooltip_text = "マス目（G）"
+	bar.add_child(grid_button)
 	bar.add_child(_button("大きさ", preload("resize_map.gd").ask.bind(self)))
 	bar.add_child(VSeparator.new())
 	_title = Label.new()
@@ -3121,7 +3147,9 @@ func _build_ui() -> void:
 	battle_button.name = "TestBattle"
 	bar.add_child(battle_button)
 	bar.add_child(_title)
-	bar.add_child(_button("？",_help))
+	var help_button := _button("？",_help)
+	help_button.tooltip_text = "キー操作の一覧（F1）"
+	bar.add_child(help_button)
 	_map_tabs = TabBar.new()
 	_map_tabs.name = "MapTabs"
 	_map_tabs.custom_minimum_size.y = 32
@@ -3424,7 +3452,7 @@ func _help() -> void:
 	if mode == "height":
 		var catalog := preload("height_workbench_catalog.gd")
 		box.add_child(make_label("高さモードの操作"))
-		box.add_child(make_note("矢印 移動（Shift で速く）・ホイール 上下・Shift+ホイール 左右・Ctrl+ホイール 拡大縮小・+ / - 拡大縮小・1 等倍・` 前の倍率・Shift+J 中央・Ctrl+Shift+J 全体表示・Tab 左右のパネル・F11 全画面・/ コマンドの検索。"))
+		box.add_child(make_note("矢印 移動（長押しで連続、Shift で速く）。点・レイヤーの編集中は Ctrl+Alt+矢印 で画面移動・ホイール 上下・Shift+ホイール 左右・Ctrl+ホイール 拡大縮小・+ / - 拡大縮小・1 等倍・` 前の倍率・Shift+J 中央・Ctrl+Shift+J 全体表示・Tab 左右のパネル・F11 全画面・/ コマンドの検索。"))
 		box.add_child(make_note("Ctrl+1〜9 最近の地図・Ctrl+W 閉じる・Ctrl+Shift+W すべて閉じる。Ctrl+C / X / V コピー・切り取り・貼り付け・Ctrl+Alt+V 同じ位置に貼り付け・Delete 選択範囲を高さ0にする・Ctrl+, 描画の高さで塗る・Ctrl+. 背景の高さで塗る。"))
 		box.add_child(make_note("X 描画と背景を交換・D 初期化・Shift+クリック 直線・Ctrl+Shift+クリック 15度刻み・Ctrl+クリック 高さを採る。Ctrl+A すべて選択・Ctrl+Shift+A 解除・Ctrl+I 反転・Ctrl+T 選択の表示・Shift+Q クイックマスク（準備中）。"))
 		box.add_child(make_label("道具のキー"))

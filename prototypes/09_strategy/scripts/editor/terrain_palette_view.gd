@@ -213,6 +213,8 @@ func refresh() -> void:
 			button.set_drag_forwarding(_tile_drag.bind(button, id), _can_drop, _drop.bind(id))
 			_tiles[id] = button
 		else: _update_tile(button, id)
+		if i < 10 and not is_instance_valid(maker):
+			button.tooltip_text += "（%d）" % ((i + 1) % 10)
 		button.set_pressed_no_signal(id == model.selected)
 		grid.move_child(button, i)
 	grid.move_child(_add, -1)

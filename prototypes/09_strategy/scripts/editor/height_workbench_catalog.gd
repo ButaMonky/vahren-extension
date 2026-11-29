@@ -108,3 +108,46 @@ const MOVED_TOOLS := {
 	KEY_P: "tool_point", KEY_R: "tool_area", KEY_Z: "tool_zone", KEY_B: "tool_deploy",
 	KEY_K: "tool_fort", KEY_M: "tool_gimmick",
 }
+
+# メニュー右端と入力判定で共有する。別の入力担当がある操作は表示だけ対応づける。
+const CTRL := KEY_MASK_CTRL
+const SHIFT := KEY_MASK_SHIFT
+const ACTION_KEYS := {
+	CTRL | KEY_A:"select_all", CTRL | SHIFT | KEY_A:"select_none", CTRL | KEY_I:"invert",
+	CTRL | SHIFT | KEY_L:"float_selection", SHIFT | KEY_V:"path_selection", SHIFT | KEY_Q:"quick_mask",
+	CTRL | KEY_T:"selection_visible", CTRL | SHIFT | KEY_T:"show_guides", CTRL | SHIFT | KEY_R:"rulers",
+	CTRL | KEY_COMMA:"fill_fg", CTRL | KEY_PERIOD:"fill_bg", KEY_DELETE:"erase_height",
+	CTRL | KEY_N:"new", CTRL | KEY_O:"open", CTRL | KEY_S:"save", CTRL | SHIFT | KEY_S:"save_as",
+	CTRL | KEY_W:"close", CTRL | SHIFT | KEY_W:"close_all", CTRL | KEY_E:"export", CTRL | SHIFT | KEY_E:"export_as",
+	CTRL | KEY_Z:"undo", CTRL | KEY_Y:"redo", CTRL | SHIFT | KEY_Z:"redo",
+	KEY_PLUS:"zoom_in", KEY_KP_ADD:"zoom_in", SHIFT | KEY_EQUAL:"zoom_in", SHIFT | KEY_PLUS:"zoom_in",
+	KEY_MINUS:"zoom_out", KEY_KP_SUBTRACT:"zoom_out", KEY_1:"zoom_one", KEY_QUOTELEFT:"previous_zoom",
+	SHIFT | KEY_J:"center", CTRL | SHIFT | KEY_J:"fit", KEY_F1:"help", KEY_F2:"view", KEY_TAB:"panels",
+	KEY_F11:"fullscreen", KEY_SLASH:"search", KEY_X:"swap_values", KEY_D:"reset_values",
+}
+const MENU_KEYS := {
+	"切り取り":CTRL | KEY_X, "コピー":CTRL | KEY_C, "貼り付け":CTRL | KEY_V,
+	"マス目":KEY_MASK_ALT | KEY_G, "色域の選択":SHIFT | KEY_O,
+	"新しいレイヤーの追加":CTRL | SHIFT | KEY_N, "レイヤーの複製":CTRL | SHIFT | KEY_D,
+	"固定":CTRL | KEY_H, "見えているレイヤーの統合":CTRL | KEY_M, "レイヤーとして開く":CTRL | KEY_MASK_ALT | KEY_O,
+	"画像から地形を作る":CTRL | KEY_MASK_ALT | KEY_O,
+}
+
+static func tool_key(id: String) -> int:
+	var chord = TOOL_KEYS.find_key(id)
+	return int(chord) if chord != null else 0
+
+static func menu_key(caption: String, mode: String) -> int:
+	if caption == "1:1" and mode == "terrain": return KEY_MASK_ALT | KEY_1
+	if MENU_KEYS.has(caption): return MENU_KEYS[caption]
+	var chord = ACTION_KEYS.find_key(COMMANDS.get(caption, ""))
+	return int(chord) if chord != null else 0
+
+static func hint(label: String, chord: int) -> String:
+	return label if chord == 0 else "%s（%s）" % [label, OS.get_keycode_string(chord)]
+
+static func menu_hint(popup: PopupMenu, index: int, chord: int, description := "") -> void:
+	if chord == 0: return
+	popup.set_item_accelerator(index, chord)
+	var label := popup.get_item_text(index) if description.is_empty() else description
+	popup.set_item_tooltip(index, hint(label, chord))
