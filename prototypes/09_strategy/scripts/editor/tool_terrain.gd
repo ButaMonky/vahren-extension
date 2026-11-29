@@ -6,6 +6,9 @@ var current := "grass":
 		current = value
 		if editor != null and "_height_ui" in editor:
 			editor._height_ui.refresh_paint_values()
+const Tips := preload("height_workbench_catalog.gd")
+var tip_index := 0
+var _tip_row: HBoxContainer
 var erasing := false
 var _eraser: CheckButton
 var _buttons := {}
@@ -40,6 +43,26 @@ func handle_key(event: InputEventKey) -> bool:
 	if is_instance_valid(_eraser): _eraser.set_pressed_no_signal(erasing)
 	return true
 
+
+func build_options(box: VBoxContainer) -> void:
+	super.build_options(box)
+	_tip_row = HBoxContainer.new()
+	box.add_child(_tip_row)
+	_tip_row.add_child(editor.make_label("筆先"))
+	var choice := OptionButton.new()
+	choice.name = "TerrainBrushTip"
+	for label in Tips.BRUSHES: choice.add_item(label)
+	choice.select(tip_index)
+	choice.item_selected.connect(func(i: int): tip_index = i)
+	_tip_row.add_child(choice)
+	_tip_row.visible = shape == 0
+
+func _choose(i: int) -> void:
+	super._choose(i)
+	if is_instance_valid(_tip_row): _tip_row.visible = shape == 0
+
+func tip_options() -> Dictionary:
+	return {"tool":"terrain","diameter":editor.brush_diameter,"shape":Tips.BRUSH_IDS[tip_index],"aspect":1.0,"angle":0.0}
 
 # 形の選択には、図形道具に共通の設定を使う。
 func sections() -> Array:

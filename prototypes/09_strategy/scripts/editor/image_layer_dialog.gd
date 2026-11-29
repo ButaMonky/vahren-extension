@@ -8,7 +8,6 @@ var opts := {}
 var original: Array[Dictionary]
 var selected: int
 var terrain_only := false
-var height_too := false
 var active := false
 var source_view: TextureRect
 var result_view: TextureRect
@@ -123,8 +122,6 @@ func setup(editor,image: Image,title_text: String,terrain: bool) -> void:
 	scroll.add_child(fields)
 	if not terrain:
 		option(fields,"変え方",Convert.METHODS,0,func(i): opts.method=i; rebuild_palette(); schedule())
-	else:
-		toggle(fields,"高さも変える",false,func(on): height_too=on; rebuild_palette(); schedule())
 	palette_box=VBoxContainer.new()
 	fields.add_child(palette_box)
 	rebuild_palette()
@@ -210,7 +207,7 @@ func rebuild_palette() -> void:
 			edit.color=swatch.modulate
 			row.add_child(edit)
 			edit.color_changed.connect(func(c): entry.color=c.to_html(false); swatch.modulate=c; schedule())
-			if not terrain_only or height_too: number(row,"高さ",entry.height,-255,255,func(v): entry.height=v; schedule())
+			if not terrain_only: number(row,"高さ",entry.height,-255,255,func(v): entry.height=v; schedule())
 			option(row,"地形",labels,maxi(0,ids.find(entry.terrain)),func(j): entry.terrain=ids[j]; schedule())
 		button(palette_box,"色を足す",func(): opts.palette.append({"color":"ffffff","height":0,"terrain":""}); rebuild_palette(); schedule())
 		button(palette_box,"割り当てを保存",func(): save_palette(opts.palette))
@@ -260,8 +257,6 @@ func terrain_result(sheet: Dictionary) -> Dictionary:
 		var j: int=ed.layer_stack.local_index(base,cell)
 		if j<0: continue
 		if w>=0.5: base.terrain[j]=sheet.terrain[i]
-		if height_too: base.heights[j]=lerpf(base.heights[j],sheet.heights[i],w)
-		if selected>0: base.influence[j]=maxf(base.influence[j],w)
 	base.has_terrain=base.terrain.count("")<base.terrain.size()
 	return base
 

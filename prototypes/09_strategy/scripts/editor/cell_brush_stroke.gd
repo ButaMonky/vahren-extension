@@ -11,8 +11,7 @@ var remainder := 0.0
 func begin(ed, cell: Vector2i) -> void:
 	previous = cell
 	stamped = cell
-	var options: Dictionary = ed._height_ui.paint_options()
-	interval = maxf(0.01, ed.brush_diameter * float(options.spacing) / 100.0)
+	interval = 1.0 if ed.mode == "terrain" else maxf(0.01, ed.brush_diameter * float(ed._height_ui.paint_options().spacing) / 100.0)
 	remainder = 0.0
 
 # 同じマスを続けて返さず、折れ曲がった経路の実際の長さを使う。

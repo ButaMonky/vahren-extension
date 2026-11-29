@@ -145,10 +145,12 @@ func copy_cells(ed,visible := false,cut := false) -> bool:
 			var w: float = ed.selection_weight(c)
 			if w <= 0 or (not visible and i < 0): continue
 			l.heights[p] = ed.map.h_at(c) if visible else source.heights[i]
-			l.terrain[p] = ed.map.terrain[ed.map.idx(c)] if visible else source.terrain[i]
+			if w >= 0.5: l.terrain[p] = ed.map.terrain[ed.map.idx(c)] if visible else source.terrain[i]
 			l.influence[p] = w if visible or s.selected == 0 else w*source.influence[i]
 			if cut and not (ed.mask_enabled and ed.is_masked(c)):
-				if s.selected != 0: source.influence[i] *= 1-w
+				if s.selected != 0:
+					source.influence[i] *= 1-w
+					if w >= 0.5: source.terrain[i] = ""
 				else:
 					source.heights[i] *= 1-w
 					if w >= 0.5: source.terrain[i] = ed._height_ui.background_terrain
@@ -176,7 +178,7 @@ func hit(ed,cell: Vector2i) -> int:
 	for k in range(s.layers.size()-1,0,-1):
 		var l: Dictionary = s.layers[k]
 		var i: int = s.local_index(l,cell)
-		if l.visible and i >= 0 and l.influence[i] >= 0.5: return k
+		if l.visible and i >= 0 and (l.influence[i] >= 0.5 or l.terrain[i] != ""): return k
 	return 0
 
 func movable(ed,k: int) -> bool:

@@ -57,17 +57,15 @@ func _initialize() -> void:
 	d.refresh()
 	var before: Dictionary=d.original[0]
 	var terrain_ok: bool=ed.map.terrain[0]=="rock" and ed.map.h_at(Vector2i.ZERO)==int(before.heights[0]) and ed.map.terrain[1]==before.terrain[1]
-	d.height_too=true
-	d.refresh()
-	var height_ok: bool=ed.map.h_at(Vector2i.ZERO)==sea+30
 	var pics:=ProjectSettings.globalize_path("user://TASK-068")
 	DirAccess.make_dir_recursive_absolute(pics)
 	await settle()
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png(pics.path_join("import.png"))
 	d.finish(true)
+	var height_ok:bool=ed.map.h_at(Vector2i.ZERO)==int(before.heights[0]) and ed.map.terrain[0]=="rock"
 	ed.undo()
-	check("地形だけの下見、高さも変える、取り消し",terrain_ok and height_ok and ed.map.h_at(Vector2i.ZERO)==int(before.heights[0]))
+	check("地形だけの下見と確定、取り消し",terrain_ok and height_ok and ed.map.h_at(Vector2i.ZERO)==int(before.heights[0]))
 	opts.method=3
 	opts.alpha=false
 	opts.key=true

@@ -245,7 +245,7 @@ func test_road_waves() -> void:
 	inplace.schedule()
 	inplace.finish(true)
 	await settle()
-	check("既存レイヤーの名前と地形・地形の濃さを保持",ed.layer_stack.layers.back().name=="既存の丘" and ed.map.terrain==before_ids and is_equal_approx(ed.layer_stack.layers.back().influence[mark],.1))
+	check("既存レイヤーの名前と地形を保ったまま道の高さが効く",ed.layer_stack.layers.back().name=="既存の丘" and ed.map.terrain==before_ids and ed.layer_stack.layers.back().influence[mark] > .1)
 
 func _initialize() -> void:
 	await launch()

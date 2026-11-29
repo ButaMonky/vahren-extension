@@ -112,7 +112,7 @@ static func convert(ed,img: Image,opts: Dictionary) -> Dictionary:
 					if not entries.is_empty():
 						var entry: Dictionary=entries[nearest(Vector3(c.r,c.g,c.b),points)]
 						l.heights[i]=clampf(sea+float(entry.height),0,255)
-						l.terrain[i]=entry.terrain
+						if w>=0.5: l.terrain[i]=entry.terrain
 			if method!=8:
 				if opts.get("invert",false): value=1.0-value
 				l.heights[i]=clampf(sea+lerpf(opts.get("low",0),opts.get("high",64),value),0,255)

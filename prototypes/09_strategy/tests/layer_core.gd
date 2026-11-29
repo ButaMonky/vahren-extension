@@ -88,7 +88,7 @@ func test_paint(engine, brush) -> void:
 	brush.write_layer_rect(top, brush.dab(pos))
 	brush.end_layer()
 	var out: Dictionary = engine.compose_rect([low, top], Rect2i(1, 0, 1, 1), 64)
-	check(out.heights[0] == 80 and out.terrain[0] == "grass", "消すと下が見える")
+	check(out.heights[0] == 80 and out.terrain[0] == "road", "高さを消すと下の高さが見え、上の地形は残る")
 	brush.begin_layer(low, 64, PackedFloat32Array(), options)
 	brush.write_layer_rect(low, brush.dab(pos))
 	patch = brush.end_layer()

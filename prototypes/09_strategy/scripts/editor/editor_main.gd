@@ -336,7 +336,7 @@ class BrushOverlay extends Node2D:
 		e.layer_stack.groups.draw(e,self)
 		e._draw_symmetry_axes(self)
 		if e.selection_tool().selection_visible:
-			var mask: EditorSelectionMask = e.selection_mask
+			var mask: EditorSelectionMask = e.edit_selection()
 			if e.mode == "height" and e.selection_ui.preview_mask != null:
 				mask = e.selection_ui.preview_mask
 			e.selection_outline.draw(self, e, mask)
@@ -354,7 +354,9 @@ class BrushOverlay extends Node2D:
 		if e.selection_tool().pasting:
 			e.selection_tool().draw_paste_preview(self)
 			return
-		if e.brush_tools.enabled(e):return
+		if e.brush_tools.enabled(e):
+			if e.mode == "terrain": e.brush_tools.draw(e,self)
+			return
 		if e.mode=="height" and e._height_ui.gimp_selection_active:return
 		if e._height_ui.is_preview():return
 		e.tools[e.tool_i].draw_preview(self)
@@ -1335,6 +1337,8 @@ func _draw_symmetry_axes(node: Node2D, surface=null) -> void:
 # 各道具が使う基本のブラシの範囲。
 func brush_cells(center: Vector2i) -> Array[Vector2i]:
 	if map == null: return []
+	if brush_tools.terrain_brush(self) and tools[tool_i].tip_index != 0:
+		return brush_tools.stamp_cells(self,center)
 	var diameter := brush_diameter if tools[tool_i].uses_brush() else 1
 	return MapBrush.cells(center, diameter, map)
 
@@ -1363,9 +1367,16 @@ func begin_edit() -> void:
 	_stroke_meta_changed = false
 
 
+func edit_selection() -> EditorSelectionMask:
+	return selection_mask.binary_view() if mode == "terrain" else selection_mask
+
+
 # 未選択なら全マスに、選択中ならそのマスの割合だけ編集を効かせる。
 func selection_weight(c: Vector2i) -> float:
-	return selection_mask.value(c) if selection_mask.active else 1.0
+	if not selection_mask.active: return 1.0
+	var weight := selection_mask.value(c)
+	if mode == "terrain": return 1.0 if weight >= 0.5 else 0.0
+	return weight
 
 
 # 選択だけを履歴に残す。地図ファイルには保存しないため、未保存の印は変えない。
@@ -1438,7 +1449,7 @@ var _cell_tip_center:=Vector2i.ZERO
 func _apply_tool() -> void:
 	if tools[tool_i].uses_shape():
 		return
-	if brush_tools.enabled(self) and _height_ui.selected_id in ["mask","fix"]:
+	if brush_tools.terrain_brush(self) or (brush_tools.enabled(self) and _height_ui.selected_id in ["mask","fix"]):
 		var centers:Array[Vector2i]=[]
 		if _cell_tip_first:
 			_cell_tip_first=false
@@ -1448,7 +1459,7 @@ func _apply_tool() -> void:
 			centers=_cell_tip_path.advance(_hover)
 		for center in centers:
 			_cell_tip_center=center
-			tools[tool_i].apply(brush_tools.stamp_cells(self,center))
+			tools[tool_i].apply(brush_cells(center) if mode == "terrain" else brush_tools.stamp_cells(self,center))
 	else:
 		tools[tool_i].apply(brush_cells(_hover))
 	_last_brush_center = _hover

@@ -238,7 +238,7 @@ func sync() -> void:
 
 # 二つの画面で同じ選択画像を共有し、マスクの作り直しは一度だけ行う。
 func _sync_selection() -> void:
-	var mask = editor.selection_mask
+	var mask = editor.edit_selection()
 	if editor.mode == "height" and editor.selection_ui.preview_mask != null: mask = editor.selection_ui.preview_mask
 	var on: bool = mask != null and mask.active and editor.selection_tool().selection_visible
 	var quick:bool=editor.mode=="height" and editor.selection_extras.quick()
@@ -395,7 +395,7 @@ func _draw_brush() -> void:
 	var tool = editor.tools[editor.tool_i]
 	var id: String = editor._height_ui.selected_id
 	if editor.mode == "height" and editor._height_ui.gimp_selection_active: return
-	if editor.mode=="height":
+	if editor.mode=="height" or editor.brush_tools.terrain_brush(editor):
 		if editor.brush_tools.enabled(editor):
 			_brush_paths.assign(editor.brush_tools.draw(editor,_marks,self))
 			for path in _brush_paths:overlay_items.brush.append_array(path)

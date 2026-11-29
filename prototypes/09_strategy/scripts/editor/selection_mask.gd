@@ -20,6 +20,23 @@ func contains(c: Vector2i) -> bool:
 	return c.x >= 0 and c.y >= 0 and c.x < dimensions.x and c.y < dimensions.y
 
 
+# 地形では境界の半分以上を選ぶ。高さに戻ったときは元の濃淡を使う。
+var _binary_revision := -1
+var _binary: EditorSelectionMask
+
+func binary_view() -> EditorSelectionMask:
+	if not active: return self
+	if _binary_revision != revision:
+		_binary_revision = revision
+		_binary = null
+		for weight in values:
+			if weight > 0.0 and weight < 1.0:
+				_binary = copy()
+				for i in values.size(): _binary.values[i] = 1.0 if values[i] >= 0.5 else 0.0
+				break
+	return _binary if _binary != null else self
+
+
 # マスに記録された選択量。範囲外と未選択の記録値は0。
 func value(c: Vector2i) -> float:
 	if not contains(c) or not active: return 0.0
