@@ -3,6 +3,8 @@ extends "res://tests/editor_gimp_keys.gd"
 func _initialize() -> void:
 	await settle()
 	root.size=Vector2i(1920,1080)
+	temp_dir=OS.get_temp_dir().path_join("terrain-range-%d"%OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(temp_dir)
 	await start_editor()
 	await fresh_map()
 	preload("res://tests/selection_range_cases.gd").run(func(good:bool,title:String):check(title,good))
@@ -67,5 +69,7 @@ func _initialize() -> void:
 	await preload("res://tests/selection_outside_checks.gd").run(ed,check)
 	ed.queue_free()
 	await settle()
+	for file in DirAccess.get_files_at(temp_dir):DirAccess.remove_absolute(temp_dir.path_join(file))
+	DirAccess.remove_absolute(temp_dir)
 	print("範囲の比較：成功 %d、失敗 %d"%[ok,ng])
 	quit(int(ng>0))
