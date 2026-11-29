@@ -12,6 +12,10 @@ var repeat_controls:=HBoxContainer.new()
 var preset_path:="user://height-curve.json"
 var height_waves:=false
 var tracks
+var lane_press: InputEventMouseButton
+var press_area := Rect2()
+var click_timer: Timer
+var last_single := {}
 
 func _ready() -> void:
 	canvas.custom_minimum_size=Vector2(256,132 if tracks!=null else 144)
@@ -75,6 +79,12 @@ func _ready() -> void:
 	expand.pressed.connect(func():curve.expand_repeats();count.set_value_no_signal(1);span.set_value_no_signal(0);mirrors.set_pressed_no_signal(false);stack.set_pressed_no_signal(false);selected=-1;update_curve())
 	precision.setup(self)
 	if tracks!=null:
+		canvas.mouse_exited.connect(precision.hover.hide)
+		click_timer=Timer.new()
+		click_timer.one_shot=true
+		click_timer.wait_time=.5
+		add_child(click_timer)
+		click_timer.timeout.connect(_single_lane_click)
 		# 3本の共通の数値表示は上部に置き、表を開くボタンはプリセットの横に並べる。
 		readout.hide()
 		var table_toggle:Control=get_child(precision.fields.get_index()-1)
@@ -146,6 +156,7 @@ func _input_chart(ev: InputEvent) -> void:
 	var area:=plot_rect()
 	if tracks!=null:
 		if tracks.id_for(self)!=tracks.active_id or tracks.section_shown:return
+		if tracks.compare.button_pressed and _comparison_input(ev,area):return
 		if ev is InputEventMouseMotion or ev is InputEventMouseButton:
 			tracks.select_station(clampf((ev.position.x-area.position.x)/area.size.x,0,1))
 			if not dragging and not area.grow(4).has_point(ev.position):return
@@ -156,9 +167,67 @@ func _input_chart(ev: InputEvent) -> void:
 		if precision.key(ev):canvas.accept_event()
 		return
 	if not(ev is InputEventMouseButton or ev is InputEventMouseMotion): return
+	_edit_chart(ev,area)
+
+# 比較中の単クリックは二打目を待つ。ドラッグは動き始めた時点で編集に引き渡す。
+func _comparison_input(ev: InputEvent, area: Rect2) -> bool:
+	if ev is InputEventMouseMotion and lane_press!=null and ev.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		if ev.position.distance_to(lane_press.position)<4: return true
+		finish_lane_click(true)
+		return false
+	if not ev is InputEventMouseButton or ev.button_index!=MOUSE_BUTTON_LEFT:return false
+	if not ev.pressed:
+		if lane_press!=null: click_timer.start()
+		dragging=false
+		return true
+	if ev.position.y<area.position.y or ev.position.y>area.end.y:return false
+	if ev.double_click:
+		click_timer.stop()
+		lane_press=null
+		dragging=false
+		if not last_single.is_empty():
+			# OS がゆっくりした二打を認めた場合も、一打目より前の曲線と選択に戻す。
+			curve.from_dict(last_single.curve)
+			selected=last_single.selected
+			drag_part=last_single.part
+			update_curve()
+			if last_single.draft==null:tracks.dialog.edited_profiles.erase(last_single.key)
+			else:tracks.dialog.edited_profiles[last_single.key]=last_single.draft
+			last_single.clear()
+		tracks.expanded=not tracks.expanded
+		tracks.redraw()
+		return true
+	if not area.grow(4).has_point(ev.position):return true
+	var limits:Vector2=tracks.range_for(self)
+	if not is_equal_approx(limits.x,limits.y):
+		lane_press=ev.duplicate()
+		press_area=area
+	canvas.grab_focus()
+	return true
+
+# OS の二打の間隔は利用者が変更できる。次の入力までは、一打分を戻せるように控える。
+func _single_lane_click() -> void:
+	var id:String=tracks.id_for(self)
+	var key:String=tracks.dialog.height_key() if id=="height" else id+"_curve"
+	var previous := {"curve":curve.to_dict(),"selected":selected,"part":drag_part,"key":key,"draft":tracks.dialog.edited_profiles.get(key)}
+	finish_lane_click()
+	last_single=previous
+
+# 先に別の操作へ移った場合も、保留した一打は元の座標で一度だけ反映する。
+func finish_lane_click(held:=false) -> void:
+	last_single.clear()
+	if lane_press==null:return
+	click_timer.stop()
+	var press:=lane_press
+	lane_press=null
+	_edit_chart(press,press_area,held)
+	dragging=held
+
+# 判定済みの入力を、押した時点の作図領域に合わせて編集する。
+func _edit_chart(ev: InputEvent,area: Rect2, adjust_input:=true) -> void:
 	var uv: Vector2=((ev.position-area.position)/area.size).clamp(Vector2.ZERO,Vector2.ONE)
 	uv.y=1-uv.y
-	uv=precision.adjust(uv,ev)
+	if adjust_input:uv=precision.adjust(uv,ev)
 	_coord(uv.x)
 	var pts:=curve.nodes.duplicate()
 	var flags:=curve.smooth.duplicate()

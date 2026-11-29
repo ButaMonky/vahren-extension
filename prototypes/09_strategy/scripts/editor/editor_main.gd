@@ -2240,6 +2240,23 @@ func _terrain_rectangle() -> bool:
 
 # 欄の上でボタンを離してもドラッグの記録を閉じる。
 func _input(event: InputEvent) -> void:
+	# 下見中は地図で測点を選べる。親窓のほかの道具は確定・取消まで休止する。
+	var form = path_tool.profile_window
+	if is_instance_valid(form) and form.active and form.visible:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			var pos: Vector2 = event.position
+			if split_view.enabled:
+				var kind := split_view.kind_at(pos)
+				if not kind.is_empty():
+					var pane := split_view.pane(kind)
+					path_tool.pick_profile_station(pane.get_global_transform_with_canvas().affine_inverse() * pos, pane)
+			elif _map_space.get_global_rect().has_point(pos) and not (minimap.is_visible_in_tree() and minimap.get_global_rect().has_point(pos)):
+				path_tool.pick_profile_station(get_canvas_transform().affine_inverse() * pos)
+		elif event is InputEventKey and event.pressed and not event.echo and not (event.ctrl_pressed or event.meta_pressed or event.shift_pressed or event.alt_pressed):
+			if event.keycode in [KEY_ENTER, KEY_KP_ENTER]: form.finish(true)
+			elif event.keycode == KEY_ESCAPE: form.finish(false)
+		get_viewport().set_input_as_handled()
+		return
 	if mode == "terrain_maker": return
 	var split_drag := split_view.enabled and event is InputEventMouse and split_view.constrain_drag(event)
 	if precision.input(event):get_viewport().set_input_as_handled();return
@@ -2357,7 +2374,7 @@ func _input(event: InputEvent) -> void:
 			layer_stack.changed.emit()
 			get_viewport().set_input_as_handled()
 			return
-	if mode=="height" and event is InputEventKey and _height_ui.selected_id in path_tool.TOOL_IDS and path_tool.pointer(event):
+	if mode in ["height","terrain"] and event is InputEventKey and _height_ui.selected_id in path_tool.TOOL_IDS and path_tool.pointer(event):
 		get_viewport().set_input_as_handled()
 		return
 	if _tab_shortcut(event):

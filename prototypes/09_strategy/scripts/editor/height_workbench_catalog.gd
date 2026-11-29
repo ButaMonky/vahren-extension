@@ -14,7 +14,7 @@ const TERRAIN_GROUPS := [
 	["rect","ellipse"], ["free","scissors"], ["fuzzy","by_color"],
 	["brush","pencil","airbrush","eraser"], ["fill","gradient"], ["stamp"],
 	["move"], ["crop"], ["unified","rotate","scale","shear","flip","perspective","transform3d","handles"],
-	["path"], ["pick","ruler","zoom"], ["footprint"]
+	["path"], ["path_terrain"], ["pick","ruler","zoom"], ["footprint"]
 ]
 const TERRAIN_PAINT := ["brush","pencil","airbrush","eraser","fill","gradient","stamp"]
 
@@ -31,7 +31,7 @@ const NAMES := {
 	"airbrush":"エアブラシ", "ink":"インク", "eraser":"消しゴム", "fill":"塗りつぶし",
 	"gradient":"グラデーション", "stamp":"スタンプ", "heal":"修復ブラシ", "blur":"ぼかし/シャープ",
 	"smudge":"にじみ", "dodge":"覆い焼き/焼き込み", "move":"移動", "crop":"地図の範囲の切り抜き",
-	"unified":"統合変形", "perspective":"遠近法", "transform3d":"3D変形", "handles":"ハンドル変形", "rotate":"回転", "scale":"拡大縮小", "shear":"傾け", "flip":"反転", "path":"パス", "path_height":"ベジェパスで高さを決める",
+	"unified":"統合変形", "perspective":"遠近法", "transform3d":"3D変形", "handles":"ハンドル変形", "rotate":"回転", "scale":"拡大縮小", "shear":"傾け", "flip":"反転", "path":"パス", "path_height":"ベジェパスで高さを決める", "path_terrain":"ベジェパスで地形を塗る",
 	"pick":"スポイト", "ruler":"定規", "zoom":"ズーム", "ramp":"坂", "terrace":"段々",
 	"fix":"段差をなおす", "shape":"形を作る", "mask":"守り", "footprint":"地図の形", "edge_slope":"坂/崖",
 }

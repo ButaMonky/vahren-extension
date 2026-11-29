@@ -475,7 +475,8 @@ func _make_groups() -> void:
 
 # 案 A の指定サイズをアイコンとして読む。
 func _icon(id: String, pixels: int) -> Texture2D:
-	return load(ICON_DIR + id + "_a_%d.png" % pixels)
+	var icon_id := "path_height" if id == "path_terrain" else id
+	return load(ICON_DIR + icon_id + "_a_%d.png" % pixels)
 
 
 # まとまりに最後に選んだ道具を表示する。
@@ -530,6 +531,9 @@ func select_tool(id: String) -> void:
 		_choosing_terrain = false
 		gimp_selection_active = id in Catalog.ACTIVE_SELECTION
 		_show_tool(id)
+		if id == "path_terrain":
+			editor.path_tool.tool_mode = 0
+			editor.path_tool.open_height_profile()
 		return
 	if id in Catalog.ACTIVE_SELECTION:
 		editor._select_tool(editor._tool_numbers.tool_select)
@@ -632,7 +636,7 @@ func _show_tool(id: String) -> void:
 	elif id in PaintInput.NATIVE_TOOLS: _paint_options()
 	elif id in editor.more_paint.IDS:
 		editor.more_paint.controls(editor,_preview)
-	elif id == "path_height": editor.path_tool.height_controls(_preview)
+	elif id in ["path_height","path_terrain"]: editor.path_tool.height_controls(_preview)
 	elif id=="path": editor.path_tool.controls(_preview)
 	elif id == "edge_slope":
 		editor.edge_slope.controls(editor,_preview)

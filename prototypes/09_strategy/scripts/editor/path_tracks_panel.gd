@@ -8,6 +8,7 @@ const COLORS := {"height":Color("#77d5ea"), "width":Color("#f7bb70"), "soft":Col
 const NumberSlider := preload("number_slider.gd")
 
 var dialog
+var visible_ids := IDS.duplicate()
 var charts := {}
 var tabs := {}
 var active_id := "height"
@@ -24,16 +25,22 @@ var samples := {}
 var initial_ranges := {}
 var section_shown := false
 var syncing := false
+var expanded := false
 
 # 編集に使う画面と三本の曲線を用意する。詳細欄のみ縦にスクロールする。
 func setup(host) -> void:
 	dialog = host
 	value_label = host.station_label
-	charts = {"height":host.longitudinal, "width":host.width_editor, "soft":host.soft_editor}
+	if host.terrain_path:
+		visible_ids = ["width"]
+		active_id = "width"
+		charts = {"width":host.width_editor}
+	else:
+		charts = {"height":host.longitudinal, "width":host.width_editor, "soft":host.soft_editor}
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(header)
 	var group := ButtonGroup.new()
-	for id: String in IDS:
+	for id: String in visible_ids:
 		var tab := Button.new()
 		tab.name = "Track_" + id
 		tab.text = TITLES[id]
@@ -48,9 +55,15 @@ func setup(host) -> void:
 		tab.pressed.connect(choose_track.bind(id))
 	compare.name = "CompareTracks"
 	compare.text = "3本を比較"
-	compare.tooltip_text = "各曲線の縦軸はそれぞれの範囲で表示します。3段に分けても横軸の距離は共通です。"
+	compare.tooltip_text = "3段の横軸は同じ距離です。編集中の段をダブルクリックすると拡大し、もう一度で元に戻ります。"
+	if host.terrain_path:
+		var terrain_id:String = host.ed.tools[host.ed._tool_numbers.tool_terrain].current
+		var terrain_name:Label = Label.new()
+		terrain_name.text = "塗る地形　" + str(host.ed.map.terrain_defs.get(terrain_id,{}).get("name",terrain_id))
+		header.add_child(terrain_name)
 	header.add_child(compare)
-	compare.toggled.connect(func(_on): redraw())
+	compare.visible = visible_ids.size()>1
+	compare.toggled.connect(func(_on): expanded = false; redraw())
 	value_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	value_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -79,14 +92,29 @@ func setup(host) -> void:
 	add_child(scroll)
 	editors_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(editors_box)
-	for id: String in IDS:
+	for id: String in visible_ids:
 		var chart = charts[id]
 		chart.tracks = self
 		if id != "height": chart.preset_path = "user://path-%s-curve.json" % id
 		editors_box.add_child(chart)
 		chart.changed.connect(_curve_changed.bind(id))
 		chart.visible = id == active_id
-	tabs.height.set_pressed_no_signal(true)
+	tabs[active_id].set_pressed_no_signal(true)
+
+# 数値を入力する間とキャンセルボタンでは、部品自身に確定キーを渡す。
+func _input(event: InputEvent) -> void:
+	if not is_instance_valid(dialog) or not dialog.active: return
+	var chart = charts[active_id]
+	if event is InputEventMouseButton and event.pressed and not event.double_click:
+		chart.finish_lane_click()
+	if not event is InputEventKey or not event.pressed: return
+	chart.finish_lane_click()
+	if event.keycode not in [KEY_ENTER, KEY_KP_ENTER]: return
+	if event.ctrl_pressed or event.alt_pressed or event.shift_pressed or event.meta_pressed: return
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus is LineEdit or focus is TextEdit or focus == dialog.get_cancel_button(): return
+	get_viewport().set_input_as_handled()
+	if not event.echo: dialog.finish(true)
 
 # 断面を編集する間は、縦断のタブと範囲設定を退避する。
 func show_section(on: bool) -> void:
@@ -98,6 +126,7 @@ func show_section(on: bool) -> void:
 
 # 表示対象の曲線を切り替え、地図の測点の色も更新する。
 func choose_track(id: String) -> void:
+	charts[active_id].finish_lane_click()
 	charts[active_id].dragging = false
 	charts[active_id].visible = false
 	active_id = id
@@ -170,7 +199,7 @@ func _curve_changed(id: String) -> void:
 
 func redraw() -> void:
 	charts[active_id].canvas.queue_redraw()
-	var length: float = charts.height.curve.span_cells
+	var length: float = charts[active_id].curve.span_cells
 	var active_limits: Vector2 = dialog.track_range(active_id)
 	var fixed := is_equal_approx(active_limits.x, active_limits.y)
 	var hint := "　固定値（最小と最大が同じ）" if fixed else ""
@@ -178,7 +207,7 @@ func redraw() -> void:
 		value_label.text = "始点 0 ～ 終点 %.1f マス" % length + hint
 		return
 	var parts := PackedStringArray(["距離 %.1f マス" % (length * station)])
-	for id: String in IDS:
+	for id: String in visible_ids:
 		var limits: Vector2 = dialog.track_range(id)
 		parts.append("%s %s" % [TITLES[id], String.num(lerpf(limits.x, limits.y, charts[id].curve.sample(station)), 1)])
 	value_label.text = "　".join(parts) + hint
@@ -195,9 +224,11 @@ func lane_rect(id: String) -> Rect2:
 	var size_px: Vector2 = charts[active_id].canvas.size
 	var area := Rect2(60, 6, maxf(1, size_px.x-74), maxf(1, size_px.y-28))
 	if compare.button_pressed:
-		var pitch := area.size.y / 3.
-		area.position.y += IDS.find(id) * pitch + 2
-		area.size.y = maxf(1, pitch - 5)
+		var pitch := area.size.y / (5. if expanded else 3.)
+		var row := IDS.find(id)
+		if expanded and row > IDS.find(active_id): row += 2
+		area.position.y += row * pitch + 2
+		area.size.y = maxf(1, pitch * (3 if expanded and id == active_id else 1) - 5)
 	return area
 
 # 最小と最大が等しいときは、各項目の入力可能な範囲を縦軸にする。
@@ -219,8 +250,10 @@ func _draw_grid(canvas: Control, id: String) -> void:
 		var x := area.position.x + area.size.x*i/4.
 		canvas.draw_line(Vector2(x,area.position.y),Vector2(x,area.end.y), Color("#475564"))
 	if compare.button_pressed:
-		var title_y := area.get_center().y
+		var compact := area.size.y < 25
+		var title_y := area.get_center().y + (5 if compact else 0)
 		canvas.draw_string(font,Vector2(6,title_y),TITLES[id],HORIZONTAL_ALIGNMENT_LEFT,-1,13,ink)
+		if compact: return
 		var span_text := String.num(limits.x,1)
 		if not is_equal_approx(limits.x,limits.y): span_text += "–"+String.num(limits.y,1)
 		canvas.draw_string(font,Vector2(6,title_y+13),span_text,HORIZONTAL_ALIGNMENT_LEFT,52,11,Color("#c2cbd3"))
@@ -237,10 +270,10 @@ func draw_plot(chart) -> void:
 	var canvas: Control = chart.canvas
 	var font := canvas.get_theme_default_font()
 	canvas.draw_rect(Rect2(Vector2.ZERO, canvas.size), Color("#1e2731"))
-	var order := IDS.duplicate()
+	var order := visible_ids.duplicate()
 	order.erase(active_id)
 	order.append(active_id)
-	for id: String in IDS:
+	for id: String in visible_ids:
 		if compare.button_pressed or id==active_id: _draw_grid(canvas,id)
 	var paths := {}
 	for id: String in order:
@@ -269,7 +302,7 @@ func draw_plot(chart) -> void:
 				canvas.draw_line(pts[i],pts[i+1],COLORS[id],2.5,true)
 	var axis := lane_rect(active_id)
 	var baseline := canvas.size.y-4
-	var length: float = charts.height.curve.span_cells
+	var length: float = charts[active_id].curve.span_cells
 	for i in 5:
 		var label_text := "%s マス" % String.num(length*i/4.,1) if i==4 else String.num(length*i/4.,1)
 		var x := axis.position.x + axis.size.x*i/4.

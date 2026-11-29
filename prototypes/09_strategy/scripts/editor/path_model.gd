@@ -124,7 +124,7 @@ static func station(line:Dictionary,i:int,path:Curve2D=null) -> float:
 # パスを動かしたときも、各曲線の節を元の測点に合わせる。
 static func remap_profile(before:Dictionary,line:Dictionary) -> void:
 	if before.nodes.size()!=line.nodes.size() or line.nodes.size()<2 or line.nodes==before.nodes:return
-	for key in ["absolute_height","relative_height","width_curve","soft_curve"]:
+	for key in ["absolute_height","relative_height","width_curve","soft_curve","terrain_width_curve"]:
 		if not line.has(key):continue
 		var profile:Dictionary=line[key].duplicate(true)
 		var repeat:Array=profile.get("repeat_settings",[1,0,false,false])

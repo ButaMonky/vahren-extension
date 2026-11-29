@@ -162,6 +162,9 @@ func place_knot(id: String, uv: Vector2) -> void:
 	var count_before: int = chart.curve.nodes.size()
 	var point := form_point(chart.canvas.global_position + chart._pos(uv))
 	await tap(point)
+	if form.tracks_panel.compare.button_pressed:
+		# 比較ではダブルクリックと区別してから点を追加する。
+		await create_timer(.6).timeout
 	var near := false
 	for v: Vector2 in chart.curve.nodes:
 		if v.distance_to(uv) < .025: near = true
