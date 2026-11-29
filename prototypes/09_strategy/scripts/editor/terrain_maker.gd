@@ -374,7 +374,7 @@ func _edited(key: String, value: Variant) -> void:
 	if key in ["passable","move_cost"]:
 		draft.cost = int(draft.get("move_cost",10)) if draft.get("passable",true) else null
 	_message.text = ""
-	_preview()
+	if key != "battle_start_lua": _preview()
 	_update_save()
 
 
@@ -452,6 +452,10 @@ func save_current() -> bool:
 		return false
 	if String(draft.get("name","")).strip_edges().is_empty():
 		_message.text = "地形の名前を入力してください。"
+		return false
+	var lua_error := preload("../terrain_lua.gd").validate(String(draft.get("battle_start_lua","")),id)
+	if not lua_error.is_empty():
+		_message.text = "地形「%s」のLua：%s" % [draft.name,lua_error]
 		return false
 	if not _new and id != selected_id:
 		_request_rename(id)

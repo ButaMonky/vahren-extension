@@ -62,6 +62,7 @@ static func run_auto(stage: Dictionary) -> Dictionary:
 	m.setup(data["map"], data["terrains"], data["rules"], data["objects"])
 	var sim := BattleSim.new()
 	sim.setup(m, data["stage"], data["units"], data["rules"], int(stage["_seed"]) & 0x7fffffff, data["gimmicks"], data["effects"], data["move_types"])
+	preload("../terrain_lua.gd").battle_start(m)
 	while sim.winner == -1 and sim.tick < MAX_TICKS:
 		sim.step()
 	return collect(sim, stage)

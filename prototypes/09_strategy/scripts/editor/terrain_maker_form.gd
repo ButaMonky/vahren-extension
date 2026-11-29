@@ -26,6 +26,7 @@ var cost := preload("number_slider.gd").new()
 var tags := LineEdit.new()
 var effects := MenuButton.new()
 var description := TextEdit.new()
+var lua_source := CodeEdit.new()
 var variants := preload("tile_variants_form.gd").new()
 var auto_objects := preload("auto_objects_form.gd").new()
 var object_defs := {}
@@ -117,9 +118,15 @@ func setup(defs: Dictionary) -> void:
 	description.custom_minimum_size.y = 76
 	description.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	_row("説明",description,"Description")
-	var note := Label.new()
-	note.text = "スクリプト（Lua）は後で対応"
-	add_child(note)
+	var caption := Label.new()
+	caption.text = "戦闘開始時のスクリプト（Lua）"
+	add_child(caption)
+	lua_source.name = "TerrainMakerLua"
+	lua_source.custom_minimum_size.y = 120
+	lua_source.gutters_draw_line_numbers = true
+	lua_source.placeholder_text = 'log("戦闘開始 " .. terrain_id)'
+	add_child(lua_source)
+	lua_source.text_changed.connect(func(): _change("battle_start_lua",lua_source.text))
 	title_field.text_changed.connect(func(value): _change("name",value))
 	category.text_changed.connect(func(value): _change("category",value))
 	color_field.color_changed.connect(func(value: Color): _change("color","#"+value.to_html(false)))
@@ -240,6 +247,7 @@ func show_record(id: String, record: Dictionary, tile_id: String) -> void:
 	cost.set_value_no_signal(int(record.get("move_cost",10)))
 	tags.text = "、".join(PackedStringArray(record.get("tags",[])))
 	description.text = String(record.get("description",""))
+	lua_source.text = String(record.get("battle_start_lua",""))
 	_effect_list = preload("res://scripts/effect_data.gd").normalize_applies(record.get("effects",[]))
 	_sync_effects()
 	_loading = false

@@ -1,0 +1,1 @@
+Godot LuaAPI [v2.1-beta11](https://github.com/WeaselGames/godot_luaAPI/releases/tag/v2.1-beta11), standard Lua build. Included Windows and Linux x86_64 release libraries and the original license from `gdextension.zip`. Archive SHA-256: `d27808165e0573c85450862948cf502a4ae6b21ba1b33271ab67ad49c04ef157`.
