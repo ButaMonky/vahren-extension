@@ -9,7 +9,22 @@ var current := "grass":
 const Tips := preload("height_workbench_catalog.gd")
 var tip_index := 0
 var _tip_row: HBoxContainer
-var erasing := false
+const KINDS := ["brush","pencil","airbrush","fill","gradient","eraser","stamp"]
+const AIR_INTERVAL := 0.1
+var paint_engine := preload("terrain_paint_engine.gd").new()
+var settings: Dictionary:
+	get: return paint_engine.config
+var paint_kind := "brush"
+var erasing: bool:
+	get: return paint_kind == "eraser"
+	set(on):
+		if on == erasing: return
+		var old_shape := shape
+		select_kind("eraser" if on else "brush")
+		shape = old_shape
+		_sync_options()
+var _kind_choice: OptionButton
+var _shape_box: VBoxContainer
 var _eraser: CheckButton
 var _buttons := {}
 var _categories: OptionButton
@@ -20,7 +35,7 @@ const ORIGINAL := "従来の地形"
 func _init() -> void:
 	field = "terrain"
 	title = "地形を塗る"
-	hint = "[左ドラッグ] 塗る　[右クリック] その場所の地形を拾う"
+	hint = "左ドラッグで塗る。Ctrl＋クリックで地形を拾う。スタンプではその場所をコピー元にする。"
 	key = KEY_T
 
 
@@ -45,7 +60,11 @@ func handle_key(event: InputEventKey) -> bool:
 
 
 func build_options(box: VBoxContainer) -> void:
-	super.build_options(box)
+	preload("terrain_paint_options.gd").build(editor,editor._height_ui,box,settings,_options_changed)
+	_kind_choice = box.find_child("TerrainPaintKind",true,false)
+	_shape_box = VBoxContainer.new()
+	box.add_child(_shape_box)
+	super.build_options(_shape_box)
 	_tip_row = HBoxContainer.new()
 	box.add_child(_tip_row)
 	_tip_row.add_child(editor.make_label("筆先"))
@@ -55,11 +74,43 @@ func build_options(box: VBoxContainer) -> void:
 	choice.select(tip_index)
 	choice.item_selected.connect(func(i: int): tip_index = i)
 	_tip_row.add_child(choice)
-	_tip_row.visible = shape == 0
+	_sync_options()
 
 func _choose(i: int) -> void:
 	super._choose(i)
-	if is_instance_valid(_tip_row): _tip_row.visible = shape == 0
+	_sync_options()
+
+
+# 設定欄と道具箱は同じ描画道具を切り替える。従来の四角・直線はブラシの形として扱う。
+func select_kind(id: String) -> void:
+	if id not in KINDS: return
+	if paint_kind != id and editor != null and editor._painting: editor._end_stroke()
+	paint_kind = id
+	settings["tool"] = id
+	shape = 0
+	_sync_options()
+
+
+# 道具の設定画面で種類を変えた場合だけ、筆跡の作り方を切り替える。
+func _options_changed() -> void:
+	var id := String(settings.get("tool","brush"))
+	if id != paint_kind: select_kind(id)
+
+
+# 図形を使える道具だけに形のボタンを出し、消しゴムの上帯にも反映する。
+func _sync_options() -> void:
+	if is_instance_valid(_eraser): _eraser.set_pressed_no_signal(erasing)
+	var selected := KINDS.find(paint_kind)
+	if is_instance_valid(_kind_choice) and _kind_choice.selected != selected:
+		_kind_choice.select(selected)
+		_kind_choice.item_selected.emit(selected)
+	if is_instance_valid(_shape_box):
+		_shape_box.visible = paint_kind in ["brush","pencil","eraser"]
+		var buttons := _shape_box.find_children("*","Button",true,false)
+		if shape < buttons.size(): buttons[shape].set_pressed_no_signal(true)
+	if is_instance_valid(_tip_row):
+		_tip_row.visible = shape == 0 and paint_kind not in ["gradient","fill"]
+
 
 func tip_options() -> Dictionary:
 	return {"tool":"terrain","diameter":editor.brush_diameter,"shape":Tips.BRUSH_IDS[tip_index],"aspect":1.0,"angle":0.0}
@@ -131,11 +182,62 @@ func _show_category(index: int) -> void:
 		_buttons[id] = b
 
 
-# 選択した地形の台本を下書きし、検査を通ったときだけ履歴に加える。
-func apply(cells: Array[Vector2i]) -> void:
-	var terrain: String = editor._height_ui.background_terrain if erasing else current
-	for c in editor.symmetry_cells(cells):
-		editor.set_cell(c, terrain, -1, -1)
+# 塗りつぶしとグラデーションは、一筆の終わりに一回だけ計算する。
+func uses_shape() -> bool:
+	return paint_kind in ["fill","gradient"] or super.uses_shape()
+
+
+# エアブラシは同じマスで止めていても一定間隔で地形を重ねる。
+func repeat_interval() -> float:
+	return AIR_INTERVAL if paint_kind == "airbrush" else 0.0
+
+
+# 一筆の始点と種を固定し、同じ一筆のドラッグには同じ条件を使う。
+func begin_stroke(c: Vector2i) -> void:
+	super.begin_stroke(c)
+	paint_engine.begin()
+
+
+# 選択の範囲、背景の地形と筆先を使い、最後に既存の履歴へまとめる。
+func end_stroke() -> void:
+	match paint_kind:
+		"fill": paint_engine.fill(editor,start,current)
+		"gradient":
+			if editor.map.in_bounds(editor._hover) and start != editor._hover:
+				var middle := Vector2(0.5,0.5)
+				paint_engine.gradient(editor,Vector2(start)+middle,Vector2(editor._hover)+middle,current,editor._height_ui.background_terrain,settings)
+		_: super.end_stroke()
+
+
+# グラデーションの始点と終点を地面に表示する。
+func draw_projected_preview(node: Node2D, surface) -> void:
+	if paint_kind == "gradient" and editor._painting and editor.map.in_bounds(editor._hover):
+		var a: Vector2 = surface._g(start.x+0.5,start.y+0.5)
+		var b: Vector2 = surface._g(editor._hover.x+0.5,editor._hover.y+0.5)
+		if not a.is_equal_approx(b):
+			node.draw_line(a,b,Color.BLACK,3.0/surface.camera.zoom.x)
+			node.draw_line(a,b,Color.WHITE,1.0/surface.camera.zoom.x)
+	else: super.draw_projected_preview(node,surface)
+
+
+# 共通の選択と対称ブラシを使い、描画種別に応じて地形だけを書き換える。
+func apply(sites: Array[Vector2i]) -> void:
+	var targets: Array[Vector2i] = editor.symmetry_cells(sites)
+	match paint_kind:
+		"airbrush": paint_engine.airbrush(editor,targets,current,AIR_INTERVAL)
+		"stamp": paint_engine.stamp(editor,targets,start)
+		_: paint_engine.paint(editor,targets,editor._height_ui.background_terrain if erasing else current)
+
+
+# エアブラシはフレーム数にかかわらず、各マスに筆先を重ねた時間を記録する。
+func spray(sites: Array[Vector2i], seconds: float) -> void:
+	paint_engine.airbrush(editor,editor.symmetry_cells(sites),current,seconds)
+
+
+# Ctrl＋クリックで描画地形を拾う。スタンプでは同じ位置を写し元として記憶する。
+func sample_terrain(c: Vector2i) -> void:
+	pick(c)
+	if paint_kind == "stamp": paint_engine.set_stamp_source(editor,c)
 
 
 # 地形を採る二通りの操作で、同じ分類と地形をパレットに表示する。

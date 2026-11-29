@@ -177,23 +177,8 @@ func _blend(base: int, target: float, alpha: float, args: Dictionary, cache: Dic
 
 # 線の長さを1とし、四角は二つの軸の距離の大きい方で決める。
 func _gradient_target(point: Vector2) -> float:
-	var direction := _position - _start
-	var relative := point - _start
-	var length_sq := direction.length_squared()
-	if length_sq <= 0.0: return _options.target
-	var t := relative.dot(direction) / length_sq
-	match _options.gradient_shape:
-		"bilinear": t = absf(t)
-		"radial": t = sqrt(relative.length_squared() / length_sq)
-		"square": t = maxf(absf(t),absf(relative.cross(direction) / length_sq))
-	match _options.repeat_mode:
-		"saw":
-			var fraction := fposmod(t,1.0)
-			t = 1.0 if t > 0.0 and is_zero_approx(fraction) else fraction
-		"triangle": t = 1.0 - absf(fposmod(t,2.0) - 1.0)
-		_: t = clampf(t,0.0,1.0)
-	if _options.reverse: t = 1.0 - t
-	if _options.has("gradient_curve"): t=_options.gradient_curve.sample(t)
+	if _start == _position: return _options.target
+	var t := preload("gradient_maps.gd").fraction(point, _start, _position, _options)
 	if _options.has("gradient_heights"):
 		var heights:PackedInt32Array=_options.gradient_heights
 		return mini(255,heights[clampi(roundi(t*256),0,256)])
