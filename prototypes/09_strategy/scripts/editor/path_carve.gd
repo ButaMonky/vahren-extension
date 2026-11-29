@@ -5,8 +5,13 @@ var width:=0
 var terrain_ids: Array=[]
 var target_index:=0
 var longitudinal=preload("curve_editor.gd").new()
+var width_editor:Chart
+var soft_editor:Chart
+var loading_tracks:=false
+const PathModel:=preload("path_model.gd")
 var station_label:=Label.new()
 var height_controls:=VBoxContainer.new()
+var tracks_panel
 var edited_profiles:Dictionary={}
 var footprint_key:Array=[]
 # 作図・幅が同じ下見では、測点と各マスへの距離をそのまま使う。
@@ -22,16 +27,76 @@ func selected_line() -> Dictionary:
 	var lines:Array=ed.path_tool.active().get("lines",[])
 	return {} if lines.is_empty() else lines[clampi(ed.path_tool.line_index,0,lines.size()-1)]
 
+# 高さの二つの基準には、それぞれの曲線と範囲を持たせる。
+func height_key() -> String:
+	return "relative_height" if opts.get("relative",false) else "absolute_height"
+
+# 未編集の道幅・ぼかしは、従来の一つの値を両端に使う。
+func track_range(id:String) -> Vector2:
+	var line:=selected_line()
+	if id=="height":
+		var relative:=bool(opts.get("relative",false))
+		var fallback:=PathModel.height_range(line,relative)
+		return PathModel.saved_range(edited_profiles.get(height_key()+"_range"),fallback,-255. if relative else 0.,255.)
+	var key:=id+"_range"
+	var fixed:=float(opts.get(id,6. if id=="width" else 1.))
+	return PathModel.saved_range(edited_profiles.get(key,line.get(key)),Vector2(fixed,fixed),0.,128. if id=="width" else 64.)
+
+# 正規化した形は維持し、値への換算だけを変更する。
+func set_track_range(id:String,lo:float,hi:float) -> void:
+	var low:=-255. if id=="height" and opts.get("relative",false) else 0.
+	var high:=255. if id=="height" else (128. if id=="width" else 64.)
+	var limits:=PathModel.saved_range([lo,hi],track_range(id),low,high)
+	var key:=height_key() if id=="height" else id
+	edited_profiles[key+"_range"]=[limits.x,limits.y]
+	schedule()
+
+# 曲線の変更は下見の中で保持し、適用時だけ元の線に記録する。
+func track_curve_changed(id:String) -> void:
+	if loading_tracks:return
+	var editor:Chart=longitudinal if id=="height" else (width_editor if id=="width" else soft_editor)
+	var key:=height_key() if id=="height" else id+"_curve"
+	edited_profiles[key]=editor.curve.to_dict()
+	schedule()
+
+# 地図上の目盛りにも、実際の高さ計算と同じ換算を返す。
+func sample_profile_height(t:float,ground_height:float) -> float:
+	var limits:=track_range("height")
+	var h:=lerpf(limits.x,limits.y,longitudinal.curve.sample(t))
+	return clampf(ground_height+h if opts.get("relative",false) else h,0,255)
+
+# 幅・ぼかしの縦断を開き、くり返しの長さを実際の線に合わせる。
+func load_measure_curve(id:String,editor:Chart,line:Dictionary,length:float) -> void:
+	var key:=id+"_curve"
+	editor.curve=Curve01.new()
+	var saved=edited_profiles.get(key,line.get(key))
+	if saved is Dictionary:editor.curve.from_dict(saved)
+	editor.curve.span_cells=maxf(1.,length)
+	var changed:=track_curve_changed.bind(id)
+	if not editor.changed.is_connected(changed):editor.changed.connect(changed)
+	editor.update_curve()
+
 func load_profile() -> void:
 	var line:=selected_line()
 	if line.is_empty():return
 	var relative:bool=opts.get("relative",false)
-	var key:="relative_height" if relative else "absolute_height"
+	var key:=height_key()
+	loading_tracks=true
 	longitudinal.precision.relative=relative
-	longitudinal.curve=preload("path_model.gd").profile(line,level_at,relative)
+	longitudinal.curve=PathModel.profile(line,level_at,relative)
 	if edited_profiles.has(key):longitudinal.curve.from_dict(edited_profiles[key])
-	station_label.text="始点 0 ～ 終点 %.1f マス　高さ %s"%[preload("path_model.gd").curve(line).get_baked_length(),"−255 ～ +255" if relative else "0 ～ 255"]
+	var length:=PathModel.curve(line).get_baked_length()
+	station_label.text="始点 0 ～ 終点 %.1f マス"%length
+	if width_editor!=null:
+		load_measure_curve("width",width_editor,line,length)
+		load_measure_curve("soft",soft_editor,line,length)
+	else:
+		var limits:=track_range("height")
+		longitudinal.precision.range_override=limits
+		station_label.text+="　高さ %s ～ %s"%[String.num(limits.x),String.num(limits.y)]
 	longitudinal.update_curve()
+	loading_tracks=false
+	track_curve_changed("height")
 
 
 static func show_for(editor,height_mode:=false) -> void:
@@ -43,6 +108,9 @@ static func show_for(editor,height_mode:=false) -> void:
 	d.set_process(false)
 	d.ground=editor.map.heights.duplicate()
 	d.width=editor.map.width
+	if height_mode:
+		d.width_editor=Chart.new()
+		d.soft_editor=Chart.new()
 	d.defer_histogram=height_mode
 	d.setup(editor,"パスで高さを決める" if height_mode else "パスに沿って彫る",{"new":true,"road":not height_mode,"mode":3 if height_mode else 0},false)
 
@@ -106,13 +174,15 @@ func build() -> void:
 
 # 縦断専用の編集面では測点・高さの基準を一行にまとめ、曲線の表示領域を確保する。
 func build_longitudinal(docked := false) -> void:
-	var controls: Container = height_controls
 	if docked:
-		controls = HBoxContainer.new()
-		height_controls.add_child(controls)
-		heading("中心の高さ（縦断）", controls)
+		tracks_panel = preload("path_tracks_panel.gd").new()
+		height_controls.add_child(tracks_panel)
+		tracks_panel.setup(self)
+		longitudinal.changed.connect(track_curve_changed.bind("height"))
+		return
+	var controls: Container = height_controls
 	controls.add_child(station_label)
-	if not docked: height_controls.add_child(longitudinal)
+	height_controls.add_child(longitudinal)
 	var relative:=OptionButton.new()
 	relative.add_item("絶対");relative.add_item("相対")
 	controls.add_child(relative)
@@ -129,7 +199,6 @@ func build_longitudinal(docked := false) -> void:
 			var t:=preload("path_model.gd").station(line,i)
 			preload("path_model.gd").profile_point(longitudinal.curve,t,longitudinal.curve.sample(t))
 		longitudinal.update_curve())
-	if docked: height_controls.add_child(longitudinal)
 
 func build_terrain() -> void:
 	toggle("地形も塗る","paint")
@@ -188,37 +257,38 @@ func _process(_delta: float) -> void:
 func height_form() -> void:
 	var outer:=panel
 	outer.remove_child(chart)
-	var scroll:=ScrollContainer.new()
-	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	outer.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	outer.add_child(scroll)
 	var columns:=HBoxContainer.new()
 	columns.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	columns.add_theme_constant_override("separation",18)
-	scroll.add_child(columns)
-	panel=VBoxContainer.new()
-	panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	columns.add_child(panel)
+	columns.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	columns.add_theme_constant_override("separation",16)
+	outer.add_child(columns)
 	longitudinal.height_waves=true
-	panel.add_child(height_controls)
+	height_controls.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	columns.add_child(height_controls)
 	build_longitudinal(true)
 	load_profile()
+	tracks_panel.sync_controls()
+	var scroll:=ScrollContainer.new()
+	scroll.custom_minimum_size.x=256
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	columns.add_child(scroll)
 	panel=VBoxContainer.new()
-	columns.add_child(panel)
+	panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	scroll.add_child(panel)
 	heading("断面の形")
 	var profiles:=choice("形",["U 字","V 字","平ら（道）","台形"],"profile")
 	profiles.item_selected.connect(preset)
-	heading("幅とぼかし")
-	spin("中心から左右の幅（マス）","width",6,1,128)
-	spin("左右の縁のぼかし（マス）","soft",1,0,64,.1)
 	toggle("新しいレイヤーに作る","new")
 	var edit_shape:=CheckButton.new()
 	edit_shape.text="断面の曲線を編集"
 	panel.add_child(edit_shape)
-	panel.add_child(chart)
+	# 断面は縦断と同じ広い編集欄を使い、横の設定と確定ボタンは動かさない。
+	tracks_panel.editors_box.add_child(chart)
 	chart.hide()
 	edit_shape.toggled.connect(func(shown):
 		if shown:prepare_histogram()
+		tracks_panel.show_section(shown)
 		chart.visible=shown)
 	preset(0)
 	chart.changed.connect(schedule)
@@ -251,6 +321,7 @@ func refresh() -> void:
 	var radius:=float(opts.get("width",6))*.5
 	var soft:=float(opts.get("soft",1))
 	var extent:=radius*2 if mode==3 else radius+soft
+	if height_only:extent=track_range("width").y
 	var bounds:=Rect2i(result.offset,result.size).intersection(Rect2i(0,0,width,ground.size()/width))
 	var clip:=ceili(radius+soft) if not height_only and mode==3 and ceili(radius+soft)<ceili(extent) else -1
 	cache_stations(lines,extent,bounds,clip)
@@ -301,7 +372,13 @@ func station_heights(lines:Array,mode:int,height_only:bool) -> PackedFloat64Arra
 		if end<=start:continue
 		var line:Dictionary=lines[k]
 		var shape=longitudinal.curve
-		if mode==3 and not is_same(line,current):shape=preload("path_model.gd").profile(line,level_at,relative)
+		var limits:=Vector2.ZERO
+		if mode==3:
+			if is_same(line,current):
+				limits=track_range("height")
+			else:
+				shape=PathModel.profile(line,level_at,relative)
+				limits=PathModel.height_range(line,relative)
 		var first:=level_at(stations[start])
 		var final:=level_at(stations[end])
 		if mode==2:final=mini(final,first-int(opts.get("drop",1)))
@@ -314,12 +391,25 @@ func station_heights(lines:Array,mode:int,height_only:bool) -> PackedFloat64Arra
 				1:h=lerpf(first,final,t)
 				2:h=minf(last,lerpf(first,final,t))
 				3:
-					var value:float=shape.sample(t)
-					h=h+value*510-255 if relative else value*255
+					var value:=lerpf(limits.x,limits.y,shape.sample(t))
+					h=h+value if relative else value
 			if road and j>start:h=clampf(h,last-limit,last+limit)
 			heights[j]=h
 			last=h
 	return heights
+
+# 道幅とぼかしを同じ測点で評価し、ぼかしの帯を左右の道幅に収める。
+func station_measures(widths:Vector2,feathers:Vector2) -> PackedVector2Array:
+	var measures:=PackedVector2Array()
+	var count:=footprint.stations.size()
+	if count<2 or (widths.x==widths.y and feathers.x==feathers.y):return measures
+	measures.resize(count)
+	for i in count:
+		var t:=float(i)/(count-1)
+		var w:=widths.x if widths.x==widths.y else lerpf(widths.x,widths.y,width_editor.curve.sample(t))
+		var f:=feathers.x if feathers.x==feathers.y else lerpf(feathers.x,feathers.y,soft_editor.curve.sample(t))
+		measures[i]=Vector2(w,minf(w,f))
+	return measures
 
 # 選択・ぼかし・地形塗りは幾何計算と分け、各マスに一度だけ適用する。
 func apply_stations(lines:Array,mode:int,radius:float,soft:float,fresh:bool,height_only:bool,paint:bool) -> void:
@@ -333,7 +423,14 @@ func apply_stations(lines:Array,mode:int,radius:float,soft:float,fresh:bool,heig
 	var depth:=float(opts.get("depth",-8))
 	var extent:=radius*2
 	var feather:=minf(extent,soft)
-	var inner_weight:float=chart.curve.sample(0.) if mode==3 and feather>0 else 1.
+	var measures:=PackedVector2Array()
+	if height_only:
+		var widths:=track_range("width")
+		var feathers:=track_range("soft")
+		measures=station_measures(widths,feathers)
+		extent=widths.x
+		feather=minf(extent,feathers.x)
+	var inner_weight:float=chart.curve.sample(0.) if mode==3 else 1.
 	var paint_radius:=float(opts.get("terrain_width",2))*.5
 	var paint_edges:=paint and mode==3 and feather>0 and paint_radius>extent-feather
 	for i in footprint.cells.size():
@@ -341,8 +438,14 @@ func apply_stations(lines:Array,mode:int,radius:float,soft:float,fresh:bool,heig
 		var weight:=selection.values[cell.y*width+cell.x] if selection.active else 1.
 		if weight<=0:continue
 		var distance:=footprint.distances[i]
-		var desired:=heights[footprint.indices[i]]
+		var station:=footprint.indices[i]
+		var desired:=heights[station]
 		if mode==3:
+			if height_only:
+				if not measures.is_empty():
+					extent=measures[station].x
+					feather=measures[station].y
+				if extent<=0. or distance>extent:continue
 			if feather>0:
 				weight*=inner_weight if distance<=extent-feather else chart.curve.sample((distance-extent+feather)/feather)
 		else:
@@ -383,6 +486,14 @@ func finish(apply:bool) -> void:
 			var line:=selected_line()
 			if not line.is_empty():
 				var old:Array=ed.path_tool.paths().duplicate(true)
+				if width_editor!=null:
+					# 使った項目だけ、曲線と実際の単位を対にして保存する。
+					for id:String in ["width","soft"]:
+						if edited_profiles.has(id+"_range") or edited_profiles.has(id+"_curve"):
+							var limits:=track_range(id)
+							var editor:=width_editor if id=="width" else soft_editor
+							edited_profiles[id+"_range"]=[limits.x,limits.y]
+							edited_profiles[id+"_curve"]=editor.curve.to_dict()
 				line.merge(edited_profiles,true)
 				ed.path_tool.finish(old)
 		# 画面には確定済みの下見があるので、再合成は元に戻す・やり直す時だけ。

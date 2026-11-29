@@ -310,7 +310,7 @@ func _initialize() -> void:
 		var headings:Array=[]
 		for label in d.panel.find_children("*","Label",true,false):
 			headings.append(label.text)
-		check(kind+" 高さの3つの欄",headings.has("中心の高さ（縦断）") and headings.has("断面の形") and headings.has("幅とぼかし") and find_button(d.panel,"地形も塗る")==null)
+		check(kind+" 高さの3つの欄",d.panel.find_child("Track_height",true,false).is_visible_in_tree() and d.panel.find_child("Track_width",true,false).is_visible_in_tree() and d.panel.find_child("Track_soft",true,false).is_visible_in_tree() and headings.has("断面の形") and find_button(d.panel,"地形も塗る")==null)
 		check(kind+" 断面は選択中のパスに沿う",ed._section.line_mode=="path")
 		check_dock(d, kind)
 		root.size=Vector2i(1366,768)

@@ -114,7 +114,7 @@ func from_dict(data:Dictionary) -> bool:
 	return true
 
 # 縦断の波は編集可能な点で表し、従来の高さ曲線と同じ形式で保存する。
-func set_height_shape(shape: String, relative: bool) -> void:
+func set_height_shape(shape: String, relative: bool, range_amplitude := -1.) -> void:
 	if shape=="ベジェ":
 		var flags:=smooth.duplicate()
 		flags.fill(1)
@@ -124,7 +124,7 @@ func set_height_shape(shape: String, relative: bool) -> void:
 	if shape=="直線":
 		configure(PackedVector2Array([nodes[0],nodes[-1]]),PackedByteArray([0,0]))
 		return
-	var amplitude:=16.0/(510.0 if relative else 255.0)
+	var amplitude:=range_amplitude if range_amplitude>=0 else 16.0/(510.0 if relative else 255.0)
 	var lowest:=nodes[0].y
 	var highest:=lowest
 	for point in nodes:

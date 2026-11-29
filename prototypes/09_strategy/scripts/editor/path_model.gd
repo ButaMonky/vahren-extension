@@ -76,6 +76,21 @@ static func from_selection(mask: EditorSelectionMask) -> Array:
 		lines.append({"closed":true,"nodes":nodes})
 	return lines
 
+# 保存した範囲がない線は、従来の高さの単位で読み込む。
+static func height_range(line:Dictionary,relative:bool) -> Vector2:
+	var low := -255. if relative else 0.
+	var key := "relative_height_range" if relative else "absolute_height_range"
+	return saved_range(line.get(key),Vector2(low,255.),low,255.)
+
+# JSONに保存できる数値の組を、設定できる範囲内に戻す。
+static func saved_range(values:Variant,fallback:Vector2,low:float,high:float) -> Vector2:
+	if not values is Array or values.size()!=2:return fallback
+	if not (values[0] is float or values[0] is int) or not (values[1] is float or values[1] is int):return fallback
+	var a:=float(values[0])
+	var b:=float(values[1])
+	if not is_finite(a) or not is_finite(b):return fallback
+	return Vector2(clampf(minf(a,b),low,high),clampf(maxf(a,b),low,high))
+
 # 横軸は曲線の弧長で正規化し、表示と彫り込みで同じ値を使う。
 static func profile(line:Dictionary, level:Callable, relative:bool):
 	var shape:=preload("repeat_curve.gd").new()
@@ -106,10 +121,10 @@ static func station(line:Dictionary,i:int,path:Curve2D=null) -> float:
 	if path==null:path=curve(line)
 	return path.get_closest_offset(point(line.nodes[i]))/maxf(.0001,path.get_baked_length())
 
-# Keep height knots attached to their stations when a path node or handle moves.
+# パスを動かしたときも、各曲線の節を元の測点に合わせる。
 static func remap_profile(before:Dictionary,line:Dictionary) -> void:
 	if before.nodes.size()!=line.nodes.size() or line.nodes.size()<2 or line.nodes==before.nodes:return
-	for key in ["absolute_height","relative_height"]:
+	for key in ["absolute_height","relative_height","width_curve","soft_curve"]:
 		if not line.has(key):continue
 		var profile:Dictionary=line[key].duplicate(true)
 		var repeat:Array=profile.get("repeat_settings",[1,0,false,false])

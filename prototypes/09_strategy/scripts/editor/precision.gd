@@ -186,7 +186,9 @@ func height_at(p:Vector2,i:int) -> float:
 	if target=="path":
 		var line:Dictionary=ed.path_tool.current_line()
 		if line.has("absolute_height"):
-			return roundf(Model.profile(line,func(_p):return 0,false).sample(Model.station(line,i))*255.)
+			var limits := Model.height_range(line,false)
+			var value: float = Model.profile(line,func(_p):return 0,false).sample(Model.station(line,i))
+			return roundf(lerpf(limits.x,limits.y,value))
 	return ed.map.h_at(c)
 
 func refresh() -> void:

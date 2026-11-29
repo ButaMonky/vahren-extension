@@ -109,7 +109,9 @@ func edit_node_height(value:int,relative:bool) -> void:
 	if held<0 or held>=line.nodes.size():return
 	var old:=paths().duplicate(true)
 	var shape=Model.profile(line,func(p):return ed.map.h_at(Vector2i(p.floor())),relative)
-	Model.profile_point(shape,Model.station(line,held),(value+255.0)/510 if relative else value/255.0)
+	var limits := Model.height_range(line,relative)
+	var normalized := inverse_lerp(limits.x,limits.y,clampf(value,limits.x,limits.y)) if limits.x != limits.y else 0.0
+	Model.profile_point(shape,Model.station(line,held),normalized)
 	line["relative_height" if relative else "absolute_height"]=shape.to_dict()
 	finish(old)
 
@@ -389,8 +391,7 @@ func draw(node: Node2D, projection=null) -> void:
 				var curve:Curve2D=geometry(line).curve
 				for i in line.nodes.size():
 					var point:=Model.point(line.nodes[i])
-					var v:float=profile_window.longitudinal.curve.sample(Model.station(line,i,curve))
-					var height:=roundi(profile_window.level_at(point)+v*510-255 if profile_window.opts.get("relative",false) else v*255)
+					var height:=roundi(profile_window.sample_profile_height(Model.station(line,i,curve),profile_window.level_at(point)))
 					var pos:Vector2=canvas._g(point.x,point.y)+Vector2(4,-5)/canvas.camera.zoom.x
 					node.draw_string(ThemeDB.fallback_font,pos,str(clampi(height,0,255)),HORIZONTAL_ALIGNMENT_LEFT,-1,maxi(10,roundi(16/canvas.camera.zoom.x)),Color.GOLD)
 			if ed._height_ui.selected_id in TOOL_IDS and path==active():
@@ -404,6 +405,25 @@ func draw(node: Node2D, projection=null) -> void:
 						var end:Vector2=canvas._g(grip.x,grip.y)
 						node.draw_line(center,end,Color.LIGHT_BLUE,1)
 						node.draw_circle(end,2/canvas.camera.zoom.x,Color.LIGHT_BLUE)
+
+			if is_instance_valid(profile_window) and profile_window.visible and path == active() and line == current_line():
+				var tracks = profile_window.tracks_panel
+				if is_instance_valid(tracks) and tracks.station >= 0:
+					var curve: Curve2D = geometry(line).curve
+					var point := curve.sample_baked(curve.get_baked_length()*tracks.station)
+					var position: Vector2 = canvas._g(point.x, point.y)
+					var unit: float = 1.0/ed.camera.zoom.x if projection == null else 1.0
+					node.draw_circle(position, 6*unit, Color("#171c20"), true, -1, true)
+					node.draw_arc(position, 6*unit, 0, TAU, 24, tracks.active_color(), 2*unit, true)
+					node.draw_circle(position, 2*unit, Color.WHITE)
+
+# 曲線上の位置が動いたら、地形の再合成をせず両方の地図の印だけ更新する。
+func refresh_profile_marker() -> void:
+	if not is_instance_valid(ed): return
+	ed._overlay.queue_redraw()
+	if ed.split_view.enabled:
+		for kind in ["top","iso"]:
+			ed.split_view.pane(kind)._marks.queue_redraw()
 
 func edit_action(title:String) -> void:
 	if active().is_empty():return
