@@ -1,6 +1,25 @@
 # マウスで指した物の占有範囲・門の入口が、一画面と左右の表示面で実際に描かれることを確かめる。
 extends "res://tests/editor_split_overlays.gd"
 
+# 実入力で目的のマスに着いたフレームを固定し、二枚の画素を同じポインター位置で比べる。
+func point_at_preview(pos: Vector2, cell: Vector2i) -> void:
+	root.grab_focus()
+	await motion(pos,root.get_mouse_position())
+	for i in 6:
+		if ed._hover == cell: break
+		root.warp_mouse(pos)
+		await settle()
+	ed.set_process(false)
+
+
+# 編集処理の停止中も、実際の一画面または二画面の描画を完了させて撮る。
+func preview_pixels(rect: Rect2) -> PackedByteArray:
+	if ed.split_view.enabled:
+		for projection in ["top","iso"]: ed.split_view.pane(projection)._marks.queue_redraw()
+	else: ed._overlay.queue_redraw()
+	return await snap(rect)
+
+
 func _initialize() -> void:
 	await launch()
 	var c := Vector2i(16,12)
@@ -35,18 +54,20 @@ func _initialize() -> void:
 		ed.look_at_cell(Vector2(c)+Vector2.ONE*0.5)
 		await settle()
 		var pos := pixel(c,"single" if kind.begins_with("single-") else kind)
-		await motion(pos,root.get_mouse_position())
+		await point_at_preview(pos,c)
 		var views: Array = ["top","iso"] if ed.split_view.enabled else [kind]
 		for projection: String in views:
 			var center := pixel(c,projection if ed.split_view.enabled else "single")
 			var rect := Rect2(center-Vector2(40,30),Vector2(80,60))
 			tool.mode = tool.Mode.REMOVE
-			var before := await snap(rect)
+			var before := await preview_pixels(rect)
 			tool.mode = tool.Mode.PLACE
-			check(kind+"から指した門の下見が"+projection+"に描かれる",ed._hover==c and await snap(rect)!=before)
+			var shown := await preview_pixels(rect)
+			check(kind+"から指した門の下見が"+projection+"に描かれる",ed._hover==c and shown!=before)
 		if kind=="top":
 			var screenshot := OS.get_environment("VAHREN_OBJECT_PREVIEW_PNG")
 			if not screenshot.is_empty(): root.get_texture().get_image().save_png(screenshot)
+		ed.set_process(true)
 	var index: Dictionary = ed._placement_index("gate_wood",-1)
 	check("空き地の判定で実際に置ける",ed._placement_reason(index,c,sites)=="" and ed.place_object("gate_wood",c))
 	index=ed._placement_index("gate_wood",-1)
