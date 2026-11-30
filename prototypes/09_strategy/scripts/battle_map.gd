@@ -42,6 +42,7 @@ var _auto_hit_offsets := {}           # 足元以外の占有マス → その�
 var _manual_blocked := PackedByteArray()
 var _manual_walk := PackedByteArray()
 var _manual_add := PackedInt32Array()
+var _shared_manual_physics := false
 var _auto_physical := {}             # 足場・障害物の自動配置が占めているマス
 var objects: Array = []              # 置かれたオブジェクト {"id","x","y","dx","dy","dir","h"（高さ。-1 で定義のまま）,"def","base"}
 var obj_add := PackedInt32Array()    # マスごとの「物の上の面」の高さ（地面からの上乗せ）。歩ける面 = 地面の高さ + これ
@@ -316,6 +317,7 @@ func rebuild_objects() -> void:
 	_manual_blocked = blocked
 	_manual_walk = obj_walk
 	_manual_add = obj_add
+	_shared_manual_physics = true
 	if auto_placement == null: return
 	# 手置きの占有が変わった範囲だけ、自動の物との重なりを調べ直す。
 	var dirty := Rect2i()
@@ -426,6 +428,12 @@ func _refresh_auto_physics(region: Rect2i) -> void:
 
 # 自動配置同士や手置きの物との重なりは配置時に解決済み。
 func _apply_physical(entry: Dictionary) -> void:
+	# 実際に自動の障害物・足場を重ねるときにだけ配列を分け、消した後に手置きの値へ戻せるようにする。
+	if _shared_manual_physics:
+		blocked = blocked.duplicate()
+		obj_walk = obj_walk.duplicate()
+		obj_add = obj_add.duplicate()
+		_shared_manual_physics = false
 	for c: int in entry.cells:
 		if entry.walk:
 			obj_walk[c] = 1

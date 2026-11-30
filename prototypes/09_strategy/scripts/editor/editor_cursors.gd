@@ -48,6 +48,13 @@ func poll(ed) -> void:
 	update(ed)
 
 func update(ed) -> void:
+	if ed.map != null and ed.mode == "object" and ed.tool_i == ed._tool_numbers.get("tool_object",-1):
+		var tool = ed.tools[ed.tool_i]
+		if tool.mode == tool.Mode.SELECT:
+			var hit: bool = tool.object_selection.hover(ed,pos)
+			apply("section-hand" if hit and ed._height_ui.settings.tool_cursors else "arrow")
+			refresh_key.clear()
+			return
 	if ed.map==null or ed.mode not in ["height","terrain"] or ed._height_ui==null or not ed._height_ui.settings.tool_cursors:
 		apply("arrow");refresh_key.clear();return
 	var id:String=ed._height_ui.selected_id
