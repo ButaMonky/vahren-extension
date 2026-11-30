@@ -5,6 +5,7 @@
  "comment": "素材ライブラリ。atlas.png に物の絵を詰めてある。block の物は高さに合わせてその場で絵を作る",
  "atlas": "atlas.png",
  "objects": {
+  "snowman_sample": {"name":"雪だるま（崩れる見本）","category":"小物","image":"res://library/共通/anims/snowman_crush/001.png","foot":[18,43],"cells":[[0,0]],"passable":false,"height":1,"hp":20,"armor":0,"siege_target":true,"break_anim":"snowman_crush","broken":{"passable":true,"walkable":false,"height":0}},
   "wall_wood": {"name": "木の柵", "category": "城", "atlas": [445, 0, 36, 50], "foot": [18, 40], "cells": [[0, 0]], "passable": false, "height": 12, "hp": 300, "armor": 3, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
   "gate_wood": {"name": "木の門", "category": "城", "atlas": [207, 0, 36, 64], "foot": [18, 54], "cells": [[0, 0]], "passable": true, "hp": 700, "armor": 4, "burnable": true, "siege_target": true, "broken": {"passable": true, "walkable": false, "height": 0}},
   "house": {"name": "家", "category": "町", "atlas": [101, 0, 68, 70], "foot": [34, 52], "cells": [[0, 0], [1, 0], [0, 1], [1, 1]], "anchor": [1.0, 1.0], "passable": false, "height": 16, "hp": 500, "armor": 3, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
@@ -41,6 +42,8 @@
   "block_dirt": {"name": "土の盛り土", "category": "地形", "height": 6, "adjustable": true, "walkable": true, "block": {"top": "#8a6a44", "side": "#6a4e30", "pattern": "plain"}, "cells": [[0, 0]], "passable": false}
  },
  "anims": {
+  "poison_bubbles": {"name":"毒沼の泡","sequence":["anims/poison_bubbles/001.png","anims/poison_bubbles/002.png","anims/poison_bubbles/003.png","anims/poison_bubbles/004.png","anims/poison_bubbles/005.png","anims/poison_bubbles/006.png"],"fps":10,"foot":[12,18]},
+  "snowman_crush": {"name":"雪だるまが潰れる","sequence":["anims/snowman_crush/001.png","anims/snowman_crush/002.png","anims/snowman_crush/003.png","anims/snowman_crush/004.png","anims/snowman_crush/005.png","anims/snowman_crush/006.png"],"fps":8,"foot":[18,43]},
   "boulder": {"name": "転がる岩", "image": "anims/boulder.png", "frames": 8, "fps": 14, "foot": [12, 22]}
  },
  "sounds": {

@@ -2171,6 +2171,7 @@ func refresh_height_patch(rect: Rect2i, bytes: PackedByteArray, changed_count: i
 	if view_mode == "iso" and not split_view.enabled and not overview.visible:
 		_queue_height_rect(rect)
 	else:
+		view.ambient_cells.invalidate(rect.grow(1))
 		_deferred_height_rect = rect if not _deferred_height_rect.has_area() else rect.merge(_deferred_height_rect)
 	_section.height_patch_changed(rect)
 

@@ -7,7 +7,7 @@
  "rock": {"name": "岩場", "color": "#8b8781", "move_cost": 13, "passable": true, "tags": ["岩"]},
  "water": {"name": "水", "color": "#3a6fb2", "move_cost": 10, "passable": false, "tags": ["水"]},
  "magma": {"name": "マグマ", "color": "#e0581e", "move_cost": 10, "passable": false, "effects": ["burn"], "tags": ["火"]},
- "poison": {"name": "毒沼", "color": "#7a48c0", "move_cost": 22, "passable": true, "effects": ["poison", "slow"], "tags": ["沼", "水"]},
+ "poison": {"name": "毒沼", "ambient_anim": "poison_bubbles", "color": "#7a48c0", "move_cost": 22, "passable": true, "effects": ["poison", "slow"], "tags": ["沼", "水"]},
  "shallow": {"name": "浅瀬", "color": "#6fc6dc", "move_cost": 16, "passable": true, "effects": ["wet"], "tags": ["水", "浅瀬"]},
  "marsh": {"name": "湿地", "color": "#58743a", "move_cost": 18, "passable": true, "effects": ["slow"], "tags": ["沼"]},
  "sand": {"name": "砂浜", "color": "#e2c47e", "move_cost": 13, "passable": true, "tags": ["砂"]},

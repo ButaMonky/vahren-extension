@@ -1,6 +1,7 @@
 extends "../battle_view.gd"
 # 大きな地図では世界全体の色・深度テクスチャを作らず、カメラの矩形を地形部品に渡す。
 var _auto_layer
+var _fixed_layer: Node2D
 var previous_bounds:=Rect2()
 var sorted_objects:Array=[]
 var redraw_needed:=true
@@ -10,6 +11,7 @@ func setup(p_sim,p_ts: TilesetRes) -> void:
 	for child in get_children():child.queue_free()
 	sim=p_sim
 	ts=p_ts
+	ambient_cells.setup(sim.map)
 	step=ts.step_px
 	renderer=preload("large_slope_renderer.gd").new()
 	renderer.setup(sim.map,ts,int(sim.rules.max_step))
@@ -21,6 +23,11 @@ func setup(p_sim,p_ts: TilesetRes) -> void:
 	_watch_auto_objects()
 	_auto_layer = preload("auto_objects_layer.gd").new()
 	add_child(_auto_layer)
+	_fixed_layer = Node2D.new()
+	_fixed_layer.show_behind_parent = true
+	_fixed_layer.position = -off
+	_fixed_layer.draw.connect(_draw_fixed_objects)
+	_auto_layer.add_child(_fixed_layer)
 	_grid_layer=GridLayer.new()
 	_grid_layer.view=self
 	_grid_layer.z_index=2
@@ -42,11 +49,13 @@ func rebuild_batch() -> void:
 	redraw_needed=true
 
 func terrain_changed(cells:Array) -> void:
+	ambient_cells.changed(cells)
 	if not cells.is_empty(): renderer.update_cells(cells)
 	redraw_needed=true
 
 # 表示用の地形と更新範囲が重なった場合だけ、次の描画で地形を作り直す。
 func terrain_rect_changed(rect:Rect2i) -> void:
+	ambient_cells.invalidate(rect.grow(1))
 	renderer.mark_dirty(rect)
 	redraw_needed=true
 
@@ -65,17 +74,22 @@ func refresh_tile_variants(rect: Rect2i) -> void:
 
 
 func advance(_delta:float) -> void:
-	_auto_layer.sync(self, false, 0, get_parent().revision, off, 1.0)
+	_auto_layer.sync(self, false, 0, get_parent().revision, off, 1.0, false)
 	if cull_rect!=previous_bounds or redraw_needed:
 		previous_bounds=cull_rect
 		redraw_needed=false
 		queue_redraw()
+		_fixed_layer.queue_redraw()
 		if show_grid:_grid_layer.queue_redraw()
 		if show_zones:_zone_layer.queue_redraw()
 
 func _draw() -> void:
 	if renderer==null or not cull_rect.has_area():return
 	renderer.draw_rect(self,cull_rect,off,false)
+
+
+# 地形の泡より手前に、建物などの固定物を描く。
+func _draw_fixed_objects() -> void:
 	for ob in sorted_objects:
 		if ob["def"].get("scenery", false): continue
 		var key:=ob_key(ob)
@@ -85,4 +99,4 @@ func _draw() -> void:
 		var p:=Vector2(ob.x+ob.dx+anchor[0],ob.y+ob.dy+anchor[1])
 		var pos:=world(p.x,p.y,renderer.ground_at(p.x,p.y)+float(ob.base))-batcher_foot(key,ob["def"])
 		if not cull_rect.intersects(Rect2(pos,Vector2(img.get_size()))):continue
-		draw_projected_object(self, ob, pos + batcher_foot(key, ob["def"]), 1.0)
+		draw_projected_object(_fixed_layer, ob, pos + batcher_foot(key, ob["def"]), 1.0)
