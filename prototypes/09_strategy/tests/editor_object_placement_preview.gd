@@ -22,6 +22,7 @@ func preview_pixels(rect: Rect2) -> PackedByteArray:
 
 func _initialize() -> void:
 	await launch()
+	ed.terrain_library_root = temp_dir.path_join("library")
 	var c := Vector2i(16,12)
 	var fixture: Dictionary = ed.BattleMap.blank_dict(32,24)
 	fixture.objects = [{"id":"rock_big","x":15,"y":12},{"id":"wall_stone","x":20,"y":12,"h":9}]
@@ -29,13 +30,15 @@ func _initialize() -> void:
 	ed.set_mode("object")
 	var tool = ed.tools[ed.tool_i]
 	await settle()
-	for button: Button in ed._options.find_children("*","Button",true,false):
-		if button.text == "木の門":
-			await accessible(button)
-			await tap(button.get_global_rect().get_center())
-			break
-	check("素材一覧で木の門を選ぶ",tool.current=="gate_wood")
-	await accessible(ed._options.get_child(0))
+	# 置く物は左の物のパレットで選ぶ（一覧から足して、絵を押す）。
+	ed._height_ui.object_palette.add("gate_wood")
+	await settle()
+	var gate_tile: Button = ed.find_child("ObjectPaletteTile_gate_wood",true,false)
+	if gate_tile != null:
+		ed._height_ui.object_palette_view.scroll.ensure_control_visible(gate_tile)
+		await settle()
+		await tap(gate_tile.get_global_rect().get_center())
+	check("パレットで木の門を選ぶ",tool.current=="gate_wood")
 	var preview = tool.placement_preview
 	var sites: Array[Vector2i] = [c]
 	check("西の障害物からは門に入れず、空き地の三方向から入れる",preview.gate_entries(ed,c)==[true,true,false,true])

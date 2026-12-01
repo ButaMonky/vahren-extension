@@ -352,11 +352,12 @@ func test_windows() -> void:
 	await choose("地図", "試験戦闘")
 	check("地図メニューの試験戦闘も同じ起動につながる", ed.battles == 2)
 	var bar := ed.undo_button.get_parent()
-	for mode in ["object", "terrain", "height"]:
+	# 物のモードも新しいメニューの画面になった（旧上帯は区域・配置などに残る）。
+	for mode in ["region", "object", "terrain", "height"]:
 		ed.set_mode(mode)
 		await settle()
 		for label in ["新規", "開く", "保存", "名前を付けて保存", "元に戻す", "やり直し", "データ", "マス目", "大きさ"]:
-			check(mode + "での旧上帯の「" + label + "」の数", buttons(bar,label).size() == (1 if mode == "object" else 0))
+			check(mode + "での旧上帯の「" + label + "」の数", buttons(bar,label).size() == (1 if mode == "region" else 0))
 	await choose("ファイル", "作業ファイルとして保存")
 	await close_dialog(dialog("地図を保存"))
 	await choose("ファイル", "ゲーム用の地図を書き出す")

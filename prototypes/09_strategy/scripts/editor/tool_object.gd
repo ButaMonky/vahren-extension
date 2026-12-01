@@ -9,7 +9,7 @@ var current := ""
 var placement_preview := preload("object_placement_preview.gd").new()
 const Auto := preload("auto_object_actions.gd")
 const Shapes := preload("shapes.gd")
-enum Mode { PLACE, REMOVE, STAIRS, LINE, MOVE, SELECT, BREAK_PREVIEW }
+enum Mode { PLACE, REMOVE, STAIRS, LINE, MOVE, SELECT, BREAK_PREVIEW, SCATTER, ERASE }
 var _break_clip := {}
 var _break_cell := Vector2i(-1,-1)
 var _break_elapsed := 0.0
@@ -19,6 +19,7 @@ var _selection_label: Label
 var _use_selected: Button
 const PLACE_HINT := "[左ドラッグ] 配置・直線・移動　[右クリック] 物を拾う　[Q] 回転　[Esc] 直線・移動の取消"
 var spacing := 1
+var scatter := preload("object_scatter.gd").new()
 var _moving := -1
 var _auto_move := false
 var height := -1                # -1 = 物の決まりの高さ
@@ -37,8 +38,9 @@ func _init() -> void:
 	key = KEY_O
 
 
+# 散らす・消すブラシだけ筆の直径を使う（[ ] で大きさ）。
 func uses_brush() -> bool:
-	return false
+	return mode in [Mode.SCATTER, Mode.ERASE]
 
 
 func _def() -> Dictionary:
@@ -109,12 +111,22 @@ func build_options(box: VBoxContainer) -> void:
 	buttons.add_child(fix)
 	box.add_child(editor.make_label("やり方"))
 	var modes := OptionButton.new()
-	for caption in ["置く", "取り除く", "階段を引く", "直線に並べる", "物を移す", "物を選ぶ"]:
-		modes.add_item(caption)
-	if _def().has("break_anim"): modes.add_item("破壊を試す")
-	modes.select(mode)
-	modes.item_selected.connect(_choose_mode)
+	modes.name = "ObjectModeChoice"
+	var captions := ["置く", "取り除く", "階段を引く", "直線に並べる", "物を移す", "物を選ぶ"]
+	for i in captions.size(): modes.add_item(captions[i], i)
+	if _def().has("break_anim"): modes.add_item("破壊を試す", Mode.BREAK_PREVIEW)
+	modes.add_item("散らす（ブラシ）", Mode.SCATTER)
+	modes.add_item("消す（ブラシ）", Mode.ERASE)
+	modes.select(maxi(0, modes.get_item_index(mode)))
+	modes.item_selected.connect(func(i: int) -> void: _choose_mode(modes.get_item_id(i)))
 	box.add_child(modes)
+	if mode == Mode.SCATTER:
+		hint = "[左ドラッグ] 物を散らす　[ / ] 筆の大きさ　置く物はパレットで選ぶ"
+		scatter.build_options(self, box)
+	elif mode == Mode.ERASE:
+		hint = "[左ドラッグ] 筆の中の物を消す　[ / ] 筆の大きさ"
+		scatter.build_erase_options(self, box)
+		return
 	if mode == Mode.BREAK_PREVIEW:
 		hint = "空いているマスをクリックして破壊を再生　[Esc] 配置に戻る"
 		box.add_child(editor.make_note(hint))
@@ -179,6 +191,10 @@ func build_options(box: VBoxContainer) -> void:
 	if not d.is_empty():
 		var info := "足場（上に乗れる）" if bool(d.get("walkable", false)) else ("通れる" if bool(d.get("passable", true)) else "通れない")
 		box.add_child(editor.make_note("%s：%s。占めるマス %d" % [String(d.get("name", current)), info, d.get("cells", [[0, 0]]).size()]))
+	# 新しい画面（道具箱とパレット）では、置く物は左のパレットで選ぶ。
+	if editor.mode == "object" and editor._height_ui.object_palette_view.is_inside_tree():
+		box.add_child(editor.make_note("置く物は上のパレットで選びます。「＋」で一覧から足せます。"))
+		return
 	box.add_child(HSeparator.new())
 	# 分類と一覧
 	var cats := ["すべて"]
@@ -237,6 +253,9 @@ func _h() -> int:
 
 
 func begin_stroke(start: Vector2i) -> void:
+	if mode in [Mode.SCATTER, Mode.ERASE]:
+		scatter.begin()
+		return
 	if mode == Mode.BREAK_PREVIEW:
 		if editor._object_at(start) >= 0:
 			editor._message("空いているマスで試してください")
@@ -254,6 +273,10 @@ func apply(cells: Array[Vector2i]) -> void:
 	if cells.is_empty():
 		return
 	match mode:
+		Mode.SCATTER:
+			scatter.apply(self, cells)
+		Mode.ERASE:
+			scatter.erase(self, cells)
 		0:
 			editor.place_object(current, cells[0], height if bool(_def().get("adjustable", false)) else -1, dir)
 		1:
@@ -448,6 +471,8 @@ func draw_preview(node: Node2D) -> void:
 
 # 同じ配置候補を操作中の画面ともう一方の画面に投影する。
 func draw_projected_preview(node: Node2D, surface) -> void:
+	# 散らす・消すブラシは、物の絵ではなく筆の輪郭（エディターが描く）だけを出す。
+	if mode in [Mode.SCATTER, Mode.ERASE]: return
 	if mode == Mode.BREAK_PREVIEW:
 		_draw_break_preview(node,surface)
 		return

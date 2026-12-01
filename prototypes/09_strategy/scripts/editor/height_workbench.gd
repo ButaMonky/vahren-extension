@@ -22,6 +22,8 @@ var foreground_height: int:
 		return editor.tools[editor._tool_numbers.tool_height]._flat_h
 var palette := preload("terrain_palette.gd").new()
 var palette_view := preload("terrain_palette_view.gd").new()
+var object_palette := preload("object_palette.gd").new()
+var object_palette_view := preload("object_palette_view.gd").new()
 const PaintSwatches := preload("paint_swatches.gd")
 var _swatches: PaintSwatches
 var settings := preload("editor_settings.gd").new()
@@ -109,6 +111,8 @@ func setup(ed, layout: VBoxContainer) -> void:
 	_swatches.setup(self)
 	_left.add_child(palette_view)
 	palette_view.setup(self)
+	_left.add_child(object_palette_view)
+	object_palette_view.setup(self)
 	palette.changed.connect(_palette_changed)
 	_left.add_child(HSeparator.new())
 	_title = _heading("道具の設定")
@@ -137,18 +141,20 @@ func setup(ed, layout: VBoxContainer) -> void:
 
 # 試作を出すモードだけ、詳細の折りたたみを左の設定欄へ移す。
 func activate(on: bool) -> void:
-	var menu_mode := "terrain" if editor.mode=="terrain" else "height"
+	var menu_mode := String(editor.mode) if editor.mode in ["terrain","object"] else "height"
 	if _menu_mode != menu_mode:
 		_menu_mode = menu_mode
 		_rebuild_menus()
 		_make_groups()
-	_display_title.visible = editor.mode != "terrain"
-	display_picker.visible = editor.mode != "terrain"
+	_display_title.visible = editor.mode == "height"
+	display_picker.visible = editor.mode == "height"
 	var terrain: bool = on and editor.mode=="terrain"
-	var brush_parent: Container = _terrain_size if terrain else editor._quick_bar
+	# 地形と物では、筆の直径を左の道具の設定に置く。
+	var left_brush: bool = on and editor.mode in ["terrain","object"]
+	var brush_parent: Container = _terrain_size if left_brush else editor._quick_bar
 	if editor._brush_number.get_parent() != brush_parent:
 		editor._brush_number.reparent(brush_parent,false)
-		if not terrain: brush_parent.move_child(editor._brush_number,2)
+		if not left_brush: brush_parent.move_child(editor._brush_number,2)
 	_terrain_quick.visible = terrain
 	_target_row.visible = terrain and is_surface_tool()
 	_tab_back.visible = on
@@ -219,6 +225,7 @@ func _rebuild_menus() -> void:
 	var at := 0
 	for category: String in Catalog.MENUS:
 		if editor.mode == "terrain" and category == "色": continue
+		if editor.mode == "object" and category in ["選択","レイヤー","色","フィルター"]: continue
 		var menu := MenuButton.new()
 		menu.text = category
 		menu.switch_on_hover = true
@@ -234,6 +241,7 @@ func _rebuild_menus() -> void:
 # 高さの値を編集する操作は地形に出さず、既存の地形タイルと画像取り込みをまとめる。
 func _menu_items(category: String) -> Array:
 	var result: Array = Catalog.MENUS[category].duplicate()
+	if editor.mode == "object": return _object_menu_items(category, result)
 	if editor.mode != "terrain": return result
 	match category:
 		"ファイル":
@@ -255,7 +263,7 @@ func _menu_items(category: String) -> Array:
 # 仕様書どおりの順序。長い道具一覧は道具箱と同じ仲間ごとに区切る。
 func _build_menu(popup: PopupMenu, category: String) -> void:
 	if category == "ツール":
-		for members: Array in (Catalog.TERRAIN_GROUPS if editor.mode == "terrain" else Catalog.GROUPS):
+		for members: Array in Catalog.groups_for(editor.mode):
 			for id: String in members:
 				popup.add_item(Catalog.NAMES[id])
 				popup.set_item_metadata(popup.item_count - 1, id)
@@ -452,7 +460,7 @@ func _make_groups() -> void:
 	_current.clear()
 	_tools.clear()
 	_groups.clear()
-	for members: Array in (Catalog.TERRAIN_GROUPS if editor.mode == "terrain" else Catalog.GROUPS):
+	for members: Array in Catalog.groups_for(editor.mode):
 		if not settings.grouped or members[0] in Catalog.SELECTION or members[0] in Catalog.PAINT:
 			for id: String in members:
 				_groups.append([id])
@@ -542,6 +550,9 @@ func _group_choice(item: int, index: int) -> void:
 # 道具箱とツールメニューで共用する。既存の道具番号を維持する。
 func select_tool(id: String) -> void:
 	if not Catalog.NAMES.has(id): return
+	if editor.mode == "object":
+		_select_object_tool(id)
+		return
 	if editor.mode == "terrain":
 		if not Catalog.terrain_has(id) and id not in ["edge","mask","legacy_select"]: return
 		_choosing_terrain = true
@@ -603,6 +614,10 @@ func terrain_kind_changed(id: String) -> void:
 # キー操作や既存の設定欄から道具を変えたときも、格子のアイコンと設定を合わせる。
 func sync_tool(script_id: String) -> void:
 	if _choosing_terrain: return
+	if editor.mode == "object":
+		gimp_selection_active = false
+		_show_tool(_object_tool_id(script_id))
+		return
 	if editor.mode == "terrain":
 		gimp_selection_active = false
 		var id := String({"tool_select":"legacy_select","tool_edge":"edge","tool_mask":"mask"}.get(script_id,editor.tools[editor._tool_numbers.tool_terrain].paint_kind))
@@ -626,6 +641,7 @@ func sync_tool(script_id: String) -> void:
 # 未実装の道具で、直前に使っていた高さのブラシが地図を変えないようにする。
 func is_preview() -> bool:
 	if editor == null: return false
+	if editor.mode == "object": return false
 	if editor.mode == "terrain":
 		return selected_id not in Catalog.TERRAIN_PAINT and selected_id not in ["edge","mask","legacy_select"]
 	return editor.mode == "height" and selected_id not in Catalog.WORKING
@@ -651,9 +667,19 @@ func _show_tool(id: String) -> void:
 	var terrain: bool = editor.mode == "terrain"
 	var legacy_options: bool = id in Catalog.WORKING and id != "brush" and not gimp_selection_active
 	if terrain: legacy_options = id in Catalog.TERRAIN_PAINT or id in ["edge","mask","legacy_select"]
+	var objects: bool = editor.mode == "object"
+	if objects: legacy_options = id in Catalog.OBJECT_TOOLS
 	editor._options.visible = legacy_options
 	editor._quick_bar.get_parent().visible = legacy_options and not terrain
 	_terrain_quick.visible = terrain and (legacy_options or editor.selection_tool().pasting)
+	if objects:
+		var brush_tool = editor.tools[editor.tool_i]
+		_terrain_quick.visible = brush_tool.uses_brush()
+		_terrain_size.visible = _terrain_quick.visible
+		_terrain_buttons.visible = false
+		_terrain_actions.visible = false
+		editor._brush_label.visible = false
+		editor._brush_slider.visible = false
 	for child in _preview.get_children():
 		_preview.remove_child(child)
 		child.queue_free()
@@ -687,9 +713,10 @@ func _show_tool(id: String) -> void:
 		_preview.add_child(merged)
 	elif id == "ruler": _preview.add_child(editor.make_note("左ドラッグで距離と段差を測ります。"))
 	elif id == "zoom": _preview.add_child(editor.make_note("クリックで拡大、Ctrl＋クリックで縮小。"))
+	elif id in Catalog.OBJECT_TOOLS: pass
 	elif id not in Catalog.WORKING: _preview.add_child(editor.make_note("この道具の操作は試作中です。"))
-	if not terrain and editor.brush_tools.enabled(editor):editor.brush_tools.settings(self)
-	if not terrain: editor.precision.inspect_tools(_preview, "path" if id == "path_height" else id, id != "path_height")
+	if not terrain and not objects and editor.brush_tools.enabled(editor):editor.brush_tools.settings(self)
+	if not terrain and not objects: editor.precision.inspect_tools(_preview, "path" if id == "path_height" else id, id != "path_height")
 	panels.refresh_left()
 
 
@@ -1024,6 +1051,7 @@ func refresh_paint_values() -> void:
 func place_swatches(_script_id: String) -> void:
 	_swatches.visible = editor.mode == "height"
 	palette_view.visible = editor.mode == "terrain"
+	object_palette_view.visible = editor.mode == "object"
 	_swatches.vertical = false
 	refresh_paint_values()
 
@@ -1100,3 +1128,71 @@ func sync_brush_size(diameter: int) -> void:
 	if size_box != null:
 		size_box.max_value = editor.brush_limit()
 		size_box.set_value_no_signal(diameter)
+
+
+# ---- 物のモード ----
+
+# 物のモードで使うメニューの項目。高さや地形の値を書き換える項目は出さない。
+func _object_menu_items(category: String, result: Array) -> Array:
+	match category:
+		"ファイル":
+			for caption in ["高さを画像に書き出す","レイヤーとして開く","作業ファイルを開く","作業ファイルとして保存"]: result.erase(caption)
+		"編集":
+			return ["元に戻す","やり直し","履歴","エディターの設定","キー操作の一覧"]
+		"表示":
+			for caption in Catalog.VIEWS + ["境目のなじませ","高さの色分け","坂/崖の指定","基準の高さの線","選択範囲","陰影を重ねる"]: result.erase(caption)
+		"地図":
+			return ["地図の設定","地図の検査","置かない印を消す","試験戦闘"]
+		"ウィンドウ":
+			for caption in ["ブラシ","レイヤー","地形の種類","断面の窓","選択範囲エディター"]: result.erase(caption)
+	return result
+
+
+# 物の道具は、今ある「物を置く」道具のやり方と「砦を作る」道具に結び付ける。
+func _select_object_tool(id: String) -> void:
+	if not Catalog.object_has(id): return
+	if id in ["pick","ruler","zoom"]:
+		_show_tool(id)
+		return
+	if id == "fort":
+		editor._select_tool(editor._tool_numbers.tool_fort)
+		_show_tool(id)
+		return
+	var tool = editor.tools[editor._tool_numbers.tool_object]
+	var wanted: int = {
+		"object_select": tool.Mode.SELECT, "object_place": tool.Mode.PLACE,
+		"object_scatter": tool.Mode.SCATTER, "object_erase": tool.Mode.ERASE,
+		"object_stairs": tool.Mode.STAIRS,
+	}[id]
+	_choosing_terrain = true
+	if editor.tool_i != editor._tool_numbers.tool_object:
+		editor._select_tool(editor._tool_numbers.tool_object)
+	if tool.mode != wanted: tool._choose_mode(wanted)
+	_choosing_terrain = false
+	_show_tool(id)
+
+
+# 「物を置く」道具のやり方から、道具箱の印を決める。
+func _object_tool_id(script_id: String) -> String:
+	if script_id == "tool_fort": return "fort"
+	if script_id != "tool_object": return "object_place"
+	var tool = editor.tools[editor._tool_numbers.tool_object]
+	match tool.mode:
+		tool.Mode.SELECT: return "object_select"
+		tool.Mode.SCATTER: return "object_scatter"
+		tool.Mode.ERASE: return "object_erase"
+		tool.Mode.STAIRS: return "object_stairs"
+	return "object_place"
+
+
+# パレットで選んだ物を置く物にする。選ぶ・消す道具の時は置く道具に切り替える。
+func object_palette_selected(id: String) -> void:
+	if editor.map == null or not editor.map.object_defs.has(id): return
+	var tool = editor.tools[editor._tool_numbers.tool_object]
+	tool.current = id
+	tool.height = -1
+	if editor.mode == "object" and (editor.tool_i != editor._tool_numbers.tool_object or tool.mode not in [tool.Mode.PLACE, tool.Mode.SCATTER, tool.Mode.LINE]):
+		select_tool("object_place")
+	elif editor.mode == "object":
+		editor._select_tool(editor.tool_i)
+

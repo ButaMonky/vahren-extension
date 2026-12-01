@@ -14,6 +14,8 @@ func sample_images(cell: Vector2i) -> Dictionary:
 
 func _initialize() -> void:
 	await launch()
+	ed.terrain_library_root = temp_dir.path_join("library")
+	ed.refresh_world_terrains()
 	root.grab_focus()
 	await settle()
 	ed.set_mode("object")
@@ -25,12 +27,13 @@ func _initialize() -> void:
 	ed.set_zoom_scale(3.0)
 	ed.look_at_cell(Vector2(cell)+Vector2.ONE*0.5)
 	await settle()
-	for button: Button in ed._options.find_children("*","Button",true,false):
-		if button.text == "雪だるま（崩れる見本）":
-			# 素材一覧のスクロール位置に依存せず、実際のボタンの選択処理を通す。
-			button.pressed.emit()
-			await settle()
-			break
+	# 置く物は左の物のパレットで選ぶ。パレットのボタンの選択処理を通す。
+	ed._height_ui.object_palette.add("snowman_sample")
+	await settle()
+	var snow_tile: Button = ed.find_child("ObjectPaletteTile_snowman_sample",true,false)
+	if snow_tile != null:
+		snow_tile.pressed.emit()
+		await settle()
 	var preview: Button = ed._quick_bar.find_child("ObjectBreakPreview",false,false)
 	check("雪だるまに破壊を試すボタンがある",preview != null and tool.current == "snowman_sample")
 	if preview == null:

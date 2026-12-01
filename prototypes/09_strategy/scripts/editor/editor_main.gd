@@ -128,6 +128,7 @@ var _height_ui := preload("height_workbench.gd").new()
 var _mode_tabs: TabBar
 var _top_bar: HBoxContainer
 var terrain_maker
+var object_maker
 var _maker_page: PanelContainer
 var _maker_minimap_visible := true
 var _map_space: Control
@@ -956,6 +957,7 @@ func _sync_world_assets() -> void:
 	data.terrains=map.base_terrain_defs
 	tileset.apply_terrain_definitions(map.terrain_defs)
 	_height_ui.palette.sync_world(self)
+	_height_ui.object_palette.sync_world(self)
 
 
 # 作者の保存後と地図の世界変更後に、編集中のマス・レイヤー・履歴を保って表示を更新する。
@@ -3018,7 +3020,7 @@ var _document_tools := {}
 
 func set_mode(id: String, requested_tool := -1) -> void:
 	if _empty_workspace != null and _empty_workspace.visible: return
-	if mode in ["height","terrain"]: _document_tools[mode] = _height_ui.selected_id
+	if mode in ["height","terrain","object"]: _document_tools[mode] = _height_ui.selected_id
 	if mode in ["height","terrain"] and id != mode:
 		if _painting: _end_stroke()
 		transform_tools.cancel(self)
@@ -3030,12 +3032,12 @@ func set_mode(id: String, requested_tool := -1) -> void:
 		return
 	var definition: Dictionary = EditorModes.MODES[index]
 	mode = id
-	_top_bar.get_parent().visible = mode not in ["height","terrain"]
+	_top_bar.get_parent().visible = mode not in ["height","terrain","object"]
 	_top_bar.get_node("TerrainFileMenu").visible = mode=="terrain"
 	if mode != "height":
 		_tool_strip.get_parent().show()
 		_inspector.show()
-	_height_ui.activate(mode in ["height","terrain"])
+	_height_ui.activate(mode in ["height","terrain","object"])
 	_mode_tabs.set_block_signals(true)
 	_mode_tabs.current_tab = index
 	_mode_tabs.set_block_signals(false)
@@ -3094,7 +3096,7 @@ func _select_tool(i: int) -> void:
 	match definition.bottom:
 		"section": set_bottom_panel(tools[i].curve_panel() if script_name == "tool_shape" else _section)
 		"": set_bottom_panel(null)
-	if mode in ["height","terrain"]: _height_ui.sync_tool(script_name)
+	if mode in ["height","terrain","object"]: _height_ui.sync_tool(script_name)
 	_last_tool[mode] = i
 	for k in _tool_buttons.size():
 		_tool_buttons[k].set_pressed_no_signal(k == i)
@@ -3562,3 +3564,12 @@ func _help() -> void:
 	dialog.canceled.connect(dialog.queue_free)
 	_ui.add_child(dialog)
 	dialog.popup_centered()
+
+
+# パレットの右クリックなどから、物を「物を作る」で開く。
+func open_object_maker(id: String) -> void:
+	if EditorModes.index_of("object_maker") < 0:
+		_message("「物を作る」はまだありません")
+		return
+	set_mode("object_maker")
+	if object_maker != null: object_maker.open_record(id)
