@@ -6,10 +6,15 @@
 extends "res://scripts/editor/editor_tool.gd"
 
 var current := ""
+var placement_preview := preload("object_placement_preview.gd").new()
 const Auto := preload("auto_object_actions.gd")
 const Shapes := preload("shapes.gd")
-enum Mode { PLACE, REMOVE, STAIRS, LINE, MOVE }
+enum Mode { PLACE, REMOVE, STAIRS, LINE, MOVE, SELECT }
 var mode := Mode.PLACE
+var object_selection := preload("object_selection.gd").new()
+var _selection_label: Label
+var _use_selected: Button
+const PLACE_HINT := "[左ドラッグ] 配置・直線・移動　[右クリック] 物を拾う　[Q] 回転　[Esc] 直線・移動の取消"
 var spacing := 1
 var _moving := -1
 var _auto_move := false
@@ -25,7 +30,7 @@ var _box: VBoxContainer
 
 func _init() -> void:
 	title = "物を置く"
-	hint = "[左ドラッグ] 配置・直線・移動　[右クリック] 物を拾う　[Q] 回転　[Esc] 直線・移動の取消"
+	hint = PLACE_HINT
 	key = KEY_O
 
 
@@ -37,8 +42,35 @@ func _def() -> Dictionary:
 	return editor.map.object_defs.get(current, {})
 
 
+# 配置と選択を、設定欄を開かずにも行き来できるようにする。
+func build_quick(bar: HBoxContainer) -> void:
+	var button := Button.new()
+	button.name = "ObjectSelectToggle"
+	button.text = "配置に戻る" if mode == Mode.SELECT else "物を選ぶ"
+	button.pressed.connect(_choose_mode.bind(Mode.PLACE if mode == Mode.SELECT else Mode.SELECT))
+	bar.add_child(button)
+
+
+# 別の地図や作業へ、途中の選択を持ち越さない。
+func deactivate() -> void:
+	object_selection.clear()
+
+
+# 描画と入力を一緒に切り替え、地図の貼り付け操作も終了する。
+func _choose_mode(index: int) -> void:
+	mode = index
+	object_selection.clear()
+	if mode == Mode.STAIRS:
+		current = "stairs_stone"
+		height = -1
+	if mode == Mode.SELECT and editor.selection_tool().pasting:
+		editor.selection_tool().set_pasting(false)
+	editor._select_tool(editor.tool_i)
+
+
 func build_options(box: VBoxContainer) -> void:
 	_box = box
+	hint = "[左クリック] 選択・重なり順の切替　[ドラッグ] 枠で選択　[右クリック] 拾う　[Esc] 取消" if mode == Mode.SELECT else PLACE_HINT
 	var defs: Dictionary = editor.map.object_defs
 	if current == "" or not defs.has(current):
 		for id in defs:
@@ -62,16 +94,30 @@ func build_options(box: VBoxContainer) -> void:
 	buttons.add_child(fix)
 	box.add_child(editor.make_label("やり方"))
 	var modes := OptionButton.new()
-	for caption in ["置く", "取り除く", "階段を引く", "直線に並べる", "物を移す"]:
+	for caption in ["置く", "取り除く", "階段を引く", "直線に並べる", "物を移す", "物を選ぶ"]:
 		modes.add_item(caption)
 	modes.select(mode)
-	modes.item_selected.connect(func(i: int) -> void:
-		mode = i
-		if mode == Mode.STAIRS:
-			current = "stairs_stone"
-			height = -1
-		editor._select_tool(editor.tool_i))
+	modes.item_selected.connect(_choose_mode)
 	box.add_child(modes)
+	if mode == Mode.SELECT:
+		box.add_child(editor.make_label("枠で選ぶ条件（足元のマス）"))
+		var rule := OptionButton.new()
+		rule.name = "ObjectFrameRule"
+		rule.add_item("物全体が入る")
+		rule.add_item("一部でも触れる")
+		rule.select(1 if object_selection.partial else 0)
+		rule.item_selected.connect(func(i: int) -> void: object_selection.partial = i == 1)
+		box.add_child(rule)
+		box.add_child(editor.make_note("手で置いた物と固定した物を選べます。重なった物は同じ位置をもう一度クリック。自動の物は足元を右クリックして固定できます。"))
+		_selection_label = editor.make_label("")
+		box.add_child(_selection_label)
+		_use_selected = Button.new()
+		_use_selected.name = "PlaceSelectedObject"
+		_use_selected.text = "選んだ物と同じ物を置く"
+		_use_selected.pressed.connect(_use_selection)
+		box.add_child(_use_selected)
+		_update_selection_details()
+		return
 	if mode == Mode.MOVE:
 		box.add_child(editor.make_note("移したい物をつかみ、移動先で離します。Esc で取消。上に別の物が載っている土台は、上の物から移します。"))
 		return
@@ -201,6 +247,11 @@ func _line_sites(last: Vector2i) -> Array[Vector2i]:
 
 # 下書きを消し、ボタンを離しても配置しない。
 func handle_key(event: InputEventKey) -> bool:
+	if mode == Mode.SELECT and event.keycode == KEY_ESCAPE:
+		if object_selection.dragging: object_selection.drag_surface_end()
+		else: object_selection.clear()
+		_update_selection_details()
+		return true
 	if editor._painting and event.keycode == KEY_ESCAPE and mode in [Mode.LINE, Mode.STAIRS, Mode.MOVE]:
 		_stairs_start = Vector2i(-1, -1)
 		return true
@@ -231,18 +282,22 @@ func end_stroke() -> void:
 	var n := line.size()
 	if n == 0:
 		return
-	# 上る向き：ドラッグの向き
-	var d := _stairs_end - _stairs_start
-	var up := 0
-	if absi(d.x) >= absi(d.y):
-		up = 0 if d.x >= 0 else 2
-	else:
-		up = 1 if d.y >= 0 else 3
-	var top := _h()
+	var up := _stair_direction(_stairs_end)
 	for k in n:
-		var hk := maxi(1, int(round(float(top) * float(k + 1) / float(n))))
-		editor.place_object("stairs_stone", line[k], hk, up)
+		editor.place_object("stairs_stone", line[k], _stair_height(k,n), up)
 	_stairs_start = Vector2i(-1, -1)
+
+
+# 階段を引く時は長い方の軸を上り方向とする。
+func _stair_direction(last: Vector2i) -> int:
+	var d := last - _stairs_start
+	if absi(d.x) >= absi(d.y): return 0 if d.x >= 0 else 2
+	return 1 if d.y >= 0 else 3
+
+
+# 下書きと確定に同じ段の高さを使う。
+func _stair_height(k: int, n: int) -> int:
+	return maxi(1,roundi(float(_h())*(k+1)/n))
 
 
 # 縦か横のまっすぐな線（長い方の向きにそろえる）
@@ -292,56 +347,121 @@ func pick(c: Vector2i) -> void:
 
 
 func status_text() -> String:
+	if mode == Mode.SELECT:
+		_update_selection_details()
+		var i := object_selection.current_candidate
+		if i >= 0:
+			var candidates := object_selection.candidates
+			var ob: Dictionary = editor.map.objects[i]
+			var label: String = ob.def.get("name",ob.id)
+			if candidates.size() > 1:
+				return "%s　候補 %d/%d（同じ位置をクリックして切替）" % [label,candidates.find(i)+1,candidates.size()]
+			return label
+		return _selection_summary()
 	if mode == 2:
 		return "階段を引く：下の端から上の端へドラッグ（上の端の高さ %d）" % _h()
 	return ""
 
 
+# 個数と単体名を設定欄・下の帯で共通に表示する。
+func _selection_summary() -> String:
+	var selected := object_selection.selected
+	if selected.size() == 1:
+		var ob: Dictionary = editor.map.objects[selected[0]]
+		return "1 個選択　%s" % ob.def.get("name",ob.id)
+	return "%d 個選択" % selected.size()
+
+
+# 地図や履歴が変わっても、別の物にボタンが作用しないようにする。
+func _update_selection_details() -> void:
+	object_selection.sync(editor)
+	if is_instance_valid(_selection_label): _selection_label.text = _selection_summary()
+	if is_instance_valid(_use_selected): _use_selected.disabled = object_selection.selected.size() != 1
+
+
+# 選んだ物の向きと高さを引き継ぎ、次のクリックから同じ物を置く。
+func _use_selection() -> void:
+	object_selection.sync(editor)
+	if object_selection.selected.size() != 1: return
+	_place_like(editor.map.objects[object_selection.selected[0]])
+
+
+# 一覧の分類も採った物に合わせ、高さと向きの値を維持する。
+func _place_like(ob: Dictionary) -> void:
+	current = ob.id
+	height = int(ob.get("h",-1))
+	dir = int(ob.get("dir",0))
+	if category != "すべて": category = ob.def.get("category","その他")
+	_choose_mode(Mode.PLACE)
+
+
+# 配置へ渡す前に、選択専用のドラッグと地図からの切り取りを区別する。
+func selection_pointer(event: InputEvent) -> bool:
+	if mode != Mode.SELECT or editor.map == null: return false
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+		if object_selection.hover(editor,event.position):
+			_place_like(editor.map.objects[object_selection.current_candidate])
+			return true
+	if event is InputEventMouse: return object_selection.pointer(editor,event)
+	if event is InputEventKey and event.pressed and event.ctrl_pressed and event.keycode in [KEY_C,KEY_X,KEY_V]:
+		var focus: Control = editor.get_viewport().gui_get_focus_owner()
+		if focus is LineEdit or focus is TextEdit: return false
+		editor._message("同じ物を置くには、物を1個選んで「選んだ物と同じ物を置く」を押してください")
+		return true
+	return false
+
+
 # カーソルの所に、置く物の絵を薄く出す
 func draw_preview(node: Node2D) -> void:
+	draw_projected_preview(node,editor)
+
+
+# 同じ配置候補を操作中の画面ともう一方の画面に投影する。
+func draw_projected_preview(node: Node2D, surface) -> void:
+	if mode == Mode.SELECT:
+		object_selection.draw(editor,node,surface)
+		return
 	var c: Vector2i = editor._hover
-	if c.x < 0 or current == "":
-		return
+	if not editor.map.in_bounds(c) or not editor.map.object_defs.has(current) or mode == Mode.REMOVE: return
 	if mode == Mode.MOVE:
-		if editor._painting and _auto_move and _stairs_start.x >= 0:
-			var ob: Dictionary = editor.map.auto_object_at(editor.map.auto_source_at(_stairs_start))
-			if not ob.is_empty():
-				var pos := Vector2i(ob.x,ob.y) + c - _stairs_start
-				if editor.map.in_bounds(pos): _ghost(node,ob.id,pos,ob.h,ob.dir)
-		elif editor._painting and _moving >= 0 and _stairs_start.x >= 0:
-			var ob: Dictionary = editor.map.objects[_moving]
-			var dest := Vector2i(ob.x, ob.y) + c - _stairs_start
-			if editor.map.in_bounds(dest): _ghost(node, ob.id, dest, ob.h, ob.dir)
+		if not editor._painting or _stairs_start.x < 0: return
+		var ob: Dictionary
+		if _auto_move:
+			ob = editor.map.auto_object_at(editor.map.auto_source_at(_stairs_start))
+		elif _moving >= 0 and _moving < editor.map.objects.size():
+			ob = editor.map.objects[_moving]
+		if ob.is_empty(): return
+		var reason := ""
+		for cell in editor.map.object_cells(ob):
+			if editor.selection_weight(cell) < 0.5: reason = "選択範囲の外"
+			if _moving >= 0 and editor._object_at(cell) != _moving: reason = "土台の上に物がある"
+		var moved := ob.duplicate()
+		moved.x += c.x - _stairs_start.x
+		moved.y += c.y - _stairs_start.y
+		var index := placement_preview.index_for(editor,ob.id,ob.h,_moving)
+		placement_preview.draw_site(editor,node,surface,moved,index,true,false,reason)
 		return
-	if mode == Mode.LINE and editor._painting:
-		if _stairs_start.x >= 0:
-			for site in _line_sites(c):
-				_ghost(node, current, site, height if _def().get("adjustable", false) else -1, dir)
+	var h := height if bool(_def().get("adjustable",false)) else -1
+	if editor._painting and mode in [Mode.LINE,Mode.STAIRS]:
+		if _stairs_start.x < 0: return
+		if mode == Mode.LINE:
+			var sites := _line_sites(c)
+			var index := placement_preview.index_for(editor,current,h,-1).duplicate(true)
+			for i in sites.size():
+				var ob: Dictionary = editor.make_object(current,sites[i],h,dir)
+				placement_preview.draw_site(editor,node,surface,ob,index,i==sites.size()-1,true)
+		else:
+			var line := _line(_stairs_start,c)
+			var up := _stair_direction(c)
+			for k in line.size():
+				var hk := _stair_height(k,line.size())
+				_ghost(node,surface,"stairs_stone",line[k],hk,up,k==line.size()-1)
 		return
-	if mode == 2 and editor._painting and _stairs_start.x >= 0:
-		var line := _line(_stairs_start, _stairs_end)
-		for k in line.size():
-			var hk := maxi(1, int(round(float(_h()) * float(k + 1) / float(line.size()))))
-			_ghost(node, "stairs_stone", line[k], hk, 0)
-		return
-	if mode == 1:
-		return
-	var d := _def()
-	_ghost(node, current, c, height if bool(d.get("adjustable", false)) else -1, dir)
+	_ghost(node,surface,current,c,h,dir,true)
 
 
-func _ghost(node: Node2D, id: String, c: Vector2i, h: int, d: int) -> void:
-	var def: Dictionary = editor.map.object_defs[id]
-	var tex: Texture2D = editor.object_texture(id, h, d)
-	if tex == null:
-		return
-	var anchor: Array = def.get("anchor", [0.5, 0.5])
-	var p := Vector2(c.x + float(anchor[0]), c.y + float(anchor[1]))
-	var support := 0
-	for offset in def.get("cells", [[0, 0]]):
-		var cell := c + Vector2i(offset[0], offset[1])
-		if editor.map.in_bounds(cell):
-			support = maxi(support, editor.map.obj_add[editor.map.idx(cell)])
-	var base: float = editor.view.renderer.ground_at(p.x, p.y) + support
-	var at: Vector2 = editor.to_screen(p.x, p.y, base) - editor.object_foot(id, h, d)
-	node.draw_texture(tex, at, Color(1, 1, 1, 0.55))
+# 単体の下見では占有表を書き換えない。
+func _ghost(node: Node2D, surface, id: String, c: Vector2i, h: int, direction: int, caption: bool) -> void:
+	var ob: Dictionary = editor.make_object(id,c,h,direction)
+	var index := placement_preview.index_for(editor,id,h,-1)
+	placement_preview.draw_site(editor,node,surface,ob,index,caption,false)

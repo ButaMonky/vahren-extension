@@ -651,6 +651,8 @@ func _add_tab(model: Dictionary, path: String) -> int:
 
 # 塗り・断面・台本の一時状態は、元の地図がまだ表示されている間に終了する。
 func _finish_map_input() -> void:
+	if mode == "object" and tool_i == _tool_numbers.get("tool_object",-1):
+		tools[tool_i].object_selection.clear()
 	transform_tools.cancel(self)
 	if layer_ops.dragging: layer_ops.finish_drag(self)
 	_selection_capture = false
@@ -1307,10 +1309,7 @@ func place_object_line(id: String, sites: Array[Vector2i], h: int, dir: int) -> 
 		if not _can_place(index, c, cells):
 			continue
 		map.objects.append(ob)
-		index.repeated[c] = true
-		if not bool(ob.def.get("walkable", false)):
-			for cell in cells:
-				index.occupied[cell] = true
+		_record_placement(index, ob, cells)
 		changed.append_array(cells)
 		count += 1
 	if count > 0:
@@ -1322,23 +1321,47 @@ func place_object_line(id: String, sites: Array[Vector2i], h: int, dir: int) -> 
 func _placement_index(id: String, h: int, skip := -1) -> Dictionary:
 	var occupied := {}
 	var repeated := {}
+	var support := {}
 	var level := h if h >= 0 else int(map.object_defs[id].get("height", 0))
 	for k in map.objects.size():
 		if k == skip: continue
 		var existing: Dictionary = map.objects[k]
-		if not bool(map.obj_props(existing).get("walkable", false)):
-			for cell in map.object_cells(existing):
+		var walkable := bool(map.obj_props(existing).get("walkable", false))
+		for cell in map.object_cells(existing):
+			if walkable:
+				support[cell] = int(existing.base) + map.object_height(existing)
+			else:
 				occupied[cell] = true
-		if existing.id == id and map.object_height(existing) == level:
-			repeated[Vector2i(existing.x, existing.y)] = true
-	return {"occupied": occupied, "repeated": repeated}
+		if existing.id == id:
+			repeated[Vector3i(existing.x, existing.y, map.object_height(existing))] = true
+	return {"occupied": occupied, "repeated": repeated, "support": support, "level": level}
+
+
+# 直線の下見も確定も、先に置けた物の足場と占有範囲を次の候補に反映する。
+func _record_placement(index: Dictionary, ob: Dictionary, cells: Array[Vector2i]) -> void:
+	index.repeated[Vector3i(ob.x, ob.y, map.object_height(ob))] = true
+	var base := 0
+	for cell in cells: base = maxi(base, int(index.support.get(cell, 0)))
+	for cell in cells:
+		if ob.def.get("walkable", false):
+			index.support[cell] = base + map.object_height(ob)
+		else:
+			index.occupied[cell] = true
+
+
+# 下見の理由を確定時の判定にも使い、占有範囲の一部だけが空白や選択外の場合も防ぐ。
+func _placement_reason(index: Dictionary, origin: Vector2i, cells: Array[Vector2i]) -> String:
+	for cell in cells:
+		if not map.in_bounds(cell): return "地図の外"
+		if map.is_void(cell): return "足場がない"
+		if selection_weight(cell) < 0.5: return "選択範囲の外"
+		if index.occupied.has(cell): return "別の物と重なる"
+	if index.repeated.has(Vector3i(origin.x,origin.y,index.level)): return "同じ高さに同じ物がある"
+	return ""
 
 
 func _can_place(index: Dictionary, origin: Vector2i, cells: Array[Vector2i]) -> bool:
-	if index.repeated.has(origin): return false
-	for cell in cells:
-		if not map.in_bounds(cell) or index.occupied.has(cell) or selection_weight(cell) < 0.5: return false
-	return true
+	return _placement_reason(index, origin, cells).is_empty()
 
 
 # つかんだマスからの移動量で移す。上に物が載った土台はその場に残す。
@@ -2351,6 +2374,8 @@ func _clear_ruler() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		split_view.clear_pointer()
+		if mode == "object" and tool_i == _tool_numbers.get("tool_object",-1):
+			tools[tool_i].object_selection.drag_surface_end()
 		if _selection_capture:
 			_selection_capture = false
 			selection_ui.reset(self)
@@ -2452,6 +2477,9 @@ func _input(event: InputEvent) -> void:
 		return
 	if split_view.enabled and event is InputEventMouse and not split_drag:
 		split_view.begin_pointer(event)
+	if mode == "object" and tool_i == _tool_numbers.get("tool_object",-1) and tools[tool_i].selection_pointer(event):
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouseButton and event.pressed and event.double_click and event.button_index==MOUSE_BUTTON_RIGHT and _section.is_visible_in_tree() and _map_space.get_global_rect().has_point(event.position):
 		var target:=ground_cell_at(get_canvas_transform().affine_inverse()*event.position)
 		if map.in_bounds(target):
