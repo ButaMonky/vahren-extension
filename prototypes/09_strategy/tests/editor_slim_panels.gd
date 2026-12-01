@@ -265,7 +265,11 @@ func other_modes() -> void:
 	ed.set_mode("terrain")
 	await settle()
 	check("地形でも共通設定の左右の細い帯を表示", ed.mode == "terrain" and displays("slim","slim") and on_screen("LeftSlimRail") and on_screen("RightSlimRail") and not ed._tool_strip.is_visible_in_tree() and not ed._inspector.is_visible_in_tree())
-	for id in ["object","region","gimmick","assets"]:
+	# 物のモードも地形・高さと同じ画面になった（細い帯を使う）。
+	ed.set_mode("object")
+	await settle()
+	check("物でも共通設定の左右の細い帯を表示", ed.mode == "object" and on_screen("LeftSlimRail") and on_screen("RightSlimRail") and not ed._tool_strip.is_visible_in_tree())
+	for id in ["region","gimmick","assets"]:
 		ed.set_mode(id)
 		await settle()
 		check(id+"は従来の道具と設定を表示",ed.mode == id and ed._tool_strip.get_parent().is_visible_in_tree() and ed._inspector.is_visible_in_tree() and not on_screen("LeftSlimRail") and not on_screen("RightSlimRail") and not on_screen("LeftPanelEdge") and not on_screen("RightPanelEdge"))
