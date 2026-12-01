@@ -18,6 +18,25 @@ const TERRAIN_GROUPS := [
 ]
 const TERRAIN_PAINT := ["brush","pencil","airbrush","eraser","fill","gradient","stamp"]
 
+# 物のモードの道具箱。物を選ぶ・置く・散らす・消す・階段・砦（城壁を一度に）、地図の見方の道具。
+const OBJECT_GROUPS := [
+	["object_select"], ["object_place"], ["object_scatter"], ["object_erase"],
+	["object_stairs"], ["fort"], ["pick","ruler","zoom"],
+]
+const OBJECT_TOOLS := ["object_select","object_place","object_scatter","object_erase","object_stairs","fort"]
+
+static func object_has(id: String) -> bool:
+	for members: Array in OBJECT_GROUPS:
+		if id in members: return true
+	return false
+
+# モードごとの道具箱の並び。
+static func groups_for(mode: String) -> Array:
+	match mode:
+		"terrain": return TERRAIN_GROUPS
+		"object": return OBJECT_GROUPS
+	return GROUPS
+
 # 地形モードの道具箱・メニュー・キーで同じ道具の可否を調べる。
 static func terrain_has(id: String) -> bool:
 	for members: Array in TERRAIN_GROUPS:
@@ -34,6 +53,8 @@ const NAMES := {
 	"unified":"統合変形", "perspective":"遠近法", "transform3d":"3D変形", "handles":"ハンドル変形", "rotate":"回転", "scale":"拡大縮小", "shear":"傾け", "flip":"反転", "path":"パス", "path_height":"ベジェパスで高さを決める", "path_terrain":"ベジェパスで地形を塗る",
 	"pick":"スポイト", "ruler":"定規", "zoom":"ズーム", "ramp":"坂", "terrace":"段々",
 	"fix":"段差をなおす", "shape":"形を作る", "mask":"守り", "footprint":"地図の形", "edge_slope":"坂/崖",
+	"object_select":"物を選ぶ", "object_place":"物を置く", "object_scatter":"物を散らす", "object_erase":"物を消す",
+	"object_stairs":"階段を引く", "fort":"砦を作る",
 }
 
 const SELECTION := ["rect", "ellipse", "free", "scissors", "fuzzy", "by_color"]

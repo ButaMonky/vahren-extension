@@ -25,7 +25,11 @@ const TERRAIN_GROUPS := [
 	["矩形選択"], ["楕円選択"], ["自由選択"], ["電脳はさみ"], ["ファジー選択"], ["色域の選択"],
 	["ブラシ"], ["鉛筆"], ["エアブラシ"], ["消しゴム"], ["塗りつぶし"], ["グラデーション"], ["スタンプ"],
 	["移動"], ["地図の範囲の切り抜き"], ["統合変形", "回転", "拡大縮小", "傾け", "反転", "遠近法", "3D変形", "ハンドル変形"],
-	["パス"], ["スポイト", "定規", "ズーム"], ["地図の形"],
+	["パス"], ["ベジェパスで地形を塗る"], ["スポイト", "定規", "ズーム"], ["地図の形"],
+]
+# 物のモードの道具箱（物を選ぶ・置く・散らす・消す・階段・砦と、見る道具）。
+const OBJECT_GROUPS := [
+	["物を選ぶ"], ["物を置く"], ["物を散らす"], ["物を消す"], ["階段を引く"], ["砦を作る"], ["スポイト", "定規", "ズーム"],
 ]
 const TimelineView := preload("res://scripts/editor/timeline_view.gd")
 
@@ -76,12 +80,13 @@ func expected_tools(index: int) -> Array:
 	match IDS[index]:
 		"height": return HEIGHT_GROUPS
 		"terrain": return TERRAIN_GROUPS
+		"object": return OBJECT_GROUPS
 	return TOOLS[index]
 
 
 func button_titles() -> Array:
 	var result := []
-	if ed.mode in ["height", "terrain"]:
+	if ed.mode in ["height", "terrain", "object"]:
 		for b: Button in ed.find_child("HeightToolGrid", true, false).get_children():
 			var names := []
 			for popup: PopupMenu in b.find_children("*", "PopupMenu", false, false):
@@ -97,7 +102,7 @@ func button_titles() -> Array:
 
 # 高さと地形では、既存の詳細設定も左の道具設定に入る。
 func detail_parent() -> Control:
-	return ed.find_child("HeightOptions", true, false) if ed.mode in ["height", "terrain"] else inspector
+	return ed.find_child("HeightOptions", true, false) if ed.mode in ["height", "terrain", "object"] else inspector
 
 
 func section_titles() -> Array:
@@ -292,7 +297,8 @@ func test_options() -> void:
 
 func test_input() -> void:
 	# 14～15：ビューポートにキーを送り、文字入力中と道具の近道も試す。
-	await switch_to("terrain")
+	# 地形モードでは数字キーがパレットの選択になった（TASK-105）ので、区域・配置から試す。
+	await switch_to("region")
 	await send_key(KEY_2, 50)
 	check("数字の２で高さに切替", ed.mode, "height")
 	await send_key(KEY_5, 53)
@@ -355,7 +361,7 @@ func test_clicks_and_layout() -> void:
 			check("定義編集画面が地図の代わりに画面内に収まる", Rect2(Vector2.ZERO,Vector2(root.size)).encloses(ed.terrain_maker.get_global_rect()) and ed.terrain_maker.is_visible_in_tree(),true)
 			continue
 		var right: Control = inspector
-		var workbench: bool = IDS[i] in ["height", "terrain"]
+		var workbench: bool = IDS[i] in ["height", "terrain", "object"]
 		if workbench:
 			var grid: Control = ed.find_child("HeightToolGrid", true, false)
 			check(NAMES[i] + "のタブと左右の作業欄を表示", [tabs.size.y, grid.is_visible_in_tree(), right.is_visible_in_tree()], [36.0, true, true])
@@ -374,6 +380,8 @@ func test_clicks_and_layout() -> void:
 				var displayed_id := ""
 				if workbench and button.icon != null:
 					displayed_id = button.icon.resource_path.get_file().trim_suffix("_a_32.png")
+					# 「ベジェパスで地形を塗る」は高さの絵を借りている。
+					if IDS[i] == "terrain" and displayed_id == "path_height": displayed_id = "path_terrain"
 				var center := button.get_global_rect().get_center()
 				var hit := await click_at(center)
 				if hit != button:
@@ -397,5 +405,6 @@ func test_clicks_and_layout() -> void:
 
 	# 全数字の対応を、定義のキーを参照せずに実入力で調べる。
 	for i in IDS.size():
+		ed.set_mode("region")
 		await send_key(KEY_1 + i, 49 + i)
 		check(NAMES[i] + "の数字キーを押す", [ed.mode, tabs.current_tab], [IDS[i], i])

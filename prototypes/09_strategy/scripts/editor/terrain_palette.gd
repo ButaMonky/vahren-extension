@@ -9,6 +9,11 @@ const FILE := "terrain_palettes.json"
 const BASIC := "基本"
 const DEFAULT_IDS := ["grass", "dirt", "sand", "water", "rock", "forest", "snow", "unset"]
 
+# 地形と物で同じ台帳を使う。物のパレットはこの4つだけを差し替える（object_palette.gd）。
+var file_name := FILE
+var default_ids: Array = DEFAULT_IDS
+var format_name := "vahren-terrain-palettes"
+var label := "地形パレット"
 var active_group := BASIC
 var selected := ""
 var previous := ""
@@ -17,7 +22,7 @@ var world := ""
 var _root := ""
 var _ed
 var _definitions := {}
-var _groups := {BASIC: DEFAULT_IDS.duplicate()}
+var _groups := {}
 var _last_selected := {}
 var _pending_choices := {}
 var _read_error := ""
@@ -26,6 +31,10 @@ var _disk_exists := false
 
 
 # 地図が使う世界と、上書きを反映した地形の一覧を参照する。
+func _init() -> void:
+	_groups = {BASIC: default_ids.duplicate()}
+
+
 func sync_world(ed) -> void:
 	bind_world(ed, ed.map.world, ed.map.terrain_defs)
 
@@ -48,7 +57,7 @@ func bind_world(ed, world_name: String, definitions: Dictionary) -> void:
 		gradient_end = ""
 	elif World.valid_world(world):
 		# 地形作成画面と地図が交互に同じ世界を使ったとき、別の画面で保存した選択も戻す。
-		var path := _root.path_join(world).path_join(FILE)
+		var path := _root.path_join(world).path_join(file_name)
 		if _disk_changed(path):
 			_read_groups()
 			_last_selected.merge(_valid_choices(_pending_choices, _groups), true)
@@ -274,27 +283,27 @@ func _update_other_docs(old_group: String, new_group: String) -> void:
 
 # 破損した台帳と未作成の台帳を区別して、破損時の上書きを防ぐ。
 func _read_groups() -> void:
-	_groups = {BASIC: DEFAULT_IDS.duplicate()}
+	_groups = {BASIC: default_ids.duplicate()}
 	_last_selected = {}
 	_disk_text = ""
 	_disk_exists = false
 	_read_error = ""
 	if not World.valid_world(world):
-		_read_error = "パレットの世界名が正しくありません"
+		_read_error = label + "の世界名が正しくありません"
 		return
-	var path := _root.path_join(world).path_join(FILE)
+	var path := _root.path_join(world).path_join(file_name)
 	if not FileAccess.file_exists(path): return
 	_disk_exists = true
 	_disk_text = FileAccess.get_file_as_string(path)
 	var json := JSON.new()
 	if json.parse(_disk_text) == OK and json.data is Dictionary:
 		var data: Dictionary = json.data
-		if data.get("version") == 1 and data.get("format") == "vahren-terrain-palettes" and _valid_groups(data.get("groups")):
+		if data.get("version") == 1 and data.get("format") == format_name and _valid_groups(data.get("groups")):
 			_groups = data.groups
 			if data.get("last_selected") is Dictionary:
 				_last_selected = _valid_choices(data.last_selected, _groups)
 			return
-	_read_error = "世界「%s」の地形パレットを読み込めません" % world
+	_read_error = "世界「%s」の%sを読み込めません" % [world, label]
 	_error(_read_error)
 
 
@@ -335,8 +344,8 @@ func _disk_changed(path: String) -> bool:
 func _save(next: Dictionary, choice_from := "", choice_to := "", choices_only := false) -> bool:
 	if not _read_error.is_empty(): return _error(_read_error)
 	var directory := _root.path_join(world)
-	if DirAccess.make_dir_recursive_absolute(directory) != OK: return _error("地形パレットの保存先を作れません")
-	var path := directory.path_join(FILE)
+	if DirAccess.make_dir_recursive_absolute(directory) != OK: return _error(label + "の保存先を作れません")
+	var path := directory.path_join(file_name)
 	if _disk_changed(path):
 		var old_groups := _groups
 		_read_groups()
@@ -345,15 +354,15 @@ func _save(next: Dictionary, choice_from := "", choice_to := "", choices_only :=
 			restore_group(active_group)
 			if not _read_error.is_empty(): return false
 			if not choices_only:
-				return _error("地形パレットが別の画面で変更されました。もう一度操作してください")
+				return _error(label + "が別の画面で変更されました。もう一度操作してください")
 			next = _groups
 	var choices := _last_selected.duplicate()
 	choices.merge(_pending_choices, true)
 	if choices.has(choice_from):
 		choices[choice_to] = choices[choice_from]
 	choices = _valid_choices(choices, next)
-	var content := JSON.stringify({"format":"vahren-terrain-palettes", "version":1, "groups":next, "last_selected":choices}, "\t", false) + "\n"
-	if not _ed.files.write_text(path, content): return _error("地形パレットを保存できません")
+	var content := JSON.stringify({"format":format_name, "version":1, "groups":next, "last_selected":choices}, "\t", false) + "\n"
+	if not _ed.files.write_text(path, content): return _error(label + "を保存できません")
 	_disk_text = content
 	_disk_exists = true
 	_groups = next
