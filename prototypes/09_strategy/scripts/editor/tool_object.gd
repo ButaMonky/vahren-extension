@@ -9,7 +9,7 @@ var current := ""
 var placement_preview := preload("object_placement_preview.gd").new()
 const Auto := preload("auto_object_actions.gd")
 const Shapes := preload("shapes.gd")
-enum Mode { PLACE, REMOVE, STAIRS, LINE, MOVE, SELECT, BREAK_PREVIEW, SCATTER, ERASE }
+enum Mode { PLACE, REMOVE, STAIRS, LINE, MOVE, SELECT, BREAK_PREVIEW, SCATTER, ERASE, WALL }
 var _break_clip := {}
 var _break_cell := Vector2i(-1,-1)
 var _break_elapsed := 0.0
@@ -20,6 +20,7 @@ var _use_selected: Button
 const PLACE_HINT := "[左ドラッグ] 配置・直線・移動　[右クリック] 物を拾う　[Q] 回転　[Esc] 直線・移動の取消"
 var spacing := 1
 var scatter := preload("object_scatter.gd").new()
+var wall := preload("object_wall.gd").new()
 var _moving := -1
 var _auto_move := false
 var height := -1                # -1 = 物の決まりの高さ
@@ -117,9 +118,14 @@ func build_options(box: VBoxContainer) -> void:
 	if _def().has("break_anim"): modes.add_item("破壊を試す", Mode.BREAK_PREVIEW)
 	modes.add_item("散らす（ブラシ）", Mode.SCATTER)
 	modes.add_item("消す（ブラシ）", Mode.ERASE)
+	modes.add_item("城壁を引く", Mode.WALL)
 	modes.select(maxi(0, modes.get_item_index(mode)))
 	modes.item_selected.connect(func(i: int) -> void: _choose_mode(modes.get_item_id(i)))
 	box.add_child(modes)
+	if mode == Mode.WALL:
+		hint = "[クリック] 角を置く　[Shift] 縦横・45度　[Ctrl+クリック] 門　最初の角で囲う　[Enter] 作る　[Backspace] 角を消す　[Esc] やめる"
+		_wall_options(box)
+		return
 	if mode == Mode.SCATTER:
 		hint = "[左ドラッグ] 物を散らす　[ / ] 筆の大きさ　置く物はパレットで選ぶ"
 		scatter.build_options(self, box)
@@ -253,6 +259,7 @@ func _h() -> int:
 
 
 func begin_stroke(start: Vector2i) -> void:
+	if mode == Mode.WALL: return
 	if mode in [Mode.SCATTER, Mode.ERASE]:
 		scatter.begin()
 		return
@@ -296,6 +303,19 @@ func _line_sites(last: Vector2i) -> Array[Vector2i]:
 
 # 下書きを消し、ボタンを離しても配置しない。
 func handle_key(event: InputEventKey) -> bool:
+	if mode == Mode.WALL and event.pressed:
+		match event.keycode:
+			KEY_ENTER, KEY_KP_ENTER:
+				build_wall(false)
+				return true
+			KEY_BACKSPACE:
+				if not wall.points.is_empty():
+					var last: Vector2i = wall.points.pop_back()
+					wall.gates.erase(last)
+				return true
+			KEY_ESCAPE:
+				wall.clear()
+				return true
 	if mode == Mode.BREAK_PREVIEW and event.keycode == KEY_ESCAPE:
 		_choose_mode(Mode.PLACE)
 		return true
@@ -311,6 +331,11 @@ func handle_key(event: InputEventKey) -> bool:
 
 
 func end_stroke() -> void:
+	if mode == Mode.WALL:
+		if editor.map.in_bounds(editor._hover) and wall.add(editor._hover):
+			_wall_pending = true
+			_build_wall_later.call_deferred()
+		return
 	if mode == Mode.MOVE:
 		if _auto_move and _stairs_start.x >= 0:
 			if editor._hover != _stairs_start and not Auto.move(editor,_stairs_start,editor._hover):
@@ -473,6 +498,9 @@ func draw_preview(node: Node2D) -> void:
 func draw_projected_preview(node: Node2D, surface) -> void:
 	# 散らす・消すブラシは、物の絵ではなく筆の輪郭（エディターが描く）だけを出す。
 	if mode in [Mode.SCATTER, Mode.ERASE]: return
+	if mode == Mode.WALL:
+		_draw_wall_preview(node, surface)
+		return
 	if mode == Mode.BREAK_PREVIEW:
 		_draw_break_preview(node,surface)
 		return
@@ -546,3 +574,97 @@ func _ghost(node: Node2D, surface, id: String, c: Vector2i, h: int, direction: i
 	var ob: Dictionary = editor.make_object(id,c,h,direction)
 	var index := placement_preview.index_for(editor,id,h,-1)
 	placement_preview.draw_site(editor,node,surface,ob,index,caption,false)
+
+
+# ---- 城壁を引く ----
+var _wall_pending := false
+
+# 筆の記録（end_edit）が終わってから、別の記録として作る。
+func _build_wall_later() -> void:
+	if not _wall_pending: return
+	_wall_pending = false
+	build_wall(true)
+
+
+# 置いた角から城壁・塔・門・階段を作る。囲ったときは closed。
+func build_wall(closed: bool) -> Dictionary:
+	if wall.points.is_empty(): return {}
+	if wall.points.size() < 2 and not closed:
+		editor._message("角を2つ以上置いてください")
+		return {}
+	editor.begin_edit()
+	var result: Dictionary = wall.build(editor, closed)
+	editor._flush()
+	editor.end_edit("城壁を引く")
+	wall.clear()
+	editor._message("壁 %d・塔 %d・門 %d・階段 %d を置きました%s" % [result.walls, result.towers, result.gates, result.stairs, "（%d か所は物があり見送り）" % result.skipped if result.skipped > 0 else ""])
+	return result
+
+
+func _wall_options(box: VBoxContainer) -> void:
+	var defs: Dictionary = editor.map.object_defs
+	box.add_child(editor.make_note("クリックで角を置き、最初の角をクリックすると囲って作ります。壁の絵は高さに合わせて作るので、角や端も自動でつながります。"))
+	var row := HBoxContainer.new()
+	row.add_child(editor.make_label("壁"))
+	var kinds := OptionButton.new()
+	kinds.name = "WallKind"
+	var choices: Array = wall.wall_choices(defs)
+	for id in choices:
+		kinds.add_item(String(defs[id].get("name", id)))
+		kinds.set_item_metadata(kinds.item_count - 1, id)
+		if id == wall.wall_id: kinds.select(kinds.item_count - 1)
+	kinds.item_selected.connect(func(i): wall.wall_id = kinds.get_item_metadata(i))
+	row.add_child(kinds)
+	box.add_child(row)
+	_wall_number(box, "WallHeight", "高さ", wall.height, 1, 120, func(v): wall.height = int(v))
+	var tower := CheckBox.new()
+	tower.name = "WallTowers"
+	tower.text = "角と間隔ごとに塔を立てる"
+	tower.button_pressed = wall.towers
+	tower.toggled.connect(func(on): wall.towers = on)
+	box.add_child(tower)
+	_wall_number(box, "WallTowerGap", "塔の間隔（0＝角だけ）", wall.tower_gap, 0, 64, func(v): wall.tower_gap = int(v))
+	var stairs_box := CheckBox.new()
+	stairs_box.name = "WallStairs"
+	stairs_box.text = "囲ったとき、内側に階段を付ける"
+	stairs_box.button_pressed = wall.stairs
+	stairs_box.toggled.connect(func(on): wall.stairs = on)
+	box.add_child(stairs_box)
+	_wall_number(box, "WallStairsGap", "階段の間隔", wall.stairs_gap, 2, 64, func(v): wall.stairs_gap = int(v))
+	var make := Button.new()
+	make.name = "WallBuild"
+	make.text = "今の線で作る（Enter）"
+	make.pressed.connect(func(): build_wall(false))
+	box.add_child(make)
+
+
+func _wall_number(box: VBoxContainer, node_name: String, caption: String, value: int, lo: int, hi: int, change: Callable) -> void:
+	var row := HBoxContainer.new()
+	row.add_child(editor.make_label(caption))
+	var slider = preload("number_slider.gd").new()
+	slider.name = node_name
+	slider.min_value = lo
+	slider.max_value = hi
+	slider.step = 1
+	slider.value = value
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.value_changed.connect(change)
+	row.add_child(slider)
+	box.add_child(row)
+
+
+# 置いた角とカーソルまでの線を、置く予定の壁の下見で出す。
+func _draw_wall_preview(node: Node2D, surface) -> void:
+	var hover: Vector2i = editor._hover
+	var extra := hover if editor.map.in_bounds(hover) else Vector2i(-1, -1)
+	var run: Array[Vector2i] = wall.cells(extra, false)
+	if run.is_empty(): return
+	var defs: Dictionary = editor.map.object_defs
+	if not defs.has(wall.wall_id): return
+	var h := wall.height if bool(defs[wall.wall_id].get("adjustable", false)) else -1
+	var index := placement_preview.index_for(editor, wall.wall_id, h, -1).duplicate(true)
+	for i in run.size():
+		var id := wall.gate_id if wall.gates.has(run[i]) else wall.wall_id
+		var ob: Dictionary = editor.make_object(id, run[i], h if id == wall.wall_id else -1, 0)
+		placement_preview.draw_site(editor, node, surface, ob, index, i == run.size() - 1, true)
+
