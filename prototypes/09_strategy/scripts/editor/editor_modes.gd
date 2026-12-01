@@ -10,6 +10,7 @@ const MODES := [
 	{"id": "gimmick", "name": "ギミック", "key": KEY_5, "tools": ["tool_gimmick"], "bottom": "timeline"},
 	{"id": "assets", "name": "素材", "key": KEY_6, "tools": ["tool_assets"], "bottom": ""},
 	{"id": "terrain_maker", "name": "地形を作る", "key": KEY_7, "tools": ["tool_terrain_maker"], "bottom": ""},
+	{"id": "object_maker", "name": "物を作る", "key": KEY_8, "tools": ["tool_object_maker"], "bottom": ""},
 ]
 
 
@@ -27,3 +28,9 @@ static func index_of(id: String) -> int:
 		if MODES[i]["id"] == id:
 			return i
 	return -1
+
+
+# 定義を編集するタブ（地図の代わりに作成画面を出す）。
+static func is_maker(id: String) -> bool:
+	return id in ["terrain_maker", "object_maker"]
+
