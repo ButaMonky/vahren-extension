@@ -3,6 +3,7 @@
 extends MultiMeshInstance2D
 
 var _fixed := Node2D.new()
+var _ambient := preload("../terrain_ambient.gd").new()
 var _view
 var _top_cell := 0
 var _fixed_key := []
@@ -14,11 +15,13 @@ func _init() -> void:
 	material = ShaderMaterial.new()
 	material.shader = shader
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_ambient.show_behind_parent = true
+	add_child(_ambient)
 	add_child(_fixed)
 	_fixed.draw.connect(_draw_fixed)
 
 # 同じ投影の表示面には同じメッシュを渡す。位置と拡大率は各カメラの座標系に合わせる。
-func sync(view, top: bool, top_cell: int, revision: int, origin: Vector2, factor: float) -> void:
+func sync(view, top: bool, top_cell: int, revision: int, origin: Vector2, factor: float, flat := true) -> void:
 	show()
 	_view = view
 	_top_cell = top_cell if top else 0
@@ -28,6 +31,8 @@ func sync(view, top: bool, top_cell: int, revision: int, origin: Vector2, factor
 	else: multimesh = null
 	position = origin
 	scale = Vector2.ONE * factor
+	var screen: Rect2 = get_parent().get_global_rect() if get_parent() is Control else get_viewport_rect()
+	_ambient.sync(view,_top_cell,screen,flat)
 	var key := [view, revision, top, view.sim.map.objects.size(), texture]
 	if key != _fixed_key:
 		_fixed_key = key

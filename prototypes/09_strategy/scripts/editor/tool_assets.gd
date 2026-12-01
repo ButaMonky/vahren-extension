@@ -101,6 +101,7 @@ func build_options(box: VBoxContainer) -> void:
 			box.add_child(editor._button("＋ 画像を取り込む（PNG、いくつでも）", func() -> void: _ask_files(["*.png ; PNG 画像"], _import_objects)))
 			_object_list(box, lib)
 		1:
+			box.add_child(editor._button("＋ 連番PNGを1つのアニメーションにする", func() -> void: _ask_files(["*.png ; 連番PNG"], _import_sequence)))
 			box.add_child(editor._button("＋ コマ送りの絵を取り込む（横に並んだ PNG）", func() -> void: _ask_files(["*.png ; PNG 画像"], _import_anims)))
 			_anim_list(box, lib)
 		2:
@@ -353,6 +354,7 @@ func _save(lib: Dictionary, fresh: Array) -> void:
 		return
 	f.store_string(_to_text(lib))
 	f.close()
+	preload("res://scripts/map_anim_clip.gd").invalidate()
 
 
 static func _to_text(lib: Dictionary) -> String:
@@ -375,14 +377,17 @@ func _anim_list(box: VBoxContainer, lib: Dictionary) -> void:
 		box.add_child(r)
 		var r2 := HBoxContainer.new()
 		r2.add_child(editor.make_label("コマ数"))
-		var fs := preload("number_slider.gd").new()
-		fs.min_value = 1
-		fs.max_value = 128
-		fs.value = float(a.get("frames", 1))
-		fs.value_changed.connect(func(v: float) -> void:
-			a["frames"] = int(v)
-			_save(lib, []))
-		r2.add_child(fs)
+		if a.has("sequence"):
+			r2.add_child(editor.make_label(str(a.sequence.size())))
+		else:
+			var fs := preload("number_slider.gd").new()
+			fs.min_value = 1
+			fs.max_value = 128
+			fs.value = float(a.get("frames", 1))
+			fs.value_changed.connect(func(v: float) -> void:
+				a["frames"] = int(v)
+				_save(lib, []))
+			r2.add_child(fs)
 		r2.add_child(editor.make_label("1秒のコマ"))
 		var fp := preload("number_slider.gd").new()
 		fp.min_value = 1
@@ -393,6 +398,55 @@ func _anim_list(box: VBoxContainer, lib: Dictionary) -> void:
 			_save(lib, []))
 		r2.add_child(fp)
 		box.add_child(r2)
+
+
+# 選んだ複数ファイルを名前の数値順に1本にする。取り込み先だけにシートを保存する。
+static func import_sequence(paths:PackedStringArray, target_world:String, root:=Library.ROOT) -> String:
+	if paths.size()<2: return "同じ寸法のPNGを2枚以上選んでください"
+	var files:Array[String]=[]
+	files.assign(paths)
+	files.sort_custom(func(a:String,b:String)->bool: return a.get_file().naturalnocasecmp_to(b.get_file())<0)
+	var images:Array[Image]=[]
+	for path in files:
+		var image:=Image.new()
+		if image.load_png_from_buffer(FileAccess.get_file_as_bytes(path))!=OK:
+			return "PNGを読めません：" + path.get_file()
+		image.convert(Image.FORMAT_RGBA8)
+		images.append(image)
+	var sheet:=Library.join_frames(images)
+	if sheet==null: return "全コマの寸法をそろえ、合計幅を16384ピクセル以内にしてください"
+	var lib:=TileLibrary.load_lib(target_world,root)
+	if not lib.get("anims") is Dictionary: lib["anims"]={}
+	var stem:=files[0].get_file().get_basename()
+	var suffix:=RegEx.new()
+	suffix.compile("[ _-]*[0-9]+$")
+	var base:=suffix.sub(stem,"")
+	if base.is_empty(): base="animation"
+	var dir:=ProjectSettings.globalize_path(root.path_join(target_world))
+	if DirAccess.make_dir_recursive_absolute(dir.path_join("anims"))!=OK: return "保存先を作れません"
+	var id:=base
+	var next:=2
+	while lib.anims.has(id) or FileAccess.file_exists(dir.path_join("anims/"+id+".png")):
+		id=base+"_"+str(next)
+		next+=1
+	var file:="anims/"+id+".png"
+	var dest:=dir.path_join(file)
+	if sheet.save_png(dest)!=OK: return "コマを保存できません"
+	var size:=images[0].get_size()
+	lib.anims[id]={"name":id,"image":file,"frames":images.size(),"fps":12,"foot":[size.x/2,size.y-1]}
+	var error:=TileLibrary._write(target_world,lib,root)
+	if not error.is_empty(): DirAccess.remove_absolute(dest)
+	return error
+
+
+func _import_sequence(paths:PackedStringArray) -> void:
+	var error:=import_sequence(paths,world)
+	if not error.is_empty():
+		editor._message(error)
+		return
+	preload("res://scripts/map_anim_clip.gd").invalidate()
+	editor._select_tool(editor.tool_i)
+	editor._message("%d枚を名前の順に取り込みました" % paths.size())
 
 
 func _import_anims(paths: PackedStringArray) -> void:
