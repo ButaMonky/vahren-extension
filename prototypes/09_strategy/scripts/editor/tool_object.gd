@@ -9,7 +9,10 @@ var current := ""
 var placement_preview := preload("object_placement_preview.gd").new()
 const Auto := preload("auto_object_actions.gd")
 const Shapes := preload("shapes.gd")
-enum Mode { PLACE, REMOVE, STAIRS, LINE, MOVE, SELECT }
+enum Mode { PLACE, REMOVE, STAIRS, LINE, MOVE, SELECT, BREAK_PREVIEW }
+var _break_clip := {}
+var _break_cell := Vector2i(-1,-1)
+var _break_elapsed := 0.0
 var mode := Mode.PLACE
 var object_selection := preload("object_selection.gd").new()
 var _selection_label: Label
@@ -49,16 +52,28 @@ func build_quick(bar: HBoxContainer) -> void:
 	button.text = "配置に戻る" if mode == Mode.SELECT else "物を選ぶ"
 	button.pressed.connect(_choose_mode.bind(Mode.PLACE if mode == Mode.SELECT else Mode.SELECT))
 	bar.add_child(button)
+	if mode in [Mode.PLACE,Mode.BREAK_PREVIEW] and _def().has("break_anim"):
+		var preview := Button.new()
+		preview.name = "ObjectBreakPreview"
+		preview.text = "破壊の下見を終了" if mode == Mode.BREAK_PREVIEW else "破壊を試す"
+		preview.pressed.connect(_choose_mode.bind(Mode.PLACE if mode == Mode.BREAK_PREVIEW else Mode.BREAK_PREVIEW))
+		bar.add_child(preview)
 
 
 # 別の地図や作業へ、途中の選択を持ち越さない。
 func deactivate() -> void:
 	object_selection.clear()
+	if mode == Mode.BREAK_PREVIEW:
+		mode = Mode.PLACE
+		_break_clip = {}
 
 
 # 描画と入力を一緒に切り替え、地図の貼り付け操作も終了する。
 func _choose_mode(index: int) -> void:
 	mode = index
+	_break_elapsed = 0.0
+	_break_cell = Vector2i(-1,-1)
+	_break_clip = preload("../map_anim_clip.gd").get_clip(String(_def().get("break_anim",""))) if mode == Mode.BREAK_PREVIEW else {}
 	object_selection.clear()
 	if mode == Mode.STAIRS:
 		current = "stairs_stone"
@@ -96,9 +111,13 @@ func build_options(box: VBoxContainer) -> void:
 	var modes := OptionButton.new()
 	for caption in ["置く", "取り除く", "階段を引く", "直線に並べる", "物を移す", "物を選ぶ"]:
 		modes.add_item(caption)
+	if _def().has("break_anim"): modes.add_item("破壊を試す")
 	modes.select(mode)
 	modes.item_selected.connect(_choose_mode)
 	box.add_child(modes)
+	if mode == Mode.BREAK_PREVIEW:
+		hint = "空いているマスをクリックして破壊を再生　[Esc] 配置に戻る"
+		box.add_child(editor.make_note(hint))
 	if mode == Mode.SELECT:
 		box.add_child(editor.make_label("枠で選ぶ条件（足元のマス）"))
 		var rule := OptionButton.new()
@@ -207,7 +226,7 @@ func _fill_list() -> void:
 		b.pressed.connect(func() -> void:
 			current = id
 			height = -1
-			if mode in [Mode.REMOVE, Mode.STAIRS]:
+			if mode in [Mode.REMOVE, Mode.STAIRS, Mode.BREAK_PREVIEW]:
 				mode = Mode.PLACE
 			editor._select_tool(editor.tool_i))
 		grid.add_child(b)
@@ -218,6 +237,13 @@ func _h() -> int:
 
 
 func begin_stroke(start: Vector2i) -> void:
+	if mode == Mode.BREAK_PREVIEW:
+		if editor._object_at(start) >= 0:
+			editor._message("空いているマスで試してください")
+			return
+		_break_cell = start
+		_break_elapsed = 0.0
+		return
 	_stairs_start = start
 	_moving = editor._object_at(start) if mode == Mode.MOVE else -1
 	_auto_move = mode == Mode.MOVE and _moving < 0 and editor.map.show_auto_objects and editor.map.auto_source_at(start) >= 0
@@ -247,6 +273,9 @@ func _line_sites(last: Vector2i) -> Array[Vector2i]:
 
 # 下書きを消し、ボタンを離しても配置しない。
 func handle_key(event: InputEventKey) -> bool:
+	if mode == Mode.BREAK_PREVIEW and event.keycode == KEY_ESCAPE:
+		_choose_mode(Mode.PLACE)
+		return true
 	if mode == Mode.SELECT and event.keycode == KEY_ESCAPE:
 		if object_selection.dragging: object_selection.drag_surface_end()
 		else: object_selection.clear()
@@ -320,6 +349,7 @@ func sample_cell(c: Vector2i) -> void:
 	var k: int = editor._object_at(c)
 	if k < 0: return
 	current = editor.map.objects[k]["id"]
+	if mode == Mode.BREAK_PREVIEW: mode = Mode.PLACE
 	if category != "すべて": category = _def().get("category", "その他")
 	editor._select_tool(editor.tool_i)
 
@@ -418,6 +448,9 @@ func draw_preview(node: Node2D) -> void:
 
 # 同じ配置候補を操作中の画面ともう一方の画面に投影する。
 func draw_projected_preview(node: Node2D, surface) -> void:
+	if mode == Mode.BREAK_PREVIEW:
+		_draw_break_preview(node,surface)
+		return
 	if mode == Mode.SELECT:
 		object_selection.draw(editor,node,surface)
 		return
@@ -458,6 +491,29 @@ func draw_projected_preview(node: Node2D, surface) -> void:
 				_ghost(node,surface,"stairs_stone",line[k],hk,up,k==line.size()-1)
 		return
 	_ghost(node,surface,current,c,h,dir,true)
+
+
+# 両画面は同じ再生時間を参照する。配置や履歴には触れず、クリックするたび最初から試せる。
+func process(delta: float) -> void:
+	if mode == Mode.BREAK_PREVIEW and not _break_clip.is_empty() and _break_cell.x >= 0:
+		_break_elapsed = minf(_break_elapsed+delta,_break_clip.frames.size()/_break_clip.fps)
+
+
+# 再生前はカーソル、再生中と終了後はクリックしたマスに同じ足元で描く。
+func _draw_break_preview(node: Node2D, surface) -> void:
+	if _break_clip.is_empty(): return
+	var c: Vector2i = editor._hover if _break_cell.x < 0 else _break_cell
+	if not editor.map.in_bounds(c): return
+	var frame := mini(floori(_break_elapsed*_break_clip.fps),_break_clip.frames.size()-1)
+	var tex: Texture2D = _break_clip.frames[frame]
+	var anchor: Array = _def().get("anchor",[0.5,0.5])
+	var point: Vector2 = surface._g(c.x+anchor[0],c.y+anchor[1])
+	var factor: float = 1.0 if surface == editor else surface.zoom_value
+	var offset: Vector2 = _break_clip.foot
+	if surface.view_mode == "top":
+		factor *= float(editor.TOP_CELL) / maxi(tex.get_width(),tex.get_height())
+		offset = tex.get_size()*0.5
+	node.draw_texture_rect(tex,Rect2(point-offset*factor,tex.get_size()*factor),false)
 
 
 # 単体の下見では占有表を書き換えない。

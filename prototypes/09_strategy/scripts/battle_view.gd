@@ -44,6 +44,9 @@ var sprite_ms := 0.0                            # 測定用：描く物を集め
 var _grid_layer: GridLayer
 var _hp_layer: HpLayer
 var _zone_layer: ZoneLayer
+const TerrainAmbient := preload("terrain_ambient.gd")
+var ambient_cells := TerrainAmbient.Cells.new()
+var _ambient: Node2D
 var show_zones := false     # 影響範囲と効果の印は、プレイ中は見せない（[Z] で確認用に出す）
 var effect_defs := {}        # 効果の定義（effects.json）。main が setup の前に入れる
 var _depth_vp: SubViewport
@@ -254,8 +257,10 @@ class GridLayer extends Node2D:
 
 
 func setup(p_sim, p_ts: TilesetRes) -> void:
+	_break_plays.clear()
 	sim = p_sim
 	ts = p_ts
+	ambient_cells.setup(sim.map)
 	ts.apply_terrain_definitions(sim.map.terrain_defs)
 	step = ts.step_px
 	for ch in get_children():
@@ -294,6 +299,9 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	bgs.z_index = -1
 	add_child(bgs)
 	_make_depth(R)
+	_ambient = TerrainAmbient.new()
+	_ambient.position = off
+	add_child(_ambient)
 	_falls_root = Node2D.new()
 	add_child(_falls_root)
 	_fall_nodes.clear()
@@ -379,6 +387,7 @@ func inherit_batch_assets(previous) -> void:
 	_kind_of = previous._kind_of
 	_obj_foot = previous._obj_foot
 	_obj_img = previous._obj_img
+	_break_clips = previous._break_clips
 
 func _build_batch() -> void:
 	var reuse: bool = _inherited_types != null and (sim.types.is_empty() or _inherited_types == sim.type_ids) and batch_has_all_objects()
@@ -508,6 +517,19 @@ func _build_atlas() -> void:
 		images.append([ts.decos[id]["image"], ts.decos[id]["foot"]])
 	var obj_slot := _obj_slot
 	obj_slot.clear()
+	_break_clips.clear()
+	for def: Dictionary in sim.map.object_defs.values():
+		var clip_id := String(def.get("break_anim", ""))
+		if clip_id.is_empty() or _break_clips.has(clip_id): continue
+		var clip := preload("map_anim_clip.gd").get_clip(clip_id)
+		if clip.is_empty(): continue
+		_break_clips[clip_id] = clip
+		for frame in clip.images.size():
+			var key := _break_key(clip_id,frame)
+			obj_slot[key] = images.size()
+			_obj_foot[key] = clip.foot
+			_obj_img[key] = clip.images[frame]
+			images.append([clip.images[frame],clip.foot])
 	# 置ける物はすべてアトラスに入れておく（エディターで後から置けるように）。
 	# 箱の物（城壁など）は、地図に置かれている高さ・向きの分だけ絵を作る
 	for id in sim.map.object_defs:
@@ -612,7 +634,18 @@ func obj_key(id: String, def: Dictionary, h: int, dir: int, state := "") -> Stri
 	return k
 
 
+# 破壊コマの登録名。足元と奥行きの並べ方は通常の物と共通。
+func _break_key(clip_id: String, frame: int) -> String:
+	return "@break/%s/%d" % [clip_id,frame]
+
+
 func ob_key(ob: Dictionary) -> String:
+	if ob.get("state","") == "broken" and ob.def.has("break_anim"):
+		var clip_id := String(ob.def.break_anim)
+		if _break_clips.has(clip_id):
+			for play in _break_plays:
+				if is_same(play.ob,ob): return _break_key(clip_id,play.frame)
+			return _break_key(clip_id,_break_clips[clip_id].frames.size()-1)
 	return obj_key(String(ob["id"]), ob["def"], sim.map.object_height(ob), int(ob["dir"]), String(ob.get("state", "")))
 
 
@@ -654,11 +687,16 @@ func draw_projected_object(canvas: CanvasItem, ob: Dictionary, point: Vector2, z
 var _obj_foot := {}
 var _obj_img := {}
 var _obj_tex := {}
+var _break_clips := {}               # 破壊連番のID → 登録済みの絵
+var _break_plays: Array[Dictionary] = []   # この戦場で再生中の物だけを覚える
 var _fires := {}                     # 燃えている物の番号 → 火と煙の粒子
 
 
 # 物の状態が変わった（傷・燃える・壊れた）：絵を差し替え、深度の絵も描き直し、火と煙を出す
 func on_object_state(ob: Dictionary, st: String) -> void:
+	var clip_id := String(ob.def.get("break_anim",""))
+	if st == "broken" and _break_clips.has(clip_id):
+		_break_plays.append({"ob":ob, "clip":_break_clips[clip_id], "frame":0, "elapsed":0.0})
 	if ob["def"].get("scenery", false):
 		# 同じ刻みに多数の木が燃えても、アトラス・描画一覧の更新は一回にまとめる。
 		_scenery_state_dirty = true
@@ -912,6 +950,7 @@ func _add_fall(w: Dictionary) -> void:
 
 # 変わったマスを受け取る（何刻みぶんかたまってから、1フレームに1回まとめて描き直す）
 func terrain_changed(cells: Array) -> void:
+	ambient_cells.changed(cells)
 	for c in cells:
 		_pending_cells[c] = true
 
@@ -1027,8 +1066,27 @@ func on_step() -> void:
 	batcher.consume_events()
 
 
+# コマが切り替わった時だけ、物を既存の奥行き順に並べ直す。最終コマは再生終了後も ob_key が選ぶ。
+func _advance_breaks(delta: float) -> bool:
+	var changed := false
+	for i in range(_break_plays.size()-1,-1,-1):
+		var play: Dictionary = _break_plays[i]
+		play.elapsed += delta
+		var last: int = play.clip.frames.size()-1
+		var frame := mini(floori(play.elapsed*play.clip.fps),last)
+		if frame != play.frame:
+			play.frame = frame
+			changed = true
+			var props: Dictionary = sim.map.obj_props(play.ob)
+			if not props.get("passable",true) or props.get("walkable",false):
+				terrain_changed(sim.map.object_cells(play.ob))
+		if frame == last: _break_plays.remove_at(i)
+	return changed
+
+
 func advance(delta: float) -> void:
-	if _scenery_state_dirty:
+	_ambient.sync(self,0,get_viewport_rect(),false,depth_tex)
+	if _advance_breaks(delta) or _scenery_state_dirty:
 		_scenery_state_dirty = false
 		if not batch_has_all_objects(): rebuild_batch()
 		else: _add_statics()

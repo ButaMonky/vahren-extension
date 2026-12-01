@@ -66,16 +66,56 @@ static func load_objects() -> Dictionary:
 	return out
 
 
-# コマ送りの絵 {id: {"name","image"(Image),"frames","fps","foot","world"}}
+# 連番と既存の横一列のシートを、同じコマ寸法の横一列画像として渡す。
+static func join_frames(images:Array[Image]) -> Image:
+	if images.is_empty() or images[0]==null: return null
+	var size:=images[0].get_size()
+	if size.x<=0 or size.y<=0 or size.x*images.size()>16384: return null
+	for image in images:
+		if image==null or image.get_size()!=size: return null
+	var sheet:=Image.create_empty(size.x*images.size(),size.y,false,Image.FORMAT_RGBA8)
+	for i in images.size():
+		sheet.blit_rect(images[i],Rect2i(Vector2i.ZERO,size),Vector2i(i*size.x,0))
+	return sheet
+
+
+static func _read_anim(def:Dictionary, world:String, root:String) -> Dictionary:
+	var art:=def.duplicate(true)
+	var path:=root.path_join(world)
+	if art.has("sequence"):
+		var images:Array[Image]=[]
+		for file in art.sequence:
+			var source:=path.path_join(String(file))
+			if not FileAccess.file_exists(source): return {}
+			images.append(TilesetRes.load_png(source))
+		art._img=join_frames(images)
+		art.frames=images.size()
+	else:
+		var source:=path.path_join(String(art.get("image","")))
+		if not FileAccess.file_exists(source): return {}
+		art._img=TilesetRes.load_png(source)
+	var count:=int(art.get("frames",1))
+	if art._img==null or count<1 or art._img.get_width()<count: return {}
+	art.world=world
+	return art
+
+
+static func load_anim(id:String, root:=ROOT) -> Dictionary:
+	var names:=worlds(root)
+	names.reverse()
+	for world in names:
+		var defs:Dictionary=load_world(world,root).get("anims",{})
+		if defs.has(id): return _read_anim(defs[id],world,root)
+	return {}
+
+
 static func load_anims() -> Dictionary:
 	var out := {}
 	for w in worlds():
 		var lib := load_world(w)
 		for id in lib.get("anims", {}):
-			var a: Dictionary = lib["anims"][id].duplicate(true)
-			a["world"] = w
-			a["_img"] = TilesetRes.load_png("%s/%s/%s" % [ROOT, w, a["image"]])
-			out[id] = a
+			var art:=_read_anim(lib.anims[id],w,ROOT)
+			if not art.is_empty(): out[id]=art
 	return out
 
 
