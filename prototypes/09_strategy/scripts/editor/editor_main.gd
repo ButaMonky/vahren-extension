@@ -46,6 +46,7 @@ const TOOLS := [
 	preload("res://scripts/editor/tool_gimmick.gd"),
 	preload("res://scripts/editor/tool_assets.gd"),
 	preload("res://scripts/editor/tool_terrain_maker.gd"),
+	preload("res://scripts/editor/tool_object_maker.gd"),
 ]
 const TEAM_COLORS := [Color("#5b9bff"), Color("#ff6a5e")]
 const ZOOMS := [1, 2, 3, 4]
@@ -128,6 +129,7 @@ var _height_ui := preload("height_workbench.gd").new()
 var _mode_tabs: TabBar
 var _top_bar: HBoxContainer
 var terrain_maker
+var object_library_root := "res://library"   # 物を作るの保存先（試験では一時フォルダ）
 var object_maker
 var _maker_page: PanelContainer
 var _maker_minimap_visible := true
@@ -457,7 +459,7 @@ class BrushOverlay extends Node2D:
 func _ready() -> void:
 	get_window().files_dropped.connect(func(paths):
 		var images := preload("image_layer_dialog.gd")
-		if mode == "terrain_maker": return
+		if EditorModes.is_maker(mode): return
 		if mode == "height":
 			images.drop_images(paths,self)
 		elif map != null and not paths.is_empty() and paths[0].get_extension().to_lower() in ["png","jpg","jpeg","webp","bmp"]:
@@ -703,6 +705,7 @@ func _show_active_doc() -> void:
 	_update_title()
 	_select_tool(tool_i)
 	if mode == "terrain_maker" and terrain_maker != null: _show_maker(true)
+	if mode == "object_maker" and object_maker != null: _show_maker(true)
 	_refresh_zoom_limits()
 
 
@@ -2258,7 +2261,7 @@ func ground_cell_at(point: Vector2) -> Vector2i:
 
 # ---------- 毎フレーム ----------
 func _process(delta: float) -> void:
-	if mode == "terrain_maker": return
+	if EditorModes.is_maker(mode): return
 	precision.sync_document()
 	tool_cursor.poll(self)
 	if view!=null and is_instance_valid(view._grid_layer):view._grid_layer.modulate.a=0. if mode=="height" and view_mode=="iso" else 1.
@@ -2446,7 +2449,7 @@ func _input(event: InputEvent) -> void:
 			elif event.keycode == KEY_ESCAPE: form.finish(false)
 		get_viewport().set_input_as_handled()
 		return
-	if mode == "terrain_maker": return
+	if EditorModes.is_maker(mode): return
 	if event is InputEventKey and _pan_arrow(event, true): return
 	var split_drag := split_view.enabled and event is InputEventMouse and split_view.constrain_drag(event)
 	if precision.input(event):get_viewport().set_input_as_handled();return
@@ -2615,11 +2618,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if _tab_shortcut(event):
 		return
-	if mode == "terrain_maker":
+	if EditorModes.is_maker(mode):
 		if event is InputEventKey and event.pressed and not event.echo:
 			var owner := get_viewport().gui_get_focus_owner()
 			if event.ctrl_pressed and event.keycode == KEY_S:
-				terrain_maker.save_current()
+				if mode == "object_maker": object_maker.save_current()
+				else: terrain_maker.save_current()
 				get_viewport().set_input_as_handled()
 			elif not (owner is LineEdit or owner is TextEdit or event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
 				for definition in EditorModes.MODES:
@@ -3050,18 +3054,29 @@ func set_mode(id: String, requested_tool := -1) -> void:
 		button.show()
 	_select_tool(requested_tool if requested_tool >= 0 else _last_tool.get(id, _tool_numbers[definition.tools[0]]))
 	if requested_tool < 0 and _document_tools.has(id): _height_ui.select_tool(_document_tools[id])
-	_show_maker(id == "terrain_maker")
+	_show_maker(EditorModes.is_maker(id))
 
 
 # モードのタブと地図タブを残し、中央の作業領域を定義の編集に切り替える。
 func _show_maker(on: bool) -> void:
 	if on:
 		if not _maker_page.visible: _maker_minimap_visible = minimap.visible
-		if terrain_maker == null:
-			terrain_maker = preload("terrain_maker.gd").new()
-			_maker_page.add_child(terrain_maker)
-			terrain_maker.setup(self)
-		terrain_maker.open()
+		if mode == "object_maker":
+			if object_maker == null:
+				object_maker = preload("object_maker.gd").new()
+				_maker_page.add_child(object_maker)
+				object_maker.setup(self)
+			if terrain_maker != null: terrain_maker.hide()
+			object_maker.show()
+			object_maker.open()
+		else:
+			if terrain_maker == null:
+				terrain_maker = preload("terrain_maker.gd").new()
+				_maker_page.add_child(terrain_maker)
+				terrain_maker.setup(self)
+			if object_maker != null: object_maker.hide()
+			terrain_maker.show()
+			terrain_maker.open()
 		minimap.hide()
 		_quick_bar.get_parent().hide()
 	elif _maker_page.visible:
