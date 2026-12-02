@@ -259,6 +259,9 @@
       "order_far": 4
     }
   ],
+  "expressions": {
+    "警戒": {"helmet": "helmet_alert.png"}
+  },
   "clips": {
     "idle": {
       "duration": 1.2,

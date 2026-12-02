@@ -36,6 +36,8 @@ var _clock: Label
 var _play_button: Button
 var _status: Label
 var _phase: OptionButton
+var _expression_picker: OptionButton
+var expression_id := ""
 
 # 最初に見本を開き、すぐに骨や再生位置を試せるようにする。
 func setup(editor: Node) -> void:
@@ -51,6 +53,14 @@ func setup(editor: Node) -> void:
 	_button(_toolbar, "試験戦闘で確認", func(): editor._test_motion_battle({"data": draft, "path": document_path}))
 	_phase = _choices(_toolbar, {"setup": "組み立て", "motion": "動き"}, "setup", _change_phase)
 	_choices(_toolbar, {"near": "手前向き", "far": "奥向き"}, "near", _change_facing)
+	_expression_picker = OptionButton.new()
+	_expression_picker.tooltip_text = "プレビューする表情"
+	_expression_picker.item_selected.connect(func(index: int):
+		expression_id = _expression_picker.get_item_metadata(index)
+		_rebuild_fields()
+		_refresh())
+	_toolbar.add_child(_expression_picker)
+	_button(_toolbar, "表情を追加…", _name_expression)
 	_status = Label.new()
 	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -133,6 +143,10 @@ func _set_document(data: Dictionary, path: String, reference: bool) -> void:
 		for key: String in ["image", "image_far"]:
 			if not str(part.get(key, "")).is_empty():
 				part[key] = Rig.image_path(path, str(part[key]))
+	for photos: Dictionary in draft.get("expressions", {}).values():
+		for id: String in photos:
+			photos[id] = Rig.image_path(path, photos[id])
+	expression_id = ""
 	for clip: Dictionary in draft.clips.values():
 		clip.merge({"tracks": {}})
 	document_path = path
@@ -230,6 +244,18 @@ func _save_to(path: String) -> void:
 				_status.text = "画像を保存できません  " + str(part.name)
 				return
 			part[key] = relative
+	var expression_number := 0
+	for photos: Dictionary in data.get("expressions", {}).values():
+		expression_number += 1
+		for index in data.parts.size():
+			var id: String = data.parts[index].id
+			if not photos.has(id):
+				continue
+			var relative := _copy_image(path, folder, photos[id], "expression_%d_%d" % [expression_number, index + 1])
+			if relative.is_empty():
+				_status.text = "表情の画像を保存できません"
+				return
+			photos[id] = relative
 	if Rig.save_file(path, data) != OK:
 		_status.text = "保存できません  " + path.get_file()
 		return
@@ -344,6 +370,8 @@ func _remove_selected() -> void:
 	if not part_id.is_empty():
 		begin_edit()
 		draft.parts.erase(_record(draft.parts, part_id))
+		for photos: Dictionary in draft.get("expressions", {}).values():
+			photos.erase(part_id)
 		for clip: Dictionary in draft.clips.values():
 			var spear: Dictionary = clip.get("spear", {})
 			if spear.get("part") == part_id:
@@ -376,7 +404,7 @@ func current_pose() -> Dictionary:
 	# ループでも一時停止中は右端で最後のキーを確認する。
 	if current_clip().get("loop", false) and is_equal_approx(playhead, length_seconds()):
 		evaluated_time = maxf(0.0, playhead - 0.0000001)
-	return Rig.sample(draft, clip_id if moving else "", evaluated_time, facing)
+	return Rig.sample(draft, clip_id if moving else "", evaluated_time, facing, null, expression_id)
 
 func current_clip() -> Dictionary:
 	return draft.clips.get(clip_id, {})
@@ -471,6 +499,7 @@ func _refresh() -> void:
 
 # 骨は親子関係で表示し、画像は対応する骨の下で選べる。
 func _rebuild() -> void:
+	_sync_expression_picker()
 	if not part_id.is_empty():
 		var part := _record(draft.parts, part_id)
 		if part.is_empty():
@@ -571,6 +600,12 @@ func _rebuild_fields() -> void:
 		_button(_inspector, "奥向きの PNG を選ぶ…", _choose_far_image.bind(part))
 		if not str(part.get("image_far", "")).is_empty():
 			_label(_inspector, "奥向きの絵  " + str(part.image_far).get_file())
+		if not expression_id.is_empty():
+			var photos: Dictionary = draft.expressions[expression_id]
+			_label(_inspector, "表情「%s」  %s" % [expression_id, String(photos.get(part.id, "")).get_file()])
+			_button(_inspector, "表情の PNG を選ぶ…", _choose_expression_image.bind(expression_id, part.id))
+			if photos.has(part.id):
+				_button(_inspector, "この差し替えを外す", _clear_expression_image.bind(expression_id, part.id))
 		_number("ずれ X（px）", float(part.get("x", 0)), _write.bind(part, "x"))
 		_number("ずれ Y（px）", float(part.get("y", 0)), _write.bind(part, "y"))
 		_number("軸 X（px）", float(part.pivot[0]), _write_component.bind(part.pivot, 0))
@@ -606,6 +641,67 @@ func _set_far_image(path: String, part: Dictionary) -> void:
 		_status.text = "PNG を開けませんでした"
 		return
 	_write(path, part, "image_far")
+	_rebuild_fields()
+
+# 名前は台本から参照するため、そのまま表情の ID に使う。
+func _name_expression() -> void:
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "表情を追加"
+	var field := LineEdit.new()
+	field.placeholder_text = "例：驚き"
+	field.custom_minimum_size.x = 280
+	dialog.add_child(field)
+	add_child(dialog)
+	dialog.confirmed.connect(func():
+		_add_expression(field.text)
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered()
+	field.grab_focus()
+
+func _add_expression(title: String) -> void:
+	var id := title.strip_edges()
+	if id.is_empty() or draft.get("expressions", {}).has(id):
+		_status.text = "空欄や同じ名前の表情は追加できません"
+		return
+	begin_edit()
+	if not draft.has("expressions"):
+		draft.expressions = {}
+	draft.expressions[id] = {}
+	expression_id = id
+	end_edit()
+	_rebuild()
+
+# 取り消し・再読込の後も有効な下見だけを選ぶ。
+func _sync_expression_picker() -> void:
+	var options: Dictionary = draft.get("expressions", {})
+	if not options.has(expression_id):
+		expression_id = ""
+	_expression_picker.clear()
+	_expression_picker.add_item("表情：基本")
+	_expression_picker.set_item_metadata(0, "")
+	for id: String in options:
+		var index := _expression_picker.item_count
+		_expression_picker.add_item("表情：" + id)
+		_expression_picker.set_item_metadata(index, id)
+		if id == expression_id:
+			_expression_picker.select(index)
+
+func _choose_expression_image(id: String, part: String) -> void:
+	_file_dialog("表情の画像パーツ", FileDialog.FILE_MODE_OPEN_FILE, "*.png ; 画像パーツ",
+		_set_expression_image.bind(id, part))
+
+func _set_expression_image(path: String, id: String, part: String) -> void:
+	if Rig.read_image(document_path, path) == null:
+		_status.text = "PNG を開けませんでした"
+		return
+	_write(path, draft.expressions[id], part)
+	_rebuild_fields()
+
+func _clear_expression_image(id: String, part: String) -> void:
+	begin_edit()
+	draft.expressions[id].erase(part)
+	end_edit()
 	_rebuild_fields()
 
 func _bone_options() -> Dictionary:

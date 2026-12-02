@@ -43,6 +43,16 @@ static func validate(data: Dictionary) -> String:
 		if not _finite_number(part.get("order_near", 0)) or not _finite_number(part.get("order_far", 0)):
 			return "絵 %s の重ね順が数値ではありません。" % id
 		part_ids[id] = true
+	var expressions: Variant = data.get("expressions", {})
+	if not expressions is Dictionary:
+		return "表情差分の形式を確認してください。"
+	for expression in expressions:
+		if not _valid_id(expression) or not expressions[expression] is Dictionary:
+			return "表情の名前と差し替える画像を確認してください。"
+		for part in expressions[expression]:
+			var image: Variant = expressions[expression][part]
+			if not part_ids.has(part) or not _valid_id(image):
+				return "表情「%s」の差し替え先や画像を確認してください。" % expression
 	for id in data.clips:
 		var clip: Variant = data.clips[id]
 		if not _valid_id(id) or not clip is Dictionary:
@@ -174,7 +184,7 @@ static func read_image(document_path: String, image: String) -> Texture2D:
 
 # 描く位置は transform に、画像の支点は pivot に返す。向きは絵と重ね順で表す。
 # locked_target は呼び出し側が技の開始時に固定した、リグ原点からの位置。
-static func sample(data: Dictionary, clip_id: String, time: float, facing: String = "near", locked_target: Variant = null) -> Dictionary:
+static func sample(data: Dictionary, clip_id: String, time: float, facing: String = "near", locked_target: Variant = null, expression := "") -> Dictionary:
 	var clip: Dictionary = data.get("clips", {}).get(clip_id, {}) if not clip_id.is_empty() else {}
 	var duration := float(clip.get("duration", 0))
 	var elapsed := time if is_finite(time) else 0.0
@@ -192,6 +202,7 @@ static func sample(data: Dictionary, clip_id: String, time: float, facing: Strin
 	var spear := _sample_spear(spear_config, bones, elapsed, locked_target)
 	var parts := []
 	var far := facing == "far"
+	var replacements: Dictionary = data.get("expressions", {}).get(expression, {})
 	for part in data.get("parts", []):
 		if not bones.has(part.bone):
 			continue
@@ -204,7 +215,7 @@ static func sample(data: Dictionary, clip_id: String, time: float, facing: Strin
 		if image.is_empty():
 			image = part.get("image", "")
 		parts.append({
-			"id": part.id, "bone": part.bone, "image": image,
+			"id": part.id, "bone": part.bone, "image": replacements.get(part.id, image),
 			"transform": transform, "pivot": _point(part.get("pivot", [0, 0])),
 			"order": int(part.get("order_far", part.get("order_near", 0)) if far else part.get("order_near", 0)),
 			"_index": parts.size(),

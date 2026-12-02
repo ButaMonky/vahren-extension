@@ -369,7 +369,12 @@ func _pick(title: String, items: Dictionary, value: String, callback: Callable) 
 
 func _value(title: String, value: Variant, callback: Callable) -> void:
 	if value is String:
-		if channel == "color":
+		if channel == "expression":
+			var options: Dictionary = _canvas.expression_options(String(_current().source))
+			if not options.has(value):
+				options[value] = value + "（素材にありません）"
+			_pick(title, options, value, callback)
+		elif channel == "color":
 			_label(title)
 			var color := ColorPickerButton.new()
 			color.color = Color(value)
