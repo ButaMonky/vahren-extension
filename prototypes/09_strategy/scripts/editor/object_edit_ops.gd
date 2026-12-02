@@ -152,3 +152,52 @@ static func anchor_of(clip: Array) -> Vector2i:
 		a.x = mini(a.x, int(ob.x))
 		a.y = mini(a.y, int(ob.y))
 	return a
+
+
+# 選んだ物の並びごと、まとめて直角に回す（step 1 = 右回り、-1 = 左回り）。
+# 足元のマスの外接四角の左上を基準に回し、物の向きもそろえて回す。
+static func rotate_group(ed, indices: Array, step: int) -> String:
+	var list := _sorted(indices)
+	if list.is_empty(): return "物を選んでいません"
+	var map = ed.map
+	var lo := Vector2i(1 << 30, 1 << 30)
+	var hi := Vector2i(-(1 << 30), -(1 << 30))
+	for k in list:
+		for c in map.object_cells(map.objects[k]):
+			lo = lo.min(c)
+			hi = hi.max(c)
+	var size: Vector2i = hi - lo + Vector2i.ONE
+	var turns := posmod(step, 4)
+	var turn := func(p: Vector2i) -> Vector2i:
+		var q := p - lo
+		for i in turns:
+			var h: int = size.y if i % 2 == 0 else size.x   # 回すたびに縦横が入れかわる
+			q = Vector2i(h - 1 - q.y, q.x)
+		return q + lo
+	var news: Array = []
+	for k in list:
+		var ob: Dictionary = map.objects[k].duplicate()
+		var first := Vector2i(1 << 30, 1 << 30)
+		for c in map.object_cells(ob): first = first.min(turn.call(c))
+		var turnable: bool = bool(ob.def.get("directional", false)) or ob.def.get("cells", [[0, 0]]).size() > 1
+		if turnable: ob.dir = posmod(int(ob.get("dir", 0)) + turns, 4)
+		# 回した向きでの足元の左上が first に来るように、置く位置を決める
+		ob.x = 0
+		ob.y = 0
+		var m := Vector2i(1 << 30, 1 << 30)
+		for c in map.object_cells(ob): m = m.min(c)
+		ob.x = first.x - m.x
+		ob.y = first.y - m.y
+		news.append(ob)
+	var reason := fits(ed, news, list)
+	if reason != "": return reason
+	ed.begin_edit()
+	var changed: Array[Vector2i] = []
+	for i in list.size():
+		var k: int = list[i]
+		changed.append_array(map.object_cells(map.objects[k]))
+		map.objects[k] = news[i]
+		changed.append_array(map.object_cells(news[i]))
+	ed._after_objects(changed)
+	ed.end_edit("物をまとめて回す")
+	return ""
