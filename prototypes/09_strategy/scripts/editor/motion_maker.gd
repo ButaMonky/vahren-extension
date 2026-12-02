@@ -48,7 +48,7 @@ func setup(editor: Node) -> void:
 	_button(_toolbar, "保存", save_current)
 	_button(_toolbar, "名前を付けて保存…", _choose_save)
 	_button(_toolbar, "見本を開く", func(): _discard_then(_load_draft.bind(Samples, true)))
-	_button(_toolbar, "試験戦闘で確認", func(): editor._test_battle({"data": draft, "path": document_path}))
+	_button(_toolbar, "試験戦闘で確認", func(): editor._test_motion_battle({"data": draft, "path": document_path}))
 	_phase = _choices(_toolbar, {"setup": "組み立て", "motion": "動き"}, "setup", _change_phase)
 	_choices(_toolbar, {"near": "手前向き", "far": "奥向き"}, "near", _change_facing)
 	_status = Label.new()
