@@ -664,7 +664,7 @@ const RevealMask := preload("res://shaders/reveal_mask.gdshader")
 const RevealDist := preload("res://shaders/reveal_dist.gdshader")
 const BlueNoise := preload("res://assets/blue_noise_64.png")
 const REVEAL_PATTERNS := {"blue_noise": 0, "bayer2": 1, "bayer4": 2, "bayer8": 3}
-var reveal_enabled := true                 # 網点で抜く仕組みを使うか
+var reveal_enabled := false                # 木の後ろのユニットを見せる仕組みを使うか（reveal.json の enabled）
 var reveal_teams: Array = [0, 1]           # まわりの木を抜く陣営（霧の中の敵は抜かない、などに使う）
 var reveal_config := {}
 var _rv_mask: SubViewport                  # ユニットだけを描いた目印の絵
@@ -702,12 +702,13 @@ func _rv_pass(src: SubViewport, horizontal: bool) -> Array:
 
 
 func _make_reveal(_R: int) -> void:
-	reveal_config = {"mode": "cutout", "opacity": 0.3, "pattern": "blue_noise", "steps": 0, "inner": 3, "edge": 14, "stretch_y": 0.8, "teams": [0, 1]}
+	reveal_config = {"enabled": false, "mode": "cutout", "opacity": 0.3, "pattern": "blue_noise", "steps": 0, "inner": 3, "edge": 14, "stretch_y": 0.8, "teams": [0, 1]}
 	var f := FileAccess.open("res://data/battle/reveal.json", FileAccess.READ)
 	if f != null:
 		var d = JSON.parse_string(f.get_as_text())
 		if typeof(d) == TYPE_DICTIONARY: reveal_config.merge(d, true)
 	reveal_teams = reveal_config.get("teams", [0, 1])
+	reveal_enabled = bool(reveal_config.get("enabled", false))
 	_rv_mask = _rv_viewport()
 	_rv_root = Node2D.new()
 	_rv_mask.add_child(_rv_root)
