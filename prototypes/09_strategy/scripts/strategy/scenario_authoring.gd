@@ -3,12 +3,15 @@ extends RefCounted
 
 const Flow := preload("scenario_event.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
+const Assets := preload("scenario_assets.gd")
 
 var data := {}
 var problem := ""
+var _portable_root := ""
 
 
 func open(path: String) -> Error:
+	problem = ""
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return FileAccess.get_open_error()
@@ -20,7 +23,16 @@ func open(path: String) -> Error:
 	problem = validate(decoded.data)
 	if not problem.is_empty():
 		return ERR_INVALID_DATA
+	var home := ""
+	if decoded.data.get("portable_assets") == 1:
+		home = ProjectSettings.globalize_path(path).get_base_dir().simplify_path()
+		var assets := Assets.new()
+		assets.resolve(decoded.data, home)
+		if not assets.problem.is_empty():
+			problem = assets.problem
+			return ERR_INVALID_DATA
 	data = decoded.data
+	_portable_root = home
 	return OK
 
 
@@ -29,11 +41,34 @@ func save(path: String) -> Error:
 	if not problem.is_empty():
 		return ERR_INVALID_DATA
 	var destination := ProjectSettings.globalize_path(path)
+	var payload := data
+	if not _portable_root.is_empty():
+		payload = data.duplicate(true)
+		if destination.get_base_dir().simplify_path() == _portable_root:
+			Assets.retain_relative_paths(payload, _portable_root)
+		else:
+			payload.erase("portable_assets")
+	return _write_document(destination, payload)
+
+
+# 個別の保存とは別に、この作品が参照する外部の素材も書き出す。
+func export_portable(folder: String) -> Error:
+	problem = validate(data)
+	if not problem.is_empty():
+		return ERR_INVALID_DATA
+	var assets := Assets.new()
+	var result := assets.export_folder(ProjectSettings.globalize_path(folder), data, _write_document)
+	problem = assets.problem
+	return result
+
+
+# JSONの中身を先に一時ファイルに書き、すべて書けたときだけ差し替える。
+static func _write_document(destination: String, payload: Dictionary) -> Error:
 	var temp := "%s.%d.tmp" % [destination, Time.get_ticks_usec()]
 	var file := FileAccess.open(temp, FileAccess.WRITE)
 	if file == null:
 		return FileAccess.get_open_error()
-	file.store_string(JSON.stringify(data, " ", false, true) + "\n")
+	file.store_string(JSON.stringify(payload, " ", false, true) + "\n")
 	file.flush()
 	var result := file.get_error()
 	file.close()
