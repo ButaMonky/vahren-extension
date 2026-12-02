@@ -39,8 +39,8 @@ func _initialize() -> void:
 	main.view.set_reveal_enabled(args.get("reveal", "1") == "1")
 	main.view.set_fade_all(float(args.get("fade", "0")))
 	var cfg := {}
-	for k in ["pattern"]: if args.has(k): cfg[k] = args[k]
-	for k in ["steps", "inner", "edge"]: if args.has(k): cfg[k] = float(args[k])
+	for k in ["pattern", "mode"]: if args.has(k): cfg[k] = args[k]
+	for k in ["steps", "inner", "edge", "opacity"]: if args.has(k): cfg[k] = float(args[k])
 	main.view.set_reveal_config(cfg)
 	main.view.advance(0.0)
 	main.camera.position = main.view.world(mid.x + 1, mid.y + 1, main.view.renderer.ground_at(mid.x, mid.y))

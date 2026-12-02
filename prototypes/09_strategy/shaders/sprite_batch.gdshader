@@ -17,6 +17,8 @@ uniform float reveal_inner = 3.0;    // ユニットの輪郭からこの画素�
 uniform float reveal_edge = 14.0;    // そこから外へ、この幅で網点を薄くしていく
 uniform int reveal_pattern = 0;      // 0 ブルーノイズ・1 Bayer 2×2・2 Bayer 4×4・3 Bayer 8×8
 uniform int reveal_steps = 0;        // 0 なめらか・3 = 25/50/75% の3段・1 = 50% の1段
+uniform int reveal_mode = 1;         // 0 網点で抜く・1 切り抜き（ふちをぼかし、半透明で残す）
+uniform float reveal_opacity = 0.3;  // 切り抜き：穴の中の木の濃さ（0 で全部消す、1 で消さない）
 uniform float fade_all = 0.0;        // 0 より大きいと、抜ける物すべてをこの割合で抜く（キーで一時的に）
 
 float bayer(ivec2 p, int bits) {
@@ -93,12 +95,16 @@ void fragment() {
 					if (depth > unit_depth + 0.25) {
 						float d = m.b * 255.0 * reveal_scale;
 						float k = d <= reveal_inner ? 1.0 : clamp(1.0 - (d - reveal_inner) / reveal_edge, 0.0, 1.0);
-						cut = max(cut, quantize(k));
+						cut = max(cut, reveal_mode == 1 ? smoothstep(0.0, 1.0, k) : quantize(k));
 					}
 				}
 			}
 		}
-		if (cut >= 1.0 || (cut > 0.0 && threshold(ivec2(floor(world_pos))) < cut)) discard;
+		if (reveal_mode == 1 && fade_all <= 0.0) {
+			// 切り抜き：ふちはなめらかに、穴の中は半透明で残す
+			c.a *= mix(1.0, reveal_opacity, cut);
+			if (c.a <= 0.003) discard;
+		} else if (cut >= 1.0 || (cut > 0.0 && threshold(ivec2(floor(world_pos))) < cut)) discard;
 	}
 	if (hidden) {
 		if (kind > 0.5 || c.a < 0.5) {
