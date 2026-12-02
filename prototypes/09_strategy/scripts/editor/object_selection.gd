@@ -238,11 +238,16 @@ func _range(ed, surface, additive := false) -> void:
 	var b := _local(ed,surface,endpoint)
 	var rect := Rect2(a,b-a).abs().grow(0.001)
 	var items := _layout(ed,surface)
-	if not additive: selected.clear()
+	var already_selected := {}
+	if additive:
+		for i in selected:
+			already_selected[i] = true
+	else:
+		selected.clear()
 	for i in items.size():
 		var record: Dictionary = items[i]
 		if record.polygons.is_empty() or not rect.intersects(record.bounds,true): continue
-		if selected.has(i): continue
+		if already_selected.has(i): continue
 		if i < ed.map.objects.size() and not passes(ed, ed.map.objects[i]): continue
 		if rect.encloses(record.bounds):
 			selected.append(i)
