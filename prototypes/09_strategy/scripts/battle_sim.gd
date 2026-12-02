@@ -568,6 +568,8 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		var path := String(squad.get("leader_motion", ""))
 		var skill: Variant = squad.get("leader_skill")
 		var custom := preload("res://scripts/combat_skill.gd").valid(skill)
+		if custom and skill.kind == "homing_shot":
+			custom = native.has_method("get_homing_shots")
 		if not path.is_empty() or custom:
 			var key := [id, path, skill]
 			if not overrides.has(key):

@@ -46,6 +46,7 @@ var selected := {}                              # 選んでいる部隊の id �
 var sprite_ms := 0.0                            # 測定用：描く物を集めて詰めるのにかかった時間
 var _grid_layer: GridLayer
 var _hp_layer: HpLayer
+var _homing_layer: HomingLayer
 var _zone_layer: ZoneLayer
 const TerrainAmbient := preload("terrain_ambient.gd")
 var ambient_cells := TerrainAmbient.Cells.new()
@@ -247,6 +248,26 @@ class HpLayer extends Node2D:
 				view.draw_effects(self, i)
 
 
+# 戦闘の計算から現在位置だけを受け取り、地図の位置に発光する弾を描く。
+class HomingLayer extends Node2D:
+	var view
+	var positions := PackedVector2Array()
+
+	func refresh() -> void:
+		var next: PackedVector2Array = view.sim.native.get_homing_shots()
+		if not next.is_empty() or not positions.is_empty():
+			positions = next
+			queue_redraw()
+
+	func _draw() -> void:
+		for p: Vector2 in positions:
+			var height: float = view.renderer.ground_at(p.x, p.y)
+			var point: Vector2 = view.world(p.x, p.y, height) - Vector2(0, 9)
+			if view.cull_rect.has_point(point):
+				draw_circle(point, 6.0, Color(0.24, 0.87, 1.0, 0.35), true, -1, true)
+				draw_circle(point, 3.0, Color("#b9fff2"), true, -1, true)
+
+
 class GridLayer extends Node2D:
 	var view
 	func _draw() -> void:
@@ -336,6 +357,11 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_hp_layer.view = self
 	_hp_layer.z_index = 3
 	add_child(_hp_layer)
+	if sim.types.any(func(type: Dictionary) -> bool: return type.has("homing_shot")):
+		_homing_layer = HomingLayer.new()
+		_homing_layer.view = self
+		_homing_layer.z_index = 3
+		add_child(_homing_layer)
 
 
 # 深度の絵を作る。背景と同じ大きさの、画面に出ない絵に一度だけ描く
@@ -1341,6 +1367,8 @@ func advance(delta: float) -> void:
 	_apply_terrain_changes()
 	anim_time += delta
 	_hp_layer.queue_redraw()
+	if _homing_layer != null:
+		_homing_layer.refresh()
 	# 描く物を C++ で集めて、MultiMesh に詰める
 	var sel := PackedInt32Array()
 	for sid in selected:
