@@ -87,6 +87,14 @@ func _draw() -> void:
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 
 
+# 台本の選択欄と再生で同じ動きの文書を参照する。
+func expression_options(source: String) -> Dictionary:
+	var options := {"": "基本"}
+	if source.ends_with(".json"):
+		for id: String in _rig(source).get("expressions", {}):
+			options[id] = id
+	return options
+
 func _draw_portrait(frame: Dictionary, world: Transform2D) -> void:
 	var p: Dictionary = frame.pose
 	var pose_transform := world * Transform2D(deg_to_rad(p.rotation), Vector2.ONE * p.scale, 0, Vector2(p.x, p.y))
@@ -100,11 +108,10 @@ func _draw_portrait(frame: Dictionary, world: Transform2D) -> void:
 	var rig := _rig(frame.source)
 	if rig.is_empty():
 		return
-	var callback := Rig.sample(rig, p.clip, p.get("clip_offset", frame.offset), p.facing)
-	var expression: Dictionary = rig.get("expressions", {}).get(p.expression, {})
+	var callback := Rig.sample(rig, p.clip, p.get("clip_offset", frame.offset), p.facing, null, p.expression)
 	var rig_path := Rig.image_path("res://data/strategy/scenario.json", frame.source)
 	for part: Dictionary in callback.parts:
-		var image := _texture(Rig.image_path(rig_path, expression.get(part.id, part.image)))
+		var image := _texture(Rig.image_path(rig_path, part.image))
 		if image == null:
 			continue
 		draw_set_transform_matrix(pose_transform * part.transform)
