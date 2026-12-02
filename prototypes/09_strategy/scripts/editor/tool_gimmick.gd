@@ -8,7 +8,7 @@ extends "res://scripts/editor/editor_tool.gd"
 const EventList := preload("res://scripts/editor/gimmick_event_list.gd")
 const Schema := preload("res://scripts/editor/gimmick_schema.gd")
 const TimelineView := preload("res://scripts/editor/timeline_view.gd")
-const BattleSim := preload("res://scripts/battle_sim.gd")
+const GimmickRunner := preload("res://scripts/gimmick_runner.gd")
 const GimmickView := preload("res://scripts/gimmick_view.gd")
 const RATE := 30
 
@@ -17,6 +17,7 @@ var selected := -1              # 選んでいるトラック
 var time := 0.0                 # 再生位置（秒）
 var playing := false
 var loop_span := false
+var ensemble_preview := false     # 戦闘開始を起点に、時間指定の台本を重ねて下見する
 var speed := 1.0
 var picking := ""               # 地図で引いている項目（"area" など）。"path" は道筋をクリックで足す
 var _pick_start := Vector2i(-1, -1)
@@ -26,6 +27,10 @@ var _path_i := -1
 var _panel: Control             # 下の欄
 var _timeline: TimelineView
 var _time_label: Label
+var _ensemble_button: CheckButton
+var _ensemble_notice: Label
+var _loop_button: CheckBox
+var _timeline_picker: OptionButton
 var _play_button: Button
 var _props: VBoxContainer
 var _events: VBoxContainer
@@ -33,6 +38,7 @@ var _add_track: MenuButton
 var _selected_path := ""
 var _event_map_id := 0
 var _seen_docs: Array = []
+var _ensemble_rows: Array[Dictionary] = []
 
 # 再生（試しに動かす）
 var _preview := false
@@ -41,7 +47,7 @@ var _snap_objects: Array = []
 var _snap_cover := {}
 var _snap_heights := PackedInt32Array()
 var _snap_edge := PackedByteArray()
-var _psim                       # 台本を動かすための計算（ユニットなし）
+var _preview_runner: GimmickRunner  # 戦闘と同じ台本の計算を、表示する地図に適用する
 var _ptick := 0
 var _pchanged := {}             # 再生で変わったマス（止めたときに描き直す）
 var _gv                         # GimmickView（見た目）
@@ -73,13 +79,15 @@ func doc() -> Dictionary:
 
 
 func select_event(i: int) -> void:
-	stop()
+	if not ensemble_preview:
+		stop()
 	var docs: Array = editor.gimmick_docs
 	doc_i = clampi(i, 0, maxi(0, docs.size() - 1))
 	_selected_path = String(docs[doc_i].path) if not docs.is_empty() else ""
 	selected = -1
 	picking = ""
-	time = 0.0
+	if not ensemble_preview:
+		time = 0.0
 	_refresh_events()
 	_redraw()
 
@@ -159,12 +167,20 @@ func set_event_trigger(area: String, object_name: String, lua: String) -> void:
 
 
 func _refresh_events() -> void:
-	_event_map_id = editor.map.get_instance_id()
+	var map_id: int = editor.map.get_instance_id()
+	if not ensemble_preview:
+		_ensemble_rows.clear()
+	elif _ensemble_rows.is_empty() or map_id != _event_map_id or not is_same(_seen_docs, editor.gimmick_docs):
+		_ensemble_rows = _collect_ensemble_rows()
+	_event_map_id = map_id
 	_seen_docs = editor.gimmick_docs
 	if is_instance_valid(_events):
 		_events.refresh()
 	if is_instance_valid(_add_track):
-		_add_track.disabled = doc().is_empty()
+		_add_track.disabled = ensemble_preview or doc().is_empty()
+	if is_instance_valid(_ensemble_button):
+		_ensemble_button.disabled = not ensemble_preview and editor.gimmick_docs.is_empty()
+		_refresh_ensemble_notice()
 	_build_props()
 
 
@@ -221,7 +237,7 @@ func changed() -> void:
 		if doc().is_empty():
 			stop()
 		else:
-			_restart_at(time)
+			_restart_at(time, true)
 	_redraw()
 
 
@@ -233,7 +249,7 @@ func _redraw() -> void:
 		_frame_sheet.sync()
 	if is_instance_valid(_bulk_key_button):
 		var trs := tracks()
-		_bulk_key_button.disabled = selected < 0 or selected >= trs.size() or Schema.key_lists(trs[selected]).is_empty()
+		_bulk_key_button.disabled = ensemble_preview or selected < 0 or selected >= trs.size() or Schema.key_lists(trs[selected]).is_empty()
 
 
 # ---------- 道具を選んだ・やめた ----------
@@ -272,10 +288,10 @@ func _make_panel() -> void:
 	bar.add_child(_time_label)
 	bar.add_child(editor._button("◀ 1コマ", _step_frame.bind(-1)))
 	bar.add_child(editor._button("1コマ ▶", _step_frame.bind(1)))
-	var loop := CheckBox.new()
-	loop.text = "選択区間をループ"
-	loop.toggled.connect(func(on: bool): loop_span = on)
-	bar.add_child(loop)
+	_loop_button = CheckBox.new()
+	_loop_button.text = "選択区間をループ"
+	_loop_button.toggled.connect(func(on: bool): loop_span = on)
+	bar.add_child(_loop_button)
 	var note := Label.new()
 	note.text = "Ctrl＋ホイールで時間軸を拡大"
 	note.clip_text = true
@@ -285,20 +301,31 @@ func _make_panel() -> void:
 	bar.add_child(note)
 	v.add_child(bar)
 	var views := HBoxContainer.new()
-	var picker := OptionButton.new()
-	picker.name = "GimmickTimelineMode"
+	_timeline_picker = OptionButton.new()
+	_timeline_picker.name = "GimmickTimelineMode"
 	for caption in ["帯", "項目のキー", "コマ表"]:
-		picker.add_item(caption)
-	picker.tooltip_text = "同じ台本を別の形で表示する"
-	picker.item_selected.connect(_set_timeline_view)
-	views.add_child(picker)
+		_timeline_picker.add_item(caption)
+	_timeline_picker.tooltip_text = "同じ台本を別の形で表示する"
+	_timeline_picker.item_selected.connect(_set_timeline_view)
+	views.add_child(_timeline_picker)
 	var fit: Button = editor._button("全体を表示", func() -> void: _timeline.fit_event())
-	fit.tooltip_text = "選んだイベントの始まりから最後までを時間軸に収める"
+	fit.tooltip_text = "下見に使う台本の始まりから最後までを時間軸に収める"
 	views.add_child(fit)
 	_bulk_key_button = editor._button("全項目にキー", _add_all_property_keys)
 	_bulk_key_button.tooltip_text = "選んだトラックのすべての項目に、今のコマの値を記録する"
 	_bulk_key_button.disabled = true
 	views.add_child(_bulk_key_button)
+	_ensemble_button = CheckButton.new()
+	_ensemble_button.name = "GimmickEnsemblePreview"
+	_ensemble_button.text = "戦闘全体の下見"
+	_ensemble_button.tooltip_text = "戦闘開始を0秒として、複数の台本を重ねて確認する。帯は最後に設定した時刻までを示します"
+	_ensemble_button.toggled.connect(set_ensemble_preview)
+	views.add_child(_ensemble_button)
+	_ensemble_notice = Label.new()
+	_ensemble_notice.name = "GimmickEnsembleNotice"
+	_ensemble_notice.clip_text = true
+	_ensemble_notice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	views.add_child(_ensemble_notice)
 	v.add_child(views)
 	_timeline = TimelineView.new()
 	_timeline.name = "TimelineView"
@@ -314,6 +341,9 @@ func _make_panel() -> void:
 	_frame_sheet.hide()
 	v.add_child(_frame_sheet)
 	_panel = v
+	_ensemble_button.set_pressed_no_signal(ensemble_preview)
+	_ensemble_button.disabled = not ensemble_preview and editor.gimmick_docs.is_empty()
+	_refresh_ensemble_notice()
 	_redraw()
 
 
@@ -322,11 +352,75 @@ var _bulk_key_button: Button
 
 
 func _set_timeline_view(index: int) -> void:
-	_timeline.visible = index != 2
-	_frame_sheet.visible = index == 2
-	if index != 2:
+	_timeline.visible = ensemble_preview or index != 2
+	_frame_sheet.visible = not ensemble_preview and index == 2
+	if not ensemble_preview and index != 2:
 		_timeline.set_display_mode("bands" if index == 0 else "keys")
 	_redraw()
+
+
+# 個別の時刻と戦闘全体の時刻を切り替える前に、元の地図へ戻す。
+func set_ensemble_preview(enabled: bool) -> void:
+	if enabled == ensemble_preview or (enabled and editor.gimmick_docs.is_empty()):
+		return
+	stop()
+	ensemble_preview = enabled
+	time = 0.0
+	picking = ""
+	_ensemble_button.set_pressed_no_signal(enabled)
+	_timeline_picker.disabled = enabled
+	_loop_button.disabled = enabled
+	_refresh_events()
+	_set_timeline_view(_timeline_picker.selected)
+	if enabled:
+		seek(0.0)
+	else:
+		_redraw()
+
+
+# 実戦では部隊の状態で発動する台本を、発動時刻が決まっている台本から分ける。
+func _has_lua_trigger(event: Dictionary) -> bool:
+	var condition: Variant = event.get("trigger")
+	return condition is Dictionary and not String(condition.get("lua", "")).strip_edges().is_empty()
+
+
+# 戦闘開始を基準にして、イベントごとの帯と条件の有無を下段に表示する。
+func ensemble_rows() -> Array[Dictionary]:
+	return _ensemble_rows
+
+
+func _collect_ensemble_rows() -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	for entry: Dictionary in editor.gimmick_docs:
+		var event: Dictionary = entry.data
+		var start: float = float(event.get("start", {}).get("t", 0.0))
+		var end := 0.0
+		for track: Dictionary in event.get("tracks", []):
+			end = maxf(end, Schema.span(track).y)
+			for mark: Array in Schema.marks(track):
+				end = maxf(end, float(mark[2]))
+			for key: String in Schema.key_lists(track):
+				for point: Array in track[key]:
+					end = maxf(end, float(point[0]))
+		rows.append({"name": String(event.get("name", entry.path)), "start": start,
+			"end": start + end, "pending": _has_lua_trigger(event)})
+	return rows
+
+
+# 条件待ちの台本は一覧に残し、再生される条件を説明する。
+func _refresh_ensemble_notice() -> void:
+	_ensemble_notice.visible = ensemble_preview
+	if not ensemble_preview:
+		return
+	var waiting := PackedStringArray()
+	for entry: Dictionary in editor.gimmick_docs:
+		if _has_lua_trigger(entry.data):
+			waiting.append(String(entry.data.get("name", entry.path)))
+	var caption := "戦闘開始からの時刻　・　帯をドラッグして下見"
+	if not waiting.is_empty():
+		caption = "Lua条件で始まる台本は待機中（%s）　・　個別の下見で確認できます" % "、".join(waiting)
+	_ensemble_notice.text = caption
+	_ensemble_notice.tooltip_text = caption
 
 
 func _add_all_property_keys() -> void:
@@ -391,7 +485,10 @@ func _build_props() -> void:
 	if _props == null or not is_instance_valid(_props):
 		return
 	for ch in _props.get_children():
+		_props.remove_child(ch)
 		ch.queue_free()
+	if ensemble_preview:
+		return
 	var trs := tracks()
 	if selected < 0 or selected >= trs.size():
 		_props.add_child(editor.make_note("タイムラインの行をクリックすると、そのトラックの設定がここに出ます"))
@@ -711,13 +808,31 @@ func draw_preview(node: Node2D) -> void:
 	draw_projected_preview(node, editor)
 
 
+# 二画面で同じ台本と相対時刻を使い、戦闘開始前の台本を描かない。
+func _projected_tracks() -> Array[Dictionary]:
+	var projected: Array[Dictionary] = []
+	if ensemble_preview:
+		if _preview_runner == null:
+			return projected
+		for event: Dictionary in _preview_runner.gimmicks:
+			var start: int = event.start
+			if _ptick >= start:
+				for track: Dictionary in event.data.get("tracks", []):
+					projected.append({"track": track, "selected": false, "tick": _ptick - start,
+						"time": time - float(start) / _preview_runner.rate})
+	else:
+		var trs := tracks()
+		for i in trs.size():
+			projected.append({"track": trs[i], "selected": i == selected, "tick": _ptick, "time": time})
+	return projected
+
+
 func draw_projected_preview(node: Node2D, surface) -> void:
-	var trs := tracks()
-	for i in trs.size():
-		var tr: Dictionary = trs[i]
-		var sel := i == selected
+	for entry: Dictionary in _projected_tracks():
+		var tr: Dictionary = entry.track
+		var sel: bool = entry.selected
 		if tr["type"] == "hazard":
-			if _preview and not Schema.hazard_active_at(tr, _ptick, RATE):
+			if _preview and not Schema.hazard_active_at(tr, entry.tick, _preview_runner.rate):
 				continue
 			if tr.get("shape") == "circle" and tr.get("center") is Array:
 				var center := Vector2(float(tr.center[0]), float(tr.center[1]))
@@ -733,7 +848,7 @@ func draw_projected_preview(node: Node2D, surface) -> void:
 				editor.draw_ground_rect(node, rr, Color(col, a), Color(col, 0.20 if tr["type"] == "hazard" else (0.10 if sel else 0.0)), surface)
 		if tr["type"] == "sprite":
 			if _preview and surface != editor:
-				_draw_projected_sprites(node, surface, tr)
+				_draw_projected_sprites(node, surface, tr, entry.time)
 			for path in tr["paths"]:
 				var pts := PackedVector2Array()
 				for p in path:
@@ -752,14 +867,14 @@ func draw_projected_preview(node: Node2D, surface) -> void:
 		editor.draw_ground_rect(node, Rect2i(a, b - a + Vector2i.ONE), Color(1, 1, 0.6, 0.95), Color(1, 1, 0.6, 0.15), surface)
 
 
-func _draw_projected_sprites(node: Node2D, surface, track: Dictionary) -> void:
+func _draw_projected_sprites(node: Node2D, surface, track: Dictionary, local_time: float) -> void:
 	var clip := preload("res://scripts/map_anim_clip.gd").get_clip(String(track.get("anim", "")))
 	if clip.is_empty():
 		return
 	var zoom: float = surface.zoom_value
 	var art_scale := zoom * clampf(float(track.get("appearance", {}).get("scale", 1)), 0.1, 8.0)
 	for path: Array in track.get("paths", []):
-		var pose := GimmickView.sample_sprite(path, time, track, editor.view.step)
+		var pose := GimmickView.sample_sprite(path, local_time, track, editor.view.step)
 		if pose.is_empty():
 			continue
 		var frame: Texture2D = clip.frames[GimmickView.frame_at(track, pose.frame_time, clip.frames.size())]
@@ -783,7 +898,7 @@ func process(delta: float) -> void:
 		_gv.show_map_sprites = not editor.split_view.enabled
 	if playing:
 		var next := time + delta * speed
-		if loop_span and selected >= 0 and selected < tracks().size():
+		if not ensemble_preview and loop_span and selected >= 0 and selected < tracks().size():
 			var bounds := Schema.span(tracks()[selected])
 			if bounds.x >= 0 and bounds.y > bounds.x:
 				if next < bounds.x: next = bounds.x
@@ -792,14 +907,15 @@ func process(delta: float) -> void:
 	elif _preview and _gv != null:
 		_gv.update(time, delta)
 	if _time_label != null:
-		_time_label.text = "台本 %.2f 秒%s" % [time, "（再生中）" if playing else ("（止めている）" if _preview else "")]
+		var clock := "戦闘" if ensemble_preview else "台本"
+		_time_label.text = "%s %.2f 秒%s" % [clock, time, "（再生中）" if playing else ("（止めている）" if _preview else "")]
 
 
 # 再生を止め、選択した絵の速度で正確に1コマ進める・戻す。
 func _step_frame(direction: int) -> void:
 	if playing: toggle_play()
-	var fps := float(RATE)
-	if selected >= 0 and selected < tracks().size() and tracks()[selected].type == "sprite":
+	var fps := float(editor.data["rules"].get("tick_rate", RATE))
+	if not ensemble_preview and selected >= 0 and selected < tracks().size() and tracks()[selected].type == "sprite":
 		fps = maxf(1, float(tracks()[selected].get("fps", 12)))
 	seek(time + direction / fps)
 
@@ -819,14 +935,11 @@ func seek(t: float) -> void:
 	time = maxf(0.0, t)
 	if not _preview:
 		_start_preview()
-	var target := int(round(time * RATE))
+	var target := roundi(time * _preview_runner.rate)
 	if target < _ptick:
 		_restart_at(time)
 		return
-	while _ptick < target:
-		_ptick += 1
-		_psim.gimmicks.step(_ptick)
-	_flush_changes()
+	_advance_preview(target)
 	if _gv != null:
 		_gv.update(time, maxf(0.0, time - prev))
 	_redraw()
@@ -846,11 +959,23 @@ func _start_preview() -> void:
 
 
 func _make_runner() -> void:
-	_psim = BattleSim.new()
-	var local_doc := doc().duplicate(true)
-	local_doc.erase("trigger")
-	local_doc.start = {"type": "time", "t": 0}
-	_psim.setup(editor.map, {"squads": []}, editor.data["units"], editor.data["rules"], 1, [local_doc], {}, {}, false)
+	_preview_runner = GimmickRunner.new()
+	var preview_docs: Array = []
+	if ensemble_preview:
+		for entry: Dictionary in editor.gimmick_docs:
+			if not _has_lua_trigger(entry.data):
+				preview_docs.append(entry.data.duplicate(true))
+	else:
+		var local_doc := doc().duplicate(true)
+		local_doc.erase("trigger")
+		local_doc.start = {"type": "time", "t": 0}
+		preview_docs.append(local_doc)
+	_preview_runner.setup_preview(editor.map, preview_docs, int(editor.data["rules"].get("tick_rate", RATE)))
+	_reset_preview_view()
+
+
+# 巻き戻し時の音や粒子を止め、生成済みの素材を引き継ぐ。
+func _reset_preview_view() -> void:
 	_ptick = 0
 	var previous = _gv
 	_gv = GimmickView.new()
@@ -860,39 +985,48 @@ func _make_runner() -> void:
 		previous.queue_free()
 	_gv.show_map_sprites = not editor.split_view.enabled
 	editor.add_child(_gv)
-	_gv.setup(editor.view, editor.camera, _psim.gimmicks)
+	_gv.setup(editor.view, editor.camera, _preview_runner)
 	# 0 秒に置いた変化も最初のコマから表示する。
-	_psim.gimmicks.step(0)
+	_preview_runner.advance_preview(0, 0)
+
+
+# 地図・描画への通知は再生位置を動かすごとに一度だけ送る。
+func _advance_preview(target: int) -> void:
+	_preview_runner.advance_preview(_ptick + 1, target)
+	_ptick = target
+	_flush_changes()
 
 
 func _flush_changes() -> void:
-	var ch: Array = _psim.gimmicks.changed
-	if _psim.gimmicks.get("object_track_changed") == true:
-		_psim.gimmicks.object_track_changed = false
+	var ch := _preview_runner.take_preview_changes()
+	if _preview_runner.object_track_changed:
+		_preview_runner.object_track_changed = false
 		editor.view.rebuild_batch()
 	if ch.is_empty():
 		return
 	for c in ch:
 		_pchanged[c] = true
+	editor.map._edges.clear()
 	editor.revision += 1
 	editor.view.terrain_changed(ch)
 	if editor.overview.source == editor.map:
 		editor.overview.update_cells(ch, true)
-	_psim.gimmicks.changed.clear()
 
 
-# 地図をもとに戻してから、時間 t の様子まで進め直す
-func _restart_at(t: float) -> void:
+
+# 地図をもとに戻してから、時間 t の様子まで進め直す。
+func _restart_at(t: float, tracks_changed := false) -> void:
 	_restore_map()
-	_make_runner()
+	if tracks_changed:
+		_make_runner()
+	else:
+		_preview_runner.rewind_preview()
+		_reset_preview_view()
 	time = t
-	var target := int(round(time * RATE))
-	while _ptick < target:
-		_ptick += 1
-		_psim.gimmicks.step(_ptick)
-	_flush_changes()
+	_advance_preview(roundi(time * _preview_runner.rate))
 	if _gv != null:
 		_gv.update(time, 0.0)
+	_redraw()
 
 
 func _restore_map() -> void:
@@ -907,6 +1041,7 @@ func _restore_map() -> void:
 		editor.map.rebuild_objects()
 		editor.view.rebuild_batch()
 	if not _pchanged.is_empty():
+		editor.map._edges.clear()
 		editor.revision += 1
 		var changed_cells: Array[Vector2i] = []
 		changed_cells.assign(_pchanged.keys())
@@ -935,7 +1070,7 @@ func stop() -> void:
 		return
 	_restore_map()
 	_preview = false
-	_psim = null
+	_preview_runner = null
 	_snap_terrain = []
 	_snap_objects = []
 	_snap_cover = {}

@@ -108,7 +108,7 @@ func _append_active_gimmicks() -> void:
 				thunder = track
 		var start: float = float(g["start"]) / float(runner.rate)
 		for tr in g["data"].get("tracks", []):
-			var it := {"g": start, "tr": tr, "conditional": g.data.has("trigger")}
+			var it := {"g": start, "tr": tr}
 			match String(tr["type"]):
 				"rain":
 					var kind := "snow" if tr.get("kind", "rain") == "snow" else "rain"
@@ -179,7 +179,7 @@ func update(t: float, delta: float) -> void:
 	for it in _items:
 		var tr: Dictionary = it["tr"]
 		var tl: float = t - float(it["g"])
-		if it.conditional and tl < 0.0:
+		if tl < 0.0:
 			continue
 		match String(tr["type"]):
 			"rain":
