@@ -515,6 +515,15 @@ func _show_record() -> void:
 	_check("ObjectMakerWalkable", "上に乗れる（足場）", bool(draft.get("walkable", false)), func(b): _put("walkable", b))
 	_check("ObjectMakerPassable", "通れる", bool(draft.get("passable", true)), func(b): _put("passable", b))
 	_check("ObjectMakerDirectional", "向きがある", bool(draft.get("directional", false)), func(b): _put("directional", b))
+	_check("ObjectMakerOverlap", "ほかの物と同じマスに重ねて置ける", bool(draft.get("overlap", false)), func(b):
+		if b: _put("overlap", true)
+		else: draft.erase("overlap"); _put("name", draft.get("name", "")))
+	_number("ObjectMakerLift", "浮かせる高さ（既定）", float(draft.get("lift", 0)), 0, 200, func(v):
+		if int(v) <= 0: draft.erase("lift"); _put("name", draft.get("name", ""))
+		else: _put("lift", int(v)))
+	_check("ObjectMakerDecal", "地面に描く物（道路・文字など）", bool(draft.get("decal", false)), func(b):
+		if b: _put("decal", true)
+		else: draft.erase("decal"); _put("name", draft.get("name", "")))
 	_link_section()
 	_form.add_child(_heading("体力（0 なら壊れない）"))
 	_number("ObjectMakerHp", "体力", float(draft.get("hp", 0)), 0, 99999, func(v):

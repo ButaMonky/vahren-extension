@@ -224,6 +224,33 @@ func build_options(box: VBoxContainer) -> void:
 			b.pressed.connect(func() -> void: dir = i)
 			dr.add_child(b)
 		box.add_child(dr)
+	# 浮かせる高さ（アドバルーン・鳥・雲など）。浮かせた物は下を通れ、ほかの物と同じマスに置ける
+	if not d.is_empty() and not bool(d.get("decal", false)) and mode in [Mode.PLACE, Mode.LINE, Mode.ALONG, Mode.SCATTER]:
+		var lr := HBoxContainer.new()
+		var lift_on := CheckBox.new()
+		lift_on.name = "ObjectLiftOn"
+		lift_on.text = "浮かせる"
+		var def_lift := int(d.get("lift", 0))
+		lift_on.button_pressed = editor.place_lift > 0 or (editor.place_lift < 0 and def_lift > 0)
+		lr.add_child(lift_on)
+		var lift_val = preload("number_slider.gd").new()
+		lift_val.name = "ObjectLift"
+		lift_val.min_value = 1
+		lift_val.max_value = 200
+		lift_val.value = editor.place_lift if editor.place_lift > 0 else (def_lift if def_lift > 0 else 30)
+		lift_val.suffix = "（%d px）" % int(lift_val.value * 2)
+		lift_val.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lift_val.editable = lift_on.button_pressed
+		lr.add_child(lift_val)
+		var apply_lift := func() -> void:
+			editor.place_lift = int(lift_val.value) if lift_on.button_pressed else 0
+			lift_val.editable = lift_on.button_pressed
+			lift_val.suffix = "（%d px）" % int(lift_val.value * 2)
+		lift_on.toggled.connect(func(_on: bool) -> void: apply_lift.call())
+		lift_val.value_changed.connect(func(_v: float) -> void: apply_lift.call())
+		box.add_child(lr)
+		if bool(d.get("overlap", false)):
+			box.add_child(editor.make_note("この物は、ほかの物と同じマスに重ねて置けます。"))
 	if not d.is_empty():
 		var info := "足場（上に乗れる）" if bool(d.get("walkable", false)) else ("通れる" if bool(d.get("passable", true)) else "通れない")
 		box.add_child(editor.make_note("%s：%s。占めるマス %d" % [String(d.get("name", current)), info, d.get("cells", [[0, 0]]).size()]))

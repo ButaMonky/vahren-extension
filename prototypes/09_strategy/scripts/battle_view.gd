@@ -620,8 +620,9 @@ func _add_statics() -> void:
 		var anchor: Array = def.get("anchor", [0.5, 0.5])
 		var p := Vector2(float(ob["x"]) + float(anchor[0]) + float(ob["dx"]), float(ob["y"]) + float(anchor[1]) + float(ob["dy"]))
 		var foot: Vector2 = batcher_foot(key, def)
-		# 物の上に置いた物は、下の物の上の面に立つ
-		var at := world(p.x, p.y, renderer.ground_at(p.x, p.y) + float(ob["base"])) - foot
+		# 物の上に置いた物は、下の物の上の面に立つ。浮かせた物はさらに上
+		var lift := float(sim.map.object_lift(ob))
+		var at := world(p.x, p.y, renderer.ground_at(p.x, p.y) + float(ob["base"]) + lift) - foot
 		# 足元の手前の角まで隠れないよう、占めるマスの広さぶん余裕をとる
 		var mx := 0
 		var my := 0
@@ -630,6 +631,8 @@ func _add_statics() -> void:
 			my = maxi(my, int(c[1]))
 		var margin: float = (mx + 1 - float(anchor[0])) + (my + 1 - float(anchor[1])) + 0.05
 		var depth := p.x + p.y
+		if lift > 0.0:
+			margin += 0.6   # 浮いた物は、下の物やユニットより少し手前に描く
 		if bool(def.get("walkable", false)):
 			# 足場の物は少し先に描く（上に乗ったユニット・物が、物の後に描かれるように）
 			depth -= 0.9

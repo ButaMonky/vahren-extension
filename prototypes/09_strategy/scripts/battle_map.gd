@@ -177,6 +177,8 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 			if o.has(key): ob[key] = float(o[key])
 		if o.has("team"):
 			ob["team"] = int(o["team"])
+		if o.has("lift"):
+			ob["lift"] = int(o["lift"])
 		objects.append(ob)
 	rebuild_objects()
 	auto_placement = ClassDB.instantiate("AutoPlacementNative")
@@ -283,6 +285,16 @@ static func obj_props(ob: Dictionary) -> Dictionary:
 var decal_at := {}
 
 
+# 浮かせる高さ（高さの単位。置いた物ごと。無ければ定義の lift）
+static func object_lift(ob: Dictionary) -> int:
+	return int(ob.get("lift", ob["def"].get("lift", 0)))
+
+
+# 同じマスに重ねて置ける物か（定義の overlap、地面に描く物、浮かせた物）
+static func overlaps_freely(ob: Dictionary) -> bool:
+	return bool(ob["def"].get("overlap", false)) or bool(ob["def"].get("decal", false)) or object_lift(ob) > 0
+
+
 static func is_decal(ob: Dictionary) -> bool:
 	return bool(ob["def"].get("decal", false))
 
@@ -320,6 +332,10 @@ func rebuild_objects() -> void:
 	for ob in objects:
 		var def: Dictionary = obj_props(ob)
 		var cells := object_cells(ob)
+		if object_lift(ob) > 0 and not bool(def.get("decal", false)):
+			# 浮かせた物（アドバルーンなど）：下を通れる。高さ・通り方には効かない
+			ob["base"] = 0
+			continue
 		if bool(def.get("decal", false)):
 			# 地面に描く物：高さ・通り方には効かない。描く係のために、マスごとの一覧を作る
 			ob["base"] = 0
@@ -999,6 +1015,8 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 		if float(ob.get("angle", 0.0)) != 0.0: o.angle = ob.angle
 		if ob.has("team"):
 			o["team"] = ob["team"]
+		if int(ob.get("lift", 0)) != 0:
+			o["lift"] = ob["lift"]
 		objs.append(o)
 	var pts := {}
 	for k in points:

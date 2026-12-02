@@ -1292,8 +1292,14 @@ func mask_where(pred: Callable, on) -> void:
 
 
 # 個別の配置と砦の一括配置で同じ物のデータを作る。h=-1は素材の高さ。
+# 置くときに浮かせる高さ（-1 は物の定義のまま。物の道具の設定で変える）
+var place_lift := -1
+
 func make_object(id: String, c: Vector2i, h: int, dir: int) -> Dictionary:
-	return {"id": id, "x": c.x, "y": c.y, "dx": 0.0, "dy": 0.0, "dir": dir, "h": h, "def": map.object_defs[id], "base": 0}
+	var ob := {"id": id, "x": c.x, "y": c.y, "dx": 0.0, "dy": 0.0, "dir": dir, "h": h, "def": map.object_defs[id], "base": 0}
+	if place_lift >= 0 and not map.object_defs[id].get("decal", false):
+		ob["lift"] = place_lift
+	return ob
 
 
 # 個別の配置では足跡の重なりを調べてから登録する。
@@ -1329,12 +1335,19 @@ func _placement_index(id: String, h: int, skip := -1) -> Dictionary:
 	var repeated := {}
 	var support := {}
 	var level := h if h >= 0 else int(map.object_defs[id].get("height", 0))
-	# 地面に描く物どうしは重ねられる。地面に描く物は、ほかの物の置き場所をふさがない
-	var placing_decal := bool(map.object_defs[id].get("decal", false))
+	# 地面に描く物どうしは重ねられる。地面に描く物は、ほかの物の置き場所をふさがない。
+	# 「重ねて置ける物」（定義の overlap）や浮かせて置く物は、ほかの物と同じマスに置け、ほかの物もふさがない
+	var pdef: Dictionary = map.object_defs[id]
+	var placing_decal := bool(pdef.get("decal", false))
+	var placing_free := placing_decal or bool(pdef.get("overlap", false)) or place_lift > 0 or (place_lift < 0 and int(pdef.get("lift", 0)) > 0)
 	for k in map.objects.size():
 		if k == skip: continue
 		var existing: Dictionary = map.objects[k]
 		if bool(existing.def.get("decal", false)) != placing_decal:
+			continue
+		if placing_free or map.overlaps_freely(existing):
+			if existing.id == id:
+				repeated[Vector3i(existing.x, existing.y, map.object_height(existing) if not placing_decal else 0)] = true
 			continue
 		if placing_decal:
 			if existing.id == id:
@@ -1354,7 +1367,7 @@ func _placement_index(id: String, h: int, skip := -1) -> Dictionary:
 # 直線の下見も確定も、先に置けた物の足場と占有範囲を次の候補に反映する。
 func _record_placement(index: Dictionary, ob: Dictionary, cells: Array[Vector2i]) -> void:
 	index.repeated[Vector3i(ob.x, ob.y, map.object_height(ob))] = true
-	if ob.def.get("decal", false): return
+	if ob.def.get("decal", false) or map.overlaps_freely(ob): return
 	var base := 0
 	for cell in cells: base = maxi(base, int(index.support.get(cell, 0)))
 	for cell in cells:

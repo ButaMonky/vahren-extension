@@ -68,6 +68,7 @@ func draw_site(ed, node: Node2D, surface, ob: Dictionary, index: Dictionary, cap
 	var tint := OK_COLOR if reason.is_empty() else NG_COLOR
 	var support := 0
 	for cell in cells: support = maxi(support, int(index.support.get(cell,0)))
+	support += ed.map.object_lift(ob)   # 浮かせて置く物は、その高さに下見を出す
 	var scale_factor: float = 1.0 if surface == ed else surface.zoom_value
 	var pixel: float = 1.0 / node.get_global_transform_with_canvas().get_scale().x
 	for cell in cells: _draw_cell(ed,node,surface,cell,support,tint,pixel)
