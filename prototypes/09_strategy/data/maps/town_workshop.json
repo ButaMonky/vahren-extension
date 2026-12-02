@@ -329,5 +329,5 @@
   {"name":"西の入口","role":"attack","dir":"west","team":0,"rect":[[3,11],[8,14]]},
   {"name":"東の街道","role":"defend","dir":"any","team":1,"rect":[[33,12],[38,16]]}
  ],
- "gimmicks": []
+ "gimmicks": ["gimmicks/weather_rain.json","gimmicks/town_bridge_collapse.json"]
 }

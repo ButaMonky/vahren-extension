@@ -328,7 +328,7 @@ func _draw_marks() -> void:
 	overlay_items = {"brush":PackedVector2Array(),"selection":PackedVector2Array(),"line":PackedVector2Array(),"gradient":PackedVector2Array()}
 	_draw_objects()
 	_draw_markers()
-	if editor.mode in ["object", "region"] and editor.tools[editor.tool_i].has_method("draw_projected_preview"):
+	if editor.mode in ["object", "region", "gimmick"] and editor.tools[editor.tool_i].has_method("draw_projected_preview"):
 		editor.tools[editor.tool_i].draw_projected_preview(_marks,self)
 	editor.precision.grid.draw(editor,_marks,self,editor.precision)
 	editor.precision.draw_marker(_marks,self)

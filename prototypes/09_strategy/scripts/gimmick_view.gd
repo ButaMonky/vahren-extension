@@ -17,25 +17,24 @@ var view
 var sim
 var runner
 var camera: Camera2D
+var show_map_sprites := true
 var _layer: CanvasLayer
 var _modulate: CanvasModulate
 var _flash: ColorRect
 var _bolt: BoltDrawer
-var _rain: GPUParticles2D
-var _snow := false                   # 雨の代わりに雪を降らせる（rain の kind = "snow"）
-var _ripples: GPUParticles2D
-var _ripple_mat: ParticleProcessMaterial
+var _weather := {} # 雨と雪ごとの粒子、波紋、波紋の設定
 var _splash: GPUParticles2D
 var _splash_mat: ParticleProcessMaterial
 var _splash_pts: Array[Vector2] = []
 var _splash_hold := 0.0
 var _items: Array = []         # 台本の各トラック {"g": 始まりの秒, "tr": トラック, ...動かす物}
-var _lightning: Array = []     # [始まりの秒 + 雷の秒, ...]
-var _thunder := {}             # sound_each_lightning のトラック
+var _lightning: Array[Dictionary] = [] # 各台本の雷と対応する雷鳴
+var _seen_gimmicks := 0
 var _fired := {}
 var _bolt_seed := 0
 var _tex := {}
 var _anims := {}
+var _sprite_textures := {}
 var _sounds := {}
 
 
@@ -49,6 +48,14 @@ class BoltDrawer extends Control:
 		draw_polyline(pts, Color(1, 1, 1, alpha), 2.5)
 
 
+# 巻き戻しでは粒子と再生位置だけを作り直し、読み込んだ画像は使い回す。
+func inherit_resources(previous) -> void:
+	_tex = previous._tex
+	_anims = previous._anims
+	_sprite_textures = previous._sprite_textures
+	_sounds = previous._sounds
+
+
 # p_runner：台本を動かしている係（省略すると戦闘の計算のもの）。エディターの再生では別の係を渡す
 func setup(p_view, p_camera: Camera2D, p_runner = null) -> void:
 	view = p_view
@@ -60,10 +67,16 @@ func setup(p_view, p_camera: Camera2D, p_runner = null) -> void:
 	_items.clear()
 	_lightning.clear()
 	_fired.clear()
-	_thunder = {}
-	_make_textures()
-	_anims = Library.load_anims()
-	_sounds = Library.sound_paths()
+	_seen_gimmicks = 0
+	_weather.clear()
+	_splash = null
+	_splash_mat = null
+	_splash_pts.clear()
+	_splash_hold = 0.0
+	if _tex.is_empty():
+		_make_textures()
+		_anims = Library.load_anims()
+		_sounds = Library.sound_paths()
 	_modulate = CanvasModulate.new()
 	add_child(_modulate)
 	_layer = CanvasLayer.new()
@@ -81,18 +94,29 @@ func setup(p_view, p_camera: Camera2D, p_runner = null) -> void:
 	add.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	_flash.material = add
 	_layer.add_child(_flash)
-	for g in runner.gimmicks:
+	_append_active_gimmicks()
+
+
+# 戦闘開始後に条件を満たした台本も、再生中の台本を残したまま表示に加える。
+func _append_active_gimmicks() -> void:
+	while _seen_gimmicks < runner.gimmicks.size():
+		var g: Dictionary = runner.gimmicks[_seen_gimmicks]
+		_seen_gimmicks += 1
+		var thunder := {}
+		for track in g.data.get("tracks", []):
+			if track.type == "sound_each_lightning":
+				thunder = track
 		var start: float = float(g["start"]) / float(runner.rate)
 		for tr in g["data"].get("tracks", []):
-			var it := {"g": start, "tr": tr}
+			var it := {"g": start, "tr": tr, "conditional": g.data.has("trigger")}
 			match String(tr["type"]):
 				"rain":
-					_make_rain(String(tr.get("kind", "rain")))
+					var kind := "snow" if tr.get("kind", "rain") == "snow" else "rain"
+					it["weather"] = kind
+					if not _weather.has(kind): _weather[kind] = _make_rain(kind)
 				"lightning":
 					for a in tr["at"]:
-						_lightning.append(start + float(a))
-				"sound_each_lightning":
-					_thunder = tr
+						_lightning.append({"time": start + float(a), "thunder": thunder})
 				"sound":
 					var p := AudioStreamPlayer.new()
 					p.bus = "SE" if AudioServer.get_bus_index("SE") >= 0 else "Master"   # 効果音の音量の設定に従う
@@ -113,7 +137,9 @@ func setup(p_view, p_camera: Camera2D, p_runner = null) -> void:
 							continue
 						var s := Sprite2D.new()
 						if not lib_anim.is_empty() and lib_anim.get("_img") != null:
-							s.texture = ImageTexture.create_from_image(lib_anim["_img"])
+							if not _sprite_textures.has(anim):
+								_sprite_textures[anim] = ImageTexture.create_from_image(lib_anim["_img"])
+							s.texture = _sprite_textures[anim]
 							s.hframes = maxi(1, int(lib_anim.get("frames", 1)))
 						else:
 							s.texture = _tex.get(anim, _tex["boulder"])
@@ -145,19 +171,20 @@ func setup(p_view, p_camera: Camera2D, p_runner = null) -> void:
 # ---------- 毎フレーム ----------
 # t = 戦闘が始まってからの秒（計算の刻み＋端数）
 func update(t: float, delta: float) -> void:
+	_append_active_gimmicks()
+	var weather_strength := {}
 	var darken := 0.0
 	var tint := Color.WHITE
 	var shake := 0.0
 	for it in _items:
 		var tr: Dictionary = it["tr"]
 		var tl: float = t - float(it["g"])
+		if it.conditional and tl < 0.0:
+			continue
 		match String(tr["type"]):
 			"rain":
 				var r: float = Keyframes.sample(tr["keys"], tl)
-				_rain.emitting = r > 0.01
-				_rain.amount_ratio = clampf(r, 0.0, 1.0)
-				_ripples.emitting = r > 0.05 and not _snow
-				_ripples.amount_ratio = clampf(r, 0.0, 1.0)
+				weather_strength[it.weather] = maxf(float(weather_strength.get(it.weather, 0.0)), r)
 			"screen":
 				if tr.has("darken"):
 					darken = Keyframes.sample(tr["darken"], tl)
@@ -186,18 +213,20 @@ func update(t: float, delta: float) -> void:
 					_move_sprite(sp, tl, tr)
 	# 雷
 	var flash := 0.0
-	for lt in _lightning:
-		var d: float = t - lt
+	for i in _lightning.size():
+		var lightning := _lightning[i]
+		var d: float = t - lightning.time
 		if d < 0.0 or d > 0.7:
 			continue
 		# 2回ちらつく光
 		var f := maxf(0.0, 1.0 - d / 0.12) + maxf(0.0, 0.7 - absf(d - 0.22) / 0.08) * 0.8
 		flash = maxf(flash, f * maxf(0.0, 1.0 - d / 0.7))
-		if not _fired.has(lt):
-			_fired[lt] = true
+		if not _fired.has(i):
+			_fired[i] = true
 			_new_bolt()
-			if not _thunder.is_empty():
-				_play_later(String(_thunder["sound"]), float(_thunder.get("delay", 0.5)), float(_thunder.get("volume", 0)))
+			var thunder: Dictionary = lightning.thunder
+			if not thunder.is_empty():
+				_play_later(String(thunder["sound"]), float(thunder.get("delay", 0.5)), float(thunder.get("volume", 0)))
 	_flash.color.a = flash * 0.55
 	_bolt.alpha = clampf(flash * 1.5, 0.0, 1.0)
 	_bolt.queue_redraw()
@@ -205,10 +234,16 @@ func update(t: float, delta: float) -> void:
 	_modulate.color = c.lerp(Color(1.3, 1.3, 1.4), clampf(flash * 0.8, 0.0, 1.0))
 	camera.offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * shake if shake > 0.05 else Vector2.ZERO
 	# 雨の波紋は、カメラが映している範囲に出す
-	if _ripples != null:
+	for kind: String in _weather:
+		var effect: Dictionary = _weather[kind]
+		var r := clampf(float(weather_strength.get(kind, 0.0)), 0.0, 1.0)
+		effect.rain.emitting = r > 0.01
+		effect.rain.amount_ratio = r
+		effect.ripples.emitting = r > 0.05 and kind != "snow"
+		effect.ripples.amount_ratio = r
 		var vs := get_viewport_rect().size / camera.zoom
-		_ripples.position = camera.position
-		_ripple_mat.emission_box_extents = Vector3(vs.x / 2 + 32, vs.y / 2 + 32, 0)
+		effect.ripples.position = camera.position
+		effect.material.emission_box_extents = Vector3(vs.x / 2 + 32, vs.y / 2 + 32, 0)
 	# 氾濫のしぶき：新しく水につかったマスから出す
 	if _splash != null:
 		var fresh: Array[Vector2i] = runner.flooded_recent
@@ -226,18 +261,15 @@ func update(t: float, delta: float) -> void:
 
 
 # ---------- 雨 ----------
-func _make_rain(kind := "rain") -> void:
-	if _rain != null:
-		return
-	_snow = kind == "snow"
+func _make_rain(kind: String) -> Dictionary:
 	var vs := get_viewport_rect().size
-	_rain = GPUParticles2D.new()
-	_rain.amount = 1400
-	_rain.lifetime = 0.9
-	_rain.preprocess = 1.0
-	_rain.texture = _tex["rain"]
-	_rain.position = Vector2(vs.x / 2 + 120, -40)
-	_rain.visibility_rect = Rect2(-vs.x, -100, vs.x * 2, vs.y + 300)
+	var rain := GPUParticles2D.new()
+	rain.amount = 1400
+	rain.lifetime = 0.9
+	rain.preprocess = 1.0
+	rain.texture = _tex["rain"]
+	rain.position = Vector2(vs.x / 2 + 120, -40)
+	rain.visibility_rect = Rect2(-vs.x, -100, vs.x * 2, vs.y + 300)
 	var m := ParticleProcessMaterial.new()
 	m.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	m.emission_box_extents = Vector3(vs.x / 2 + 300, 20, 0)
@@ -250,14 +282,14 @@ func _make_rain(kind := "rain") -> void:
 	m.scale_min = 0.7
 	m.scale_max = 1.2
 	m.color = Color(0.8, 0.88, 1.0, 0.55)
-	if _snow:
+	if kind == "snow":
 		# 雪：ゆっくり、ふらふら落ちる白い粒
 		var dot := Image.create_empty(2, 2, false, Image.FORMAT_RGBA8)
 		dot.fill(Color(1, 1, 1, 1))
-		_rain.texture = ImageTexture.create_from_image(dot)
-		_rain.amount = 900
-		_rain.lifetime = 7.0
-		_rain.preprocess = 7.0
+		rain.texture = ImageTexture.create_from_image(dot)
+		rain.amount = 900
+		rain.lifetime = 7.0
+		rain.preprocess = 7.0
 		m.direction = Vector3(0.12, 1, 0)
 		m.spread = 18.0
 		m.initial_velocity_min = 90
@@ -270,31 +302,32 @@ func _make_rain(kind := "rain") -> void:
 		m.scale_min = 1.0
 		m.scale_max = 2.0
 		m.color = Color(1, 1, 1, 0.9)
-		_rain.visibility_rect = Rect2(-vs.x, -100, vs.x * 2, vs.y * 2)
-	_rain.process_material = m
-	_rain.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_layer.add_child(_rain)
-	_layer.move_child(_rain, 0)
+		rain.visibility_rect = Rect2(-vs.x, -100, vs.x * 2, vs.y * 2)
+	rain.process_material = m
+	rain.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_layer.add_child(rain)
+	_layer.move_child(rain, 0)
 	# 地面の波紋（戦場の中の粒子。カメラについて動く）
-	_ripples = GPUParticles2D.new()
-	_ripples.amount = 500
-	_ripples.lifetime = 0.45
-	_ripples.texture = _tex["ripple"]
-	_ripples.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	_ripples.visibility_rect = Rect2(-4000, -4000, 8000, 8000)
-	_ripples.z_index = 2
-	_ripple_mat = ParticleProcessMaterial.new()
-	_ripple_mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	_ripple_mat.emission_box_extents = Vector3(800, 500, 0)
-	_ripple_mat.gravity = Vector3.ZERO
-	_ripple_mat.initial_velocity_min = 0
-	_ripple_mat.initial_velocity_max = 0
-	_ripple_mat.scale_curve = _curve([[0.0, 0.3], [1.0, 1.3]])
-	_ripple_mat.color_ramp = _ramp([[0.0, Color(0.85, 0.92, 1.0, 0.0)], [0.15, Color(0.85, 0.92, 1.0, 0.5)], [1.0, Color(0.85, 0.92, 1.0, 0.0)]])
-	_ripples.process_material = _ripple_mat
-	_ripples.emitting = false
-	add_child(_ripples)
+	var ripples := GPUParticles2D.new()
+	ripples.amount = 500
+	ripples.lifetime = 0.45
+	ripples.texture = _tex["ripple"]
+	ripples.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	ripples.visibility_rect = Rect2(-4000, -4000, 8000, 8000)
+	ripples.z_index = 2
+	var material := ParticleProcessMaterial.new()
+	material.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	material.emission_box_extents = Vector3(800, 500, 0)
+	material.gravity = Vector3.ZERO
+	material.initial_velocity_min = 0
+	material.initial_velocity_max = 0
+	material.scale_curve = _curve([[0.0, 0.3], [1.0, 1.3]])
+	material.color_ramp = _ramp([[0.0, Color(0.85, 0.92, 1.0, 0.0)], [0.15, Color(0.85, 0.92, 1.0, 0.5)], [1.0, Color(0.85, 0.92, 1.0, 0.0)]])
+	ripples.process_material = material
+	ripples.emitting = false
+	add_child(ripples)
 
+	return {"rain": rain, "ripples": ripples, "material": material}
 
 func _make_splash() -> void:
 	_splash = GPUParticles2D.new()
@@ -408,42 +441,52 @@ static func frame_at(tr: Dictionary, seconds: float, count: int) -> int:
 	return clampi(int(order[index]) if not order.is_empty() else index, 0, maxi(0, count - 1))
 
 
-func _move_sprite(sp: Dictionary, tl: float, tr: Dictionary) -> void:
-	var path: Array = sp["path"]
-	var s: Sprite2D = sp["node"]
-	var sh: Sprite2D = sp["shadow"]
+# 試験戦闘と二画面で、同じ場所・高さ・コマを計算する。
+static func sample_sprite(path: Array, tl: float, tr: Dictionary, step: float) -> Dictionary:
+	if path.is_empty():
+		return {}
 	var t0 := float(path[0][0])
 	var t1 := float(path[path.size() - 1][0])
 	var appearance: Dictionary = tr.get("appearance", {})
 	var tail := maxf(0.0, float(appearance.get("fade", 0.4)))
-	var on := tl >= t0 and tl <= t1 + tail
-	s.visible = on
-	sh.visible = on and bool(appearance.get("shadow", true))
-	if not on:
-		return
-	var x := float(path[0][1])
-	var y := float(path[0][2])
+	if tl < t0 or tl > t1 + tail:
+		return {}
+	var point := Vector2(float(path[0][1]), float(path[0][2]))
 	for i in range(path.size() - 1):
 		var a: Array = path[i]
 		var b: Array = path[i + 1]
+		var next := Vector2(float(b[1]), float(b[2]))
 		if tl <= float(b[0]):
 			var k := clampf((tl - float(a[0])) / maxf(0.001, float(b[0]) - float(a[0])), 0.0, 1.0)
-			if a.size() > 3: k = Keyframes.ease_t(String(a[3]), k)
-			x = lerpf(float(a[1]), float(b[1]), k)
-			y = lerpf(float(a[2]), float(b[2]), k)
+			if a.size() > 3:
+				k = Keyframes.ease_t(String(a[3]), k, a[4] if a.size() > 4 else null)
+			point = Vector2(float(a[1]), float(a[2])).lerp(next, k)
 			break
-		x = float(b[1])
-		y = float(b[2])
-	var g: float = view.renderer.ground_at(x, y)
+		point = next
 	var hop := absf(sin(tl * 9.0)) * float(appearance.get("bounce", 3.0)) * clampf(t1 - tl, 0.0, 1.0)
-	var foot: Vector2 = view.world(x, y, g)
-	sh.position = foot
 	var lift := float(appearance.get("lift", 10 if not tr.has("appearance") else 0))
-	s.position = foot + Vector2(0, -lift - hop * view.step)
-	s.frame = frame_at(tr, tl - t0 if tr.has("playback") or tr.has("frames") else tl, s.hframes)
 	var fade := clampf((t1 + tail - tl) / tail, 0.0, 1.0) if tail > 0 else 1.0
-	s.modulate.a = fade
-	sh.modulate.a = 0.55 * fade
+	return {"point": point, "lift": lift + hop * step, "fade": fade,
+		"frame_time": tl - t0 if tr.has("playback") or tr.has("frames") else tl}
+
+
+func _move_sprite(sp: Dictionary, tl: float, tr: Dictionary) -> void:
+	var s: Sprite2D = sp["node"]
+	var sh: Sprite2D = sp["shadow"]
+	var pose := sample_sprite(sp["path"], tl, tr, view.step) if show_map_sprites else {}
+	var appearance: Dictionary = tr.get("appearance", {})
+	s.visible = not pose.is_empty()
+	sh.visible = s.visible and bool(appearance.get("shadow", true))
+	if not s.visible:
+		return
+	var p: Vector2 = pose.point
+	var g: float = view.renderer.ground_at(p.x, p.y)
+	var foot: Vector2 = view.world(p.x, p.y, g)
+	sh.position = foot
+	s.position = foot + Vector2(0, -pose.lift)
+	s.frame = frame_at(tr, pose.frame_time, s.hframes)
+	s.modulate.a = pose.fade
+	sh.modulate.a = 0.55 * pose.fade
 
 
 # ---------- 雷 ----------

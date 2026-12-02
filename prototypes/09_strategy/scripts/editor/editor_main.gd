@@ -1006,7 +1006,7 @@ func map_for_save() -> Dictionary:
 	var tool = tools[tool_i]
 	var saved: Dictionary
 	if tool.has_method("seek") and tool._preview:
-		saved = map.to_dict(tool._snap_terrain, tool._snap_heights, tool._snap_edge)
+		saved = tool.preview_map_for_save()
 	elif _recording != null:
 		saved = map.to_dict(_recording._record_terrain, _recording._record_heights)
 	else:
@@ -1875,22 +1875,22 @@ func reload_library() -> void:
 
 
 # ---------- マップギミックの台本 ----------
-func new_gimmick_doc() -> void:
+func new_gimmick_doc(event_name := "新しいイベント", copied_data: Dictionary = {}) -> void:
 	begin_meta_edit()
 	var base := current_path.get_file().get_basename() if current_path != "" else "new_map"
-	var names: Array = []
-	for d in gimmick_docs:
-		names.append(String(d["path"]))
-	var path := unique_name("gimmicks/%s_gimmick" % base, names.map(func(n): return String(n).trim_suffix(".json"))) + ".json"
-	gimmick_docs.append({"path": path, "data": {"format": "vahren-gimmick", "version": 1, "name": "新しい台本",
-		"start": {"type": "time", "t": 0}, "tracks": []}})
+	var names: Array = map.gimmicks.map(func(n): return String(n).trim_suffix(".json"))
+	var path := unique_name("gimmicks/%s_gimmick" % base, names) + ".json"
+	var data: Dictionary = copied_data if not copied_data.is_empty() else {
+		"format": "vahren-gimmick", "version": 1, "name": event_name,
+		"start": {"type": "time", "t": 0}, "tracks": []}
+	gimmick_docs.append({"path": path, "data": data})
 	map.gimmicks.append(path)
 	end_meta_edit()
 
 
 static func gimmick_to_text(d: Dictionary) -> String:
 	var parts: Array[String] = []
-	for k in ["format", "version", "name", "start"]:
+	for k in ["format", "version", "name", "start", "trigger"]:
 		if d.has(k):
 			parts.append(' "%s": %s' % [k, JSON.stringify(d[k])])
 	var rows: Array[String] = []
