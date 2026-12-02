@@ -77,10 +77,10 @@ func _initialize() -> void:
 	var on: Image = await _shot(main)
 	check("後ろに部隊がいる木は、網点で抜ける", _diff(off, on) > 2000)
 	# 霧・夜戦用：部隊を選んで抜く（だれも抜かない）
-	view.reveal_filter = func(_sid: int) -> bool: return false
+	view.reveal_teams = []
 	var none: Image = await _shot(main)
-	check("reveal_filter で抜く部隊を絞れる", _diff(none, off) < 300)
-	view.reveal_filter = Callable()
+	check("reveal_teams で抜く陣営を絞れる", _diff(none, off) < 300)
+	view.reveal_teams = [0, 1]
 	# 湯気のような「抜かない物」
 	plant.call("test_steam")
 	view.set_reveal_enabled(false)
@@ -97,6 +97,23 @@ func _initialize() -> void:
 	var t_fade: Image = await _shot(main)
 	check("すべて薄くすると木が抜ける", _diff(t_fade, off) > 2000)
 	view.set_fade_all(0.0)
+	# ユニットは穴の中に全部収まる：木が無いときの青い画素（ユニットの服）が、木を置いて抜いたときも同じ色で見える
+	view.set_reveal_enabled(true)
+	var with_trees: Image = await _shot(main)
+	for o in range(map.objects.size() - 1, -1, -1):
+		if map.objects[o].has("_test"): map.objects.remove_at(o)
+	map.rebuild_objects(); view.rebuild_batch()
+	var bare: Image = await _shot(main)
+	var blue := 0
+	var same := 0
+	for y in range(240, 840, 2):
+		for x in range(560, 1360, 2):
+			var px: Color = bare.get_pixel(x, y)
+			if px.b > px.r + 0.15 and px.b > px.g + 0.1:
+				blue += 1
+				if with_trees.get_pixel(x, y).is_equal_approx(px): same += 1
+	print("ユニットの青 %d 画素のうち、木を抜いても同じ %d" % [blue, same])
+	check("ユニットは穴の中にほぼ全部収まる（98%以上）", blue > 100 and same >= blue * 0.98)
 	print("差：抜く %d・絞る %d・湯気 %d・湯気薄く %d・木薄く %d" % [_diff(off, on), _diff(none, off), _diff(s_off, s_on), _diff(fade, s_on), _diff(t_fade, off)])
 	print("網点で見せる試験：成功 %d、失敗 %d" % [ok, ng])
 	quit()

@@ -89,13 +89,6 @@ class DepthNode extends Node2D:
 
 
 # 固い物の形を深度の絵に書く係（rect が空なら全部、そうでなければ四角に重なる物だけ）
-# ユニットのいる所を小さな絵に書く係（木・飾りを網点で抜くため）
-class RevealDrawer extends Node2D:
-	var view
-	func _draw() -> void:
-		view.draw_reveal_mask(self)
-
-
 class ObjDepthDrawer extends Node2D:
 	var view
 	var rect := Rect2()
@@ -426,10 +419,11 @@ func _build_batch() -> void:
 	smat.set_shader_parameter("depth_tex", depth_tex)
 	smat.set_shader_parameter("ghost0", TEAM_COLORS[0].lightened(0.5))
 	smat.set_shader_parameter("ghost1", TEAM_COLORS[1].lightened(0.5))
-	if _reveal_vp != null:
-		smat.set_shader_parameter("reveal_tex", _reveal_vp.get_texture())
-		smat.set_shader_parameter("reveal_scale", REVEAL_SCALE)
+	if _rv_dist_v != null:
+		smat.set_shader_parameter("reveal_tex", _rv_dist_v.get_texture())
+		smat.set_shader_parameter("noise_tex", BlueNoise)
 		smat.set_shader_parameter("reveal_on", reveal_enabled)
+		_apply_reveal_config(smat)
 	smi.material = smat
 	add_child(smi)
 	# MultiMesh（体力バー）：絵なしで、四角の色をそのまま塗る
@@ -660,29 +654,116 @@ func _add_statics() -> void:
 	_send_no_reveal()
 
 # ---- 木・飾りの後ろのユニットを見せる（網点で抜く） ----
-# 夜戦や霧で「見えない敵は抜かない」ようにするときは reveal_filter を差し替える。
+# 1) 戦闘の絵の MultiMesh をもう一度、ユニットだけ「目印の絵」に描く（何体いても1枚）
+# 2) 目印の絵から、いちばん近いユニットまでの距離を求める（横と縦の2回）
+# 3) 木・飾りを描くとき、その距離で「全部抜く／網点で抜く／残す」を決める
+# 目印の絵は、画面に映っている範囲だけを reveal_scale 画素ごとに1画素で作る。
+# 設定は data/battle/reveal.json。夜戦や霧では set_reveal_enabled や reveal_teams で絞る。
 # 物の定義に "reveal": false と書いた物（湯気・ユニットに重ねて描く物など）と、固い物（影絵で見せる物）は抜かない。
-const REVEAL_SCALE := 4.0
+const RevealMask := preload("res://shaders/reveal_mask.gdshader")
+const RevealDist := preload("res://shaders/reveal_dist.gdshader")
+const BlueNoise := preload("res://assets/blue_noise_64.png")
+const REVEAL_PATTERNS := {"blue_noise": 0, "bayer2": 1, "bayer4": 2, "bayer8": 3}
 var reveal_enabled := true                 # 網点で抜く仕組みを使うか
-var reveal_filter: Callable = Callable()   # 部隊の番号 → 抜くか（空なら、生きている部隊すべて）
-var _reveal_vp: SubViewport
-var _reveal_node: RevealDrawer
-var _structure_units := {}
+var reveal_teams: Array = [0, 1]           # まわりの木を抜く陣営（霧の中の敵は抜かない、などに使う）
+var reveal_config := {}
+var _rv_mask: SubViewport                  # ユニットだけを描いた目印の絵
+var _rv_root: Node2D
+var _rv_units: MultiMeshInstance2D
+var _rv_dist_h: SubViewport                # 横の距離
+var _rv_dist_v: SubViewport                # 縦も合わせた距離（木を描くときに見る）
+var _rv_rect_h: ColorRect
+var _rv_rect_v: ColorRect
+var _rv_scale := 2.0
 
 
-func _make_reveal(R: int) -> void:
-	var size := _bg_size(R)
-	_reveal_vp = SubViewport.new()
-	_reveal_vp.size = Vector2i(ceili(size.x / REVEAL_SCALE), ceili(size.y / REVEAL_SCALE))
-	_reveal_vp.transparent_bg = true
-	_reveal_vp.disable_3d = true
-	_reveal_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	_reveal_vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
-	_reveal_node = RevealDrawer.new()
-	_reveal_node.view = self
-	_reveal_node.scale = Vector2.ONE / REVEAL_SCALE
-	_reveal_vp.add_child(_reveal_node)
-	add_child(_reveal_vp)
+func _rv_viewport() -> SubViewport:
+	var vp := SubViewport.new()
+	vp.size = Vector2i(4, 4)
+	vp.transparent_bg = true
+	vp.disable_3d = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
+	add_child(vp)
+	return vp
+
+
+func _rv_pass(src: SubViewport, horizontal: bool) -> Array:
+	var vp := _rv_viewport()
+	var rect := ColorRect.new()
+	rect.size = Vector2(4, 4)
+	var m := ShaderMaterial.new()
+	m.shader = RevealDist
+	m.set_shader_parameter("src", src.get_texture())
+	m.set_shader_parameter("horizontal", horizontal)
+	rect.material = m
+	vp.add_child(rect)
+	return [vp, rect]
+
+
+func _make_reveal(_R: int) -> void:
+	reveal_config = {"pattern": "blue_noise", "steps": 0, "inner": 3, "edge": 14, "stretch_y": 0.8, "teams": [0, 1]}
+	var f := FileAccess.open("res://data/battle/reveal.json", FileAccess.READ)
+	if f != null:
+		var d = JSON.parse_string(f.get_as_text())
+		if typeof(d) == TYPE_DICTIONARY: reveal_config.merge(d, true)
+	reveal_teams = reveal_config.get("teams", [0, 1])
+	_rv_mask = _rv_viewport()
+	_rv_root = Node2D.new()
+	_rv_mask.add_child(_rv_root)
+	_rv_units = MultiMeshInstance2D.new()
+	var mm := ShaderMaterial.new()
+	mm.shader = RevealMask
+	_rv_units.material = mm
+	_rv_root.add_child(_rv_units)
+	var h := _rv_pass(_rv_mask, true)
+	_rv_dist_h = h[0]
+	_rv_rect_h = h[1]
+	var v := _rv_pass(_rv_dist_h, false)
+	_rv_dist_v = v[0]
+	_rv_rect_v = v[1]
+
+
+func _apply_reveal_config(m: ShaderMaterial) -> void:
+	m.set_shader_parameter("reveal_inner", float(reveal_config.get("inner", 3)))
+	m.set_shader_parameter("reveal_edge", maxf(1.0, float(reveal_config.get("edge", 14))))
+	m.set_shader_parameter("reveal_pattern", int(REVEAL_PATTERNS.get(String(reveal_config.get("pattern", "blue_noise")), 0)))
+	m.set_shader_parameter("reveal_steps", int(reveal_config.get("steps", 0)))
+
+
+# 網点の設定を変える（pattern・steps・inner・edge・stretch_y。reveal.json と同じ名前）
+func set_reveal_config(cfg: Dictionary) -> void:
+	reveal_config.merge(cfg, true)
+	if _sprites != null and _sprites.material != null: _apply_reveal_config(_sprites.material)
+
+
+# 毎フレーム：目印の絵を、画面に映っている範囲に合わせる
+func _update_reveal() -> void:
+	if _rv_mask == null or not reveal_enabled or _sprite_mm == null: return
+	var area := cull_rect
+	var full := Rect2(Vector2.ZERO, Vector2(_depth_vp.size)) if _depth_vp != null else area
+	if area.size.x > full.size.x * 2.0 or area.size.x <= 0.0: area = full
+	_rv_scale = maxf(2.0, ceilf(area.size.x / 640.0))
+	var size := Vector2i(ceili(area.size.x / _rv_scale), ceili(area.size.y / _rv_scale)).clamp(Vector2i(4, 4), Vector2i(2048, 2048))
+	for pair in [[_rv_mask, null], [_rv_dist_h, _rv_rect_h], [_rv_dist_v, _rv_rect_v]]:
+		if pair[0].size != size: pair[0].size = size
+		if pair[1] != null and pair[1].size != Vector2(size): pair[1].size = Vector2(size)
+	_rv_root.scale = Vector2.ONE / _rv_scale
+	_rv_root.position = -area.position / _rv_scale
+	if _rv_units.multimesh != _sprite_mm: _rv_units.multimesh = _sprite_mm
+	if _rv_units.texture != _atlas: _rv_units.texture = _atlas
+	var team_mask := 0
+	for t in reveal_teams: team_mask |= 1 << int(t)
+	(_rv_units.material as ShaderMaterial).set_shader_parameter("team_mask", team_mask)
+	var reach := ceili((float(reveal_config.get("inner", 3)) + float(reveal_config.get("edge", 14))) / _rv_scale) + 1
+	for r in [_rv_rect_h, _rv_rect_v]:
+		var m: ShaderMaterial = r.material
+		m.set_shader_parameter("reach", reach)
+		m.set_shader_parameter("stretch_y", float(reveal_config.get("stretch_y", 0.8)))
+	if _sprites != null and _sprites.material != null:
+		var sm: ShaderMaterial = _sprites.material
+		sm.set_shader_parameter("reveal_origin", area.position)
+		sm.set_shader_parameter("reveal_scale", _rv_scale)
 
 
 # 網点で抜く仕組みを入れる・切る（夜戦・霧などで、仕組みごと止めたいとき）
@@ -690,7 +771,6 @@ func set_reveal_enabled(on: bool) -> void:
 	reveal_enabled = on
 	if _sprites != null and _sprites.material != null:
 		(_sprites.material as ShaderMaterial).set_shader_parameter("reveal_on", on)
-	if _reveal_node != null: _reveal_node.queue_redraw()
 
 
 # 抜ける物すべてを一時的に薄くする（0〜1。キーを押している間など）
@@ -707,48 +787,6 @@ func keeps_shape(ob: Dictionary) -> bool:
 	if def.has("block") or def.has("gate") or def.has("hp"): return true
 	var props: Dictionary = sim.map.obj_props(ob)
 	return not bool(props.get("passable", true)) or bool(props.get("walkable", false))
-
-
-# 部隊ごとに、まわりを丸く書く。r,g = 部隊でいちばん奥の奥行き、b = 強さ。
-# 奥の部隊ほど後に書く（重なった所は、いちばん奥の奥行きが残る）
-func draw_reveal_mask(node: Node2D) -> void:
-	if not reveal_enabled or sim == null: return
-	for m in reveal_marks():
-		var d: float = m[0]
-		var col := Color(floorf(d) / 255.0, d - floorf(d), 0.5, 1.0)
-		node.draw_circle(m[1], m[2] * 1.3, col)
-		col.b = 1.0
-		node.draw_circle(m[1], m[2], col)
-
-
-# 部隊ごとの [いちばん奥の奥行き, 画面の中心, 半径]。奥の部隊ほど後ろに並ぶ
-func reveal_marks() -> Array:
-	if _structure_units.is_empty() and sim.structures != null:
-		for e in sim.structures.list: _structure_units[int(e.unit)] = true
-		_structure_units[-1] = true
-	var marks: Array = []
-	for sid in sim.squad_alive.size():
-		if sim.squad_alive[sid] == 0: continue
-		if reveal_filter.is_valid() and not reveal_filter.call(sid): continue
-		var lo := Vector2(INF, INF)
-		var hi := Vector2(-INF, -INF)
-		var tall := 0.0
-		var any := false
-		for id in sim.squad_members[sid]:
-			if sim.alive[id] == 0 or _structure_units.has(id): continue
-			var p: Vector2 = sim.pos[id]
-			lo = lo.min(p)
-			hi = hi.max(p)
-			if not any: tall = float(sim.types[sim.utype[id]]["chip"].get("h", 32))   # 背の高さは先頭の1体で見る
-			any = true
-		if not any: continue
-		var c := (lo + hi) * 0.5
-		var spread := (hi - lo).length() * 0.5
-		var center := world(c.x, c.y, renderer.ground_at(c.x, c.y)) - Vector2(0, tall * 0.45)
-		var r := spread * ts.tile_w * 0.6 + tall * 0.7 + 6.0
-		marks.append([lo.x + lo.y, center, r])
-	marks.sort_custom(func(a, b) -> bool: return a[0] > b[0])
-	return marks
 
 
 # 網点で抜かない絵の種類を C++ に教える
@@ -1305,7 +1343,7 @@ func advance(delta: float) -> void:
 	if _bar_mm.instance_count < bar_count:
 		_bar_mm.instance_count = bar_count
 	batcher.update(cull_rect, delta, _sprite_mm.get_rid(), _bar_mm.get_rid())
-	if _reveal_node != null and reveal_enabled: _reveal_node.queue_redraw()
+	_update_reveal()
 	sprite_ms = sprite_ms * 0.9 + (Time.get_ticks_usec() - t0) / 1000.0 * 0.1
 
 

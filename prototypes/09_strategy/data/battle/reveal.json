@@ -1,0 +1,9 @@
+{
+	"_説明": "木・飾りの後ろのユニットを網点で抜いて見せる設定。pattern は blue_noise・bayer2・bayer4・bayer8、steps は 0（なめらか）・3（25/50/75%）・1（50%）。inner はユニットの輪郭から全部抜く幅、edge は網点で薄くしていく幅（どちらも地図のドット数）。stretch_y が 1 より小さいと穴が縦長になる。",
+	"pattern": "blue_noise",
+	"steps": 0,
+	"inner": 3,
+	"edge": 14,
+	"stretch_y": 0.8,
+	"teams": [0, 1]
+}
