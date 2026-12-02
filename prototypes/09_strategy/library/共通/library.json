@@ -41,7 +41,7 @@
   "statue": {"name": "石像", "category": "町", "atlas": [244, 0, 36, 64], "foot": [18, 54], "cells": [[0, 0]], "passable": false, "height": 8, "hp": 600, "armor": 6, "broken": {"passable": true, "walkable": false, "height": 0}},
   "cannon": {"name": "大砲（飾り）", "category": "陣", "atlas": [370, 203, 36, 40], "foot": [18, 30], "cells": [[0, 0]], "passable": true},
   "cart": {"name": "荷車", "category": "小物", "atlas": [296, 203, 36, 42], "foot": [18, 32], "cells": [[0, 0]], "passable": false, "height": 8, "hp": 80, "armor": 1, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
-  "campfire": {"name": "たき火", "category": "陣", "atlas": [74, 254, 36, 36], "foot": [18, 26], "cells": [[0, 0]], "passable": true},
+  "campfire": {"anim": "campfire_loop", "name": "たき火", "category": "陣", "atlas": [74, 254, 36, 36], "foot": [18, 26], "cells": [[0, 0]], "passable": true},
   "rock_big": {"name": "大きな岩", "category": "自然", "atlas": [333, 203, 36, 42], "foot": [18, 32], "cells": [[0, 0]], "passable": false, "height": 8},
   "pillar": {"name": "石の柱", "category": "遺跡", "atlas": [170, 0, 36, 66], "foot": [18, 56], "cells": [[0, 0]], "passable": false, "height": 5, "hp": 500, "armor": 6, "broken": {"passable": true, "walkable": false, "height": 0}},
   "tree_round": {"name": "丸い木", "category": "自然", "atlas": [407, 203, 32, 40], "foot": [16, 37], "cells": [[0, 0]], "passable": true},
@@ -66,6 +66,7 @@
   "bridge_collapse": {"name": "木橋の崩落", "sequence": ["anims/bridge_collapse/001.png", "anims/bridge_collapse/002.png", "anims/bridge_collapse/003.png", "anims/bridge_collapse/004.png", "anims/bridge_collapse/005.png", "anims/bridge_collapse/006.png", "anims/bridge_collapse/007.png", "anims/bridge_collapse/008.png"], "fps": 16, "foot": [36, 42]},
   "poison_bubbles": {"name":"毒沼の泡","sequence":["anims/poison_bubbles/001.png","anims/poison_bubbles/002.png","anims/poison_bubbles/003.png","anims/poison_bubbles/004.png","anims/poison_bubbles/005.png","anims/poison_bubbles/006.png"],"fps":10,"foot":[12,18]},
   "snowman_crush": {"name":"雪だるまが潰れる","sequence":["anims/snowman_crush/001.png","anims/snowman_crush/002.png","anims/snowman_crush/003.png","anims/snowman_crush/004.png","anims/snowman_crush/005.png","anims/snowman_crush/006.png"],"fps":8,"foot":[18,43]},
+  "campfire_loop": {"name": "たき火の炎", "image": "anims/campfire_loop.png", "frames": 6, "fps": 10, "foot": [18, 26]},
   "boulder": {"name": "転がる岩", "image": "anims/boulder.png", "frames": 8, "fps": 14, "foot": [12, 22]}
  },
  "sounds": {
