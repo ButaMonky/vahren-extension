@@ -7,6 +7,7 @@ extends RefCounted
 static func copy_of(ob: Dictionary) -> Dictionary:
 	var c := ob.duplicate()
 	c.erase("base")
+	c.erase("event_name")
 	for key in c.keys():
 		if String(key).begins_with("auto_"): c.erase(key)
 	return c
@@ -131,6 +132,7 @@ static func paste(ed, clip: Array, anchor: Vector2i, at: Vector2i) -> Array[int]
 		var id: String = src.id
 		if not ed.map.object_defs.has(id): continue
 		var ob: Dictionary = src.duplicate()
+		ob.erase("event_name")
 		ob.def = ed.map.object_defs[id]
 		ob.base = 0
 		ob.x = int(src.x) - anchor.x + at.x

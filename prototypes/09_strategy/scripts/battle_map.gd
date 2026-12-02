@@ -181,6 +181,10 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 			ob["lift"] = int(o["lift"])
 		if bool(o.get("flip", false)):
 			ob["flip"] = true
+		if o.get("event_name") is String:
+			var event_name := String(o.event_name).strip_edges()
+			if not event_name.is_empty():
+				ob["event_name"] = event_name
 		objects.append(ob)
 	rebuild_objects()
 	auto_placement = ClassDB.instantiate("AutoPlacementNative")
@@ -1017,6 +1021,21 @@ func to_dict(ground: Array = terrain, levels: PackedInt32Array = heights, edges:
 	return _map_dict(_encode_rows(ground, levels, edges), true)
 
 
+# 地図に置いた物をイベント用の名前で取る。名前が重なった地図のときは対象を決めない。
+func object_by_event_name(event_name: String) -> Dictionary:
+	var wanted := event_name.strip_edges()
+	var found := {}
+	if wanted.is_empty():
+		return found
+	for ob: Dictionary in objects:
+		if ob.get("event_name", "") != wanted:
+			continue
+		if not found.is_empty():
+			return {}
+		found = ob
+	return found
+
+
 func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 	var objs: Array = []
 	for ob in objects:
@@ -1037,6 +1056,8 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 			o["lift"] = ob["lift"]
 		if bool(ob.get("flip", false)):
 			o["flip"] = true
+		if ob.has("event_name"):
+			o["event_name"] = ob.event_name
 		objs.append(o)
 	var pts := {}
 	for k in points:

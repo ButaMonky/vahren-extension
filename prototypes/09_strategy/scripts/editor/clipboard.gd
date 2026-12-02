@@ -35,6 +35,7 @@ func copy(map, rect: Rect2i, selection = null) -> void:
 		item.directional = bool(ob.def.get("directional", false))
 		item.erase("def")
 		item.erase("base")
+		item.erase("event_name")
 		# 素材の基準位置は固定。足跡は選択の座標で別に持ち、繰り返し変換できるようにする。
 		if cells.is_empty(): continue
 		var footprint: Array[Vector2i] = []

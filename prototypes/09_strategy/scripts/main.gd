@@ -196,9 +196,12 @@ func _process(delta: float) -> void:
 			"object_state", "scenery_state":
 				if ev.get("map", sim.map) != sim.map: continue
 				var ob: Dictionary = ev["ob"] if ev.has("ob") else sim.structures.list[int(ev["index"])]["ob"]
-				view.on_object_state(ob, String(ev["state"]))
+				var previous_def: Dictionary = ev.get("previous_def", {})
+				view.on_object_state(ob, String(ev["state"]), previous_def)
 				match String(ev["state"]):
-					"broken": Audio.se("collapse" if int(ob["def"].get("hp", 0)) >= 500 else "break")
+					"broken":
+						var broken_def: Dictionary = ob.def if previous_def.is_empty() else previous_def
+						Audio.se("collapse" if int(broken_def.get("hp", 0)) >= 500 else "break")
 					"burning": Audio.se("fire")
 	sim.view_events.clear()
 	if _flash_in > 0.0:
