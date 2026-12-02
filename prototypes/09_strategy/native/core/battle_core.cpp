@@ -446,7 +446,7 @@ int Battle::nearest_enemy(const Unit &u, float r) const {
 			int i = head[gy * W + gx];
 			while (i >= 0) {
 				const Unit &o = units[i];
-				if (o.team != u.team && (!o.fixed || o.auto_target) && (o.fixed || o.fly || !melee_walker(u) || same_region(u, o))) {
+				if (o.team != u.team && (!o.fixed || o.auto_target || ordered_target(u, o)) && (o.fixed || o.fly || !melee_walker(u) || same_region(u, o))) {
 					float d = u.pos.distance_to(o.pos) - o.radius - u.radius;
 					if (d < best_d || (d == best_d && best >= 0 && o.id < best)) {
 						best_d = d;
@@ -458,6 +458,15 @@ int Battle::nearest_enemy(const Unit &u, float r) const {
 		}
 	}
 	return best;
+}
+
+// 部隊が命令で狙っている建物（城壁など、ふだんは狙わない物も、命令されたら叩く）
+bool Battle::ordered_target(const Unit &u, const Unit &o) const {
+	if (!o.fixed || u.squad < 0 || o.squad < 0) {
+		return false;
+	}
+	const Squad &sq = squads[u.squad];
+	return sq.order == ORDER_ATTACK && sq.target_squad == o.squad;
 }
 
 // ---- 部隊 ----
@@ -551,6 +560,25 @@ void Battle::make_path(Squad &sq, const Unit &leader) {
 	sq.path_tick = tick;
 	int s = cidx(leader.pos);
 	int g = cidx(sq.goal);
+	// 建物を狙うときは、建物のマス（入れない）ではなく、自分の行ける所で建物にいちばん近いマスへ向かう
+	if (sq.order == ORDER_ATTACK && sq.target_squad >= 0 && units[squads[sq.target_squad].leader].fixed && !leader.fly) {
+		int own = region_in(leader.mt, s);
+		if (own >= 0) {
+			int best = -1, best_d = 1 << 30;
+			int gx = g % W, gy = g / W;
+			for (int r = 1; r <= 4 && best < 0; r++) {
+				for (int y = std::max(0, gy - r); y <= std::min(H - 1, gy + r); y++) {
+					for (int x = std::max(0, gx - r); x <= std::min(W - 1, gx + r); x++) {
+						int c = y * W + x;
+						if (region_in(leader.mt, c) != own) continue;
+						int d = (x - gx) * (x - gx) + (y - gy) * (y - gy);
+						if (d < best_d) { best_d = d; best = c; }
+					}
+				}
+			}
+			if (best >= 0) g = best;
+		}
+	}
 	sq.path = find_path_mt(s % W, s / W, g % W, g / W, leader.mt);
 	sq.path_i = 0;
 }
@@ -642,8 +670,8 @@ bool Battle::can_attack(const Unit &u, const Unit &o) const {
 	float reach = t.reach + u.m_range;
 	if (t.ranged) {
 		reach += rules.ranged_range_per_step * (float)std::max(0, dh);
-	} else if (std::abs(dh) > rules.melee_max_height_diff) {
-		return false;
+	} else if (!o.fixed && std::abs(dh) > rules.melee_max_height_diff) {
+		return false;   // 建物（城壁など）は根元を叩けるので、高さの差を見ない
 	}
 	return gap <= reach;
 }

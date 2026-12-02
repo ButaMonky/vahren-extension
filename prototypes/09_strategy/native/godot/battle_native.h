@@ -76,6 +76,7 @@ public:
 	void step();
 	void set_squad_formation(int squad, int kind) { battle.set_squad_formation(squad, kind); }
 	void set_squad_hold(int squad, bool on) { battle.set_squad_hold(squad, on); }
+	void release_squad(int squad) { battle.release_squad(squad); }
 	void set_unit_flags(int id, bool fixed, bool auto_target) { battle.set_unit_flags(id, fixed, auto_target); }
 	void switch_map(int w, int h, const PackedInt32Array &heights, const PackedByteArray &walk,
 			const PackedInt32Array &move_cost, const PackedInt32Array &terrain_effects, const PackedVector2Array &positions);

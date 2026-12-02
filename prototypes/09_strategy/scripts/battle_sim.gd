@@ -14,6 +14,7 @@ const EventRunner := preload("res://scripts/event_runner.gd")
 const Deploy := preload("res://scripts/deploy.gd")
 const Structures := preload("res://scripts/structures.gd")
 const Scenery := preload("res://scripts/scenery.gd")
+const SiegeAI := preload("res://scripts/siege_ai.gd")
 
 const EffectData := preload("res://scripts/effect_data.gd")
 var map: BattleMap
@@ -22,6 +23,7 @@ var stage_events: EventRunner         # 戦闘の設定のイベント（マッ�
 var view_events: Array = []           # 表示側への知らせ（マップ切り替えの演出など）。表示側が読んだら空にする
 var map_switches := 0                 # マップを切り替えた回数（表示側が作り直しに使う）
 var structures: Structures            # 体力のある物（城門・家・世界樹など）
+var siege := SiegeAI.new()            # 攻城の作戦（敵に歩いて行けないときの CPU の選択。data/battle/siege_ai.json）
 var scenery := Scenery.new()           # 景観物の体力と火（部隊の計算から独立）
 var object_cells_changed: Array[Vector2i] = []   # 物が壊れて変わったマス（表示側が描き直したら空にする）
 var rules := {}
@@ -143,6 +145,10 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: 
 	if map != null and map.cover_changed.is_connected(_on_cover_changed):
 		map.cover_changed.disconnect(_on_cover_changed)
 	map = p_map
+	# 本番の戦闘では門を閉じる（壊れるまで誰も通れない）。エディターの下見（freeze_objects=false）では開けたまま
+	if freeze_objects and not map.gates_closed:
+		map.gates_closed = true
+		map.rebuild_objects()
 	scenery = Scenery.new()
 	if freeze_objects:
 		map.freeze_auto_objects()
@@ -471,6 +477,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		native.set_auto_team(t, auto_teams[t])
 	_pull()
 	structures.link_units()
+	siege.setup(self, stage)
 
 
 func _effect_bit(name: String) -> int:
@@ -510,6 +517,7 @@ func step() -> void:
 		gimmicks.step(tick + 1)
 	native.step()
 	_pull()
+	if running: siege.step()
 	var broken_cells: Array[Vector2i] = []
 	if running: scenery.step(tick, dt, view_events, broken_cells)
 	structures.step(broken_cells)

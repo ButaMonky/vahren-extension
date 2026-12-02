@@ -509,6 +509,7 @@ func _show_record() -> void:
 	_number("ObjectMakerArmor", "固さ", float(draft.get("armor", 0)), 0, 99, func(v): _put("armor", int(v)))
 	_check("ObjectMakerBurnable", "燃える", bool(draft.get("burnable", false)), func(b): _put("burnable", b))
 	_check("ObjectMakerSiege", "攻める目標にする（城門など）", bool(draft.get("siege_target", false)), func(b): _put("siege_target", b))
+	_check("ObjectMakerClosed", "戦闘では閉じる（門。壊れるまで通れない）", bool(draft.get("closed_in_battle", false)), func(b): _put("closed_in_battle", b))
 	_form.add_child(_heading("壊れた後"))
 	var broken: Dictionary = draft.get("broken", {})
 	_check("ObjectMakerBrokenPassable", "通れる", bool(broken.get("passable", true)), func(b): _set_broken("passable", b))

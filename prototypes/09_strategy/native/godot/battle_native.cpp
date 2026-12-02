@@ -31,6 +31,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("step"), &BattleNative::step);
 	ClassDB::bind_method(D_METHOD("set_squad_formation", "squad", "kind"), &BattleNative::set_squad_formation);
 	ClassDB::bind_method(D_METHOD("set_squad_hold", "squad", "on"), &BattleNative::set_squad_hold);
+	ClassDB::bind_method(D_METHOD("release_squad", "squad"), &BattleNative::release_squad);
 	ClassDB::bind_method(D_METHOD("set_unit_flags", "id", "fixed", "auto_target"), &BattleNative::set_unit_flags);
 	ClassDB::bind_method(D_METHOD("set_cells", "cells", "heights", "walk", "move_cost", "terrain_effects"), &BattleNative::set_cells);
 	ClassDB::bind_method(D_METHOD("add_hazard", "hazard"), &BattleNative::add_hazard);

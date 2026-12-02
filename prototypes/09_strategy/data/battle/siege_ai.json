@@ -1,0 +1,46 @@
+{
+	"comment": "攻城の作戦（CPU）。敵の部隊に歩いて行けないとき、部隊ごとに選択肢へ点数を付けて一番高いものを選ぶ。数字を変えて、遊びながら調整する。",
+	"enabled": true,
+	"comment_interval": "考え直す間隔（刻み。30 刻み＝1秒）",
+	"interval_ticks": 30,
+	"comment_switch_margin": "今の作戦より、この点数以上よくないと乗り換えない（行ったり来たりを防ぐ）",
+	"switch_margin": 10,
+	"options": {
+		"break_gate": {
+			"comment": "城門（siege_target の物）を壊しに行く",
+			"score": 100,
+			"per_cell": 1.0,
+			"near_enemy_per_cell": 0.5,
+			"damaged_bonus": 40,
+			"comment_crowd": "同じ門に向かう部隊が1つ増えるごとに下げる点数",
+			"crowd_per_squad": 6
+		},
+		"break_wall": {
+			"comment": "城壁など体力のある物を壊しに行く（門より固いことが多い）",
+			"score": 55,
+			"per_cell": 1.0,
+			"near_enemy_per_cell": 0.5,
+			"damaged_bonus": 60,
+			"crowd_per_squad": 6
+		},
+		"wait": {
+			"comment": "その場で待つ（守り側は城の中で待つ、など）",
+			"score": 20,
+			"defender_bonus": 60
+		}
+	},
+	"comment_roles": "戦闘の設定 sides の role（attack 攻め / defend 守り）ごとに、使える選択肢",
+	"roles": {
+		"attack": ["break_gate", "break_wall", "wait"],
+		"defend": ["wait"],
+		"none": ["break_gate", "break_wall", "wait"]
+	},
+	"comment_ranged": "弓など飛び道具の部隊の点数の倍率（壁を壊すのは苦手、待って撃つのは得意）",
+	"ranged": {
+		"break_gate": 0.6,
+		"break_wall": 0.3,
+		"wait": 1.5
+	},
+	"comment_never_break_own": "自分の側の物（持ち主が同じ）は壊さない",
+	"never_break_own": true
+}
