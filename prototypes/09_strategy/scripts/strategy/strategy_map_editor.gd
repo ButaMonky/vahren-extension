@@ -151,6 +151,7 @@ func _ready() -> void:
 	_button(bar, "背景画像…", _choose_background)
 	_button(bar, "イベントを作る", _open_events)
 	_button(bar, "人材の動き…", _open_person_motion)
+	_button(bar, "技を作る…", _open_combat_skills)
 	_button(bar, "試遊", _play)
 	_button(bar, "閉じる", _close)
 	var tools := HBoxContainer.new()
@@ -381,6 +382,14 @@ func _confirm(title: String, callback: Callable) -> void:
 	dialog.canceled.connect(dialog.queue_free)
 	add_child(dialog)
 	dialog.popup_centered()
+
+
+func _open_combat_skills() -> void:
+	var window := preload("combat_skill_editor.gd").new()
+	window.scenario = doc.data
+	window.edited.connect(mark_dirty)
+	add_child(window)
+	window.popup_centered()
 
 
 func _open_person_motion() -> void:

@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Flow := preload("scenario_event.gd")
+const Skill := preload("res://scripts/combat_skill.gd")
 
 var data := {}
 var problem := ""
@@ -75,9 +76,17 @@ static func validate(value: Variant) -> String:
 	for faction in value.factions:
 		if not faction is Dictionary or not _optional_base(faction, "capital", bases):
 			return "勢力の本拠地が見つかりません。"
+	var skills: Variant = value.get("battle_skills", {})
+	if not skills is Dictionary:
+		return "戦闘の技の一覧が正しくありません。"
+	for id in skills:
+		if not id is String or id.is_empty() or not Skill.valid(skills[id]):
+			return "戦闘の技「%s」の名前・射程・判定時刻を確認してください。" % str(id)
 	for person in value.persons:
 		if not person is Dictionary or not _optional_base(person, "base", bases):
 			return "人材の拠点が見つかりません。"
+		if person.has("battle_skill") and (not person.battle_skill is String or not skills.has(person.battle_skill)):
+			return "人材「%s」の戦闘の技が見つかりません。" % person.get("name", person.get("id", ""))
 	return _validate_events(value, bases)
 
 

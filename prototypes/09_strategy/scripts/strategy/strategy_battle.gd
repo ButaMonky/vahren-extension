@@ -48,6 +48,10 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 			var squad := {"team": team, "leader": String(p["leader"]), "troops": troops}
 			if not String(p.get("leader_motion", "")).is_empty():
 				squad["leader_motion"] = p["leader_motion"]
+			var skills: Dictionary = core.scenario.get("battle_skills", {})
+			var skill: Variant = skills.get(p.get("battle_skill", ""))
+			if preload("res://scripts/combat_skill.gd").valid(skill):
+				squad["leader_skill"] = skill
 			squads.append(squad)
 			owners.append(id)
 	var sides := {}
