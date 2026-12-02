@@ -7,6 +7,7 @@ const StrategyData := preload("res://scripts/strategy/strategy_data.gd")
 const StrategyMapEditor := preload("res://scripts/strategy/strategy_map_editor.gd")
 const StoryView := preload("res://scripts/strategy/scenario_event_view.gd")
 const WORKSHOP_STORY := "res://data/strategy/city_workshop.json"
+const WORKSHOP_BRIDGE_MAP := "maps/town_workshop_bridge.json"
 const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 
@@ -701,6 +702,7 @@ func _open_title() -> void:
 	_button(vb, "続きから（ロード）", func(): _open_slots(false, true))
 	_button(vb, "戦略地図を作る", _open_strategy_workshop)
 	_button(vb, "水路の街の見本を遊ぶ", _open_city_workshop)
+	_button(vb, "木橋の戦いの見本を遊ぶ", _open_city_workshop.bind(true))
 	if not _workshop_scenario.is_empty():
 		_button(vb, "標準のシナリオへ", func():
 			_workshop_scenario = {}
@@ -711,11 +713,18 @@ func _open_title() -> void:
 	_finish_dialog(vb)
 
 
-func _open_city_workshop() -> void:
+func _open_city_workshop(with_bridge := false) -> void:
 	var scenario = DataLoader.load_json(WORKSHOP_STORY)
-	if scenario is Dictionary:
-		_workshop_scenario = scenario
-		_open_title()
+	if not scenario is Dictionary:
+		return
+	if with_bridge:
+		scenario.name = String(scenario.name) + "（木橋の戦い）"
+		for base: Dictionary in scenario.bases:
+			if base.id == "workshop_city":
+				base.maps.default = WORKSHOP_BRIDGE_MAP
+				break
+	_workshop_scenario = scenario
+	_open_title()
 
 
 func _open_strategy_workshop() -> void:
