@@ -136,6 +136,32 @@ func _initialize() -> void:
 	for k in range(n1, ed.map.objects.size()):
 		if ed.map.objects[k].has("scale"): varied = true
 	check("散らすとき大きさにばらつきが出る", varied)
+	# 並びごと回す：横に並んだ2本の木が、縦の並びになる
+	ed.begin_edit(); ed.place_object("tree_round", Vector2i(20, 2)); ed.place_object("tree_round", Vector2i(23, 2)); ed.end_edit("木")
+	var pair := [_index_of("tree_round", Vector2i(20, 2)), _index_of("tree_round", Vector2i(23, 2))]
+	check("並びごと回す", Ops.rotate_group(ed, pair, 1) == "" and _index_of("tree_round", Vector2i(20, 2)) >= 0 and _index_of("tree_round", Vector2i(20, 5)) >= 0)
+	# 2×2 の家と街灯を一緒に回しても、足元の形が保たれる
+	ed.begin_edit(); ed.place_object("town_house_blue", Vector2i(24, 12)); ed.place_object("street_lamp", Vector2i(27, 12)); ed.end_edit("組")
+	var grp := [_index_of("town_house_blue", Vector2i(24, 12)), _index_of("street_lamp", Vector2i(27, 12))]
+	var r: String = Ops.rotate_group(ed, grp, 1)
+	var cells_ok := true
+	if r == "":
+		var hb: Dictionary = ed.map.objects[grp[0]]
+		var lp: Dictionary = ed.map.objects[grp[1]]
+		cells_ok = int(lp.y) > int(hb.y)
+	check("家と街灯をまとめて回せる（%s）" % r, r == "" and cells_ok)
+	# 置いた物の一覧
+	t._choose_mode(t.Mode.SELECT)
+	await settle()
+	var census: ItemList = ed.find_child("ObjectCensus", true, false)
+	check("置いた物の一覧がある", census != null and census.item_count > 3)
+	if census != null:
+		for i in census.item_count:
+			if census.get_item_metadata(i) == "street_lamp":
+				census.select(i)
+				census.item_selected.emit(i)
+		var all_lamps: bool = t.object_selection.selected.size() == _count("street_lamp")
+		check("一覧を押すとその種類をすべて選ぶ", all_lamps and _count("street_lamp") > 0)
 	if OS.get_environment("SHOT") != "":
 		ed.set_view_mode("iso")
 		ed.set_zoom_scale(2.0)

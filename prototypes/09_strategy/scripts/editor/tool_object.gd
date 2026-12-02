@@ -201,7 +201,8 @@ func build_options(box: VBoxContainer) -> void:
 		_inspector.name = "ObjectInspector"
 		_inspector_key = [null]
 		box.add_child(_inspector)
-		box.add_child(editor.make_note("Shift＋クリック／枠：選択に足す・外す　Ctrl＋ドラッグ：選んだ物をまとめて動かす　Delete：消す　矢印：1マス動かす　Shift＋矢印：少しずらす　Q / Shift+Q：回す　Ctrl+C / X / V：写す・切り取る・カーソルの位置に貼る　Ctrl+D：複製　Ctrl+A：すべて選ぶ"))
+		box.add_child(editor.make_note("Shift＋クリック／枠：選択に足す・外す　Ctrl＋ドラッグ：選んだ物をまとめて動かす　Delete：消す　矢印：1マス動かす　Shift＋矢印：少しずらす　Q / Shift+Q：ひとつずつ回す　R / Shift+R：並びごと回す　Ctrl+C / X / V：写す・切り取る・カーソルの位置に貼る　Ctrl+D：複製　Ctrl+A：すべて選ぶ"))
+		_object_census(box)
 		_prefab_maker(box)
 		_update_selection_details()
 		return
@@ -585,6 +586,7 @@ func _update_selection_details() -> void:
 	object_selection.sync(editor)
 	if is_instance_valid(_selection_label): _selection_label.text = _selection_summary()
 	if is_instance_valid(_use_selected): _use_selected.disabled = object_selection.selected.size() != 1
+	if is_instance_valid(_census) and _census_rev != editor.revision: _fill_census()
 	if is_instance_valid(_inspector):
 		var key: Array = [editor.revision, object_selection.selected.duplicate()]
 		if key != _inspector_key:
@@ -671,6 +673,13 @@ func _build_inspector() -> void:
 			b.text = pair[0]
 			b.pressed.connect(func() -> void: _after_op(Ops.rotate(editor, _sel(), pair[1]), _sel()))
 			row.add_child(b)
+	if objs.size() > 1:
+		var rg := Button.new()
+		rg.name = "InspectorRotateGroup"
+		rg.text = "並びごと回す"
+		rg.tooltip_text = "選んだ物の並びを、まとめて右に90度回します（R / Shift+R）"
+		rg.pressed.connect(func() -> void: _after_op(Ops.rotate_group(editor, _sel(), 1), _sel()))
+		row.add_child(rg)
 	var del := Button.new()
 	del.name = "InspectorDelete"
 	del.text = "消す"
@@ -700,6 +709,41 @@ func _build_inspector() -> void:
 	if float(first.get("dx", 0.0)) != 0.0 or float(first.get("dy", 0.0)) != 0.0:
 		info += "　ずらし (%.3f, %.3f)" % [float(first.get("dx", 0.0)), float(first.get("dy", 0.0))]
 	_inspector.add_child(editor.make_note(info))
+
+
+# 地図に置いた物の種類ごとの数。押すとその種類をすべて選ぶ（どこにあるか探すとき）
+func _object_census(box: VBoxContainer) -> void:
+	box.add_child(editor.make_label("置いた物の一覧（押すとその種類をすべて選ぶ）"))
+	var list := ItemList.new()
+	list.name = "ObjectCensus"
+	list.custom_minimum_size.y = 120
+	list.auto_height = false
+	_census = list
+	_fill_census()
+	list.item_selected.connect(func(i: int) -> void:
+		var want: String = list.get_item_metadata(i)
+		object_selection.filter = 0
+		object_selection.select_where(editor, func(ob: Dictionary) -> bool: return ob.id == want)
+		_after_op("", object_selection.selected.duplicate()))
+	box.add_child(list)
+
+
+var _census: ItemList
+var _census_rev := -1
+
+func _fill_census() -> void:
+	var list := _census
+	_census_rev = editor.revision
+	list.clear()
+	var counts := {}
+	for ob in editor.map.objects:
+		counts[ob.id] = int(counts.get(ob.id, 0)) + 1
+	var ids: Array = counts.keys()
+	ids.sort_custom(func(a, b) -> bool: return counts[a] > counts[b] if counts[a] != counts[b] else String(a) < String(b))
+	for id in ids:
+		var nm: String = editor.map.object_defs.get(id, {}).get("name", id)
+		var i := list.add_item("%s × %d" % [nm, counts[id]])
+		list.set_item_metadata(i, id)
 
 
 func delete_selected() -> void:
@@ -768,6 +812,9 @@ func selection_key(k: InputEventKey) -> bool:
 		KEY_Q:
 			if sel.is_empty(): return false
 			_after_op(Ops.rotate(editor, sel, -1 if k.shift_pressed else 1), sel); return true
+		KEY_R:
+			if sel.is_empty(): return false
+			_after_op(Ops.rotate_group(editor, sel, -1 if k.shift_pressed else 1), sel); return true
 		KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN:
 			if sel.is_empty(): return false
 			var d := {KEY_LEFT: Vector2i(-1, 0), KEY_RIGHT: Vector2i(1, 0), KEY_UP: Vector2i(0, -1), KEY_DOWN: Vector2i(0, 1)}[k.keycode] as Vector2i
