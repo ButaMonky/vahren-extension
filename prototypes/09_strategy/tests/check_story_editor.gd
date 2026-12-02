@@ -42,6 +42,13 @@ func _run() -> void:
 			graph = true
 			break
 	_check(graph and keys[1][2] == "curve" and keys[1][3].size() == 4, "reuse the Bezier editor for the selected segment")
+	editor._shot.seek(0.9)
+	editor._shot._toggle()
+	await process_frame
+	var audio: AudioStreamPlayer = editor._shot._canvas._playing.get("rain")
+	_check(audio != null and audio.stream != null and audio.playing, "preview starts the imported sound at the current time")
+	editor._shot.pause()
+	_check(editor._shot._canvas._playing.is_empty(), "pause stops active preview audio")
 	editor.add_event()
 	_check(editor.scenario.events.size() == 2 and editor.scenario.events[0].start == "opening",
 		"multiple independent events in a scenario")
