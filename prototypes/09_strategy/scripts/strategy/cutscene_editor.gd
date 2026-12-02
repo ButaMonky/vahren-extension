@@ -22,6 +22,10 @@ var _fields: VBoxContainer
 var _clock_label: Label
 var _play: Button
 var _kinds: OptionButton
+var _display := 0
+var _track_picker: OptionButton
+var _timeline_scroll: ScrollContainer
+var _frame_table: Tree
 
 
 class Timeline extends Control:
@@ -41,7 +45,11 @@ class Timeline extends Control:
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
 				var i := floori((event.position.y - HEADER) / ROW)
-				if i >= 0 and i < workbench.shot.tracks.size():
+				if workbench._display == 1:
+					var props: Array = workbench._current_channels()
+					if i >= 0 and i < props.size():
+						workbench._pick_timeline_key(props[i], time_at(event.position.x), event.position.x >= LABELS)
+				elif i >= 0 and i < workbench.shot.tracks.size():
 					workbench.select_track(i)
 				dragging = event.position.x >= LABELS
 			if dragging:
@@ -65,6 +73,15 @@ class Timeline extends Control:
 			draw_line(Vector2(x, 22), Vector2(x, size.y), Color("#354350"))
 			if division < 8:
 				draw_string(font, Vector2(x + 3, 18), "%.2f" % seconds, 0, -1, 14, Color("#bbcad6"))
+		if workbench._display == 1:
+			var track: Dictionary = workbench._current()
+			if not track.is_empty():
+				_draw_channels(font, track)
+		else:
+			_draw_bands(font)
+		draw_line(Vector2(pixel(workbench.time), 0), Vector2(pixel(workbench.time), size.y), Color("#ffbb6e"), 2.0)
+
+	func _draw_bands(font: Font) -> void:
 		for i in workbench.shot.tracks.size():
 			var track: Dictionary = workbench.shot.tracks[i]
 			var top: float = HEADER + i * ROW
@@ -77,7 +94,22 @@ class Timeline extends Control:
 				for pair: Array in track.get("keys", {}).get(workbench.channel, []):
 					var x := pixel(float(track.start) + float(pair[0]))
 					draw_circle(Vector2(x, top + 11), 3, ink)
-		draw_line(Vector2(pixel(workbench.time), 0), Vector2(pixel(workbench.time), size.y), Color("#ffbb6e"), 2.0)
+
+	func _draw_channels(font: Font, track: Dictionary) -> void:
+		var i := 0
+		for prop: String in workbench._current_channels():
+			var top := HEADER + i * ROW
+			var active: bool = workbench.channel == prop
+			var shade := Color("#253948") if active else Color("#202a35")
+			draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
+			draw_line(Vector2(pixel(track.start), top + 11), Vector2(pixel(track.end), top + 11), Color("#597489"))
+			draw_string(font, Vector2(10, top + 17), PROPS[prop], 0, 140, 14, Color.WHITE)
+			var keys: Array = track.keys.get(prop, [])
+			for j in keys.size():
+				var position := Vector2(pixel(float(track.start) + float(keys[j][0])), top + 11)
+				var ink := Color("#ffbb6e") if active and j == workbench.selected_key else Color("#9adcc7")
+				draw_circle(position, 4, ink)
+			i += 1
 
 
 func _ready() -> void:
@@ -109,15 +141,40 @@ func _ready() -> void:
 	_fields = VBoxContainer.new()
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inspector.add_child(_fields)
-	var scrolling := ScrollContainer.new()
-	scrolling.custom_minimum_size.y = 175
-	scrolling.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	add_child(scrolling)
+	var views := HBoxContainer.new()
+	add_child(views)
+	var pick := OptionButton.new()
+	pick.name = "StoryTimelineDisplay"
+	for title: String in ["帯", "項目のキー", "コマ表"]:
+		pick.add_item(title)
+	pick.item_selected.connect(_select_display)
+	views.add_child(pick)
+	_track_picker = OptionButton.new()
+	_track_picker.fit_to_longest_item = false
+	_track_picker.custom_minimum_size.x = 220
+	_track_picker.item_selected.connect(select_track)
+	views.add_child(_track_picker)
+	_track_picker.hide()
+	_timeline_scroll = ScrollContainer.new()
+	_timeline_scroll.custom_minimum_size.y = 175
+	_timeline_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(_timeline_scroll)
 	_timeline = Timeline.new()
 	_timeline.workbench = self
 	_timeline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_timeline.custom_minimum_size.y = 175
-	scrolling.add_child(_timeline)
+	_timeline_scroll.add_child(_timeline)
+	_frame_table = Tree.new()
+	_frame_table.columns = 4
+	_frame_table.column_titles_visible = true
+	_frame_table.hide_root = true
+	_frame_table.custom_minimum_size.y = 175
+	var titles := ["時刻（秒）", "項目", "値", "次への変わり方"]
+	for i in titles.size():
+		_frame_table.set_column_title(i, titles[i])
+	_frame_table.item_selected.connect(_select_frame_row)
+	add_child(_frame_table)
+	_frame_table.hide()
 	set_process(false)
 	visibility_changed.connect(func():
 		if not is_visible_in_tree(): pause())
@@ -186,8 +243,83 @@ func select_track(i: int) -> void:
 	selected_key = -1
 	channel = Cuts.CHANNELS[shot.tracks[i].kind].keys()[0] if i >= 0 else ""
 	_rebuild()
-	_timeline.custom_minimum_size.y = maxf(175, Timeline.HEADER + Timeline.ROW * shot.tracks.size())
+	_sync_timeline()
+
+
+func _select_display(value: int) -> void:
+	_display = value
+	_track_picker.visible = value != 0
+	_timeline_scroll.visible = value != 2
+	_frame_table.visible = value == 2
+	_sync_timeline()
+
+
+func _sync_timeline() -> void:
+	var rows: int = _current_channels().size() if _display == 1 else shot.get("tracks", []).size()
+	_timeline.custom_minimum_size.y = maxf(175, Timeline.HEADER + Timeline.ROW * rows)
 	_timeline.queue_redraw()
+	if _display == 0:
+		return
+	_track_picker.clear()
+	for track: Dictionary in shot.get("tracks", []):
+		_track_picker.add_item(Cuts.KINDS[track.kind] + " · " + String(track.get("title", track.id)))
+	_track_picker.select(selected)
+	if _display == 2:
+		_rebuild_frame_table()
+
+
+func _current_channels() -> Array:
+	var track := _current()
+	return [] if track.is_empty() else Cuts.CHANNELS[track.kind].keys()
+
+
+func _pick_timeline_key(prop: String, seconds: float, over_time: bool) -> void:
+	var track := _current()
+	channel = prop
+	selected_key = -1
+	if over_time:
+		var keys: Array = track.keys.get(prop, [])
+		for i in keys.size():
+			var at := float(track.start) + float(keys[i][0])
+			if absf(_timeline.pixel(at) - _timeline.pixel(seconds)) < 6.0:
+				selected_key = i
+				break
+	_rebuild()
+	_timeline.queue_redraw()
+
+
+func _rebuild_frame_table() -> void:
+	_frame_table.clear()
+	var root := _frame_table.create_item()
+	var track := _current()
+	var entries: Array = []
+	for prop: String in _current_channels():
+		var keys: Array = track.keys.get(prop, [])
+		for i in keys.size():
+			entries.append([float(track.start) + float(keys[i][0]), prop, i])
+	entries.sort_custom(func(a: Array, b: Array): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+	for entry: Array in entries:
+		var item := _frame_table.create_item(root)
+		var key: Array = track.keys[entry[1]][entry[2]]
+		item.set_text(0, "%.3f" % entry[0])
+		item.set_text(1, PROPS[entry[1]])
+		item.set_text(2, str(key[1]))
+		item.set_text(3, String({"linear":"等速", "in":"加速", "out":"減速", "inout":"加速減速",
+			"step":"瞬時", "curve":"ベジェ"}.get(key[2] if key.size() > 2 else "linear", "")))
+		item.set_metadata(0, entry)
+		if channel == entry[1] and selected_key == entry[2]:
+			item.select(0)
+
+
+func _select_frame_row() -> void:
+	var item := _frame_table.get_selected()
+	if item == null:
+		return
+	var entry: Array = item.get_metadata(0)
+	channel = entry[1]
+	selected_key = entry[2]
+	seek(entry[0])
+	_rebuild()
 
 
 func _current() -> Dictionary:
@@ -229,31 +361,8 @@ func _rebuild() -> void:
 		selected_key = int(id)
 		seek(track.start + float(keys[selected_key][0]))
 		_rebuild())
-	_button(_fields, "再生位置にキーを足す", func():
-		var t := snappedf(clampf(time - track.start, 0, track.end - track.start), 0.001)
-		t = minf(t, track.end - track.start)
-		track.keys[channel] = keys
-		for i in keys.size():
-			if is_equal_approx(float(keys[i][0]), t):
-				selected_key = i
-				_rebuild()
-				return
-		var value = base
-		if not keys.is_empty():
-			if base is String and channel != "color":
-				var prev := Cuts.step_key(keys, t)
-				if not prev.is_empty():
-					value = prev[1]
-			else:
-				value = Cuts.Keyframes.sample(keys, t)
-				if value is Color:
-					value = "#" + value.to_html()
-		var key := [t, value, "step" if base is String and channel != "color" else "linear"]
-		keys.append(key)
-		keys.sort_custom(func(a: Array, b: Array): return a[0] < b[0])
-		selected_key = keys.find(key)
-		_rebuild()
-		_changed())
+	_button(_fields, "再生位置にキーを足す", _insert_keys.bind([channel]))
+	_button(_fields, "全項目にキーを足す", _insert_keys.bind(schema.keys()))
 	if selected_key >= 0 and selected_key < keys.size():
 		var key: Array = keys[selected_key]
 		var first: float = float(keys[selected_key - 1][0]) + 0.01 if selected_key > 0 else 0.0
@@ -285,6 +394,41 @@ func _rebuild() -> void:
 		shot.tracks.remove_at(selected)
 		select_track(mini(selected, shot.tracks.size() - 1))
 		_changed())
+
+
+func _insert_keys(props: Array) -> void:
+	var track := _current()
+	var schema: Dictionary = Cuts.CHANNELS[track.kind]
+	var length := float(track.end) - float(track.start)
+	var t := minf(snappedf(clampf(time - float(track.start), 0.0, length), 0.001), length)
+	for prop: String in props:
+		var keys: Array = track.keys.get(prop, [])
+		var index := -1
+		for i in keys.size():
+			if is_equal_approx(float(keys[i][0]), t):
+				index = i
+				break
+		if index == -1:
+			var value = track.properties.get(prop, schema[prop])
+			var discrete: bool = value is String and prop != "color"
+			if not keys.is_empty():
+				if discrete:
+					var previous := Cuts.step_key(keys, t)
+					if not previous.is_empty():
+						value = previous[1]
+				else:
+					value = Cuts.Keyframes.sample(keys, t)
+					if value is Color:
+						value = "#" + value.to_html()
+			var key := [t, value, "step" if discrete else "linear"]
+			keys.append(key)
+			keys.sort_custom(func(a: Array, b: Array): return a[0] < b[0])
+			track.keys[prop] = keys
+			index = keys.find(key)
+		if prop == channel:
+			selected_key = index
+	_rebuild()
+	_changed()
 
 
 func _length_field() -> void:
@@ -338,6 +482,7 @@ func _choose_asset(track: Dictionary) -> void:
 
 
 func _changed() -> void:
+	_sync_timeline()
 	seek(time)
 	edited.emit()
 
