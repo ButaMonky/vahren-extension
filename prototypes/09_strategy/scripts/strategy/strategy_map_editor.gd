@@ -148,6 +148,7 @@ func _ready() -> void:
 	_label(bar, "戦略地図", 23)
 	_button(bar, "開く…", _choose_file.bind(false))
 	_button(bar, "名前を付けて保存…", _choose_file.bind(true))
+	_button(bar, "作品を書き出す…", _choose_portable_folder)
 	_button(bar, "背景画像…", _choose_background)
 	_button(bar, "イベントを作る", _open_events)
 	_button(bar, "人材の動き…", _open_person_motion)
@@ -330,6 +331,31 @@ func _show_file(save: bool) -> void:
 	dialog.file_selected.connect(func(_file: String): dialog.queue_free())
 	add_child(dialog)
 	dialog.popup_centered_ratio(0.65)
+
+
+# 親を選び、シナリオ名で新しい持ち運び用フォルダーを作る。
+func _choose_portable_folder() -> void:
+	var dialog := FileDialog.new()
+	dialog.title = "作品を書き出す先の親フォルダーを選ぶ"
+	dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	if not _path.is_empty():
+		dialog.current_dir = ProjectSettings.globalize_path(_path).get_base_dir()
+	dialog.dir_selected.connect(_export_portable_folder)
+	dialog.dir_selected.connect(func(_path_selected: String): dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered_ratio(0.65)
+
+
+# 外部素材をまとめ、別のPCで開くファイルの場所を案内する。
+func _export_portable_folder(parent: String) -> void:
+	var name := String(doc.data.name).strip_edges().validate_filename().left(72).rstrip(" .")
+	var folder := parent.path_join("作品-" + name)
+	if doc.export_portable(folder) == OK:
+		_status.text = "作品を書き出しました。「開く…」で、この作品フォルダーの「シナリオ.json」を選べます。　" + folder
+	else:
+		_status.text = doc.problem
 
 
 func _load(path: String) -> void:
