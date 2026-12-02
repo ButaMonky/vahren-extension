@@ -1098,7 +1098,11 @@ func _export_current(choose := false) -> void:
 
 
 # 未保存の編集内容を独立した戦闘窓に渡す。読み終わった一時地図は子側で片付ける。
-func _test_battle(motion_preview: Dictionary = {}) -> void:
+func _test_battle() -> void:
+	_test_motion_battle({})
+
+
+func _test_motion_battle(motion_preview: Dictionary) -> void:
 	if map == null or doc_i < 0:
 		_message("試験戦闘に使う地図を開いてください")
 		return
