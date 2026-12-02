@@ -41,6 +41,7 @@ func _initialize() -> void:
 	for k in 200:
 		sim.step(); view.on_step()
 	var map = sim.map
+	check("既定では止めてある（reveal.json の enabled）", not view.reveal_enabled)
 	# 抜く・抜かないの決まり
 	var mk := func(id: String) -> Dictionary: return {"id": id, "def": map.object_defs[id], "h": -1, "dir": 0, "state": "", "x": 0, "y": 0}
 	check("木は抜く", not view.keeps_shape(mk.call("tree_round")))
