@@ -546,6 +546,20 @@ func _show_record() -> void:
 		else: _put("break_anim", anims.get_item_text(i)))
 	anim_row.add_child(anims)
 	_form.add_child(anim_row)
+	# ふだんの動き（旗が揺れる・火が燃えるなど、ずっと繰り返すコマ送り）
+	var loop_row := HBoxContainer.new()
+	loop_row.add_child(editor.make_label("ふだんの動き"))
+	var loops := OptionButton.new()
+	loops.name = "ObjectMakerLoopAnim"
+	loops.add_item("なし（止まった絵）")
+	for id in anim_ids: loops.add_item(id)
+	loops.select(maxi(0, anim_ids.find(str(draft.get("anim", ""))) + 1))
+	loops.item_selected.connect(func(i):
+		if i == 0: draft.erase("anim"); _put("name", draft.get("name", ""))
+		else: _put("anim", loops.get_item_text(i)))
+	loop_row.add_child(loops)
+	_form.add_child(loop_row)
+	_form.add_child(editor.make_note("コマ送りの絵は Pixelorama の拡張機能「迫真戦記へ書き出す」で素材ライブラリに入れられます。"))
 
 
 # つながる物：同じ「仲間」の物が隣にあると、つながり方（単独・端・まっすぐ・角・T字・十字）で絵が変わる

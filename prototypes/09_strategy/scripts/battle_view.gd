@@ -530,6 +530,20 @@ func _build_atlas() -> void:
 			_obj_foot[key] = clip.foot
 			_obj_img[key] = clip.images[frame]
 			images.append([clip.images[frame],clip.foot])
+	# ループする物（旗・火など：定義の anim）のコマも入れておく
+	_loop_clips.clear()
+	for def: Dictionary in sim.map.object_defs.values():
+		var loop_id := String(def.get("anim", ""))
+		if loop_id.is_empty() or _loop_clips.has(loop_id): continue
+		var lclip := preload("map_anim_clip.gd").get_clip(loop_id)
+		if lclip.is_empty(): continue
+		_loop_clips[loop_id] = lclip
+		for frame in lclip.images.size():
+			var key := _loop_key(loop_id, frame)
+			obj_slot[key] = images.size()
+			_obj_foot[key] = lclip.foot
+			_obj_img[key] = lclip.images[frame]
+			images.append([lclip.images[frame], lclip.foot])
 	# 置ける物はすべてアトラスに入れておく（エディターで後から置けるように）。
 	# 箱の物（城壁など）は、地図に置かれている高さ・向きの分だけ絵を作る
 	for id in sim.map.object_defs:
@@ -642,7 +656,20 @@ func _break_key(clip_id: String, frame: int) -> String:
 	return "@break/%s/%d" % [clip_id,frame]
 
 
+# ループする物の、いま見せるコマ（物ごとに少しずらして、そろって揺れないようにする）
+func _loop_frame(ob: Dictionary) -> int:
+	var clip: Dictionary = _loop_clips[String(ob.def.anim)]
+	var phase := float((int(ob.x) * 7 + int(ob.y) * 13) % 17) * 0.137
+	return preload("map_anim_clip.gd").frame_at(clip, anim_time + phase, true, String(ob.def.get("anim_tag", "")))
+
+
+func _loop_key(clip_id: String, frame: int) -> String:
+	return "@anim/%s/%d" % [clip_id, frame]
+
+
 func ob_key(ob: Dictionary) -> String:
+	if ob.def.has("anim") and String(ob.get("state", "")) in ["", "normal"] and _loop_clips.has(String(ob.def.anim)):
+		return _loop_key(String(ob.def.anim), _loop_frame(ob))
 	if ob.get("state","") == "broken" and ob.def.has("break_anim"):
 		var clip_id := String(ob.def.break_anim)
 		if _break_clips.has(clip_id):
@@ -693,6 +720,8 @@ var _obj_foot := {}
 var _obj_img := {}
 var _obj_tex := {}
 var _break_clips := {}               # 破壊連番のID → 登録済みの絵
+var _loop_clips := {}                # ループする物の連番のID → 登録済みの絵
+var _loop_sig := PackedInt32Array()  # ループする物の、前に描いたコマ（変わったら描き直す）
 var _break_plays: Array[Dictionary] = []   # この戦場で再生中の物だけを覚える
 var _fires := {}                     # 燃えている物の番号 → 火と煙の粒子
 
@@ -1089,9 +1118,21 @@ func _advance_breaks(delta: float) -> bool:
 	return changed
 
 
+# ループする物のコマが変わったか（変わった刻みだけ、動かない物を入れ直す）
+func _advance_loops() -> bool:
+	if _loop_clips.is_empty(): return false
+	var sig := PackedInt32Array()
+	for ob in sim.map.objects:
+		if ob.def.has("anim") and _loop_clips.has(String(ob.def.anim)) and String(ob.get("state", "")) in ["", "normal"]:
+			sig.append(_loop_frame(ob))
+	if sig == _loop_sig: return false
+	_loop_sig = sig
+	return true
+
+
 func advance(delta: float) -> void:
 	_ambient.sync(self,0,get_viewport_rect(),false,depth_tex)
-	if _advance_breaks(delta) or _scenery_state_dirty:
+	if _advance_breaks(delta) or _advance_loops() or _scenery_state_dirty:
 		_scenery_state_dirty = false
 		if not batch_has_all_objects(): rebuild_batch()
 		else: _add_statics()
