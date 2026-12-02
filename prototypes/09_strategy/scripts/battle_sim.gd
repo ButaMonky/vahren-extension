@@ -293,9 +293,26 @@ func cell_kind(i: int) -> int:
 	return int(_kind_index.get(_terrain_ids[_selected[i]], -1))
 
 
+# 味方だけ通れる門（定義の gate: "own"）のマスと、通れる陣営を C++ に送る（壊れた門は外れる）
+func send_gates() -> void:
+	if native == null or not map.gates_closed: return
+	var cells := PackedInt32Array()
+	var teams := PackedInt32Array()
+	for ob in map.objects:
+		if BattleMap.gate_mode(ob) != "own": continue
+		var t := int(ob.get("team", 2))
+		if structures != null and structures.swap_teams: t = 1 - t
+		for c in map.object_cells(ob):
+			if map.in_bounds(c):
+				cells.append(map.idx(c))
+				teams.append(t)
+	native.set_gate_cells(cells, teams)
+
+
 # 地面・覆い・足場が変わったマスの道、移動速度、印、効果をまとめて更新する。
 func update_cell_kinds(cells: PackedInt32Array) -> void:
 	if cells.is_empty(): return
+	send_gates()
 	scenery.terrain_changed(cells)
 	_select_terrains(cells)
 	map._edges.clear()
@@ -448,6 +465,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		native.add_troops(sid, troops)
 	structures.add_units(map)
 	native.finish_setup()
+	send_gates()
 	gimmicks = GimmickRunner.new()
 	gimmicks.setup(self, p_gimmicks)
 	stage_events = EventRunner.new()

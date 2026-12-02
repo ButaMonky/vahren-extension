@@ -40,16 +40,16 @@ func make_map(walls: bool, gate: bool) -> Dictionary:
 	return m
 
 
-func run(map_dict: Dictionary, cfg := {}, attack_auto := true, ticks := 4000) -> BattleSim:
+func run(map_dict: Dictionary, cfg := {}, attack_auto := true, ticks := 4000, objects := {}, defend_auto := true) -> BattleSim:
 	var m := BattleMap.new()
-	m.setup(map_dict, data["terrains"], data["rules"], data["objects"])
+	m.setup(map_dict, data["terrains"], data["rules"], objects if not objects.is_empty() else data["objects"])
 	var stage := {"map": "試験", "sides": {"0": {"role": "attack"}, "1": {"role": "defend"}}, "squads": [
 		{"team": 0, "leader": "knight", "x": 6, "y": 14, "facing": [1, 0], "troops": [{"type": "soldier", "count": 8}]},
 		{"team": 0, "leader": "knight", "x": 6, "y": 18, "facing": [1, 0], "troops": [{"type": "archer", "count": 5}]},
 		{"team": 1, "leader": "soldier", "x": 25, "y": 14, "facing": [-1, 0], "troops": [{"type": "soldier", "count": 3}]},
 	]}
 	var sim := BattleSim.new()
-	sim.auto_teams = [attack_auto, true]
+	sim.auto_teams = [attack_auto, defend_auto]
 	sim.setup(m, stage, data["units"], data["rules"], 777, [])
 	if not cfg.is_empty():
 		sim.siege.cfg = cfg
@@ -109,5 +109,38 @@ func _init() -> void:
 	cfg.enabled = false
 	sim = run(make_map(true, true), cfg, true, 300)
 	check("作戦を切ると記録なし", sim.siege.log.is_empty())
+	# 6. 味方だけ通れる門：守り側（持ち主）は門を通って外へ出られ、攻め側は入れない
+	#   （門を壊さずに確かめるため、体力の無い門にする）
+	var sturdy: Dictionary = data["objects"].duplicate()
+	var g: Dictionary = sturdy["gate_wood"].duplicate(true)
+	g.erase("hp")
+	g.erase("siege_target")
+	sturdy["gate_wood"] = g
+	sim = run(make_map(true, true), {}, false, 1, sturdy, false)
+	sim.order_move(0, Vector2(25.5, 14.5))
+	for k in 600: sim.step()
+	var att_x: float = sim.pos[sim.squad_leader[0]].x
+	check("味方だけ通れる門：攻め側は入れない（x=%.1f）" % att_x, att_x < 20.0)
+	sim = run(make_map(true, true), {}, false, 1, sturdy, false)
+	sim.order_move(2, Vector2(10.5, 20.5))
+	var def_x := 99.0
+	var leader2: int = sim.squad_leader[2]
+	for k in 400:
+		sim.step()
+		def_x = minf(def_x, sim.pos[leader2].x)
+	check("味方だけ通れる門：守り側は外へ出られる（x=%.1f）" % def_x, def_x < 19.0)
+	# 7. 閉じる門：守り側も出られない
+	var objs: Dictionary = data["objects"].duplicate()
+	var closed: Dictionary = objs["gate_wood"].duplicate(true)
+	closed["gate"] = "closed"
+	objs["gate_wood"] = closed
+	sim = run(make_map(true, true), {}, false, 1, objs, false)
+	sim.order_move(2, Vector2(10.5, 20.5))
+	leader2 = sim.squad_leader[2]
+	def_x = 99.0
+	for k in 400:
+		sim.step()
+		def_x = minf(def_x, sim.pos[leader2].x)
+	check("閉じる門：守り側も出られない（x=%.1f）" % def_x, def_x > 20.0)
 	print("攻城の作戦：成功 %d、失敗 %d" % [ok, ng])
 	quit(1 if ng > 0 else 0)

@@ -509,7 +509,23 @@ func _show_record() -> void:
 	_number("ObjectMakerArmor", "固さ", float(draft.get("armor", 0)), 0, 99, func(v): _put("armor", int(v)))
 	_check("ObjectMakerBurnable", "燃える", bool(draft.get("burnable", false)), func(b): _put("burnable", b))
 	_check("ObjectMakerSiege", "攻める目標にする（城門など）", bool(draft.get("siege_target", false)), func(b): _put("siege_target", b))
-	_check("ObjectMakerClosed", "戦闘では閉じる（門。壊れるまで通れない）", bool(draft.get("closed_in_battle", false)), func(b): _put("closed_in_battle", b))
+	var gate_row := HBoxContainer.new()
+	gate_row.add_child(editor.make_label("戦闘での門"))
+	var gate := OptionButton.new()
+	gate.name = "ObjectMakerGate"
+	for item in [["門ではない", ""], ["閉じる（壊れるまで誰も通れない）", "closed"], ["味方だけ通れる", "own"]]:
+		gate.add_item(item[0])
+		gate.set_item_metadata(gate.item_count - 1, item[1])
+	var current_gate := String(draft.get("gate", "closed" if bool(draft.get("closed_in_battle", false)) else ""))
+	for i in gate.item_count:
+		if String(gate.get_item_metadata(i)) == current_gate: gate.select(i)
+	gate.item_selected.connect(func(i: int):
+		draft.erase("closed_in_battle")
+		var v := String(gate.get_item_metadata(i))
+		if v == "": draft.erase("gate"); _put("name", draft.get("name", ""))
+		else: _put("gate", v))
+	gate_row.add_child(gate)
+	_form.add_child(gate_row)
 	_form.add_child(_heading("壊れた後"))
 	var broken: Dictionary = draft.get("broken", {})
 	_check("ObjectMakerBrokenPassable", "通れる", bool(broken.get("passable", true)), func(b): _set_broken("passable", b))
