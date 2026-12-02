@@ -3,6 +3,7 @@
 #include <godot_cpp/core/class_db.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 using namespace godot;
 
@@ -47,6 +48,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("unit_count"), &BattleNative::unit_count);
 	ClassDB::bind_method(D_METHOD("squad_count"), &BattleNative::squad_count);
 	ClassDB::bind_method(D_METHOD("get_positions"), &BattleNative::get_positions);
+	ClassDB::bind_method(D_METHOD("get_fixed_strikes"), &BattleNative::get_fixed_strikes);
 	ClassDB::bind_method(D_METHOD("get_facings"), &BattleNative::get_facings);
 	ClassDB::bind_method(D_METHOD("get_hp"), &BattleNative::get_hp);
 	ClassDB::bind_method(D_METHOD("get_alive"), &BattleNative::get_alive);
@@ -199,6 +201,18 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	u.radius = (float)t.get("radius", 0.5);
 	u.ranged = (bool)t.get("ranged", false);
 	u.fly = String(t.get("move", "foot")) == "fly";
+	const Variant strike_value = t.get("fixed_strike", Variant());
+	if (strike_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary strike = strike_value;
+		const float duration = (float)strike.get("duration", 0);
+		const float start = (float)strike.get("hit_start", 0);
+		const float end = (float)strike.get("hit_end", 0);
+		const float radius = (float)strike.get("radius", 0.3);
+		if (duration > 0 && duration <= 60 && start >= 0 && start <= end && end <= duration &&
+				std::isfinite(radius) && radius > 0) {
+			u.fixed_strike = { duration, start, end, radius };
+		}
+	}
 	return battle.add_unit_type(u);
 }
 
@@ -228,6 +242,19 @@ void BattleNative::set_auto_team(int team, bool on) {
 }
 
 String BattleNative::checksum() const { return String(battle.checksum().c_str()); }
+
+PackedFloat32Array BattleNative::get_fixed_strikes() const {
+	PackedFloat32Array strikes;
+	for (const vx::Unit &u : battle.units) {
+		if (u.alive && u.strike.start_tick >= 0) {
+			strikes.append((float)u.id);
+			strikes.append(u.strike.point.x);
+			strikes.append(u.strike.point.y);
+			strikes.append((float)(battle.tick - u.strike.start_tick) / battle.tick_rate());
+		}
+	}
+	return strikes;
+}
 
 PackedVector2Array BattleNative::get_positions() const {
 	PackedVector2Array a;

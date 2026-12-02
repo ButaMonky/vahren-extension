@@ -15,6 +15,7 @@ const Deploy := preload("res://scripts/deploy.gd")
 const Structures := preload("res://scripts/structures.gd")
 const Scenery := preload("res://scripts/scenery.gd")
 const SiegeAI := preload("res://scripts/siege_ai.gd")
+const MotionRig := preload("res://scripts/motion_rig.gd")
 
 const EffectData := preload("res://scripts/effect_data.gd")
 var map: BattleMap
@@ -34,6 +35,7 @@ var winner := -1
 var auto_teams := [true, true]
 var types: Array = []                 # 兵種の番号 → 定義（units.json の中身）
 var type_ids: Array[String] = []
+var motion_rigs := {}   # 兵種番号 → モーションと素材の基準パス
 var effect_names: Array[String] = []  # 効果のビットの番号 → 名前
 var effect_defs := {}                # 効果の名前 → 定義（v2）。空なら効果の計算はしない
 var effect_ids: Array[String] = []   # C++ の効果の番号 → 名前（名前の文字の順）
@@ -432,14 +434,28 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	# 兵種
 	types.clear()
 	type_ids.clear()
+	motion_rigs.clear()
 	var type_index := {}
 	for id in unit_defs:
 		if typeof(unit_defs[id]) != TYPE_DICTIONARY:
 			continue
+		var def: Dictionary = unit_defs[id]
+		var motion_path := String(def.get("motion", ""))
+		var rig: Dictionary = def.get("_motion_preview", {})
+		if rig.is_empty() and not motion_path.is_empty():
+			rig = MotionRig.load_file(motion_path)
+		if not rig.is_empty() and MotionRig.validate(rig).is_empty():
+			motion_rigs[types.size()] = {"data": rig, "path": motion_path}
+			var strike: Dictionary = rig.get("clips", {}).get("spear", {})
+			var config: Dictionary = strike.get("spear", {})
+			if not config.is_empty():
+				def = def.duplicate()
+				def["fixed_strike"] = {"duration": strike.duration, "hit_start": config.hit_start,
+					"hit_end": config.hit_end, "radius": def.get("motion_hit_radius", 0.3)}
 		type_index[id] = types.size()
-		types.append(unit_defs[id])
+		types.append(def)
 		type_ids.append(String(id))
-		native.add_unit_type(unit_defs[id])
+		native.add_unit_type(def)
 	_setup_effects(p_effects)
 	_setup_moves(p_move_types)
 	_add_zones()

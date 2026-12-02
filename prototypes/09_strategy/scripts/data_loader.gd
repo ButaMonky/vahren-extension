@@ -24,6 +24,7 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	var stage: Dictionary
 	var map_data: Dictionary = {}
 	var preview_id := ""
+	var motion_preview := {}
 	if stage_override.is_empty():
 		for arg in OS.get_cmdline_user_args():
 			if arg.begins_with("editor_preview="):
@@ -37,6 +38,9 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 			return {}
 		DirAccess.remove_absolute(path)
 		map_data = snapshot
+		if map_data.get("_motion_preview", {}) is Dictionary:
+			motion_preview = map_data.get("_motion_preview", {})
+		map_data.erase("_motion_preview")
 		stage = {"map": "編集地図", "sides": {"0": {"role": "attack", "dir": "west"}, "1": {"role": "defend"}},
 			"squads": [{"team": 0, "leader": "soldier", "troops": [{"type": "soldier", "count": 3}]},
 				{"team": 1, "leader": "soldier", "troops": [{"type": "soldier", "count": 3}]}]}
@@ -59,11 +63,20 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	# 地図の既定の天気（戦闘の設定に "weather" があれば、そちらを使う。戦略画面の戦闘は天気を自分で決めて渡す）
 	if not stage.has("weather") and String(map_data.get("weather", "")) != "":
 		gimmicks += load_gimmicks(weather_gimmicks(String(map_data["weather"])), {}, aliases)
+	var units: Dictionary = load_json("res://data/units.json")
+	var preview_rig = motion_preview.get("data")
+	var preview_path = motion_preview.get("path")
+	if preview_rig is Dictionary and not preview_rig.is_empty() and preview_path is String:
+		var spearman: Dictionary = units["workshop_spearman"].duplicate()
+		spearman["motion"] = preview_path
+		spearman["_motion_preview"] = preview_rig
+		units["workshop_spearman"] = spearman
+		stage["squads"][0]["leader"] = "workshop_spearman"
 	return {
 		"gimmicks": gimmicks,
 		"rules": load_json("res://data/rules.json"),
 		"terrains": EffectData.terrains_v2(load_json("res://data/terrains.json")),
-		"units": load_json("res://data/units.json"),
+		"units": units,
 		"objects": Library.load_objects(),   # 物は素材ライブラリから読む
 		"effects": EffectData.effects_v2(load_json("res://data/effects.json")),
 		"move_types": EffectData.move_types(load_json("res://data/move_types.json")),

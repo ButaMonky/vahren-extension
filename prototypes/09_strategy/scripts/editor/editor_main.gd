@@ -48,6 +48,7 @@ const TOOLS := [
 	preload("res://scripts/editor/tool_assets.gd"),
 	preload("res://scripts/editor/tool_terrain_maker.gd"),
 	preload("res://scripts/editor/tool_object_maker.gd"),
+	preload("res://scripts/editor/tool_motion_maker.gd"),
 ]
 const TEAM_COLORS := [Color("#5b9bff"), Color("#ff6a5e")]
 const ZOOMS := [1, 2, 3, 4]
@@ -132,6 +133,7 @@ var _top_bar: HBoxContainer
 var terrain_maker
 var object_library_root := "res://library"   # 物を作るの保存先（試験では一時フォルダ）
 var object_maker
+var motion_maker
 var _maker_page: PanelContainer
 var _maker_minimap_visible := true
 var _map_space: Control
@@ -707,6 +709,7 @@ func _show_active_doc() -> void:
 	_select_tool(tool_i)
 	if mode == "terrain_maker" and terrain_maker != null: _show_maker(true)
 	if mode == "object_maker" and object_maker != null: _show_maker(true)
+	if mode == "motion_maker" and motion_maker != null: _show_maker(true)
 	_refresh_zoom_limits()
 
 
@@ -1096,13 +1099,31 @@ func _export_current(choose := false) -> void:
 
 # 未保存の編集内容を独立した戦闘窓に渡す。読み終わった一時地図は子側で片付ける。
 func _test_battle() -> void:
+	_test_motion_battle({})
+
+
+func _test_motion_battle(motion_preview: Dictionary) -> void:
+	if map == null or doc_i < 0:
+		_message("試験戦闘に使う地図を開いてください")
+		return
+	if not motion_preview.is_empty():
+		var rig: Dictionary = motion_preview.get("data", {})
+		var problem := preload("res://scripts/motion_rig.gd").validate(rig)
+		if not problem.is_empty():
+			_message(problem)
+			return
 	var token := Crypto.new().generate_random_bytes(16).hex_encode()
 	var path := "user://editor_preview_%s.json" % token
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		_message("試験戦闘用の地図を作れませんでした")
 		return
-	file.store_string(BattleMap.dict_to_text(map_for_save()))
+	var snapshot := map_for_save()
+	if motion_preview.is_empty():
+		file.store_string(BattleMap.dict_to_text(snapshot))
+	else:
+		snapshot["_motion_preview"] = motion_preview
+		file.store_string(JSON.stringify(snapshot))
 	file.flush()
 	var error := file.get_error()
 	file.close()
@@ -2682,8 +2703,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			var owner := get_viewport().gui_get_focus_owner()
 			if event.ctrl_pressed and event.keycode == KEY_S:
 				if mode == "object_maker": object_maker.save_current()
+				elif mode == "motion_maker": motion_maker.save_current()
 				else: terrain_maker.save_current()
 				get_viewport().set_input_as_handled()
+			elif mode == "motion_maker" and event.ctrl_pressed and not (owner is LineEdit or owner is TextEdit):
+				if event.keycode in [KEY_Z, KEY_Y]:
+					if event.keycode == KEY_Y or event.shift_pressed: motion_maker.redo()
+					else: motion_maker.undo()
+					get_viewport().set_input_as_handled()
 			elif not (owner is LineEdit or owner is TextEdit or event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
 				for definition in EditorModes.MODES:
 					if event.keycode == definition.key:
@@ -3098,7 +3125,9 @@ func set_mode(id: String, requested_tool := -1) -> void:
 		return
 	var definition: Dictionary = EditorModes.MODES[index]
 	mode = id
-	_top_bar.get_parent().visible = mode not in ["height","terrain","object"]
+	_top_bar.get_parent().visible = mode not in ["height", "terrain", "object", "motion_maker"]
+	_map_tabs.visible = mode != "motion_maker"
+	_status.get_parent().visible = mode != "motion_maker"
 	_top_bar.get_node("TerrainFileMenu").visible = mode=="terrain"
 	if mode != "height":
 		_tool_strip.get_parent().show()
@@ -3123,25 +3152,36 @@ func set_mode(id: String, requested_tool := -1) -> void:
 func _show_maker(on: bool) -> void:
 	if on:
 		if not _maker_page.visible: _maker_minimap_visible = minimap.visible
-		if mode == "object_maker":
-			if object_maker == null:
-				object_maker = preload("object_maker.gd").new()
-				_maker_page.add_child(object_maker)
-				object_maker.setup(self)
-			if terrain_maker != null: terrain_maker.hide()
-			object_maker.show()
-			object_maker.open()
-		else:
-			if terrain_maker == null:
-				terrain_maker = preload("terrain_maker.gd").new()
-				_maker_page.add_child(terrain_maker)
-				terrain_maker.setup(self)
-			if object_maker != null: object_maker.hide()
-			terrain_maker.show()
-			terrain_maker.open()
+		if object_maker != null: object_maker.hide()
+		if terrain_maker != null: terrain_maker.hide()
+		if motion_maker != null:
+			motion_maker.pause()
+			motion_maker.hide()
+		match mode:
+			"object_maker":
+				if object_maker == null:
+					object_maker = preload("object_maker.gd").new()
+					_maker_page.add_child(object_maker)
+					object_maker.setup(self)
+				object_maker.show()
+				object_maker.open()
+			"motion_maker":
+				if motion_maker == null:
+					motion_maker = preload("motion_maker.gd").new()
+					_maker_page.add_child(motion_maker)
+					motion_maker.setup(self)
+				motion_maker.show()
+			_:
+				if terrain_maker == null:
+					terrain_maker = preload("terrain_maker.gd").new()
+					_maker_page.add_child(terrain_maker)
+					terrain_maker.setup(self)
+				terrain_maker.show()
+				terrain_maker.open()
 		minimap.hide()
 		_quick_bar.get_parent().hide()
 	elif _maker_page.visible:
+		if motion_maker != null: motion_maker.pause()
 		minimap.visible = _maker_minimap_visible
 	_maker_page.visible = on
 	_map_space.get_parent().visible = not on

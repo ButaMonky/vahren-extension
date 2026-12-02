@@ -16,6 +16,7 @@ void SpriteBatcher::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_ground", "w", "h", "corners"), &SpriteBatcher::set_ground);
 	ClassDB::bind_method(D_METHOD("add_kind", "uv", "size", "foot"), &SpriteBatcher::add_kind);
 	ClassDB::bind_method(D_METHOD("set_unit_kinds", "kinds"), &SpriteBatcher::set_unit_kinds);
+	ClassDB::bind_method(D_METHOD("set_motion_parts", "parts"), &SpriteBatcher::set_motion_parts);
 	ClassDB::bind_method(D_METHOD("set_shadow_kind", "kind"), &SpriteBatcher::set_shadow_kind);
 	ClassDB::bind_method(D_METHOD("add_static", "kind", "pos", "depth", "margin"), &SpriteBatcher::add_static);
 	ClassDB::bind_method(D_METHOD("set_no_reveal_kinds", "kinds"), &SpriteBatcher::set_no_reveal_kinds);
@@ -215,9 +216,26 @@ void SpriteBatcher::set_selected(const PackedInt32Array &squads) {
 	}
 }
 
+static constexpr int MOTION_PART_STRIDE = 7;
+
+void SpriteBatcher::set_motion_parts(const Dictionary &parts) {
+	motion_parts.clear();
+	motion_part_count = 0;
+	const Array ids = parts.keys();
+	for (int i = 0; i < ids.size(); i++) {
+		const int unit = ids[i];
+		const PackedFloat32Array items = parts[unit];
+		if (items.is_empty() || items.size() % MOTION_PART_STRIDE != 0) {
+			continue;
+		}
+		motion_part_count += items.size() / MOTION_PART_STRIDE;
+		motion_parts.emplace(unit, items);
+	}
+}
+
 int SpriteBatcher::capacity() const {
 	size_t n = battle.is_valid() ? battle->core().units.size() : 0;
-	return (int)(statics.size() + scenery.size() + n * 2 + 16);
+	return (int)(statics.size() + scenery.size() + n * 2 + motion_part_count + 16);
 }
 
 static const int MAX_FX = 600;
@@ -479,6 +497,26 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 			count++;
 		}
 		float footy = gy - (u.fly ? 14.0f : 0.0f);
+		auto motion = motion_parts.find((int)ui);
+		if (motion != motion_parts.end()) {
+			pack(col, depth, 0, u.team & 1, flash[ui] > 0.0f, 0.5f);
+			const PackedFloat32Array &parts = motion->second;
+			const float *p = parts.ptr();
+			for (int j = 0; j < parts.size(); j += MOTION_PART_STRIDE) {
+				const int kind = (int)p[j];
+				if (kind < 0 || kind >= (int)kinds.size()) {
+					continue;
+				}
+				const Kind &part = kinds[kind];
+				float *record = w + count * FLOATS;
+				put(record, gx + p[j + 1], footy + p[j + 2], p[j + 3] * part.w,
+						p[j + 6] * part.h, col, part);
+				record[1] = p[j + 5] * part.h;
+				record[4] = p[j + 4] * part.w;
+				count++;
+			}
+			continue;
+		}
 		float tlx = gx - k.fx;
 		float tly = footy - k.fy;
 		pack(col, depth, 0, u.team & 1, flash[ui] > 0.0f, 0.5f);
