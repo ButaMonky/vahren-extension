@@ -440,22 +440,12 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		if typeof(unit_defs[id]) != TYPE_DICTIONARY:
 			continue
 		var def: Dictionary = unit_defs[id]
-		var motion_path := String(def.get("motion", ""))
+		var path := String(def.get("motion", ""))
 		var rig: Dictionary = def.get("_motion_preview", {})
-		if rig.is_empty() and not motion_path.is_empty():
-			rig = MotionRig.load_file(motion_path)
-		if not rig.is_empty() and MotionRig.validate(rig).is_empty():
-			motion_rigs[types.size()] = {"data": rig, "path": motion_path}
-			var strike: Dictionary = rig.get("clips", {}).get("spear", {})
-			var config: Dictionary = strike.get("spear", {})
-			if not config.is_empty():
-				def = def.duplicate()
-				def["fixed_strike"] = {"duration": strike.duration, "hit_start": config.hit_start,
-					"hit_end": config.hit_end, "radius": def.get("motion_hit_radius", 0.3)}
-		type_index[id] = types.size()
-		types.append(def)
-		type_ids.append(String(id))
-		native.add_unit_type(def)
+		if rig.is_empty() and not path.is_empty():
+			rig = MotionRig.load_file(path)
+		type_index[id] = _add_motion_type(String(id), def, path, rig)
+	var leader_types := _leader_motion_types(stage["squads"], unit_defs, type_index)
 	_setup_effects(p_effects)
 	_setup_moves(p_move_types)
 	_add_zones()
@@ -466,9 +456,10 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	structures.add_types(map, types, type_ids)
 	# 部隊
 	native.begin(p_seed)
-	for s in stage["squads"]:
+	for squad_i in stage["squads"].size():
+		var s: Dictionary = stage["squads"][squad_i]
 		if not map.void_cells.is_empty() and map.nearest_land(Vector2i(int(s.x),int(s.y)),"fly").x<0: continue
-		var sid: int = native.add_squad(int(s["team"]), type_index[String(s["leader"])],
+		var sid: int = native.add_squad(int(s["team"]), leader_types[squad_i],
 			Vector2(float(s["x"]), float(s["y"])), Vector2(float(s["facing"][0]), float(s["facing"][1])))
 		var troops := PackedInt32Array()
 		for tr in s["troops"]:
@@ -565,6 +556,40 @@ func step() -> void:
 			0: events.append({"type": "hit", "from": int(ev[k + 1]), "to": int(ev[k + 2]), "ranged": (flags & 1) != 0, "high": (flags & 2) != 0, "dmg": ev[k + 4]})
 			1: events.append({"type": "death", "id": int(ev[k + 1])})
 			2: events.append({"type": "promote", "squad": int(ev[k + 1]), "id": int(ev[k + 2])})
+
+
+# 人材ごとの動きは同じ兵種のほかの隊長や一般兵に波及させない。
+func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dictionary) -> PackedInt32Array:
+	var overrides := {}
+	var result := PackedInt32Array()
+	for squad: Dictionary in squads:
+		var id := String(squad["leader"])
+		var index: int = type_index[id]
+		var path := String(squad.get("leader_motion", ""))
+		if not path.is_empty():
+			var key := [id, path]
+			if not overrides.has(key):
+				var rig := MotionRig.load_file(path)
+				overrides[key] = index if rig.is_empty() else _add_motion_type(id, unit_defs[id], path, rig)
+			index = overrides[key]
+		result.append(index)
+	return result
+
+
+func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary) -> int:
+	var index := types.size()
+	if not rig.is_empty() and MotionRig.validate(rig).is_empty():
+		motion_rigs[index] = {"data": rig, "path": path}
+		var strike: Dictionary = rig.get("clips", {}).get("spear", {})
+		var config: Dictionary = strike.get("spear", {})
+		if not config.is_empty():
+			def = def.duplicate()
+			def["fixed_strike"] = {"duration": strike.duration, "hit_start": config.hit_start,
+				"hit_end": config.hit_end, "radius": def.get("motion_hit_radius", 0.3)}
+	types.append(def)
+	type_ids.append(id)
+	native.add_unit_type(def)
+	return index
 
 
 func order_move(squad_id: int, p: Vector2) -> void:
