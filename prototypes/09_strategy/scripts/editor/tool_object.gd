@@ -9,7 +9,7 @@ var current := ""
 var placement_preview := preload("object_placement_preview.gd").new()
 const Auto := preload("auto_object_actions.gd")
 const Shapes := preload("shapes.gd")
-enum Mode { PLACE, REMOVE, STAIRS, LINE, MOVE, SELECT, BREAK_PREVIEW, SCATTER, ERASE, WALL }
+enum Mode { PLACE, REMOVE, STAIRS, LINE, MOVE, SELECT, BREAK_PREVIEW, SCATTER, ERASE, WALL, PREFAB }
 var _break_clip := {}
 var _break_cell := Vector2i(-1,-1)
 var _break_elapsed := 0.0
@@ -21,6 +21,7 @@ const PLACE_HINT := "[左ドラッグ] 配置・直線・移動　[右クリッ�
 var spacing := 1
 var scatter := preload("object_scatter.gd").new()
 var wall := preload("object_wall.gd").new()
+var prefab := preload("object_prefab.gd").new()
 var _moving := -1
 var _auto_move := false
 var height := -1                # -1 = 物の決まりの高さ
@@ -119,12 +120,17 @@ func build_options(box: VBoxContainer) -> void:
 	modes.add_item("散らす（ブラシ）", Mode.SCATTER)
 	modes.add_item("消す（ブラシ）", Mode.ERASE)
 	modes.add_item("城壁を引く", Mode.WALL)
+	modes.add_item("組み物を置く", Mode.PREFAB)
 	modes.select(maxi(0, modes.get_item_index(mode)))
 	modes.item_selected.connect(func(i: int) -> void: _choose_mode(modes.get_item_id(i)))
 	box.add_child(modes)
 	if mode == Mode.WALL:
 		hint = "[クリック] 角を置く　[Shift] 縦横・45度　[Ctrl+クリック] 門　最初の角で囲う　[Enter] 作る　[Backspace] 角を消す　[Esc] やめる"
 		_wall_options(box)
+		return
+	if mode == Mode.PREFAB:
+		hint = "[クリック] 組み物を置く（左上の位置）　[R] 右に回す　[F] 左右を裏返す　[V] 上下を裏返す"
+		_prefab_options(box)
 		return
 	if mode == Mode.SCATTER:
 		hint = "[左ドラッグ] 物を散らす　[ / ] 筆の大きさ　置く物はパレットで選ぶ"
@@ -153,6 +159,7 @@ func build_options(box: VBoxContainer) -> void:
 		_use_selected.text = "選んだ物と同じ物を置く"
 		_use_selected.pressed.connect(_use_selection)
 		box.add_child(_use_selected)
+		_prefab_maker(box)
 		_update_selection_details()
 		return
 	if mode == Mode.MOVE:
@@ -259,7 +266,7 @@ func _h() -> int:
 
 
 func begin_stroke(start: Vector2i) -> void:
-	if mode == Mode.WALL: return
+	if mode in [Mode.WALL, Mode.PREFAB]: return
 	if mode in [Mode.SCATTER, Mode.ERASE]:
 		scatter.begin()
 		return
@@ -303,6 +310,11 @@ func _line_sites(last: Vector2i) -> Array[Vector2i]:
 
 # 下書きを消し、ボタンを離しても配置しない。
 func handle_key(event: InputEventKey) -> bool:
+	if mode == Mode.PREFAB and event.pressed and not event.ctrl_pressed and prefab.clip != null:
+		match event.keycode:
+			KEY_R: prefab.rotate(); return true
+			KEY_F, KEY_H: prefab.flip(true, false); return true
+			KEY_V: prefab.flip(false, true); return true
 	if mode == Mode.WALL and event.pressed:
 		match event.keycode:
 			KEY_ENTER, KEY_KP_ENTER:
@@ -331,6 +343,11 @@ func handle_key(event: InputEventKey) -> bool:
 
 
 func end_stroke() -> void:
+	if mode == Mode.PREFAB:
+		if editor.map.in_bounds(editor._hover) and prefab.clip != null:
+			_prefab_at = editor._hover
+			_place_prefab_later.call_deferred()
+		return
 	if mode == Mode.WALL:
 		if editor.map.in_bounds(editor._hover) and wall.add(editor._hover):
 			_wall_pending = true
@@ -501,6 +518,9 @@ func draw_projected_preview(node: Node2D, surface) -> void:
 	if mode == Mode.WALL:
 		_draw_wall_preview(node, surface)
 		return
+	if mode == Mode.PREFAB:
+		_draw_prefab_preview(node, surface)
+		return
 	if mode == Mode.BREAK_PREVIEW:
 		_draw_break_preview(node,surface)
 		return
@@ -668,3 +688,122 @@ func _draw_wall_preview(node: Node2D, surface) -> void:
 		var ob: Dictionary = editor.make_object(id, run[i], h if id == wall.wall_id else -1, 0)
 		placement_preview.draw_site(editor, node, surface, ob, index, i == run.size() - 1, true)
 
+
+
+# ---- 組み物（プレハブ） ----
+var _prefab_at := Vector2i(-1, -1)
+var _prefab_list: ItemList
+
+
+func _place_prefab_later() -> void:
+	if _prefab_at.x < 0: return
+	var at := _prefab_at
+	_prefab_at = Vector2i(-1, -1)
+	place_prefab(at)
+
+
+# 組み物を置き、結果を知らせる。戻り値は置いた数
+func place_prefab(at: Vector2i) -> int:
+	var r: Array = prefab.place(editor, at)
+	editor._message("組み物「%s」：%d 個置きました%s" % [String(prefab.prefabs.get(prefab.current, {}).get("name", "")), r[0], "（%d 個は重なるので見送り）" % r[1] if r[1] > 0 else ""])
+	return r[0]
+
+
+func _prefab_options(box: VBoxContainer) -> void:
+	prefab.sync(editor)
+	box.add_child(editor.make_label("組み物（%s）" % prefab.world))
+	if prefab.prefabs.is_empty():
+		box.add_child(editor.make_note("まだ組み物がありません。「物を選ぶ」で物を選び、「組み物にする」で作ります。"))
+		return
+	_prefab_list = ItemList.new()
+	_prefab_list.name = "PrefabList"
+	_prefab_list.custom_minimum_size = Vector2(0, 160)
+	var ids: Array = prefab.ids()
+	for id in ids:
+		var rec: Dictionary = prefab.prefabs[id]
+		_prefab_list.add_item("%s（物 %d%s）" % [String(rec.get("name", id)), rec.get("objects", []).size(), "・地面" if rec.has("tiles") else ""])
+		_prefab_list.set_item_metadata(_prefab_list.item_count - 1, id)
+		if id == prefab.current: _prefab_list.select(_prefab_list.item_count - 1)
+	_prefab_list.item_selected.connect(func(i: int) -> void:
+		prefab.choose(String(_prefab_list.get_item_metadata(i)))
+		editor._select_tool(editor.tool_i))
+	box.add_child(_prefab_list)
+	if prefab.current == "" and not ids.is_empty():
+		prefab.choose(ids[0])
+		_prefab_list.select(0)
+	var ground := CheckBox.new()
+	ground.name = "PrefabWithGround"
+	ground.text = "地面の高さと地形も写す"
+	ground.button_pressed = prefab.with_ground
+	ground.disabled = not prefab.has_ground()
+	ground.tooltip_text = "地面を含めて作った組み物だけ。クリックしたマスの高さを基準にします"
+	ground.toggled.connect(func(on: bool) -> void: prefab.with_ground = on)
+	box.add_child(ground)
+	var row := HBoxContainer.new()
+	var rename := LineEdit.new()
+	rename.name = "PrefabRename"
+	rename.placeholder_text = "新しい名前"
+	rename.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(rename)
+	var rb := Button.new()
+	rb.text = "名前を変える"
+	rb.pressed.connect(func() -> void:
+		if prefab.rename(prefab.current, rename.text): editor._select_tool(editor.tool_i))
+	row.add_child(rb)
+	box.add_child(row)
+	var del := Button.new()
+	del.name = "PrefabDelete"
+	del.text = "この組み物を消す"
+	del.pressed.connect(func() -> void:
+		var name := String(prefab.prefabs.get(prefab.current, {}).get("name", ""))
+		if prefab.remove(prefab.current):
+			editor._message("組み物「%s」を消しました" % name)
+			editor._select_tool(editor.tool_i))
+	box.add_child(del)
+
+
+# 「物を選ぶ」の欄：選んだ物から組み物を作る
+func _prefab_maker(box: VBoxContainer) -> void:
+	box.add_child(HSeparator.new())
+	box.add_child(editor.make_label("組み物にする"))
+	var name := LineEdit.new()
+	name.name = "PrefabName"
+	name.placeholder_text = "名前（例：見張り台）"
+	box.add_child(name)
+	var ground := CheckBox.new()
+	ground.name = "PrefabGround"
+	ground.text = "地面の高さと地形も含める"
+	box.add_child(ground)
+	var make := Button.new()
+	make.name = "PrefabMake"
+	make.text = "選んだ物を組み物にする"
+	make.pressed.connect(func() -> void: make_prefab(name.text, ground.button_pressed))
+	box.add_child(make)
+
+
+func make_prefab(name: String, ground: bool) -> String:
+	object_selection.sync(editor)
+	if object_selection.selected.is_empty():
+		editor._message("先に物を選んでください")
+		return ""
+	if name.strip_edges() == "":
+		editor._message("組み物の名前を入れてください")
+		return ""
+	prefab.sync(editor)
+	var id: String = prefab.make_from(editor, object_selection.selected, name, ground)
+	if id == "":
+		editor._message("組み物を保存できませんでした")
+		return ""
+	prefab.choose(id)
+	editor._message("組み物「%s」を作りました（物 %d 個）。「組み物を置く」で置けます" % [name.strip_edges(), prefab.prefabs[id].objects.size()])
+	return id
+
+
+func _draw_prefab_preview(node: Node2D, surface) -> void:
+	var c: Vector2i = editor._hover
+	if prefab.clip == null or not editor.map.in_bounds(c): return
+	var obs: Array = prefab.placed_objects(editor, c)
+	for i in obs.size():
+		var ob: Dictionary = obs[i]
+		var index := placement_preview.index_for(editor, ob.id, int(ob.h), -1)
+		placement_preview.draw_site(editor, node, surface, ob, index, i == obs.size() - 1, false)

@@ -1162,7 +1162,7 @@ func _select_object_tool(id: String) -> void:
 	var wanted: int = {
 		"object_select": tool.Mode.SELECT, "object_place": tool.Mode.PLACE,
 		"object_scatter": tool.Mode.SCATTER, "object_erase": tool.Mode.ERASE,
-		"object_stairs": tool.Mode.STAIRS, "object_wall": tool.Mode.WALL,
+		"object_stairs": tool.Mode.STAIRS, "object_wall": tool.Mode.WALL, "object_prefab": tool.Mode.PREFAB,
 	}[id]
 	_choosing_terrain = true
 	if editor.tool_i != editor._tool_numbers.tool_object:
@@ -1183,6 +1183,7 @@ func _object_tool_id(script_id: String) -> String:
 		tool.Mode.ERASE: return "object_erase"
 		tool.Mode.STAIRS: return "object_stairs"
 		tool.Mode.WALL: return "object_wall"
+		tool.Mode.PREFAB: return "object_prefab"
 	return "object_place"
 
 

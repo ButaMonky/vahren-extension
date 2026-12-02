@@ -1,0 +1,229 @@
+# 組み物（プレハブ）：選んだ物（と、必要なら地面の高さ）をひとまとめに保存し、名前で呼び出して何度でも置く。
+#   保存先：素材ライブラリの <世界>/prefabs.json（世界ごと。エディターの terrain_library_root の下）
+#   置くとき：[R] 右に回す　[F] 左右を裏返す　[V] 上下を裏返す。クリックした所が組み物の左上になる
+#   形式：{"format": "vahren-prefabs", "version": 1, "prefabs": {ID: {"name", "size": [幅, 奥行き],
+#          "objects": [{id, x, y, h, dir, dx, dy, scale, angle, footprint: [[x, y], ...], footprint_offset: [x, y]}],
+#          "tiles": [[x, y, 地形, 高さ（いちばん低い所からの差）, 岸], ...]（地面を含めたときだけ）}}}
+extends RefCounted
+
+const Clipboard := preload("clipboard.gd")
+const FILE := "prefabs.json"
+const FORMAT := "vahren-prefabs"
+
+var prefabs := {}          # ID → 中身（ファイルの形のまま）
+var world := ""
+var root := ""
+var current := ""          # 置く組み物のID
+var with_ground := false   # 置くときに地面の高さも写す
+var clip = null            # 置く形（回転・裏返し済み）
+
+
+# 地図の世界のファイルを読む（世界か素材ライブラリが変わったときだけ読み直す）
+func sync(ed) -> void:
+	var w: String = ed.map.world if ed.map != null and String(ed.map.world) != "" else "共通"
+	if w == world and root == ed.terrain_library_root:
+		return
+	world = w
+	root = ed.terrain_library_root
+	reload()
+
+
+func path() -> String:
+	return root.path_join(world).path_join(FILE)
+
+
+func reload() -> void:
+	prefabs = {}
+	if FileAccess.file_exists(path()):
+		var data = JSON.parse_string(FileAccess.get_file_as_string(path()))
+		if data is Dictionary and data.get("format", "") == FORMAT:
+			prefabs = data.get("prefabs", {})
+	if not prefabs.has(current):
+		current = ""
+		clip = null
+
+
+func save() -> bool:
+	DirAccess.make_dir_recursive_absolute(root.path_join(world))
+	var f := FileAccess.open(path(), FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify({"format": FORMAT, "version": 1, "prefabs": prefabs}, "\t"))
+	return true
+
+
+func ids() -> Array:
+	var out := prefabs.keys()
+	out.sort_custom(func(a, b): return String(prefabs[a].get("name", a)) < String(prefabs[b].get("name", b)))
+	return out
+
+
+# 地図の物（番号の一覧）から組み物を作って保存する。戻り値は新しいID（失敗は ""）
+func make_from(ed, indices: Array, name: String, ground: bool) -> String:
+	var map = ed.map
+	if indices.is_empty() or name.strip_edges() == "":
+		return ""
+	var rect := Rect2i()
+	var first := true
+	var sorted := indices.duplicate()
+	sorted.sort()
+	for k in sorted:
+		for c in map.object_cells(map.objects[k]):
+			var r := Rect2i(c, Vector2i.ONE)
+			rect = r if first else rect.merge(r)
+			first = false
+	var cb = Clipboard.new()
+	cb.copy(map, rect)
+	# 範囲の中でも、選んだ物だけを残す（置いた順のまま。下の物から積むため）
+	var keep: Array = []
+	for k in sorted:
+		var ob: Dictionary = map.objects[k]
+		for item in cb.objects:
+			if int(item.pos.x) + rect.position.x == int(ob.x) and int(item.pos.y) + rect.position.y == int(ob.y) and item.id == ob.id and int(item.get("h", -1)) == int(ob.get("h", -1)):
+				if not keep.has(item):
+					keep.append(item)
+					break
+	var rec := {"name": name.strip_edges(), "size": [rect.size.x, rect.size.y], "objects": []}
+	for item in keep:
+		var o := {}
+		for key in item:
+			if key in ["pos", "x", "y", "footprint", "footprint_offset", "link", "state", "base"]:
+				continue
+			o[key] = item[key]
+		o.x = int(item.pos.x)
+		o.y = int(item.pos.y)
+		var fp: Array = []
+		for c in item.footprint: fp.append([c.x, c.y])
+		o.footprint = fp
+		o.footprint_offset = [item.footprint_offset.x, item.footprint_offset.y]
+		rec.objects.append(o)
+	if ground:
+		var tiles: Array = []
+		for p in cb.tiles:
+			var t: Array = cb.tiles[p]
+			tiles.append([p.x, p.y, t[0], int(t[1]) - cb.min_height, t[2]])
+		rec.tiles = tiles
+	var id := _new_id(name)
+	prefabs[id] = rec
+	if not save():
+		prefabs.erase(id)
+		return ""
+	return id
+
+
+func _new_id(name: String) -> String:
+	var base := "prefab"
+	var n := prefabs.size() + 1
+	while prefabs.has("%s_%d" % [base, n]):
+		n += 1
+	return "%s_%d" % [base, n]
+
+
+func remove(id: String) -> bool:
+	if not prefabs.has(id):
+		return false
+	prefabs.erase(id)
+	if current == id:
+		current = ""
+		clip = null
+	return save()
+
+
+func rename(id: String, name: String) -> bool:
+	if not prefabs.has(id) or name.strip_edges() == "":
+		return false
+	prefabs[id].name = name.strip_edges()
+	return save()
+
+
+# 置く組み物を選ぶ（向きは元に戻る）
+func choose(id: String) -> void:
+	current = id if prefabs.has(id) else ""
+	clip = _to_clip(prefabs[current]) if current != "" else null
+
+
+func _to_clip(rec: Dictionary):
+	var cb = Clipboard.new()
+	cb.size = Vector2i(int(rec.size[0]), int(rec.size[1]))
+	for o in rec.get("objects", []):
+		var item: Dictionary = o.duplicate(true)
+		item.pos = Vector2i(int(o.x), int(o.y))
+		var fp: Array[Vector2i] = []
+		for c in o.get("footprint", [[o.x, o.y]]): fp.append(Vector2i(int(c[0]), int(c[1])))
+		item.footprint = fp
+		var off: Array = o.get("footprint_offset", [0, 0])
+		item.footprint_offset = Vector2i(int(off[0]), int(off[1]))
+		item.directional = bool(o.get("directional", false))
+		cb.objects.append(item)
+	for t in rec.get("tiles", []):
+		cb.tiles[Vector2i(int(t[0]), int(t[1]))] = [String(t[2]), int(t[3]), int(t[4])]
+	return cb
+
+
+func has_ground() -> bool:
+	return clip != null and not clip.tiles.is_empty()
+
+
+func rotate() -> void:
+	if clip != null: clip = clip.rotated(1)
+
+
+func flip(h: bool, v: bool) -> void:
+	if clip != null: clip = clip.flipped(h, v)
+
+
+# 置いたときの物（地図の物の形）の一覧。def は地図の定義から付ける。地図に無い物は除く
+func placed_objects(ed, at: Vector2i) -> Array:
+	var out: Array = []
+	if clip == null:
+		return out
+	for item in clip.objects:
+		if not ed.map.object_defs.has(item.id):
+			continue
+		var ob: Dictionary = item.duplicate(true)
+		for key in ["pos", "directional", "footprint", "footprint_offset"]:
+			ob.erase(key)
+		ob.x = at.x + int(item.pos.x)
+		ob.y = at.y + int(item.pos.y)
+		ob.def = ed.map.object_defs[item.id]
+		ob.base = 0
+		if not ob.has("dir"): ob.dir = 0
+		if not ob.has("dx"): ob.dx = 0.0
+		if not ob.has("dy"): ob.dy = 0.0
+		if not ob.has("h"): ob.h = -1
+		out.append(ob)
+	return out
+
+
+# 置く。重なる物・地図の外の物は飛ばす。地面を含める設定なら、地面の高さ（クリックしたマスの高さ＋差）と地形も写す。
+# 戻り値：[置いた数, 飛ばした数]
+func place(ed, at: Vector2i) -> Array:
+	if clip == null:
+		return [0, 0]
+	ed.begin_edit()
+	if with_ground and has_ground():
+		var base_h: int = ed.map.heights[ed.map.idx(at)] if ed.map.in_bounds(at) else 0
+		for p in clip.tiles:
+			var c: Vector2i = at + p
+			if not ed.map.in_bounds(c):
+				continue
+			var t: Array = clip.tiles[p]
+			var tid: String = ed.map.terrain_aliases.get(t[0], t[0])
+			ed.set_cell(c, tid if ed.map.terrain_defs.has(tid) else "", clampi(base_h + int(t[1]), 0, 255), -1)
+	var placed := 0
+	var skipped := 0
+	var changed: Array[Vector2i] = []
+	for ob in placed_objects(ed, at):
+		var cells: Array[Vector2i] = ed.map.object_cells(ob)
+		var index: Dictionary = ed._placement_index(ob.id, int(ob.h))
+		if not ed._can_place(index, Vector2i(ob.x, ob.y), cells):
+			skipped += 1
+			continue
+		ed.map.objects.append(ob)
+		changed.append_array(cells)
+		placed += 1
+	skipped += clip.objects.size() - placed_objects(ed, at).size()
+	if not changed.is_empty():
+		ed._after_objects(changed)
+	ed.end_edit("組み物を置く")
+	return [placed, skipped]

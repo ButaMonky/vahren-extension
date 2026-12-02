@@ -21,9 +21,9 @@ const TERRAIN_PAINT := ["brush","pencil","airbrush","eraser","fill","gradient","
 # 物のモードの道具箱。物を選ぶ・置く・散らす・消す・階段・砦（城壁を一度に）、地図の見方の道具。
 const OBJECT_GROUPS := [
 	["object_select"], ["object_place"], ["object_scatter"], ["object_erase"],
-	["object_stairs"], ["object_wall"], ["fort"], ["pick","ruler","zoom"],
+	["object_stairs"], ["object_wall"], ["object_prefab"], ["fort"], ["pick","ruler","zoom"],
 ]
-const OBJECT_TOOLS := ["object_select","object_place","object_scatter","object_erase","object_stairs","object_wall","fort"]
+const OBJECT_TOOLS := ["object_select","object_place","object_scatter","object_erase","object_stairs","object_wall","object_prefab","fort"]
 
 static func object_has(id: String) -> bool:
 	for members: Array in OBJECT_GROUPS:
@@ -54,7 +54,7 @@ const NAMES := {
 	"pick":"スポイト", "ruler":"定規", "zoom":"ズーム", "ramp":"坂", "terrace":"段々",
 	"fix":"段差をなおす", "shape":"形を作る", "mask":"守り", "footprint":"地図の形", "edge_slope":"坂/崖",
 	"object_select":"物を選ぶ", "object_place":"物を置く", "object_scatter":"物を散らす", "object_erase":"物を消す",
-	"object_stairs":"階段を引く", "object_wall":"城壁を引く", "fort":"砦を作る",
+	"object_stairs":"階段を引く", "object_wall":"城壁を引く", "object_prefab":"組み物を置く", "fort":"砦を作る",
 }
 
 const SELECTION := ["rect", "ellipse", "free", "scissors", "fuzzy", "by_color"]
