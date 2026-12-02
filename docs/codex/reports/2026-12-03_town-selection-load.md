@@ -25,4 +25,6 @@ Godotのコンソール版で `--headless --path prototypes/09_strategy --script
 
 3×3マスの役所を挟んで歩兵を二人置き、Windowsの実画面で役所がある場合とない場合を比較した。奥の兵の不透明画素は238個変化し、手前の兵の不透明画素の変化は0個だった。
 
+Windows版 [Pixelorama v1.2.4](https://github.com/Orama-Interactive/Pixelorama/releases/tag/v1.2.4) で既存の拡張を有効にし、ファイルメニュー、格子・足元の表示、連番の書き出しを確認した（14件合格）。出力を一時の素材ライブラリに入れ、通常戦闘の旗の描画が同じ足元（16, 28）と時間（167 ms、333 ms）でコマ0→1→0と繰り返すことを確認した。
+
 変更範囲 NG 0。作業ブランチは `codex/authoring-roundtrip`。開始点はPR #160の `4e2af56`。
