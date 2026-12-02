@@ -98,7 +98,13 @@ func load_game(slot: int) -> bool:
 	if not FileAccess.file_exists(save_path(slot)):
 		return false
 	var d = DataLoader.load_json(save_path(slot))
-	if d == null:
+	if not d is Dictionary or d.get("format") != "vahren-strategy-save":
 		return false
-	core.from_dict(d)
+	var scenario: Variant = d.get("scenario", {})
+	if not scenario is Dictionary or (not scenario.is_empty() and
+			not preload("res://scripts/strategy/scenario_authoring.gd").validate(scenario).is_empty()):
+		return false
+	var loaded = preload("res://scripts/strategy/strategy_data.gd").make_core(scenario)
+	loaded.from_dict(d)
+	core = loaded
 	return true

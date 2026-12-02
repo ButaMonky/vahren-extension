@@ -5,6 +5,7 @@
 extends RefCounted
 
 var scenario := {}
+var custom_scenario := false
 var rules := {}
 var skills := {}
 var domestic: Array = []
@@ -86,7 +87,7 @@ func _build_roads() -> void:
 
 
 func to_dict() -> Dictionary:
-	return {
+	var result := {
 		"format": "vahren-strategy-save", "version": 1, "scenario_name": scenario.get("name", ""),
 		"seed": seed_value, "rng_state": str(rng.state), "year": year, "month": month, "round": round_no,
 		"bases": base_order.map(func(id): return bases[id]),
@@ -94,6 +95,9 @@ func to_dict() -> Dictionary:
 		"weather": weather, "turn_order": turn_order, "turn_index": turn_index, "used_once": used_once,
 		"log": log_lines.slice(maxi(0, log_lines.size() - 60)), "game_over": game_over,
 	}
+	if custom_scenario:
+		result["scenario"] = scenario
+	return result
 
 
 func from_dict(d: Dictionary) -> void:
@@ -641,6 +645,12 @@ func _retreat(p: Dictionary, from: String) -> void:
 	var fid := String(p["faction"])
 	if bool(faction(fid).get("neutral", false)):
 		return
+	# 退却専用の道を台本に書いた順に優先する。
+	for link: Array in scenario.get("retreat_routes", []):
+		var to: String = link[1]
+		if link[0] == from and bases.has(to) and bases[to]["owner"] == fid:
+			p["base"] = to
+			return
 	for nb in roads[from]:
 		if bases[nb]["owner"] == fid:
 			p["base"] = nb
