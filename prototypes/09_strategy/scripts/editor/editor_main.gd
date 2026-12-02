@@ -1634,7 +1634,11 @@ func paste_at(cell: Vector2i, options: Dictionary) -> int:
 
 
 func _captures_endpoint() -> bool:
-	return _painting and mode=="height" and _height_ui.selected_id in ["ramp","terrace","shape"]
+	if not _painting:
+		return false
+	if mode == "region":
+		return tools[tool_i].has_method("set_selected_bounds")
+	return mode == "height" and _height_ui.selected_id in ["ramp", "terrace", "shape"]
 
 func _begin_stroke() -> void:
 	var selection = selection_tool()
@@ -2133,12 +2137,13 @@ func draw_ground_rect(node: Node2D, r: Rect2i, line: Color, fill: Color, surface
 	node.draw_polyline(pts, line, 1.5)
 
 
-func draw_ground_circle(node: Node2D, c: Vector2, rad: float, line: Color, fill: Color) -> void:
+func draw_ground_circle(node: Node2D, c: Vector2, rad: float, line: Color, fill: Color, surface = null) -> void:
+	if surface == null: surface = self
 	var pts := PackedVector2Array()
 	for i in 40:
 		var a := TAU * i / 40.0
-		pts.append(_g(c.x + cos(a) * rad, c.y + sin(a) * rad))
-	if fill.a > 0.0:
+		pts.append(surface._g(c.x + cos(a) * rad, c.y + sin(a) * rad))
+	if fill.a > 0.0 and not Geometry2D.triangulate_polygon(pts).is_empty():
 		node.draw_colored_polygon(pts, fill)
 	pts.append(pts[0])
 	node.draw_polyline(pts, line, 1.5)
@@ -2515,11 +2520,13 @@ func _input(event: InputEvent) -> void:
 	if _captures_endpoint():
 		if event is InputEventMouseMotion:
 			_hover = _selection_drag_cell(event.position)
+			if mode == "region": _apply_tool()
 			if _click_pos.distance_to(event.position) >= 3: _click_before.clear()
 			get_viewport().set_input_as_handled()
 			return
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 			_hover = _selection_drag_cell(event.position)
+			if mode == "region": _apply_tool()
 			_end_stroke()
 			get_viewport().set_input_as_handled()
 			return
@@ -2917,7 +2924,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					_end_stroke()
 			MOUSE_BUTTON_RIGHT:
 				if mb.pressed:
-					_hover = ground_cell_at(get_global_mouse_position())
+					_hover = ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
 					if mode == "terrain" and map.in_bounds(_hover) and preload("tile_pin_menu.gd").open(self,_hover):
 						get_viewport().set_input_as_handled()
 						return
