@@ -67,24 +67,21 @@ func make_from(ed, indices: Array, name: String, ground: bool) -> String:
 	var first := true
 	var sorted := indices.duplicate()
 	sorted.sort()
+	var selected: Array = []
 	for k in sorted:
-		for c in map.object_cells(map.objects[k]):
+		var ob: Dictionary = map.objects[k]
+		selected.append(ob)
+		for c in map.object_cells(ob):
 			var r := Rect2i(c, Vector2i.ONE)
 			rect = r if first else rect.merge(r)
 			first = false
 	var cb = Clipboard.new()
-	cb.copy(map, rect)
-	# 範囲の中でも、選んだ物だけを残す（置いた順のまま。下の物から積むため）
-	var keep: Array = []
-	for k in sorted:
-		var ob: Dictionary = map.objects[k]
-		for item in cb.objects:
-			if int(item.pos.x) + rect.position.x == int(ob.x) and int(item.pos.y) + rect.position.y == int(ob.y) and item.id == ob.id and int(item.get("h", -1)) == int(ob.get("h", -1)):
-				if not keep.has(item):
-					keep.append(item)
-					break
+	# 選んだ実物を置いた順に写す。同じマス・種類でも位置の微調整や浮かせる高さは別々。
+	cb.copy(map, rect, null, selected)
+	if cb.objects.is_empty():
+		return ""
 	var rec := {"name": name.strip_edges(), "size": [rect.size.x, rect.size.y], "objects": []}
-	for item in keep:
+	for item in cb.objects:
 		var o := {}
 		for key in item:
 			if key in ["pos", "x", "y", "footprint", "footprint_offset", "link", "state", "base"]:
@@ -211,18 +208,18 @@ func place(ed, at: Vector2i) -> Array:
 			var tid: String = ed.map.terrain_aliases.get(t[0], t[0])
 			ed.set_cell(c, tid if ed.map.terrain_defs.has(tid) else "", clampi(base_h + int(t[1]), 0, 255), -1)
 	var placed := 0
-	var skipped := 0
+	var candidates := placed_objects(ed, at)
+	var skipped: int = clip.objects.size() - candidates.size()
 	var changed: Array[Vector2i] = []
-	for ob in placed_objects(ed, at):
+	for ob: Dictionary in candidates:
 		var cells: Array[Vector2i] = ed.map.object_cells(ob)
-		var index: Dictionary = ed._placement_index(ob.id, int(ob.h))
+		var index: Dictionary = ed._placement_index_for(ob)
 		if not ed._can_place(index, Vector2i(ob.x, ob.y), cells):
 			skipped += 1
 			continue
 		ed.map.objects.append(ob)
 		changed.append_array(cells)
 		placed += 1
-	skipped += clip.objects.size() - placed_objects(ed, at).size()
 	if not changed.is_empty():
 		ed._after_objects(changed)
 	ed.end_edit("組み物を置く")
