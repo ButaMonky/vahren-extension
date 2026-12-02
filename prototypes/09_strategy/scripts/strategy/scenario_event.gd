@@ -1,0 +1,164 @@
+# 台本の再生、クリック待ち、条件、戦闘の結果を一つの遷移として扱う。
+extends RefCounted
+
+const Cuts := preload("cutscene_sample.gd")
+const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択肢", "branch": "Lua条件",
+	"battle": "戦闘", "end": "結末"}
+const EVALUATE := r"""
+local source, faction, chosen, result = ...
+local env = {
+    faction_id = function() return faction end,
+    choice_value = function() return chosen end,
+    battle_result = function() return result end
+}
+local script, problem = load(source, "@scenario_condition", "t", env)
+if not script then return problem end
+local limit = debug.sethook
+limit(function() error("条件の命令数が多すぎます") end, "", 10000)
+local ok, condition = pcall(script)
+limit()
+if not ok then return tostring(condition) end
+if type(condition) ~= "boolean" then return "条件は true または false を返してください" end
+return condition
+"""
+
+var current_id := ""
+var problem := ""
+var context := {}
+var _nodes := {}
+
+
+static func validate(document: Variant) -> String:
+	if not document is Dictionary or not document.get("start") is String or not document.get("nodes") is Array:
+		return "イベントの開始点と場面を指定してください。"
+	var ids := {}
+	for node in document.nodes:
+		if not node is Dictionary or not node.get("id") is String or node.id.is_empty() or ids.has(node.id):
+			return "場面のIDが空か重複しています。"
+		if not NODE_KINDS.has(node.get("kind")):
+			return "場面「%s」の種類を確認してください。" % node.id
+		ids[node.id] = true
+	if not ids.has(document.start):
+		return "開始する場面が見つかりません。"
+	for node: Dictionary in document.nodes:
+		var links: Array = []
+		match node.kind:
+			"shot":
+				var invalid := Cuts.validate(node.get("shot"))
+				if not invalid.is_empty():
+					return invalid
+				links.append(node.get("next"))
+			"dialogue":
+				if not node.get("text") is String or not node.get("speaker", "") is String:
+					return "会話の名前と文章を確認してください。"
+				links.append(node.get("next"))
+			"choice":
+				if not node.get("text") is String or not node.get("options") is Array or node.options.is_empty():
+					return "選択肢を1つ以上指定してください。"
+				for option in node.options:
+					if not option is Dictionary or not option.get("value") is String or not option.get("label") is String:
+						return "選択肢の文字と値を確認してください。"
+					links.append(option.get("next"))
+			"branch":
+				if not node.get("lua") is String or node.lua.to_utf8_buffer().size() > 65536:
+					return "条件のLuaを確認してください（64 KiBまで）。"
+				links = [node.get("yes"), node.get("no")]
+			"battle":
+				if not node.get("base") is String or node.base.is_empty():
+					return "戦闘の拠点を指定してください。"
+				links = [node.get("win"), node.get("lose")]
+			"end":
+				if not node.get("text", "") is String:
+					return "結末の文章を確認してください。"
+		for link: Variant in links:
+			if not link is String or not ids.has(link):
+				return "場面「%s」からつながる場面が見つかりません。" % node.id
+	return ""
+
+
+func start(document: Dictionary, facts: Dictionary = {}) -> bool:
+	problem = validate(document)
+	_nodes.clear()
+	current_id = ""
+	context = facts.duplicate(true)
+	if not problem.is_empty():
+		return false
+	for node: Dictionary in document.nodes:
+		_nodes[node.id] = node
+	return _go(document.start)
+
+
+func resume(document: Dictionary, state: Dictionary) -> bool:
+	problem = validate(document)
+	_nodes.clear()
+	current_id = ""
+	context = state.get("context", {}).duplicate(true)
+	if not problem.is_empty():
+		return false
+	for node: Dictionary in document.nodes:
+		_nodes[node.id] = node
+	var previous: Variant = state.get("node")
+	if not previous is String or not _nodes.has(previous):
+		problem = "前に止めた場面を読み込めませんでした。"
+		return false
+	return _go(previous)
+
+
+func current() -> Dictionary:
+	return _nodes.get(current_id, {})
+
+
+func next() -> bool:
+	var node := current()
+	if not problem.is_empty() or node.get("kind", "") not in ["shot", "dialogue"]:
+		return false
+	return _go(node.next)
+
+
+func choose(index: int) -> bool:
+	var node := current()
+	if not problem.is_empty() or node.get("kind", "") != "choice" or index < 0 or index >= node.options.size():
+		return false
+	var option: Dictionary = node.options[index]
+	context["choice"] = option.value
+	return _go(option.next)
+
+
+func resolve_battle(won: bool) -> bool:
+	var node := current()
+	if not problem.is_empty() or node.get("kind", "") != "battle":
+		return false
+	context["battle"] = "win" if won else "lose"
+	return _go(node.win if won else node.lose)
+
+
+func _go(id: String) -> bool:
+	var visited := {}
+	while true:
+		if visited.has(id):
+			problem = "クリックを待たない条件どうしが輪になっています。"
+			return false
+		visited[id] = true
+		current_id = id
+		var node := current()
+		if node.kind != "branch":
+			return true
+		var decision = _evaluate(node.lua)
+		if not decision is bool:
+			problem = str(decision)
+			return false
+		id = node.yes if decision else node.no
+	return false
+
+
+func _evaluate(source: String) -> Variant:
+	var lua = ClassDB.instantiate("LuaAPI") if ClassDB.class_exists("LuaAPI") else null
+	if lua == null:
+		return "Lua を起動できませんでした。"
+	lua.memory_limit = 4 * 1024 * 1024
+	lua.bind_libraries(["base", "debug"])
+	var result = lua.do_string(EVALUATE, [source, String(context.get("faction", "")),
+		String(context.get("choice", "")), String(context.get("battle", ""))])
+	if result is bool or result is String:
+		return result
+	return str(result.message) if result is Object and result.get("message") != null else "条件を評価できませんでした。"

@@ -1,0 +1,653 @@
+{
+ "format": "vahren-strategy",
+ "version": 1,
+ "name": "鐘が鳴る前に",
+ "map_image": "strategy/world.png",
+ "start": {
+  "year": 1,
+  "month": 5
+ },
+ "bases": [
+  {
+   "id": "workshop_west",
+   "name": "西の渡し場",
+   "x": 420,
+   "y": 490,
+   "kind": "town",
+   "region": "center",
+   "income": 120,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_field.json"
+   },
+   "owner": "blue"
+  },
+  {
+   "id": "workshop_city",
+   "name": "水路と時計塔の街",
+   "x": 755,
+   "y": 565,
+   "kind": "town",
+   "region": "center",
+   "income": 120,
+   "tags": [],
+   "maps": {
+    "default": "maps/town_workshop.json"
+   },
+   "owner": "wild",
+   "battle_gimmicks": [
+    "gimmicks/city_storm_runoff.json"
+   ]
+  },
+  {
+   "id": "workshop_east",
+   "name": "東の街道",
+   "x": 1090,
+   "y": 505,
+   "kind": "town",
+   "region": "center",
+   "income": 120,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_field.json"
+   },
+   "owner": "red"
+  }
+ ],
+ "roads": [
+  [
+   "workshop_west",
+   "workshop_city"
+  ],
+  [
+   "workshop_east",
+   "workshop_city"
+  ]
+ ],
+ "retreat_routes": [
+  [
+   "workshop_city",
+   "workshop_west"
+  ],
+  [
+   "workshop_city",
+   "workshop_east"
+  ]
+ ],
+ "factions": [
+  {
+   "id": "blue",
+   "name": "渡し場の評議会",
+   "color": "#4279d2",
+   "initiative": 70,
+   "money": 600,
+   "player": true,
+   "capital": "workshop_west"
+  },
+  {
+   "id": "red",
+   "name": "街道の守備隊",
+   "color": "#c05242",
+   "initiative": 61,
+   "money": 600,
+   "capital": "workshop_east"
+  },
+  {
+   "id": "wild",
+   "name": "時計塔の留守番",
+   "color": "#a59483",
+   "neutral": true,
+   "money": 0
+  }
+ ],
+ "persons": [
+  {
+   "id": "pilot",
+   "name": "イサ",
+   "faction": "blue",
+   "base": "workshop_west",
+   "leader": "workshop_spearman",
+   "troop": "soldier",
+   "troops": 14,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "escort",
+   "name": "マレ",
+   "faction": "blue",
+   "base": "workshop_west",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 12,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "marshal",
+   "name": "カヤ",
+   "faction": "red",
+   "base": "workshop_east",
+   "leader": "workshop_spearman",
+   "troop": "soldier",
+   "troops": 14,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "scout",
+   "name": "セツ",
+   "faction": "red",
+   "base": "workshop_east",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 12,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  },
+  {
+   "id": "keeper",
+   "name": "古橋の番兵",
+   "faction": "wild",
+   "base": "workshop_city",
+   "leader": "knight",
+   "troop": "soldier",
+   "troops": 19,
+   "level": 1,
+   "skills": [],
+   "cost": 0
+  }
+ ],
+ "intro_events": {
+  "blue": "river_story",
+  "red": "river_story"
+ },
+ "events": [
+  {
+   "id": "river_story",
+   "name": "鐘が鳴る前に",
+   "start": "opening",
+   "nodes": [
+    {
+     "id": "opening",
+     "kind": "shot",
+     "next": "captain",
+     "shot": {
+      "duration": 3.1,
+      "tracks": [
+       {
+        "id": "world",
+        "kind": "background",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "res://data/strategy/world.png",
+        "properties": {},
+        "keys": {},
+        "title": "水路の地図"
+       },
+       {
+        "id": "captain",
+        "kind": "portrait",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "res://library/共通/motions/workshop_spearman/motion.json",
+        "properties": {
+         "x": 925,
+         "y": 950,
+         "scale": 14,
+         "clip": "idle",
+         "facing": "near"
+        },
+        "keys": {
+         "x": [
+          [
+           0,
+           720,
+           "out"
+          ],
+          [
+           1.8,
+           925
+          ]
+         ],
+         "opacity": [
+          [
+           0,
+           0,
+           "out"
+          ],
+          [
+           0.6,
+           1
+          ]
+         ]
+        },
+        "title": "見張り"
+       },
+       {
+        "id": "lens",
+        "kind": "camera",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "",
+        "properties": {
+         "x": 960,
+         "y": 540
+        },
+        "keys": {
+         "zoom": [
+          [
+           0,
+           1,
+           "curve",
+           [
+            0.22,
+            0.02,
+            0.66,
+            1.0
+           ]
+          ],
+          [
+           3.1,
+           1.06
+          ]
+         ]
+        },
+        "title": "カメラの寄り"
+       },
+       {
+        "id": "river_light",
+        "kind": "effect",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "",
+        "properties": {},
+        "keys": {
+         "color": [
+          [
+           0,
+           "#15243E5A"
+          ],
+          [
+           3.1,
+           "#192B401F"
+          ]
+         ]
+        },
+        "title": "光の色"
+       },
+       {
+        "id": "rain",
+        "kind": "audio",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "res://assets/sounds/rain_loop.wav",
+        "properties": {
+         "volume": 0.32
+        },
+        "keys": {},
+        "title": "雨音"
+       },
+       {
+        "id": "caption",
+        "kind": "caption",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "",
+        "properties": {
+         "x": 960,
+         "y": 142,
+         "text": "鐘が鳴る前に"
+        },
+        "keys": {},
+        "title": "表題"
+       }
+      ]
+     },
+     "title": "雨の地図"
+    },
+    {
+     "id": "captain",
+     "kind": "dialogue",
+     "speaker": "水路の見張り",
+     "text": "雨が強い。鐘が鳴る前に、街につながる木橋を渡らないと。重なって先を急ぐと、古い橋はもたないぞ。",
+     "next": "orders",
+     "title": "水路の見張り"
+    },
+    {
+     "id": "orders",
+     "kind": "choice",
+     "text": "部隊をどう動かしますか？",
+     "options": [
+      {
+       "label": "街へ進む",
+       "value": "go",
+       "next": "check"
+      },
+      {
+       "label": "今日は引き返す",
+       "value": "stop",
+       "next": "withdraw"
+      }
+     ],
+     "title": "進むか引き返すか"
+    },
+    {
+     "id": "check",
+     "kind": "branch",
+     "lua": "return faction_id() ~= '' and choice_value() == 'go'",
+     "yes": "siege",
+     "no": "withdraw",
+     "title": "出撃の条件"
+    },
+    {
+     "id": "siege",
+     "kind": "battle",
+     "base": "workshop_city",
+     "win": "return_home",
+     "lose": "rain_loss",
+     "text": "戦略地図へ戻ります。人材を選んで、「水路と時計塔の街」に出撃してください。",
+     "title": "街に出撃"
+    },
+    {
+     "id": "return_home",
+     "kind": "shot",
+     "next": "won",
+     "shot": {
+      "duration": 3.1,
+      "tracks": [
+       {
+        "id": "world",
+        "kind": "background",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "res://data/strategy/world.png",
+        "properties": {},
+        "keys": {},
+        "title": "水路の地図"
+       },
+       {
+        "id": "captain",
+        "kind": "portrait",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "res://library/共通/motions/workshop_spearman/motion.json",
+        "properties": {
+         "x": 925,
+         "y": 950,
+         "scale": 14,
+         "clip": "idle",
+         "facing": "near"
+        },
+        "keys": {
+         "x": [
+          [
+           0,
+           720,
+           "out"
+          ],
+          [
+           1.8,
+           925
+          ]
+         ],
+         "opacity": [
+          [
+           0,
+           0,
+           "out"
+          ],
+          [
+           0.6,
+           1
+          ]
+         ]
+        },
+        "title": "見張り"
+       },
+       {
+        "id": "lens",
+        "kind": "camera",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "",
+        "properties": {
+         "x": 960,
+         "y": 540
+        },
+        "keys": {
+         "zoom": [
+          [
+           0,
+           1,
+           "curve",
+           [
+            0.22,
+            0.02,
+            0.66,
+            1.0
+           ]
+          ],
+          [
+           3.1,
+           1.06
+          ]
+         ]
+        },
+        "title": "カメラの寄り"
+       },
+       {
+        "id": "river_light",
+        "kind": "effect",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "",
+        "properties": {},
+        "keys": {
+         "color": [
+          [
+           0,
+           "#15243E5A"
+          ],
+          [
+           3.1,
+           "#F6C68128"
+          ]
+         ]
+        },
+        "title": "光の色"
+       },
+       {
+        "id": "rain",
+        "kind": "audio",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "res://assets/sounds/rain_loop.wav",
+        "properties": {
+         "volume": 0.32
+        },
+        "keys": {},
+        "title": "雨音"
+       },
+       {
+        "id": "caption",
+        "kind": "caption",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "",
+        "properties": {
+         "x": 960,
+         "y": 142,
+         "text": "街に灯がともった"
+        },
+        "keys": {},
+        "title": "表題"
+       }
+      ]
+     },
+     "title": "灯のともる街"
+    },
+    {
+     "id": "won",
+     "kind": "end",
+     "text": "市の時計が夕刻を告げた。水路は明日も使える。残った隊員の名前を、門の帳面に記した。",
+     "title": "勝利の結末"
+    },
+    {
+     "id": "rain_loss",
+     "kind": "shot",
+     "next": "lost",
+     "shot": {
+      "duration": 3.1,
+      "tracks": [
+       {
+        "id": "world",
+        "kind": "background",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "res://data/strategy/world.png",
+        "properties": {},
+        "keys": {},
+        "title": "水路の地図"
+       },
+       {
+        "id": "captain",
+        "kind": "portrait",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "res://library/共通/motions/workshop_spearman/motion.json",
+        "properties": {
+         "x": 925,
+         "y": 950,
+         "scale": 14,
+         "clip": "idle",
+         "facing": "far"
+        },
+        "keys": {
+         "x": [
+          [
+           0,
+           720,
+           "out"
+          ],
+          [
+           1.8,
+           925
+          ]
+         ],
+         "opacity": [
+          [
+           0,
+           0,
+           "out"
+          ],
+          [
+           0.6,
+           1
+          ]
+         ]
+        },
+        "title": "見張り"
+       },
+       {
+        "id": "lens",
+        "kind": "camera",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "",
+        "properties": {
+         "x": 960,
+         "y": 540
+        },
+        "keys": {
+         "zoom": [
+          [
+           0,
+           1,
+           "curve",
+           [
+            0.22,
+            0.02,
+            0.66,
+            1.0
+           ]
+          ],
+          [
+           3.1,
+           1.06
+          ]
+         ]
+        },
+        "title": "カメラの寄り"
+       },
+       {
+        "id": "river_light",
+        "kind": "effect",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "",
+        "properties": {},
+        "keys": {
+         "color": [
+          [
+           0,
+           "#15243E5A"
+          ],
+          [
+           3.1,
+           "#223F6550"
+          ]
+         ]
+        },
+        "title": "光の色"
+       },
+       {
+        "id": "rain",
+        "kind": "audio",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "res://assets/sounds/rain_loop.wav",
+        "properties": {
+         "volume": 0.32
+        },
+        "keys": {},
+        "title": "雨音"
+       },
+       {
+        "id": "caption",
+        "kind": "caption",
+        "start": 0.0,
+        "end": 3.1,
+        "source": "",
+        "properties": {
+         "x": 960,
+         "y": 142,
+         "text": "橋の向こうに鐘が響く"
+        },
+        "keys": {},
+        "title": "表題"
+       }
+      ]
+     },
+     "title": "橋の向こうの鐘"
+    },
+    {
+     "id": "lost",
+     "kind": "end",
+     "text": "退いた隊は橋の向こうから鐘を聞いた。帰った者には、次に進む道がある。",
+     "title": "退却の結末"
+    },
+    {
+     "id": "withdraw",
+     "kind": "end",
+     "text": "雨脚が弱まるまで待つことにした。部隊は橋を渡らず、街の鐘だけが聞こえた。",
+     "title": "引き返した結末"
+    }
+   ]
+  }
+ ]
+}

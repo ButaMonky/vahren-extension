@@ -5,6 +5,8 @@ extends Control
 
 const StrategyData := preload("res://scripts/strategy/strategy_data.gd")
 const StrategyMapEditor := preload("res://scripts/strategy/strategy_map_editor.gd")
+const StoryView := preload("res://scripts/strategy/scenario_event_view.gd")
+const WORKSHOP_STORY := "res://data/strategy/city_workshop.json"
 const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 
@@ -14,6 +16,8 @@ const QUICK_SLOT := 0
 const SLOTS := 6
 
 var _workshop_scenario := {}
+var _story_view: StoryView
+var _story_after_battle := {}
 
 var core
 var font := SystemFont.new()
@@ -196,7 +200,13 @@ func _outline(l: Label, size: int) -> void:
 
 # ---------- 毎フレーム：CPU の番を少しずつ進める ----------
 func _process(delta: float) -> void:
-	if core == null:
+	if core == null or is_instance_valid(_story_view):
+		return
+	if not _story_after_battle.is_empty():
+		if dialog == null:
+			var pending := _story_after_battle
+			_story_after_battle = {}
+			_open_story(String(core.story.get("event", "")), core.story, pending.won)
 		return
 	if not cpu_arrow.is_empty():
 		cpu_arrow["t"] = float(cpu_arrow["t"]) - delta
@@ -690,6 +700,7 @@ func _open_title() -> void:
 	vb.add_child(HSeparator.new())
 	_button(vb, "続きから（ロード）", func(): _open_slots(false, true))
 	_button(vb, "戦略地図を作る", _open_strategy_workshop)
+	_button(vb, "水路の街の見本を遊ぶ", _open_city_workshop)
 	if not _workshop_scenario.is_empty():
 		_button(vb, "標準のシナリオへ", func():
 			_workshop_scenario = {}
@@ -700,8 +711,16 @@ func _open_title() -> void:
 	_finish_dialog(vb)
 
 
+func _open_city_workshop() -> void:
+	var scenario = DataLoader.load_json(WORKSHOP_STORY)
+	if scenario is Dictionary:
+		_workshop_scenario = scenario
+		_open_title()
+
+
 func _open_strategy_workshop() -> void:
 	var workshop := StrategyMapEditor.new()
+	workshop.initial_data = _workshop_scenario
 	workshop.close_requested.connect(workshop.queue_free)
 	workshop.play_requested.connect(func(data: Dictionary):
 		_workshop_scenario = data
@@ -721,6 +740,9 @@ func _start_new(fid: String) -> void:
 	_close_dialog()
 	if core.is_player_turn():
 		_on_player_turn_start()
+	var intro: String = core.scenario.get("intro_events", {}).get(fid, "")
+	if not intro.is_empty():
+		_open_story(intro)
 
 
 func _after_load() -> void:
@@ -732,6 +754,43 @@ func _after_load() -> void:
 	_close_dialog()
 	if core.is_player_turn():
 		_on_player_turn_start()
+	_refresh()
+	if not core.story.is_empty() and not core.story.get("waiting", false):
+		_open_story(String(core.story.event), core.story)
+
+
+func _open_story(id: String, previous := {}, outcome: Variant = null) -> void:
+	var event: Dictionary = {}
+	for candidate: Dictionary in core.scenario.get("events", []):
+		if candidate.id == id:
+			event = candidate
+			break
+	if event.is_empty():
+		core.story = {}
+		return
+	_story_view = StoryView.new()
+	add_child(_story_view)
+	_story_view.changed.connect(func(state: Dictionary): core.story = state)
+	_story_view.battle_requested.connect(func(target: String):
+		core.story["waiting"] = true
+		core.story["base"] = target
+		_close_story()
+		hint.text = "出撃先：%s" % core.bases.get(target, {}).get("name", target))
+	_story_view.finished.connect(func():
+		var next := String(event.get("next_event", "")) if _story_view.flow.problem.is_empty() else ""
+		core.story = {}
+		_close_story()
+		if not next.is_empty():
+			_open_story(next))
+	_story_view.begin(event, {"faction": core.player_faction()}, previous)
+	if outcome is bool:
+		_story_view.resolve_battle(outcome)
+
+
+func _close_story() -> void:
+	if is_instance_valid(_story_view):
+		_story_view.queue_free()
+		_story_view = null
 	_refresh()
 
 
@@ -799,6 +858,9 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 	var pf: String = core.player_faction()
 	var player_att: bool = at["attacker"] == pf
 	var won: bool = (String(res["winner"]) == "attack") == player_att
+	if core.story.get("waiting", false) and core.story.get("base") == at["to"] and \
+			(pf == at["attacker"] or pf == at["defender"]):
+		_story_after_battle = {"won": won}
 	if won:
 		Audio.stinger("fanfare", {"sync": "beat"})
 	var vb := _open_dialog(("勝利！" if won else "敗北……") + "　%s の戦い" % core.bases[at["to"]]["name"], 760)

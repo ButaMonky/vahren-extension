@@ -19,7 +19,9 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 	var maps: Dictionary = to.get("maps", {})
 	var map_path := String(maps.get(sid, maps.get("default", "maps/st_field.json")))
 	var w: String = core.weather_of_base(a["to"])
-	var extra: Array = core.rules["weathers"].get(w, {}).get("gimmicks", [])
+	var weather_events: Array = core.rules["weathers"].get(w, {}).get("gimmicks", [])
+	var base_events: Array = to.get("battle_gimmicks", [])
+	var extra := weather_events + base_events
 	var att_team := 1 if player_side == "defend" else 0
 	# 攻め手の来る向き：戦略マップの上で、攻め先から見た出撃元の向き
 	var dx := float(from["x"]) - float(to["x"])

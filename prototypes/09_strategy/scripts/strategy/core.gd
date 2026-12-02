@@ -6,6 +6,7 @@ extends RefCounted
 
 var scenario := {}
 var custom_scenario := false
+var story := {}
 var rules := {}
 var skills := {}
 var domestic: Array = []
@@ -72,6 +73,7 @@ func new_game(p_seed: int) -> void:
 	_build_roads()
 	log_lines.clear()
 	game_over = ""
+	story.clear()
 	used_once.clear()
 	add_log("%d年%d月　%s が始まった" % [year, month, scenario.get("name", "")])
 	start_round()
@@ -97,6 +99,8 @@ func to_dict() -> Dictionary:
 	}
 	if custom_scenario:
 		result["scenario"] = scenario
+	if not story.is_empty():
+		result["story"] = story
 	return result
 
 
@@ -136,6 +140,7 @@ func from_dict(d: Dictionary) -> void:
 	used_once = d.get("used_once", {})
 	log_lines.assign(d.get("log", []))
 	game_over = String(d.get("game_over", ""))
+	story = d.get("story", {}).duplicate(true)
 	_build_roads()
 
 

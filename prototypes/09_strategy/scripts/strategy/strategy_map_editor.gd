@@ -6,10 +6,12 @@ signal play_requested(scenario: Dictionary)
 
 const Document := preload("scenario_authoring.gd")
 const StrategyData := preload("strategy_data.gd")
+const EventEditor := preload("scenario_event_editor.gd")
 const DEFAULT := "res://data/strategy/scenario.json"
 const ACTIONS := {"select": "選ぶ・動かす", "add": "拠点を足す", "road": "道を引く", "retreat": "退却路を引く"}
 
 var doc := Document.new()
+var initial_data := {}
 var selected := ""
 var action := "select"
 var map_canvas: MapCanvas
@@ -145,6 +147,7 @@ func _ready() -> void:
 	_button(bar, "開く…", _choose_file.bind(false))
 	_button(bar, "名前を付けて保存…", _choose_file.bind(true))
 	_button(bar, "背景画像…", _choose_background)
+	_button(bar, "イベントを作る", _open_events)
 	_button(bar, "試遊", _play)
 	_button(bar, "閉じる", _close)
 	var tools := HBoxContainer.new()
@@ -174,7 +177,11 @@ func _ready() -> void:
 	_inspector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_inspector)
 	_status = _label(layout, "", 16)
-	_load(DEFAULT)
+	if initial_data.is_empty():
+		_load(DEFAULT)
+	else:
+		doc.data = initial_data.duplicate(true)
+		_set_document(DEFAULT)
 	set_action("select")
 
 
@@ -326,6 +333,10 @@ func _load(path: String) -> void:
 	if doc.open(path) != OK:
 		_status.text = doc.problem if not doc.problem.is_empty() else "シナリオを開けませんでした。"
 		return
+	_set_document(path)
+
+
+func _set_document(path: String) -> void:
 	_path = path
 	_dirty = false
 	selected = ""
@@ -368,6 +379,14 @@ func _confirm(title: String, callback: Callable) -> void:
 	dialog.canceled.connect(dialog.queue_free)
 	add_child(dialog)
 	dialog.popup_centered()
+
+
+func _open_events() -> void:
+	var events := EventEditor.new()
+	events.scenario = doc.data
+	events.edited.connect(mark_dirty)
+	events.close_requested.connect(events.queue_free)
+	add_child(events)
 
 
 func _choose_background() -> void:
