@@ -3,7 +3,24 @@
 //   色（COLOR）：r = 奥行きの整数部分 / 255、g = 小数部分、b = (種類×4 + 陣営×2 + 光る) / 16、a = 余裕 / 4
 //   追加の値（INSTANCE_CUSTOM）：アトラス（絵を1枚にまとめた画像）の中の場所 xy・大きさ zw
 // 画素ごとに地形の深度の絵と比べ、地形の方が手前なら、ユニットは薄い影絵に、飾りは描かない。
+// 後ろにユニットがいる木・飾りは、ユニットのまわりだけ網点（ディザ）で抜いて見せる（reveal_tex）。
+//   動かない物の「陣営」の印が 1 の物（固い物・湯気など）は抜かない。
 shader_type canvas_item;
+
+// ユニットのいる所の絵（1/reveal_scale の大きさ）：r,g = いちばん奥のユニットの奥行き、b = 抜く強さ（中心 1・縁 0.5）
+uniform sampler2D reveal_tex : filter_nearest;
+uniform bool reveal_on = false;
+uniform float reveal_scale = 4.0;
+uniform float reveal_density = 0.62;   // 中心で抜く画素の割合
+uniform float fade_all = 0.0;          // 0 より大きいと、抜ける物すべてをこの割合で抜く（キーで一時的に）
+
+// 4×4 の決まった順の網点（0〜1）
+float bayer4(ivec2 p) {
+	int x = p.x & 3;
+	int y = p.y & 3;
+	int m[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+	return (float(m[y * 4 + x]) + 0.5) / 16.0;
+}
 
 uniform sampler2D depth_tex : filter_nearest;
 uniform vec4 ghost0 : source_color = vec4(0.6, 0.75, 1.0, 1.0);
@@ -41,6 +58,22 @@ void fragment() {
 			float terrain = floor(t.r * 255.0 + 0.5) + t.g;
 			hidden = terrain > depth + margin;
 		}
+	}
+	// 木・飾りの後ろのユニットを、網点で抜いて見せる
+	if (!hidden && kind > 0.5 && kind < 1.5 && team < 0.5 && c.a > 0.0) {
+		float cut = fade_all;
+		if (reveal_on) {
+			ivec2 rs = textureSize(reveal_tex, 0);
+			ivec2 q = ivec2(floor(world_pos / reveal_scale));
+			if (q.x >= 0 && q.y >= 0 && q.x < rs.x && q.y < rs.y) {
+				vec4 m = texelFetch(reveal_tex, q, 0);
+				if (m.b > 0.01) {
+					float unit_depth = floor(m.r * 255.0 + 0.5) + m.g;
+					if (depth > unit_depth + 0.25) cut = max(cut, m.b * reveal_density);
+				}
+			}
+		}
+		if (cut > 0.0 && bayer4(ivec2(floor(world_pos))) < cut) discard;
 	}
 	if (hidden) {
 		if (kind > 0.5 || c.a < 0.5) {

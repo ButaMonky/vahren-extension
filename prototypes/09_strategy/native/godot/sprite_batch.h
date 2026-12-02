@@ -58,6 +58,7 @@ class SpriteBatcher : public RefCounted {
 	std::vector<float> corners;               // マスごとに4つの角の高さ（上・右・下・左）
 	std::vector<float> flash;                 // ユニットごとの、光る残り時間
 	std::vector<uint8_t> selected;            // 部隊ごとに、選ばれているか
+	std::vector<uint8_t> no_reveal;           // 種類ごとに、網点で抜かないか（1 = 抜かない）
 	bool all_bars = false;
 	struct Fx {
 		float ax, ay, bx, by, ttl;
@@ -88,6 +89,8 @@ public:
 	void set_unit_kinds(const PackedInt32Array &k);
 	void set_shadow_kind(int k) { shadow_kind = k; }
 	void add_static(int kind, Vector2 pos, float depth, float margin);
+	// 後ろのユニットを見せるために網点で抜かない絵（固い物・湯気など）。種類の番号の一覧で受け取る
+	void set_no_reveal_kinds(const PackedInt32Array &k);
 	void clear_statics() { statics.clear(); }
 	void add_transformed_static(int kind, Vector2 foot, float depth, float margin, float scale, float angle);
 	void set_scenery_region(Rect2i region, int width, const PackedInt32Array &types, const PackedVector2Array &points, const PackedVector2Array &transforms, const PackedInt32Array &kind_by_type);

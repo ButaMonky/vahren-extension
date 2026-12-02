@@ -89,6 +89,13 @@ class DepthNode extends Node2D:
 
 
 # 固い物の形を深度の絵に書く係（rect が空なら全部、そうでなければ四角に重なる物だけ）
+# ユニットのいる所を小さな絵に書く係（木・飾りを網点で抜くため）
+class RevealDrawer extends Node2D:
+	var view
+	func _draw() -> void:
+		view.draw_reveal_mask(self)
+
+
 class ObjDepthDrawer extends Node2D:
 	var view
 	var rect := Rect2()
@@ -300,6 +307,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	bgs.z_index = -1
 	add_child(bgs)
 	_make_depth(R)
+	_make_reveal(R)
 	_ambient = TerrainAmbient.new()
 	_ambient.position = off
 	add_child(_ambient)
@@ -418,6 +426,10 @@ func _build_batch() -> void:
 	smat.set_shader_parameter("depth_tex", depth_tex)
 	smat.set_shader_parameter("ghost0", TEAM_COLORS[0].lightened(0.5))
 	smat.set_shader_parameter("ghost1", TEAM_COLORS[1].lightened(0.5))
+	if _reveal_vp != null:
+		smat.set_shader_parameter("reveal_tex", _reveal_vp.get_texture())
+		smat.set_shader_parameter("reveal_scale", REVEAL_SCALE)
+		smat.set_shader_parameter("reveal_on", reveal_enabled)
 	smi.material = smat
 	add_child(smi)
 	# MultiMesh（体力バー）：絵なしで、四角の色をそのまま塗る
@@ -645,6 +657,118 @@ func _add_statics() -> void:
 			batcher.add_static(_kind_of[_obj_slot[key]], at, depth, margin)
 		else:
 			batcher.add_transformed_static(_kind_of[_obj_slot[key]], at + foot, depth, margin, scale_factor, angle)
+	_send_no_reveal()
+
+# ---- 木・飾りの後ろのユニットを見せる（網点で抜く） ----
+# 夜戦や霧で「見えない敵は抜かない」ようにするときは reveal_filter を差し替える。
+# 物の定義に "reveal": false と書いた物（湯気・ユニットに重ねて描く物など）と、固い物（影絵で見せる物）は抜かない。
+const REVEAL_SCALE := 4.0
+var reveal_enabled := true                 # 網点で抜く仕組みを使うか
+var reveal_filter: Callable = Callable()   # 部隊の番号 → 抜くか（空なら、生きている部隊すべて）
+var _reveal_vp: SubViewport
+var _reveal_node: RevealDrawer
+var _structure_units := {}
+
+
+func _make_reveal(R: int) -> void:
+	var size := _bg_size(R)
+	_reveal_vp = SubViewport.new()
+	_reveal_vp.size = Vector2i(ceili(size.x / REVEAL_SCALE), ceili(size.y / REVEAL_SCALE))
+	_reveal_vp.transparent_bg = true
+	_reveal_vp.disable_3d = true
+	_reveal_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_reveal_vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
+	_reveal_node = RevealDrawer.new()
+	_reveal_node.view = self
+	_reveal_node.scale = Vector2.ONE / REVEAL_SCALE
+	_reveal_vp.add_child(_reveal_node)
+	add_child(_reveal_vp)
+
+
+# 網点で抜く仕組みを入れる・切る（夜戦・霧などで、仕組みごと止めたいとき）
+func set_reveal_enabled(on: bool) -> void:
+	reveal_enabled = on
+	if _sprites != null and _sprites.material != null:
+		(_sprites.material as ShaderMaterial).set_shader_parameter("reveal_on", on)
+	if _reveal_node != null: _reveal_node.queue_redraw()
+
+
+# 抜ける物すべてを一時的に薄くする（0〜1。キーを押している間など）
+func set_fade_all(amount: float) -> void:
+	if _sprites != null and _sprites.material != null:
+		(_sprites.material as ShaderMaterial).set_shader_parameter("fade_all", clampf(amount, 0.0, 1.0))
+
+
+# 物の定義で抜かないことにした物か（固い物は影絵で見せるので抜かない）
+# 定義に "reveal" があればそれに従う。無ければ、城壁・建物・門・体力のある物・通れない物・足場は抜かない
+func keeps_shape(ob: Dictionary) -> bool:
+	var def: Dictionary = ob["def"]
+	if def.has("reveal"): return not bool(def["reveal"])
+	if def.has("block") or def.has("gate") or def.has("hp"): return true
+	var props: Dictionary = sim.map.obj_props(ob)
+	return not bool(props.get("passable", true)) or bool(props.get("walkable", false))
+
+
+# 部隊ごとに、まわりを丸く書く。r,g = 部隊でいちばん奥の奥行き、b = 強さ。
+# 奥の部隊ほど後に書く（重なった所は、いちばん奥の奥行きが残る）
+func draw_reveal_mask(node: Node2D) -> void:
+	if not reveal_enabled or sim == null: return
+	for m in reveal_marks():
+		var d: float = m[0]
+		var col := Color(floorf(d) / 255.0, d - floorf(d), 0.5, 1.0)
+		node.draw_circle(m[1], m[2] * 1.3, col)
+		col.b = 1.0
+		node.draw_circle(m[1], m[2], col)
+
+
+# 部隊ごとの [いちばん奥の奥行き, 画面の中心, 半径]。奥の部隊ほど後ろに並ぶ
+func reveal_marks() -> Array:
+	if _structure_units.is_empty() and sim.structures != null:
+		for e in sim.structures.list: _structure_units[int(e.unit)] = true
+		_structure_units[-1] = true
+	var marks: Array = []
+	for sid in sim.squad_alive.size():
+		if sim.squad_alive[sid] == 0: continue
+		if reveal_filter.is_valid() and not reveal_filter.call(sid): continue
+		var lo := Vector2(INF, INF)
+		var hi := Vector2(-INF, -INF)
+		var tall := 0.0
+		var any := false
+		for id in sim.squad_members[sid]:
+			if sim.alive[id] == 0 or _structure_units.has(id): continue
+			var p: Vector2 = sim.pos[id]
+			lo = lo.min(p)
+			hi = hi.max(p)
+			if not any: tall = float(sim.types[sim.utype[id]]["chip"].get("h", 32))   # 背の高さは先頭の1体で見る
+			any = true
+		if not any: continue
+		var c := (lo + hi) * 0.5
+		var spread := (hi - lo).length() * 0.5
+		var center := world(c.x, c.y, renderer.ground_at(c.x, c.y)) - Vector2(0, tall * 0.45)
+		var r := spread * ts.tile_w * 0.6 + tall * 0.7 + 6.0
+		marks.append([lo.x + lo.y, center, r])
+	marks.sort_custom(func(a, b) -> bool: return a[0] > b[0])
+	return marks
+
+
+# 網点で抜かない絵の種類を C++ に教える
+func _send_no_reveal() -> void:
+	if batcher == null or not batcher.has_method("set_no_reveal_kinds"): return
+	var keep := PackedInt32Array()
+	# 地面の小さな飾り（草など）は、ユニットを隠さないので抜かない
+	for id in _deco_slot:
+		var dk: int = _kind_of[_deco_slot[id]]
+		if not keep.has(dk): keep.append(dk)
+	for ob in sim.map.objects:
+		if ob.def.get("decal", false) or not keeps_shape(ob): continue
+		var key := ob_key(ob)
+		if _obj_slot.has(key) and not keep.has(_kind_of[_obj_slot[key]]): keep.append(_kind_of[_obj_slot[key]])
+	for id in sim.map.object_defs:
+		var def = sim.map.object_defs[id]
+		if typeof(def) != TYPE_DICTIONARY or not keeps_shape({"id": id, "def": def, "h": -1, "dir": 0, "state": ""}): continue
+		var key := obj_key(id, def, -1, 0)
+		if _obj_slot.has(key) and not keep.has(_kind_of[_obj_slot[key]]): keep.append(_kind_of[_obj_slot[key]])
+	batcher.set_no_reveal_kinds(keep)
 
 
 # アトラスの中の物の絵を探すための名前（箱の物は高さと向きも、傷んだ物は状態も含める）
@@ -845,7 +969,7 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 				continue
 		var anchor: Array = ob["def"].get("anchor", [0.5, 0.5])
 		var p := Vector2(float(ob["x"]) + float(anchor[0]) + float(ob["dx"]), float(ob["y"]) + float(anchor[1]) + float(ob["dy"]))
-		var at := world(p.x, p.y, renderer.ground_at(p.x, p.y) + float(ob["base"])) - batcher_foot(key, ob["def"])
+		var at := world(p.x, p.y, renderer.ground_at(p.x, p.y) + float(ob["base"]) + float(sim.map.object_lift(ob))) - batcher_foot(key, ob["def"])
 		var r := Rect2(at, Vector2(img.get_size()))
 		if rect.has_area() and not rect.intersects(r):
 			continue
@@ -1181,6 +1305,7 @@ func advance(delta: float) -> void:
 	if _bar_mm.instance_count < bar_count:
 		_bar_mm.instance_count = bar_count
 	batcher.update(cull_rect, delta, _sprite_mm.get_rid(), _bar_mm.get_rid())
+	if _reveal_node != null and reveal_enabled: _reveal_node.queue_redraw()
 	sprite_ms = sprite_ms * 0.9 + (Time.get_ticks_usec() - t0) / 1000.0 * 0.1
 
 
