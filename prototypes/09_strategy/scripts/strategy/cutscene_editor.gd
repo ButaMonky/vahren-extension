@@ -466,15 +466,20 @@ func _choose_asset(track: Dictionary) -> void:
 	var chooser := FileDialog.new()
 	chooser.title = "演出に使う素材"
 	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	chooser.access = FileDialog.ACCESS_FILESYSTEM if track.kind in ["background", "portrait"] else FileDialog.ACCESS_RESOURCES
+	chooser.access = FileDialog.ACCESS_FILESYSTEM
 	match track.kind:
 		"background": chooser.filters = PackedStringArray(["*.png ; PNG"])
 		"portrait": chooser.filters = PackedStringArray(["*.png,*.json ; PNG・動きの文書"])
 		"audio": chooser.filters = PackedStringArray(["*.ogg,*.wav,*.mp3 ; 音声"])
 	chooser.file_selected.connect(func(path: String):
-		track.source = ProjectSettings.localize_path(path)
-		_rebuild()
-		_changed()
+		var source := ProjectSettings.localize_path(path)
+		if track.kind == "audio" and Canvas.load_audio(source) == null:
+			_rebuild()
+			_label("音声を開けませんでした。WAV・OGG・MP3 の音声を選んでください。")
+		else:
+			track.source = source
+			_rebuild()
+			_changed()
 		chooser.queue_free())
 	chooser.canceled.connect(chooser.queue_free)
 	add_child(chooser)
