@@ -100,6 +100,7 @@ public:
 	int unit_count() const { return (int)battle.units.size(); }
 	int squad_count() const { return (int)battle.squads.size(); }
 	PackedVector2Array get_positions() const;
+	PackedFloat32Array get_fixed_strikes() const;
 	PackedVector2Array get_facings() const;
 	PackedFloat32Array get_hp() const;
 	PackedByteArray get_alive() const;

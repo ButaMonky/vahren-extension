@@ -93,5 +93,24 @@
    "foot_y": 30,
    "image": "res://assets/chips/knight_%d.png"
   }
+ },
+ "workshop_spearman": {
+  "name": "工房の槍兵",
+  "hp": 80,
+  "atk": 16,
+  "def": 4,
+  "range": 1.4,
+  "cooldown": 1.2,
+  "speed": 2.0,
+  "move": "foot",
+  "radius": 0.4,
+  "motion": "res://library/共通/motions/workshop_spearman/motion.json",
+  "chip": {
+   "w": 32,
+   "h": 32,
+   "foot_x": 16,
+   "foot_y": 30,
+   "image": "res://assets/chips/soldier_%d.png"
+  }
  }
 }

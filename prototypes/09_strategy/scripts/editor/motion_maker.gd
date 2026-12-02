@@ -1,0 +1,856 @@
+# 骨と画像パーツを組み立て、動きの時間を動かしながら見た目を編集する。
+extends VBoxContainer
+
+const Rig := preload("res://scripts/motion_rig.gd")
+const Canvas := preload("res://scripts/editor/motion_rig_canvas.gd")
+const Samples := "res://library/共通/motions/workshop_spearman/motion.json"
+const CLIPS := {"idle": "待機", "walk": "歩き", "spear": "槍突き"}
+const PROPS := {"x": "位置 X", "y": "位置 Y", "rotation": "回転", "scale_x": "拡大 X", "scale_y": "拡大 Y"}
+const Timeline := preload("res://scripts/editor/motion_rig_timeline.gd")
+const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
+
+var draft: Dictionary
+var document_path := ""
+var facing := "near"
+var moving := false
+var clip_id := "idle"
+var playhead := 0.0
+var bone_id := "root"
+var part_id := ""
+var property := "rotation"
+var key_index := -1
+var _playing := false
+var _reference := false
+var _saved: Dictionary
+var _undo: Array[Dictionary] = []
+var _redo: Array[Dictionary] = []
+var _before: Dictionary
+var _last_dir := ""
+var _toolbar: HBoxContainer
+var _tree: Tree
+var _canvas: Control
+var _inspector: VBoxContainer
+var _bottom: VBoxContainer
+var _timeline: Control
+var _clock: Label
+var _play_button: Button
+var _status: Label
+var _phase: OptionButton
+
+# 最初に見本を開き、すぐに骨や再生位置を試せるようにする。
+func setup(editor: Node) -> void:
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_toolbar = HBoxContainer.new()
+	add_child(_toolbar)
+	_button(_toolbar, "新規", func(): _discard_then(_new_draft))
+	_button(_toolbar, "開く…", func(): _discard_then(_choose_open))
+	_button(_toolbar, "保存", save_current)
+	_button(_toolbar, "名前を付けて保存…", _choose_save)
+	_button(_toolbar, "見本を開く", func(): _discard_then(_load_draft.bind(Samples, true)))
+	_button(_toolbar, "試験戦闘で確認", func(): editor._test_battle({"data": draft, "path": document_path}))
+	_phase = _choices(_toolbar, {"setup": "組み立て", "motion": "動き"}, "setup", _change_phase)
+	_choices(_toolbar, {"near": "手前向き", "far": "奥向き"}, "near", _change_facing)
+	_status = Label.new()
+	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_toolbar.add_child(_status)
+
+	var split := HSplitContainer.new()
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(split)
+	var left := VBoxContainer.new()
+	left.custom_minimum_size.x = 242
+	split.add_child(left)
+	_label(left, "骨・画像パーツ")
+	var actions := HBoxContainer.new()
+	left.add_child(actions)
+	_button(actions, "＋ 骨", add_bone)
+	_button(actions, "＋ PNG", _choose_part)
+	_button(actions, "削除", _remove_selected)
+	_tree = Tree.new()
+	_tree.hide_root = true
+	_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_tree.item_selected.connect(_tree_selected)
+	left.add_child(_tree)
+
+	var artwork := HSplitContainer.new()
+	artwork.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	split.add_child(artwork)
+	_canvas = Canvas.new()
+	_canvas.maker = self
+	_canvas.custom_minimum_size = Vector2(360, 260)
+	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	artwork.add_child(_canvas)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.x = 330
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	artwork.add_child(scroll)
+	_inspector = VBoxContainer.new()
+	_inspector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_inspector)
+
+	_bottom = VBoxContainer.new()
+	add_child(_bottom)
+	var transport := HBoxContainer.new()
+	_bottom.add_child(transport)
+	_choices(transport, CLIPS, clip_id, _select_clip)
+	_play_button = _button(transport, "▶ 再生", _toggle_play)
+	_button(transport, "最初へ", func(): seek(0.0))
+	_button(transport, "◀ 1コマ", func(): seek(playhead - 1.0 / 30.0))
+	_button(transport, "1コマ ▶", func(): seek(playhead + 1.0 / 30.0))
+	_play_button.tooltip_text = "再生・一時停止（Space）"
+	_clock = _label(transport, "")
+	_timeline = Timeline.new()
+	_timeline.maker = self
+	_bottom.add_child(_timeline)
+	_new_draft()
+	if FileAccess.file_exists(Samples):
+		_load_draft(Samples, true)
+
+# 編集できる空の骨組みと、3種類の動きの欄を用意する。
+func _new_draft() -> void:
+	var clips := {}
+	for id in CLIPS:
+		clips[id] = {"duration": 1.0, "loop": id != "spear", "tracks": {}}
+	clips.spear.spear = {"bone": "root", "from": [0, 0], "to": [32, -12],
+		"keys": [[0.0, 0.0, "in"], [0.3, 1.0, "out"], [1.0, 0.0]], "hit_start": 0.22, "hit_end": 0.44}
+	_set_document({"format": "vahren-motion", "version": 1, "name": "新しい動き",
+		"bones": [{"id": "root", "name": "足元", "parent": "", "x": 0, "y": 0,
+			"rotation": 0, "scale_x": 1, "scale_y": 1}],
+		"parts": [], "clips": clips}, "", false)
+
+# 表示中の動きを止めて新しい文書へ切り替える。
+func _set_document(data: Dictionary, path: String, reference: bool) -> void:
+	pause()
+	draft = data
+	for bone: Dictionary in draft.bones:
+		bone.merge({"name": bone.id, "parent": "", "x": 0, "y": 0})
+	for part: Dictionary in draft.parts:
+		part.merge({"name": part.id, "pivot": [0, 0], "order_near": 0,
+			"order_far": part.get("order_near", 0)})
+		for key: String in ["image", "image_far"]:
+			if not str(part.get(key, "")).is_empty():
+				part[key] = Rig.image_path(path, str(part[key]))
+	for clip: Dictionary in draft.clips.values():
+		clip.merge({"tracks": {}})
+	document_path = path
+	_reference = reference
+	_saved = draft.duplicate(true)
+	_undo.clear()
+	_redo.clear()
+	_before.clear()
+	bone_id = "" if draft.bones.is_empty() else draft.bones[0].id
+	part_id = ""
+	playhead = 0.0
+	key_index = -1
+	_canvas.reset_textures()
+	_rebuild()
+
+# 変更した文書の切り替え前に、保存忘れを確認する。
+func _discard_then(action: Callable) -> void:
+	if draft == _saved:
+		action.call()
+		return
+	var confirm := ConfirmationDialog.new()
+	confirm.title = "動きの編集"
+	confirm.dialog_text = "保存していない変更を破棄して続けますか？"
+	add_child(confirm)
+	confirm.confirmed.connect(action)
+	confirm.confirmed.connect(confirm.queue_free)
+	confirm.canceled.connect(confirm.queue_free)
+	confirm.popup_centered()
+
+# ファイルから読み、無効な文書でも現在の編集を保持する。
+func _load_draft(path: String, reference := false) -> void:
+	var data := Rig.load_file(path)
+	if data.is_empty():
+		_status.text = "開けませんでした  " + path.get_file()
+		return
+	_set_document(data, path, reference)
+
+# ボタンやメニューから OS 上のファイルを選ぶ。
+func _file_dialog(title_text: String, mode: FileDialog.FileMode, filter: String, selected: Callable) -> void:
+	var dialog := FileDialog.new()
+	dialog.title = title_text
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.file_mode = mode
+	dialog.filters = PackedStringArray([filter])
+	if not _last_dir.is_empty():
+		dialog.current_dir = _last_dir
+	add_child(dialog)
+	dialog.file_selected.connect(_on_file_selected.bind(selected, dialog))
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered_ratio(0.65)
+
+# 次の選択でも、開いていたフォルダーを使う。
+func _on_file_selected(path: String, selected: Callable, dialog: FileDialog) -> void:
+	_last_dir = path.get_base_dir()
+	selected.call(path)
+	dialog.queue_free()
+
+func _choose_open() -> void:
+	_file_dialog("動きの文書を開く", FileDialog.FILE_MODE_OPEN_FILE, "*.json ; 動き", _load_draft)
+
+func _choose_save() -> void:
+	_file_dialog("動きの文書を保存", FileDialog.FILE_MODE_SAVE_FILE, "*.json ; 動き", _save_to)
+
+func _choose_part() -> void:
+	_file_dialog("PNG パーツを追加", FileDialog.FILE_MODE_OPEN_FILE, "*.png ; 画像パーツ", add_part)
+
+# 見本は別名で保存する。
+func save_current() -> void:
+	if document_path.is_empty() or _reference:
+		_choose_save()
+	else:
+		_save_to(document_path)
+
+# 文書と同じ場所に画像を置き、別のPCでも相対パスで再現できるようにする。
+func _save_to(path: String) -> void:
+	if path.get_extension().to_lower() != "json":
+		path += ".json"
+	if _reference and ProjectSettings.globalize_path(path).simplify_path() == ProjectSettings.globalize_path(document_path).simplify_path():
+		_status.text = "見本と別の場所に保存してください"
+		return
+	var data := draft.duplicate(true)
+	var error := Rig.validate(data)
+	if not error.is_empty():
+		_status.text = "保存できません  " + error
+		return
+	var folder := path.get_file().get_basename() + "_parts"
+	for index in data.parts.size():
+		var part: Dictionary = data.parts[index]
+		for key: String in ["image", "image_far"]:
+			var image := str(part.get(key, ""))
+			if image.is_empty():
+				continue
+			var relative := _copy_image(path, folder, image, "%d_%s" % [index + 1, key])
+			if relative.is_empty():
+				_status.text = "画像を保存できません  " + str(part.name)
+				return
+			part[key] = relative
+	if Rig.save_file(path, data) != OK:
+		_status.text = "保存できません  " + path.get_file()
+		return
+	document_path = path
+	_reference = false
+	_saved = draft.duplicate(true)
+	_canvas.reset_textures()
+	_refresh()
+
+# 画像を上書きせず、文書からたどれる相対パスを返す。
+func _copy_image(target: String, folder: String, image: String, stem: String) -> String:
+	var source := ProjectSettings.globalize_path(_image_path(image)).simplify_path()
+	var directory := ProjectSettings.globalize_path(target.get_base_dir()).simplify_path()
+	if source.get_base_dir() == directory and FileAccess.file_exists(source):
+		return source.get_file()
+	var extension := source.get_extension()
+	var relative := folder.path_join(stem + "." + extension)
+	var absolute := directory.path_join(relative)
+	var index := 2
+	var bytes := FileAccess.get_file_as_bytes(source)
+	if bytes.is_empty():
+		return ""
+	while FileAccess.file_exists(absolute):
+		if absolute == source or FileAccess.get_file_as_bytes(absolute) == bytes:
+			return relative
+		relative = folder.path_join("%s_%d.%s" % [stem, index, extension])
+		absolute = directory.path_join(relative)
+		index += 1
+	if DirAccess.make_dir_recursive_absolute(absolute.get_base_dir()) != OK:
+		return ""
+	return relative if DirAccess.copy_absolute(source, absolute) == OK else ""
+
+# 画像の参照元を明示し、別名保存や履歴を通しても読み取れるようにする。
+func _image_path(path: String) -> String:
+	return Rig.image_path(document_path, path)
+
+func part_texture(path: String) -> Texture2D:
+	return Rig.read_image(document_path, path)
+
+# ドラッグや曲線編集の一連の変更をひとつの履歴にする。
+func begin_edit() -> void:
+	if _before.is_empty():
+		_before = draft.duplicate(true)
+
+func end_edit() -> void:
+	if not _before.is_empty() and draft != _before:
+		_undo.append(_before)
+		_redo.clear()
+		if _undo.size() > 50:
+			_undo.pop_front()
+	_before = {}
+	_refresh()
+
+func undo() -> void:
+	_restore(_undo, _redo)
+
+func redo() -> void:
+	_restore(_redo, _undo)
+
+func _restore(source: Array[Dictionary], destination: Array[Dictionary]) -> void:
+	if source.is_empty():
+		return
+	pause()
+	destination.append(draft)
+	draft = source.pop_back()
+	key_index = -1
+	_rebuild()
+
+func _record(collection: Array, id: String) -> Dictionary:
+	for item: Dictionary in collection:
+		if item.id == id:
+			return item
+	return {}
+
+# 安定したIDを画面上の名前と分ける。
+func _next_id(prefix: String, collection: Array) -> String:
+	var index := 1
+	while not _record(collection, prefix + str(index)).is_empty():
+		index += 1
+	return prefix + str(index)
+
+func add_bone() -> void:
+	begin_edit()
+	var id := _next_id("bone", draft.bones)
+	var parent := bone_id if not _record(draft.bones, bone_id).is_empty() else ""
+	draft.bones.append({"id": id, "name": "骨 " + id.trim_prefix("bone"),
+		"parent": parent, "x": 8 if not parent.is_empty() else 0, "y": -8 if not parent.is_empty() else 0,
+		"rotation": 0, "scale_x": 1, "scale_y": 1})
+	bone_id = id
+	part_id = ""
+	end_edit()
+	_rebuild()
+
+func add_part(path: String) -> void:
+	if _record(draft.bones, bone_id).is_empty():
+		_status.text = "先に取り付け先の骨を選んでください"
+		return
+	var image := Rig.read_image(document_path, path)
+	if image == null:
+		_status.text = "PNG を開けませんでした"
+		return
+	begin_edit()
+	part_id = _next_id("part", draft.parts)
+	draft.parts.append({"id": part_id, "name": path.get_file().get_basename(), "image": path,
+		"bone": bone_id, "x": 0, "y": 0, "pivot": [image.get_width() / 2.0, image.get_height() / 2.0],
+		"order_near": draft.parts.size(), "order_far": draft.parts.size()})
+	end_edit()
+	_rebuild()
+
+# 使用中の骨を誤って消さない。孤立した骨のキーは同じ履歴で消す。
+func _remove_selected() -> void:
+	if not part_id.is_empty():
+		begin_edit()
+		draft.parts.erase(_record(draft.parts, part_id))
+		for clip: Dictionary in draft.clips.values():
+			var spear: Dictionary = clip.get("spear", {})
+			if spear.get("part") == part_id:
+				spear.erase("part")
+		part_id = ""
+	elif not bone_id.is_empty():
+		for item: Dictionary in draft.bones:
+			if item.parent == bone_id:
+				_status.text = "子の骨を先に付け替えてください"
+				return
+		for item: Dictionary in draft.parts:
+			if item.bone == bone_id:
+				_status.text = "画像パーツを先に付け替えてください"
+				return
+		for clip_data: Dictionary in draft.clips.values():
+			if clip_data.get("spear", {}).get("bone", "") == bone_id:
+				_status.text = "槍の取り付け先を変更してください"
+				return
+		begin_edit()
+		for clip_data: Dictionary in draft.clips.values():
+			clip_data.tracks.erase(bone_id)
+		draft.bones.erase(_record(draft.bones, bone_id))
+		bone_id = "" if draft.bones.is_empty() else draft.bones[0].id
+	end_edit()
+	_rebuild()
+
+# 動きの描画と時間は、すべて同じ評価結果を使う。
+func current_pose() -> Dictionary:
+	var evaluated_time := playhead
+	# ループでも一時停止中は右端で最後のキーを確認する。
+	if current_clip().get("loop", false) and is_equal_approx(playhead, length_seconds()):
+		evaluated_time = maxf(0.0, playhead - 0.0000001)
+	return Rig.sample(draft, clip_id if moving else "", evaluated_time, facing)
+
+func current_clip() -> Dictionary:
+	return draft.clips.get(clip_id, {})
+
+func length_seconds() -> float:
+	return float(current_clip().get("duration", 1.0))
+
+func seek(value: float) -> void:
+	playhead = clampf(value, 0.0, length_seconds())
+	_refresh()
+
+func pause() -> void:
+	_playing = false
+	set_process(false)
+	if _play_button != null:
+		_play_button.text = "▶ 再生"
+
+func _toggle_play() -> void:
+	if _playing:
+		pause()
+		return
+	if playhead >= length_seconds():
+		seek(0.0)
+	_playing = true
+	_play_button.text = "Ⅱ 一時停止"
+	set_process(true)
+
+func _process(delta: float) -> void:
+	var next := playhead + delta
+	if next >= length_seconds():
+		if current_clip().get("loop", false):
+			next = fposmod(next, length_seconds())
+		else:
+			pause()
+	seek(next)
+
+# 文字入力やボタン操作に使われなかった Space だけを再生に割り当てる。
+func _unhandled_key_input(event: InputEvent) -> void:
+	if moving and is_visible_in_tree() and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE and not event.ctrl_pressed and not event.shift_pressed and not event.alt_pressed and not event.meta_pressed:
+		_toggle_play()
+		get_viewport().set_input_as_handled()
+
+func _change_phase(id: String) -> void:
+	pause()
+	moving = id == "motion"
+	_rebuild()
+
+func _change_facing(id: String) -> void:
+	facing = id
+	_refresh()
+
+func _select_clip(id: String) -> void:
+	pause()
+	clip_id = id
+	if property == "extension" and not current_clip().has("spear"):
+		property = "rotation"
+	playhead = 0.0
+	key_index = -1
+	_rebuild()
+
+func _label(container: Control, caption: String) -> Label:
+	var label := Label.new()
+	label.text = caption
+	container.add_child(label)
+	return label
+
+func _button(container: Control, caption: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = caption
+	button.pressed.connect(action)
+	container.add_child(button)
+	return button
+
+func _choices(container: Control, items: Dictionary, value: String, change: Callable) -> OptionButton:
+	var button := OptionButton.new()
+	for id: String in items:
+		button.add_item(str(items[id]))
+		button.set_item_metadata(button.item_count - 1, id)
+		if id == value:
+			button.select(button.item_count - 1)
+	button.item_selected.connect(func(index: int): change.call(button.get_item_metadata(index)))
+	container.add_child(button)
+	return button
+
+func _refresh() -> void:
+	_clock.text = "%.2f / %.2f 秒  ·  %d コマ" % [playhead, length_seconds(), roundi(playhead * 30.0)]
+	_status.text = str(draft.name) + ("  ● 未保存" if draft != _saved else "")
+	_canvas.queue_redraw()
+	_timeline.queue_redraw()
+
+
+
+# 骨は親子関係で表示し、画像は対応する骨の下で選べる。
+func _rebuild() -> void:
+	if not part_id.is_empty():
+		var part := _record(draft.parts, part_id)
+		if part.is_empty():
+			part_id = ""
+		else:
+			bone_id = part.bone
+	if _record(draft.bones, bone_id).is_empty():
+		bone_id = "" if draft.bones.is_empty() else draft.bones[0].id
+	_bottom.visible = moving
+	_tree.clear()
+	var root := _tree.create_item()
+	var items := {}
+	for bone: Dictionary in draft.bones:
+		_add_tree_bone(bone, root, items)
+	for part: Dictionary in draft.parts:
+		var item := _tree.create_item(items.get(part.bone, root))
+		item.set_text(0, "▧  " + str(part.name))
+		item.set_metadata(0, ["part", part.id])
+		if part.id == part_id:
+			item.select(0)
+	_rebuild_fields()
+	_refresh()
+
+func _add_tree_bone(bone: Dictionary, root: TreeItem, items: Dictionary) -> TreeItem:
+	if items.has(bone.id):
+		return items[bone.id]
+	var parent := _record(draft.bones, str(bone.parent))
+	var item := _tree.create_item(root if parent.is_empty() else _add_tree_bone(parent, root, items))
+	item.set_text(0, "◇  " + str(bone.name))
+	item.set_metadata(0, ["bone", bone.id])
+	items[bone.id] = item
+	if part_id.is_empty() and bone.id == bone_id:
+		item.select(0)
+	return item
+
+func _tree_selected() -> void:
+	if _tree.get_selected() == null:
+		return
+	var value: Array = _tree.get_selected().get_metadata(0)
+	if value[0] == "part":
+		part_id = value[1]
+		bone_id = _record(draft.parts, part_id).bone
+	else:
+		part_id = ""
+		bone_id = value[1]
+	key_index = -1
+	_rebuild_fields()
+	_refresh()
+
+# 各枠の名前、単位と値を並べる。
+func _row(caption: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	_inspector.add_child(row)
+	var label := _label(row, caption)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return row
+
+func _text(caption: String, value: String, callback: Callable) -> void:
+	var field := LineEdit.new()
+	field.custom_minimum_size.x = 160
+	field.text = value
+	field.text_submitted.connect(func(new_value: String):
+		callback.call(new_value)
+		field.release_focus())
+	field.focus_exited.connect(func(): callback.call(field.text))
+	_row(caption).add_child(field)
+
+func _number(caption: String, value: float, callback: Callable, low := -4096.0, high := 4096.0, step := 0.1) -> void:
+	var field := SpinBox.new()
+	field.custom_minimum_size.x = 112
+	field.min_value = low
+	field.max_value = maxf(high, low)
+	field.step = step
+	field.value = value
+	field.value_changed.connect(callback)
+	_row(caption).add_child(field)
+
+func _toggle(caption: String, value: bool, callback: Callable) -> void:
+	var check := CheckButton.new()
+	check.button_pressed = value
+	check.toggled.connect(callback)
+	_row(caption).add_child(check)
+
+# リストやキャンバスから選んだ項目の編集欄を組み立て直す。
+func _rebuild_fields() -> void:
+	for child in _inspector.get_children():
+		_inspector.remove_child(child)
+		child.queue_free()
+	if moving:
+		_motion_fields()
+		return
+	_text("作品名", str(draft.name), _write.bind(draft, "name"))
+	var part := _record(draft.parts, part_id)
+	if not part.is_empty():
+		_label(_inspector, "画像パーツ")
+		_text("名前", str(part.name), _write_name.bind(part))
+		_choices(_row("骨"), _bone_options(), str(part.bone), _assign_bone.bind(part))
+		_button(_inspector, "奥向きの PNG を選ぶ…", _choose_far_image.bind(part))
+		if not str(part.get("image_far", "")).is_empty():
+			_label(_inspector, "奥向きの絵  " + str(part.image_far).get_file())
+		_number("ずれ X（px）", float(part.get("x", 0)), _write.bind(part, "x"))
+		_number("ずれ Y（px）", float(part.get("y", 0)), _write.bind(part, "y"))
+		_number("軸 X（px）", float(part.pivot[0]), _write_component.bind(part.pivot, 0))
+		_number("軸 Y（px）", float(part.pivot[1]), _write_component.bind(part.pivot, 1))
+		_number("描く順・手前向き", int(part.order_near), _write_int.bind(part, "order_near"), -1000, 1000, 1)
+		_number("描く順・奥向き", int(part.order_far), _write_int.bind(part, "order_far"), -1000, 1000, 1)
+		_label(_inspector, "絵を重ねる順は、小さい番号から。")
+		return
+	var bone := _record(draft.bones, bone_id)
+	if bone.is_empty():
+		return
+	_label(_inspector, "骨の軸")
+	_text("名前", str(bone.name), _write_name.bind(bone))
+	var parents := {"": "なし"}
+	var bones := _bone_options()
+	for id: String in bones:
+		if id != bone_id and not _is_descendant(id, bone_id):
+			parents[id] = bones[id]
+	_choices(_row("親の骨"), parents, str(bone.parent), _write_parent.bind(bone))
+	for key: String in PROPS:
+		var scale := key.begins_with("scale")
+		_number(str(PROPS[key]), float(bone.get(key, 1 if scale else 0)), _write.bind(bone, key),
+			0.01 if scale else -4096.0, 100.0 if scale else 4096.0, 0.01 if scale else 0.1)
+	_label(_inspector, "絵の十字をドラッグして骨の軸を移動。")
+
+# 手前と同じ骨や軸を使い、奥向きで表示する絵だけを差し替える。
+func _choose_far_image(part: Dictionary) -> void:
+	_file_dialog("奥向きの画像パーツ", FileDialog.FILE_MODE_OPEN_FILE, "*.png ; 画像パーツ", _set_far_image.bind(part))
+
+func _set_far_image(path: String, part: Dictionary) -> void:
+	var image := Rig.read_image(document_path, path)
+	if image == null:
+		_status.text = "PNG を開けませんでした"
+		return
+	_write(path, part, "image_far")
+	_rebuild_fields()
+
+func _bone_options() -> Dictionary:
+	var out := {}
+	for bone: Dictionary in draft.bones:
+		out[bone.id] = str(bone.name)
+	return out
+
+func _is_descendant(id: String, ancestor: String) -> bool:
+	var bone := _record(draft.bones, id)
+	while not bone.is_empty():
+		if bone.parent == ancestor:
+			return true
+		bone = _record(draft.bones, str(bone.parent))
+	return false
+
+func _write(value: Variant, target: Dictionary, key: String) -> void:
+	if target.get(key) == value:
+		return
+	begin_edit()
+	target[key] = value
+	end_edit()
+
+func _write_int(value: float, target: Dictionary, key: String) -> void:
+	_write(roundi(value), target, key)
+
+func _write_name(value: String, target: Dictionary) -> void:
+	if value.strip_edges().is_empty() or value == target.name:
+		return
+	_write(value, target, "name")
+	_rebuild.call_deferred()
+
+func _write_parent(id: String, target: Dictionary) -> void:
+	_write(id, target, "parent")
+	_rebuild()
+
+func _assign_bone(id: String, target: Dictionary) -> void:
+	_write(id, target, "bone")
+	bone_id = id
+	_rebuild()
+
+func _write_component(value: float, target: Array, index: int) -> void:
+	begin_edit()
+	target[index] = value
+	end_edit()
+
+# 動きのプロパティごとに独立したキーと、キーから次までの補間を編集する。
+func _motion_fields() -> void:
+	var clip := current_clip()
+	_label(_inspector, str(CLIPS.get(clip_id, clip_id)))
+	if clip.is_empty():
+		_button(_inspector, "動きを作る", _add_clip)
+		return
+	_number("長さ（秒）", length_seconds(), _change_duration, _required_duration(), 60, 0.01)
+	_toggle("くり返し", bool(clip.get("loop", false)), _write.bind(clip, "loop"))
+	var props := PROPS.duplicate()
+	if clip.has("spear"):
+		props["extension"] = "槍の伸び"
+	_choices(_row("編集する値"), props, property, select_property)
+	var keys := lane_keys(property)
+	_button(_inspector, "再生位置にキーを追加", _add_key).disabled = bone_id.is_empty() and property != "extension"
+	if key_index >= 0 and key_index < keys.size():
+		var key: Array = keys[key_index]
+		var low := 0.0 if key_index == 0 else float(keys[key_index - 1][0]) + 0.001
+		var high := length_seconds() if key_index + 1 == keys.size() else float(keys[key_index + 1][0]) - 0.001
+		_number("キーの位置（秒）", float(key[0]), _move_key.bind(key), low, high, 0.001)
+		_number("値", float(key[1]), _write_component.bind(key, 1), 0.0 if property == "extension" else (-4096.0 if not property.begins_with("scale") else 0.01), 1.0 if property == "extension" else 4096.0, 0.01)
+		_button(_inspector, "キーを削除", _remove_key).disabled = property == "extension" and keys.size() == 1
+		if key_index + 1 < keys.size():
+			var ease := Ease.new()
+			ease.set_segment(str(key[2]) if key.size() > 2 else "linear", key[3] if key.size() > 3 else null)
+			ease.progress_source = _segment_progress.bind(key, keys[key_index + 1])
+			ease.edit_started.connect(begin_edit)
+			ease.changed.connect(_change_ease.bind(key))
+			ease.edit_finished.connect(end_edit)
+			_inspector.add_child(ease)
+	if not clip.has("spear"):
+		return
+	var spear: Dictionary = clip.spear
+	_label(_inspector, "槍先の移動範囲")
+	_choices(_row("取り付け先の骨"), _bone_options(), str(spear.bone), _write.bind(spear, "bone"))
+	var art := {"": "なし"}
+	for part: Dictionary in draft.parts:
+		art[part.id] = str(part.name)
+	_choices(_row("槍の絵"), art, str(spear.get("part", "")), _assign_spear_art.bind(spear))
+	if spear.has("part"):
+		_number("軸から穂先まで（px）", float(spear.get("tip_offset", 0)), _write.bind(spear, "tip_offset"), 0.0, 4096.0)
+	_number("始点 X（骨から）", float(spear.from[0]), _write_component.bind(spear.from, 0))
+	_number("始点 Y（骨から）", float(spear.from[1]), _write_component.bind(spear.from, 1))
+	_number("終点 X（足元から）", float(spear.to[0]), _write_component.bind(spear.to, 0))
+	_number("終点 Y（足元から）", float(spear.to[1]), _write_component.bind(spear.to, 1))
+	_number("判定の始め（秒）", float(spear.hit_start), _set_hit_time.bind(spear, "hit_start"), 0.0, float(spear.hit_end), 0.01)
+	_number("判定の終わり（秒）", float(spear.hit_end), _set_hit_time.bind(spear, "hit_end"), float(spear.hit_start), length_seconds(), 0.01)
+	_label(_inspector, "青い始点と金色の終点は画面でも移動できます。")
+
+# 槍の絵がある場合だけ、移動に合わせて絵も描き換える。
+func _assign_spear_art(id: String, spear: Dictionary) -> void:
+	begin_edit()
+	if id.is_empty():
+		spear.erase("part")
+	else:
+		spear.part = id
+	end_edit()
+	_rebuild_fields()
+
+func _add_clip() -> void:
+	begin_edit()
+	draft.clips[clip_id] = {"duration": 1.0, "loop": clip_id != "spear", "tracks": {}}
+	if clip_id == "spear" and not bone_id.is_empty():
+		draft.clips[clip_id].spear = {"bone": bone_id, "from": [0, 0], "to": [32, -12],
+			"keys": [[0.0, 0.0], [0.3, 1.0], [1.0, 0.0]], "hit_start": 0.22, "hit_end": 0.44}
+	end_edit()
+	_rebuild_fields()
+
+func _required_duration() -> float:
+	var required := 0.03
+	var clip := current_clip()
+	for track: Dictionary in clip.get("tracks", {}).values():
+		for keys: Array in track.values():
+			if not keys.is_empty():
+				required = maxf(required, float(keys.back()[0]))
+	var spear: Dictionary = clip.get("spear", {})
+	if not spear.is_empty():
+		required = maxf(required, float(spear.hit_end))
+		if not spear.keys.is_empty():
+			required = maxf(required, float(spear.keys.back()[0]))
+	return required
+
+func _change_duration(value: float) -> void:
+	_write(value, current_clip(), "duration")
+	seek(playhead)
+	_rebuild_fields.call_deferred()
+
+func _set_hit_time(value: float, spear: Dictionary, key: String) -> void:
+	_write(value, spear, key)
+	_rebuild_fields.call_deferred()
+
+func lane_keys(lane: String) -> Array:
+	var clip := current_clip()
+	if lane == "extension":
+		return clip.get("spear", {}).get("keys", [])
+	return clip.get("tracks", {}).get(bone_id, {}).get(lane, [])
+
+func select_property(lane: String) -> void:
+	if lane == "extension" and not current_clip().has("spear"):
+		return
+	if property != lane:
+		property = lane
+		key_index = -1
+	_rebuild_fields()
+	_refresh()
+
+func select_key(lane: String, index: int) -> void:
+	pause()
+	property = lane
+	key_index = index
+	seek(float(lane_keys(lane)[index][0]))
+	_rebuild_fields()
+
+func _add_key() -> void:
+	var clip := current_clip()
+	var keys := lane_keys(property)
+	var value := 0.0
+	if property == "extension":
+		value = float(current_pose().get("spear", {}).get("extension", 0.0))
+	else:
+		var bone := _record(draft.bones, bone_id)
+		if bone.is_empty():
+			return
+		var fallback := float(bone.get(property, 1.0 if property.begins_with("scale") else 0.0))
+		var evaluated: Variant = Ease.Keys.sample(keys, playhead)
+		value = fallback if evaluated == null else float(evaluated)
+	begin_edit()
+	if property != "extension":
+		if not clip.tracks.has(bone_id):
+			clip.tracks[bone_id] = {}
+		if not clip.tracks[bone_id].has(property):
+			clip.tracks[bone_id][property] = keys
+	var index := 0
+	while index < keys.size() and float(keys[index][0]) < playhead - 0.0001:
+		index += 1
+	if index == keys.size() or not is_equal_approx(float(keys[index][0]), playhead):
+		keys.insert(index, [playhead, value, "linear"])
+	key_index = index
+	end_edit()
+	_rebuild_fields()
+
+func _remove_key() -> void:
+	begin_edit()
+	lane_keys(property).remove_at(key_index)
+	key_index = -1
+	end_edit()
+	_rebuild_fields()
+
+func _move_key(value: float, key: Array) -> void:
+	_write_component(value, key, 0)
+	seek(value)
+
+func _segment_progress(left: Array, right: Array) -> float:
+	var span := float(right[0]) - float(left[0])
+	return -1.0 if span <= 0 or playhead < float(left[0]) or playhead > float(right[0]) else (playhead - float(left[0])) / span
+
+func _change_ease(kind: String, handles: Array, key: Array) -> void:
+	key.resize(4 if kind == "curve" else 3)
+	key[2] = kind
+	if kind == "curve":
+		key[3] = handles.duplicate()
+	_refresh()
+
+# キャンバスの座標を、親の骨の座標へ変換してから軸や始点を動かす。
+func drag_handle(kind: String, id: String, point: Vector2) -> void:
+	var bones: Dictionary = current_pose().get("bones", {})
+	var target := _record(draft.bones, id)
+	if kind == "bone" and not target.is_empty():
+		var parent: Transform2D = bones.get(target.parent, Transform2D.IDENTITY)
+		var local := parent.affine_inverse() * point
+		target.x = snappedf(local.x, 0.1)
+		target.y = snappedf(local.y, 0.1)
+	elif kind == "part":
+		target = _record(draft.parts, id)
+		if target.is_empty():
+			return
+		var basis: Transform2D = bones.get(target.bone, Transform2D.IDENTITY)
+		var local := basis.affine_inverse() * point
+		target.x = snappedf(local.x, 0.1)
+		target.y = snappedf(local.y, 0.1)
+	elif kind in ["from", "to"]:
+		var spear: Dictionary = current_clip().get("spear", {})
+		if spear.is_empty():
+			return
+		if kind == "from":
+			var basis: Transform2D = bones.get(spear.bone, Transform2D.IDENTITY)
+			point = basis.affine_inverse() * point
+		spear[kind] = [snappedf(point.x, 0.1), snappedf(point.y, 0.1)]
+	_refresh()
+
+func select_handle(kind: String, id: String) -> void:
+	if kind == "bone":
+		bone_id = id
+		part_id = ""
+	elif kind == "part":
+		bone_id = _record(draft.parts, id).bone
+		part_id = id
+	_rebuild()
+
+func finish_drag() -> void:
+	end_edit()
+	_rebuild_fields()

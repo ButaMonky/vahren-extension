@@ -71,7 +71,12 @@ struct ActiveEffect {
 	int def = 0, stacks = 0, expire_tick = 0;
 };
 
+struct FixedStrike {
+	float duration = 0, hit_start = 0, hit_end = 0, radius = 0;
+};
+
 struct UnitType {
+	FixedStrike fixed_strike;
 	float hp = 1, atk = 1, def = 0, reach = 0.3f, cooldown = 1, speed = 1, radius = 0.5f;
 	bool ranged = false;
 	bool fly = false;
@@ -125,7 +130,14 @@ struct Rules {
 	int time_limit_ticks = 9000;
 };
 
+struct StrikeState {
+	int start_tick = -1, target = -1;
+	Vec2 point;
+	bool hit = false;
+};
+
 struct Unit {
+	StrikeState strike;
 	int id = 0, team = 0, type = 0, squad = -1;
 	Vec2 pos, facing{1, 0}, slot;         // slot = 隊列の中の位置（x = 前後、y = 左右）
 	float hp = 1, max_hp = 1, cooldown = 0, radius = 0.5f;
@@ -254,6 +266,7 @@ private:
 	Rules rules;
 	Rng rng;
 	float dt = 1.0f / 30.0f;
+	bool has_fixed_strikes = false;
 
 	// 空間グリッド（1マス = 1区画）
 	std::vector<int> head, next;
@@ -301,6 +314,7 @@ private:
 	bool ordered_target(const Unit &u, const Unit &o) const;
 	Vec2 leader_goal(Squad &sq, const Unit &leader);
 	void update_unit(Unit &u);
+	void resolve_fixed_strike(Unit &u);
 	bool can_attack(const Unit &u, const Unit &o) const;
 	void attack(Unit &u, Unit &o);
 	void move_to(Unit &u, Vec2 goal, float mult);

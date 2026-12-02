@@ -87,6 +87,7 @@ void Battle::begin(uint64_t seed) {
 	rng.seed(seed);
 	dt = 1.0f / (float)rules.tick_rate;
 	units.clear();
+	has_fixed_strikes = false;
 	squads.clear();
 	events.clear();
 	tick = 0;
@@ -98,6 +99,7 @@ void Battle::begin(uint64_t seed) {
 
 int Battle::add_unit(Squad &sq, int type, Vec2 p) {
 	const UnitType &t = types[type];
+	has_fixed_strikes |= t.fixed_strike.duration > 0 && !t.ranged;
 	Unit u;
 	u.id = (int)units.size();
 	u.team = sq.team;
@@ -342,6 +344,13 @@ void Battle::step() {
 	separate();
 	apply_hazards();
 	update_effects();
+	if (has_fixed_strikes) {
+		for (Unit &u : units) {
+			if (u.alive && u.strike.start_tick >= 0) {
+				resolve_fixed_strike(u);
+			}
+		}
+	}
 	double t4 = now_us();
 	prof[0] += t1 - t0;
 	prof[1] += t2 - t1;
@@ -598,7 +607,7 @@ Vec2 Battle::leader_goal(Squad &sq, const Unit &leader) {
 void Battle::update_unit(Unit &u) {
 	const UnitType &t = types[u.type];
 	u.cooldown = std::max(0.0f, u.cooldown - dt);
-	if (u.fixed) {
+	if (u.fixed || u.strike.start_tick >= 0) {
 		return;
 	}
 	Squad &sq = squads[u.squad];
@@ -623,7 +632,11 @@ void Battle::update_unit(Unit &u) {
 				u.facing = d.normalized();
 			}
 			if (u.cooldown <= 0.0f) {
-				attack(u, o);
+				if (t.fixed_strike.duration > 0 && !t.ranged) {
+					u.strike = { tick, o.id, o.pos, false };
+				} else {
+					attack(u, o);
+				}
 				u.cooldown = t.cooldown * u.m_cooldown;
 			}
 			return;
@@ -661,6 +674,27 @@ void Battle::update_unit(Unit &u) {
 		if (d > 0.25f) {
 			move_to(u, slot_pos, d < 3.0f ? 1.0f : 1.25f);
 		}
+	}
+}
+
+void Battle::resolve_fixed_strike(Unit &u) {
+	const FixedStrike &def = types[u.type].fixed_strike;
+	StrikeState &strike = u.strike;
+	const int elapsed = tick - strike.start_tick;
+	// Even a hit window shorter than a simulation tick gets one tick to connect.
+	const int first = (int)std::ceil(def.hit_start * rules.tick_rate);
+	const int last = std::max(first, (int)std::floor(def.hit_end * rules.tick_rate));
+	if (!strike.hit && elapsed >= first && elapsed <= last) {
+		Unit &target = units[strike.target];
+		const float radius = def.radius + target.radius;
+		if (target.alive && target.team != u.team &&
+				(target.pos - strike.point).length_sq() <= radius * radius && can_attack(u, target)) {
+			strike.hit = true;
+			attack(u, target);
+		}
+	}
+	if (elapsed >= std::max(last, (int)std::ceil(def.duration * rules.tick_rate))) {
+		strike = {};
 	}
 }
 
@@ -918,6 +952,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 			u.pos = landing(positions[u.id],u.mt);
 		}
 		u.target = -1;
+		u.strike = {};
 	}
 	head.assign(W * H, -1);
 	build_edges(0);

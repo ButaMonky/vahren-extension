@@ -1,0 +1,274 @@
+# 編集画面とゲームで共通に使う、2D ボーン・絵・キーフレームのデータ。
+extends RefCounted
+
+const Keyframes = preload("res://scripts/keyframes.gd")
+const FORMAT := "vahren-motion"
+const VERSION := 1
+const CHANNELS := ["x", "y", "rotation", "scale_x", "scale_y"]
+const EASINGS := ["linear", "in", "out", "inout", "step", "curve"]
+
+
+static func validate(data: Dictionary) -> String:
+	if data.get("format") != FORMAT or data.get("version") != VERSION:
+		return "モーションの形式または版が違います。"
+	if not data.get("name") is String or not data.get("bones") is Array or not data.get("parts") is Array or not data.get("clips") is Dictionary:
+		return "名前・ボーン・絵・動きの項目を確認してください。"
+	var parents := {}
+	for bone in data.bones:
+		if not bone is Dictionary or not _valid_id(bone.get("id")):
+			return "ボーンの ID が空です。"
+		var id: String = bone.id
+		if parents.has(id) or not bone.get("parent", "") is String or not _valid_transform(bone):
+			return "ボーン %s の ID・親・座標を確認してください。" % id
+		parents[id] = bone.get("parent", "")
+	var checked := {}
+	for id in parents:
+		var chain := {}
+		var current: String = id
+		while not current.is_empty() and not checked.has(current):
+			if not parents.has(current) or chain.has(current):
+				return "ボーン %s の親が見つからないか、親子関係が輪になっています。" % id
+			chain[current] = true
+			current = parents[current]
+		checked.merge(chain)
+	var part_ids := {}
+	for part in data.parts:
+		if not part is Dictionary or not _valid_id(part.get("id")):
+			return "絵の ID が空です。"
+		var id: String = part.id
+		if part_ids.has(id) or not parents.has(part.get("bone")) or not _valid_transform(part):
+			return "絵 %s の ID・ボーン・座標を確認してください。" % id
+		if not part.get("image", "") is String or not part.get("image_far", "") is String or not _valid_point(part.get("pivot", [0, 0])):
+			return "絵 %s の画像・原点を確認してください。" % id
+		if not _finite_number(part.get("order_near", 0)) or not _finite_number(part.get("order_far", 0)):
+			return "絵 %s の重ね順が数値ではありません。" % id
+		part_ids[id] = true
+	for id in data.clips:
+		var clip: Variant = data.clips[id]
+		if not _valid_id(id) or not clip is Dictionary:
+			return "動きの ID または設定を確認してください。"
+		var duration: Variant = clip.get("duration")
+		if not _finite_number(duration) or float(duration) <= 0.0 or not clip.get("loop", false) is bool:
+			return "動き %s の長さ・くり返しを確認してください。" % id
+		var tracks: Variant = clip.get("tracks", {})
+		if not tracks is Dictionary:
+			return "動き %s のキーフレームを確認してください。" % id
+		for bone_id in tracks:
+			var track: Variant = tracks[bone_id]
+			if not parents.has(bone_id) or not track is Dictionary:
+				return "動き %s のボーンが見つかりません。" % id
+			for channel in track:
+				if channel not in CHANNELS or not _valid_keys(track[channel], float(duration)):
+					return "動き %s の %s / %s のキーフレームを確認してください。" % [id, bone_id, channel]
+		if clip.has("spear") and not _valid_spear(clip.spear, parents, part_ids, float(duration)):
+			return "動き %s の槍の始点・終点・当たり時間を確認してください。" % id
+	return ""
+
+
+static func _valid_id(value: Variant) -> bool:
+	return value is String and not value.strip_edges().is_empty()
+
+
+static func _finite_number(value: Variant) -> bool:
+	return (value is int or value is float) and is_finite(float(value))
+
+
+static func _valid_point(value: Variant) -> bool:
+	return value is Array and value.size() == 2 and _finite_number(value[0]) and _finite_number(value[1])
+
+
+static func _valid_transform(value: Dictionary) -> bool:
+	for channel in CHANNELS:
+		if value.has(channel) and not _finite_number(value[channel]):
+			return false
+	return true
+
+
+static func _valid_keys(keys: Variant, duration: float) -> bool:
+	if not keys is Array:
+		return false
+	var previous := -1.0
+	for key in keys:
+		if not key is Array or key.size() < 2 or key.size() > 4:
+			return false
+		if not _finite_number(key[0]) or not _finite_number(key[1]):
+			return false
+		var time := float(key[0])
+		if time < 0.0 or time > duration or time <= previous:
+			return false
+		previous = time
+		var kind: Variant = key[2] if key.size() > 2 else "linear"
+		if kind not in EASINGS:
+			return false
+		if kind == "curve":
+			if key.size() != 4 or not key[3] is Array or key[3].size() != 4:
+				return false
+			for handle in key[3]:
+				if not _finite_number(handle) or float(handle) < 0.0 or float(handle) > 1.0:
+					return false
+	return true
+
+
+static func _valid_spear(spear: Variant, parents: Dictionary, part_ids: Dictionary, duration: float) -> bool:
+	if not spear is Dictionary or not parents.has(spear.get("bone")):
+		return false
+	if spear.has("part") and not part_ids.has(spear.part):
+		return false
+	if not _valid_point(spear.get("from")) or not _valid_point(spear.get("to")):
+		return false
+	if not _finite_number(spear.get("tip_offset", 0)) or float(spear.get("tip_offset", 0)) < 0.0:
+		return false
+	if not _finite_number(spear.get("hit_start")) or not _finite_number(spear.get("hit_end")):
+		return false
+	var start := float(spear.hit_start)
+	var end := float(spear.hit_end)
+	return start >= 0.0 and start < end and end <= duration and _valid_keys(spear.get("keys"), duration)
+
+
+static func load_file(path: String) -> Dictionary:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return {}
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
+	if parsed is Dictionary and validate(parsed).is_empty():
+		return parsed
+	return {}
+
+
+static func save_file(path: String, data: Dictionary) -> Error:
+	if not validate(data).is_empty():
+		return ERR_INVALID_DATA
+	var destination := ProjectSettings.globalize_path(path)
+	var temporary := "%s.%s.tmp" % [destination, Time.get_ticks_usec()]
+	var file := FileAccess.open(temporary, FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	file.store_string(JSON.stringify(data, "\t", false, true) + "\n")
+	file.flush()
+	var result := file.get_error()
+	file.close()
+	if result == OK:
+		result = DirAccess.rename_absolute(temporary, destination)
+	if result != OK:
+		DirAccess.remove_absolute(temporary)
+	return result
+
+
+static func image_path(document_path: String, image: String) -> String:
+	return image if image.is_absolute_path() else document_path.get_base_dir().path_join(image).simplify_path()
+
+
+static func read_image(document_path: String, image: String) -> Texture2D:
+	if image.is_empty():
+		return null
+	var path := image_path(document_path, image)
+	if ResourceLoader.exists(path, "Texture2D"):
+		return ResourceLoader.load(path, "Texture2D") as Texture2D
+	if not FileAccess.file_exists(path):
+		return null
+	var drawable := Image.new()
+	if drawable.load(path) != OK:
+		return null
+	return ImageTexture.create_from_image(drawable)
+
+
+# 描く位置は transform に、画像の支点は pivot に返す。向きは絵と重ね順で表す。
+# locked_target は呼び出し側が技の開始時に固定した、リグ原点からの位置。
+static func sample(data: Dictionary, clip_id: String, time: float, facing: String = "near", locked_target: Variant = null) -> Dictionary:
+	var clip: Dictionary = data.get("clips", {}).get(clip_id, {}) if not clip_id.is_empty() else {}
+	var duration := float(clip.get("duration", 0))
+	var elapsed := time if is_finite(time) else 0.0
+	if duration > 0.0:
+		elapsed = fposmod(elapsed, duration) if clip.get("loop", false) else clampf(elapsed, 0.0, duration)
+	var tracks: Dictionary = clip.get("tracks", {})
+	var definitions := {}
+	for bone in data.get("bones", []):
+		definitions[bone.id] = bone
+	var bones := {}
+	var invalid := {}
+	for id in definitions:
+		_sample_chain(id, definitions, tracks, elapsed, bones, invalid)
+	var spear_config: Dictionary = clip.get("spear", {})
+	var spear := _sample_spear(spear_config, bones, elapsed, locked_target)
+	var parts := []
+	var far := facing == "far"
+	for part in data.get("parts", []):
+		if not bones.has(part.bone):
+			continue
+		var transform: Transform2D = bones[part.bone] * _sample_transform(part, {}, elapsed)
+		if not spear.is_empty() and part.id == spear_config.get("part", ""):
+			var offset := float(spear_config.get("tip_offset", 0))
+			var heading: Vector2 = spear.heading
+			transform = Transform2D(heading.angle(), spear.tip - heading * offset)
+		var image: String = part.get("image_far", "") if far else ""
+		if image.is_empty():
+			image = part.get("image", "")
+		parts.append({
+			"id": part.id, "bone": part.bone, "image": image,
+			"transform": transform, "pivot": _point(part.get("pivot", [0, 0])),
+			"order": int(part.get("order_far", part.get("order_near", 0)) if far else part.get("order_near", 0)),
+			"_index": parts.size(),
+		})
+	parts.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a.order < b.order if a.order != b.order else a._index < b._index)
+	for part in parts:
+		part.erase("_index")
+	return {"bones": bones, "parts": parts, "spear": spear}
+
+
+# 配列の並び順に頼らず親から積む。不完全な親子関係も編集画面を止めない。
+static func _sample_chain(id: String, definitions: Dictionary, tracks: Dictionary, time: float, bones: Dictionary, invalid: Dictionary) -> void:
+	var chain: Array[String] = []
+	var seen := {}
+	var current := id
+	var base := Transform2D.IDENTITY
+	while not current.is_empty():
+		if bones.has(current):
+			base = bones[current]
+			break
+		if invalid.has(current) or not definitions.has(current) or seen.has(current):
+			for bone_id in chain:
+				invalid[bone_id] = true
+			return
+		seen[current] = true
+		chain.append(current)
+		current = definitions[current].get("parent", "")
+	for index in range(chain.size() - 1, -1, -1):
+		var bone_id := chain[index]
+		base = base * _sample_transform(definitions[bone_id], tracks.get(bone_id, {}), time)
+		bones[bone_id] = base
+
+
+static func _sample_transform(rest: Dictionary, tracks: Dictionary, time: float) -> Transform2D:
+	var position := Vector2(_channel(rest, tracks, "x", time), _channel(rest, tracks, "y", time))
+	var scale := Vector2(_channel(rest, tracks, "scale_x", time, 1.0), _channel(rest, tracks, "scale_y", time, 1.0))
+	return Transform2D(deg_to_rad(_channel(rest, tracks, "rotation", time)), scale, 0.0, position)
+
+
+static func _channel(rest: Dictionary, tracks: Dictionary, id: String, time: float, fallback: float = 0.0) -> float:
+	var keys: Array = tracks.get(id, [])
+	return float(rest.get(id, fallback)) if keys.is_empty() else float(Keyframes.sample(keys, time))
+
+
+static func _point(pair: Array) -> Vector2:
+	return Vector2(float(pair[0]), float(pair[1]))
+
+
+static func _sample_spear(config: Dictionary, bones: Dictionary, time: float, locked_target: Variant) -> Dictionary:
+	if config.is_empty() or not bones.has(config.get("bone")):
+		return {}
+	var bone: Transform2D = bones[config.bone]
+	var origin := bone * _point(config.from)
+	var target: Vector2 = locked_target if locked_target is Vector2 else _point(config.to)
+	var heading := origin.direction_to(target)
+	if heading.is_zero_approx():
+		heading = bone.x.normalized()
+		if heading.is_zero_approx():
+			heading = Vector2.RIGHT
+	var extension := clampf(float(Keyframes.sample(config.keys, time)), 0.0, 1.0)
+	var rest_tip := origin + heading * float(config.get("tip_offset", 0))
+	return {
+		"origin": origin, "target": target, "tip": rest_tip.lerp(target, extension),
+		"heading": heading, "extension": extension,
+		"active": time >= float(config.hit_start) and time < float(config.hit_end),
+	}

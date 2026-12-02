@@ -15,6 +15,7 @@ extends Node2D
 const SlopeRenderer := preload("res://scripts/slope_renderer.gd")
 const TilesetRes := preload("res://scripts/tileset.gd")
 const BlockArt := preload("res://scripts/block_art.gd")
+const RigBattleView := preload("res://scripts/rig_battle_view.gd")
 const DecalArt := preload("res://scripts/decal_art.gd")
 const ObjectDepth := preload("res://shaders/object_depth.gdshader")
 
@@ -38,6 +39,7 @@ var _sprite_mm: MultiMesh
 var _sprites: MultiMeshInstance2D
 var _bar_mm: MultiMesh
 var _atlas: ImageTexture
+var _rig_view := RigBattleView.new()
 var _sel_layer: SelectionLayer
 var cull_rect := Rect2(-1e9, -1e9, 2e9, 2e9)   # 画面に映っている範囲（main が毎フレーム入れる）
 var selected := {}                              # 選んでいる部隊の id → true（main が入れる）
@@ -390,6 +392,7 @@ func inherit_batch_assets(previous) -> void:
 	_obj_foot = previous._obj_foot
 	_obj_img = previous._obj_img
 	_break_clips = previous._break_clips
+	_rig_view.atlas_kinds = previous._rig_view.atlas_kinds.duplicate()
 
 func _build_batch() -> void:
 	var reuse: bool = _inherited_types != null and (sim.types.is_empty() or _inherited_types == sim.type_ids) and batch_has_all_objects()
@@ -397,6 +400,7 @@ func _build_batch() -> void:
 	if not reuse:
 		batcher = ClassDB.instantiate("SpriteBatcher")
 	batcher.set_battle(sim.native)
+	_rig_view.reset(sim)
 	batcher.set_projection(off, ts.tile_w / 2.0, ts.tile_h / 2.0, float(step), renderer.DEPTH_BIAS)
 	batcher.set_ground(sim.map.width, sim.map.height, ground_corners(Rect2i(0, 0, sim.map.width, sim.map.height)))
 	if not reuse:
@@ -511,6 +515,7 @@ func _build_atlas() -> void:
 				images.append([TilesetRes.load_png(String(chip["image"]) % tm), Vector2(float(chip["foot_x"]), float(chip["foot_y"]))])
 			else:
 				unit_slot.append(-1)
+	var rig_slots := _rig_view.append_atlas_images(sim, images)
 	var shadow_slot := images.size()
 	var simg := Image.create_empty(32, 16, false, Image.FORMAT_RGBA8)
 	for y in 16:
@@ -606,6 +611,7 @@ func _build_atlas() -> void:
 	for slot in unit_slot:
 		uk.append(kind_of[slot] if slot >= 0 else -1)
 	batcher.set_unit_kinds(uk)
+	_rig_view.set_atlas_kinds(rig_slots, kind_of)
 	batcher.set_shadow_kind(kind_of[shadow_slot])
 
 
@@ -1343,6 +1349,7 @@ func advance(delta: float) -> void:
 	batcher.set_all_bars(show_zones)
 	var t0 := Time.get_ticks_usec()
 	# 本体は描画時に確保した最大件数ぶんを毎回送る。物を消した後も同じ大きさで受け取る。
+	_rig_view.update(self, delta)
 	var sprite_count: int = batcher.capacity()
 	var bar_count: int = batcher.bar_capacity()
 	if _sprite_mm.instance_count < sprite_count:
