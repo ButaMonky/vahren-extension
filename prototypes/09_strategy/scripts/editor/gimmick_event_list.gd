@@ -5,6 +5,7 @@ const Lua := preload("res://scripts/terrain_lua.gd")
 
 var tool
 var _list: ItemList
+var _new: Button
 var _duplicate: Button
 var _remove: Button
 var _details: VBoxContainer
@@ -26,7 +27,8 @@ func setup(owner_tool) -> void:
 	add_child(_list)
 
 	var actions := HBoxContainer.new()
-	actions.add_child(_button("GimmickEventNew", "新規", tool.add_event))
+	_new = _button("GimmickEventNew", "新規", tool.add_event)
+	actions.add_child(_new)
 	_duplicate = _button("GimmickEventDuplicate", "複製", tool.duplicate_event)
 	_remove = _button("GimmickEventRemove", "一覧から外す", tool.remove_event)
 	actions.add_child(_duplicate)
@@ -52,11 +54,15 @@ func refresh() -> void:
 	if not event.is_empty():
 		_list.select(tool.doc_i)
 		_list.ensure_current_is_visible()
-	_duplicate.disabled = event.is_empty()
-	_remove.disabled = event.is_empty()
+	_new.disabled = tool.ensemble_preview
+	_duplicate.disabled = tool.ensemble_preview or event.is_empty()
+	_remove.disabled = tool.ensemble_preview or event.is_empty()
 	for child in _details.get_children():
 		_details.remove_child(child)
 		child.queue_free()
+	if tool.ensemble_preview:
+		_details.add_child(tool.editor.make_note("台本を編集するには「戦闘全体の下見」をオフにします"))
+		return
 	if event.is_empty():
 		_details.add_child(tool.editor.make_note("「新規」から、この地図で起きるイベントを作れます"))
 		return

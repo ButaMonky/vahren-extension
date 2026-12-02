@@ -25,6 +25,11 @@ var _slides: Array = []
 var _pending: Array[Dictionary] = []
 var _object_changes: Array[Dictionary] = []
 var object_track_changed := false # 下見では物の描画一覧も更新する
+var _preview_floods: Array = []
+var _preview_slides: Array = []
+var _preview_objects: Array[Dictionary] = []
+var _preview_changes: Dictionary[int, bool] = {}
+var _preview_intervals: Array[Vector2i] = []
 
 
 # base_tick：台本の「0秒」に当たる刻み（戦闘の途中で地図が切り替わったときは、その刻み）
@@ -32,6 +37,78 @@ func setup(p_sim, list: Array, base_tick := 0) -> void:
 	sim = p_sim
 	map = sim.map
 	rate = int(sim.rules["tick_rate"])
+	_reset_tracks(list, base_tick)
+
+
+# 地図の下見にも実戦と同じ地形・物の更新を使う。部隊と戦闘の経路は作らない。
+func setup_preview(p_map, list: Array, tick_rate: int) -> void:
+	sim = null
+	map = p_map
+	rate = tick_rate
+	_reset_tracks(list, 0)
+	_preview_floods = _floods
+	_preview_slides = _slides
+	_preview_objects = _object_changes
+	_set_preview_intervals()
+	rewind_preview()
+
+
+# 入り口で計算した洪水の広がり方を残し、途中経過だけを開き直す。
+func rewind_preview() -> void:
+	_floods = []
+	for prepared: Dictionary in _preview_floods:
+		var flood := prepared.duplicate()
+		flood.surface = prepared.surface.duplicate()
+		flood.done = []
+		_floods.append(flood)
+	_slides = _preview_slides.duplicate(true)
+	_object_changes = _preview_objects.duplicate()
+	_preview_changes.clear()
+	flooded_recent.clear()
+	object_track_changed = false
+
+
+# 地面や物が変わる区間だけを進める。途中の刻みは順番どおりに適用する。
+func advance_preview(first: int, last: int) -> void:
+	for interval: Vector2i in _preview_intervals:
+		if interval.x > last:
+			break
+		for tick in range(maxi(first, interval.x), mini(last, interval.y) + 1):
+			step(tick)
+
+
+# 複数の台本が同じマスを触っても、画面へは最後に一度だけ渡す。
+func take_preview_changes() -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	var indices := _preview_changes.keys()
+	indices.sort()
+	for i: int in indices:
+		cells.append(Vector2i(i % map.width, i / map.width))
+	_preview_changes.clear()
+	return cells
+
+
+# 遠い再生位置へ飛んでも、変化のない空白時間を順に調べなくてよい。
+func _set_preview_intervals() -> void:
+	var intervals: Array[Vector2i] = []
+	for flood: Dictionary in _preview_floods:
+		intervals.append(Vector2i(flood.t0, maxi(flood.t1, flood.t0 + 1)))
+	for slide: Dictionary in _preview_slides:
+		if not slide.cells.is_empty():
+			intervals.append(Vector2i(slide.first, slide.last))
+	for entry: Dictionary in _preview_objects:
+		intervals.append(Vector2i(entry.tick, entry.tick))
+	intervals.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.x < b.x)
+	_preview_intervals.clear()
+	for interval: Vector2i in intervals:
+		if _preview_intervals.is_empty() or interval.x > _preview_intervals[-1].y + 1:
+			_preview_intervals.append(interval)
+		else:
+			var previous: Vector2i = _preview_intervals[-1]
+			_preview_intervals[-1] = Vector2i(previous.x, maxi(previous.y, interval.y))
+
+
+func _reset_tracks(list: Array, base_tick: int) -> void:
 	gimmicks.clear()
 	_floods.clear()
 	_slides.clear()
@@ -45,6 +122,8 @@ func setup(p_sim, list: Array, base_tick := 0) -> void:
 		var condition = g.get("trigger")
 		if not condition is Dictionary or String(condition.get("lua", "")).strip_edges().is_empty():
 			_activate(g, base_tick + delay)
+			continue
+		if sim == null:
 			continue
 		var area_name := String(condition.get("area", ""))
 		var object_name := String(condition.get("object", ""))
@@ -63,7 +142,8 @@ func _activate(data: Dictionary, start: int) -> void:
 			"terrain":
 				_slides.append(_prepare_slide(tr, start))
 			"hazard":
-				_add_hazard(tr, start)
+				if sim != null:
+					_add_hazard(tr, start)
 			"object_change":
 				_object_changes.append({"track": tr, "tick": _tick_of(start, float(tr.get("at", 0.0)))})
 
@@ -230,11 +310,21 @@ func _flood_cells(f: Dictionary, k: int, upto: int, out: Dictionary) -> void:
 # ---------- 地形の変化（土砂崩れなど） ----------
 func _prepare_slide(tr: Dictionary, start: int) -> Dictionary:
 	var cells: Array = []
+	var first_delay := 2147483647
+	var last_delay := -2147483647
 	for c in tr["cells"]:
-		var i: int = int(c[1]) * map.width + int(c[0])
+		var cell := Vector2i(int(c[0]), int(c[1]))
+		if not map.in_bounds(cell):
+			continue
+		var i: int = cell.y * map.width + cell.x
+		var delay := int(round(float(c[4]) * rate)) if c.size() > 4 else 0
+		first_delay = mini(first_delay, delay)
+		last_delay = maxi(last_delay, delay)
 		cells.append({"i": i, "h0": map.heights[i], "dh": int(c[2]), "terrain": String(c[3]),
-			"delay": int(round(float(c[4]) * rate)) if c.size() > 4 else 0, "switched": false, "finished": false})
-	return {"t0": _tick_of(start, float(tr["t0"])), "dur": maxi(1, int(round(float(tr.get("duration", 1.0)) * rate))),
+			"delay": delay, "switched": false, "finished": false})
+	var t0 := _tick_of(start, float(tr["t0"]))
+	var duration := maxi(1, roundi(float(tr.get("duration", 1.0)) * rate))
+	return {"t0": t0, "dur": duration, "first": t0 + first_delay, "last": t0 + last_delay + duration,
 		"ease": String(tr.get("ease", "linear")), "cells": cells}
 
 
@@ -284,7 +374,8 @@ func _step_object_changes(tick: int, out: Dictionary) -> void:
 		if cells.is_empty():
 			continue
 		object_track_changed = true
-		sim.object_cells_changed.append_array(cells)
+		if sim != null:
+			sim.object_cells_changed.append_array(cells)
 		for cell in cells:
 			var i: int = map.idx(cell)
 			out[i] = [map.heights[i], ""]
@@ -295,22 +386,30 @@ func _step_object_changes(tick: int, out: Dictionary) -> void:
 # 刻み tick の地形の変化を求めて、地図と C++ の計算の両方に入れる
 func step(tick: int) -> void:
 	_activate_pending(tick)
+	var battle = sim
 	var out := {}   # マスの番号 → [高さ, 地形（空なら変えない）]
 	_step_object_changes(tick, out)
 	for f in _floods:
-		_step_flood(f, tick, out)
+		if battle != null or tick <= maxi(f.t1, f.t0 + 1):
+			_step_flood(f, tick, out)
 	for sl in _slides:
-		_step_slide(sl, tick, out)
+		if battle != null or (tick >= sl.first and tick <= sl.last):
+			_step_slide(sl, tick, out)
 	if out.is_empty():
 		return
 	var keys: Array = out.keys()
-	keys.sort()   # 番号の順に入れる（辞書の並び順に頼らない）
+	if battle != null:
+		keys.sort()   # 戦闘側の更新は常にマスの番号順。
 	var cells := PackedInt32Array()
 	for i in keys:
 		var v: Array = out[i]
 		map.heights[i] = int(v[0])
 		if String(v[1]) != "":
 			map.terrain[i] = String(v[1])
-		cells.append(i)
-		changed.append(Vector2i(i % map.width, i / map.width))
-	sim.update_cell_kinds(cells)
+		if battle == null:
+			_preview_changes[i] = true
+		else:
+			cells.append(i)
+			changed.append(Vector2i(i % map.width, i / map.width))
+	if battle != null:
+		battle.update_cell_kinds(cells)

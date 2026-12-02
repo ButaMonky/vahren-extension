@@ -51,7 +51,7 @@ func _process(_d: float) -> void:
 	if vbar == null:
 		return
 	var visible_rows := maxi(1, int((size.y - RULER_H) / ROW_H))
-	var n := _rows().size()
+	var n := _row_count()
 	vbar.max_value = n
 	vbar.page = visible_rows
 	vbar.visible = n > visible_rows
@@ -72,6 +72,15 @@ func _tracks() -> Array:
 	return tool.tracks() if tool != null else []
 
 
+# 全体の下見では、トラックの代わりにイベントごとに1行を使う。
+func _is_ensemble() -> bool:
+	return tool != null and tool.ensemble_preview
+
+
+func _row_count() -> int:
+	return tool.editor.gimmick_docs.size() if _is_ensemble() else _rows().size()
+
+
 func set_display_mode(mode: String) -> void:
 	if mode == display_mode:
 		return
@@ -85,7 +94,7 @@ func set_display_mode(mode: String) -> void:
 func fit_if_event_changed() -> void:
 	if tool == null or tool.editor.map == null:
 		return
-	var identity := [tool.editor.map.get_instance_id(), tool._selected_path]
+	var identity := [tool.editor.map.get_instance_id(), "" if _is_ensemble() else tool._selected_path, _is_ensemble()]
 	if identity == _fit_identity:
 		return
 	_fit_identity = identity
@@ -98,13 +107,18 @@ func fit_event() -> void:
 		return
 	_fit_on_resize = false
 	var end := 0.0
-	for tr: Dictionary in _tracks():
-		end = maxf(end, Schema.span(tr).y)
-		for mark in Schema.marks(tr):
-			end = maxf(end, float(mark[2]))
-		for key in Schema.key_lists(tr):
-			for point in tr[key]:
-				end = maxf(end, float(point[0]))
+	if _is_ensemble():
+		for entry: Dictionary in tool.ensemble_rows():
+			if not entry.pending:
+				end = maxf(end, float(entry.end))
+	else:
+		for tr: Dictionary in _tracks():
+			end = maxf(end, Schema.span(tr).y)
+			for mark in Schema.marks(tr):
+				end = maxf(end, float(mark[2]))
+			for key in Schema.key_lists(tr):
+				for point in tr[key]:
+					end = maxf(end, float(point[0]))
 	var extent := maxf(0.5, end) * 1.05 + 0.1
 	px_per_sec = clampf((size.x - LABEL_W - 18.0) / extent, 0.1, MAX_ZOOM)
 	scroll = 0.0
@@ -155,9 +169,48 @@ func _draw() -> void:
 	var w := size.x
 	var h := size.y
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.09, 0.10, 0.12))
+	if _is_ensemble():
+		_draw_ensemble_rows(w, h)
+	else:
+		_draw_track_rows(w, h)
+	_draw_ruler(w, h)
+
+
+# 全体の時計を動かして読む帯。条件が必要なイベントは発動時刻が未定。
+func _draw_ensemble_rows(w: float, h: float) -> void:
+	var rows: Array[Dictionary] = tool.ensemble_rows()
+	for i in range(scroll_row, rows.size()):
+		var y := RULER_H + (i - scroll_row) * ROW_H
+		if y > h:
+			break
+		var entry := rows[i]
+		var sel: bool = i == tool.doc_i
+		var col := Color("#9099ad") if entry.pending else Color("#77bcdf")
+		_draw_row_background(y, w, i, sel)
+		draw_rect(Rect2(0, y, 5, ROW_H), col)
+		draw_string(font, Vector2(10, y + 15), entry.name, HORIZONTAL_ALIGNMENT_LEFT,
+			LABEL_W - 14, 14, Color(1, 1, 1, 0.95 if sel else 0.75))
+		if entry.pending:
+			draw_string(font, Vector2(LABEL_W + 10, y + 15), "Lua条件待ち",
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 13, col)
+			continue
+		var x0 := maxf(LABEL_W, t_to_x(entry.start))
+		var x1 := t_to_x(entry.end)
+		if x1 >= LABEL_W:
+			var bar := Rect2(x0, y + 4, maxf(3.0, x1 - x0), ROW_H - 8)
+			draw_rect(bar, Color(col, 0.50 if sel else 0.31))
+			draw_rect(bar, col, false, 1.0)
+
+
+func _draw_row_background(y: float, w: float, row: int, selected: bool) -> void:
+	var background := Color(0.12, 0.13, 0.16) if row % 2 == 0 else Color(0.10, 0.11, 0.14)
+	draw_rect(Rect2(0, y, w, ROW_H), Color(0.16, 0.18, 0.24) if selected else background)
+
+
+# 個別編集中のトラック・項目・キーを描く。
+func _draw_track_rows(w: float, h: float) -> void:
 	var trs := _tracks()
 	var rows := _rows()
-	# 行
 	for r in range(scroll_row, rows.size()):
 		var y := RULER_H + (r - scroll_row) * ROW_H
 		if y > h:
@@ -166,7 +219,7 @@ func _draw() -> void:
 		var property: String = rows[r][1]
 		var tr: Dictionary = trs[track_index]
 		var sel: bool = track_index == tool.selected
-		draw_rect(Rect2(0, y, w, ROW_H), Color(0.16, 0.18, 0.24) if sel else (Color(0.12, 0.13, 0.16) if r % 2 == 0 else Color(0.10, 0.11, 0.14)))
+		_draw_row_background(y, w, r, sel)
 		var col := Schema.color(String(tr["type"]))
 		draw_rect(Rect2(0, y, 5, ROW_H), col if property.is_empty() else Color(col, 0.4))
 		var name := Schema.type_name(String(tr["type"]))
@@ -196,6 +249,10 @@ func _draw() -> void:
 			var cy := y + ROW_H / 2.0
 			draw_colored_polygon(PackedVector2Array([Vector2(x, cy - 5), Vector2(x + 5, cy), Vector2(x, cy + 5), Vector2(x - 5, cy)]),
 				Color(1, 1, 1) if sel else col.lightened(0.3))
+
+
+# どちらの時間表示でも同じ目盛りと再生位置を使う。
+func _draw_ruler(w: float, h: float) -> void:
 	# 名前の列の区切り
 	draw_rect(Rect2(0, 0, LABEL_W, RULER_H), Color(0.13, 0.14, 0.17))
 	draw_line(Vector2(LABEL_W, 0), Vector2(LABEL_W, h), Color(1, 1, 1, 0.2))
@@ -215,6 +272,8 @@ func _draw() -> void:
 				draw_line(Vector2(x, RULER_H), Vector2(x, h), Color(1, 1, 1, 0.05))
 		i += 1
 	var ruler_label := "トラック" if display_mode == "bands" else "トラック・項目"
+	if _is_ensemble():
+		ruler_label = "イベント"
 	draw_string(font, Vector2(8, 16), ruler_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 1, 1, 0.6))
 	# 再生位置
 	var px := t_to_x(tool.time if tool != null else 0.0)
@@ -242,7 +301,7 @@ func _gui_input(event: InputEvent) -> void:
 				px_per_sec = clampf(px_per_sec * (1.25 if d > 0 else 0.8), 0.1, MAX_ZOOM)
 				scroll = maxf(0.0, at - (mb.position.x - LABEL_W) / px_per_sec)
 			elif mb.shift_pressed:
-				scroll_row = clampi(scroll_row - int(d), 0, maxi(0, _rows().size() - 1))
+				scroll_row = clampi(scroll_row - int(d), 0, maxi(0, _row_count() - 1))
 				vbar.value = scroll_row
 			else:
 				scroll = maxf(0.0, scroll - d * 60.0 / px_per_sec)
@@ -269,6 +328,15 @@ func _release() -> void:
 
 
 func _press(p: Vector2) -> void:
+	if _is_ensemble():
+		if p.x >= LABEL_W:
+			_drag = "seek"
+			tool.seek(x_to_t(p.x))
+		elif p.y >= RULER_H:
+			var row := int((p.y - RULER_H) / ROW_H) + scroll_row
+			if row < _row_count():
+				tool.select_event(row)
+		return
 	var r := _row_at(p.y)
 	if r == -1:
 		if p.x >= LABEL_W:
