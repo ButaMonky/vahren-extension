@@ -45,7 +45,10 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 			var troops: Array = []
 			if int(p["troops"]) > 0:
 				troops.append({"type": String(p["troop"]), "count": int(p["troops"])})
-			squads.append({"team": team, "leader": String(p["leader"]), "troops": troops})
+			var squad := {"team": team, "leader": String(p["leader"]), "troops": troops}
+			if not String(p.get("leader_motion", "")).is_empty():
+				squad["leader_motion"] = p["leader_motion"]
+			squads.append(squad)
 			owners.append(id)
 	var sides := {}
 	sides[str(att_team)] = {"role": "attack", "dir": dir}

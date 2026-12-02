@@ -8,6 +8,7 @@ const Document := preload("scenario_authoring.gd")
 const StrategyData := preload("strategy_data.gd")
 const EventEditor := preload("scenario_event_editor.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
+const MotionRig := preload("res://scripts/motion_rig.gd")
 const DEFAULT := "res://data/strategy/scenario.json"
 const ACTIONS := {"select": "選ぶ・動かす", "add": "拠点を足す", "road": "道を引く", "retreat": "退却路を引く"}
 
@@ -149,6 +150,7 @@ func _ready() -> void:
 	_button(bar, "名前を付けて保存…", _choose_file.bind(true))
 	_button(bar, "背景画像…", _choose_background)
 	_button(bar, "イベントを作る", _open_events)
+	_button(bar, "人材の動き…", _open_person_motion)
 	_button(bar, "試遊", _play)
 	_button(bar, "閉じる", _close)
 	var tools := HBoxContainer.new()
@@ -379,6 +381,71 @@ func _confirm(title: String, callback: Callable) -> void:
 	dialog.canceled.connect(dialog.queue_free)
 	add_child(dialog)
 	dialog.popup_centered()
+
+
+func _open_person_motion() -> void:
+	var people: Array = doc.data.get("persons", [])
+	if people.is_empty():
+		_status.text = "このシナリオには人材がいません。"
+		return
+	var window := AcceptDialog.new()
+	window.title = "人材の戦闘の動き"
+	window.ok_button_text = "閉じる"
+	window.canceled.connect(window.queue_free)
+	window.confirmed.connect(window.queue_free)
+	var content := VBoxContainer.new()
+	content.custom_minimum_size.x = 440
+	window.add_child(content)
+	_label(content, "人材", 16)
+	var pick := OptionButton.new()
+	for person: Dictionary in people:
+		pick.add_item("%s（%s）" % [person.get("name", person.id), person.id])
+	content.add_child(pick)
+	_label(content, "戦闘で使う動き", 16)
+	var value := _label(content, "", 16)
+	value.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var status := _label(content, "", 14)
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var refresh := func():
+		var path := String(people[pick.selected].get("leader_motion", ""))
+		value.text = "兵種の既定の動き" if path.is_empty() else path.get_file()
+		value.tooltip_text = path
+		status.text = ""
+	pick.item_selected.connect(func(_index: int): refresh.call())
+	_button(content, "ボーン・動きのファイルを選ぶ…", func():
+		_choose_person_motion(window, people[pick.selected], refresh, status))
+	_button(content, "兵種の既定に戻す", func():
+		if people[pick.selected].erase("leader_motion"):
+			mark_dirty()
+		refresh.call())
+	add_child(window)
+	pick.select(0)
+	refresh.call()
+	window.popup_centered()
+
+
+func _choose_person_motion(window: AcceptDialog, person: Dictionary, refresh: Callable, status: Label) -> void:
+	var dialog := FileDialog.new()
+	dialog.title = "人材の動きのファイルを選ぶ"
+	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.filters = PackedStringArray(["*.json ; ボーン・動き"])
+	var current := String(person.get("leader_motion", ""))
+	if not current.is_empty():
+		dialog.current_dir = ProjectSettings.globalize_path(current).get_base_dir()
+	dialog.file_selected.connect(func(path: String):
+		var rig := MotionRig.load_file(path)
+		if rig.is_empty():
+			status.text = "ボーン・動きで保存したJSONを選んでください。"
+		else:
+			person.leader_motion = ProjectSettings.localize_path(path)
+			mark_dirty()
+			refresh.call()
+			status.text = String(rig.get("name", path.get_file())) + " を割り当てました。"
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	window.add_child(dialog)
+	dialog.popup_centered_ratio(0.65)
 
 
 func _open_events() -> void:
