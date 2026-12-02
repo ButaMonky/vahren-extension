@@ -322,13 +322,13 @@ func _choose_asset(track: Dictionary) -> void:
 	var chooser := FileDialog.new()
 	chooser.title = "演出に使う素材"
 	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	chooser.access = FileDialog.ACCESS_RESOURCES
+	chooser.access = FileDialog.ACCESS_FILESYSTEM if track.kind in ["background", "portrait"] else FileDialog.ACCESS_RESOURCES
 	match track.kind:
 		"background": chooser.filters = PackedStringArray(["*.png ; PNG"])
 		"portrait": chooser.filters = PackedStringArray(["*.png,*.json ; PNG・動きの文書"])
 		"audio": chooser.filters = PackedStringArray(["*.ogg,*.wav,*.mp3 ; 音声"])
 	chooser.file_selected.connect(func(path: String):
-		track.source = path
+		track.source = ProjectSettings.localize_path(path)
 		_rebuild()
 		_changed()
 		chooser.queue_free())

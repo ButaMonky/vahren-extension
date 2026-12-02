@@ -7,6 +7,10 @@ const TerrainScriptRefs := preload("res://scripts/terrain_script_refs.gd")
 const EffectData := preload("res://scripts/effect_data.gd")
 
 
+static func battle_map_path(path: String) -> String:
+	return path if path.is_absolute_path() else "res://data/".path_join(path)
+
+
 static func load_json(path: String) -> Variant:
 	var text := FileAccess.get_file_as_string(path)
 	if text.is_empty():
@@ -56,7 +60,7 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 		stage = load_json("res://data/" + stage_file)
 	# 戦闘の設定（stage.json）は「どの地図を使うか」を data フォルダからの相対パスで指す
 	if map_data.is_empty():
-		map_data = load_json("res://data/" + String(stage["map"]))
+		map_data = load_json(battle_map_path(String(stage["map"])))
 	# マップギミックの台本：地図ファイルの "gimmicks" に data フォルダからの相対パスで並べる
 	var aliases := TerrainWorld.rename_aliases(map_data.get("world", ""))
 	var gimmicks: Array = load_gimmicks(map_data.get("gimmicks", []), map_data.get("gimmick_scripts", {}), aliases) + load_gimmicks(stage.get("extra_gimmicks", []), {}, aliases)
