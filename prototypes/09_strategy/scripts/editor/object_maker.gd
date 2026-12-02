@@ -582,6 +582,7 @@ func _show_record() -> void:
 		else: _put("anim", loops.get_item_text(i)))
 	loop_row.add_child(loops)
 	_form.add_child(loop_row)
+	_transition_fields()
 	_form.add_child(editor.make_note("コマ送りの絵は Pixelorama の拡張機能「迫真戦記へ書き出す」で素材ライブラリに入れられます。"))
 
 
@@ -651,6 +652,54 @@ func import_link_image(mask: int, source: String) -> bool:
 
 
 # 建物（その場で絵を作る）：色・屋根の形・1階の高さ・ドア・日よけ・煙突・屋上
+# 同じ世界の別素材を、被弾や破壊で差し替える設定。
+func _transition_fields() -> void:
+	_form.add_child(_heading("条件を満たしたときに別の物へ変える"))
+	var materials: Array = objects().keys()
+	materials.sort()
+	var transitions: Dictionary = draft.get("transitions", {})
+	for option in [["damaged", "壊れかけ"], ["burning", "燃え始め"], ["broken", "壊れたとき"]]:
+		var state: String = option[0]
+		var row := HBoxContainer.new()
+		row.add_child(editor.make_label(option[1]))
+		var choice := OptionButton.new()
+		choice.name = "ObjectMakerTransition_" + state
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		choice.clip_text = true
+		choice.add_item("従来の状態変化")
+		choice.set_item_metadata(0, "")
+		for id: String in materials:
+			if id == selected_id:
+				continue
+			var def: Dictionary = objects()[id]
+			choice.add_item("%s（%s）" % [def.get("name", id), id])
+			choice.set_item_metadata(choice.item_count - 1, id)
+			if transitions.get(state) == id:
+				choice.select(choice.item_count - 1)
+		var current := String(transitions.get(state, ""))
+		if not current.is_empty() and choice.selected == 0:
+			choice.add_item("参照先：" + current)
+			choice.set_item_metadata(choice.item_count - 1, current)
+			choice.select(choice.item_count - 1)
+		choice.item_selected.connect(_choose_transition.bind(choice, state))
+		row.add_child(choice)
+		_form.add_child(row)
+
+
+func _choose_transition(index: int, choice: OptionButton, state: String) -> void:
+	var next: String = choice.get_item_metadata(index)
+	var transitions: Dictionary = draft.get("transitions", {}).duplicate()
+	if next.is_empty():
+		transitions.erase(state)
+	else:
+		transitions[state] = next
+	if transitions.is_empty():
+		draft.erase("transitions")
+		_put("name", draft.get("name", ""))
+	else:
+		_put("transitions", transitions)
+
+
 func _building_fields() -> void:
 	_form.add_child(editor.make_note("建物の絵をその場で作ります。壁の高さは「高さ」、階の数は 高さ ÷ 1階の高さ です。"))
 	var bd: Dictionary = (draft.block as Dictionary).building

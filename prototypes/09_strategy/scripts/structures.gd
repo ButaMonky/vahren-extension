@@ -7,6 +7,8 @@
 # 結果は刻みごとの体力だけで決まるので、同じ種なら同じ結果になる。
 extends RefCounted
 
+const Transitions := preload("object_transitions.gd")
+
 const DAMAGED := 0.6         # これより体力の割合が下がると「傷」
 const BURNING := 0.35        # これより下がると「燃える」（burnable の物）
 
@@ -78,11 +80,21 @@ func step(broken_cells: Array[Vector2i] = []) -> void:
 		if st == s["state"] or (st == "damaged" and s["state"] == "burning"):
 			continue
 		s["state"] = st
-		s["ob"]["state"] = st
-		sim.view_events.append({"type": "object_state", "index": k, "state": st})
-		if st == "broken":
-			for c in sim.map.object_cells(s["ob"]):
-				broken_cells.append(c)
+		var ob: Dictionary = s["ob"]
+		var replacement := Transitions.replacement(sim.map, ob, st)
+		if replacement.is_empty():
+			ob["state"] = st
+		else:
+			broken_cells.append_array(sim.map.object_cells(ob))
+			Transitions.replace(sim.map, ob, replacement)
+			if st != "broken":
+				sim.native.set_unit_flags(u, true, bool(ob.def.get("siege_target", false)))
+		var event := {"type": "object_state", "index": k, "state": st}
+		if not replacement.is_empty():
+			event["previous_def"] = def
+		sim.view_events.append(event)
+		if st == "broken" or not replacement.is_empty():
+			broken_cells.append_array(sim.map.object_cells(ob))
 	if broken_cells.is_empty():
 		return
 	# 壊れた物の性質（通れる・瓦礫の高さ）を地図に入れて、計算にも知らせる

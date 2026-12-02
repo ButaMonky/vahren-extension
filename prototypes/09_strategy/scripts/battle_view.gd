@@ -840,6 +840,9 @@ func _loop_key(clip_id: String, frame: int) -> String:
 
 
 func ob_key(ob: Dictionary) -> String:
+	if ob.has("_initial_id"):
+		for play in _break_plays:
+			if is_same(play.ob, ob): return _break_key(play.clip_id, play.frame)
 	if ob.def.has("anim") and String(ob.get("state", "")) in ["", "normal"] and _loop_clips.has(String(ob.def.anim)):
 		return _loop_key(String(ob.def.anim), _loop_frame(ob))
 	if ob.get("state","") == "broken" and ob.def.has("break_anim"):
@@ -918,10 +921,11 @@ var _fires := {}                     # 燃えている物の番号 → 火と煙
 
 
 # 物の状態が変わった（傷・燃える・壊れた）：絵を差し替え、深度の絵も描き直し、火と煙を出す
-func on_object_state(ob: Dictionary, st: String) -> void:
-	var clip_id := String(ob.def.get("break_anim",""))
+func on_object_state(ob: Dictionary, st: String, previous_def: Dictionary = {}) -> void:
+	var source: Dictionary = ob.def if previous_def.is_empty() else previous_def
+	var clip_id := String(source.get("break_anim", ""))
 	if st == "broken" and _break_clips.has(clip_id):
-		_break_plays.append({"ob":ob, "clip":_break_clips[clip_id], "frame":0, "elapsed":0.0})
+		_break_plays.append({"ob":ob, "clip":_break_clips[clip_id], "clip_id":clip_id, "frame":0, "elapsed":0.0})
 	if ob["def"].get("scenery", false):
 		# 同じ刻みに多数の木が燃えても、アトラス・描画一覧の更新は一回にまとめる。
 		_scenery_state_dirty = true
@@ -930,7 +934,7 @@ func on_object_state(ob: Dictionary, st: String) -> void:
 	else:
 		_add_statics()
 	if not ob["def"].get("scenery", false): terrain_changed(sim.map.object_cells(ob))
-	var id := "%s:%d:%d" % [ob["id"], int(ob["x"]), int(ob["y"])]
+	var id := "%s:%d:%d" % [ob.get("_initial_id", ob.id), int(ob.x), int(ob.y)]
 	if st == "burning" and not _fires.has(id):
 		_fires[id] = _make_fire(ob)
 	elif st == "broken" and _fires.has(id):

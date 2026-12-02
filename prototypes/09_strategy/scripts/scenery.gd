@@ -3,6 +3,7 @@
 extends RefCounted
 
 const Structures := preload("res://scripts/structures.gd")
+const Transitions := preload("res://scripts/object_transitions.gd")
 
 var list: Array[Dictionary] = []
 var _map
@@ -28,7 +29,7 @@ func setup(map) -> void:
 		var number := list.size()
 		var a: Array = def.get("anchor", [0.5, 0.5])
 		var pos := Vector2(float(ob.x) + float(a[0]) + float(ob.dx), float(ob.y) + float(a[1]) + float(ob.dy))
-		list.append({"ob": ob, "hp": float(def.hp), "pos": pos})
+		list.append({"ob": ob, "hp": float(def.hp), "max_hp": float(def.hp), "pos": pos})
 		if not def.get("burnable", false): continue
 		var cell: Vector2i = map.cell_of(pos)
 		if map.in_bounds(cell):
@@ -81,10 +82,10 @@ func step(tick: int, dt: float, view_events: Array, changed: Array[Vector2i]) ->
 	for i in numbers:
 		var item: Dictionary = list[i]
 		var ob: Dictionary = item.ob
-		var old := String(ob.get("state", "normal"))
+		var old := String(item.get("life_state", ob.get("state", "normal")))
 		if old == "broken": continue
 		item.hp = maxf(0.0, float(item.hp) - float(damage[i]))
-		var ratio := float(item.hp) / maxf(1.0, float(ob.def.hp))
+		var ratio := float(item.hp) / maxf(1.0, float(item.max_hp))
 		var state := old
 		if item.hp <= 0.0:
 			state = "broken"
@@ -94,11 +95,20 @@ func step(tick: int, dt: float, view_events: Array, changed: Array[Vector2i]) ->
 		elif old == "normal" and ratio < Structures.DAMAGED:
 			state = "damaged"
 		if state == old: continue
-		ob.state = state
-		view_events.append({"type": "scenery_state", "ob": ob, "state": state, "map": _map})
+		var event := {"type": "scenery_state", "ob": ob, "state": state, "map": _map}
+		var replacement := Transitions.replacement(_map, ob, state)
+		if replacement.is_empty():
+			ob.state = state
+		else:
+			event["previous_def"] = ob.def
+			changed.append_array(_map.object_cells(ob))
+			Transitions.replace(_map, ob, replacement)
+			changed.append_array(_map.object_cells(ob))
+		item.life_state = state
+		view_events.append(event)
 		if state == "burning":
 			# 火の強さを最大体力の毎秒 8〜12% に決める。乱数を使うのは着火した刻みだけ。
-			_burning[i] = float(ob.def.hp) * _rng.randf_range(0.08, 0.12)
+			_burning[i] = float(item.max_hp) * _rng.randf_range(0.08, 0.12)
 		elif state == "broken":
 			var props: Dictionary = _map.obj_props(ob)
 			if ob.def.get("walkable", false) or props.get("walkable", false) or bool(ob.def.get("passable", true)) != bool(props.get("passable", true)):
