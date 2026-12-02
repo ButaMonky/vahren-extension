@@ -38,9 +38,13 @@ func _initialize() -> void:
 	main.view.rebuild_batch()
 	main.view.set_reveal_enabled(args.get("reveal", "1") == "1")
 	main.view.set_fade_all(float(args.get("fade", "0")))
+	var cfg := {}
+	for k in ["pattern"]: if args.has(k): cfg[k] = args[k]
+	for k in ["steps", "inner", "edge"]: if args.has(k): cfg[k] = float(args[k])
+	main.view.set_reveal_config(cfg)
 	main.view.advance(0.0)
 	main.camera.position = main.view.world(mid.x + 1, mid.y + 1, main.view.renderer.ground_at(mid.x, mid.y))
-	main.camera.zoom = Vector2(4, 4)
+	main.camera.zoom = Vector2.ONE * float(args.get("zoom", "4"))
 	for k in 20:
 		main.view.advance(0.0)
 		await process_frame
