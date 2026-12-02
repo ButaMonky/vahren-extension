@@ -4,6 +4,7 @@
 extends Control
 
 const StrategyData := preload("res://scripts/strategy/strategy_data.gd")
+const StrategyMapEditor := preload("res://scripts/strategy/strategy_map_editor.gd")
 const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 
@@ -12,9 +13,12 @@ const PANEL_W := 420
 const QUICK_SLOT := 0
 const SLOTS := 6
 
+var _workshop_scenario := {}
+
 var core
 var font := SystemFont.new()
-var map_tex: Texture2D
+var map_picture := TextureRect.new()
+var _map_source := ""
 var overlay: MapOverlay
 var selected_base := ""
 var mode := ""                   # "" / "attack" / "move"：人材を選んだあと、行き先の拠点を選ぶところ
@@ -80,17 +84,16 @@ func _music() -> void:
 
 # ---------- 画面の組み立て ----------
 func _build_ui() -> void:
-	map_tex = load("res://data/strategy/world.png")
 	var bg := ColorRect.new()
 	bg.color = Color(0.08, 0.09, 0.12)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
-	var tr := TextureRect.new()
-	tr.texture = map_tex
-	tr.position = Vector2.ZERO
-	tr.size = Vector2(MAP_W, 1080)
-	tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	add_child(tr)
+	map_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	map_picture.size = Vector2(MAP_W, 1080)
+	map_picture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	map_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(map_picture)
+	_update_map_picture("strategy/world.png")
 	overlay = MapOverlay.new()
 	overlay.ui = self
 	overlay.size = Vector2(MAP_W, 1080)
@@ -265,10 +268,17 @@ func _on_player_turn_start() -> void:
 
 
 # ---------- 表示を最新にする ----------
+func _update_map_picture(source: String) -> void:
+	if source != _map_source:
+		_map_source = source
+		map_picture.texture = StrategyData.map_texture(source)
+
+
 func _refresh() -> void:
 	if core == null:
 		top_label.text = ""
 		return
+	_update_map_picture(String(core.scenario.get("map_image", "strategy/world.png")))
 	var pf: String = core.player_faction()
 	var f: Dictionary = core.faction(pf)
 	var cur: String = core.current_faction()
@@ -666,7 +676,7 @@ func _button(vb: Container, text: String, cb: Callable, disabled := false, tip :
 # ---------- タイトル（勢力を選んで始める・続きから） ----------
 func _open_title() -> void:
 	var vb := _open_dialog("試作09　戦略画面の雛形", 820, false)
-	var tmp = StrategyData.make_core()
+	var tmp = StrategyData.make_core(_workshop_scenario)
 	_label(vb, "%s\nどの勢力で遊びますか？（行動順の値が大きいほど、毎月早く動けます）" % tmp.scenario["name"])
 	for f in tmp.scenario["factions"]:
 		if bool(f.get("neutral", false)):
@@ -679,14 +689,29 @@ func _open_title() -> void:
 		b.add_theme_color_override("font_color", Color(String(f["color"])).lightened(0.4))
 	vb.add_child(HSeparator.new())
 	_button(vb, "続きから（ロード）", func(): _open_slots(false, true))
+	_button(vb, "戦略地図を作る", _open_strategy_workshop)
+	if not _workshop_scenario.is_empty():
+		_button(vb, "標準のシナリオへ", func():
+			_workshop_scenario = {}
+			_open_title())
 	_button(vb, "設定", _open_settings)
 	_button(vb, "サウンドテスト", func(): get_tree().change_scene_to_file("res://scenes/sound_test.tscn"))
 	_button(vb, "ヘルプ", _open_help)
 	_finish_dialog(vb)
 
 
+func _open_strategy_workshop() -> void:
+	var workshop := StrategyMapEditor.new()
+	workshop.close_requested.connect(workshop.queue_free)
+	workshop.play_requested.connect(func(data: Dictionary):
+		_workshop_scenario = data
+		workshop.queue_free()
+		_open_title())
+	add_child(workshop)
+
+
 func _start_new(fid: String) -> void:
-	core = StrategyData.make_core()
+	core = StrategyData.make_core(_workshop_scenario)
 	for f in core.scenario["factions"]:
 		f["player"] = f["id"] == fid
 	core.new_game(int(Time.get_unix_time_from_system()) % 1000000)
@@ -850,7 +875,7 @@ func _open_domestic(target: String, pid: String) -> void:
 
 
 # ---------- 人材一覧 ----------
-func _open_roster(filter := "mine") -> void:
+func _open_roster(filter := "mine", sort_column := -1, ascending := true) -> void:
 	var vb := _open_dialog("人材一覧", 1300)
 	var hb := HBoxContainer.new()
 	vb.add_child(hb)
@@ -859,9 +884,10 @@ func _open_roster(filter := "mine") -> void:
 		b.text = e[1]
 		b.toggle_mode = true
 		b.button_pressed = filter == e[0]
-		b.pressed.connect(_open_roster.bind(e[0]))
+		b.pressed.connect(_open_roster.bind(e[0], sort_column, ascending))
 		hb.add_child(b)
 	var tree := Tree.new()
+	tree.name = "RosterTable"
 	tree.custom_minimum_size = Vector2(1260, 620)
 	tree.columns = 8
 	tree.column_titles_visible = true
@@ -869,36 +895,65 @@ func _open_roster(filter := "mine") -> void:
 	var heads := ["名前", "勢力", "いる拠点", "Lv", "兵", "兵の数", "技", "状態"]
 	var widths := [200, 180, 180, 60, 120, 110, 260, 120]
 	for i in heads.size():
-		tree.set_column_title(i, heads[i])
+		var mark := (" ▲" if ascending else " ▼") if sort_column == i else ""
+		tree.set_column_title(i, heads[i] + mark)
 		tree.set_column_custom_minimum_width(i, widths[i])
 		tree.set_column_expand(i, i == 6)
 	var root := tree.create_item()
+	for row: Dictionary in _roster_rows(filter, sort_column, ascending):
+		var p: Dictionary = row.person
+		var it := tree.create_item(root)
+		for i in row.cells.size():
+			it.set_text(i, String(row.cells[i]))
+		if p["faction"] != "":
+			it.set_custom_color(0, core.faction_color(String(p["faction"])).lightened(0.4))
+		it.set_metadata(0, p["id"])
+	tree.column_title_clicked.connect(func(column: int, button: int):
+		if button == MOUSE_BUTTON_LEFT:
+			_open_roster(filter, column, not ascending if column == sort_column else true))
+	tree.item_activated.connect(func():
+		var it := tree.get_selected()
+		if it == null:
+			return
+		var pid := String(it.get_metadata(0))
+		selected_base = String(core.persons[pid]["base"])
+		_close_dialog()
+		person_list.deselect_all()
+		for i in person_list.item_count:
+			if person_list.get_item_metadata(i) == pid:
+				person_list.select(i, false)
+				person_list.ensure_current_is_visible()
+				break
+		_refresh_buttons())
+	vb.add_child(tree)
+	_label(vb, "列名をクリックして並べ替え。行をダブルクリックして、その人材を選びます。", 16, Color(0.7, 0.7, 0.7))
+	_finish_dialog(vb)
+
+
+func _roster_rows(filter: String, column: int, ascending: bool) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
 	var pf: String = core.player_faction()
 	for id in core.person_order:
 		var p: Dictionary = core.persons[id]
-		if p["base"] == "":
+		if p["base"] == "" or (filter == "mine" and p["faction"] != pf) or (filter == "free" and p["faction"] != ""):
 			continue
-		if filter == "mine" and p["faction"] != pf:
-			continue
-		if filter == "free" and p["faction"] != "":
-			continue
-		var it := tree.create_item(root)
 		var sk: Array = (p["skills"] as Array).map(func(s): return core.skills.get(s, {}).get("name", s))
-		var vals := [p["name"], "在野" if p["faction"] == "" else core.faction_name(String(p["faction"])), core.bases[p["base"]]["name"], str(int(p["level"])),
-			core.troop_name(String(p["troop"])), "%d / %d" % [int(p["troops"]), core.max_troops(p)], "、".join(sk), "行動済み" if bool(p["acted"]) else ""]
-		for i in vals.size():
-			it.set_text(i, String(vals[i]))
-		if p["faction"] != "":
-			it.set_custom_color(0, core.faction_color(String(p["faction"])).lightened(0.4))
-		it.set_metadata(0, p["base"])
-	tree.item_activated.connect(func():
-		var it2 := tree.get_selected()
-		if it2 != null:
-			selected_base = String(it2.get_metadata(0))
-			_close_dialog())
-	vb.add_child(tree)
-	_label(vb, "行をダブルクリックすると、その人材のいる拠点を選びます。", 16, Color(0.7, 0.7, 0.7))
-	_finish_dialog(vb)
+		var cells := [p["name"], "在野" if p["faction"] == "" else core.faction_name(String(p["faction"])), core.bases[p["base"]]["name"],
+			str(int(p["level"])), core.troop_name(String(p["troop"])), "%d / %d" % [int(p["troops"]), core.max_troops(p)],
+			"、".join(sk), "行動済み" if bool(p["acted"]) else ""]
+		rows.append({"person": p, "cells": cells, "sequence": rows.size()})
+	if column >= 0 and column < 8:
+		rows.sort_custom(func(a: Dictionary, b: Dictionary):
+			var cmp: int
+			if column == 3 or column == 5:
+				var key := "level" if column == 3 else "troops"
+				cmp = signi(int(a.person[key]) - int(b.person[key]))
+			else:
+				cmp = String(a.cells[column]).naturalnocasecmp_to(String(b.cells[column]))
+			if cmp == 0:
+				return a.sequence < b.sequence
+			return cmp < 0 if ascending else cmp > 0)
+	return rows
 
 
 # ---------- システム（セーブ・ロード・設定・ヘルプ）。項目は SYSTEM_ITEMS に足せる ----------
@@ -937,15 +992,11 @@ func _open_slots(saving: bool, from_title := false) -> void:
 				core.add_log("（スロット %d にセーブしました）" % slot)
 				_close_dialog()
 			else:
-				var fresh: bool = core == null
-				if fresh:
-					core = StrategyData.make_core()
-					Bridge.core = core
 				if Bridge.load_game(slot):
+					core = Bridge.core
 					_after_load()
-				elif fresh:
-					core = null
-					Bridge.core = null, not saving and empty)
+				else:
+					_say("セーブを読み込めませんでした。"), not saving and empty)
 	if from_title:
 		_button(vb, "戻る", _open_title)
 	_finish_dialog(vb)

@@ -1,0 +1,392 @@
+# 戦略地図。シナリオの拠点を直接動かし、拠点を選んで道と退却路を描く。
+extends Control
+
+signal close_requested
+signal play_requested(scenario: Dictionary)
+
+const Document := preload("scenario_authoring.gd")
+const StrategyData := preload("strategy_data.gd")
+const DEFAULT := "res://data/strategy/scenario.json"
+const ACTIONS := {"select": "選ぶ・動かす", "add": "拠点を足す", "road": "道を引く", "retreat": "退却路を引く"}
+
+var doc := Document.new()
+var selected := ""
+var action := "select"
+var map_canvas: MapCanvas
+var _inspector: VBoxContainer
+var _status: Label
+var _actions := {}
+var _path := ""
+var _dirty := false
+
+
+class MapCanvas extends Control:
+	const MAP_SIZE := Vector2(1500, 1080)
+	const RETREAT := Color("#90e3ca")
+	var panel
+	var background: Texture2D
+	var zoom := 1.0
+	var pan := Vector2.ZERO
+	var drag := ""
+	var drag_offset := Vector2.ZERO
+
+	func _rect() -> Rect2:
+		var scale := minf(size.x / MAP_SIZE.x, size.y / MAP_SIZE.y) * zoom
+		var extent := MAP_SIZE * maxf(0.01, scale)
+		return Rect2((size - extent) * 0.5 + pan, extent)
+
+	func map_to_local(point: Vector2) -> Vector2:
+		var rect := _rect()
+		return rect.position + point * rect.size / MAP_SIZE
+
+	func local_to_map(point: Vector2) -> Vector2:
+		var rect := _rect()
+		return (point - rect.position) * MAP_SIZE / rect.size
+
+	func _at_base(point: Vector2) -> String:
+		var result := ""
+		var best := 20.0
+		for base: Dictionary in panel.doc.data.get("bases", []):
+			var distance := point.distance_to(map_to_local(Vector2(base.x, base.y)))
+			if distance < best:
+				result = base.id
+				best = distance
+		return result
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
+			if event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+				var anchor := local_to_map(event.position)
+				var multiplier := 1.15 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.15
+				zoom = clampf(zoom * multiplier, 0.7, 4.0)
+				pan += event.position - map_to_local(anchor)
+				queue_redraw()
+				accept_event()
+			elif event.button_index == MOUSE_BUTTON_LEFT:
+				if event.pressed:
+					grab_focus()
+					var base := _at_base(event.position)
+					var point := local_to_map(event.position)
+					panel.map_pressed(base, point)
+					if panel.action == "select" and not base.is_empty():
+						drag = base
+						var entry: Dictionary = panel.doc.get_base(base)
+						drag_offset = point - Vector2(entry.x, entry.y)
+				else:
+					drag = ""
+				accept_event()
+		elif event is InputEventMouseMotion:
+			if event.button_mask & MOUSE_BUTTON_MASK_MIDDLE:
+				pan += event.relative
+				queue_redraw()
+				accept_event()
+			elif not drag.is_empty() and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+				if panel.doc.move_base(drag, (local_to_map(event.position) - drag_offset).clamp(Vector2.ZERO, MAP_SIZE)):
+					panel.mark_dirty()
+					queue_redraw()
+				accept_event()
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#161b22"))
+		if background != null:
+			draw_texture_rect(background, _rect(), false, Color(0.75, 0.75, 0.75))
+		if panel.doc.data.is_empty():
+			return
+		var positions := {}
+		for base: Dictionary in panel.doc.data.bases:
+			positions[base.id] = map_to_local(Vector2(base.x, base.y))
+		for link: Array in panel.doc.data.roads:
+			var a: Vector2 = positions[link[0]]
+			var b: Vector2 = positions[link[1]]
+			draw_line(a, b, Color("#26232a"), 6.0, true)
+			draw_line(a, b, Color("#e8ca8f"), 2.5, true)
+		for link: Array in panel.doc.data.get("retreat_routes", []):
+			var a: Vector2 = positions[link[0]]
+			var b: Vector2 = positions[link[1]]
+			var v := (b - a).normalized()
+			a += v.orthogonal() * 5.0
+			b += v.orthogonal() * 5.0
+			draw_dashed_line(a, b, RETREAT, 2.5, 8.0)
+			var tip := a.lerp(b, 0.7)
+			draw_colored_polygon(PackedVector2Array([tip + v * 9, tip - v * 5 + v.orthogonal() * 5,
+				tip - v * 5 - v.orthogonal() * 5]), RETREAT)
+		var font := get_theme_default_font()
+		var factions := {}
+		for f: Dictionary in panel.doc.data.factions:
+			factions[f.id] = Color.from_string(String(f.get("color", "")), Color("#a2a9b3"))
+		for base: Dictionary in panel.doc.data.bases:
+			var point: Vector2 = positions[base.id]
+			draw_circle(point, 12, Color("#191d26"))
+			draw_circle(point, 8, factions.get(base.get("owner", ""), Color("#c0c4ce")))
+			if base.id == panel.selected:
+				draw_arc(point, 15, 0, TAU, 28, Color.WHITE, 2.0, true)
+			var label := Vector2(point.x - font.get_string_size(base.name, 0, -1, 16).x / 2.0, point.y + 29)
+			draw_string_outline(font, label, base.name, 0, -1, 16, 5, Color("#161b22"))
+			draw_string(font, label, base.name, 0, -1, 16, Color.WHITE)
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var surface := ColorRect.new()
+	surface.color = Color("#232932")
+	surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(surface)
+	var margin := MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for side: String in ["top", "left", "bottom", "right"]:
+		margin.add_theme_constant_override("margin_" + side, 12)
+	add_child(margin)
+	var layout := VBoxContainer.new()
+	layout.add_theme_constant_override("separation", 10)
+	margin.add_child(layout)
+	var bar := HBoxContainer.new()
+	layout.add_child(bar)
+	_label(bar, "戦略地図", 23)
+	_button(bar, "開く…", _choose_file.bind(false))
+	_button(bar, "名前を付けて保存…", _choose_file.bind(true))
+	_button(bar, "背景画像…", _choose_background)
+	_button(bar, "試遊", _play)
+	_button(bar, "閉じる", _close)
+	var tools := HBoxContainer.new()
+	layout.add_child(tools)
+	var group := ButtonGroup.new()
+	for key: String in ACTIONS:
+		var b := _button(tools, ACTIONS[key], set_action.bind(key))
+		b.toggle_mode = true
+		b.button_group = group
+		_actions[key] = b
+	var body := HSplitContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(body)
+	map_canvas = MapCanvas.new()
+	map_canvas.panel = self
+	map_canvas.clip_contents = true
+	map_canvas.focus_mode = Control.FOCUS_CLICK
+	map_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_canvas.custom_minimum_size = Vector2(440, 330)
+	body.add_child(map_canvas)
+	map_canvas.resized.connect(map_canvas.queue_redraw)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.x = 300
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	body.add_child(scroll)
+	_inspector = VBoxContainer.new()
+	_inspector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_inspector)
+	_status = _label(layout, "", 16)
+	_load(DEFAULT)
+	set_action("select")
+
+
+func set_action(value: String) -> void:
+	if not ACTIONS.has(value):
+		return
+	action = value
+	_actions[value].set_pressed_no_signal(true)
+	_status.text = {
+		"select": "拠点をドラッグして動かす　　中ドラッグ：地図を動かす　　ホイール：拡大・縮小",
+		"add": "地図をクリックして拠点を足す",
+		"road": "拠点を順にクリックして双方向の道を足す・外す",
+		"retreat": "退却元、退却先の順にクリックして矢印を足す・外す",
+	}[value]
+
+
+func map_pressed(id: String, point: Vector2) -> void:
+	if action == "add":
+		if not Rect2(Vector2.ZERO, MapCanvas.MAP_SIZE).has_point(point):
+			return
+		var added := doc.add_base("新しい拠点", point, "town", "")
+		if not added.is_empty():
+			selected = added
+			mark_dirty()
+	elif not id.is_empty():
+		if not selected.is_empty() and selected != id and action in ["road", "retreat"]:
+			var key := "roads" if action == "road" else "retreat_routes"
+			var links: Array = doc.data.get(key, [])
+			var enabled := [selected, id] not in links and (action == "retreat" or [id, selected] not in links)
+			if action == "road":
+				doc.set_road(selected, id, enabled)
+			else:
+				doc.set_retreat(selected, id, enabled)
+			mark_dirty()
+		selected = id
+	elif action == "select":
+		selected = ""
+	_refresh()
+
+
+func mark_dirty() -> void:
+	_dirty = true
+
+
+func _refresh() -> void:
+	for child in _inspector.get_children():
+		_inspector.remove_child(child)
+		child.queue_free()
+	var base := doc.get_base(selected)
+	_label(_inspector, "拠点", 21)
+	_line("シナリオ名", doc.data.get("name", ""), func(value: String): doc.data.name = value)
+	if base.is_empty():
+		_label(_inspector, "地図の拠点を選ぶ", 16)
+	else:
+		_label(_inspector, base.id, 15)
+		_line("名前", base.name, func(value: String): base.name = value)
+		_line("地方", String(base.get("region", "")), func(value: String): base.region = value)
+		_options("形", {"castle": "城", "fort": "砦", "town": "町", "village": "村"},
+			String(base.get("kind", "town")), func(value: String): base.kind = value)
+		var owners := {"": "なし"}
+		for f: Dictionary in doc.data.factions:
+			owners[f.id] = f.name
+		_options("持ち主", owners, String(base.get("owner", "")), func(value: String): base.owner = value)
+		_line("戦う地図", String(base.get("maps", {}).get("default", "")), func(value: String):
+			var maps: Dictionary = base.get("maps", {})
+			maps["default"] = value
+			base.maps = maps)
+		_button(_inspector, "この拠点を削除…", _confirm_remove)
+	map_canvas.queue_redraw()
+
+
+func _line(title: String, value: String, change: Callable) -> void:
+	_label(_inspector, title, 15)
+	var field := LineEdit.new()
+	field.text = value
+	field.text_changed.connect(func(text: String):
+		change.call(text)
+		mark_dirty()
+		map_canvas.queue_redraw())
+	_inspector.add_child(field)
+
+
+func _options(title: String, items: Dictionary, value: String, change: Callable) -> void:
+	_label(_inspector, title, 15)
+	var field := OptionButton.new()
+	var keys := items.keys()
+	for key: String in keys:
+		field.add_item(items[key])
+	field.select(keys.find(value))
+	field.item_selected.connect(func(index: int):
+		change.call(keys[index])
+		mark_dirty()
+		map_canvas.queue_redraw())
+	_inspector.add_child(field)
+
+
+func _label(parent: Container, value: String, fs: int) -> Label:
+	var node := Label.new()
+	node.text = value
+	node.add_theme_font_size_override("font_size", fs)
+	parent.add_child(node)
+	return node
+
+
+func _button(parent: Container, title: String, callback: Callable) -> Button:
+	var b := Button.new()
+	b.text = title
+	b.custom_minimum_size.y = 32
+	b.pressed.connect(callback)
+	parent.add_child(b)
+	return b
+
+
+func _confirm_remove() -> void:
+	_confirm("「%s」を削除しますか？　つながった道も削除します。" % doc.get_base(selected).name,
+		func():
+			if not doc.remove_base(selected):
+				_status.text = "本拠地または人材がいる拠点は削除できません。"
+				return
+			selected = ""
+			mark_dirty()
+			_refresh())
+
+
+func _choose_file(save: bool) -> void:
+	if not save and _dirty:
+		_confirm("保存していない変更があります。別のシナリオを開きますか？", _show_file.bind(false))
+	else:
+		_show_file(save)
+
+
+func _show_file(save: bool) -> void:
+	var dialog := FileDialog.new()
+	dialog.title = "戦略シナリオを保存" if save else "戦略シナリオを開く"
+	dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE if save else FileDialog.FILE_MODE_OPEN_FILE
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.filters = PackedStringArray(["*.json ; 戦略シナリオ"])
+	dialog.current_dir = ProjectSettings.globalize_path(_path.get_base_dir())
+	if save:
+		dialog.current_file = "scenario.json"
+	dialog.file_selected.connect(_save if save else _load)
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.file_selected.connect(func(_file: String): dialog.queue_free())
+	add_child(dialog)
+	dialog.popup_centered_ratio(0.65)
+
+
+func _load(path: String) -> void:
+	if doc.open(path) != OK:
+		_status.text = doc.problem if not doc.problem.is_empty() else "シナリオを開けませんでした。"
+		return
+	_path = path
+	_dirty = false
+	selected = ""
+	map_canvas.background = StrategyData.map_texture(String(doc.data.get("map_image", "")))
+	map_canvas.zoom = 1.0
+	map_canvas.pan = Vector2.ZERO
+	_refresh()
+	_status.text = "開きました　" + path
+
+
+func _save(path: String) -> void:
+	if doc.save(path) != OK:
+		_status.text = doc.problem if not doc.problem.is_empty() else "シナリオを保存できませんでした。"
+		return
+	_path = path
+	_dirty = false
+	_status.text = "保存しました　" + path
+
+
+func _play() -> void:
+	var validation := Document.validate(doc.data)
+	if validation.is_empty():
+		play_requested.emit(doc.data.duplicate(true))
+	else:
+		_status.text = validation
+
+
+func _close() -> void:
+	if _dirty:
+		_confirm("保存していない変更があります。閉じますか？", close_requested.emit)
+	else:
+		close_requested.emit()
+
+
+func _confirm(title: String, callback: Callable) -> void:
+	var dialog := ConfirmationDialog.new()
+	dialog.dialog_text = title
+	dialog.confirmed.connect(callback)
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered()
+
+
+func _choose_background() -> void:
+	var dialog := FileDialog.new()
+	dialog.title = "戦略地図の背景を選ぶ"
+	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.filters = PackedStringArray(["*.png ; PNG画像"])
+	dialog.file_selected.connect(func(path: String):
+		var localized := ProjectSettings.localize_path(path)
+		var texture := StrategyData.map_texture(localized)
+		if texture == null:
+			_status.text = "背景のPNGを開けませんでした。"
+		else:
+			doc.data.map_image = localized
+			map_canvas.background = texture
+			map_canvas.queue_redraw()
+			mark_dirty()
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered_ratio(0.65)

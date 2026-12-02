@@ -1,0 +1,159 @@
+# 戦略シナリオと同じ形式で、拠点・道・退却路を編集する。
+extends RefCounted
+
+var data := {}
+var problem := ""
+
+
+func open(path: String) -> Error:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return FileAccess.get_open_error()
+	var decoded := JSON.new()
+	var result := decoded.parse(file.get_as_text())
+	if result != OK:
+		problem = "%d行目：%s" % [decoded.get_error_line(), decoded.get_error_message()]
+		return result
+	problem = validate(decoded.data)
+	if not problem.is_empty():
+		return ERR_INVALID_DATA
+	data = decoded.data
+	return OK
+
+
+func save(path: String) -> Error:
+	problem = validate(data)
+	if not problem.is_empty():
+		return ERR_INVALID_DATA
+	var destination := ProjectSettings.globalize_path(path)
+	var temp := "%s.%d.tmp" % [destination, Time.get_ticks_usec()]
+	var file := FileAccess.open(temp, FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	file.store_string(JSON.stringify(data, " ", false, true) + "\n")
+	file.flush()
+	var result := file.get_error()
+	file.close()
+	if result == OK:
+		result = DirAccess.rename_absolute(temp, destination)
+	if result != OK:
+		DirAccess.remove_absolute(temp)
+	return result
+
+
+static func validate(value: Variant) -> String:
+	if not value is Dictionary or value.get("format") != "vahren-strategy" or value.get("version") != 1:
+		return "戦略シナリオの形式または版が違います。"
+	for key in ["bases", "roads", "factions", "persons"]:
+		if not value.get(key) is Array:
+			return "%s の一覧がありません。" % key
+	if not value.get("name") is String or not value.get("start") is Dictionary:
+		return "シナリオ名または開始年月がありません。"
+	var bases := {}
+	for base in value.bases:
+		if not base is Dictionary or not base.get("id") is String or base.id.is_empty() or bases.has(base.id):
+			return "拠点のIDが空か重複しています。"
+		if not base.get("name") is String or not _coordinate(base.get("x")) or not _coordinate(base.get("y")):
+			return "拠点「%s」の名前または座標を確認してください。" % base.id
+		bases[base.id] = true
+	for key in ["roads", "retreat_routes"]:
+		var links: Variant = value.get(key, [])
+		if not links is Array:
+			return "%s の一覧を確認してください。" % key
+		var seen := {}
+		for link in links:
+			if not link is Array or link.size() != 2 or link[0] == link[1] or not bases.has(link[0]) or not bases.has(link[1]):
+				return "道の両端には、異なる拠点を指定してください。"
+			var arc := [link[0], link[1]]
+			if key == "roads":
+				arc.sort()
+			if seen.has(arc):
+				return "同じ道が二重に指定されています。"
+			seen[arc] = true
+	for faction in value.factions:
+		if not faction is Dictionary or not _optional_base(faction, "capital", bases):
+			return "勢力の本拠地が見つかりません。"
+	for person in value.persons:
+		if not person is Dictionary or not _optional_base(person, "base", bases):
+			return "人材の拠点が見つかりません。"
+	return ""
+
+
+static func _coordinate(value: Variant) -> bool:
+	return (value is float or value is int) and is_finite(float(value))
+
+
+static func _optional_base(entry: Dictionary, key: String, bases: Dictionary) -> bool:
+	var id: Variant = entry.get(key, "")
+	return id is String and (id.is_empty() or bases.has(id))
+
+
+func get_base(id: String) -> Dictionary:
+	for base: Dictionary in data.get("bases", []):
+		if base.id == id:
+			return base
+	return {}
+
+
+func add_base(label: String, pos: Vector2, kind: String, owner: String) -> String:
+	if not data.has("bases") or label.strip_edges().is_empty() or not pos.is_finite():
+		return ""
+	var sequence := 1
+	while not get_base("base_%d" % sequence).is_empty():
+		sequence += 1
+	var id := "base_%d" % sequence
+	data.bases.append({"id": id, "name": label.strip_edges(), "x": pos.x, "y": pos.y,
+		"kind": kind, "region": "center", "income": 0, "tags": [],
+		"maps": {"default": "maps/st_field.json"}, "owner": owner})
+	return id
+
+
+func move_base(id: String, pos: Vector2) -> bool:
+	var base := get_base(id)
+	if base.is_empty() or not pos.is_finite() or Vector2(float(base.x), float(base.y)) == pos:
+		return false
+	base.x = pos.x
+	base.y = pos.y
+	return true
+
+
+func remove_base(id: String) -> bool:
+	var base := get_base(id)
+	if base.is_empty() or data.bases.size() <= 1:
+		return false
+	for faction: Dictionary in data.factions:
+		if faction.get("capital") == id:
+			return false
+	for person: Dictionary in data.persons:
+		if person.get("base") == id:
+			return false
+	data.bases.erase(base)
+	for key in ["roads", "retreat_routes"]:
+		if data.has(key):
+			data[key] = data[key].filter(func(link: Array) -> bool: return id not in link)
+	return true
+
+
+func set_road(first: String, second: String, enabled: bool) -> bool:
+	return _set_link("roads", first, second, enabled)
+
+
+func set_retreat(origin: String, destination: String, enabled: bool) -> bool:
+	return _set_link("retreat_routes", origin, destination, enabled)
+
+
+func _set_link(key: String, first: String, second: String, enabled: bool) -> bool:
+	if first == second or get_base(first).is_empty() or get_base(second).is_empty():
+		return false
+	var links: Array = data.get(key, [])
+	var index := links.find([first, second])
+	if index < 0 and key == "roads":
+		index = links.find([second, first])
+	if enabled == (index >= 0):
+		return false
+	if enabled:
+		links.append([first, second])
+	else:
+		links.remove_at(index)
+	data[key] = links
+	return true
