@@ -5,6 +5,11 @@
  "comment": "素材ライブラリ。atlas.png に物の絵を詰めてある。block の物は高さに合わせてその場で絵を作る",
  "atlas": "atlas.png",
  "objects": {
+  "road": {"name": "道路", "category": "道路", "decal": true, "connect": "road", "paint": {"kind": "road"}, "cells": [[0, 0]]},
+  "road_plaza": {"name": "石畳", "category": "道路", "decal": true, "paint": {"kind": "plaza"}, "cells": [[0, 0]]},
+  "crosswalk": {"name": "横断歩道", "category": "道路", "decal": true, "directional": true, "paint": {"kind": "crosswalk"}, "cells": [[0, 0]]},
+  "stop_line": {"name": "停止線", "category": "道路", "decal": true, "directional": true, "paint": {"kind": "line", "width": 2}, "cells": [[0, 0]]},
+  "stop_ja": {"name": "止まれ（路面の文字）", "category": "道路", "decal": true, "directional": true, "image": "decals/stop_ja.png", "cells": [[0, 0], [0, 1], [0, 2]]},
   "snowman_sample": {"name":"雪だるま（崩れる見本）","category":"小物","image":"res://library/共通/anims/snowman_crush/001.png","foot":[18,43],"cells":[[0,0]],"passable":false,"height":1,"hp":20,"armor":0,"siege_target":true,"break_anim":"snowman_crush","broken":{"passable":true,"walkable":false,"height":0}},
   "wall_wood": {"connect": "fence", "name": "木の柵", "category": "城", "atlas": [445, 0, 36, 50], "foot": [18, 40], "cells": [[0, 0]], "passable": false, "height": 12, "hp": 300, "armor": 3, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
   "gate_wood": {"connect": "castle", "name": "木の門", "category": "城", "atlas": [207, 0, 36, 64], "foot": [18, 54], "cells": [[0, 0]], "passable": true, "gate": "own", "hp": 700, "armor": 4, "burnable": true, "siege_target": true, "broken": {"passable": true, "walkable": false, "height": 0}},

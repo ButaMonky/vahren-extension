@@ -279,6 +279,14 @@ static func obj_props(ob: Dictionary) -> Dictionary:
 	return p
 
 
+# 地面に描く物（定義の decal）：マス番号 → そのマスにかかる物の一覧（置いた順）
+var decal_at := {}
+
+
+static func is_decal(ob: Dictionary) -> bool:
+	return bool(ob["def"].get("decal", false))
+
+
 # 戦闘中は門を閉じる。エディターでは入口として通れる扱い
 var gates_closed := false
 
@@ -308,9 +316,21 @@ func rebuild_objects() -> void:
 	blocked.fill(0)
 	var previous_cells := _manual_cells
 	_manual_cells = {}
+	decal_at = {}
 	for ob in objects:
 		var def: Dictionary = obj_props(ob)
 		var cells := object_cells(ob)
+		if bool(def.get("decal", false)):
+			# 地面に描く物：高さ・通り方には効かない。描く係のために、マスごとの一覧を作る
+			ob["base"] = 0
+			var origin := Vector2i(int(ob["x"]), int(ob["y"]))
+			for cc in cells:
+				if not in_bounds(cc): continue
+				if not _auto_frozen: _manual_cells[idx(cc)] = true
+				var list: Array = decal_at.get(idx(cc), [])
+				list.append(ob)
+				decal_at[idx(cc)] = list
+			continue
 		var base := 0
 		for cc in cells:
 			if in_bounds(cc):
@@ -586,8 +606,12 @@ static func link_shape(mask: int) -> String:
 func object_cells(ob: Dictionary) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	var def: Dictionary = ob["def"]
+	# 地面に描く物は、横向き（向き 1・3）のとき足元の縦横を入れ替える（絵を 90 度回すのに合わせる）
+	var turn := bool(def.get("decal", false)) and posmod(int(ob.get("dir", 0)), 2) == 1
 	for c in def.get("cells", [[0, 0]]):
-		out.append(Vector2i(int(ob["x"]) + int(c[0]), int(ob["y"]) + int(c[1])))
+		var cx := int(c[1]) if turn else int(c[0])
+		var cy := int(c[0]) if turn else int(c[1])
+		out.append(Vector2i(int(ob["x"]) + cx, int(ob["y"]) + cy))
 	return out
 
 
