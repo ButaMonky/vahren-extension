@@ -566,17 +566,24 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		var id := String(squad["leader"])
 		var index: int = type_index[id]
 		var path := String(squad.get("leader_motion", ""))
-		if not path.is_empty():
-			var key := [id, path]
+		var skill: Variant = squad.get("leader_skill")
+		var custom := preload("res://scripts/combat_skill.gd").valid(skill)
+		if not path.is_empty() or custom:
+			var key := [id, path, skill]
 			if not overrides.has(key):
-				var rig := MotionRig.load_file(path)
-				overrides[key] = index if rig.is_empty() else _add_motion_type(id, unit_defs[id], path, rig)
+				var rig := MotionRig.load_file(path) if not path.is_empty() else {}
+				var source := path
+				if rig.is_empty() and custom:
+					var base: Dictionary = motion_rigs.get(index, {})
+					rig = base.get("data", {})
+					source = base.get("path", "")
+				overrides[key] = _add_motion_type(id, unit_defs[id], source, rig, skill if custom else {}) 					if custom or not rig.is_empty() else index
 			index = overrides[key]
 		result.append(index)
 	return result
 
 
-func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary) -> int:
+func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary, skill := {}) -> int:
 	var index := types.size()
 	if not rig.is_empty() and MotionRig.validate(rig).is_empty():
 		motion_rigs[index] = {"data": rig, "path": path}
@@ -586,6 +593,8 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 			def = def.duplicate()
 			def["fixed_strike"] = {"duration": strike.duration, "hit_start": config.hit_start,
 				"hit_end": config.hit_end, "radius": def.get("motion_hit_radius", 0.3)}
+	if not skill.is_empty():
+		def = preload("res://scripts/combat_skill.gd").apply(def, skill)
 	types.append(def)
 	type_ids.append(id)
 	native.add_unit_type(def)
