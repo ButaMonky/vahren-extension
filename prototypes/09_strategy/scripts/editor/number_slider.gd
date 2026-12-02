@@ -1,6 +1,9 @@
 # 数値の入力と位置に合わせるドラッグを一つの横棒で扱う。
 extends SpinBox
 
+# ドラッグを離したとき（値を決めたとき）に出す
+signal released
+
 var scale_limit := INF
 var curved := false
 var signed_value := false
@@ -144,6 +147,7 @@ func _input_bar(event: InputEvent) -> void:
 			elif held:
 				held = false
 				if pending_text_click: _edit()
+				else: released.emit()
 		else: return
 	elif event is InputEventMouseMotion and held:
 		if pending_text_click and absf(event.position.x - origin.x) < 2: return

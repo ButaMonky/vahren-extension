@@ -1331,6 +1331,17 @@ func place_object_line(id: String, sites: Array[Vector2i], h: int, dir: int) -> 
 
 # 配置に使う占有マス。移動中の物だけは元の位置の占有から除く。
 func _placement_index(id: String, h: int, skip := -1) -> Dictionary:
+	var pdef: Dictionary = map.object_defs[id]
+	var free := bool(pdef.get("overlap", false)) or place_lift > 0 or (place_lift < 0 and int(pdef.get("lift", 0)) > 0)
+	return _index_core(id, h, skip, free)
+
+
+# 置いてある物そのもの（浮かせる高さなどを含む）で置き場所を調べるとき
+func _placement_index_for(ob: Dictionary, skip := -1) -> Dictionary:
+	return _index_core(ob.id, int(ob.get("h", -1)), skip, map.overlaps_freely(ob))
+
+
+func _index_core(id: String, h: int, skip: int, free: bool) -> Dictionary:
 	var occupied := {}
 	var repeated := {}
 	var support := {}
@@ -1339,7 +1350,7 @@ func _placement_index(id: String, h: int, skip := -1) -> Dictionary:
 	# 「重ねて置ける物」（定義の overlap）や浮かせて置く物は、ほかの物と同じマスに置け、ほかの物もふさがない
 	var pdef: Dictionary = map.object_defs[id]
 	var placing_decal := bool(pdef.get("decal", false))
-	var placing_free := placing_decal or bool(pdef.get("overlap", false)) or place_lift > 0 or (place_lift < 0 and int(pdef.get("lift", 0)) > 0)
+	var placing_free := placing_decal or free
 	for k in map.objects.size():
 		if k == skip: continue
 		var existing: Dictionary = map.objects[k]
@@ -1404,7 +1415,7 @@ func move_object(k: int, delta: Vector2i) -> bool:
 	moved.x = dest.x
 	moved.y = dest.y
 	var cells := map.object_cells(moved)
-	if not _can_place(_placement_index(old.id, old.h, k), dest, cells): return false
+	if not _can_place(_placement_index_for(old, k), dest, cells): return false
 	map.objects.remove_at(k)
 	map.objects.append(moved)
 	changed.append_array(cells)
@@ -2710,6 +2721,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		# 断面の一筆を記録中は、地図の道具が別の編集を始めるキーを受け取らない。
+		if mode == "object" and not _painting and tools[tool_i].has_method("selection_key") and tools[tool_i].selection_key(k):
+			get_viewport().set_input_as_handled()
+			return
 		if not _section.is_dragging() and selection_tool().handle_clip_key(k):
 			return
 		if not _height_ui.is_preview() and not _section.is_dragging() and tools[tool_i].handle_key(k):
