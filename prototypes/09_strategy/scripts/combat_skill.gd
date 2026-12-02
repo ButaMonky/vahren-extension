@@ -2,29 +2,51 @@
 extends RefCounted
 
 
+# 槍の届く固定点と発動時刻の初期値。
 static func spear(name: String) -> Dictionary:
 	return {"name": name, "kind": "fixed_strike", "reach": 3.0, "radius": 0.45,
 		"duration": 0.8, "hit_start": 0.25, "hit_end": 0.40}
 
 
+# 追尾弾の射程、速さ、総飛距離の初期値。
+static func homing_shot(name: String) -> Dictionary:
+	return {"name": name, "kind": "homing_shot", "reach": 7.0, "speed": 8.0, "distance": 13.0}
+
+
+# 保存と出撃前の両方で、読み込んだ技の項目を確かめる。
 static func valid(value: Variant) -> bool:
-	if not value is Dictionary or value.get("kind") != "fixed_strike":
+	if not value is Dictionary or not value.get("name") is String or value.name.strip_edges().is_empty():
 		return false
-	if not value.get("name") is String or value.name.strip_edges().is_empty():
+	if not _within(value.get("reach"), 0.0, 20.0) or float(value.reach) == 0.0:
 		return false
-	for field: String in ["reach", "radius", "duration", "hit_start", "hit_end"]:
-		var number: Variant = value.get(field)
-		if not (number is int or number is float) or not is_finite(float(number)):
-			return false
-	return value.reach > 0.0 and value.reach <= 20.0 and value.radius > 0.0 and value.radius <= 8.0 \
-		and value.duration <= 10.0 and value.hit_start >= 0.0 \
-		and value.hit_start < value.hit_end and value.hit_end <= value.duration
+	match value.get("kind"):
+		"homing_shot":
+			return _within(value.get("speed"), 0.1, 120.0) and _within(value.get("distance"), 0.1, 120.0)
+		"fixed_strike":
+			return _within(value.get("radius"), 0.0, 8.0) and float(value.radius) > 0.0 \
+				and _within(value.get("duration"), 0.0, 10.0) \
+				and _within(value.get("hit_start"), 0.0, float(value.duration)) \
+				and _within(value.get("hit_end"), float(value.hit_start), float(value.duration)) \
+				and value.hit_start < value.hit_end
+	return false
 
 
+# JSON の整数と小数の両方を受け取る。
+static func _within(value: Variant, low: float, high: float) -> bool:
+	return (value is int or value is float) and float(value) >= low and float(value) <= high
+
+
+# 兵種の攻撃に、出撃する隊長自身の技を上書きする。
 static func apply(unit: Dictionary, skill: Dictionary) -> Dictionary:
 	var copy := unit.duplicate()
-	copy["ranged"] = false
 	copy["range"] = float(skill.reach)
-	copy["fixed_strike"] = {"duration": skill.duration, "hit_start": skill.hit_start,
-		"hit_end": skill.hit_end, "radius": skill.radius}
+	copy.erase("homing_shot")
+	copy.erase("fixed_strike")
+	if skill.kind == "homing_shot":
+		copy["ranged"] = true
+		copy["homing_shot"] = {"speed": skill.speed, "distance": skill.distance}
+	else:
+		copy["ranged"] = false
+		copy["fixed_strike"] = {"duration": skill.duration, "hit_start": skill.hit_start,
+			"hit_end": skill.hit_end, "radius": skill.radius}
 	return copy

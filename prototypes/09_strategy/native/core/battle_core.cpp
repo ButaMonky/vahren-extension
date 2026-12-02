@@ -88,6 +88,7 @@ void Battle::begin(uint64_t seed) {
 	dt = 1.0f / (float)rules.tick_rate;
 	units.clear();
 	has_fixed_strikes = false;
+	shots.clear();
 	squads.clear();
 	events.clear();
 	tick = 0;
@@ -351,6 +352,9 @@ void Battle::step() {
 			}
 		}
 	}
+	if (!shots.empty()) {
+		advance_homing_shots();
+	}
 	double t4 = now_us();
 	prof[0] += t1 - t0;
 	prof[1] += t2 - t1;
@@ -364,6 +368,9 @@ void Battle::step() {
 		}
 	}
 	check_end();
+	if (winner != -1) {
+		shots.clear();
+	}
 }
 
 // 歩行用の隣接表をたどり、つながったマスに走査順で同じ番号を付ける。
@@ -445,6 +452,7 @@ void Battle::build_grid() {
 }
 
 int Battle::nearest_enemy(const Unit &u, float r) const {
+	const bool homing = types[u.type].homing.speed > 0;
 	int best = -1;
 	float best_d = r;
 	int g0x = std::clamp((int)(u.pos.x - r), 0, W - 1);
@@ -456,7 +464,8 @@ int Battle::nearest_enemy(const Unit &u, float r) const {
 			int i = head[gy * W + gx];
 			while (i >= 0) {
 				const Unit &o = units[i];
-				if (o.team != u.team && (!o.fixed || o.auto_target || ordered_target(u, o)) && (o.fixed || o.fly || !melee_walker(u) || same_region(u, o))) {
+				if (o.team != u.team && (!homing || o.alive) && (!o.fixed || o.auto_target || ordered_target(u, o))
+						&& (o.fixed || o.fly || !melee_walker(u) || same_region(u, o))) {
 					float d = u.pos.distance_to(o.pos) - o.radius - u.radius;
 					if (d < best_d || (d == best_d && best >= 0 && o.id < best)) {
 						best_d = d;
@@ -634,6 +643,8 @@ void Battle::update_unit(Unit &u) {
 			if (u.cooldown <= 0.0f) {
 				if (t.fixed_strike.duration > 0 && !t.ranged) {
 					u.strike = { tick, o.id, o.pos, false };
+				} else if (t.homing.speed > 0) {
+					shots.push_back({ u.id, o.id, tick, u.pos, t.homing.distance });
 				} else {
 					attack(u, o);
 				}
@@ -698,6 +709,35 @@ void Battle::resolve_fixed_strike(Unit &u) {
 	}
 }
 
+// 発射順で動かし、相手の移動が済んだ位置まで追う。消えた相手を選び直さない。
+void Battle::advance_homing_shots() {
+	size_t kept = 0;
+	for (HomingShot shot : shots) {
+		Unit &source = units[shot.source];
+		Unit &target = units[shot.target];
+		if (!target.alive || target.team == source.team) {
+			continue;
+		}
+		if (shot.launched != tick) {
+			const Vec2 direction = target.pos - shot.pos;
+			const float center = direction.length();
+			const float gap = std::max(0.0f, center - target.radius);
+			const float travel = std::min(shot.left, types[source.type].homing.speed * dt);
+			if (gap <= travel) {
+				attack(source, target, true);
+				continue;
+			}
+			shot.pos = shot.pos + direction * (travel / center);
+			shot.left -= travel;
+			if (shot.left <= 0.0f) {
+				continue;
+			}
+		}
+		shots[kept++] = shot;
+	}
+	shots.resize(kept);
+}
+
 bool Battle::can_attack(const Unit &u, const Unit &o) const {
 	const UnitType &t = types[u.type];
 	float gap = u.pos.distance_to(o.pos) - u.radius - o.radius;
@@ -711,7 +751,7 @@ bool Battle::can_attack(const Unit &u, const Unit &o) const {
 	return gap <= reach;
 }
 
-void Battle::attack(Unit &u, Unit &o) {
+void Battle::attack(Unit &u, Unit &o, bool homing) {
 	const UnitType &t = types[u.type];
 	const UnitType &ot = types[o.type];
 	int dh = std::clamp(u.h - o.h, 0, rules.high_ground_damage_max_steps);
@@ -724,7 +764,7 @@ void Battle::attack(Unit &u, Unit &o) {
 	e.type = EV_HIT;
 	e.a = u.id;
 	e.b = o.id;
-	e.flags = (t.ranged ? 1 : 0) | (dh > 0 ? 2 : 0);
+	e.flags = (t.ranged ? 1 : 0) | (dh > 0 ? 2 : 0) | (homing ? HIT_HOMING : 0);
 	e.value = dmg;
 	events.push_back(e);
 	if (o.hp <= 0.0f) {
@@ -947,6 +987,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	terrain_fx = p_fx;
 	zones.clear();
 	hazards.clear();
+	shots.clear();
 	for (Unit &u : units) {
 		if (u.id < (int)positions.size()) {
 			u.pos = landing(positions[u.id],u.mt);
@@ -1223,6 +1264,14 @@ std::string Battle::checksum() const {
 		mix((int64_t)std::llround(u.pos.x * 100000.0));
 		mix((int64_t)std::llround(u.pos.y * 100000.0));
 		mix((int64_t)std::llround(u.hp * 1000.0));
+	}
+	for (const HomingShot &shot : shots) {
+		mix(shot.source);
+		mix(shot.target);
+		mix(shot.launched);
+		mix((int64_t)std::llround(shot.pos.x * 100000.0));
+		mix((int64_t)std::llround(shot.pos.y * 100000.0));
+		mix((int64_t)std::llround(shot.left * 100000.0));
 	}
 	char buf[64];
 	std::snprintf(buf, sizeof(buf), "tick=%d winner=%d hash=%016llx", tick, winner, (unsigned long long)h);

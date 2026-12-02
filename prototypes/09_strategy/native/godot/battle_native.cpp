@@ -49,6 +49,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("squad_count"), &BattleNative::squad_count);
 	ClassDB::bind_method(D_METHOD("get_positions"), &BattleNative::get_positions);
 	ClassDB::bind_method(D_METHOD("get_fixed_strikes"), &BattleNative::get_fixed_strikes);
+	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
 	ClassDB::bind_method(D_METHOD("get_facings"), &BattleNative::get_facings);
 	ClassDB::bind_method(D_METHOD("get_hp"), &BattleNative::get_hp);
 	ClassDB::bind_method(D_METHOD("get_alive"), &BattleNative::get_alive);
@@ -213,6 +214,15 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			u.fixed_strike = { duration, start, end, radius };
 		}
 	}
+	const Variant homing_value = t.get("homing_shot", Variant());
+	if (u.ranged && homing_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary homing = homing_value;
+		const float speed = (float)homing.get("speed", 0);
+		const float distance = (float)homing.get("distance", 0);
+		if (speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f) {
+			u.homing = { speed, distance };
+		}
+	}
 	return battle.add_unit_type(u);
 }
 
@@ -254,6 +264,17 @@ PackedFloat32Array BattleNative::get_fixed_strikes() const {
 		}
 	}
 	return strikes;
+}
+
+PackedVector2Array BattleNative::get_homing_shots() const {
+	const auto &shots = battle.homing_shots();
+	PackedVector2Array positions;
+	positions.resize(shots.size());
+	Vector2 *out = positions.ptrw();
+	for (size_t i = 0; i < shots.size(); i++) {
+		out[i] = Vector2(shots[i].pos.x, shots[i].pos.y);
+	}
+	return positions;
 }
 
 PackedVector2Array BattleNative::get_positions() const {
