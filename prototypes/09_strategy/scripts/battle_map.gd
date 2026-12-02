@@ -279,8 +279,21 @@ static func obj_props(ob: Dictionary) -> Dictionary:
 	return p
 
 
-# 戦闘中は門（closed_in_battle の物）を閉じる。エディターでは入口として通れる扱い
+# 戦闘中は門を閉じる。エディターでは入口として通れる扱い
 var gates_closed := false
+
+
+# 門の戦闘での扱い："closed"（壊れるまで誰も通れない）／"own"（持ち主の陣営だけ通れる）／""（門ではない）。
+# 定義の gate（"closed" / "own"）で決める。古い closed_in_battle: true は "closed"。
+# 持ち主のいない（陣営 0・1 でない）"own" の門は、通れる味方がいないので "closed" と同じ
+static func gate_mode(ob: Dictionary) -> String:
+	if String(ob.get("state", "")) == "broken":
+		return ""
+	var def: Dictionary = ob["def"]
+	var g := String(def.get("gate", "closed" if bool(def.get("closed_in_battle", false)) else ""))
+	if g == "own" and not int(ob.get("team", 2)) in [0, 1]:
+		return "closed"
+	return g
 
 # 置かれた順に物を積み上げて、マスごとの上乗せの高さ・足場・通れないマスを作り直す。
 # 足場の物（walkable）を置くと、そのマスの歩ける面は物の上になる（城壁の上・階段・橋）。
@@ -314,7 +327,7 @@ func rebuild_objects() -> void:
 				obj_add[i] = base + h
 				obj_walk[i] = 1
 				blocked[i] = 0
-			elif not bool(def.get("passable", true)) or (gates_closed and bool(def.get("closed_in_battle", false)) and String(ob.get("state", "")) != "broken"):
+			elif not bool(def.get("passable", true)) or (gates_closed and gate_mode(ob) == "closed"):
 				blocked[i] = 1
 	_rebuild_links()
 	if _auto_frozen: return

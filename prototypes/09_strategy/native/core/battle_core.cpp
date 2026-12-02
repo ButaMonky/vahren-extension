@@ -50,6 +50,7 @@ static double now_us() {
 // ---- 準備 ----
 void Battle::set_map(int w, int h, const std::vector<int> &heights, const std::vector<uint8_t> &p_walk,
 		const std::vector<int> &p_move_cost, const std::vector<uint32_t> &terrain_effects) {
+	gate_team.clear();
 	borders.clear();
 	W = w;
 	H = h;
@@ -377,7 +378,7 @@ void Battle::build_regions_mt(int mt) {
 	std::vector<int> q;
 	int next_id = 0;
 	for (int i = 0; i < W * H; i++) {
-		if (walk[i] != 1 || region[i] >= 0) continue;
+		if (walk[i] != 1 || region[i] >= 0 || is_gate(i)) continue;
 		region[i] = next_id;
 		q.clear();
 		q.push_back(i);
@@ -390,7 +391,7 @@ void Battle::build_regions_mt(int mt) {
 					int x = c%W + DIRS[k][0], y = c/W + DIRS[k][1];
 					if (x >= 0 && x < W && y >= 0 && y < H && in_nb0[(y*W+x)*8+k] == c) f = y*W+x;
 				}
-				if (f >= 0 && walk[f] == 1 && region[f] < 0) { region[f] = next_id; q.push_back(f); }
+				if (f >= 0 && walk[f] == 1 && region[f] < 0 && !is_gate(f)) { region[f] = next_id; q.push_back(f); }
 			}
 		}
 		next_id++;
@@ -579,7 +580,7 @@ void Battle::make_path(Squad &sq, const Unit &leader) {
 			if (best >= 0) g = best;
 		}
 	}
-	sq.path = find_path_mt(s % W, s / W, g % W, g / W, leader.mt);
+	sq.path = find_path_mt(s % W, s / W, g % W, g / W, leader.mt, leader.team);
 	sq.path_i = 0;
 }
 
@@ -902,6 +903,7 @@ void Battle::kill(Unit &o) {
 
 void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std::vector<uint8_t> &p_walk,
 		const std::vector<int> &p_cost, const std::vector<uint32_t> &p_fx, const std::vector<Vec2> &positions) {
+	gate_team.clear();
 	borders.clear();
 	W = w;
 	H = h;
@@ -1047,7 +1049,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 		}
 		nc = cidx(np);
 	}
-	if (nc == c || ok(c, nc, u.mt)) {
+	if (step_ok(u, c, nc)) {
 		u.pos = np;
 		return;
 	}
@@ -1055,7 +1057,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 	if (std::fabs(dir.x) > 0.2f) {
 		Vec2 ap = u.pos + Vec2(dir.x > 0 ? step_len : -step_len, 0.0f);
 		int ac = cidx(ap);
-		if (in_map(ap) && (ac == c || ok(c, ac, u.mt))) {
+		if (in_map(ap) && step_ok(u, c, ac)) {
 			u.pos = ap;
 			return;
 		}
@@ -1063,7 +1065,7 @@ void Battle::move_to(Unit &u, Vec2 goal, float mult) {
 	if (std::fabs(dir.y) > 0.2f) {
 		Vec2 ap = u.pos + Vec2(0.0f, dir.y > 0 ? step_len : -step_len);
 		int ac = cidx(ap);
-		if (in_map(ap) && (ac == c || ok(c, ac, u.mt))) {
+		if (in_map(ap) && step_ok(u, c, ac)) {
 			u.pos = ap;
 		}
 	}
@@ -1140,7 +1142,7 @@ void Battle::try_move(Unit &u, Vec2 p) {
 	}
 	int c = cidx(u.pos);
 	int nc = cidx(p);
-	if (nc == c || ok(c, nc, u.mt)) {
+	if (step_ok(u, c, nc)) {
 		u.pos = p;
 	}
 }
@@ -1253,7 +1255,7 @@ std::vector<Vec2> Battle::find_path(int sx, int sy, int gx, int gy, bool fly) {
 }
 
 // 動き方 mt で道を探す（A*。行き先から逆向き）
-std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt) {
+std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt, int team) {
 	std::vector<Vec2> out;
 	if (sx < 0 || sy < 0 || sx >= W || sy >= H || gx < 0 || gy < 0 || gx >= W || gy >= H) {
 		return out;
@@ -1286,6 +1288,10 @@ std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt) {
 			if (from < 0) {
 				continue;
 			}
+			// 味方だけ通れる門：別の陣営は通れない（team = -1 は門を見ない）
+			if (team >= 0 && mt != 1 && is_gate(i) && gate_team[i] != team) {
+				continue;
+			}
 			int ng = gcur + cost[i * 8 + k];
 			if (a_seen[from] != a_stamp || ng < a_g[from]) {
 				a_seen[from] = a_stamp;
@@ -1304,4 +1310,17 @@ std::vector<Vec2> Battle::find_path_mt(int sx, int sy, int gx, int gy, int mt) {
 	return out;
 }
 
+} // namespace vx
+
+namespace vx {
+void Battle::set_gate_cells(const std::vector<int> &cells, const std::vector<int> &teams) {
+	gate_team.assign(W * H, -1);
+	for (size_t k = 0; k < cells.size() && k < teams.size(); k++) {
+		if (cells[k] >= 0 && cells[k] < W * H) gate_team[cells[k]] = teams[k];
+	}
+	build_regions();
+	for (Squad &sq : squads) {
+		if (sq.alive && sq.order != ORDER_NONE) sq.path_tick = -1000;
+	}
+}
 } // namespace vx

@@ -202,6 +202,8 @@ public:
 	void set_unit_flags(int id, bool fixed, bool auto_target) { if (id >= 0 && id < (int)units.size()) { units[id].fixed = fixed; units[id].auto_target = auto_target; } }
 	void set_squad_hold(int squad, bool on) { if (squad >= 0 && squad < (int)squads.size()) squads[squad].hold = on; }
 	// 作戦の命令をやめて、CPU のふだんの動き（近くの敵を選ぶ）に戻す
+	// 味方だけ通れる門のマスを丸ごと入れ替える（cells と teams は同じ長さ）
+	void set_gate_cells(const std::vector<int> &cells, const std::vector<int> &teams);
 	void release_squad(int squad) { if (squad >= 0 && squad < (int)squads.size()) { Squad &q = squads[squad]; q.manual = false; q.order = ORDER_NONE; q.target_squad = -1; q.path.clear(); } }
 	void finish_setup();
 
@@ -269,6 +271,10 @@ private:
 	void add_stacks(Unit &u, int def, int stacks, bool ground);
 	void update_effects();
 	std::vector<int> region;   // マスごとの歩行区域。歩けないマスは -1。
+	std::vector<int> gate_team;  // 味方だけ通れる門のマス：通れる陣営（-1 = 門ではない）。区域を分ける壁として数え、敵は入れない
+	bool gate_blocks(const Unit &u, int c) const { return !u.fly && c >= 0 && c < (int)gate_team.size() && gate_team[c] >= 0 && gate_team[c] != u.team; }
+	bool is_gate(int c) const { return c >= 0 && c < (int)gate_team.size() && gate_team[c] >= 0; }
+	bool step_ok(const Unit &u, int c, int nc) const { return nc == c || (ok(c, nc, u.mt) && !gate_blocks(u, nc)); }
 	void build_regions();
 	bool same_region(const Unit &a, const Unit &b) const;
 	bool melee_walker(const Unit &u) const;
@@ -283,7 +289,7 @@ private:
 	bool walkable(int c, int mt) const;
 	int region_in(int mt, int c) const;
 	void build_regions_mt(int mt);
-	std::vector<Vec2> find_path_mt(int sx, int sy, int gx, int gy, int mt);
+	std::vector<Vec2> find_path_mt(int sx, int sy, int gx, int gy, int mt, int team = -1);
 	uint32_t effects_at(Vec2 p, bool fly) const;
 	std::vector<Vec2> formation(int n, int kind = 0) const;
 	Vec2 slot_world(const Squad &sq, Vec2 leader_pos, Vec2 slot) const;
