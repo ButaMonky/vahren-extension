@@ -613,6 +613,7 @@ func _add_statics() -> void:
 		batcher.add_static(_kind_of[_deco_slot[d["id"]]], at, p.x + p.y, 0.3)
 	for ob in sim.map.objects:
 		if ob.def.get("decal", false): continue
+		if sim.map.hidden_in_editor(ob): continue   # エディターで隠している種類
 		var def: Dictionary = ob["def"]
 		var key := ob_key(ob)
 		if not _obj_slot.has(key):
@@ -682,11 +683,28 @@ func ob_key(ob: Dictionary) -> String:
 			for play in _break_plays:
 				if is_same(play.ob,ob): return _break_key(clip_id,play.frame)
 			return _break_key(clip_id,_break_clips[clip_id].frames.size()-1)
-	return obj_key(String(ob["id"]), ob["def"], sim.map.object_height(ob), int(ob["dir"]), String(ob.get("state", "")), int(ob.get("link", -1)))
+	var k := obj_key(String(ob["id"]), ob["def"], sim.map.object_height(ob), int(ob["dir"]), String(ob.get("state", "")), int(ob.get("link", -1)))
+	return k + "|F" if flipped(ob) else k
 
 
-# 物の絵（状態つき）を作る：[絵, 足元]
+# 左右に裏返して描く物か（置いた物の flip。向きのある物・つながる物・コマ送りの物は裏返さない）
+static func flipped(ob: Dictionary) -> bool:
+	if not bool(ob.get("flip", false)): return false
+	var def: Dictionary = ob["def"]
+	return not (def.has("anim") or def.has("break_anim") or def.has("connect") or bool(def.get("directional", false)) or bool(def.get("decal", false)))
+
+
+# 物の絵（状態つき）を作る：[絵, 足元]。裏返す物は、絵と足元を左右反対にする
 func _ob_art(ob: Dictionary) -> Array:
+	var art := _ob_art_plain(ob)
+	if not flipped(ob) or art[0] == null: return art
+	var img: Image = (art[0] as Image).duplicate()
+	img.flip_x()
+	var foot: Vector2 = art[1]
+	return [img, Vector2(img.get_width() - foot.x, foot.y)]
+
+
+func _ob_art_plain(ob: Dictionary) -> Array:
 	var def: Dictionary = ob["def"]
 	if def.get("decal", false):
 		return DecalArt.preview(def, int(ob.get("link", 0)), int(ob.get("dir", 0)))

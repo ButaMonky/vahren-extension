@@ -201,3 +201,20 @@ static func rotate_group(ed, indices: Array, step: int) -> String:
 	ed._after_objects(changed)
 	ed.end_edit("物をまとめて回す")
 	return ""
+
+
+# 左右に裏返す（向きのない物の見た目の変化。向きのある物・つながる物には効かない）
+static func flip(ed, indices: Array) -> String:
+	var list: Array = []
+	for k in _sorted(indices):
+		if ed.view.flipped(_with_flip(ed.map.objects[k])): list.append(k)
+	if list.is_empty(): return "裏返せる物（向きのない物）を選んでいません"
+	return transform(ed, list, func(ob: Dictionary) -> void:
+		if bool(ob.get("flip", false)): ob.erase("flip")
+		else: ob["flip"] = true, "物を裏返す", false)
+
+
+static func _with_flip(ob: Dictionary) -> Dictionary:
+	var c := ob.duplicate()
+	c["flip"] = true
+	return c

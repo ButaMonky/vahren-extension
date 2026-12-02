@@ -1459,6 +1459,24 @@ func _object_at(c: Vector2i) -> int:
 	return found
 
 
+# 物の種類（"standing"・"decal"・"floating"）を一時的に隠す・出す。元に戻すの記録には入れない
+func set_object_hidden(kind: String, hide: bool) -> void:
+	if hide == map.editor_hidden.has(kind): return
+	if hide: map.editor_hidden[kind] = true
+	else: map.editor_hidden.erase(kind)
+	map.rebuild_objects()
+	for ob in map.objects:
+		if map.object_kind(ob) != kind: continue
+		for cc in map.object_cells(ob):
+			if map.in_bounds(cc): _changed.append(cc)
+	_flush()
+	revision += 1
+	if view.has_method("rebuild_batch"): view.rebuild_batch()
+	if view.has_method("refresh_objects"): view.refresh_objects()
+	_message("%sを%s" % [{"standing": "立つ物", "decal": "地面に描く物", "floating": "浮かせた物"}[kind], "隠しました（保存はされません）" if hide else "表示しました"])
+	queue_redraw()
+
+
 func _after_objects(cells: Array[Vector2i]) -> void:
 	_stroke_objects_changed = true
 	_rebuild_blocked()

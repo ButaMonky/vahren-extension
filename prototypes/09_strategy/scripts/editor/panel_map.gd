@@ -100,6 +100,15 @@ func focus(r: Dictionary) -> void:
 		return
 	var c: Vector2i = cells[0]
 	editor.camera.position = editor.to_screen(c.x + 0.5, c.y + 0.5, editor.map.h_at(c))
+	# 物の結果は、物の道具で当てはまる物を選んだ状態にする（そのまま直せる）
+	var objs: Array = r.get("objects", [])
+	if not objs.is_empty():
+		editor.set_mode("object")
+		var tool = editor.tools[editor.tool_i]
+		if tool.has_method("_choose_mode"):
+			tool._choose_mode(tool.Mode.SELECT)
+			tool.object_selection.filter = 0
+			tool._after_op("", objs)
 
 
 # ---------- 画面 ----------
@@ -196,6 +205,7 @@ func _refresh() -> void:
 		var b := Button.new()
 		b.text = ("✖ " if r["level"] == "error" else "⚠ ") + String(r["message"])
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		if not r.get("objects", []).is_empty(): b.tooltip_text = "押すと、その場所へ移動して当てはまる物を選びます"
 		b.pressed.connect(focus.bind(r))
 		_box.add_child(b)
 

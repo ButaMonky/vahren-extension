@@ -30,6 +30,7 @@ var filter := 0
 
 
 func passes(ed, ob: Dictionary) -> bool:
+	if ed.map.hidden_in_editor(ob): return false   # 隠している物は選ばない
 	match filter:
 		1: return not bool(ob.def.get("decal", false)) and ed.map.object_lift(ob) <= 0
 		2: return bool(ob.def.get("decal", false))
@@ -104,7 +105,7 @@ func _shape(ed, ob: Dictionary) -> Dictionary:
 	if _art.has(key): return _art[key]
 	var image: Image = ed.view._obj_img.get(key, ob.def.get("_img"))
 	var foot: Vector2 = ed.view.batcher_foot(key, ob.def)
-	if image == null:
+	if image == null or (key.ends_with("|F") and not ed.view._obj_img.has(key)):
 		var art: Array = ed.view._ob_art(ob)
 		image = art[0]
 		foot = art[1]
@@ -183,7 +184,7 @@ func _hits(ed, surface, pixel: Vector2) -> Array[int]:
 	var found: Array[int] = []
 	for i in items.size():
 		var record: Dictionary = items[i]
-		if filter != 0 and i < ed.map.objects.size() and not passes(ed, ed.map.objects[i]): continue
+		if i < ed.map.objects.size() and not passes(ed, ed.map.objects[i]): continue
 		if not record.shape.is_empty() and record.art_bounds.has_point(point):
 			var src := Vector2i((record.transform.affine_inverse() * point).floor())
 			if Rect2i(Vector2i.ZERO,record.shape.size).has_point(src) and record.shape.mask.get_bitv(src):
@@ -242,7 +243,7 @@ func _range(ed, surface, additive := false) -> void:
 		var record: Dictionary = items[i]
 		if record.polygons.is_empty() or not rect.intersects(record.bounds,true): continue
 		if selected.has(i): continue
-		if filter != 0 and i < ed.map.objects.size() and not passes(ed, ed.map.objects[i]): continue
+		if i < ed.map.objects.size() and not passes(ed, ed.map.objects[i]): continue
 		if rect.encloses(record.bounds):
 			selected.append(i)
 		elif partial:
