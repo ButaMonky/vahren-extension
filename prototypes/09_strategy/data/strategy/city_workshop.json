@@ -369,7 +369,7 @@
         "kind": "background",
         "start": 0.0,
         "end": 3.1,
-        "source": "res://data/strategy/world.png",
+        "source": "res://assets/illustrations/river_gate_twilight.png",
         "properties": {},
         "keys": {},
         "title": "水路の地図"
