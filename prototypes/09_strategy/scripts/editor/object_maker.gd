@@ -56,6 +56,7 @@ class ObjectPreview extends Control:
 		var img: Texture2D = maker.preview_texture()
 		if img != null:
 			var foot: Array = maker.draft.get("foot", [img.get_width() * 0.5, img.get_height()])
+			if maker.draft.has("block"): foot = [maker.block_foot.x, maker.block_foot.y]
 			# anchor は足元の点が来るマスの中の位置（マス単位。省略なら置いたマスの真ん中）。
 			var an: Array = maker.draft.get("anchor", [0.5, 0.5])
 			var ax := float(an[0])
@@ -406,6 +407,15 @@ func preview_texture() -> Texture2D:
 			_loaded_image = ImageTexture.create_from_image(img)
 			_loaded_path = path
 			return _loaded_image
+	# 箱の物・建物は、編集中の中身（draft）から絵を作る（色や屋根を変えるとすぐ下見に出る）
+	if draft.has("block"):
+		var bkey := "draft|%s|%d|%s" % [selected_id, int(draft.get("height", 6)), str(draft.block)]
+		if not _textures.has(bkey):
+			var made: Array = preload("res://scripts/block_art.gd").make(draft, maxi(1, int(draft.get("height", 6))), 0)
+			_textures[bkey] = ImageTexture.create_from_image(made[0])
+			_block_feet[bkey] = made[1]
+		block_foot = _block_feet.get(bkey, Vector2.ZERO)
+		return _textures[bkey]
 	if editor.map == null: return null
 	for id in [selected_id, _source_id]:
 		if id != "" and editor.map.object_defs.has(id):
@@ -418,6 +428,8 @@ func preview_texture() -> Texture2D:
 	return null
 
 var _textures := {}
+var _block_feet := {}
+var block_foot := Vector2.ZERO
 
 
 func _put(key: String, value) -> void:
@@ -448,7 +460,9 @@ func _show_record() -> void:
 	_line("ObjectMakerCategory", "分類", str(draft.get("category", "その他")), func(t): _put("category", t))
 	_form.add_child(editor.make_note("ID：%s%s" % [selected_id, "（新しい物）" if _new else ""]))
 	_form.add_child(_heading("絵"))
-	if draft.has("block"):
+	if draft.has("block") and (draft.block as Dictionary).has("building"):
+		_building_fields()
+	elif draft.has("block"):
 		_form.add_child(editor.make_note("箱の物（高さに合わせて絵をその場で作る）です。上と側面の色を変えられます。"))
 		var block: Dictionary = draft.block
 		for spec in [["top", "上の色"], ["side", "側面の色"]]:
@@ -625,6 +639,45 @@ func import_link_image(mask: int, source: String) -> bool:
 	_message.text = "「%s」の絵を取り込みました" % link_caption(mask)
 	_show_record()
 	return true
+
+
+# 建物（その場で絵を作る）：色・屋根の形・1階の高さ・ドア・日よけ・煙突・屋上
+func _building_fields() -> void:
+	_form.add_child(editor.make_note("建物の絵をその場で作ります。壁の高さは「高さ」、階の数は 高さ ÷ 1階の高さ です。"))
+	var bd: Dictionary = (draft.block as Dictionary).building
+	var set_b := func(k: String, v) -> void:
+		var blk: Dictionary = draft.block
+		var bb: Dictionary = blk.building
+		if v == null: bb.erase(k)
+		else: bb[k] = v
+		blk.building = bb
+		_put("block", blk)
+		_textures.clear()
+	for spec in [["wall", "壁", "#e4d8c0"], ["roof", "屋根", "#c4503c"], ["window", "窓", "#4f6f9c"], ["trim", "ドア・縁", "#7a5a3c"]]:
+		var row := HBoxContainer.new()
+		row.add_child(editor.make_label(spec[1]))
+		var pick := ColorPickerButton.new()
+		pick.name = "ObjectMakerBuilding_" + spec[0]
+		pick.custom_minimum_size = Vector2(80, 28)
+		pick.color = Color.from_string(str(bd.get(spec[0], spec[2])), Color.GRAY)
+		pick.color_changed.connect(func(c: Color): set_b.call(spec[0], "#" + c.to_html(false)))
+		row.add_child(pick)
+		_form.add_child(row)
+	var kind_row := HBoxContainer.new()
+	kind_row.add_child(editor.make_label("屋根の形"))
+	var kinds := OptionButton.new()
+	kinds.name = "ObjectMakerRoofKind"
+	var kind_ids := ["gable", "hip", "flat"]
+	for k in ["切妻（三角）", "寄棟（四方に傾く）", "平ら（ビル）"]: kinds.add_item(k)
+	kinds.select(maxi(0, kind_ids.find(str(bd.get("roof_kind", "gable")))))
+	kinds.item_selected.connect(func(i): set_b.call("roof_kind", kind_ids[i]))
+	kind_row.add_child(kinds)
+	_form.add_child(kind_row)
+	_number("ObjectMakerFloorH", "1階の高さ", float(bd.get("floor_h", 7)), 4, 20, func(v): set_b.call("floor_h", int(v)))
+	_check("ObjectMakerDoor", "ドア", bool(bd.get("door", true)), func(on): set_b.call("door", on))
+	_check("ObjectMakerChimney", "煙突", bool(bd.get("chimney", false)), func(on): set_b.call("chimney", on if on else null))
+	_check("ObjectMakerRooftop", "屋上の機械（平らな屋根）", bool(bd.get("rooftop", false)), func(on): set_b.call("rooftop", on if on else null))
+	_check("ObjectMakerAwning", "日よけ", bd.has("awning"), func(on): set_b.call("awning", "#3f8a5a" if on else null))
 
 
 func _toggle_cell(c: Vector2i, pressed: bool) -> void:

@@ -14,10 +14,13 @@ static var _cache := {}
 # link：つながる物の隣の仲間（1 東・2 南・4 西・8 北の足し算）。-1 はつながりを見ない（一覧の絵など）。
 # 仲間がいる辺には胸壁を付けないので、並べると1本の城壁に見える
 static func make(def: Dictionary, h: int, dir: int, link := -1) -> Array:
+	var b: Dictionary = def["block"]
+	if b.has("building"):
+		# 建物（民家・商店・ビルなど）は別の係が描く
+		return load("res://scripts/building_art.gd").make(def, h)
 	var key := "%s|%d|%d|%d" % [String(def.get("name", "")), h, dir, link]
 	if _cache.has(key):
 		return _cache[key]
-	var b: Dictionary = def["block"]
 	var top := Color(String(b.get("top", "#aaaaaa")))
 	var side := Color(String(b.get("side", "#888888")))
 	var pattern := String(b.get("pattern", "plain"))
