@@ -7,6 +7,7 @@ signal play_requested(scenario: Dictionary)
 const Document := preload("scenario_authoring.gd")
 const StrategyData := preload("strategy_data.gd")
 const EventEditor := preload("scenario_event_editor.gd")
+const DataLoader := preload("res://scripts/data_loader.gd")
 const DEFAULT := "res://data/strategy/scenario.json"
 const ACTIONS := {"select": "選ぶ・動かす", "add": "拠点を足す", "road": "道を引く", "retreat": "退却路を引く"}
 
@@ -245,10 +246,9 @@ func _refresh() -> void:
 		for f: Dictionary in doc.data.factions:
 			owners[f.id] = f.name
 		_options("持ち主", owners, String(base.get("owner", "")), func(value: String): base.owner = value)
-		_line("戦う地図", String(base.get("maps", {}).get("default", "")), func(value: String):
-			var maps: Dictionary = base.get("maps", {})
-			maps["default"] = value
-			base.maps = maps)
+		var battle_map := String(base.get("maps", {}).get("default", ""))
+		_line("戦う地図", battle_map, _assign_battle_map.bind(base))
+		_button(_inspector, "ゲーム用の地図を選ぶ…", _choose_battle_map.bind(base, battle_map))
 		_button(_inspector, "この拠点を削除…", _confirm_remove)
 	map_canvas.queue_redraw()
 
@@ -387,6 +387,42 @@ func _open_events() -> void:
 	events.edited.connect(mark_dirty)
 	events.close_requested.connect(events.queue_free)
 	add_child(events)
+
+
+func _assign_battle_map(path: String, base: Dictionary) -> void:
+	var maps: Dictionary = base.get("maps", {})
+	maps["default"] = path
+	base.maps = maps
+
+
+func _choose_battle_map(base: Dictionary, current_path: String) -> void:
+	var dialog := FileDialog.new()
+	dialog.title = "戦う地図を選ぶ"
+	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.filters = PackedStringArray(["*.json ; ゲーム用の地図"])
+	var start := "res://data/maps" if current_path.is_empty() else DataLoader.battle_map_path(current_path).get_base_dir()
+	dialog.current_dir = ProjectSettings.globalize_path(start)
+	dialog.file_selected.connect(func(path: String):
+		var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if _is_exported_map(data):
+			_assign_battle_map(ProjectSettings.localize_path(path), base)
+			mark_dirty()
+			_refresh()
+			_status.text = "戦う地図を指定しました　" + path.get_file()
+		else:
+			_status.text = "ゲーム用の地図を選んでください。マップエディターで「ゲーム用に書き出す」を使います。"
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered_ratio(0.65)
+
+
+func _is_exported_map(data: Variant) -> bool:
+	if not data is Dictionary or data.get("format") != "vahren-map" or data.has("editor_layers"):
+		return false
+	var version = data.get("version")
+	return version == 1 or version == 2
 
 
 func _choose_background() -> void:

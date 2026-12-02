@@ -28,7 +28,7 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 	var dy := float(from["y"]) - float(to["y"])
 	var dir := ("west" if dx < 0 else "east") if absf(dx) > absf(dy) else ("north" if dy < 0 else "south")
 	# 地図に攻め口（配置区域）があって向きが合わないときは、地図の攻め口を使う
-	var md = DataLoader.load_json("res://data/" + map_path)
+	var md = DataLoader.load_json(DataLoader.battle_map_path(map_path))
 	if md != null:
 		var dirs: Array = []
 		for d in md.get("deploy", []):
