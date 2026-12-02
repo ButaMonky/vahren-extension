@@ -11,8 +11,10 @@ const PX := 2          # 高さ1単位の画面のピクセル
 static var _cache := {}
 
 
-static func make(def: Dictionary, h: int, dir: int) -> Array:
-	var key := "%s|%d|%d" % [String(def.get("name", "")), h, dir]
+# link：つながる物の隣の仲間（1 東・2 南・4 西・8 北の足し算）。-1 はつながりを見ない（一覧の絵など）。
+# 仲間がいる辺には胸壁を付けないので、並べると1本の城壁に見える
+static func make(def: Dictionary, h: int, dir: int, link := -1) -> Array:
+	var key := "%s|%d|%d|%d" % [String(def.get("name", "")), h, dir, link]
 	if _cache.has(key):
 		return _cache[key]
 	var b: Dictionary = def["block"]
@@ -23,11 +25,12 @@ static func make(def: Dictionary, h: int, dir: int) -> Array:
 	var legs := bool(b.get("legs", false))
 	var zt := maxi(1, h) * PX                 # 上の面の高さ（ピクセル）
 	var extra := 6 if crenel else 0
-	var W := HW * 2 + 2
-	var Hh := HH * 2 + zt + extra + 2
+	var m := 2 if link >= 0 else 0           # つながる物は、隣へ少しはみ出して継ぎ目を隠す余白
+	var W := HW * 2 + 2 + m * 2
+	var Hh := HH * 2 + zt + extra + 2 + m
 	var img := Image.create_empty(W, Hh, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
-	var ox := HW + 1
+	var ox := HW + 1 + m
 	var oy := zt + extra + 1
 	# 地図の座標 (x, y, z) → 絵の中の位置
 	var P := func(x: float, y: float, z: float) -> Vector2:
@@ -57,18 +60,47 @@ static func make(def: Dictionary, h: int, dir: int) -> Array:
 			_box(img, P, bx[0], bx[1], bx[2], bx[3], 0, bx[4], top, left, right, "plain")
 	else:
 		_box(img, P, 0, 0, 1, 1, 0, zt, top, left, right, pattern)
-	if crenel:
+	if crenel and link < 0:
 		# 胸壁：上の面のふちに小さな出っ張り
 		for t in [0.0, 0.5]:
 			_box(img, P, 0.0 + t, 0.85, 0.25 + t, 1.0, zt, zt + 5, top.lightened(0.05), left, right, "plain")
 			_box(img, P, 0.85, 0.0 + t, 1.0, 0.25 + t, zt, zt + 5, top.lightened(0.05), left, right, "plain")
 		_box(img, P, 0.0, 0.0, 0.25, 0.15, zt, zt + 5, top.lightened(0.05), left, right, "plain")
 		_box(img, P, 0.0, 0.5, 0.15, 0.75, zt, zt + 5, top.lightened(0.05), left, right, "plain")
+	elif crenel:
+		_crenels(img, P, link, zt, top.lightened(0.05), left, right)
 	_outline(img)
+	if link > 0 and not legs and pattern != "steps":
+		# 奥の仲間（西・北）との継ぎ目：輪郭の上から、面を少しだけ隣へ伸ばして塗り直す
+		if link & 4:
+			_fill(img, [P.call(-0.12, 1, 0), P.call(0.03, 1, 0), P.call(0.03, 1, zt), P.call(-0.12, 1, zt)], left, pattern, zt, true)
+			_fill(img, [P.call(-0.12, 0, zt), P.call(0.03, 0, zt), P.call(0.03, 1, zt), P.call(-0.12, 1, zt)], top, "top_" + pattern, zt, false)
+		if link & 8:
+			_fill(img, [P.call(1, -0.12, 0), P.call(1, 0.03, 0), P.call(1, 0.03, zt), P.call(1, -0.12, zt)], right, pattern, zt, false)
+			_fill(img, [P.call(0, -0.12, zt), P.call(1, -0.12, zt), P.call(1, 0.03, zt), P.call(0, 0.03, zt)], top, "top_" + pattern, zt, false)
 	var foot: Vector2 = P.call(0.5, 0.5, 0.0)
 	var out := [img, Vector2(foot.x, foot.y)]
 	_cache[key] = out
 	return out
+
+
+# 胸壁を、仲間のいない辺にだけ並べる。奥（北・西）から手前（南・東）の順に描く
+static func _crenels(img: Image, P: Callable, link: int, zt: float, top: Color, left: Color, right: Color) -> void:
+	var boxes: Array = []
+	var open := func(bit: int) -> bool: return link & bit == 0
+	for t in [0.0, 0.5]:
+		if open.call(8): boxes.append([0.05 + t, 0.0, 0.3 + t, 0.15])    # 北の辺（y=0）
+		if open.call(4): boxes.append([0.0, 0.05 + t, 0.15, 0.3 + t])    # 西の辺（x=0）
+		if open.call(2): boxes.append([0.05 + t, 0.85, 0.3 + t, 1.0])    # 南の辺（y=1）
+		if open.call(1): boxes.append([0.85, 0.05 + t, 1.0, 0.3 + t])    # 東の辺（x=1）
+	# 角は、どちらかの辺が開いていれば柱を立てる（曲がり角の外側がきれいに見える）
+	var corners := [[0.0, 0.0, 8, 4], [0.85, 0.0, 8, 1], [0.0, 0.85, 2, 4], [0.85, 0.85, 2, 1]]
+	for c in corners:
+		if open.call(c[2]) and open.call(c[3]):
+			boxes.append([c[0], c[1], c[0] + 0.15, c[1] + 0.15])
+	boxes.sort_custom(func(p, q): return p[0] + p[1] < q[0] + q[1])
+	for b in boxes:
+		_box(img, P, b[0], b[1], b[2], b[3], zt, zt + 5, top, left, right, "plain")
 
 
 static func _box(img: Image, P: Callable, x0: float, y0: float, x1: float, y1: float, z0: float, z1: float, top: Color, left: Color, right: Color, pattern: String) -> void:

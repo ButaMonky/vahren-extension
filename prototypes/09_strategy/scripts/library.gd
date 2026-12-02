@@ -62,8 +62,31 @@ static func load_objects() -> Dictionary:
 				var r: Array = def["atlas"]
 				def["_img"] = atlas.get_region(Rect2i(int(r[0]), int(r[1]), int(r[2]), int(r[3])))
 				def["image"] = "lib:%s/%s" % [w, id]
+			_load_link_images(def, atlas, "%s/%s" % [ROOT, w])
 			out[id] = def
 	return out
+
+
+# つながる物の絵：links の キー＝つながり（1 東・2 南・4 西・8 北の足し算、"0"〜"15"）、
+# 値＝アトラスの四角 [x, y, 幅, 高さ] か、世界のフォルダからの画像のパス。足元（foot）は元の絵と同じ。
+# 無いつながりは元の絵のまま
+static func _load_link_images(def: Dictionary, atlas: Image, folder: String) -> void:
+	if not def.has("links") or not def.has("connect"):
+		return
+	var imgs := {}
+	for k in def["links"]:
+		var v = def["links"][k]
+		var img: Image = null
+		if v is Array and atlas != null and v.size() == 4:
+			img = atlas.get_region(Rect2i(int(v[0]), int(v[1]), int(v[2]), int(v[3])))
+		elif v is String:
+			var path := String(v) if String(v).begins_with("res://") or String(v).is_absolute_path() else folder.path_join(String(v))
+			if FileAccess.file_exists(path):
+				img = TilesetRes.load_png(path)
+		if img != null:
+			imgs[int(k)] = img
+	if not imgs.is_empty():
+		def["_link_img"] = imgs
 
 
 # 連番と既存の横一列のシートを、同じコマ寸法の横一列画像として渡す。

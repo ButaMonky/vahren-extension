@@ -627,8 +627,11 @@ func _add_statics() -> void:
 
 
 # アトラスの中の物の絵を探すための名前（箱の物は高さと向きも、傷んだ物は状態も含める）
-func obj_key(id: String, def: Dictionary, h: int, dir: int, state := "") -> String:
+func obj_key(id: String, def: Dictionary, h: int, dir: int, state := "", link := -1) -> String:
 	var k := ("%s|%d|%d" % [id, h, dir]) if def.has("block") else id
+	# つながる物は、隣の仲間の向き（link）ごとに絵が違う
+	if link >= 0 and def.has("connect") and (def.has("block") or def.has("_link_img")):
+		k += "|L%d" % link
 	if state != "" and state != "normal":
 		k += "|" + state
 	return k
@@ -646,7 +649,7 @@ func ob_key(ob: Dictionary) -> String:
 			for play in _break_plays:
 				if is_same(play.ob,ob): return _break_key(clip_id,play.frame)
 			return _break_key(clip_id,_break_clips[clip_id].frames.size()-1)
-	return obj_key(String(ob["id"]), ob["def"], sim.map.object_height(ob), int(ob["dir"]), String(ob.get("state", "")))
+	return obj_key(String(ob["id"]), ob["def"], sim.map.object_height(ob), int(ob["dir"]), String(ob.get("state", "")), int(ob.get("link", -1)))
 
 
 # 物の絵（状態つき）を作る：[絵, 足元]
@@ -654,7 +657,9 @@ func _ob_art(ob: Dictionary) -> Array:
 	var def: Dictionary = ob["def"]
 	var base: Array
 	if def.has("block"):
-		base = BlockArt.make(def, maxi(1, sim.map.object_height(ob)), int(ob["dir"]))
+		base = BlockArt.make(def, maxi(1, sim.map.object_height(ob)), int(ob["dir"]), int(ob.get("link", -1)) if def.has("connect") else -1)
+	elif def.has("_link_img") and def["_link_img"].has(int(ob.get("link", -1))):
+		base = [def["_link_img"][int(ob["link"])], Vector2(def["foot"][0], def["foot"][1])]
 	elif def.has("_img"):
 		base = [def["_img"], Vector2(def["foot"][0], def["foot"][1])]
 	else:
@@ -671,8 +676,8 @@ func draw_projected_object(canvas: CanvasItem, ob: Dictionary, point: Vector2, z
 	if def.get("scenery", false) and ob.get("state", "") == "broken": return
 	var key := ob_key(ob)
 	if not _obj_tex.has(key):
-		var image: Image = _obj_img.get(key, def.get("_img"))
-		if image == null: image = _ob_art(ob)[0]
+		var image: Image = _obj_img.get(key)
+		if image == null: image = _ob_art(ob)[0] if def.has("_link_img") or def.has("block") or not def.has("_img") else def["_img"]
 		_obj_tex[key] = ImageTexture.create_from_image(image)
 	var tex: Texture2D = _obj_tex[key]
 	var foot := batcher_foot(key, def)

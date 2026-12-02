@@ -94,6 +94,7 @@ func _draw_fixed_objects() -> void:
 		if ob["def"].get("scenery", false): continue
 		var key:=ob_key(ob)
 		var img:Image=_obj_img.get(key,ob["def"].get("_img"))
+		if ob["def"].has("_link_img") and not _obj_img.has(key):img=_ob_art(ob)[0]
 		if img==null:continue
 		var anchor:Array=ob["def"].get("anchor",[0.5,0.5])
 		var p:=Vector2(ob.x+ob.dx+anchor[0],ob.y+ob.dy+anchor[1])
