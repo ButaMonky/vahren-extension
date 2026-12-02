@@ -317,7 +317,6 @@
   {"id":"street_lamp","x":32,"y":21},
   {"id":"street_lamp","x":12,"y":22},
   {"id":"flag_blue","x":5,"y":14},
-  {"id":"campfire","x":16,"y":15},
   {"id":"flag_red","x":35,"y":16},
   {"id":"torch","x":21,"y":14},
   {"id":"torch","x":25,"y":14},
