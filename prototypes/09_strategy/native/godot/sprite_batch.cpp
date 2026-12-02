@@ -18,6 +18,7 @@ void SpriteBatcher::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_unit_kinds", "kinds"), &SpriteBatcher::set_unit_kinds);
 	ClassDB::bind_method(D_METHOD("set_shadow_kind", "kind"), &SpriteBatcher::set_shadow_kind);
 	ClassDB::bind_method(D_METHOD("add_static", "kind", "pos", "depth", "margin"), &SpriteBatcher::add_static);
+	ClassDB::bind_method(D_METHOD("set_no_reveal_kinds", "kinds"), &SpriteBatcher::set_no_reveal_kinds);
 	ClassDB::bind_method(D_METHOD("add_transformed_static", "kind", "foot", "depth", "margin", "scale", "angle"), &SpriteBatcher::add_transformed_static);
 	ClassDB::bind_method(D_METHOD("set_scenery_region", "region", "width", "types", "points", "transforms", "kind_by_type"), &SpriteBatcher::set_scenery_region);
 	ClassDB::bind_method(D_METHOD("clear_scenery"), &SpriteBatcher::clear_scenery);
@@ -91,6 +92,13 @@ void SpriteBatcher::set_unit_kinds(const PackedInt32Array &k) {
 	unit_kind.resize(k.size());
 	for (int i = 0; i < k.size(); i++) {
 		unit_kind[i] = k[i];
+	}
+}
+
+void SpriteBatcher::set_no_reveal_kinds(const PackedInt32Array &k) {
+	no_reveal.assign(kinds.size(), 0);
+	for (int i = 0; i < k.size(); i++) {
+		if (k[i] >= 0 && k[i] < (int)no_reveal.size()) no_reveal[k[i]] = 1;
 	}
 }
 
@@ -448,7 +456,9 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		uint32_t i = (uint32_t)(key & 0xFFFFFF);
 		if (i < ns) {
 			const Static s = sprite_at(i);
-			pack(col, s.depth, 1, 0, false, s.margin);
+			// 動かない物では「陣営」の印を「網点で抜かない」の印に使う
+			int keep = (s.kind >= 0 && s.kind < (int)no_reveal.size()) ? no_reveal[s.kind] : 0;
+			pack(col, s.depth, 1, keep, false, s.margin);
 			put_static(w + count * FLOATS, s, col);
 			count++;
 			continue;

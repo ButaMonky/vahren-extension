@@ -169,6 +169,8 @@ func _restart(p_seed: int) -> void:
 	_acc = 0.0
 
 
+var _tab_fade := false   # Tab を押している間、木などを薄くしている
+
 func _process(delta: float) -> void:
 	if not paused:
 		_acc += delta * SPEEDS[speed_i]
@@ -217,6 +219,11 @@ func _process(delta: float) -> void:
 		view.terrain_changed(sim.gimmicks.changed)
 		sim.gimmicks.changed.clear()
 	gimmick_view.update(sim.tick * sim.dt + (0.0 if paused else _acc), delta)
+	# Tab を押している間は、木・飾りをまとめて網点で薄くする（部隊を見失ったとき）
+	var tab := Input.is_key_pressed(KEY_TAB)
+	if tab != _tab_fade:
+		_tab_fade = tab
+		view.set_fade_all(0.7 if tab else 0.0)
 	var pan := Vector2(
 		Input.get_axis("ui_left", "ui_right") + float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
 		Input.get_axis("ui_up", "ui_down") + float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
@@ -295,7 +302,7 @@ func _update_hud() -> void:
 	hud.text = ("試作09 %s　｜　%s　｜　経過 %.1f 秒　｜　速さ ×%d　｜　拡大 ×%d　｜　%.0f FPS・計算 %.1f ms・描く準備 %.1f ms・地形の描き直し %.1f ms（%d 回）\n" +
 		"青 %d 体　対　赤 %d 体　｜　選んだ部隊 %d　｜　青の CPU：%s\n" +
 		"[左クリック/ドラッグ] 部隊を選ぶ　[右クリック] 移動・攻撃　[Ctrl+A] 全部選ぶ　[Esc] やめる　[C] 青の CPU 切替\n" +
-		("[Enter] 退却して戦略画面へ　" if not Bridge.battle_request.is_empty() else "") + "[Space] 一時停止　[1][2][3] 速さ　[R] やり直し　[N] 別の種　[ホイール] 拡大縮小　[中ドラッグ / WASD] 移動　[G] マス目　[Z] 影響範囲") % [
+		("[Enter] 退却して戦略画面へ　" if not Bridge.battle_request.is_empty() else "") + "[Space] 一時停止　[1][2][3] 速さ　[R] やり直し　[N] 別の種　[ホイール] 拡大縮小　[中ドラッグ / WASD] 移動　[G] マス目　[Z] 影響範囲　[Tab 押している間] 木を薄く") % [
 		sim.map.name, state, sim.tick * sim.dt, SPEEDS[speed_i], ZOOMS[zoom_i], _fps, _step_ms, view.sprite_ms, view.patch_ms, view.patch_count,
 		sim.alive_count(0), sim.alive_count(1), view.selected.size(), "入" if sim.auto_teams[PLAYER_TEAM] else "切"]
 
