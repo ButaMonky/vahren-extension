@@ -279,6 +279,9 @@ static func obj_props(ob: Dictionary) -> Dictionary:
 	return p
 
 
+# 戦闘中は門（closed_in_battle の物）を閉じる。エディターでは入口として通れる扱い
+var gates_closed := false
+
 # 置かれた順に物を積み上げて、マスごとの上乗せの高さ・足場・通れないマスを作り直す。
 # 足場の物（walkable）を置くと、そのマスの歩ける面は物の上になる（城壁の上・階段・橋）。
 # 足場でない物は、通れない（passable=false）なら通れないマスになる。物の上に物を置くと、上の物はその上の面に立つ
@@ -311,7 +314,7 @@ func rebuild_objects() -> void:
 				obj_add[i] = base + h
 				obj_walk[i] = 1
 				blocked[i] = 0
-			elif not bool(def.get("passable", true)):
+			elif not bool(def.get("passable", true)) or (gates_closed and bool(def.get("closed_in_battle", false)) and String(ob.get("state", "")) != "broken"):
 				blocked[i] = 1
 	_rebuild_links()
 	if _auto_frozen: return

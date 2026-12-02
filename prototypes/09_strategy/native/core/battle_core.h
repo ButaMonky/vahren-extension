@@ -201,6 +201,8 @@ public:
 	void set_squad_formation(int squad, int kind) { if (squad >= 0 && squad < (int)squads.size()) squads[squad].form = kind; }
 	void set_unit_flags(int id, bool fixed, bool auto_target) { if (id >= 0 && id < (int)units.size()) { units[id].fixed = fixed; units[id].auto_target = auto_target; } }
 	void set_squad_hold(int squad, bool on) { if (squad >= 0 && squad < (int)squads.size()) squads[squad].hold = on; }
+	// 作戦の命令をやめて、CPU のふだんの動き（近くの敵を選ぶ）に戻す
+	void release_squad(int squad) { if (squad >= 0 && squad < (int)squads.size()) { Squad &q = squads[squad]; q.manual = false; q.order = ORDER_NONE; q.target_squad = -1; q.path.clear(); } }
 	void finish_setup();
 
 	// ---- 進める ----
@@ -290,6 +292,7 @@ private:
 	void update_squad(Squad &sq);
 	void promote(Squad &sq);
 	void make_path(Squad &sq, const Unit &leader);
+	bool ordered_target(const Unit &u, const Unit &o) const;
 	Vec2 leader_goal(Squad &sq, const Unit &leader);
 	void update_unit(Unit &u);
 	bool can_attack(const Unit &u, const Unit &o) const;
