@@ -9,7 +9,7 @@ var current := ""
 var placement_preview := preload("object_placement_preview.gd").new()
 const Auto := preload("auto_object_actions.gd")
 const Shapes := preload("shapes.gd")
-enum Mode { PLACE, REMOVE, STAIRS, LINE, MOVE, SELECT, BREAK_PREVIEW, SCATTER, ERASE, WALL, PREFAB }
+enum Mode { PLACE, REMOVE, STAIRS, LINE, MOVE, SELECT, BREAK_PREVIEW, SCATTER, ERASE, WALL, PREFAB, ALONG }
 var _break_clip := {}
 var _break_cell := Vector2i(-1,-1)
 var _break_elapsed := 0.0
@@ -19,6 +19,9 @@ var _selection_label: Label
 var _use_selected: Button
 const PLACE_HINT := "[左ドラッグ] 配置・直線・移動　[右クリック] 物を拾う　[Q] 回転　[Esc] 直線・移動の取消"
 var spacing := 1
+var along_spacing := 3        # 道に沿って並べる：間隔（マス）
+var along_offset := 1         # 線からの離れ（マス）
+var along_sides := 0          # 0 両側 1 片側（左・上） 2 片側（右・下）
 var scatter := preload("object_scatter.gd").new()
 var wall := preload("object_wall.gd").new()
 var prefab := preload("object_prefab.gd").new()
@@ -121,6 +124,7 @@ func build_options(box: VBoxContainer) -> void:
 	modes.add_item("消す（ブラシ）", Mode.ERASE)
 	modes.add_item("城壁を引く", Mode.WALL)
 	modes.add_item("組み物を置く", Mode.PREFAB)
+	modes.add_item("道に沿って並べる", Mode.ALONG)
 	modes.select(maxi(0, modes.get_item_index(mode)))
 	modes.item_selected.connect(func(i: int) -> void: _choose_mode(modes.get_item_id(i)))
 	box.add_child(modes)
@@ -165,6 +169,25 @@ func build_options(box: VBoxContainer) -> void:
 	if mode == Mode.MOVE:
 		box.add_child(editor.make_note("移したい物をつかみ、移動先で離します。Esc で取消。上に別の物が載っている土台は、上の物から移します。"))
 		return
+	if mode == Mode.ALONG:
+		hint = "[ドラッグ] 道に沿って線を引く：線の両脇に、間隔をあけて並べる（街灯・街路樹など）"
+		box.add_child(editor.make_label("間隔（マス）"))
+		var sp: SpinBox = editor._spin(1, 64, along_spacing)
+		sp.name = "AlongSpacing"
+		sp.value_changed.connect(func(v: float) -> void: along_spacing = int(v))
+		box.add_child(sp)
+		box.add_child(editor.make_label("線からの離れ（マス）"))
+		var off: SpinBox = editor._spin(0, 16, along_offset)
+		off.name = "AlongOffset"
+		off.value_changed.connect(func(v: float) -> void: along_offset = int(v))
+		box.add_child(off)
+		var sides := OptionButton.new()
+		sides.name = "AlongSides"
+		for t in ["両側", "片側（左・奥）", "片側（右・手前）"]: sides.add_item(t)
+		sides.select(along_sides)
+		sides.item_selected.connect(func(i: int) -> void: along_sides = i)
+		box.add_child(sides)
+		box.add_child(editor.make_note("道路の真ん中をドラッグすると、道の両脇に並びます（離れ 1）。0 にすると線の上に並びます。"))
 	if mode == Mode.LINE:
 		box.add_child(editor.make_label("配置間隔（マス）"))
 		var interval: SpinBox = editor._spin(1, 64, spacing)
@@ -299,6 +322,24 @@ func apply(cells: Array[Vector2i]) -> void:
 			_stairs_end = cells[0]
 
 
+# 道に沿って並べる場所：線の上を間隔ごとに進み、線と直角の向きへ離れた両脇（または片側）
+func along_sites(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var path := Shapes.line_cells(a, b, 0, editor.map)
+	var d := b - a
+	var perp := Vector2i(0, 1) if absi(d.x) >= absi(d.y) else Vector2i(1, 0)
+	var offsets: Array[Vector2i] = []
+	if along_offset == 0: offsets = [Vector2i.ZERO]
+	else:
+		if along_sides in [0, 1]: offsets.append(-perp * along_offset)
+		if along_sides in [0, 2]: offsets.append(perp * along_offset)
+	for i in range(0, path.size(), maxi(1, along_spacing)):
+		for o in offsets:
+			var c: Vector2i = path[i] + o
+			if editor.map.in_bounds(c) and not out.has(c): out.append(c)
+	return out
+
+
 # 配置予定のマスを、始点から指定した間隔で拾う。
 func _line_sites(last: Vector2i) -> Array[Vector2i]:
 	var sites: Array[Vector2i] = []
@@ -361,6 +402,12 @@ func end_stroke() -> void:
 			if not editor.move_object(_moving, editor._hover - _stairs_start):
 				editor._message("移せません。空き・地図の端・上に載った物を確認してください")
 		_moving = -1
+		return
+	if mode == Mode.ALONG and _stairs_start.x >= 0 and editor.map.in_bounds(editor._hover):
+		var asites := along_sites(_stairs_start, editor._hover)
+		var aplaced: int = editor.place_object_line(current, asites, height if _def().get("adjustable", false) else -1, dir)
+		editor._message("道に沿って %d 個並べました・%d か所見送り" % [aplaced, asites.size() - aplaced])
+		_stairs_start = Vector2i(-1, -1)
 		return
 	if mode == Mode.LINE and _stairs_start.x >= 0 and editor.map.in_bounds(editor._hover):
 		var sites := _line_sites(editor._hover)
@@ -548,10 +595,10 @@ func draw_projected_preview(node: Node2D, surface) -> void:
 		placement_preview.draw_site(editor,node,surface,moved,index,true,false,reason)
 		return
 	var h := height if bool(_def().get("adjustable",false)) else -1
-	if editor._painting and mode in [Mode.LINE,Mode.STAIRS]:
+	if editor._painting and mode in [Mode.LINE,Mode.STAIRS,Mode.ALONG]:
 		if _stairs_start.x < 0: return
-		if mode == Mode.LINE:
-			var sites := _line_sites(c)
+		if mode in [Mode.LINE, Mode.ALONG]:
+			var sites := _line_sites(c) if mode == Mode.LINE else along_sites(_stairs_start, c)
 			var index := placement_preview.index_for(editor,current,h,-1).duplicate(true)
 			for i in sites.size():
 				var ob: Dictionary = editor.make_object(current,sites[i],h,dir)
