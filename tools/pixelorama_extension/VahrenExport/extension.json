@@ -1,0 +1,10 @@
+{
+	"name": "VahrenExport",
+	"display_name": "迫真戦記：素材ライブラリへ書き出す",
+	"description": "描いたアニメを vahren-extension の素材ライブラリ（library/<世界>/anims と library.json）へ書き出す。ひし形 32×16 の格子と足元の点を表示する。",
+	"author": "vahren-extension",
+	"version": "0.1",
+	"license": "MIT",
+	"supported_api_versions": [10],
+	"nodes": ["Main.tscn"]
+}

@@ -18,8 +18,8 @@
   "haystack": {"name": "干し草", "category": "小物", "atlas": [0, 254, 36, 38], "foot": [18, 28], "cells": [[0, 0]], "passable": true, "hp": 30, "armor": 0, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
   "well": {"name": "井戸", "category": "町", "atlas": [0, 203, 36, 50], "foot": [18, 40], "cells": [[0, 0]], "passable": false, "height": 8},
   "torch": {"name": "松明", "category": "小物", "atlas": [37, 203, 36, 50], "foot": [18, 40], "cells": [[0, 0]], "passable": true},
-  "flag_blue": {"name": "青い旗", "category": "陣", "atlas": [281, 0, 36, 60], "foot": [18, 50], "cells": [[0, 0]], "passable": true},
-  "flag_red": {"name": "赤い旗", "category": "陣", "atlas": [318, 0, 36, 60], "foot": [18, 50], "cells": [[0, 0]], "passable": true},
+  "flag_blue": {"anim": "flag_blue_wave", "name": "青い旗", "category": "陣", "atlas": [281, 0, 36, 60], "foot": [18, 50], "cells": [[0, 0]], "passable": true},
+  "flag_red": {"anim": "flag_red_wave", "name": "赤い旗", "category": "陣", "atlas": [318, 0, 36, 60], "foot": [18, 50], "cells": [[0, 0]], "passable": true},
   "statue": {"name": "石像", "category": "町", "atlas": [244, 0, 36, 64], "foot": [18, 54], "cells": [[0, 0]], "passable": false, "height": 8, "hp": 600, "armor": 6, "broken": {"passable": true, "walkable": false, "height": 0}},
   "cannon": {"name": "大砲（飾り）", "category": "陣", "atlas": [370, 203, 36, 40], "foot": [18, 30], "cells": [[0, 0]], "passable": true},
   "cart": {"name": "荷車", "category": "小物", "atlas": [296, 203, 36, 42], "foot": [18, 32], "cells": [[0, 0]], "passable": false, "height": 8, "hp": 80, "armor": 1, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
@@ -42,6 +42,8 @@
   "block_dirt": {"name": "土の盛り土", "category": "地形", "height": 6, "adjustable": true, "walkable": true, "block": {"top": "#8a6a44", "side": "#6a4e30", "pattern": "plain"}, "cells": [[0, 0]], "passable": false}
  },
  "anims": {
+  "flag_blue_wave": {"name":"青い旗が揺れる","sequence":["anims/flag_blue_wave/001.png","anims/flag_blue_wave/002.png","anims/flag_blue_wave/003.png","anims/flag_blue_wave/004.png"],"fps":6,"foot":[18,50]},
+  "flag_red_wave": {"name":"赤い旗が揺れる","sequence":["anims/flag_red_wave/001.png","anims/flag_red_wave/002.png","anims/flag_red_wave/003.png","anims/flag_red_wave/004.png"],"fps":6,"foot":[18,50]},
   "poison_bubbles": {"name":"毒沼の泡","sequence":["anims/poison_bubbles/001.png","anims/poison_bubbles/002.png","anims/poison_bubbles/003.png","anims/poison_bubbles/004.png","anims/poison_bubbles/005.png","anims/poison_bubbles/006.png"],"fps":10,"foot":[12,18]},
   "snowman_crush": {"name":"雪だるまが潰れる","sequence":["anims/snowman_crush/001.png","anims/snowman_crush/002.png","anims/snowman_crush/003.png","anims/snowman_crush/004.png","anims/snowman_crush/005.png","anims/snowman_crush/006.png"],"fps":8,"foot":[18,43]},
   "boulder": {"name": "転がる岩", "image": "anims/boulder.png", "frames": 8, "fps": 14, "foot": [12, 22]}
