@@ -15,6 +15,7 @@ const TYPES := [
 	["terrain", "地形の変化", "#c49a6c", "土砂崩れなど。変化後の形を描いて作る（計算に効く）"],
 	["particles", "粒子", "#d8c8a8", "土煙・かけらなど。範囲の地面から出す"],
 	["sprite", "コマ送りの絵", "#e0a0d0", "転がる岩など。道筋に沿って動かす"],
+	["object_change", "物・足場の差し替え", "#e9bc7e", "指定した時刻に物を別の素材へ変える"],
 	["hazard", "当たり判定", "#ff5f5f", "中にいるユニットにダメージ・押し流し（計算に効く）"],
 ]
 const EASES := ["linear", "in", "out", "inout", "step"]
@@ -52,6 +53,7 @@ static func make(type: String, t: float, map) -> Dictionary:
 		"terrain": return {"type": type, "t0": t, "duration": 2.0, "ease": "in", "cells": []}
 		"particles": return {"type": type, "preset": "dust", "t0": t, "t1": t + 4, "area": area, "rate": [[t, 0, "out"], [t + 0.8, 1, "linear"], [t + 3, 1, "in"], [t + 4, 0]]}
 		"sprite": return {"type": type, "anim": "boulder", "fps": 14, "playback": "loop", "appearance": {"bounce": 3.0}, "paths": [[[t, cx - 4, cy], [t + 2, cx + 4, cy]]]}
+		"object_change": return {"type": type, "at": t, "object": "", "area": "", "from": "", "to": ""}
 		"hazard": return {"type": type, "t0": t, "t1": t + 3, "shape": "rect", "rect": area, "dps": 20, "push": [0, 0]}
 	return {"type": type}
 
@@ -63,6 +65,11 @@ static func key_lists(tr: Dictionary) -> Array:
 		if tr.has(k) and tr[k] is Array:
 			out.append(k)
 	return out
+
+
+# 当たり判定は終わりのコマを含まない。戦闘側の刻みと同じ範囲を下見に出す。
+static func hazard_active_at(track: Dictionary, tick: int, rate: int) -> bool:
+	return tick >= roundi(float(track.get("t0", 0.0)) * rate) and tick < roundi(float(track.get("t1", 0.0)) * rate)
 
 
 # 棒として描く時間の幅（無ければ Vector2(-1, -1)）
@@ -99,6 +106,8 @@ static func span(tr: Dictionary) -> Vector2:
 # ◆ で描く時刻（ドラッグで動かせる）。[項目の名前, 番号, 時刻] の並び
 static func marks(tr: Dictionary) -> Array:
 	var out: Array = []
+	if tr["type"] == "object_change":
+		return [["object_change_at", 0, float(tr.get("at", 0.0))]]
 	if tr["type"] == "lightning":
 		for i in tr["at"].size():
 			out.append(["at", i, float(tr["at"][i])])
@@ -113,6 +122,9 @@ static func marks(tr: Dictionary) -> Array:
 
 static func set_mark_time(tr: Dictionary, list: String, i: int, t: float) -> void:
 	t = maxf(0.0, snappedf(t, 0.1))
+	if list == "object_change_at":
+		tr["at"] = t
+		return
 	if list == "at":
 		tr["at"][i] = t
 		return
@@ -192,9 +204,15 @@ static func fields(type: String) -> Array:
 			return [{"key": "anim", "label": "絵", "kind": "choice", "choices": "anims"},
 				{"key": "fps", "label": "1秒のコマ数", "kind": "number", "min": 1, "max": 60, "step": 1},
 				{"key": "paths", "label": "道筋", "kind": "paths"}]
+		"object_change":
+			return [{"key": "at", "label": "差し替える時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.05},
+				{"key": "object", "label": "名前付きの物（個別に変える場合）", "kind": "choice", "choices": "named_objects"},
+				{"key": "area", "label": "区域（物の指定が空のとき）", "kind": "choice", "choices": "named_areas"},
+				{"key": "from", "label": "変更前の素材で絞る", "kind": "choice", "choices": "object_materials"},
+				{"key": "to", "label": "変更後の素材", "kind": "choice", "choices": "object_materials"}]
 		"hazard":
-			return [{"key": "t0", "label": "始まり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
-				{"key": "t1", "label": "終わり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+			return [{"key": "t0", "label": "始まり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.0333333333333333},
+				{"key": "t1", "label": "終わり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.0333333333333333},
 				{"key": "rect", "label": "範囲", "kind": "rect"},
 				{"key": "dps", "label": "1秒あたりのダメージ", "kind": "number", "min": 0, "max": 9999, "step": 1},
 				{"key": "push", "label": "押し流す向き（マス/秒）", "kind": "vec2"},
@@ -208,6 +226,27 @@ static func choices(name: String, editor) -> Array:
 			var out: Array = []
 			for i in EASES.size():
 				out.append([EASES[i], EASE_NAMES[i]])
+			return out
+		"named_areas":
+			var out: Array = [["", "なし"]]
+			var names: Array = editor.map.areas.keys()
+			names.sort()
+			for label in names:
+				out.append([label, label])
+			return out
+		"named_objects":
+			var out: Array = [["", "なし"]]
+			for instance: Dictionary in editor.map.objects:
+				var label := String(instance.get("event_name", ""))
+				if not label.is_empty():
+					out.append([label, label])
+			return out
+		"object_materials":
+			var out: Array = [["", "指定なし"]]
+			var ids: Array = editor.map.object_defs.keys()
+			ids.sort()
+			for id in ids:
+				out.append([id, String(editor.map.object_defs[id].get("name", id))])
 			return out
 		"terrains":
 			var out: Array = []

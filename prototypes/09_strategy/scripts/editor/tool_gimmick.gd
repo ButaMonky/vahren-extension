@@ -5,6 +5,7 @@
 # 再生すると、地図の上で台本を実際に動かす（計算に効く部分も、見た目の部分も）。止めると地図はもとに戻る。
 extends "res://scripts/editor/editor_tool.gd"
 
+const EventList := preload("res://scripts/editor/gimmick_event_list.gd")
 const Schema := preload("res://scripts/editor/gimmick_schema.gd")
 const TimelineView := preload("res://scripts/editor/timeline_view.gd")
 const BattleSim := preload("res://scripts/battle_sim.gd")
@@ -27,11 +28,17 @@ var _timeline: TimelineView
 var _time_label: Label
 var _play_button: Button
 var _props: VBoxContainer
-var _box: VBoxContainer
+var _events: VBoxContainer
+var _add_track: MenuButton
+var _selected_path := ""
+var _event_map_id := 0
+var _seen_docs: Array = []
 
 # 再生（試しに動かす）
 var _preview := false
 var _snap_terrain: Array = []
+var _snap_objects: Array = []
+var _snap_cover := {}
 var _snap_heights := PackedInt32Array()
 var _snap_edge := PackedByteArray()
 var _psim                       # 台本を動かすための計算（ユニットなし）
@@ -65,6 +72,120 @@ func doc() -> Dictionary:
 	return docs[doc_i]["data"]
 
 
+func select_event(i: int) -> void:
+	stop()
+	var docs: Array = editor.gimmick_docs
+	doc_i = clampi(i, 0, maxi(0, docs.size() - 1))
+	_selected_path = String(docs[doc_i].path) if not docs.is_empty() else ""
+	selected = -1
+	picking = ""
+	time = 0.0
+	_refresh_events()
+	_redraw()
+
+
+func _event_titles() -> Array:
+	return editor.gimmick_docs.map(func(d): return String(d.data.get("name", d.path)))
+
+
+func add_event() -> void:
+	var title := String(editor.unique_name("新しいイベント", _event_titles()))
+	editor.new_gimmick_doc(title)
+	select_event(editor.gimmick_docs.size() - 1)
+
+
+func duplicate_event() -> void:
+	if doc().is_empty():
+		return
+	var copied := doc().duplicate(true)
+	copied.name = editor.unique_name(String(copied.get("name", "イベント")) + "の写し", _event_titles())
+	editor.new_gimmick_doc("", copied)
+	select_event(editor.gimmick_docs.size() - 1)
+
+
+func remove_event() -> void:
+	if doc().is_empty():
+		return
+	stop()
+	editor.begin_meta_edit()
+	editor.map.gimmicks.erase(editor.gimmick_docs[doc_i].path)
+	editor.gimmick_docs.remove_at(doc_i)
+	editor.end_meta_edit()
+	select_event(doc_i)
+
+
+func rename_event(value: String) -> String:
+	var event := doc()
+	var name := value.strip_edges()
+	if name.is_empty():
+		return "イベント名を入力してください"
+	if name == event.get("name", ""):
+		return ""
+	if _event_titles().has(name):
+		return "同じ名前のイベントがあります"
+	editor.begin_meta_edit()
+	event.name = name
+	editor.end_meta_edit()
+	_redraw()
+	return ""
+
+
+func set_event_start(seconds: float) -> void:
+	var event := doc()
+	var previous: Variant = event.get("start", {})
+	var timing: Dictionary = previous.duplicate() if previous is Dictionary else {"type": "time"}
+	if float(timing.get("t", 0)) == seconds:
+		return
+	editor.begin_meta_edit()
+	timing["t"] = seconds
+	event.start = timing
+	editor.end_meta_edit()
+
+
+func set_event_trigger(area: String, object_name: String, lua: String) -> void:
+	var event := doc()
+	if lua.strip_edges().is_empty() and area.is_empty() and object_name.is_empty():
+		if not event.has("trigger"):
+			return
+		editor.begin_meta_edit()
+		event.erase("trigger")
+	else:
+		var trigger := {"area": area, "object": object_name, "lua": lua}
+		if event.get("trigger", {}) == trigger:
+			return
+		editor.begin_meta_edit()
+		event.trigger = trigger
+	editor.end_meta_edit()
+
+
+func _refresh_events() -> void:
+	_event_map_id = editor.map.get_instance_id()
+	_seen_docs = editor.gimmick_docs
+	if is_instance_valid(_events):
+		_events.refresh()
+	if is_instance_valid(_add_track):
+		_add_track.disabled = doc().is_empty()
+	_build_props()
+
+
+# 履歴や地図タブの切替後も、再生対象は台本の番号ではなく同じ保存名で選び直す。
+func _sync_event_selection() -> void:
+	var map_id: int = editor.map.get_instance_id()
+	if map_id != _event_map_id:
+		doc_i = 0
+		selected = -1
+		picking = ""
+		time = 0.0
+	else:
+		for i in editor.gimmick_docs.size():
+			if editor.gimmick_docs[i].path == _selected_path:
+				doc_i = i
+				return
+		selected = -1
+	doc_i = clampi(doc_i, 0, maxi(0, editor.gimmick_docs.size() - 1))
+	_selected_path = String(editor.gimmick_docs[doc_i].path) if not editor.gimmick_docs.is_empty() else ""
+
+
 func tracks() -> Array:
 	var d := doc()
 	return d.get("tracks", []) if not d.is_empty() else []
@@ -89,6 +210,13 @@ func edit_end() -> void:
 
 # 台本が変わった（再生中なら、その時間の様子を作り直す）
 func changed() -> void:
+	if not is_same(_seen_docs, editor.gimmick_docs):
+		var old_path := _selected_path
+		_sync_event_selection()
+		if old_path != _selected_path:
+			stop()
+			time = 0.0
+		_refresh_events()
 	if _preview:
 		if doc().is_empty():
 			stop()
@@ -99,7 +227,13 @@ func changed() -> void:
 
 func _redraw() -> void:
 	if is_instance_valid(_timeline):
+		_timeline.fit_if_event_changed()
 		_timeline.queue_redraw()
+	if is_instance_valid(_frame_sheet) and _frame_sheet.visible:
+		_frame_sheet.sync()
+	if is_instance_valid(_bulk_key_button):
+		var trs := tracks()
+		_bulk_key_button.disabled = selected < 0 or selected >= trs.size() or Schema.key_lists(trs[selected]).is_empty()
 
 
 # ---------- 道具を選んだ・やめた ----------
@@ -150,6 +284,22 @@ func _make_panel() -> void:
 	note.add_theme_color_override("font_color", Color(0.7, 0.72, 0.78))
 	bar.add_child(note)
 	v.add_child(bar)
+	var views := HBoxContainer.new()
+	var picker := OptionButton.new()
+	picker.name = "GimmickTimelineMode"
+	for caption in ["帯", "項目のキー", "コマ表"]:
+		picker.add_item(caption)
+	picker.tooltip_text = "同じ台本を別の形で表示する"
+	picker.item_selected.connect(_set_timeline_view)
+	views.add_child(picker)
+	var fit: Button = editor._button("全体を表示", func() -> void: _timeline.fit_event())
+	fit.tooltip_text = "選んだイベントの始まりから最後までを時間軸に収める"
+	views.add_child(fit)
+	_bulk_key_button = editor._button("全項目にキー", _add_all_property_keys)
+	_bulk_key_button.tooltip_text = "選んだトラックのすべての項目に、今のコマの値を記録する"
+	_bulk_key_button.disabled = true
+	views.add_child(_bulk_key_button)
+	v.add_child(views)
 	_timeline = TimelineView.new()
 	_timeline.name = "TimelineView"
 	_timeline.tool = self
@@ -157,62 +307,65 @@ func _make_panel() -> void:
 	_timeline.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_timeline.custom_minimum_size = Vector2(0, 200)
 	v.add_child(_timeline)
+	_frame_sheet = preload("gimmick_frame_sheet.gd").new()
+	_frame_sheet.name = "GimmickFrameSheet"
+	_frame_sheet.tool = self
+	_frame_sheet.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_frame_sheet.hide()
+	v.add_child(_frame_sheet)
 	_panel = v
+	_redraw()
+
+
+var _frame_sheet: VBoxContainer
+var _bulk_key_button: Button
+
+
+func _set_timeline_view(index: int) -> void:
+	_timeline.visible = index != 2
+	_frame_sheet.visible = index == 2
+	if index != 2:
+		_timeline.set_display_mode("bands" if index == 0 else "keys")
+	_redraw()
+
+
+func _add_all_property_keys() -> void:
+	var trs := tracks()
+	if selected < 0 or selected >= trs.size():
+		return
+	var tr: Dictionary = trs[selected]
+	var moment := float(roundi(time * RATE)) / float(RATE)
+	var pending: Array[Dictionary] = []
+	for field: Dictionary in Schema.fields(String(tr.type)):
+		var property: String = field.key
+		if field.kind != "keys" or not tr.get(property) is Array:
+			continue
+		var keys: Array = tr[property]
+		if keys.any(func(key): return roundi(float(key[0]) * RATE) == roundi(moment * RATE)):
+			continue
+		var value: Variant = 0.0
+		if not keys.is_empty():
+			value = preload("res://scripts/keyframes.gd").sample(keys, moment)
+			if value is Color:
+				value = "#" + (value as Color).to_html(false)
+		elif field.get("color", false):
+			value = "#ffffff"
+		pending.append({"keys": keys, "value": value})
+	if pending.is_empty():
+		return
+	edit_begin()
+	for addition in pending:
+		preload("motion_key_insert.gd").insert_key(addition.keys, moment, addition.value)
+	edit_end()
+	changed()
 
 
 # ---------- 右の設定欄 ----------
 func build_options(box: VBoxContainer) -> void:
-	_box = box
-	box.add_child(editor.make_note("地図に入れる仕掛け（雨・氾濫・土砂崩れなど）の台本です。地図と一緒に保存され、この地図を使う戦闘ではいつも同じように動きます"))
-	box.add_child(editor.make_label("台本"))
-	var row := HBoxContainer.new()
-	var ob := OptionButton.new()
-	ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for d in editor.gimmick_docs:
-		ob.add_item(String(d["data"].get("name", d["path"])))
-	if editor.gimmick_docs.is_empty():
-		ob.add_item("（台本がありません）")
-		ob.disabled = true
-	else:
-		ob.selected = clampi(doc_i, 0, editor.gimmick_docs.size() - 1)
-	ob.item_selected.connect(func(i: int) -> void:
-		stop()
-		doc_i = i
-		selected = -1
-		editor._select_tool(editor.tool_i))
-	row.add_child(ob)
-	row.add_child(editor._button("新しく", func() -> void:
-		stop()
-		editor.new_gimmick_doc()
-		doc_i = editor.gimmick_docs.size() - 1
-		selected = -1
-		editor._select_tool(editor.tool_i)))
-	box.add_child(row)
-	if editor.gimmick_docs.is_empty():
-		return
-	var name_edit := LineEdit.new()
-	name_edit.text = String(doc().get("name", ""))
-	name_edit.placeholder_text = "台本の名前"
-	name_edit.text_submitted.connect(func(t: String) -> void:
-		edit_begin()
-		doc()["name"] = t
-		edit_end())
-	box.add_child(name_edit)
-	var start_row := HBoxContainer.new()
-	start_row.add_child(editor.make_label("始まり：戦闘開始の"))
-	var st := preload("number_slider.gd").new()
-	st.min_value = 0
-	st.max_value = 9999
-	st.step = 0.5
-	st.value = float(doc().get("start", {}).get("t", 0))
-	st.suffix = "秒後"
-	st.custom_minimum_size = Vector2(120, 0)
-	st.value_changed.connect(func(v: float) -> void:
-		edit_begin()
-		doc()["start"] = {"type": "time", "t": v}
-		editor.end_meta_edit())
-	start_row.add_child(st)
-	box.add_child(start_row)
+	_sync_event_selection()
+	_events = EventList.new()
+	box.add_child(_events)
+	_events.setup(self)
 	var add := MenuButton.new()
 	add.text = "＋ トラックを足す（再生位置に）"
 	add.flat = false
@@ -226,11 +379,12 @@ func build_options(box: VBoxContainer) -> void:
 		changed()
 		_build_props())
 	box.add_child(add)
+	_add_track = add
 	box.add_child(HSeparator.new())
 	_props = VBoxContainer.new()
 	_props.add_theme_constant_override("separation", 4)
 	box.add_child(_props)
-	_build_props()
+	_refresh_events()
 
 
 func _build_props() -> void:
@@ -386,8 +540,9 @@ func _open_animation(tr: Dictionary) -> void:
 
 func _add_keys(tr: Dictionary, k: String, f: Dictionary) -> void:
 	var is_color := bool(f.get("color", false))
+	var group := VBoxContainer.new()
+	_props.add_child(group)
 	for i in tr[k].size():
-		var idx: int = i
 		var key: Array = tr[k][i]
 		var row := HBoxContainer.new()
 		row.add_child(_spin(float(key[0]), 0, 9999, 0.1, func(v: float) -> void:
@@ -412,27 +567,22 @@ func _add_keys(tr: Dictionary, k: String, f: Dictionary) -> void:
 				key[1] = v
 				editor.end_meta_edit()
 				changed()))
-		var ob := OptionButton.new()
-		for j in Schema.EASES.size():
-			ob.add_item(Schema.EASE_NAMES[j])
-		ob.selected = maxi(0, Schema.EASES.find(String(key[2]) if key.size() > 2 else "linear"))
-		ob.tooltip_text = "この点から次の点までの変わり方"
-		ob.item_selected.connect(func(j: int) -> void:
-			edit_begin()
-			if key.size() > 2:
-				key[2] = Schema.EASES[j]
-			else:
-				key.append(Schema.EASES[j])
-			editor.end_meta_edit()
-			changed())
-		row.add_child(ob)
+		var ease_button: Button = editor._button(_ease_label(key), func() -> void:
+			_toggle_ease(group, row, tr[k], key))
+		ease_button.name = "MotionEaseEdit%d" % i
+		ease_button.tooltip_text = "このキーから次のキーまでのイージングを開く"
+		ease_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(ease_button)
 		row.add_child(editor._button("×", func() -> void:
+			var index := _key_index(tr[k], key)
+			if index < 0:
+				return
 			edit_begin()
-			tr[k].remove_at(idx)
+			tr[k].remove_at(index)
 			edit_end()
 			changed()))
-		_props.add_child(row)
-	_props.add_child(editor._button("＋ 再生位置にキーを足す", func() -> void:
+		group.add_child(row)
+	group.add_child(editor._button("＋ 再生位置にキーを足す", func() -> void:
 		edit_begin()
 		var t := snappedf(time, 0.1)
 		var v = "#ffffff" if is_color else (float(tr[k][0][1]) if tr[k].size() > 0 else 0.0)
@@ -442,6 +592,70 @@ func _add_keys(tr: Dictionary, k: String, f: Dictionary) -> void:
 		tr[k].sort_custom(func(a, b): return float(a[0]) < float(b[0]))
 		edit_end()
 		changed()))
+
+
+func _key_index(keys: Array, key: Array) -> int:
+	for i in keys.size():
+		if is_same(keys[i], key):
+			return i
+	return -1
+
+
+func _ease_label(key: Array) -> String:
+	const Ease := preload("motion_ease_editor.gd")
+	var kind := String(key[2]) if key.size() > 2 else "linear"
+	return Ease.NAMES[maxi(0, Ease.KINDS.find(kind))] + "…"
+
+
+func _toggle_ease(group: VBoxContainer, row: HBoxContainer, keys: Array, key: Array) -> void:
+	var old := group.get_node_or_null("MotionEaseEditor")
+	if old != null:
+		var same_segment: bool = old.get_index() == row.get_index() + 1
+		old.finish_drag()
+		group.remove_child(old)
+		old.queue_free()
+		if same_segment:
+			return
+	var index := _key_index(keys, key)
+	if index < 0 or index + 1 >= keys.size():
+		editor._message("最後のキーには次の区間がありません")
+		return
+	var panel := preload("motion_ease_editor.gd").new()
+	panel.name = "MotionEaseEditor"
+	panel.set_segment(String(key[2]) if key.size() > 2 else "linear", key[3] if key.size() > 3 else null)
+	panel.progress_source = _ease_progress.bind(keys, key)
+	panel.edit_started.connect(edit_begin)
+	panel.edit_finished.connect(editor.end_meta_edit)
+	panel.changed.connect(_change_ease.bind(keys, key, row.find_child("MotionEaseEdit*", false, false)))
+	group.add_child(panel)
+	group.move_child(panel, row.get_index() + 1)
+
+
+func _ease_progress(keys: Array, key: Array) -> float:
+	var index := _key_index(keys, key)
+	if index < 0 or index + 1 >= keys.size():
+		return -1.0
+	var duration := float(keys[index + 1][0]) - float(key[0])
+	return (time - float(key[0])) / duration if duration > 0.0 else -1.0
+
+
+func _change_ease(kind: String, handles: Array, keys: Array, key: Array, button: Button) -> void:
+	if _key_index(keys, key) < 0:
+		return
+	key.resize(4 if kind == "curve" else 3)
+	key[2] = kind
+	if kind == "curve":
+		key[3] = handles
+	button.text = _ease_label(key)
+	if not _ease_preview_pending:
+		_ease_preview_pending = true
+		_refresh_ease_preview.call_deferred()
+
+
+var _ease_preview_pending := false
+func _refresh_ease_preview() -> void:
+	_ease_preview_pending = false
+	changed()
 
 
 func Keyframes_sample(keys: Array, t: float) -> float:
@@ -494,34 +708,65 @@ func pick(_c: Vector2i) -> void:
 
 
 func draw_preview(node: Node2D) -> void:
+	draw_projected_preview(node, editor)
+
+
+func draw_projected_preview(node: Node2D, surface) -> void:
 	var trs := tracks()
 	for i in trs.size():
 		var tr: Dictionary = trs[i]
 		var sel := i == selected
+		if tr["type"] == "hazard":
+			if _preview and not Schema.hazard_active_at(tr, _ptick, RATE):
+				continue
+			if tr.get("shape") == "circle" and tr.get("center") is Array:
+				var center := Vector2(float(tr.center[0]), float(tr.center[1]))
+				var color := Schema.color("hazard")
+				editor.draw_ground_circle(node, center, float(tr.get("radius", 0)), Color(color, 0.9), Color(color, 0.12), surface)
+				continue
 		var col := Schema.color(String(tr["type"]))
-		var a := 0.9 if sel else 0.3
+		var a := 0.9 if sel or (_preview and tr["type"] == "hazard") else 0.3
 		for k in ["area", "rect"]:
 			if tr.has(k) and tr[k] is Array and tr[k].size() == 2 and tr[k][0] is Array:
 				var r: Array = tr[k]
 				var rr := Rect2i(int(r[0][0]), int(r[0][1]), int(r[1][0]) - int(r[0][0]) + 1, int(r[1][1]) - int(r[0][1]) + 1)
-				editor.draw_ground_rect(node, rr, Color(col, a), Color(col, 0.10 if sel else 0.0))
+				editor.draw_ground_rect(node, rr, Color(col, a), Color(col, 0.20 if tr["type"] == "hazard" else (0.10 if sel else 0.0)), surface)
 		if tr["type"] == "sprite":
+			if _preview and surface != editor:
+				_draw_projected_sprites(node, surface, tr)
 			for path in tr["paths"]:
 				var pts := PackedVector2Array()
 				for p in path:
-					pts.append(editor._g(float(p[1]), float(p[2])))
+					pts.append(surface._g(float(p[1]), float(p[2])))
 				if pts.size() >= 2:
 					node.draw_polyline(pts, Color(col, a), 2.0)
 				for p in pts:
 					node.draw_circle(p, 3.0, Color(col, a))
 		if tr["type"] == "terrain" and sel:
 			for c in tr["cells"]:
-				var p: Vector2 = editor._g(float(c[0]) + 0.5, float(c[1]) + 0.5)
+				var p: Vector2 = surface._g(float(c[0]) + 0.5, float(c[1]) + 0.5)
 				node.draw_circle(p, 2.0, Color(0.4, 0.7, 1.0, 0.9) if int(c[2]) > 0 else Color(1.0, 0.5, 0.3, 0.9))
 	if picking != "" and picking != "path" and _pick_start.x >= 0 and editor._painting:
 		var a := Vector2i(mini(_pick_start.x, _pick_end.x), mini(_pick_start.y, _pick_end.y))
 		var b := Vector2i(maxi(_pick_start.x, _pick_end.x), maxi(_pick_start.y, _pick_end.y))
-		editor.draw_ground_rect(node, Rect2i(a, b - a + Vector2i.ONE), Color(1, 1, 0.6, 0.95), Color(1, 1, 0.6, 0.15))
+		editor.draw_ground_rect(node, Rect2i(a, b - a + Vector2i.ONE), Color(1, 1, 0.6, 0.95), Color(1, 1, 0.6, 0.15), surface)
+
+
+func _draw_projected_sprites(node: Node2D, surface, track: Dictionary) -> void:
+	var clip := preload("res://scripts/map_anim_clip.gd").get_clip(String(track.get("anim", "")))
+	if clip.is_empty():
+		return
+	var zoom: float = surface.zoom_value
+	var art_scale := zoom * clampf(float(track.get("appearance", {}).get("scale", 1)), 0.1, 8.0)
+	for path: Array in track.get("paths", []):
+		var pose := GimmickView.sample_sprite(path, time, track, editor.view.step)
+		if pose.is_empty():
+			continue
+		var frame: Texture2D = clip.frames[GimmickView.frame_at(track, pose.frame_time, clip.frames.size())]
+		var p: Vector2 = pose.point
+		var foot: Vector2 = surface._g(p.x, p.y) - Vector2(0, float(pose.lift) * zoom)
+		node.draw_texture_rect(frame, Rect2(foot - Vector2(clip.foot) * art_scale, frame.get_size() * art_scale), false,
+			Color(1.0, 1.0, 1.0, float(pose.fade)))
 
 
 func status_text() -> String:
@@ -534,6 +779,8 @@ func status_text() -> String:
 
 # ---------- 再生 ----------
 func process(delta: float) -> void:
+	if _gv != null:
+		_gv.show_map_sprites = not editor.split_view.enabled
 	if playing:
 		var next := time + delta * speed
 		if loop_span and selected >= 0 and selected < tracks().size():
@@ -591,6 +838,8 @@ func _start_preview() -> void:
 	_snap_terrain = editor.map.terrain.duplicate()
 	_snap_heights = editor.map.heights.duplicate()
 	_snap_edge = editor.map.edge.duplicate()
+	_snap_objects = editor.map.objects.duplicate(true)
+	_snap_cover = editor.map.cover.duplicate()
 	_pchanged.clear()
 	_preview = true
 	_make_runner()
@@ -598,24 +847,37 @@ func _start_preview() -> void:
 
 func _make_runner() -> void:
 	_psim = BattleSim.new()
-	var local_doc := doc().duplicate()
+	var local_doc := doc().duplicate(true)
+	local_doc.erase("trigger")
 	local_doc.start = {"type": "time", "t": 0}
 	_psim.setup(editor.map, {"squads": []}, editor.data["units"], editor.data["rules"], 1, [local_doc], {}, {}, false)
 	_ptick = 0
-	if _gv != null:
-		_gv.queue_free()
+	var previous = _gv
 	_gv = GimmickView.new()
+	if previous != null:
+		_gv.inherit_resources(previous)
+		editor.remove_child(previous)
+		previous.queue_free()
+	_gv.show_map_sprites = not editor.split_view.enabled
 	editor.add_child(_gv)
 	_gv.setup(editor.view, editor.camera, _psim.gimmicks)
+	# 0 秒に置いた変化も最初のコマから表示する。
+	_psim.gimmicks.step(0)
 
 
 func _flush_changes() -> void:
 	var ch: Array = _psim.gimmicks.changed
+	if _psim.gimmicks.get("object_track_changed") == true:
+		_psim.gimmicks.object_track_changed = false
+		editor.view.rebuild_batch()
 	if ch.is_empty():
 		return
 	for c in ch:
 		_pchanged[c] = true
+	editor.revision += 1
 	editor.view.terrain_changed(ch)
+	if editor.overview.source == editor.map:
+		editor.overview.update_cells(ch, true)
 	_psim.gimmicks.changed.clear()
 
 
@@ -639,9 +901,31 @@ func _restore_map() -> void:
 	editor.map.terrain = _snap_terrain.duplicate()
 	editor.map.heights = _snap_heights.duplicate()
 	editor.map.edge = _snap_edge.duplicate()
+	editor.map.cover = _snap_cover.duplicate()
+	if editor.map.objects != _snap_objects:
+		editor.map.objects = _snap_objects.duplicate(true)
+		editor.map.rebuild_objects()
+		editor.view.rebuild_batch()
 	if not _pchanged.is_empty():
-		editor.view.terrain_changed(_pchanged.keys())
+		editor.revision += 1
+		var changed_cells: Array[Vector2i] = []
+		changed_cells.assign(_pchanged.keys())
+		editor.view.terrain_changed(changed_cells)
+		if editor.overview.source == editor.map:
+			editor.overview.update_cells(changed_cells, true)
 		_pchanged.clear()
+
+
+# 下見の状態を保存や試験戦闘に渡さず、編集開始時の地面と物を書き出す。
+func preview_map_for_save() -> Dictionary:
+	var objects: Array = editor.map.objects
+	var cover: Dictionary = editor.map.cover
+	editor.map.objects = _snap_objects
+	editor.map.cover = _snap_cover
+	var result: Dictionary = editor.map.to_dict(_snap_terrain, _snap_heights, _snap_edge)
+	editor.map.objects = objects
+	editor.map.cover = cover
+	return result
 
 
 func stop() -> void:
@@ -653,6 +937,8 @@ func stop() -> void:
 	_preview = false
 	_psim = null
 	_snap_terrain = []
+	_snap_objects = []
+	_snap_cover = {}
 	if _gv != null:
 		_gv.queue_free()
 		_gv = null

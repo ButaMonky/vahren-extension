@@ -7,6 +7,8 @@
 extends RefCounted
 
 const Keyframes := preload("res://scripts/keyframes.gd")
+const Trigger := preload("res://scripts/gimmick_trigger.gd")
+const ObjectTracks := preload("res://scripts/gimmick_object_tracks.gd")
 
 # 計算本体がこの係を所有するので、逆向きの参照では寿命を延ばさない。
 var _sim_ref: WeakRef
@@ -20,6 +22,9 @@ var changed: Array[Vector2i] = []   # 変わったマス（表示側が受け取
 var flooded_recent: Array[Vector2i] = []   # 新しく水につかったマス（しぶきの演出用。表示側が空にする）
 var _floods: Array = []
 var _slides: Array = []
+var _pending: Array[Dictionary] = []
+var _object_changes: Array[Dictionary] = []
+var object_track_changed := false # 下見では物の描画一覧も更新する
 
 
 # base_tick：台本の「0秒」に当たる刻み（戦闘の途中で地図が切り替わったときは、その刻み）
@@ -27,17 +32,101 @@ func setup(p_sim, list: Array, base_tick := 0) -> void:
 	sim = p_sim
 	map = sim.map
 	rate = int(sim.rules["tick_rate"])
-	for g in list:
-		var start := base_tick + int(round(float(g.get("start", {}).get("t", 0)) * rate))
-		gimmicks.append({"data": g, "start": start})
-		for tr in g.get("tracks", []):
-			match String(tr["type"]):
-				"flood":
-					_floods.append(_prepare_flood(tr, start))
-				"terrain":
-					_slides.append(_prepare_slide(tr, start))
-				"hazard":
-					_add_hazard(tr, start)
+	gimmicks.clear()
+	_floods.clear()
+	_slides.clear()
+	_pending.clear()
+	_object_changes.clear()
+	object_track_changed = false
+	changed.clear()
+	flooded_recent.clear()
+	for g: Dictionary in list:
+		var delay := int(round(float(g.get("start", {}).get("t", 0)) * rate))
+		var condition = g.get("trigger")
+		if not condition is Dictionary or String(condition.get("lua", "")).strip_edges().is_empty():
+			_activate(g, base_tick + delay)
+			continue
+		var area_name := String(condition.get("area", ""))
+		var object_name := String(condition.get("object", ""))
+		var monitor := Trigger.new()
+		monitor.prepare(String(condition.lua), String(g.get("name", "台本")))
+		_pending.append({"data": g, "area": area_name, "object": object_name, "monitor": monitor,
+			"delay": maxi(0, delay)})
+
+
+func _activate(data: Dictionary, start: int) -> void:
+	gimmicks.append({"data": data, "start": start})
+	for tr in data.get("tracks", []):
+		match String(tr["type"]):
+			"flood":
+				_floods.append(_prepare_flood(tr, start))
+			"terrain":
+				_slides.append(_prepare_slide(tr, start))
+			"hazard":
+				_add_hazard(tr, start)
+			"object_change":
+				_object_changes.append({"track": tr, "tick": _tick_of(start, float(tr.get("at", 0.0)))})
+
+
+# 台本は並び順に1回だけ発動する。対象が同じ待機台本は人数を共有する。
+func _activate_pending(tick: int) -> void:
+	if _pending.is_empty():
+		return
+	var remaining: Array[Dictionary] = []
+	var counts := {}
+	var buildings := {}
+	for structure: Dictionary in sim.structures.list:
+		buildings[structure.unit] = true
+	for entry in _pending:
+		var bounds: Rect2i = map.areas.get(entry.area, Rect2i())
+		var object: Dictionary = map.object_by_event_name(entry.object) if entry.object != "" else {}
+		var monitor = entry.monitor
+		var problem: String = monitor.problem
+		if problem.is_empty() and entry.area != "" and not bounds.has_area():
+			problem = "区域「%s」が見つかりません" % entry.area
+		if problem.is_empty() and entry.object != "" and object.is_empty():
+			problem = "物「%s」を一つに決められません" % entry.object
+		if problem.is_empty():
+			var key: Array = [entry.area, entry.object]
+			if not counts.has(key):
+				counts[key] = _count_units(bounds, object, buildings)
+			var count: Array = counts[key]
+			if monitor.evaluate(count[0], count[1], entry.area != "", tick, rate, count[2]):
+				_activate(entry.data, tick + int(entry.delay))
+				continue
+			problem = monitor.problem
+		if problem.is_empty():
+			remaining.append(entry)
+		else:
+			push_warning("ギミック「%s」の開始条件: %s" % [entry.data.get("name", "台本"), problem])
+	_pending = remaining
+
+
+func _count_units(bounds: Rect2i, object: Dictionary, buildings: Dictionary) -> Array[Vector2i]:
+	var by_area := Vector2i.ZERO
+	var by_object := Vector2i.ZERO
+	var by_footing := Vector2i.ZERO
+	var object_cells := {}
+	if not object.is_empty() and map.object_lift(object) == 0 and map.obj_props(object).get("walkable", false):
+		var surface: int = int(object.base) + map.object_height(object)
+		for cell: Vector2i in map.object_cells(object):
+			if map.in_bounds(cell) and map.obj_add[map.idx(cell)] == surface:
+				object_cells[cell] = true
+	if not bounds.has_area() and object_cells.is_empty():
+		return [by_area, by_object, by_footing]
+	for i in sim.pos.size():
+		var team: int = sim.team[i]
+		if team < 0 or team > 1 or sim.alive[i] == 0 or buildings.has(i):
+			continue
+		var cell := Vector2i(Vector2(sim.pos[i]).floor())
+		var grounded: bool = sim.fly[i] == 0
+		if bounds.has_point(cell):
+			by_area[team] += 1
+			if grounded and map.in_bounds(cell) and map.obj_walk[map.idx(cell)] == 1:
+				by_footing[team] += 1
+		if grounded and object_cells.has(cell):
+			by_object[team] += 1
+	return [by_area, by_object, by_footing]
 
 
 func _tick_of(start: int, sec: float) -> int:
@@ -144,7 +233,7 @@ func _prepare_slide(tr: Dictionary, start: int) -> Dictionary:
 	for c in tr["cells"]:
 		var i: int = int(c[1]) * map.width + int(c[0])
 		cells.append({"i": i, "h0": map.heights[i], "dh": int(c[2]), "terrain": String(c[3]),
-			"delay": int(round(float(c[4]) * rate)) if c.size() > 4 else 0, "switched": false})
+			"delay": int(round(float(c[4]) * rate)) if c.size() > 4 else 0, "switched": false, "finished": false})
 	return {"t0": _tick_of(start, float(tr["t0"])), "dur": maxi(1, int(round(float(tr.get("duration", 1.0)) * rate))),
 		"ease": String(tr.get("ease", "linear")), "cells": cells}
 
@@ -152,8 +241,9 @@ func _prepare_slide(tr: Dictionary, start: int) -> Dictionary:
 func _step_slide(sl: Dictionary, tick: int, out: Dictionary) -> void:
 	for c in sl["cells"]:
 		var t: int = tick - sl["t0"] - c["delay"]
-		if t < 0:
+		if t < 0 or c["finished"]:
 			continue
+		c["finished"] = t >= sl["dur"]
 		var p := Keyframes.ease_t(sl["ease"], float(t) / float(sl["dur"]))
 		var i: int = c["i"]
 		var h: int = c["h0"] + int(round(float(c["dh"]) * p))
@@ -181,10 +271,32 @@ func _add_hazard(tr: Dictionary, start: int) -> void:
 	sim.scenery.add_hazard(h)
 
 
+# 物の通行・足場の変更を地形変更と同じ通知に混ぜる。複数の道具が同じマスに触れても一度だけ送る。
+func _step_object_changes(tick: int, out: Dictionary) -> void:
+	if _object_changes.is_empty():
+		return
+	var remaining: Array[Dictionary] = []
+	for entry in _object_changes:
+		if tick < int(entry.tick):
+			remaining.append(entry)
+			continue
+		var cells := ObjectTracks.apply(map, entry.track)
+		if cells.is_empty():
+			continue
+		object_track_changed = true
+		sim.object_cells_changed.append_array(cells)
+		for cell in cells:
+			var i: int = map.idx(cell)
+			out[i] = [map.heights[i], ""]
+	_object_changes = remaining
+
+
 # ---------- 毎刻み ----------
 # 刻み tick の地形の変化を求めて、地図と C++ の計算の両方に入れる
 func step(tick: int) -> void:
+	_activate_pending(tick)
 	var out := {}   # マスの番号 → [高さ, 地形（空なら変えない）]
+	_step_object_changes(tick, out)
 	for f in _floods:
 		_step_flood(f, tick, out)
 	for sl in _slides:

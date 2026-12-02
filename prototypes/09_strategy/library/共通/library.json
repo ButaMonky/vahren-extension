@@ -56,12 +56,14 @@
   "wall_tower": {"connect": "castle", "name": "石の塔", "category": "城", "height": 28, "adjustable": true, "walkable": true, "block": {"top": "#c4beb2", "side": "#a49e92", "pattern": "brick", "crenel": true, "inset": 0.0}, "cells": [[0, 0]], "passable": false, "hp": 2000, "armor": 8, "broken": {"passable": true, "walkable": true, "height": 4}},
   "stairs_stone": {"name": "石の階段", "category": "城", "height": 6, "adjustable": true, "walkable": true, "directional": true, "block": {"top": "#c8c2b6", "side": "#9a948a", "pattern": "steps"}, "cells": [[0, 0]], "passable": false},
   "platform_wood": {"name": "木の足場", "category": "城", "height": 12, "adjustable": true, "walkable": true, "block": {"top": "#b8894e", "side": "#7a5530", "pattern": "planks", "legs": true}, "cells": [[0, 0]], "passable": false, "hp": 300, "armor": 2, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
+  "bridge_debris": {"name": "崩落した橋の板", "category": "道", "image": "objects/bridge_debris.png", "foot": [16, 12], "cells": [[0, 0]], "passable": true, "walkable": false, "height": 0},
   "bridge_wood": {"name": "木の橋", "category": "道", "height": 2, "adjustable": true, "walkable": true, "block": {"top": "#a8743e", "side": "#6a4422", "pattern": "planks"}, "cells": [[0, 0]], "passable": false},
   "block_dirt": {"name": "土の盛り土", "category": "地形", "height": 6, "adjustable": true, "walkable": true, "block": {"top": "#8a6a44", "side": "#6a4e30", "pattern": "plain"}, "cells": [[0, 0]], "passable": false}
  },
  "anims": {
   "flag_blue_wave": {"name":"青い旗が揺れる","sequence":["anims/flag_blue_wave/001.png","anims/flag_blue_wave/002.png","anims/flag_blue_wave/003.png","anims/flag_blue_wave/004.png"],"fps":6,"foot":[18,50]},
   "flag_red_wave": {"name":"赤い旗が揺れる","sequence":["anims/flag_red_wave/001.png","anims/flag_red_wave/002.png","anims/flag_red_wave/003.png","anims/flag_red_wave/004.png"],"fps":6,"foot":[18,50]},
+  "bridge_collapse": {"name": "木橋の崩落", "sequence": ["anims/bridge_collapse/001.png", "anims/bridge_collapse/002.png", "anims/bridge_collapse/003.png", "anims/bridge_collapse/004.png", "anims/bridge_collapse/005.png", "anims/bridge_collapse/006.png", "anims/bridge_collapse/007.png", "anims/bridge_collapse/008.png"], "fps": 16, "foot": [36, 42]},
   "poison_bubbles": {"name":"毒沼の泡","sequence":["anims/poison_bubbles/001.png","anims/poison_bubbles/002.png","anims/poison_bubbles/003.png","anims/poison_bubbles/004.png","anims/poison_bubbles/005.png","anims/poison_bubbles/006.png"],"fps":10,"foot":[12,18]},
   "snowman_crush": {"name":"雪だるまが潰れる","sequence":["anims/snowman_crush/001.png","anims/snowman_crush/002.png","anims/snowman_crush/003.png","anims/snowman_crush/004.png","anims/snowman_crush/005.png","anims/snowman_crush/006.png"],"fps":8,"foot":[18,43]},
   "boulder": {"name": "転がる岩", "image": "anims/boulder.png", "frames": 8, "fps": 14, "foot": [12, 22]}
