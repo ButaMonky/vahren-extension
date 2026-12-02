@@ -2,6 +2,8 @@
 # 隣接関係を絵の鍵にするので、同じ並びは一枚を共用し、編集履歴や画面の向きに依存しない。
 extends RefCounted
 
+const DecalArt := preload("res://scripts/decal_art.gd")
+
 # 左上、上、右上、左、右、左下、下、右下。マス座標での向き。
 const NEIGHBORS := [Vector2i(-1,-1),Vector2i.UP,Vector2i(1,-1),Vector2i.LEFT,
 	Vector2i.RIGHT,Vector2i(-1,1),Vector2i.DOWN,Vector2i(1,1)]
@@ -38,6 +40,7 @@ func setup(map, tiles) -> void:
 	_cuts.clear()
 	_stencils.clear()
 	_composites.clear()
+	_decal_tiles.clear()
 	_overlays.clear()
 	_top.clear()
 	_textures.clear()
@@ -243,13 +246,42 @@ func tile_for(cell: Vector2i, enabled := true) -> Image:
 	var layer := variant_layer(cell)
 	var base := _base(layer if layer >= 0 else int(_definition(id).layer))
 	var edge: Image = _overlay(cell,id) if enabled else null
-	if edge == null: return base
-	var key := [base.get_instance_id(),edge.get_instance_id()]
+	# 地面に描く物（道路・文字など）は地面の上、かぶせる地形（雪など）の下。かぶせる地形のあるマスでは隠れる
+	var decal: Image = _decal_tile(cell) if not _map.cover.has(cell.y*_map.width+cell.x) else null
+	if edge == null and decal == null: return base
+	var key := [base.get_instance_id(),edge.get_instance_id() if edge != null else 0,decal.get_instance_id() if decal != null else 0]
 	if not _composites.has(key):
 		var result := base.duplicate() as Image
-		result.blend_rect(edge,Rect2i(Vector2i.ZERO,_size),Vector2i.ZERO)
+		if decal != null: result.blend_rect(decal,Rect2i(Vector2i.ZERO,_size),Vector2i.ZERO)
+		if edge != null: result.blend_rect(edge,Rect2i(Vector2i.ZERO,_size),Vector2i.ZERO)
 		_composites[key] = result
 	return _composites[key]
+
+
+# そのマスにかかる地面の絵（ひし形）。無ければ null。同じ組み合わせは作り直さない
+var _decal_tiles := {}
+func _decal_tile(cell: Vector2i) -> Image:
+	var list: Array = _map.decal_at.get(cell.y*_map.width+cell.x, []) if "decal_at" in _map else []
+	if list.is_empty(): return null
+	var key := []
+	for ob: Dictionary in list:
+		key.append([String(ob.id), int(ob.get("link", 0)), int(ob.get("dir", 0)), cell.x - int(ob.x), cell.y - int(ob.y)])
+	if _decal_tiles.has(key): return _decal_tiles[key]
+	var img := Image.create_empty(_size.x,_size.y,false,Image.FORMAT_RGBA8)
+	for ob: Dictionary in list:
+		var top: Image = DecalArt.top_image(ob.def, int(ob.get("link", 0)), int(ob.get("dir", 0)))
+		var sub := Vector2i(cell.x - int(ob.x), cell.y - int(ob.y))
+		var t := DecalArt.TOP
+		for i in _pixel.size():
+			var uv: Vector2 = _uv[i]
+			var px := clampi(sub.x * t + int(uv.x * t), 0, top.get_width() - 1)
+			var py := clampi(sub.y * t + int(uv.y * t), 0, top.get_height() - 1)
+			var c := top.get_pixel(px, py)
+			if c.a <= 0.0: continue
+			var p := Vector2i(_pixel[i])
+			img.set_pixelv(p, img.get_pixelv(p).blend(c))
+	_decal_tiles[key] = img
+	return img
 
 
 # 表示用の絵の番号。未設定や素材がないときは従来の地形の表示を使う。

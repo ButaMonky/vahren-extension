@@ -62,6 +62,9 @@ static func load_objects() -> Dictionary:
 				var r: Array = def["atlas"]
 				def["_img"] = atlas.get_region(Rect2i(int(r[0]), int(r[1]), int(r[2]), int(r[3])))
 				def["image"] = "lib:%s/%s" % [w, id]
+			# 世界のフォルダからの相対パスの絵（地面に描く物など）
+			if def.has("image") and not String(def.image).begins_with("res://") and not String(def.image).begins_with("lib:") and not String(def.image).is_absolute_path():
+				def["image"] = "%s/%s/%s" % [ROOT, w, def.image]
 			_load_link_images(def, atlas, "%s/%s" % [ROOT, w])
 			out[id] = def
 	return out

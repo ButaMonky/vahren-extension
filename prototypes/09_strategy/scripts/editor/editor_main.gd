@@ -20,6 +20,7 @@ const BattleView := preload("res://scripts/battle_view.gd")
 const TilesetRes := preload("res://scripts/tileset.gd")
 const Minimap := preload("res://scripts/minimap.gd")
 const BlockArt := preload("res://scripts/block_art.gd")
+const DecalArt := preload("res://scripts/decal_art.gd")
 const Library := preload("res://scripts/library.gd")
 const EffectData := preload("res://scripts/effect_data.gd")
 
@@ -1328,9 +1329,17 @@ func _placement_index(id: String, h: int, skip := -1) -> Dictionary:
 	var repeated := {}
 	var support := {}
 	var level := h if h >= 0 else int(map.object_defs[id].get("height", 0))
+	# 地面に描く物どうしは重ねられる。地面に描く物は、ほかの物の置き場所をふさがない
+	var placing_decal := bool(map.object_defs[id].get("decal", false))
 	for k in map.objects.size():
 		if k == skip: continue
 		var existing: Dictionary = map.objects[k]
+		if bool(existing.def.get("decal", false)) != placing_decal:
+			continue
+		if placing_decal:
+			if existing.id == id:
+				repeated[Vector3i(existing.x, existing.y, 0)] = true
+			continue
 		var walkable := bool(map.obj_props(existing).get("walkable", false))
 		for cell in map.object_cells(existing):
 			if walkable:
@@ -1345,6 +1354,7 @@ func _placement_index(id: String, h: int, skip := -1) -> Dictionary:
 # 直線の下見も確定も、先に置けた物の足場と占有範囲を次の候補に反映する。
 func _record_placement(index: Dictionary, ob: Dictionary, cells: Array[Vector2i]) -> void:
 	index.repeated[Vector3i(ob.x, ob.y, map.object_height(ob))] = true
+	if ob.def.get("decal", false): return
 	var base := 0
 	for cell in cells: base = maxi(base, int(index.support.get(cell, 0)))
 	for cell in cells:
@@ -3500,6 +3510,8 @@ func swatch(c: Color) -> ImageTexture:
 # 物の絵（そのままの大きさ）。箱の物は高さと向きに合わせて作る
 func object_image(id: String, h := -1, dir := 0) -> Image:
 	var def: Dictionary = map.object_defs[id]
+	if def.get("decal", false):
+		return DecalArt.preview(def, 0, dir)[0]
 	if def.has("block"):
 		return BlockArt.make(def, h if h >= 0 else int(def.get("height", 6)), dir)[0]
 	if def.has("_img"):
@@ -3518,6 +3530,8 @@ func object_texture(id: String, h := -1, dir := 0) -> Texture2D:
 
 func object_foot(id: String, h := -1, dir := 0) -> Vector2:
 	var def: Dictionary = map.object_defs[id]
+	if def.get("decal", false):
+		return DecalArt.preview(def, 0, dir)[1]
 	if def.has("block"):
 		var key := "足|%s|%d|%d" % [id, h, dir]
 		if not _ghost.has(key):

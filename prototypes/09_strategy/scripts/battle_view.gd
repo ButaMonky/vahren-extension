@@ -15,6 +15,7 @@ extends Node2D
 const SlopeRenderer := preload("res://scripts/slope_renderer.gd")
 const TilesetRes := preload("res://scripts/tileset.gd")
 const BlockArt := preload("res://scripts/block_art.gd")
+const DecalArt := preload("res://scripts/decal_art.gd")
 const ObjectDepth := preload("res://shaders/object_depth.gdshader")
 
 const DepthWrite := preload("res://shaders/depth_write.gdshader")
@@ -429,6 +430,7 @@ func _build_batch() -> void:
 
 # 置かれた物の形に応じて一枚だけ素材を登録する。
 func _register_object_art(ob: Dictionary, slots: Dictionary, images: Array) -> void:
+	if ob.def.get("decal", false): return   # 地面に描く物は地形の模様に混ぜる
 	var key := ob_key(ob)
 	if slots.has(key): return
 	var art := _ob_art(ob)
@@ -548,7 +550,7 @@ func _build_atlas() -> void:
 	# 箱の物（城壁など）は、地図に置かれている高さ・向きの分だけ絵を作る
 	for id in sim.map.object_defs:
 		var def = sim.map.object_defs[id]
-		if typeof(def) != TYPE_DICTIONARY or def.has("block"):
+		if typeof(def) != TYPE_DICTIONARY or def.has("block") or def.get("decal", false):
 			continue
 		var key := obj_key(id, def, -1, 0)
 		if def.has("_img"):
@@ -610,6 +612,7 @@ func _add_statics() -> void:
 		var at: Vector2 = world(p.x, p.y, renderer.ground_at(p.x, p.y)) - info["foot"]
 		batcher.add_static(_kind_of[_deco_slot[d["id"]]], at, p.x + p.y, 0.3)
 	for ob in sim.map.objects:
+		if ob.def.get("decal", false): continue
 		var def: Dictionary = ob["def"]
 		var key := ob_key(ob)
 		if not _obj_slot.has(key):
@@ -682,6 +685,8 @@ func ob_key(ob: Dictionary) -> String:
 # 物の絵（状態つき）を作る：[絵, 足元]
 func _ob_art(ob: Dictionary) -> Array:
 	var def: Dictionary = ob["def"]
+	if def.get("decal", false):
+		return DecalArt.preview(def, int(ob.get("link", 0)), int(ob.get("dir", 0)))
 	var base: Array
 	if def.has("block"):
 		base = BlockArt.make(def, maxi(1, sim.map.object_height(ob)), int(ob["dir"]), int(ob.get("link", -1)) if def.has("connect") else -1)
@@ -840,6 +845,7 @@ func batcher_foot(key: String, def: Dictionary) -> Vector2:
 # 物の絵がアトラスにそろっているか（エディターで新しい高さの城壁を置いたときなど）
 func batch_has_all_objects() -> bool:
 	for ob in sim.map.objects:
+		if ob.def.get("decal", false): continue
 		if ob["def"].get("scenery", false) and ob.get("state", "") == "broken": continue
 		if not _obj_slot.has(ob_key(ob)):
 			return false
