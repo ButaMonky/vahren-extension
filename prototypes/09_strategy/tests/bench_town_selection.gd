@@ -44,7 +44,23 @@ func _run() -> void:
 		counts.sort()
 		print(view, " objects=", editor.map.objects.size(), " selected=", selection.selected.size(),
 			" cold_ms=", snappedf(cold, 0.01), " median_ms=", snappedf(counts[4], 0.01))
-		var all_placed: bool = (selection.selected.size() == N and selection.selected[0] == 0
+		var camera_ms: Array[float] = []
+		var correct := true
+		for i in range(7):
+			pane.set_camera(Vector2(55 + i, 47 - i), 0.8 if i % 2 == 0 else 1.2)
+			pane.sync()
+			t = Time.get_ticks_usec()
+			selection._range(editor, pane)
+			camera_ms.append(float(Time.get_ticks_usec() - t) / 1000.0)
+			correct = correct and selection.selected.size() == N
+			var first: Dictionary = editor.map.objects[0]
+			var center := Vector2(first.x, first.y) + Vector2(0.5, 0.5)
+			var point: Vector2 = pane.global_position + pane.project_ground(center)
+			correct = correct and 0 in selection._hits(editor, pane, point)
+		camera_ms.sort()
+		print(view, " after_camera_median_ms=", snappedf(camera_ms[3], 0.01),
+			" max_ms=", snappedf(camera_ms.back(), 0.01))
+		var all_placed: bool = (correct and selection.selected.size() == N and selection.selected[0] == 0
 			and selection.selected.back() == N - 1)
 		selection.selected.clear()
 		selection.selected.append(N - 1)
