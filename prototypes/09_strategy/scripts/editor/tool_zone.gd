@@ -16,7 +16,7 @@ func build_options(box: VBoxContainer) -> void:
 
 
 func build_item_options(box: VBoxContainer) -> void:
-	box.add_child(editor.make_label("形"))
+	box.add_child(editor.make_label("新しく作る形"))
 	var row := HBoxContainer.new()
 	var g := ButtonGroup.new()
 	for i in 2:

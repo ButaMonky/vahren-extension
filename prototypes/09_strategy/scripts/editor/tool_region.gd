@@ -3,10 +3,14 @@
 extends "res://scripts/editor/editor_tool.gd"
 
 var selected := -1                # 一覧の中の番号
+var _selected_name := ""           # 履歴から復元したときに別の区域を選ばない
 var _start := Vector2i(-1, -1)
 var _end := Vector2i(-1, -1)
 var _list: VBoxContainer
 var _name_edit: LineEdit
+var _bounds: GridContainer
+var _bound_fields: Array[SpinBox] = []
+var _apply_bounds: Button
 var circle := false               # true なら、押した所を中心に円を引く
 
 
@@ -44,6 +48,10 @@ func item_rect(it) -> Rect2i:
 	return Rect2i(floori(c.x - r), floori(c.y - r), ceili(r * 2), ceili(r * 2))
 
 
+func set_item_rect(it, rect: Rect2i) -> void:
+	it["rect"] = rect
+
+
 func add_item(it) -> int:
 	items().append(it)
 	return items().size() - 1
@@ -77,6 +85,18 @@ func build_common(box: VBoxContainer, note: String) -> void:
 	_name_edit.text_submitted.connect(func(t: String) -> void: _rename(t))
 	_name_edit.focus_exited.connect(func() -> void: _rename(_name_edit.text))
 	box.add_child(_name_edit)
+	_bounds = GridContainer.new()
+	_bounds.columns = 2
+	_bound_fields.clear()
+	for caption: String in ["左端 X", "上端 Y", "幅", "高さ"]:
+		_bounds.add_child(editor.make_label(caption))
+		var field := SpinBox.new()
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_bound_fields.append(field)
+		_bounds.add_child(field)
+	box.add_child(_bounds)
+	_apply_bounds = editor._button("位置と大きさを適用", _edit_bounds)
+	box.add_child(_apply_bounds)
 	box.add_child(editor.make_label("一覧"))
 	_list = VBoxContainer.new()
 	box.add_child(_list)
@@ -85,18 +105,31 @@ func build_common(box: VBoxContainer, note: String) -> void:
 
 func _rename(t: String) -> void:
 	var arr := items()
-	if selected < 0 or selected >= arr.size() or t.strip_edges() == "" or t == item_name(arr[selected]):
+	var name := t.strip_edges()
+	if selected < 0 or selected >= arr.size() or name.is_empty() or name == item_name(arr[selected]):
 		return
+	for i in arr.size():
+		if i != selected and item_name(arr[i]) == name:
+			_name_edit.text = item_name(arr[selected])
+			editor._message("同じ名前がすでに使われています")
+			return
+	var item = arr[selected]
 	editor.begin_meta_edit()
-	set_item_name(arr[selected], t.strip_edges())
+	set_item_name(item, name)
 	editor.end_meta_edit()
+	arr = items()
+	for i in arr.size():
+		if item_name(arr[i]) == name:
+			selected = i
+			break
 	refresh()
 
 
 func refresh() -> void:
-	if _list == null or not is_instance_valid(_list):
+	if not is_instance_valid(_list):
 		return
 	for ch in _list.get_children():
+		_list.remove_child(ch)
 		ch.queue_free()
 	var arr := items()
 	if selected >= arr.size():
@@ -124,9 +157,92 @@ func refresh() -> void:
 			refresh())
 		row.add_child(del)
 		_list.add_child(row)
-	if _name_edit != null and is_instance_valid(_name_edit):
-		_name_edit.text = item_name(arr[selected]) if selected >= 0 else ""
-		_name_edit.editable = selected >= 0
+	_selected_name = item_name(arr[selected]) if selected >= 0 else ""
+	_name_edit.text = _selected_name
+	_name_edit.editable = selected >= 0
+	_refresh_bounds(arr)
+
+
+func changed() -> void:
+	selected = -1
+	if not _selected_name.is_empty():
+		var arr := items()
+		for i in arr.size():
+			if item_name(arr[i]) == _selected_name:
+				selected = i
+				break
+	_sync()
+	refresh()
+
+
+func _refresh_bounds(arr: Array) -> void:
+	var has_selection := selected >= 0 and selected < arr.size()
+	_bounds.visible = has_selection
+	_apply_bounds.visible = has_selection
+	if not has_selection:
+		return
+	var item = arr[selected]
+	var is_circle: bool = item is Dictionary and item.get("shape", "") == "circle"
+	var values: Array
+	if is_circle:
+		values = [item.center.x, item.center.y, item.radius, 0.0]
+	else:
+		var rect := item_rect(item)
+		values = [rect.position.x, rect.position.y, rect.size.x, rect.size.y]
+	var labels: Array = ["中心 X", "中心 Y", "半径", ""] if is_circle else ["左端 X", "上端 Y", "幅", "高さ"]
+	var limit: int = maxi(editor.map.width, editor.map.height)
+	for i in _bound_fields.size():
+		var label := _bounds.get_child(i * 2) as Label
+		var field := _bound_fields[i]
+		label.text = labels[i]
+		label.visible = not (is_circle and i == 3)
+		field.visible = label.visible
+		field.step = 0.5 if is_circle else 1.0
+		field.min_value = 0 if i < 2 else (0.5 if is_circle else 1.0)
+		field.max_value = limit
+		field.allow_greater = true
+		field.set_value_no_signal(values[i])
+
+
+func _edit_bounds() -> void:
+	var arr := items()
+	if selected < 0 or selected >= arr.size():
+		return
+	var item = arr[selected]
+	if item is Dictionary and item.get("shape", "") == "circle":
+		var center := Vector2(
+			clampf(_bound_fields[0].value, 0.5, editor.map.width - 0.5),
+			clampf(_bound_fields[1].value, 0.5, editor.map.height - 0.5))
+		var radius := clampf(_bound_fields[2].value, 0.5, Vector2(editor.map.width, editor.map.height).length())
+		if item.center != center or item.radius != radius:
+			editor.begin_meta_edit()
+			item.center = center
+			item.radius = radius
+			editor.map.refresh_zone_cells(item)
+			editor.end_meta_edit()
+		refresh()
+		return
+	set_selected_bounds(Rect2i(int(_bound_fields[0].value), int(_bound_fields[1].value),
+		int(_bound_fields[2].value), int(_bound_fields[3].value)))
+
+
+func set_selected_bounds(requested: Rect2i) -> void:
+	var arr := items()
+	if selected < 0 or selected >= arr.size():
+		return
+	var item = arr[selected]
+	if item is Dictionary and item.get("shape", "") == "circle":
+		return
+	var map_size := Vector2i(editor.map.width, editor.map.height)
+	var position := requested.position.clamp(Vector2i.ZERO, map_size - Vector2i.ONE)
+	var rect := Rect2i(position, requested.size.clamp(Vector2i.ONE, map_size - position))
+	if rect != item_rect(item):
+		editor.begin_meta_edit()
+		set_item_rect(item, rect)
+		if item is Dictionary and item.has("effect"):
+			editor.map.refresh_zone_cells(item)
+		editor.end_meta_edit()
+	refresh()
 
 
 # 選んだ物が変わったとき、設定の欄をその物に合わせる（子の道具が使う）
@@ -166,22 +282,40 @@ func end_stroke() -> void:
 
 
 func draw_preview(node: Node2D) -> void:
+	draw_projected_preview(node, editor)
+
+
+func draw_projected_preview(node: Node2D, surface) -> void:
+	var outline := Color(1.0, 0.94, 0.6, 1.0)
+	var fill := Color(1.0, 0.94, 0.6, 0.1)
 	if _start.x < 0 or not editor._painting:
-		return
-	if circle:
-		var c := Vector2(_start) + Vector2(0.5, 0.5)
-		editor.draw_ground_circle(node, c, maxf(0.7, c.distance_to(Vector2(_end) + Vector2(0.5, 0.5))), Color(1, 1, 0.6, 0.9), Color(1, 1, 0.6, 0.15))
+		var arr := items()
+		if selected < 0 or selected >= arr.size():
+			return
+		var item = arr[selected]
+		if item is Dictionary and item.get("shape", "") == "circle":
+			editor.draw_ground_circle(node, item.center, item.radius, outline, fill, surface)
+		else:
+			editor.draw_ground_rect(node, item_rect(item), outline, fill, surface)
+	elif circle:
+		var center := Vector2(_start) + Vector2(0.5, 0.5)
+		var radius := maxf(0.7, center.distance_to(Vector2(_end) + Vector2(0.5, 0.5)))
+		editor.draw_ground_circle(node, center, radius, outline, fill, surface)
 	else:
-		var a := Vector2i(mini(_start.x, _end.x), mini(_start.y, _end.y))
-		var b := Vector2i(maxi(_start.x, _end.x), maxi(_start.y, _end.y))
-		editor.draw_ground_rect(node, Rect2i(a, b - a + Vector2i.ONE), Color(1, 1, 0.6, 0.9), Color(1, 1, 0.6, 0.15))
+		var first := _start.min(_end)
+		var last := _start.max(_end)
+		editor.draw_ground_rect(node, Rect2i(first, last - first + Vector2i.ONE), outline, fill, surface)
 
 
 func pick(c: Vector2i) -> void:
 	var arr := items()
 	selected = -1
 	for i in range(arr.size() - 1, -1, -1):
-		if item_rect(arr[i]).has_point(c):
+		var item = arr[i]
+		var inside := item_rect(item).has_point(c)
+		if item is Dictionary and item.get("shape", "") == "circle":
+			inside = editor.map.in_zone(item, Vector2(c) + Vector2(0.5, 0.5))
+		if inside:
 			selected = i
 			break
 	_sync()
