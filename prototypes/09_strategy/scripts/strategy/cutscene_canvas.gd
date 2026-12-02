@@ -5,6 +5,7 @@ const Cuts := preload("cutscene_sample.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const FRAME := Vector2(1920, 1080)
 const MID := FRAME / 2.0
+const SOURCE_BASE := "res://data/strategy/scenario.json"
 
 var shot := {}
 var seconds := 0.0
@@ -118,12 +119,26 @@ func _draw_portrait(frame: Dictionary, world: Transform2D) -> void:
 		draw_texture(image, -Vector2(part.pivot), ink)
 
 
+static func load_audio(path: String) -> AudioStream:
+	if path.is_empty():
+		return null
+	if ResourceLoader.exists(path, "AudioStream"):
+		return ResourceLoader.load(path, "AudioStream") as AudioStream
+	if not FileAccess.file_exists(path):
+		return null
+	match path.get_extension().to_lower():
+		"wav": return AudioStreamWAV.load_from_file(path)
+		"ogg": return AudioStreamOggVorbis.load_from_file(path)
+		"mp3": return AudioStreamMP3.load_from_file(path)
+	return null
+
+
 func _sync_audio(frames: Array) -> void:
 	var active := {}
 	for frame: Dictionary in frames:
-		var path := Rig.image_path("res://data/strategy/scenario.json", frame.source)
+		var path := Rig.image_path(SOURCE_BASE, frame.source)
 		if not _sounds.has(path):
-			_sounds[path] = ResourceLoader.load(path, "AudioStream") if ResourceLoader.exists(path, "AudioStream") else null
+			_sounds[path] = load_audio(path)
 		var stream: AudioStream = _sounds[path]
 		if stream == null:
 			continue
@@ -136,9 +151,10 @@ func _sync_audio(frames: Array) -> void:
 			player = _playing[frame.id]
 		else:
 			player = AudioStreamPlayer.new()
-			player.stream = stream
 			add_child(player)
 			_playing[frame.id] = player
+		if player.stream != stream:
+			player.stream = stream
 		player.volume_db = linear_to_db(maxf(0.0001, frame.pose.volume))
 		if not player.playing or absf(player.get_playback_position() - offset) > 0.25:
 			player.play(offset)
