@@ -17,6 +17,30 @@ var mode := Mode.PLACE
 var object_selection := preload("object_selection.gd").new()
 var _selection_label: Label
 var _use_selected: Button
+const Ops := preload("object_edit_ops.gd")
+var _inspector: VBoxContainer          # 選んだ物の性質の欄
+var _inspector_key: Array = []         # 欄を作ったときの選択（変わったら作り直す）
+var object_clipboard: Array = []       # 物だけの写し（Ctrl+C / Ctrl+X）
+var group_drag_from := Vector2i(-1, -1) # 選んだ物をつかんだマス（つかんでいないときは -1）
+
+
+# つかんで動かしている間、移動先の足元を緑（置ける）か赤（置けない）で出す
+func _draw_group_drag(node: Node2D, surface) -> void:
+	if group_drag_from.x < 0 or not editor.map.in_bounds(editor._hover): return
+	var delta: Vector2i = editor._hover - group_drag_from
+	if delta == Vector2i.ZERO: return
+	var sel := _sel()
+	var news: Array = []
+	for k in sel:
+		var ob: Dictionary = editor.map.objects[k].duplicate()
+		ob.x = int(ob.x) + delta.x
+		ob.y = int(ob.y) + delta.y
+		news.append(ob)
+	var ok := Ops.fits(editor, news, sel) == ""
+	var preview = preload("object_placement_preview.gd").new()
+	for ob in news:
+		var index: Dictionary = {"occupied": {}, "repeated": {}, "support": {}, "level": 0} if ok else {"occupied": {Vector2i(ob.x, ob.y): true}, "repeated": {}, "support": {}, "level": 0}
+		preview.draw_site(editor, node, surface, ob, index, false, false, "" if ok else "置けない")
 const PLACE_HINT := "[左ドラッグ] 配置・直線・移動　[右クリック] 物を拾う　[Q] 回転　[Esc] 直線・移動の取消"
 var spacing := 1
 var along_spacing := 3        # 道に沿って並べる：間隔（マス）
@@ -155,6 +179,16 @@ func build_options(box: VBoxContainer) -> void:
 		rule.select(1 if object_selection.partial else 0)
 		rule.item_selected.connect(func(i: int) -> void: object_selection.partial = i == 1)
 		box.add_child(rule)
+		box.add_child(editor.make_label("選ぶ対象"))
+		var only := OptionButton.new()
+		only.name = "ObjectSelectFilter"
+		for t in ["すべて", "立っている物", "地面に描く物（道路・文字）", "浮かせた物"]: only.add_item(t)
+		only.select(object_selection.filter)
+		only.item_selected.connect(func(i: int) -> void:
+			object_selection.filter = i
+			object_selection.clear()
+			_update_selection_details())
+		box.add_child(only)
 		box.add_child(editor.make_note("手で置いた物と固定した物を選べます。重なった物は同じ位置をもう一度クリック。自動の物は足元を右クリックして固定できます。"))
 		_selection_label = editor.make_label("")
 		box.add_child(_selection_label)
@@ -163,6 +197,11 @@ func build_options(box: VBoxContainer) -> void:
 		_use_selected.text = "選んだ物と同じ物を置く"
 		_use_selected.pressed.connect(_use_selection)
 		box.add_child(_use_selected)
+		_inspector = VBoxContainer.new()
+		_inspector.name = "ObjectInspector"
+		_inspector_key = [null]
+		box.add_child(_inspector)
+		box.add_child(editor.make_note("Shift＋クリック／枠：選択に足す・外す　Ctrl＋ドラッグ：選んだ物をまとめて動かす　Delete：消す　矢印：1マス動かす　Shift＋矢印：少しずらす　Q / Shift+Q：回す　Ctrl+C / X / V：写す・切り取る・カーソルの位置に貼る　Ctrl+D：複製　Ctrl+A：すべて選ぶ"))
 		_prefab_maker(box)
 		_update_selection_details()
 		return
@@ -546,6 +585,196 @@ func _update_selection_details() -> void:
 	object_selection.sync(editor)
 	if is_instance_valid(_selection_label): _selection_label.text = _selection_summary()
 	if is_instance_valid(_use_selected): _use_selected.disabled = object_selection.selected.size() != 1
+	if is_instance_valid(_inspector):
+		var key: Array = [editor.revision, object_selection.selected.duplicate()]
+		if key != _inspector_key:
+			_inspector_key = key
+			_build_inspector()
+
+
+# ---- 選んだ物の性質の欄と、選んだ物への操作 ----
+
+func _sel() -> Array[int]:
+	object_selection.sync(editor)
+	return object_selection.selected.duplicate()
+
+
+# 操作のあとも同じ物を選んだままにし、理由があれば知らせる
+func _after_op(reason: String, keep: Array) -> void:
+	if reason != "": editor._message("できません（%s）" % reason)
+	object_selection.keep(editor, keep)
+	_inspector_key = [null]
+	_update_selection_details()
+	editor.queue_redraw()
+
+
+func _slider(label: String, lo: float, hi: float, step: float, value: float, apply: Callable) -> void:
+	var row := HBoxContainer.new()
+	var l: Label = editor.make_label(label)
+	l.custom_minimum_size.x = 96
+	row.add_child(l)
+	var sl = preload("number_slider.gd").new()
+	sl.name = "Inspector" + label
+	sl.min_value = lo
+	sl.max_value = hi
+	sl.step = step
+	sl.value = value
+	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# ドラッグ中は待って、離したときに一度だけ決める（元に戻すが1回で済む）
+	sl.value_changed.connect(func(v: float) -> void:
+		if not sl.held: apply.call(v))
+	sl.released.connect(func() -> void: apply.call(sl.value))
+	row.add_child(sl)
+	_inspector.add_child(row)
+
+
+func _build_inspector() -> void:
+	for c in _inspector.get_children(): c.queue_free()
+	var sel := _sel()
+	if sel.is_empty(): return
+	var objs: Array = []
+	for k in sel: objs.append(editor.map.objects[k])
+	var first: Dictionary = objs[0]
+	_inspector.add_child(editor.make_label("選んだ物の性質（%d 個）" % objs.size()))
+	var all_adjust := true
+	var any_dir := false
+	var any_team := false
+	var any_decal := false
+	for ob in objs:
+		all_adjust = all_adjust and bool(ob.def.get("adjustable", false))
+		any_dir = any_dir or bool(ob.def.get("directional", false)) or ob.def.get("cells", [[0, 0]]).size() > 1
+		any_team = any_team or ob.def.has("gate") or ob.def.has("hp")
+		any_decal = any_decal or bool(ob.def.get("decal", false))
+	if all_adjust:
+		_slider("高さ", 1, 255, 1, float(editor.map.object_height(first)), func(v: float) -> void:
+			_after_op(Ops.set_value(editor, _sel(), "h", int(v), "物の高さ"), _sel()))
+	if not any_decal:
+		_slider("浮かせる", 0, 200, 1, float(editor.map.object_lift(first)), func(v: float) -> void:
+			_after_op(Ops.set_value(editor, _sel(), "lift", int(v), "浮かせる高さ"), _sel()))
+	_slider("大きさ", 0.25, 4.0, 0.05, float(first.get("scale", 1.0)), func(v: float) -> void:
+		_after_op(Ops.set_value(editor, _sel(), "scale", null if is_equal_approx(v, 1.0) else v, "物の大きさ"), _sel()))
+	if any_team:
+		var tr := HBoxContainer.new()
+		tr.add_child(editor.make_label("勢力"))
+		var team := OptionButton.new()
+		team.name = "InspectorTeam"
+		for t in ["なし", "攻め側（0）", "守り側（1）"]: team.add_item(t)
+		team.select(int(first.get("team", -1)) + 1)
+		team.item_selected.connect(func(i: int) -> void:
+			_after_op(Ops.set_value(editor, _sel(), "team", null if i == 0 else i - 1, "物の勢力"), _sel()))
+		tr.add_child(team)
+		_inspector.add_child(tr)
+	var row := HBoxContainer.new()
+	if any_dir:
+		for pair in [["↺ 回す", -1], ["↻ 回す", 1]]:
+			var b := Button.new()
+			b.text = pair[0]
+			b.pressed.connect(func() -> void: _after_op(Ops.rotate(editor, _sel(), pair[1]), _sel()))
+			row.add_child(b)
+	var del := Button.new()
+	del.name = "InspectorDelete"
+	del.text = "消す"
+	del.pressed.connect(delete_selected)
+	row.add_child(del)
+	var dup := Button.new()
+	dup.text = "複製"
+	dup.pressed.connect(duplicate_selected)
+	row.add_child(dup)
+	_inspector.add_child(row)
+	var row2 := HBoxContainer.new()
+	var same := Button.new()
+	same.name = "InspectorSelectSame"
+	same.text = "同じ種類をすべて選ぶ"
+	same.pressed.connect(select_same)
+	row2.add_child(same)
+	var rep := Button.new()
+	rep.name = "InspectorReplace"
+	var cur_name: String = editor.map.object_defs.get(current, {}).get("name", current)
+	rep.text = "「%s」に入れ替える" % cur_name
+	rep.tooltip_text = "パレットで選んでいる物に、種類だけ入れ替えます（位置・向き・浮かせる高さは残す）"
+	rep.disabled = current == "" or not editor.map.object_defs.has(current)
+	rep.pressed.connect(func() -> void: _after_op(Ops.replace(editor, _sel(), current), _sel()))
+	row2.add_child(rep)
+	_inspector.add_child(row2)
+	var info := "置いた位置 (%d, %d)" % [int(first.x), int(first.y)]
+	if float(first.get("dx", 0.0)) != 0.0 or float(first.get("dy", 0.0)) != 0.0:
+		info += "　ずらし (%.3f, %.3f)" % [float(first.get("dx", 0.0)), float(first.get("dy", 0.0))]
+	_inspector.add_child(editor.make_note(info))
+
+
+func delete_selected() -> void:
+	var n := Ops.delete(editor, _sel())
+	if n > 0: editor._message("%d 個消しました" % n)
+	_after_op("", [])
+
+
+func copy_selected(cut := false) -> void:
+	var sel := _sel()
+	if sel.is_empty(): return
+	object_clipboard.clear()
+	for k in sel: object_clipboard.append(Ops.copy_of(editor.map.objects[k]))
+	editor._message("物を %d 個写しました" % sel.size())
+	if cut: delete_selected()
+
+
+func paste_at(c: Vector2i) -> void:
+	if object_clipboard.is_empty(): return
+	var placed := Ops.paste(editor, object_clipboard, Ops.anchor_of(object_clipboard), c)
+	editor._message("物を %d 個貼りました・%d 個見送り" % [placed.size(), object_clipboard.size() - placed.size()])
+	_after_op("", placed)
+
+
+func duplicate_selected() -> void:
+	var sel := _sel()
+	if sel.is_empty(): return
+	var clip: Array = []
+	for k in sel: clip.append(Ops.copy_of(editor.map.objects[k]))
+	var a := Ops.anchor_of(clip)
+	var at: Vector2i = editor._hover if editor.map.in_bounds(editor._hover) else a + Vector2i(1, 1)
+	if at == a: at = a + Vector2i(1, 1)
+	var placed := Ops.paste(editor, clip, a, at)
+	editor._message("複製 %d 個・%d 個見送り" % [placed.size(), clip.size() - placed.size()])
+	_after_op("", placed)
+
+
+func select_same() -> void:
+	var ids := {}
+	for k in _sel(): ids[editor.map.objects[k].id] = true
+	object_selection.select_where(editor, func(ob: Dictionary) -> bool: return ids.has(ob.id))
+	_after_op("", object_selection.selected.duplicate())
+
+
+# 物を選ぶモードのキー。editor_main が地図の写し（範囲）より先に聞く
+func selection_key(k: InputEventKey) -> bool:
+	if mode != Mode.SELECT or editor.map == null: return false
+	if k.ctrl_pressed and not k.alt_pressed:
+		match k.keycode:
+			KEY_C: copy_selected(); return true
+			KEY_X: copy_selected(true); return true
+			KEY_V:
+				if object_clipboard.is_empty(): return false
+				paste_at(editor._hover); return true
+			KEY_D: duplicate_selected(); return true
+			KEY_A:
+				object_selection.select_where(editor, func(_ob: Dictionary) -> bool: return true)
+				_after_op("", object_selection.selected.duplicate()); return true
+		return false
+	if k.alt_pressed or k.meta_pressed: return false
+	var sel := _sel()
+	match k.keycode:
+		KEY_DELETE, KEY_BACKSPACE:
+			if sel.is_empty(): return false
+			delete_selected(); return true
+		KEY_Q:
+			if sel.is_empty(): return false
+			_after_op(Ops.rotate(editor, sel, -1 if k.shift_pressed else 1), sel); return true
+		KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN:
+			if sel.is_empty(): return false
+			var d := {KEY_LEFT: Vector2i(-1, 0), KEY_RIGHT: Vector2i(1, 0), KEY_UP: Vector2i(0, -1), KEY_DOWN: Vector2i(0, 1)}[k.keycode] as Vector2i
+			if k.shift_pressed: _after_op(Ops.nudge(editor, sel, Vector2(d) * 0.125), sel)
+			else: _after_op(Ops.move(editor, sel, d), sel)
+			return true
+	return false
 
 
 # 選んだ物の向きと高さを引き継ぎ、次のクリックから同じ物を置く。
@@ -571,12 +800,23 @@ func selection_pointer(event: InputEvent) -> bool:
 		if object_selection.hover(editor,event.position):
 			_place_like(editor.map.objects[object_selection.current_candidate])
 			return true
-	if event is InputEventMouse: return object_selection.pointer(editor,event)
-	if event is InputEventKey and event.pressed and event.ctrl_pressed and event.keycode in [KEY_C,KEY_X,KEY_V]:
-		var focus: Control = editor.get_viewport().gui_get_focus_owner()
-		if focus is LineEdit or focus is TextEdit: return false
-		editor._message("同じ物を置くには、物を1個選んで「選んだ物と同じ物を置く」を押してください")
+	# Ctrl を押しながら選んだ物をつかんでドラッグすると、まとめて動かす（ふつうのドラッグは枠で選ぶ）
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed and event.ctrl_pressed and not event.shift_pressed and not event.alt_pressed and not editor._ruler_held and not editor._panning:
+			if object_selection.hover(editor, event.position) and object_selection.selected.has(object_selection.current_candidate) and editor.map.in_bounds(editor._hover):
+				group_drag_from = editor._hover
+				return true
+		elif not event.pressed and group_drag_from.x >= 0:
+			var delta: Vector2i = editor._hover - group_drag_from
+			group_drag_from = Vector2i(-1, -1)
+			if delta != Vector2i.ZERO and editor.map.in_bounds(editor._hover):
+				var sel := _sel()
+				_after_op(Ops.move(editor, sel, delta), sel)
+			return true
+	if event is InputEventMouseMotion and group_drag_from.x >= 0:
+		editor.queue_redraw()
 		return true
+	if event is InputEventMouse: return object_selection.pointer(editor,event)
 	return false
 
 
@@ -600,6 +840,7 @@ func draw_projected_preview(node: Node2D, surface) -> void:
 		return
 	if mode == Mode.SELECT:
 		object_selection.draw(editor,node,surface)
+		_draw_group_drag(node, surface)
 		return
 	var c: Vector2i = editor._hover
 	if not editor.map.in_bounds(c) or not editor.map.object_defs.has(current) or mode == Mode.REMOVE: return

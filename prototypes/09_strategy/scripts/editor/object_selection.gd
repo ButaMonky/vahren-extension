@@ -24,6 +24,33 @@ var _last_click := Vector2.INF
 var _last_stack: Array[int] = []
 var _last_surface
 var _hover_key: Array = []
+var _additive := false
+# 選ぶ対象（0 すべて・1 立っている物・2 地面に描く物・3 浮かせた物）。ほかの物の下の道路などを選びやすくする
+var filter := 0
+
+
+func passes(ed, ob: Dictionary) -> bool:
+	match filter:
+		1: return not bool(ob.def.get("decal", false)) and ed.map.object_lift(ob) <= 0
+		2: return bool(ob.def.get("decal", false))
+		3: return ed.map.object_lift(ob) > 0 and not bool(ob.def.get("decal", false))
+	return true
+
+
+# 編集のあとも、同じ物を選んだままにする（番号は操作の側で求めて渡す）
+func keep(ed, indices: Array) -> void:
+	sync(ed)
+	selected.clear()
+	for k in indices:
+		if int(k) >= 0 and int(k) < ed.map.objects.size() and not selected.has(int(k)): selected.append(int(k))
+
+
+# 地図の物をまとめて選ぶ（すべて・同じ種類）
+func select_where(ed, pred: Callable) -> void:
+	sync(ed)
+	selected.clear()
+	for k in ed.map.objects.size():
+		if passes(ed, ed.map.objects[k]) and pred.call(ed.map.objects[k]): selected.append(k)
 
 
 # 地図の交換や履歴の復元で、以前の番号が別の物を指すのを防ぐ。
@@ -156,6 +183,7 @@ func _hits(ed, surface, pixel: Vector2) -> Array[int]:
 	var found: Array[int] = []
 	for i in items.size():
 		var record: Dictionary = items[i]
+		if filter != 0 and i < ed.map.objects.size() and not passes(ed, ed.map.objects[i]): continue
 		if not record.shape.is_empty() and record.art_bounds.has_point(point):
 			var src := Vector2i((record.transform.affine_inverse() * point).floor())
 			if Rect2i(Vector2i.ZERO,record.shape.size).has_point(src) and record.shape.mask.get_bitv(src):
@@ -204,15 +232,17 @@ func _touches(rect: Rect2, poly: PackedVector2Array) -> bool:
 
 
 # 足元全体は全占有マスの外接矩形で判定し、「一部」は各マスの実際の輪郭を調べる。
-func _range(ed, surface) -> void:
+func _range(ed, surface, additive := false) -> void:
 	var a := _local(ed,surface,start)
 	var b := _local(ed,surface,endpoint)
 	var rect := Rect2(a,b-a).abs().grow(0.001)
 	var items := _layout(ed,surface)
-	selected.clear()
+	if not additive: selected.clear()
 	for i in items.size():
 		var record: Dictionary = items[i]
 		if record.polygons.is_empty() or not rect.intersects(record.bounds,true): continue
+		if selected.has(i): continue
+		if filter != 0 and i < ed.map.objects.size() and not passes(ed, ed.map.objects[i]): continue
 		if rect.encloses(record.bounds):
 			selected.append(i)
 		elif partial:
@@ -222,9 +252,16 @@ func _range(ed, surface) -> void:
 					break
 
 
-# 一打目は手前、同じ所で続けて押すと背後の物を選ぶ。
-func _click(ed, surface, pixel: Vector2) -> void:
+# 一打目は手前、同じ所で続けて押すと背後の物を選ぶ。Shift を押しながらだと、選択に足す・外す。
+func _click(ed, surface, pixel: Vector2, additive := false) -> void:
 	var hits := _hits(ed,surface,pixel)
+	if additive:
+		if not hits.is_empty():
+			var k: int = hits[0]
+			if selected.has(k): selected.erase(k)
+			else: selected.append(k)
+		_last_stack.clear()
+		return
 	var index := 0
 	if surface == _last_surface and pixel.distance_to(_last_click) <= CLICK_DISTANCE and hits == _last_stack and not hits.is_empty() and selected.size() == 1:
 		index = (hits.find(selected[0])+1) % hits.size()
@@ -250,14 +287,15 @@ func pointer(ed, event: InputEventMouse) -> bool:
 		start = event.position
 		endpoint = start
 		dragging = true
+		_additive = event.shift_pressed
 		return true
 	if not dragging: return false
 	endpoint = event.position
 	if start.distance_to(endpoint) <= CLICK_DISTANCE:
-		_click(ed,_drag_surface,endpoint)
+		_click(ed,_drag_surface,endpoint,_additive)
 	else:
 		_last_stack.clear()
-		_range(ed,_drag_surface)
+		_range(ed,_drag_surface,_additive)
 	drag_surface_end()
 	_hover_key.clear()
 	hover(ed,endpoint)
