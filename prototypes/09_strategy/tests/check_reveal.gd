@@ -97,8 +97,14 @@ func _initialize() -> void:
 	var t_fade: Image = await _shot(main)
 	check("すべて薄くすると木が抜ける", _diff(t_fade, off) > 2000)
 	view.set_fade_all(0.0)
-	# ユニットは穴の中に全部収まる：木が無いときの青い画素（ユニットの服）が、木を置いて抜いたときも同じ色で見える
+	# 切り抜き（既定）：穴の中の木は半透明で残る
 	view.set_reveal_enabled(true)
+	view.set_reveal_config({"mode": "cutout", "opacity": 0.3})
+	var soft: Image = await _shot(main)
+	check("切り抜きでも木が薄くなる", _diff(soft, off) > 2000)
+	# ユニットは穴の中に全部収まる（濃さ 0 で、木が無いときと同じに見える）：木が無いときの青い画素（ユニットの服）が、木を置いて抜いたときも同じ色で見える
+	view.set_reveal_enabled(true)
+	view.set_reveal_config({"opacity": 0.0})
 	var with_trees: Image = await _shot(main)
 	for o in range(map.objects.size() - 1, -1, -1):
 		if map.objects[o].has("_test"): map.objects.remove_at(o)

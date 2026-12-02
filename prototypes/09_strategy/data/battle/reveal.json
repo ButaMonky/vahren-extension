@@ -1,9 +1,14 @@
 {
-	"_説明": "木・飾りの後ろのユニットを網点で抜いて見せる設定。pattern は blue_noise・bayer2・bayer4・bayer8、steps は 0（なめらか）・3（25/50/75%）・1（50%）。inner はユニットの輪郭から全部抜く幅、edge は網点で薄くしていく幅（どちらも地図のドット数）。stretch_y が 1 より小さいと穴が縦長になる。",
+	"_説明": "木・飾りの後ろのユニットを見せる設定。mode は cutout（切り抜き：ふちをぼかし、穴の中は opacity の濃さで木を残す）か dither（網点で抜く）。inner はユニットの輪郭から一番薄くする幅、edge はそこから元の濃さに戻るまでの幅（どちらも地図のドット数）。stretch_y が 1 より小さいと穴が縦長になる。pattern（blue_noise・bayer2・bayer4・bayer8）と steps（0・3・1）は dither のときだけ使う。teams は穴をあける陣営。",
+	"mode": "cutout",
+	"opacity": 0.3,
+	"inner": 3,
+	"edge": 10,
+	"stretch_y": 0.8,
 	"pattern": "blue_noise",
 	"steps": 0,
-	"inner": 3,
-	"edge": 14,
-	"stretch_y": 0.8,
-	"teams": [0, 1]
+	"teams": [
+		0,
+		1
+	]
 }

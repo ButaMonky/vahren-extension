@@ -702,7 +702,7 @@ func _rv_pass(src: SubViewport, horizontal: bool) -> Array:
 
 
 func _make_reveal(_R: int) -> void:
-	reveal_config = {"pattern": "blue_noise", "steps": 0, "inner": 3, "edge": 14, "stretch_y": 0.8, "teams": [0, 1]}
+	reveal_config = {"mode": "cutout", "opacity": 0.3, "pattern": "blue_noise", "steps": 0, "inner": 3, "edge": 14, "stretch_y": 0.8, "teams": [0, 1]}
 	var f := FileAccess.open("res://data/battle/reveal.json", FileAccess.READ)
 	if f != null:
 		var d = JSON.parse_string(f.get_as_text())
@@ -729,6 +729,8 @@ func _apply_reveal_config(m: ShaderMaterial) -> void:
 	m.set_shader_parameter("reveal_edge", maxf(1.0, float(reveal_config.get("edge", 14))))
 	m.set_shader_parameter("reveal_pattern", int(REVEAL_PATTERNS.get(String(reveal_config.get("pattern", "blue_noise")), 0)))
 	m.set_shader_parameter("reveal_steps", int(reveal_config.get("steps", 0)))
+	m.set_shader_parameter("reveal_mode", 0 if String(reveal_config.get("mode", "cutout")) == "dither" else 1)
+	m.set_shader_parameter("reveal_opacity", clampf(float(reveal_config.get("opacity", 0.3)), 0.0, 1.0))
 
 
 # 網点の設定を変える（pattern・steps・inner・edge・stretch_y。reveal.json と同じ名前）
