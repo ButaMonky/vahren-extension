@@ -313,6 +313,7 @@ func rebuild_objects() -> void:
 				blocked[i] = 0
 			elif not bool(def.get("passable", true)):
 				blocked[i] = 1
+	_rebuild_links()
 	if _auto_frozen: return
 	_manual_blocked = blocked
 	_manual_walk = obj_walk
@@ -517,6 +518,55 @@ func surface_heights() -> PackedInt32Array:
 
 
 # オブジェクトが占めるマス（定義の cells を置いた位置にずらしたもの）
+# ---------- つながる物（城壁・柵など） ----------
+# 定義に connect（仲間の名前）を持つ物は、上下左右の隣に同じ仲間がいるかを ob["link"] に入れる。
+# 値は4つの向きの足し算：1＝東(+x)、2＝南(+y)、4＝西(-x)、8＝北(-y)。0 は隣に仲間なし（単独）。
+# 絵を選ぶためだけの値で、戦闘の計算には使わない。壊れた物は仲間に数えない
+const LINK_DIRS := [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]
+
+func _rebuild_links() -> void:
+	var group_at := {}
+	for ob in objects:
+		var def: Dictionary = ob["def"]
+		if not def.has("connect") or String(ob.get("state", "")) == "broken":
+			continue
+		for cc in object_cells(ob):
+			group_at[cc] = String(def["connect"])
+	for ob in objects:
+		var def: Dictionary = ob["def"]
+		if not def.has("connect"):
+			continue
+		if String(ob.get("state", "")) == "broken":
+			ob["link"] = 0
+			continue
+		var g := String(def["connect"])
+		var cells := object_cells(ob)
+		var mask := 0
+		for k in 4:
+			for cc in cells:
+				var n: Vector2i = cc + LINK_DIRS[k]
+				if cells.has(n):
+					continue
+				if String(group_at.get(n, "")) == g:
+					mask |= 1 << k
+					break
+		ob["link"] = mask
+
+
+# つながり方の名前（エディターの表示用）：[形, 向きの説明]
+static func link_shape(mask: int) -> String:
+	var n := 0
+	for k in 4:
+		if mask & (1 << k):
+			n += 1
+	match n:
+		0: return "単独"
+		1: return "端"
+		2: return "まっすぐ" if mask == 5 or mask == 10 else "角"
+		3: return "T字"
+	return "十字"
+
+
 func object_cells(ob: Dictionary) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	var def: Dictionary = ob["def"]

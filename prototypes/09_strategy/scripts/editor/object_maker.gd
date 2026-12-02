@@ -29,6 +29,8 @@ var _save := Button.new()
 var _delete := ConfirmationDialog.new()
 var _discard := ConfirmationDialog.new()
 var _image_dialog := FileDialog.new()
+var _link_dialog := FileDialog.new()
+var _link_target := 0
 var _next := Callable()
 var _rebuilding := false
 
@@ -145,6 +147,12 @@ func setup(ed) -> void:
 	_image_dialog.title = "物の絵を選ぶ"
 	_image_dialog.file_selected.connect(import_image)
 	add_child(_image_dialog)
+	_link_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	_link_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_link_dialog.filters = PackedStringArray(["*.png ; PNG 画像"])
+	_link_dialog.title = "つながり方ごとの絵を選ぶ"
+	_link_dialog.file_selected.connect(func(path: String): import_link_image(_link_target, path))
+	add_child(_link_dialog)
 
 
 # モードのタブから開く。前に開いていた世界と物を保つ。
@@ -493,6 +501,7 @@ func _show_record() -> void:
 	_check("ObjectMakerWalkable", "上に乗れる（足場）", bool(draft.get("walkable", false)), func(b): _put("walkable", b))
 	_check("ObjectMakerPassable", "通れる", bool(draft.get("passable", true)), func(b): _put("passable", b))
 	_check("ObjectMakerDirectional", "向きがある", bool(draft.get("directional", false)), func(b): _put("directional", b))
+	_link_section()
 	_form.add_child(_heading("体力（0 なら壊れない）"))
 	_number("ObjectMakerHp", "体力", float(draft.get("hp", 0)), 0, 99999, func(v):
 		if int(v) <= 0: draft.erase("hp")
@@ -520,6 +529,71 @@ func _show_record() -> void:
 		else: _put("break_anim", anims.get_item_text(i)))
 	anim_row.add_child(anims)
 	_form.add_child(anim_row)
+
+
+# つながる物：同じ「仲間」の物が隣にあると、つながり方（単独・端・まっすぐ・角・T字・十字）で絵が変わる
+const LINK_DIR_NAMES := ["東", "南", "西", "北"]
+
+func _link_section() -> void:
+	_form.add_child(_heading("つながる（城壁・柵など）"))
+	_line("ObjectMakerConnect", "仲間の名前", str(draft.get("connect", "")), func(t: String):
+		if t.strip_edges() == "": draft.erase("connect"); _put("cells", draft.get("cells", [[0, 0]]))
+		else: _put("connect", t.strip_edges()))
+	if draft.has("block"):
+		_form.add_child(editor.make_note("同じ仲間の物を隣に置くと、つながった辺の胸壁が消え、1本の壁に見えます（箱の物は自動）。"))
+		return
+	_form.add_child(editor.make_note("同じ仲間の物が隣にあるとき、つながり方ごとの絵に替えます。押して PNG を選びます。足元は元の絵と同じ。無い形は元の絵のままです。"))
+	var grid := GridContainer.new()
+	grid.name = "ObjectMakerLinks"
+	grid.columns = 4
+	var links: Dictionary = draft.get("links", {})
+	for mask in range(1, 16):
+		var b := Button.new()
+		b.name = "ObjectMakerLink_%d" % mask
+		b.custom_minimum_size = Vector2(76, 26)
+		b.text = link_caption(mask)
+		b.tooltip_text = "%s：隣の仲間が %s にあるとき" % [BattleMapRef.link_shape(mask), link_dirs(mask)]
+		if links.has(str(mask)):
+			var lit := StyleBoxFlat.new()
+			lit.bg_color = Color("#4f7a44")
+			b.add_theme_stylebox_override("normal", lit)
+			b.text += " ✓"
+		b.pressed.connect(func(): _link_target = mask; _link_dialog.popup_centered_ratio(0.6))
+		grid.add_child(b)
+	_form.add_child(grid)
+
+
+const BattleMapRef := preload("res://scripts/battle_map.gd")
+
+static func link_dirs(mask: int) -> String:
+	var out := ""
+	for k in 4:
+		if mask & (1 << k): out += LINK_DIR_NAMES[k]
+	return out
+
+
+static func link_caption(mask: int) -> String:
+	return "%s %s" % [BattleMapRef.link_shape(mask), link_dirs(mask)]
+
+
+# つながり方ごとの絵を取り込む（世界のフォルダの objects/<ID>_L<つながり>.png）
+func import_link_image(mask: int, source: String) -> bool:
+	var img := TilesetRes.load_png(source) if source.begins_with("res://") else Image.load_from_file(source)
+	if img == null or mask <= 0 or mask > 15:
+		_message.text = "画像を読めません：" + source
+		return false
+	var dir := root.path_join(world).path_join("objects")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var file := "%s_L%d.png" % [selected_id, mask]
+	if img.save_png(dir.path_join(file)) != OK:
+		_message.text = "画像を保存できません"
+		return false
+	var links: Dictionary = draft.get("links", {})
+	links[str(mask)] = "objects/" + file
+	_put("links", links)
+	_message.text = "「%s」の絵を取り込みました" % link_caption(mask)
+	_show_record()
+	return true
 
 
 func _toggle_cell(c: Vector2i, pressed: bool) -> void:
