@@ -1,0 +1,401 @@
+# 演出のプレビューと時刻・項目ごとのキーを編集する。
+extends VBoxContainer
+
+signal edited
+
+const Cuts := preload("cutscene_sample.gd")
+const Canvas := preload("cutscene_canvas.gd")
+const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
+const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"不透明度", "scale":"大きさ",
+	"rotation":"角度", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "volume":"音量"}
+
+var shot := {}
+var time := 0.0
+var selected := -1
+var channel := ""
+var selected_key := -1
+var _playing := false
+var _settings_open := false
+var _canvas: Control
+var _timeline: Timeline
+var _fields: VBoxContainer
+var _clock_label: Label
+var _play: Button
+var _kinds: OptionButton
+
+
+class Timeline extends Control:
+	const LABELS := 160.0
+	const HEADER := 28.0
+	const ROW := 24.0
+	var workbench
+	var dragging := false
+
+	func time_at(x: float) -> float:
+		return clampf((x - LABELS) / maxf(1.0, size.x - LABELS - 12), 0, 1) * float(workbench.shot.duration)
+
+	func pixel(at: float) -> float:
+		return LABELS + (size.x - LABELS - 12) * at / maxf(0.01, workbench.shot.duration)
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				var i := floori((event.position.y - HEADER) / ROW)
+				if i >= 0 and i < workbench.shot.tracks.size():
+					workbench.select_track(i)
+				dragging = event.position.x >= LABELS
+			if dragging:
+				workbench.seek(time_at(event.position.x))
+			if not event.pressed:
+				dragging = false
+			accept_event()
+		elif event is InputEventMouseMotion and dragging:
+			workbench.seek(time_at(event.position.x))
+			accept_event()
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#19212b"))
+		if workbench.shot.is_empty():
+			return
+		var font := get_theme_default_font()
+		var length: float = workbench.shot.duration
+		for division in 9:
+			var seconds := length * float(division) / 8
+			var x := pixel(seconds)
+			draw_line(Vector2(x, 22), Vector2(x, size.y), Color("#354350"))
+			if division < 8:
+				draw_string(font, Vector2(x + 3, 18), "%.2f" % seconds, 0, -1, 14, Color("#bbcad6"))
+		for i in workbench.shot.tracks.size():
+			var track: Dictionary = workbench.shot.tracks[i]
+			var top: float = HEADER + i * ROW
+			var shade := Color("#253948") if i == workbench.selected else Color("#202a35")
+			draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
+			var ink := Color("#9adcc7") if i == workbench.selected else Color("#5d9f9b")
+			draw_rect(Rect2(pixel(track.start), top + 3, maxf(2, pixel(track.end) - pixel(track.start)), ROW - 7), Color(ink, 0.55))
+			draw_string(font, Vector2(10, top + 17), Cuts.KINDS[track.kind] + " · " + String(track.get("title", track.id)), 0, 140, 14, Color.WHITE)
+			if i == workbench.selected:
+				for pair: Array in track.get("keys", {}).get(workbench.channel, []):
+					var x := pixel(float(track.start) + float(pair[0]))
+					draw_circle(Vector2(x, top + 11), 3, ink)
+		draw_line(Vector2(pixel(workbench.time), 0), Vector2(pixel(workbench.time), size.y), Color("#ffbb6e"), 2.0)
+
+
+func _ready() -> void:
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var bar := HBoxContainer.new()
+	add_child(bar)
+	_play = _button(bar, "再生", _toggle)
+	_button(bar, "最初へ", seek.bind(0.0))
+	_clock_label = Label.new()
+	bar.add_child(_clock_label)
+	_kinds = OptionButton.new()
+	for kind: String in Cuts.KINDS:
+		_kinds.add_item(Cuts.KINDS[kind])
+		_kinds.set_item_metadata(_kinds.item_count - 1, kind)
+	bar.add_child(_kinds)
+	_button(bar, "トラックを足す", func(): add_track(String(_kinds.get_selected_metadata())))
+	var split := HSplitContainer.new()
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(split)
+	_canvas = Canvas.new()
+	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_canvas.custom_minimum_size = Vector2(460, 255)
+	split.add_child(_canvas)
+	var inspector := ScrollContainer.new()
+	inspector.custom_minimum_size.x = 330
+	inspector.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	split.add_child(inspector)
+	_fields = VBoxContainer.new()
+	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inspector.add_child(_fields)
+	var scrolling := ScrollContainer.new()
+	scrolling.custom_minimum_size.y = 175
+	scrolling.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(scrolling)
+	_timeline = Timeline.new()
+	_timeline.workbench = self
+	_timeline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_timeline.custom_minimum_size.y = 175
+	scrolling.add_child(_timeline)
+	set_process(false)
+	visibility_changed.connect(func():
+		if not is_visible_in_tree(): pause())
+
+
+func edit_shot(value: Dictionary) -> void:
+	shot = value
+	_playing = false
+	set_process(false)
+	_play.text = "再生"
+	_canvas.present(shot)
+	select_track(0 if not shot.tracks.is_empty() else -1)
+	seek(0.0)
+
+
+func seek(seconds: float) -> void:
+	time = clampf(seconds, 0, float(shot.get("duration", 0)))
+	_clock_label.text = "%.2f / %.2f 秒" % [time, shot.get("duration", 0)]
+	_canvas.seek(time, _playing)
+	_timeline.queue_redraw()
+
+
+func pause() -> void:
+	if _playing:
+		_toggle()
+
+
+func _toggle() -> void:
+	_playing = not _playing
+	if _playing and time >= shot.duration:
+		time = 0.0
+	_play.text = "一時停止" if _playing else "再生"
+	set_process(_playing)
+	seek(time)
+
+
+func _process(delta: float) -> void:
+	if time + delta >= shot.duration:
+		_toggle()
+		seek(shot.duration)
+	else:
+		seek(time + delta)
+
+
+func add_track(kind: String) -> void:
+	if not Cuts.KINDS.has(kind):
+		return
+	var id := _id(kind)
+	shot.tracks.append({"id": id, "kind": kind, "start": 0.0, "end": shot.duration,
+		"source": "", "properties": {}, "keys": {}})
+	_settings_open = true
+	select_track(shot.tracks.size() - 1)
+	_changed()
+
+
+func _id(prefix: String) -> String:
+	var n := 1
+	var ids: Array = shot.tracks.map(func(track: Dictionary): return track.id)
+	while ("%s_%d" % [prefix, n]) in ids:
+		n += 1
+	return "%s_%d" % [prefix, n]
+
+
+func select_track(i: int) -> void:
+	selected = i
+	selected_key = -1
+	channel = Cuts.CHANNELS[shot.tracks[i].kind].keys()[0] if i >= 0 else ""
+	_rebuild()
+	_timeline.custom_minimum_size.y = maxf(175, Timeline.HEADER + Timeline.ROW * shot.tracks.size())
+	_timeline.queue_redraw()
+
+
+func _current() -> Dictionary:
+	return shot.tracks[selected] if selected >= 0 and selected < shot.tracks.size() else {}
+
+
+func _rebuild() -> void:
+	for c in _fields.get_children():
+		_fields.remove_child(c)
+		c.queue_free()
+	var track := _current()
+	if track.is_empty():
+		_length_field()
+		return
+	_label(Cuts.KINDS[track.kind] + "　" + String(track.get("title", track.id)))
+	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
+		_settings_open = not _settings_open
+		_rebuild())
+	if _settings_open:
+		_track_settings(track)
+	var names := {}
+	var schema: Dictionary = Cuts.CHANNELS[track.kind]
+	for id: String in schema:
+		names[id] = PROPS[id]
+	_pick("項目", names, channel, func(id: String):
+		channel = id
+		selected_key = -1
+		_rebuild()
+		_timeline.queue_redraw())
+	var base = track.properties.get(channel, schema[channel])
+	_value("キーがない場合の値", base, func(v: Variant):
+		track.properties[channel] = v
+		_changed())
+	var keys: Array = track.keys.get(channel, [])
+	var available := {}
+	for i in keys.size():
+		available[str(i)] = "%.2f 秒　%s" % [track.start + float(keys[i][0]), str(keys[i][1])]
+	_pick("キー", available, str(selected_key), func(id: String):
+		selected_key = int(id)
+		seek(track.start + float(keys[selected_key][0]))
+		_rebuild())
+	_button(_fields, "再生位置にキーを足す", func():
+		var t := snappedf(clampf(time - track.start, 0, track.end - track.start), 0.001)
+		t = minf(t, track.end - track.start)
+		track.keys[channel] = keys
+		for i in keys.size():
+			if is_equal_approx(float(keys[i][0]), t):
+				selected_key = i
+				_rebuild()
+				return
+		var value = base
+		if not keys.is_empty():
+			if base is String and channel != "color":
+				var prev := Cuts.step_key(keys, t)
+				if not prev.is_empty():
+					value = prev[1]
+			else:
+				value = Cuts.Keyframes.sample(keys, t)
+				if value is Color:
+					value = "#" + value.to_html()
+		var key := [t, value, "step" if base is String and channel != "color" else "linear"]
+		keys.append(key)
+		keys.sort_custom(func(a: Array, b: Array): return a[0] < b[0])
+		selected_key = keys.find(key)
+		_rebuild()
+		_changed())
+	if selected_key >= 0 and selected_key < keys.size():
+		var key: Array = keys[selected_key]
+		var first: float = float(keys[selected_key - 1][0]) + 0.01 if selected_key > 0 else 0.0
+		var last: float = float(keys[selected_key + 1][0]) - 0.01 if selected_key + 1 < keys.size() else track.end - track.start
+		if first <= last:
+			_number("キーの時刻（秒）", key[0] + track.start, first + track.start, last + track.start, func(v: float):
+				key[0] = clampf(v - track.start, first, last)
+				seek(v)
+				_changed())
+		_value("キーの値", key[1], func(v: Variant):
+			key[1] = v
+			_changed())
+		if not base is String or channel == "color":
+			var ease := Ease.new()
+			_fields.add_child(ease)
+			ease.set_segment(String(key[2]) if key.size() > 2 else "linear", key[3] if key.size() > 3 else [])
+			ease.changed.connect(func(kind: String, handles: Array):
+				key.resize(4 if kind == "curve" else 3)
+				key[2] = kind
+				if kind == "curve":
+					key[3] = handles
+				_changed())
+		_button(_fields, "このキーを消す", func():
+			keys.remove_at(selected_key)
+			selected_key = -1
+			_rebuild()
+			_changed())
+	_button(_fields, "このトラックを外す", func():
+		shot.tracks.remove_at(selected)
+		select_track(mini(selected, shot.tracks.size() - 1))
+		_changed())
+
+
+func _length_field() -> void:
+	_number("演出の長さ", shot.duration, 0.1, 600.0, func(v: float):
+		var required: float = 0.1
+		for row: Dictionary in shot.tracks:
+			required = maxf(required, row.end)
+		shot.duration = maxf(required, v)
+		_changed())
+
+
+func _track_settings(track: Dictionary) -> void:
+	_length_field()
+	_text("トラック名", String(track.get("title", track.id)), func(v: String):
+		track.title = v
+		_changed())
+	var required := 0.01
+	for list: Array in track.keys.values():
+		if not list.is_empty():
+			required = maxf(required, float(list.back()[0]))
+	_number("開始（秒）", track.start, 0, float(track.end) - required, func(v: float):
+		track.start = minf(v, track.end - required)
+		_changed())
+	_number("終了（秒）", track.end, float(track.start) + required, shot.duration, func(v: float):
+		track.end = maxf(v, track.start + required)
+		_changed())
+	if track.kind in ["background", "portrait", "audio"]:
+		_text("素材ファイル", String(track.source), func(v: String):
+			track.source = v
+			_changed())
+		_button(_fields, "素材を選ぶ…", _choose_asset.bind(track))
+
+
+func _choose_asset(track: Dictionary) -> void:
+	var chooser := FileDialog.new()
+	chooser.title = "演出に使う素材"
+	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	chooser.access = FileDialog.ACCESS_RESOURCES
+	match track.kind:
+		"background": chooser.filters = PackedStringArray(["*.png ; PNG"])
+		"portrait": chooser.filters = PackedStringArray(["*.png,*.json ; PNG・動きの文書"])
+		"audio": chooser.filters = PackedStringArray(["*.ogg,*.wav,*.mp3 ; 音声"])
+	chooser.file_selected.connect(func(path: String):
+		track.source = path
+		_rebuild()
+		_changed()
+		chooser.queue_free())
+	chooser.canceled.connect(chooser.queue_free)
+	add_child(chooser)
+	chooser.popup_centered_ratio(0.65)
+
+
+func _changed() -> void:
+	seek(time)
+	edited.emit()
+
+
+func _label(text: String) -> void:
+	var label := Label.new()
+	label.text = text
+	_fields.add_child(label)
+
+
+func _button(parent: Control, title: String, callback: Callable) -> Button:
+	var b := Button.new()
+	b.text = title
+	b.pressed.connect(callback)
+	parent.add_child(b)
+	return b
+
+
+func _pick(title: String, items: Dictionary, value: String, callback: Callable) -> void:
+	_label(title)
+	var options := OptionButton.new()
+	var ids := items.keys()
+	for id in ids:
+		options.add_item(items[id])
+	options.select(ids.find(value))
+	options.item_selected.connect(func(i: int): callback.call(ids[i]))
+	_fields.add_child(options)
+
+
+func _value(title: String, value: Variant, callback: Callable) -> void:
+	if value is String:
+		if channel == "color":
+			_label(title)
+			var color := ColorPickerButton.new()
+			color.color = Color(value)
+			color.color_changed.connect(func(c: Color): callback.call("#" + c.to_html()))
+			_fields.add_child(color)
+		else:
+			_text(title, value, callback)
+	else:
+		_number(title, value, -10000, 10000, callback)
+
+
+func _text(title: String, value: String, callback: Callable) -> void:
+	_label(title)
+	var field := LineEdit.new()
+	field.text = value
+	field.text_changed.connect(callback)
+	_fields.add_child(field)
+
+
+func _number(title: String, value: float, minimum: float, maximum: float, callback: Callable) -> void:
+	_label(title)
+	var field := SpinBox.new()
+	field.min_value = minimum
+	field.max_value = maxf(minimum, maximum)
+	field.step = 0.01
+	field.value = value
+	field.update_on_text_changed = false
+	field.value_changed.connect(callback)
+	_fields.add_child(field)

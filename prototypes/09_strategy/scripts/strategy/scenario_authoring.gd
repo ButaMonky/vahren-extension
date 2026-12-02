@@ -1,6 +1,8 @@
 # 戦略シナリオと同じ形式で、拠点・道・退却路を編集する。
 extends RefCounted
 
+const Flow := preload("scenario_event.gd")
+
 var data := {}
 var problem := ""
 
@@ -76,6 +78,31 @@ static func validate(value: Variant) -> String:
 	for person in value.persons:
 		if not person is Dictionary or not _optional_base(person, "base", bases):
 			return "人材の拠点が見つかりません。"
+	return _validate_events(value, bases)
+
+
+static func _validate_events(value: Dictionary, bases: Dictionary) -> String:
+	var events: Variant = value.get("events", [])
+	var intro: Variant = value.get("intro_events", {})
+	if not events is Array or not intro is Dictionary:
+		return "イベント一覧と最初のイベントを確認してください。"
+	var ids := {}
+	for entry in events:
+		if not entry is Dictionary or not entry.get("id") is String or entry.id.is_empty() or ids.has(entry.id):
+			return "イベントのIDが空か重複しています。"
+		var invalid := Flow.validate(entry)
+		if not invalid.is_empty():
+			return "%s：%s" % [entry.get("name", entry.id), invalid]
+		for node: Dictionary in entry.nodes:
+			if node.kind == "battle" and not bases.has(node.base):
+				return "イベント「%s」の戦闘の拠点が見つかりません。" % entry.id
+		ids[entry.id] = true
+	for entry: Dictionary in events:
+		if not _optional_base(entry, "next_event", ids):
+			return "結末の後に開くイベントが見つかりません。"
+	for id: Variant in intro.values():
+		if not ids.has(id):
+			return "勢力ごとの最初のイベントが見つかりません。"
 	return ""
 
 
@@ -127,6 +154,10 @@ func remove_base(id: String) -> bool:
 	for person: Dictionary in data.persons:
 		if person.get("base") == id:
 			return false
+	for event: Dictionary in data.get("events", []):
+		for node: Dictionary in event.nodes:
+			if node.kind == "battle" and node.base == id:
+				return false
 	data.bases.erase(base)
 	for key in ["roads", "retreat_routes"]:
 		if data.has(key):
