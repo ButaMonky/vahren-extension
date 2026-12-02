@@ -150,6 +150,22 @@ func _initialize() -> void:
 		var lp: Dictionary = ed.map.objects[grp[1]]
 		cells_ok = int(lp.y) > int(hb.y)
 	check("家と街灯をまとめて回せる（%s）" % r, r == "" and cells_ok)
+	# 裏返す：木は裏返り、絵も左右反対になる。保存にも残る
+	var tr2 := _index_of("tree_round", Vector2i(20, 5))
+	t.object_selection.keep(ed, [tr2])
+	t.selection_key(_ev(KEY_F))
+	check("F で裏返す", bool(ed.map.objects[tr2].get("flip", false)))
+	var art_a: Image = ed.view._ob_art(ed.map.objects[tr2])[0]
+	var plain: Dictionary = ed.map.objects[tr2].duplicate(); plain.erase("flip")
+	var art_b: Image = ed.view._ob_art(plain)[0]
+	var mirrored: Image = art_b.duplicate(); mirrored.flip_x()
+	check("裏返した絵は左右反対", art_a.get_data() == mirrored.get_data())
+	var saved_flip := false
+	for o in ed.map.to_dict().objects:
+		if o.id == "tree_round" and int(o.x) == 20 and int(o.y) == 5: saved_flip = bool(o.get("flip", false))
+	check("裏返しは保存に残る", saved_flip)
+	ed.begin_edit(); ed.place_object("stairs_stone", Vector2i(28, 15)); ed.end_edit("階段")
+	check("向きのある物は裏返さない", Ops.flip(ed, [_index_of("stairs_stone", Vector2i(28, 15))]) != "")
 	# 置いた物の一覧
 	t._choose_mode(t.Mode.SELECT)
 	await settle()

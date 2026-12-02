@@ -179,6 +179,8 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 			ob["team"] = int(o["team"])
 		if o.has("lift"):
 			ob["lift"] = int(o["lift"])
+		if bool(o.get("flip", false)):
+			ob["flip"] = true
 		objects.append(ob)
 	rebuild_objects()
 	auto_placement = ClassDB.instantiate("AutoPlacementNative")
@@ -285,6 +287,21 @@ static func obj_props(ob: Dictionary) -> Dictionary:
 var decal_at := {}
 
 
+# エディターで一時的に隠す物の種類（"standing" 立っている物・"decal" 地面に描く物・"floating" 浮かせた物）。
+# 保存しない。戦闘や試験戦闘の地図には持ち込まない
+var editor_hidden := {}
+
+
+static func object_kind(ob: Dictionary) -> String:
+	if bool(ob["def"].get("decal", false)): return "decal"
+	if object_lift(ob) > 0: return "floating"
+	return "standing"
+
+
+func hidden_in_editor(ob: Dictionary) -> bool:
+	return not editor_hidden.is_empty() and editor_hidden.has(object_kind(ob))
+
+
 # 浮かせる高さ（高さの単位。置いた物ごと。無ければ定義の lift）
 static func object_lift(ob: Dictionary) -> int:
 	return int(ob.get("lift", ob["def"].get("lift", 0)))
@@ -343,6 +360,7 @@ func rebuild_objects() -> void:
 			for cc in cells:
 				if not in_bounds(cc): continue
 				if not _auto_frozen: _manual_cells[idx(cc)] = true
+				if editor_hidden.has("decal"): continue
 				var list: Array = decal_at.get(idx(cc), [])
 				list.append(ob)
 				decal_at[idx(cc)] = list
@@ -1017,6 +1035,8 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 			o["team"] = ob["team"]
 		if int(ob.get("lift", 0)) != 0:
 			o["lift"] = ob["lift"]
+		if bool(ob.get("flip", false)):
+			o["flip"] = true
 		objs.append(o)
 	var pts := {}
 	for k in points:

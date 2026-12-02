@@ -128,6 +128,18 @@ func build_options(box: VBoxContainer) -> void:
 	toggle.button_pressed = editor.map.show_auto_objects
 	toggle.toggled.connect(func(on: bool): Auto.show_objects(editor,on))
 	box.add_child(toggle)
+	# 種類ごとに一時的に隠す（保存しない）。家の下の道路を直すときなどに
+	var shows := HBoxContainer.new()
+	shows.name = "ObjectKindVisibility"
+	shows.add_child(editor.make_label("表示"))
+	for pair in [["standing", "立つ物"], ["decal", "地面の物"], ["floating", "浮いた物"]]:
+		var cb := CheckBox.new()
+		cb.name = "Show_" + pair[0]
+		cb.text = pair[1]
+		cb.button_pressed = not editor.map.editor_hidden.has(pair[0])
+		cb.toggled.connect(func(on: bool) -> void: editor.set_object_hidden(pair[0], not on))
+		shows.add_child(cb)
+	box.add_child(shows)
 	var buttons := HBoxContainer.new()
 	box.add_child(buttons)
 	var select := Button.new()
@@ -201,7 +213,7 @@ func build_options(box: VBoxContainer) -> void:
 		_inspector.name = "ObjectInspector"
 		_inspector_key = [null]
 		box.add_child(_inspector)
-		box.add_child(editor.make_note("Shift＋クリック／枠：選択に足す・外す　Ctrl＋ドラッグ：選んだ物をまとめて動かす　Delete：消す　矢印：1マス動かす　Shift＋矢印：少しずらす　Q / Shift+Q：ひとつずつ回す　R / Shift+R：並びごと回す　Ctrl+C / X / V：写す・切り取る・カーソルの位置に貼る　Ctrl+D：複製　Ctrl+A：すべて選ぶ"))
+		box.add_child(editor.make_note("Shift＋クリック／枠：選択に足す・外す　Ctrl＋ドラッグ：選んだ物をまとめて動かす　Delete：消す　矢印：1マス動かす　Shift＋矢印：少しずらす　Q / Shift+Q：ひとつずつ回す　R / Shift+R：並びごと回す　F：裏返す　Ctrl+C / X / V：写す・切り取る・カーソルの位置に貼る　Ctrl+D：複製　Ctrl+A：すべて選ぶ"))
 		_object_census(box)
 		_prefab_maker(box)
 		_update_selection_details()
@@ -680,6 +692,12 @@ func _build_inspector() -> void:
 		rg.tooltip_text = "選んだ物の並びを、まとめて右に90度回します（R / Shift+R）"
 		rg.pressed.connect(func() -> void: _after_op(Ops.rotate_group(editor, _sel(), 1), _sel()))
 		row.add_child(rg)
+	var fl := Button.new()
+	fl.name = "InspectorFlip"
+	fl.text = "裏返す"
+	fl.tooltip_text = "左右に裏返します（F）。向きのない物（木・岩など）だけに効きます"
+	fl.pressed.connect(func() -> void: _after_op(Ops.flip(editor, _sel()), _sel()))
+	row.add_child(fl)
 	var del := Button.new()
 	del.name = "InspectorDelete"
 	del.text = "消す"
@@ -812,6 +830,9 @@ func selection_key(k: InputEventKey) -> bool:
 		KEY_Q:
 			if sel.is_empty(): return false
 			_after_op(Ops.rotate(editor, sel, -1 if k.shift_pressed else 1), sel); return true
+		KEY_F:
+			if sel.is_empty(): return false
+			_after_op(Ops.flip(editor, sel), sel); return true
 		KEY_R:
 			if sel.is_empty(): return false
 			_after_op(Ops.rotate_group(editor, sel, -1 if k.shift_pressed else 1), sel); return true

@@ -91,9 +91,10 @@ func _draw() -> void:
 # 地形の泡より手前に、建物などの固定物を描く。
 func _draw_fixed_objects() -> void:
 	for ob in sorted_objects:
-		if ob["def"].get("scenery", false) or ob["def"].get("decal", false): continue
+		if ob["def"].get("scenery", false) or ob["def"].get("decal", false) or sim.map.hidden_in_editor(ob): continue
 		var key:=ob_key(ob)
 		var img:Image=_obj_img.get(key,ob["def"].get("_img"))
+		if flipped(ob) and not _obj_img.has(key):img=_ob_art(ob)[0]
 		if ob["def"].has("_link_img") and not _obj_img.has(key):img=_ob_art(ob)[0]
 		if img==null:continue
 		var anchor:Array=ob["def"].get("anchor",[0.5,0.5])

@@ -147,4 +147,68 @@ static func run(map) -> Array:
 					cells.append(Vector2i(i % map.width, i / map.width))
 			out.append({"level": "warn", "kind": "island", "cells": cells,
 				"message": "どの配置区域からも歩いて行けない場所があります（%d マス。(%d, %d) のあたり）" % [sizes[k], first[k].x, first[k].y]})
+	_check_objects(map, out)
 	return out
+
+
+# 手で置いた物の検査。結果の "objects" に、当てはまる物の番号を入れる（エディターで選べる）
+static func _check_objects(map, out: Array) -> void:
+	var outside: Array = []
+	var on_void: Array = []
+	var hanging: Array = []
+	var no_team: Array = []
+	var overlap: Array = []
+	var void_set := {}
+	for c in map.void_cells: void_set[c] = true
+	# 物の順に積んでいく（rebuild_objects と同じ順）。マスごとの足場の高さと、そこに立つ物
+	var add := {}
+	var standing := {}   # マス → [[物の番号, 立つ高さ]]
+	var cells_of := {}
+	for k in map.objects.size():
+		var ob: Dictionary = map.objects[k]
+		var def: Dictionary = ob["def"]
+		var cells: Array[Vector2i] = map.object_cells(ob)
+		cells_of[k] = cells
+		var any_out := false
+		var any_void := false
+		for c in cells:
+			if not map.in_bounds(c): any_out = true
+			elif void_set.has(c): any_void = true
+		if any_out: outside.append(k)
+		if any_void: on_void.append(k)
+		if String(def.get("gate", "")) == "own" and not int(ob.get("team", 2)) in [0, 1]: no_team.append(k)
+		if bool(def.get("decal", false)) or map.overlaps_freely(ob): continue
+		var lo := 1 << 30
+		var hi := 0
+		for c in cells:
+			if not map.in_bounds(c): continue
+			var v: int = int(add.get(c, 0))
+			lo = mini(lo, v)
+			hi = maxi(hi, v)
+		if lo != 1 << 30 and lo != hi: hanging.append(k)
+		var base := hi
+		for c in cells:
+			if not map.in_bounds(c): continue
+			var list: Array = standing.get(c, [])
+			for other in list:
+				if int(other[1]) == base:
+					if not overlap.has(k): overlap.append(k)
+					if not overlap.has(int(other[0])): overlap.append(int(other[0]))
+			list.append([k, base])
+			standing[c] = list
+		if bool(def.get("walkable", false)):
+			var top: int = base + map.object_height(ob)
+			for c in cells: add[c] = top
+	var report := func(level: String, kind: String, list: Array, message: String) -> void:
+		if list.is_empty(): return
+		var cells: Array[Vector2i] = []
+		for k in list:
+			for c in cells_of[k]:
+				if map.in_bounds(c) and not cells.has(c): cells.append(c)
+		if cells.is_empty(): cells.append(Vector2i(clampi(int(map.objects[list[0]].x), 0, map.width - 1), clampi(int(map.objects[list[0]].y), 0, map.height - 1)))
+		out.append({"level": level, "kind": kind, "cells": cells, "objects": list, "message": message % list.size()})
+	report.call("warn", "object_overlap", overlap, "同じマス・同じ高さに重なっている物があります（%d 個）")
+	report.call("warn", "object_hanging", hanging, "足場から一部はみ出して、宙に浮いた物があります（%d 個）")
+	report.call("warn", "object_outside", outside, "地図の外にはみ出した物があります（%d 個）")
+	report.call("warn", "object_void", on_void, "空白の上に置いた物があります（%d 個）")
+	report.call("warn", "gate_no_team", no_team, "「味方だけ通れる門」なのに勢力が決まっていない門があります（%d 個。戦闘では閉じた門になります）")

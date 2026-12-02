@@ -11,6 +11,7 @@ var mix_group := false       # パレットの組の物を混ぜる
 var random_dir := true       # 向きのある物は向きもばらばらに
 var grow := false            # 重ねるたびに増やす（筆を離すたびに種をずらす）
 var scale_jitter := 0.0      # 大きさのばらつき（0 = そろえる。0.3 なら 0.7〜1.3 倍）
+var random_flip := false     # ランダムに左右を裏返す（向きのない物だけ）
 var erase_current_only := false
 
 var _visited := {}
@@ -73,11 +74,13 @@ func apply(tool, cells: Array[Vector2i]) -> void:
 		var choice: Dictionary = by_choice[key]
 		ed.place_object_line(choice.id, choice.sites, -1, choice.dir)
 	# 置けた物に、大きさのばらつきをつける（場所ごとに決まる）
-	if scale_jitter > 0.0:
-		for k in range(first_new, ed.map.objects.size()):
-			var ob: Dictionary = ed.map.objects[k]
+	for k in range(first_new, ed.map.objects.size()):
+		var ob: Dictionary = ed.map.objects[k]
+		if scale_jitter > 0.0:
 			var f := 1.0 + (roll(Vector2i(ob.x, ob.y), s, 3) * 2.0 - 1.0) * scale_jitter
 			if not is_equal_approx(f, 1.0): ob["scale"] = snappedf(f, 0.05)
+		if random_flip and roll(Vector2i(ob.x, ob.y), s, 4) < 0.5:
+			ob["flip"] = true
 
 
 # 筆の中に足元がかかった物を取り除く。上に積まれた物から順に消す。
@@ -129,6 +132,7 @@ func build_options(tool, box: VBoxContainer) -> void:
 	box.add_child(_check("ScatterMix", "パレットの組の物を混ぜる", mix_group, func(on): mix_group = on))
 	box.add_child(_check("ScatterRandomDir", "向きもばらばらにする", random_dir, func(on): random_dir = on))
 	box.add_child(_check("ScatterGrow", "重ねるたびに増やす", grow, func(on): grow = on))
+	box.add_child(_check("ScatterFlip", "ランダムに左右を裏返す", random_flip, func(on): random_flip = on))
 	var jr := HBoxContainer.new()
 	jr.add_child(ed.make_label("大きさのばらつき"))
 	var jit = preload("number_slider.gd").new()
