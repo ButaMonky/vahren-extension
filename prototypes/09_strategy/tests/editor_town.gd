@@ -73,6 +73,8 @@ func _initialize() -> void:
 		ed.place_object("crosswalk", Vector2i(14, 13), -1, 0)
 		ed.place_object("crosswalk", Vector2i(14, 15), -1, 0)
 		ed.end_edit("横断歩道")
+		# アドバルーン（浮かせて、建物の上に重ねる）
+		ed.begin_edit(); ed.place_object("ad_balloon", Vector2i(17, 11), -1, 0); ed.place_object("ad_balloon", Vector2i(11, 17), -1, 0); ed.end_edit("アドバルーン")
 		ed.set_view_mode("iso")
 		ed.set_zoom_scale(2.0)
 		ed.look_at_cell(Vector2(14.5, 13.5))

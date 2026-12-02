@@ -98,6 +98,6 @@ func _draw_fixed_objects() -> void:
 		if img==null:continue
 		var anchor:Array=ob["def"].get("anchor",[0.5,0.5])
 		var p:=Vector2(ob.x+ob.dx+anchor[0],ob.y+ob.dy+anchor[1])
-		var pos:=world(p.x,p.y,renderer.ground_at(p.x,p.y)+float(ob.base))-batcher_foot(key,ob["def"])
+		var pos:=world(p.x,p.y,renderer.ground_at(p.x,p.y)+float(ob.base)+float(sim.map.object_lift(ob)))-batcher_foot(key,ob["def"])
 		if not cull_rect.intersects(Rect2(pos,Vector2(img.get_size()))):continue
 		draw_projected_object(_fixed_layer, ob, pos + batcher_foot(key, ob["def"]), 1.0)

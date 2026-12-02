@@ -6,6 +6,7 @@
  "atlas": "atlas.png",
  "objects": {
   "street_lamp": {"name": "街灯", "category": "町の小物", "image": "objects/street_lamp.png", "foot": [10, 40], "cells": [[0, 0]], "passable": true},
+  "ad_balloon": {"name": "アドバルーン", "category": "町の小物", "image": "objects/ad_balloon.png", "foot": [14, 63], "cells": [[0, 0]], "passable": true, "overlap": true, "lift": 40},
   "town_house_red": {"name": "民家（赤い屋根）", "category": "町の建物", "height": 14, "adjustable": true, "block": {"building": {"wall": "#e8dcc4", "roof": "#c4503c", "roof_kind": "gable", "chimney": true}}, "cells": [[0, 0], [1, 0], [0, 1], [1, 1]], "anchor": [1, 1], "passable": false, "hp": 600, "armor": 4, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
   "town_house_blue": {"name": "民家（青い屋根）", "category": "町の建物", "height": 12, "adjustable": true, "block": {"building": {"wall": "#efe6d2", "roof": "#4f6f9c", "roof_kind": "hip", "trim": "#6a4a32"}}, "cells": [[0, 0], [1, 0], [0, 1], [1, 1]], "anchor": [1, 1], "passable": false, "hp": 600, "armor": 4, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},
   "town_shop": {"name": "商店", "category": "町の建物", "height": 12, "adjustable": true, "block": {"building": {"wall": "#d8c8a8", "roof": "#5a7a9a", "roof_kind": "hip", "awning": "#3f8a5a"}}, "cells": [[0, 0], [1, 0], [0, 1], [1, 1]], "anchor": [1, 1], "passable": false, "hp": 600, "armor": 4, "burnable": true, "broken": {"passable": true, "walkable": false, "height": 0}},

@@ -99,7 +99,7 @@ func _sprite(ed, surface, ob: Dictionary, record: Dictionary) -> void:
 	if shape.is_empty(): return
 	var anchor: Array = ob.def.get("anchor",[0.5,0.5])
 	var point := Vector2(ob.x+ob.dx+anchor[0], ob.y+ob.dy+anchor[1])
-	var base_height := float(ob.get("base",0))
+	var base_height := float(ob.get("base",0)) + float(ed.map.object_lift(ob))
 	if not top:
 		if surface == ed or ob.def.get("scenery",false): base_height += ed.view.renderer.ground_at(point.x,point.y)
 		else: base_height += surface._height(point)
