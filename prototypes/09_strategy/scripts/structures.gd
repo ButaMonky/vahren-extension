@@ -10,6 +10,7 @@ extends RefCounted
 const Transitions := preload("object_transitions.gd")
 
 const DAMAGED := 0.6         # これより体力の割合が下がると「傷」
+const CHECKPOINT_STATES := ["normal", "damaged", "burning", "broken"]
 const BURNING := 0.35        # これより下がると「燃える」（burnable の物）
 
 # 計算本体がこの係を所有するので、逆向きの参照では寿命を延ばさない。
@@ -59,6 +60,47 @@ func link_units() -> void:
 	for s in list:
 		s["unit"] = sim.squad_leader[s["squad"]]
 		sim.native.set_unit_flags(s["unit"], true, bool(s["ob"]["def"].get("siege_target", false)))
+
+
+# 地図上の種類を差し替えても、初期の部隊・ユニットと論理状態は同じ項目に残る。
+func checkpoint_state() -> Array:
+	var rows: Array = []
+	for s: Dictionary in list:
+		rows.append([s.squad, s.unit, s.state])
+	return rows
+
+
+# 現在の戦闘を変更する前に、初期に登録された部隊と保存状態の対応を調べる。
+func checkpoint_valid(rows: Variant) -> bool:
+	if not rows is Array or rows.size() != list.size():
+		return false
+	for i in list.size():
+		var row: Variant = rows[i]
+		if not row is Array or row.size() != 3 or not row[0] is int or not row[1] is int \
+				or row[0] != list[i].squad or row[1] != list[i].unit or row[2] not in CHECKPOINT_STATES:
+			return false
+	return true
+
+
+# 読み込んだ計算状態の中にも、同じ陣営と兵種に登録した耐久物があるか確認する。
+func checkpoint_matches_units(source, rows: Array) -> bool:
+	var info: PackedInt32Array = source.get_unit_info()
+	var squads: PackedInt32Array = source.get_squad_state()
+	var alive: PackedByteArray = source.get_alive()
+	for row: Array in rows:
+		var squad: int = row[0]
+		var unit: int = row[1]
+		if unit < 0 or unit >= alive.size() or squad < 0 or squad * 4 + 1 >= squads.size() \
+				or squads[squad * 4 + 1] != unit or info[unit * 3 + 2] != squad \
+				or info[unit * 3] != sim.team[unit] or info[unit * 3 + 1] != sim.utype[unit] \
+				or (alive[unit] == 0) != (row[2] == "broken"):
+			return false
+	return true
+
+
+func restore_checkpoint(rows: Array) -> void:
+	for i in list.size():
+		list[i].state = rows[i][2]
 
 
 # 刻みごとに体力を見て、状態を変える。壊れたら地図の物を変える

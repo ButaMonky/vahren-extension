@@ -95,6 +95,76 @@ func add_area_impacts(impacts: PackedFloat32Array) -> void:
 						_area_damage[i] = float(_area_damage.get(i, 0.0)) + impacts[k + 3]
 
 
+# 配置番号と足元は初期のままなので、途中で変わる値と当たり判定の順を保存する。
+func checkpoint_state() -> Dictionary:
+	var hp := PackedFloat64Array()
+	var life := PackedStringArray()
+	for item: Dictionary in list:
+		hp.append(item.hp)
+		life.append(String(item.get("life_state", "")))
+	return {"hp": hp, "life": life, "rng": _rng.state, "ignite": _ignite,
+		"burning": _burning, "hazards": _hazards, "area_damage": _area_damage}
+
+
+# 値を全て確認してから、初期位置の索引を残したまま復元する。
+func checkpoint_valid(state: Variant) -> bool:
+	if not state is Dictionary or not state.get("hp") is PackedFloat64Array \
+			or not state.get("life") is PackedStringArray or state.hp.size() != list.size() \
+			or state.life.size() != list.size() or not state.get("rng") is int \
+			or not state.get("ignite") is Dictionary or not state.get("burning") is Dictionary \
+			or not state.get("hazards") is Array or not state.get("area_damage") is Dictionary:
+		return false
+	for i in list.size():
+		var hp: float = state.hp[i]
+		var life: String = state.life[i]
+		if not is_finite(hp) or hp < 0.0 or hp > float(list[i].max_hp) \
+				or (life != "" and life not in Structures.CHECKPOINT_STATES) \
+				or ((hp == 0.0) != (life == "broken")):
+			return false
+	for id: Variant in state.ignite:
+		if not _checkpoint_id(id) or state.ignite[id] != true:
+			return false
+	for quantities: Dictionary in [state.burning, state.area_damage]:
+		for id: Variant in quantities:
+			if not _checkpoint_id(id) or not _checkpoint_quantity(quantities[id]):
+				return false
+	for hazard: Variant in state.hazards:
+		if not hazard is Dictionary or not hazard.get("t0") is int or not hazard.get("t1") is int \
+				or not _checkpoint_quantity(hazard.get("dps")) or not hazard.get("numbers") is PackedInt32Array \
+				or hazard.numbers.size() > list.size():
+			return false
+		var previous := -1
+		for id: int in hazard.numbers:
+			if id <= previous or id >= list.size():
+				return false
+			previous = id
+	return true
+
+
+func _checkpoint_id(id: Variant) -> bool:
+	return id is int and id >= 0 and id < list.size()
+
+
+static func _checkpoint_quantity(value: Variant) -> bool:
+	return value is float and is_finite(value) and value >= 0.0
+
+
+func restore_checkpoint(state: Dictionary) -> void:
+	for i in list.size():
+		var item := list[i]
+		item.hp = state.hp[i]
+		if state.life[i] == "":
+			item.erase("life_state")
+		else:
+			item.life_state = state.life[i]
+	_rng.state = state.rng
+	_ignite = state.ignite
+	_burning = state.burning
+	_hazards.assign(state.hazards)
+	_area_damage = state.area_damage
+	_area_cells.clear()
+
+
 # 被弾・着火・燃焼する物だけを番号順に進める。壊れて通行や足場が変わるマスを呼び元へ返す。
 func step(tick: int, dt: float, view_events: Array, changed: Array[Vector2i]) -> void:
 	if _ignite.is_empty() and _burning.is_empty() and _hazards.is_empty() and _area_damage.is_empty(): return
