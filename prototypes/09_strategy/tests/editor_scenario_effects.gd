@@ -156,7 +156,7 @@ func _author(editor: Editor) -> bool:
 	if not _check(_press(editor, "兵種と配属…"), "兵種と配属の画面を開く"):
 		return false
 	var roster := _last_dialog(editor)
-	var kinds := _field(roster, "UnitRosterKind") as OptionButton
+	var kinds := _field(roster, "UnitRosterKind") as ItemList
 	if not _check(_select(kinds, "knight"), "元の騎士を選ぶ"):
 		return false
 	var stock := _field(roster, "RosterResistance_" + RESIST) as SpinBox
@@ -165,7 +165,7 @@ func _author(editor: Editor) -> bool:
 	if not _check(duplicate != null and not duplicate.disabled, "騎士を作品内の兵種に複製できる"):
 		return false
 	duplicate.pressed.emit()
-	var type: String = kinds.get_selected_metadata()
+	var type: String = kinds.get_item_metadata(kinds.get_selected_items()[0])
 	var resistance := _field(roster, "RosterResistance_" + RESIST) as SpinBox
 	if not _check(resistance != null and resistance.editable, "複製した騎士で灰霧への耐性を編集できる"):
 		return false
@@ -325,7 +325,7 @@ func _submit(field: LineEdit, text: String) -> void:
 	field.text_submitted.emit(text)
 
 
-func _select(picker: OptionButton, id: String) -> bool:
+func _select(picker: Control, id: String) -> bool:
 	if picker == null:
 		return false
 	for i in picker.item_count:

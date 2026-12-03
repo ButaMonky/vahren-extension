@@ -22,7 +22,7 @@ func _run() -> void:
 		_finish()
 		return
 	var window := editor.get_child(editor.get_child_count() - 1) as AcceptDialog
-	var kinds := window.find_child("UnitRosterKind", true, false) as OptionButton
+	var kinds := window.find_child("UnitRosterKind", true, false) as ItemList
 	var duplicate := window.find_child("UnitRosterDuplicate", true, false) as Button
 	var remove := window.find_child("UnitRosterDelete", true, false) as Button
 	if not _check(kinds != null and duplicate != null and remove != null and _pick(kinds, "soldier"),
@@ -36,7 +36,7 @@ func _run() -> void:
 	if stock_fields != null:
 		stock_fields.value = original_hp + 10
 	duplicate.pressed.emit()
-	var id: String = kinds.get_item_metadata(kinds.selected)
+	var id: String = kinds.get_item_metadata(kinds.get_selected_items()[0])
 	var definitions: Dictionary = editor.doc.data.get("unit_defs", {})
 	if not _check(id == "custom_1" and definitions.has(id), "複製して作品専用の兵種IDを作る"):
 		_finish()
@@ -60,7 +60,7 @@ func _run() -> void:
 	_pick(move, "horse")
 	ranged.button_pressed = true
 	_check(unit.name == "渡し場の衛兵" and unit.hp == 180 and unit.atk == 23 and unit.move == "horse"
-		and unit.ranged == true and kinds.get_item_metadata(kinds.selected) == id,
+		and unit.ranged == true and kinds.get_item_metadata(kinds.get_selected_items()[0]) == id,
 		"能力・動き方を編集し、名前を変えてもIDを保つ")
 
 	var motion := window.find_child("UnitMotionChoose", true, false) as Button
@@ -95,7 +95,7 @@ func _run() -> void:
 		"unit": id, "count": 1, "alive_cap": 2, "reach": 5.0, "windup": 0.5}}
 	_press_label(editor, "兵種と配属…")
 	var checked := editor.get_child(editor.get_child_count() - 1) as AcceptDialog
-	var list := checked.find_child("UnitRosterKind", true, false) as OptionButton
+	var list := checked.find_child("UnitRosterKind", true, false) as ItemList
 	_pick(list, id)
 	var guarded := checked.find_child("UnitRosterDelete", true, false) as Button
 	_check(guarded.disabled, "召喚技の参照がある兵種も削除から守る")
@@ -111,11 +111,11 @@ func _run() -> void:
 
 	_press_label(editor, "兵種と配属…")
 	var last := editor.get_child(editor.get_child_count() - 1) as AcceptDialog
-	var presets := last.find_child("UnitRosterKind", true, false) as OptionButton
+	var presets := last.find_child("UnitRosterKind", true, false) as ItemList
 	_pick(presets, "workshop_spearman")
 	var copy_button := last.find_child("UnitRosterDuplicate", true, false) as Button
 	copy_button.pressed.emit()
-	var copied: String = presets.get_item_metadata(presets.selected)
+	var copied: String = presets.get_item_metadata(presets.get_selected_items()[0])
 	_check(definitions.has(copied) and definitions[copied].get("ranged") == false
 		and Editor.Document.validate(editor.doc.data).is_empty(), "遠距離の指定が省略された内蔵兵種も近接として複製・保存できる")
 	var discard := last.find_child("UnitRosterDelete", true, false) as Button
@@ -135,7 +135,7 @@ func _file_dialog(parent: Node) -> FileDialog:
 	return null
 
 
-func _pick(control: OptionButton, wanted: String) -> bool:
+func _pick(control: Control, wanted: String) -> bool:
 	for i in control.item_count:
 		if control.get_item_metadata(i) == wanted:
 			control.select(i)
