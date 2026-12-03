@@ -11,6 +11,8 @@ var selected_equipment := ""
 var selected_person := ""
 
 var _id_field: LineEdit
+var _new_name: LineEdit
+var _confirm: ConfirmationDialog
 var _new_slot: OptionButton
 var _list: ItemList
 var _status: Label
@@ -29,7 +31,7 @@ func _ready() -> void:
 	confirmed.connect(queue_free)
 	canceled.connect(queue_free)
 	var layout := VBoxContainer.new()
-	layout.custom_minimum_size = Vector2(1020, 540)
+	layout.custom_minimum_size = Vector2(1100, 720)
 	layout.add_theme_constant_override("separation", 12)
 	add_child(layout)
 	var body := HBoxContainer.new()
@@ -56,11 +58,18 @@ func _build_catalog(body: HBoxContainer) -> void:
 	_label(catalog, "作品の装備", 18)
 	var create := HBoxContainer.new()
 	catalog.add_child(create)
+	# 名前から作る。IDは保存用の英字の名前で、空なら名前と枠から自動で決める。
+	_new_name = LineEdit.new()
+	_new_name.name = "ScenarioEquipmentNewName"
+	_new_name.placeholder_text = "新しい装備の名前（例：鉄の槍）"
+	_new_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_new_name.text_submitted.connect(func(_text: String): _add_equipment())
+	_new_name.text_changed.connect(func(_text: String): _update_id_hint())
+	create.add_child(_new_name)
 	_id_field = LineEdit.new()
 	_id_field.name = "ScenarioEquipmentId"
-	_id_field.placeholder_text = "装備のID（例 iron_spear）"
-	_id_field.tooltip_text = "小文字の英字で始め、小文字の英字・数字・下線を使います。"
-	_id_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_id_field.custom_minimum_size.x = 190
+	_id_field.tooltip_text = "保存用のID。小文字の英字で始め、英字・数字・下線を使います。空なら自動で決めます。"
 	_id_field.text_submitted.connect(func(_text: String): _add_equipment())
 	create.add_child(_id_field)
 	_new_slot = OptionButton.new()
@@ -68,6 +77,7 @@ func _build_catalog(body: HBoxContainer) -> void:
 	_new_slot.tooltip_text = "この装備を使う枠を選びます。作成後は固定です。"
 	for slot: String in Equipment.SLOTS:
 		_option(_new_slot, Equipment.SLOTS[slot], slot)
+	_new_slot.item_selected.connect(func(_index: int): _update_id_hint())
 	create.add_child(_new_slot)
 	_button(create, "装備を足す", "ScenarioEquipmentAdd", _add_equipment)
 	var edit := HBoxContainer.new()
@@ -76,7 +86,7 @@ func _build_catalog(body: HBoxContainer) -> void:
 	catalog.add_child(edit)
 	_list = ItemList.new()
 	_list.name = "ScenarioEquipmentList"
-	_list.custom_minimum_size = Vector2(208, 330)
+	_list.custom_minimum_size = Vector2(270, 330)
 	_list.item_selected.connect(_select_equipment)
 	edit.add_child(_list)
 	var scroll := ScrollContainer.new()
@@ -89,7 +99,21 @@ func _build_catalog(body: HBoxContainer) -> void:
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_fields.add_theme_constant_override("separation", 8)
 	scroll.add_child(_fields)
-	_remove = _button(catalog, "選んだ装備を消す", "ScenarioEquipmentRemove", _remove_equipment)
+	_remove = Button.new()
+	_remove.name = "ScenarioEquipmentRemove"
+	_remove.text = "削除…"
+	_remove.tooltip_text = "選んだ装備を消します。消す前に確認します。"
+	_remove.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_remove.pressed.connect(_remove_equipment)
+	catalog.add_child(_remove)
+	_confirm = ConfirmationDialog.new()
+	_confirm.name = "ScenarioEquipmentRemoveConfirm"
+	_confirm.title = "装備を消す"
+	_confirm.ok_button_text = "消す"
+	_confirm.cancel_button_text = "やめる"
+	_confirm.confirmed.connect(_erase_selected)
+	add_child(_confirm)
+	_update_id_hint.call_deferred()
 
 
 func _build_loadouts(body: HBoxContainer) -> void:
@@ -131,9 +155,49 @@ func _assignment_of(person: Dictionary) -> Dictionary:
 	return loadout if loadout is Dictionary else {}
 
 
+func _taken(id: String) -> bool:
+	return _definitions().has(id)
+
+
+# 名前が英字ならそれを小文字のIDにし、日本語などなら枠の名前＋空いている番号（weapon_1 など）にする。
+func suggest_id(display_name: String, slot: String) -> String:
+	var base := ""
+	for character in display_name.strip_edges().to_lower():
+		var code := character.unicode_at(0)
+		if (code >= 97 and code <= 122) or (code >= 48 and code <= 57):
+			base += character
+		elif character in [" ", "-", "_"] and not base.is_empty() and not base.ends_with("_"):
+			base += "_"
+	base = base.rstrip("_")
+	if base.is_empty() or not Equipment.valid_id(base):
+		var number := 1
+		while _taken("%s_%d" % [slot, number]):
+			number += 1
+		return "%s_%d" % [slot, number]
+	if not _taken(base):
+		return base
+	var copy := 2
+	while _taken("%s_%d" % [base, copy]):
+		copy += 1
+	return "%s_%d" % [base, copy]
+
+
+func _update_id_hint() -> void:
+	if _new_slot.selected < 0:
+		return
+	_id_field.placeholder_text = "ID（空なら %s）" % suggest_id(_new_name.text, String(_new_slot.get_selected_metadata()))
+
+
 # IDの重複や使えない文字は、装備を作る前に知らせる。
 func _add_equipment() -> void:
+	var display_name := _new_name.text.strip_edges()
 	var id := _id_field.text.strip_edges()
+	var slot: String = _new_slot.get_selected_metadata()
+	if id.is_empty():
+		if display_name.is_empty():
+			_status.text = "新しい装備の名前を入力してください。"
+			return
+		id = suggest_id(display_name, slot)
 	if not Equipment.valid_id(id):
 		_status.text = "IDは小文字の英字で始め、小文字の英字・数字・下線を使ってください。"
 		return
@@ -141,11 +205,14 @@ func _add_equipment() -> void:
 	if definitions.has(id):
 		_status.text = "装備「%s」はすでにあります。" % id
 		return
-	var slot: String = _new_slot.get_selected_metadata()
 	definitions[id] = Equipment.defaults(id, slot)
+	if not display_name.is_empty():
+		definitions[id].name = display_name
 	scenario.equipment_defs = definitions
 	selected_equipment = id
 	_id_field.clear()
+	_new_name.clear()
+	_update_id_hint()
 	_refresh_inventory()
 	_refresh_fields()
 	_refresh_loadouts()
@@ -164,6 +231,15 @@ func _remove_equipment() -> void:
 			var wearer := String(person.get("name", person.get("id", "")))
 			_status.text = "人材「%s」が使っています。初期装備から外してから削除してください。" % wearer
 			return
+	_confirm.dialog_text = "装備「%s」を消しますか？\nこの画面では元に戻せません。" % _equipment_label(id, definitions[id])
+	_confirm.popup_centered()
+
+
+func _erase_selected() -> void:
+	var definitions := _definitions()
+	var id := selected_equipment
+	if not definitions.has(id):
+		return
 	definitions.erase(id)
 	if definitions.is_empty():
 		scenario.erase("equipment_defs")
@@ -178,13 +254,23 @@ func _remove_equipment() -> void:
 func _refresh_inventory() -> void:
 	var definitions := _definitions()
 	var ids := definitions.keys()
-	ids.sort()
+	# 枠（武器・防具・装飾品）ごとにまとめ、その中は名前順に並べる。
+	var slots := Equipment.SLOTS.keys()
+	ids.sort_custom(func(a: String, b: String) -> bool:
+		var slot_a := slots.find(definitions[a].get("slot", ""))
+		var slot_b := slots.find(definitions[b].get("slot", ""))
+		if slot_a != slot_b:
+			return slot_a < slot_b
+		return String(definitions[a].get("name", a)).naturalnocasecmp_to(String(definitions[b].get("name", b))) < 0)
 	if not definitions.has(selected_equipment):
 		selected_equipment = String(ids[0]) if not ids.is_empty() else ""
 	_list.clear()
 	for id: String in ids:
-		var index := _list.add_item(_equipment_label(id, definitions[id]))
+		var definition: Dictionary = definitions[id]
+		var slot_name := String(Equipment.SLOTS.get(definition.get("slot", ""), ""))
+		var index := _list.add_item("［%s］%s" % [slot_name, String(definition.get("name", id))])
 		_list.set_item_metadata(index, id)
+		_list.set_item_tooltip(index, _equipment_label(id, definition))
 		if id == selected_equipment:
 			_list.select(index)
 			_list.ensure_current_is_visible()
