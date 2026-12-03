@@ -5,19 +5,39 @@ const LABEL_SPACE := 122.0
 const RULER := 25.0
 const ROW := 23.0
 const LANES := {"x": "位置 X", "y": "位置 Y", "rotation": "回転", "scale_x": "拡大 X", "scale_y": "拡大 Y", "extension": "槍の伸び"}
+const DRAG_DISTANCE := 4.0
+const KEY_COLOR := Color("#78d9dc")
+const ACTIVE_COLOR := Color("#f7c87b")
+const SELECTION_COLOR := Color("#c2a3ff")
+const BLOCKED_COLOR := Color("#ff7979")
+
+enum Gesture { NONE, SEEK, MOVE, BOX }
 
 var maker
-var _seeking := false
+var _gesture := Gesture.NONE
+var _press := Vector2.ZERO
+var _pointer := Vector2.ZERO
+var _pressed_lane := ""
+var _pressed_key := -1
+var _moved := false
+var _move_delta := 0.0
+var _move_valid := false
+
 
 func _ready() -> void:
 	custom_minimum_size.y = RULER + LANES.size() * ROW + 4
 	mouse_default_cursor_shape = CURSOR_POINTING_HAND
+	tooltip_text = "Shift＋クリックで選択を追加・解除。Shift＋空白ドラッグで枠選択。選んだキーはドラッグでまとめて移動できます。目盛りや空白をドラッグすると再生位置が変わります。"
+	visibility_changed.connect(_reset_gesture)
+
 
 func _width() -> float:
 	return maxf(1.0, size.x - LABEL_SPACE - 18.0)
 
+
 func _x(time: float) -> float:
 	return LABEL_SPACE + time / maker.length_seconds() * _width()
+
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("#171f2a"))
@@ -32,6 +52,7 @@ func _draw() -> void:
 		var x := _x(time)
 		draw_line(Vector2(x, RULER), Vector2(x, size.y), Color("#364454"))
 		draw_string(font, Vector2(minf(x + 3, size.x - 32), 17), "%.2f" % time, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#b5c2d3"))
+	var ghosts: Array[Vector2] = []
 	var row := 0
 	for lane: String in LANES:
 		var y := RULER + row * ROW
@@ -40,40 +61,168 @@ func _draw() -> void:
 		draw_string(font, Vector2(12, y + 16), LANES[lane], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#d9e7f7"))
 		var keys: Array = maker.lane_keys(lane)
 		for index in keys.size():
-			var center := Vector2(_x(float(keys[index][0])), y + ROW / 2)
-			var color := Color("#f7c87b") if lane == maker.property and index == maker.key_index else Color("#78d9dc")
-			draw_colored_polygon(PackedVector2Array([center + Vector2(0, -6), center + Vector2(6, 0),
-				center + Vector2(0, 6), center + Vector2(-6, 0)]), color)
+			var time: float = keys[index][0]
+			var center := Vector2(_x(time), y + ROW / 2)
+			var chosen: bool = maker.key_is_selected(lane, index)
+			var color := SELECTION_COLOR if chosen else KEY_COLOR
+			if lane == maker.property and index == maker.key_index:
+				color = ACTIVE_COLOR
+			_draw_diamond(center, color)
+			if chosen and _gesture == Gesture.MOVE and _moved:
+				var position := clampf(time + _move_delta, 0.0, duration)
+				ghosts.append(Vector2(_x(position), center.y))
 		draw_line(Vector2(0, y + ROW), Vector2(size.x, y + ROW), Color("#2e3948"))
 		row += 1
+	for point: Vector2 in ghosts:
+		_draw_diamond(point, Color(SELECTION_COLOR if _move_valid else BLOCKED_COLOR, 0.75))
+	if _gesture == Gesture.BOX and _moved:
+		var box := _selection_box()
+		draw_rect(box, Color(SELECTION_COLOR, 0.16))
+		draw_rect(box, SELECTION_COLOR, false, 1.0)
 	var cursor := _x(maker.playhead)
 	draw_line(Vector2(cursor, 19), Vector2(cursor, size.y), Color("#ff9979"), 2.0)
+
+
+func _draw_diamond(center: Vector2, color: Color) -> void:
+	draw_colored_polygon(PackedVector2Array([center + Vector2(0, -6), center + Vector2(6, 0),
+		center + Vector2(0, 6), center + Vector2(-6, 0)]), color)
+
 
 func _seek_at(x: float) -> void:
 	maker.seek((x - LABEL_SPACE) / _width() * maker.length_seconds())
 
+
 func _gui_input(event: InputEvent) -> void:
+	if maker == null or maker.draft.is_empty():
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		_seeking = false
-		if not event.pressed:
-			return
-		maker.pause()
-		var row := floori((event.position.y - RULER) / ROW)
-		if row >= 0 and row < LANES.size():
-			var lane: String = LANES.keys()[row]
-			var keys: Array = maker.lane_keys(lane)
-			if event.position.x < LABEL_SPACE:
-				maker.select_property(lane)
-				accept_event()
+		if event.pressed:
+			if event.alt_pressed or event.ctrl_pressed or event.meta_pressed:
 				return
-			for index in keys.size():
-				if absf(_x(float(keys[index][0])) - event.position.x) <= 7.0:
-					maker.select_key(lane, index)
-					accept_event()
+			_begin_gesture(event.position, event.shift_pressed)
+		elif _gesture != Gesture.NONE:
+			_finish_gesture(event.position)
+		else:
+			return
+		accept_event()
+	elif event is InputEventMouseMotion and _gesture != Gesture.NONE:
+		_update_gesture(event.position)
+		accept_event()
+
+
+# 選んだキーを押した時点では、移動か単独選択かをまだ決めない。
+func _begin_gesture(point: Vector2, extend: bool) -> void:
+	_reset_gesture()
+	maker.pause()
+	_press = point
+	_pointer = point
+	var row := floori((point.y - RULER) / ROW)
+	if row >= 0 and row < LANES.size():
+		var lane: String = LANES.keys()[row]
+		if point.x < LABEL_SPACE:
+			maker.select_property(lane)
+			return
+		var index := _key_at(lane, point.x)
+		if index >= 0:
+			if extend:
+				maker.select_key(lane, index, true)
+				queue_redraw()
+			else:
+				_pressed_lane = lane
+				_pressed_key = index
+				_gesture = Gesture.MOVE
+			return
+		if extend:
+			_gesture = Gesture.BOX
+			mouse_default_cursor_shape = CURSOR_CROSS
+			return
+	_gesture = Gesture.SEEK
+	_seek_at(point.x)
+
+
+# 表示上でキーが近いときも、押した位置にいちばん近いキーを選ぶ。
+func _key_at(lane: String, x: float) -> int:
+	var keys: Array = maker.lane_keys(lane)
+	var nearest := -1
+	var distance := 7.0
+	for index in keys.size():
+		var offset := absf(_x(float(keys[index][0])) - x)
+		if offset <= distance and (nearest < 0 or offset < distance):
+			nearest = index
+			distance = offset
+	return nearest
+
+
+# 移動中は候補だけを描き、元のキーや再生位置は変えない。
+func _update_gesture(point: Vector2) -> void:
+	var last := _pointer
+	_pointer = point
+	match _gesture:
+		Gesture.SEEK:
+			if last.x != point.x:
+				_seek_at(point.x)
+		Gesture.MOVE:
+			var dx := point.x - _press.x
+			if not _moved:
+				if absf(dx) < DRAG_DISTANCE:
 					return
-		_seeking = true
-		_seek_at(event.position.x)
-		accept_event()
-	elif event is InputEventMouseMotion and _seeking:
-		_seek_at(event.position.x)
-		accept_event()
+				_moved = true
+				if not maker.key_is_selected(_pressed_lane, _pressed_key):
+					maker.select_key(_pressed_lane, _pressed_key)
+				mouse_default_cursor_shape = CURSOR_HSIZE
+			var delta := dx / _width() * float(maker.length_seconds())
+			if delta != _move_delta:
+				_move_delta = delta
+				_move_valid = maker.can_move_selected_keys(delta)
+			queue_redraw()
+		Gesture.BOX:
+			_moved = _moved or _press.distance_to(point) >= DRAG_DISTANCE
+			queue_redraw()
+
+
+# 放した時点で一度だけ検査し、赤い候補ならその理由を編集画面に知らせる。
+func _finish_gesture(point: Vector2) -> void:
+	_update_gesture(point)
+	match _gesture:
+		Gesture.MOVE:
+			if not _moved:
+				maker.select_key(_pressed_lane, _pressed_key)
+			else:
+				maker.move_selected_keys(_move_delta)
+		Gesture.BOX:
+			if _moved:
+				var picks := _keys_in_box(_selection_box())
+				maker.select_key_box(picks, true)
+	_reset_gesture()
+
+
+func _selection_box() -> Rect2:
+	var corner := Vector2(LABEL_SPACE, RULER)
+	var end := Vector2(LABEL_SPACE + _width(), RULER + LANES.size() * ROW)
+	var start := _press.clamp(corner, end)
+	return Rect2(start, _pointer.clamp(corner, end) - start).abs()
+
+
+func _keys_in_box(rect: Rect2) -> Array:
+	var picks: Array = []
+	var box := rect.grow(0.5)
+	var row := 0
+	for lane: String in LANES:
+		var y := RULER + (row + 0.5) * ROW
+		var keys: Array = maker.lane_keys(lane)
+		for index in keys.size():
+			if box.has_point(Vector2(_x(float(keys[index][0])), y)):
+				picks.append([lane, index])
+		row += 1
+	return picks
+
+
+func _reset_gesture() -> void:
+	_gesture = Gesture.NONE
+	_pressed_lane = ""
+	_pressed_key = -1
+	_moved = false
+	_move_delta = 0.0
+	_move_valid = false
+	mouse_default_cursor_shape = CURSOR_POINTING_HAND
+	queue_redraw()

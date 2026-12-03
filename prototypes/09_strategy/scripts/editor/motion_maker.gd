@@ -12,6 +12,7 @@ const MESH_CORNERS := [0, 2, 8, 6]
 const IMAGE_VARIANTS := {"expressions": "表情", "mouths": "口の形"}
 const PROPS := {"x": "位置 X", "y": "位置 Y", "rotation": "回転", "scale_x": "拡大 X", "scale_y": "拡大 Y"}
 const Timeline := preload("res://scripts/editor/motion_rig_timeline.gd")
+const KeySelection := preload("res://scripts/editor/motion_key_select.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
 
 var draft: Dictionary
@@ -27,6 +28,10 @@ var mesh_index := 4
 var _mesh_weight_dragging := false
 var property := "rotation"
 var key_index := -1
+var _selected_keys: Array[Dictionary] = []
+var _batch_problem := ""
+var _batch_buttons: Array[Button] = []
+var _batch_status: Label
 var _playing := false
 var _reference := false
 var _saved: Dictionary
@@ -69,6 +74,7 @@ func setup(editor: Node) -> void:
 	_button(_toolbar, "見本を開く", func(): _discard_then(_load_draft.bind(Samples, true)))
 	_button(_toolbar, "試験戦闘で確認", func(): editor._test_motion_battle({"data": draft, "path": document_path}))
 	_phase = _choices(_toolbar, {"setup": "組み立て", "motion": "動き"}, "setup", _change_phase)
+	_phase.name = "MotionEditPhase"
 	_choices(_toolbar, {"near": "手前向き", "far": "奥向き"}, "near", _change_facing)
 	_expression_picker = _add_variant_picker("expressions")
 	_mouth_picker = _add_variant_picker("mouths")
@@ -117,19 +123,49 @@ func setup(editor: Node) -> void:
 	add_child(_bottom)
 	var transport := HBoxContainer.new()
 	_bottom.add_child(transport)
-	_choices(transport, CLIPS, clip_id, _select_clip)
+	_choices(transport, CLIPS, clip_id, _select_clip).name = "MotionClipChoice"
 	_play_button = _button(transport, "▶ 再生", _toggle_play)
 	_button(transport, "最初へ", func(): seek(0.0))
 	_button(transport, "◀ 1コマ", func(): seek(playhead - 1.0 / 30.0))
 	_button(transport, "1コマ ▶", func(): seek(playhead + 1.0 / 30.0))
 	_play_button.tooltip_text = "再生・一時停止（Space）"
 	_clock = _label(transport, "")
+	_make_key_batch_controls()
 	_timeline = Timeline.new()
 	_timeline.maker = self
 	_bottom.add_child(_timeline)
 	_new_draft()
 	if FileAccess.file_exists(Samples):
 		_load_draft(Samples, true)
+
+# 一括操作をタイムラインのすぐ上に置き、現在の選択と移動量を確認できるようにする。
+func _make_key_batch_controls() -> void:
+	var row := HBoxContainer.new()
+	_bottom.add_child(row)
+	_label(row, "選択したキー")
+	var delta := SpinBox.new()
+	delta.name = "MotionSelectedKeyDelta"
+	delta.min_value = -60.0
+	delta.max_value = 60.0
+	delta.step = 0.001
+	delta.suffix = "秒"
+	delta.custom_minimum_size.x = 118.0
+	delta.tooltip_text = "選んだキーを一緒に動かす時間。負の数で前へ移動します。"
+	row.add_child(delta)
+	var move := _button(row, "時間をずらす", func(): move_selected_keys(delta.value))
+	move.name = "MotionMoveSelectedKeys"
+	var copy := _button(row, "再生位置へ複製", duplicate_selected_keys)
+	copy.name = "MotionDuplicateSelectedKeys"
+	copy.tooltip_text = "選んだキーのうち最初の一つを再生位置に合わせて複製します。"
+	var remove := _button(row, "キーをまとめて削除", delete_selected_keys)
+	remove.name = "MotionDeleteSelectedKeys"
+	var clear := _button(row, "選択を解く", _clear_selected_keys)
+	_batch_buttons.assign([move, copy, remove, clear])
+	_batch_status = _label(row, "")
+	_batch_status.name = "MotionSelectedKeyStatus"
+	_batch_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_batch_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+
 
 # 編集できる空の骨組みと、3種類の動きの欄を用意する。
 func _new_draft() -> void:
@@ -178,6 +214,8 @@ func _set_document(data: Dictionary, path: String, reference: bool) -> void:
 	mesh_index = 4
 	playhead = 0.0
 	key_index = -1
+	_selected_keys.clear()
+	_batch_problem = ""
 	_canvas.reset_textures()
 	_rebuild()
 
@@ -328,6 +366,7 @@ func end_edit() -> void:
 		if _undo.size() > 50:
 			_undo.pop_front()
 	_before = {}
+	_prune_selected_keys()
 	_refresh()
 
 func undo() -> void:
@@ -345,6 +384,8 @@ func _restore(source: Array[Dictionary], destination: Array[Dictionary]) -> void
 	draft = source.pop_back()
 	_ik_has_target = false
 	key_index = -1
+	_selected_keys.clear()
+	_batch_problem = ""
 	_rebuild()
 
 func _record(collection: Array, id: String) -> Dictionary:
@@ -512,6 +553,8 @@ func _select_clip(id: String) -> void:
 		property = "rotation"
 	playhead = 0.0
 	key_index = -1
+	_selected_keys.clear()
+	_batch_problem = ""
 	_rebuild()
 
 func _label(container: Control, caption: String) -> Label:
@@ -542,6 +585,15 @@ func _refresh() -> void:
 	_update_ik()
 	_clock.text = "%.2f / %.2f 秒  ·  %d コマ" % [playhead, length_seconds(), roundi(playhead * 30.0)]
 	_status.text = str(draft.name) + ("  ● 未保存" if draft != _saved else "")
+	for button: Button in _batch_buttons:
+		button.disabled = _selected_keys.is_empty()
+	if not _batch_problem.is_empty():
+		_batch_status.text = _batch_problem
+	elif _selected_keys.is_empty():
+		_batch_status.text = "Shift＋クリックで追加・解除、Shift＋ドラッグで枠選択"
+	else:
+		_batch_status.text = "%d個を選択" % _selected_keys.size()
+	_batch_status.tooltip_text = _batch_status.text
 	_canvas.queue_redraw()
 	_timeline.queue_redraw()
 
@@ -596,7 +648,7 @@ func _tree_selected() -> void:
 	else:
 		part_id = ""
 		bone_id = value[1]
-	key_index = -1
+	_sync_primary_key()
 	_rebuild_fields()
 	_refresh()
 
@@ -1335,26 +1387,176 @@ func _set_hit_time(value: float, spear: Dictionary, key: String) -> void:
 	_rebuild_fields.call_deferred()
 
 func lane_keys(lane: String) -> Array:
-	var clip := current_clip()
-	if lane == "extension":
-		return clip.get("spear", {}).get("keys", [])
-	return clip.get("tracks", {}).get(bone_id, {}).get(lane, [])
+	return _lane_keys_for(bone_id, lane)
 
 func select_property(lane: String) -> void:
 	if lane == "extension" and not current_clip().has("spear"):
 		return
 	if property != lane:
 		property = lane
-		key_index = -1
+		_sync_primary_key()
 	_rebuild_fields()
 	_refresh()
 
-func select_key(lane: String, index: int) -> void:
+# 槍の伸びはクリップに一つ、骨のキーは選んだ骨と項目の組で調べる。
+func _lane_keys_for(bone: String, lane: String) -> Array:
+	var clip := current_clip()
+	if lane == "extension":
+		return clip.get("spear", {}).get("keys", [])
+	return clip.get("tracks", {}).get(bone, {}).get(lane, [])
+
+
+func key_is_selected(lane: String, index: int) -> bool:
+	var keys := lane_keys(lane)
+	return index >= 0 and index < keys.size() and _find_selected_key(keys[index]) >= 0
+
+
+func has_selected_keys() -> bool:
+	return not _selected_keys.is_empty()
+
+
+func _find_selected_key(key: Array) -> int:
+	return _selected_keys.find_custom(func(entry: Dictionary) -> bool: return is_same(entry.key, key))
+
+
+# 参照を使うので、時刻を変えて配列を並べ替えても同じキーを選べる。
+func _key_entry(lane: String, key: Array) -> Dictionary:
+	return {"bone": "" if lane == "extension" else bone_id, "lane": lane, "key": key}
+
+
+func _prune_selected_keys() -> void:
+	_selected_keys.assign(_selected_keys.filter(func(entry: Dictionary) -> bool:
+		return _lane_keys_for(entry.bone, entry.lane).any(func(key: Array) -> bool: return is_same(key, entry.key))))
+
+
+func _sync_primary_key() -> void:
+	var keys := lane_keys(property)
+	key_index = -1
+	for i in range(_selected_keys.size() - 1, -1, -1):
+		var entry := _selected_keys[i]
+		if entry.lane != property:
+			continue
+		var found := keys.find_custom(func(key: Array) -> bool: return is_same(key, entry.key))
+		if found >= 0:
+			key_index = found
+			return
+
+
+func select_key(lane: String, index: int, add := false) -> void:
+	var keys := lane_keys(lane)
+	if index < 0 or index >= keys.size():
+		return
 	pause()
 	property = lane
-	key_index = index
-	seek(float(lane_keys(lane)[index][0]))
+	var key: Array = keys[index]
+	var existing := _find_selected_key(key)
+	if not add:
+		_selected_keys.assign([_key_entry(lane, key)])
+	elif existing < 0:
+		_selected_keys.append(_key_entry(lane, key))
+	else:
+		_selected_keys.remove_at(existing)
+	_batch_problem = ""
+	_sync_primary_key()
+	if not add or existing < 0:
+		seek(float(key[0]))
 	_rebuild_fields()
+	_refresh()
+
+
+# 枠は現在見えている骨の帯を選ぶ。追加選択ではほかの骨のキーを保つ。
+func select_key_box(picks: Array, add := false) -> void:
+	pause()
+	if not add:
+		_selected_keys.clear()
+	for pick: Array in picks:
+		var lane: String = pick[0]
+		var index: int = pick[1]
+		var keys := lane_keys(lane)
+		if index >= 0 and index < keys.size() and _find_selected_key(keys[index]) < 0:
+			_selected_keys.append(_key_entry(lane, keys[index]))
+			property = lane
+	_batch_problem = ""
+	_sync_primary_key()
+	_rebuild_fields()
+	_refresh()
+
+
+func _clear_selected_keys() -> void:
+	_selected_keys.clear()
+	_batch_problem = ""
+	key_index = -1
+	_rebuild_fields()
+	_refresh()
+
+
+# キーの元の帯を集め、骨や項目ごとに重複と範囲を先に検査する。
+func _selected_key_groups() -> Array[Dictionary]:
+	_prune_selected_keys()
+	var by_lane := {}
+	for entry: Dictionary in _selected_keys:
+		var id := [entry.bone, entry.lane]
+		if not by_lane.has(id):
+			by_lane[id] = {"bone": entry.bone, "lane": entry.lane,
+				"keys": _lane_keys_for(entry.bone, entry.lane), "selected": []}
+		by_lane[id].selected.append(entry.key)
+	var groups: Array[Dictionary] = []
+	groups.assign(by_lane.values())
+	return groups
+
+
+func can_move_selected_keys(delta: float) -> bool:
+	return not is_zero_approx(delta) and KeySelection.shift_problem(
+		_selected_key_groups(), length_seconds(), delta, false).is_empty()
+
+
+func move_selected_keys(delta: float) -> bool:
+	if is_zero_approx(delta):
+		return false
+	return _shift_selected_keys(_selected_key_groups(), delta, false)
+
+
+# 最も早いキーの複製先を再生位置にし、ほかのキーとの間隔を保つ。
+func duplicate_selected_keys() -> bool:
+	var groups := _selected_key_groups()
+	var earliest := INF
+	for entry: Dictionary in _selected_keys:
+		earliest = minf(earliest, float(entry.key[0]))
+	return not groups.is_empty() and _shift_selected_keys(groups, playhead - earliest, true)
+
+
+func _shift_selected_keys(groups: Array[Dictionary], delta: float, duplicate: bool) -> bool:
+	_batch_problem = KeySelection.shift_problem(groups, length_seconds(), delta, duplicate)
+	if not _batch_problem.is_empty():
+		_refresh()
+		return false
+	if groups.is_empty():
+		return false
+	pause()
+	begin_edit()
+	_selected_keys = KeySelection.apply_shift(groups, length_seconds(), delta, duplicate)
+	_sync_primary_key()
+	end_edit()
+	_rebuild_fields()
+	return true
+
+
+func delete_selected_keys() -> bool:
+	var groups := _selected_key_groups()
+	_batch_problem = KeySelection.delete_problem(groups)
+	if not _batch_problem.is_empty():
+		_refresh()
+		return false
+	if groups.is_empty():
+		return false
+	pause()
+	begin_edit()
+	KeySelection.apply_delete(groups)
+	_selected_keys.clear()
+	key_index = -1
+	end_edit()
+	_rebuild_fields()
+	return true
 
 func _add_key() -> void:
 	var clip := current_clip()
@@ -1381,6 +1583,8 @@ func _add_key() -> void:
 	if index == keys.size() or not is_equal_approx(float(keys[index][0]), playhead):
 		keys.insert(index, [playhead, value, "linear"])
 	key_index = index
+	_selected_keys.assign([_key_entry(property, keys[index])])
+	_batch_problem = ""
 	end_edit()
 	_rebuild_fields()
 
