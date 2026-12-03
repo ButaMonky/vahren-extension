@@ -13,6 +13,8 @@ const FRAME := Cuts.STAGE_SIZE
 const MID := FRAME / 2.0
 const SOURCE_BASE := "res://data/strategy/scenario.json"
 
+static var _caption_font: SystemFont
+
 var shot := {}
 var seconds := 0.0
 var _pose := {}
@@ -44,7 +46,6 @@ var _foreground: Control
 var _compositions := {}
 var _composition_count := 0
 var _inside_composition := false
-var _composition_font: Font
 
 
 func _ready() -> void:
@@ -498,7 +499,6 @@ func _new_composition(resolution: Vector2i) -> SubViewport:
 	var surface := _new_surface(resolution)
 	var canvas = get_script().new()
 	canvas._inside_composition = true
-	canvas._composition_font = _composition_font if _composition_font != null else get_theme_default_font()
 	canvas._textures = _textures
 	canvas._rigs = _rigs
 	canvas.size = resolution
@@ -880,10 +880,14 @@ func _draw_particles(frame: Dictionary, world: Transform2D, stage: Rect2) -> voi
 
 # 字幕は白黒の処理より後に描き、ゲームと編集のどちらでも上に出す。
 func _draw_captions() -> void:
-	if _pose.is_empty():
+	if _pose.is_empty() or _pose.captions.is_empty():
 		return
+	# 戦略・戦闘・入れ子で、戦略画面と同じ候補順の字幕書体を共有する。
+	if _caption_font == null:
+		_caption_font = SystemFont.new()
+		_caption_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
 	_captions.draw_set_transform_matrix(_stage_view())
-	var font := _composition_font if _composition_font != null else get_theme_default_font()
+	var font := _caption_font
 	for frame: Dictionary in _pose.captions:
 		var p: Dictionary = frame.pose
 		var lines := String(p.text).split("\n")
