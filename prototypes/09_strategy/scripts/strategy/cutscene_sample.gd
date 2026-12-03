@@ -4,6 +4,7 @@ extends RefCounted
 const Keyframes := preload("res://scripts/keyframes.gd")
 const Bursts := preload("cutscene_particle_bursts.gd")
 const ParticleCollision := preload("cutscene_particle_collision.gd")
+const ParticleSprites := preload("cutscene_particle_sprites.gd")
 const REGION_GRAYSCALE := "region_grayscale"
 const REGION_DISTORTION := "region_distortion"
 const REGION_GLOW := "region_glow"
@@ -239,6 +240,12 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 				return "トラック「%s」の粒子の設定を確認してください。" % track.id
 			if not _valid_particle_lifetime(track.emitter):
 				return "トラック「%s」の粒の寿命の曲線か縦横比を確認してください。" % track.id
+			if not track.emitter.get("sprite_tint", false) is bool:
+				return "トラック「%s」の粒子画像の色の設定を確認してください。" % track.id
+			if track.emitter.has("sprite"):
+				var problem := ParticleSprites.validate(track.emitter.sprite)
+				if not problem.is_empty():
+					return "トラック「%s」の粒子画像　%s" % [track.id, problem]
 			if not Bursts.valid(track.emitter):
 				return "トラック「%s」の一斉発生のコマ・個数・周期を確認してください。" % track.id
 			if not ParticleCollision.valid(track.emitter.get("colliders", [])):

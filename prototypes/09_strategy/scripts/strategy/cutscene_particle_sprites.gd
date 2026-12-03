@@ -11,11 +11,24 @@ const MAX_FPS := 60.0
 const MAX_BASE64_CHARS := ceili(float(MAX_PNG_BYTES) / 3.0) * 4
 const PNG_PREFIX := [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]
 const FIELDS := ["version", "png", "columns", "rows", "frames", "fps", "pivot"]
+const VALIDATION_CACHE_SIZE := 8
+static var _validated := {}
 static var _base64_pattern := RegEx.create_from_string("\\A[A-Za-z0-9+/]++={0,2}\\z")
 
 
 static func pack_png(png: PackedByteArray, pivot := Vector2(0.5, 0.5)) -> Dictionary:
 	return pack_sheet(png, 1, 1, 1, 1.0, pivot)
+
+
+# 外から選んだ素材は上限までだけ読む。作品には元の場所を保存しない。
+static func read_png_file(path: String) -> Dictionary:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return {"bytes": PackedByteArray(), "problem": "PNGを開けません。"}
+	var length := file.get_length()
+	if length < 33 or length > MAX_PNG_BYTES:
+		return {"bytes": PackedByteArray(), "problem": "PNG画像は1 MiBまでの正しい形式を選んでください。"}
+	return {"bytes": file.get_buffer(length), "problem": ""}
 
 
 # 格子の左上から行ごとに使う。末尾に空きセルがあればコマ数で除く。
@@ -68,19 +81,10 @@ static func pack_sequence(pngs: Array[PackedByteArray], fps := 12.0,
 
 # 帯やプリセットを開いたときに画像まで検査する。描画中は復元後の画像を使う。
 static func read(sprite: Variant) -> Dictionary:
-	if not sprite is Dictionary or sprite.size() != FIELDS.size():
-		return _read_failure("粒子画像の保存形式を確認してください。")
-	for field: String in FIELDS:
-		if not sprite.has(field):
-			return _read_failure("粒子画像の保存形式を確認してください。")
-	if not _number(sprite.version) or sprite.version != VERSION:
-		return _read_failure("粒子画像の保存形式の版を確認してください。")
-	var problem := _layout_problem(sprite)
+	var problem := _saved_layout_problem(sprite)
 	if not problem.is_empty():
 		return _read_failure(problem)
-	var encoded: Variant = sprite.png
-	if not encoded is String or encoded.is_empty() or encoded.length() > MAX_BASE64_CHARS:
-		return _read_failure("保存した粒子画像のデータが空か大き過ぎます。")
+	var encoded: String = sprite.png
 	if encoded.length() % 4 != 0 or _base64_pattern.search(encoded) == null:
 		return _read_failure("保存した粒子画像のデータを読み込めません。")
 	var bytes := Marshalls.base64_to_raw(encoded)
@@ -95,7 +99,34 @@ static func read(sprite: Variant) -> Dictionary:
 
 
 static func validate(sprite: Variant) -> String:
-	return read(sprite).problem
+	var problem := _saved_layout_problem(sprite)
+	if not problem.is_empty():
+		return problem
+	var key := image_key(sprite)
+	if not _validated.has(key):
+		if _validated.size() >= VALIDATION_CACHE_SIZE:
+			_validated.erase(_validated.keys()[0])
+		_validated[key] = read(sprite).problem
+	return _validated[key]
+
+
+# FPSと支点を動かしても画像と格子は変わらない。
+static func image_key(sprite: Dictionary) -> Array:
+	return [String(sprite.png).sha256_text(), int(sprite.columns), int(sprite.rows), int(sprite.frames)]
+
+
+static func _saved_layout_problem(sprite: Variant) -> String:
+	if not sprite is Dictionary or sprite.size() != FIELDS.size():
+		return "粒子画像の保存形式を確認してください。"
+	for field: String in FIELDS:
+		if not sprite.has(field):
+			return "粒子画像の保存形式を確認してください。"
+	if not _number(sprite.version) or sprite.version != VERSION:
+		return "粒子画像の保存形式の版を確認してください。"
+	var encoded: Variant = sprite.png
+	if not encoded is String or encoded.is_empty() or encoded.length() > MAX_BASE64_CHARS:
+		return "保存した粒子画像のデータが空か大き過ぎます。"
+	return _layout_problem(sprite)
 
 
 # 0秒で最初のコマを出し、最後のコマの後は同じ絵を保つ。再生履歴を持たない。

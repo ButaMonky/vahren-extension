@@ -2465,7 +2465,8 @@ class ParticleLifetimeEditor extends VBoxContainer:
 		var look := Cuts.particle_lifetime_look(track.emitter, at)
 		var tint: Color = _preview_pose.color * Cuts.particle_lifetime_tint(track.emitter, at)
 		tint.a *= look.y * clampf(float(_preview_pose.opacity), 0.0, 1.0)
-		_preview.show_particle(look, tint, float(_preview_pose.size), _progress.value)
+		_preview.show_particle(look, tint, float(_preview_pose.size), _progress.value, track.emitter,
+			workbench._canvas._sprite_bank)
 		if _ease.visible:
 			var keys := _lane()
 			var earlier := float(keys[_selected][0])
@@ -2480,13 +2481,24 @@ class ParticleLifetimePreview extends Control:
 	var _diameter := 0.0
 	var _age := 0.0
 	var _texture: GradientTexture2D
+	var _emitter := {}
+	var _sprite := {}
+	var _art := {}
 
 	func _ready() -> void:
 		custom_minimum_size.y = 116
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_texture = Canvas._make_particle_texture()
 
-	func show_particle(look: Vector4, tint: Color, diameter: float, age: float) -> void:
+	func show_particle(look: Vector4, tint: Color, diameter: float, age: float, emitter: Dictionary,
+			bank: Canvas.ParticleSpriteBank) -> void:
+		var raw: Dictionary = emitter.get("sprite", {})
+		if not is_same(_sprite, raw):
+			_sprite = raw
+			_art = {}
+			if not raw.is_empty() and Cuts.ParticleSprites.validate(raw).is_empty():
+				_art = bank.fetch(raw, Cuts.ParticleSprites.image_key(raw))
+		_emitter = emitter
 		_look = look
 		_tint = tint
 		_diameter = clampf(diameter * 0.25, 6.0, 27.0) * look.x
@@ -2497,8 +2509,12 @@ class ParticleLifetimePreview extends Control:
 		var bounds := Rect2(Vector2.ZERO, size)
 		draw_rect(bounds, Color("#253443"))
 		if _diameter > 0.0 and _tint.a > 0.0:
-			Canvas.paint_lifetime_particle(self, _texture, size * 0.5,
-				Vector2(1.0, _look.w) * _diameter, _look.z, _tint, bounds)
+			var dimensions := Vector2(1.0, _look.w) * _diameter
+			if _sprite.is_empty():
+				Canvas.paint_lifetime_particle(self, _texture, size * 0.5, dimensions, _look.z, _tint, bounds)
+			elif not _art.is_empty() and not _art.textures.is_empty():
+				Canvas.paint_sprite_particle(self, _art, _emitter, _age * 0.01, size * 0.5,
+					dimensions, _look.z, _tint, bounds)
 		draw_string(get_theme_default_font(), Vector2(8, 18), "粒の下見 %.1f%%" % _age, 0, -1, 14, Color.WHITE)
 
 
@@ -2520,6 +2536,7 @@ func _particle_lifetime_controls(track: Dictionary) -> void:
 # 粒の発生や飛び方は、時刻ごとの色や発生位置とは別の欄に置く。
 func _particle_settings(emitter: Dictionary) -> void:
 	_button(_fields, "粒子のプリセット…", _open_particle_presets).name = &"ParticlePresets"
+	_particle_sprite_settings(emitter)
 	var grid := GridContainer.new()
 	grid.columns = 2
 	_fields.add_child(grid)
@@ -2547,6 +2564,153 @@ func _particle_settings(emitter: Dictionary) -> void:
 	_particle_collision.build(collision_fields, emitter)
 	for field: SpinBox in collision_fields.find_children("*", "SpinBox", true, false):
 		_watch_spin_edit(field)
+
+
+# 粒の画像は読み込んだときに作品へ取り込み、元のファイルを外しても使える。
+func _particle_sprite_settings(emitter: Dictionary) -> void:
+	_label("粒の絵")
+	var status := Label.new()
+	status.name = &"StoryParticleImageStatus"
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_button(_fields, "PNG一枚を選ぶ…", _choose_particle_png.bind(emitter, status, false)).name = &"StoryParticleImage"
+	var sequence := _button(_fields, "連番PNGを選ぶ…", _choose_particle_png.bind(emitter, status, true))
+	sequence.name = &"StoryParticleSequence"
+	sequence.tooltip_text = "連番はファイル名の数字順に取り込みます。"
+	_button(_fields, "格子シートを選ぶ…", _particle_sheet_setup.bind(emitter, status)).name = &"StoryParticleSheet"
+	_fields.add_child(status)
+	var sprite: Dictionary = emitter.get("sprite", {})
+	status.text = "丸い粒" if sprite.is_empty() else "取り込んだ絵　%dコマ" % int(sprite.frames)
+	if sprite.is_empty():
+		return
+	var grid := GridContainer.new()
+	grid.columns = 2
+	_fields.add_child(grid)
+	if sprite.frames > 1:
+		var fps := _particle_sprite_number(grid, "1秒のコマ数", sprite.fps, 1.0, Cuts.ParticleSprites.MAX_FPS,
+			0.01, _set_particle_sprite_fps.bind(sprite))
+		fps.name = &"StoryParticleFps"
+	for axis in 2:
+		var field := _particle_sprite_number(grid, "支点の横（%）" if axis == 0 else "支点の縦（%）",
+			float(sprite.pivot[axis]) * 100.0, 0.0, 100.0, 0.1, _set_particle_sprite_pivot.bind(sprite, axis))
+		field.name = &"StoryParticlePivotX" if axis == 0 else &"StoryParticlePivotY"
+	var tint := CheckButton.new()
+	tint.name = &"StoryParticleTint"
+	tint.text = "粒子の色を絵に掛ける"
+	tint.button_pressed = emitter.get("sprite_tint", false)
+	tint.toggled.connect(func(enabled: bool):
+		if enabled:
+			emitter.sprite_tint = true
+		else:
+			emitter.erase("sprite_tint")
+		_changed("粒の絵に掛ける色を変更"))
+	_fields.add_child(tint)
+	_button(_fields, "丸い粒に戻す", func():
+		var before := _edit_view()
+		emitter.erase("sprite")
+		emitter.erase("sprite_tint")
+		_rebuild()
+		_changed("丸い粒に戻す", before)).name = &"StoryParticleRemoveImage"
+
+
+func _particle_sprite_number(table: GridContainer, title: String, value: float, minimum: float,
+		maximum: float, step: float, callback: Callable) -> SpinBox:
+	var label := Label.new()
+	label.text = title
+	table.add_child(label)
+	var input := _number_input(value, minimum, maximum, callback, step)
+	input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	table.add_child(input)
+	return input
+
+
+func _set_particle_sprite_fps(value: float, sprite: Dictionary) -> void:
+	sprite.fps = value
+	_changed("粒の絵の速さを変更")
+
+
+func _set_particle_sprite_pivot(value: float, sprite: Dictionary, axis: int) -> void:
+	sprite.pivot[axis] = value * 0.01
+	_changed("粒の絵の支点を変更")
+
+
+func _particle_sheet_setup(emitter: Dictionary, status: Label) -> void:
+	var panel := ConfirmationDialog.new()
+	panel.name = &"StoryParticleSheetSettings"
+	panel.title = "格子シートのコマ"
+	panel.ok_button_text = "PNGシートを開く…"
+	var grid := GridContainer.new()
+	grid.columns = 2
+	panel.add_child(grid)
+	var columns := _particle_sprite_number(grid, "列数", 2, 1, Cuts.ParticleSprites.MAX_FRAMES, 1, func(_value: float): pass)
+	var rows := _particle_sprite_number(grid, "行数", 1, 1, Cuts.ParticleSprites.MAX_FRAMES, 1, func(_value: float): pass)
+	var count := _particle_sprite_number(grid, "使うコマ数（0で全て）", 0, 0, Cuts.ParticleSprites.MAX_FRAMES, 1,
+		func(_value: float): pass)
+	columns.name = &"StoryParticleSheetColumns"
+	rows.name = &"StoryParticleSheetRows"
+	count.name = &"StoryParticleSheetFrames"
+	panel.confirmed.connect(func():
+		_choose_particle_png(emitter, status, false, Vector3i(int(columns.value), int(rows.value), int(count.value)))
+		panel.queue_free())
+	panel.canceled.connect(panel.queue_free)
+	add_child(panel)
+	panel.popup_centered(Vector2i(410, 180))
+
+
+func _choose_particle_png(emitter: Dictionary, status: Label, sequence: bool, sheet := Vector3i.ZERO) -> void:
+	var chooser := FileDialog.new()
+	chooser.name = &"StoryParticleImageFile"
+	chooser.title = "粒の絵にするPNG"
+	chooser.access = FileDialog.ACCESS_FILESYSTEM
+	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILES if sequence else FileDialog.FILE_MODE_OPEN_FILE
+	chooser.filters = PackedStringArray(["*.png ; 透過PNG"])
+	chooser.files_selected.connect(func(paths: PackedStringArray):
+		chooser.queue_free()
+		_import_particle_png(paths, emitter, status, true, sheet))
+	chooser.file_selected.connect(func(path: String):
+		chooser.queue_free()
+		_import_particle_png(PackedStringArray([path]), emitter, status, false, sheet))
+	chooser.canceled.connect(chooser.queue_free)
+	add_child(chooser)
+	chooser.popup_centered_ratio(0.65)
+
+
+func _import_particle_png(paths: PackedStringArray, emitter: Dictionary, status: Label,
+		sequence: bool, sheet: Vector3i) -> void:
+	if paths.is_empty() or not is_instance_valid(status) or not is_same(_current().get("emitter"), emitter):
+		return
+	if paths.size() > Cuts.ParticleSprites.MAX_FRAMES:
+		status.text = "連番は%dコマまで取り込めます。" % Cuts.ParticleSprites.MAX_FRAMES
+		return
+	var ordered := Array(paths)
+	ordered.sort_custom(func(a: String, b: String) -> bool:
+		var order := a.get_file().naturalnocasecmp_to(b.get_file())
+		return a < b if order == 0 else order < 0)
+	var bytes: Array[PackedByteArray] = []
+	for file: String in ordered:
+		var loaded := Cuts.ParticleSprites.read_png_file(file)
+		if not loaded.problem.is_empty():
+			status.text = "%s　%s" % [file.get_file(), loaded.problem]
+			return
+		bytes.append(loaded.bytes)
+	var original: Dictionary = emitter.get("sprite", {})
+	var pivot: Array = original.get("pivot", [0.5, 0.5])
+	var anchor := Vector2(float(pivot[0]), float(pivot[1]))
+	var fps := float(original.get("fps", 12.0)) if original.get("frames", 1) > 1 else 12.0
+	var result: Dictionary
+	if sequence:
+		result = Cuts.ParticleSprites.pack_sequence(bytes, fps, anchor)
+	elif sheet != Vector3i.ZERO:
+		var count := sheet.z if sheet.z > 0 else sheet.x * sheet.y
+		result = Cuts.ParticleSprites.pack_sheet(bytes[0], sheet.x, sheet.y, count, fps, anchor)
+	else:
+		result = Cuts.ParticleSprites.pack_png(bytes[0], anchor)
+	if not result.problem.is_empty():
+		status.text = result.problem
+		return
+	var before := _edit_view()
+	emitter.sprite = result.sprite
+	_rebuild()
+	_changed("粒の絵を取り込む", before)
 
 
 # 速さや向きが変わったら、今の再生位置の粒をすぐに作り直す。
