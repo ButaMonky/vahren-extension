@@ -71,6 +71,9 @@ var _ik_has_target := false
 var _ik_result := {}
 var _ik_controls := {}
 var _foot_lock_message := ""
+var _onion_enabled := false
+var _onion_counts := Vector2i.ONE
+var _onion_opacity := 0.35
 
 # 最初に見本を開き、すぐに骨や再生位置を試せるようにする。
 func setup(editor: Node) -> void:
@@ -145,6 +148,7 @@ func setup(editor: Node) -> void:
 	_timeline = Timeline.new()
 	_timeline.maker = self
 	_make_preview_controls(transport)
+	_make_onion_controls(transport)
 	_make_key_batch_controls()
 	_bottom.add_child(_timeline)
 	_new_draft()
@@ -182,6 +186,48 @@ func _make_preview_controls(transport: Container) -> void:
 	right.name = "MotionTimelinePanRight"
 	right.tooltip_text = "表示範囲の半分だけ後へ移動します。"
 	_button(view, "全体", _timeline.reset_view).name = "MotionTimelineFit"
+
+# 前後コマは作業中の表示設定として扱い、作品や編集履歴に入れない。
+func _make_onion_controls(transport: Container) -> void:
+	var row := HBoxContainer.new()
+	transport.add_child(row)
+	var toggle := CheckButton.new()
+	toggle.name = "MotionOnionEnabled"
+	toggle.text = "前後コマ"
+	toggle.tooltip_text = "再生位置から1コマずつ離れた姿勢を重ねます。前は青、後は桃色です。"
+	row.add_child(toggle)
+	var settings := HBoxContainer.new()
+	settings.hide()
+	row.add_child(settings)
+	_onion_number(settings, "前", "MotionOnionBefore", 1, 4, func(value: float) -> void:
+		_onion_counts.x = int(value)
+		_canvas.queue_redraw(), Canvas.ONION_BEFORE)
+	_onion_number(settings, "後", "MotionOnionAfter", 1, 4, func(value: float) -> void:
+		_onion_counts.y = int(value)
+		_canvas.queue_redraw(), Canvas.ONION_AFTER)
+	_onion_number(settings, "濃さ（%）", "MotionOnionOpacity", 35, 100, func(value: float) -> void:
+		_onion_opacity = value / 100.0
+		_canvas.queue_redraw())
+	toggle.toggled.connect(func(active: bool) -> void:
+		_onion_enabled = active
+		settings.visible = active
+		_canvas.queue_redraw())
+
+
+func _onion_number(row: Container, title: String, id: String, initial: int, maximum: int,
+		change: Callable, color := Color.WHITE) -> void:
+	var caption := _label(row, title)
+	caption.add_theme_color_override("font_color", color)
+	var field := SpinBox.new()
+	field.name = id
+	field.min_value = 0
+	field.max_value = maximum
+	field.step = 1
+	field.value = initial
+	field.custom_minimum_size.x = 54
+	field.value_changed.connect(change)
+	row.add_child(field)
+
 
 # 一括操作をタイムラインのすぐ上に置き、現在の選択と移動量を確認できるようにする。
 func _make_key_batch_controls() -> void:
@@ -538,11 +584,12 @@ func current_pose() -> Dictionary:
 
 
 # 回転を下見するときも、標準の動きと同じ方法でパーツまで評価する。
-func _pose(rotations: Dictionary) -> Dictionary:
+func _pose(rotations: Dictionary, at: float = -1.0) -> Dictionary:
+	var seconds := playhead if at < 0.0 else at
 	var document := draft
 	var clip := current_clip()
 	# ループでも時間軸の右端は最後のキーそのものを見せる。
-	var at_end: bool = moving and clip.get("loop", false) and is_equal_approx(playhead, length_seconds())
+	var at_end: bool = moving and clip.get("loop", false) and is_equal_approx(seconds, length_seconds())
 	if at_end or not rotations.is_empty():
 		clip = _ik_keyed_clip(clip, rotations) if not rotations.is_empty() else clip.duplicate()
 		if at_end:
@@ -551,7 +598,27 @@ func _pose(rotations: Dictionary) -> Dictionary:
 		clips[clip_id] = clip
 		document = draft.duplicate()
 		document.clips = clips
-	return Rig.sample(document, clip_id if moving else "", playhead, facing, null, expression_id, mouth_id)
+	return Rig.sample(document, clip_id if moving else "", seconds, facing, null, expression_id, mouth_id)
+
+
+# 遠いコマを先に薄く描く。クリップ端の外側は、くり返しの動きでも表示しない。
+func onion_samples() -> Array[Dictionary]:
+	var samples: Array[Dictionary] = []
+	if not moving or not _onion_enabled or _onion_opacity == 0.0 or current_clip().is_empty():
+		return samples
+	var duration := length_seconds()
+	for distance in range(maxi(_onion_counts.x, _onion_counts.y), 0, -1):
+		for side: int in [-1, 1]:
+			if distance > (_onion_counts.x if side < 0 else _onion_counts.y):
+				continue
+			var seconds := playhead + side * distance * Timeline.FRAME_SECONDS
+			if seconds < -0.000001 or seconds > duration + 0.000001:
+				continue
+			seconds = clampf(seconds, 0.0, duration)
+			samples.append({"seconds": seconds, "before": side < 0, "opacity": _onion_opacity / distance,
+				"pose": _pose({}, seconds)})
+	return samples
+
 
 func current_clip() -> Dictionary:
 	return draft.clips.get(clip_id, {})

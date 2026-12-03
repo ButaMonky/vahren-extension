@@ -7,6 +7,8 @@ const BACK := Color("#151c25")
 const GRID := Color("#242f3d")
 const BONE := Color("#78d9dc")
 const GOLD := Color("#f7c87b")
+const ONION_BEFORE := Color("#71aaff")
+const ONION_AFTER := Color("#ff799c")
 
 var maker
 var _textures: Dictionary = {}
@@ -53,6 +55,7 @@ func _draw() -> void:
 	draw_line(view.origin - Vector2(9, 0), view.origin + Vector2(9, 0), GOLD, 2)
 	draw_line(view.origin - Vector2(0, 9), view.origin + Vector2(0, 9), GOLD, 2)
 
+	_draw_onion(view)
 	var pose: Dictionary = maker.current_pose()
 	var bones: Dictionary = pose.get("bones", {})
 	_handles.clear()
@@ -107,6 +110,26 @@ func _draw() -> void:
 	hint += "   ·   ホイールで拡大"
 	draw_string(get_theme_default_font(), Vector2(16, 26), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color("#a1afc1"))
 	draw_string(get_theme_default_font(), view.origin + Vector2(10, 19), "足元 (0, 0)", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#a1afc1"))
+
+# 前後の姿勢は現在の絵より奥に描く。ポインター操作用の取っ手は作らない。
+func _draw_onion(view: Transform2D) -> void:
+	for sample: Dictionary in maker.onion_samples():
+		var color := Color(ONION_BEFORE if sample.before else ONION_AFTER, sample.opacity)
+		for part: Dictionary in sample.pose.get("parts", []):
+			var texture := texture_for_path(part.image)
+			if texture != null:
+				RigArt.draw_part(self, part, texture, view, color)
+		var bones: Dictionary = sample.pose.get("bones", {})
+		for bone: Dictionary in maker.draft.bones:
+			if not bones.has(bone.id):
+				continue
+			var basis: Transform2D = bones[bone.id]
+			var point := view * basis.origin
+			if bones.has(bone.parent):
+				var parent: Transform2D = bones[bone.parent]
+				draw_line(view * parent.origin, point, color, 2.0, true)
+			draw_circle(point, 3.0, color, true, -1, true)
+
 
 # 目標に届かないときは、ドラッグ中も実際の先端と目標のずれを表示する。
 func _draw_ik_marker(view: Transform2D, bones: Dictionary) -> bool:
