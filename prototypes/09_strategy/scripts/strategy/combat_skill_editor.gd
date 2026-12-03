@@ -1086,7 +1086,9 @@ func _show_skill(id: String) -> void:
 		_add_summon_picker(grid, skill, preview)
 	if Skill.accepts_on_hit(skill.kind):
 		_add_on_hit_picker(grid, skill)
-	if summoning:
+	if strike:
+		_add_particle_settings(grid, skill, "fixed_strike_particles")
+	elif summoning:
 		_add_particle_settings(grid, skill, "summon_particles")
 	elif ground:
 		_add_particle_settings(grid, skill, "ground_particles")
@@ -1165,6 +1167,9 @@ func _add_particle_settings(grid: GridContainer, skill: Dictionary, field: Strin
 	elif field == "summon_particles":
 		prefix = "Summon"
 		phases = Skill.SUMMON_PARTICLE_PHASES
+	elif field == "fixed_strike_particles":
+		prefix = "Strike"
+		phases = Skill.STRIKE_PARTICLE_PHASES
 	var presets: Array = Skill.ParticlePresets.library().presets
 	for phase: String in phases:
 		var label := Label.new()

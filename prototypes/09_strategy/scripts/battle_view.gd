@@ -62,6 +62,7 @@ var _area_burst_layer: AreaBurstLayer
 var _ground_field_layer: GroundFieldLayer
 var _ground_skill_particles: SkillParticles
 var _summon_skill_particles: SkillParticles
+var _fixed_strike_particles: SkillParticles
 var _summon_render_map := -1
 var _zone_layer: ZoneLayer
 const TerrainAmbient := preload("terrain_ambient.gd")
@@ -712,6 +713,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_ground_field_layer = null
 	_ground_skill_particles = null
 	_summon_skill_particles = null
+	_fixed_strike_particles = null
 	_sprites = null
 	renderer = SlopeRenderer.new()
 	renderer.setup(sim.map, ts, int(sim.rules["max_step"]))
@@ -831,6 +833,12 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		if previous_summons != null:
 			previous_summons.hide()
 			_summon_skill_particles.restore_summons_after_map_switch(previous_summons)
+	if sim.native.has_method("get_fixed_strikes") and sim.types.any(
+			func(type: Dictionary) -> bool: return type.has("fixed_strike") and type.get("fixed_strike_particles") is Dictionary and not type.fixed_strike_particles.is_empty()):
+		_fixed_strike_particles = SkillParticles.new()
+		_fixed_strike_particles.configure(self, foot_of, SkillParticles.Mode.STRIKE)
+		_fixed_strike_particles.z_index = 4
+		add_child(_fixed_strike_particles)
 	if sim.native.has_method("get_projectile_volleys") and sim.types.any(
 			func(type: Dictionary) -> bool: return type.has("projectile_volley")):
 		_volley_layer = VolleyLayer.new()
@@ -1881,6 +1889,11 @@ func on_step() -> void:
 		if _summon_skill_particles.wants_start_notifications():
 			casts = sim.native.get_summon_casts()
 		_summon_skill_particles.on_step(casts)
+	if _fixed_strike_particles != null:
+		var strikes := PackedFloat32Array()
+		if _fixed_strike_particles.wants_start_notifications():
+			strikes = sim.native.get_fixed_strikes()
+		_fixed_strike_particles.on_step(strikes)
 
 
 # コマが切り替わった時だけ、物を既存の奥行き順に並べ直す。最終コマは再生終了後も ob_key が選ぶ。
@@ -1936,6 +1949,8 @@ func advance(delta: float) -> void:
 		_ground_skill_particles.advance(delta)
 	if _summon_skill_particles != null:
 		_summon_skill_particles.advance(delta)
+	if _fixed_strike_particles != null:
+		_fixed_strike_particles.advance(delta)
 	if _ricochet_layer != null:
 		_ricochet_layer.refresh()
 	if _chain_layer != null:
