@@ -29,6 +29,25 @@ func _ready() -> void:
 	mouse_default_cursor_shape = CURSOR_POINTING_HAND
 	tooltip_text = "Shift＋クリックで選択を追加・解除。Shift＋空白ドラッグで枠選択。選んだキーはドラッグでまとめて移動できます。目盛りや空白をドラッグすると再生位置が変わります。"
 	visibility_changed.connect(_reset_gesture)
+	var graph_button := Button.new()
+	graph_button.name = "MotionValueGraphButton"
+	graph_button.text = "値グラフ…"
+	graph_button.tooltip_text = "選択した項目の時間と値をグラフで編集します。"
+	graph_button.flat = true
+	graph_button.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	graph_button.add_theme_font_size_override("font_size", 13)
+	graph_button.pressed.connect(_open_value_graph)
+	add_child(graph_button)
+	graph_button.size = Vector2(LABEL_SPACE, RULER)
+
+
+func _open_value_graph() -> void:
+	if maker == null or maker.draft.is_empty():
+		return
+	var graph := preload("res://scripts/editor/motion_value_graph.gd").new()
+	graph.name = "MotionValueGraph"
+	maker.add_child(graph)
+	graph.open_for(maker)
 
 
 func _width() -> float:
@@ -44,14 +63,13 @@ func _draw() -> void:
 	if maker == null or maker.draft.is_empty():
 		return
 	var font := get_theme_default_font()
-	draw_string(font, Vector2(12, 17), "時間（秒）", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#b5c2d3"))
 	var duration: float = maker.length_seconds()
 	var divisions := clampi(int(size.x / 110.0), 2, 12)
 	for tick in range(divisions + 1):
 		var time := duration * float(tick) / divisions
 		var x := _x(time)
 		draw_line(Vector2(x, RULER), Vector2(x, size.y), Color("#364454"))
-		draw_string(font, Vector2(minf(x + 3, size.x - 32), 17), "%.2f" % time, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#b5c2d3"))
+		draw_string(font, Vector2(minf(x + 3, size.x - 43), 17), "%.2f秒" % time, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#b5c2d3"))
 	var ghosts: Array[Vector2] = []
 	var row := 0
 	for lane: String in LANES:
