@@ -22,11 +22,18 @@ var scenario: Dictionary
 var _catalog := {}
 var _move_types := {}
 var _unit_id := ""
+var _person_id := ""
 var _defs: OptionButton
+var _unit_search: LineEdit
+var _unit_scope: OptionButton
+var _unit_results: Label
 var _duplicate_button: Button
 var _delete_button: Button
 var _fields: VBoxContainer
 var _people: OptionButton
+var _person_search: LineEdit
+var _people_results: Label
+var _sort_names: CheckButton
 var _leader: OptionButton
 var _troop: OptionButton
 var _notice: Label
@@ -35,6 +42,8 @@ var _remove_reason: Label
 
 func _ready() -> void:
 	title = "兵種と配属"
+	wrap_controls = false
+	size = Vector2i(820, 720)
 	ok_button_text = "閉じる"
 	confirmed.connect(queue_free)
 	canceled.connect(queue_free)
@@ -43,6 +52,13 @@ func _ready() -> void:
 	var layout := VBoxContainer.new()
 	layout.custom_minimum_size.x = 760
 	add_child(layout)
+	_sort_names = CheckButton.new()
+	_sort_names.name = "RosterSortNames"
+	_sort_names.text = "名前順"
+	_sort_names.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_sort_names.tooltip_text = "兵種と人材を名前順に並べます。解除すると登録順に戻ります。"
+	_sort_names.toggled.connect(func(_enabled: bool): _refresh_lists(_defs.selected >= 0))
+	layout.add_child(_sort_names)
 	var body := HBoxContainer.new()
 	layout.add_child(body)
 	var left := VBoxContainer.new()
@@ -50,11 +66,23 @@ func _ready() -> void:
 	body.add_child(left)
 	var section := _label(left, "兵種")
 	section.add_theme_font_size_override("font_size", 18)
+	var filters := HBoxContainer.new()
+	left.add_child(filters)
+	_unit_search = _search_field(filters, &"UnitRosterSearch", "兵種名・IDで検索")
+	_unit_search.text_changed.connect(func(_text: String): _filter_units())
+	_unit_scope = OptionButton.new()
+	_unit_scope.name = "UnitRosterScope"
+	for option: String in ["すべての兵種", "作品の兵種", "内蔵の兵種"]:
+		_unit_scope.add_item(option)
+	_unit_scope.item_selected.connect(func(_index: int): _filter_units())
+	filters.add_child(_unit_scope)
 	_defs = OptionButton.new()
 	_defs.name = "UnitRosterKind"
 	_defs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_defs.fit_to_longest_item = false
 	left.add_child(_defs)
 	_defs.item_selected.connect(_choose_unit)
+	_unit_results = _label(left, "該当する兵種がありません。")
 	var actions := HBoxContainer.new()
 	left.add_child(actions)
 	_duplicate_button = _button(actions, "複製して作る", &"UnitRosterDuplicate", _duplicate_unit)
@@ -77,19 +105,22 @@ func _ready() -> void:
 	body.add_child(right)
 	var roster := _label(right, "配属")
 	roster.add_theme_font_size_override("font_size", 18)
+	_person_search = _search_field(right, &"RosterPersonSearch", "人材名・IDで検索")
+	_person_search.text_changed.connect(func(_text: String): _refresh_people())
 	_people = _picker(right, "人材", &"RosterPerson")
+	_people.fit_to_longest_item = false
 	_people.item_selected.connect(func(_index: int): _refresh_assignments())
+	_people_results = _label(right, "該当する人材がありません。")
 	_leader = _picker(right, "隊長の兵種", &"RosterLeader")
 	_leader.item_selected.connect(_assign.bind("leader", _leader))
 	_troop = _picker(right, "配下の兵種", &"RosterTroop")
 	_troop.item_selected.connect(_assign.bind("troop", _troop))
 	_notice = _label(layout, "")
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var people := {}
-	for person: Dictionary in scenario.get("persons", []):
-		people[person.id] = String(person.get("name", person.id))
-	_set_items(_people, people, String(people.keys()[0]) if not people.is_empty() else "")
-	if people.is_empty():
+	var people: Array = scenario.get("persons", [])
+	if not people.is_empty():
+		_person_id = String(people[0].id)
+	else:
 		_notice.text = "配属できる人材がありません。"
 	if not _catalog.is_empty():
 		_unit_id = String(_catalog.keys()[0])
@@ -101,12 +132,13 @@ func _ready() -> void:
 func _choose_unit(index: int) -> void:
 	_unit_id = String(_defs.get_item_metadata(index))
 	_notice.text = ""
+	_refresh_units()
 	_rebuild_fields()
 
 
 # 元の絵・足元の点・能力を引き継ぎ、別の作品内IDにする。
 func _duplicate_unit() -> void:
-	if not _catalog.has(_unit_id):
+	if _defs.selected < 0 or not _catalog.has(_unit_id):
 		return
 	var copy: Dictionary = _record().duplicate(true)
 	var next := 1
@@ -120,6 +152,9 @@ func _duplicate_unit() -> void:
 	scenario["unit_defs"] = custom
 	_catalog[_unit_id] = copy
 	edited.emit()
+	_unit_search.text = ""
+	if _unit_scope.selected == 2:
+		_unit_scope.select(1)
 	_refresh_lists()
 	_rebuild_fields()
 	_notice.text = "作品の兵種を作りました。"
@@ -131,8 +166,8 @@ func _rebuild_fields() -> void:
 		_fields.remove_child(child)
 		child.queue_free()
 	_update_delete()
-	_duplicate_button.disabled = not _catalog.has(_unit_id)
-	if not _catalog.has(_unit_id):
+	_duplicate_button.disabled = _defs.selected < 0 or not _catalog.has(_unit_id)
+	if _duplicate_button.disabled:
 		return
 	var unit := _record()
 	var writable := _can_edit()
@@ -149,7 +184,7 @@ func _rebuild_fields() -> void:
 	if writable:
 		field.text_changed.connect(func(text: String):
 			unit.name = text
-			_refresh_lists()
+			_refresh_lists(true)
 			edited.emit())
 	for spec: Array in STATS:
 		_label(grid, spec[2])
@@ -322,26 +357,88 @@ func _clear_motion(unit: Dictionary) -> void:
 # 兵種名を見せ、重複した名前だけIDを添える。
 func _names() -> Dictionary:
 	var names := {}
-	var count := {}
 	for id: String in _catalog:
 		var unit_name := String(_unit_for(id).get("name", id)).strip_edges()
 		names[id] = unit_name if not unit_name.is_empty() else id
-		count[names[id]] = int(count.get(names[id], 0)) + 1
+	return _disambiguate(names)
+
+
+func _refresh_lists(keep_editing := false) -> void:
+	_refresh_units(keep_editing)
+	_refresh_people()
+
+
+func _filter_units() -> void:
+	var was_visible := _defs.selected >= 0
+	_refresh_units()
+	if was_visible != (_defs.selected >= 0):
+		_rebuild_fields()
+
+
+func _refresh_units(keep_editing := false) -> void:
+	var query := _unit_search.text.strip_edges()
+	var custom: Dictionary = scenario.get("unit_defs", {})
+	var visible := {}
+	var names := _names()
 	for id: String in names:
-		if count[names[id]] > 1:
+		var matches_scope := _unit_scope.selected == 0 or custom.has(id) == (_unit_scope.selected == 1)
+		if matches_scope and ((keep_editing and id == _unit_id) or _matches(id, names[id], query)):
+			visible[id] = names[id]
+	_set_items(_defs, _ordered(visible), _unit_id)
+	_defs.disabled = visible.is_empty()
+	_unit_results.visible = visible.is_empty()
+
+
+func _refresh_people() -> void:
+	var query := _person_search.text.strip_edges()
+	var names := {}
+	for person: Dictionary in scenario.get("persons", []):
+		var person_name := String(person.get("name", person.id)).strip_edges()
+		names[person.id] = person_name if not person_name.is_empty() else person.id
+	_disambiguate(names)
+	var visible := {}
+	for id: String in names:
+		if _matches(id, names[id], query):
+			visible[id] = names[id]
+	_set_items(_people, _ordered(visible), _person_id)
+	_people.disabled = visible.is_empty()
+	_people_results.visible = visible.is_empty()
+	_refresh_assignments()
+
+
+func _matches(id: String, label: String, query: String) -> bool:
+	return query.is_empty() or id.containsn(query) or label.containsn(query)
+
+
+func _disambiguate(names: Dictionary) -> Dictionary:
+	var counts := {}
+	for label: String in names.values():
+		counts[label] = int(counts.get(label, 0)) + 1
+	for id: String in names:
+		if counts[names[id]] > 1:
 			names[id] = "%s（%s）" % [names[id], id]
 	return names
 
 
-func _refresh_lists() -> void:
-	_set_items(_defs, _names(), _unit_id)
-	_refresh_assignments()
+func _ordered(names: Dictionary) -> Dictionary:
+	if not _sort_names.button_pressed:
+		return names
+	var ids := names.keys()
+	ids.sort_custom(func(a: String, b: String) -> bool:
+		var diff := String(names[a]).naturalnocasecmp_to(names[b])
+		return diff < 0 if diff != 0 else a < b)
+	var ordered := {}
+	for id: String in ids:
+		ordered[id] = names[id]
+	return ordered
 
 
 # 一人ずつ、現在の隊長と配下の指定を保ったまま列挙する。
 func _refresh_assignments() -> void:
 	var person := _person()
-	var names := _names()
+	if not person.is_empty():
+		_person_id = String(person.id)
+	var names := _ordered(_names())
 	_set_items(_leader, names, String(person.get("leader", "")))
 	_set_items(_troop, names, String(person.get("troop", "")))
 	_leader.disabled = person.is_empty()
@@ -394,14 +491,16 @@ func _in_use(id: String) -> String:
 
 
 func _update_delete() -> void:
-	var reason := _in_use(_unit_id) if _can_edit() else "内蔵の兵種は複製して編集します。"
-	_delete_button.disabled = not reason.is_empty()
+	var reason := ""
+	if _defs.selected >= 0:
+		reason = _in_use(_unit_id) if _can_edit() else "内蔵の兵種は複製して編集します。"
+	_delete_button.disabled = _defs.selected < 0 or not reason.is_empty()
 	_remove_reason.text = reason
 	_remove_reason.visible = not reason.is_empty()
 
 
 func _request_delete() -> void:
-	if not _can_edit() or not _in_use(_unit_id).is_empty():
+	if _defs.selected < 0 or not _can_edit() or not _in_use(_unit_id).is_empty():
 		return
 	var id := _unit_id
 	var dialog := ConfirmationDialog.new()
@@ -443,6 +542,16 @@ func _picker(parent: Container, text: String, node_name: StringName) -> OptionBu
 	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	parent.add_child(picker)
 	return picker
+
+
+func _search_field(parent: Container, node_name: StringName, hint: String) -> LineEdit:
+	var field := LineEdit.new()
+	field.name = node_name
+	field.placeholder_text = hint
+	field.clear_button_enabled = true
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(field)
+	return field
 
 
 # 名前と保存されるIDを分け、存在しない値を選んだ状態に見せない。
