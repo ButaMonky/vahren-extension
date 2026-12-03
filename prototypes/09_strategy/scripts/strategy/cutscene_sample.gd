@@ -6,6 +6,7 @@ const Bursts := preload("cutscene_particle_bursts.gd")
 const ParticleCollision := preload("cutscene_particle_collision.gd")
 const ParticleSprites := preload("cutscene_particle_sprites.gd")
 const Emission := preload("cutscene_emission_shapes.gd")
+const Shake := preload("cutscene_camera_shake.gd")
 const REGION_GRAYSCALE := "region_grayscale"
 const REGION_DISTORTION := "region_distortion"
 const REGION_GLOW := "region_glow"
@@ -25,6 +26,7 @@ const DISTORTION_FIELDS := {
 	"feather": ["縁のぼかし", 0.0, 256.0, 1.0],
 }
 const PARTICLE := "particle"
+const CAMERA_SHAKE := "camera_shake"
 const EMITTER_DEFAULT := {"rate": 18, "lifetime": 1.25, "angle": 0.0, "spread": 54.0,
 	"speed": 240.0, "gravity": 130.0, "seed": 731, "wind_angle": 0.0, "wind_strength": 0.0, "drag": 0.0}
 const EMITTER_FIELDS := {
@@ -67,7 +69,7 @@ const MASK_CHANNELS := {
 const MASKABLE_KINDS := ["portrait", COMPOSITION]
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const KINDS := {
-	"background": "背景", "portrait": "立ち絵", "camera": "カメラ", "caption": "文字",
+	"background": "背景", "portrait": "立ち絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "caption": "文字",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
 	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", COMPOSITION: "演出の参照",
 }
@@ -78,6 +80,7 @@ const CHANNELS := {
 	"portrait": {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0,
 		"clip": "idle", "expression": "", "mouth": "", "facing": "near", "silhouette": 0.0},
 	"camera": {"x": 960.0, "y": 540.0, "zoom": 1.0},
+	CAMERA_SHAKE: {},
 	"caption": {"x": 960.0, "y": 930.0, "opacity": 1.0, "text": ""},
 	"audio": {"volume": 1.0},
 	COMPOSITION: {"opacity": 1.0, "x": 960.0, "y": 540.0, "scale": 1.0, "rotation": 0.0},
@@ -218,6 +221,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "トラック「%s」の立ち絵の枠を確認してください。" % track.id
 		if track.has("mask") and (kind not in MASKABLE_KINDS or not _valid_mask(track.mask)):
 			return "トラック「%s」のマスクの種類・範囲・PNG素材を確認してください。" % track.id
+		if kind == CAMERA_SHAKE and not Shake.valid(track.get("shake", {})):
+			return "トラック「%s」の揺れの強さ・速さ・減衰を確認してください。" % track.id
 		if kind == REGION_GRAYSCALE:
 			if grayscale_seen and first_in_group:
 				return "一部を白黒にするトラックは、一つの場面に一つだけ使えます。"
@@ -484,6 +489,7 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 	var result := {"backgrounds": [], "portraits": [], "captions": [], "audio": [], "effects": [],
 		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "compositions": [],
 		"camera": CHANNELS.camera.duplicate()}
+	var camera_shake := Vector2.ZERO
 	for track: Dictionary in shot.get("tracks", []):
 		var start := float(track.start)
 		var end := float(track.end)
@@ -491,6 +497,10 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 		if at < start or at > end or (at == end and (end < duration or kind == COMPOSITION)):
 			continue
 		var key_time := at - key_origin(track)
+		if kind == CAMERA_SHAKE:
+			camera_shake += Shake.offset(track.get("shake", {}), key_time, _key_horizon(track),
+				track.get("split_group", track.id))
+			continue
 		if kind in [REGION_GRAYSCALE, REGION_DISTORTION, REGION_GLOW] and not track.get("enabled", true):
 			continue
 		var pose: Dictionary = CHANNELS[kind].duplicate()
@@ -528,6 +538,8 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 				if track.has("split_group"):
 					frame.playback_id = track.split_group
 			result[ARRAY_KEYS[kind]].append(frame)
+	if camera_shake != Vector2.ZERO:
+		result[CAMERA_SHAKE] = camera_shake
 	return result
 
 

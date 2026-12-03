@@ -307,6 +307,8 @@ func _sync_particle_births(frames: Array) -> bool:
 func _visual_changed(pose: Dictionary, at: float) -> bool:
 	if _pose.is_empty() or pose.camera != _pose.camera:
 		return true
+	if pose.get(Cuts.CAMERA_SHAKE) != _pose.get(Cuts.CAMERA_SHAKE):
+		return true
 	if at != seconds and not pose.particles.is_empty():
 		return true
 	for key: String in ["backgrounds", "portraits", "particles", "effects", "distortion_regions", "grayscale_regions", "glow_regions", "captions"]:
@@ -377,7 +379,8 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 			if art_pose.has("clip_offset"):
 				art_pose = art_pose.duplicate()
 				art_pose.erase("clip_offset")
-			var signature := [frame.source, art_pose, frame.get("portrait_frame"), local_time, _pose.camera]
+			var signature := [frame.source, art_pose, frame.get("portrait_frame"), local_time,
+				_pose.camera, _pose.get(Cuts.CAMERA_SHAKE)]
 			if force or entry.get("signature") != signature:
 				entry.signature = signature
 				entry.frame = frame
@@ -882,7 +885,10 @@ func _rig(path: String) -> Dictionary:
 func _camera_pose() -> Transform2D:
 	var camera: Dictionary = _pose.camera
 	var zoom := clampf(float(camera.zoom), 0.1, 12)
-	return Transform2D(Vector2.RIGHT * zoom, Vector2.DOWN * zoom, MID - Vector2(camera.x, camera.y) * zoom)
+	var origin := MID - Vector2(camera.x, camera.y) * zoom
+	if _pose.has(Cuts.CAMERA_SHAKE):
+		origin += Vector2(_pose[Cuts.CAMERA_SHAKE])
+	return Transform2D(Vector2.RIGHT * zoom, Vector2.DOWN * zoom, origin)
 
 
 func _draw() -> void:
