@@ -13,6 +13,21 @@ static func homing_shot(name: String) -> Dictionary:
 	return {"name": name, "kind": "homing_shot", "reach": 7.0, "speed": 8.0, "distance": 13.0}
 
 
+# 対象のいた位置で円が広がる技の初期値。
+static func area_burst(name: String) -> Dictionary:
+	return {"name": name, "kind": "area_burst", "reach": 6.0, "radius": 2.0, "windup": 0.5}
+
+
+# 古い戦闘機能でも、対応している技は引き続き使う。
+static func native_method(kind: String) -> StringName:
+	match kind:
+		"homing_shot":
+			return &"get_homing_shots"
+		"area_burst":
+			return &"get_area_bursts"
+	return &""
+
+
 # 保存と出撃前の両方で、読み込んだ技の項目を確かめる。
 static func valid(value: Variant) -> bool:
 	if not value is Dictionary or not value.get("name") is String or value.name.strip_edges().is_empty():
@@ -22,6 +37,8 @@ static func valid(value: Variant) -> bool:
 	match value.get("kind"):
 		"homing_shot":
 			return _within(value.get("speed"), 0.1, 120.0) and _within(value.get("distance"), 0.1, 120.0)
+		"area_burst":
+			return _within(value.get("radius"), 0.05, 8.0) and _within(value.get("windup"), 0.01, 10.0)
 		"fixed_strike":
 			return _within(value.get("radius"), 0.0, 8.0) and float(value.radius) > 0.0 \
 				and _within(value.get("duration"), 0.0, 10.0) \
@@ -42,11 +59,14 @@ static func apply(unit: Dictionary, skill: Dictionary) -> Dictionary:
 	copy["range"] = float(skill.reach)
 	copy.erase("homing_shot")
 	copy.erase("fixed_strike")
-	if skill.kind == "homing_shot":
-		copy["ranged"] = true
-		copy["homing_shot"] = {"speed": skill.speed, "distance": skill.distance}
-	else:
-		copy["ranged"] = false
-		copy["fixed_strike"] = {"duration": skill.duration, "hit_start": skill.hit_start,
-			"hit_end": skill.hit_end, "radius": skill.radius}
+	copy.erase("area_burst")
+	copy["ranged"] = skill.kind != "fixed_strike"
+	match skill.kind:
+		"homing_shot":
+			copy["homing_shot"] = {"speed": skill.speed, "distance": skill.distance}
+		"area_burst":
+			copy["area_burst"] = {"radius": skill.radius, "windup": skill.windup}
+		"fixed_strike":
+			copy["fixed_strike"] = {"duration": skill.duration, "hit_start": skill.hit_start,
+				"hit_end": skill.hit_end, "radius": skill.radius}
 	return copy

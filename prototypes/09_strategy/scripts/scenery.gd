@@ -9,6 +9,8 @@ var list: Array[Dictionary] = []
 var _map
 var _by_cell := {}        # 足元のマス番号 → 景観物の番号の配列
 var _hazards: Array[Dictionary] = []
+var _area_cells: Dictionary[Vector2i, PackedInt32Array] = {}
+var _area_damage := {}
 var _ignite := {}         # 次の刻みに着火する番号
 var _burning := {}        # 燃焼中の番号 → 毎秒減る体力
 var _rng := RandomNumberGenerator.new()
@@ -20,6 +22,8 @@ func setup(map) -> void:
 	list.clear()
 	_by_cell.clear()
 	_hazards.clear()
+	_area_cells.clear()
+	_area_damage.clear()
 	_ignite.clear()
 	_burning.clear()
 	_rng.seed = int(map.variation_seed) ^ 0x5343454e
@@ -65,10 +69,37 @@ func add_hazard(hazard: Dictionary) -> void:
 		_hazards.append({"t0": hazard.t0, "t1": hazard.t1, "dps": hazard.dps, "numbers": numbers})
 
 
+# 範囲技を使った刻みだけ調べる。台本の円と同じく、物の足元の点が円の内側かを比べる。
+func add_area_impacts(impacts: PackedFloat32Array) -> void:
+	if impacts.is_empty() or list.is_empty():
+		return
+	if _area_cells.is_empty():
+		for i in list.size():
+			var cell: Vector2i = _map.cell_of(list[i].pos)
+			var numbers: PackedInt32Array = _area_cells.get(cell, PackedInt32Array())
+			numbers.append(i)
+			_area_cells[cell] = numbers
+	for k in range(0, impacts.size(), 4):
+		var center := Vector2(impacts[k], impacts[k + 1])
+		var half_size := Vector2.ONE * impacts[k + 2]
+		var low: Vector2i = _map.cell_of(center - half_size)
+		var high: Vector2i = _map.cell_of(center + half_size)
+		var squared := impacts[k + 2] * impacts[k + 2]
+		for y in range(low.y, high.y + 1):
+			for x in range(low.x, high.x + 1):
+				var cell := Vector2i(x, y)
+				if not _area_cells.has(cell):
+					continue
+				for i: int in _area_cells[cell]:
+					if center.distance_squared_to(list[i].pos) <= squared:
+						_area_damage[i] = float(_area_damage.get(i, 0.0)) + impacts[k + 3]
+
+
 # 被弾・着火・燃焼する物だけを番号順に進める。壊れて通行や足場が変わるマスを呼び元へ返す。
 func step(tick: int, dt: float, view_events: Array, changed: Array[Vector2i]) -> void:
-	if _ignite.is_empty() and _burning.is_empty() and _hazards.is_empty(): return
-	var damage := {}
+	if _ignite.is_empty() and _burning.is_empty() and _hazards.is_empty() and _area_damage.is_empty(): return
+	var damage := _area_damage
+	_area_damage = {}
 	for h in _hazards:
 		if tick < h.t0 or tick >= h.t1: continue
 		for i in h.numbers:

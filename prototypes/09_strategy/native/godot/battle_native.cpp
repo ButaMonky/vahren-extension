@@ -50,6 +50,8 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_positions"), &BattleNative::get_positions);
 	ClassDB::bind_method(D_METHOD("get_fixed_strikes"), &BattleNative::get_fixed_strikes);
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
+	ClassDB::bind_method(D_METHOD("get_area_bursts"), &BattleNative::get_area_bursts);
+	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
 	ClassDB::bind_method(D_METHOD("get_facings"), &BattleNative::get_facings);
 	ClassDB::bind_method(D_METHOD("get_hp"), &BattleNative::get_hp);
 	ClassDB::bind_method(D_METHOD("get_alive"), &BattleNative::get_alive);
@@ -223,6 +225,15 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			u.homing = { speed, distance };
 		}
 	}
+	const Variant area_value = t.get("area_burst", Variant());
+	if (u.ranged && area_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary area = area_value;
+		const float radius = (float)area.get("radius", 0);
+		const double windup = (double)area.get("windup", 0);
+		if (radius > 0 && radius <= 8 && windup > 0 && windup <= 10) {
+			u.area_burst = { radius, windup };
+		}
+	}
 	return battle.add_unit_type(u);
 }
 
@@ -275,6 +286,43 @@ PackedVector2Array BattleNative::get_homing_shots() const {
 		out[i] = Vector2(shots[i].pos.x, shots[i].pos.y);
 	}
 	return positions;
+}
+
+// 発動者・地面に固定した中心・半径・経過秒の5つで一件。
+PackedFloat32Array BattleNative::get_area_bursts() const {
+	PackedFloat32Array circles;
+	const int count = battle.area_burst_count();
+	if (count == 0) {
+		return circles;
+	}
+	circles.resize(count * 5);
+	float *out = circles.ptrw();
+	for (const vx::Unit &u : battle.units) {
+		const vx::AreaBurstState &cast = u.area_burst;
+		if (cast.start_tick >= 0) {
+			*out++ = (float)u.id;
+			*out++ = cast.center.x;
+			*out++ = cast.center.y;
+			*out++ = cast.radius;
+			*out++ = (float)(battle.tick - cast.start_tick) / battle.tick_rate();
+		}
+	}
+	return circles;
+}
+
+// 固定した中心・半径・景観物へのダメージの4つで一件。
+PackedFloat32Array BattleNative::get_area_impacts() const {
+	const auto &impacts = battle.area_impacts();
+	PackedFloat32Array result;
+	result.resize(impacts.size() * 4);
+	float *out = result.ptrw();
+	for (const vx::AreaImpact &impact : impacts) {
+		*out++ = impact.center.x;
+		*out++ = impact.center.y;
+		*out++ = impact.radius;
+		*out++ = impact.damage;
+	}
+	return result;
 }
 
 PackedVector2Array BattleNative::get_positions() const {

@@ -24,12 +24,44 @@ const HOMING_FIELDS := [
 	["speed", "SkillShotSpeed", "弾の速さ（マス/秒）", 0.1, 120.0],
 	["distance", "SkillShotDistance", "弾が飛べる総距離（マス）", 0.1, 120.0],
 ]
+const AREA_FIELDS := [
+	["reach", "SkillReach", "対象を決める射程（マス）", 0.05, 20.0],
+	["radius", "SkillRadius", "円の半径（マス）", 0.05, 8.0],
+	["windup", "SkillWindup", "発動までの溜め（秒）", 0.01, 10.0],
+]
+const PREVIEW_TICK_RATE := 30.0
 
 class SkillPreview extends Control:
 	var skill: Dictionary
 	var time := 0.0
 	var active: bool:
-		get: return time >= skill.hit_start and time <= skill.hit_end
+		get:
+			if skill.kind == "area_burst":
+				return floori(time * PREVIEW_TICK_RATE + 0.0001) == area_impact_frame(float(skill.windup))
+			return skill.kind == "fixed_strike" and time >= skill.hit_start and time <= skill.hit_end
+
+	# 小数の誤差で発動が遅れないよう、戦闘側と同じ境目で数える。
+	static func area_impact_frame(seconds: float) -> int:
+		return maxi(1, ceili(seconds * PREVIEW_TICK_RATE - 1e-7))
+
+	# 狙った点と半径は、溜めから発動まで同じ場所に残す。
+	func _draw_area(origin: Vector2) -> void:
+		var reach := float(skill.reach)
+		var radius := float(skill.radius)
+		var scale := minf((size.x - 88.0) / (maxf(reach, radius) + radius), (size.y - 34.0) / (2.0 * radius))
+		origin.x = maxf(origin.x, 16.0 + (radius - reach) * scale)
+		var target := origin + Vector2(reach * scale, 0.0)
+		var waiting := floori(time * PREVIEW_TICK_RATE + 0.0001) < area_impact_frame(float(skill.windup))
+		var ring := Color("#ffc17c") if waiting or active else Color("#718195")
+		draw_dashed_line(origin, target, Color("#718195"), 1.0)
+		draw_circle(origin, 6.0, Color("#70a8e2"))
+		draw_circle(target, radius * scale, Color(ring, 0.48 if active else 0.14), true, -1.0, true)
+		draw_circle(target, radius * scale, ring, false, 2.0, true)
+		draw_line(target - Vector2(4, 0), target + Vector2(4, 0), ring, 1.0)
+		draw_line(target - Vector2(0, 4), target + Vector2(0, 4), ring, 1.0)
+		var label := "円内の敵に命中" if active else ("中心を固定して溜める" if waiting else "判定終了")
+		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
+			"%.2f 秒　%s" % [time, label])
 
 	# 静止した相手への下見。実戦では相手が動くたびに弾の向きが変わる。
 	func _draw_homing(origin: Vector2) -> void:
@@ -39,8 +71,8 @@ class SkillPreview extends Control:
 		var target := origin + Vector2(reach * step, 0)
 		var limit := origin + Vector2(distance * step, 0)
 		# 戦闘で普段使う毎秒30刻みで、下見の弾も1コマずつ進む。
-		var frames := floori(time * 30.0 + 0.0001)
-		var traveled := float(frames) * float(skill.speed) / 30.0
+		var frames := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		var traveled := float(frames) * float(skill.speed) / PREVIEW_TICK_RATE
 		var contact := maxf(0.0, reach - 0.35)
 		draw_dashed_line(origin, limit, Color("#526579"), 2.0)
 		draw_circle(origin, 6.0, Color("#70a8e2"))
@@ -60,9 +92,13 @@ class SkillPreview extends Control:
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
 		var origin := Vector2(44, size.y * 0.5)
-		if skill.kind == "homing_shot":
-			_draw_homing(origin)
-			return
+		match skill.kind:
+			"homing_shot":
+				_draw_homing(origin)
+				return
+			"area_burst":
+				_draw_area(origin)
+				return
 		var scale := (size.x - 88.0) / maxf(6.0, float(skill.reach) + float(skill.radius))
 		var target := origin + Vector2(float(skill.reach) * scale, 0)
 		draw_line(origin, target, Color("#819bb6"), 2.0)
@@ -89,6 +125,7 @@ func _ready() -> void:
 	layout.add_child(add_row)
 	_button(add_row, "槍突きを追加", _add_skill.bind("spear", "槍突き", Skill.spear))
 	_button(add_row, "追尾弾を追加", _add_skill.bind("homing", "追尾弾", Skill.homing_shot))
+	_button(add_row, "範囲技を追加", _add_skill.bind("area", "範囲技", Skill.area_burst))
 	_settings = VBoxContainer.new()
 	layout.add_child(_settings)
 	var row := HBoxContainer.new()
@@ -154,8 +191,12 @@ func _show_skill(id: String) -> void:
 	grid.columns = 2
 	_settings.add_child(grid)
 	var numbers := {}
-	var homing: bool = skill.kind == "homing_shot"
-	for spec: Array in (HOMING_FIELDS if homing else STRIKE_FIELDS):
+	var strike: bool = skill.kind == "fixed_strike"
+	var fields := STRIKE_FIELDS
+	match skill.kind:
+		"homing_shot": fields = HOMING_FIELDS
+		"area_burst": fields = AREA_FIELDS
+	for spec: Array in fields:
 		var label := Label.new()
 		label.text = spec[2]
 		grid.add_child(label)
@@ -182,14 +223,15 @@ func _show_skill(id: String) -> void:
 		preview.time = at
 		preview.queue_redraw())
 	_settings.add_child(seek)
-	if not homing:
+	if strike:
 		_limits(numbers, skill)
 	for key: String in numbers:
 		numbers[key].value_changed.connect(func(value: float):
 			skill[key] = value
-			if not homing:
+			if strike:
 				_limits(numbers, skill)
 			seek.max_value = _preview_duration(skill)
+			preview.time = seek.value
 			preview.queue_redraw()
 			edited.emit())
 
@@ -198,6 +240,8 @@ func _show_skill(id: String) -> void:
 func _preview_duration(skill: Dictionary) -> float:
 	if skill.kind == "homing_shot":
 		return minf(float(skill.reach), float(skill.distance)) / float(skill.speed) + 0.1
+	if skill.kind == "area_burst":
+		return float(SkillPreview.area_impact_frame(float(skill.windup))) / PREVIEW_TICK_RATE + 0.25
 	return skill.duration
 
 
@@ -230,8 +274,9 @@ func _status() -> void:
 	var skill: Dictionary = scenario.get("battle_skills", {}).get(id, {})
 	_notice.text = "現在の攻撃：%s" % skill.get("name", "兵種の既定")
 	var selected: Dictionary = scenario.get("battle_skills", {}).get(_active, {})
-	if selected.get("kind") == "homing_shot" and not ClassDB.class_has_method("BattleNative", "get_homing_shots"):
-		_notice.text += "\nこの環境の戦闘機能では追尾弾を試せません。"
+	var method := Skill.native_method(String(selected.get("kind", "")))
+	if not method.is_empty() and not ClassDB.class_has_method("BattleNative", method):
+		_notice.text += "\nこの環境の戦闘機能ではこの技を試せません。"
 
 
 func _button(parent: Container, label: String, callback: Callable) -> void:
