@@ -203,8 +203,8 @@ func _add_zones() -> void:
 
 # ---------- 効果（D-01） ----------
 # 効果・耐性・印・地形の種類・兵種の耐性と印の効果を C++ に登録する（効果の定義が無ければ何もしない）
-func _setup_effects(p_effects: Dictionary) -> void:
-	effect_defs = EffectData.effects_v2(p_effects)
+func _setup_effects(catalog: Dictionary) -> void:
+	effect_defs = catalog
 	effect_ids.clear()
 	resist_ids.clear()
 	tag_ids.clear()
@@ -245,10 +245,11 @@ func _setup_effects(p_effects: Dictionary) -> void:
 	_register_kinds()
 	# 兵種の耐性、地形の印、命中したときにかかる効果を、登録済みの効果番号にそろえる。
 	var can_bind_on_hit: bool = native.has_method(&"set_unit_type_on_hit_effect")
+	var on_hit_ids := CombatSkill.on_hit_effect_ids(effect_defs)
 	for ti in types.size():
 		var t: Dictionary = types[ti]
 		var status: String = String(t.get("on_hit_effect", ""))
-		if can_bind_on_hit and not status.is_empty() and CombatSkill.ON_HIT_EFFECTS.has(status):
+		if can_bind_on_hit and not status.is_empty() and (status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(status)):
 			var status_index := effect_ids.find(status)
 			if status_index >= 0:
 				native.set_unit_type_on_hit_effect(ti, status_index)
@@ -458,8 +459,9 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		if rig.is_empty() and not path.is_empty():
 			rig = MotionRig.load_file(path)
 		type_index[id] = _add_motion_type(String(id), def, path, rig)
-	var leader_types := _leader_motion_types(stage["squads"], unit_defs, type_index)
-	_setup_effects(p_effects)
+	var catalog := EffectData.effects_v2(p_effects)
+	var leader_types := _leader_motion_types(stage["squads"], unit_defs, type_index, catalog)
+	_setup_effects(catalog)
 	_setup_moves(p_move_types)
 	_add_zones()
 	structures = Structures.new()
@@ -599,7 +601,7 @@ func step() -> void:
 
 
 # 人材ごとの動きは同じ兵種のほかの隊長や一般兵に波及させない。
-func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dictionary) -> PackedInt32Array:
+func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dictionary, catalog: Dictionary) -> PackedInt32Array:
 	var overrides := {}
 	var result := PackedInt32Array()
 	for squad: Dictionary in squads:
@@ -607,7 +609,7 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		var index: int = type_index[id]
 		var path := String(squad.get("leader_motion", ""))
 		var skill: Variant = squad.get("leader_skill")
-		var custom := CombatSkill.valid(skill)
+		var custom := CombatSkill.valid(skill, catalog)
 		if custom:
 			var pulse_count := int(skill.get("pulse_count", 1)) if skill.kind == "area_burst" else 1
 			var method := CombatSkill.native_method(String(skill.kind), pulse_count)

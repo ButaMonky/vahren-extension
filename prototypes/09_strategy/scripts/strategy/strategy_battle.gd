@@ -38,6 +38,8 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 			dir = dirs[0]
 	var squads: Array = []
 	var owners: Array = []      # 部隊の番号 → 人材の id
+	var skills: Dictionary = core.scenario.get("battle_skills", {})
+	var catalog := {} if skills.is_empty() else DataLoader.effects_for(core.scenario)
 	for side in ["attackers", "defenders"]:
 		var team := att_team if side == "attackers" else 1 - att_team
 		for id in a[side]:
@@ -48,9 +50,8 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 			var squad := {"team": team, "leader": String(p["leader"]), "troops": troops}
 			if not String(p.get("leader_motion", "")).is_empty():
 				squad["leader_motion"] = p["leader_motion"]
-			var skills: Dictionary = core.scenario.get("battle_skills", {})
 			var skill: Variant = skills.get(p.get("battle_skill", ""))
-			if preload("res://scripts/combat_skill.gd").valid(skill):
+			if preload("res://scripts/combat_skill.gd").valid(skill, catalog):
 				squad["leader_skill"] = skill
 			squads.append(squad)
 			owners.append(id)
@@ -65,6 +66,9 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 	var private_units: Variant = core.scenario.get("unit_defs", {})
 	if private_units is Dictionary and not private_units.is_empty():
 		stage["unit_defs"] = private_units.duplicate(true)
+	var private_effects: Variant = core.scenario.get("effect_defs", {})
+	if private_effects is Dictionary and not private_effects.is_empty():
+		stage["effect_defs"] = private_effects.duplicate(true)
 	return stage
 
 

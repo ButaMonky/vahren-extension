@@ -61,8 +61,16 @@ func _ready() -> void:
 	_delete_button = _button(actions, "削除…", &"UnitRosterDelete", _request_delete)
 	_remove_reason = _label(left, "")
 	_remove_reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var scroll := ScrollContainer.new()
+	scroll.name = "RosterFieldsScroll"
+	scroll.custom_minimum_size.y = 420
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left.add_child(scroll)
 	_fields = VBoxContainer.new()
-	left.add_child(_fields)
+	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_fields)
 	body.add_child(VSeparator.new())
 	var right := VBoxContainer.new()
 	right.custom_minimum_size.x = 280
@@ -179,12 +187,98 @@ func _rebuild_fields() -> void:
 			unit.ranged = on
 			edited.emit())
 	grid.add_child(ranged)
+	_add_resistances(unit, writable)
 	var motion := String(unit.get("motion", ""))
 	_label(_fields, "動き　" + (motion.get_file() if not motion.is_empty() else "兵種の画像を使う"))
 	var art := HBoxContainer.new()
 	_fields.add_child(art)
 	_button(art, "ボーン・動きのファイルを選ぶ…", &"UnitMotionChoose", _choose_motion.bind(unit)).disabled = not writable
 	_button(art, "動きの指定を外す", &"UnitMotionClear", _clear_motion.bind(unit)).disabled = not writable or motion.is_empty()
+
+
+# 実際に使う状態効果の分類と、以前の兵種にだけ残っている分類を並べる。
+func _add_resistances(unit: Dictionary, writable: bool) -> void:
+	var section := VBoxContainer.new()
+	section.name = "RosterResistances"
+	_fields.add_child(section)
+	_label(section, "状態への耐性")
+	_label(section, "0% 通常 ／ 50% 半減 ／ 100% 無効 ／ 負の値は弱点")
+	var saved: Variant = unit.get("resist", {})
+	var stored: Dictionary = saved if saved is Dictionary else {}
+	var groups := {}
+	for effect: Dictionary in DataLoader.effects_for(scenario).values():
+		var category := String(effect.get("resist", ""))
+		if category.is_empty():
+			continue
+		var names: PackedStringArray = groups.get(category, PackedStringArray())
+		var title := String(effect.get("name", category))
+		if not names.has(title):
+			names.append(title)
+		groups[category] = names
+	for category: Variant in stored:
+		if category is String and not groups.has(category):
+			groups[category] = PackedStringArray()
+	if groups.is_empty():
+		_label(section, "耐性を設定できる状態効果がありません。")
+		return
+	var rows := GridContainer.new()
+	rows.columns = 2
+	section.add_child(rows)
+	var ordered := groups.keys()
+	ordered.sort()
+	for id: String in ordered:
+		var names: PackedStringArray = groups[id]
+		var title := id if names.is_empty() else "%s（%s）" % ["・".join(names), id]
+		if title.is_empty():
+			title = "名前の無い分類"
+		var label := _label(rows, title)
+		label.tooltip_text = title
+		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+		var cell := VBoxContainer.new()
+		rows.add_child(cell)
+		var percent := SpinBox.new()
+		percent.name = "RosterResistance_" + id.validate_node_name()
+		percent.set_meta("resistance_id", id)
+		percent.min_value = -100.0
+		percent.max_value = 100.0
+		percent.step = 0.01
+		percent.suffix = "%"
+		percent.editable = writable
+		percent.tooltip_text = "この分類の状態効果の強さを調整します。"
+		percent.custom_minimum_size.x = 104
+		cell.add_child(percent)
+
+		var value: Variant = stored.get(id, 0.0)
+		var valid := (value is int or value is float) and is_finite(float(value))
+		var saved_percent := float(value) * 100.0 if valid else 0.0
+		percent.value = saved_percent if is_finite(saved_percent) else 0.0
+		var legacy_note: Label = null
+		if stored.has(id) and (not valid or not is_equal_approx(saved_percent, percent.value)):
+			var text := "%s%%" % str(saved_percent) if valid else str(value)
+			legacy_note = _label(cell, "保存済み %s" % text)
+			legacy_note.tooltip_text = "入力したときだけ、保存済みの値を置き換えます。"
+		if writable:
+			percent.value_changed.connect(_write_resistance.bind(unit, id, legacy_note))
+
+
+# 開くだけでは書き換えず、変更した分類だけを保存する。
+func _write_resistance(percent: float, unit: Dictionary, id: String, legacy_note: Label) -> void:
+	var saved: Variant = unit.get("resist", {})
+	var stored: Dictionary = saved.duplicate() if saved is Dictionary else {}
+	if is_zero_approx(percent):
+		if not stored.erase(id):
+			return
+	else:
+		stored[id] = clampf(percent, -100.0, 100.0) / 100.0
+	if stored.is_empty():
+		unit.erase("resist")
+	else:
+		unit["resist"] = stored
+	if legacy_note != null:
+		legacy_note.hide()
+	edited.emit()
 
 
 func _write_stat(value: float, unit: Dictionary, key: String) -> void:

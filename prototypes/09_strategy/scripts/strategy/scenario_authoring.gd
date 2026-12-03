@@ -175,10 +175,19 @@ static func validate(value: Variant) -> String:
 	if not unit_problem.is_empty():
 		return unit_problem
 	unit_defs.merge(custom)
+	var effect_problem := EffectData.private_effect_problem(value.get("effect_defs", {}), DataLoader.effects_for({}))
+	if not effect_problem.is_empty():
+		return effect_problem
+	var effects := DataLoader.effects_for(value)
 	for id in skills:
-		if not id is String or id.is_empty() or not Skill.valid(skills[id]):
-			return "戦闘の技「%s」の名前・射程・発動条件を確認してください。" % str(id)
+		if not id is String or id.is_empty() or not skills[id] is Dictionary:
+			return "戦闘の技「%s」の定義を確認してください。" % str(id)
 		var skill: Dictionary = skills[id]
+		var effect: Variant = skill.get("on_hit_effect", "")
+		if effect is String and not effect.is_empty() and not Skill.ON_HIT_EFFECTS.has(effect) and float(effects.get(effect, {}).get("duration_sec", 0.0)) <= 0.0:
+			return "戦闘の技「%s」で使う効果「%s」の定義と続く秒を確認してください。" % [id, effect]
+		if not Skill.valid(skill, effects):
+			return "戦闘の技「%s」の名前・射程・発動条件を確認してください。" % id
 		if skill.kind == "summon_wave" and not Skill.summon_unit_exists(skill.unit, unit_defs):
 			return "召喚の技「%s」で選んだ兵種「%s」が見つかりません。" % [skill.name, skill.unit]
 	for person in value.persons:

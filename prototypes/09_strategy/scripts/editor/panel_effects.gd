@@ -6,21 +6,9 @@ extends "res://scripts/editor/editor_panel.gd"
 
 const EffectData := preload("res://scripts/effect_data.gd")
 const SAVE_PATH := "res://data/effects.json"
-const ID_RULE := "^[a-z][a-z0-9_]*$"
-# 数値の項目：名前 → [画面の名前, いちばん小さい値, いちばん大きい値, 刻み]
-const NUMBERS := {
-	"max_stacks": ["重なりの上限", 1, 99, 1],
-	"duration_sec": ["続く秒（0 = かかっている間だけ）", 0, 3600, 0.1],
-	"period_sec": ["間隔（秒）", 0.1, 60, 0.1],
-	"hp_per_period": ["間隔ごとの体力（1重あたり。負 = ダメージ）", -9999, 9999, 0.5],
-	"speed_mul": ["速さの倍率", 0, 10, 0.05],
-	"atk_mul": ["攻撃の倍率", 0, 10, 0.05],
-	"cooldown_mul": ["攻撃の間隔の倍率", 0, 10, 0.05],
-	"def_add": ["守りに足す", -999, 999, 0.5],
-	"range_add": ["射程に足す", -99, 99, 0.1],
-}
-const STACKS := ["add", "max", "refresh"]
-const STACK_NAMES := ["足す（add）", "強い方（max）", "時間を戻す（refresh）"]
+const NUMBERS := EffectData.NUMBERS
+const STACKS := EffectData.STACKS
+const STACK_NAMES := EffectData.STACK_NAMES
 
 var selected := ""
 var unsaved := false
@@ -81,7 +69,7 @@ func set_field(key: String, value) -> String:
 
 # 新しい効果を足す（何もしない効果から始める）
 func add_effect(id: String) -> String:
-	if not RegEx.create_from_string(ID_RULE).search(id):
+	if not EffectData.valid_effect_id(id):
 		return "名前は小文字の英字で始め、英数字と _ だけにしてください"
 	if editor.data["effects"].has(id):
 		return "「%s」はもうあります" % id

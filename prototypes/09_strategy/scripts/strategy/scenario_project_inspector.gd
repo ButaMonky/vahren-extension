@@ -5,6 +5,7 @@ signal fix_requested(issue: Dictionary)
 
 const Author := preload("scenario_authoring.gd")
 const Flow := preload("scenario_event.gd")
+const Skill := preload("res://scripts/combat_skill.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 
 var issues: Array[Dictionary] = []
@@ -74,6 +75,7 @@ static func inspect(data: Dictionary) -> Array[Dictionary]:
 	_inspect_bases(result, bases, factions)
 	_inspect_factions(result, factions, bases)
 	_inspect_people(result, _records(data.get("persons")), factions, bases, data)
+	_inspect_skill_effects(result, data)
 	var intro: Variant = data.get("intro_events", {})
 	var valid_events := _inspect_events(result, events, bases, intro)
 	if result.is_empty():
@@ -82,6 +84,24 @@ static func inspect(data: Dictionary) -> Array[Dictionary]:
 			_add(result, "", "", "保存・試遊の検査　" + first)
 	_inspect_event_routes(result, valid_events, intro)
 	return result
+
+
+# 別の検査で問題が見つかっても、効果を指定し直す先は技の名前で開けるようにする。
+static func _inspect_skill_effects(out: Array[Dictionary], data: Dictionary) -> void:
+	var skills: Variant = data.get("battle_skills", {})
+	if not skills is Dictionary or skills.is_empty():
+		return
+	var effects := Loader.effects_for(data)
+	for id: Variant in skills:
+		var skill: Variant = skills[id]
+		if not id is String or not skill is Dictionary:
+			continue
+		var effect: Variant = skill.get("on_hit_effect", "")
+		if not effect is String or effect.is_empty():
+			continue
+		var legacy := Skill.ON_HIT_EFFECTS.has(effect)
+		if not effects.has(effect) or (not legacy and float(effects[effect].get("duration_sec", 0.0)) <= 0.0):
+			_add(out, "skill_definition", id, "技「%s」で使う効果「%s」を選び直してください。" % [skill.get("name", id), effect])
 
 
 static func _inspect_bases(out: Array[Dictionary], bases: Dictionary, factions: Dictionary) -> void:
