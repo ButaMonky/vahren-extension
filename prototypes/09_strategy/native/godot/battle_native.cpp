@@ -52,6 +52,8 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
 	ClassDB::bind_method(D_METHOD("get_area_bursts"), &BattleNative::get_area_bursts);
 	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
+	ClassDB::bind_method(D_METHOD("get_summon_sources"), &BattleNative::get_summon_sources);
+	ClassDB::bind_method(D_METHOD("get_summon_casts"), &BattleNative::get_summon_casts);
 	ClassDB::bind_method(D_METHOD("get_facings"), &BattleNative::get_facings);
 	ClassDB::bind_method(D_METHOD("get_hp"), &BattleNative::get_hp);
 	ClassDB::bind_method(D_METHOD("get_alive"), &BattleNative::get_alive);
@@ -234,6 +236,17 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			u.area_burst = { radius, windup };
 		}
 	}
+	const Variant summon_value = t.get("summon_wave", Variant());
+	if (u.ranged && summon_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary summon = summon_value;
+		const int child = (int)summon.get("unit_type", -1);
+		const int count = (int)summon.get("count", 0);
+		const int cap = (int)summon.get("alive_cap", 0);
+		const double windup = (double)summon.get("windup", 0);
+		if (child >= 0 && count >= 1 && count <= 12 && cap >= 1 && cap <= 24 && windup > 0 && windup <= 10) {
+			u.summon_wave = { child, count, cap, windup };
+		}
+	}
 	return battle.add_unit_type(u);
 }
 
@@ -321,6 +334,37 @@ PackedFloat32Array BattleNative::get_area_impacts() const {
 		*out++ = impact.center.y;
 		*out++ = impact.radius;
 		*out++ = impact.damage;
+	}
+	return result;
+}
+
+// 番号ごとの呼び出し元。始めからいた兵は -1。
+PackedInt32Array BattleNative::get_summon_sources() const {
+	PackedInt32Array result;
+	result.resize(battle.units.size());
+	int32_t *out = result.ptrw();
+	for (const vx::Unit &u : battle.units) {
+		*out++ = u.summon_source;
+	}
+	return result;
+}
+
+// 呼び出す人材、現在の座標、溜め始めからの秒数を一件ずつ渡す。
+PackedFloat32Array BattleNative::get_summon_casts() const {
+	PackedFloat32Array result;
+	const int count = battle.summon_cast_count();
+	if (count == 0) {
+		return result;
+	}
+	result.resize(count * 4);
+	float *out = result.ptrw();
+	for (const vx::Unit &u : battle.units) {
+		if (u.summon_start >= 0) {
+			*out++ = (float)u.id;
+			*out++ = u.pos.x;
+			*out++ = u.pos.y;
+			*out++ = (float)(battle.tick - u.summon_start) / battle.tick_rate();
+		}
 	}
 	return result;
 }

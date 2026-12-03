@@ -170,11 +170,13 @@ func _unchanged(sim, units: Array[int], before: PackedFloat32Array) -> bool:
 # 戦闘の音を手放してから試験を終了する。
 func _close_trial() -> void:
 	if current_scene != null:
+		current_scene.set_process(false)
 		for player: AudioStreamPlayer in current_scene.find_children("*", "AudioStreamPlayer", true, false):
 			player.stop()
 			player.stream = null
+		await create_timer(0.2).timeout
 		current_scene.queue_free()
-	await create_timer(0.05).timeout
+	await process_frame
 
 
 func _press(parent: Node, title: String) -> bool:

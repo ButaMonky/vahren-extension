@@ -81,11 +81,15 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 	var att_team := int(stage["_attack_team"])
 	var owners: Array = stage["_owners"]
 	var res := {"winner": "attack" if sim.winner == att_team else "defend", "survivors": {}, "ticks": sim.tick}
-	for s in owners.size():
+	# 元の出撃枠だけを集計する。召喚や地図の物に、戦略上の持ち主は割り当てない。
+	for slot in mini(owners.size(), sim.stage_squad_ids.size()):
+		var s: int = sim.stage_squad_ids[slot]
+		if s < 0:
+			continue
 		var leader: int = sim.squad_leader[s]
 		var left := 0
 		for u in sim.squad_members[s]:
 			if u != leader and sim.alive[u] == 1:
 				left += 1
-		res["survivors"][owners[s]] = {"leader": sim.alive[leader] == 1, "troops": left}
+		res["survivors"][owners[slot]] = {"leader": sim.alive[leader] == 1, "troops": left}
 	return res

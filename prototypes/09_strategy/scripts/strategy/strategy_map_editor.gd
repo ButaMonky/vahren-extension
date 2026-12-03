@@ -412,6 +412,8 @@ func _confirm(title: String, callback: Callable) -> void:
 
 func _open_combat_skills() -> void:
 	var window := preload("combat_skill_editor.gd").new()
+	var unit_defs: Variant = DataLoader.load_json("res://data/units.json")
+	window.unit_defs = unit_defs if unit_defs is Dictionary else {}
 	window.scenario = doc.data
 	window.edited.connect(mark_dirty)
 	add_child(window)

@@ -208,6 +208,9 @@ void SpriteBatcher::add_flash(int unit, float t) {
 }
 
 void SpriteBatcher::set_selected(const PackedInt32Array &squads) {
+	if (battle.is_valid()) {
+		selected.resize(battle->core().squads.size(), 0);
+	}
 	std::fill(selected.begin(), selected.end(), 0);
 	for (int i = 0; i < squads.size(); i++) {
 		int s = squads[i];
@@ -262,6 +265,9 @@ void SpriteBatcher::consume_events() {
 		return;
 	}
 	const vx::Battle &b = battle->core();
+	if (flash.size() != b.units.size()) {
+		flash.resize(b.units.size(), 0.0f);
+	}
 	for (const vx::Event &e : b.events) {
 		if (e.type == vx::EV_HAZARD) {
 			if (e.b >= 0 && e.b < (int)flash.size()) {
@@ -319,7 +325,7 @@ int SpriteBatcher::fill_minimap(RID mm, Vector2 origin, float k, float scale, Ve
 		return 0;
 	}
 	const vx::Battle &b = battle->core();
-	if (mini_buf.size() < (int64_t)b.units.size() * FLOATS) {
+	if (mini_buf.size() != (int64_t)b.units.size() * FLOATS) {
 		mini_buf.resize(b.units.size() * FLOATS);
 	}
 	float *w = mini_buf.ptrw();
@@ -410,7 +416,7 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 	const vx::Battle &b = battle->core();
 	const size_t n = b.units.size();
 	if (flash.size() != n) {
-		flash.assign(n, 0.0f);
+		flash.resize(n, 0.0f);
 	}
 	for (float &f : flash) {
 		if (f > 0.0f) {

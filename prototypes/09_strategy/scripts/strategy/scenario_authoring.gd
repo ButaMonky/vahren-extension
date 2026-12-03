@@ -3,6 +3,7 @@ extends RefCounted
 
 const Flow := preload("scenario_event.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
+const DataLoader := preload("res://scripts/data_loader.gd")
 const Assets := preload("scenario_assets.gd")
 
 var data := {}
@@ -114,9 +115,16 @@ static func validate(value: Variant) -> String:
 	var skills: Variant = value.get("battle_skills", {})
 	if not skills is Dictionary:
 		return "戦闘の技の一覧が正しくありません。"
+	var unit_defs: Variant = null
 	for id in skills:
 		if not id is String or id.is_empty() or not Skill.valid(skills[id]):
-			return "戦闘の技「%s」の名前・射程・判定時刻を確認してください。" % str(id)
+			return "戦闘の技「%s」の名前・射程・発動条件を確認してください。" % str(id)
+		var skill: Dictionary = skills[id]
+		if skill.kind == "summon_wave":
+			if unit_defs == null:
+				unit_defs = DataLoader.load_json("res://data/units.json")
+			if not unit_defs is Dictionary or not Skill.summon_unit_exists(skill.unit, unit_defs):
+				return "召喚の技「%s」で選んだ兵種「%s」が見つかりません。" % [skill.name, skill.unit]
 	for person in value.persons:
 		if not person is Dictionary or not _optional_base(person, "base", bases):
 			return "人材の拠点が見つかりません。"

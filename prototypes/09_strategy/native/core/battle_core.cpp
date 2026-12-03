@@ -90,6 +90,7 @@ void Battle::begin(uint64_t seed) {
 	has_fixed_strikes = false;
 	shots.clear();
 	pending_area_bursts = 0;
+	pending_summons = 0;
 	impacts.clear();
 	squads.clear();
 	events.clear();
@@ -100,7 +101,7 @@ void Battle::begin(uint64_t seed) {
 	}
 }
 
-int Battle::add_unit(Squad &sq, int type, Vec2 p) {
+int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source) {
 	const UnitType &t = types[type];
 	has_fixed_strikes |= t.fixed_strike.duration > 0 && !t.ranged;
 	Unit u;
@@ -108,13 +109,15 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p) {
 	u.team = sq.team;
 	u.type = type;
 	u.squad = sq.id;
+	u.summon_source = summon_source;
 	u.pos = landing(p,t.fly ? 1 : t.mt);
 	u.hp = t.hp;
 	u.max_hp = t.hp;
 	u.radius = t.radius;
 	u.fly = t.fly;
 	u.mt = t.fly ? 1 : (layer(t.mt) != nullptr ? t.mt : 0);
-	u.cooldown = rng.range(0.0f, t.cooldown);
+	// 召喚時の初期状態で既存の部隊が使う乱数列を進めない。
+	u.cooldown = summon_source < 0 ? rng.range(0.0f, t.cooldown) : t.cooldown;
 	u.facing = sq.facing;
 	u.next_search = u.id % std::max(1, rules.retarget_interval_ticks);
 	sq.members.push_back(u.id);
@@ -382,6 +385,14 @@ void Battle::step() {
 			}
 			pending_area_bursts = 0;
 		}
+		if (pending_summons > 0) {
+			for (Unit &u : units) {
+				u.summon_start = u.summon_due = -1;
+			}
+			pending_summons = 0;
+		}
+	} else if (pending_summons > 0) {
+		resolve_summon_waves();
 	}
 }
 
@@ -465,7 +476,8 @@ void Battle::build_grid() {
 
 int Battle::nearest_enemy(const Unit &u, float r) const {
 	const UnitType &type = types[u.type];
-	const bool needs_live_target = type.homing.speed > 0 || type.area_burst.windup > 0;
+	const bool needs_live_target = type.homing.speed > 0 || type.area_burst.windup > 0 ||
+			(type.summon_wave.unit_type >= 0 && u.summon_source < 0);
 	int best = -1;
 	float best_d = r;
 	int g0x = std::clamp((int)(u.pos.x - r), 0, W - 1);
@@ -629,7 +641,7 @@ Vec2 Battle::leader_goal(Squad &sq, const Unit &leader) {
 void Battle::update_unit(Unit &u) {
 	const UnitType &t = types[u.type];
 	u.cooldown = std::max(0.0f, u.cooldown - dt);
-	if (u.fixed || u.strike.start_tick >= 0 || u.area_burst.start_tick >= 0) {
+	if (u.fixed || u.strike.start_tick >= 0 || u.area_burst.start_tick >= 0 || u.summon_start >= 0) {
 		return;
 	}
 	Squad &sq = squads[u.squad];
@@ -663,6 +675,14 @@ void Battle::update_unit(Unit &u) {
 					const int delay = std::max(1, (int)std::ceil(t.area_burst.windup * rules.tick_rate - 1e-7));
 					u.area_burst = { tick, tick + delay, o.pos, t.area_burst.radius };
 					pending_area_bursts++;
+				} else if (t.summon_wave.unit_type >= 0 && u.summon_source < 0) {
+					if (u.summon_alive >= t.summon_wave.alive_cap) {
+						return;
+					}
+					const int delay = std::max(1, (int)std::ceil(t.summon_wave.windup * rules.tick_rate - 1e-7));
+					u.summon_start = tick;
+					u.summon_due = tick + delay;
+					pending_summons++;
 				} else {
 					attack(u, o);
 				}
@@ -777,6 +797,86 @@ void Battle::advance_area_bursts() {
 				attack(source, target, true);
 			}
 		}
+	}
+}
+
+// 呼び出す場所は近い四角い輪から行・列の順に見て、地面のないマスと体が重なる場所を避ける。
+std::vector<Vec2> Battle::summon_positions(const Unit &source, const UnitType &child, int count) const {
+	std::vector<Vec2> spots;
+	const int cx = (int)std::floor(source.pos.x), cy = (int)std::floor(source.pos.y);
+	const int mt = child.fly ? 1 : (layer(child.mt) != nullptr ? child.mt : 0);
+	for (int ring = 1; ring <= 3; ring++) {
+		for (int y = std::max(0, cy - ring); y <= std::min(H - 1, cy + ring); y++) {
+			for (int x = std::max(0, cx - ring); x <= std::min(W - 1, cx + ring); x++) {
+				if (std::max(std::abs(x - cx), std::abs(y - cy)) != ring) {
+					continue;
+				}
+				const int cell = y * W + x;
+				if (walk[cell] == 2 || !walkable(cell, mt) ||
+						(!child.fly && cell < (int)gate_team.size() && gate_team[cell] >= 0 && gate_team[cell] != source.team)) {
+					continue;
+				}
+				const Vec2 p(x + 0.5f, y + 0.5f);
+				const bool occupied = std::any_of(units.begin(), units.end(), [&](const Unit &u) {
+					const float radius = u.radius + child.radius;
+					return u.alive && (u.pos - p).length_sq() < radius * radius;
+				});
+				if (occupied || std::any_of(spots.begin(), spots.end(), [&](Vec2 spot) {
+						return (spot - p).length_sq() < 4 * child.radius * child.radius;
+					})) {
+					continue;
+				}
+				spots.push_back(p);
+				if ((int)spots.size() == count) {
+					return spots;
+				}
+			}
+		}
+	}
+	return spots;
+}
+
+// 全員が動き終わってから番号順に部隊を加える。出た兵は次の刻みから行動する。
+void Battle::resolve_summon_waves() {
+	const size_t initial_count = units.size();
+	for (size_t id = 0; id < initial_count; id++) {
+		Unit &source = units[id];
+		if (source.summon_start < 0 || tick < source.summon_due) {
+			continue;
+		}
+		source.summon_start = source.summon_due = -1;
+		pending_summons--;
+		const SummonWave &wave = types[source.type].summon_wave;
+		const int count = std::min(wave.count, wave.alive_cap - source.summon_alive);
+		if (count <= 0 || wave.unit_type >= (int)types.size()) {
+			continue;
+		}
+		const std::vector<Vec2> spots = summon_positions(source, types[wave.unit_type], count);
+		if (spots.empty()) {
+			continue;
+		}
+		const std::vector<Vec2> slots = formation((int)spots.size() - 1);
+		Squad summoned;
+		summoned.id = (int)squads.size();
+		summoned.team = source.team;
+		summoned.facing = source.facing;
+		source.summon_alive += (int)spots.size();
+		squads.push_back(summoned);
+		Squad &squad = squads.back();
+		for (size_t i = 0; i < spots.size(); i++) {
+			const int unit = add_unit(squad, wave.unit_type, spots[i], (int)id);
+			Unit &child = units[unit];
+			child.h = hts[cidx(child.pos)];
+			child.effects = effects_at(child.pos, child.fly);
+			if (i == 0) {
+				squad.leader = unit;
+			} else {
+				child.slot = slots[i - 1];
+			}
+		}
+	}
+	if (units.size() != initial_count) {
+		next.resize(units.size(), -1);
 	}
 }
 
@@ -1009,6 +1109,13 @@ std::vector<int> Battle::regions_of(int mt) const {
 }
 
 void Battle::kill(Unit &o) {
+	if (o.alive && o.summon_source >= 0) {
+		units[o.summon_source].summon_alive--;
+	}
+	if (o.summon_start >= 0) {
+		o.summon_start = o.summon_due = -1;
+		pending_summons--;
+	}
 	o.alive = false;
 	o.hp = 0.0f;
 	if (o.area_burst.start_tick >= 0) {
@@ -1035,6 +1142,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	hazards.clear();
 	shots.clear();
 	pending_area_bursts = 0;
+	pending_summons = 0;
 	impacts.clear();
 	for (Unit &u : units) {
 		if (u.id < (int)positions.size()) {
@@ -1043,6 +1151,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 		u.target = -1;
 		u.strike = {};
 		u.area_burst = {};
+		u.summon_start = u.summon_due = -1;
 	}
 	head.assign(W * H, -1);
 	build_edges(0);
@@ -1334,6 +1443,14 @@ std::string Battle::checksum() const {
 			mix((int64_t)std::llround(cast.center.x * 100000.0));
 			mix((int64_t)std::llround(cast.center.y * 100000.0));
 			mix((int64_t)std::llround(cast.radius * 100000.0));
+		}
+	}
+	for (const Unit &u : units) {
+		if (u.summon_start >= 0 || u.summon_source >= 0) {
+			mix(u.id);
+			mix(u.summon_source);
+			mix(u.summon_start);
+			mix(u.summon_due);
 		}
 	}
 	char buf[64];

@@ -95,10 +95,16 @@ struct AreaImpact {
 	float radius = 0, damage = 0;
 };
 
+struct SummonWave {
+	int unit_type = -1, count = 0, alive_cap = 0;
+	double windup = 0;
+};
+
 struct UnitType {
 	FixedStrike fixed_strike;
 	HomingDef homing;
 	AreaBurstDef area_burst;
+	SummonWave summon_wave;
 	float hp = 1, atk = 1, def = 0, reach = 0.3f, cooldown = 1, speed = 1, radius = 0.5f;
 	bool ranged = false;
 	bool fly = false;
@@ -167,6 +173,8 @@ struct AreaBurstState {
 struct Unit {
 	StrikeState strike;
 	AreaBurstState area_burst;
+	int summon_source = -1, summon_alive = 0;
+	int summon_start = -1, summon_due = -1;
 	int id = 0, team = 0, type = 0, squad = -1;
 	Vec2 pos, facing{1, 0}, slot;         // slot = 隊列の中の位置（x = 前後、y = 左右）
 	float hp = 1, max_hp = 1, cooldown = 0, radius = 0.5f;
@@ -269,6 +277,7 @@ public:
 	std::vector<Event> events;
 	const std::vector<HomingShot> &homing_shots() const { return shots; }
 	int area_burst_count() const { return pending_area_bursts; }
+	int summon_cast_count() const { return pending_summons; }
 	const std::vector<AreaImpact> &area_impacts() const { return impacts; }
 	int tick = 0;
 	int winner = -1;                      // -1:続行中 0:青の勝ち 1:赤の勝ち 2:時間切れ
@@ -302,6 +311,7 @@ private:
 	bool has_fixed_strikes = false;
 	std::vector<HomingShot> shots;
 	int pending_area_bursts = 0;
+	int pending_summons = 0;
 	std::vector<AreaImpact> impacts;
 
 	// 空間グリッド（1マス = 1区画）
@@ -355,6 +365,8 @@ private:
 	void attack(Unit &u, Unit &o, bool impact_only = false);
 	void advance_homing_shots();
 	void advance_area_bursts();
+	void resolve_summon_waves();
+	std::vector<Vec2> summon_positions(const Unit &source, const UnitType &child, int count) const;
 	void move_to(Unit &u, Vec2 goal, float mult);
 	void separate();
 	void push_pair(Unit &a, Unit &b);
@@ -362,7 +374,7 @@ private:
 	void apply_hazards();
 	void kill(Unit &o);
 	void check_end();
-	int add_unit(Squad &sq, int type, Vec2 p);
+	int add_unit(Squad &sq, int type, Vec2 p, int summon_source = -1);
 	void heap_push(int64_t v);
 	int64_t heap_pop();
 	int octile(int a, int b) const;
