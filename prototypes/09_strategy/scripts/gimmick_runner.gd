@@ -30,6 +30,7 @@ var _preview_slides: Array = []
 var _preview_objects: Array[Dictionary] = []
 var _preview_changes: Dictionary[int, bool] = {}
 var _preview_intervals: Array[Vector2i] = []
+var last_preview_flood_tick := -1 # しぶきを出す秒を、表示フレームの到着時刻から独立させる。
 
 
 # base_tick：台本の「0秒」に当たる刻み（戦闘の途中で地図が切り替わったときは、その刻み）
@@ -55,6 +56,7 @@ func setup_preview(p_map, list: Array, tick_rate: int) -> void:
 
 # 入り口で計算した洪水の広がり方を残し、途中経過だけを開き直す。
 func rewind_preview() -> void:
+	last_preview_flood_tick = -1
 	_floods = []
 	for prepared: Dictionary in _preview_floods:
 		var flood := prepared.duplicate()
@@ -74,7 +76,10 @@ func advance_preview(first: int, last: int) -> void:
 		if interval.x > last:
 			break
 		for tick in range(maxi(first, interval.x), mini(last, interval.y) + 1):
+			var flooded_before := flooded_recent.size()
 			step(tick)
+			if flooded_recent.size() > flooded_before:
+				last_preview_flood_tick = tick
 
 
 # 複数の台本が同じマスを触っても、画面へは最後に一度だけ渡す。

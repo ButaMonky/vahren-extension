@@ -20,6 +20,7 @@ var view
 var sim
 var runner
 var camera: Camera2D
+var timeline_preview := false # 作者の下見では効果音と揺れを選んだ再生位置から求める。
 var show_map_sprites := true
 var show_world_ground_particles := true
 var cutscene_preview_space: Control
@@ -43,6 +44,7 @@ var _lightning: Array[Dictionary] = [] # 各台本の雷と対応する雷鳴
 var _seen_gimmicks := 0
 var _fired := {}
 var _bolt_seed := 0
+var _shake_rng := RandomNumberGenerator.new()
 var _tex := {}
 var _anims := {}
 var _sprite_textures := {}
@@ -148,8 +150,11 @@ func _append_active_gimmicks() -> void:
 					it["weather"] = kind
 					if not _weather.has(kind): _weather[kind] = _make_rain(kind)
 				"lightning":
+					var thunder_stream: AudioStream
+					if timeline_preview and not thunder.is_empty():
+						thunder_stream = _load_sound(String(thunder.sound), false)
 					for a in tr["at"]:
-						_lightning.append({"time": start + float(a), "thunder": thunder})
+						_lightning.append({"time": start + float(a), "thunder": thunder, "stream": thunder_stream})
 				"sound":
 					var p := AudioStreamPlayer.new()
 					p.bus = "SE" if AudioServer.get_bus_index("SE") >= 0 else "Master"   # 効果音の音量の設定に従う
@@ -241,7 +246,7 @@ func _update_cutscene(index: int, local_time: float, play_audio: bool) -> void:
 
 # ---------- 毎フレーム ----------
 # t = 戦闘が始まってからの秒（計算の刻み＋端数）
-func update(t: float, delta: float, play_cutscene_audio := true) -> void:
+func update(t: float, delta: float, play_cutscene_audio := true, playback_speed := 1.0) -> void:
 	_append_active_gimmicks()
 	_refresh_ground_particles(t)
 	var weather_strength := {}
@@ -266,7 +271,10 @@ func update(t: float, delta: float, play_cutscene_audio := true) -> void:
 					tint = Keyframes.sample(tr["tint"], tl)
 			"sound":
 				var p: AudioStreamPlayer = it["player"]
-				if tl >= float(tr["at"]) and not p.playing and not it.get("started", false):
+				if timeline_preview:
+					p.pitch_scale = playback_speed
+					_preview_sound(p, tl - float(tr.at), bool(tr.get("loop", false)), play_cutscene_audio)
+				elif tl >= float(tr["at"]) and not p.playing and not it.get("started", false):
 					p.play()
 					it["started"] = true
 				if tr.has("volume"):
@@ -297,26 +305,43 @@ func update(t: float, delta: float, play_cutscene_audio := true) -> void:
 		_update_cutscene(shown, t - cutscene_start, play_cutscene_audio)
 	# 雷
 	var flash := 0.0
+	var latest_bolt := -1
 	for i in _lightning.size():
 		var lightning := _lightning[i]
 		var d: float = t - lightning.time
+		if timeline_preview and lightning.stream != null:
+			_preview_thunder(lightning, d - float(lightning.thunder.get("delay", 0.5)), play_cutscene_audio, playback_speed)
 		if d < 0.0 or d > 0.7:
 			continue
 		# 2回ちらつく光
 		var f := maxf(0.0, 1.0 - d / 0.12) + maxf(0.0, 0.7 - absf(d - 0.22) / 0.08) * 0.8
 		flash = maxf(flash, f * maxf(0.0, 1.0 - d / 0.7))
-		if not _fired.has(i):
+		if timeline_preview:
+			if latest_bolt < 0 or lightning.time >= _lightning[latest_bolt].time:
+				latest_bolt = i
+		elif not _fired.has(i):
 			_fired[i] = true
-			_new_bolt()
+			_bolt_seed += 1
+			_new_bolt(_bolt_seed)
 			var thunder: Dictionary = lightning.thunder
 			if not thunder.is_empty():
 				_play_later(String(thunder["sound"]), float(thunder.get("delay", 0.5)), float(thunder.get("volume", 0)))
+	if latest_bolt >= 0 and _bolt_seed != latest_bolt + 1:
+		_bolt_seed = latest_bolt + 1
+		_new_bolt(_bolt_seed)
 	_flash.color.a = flash * 0.55
 	_bolt.alpha = clampf(flash * 1.5, 0.0, 1.0)
 	_bolt.queue_redraw()
 	var c := tint.lerp(Color.BLACK, darken)
 	_modulate.color = c.lerp(Color(1.3, 1.3, 1.4), clampf(flash * 0.8, 0.0, 1.0))
-	camera.offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * shake if shake > 0.05 else Vector2.ZERO
+	if shake <= 0.05:
+		camera.offset = Vector2.ZERO
+	elif timeline_preview:
+		var tick := floori(t * float(runner.rate) + 1e-7)
+		_shake_rng.seed = hash(tick)
+		camera.offset = Vector2(_shake_rng.randf_range(-1, 1), _shake_rng.randf_range(-1, 1)) * shake
+	else:
+		camera.offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * shake
 	# 雨の波紋は、カメラが映している範囲に出す
 	for kind: String in _weather:
 		var effect: Dictionary = _weather[kind]
@@ -332,7 +357,8 @@ func update(t: float, delta: float, play_cutscene_audio := true) -> void:
 	if _splash != null:
 		var fresh: Array[Vector2i] = runner.flooded_recent
 		if not fresh.is_empty():
-			for cc in fresh:
+			for i in range(maxi(0, fresh.size() - 96), fresh.size()):
+				var cc := fresh[i]
 				var p := Vector2(cc) + Vector2(0.5, 0.5)
 				_splash_pts.append(view.world(p.x, p.y, view.renderer.ground_at(p.x, p.y)))
 			fresh.clear()
@@ -340,8 +366,12 @@ func update(t: float, delta: float, play_cutscene_audio := true) -> void:
 				_splash_pts.pop_front()
 			_set_points(_splash, _splash_pts)
 			_splash_hold = 0.8
-		_splash_hold -= delta
-		_splash.emitting = _splash_hold > 0.0
+		if timeline_preview:
+			var last_tick: int = runner.last_preview_flood_tick
+			_splash.emitting = last_tick >= 0 and t < float(last_tick) / runner.rate + 0.8
+		else:
+			_splash_hold -= delta
+			_splash.emitting = _splash_hold > 0.0
 
 
 # ---------- 雨 ----------
@@ -595,10 +625,9 @@ func _move_sprite(sp: Dictionary, tl: float, tr: Dictionary) -> void:
 
 
 # ---------- 雷 ----------
-func _new_bolt() -> void:
-	_bolt_seed += 1
+func _new_bolt(bolt_number: int) -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = _bolt_seed * 7919
+	rng.seed = bolt_number * 7919
 	var vs := get_viewport_rect().size
 	var p := Vector2(rng.randf_range(vs.x * 0.15, vs.x * 0.85), -10)
 	var pts := PackedVector2Array([p])
@@ -607,6 +636,38 @@ func _new_bolt() -> void:
 		p += Vector2(rng.randf_range(-38, 38), rng.randf_range(18, 46))
 		pts.append(p)
 	_bolt.pts = pts
+
+
+# 下見は壁時計のタイマーを使わず、音が届く時刻と長さを台本の時刻で判定する。
+func _preview_thunder(lightning: Dictionary, age: float, audible: bool, playback_speed: float) -> void:
+	var player: AudioStreamPlayer = lightning.get("player")
+	if not audible or age < 0.0 or age >= lightning.stream.get_length():
+		if player != null:
+			player.stop()
+			player.queue_free()
+			lightning.erase("player")
+		return
+	if player == null:
+		player = AudioStreamPlayer.new()
+		player.bus = "SE" if AudioServer.get_bus_index("SE") >= 0 else "Master"
+		player.stream = lightning.stream
+		player.volume_db = float(lightning.thunder.get("volume", 0))
+		add_child(player)
+		lightning.player = player
+		player.pitch_scale = playback_speed
+		player.play(age)
+	else:
+		player.pitch_scale = playback_speed
+
+
+# 下見中は再開位置から聞き、停止・時間外では過去の音を鳴らさない。
+func _preview_sound(player: AudioStreamPlayer, age: float, looped: bool, audible: bool) -> void:
+	var length := player.stream.get_length() if player.stream != null else 0.0
+	if not audible or age < 0.0 or length <= 0.0 or (not looped and age >= length):
+		if player.playing:
+			player.stop()
+	elif not player.playing:
+		player.play(fmod(age, length) if looped else age)
 
 
 func _play_later(sound: String, delay: float, vol: float) -> void:
