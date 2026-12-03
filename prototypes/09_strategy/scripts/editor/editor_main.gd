@@ -2760,6 +2760,12 @@ func _unhandled_input(event: InputEvent) -> void:
 						break
 		return
 	if paint_input.drawing and event is InputEventKey: return
+	if mode == "assets" and event is InputEventKey and event.pressed and event.ctrl_pressed and event.keycode in [KEY_Z, KEY_Y]:
+		var owner := get_viewport().gui_get_focus_owner()
+		if not (owner is LineEdit or owner is TextEdit or event.alt_pressed or event.meta_pressed):
+			tools[tool_i].undo_settings(event.keycode == KEY_Y or event.shift_pressed)
+			get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and event.echo and event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed and event.keycode in [KEY_Y,KEY_Z]:
 		var owner:=get_viewport().gui_get_focus_owner()
 		if owner is LineEdit or owner is TextEdit or _painting or _section.is_dragging():return
