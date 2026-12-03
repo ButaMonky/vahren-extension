@@ -17,6 +17,7 @@ const Scenery := preload("res://scripts/scenery.gd")
 const SiegeAI := preload("res://scripts/siege_ai.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
 const CombatSkill := preload("res://scripts/combat_skill.gd")
+const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
 
 const EffectData := preload("res://scripts/effect_data.gd")
 var map: BattleMap
@@ -600,7 +601,7 @@ func step() -> void:
 			2: events.append({"type": "promote", "squad": int(ev[k + 1]), "id": int(ev[k + 2])})
 
 
-# 人材ごとの動きは同じ兵種のほかの隊長や一般兵に波及させない。
+# 人材ごとの動き・技・装備は同じ兵種のほかの隊長や一般兵に波及させない。
 func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dictionary, catalog: Dictionary) -> PackedInt32Array:
 	var overrides := {}
 	var result := PackedInt32Array()
@@ -618,17 +619,21 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 				custom = custom and native.has_method(&"get_projectile_volleys")
 			if skill.kind == "summon_wave":
 				custom = custom and type_index.has(skill.get("unit"))
-		if not path.is_empty() or custom:
-			var key := [id, path, skill]
+		var saved_gear: Variant = squad.get("leader_equipment", [])
+		var gear: Array = saved_gear if saved_gear is Array else []
+		var definition := Equipment.apply(unit_defs[id], gear)
+		var equipped := not is_same(definition, unit_defs[id])
+		if not path.is_empty() or custom or equipped:
+			var key := [id, path, skill, gear]
 			if not overrides.has(key):
 				var rig := MotionRig.load_file(path) if not path.is_empty() else {}
 				var source := path
-				if rig.is_empty() and custom:
+				if rig.is_empty() and (custom or equipped):
 					var base: Dictionary = motion_rigs.get(index, {})
 					rig = base.get("data", {})
 					source = base.get("path", "")
-				if custom or not rig.is_empty():
-					overrides[key] = _add_motion_type(id, unit_defs[id], source, rig, skill if custom else {}, type_index)
+				if custom or not rig.is_empty() or equipped:
+					overrides[key] = _add_motion_type(id, definition, source, rig, skill if custom else {}, type_index)
 				else:
 					overrides[key] = index
 			index = overrides[key]

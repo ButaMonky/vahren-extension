@@ -4,6 +4,8 @@
 #   一覧はいつもデータに書かれた順番で回す（辞書の並び順に結果を左右させない）。
 extends RefCounted
 
+const Equipment := preload("scenario_equipment.gd")
+
 var scenario := {}
 var custom_scenario := false
 var story := {}
@@ -251,7 +253,10 @@ func troop_name(type: String) -> String:
 
 # 部隊の強さの見積もり（CPU の判断と、おまかせでない CPU 同士の戦いに使う）
 func unit_strength(type: String) -> float:
-	var u: Dictionary = unit_defs.get(type, {})
+	return _unit_strength(unit_defs.get(type, {}))
+
+
+func _unit_strength(u: Dictionary) -> float:
 	if u.is_empty():
 		return 1.0
 	var s := float(u["hp"]) / 60.0 * float(u["atk"]) / 14.0 * (1.0 + float(u["def"]) / 10.0)
@@ -261,7 +266,11 @@ func unit_strength(type: String) -> float:
 
 
 func person_power(p: Dictionary) -> float:
-	return unit_strength(String(p["leader"])) * (1.0 + 0.1 * float(p["level"])) + unit_strength(String(p["troop"])) * float(p["troops"])
+	var leader: Dictionary = unit_defs.get(p["leader"], {})
+	var gear := Equipment.resolve(p.get("equipment", {}), scenario.get("equipment_defs", {}))
+	if not leader.is_empty():
+		leader = Equipment.apply(leader, gear)
+	return _unit_strength(leader) * (1.0 + 0.1 * float(p["level"])) + unit_strength(String(p["troop"])) * float(p["troops"])
 
 
 func power_of(list: Array) -> float:
