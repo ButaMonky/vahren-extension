@@ -589,6 +589,10 @@ func _read_tab(path: String, backup: bool) -> int:
 	if (files.is_work_path(path) and not is_work) or (is_work and not model.editor_layers is Dictionary):
 		_message("作業ファイルのレイヤーを読み込めませんでした：%s" % path)
 		return -1
+	var clip_assets := preload("res://scripts/battle_cutscene.gd").resolve_map(model, path)
+	if not clip_assets.problem.is_empty():
+		_message(clip_assets.problem)
+		return -1
 	var previous := doc_i
 	var i := _add_tab(model, "" if backup else path)
 	if is_work:
@@ -607,7 +611,7 @@ func _read_tab(path: String, backup: bool) -> int:
 		doc.game_path = files.game_path_for(path)
 		if is_work:
 			doc.work_path = path
-		else:
+		elif not clip_assets.relative:
 			doc.original_game_text = FileAccess.get_file_as_string(path)
 			doc.original_game_digest = BattleMap.dict_to_text(map_for_save()).sha256_text()
 		files.remember(path)

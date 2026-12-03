@@ -17,6 +17,7 @@ const TYPES := [
 	["sprite", "コマ送りの絵", "#e0a0d0", "転がる岩など。道筋に沿って動かす"],
 	["object_change", "物・足場の差し替え", "#e9bc7e", "指定した時刻に物を別の素材へ変える"],
 	["hazard", "当たり判定", "#ff5f5f", "中にいるユニットにダメージ・押し流し（計算に効く）"],
+	["cutscene", "戦略演出", "#e4a5fb", "戦略イベントで作った演出をここで再生する"],
 ]
 const EASES := ["linear", "in", "out", "inout", "step"]
 const EASE_NAMES := ["一定", "ゆっくり始まる", "ゆっくり終わる", "両方ゆっくり", "急に変わる"]
@@ -54,6 +55,7 @@ static func make(type: String, t: float, map) -> Dictionary:
 		"particles": return {"type": type, "preset": "dust", "t0": t, "t1": t + 4, "area": area, "rate": [[t, 0, "out"], [t + 0.8, 1, "linear"], [t + 3, 1, "in"], [t + 4, 0]]}
 		"sprite": return {"type": type, "anim": "boulder", "fps": 14, "playback": "loop", "appearance": {"bounce": 3.0}, "paths": [[[t, cx - 4, cy], [t + 2, cx + 4, cy]]]}
 		"object_change": return {"type": type, "at": t, "object": "", "area": "", "from": "", "to": ""}
+		"cutscene": return {"type": type, "at": t, "shot": {}}
 		"hazard": return {"type": type, "t0": t, "t1": t + 3, "shape": "rect", "rect": area, "dps": 20, "push": [0, 0]}
 	return {"type": type}
 
@@ -77,6 +79,11 @@ static func span(tr: Dictionary) -> Vector2:
 	match String(tr["type"]):
 		"flood", "particles", "hazard":
 			return Vector2(float(tr["t0"]), float(tr["t1"]))
+		"cutscene":
+			var start := float(tr.get("at", 0.0))
+			var shot: Variant = tr.get("shot")
+			var duration: float = float(shot.get("duration", 0.0)) if shot is Dictionary else 0.0
+			return Vector2(start, start + duration)
 		"terrain":
 			var md := 0.0
 			for c in tr.get("cells", []):
@@ -163,6 +170,8 @@ static func set_end(tr: Dictionary, t1: float) -> void:
 #   kind：number（数）/ text（文字）/ choice（選ぶ）/ bool（はい・いいえ）/ rect（地図の四角）/ keys（キーフレーム）/ times（時刻の並び）/ vec2（2つの数）
 static func fields(type: String) -> Array:
 	match type:
+		"cutscene":
+			return [{"key": "at", "label": "始める時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1}]
 		"rain":
 			return [{"key": "keys", "label": "雨の強さ", "kind": "keys", "min": 0, "max": 1, "step": 0.05}]
 		"screen":

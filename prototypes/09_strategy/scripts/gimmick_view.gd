@@ -12,12 +12,17 @@ extends Node2D
 
 const Keyframes := preload("res://scripts/keyframes.gd")
 const Library := preload("res://scripts/library.gd")
+const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
+const CutsceneCanvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 
 var view
 var sim
 var runner
 var camera: Camera2D
 var show_map_sprites := true
+var cutscene_preview_space: Control
+var _cutscene: CutsceneCanvas
+var _cutscene_item := -1
 var _layer: CanvasLayer
 var _modulate: CanvasModulate
 var _flash: ColorRect
@@ -62,8 +67,12 @@ func setup(p_view, p_camera: Camera2D, p_runner = null) -> void:
 	sim = view.sim
 	camera = p_camera
 	runner = p_runner if p_runner != null else sim.gimmicks
+	if _cutscene != null:
+		_cutscene.hide()
 	for ch in get_children():
 		ch.queue_free()
+	_cutscene = null
+	_cutscene_item = -1
 	_items.clear()
 	_lightning.clear()
 	_fired.clear()
@@ -162,20 +171,52 @@ func _append_active_gimmicks() -> void:
 						add_child(s)
 						list.append({"path": path, "node": s, "shadow": sh})
 					it["sprites"] = list
+				"cutscene":
+					if BattleCutscene.playable(tr.get("shot")):
+						it["cutscene_index"] = _items.size()
+						it["cutscene_start"] = start + maxf(0.0, float(tr.get("at", 0.0)))
 				"flood":
 					if bool(tr.get("splash", true)) and _splash == null:
 						_make_splash()
 			_items.append(it)
 
 
+# 重なるときは後から始まった演出を一つ表示する。同時なら後のトラックを上にする。
+func _update_cutscene(index: int, local_time: float, play_audio: bool) -> void:
+	if index == -1:
+		_cutscene.seek(_cutscene.seconds, false)
+		_cutscene.hide()
+		_cutscene_item = -1
+		return
+	if _cutscene == null:
+		var layer := CanvasLayer.new()
+		layer.layer = 5
+		add_child(layer)
+		_cutscene = CutsceneCanvas.new()
+		layer.add_child(_cutscene)
+		if not is_instance_valid(cutscene_preview_space):
+			_cutscene.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if is_instance_valid(cutscene_preview_space):
+		var bounds := cutscene_preview_space.get_global_rect()
+		_cutscene.position = bounds.position
+		_cutscene.size = bounds.size
+	if _cutscene_item != index:
+		_cutscene_item = index
+		_cutscene.present(_items[index].tr.shot)
+	_cutscene.show()
+	_cutscene.seek(local_time, play_audio)
+
+
 # ---------- 毎フレーム ----------
 # t = 戦闘が始まってからの秒（計算の刻み＋端数）
-func update(t: float, delta: float) -> void:
+func update(t: float, delta: float, play_cutscene_audio := true) -> void:
 	_append_active_gimmicks()
 	var weather_strength := {}
 	var darken := 0.0
 	var tint := Color.WHITE
 	var shake := 0.0
+	var shown := -1
+	var cutscene_start := -INF
 	for it in _items:
 		var tr: Dictionary = it["tr"]
 		var tl: float = t - float(it["g"])
@@ -211,6 +252,14 @@ func update(t: float, delta: float) -> void:
 			"sprite":
 				for sp in it["sprites"]:
 					_move_sprite(sp, tl, tr)
+			"cutscene":
+				if it.has("cutscene_index"):
+					var start: float = it.cutscene_start
+					if start >= cutscene_start and t >= start and t < start + float(tr.shot.duration):
+						cutscene_start = start
+						shown = it.cutscene_index
+	if shown != -1 or _cutscene_item != -1:
+		_update_cutscene(shown, t - cutscene_start, play_cutscene_audio)
 	# 雷
 	var flash := 0.0
 	for i in _lightning.size():

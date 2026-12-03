@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Rig := preload("res://scripts/motion_rig.gd")
+const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const FILE_NAME := "シナリオ.json"
 const PREFIX := "./assets/"
 
@@ -30,7 +31,12 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable) -
 		for entry: Dictionary in _copies.values():
 			var target := folder.path_join(String(entry.relative).trim_prefix("./"))
 			created.append(target)
-			result = Rig.save_file(target, entry.rig) if entry.has("rig") else DirAccess.copy_absolute(entry.source, target)
+			if entry.has("rig"):
+				result = Rig.save_file(target, entry.rig)
+			elif entry.has("map"):
+				result = write_scenario.call(target, entry.map)
+			else:
+				result = DirAccess.copy_absolute(entry.source, target)
 			if result != OK:
 				problem = "素材をコピーできませんでした：" + String(entry.source)
 				break
@@ -75,15 +81,7 @@ static func _update_paths(data: Dictionary, convert: Callable) -> void:
 	for event: Dictionary in data.get("events", []):
 		for node: Dictionary in event.nodes:
 			if node.kind == "shot":
-				for track: Dictionary in node.shot.tracks:
-					match track.kind:
-						"background":
-							_change(track, "source", "image", convert)
-						"portrait":
-							var source := String(track.get("source", ""))
-							_change(track, "source", "rig" if source.get_extension().to_lower() == "json" else "image", convert)
-						"audio":
-							_change(track, "source", "audio", convert)
+				BattleCutscene.change_sources(node.shot, convert)
 
 
 # 空の参照は追加しない。
@@ -124,7 +122,28 @@ func _plan_copy(path: String, kind: String) -> String:
 			return path
 		_update_rig_images(rig, _pack_rig_image.bind(path))
 		entry.rig = rig
+	elif kind == "map":
+		_pack_battle_map(path, entry)
 	return relative
+
+
+# 戦闘の台本の素材も、地図と同じ assets フォルダーで開けるようにする。
+func _pack_battle_map(path: String, entry: Dictionary) -> void:
+	var map: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not map is Dictionary:
+		return
+	var shots := BattleCutscene.map_shots(map)
+	if shots.is_empty():
+		return
+	var resolved := BattleCutscene.resolve_map(map, path)
+	if not resolved.problem.is_empty():
+		problem = resolved.problem
+		return
+	for shot: Dictionary in shots:
+		BattleCutscene.change_sources(shot, func(source: String, asset_kind: String) -> String:
+			var packed := _pack_external(source, asset_kind)
+			return "./" + packed.get_file() if packed.begins_with(PREFIX) else packed)
+	entry.map = map
 
 
 # 動きのJSONから、手前・奥の画像と表情で差し替える画像も集める。
@@ -166,7 +185,29 @@ func _resolve_path(path: String, kind: String, root: String) -> String:
 				problem = "作品の動きのJSONを開けません：" + path
 			else:
 				_update_rig_images(rig, _check_rig_image.bind(absolute))
+		elif kind == "map":
+			_check_battle_map(absolute)
 	return absolute
+
+
+# 戦闘の演出も、作品を開いた時点で必要な部品を確かめる。
+func _check_battle_map(path: String) -> void:
+	var map: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not map is Dictionary:
+		return
+	var resolved := BattleCutscene.resolve_map(map, path)
+	if not resolved.problem.is_empty():
+		problem = resolved.problem
+		return
+	for shot: Dictionary in BattleCutscene.map_shots(map):
+		BattleCutscene.change_sources(shot, func(source: String, kind: String) -> String:
+			if problem.is_empty() and kind == "rig" and not source.begins_with("res://"):
+				var rig := Rig.load_file(source)
+				if rig.is_empty():
+					problem = "戦闘の演出の動きを開けません：" + source
+				else:
+					_update_rig_images(rig, _check_rig_image.bind(source))
+			return source)
 
 
 # 動きのJSONだけが残った場合も、足りない部品を開く前に案内する。

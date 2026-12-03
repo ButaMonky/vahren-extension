@@ -221,7 +221,7 @@ func _process(delta: float) -> void:
 	if not sim.gimmicks.changed.is_empty():
 		view.terrain_changed(sim.gimmicks.changed)
 		sim.gimmicks.changed.clear()
-	gimmick_view.update(sim.tick * sim.dt + (0.0 if paused else _acc), delta)
+	gimmick_view.update(sim.tick * sim.dt + (0.0 if paused else _acc), delta, not paused)
 	# Tab を押している間は、木・飾りをまとめて網点で薄くする（部隊を見失ったとき）
 	var tab := Input.is_key_pressed(KEY_TAB)
 	if tab != _tab_fade:
