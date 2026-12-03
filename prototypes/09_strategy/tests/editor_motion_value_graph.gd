@@ -169,6 +169,12 @@ func _edge_lanes(maker: Maker, button: Button) -> void:
 	var keys := maker.lane_keys("scale_x")
 	_verify("手書きの負倍率を持つ単独キーは、時刻だけ変えても倍率を保つ",
 		keys.size() == 1 and is_equal_approx(keys[0][0], 0.4) and is_equal_approx(keys[0][1], -2.0))
+	maker.current_clip().tracks.root.scale_x = [[0.50000001, 1.0], [0.50000002, 2.0], [0.50000003, 3.0]]
+	graph.select_index(1)
+	graph.set_key_point(1, 0.4, 2.0)
+	keys = maker.lane_keys("scale_x")
+	_verify("単精度では区別できない3キーも、中央を動かした後に昇順で保存できる",
+		keys[0][0] < keys[1][0] and keys[1][0] < keys[2][0] and Rig.validate(maker.draft).is_empty())
 	graph.hide()
 	await _settle()
 

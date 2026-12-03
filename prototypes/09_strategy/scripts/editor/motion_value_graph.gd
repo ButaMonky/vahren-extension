@@ -129,19 +129,21 @@ func select_index(index: int) -> void:
 
 
 # キーの順を保ち、元から非常に近かったキーも表示しただけではずらさない。
-func _time_limits(keys: Array, index: int) -> Vector2:
+func _time_limits(keys: Array, index: int) -> Array[float]:
 	var current := float(keys[index][0])
 	var low := minf(current, float(keys[index - 1][0]) + 0.001) if index > 0 else 0.0
 	var high := maxf(current, float(keys[index + 1][0]) - 0.001) if index + 1 < keys.size() else float(maker.length_seconds())
-	return Vector2(low, high)
+	return [low, high]
 
 
 # 既存作品の負の倍率などは時刻だけを変えても維持し、新しい値は通常の編集欄と同じ範囲に収める。
-func _value_limits(current: float) -> Vector2:
-	var limits := Vector2(0.01 if String(maker.property).begins_with("scale") else -4096.0, 4096)
+func _value_limits(current: float) -> Array[float]:
+	var low := 0.01 if String(maker.property).begins_with("scale") else -4096.0
+	var high := 4096.0
 	if maker.property == "extension":
-		limits = Vector2(0, 1)
-	return Vector2(minf(current, limits.x), maxf(current, limits.y))
+		low = 0.0
+		high = 1.0
+	return [minf(current, low), maxf(current, high)]
 
 
 # 数値欄の範囲が変わっても、編集中の文書には書き戻さない。
@@ -171,8 +173,8 @@ func _sync_fields() -> void:
 		var key: Array = keys[index]
 		var times := _time_limits(keys, index)
 		var values := _value_limits(key[1])
-		_show_value(_time, times.x, times.y, key[0])
-		_show_value(_value, values.x, values.y, key[1])
+		_show_value(_time, times[0], times[1], key[0])
+		_show_value(_value, values[0], values[1], key[1])
 		var kind := str(key[2]) if key.size() > 2 else "linear"
 		_ease.select(Ease.KINDS.find(kind) if segment else -1)
 		if segment and kind == "curve" and key.size() > 3:
@@ -209,9 +211,9 @@ func set_key_point(index: int, seconds: float, value: float) -> void:
 	var times := _time_limits(keys, index)
 	var values := _value_limits(key[1])
 	if seconds != float(key[0]):
-		key[0] = clampf(seconds, times.x, times.y)
+		key[0] = clampf(seconds, times[0], times[1])
 	if value != float(key[1]):
-		key[1] = clampf(value, values.x, values.y)
+		key[1] = clampf(value, values[0], values[1])
 	maker.seek(key[0])
 	_sync_fields()
 	if one_edit:
