@@ -27,6 +27,7 @@ var part_id := ""
 var corner_index := 0
 var mesh_index := 4
 var _mesh_weight_dragging := false
+var _keep_rest_on_reparent := false
 var property := "rotation"
 var key_index := -1
 var _selected_keys: Array[Dictionary] = []
@@ -697,11 +698,12 @@ func _number(caption: String, value: float, callback: Callable, low := -4096.0, 
 	_row(caption).add_child(field)
 	return field
 
-func _toggle(caption: String, value: bool, callback: Callable) -> void:
+func _toggle(caption: String, value: bool, callback: Callable) -> CheckButton:
 	var check := CheckButton.new()
 	check.button_pressed = value
 	check.toggled.connect(callback)
 	_row(caption).add_child(check)
+	return check
 
 # リストやキャンバスから選んだ項目の編集欄を組み立て直す。
 func _rebuild_fields() -> void:
@@ -741,16 +743,25 @@ func _rebuild_fields() -> void:
 		return
 	_label(_inspector, "骨の軸")
 	_text("名前", str(bone.name), _write_name.bind(bone))
+	var keep_rest := _toggle("基準の姿勢を保つ", _keep_rest_on_reparent, _toggle_keep_rest_on_reparent)
+	keep_rest.name = &"MotionBoneKeepRest"
+	keep_rest.tooltip_text = "親を変えるとき、基準の姿勢の位置と向きを保ちます。動きのキーはそのままです。"
 	var parents := {"": "なし"}
 	var bones := _bone_options()
 	for id: String in bones:
-		if id != bone_id and not _is_descendant(id, bone_id):
+		if id == bone_id:
+			continue
+		if _is_descendant(id, bone_id):
+			if _keep_rest_on_reparent:
+				parents[id] = "%s（子孫）" % bones[id]
+		else:
 			parents[id] = bones[id]
-	_choices(_row("親の骨"), parents, str(bone.parent), _write_parent.bind(bone))
+	_choices(_row("親の骨"), parents, str(bone.parent), _write_parent.bind(bone)).name = &"MotionBoneParent"
 	for key: String in PROPS:
 		var scale := key.begins_with("scale")
-		_number(str(PROPS[key]), float(bone.get(key, 1 if scale else 0)), _write.bind(bone, key),
-			0.01 if scale else -4096.0, 100.0 if scale else 4096.0, 0.01 if scale else 0.1)
+		var value := float(bone.get(key, 1 if scale else 0))
+		_number(str(PROPS[key]), value, _write.bind(bone, key), minf(value, 0.01 if scale else -4096.0),
+			maxf(value, 100.0 if scale else 4096.0), 0.01 if scale else 0.1)
 	_label(_inspector, "絵の十字をドラッグして骨の軸を移動。")
 
 # 手前と同じ骨や軸を使い、奥向きで表示する絵だけを差し替える。
@@ -1164,9 +1175,28 @@ func _write_name(value: String, target: Dictionary) -> void:
 	_write(value, target, "name")
 	_rebuild.call_deferred()
 
+# 保持を使う場合は、選ぶと循環する親にもその理由を示せる。
+func _toggle_keep_rest_on_reparent(enabled: bool) -> void:
+	_keep_rest_on_reparent = enabled
+	_rebuild_fields()
+
+
+# 成功した付け替え全体をひとつの履歴にする。
 func _write_parent(id: String, target: Dictionary) -> void:
-	_write(id, target, "parent")
-	_rebuild()
+	if target.get("parent", "") == id:
+		return
+	if not _keep_rest_on_reparent:
+		_write(id, target, "parent")
+		_rebuild()
+		return
+	begin_edit()
+	var problem := Rig.reparent_rest(draft, str(target.id), id)
+	end_edit()
+	if problem.is_empty():
+		_rebuild()
+	else:
+		_rebuild_fields()
+		_status.text = problem
 
 func _assign_bone(id: String, target: Dictionary) -> void:
 	_write(id, target, "bone")

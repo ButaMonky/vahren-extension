@@ -17,6 +17,8 @@ const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"�
 	"mask_height":"マスクの高さ", "mask_feather":"マスクのぼかし"}
 const TRACK_MIN_LENGTH := 0.01
 const HISTORY_LIMIT := 64
+const MARKER_FPS := 60.0
+const MARKER_TIME_EPSILON := 0.000001
 const MASK_KINDS := {"rectangle":"四角", "ellipse":"楕円", "png_alpha":"PNGの透明度"}
 const REGION_EFFECTS := {
 	Cuts.REGION_DISTORTION: {
@@ -69,6 +71,14 @@ var _track_down: Button
 var _track_split: Button
 var _track_status: Label
 var _timeline_scroll: ScrollContainer
+var _marker_list: OptionButton
+var _marker_name: LineEdit
+var _marker_seconds: SpinBox
+var _marker_frames: SpinBox
+var _marker_delete: Button
+var _marker_previous: Button
+var _marker_next: Button
+var _marker_index := -1
 var _frame_table: Tree
 var _project := {}
 var _origin := {}
@@ -181,11 +191,17 @@ class BoundsOverlay extends Control:
 
 class Timeline extends Control:
 	const LABELS := 160.0
-	const HEADER := 28.0
+	const MARKER_TOP := 28.0
+	const HEADER := 50.0
+	const MARKER_HIT := 7.0
 	const ROW := 24.0
 	const WAVE_BUDGET_USEC := 1600
 	var workbench
 	var dragging := false
+	var marker_drag := -1
+	var _marker_drag_start := 0.0
+	var _marker_drag_x := 0.0
+	var _marker_drag_view := {}
 	var _waveforms := {}
 	var _wave_lines := {}
 
@@ -235,7 +251,17 @@ class Timeline extends Control:
 
 	func _gui_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if not event.pressed and marker_drag >= 0:
+				var index := marker_drag
+				marker_drag = -1
+				workbench._move_marker(index, _marker_drag_time(event.position.x), _marker_drag_view)
+				_marker_drag_view = {}
+				accept_event()
+				return
 			if event.pressed:
+				if event.position.y >= MARKER_TOP and event.position.y < HEADER and _start_marker_drag(event.position.x):
+					accept_event()
+					return
 				var i := floori((event.position.y - HEADER) / ROW)
 				if workbench._display == 1:
 					var props: Array = workbench._current_channels()
@@ -249,9 +275,43 @@ class Timeline extends Control:
 			if not event.pressed:
 				dragging = false
 			accept_event()
+		elif event is InputEventMouseMotion and marker_drag >= 0:
+			workbench.seek(_marker_drag_time(event.position.x))
+			accept_event()
 		elif event is InputEventMouseMotion and dragging:
 			workbench.seek(time_at(event.position.x))
 			accept_event()
+
+
+	func _start_marker_drag(x: float) -> bool:
+		var markers: Array = workbench._markers()
+		var distance := MARKER_HIT
+		for i in markers.size():
+			var gap := absf(pixel(float(markers[i].time)) - x)
+			if gap > distance:
+				continue
+			if gap < distance or marker_drag < 0 or i == workbench._marker_index:
+				distance = gap
+				marker_drag = i
+		if marker_drag < 0:
+			return false
+		_marker_drag_x = x
+		_marker_drag_start = float(markers[marker_drag].time)
+		_marker_drag_view = workbench._edit_view()
+		dragging = false
+		workbench._select_marker(marker_drag)
+		return true
+
+
+	func cancel_marker_drag() -> void:
+		marker_drag = -1
+		_marker_drag_view = {}
+
+
+	func _marker_drag_time(x: float) -> float:
+		if absf(x - _marker_drag_x) < 0.01:
+			return _marker_drag_start
+		return time_at(pixel(_marker_drag_start) + x - _marker_drag_x)
 
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#19212b"))
@@ -271,7 +331,35 @@ class Timeline extends Control:
 				_draw_channels(font, track)
 		else:
 			_draw_bands(font)
+		_draw_markers(font)
 		draw_line(Vector2(pixel(workbench.time), 0), Vector2(pixel(workbench.time), size.y), Color("#ffbb6e"), 2.0)
+
+
+	# 目盛りの下に目印を置き、帯と波形の上へ細い目安線を通す。
+	func _draw_markers(font: Font) -> void:
+		draw_rect(Rect2(0, MARKER_TOP, size.x, HEADER - MARKER_TOP), Color("#202c39"))
+		draw_string(font, Vector2(8, HEADER - 6), "目印", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#9aaebd"))
+		var markers: Array = workbench._markers()
+		var selected: int = workbench._marker_index
+		for i in markers.size():
+			if i != selected:
+				_draw_marker(font, markers[i], Color("#7cb7cb"), float(markers[i].time))
+		if selected >= 0 and selected < markers.size():
+			var marker: Dictionary = markers[selected]
+			var at: float = workbench.time if selected == marker_drag else float(marker.time)
+			_draw_marker(font, marker, Color("#fee095"), at)
+
+
+	# 同じ位置に複数あるときも、選んだ目印を手前に描く。
+	func _draw_marker(font: Font, marker: Dictionary, ink: Color, at: float) -> void:
+		var x := pixel(at)
+		draw_line(Vector2(x, HEADER), Vector2(x, size.y), Color(ink, 0.24))
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(x - 5, MARKER_TOP + 3), Vector2(x + 5, MARKER_TOP + 3),
+			Vector2(x, MARKER_TOP + 12)]), ink)
+		var left := x + 8.0 if x < size.x - 100.0 else maxf(LABELS, x - 96.0)
+		draw_string(font, Vector2(left, HEADER - 5), String(marker.name), HORIZONTAL_ALIGNMENT_LEFT,
+			minf(90.0, size.x - left), 13, ink)
 
 	func _draw_bands(font: Font) -> void:
 		for i in workbench.shot.tracks.size():
@@ -447,6 +535,7 @@ func _ready() -> void:
 	_track_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_track_status.hide()
 	add_child(_track_status)
+	_make_marker_controls()
 	_timeline_scroll = ScrollContainer.new()
 	_timeline_scroll.custom_minimum_size.y = 175
 	_timeline_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -483,6 +572,7 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 	else:
 		_finish_current_gesture()
 	shot = value
+	_timeline.dragging = false
 	_project = project_data
 	_origin = origin
 	_composition_choices.clear()
@@ -519,6 +609,7 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 			_saved_model = saved_shots[id]
 		select_track(0 if not shot.tracks.is_empty() else -1)
 		seek(0.0)
+	_refresh_markers()
 	history_changed.emit()
 
 
@@ -537,6 +628,7 @@ func end_edit_session() -> void:
 	_history_position = 0
 	selected = -1
 	selected_key = -1
+	_marker_index = -1
 	channel = ""
 	history_changed.emit()
 
@@ -562,7 +654,7 @@ func is_edit_dirty() -> bool:
 # 編集に伴って動く選択と時刻を、操作の前後で独立して記録する。
 func _edit_view() -> Dictionary:
 	return {"selected":selected, "channel":channel, "key":selected_key, "time":time,
-		"settings":_settings_open, "mask_panel":_mask_panel_open}
+		"settings":_settings_open, "mask_panel":_mask_panel_open, "marker":_marker_index}
 
 
 # ドラッグ中は下見だけ追随させ、履歴には動かす前後だけを置く。
@@ -607,6 +699,8 @@ func _finish_pointer_edit(gesture: int) -> void:
 # 再読込・履歴の移動・窓を閉じる操作では、途中のドラッグを先に確定する。
 func _finish_current_gesture() -> void:
 	_pointer_owner = null
+	if _timeline != null:
+		_timeline.cancel_marker_drag()
 	if _mask_overlay != null:
 		_mask_overlay._finish_drag()
 	_finish_edit_group()
@@ -685,6 +779,7 @@ func restore_edit_history_position(position: int) -> bool:
 	selected = view.selected
 	channel = view.channel
 	selected_key = view.key
+	_marker_index = int(view.get("marker", -1))
 	time = view.time
 	_settings_open = view.settings
 	_mask_panel_open = view.mask_panel
@@ -694,6 +789,7 @@ func restore_edit_history_position(position: int) -> bool:
 	_canvas.present(_resolved_preview())
 	_sync_timeline()
 	seek(time)
+	_refresh_markers()
 	history_changed.emit()
 	edited.emit()
 	return true
@@ -703,9 +799,185 @@ func seek(seconds: float) -> void:
 	time = clampf(seconds, 0, float(shot.get("duration", 0)))
 	_clock_label.text = "%.2f / %.2f 秒" % [time, shot.get("duration", 0)]
 	_sync_split_button()
+	_sync_marker_navigation()
 	_canvas.seek(time, _playing)
 	_sync_preview_bounds()
 	_timeline.queue_redraw()
+
+
+func _make_marker_controls() -> void:
+	var bar := HBoxContainer.new()
+	add_child(bar)
+	_button(bar, "再生位置に目印を足す", _add_marker).name = &"TimelineMarkerAdd"
+	_marker_previous = _button(bar, "前の目印", _jump_marker.bind(-1))
+	_marker_previous.name = &"TimelineMarkerPrevious"
+	_marker_next = _button(bar, "次の目印", _jump_marker.bind(1))
+	_marker_next.name = &"TimelineMarkerNext"
+	_marker_list = OptionButton.new()
+	_marker_list.name = &"TimelineMarkerList"
+	_marker_list.fit_to_longest_item = false
+	_marker_list.custom_minimum_size.x = 140
+	_marker_list.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_marker_list.item_selected.connect(func(row: int): _select_marker(int(_marker_list.get_item_metadata(row))))
+	bar.add_child(_marker_list)
+	_marker_name = LineEdit.new()
+	_marker_name.name = &"TimelineMarkerName"
+	_marker_name.placeholder_text = "目印の名前"
+	_marker_name.custom_minimum_size.x = 130
+	_marker_name.text_submitted.connect(_rename_marker)
+	_marker_name.focus_exited.connect(func(): _rename_marker(_marker_name.text))
+	bar.add_child(_marker_name)
+	_marker_seconds = _number_input(0.0, 0.0, 0.0, _move_selected_marker, 0.001)
+	_marker_seconds.name = &"TimelineMarkerSeconds"
+	_marker_seconds.custom_minimum_size.x = 110.0
+	_marker_seconds.suffix = "秒"
+	bar.add_child(_marker_seconds)
+	_marker_frames = _number_input(0.0, 0.0, 0.0,
+		func(frames: float): _move_selected_marker(frames / MARKER_FPS), 1.0)
+	_marker_frames.name = &"TimelineMarkerFrames"
+	_marker_frames.custom_minimum_size.x = 110.0
+	_marker_frames.suffix = "コマ"
+	_marker_frames.tooltip_text = "1秒を60コマとして指定します。"
+	bar.add_child(_marker_frames)
+	_marker_delete = _button(bar, "目印を削除", _delete_marker)
+	_marker_delete.name = &"TimelineMarkerDelete"
+	_refresh_markers()
+
+
+func _markers() -> Array:
+	return shot.get("markers", [])
+
+
+func _refresh_markers() -> void:
+	var markers := _markers()
+	if _marker_index >= markers.size():
+		_marker_index = -1
+	var order := range(markers.size())
+	order.sort_custom(func(a: int, b: int) -> bool:
+		var first := float(markers[a].time)
+		var second := float(markers[b].time)
+		return a < b if first == second else first < second)
+	_marker_list.clear()
+	for index: int in order:
+		var marker: Dictionary = markers[index]
+		_marker_list.add_item("%.3f秒　%s" % [float(marker.time), marker.name])
+		var row := _marker_list.item_count - 1
+		_marker_list.set_item_metadata(row, index)
+		if index == _marker_index:
+			_marker_list.select(row)
+	if _marker_index < 0:
+		_marker_list.select(-1)
+	_marker_list.disabled = markers.is_empty()
+	var enabled := _marker_index >= 0 and _marker_index < markers.size()
+	_marker_name.editable = enabled
+	_marker_seconds.editable = enabled
+	_marker_frames.editable = enabled
+	_marker_delete.disabled = not enabled
+	# 入力範囲の更新で値が丸められても、別の編集として扱わない。
+	_marker_seconds.set_block_signals(true)
+	_marker_frames.set_block_signals(true)
+	_marker_seconds.max_value = float(shot.get("duration", 0.0))
+	_marker_frames.max_value = floorf(_marker_seconds.max_value * MARKER_FPS + MARKER_TIME_EPSILON)
+	var current: Dictionary = markers[_marker_index] if enabled else {}
+	var at := float(current.get("time", 0.0))
+	_marker_name.text = String(current.get("name", ""))
+	_marker_seconds.set_value_no_signal(at)
+	_marker_frames.set_value_no_signal(roundf(at * MARKER_FPS))
+	_marker_seconds.set_block_signals(false)
+	_marker_frames.set_block_signals(false)
+	_sync_marker_navigation()
+
+
+func _sync_marker_navigation() -> void:
+	_marker_previous.disabled = _adjacent_marker(-1) < 0
+	_marker_next.disabled = _adjacent_marker(1) < 0
+
+
+func _adjacent_marker(direction: int) -> int:
+	var result := -1
+	var nearest := INF
+	var markers := _markers()
+	for i in markers.size():
+		var distance := (float(markers[i].time) - time) * direction
+		if distance > MARKER_TIME_EPSILON and distance < nearest:
+			result = i
+			nearest = distance
+	return result
+
+
+func _jump_marker(direction: int) -> void:
+	_select_marker(_adjacent_marker(direction))
+
+
+func _select_marker(index: int) -> void:
+	var markers := _markers()
+	if index < 0 or index >= markers.size():
+		return
+	_marker_index = index
+	pause()
+	_refresh_markers()
+	seek(float(markers[index].time))
+
+
+func _add_marker() -> void:
+	var before := _edit_view()
+	pause()
+	var markers := _markers()
+	markers.append({"name": "目印 %d" % (markers.size() + 1), "time": time})
+	shot.markers = markers
+	_marker_index = markers.size() - 1
+	_markers_changed("目印を追加", before)
+
+
+func _rename_marker(value: String) -> void:
+	var markers := _markers()
+	if _marker_index < 0 or _marker_index >= markers.size():
+		return
+	var marker: Dictionary = markers[_marker_index]
+	var title := value.strip_edges()
+	if title.is_empty():
+		_marker_name.text = String(marker.name)
+	elif title != marker.name:
+		var before := _edit_view()
+		marker.name = title
+		_markers_changed("目印の名前を変更", before)
+
+
+func _move_selected_marker(at: float) -> void:
+	_move_marker(_marker_index, at)
+
+
+func _move_marker(index: int, at: float, before: Dictionary = {}) -> void:
+	var markers := _markers()
+	if index < 0 or index >= markers.size():
+		return
+	if before.is_empty():
+		before = _edit_view()
+	at = clampf(at, 0.0, float(shot.duration))
+	pause()
+	seek(at)
+	if absf(float(markers[index].time) - at) > MARKER_TIME_EPSILON:
+		markers[index].time = at
+		_markers_changed("目印を移動", before)
+
+
+func _delete_marker() -> void:
+	var markers := _markers()
+	if _marker_index < 0 or _marker_index >= markers.size():
+		return
+	var before := _edit_view()
+	markers.remove_at(_marker_index)
+	if markers.is_empty():
+		shot.erase("markers")
+	_marker_index = -1
+	_markers_changed("目印を削除", before)
+
+
+# 目印だけでは素材の解析や演出の組み直しを必要としない。
+func _markers_changed(label: String, before: Dictionary) -> void:
+	_refresh_markers()
+	_timeline.queue_redraw()
+	_queue_edit(label, before)
 
 
 func pause() -> void:
@@ -1122,12 +1394,28 @@ func _insert_keys(props: Array) -> void:
 
 
 func _length_field() -> void:
-	_number("演出の長さ", shot.duration, 0.1, 600.0, func(v: float):
-		var required: float = 0.1
-		for row: Dictionary in shot.tracks:
-			required = maxf(required, row.end)
-		shot.duration = maxf(required, v)
-		_changed("演出の長さを変更"))
+	_label("演出の長さ")
+	var field := SpinBox.new()
+	field.min_value = 0.1
+	field.max_value = 600.0
+	field.step = 0.01
+	field.value = shot.duration
+	_fields.add_child(field)
+	field.value_changed.connect(_set_shot_duration.bind(field))
+	_watch_spin_edit(field)
+
+
+# 帯や目印の終端を残せる長さにそろえ、入力欄にもその長さを戻す。
+func _set_shot_duration(value: float, field: SpinBox) -> void:
+	var required := 0.1
+	for track: Dictionary in shot.tracks:
+		required = maxf(required, float(track.end))
+	for marker: Dictionary in _markers():
+		required = maxf(required, float(marker.time))
+	shot.duration = maxf(required, value)
+	field.set_value_no_signal(shot.duration)
+	_refresh_markers()
+	_changed("演出の長さを変更")
 
 
 func _track_settings(track: Dictionary) -> void:
@@ -1797,6 +2085,10 @@ func _changed(label: String, before: Dictionary = {}, reload_assets := false) ->
 		_canvas.shot = preview
 	_sync_timeline()
 	seek(time)
+	_queue_edit(label, before)
+
+
+func _queue_edit(label: String, before: Dictionary) -> void:
 	if _group_view.is_empty():
 		_record_edit(label, before)
 	else:

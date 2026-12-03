@@ -25,6 +25,7 @@ func _run() -> void:
 			await _save_and_switch(workbench, events, map, folder.path_join("history.json"))
 	map.queue_free()
 	await process_frame
+	await _marker_history(png, folder.path_join("markers.json"))
 	_remove(folder)
 	print("演出編集の履歴　成功 %d、失敗 %d" % [_passes, _fails])
 	quit(int(_fails != 0))
@@ -288,6 +289,132 @@ func _check_history_limit(workbench) -> void:
 
 
 # 履歴内の現在位置を読む。
+# 検査から開いた場面で目印を編集し、保存状態と下見用の勢力も保つ。
+func _marker_history(png: String, path: String) -> void:
+	var fixture := _history_scenario(png)
+	var shot: Dictionary = fixture.events[0].nodes[0].shot
+	shot.tracks.append({"id":"wide", "kind":"camera", "start":0.0, "end":3.0})
+	shot.tracks.append({"id":"close", "kind":"camera", "start":1.5, "end":3.0})
+	var map := Editor.new()
+	map.initial_data = fixture
+	root.add_child(map)
+	map._inspect_project()
+	await process_frame
+	var panel := map.get_child(-1) as Editor.ProjectInspector
+	if not _check(panel != null, "作品検査の一覧を開く"):
+		map.queue_free()
+		await process_frame
+		return
+	var row := panel.issues.find_custom(func(issue: Dictionary) -> bool:
+		return issue.get("track") == 1 and issue.get("time") == 1.5)
+	if not _check(row >= 0, "重なったカメラに場面・帯・時刻の指摘がある"):
+		map.queue_free()
+		await process_frame
+		return
+	panel._list.select(row)
+	panel._list.item_selected.emit(row)
+	panel._jump.pressed.emit()
+	await process_frame
+	await process_frame
+	var events := map.get_child(-1) as Editor.EventEditor
+	if _check(events != null and events._node().id == "first" and events._shot.selected == 1
+			and events._shot.time == 1.5 and not map._dirty, "検査の指摘から帯と時刻へ移動し、作品は変更しない"):
+		if _edit_marker_sequence(events._shot, map, path):
+			_drag_marker_and_fix_camera(events._shot, map, path)
+			await _play_selected_faction(events)
+	map.queue_free()
+	await process_frame
+
+
+func _edit_marker_sequence(work, map, path: String) -> bool:
+	var add := work.find_child("TimelineMarkerAdd", true, false) as Button
+	var name_field := work.find_child("TimelineMarkerName", true, false) as LineEdit
+	var move := work.find_child("TimelineMarkerSeconds", true, false) as SpinBox
+	var remove := work.find_child("TimelineMarkerDelete", true, false) as Button
+	if not _check(add != null and name_field != null and move != null and remove != null, "目印の編集欄を開く"):
+		return false
+	add.pressed.emit()
+	if not _check(_position(work) == 1 and map._dirty and work.shot.markers[0].time == 1.5,
+			"検査から開いた時刻で足した目印が履歴に入り、未保存になる"):
+		return false
+	name_field.text = "門が見える"
+	name_field.text_submitted.emit(name_field.text)
+	move.value = 2.25
+	remove.pressed.emit()
+	_check(_position(work) == 4 and not work.shot.has("markers"), "名前・移動・削除を別々の操作として記録する")
+	work.undo_edit()
+	_check(work.shot.markers[0].name == "門が見える" and work._marker_index == 0
+		and name_field.text == "門が見える" and move.value == 2.25,
+		"削除を取り消すと目印と選択を入力欄に復元する")
+	work.undo_edit()
+	_check(work.shot.markers[0].time == 1.5 and work.time == 1.5 and move.value == 1.5,
+		"移動を戻すと目印と再生位置も元に戻る")
+	work.undo_edit()
+	_check(work.shot.markers[0].name == "目印 1" and name_field.text == "目印 1", "名前の取り消しを一覧にも反映する")
+	work.undo_edit()
+	_check(not work.shot.has("markers") and work._marker_index == -1 and not map._dirty,
+		"足した目印を戻すと選択を外して保存済みに戻る")
+	for i in range(3):
+		work.redo_edit()
+	map._save(path)
+	var reopened := Editor.Document.new()
+	_check(not map._dirty and reopened.open(path) == OK and reopened.data.events[0].nodes[0].shot.markers == work.shot.markers,
+		"やり直した目印を保存して開き直せる")
+	work.undo_edit()
+	_check(map._dirty and work.shot.markers[0].time == 1.5, "保存した目印から離れると未保存")
+	work.redo_edit()
+	_check(not map._dirty and work.shot.markers[0].time == 2.25, "保存した目印へ戻ると保存済み")
+	return true
+
+
+func _drag_marker_and_fix_camera(work, map, path: String) -> void:
+	work.seek(0.75)
+	var timeline: Control = work._timeline
+	var prior := _position(work)
+	_drag(timeline, Vector2(timeline.pixel(2.25), 36.0), Vector2(timeline.pixel(2.75), 36.0))
+	_check(_position(work) == prior + 1 and is_equal_approx(float(work.shot.markers[0].time), 2.75),
+		"目印を何度かドラッグして離しても、一操作として履歴に入る")
+	work.undo_edit()
+	_check(is_equal_approx(float(work.shot.markers[0].time), 2.25) and work.time == 0.75 and not map._dirty,
+		"ドラッグを取り消すと押す前の再生位置と保存済みの目印へ戻る")
+	for button: Button in work._fields.find_children("*", "Button", false, false):
+		if button.text.begins_with("▸") and button.text.ends_with("素材と時間"):
+			button.pressed.emit()
+			break
+	var end := work.find_child("StoryTrackEnd", true, false) as SpinBox
+	if not _check(end != null, "指摘を開いたカメラの終了時刻を編集できる"):
+		return
+	end.value = 1.5
+	_check(not _camera_warning(map.doc.data) and map._dirty, "カメラの重なりを直すと指摘が消える")
+	work.undo_edit()
+	_check(_camera_warning(map.doc.data) and not map._dirty, "取り消すと指摘と保存済みの状態に戻る")
+	work.redo_edit()
+	map._save(path)
+	_check(not _camera_warning(map.doc.data) and not map._dirty, "やり直して保存すると指摘が消えたままになる")
+
+
+func _camera_warning(data: Dictionary) -> bool:
+	return Editor.ProjectInspector.inspect(data).any(func(issue: Dictionary) -> bool:
+		return issue.get("track") == 1 and issue.get("time") == 1.5)
+
+func _play_selected_faction(events: Control) -> void:
+	var faction := events.find_child("PreviewFaction", true, false) as OptionButton
+	if not _check(faction != null and faction.item_count > 1, "履歴を使った同じ作品で下見の勢力を選ぶ"):
+		return
+	faction.select(1)
+	events.select_node(1)
+	var before: Dictionary = events.scenario.duplicate(true)
+	_check(_press(events, "選んだ場面から下見") and events._preview.flow.current_id == "second"
+		and events._preview.flow.context.get("faction") == faction.get_selected_metadata(),
+		"選んだ勢力で途中の場面から下見を始める")
+	events._close_preview()
+	await process_frame
+	_check(_press(events, "冒頭から下見") and events._preview.flow.current_id == "first"
+		and events.scenario == before and not events.edit_state.is_dirty(),
+		"冒頭の下見は選んだ場面と独立し、作品と保存状態を保つ")
+	events._close_preview()
+	await process_frame
+
 func _position(workbench) -> int:
 	return workbench.get_edit_history().position
 

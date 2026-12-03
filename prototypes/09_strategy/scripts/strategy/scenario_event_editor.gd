@@ -42,7 +42,9 @@ var _nodes: ItemList
 var _new_kind: OptionButton
 var _duplicate_event_button: Button
 var _delete_event_button: Button
+var _preview_faction: OptionButton
 var _play_button: Button
+var _play_scene_button: Button
 var _add_scene_button: Button
 var _duplicate_scene_button: Button
 var _delete_scene_button: Button
@@ -77,8 +79,22 @@ func _ready() -> void:
 	_duplicate_event_button.name = &"StoryDuplicateEvent"
 	_delete_event_button = _button(bar, "イベントを削除…", _confirm_delete_event)
 	_delete_event_button.name = &"StoryDeleteEvent"
-	_play_button = _button(bar, "下見", _play)
 	_button(bar, "地図に戻る", func(): close_requested.emit())
+	var preview_bar := HBoxContainer.new()
+	layout.add_child(preview_bar)
+	_label(preview_bar, "下見の勢力")
+	_preview_faction = OptionButton.new()
+	_preview_faction.name = &"PreviewFaction"
+	preview_bar.add_child(_preview_faction)
+	for faction: Dictionary in scenario.get("factions", []):
+		if not faction.get("neutral", false):
+			_preview_faction.add_item(faction.get("name", faction.id))
+			_preview_faction.set_item_metadata(_preview_faction.item_count - 1, faction.id)
+	if _preview_faction.item_count == 0:
+		_preview_faction.add_item("勢力なし")
+		_preview_faction.set_item_metadata(0, "")
+	_play_button = _button(preview_bar, "冒頭から下見", _play)
+	_play_scene_button = _button(preview_bar, "選んだ場面から下見", _play.bind(true))
 	var body := HSplitContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	layout.add_child(body)
@@ -137,6 +153,7 @@ func select_event(i: int, scene := 0) -> void:
 	var no_event := event_index < 0
 	_duplicate_event_button.disabled = no_event
 	_delete_event_button.disabled = no_event
+	_preview_faction.disabled = no_event or _preview_faction.item_count <= 1
 	_play_button.disabled = no_event
 	_new_kind.disabled = no_event
 	_add_scene_button.disabled = no_event
@@ -150,6 +167,7 @@ func select_event(i: int, scene := 0) -> void:
 func select_node(i: int) -> void:
 	var nodes: Array = _event().get("nodes", [])
 	node_index = i if i >= 0 and i < nodes.size() else -1
+	_play_scene_button.disabled = node_index < 0
 	_duplicate_scene_button.disabled = node_index < 0
 	_delete_scene_button.disabled = node_index < 0
 	_nodes.clear()
@@ -470,31 +488,30 @@ func _confirm_delete() -> void:
 	ask.popup_centered()
 
 
-func _play() -> void:
+# 冒頭と選択中の場面のどちらからでも、下見用の勢力で再生する。
+func _play(from_selected := false) -> void:
 	var event := _event()
-	if event.is_empty():
+	if event.is_empty() or is_instance_valid(_preview) or (from_selected and _node().is_empty()):
 		return
 	var invalid := Flow.validate(event)
 	if not invalid.is_empty():
 		_status.text = invalid
 		return
 	_shot.pause()
-	var side := ""
-	for f: Dictionary in scenario.factions:
-		if not f.get("neutral", false):
-			side = f.id
-			break
-	_preview_chapter(event, {"faction": side})
+	var entry: String = _node().id if from_selected else ""
+	_preview_chapter(event, {"faction": _preview_faction.get_selected_metadata()}, entry)
 
 
 # 実際の物語と同じ次章へ下見をつなぐ。
-func _preview_chapter(event: Dictionary, facts: Dictionary) -> void:
+func _preview_chapter(event: Dictionary, facts: Dictionary, entry := "") -> void:
 	_preview = Player.new()
 	_preview.project = scenario
 	_preview.preview = true
 	add_child(_preview)
 	_preview.finished.connect(_continue_preview.bind(event))
-	_preview.begin(event, facts)
+	# 途中開始には再開用の一時状態を渡す。台本の開始点は本番と共有している。
+	var previous := {"node": entry, "context": facts} if not entry.is_empty() else {}
+	_preview.begin(event, facts, previous)
 
 
 func _continue_preview(event: Dictionary) -> void:
