@@ -51,12 +51,12 @@ func _run() -> void:
 		and not _details_visible())
 	_check("絞り込みだけでは素材台帳に書き込まない",
 		raw == FileAccess.get_file_as_bytes(folder.path_join("library.json")))
-	var search := _search()
-	var clear_icon := search.get_theme_icon("clear")
-	_click(search, Vector2(search.size.x - clear_icon.get_width() * 0.5 - 4.0, search.size.y * 0.5))
+	var clear_search := _node("AssetShelfClear") as Button
+	_click(clear_search)
 	await _settle()
-	_check("検索欄の解除で三件に戻り元のIDを保つ",
-		_search().text.is_empty() and _ids().size() == 3 and shop.selected == "obj_beta" and _details_visible())
+	_check("解除で三件に戻り元のIDと検索欄のフォーカスを保つ",
+		_search().text.is_empty() and _search().has_focus() and clear_search.disabled and _ids().size() == 3
+		and shop.selected == "obj_beta" and _details_visible())
 	await _type("OBJ_BETA")
 	var category := _node("AssetShelfObjectCategory") as LineEdit
 	category.text = "選んだ物だけ変更"

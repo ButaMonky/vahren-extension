@@ -101,12 +101,22 @@ func build_options(box: VBoxContainer) -> void:
 	var search := LineEdit.new()
 	search.name = "AssetShelfSearch"
 	search.placeholder_text = "名前またはIDで検索"
-	search.clear_button_enabled = true
 	search.text = _queries[tab]
 	box.add_child(search)
+	var status := HBoxContainer.new()
 	var count: Label = editor.make_label("")
 	count.name = "AssetShelfSearchStatus"
-	box.add_child(count)
+	status.add_child(count)
+	var clear_search := Button.new()
+	clear_search.name = "AssetShelfClear"
+	clear_search.text = "解除"
+	clear_search.tooltip_text = "検索語を消して、このタブの素材をすべて表示"
+	clear_search.disabled = search.text.is_empty()
+	clear_search.pressed.connect(func() -> void:
+		search.clear()
+		search.grab_focus())
+	status.add_child(clear_search)
+	box.add_child(status)
 	var list := ItemList.new()
 	list.name = "AssetShelfList"
 	list.custom_minimum_size = Vector2(0, 112)
@@ -134,6 +144,7 @@ func build_options(box: VBoxContainer) -> void:
 			_filter_assets(list, count, details, defs, search.text, search_tab)
 	search.text_changed.connect(func(query: String) -> void:
 		_queries[search_tab] = query
+		clear_search.disabled = query.is_empty()
 		refresh.call())
 	list.item_selected.connect(func(index: int) -> void:
 		selected = String(list.get_item_metadata(index))
