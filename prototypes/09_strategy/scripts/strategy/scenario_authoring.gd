@@ -18,12 +18,14 @@ var problem := ""
 var _portable_root := ""
 var repairing_assets := false
 var _repair_source := ""
+var _staged_rigs: Array[String] = []
 
 
 # 新しい作品の下書きに、ほかの作品の拠点や人物を持ち込まない。
 func begin_new() -> void:
 	repairing_assets = false
 	_repair_source = ""
+	_staged_rigs.clear()
 	data = {"format": "vahren-strategy", "version": 1, "name": "新しい作品",
 		"map_image": "strategy/world.png", "start": {"year": 1, "month": 5},
 		"bases": [], "roads": [], "retreat_routes": [], "factions": [], "persons": [],
@@ -91,17 +93,18 @@ func open(path: String, allow_unresolved_refs := false, allow_missing_assets := 
 		if not assets.problem.is_empty():
 			problem = assets.problem
 			return ERR_INVALID_DATA
-		needs_repair = assets.has_missing
+		needs_repair = assets.has_missing or (allow_missing_assets and not Assets.issues(decoded.data, home).is_empty())
 	data = decoded.data
 	_portable_root = home
 	repairing_assets = needs_repair
 	_repair_source = _absolute_file(path) if needs_repair else ""
+	_staged_rigs.clear()
 	return OK
 
 
 # 作業中の参照を読み直し、元の参照と使用箇所を現在の状態から示す。
 func asset_issues() -> Array[Dictionary]:
-	return Assets.missing_maps(data, _portable_root)
+	return Assets.issues(data, _portable_root)
 
 
 # 欠落を残した修復版の保存・書き出し・試遊を止める。
@@ -114,26 +117,19 @@ func validate_assets() -> String:
 	return ""
 
 
-# 実在し、有効な代替地図だけを、選んだ欄または同じ参照の欄に設定する。
+# 選んだ使用箇所の参照を、検査を通った素材へ置き換える。
 func repair_asset(issue: Dictionary, replacement_path: String, replace_all := false) -> bool:
-	problem = ""
-	var uses := asset_issues()
-	var selected: Dictionary = {}
-	for entry: Dictionary in uses:
-		if entry.id == issue.get("id") and entry.slot == issue.get("slot") and entry.path == issue.get("path"):
-			selected = entry
-			break
-	if selected.is_empty():
-		problem = "欠落一覧を開き直し、修復する欄を選んでください。"
-		return false
-	problem = Assets.new().replacement_map_problem(replacement_path)
-	if not problem.is_empty():
-		return false
-	var stored := ProjectSettings.localize_path(ProjectSettings.globalize_path(replacement_path).simplify_path())
-	for entry: Dictionary in uses:
-		if entry == selected or (replace_all and entry.path == selected.path):
-			get_base(entry.id).maps[entry.slot] = stored
-	return true
+	var assets := Assets.new()
+	var repaired := assets.replace_missing(data, _portable_root, issue, replacement_path, replace_all, _staged_rigs)
+	problem = assets.problem
+	return repaired
+
+
+# 修復を取り消した文書のためだけに作った動きの複製を取り除く。
+func discard_asset_repair() -> void:
+	for path: String in _staged_rigs:
+		DirAccess.remove_absolute(path)
+	_staged_rigs.clear()
 
 
 func save(path: String) -> Error:

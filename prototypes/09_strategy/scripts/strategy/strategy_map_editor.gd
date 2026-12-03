@@ -9,6 +9,7 @@ const StrategyData := preload("strategy_data.gd")
 const EventEditor := preload("scenario_event_editor.gd")
 const FactionEditor := preload("scenario_faction_editor.gd")
 const ProjectInspector := preload("scenario_project_inspector.gd")
+const AssetRepairEditor := preload("scenario_asset_repair_editor.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
 const DEFAULT := "res://data/strategy/scenario.json"
@@ -457,6 +458,7 @@ func _request_cancel_repair() -> void:
 
 func _cancel_repair() -> void:
 	var previous := _repair_previous
+	doc.discard_asset_repair()
 	_finish_repair(false)
 	doc = previous.doc
 	_set_document(previous.path)
@@ -669,28 +671,43 @@ func _choose_person_motion(window: AcceptDialog, person: Dictionary, refresh: Ca
 	dialog.popup_centered_ratio(0.65)
 
 
-func _open_events(event_id := "", node_id := "") -> void:
+func _open_events(event_id := "", node_id := "", track_index := -1) -> EventEditor:
 	var events := EventEditor.new()
 	events.scenario = doc.data
 	events.edited.connect(mark_dirty)
 	events.close_requested.connect(events.queue_free)
 	add_child(events)
-	var index := _entry_index(doc.data.get("events", []), event_id)
-	if index >= 0:
-		events.select_event(index)
-		var scene := _entry_index(events._event().get("nodes", []), node_id)
-		if scene >= 0:
-			events.select_node(scene)
+	_focus_event_issue(events, {"id": event_id, "node": node_id, "track": track_index})
+	return events
+
+
+# 該当場面と直接編集できる帯を、既存の演出画面で選ぶ。
+func _focus_event_issue(events: EventEditor, issue: Dictionary) -> void:
+	if not is_instance_valid(events):
+		return
+	var index := _entry_index(doc.data.get("events", []), String(issue.get("id", "")))
+	if index < 0:
+		return
+	events.select_event(index)
+	var nodes: Array = events._event().get("nodes", [])
+	var scene := _entry_index(nodes, String(issue.get("node", "")))
+	if scene < 0:
+		return
+	events.select_node(scene)
+	var track: int = issue.get("track", -1)
+	if nodes[scene].kind == "shot" and track >= 0 and track < nodes[scene].shot.get("tracks", []).size():
+		events._shot.select_track(track)
 
 
 # 確認のたびに、編集中の作品から新しい一覧を作る。
 func _inspect_project() -> void:
 	var window := ProjectInspector.new()
-	if _repair_previous.is_empty():
-		window.issues = ProjectInspector.inspect(doc.data)
-	else:
-		window.repair_title = String(doc.data.name)
+	if not _repair_previous.is_empty():
 		window.issues = doc.asset_issues()
+		if not window.issues.is_empty():
+			window.repair_title = String(doc.data.name)
+	if window.issues.is_empty():
+		window.issues = ProjectInspector.inspect(doc.data)
 	window.fix_requested.connect(_go_to_project_issue, CONNECT_DEFERRED)
 	add_child(window)
 	window.popup_centered(Vector2i(720, 360))
@@ -700,18 +717,22 @@ func _inspect_project() -> void:
 func _go_to_project_issue(issue: Dictionary) -> void:
 	var id: String = issue.id
 	match issue.route:
-		"base", "repair_map":
+		"base", "repair_map", "repair_embedded":
 			var base := doc.get_base(id)
 			if not base.is_empty():
 				set_action("select")
 				selected = id
-				_repair_map_slot = String(issue.get("slot", "default"))
+				_repair_map_slot = String(issue.get("map_slot", issue.get("slot", "default")))
 				var point := map_canvas.map_to_local(Vector2(base.x, base.y))
 				map_canvas.pan += map_canvas.size * 0.5 - point
 				_refresh()
 				if issue.route == "repair_map":
 					_status.text = issue.message
 					_battle_map_picker.grab_focus.call_deferred()
+				elif issue.route == "repair_embedded":
+					_open_asset_repair(issue)
+		"repair_event", "repair_rig", "repair_background":
+			_open_asset_repair(issue)
 		"new_base": set_action("add")
 		"faction": _open_factions(id)
 		"person": _open_people(id)
@@ -721,6 +742,35 @@ func _go_to_project_issue(issue: Dictionary) -> void:
 		"equipment_definition": _open_equipment(id)
 		"person_equipment": _open_equipment("", id)
 		"event": _open_events(id, issue.node)
+
+
+# 演出の使用箇所を開き、元の参照を示す窓で差し替える。
+func _open_asset_repair(issue: Dictionary) -> void:
+	var preview: EventEditor = null
+	if issue.has("node") and issue.route != "repair_embedded":
+		preview = _open_events(issue.id, issue.node, int(issue.get("track", -1)))
+	var window := AssetRepairEditor.new()
+	window.issue = issue
+	window.apply_replacement = _apply_asset_replacement.bind(issue, preview)
+	add_child(window)
+	window.popup_centered(Vector2i(610, 260))
+
+
+func _apply_asset_replacement(path: String, replace_all: bool, issue: Dictionary, preview: EventEditor) -> String:
+	if not doc.repair_asset(issue, path, replace_all):
+		return doc.problem
+	mark_dirty()
+	if issue.route == "repair_background":
+		map_canvas.background = StrategyData.map_texture(String(doc.data.get("map_image", "")))
+	map_canvas.queue_redraw()
+	_focus_event_issue.call_deferred(preview, issue)
+	_report_repair_progress()
+	return ""
+
+
+func _report_repair_progress() -> void:
+	var left := doc.asset_issues().size()
+	_status.text = ("残りの欠落箇所 %d 件" % left) if left else "欠落素材を修復しました。別名で保存するか、作品を書き出してください。"
 
 
 func _entry_index(rows: Array, id: String) -> int:
@@ -763,8 +813,7 @@ func _apply_battle_map(path: String, base: Dictionary, slot: String) -> void:
 					return
 				mark_dirty()
 				_refresh()
-				var left := doc.asset_issues().size()
-				_status.text = ("残りの欠落箇所 %d 件" % left) if left else "欠落素材を修復しました。別名で保存するか、作品を書き出してください。"
+				_report_repair_progress()
 				return
 	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not _is_exported_map(data):
