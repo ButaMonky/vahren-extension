@@ -60,6 +60,12 @@ const HEAL_FIELDS := [
 	["reach", "SkillReach", "回復が届く射程（マス）", 0.05, 20.0],
 	["amount", "SkillHealAmount", "回復量（体力）", 1.0, Skill.HEAL_AMOUNT_MAX],
 ]
+const VOLLEY_FIELDS := [
+	["windup", "SkillVolleyWindup", "発射までの溜め（秒）", 0.0, 10.0, 0.01],
+	["shot_count", "SkillVolleyShotCount", "発射数（発）", 1.0, Skill.VOLLEY_SHOT_COUNT_MAX, 1.0],
+	["shot_interval", "SkillVolleyShotInterval", "発射の間隔（秒）", 0.1, 5.0, 0.01],
+	["recovery", "SkillVolleyRecovery", "最後の弾を撃った後の硬直（秒）", 0.0, 10.0, 0.01],
+]
 const PREVIEW_TICK_RATE := 30.0
 
 class SkillPreview extends Control:
@@ -276,6 +282,46 @@ class SkillPreview extends Control:
 			"帯：残る時間　点：判定", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#a1c1bf"))
 		_draw_pulse_track(ground_pulse_times(), ground_preview_duration(skill), shown.hit, shown.recent, expiry)
 
+	# 戦闘と同じく、最初の溜めからの絶対時刻を刻みに切り上げる。
+	static func volley_release_tick(data: Dictionary, index: int) -> int:
+		return ceili((float(data.windup) + index * float(data.shot_interval)) * PREVIEW_TICK_RATE - 1e-7)
+
+	static func volley_recovery_ticks(data: Dictionary) -> int:
+		return ceili(float(data.recovery) * PREVIEW_TICK_RATE)
+
+	func volley_shot_times() -> PackedFloat64Array:
+		var times := PackedFloat64Array()
+		if skill.has("projectile_volley"):
+			var data: Dictionary = skill.projectile_volley
+			for index in int(data.shot_count):
+				times.append(float(volley_release_tick(data, index)) / PREVIEW_TICK_RATE)
+		return times
+
+	# 進めても戻しても、同じ刻みでは最後に発射した弾と発射数は同じ。
+	func volley_state() -> Dictionary:
+		if not skill.has("projectile_volley"):
+			return {"phase": "legacy", "age": time, "fired": 1}
+		var data: Dictionary = skill.projectile_volley
+		var count := int(data.shot_count)
+		var latest := volley_release_tick(data, 0)
+		var end := volley_release_tick(data, count - 1) + volley_recovery_ticks(data)
+		var frame := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		var phase := "windup"
+		var fired := 0
+		for index in count:
+			var incoming := volley_release_tick(data, index)
+			if incoming > frame:
+				break
+			fired += 1
+			latest = incoming
+		if fired > 0:
+			phase = "burst" if fired < count else ("recovery" if frame < end else "finished")
+		return {"phase": phase, "age": float(frame - latest) / PREVIEW_TICK_RATE,
+			"fired": fired, "recovery_end": float(end) / PREVIEW_TICK_RATE}
+
+	func _projectile_age() -> float:
+		return float(volley_state().age)
+
 	# 静止した相手への下見。実戦では相手が動くたびに弾の向きが変わる。
 	func _draw_homing(origin: Vector2) -> void:
 		var reach := float(skill.reach)
@@ -284,15 +330,18 @@ class SkillPreview extends Control:
 		var target := origin + Vector2(reach * step, 0)
 		var limit := origin + Vector2(distance * step, 0)
 		# 戦闘で普段使う毎秒30刻みで、下見の弾も1コマずつ進む。
-		var frames := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		var age := _projectile_age()
+		var frames := floori(age * PREVIEW_TICK_RATE + 0.0001)
 		var traveled := float(frames) * float(skill.speed) / PREVIEW_TICK_RATE
 		var contact := maxf(0.0, reach - 0.35)
 		draw_dashed_line(origin, limit, Color("#526579"), 2.0)
 		draw_circle(origin, 6.0, Color("#70a8e2"))
 		draw_circle(target, 7.0, Color("#e89d59"), false, 2.0)
 		draw_line(limit + Vector2(0, -11), limit + Vector2(0, 11), Color("#70839a"), 2.0)
-		var status := "発射" if time == 0.0 else "飛行中"
-		if frames > 0 and traveled >= contact and contact <= distance:
+		var status := "発射" if age == 0.0 else "飛行中"
+		if age < 0.0:
+			status = "溜め"
+		elif frames > 0 and traveled >= contact and contact <= distance:
 			status = "命中"
 			draw_circle(origin + Vector2(contact * step, 0), 4.0, Color("#ffe59b"))
 		elif traveled >= distance:
@@ -315,7 +364,7 @@ class SkillPreview extends Control:
 
 	# 発射直後は始点にあり、戦闘と同じ30刻みで直進する。
 	func _piercing_traveled() -> float:
-		var frames := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		var frames := maxi(0, floori(_projectile_age() * PREVIEW_TICK_RATE + 0.0001))
 		return minf(float(skill.distance), float(frames) * float(skill.speed) / PREVIEW_TICK_RATE)
 
 	# 過去の再生に頼らず、その時刻までに通った標的だけを数える。
@@ -347,8 +396,11 @@ class SkillPreview extends Control:
 			var hit := i < hits
 			draw_circle(point, radius, Color("#ffd78b") if hit else Color("#828e9b"),
 				hit, -1.0 if hit else 1.2, true)
-		var status := "発射" if time == 0.0 else "直進中"
-		if hits == targets.size():
+		var age := _projectile_age()
+		var status := "発射" if age == 0.0 else "直進中"
+		if age < 0.0:
+			status = "溜め"
+		elif hits == targets.size():
 			status = "上限に達して消失"
 		elif traveled >= distance:
 			status = "飛距離を使い切り消失"
@@ -390,7 +442,7 @@ class SkillPreview extends Control:
 	# 再生位置より前の区間をたどり、今の弾の位置を求める。
 	func ricochet_position() -> Vector2:
 		var route := ricochet_route()
-		var tick := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		var tick := maxi(0, floori(_projectile_age() * PREVIEW_TICK_RATE + 0.0001))
 		var traveled := float(tick) * float(skill.speed) / PREVIEW_TICK_RATE
 		for i in range(1, route.size()):
 			var segment := route[i - 1].distance_to(route[i])
@@ -411,8 +463,9 @@ class SkillPreview extends Control:
 				Color("#98c4dc"), 1.5, true)
 			if i < route.size() - 1:
 				draw_circle(box.position + route[i] * scale, 4.0, Color("#f4bb7b"), false, 1.5, true)
-		var tip := box.position + ricochet_position() * scale
-		draw_circle(tip, 4.5, Color("#b4f7e6"), true, -1, true)
+		if _projectile_age() >= 0.0:
+			var tip := box.position + ricochet_position() * scale
+			draw_circle(tip, 4.5, Color("#b4f7e6"), true, -1, true)
 		var font := get_theme_default_font()
 		draw_string(font, Vector2(12, 18), "軌道の例　枠で跳ね返り、地図の中の障害で止まる")
 		draw_string(font, Vector2(12, size.y - 8),
@@ -447,7 +500,10 @@ class SkillPreview extends Control:
 		return _chain_sample(chain_route())
 
 	func _chain_sample(route: PackedVector2Array) -> Dictionary:
-		var frames := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		var age := _projectile_age()
+		if age < 0.0:
+			return {"point": route[0], "hits": 0, "active": false, "left": 0.0}
+		var frames := floori(age * PREVIEW_TICK_RATE + 0.0001)
 		var traveled := float(frames) * float(skill.speed) / PREVIEW_TICK_RATE
 		for i in range(1, route.size()):
 			var segment := route[i - 1].distance_to(route[i])
@@ -484,7 +540,9 @@ class SkillPreview extends Control:
 		if shot.active:
 			draw_circle(origin + Vector2(shot.point) * scale, 4.5, Color("#a9fff1"), true, -1, true)
 		var status := "範囲内に最初の敵がいない" if route.size() == 1 else "終了"
-		if shot.active:
+		if _projectile_age() < 0.0:
+			status = "溜め"
+		elif shot.active:
 			status = "区間 %d　残り %.2f マス" % [int(shot.hits) + 1, shot.left]
 		draw_string(font, Vector2(12, size.y - 9), "%.2f 秒　命中 %d 体　%s" % [time, shot.hits, status])
 
@@ -575,6 +633,64 @@ class SkillPreview extends Control:
 		draw_circle(target, 3.0, Color.WHITE)
 		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
 			"攻撃者　・　最大射程の固定点　・　" + ("判定中" if active else ("溜め" if time < skill.hit_start else "硬直")))
+
+
+class VolleyTimeline extends Control:
+	const PHASE_NAMES := {"windup": "溜め", "burst": "連射", "recovery": "硬直", "finished": "発射と硬直は終了"}
+	const AXIS_LEFT := 12.0
+	const AXIS_Y := 29.0
+	var preview: SkillPreview
+
+	func _ready() -> void:
+		custom_minimum_size.y = 50.0
+		tooltip_text = "発射の印をクリックするとその時刻へ移動"
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+	func _track_end() -> float:
+		return maxf(0.1, float(preview.volley_state().recovery_end) + 0.1)
+
+	func _track_x(seconds: float, total: float) -> float:
+		return lerpf(AXIS_LEFT, size.x - AXIS_LEFT, clampf(seconds / total, 0.0, 1.0))
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is not InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT or not event.pressed:
+			return
+		var times := preview.volley_shot_times()
+		if times.is_empty():
+			return
+		var total := _track_end()
+		var nearest := times[0]
+		for release in times:
+			if absf(_track_x(release, total) - event.position.x) < absf(_track_x(nearest, total) - event.position.x):
+				nearest = release
+		preview.seek_requested.emit(nearest)
+		accept_event()
+
+	func _draw() -> void:
+		var times := preview.volley_shot_times()
+		if times.is_empty():
+			return
+		var shown := preview.volley_state()
+		var total := _track_end()
+		var first := _track_x(times[0], total)
+		var last := _track_x(times[-1], total)
+		var end := _track_x(shown.recovery_end, total)
+		var font := get_theme_default_font()
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
+		draw_string(font, Vector2(AXIS_LEFT, 17), "%s　%d／%d 発　軌道は最後に発射した弾" %
+			[PHASE_NAMES[shown.phase], shown.fired, times.size()], HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+		draw_line(Vector2(AXIS_LEFT, AXIS_Y), Vector2(size.x - AXIS_LEFT, AXIS_Y), Color("#465364"), 4.0)
+		draw_line(Vector2(AXIS_LEFT, AXIS_Y), Vector2(first, AXIS_Y), Color("#6da6d4"), 4.0)
+		draw_line(Vector2(first, AXIS_Y), Vector2(last, AXIS_Y), Color("#8acdc0"), 4.0)
+		draw_line(Vector2(last, AXIS_Y), Vector2(end, AXIS_Y), Color("#b69fdd"), 4.0)
+		for index in times.size():
+			var x := _track_x(times[index], total)
+			var tint := Color("#ffe49b") if index < int(shown.fired) else Color("#a5b2c0")
+			draw_circle(Vector2(x, AXIS_Y), 3.0, tint, true, -1, true)
+			if index == 0 or index == times.size() - 1 or x - _track_x(times[index - 1], total) >= 14.0:
+				draw_string(font, Vector2(x - 4.0, 44.0), str(index + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tint)
+		var cursor := _track_x(preview.time, total)
+		draw_line(Vector2(cursor, AXIS_Y - 8.0), Vector2(cursor, AXIS_Y + 8.0), Color("#f8fafc"), 1.0)
 
 
 func _ready() -> void:
@@ -778,15 +894,26 @@ func _show_skill(id: String) -> void:
 	if Skill.accepts_on_hit(skill.kind):
 		_add_on_hit_picker(grid, skill)
 	preview.custom_minimum_size.y = 142 if area or ground else 126 if skill.kind in ["ally_heal", "ricochet_shot", "chain_shot"] else 104
-	_settings.add_child(preview)
 	var seek := HSlider.new()
+	var volley_timeline: VolleyTimeline
+	if Skill.supports_volley(skill.kind):
+		volley_timeline = VolleyTimeline.new()
+		volley_timeline.name = "SkillVolleyTimeline"
+		volley_timeline.preview = preview
+		volley_timeline.visible = skill.has("projectile_volley")
+		_add_volley_settings(skill, seek, volley_timeline)
+	_settings.add_child(preview)
+	if volley_timeline != null:
+		_settings.add_child(volley_timeline)
 	seek.name = "SkillPreviewTime"
 	seek.max_value = _preview_duration(skill)
 	seek.step = 0.01
 	seek.tooltip_text = "再生位置を前後に動かす"
 	seek.value_changed.connect(func(at: float):
 		preview.time = at
-		preview.queue_redraw())
+		preview.queue_redraw()
+		if volley_timeline != null:
+			volley_timeline.queue_redraw())
 	_settings.add_child(seek)
 	# 0.01秒のつまみでも、発動する刻みの手前に丸めない。
 	preview.seek_requested.connect(func(seconds: float):
@@ -817,17 +944,73 @@ func _show_skill(id: String) -> void:
 			seek.max_value = _preview_duration(skill)
 			preview.time = seek.value
 			preview.queue_redraw()
+			if volley_timeline != null:
+				volley_timeline.queue_redraw()
 			edited.emit())
+
+
+func _add_volley_settings(skill: Dictionary, seek: HSlider, timeline: VolleyTimeline) -> void:
+	var toggle := CheckButton.new()
+	toggle.name = "SkillVolleyEnabled"
+	toggle.text = "溜め・連射・硬直を設定する"
+	toggle.button_pressed = skill.has("projectile_volley")
+	_settings.add_child(toggle)
+	var data: Dictionary = skill.get("projectile_volley", Skill.VOLLEY_DEFAULT.duplicate())
+	var fields := GridContainer.new()
+	fields.columns = 2
+	fields.visible = toggle.button_pressed
+	_settings.add_child(fields)
+	var refresh := func():
+		seek.max_value = _preview_duration(skill)
+		timeline.preview.time = seek.value
+		timeline.preview.queue_redraw()
+		timeline.queue_redraw()
+		edited.emit()
+	var interval: SpinBox
+	for spec: Array in VOLLEY_FIELDS:
+		var key: String = spec[0]
+		var label := Label.new()
+		label.text = spec[2]
+		fields.add_child(label)
+		var field := SpinBox.new()
+		field.name = spec[1]
+		field.min_value = spec[3]
+		field.max_value = spec[4]
+		field.step = spec[5]
+		field.value = float(data[key])
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fields.add_child(field)
+		if key == "shot_interval":
+			interval = field
+			interval.editable = int(data.shot_count) > 1
+		field.value_changed.connect(func(value: float):
+			data[key] = int(value) if key == "shot_count" else value
+			# 値の反映は隠した行からも同じ設定を再使用できるようにする。
+			if key == "shot_count":
+				var interval_field: SpinBox = fields.get_node("SkillVolleyShotInterval")
+				interval_field.editable = int(value) > 1
+			refresh.call())
+	toggle.toggled.connect(func(enabled: bool):
+		if enabled:
+			skill.projectile_volley = data
+		else:
+			skill.erase("projectile_volley")
+		fields.visible = enabled
+		timeline.visible = enabled
+		refresh.call())
 
 
 # 弾が消えた後の下見まで時間を進められるようにする。
 func _preview_duration(skill: Dictionary) -> float:
-	if skill.kind == "homing_shot":
-		return minf(float(skill.reach), float(skill.distance)) / float(skill.speed) + 0.1
-	if skill.kind in ["piercing_shot", "ricochet_shot"]:
-		return float(skill.distance) / float(skill.speed) + 0.1
-	if skill.kind == "chain_shot":
-		return SkillPreview.chain_preview_duration(skill)
+	if Skill.supports_volley(skill.kind):
+		var distance := minf(float(skill.reach), float(skill.distance)) if skill.kind == "homing_shot" else float(skill.distance)
+		var flight := SkillPreview.chain_preview_duration(skill) if skill.kind == "chain_shot" else distance / float(skill.speed) + 0.1
+		if not skill.has("projectile_volley"):
+			return flight
+		var data: Dictionary = skill.projectile_volley
+		var last := float(SkillPreview.volley_release_tick(data, int(data.shot_count) - 1)) / PREVIEW_TICK_RATE
+		var recovery := float(SkillPreview.volley_recovery_ticks(data)) / PREVIEW_TICK_RATE
+		return last + maxf(flight, recovery + 0.1)
 	if skill.kind == "area_burst":
 		return SkillPreview.area_preview_duration(skill)
 	if skill.kind == "ground_field":

@@ -55,6 +55,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_piercing_shots"), &BattleNative::get_piercing_shots);
 	ClassDB::bind_method(D_METHOD("get_ricochet_shots"), &BattleNative::get_ricochet_shots);
 	ClassDB::bind_method(D_METHOD("get_chain_shots"), &BattleNative::get_chain_shots);
+	ClassDB::bind_method(D_METHOD("get_projectile_volleys"), &BattleNative::get_projectile_volleys);
 	ClassDB::bind_method(D_METHOD("get_heal_events"), &BattleNative::get_heal_events);
 	ClassDB::bind_method(D_METHOD("get_area_bursts"), &BattleNative::get_area_bursts);
 	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
@@ -278,6 +279,23 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			}
 		}
 	}
+	const Variant volley_value = t.get("projectile_volley", Variant());
+	if ((u.homing.speed > 0 || u.piercing.speed > 0 || u.ricochet.speed > 0 || u.chain.speed > 0)
+			&& volley_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary volley = volley_value;
+		const double windup = (double)volley.get("windup", 0.0);
+		const double interval = (double)volley.get("shot_interval", 0.1);
+		const double recovery = (double)volley.get("recovery", 0.0);
+		const Variant count = volley.get("shot_count", 1);
+		if (count.get_type() == Variant::INT || count.get_type() == Variant::FLOAT) {
+			const double shots = (double)count;
+			if (windup >= 0 && windup <= 10 && interval >= 0.1 && interval <= 5 &&
+					recovery >= 0 && recovery <= 10 && shots >= 1 && shots <= vx::PROJECTILE_VOLLEY_MAX_SHOTS &&
+					shots == std::floor(shots)) {
+				u.projectile_volley = {windup, interval, recovery, (int)shots};
+			}
+		}
+	}
 	const Variant area_value = t.get("area_burst", Variant());
 	if (u.ranged && area_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary area = area_value;
@@ -423,6 +441,24 @@ PackedFloat32Array BattleNative::get_chain_shots() const {
 		*out++ = shot.pos.y;
 		*out++ = (float)shot.hop_index;
 		*out++ = shot.left;
+	}
+	return result;
+}
+
+// 発射者、固定した対象、開始刻み、次の発射、残弾、硬直の終わりで一件。
+PackedInt32Array BattleNative::get_projectile_volleys() const {
+	PackedInt32Array result;
+	for (const vx::Unit &unit : battle.units) {
+		const vx::ProjectileVolley &volley = unit.volley;
+		if (volley.target < 0) {
+			continue;
+		}
+		result.append(unit.id);
+		result.append(volley.target);
+		result.append(volley.start_tick);
+		result.append(volley.next_shot);
+		result.append(volley.remaining);
+		result.append(volley.recovery_end);
 	}
 	return result;
 }

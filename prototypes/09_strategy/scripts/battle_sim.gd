@@ -612,6 +612,8 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 			var pulse_count := int(skill.get("pulse_count", 1)) if skill.kind == "area_burst" else 1
 			var method := CombatSkill.native_method(String(skill.kind), pulse_count)
 			custom = method.is_empty() or native.has_method(method)
+			if skill.has("projectile_volley"):
+				custom = custom and native.has_method(&"get_projectile_volleys")
 			if skill.kind == "summon_wave":
 				custom = custom and type_index.has(skill.get("unit"))
 		if not path.is_empty() or custom:

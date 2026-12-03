@@ -127,6 +127,16 @@ struct ChainShot {
 	std::array<int, CHAIN_SHOT_MAX_HOPS + 1> hit_ids{};
 };
 
+constexpr int PROJECTILE_VOLLEY_MAX_SHOTS = 8;
+struct ProjectileVolleyDef {
+	double windup = 0, interval = 0, recovery = 0;
+	int count = 0;
+};
+
+struct ProjectileVolley {
+	int target = -1, start_tick = -1, next_shot = -1, remaining = 0, recovery_end = -1;
+};
+
 struct AreaBurstDef {
 	float radius = 0;
 	double windup = 0;
@@ -162,6 +172,7 @@ struct UnitType {
 	PiercingDef piercing;
 	RicochetDef ricochet;
 	ChainDef chain;
+	ProjectileVolleyDef projectile_volley;
 	AreaBurstDef area_burst;
 	GroundFieldDef ground_field;
 	SummonWave summon_wave;
@@ -234,6 +245,7 @@ struct AreaBurstState {
 };
 
 struct Unit {
+	ProjectileVolley volley;
 	StrikeState strike;
 	AreaBurstState area_burst;
 	int summon_source = -1, summon_alive = 0;
@@ -379,6 +391,7 @@ private:
 	float dt = 1.0f / 30.0f;
 	bool has_fixed_strikes = false;
 	bool has_ally_healers = false;
+	bool has_projectile_volleys = false;
 	std::vector<HomingShot> shots;
 	std::vector<PiercingShot> piercings;
 	std::vector<RicochetShot> ricochets;
@@ -449,6 +462,9 @@ private:
 	void advance_ricochet_shots();
 	int next_chain_target(const ChainShot &shot, Vec2 center, float range);
 	void advance_chain_shots();
+	void launch_projectile(const Unit &source, const Unit &target, const UnitType &type);
+	void advance_projectile_volley(Unit &source, const UnitType &type);
+	void finish_projectile_volley(Unit &source, const UnitType &type);
 	void advance_area_bursts();
 	void advance_ground_fields();
 	void resolve_ally_heals();
