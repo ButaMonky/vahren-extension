@@ -61,6 +61,8 @@ var _heal_layer: HealLayer
 var _area_burst_layer: AreaBurstLayer
 var _ground_field_layer: GroundFieldLayer
 var _ground_skill_particles: SkillParticles
+var _summon_skill_particles: SkillParticles
+var _summon_render_map := -1
 var _zone_layer: ZoneLayer
 const TerrainAmbient := preload("terrain_ambient.gd")
 var ambient_cells := TerrainAmbient.Cells.new()
@@ -684,6 +686,9 @@ class GridLayer extends Node2D:
 
 
 func setup(p_sim, p_ts: TilesetRes) -> void:
+	var previous_summons: SkillParticles
+	if _summon_skill_particles != null and sim == p_sim and _summon_render_map != p_sim.map_switches:
+		previous_summons = _summon_skill_particles
 	_break_plays.clear()
 	sim = p_sim
 	ts = p_ts
@@ -706,6 +711,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_area_burst_layer = null
 	_ground_field_layer = null
 	_ground_skill_particles = null
+	_summon_skill_particles = null
 	_sprites = null
 	renderer = SlopeRenderer.new()
 	renderer.setup(sim.map, ts, int(sim.rules["max_step"]))
@@ -815,6 +821,16 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 			_ground_skill_particles.configure(self, _ground_field_layer._ground, SkillParticles.Mode.GROUND)
 			_ground_skill_particles.z_index = 4
 			add_child(_ground_skill_particles)
+	if sim.native.has_method("get_summon_casts") and sim.native.has_method("get_summon_sources") and sim.types.any(
+			func(type: Dictionary) -> bool: return type.has("summon_wave") and type.get("summon_particles") is Dictionary and not type.summon_particles.is_empty()):
+		_summon_render_map = sim.map_switches
+		_summon_skill_particles = SkillParticles.new()
+		_summon_skill_particles.configure(self, project_foot, SkillParticles.Mode.SUMMON)
+		_summon_skill_particles.z_index = 4
+		add_child(_summon_skill_particles)
+		if previous_summons != null:
+			previous_summons.hide()
+			_summon_skill_particles.restore_summons_after_map_switch(previous_summons)
 	if sim.native.has_method("get_projectile_volleys") and sim.types.any(
 			func(type: Dictionary) -> bool: return type.has("projectile_volley")):
 		_volley_layer = VolleyLayer.new()
@@ -1860,6 +1876,11 @@ func on_step() -> void:
 			_ground_field_layer.refresh()
 			fields = _ground_field_layer.fields
 		_ground_skill_particles.on_step(fields)
+	if _summon_skill_particles != null:
+		var casts := PackedFloat32Array()
+		if _summon_skill_particles.wants_start_notifications():
+			casts = sim.native.get_summon_casts()
+		_summon_skill_particles.on_step(casts)
 
 
 # コマが切り替わった時だけ、物を既存の奥行き順に並べ直す。最終コマは再生終了後も ob_key が選ぶ。
@@ -1913,6 +1934,8 @@ func advance(delta: float) -> void:
 		_projectile_particles.advance(delta)
 	if _ground_skill_particles != null:
 		_ground_skill_particles.advance(delta)
+	if _summon_skill_particles != null:
+		_summon_skill_particles.advance(delta)
 	if _ricochet_layer != null:
 		_ricochet_layer.refresh()
 	if _chain_layer != null:
