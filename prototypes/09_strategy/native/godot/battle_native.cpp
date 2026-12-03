@@ -21,6 +21,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_zone_effect_rect", "x0", "y0", "x1", "y1", "def", "stacks"), &BattleNative::add_zone_effect_rect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_resist", "type", "resist"), &BattleNative::set_unit_type_resist);
 	ClassDB::bind_method(D_METHOD("add_unit_type_tag_effect", "type", "tag", "def", "stacks"), &BattleNative::add_unit_type_tag_effect);
+	ClassDB::bind_method(D_METHOD("set_unit_type_on_hit_effect", "type", "def"), &BattleNative::set_unit_type_on_hit_effect);
 	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks"), &BattleNative::apply_effect);
 	ClassDB::bind_method(D_METHOD("get_unit_effects", "unit"), &BattleNative::get_unit_effects);
 	ClassDB::bind_method(D_METHOD("get_unit_mods", "unit"), &BattleNative::get_unit_mods);
@@ -672,6 +673,10 @@ void BattleNative::add_unit_type_tag_effect(int type, int tag, int def, int stac
 	ap.def = def;
 	ap.stacks = stacks;
 	battle.add_unit_type_tag_apply(type, tag, ap);
+}
+
+bool BattleNative::set_unit_type_on_hit_effect(int type, int def) {
+	return battle.set_unit_type_on_hit_effect(type, def);
 }
 
 void BattleNative::apply_effect(int unit, int def, int stacks) {

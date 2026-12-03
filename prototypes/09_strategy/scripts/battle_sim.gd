@@ -243,9 +243,15 @@ func _setup_effects(p_effects: Dictionary) -> void:
 		push_warning("地形の印は 32 個までです（%d 個あります）。後ろの印は使われません" % tag_ids.size())
 		tag_ids.resize(32)
 	_register_kinds()
-	# 兵種の耐性と、印の地形にいる間だけかかる効果
+	# 兵種の耐性、地形の印、命中したときにかかる効果を、登録済みの効果番号にそろえる。
+	var can_bind_on_hit: bool = native.has_method(&"set_unit_type_on_hit_effect")
 	for ti in types.size():
 		var t: Dictionary = types[ti]
+		var status: String = String(t.get("on_hit_effect", ""))
+		if can_bind_on_hit and not status.is_empty() and CombatSkill.ON_HIT_EFFECTS.has(status):
+			var status_index := effect_ids.find(status)
+			if status_index >= 0:
+				native.set_unit_type_on_hit_effect(ti, status_index)
 		if t.get("resist") is Dictionary:
 			var arr := PackedFloat32Array()
 			arr.resize(resist_ids.size())

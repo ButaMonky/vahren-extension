@@ -463,6 +463,37 @@ func _add_summon_picker(grid: GridContainer, skill: Dictionary, preview: Control
 		edited.emit())
 
 
+# 命中で付く状態を選ぶ。効果なしの技は従来と同じ保存のままにする。
+func _add_on_hit_picker(grid: GridContainer, skill: Dictionary) -> void:
+	var label := Label.new()
+	label.text = "命中で付く状態"
+	grid.add_child(label)
+	var options := OptionButton.new()
+	options.name = "SkillOnHitEffect"
+	options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	options.tooltip_text = "攻撃が当たり、相手が生き残った場合に、耐性に応じて状態が付きます。"
+	var active_effect: String = skill.get("on_hit_effect", "")
+	for id: String in Skill.ON_HIT_EFFECTS:
+		options.add_item(Skill.ON_HIT_EFFECTS[id])
+		var index := options.item_count - 1
+		options.set_item_metadata(index, id)
+		if id == active_effect:
+			options.select(index)
+	options.item_selected.connect(_choose_on_hit.bind(options, skill))
+	grid.add_child(options)
+
+
+# 保存値は表示名と分け、各言語で同じ状態を使う。
+func _choose_on_hit(index: int, options: OptionButton, skill: Dictionary) -> void:
+	var id: String = options.get_item_metadata(index)
+	if id.is_empty():
+		skill.erase("on_hit_effect")
+	else:
+		skill.on_hit_effect = id
+	edited.emit()
+	_status()
+
+
 func _show_skill(id: String) -> void:
 	_active = id
 	for child in _settings.get_children():
@@ -514,6 +545,8 @@ func _show_skill(id: String) -> void:
 	preview.unit_defs = unit_defs
 	if summoning:
 		_add_summon_picker(grid, skill, preview)
+	if Skill.accepts_on_hit(skill.kind):
+		_add_on_hit_picker(grid, skill)
 	preview.custom_minimum_size.y = 142 if area else 126 if skill.kind == "ally_heal" else 104
 	_settings.add_child(preview)
 	var seek := HSlider.new()
@@ -602,6 +635,8 @@ func _status() -> void:
 	var method := Skill.native_method(String(selected.get("kind", "")))
 	if not method.is_empty() and not ClassDB.class_has_method("BattleNative", method):
 		_notice.text += "\nこの環境の戦闘機能ではこの技を試せません。"
+	if not String(selected.get("on_hit_effect", "")).is_empty() and not ClassDB.class_has_method("BattleNative", "set_unit_type_on_hit_effect"):
+		_notice.text += "\nこの環境の戦闘機能では命中時の状態を試せません。"
 
 
 func _button(parent: Container, label: String, callback: Callable) -> void:
