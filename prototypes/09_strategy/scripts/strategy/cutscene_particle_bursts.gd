@@ -30,13 +30,14 @@ static func valid(emitter: Dictionary) -> bool:
 
 
 # 新しい出生から上限までを選び、描画順は古い出生から返す。
-static func living(emitter: Dictionary, age: float) -> Array[Vector2i]:
+static func living(emitter: Dictionary, age: float, max_lifetime := -1.0, is_alive := Callable()) -> Array[Vector2i]:
 	var result: Array[Vector2i] = []
 	var rows: Array = emitter.get("bursts", [])
 	if rows.is_empty():
 		return result
 	var last := floori(age * FPS + 1e-7)
-	var first := maxi(0, floori((age - float(emitter.lifetime)) * FPS + 1e-7) + 1)
+	var window: float = emitter.lifetime if max_lifetime < 0.0 else max_lifetime
+	var first := maxi(0, floori((age - window) * FPS + 1e-7) + 1)
 	var period := int(emitter.get("burst_period", 0))
 	@warning_ignore("integer_division")
 	var newest := last / period if period > 0 else 0
@@ -49,9 +50,21 @@ static func living(emitter: Dictionary, age: float) -> Array[Vector2i]:
 				break
 			if frame > last:
 				continue
-			var remaining := mini(int(rows[i][1]), LIMIT - result.size())
-			for j in range(remaining - 1, -1, -1):
-				result.append(Vector2i(frame, j))
+			var room := LIMIT - result.size()
+			if is_alive.is_valid():
+				var live: Array[Vector2i] = []
+				for j in int(rows[i][1]):
+					var event := Vector2i(frame, j)
+					if is_alive.call(event):
+						live.append(event)
+						if live.size() == room:
+							break
+				live.reverse()
+				result.append_array(live)
+			else:
+				var remaining := mini(int(rows[i][1]), room)
+				for j in range(remaining - 1, -1, -1):
+					result.append(Vector2i(frame, j))
 			if result.size() == LIMIT:
 				result.reverse()
 				return result

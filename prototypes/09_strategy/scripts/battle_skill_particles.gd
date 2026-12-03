@@ -255,7 +255,8 @@ func _draw() -> void:
 			if not play.art.textures.is_empty():
 				_draw_lifetime_particles(frame, emitter, play.anchor, play.art)
 			continue
-		if not emitter.get("lifetime_curves", {}).is_empty() or float(emitter.get("aspect", 1.0)) < 1.0:
+		if (not emitter.get("lifetime_curves", {}).is_empty() or float(emitter.get("aspect", 1.0)) < 1.0
+				or Cuts.particle_variation_range(emitter, "size") != Vector2.ZERO):
 			_draw_lifetime_particles(frame, emitter, play.anchor)
 			continue
 		var color: Color = frame.pose.color
@@ -280,12 +281,14 @@ func _draw_lifetime_particles(frame: Dictionary, emitter: Dictionary, anchor: Ve
 		return
 	var bounds: Rect2 = _view.cull_rect
 	var ages: Array[float] = []
-	var points := Cuts.particle_points(frame, null, ages)
+	var sizes: Variant = [] if Cuts.particle_variation_range(emitter, "size") != Vector2.ZERO else null
+	var points := Cuts.particle_points(frame, null, ages, sizes)
 	for index in points.size():
 		var point := points[index]
 		var age := ages[index]
 		var look := Cuts.particle_lifetime_look(emitter, age)
-		var size := Vector2(1.0, look.w) * (diameter * look.x)
+		var size_factor := 1.0 if sizes == null else float(sizes[index])
+		var size := Vector2(1.0, look.w) * (diameter * look.x * size_factor)
 		if look.y <= 0.0 or size.x <= 0.0:
 			continue
 		var center := anchor + Vector2(point.x, point.y)

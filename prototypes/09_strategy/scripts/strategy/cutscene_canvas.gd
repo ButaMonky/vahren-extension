@@ -326,7 +326,7 @@ func _sync_particle_births(frames: Array) -> bool:
 		var cache: Cuts.ParticleBirths = _particle_births.get(track_frame.id)
 		if cache == null:
 			cache = Cuts.ParticleBirths.new()
-		changed = cache.update_track(track_frame.track) or changed
+		changed = cache.update_track(track_frame.track, Cuts.particle_longest_lifetime(track_frame.track.emitter)) or changed
 		active[track_frame.id] = cache
 	_particle_births = active
 	return changed
@@ -1209,7 +1209,8 @@ func _draw_particles(painter: CanvasItem, frame: Dictionary, world: Transform2D,
 		if not art.is_empty() and not art.textures.is_empty():
 			_draw_lifetime_particles(painter, frame, world, stage, emitter, art)
 		return
-	if not emitter.get("lifetime_curves", {}).is_empty() or float(emitter.get("aspect", 1.0)) < 1.0:
+	if (not emitter.get("lifetime_curves", {}).is_empty() or float(emitter.get("aspect", 1.0)) < 1.0
+			or Cuts.particle_variation_range(emitter, "size") != Vector2.ZERO):
 		_draw_lifetime_particles(painter, frame, world, stage, emitter)
 		return
 	var tint: Color = frame.pose.color
@@ -1246,7 +1247,8 @@ func _draw_lifetime_particles(painter: CanvasItem, frame: Dictionary, world: Tra
 		return
 	var cache: Cuts.ParticleBirths = _particle_births.get(frame.id)
 	var ages: Array[float] = []
-	var points := Cuts.particle_points(frame, cache, ages)
+	var sizes: Variant = [] if Cuts.particle_variation_range(emitter, "size") != Vector2.ZERO else null
+	var points := Cuts.particle_points(frame, cache, ages, sizes)
 	for index in points.size():
 		var age := ages[index]
 		var look := Cuts.particle_lifetime_look(emitter, age)
@@ -1256,7 +1258,10 @@ func _draw_lifetime_particles(painter: CanvasItem, frame: Dictionary, world: Tra
 			continue
 		var point := points[index]
 		var center := world * Vector2(point.x, point.y)
-		var dimensions := Vector2(1.0, look.w) * (diameter * look.x)
+		var size_factor := 1.0 if sizes == null else float(sizes[index])
+		if size_factor <= 0.0:
+			continue
+		var dimensions := Vector2(1.0, look.w) * (diameter * look.x * size_factor)
 		if art.is_empty():
 			paint_lifetime_particle(painter, _particle_texture, center, dimensions, look.z, tint, stage)
 		else:

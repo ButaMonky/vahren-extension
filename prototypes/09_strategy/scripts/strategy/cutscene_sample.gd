@@ -42,6 +42,11 @@ const EMITTER_FIELDS := {
 	"seed": ["散り方の番号", 0.0, 65535.0, 1.0],
 }
 const PARTICLE_SIZE := Vector2(1.0, 256.0)
+const PARTICLE_VARIATION_FIELDS := {"speed": "初速", "lifetime": "寿命", "size": "初期サイズ"}
+const PARTICLE_VARIATION_LIMIT := 100.0
+const _VARIATION_SPEED_SALT := 0x0160b14f
+const _VARIATION_LIFETIME_SALT := 0x21b3a627
+const _VARIATION_SIZE_SALT := 0x1495ab3d
 const PARTICLE_LIFETIME_CHANNELS := {
 	"size": ["大きさ", 0.0, 400.0, 100.0, "%"],
 	"color": ["色", 0.0, 1.0, "#ffffffff", ""],
@@ -260,6 +265,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		if kind == PARTICLE:
 			if not _valid_emitter(track.get("emitter")):
 				return "トラック「%s」の粒子の設定を確認してください。" % track.id
+			if not _valid_particle_variation(track.emitter.get("variation", {})):
+				return "トラック「%s」の粒子のばらつきは、−100～100％の下限と上限で指定してください。" % track.id
 			if track.emitter.has("emission") and not Emission.valid(track.emitter.emission):
 				return "トラック「%s」の粒が出る範囲を確認してください。" % track.id
 			if not _valid_particle_lifetime(track.emitter):
@@ -427,6 +434,20 @@ static func _valid_emitter(value: Variant) -> bool:
 		if not _num(number) or number < limits[1] or number > limits[2]:
 			return false
 		if item in ["rate", "seed"] and number != floorf(number):
+			return false
+	return true
+
+
+# 増減率の対は、有限で下限と上限の順が正しい場合だけ保存する。
+static func _valid_particle_variation(ranges: Variant) -> bool:
+	if not ranges is Dictionary:
+		return false
+	for key: Variant in ranges:
+		var pair: Variant = ranges[key]
+		if not PARTICLE_VARIATION_FIELDS.has(key) or not pair is Array or pair.size() != 2:
+			return false
+		if (not _num(pair[0]) or not _num(pair[1]) or pair[0] < -PARTICLE_VARIATION_LIMIT
+				or pair[1] > PARTICLE_VARIATION_LIMIT or pair[0] > pair[1]):
 			return false
 	return true
 
@@ -670,17 +691,18 @@ class ParticleBirths:
 
 	# 編集画面では辞書の中身も変わるので、前回の設定を独立した写しと照合する。
 	# 同じコマで出生や軌跡が変わったときは、描画側にも知らせる。
-	func update_track(track: Dictionary) -> bool:
+	func update_track(track: Dictionary, longest_lifetime := -1.0) -> bool:
 		var emitter: Dictionary = track.emitter
+		var window: float = emitter.lifetime if longest_lifetime < 0.0 else longest_lifetime
 		var properties: Dictionary = track.get("properties", {})
 		var keys: Dictionary = track.get("keys", {})
 		var origin := Vector2(properties.get("x", CHANNELS.particle.x), properties.get("y", CHANNELS.particle.y))
-		var current := [emitter, origin, keys.get("x", []), keys.get("y", [])]
+		var current := [emitter, origin, keys.get("x", []), keys.get("y", []), window]
 		if current == _snapshot:
 			return false
 		_snapshot = current.duplicate(true)
 		_segments = ParticleCollision.prepare(emitter.get("colliders", []))
-		var capacity := ceili(float(emitter.rate) * float(emitter.lifetime)) + 2
+		var capacity := ceili(float(emitter.rate) * window) + 2
 		_ordinals.resize(capacity)
 		_ordinals.fill(-1)
 		_origins.resize(capacity)
@@ -689,19 +711,34 @@ class ParticleBirths:
 
 
 # 粒子が生まれた時刻に発生位置を読み、再生履歴や戦闘の乱数なしで現在の座標を求める。
-static func particle_points(frame: Dictionary, cache: ParticleBirths = null, ages: Variant = null) -> PackedVector3Array:
+static func particle_points(frame: Dictionary, cache: ParticleBirths = null, ages: Variant = null,
+		size_factors: Variant = null) -> PackedVector3Array:
 	var track: Dictionary = frame.track
 	if ages != null:
 		ages.clear()
+	if size_factors != null:
+		size_factors.clear()
 	var emitter: Dictionary = track.emitter
 	var age: float = frame.offset
 	var rate: float = emitter.rate
-	var lifetime: float = emitter.lifetime
-	var first := maxi(0, floori((age - lifetime) * rate + 1e-7) + 1)
+	var base_lifetime: float = emitter.lifetime
+	var life_range := particle_variation_range(emitter, "lifetime")
+	var speed_range := particle_variation_range(emitter, "speed")
+	var size_range := particle_variation_range(emitter, "size") if size_factors != null else Vector2.ZERO
+	var vary_lifetime := life_range != Vector2.ZERO
+	var vary_speed := speed_range != Vector2.ZERO
+	var vary_size := size_range != Vector2.ZERO
+	var longest := maxf(0.1, base_lifetime * (1.0 + life_range.y * 0.01)) if vary_lifetime else base_lifetime
+	var seed := int(emitter.seed)
+	var first := maxi(0, floori((age - longest) * rate + 1e-7) + 1)
 	var last := floori(age * rate + 1e-7)
 	var points := PackedVector3Array()
 	var regular := maxi(0, last - first + 1) if emitter.get("continuous", true) else 0
-	var bursts := Bursts.living(emitter, age)
+	var bursts: Array[Vector2i]
+	if vary_lifetime:
+		bursts = Bursts.living(emitter, age, longest, _varied_burst_is_alive.bind(age, base_lifetime, life_range, seed))
+	else:
+		bursts = Bursts.living(emitter, age)
 	points.resize(regular + bursts.size())
 	var pose: Dictionary = frame.pose
 	var base: Dictionary = track.get("properties", {})
@@ -719,7 +756,6 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 	var spread := deg_to_rad(float(emitter.spread))
 	var opacity := clampf(float(pose.opacity), 0.0, 1.0)
 	var speed := float(emitter.speed)
-	var seed := int(emitter.seed)
 	var emission: Dictionary = emitter.get("emission", {})
 	var shaped := not emission.is_empty()
 	var axes := Emission.basis(emission) if shaped else Transform2D.IDENTITY
@@ -728,7 +764,7 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 	if cache == null:
 		segments = ParticleCollision.prepare(emitter.get("colliders", []))
 	else:
-		cache.update_track(track)
+		cache.update_track(track, longest)
 		capacity = cache._ordinals.size()
 		segments = cache._segments
 	var live := 0
@@ -738,10 +774,18 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 		if index >= regular:
 			var event := bursts[index - regular]
 			birth = float(event.x) / Bursts.FPS
-			i = -(event.x * Bursts.LIMIT + event.y + 2)
+			i = _burst_ordinal(event)
 			# 一斉発生は毎秒の出生と別の番号を使い、連続発生のキャッシュを保つ。
 			capacity = 0
 		var elapsed := maxf(0.0, age - birth)
+		var lifetime := base_lifetime
+		if vary_lifetime:
+			lifetime = _particle_varied_lifetime(base_lifetime, life_range, i, seed)
+			if elapsed >= lifetime:
+				continue
+		var initial_speed := speed
+		if vary_speed:
+			initial_speed *= _variation_factor(speed_range, i, seed, _VARIATION_SPEED_SALT)
 		var slot := i % capacity if capacity > 0 else 0
 		var position: Vector2
 		var heading: Vector2
@@ -763,20 +807,57 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 				cache._origins[slot] = position
 				cache._directions[slot] = heading
 		if segments.is_empty() and drag == 0.0:
-			position += heading * (speed * elapsed) + half_acceleration * (elapsed * elapsed)
+			position += heading * (initial_speed * elapsed) + half_acceleration * (elapsed * elapsed)
 		else:
 			var resolved: Variant = ParticleCollision.position(position,
-				heading * speed, acceleration, elapsed, segments, drag)
+				heading * initial_speed, acceleration, elapsed, segments, drag)
 			if resolved == null:
 				continue
 			position = resolved
 		points[live] = Vector3(position.x, position.y, opacity * (1.0 - elapsed / lifetime))
 		if ages != null:
 			ages.append(clampf(elapsed / lifetime, 0.0, 1.0))
+		if size_factors != null:
+			size_factors.append(_variation_factor(size_range, i, seed, _VARIATION_SIZE_SALT) if vary_size else 1.0)
 		live += 1
 	if live < points.size():
 		points.resize(live)
 	return points
+
+
+# 編集欄と描画で、保存していない項目は増減なしと扱う。
+static func particle_variation_range(emitter: Dictionary, field: String) -> Vector2:
+	var ranges: Variant = emitter.get("variation")
+	if ranges is Dictionary:
+		var pair: Variant = ranges.get(field)
+		if pair is Array and pair.size() == 2 and _num(pair[0]) and _num(pair[1]):
+			return Vector2(float(pair[0]), float(pair[1]))
+	return Vector2.ZERO
+
+
+# 生きている可能性のある出生を絞る。既定の範囲なら元の寿命を使う。
+static func particle_longest_lifetime(emitter: Dictionary) -> float:
+	var base: float = emitter.lifetime
+	var life_range := particle_variation_range(emitter, "lifetime")
+	return base if life_range == Vector2.ZERO else maxf(0.1, base * (1.0 + life_range.y * 0.01))
+
+
+static func _variation_factor(bounds: Vector2, ordinal: int, seed: int, salt: int) -> float:
+	return 1.0 + lerpf(bounds.x, bounds.y, _particle_scatter(ordinal ^ salt, seed)) * 0.01
+
+
+static func _particle_varied_lifetime(base: float, bounds: Vector2, ordinal: int, seed: int) -> float:
+	return maxf(0.1, base * _variation_factor(bounds, ordinal, seed, _VARIATION_LIFETIME_SALT))
+
+
+# 毎秒の発生番号と重ならない、一斉発生の粒の番号。
+static func _burst_ordinal(event: Vector2i) -> int:
+	return -(event.x * Bursts.LIMIT + event.y + 2)
+
+
+# 一斉発生の上限に入れる前に、粒ごとに残り時間を確かめる。
+static func _varied_burst_is_alive(event: Vector2i, age: float, base: float, bounds: Vector2, seed: int) -> bool:
+	return age - float(event.x) / Bursts.FPS < _particle_varied_lifetime(base, bounds, _burst_ordinal(event), seed)
 
 
 # 大きさと帯への不透明度の倍率、回転の度数、縦横比を返す。旧来は寿命とともに薄まる。
