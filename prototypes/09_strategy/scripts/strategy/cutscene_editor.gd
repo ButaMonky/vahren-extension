@@ -2413,6 +2413,7 @@ class ParticleLifetimeEditor extends VBoxContainer:
 	var _ease
 	var _preview
 	var _preview_pose: Dictionary
+	var _preview_size_factor := 1.0
 	var _guard := false
 
 	func _ready() -> void:
@@ -2423,7 +2424,7 @@ class ParticleLifetimeEditor extends VBoxContainer:
 		_births = OptionButton.new()
 		_births.name = &"ParticleLifetimeBirth"
 		_births.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_births.item_selected.connect(func(i: int): _progress.value = float(_births.get_item_metadata(i)))
+		_births.item_selected.connect(_select_birth)
 		birth_row.add_child(_births)
 		_progress = HSlider.new()
 		_progress.name = &"ParticleLifetimeAge"
@@ -2624,6 +2625,7 @@ class ParticleLifetimeEditor extends VBoxContainer:
 	# メニューから今のコマに実在する粒を選び、その粒の経過割合を下見に写す。
 	func _refresh_births() -> void:
 		_births.clear()
+		_preview_size_factor = 1.0
 		_preview_pose = Cuts.CHANNELS.particle.duplicate()
 		_preview_pose.merge(track.get("properties", {}), true)
 		if _preview_pose.color is String:
@@ -2633,10 +2635,12 @@ class ParticleLifetimeEditor extends VBoxContainer:
 				continue
 			_preview_pose = frame.pose
 			var ages: Array[float] = []
-			Cuts.particle_points(frame, null, ages)
-			for age: float in ages:
+			var sizes: Array[float] = []
+			Cuts.particle_points(frame, null, ages, sizes)
+			for i in ages.size():
+				var age := ages[i]
 				_births.add_item("粒 %d　%.1f%%" % [_births.item_count + 1, age * 100.0])
-				_births.set_item_metadata(_births.item_count - 1, age * 100.0)
+				_births.set_item_metadata(_births.item_count - 1, [age * 100.0, sizes[i]])
 			break
 		_births.disabled = _births.item_count == 0
 		if _births.disabled:
@@ -2646,9 +2650,17 @@ class ParticleLifetimeEditor extends VBoxContainer:
 			_births.text = "粒を選ぶ…"
 		_refresh_preview()
 
+	# 同じコマに生まれた粒でも、選んだ粒の大きさで確認する。
+	func _select_birth(index: int) -> void:
+		var data: Array = _births.get_item_metadata(index)
+		_preview_size_factor = float(data[1])
+		_progress.set_value_no_signal(float(data[0]))
+		_refresh_preview()
+
 	func _refresh_preview(_value_ignored := 0.0) -> void:
 		var at := _progress.value * 0.01
 		var look := Cuts.particle_lifetime_look(track.emitter, at)
+		look.x *= _preview_size_factor
 		var tint: Color = _preview_pose.color * Cuts.particle_lifetime_tint(track.emitter, at)
 		tint.a *= look.y * clampf(float(_preview_pose.opacity), 0.0, 1.0)
 		_preview.show_particle(look, tint, float(_preview_pose.size), _progress.value, track.emitter,
@@ -2742,6 +2754,7 @@ func _particle_settings(emitter: Dictionary) -> void:
 		field.value_changed.connect(_set_emitter.bind(emitter, id))
 		_watch_spin_edit(field)
 		grid.add_child(field)
+	_particle_variation_settings(emitter)
 	var bursts := preload("cutscene_particle_burst_editor.gd").new()
 	_fields.add_child(bursts)
 	bursts.build(emitter, maxi(0, roundi((time - Cuts.key_origin(_current())) * Cuts.Bursts.FPS)))
@@ -2751,6 +2764,57 @@ func _particle_settings(emitter: Dictionary) -> void:
 	_particle_collision.build(collision_fields, emitter)
 	for field: SpinBox in collision_fields.find_children("*", "SpinBox", true, false):
 		_watch_spin_edit(field)
+
+
+# 基準値の増減率を二つ並べ、入力中も下限と上限が逆転しないようにする。
+func _particle_variation_settings(emitter: Dictionary) -> void:
+	var heading := _label("粒ごとのばらつき（基準からの増減％）")
+	heading.tooltip_text = "0％は基準と同じです。寿命は最低0.1秒です。初期サイズは帯の大きさと寿命の曲線に掛けます。"
+	var grid := GridContainer.new()
+	grid.columns = 3
+	_fields.add_child(grid)
+	for title in ["", "最小", "最大"]:
+		var label := Label.new()
+		label.text = title
+		grid.add_child(label)
+	for id: String in Cuts.PARTICLE_VARIATION_FIELDS:
+		var label := Label.new()
+		label.text = Cuts.PARTICLE_VARIATION_FIELDS[id]
+		grid.add_child(label)
+		var bounds := Cuts.particle_variation_range(emitter, id)
+		var lower := _particle_variation_field(grid, "ParticleVariation_%s_min" % id, bounds.x)
+		var upper := _particle_variation_field(grid, "ParticleVariation_%s_max" % id, bounds.y)
+		lower.value_changed.connect(_set_particle_variation.bind(emitter, id, false, upper))
+		upper.value_changed.connect(_set_particle_variation.bind(emitter, id, true, lower))
+
+
+func _particle_variation_field(grid: GridContainer, id: String, value: float) -> SpinBox:
+	var field := SpinBox.new()
+	field.name = id
+	field.min_value = -Cuts.PARTICLE_VARIATION_LIMIT
+	field.max_value = Cuts.PARTICLE_VARIATION_LIMIT
+	field.step = 1.0
+	field.value = value
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_watch_spin_edit(field)
+	grid.add_child(field)
+	return field
+
+
+func _set_particle_variation(value: float, emitter: Dictionary, id: String, setting_maximum: bool, other: SpinBox) -> void:
+	var lo := minf(value, other.value) if setting_maximum else value
+	var hi := value if setting_maximum else maxf(value, other.value)
+	other.set_value_no_signal(lo if setting_maximum else hi)
+	var ranges: Dictionary = emitter.get("variation", {})
+	if lo == 0.0 and hi == 0.0:
+		ranges.erase(id)
+	else:
+		ranges[id] = [lo, hi]
+	if ranges.is_empty():
+		emitter.erase("variation")
+	else:
+		emitter.variation = ranges
+	_changed("粒ごとのばらつきを変更")
 
 
 # 発生元の形を編集する。点を選ぶと従来の発生元に戻る。
