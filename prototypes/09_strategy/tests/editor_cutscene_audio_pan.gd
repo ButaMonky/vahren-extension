@@ -106,12 +106,30 @@ func _author_pan(folder: String, media: String) -> String:
 	await _measure_center_left_right("逆シーク", MIX_OUTPUT[1])
 	_check(absf(float(editor.time) - 0.25) < 0.04 and original != null and canvas._playing.get("sweep") == original
 		and AudioServer.bus_count == buses + 2, "逆シークでも音声部品と一時バスを使い続ける")
+	await _reopen_pan_routes(canvas, buses)
 	editor.pause()
 	_check(AudioServer.bus_count == buses, "停止で一時バスを返す")
 	var exported := _export_pan(map.doc, editor.shot, folder)
 	map.queue_free()
 	await process_frame
 	return _move_pan(exported, folder, media) if not exported.is_empty() else ""
+
+
+# 台詞を鳴らし続けながら、他の二つの帯を下見ミックスから繰り返し出し入れする。
+func _reopen_pan_routes(canvas: Control, buses: int) -> void:
+	var voice: AudioStreamPlayer = canvas._playing.get("voice")
+	var kept := voice != null
+	for i in 24:
+		var at := 0.25 + float(i) * 0.01
+		canvas.set_preview_tracks({}, {"left": true, "sweep": true}, "")
+		canvas.seek(at, true)
+		kept = kept and AudioServer.bus_count == buses and canvas._playing.get("voice") == voice
+		await process_frame
+		canvas.set_preview_tracks({}, {}, "")
+		canvas.seek(at, true)
+		kept = kept and AudioServer.bus_count == buses + 2 and canvas._playing.get("voice") == voice
+		await process_frame
+	_check(kept, "台詞のプレーヤーを保ち、定位バス二本を24回出し入れできる")
 
 
 func _set_base_pan(editor, track: int, amount: float) -> bool:

@@ -1351,8 +1351,11 @@ func _sync_audio_pan(frame: Dictionary, player: AudioStreamPlayer) -> void:
 	var amount := float(frame.pose.pan) / Cuts.AUDIO_PAN_LIMIT
 	var effect: AudioEffectPanner = _audio_panners.get(frame.id)
 	if effect != null:
-		if effect.pan != amount:
+		if not is_equal_approx(effect.pan, amount):
+			# パナーは同じ値を別のスレッドのミックスで直接読む。
+			AudioServer.lock()
 			effect.pan = amount
+			AudioServer.unlock()
 		return
 	if amount == 0.0 and frame.track.get("keys", {}).get("pan", []).is_empty():
 		return
@@ -1361,11 +1364,17 @@ func _sync_audio_pan(frame: Dictionary, player: AudioStreamPlayer) -> void:
 		bus += "_"
 	var send := player.bus
 	var index := AudioServer.bus_count
+	# Godot 4.7.2では追加と送り先の更新が、内部でミックスを止めない。
+	AudioServer.lock()
 	AudioServer.add_bus()
-	if AudioServer.bus_count == index:
+	var added := AudioServer.bus_count > index
+	if added:
+		AudioServer.set_bus_send(index, send)
+	AudioServer.unlock()
+	if not added:
 		return
+	# 改名・効果の登録・削除は Godot がロックを取る。
 	AudioServer.set_bus_name(index, bus)
-	AudioServer.set_bus_send(index, send)
 	effect = AudioEffectPanner.new()
 	effect.pan = amount
 	AudioServer.add_bus_effect(index, effect)
