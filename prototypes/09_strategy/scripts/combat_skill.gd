@@ -25,6 +25,7 @@ const VOLLEY_SHOT_COUNT_MAX := 8
 const VOLLEY_DEFAULT := {"windup": 0.35, "shot_count": 3, "shot_interval": 0.20, "recovery": 0.45}
 const VOLLEY_KINDS := ["homing_shot", "piercing_shot", "ricochet_shot", "chain_shot"]
 const ON_HIT_EFFECTS := {"": "なし", "poison": "毒", "chill": "冷え"}
+const LUNGE_DISTANCE_MAX := 3.0
 const ON_HIT_KINDS := ["fixed_strike", "homing_shot", "piercing_shot", "instant_beam", "ricochet_shot", "chain_shot", "area_burst", "ground_field"]
 
 
@@ -176,6 +177,8 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	if value.has("summon_particles") and (value.get("kind") != "summon_wave"
 			or not _valid_particles(value.summon_particles, SUMMON_PARTICLE_PHASES)):
 		return false
+	if value.has("lunge") and (value.get("kind") != "fixed_strike" or not _valid_lunge(value)):
+		return false
 	if value.has("fixed_strike_particles") and (value.get("kind") != "fixed_strike"
 			or not _valid_particles(value.fixed_strike_particles, STRIKE_PARTICLE_PHASES)):
 		return false
@@ -240,6 +243,17 @@ static func _valid_particles(presets: Variant, phases := PARTICLE_PHASES) -> boo
 		if not phases.has(phase) or not particle_problem(presets[phase]).is_empty():
 			return false
 	return true
+
+
+# 踏み込む時間帯は、固定点の命中判定が始まるまでに収める。
+static func _valid_lunge(skill: Dictionary) -> bool:
+	var motion: Variant = skill.lunge
+	var hit_start: Variant = skill.get("hit_start")
+	return motion is Dictionary and _within(hit_start, 0.0, 10.0) \
+		and _within(motion.get("distance"), 0.0, LUNGE_DISTANCE_MAX) \
+		and _within(motion.get("start"), 0.0, float(hit_start)) \
+		and _within(motion.get("end"), float(motion.start), float(hit_start)) \
+		and float(motion.end) > float(motion.start)
 
 
 static func _valid_volley(value: Variant) -> bool:
@@ -354,4 +368,6 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 				copy["fixed_strike_particles"] = skill.fixed_strike_particles.duplicate(true)
 			copy["fixed_strike"] = {"duration": skill.duration, "hit_start": skill.hit_start,
 				"hit_end": skill.hit_end, "radius": skill.radius}
+			if skill.has("lunge"):
+				copy.fixed_strike.lunge = skill.lunge.duplicate()
 	return copy

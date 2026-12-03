@@ -103,6 +103,7 @@ public:
 	int squad_count() const { return (int)battle.squads.size(); }
 	PackedVector2Array get_positions() const;
 	PackedFloat32Array get_fixed_strikes() const;
+	bool supports_lunge_strike() const { return true; }
 	PackedVector2Array get_homing_shots() const;
 	PackedFloat32Array get_piercing_shots() const;
 	PackedFloat32Array get_instant_beams() const;

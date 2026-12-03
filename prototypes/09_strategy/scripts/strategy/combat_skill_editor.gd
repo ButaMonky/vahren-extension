@@ -112,6 +112,11 @@ class SkillPreview extends Control:
 				return active_pulse >= 0
 			if skill.kind == "summon_wave":
 				return floori(time * PREVIEW_TICK_RATE + 0.0001) == windup_frame(float(skill.windup))
+			if skill.kind == "fixed_strike" and float(skill.get("lunge", {}).get("distance", 0.0)) > 0.0:
+				var tick := floori(time * PREVIEW_TICK_RATE + 1e-7)
+				var first := ceili(float(skill.hit_start) * PREVIEW_TICK_RATE - 1e-7)
+				var last := maxi(first, floori(float(skill.hit_end) * PREVIEW_TICK_RATE + 1e-7))
+				return tick >= first and tick <= last
 			return skill.kind == "fixed_strike" and time >= skill.hit_start and time <= skill.hit_end
 	var active_pulse: int:
 		get: return _matching_pulse(0)
@@ -731,15 +736,35 @@ class SkillPreview extends Control:
 			"ally_heal":
 				_draw_heal()
 				return
-		var scale := (size.x - 88.0) / maxf(6.0, float(skill.reach) + float(skill.radius))
-		var target := origin + Vector2(float(skill.reach) * scale, 0)
+		var distance := float(skill.get("lunge", {}).get("distance", 0.0))
+		var aim := float(skill.reach) + distance
+		var scale := (size.x - 88.0) / maxf(6.0, aim + float(skill.radius))
+		var target := origin + Vector2(aim * scale, 0)
 		draw_line(origin, target, Color("#819bb6"), 2.0)
-		draw_circle(origin, 7.0, Color("#70a8e2"))
+		if distance > 0.0:
+			draw_line(origin, origin + Vector2(distance * scale, 0), Color("#52cdb2"), 3.0)
+		var attacker := origin + Vector2(lunge_traveled() * scale, 0)
+		draw_circle(attacker, 7.0, Color("#70a8e2"))
 		draw_circle(target, clampf(float(skill.radius) * scale, 4, size.y * 0.4),
 			Color("#e89d59") if active else Color("#394b62"))
 		draw_circle(target, 3.0, Color.WHITE)
+		var phase := "判定中" if active else ("溜め" if time < skill.hit_start else "硬直")
+		if distance > 0.0 and not active:
+			var motion: Dictionary = skill.lunge
+			if time >= motion.start and time < motion.end:
+				phase = "踏み込み中"
+			elif time < skill.hit_start:
+				phase = "構え"
 		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
-			"攻撃者　・　最大射程の固定点　・　" + ("判定中" if active else ("溜め" if time < skill.hit_start else "硬直")))
+			"攻撃者　・　最大射程の固定点　・　" + phase)
+
+	# 下見は平地で、通常戦闘と同じ刻みの位置を表示する。
+	func lunge_traveled() -> float:
+		var motion: Dictionary = skill.get("lunge", {})
+		if motion.is_empty():
+			return 0.0
+		var at := floorf(time * PREVIEW_TICK_RATE + 1e-7) / PREVIEW_TICK_RATE
+		return float(motion.distance) * clampf(inverse_lerp(float(motion.start), float(motion.end), at), 0.0, 1.0)
 
 
 class VolleyTimeline extends Control:
@@ -1087,6 +1112,7 @@ func _show_skill(id: String) -> void:
 	if Skill.accepts_on_hit(skill.kind):
 		_add_on_hit_picker(grid, skill)
 	if strike:
+		_add_lunge_settings(grid, skill, numbers.hit_start, preview)
 		_add_particle_settings(grid, skill, "fixed_strike_particles")
 	elif summoning:
 		_add_particle_settings(grid, skill, "summon_particles")
@@ -1154,6 +1180,67 @@ func _show_skill(id: String) -> void:
 			preview.queue_redraw()
 			if volley_timeline != null:
 				volley_timeline.queue_redraw()
+			edited.emit())
+
+
+# 開始より後に終了し、命中区間へ入る前に踏み込みを終える。
+func _add_lunge_settings(grid: GridContainer, skill: Dictionary, hit_start: SpinBox, preview: SkillPreview) -> void:
+	var toggle := CheckButton.new()
+	toggle.name = "SkillLunge"
+	toggle.text = "地上で踏み込む"
+	toggle.tooltip_text = "狙いへ直進します。通れない地形や閉門で止まると攻撃を中止します。判定開始を0秒より後に設定すると使えます。"
+	toggle.button_pressed = skill.has("lunge")
+	grid.add_child(toggle)
+	grid.add_child(Control.new())
+	var draft: Dictionary = skill.get("lunge", {"distance": 1.0, "start": 0.0,
+		"end": clampf(float(skill.hit_start), 0.01, 0.2)})
+	var spin := {}
+	for spec: Array in [["distance", "SkillLungeDistance", "踏み込みの距離（マス）", Skill.LUNGE_DISTANCE_MAX],
+			["start", "SkillLungeStart", "踏み込み開始（秒）", 10.0],
+			["end", "SkillLungeEnd", "踏み込み終了（秒）", 10.0]]:
+		var label := Label.new()
+		label.text = spec[2]
+		grid.add_child(label)
+		var field := SpinBox.new()
+		field.name = spec[1]
+		field.max_value = spec[3]
+		field.step = 0.01
+		field.set_value_no_signal(draft[spec[0]])
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(field)
+		spin[spec[0]] = field
+	var set_limits := func():
+		toggle.disabled = not toggle.button_pressed and float(skill.hit_start) < 0.01
+		hit_start.min_value = float(draft.end) if toggle.button_pressed else 0.0
+		if toggle.button_pressed:
+			spin.start.max_value = maxf(0.0, float(draft.end) - 0.01)
+			spin.end.min_value = float(draft.start) + 0.01
+			spin.end.max_value = float(skill.hit_start)
+		for field: SpinBox in spin.values():
+			field.editable = toggle.button_pressed
+	set_limits.call()
+	hit_start.value_changed.connect(func(value: float):
+		toggle.disabled = not toggle.button_pressed and value < 0.01
+		if toggle.button_pressed:
+			spin.end.max_value = value)
+	toggle.toggled.connect(func(on: bool):
+		if on:
+			draft.end = minf(float(draft.end), float(skill.hit_start))
+			draft.start = clampf(float(draft.start), 0.0, maxf(0.0, float(draft.end) - 0.01))
+			spin.start.set_value_no_signal(draft.start)
+			spin.end.set_value_no_signal(draft.end)
+			skill.lunge = draft
+		else:
+			skill.erase("lunge")
+		set_limits.call()
+		preview.queue_redraw()
+		_status()
+		edited.emit())
+	for key: String in spin:
+		spin[key].value_changed.connect(func(value: float):
+			draft[key] = value
+			set_limits.call()
+			preview.queue_redraw()
 			edited.emit())
 
 
@@ -1482,6 +1569,8 @@ func _status() -> void:
 	var method := Skill.native_method(String(selected.get("kind", "")))
 	if not method.is_empty() and not ClassDB.class_has_method("BattleNative", method):
 		_notice.text += "\nこの環境の戦闘機能ではこの技を試せません。"
+	if selected.has("lunge") and not ClassDB.class_has_method("BattleNative", "supports_lunge_strike"):
+		_notice.text += "\nこの環境の戦闘では踏み込みなしの固定点攻撃になります。"
 	var on_hit: String = selected.get("on_hit_effect", "")
 	if not on_hit.is_empty():
 		if on_hit not in _effect_choices:

@@ -74,6 +74,8 @@ struct ActiveEffect {
 
 struct FixedStrike {
 	float duration = 0, hit_start = 0, hit_end = 0, radius = 0;
+	double lunge_start = 0, lunge_end = 0, lunge_hit_start = 0, lunge_hit_end = 0;
+	float lunge_distance = 0;
 };
 
 struct HomingDef {
@@ -262,6 +264,8 @@ struct StrikeState {
 	int start_tick = -1, target = -1;
 	Vec2 point;
 	bool hit = false;
+	Vec2 lunge_origin, lunge_offset;
+	bool lunge = false, interrupted = false;
 };
 
 struct AreaBurstState {
@@ -483,7 +487,9 @@ private:
 	Vec2 leader_goal(Squad &sq, const Unit &leader);
 	void update_unit(Unit &u);
 	void resolve_fixed_strike(Unit &u);
-	bool can_attack(const Unit &u, const Unit &o) const;
+	void advance_lunge(Unit &u, const FixedStrike &def);
+	bool lunge_path_open(const Unit &u, Vec2 goal) const;
+	bool can_attack(const Unit &u, const Unit &o, float reach_bonus = 0, bool current_height = false) const;
 	void attack(Unit &u, Unit &o, bool impact_only = false, float atk_factor = 1.0f);
 	void advance_homing_shots();
 	float prepare_projectile_grid();
