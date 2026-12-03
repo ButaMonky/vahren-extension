@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Keyframes := preload("res://scripts/keyframes.gd")
+const Bursts := preload("cutscene_particle_bursts.gd")
 const ParticleCollision := preload("cutscene_particle_collision.gd")
 const REGION_GRAYSCALE := "region_grayscale"
 const REGION_DISTORTION := "region_distortion"
@@ -205,6 +206,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		if kind == PARTICLE:
 			if not _valid_emitter(track.get("emitter")):
 				return "トラック「%s」の粒子の設定を確認してください。" % track.id
+			if not Bursts.valid(track.emitter):
+				return "トラック「%s」の一斉発生のコマ・個数・周期を確認してください。" % track.id
 			if not ParticleCollision.valid(track.emitter.get("colliders", [])):
 				return "トラック「%s」の粒子の衝突形状・座標・反応を確認してください。" % track.id
 		if kind == COMPOSITION:
@@ -509,7 +512,9 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null) -> 
 	var first := maxi(0, floori((age - lifetime) * rate + 1e-7) + 1)
 	var last := floori(age * rate + 1e-7)
 	var points := PackedVector3Array()
-	points.resize(last - first + 1)
+	var regular := maxi(0, last - first + 1) if emitter.get("continuous", true) else 0
+	var bursts := Bursts.living(emitter, age)
+	points.resize(regular + bursts.size())
 	var pose: Dictionary = frame.pose
 	var base: Dictionary = track.get("properties", {})
 	var keys: Dictionary = track.get("keys", {})
@@ -532,8 +537,15 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null) -> 
 		capacity = cache._ordinals.size()
 		segments = cache._segments
 	var live := 0
-	for i in range(first, last + 1):
+	for index in points.size():
+		var i := first + index
 		var birth := float(i) / rate
+		if index >= regular:
+			var event := bursts[index - regular]
+			birth = float(event.x) / Bursts.FPS
+			i = -(event.x * Bursts.LIMIT + event.y + 2)
+			# 一斉発生は毎秒の出生と別の番号を使い、連続発生のキャッシュを保つ。
+			capacity = 0
 		var elapsed := maxf(0.0, age - birth)
 		var slot := i % capacity if capacity > 0 else 0
 		var position: Vector2

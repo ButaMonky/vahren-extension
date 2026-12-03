@@ -986,6 +986,10 @@ func _particle_settings(emitter: Dictionary) -> void:
 		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		field.value_changed.connect(_set_emitter.bind(emitter, id))
 		grid.add_child(field)
+	var bursts := preload("cutscene_particle_burst_editor.gd").new()
+	_fields.add_child(bursts)
+	bursts.build(emitter, maxi(0, roundi((time - Cuts.key_origin(_current())) * Cuts.Bursts.FPS)))
+	bursts.edited.connect(_changed)
 	_particle_collision.build(_fields, emitter)
 
 
