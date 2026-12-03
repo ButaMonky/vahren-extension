@@ -71,6 +71,12 @@ var _track_up: Button
 var _track_down: Button
 var _track_split: Button
 var _track_status: Label
+var _preview_mute: CheckButton
+var _preview_solo: CheckButton
+var _preview_reset: Button
+var _preview_hidden_ids := {}
+var _preview_muted_ids := {}
+var _preview_solo_id := ""
 var _timeline_scroll: ScrollContainer
 var _marker_list: OptionButton
 var _marker_name: LineEdit
@@ -369,12 +375,15 @@ class Timeline extends Control:
 			var shade := Color("#253948") if i == workbench.selected else Color("#202a35")
 			draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
 			var ink := Color("#9adcc7") if i == workbench.selected else Color("#5d9f9b")
+			var state: String = workbench._preview_state(track)
+			if not state.is_empty():
+				ink = Color("#ffd283") if state == "単独" else Color("#77838a")
 			var band := Rect2(pixel(track.start), top + 3, maxf(2, pixel(track.end) - pixel(track.start)), ROW - 7)
 			if track.kind == "audio":
 				_draw_audio_band(font, track, band, ink)
 			else:
 				draw_rect(band, Color(ink, 0.55))
-			draw_string(font, Vector2(10, top + 17), Cuts.KINDS[track.kind] + " · " + workbench.track_title(track), 0, 140, 14, Color.WHITE)
+			draw_string(font, Vector2(10, top + 17), workbench._preview_track_label(track), 0, 140, 14, Color.WHITE)
 			if i == workbench.selected:
 				var origin := Cuts.key_origin(track)
 				for pair: Array in track.get("keys", {}).get(workbench.channel, []):
@@ -531,6 +540,7 @@ func _ready() -> void:
 	_track_split.name = &"StoryTrackSplit"
 	_track_split.disabled = true
 	_track_split.tooltip_text = "選んだ帯を再生位置で前後に分けます。左右にそれぞれ0.01秒以上残る位置で使えます。"
+	_build_preview_controls(views)
 	_track_status = Label.new()
 	_track_status.name = &"StoryTrackStatus"
 	_track_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -562,7 +572,8 @@ func _ready() -> void:
 	visibility_changed.connect(func():
 		if not is_visible_in_tree():
 			_finish_current_gesture()
-			pause())
+			pause()
+			_reset_track_preview())
 
 
 func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "", node_id := "") -> void:
@@ -620,6 +631,7 @@ func end_edit_session() -> void:
 		return
 	_finish_current_gesture()
 	pause()
+	_reset_track_preview()
 	shot = {}
 	_origin = {}
 	_project = {}
@@ -1159,14 +1171,137 @@ func _sync_timeline() -> void:
 	_timeline.custom_minimum_size.y = maxf(175, Timeline.HEADER + Timeline.ROW * rows)
 	_timeline.sync_waveforms(shot.get("tracks", []))
 	_timeline.queue_redraw()
+	_prune_preview_tracks()
+	_sync_preview_controls()
 	if _display == 0:
 		return
-	_track_picker.clear()
-	for track: Dictionary in shot.get("tracks", []):
-		_track_picker.add_item(Cuts.KINDS[track.kind] + " · " + track_title(track))
-	_track_picker.select(selected)
+	_sync_track_picker()
 	if _display == 2:
 		_rebuild_frame_table()
+
+
+# 帯一覧の操作では波形やキーの一覧を作り直さない。
+func _sync_track_picker() -> void:
+	_track_picker.clear()
+	for track: Dictionary in shot.get("tracks", []):
+		_track_picker.add_item(_preview_track_label(track))
+	_track_picker.select(selected)
+
+
+func _build_preview_controls(parent: Control) -> void:
+	var divider := VSeparator.new()
+	divider.custom_minimum_size.x = 8
+	parent.add_child(divider)
+	var title := Label.new()
+	title.text = "下見"
+	parent.add_child(title)
+	_preview_mute = CheckButton.new()
+	_preview_mute.name = "StoryPreviewMute"
+	_preview_mute.text = "隠す"
+	_preview_mute.disabled = true
+	_preview_mute.toggled.connect(_set_track_preview_mute)
+	parent.add_child(_preview_mute)
+	_preview_solo = CheckButton.new()
+	_preview_solo.name = "StoryPreviewSolo"
+	_preview_solo.text = "単独試聴"
+	_preview_solo.disabled = true
+	_preview_solo.tooltip_text = "選んだ音だけを聞きます。外すと、それまでの消音に戻ります。"
+	_preview_solo.toggled.connect(_set_track_preview_solo)
+	parent.add_child(_preview_solo)
+	_preview_reset = _button(parent, "すべて解除", _reset_track_preview)
+	_preview_reset.name = "StoryPreviewReset"
+	_preview_reset.disabled = true
+	_preview_reset.tooltip_text = "下見の非表示・消音・単独試聴を解除します。保存する作品は変わりません。"
+
+
+# 選んだ帯の種類と、保存しない設定を操作欄へ反映する。
+func _sync_preview_controls() -> void:
+	var track := _current() if not shot.is_empty() else {}
+	var id := String(track.get("id", ""))
+	var audio: bool = track.get("kind") == "audio"
+	_preview_mute.text = "消音" if audio else "隠す"
+	_preview_mute.tooltip_text = "下見で選んだ音を止めます。" if audio else "下見で選んだ帯の映像を外します。"
+	_preview_mute.disabled = id.is_empty()
+	_preview_mute.set_pressed_no_signal(_preview_muted_ids.has(id) if audio else _preview_hidden_ids.has(id))
+	_preview_solo.disabled = not audio
+	_preview_solo.set_pressed_no_signal(audio and _preview_solo_id == id)
+	_preview_reset.disabled = _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty()
+
+
+func _set_track_preview_mute(on: bool) -> void:
+	var track := _current()
+	if track.is_empty():
+		return
+	var entries := _preview_muted_ids if track.kind == "audio" else _preview_hidden_ids
+	if on:
+		entries[track.id] = true
+	else:
+		entries.erase(track.id)
+	_refresh_track_preview()
+
+
+func _set_track_preview_solo(on: bool) -> void:
+	var track := _current()
+	if track.get("kind") != "audio":
+		return
+	_preview_solo_id = String(track.id) if on else ""
+	_refresh_track_preview()
+
+
+# 削除された帯の設定を、同じIDで後から足した帯へ引き継がない。
+func _prune_preview_tracks() -> void:
+	if _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty():
+		return
+	var kinds := {}
+	for track: Dictionary in shot.get("tracks", []):
+		kinds[track.id] = track.kind
+	var changed := false
+	for id: String in _preview_hidden_ids.keys():
+		if not kinds.has(id) or kinds[id] == "audio":
+			changed = _preview_hidden_ids.erase(id) or changed
+	for id: String in _preview_muted_ids.keys():
+		if kinds.get(id) != "audio":
+			changed = _preview_muted_ids.erase(id) or changed
+	if not _preview_solo_id.is_empty() and kinds.get(_preview_solo_id) != "audio":
+		_preview_solo_id = ""
+		changed = true
+	if changed:
+		_canvas.set_preview_tracks(_preview_hidden_ids, _preview_muted_ids, _preview_solo_id)
+
+
+# 下見の設定から、現在の映像と再生中の音だけを更新する。
+func _refresh_track_preview() -> void:
+	_canvas.set_preview_tracks(_preview_hidden_ids, _preview_muted_ids, _preview_solo_id)
+	_sync_preview_controls()
+	if _display != 0:
+		_sync_track_picker()
+	seek(time)
+
+
+func _reset_track_preview() -> void:
+	if _preview_reset == null or _preview_reset.disabled:
+		return
+	_preview_hidden_ids.clear()
+	_preview_muted_ids.clear()
+	_preview_solo_id = ""
+	_refresh_track_preview()
+
+
+func _preview_state(track: Dictionary) -> String:
+	if track.kind != "audio":
+		return "非表示" if _preview_hidden_ids.has(track.id) else ""
+	if _preview_solo_id == track.id:
+		return "単独"
+	if _preview_muted_ids.has(track.id):
+		return "消音"
+	return "試聴外" if not _preview_solo_id.is_empty() else ""
+
+
+func _preview_track_label(track: Dictionary) -> String:
+	var state := _preview_state(track)
+	if not state.is_empty():
+		return "［%s］%s" % [state, track_title(track)]
+	return Cuts.KINDS[track.kind] + " · " + track_title(track)
 
 
 func _property_title(prop: String, kind: String) -> String:
@@ -2163,6 +2298,10 @@ func _sync_preview_bounds() -> void:
 	if _mask_overlay == null or _canvas == null:
 		return
 	var track := _current()
+	if _preview_hidden_ids.has(track.get("id", "")):
+		_particle_collision.sync_preview(false, Transform2D.IDENTITY, Transform2D.IDENTITY)
+		_mask_overlay.hide()
+		return
 	var particle_settings: bool = track.get("kind") == Cuts.PARTICLE and _settings_open and not _playing
 	var stage_view: Transform2D = _canvas._stage_view()
 	var camera_pose: Transform2D = _canvas._camera_pose() if particle_settings and _canvas._pose.has("camera") else Transform2D.IDENTITY
