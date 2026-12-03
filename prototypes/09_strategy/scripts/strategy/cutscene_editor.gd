@@ -159,23 +159,30 @@ class BoundsOverlay extends Control:
 		shape = kind
 		caption = label
 		_change_bounds = change
-		visible = view.x.x > 0.0
+		visible = view.determinant() > 0.0
 		queue_redraw()
 
 	func _draw() -> void:
-		var box := Rect2(view * stage_rect.position, stage_rect.size * view.x.x)
 		if shape == "ellipse":
 			var points := PackedVector2Array()
 			for i in 49:
-				points.append(box.get_center() + Vector2.from_angle(TAU * i / 48.0) * box.size * 0.5)
+				var local := stage_rect.get_center() + Vector2.from_angle(TAU * i / 48.0) * stage_rect.size * 0.5
+				points.append(view * local)
 			draw_polyline(points, INK, 1.5, true)
+		elif is_zero_approx(view.x.y) and is_zero_approx(view.y.x) and view.x.x > 0.0:
+			draw_rect(Rect2(view * stage_rect.position, stage_rect.size * view.get_scale()), INK, false, 1.5)
 		else:
-			draw_rect(box, INK, false, 1.5)
-		draw_rect(Rect2(box.end - Vector2(5, 5), Vector2(10, 10)), INK)
-		draw_string(get_theme_default_font(), box.position + Vector2(4, 16), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, INK)
+			var upper := view * Vector2(stage_rect.end.x, stage_rect.position.y)
+			var lower := view * Vector2(stage_rect.position.x, stage_rect.end.y)
+			draw_polyline(PackedVector2Array([view * stage_rect.position, upper, view * stage_rect.end,
+				lower, view * stage_rect.position]), INK, 1.5, true)
+		draw_rect(Rect2(view * stage_rect.end - Vector2(5, 5), Vector2(10, 10)), INK)
+		draw_string(get_theme_default_font(), view * stage_rect.position + Vector2(4, 16),
+			caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, INK)
+
 
 	func _gui_input(event: InputEvent) -> void:
-		if view.x.x <= 0.0:
+		if view.determinant() <= 0.0:
 			return
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
@@ -1383,6 +1390,8 @@ func _preview_track_label(track: Dictionary) -> String:
 func _property_title(prop: String, kind: String) -> String:
 	if REGION_EFFECTS.has(kind):
 		return REGION_EFFECTS[kind].fields[prop][0]
+	if kind == Cuts.COMPOSITION and Cuts.COMPOSITION_FIELDS.has(prop):
+		return Cuts.COMPOSITION_FIELDS[prop][0]
 	return PROPS.get(prop, prop)
 
 
@@ -2696,6 +2705,8 @@ func _composition_settings(track: Dictionary) -> void:
 	else:
 		_button(_fields, "参照先を選ぶ…", _choose_composition.bind(track)).name = "StoryCompositionChange"
 	_source_offset_field(track, "元の演出の何秒から使うか", &"StoryCompositionSourceIn")
+	var note := _label("小窓の位置と回転の支点は窓の中心。拡大率1が原寸です。")
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 # 音と参照演出は、帯の位置を保ったまま元の素材の再生位置を変えられる。
@@ -3014,7 +3025,13 @@ func _sync_mask_guide(track: Dictionary) -> void:
 	if _mask_jump != null:
 		_mask_jump.visible = active and not on_track
 	if active and _mask_show_bounds and on_track and not _playing:
-		_mask_overlay.present(_mask_rect(track), _canvas._stage_view(),
+		var view: Transform2D = _canvas._stage_view()
+		if track.kind == Cuts.COMPOSITION:
+			for frame: Dictionary in _canvas._pose.get("compositions", []):
+				if frame.id == track.id:
+					view *= frame.placement
+					break
+		_mask_overlay.present(_mask_rect(track), view,
 			String(mask.get("kind", Cuts.MASK_DEFAULTS.kind)), "マスク", _drag_mask)
 	else:
 		_mask_overlay.hide()
@@ -3256,6 +3273,11 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 	elif channel == "opacity" and track_kind == Cuts.COMPOSITION:
 		var field := _number(title, value, 0.0, 1.0, callback)
 		field.name = "StoryCompositionOpacityKey" if title == "キーの値" else "StoryCompositionOpacity"
+	elif track_kind == Cuts.COMPOSITION and Cuts.COMPOSITION_FIELDS.has(channel):
+		var spec: Array = Cuts.COMPOSITION_FIELDS[channel]
+		var field := _number(title, value, spec[1], spec[2], callback, spec[3])
+		field.name = ("StoryCompositionKey_" if title == "キーの値" else "StoryCompositionBase_") + channel
+		field.suffix = spec[4]
 	elif channel == "size":
 		var field := _number(title, value, Cuts.PARTICLE_SIZE.x, Cuts.PARTICLE_SIZE.y, callback)
 		field.name = "ParticleSize" + ("KeyValue" if title == "キーの値" else "BaseValue")
