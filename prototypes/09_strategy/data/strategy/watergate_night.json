@@ -99,8 +99,8 @@
             "end": 3.5,
             "title": "水門へ寄る",
             "properties": {
-              "x": 1120,
-              "y": 590,
+              "x": 1028,
+              "y": 578,
               "zoom": 1.08
             },
             "keys": {
@@ -112,6 +112,17 @@
                 [
                   3.5,
                   1.16,
+                  "inout"
+                ]
+              ],
+              "x": [
+                [
+                  0,
+                  1028
+                ],
+                [
+                  3.5,
+                  1090,
                   "inout"
                 ]
               ]
@@ -155,6 +166,89 @@
               "height": 432
             },
             "enabled": true
+          },
+          {
+            "id": "gate_lantern",
+            "kind": "region_glow",
+            "start": 0,
+            "end": 3.5,
+            "title": "水門の灯りが広がる",
+            "enabled": true,
+            "region": {
+              "x": 1293,
+              "y": 348,
+              "width": 178,
+              "height": 170
+            },
+            "properties": {
+              "strength": 100,
+              "radius": 42,
+              "threshold": 67,
+              "feather": 14
+            },
+            "keys": {
+              "strength": [
+                [
+                  0,
+                  15,
+                  "inout"
+                ],
+                [
+                  1.45,
+                  250,
+                  "inout"
+                ],
+                [
+                  3.5,
+                  140,
+                  "inout"
+                ]
+              ]
+            }
+          },
+          {
+            "id": "street_lantern",
+            "kind": "region_glow",
+            "start": 0,
+            "end": 3.5,
+            "title": "通りの灯り",
+            "enabled": true,
+            "region": {
+              "x": 1635,
+              "y": 324,
+              "width": 174,
+              "height": 150
+            },
+            "properties": {
+              "strength": 88,
+              "radius": 37,
+              "threshold": 77,
+              "feather": 12
+            },
+            "keys": {
+              "strength": [
+                [
+                  0,
+                  20,
+                  "inout"
+                ],
+                [
+                  1.0,
+                  65,
+                  "inout"
+                ],
+                [
+                  1.65,
+                  180,
+                  "inout"
+                ],
+                [
+                  3.5,
+                  80,
+                  "inout"
+                ]
+              ]
+            }
           },
           {
             "id": "caption",

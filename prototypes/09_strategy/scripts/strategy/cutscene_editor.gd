@@ -14,7 +14,22 @@ const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"�
 	"mask_x":"マスクの横位置", "mask_y":"マスクの縦位置", "mask_width":"マスクの幅",
 	"mask_height":"マスクの高さ", "mask_feather":"マスクのぼかし"}
 const MASK_KINDS := {"rectangle":"四角", "ellipse":"楕円", "png_alpha":"PNGの透明度"}
-const DISTORTION_UNITS := {"amount":"px", "wavelength":"px", "rate":"回/秒", "angle":"°", "feather":"px"}
+const REGION_EFFECTS := {
+	Cuts.REGION_DISTORTION: {
+		"prefix":"Distortion", "default_rect":Cuts.DISTORTION_DEFAULT_RECT, "limit":Cuts.DISTORTION_MAX_TRACKS,
+		"enabled_label":"ゆがみをかける",
+		"guide":"位置は画面左上が基準です。揺れの向きは右が0°、下が90°です。再生位置を動かすと、その時刻の波が見えます。",
+		"fields":Cuts.DISTORTION_FIELDS,
+		"units":{"amount":"px", "wavelength":"px", "rate":"回/秒", "angle":"°", "feather":"px"},
+	},
+	Cuts.REGION_GLOW: {
+		"prefix":"Glow", "default_rect":Cuts.GLOW_DEFAULT_RECT, "limit":Cuts.GLOW_MAX_TRACKS,
+		"enabled_label":"発光をかける",
+		"guide":"しきい値より明るい部分から光が広がります。位置は画面左上が基準です。",
+		"fields":Cuts.GLOW_FIELDS,
+		"units":{"strength":"%", "radius":"px", "threshold":"%", "feather":"px"},
+	},
+}
 
 var shot := {}
 var time := 0.0
@@ -48,10 +63,10 @@ var _mask_inputs := {}
 var _mask_base_field: SpinBox
 var _mask_key_field: SpinBox
 var _mask_key_picker: OptionButton
-var _distortion_show_bounds := true
-var _distortion_notice: Label
-var _distortion_jump: Button
-var _distortion_inputs := {}
+var _region_show_bounds := {}
+var _region_notice: Label
+var _region_jump: Button
+var _region_inputs := {}
 
 
 class BoundsOverlay extends Control:
@@ -296,7 +311,7 @@ class Timeline extends Control:
 			var shade := Color("#253948") if active else Color("#202a35")
 			draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
 			draw_line(Vector2(pixel(track.start), top + 11), Vector2(pixel(track.end), top + 11), Color("#597489"))
-			draw_string(font, Vector2(10, top + 17), workbench._property_title(prop), 0, 140, 14, Color.WHITE)
+			draw_string(font, Vector2(10, top + 17), workbench._property_title(prop, track.kind), 0, 140, 14, Color.WHITE)
 			var keys: Array = track.get("keys", {}).get(prop, [])
 			for j in keys.size():
 				var position := Vector2(pixel(float(track.start) + float(keys[j][0])), top + 11)
@@ -446,15 +461,15 @@ func add_track(kind: String) -> void:
 		return
 	if kind == Cuts.REGION_GRAYSCALE and _has_grayscale():
 		return
-	if kind == Cuts.REGION_DISTORTION and _distortion_count() >= Cuts.DISTORTION_MAX_TRACKS:
+	if REGION_EFFECTS.has(kind) and _region_effect_count(kind) >= int(REGION_EFFECTS[kind].limit):
 		return
 	var track := {"id": _id(kind), "kind": kind, "start": 0.0, "end": shot.duration,
 		"source": "", "properties": {}, "keys": {}}
 	if kind == Cuts.REGION_GRAYSCALE:
 		track.region = Cuts.GRAYSCALE_DEFAULT_RECT.duplicate()
 		track.enabled = true
-	elif kind == Cuts.REGION_DISTORTION:
-		track.region = Cuts.DISTORTION_DEFAULT_RECT.duplicate()
+	elif REGION_EFFECTS.has(kind):
+		track.region = REGION_EFFECTS[kind].default_rect.duplicate()
 		track.enabled = true
 	elif kind == Cuts.PARTICLE:
 		track.emitter = Cuts.EMITTER_DEFAULT.duplicate()
@@ -470,8 +485,8 @@ func _has_grayscale() -> bool:
 	return shot.tracks.any(func(track: Dictionary) -> bool: return track.kind == Cuts.REGION_GRAYSCALE)
 
 
-func _distortion_count() -> int:
-	return shot.tracks.filter(func(track: Dictionary) -> bool: return track.kind == Cuts.REGION_DISTORTION).size()
+func _region_effect_count(kind: String) -> int:
+	return shot.tracks.filter(func(track: Dictionary) -> bool: return track.kind == kind).size()
 
 
 # 追加済みなら種類の一覧でその項目を無効にする。
@@ -483,10 +498,12 @@ func _update_kind_choice() -> void:
 			_kinds.get_popup().set_item_tooltip(i, "一つの場面に一つまで")
 			if used and _kinds.selected == i:
 				_kinds.select(0)
-		elif _kinds.get_item_metadata(i) == Cuts.REGION_DISTORTION:
-			var full := _distortion_count() >= Cuts.DISTORTION_MAX_TRACKS
+		elif REGION_EFFECTS.has(_kinds.get_item_metadata(i)):
+			var kind: String = _kinds.get_item_metadata(i)
+			var limit: int = REGION_EFFECTS[kind].limit
+			var full := _region_effect_count(kind) >= limit
 			_kinds.set_item_disabled(i, full)
-			_kinds.get_popup().set_item_tooltip(i, "一つの場面に%d本まで" % Cuts.DISTORTION_MAX_TRACKS)
+			_kinds.get_popup().set_item_tooltip(i, "一つの場面に%d本まで" % limit)
 			if full and _kinds.selected == i:
 				_kinds.select(0)
 		elif _kinds.get_item_metadata(i) == Cuts.COMPOSITION:
@@ -536,9 +553,9 @@ func _sync_timeline() -> void:
 		_rebuild_frame_table()
 
 
-func _property_title(prop: String) -> String:
-	if Cuts.DISTORTION_FIELDS.has(prop):
-		return Cuts.DISTORTION_FIELDS[prop][0]
+func _property_title(prop: String, kind: String) -> String:
+	if REGION_EFFECTS.has(kind):
+		return REGION_EFFECTS[kind].fields[prop][0]
 	return PROPS.get(prop, prop)
 
 
@@ -577,7 +594,7 @@ func _rebuild_frame_table() -> void:
 		var item := _frame_table.create_item(root)
 		var key: Array = key_map[entry[1]][entry[2]]
 		item.set_text(0, "%.3f" % entry[0])
-		item.set_text(1, _property_title(entry[1]))
+		item.set_text(1, _property_title(entry[1], track.kind))
 		item.set_text(2, str(key[1]))
 		item.set_text(3, String({"linear":"等速", "in":"加速", "out":"減速", "inout":"加速減速",
 			"step":"瞬時", "curve":"ベジェ"}.get(key[2] if key.size() > 2 else "linear", "")))
@@ -609,9 +626,9 @@ func _rebuild() -> void:
 	_mask_base_field = null
 	_mask_key_field = null
 	_mask_key_picker = null
-	_distortion_notice = null
-	_distortion_jump = null
-	_distortion_inputs.clear()
+	_region_notice = null
+	_region_jump = null
+	_region_inputs.clear()
 	for c in _fields.get_children():
 		_fields.remove_child(c)
 		c.queue_free()
@@ -632,7 +649,7 @@ func _rebuild() -> void:
 		channel = schema.keys()[0]
 		selected_key = -1
 	for id: String in schema:
-		names[id] = _property_title(id)
+		names[id] = _property_title(id, track.kind)
 	_pick("項目", names, channel, func(id: String):
 		channel = id
 		selected_key = -1
@@ -769,8 +786,8 @@ func _track_settings(track: Dictionary) -> void:
 		_portrait_frame_settings(track)
 	elif track.kind == Cuts.REGION_GRAYSCALE:
 		_grayscale_settings(track)
-	elif track.kind == Cuts.REGION_DISTORTION:
-		_distortion_settings(track)
+	elif REGION_EFFECTS.has(track.kind):
+		_region_effect_settings(track)
 	elif track.kind == Cuts.PARTICLE:
 		_particle_settings(track.emitter)
 	elif track.kind == Cuts.COMPOSITION:
@@ -834,54 +851,57 @@ func _grayscale_settings(track: Dictionary) -> void:
 	_fields.add_child(_stage_rect_inputs(track.region, "Grayscale"))
 
 
-# ゆがみの範囲は画面に固定し、波の値だけを通常のキーで動かせるようにする。
-func _distortion_settings(track: Dictionary) -> void:
+# 範囲は画面に固定し、効果の値だけを通常のキーで動かせるようにする。
+func _region_effect_settings(track: Dictionary) -> void:
+	var config: Dictionary = REGION_EFFECTS[track.kind]
+	var prefix: String = config.prefix
 	var enabled := CheckButton.new()
-	enabled.name = "DistortionEnabled"
-	enabled.text = "ゆがみをかける"
+	enabled.name = prefix + "Enabled"
+	enabled.text = config.enabled_label
 	enabled.button_pressed = track.get("enabled", true)
 	enabled.toggled.connect(func(active: bool):
 		track.enabled = active
 		_changed())
 	_fields.add_child(enabled)
-	var grid := _stage_rect_inputs(track.region, "Distortion")
+	var grid := _stage_rect_inputs(track.region, prefix)
 	_fields.add_child(grid)
 	for key: String in ["x", "y", "width", "height"]:
-		_distortion_inputs[key] = grid.get_node("Distortion" + key.capitalize())
+		_region_inputs[key] = grid.get_node(prefix + key.capitalize())
 	var outline := CheckButton.new()
-	outline.name = "DistortionShowBounds"
+	outline.name = prefix + "ShowBounds"
 	outline.text = "下見で範囲を動かす"
-	outline.button_pressed = _distortion_show_bounds
+	outline.button_pressed = _region_show_bounds.get(track.kind, true)
 	outline.toggled.connect(func(active: bool):
-		_distortion_show_bounds = active
+		_region_show_bounds[track.kind] = active
 		_sync_preview_bounds())
 	_fields.add_child(outline)
-	var guide := _label("位置は画面左上が基準です。揺れの向きは右が0°、下が90°です。再生位置を動かすと、その時刻の波が見えます。")
+	var guide := _label(config.guide)
 	guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_distortion_notice = _label("")
-	_distortion_notice.name = "DistortionStatus"
-	_distortion_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_distortion_jump = _button(_fields, "帯の先頭へ", func(): seek(float(track.start)))
-	_distortion_jump.name = "DistortionJump"
+	_region_notice = _label("")
+	_region_notice.name = prefix + "Status"
+	_region_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_region_jump = _button(_fields, "帯の先頭へ", func(): seek(float(track.start)))
+	_region_jump.name = prefix + "Jump"
 
 
 # 帯が有効な時刻にだけ、手で動かせる範囲を表示する。
-func _sync_distortion_guide(track: Dictionary) -> void:
+func _sync_region_effect_guide(track: Dictionary) -> void:
 	var active := bool(track.get("enabled", true))
 	var on_track := time >= float(track.start) and (time < float(track.end) or time == float(shot.duration) and time == float(track.end))
-	if _distortion_notice != null:
-		_distortion_notice.text = "今の再生位置は、ゆがみの帯の外です。"
-		_distortion_notice.visible = active and not on_track
-		_distortion_jump.visible = _distortion_notice.visible
-	if active and on_track and _settings_open and _distortion_show_bounds and not _playing:
+	var caption: String = Cuts.KINDS[track.kind]
+	if _region_notice != null:
+		_region_notice.text = "今の再生位置は、%sの帯の外です。" % caption
+		_region_notice.visible = active and not on_track
+		_region_jump.visible = _region_notice.visible
+	if active and on_track and _settings_open and _region_show_bounds.get(track.kind, true) and not _playing:
 		var area: Dictionary = track.region
 		var box := Rect2(area.x, area.y, area.width, area.height)
-		_mask_overlay.present(box, _canvas._stage_view(), "rectangle", "ゆがみ", _drag_distortion)
+		_mask_overlay.present(box, _canvas._stage_view(), "rectangle", caption, _drag_region_effect)
 	else:
 		_mask_overlay.hide()
 
 
-func _drag_distortion(original: Rect2, delta: Vector2, mode: String) -> void:
+func _drag_region_effect(original: Rect2, delta: Vector2, mode: String) -> void:
 	var track := _current()
 	var edited_values: Dictionary
 	if mode == "size":
@@ -892,7 +912,7 @@ func _drag_distortion(original: Rect2, delta: Vector2, mode: String) -> void:
 		var bounds: Vector2 = Cuts.STAGE_RECT_LIMITS[key]
 		var value := clampf(roundf(float(edited_values[key])), bounds.x, bounds.y)
 		track.region[key] = value
-		_distortion_inputs[key].set_value_no_signal(value)
+		_region_inputs[key].set_value_no_signal(value)
 	_changed()
 
 
@@ -1221,8 +1241,8 @@ func _sync_preview_bounds() -> void:
 	if _mask_overlay == null or _canvas == null:
 		return
 	var track := _current()
-	if track.get("kind") == Cuts.REGION_DISTORTION:
-		_sync_distortion_guide(track)
+	if REGION_EFFECTS.has(track.get("kind")):
+		_sync_region_effect_guide(track)
 	else:
 		_sync_mask_guide(track)
 
@@ -1354,7 +1374,14 @@ func _pick(title: String, items: Dictionary, value: String, callback: Callable) 
 
 
 func _value(title: String, value: Variant, callback: Callable) -> void:
-	if value is String:
+	var track_kind: String = _current().get("kind", "")
+	if REGION_EFFECTS.has(track_kind):
+		var config: Dictionary = REGION_EFFECTS[track_kind]
+		var spec: Array = config.fields[channel]
+		var field := _number(title, value, spec[1], spec[2], callback, spec[3])
+		field.suffix = config.units[channel]
+		field.name = config.prefix + ("Key_" if title == "キーの値" else "Base_") + channel
+	elif value is String:
 		if channel in ["expression", "mouth"]:
 			var source := String(_current().get("source", ""))
 			var options: Dictionary = _canvas.mouth_options(source) if channel == "mouth" else _canvas.expression_options(source)
@@ -1386,12 +1413,7 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 		else:
 			field.name = "StoryMaskBase_" + channel
 			_mask_base_field = field
-	elif _current().get("kind") == Cuts.REGION_DISTORTION:
-		var spec: Array = Cuts.DISTORTION_FIELDS[channel]
-		var field := _number(title, value, spec[1], spec[2], callback, spec[3])
-		field.suffix = DISTORTION_UNITS[channel]
-		field.name = ("DistortionKey_" if title == "キーの値" else "DistortionBase_") + channel
-	elif channel == "opacity" and _current().get("kind") == Cuts.COMPOSITION:
+	elif channel == "opacity" and track_kind == Cuts.COMPOSITION:
 		var field := _number(title, value, 0.0, 1.0, callback)
 		field.name = "StoryCompositionOpacityKey" if title == "キーの値" else "StoryCompositionOpacity"
 	elif channel == "size":
