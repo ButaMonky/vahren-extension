@@ -356,7 +356,12 @@ class SkillPreview extends Control:
 	func _draw_homing(origin: Vector2) -> void:
 		var reach := float(skill.reach)
 		var distance := float(skill.distance)
-		var step := (size.x - 88.0) / maxf(4.0, maxf(reach, distance))
+		var splash: Dictionary = skill.get("impact_splash", {})
+		var radius := float(splash.get("radius", 0.0))
+		var step := (size.x - 88.0) / maxf(4.0, maxf(reach + radius, distance))
+		if radius > 0.0:
+			step = minf(step, (size.y - 38.0) / (2.0 * radius))
+			origin.x = maxf(origin.x, 10.0 + (radius - reach) * step)
 		var target := origin + Vector2(reach * step, 0)
 		var limit := origin + Vector2(distance * step, 0)
 		# 戦闘で普段使う毎秒30刻みで、下見の弾も1コマずつ進む。
@@ -373,6 +378,10 @@ class SkillPreview extends Control:
 			status = "溜め"
 		elif frames > 0 and traveled >= contact and contact <= distance:
 			status = "命中"
+			if radius > 0.0:
+				draw_circle(target, radius * step, Color("#dc855042"))
+				draw_circle(target, radius * step, Color("#e89d59"), false, 1.5, true)
+				status = "命中・周囲に威力 %.0f%%" % float(splash.power)
 			draw_circle(origin + Vector2(contact * step, 0), 4.0, Color("#ffe59b"))
 		elif traveled >= distance:
 			status = "飛距離を使い切り消失"
@@ -1111,6 +1120,8 @@ func _show_skill(id: String) -> void:
 		_add_summon_picker(grid, skill, preview)
 	if Skill.accepts_on_hit(skill.kind):
 		_add_on_hit_picker(grid, skill)
+	if skill.kind == "homing_shot":
+		_add_impact_splash_settings(grid, skill, preview)
 	if strike:
 		_add_lunge_settings(grid, skill, numbers.hit_start, preview)
 		_add_particle_settings(grid, skill, "fixed_strike_particles")
@@ -1181,6 +1192,49 @@ func _show_skill(id: String) -> void:
 			if volley_timeline != null:
 				volley_timeline.queue_redraw()
 			edited.emit())
+
+
+# 追尾弾の実命中を起点にする追加効果を設定する。
+func _add_impact_splash_settings(grid: GridContainer, skill: Dictionary, preview: SkillPreview) -> void:
+	var toggle := CheckButton.new()
+	toggle.name = "SkillImpactSplash"
+	toggle.text = "着弾で周囲にも当たる"
+	toggle.tooltip_text = "弾が当たった位置を中心に、周りの敵へ1回当たります。直接当たった敵と味方は対象から外します。"
+	toggle.button_pressed = skill.has("impact_splash")
+	grid.add_child(toggle)
+	grid.add_child(Control.new())
+	var draft: Dictionary = skill.get("impact_splash", {"radius": 1.25, "power": 50.0})
+	var fields: Array[SpinBox] = []
+	for spec: Array in [["radius", "SkillImpactRadius", "着弾の半径（マス）", Skill.SPLASH_RADIUS_MIN, Skill.SPLASH_RADIUS_MAX, 0.01],
+			["power", "SkillImpactPower", "着弾の威力（%）", 1.0, Skill.SPLASH_POWER_MAX, 1.0]]:
+		var key: String = spec[0]
+		var label := Label.new()
+		label.text = spec[2]
+		grid.add_child(label)
+		var field := SpinBox.new()
+		field.name = spec[1]
+		field.min_value = spec[3]
+		field.max_value = spec[4]
+		field.step = spec[5]
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		field.value = draft[key]
+		field.editable = toggle.button_pressed
+		field.value_changed.connect(func(value: float):
+			draft[key] = value
+			preview.queue_redraw()
+			edited.emit())
+		grid.add_child(field)
+		fields.append(field)
+	toggle.toggled.connect(func(on: bool):
+		for field: SpinBox in fields:
+			field.editable = on
+		if on:
+			skill.impact_splash = draft
+		else:
+			skill.erase("impact_splash")
+		preview.queue_redraw()
+		_status()
+		edited.emit())
 
 
 # 開始より後に終了し、命中区間へ入る前に踏み込みを終える。
@@ -1571,6 +1625,8 @@ func _status() -> void:
 		_notice.text += "\nこの環境の戦闘機能ではこの技を試せません。"
 	if selected.has("lunge") and not ClassDB.class_has_method("BattleNative", "supports_lunge_strike"):
 		_notice.text += "\nこの環境の戦闘では踏み込みなしの固定点攻撃になります。"
+	if selected.has("impact_splash") and not ClassDB.class_has_method("BattleNative", "get_homing_impact_splashes"):
+		_notice.text += "\nこの環境の戦闘では追尾弾の追加効果が出ません。"
 	var on_hit: String = selected.get("on_hit_effect", "")
 	if not on_hit.is_empty():
 		if on_hit not in _effect_choices:

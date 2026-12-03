@@ -17,6 +17,7 @@ const EVENT_STRIDE := 5
 const HIT_EVENT := 0
 const RANGED_HIT := 1
 const IMPACT_ONLY := 4
+const SECONDARY_HIT := 8
 
 var plays: Array[Dictionary] = []
 var _view
@@ -138,7 +139,7 @@ func on_step(starts: PackedFloat32Array) -> void:
 				continue
 			var flags := int(events[index + 3])
 			var matching_hit := (flags & (IMPACT_ONLY | RANGED_HIT)) == 0 if strike else (flags & IMPACT_ONLY) != 0
-			if not matching_hit:
+			if not matching_hit or (flags & SECONDARY_HIT) != 0:
 				continue
 			var source := int(events[index + 1])
 			var target := int(events[index + 2])

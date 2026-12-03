@@ -592,7 +592,8 @@ class AreaBurstLayer extends GroundRingLayer:
 		while not _flashes.is_empty() and _flashes[0].w <= tick:
 			_flashes.pop_front()
 			changed = true
-		var impacts: PackedFloat32Array = view.sim.native.get_area_impacts()
+		var impacts: PackedFloat32Array = view.sim.native.get_area_impacts() if view.sim.area_pulses_enabled \
+			else view.sim.native.get_homing_impact_splashes()
 		for i in range(0, impacts.size(), 4):
 			_flashes.append(Vector4(impacts[i], impacts[i + 1], impacts[i + 2], tick + FLASH_TICKS))
 		if changed or not impacts.is_empty():
@@ -812,7 +813,8 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		_heal_layer.view = self
 		_heal_layer.z_index = 3
 		add_child(_heal_layer)
-	if sim.types.any(func(type: Dictionary) -> bool: return type.has("area_burst")) and sim.native.has_method("get_area_bursts"):
+	if (sim.homing_splash_enabled or sim.types.any(func(type: Dictionary) -> bool: return type.has("area_burst"))) \
+			and sim.native.has_method("get_area_bursts"):
 		_area_burst_layer = AreaBurstLayer.new()
 		_area_burst_layer.view = self
 		_area_burst_layer.z_index = 3
@@ -1879,7 +1881,7 @@ func on_step() -> void:
 		var beams := _beam_layer.on_step()
 		if _beam_particles != null:
 			_beam_particles.on_step(beams)
-	if _area_burst_layer != null and sim.area_pulses_enabled:
+	if _area_burst_layer != null and (sim.area_pulses_enabled or sim.homing_splash_enabled):
 		_area_burst_layer.on_step()
 	if _area_burst_particles != null:
 		var pulses := PackedFloat32Array()

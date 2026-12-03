@@ -80,6 +80,7 @@ struct FixedStrike {
 
 struct HomingDef {
 	float speed = 0, distance = 0;
+	float impact_radius = 0, impact_factor = 0;
 };
 
 struct HomingShot {
@@ -184,7 +185,8 @@ struct GroundField {
 struct AreaImpact {
 	Vec2 center;
 	float radius = 0, damage = 0;
-	int area_caster = -1;  // 範囲技の術者。地面に残る技の判定は -1。
+	int area_caster = -1;  // 範囲技の術者。それ以外は -1。
+	bool homing_splash = false;
 };
 
 struct SummonWave {
@@ -311,6 +313,7 @@ struct Squad {
 // 表示側へ渡す「この刻みに起きたこと」
 // 効果による体力増減は EV_EFFECT で通知する。b は対象、value は増減量。
 enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5 };
+constexpr int HIT_SECONDARY = 8;  // 元の弾とは別の効果による命中。
 constexpr int HIT_IMPACT_ONLY = 4;  // 追尾弾や範囲技は命中の光だけ出し、攻撃線は描かない。
 struct Event {
 	int type = 0, a = 0, b = 0, flags = 0;   // HIT: a=攻撃した b=された flags=1:飛び道具 2:高所  DEATH: a  PROMOTE: a=部隊 b=新しい隊長  HAZARD: b=受けた value=ダメージ
@@ -490,9 +493,10 @@ private:
 	void advance_lunge(Unit &u, const FixedStrike &def);
 	bool lunge_path_open(const Unit &u, Vec2 goal) const;
 	bool can_attack(const Unit &u, const Unit &o, float reach_bonus = 0, bool current_height = false) const;
-	void attack(Unit &u, Unit &o, bool impact_only = false, float atk_factor = 1.0f);
+	void attack(Unit &u, Unit &o, bool impact_only = false, float atk_factor = 1.0f, int extra_flags = 0);
 	void advance_homing_shots();
 	float prepare_projectile_grid();
+	void area_victims(Unit &source, Vec2 center, float radius, int excluded, std::vector<int> &victims);
 	void advance_piercing_shots();
 	InstantBeam make_instant_beam(const Unit &source, const UnitType &type, Vec2 heading) const;
 	void launch_instant_beam(const Unit &source, const UnitType &type);

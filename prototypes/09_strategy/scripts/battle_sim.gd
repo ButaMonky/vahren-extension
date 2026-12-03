@@ -29,6 +29,7 @@ var structures: Structures            # 体力のある物（城門・家・世�
 var siege := SiegeAI.new()            # 攻城の作戦（敵に歩いて行けないときの CPU の選択。data/battle/siege_ai.json）
 var scenery := Scenery.new()           # 景観物の体力と火（部隊の計算から独立）
 var _read_area_impacts := false         # 範囲技を使う戦闘だけ、景観物用の命中円を読む
+var homing_splash_enabled := false      # 追尾弾に着弾の追加効果がある戦闘だけ円の表示を読む。
 var area_pulses_enabled := false        # 連続する発動を戦闘画面で表示する
 var _read_summon_sources := false       # 召喚を使う戦闘だけ、呼び手の番号を受け取る
 var object_cells_changed: Array[Vector2i] = []   # 物が壊れて変わったマス（表示側が描き直したら空にする）
@@ -470,8 +471,10 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	# 地図の物の持ち主は「1 = 守り側」の約束。戦略で守り側が青（0）のときは入れ替える
 	structures.swap_teams = int(stage.get("_attack_team", 0)) == 1
 	structures.add_types(map, types, type_ids)
-	_read_area_impacts = native.has_method("get_area_impacts") and types.any(
-		func(def: Dictionary) -> bool: return def.has("area_burst") or def.has("ground_field"))
+	homing_splash_enabled = native.has_method("get_homing_impact_splashes") and types.any(
+		func(def: Dictionary) -> bool: return def.has("homing_shot") and def.has("impact_splash"))
+	_read_area_impacts = native.has_method("get_area_impacts") and (homing_splash_enabled or types.any(
+		func(def: Dictionary) -> bool: return def.has("area_burst") or def.has("ground_field")))
 	_read_summon_sources = native.has_method("get_summon_sources") and types.any(func(def: Dictionary) -> bool: return def.has("summon_wave"))
 	# 部隊
 	native.begin(p_seed)

@@ -996,6 +996,7 @@ static Flight fly_toward(Vec2 &pos, float &left, const Unit &target, float reque
 // 発射順で動かし、相手の移動が済んだ位置まで追う。消えた相手を選び直さない。
 void Battle::advance_homing_shots() {
 	size_t kept = 0;
+	std::vector<int> victims;
 	for (HomingShot shot : shots) {
 		Unit &source = units[shot.source];
 		Unit &target = units[shot.target];
@@ -1003,9 +1004,19 @@ void Battle::advance_homing_shots() {
 			continue;
 		}
 		if (shot.launched != tick) {
-			const Flight result = fly_toward(shot.pos, shot.left, target, types[source.type].homing.speed * dt);
+			const HomingDef &def = types[source.type].homing;
+			const Flight result = fly_toward(shot.pos, shot.left, target, def.speed * dt);
 			if (result == Flight::hit) {
+				const Vec2 landing = target.pos;
 				attack(source, target, true);
+				if (def.impact_radius > 0) {
+					area_victims(source, landing, def.impact_radius, target.id, victims);
+					const float power = std::max(1.0f, types[source.type].atk * source.m_atk * def.impact_factor);
+					impacts.push_back({landing, def.impact_radius, power, -1, true});
+					for (int id : victims) {
+						attack(source, units[id], true, def.impact_factor, HIT_SECONDARY);
+					}
+				}
 			}
 			if (result != Flight::moving) {
 				continue;
@@ -1407,6 +1418,32 @@ void Battle::advance_area_bursts() {
 	}
 }
 
+// 動いた後の区画から円に触れる敵を集め、効果を与える順番をそろえる。
+void Battle::area_victims(Unit &source, Vec2 center, float radius, int excluded, std::vector<int> &victims) {
+	const float extent = radius + prepare_projectile_grid();
+	const int left = std::clamp((int)std::floor(center.x - extent), 0, W - 1);
+	const int right = std::clamp((int)std::floor(center.x + extent), 0, W - 1);
+	const int top = std::clamp((int)std::floor(center.y - extent), 0, H - 1);
+	const int bottom = std::clamp((int)std::floor(center.y + extent), 0, H - 1);
+	victims.clear();
+	for (int y = top; y <= bottom; y++) {
+		for (int x = left; x <= right; x++) {
+			for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
+				const Unit &target = units[id];
+				if (id == excluded || !target.alive || target.team == source.team ||
+						(target.fixed && !target.auto_target && !ordered_target(source, target))) {
+					continue;
+				}
+				const float edge = radius + target.radius;
+				if ((target.pos - center).length_sq() <= edge * edge) {
+					victims.push_back(id);
+				}
+			}
+		}
+	}
+	std::sort(victims.begin(), victims.end());
+}
+
 // 中心は設置時のまま。周期の刻みだけ、移動後の相手を番号順に判定する。
 void Battle::advance_ground_fields() {
 	size_t kept = 0;
@@ -1418,30 +1455,9 @@ void Battle::advance_ground_fields() {
 		if (tick == field.next_tick) {
 			Unit &source = units[field.source];
 			const float radius = field.def.radius;
-			const float extent = radius + prepare_projectile_grid();
-			const int left = std::clamp((int)std::floor(field.center.x - extent), 0, W - 1);
-			const int right = std::clamp((int)std::floor(field.center.x + extent), 0, W - 1);
-			const int top = std::clamp((int)std::floor(field.center.y - extent), 0, H - 1);
-			const int bottom = std::clamp((int)std::floor(field.center.y + extent), 0, H - 1);
-			victims.clear();
-			for (int y = top; y <= bottom; y++) {
-				for (int x = left; x <= right; x++) {
-					for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
-						const Unit &target = units[id];
-						if (!target.alive || target.team == source.team ||
-								(target.fixed && !target.auto_target && !ordered_target(source, target))) {
-							continue;
-						}
-						const float edge = radius + target.radius;
-						if ((target.pos - field.center).length_sq() <= edge * edge) {
-							victims.push_back(id);
-						}
-					}
-				}
-			}
+			area_victims(source, field.center, radius, -1, victims);
 			const float power = std::max(1.0f, types[source.type].atk * source.m_atk * field.def.atk_factor);
 			impacts.push_back({field.center, radius, power});
-			std::sort(victims.begin(), victims.end());
 			for (int id : victims) {
 				attack(source, units[id], true, field.def.atk_factor);
 			}
@@ -1604,7 +1620,7 @@ bool Battle::can_attack(const Unit &u, const Unit &o, float reach_bonus, bool cu
 	return gap <= reach;
 }
 
-void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor) {
+void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int extra_flags) {
 	const UnitType &t = types[u.type];
 	const UnitType &ot = types[o.type];
 	int dh = std::clamp(u.h - o.h, 0, rules.high_ground_damage_max_steps);
@@ -1617,12 +1633,12 @@ void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor) {
 	e.type = EV_HIT;
 	e.a = u.id;
 	e.b = o.id;
-	e.flags = (t.ranged ? 1 : 0) | (dh > 0 ? 2 : 0) | (impact_only ? HIT_IMPACT_ONLY : 0);
+	e.flags = (t.ranged ? 1 : 0) | (dh > 0 ? 2 : 0) | (impact_only ? HIT_IMPACT_ONLY : 0) | extra_flags;
 	e.value = dmg;
 	events.push_back(e);
 	if (o.hp <= 0.0f) {
 		kill(o);
-	} else if (t.on_hit_effect >= 0 && o.alive && !o.fixed && o.team != u.team) {
+	} else if (t.on_hit_effect >= 0 && (extra_flags & HIT_SECONDARY) == 0 && o.alive && !o.fixed && o.team != u.team) {
 		// 確実に命中した直接攻撃なので、地面の効果の飛行免除や追加の乱数は使わない。
 		add_stacks(o, t.on_hit_effect, 1, false);
 	}

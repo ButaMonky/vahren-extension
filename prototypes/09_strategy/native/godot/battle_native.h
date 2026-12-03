@@ -105,6 +105,7 @@ public:
 	PackedFloat32Array get_fixed_strikes() const;
 	bool supports_lunge_strike() const { return true; }
 	PackedVector2Array get_homing_shots() const;
+	PackedFloat32Array get_homing_impact_splashes() const;
 	PackedFloat32Array get_piercing_shots() const;
 	PackedFloat32Array get_instant_beams() const;
 	PackedInt32Array preview_beam_hits(Vector2 origin, Vector2 end, float width,
