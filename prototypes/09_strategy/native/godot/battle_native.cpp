@@ -64,6 +64,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_heal_events"), &BattleNative::get_heal_events);
 	ClassDB::bind_method(D_METHOD("get_area_bursts"), &BattleNative::get_area_bursts);
 	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
+	ClassDB::bind_method(D_METHOD("get_area_burst_pulses"), &BattleNative::get_area_burst_pulses);
 	ClassDB::bind_method(D_METHOD("get_ground_fields"), &BattleNative::get_ground_fields);
 	ClassDB::bind_method(D_METHOD("get_summon_sources"), &BattleNative::get_summon_sources);
 	ClassDB::bind_method(D_METHOD("get_summon_casts"), &BattleNative::get_summon_casts);
@@ -602,6 +603,21 @@ PackedFloat32Array BattleNative::get_area_impacts() const {
 		*out++ = impact.center.y;
 		*out++ = impact.radius;
 		*out++ = impact.damage;
+	}
+	return result;
+}
+
+// 確定した範囲技だけを、術者・固定中心・半径の順で返す。
+PackedFloat32Array BattleNative::get_area_burst_pulses() const {
+	PackedFloat32Array result;
+	for (const vx::AreaImpact &impact : battle.area_impacts()) {
+		if (impact.area_caster < 0) {
+			continue;
+		}
+		result.append((float)impact.area_caster);
+		result.append(impact.center.x);
+		result.append(impact.center.y);
+		result.append(impact.radius);
 	}
 	return result;
 }

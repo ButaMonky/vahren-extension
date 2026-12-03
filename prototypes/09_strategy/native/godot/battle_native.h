@@ -117,6 +117,7 @@ public:
 	PackedFloat32Array get_heal_events() const;
 	PackedFloat32Array get_area_bursts() const;
 	PackedFloat32Array get_area_impacts() const;
+	PackedFloat32Array get_area_burst_pulses() const;
 	PackedFloat32Array get_ground_fields() const;
 	PackedInt32Array get_summon_sources() const;
 	PackedFloat32Array get_summon_casts() const;
