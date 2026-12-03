@@ -119,23 +119,31 @@ func update(view, delta: float) -> void:
 		if sim.alive[unit] == 0:
 			continue
 		var pos: Vector2 = sim.pos[unit]
-		var state: Dictionary = _states.get(unit, {"pos": pos, "walking": false, "time": 0.0})
+		var state: Dictionary = _states.get(unit, {"pos": pos, "walking": false, "time": 0.0, "walk_weight": 0.0})
+		var rig_type: int = sim.utype[unit]
+		var rig: Dictionary = sim.motion_rigs[rig_type]
 		if tick_changed:
 			state.walking = state.pos.distance_squared_to(pos) > 0.00001
 			state.pos = pos
+		# 画面の外でも歩き具合を進め、途中で立ち止まったら現在の姿勢から戻す。
+		var target_weight := 1.0 if state.walking else 0.0
+		if state.walk_weight != target_weight:
+			var clip: Dictionary = rig.data.clips.get("walk" if state.walking else "idle", {})
+			var seconds := float(clip.get("blend_seconds", 0.0))
+			if seconds > 0.0:
+				state.walk_weight = move_toward(state.walk_weight, target_weight, delta / seconds)
+			else:
+				state.walk_weight = target_weight
 		state.time = fmod(state.time + delta, 3600.0)
 		_states[unit] = state
 		var foot: Vector2 = view.foot_of(unit)
 		if not view.cull_rect.grow(160.0).has_point(foot):
 			continue
-		var rig_type: int = sim.utype[unit]
-		var rig: Dictionary = sim.motion_rigs[rig_type]
 		var direction: Vector2 = sim.facing[unit]
 		var mirror := pose_mirror(direction)
 		var facing := pose_facing(direction)
-		var clip := "walk" if state.walking else "idle"
-		var elapsed: float = state.time
-		var locked_target: Variant = null
+		var pose: Dictionary
+		var pose_key := []
 		if _strikes.has(unit):
 			var strike: Array = _strikes[unit]
 			var locked: Vector2 = strike[0]
@@ -143,19 +151,17 @@ func update(view, delta: float) -> void:
 				view.renderer.ground_at(locked.x, locked.y)) - foot
 			var spear: Dictionary = rig.data.clips.spear.spear
 			var authored: Array = spear.to
-			locked_target = Vector2(screen.x * mirror, screen.y + float(authored[1]))
-			elapsed = strike[1]
-			clip = "spear"
-		# 普通の姿勢は、同じ絵・向きで秒数も完全に一致するユニットとだけ共有する。
-		var pose_key := []
-		if clip != "spear":
-			pose_key = [rig_type, clip, elapsed, facing, mirror]
+			var locked_target := Vector2(screen.x * mirror, screen.y + float(authored[1]))
+			pose = MotionRig.sample(rig.data, "spear", strike[1], facing, locked_target)
+		else:
+			# 同じ再生時刻でも、歩きへ移る途中の割合が違えば別の姿勢になる。
+			pose_key = [rig_type, state.walk_weight, state.time, facing, mirror]
 			var cached: Variant = shared_poses.get(pose_key)
 			if cached is PackedFloat32Array:
 				if not cached.is_empty():
 					parts[unit] = cached
 				continue
-		var pose := MotionRig.sample(rig.data, clip, elapsed, facing, locked_target)
+			pose = MotionRig.sample_locomotion(rig.data, state.time, facing, state.walk_weight)
 		var packed := PackedFloat32Array()
 		for part: Dictionary in pose.parts:
 			var path := MotionRig.image_path(rig.path, part.image)
@@ -201,8 +207,8 @@ func muzzle_offset(sim, source: int, direction: Vector2, muzzle: Dictionary) -> 
 	if rig.is_empty():
 		return null
 	var state: Dictionary = _states.get(source, {})
-	var clip := "walk" if state.get("walking", false) else "idle"
-	var pose := MotionRig.sample(rig.data, clip, float(state.get("time", 0.0)), pose_facing(direction))
+	var pose := MotionRig.sample_locomotion(rig.data, state.get("time", 0.0),
+		pose_facing(direction), state.get("walk_weight", 0.0))
 	var bone: String = muzzle.bone
 	if not pose.get("bones", {}).has(bone):
 		return null
