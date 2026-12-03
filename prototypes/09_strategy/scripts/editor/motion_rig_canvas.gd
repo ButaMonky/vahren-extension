@@ -274,6 +274,61 @@ func _gui_input(event: InputEvent) -> void:
 				maker.drag_handle(_drag.kind, _drag.id, point, _drag.get("corner", -1))
 			accept_event()
 
+# PNG 上で骨に重ねる画素を指定する。拡大率は支点や作品には書き込まない。
+class PartAnchorPicture extends Control:
+	signal anchor_picked(value: Vector2)
+
+	var image: Texture2D
+	var anchor := Vector2.ZERO
+	var _dragging := false
+
+	func _ready() -> void:
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		mouse_default_cursor_shape = Control.CURSOR_CROSS
+		resized.connect(queue_redraw)
+
+	func image_rect() -> Rect2:
+		var source := image.get_size()
+		var available := (size - Vector2(42, 42)).max(Vector2.ONE)
+		var extent := source * minf(available.x / source.x, available.y / source.y)
+		return Rect2((size - extent) * 0.5, extent)
+
+	func show_anchor(value: Vector2) -> void:
+		anchor = value
+		queue_redraw()
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), BACK)
+		if image == null:
+			return
+		var rect := image_rect()
+		draw_rect(rect.grow(1), GRID.lightened(0.3))
+		draw_rect(rect, GRID)
+		draw_texture_rect(image, rect, false)
+		var position_in_image := rect.position + rect.size * anchor / image.get_size()
+		var mark := position_in_image.clamp(Vector2(12, 12), size.max(Vector2(24, 24)) - Vector2(12, 12))
+		for axis: Vector2 in [Vector2(11, 0), Vector2(0, 11)]:
+			draw_line(mark - axis, mark + axis, BACK, 4.0)
+			draw_line(mark - axis, mark + axis, GOLD, 2.0)
+		if mark != position_in_image:
+			draw_string(get_theme_default_font(), mark + Vector2(7, -9), "枠外", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, GOLD)
+
+	func _gui_input(event: InputEvent) -> void:
+		if image == null:
+			return
+		var rect := image_rect()
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			_dragging = event.pressed and rect.grow(1).has_point(event.position)
+			if _dragging:
+				_pick(rect, event.position)
+		elif event is InputEventMouseMotion and _dragging and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			_pick(rect, event.position)
+
+	func _pick(rect: Rect2, point: Vector2) -> void:
+		anchor_picked.emit((point - rect.position) * image.get_size() / rect.size)
+		accept_event()
+
+
 # 元画像の上で UV を直接編集する。姿勢の時間や画像の画素は変更しない。
 class TopologyPicture extends Control:
 	var editor
