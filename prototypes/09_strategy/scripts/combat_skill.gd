@@ -3,6 +3,8 @@ extends RefCounted
 
 const SUMMON_COUNT_MAX := 12
 const SUMMON_ALIVE_MAX := 24
+const PULSE_COUNT_MAX := 8
+const PULSE_INTERVAL_DEFAULT := 0.50
 
 
 # 槍の届く固定点と発動時刻の初期値。
@@ -35,12 +37,12 @@ static func summon_unit_exists(unit_id: String, unit_defs: Dictionary) -> bool:
 
 
 # 古い戦闘機能でも、対応している技は引き続き使う。
-static func native_method(kind: String) -> StringName:
+static func native_method(kind: String, pulse_count := 1) -> StringName:
 	match kind:
 		"homing_shot":
 			return &"get_homing_shots"
 		"area_burst":
-			return &"get_area_bursts"
+			return &"set_area_burst_repeat" if pulse_count > 1 else &"get_area_bursts"
 		"summon_wave":
 			return &"get_summon_sources"
 	return &""
@@ -56,7 +58,9 @@ static func valid(value: Variant) -> bool:
 		"homing_shot":
 			return _within(value.get("speed"), 0.1, 120.0) and _within(value.get("distance"), 0.1, 120.0)
 		"area_burst":
-			return _within(value.get("radius"), 0.05, 8.0) and _within(value.get("windup"), 0.01, 10.0)
+			return _within(value.get("radius"), 0.05, 8.0) and _within(value.get("windup"), 0.01, 10.0) \
+				and _whole_within(value.get("pulse_count", 1), 1, PULSE_COUNT_MAX) \
+				and _within(value.get("pulse_interval", PULSE_INTERVAL_DEFAULT), 0.10, 3.00)
 		"summon_wave":
 			return value.get("unit") is String and not value.unit.strip_edges().is_empty() \
 				and _whole_within(value.get("count"), 1, SUMMON_COUNT_MAX) \
@@ -97,7 +101,12 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 		"homing_shot":
 			copy["homing_shot"] = {"speed": skill.speed, "distance": skill.distance}
 		"area_burst":
-			copy["area_burst"] = {"radius": skill.radius, "windup": skill.windup}
+			var circle := {"radius": skill.radius, "windup": skill.windup}
+			var pulse_count := int(skill.get("pulse_count", 1))
+			if pulse_count > 1:
+				circle["pulse_count"] = pulse_count
+				circle["pulse_interval"] = float(skill.get("pulse_interval", PULSE_INTERVAL_DEFAULT))
+			copy["area_burst"] = circle
 		"summon_wave":
 			copy["summon_wave"] = {"unit_type": summoned_type, "count": int(skill.count),
 				"alive_cap": int(skill.alive_cap), "windup": float(skill.windup)}

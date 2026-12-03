@@ -28,6 +28,7 @@ var structures: Structures            # 体力のある物（城門・家・世�
 var siege := SiegeAI.new()            # 攻城の作戦（敵に歩いて行けないときの CPU の選択。data/battle/siege_ai.json）
 var scenery := Scenery.new()           # 景観物の体力と火（部隊の計算から独立）
 var _read_area_impacts := false         # 範囲技を使う戦闘だけ、景観物用の命中円を読む
+var area_pulses_enabled := false        # 連続する発動を戦闘画面で表示する
 var _read_summon_sources := false       # 召喚を使う戦闘だけ、呼び手の番号を受け取る
 var object_cells_changed: Array[Vector2i] = []   # 物が壊れて変わったマス（表示側が描き直したら空にする）
 var rules := {}
@@ -440,6 +441,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	types.clear()
 	type_ids.clear()
 	motion_rigs.clear()
+	area_pulses_enabled = false
 	var type_index := {}
 	for id in unit_defs:
 		if typeof(unit_defs[id]) != TYPE_DICTIONARY:
@@ -600,7 +602,8 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		var skill: Variant = squad.get("leader_skill")
 		var custom := CombatSkill.valid(skill)
 		if custom:
-			var method := CombatSkill.native_method(String(skill.kind))
+			var pulse_count := int(skill.get("pulse_count", 1)) if skill.kind == "area_burst" else 1
+			var method := CombatSkill.native_method(String(skill.kind), pulse_count)
 			custom = method.is_empty() or native.has_method(method)
 			if skill.kind == "summon_wave":
 				custom = custom and type_index.has(skill.get("unit"))
@@ -637,6 +640,11 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 	types.append(def)
 	type_ids.append(id)
 	native.add_unit_type(def)
+	var circle: Dictionary = def.get("area_burst", {})
+	var pulse_count := int(circle.get("pulse_count", 1))
+	if pulse_count > 1 and native.has_method(&"set_area_burst_repeat"):
+		if native.set_area_burst_repeat(index, pulse_count, float(circle.get("pulse_interval", CombatSkill.PULSE_INTERVAL_DEFAULT))):
+			area_pulses_enabled = true
 	return index
 
 

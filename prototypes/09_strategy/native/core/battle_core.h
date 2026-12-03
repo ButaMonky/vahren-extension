@@ -88,6 +88,8 @@ struct HomingShot {
 struct AreaBurstDef {
 	float radius = 0;
 	double windup = 0;
+	int pulse_count = 1;
+	double pulse_interval = 0;
 };
 
 struct AreaImpact {
@@ -168,6 +170,7 @@ struct AreaBurstState {
 	int start_tick = -1, impact_tick = -1;
 	Vec2 center;
 	float radius = 0;
+	int pulse_index = 0;
 };
 
 struct Unit {
@@ -244,6 +247,7 @@ public:
 	void set_unit_type_move(int type, int mt) { if (type >= 0 && type < (int)types.size()) types[type].mt = mt; }
 	std::vector<int> regions_of(int mt) const;
 	int add_unit_type(const UnitType &t);
+	bool set_area_burst_repeat(int type, int count, double interval);
 	void begin(uint64_t seed);
 	int add_squad(int team, int leader_type, Vec2 pos, Vec2 facing);
 	void add_troops(int squad, const std::vector<int> &types);   // 隊列を組んで兵を並べる

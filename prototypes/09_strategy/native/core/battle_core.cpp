@@ -83,6 +83,21 @@ int Battle::add_unit_type(const UnitType &t) {
 	return (int)types.size() - 1;
 }
 
+// 技を登録するときだけ設定し、発動中の技の間隔は変えない。
+bool Battle::set_area_burst_repeat(int type, int count, double interval) {
+	if (!units.empty() || type < 0 || type >= (int)types.size() || count < 2 || count > 8 ||
+			!(interval >= 0.10 && interval <= 3.0)) {
+		return false;
+	}
+	AreaBurstDef &def = types[type].area_burst;
+	if (def.windup <= 0) {
+		return false;
+	}
+	def.pulse_count = count;
+	def.pulse_interval = interval;
+	return true;
+}
+
 void Battle::begin(uint64_t seed) {
 	rng.seed(seed);
 	dt = 1.0f / (float)rules.tick_rate;
@@ -783,8 +798,18 @@ void Battle::advance_area_bursts() {
 		if (cast.start_tick < 0 || tick < cast.impact_tick) {
 			continue;
 		}
-		source.area_burst = {};
-		pending_area_bursts--;
+		const AreaBurstDef &def = types[source.type].area_burst;
+		const int next_pulse = cast.pulse_index + 1;
+		if (next_pulse < def.pulse_count) {
+			// 毎回、開始からの時刻を丸める。間隔の丸め誤差を次の回へ持ち越さない。
+			const double seconds = def.windup + next_pulse * def.pulse_interval;
+			const int offset = (int)std::ceil(seconds * rules.tick_rate - 1e-7);
+			source.area_burst.impact_tick = std::max(tick + 1, cast.start_tick + offset);
+			source.area_burst.pulse_index = next_pulse;
+		} else {
+			source.area_burst = {};
+			pending_area_bursts--;
+		}
 		// 景観物へはダメージの基準値を渡す。兵への命中や乱数とは独立。
 		const float damage = std::max(1.0f, types[source.type].atk * source.m_atk);
 		impacts.push_back({ cast.center, cast.radius, damage });
