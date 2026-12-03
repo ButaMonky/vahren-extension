@@ -62,8 +62,12 @@ void vertex() {
 }
 
 void fragment() {
-	// 四隅の変形は、左上から右下の対角線で分ける。境界の画素は片方だけが描く。
-	if ((corner_triangle > 0.5 && UV.y > UV.x) || (corner_triangle < -0.5 && UV.y <= UV.x)) discard;
+	// 対角線を画面上の距離でわずかに寄せ、左右反転時も境界を片方だけが受け持つ。
+	if (abs(corner_triangle) > 0.5) {
+		float side = UV.y - UV.x;
+		float edge = 0.01 * fwidth(side);
+		if ((corner_triangle > 0.0 && side > edge) || (corner_triangle < 0.0 && side <= edge)) discard;
+	}
 	float depth = floor(info.r * 255.0 + 0.5) + info.g;
 	float code = floor(info.b * 16.0);
 	float kind = floor(code / 4.0);

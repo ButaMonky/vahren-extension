@@ -792,7 +792,7 @@ func inherit_batch_assets(previous) -> void:
 	_obj_foot = previous._obj_foot
 	_obj_img = previous._obj_img
 	_break_clips = previous._break_clips
-	_rig_view.atlas_kinds = previous._rig_view.atlas_kinds.duplicate()
+	_rig_view.inherit_atlas(previous._rig_view)
 
 func _build_batch() -> void:
 	var reuse: bool = _inherited_types != null and (sim.types.is_empty() or _inherited_types == sim.type_ids) and batch_has_all_objects()
@@ -1011,7 +1011,7 @@ func _build_atlas() -> void:
 	for slot in unit_slot:
 		uk.append(kind_of[slot] if slot >= 0 else -1)
 	batcher.set_unit_kinds(uk)
-	_rig_view.set_atlas_kinds(rig_slots, kind_of)
+	_rig_view.set_atlas_kinds(rig_slots, kind_of, batcher, places, Vector2(aw, ah))
 	batcher.set_shadow_kind(kind_of[shadow_slot])
 
 

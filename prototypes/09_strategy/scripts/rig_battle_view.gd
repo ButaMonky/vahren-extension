@@ -3,9 +3,16 @@
 extends RefCounted
 
 const MotionRig := preload("res://scripts/motion_rig.gd")
+const CORNERS := Vector4i(0, 1, 2, 3)
+const MESH_CELLS := [
+	Vector4i(0, 1, 4, 3), Vector4i(1, 2, 5, 4),
+	Vector4i(3, 4, 7, 6), Vector4i(4, 5, 8, 7),
+]
 
 var atlas_kinds := {}
 var _image_sizes := {}
+var _mesh_paths := {}
+var _mesh_kinds := {}
 var _units: Array[int] = []
 var _seen_units := 0
 var _states := {}
@@ -31,6 +38,7 @@ func _sync_units(sim) -> void:
 
 func append_atlas_images(sim, images: Array) -> Dictionary:
 	_image_sizes.clear()
+	_mesh_paths.clear()
 	var slots := {}
 	var used_types := {}
 	for unit: int in _units:
@@ -49,6 +57,8 @@ func append_atlas_images(sim, images: Array) -> Dictionary:
 				if filename.is_empty():
 					continue
 				var path := MotionRig.image_path(item.path, filename)
+				if part.has("mesh"):
+					_mesh_paths[path] = true
 				if slots.has(path):
 					continue
 				var tex := MotionRig.read_image(item.path, filename)
@@ -60,10 +70,33 @@ func append_atlas_images(sim, images: Array) -> Dictionary:
 	return slots
 
 
-func set_atlas_kinds(slots: Dictionary, kinds: Array[int]) -> void:
+# 九点メッシュでは、元画像を複製せず、四分割した範囲を同じアトラスに登録する。
+func set_atlas_kinds(slots: Dictionary, kinds: Array[int], batcher: Object,
+		places: Array[Vector2i], atlas_size: Vector2) -> void:
 	atlas_kinds.clear()
+	_mesh_kinds.clear()
+	var deform := batcher.has_method("supports_motion_corner_pins")
 	for path: String in slots:
-		atlas_kinds[path] = kinds[slots[path]]
+		var slot: int = slots[path]
+		atlas_kinds[path] = kinds[slot]
+		if not deform or not _mesh_paths.has(path):
+			continue
+		# 奇数幅でも、中央の頂点に合うよう画像の半分を小数で扱う。
+		var half: Vector2 = _image_sizes[path] * 0.5
+		var cell_kinds := PackedInt32Array()
+		for y in 2:
+			for x in 2:
+				var origin := Vector2(places[slot]) + Vector2(x, y) * half
+				var region := Rect2(origin / atlas_size, half / atlas_size)
+				cell_kinds.append(batcher.add_kind(region, half, Vector2.ZERO))
+		_mesh_kinds[path] = cell_kinds
+
+
+# アトラスを引き継いでも、変形に使う元の絵の寸法と分割番号を引き続き使う。
+func inherit_atlas(previous: RefCounted) -> void:
+	atlas_kinds = previous.atlas_kinds.duplicate()
+	_image_sizes = previous._image_sizes.duplicate()
+	_mesh_kinds = previous._mesh_kinds.duplicate()
 
 
 func update(view, delta: float) -> void:
@@ -80,6 +113,7 @@ func update(view, delta: float) -> void:
 			_strikes[int(raw[i])] = [Vector2(raw[i + 1], raw[i + 2]), raw[i + 3]]
 		_last_tick = sim.tick
 	var parts := {}
+	var shared_poses := {}
 	var deform: bool = view.batcher.has_method("supports_motion_corner_pins")
 	for unit: int in _units:
 		if sim.alive[unit] == 0:
@@ -94,7 +128,8 @@ func update(view, delta: float) -> void:
 		var foot: Vector2 = view.foot_of(unit)
 		if not view.cull_rect.grow(160.0).has_point(foot):
 			continue
-		var rig: Dictionary = sim.motion_rigs[sim.utype[unit]]
+		var rig_type: int = sim.utype[unit]
+		var rig: Dictionary = sim.motion_rigs[rig_type]
 		var direction: Vector2 = sim.facing[unit]
 		var mirror := pose_mirror(direction)
 		var facing := pose_facing(direction)
@@ -111,6 +146,15 @@ func update(view, delta: float) -> void:
 			locked_target = Vector2(screen.x * mirror, screen.y + float(authored[1]))
 			elapsed = strike[1]
 			clip = "spear"
+		# 普通の姿勢は、同じ絵・向きで秒数も完全に一致するユニットとだけ共有する。
+		var pose_key := []
+		if clip != "spear":
+			pose_key = [rig_type, clip, elapsed, facing, mirror]
+			var cached: Variant = shared_poses.get(pose_key)
+			if cached is PackedFloat32Array:
+				if not cached.is_empty():
+					parts[unit] = cached
+				continue
 		var pose := MotionRig.sample(rig.data, clip, elapsed, facing, locked_target)
 		var packed := PackedFloat32Array()
 		for part: Dictionary in pose.parts:
@@ -120,13 +164,23 @@ func update(view, delta: float) -> void:
 			var kind: int = atlas_kinds[path]
 			if kind < 0:
 				continue
+			if deform and part.has("mesh_transforms") and _mesh_kinds.has(path):
+				var size: Vector2 = _image_sizes[path]
+				var points := MotionRig.mesh_positions(part, size)
+				var cell_kinds: PackedInt32Array = _mesh_kinds[path]
+				for cell in MESH_CELLS.size():
+					_pack_quad(packed, cell_kinds[cell], points, MESH_CELLS[cell], size * 0.5, mirror)
+				continue
 			if deform and part.has("corner_transforms"):
-				_pack_corners(packed, kind, part, _image_sizes[path], mirror)
+				var size: Vector2 = _image_sizes[path]
+				_pack_quad(packed, kind, MotionRig.corner_positions(part, size), CORNERS, size, mirror)
 				continue
 			var transform: Transform2D = part.transform
 			var corner: Vector2 = transform * -Vector2(part.pivot)
 			packed.append_array(PackedFloat32Array([kind, corner.x * mirror, corner.y,
 				transform.x.x * mirror, transform.x.y, transform.y.x * mirror, transform.y.y]))
+		if not pose_key.is_empty():
+			shared_poses[pose_key] = packed
 		if not packed.is_empty():
 			parts[unit] = packed
 	view.batcher.set_motion_parts(parts)
@@ -157,14 +211,15 @@ func muzzle_offset(sim, source: int, direction: Vector2, muzzle: Dictionary) -> 
 	return Vector2(local.x * pose_mirror(direction), local.y)
 
 
-# 画像の対角線で二つに分け、従来と同じ位置・二軸の形式で描画に渡す。
-func _pack_corners(out: PackedFloat32Array, kind: int, part: Dictionary, size: Vector2, mirror: float) -> void:
-	var p := MotionRig.corner_positions(part, size)
-	var top: Vector2 = (p[1] - p[0]) / size.x
-	var right: Vector2 = (p[2] - p[1]) / size.y
-	var bottom: Vector2 = (p[2] - p[3]) / size.x
-	var left: Vector2 = (p[3] - p[0]) / size.y
-	out.append_array(PackedFloat32Array([-2 * kind - 1, p[0].x * mirror, p[0].y,
+# ひと区画を左上から右下に分け、既存の二つの三角形として送る。
+func _pack_quad(out: PackedFloat32Array, kind: int, points: PackedVector2Array,
+		ids: Vector4i, size: Vector2, mirror: float) -> void:
+	var origin := points[ids.x]
+	var top := (points[ids.y] - origin) / size.x
+	var right := (points[ids.z] - points[ids.y]) / size.y
+	var bottom := (points[ids.z] - points[ids.w]) / size.x
+	var left := (points[ids.w] - origin) / size.y
+	out.append_array(PackedFloat32Array([-2 * kind - 1, origin.x * mirror, origin.y,
 		top.x * mirror, top.y, right.x * mirror, right.y]))
-	out.append_array(PackedFloat32Array([-2 * kind - 2, p[0].x * mirror, p[0].y,
+	out.append_array(PackedFloat32Array([-2 * kind - 2, origin.x * mirror, origin.y,
 		bottom.x * mirror, bottom.y, left.x * mirror, left.y]))
