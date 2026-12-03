@@ -19,12 +19,15 @@ const MotionRig := preload("res://scripts/motion_rig.gd")
 const CombatSkill := preload("res://scripts/combat_skill.gd")
 const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
 const CheckpointTrigger := preload("res://scripts/gimmick_trigger.gd")
-const CHECKPOINT_VERSION := 3
+const CheckpointTerrainWorld := preload("res://scripts/terrain_world.gd")
+const CHECKPOINT_VERSION := 4
 const CHECKPOINT_LIMIT := 128 * 1024 * 1024
 var checkpoint_problem := ""
 var _checkpoint_origin := PackedByteArray()
 var _checkpoint_programs: Array[Dictionary] = []
 var _checkpoint_object_ids := PackedStringArray()
+var _checkpoint_route: Array = []
+var _checkpoint_start := {}
 
 const EffectData := preload("res://scripts/effect_data.gd")
 var map: BattleMap
@@ -164,6 +167,8 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: 
 	_checkpoint_origin.clear()
 	_checkpoint_programs.clear()
 	_checkpoint_object_ids.clear()
+	_checkpoint_route.clear()
+	_checkpoint_start.clear()
 	map = p_map
 	# 本番の戦闘では門を閉じる（壊れるまで誰も通れない）。エディターの下見（freeze_objects=false）では開けたまま
 	if freeze_objects and not map.gates_closed:
@@ -713,7 +718,7 @@ func type_of(i: int) -> Dictionary:
 
 # ---------- マップの切り替え ----------
 # 戦闘を続けたまま、地図を m（地図ファイルの中身）に差し替える。mode は keep（同じ位置）か arrive（到着区域）
-func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
+func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_path := "") -> void:
 	var nm := BattleMap.new()
 	nm.setup(m, map.common_terrain_defs, map.rules, map.object_defs, map.terrain_library_root)
 	nm.freeze_auto_objects()
@@ -736,6 +741,9 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
 	gimmicks.setup(self, gimmick_list, tick)
 	map.cover_changed.connect(_on_cover_changed)
 	map_switches += 1
+	if not _checkpoint_origin.is_empty():
+		_checkpoint_route.append([checkpoint_path, tick, _checkpoint_terrain_hash()])
+		_remember_checkpoint_map()
 	_pull()
 
 # ---------- 完了した刻みの保存と復元 ----------
@@ -743,26 +751,54 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
 func prepare_checkpoint() -> bool:
 	checkpoint_problem = ""
 	_checkpoint_origin.clear()
-	_checkpoint_object_ids.clear()
-	if tick != 0 or not _checkpoint_supported() or not native.has_method("capture_checkpoint"):
+	_checkpoint_start.clear()
+	if tick != 0 or map_switches != 0 or not _checkpoint_supported() or not native.has_method("capture_checkpoint"):
 		return _checkpoint_error("同じ戦場の開始時に保存の準備をしてください。")
+	var initial: PackedByteArray = native.capture_checkpoint()
+	if initial.is_empty():
+		return _checkpoint_error("戦闘の初期状態を保存できません。")
+	_remember_checkpoint_map()
+	var start_map := map.to_dict()
+	_checkpoint_origin = _checkpoint_hash(var_to_bytes([
+		initial, start_map, type_ids, effect_ids, tag_ids, move_ids, stage_squad_ids,
+		siege.cfg, siege.roles, map.rules, map.terrain_defs, map.common_terrain_defs, move_defs,
+		_checkpoint_object_definitions(),
+		stage_events.events, stage_events.maps, stage_events.gimmick_files, _checkpoint_programs,
+	]))
+	if not stage_events.maps.is_empty() and structures.list.is_empty():
+		# 宣言済みの地図切替がある戦闘だけ、別の計算候補を作るため初期記録を保持する。
+		_checkpoint_start = {"native": initial, "map": start_map, "programs": _checkpoint_programs.duplicate(),
+			"kinds": _kind_index.duplicate(), "effects": effect_names.duplicate(),
+			"terrain_hash": _checkpoint_terrain_hash(), "destinations": _checkpoint_destination_hash(),
+			"gates_closed": map.gates_closed}
+	return true
+
+
+func _remember_checkpoint_map() -> void:
 	_checkpoint_programs.clear()
 	for row: Dictionary in gimmicks.gimmicks:
 		_checkpoint_programs.append(row.data.duplicate(true))
 	for row: Dictionary in gimmicks._pending:
 		_checkpoint_programs.append(row.data.duplicate(true))
-	var initial: PackedByteArray = native.capture_checkpoint()
-	if initial.is_empty():
-		return _checkpoint_error("戦闘の初期状態を保存できません。")
+	_checkpoint_object_ids.clear()
 	for ob: Dictionary in map.objects:
 		_checkpoint_object_ids.append(String(ob.get("_initial_id", ob.id)))
-	_checkpoint_origin = _checkpoint_hash(var_to_bytes([
-		initial, map.to_dict(), type_ids, effect_ids, tag_ids, move_ids, stage_squad_ids,
-		siege.cfg, siege.roles, map.rules, map.terrain_defs, map.common_terrain_defs, move_defs,
-		_checkpoint_object_definitions(),
-		stage_events.events, stage_events.maps, stage_events.gimmick_files, _checkpoint_programs,
-	]))
-	return true
+
+
+func _checkpoint_terrain_hash() -> PackedByteArray:
+	return _checkpoint_hash(var_to_bytes([map.terrain_defs, map.terrain_aliases]))
+
+
+# この先に切り替わる世界を含め、地図の外にある地形定義も照合に含める。
+func _checkpoint_destination_hash() -> PackedByteArray:
+	var catalog := {}
+	for document: Dictionary in stage_events.maps.values():
+		var world := String(document.get("world", ""))
+		if not catalog.has(world):
+			var aliases := {}
+			var definitions := CheckpointTerrainWorld.resolve(map.common_terrain_defs, world, map.terrain_library_root, aliases)
+			catalog[world] = [definitions, aliases]
+	return _checkpoint_hash(var_to_bytes(catalog))
 
 
 func _checkpoint_object_definitions() -> Dictionary:
@@ -779,8 +815,18 @@ func _checkpoint_object_definitions() -> Dictionary:
 func capture_checkpoint() -> PackedByteArray:
 	checkpoint_problem = ""
 	if _checkpoint_origin.is_empty() or not _checkpoint_supported():
-		_checkpoint_error("この戦場では保存できません。地図切替後は未対応です。")
+		_checkpoint_error("この戦場では保存できません。")
 		return PackedByteArray()
+	if map_switches > 0 and not structures.list.is_empty():
+		_checkpoint_error("耐久建物を持ち越す地図切替は保存できません。")
+		return PackedByteArray()
+	if map_switches != _checkpoint_route.size() or (map_switches > 0 and _checkpoint_start.is_empty()):
+		_checkpoint_error("戦闘の台本で宣言されていない地図切替は保存できません。")
+		return PackedByteArray()
+	for row: Array in _checkpoint_route:
+		if not stage_events.maps.has(row[0]):
+			_checkpoint_error("戦闘の台本で宣言されていない地図切替は保存できません。")
+			return PackedByteArray()
 	var core: PackedByteArray = native.capture_checkpoint()
 	if core.is_empty():
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
@@ -796,6 +842,8 @@ func capture_checkpoint() -> PackedByteArray:
 		pending.append([_checkpoint_programs.find(row.data), int(row.delay)])
 	var bytes := var_to_bytes({
 		"version": CHECKPOINT_VERSION, "origin": _checkpoint_origin, "native": core,
+		"route": _checkpoint_route, "effect_names": effect_names,
+		"destinations": _checkpoint_start.get("destinations", PackedByteArray()),
 		"auto": auto_teams, "height": map.heights, "terrain": map.terrain, "cover": map.cover,
 		"objects": objects, "started": started, "pending": pending, "slides": gimmicks._slides,
 		"floods": gimmicks.checkpoint_flood_state(),
@@ -824,6 +872,28 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 		return _checkpoint_error("この版の戦闘データを読めません。")
 	if state.get("origin") != _checkpoint_origin:
 		return _checkpoint_error("保存時と別の戦場か戦闘設定です。")
+	if state.version >= 4 and state.get("destinations") != _checkpoint_start.get("destinations", PackedByteArray()):
+		return _checkpoint_error("切替先の地形定義が保存時と異なります。")
+	var route: Variant = state.get("route") if state.version >= 4 else []
+	if not route is Array or (state.version >= 4 and
+			(not _validate_checkpoint_route(state, route) or not _validate_checkpoint_effect_names(state.get("effect_names")))):
+		return _checkpoint_error("保存された地図切替または効果の記録を読めません。")
+	if route != _checkpoint_route:
+		if not structures.list.is_empty():
+			return _checkpoint_error("耐久建物を持ち越す地図切替は読み戻せません。")
+		var candidate = _checkpoint_candidate(route)
+		if candidate == null:
+			return _checkpoint_error("保存された戦場の地図切替を作り直せません。")
+		if not candidate._restore_checkpoint_state(state):
+			return _checkpoint_error(candidate.checkpoint_problem)
+		if not route.is_empty() and route[-1][1] >= candidate.tick:
+			return _checkpoint_error("保存された地図切替の時刻を読めません。")
+		_install_checkpoint_candidate(candidate)
+		return true
+	return _restore_checkpoint_state(state)
+
+
+func _restore_checkpoint_state(state: Dictionary) -> bool:
 	if not _validate_checkpoint(state):
 		return _checkpoint_error("戦闘の地図または予約に不正な参照があります。")
 	if state.version == 1:
@@ -886,6 +956,13 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 	stage_events._scheduled = state.scheduled
 	siege.plans = state.siege_plans
 	auto_teams.assign(state.auto)
+	if state.version >= 4:
+		effect_names.assign(state.effect_names)
+	_finish_checkpoint_restore()
+	return true
+
+
+func _finish_checkpoint_restore() -> void:
 	# 元の初期編成に加わった召喚部隊も取り直す。表示通知は次の刻みから受け取る。
 	squad_members.clear()
 	_sync_unit_info(0, native.unit_count())
@@ -896,11 +973,134 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 	events.clear()
 	order_log.clear()
 	siege.log.clear()
+
+
+# 初期の兵種と地形の登録を持つ別候補へ、宣言済みの地図だけを同じ順で通す。
+func _checkpoint_candidate(route: Array):
+	if _checkpoint_start.is_empty():
+		return null
+	var candidate = get_script().new()
+	candidate.native = ClassDB.instantiate("BattleNative")
+	if not candidate.native.restore_checkpoint(_checkpoint_start.native):
+		return null
+	candidate.rules = rules
+	candidate.dt = dt
+	candidate.types = types
+	candidate.effect_ids.assign(effect_ids)
+	candidate.tag_ids.assign(tag_ids)
+	candidate.move_ids.assign(move_ids)
+	candidate.move_defs = move_defs
+	candidate._kind_index = _checkpoint_start.kinds.duplicate()
+	candidate.effect_names.assign(_checkpoint_start.effects)
+	candidate._read_summon_sources = _read_summon_sources
+	candidate.structures = Structures.new()
+	candidate.structures.sim = candidate
+	candidate.structures.swap_teams = structures.swap_teams
+	candidate.stage_events = EventRunner.new()
+	candidate.stage_events.sim = candidate
+	candidate.stage_events.events = stage_events.events
+	candidate.stage_events.maps = stage_events.maps
+	candidate.stage_events.gimmick_files = stage_events.gimmick_files
+	var start := BattleMap.new()
+	start.gates_closed = _checkpoint_start.gates_closed
+	start.setup(_checkpoint_start.map, map.common_terrain_defs, map.rules, map.object_defs, map.terrain_library_root)
+	# 初期記録には既に固定した配置物が入っているため、自動配置を再度追加しない。
+	start.auto_placement = null
+	start._auto_physical.clear()
+	start.freeze_auto_objects()
+	start.rebuild_objects()
+	start.moves = move_defs
+	candidate.map = start
+	if candidate._checkpoint_terrain_hash() != _checkpoint_start.terrain_hash:
+		return null
+	start.cover_changed.connect(candidate._on_cover_changed)
+	candidate._select_terrains()
+	candidate._sync_unit_info(0, candidate.native.unit_count())
+	candidate._sync_squad_members(0, candidate.native.squad_count())
+	candidate._pull()
+	for row: Array in route:
+		var path: String = row[0]
+		candidate.switch_map(stage_events.maps[path], stage_events.gimmick_files[path], "keep")
+		if candidate._checkpoint_terrain_hash() != row[2]:
+			return null
+	if route.is_empty():
+		candidate.scenery.setup(start)
+		candidate.gimmicks = GimmickRunner.new()
+		candidate.gimmicks.sim = candidate
+		candidate.gimmicks.map = start
+		candidate.gimmicks.rate = rate()
+		candidate._remember_checkpoint_map()
+		candidate._checkpoint_programs.assign(_checkpoint_start.programs)
+	else:
+		candidate._remember_checkpoint_map()
+	candidate._checkpoint_route = route
+	return candidate
+
+
+# 別候補で復元が成立してから、盤面・計算・地図ごとの状態を入れ替える。
+func _install_checkpoint_candidate(candidate) -> void:
+	map.cover_changed.disconnect(_on_cover_changed)
+	candidate.map.cover_changed.disconnect(candidate._on_cover_changed)
+	map = candidate.map
+	map.cover_changed.connect(_on_cover_changed)
+	native = candidate.native
+	gimmicks = candidate.gimmicks
+	gimmicks.sim = self
+	scenery = candidate.scenery
+	map_switches = candidate.map_switches
+	_checkpoint_route = candidate._checkpoint_route
+	_checkpoint_programs = candidate._checkpoint_programs
+	_checkpoint_object_ids = candidate._checkpoint_object_ids
+	_terrain_ids = candidate._terrain_ids
+	_terrain_numbers = candidate._terrain_numbers
+	_selected = candidate._selected
+	_kind_index = candidate._kind_index
+	effect_names.assign(candidate.effect_names)
+	auto_teams.assign(candidate.auto_teams)
+	stage_events._fired = candidate.stage_events._fired
+	stage_events._scheduled = candidate.stage_events._scheduled
+	siege.plans = candidate.siege.plans
+	_finish_checkpoint_restore()
+
+
+func _validate_checkpoint_route(state: Dictionary, route: Array) -> bool:
+	if not _validate_checkpoint_events(state):
+		return false
+	var completed := {}
+	for id: int in state.fired:
+		for action: Dictionary in stage_events.events[id].get("do", []):
+			var path: String = action.get("map", "")
+			if action.get("type") == "switch_map" and stage_events.maps.has(path):
+				completed[path] = int(completed.get(path, 0)) + 1
+	for slot: Array in state.scheduled:
+		var action: Dictionary = slot[1]
+		var path: String = action.get("map", "")
+		if action.get("type") == "switch_map" and completed.has(path):
+			completed[path] -= 1
+	var previous := -1
+	for row: Variant in route:
+		if not row is Array or row.size() != 3 or not row[0] is String or not stage_events.gimmick_files.has(row[0]) \
+				or not _checkpoint_tick(row[1]) or row[1] < previous \
+				or not row[2] is PackedByteArray or row[2].size() != 32 or int(completed.get(row[0], 0)) <= 0:
+			return false
+		completed[row[0]] -= 1
+		previous = row[1]
+	return completed.values().all(func(count: int) -> bool: return count == 0)
+
+
+static func _validate_checkpoint_effect_names(names: Variant) -> bool:
+	if not names is Array:
+		return false
+	var seen := {}
+	for id: Variant in names:
+		if not id is String or seen.has(id):
+			return false
+		seen[id] = true
 	return true
 
 
 func _checkpoint_supported() -> bool:
-	return native != null and map_switches == 0 and map._auto_frozen and gimmicks != null
+	return native != null and map._auto_frozen and gimmicks != null
 
 
 func _checkpoint_error(problem: String) -> bool:
