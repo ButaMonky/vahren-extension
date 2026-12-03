@@ -1,13 +1,14 @@
-# 技の確定した発射・設置・命中だけを読む。粒子は戦闘の状態と乱数に触れない。
+# 技の確定した発射・設置・命中・詠唱・出現だけを読む。粒子は戦闘の状態と乱数に触れない。
 extends Node2D
 
 const Skill := preload("res://scripts/combat_skill.gd")
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
-enum Mode { BEAM, PROJECTILE, GROUND }
+enum Mode { BEAM, PROJECTILE, GROUND, SUMMON }
 
-const SETTINGS := ["beam_particles", "projectile_particles", "ground_particles"]
+const SETTINGS := ["beam_particles", "projectile_particles", "ground_particles", "summon_particles"]
 const LAUNCH_STRIDE := 6
 const GROUND_STRIDE := 7
+const CAST_STRIDE := 4
 const EVENT_STRIDE := 5
 const HIT_EVENT := 0
 const IMPACT_ONLY := 4
@@ -20,6 +21,8 @@ var _mode := Mode.BEAM
 var _start_phase := "launch"
 var _has_start := false
 var _has_hit := false
+var _known_units := 0
+var _summon_map_switches := -1
 var _last_tick := -1
 var _display_time := 0.0
 var _texture: GradientTexture2D
@@ -30,11 +33,21 @@ func configure(view, project_launch: Callable, mode := Mode.BEAM) -> void:
 	_project_launch = project_launch
 	_mode = mode
 	var field: String = SETTINGS[mode]
-	var phases_for_mode := Skill.GROUND_PARTICLE_PHASES if mode == Mode.GROUND else Skill.PARTICLE_PHASES
-	_start_phase = "place" if mode == Mode.GROUND else "launch"
+	var phases_for_mode := Skill.PARTICLE_PHASES
+	match mode:
+		Mode.GROUND:
+			phases_for_mode = Skill.GROUND_PARTICLE_PHASES
+			_start_phase = "place"
+		Mode.SUMMON:
+			phases_for_mode = Skill.SUMMON_PARTICLE_PHASES
+			_start_phase = "cast"
+			# 途中で表示を作り直しても、現在の刻みや既存の兵を再生しない。
+			_last_tick = view.sim.tick
+			_known_units = view.sim.n
+			_summon_map_switches = view.sim.map_switches
 	for type_index in view.sim.types.size():
 		var type: Dictionary = view.sim.types[type_index]
-		if mode == Mode.GROUND and not type.has("ground_field"):
+		if (mode == Mode.GROUND and not type.has("ground_field")) or (mode == Mode.SUMMON and not type.has("summon_wave")):
 			continue
 		var settings: Variant = type.get(field)
 		if not settings is Dictionary:
@@ -58,7 +71,7 @@ func configure(view, project_launch: Callable, mode := Mode.BEAM) -> void:
 	_texture = _particle_texture()
 
 
-# 有効な発射・設置の粒子があるときだけ、対応する通知を読む。
+# 有効な発射・設置・詠唱の粒子があるときだけ、対応する通知を読む。
 func wants_start_notifications() -> bool:
 	return _has_start
 
@@ -69,6 +82,9 @@ func on_step(starts: PackedFloat32Array) -> void:
 	if tick == _last_tick:
 		return
 	_last_tick = tick
+	if _mode == Mode.SUMMON:
+		_read_summons(starts)
+		return
 	var separate_hit := _mode != Mode.BEAM and _has_hit
 	if starts.is_empty() and not separate_hit:
 		return
@@ -111,6 +127,66 @@ func on_step(starts: PackedFloat32Array) -> void:
 		queue_redraw()
 
 
+# 詠唱は開始の刻みだけ、出現は同期済みの名簿に加わった番号の範囲だけを読む。
+func _read_summons(casts: PackedFloat32Array) -> void:
+	if _summon_map_switches != _view.sim.map_switches:
+		_summon_map_switches = _view.sim.map_switches
+		plays.clear()
+		queue_redraw()
+	for index in range(0, casts.size(), CAST_STRIDE):
+		if casts[index + 3] != 0.0:
+			continue
+		var source := int(casts[index])
+		var shot := _summon_shot(source, "cast")
+		if not shot.is_empty():
+			var tile := Vector2(casts[index + 1], casts[index + 2])
+			_play_summon("cast", shot, source, -1, tile)
+	var count: int = _view.sim.n
+	var sources: PackedInt32Array = _view.sim.summon_sources
+	for target in range(_known_units, mini(count, sources.size())):
+		var source: int = sources[target]
+		var shot := _summon_shot(source, "appear")
+		if not shot.is_empty():
+			_play_summon("appear", shot, source, target, _view.sim.pos[target])
+	_known_units = count
+	if not plays.is_empty():
+		queue_redraw()
+
+
+# 描画が再設定されたときに再投影できるよう、成立した刻みのマス座標も残す。
+func _play_summon(phase: String, shot: Dictionary, source: int, target: int, tile: Vector2) -> void:
+	var anchor := Vector2.ZERO
+	if _view._summon_render_map == _summon_map_switches:
+		var actor := target if target >= 0 else source
+		anchor = _project_launch.call(tile, actor)
+	_play(phase, shot, source, target, anchor)
+	var play := plays.back() as Dictionary
+	play["tile"] = tile
+
+
+# 地図切替の同じ描画フレームで進んだ刻みのうち、新しい地図の粒子だけを引き継ぐ。
+func restore_summons_after_map_switch(previous) -> void:
+	if previous._summon_map_switches != _summon_map_switches:
+		return
+	for original: Dictionary in previous.plays:
+		var play := original.duplicate()
+		var actor: int = play.target if play.target >= 0 else play.source
+		play.anchor = _project_launch.call(play.tile, actor)
+		play.shown_at = _display_time
+		if _age(play) < float(play.shot.duration):
+			plays.append(play)
+	if not plays.is_empty():
+		queue_redraw()
+
+
+# 新しく加わった兵自身の設定ではなく、召喚者が選んだ粒子を読む。
+func _summon_shot(source: int, phase: String) -> Dictionary:
+	if source < 0 or source >= _view.sim.n:
+		return {}
+	var type: int = _view.sim.utype[source]
+	return _shots.get(type, {}).get(phase, {})
+
+
 func _play(phase: String, shot: Dictionary, source: int, target: int, anchor: Vector2) -> void:
 	plays.append({"phase": phase, "shot": shot, "source": source, "target": target, "anchor": anchor,
 		"tick": _last_tick, "shown_at": _display_time})
@@ -133,6 +209,8 @@ func advance(delta: float) -> void:
 
 
 func _draw() -> void:
+	if _mode == Mode.SUMMON and _view._summon_render_map != _summon_map_switches:
+		return
 	for play in plays:
 		var age := _age(play)
 		if age >= float(play.shot.duration):
