@@ -93,6 +93,8 @@ const CHANNELS := {
 const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", "caption": "captions",
 	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions",
 	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles"}
+const CAMERA_ZOOM_MIN := 0.1
+const CAMERA_ZOOM_MAX := 12.0
 const AUDIO_PAN_LIMIT := 100.0
 const EASINGS := ["linear", "in", "out", "inout", "step", "curve"]
 const STAGE_SIZE := Vector2(1920, 1080)
@@ -486,6 +488,18 @@ static func _keys_match(prop: String, keys: Variant, example: Variant, duration:
 	return true
 
 
+# カメラ帯の補間を、再生と全体下見の経路計算で揃える。
+static func camera_at(track: Dictionary, at: float) -> Dictionary:
+	var pose: Dictionary = CHANNELS.camera.duplicate()
+	pose.merge(track.get("properties", {}), true)
+	var key_time := at - key_origin(track)
+	for channel: String in track.get("keys", {}):
+		var keys: Array = track.keys[channel]
+		if not keys.is_empty():
+			pose[channel] = Keyframes.sample(keys, key_time)
+	return pose
+
+
 static func sample(shot: Dictionary, time: float) -> Dictionary:
 	var duration := float(shot.get("duration", 0))
 	var at := clampf(time, 0.0, duration)
@@ -498,6 +512,9 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 		var end := float(track.end)
 		var kind: String = track.kind
 		if at < start or at > end or (at == end and (end < duration or kind == COMPOSITION)):
+			continue
+		if kind == "camera":
+			result.camera = camera_at(track, at)
 			continue
 		var key_time := at - key_origin(track)
 		if kind == CAMERA_SHAKE:
@@ -524,9 +541,7 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 				pose[prop] = Keyframes.sample(keys, key_time)
 		if pose.get("color") is String:
 			pose["color"] = Color(pose.color)
-		if kind == "camera":
-			result.camera = pose
-		elif kind == COMPOSITION:
+		if kind == COMPOSITION:
 			_sample_composition(track, at, key_time, pose, result.compositions)
 		else:
 			var frame := {"id": track.id, "source": track.get("source", ""),

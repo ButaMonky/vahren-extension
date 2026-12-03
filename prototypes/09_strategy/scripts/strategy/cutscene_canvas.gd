@@ -23,6 +23,7 @@ var _rigs := {}
 var _sounds := {}
 var _playing := {}
 var _audio_origins := {}
+var _camera_overview: Variant = null
 var _audio_panners: Dictionary[Variant, AudioEffectPanner] = {}
 var _preview_hidden := {}
 var _preview_muted := {}
@@ -277,7 +278,9 @@ func _render_glow_scene(frame: Dictionary, resolution: Vector2i, force: bool) ->
 	pose.captions = []
 	content.pose = pose
 	var painter = _glow_scene.get_child(0)
-	var changed: bool = painter._apply_frame(content, resolution, force or resized_now)
+	var view_changed: bool = painter._camera_overview != _camera_overview
+	painter._camera_overview = _camera_overview
+	var changed: bool = painter._apply_frame(content, resolution, force or resized_now or view_changed)
 	if changed:
 		_glow_scene.render_target_update_mode = SubViewport.UPDATE_ONCE
 	return changed
@@ -889,10 +892,41 @@ func _rig(path: String) -> Dictionary:
 	return _rigs[path]
 
 
+# 作者が経路を操作する間だけ、世界を固定した倍率と位置で描く。
+func set_camera_overview(view: Variant) -> void:
+	if _camera_overview == view:
+		return
+	_camera_overview = view
+	for entry: Dictionary in _portrait_outputs.values():
+		if entry.surface != null:
+			entry.painter.queue_redraw()
+			entry.surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if _glow_scene != null:
+		var painter = _glow_scene.get_child(0)
+		painter.set_camera_overview(view)
+		_glow_scene.render_target_update_mode = SubViewport.UPDATE_ONCE
+		for item: Dictionary in _glows:
+			if item.display.visible:
+				item.filter.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_refresh_frame()
+
+
+# 現在絵がある背景の矩形を、画角に余白が入るかの判定に使う。
+func camera_background_bounds() -> Array[Rect2]:
+	var result: Array[Rect2] = []
+	for frame: Dictionary in _pose.get("backgrounds", []):
+		var pose: Dictionary = frame.pose
+		if float(pose.opacity) > 0.0 and float(pose.scale) > 0.0 and _texture(frame.source) != null:
+			result.append(Rect2(Vector2(pose.x, pose.y), FRAME * float(pose.scale)))
+	return result
+
+
 # カメラは自分の画面にある絵と粒子にだけ掛ける。
 func _camera_pose() -> Transform2D:
+	if _camera_overview != null:
+		return _camera_overview
 	var camera: Dictionary = _pose.camera
-	var zoom := clampf(float(camera.zoom), 0.1, 12)
+	var zoom := clampf(float(camera.zoom), Cuts.CAMERA_ZOOM_MIN, Cuts.CAMERA_ZOOM_MAX)
 	var origin := MID - Vector2(camera.x, camera.y) * zoom
 	if _pose.has(Cuts.CAMERA_SHAKE):
 		origin += Vector2(_pose[Cuts.CAMERA_SHAKE])
