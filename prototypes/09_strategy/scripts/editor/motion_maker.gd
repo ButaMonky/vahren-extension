@@ -22,6 +22,7 @@ var bone_id := "root"
 var part_id := ""
 var corner_index := 0
 var mesh_index := 4
+var _mesh_weight_dragging := false
 var property := "rotation"
 var key_index := -1
 var _playing := false
@@ -323,6 +324,7 @@ func redo() -> void:
 	_restore(_redo, _undo)
 
 func _restore(source: Array[Dictionary], destination: Array[Dictionary]) -> void:
+	_finish_mesh_weight_drag()
 	if source.is_empty():
 		return
 	pause()
@@ -397,7 +399,7 @@ func _remove_selected() -> void:
 				_status.text = "四隅につないだ骨を先に付け替えてください"
 				return
 			for pin: Dictionary in item.get("mesh", []):
-				if pin.bone == bone_id:
+				if pin.bone == bone_id or pin.get("blend", {}).get("bone", "") == bone_id:
 					_status.text = "格子のピンにつないだ骨を先に付け替えてください"
 					return
 		for clip_data: Dictionary in draft.clips.values():
@@ -605,14 +607,18 @@ func _toggle(caption: String, value: bool, callback: Callable) -> void:
 
 # リストやキャンバスから選んだ項目の編集欄を組み立て直す。
 func _rebuild_fields() -> void:
+	_finish_mesh_weight_drag()
 	for child in _inspector.get_children():
 		_inspector.remove_child(child)
 		child.queue_free()
+	var part := _record(draft.parts, part_id)
 	if moving:
+		if part.has("mesh"):
+			_label(_inspector, "画像パーツのピン")
+			_mesh_binding_fields(part)
 		_motion_fields()
 		return
 	_text("作品名", str(draft.name), _write.bind(draft, "name"))
-	var part := _record(draft.parts, part_id)
 	if not part.is_empty():
 		_label(_inspector, "画像パーツ")
 		_text("名前", str(part.name), _write_name.bind(part))
@@ -660,7 +666,8 @@ func _corner_fields(part: Dictionary) -> void:
 	var toggle := CheckButton.new()
 	toggle.name = "MotionWarpEnabled"
 	toggle.button_pressed = enabled
-	toggle.tooltip_text = "四隅をドラッグしたり、隅ごとに別の骨を指定したりできます"
+	toggle.tooltip_text = ("格子から四隅に切り替えると、角の主骨を残します" if part.has("mesh")
+		else "四隅をドラッグしたり、隅ごとに別の骨を指定したりできます")
 	toggle.toggled.connect(set_corner_enabled.bind(part.id))
 	_row("四隅を変形").add_child(toggle)
 	if not enabled:
@@ -746,6 +753,20 @@ func _mesh_fields(part: Dictionary) -> void:
 	_row("格子で変形（3×3）").add_child(toggle)
 	if not part.has("mesh"):
 		return
+	_mesh_binding_fields(part)
+	var current: Dictionary = part.mesh[mesh_index]
+	var column := _row("骨の設定を列に適用")
+	for i in 3:
+		var button := _button(column, ["左列", "中央列", "右列"][i], _apply_mesh_column.bind(part.id, i))
+		button.tooltip_text = "選んだピンの骨と影響度をこの列の3点に適用します"
+	_number("ずれ X（画像幅の%）", float(current.offset[0]) * 100.0,
+		_set_mesh_component.bind(part.id, mesh_index, 0), -400.0, 400.0, 0.01).name = "MotionMeshOffsetX"
+	_number("ずれ Y（画像高の%）", float(current.offset[1]) * 100.0,
+		_set_mesh_component.bind(part.id, mesh_index, 1), -400.0, 400.0, 0.01).name = "MotionMeshOffsetY"
+
+
+# ポーズを再生する画面でも、同じピンの影響度を見ながら調整できる。
+func _mesh_binding_fields(part: Dictionary) -> void:
 	var pin := _choices(_row("動かすピン"), MESH_PIN_NAMES, str(mesh_index), _select_mesh_pin)
 	pin.name = "MotionMeshPin"
 	var bones := {"": "画像パーツと一緒"}
@@ -754,14 +775,74 @@ func _mesh_fields(part: Dictionary) -> void:
 	var bone := _choices(_row("ピンをつなぐ骨"), bones, String(current.bone),
 		_set_mesh_bone.bind(part.id, mesh_index))
 	bone.name = "MotionMeshBone"
-	var column := _row("同じ骨を列に結ぶ")
-	for i in 3:
-		var button := _button(column, ["左列", "中央列", "右列"][i], _apply_mesh_column.bind(part.id, i))
-		button.tooltip_text = "選んだピンと同じ骨をこの列の3点に結びます"
-	_number("ずれ X（画像幅の%）", float(current.offset[0]) * 100.0,
-		_set_mesh_component.bind(part.id, mesh_index, 0), -400.0, 400.0, 0.01).name = "MotionMeshOffsetX"
-	_number("ずれ Y（画像高の%）", float(current.offset[1]) * 100.0,
-		_set_mesh_component.bind(part.id, mesh_index, 1), -400.0, 400.0, 0.01).name = "MotionMeshOffsetY"
+	var toggle := CheckButton.new()
+	toggle.name = "MotionMeshBlendEnabled"
+	toggle.button_pressed = current.has("blend")
+	toggle.toggled.connect(_mesh_blend_enabled.bind(part, mesh_index))
+	_row("2本の骨を混ぜる").add_child(toggle)
+	if current.has("blend"):
+		var blend: Dictionary = current.blend
+		var sub := _choices(_row("副骨"), bones, String(blend.bone), _write.bind(blend, "bone"))
+		sub.name = "MotionMeshSecondaryBone"
+		_mesh_weight_fields(blend)
+
+
+func _mesh_blend_enabled(enabled: bool, part: Dictionary, index: int) -> void:
+	var pin: Dictionary = part.mesh[index]
+	begin_edit()
+	if enabled:
+		var primary: String = part.bone if pin.bone.is_empty() else pin.bone
+		var secondary := ""
+		for other: Dictionary in draft.bones:
+			if other.id != primary:
+				secondary = other.id
+				break
+		pin.blend = {"bone": secondary, "weight": 0.5}
+	else:
+		pin.erase("blend")
+	end_edit()
+	_rebuild_fields()
+
+
+# 横棒をドラッグし続けた変更は、元に戻す一回で取り消せる。
+func _mesh_weight_fields(blend: Dictionary) -> void:
+	var controls := _row("副骨の影響度")
+	var slider := HSlider.new()
+	slider.name = "MotionMeshWeightSlider"
+	slider.min_value = 0.0
+	slider.max_value = 100.0
+	slider.step = 0.1
+	slider.value = float(blend.weight) * 100.0
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.tooltip_text = "0%で主骨、100%で副骨の位置に合わせます"
+	controls.add_child(slider)
+	var field := SpinBox.new()
+	field.name = "MotionMeshWeight"
+	field.suffix = "%"
+	controls.add_child(field)
+	slider.share(field)
+	slider.drag_started.connect(_start_mesh_weight_drag)
+	slider.drag_ended.connect(_finish_mesh_weight_drag)
+	field.value_changed.connect(_set_mesh_weight.bind(blend))
+
+
+func _start_mesh_weight_drag() -> void:
+	begin_edit()
+	_mesh_weight_dragging = true
+
+
+func _finish_mesh_weight_drag(_changed := false) -> void:
+	if _mesh_weight_dragging:
+		_mesh_weight_dragging = false
+		end_edit()
+
+
+func _set_mesh_weight(percent: float, blend: Dictionary) -> void:
+	if _mesh_weight_dragging:
+		blend.weight = percent / 100.0
+		_refresh()
+	else:
+		_write(percent / 100.0, blend, "weight")
 
 
 func has_mesh(id: String) -> bool:
@@ -816,10 +897,15 @@ func _apply_mesh_column(id: String, column: int) -> void:
 	var part := _record(draft.parts, id)
 	if not part.has("mesh"):
 		return
-	var bone: String = part.mesh[mesh_index].bone
+	var source: Dictionary = part.mesh[mesh_index]
 	begin_edit()
 	for row in 3:
-		part.mesh[row * 3 + column].bone = bone
+		var pin: Dictionary = part.mesh[row * 3 + column]
+		pin.bone = source.bone
+		if source.has("blend"):
+			pin.blend = source.blend.duplicate()
+		else:
+			pin.erase("blend")
 	end_edit()
 	_rebuild_fields()
 
