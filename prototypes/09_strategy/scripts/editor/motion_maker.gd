@@ -49,6 +49,19 @@ var _before: Dictionary
 var _last_dir := ""
 var _toolbar: HBoxContainer
 var _tree: Tree
+var _part_tabs: TabContainer
+var _part_search: LineEdit
+var _part_list: ItemList
+var _part_status: Label
+var _part_forward: Button
+var _part_backward: Button
+var _part_show_preview: Button
+var _part_show_saved: Button
+var _part_lock: Button
+var _part_selection: Dictionary = {}
+var _part_hidden: Dictionary = {}
+var _part_locked: Dictionary = {}
+var _updating_parts := false
 var _canvas: Control
 var _inspector: VBoxContainer
 var _bottom: VBoxContainer
@@ -111,10 +124,13 @@ func setup(editor: Node) -> void:
 	var split := HSplitContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(split)
+	_part_tabs = TabContainer.new()
+	_part_tabs.name = "MotionPartTabs"
+	_part_tabs.custom_minimum_size.x = 254
+	split.add_child(_part_tabs)
 	var left := VBoxContainer.new()
-	left.custom_minimum_size.x = 242
-	split.add_child(left)
-	_label(left, "骨・画像パーツ")
+	left.name = "骨と絵"
+	_part_tabs.add_child(left)
 	var actions := HBoxContainer.new()
 	left.add_child(actions)
 	_button(actions, "＋ 骨", add_bone)
@@ -125,6 +141,7 @@ func setup(editor: Node) -> void:
 	_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_tree.item_selected.connect(_tree_selected)
 	left.add_child(_tree)
+	_make_part_layers()
 
 	var artwork := HSplitContainer.new()
 	artwork.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -163,6 +180,199 @@ func setup(editor: Node) -> void:
 	_new_draft()
 	if FileAccess.file_exists(Samples):
 		_load_draft(Samples, true)
+
+# 骨のツリーを保ち、重ね順で絵を探すための一覧を隣に置く。
+func _make_part_layers() -> void:
+	var layers := VBoxContainer.new()
+	layers.name = "画像の前後"
+	_part_tabs.add_child(layers)
+	_part_search = LineEdit.new()
+	_part_search.name = "MotionPartSearch"
+	_part_search.placeholder_text = "画像名・骨名で検索"
+	_part_search.clear_button_enabled = true
+	_part_search.text_changed.connect(func(_text: String): _rebuild_part_layers())
+	layers.add_child(_part_search)
+	_part_list = ItemList.new()
+	_part_list.name = "MotionPartList"
+	_part_list.select_mode = ItemList.SELECT_MULTI
+	_part_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_part_list.multi_selected.connect(_part_row_selected)
+	layers.add_child(_part_list)
+	var order_tools := HBoxContainer.new()
+	layers.add_child(order_tools)
+	_part_forward = _button(order_tools, "前へ", _move_part_layers.bind(1))
+	_part_forward.name = "MotionPartForward"
+	_part_backward = _button(order_tools, "奥へ", _move_part_layers.bind(-1))
+	_part_backward.name = "MotionPartBackward"
+	_part_lock = _button(order_tools, "固定", _toggle_part_lock)
+	_part_lock.name = "MotionPartLock"
+	_part_lock.tooltip_text = "作業中だけ画像の編集、削除、前後移動を固定します。"
+	var visibility_tools := HBoxContainer.new()
+	layers.add_child(visibility_tools)
+	_part_show_preview = _button(visibility_tools, "一時非表示", _toggle_part_preview)
+	_part_show_preview.name = "MotionPartTemporary"
+	_part_show_preview.tooltip_text = "この編集画面の下見だけで画像を隠します。"
+	_part_show_saved = _button(visibility_tools, "保存で隠す", _toggle_part_saved)
+	_part_show_saved.name = "MotionPartVisible"
+	_part_show_saved.tooltip_text = "現在の向きでの表示を作品に保存し、演出や戦闘にも反映します。"
+	_part_status = _label(layers, "")
+	_part_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_part_tabs.tab_changed.connect(func(_tab: int): _rebuild())
+
+
+func part_preview_visible(id: String) -> bool:
+	return not _part_hidden.has(id)
+
+
+func part_editable(id: String) -> bool:
+	return not _part_locked.has(id)
+
+
+# 小さい順に描く。番号が同じ画像は作品内の順が決める。
+func _parts_in_order() -> Array:
+	var ordered: Array = draft.parts.duplicate()
+	var indices := {}
+	for i in ordered.size():
+		indices[ordered[i].id] = i
+	ordered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var first := Rig.part_order(a, facing)
+		var second := Rig.part_order(b, facing)
+		return first < second if first != second else indices[a.id] < indices[b.id])
+	return ordered
+
+
+func _rebuild_part_layers() -> void:
+	_updating_parts = true
+	_part_list.clear()
+	var query := _part_search.text.strip_edges().to_lower()
+	var shown := {}
+	var ordered := _parts_in_order()
+	ordered.reverse()
+	for part: Dictionary in ordered:
+		var bone := _record(draft.bones, part.bone)
+		var caption := "%s   ·   %s" % [part.name, bone.get("name", part.bone)]
+		if not query.is_empty() and not (caption + " " + str(part.id) + " " + str(part.bone)).to_lower().contains(query):
+			continue
+		shown[part.id] = true
+		var marks := PackedStringArray()
+		if _part_locked.has(part.id):
+			marks.append("固定")
+		if _part_hidden.has(part.id):
+			marks.append("一時非表示")
+		if not Rig.part_visible(part, facing):
+			marks.append("保存非表示")
+		var row := _part_list.add_item(caption if marks.is_empty() else "%s  [%s]" % [caption, "・".join(marks)])
+		_part_list.set_item_metadata(row, part.id)
+		_part_list.set_item_tooltip(row, "%s\n%s" % [caption, "・".join(marks)] if not marks.is_empty() else caption)
+		if _part_selection.has(part.id):
+			_part_list.select(row, false)
+	for id: String in _part_selection.keys():
+		if not shown.has(id):
+			_part_selection.erase(id)
+	_updating_parts = false
+	_sync_part_layer_tools()
+
+
+func _part_row_selected(index: int, selected: bool) -> void:
+	if _updating_parts:
+		return
+	_part_selection.clear()
+	for row in _part_list.get_selected_items():
+		_part_selection[_part_list.get_item_metadata(row)] = true
+	if selected:
+		part_id = _part_list.get_item_metadata(index)
+	elif not _part_selection.has(part_id):
+		part_id = str(_part_selection.keys()[0]) if not _part_selection.is_empty() else ""
+	if not part_id.is_empty():
+		bone_id = _record(draft.parts, part_id).bone
+	_sync_primary_key()
+	_rebuild_fields()
+	_sync_part_layer_tools()
+	_refresh()
+
+
+func _sync_part_layer_tools() -> void:
+	var editing := false
+	var any_hidden := false
+	var any_invisible := false
+	var any_locked := false
+	for id: String in _part_selection:
+		editing = editing or part_editable(id)
+		any_hidden = any_hidden or not part_preview_visible(id)
+		any_locked = any_locked or not part_editable(id)
+		any_invisible = any_invisible or not Rig.part_visible(_record(draft.parts, id), facing)
+	_part_forward.disabled = not editing
+	_part_backward.disabled = not editing
+	for button: Button in [_part_show_preview, _part_show_saved, _part_lock]:
+		button.disabled = _part_selection.is_empty()
+	_part_show_preview.text = "一時表示" if any_hidden else "一時非表示"
+	_part_show_saved.text = "保存で表示" if any_invisible else "保存で隠す"
+	_part_lock.text = "固定解除" if any_locked else "固定"
+	_part_status.text = "%s   %d件選択" % ["奥向き" if facing == "far" else "手前向き", _part_selection.size()]
+
+
+func _toggle_part_lock() -> void:
+	_toggle_part_editor_state(_part_locked)
+	_rebuild_fields()
+
+
+func _toggle_part_preview() -> void:
+	_toggle_part_editor_state(_part_hidden)
+
+
+func _toggle_part_editor_state(state: Dictionary) -> void:
+	var clear := _part_selection.keys().any(func(id: String) -> bool: return state.has(id))
+	for id: String in _part_selection:
+		if clear:
+			state.erase(id)
+		else:
+			state[id] = true
+	_rebuild_part_layers()
+	_canvas.queue_redraw()
+
+
+func _toggle_part_saved() -> void:
+	var visible := _part_selection.keys().any(func(id: String) -> bool:
+		return not Rig.part_visible(_record(draft.parts, id), facing))
+	var field := Rig.visibility_field(facing)
+	begin_edit()
+	for id: String in _part_selection:
+		var part := _record(draft.parts, id)
+		if visible:
+			part.erase(field)
+		else:
+			part[field] = false
+	end_edit()
+	_rebuild_part_layers()
+
+
+# 選んだまとまりを1段ずつ動かす。選んだ絵どうしの前後関係は保つ。
+func _move_part_layers(direction: int) -> void:
+	var ordered := _parts_in_order()
+	var changed := false
+	var start := ordered.size() - 2 if direction > 0 else 1
+	var finish := -1 if direction > 0 else ordered.size()
+	for i in range(start, finish, -direction):
+		var id: String = ordered[i].id
+		var next: String = ordered[i + direction].id
+		if _part_selection.has(id) and part_editable(id) and not _part_selection.has(next):
+			var part: Dictionary = ordered[i]
+			ordered[i] = ordered[i + direction]
+			ordered[i + direction] = part
+			changed = true
+	if not changed:
+		return
+	begin_edit()
+	var field := "order_far" if facing == "far" else "order_near"
+	for i in ordered.size():
+		var part: Dictionary = ordered[i]
+		if facing != "far" and not part.has("order_far"):
+			part.order_far = Rig.part_order(part, "far")
+		part[field] = i
+	end_edit()
+	_rebuild_part_layers()
+	_rebuild_fields()
+
 
 # 再生位置を使う区間指定と、タイムラインの表示範囲を変える操作を並べる。
 func _make_preview_controls(transport: Container) -> void:
@@ -299,6 +509,10 @@ func _set_document(data: Dictionary, path: String, reference: bool) -> void:
 	mouth_id = ""
 	_saved_pose_selection = ""
 	_clip_origins.clear()
+	_part_selection.clear()
+	_part_hidden.clear()
+	_part_locked.clear()
+	_part_search.set_text("")
 	for clip: Dictionary in draft.clips.values():
 		clip.merge({"tracks": {}})
 	document_path = path
@@ -552,6 +766,8 @@ func add_part(path: String) -> void:
 # 使用中の骨を誤って消さない。孤立した骨のキーは同じ履歴で消す。
 func _remove_selected() -> void:
 	if not part_id.is_empty():
+		if not part_editable(part_id):
+			return
 		begin_edit()
 		draft.parts.erase(_record(draft.parts, part_id))
 		for table: String in IMAGE_VARIANTS:
@@ -561,6 +777,8 @@ func _remove_selected() -> void:
 			var spear: Dictionary = clip.get("spear", {})
 			if spear.get("part") == part_id:
 				spear.erase("part")
+		_part_hidden.erase(part_id)
+		_part_selection.erase(part_id)
 		part_id = ""
 	elif not bone_id.is_empty():
 		for item: Dictionary in draft.bones:
@@ -719,6 +937,7 @@ func _change_phase(id: String) -> void:
 
 func _change_facing(id: String) -> void:
 	facing = id
+	_rebuild_part_layers()
 	_refresh()
 
 func _select_clip(id: String) -> void:
@@ -891,6 +1110,11 @@ func _rebuild_fields() -> void:
 		_inspector.remove_child(child)
 		child.queue_free()
 	var part := _record(draft.parts, part_id)
+	if not part.is_empty() and not part_editable(part_id):
+		_label(_inspector, "%s（画像を固定中）" % part.name)
+		if moving:
+			_motion_fields()
+		return
 	if moving:
 		if part.has("mesh"):
 			_label(_inspector, "画像パーツのピン")
@@ -3018,6 +3242,8 @@ func _change_ease(kind: String, handles: Array, key: Array) -> void:
 
 # キャンバスの座標を、親の骨の座標へ変換してから軸や始点を動かす。
 func drag_handle(kind: String, id: String, point: Vector2, corner := -1) -> void:
+	if kind in ["part", "corner", "mesh"] and not part_editable(id):
+		return
 	var pose := current_pose()
 	if kind == "corner":
 		_drag_corner(id, corner, point, pose)
@@ -3095,6 +3321,8 @@ func _drag_mesh(id: String, index: int, point: Vector2, pose: Dictionary) -> voi
 
 
 func select_handle(kind: String, id: String, corner := -1) -> void:
+	if kind in ["part", "corner", "mesh"] and not part_editable(id):
+		return
 	if kind == "corner":
 		part_id = id
 		corner_index = clampi(corner, 0, 3)

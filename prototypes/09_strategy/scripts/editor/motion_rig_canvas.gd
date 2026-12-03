@@ -60,6 +60,8 @@ func _draw() -> void:
 	var bones: Dictionary = pose.get("bones", {})
 	_handles.clear()
 	for part: Dictionary in pose.get("parts", []):
+		if not maker.part_preview_visible(part.id):
+			continue
 		var texture := texture_for_path(part.image)
 		if texture != null:
 			RigArt.draw_part(self, part, texture, view)
@@ -70,7 +72,7 @@ func _draw() -> void:
 					draw_set_transform_matrix(view * part.transform)
 					draw_rect(Rect2(-part.pivot, texture.get_size()), GOLD, false, 0.3)
 					draw_set_transform_matrix(Transform2D.IDENTITY)
-		if not maker.moving and part.id == maker.part_id:
+		if not maker.moving and part.id == maker.part_id and maker.part_editable(part.id):
 			var anchor: Vector2 = view * part.transform.origin
 			_add_handle("part", part.id, anchor, GOLD)
 	for bone: Dictionary in maker.draft.bones:
@@ -131,6 +133,8 @@ func _draw_onion(view: Transform2D) -> void:
 	for sample: Dictionary in maker.onion_samples():
 		var color := Color(ONION_BEFORE if sample.before else ONION_AFTER, sample.opacity)
 		for part: Dictionary in sample.pose.get("parts", []):
+			if not maker.part_preview_visible(part.id):
+				continue
 			var texture := texture_for_path(part.image)
 			if texture != null:
 				RigArt.draw_part(self, part, texture, view, color)
@@ -171,7 +175,7 @@ func _draw_ik_marker(view: Transform2D, bones: Dictionary) -> bool:
 
 # 骨より手前に四隅を描き、編集できる組み立てモードでだけドラッグを受け付ける。
 func _draw_corner_handles(parts: Array, view: Transform2D) -> void:
-	if not maker.has_corners(maker.part_id):
+	if not maker.part_preview_visible(maker.part_id) or not maker.part_editable(maker.part_id) or not maker.has_corners(maker.part_id):
 		return
 	for part: Dictionary in parts:
 		if part.id != maker.part_id:
@@ -197,7 +201,7 @@ func _draw_corner_handles(parts: Array, view: Transform2D) -> void:
 
 # 組み立てでは9点を直接つかめる。動きの下見では網と位置だけを表示する。
 func _draw_mesh_handles(parts: Array, view: Transform2D) -> void:
-	if not maker.has_mesh(maker.part_id):
+	if not maker.part_preview_visible(maker.part_id) or not maker.part_editable(maker.part_id) or not maker.has_mesh(maker.part_id):
 		return
 	for part: Dictionary in parts:
 		if part.id != maker.part_id:

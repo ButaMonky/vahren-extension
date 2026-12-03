@@ -275,6 +275,10 @@ func update(view, delta: float) -> void:
 			var corner: Vector2 = transform * -Vector2(part.pivot)
 			packed.append_array(PackedFloat32Array([kind, corner.x * mirror, corner.y,
 				transform.x.x * mirror, transform.x.y, transform.y.x * mirror, transform.y.y]))
+		# 意図的に隠した絵だけの組では、既定のユニット画像を出さない。
+		# 面積ゼロの四角を送ると、従来の描画バッチでも画像の差し替えを保てる。
+		if packed.is_empty() and pose.get("has_hidden_parts", false):
+			packed.resize(7)
 		if not pose_key.is_empty():
 			shared_poses[pose_key] = packed
 		if not packed.is_empty():

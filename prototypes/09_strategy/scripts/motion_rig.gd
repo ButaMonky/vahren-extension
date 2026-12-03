@@ -61,6 +61,8 @@ static func validate(data: Dictionary) -> String:
 			return "絵 %s の画像・原点を確認してください。" % id
 		if not _finite_number(part.get("order_near", 0)) or not _finite_number(part.get("order_far", 0)):
 			return "絵 %s の重ね順が数値ではありません。" % id
+		if not part.get("visible_near", true) is bool or not part.get("visible_far", true) is bool:
+			return "絵 %s の表示には、表示するか隠すかを指定してください。" % id
 		if not _valid_corners(part, parents):
 			return "絵 %s の四隅の骨またはずれを確認してください。" % id
 		if part.has("mesh") and not _valid_mesh(part, parents):
@@ -675,6 +677,19 @@ static func _clip_time(clip: Dictionary, time: float) -> float:
 	return elapsed
 
 
+static func visibility_field(facing: String) -> String:
+	return "visible_far" if facing == "far" else "visible_near"
+
+
+static func part_visible(part: Dictionary, facing: String) -> bool:
+	return part.get(visibility_field(facing), true)
+
+
+static func part_order(part: Dictionary, facing: String) -> int:
+	var near: int = int(part.get("order_near", 0))
+	return int(part.get("order_far", near)) if facing == "far" else near
+
+
 # 骨を評価し、通常の絵・四隅・九点メッシュで同じ骨の姿勢を共有する。
 static func _sample_pose(data: Dictionary, clip: Dictionary, elapsed: float, facing: String,
 		locked_target: Variant, expression: String, mouth: String, walk: Dictionary = {},
@@ -694,12 +709,16 @@ static func _sample_pose(data: Dictionary, clip: Dictionary, elapsed: float, fac
 	var walk_spear := _sample_spear(walk_config, bones, walk_time, null) if not walk_config.is_empty() else {}
 	var mix_spear_art := walk_weight > 0.0 and (not spear.is_empty() or not walk_spear.is_empty())
 	var parts := []
+	var part_hidden := false
 	var rest_bones: Variant = null
 	var rest_invalid: Variant = null
 	var far := facing == "far"
 	var replacements: Dictionary = data.get("expressions", {}).get(expression, {})
 	var mouth_images: Dictionary = {} if mouth.is_empty() else data.get("mouths", {}).get(mouth, {})
 	for part in data.get("parts", []):
+		if not part_visible(part, facing):
+			part_hidden = true
+			continue
 		if not bones.has(part.bone):
 			continue
 		var local := _sample_transform(part, {}, elapsed)
@@ -719,7 +738,7 @@ static func _sample_pose(data: Dictionary, clip: Dictionary, elapsed: float, fac
 		var drawn := {
 			"id": part.id, "bone": part.bone, "image": replacements.get(part.id, image),
 			"transform": transform, "pivot": _point(part.get("pivot", [0, 0])),
-			"order": int(part.get("order_far", part.get("order_near", 0)) if far else part.get("order_near", 0)),
+			"order": part_order(part, facing),
 			"_index": parts.size(),
 		}
 		if mouth_images.has(part.id):
@@ -745,7 +764,10 @@ static func _sample_pose(data: Dictionary, clip: Dictionary, elapsed: float, fac
 		return a.order < b.order if a.order != b.order else a._index < b._index)
 	for part in parts:
 		part.erase("_index")
-	return {"bones": bones, "parts": parts, "spear": spear}
+	var pose := {"bones": bones, "parts": parts, "spear": spear}
+	if part_hidden:
+		pose.has_hidden_parts = true
+	return pose
 
 
 # 絵の寸法から左上・右上・右下・左下を求め、リグの座標で返す。硬い絵にも使える。
