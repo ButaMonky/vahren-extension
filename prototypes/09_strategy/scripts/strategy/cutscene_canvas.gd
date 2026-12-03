@@ -23,6 +23,7 @@ var _rigs := {}
 var _sounds := {}
 var _playing := {}
 var _audio_origins := {}
+var _audio_panners: Dictionary[Variant, AudioEffectPanner] = {}
 var _preview_hidden := {}
 var _preview_muted := {}
 var _preview_solo := ""
@@ -105,6 +106,13 @@ func _ready() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_TRANSFORM_CHANGED and _grayscale_rect != null:
 		_sync_screen_effects()
+
+
+# 再生中の演出を閉じると音と一時バスを片付ける。
+func _exit_tree() -> void:
+	for id in _playing.keys():
+		_stop_audio(id)
+	_audio_origins.clear()
 
 
 func present(document: Dictionary) -> void:
@@ -1322,6 +1330,7 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 			player = AudioStreamPlayer.new()
 			add_child(player)
 			_playing[frame.id] = player
+		_sync_audio_pan(frame, player)
 		if player.stream != stream:
 			player.stream = stream
 		var group: String = frame.get("track", {}).get("audio_group", "")
@@ -1333,10 +1342,48 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 			player.play(offset)
 	for id in _playing.keys():
 		if not active.has(id):
-			_playing[id].stop()
-			_playing[id].queue_free()
-			_playing.erase(id)
+			_stop_audio(id)
 	_audio_origins = active
+
+
+# 定位を使う帯だけを一時バスに送り、既存の音量・出力先を使う。
+func _sync_audio_pan(frame: Dictionary, player: AudioStreamPlayer) -> void:
+	var amount := float(frame.pose.pan) / Cuts.AUDIO_PAN_LIMIT
+	var effect: AudioEffectPanner = _audio_panners.get(frame.id)
+	if effect != null:
+		if effect.pan != amount:
+			effect.pan = amount
+		return
+	if amount == 0.0 and frame.track.get("keys", {}).get("pan", []).is_empty():
+		return
+	var bus := "CutscenePan_%d" % player.get_instance_id()
+	while AudioServer.get_bus_index(bus) >= 0:
+		bus += "_"
+	var send := player.bus
+	var index := AudioServer.bus_count
+	AudioServer.add_bus()
+	if AudioServer.bus_count == index:
+		return
+	AudioServer.set_bus_name(index, bus)
+	AudioServer.set_bus_send(index, send)
+	effect = AudioEffectPanner.new()
+	effect.pan = amount
+	AudioServer.add_bus_effect(index, effect)
+	_audio_panners[frame.id] = effect
+	player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
+	player.bus = bus
+
+
+# 保持していたプレーヤーと、そのプレーヤーだけの定位バスを解放する。
+func _stop_audio(id: Variant) -> void:
+	var player: AudioStreamPlayer = _playing[id]
+	player.stop()
+	if _audio_panners.erase(id):
+		var index := AudioServer.get_bus_index(player.bus)
+		if index > 0:
+			AudioServer.remove_bus(index)
+	player.queue_free()
+	_playing.erase(id)
 
 
 # ファイルが欠けたり素材の終わりを過ぎたりした台詞は、音楽の音量を変えない。
