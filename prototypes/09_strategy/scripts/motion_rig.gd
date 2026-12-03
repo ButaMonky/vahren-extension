@@ -7,6 +7,11 @@ const VERSION := 1
 const CHANNELS := ["x", "y", "rotation", "scale_x", "scale_y"]
 const EASINGS := ["linear", "in", "out", "inout", "step", "curve"]
 const CORNER_UVS := [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN]
+const MESH_UVS := [
+	Vector2(0, 0), Vector2(0.5, 0), Vector2(1, 0),
+	Vector2(0, 0.5), Vector2(0.5, 0.5), Vector2(1, 0.5),
+	Vector2(0, 1), Vector2(0.5, 1), Vector2(1, 1),
+]
 
 
 static func validate(data: Dictionary) -> String:
@@ -45,6 +50,8 @@ static func validate(data: Dictionary) -> String:
 			return "絵 %s の重ね順が数値ではありません。" % id
 		if not _valid_corners(part, parents):
 			return "絵 %s の四隅の骨またはずれを確認してください。" % id
+		if part.has("mesh") and not _valid_mesh(part, parents):
+			return "絵 %s の九点のボーンとずれを確認してください。四隅と九点は同じ絵に指定できません。" % id
 		part_ids[id] = true
 	var expressions: Variant = data.get("expressions", {})
 	if not expressions is Dictionary:
@@ -106,6 +113,25 @@ static func _valid_corners(part: Dictionary, bones: Dictionary) -> bool:
 		for pair in offsets:
 			if not _valid_point(pair) or not _point(pair).is_finite():
 				return false
+	return true
+
+
+# 九点は上の行から順に置く。空のボーンは絵本来の位置を使う。
+static func _valid_mesh(part: Dictionary, bones: Dictionary) -> bool:
+	if part.has("corner_bones") or part.has("corner_offsets"):
+		return false
+	var mesh: Variant = part.mesh
+	if not mesh is Array or mesh.size() != MESH_UVS.size():
+		return false
+	for pin in mesh:
+		if not pin is Dictionary:
+			return false
+		var bone: Variant = pin.get("bone", "")
+		var offset: Variant = pin.get("offset", [0, 0])
+		if not bone is String or (not bone.is_empty() and not bones.has(bone)):
+			return false
+		if not _valid_point(offset) or not _point(offset).is_finite():
+			return false
 	return true
 
 
@@ -245,11 +271,16 @@ static func sample(data: Dictionary, clip_id: String, time: float, facing: Strin
 			"order": int(part.get("order_far", part.get("order_near", 0)) if far else part.get("order_near", 0)),
 			"_index": parts.size(),
 		}
-		if part.has("corner_bones") or part.has("corner_offsets"):
+		var mesh: Variant = part.get("mesh")
+		var has_mesh: bool = mesh is Array and mesh.size() == MESH_UVS.size()
+		if has_mesh or part.has("corner_bones") or part.has("corner_offsets"):
 			if rest_bones == null:
 				rest_bones = {}
 				rest_invalid = {}
-			_sample_corners(part, drawn, local, definitions, bones, rest_bones, rest_invalid)
+			if has_mesh:
+				_sample_mesh(mesh, drawn, local, definitions, bones, rest_bones, rest_invalid)
+			else:
+				_sample_corners(part, drawn, local, definitions, bones, rest_bones, rest_invalid)
 		parts.append(drawn)
 	parts.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return a.order < b.order if a.order != b.order else a._index < b._index)
@@ -291,25 +322,72 @@ static func _sample_corners(part: Dictionary, drawn: Dictionary, local: Transfor
 		if not offset.is_finite():
 			offset = Vector2.ZERO
 		deformed = deformed or offset != Vector2.ZERO
-		if has_pins and bones.has(pins[i]):
-			var pin: String = pins[i]
-			if not rest_bones.has(pin):
-				_sample_chain(pin, definitions, {}, 0.0, rest_bones, rest_invalid)
-			if not rest_bones.has(part.bone):
-				_sample_chain(part.bone, definitions, {}, 0.0, rest_bones, rest_invalid)
-			if rest_bones.has(pin) and rest_bones.has(part.bone):
-				var rest: Transform2D = rest_bones[pin]
-				if rest.determinant() != 0.0:
-					var delta: Transform2D = bones[pin] * rest.affine_inverse()
-					var pinned: Transform2D = delta * rest_bones[part.bone] * local
-					if pinned.is_finite():
-						basis = pinned
-						deformed = true
+		if has_pins and pins[i] is String:
+			var pinned: Variant = _pin_basis(pins[i], part.bone, local, definitions, bones, rest_bones, rest_invalid)
+			if pinned is Transform2D:
+				basis = pinned
+				deformed = true
 		transforms.append(basis)
 		positions.append(offset)
 	if deformed:
 		drawn.corner_transforms = transforms
 		drawn.corner_offsets = positions
+
+
+# 四隅と九点で同じ基準姿勢を使い、結び直しただけでは画像が跳ねないようにする。
+static func _pin_basis(pin: String, owner: String, local: Transform2D, definitions: Dictionary, bones: Dictionary,
+		rest_bones: Dictionary, rest_invalid: Dictionary) -> Variant:
+	if not bones.has(pin):
+		return null
+	if not rest_bones.has(pin):
+		_sample_chain(pin, definitions, {}, 0.0, rest_bones, rest_invalid)
+	if not rest_bones.has(owner):
+		_sample_chain(owner, definitions, {}, 0.0, rest_bones, rest_invalid)
+	if not rest_bones.has(pin) or not rest_bones.has(owner):
+		return null
+	var rest: Transform2D = rest_bones[pin]
+	if rest.determinant() == 0.0:
+		return null
+	var delta: Transform2D = bones[pin] * rest.affine_inverse()
+	var pinned: Transform2D = delta * rest_bones[owner] * local
+	return pinned if pinned.is_finite() else null
+
+
+# 九点をそのまま並べるので、まだ何も動かしていない絵にも編集位置がある。
+static func _sample_mesh(mesh: Array, drawn: Dictionary, local: Transform2D, definitions: Dictionary,
+		bones: Dictionary, rest_bones: Dictionary, rest_invalid: Dictionary) -> void:
+	var transforms: Array[Transform2D] = []
+	var offsets := PackedVector2Array()
+	for pin in mesh:
+		var basis: Transform2D = drawn.transform
+		var offset := Vector2.ZERO
+		if pin is Dictionary:
+			var saved_offset: Variant = pin.get("offset")
+			if _valid_point(saved_offset):
+				var point := _point(saved_offset)
+				if point.is_finite():
+					offset = point
+			var id: Variant = pin.get("bone")
+			if id is String and not id.is_empty():
+				var pinned: Variant = _pin_basis(id, drawn.bone, local, definitions, bones, rest_bones, rest_invalid)
+				if pinned is Transform2D:
+					basis = pinned
+		transforms.append(basis)
+		offsets.append(offset)
+	drawn.mesh_transforms = transforms
+	drawn.mesh_offsets = offsets
+
+
+# 九点を左上から行ごとに並べ、描画や入力に使うリグの座標で返す。
+static func mesh_positions(part: Dictionary, texture_size: Vector2) -> PackedVector2Array:
+	var result := PackedVector2Array()
+	var pivot: Vector2 = part.pivot
+	var transforms: Array[Transform2D] = part.mesh_transforms
+	var offsets: PackedVector2Array = part.mesh_offsets
+	result.resize(MESH_UVS.size())
+	for i in MESH_UVS.size():
+		result[i] = transforms[i] * ((MESH_UVS[i] + offsets[i]) * texture_size - pivot)
+	return result
 
 
 # 配列の並び順に頼らず親から積む。不完全な親子関係も編集画面を止めない。

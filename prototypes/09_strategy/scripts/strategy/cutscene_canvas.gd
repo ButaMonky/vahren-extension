@@ -6,7 +6,6 @@ const Rig := preload("res://scripts/motion_rig.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
 const Grayscale := preload("res://shaders/cutscene_region_grayscale.gdshader")
 const FRAME := Cuts.STAGE_SIZE
-const PORTRAIT_TRIANGLES := [0, 1, 2, 0, 2, 3]
 const MID := FRAME / 2.0
 const SOURCE_BASE := "res://data/strategy/scenario.json"
 
@@ -239,7 +238,8 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D) -
 			return
 		var pivot := image.get_size() * Vector2(0.5, 1)
 		if has_frame:
-			_draw_clipped_image(image, Rig.corner_positions({"transform": pose_transform, "pivot": pivot}, image.get_size()), limits, ink)
+			var art := RigArt.part_geometry({"transform": pose_transform, "pivot": pivot}, image.get_size())
+			_draw_clipped_image(image, art, limits, ink)
 		else:
 			draw_set_transform_matrix(fitted_pose)
 			draw_texture(image, -pivot, ink)
@@ -254,10 +254,12 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D) -
 		if image == null:
 			continue
 		if has_frame:
-			var corners := Rig.corner_positions(part, image.get_size())
-			for i in corners.size():
-				corners[i] = pose_transform * corners[i]
-			_draw_clipped_image(image, corners, limits, ink)
+			var art := RigArt.part_geometry(part, image.get_size())
+			var points: PackedVector2Array = art.points
+			for i in points.size():
+				points[i] = pose_transform * points[i]
+			art.points = points
+			_draw_clipped_image(image, art, limits, ink)
 		else:
 			RigArt.draw_part(self, part, image, fitted_pose, ink)
 
@@ -275,10 +277,13 @@ func _draw_portrait_frame(settings: Dictionary, view: Transform2D, opacity: floa
 
 
 # 元の三角形を個別に切り、切り口まで画像内の位置を補間して絵を歪めない。
-func _draw_clipped_image(image: Texture2D, corners: PackedVector2Array, limits: Rect2, tint: Color) -> void:
-	var bounds := Rect2(corners[0], Vector2.ZERO)
-	for corner in corners:
-		bounds = bounds.expand(corner)
+func _draw_clipped_image(image: Texture2D, art: Dictionary, limits: Rect2, tint: Color) -> void:
+	var original_points: PackedVector2Array = art.points
+	var original_uvs: PackedVector2Array = art.uvs
+	var original_indices: PackedInt32Array = art.indices
+	var bounds := Rect2(original_points[0], Vector2.ZERO)
+	for point in original_points:
+		bounds = bounds.expand(point)
 	if not limits.intersects(bounds):
 		return
 	var points := PackedVector2Array()
@@ -286,17 +291,18 @@ func _draw_clipped_image(image: Texture2D, corners: PackedVector2Array, limits: 
 	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
 	if limits.encloses(bounds):
-		points = corners
-		uvs = PackedVector2Array(Rig.CORNER_UVS)
-		colors = PackedColorArray([tint, tint, tint, tint])
-		indices = PackedInt32Array(PORTRAIT_TRIANGLES)
+		points = original_points
+		uvs = original_uvs
+		colors.resize(points.size())
+		colors.fill(tint)
+		indices = original_indices
 	else:
-		for i in range(0, PORTRAIT_TRIANGLES.size(), 3):
+		for i in range(0, original_indices.size(), 3):
 			var triangle: Array[Vector4] = []
 			for index in range(i, i + 3):
-				var corner: int = PORTRAIT_TRIANGLES[index]
-				var point := corners[corner]
-				var uv: Vector2 = Rig.CORNER_UVS[corner]
+				var vertex := original_indices[index]
+				var point := original_points[vertex]
+				var uv := original_uvs[vertex]
 				triangle.append(Vector4(point.x, point.y, uv.x, uv.y))
 			triangle = _clip_edge(triangle, 0, limits.position.x, true)
 			triangle = _clip_edge(triangle, 0, limits.end.x, false)
