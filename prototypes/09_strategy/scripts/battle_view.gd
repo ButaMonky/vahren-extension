@@ -49,6 +49,7 @@ var _hp_layer: HpLayer
 var _homing_layer: HomingLayer
 var _piercing_layer: StraightBoltLayer
 var _ricochet_layer: StraightBoltLayer
+var _chain_layer: ChainBoltLayer
 var _heal_layer: HealLayer
 var _area_burst_layer: AreaBurstLayer
 var _zone_layer: ZoneLayer
@@ -300,6 +301,30 @@ class StraightBoltLayer extends Node2D:
 			draw_circle(tip, 2.5, colors[2], true, -1, true)
 
 
+# 次の標的の方を向く連鎖弾を、他の方向付きの弾と同じ形で描く。
+class ChainBoltLayer extends StraightBoltLayer:
+	var shots := PackedFloat32Array()
+
+	func refresh() -> void:
+		var next: PackedFloat32Array = view.sim.native.call(method)
+		if next.is_empty() and shots.is_empty():
+			return
+		shots = next
+		var positions: PackedVector2Array = view.sim.pos
+		bolts.resize(int(shots.size() / 6.0) * 4)
+		var at := 0
+		for i in range(0, shots.size(), 6):
+			var target := int(shots[i + 1])
+			var point := Vector2(shots[i + 2], shots[i + 3])
+			var heading := (positions[target] - point).normalized() if target >= 0 and target < positions.size() else Vector2.ZERO
+			bolts[at] = point.x
+			bolts[at + 1] = point.y
+			bolts[at + 2] = heading.x
+			bolts[at + 3] = heading.y
+			at += 4
+		queue_redraw()
+
+
 # 回復した味方を短く光らせ、増えた体力だけを表示する。
 class HealLayer extends Node2D:
 	const LIFE := 0.42
@@ -446,6 +471,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_homing_layer = null
 	_piercing_layer = null
 	_ricochet_layer = null
+	_chain_layer = null
 	_heal_layer = null
 	_area_burst_layer = null
 	_sprites = null
@@ -525,6 +551,8 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		[Color(0.86, 0.48, 0.19, 0.42), Color("#ffe6ae"), Color("#fff2cd")])
 	_ricochet_layer = _add_straight_bolts("ricochet_shot", &"get_ricochet_shots",
 		[Color(0.39, 0.82, 0.64, 0.42), Color("#a0efd3"), Color("#dbffeb")])
+	_chain_layer = _add_straight_bolts("chain_shot", &"get_chain_shots",
+		[Color(0.42, 0.64, 0.97, 0.52), Color("#9cdfff"), Color("#dfedff")]) as ChainBoltLayer
 	if sim.native.has_method("get_heal_events") and sim.types.any(func(type: Dictionary) -> bool: return type.has("ally_heal")):
 		_heal_layer = HealLayer.new()
 		_heal_layer.view = self
@@ -541,7 +569,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 func _add_straight_bolts(kind: String, method: StringName, colors: PackedColorArray) -> StraightBoltLayer:
 	if not sim.native.has_method(method) or not sim.types.any(func(type: Dictionary) -> bool: return type.has(kind)):
 		return null
-	var layer := StraightBoltLayer.new()
+	var layer: StraightBoltLayer = ChainBoltLayer.new() if kind == "chain_shot" else StraightBoltLayer.new()
 	layer.view = self
 	layer.method = method
 	layer.colors = colors
@@ -1565,6 +1593,8 @@ func advance(delta: float) -> void:
 		_piercing_layer.refresh()
 	if _ricochet_layer != null:
 		_ricochet_layer.refresh()
+	if _chain_layer != null:
+		_chain_layer.refresh()
 	if _heal_layer != null:
 		_heal_layer.advance(delta)
 	if _area_burst_layer != null:

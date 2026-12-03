@@ -109,6 +109,7 @@ void Battle::begin(uint64_t seed) {
 	shots.clear();
 	piercings.clear();
 	ricochets.clear();
+	chains.clear();
 	projectile_grid_tick = -1;
 	pending_area_bursts = 0;
 	pending_summons = 0;
@@ -389,6 +390,9 @@ void Battle::step() {
 	if (!ricochets.empty()) {
 		advance_ricochet_shots();
 	}
+	if (!chains.empty()) {
+		advance_chain_shots();
+	}
 	if (pending_area_bursts > 0) {
 		advance_area_bursts();
 	}
@@ -412,6 +416,7 @@ void Battle::step() {
 		shots.clear();
 		piercings.clear();
 		ricochets.clear();
+		chains.clear();
 		if (pending_area_bursts > 0) {
 			for (Unit &u : units) {
 				u.area_burst = {};
@@ -509,7 +514,8 @@ void Battle::build_grid() {
 
 int Battle::nearest_enemy(const Unit &u, float r) const {
 	const UnitType &type = types[u.type];
-	const bool needs_live_target = type.homing.speed > 0 || type.piercing.speed > 0 || type.ricochet.speed > 0 || type.area_burst.windup > 0 ||
+	const bool needs_live_target = type.homing.speed > 0 || type.piercing.speed > 0 || type.ricochet.speed > 0 ||
+			type.chain.speed > 0 || type.area_burst.windup > 0 ||
 			(type.summon_wave.unit_type >= 0 && u.summon_source < 0);
 	int best = -1;
 	float best_d = r;
@@ -715,6 +721,8 @@ void Battle::update_unit(Unit &u) {
 						direction = {1, 0};
 					}
 					ricochets.push_back({u.id, tick, t.ricochet.max_bounces, u.pos.x, u.pos.y, t.ricochet.distance, direction});
+				} else if (t.chain.speed > 0) {
+					chains.push_back({u.id, o.id, tick, 0, u.pos, t.chain.distance});
 				} else if (t.area_burst.windup > 0) {
 					// 小数の丸めで、刻みちょうどの設定が次の刻みにずれないようにする。
 					const int delay = std::max(1, (int)std::ceil(t.area_burst.windup * rules.tick_rate - 1e-7));
@@ -792,6 +800,21 @@ void Battle::resolve_fixed_strike(Unit &u) {
 	}
 }
 
+enum class Flight { moving, hit, expired };
+
+static Flight fly_toward(Vec2 &pos, float &left, const Unit &target, float requested) {
+	const Vec2 direction = target.pos - pos;
+	const float center = direction.length();
+	const float gap = std::max(0.0f, center - target.radius);
+	const float travel = std::min(left, requested);
+	if (gap <= travel) {
+		return Flight::hit;
+	}
+	pos = pos + direction * (travel / center);
+	left -= travel;
+	return left > 0.0f ? Flight::moving : Flight::expired;
+}
+
 // 発射順で動かし、相手の移動が済んだ位置まで追う。消えた相手を選び直さない。
 void Battle::advance_homing_shots() {
 	size_t kept = 0;
@@ -802,17 +825,11 @@ void Battle::advance_homing_shots() {
 			continue;
 		}
 		if (shot.launched != tick) {
-			const Vec2 direction = target.pos - shot.pos;
-			const float center = direction.length();
-			const float gap = std::max(0.0f, center - target.radius);
-			const float travel = std::min(shot.left, types[source.type].homing.speed * dt);
-			if (gap <= travel) {
+			const Flight result = fly_toward(shot.pos, shot.left, target, types[source.type].homing.speed * dt);
+			if (result == Flight::hit) {
 				attack(source, target, true);
-				continue;
 			}
-			shot.pos = shot.pos + direction * (travel / center);
-			shot.left -= travel;
-			if (shot.left <= 0.0f) {
+			if (result != Flight::moving) {
 				continue;
 			}
 		}
@@ -1054,6 +1071,71 @@ void Battle::advance_ricochet_shots() {
 		}
 	}
 	ricochets.resize(kept);
+}
+
+// 命中した位置から、体の縁が近い敵を探す。同距離なら番号の小さい方を選ぶ。
+int Battle::next_chain_target(const ChainShot &shot, Vec2 center, float range) {
+	const Unit &source = units[shot.source];
+	const float extent = range + prepare_projectile_grid();
+	const int left = std::clamp((int)std::floor(center.x - extent), 0, W - 1);
+	const int right = std::clamp((int)std::floor(center.x + extent), 0, W - 1);
+	const int top = std::clamp((int)std::floor(center.y - extent), 0, H - 1);
+	const int bottom = std::clamp((int)std::floor(center.y + extent), 0, H - 1);
+	const auto hit_end = shot.hit_ids.begin() + shot.hop_index + 1;
+	std::pair<float, int> best{range, std::numeric_limits<int>::max()};
+	for (int y = top; y <= bottom; y++) {
+		for (int x = left; x <= right; x++) {
+			for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
+				const Unit &target = units[id];
+				if (!target.alive || target.team == source.team ||
+						(target.fixed && !target.auto_target && !ordered_target(source, target)) ||
+						std::find(shot.hit_ids.begin(), hit_end, id) != hit_end) {
+					continue;
+				}
+				const float gap = std::max(0.0f, center.distance_to(target.pos) - target.radius);
+				best = std::min(best, {gap, id});
+			}
+		}
+	}
+	return best.second == std::numeric_limits<int>::max() ? -1 : best.second;
+}
+
+void Battle::advance_chain_shots() {
+	size_t kept = 0;
+	for (ChainShot shot : chains) {
+		Unit &source = units[shot.source];
+		Unit &target = units[shot.target];
+		if (!target.alive || target.team == source.team) {
+			continue;
+		}
+		if (shot.launched != tick) {
+			const ChainDef &def = types[source.type].chain;
+			const Flight result = fly_toward(shot.pos, shot.left, target, def.speed * dt);
+			if (result == Flight::expired) {
+				continue;
+			}
+			if (result == Flight::hit) {
+				const Vec2 landing = target.pos;
+				attack(source, target, true);
+				if (shot.hop_index >= def.max_hops) {
+					continue;
+				}
+				shot.hit_ids[shot.hop_index] = target.id;
+				const int next = next_chain_target(shot, landing, def.hop_range);
+				if (next < 0) {
+					continue;
+				}
+				// その敵の位置から次の刻みに飛び始める。着弾を同じ刻みに重ねない。
+				shot.target = next;
+				shot.launched = tick;
+				shot.hop_index++;
+				shot.pos = landing;
+				shot.left = def.distance;
+			}
+		}
+		chains[kept++] = shot;
+	}
+	chains.resize(kept);
 }
 
 // 溜めの終わりに、固定した円とその刻みの体の位置を比べる。発動者も命中者も番号の順。
@@ -1493,6 +1575,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	shots.clear();
 	piercings.clear();
 	ricochets.clear();
+	chains.clear();
 	projectile_grid_tick = -1;
 	pending_area_bursts = 0;
 	pending_summons = 0;
@@ -1806,6 +1889,18 @@ std::string Battle::checksum() const {
 		mix((int64_t)std::llround(shot.direction.x * 100000.0));
 		mix((int64_t)std::llround(shot.direction.y * 100000.0));
 		mix((int64_t)std::llround(shot.distance_left * 100000.0));
+	}
+	for (const ChainShot &shot : chains) {
+		mix(shot.source);
+		mix(shot.target);
+		mix(shot.launched);
+		mix(shot.hop_index);
+		mix((int64_t)std::llround(shot.pos.x * 100000.0));
+		mix((int64_t)std::llround(shot.pos.y * 100000.0));
+		mix((int64_t)std::llround(shot.left * 100000.0));
+		for (int i = 0; i < shot.hop_index; i++) {
+			mix(shot.hit_ids[i]);
+		}
 	}
 	if (pending_area_bursts > 0) {
 		for (const Unit &u : units) {
