@@ -79,6 +79,9 @@ func _run() -> void:
 	print("SURFACE_INITIAL ", _view._bg_vp.size, " ", _view._depth_vp.size)
 	if _check(_view._bg_vp.size.x <= 4096 and _view._bg_vp.size.y <= 4096
 		and _view._bg_vp.size == _view._depth_vp.size, "512の色面と深度面が同じ有界寸法になる"):
+		_stats["first_chunk_textures"] = _view.renderer._chunk_tex.size()
+		_check(_stats.first_chunk_textures <= 110 and not _view.renderer._shore_images_needed,
+			"乾いた平地では画面に届く地面だけを準備する")
 		var start_at: Vector2 = _view.map_center()
 		if _check(_solid_pixel(start_at), "中央から始めた通常戦闘で色と深度が描かれる"):
 			_stats["start_ms"] = first_frame_ms
@@ -171,31 +174,8 @@ func _probe_large() -> void:
 		_check(pixel.b > 0.5 and absf(_read_depth(pixel) - (p.x + p.y + 16.0)) < 0.13,
 			"255の境界で整数部と小数部を復元する %s" % p)
 	await _probe_reveal()
-	await _focus(Vector2(112, 126), 0)
-	var reuse_ms := []
-	var redraw_ms := []
-	var color_gpu_ms := []
-	var depth_gpu_ms := []
-	var bg_rid: RID = _view._bg_vp.get_viewport_rid()
-	var depth_rid: RID = _view._depth_vp.get_viewport_rid()
-	for rid in [bg_rid, depth_rid]:
-		RenderingServer.viewport_set_measure_render_time(rid, true)
-	for i in 24:
-		var start := Time.get_ticks_usec()
-		var before := _origin()
-		_battle.camera.position += Vector2(74, 30)
-		await _frame()
-		var ms := (Time.get_ticks_usec() - start) / 1000.0
-		if before == _origin():
-			reuse_ms.append(ms)
-		else:
-			redraw_ms.append(ms)
-			color_gpu_ms.append(RenderingServer.viewport_get_measured_render_time_gpu(bg_rid))
-			depth_gpu_ms.append(RenderingServer.viewport_get_measured_render_time_gpu(depth_rid))
-	_stats["pan_reuse_ms"] = _percentiles(reuse_ms)
-	_stats["pan_redraw_ms"] = _percentiles(redraw_ms)
-	_stats["pan_color_gpu_ms"] = _percentiles(color_gpu_ms)
-	_stats["pan_depth_gpu_ms"] = _percentiles(depth_gpu_ms)
+	await _measure_pan()
+	await _probe_pan_frames()
 	for p in [Vector2(1.5, 1.5), Vector2(510.5, 1.5), Vector2(1.5, 510.5), Vector2(510.5, 510.5)]:
 		await _focus(p, 3)
 		_check(_solid_pixel(_world(p)), "最大拡大でも大地図の端が映る %s" % p)
@@ -211,6 +191,7 @@ func _probe_large() -> void:
 	_stats["patch_draw_ms"] = _view.patch_draw_ms
 	var shifted: Vector2 = _world(Vector2(local) + Vector2(0.5, 0.5))
 	_check(shifted.y < old.y - 48.0 and _solid_pixel(shifted), "画面内の高い変更で色と深度が同時に動く")
+	await _probe_first_liquid(local)
 	_patch_height(remote, 170, "dirt")
 	await _frame()
 	await _focus(Vector2(remote), 0)
@@ -219,6 +200,57 @@ func _probe_large() -> void:
 	_check(_view.renderer.ground_at(updated.x, updated.y) > 150 and _world(updated).y < 0.0
 		and _solid_pixel(_world(updated)) and new_color.r > new_color.g and _atlas_matches_tiles(remote),
 		"画面外で土に変えて初期の画像より高くした地面を、移動後に色と奥行きへ反映する")
+
+
+func _measure_pan() -> void:
+	var reuse_ms := []
+	var redraw_ms := []
+	var color_gpu_ms := []
+	var depth_gpu_ms := []
+	var runs := []
+	var repeats := 1
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("pan-repeats="):
+			repeats = clampi(int(arg.get_slice("=", 1)), 1, 5)
+	var bg_rid: RID = _view._bg_vp.get_viewport_rid()
+	var depth_rid: RID = _view._depth_vp.get_viewport_rid()
+	for rid in [bg_rid, depth_rid]:
+		RenderingServer.viewport_set_measure_render_time(rid, true)
+	for i in repeats:
+		await _focus(Vector2(112, 126), 0)
+		var reuse := []
+		var moved := []
+		for j in 24:
+			var start := Time.get_ticks_usec()
+			var before := _origin()
+			_battle.camera.position += Vector2(74, 30)
+			await _frame()
+			var ms := (Time.get_ticks_usec() - start) / 1000.0
+			if before == _origin():
+				reuse.append(ms)
+			else:
+				moved.append(ms)
+				color_gpu_ms.append(RenderingServer.viewport_get_measured_render_time_gpu(bg_rid))
+				depth_gpu_ms.append(RenderingServer.viewport_get_measured_render_time_gpu(depth_rid))
+		reuse_ms.append_array(reuse)
+		redraw_ms.append_array(moved)
+		runs.append([_percentiles(reuse), _percentiles(moved)])
+	_stats["pan_reuse_ms"] = _percentiles(reuse_ms)
+	_stats["pan_redraw_ms"] = _percentiles(redraw_ms)
+	_stats["pan_color_gpu_ms"] = _percentiles(color_gpu_ms)
+	_stats["pan_depth_gpu_ms"] = _percentiles(depth_gpu_ms)
+	_stats["pan_runs_ms"] = runs
+
+
+func _probe_first_liquid(local: Vector2i) -> void:
+	_patch_height(local, 72, "water")
+	await _frame()
+	var sample := _world(Vector2(local) + Vector2(0.5, 0.5))
+	var color := _pixel(_view._bg_vp.get_texture().get_image(), sample)
+	var keys: Array = _view.renderer._chunk_tex.keys()
+	_check(_view.renderer._shore_images_needed and keys.any(func(key): return key.x == 1)
+		and keys.any(func(key): return key.x == 2) and _solid_pixel(sample) and color.b > color.g,
+		"乾いた地図で初めて水が出たコマから岸の色と奥行きを揃える")
 
 
 func _probe_reveal() -> void:
@@ -252,6 +284,49 @@ func _patch_height(tile: Vector2i, height: int, terrain := "") -> void:
 				_battle.sim.map.terrain[index] = terrain
 			cells.append(Vector2i(x, y))
 	_view.terrain_changed(cells)
+
+
+# 画像の読み出しはパンの時間計測と分離する。移動中も同じ世界ピクセルを色と深度から読む。
+func _probe_pan_frames() -> void:
+	await _focus(Vector2(142, 168), 0)
+	var reference := SubViewport.new()
+	reference.size = Vector2i(16, 16)
+	reference.transparent_bg = true
+	reference.disable_3d = true
+	reference.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var canvas := ResolutionSample.new()
+	canvas.view = _view
+	canvas.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	reference.add_child(canvas)
+	root.add_child(reference)
+	var blank := 0
+	var stale_depth := 0
+	var stale_color := 0
+	var shifted := 0
+	for frame in 24:
+		var before := _origin()
+		_battle.camera.position += Vector2(74, 30)
+		await _frame()
+		shifted += int(before != _origin())
+		var world: Vector2 = _battle.camera.position.floor() + Vector2(0.5, 0.5)
+		var color := _pixel(_view._bg_vp.get_texture().get_image(), world)
+		var depth := _pixel(_view.depth_tex.get_image(), world)
+		if color.a < 0.99 or depth.b <= 0.5:
+			blank += 1
+		else:
+			var actual: float = (world.y - _view.off.y + 4.0 * _view.step) / (_view.ts.tile_h / 2.0) + 16.0
+			stale_depth += int(absf(_read_depth(depth) - actual) > 0.13)
+		canvas.area = Rect2(world.floor() - Vector2(8, 8), Vector2(16, 16))
+		canvas.position = -canvas.area.position
+		canvas.queue_redraw()
+		reference.render_target_update_mode = SubViewport.UPDATE_ONCE
+		await _frame()
+		var expected := reference.get_texture().get_image().get_pixel(8, 8)
+		stale_color += int(color != expected or expected.a < 0.99)
+	reference.queue_free()
+	_stats["pan_frames"] = {"empty": blank, "stale_depth": stale_depth, "stale_color": stale_color, "shifted": shifted}
+	_check(shifted > 0 and blank == 0 and stale_depth == 0 and stale_color == 0,
+		"連続パンの24コマで色・深度が同じ世界座標を描き、空白がない")
 
 
 func _percentiles(samples: Array) -> Array:
