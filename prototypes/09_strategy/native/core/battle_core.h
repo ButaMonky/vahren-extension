@@ -125,6 +125,7 @@ struct UnitType {
 	PiercingDef piercing;
 	AreaBurstDef area_burst;
 	SummonWave summon_wave;
+	float ally_heal_amount = 0;
 	float hp = 1, atk = 1, def = 0, reach = 0.3f, cooldown = 1, speed = 1, radius = 0.5f;
 	bool ranged = false;
 	bool fly = false;
@@ -225,7 +226,7 @@ struct Squad {
 
 // 表示側へ渡す「この刻みに起きたこと」
 // 効果による体力増減は EV_EFFECT で通知する。b は対象、value は増減量。
-enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4 };
+enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5 };
 constexpr int HIT_IMPACT_ONLY = 4;  // 追尾弾や範囲技は命中の光だけ出し、攻撃線は描かない。
 struct Event {
 	int type = 0, a = 0, b = 0, flags = 0;   // HIT: a=攻撃した b=された flags=1:飛び道具 2:高所  DEATH: a  PROMOTE: a=部隊 b=新しい隊長  HAZARD: b=受けた value=ダメージ
@@ -332,6 +333,7 @@ private:
 	Rng rng;
 	float dt = 1.0f / 30.0f;
 	bool has_fixed_strikes = false;
+	bool has_ally_healers = false;
 	std::vector<HomingShot> shots;
 	std::vector<PiercingShot> piercings;
 	// 貫通弾が進む刻みだけ、移動後の位置で区画を作る。
@@ -393,6 +395,7 @@ private:
 	float build_piercing_grid();
 	void advance_piercing_shots();
 	void advance_area_bursts();
+	void resolve_ally_heals();
 	void resolve_summon_waves();
 	std::vector<Vec2> summon_positions(const Unit &source, const UnitType &child, int count) const;
 	void move_to(Unit &u, Vec2 goal, float mult);

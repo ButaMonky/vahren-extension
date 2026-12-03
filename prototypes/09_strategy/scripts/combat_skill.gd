@@ -7,6 +7,7 @@ const PULSE_COUNT_MAX := 8
 const PULSE_INTERVAL_DEFAULT := 0.50
 const PIERCING_HITS_MAX := 32
 const PIERCING_HITS_DEFAULT := 3
+const HEAL_AMOUNT_MAX := 10000.0
 
 
 # 槍の届く固定点と発動時刻の初期値。
@@ -29,6 +30,11 @@ static func piercing_shot(name: String) -> Dictionary:
 # 対象のいた位置で円が広がる技の初期値。
 static func area_burst(name: String) -> Dictionary:
 	return {"name": name, "kind": "area_burst", "reach": 6.0, "radius": 2.0, "windup": 0.5}
+
+
+# 傷を負っている味方を一人回復する技の初期値。
+static func ally_heal(name: String) -> Dictionary:
+	return {"name": name, "kind": "ally_heal", "reach": 6.0, "amount": 25.0}
 
 
 # 自分のそばに一時部隊を呼ぶ技の初期値。
@@ -55,6 +61,8 @@ static func native_method(kind: String, pulse_count := 1) -> StringName:
 			return &"set_area_burst_repeat" if pulse_count > 1 else &"get_area_bursts"
 		"summon_wave":
 			return &"get_summon_sources"
+		"ally_heal":
+			return &"get_heal_events"
 	return &""
 
 
@@ -74,6 +82,8 @@ static func valid(value: Variant) -> bool:
 			return _within(value.get("radius"), 0.05, 8.0) and _within(value.get("windup"), 0.01, 10.0) \
 				and _whole_within(value.get("pulse_count", 1), 1, PULSE_COUNT_MAX) \
 				and _within(value.get("pulse_interval", PULSE_INTERVAL_DEFAULT), 0.10, 3.00)
+		"ally_heal":
+			return _within(value.get("amount"), 1.0, HEAL_AMOUNT_MAX)
 		"summon_wave":
 			return value.get("unit") is String and not value.unit.strip_edges().is_empty() \
 				and _whole_within(value.get("count"), 1, SUMMON_COUNT_MAX) \
@@ -112,6 +122,7 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	copy["range"] = float(skill.reach)
 	copy.erase("homing_shot")
 	copy.erase("piercing_shot")
+	copy.erase("ally_heal")
 	copy.erase("fixed_strike")
 	copy.erase("area_burst")
 	copy.erase("summon_wave")
@@ -129,6 +140,8 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 				circle["pulse_count"] = pulse_count
 				circle["pulse_interval"] = float(skill.get("pulse_interval", PULSE_INTERVAL_DEFAULT))
 			copy["area_burst"] = circle
+		"ally_heal":
+			copy["ally_heal"] = {"amount": float(skill.amount)}
 		"summon_wave":
 			copy["summon_wave"] = {"unit_type": summoned_type, "count": int(skill.count),
 				"alive_cap": int(skill.alive_cap), "windup": float(skill.windup)}

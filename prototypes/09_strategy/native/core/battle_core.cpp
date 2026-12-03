@@ -104,6 +104,7 @@ void Battle::begin(uint64_t seed) {
 	dt = 1.0f / (float)rules.tick_rate;
 	units.clear();
 	has_fixed_strikes = false;
+	has_ally_healers = false;
 	shots.clear();
 	piercings.clear();
 	pending_area_bursts = 0;
@@ -121,6 +122,7 @@ void Battle::begin(uint64_t seed) {
 int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source) {
 	const UnitType &t = types[type];
 	has_fixed_strikes |= t.fixed_strike.duration > 0 && !t.ranged;
+	has_ally_healers |= t.ally_heal_amount > 0;
 	Unit u;
 	u.id = (int)units.size();
 	u.team = sq.team;
@@ -383,6 +385,9 @@ void Battle::step() {
 	}
 	if (pending_area_bursts > 0) {
 		advance_area_bursts();
+	}
+	if (has_ally_healers) {
+		resolve_ally_heals();
 	}
 	double t4 = now_us();
 	prof[0] += t1 - t0;
@@ -667,13 +672,13 @@ void Battle::update_unit(Unit &u) {
 	}
 	Squad &sq = squads[u.squad];
 	bool is_leader = sq.leader == u.id;
-	int tgt = u.target;
+	int tgt = t.ally_heal_amount > 0 ? -1 : u.target;
 	if (tgt >= 0 && !units[tgt].alive) {
 		tgt = -1;
 		u.target = -1;
 		u.next_search = tick;      // 相手が倒れたら、すぐ次を探す
 	}
-	if (tick >= u.next_search) {
+	if (t.ally_heal_amount <= 0 && tick >= u.next_search) {
 		u.next_search = tick + rules.retarget_interval_ticks;
 		float r = rules.engage_radius + (t.ranged ? t.reach : 0.0f);
 		tgt = nearest_enemy(u, r);
@@ -945,6 +950,55 @@ void Battle::advance_area_bursts() {
 				attack(source, target, true);
 			}
 		}
+	}
+}
+
+// この刻みの攻撃で傷ついた兵も対象にする。治った相手は次の回復者が選び直す。
+void Battle::resolve_ally_heals() {
+	std::array<std::vector<Unit *>, 3> wounded;
+	for (Unit &u : units) {
+		if (u.alive && !u.fixed && u.team >= 0 && u.team < (int)wounded.size() && u.hp < u.max_hp) {
+			wounded[u.team].push_back(&u);
+		}
+	}
+	for (Unit &caster : units) {
+		const UnitType &type = types[caster.type];
+		if (type.ally_heal_amount <= 0 || !caster.alive || caster.fixed || caster.cooldown > 0 ||
+				caster.team < 0 || caster.team >= (int)wounded.size()) {
+			continue;
+		}
+		const float reach = std::max(0.0f, type.reach + caster.m_range);
+		Unit *best = nullptr;
+		float best_loss = 0, best_gap = 0;
+		for (Unit *target : wounded[caster.team]) {
+			const float loss = target->max_hp - target->hp;
+			if (loss <= 0 || loss < best_loss) {
+				continue;
+			}
+			const float gap = std::max(0.0f, caster.pos.distance_to(target->pos) - caster.radius - target->radius);
+			if (gap > reach || (loss == best_loss && gap >= best_gap)) {
+				continue;
+			}
+			// 傷・距離が同じときは、先に出た番号の小さい兵をそのまま使う。
+			best = target;
+			best_loss = loss;
+			best_gap = gap;
+		}
+		if (best == nullptr) {
+			continue;
+		}
+		const float before = best->hp;
+		best->hp = std::min(best->max_hp, before + type.ally_heal_amount);
+		const float recovered = best->hp - before;
+		if (recovered <= 0) {
+			continue;
+		}
+		const Vec2 direction = best->pos - caster.pos;
+		if (direction.length_sq() > 0) {
+			caster.facing = direction.normalized();
+		}
+		caster.cooldown = type.cooldown * caster.m_cooldown;
+		events.push_back({EV_HEAL, caster.id, best->id, 0, recovered});
 	}
 }
 

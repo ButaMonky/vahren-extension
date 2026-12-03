@@ -41,6 +41,10 @@ const SUMMON_FIELDS := [
 	["count", "SkillSummonCount", "一度に呼ぶ数（体）", 1.0, Skill.SUMMON_COUNT_MAX, 1.0],
 	["alive_cap", "SkillSummonAliveCap", "同時に場に残る上限（体）", 1.0, Skill.SUMMON_ALIVE_MAX, 1.0],
 ]
+const HEAL_FIELDS := [
+	["reach", "SkillReach", "回復が届く射程（マス）", 0.05, 20.0],
+	["amount", "SkillHealAmount", "回復量（体力）", 1.0, Skill.HEAL_AMOUNT_MAX],
+]
 const PREVIEW_TICK_RATE := 30.0
 
 class SkillPreview extends Control:
@@ -48,6 +52,10 @@ class SkillPreview extends Control:
 
 	const PULSE_RECENT_TICKS := 4
 	const PULSE_TRACK_HEIGHT := 38.0
+	const HEAL_PREVIEW_LIMIT := 100.0
+	const HEAL_EXAMPLE_HEALTH := [40.0, 100.0, 40.0]
+	const HEAL_EXAMPLE_LABELS := ["傷ついた味方", "無傷の味方", "敵"]
+	const HEAL_EXAMPLE_COLORS := [Color("#73dca1"), Color("#70a8e2"), Color("#ee897f")]
 	var skill: Dictionary
 	var unit_defs: Dictionary
 	var time := 0.0
@@ -267,6 +275,40 @@ class SkillPreview extends Control:
 		draw_string(font, Vector2(12, size.y - 9),
 			"%.2f 秒　命中 %d／%d 体　%s" % [time, hits, targets.size(), status])
 
+	# 射程内にいる三者の例で、傷ついた味方だけに一回分の回復をかける。
+	func heal_preview_health() -> PackedFloat64Array:
+		var health := PackedFloat64Array(HEAL_EXAMPLE_HEALTH)
+		if time * PREVIEW_TICK_RATE >= 1.0:
+			health[0] = minf(HEAL_PREVIEW_LIMIT, health[0] + float(skill.amount))
+		return health
+
+	# 射程内でも無傷の味方と敵は回復せず、回復に溜め時間は要らない。
+	func _draw_heal() -> void:
+		var origin := Vector2(37, size.y * 0.39)
+		var end := Vector2(size.x - 35, origin.y)
+		var font := get_theme_default_font()
+		var health := heal_preview_health()
+		var healed := health[0] - HEAL_EXAMPLE_HEALTH[0]
+		draw_dashed_line(origin, end, Color("#526579"), 1.5)
+		draw_circle(origin, 6.0, Color("#70a8e2"))
+		draw_line(end - Vector2(0, 11), end + Vector2(0, 11), Color("#70a8e2"), 2.0)
+		draw_string(font, Vector2(12, 19), "左：術者　射程内の例（%.2f マス）" % float(skill.reach))
+		for i in health.size():
+			var point := origin.lerp(end, (float(i) + 1.0) * 0.26)
+			var tint: Color = HEAL_EXAMPLE_COLORS[i]
+			draw_circle(point, 6.0, tint, true, -1.0, true)
+			if i == 0 and healed > 0.0:
+				draw_circle(point, 12.0, tint, false, 2.0, true)
+			var bar := Rect2(point + Vector2(-26, 16), Vector2(52, 4))
+			draw_rect(bar, Color("#49576b"))
+			draw_rect(Rect2(bar.position, Vector2(bar.size.x * health[i] / HEAL_PREVIEW_LIMIT, bar.size.y)), tint)
+			draw_string(font, point + Vector2(-53, 37), HEAL_EXAMPLE_LABELS[i],
+				HORIZONTAL_ALIGNMENT_CENTER, 106, 14)
+			draw_string(font, point + Vector2(-53, 54), "%.2f／100" % health[i],
+				HORIZONTAL_ALIGNMENT_CENTER, 106, 14)
+		var status := "傷ついた味方1体を回復" if healed == 0.0 else "傷ついた味方に ＋%.2f" % healed
+		draw_string(font, Vector2(12, size.y - 9), "%.2f 秒　%s" % [time, status])
+
 	# 足場によって位置が変わる召喚は、術者と呼ぶ数の模式図にする。
 	func _draw_summon() -> void:
 		var center := Vector2(size.x * 0.5, size.y * 0.42)
@@ -299,6 +341,9 @@ class SkillPreview extends Control:
 			"summon_wave":
 				_draw_summon()
 				return
+			"ally_heal":
+				_draw_heal()
+				return
 		var scale := (size.x - 88.0) / maxf(6.0, float(skill.reach) + float(skill.radius))
 		var target := origin + Vector2(float(skill.reach) * scale, 0)
 		draw_line(origin, target, Color("#819bb6"), 2.0)
@@ -321,13 +366,14 @@ func _ready() -> void:
 	_skills = OptionButton.new()
 	layout.add_child(_skills)
 	_skills.item_selected.connect(func(i: int): _show_skill(String(_skills.get_item_metadata(i))))
-	var add_row := HBoxContainer.new()
+	var add_row := HFlowContainer.new()
 	layout.add_child(add_row)
 	_button(add_row, "槍突きを追加", _add_skill.bind("spear", "槍突き", Skill.spear))
 	_button(add_row, "追尾弾を追加", _add_skill.bind("homing", "追尾弾", Skill.homing_shot))
 	_button(add_row, "貫通弾を追加", _add_skill.bind("piercing", "貫通弾", Skill.piercing_shot))
 	_button(add_row, "範囲技を追加", _add_skill.bind("area", "範囲技", Skill.area_burst))
 	_button(add_row, "召喚を追加", _add_summon)
+	_button(add_row, "回復を追加", _add_skill.bind("heal", "回復", Skill.ally_heal))
 	_settings = VBoxContainer.new()
 	layout.add_child(_settings)
 	var row := HBoxContainer.new()
@@ -448,6 +494,7 @@ func _show_skill(id: String) -> void:
 		"piercing_shot": fields = PROJECTILE_FIELDS + [PIERCING_HITS_FIELD]
 		"area_burst": fields = AREA_FIELDS
 		"summon_wave": fields = SUMMON_FIELDS
+		"ally_heal": fields = HEAL_FIELDS
 	for spec: Array in fields:
 		var label := Label.new()
 		label.text = spec[2]
@@ -467,7 +514,7 @@ func _show_skill(id: String) -> void:
 	preview.unit_defs = unit_defs
 	if summoning:
 		_add_summon_picker(grid, skill, preview)
-	preview.custom_minimum_size.y = 142 if area else 104
+	preview.custom_minimum_size.y = 142 if area else 126 if skill.kind == "ally_heal" else 104
 	_settings.add_child(preview)
 	var seek := HSlider.new()
 	seek.name = "SkillPreviewTime"
@@ -512,6 +559,8 @@ func _preview_duration(skill: Dictionary) -> float:
 		return SkillPreview.area_preview_duration(skill)
 	if skill.kind == "summon_wave":
 		return float(SkillPreview.windup_frame(float(skill.windup))) / PREVIEW_TICK_RATE + 0.25
+	if skill.kind == "ally_heal":
+		return 0.35
 	return skill.duration
 
 
