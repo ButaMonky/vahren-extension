@@ -5,6 +5,8 @@ const SUMMON_COUNT_MAX := 12
 const SUMMON_ALIVE_MAX := 24
 const PULSE_COUNT_MAX := 8
 const PULSE_INTERVAL_DEFAULT := 0.50
+const PIERCING_HITS_MAX := 32
+const PIERCING_HITS_DEFAULT := 3
 
 
 # 槍の届く固定点と発動時刻の初期値。
@@ -16,6 +18,12 @@ static func spear(name: String) -> Dictionary:
 # 追尾弾の射程、速さ、総飛距離の初期値。
 static func homing_shot(name: String) -> Dictionary:
 	return {"name": name, "kind": "homing_shot", "reach": 7.0, "speed": 8.0, "distance": 13.0}
+
+
+# 発射時の向きに直進し、複数の敵に命中する技の初期値。
+static func piercing_shot(name: String) -> Dictionary:
+	return {"name": name, "kind": "piercing_shot", "reach": 7.0, "speed": 12.0, "distance": 12.0,
+		"max_hits": PIERCING_HITS_DEFAULT}
 
 
 # 対象のいた位置で円が広がる技の初期値。
@@ -41,6 +49,8 @@ static func native_method(kind: String, pulse_count := 1) -> StringName:
 	match kind:
 		"homing_shot":
 			return &"get_homing_shots"
+		"piercing_shot":
+			return &"get_piercing_shots"
 		"area_burst":
 			return &"set_area_burst_repeat" if pulse_count > 1 else &"get_area_bursts"
 		"summon_wave":
@@ -56,7 +66,10 @@ static func valid(value: Variant) -> bool:
 		return false
 	match value.get("kind"):
 		"homing_shot":
-			return _within(value.get("speed"), 0.1, 120.0) and _within(value.get("distance"), 0.1, 120.0)
+			return _valid_projectile(value)
+		"piercing_shot":
+			return _valid_projectile(value) and _whole_within(value.get("max_hits", PIERCING_HITS_DEFAULT),
+				1, PIERCING_HITS_MAX)
 		"area_burst":
 			return _within(value.get("radius"), 0.05, 8.0) and _within(value.get("windup"), 0.01, 10.0) \
 				and _whole_within(value.get("pulse_count", 1), 1, PULSE_COUNT_MAX) \
@@ -73,6 +86,11 @@ static func valid(value: Variant) -> bool:
 				and _within(value.get("hit_end"), float(value.hit_start), float(value.duration)) \
 				and value.hit_start < value.hit_end
 	return false
+
+
+# 弾の速さと飛ぶ距離は、追尾弾と貫通弾で同じ範囲にする。
+static func _valid_projectile(value: Dictionary) -> bool:
+	return _within(value.get("speed"), 0.1, 120.0) and _within(value.get("distance"), 0.1, 120.0)
 
 
 # JSON の整数と小数の両方を受け取る。
@@ -93,6 +111,7 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 		return copy
 	copy["range"] = float(skill.reach)
 	copy.erase("homing_shot")
+	copy.erase("piercing_shot")
 	copy.erase("fixed_strike")
 	copy.erase("area_burst")
 	copy.erase("summon_wave")
@@ -100,6 +119,9 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	match skill.kind:
 		"homing_shot":
 			copy["homing_shot"] = {"speed": skill.speed, "distance": skill.distance}
+		"piercing_shot":
+			copy["piercing_shot"] = {"speed": skill.speed, "distance": skill.distance,
+				"max_hits": int(skill.get("max_hits", PIERCING_HITS_DEFAULT))}
 		"area_burst":
 			var circle := {"radius": skill.radius, "windup": skill.windup}
 			var pulse_count := int(skill.get("pulse_count", 1))

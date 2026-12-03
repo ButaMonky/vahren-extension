@@ -103,6 +103,7 @@ public:
 	PackedVector2Array get_positions() const;
 	PackedFloat32Array get_fixed_strikes() const;
 	PackedVector2Array get_homing_shots() const;
+	PackedFloat32Array get_piercing_shots() const;
 	PackedFloat32Array get_area_bursts() const;
 	PackedFloat32Array get_area_impacts() const;
 	PackedInt32Array get_summon_sources() const;

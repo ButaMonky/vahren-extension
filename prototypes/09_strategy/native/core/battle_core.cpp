@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace vx {
 
@@ -104,6 +105,7 @@ void Battle::begin(uint64_t seed) {
 	units.clear();
 	has_fixed_strikes = false;
 	shots.clear();
+	piercings.clear();
 	pending_area_bursts = 0;
 	pending_summons = 0;
 	impacts.clear();
@@ -376,6 +378,9 @@ void Battle::step() {
 	if (!shots.empty()) {
 		advance_homing_shots();
 	}
+	if (!piercings.empty()) {
+		advance_piercing_shots();
+	}
 	if (pending_area_bursts > 0) {
 		advance_area_bursts();
 	}
@@ -394,6 +399,7 @@ void Battle::step() {
 	check_end();
 	if (winner != -1) {
 		shots.clear();
+		piercings.clear();
 		if (pending_area_bursts > 0) {
 			for (Unit &u : units) {
 				u.area_burst = {};
@@ -491,7 +497,7 @@ void Battle::build_grid() {
 
 int Battle::nearest_enemy(const Unit &u, float r) const {
 	const UnitType &type = types[u.type];
-	const bool needs_live_target = type.homing.speed > 0 || type.area_burst.windup > 0 ||
+	const bool needs_live_target = type.homing.speed > 0 || type.piercing.speed > 0 || type.area_burst.windup > 0 ||
 			(type.summon_wave.unit_type >= 0 && u.summon_source < 0);
 	int best = -1;
 	float best_d = r;
@@ -685,6 +691,12 @@ void Battle::update_unit(Unit &u) {
 					u.strike = { tick, o.id, o.pos, false };
 				} else if (t.homing.speed > 0) {
 					shots.push_back({ u.id, o.id, tick, u.pos, t.homing.distance });
+				} else if (t.piercing.speed > 0) {
+					Vec2 direction = u.facing.normalized();
+					if (direction.length_sq() == 0.0f) {
+						direction = {1, 0};
+					}
+					piercings.push_back({u.id, tick, u.pos, direction});
 				} else if (t.area_burst.windup > 0) {
 					// 小数の丸めで、刻みちょうどの設定が次の刻みにずれないようにする。
 					const int delay = std::max(1, (int)std::ceil(t.area_burst.windup * rules.tick_rate - 1e-7));
@@ -789,6 +801,117 @@ void Battle::advance_homing_shots() {
 		shots[kept++] = shot;
 	}
 	shots.resize(kept);
+}
+
+// 歩く処理の区画と分け、ユニットの高さ・通常の索敵には触れない。
+float Battle::build_piercing_grid() {
+	if (piercing_head.size() != head.size()) {
+		piercing_head.assign(head.size(), -1);
+		piercing_cells.clear();
+	}
+	for (int cell : piercing_cells) {
+		piercing_head[cell] = -1;
+	}
+	piercing_cells.clear();
+	piercing_next.resize(units.size());
+	float radius = 0;
+	for (const Unit &target : units) {
+		if (!target.alive) {
+			continue;
+		}
+		const int cell = cidx(target.pos);
+		if (piercing_head[cell] == -1) {
+			piercing_cells.push_back(cell);
+		}
+		piercing_next[target.id] = piercing_head[cell];
+		piercing_head[cell] = target.id;
+		radius = std::max(radius, target.radius);
+	}
+	return radius;
+}
+
+// 発射点から測った、線分と体の円が最初に触れる距離。縁と終点も含む。
+static double piercing_contact(const PiercingShot &shot, const Unit &target, double end) {
+	const double dx = shot.direction.x, dy = shot.direction.y;
+	const double x = (double)target.pos.x - shot.origin.x;
+	const double y = (double)target.pos.y - shot.origin.y;
+	const double scale = dx * dx + dy * dy;
+	const double cross = x * dy - y * dx;
+	const double discriminant = scale * (double)target.radius * target.radius - cross * cross;
+	if (discriminant < 0) {
+		return end + 1;
+	}
+	const double along = x * dx + y * dy;
+	const double half = std::sqrt(discriminant);
+	if ((along + half) / scale < shot.traveled) {
+		return end + 1;
+	}
+	return std::max(shot.traveled, (along - half) / scale);
+}
+
+// 発射順・接触した順・同時なら番号順。前の弾で倒れた相手は次の弾で叩かない。
+void Battle::advance_piercing_shots() {
+	size_t kept = 0;
+	float max_radius = -1;
+	std::vector<std::pair<double, int>> contacts;
+	for (PiercingShot shot : piercings) {
+		if (shot.launched == tick) {
+			piercings[kept++] = shot;
+			continue;
+		}
+		if (max_radius < 0) {
+			max_radius = build_piercing_grid();
+		}
+		Unit &source = units[shot.source];
+		const PiercingDef &def = types[source.type].piercing;
+		const double dx = shot.direction.x, dy = shot.direction.y;
+		double limit = def.distance;
+		if (dx != 0) {
+			limit = std::min(limit, ((dx > 0 ? W : 0) - (double)shot.origin.x) / dx);
+		}
+		if (dy != 0) {
+			limit = std::min(limit, ((dy > 0 ? H : 0) - (double)shot.origin.y) / dy);
+		}
+		const double end = std::min(limit, shot.traveled + (double)def.speed / rules.tick_rate);
+		const double x0 = shot.origin.x + dx * shot.traveled, x1 = shot.origin.x + dx * end;
+		const double y0 = shot.origin.y + dy * shot.traveled, y1 = shot.origin.y + dy * end;
+		const int left = std::clamp((int)std::floor(std::min(x0, x1) - max_radius), 0, W - 1);
+		const int right = std::clamp((int)std::floor(std::max(x0, x1) + max_radius), 0, W - 1);
+		const int top = std::clamp((int)std::floor(std::min(y0, y1) - max_radius), 0, H - 1);
+		const int bottom = std::clamp((int)std::floor(std::max(y0, y1) + max_radius), 0, H - 1);
+		contacts.clear();
+		const auto hit_end = shot.hit_ids.begin() + shot.hit_count;
+		for (int y = top; y <= bottom; y++) {
+			for (int x = left; x <= right; x++) {
+				for (int id = piercing_head[y * W + x]; id >= 0; id = piercing_next[id]) {
+					const Unit &target = units[id];
+					if (!target.alive || target.team == source.team ||
+							(target.fixed && !target.auto_target && !ordered_target(source, target)) ||
+							std::find(shot.hit_ids.begin(), hit_end, id) != hit_end) {
+						continue;
+					}
+					const double contact = piercing_contact(shot, target, end);
+					if (contact <= end) {
+						contacts.emplace_back(contact, id);
+					}
+				}
+			}
+		}
+		std::sort(contacts.begin(), contacts.end());
+		for (const auto &entry : contacts) {
+			Unit &target = units[entry.second];
+			attack(source, target, true);
+			shot.hit_ids[shot.hit_count++] = target.id;
+			if (shot.hit_count == def.max_hits) {
+				break;
+			}
+		}
+		if (shot.hit_count < def.max_hits && end < limit) {
+			shot.traveled = end;
+			piercings[kept++] = shot;
+		}
+	}
+	piercings.resize(kept);
 }
 
 // 溜めの終わりに、固定した円とその刻みの体の位置を比べる。発動者も命中者も番号の順。
@@ -1166,6 +1289,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	zones.clear();
 	hazards.clear();
 	shots.clear();
+	piercings.clear();
 	pending_area_bursts = 0;
 	pending_summons = 0;
 	impacts.clear();
@@ -1455,6 +1579,19 @@ std::string Battle::checksum() const {
 		mix((int64_t)std::llround(shot.pos.x * 100000.0));
 		mix((int64_t)std::llround(shot.pos.y * 100000.0));
 		mix((int64_t)std::llround(shot.left * 100000.0));
+	}
+	for (const PiercingShot &shot : piercings) {
+		mix(shot.source);
+		mix(shot.launched);
+		mix((int64_t)std::llround(shot.origin.x * 100000.0));
+		mix((int64_t)std::llround(shot.origin.y * 100000.0));
+		mix((int64_t)std::llround(shot.direction.x * 100000.0));
+		mix((int64_t)std::llround(shot.direction.y * 100000.0));
+		mix((int64_t)std::llround(shot.traveled * 100000.0));
+		mix(shot.hit_count);
+		for (int i = 0; i < shot.hit_count; i++) {
+			mix(shot.hit_ids[i]);
+		}
 	}
 	if (pending_area_bursts > 0) {
 		for (const Unit &u : units) {

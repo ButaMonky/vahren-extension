@@ -51,6 +51,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_positions"), &BattleNative::get_positions);
 	ClassDB::bind_method(D_METHOD("get_fixed_strikes"), &BattleNative::get_fixed_strikes);
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
+	ClassDB::bind_method(D_METHOD("get_piercing_shots"), &BattleNative::get_piercing_shots);
 	ClassDB::bind_method(D_METHOD("get_area_bursts"), &BattleNative::get_area_bursts);
 	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
 	ClassDB::bind_method(D_METHOD("get_summon_sources"), &BattleNative::get_summon_sources);
@@ -228,6 +229,20 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			u.homing = { speed, distance };
 		}
 	}
+	const Variant piercing_value = t.get("piercing_shot", Variant());
+	if (u.ranged && piercing_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary piercing = piercing_value;
+		const float speed = (float)piercing.get("speed", 0);
+		const float distance = (float)piercing.get("distance", 0);
+		const Variant limit = piercing.get("max_hits", 3);
+		if (limit.get_type() == Variant::INT || limit.get_type() == Variant::FLOAT) {
+			const double max_hits = (double)limit;
+			if (speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f &&
+					max_hits >= 1 && max_hits <= vx::PIERCING_SHOT_MAX_HITS && max_hits == std::floor(max_hits)) {
+				u.piercing = {speed, distance, (int)max_hits};
+			}
+		}
+	}
 	const Variant area_value = t.get("area_burst", Variant());
 	if (u.ranged && area_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary area = area_value;
@@ -304,6 +319,22 @@ PackedVector2Array BattleNative::get_homing_shots() const {
 		out[i] = Vector2(shots[i].pos.x, shots[i].pos.y);
 	}
 	return positions;
+}
+
+// 現在位置と、発射時に固定した向きの4つで一件。
+PackedFloat32Array BattleNative::get_piercing_shots() const {
+	const auto &shots = battle.piercing_shots();
+	PackedFloat32Array result;
+	result.resize(shots.size() * 4);
+	float *out = result.ptrw();
+	for (const vx::PiercingShot &shot : shots) {
+		const vx::Vec2 pos = shot.position();
+		*out++ = pos.x;
+		*out++ = pos.y;
+		*out++ = shot.direction.x;
+		*out++ = shot.direction.y;
+	}
+	return result;
 }
 
 // 発動者・地面に固定した中心・半径・経過秒の5つで一件。
