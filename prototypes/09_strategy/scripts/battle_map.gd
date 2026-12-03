@@ -1039,7 +1039,7 @@ class EditorGrid:
 
 # ---------- 保存（マップエディター用） ----------
 # 読み込んだときと同じ形（vahren-map 版1）の辞書にする。地形は1文字の記号に置き換える
-func _encode_rows(ground: Array, levels: PackedInt32Array, edges: PackedByteArray) -> Dictionary:
+func _encode_rows(ground: Array, levels: PackedInt32Array, edges: PackedByteArray, size: Vector2i) -> Dictionary:
 	var palette := {}      # 地形ID → 記号
 	var symbols := "gdfrwskmpnabcehijloqtuvxyz0123456789"
 	var used: Array[String] = []
@@ -1058,14 +1058,14 @@ func _encode_rows(ground: Array, levels: PackedInt32Array, edges: PackedByteArra
 	var terrain_row := PackedStringArray()
 	var edge_row := PackedStringArray()
 	var level_row := PackedByteArray()
-	terrain_row.resize(width)
-	edge_row.resize(width)
-	level_row.resize(width)
+	terrain_row.resize(size.x)
+	edge_row.resize(size.x)
+	level_row.resize(size.x)
 	var edge_symbols := PackedStringArray()
 	for value in 256: edge_symbols.append(str(value))
-	for y in height:
-		var start := y * width
-		for x in width:
+	for y in size.y:
+		var start := y * size.x
+		for x in size.x:
 			var i := start + x
 			terrain_row[x] = palette[ground[i]]
 			level_row[x] = clampi(levels[i],0,255)
@@ -1086,7 +1086,23 @@ func editor_snapshot() -> Dictionary:
 
 
 func to_dict(ground: Array = terrain, levels: PackedInt32Array = heights, edges: PackedByteArray = edge) -> Dictionary:
-	return _map_dict(_encode_rows(ground, levels, edges), true)
+	return _map_dict(_encode_rows(ground, levels, edges, Vector2i(width, height)), true)
+
+
+# 退避時の地図を、従来と同じキー順・地面の文字列で組み立てる。
+func encode_saved_grid(snapshot: Dictionary) -> Dictionary:
+	var encoded := {}
+	for key: Variant in snapshot:
+		if key == "_editor_grid":
+			var grid: EditorGrid = snapshot[key]
+			encoded.merge(_encode_rows(grid.terrain, grid.heights, grid.edge, Vector2i(snapshot.size[0], snapshot.size[1])))
+		else:
+			if key == "terrain_overrides":
+				Footprint.set_ranges(encoded, snapshot._editor_grid.holes)
+			encoded[key] = snapshot[key]
+	if not snapshot.has("terrain_overrides"):
+		Footprint.set_ranges(encoded, snapshot._editor_grid.holes)
+	return encoded
 
 
 # 地図に置いた物をイベント用の名前で取る。名前が重なった地図のときは対象を決めない。
