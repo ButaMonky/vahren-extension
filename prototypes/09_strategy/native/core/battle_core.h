@@ -358,6 +358,8 @@ public:
 	bool set_area_burst_repeat(int type, int count, double interval);
 	void begin(uint64_t seed);
 	int add_squad(int team, int leader_type, Vec2 pos, Vec2 facing);
+	int add_fixed_structure(int team, int type, Vec2 pos, bool auto_target);
+	bool retire_fixed_structures(const std::vector<int> &unit_ids);
 	void add_troops(int squad, const std::vector<int> &types);   // 隊列を組んで兵を並べる
 	// 隊列の形（add_troops の前に）。0 = かたまり（隊長の後ろに数列） 1 = 横一列（隊長の左右に並ぶ。城壁の上など）
 	void set_squad_formation(int squad, int kind) { if (squad >= 0 && squad < (int)squads.size()) squads[squad].form = kind; }
@@ -529,7 +531,7 @@ private:
 	void apply_hazards();
 	void kill(Unit &o);
 	void check_end();
-	int add_unit(Squad &sq, int type, Vec2 p, int summon_source = -1);
+	int add_unit(Squad &sq, int type, Vec2 p, int summon_source = -1, bool fixed = false);
 	void heap_push(int64_t v);
 	int64_t heap_pop();
 	int octile(int a, int b) const;

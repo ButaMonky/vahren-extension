@@ -29,6 +29,8 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_area_burst_repeat", "type", "count", "interval"), &BattleNative::set_area_burst_repeat);
 	ClassDB::bind_method(D_METHOD("begin", "seed"), &BattleNative::begin);
 	ClassDB::bind_method(D_METHOD("add_squad", "team", "leader_type", "pos", "facing"), &BattleNative::add_squad);
+	ClassDB::bind_method(D_METHOD("add_fixed_structure", "team", "type", "pos", "auto_target"), &BattleNative::add_fixed_structure);
+	ClassDB::bind_method(D_METHOD("retire_fixed_structures", "unit_ids"), &BattleNative::retire_fixed_structures);
 	ClassDB::bind_method(D_METHOD("add_troops", "squad", "types"), &BattleNative::add_troops);
 	ClassDB::bind_method(D_METHOD("finish_setup"), &BattleNative::finish_setup);
 	ClassDB::bind_method(D_METHOD("step"), &BattleNative::step);
@@ -75,6 +77,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_facings"), &BattleNative::get_facings);
 	ClassDB::bind_method(D_METHOD("get_hp"), &BattleNative::get_hp);
 	ClassDB::bind_method(D_METHOD("get_alive"), &BattleNative::get_alive);
+	ClassDB::bind_method(D_METHOD("get_fixed_units"), &BattleNative::get_fixed_units);
 	ClassDB::bind_method(D_METHOD("get_effects"), &BattleNative::get_effects);
 	ClassDB::bind_method(D_METHOD("get_unit_info"), &BattleNative::get_unit_info);
 	ClassDB::bind_method(D_METHOD("get_regions", "mt"), &BattleNative::get_regions, DEFVAL(0));
@@ -413,6 +416,16 @@ void BattleNative::begin(int64_t seed) { battle.begin((uint64_t)seed); }
 
 int BattleNative::add_squad(int team, int leader_type, Vector2 pos, Vector2 facing) {
 	return battle.add_squad(team, leader_type, vx::Vec2(pos.x, pos.y), vx::Vec2(facing.x, facing.y));
+}
+
+int BattleNative::add_fixed_structure(int team, int type, Vector2 pos, bool auto_target) {
+	return battle.add_fixed_structure(team, type, vx::Vec2(pos.x, pos.y), auto_target);
+}
+
+bool BattleNative::retire_fixed_structures(const PackedInt32Array &unit_ids) {
+	std::vector<int> ids(unit_ids.size());
+	for (int i = 0; i < unit_ids.size(); i++) ids[i] = unit_ids[i];
+	return battle.retire_fixed_structures(ids);
 }
 
 void BattleNative::add_troops(int squad, const PackedInt32Array &types) {
@@ -789,6 +802,14 @@ PackedInt32Array BattleNative::get_effects() const {
 	for (size_t i = 0; i < battle.units.size(); i++) {
 		w[i] = (int32_t)battle.units[i].effects;
 	}
+	return a;
+}
+
+PackedByteArray BattleNative::get_fixed_units() const {
+	PackedByteArray a;
+	a.resize(battle.units.size());
+	uint8_t *w = a.ptrw();
+	for (size_t i = 0; i < battle.units.size(); i++) w[i] = battle.units[i].fixed ? 1 : 0;
 	return a;
 }
 

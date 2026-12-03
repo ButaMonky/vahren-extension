@@ -127,7 +127,7 @@ void Battle::begin(uint64_t seed) {
 	}
 }
 
-int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source) {
+int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed) {
 	const UnitType &t = types[type];
 	has_fixed_strikes |= t.fixed_strike.duration > 0 && !t.ranged;
 	has_ally_healers |= t.ally_heal_amount > 0;
@@ -138,14 +138,15 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source) {
 	u.type = type;
 	u.squad = sq.id;
 	u.summon_source = summon_source;
-	u.pos = landing(p,t.fly ? 1 : t.mt);
+	u.pos = fixed ? p : landing(p,t.fly ? 1 : t.mt);
 	u.hp = t.hp;
 	u.max_hp = t.hp;
 	u.radius = t.radius;
 	u.fly = t.fly;
+	u.fixed = fixed;
 	u.mt = t.fly ? 1 : (layer(t.mt) != nullptr ? t.mt : 0);
 	// 召喚時の初期状態で既存の部隊が使う乱数列を進めない。
-	u.cooldown = summon_source < 0 ? rng.range(0.0f, t.cooldown) : t.cooldown;
+	u.cooldown = summon_source < 0 && !fixed ? rng.range(0.0f, t.cooldown) : t.cooldown;
 	u.facing = sq.facing;
 	u.next_search = u.id % std::max(1, rules.retarget_interval_ticks);
 	sq.members.push_back(u.id);
@@ -162,6 +163,58 @@ int Battle::add_squad(int team, int leader_type, Vec2 pos, Vec2 facing) {
 	Squad &s = squads.back();
 	s.leader = add_unit(s, leader_type, pos);
 	return s.id;
+}
+
+// 切替先の建物は地図の位置に固定する。兵用の乱数を消費しない。
+int Battle::add_fixed_structure(int team, int type, Vec2 pos, bool auto_target) {
+	if (W <= 0 || H <= 0 || team < 0 || team > 2 || type < 0 || type >= (int)types.size()
+			|| !std::isfinite(pos.x) || !std::isfinite(pos.y)) return -1;
+	pos.x = std::clamp(pos.x, 0.0f, (float)W - 0.001f);
+	pos.y = std::clamp(pos.y, 0.0f, (float)H - 0.001f);
+	Squad sq;
+	sq.id = (int)squads.size();
+	sq.team = team;
+	sq.hold = true;
+	squads.push_back(sq);
+	Squad &structure = squads.back();
+	structure.leader = add_unit(structure, type, pos, -1, true);
+	Unit &unit = units[structure.leader];
+	unit.auto_target = auto_target;
+	unit.h = hts[cidx(pos)];
+	unit.effects = effects_at(pos, unit.fly);
+	next.resize(units.size(), -1);
+	return structure.id;
+}
+
+// 旧地図の建物を通知なしで退役させる。兵・部隊の番号は詰め直さない。
+bool Battle::retire_fixed_structures(const std::vector<int> &unit_ids) {
+	for (int id : unit_ids) {
+		if (id < 0 || id >= (int)units.size()) return false;
+		const Unit &u = units[id];
+		if (!u.fixed || u.squad < 0 || u.squad >= (int)squads.size()) return false;
+		const Squad &q = squads[u.squad];
+		if (q.leader != id || q.members.size() != 1) return false;
+	}
+	for (int id : unit_ids) {
+		Unit &u = units[id];
+		u.alive = false;
+		u.auto_target = false;
+		u.hp = 0.0f;
+		u.target = -1;
+		u.active.clear();
+		u.effects = 0;
+		squads[u.squad].alive = false;
+		release_squad(u.squad);
+	}
+	for (Squad &q : squads) {
+		if (q.order == ORDER_ATTACK && q.target_squad >= 0 && q.target_squad < (int)squads.size()) {
+			const Squad &target = squads[q.target_squad];
+			if (!target.alive && units[target.leader].fixed) release_squad(q.id);
+		}
+	}
+	// 死亡した現地の建物とは区別し、過去の番号で復元されないようにする。
+	for (int id : unit_ids) units[id].fixed = false;
+	return true;
 }
 
 void Battle::add_troops(int squad, const std::vector<int> &troop_types) {

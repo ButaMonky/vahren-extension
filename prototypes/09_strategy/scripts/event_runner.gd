@@ -7,6 +7,7 @@
 #   やること
 #     {"type": "switch_map", "map": "maps/○○.json", "mode": "keep" か "arrive", "delay": 秒, "effect": "white"}
 #        … delay 秒の演出（画面が白くなる）のあと、地図を差し替える。戦闘はそのまま続く
+#        register_destination_structures: true で切替先の耐久建物を登録する。戦略の制作画面では既定で有効。
 #          mode：keep（基本）同じ位置のまま／arrive 新しい地図の到着区域に並べ直す
 # 使う地図は戦闘の始めに読み込んでおく（途中でファイルを読まないので止まらない）。
 extends RefCounted
@@ -93,5 +94,7 @@ func _do(a: Dictionary) -> void:
 		"switch_map":
 			var path := String(a["map"])
 			if maps.has(path):
-				sim.switch_map(maps[path], gimmick_files[path], String(a.get("mode", "keep")), path)
+				# 戦略の制作画面から出す切替は同梱地図を使う。従来の台本は以前の方式を保つ。
+				var durable: bool = bool(a.get("register_destination_structures", a.get("resolve_map_assets", false)))
+				sim.switch_map(maps[path], gimmick_files[path], String(a.get("mode", "keep")), path, durable)
 				sim.view_events.append({"type": "switch_done", "effect": String(a.get("effect", "white"))})

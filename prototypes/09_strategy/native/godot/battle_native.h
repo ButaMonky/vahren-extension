@@ -71,6 +71,8 @@ public:
 	bool set_area_burst_repeat(int type, int count, double interval);
 	void begin(int64_t seed);
 	int add_squad(int team, int leader_type, Vector2 pos, Vector2 facing);
+	int add_fixed_structure(int team, int type, Vector2 pos, bool auto_target);
+	bool retire_fixed_structures(const PackedInt32Array &unit_ids);
 	void add_troops(int squad, const PackedInt32Array &types);
 	void finish_setup();
 
@@ -128,6 +130,7 @@ public:
 	PackedVector2Array get_facings() const;
 	PackedFloat32Array get_hp() const;
 	PackedByteArray get_alive() const;
+	PackedByteArray get_fixed_units() const;
 	PackedInt32Array get_effects() const;
 	PackedInt32Array get_unit_info() const;        // ユニットごとに [陣営, 兵種, 部隊] の3つずつ（変わらない）
 	PackedInt32Array get_regions(int mt = 0) const;          // マスの番号順に歩行区域を読み出す

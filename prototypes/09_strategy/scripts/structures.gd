@@ -40,7 +40,7 @@ func add_types(map, types: Array, type_ids: Array) -> void:
 
 
 # 物ごとに動かないユニットを置く（native.begin の後、finish_setup の前）
-func add_units(map) -> void:
+func add_units(map, after_switch := false) -> void:
 	for ob in map.objects:
 		var def: Dictionary = ob["def"]
 		if not def.has("hp") or def.get("scenery", false):
@@ -50,9 +50,30 @@ func add_units(map) -> void:
 		var team := int(ob.get("team", 2))
 		if swap_teams and team < 2:
 			team = 1 - team
-		var sid: int = sim.native.add_squad(team, _type_of[String(ob["id"])], p, Vector2(1, 0))
-		sim.native.set_squad_hold(sid, true)
-		list.append({"ob": ob, "squad": sid, "unit": -1, "state": String(ob.get("state", "normal"))})
+		var type: int = _type_of[String(ob["id"])]
+		var sid: int
+		if after_switch:
+			sid = sim.native.add_fixed_structure(team, type, p, bool(def.get("siege_target", false)))
+		else:
+			sid = sim.native.add_squad(team, type, p, Vector2(1, 0))
+			sim.native.set_squad_hold(sid, true)
+		if sid >= 0:
+			list.append({"ob": ob, "squad": sid, "unit": -1, "type": type, "team": team,
+				"state": String(ob.get("state", "normal"))})
+
+
+# 部隊の番号を残したまま、旧地図の耐久物を対象から外す。
+func retire_at_switch() -> bool:
+	if list.is_empty():
+		return true
+	var ids := PackedInt32Array()
+	for s: Dictionary in list:
+		ids.append(s.unit)
+	if not sim.native.retire_fixed_structures(ids):
+		return false
+	sim.siege.plans.clear()
+	list.clear()
+	return true
 
 
 # finish_setup の後：ユニットの番号を覚えて、動かない印を付ける
@@ -70,15 +91,35 @@ func checkpoint_state() -> Array:
 	return rows
 
 
+# 初期の番号を別の地図候補にも結び直す。兵種の登録はC++初期記録側にある。
+func bind_checkpoint_start(map, rows: Array, registered: Dictionary) -> void:
+	_type_of = registered.duplicate()
+	for ob: Dictionary in map.objects:
+		if not ob.def.has("hp") or ob.def.get("scenery", false):
+			continue
+		var row: Array = rows[list.size()]
+		var team := int(ob.get("team", 2))
+		if swap_teams and team < 2:
+			team = 1 - team
+		list.append({"ob": ob, "squad": row[0], "unit": row[1], "type": _type_of[ob.id],
+			"team": team, "state": row[2]})
+
+
 # 現在の戦闘を変更する前に、初期に登録された部隊と保存状態の対応を調べる。
-func checkpoint_valid(rows: Variant) -> bool:
+func checkpoint_valid(rows: Variant, relink := false) -> bool:
 	if not rows is Array or rows.size() != list.size():
 		return false
+	var previous_squad := -1
+	var previous_unit := -1
 	for i in list.size():
 		var row: Variant = rows[i]
 		if not row is Array or row.size() != 3 or not row[0] is int or not row[1] is int \
-				or row[0] != list[i].squad or row[1] != list[i].unit or row[2] not in CHECKPOINT_STATES:
+				or row[0] <= previous_squad or row[1] <= previous_unit \
+				or (not relink and (row[0] != list[i].squad or row[1] != list[i].unit)) \
+				or row[2] not in CHECKPOINT_STATES:
 			return false
+		previous_squad = row[0]
+		previous_unit = row[1]
 	return true
 
 
@@ -87,19 +128,30 @@ func checkpoint_matches_units(source, rows: Array) -> bool:
 	var info: PackedInt32Array = source.get_unit_info()
 	var squads: PackedInt32Array = source.get_squad_state()
 	var alive: PackedByteArray = source.get_alive()
-	for row: Array in rows:
+	var fixed: PackedByteArray = source.get_fixed_units() if source.has_method("get_fixed_units") else PackedByteArray()
+	var placed := {}
+	for i in rows.size():
+		var row: Array = rows[i]
+		var expected: Dictionary = list[i]
 		var squad: int = row[0]
 		var unit: int = row[1]
 		if unit < 0 or unit >= alive.size() or squad < 0 or squad * 4 + 1 >= squads.size() \
+				or (not fixed.is_empty() and fixed[unit] != 1) \
 				or squads[squad * 4 + 1] != unit or info[unit * 3 + 2] != squad \
-				or info[unit * 3] != sim.team[unit] or info[unit * 3 + 1] != sim.utype[unit] \
+				or info[unit * 3] != expected.team or info[unit * 3 + 1] != expected.type \
 				or (alive[unit] == 0) != (row[2] == "broken"):
+			return false
+		placed[unit] = true
+	for unit in fixed.size():
+		if fixed[unit] != 0 and not placed.has(unit):
 			return false
 	return true
 
 
 func restore_checkpoint(rows: Array) -> void:
 	for i in list.size():
+		list[i].squad = rows[i][0]
+		list[i].unit = rows[i][1]
 		list[i].state = rows[i][2]
 
 
@@ -131,7 +183,7 @@ func step(broken_cells: Array[Vector2i] = []) -> void:
 			Transitions.replace(sim.map, ob, replacement)
 			if st != "broken":
 				sim.native.set_unit_flags(u, true, bool(ob.def.get("siege_target", false)))
-		var event := {"type": "object_state", "index": k, "state": st}
+		var event := {"type": "object_state", "index": k, "state": st, "map": sim.map}
 		if not replacement.is_empty():
 			event["previous_def"] = def
 		sim.view_events.append(event)
