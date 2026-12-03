@@ -19,6 +19,7 @@ void SpriteBatcher::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_shadow_kind", "kind"), &SpriteBatcher::set_shadow_kind);
 	ClassDB::bind_method(D_METHOD("add_static", "kind", "pos", "depth", "margin"), &SpriteBatcher::add_static);
 	ClassDB::bind_method(D_METHOD("set_no_reveal_kinds", "kinds"), &SpriteBatcher::set_no_reveal_kinds);
+	ClassDB::bind_method(D_METHOD("set_last_static_order", "key_depth"), &SpriteBatcher::set_last_static_order);
 	ClassDB::bind_method(D_METHOD("add_transformed_static", "kind", "foot", "depth", "margin", "scale", "angle"), &SpriteBatcher::add_transformed_static);
 	ClassDB::bind_method(D_METHOD("set_scenery_region", "region", "width", "types", "points", "transforms", "kind_by_type"), &SpriteBatcher::set_scenery_region);
 	ClassDB::bind_method(D_METHOD("clear_scenery"), &SpriteBatcher::clear_scenery);
@@ -100,6 +101,10 @@ void SpriteBatcher::set_no_reveal_kinds(const PackedInt32Array &k) {
 	for (int i = 0; i < k.size(); i++) {
 		if (k[i] >= 0 && k[i] < (int)no_reveal.size()) no_reveal[k[i]] = 1;
 	}
+}
+
+void SpriteBatcher::set_last_static_order(float key_depth) {
+	if (!statics.empty()) statics.back().key = key_depth;
 }
 
 void SpriteBatcher::add_static(int kind, Vector2 pos, float depth, float margin) {
@@ -420,7 +425,8 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 			s.y + std::max(0.f, ay) + std::max(0.f, by) < cy0 || s.y + std::min(0.f, ay) + std::min(0.f, by) > cy1) {
 			continue;
 		}
-		keys.push_back(((uint64_t)(s.depth * 64.0f) << 24) | i);
+		float kd = std::max(0.0f, s.key > -1e29f ? s.key : s.depth);
+		keys.push_back(((uint64_t)(kd * 64.0f) << 24) | i);
 	}
 	// ユニットの足元の画面の位置はここで一度だけ計算して覚えておく（入れ物はメンバーの px_・py_ を使い回す）
 	px_.resize(n);

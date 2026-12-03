@@ -651,7 +651,27 @@ func _add_statics() -> void:
 			batcher.add_static(_kind_of[_obj_slot[key]], at, depth, margin)
 		else:
 			batcher.add_transformed_static(_kind_of[_obj_slot[key]], at + foot, depth, margin, scale_factor, angle)
+		# 固い物（家・岩など）は奥の角の順番で先に描き、ユニットや木との前後は画素ごとの奥行きで決める
+		var box := solid_box(ob)
+		if box.z >= 0.0 and batcher.has_method("set_last_static_order"):
+			batcher.set_last_static_order(box.x + box.y - 0.6)
 	_send_no_reveal()
+
+
+# 固い物（通れず、足場でもなく、浮かせていない物）の足元の四角 (x0, y0, x1, y1)。当てはまらなければ z が -1。
+# 広い建物は「真ん中の奥行き」1つでは前後を決められない（横長の建物の手前の角にいるユニットが隠れる、など）。
+# そこで深度の絵には、画面の縦の列ごとに建物の手前の面の奥行きを書き、ユニットや木は画素ごとに比べる。
+func solid_box(ob: Dictionary) -> Vector4:
+	var def: Dictionary = ob["def"]
+	if def.get("decal", false) or sim.map.object_lift(ob) > 0: return Vector4(0, 0, -1, -1)
+	var props: Dictionary = sim.map.obj_props(ob)
+	if bool(props.get("passable", true)) or bool(props.get("walkable", false)): return Vector4(0, 0, -1, -1)
+	var lo := Vector2i(1 << 20, 1 << 20)
+	var hi := Vector2i(-(1 << 20), -(1 << 20))
+	for c in sim.map.object_cells(ob):
+		lo = lo.min(c)
+		hi = hi.max(c)
+	return Vector4(lo.x, lo.y, hi.x + 1, hi.y + 1)
 
 # ---- 木・飾りの後ろのユニットを見せる（網点で抜く） ----
 # 1) 戦闘の絵の MultiMesh をもう一度、ユニットだけ「目印の絵」に描く（何体いても1枚）
@@ -1014,14 +1034,24 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 		var r := Rect2(at, Vector2(img.get_size()))
 		if rect.has_area() and not rect.intersects(r):
 			continue
-		items.append([p.x + p.y, key, img, at])
+		items.append([p.x + p.y, key, img, at, solid_box(ob)])
 	items.sort_custom(func(a, b): return a[0] < b[0])
+	var dm := canvas.material as ShaderMaterial
+	if dm != null:
+		dm.set_shader_parameter("off", off)
+		dm.set_shader_parameter("hw", ts.tile_w / 2.0)
+		dm.set_shader_parameter("bias", renderer.DEPTH_BIAS)
 	for it in items:
 		var key: String = it[1]
 		if not _obj_tex.has(key):
 			_obj_tex[key] = ImageTexture.create_from_image(it[2])
-		var d: float = it[0] + renderer.DEPTH_BIAS
-		canvas.draw_texture(_obj_tex[key], it[3], Color(floorf(d) / 255.0, d - floorf(d), 1.0, 1.0))
+		var box: Vector4 = it[4]
+		if box.z >= 0.0 and box.z < 255.0 and box.w < 255.0:
+			# 固い物：手前の面の奥行きをシェーダーで列ごとに求める（r,g = 手前の角 x1, y1 / 255、b = 0.5 の印）
+			canvas.draw_texture(_obj_tex[key], it[3], Color(box.z / 255.0, box.w / 255.0, 0.5, 1.0))
+		else:
+			var d: float = it[0] + renderer.DEPTH_BIAS
+			canvas.draw_texture(_obj_tex[key], it[3], Color(floorf(d) / 255.0, d - floorf(d), 1.0, 1.0))
 func batcher_foot(key: String, def: Dictionary) -> Vector2:
 	if _obj_foot.has(key):
 		return _obj_foot[key]
