@@ -13,6 +13,8 @@ var document: Author
 
 var _core := Core.new()
 var _draft := {}
+var _loaded_draft := {}
+var _pending_dialog: ConfirmationDialog
 var _index := -1
 var _list: ItemList
 var _search: LineEdit
@@ -37,8 +39,10 @@ var _notice: Label
 func _ready() -> void:
 	title = "人材"
 	ok_button_text = "閉じる"
-	confirmed.connect(queue_free)
-	canceled.connect(queue_free)
+	dialog_hide_on_ok = false
+	confirmed.connect(_request_close)
+	# 枠の×とEscは標準の窓が非表示にした後、下書きを確認する。
+	canceled.connect(_close_from_window)
 	_core.rules = Loader.load_json("res://data/strategy/rules.json")
 	var layout := VBoxContainer.new()
 	layout.custom_minimum_size.x = 690
@@ -74,8 +78,8 @@ func _ready() -> void:
 	_filter_message.custom_minimum_size.y = 42
 	var adders := HBoxContainer.new()
 	roster.add_child(adders)
-	_add = _button(adders, "人材を追加", &"StrategyPersonAdd", _begin_draft)
-	_duplicate = _button(adders, "複製して追加", &"StrategyPersonDuplicate", _begin_duplicate)
+	_add = _button(adders, "人材を追加", &"StrategyPersonAdd", _leave_draft.bind(_begin_draft))
+	_duplicate = _button(adders, "複製して追加", &"StrategyPersonDuplicate", _leave_draft.bind(_begin_duplicate))
 	_duplicate.tooltip_text = "選んでいる人材の所属・配置・兵種・装備・技を引き継いだ下書きを、別のIDで作ります。"
 	var details := VBoxContainer.new()
 	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -116,15 +120,23 @@ func _ready() -> void:
 	_refresh_list()
 
 
-# 行の表示順と作品に登録された順は、別々に扱う。
+# 並べ替えた行から作品の番号を取得し、確認中は元の選択を表示する。
 func _select_person(row: int) -> void:
-	_load_person(int(_list.get_item_metadata(row)))
-	_refresh_filter_message()
+	var index := int(_list.get_item_metadata(row))
+	if index == _index:
+		return
+	_leave_draft(_switch_person.bind(index))
 
 
-# 選択していない下書きは作品に入れずに切り替える。
+func _switch_person(index: int) -> void:
+	_load_person(index)
+	_refresh_list()
+
+
+# 保存済みの人材を、下書きへ読み込む。
 func _load_person(index: int) -> void:
 	_index = index
+	_restore_index = -1
 	_draft = document.data.persons[index].duplicate(true) if index >= 0 else {}
 	_show_draft()
 
@@ -236,6 +248,7 @@ func _show_draft() -> void:
 	_form.visible = not _draft.is_empty()
 	_apply_button.visible = _form.visible
 	if _draft.is_empty():
+		_loaded_draft.clear()
 		_update_state()
 		return
 	var current_faction: String = _draft.get("faction", "")
@@ -256,6 +269,8 @@ func _show_draft() -> void:
 	_cost.set_value_no_signal(float(_draft.get("cost", 0)))
 	_apply_button.text = "追加" if _index < 0 else "適用"
 	_update_base_choices()
+	_loaded_draft = _draft.duplicate(true)
+	_update_state()
 
 
 # 今の拠点が選べるなら保持し、他勢力の拠点になったら選び直してもらう。
@@ -270,12 +285,12 @@ func _update_base_choices() -> void:
 	_draft.base = _base.get_selected_metadata()
 	_cost.visible = faction.is_empty()
 	_cost_label.visible = _cost.visible
-	_update_state()
 
 
 func _choose_faction(index: int) -> void:
 	_draft.faction = _faction.get_item_metadata(index)
 	_update_base_choices()
+	_update_state()
 
 
 func _choose_base(index: int) -> void:
@@ -310,14 +325,102 @@ func _problem() -> String:
 	return ""
 
 
+# 画面に読み込んだ値からの差だけを未適用として示す。
+func _has_pending() -> bool:
+	return _draft != _loaded_draft
+
+
 func _update_state() -> void:
 	_notice.text = _problem()
 	_apply_button.disabled = not _notice.text.is_empty()
+	if _has_pending():
+		title = "人材　＊未適用"
+		_apply_button.add_theme_color_override("font_color", Color("#ffdf93"))
+		_apply_button.add_theme_color_override("font_hover_color", Color("#fff3c7"))
+		_apply_button.tooltip_text = "未適用の入力を作品へ反映します。"
+	else:
+		title = "人材"
+		_apply_button.remove_theme_color_override("font_color")
+		_apply_button.remove_theme_color_override("font_hover_color")
+		_apply_button.tooltip_text = ""
 	_update_duplicate()
+
+
+func _request_close() -> void:
+	_leave_draft(queue_free)
+
+
+# 標準の窓が枠の×やEscを処理した後、確認が必要なときは元の窓を戻す。
+func _close_from_window() -> void:
+	_commit_number_input()
+	_resume_close.call_deferred()
+
+
+func _resume_close() -> void:
+	if is_queued_for_deletion():
+		return
+	if _has_pending() and not visible:
+		show()
+	_request_close()
+
+
+# 入力欄に残っている数値だけを確定する。値を変えた直後の表示は再読込しない。
+func _commit_number_input() -> void:
+	for field: SpinBox in [_troops, _cost]:
+		if field.get_line_edit().has_focus():
+			field.apply()
+
+
+# 適用が可能なときだけ、選んだ行や閉じる操作へ続ける。
+func _leave_draft(next: Callable) -> void:
+	if _pending_dialog != null:
+		return
+	_commit_number_input()
+	if not _has_pending():
+		next.call()
+		return
+	_refresh_list()
+	var reason := _problem()
+	var prompt := ConfirmationDialog.new()
+	prompt.name = &"StrategyPersonPending"
+	prompt.title = "人材の未適用の入力"
+	prompt.dialog_text = "「%s」に未適用の入力があります。" % _draft.get("name", _draft.id)
+	prompt.ok_button_text = "適用して進む"
+	prompt.cancel_button_text = "編集を続ける"
+	prompt.add_button("変更を捨てる", true, "discard")
+	if not reason.is_empty():
+		prompt.dialog_text += "\n" + reason
+		prompt.get_ok_button().disabled = true
+	prompt.confirmed.connect(_finish_pending.bind(next, true))
+	prompt.custom_action.connect(func(action: StringName):
+		if action == &"discard":
+			_finish_pending(next, false))
+	prompt.canceled.connect(_dismiss_pending)
+	_pending_dialog = prompt
+	prompt.popup_exclusive_centered(self)
+
+
+func _finish_pending(next: Callable, apply_changes: bool) -> void:
+	if apply_changes and not _problem().is_empty():
+		return
+	_dismiss_pending()
+	if apply_changes:
+		_apply()
+	next.call()
+
+
+func _dismiss_pending() -> void:
+	if _pending_dialog == null:
+		return
+	var prompt := _pending_dialog
+	_pending_dialog = null
+	prompt.hide()
+	prompt.queue_free()
 
 
 # 作った人材のIDを固定し、既存の技や動きはそのまま引き継ぐ。
 func _apply() -> void:
+	_commit_number_input()
 	if not _problem().is_empty():
 		return
 	_draft.name = String(_draft.name).strip_edges()
@@ -326,7 +429,11 @@ func _apply() -> void:
 		document.data.persons.append(_draft.duplicate(true))
 		_restore_index = -1
 	else:
-		document.data.persons[_index].merge(_draft, true)
+		# 技や装備など、別の制作画面が変えた値を以前の写しで戻さない。
+		var saved: Dictionary = document.data.persons[_index]
+		for key in _draft:
+			if _draft[key] != _loaded_draft.get(key):
+				saved[key] = _draft[key]
 	edited.emit()
 	_load_person(_index)
 	_refresh_list()
@@ -361,7 +468,9 @@ func _number(field_name: StringName, key: String) -> SpinBox:
 	field.name = field_name
 	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	field.step = 1
-	field.value_changed.connect(func(value: float): _draft[key] = int(value))
+	field.value_changed.connect(func(value: float):
+		_draft[key] = int(value)
+		_update_state())
 	_form.add_child(field)
 	return field
 
