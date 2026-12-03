@@ -2,6 +2,8 @@
 extends AcceptDialog
 
 const Skill := preload("res://scripts/combat_skill.gd")
+const Rig := preload("res://scripts/motion_rig.gd")
+const RigArt := preload("res://scripts/motion_rig_art.gd")
 
 signal edited
 
@@ -12,6 +14,9 @@ var _people: OptionButton
 var _notice: Label
 var _settings: VBoxContainer
 var _active := ""
+var _muzzle_preview: MuzzlePreview
+var _muzzle_bone: LineEdit
+var _muzzle_bones: OptionButton
 
 const STRIKE_FIELDS := [
 	["reach", "SkillReach", "射程（マス）", 0.05, 20.0],
@@ -693,6 +698,72 @@ class VolleyTimeline extends Control:
 		draw_line(Vector2(cursor, AXIS_Y - 8.0), Vector2(cursor, AXIS_Y + 8.0), Color("#f8fafc"), 1.0)
 
 
+class MuzzlePreview extends Control:
+	const FALLBACK := Vector2(0, -9)
+	var skill: Dictionary
+	var rig: Dictionary
+	var rig_path := ""
+	var facing := "near"
+	var time := 0.0
+	var _textures := {}
+
+	# 人材を選び直したときだけ、参照先から絵と骨を読み直す。
+	func set_rig(path: String) -> void:
+		if path == rig_path:
+			return
+		rig_path = path
+		rig = Rig.load_file(path) if not path.is_empty() else {}
+		_textures.clear()
+		queue_redraw()
+
+	# 骨のローカル座標を構えの姿勢へ移す。骨が無ければ戦闘と同じ通常位置を使う。
+	func muzzle_sample() -> Dictionary:
+		var settings: Dictionary = skill.get("projectile_muzzle", {})
+		var pose := Rig.sample(rig, "idle", time, facing)
+		var transform: Variant = pose.bones.get(settings.get("bone", ""))
+		if transform is Transform2D:
+			return {"found": true, "point": transform * Vector2(settings.offset_x, settings.offset_y), "parts": pose.parts}
+		return {"found": false, "point": FALLBACK, "parts": pose.parts}
+
+	# 向きが変わっても同じ画像を繰り返し読み込まない。
+	func _texture(image: String) -> Texture2D:
+		if not _textures.has(image):
+			_textures[image] = Rig.read_image(rig_path, image)
+		return _textures[image]
+
+	func _draw() -> void:
+		if not skill.has("projectile_muzzle"):
+			return
+		var sample := muzzle_sample()
+		var point: Vector2 = sample.point
+		var displayed: Array[Dictionary] = []
+		var bounds := Rect2(Vector2(-12, -25), Vector2(24, 36)).expand(point)
+		for part: Dictionary in sample.parts:
+			var texture := _texture(part.image)
+			if texture == null:
+				continue
+			displayed.append({"part": part, "texture": texture})
+			for corner in Rig.corner_positions(part, texture.get_size()):
+				bounds = bounds.expand(corner)
+		var diagram := Rect2(9.0, 6.0, 196.0, size.y - 12.0)
+		var fit := minf(diagram.size.x / bounds.size.x, diagram.size.y / bounds.size.y)
+		var placement := Transform2D(0.0, Vector2.ONE * fit, 0.0, diagram.get_center() - bounds.get_center() * fit)
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
+		for entry in displayed:
+			RigArt.draw_part(self, entry.part, entry.texture, placement, Color("#b0bbc9"))
+		var foot: Vector2 = placement * Vector2.ZERO
+		var muzzle: Vector2 = placement * point
+		draw_line(foot, muzzle, Color("#8acdc0"), 1.0, true)
+		draw_circle(foot, 3.0, Color("#83a8cc"), true, -1.0, true)
+		draw_circle(muzzle, 6.0, Color("#ffe69b"), false, 1.5, true)
+		draw_circle(muzzle, 2.0, Color("#ffe69b"), true, -1.0, true)
+		var font := get_theme_default_font()
+		var label := "発射の骨：%s" % skill.projectile_muzzle.bone if sample.found else "骨が見つからないため通常の位置"
+		draw_string(font, Vector2(215, 20), label, HORIZONTAL_ALIGNMENT_LEFT, size.x - 225, 14)
+		draw_string(font, Vector2(215, 41), "青：足元　黄：発射演出の位置", HORIZONTAL_ALIGNMENT_LEFT, size.x - 225, 13)
+		draw_string(font, Vector2(215, 59), "この設定は発射の光に使います。", HORIZONTAL_ALIGNMENT_LEFT, size.x - 225, 13)
+
+
 func _ready() -> void:
 	title = "戦闘の技を作る"
 	ok_button_text = "閉じる"
@@ -837,6 +908,9 @@ func _choose_on_hit(index: int, options: OptionButton, skill: Dictionary) -> voi
 
 func _show_skill(id: String) -> void:
 	_active = id
+	_muzzle_preview = null
+	_muzzle_bone = null
+	_muzzle_bones = null
 	for child in _settings.get_children():
 		_settings.remove_child(child)
 		child.queue_free()
@@ -902,6 +976,7 @@ func _show_skill(id: String) -> void:
 		volley_timeline.preview = preview
 		volley_timeline.visible = skill.has("projectile_volley")
 		_add_volley_settings(skill, seek, volley_timeline)
+		_add_muzzle_settings(skill, seek)
 	_settings.add_child(preview)
 	if volley_timeline != null:
 		_settings.add_child(volley_timeline)
@@ -913,7 +988,10 @@ func _show_skill(id: String) -> void:
 		preview.time = at
 		preview.queue_redraw()
 		if volley_timeline != null:
-			volley_timeline.queue_redraw())
+			volley_timeline.queue_redraw()
+		if _muzzle_preview != null:
+			_muzzle_preview.time = at
+			_muzzle_preview.queue_redraw())
 	_settings.add_child(seek)
 	# 0.01秒のつまみでも、発動する刻みの手前に丸めない。
 	preview.seek_requested.connect(func(seconds: float):
@@ -1000,6 +1078,128 @@ func _add_volley_settings(skill: Dictionary, seek: HSlider, timeline: VolleyTime
 		refresh.call())
 
 
+# 選んだ人材の専用リグを優先し、無ければ兵種が使うリグを引く。
+func _muzzle_rig_path() -> String:
+	if _people.selected < 0:
+		return ""
+	var person: Dictionary = scenario.persons[_people.selected]
+	var path := String(person.get("leader_motion", ""))
+	return path if not path.is_empty() else String(unit_defs.get(person.get("leader", ""), {}).get("motion", ""))
+
+
+# 骨の名前が変わっても技に残るIDを、選択欄と文字入力の両方から扱う。
+func _refresh_muzzle_bones() -> void:
+	if _muzzle_preview == null:
+		return
+	_muzzle_preview.set_rig(_muzzle_rig_path())
+	_muzzle_bones.clear()
+	_muzzle_bones.add_item("選んだ人材の骨")
+	_muzzle_bones.set_item_metadata(0, "")
+	var selected := 0
+	for bone: Dictionary in _muzzle_preview.rig.get("bones", []):
+		var label := String(bone.get("name", bone.id))
+		_muzzle_bones.add_item("%s（%s）" % [label, bone.id] if label != bone.id else label)
+		var index := _muzzle_bones.item_count - 1
+		_muzzle_bones.set_item_metadata(index, bone.id)
+		if bone.id == _muzzle_bone.text:
+			selected = index
+	_muzzle_bones.select(selected)
+	_muzzle_bones.disabled = _muzzle_bones.item_count == 1
+	_muzzle_preview.queue_redraw()
+
+
+func _add_muzzle_settings(skill: Dictionary, seek: HSlider) -> void:
+	var toggle := CheckButton.new()
+	toggle.name = "SkillMuzzleEnabled"
+	toggle.text = "発射の光を骨につける"
+	toggle.button_pressed = skill.has("projectile_muzzle")
+	_settings.add_child(toggle)
+	var panel := VBoxContainer.new()
+	panel.visible = toggle.button_pressed
+	_settings.add_child(panel)
+	var preview := MuzzlePreview.new()
+	preview.name = "SkillMuzzlePreview"
+	preview.skill = skill
+	preview.custom_minimum_size.y = 66.0
+	var data: Dictionary = skill.get("projectile_muzzle", {})
+	var links := HBoxContainer.new()
+	panel.add_child(links)
+	var label := Label.new()
+	label.text = "発射の骨"
+	links.add_child(label)
+	_muzzle_bones = OptionButton.new()
+	_muzzle_bones.name = "SkillMuzzleBoneChoices"
+	_muzzle_bones.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	links.add_child(_muzzle_bones)
+	_muzzle_bone = LineEdit.new()
+	_muzzle_bone.name = "SkillMuzzleBone"
+	_muzzle_bone.placeholder_text = "骨のID"
+	_muzzle_bone.max_length = 64
+	_muzzle_bone.custom_minimum_size.x = 122.0
+	_muzzle_bone.text = String(data.get("bone", ""))
+	links.add_child(_muzzle_bone)
+	var offsets := HBoxContainer.new()
+	panel.add_child(offsets)
+	for spec: Array in [["offset_x", "SkillMuzzleOffsetX", "左右 X（px）"], ["offset_y", "SkillMuzzleOffsetY", "上下 Y（px）"]]:
+		var key: String = spec[0]
+		var caption := Label.new()
+		caption.text = spec[2]
+		offsets.add_child(caption)
+		var field := SpinBox.new()
+		field.name = spec[1]
+		field.min_value = -Skill.MUZZLE_OFFSET_MAX
+		field.max_value = Skill.MUZZLE_OFFSET_MAX
+		field.step = 0.1
+		field.value = float(data.get(key, 0.0))
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		offsets.add_child(field)
+		field.value_changed.connect(func(value: float):
+			data[key] = value
+			preview.queue_redraw()
+			edited.emit())
+	var facing := OptionButton.new()
+	facing.add_item("手前向き")
+	facing.add_item("奥向き")
+	facing.item_selected.connect(func(index: int):
+		preview.facing = "far" if index == 1 else "near"
+		preview.queue_redraw())
+	offsets.add_child(facing)
+	panel.add_child(preview)
+	_muzzle_preview = preview
+	_refresh_muzzle_bones()
+	var enter_id := func(value: String):
+		if not value.strip_edges().is_empty():
+			data.bone = value.strip_edges()
+			_refresh_muzzle_bones()
+			edited.emit()
+	_muzzle_bone.text_changed.connect(enter_id)
+	_muzzle_bone.focus_exited.connect(func():
+		_muzzle_bone.text = String(data.get("bone", "")))
+	_muzzle_bones.item_selected.connect(func(index: int):
+		if index > 0:
+			_muzzle_bone.text = String(_muzzle_bones.get_item_metadata(index))
+			enter_id.call(_muzzle_bone.text))
+	toggle.toggled.connect(func(enabled: bool):
+		if enabled:
+			if data.is_empty():
+				var default_id := "body"
+				if _muzzle_bones.item_count > 1:
+					default_id = String(_muzzle_bones.get_item_metadata(1))
+					for index in range(1, _muzzle_bones.item_count):
+						if _muzzle_bones.get_item_metadata(index) == "body":
+							default_id = "body"
+							break
+				data.merge({"bone": default_id, "offset_x": 0.0, "offset_y": 0.0})
+				_muzzle_bone.text = default_id
+			skill.projectile_muzzle = data
+		else:
+			skill.erase("projectile_muzzle")
+		panel.visible = enabled
+		preview.time = seek.value
+		_refresh_muzzle_bones()
+		edited.emit())
+
+
 # 弾が消えた後の下見まで時間を進められるようにする。
 func _preview_duration(skill: Dictionary) -> float:
 	if Skill.supports_volley(skill.kind):
@@ -1072,6 +1272,7 @@ func _clear() -> void:
 
 
 func _status() -> void:
+	_refresh_muzzle_bones()
 	if _people.selected < 0:
 		_notice.text = "人材を作ってから技を割り当てます。"
 		return

@@ -133,6 +133,14 @@ struct ProjectileVolleyDef {
 	int count = 0;
 };
 
+// 戦闘画面が発射の刻みを拾うための知らせ。弾の衝突や移動には使わない。
+enum class ProjectileLaunchKind { homing = 0, piercing = 1, ricochet = 2, chain = 3 };
+struct ProjectileLaunch {
+	int source;
+	ProjectileLaunchKind kind;
+	Vec2 position, facing;
+};
+
 struct ProjectileVolley {
 	int target = -1, start_tick = -1, next_shot = -1, remaining = 0, recovery_end = -1;
 };
@@ -180,6 +188,7 @@ struct UnitType {
 	int on_hit_effect = -1;
 	float hp = 1, atk = 1, def = 0, reach = 0.3f, cooldown = 1, speed = 1, radius = 0.5f;
 	bool ranged = false;
+	bool projectile_muzzle = false;
 	bool fly = false;
 	int mt = 0;                           // 動き方の番号（0 = 歩き、1 = 飛行、2 以降 = 追加した動き方）
 	std::vector<float> resist;            // 耐性の番号ごとの強さ（1 = 効かない、負 = 弱点）
@@ -356,6 +365,7 @@ public:
 	const std::vector<PiercingShot> &piercing_shots() const { return piercings; }
 	const std::vector<RicochetShot> &ricochet_shots() const { return ricochets; }
 	const std::vector<ChainShot> &chain_shots() const { return chains; }
+	const std::vector<ProjectileLaunch> &projectile_launches() const { return launches; }
 	int area_burst_count() const { return pending_area_bursts; }
 	int summon_cast_count() const { return pending_summons; }
 	const std::vector<AreaImpact> &area_impacts() const { return impacts; }
@@ -396,6 +406,7 @@ private:
 	std::vector<PiercingShot> piercings;
 	std::vector<RicochetShot> ricochets;
 	std::vector<ChainShot> chains;
+	std::vector<ProjectileLaunch> launches;
 	// 弾が進む刻みだけ、移動後の位置で区画を作る。
 	std::vector<int> projectile_head, projectile_next, projectile_cells;
 	int projectile_grid_tick = -1;

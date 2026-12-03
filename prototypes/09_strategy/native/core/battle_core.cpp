@@ -116,6 +116,7 @@ void Battle::begin(uint64_t seed) {
 	pending_area_bursts = 0;
 	pending_summons = 0;
 	impacts.clear();
+	launches.clear();
 	squads.clear();
 	events.clear();
 	tick = 0;
@@ -353,6 +354,7 @@ uint32_t Battle::effects_at(Vec2 p, bool fly) const {
 void Battle::step() {
 	events.clear();
 	impacts.clear();
+	launches.clear();
 	if (winner != -1) {
 		return;
 	}
@@ -695,8 +697,10 @@ static int ground_field_ticks(double seconds, int rate) {
 
 // 弾種を選んだあと、単発も連射中の一発も同じ飛び道具を作る。
 void Battle::launch_projectile(const Unit &source, const Unit &target, const UnitType &type) {
+	ProjectileLaunchKind kind;
 	if (type.homing.speed > 0) {
 		shots.push_back({source.id, target.id, tick, source.pos, type.homing.distance});
+		kind = ProjectileLaunchKind::homing;
 	} else if (type.piercing.speed > 0 || type.ricochet.speed > 0) {
 		Vec2 direction = source.facing.normalized();
 		if (direction.length_sq() == 0.0f) {
@@ -704,12 +708,18 @@ void Battle::launch_projectile(const Unit &source, const Unit &target, const Uni
 		}
 		if (type.piercing.speed > 0) {
 			piercings.push_back({source.id, tick, source.pos, direction});
+			kind = ProjectileLaunchKind::piercing;
 		} else {
 			ricochets.push_back({source.id, tick, type.ricochet.max_bounces, source.pos.x, source.pos.y,
 					type.ricochet.distance, direction});
+			kind = ProjectileLaunchKind::ricochet;
 		}
 	} else {
 		chains.push_back({source.id, target.id, tick, 0, source.pos, type.chain.distance});
+		kind = ProjectileLaunchKind::chain;
+	}
+	if (type.projectile_muzzle) {
+		launches.push_back({source.id, kind, source.pos, source.facing});
 	}
 }
 
@@ -1712,6 +1722,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	pending_area_bursts = 0;
 	pending_summons = 0;
 	impacts.clear();
+	launches.clear();
 	for (Unit &u : units) {
 		if (u.id < (int)positions.size()) {
 			u.pos = landing(positions[u.id],u.mt);

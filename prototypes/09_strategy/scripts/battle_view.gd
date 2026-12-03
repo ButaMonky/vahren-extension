@@ -51,6 +51,7 @@ var _piercing_layer: StraightBoltLayer
 var _ricochet_layer: StraightBoltLayer
 var _chain_layer: ChainBoltLayer
 var _volley_layer: VolleyLayer
+var _muzzle_layer: MuzzleLayer
 var _heal_layer: HealLayer
 var _area_burst_layer: AreaBurstLayer
 var _ground_field_layer: GroundFieldLayer
@@ -363,6 +364,65 @@ class VolleyLayer extends Node2D:
 					draw_circle(Vector2(left + shot * 5.0, at.y), 1.6, Color("#ffc27d"), true, -1.0, true)
 
 
+# 発射した刻みに受け取り、描画フレームの骨と元の発射座標を合わせる。
+class MuzzleLayer extends Node2D:
+	const FLASH_TICKS := 6
+	const STRIDE := 6
+	const COLORS := [Color("#aaf7ee"), Color("#ffe5ac"), Color("#a7f6c9"), Color("#b5daff")]
+	var view
+	var flashes: Array[Dictionary] = []
+	var _pending: Array[Dictionary] = []
+	var _tick := -1
+
+	# 1フレームに戦闘が複数刻み進んでも、途中で発射した分も拾う。
+	func on_step() -> void:
+		var tick: int = view.sim.tick
+		if _tick == tick:
+			return
+		_tick = tick
+		var raw: PackedFloat32Array = view.sim.native.get_projectile_launches()
+		for i in range(0, raw.size(), STRIDE):
+			var source := int(raw[i])
+			if source < 0 or source >= view.sim.n:
+				continue
+			var tile := Vector2(raw[i + 2], raw[i + 3])
+			var heading := Vector2(raw[i + 4], raw[i + 5])
+			_pending.append({"source": source, "kind": int(raw[i + 1]), "direction": heading,
+				"ground_point": view.project_foot(tile, source), "expires": tick + FLASH_TICKS})
+		if not flashes.is_empty() or not _pending.is_empty():
+			queue_redraw()
+
+	# 本体の姿勢を更新してから、同じ時刻の骨に光を置く。置いた光は発射地点に残る。
+	func attach_new() -> void:
+		while not flashes.is_empty() and flashes[0].expires <= view.sim.tick:
+			flashes.pop_front()
+		for flash: Dictionary in _pending:
+			if flash.expires <= view.sim.tick:
+				continue
+			var source: int = flash.source
+			var muzzle: Dictionary = view.sim.types[view.sim.utype[source]].projectile_muzzle
+			var offset: Variant = view._rig_view.muzzle_offset(view.sim, source, flash.direction, muzzle)
+			flash.facing = RigBattleView.pose_facing(flash.direction)
+			flash.found_bone = offset is Vector2
+			flash.bone_point = flash.ground_point + (offset if flash.found_bone else Vector2(0, -9))
+			flashes.append(flash)
+		_pending.clear()
+
+	func _draw() -> void:
+		for flash: Dictionary in flashes:
+			var at: Vector2 = flash.bone_point
+			if not view.cull_rect.grow(12.0).has_point(at):
+				continue
+			var alpha := clampf(float(flash.expires - view.sim.tick) / FLASH_TICKS, 0.0, 1.0)
+			var heading: Vector2 = flash.direction
+			var ray := Vector2(heading.x - heading.y, (heading.x + heading.y) * 0.5).normalized()
+			var ink: Color = COLORS[flash.kind]
+			ink.a = alpha
+			draw_circle(at, 5.5, Color(ink, alpha * 0.32), true, -1.0, true)
+			draw_line(at, at + ray * 8.0, ink, 2.0, true)
+			draw_circle(at, 2.4, Color(1, 1, 1, alpha), true, -1.0, true)
+
+
 # 回復した味方を短く光らせ、増えた体力だけを表示する。
 class HealLayer extends Node2D:
 	const LIFE := 0.42
@@ -553,6 +613,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_ricochet_layer = null
 	_chain_layer = null
 	_volley_layer = null
+	_muzzle_layer = null
 	_heal_layer = null
 	_area_burst_layer = null
 	_ground_field_layer = null
@@ -656,6 +717,12 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		_volley_layer.view = self
 		_volley_layer.z_index = 3
 		add_child(_volley_layer)
+	if sim.native.has_method("get_projectile_launches") and sim.types.any(
+			func(type: Dictionary) -> bool: return type.has("projectile_muzzle")):
+		_muzzle_layer = MuzzleLayer.new()
+		_muzzle_layer.view = self
+		_muzzle_layer.z_index = 3
+		add_child(_muzzle_layer)
 
 
 # 出撃部隊が使う弾の描画だけを追加する。
@@ -1641,6 +1708,8 @@ func on_step() -> void:
 		_area_burst_layer.on_step()
 	if _heal_layer != null:
 		_heal_layer.on_step()
+	if _muzzle_layer != null:
+		_muzzle_layer.on_step()
 
 
 # コマが切り替わった時だけ、物を既存の奥行き順に並べ直す。最終コマは再生終了後も ob_key が選ぶ。
@@ -1707,6 +1776,8 @@ func advance(delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	# 本体は描画時に確保した最大件数ぶんを毎回送る。物を消した後も同じ大きさで受け取る。
 	_rig_view.update(self, delta)
+	if _muzzle_layer != null:
+		_muzzle_layer.attach_new()
 	var sprite_count: int = batcher.capacity()
 	var bar_count: int = batcher.bar_capacity()
 	if _sprite_mm.instance_count < sprite_count:
@@ -1720,7 +1791,11 @@ func advance(delta: float) -> void:
 
 # ユニット i の足元の画面上の位置（飛ぶユニットは少し浮かせる）
 func foot_of(i: int) -> Vector2:
-	var p: Vector2 = sim.pos[i]
+	return project_foot(sim.pos[i], i)
+
+
+# 発射済みの演出も、発射地点からユニットと同じ高さで投影する。
+func project_foot(p: Vector2, i: int) -> Vector2:
 	var lift := 14.0 if sim.fly[i] == 1 else 0.0
 	return world(p.x, p.y, renderer.ground_at(p.x, p.y)) - Vector2(0, lift)
 

@@ -12,6 +12,7 @@ const RICOCHET_BOUNCES_DEFAULT := 2
 const CHAIN_HOPS_MAX := 8
 const CHAIN_HOPS_DEFAULT := 2
 const HEAL_AMOUNT_MAX := 10000.0
+const MUZZLE_OFFSET_MAX := 128.0
 const VOLLEY_SHOT_COUNT_MAX := 8
 const VOLLEY_DEFAULT := {"windup": 0.35, "shot_count": 3, "shot_interval": 0.20, "recovery": 0.45}
 const VOLLEY_KINDS := ["homing_shot", "piercing_shot", "ricochet_shot", "chain_shot"]
@@ -123,6 +124,9 @@ static func valid(value: Variant) -> bool:
 	if value.has("projectile_volley") and (not supports_volley(String(value.get("kind", ""))) or
 			not _valid_volley(value.projectile_volley)):
 		return false
+	if value.has("projectile_muzzle") and (not supports_volley(String(value.get("kind", ""))) or
+			not _valid_muzzle(value.projectile_muzzle)):
+		return false
 	match value.get("kind"):
 		"homing_shot":
 			return _valid_projectile(value)
@@ -166,6 +170,16 @@ static func _valid_volley(value: Variant) -> bool:
 		and _within(value.get("shot_interval"), 0.1, 5.0) and _within(value.get("recovery"), 0.0, 10.0)
 
 
+# 発射の光を出す骨のIDと、骨の向きに沿ったピクセル単位のずれを保つ。
+static func _valid_muzzle(value: Variant) -> bool:
+	if not value is Dictionary:
+		return false
+	var bone: Variant = value.get("bone")
+	return bone is String and not bone.strip_edges().is_empty() and bone.length() <= 64 \
+		and _within(value.get("offset_x"), -MUZZLE_OFFSET_MAX, MUZZLE_OFFSET_MAX) \
+		and _within(value.get("offset_y"), -MUZZLE_OFFSET_MAX, MUZZLE_OFFSET_MAX)
+
+
 # 弾の速さと飛ぶ距離は、追尾弾と貫通弾で同じ範囲にする。
 static func _valid_projectile(value: Dictionary) -> bool:
 	return _within(value.get("speed"), 0.1, 120.0) and _within(value.get("distance"), 0.1, 120.0)
@@ -193,8 +207,11 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	copy.erase("ricochet_shot")
 	copy.erase("chain_shot")
 	copy.erase("projectile_volley")
+	copy.erase("projectile_muzzle")
 	if supports_volley(skill.kind) and skill.has("projectile_volley"):
 		copy["projectile_volley"] = skill.projectile_volley.duplicate()
+	if supports_volley(skill.kind) and skill.has("projectile_muzzle"):
+		copy["projectile_muzzle"] = skill.projectile_muzzle.duplicate()
 	copy.erase("ally_heal")
 	copy.erase("on_hit_effect")
 	if accepts_on_hit(skill.kind) and not String(skill.get("on_hit_effect", "")).is_empty():
