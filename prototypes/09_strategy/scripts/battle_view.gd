@@ -52,6 +52,7 @@ var _ricochet_layer: StraightBoltLayer
 var _chain_layer: ChainBoltLayer
 var _heal_layer: HealLayer
 var _area_burst_layer: AreaBurstLayer
+var _ground_field_layer: GroundFieldLayer
 var _zone_layer: ZoneLayer
 const TerrainAmbient := preload("terrain_ambient.gd")
 var ambient_cells := TerrainAmbient.Cells.new()
@@ -368,11 +369,32 @@ class HealLayer extends Node2D:
 			draw_string(font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ink)
 
 
-# 範囲技の位置を地面に表示し、連続技の発動ごとに円を短く光らせる。
-class AreaBurstLayer extends Node2D:
+# 戦闘中の判定円を実際の地表へ投影する。
+class GroundRingLayer extends Node2D:
 	const SEGMENTS := 32
-	const FLASH_TICKS := 4
 	var view
+
+	# 円の各点を地表の高さに合わせる。
+	func _draw_ring(center: Vector2, radius: float, color: Color, width: float) -> void:
+		var ring := PackedVector2Array()
+		ring.resize(SEGMENTS + 1)
+		for j in SEGMENTS:
+			ring[j] = _ground(center + Vector2.from_angle(TAU * float(j) / SEGMENTS) * radius)
+		ring[SEGMENTS] = ring[0]
+		draw_polyline(ring, Color(0.16, 0.08, 0.05, 0.9), width + 2.0, true)
+		draw_polyline(ring, color, width, true)
+		draw_circle(_ground(center), 3.0, Color("#ffead2"), true, -1.0, true)
+
+	func _ground(point: Vector2) -> Vector2:
+		var x := clampf(point.x, 0.0, float(view.sim.map.width) - 0.01)
+		var y := clampf(point.y, 0.0, float(view.sim.map.height) - 0.01)
+		var height: float = view.renderer.ground_at(x, y)
+		return view.world(point.x, point.y, height)
+
+
+# 範囲技の位置を地面に表示し、連続技の発動ごとに円を短く光らせる。
+class AreaBurstLayer extends GroundRingLayer:
+	const FLASH_TICKS := 4
 	var marks := PackedFloat32Array()
 	var _tick := -1
 	var _flashes: Array[Vector4] = []
@@ -429,22 +451,43 @@ class AreaBurstLayer extends Node2D:
 		for flash: Vector4 in _flashes:
 			_draw_ring(Vector2(flash.x, flash.y), flash.z, Color("#fff1a0"), 3.0)
 
-	# 円の各点を地表の高さに合わせる。
-	func _draw_ring(center: Vector2, radius: float, color: Color, width: float) -> void:
-		var ring := PackedVector2Array()
-		ring.resize(SEGMENTS + 1)
-		for j in SEGMENTS:
-			ring[j] = _ground(center + Vector2.from_angle(TAU * float(j) / SEGMENTS) * radius)
-		ring[SEGMENTS] = ring[0]
-		draw_polyline(ring, Color(0.16, 0.08, 0.05, 0.9), width + 2.0, true)
-		draw_polyline(ring, color, width, true)
-		draw_circle(_ground(center), 3.0, Color("#ffead2"), true, -1.0, true)
+# 設置技が残っている場所を示す。経過時間だけでは円を描き直さない。
+class GroundFieldLayer extends GroundRingLayer:
+	const STRIDE := 7
+	var fields := PackedFloat32Array()
+	var _tick := -1
 
-	func _ground(point: Vector2) -> Vector2:
-		var x := clampf(point.x, 0.0, float(view.sim.map.width) - 0.01)
-		var y := clampf(point.y, 0.0, float(view.sim.map.height) - 0.01)
-		var height: float = view.renderer.ground_at(x, y)
-		return view.world(point.x, point.y, height)
+	# 出現・消滅で円を更新し、経過時間も最新の値を保持する。
+	func refresh() -> void:
+		var tick: int = view.sim.tick
+		if _tick == tick:
+			return
+		_tick = tick
+		var next: PackedFloat32Array = view.sim.native.get_ground_fields()
+		var changed := next.size() != fields.size()
+		if not changed:
+			for i in range(0, next.size(), STRIDE):
+				if next[i + 1] != fields[i + 1] or next[i + 2] != fields[i + 2] or next[i + 3] != fields[i + 3]:
+					changed = true
+					break
+		fields = next
+		if changed:
+			queue_redraw()
+
+	# 円と重なる地形が変わったときは高度を取り直す。
+	func ground_changed(cells: Rect2i) -> void:
+		var changed := Rect2(cells)
+		for i in range(0, fields.size(), STRIDE):
+			var center := Vector2(fields[i + 1], fields[i + 2])
+			var radius := Vector2.ONE * fields[i + 3]
+			if changed.intersects(Rect2(center - radius, radius * 2.0), true):
+				queue_redraw()
+				return
+
+	func _draw() -> void:
+		for i in range(0, fields.size(), STRIDE):
+			var center := Vector2(fields[i + 1], fields[i + 2])
+			_draw_ring(center, fields[i + 3], Color("#9aebce"), 2.0)
 
 
 class GridLayer extends Node2D:
@@ -474,6 +517,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_chain_layer = null
 	_heal_layer = null
 	_area_burst_layer = null
+	_ground_field_layer = null
 	_sprites = null
 	renderer = SlopeRenderer.new()
 	renderer.setup(sim.map, ts, int(sim.rules["max_step"]))
@@ -563,6 +607,11 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		_area_burst_layer.view = self
 		_area_burst_layer.z_index = 3
 		add_child(_area_burst_layer)
+	if sim.native.has_method("get_ground_fields") and sim.types.any(func(type: Dictionary) -> bool: return type.has("ground_field")):
+		_ground_field_layer = GroundFieldLayer.new()
+		_ground_field_layer.view = self
+		_ground_field_layer.z_index = 3
+		add_child(_ground_field_layer)
 
 
 # 出撃部隊が使う弾の描画だけを追加する。
@@ -1502,6 +1551,8 @@ func _apply_terrain_changes() -> void:
 	var t_upd := (Time.get_ticks_usec() - tq) / 1000.0
 	if _area_burst_layer != null:
 		_area_burst_layer.ground_changed(r2)
+	if _ground_field_layer != null:
+		_ground_field_layer.ground_changed(r2)
 	var after := renderer.screen_rect(r2, off)
 	var scr := before.merge(after).grow(2)
 	_patch_rect = scr if not _patch_rect.has_area() else _patch_rect.merge(scr)
@@ -1599,6 +1650,8 @@ func advance(delta: float) -> void:
 		_heal_layer.advance(delta)
 	if _area_burst_layer != null:
 		_area_burst_layer.refresh()
+	if _ground_field_layer != null:
+		_ground_field_layer.refresh()
 	# 描く物を C++ で集めて、MultiMesh に詰める
 	var sel := PackedInt32Array()
 	for sid in selected:
