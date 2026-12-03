@@ -4,6 +4,7 @@ extends Control
 signal edited
 signal close_requested
 
+const ConditionBuilder := preload("event_condition_builder.gd")
 const Flow := preload("scenario_event.gd")
 const Player := preload("scenario_event_view.gd")
 const Shot := preload("cutscene_editor.gd")
@@ -411,9 +412,18 @@ func _rebuild() -> void:
 				_rebuild()
 				_changed())
 		"branch":
-			_multiline("Lua条件", n.lua, func(t: String): n.lua = t)
-			_link(n, "true の行き先", "yes")
-			_link(n, "false の行き先", "no")
+			_label(_fields, "条件")
+			var condition := ConditionBuilder.new()
+			condition.name = &"EventCondition"
+			condition.scenario = scenario
+			condition.event = _event()
+			condition.lua = String(n.lua)
+			condition.changed.connect(func(text: String):
+				n.lua = text
+				_changed())
+			_fields.add_child(condition)
+			_link(n, "当てはまるとき（true）の行き先", "yes")
+			_link(n, "当てはまらないとき（false）の行き先", "no")
 		"battle":
 			var options := {}
 			for base: Dictionary in scenario.bases:
