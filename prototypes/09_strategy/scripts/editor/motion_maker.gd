@@ -5,6 +5,9 @@ const Rig := preload("res://scripts/motion_rig.gd")
 const Canvas := preload("res://scripts/editor/motion_rig_canvas.gd")
 const Samples := "res://library/共通/motions/workshop_spearman/motion.json"
 const CLIPS := {"idle": "待機", "walk": "歩き", "spear": "槍突き"}
+const MESH_PIN_NAMES := {"0":"左上", "1":"上中央", "2":"右上", "3":"左中央", "4":"中央", "5":"右中央",
+	"6":"左下", "7":"下中央", "8":"右下"}
+const MESH_CORNERS := [0, 2, 8, 6]
 const PROPS := {"x": "位置 X", "y": "位置 Y", "rotation": "回転", "scale_x": "拡大 X", "scale_y": "拡大 Y"}
 const Timeline := preload("res://scripts/editor/motion_rig_timeline.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
@@ -18,6 +21,7 @@ var playhead := 0.0
 var bone_id := "root"
 var part_id := ""
 var corner_index := 0
+var mesh_index := 4
 var property := "rotation"
 var key_index := -1
 var _playing := false
@@ -159,6 +163,7 @@ func _set_document(data: Dictionary, path: String, reference: bool) -> void:
 	bone_id = "" if draft.bones.is_empty() else draft.bones[0].id
 	part_id = ""
 	corner_index = 0
+	mesh_index = 4
 	playhead = 0.0
 	key_index = -1
 	_canvas.reset_textures()
@@ -391,6 +396,10 @@ func _remove_selected() -> void:
 			if bone_id in item.get("corner_bones", []):
 				_status.text = "四隅につないだ骨を先に付け替えてください"
 				return
+			for pin: Dictionary in item.get("mesh", []):
+				if pin.bone == bone_id:
+					_status.text = "格子のピンにつないだ骨を先に付け替えてください"
+					return
 		for clip_data: Dictionary in draft.clips.values():
 			if clip_data.get("spear", {}).get("bone", "") == bone_id:
 				_status.text = "槍の取り付け先を変更してください"
@@ -609,6 +618,7 @@ func _rebuild_fields() -> void:
 		_text("名前", str(part.name), _write_name.bind(part))
 		_choices(_row("骨"), _bone_options(), str(part.bone), _assign_bone.bind(part))
 		_corner_fields(part)
+		_mesh_fields(part)
 		_button(_inspector, "奥向きの PNG を選ぶ…", _choose_far_image.bind(part))
 		if not str(part.get("image_far", "")).is_empty():
 			_label(_inspector, "奥向きの絵  " + str(part.image_far).get_file())
@@ -685,6 +695,12 @@ func set_corner_enabled(enabled: bool, id: String) -> void:
 	begin_edit()
 	if enabled:
 		_ensure_corners(part)
+		if part.has("mesh"):
+			for i in 4:
+				var pin: Dictionary = part.mesh[MESH_CORNERS[i]]
+				part.corner_bones[i] = pin.bone
+				part.corner_offsets[i] = pin.offset.duplicate()
+			part.erase("mesh")
 	else:
 		part.erase("corner_bones")
 		part.erase("corner_offsets")
@@ -717,6 +733,103 @@ func _set_corner_component(percent: float, id: String, index: int, component: in
 	begin_edit()
 	_ensure_corners(part)
 	part.corner_offsets[index][component] = percent / 100.0
+	end_edit()
+
+
+# 画像の格子と、選んだピンの接続・位置を編集する。
+func _mesh_fields(part: Dictionary) -> void:
+	var toggle := CheckButton.new()
+	toggle.name = "MotionMeshEnabled"
+	toggle.button_pressed = part.has("mesh")
+	toggle.tooltip_text = "角の設定を引き継ぎ、辺と中央にピンを追加します"
+	toggle.toggled.connect(set_mesh_enabled.bind(part.id))
+	_row("格子で変形（3×3）").add_child(toggle)
+	if not part.has("mesh"):
+		return
+	var pin := _choices(_row("動かすピン"), MESH_PIN_NAMES, str(mesh_index), _select_mesh_pin)
+	pin.name = "MotionMeshPin"
+	var bones := {"": "画像パーツと一緒"}
+	bones.merge(_bone_options())
+	var current: Dictionary = part.mesh[mesh_index]
+	var bone := _choices(_row("ピンをつなぐ骨"), bones, String(current.bone),
+		_set_mesh_bone.bind(part.id, mesh_index))
+	bone.name = "MotionMeshBone"
+	var column := _row("同じ骨を列に結ぶ")
+	for i in 3:
+		var button := _button(column, ["左列", "中央列", "右列"][i], _apply_mesh_column.bind(part.id, i))
+		button.tooltip_text = "選んだピンと同じ骨をこの列の3点に結びます"
+	_number("ずれ X（画像幅の%）", float(current.offset[0]) * 100.0,
+		_set_mesh_component.bind(part.id, mesh_index, 0), -400.0, 400.0, 0.01).name = "MotionMeshOffsetX"
+	_number("ずれ Y（画像高の%）", float(current.offset[1]) * 100.0,
+		_set_mesh_component.bind(part.id, mesh_index, 1), -400.0, 400.0, 0.01).name = "MotionMeshOffsetY"
+
+
+func has_mesh(id: String) -> bool:
+	return _record(draft.parts, id).has("mesh")
+
+
+# 四隅を残し、増えたピンの基準位置は元の三角形の上に置く。
+func set_mesh_enabled(enabled: bool, id: String) -> void:
+	var part := _record(draft.parts, id)
+	if part.is_empty() or enabled == part.has("mesh"):
+		return
+	begin_edit()
+	if enabled:
+		var source_bones: Array = part.get("corner_bones", ["", "", "", ""])
+		var source: Array = part.get("corner_offsets", [[0, 0], [0, 0], [0, 0], [0, 0]])
+		var corners: Array[Vector2] = []
+		for value: Array in source:
+			corners.append(Vector2(value[0], value[1]))
+		var pins := []
+		for i in Rig.MESH_UVS.size():
+			var uv: Vector2 = Rig.MESH_UVS[i]
+			var delta := corners[0] * (1.0 - maxf(uv.x, uv.y)) + corners[2] * minf(uv.x, uv.y)
+			delta += corners[1] * maxf(0.0, uv.x - uv.y) + corners[3] * maxf(0.0, uv.y - uv.x)
+			var previous := MESH_CORNERS.find(i)
+			pins.append({"bone": source_bones[previous] if previous >= 0 else "", "offset": [delta.x, delta.y]})
+		part.mesh = pins
+		part.erase("corner_bones")
+		part.erase("corner_offsets")
+	else:
+		part.erase("mesh")
+	end_edit()
+	_rebuild_fields()
+
+
+func _select_mesh_pin(id: String) -> void:
+	mesh_index = clampi(int(id), 0, 8)
+	_rebuild_fields()
+	_refresh()
+
+
+func _set_mesh_bone(bone: String, id: String, index: int) -> void:
+	var part := _record(draft.parts, id)
+	if not part.has("mesh") or (not bone.is_empty() and _record(draft.bones, bone).is_empty()):
+		return
+	begin_edit()
+	part.mesh[index].bone = bone
+	end_edit()
+
+
+# 布の端をまとめて固定したり、同じ骨で列を曲げたりする。
+func _apply_mesh_column(id: String, column: int) -> void:
+	var part := _record(draft.parts, id)
+	if not part.has("mesh"):
+		return
+	var bone: String = part.mesh[mesh_index].bone
+	begin_edit()
+	for row in 3:
+		part.mesh[row * 3 + column].bone = bone
+	end_edit()
+	_rebuild_fields()
+
+
+func _set_mesh_component(percent: float, id: String, index: int, component: int) -> void:
+	var part := _record(draft.parts, id)
+	if not part.has("mesh"):
+		return
+	begin_edit()
+	part.mesh[index].offset[component] = percent / 100.0
 	end_edit()
 
 
@@ -1006,6 +1119,10 @@ func drag_handle(kind: String, id: String, point: Vector2, corner := -1) -> void
 		_drag_corner(id, corner, point, pose)
 		_refresh()
 		return
+	if kind == "mesh":
+		_drag_mesh(id, corner, point, pose)
+		_refresh()
+		return
 	var bones: Dictionary = pose.get("bones", {})
 	var target := _record(draft.bones, id)
 	if kind == "bone" and not target.is_empty():
@@ -1054,10 +1171,32 @@ func _drag_corner(id: String, index: int, point: Vector2, pose: Dictionary) -> v
 		return
 
 
+# ドラッグを、選んだピンの骨と画像寸法を基準にしたずれへ戻す。
+func _drag_mesh(id: String, index: int, point: Vector2, pose: Dictionary) -> void:
+	if not has_mesh(id) or index < 0 or index >= Rig.MESH_UVS.size():
+		return
+	for sampled: Dictionary in pose.get("parts", []):
+		if sampled.id != id:
+			continue
+		var art: Texture2D = _canvas.texture_for_path(sampled.image)
+		var basis: Transform2D = sampled.mesh_transforms[index]
+		if art == null or is_zero_approx(basis.determinant()):
+			return
+		var local := basis.affine_inverse() * point
+		var uv: Vector2 = Rig.MESH_UVS[index]
+		var offset: Vector2 = (local + Vector2(sampled.pivot)) / art.get_size() - uv
+		offset = offset.clamp(Vector2(-4, -4), Vector2(4, 4)).snapped(Vector2(0.0001, 0.0001))
+		_record(draft.parts, id).mesh[index].offset = [offset.x, offset.y]
+		return
+
+
 func select_handle(kind: String, id: String, corner := -1) -> void:
 	if kind == "corner":
 		part_id = id
 		corner_index = clampi(corner, 0, 3)
+	elif kind == "mesh":
+		part_id = id
+		mesh_index = clampi(corner, 0, 8)
 	elif kind == "bone":
 		bone_id = id
 		part_id = ""

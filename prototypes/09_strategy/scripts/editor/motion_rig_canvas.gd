@@ -60,7 +60,7 @@ func _draw() -> void:
 		var texture := texture_for_path(part.image)
 		if texture != null:
 			RigArt.draw_part(self, part, texture, view)
-			if not maker.moving and part.id == maker.part_id and not maker.has_corners(part.id):
+			if not maker.moving and part.id == maker.part_id and not maker.has_corners(part.id) and not maker.has_mesh(part.id):
 				draw_set_transform_matrix(view * part.transform)
 				draw_rect(Rect2(-part.pivot, texture.get_size()), GOLD, false, 0.3)
 				draw_set_transform_matrix(Transform2D.IDENTITY)
@@ -78,6 +78,7 @@ func _draw() -> void:
 		if not maker.moving:
 			_add_handle("bone", bone.id, basis.origin, GOLD if bone.id == maker.bone_id and maker.part_id.is_empty() else BONE)
 	_draw_corner_handles(pose.get("parts", []), view)
+	_draw_mesh_handles(pose.get("parts", []), view)
 	if pose.has("spear") and not pose.spear.is_empty():
 		var spear: Dictionary = pose.spear
 		var origin: Vector2 = view * spear.origin
@@ -98,6 +99,8 @@ func _draw() -> void:
 		hint = "動きの下見"
 	elif maker.has_corners(maker.part_id):
 		hint = "四隅の変形   ·   枠の角をドラッグ"
+	elif maker.has_mesh(maker.part_id):
+		hint = "格子の変形   ·   ピンをドラッグ"
 	hint += "   ·   ホイールで拡大"
 	draw_string(get_theme_default_font(), Vector2(16, 26), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color("#a1afc1"))
 	draw_string(get_theme_default_font(), view.origin + Vector2(10, 19), "足元 (0, 0)", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#a1afc1"))
@@ -128,6 +131,32 @@ func _draw_corner_handles(parts: Array, view: Transform2D) -> void:
 		return
 
 
+# 組み立てでは9点を直接つかめる。動きの下見では網と位置だけを表示する。
+func _draw_mesh_handles(parts: Array, view: Transform2D) -> void:
+	if not maker.has_mesh(maker.part_id):
+		return
+	for part: Dictionary in parts:
+		if part.id != maker.part_id:
+			continue
+		var texture := texture_for_path(part.image)
+		if texture == null:
+			return
+		var points := Rig.mesh_positions(part, texture.get_size())
+		for i in points.size():
+			points[i] = view * points[i]
+		for i in 3:
+			var row := i * 3
+			draw_polyline(PackedVector2Array([points[row], points[row + 1], points[row + 2]]), Color(GOLD, 0.55), 1, true)
+			draw_polyline(PackedVector2Array([points[i], points[i + 3], points[i + 6]]), Color(GOLD, 0.55), 1, true)
+		for i in points.size():
+			var ink := GOLD if maker.mesh_index == i else BONE
+			if not maker.moving:
+				_handles.append({"kind":"mesh", "id":part.id, "point":points[i], "corner":i})
+			draw_circle(points[i], 4.5, Color("#1b242b"), true, -1, true)
+			draw_circle(points[i], 3.2, Color(ink, 0.55) if maker.moving else ink, true, -1, true)
+		return
+
+
 func _add_handle(kind: String, id: String, point: Vector2, color: Color) -> void:
 	_handles.append({"kind": kind, "id": id, "point": point})
 	draw_arc(point, 6.0, 0.0, TAU, 16, color, 2.0, true)
@@ -138,7 +167,7 @@ func _handle_at(point: Vector2) -> Dictionary:
 	var distance := 11.0
 	for handle: Dictionary in _handles:
 		var candidate: float = point.distance_to(handle.point)
-		if candidate < distance or (candidate == distance and handle.kind == "corner"):
+		if candidate < distance or (candidate == distance and handle.kind in ["corner", "mesh"]):
 			distance = candidate
 			found = handle
 	return found
