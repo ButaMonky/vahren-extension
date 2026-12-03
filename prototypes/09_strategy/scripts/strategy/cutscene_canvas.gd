@@ -391,6 +391,8 @@ func _sync_particle_births(frames: Array) -> bool:
 	var active := {}
 	var changed := false
 	for track_frame: Dictionary in frames:
+		if track_frame.has("followup"):
+			continue
 		var cache: Cuts.ParticleBirths = _particle_births.get(track_frame.id)
 		if cache == null:
 			cache = Cuts.ParticleBirths.new()
@@ -419,7 +421,8 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 			if a.id != b.id or a.source != b.source or a.pose != b.pose or a.track != b.track:
 				return true
 			if key == "particles" and (a.offset != b.offset or a.get("blend") != b.get("blend")
-					or a.get("space") != b.get("space") or a.get("anchor") != b.get("anchor")):
+					or a.get("space") != b.get("space") or a.get("anchor") != b.get("anchor")
+					or a.get("followup") != b.get("followup")):
 				return true
 			if key == "captions" and a.visible_characters != b.visible_characters:
 				return true

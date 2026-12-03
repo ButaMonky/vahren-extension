@@ -3,6 +3,7 @@ extends RefCounted
 
 const Keyframes := preload("res://scripts/keyframes.gd")
 const Bursts := preload("cutscene_particle_bursts.gd")
+const Followups := preload("cutscene_particle_followups.gd")
 const ParticleCollision := preload("cutscene_particle_collision.gd")
 const ParticleSprites := preload("cutscene_particle_sprites.gd")
 const Emission := preload("cutscene_emission_shapes.gd")
@@ -144,6 +145,9 @@ static func split_track(shot: Dictionary, index: int, at: float, new_id: String)
 		return {"shot": {}, "problem": "トラックの開始と終了の間で分割してください。"}
 	if new_id.strip_edges().is_empty() or tracks.any(func(track: Dictionary) -> bool: return track.id == new_id):
 		return {"shot": {}, "problem": "分割後のトラックには重複しないIDを指定してください。"}
+	if original.has("followup") or shot.tracks.any(func(track: Dictionary) -> bool:
+			return track.get("followup", {}).get("parent", "") == original.id):
+		return {"shot": {}, "problem": "粒子連鎖で使う帯は、連鎖の設定を外してから分割してください。"}
 	var left := original.duplicate(true)
 	var right := original.duplicate(true)
 	var origin := key_origin(original)
@@ -312,7 +316,7 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		for i in range(1, spans.size()):
 			if float(spans[i - 1][1]) > float(spans[i][0]):
 				return "分割グループ「%s」のトラックが同じ時間に重なっています。" % id
-	return ""
+	return particle_followup_plan(shot).problem
 
 
 # 目印はそれぞれの演出自身の時間軸に属する。
@@ -575,6 +579,7 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "compositions": [],
 		"camera": CHANNELS.camera.duplicate()}
 	var camera_shake := Vector2.ZERO
+	var has_followup := false
 	for track: Dictionary in shot.get("tracks", []):
 		var start := float(track.start)
 		var end := float(track.end)
@@ -628,11 +633,12 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 			elif kind == "caption":
 				frame.visible_characters = _caption_character_limit(track, key_time, caption_onset)
 			elif kind == PARTICLE:
+				has_followup = has_followup or track.has("followup")
 				if track.get("blend", "normal") == "add":
 					frame.blend = "add"
 					result["additive_particle_count"] = int(result.get("additive_particle_count", 0)) + 1
 				var space: String = track.get("space", "camera")
-				if space != "camera":
+				if not track.has("followup") and space != "camera":
 					frame.space = space
 					if space == "battle":
 						result["has_battle_particles"] = true
@@ -643,6 +649,8 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 				if track.has("split_group"):
 					frame.playback_id = track.split_group
 			result[ARRAY_KEYS[kind]].append(frame)
+	if has_followup:
+		_sample_followups(shot, at, result)
 	if camera_shake != Vector2.ZERO:
 		result[CAMERA_SHAKE] = camera_shake
 	return result
@@ -713,6 +721,160 @@ static func _sample_mask(track: Dictionary, offset: float) -> Dictionary:
 
 
 # 表示先ごとに、同時に生きる粒を少し上回る数だけ出生を保存する。
+
+# 粒子連鎖の深さと、現在時刻を求めるために調べる粒数の上限を返す。
+static func particle_followup_plan(shot: Dictionary) -> Dictionary:
+	return Followups.plan(shot.get("tracks", []), particle_longest_lifetime)
+
+
+# 他の帯の描画が終わった後でも、子の横縦位置は出生時の親から求める。
+static func _sample_followups(shot: Dictionary, at: float, result: Dictionary) -> void:
+	var plan := particle_followup_plan(shot)
+	var payloads := {}
+	if plan.problem.is_empty():
+		payloads = _followup_payloads(plan, at)
+	for frame: Dictionary in result.particles:
+		if not frame.track.has("followup"):
+			continue
+		var payload: Dictionary = payloads.get(frame.id, {})
+		frame.followup = payload
+		frame.erase("space")
+		frame.erase("anchor")
+		if payload.get("space", "camera") != "camera":
+			frame.space = payload.space
+			if payload.space == "battle":
+				frame.anchor = payload.anchor
+				result["has_battle_particles"] = true
+
+
+# 親の元の出生から追い、表示順とは独立に浅い段から新しい粒を作る。
+static func _followup_payloads(plan: Dictionary, at: float) -> Dictionary:
+	var births := {}
+	var states := {}
+	for root: String in plan.roots:
+		var track: Dictionary = plan.tracks[root]
+		var state := _followup_state(track)
+		states[root] = state
+		var records := []
+		for event: Array in Followups.root_births(track, state.origin, at - float(plan.roots[root]), at):
+			records.append(_followup_birth(state, event[0], event[1]))
+		births[root] = records
+	var payloads := {}
+	var ends := {}
+	for node: Dictionary in plan.ordered:
+		var track: Dictionary = plan.tracks[node.id]
+		var parent: Dictionary = plan.tracks[node.link.parent]
+		var state := _followup_state(track)
+		states[node.id] = state
+		var children := []
+		var earliest := maxf(float(track.start), at - float(plan.windows[node.id]))
+		var when_dying: bool = node.link.on == "death"
+		var removals: Dictionary = ends.get(parent.id, {})
+		if when_dying:
+			ends[parent.id] = removals
+		for record: Dictionary in births[parent.id]:
+			var time: float = record.birth
+			var pos: Vector2 = record.point
+			if when_dying:
+				if time + float(record.life) < earliest:
+					continue
+				if not removals.has(record.ordinal):
+					removals[record.ordinal] = _followup_death(states[parent.id], record, minf(float(parent.end), at))
+				var death: Dictionary = removals[record.ordinal]
+				if death.is_empty() or float(death.time) >= float(parent.end):
+					continue
+				time = death.time
+				pos = death.point
+			if time < earliest or time >= float(track.end) or time > at:
+				continue
+			for i in int(node.link.count):
+				children.append(_followup_birth(state, time, Followups.child_ordinal(record.ordinal, i), pos))
+		births[node.id] = children
+		if at < float(track.start) or at > float(track.end):
+			continue
+		var root: Dictionary = plan.tracks[node.root]
+		var payload := {"points":PackedVector3Array(), "ages":[], "sizes":[], "space":root.get("space", "camera")}
+		if payload.space == "battle":
+			payload.anchor = root.anchor.duplicate()
+		for record: Dictionary in children:
+			var elapsed := at - float(record.birth)
+			if elapsed >= float(record.life):
+				continue
+			var pos: Variant = _followup_position(state, record, elapsed)
+			if pos == null:
+				continue
+			var age := elapsed / float(record.life)
+			payload.points.append(Vector3(pos.x, pos.y, 1.0 - age))
+			payload.ages.append(age)
+			payload.sizes.append(record.scale)
+		payloads[node.id] = payload
+	return payloads
+
+
+# 消す壁があるときは寿命より早い接触も調べ、同じ元粒の消滅を複数の子で使う。
+static func _followup_death(state: Dictionary, record: Dictionary, end: float) -> Dictionary:
+	var birth: float = record.birth
+	var life: float = record.life
+	var elapsed := minf(end - birth, life)
+	if elapsed < life and not state.removes:
+		return {}
+	var contact := {}
+	var point: Variant = _followup_position(state, record, elapsed, contact if state.removes else null)
+	if not contact.is_empty():
+		return {"time":birth + float(contact.time), "point":contact.point}
+	return {"time":birth + life, "point":point} if elapsed >= life else {}
+
+
+# 共通の粒子と同じ初速・重力・風・衝突を使う。段の中で共通な量は一度だけ求める。
+static func _followup_state(track: Dictionary) -> Dictionary:
+	var emitter: Dictionary = track.emitter
+	var emission: Dictionary = emitter.get("emission", {})
+	var acceleration := Vector2.DOWN * float(emitter.gravity)
+	var wind := float(emitter.get("wind_strength", 0.0))
+	if wind > 0.0:
+		acceleration += Vector2.from_angle(deg_to_rad(float(emitter.get("wind_angle", 0.0)) - 90.0)) * wind
+	var base: Dictionary = track.get("properties", {})
+	var keys: Dictionary = track.get("keys", {})
+	var segments := ParticleCollision.prepare(emitter.get("colliders", []))
+	return {"emitter":emitter, "seed":int(emitter.seed), "origin":key_origin(track),
+		"position":Vector2(base.get("x", CHANNELS.particle.x), base.get("y", CHANNELS.particle.y)),
+		"key_x":keys.get("x", []), "key_y":keys.get("y", []),
+		"removes":segments.any(func(segment: Dictionary) -> bool: return segment.response == "remove"),
+		"acceleration":acceleration, "drag":float(emitter.get("drag", 0.0)),
+		"direction":deg_to_rad(float(emitter.angle)) - PI * 0.5, "spread":deg_to_rad(float(emitter.spread)),
+		"emission":emission, "axes":Emission.basis(emission) if not emission.is_empty() else Transform2D.IDENTITY,
+		"segments":segments,
+		"life_variation":particle_variation_range(emitter, "lifetime"),
+		"speed_variation":particle_variation_range(emitter, "speed"),
+		"size_variation":particle_variation_range(emitter, "size")}
+
+
+static func _followup_birth(state: Dictionary, time: float, ordinal: int, parent_position: Variant = null) -> Dictionary:
+	var emitter: Dictionary = state.emitter
+	var seed: int = state.seed
+	var point: Vector2 = state.position if parent_position == null else parent_position
+	if parent_position == null:
+		var at := time - float(state.origin)
+		if not state.key_x.is_empty():
+			point.x = Keyframes.sample(state.key_x, at)
+		if not state.key_y.is_empty():
+			point.y = Keyframes.sample(state.key_y, at)
+	if not state.emission.is_empty():
+		point += Emission.offset(state.emission, state.axes, ordinal, seed)
+	var angle := float(state.direction) + (_particle_scatter(ordinal, seed) - 0.5) * float(state.spread)
+	var speed := float(emitter.speed) * _variation_factor(state.speed_variation, ordinal, seed, _VARIATION_SPEED_SALT)
+	return {"birth":time, "point":point, "velocity":Vector2.from_angle(angle) * speed, "ordinal":ordinal,
+		"life":_particle_varied_lifetime(float(emitter.lifetime), state.life_variation, ordinal, seed),
+		"scale":_variation_factor(state.size_variation, ordinal, seed, _VARIATION_SIZE_SALT)}
+
+
+static func _followup_position(state: Dictionary, record: Dictionary, elapsed: float, removal: Variant = null) -> Variant:
+	if state.segments.is_empty() and float(state.drag) == 0.0:
+		return (record.point as Vector2) + (record.velocity as Vector2) * elapsed \
+			+ (state.acceleration as Vector2) * (elapsed * elapsed * 0.5)
+	return ParticleCollision.position(record.point, record.velocity, state.acceleration, elapsed, state.segments, state.drag, removal)
+
+
 class ParticleBirths:
 	var _snapshot: Array = []
 	var _ordinals := PackedInt64Array()
@@ -749,6 +911,19 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 		ages.clear()
 	if size_factors != null:
 		size_factors.clear()
+	if frame.has("followup"):
+		var birth_data: Dictionary = frame.followup
+		if ages != null:
+			ages.assign(birth_data.get("ages", []))
+		if size_factors != null:
+			size_factors.assign(birth_data.get("sizes", []))
+		var points: PackedVector3Array = birth_data.get("points", PackedVector3Array())
+		var opacity := clampf(float(frame.pose.opacity), 0.0, 1.0)
+		if opacity < 1.0:
+			points = points.duplicate()
+			for i in points.size():
+				points[i].z *= opacity
+		return points
 	var emitter: Dictionary = track.emitter
 	var age: float = frame.offset
 	var rate: float = emitter.rate

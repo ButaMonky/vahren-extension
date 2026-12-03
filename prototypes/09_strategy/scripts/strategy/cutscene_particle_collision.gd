@@ -77,7 +77,8 @@ static func _segment(a: Vector2, b: Vector2, collider: Dictionary) -> Dictionary
 
 
 # 消えた粒子は null、残る粒子は指定時刻の演出座標を返す。
-static func position(origin: Vector2, velocity: Vector2, acceleration: Vector2, age: float, segments: Array, drag := 0.0) -> Variant:
+static func position(origin: Vector2, velocity: Vector2, acceleration: Vector2, age: float, segments: Array,
+		drag := 0.0, removal: Variant = null) -> Variant:
 	var remaining := maxf(0.0, age)
 	if remaining == 0.0:
 		return origin
@@ -107,7 +108,11 @@ static func position(origin: Vector2, velocity: Vector2, acceleration: Vector2, 
 		var along: float = (at - first.start).dot(first.tangent)
 		point = first.start + first.tangent * clampf(along, 0.0, float(first.length))
 		match first.response:
-			"remove": return null
+			"remove":
+				if removal != null:
+					removal.time = age - remaining + earliest
+					removal.point = point
+				return null
 			"stop": return point
 
 		var incoming := movement + acceleration * earliest
