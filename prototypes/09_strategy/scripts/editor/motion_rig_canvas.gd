@@ -94,8 +94,11 @@ func _draw() -> void:
 		var font := get_theme_default_font()
 		draw_string(font, origin + Vector2(-15, -12), "始点", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, BONE)
 		draw_string(font, target + Vector2(-13, -12), "終点", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, GOLD)
+	var in_ik := _draw_ik_marker(view, bones)
 	var hint := "骨の組み立て   ·   軸をドラッグ"
-	if maker.moving:
+	if in_ik:
+		hint = "手先・足先でポーズ   ·   目標をドラッグ"
+	elif maker.moving:
 		hint = "動きの下見"
 	elif maker.has_corners(maker.part_id):
 		hint = "四隅の変形   ·   枠の角をドラッグ"
@@ -104,6 +107,28 @@ func _draw() -> void:
 	hint += "   ·   ホイールで拡大"
 	draw_string(get_theme_default_font(), Vector2(16, 26), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color("#a1afc1"))
 	draw_string(get_theme_default_font(), view.origin + Vector2(10, 19), "足元 (0, 0)", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#a1afc1"))
+
+# 目標と、伸びきったときに実際に届く手先を印で見分けられるようにする。
+func _draw_ik_marker(view: Transform2D, bones: Dictionary) -> bool:
+	var marker: Dictionary = maker.ik_marker()
+	if marker.is_empty() or not bones.has(marker.end):
+		return false
+	var target: Vector2 = view * Vector2(marker.target)
+	var end: Transform2D = bones[marker.end]
+	var actual: Vector2 = view * end.origin
+	var color := GOLD if marker.reach else Color("#ff9886")
+	if not marker.reach:
+		draw_dashed_line(actual, target, color, 1.5)
+		draw_circle(actual, 4.0, BONE, false, 1.5, true)
+	_handles.append({"kind": "ik", "id": marker.end, "point": target})
+	draw_circle(target, 10.0, color, false, 2.0, true)
+	draw_line(target - Vector2(15, 0), target - Vector2(5, 0), color, 1.5, true)
+	draw_line(target + Vector2(5, 0), target + Vector2(15, 0), color, 1.5, true)
+	draw_line(target - Vector2(0, 15), target - Vector2(0, 5), color, 1.5, true)
+	draw_line(target + Vector2(0, 5), target + Vector2(0, 15), color, 1.5, true)
+	draw_string(get_theme_default_font(), target + Vector2(13, 17), "目標", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
+	return true
+
 
 # 骨より手前に四隅を描き、編集できる組み立てモードでだけドラッグを受け付ける。
 func _draw_corner_handles(parts: Array, view: Transform2D) -> void:
@@ -167,7 +192,7 @@ func _handle_at(point: Vector2) -> Dictionary:
 	var distance := 11.0
 	for handle: Dictionary in _handles:
 		var candidate: float = point.distance_to(handle.point)
-		if candidate < distance or (candidate == distance and handle.kind in ["corner", "mesh"]):
+		if candidate < distance or (candidate == distance and handle.kind in ["corner", "mesh", "ik"]):
 			distance = candidate
 			found = handle
 	return found
@@ -186,10 +211,12 @@ func _gui_input(event: InputEvent) -> void:
 				return
 			_drag_offset = _drag.point - event.position
 			maker.pause()
-			maker.select_handle(_drag.kind, _drag.id, _drag.get("corner", -1))
-			maker.begin_edit()
+			if _drag.kind != "ik":
+				maker.select_handle(_drag.kind, _drag.id, _drag.get("corner", -1))
+				maker.begin_edit()
 		elif not _drag.is_empty():
-			maker.finish_drag()
+			if _drag.kind != "ik":
+				maker.finish_drag()
 			_drag = {}
 		else:
 			return
@@ -197,6 +224,9 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		mouse_default_cursor_shape = CURSOR_MOVE if not _drag.is_empty() or not _handle_at(event.position).is_empty() else CURSOR_ARROW
 		if not _drag.is_empty():
-			maker.drag_handle(_drag.kind, _drag.id, _view().affine_inverse() * (event.position + _drag_offset),
-				_drag.get("corner", -1))
+			var point: Vector2 = _view().affine_inverse() * (event.position + _drag_offset)
+			if _drag.kind == "ik":
+				maker.set_ik_target(point)
+			else:
+				maker.drag_handle(_drag.kind, _drag.id, point, _drag.get("corner", -1))
 			accept_event()

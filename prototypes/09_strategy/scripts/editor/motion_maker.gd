@@ -2,6 +2,7 @@
 extends VBoxContainer
 
 const Rig := preload("res://scripts/motion_rig.gd")
+const MotionIk := preload("res://scripts/motion_ik.gd")
 const Canvas := preload("res://scripts/editor/motion_rig_canvas.gd")
 const Samples := "res://library/共通/motions/workshop_spearman/motion.json"
 const CLIPS := {"idle": "待機", "walk": "歩き", "spear": "槍突き"}
@@ -47,6 +48,13 @@ var _expression_picker: OptionButton
 var _mouth_picker: OptionButton
 var expression_id := ""
 var mouth_id := ""
+var _ik_enabled := false
+var _ik_bend := 1
+var _ik_end := ""
+var _ik_target := Vector2.ZERO
+var _ik_has_target := false
+var _ik_result := {}
+var _ik_controls := {}
 
 # 最初に見本を開き、すぐに骨や再生位置を試せるようにする。
 func setup(editor: Node) -> void:
@@ -158,6 +166,9 @@ func _set_document(data: Dictionary, path: String, reference: bool) -> void:
 	document_path = path
 	_reference = reference
 	_saved = draft.duplicate(true)
+	_ik_enabled = false
+	_ik_bend = 1
+	_ik_has_target = false
 	_undo.clear()
 	_redo.clear()
 	_before.clear()
@@ -332,6 +343,7 @@ func _restore(source: Array[Dictionary], destination: Array[Dictionary]) -> void
 	pause()
 	destination.append(draft)
 	draft = source.pop_back()
+	_ik_has_target = false
 	key_index = -1
 	_rebuild()
 
@@ -419,11 +431,19 @@ func _remove_selected() -> void:
 
 # 動きの描画と時間は、すべて同じ評価結果を使う。
 func current_pose() -> Dictionary:
+	return _pose(_ik_result.rotations if _ik_has_target and _ik_result.get("ok", false) else {})
+
+
+# 回転を下見するときも、標準の動きと同じ方法でパーツまで評価する。
+func _pose(rotations: Dictionary) -> Dictionary:
 	var document := draft
-	# ループでも時間軸の右端は最後のキーそのものを見せる。瞬時の切り替えも反映する。
-	if moving and current_clip().get("loop", false) and is_equal_approx(playhead, length_seconds()):
-		var clip := current_clip().duplicate()
-		clip.loop = false
+	var clip := current_clip()
+	# ループでも時間軸の右端は最後のキーそのものを見せる。
+	var at_end: bool = moving and clip.get("loop", false) and is_equal_approx(playhead, length_seconds())
+	if at_end or not rotations.is_empty():
+		clip = _ik_keyed_clip(clip, rotations) if not rotations.is_empty() else clip.duplicate()
+		if at_end:
+			clip.loop = false
 		var clips: Dictionary = draft.clips.duplicate()
 		clips[clip_id] = clip
 		document = draft.duplicate()
@@ -437,7 +457,10 @@ func length_seconds() -> float:
 	return float(current_clip().get("duration", 1.0))
 
 func seek(value: float) -> void:
-	playhead = clampf(value, 0.0, length_seconds())
+	var next := clampf(value, 0.0, length_seconds())
+	if not is_equal_approx(next, playhead):
+		_ik_has_target = false
+	playhead = next
 	_refresh()
 
 func pause() -> void:
@@ -474,6 +497,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _change_phase(id: String) -> void:
 	pause()
 	moving = id == "motion"
+	_ik_has_target = false
 	_rebuild()
 
 func _change_facing(id: String) -> void:
@@ -483,6 +507,7 @@ func _change_facing(id: String) -> void:
 func _select_clip(id: String) -> void:
 	pause()
 	clip_id = id
+	_ik_has_target = false
 	if property == "extension" and not current_clip().has("spear"):
 		property = "rotation"
 	playhead = 0.0
@@ -514,6 +539,7 @@ func _choices(container: Control, items: Dictionary, value: String, change: Call
 	return button
 
 func _refresh() -> void:
+	_update_ik()
 	_clock.text = "%.2f / %.2f 秒  ·  %d コマ" % [playhead, length_seconds(), roundi(playhead * 30.0)]
 	_status.text = str(draft.name) + ("  ● 未保存" if draft != _saved else "")
 	_canvas.queue_redraw()
@@ -612,6 +638,7 @@ func _toggle(caption: String, value: bool, callback: Callable) -> void:
 # リストやキャンバスから選んだ項目の編集欄を組み立て直す。
 func _rebuild_fields() -> void:
 	_finish_mesh_weight_drag()
+	_ik_controls.clear()
 	for child in _inspector.get_children():
 		_inspector.remove_child(child)
 		child.queue_free()
@@ -1083,6 +1110,138 @@ func _write_component(value: float, target: Array, index: int) -> void:
 	target[index] = value
 	end_edit()
 
+# 手先・足先から、その手前にある二本の骨を見つける。
+func _ik_chain() -> PackedStringArray:
+	var end := _record(draft.bones, bone_id)
+	var lower := _record(draft.bones, str(end.get("parent", "")))
+	var upper := _record(draft.bones, str(lower.get("parent", "")))
+	return PackedStringArray([upper.id, lower.id]) if not upper.is_empty() else PackedStringArray()
+
+
+func _ik_fields() -> void:
+	var chain := _ik_chain()
+	var check := CheckButton.new()
+	check.name = "MotionIkEnabled"
+	check.button_pressed = _ik_enabled and not chain.is_empty()
+	check.disabled = chain.is_empty()
+	check.tooltip_text = "手前に骨が2本つながった手先・足先を選んで使います"
+	check.toggled.connect(_set_ik_enabled)
+	_row("手先・足先でポーズ").add_child(check)
+	if not check.button_pressed:
+		return
+	_ik_controls["x"] = _number("目標 X（足元から）", _ik_target.x, _set_ik_component.bind(0))
+	_ik_controls.x.name = "MotionIkTargetX"
+	_ik_controls["y"] = _number("目標 Y（足元から）", _ik_target.y, _set_ik_component.bind(1))
+	_ik_controls.y.name = "MotionIkTargetY"
+	var bend := _choices(_row("ひじ・ひざの曲がる側"), {"1": "時計回り側", "-1": "反時計回り側"},
+		str(_ik_bend), _set_ik_bend)
+	bend.name = "MotionIkBend"
+	var note := _label(_inspector, "")
+	note.name = "MotionIkNotice"
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_ik_controls["note"] = note
+	var apply := _button(_inspector, "姿勢を回転キーに記録", _apply_ik)
+	apply.name = "MotionIkApply"
+	apply.tooltip_text = "上腕と前腕など、手前にある二本の回転を今の時刻に記録します"
+	_ik_controls["apply"] = apply
+	_update_ik()
+
+
+func _set_ik_enabled(active: bool) -> void:
+	_ik_enabled = active
+	_ik_has_target = false
+	_rebuild_fields()
+	_refresh()
+
+
+func _set_ik_bend(value: String) -> void:
+	_ik_bend = int(value)
+	set_ik_target(_ik_target)
+
+
+func _set_ik_component(value: float, axis: int) -> void:
+	var target := _ik_target
+	target[axis] = value
+	set_ik_target(target)
+
+
+# キーへ記録するまでは、目標を動かしても文書と履歴を変えない。
+func set_ik_target(point: Vector2) -> void:
+	pause()
+	_ik_target = point.clamp(Vector2(-4096, -4096), Vector2(4096, 4096)).snapped(Vector2(0.1, 0.1))
+	_ik_has_target = true
+	_refresh()
+
+
+# 現在の姿勢から手先まで解く。回転した回数も維持できるよう、元の軸の角度を渡す。
+func _update_ik() -> void:
+	_ik_result = {}
+	if _ik_end != bone_id:
+		_ik_end = bone_id
+		_ik_has_target = false
+	if not moving or _ik_controls.is_empty():
+		return
+	var pose := _pose({})
+	if not pose.bones.has(_ik_end):
+		return
+	var end: Transform2D = pose.bones[_ik_end]
+	if not _ik_has_target:
+		_ik_target = end.origin
+	pose.local_rotations = {}
+	for id in _ik_chain():
+		var bone := _record(draft.bones, id)
+		var keys: Array = current_clip().get("tracks", {}).get(id, {}).get("rotation", [])
+		pose.local_rotations[id] = float(bone.get("rotation", 0.0)) if keys.is_empty() else float(Ease.Keys.sample(keys, playhead))
+	_ik_result = MotionIk.solve(draft, pose, _ik_end, _ik_target, _ik_bend)
+	_ik_controls.x.set_value_no_signal(_ik_target.x)
+	_ik_controls.y.set_value_no_signal(_ik_target.y)
+	_ik_controls.apply.disabled = not _ik_has_target or not _ik_result.get("ok", false)
+	if not _ik_result.get("ok", false):
+		_ik_controls.note.text = _ik_result.get("reason", "この姿勢では計算できません。")
+	elif _ik_has_target and not _ik_result.reachable:
+		_ik_controls.note.text = "届かない位置です。届くところまで動かします。"
+	elif _ik_has_target:
+		_ik_controls.note.text = "姿勢は下見中です。ほかの時刻へ移ると下見を戻します。"
+	else:
+		_ik_controls.note.text = "印をドラッグして位置を決め、今の時刻に記録します。"
+
+
+# キャンバスに目標と実際に届いた位置を渡す。
+func ik_marker() -> Dictionary:
+	return {"target": _ik_target, "end": _ik_end, "reach": not _ik_has_target or _ik_result.reachable} \
+		if moving and _ik_result.get("ok", false) else {}
+
+
+# 元のキーのイージングを維持し、回転の値か新しいキーだけを二本分書き換える。
+func _ik_keyed_clip(source: Dictionary, rotations: Dictionary) -> Dictionary:
+	var clip := source.duplicate()
+	var tracks: Dictionary = source.get("tracks", {}).duplicate()
+	for id: String in rotations:
+		var lanes: Dictionary = tracks.get(id, {}).duplicate()
+		var keys: Array = lanes.get("rotation", []).duplicate(true)
+		var index := 0
+		while index < keys.size() and float(keys[index][0]) < playhead - 0.000001:
+			index += 1
+		if index < keys.size() and absf(float(keys[index][0]) - playhead) <= 0.000001:
+			keys[index][1] = rotations[id]
+		else:
+			keys.insert(index, [playhead, rotations[id], "linear"])
+		lanes.rotation = keys
+		tracks[id] = lanes
+	clip.tracks = tracks
+	return clip
+
+
+func _apply_ik() -> void:
+	if not _ik_has_target or not _ik_result.get("ok", false):
+		return
+	begin_edit()
+	draft.clips[clip_id] = _ik_keyed_clip(current_clip(), _ik_result.rotations)
+	_ik_has_target = false
+	end_edit()
+	_rebuild_fields()
+
+
 # 動きのプロパティごとに独立したキーと、キーから次までの補間を編集する。
 func _motion_fields() -> void:
 	var clip := current_clip()
@@ -1092,6 +1251,7 @@ func _motion_fields() -> void:
 		return
 	_number("長さ（秒）", length_seconds(), _change_duration, _required_duration(), 60, 0.01)
 	_toggle("くり返し", bool(clip.get("loop", false)), _write.bind(clip, "loop"))
+	_ik_fields()
 	var props := PROPS.duplicate()
 	if clip.has("spear"):
 		props["extension"] = "槍の伸び"
