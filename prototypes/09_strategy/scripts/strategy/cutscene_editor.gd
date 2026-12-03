@@ -13,6 +13,7 @@ const ParticleCollisionEditor := preload("cutscene_particle_collision_editor.gd"
 const Waveform := preload("cutscene_waveform.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const ParticlePresets := preload("cutscene_particle_presets.gd")
+const ParticlePreview := preload("cutscene_particle_preview.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
 const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"不透明度", "scale":"大きさ",
 	"rotation":"角度", "size":"粒の直径（px）", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "mouth":"口の形", "volume":"音量", "strength":"白黒の強さ（%）", "silhouette":"影絵の強さ（%）",
@@ -2098,17 +2099,23 @@ class EmitterPresetWindow extends Window:
 
 	var track: Dictionary
 	var _entries: Array[Dictionary] = []
+	var _examples := ParticlePresets.examples()
+	var _source: TabBar
+	var _purpose: OptionButton
 	var _search: LineEdit
 	var _name_input: LineEdit
 	var _list: ItemList
+	var _preview: ParticlePreview
+	var _last_preview := {}
 	var _apply: Button
 	var _export: Button
+	var _copy: Button
 	var _status: Label
 
 	func _ready() -> void:
 		name = &"ParticlePresetWindow"
 		title = "粒子のプリセット"
-		min_size = Vector2i(550, 400)
+		min_size = Vector2i(844, 472)
 		size = min_size
 		transient = true
 		exclusive = true
@@ -2122,22 +2129,47 @@ class EmitterPresetWindow extends Window:
 		var layout := VBoxContainer.new()
 		margin.add_child(layout)
 
+		_source = TabBar.new()
+		_source.name = &"ParticlePresetSource"
+		_source.add_tab("保存した設定")
+		_source.add_tab("見本")
+		_source.tab_changed.connect(_change_source)
+		layout.add_child(_source)
+		var browser := HBoxContainer.new()
+		browser.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		layout.add_child(browser)
+		var column := VBoxContainer.new()
+		column.custom_minimum_size.x = 290.0
+		column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		browser.add_child(column)
+		_purpose = OptionButton.new()
+		_purpose.name = &"ParticlePresetPurpose"
+		_purpose.item_selected.connect(func(_item: int): _filter(_search.text))
+		column.add_child(_purpose)
 		_search = LineEdit.new()
 		_search.name = &"ParticlePresetSearch"
 		_search.placeholder_text = "名前で検索"
 		_search.text_changed.connect(_filter)
-		layout.add_child(_search)
+		column.add_child(_search)
 		_list = ItemList.new()
 		_list.name = &"ParticlePresetList"
 		_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_list.tooltip_text = "選ぶと右に下見が出ます。ダブルクリックで適用します。"
+		_list.item_selected.connect(func(_index: int): _show_selection())
 		_list.item_activated.connect(func(_index: int): _request_apply())
-		layout.add_child(_list)
+		column.add_child(_list)
+		_preview = ParticlePreview.new()
+		_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_preview.size_flags_stretch_ratio = 1.45
+		browser.add_child(_preview)
 
 		var actions := HBoxContainer.new()
 		layout.add_child(actions)
 		_apply = _add_button(actions, &"ParticlePresetApply", "選んだ設定を適用", _request_apply)
 		_add_button(actions, &"ParticlePresetImport", "読み込む…", _choose_file.bind(false))
 		_export = _add_button(actions, &"ParticlePresetExport", "書き出す…", _choose_file.bind(true))
+		_copy = _add_button(actions, &"ParticlePresetCopyExample", "保存した設定に追加", _copy_example)
+		_copy.tooltip_text = "見本を個人用に保存すると、技の粒子にも選べます。"
 		_add_button(actions, &"ParticlePresetClose", "閉じる", queue_free)
 
 		var capture := HBoxContainer.new()
@@ -2154,6 +2186,7 @@ class EmitterPresetWindow extends Window:
 		_status.name = &"ParticlePresetStatus"
 		_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		layout.add_child(_status)
+		_set_purposes()
 		_reload()
 
 	# 小窓の操作と状態通知を、同じボタンの名前で辿れるようにする。
@@ -2175,15 +2208,54 @@ class EmitterPresetWindow extends Window:
 		_filter(_search.text)
 		feedback("壊れたファイルか同名の設定を %d 件除きました。" % library.ignored if library.ignored > 0 else "")
 
+	# 用途は両方の一覧に使う。以前保存した用途のない設定は未分類に置く。
+	func _set_purposes() -> void:
+		_purpose.clear()
+		var labels := {"": "すべての用途"}
+		labels.merge(ParticlePresets.PURPOSES)
+		if _source.current_tab == 0:
+			labels["other"] = "未分類"
+		for id: String in labels:
+			_purpose.add_item(labels[id])
+			_purpose.set_item_metadata(_purpose.item_count - 1, id)
+		_purpose.select(0)
+
+	func _change_source(_tab: int) -> void:
+		_search.clear()
+		_set_purposes()
+		_filter(_search.text)
+
 	func _filter(query: String) -> void:
+		var prior := _chosen()
+		var purpose: String = _purpose.get_selected_metadata()
+		var entries: Array[Dictionary] = _entries if _source.current_tab == 0 else _examples
 		_list.clear()
-		for preset: Dictionary in ParticlePresets.search(_entries, query):
+		var selected_index := 0
+		for preset: Dictionary in ParticlePresets.search(entries, query):
+			if not purpose.is_empty() and purpose != ParticlePresets.purpose_of(preset):
+				continue
 			_list.add_item(preset.name)
 			_list.set_item_metadata(_list.item_count - 1, preset)
+			if preset == prior:
+				selected_index = _list.item_count - 1
 		if _list.item_count > 0:
-			_list.select(0)
-		_apply.disabled = _list.item_count == 0
-		_export.disabled = _apply.disabled
+			_list.select(selected_index)
+		_show_selection()
+
+	func _show_selection() -> void:
+		var selected := _chosen()
+		_apply.disabled = selected.is_empty()
+		_export.disabled = selected.is_empty()
+		_copy.visible = _source.current_tab == 1
+		_copy.disabled = selected.is_empty()
+		if selected != _last_preview:
+			_last_preview = selected
+			_preview.select_preset(selected)
+
+	func _copy_example() -> void:
+		var preset := _chosen()
+		if _source.current_tab == 1 and not preset.is_empty():
+			_save_preset(preset, "見本を保存した設定に追加しました。")
 
 	func _chosen() -> Dictionary:
 		var selected_items := _list.get_selected_items()
@@ -2207,12 +2279,15 @@ class EmitterPresetWindow extends Window:
 		if not problem.is_empty():
 			feedback(problem)
 			return
+		_source.current_tab = 0
 		_search.clear()
+		_set_purposes()
 		_reload()
 		for i in _list.item_count:
 			if _list.get_item_text(i) == preset.name:
 				_list.select(i)
 				_list.ensure_current_is_visible()
+				_show_selection()
 				break
 		feedback(success if _status.text.is_empty() else success + " " + _status.text)
 
