@@ -35,7 +35,15 @@ static func issues(project: Dictionary) -> Array[Dictionary]:
 # 他の場面から使われている演出を削除するときに、参照している場面を示す。
 static func referrer(project: Dictionary, event: String, node: String) -> String:
 	for entry: Dictionary in _index(project).values():
-		if _uses(entry.shot, [event, node], 0):
+		if _uses(entry.shot, event, node, 0):
+			return entry.label
+	return ""
+
+
+# イベントをまとめて消す場合は、同じイベントにある演出からの参照を除く。
+static func event_referrer(project: Dictionary, event: String) -> String:
+	for entry: Dictionary in _index(project).values():
+		if entry.event != event and _uses(entry.shot, event, "", 0):
 			return entry.label
 	return ""
 
@@ -126,15 +134,16 @@ static func _expand_track(track: Dictionary, indexed: Dictionary, active: Dictio
 	return result
 
 
-static func _uses(shot: Dictionary, target: Array, depth: int) -> bool:
+# 場面IDが空ならイベント全体を調べ、埋め込んだ演出の内側も探す。
+static func _uses(shot: Dictionary, event: String, node: String, depth: int) -> bool:
 	if depth > Cuts.COMPOSITION_MAX_DEPTH or not shot.get("tracks", []) is Array:
 		return false
 	for track: Variant in shot.get("tracks", []):
 		if not track is Dictionary or track.get("kind") != "composition":
 			continue
 		var ref: Variant = track.get("shot_ref")
-		if ref is Dictionary and [ref.get("event"), ref.get("node")] == target:
+		if ref is Dictionary and ref.get("event") == event and (node.is_empty() or ref.get("node") == node):
 			return true
-		if track.get("shot") is Dictionary and _uses(track.shot, target, depth + 1):
+		if track.get("shot") is Dictionary and _uses(track.shot, event, node, depth + 1):
 			return true
 	return false

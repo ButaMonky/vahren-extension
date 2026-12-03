@@ -17,7 +17,11 @@ var _events: OptionButton
 var _nodes: ItemList
 var _new_kind: OptionButton
 var _duplicate_event_button: Button
+var _delete_event_button: Button
+var _play_button: Button
+var _add_scene_button: Button
 var _duplicate_scene_button: Button
+var _delete_scene_button: Button
 var _fields: VBoxContainer
 var _status: Label
 var _shot: Shot
@@ -47,7 +51,9 @@ func _ready() -> void:
 	_button(bar, "イベントを足す", add_event)
 	_duplicate_event_button = _button(bar, "イベントを複製", duplicate_event)
 	_duplicate_event_button.name = &"StoryDuplicateEvent"
-	_button(bar, "下見", _play)
+	_delete_event_button = _button(bar, "イベントを削除…", _confirm_delete_event)
+	_delete_event_button.name = &"StoryDeleteEvent"
+	_play_button = _button(bar, "下見", _play)
 	_button(bar, "地図に戻る", func(): close_requested.emit())
 	var body := HSplitContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -66,10 +72,10 @@ func _ready() -> void:
 		_new_kind.add_item(Flow.NODE_KINDS[id])
 		_new_kind.set_item_metadata(_new_kind.item_count - 1, id)
 	create.add_child(_new_kind)
-	_button(create, "場面を足す", func(): add_node(String(_new_kind.get_selected_metadata())))
+	_add_scene_button = _button(create, "場面を足す", func(): add_node(String(_new_kind.get_selected_metadata())))
 	_duplicate_scene_button = _button(nav, "場面を複製", duplicate_scene)
 	_duplicate_scene_button.name = &"StoryDuplicateScene"
-	_button(nav, "この場面を削除…", _confirm_delete)
+	_delete_scene_button = _button(nav, "この場面を削除…", _confirm_delete)
 	var detail := HSplitContainer.new()
 	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_child(detail)
@@ -84,35 +90,46 @@ func _ready() -> void:
 	_shot.edited.connect(_changed)
 	detail.add_child(_shot)
 	_status = _label(layout, "", 16)
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	select_event(0 if not scenario.get("events", []).is_empty() else -1)
 
 
 func _event() -> Dictionary:
-	return scenario.events[event_index] if event_index >= 0 else {}
+	var events: Array = scenario.get("events", [])
+	return events[event_index] if event_index >= 0 and event_index < events.size() else {}
 
 
 func _node() -> Dictionary:
-	return _event().nodes[node_index] if node_index >= 0 else {}
+	var nodes: Array = _event().get("nodes", [])
+	return nodes[node_index] if node_index >= 0 and node_index < nodes.size() else {}
 
 
 func select_event(i: int, scene := 0) -> void:
-	event_index = i
-	_duplicate_event_button.disabled = i < 0
+	var events: Array = scenario.get("events", [])
+	event_index = i if i >= 0 and i < events.size() else -1
+	var no_event := event_index < 0
+	_duplicate_event_button.disabled = no_event
+	_delete_event_button.disabled = no_event
+	_play_button.disabled = no_event
+	_new_kind.disabled = no_event
+	_add_scene_button.disabled = no_event
 	_events.clear()
-	for event: Dictionary in scenario.get("events", []):
+	for event: Dictionary in events:
 		_events.add_item(event.get("name", event.id))
-	_events.select(i)
-	select_node(scene if i >= 0 else -1)
+	_events.select(event_index)
+	select_node(scene if not no_event else -1)
 
 
 func select_node(i: int) -> void:
-	node_index = i
-	_duplicate_scene_button.disabled = i < 0
+	var nodes: Array = _event().get("nodes", [])
+	node_index = i if i >= 0 and i < nodes.size() else -1
+	_duplicate_scene_button.disabled = node_index < 0
+	_delete_scene_button.disabled = node_index < 0
 	_nodes.clear()
-	for node: Dictionary in _event().get("nodes", []):
+	for node: Dictionary in nodes:
 		_nodes.add_item("%s　%s" % [Flow.NODE_KINDS[node.kind], node.get("title", node.id)])
-	if i >= 0:
-		_nodes.select(i)
+	if node_index >= 0:
+		_nodes.select(node_index)
 	_rebuild()
 
 
@@ -144,6 +161,72 @@ func duplicate_event() -> void:
 	scenario.events.insert(index, copy)
 	select_event(index, node_index)
 	_changed()
+
+
+# 参照を外す手順を示し、削除できるイベントだけ確認窓を開く。
+func _confirm_delete_event() -> void:
+	var event := _event()
+	if event.is_empty():
+		return
+	var event_id: String = event.id
+	var reason := _event_delete_problem(event_id)
+	if not reason.is_empty():
+		_status.text = reason
+		return
+	var ask := ConfirmationDialog.new()
+	ask.name = &"ConfirmDeleteEvent"
+	ask.title = "イベントを削除"
+	ask.dialog_text = "「%s」を削除しますか？\nこのイベントに含まれる場面も削除します。" % event.get("name", event_id)
+	ask.get_ok_button().text = "削除"
+	ask.get_cancel_button().text = "キャンセル"
+	add_child(ask)
+	ask.confirmed.connect(func():
+		_delete_event(event_id)
+		ask.queue_free())
+	ask.canceled.connect(ask.queue_free)
+	ask.popup_centered()
+
+
+# 確認を開いたときのIDから行を探し直し、残った参照をもう一度確かめる。
+func _delete_event(event_id: String) -> void:
+	var events: Array = scenario.get("events", [])
+	var at := events.find_custom(func(event: Dictionary) -> bool: return event.id == event_id)
+	if at < 0:
+		return
+	var reason := _event_delete_problem(event_id)
+	if not reason.is_empty():
+		_status.text = reason
+		return
+	events.remove_at(at)
+	select_event(mini(at, events.size() - 1))
+	_changed()
+
+
+# イベントを削除しても残る参照だけを調べ、参照元と変更する項目を示す。
+func _event_delete_problem(event_id: String) -> String:
+	var intros: Dictionary = scenario.get("intro_events", {})
+	for faction_id: String in intros:
+		if intros[faction_id] != event_id:
+			continue
+		var title := faction_id
+		for faction: Dictionary in scenario.get("factions", []):
+			if faction.id == faction_id:
+				title = faction.get("name", faction_id)
+				break
+		return "勢力「%s」の開始イベントです。「%s で始めたときに開く」を外してから削除してください。" % [title, title]
+	for event: Dictionary in scenario.get("events", []):
+		if event.id == event_id:
+			continue
+		var title: String = event.get("name", event.id)
+		if event.get("next_event") == event_id:
+			return "「%s」の次章です。「イベント共通の次章」を変更してから削除してください。" % title
+		for node: Dictionary in event.get("nodes", []):
+			if node.kind == "end" and node.get("next_event") == event_id:
+				return "「%s ／ %s」の次章です。「この結末の次章」を変更してから削除してください。" % [title, node.get("title", node.id)]
+	var referring := Composition.event_referrer(scenario, event_id)
+	if not referring.is_empty():
+		return "「%s」の演出が参照しています。「演出の参照」の行き先を変更するか、トラックを外してから削除してください。" % referring
+	return ""
 
 
 # 別イベントを指す演出はそのまま。帯に埋め込んだ演出の内側も調べる。
