@@ -23,6 +23,7 @@
 | 分野 | 参考にした資料 | 本作で確かめる操作 |
 | --- | --- | --- |
 | Mohoの骨・メッシュ | [公式講座](https://moho.lostmarble.com/blogs/news/learning-moho-from-beginner-to-expert-a-free-course-created-by-the-moho-team-and-chad-troftgruben)、[四隅](https://www.youtube.com/watch?v=TqvUq85FHMg)、[骨に連動する補正](https://www.youtube.com/watch?v=eQGLqROjatU) | 布の一部を固定し、3×3のピンで形を曲げて2本の骨の影響度を調整する。戦略と戦闘の演出、部隊の通常描画で確認。[格子](2026-12-03_motion-mesh-pins.md) [通常戦闘](2026-12-03_battle-mesh-pins.md) [影響度](2026-12-03_motion-mesh-weights.md) |
+| ポーズと口の形 | [手先・足先の編集](2026-12-03_motion-ik.md)、[口の形を演出で使う](2026-12-03_cutscene-mouths.md) | 手先から2本の回転キーを作り通常戦闘で確認。目などの表情を保って口を動かし、作品の移動後も戦略と戦闘中の演出で確認 |
 | After Effectsの合成 | [合成・描画順](https://helpx.adobe.com/after-effects/desktop/work-with-compositions/precomposing-and-nesting/precomposing-nesting-pre-rendering.html)、[トラックマット](https://helpx.adobe.com/after-effects/using/track-mattes-and-traveling-mattes.html) | 本作では立ち絵が枠の上に重なる表示と、背景・立ち絵を描いてから指定範囲だけ白黒に変える操作を確認。立ち絵の影絵は [#201](https://github.com/ButaMonky/vahren-extension/pull/201) で確認。水面のゆがみと形を使うマスクが残る。[PR #186](https://github.com/ButaMonky/vahren-extension/pull/186) [PR #191](https://github.com/ButaMonky/vahren-extension/pull/191) |
 | 時間操作と描画の負荷 | [After Effectsの時間操作](https://helpx.adobe.com/after-effects/using/time-stretching-time-remapping.html)、[Godotの画面読み取り](https://docs.godotengine.org/en/stable/tutorials/shaders/screen-reading_shaders.html)、[粒子](https://docs.godotengine.org/en/stable/classes/class_gpuparticles2d.html) | 既存の帯・キー・コマ表を共用。映像とゲームの判定を同じ時刻で下見し、巻き戻した状態も一致することを別々に確認。1920×1080で連続ドラッグ中の遅いフレームを測る |
 
