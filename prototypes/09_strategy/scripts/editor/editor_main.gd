@@ -1106,27 +1106,47 @@ func _test_battle() -> void:
 	_test_motion_battle({})
 
 
-func _test_motion_battle(motion_preview: Dictionary) -> void:
+func _open_test_battle_setup() -> void:
 	if map == null or doc_i < 0:
 		_message("試験戦闘に使う地図を開いてください")
 		return
+	var dialog := preload("test_battle_setup.gd").new()
+	dialog.name = "TestBattleSetup"
+	dialog.map = map
+	var tool = tools[tool_i]
+	if tool.has_method("seek") and tool._preview:
+		# 台本を下見していても、試戦は編集中の元の地面から始まる。
+		dialog.map = BattleMap.new()
+		dialog.map.setup(tool.preview_map_for_save(), map.common_terrain_defs, map.rules, map.object_defs, map.terrain_library_root)
+	dialog.units = DataLoader.units_for({})
+	dialog.launch = func(setup: Dictionary) -> bool: return _test_motion_battle({}, setup)
+	add_child(dialog)
+	dialog.popup_centered(Vector2i(620, 290))
+
+
+func _test_motion_battle(motion_preview: Dictionary, test_setup: Dictionary = {}) -> bool:
+	if map == null or doc_i < 0:
+		_message("試験戦闘に使う地図を開いてください")
+		return false
 	if not motion_preview.is_empty():
 		var rig: Dictionary = motion_preview.get("data", {})
 		var problem := preload("res://scripts/motion_rig.gd").validate(rig)
 		if not problem.is_empty():
 			_message(problem)
-			return
+			return false
 	var token := Crypto.new().generate_random_bytes(16).hex_encode()
 	var path := "user://editor_preview_%s.json" % token
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		_message("試験戦闘用の地図を作れませんでした")
-		return
+		return false
 	var snapshot := map_for_save()
-	if motion_preview.is_empty():
+	if not test_setup.is_empty():
+		snapshot[DataLoader.TEST_BATTLE_SETUP_KEY] = test_setup
+	if motion_preview.is_empty() and test_setup.is_empty():
 		file.store_string(BattleMap.dict_to_text(snapshot))
 	else:
-		snapshot["_motion_preview"] = motion_preview
+		if not motion_preview.is_empty(): snapshot["_motion_preview"] = motion_preview
 		file.store_string(JSON.stringify(snapshot))
 	file.flush()
 	var error := file.get_error()
@@ -1135,8 +1155,9 @@ func _test_motion_battle(motion_preview: Dictionary) -> void:
 	if error != OK or _launch_test_battle(args) < 0:
 		DirAccess.remove_absolute(path)
 		_message("試験戦闘を起動できませんでした")
-		return
+		return false
 	_message("編集中の地図で試験戦闘を開きました")
+	return true
 
 
 func _launch_test_battle(args: PackedStringArray) -> int:
@@ -3353,6 +3374,9 @@ func _build_ui() -> void:
 	var battle_button := _button("試験戦闘", _test_battle)
 	battle_button.name = "TestBattle"
 	bar.add_child(battle_button)
+	var roster_button := _button("試験戦闘の編成…", _open_test_battle_setup)
+	roster_button.name = "TestBattleRoster"
+	bar.add_child(roster_button)
 	bar.add_child(_title)
 	var help_button := _button("？",_help)
 	help_button.tooltip_text = "キー操作の一覧（F1）"
