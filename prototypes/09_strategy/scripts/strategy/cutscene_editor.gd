@@ -6,6 +6,7 @@ signal edited
 const Cuts := preload("cutscene_sample.gd")
 const Composition := preload("cutscene_composition.gd")
 const Canvas := preload("cutscene_canvas.gd")
+const ParticleCollisionEditor := preload("cutscene_particle_collision_editor.gd")
 const Waveform := preload("cutscene_waveform.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
@@ -61,6 +62,7 @@ var _composition_status: Label
 var _mask_panel_open := false
 var _mask_show_bounds := true
 var _mask_overlay: BoundsOverlay
+var _particle_collision := ParticleCollisionEditor.new()
 var _mask_notice: Label
 var _mask_file_problem := ""
 var _mask_jump: Button
@@ -372,6 +374,7 @@ func _ready() -> void:
 	_mask_overlay.workbench = self
 	stage.add_child(_mask_overlay)
 	_mask_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_particle_collision.mount(stage, _changed, pause)
 	stage.resized.connect(_sync_preview_bounds)
 	var inspector := ScrollContainer.new()
 	inspector.follow_focus = true
@@ -721,6 +724,7 @@ func _current() -> Dictionary:
 
 
 func _rebuild() -> void:
+	_particle_collision.clear_panel()
 	_mask_notice = null
 	_mask_file_problem = ""
 	_mask_jump = null
@@ -982,6 +986,7 @@ func _particle_settings(emitter: Dictionary) -> void:
 		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		field.value_changed.connect(_set_emitter.bind(emitter, id))
 		grid.add_child(field)
+	_particle_collision.build(_fields, emitter)
 
 
 # 速さや向きが変わったら、今の再生位置の粒をすぐに作り直す。
@@ -1422,6 +1427,10 @@ func _sync_preview_bounds() -> void:
 	if _mask_overlay == null or _canvas == null:
 		return
 	var track := _current()
+	var particle_settings: bool = track.get("kind") == Cuts.PARTICLE and _settings_open and not _playing
+	var stage_view: Transform2D = _canvas._stage_view()
+	var camera_pose: Transform2D = _canvas._camera_pose() if particle_settings and _canvas._pose.has("camera") else Transform2D.IDENTITY
+	_particle_collision.sync_preview(particle_settings, stage_view, camera_pose)
 	if REGION_EFFECTS.has(track.get("kind")):
 		_sync_region_effect_guide(track)
 	else:
