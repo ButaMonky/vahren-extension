@@ -671,13 +671,13 @@ func _choose_person_motion(window: AcceptDialog, person: Dictionary, refresh: Ca
 	dialog.popup_centered_ratio(0.65)
 
 
-func _open_events(event_id := "", node_id := "", track_index := -1) -> EventEditor:
+func _open_events(event_id := "", node_id := "", track_index := -1, seek_time := -1.0) -> EventEditor:
 	var events := EventEditor.new()
 	events.scenario = doc.data
 	events.edited.connect(mark_dirty)
 	events.close_requested.connect(events.queue_free)
 	add_child(events)
-	_focus_event_issue(events, {"id": event_id, "node": node_id, "track": track_index})
+	_focus_event_issue(events, {"id": event_id, "node": node_id, "track": track_index, "time": seek_time})
 	return events
 
 
@@ -697,6 +697,8 @@ func _focus_event_issue(events: EventEditor, issue: Dictionary) -> void:
 	var track: int = issue.get("track", -1)
 	if nodes[scene].kind == "shot" and track >= 0 and track < nodes[scene].shot.get("tracks", []).size():
 		events._shot.select_track(track)
+		if float(issue.get("time", -1.0)) >= 0.0:
+			events._shot.seek(issue.time)
 
 
 # 確認のたびに、編集中の作品から新しい一覧を作る。
@@ -741,7 +743,7 @@ func _go_to_project_issue(issue: Dictionary) -> void:
 		"skill_definition": _open_combat_skills("", id)
 		"equipment_definition": _open_equipment(id)
 		"person_equipment": _open_equipment("", id)
-		"event": _open_events(id, issue.node)
+		"event": _open_events(id, issue.node, int(issue.get("track", -1)), float(issue.get("time", -1.0)))
 
 
 # 演出の使用箇所を開き、元の参照を示す窓で差し替える。
