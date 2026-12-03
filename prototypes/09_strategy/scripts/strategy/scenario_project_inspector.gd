@@ -5,6 +5,9 @@ signal fix_requested(issue: Dictionary)
 
 const Author := preload("scenario_authoring.gd")
 const Composition := preload("cutscene_composition.gd")
+const Cuts := preload("cutscene_sample.gd")
+const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
+const Rig := preload("res://scripts/motion_rig.gd")
 const Equipment := preload("scenario_equipment.gd")
 const Flow := preload("scenario_event.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
@@ -211,6 +214,8 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 		for node_id: String in nodes:
 			var node: Dictionary = nodes[node_id]
 			var scene := label + "の「%s」" % node.get("title", node_id)
+			if node.get("kind") == "shot" and node.get("shot") is Dictionary:
+				_inspect_mask_files(out, id, node_id, scene, node.shot, 0)
 			if node.get("kind") == "battle" and not bases.has(node.get("base")):
 				_add(out, "event", id, scene + "の出撃先が見つかりません。", node_id)
 			if node.get("kind") == "end" and (not _chapter_exists(node.get("next_event", ""), events)
@@ -234,6 +239,23 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 			if not events.has(event):
 				_add(out, "event", first, "勢力の開始イベントが見つかりません。正しいイベントを開始に指定してください。")
 	return valid
+
+
+# マスクを使う帯と、修理のために開く場面を知らせる。
+static func _inspect_mask_files(out: Array[Dictionary], event: String, node: String, title: String, shot: Dictionary, depth: int) -> void:
+	if depth > Cuts.COMPOSITION_MAX_DEPTH or not shot.get("tracks", []) is Array:
+		return
+	for track: Variant in shot.get("tracks", []):
+		if not track is Dictionary:
+			continue
+		var mask: Variant = track.get("mask")
+		if mask is Dictionary:
+			var path: Variant = mask.get("source")
+			if path is String and path.get_extension().to_lower() == "png" and not FileAccess.file_exists(Rig.image_path(BattleCutscene.STRATEGY_SOURCE, path)):
+				var label := str(track.get("title", track.get("id", "")))
+				_add(out, "event", event, "%sの帯「%s」のマスク画像が見つかりません。 %s" % [title, label, path], node)
+		if track.get("kind") == Cuts.COMPOSITION and track.get("shot") is Dictionary:
+			_inspect_mask_files(out, event, node, title, track.shot, depth + 1)
 
 
 # 場面と次章の接続を調べる。Luaの分岐はどちらにも進めるものとして扱う。

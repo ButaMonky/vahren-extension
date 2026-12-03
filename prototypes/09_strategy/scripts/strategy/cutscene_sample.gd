@@ -19,6 +19,15 @@ const PARTICLE_SIZE := Vector2(1.0, 256.0)
 const COMPOSITION := "composition"
 const COMPOSITION_MAX_DEPTH := 4
 const COMPOSITION_MAX_TRACKS := 512
+const MASK_DEFAULTS := {"kind": "rectangle", "enabled": true, "invert": false,
+	"x": 480.0, "y": 270.0, "width": 960.0, "height": 540.0, "feather": 0.0, "source": ""}
+const MASK_CHANNELS := {
+	"mask_x": Vector2(-1920, 3840), "mask_y": Vector2(-1080, 2160),
+	"mask_width": Vector2(1, 3840), "mask_height": Vector2(1, 2160),
+	"mask_feather": Vector2(0, 512),
+}
+const MASKABLE_KINDS := ["portrait", COMPOSITION]
+const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const KINDS := {
 	"background": "背景", "portrait": "立ち絵", "camera": "カメラ", "caption": "文字",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする", PARTICLE: "粒子", COMPOSITION: "演出の参照",
@@ -77,6 +86,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "トラック「%s」の素材名を確認してください。" % track.id
 		if track.has("frame") and (kind != "portrait" or not _valid_portrait_frame(track.frame)):
 			return "トラック「%s」の立ち絵の枠を確認してください。" % track.id
+		if track.has("mask") and (kind not in MASKABLE_KINDS or not _valid_mask(track.mask)):
+			return "トラック「%s」のマスクの種類・範囲・PNG素材を確認してください。" % track.id
 		if kind == REGION_GRAYSCALE:
 			if grayscale_seen:
 				return "一部を白黒にするトラックは、一つの場面に一つだけ使えます。"
@@ -98,10 +109,50 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			if not schema.has(prop) or not _value_matches(prop, props[prop], schema[prop], kind):
 				return "トラック「%s」の値を確認してください。" % track.id
 		for prop in key_map:
-			if not schema.has(prop) or not _keys_match(prop, key_map[prop], schema[prop], end - start, kind):
+			# PNGへ切り替えた間も、形に戻すときのぼかしキーは保持する。
+			var mask_key: bool = track.has("mask") and MASK_CHANNELS.has(prop)
+			if (not schema.has(prop) and not mask_key) or not _keys_match(prop, key_map[prop], schema.get(prop, 0.0), end - start, kind):
 				return "トラック「%s」のキーを確認してください。" % track.id
 		used[track.id] = true
 	return ""
+
+
+# 編集欄には、帯の既存の項目に現在のマスクで使える基準値を足す。
+static func channels_for(track: Dictionary) -> Dictionary:
+	var kind: Variant = track.get("kind")
+	var channels: Dictionary = CHANNELS.get(kind, {}).duplicate()
+	var mask: Variant = track.get("mask")
+	if kind in MASKABLE_KINDS and mask is Dictionary:
+		var shape: Variant = mask.get("kind", MASK_DEFAULTS.kind)
+		for channel: String in MASK_CHANNELS:
+			if shape == "png_alpha" and channel == "mask_feather":
+				continue
+			var field := channel.trim_prefix("mask_")
+			channels[channel] = mask.get(field, MASK_DEFAULTS[field])
+	return channels
+
+
+# 有限の舞台座標を使う。PNGを選んだ場合は、透過を読む画像が必要。
+static func _valid_mask(mask: Variant) -> bool:
+	if not mask is Dictionary or not mask.get("enabled", true) is bool or not mask.get("invert", false) is bool:
+		return false
+	var kind: Variant = mask.get("kind", MASK_DEFAULTS.kind)
+	var source: Variant = mask.get("source", "")
+	if not kind is String or not kind in MASK_KINDS or not source is String:
+		return false
+	if kind == "png_alpha" and source.get_extension().to_lower() != "png":
+		return false
+	for channel: String in MASK_CHANNELS:
+		var field := channel.trim_prefix("mask_")
+		if not _valid_mask_number(channel, mask.get(field, MASK_DEFAULTS[field])):
+			return false
+	return true
+
+
+# マスクの基準値とキーは同じ数値範囲を使う。
+static func _valid_mask_number(channel: String, value: Variant) -> bool:
+	var bounds: Vector2 = MASK_CHANNELS[channel]
+	return _num(value) and value >= bounds.x and value <= bounds.y
 
 
 # 参照の実在は作品側で確かめる。ここでは指定の形と埋め込んだ子を検査する。
@@ -159,6 +210,8 @@ static func _valid_emitter(value: Variant) -> bool:
 
 
 static func _value_matches(prop: String, value: Variant, example: Variant, kind: String) -> bool:
+	if MASK_CHANNELS.has(prop):
+		return _valid_mask_number(prop, value)
 	if kind == COMPOSITION and prop == "opacity":
 		return _num(value) and value >= 0.0 and value <= 1.0
 	if prop == "size":
@@ -212,6 +265,8 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 		var pose: Dictionary = CHANNELS[kind].duplicate()
 		pose.merge(track.get("properties", {}), true)
 		for prop: String in track.get("keys", {}):
+			if MASK_CHANNELS.has(prop):
+				continue
 			var keys: Array = track.keys[prop]
 			if keys.is_empty():
 				continue
@@ -230,8 +285,11 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 		elif kind == COMPOSITION:
 			_sample_composition(track, offset, float(pose.opacity), result.compositions)
 		else:
-			result[ARRAY_KEYS[kind]].append({"id": track.id, "source": track.get("source", ""),
-				"offset": offset, "pose": pose, "track": track})
+			var frame := {"id": track.id, "source": track.get("source", ""),
+				"offset": offset, "pose": pose, "track": track}
+			if kind == "portrait":
+				frame["mask"] = _sample_mask(track, offset)
+			result[ARRAY_KEYS[kind]].append(frame)
 	return result
 
 
@@ -243,7 +301,27 @@ static func _sample_composition(track: Dictionary, offset: float, opacity: float
 		return
 	var local_time := offset + float(source_in)
 	if local_time >= 0.0 and local_time < float(child.duration):
-		output.append({"id":track.id, "shot":child, "time":local_time, "opacity":clampf(opacity, 0.0, 1.0)})
+		output.append({"id":track.id, "shot":child, "time":local_time, "opacity":clampf(opacity, 0.0, 1.0),
+			"mask":_sample_mask(track, offset)})
+
+
+# マスクだけの曲線を親の帯の時刻で引く。PNGのぼかしは画像の透過を使う。
+static func _sample_mask(track: Dictionary, offset: float) -> Dictionary:
+	var saved: Variant = track.get("mask")
+	if not saved is Dictionary or not saved.get("enabled", true):
+		return {}
+	var mask := MASK_DEFAULTS.duplicate()
+	for field: String in mask:
+		mask[field] = saved.get(field, mask[field])
+	var key_map: Dictionary = track.get("keys", {})
+	for channel: String in MASK_CHANNELS:
+		var field := channel.trim_prefix("mask_")
+		if mask.kind == "png_alpha" and channel == "mask_feather":
+			mask[field] = 0.0
+		else:
+			var keys: Array = key_map.get(channel, [])
+			mask[field] = float(mask[field]) if keys.is_empty() else Keyframes.sample(keys, offset)
+	return mask
 
 
 # 粒子が生まれた時刻に発生位置を読み、再生履歴や戦闘の乱数なしで現在の座標を求める。

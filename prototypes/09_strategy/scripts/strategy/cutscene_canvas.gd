@@ -5,6 +5,8 @@ const Cuts := preload("cutscene_sample.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
 const Grayscale := preload("res://shaders/cutscene_region_grayscale.gdshader")
+const LayerMask := preload("res://shaders/cutscene_layer_mask.gdshader")
+const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FRAME := Cuts.STAGE_SIZE
 const MID := FRAME / 2.0
 const SOURCE_BASE := "res://data/strategy/scenario.json"
@@ -22,6 +24,11 @@ var _grayscale_material: ShaderMaterial
 var _captions: Control
 var _particle_texture: GradientTexture2D
 var _composition_layer: Control
+var _portrait_layer: Control
+var _portrait_outputs := {}
+var _has_portrait_masks := false
+var _composition_outputs := {}
+var _premultiplied: CanvasItemMaterial
 var _foreground: Control
 var _compositions := {}
 var _composition_count := 0
@@ -32,15 +39,16 @@ var _composition_font: Font
 func _ready() -> void:
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# 子の画面はそれぞれ描いてから重ね、親自身の画面効果と字幕をその上に描く。
+	# 立ち絵、合成した子画面、画面全体の効果、字幕の順に描く。
+	_portrait_layer = Control.new()
+	_portrait_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_portrait_layer)
 	_composition_layer = Control.new()
 	_composition_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_composition_layer.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	var blend := CanvasItemMaterial.new()
-	blend.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
-	_composition_layer.material = blend
-	_composition_layer.draw.connect(_draw_compositions)
 	add_child(_composition_layer)
+	_premultiplied = CanvasItemMaterial.new()
+	_premultiplied.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
 	_foreground = Control.new()
 	_foreground.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_foreground.draw.connect(_draw_foreground)
@@ -65,6 +73,8 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_sync_grayscale)
 	set_notify_transform(true)
 	_refresh_frame()
+	if not _pose.is_empty():
+		seek(seconds)
 
 
 # 分割した編集パネルが移動しても、白黒にする範囲とコピー元を合わせる。
@@ -79,6 +89,7 @@ func present(document: Dictionary) -> void:
 	_rigs.clear()
 	_sounds.clear()
 	_sync_compositions([], Vector2i.ZERO)
+	_sync_portrait_outputs([], Vector2i.ZERO, false)
 	_pose = {}
 	seek(0.0)
 
@@ -105,14 +116,20 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 				sounds.append(nested)
 	var children: Array[Dictionary] = []
 	var count := 0
+	if draw_branch:
+		for portrait: Dictionary in pose.portraits:
+			var mask: Dictionary = portrait.get("mask", {})
+			if not mask.is_empty() and float(portrait.pose.opacity) > 0.0 and _mask_available(mask):
+				count += 1
 	for fragment: Dictionary in pose.get("compositions", []):
-		var show_child := draw_branch and float(fragment.opacity) > 0.0
+		var mask: Dictionary = fragment.get("mask", {})
+		var show_child := draw_branch and float(fragment.opacity) > 0.0 and _mask_available(mask)
 		if not playing and not show_child:
 			continue
 		var child_path := path + [fragment.id] if playing else []
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, playing, show_child)
 		if show_child:
-			children.append({"id": fragment.id, "frame": child})
+			children.append({"id": fragment.id, "frame": child, "mask": mask, "opacity": fragment.opacity})
 			count += child.count + 1
 	return {"pose": pose, "children": children, "time": at, "count": count}
 
@@ -133,10 +150,15 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 	if _particle_texture == null and not _pose.particles.is_empty():
 		_particle_texture = _make_particle_texture()
 	var child_changed := _sync_compositions(frame.children, resolution)
-	if dirty:
+	var portraits: Array = _pose.portraits
+	var layered := portraits.any(func(portrait: Dictionary) -> bool: return not portrait.get("mask", {}).is_empty())
+	var mask_layout_changed := _has_portrait_masks != layered
+	_has_portrait_masks = layered
+	var portrait_changed := _sync_portrait_outputs(portraits, resolution, layered)
+	if dirty or mask_layout_changed:
 		_refresh_frame()
 	# 子の画素だけ変わるときは合成の描画命令を保ち、必要なビューポートだけ更新する。
-	return dirty or child_changed
+	return dirty or child_changed or portrait_changed or mask_layout_changed
 
 
 # 音だけが進む時や静止した絵では、GPUに子画面を描き直させない。
@@ -155,7 +177,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 			var b: Dictionary = previous[i]
 			if a.id != b.id or a.source != b.source or a.pose != b.pose or a.track != b.track:
 				return true
-			if key == "portraits" and at != seconds and a.source.ends_with(".json"):
+			if key == "portraits" and at != seconds and _portrait_uses_clock(a):
 				return true
 	var next_children: Array = pose.get("compositions", [])
 	var previous_children: Array = _pose.get("compositions", [])
@@ -167,40 +189,203 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 	return false
 
 
-func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i) -> bool:
-	if _compositions.is_empty() and frames.is_empty():
+# 名前があってもリグに動きが無ければ、絵は時刻によらない。
+func _portrait_uses_clock(frame: Dictionary) -> bool:
+	return frame.source.ends_with(".json") and _rig(frame.source).get("clips", {}).has(frame.pose.clip)
+
+
+# 一つの立ち絵の部品をすべて同じ透明面に描き、切り抜きはその後の一回で済ませる。
+func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool) -> bool:
+	if _portrait_layer == null:
 		return false
 	var active := {}
 	var dirty := false
-	for item: Dictionary in frames:
+	if layered:
+		var at := 0
+		for frame: Dictionary in frames:
+			var mask: Dictionary = frame.get("mask", {})
+			if not _mask_available(mask) or float(frame.pose.opacity) <= 0.0:
+				continue
+			var id: String = frame.id
+			active[id] = true
+			var isolated := not mask.is_empty()
+			if _portrait_outputs.has(id) and isolated != (_portrait_outputs[id].surface != null):
+				_drop_portrait_output(id)
+			if not _portrait_outputs.has(id):
+				_portrait_outputs[id] = _new_portrait_output(id, isolated, resolution)
+				dirty = true
+			var entry: Dictionary = _portrait_outputs[id]
+			var layer: Control = entry.layer
+			dirty = _order_layer(layer, at) or dirty
+			at += 1
+			var surface: SubViewport = entry.surface
+			if surface != null:
+				_resize_surface(surface, resolution)
+				dirty = _apply_output(layer, mask, 1.0) or dirty
+			# マスクの形や位置は元の絵を描く条件に含めない。
+			var local_time: float = 0.0
+			if _portrait_uses_clock(frame):
+				local_time = frame.pose.get("clip_offset", frame.offset)
+			var art_pose: Dictionary = frame.pose
+			if art_pose.has("clip_offset"):
+				art_pose = art_pose.duplicate()
+				art_pose.erase("clip_offset")
+			var signature := [frame.source, art_pose, frame.track.get("frame", {}).duplicate(), local_time, _pose.camera]
+			if entry.get("signature") != signature:
+				entry.signature = signature
+				entry.frame = frame
+				entry.painter.queue_redraw()
+				if surface != null:
+					surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+				dirty = true
+	for id: String in _portrait_outputs.keys():
+		if not active.has(id):
+			_drop_portrait_output(id)
+			dirty = true
+	return dirty
+
+
+func _new_portrait_output(id: String, isolated: bool, resolution: Vector2i) -> Dictionary:
+	var painter := Control.new()
+	painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	painter.texture_filter = texture_filter
+	painter.draw.connect(_draw_portrait_output.bind(id, painter))
+	if not isolated:
+		_portrait_layer.add_child(painter)
+		return {"layer": painter, "painter": painter, "surface": null}
+	var surface := _new_surface(resolution)
+	painter.size = resolution
+	surface.add_child(painter)
+	add_child(surface)
+	var layer := _new_output(surface, _portrait_layer)
+	return {"layer": layer, "painter": painter, "surface": surface}
+
+
+func _drop_portrait_output(id: String) -> void:
+	var entry: Dictionary = _portrait_outputs[id]
+	_portrait_outputs.erase(id)
+	_remove_output(entry.layer)
+	if entry.surface != null:
+		_remove_output(entry.surface)
+
+
+func _draw_portrait_output(id: String, painter: Control) -> void:
+	var entry: Dictionary = _portrait_outputs.get(id, {})
+	if not entry.has("frame"):
+		return
+	var view := _stage_view()
+	var surface: SubViewport = entry.surface
+	if surface != null:
+		var scale_xy := Vector2(surface.size) / FRAME
+		view = Transform2D(Vector2.RIGHT * scale_xy.x, Vector2.DOWN * scale_xy.y, Vector2.ZERO)
+	_draw_portrait(entry.frame, view, _camera_pose(), painter)
+
+
+func _new_output(surface: SubViewport, container: Control) -> TextureRect:
+	var output := TextureRect.new()
+	output.texture = surface.get_texture()
+	output.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	output.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	output.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	output.material = _premultiplied
+	_set_output_layout(output)
+	container.add_child(output)
+	return output
+
+
+func _apply_output(output: TextureRect, mask: Dictionary, opacity: float) -> bool:
+	var tint := Color(opacity, opacity, opacity, opacity)
+	var changed := output.self_modulate != tint
+	if changed:
+		output.self_modulate = tint
+	if output.get_meta(&"mask", {}) == mask:
+		return changed
+	output.set_meta(&"mask", mask)
+	if mask.is_empty():
+		output.material = _premultiplied
+	else:
+		var material := output.material as ShaderMaterial
+		if material == null:
+			material = ShaderMaterial.new()
+			material.shader = LayerMask
+			output.material = material
+		var kind := MASK_KINDS.find(mask.kind)
+		material.set_shader_parameter("mask_kind", kind)
+		material.set_shader_parameter("mask_rect", Vector4(mask.x, mask.y, mask.width, mask.height))
+		material.set_shader_parameter("feather", mask.feather)
+		material.set_shader_parameter("invert_mask", mask.invert)
+		if kind == 2:
+			material.set_shader_parameter("mask_image", _texture(mask.source))
+	return true
+
+
+func _mask_available(mask: Dictionary) -> bool:
+	return mask.is_empty() or mask.kind != "png_alpha" or _texture(mask.source) != null
+
+
+func _order_layer(layer: Control, index: int) -> bool:
+	if layer.get_index() == index:
+		return false
+	layer.get_parent().move_child(layer, index)
+	return true
+
+
+func _remove_output(node: Node) -> void:
+	node.get_parent().remove_child(node)
+	node.queue_free()
+
+
+func _set_output_layout(output: TextureRect) -> void:
+	var view := _stage_view()
+	output.position = view.origin
+	output.size = FRAME * view.x.x
+
+
+func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i) -> bool:
+	if _composition_layer == null or (_compositions.is_empty() and frames.is_empty()):
+		return false
+	var active := {}
+	var dirty := false
+	for i in frames.size():
+		var item: Dictionary = frames[i]
 		var id: String = item.id
 		active[id] = true
 		if not _compositions.has(id):
-			_compositions[id] = _new_composition(resolution)
+			var surface := _new_composition(resolution)
+			_compositions[id] = surface
+			_composition_outputs[id] = _new_output(surface, _composition_layer)
 			dirty = true
 		var surface: SubViewport = _compositions[id]
+		var output: TextureRect = _composition_outputs[id]
+		dirty = _order_layer(output, i) or dirty
+		dirty = _apply_output(output, item.mask, item.opacity) or dirty
 		var resized_now := surface.size != resolution
-		_resize_composition(surface, resolution)
+		_resize_surface(surface, resolution)
 		var canvas = surface.get_child(0)
 		if canvas._apply_frame(item.frame, resolution, resized_now):
 			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 			dirty = true
 	for id: String in _compositions.keys():
 		if not active.has(id):
-			var surface: SubViewport = _compositions[id]
+			_remove_output(_composition_outputs[id])
+			_remove_output(_compositions[id])
+			_composition_outputs.erase(id)
 			_compositions.erase(id)
-			remove_child(surface)
-			surface.queue_free()
 			dirty = true
 	return dirty
 
 
-func _new_composition(resolution: Vector2i) -> SubViewport:
+func _new_surface(resolution: Vector2i) -> SubViewport:
 	var surface := SubViewport.new()
 	surface.disable_3d = true
 	surface.transparent_bg = true
 	surface.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	surface.size = resolution
+	return surface
+
+
+func _new_composition(resolution: Vector2i) -> SubViewport:
+	var surface := _new_surface(resolution)
 	var canvas = get_script().new()
 	canvas._inside_composition = true
 	canvas._composition_font = _composition_font if _composition_font != null else get_theme_default_font()
@@ -212,21 +397,26 @@ func _new_composition(resolution: Vector2i) -> SubViewport:
 	return surface
 
 
-func _resize_composition(surface: SubViewport, resolution: Vector2i) -> void:
+func _resize_surface(surface: SubViewport, resolution: Vector2i) -> void:
 	if surface.size != resolution:
 		surface.size = resolution
-		surface.get_child(0).size = resolution
+		var content: Control = surface.get_child(0)
+		content.size = resolution
+		content.queue_redraw()
 		surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _resize_composition_tree(resolution: Vector2i) -> void:
+	for entry: Dictionary in _portrait_outputs.values():
+		if entry.surface != null:
+			_resize_surface(entry.surface, resolution)
 	for surface: SubViewport in _compositions.values():
-		_resize_composition(surface, resolution)
+		_resize_surface(surface, resolution)
 		surface.get_child(0)._resize_composition_tree(resolution)
 
 
 func _on_resize() -> void:
-	if not _inside_composition and not _compositions.is_empty():
+	if not _inside_composition and _composition_count > 0:
 		_resize_composition_tree(_composition_resolution(_composition_count))
 	_refresh_frame()
 
@@ -235,7 +425,13 @@ func _on_resize() -> void:
 func _refresh_frame() -> void:
 	queue_redraw()
 	if _composition_layer != null:
-		_composition_layer.queue_redraw()
+		for output: TextureRect in _composition_outputs.values():
+			_set_output_layout(output)
+		for entry: Dictionary in _portrait_outputs.values():
+			if entry.surface == null:
+				entry.painter.queue_redraw()
+			else:
+				_set_output_layout(entry.layer)
 		_foreground.queue_redraw()
 	if _captions != null:
 		_captions.queue_redraw()
@@ -310,23 +506,11 @@ func _draw() -> void:
 		draw_set_transform_matrix(world)
 		draw_texture_rect(image, Rect2(Vector2(p.x, p.y), FRAME * maxf(0, p.scale)),
 			false, Color(1, 1, 1, clampf(p.opacity, 0, 1)))
-	for frame: Dictionary in _pose.portraits:
-		_draw_portrait(frame, view, camera_pose)
-
-
-# 子の透過画面に入っている色は、既にアルファを掛けた状態で重ねる。
-func _draw_compositions() -> void:
-	if _compositions.is_empty():
-		return
-	var view := _stage_view()
-	var stage := Rect2(view.origin, FRAME * view.x.x)
-	for frame: Dictionary in _pose.get("compositions", []):
-		var surface: SubViewport = _compositions.get(frame.id)
-		if surface != null:
-			var opacity: float = frame.opacity
-			_composition_layer.draw_texture_rect(surface.get_texture(), stage, false,
-				Color(opacity, opacity, opacity, opacity))
-
+	# マスクが無い場面は、従来通り一つの描画命令列にまとめる。
+	if not _has_portrait_masks:
+		for frame: Dictionary in _pose.portraits:
+			if frame.get("mask", {}).is_empty():
+				_draw_portrait(frame, view, camera_pose, self)
 
 func _draw_foreground() -> void:
 	if _pose.is_empty():
@@ -419,7 +603,7 @@ func _variant_options(source: String, field: String, default_label: String) -> D
 	return options
 
 # 枠は画面に固定する。立ち絵とカメラの動きは枠の中の絵にだけかける。
-func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D) -> void:
+func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, painter: CanvasItem) -> void:
 	var p: Dictionary = frame.pose
 	var pose_transform := camera * Transform2D(deg_to_rad(p.rotation), Vector2.ONE * p.scale, 0, Vector2(p.x, p.y))
 	var light := 1.0 - clampf(float(p.silhouette) / 100.0, 0.0, 1.0)
@@ -430,7 +614,7 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D) -
 	var has_frame: bool = settings.get("mode", "none") != "none"
 	var limits := Rect2()
 	if has_frame:
-		limits = _draw_portrait_frame(settings, view, ink.a)
+		limits = _draw_portrait_frame(settings, view, ink.a, painter)
 	if not frame.source.ends_with(".json"):
 		var image := _texture(frame.source)
 		if image == null:
@@ -438,10 +622,10 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D) -
 		var pivot := image.get_size() * Vector2(0.5, 1)
 		if has_frame:
 			var art := RigArt.part_geometry({"transform": pose_transform, "pivot": pivot}, image.get_size())
-			_draw_clipped_image(image, art, limits, ink)
+			_draw_clipped_image(image, art, limits, ink, painter)
 		else:
-			draw_set_transform_matrix(fitted_pose)
-			draw_texture(image, -pivot, ink)
+			painter.draw_set_transform_matrix(fitted_pose)
+			painter.draw_texture(image, -pivot, ink)
 		return
 	var rig := _rig(frame.source)
 	if rig.is_empty():
@@ -460,17 +644,17 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D) -
 			for i in points.size():
 				points[i] = pose_transform * points[i]
 			art.points = points
-			_draw_clipped_image(image, art, limits, ink)
+			_draw_clipped_image(image, art, limits, ink, painter)
 		else:
-			RigArt.draw_part(self, part, image, fitted_pose, ink)
+			RigArt.draw_part(painter, part, image, fitted_pose, ink)
 
 
 # 枠を絵より先に描くので、上にはみ出す絵は枠の上辺にも重なる。
-func _draw_portrait_frame(settings: Dictionary, view: Transform2D, opacity: float) -> Rect2:
+func _draw_portrait_frame(settings: Dictionary, view: Transform2D, opacity: float, painter: CanvasItem) -> Rect2:
 	var stage := Rect2(Vector2.ZERO, FRAME)
 	var box := stage.intersection(Rect2(settings.x, settings.y, settings.width, settings.height))
-	draw_set_transform_matrix(view)
-	draw_rect(box, Color(0.83, 0.88, 0.92, opacity * 0.85), false, 4.0)
+	painter.draw_set_transform_matrix(view)
+	painter.draw_rect(box, Color(0.83, 0.88, 0.92, opacity * 0.85), false, 4.0)
 	if settings.mode == "open_top":
 		box.size.y += box.position.y
 		box.position.y = 0
@@ -478,7 +662,7 @@ func _draw_portrait_frame(settings: Dictionary, view: Transform2D, opacity: floa
 
 
 # 元の三角形を個別に切り、切り口まで画像内の位置を補間して絵を歪めない。
-func _draw_clipped_image(image: Texture2D, art: Dictionary, limits: Rect2, tint: Color) -> void:
+func _draw_clipped_image(image: Texture2D, art: Dictionary, limits: Rect2, tint: Color, painter: CanvasItem) -> void:
 	var original_points: PackedVector2Array = art.points
 	var original_uvs: PackedVector2Array = art.uvs
 	var original_indices: PackedInt32Array = art.indices
@@ -521,7 +705,7 @@ func _draw_clipped_image(image: Texture2D, art: Dictionary, limits: Rect2, tint:
 				indices.append(first + offset)
 				indices.append(first + offset + 1)
 	if not indices.is_empty():
-		RenderingServer.canvas_item_add_triangle_array(get_canvas_item(), indices, points, colors, uvs,
+		RenderingServer.canvas_item_add_triangle_array(painter.get_canvas_item(), indices, points, colors, uvs,
 			PackedInt32Array(), PackedFloat32Array(), image.get_rid())
 
 

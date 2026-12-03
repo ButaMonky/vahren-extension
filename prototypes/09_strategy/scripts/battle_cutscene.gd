@@ -16,6 +16,11 @@ static func change_sources(shot: Dictionary, change: Callable, depth := 0) -> vo
 			continue
 		if track.get("kind") == Cuts.COMPOSITION and track.get("shot") is Dictionary:
 			change_sources(track.shot, change, depth + 1)
+		var mask: Variant = track.get("mask")
+		if mask is Dictionary:
+			var image: Variant = mask.get("source")
+			if image is String and image.get_extension().to_lower() == "png":
+				mask.source = change.call(image, "image")
 		var path: Variant = track.get("source")
 		if not path is String or path.is_empty():
 			continue
