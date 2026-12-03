@@ -146,15 +146,16 @@ func _pack_battle_map(path: String, entry: Dictionary) -> void:
 	entry.map = map
 
 
-# 動きのJSONから、手前・奥の画像と表情で差し替える画像も集める。
+# 動きのJSONから、手前・奥・表情・口で使う画像を集める。
 static func _update_rig_images(rig: Dictionary, convert: Callable) -> void:
 	for part: Dictionary in rig.parts:
 		for field: String in ["image", "image_far"]:
 			if not String(part.get(field, "")).is_empty():
 				part[field] = convert.call(part[field])
-	for choice: Dictionary in rig.get("expressions", {}).values():
-		for id: String in choice:
-			choice[id] = convert.call(choice[id])
+	for field: String in ["expressions", "mouths"]:
+		for choice: Dictionary in rig.get(field, {}).values():
+			for id: String in choice:
+				choice[id] = convert.call(choice[id])
 
 
 # 動きのファイルと画像は同じ assets の中に置く。

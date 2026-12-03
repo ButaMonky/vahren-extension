@@ -23,7 +23,7 @@ const KINDS := {
 const CHANNELS := {
 	"background": {"x": 0.0, "y": 0.0, "scale": 1.0, "opacity": 1.0},
 	"portrait": {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0,
-		"clip": "idle", "expression": "", "facing": "near", "silhouette": 0.0},
+		"clip": "idle", "expression": "", "mouth": "", "facing": "near", "silhouette": 0.0},
 	"camera": {"x": 960.0, "y": 540.0, "zoom": 1.0},
 	"caption": {"x": 960.0, "y": 930.0, "opacity": 1.0, "text": ""},
 	"audio": {"volume": 1.0},

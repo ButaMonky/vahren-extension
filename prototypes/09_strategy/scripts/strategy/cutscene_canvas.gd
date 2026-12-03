@@ -211,11 +211,21 @@ func _draw_captions() -> void:
 			_captions.draw_string(font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, 44, Color(1, 1, 1, a))
 
 
-# 台本の選択欄と再生で同じ動きの文書を参照する。
+# 表情は動きの文書の見本から選ぶ。
 func expression_options(source: String) -> Dictionary:
-	var options := {"": "基本"}
+	return _variant_options(source, "expressions", "基本")
+
+
+# 口の指定を解除すると元の表情へ戻る。
+func mouth_options(source: String) -> Dictionary:
+	return _variant_options(source, "mouths", "基本／解除")
+
+
+# 台本の選択欄と再生で同じ動きの文書を参照する。
+func _variant_options(source: String, field: String, default_label: String) -> Dictionary:
+	var options := {"": default_label}
 	if source.ends_with(".json"):
-		for id: String in _rig(source).get("expressions", {}):
+		for id: String in _rig(source).get(field, {}):
 			options[id] = id
 	return options
 
@@ -247,10 +257,12 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D) -
 	var rig := _rig(frame.source)
 	if rig.is_empty():
 		return
-	var callback := Rig.sample(rig, p.clip, p.get("clip_offset", frame.offset), p.facing, null, p.expression)
+	var callback := Rig.sample(rig, p.clip, p.get("clip_offset", frame.offset), p.facing, null, p.expression, p.mouth)
 	var rig_path := Rig.image_path(SOURCE_BASE, frame.source)
 	for part: Dictionary in callback.parts:
 		var image := _texture(Rig.image_path(rig_path, part.image))
+		if image == null and part.has("mouth_fallback") and not part.mouth_fallback.is_empty():
+			image = _texture(Rig.image_path(rig_path, part.mouth_fallback))
 		if image == null:
 			continue
 		if has_frame:
