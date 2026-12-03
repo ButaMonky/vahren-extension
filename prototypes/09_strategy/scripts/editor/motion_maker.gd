@@ -22,6 +22,10 @@ var facing := "near"
 var moving := false
 var clip_id := "idle"
 var playhead := 0.0
+var preview_start := 0.0
+var preview_end := 1.0
+var preview_loop := false
+var _preview_duration := 1.0
 var bone_id := "root"
 var part_id := ""
 var corner_index := 0
@@ -49,6 +53,10 @@ var _bottom: VBoxContainer
 var _timeline: Control
 var _clock: Label
 var _play_button: Button
+var _range_start_button: Button
+var _range_end_button: Button
+var _range_loop_button: Button
+var _range_label: Label
 var _status: Label
 var _phase: OptionButton
 var _expression_picker: OptionButton
@@ -124,7 +132,7 @@ func setup(editor: Node) -> void:
 
 	_bottom = VBoxContainer.new()
 	add_child(_bottom)
-	var transport := HBoxContainer.new()
+	var transport := HFlowContainer.new()
 	_bottom.add_child(transport)
 	_choices(transport, CLIPS, clip_id, _select_clip).name = "MotionClipChoice"
 	_play_button = _button(transport, "▶ 再生", _toggle_play)
@@ -133,13 +141,46 @@ func setup(editor: Node) -> void:
 	_button(transport, "1コマ ▶", func(): seek(playhead + 1.0 / 30.0))
 	_play_button.tooltip_text = "再生・一時停止（Space）"
 	_clock = _label(transport, "")
-	_make_key_batch_controls()
 	_timeline = Timeline.new()
 	_timeline.maker = self
+	_make_preview_controls(transport)
+	_make_key_batch_controls()
 	_bottom.add_child(_timeline)
 	_new_draft()
 	if FileAccess.file_exists(Samples):
 		_load_draft(Samples, true)
+
+# 再生位置を使う区間指定と、タイムラインの表示範囲を変える操作を並べる。
+func _make_preview_controls(transport: Container) -> void:
+	var bounds := HBoxContainer.new()
+	transport.add_child(bounds)
+	_range_start_button = _button(bounds, "始点を置く", _set_preview_bound.bind(true))
+	_range_start_button.name = "MotionRangeStart"
+	_range_start_button.tooltip_text = "再生位置を始点にします。終点より前で指定できます。"
+	_range_end_button = _button(bounds, "終点を置く", _set_preview_bound.bind(false))
+	_range_end_button.name = "MotionRangeEnd"
+	_range_end_button.tooltip_text = "再生位置を終点にします。始点より後で指定できます。"
+	_range_loop_button = _button(bounds, "区間ループ", _toggle_preview_loop)
+	_range_loop_button.name = "MotionRangeLoop"
+	_range_loop_button.toggle_mode = true
+	_range_loop_button.tooltip_text = "指定した区間だけをくり返して下見します。"
+	_range_label = _label(bounds, "")
+	_range_label.name = "MotionRangeLabel"
+
+	var view := HBoxContainer.new()
+	transport.add_child(view)
+	_label(view, "時間軸")
+	var zoom_out := _button(view, "縮小", _timeline.zoom_view.bind(0.5))
+	zoom_out.name = "MotionTimelineZoomOut"
+	var zoom_in := _button(view, "拡大", _timeline.zoom_view.bind(2.0))
+	zoom_in.name = "MotionTimelineZoomIn"
+	var left := _button(view, "←", _timeline.pan_view.bind(-0.5))
+	left.name = "MotionTimelinePanLeft"
+	left.tooltip_text = "表示範囲の半分だけ前へ移動します。"
+	var right := _button(view, "→", _timeline.pan_view.bind(0.5))
+	right.name = "MotionTimelinePanRight"
+	right.tooltip_text = "表示範囲の半分だけ後へ移動します。"
+	_button(view, "全体", _timeline.reset_view).name = "MotionTimelineFit"
 
 # 一括操作をタイムラインのすぐ上に置き、現在の選択と移動量を確認できるようにする。
 func _make_key_batch_controls() -> void:
@@ -216,6 +257,7 @@ func _set_document(data: Dictionary, path: String, reference: bool) -> void:
 	corner_index = 0
 	mesh_index = 4
 	playhead = 0.0
+	_reset_preview()
 	key_index = -1
 	_selected_keys.clear()
 	_batch_problem = ""
@@ -527,11 +569,38 @@ func pause() -> void:
 	if _play_button != null:
 		_play_button.text = "▶ 再生"
 
+# 作品または動きの切り替えでは、新しい動き全体を表示して下見を始める。
+func _reset_preview() -> void:
+	_preview_duration = length_seconds()
+	preview_start = 0.0
+	preview_end = _preview_duration
+	preview_loop = false
+	_range_loop_button.set_pressed_no_signal(false)
+	_timeline.reset_view()
+
+# 区間の長さが正のときだけ、現在の再生位置を端点として採用する。
+func _set_preview_bound(start: bool) -> void:
+	if start and playhead < preview_end:
+		preview_start = playhead
+	elif not start and playhead > preview_start:
+		preview_end = playhead
+	_refresh()
+
+# 再生中に区間ループに切り替えたときは、その場で区間に入る。
+func _toggle_preview_loop() -> void:
+	preview_loop = _range_loop_button.button_pressed
+	if _playing and preview_loop and (playhead < preview_start or playhead >= preview_end):
+		seek(preview_start)
+	else:
+		_refresh()
+
 func _toggle_play() -> void:
 	if _playing:
 		pause()
 		return
-	if playhead >= length_seconds():
+	if preview_loop and (playhead < preview_start or playhead >= preview_end):
+		seek(preview_start)
+	elif not preview_loop and playhead >= length_seconds():
 		seek(0.0)
 	_playing = true
 	_play_button.text = "Ⅱ 一時停止"
@@ -539,7 +608,10 @@ func _toggle_play() -> void:
 
 func _process(delta: float) -> void:
 	var next := playhead + delta
-	if next >= length_seconds():
+	if preview_loop:
+		var offset := 0.0 if playhead < preview_start or playhead >= preview_end else playhead - preview_start
+		next = preview_start + fposmod(offset + delta, preview_end - preview_start)
+	elif next >= length_seconds():
 		if current_clip().get("loop", false):
 			next = fposmod(next, length_seconds())
 		else:
@@ -569,6 +641,7 @@ func _select_clip(id: String) -> void:
 	if property == "extension" and not current_clip().has("spear"):
 		property = "rotation"
 	playhead = 0.0
+	_reset_preview()
 	key_index = -1
 	_selected_keys.clear()
 	_batch_problem = ""
@@ -599,6 +672,7 @@ func _choices(container: Control, items: Dictionary, value: String, change: Call
 	return button
 
 func _refresh() -> void:
+	_refresh_preview_range()
 	_update_ik()
 	_clock.text = "%.2f / %.2f 秒  ·  %d コマ" % [playhead, length_seconds(), roundi(playhead * 30.0)]
 	_status.text = str(draft.name) + ("  ● 未保存" if draft != _saved else "")
@@ -613,6 +687,21 @@ func _refresh() -> void:
 	_batch_status.tooltip_text = _batch_status.text
 	_canvas.queue_redraw()
 	_timeline.queue_redraw()
+
+# 長さの編集や履歴の復元に合わせて端点を有効な範囲に保つ。
+func _refresh_preview_range() -> void:
+	var duration := length_seconds()
+	if duration != _preview_duration:
+		preview_end = duration if preview_end == _preview_duration else minf(preview_end, duration)
+		if preview_start >= preview_end:
+			preview_start = 0.0
+		if playhead > duration:
+			playhead = duration
+			_ik_has_target = false
+		_preview_duration = duration
+	_range_start_button.disabled = playhead >= preview_end
+	_range_end_button.disabled = playhead <= preview_start
+	_range_label.text = "%.3f ～ %.3f 秒" % [preview_start, preview_end]
 
 
 
