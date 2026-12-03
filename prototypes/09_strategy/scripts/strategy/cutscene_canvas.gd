@@ -60,6 +60,7 @@ func _ready() -> void:
 	add_child(_portrait_layer)
 	_composition_layer = Control.new()
 	_composition_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_composition_layer.clip_contents = true
 	_composition_layer.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	add_child(_composition_layer)
 	_premultiplied = CanvasItemMaterial.new()
@@ -174,7 +175,8 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		var child_path := path + [fragment.get("playback_id", fragment.id)] if play_child else []
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child)
 		if show_child:
-			children.append({"id": fragment.id, "shot": fragment.shot, "frame": child, "mask": mask, "opacity": fragment.opacity})
+			children.append({"id": fragment.id, "shot": fragment.shot, "frame": child, "mask": mask,
+				"opacity": fragment.opacity, "placement": fragment.placement})
 			count += child.count + 1
 	return {"pose": pose, "children": children, "time": at, "count": count}
 
@@ -480,6 +482,22 @@ func _set_output_layout(output: TextureRect) -> void:
 	output.size = FRAME * view.x.x
 
 
+# 子を描いた面とUVは保ち、親に重ねる絵だけを舞台内で移動・拡大・回転する。
+func _set_composition_layout(output: TextureRect, placement: Transform2D) -> bool:
+	var stage_scale := _stage_view().x.x
+	var top_left := placement.origin * stage_scale
+	var size := FRAME * stage_scale
+	var factor := placement.get_scale()
+	var angle := placement.get_rotation()
+	if output.position == top_left and output.size == size and output.scale == factor and output.rotation == angle:
+		return false
+	output.position = top_left
+	output.size = size
+	output.scale = factor
+	output.rotation = angle
+	return true
+
+
 # 同じ描画更新で交代する兄弟にだけ、同じ解像度の面と表示先を渡す。予備は次の更新へ持ち越さない。
 func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force := false) -> bool:
 	if _composition_layer == null or (_compositions.is_empty() and frames.is_empty()):
@@ -518,8 +536,11 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 		var output: TextureRect = _composition_outputs[id]
 		dirty = _order_layer(output, i) or dirty
 		dirty = _apply_output(output, item.mask, item.opacity) or dirty
+		output.set_meta(&"placement", item.placement)
+		dirty = _set_composition_layout(output, item.placement) or dirty
 		var resized_now := surface.size != resolution
-		_resize_surface(surface, resolution)
+		if resized_now:
+			_resize_surface(surface, resolution)
 		var canvas = surface.get_child(0)
 		# 子のIDが同じでも、参照先や親が替わった最初の描画では奥の面から描き直す。
 		var source_changed := not is_same(canvas.shot, item.shot)
@@ -592,10 +613,13 @@ func _on_resize() -> void:
 func _refresh_frame() -> void:
 	queue_redraw()
 	if _composition_layer != null:
+		var view := _stage_view()
+		_composition_layer.position = view.origin
+		_composition_layer.size = FRAME * view.x.x
 		if _glow_scene_output != null:
 			_set_output_layout(_glow_scene_output)
 		for output: TextureRect in _composition_outputs.values():
-			_set_output_layout(output)
+			_set_composition_layout(output, output.get_meta(&"placement", Transform2D.IDENTITY))
 		for entry: Dictionary in _portrait_outputs.values():
 			if entry.surface == null:
 				entry.painter.queue_redraw()

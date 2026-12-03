@@ -49,6 +49,12 @@ const PARTICLE_ASPECT_MIN := 0.2
 const COMPOSITION := "composition"
 const COMPOSITION_MAX_DEPTH := 4
 const COMPOSITION_MAX_TRACKS := 512
+const COMPOSITION_FIELDS := {
+	"x": ["窓の中心 X（px）", -3840.0, 5760.0, 1.0, " px"],
+	"y": ["窓の中心 Y（px）", -2160.0, 3240.0, 1.0, " px"],
+	"scale": ["窓の拡大率", 0.05, 4.0, 0.01, " 倍"],
+	"rotation": ["窓の回転（°）", -1440.0, 1440.0, 0.1, "°"],
+}
 const MASK_DEFAULTS := {"kind": "rectangle", "enabled": true, "invert": false,
 	"x": 480.0, "y": 270.0, "width": 960.0, "height": 540.0, "feather": 0.0, "source": ""}
 const MASK_CHANNELS := {
@@ -72,7 +78,7 @@ const CHANNELS := {
 	"camera": {"x": 960.0, "y": 540.0, "zoom": 1.0},
 	"caption": {"x": 960.0, "y": 930.0, "opacity": 1.0, "text": ""},
 	"audio": {"volume": 1.0},
-	COMPOSITION: {"opacity": 1.0},
+	COMPOSITION: {"opacity": 1.0, "x": 960.0, "y": 540.0, "scale": 1.0, "rotation": 0.0},
 	"effect": {"color": "#FFFFFF00", "opacity": 1.0},
 	REGION_GRAYSCALE: {"strength": 100.0},
 	REGION_DISTORTION: {"amount": 12.0, "wavelength": 80.0, "rate": 0.7, "angle": 0.0, "feather": 24.0},
@@ -419,8 +425,11 @@ static func _valid_particle_lifetime(emitter: Dictionary) -> bool:
 static func _value_matches(prop: String, value: Variant, example: Variant, kind: String) -> bool:
 	if MASK_CHANNELS.has(prop):
 		return _valid_mask_number(prop, value)
-	if kind == COMPOSITION and prop == "opacity":
-		return _num(value) and value >= 0.0 and value <= 1.0
+	if kind == COMPOSITION:
+		if prop == "opacity":
+			return _num(value) and value >= 0.0 and value <= 1.0
+		var limits: Array = COMPOSITION_FIELDS[prop]
+		return _num(value) and value >= limits[1] and value <= limits[2]
 	if kind in [REGION_DISTORTION, REGION_GLOW]:
 		var fields: Dictionary = DISTORTION_FIELDS if kind == REGION_DISTORTION else GLOW_FIELDS
 		var limits: Array = fields[prop]
@@ -495,7 +504,7 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 		if kind == "camera":
 			result.camera = pose
 		elif kind == COMPOSITION:
-			_sample_composition(track, at, key_time, float(pose.opacity), result.compositions)
+			_sample_composition(track, at, key_time, pose, result.compositions)
 		else:
 			var frame := {"id": track.id, "source": track.get("source", ""),
 				"offset": key_time, "pose": pose, "track": track}
@@ -513,17 +522,25 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 
 
 # 子の再生位置は親の帯から直接計算し、子の終わりでは画面から外す。
-static func _sample_composition(track: Dictionary, at: float, key_time: float, opacity: float, output: Array) -> void:
+static func _sample_composition(track: Dictionary, at: float, key_time: float, pose: Dictionary, output: Array) -> void:
 	var child: Variant = track.get("shot")
 	if track.has("shot_ref") or not child is Dictionary or not _num(child.get("duration")) or not _valid_source_in(track):
 		return
 	var local_time := _media_time(track, at)
 	if local_time >= 0.0 and local_time < float(child.duration):
-		var frame := {"id": track.id, "shot": child, "time": local_time, "opacity": clampf(opacity, 0.0, 1.0),
-			"mask": _sample_mask(track, key_time)}
+		var frame := {"id": track.id, "shot": child, "time": local_time, "opacity": clampf(float(pose.opacity), 0.0, 1.0),
+			"mask": _sample_mask(track, key_time), "placement": composition_placement(pose)}
 		if track.has("split_group"):
 			frame.playback_id = track.split_group
 		output.append(frame)
+
+
+# 子の座標を、子の中心を回転・拡大の支点として親の舞台へ写す。
+static func composition_placement(pose: Dictionary) -> Transform2D:
+	var result := Transform2D(deg_to_rad(float(pose.rotation)), Vector2.ONE * float(pose.scale),
+		0.0, Vector2(pose.x, pose.y))
+	result.origin -= result.basis_xform(STAGE_SIZE * 0.5)
+	return result
 
 
 # マスクだけの曲線を親の帯の時刻で引く。PNGのぼかしは画像の透過を使う。
