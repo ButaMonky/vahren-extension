@@ -1,6 +1,8 @@
 # 台本の物の差し替えを、見本地図の橋と家で確かめる。
 extends SceneTree
 
+const OldWater := preload("res://tests/support/legacy_water.gd")
+
 const Loader := preload("res://scripts/data_loader.gd")
 const Maps := preload("res://scripts/battle_map.gd")
 const Tracks := preload("res://scripts/gimmick_object_tracks.gd")
@@ -20,6 +22,7 @@ func check(label: String, condition: bool) -> void:
 
 func _initialize() -> void:
 	var data := Loader.load_all({"map": "maps/town_workshop.json", "squads": []})
+	OldWater.block_in_catalog(data.terrains)
 	var defs: Dictionary = data.objects
 	defs["bridge_track_test"] = {"passable": true, "cells": [[0, 0]]}
 	var map := Maps.new()

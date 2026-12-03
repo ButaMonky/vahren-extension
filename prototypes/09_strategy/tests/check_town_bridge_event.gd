@@ -1,6 +1,8 @@
 # 実際に見本地図を読み込み、雨と木橋の崩落を同じ戦闘の時刻で確かめる。
 extends SceneTree
 
+const OldWater := preload("res://tests/support/legacy_water.gd")
+
 const Loader := preload("res://scripts/data_loader.gd")
 const Map := preload("res://scripts/battle_map.gd")
 const Sim := preload("res://scripts/battle_sim.gd")
@@ -22,6 +24,7 @@ func _initialize() -> void:
 	var data := Loader.load_all({"map": "maps/town_workshop.json", "squads": [
 		{"team": 0, "leader": "soldier", "x": 20, "y": 14, "facing": [1, 0], "troops": [{"type": "soldier", "count": 9}]},
 		{"team": 1, "leader": "soldier", "x": 26, "y": 14, "facing": [-1, 0], "troops": [{"type": "soldier", "count": 9}]}]})
+	OldWater.block_in_catalog(data.terrains)
 	var map := Map.new()
 	map.setup(data.map, data.terrains, data.rules, data.objects)
 	var sim := Sim.new()

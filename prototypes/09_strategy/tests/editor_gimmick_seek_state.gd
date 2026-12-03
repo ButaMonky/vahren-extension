@@ -11,6 +11,7 @@ const TITLE := "試験用の木橋と河岸"
 func _initialize() -> void:
 	await launch()
 	ed._open_path("res://data/maps/town_workshop.json")
+	OldWater.block_on_map(ed.map)
 	ed.set_mode("gimmick")
 	ed.begin_edit()
 	ed.set_cell(Vector2i(2, 2), "water", 4, -1)

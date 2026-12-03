@@ -1,6 +1,8 @@
 # TASK-038。断面の計算・地図上での線引き・窓内の描画操作を確認する。
 extends SceneTree
 
+const OldWater := preload("res://tests/support/legacy_water.gd")
+
 var ed
 var dock: PanelContainer
 var section
@@ -315,6 +317,7 @@ func sample_at(img: Image, local: Vector2) -> Color:
 # 地形と通行不可の帯・段差・守り・カーソルを、描画された画像で識別する。
 func test_profile_drawing() -> void:
 	ed._open_dict(ed.BattleMap.blank_dict(30, 20))
+	OldWater.block_on_map(ed.map)
 	row(5)
 	ed.set_cell(Vector2i(8, 5), "water", 8, -1)
 	ed.set_cell(Vector2i(10, 5), "", 30, -1)

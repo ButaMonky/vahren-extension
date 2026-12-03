@@ -62,6 +62,7 @@ func _make_map() -> bool:
 	sizes[1].value = 30
 	new_map.confirmed.emit()
 	await settle()
+	OldWater.block_on_map(ed.map)
 	check("草地だけの40×30を新規作成し、物・区域・配置・イベントは空", ed.map.width == 40 and ed.map.height == 30
 		and ed.map.objects.is_empty() and ed.map.areas.is_empty() and ed.map.deploy.is_empty() and ed.gimmick_docs.is_empty())
 	ed.set_view_mode("top")

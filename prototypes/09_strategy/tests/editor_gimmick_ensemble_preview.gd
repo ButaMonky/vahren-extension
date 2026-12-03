@@ -14,6 +14,7 @@ func _initialize() -> void:
 		await finish("時間移動と経路の下見")
 		return
 	ed._open_path("res://data/maps/town_workshop.json")
+	OldWater.block_on_map(ed.map)
 	ed.set_mode("gimmick")
 	ed.split_view.restore({"enabled": true, "active": "iso", "linked": false, "ratio": 0.43,
 		"centers": {"top": Vector2(23, 14), "iso": Vector2(23, 14)},
