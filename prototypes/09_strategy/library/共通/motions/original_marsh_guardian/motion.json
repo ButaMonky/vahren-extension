@@ -1,0 +1,540 @@
+{
+  "format": "vahren-motion",
+  "version": 1,
+  "name": "湿地の番獣「葦殻」",
+  "bones": [
+    {
+      "id": "root",
+      "name": "足元",
+      "parent": "",
+      "x": 0,
+      "y": 0,
+      "rotation": 0,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "left_foot",
+      "name": "左の接地脚",
+      "parent": "root",
+      "x": -23,
+      "y": -17,
+      "rotation": 0,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "right_foot",
+      "name": "右の接地脚",
+      "parent": "root",
+      "x": 23,
+      "y": -17,
+      "rotation": 0,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "torso",
+      "name": "胴",
+      "parent": "root",
+      "x": 0,
+      "y": -34,
+      "rotation": 0,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "head",
+      "name": "頭",
+      "parent": "torso",
+      "x": 20,
+      "y": -8,
+      "rotation": 0,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "left_claw",
+      "name": "左の前肢",
+      "parent": "torso",
+      "x": -20,
+      "y": 4,
+      "rotation": 0,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "right_claw",
+      "name": "右の前肢",
+      "parent": "torso",
+      "x": 14,
+      "y": 3,
+      "rotation": 0,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "rear_reed",
+      "name": "奥の葦角",
+      "parent": "head",
+      "x": -10,
+      "y": -11,
+      "rotation": 0,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "front_reed",
+      "name": "手前の葦角",
+      "parent": "head",
+      "x": 3,
+      "y": -12,
+      "rotation": 0,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "lantern",
+      "name": "灯",
+      "parent": "head",
+      "x": 18,
+      "y": -2,
+      "rotation": 0,
+      "scale_x": 1,
+      "scale_y": 1
+    }
+  ],
+  "parts": [
+    {
+      "id": "left_foot",
+      "name": "左の接地脚",
+      "bone": "left_foot",
+      "image": "left_foot.png",
+      "image_far": "left_foot_far.png",
+      "pivot": [
+        17,
+        9
+      ],
+      "pivot_far": [
+        17,
+        9
+      ],
+      "order_near": 0,
+      "order_far": 1
+    },
+    {
+      "id": "right_foot",
+      "name": "右の接地脚",
+      "bone": "right_foot",
+      "image": "right_foot.png",
+      "image_far": "right_foot_far.png",
+      "pivot": [
+        17,
+        9
+      ],
+      "pivot_far": [
+        17,
+        9
+      ],
+      "order_near": 1,
+      "order_far": 0
+    },
+    {
+      "id": "left_claw",
+      "name": "左の前肢",
+      "bone": "left_claw",
+      "image": "left_claw.png",
+      "image_far": "left_claw_far.png",
+      "pivot": [
+        20,
+        10
+      ],
+      "pivot_far": [
+        20,
+        10
+      ],
+      "order_near": 4,
+      "order_far": 27
+    },
+    {
+      "id": "right_claw",
+      "name": "右の前肢",
+      "bone": "right_claw",
+      "image": "right_claw.png",
+      "image_far": "right_claw_far.png",
+      "pivot": [
+        20,
+        10
+      ],
+      "pivot_far": [
+        20,
+        10
+      ],
+      "order_near": 27,
+      "order_far": 5
+    },
+    {
+      "id": "shell",
+      "name": "緑青の殻と胴",
+      "bone": "torso",
+      "image": "shell.png",
+      "image_far": "shell_far.png",
+      "pivot": [
+        46,
+        29
+      ],
+      "pivot_far": [
+        46,
+        29
+      ],
+      "order_near": 10,
+      "order_far": 10
+    },
+    {
+      "id": "rear_reed",
+      "name": "奥の葦角",
+      "bone": "rear_reed",
+      "image": "rear_reed.png",
+      "image_far": "rear_reed_far.png",
+      "pivot": [
+        23,
+        37
+      ],
+      "pivot_far": [
+        23,
+        37
+      ],
+      "order_near": 14,
+      "order_far": 21
+    },
+    {
+      "id": "front_reed",
+      "name": "手前の葦角",
+      "bone": "front_reed",
+      "image": "front_reed.png",
+      "image_far": "front_reed_far.png",
+      "pivot": [
+        23,
+        37
+      ],
+      "pivot_far": [
+        23,
+        37
+      ],
+      "order_near": 23,
+      "order_far": 14
+    },
+    {
+      "id": "head",
+      "name": "頭と眼",
+      "bone": "head",
+      "image": "head.png",
+      "image_far": "head_far.png",
+      "pivot": [
+        17,
+        18
+      ],
+      "pivot_far": [
+        17,
+        18
+      ],
+      "order_near": 20,
+      "order_far": 20
+    },
+    {
+      "id": "lantern",
+      "name": "琥珀の灯",
+      "bone": "lantern",
+      "image": "lantern.png",
+      "image_far": "lantern_far.png",
+      "pivot": [
+        7,
+        12
+      ],
+      "pivot_far": [
+        7,
+        12
+      ],
+      "order_near": 26,
+      "order_far": 26
+    }
+  ],
+  "clips": {
+    "idle": {
+      "duration": 4.0,
+      "loop": true,
+      "tracks": {
+        "torso": {
+          "y": [
+            [
+              0,
+              -34,
+              "inout"
+            ],
+            [
+              1,
+              -38,
+              "inout"
+            ],
+            [
+              2,
+              -34,
+              "inout"
+            ],
+            [
+              3,
+              -32,
+              "inout"
+            ],
+            [
+              4,
+              -34,
+              "inout"
+            ]
+          ]
+        },
+        "head": {
+          "rotation": [
+            [
+              0,
+              0,
+              "inout"
+            ],
+            [
+              0.65,
+              -5,
+              "inout"
+            ],
+            [
+              1.67,
+              6,
+              "inout"
+            ],
+            [
+              2.38,
+              3,
+              "inout"
+            ],
+            [
+              3.24,
+              -5,
+              "inout"
+            ],
+            [
+              4,
+              0,
+              "inout"
+            ]
+          ]
+        },
+        "left_claw": {
+          "rotation": [
+            [
+              0,
+              5,
+              "inout"
+            ],
+            [
+              0.56,
+              -9,
+              "inout"
+            ],
+            [
+              1.61,
+              11,
+              "inout"
+            ],
+            [
+              2.3,
+              7,
+              "inout"
+            ],
+            [
+              3.2,
+              -7,
+              "inout"
+            ],
+            [
+              4,
+              5,
+              "inout"
+            ]
+          ]
+        },
+        "right_claw": {
+          "rotation": [
+            [
+              0,
+              -5,
+              "inout"
+            ],
+            [
+              0.88,
+              4,
+              "inout"
+            ],
+            [
+              1.48,
+              15,
+              "inout"
+            ],
+            [
+              2.42,
+              -12,
+              "inout"
+            ],
+            [
+              3.28,
+              4,
+              "inout"
+            ],
+            [
+              4,
+              -5,
+              "inout"
+            ]
+          ]
+        },
+        "rear_reed": {
+          "rotation": [
+            [
+              0,
+              0,
+              "inout"
+            ],
+            [
+              0.84,
+              12,
+              "inout"
+            ],
+            [
+              1.72,
+              -8,
+              "inout"
+            ],
+            [
+              2.61,
+              8,
+              "inout"
+            ],
+            [
+              3.29,
+              -14,
+              "inout"
+            ],
+            [
+              4,
+              0,
+              "inout"
+            ]
+          ]
+        },
+        "front_reed": {
+          "rotation": [
+            [
+              0,
+              1,
+              "inout"
+            ],
+            [
+              0.45,
+              -11,
+              "inout"
+            ],
+            [
+              1.28,
+              12,
+              "inout"
+            ],
+            [
+              2.04,
+              -7,
+              "inout"
+            ],
+            [
+              2.79,
+              10,
+              "inout"
+            ],
+            [
+              3.4,
+              4,
+              "inout"
+            ],
+            [
+              4,
+              1,
+              "inout"
+            ]
+          ]
+        },
+        "lantern": {
+          "scale_x": [
+            [
+              0,
+              1,
+              "inout"
+            ],
+            [
+              0.47,
+              1.05,
+              "inout"
+            ],
+            [
+              1.4,
+              0.94,
+              "inout"
+            ],
+            [
+              2.18,
+              1.08,
+              "inout"
+            ],
+            [
+              3.14,
+              0.97,
+              "inout"
+            ],
+            [
+              4,
+              1,
+              "inout"
+            ]
+          ],
+          "scale_y": [
+            [
+              0,
+              1,
+              "inout"
+            ],
+            [
+              0.47,
+              1.05,
+              "inout"
+            ],
+            [
+              1.4,
+              0.94,
+              "inout"
+            ],
+            [
+              2.18,
+              1.08,
+              "inout"
+            ],
+            [
+              3.14,
+              0.97,
+              "inout"
+            ],
+            [
+              4,
+              1,
+              "inout"
+            ]
+          ]
+        }
+      }
+    }
+  }
+}
