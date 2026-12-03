@@ -157,7 +157,7 @@ func _check_recovery() -> void:
 	_check(condition_started, "待機中に保存したLua条件を40刻み目で一度発火")
 	_check(events == 1 and restored.map_switches == 1 and restored.stage_events._scheduled.is_empty(),
 		"保存時の変更予約で別地図が一度だけ開く")
-	_check(restored.capture_checkpoint().is_empty(), "地図切替後は今回の保存範囲外として明示的に扱う")
+	_check(not restored.capture_checkpoint().is_empty(), "台本が指定する地図へ切り替えた後も保存できる")
 
 
 func _check_changed_setup(changed: String, initial_native: PackedByteArray, checkpoint: PackedByteArray) -> void:

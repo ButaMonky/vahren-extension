@@ -84,5 +84,5 @@ func _do(a: Dictionary) -> void:
 		"switch_map":
 			var path := String(a["map"])
 			if maps.has(path):
-				sim.switch_map(maps[path], gimmick_files[path], String(a.get("mode", "keep")))
+				sim.switch_map(maps[path], gimmick_files[path], String(a.get("mode", "keep")), path)
 				sim.view_events.append({"type": "switch_done", "effect": String(a.get("effect", "white"))})
