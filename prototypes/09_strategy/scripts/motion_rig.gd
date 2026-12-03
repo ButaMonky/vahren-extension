@@ -26,6 +26,11 @@ static func validate(data: Dictionary) -> String:
 		var id: String = bone.id
 		if parents.has(id) or not bone.get("parent", "") is String or not _valid_transform(bone):
 			return "ボーン %s の ID・親・座標を確認してください。" % id
+		if bone.has("limit_min_deg") or bone.has("limit_max_deg"):
+			if not _finite_number(bone.get("limit_min_deg")) or not _finite_number(bone.get("limit_max_deg")):
+				return "ボーン %s の角度制限には下限と上限を数値で指定してください。" % id
+			if bone.limit_min_deg > bone.limit_max_deg:
+				return "ボーン %s の角度制限は下限を上限以下にしてください。" % id
 		parents[id] = bone.get("parent", "")
 	var checked := {}
 	for id in parents:
