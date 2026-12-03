@@ -14,6 +14,7 @@ const DataLoader := preload("res://scripts/data_loader.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
 const DEFAULT := "res://data/strategy/scenario.json"
 const ACTIONS := {"select": "選ぶ・動かす", "add": "拠点を足す", "road": "道を引く", "retreat": "退却路を引く"}
+const MAP_HISTORY_LIMIT := 40
 
 var doc := Document.new()
 var initial_data := {}
@@ -26,7 +27,12 @@ var _actions := {}
 var _path := ""
 var _edit_state := EventEditor.EditState.new()
 var _dirty: bool:
-	get: return _edit_state.is_dirty()
+	get: return _edit_state.is_dirty() or not _same_geometry(doc.data, _map_saved)
+var _map_saved := {}
+var _map_undo: Array[Dictionary] = []
+var _map_redo: Array[Dictionary] = []
+var _undo_button: Button
+var _redo_button: Button
 var _repair_previous: Dictionary = {}
 var _repair_cancel: Button
 var _repair_map_slot := "default"
@@ -42,6 +48,7 @@ class MapCanvas extends Control:
 	var pan := Vector2.ZERO
 	var drag := ""
 	var drag_offset := Vector2.ZERO
+	var drag_before := {}
 
 	func _rect() -> Rect2:
 		var scale := minf(size.x / MAP_SIZE.x, size.y / MAP_SIZE.y) * zoom
@@ -67,6 +74,11 @@ class MapCanvas extends Control:
 		return result
 
 	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed:
+			if event.keycode in [KEY_Z, KEY_Y]:
+				panel._change_map_history(event.keycode == KEY_Y or event.shift_pressed)
+				accept_event()
+				return
 		if event is InputEventMouseButton:
 			if event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 				var anchor := local_to_map(event.position)
@@ -83,9 +95,13 @@ class MapCanvas extends Control:
 					panel.map_pressed(base, point)
 					if panel.action == "select" and not base.is_empty():
 						drag = base
+						drag_before = panel._map_state()
 						var entry: Dictionary = panel.doc.get_base(base)
 						drag_offset = point - Vector2(entry.x, entry.y)
 				else:
+					if not drag_before.is_empty():
+						panel._record_map_edit(drag_before)
+						drag_before = {}
 					drag = ""
 				accept_event()
 		elif event is InputEventMouseMotion:
@@ -95,7 +111,6 @@ class MapCanvas extends Control:
 				accept_event()
 			elif not drag.is_empty() and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
 				if panel.doc.move_base(drag, (local_to_map(event.position) - drag_offset).clamp(Vector2.ZERO, MAP_SIZE)):
-					panel.mark_dirty()
 					queue_redraw()
 				accept_event()
 
@@ -181,6 +196,13 @@ func _ready() -> void:
 		b.toggle_mode = true
 		b.button_group = group
 		_actions[key] = b
+	tools.add_child(VSeparator.new())
+	_undo_button = _button(tools, "元に戻す", _change_map_history.bind(false))
+	_undo_button.name = "StrategyMapUndo"
+	_undo_button.tooltip_text = "拠点・道・退却路の編集を元に戻します。地図上でCtrl+Z。"
+	_redo_button = _button(tools, "やり直す", _change_map_history.bind(true))
+	_redo_button.name = "StrategyMapRedo"
+	_redo_button.tooltip_text = "戻した地図の編集をやり直します。地図上でCtrl+Y。"
 	var body := HSplitContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	layout.add_child(body)
@@ -223,15 +245,17 @@ func set_action(value: String) -> void:
 
 func map_pressed(id: String, point: Vector2) -> void:
 	_repair_map_slot = "default"
+	var before := {}
 	if action == "add":
 		if not Rect2(Vector2.ZERO, MapCanvas.MAP_SIZE).has_point(point):
 			return
+		before = _map_state()
 		var added := doc.add_base("新しい拠点", point, "town", "")
 		if not added.is_empty():
 			selected = added
-			mark_dirty()
 	elif not id.is_empty():
 		if not selected.is_empty() and selected != id and action in ["road", "retreat"]:
+			before = _map_state()
 			var key := "roads" if action == "road" else "retreat_routes"
 			var links: Array = doc.data.get(key, [])
 			var enabled := [selected, id] not in links and (action == "retreat" or [id, selected] not in links)
@@ -239,15 +263,113 @@ func map_pressed(id: String, point: Vector2) -> void:
 				doc.set_road(selected, id, enabled)
 			else:
 				doc.set_retreat(selected, id, enabled)
-			mark_dirty()
 		selected = id
 	elif action == "select":
 		selected = ""
+	if not before.is_empty():
+		_record_map_edit(before)
 	_refresh()
 
 
 func mark_dirty() -> void:
 	_edit_state.other_dirty = true
+
+
+# 地図だけの履歴を持つ。変更していない作品データや画像は複製しない。
+func _map_state() -> Dictionary:
+	var state := {"bases": doc.data.get("bases", []).duplicate(true),
+		"roads": doc.data.get("roads", []).duplicate(true), "selected": selected}
+	if doc.data.has("retreat_routes"):
+		state.retreat_routes = doc.data.retreat_routes.duplicate(true)
+	return state
+
+
+func _same_geometry(a: Dictionary, b: Dictionary) -> bool:
+	if a.get("roads", []) != b.get("roads", []) or a.get("retreat_routes") != b.get("retreat_routes"):
+		return false
+	var left: Array = a.get("bases", [])
+	var right: Array = b.get("bases", [])
+	if left.size() != right.size():
+		return false
+	for i in left.size():
+		if left[i].id != right[i].id or left[i].x != right[i].x or left[i].y != right[i].y:
+			return false
+	return true
+
+
+func _record_map_edit(before: Dictionary) -> void:
+	if not _repair_previous.is_empty() or _same_geometry(doc.data, before):
+		return
+	_map_undo.append({"before": before, "after": _map_state()})
+	if _map_undo.size() > MAP_HISTORY_LIMIT:
+		_map_undo.pop_front()
+	_map_redo.clear()
+	_refresh_map_history()
+
+
+func _refresh_map_history() -> void:
+	_undo_button.disabled = not _repair_previous.is_empty() or _map_undo.is_empty()
+	_redo_button.disabled = not _repair_previous.is_empty() or _map_redo.is_empty()
+
+
+func _change_map_history(forward: bool) -> void:
+	var source := _map_redo if forward else _map_undo
+	if source.is_empty() or not _repair_previous.is_empty() or not map_canvas.drag.is_empty():
+		return
+	var change: Dictionary = source.back()
+	var expected: Dictionary = change.before if forward else change.after
+	var target: Dictionary = change.after if forward else change.before
+	if not _same_geometry(doc.data, expected):
+		_status.text = "別の操作で拠点の位置や接続が変わったため、履歴を適用できません。"
+		return
+	if not _apply_map_state(target, expected):
+		_status.text = "本拠地・人材・イベントが使っている拠点を履歴で消すことはできません。"
+		return
+	source.pop_back()
+	var destination := _map_undo if forward else _map_redo
+	destination.append(change)
+	_refresh_map_history()
+	_refresh()
+	_status.text = "地図の編集をやり直しました。" if forward else "地図の編集を元に戻しました。"
+
+
+func _apply_map_state(state: Dictionary, previous: Dictionary) -> bool:
+	var target_ids := {}
+	for base: Dictionary in state.bases:
+		target_ids[base.id] = true
+	# 後から人材やイベントが参照した拠点は、通常の削除と同じ条件で保護する。
+	var disappearing := {}
+	for base: Dictionary in doc.data.bases:
+		if target_ids.has(base.id):
+			continue
+		var check := Document.new()
+		check.data = doc.data.duplicate()
+		check.data.bases = doc.data.bases.duplicate()
+		if not check.remove_base(base.id):
+			return false
+		disappearing[base.id] = base.duplicate(true)
+	# 消える拠点は現在の名前・地図などを退避し、反対向きの履歴で復元する。
+	for i in previous.bases.size():
+		var id: String = previous.bases[i].id
+		if disappearing.has(id):
+			previous.bases[i] = disappearing[id]
+	var restored := []
+	for saved: Dictionary in state.bases:
+		var base := doc.get_base(saved.id)
+		if base.is_empty():
+			base = saved.duplicate(true)
+		base.x = saved.x
+		base.y = saved.y
+		restored.append(base)
+	doc.data.bases = restored
+	doc.data.roads = state.roads.duplicate(true)
+	if state.has("retreat_routes"):
+		doc.data.retreat_routes = state.retreat_routes.duplicate(true)
+	else:
+		doc.data.erase("retreat_routes")
+	selected = state.selected
+	_repair_map_slot = "default"
+	return true
 
 
 func _refresh() -> void:
@@ -329,13 +451,15 @@ func _button(parent: Container, title: String, callback: Callable) -> Button:
 
 
 func _confirm_remove() -> void:
-	_confirm("「%s」を削除しますか？　つながった道も削除します。" % doc.get_base(selected).name,
+	var id := selected
+	_confirm("「%s」を削除しますか？　つながった道も削除します。" % doc.get_base(id).name,
 		func():
-			if not doc.remove_base(selected):
+			var before := _map_state()
+			if not doc.remove_base(id):
 				_status.text = "本拠地または人材がいる拠点は削除できません。"
 				return
 			selected = ""
-			mark_dirty()
+			_record_map_edit(before)
 			_refresh())
 
 
@@ -443,7 +567,7 @@ func _load(path: String) -> void:
 	if candidate.repairing_assets:
 		_repair_previous = {"doc": doc, "path": _path, "edit_state": _edit_state,
 			"selected": selected, "action": action, "zoom": map_canvas.zoom, "pan": map_canvas.pan,
-			"status": _status.text}
+			"status": _status.text, "map_saved": _map_saved, "map_undo": _map_undo, "map_redo": _map_redo}
 		_repair_cancel.show()
 	doc = candidate
 	_set_document(path)
@@ -465,6 +589,10 @@ func _cancel_repair() -> void:
 	doc = previous.doc
 	_set_document(previous.path)
 	_edit_state = previous.edit_state
+	_map_saved = previous.map_saved
+	_map_undo = previous.map_undo
+	_map_redo = previous.map_redo
+	_refresh_map_history()
 	selected = previous.selected
 	set_action(previous.action)
 	map_canvas.zoom = previous.zoom
@@ -479,6 +607,7 @@ func _finish_repair(refresh := true) -> void:
 	_repair_previous = {}
 	_repair_cancel.hide()
 	_repair_map_slot = "default"
+	_refresh_map_history()
 	if refresh:
 		_refresh()
 
@@ -488,6 +617,12 @@ func _set_document(path: String) -> void:
 	_edit_state = EventEditor.EditState.new()
 	selected = ""
 	_repair_map_slot = "default"
+	_map_saved = _map_state()
+	_map_undo = []
+	_map_redo = []
+	map_canvas.drag = ""
+	map_canvas.drag_before = {}
+	_refresh_map_history()
 	map_canvas.background = StrategyData.map_texture(String(doc.data.get("map_image", "")))
 	map_canvas.zoom = 1.0
 	map_canvas.pan = Vector2.ZERO
@@ -501,6 +636,7 @@ func _save(path: String) -> void:
 		return
 	_path = path
 	_edit_state.mark_saved()
+	_map_saved = _map_state()
 	for child in get_children():
 		if child is EventEditor and child.edit_state == _edit_state and not child.is_queued_for_deletion():
 			child.mark_edit_saved()
