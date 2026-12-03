@@ -4,6 +4,7 @@ extends Control
 const Cuts := preload("cutscene_sample.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
+const Ripple := preload("res://shaders/cutscene_region_ripple.gdshader")
 const Grayscale := preload("res://shaders/cutscene_region_grayscale.gdshader")
 const LayerMask := preload("res://shaders/cutscene_layer_mask.gdshader")
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
@@ -18,6 +19,8 @@ var _textures := {}
 var _rigs := {}
 var _sounds := {}
 var _playing := {}
+var _ripple_layer: Control
+var _ripples: Array[Dictionary] = []
 var _grayscale_buffer: BackBufferCopy
 var _grayscale_rect: ColorRect
 var _grayscale_material: ShaderMaterial
@@ -53,6 +56,9 @@ func _ready() -> void:
 	_foreground.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_foreground.draw.connect(_draw_foreground)
 	add_child(_foreground)
+	_ripple_layer = Control.new()
+	_ripple_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_ripple_layer)
 	# 親で描いた背景と立ち絵を読み、その後に字幕を描く順番にする。
 	_grayscale_buffer = BackBufferCopy.new()
 	_grayscale_buffer.name = "GrayscaleBuffer"
@@ -70,17 +76,17 @@ func _ready() -> void:
 	_captions.draw.connect(_draw_captions)
 	add_child(_captions)
 	resized.connect(_on_resize)
-	get_viewport().size_changed.connect(_sync_grayscale)
+	get_viewport().size_changed.connect(_sync_screen_effects)
 	set_notify_transform(true)
 	_refresh_frame()
 	if not _pose.is_empty():
 		seek(seconds)
 
 
-# 分割した編集パネルが移動しても、白黒にする範囲とコピー元を合わせる。
+# 分割した編集パネルが移動しても、画面効果の範囲とコピー元を合わせる。
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_TRANSFORM_CHANGED and _grayscale_rect != null and _grayscale_rect.visible:
-		_sync_grayscale()
+	if what == NOTIFICATION_TRANSFORM_CHANGED and _grayscale_rect != null:
+		_sync_screen_effects()
 
 
 func present(document: Dictionary) -> void:
@@ -167,7 +173,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 		return true
 	if at != seconds and not pose.particles.is_empty():
 		return true
-	for key: String in ["backgrounds", "portraits", "particles", "effects", "grayscale_regions", "captions"]:
+	for key: String in ["backgrounds", "portraits", "particles", "effects", "distortion_regions", "grayscale_regions", "captions"]:
 		var next: Array = pose[key]
 		var previous: Array = _pose[key]
 		if next.size() != previous.size():
@@ -178,6 +184,8 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 			if a.id != b.id or a.source != b.source or a.pose != b.pose or a.track != b.track:
 				return true
 			if key == "portraits" and at != seconds and _portrait_uses_clock(a):
+				return true
+			if key == "distortion_regions" and a.offset != b.offset and float(a.pose.amount) > 0.0 and float(a.pose.rate) != 0.0:
 				return true
 	var next_children: Array = pose.get("compositions", [])
 	var previous_children: Array = _pose.get("compositions", [])
@@ -435,13 +443,94 @@ func _refresh_frame() -> void:
 		_foreground.queue_redraw()
 	if _captions != null:
 		_captions.queue_redraw()
-		_sync_grayscale()
+		_sync_screen_effects()
 
 
 # 演出座標を余白のある下見と全画面の両方に当てはめる。
 func _stage_view() -> Transform2D:
 	var fitted := minf(size.x / FRAME.x, size.y / FRAME.y)
 	return Transform2D(Vector2.RIGHT * fitted, Vector2.DOWN * fitted, (size - FRAME * fitted) * 0.5)
+
+
+# 先の波を含む画面を次の波が読むよう、トラック順にコピーと描画を交互に置く。
+func _make_ripple() -> Dictionary:
+	var copy := BackBufferCopy.new()
+	copy.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
+	_ripple_layer.add_child(copy)
+	var display := ColorRect.new()
+	display.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var material := ShaderMaterial.new()
+	material.shader = Ripple
+	display.material = material
+	_ripple_layer.add_child(display)
+	return {"copy": copy, "display": display, "material": material}
+
+
+func _sync_screen_effects() -> void:
+	_sync_ripples()
+	_sync_grayscale()
+
+
+func _sync_ripples() -> void:
+	var frames: Array = _pose.get("distortion_regions", [])
+	if frames.is_empty() and _ripples.is_empty():
+		return
+	var used := 0
+	var view := _stage_view()
+	if view.x.x > 0.0 and not frames.is_empty():
+		var stage := Rect2(Vector2.ZERO, FRAME)
+		var to_pixels := get_viewport().get_final_transform() * get_global_transform_with_canvas()
+		var stage_pixels := to_pixels * Rect2(view.origin, FRAME * view.x.x)
+		if stage_pixels.has_area():
+			for frame: Dictionary in frames:
+				var pose: Dictionary = frame.pose
+				if float(pose.amount) <= 0.0:
+					continue
+				var region: Dictionary = frame.track.region
+				var authored := Rect2(region.x, region.y, region.width, region.height)
+				var inside := stage.intersection(authored)
+				if not inside.has_area():
+					continue
+				if used == _ripples.size():
+					_ripples.append(_make_ripple())
+				_update_ripple(_ripples[used], frame, authored, inside, view, to_pixels, stage_pixels)
+				used += 1
+	for i in range(used, _ripples.size()):
+		var item: Dictionary = _ripples[i]
+		item.copy.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
+		item.display.hide()
+
+
+func _update_ripple(item: Dictionary, frame: Dictionary, authored: Rect2, inside: Rect2,
+		view: Transform2D, to_pixels: Transform2D, stage_pixels: Rect2) -> void:
+	var pose: Dictionary = frame.pose
+	var axis := Vector2.RIGHT.rotated(deg_to_rad(float(pose.angle)))
+	var displacement := to_pixels.basis_xform(axis * float(pose.amount) * view.x.x)
+	var box := Rect2(view * inside.position, inside.size * view.x.x)
+	var screen := to_pixels * box
+	# 端の画素を補間できるように、波が届く範囲の少し外まで取る。
+	var margin := displacement.abs() + Vector2.ONE * 2.0
+	var padded := Rect2(screen.position - margin, screen.size + 2.0 * margin).intersection(stage_pixels)
+	var first := padded.position.floor()
+	var copy: BackBufferCopy = item.copy
+	var copy_rect := Rect2(first, padded.end.ceil() - first)
+	if copy.rect != copy_rect:
+		copy.rect = copy_rect
+	copy.copy_mode = BackBufferCopy.COPY_MODE_RECT
+	var display: ColorRect = item.display
+	display.position = box.position
+	display.size = box.size
+	var material: ShaderMaterial = item.material
+	var offset := inside.position - authored.position
+	material.set_shader_parameter("stage_pixels", Vector4(stage_pixels.position.x, stage_pixels.position.y,
+		stage_pixels.size.x, stage_pixels.size.y))
+	material.set_shader_parameter("logical_crop", Vector4(offset.x, offset.y, inside.size.x, inside.size.y))
+	material.set_shader_parameter("region_size", authored.size)
+	material.set_shader_parameter("wave_axis", Vector2(-axis.y, axis.x) / float(pose.wavelength))
+	material.set_shader_parameter("amplitude_pixels", displacement)
+	material.set_shader_parameter("phase", fposmod(float(frame.offset) * float(pose.rate), 1.0))
+	material.set_shader_parameter("feather", pose.feather)
+	display.show()
 
 
 # 描く範囲の少し外までコピーし、端のピクセルもコピーされた色を読む。
