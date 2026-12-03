@@ -13,6 +13,7 @@ const MESH_CORNERS := [0, 2, 8, 6]
 const IMAGE_VARIANTS := {"expressions": "表情", "mouths": "口の形"}
 const PROPS := {"x": "位置 X", "y": "位置 Y", "rotation": "回転", "scale_x": "拡大 X", "scale_y": "拡大 Y"}
 const Timeline := preload("res://scripts/editor/motion_rig_timeline.gd")
+const Keyframes := preload("res://scripts/keyframes.gd")
 const KeySelection := preload("res://scripts/editor/motion_key_select.gd")
 const KeyInsert := preload("res://scripts/editor/motion_key_insert.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
@@ -33,6 +34,10 @@ var part_id := ""
 var corner_index := 0
 var mesh_index := 4
 var _mesh_weight_dragging := false
+var _angle_part := ""
+var _angle_target := -1
+var _angle_preview := true
+var _angle_readout: Label
 var _keep_rest_on_reparent := false
 var property := "rotation"
 var key_index := -1
@@ -513,6 +518,9 @@ func _set_document(data: Dictionary, path: String, reference: bool) -> void:
 	_part_selection.clear()
 	_part_hidden.clear()
 	_part_locked.clear()
+	_angle_part = ""
+	_angle_target = -1
+	_angle_preview = true
 	_part_search.set_text("")
 	for clip: Dictionary in draft.clips.values():
 		clip.merge({"tracks": {}})
@@ -840,7 +848,13 @@ func _remove_selected() -> void:
 			if bone_id in item.get("corner_bones", []):
 				_status.text = "四隅につないだ骨を先に付け替えてください"
 				return
-			for pin: Dictionary in item.get("mesh_topology", {}).get("vertices", item.get("mesh", [])):
+			if item.get("angle_correction", {}).get("bone") == bone_id:
+				_status.text = "角度補正に使う骨を先に変更してください"
+				return
+			for pin: Dictionary in _angle_pins(item):
+				if pin.get("angle_correction", {}).get("bone") == bone_id:
+					_status.text = "頂点の角度補正に使う骨を先に変更してください"
+					return
 				if pin.get("bone", "") == bone_id or pin.get("blend", {}).get("bone", "") == bone_id:
 					_status.text = "メッシュの頂点につないだ骨を先に付け替えてください"
 					return
@@ -880,7 +894,7 @@ func _pose(rotations: Dictionary, at: float = -1.0) -> Dictionary:
 		clips[clip_id] = clip
 		document = draft.duplicate()
 		document.clips = clips
-	return Rig.sample(document, clip_id if moving else "", seconds, facing, null, expression_id, mouth_id)
+	return Rig.sample(document, clip_id if moving else "", seconds, facing, null, expression_id, mouth_id, _angle_preview)
 
 
 # 遠いコマを先に薄く描く。クリップ端の外側は、くり返しの動きでも表示しない。
@@ -1031,6 +1045,7 @@ func _choices(container: Control, items: Dictionary, value: String, change: Call
 func _refresh() -> void:
 	_refresh_preview_range()
 	_update_ik()
+	_update_angle_readout()
 	_clock.text = "%.2f / %.2f 秒  ·  %d コマ" % [playhead, length_seconds(), roundi(playhead * 30.0)]
 	_status.text = str(draft.name) + ("  ● 未保存" if draft != _saved else "")
 	for button: Button in _batch_buttons:
@@ -1157,6 +1172,7 @@ func _toggle(caption: String, value: bool, callback: Callable) -> CheckButton:
 func _rebuild_fields() -> void:
 	_finish_mesh_weight_drag()
 	_ik_controls.clear()
+	_angle_readout = null
 	for child in _inspector.get_children():
 		_inspector.remove_child(child)
 		child.queue_free()
@@ -1166,6 +1182,8 @@ func _rebuild_fields() -> void:
 		if moving:
 			_motion_fields()
 		return
+	if not part.is_empty():
+		_angle_controls(part)
 	if moving:
 		if part.has("mesh"):
 			_label(_inspector, "画像パーツのピン")
@@ -1484,6 +1502,253 @@ func set_mesh_enabled(enabled: bool, id: String) -> void:
 
 
 # 九点や四隅は、作者が適用したときにだけ任意メッシュへ置き換える。
+func _angle_pins(part: Dictionary) -> Array:
+	return part.get("mesh_topology", {}).get("vertices", part.get("mesh", []))
+
+
+func angle_preview_vertex(id: String) -> int:
+	return _angle_target if _angle_part == id and _angle_readout != null else -1
+
+
+func _angle_settings(part: Dictionary, target: int) -> Dictionary:
+	if target < 0:
+		return part
+	var pins := _angle_pins(part)
+	return pins[target] if target < pins.size() else {}
+
+
+func _angle_controls(part: Dictionary) -> void:
+	var pins := _angle_pins(part)
+	if _angle_part != part.id or _angle_target >= pins.size():
+		_angle_part = part.id
+		_angle_target = -1
+	var targets := {"-1":"画像全体"}
+	for i in pins.size():
+		targets[str(i)] = "頂点 %d" % (i + 1)
+	var target := _choices(_row("角度補正の対象"), targets, str(_angle_target), _select_angle_target)
+	target.name = "MotionAngleTarget"
+	_button(_inspector, "角度補正の曲線…", _open_angle_correction).name = "MotionAngleEdit"
+	_toggle("下見に角度補正を反映", _angle_preview, _set_angle_preview).name = "MotionAnglePreview"
+	_angle_readout = _label(_inspector, "")
+	_angle_readout.name = "MotionAngleReadout"
+	_angle_readout.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+func _select_angle_target(id: String) -> void:
+	_angle_target = int(id)
+	_refresh()
+
+
+func _set_angle_preview(enabled: bool) -> void:
+	_angle_preview = enabled
+	_refresh()
+
+
+func _update_angle_readout() -> void:
+	if _angle_readout == null:
+		return
+	var part := _record(draft.parts, part_id)
+	var target := _angle_settings(part, _angle_target)
+	var rule: Dictionary = target.get("angle_correction", {})
+	if rule.is_empty():
+		_angle_readout.text = "この対象の角度補正は未設定"
+		return
+	var bone := _record(draft.bones, rule.bone)
+	var rest := float(bone.get("rotation", 0.0))
+	var lanes: Dictionary = current_clip().get("tracks", {}).get(rule.bone, {}) if moving else {}
+	var keys: Array = lanes.get("rotation", [])
+	var angle := float(Keyframes.sample(keys, playhead)) if not keys.is_empty() else rest
+	if moving and _ik_has_target and _ik_result.get("ok", false):
+		angle = float(_ik_result.rotations.get(rule.bone, angle))
+	_angle_readout.text = "%s  %.1f°  ·  範囲 %.1f〜%.1f°" % [
+		bone.get("name", rule.bone), Rig.correction_angle(angle, rest), rule.keys[0][0], rule.keys[-1][0]]
+
+
+func _open_angle_correction() -> void:
+	var part := _record(draft.parts, part_id)
+	var target := _angle_settings(part, _angle_target)
+	if target.is_empty() or not part_editable(part_id):
+		return
+	pause()
+	var dialog := AngleCorrectionDialog.new()
+	add_child(dialog)
+	dialog.setup(_bone_options(), part.bone, target.get("angle_correction", {}), _angle_target)
+	var id := part_id
+	var index := _angle_target
+	dialog.confirmed.connect(func():
+		if _store_angle_correction(id, index, dialog.result()):
+			dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered()
+
+
+func _store_angle_correction(id: String, index: int, rule: Dictionary) -> bool:
+	var target := _angle_settings(_record(draft.parts, id), index)
+	if target.is_empty() or not part_editable(id):
+		return false
+	begin_edit()
+	if rule.is_empty():
+		target.erase("angle_correction")
+	else:
+		target.angle_correction = rule
+	end_edit()
+	return true
+
+
+class AngleCorrectionDialog extends ConfirmationDialog:
+	var _bones: Dictionary
+	var _driver: OptionButton
+	var _enabled: CheckButton
+	var _rows: VBoxContainer
+	var _add: Button
+	var _message: Label
+	var _keys: Array
+	var _limit: float
+	var _factor: float
+
+	func setup(bones: Dictionary, owner: String, original: Dictionary, target: int) -> void:
+		name = "MotionAngleCorrectionDialog"
+		title = "角度補正 — %s" % ("画像全体" if target < 0 else "頂点 %d" % (target + 1))
+		get_ok_button().text = "適用"
+		get_cancel_button().text = "キャンセル"
+		dialog_hide_on_ok = false
+		_bones = bones
+		_limit = Rig.PART_CORRECTION_RANGE if target < 0 else Rig.VERTEX_CORRECTION_RANGE
+		_factor = 1.0 if target < 0 else 100.0
+		_keys = original.get("keys", [[0.0, [0.0, 0.0], "linear"], [90.0, [0.0, 0.0], "linear"]]).duplicate(true)
+		var body := VBoxContainer.new()
+		body.custom_minimum_size = Vector2(650, 300)
+		add_child(body)
+		var settings := HBoxContainer.new()
+		body.add_child(settings)
+		_enabled = CheckButton.new()
+		_enabled.name = "MotionAngleEnabled"
+		_enabled.text = "補正を使う"
+		_enabled.button_pressed = not original.is_empty()
+		_enabled.toggled.connect(func(_state: bool): _validate())
+		settings.add_child(_enabled)
+		_label(settings, "角度を読む骨")
+		_driver = _options(settings, "MotionAngleDriver", bones, original.get("bone", owner))
+		_driver.item_selected.connect(func(_row: int): _validate())
+		_label(body, "骨の基準姿勢からの角度を入力に使います。範囲の外では端の点の値を使います。")
+		var head := HBoxContainer.new()
+		body.add_child(head)
+		var unit := "px" if target < 0 else "%"
+		for caption: String in ["角度（°）", "横のずれ（%s）" % unit, "縦のずれ（%s）" % unit, "次の点まで"]:
+			var label := _label(head, caption)
+			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var scroll := ScrollContainer.new()
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		body.add_child(scroll)
+		_rows = VBoxContainer.new()
+		_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(_rows)
+		_add = Button.new()
+		_add.name = "MotionAngleAddKey"
+		_add.text = "＋ 点を足す"
+		_add.pressed.connect(_add_key)
+		body.add_child(_add)
+		_message = _label(body, "")
+		_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_rebuild()
+
+	func _label(parent: Control, text: String) -> Label:
+		var label := Label.new()
+		label.text = text
+		parent.add_child(label)
+		return label
+
+	func _options(parent: Control, id: String, options: Dictionary, selected: String) -> OptionButton:
+		var option := OptionButton.new()
+		option.name = id
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		for key: String in options:
+			option.add_item(str(options[key]))
+			option.set_item_metadata(option.item_count - 1, key)
+			if key == selected:
+				option.select(option.item_count - 1)
+		parent.add_child(option)
+		return option
+
+	func _number(parent: Control, id: String, lo: float, hi: float, initial: float) -> SpinBox:
+		var number := SpinBox.new()
+		number.name = id
+		number.min_value = lo
+		number.max_value = hi
+		number.step = 0.01
+		number.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		number.value = initial
+		parent.add_child(number)
+		return number
+
+	func _rebuild() -> void:
+		for child in _rows.get_children():
+			_rows.remove_child(child)
+			child.queue_free()
+		for i in _keys.size():
+			var key: Array = _keys[i]
+			var band := HBoxContainer.new()
+			_rows.add_child(band)
+			var angle := _number(band, "MotionAngleKey%d" % i, -180, 180, key[0])
+			angle.value_changed.connect(_change_number.bind(key, -1))
+			for axis in 2:
+				var control := _number(band, "MotionAngleOffset%d_%d" % [i, axis],
+					-_limit * _factor, _limit * _factor, key[1][axis] * _factor)
+				control.value_changed.connect(_change_number.bind(key, axis))
+			var ease := _options(band, "MotionAngleEase%d" % i, Rig.ANGLE_CORRECTION_EASINGS, key[2])
+			ease.item_selected.connect(_change_ease.bind(key, ease))
+			ease.disabled = i == _keys.size() - 1
+			var remove := Button.new()
+			remove.text = "削除"
+			remove.disabled = _keys.size() <= 2
+			remove.pressed.connect(_remove_key.bind(i))
+			band.add_child(remove)
+		_add.disabled = _keys.size() >= Rig.ANGLE_CORRECTION_LIMIT
+		_validate()
+
+	func _change_number(value: float, key: Array, component: int) -> void:
+		if component < 0:
+			key[0] = value
+		else:
+			key[1][component] = value / _factor
+		_validate()
+
+	func _change_ease(index: int, key: Array, picker: OptionButton) -> void:
+		key[2] = picker.get_item_metadata(index)
+		_validate()
+
+	func _add_key() -> void:
+		var largest := -INF
+		var index := 1
+		for i in range(1, _keys.size()):
+			var gap := float(_keys[i][0]) - float(_keys[i - 1][0])
+			if gap > largest:
+				index = i
+				largest = gap
+		var left: Array = _keys[index - 1]
+		var right: Array = _keys[index]
+		var degree := snappedf((float(left[0]) + float(right[0])) * 0.5, 0.01)
+		var offset := Vector2(left[1][0], left[1][1]).lerp(Vector2(right[1][0], right[1][1]), 0.5)
+		_keys.insert(index, [degree, [offset.x, offset.y], left[2]])
+		_rebuild()
+
+	func _remove_key(index: int) -> void:
+		_keys.remove_at(index)
+		_rebuild()
+
+	func result() -> Dictionary:
+		if not _enabled.button_pressed:
+			return {}
+		return {"bone":_driver.get_item_metadata(_driver.selected), "keys":_keys.duplicate(true)}
+
+	func _validate() -> void:
+		var rule := result()
+		var problem := "" if rule.is_empty() else Rig.angle_correction_problem(rule, _bones, _limit)
+		_message.text = problem
+		get_ok_button().disabled = not problem.is_empty()
+
+
 func _topology_button(part: Dictionary) -> void:
 	var label := "頂点と面を編集…" if part.has("mesh_topology") else "頂点と面を作る…"
 	_button(_inspector, label, _open_topology.bind(part.id)).name = "MotionTopologyOpen"
