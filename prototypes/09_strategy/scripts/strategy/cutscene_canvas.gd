@@ -21,6 +21,7 @@ var _grayscale_buffer: BackBufferCopy
 var _grayscale_rect: ColorRect
 var _grayscale_material: ShaderMaterial
 var _captions: Control
+var _particle_texture: GradientTexture2D
 
 
 func _ready() -> void:
@@ -65,6 +66,8 @@ func present(document: Dictionary) -> void:
 func seek(time: float, playing := false) -> void:
 	seconds = clampf(time, 0.0, float(shot.get("duration", 0)))
 	_pose = Cuts.sample(shot, seconds)
+	if _particle_texture == null and not _pose.particles.is_empty():
+		_particle_texture = _make_particle_texture()
 	_sync_audio(_pose.audio if playing else [])
 	_refresh_frame()
 
@@ -142,10 +145,53 @@ func _draw() -> void:
 	for frame: Dictionary in _pose.portraits:
 		_draw_portrait(frame, view, camera_pose)
 	draw_set_transform_matrix(Transform2D.IDENTITY)
+	var stage := Rect2(view.origin, FRAME * view.x.x)
+	for frame: Dictionary in _pose.particles:
+		_draw_particles(frame, world, stage)
 	for frame: Dictionary in _pose.effects:
 		var color: Color = frame.pose.color
 		color.a *= clampf(frame.pose.opacity, 0, 1)
 		draw_rect(Rect2(view.origin, FRAME * view.x.x), color)
+
+
+# 柔らかい縁のテクスチャを、最初に粒が見える時だけ作る。
+func _make_particle_texture() -> GradientTexture2D:
+	var gradient := Gradient.new()
+	gradient.offsets = PackedFloat32Array([0.0, 0.32, 1.0])
+	gradient.colors = PackedColorArray([Color.WHITE, Color(1, 1, 1, 0.65), Color(1, 1, 1, 0)])
+	var texture := GradientTexture2D.new()
+	texture.width = 32
+	texture.height = 32
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(1.0, 0.5)
+	texture.gradient = gradient
+	return texture
+
+
+# 描画は演出の枠で切り、黒い余白には出さない。
+func _draw_particles(frame: Dictionary, world: Transform2D, stage: Rect2) -> void:
+	var tint: Color = frame.pose.color
+	var alpha := tint.a
+	var diameter := float(frame.pose.size) * world.x.x
+	if alpha <= 0.0 or diameter <= 0.0:
+		return
+	var dimensions := Vector2.ONE * diameter
+	var source_scale := _particle_texture.get_width() / diameter
+	for particle: Vector3 in Cuts.particle_points(frame):
+		if particle.z <= 0.0:
+			continue
+		var center := world * Vector2(particle.x, particle.y)
+		var area := Rect2(center - dimensions * 0.5, dimensions)
+		var clipped := stage.intersection(area)
+		if not clipped.has_area():
+			continue
+		tint.a = alpha * particle.z
+		if clipped == area:
+			draw_texture_rect(_particle_texture, area, false, tint)
+		else:
+			var source := Rect2((clipped.position - area.position) * source_scale, clipped.size * source_scale)
+			draw_texture_rect_region(_particle_texture, clipped, source, tint)
 
 
 # 字幕は白黒の処理より後に描き、ゲームと編集のどちらでも上に出す。

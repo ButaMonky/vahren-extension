@@ -3,9 +3,22 @@ extends RefCounted
 
 const Keyframes := preload("res://scripts/keyframes.gd")
 const REGION_GRAYSCALE := "region_grayscale"
+const PARTICLE := "particle"
+const EMITTER_DEFAULT := {"rate": 18, "lifetime": 1.25, "angle": 0.0, "spread": 54.0,
+	"speed": 240.0, "gravity": 130.0, "seed": 731}
+const EMITTER_FIELDS := {
+	"rate": ["発生数（個/秒）", 1.0, 60.0, 1.0],
+	"lifetime": ["粒が残る時間（秒）", 0.1, 4.0, 0.05],
+	"angle": ["向き（上が0°）", 0.0, 360.0, 1.0],
+	"spread": ["広がる角度（°）", 0.0, 180.0, 1.0],
+	"speed": ["初速（px/秒）", 0.0, 1200.0, 1.0],
+	"gravity": ["下向きの加速（px/秒²）", -1200.0, 1200.0, 1.0],
+	"seed": ["散り方の番号", 0.0, 65535.0, 1.0],
+}
+const PARTICLE_SIZE := Vector2(1.0, 256.0)
 const KINDS := {
 	"background": "背景", "portrait": "立ち絵", "camera": "カメラ", "caption": "文字",
-	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
+	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする", PARTICLE: "粒子",
 }
 const CHANNELS := {
 	"background": {"x": 0.0, "y": 0.0, "scale": 1.0, "opacity": 1.0},
@@ -16,9 +29,10 @@ const CHANNELS := {
 	"audio": {"volume": 1.0},
 	"effect": {"color": "#FFFFFF00", "opacity": 1.0},
 	REGION_GRAYSCALE: {"strength": 100.0},
+	PARTICLE: {"x": 960.0, "y": 780.0, "size": 36.0, "opacity": 1.0, "color": "#ffd285ff"},
 }
 const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", "caption": "captions",
-	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions"}
+	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions", PARTICLE: "particles"}
 const EASINGS := ["linear", "in", "out", "inout", "step", "curve"]
 const STAGE_SIZE := Vector2(1920, 1080)
 const STAGE_RECT_LIMITS := {"x": Vector2(0, STAGE_SIZE.x - 1), "y": Vector2(0, STAGE_SIZE.y - 1),
@@ -53,6 +67,8 @@ static func validate(shot: Variant) -> String:
 			if not track.get("enabled", true) is bool or not _valid_stage_rect(track.get("region")):
 				return "トラック「%s」の白黒にする範囲を確認してください。" % track.id
 			grayscale_seen = true
+		if kind == PARTICLE and not _valid_emitter(track.get("emitter")):
+			return "トラック「%s」の粒子の設定を確認してください。" % track.id
 		var props: Variant = track.get("properties", {})
 		var key_map: Variant = track.get("keys", {})
 		if not props is Dictionary or not key_map is Dictionary:
@@ -89,7 +105,23 @@ static func _num(value: Variant) -> bool:
 	return (value is float or value is int) and is_finite(float(value))
 
 
+# 発生数と散り方は整数、時間や速度は入力範囲の有限値だけにする。
+static func _valid_emitter(value: Variant) -> bool:
+	if not value is Dictionary:
+		return false
+	for item: String in EMITTER_FIELDS:
+		var limits: Array = EMITTER_FIELDS[item]
+		var number: Variant = value.get(item)
+		if not _num(number) or number < limits[1] or number > limits[2]:
+			return false
+		if item in ["rate", "seed"] and number != floorf(number):
+			return false
+	return true
+
+
 static func _value_matches(prop: String, value: Variant, example: Variant) -> bool:
+	if prop == "size":
+		return _num(value) and value >= PARTICLE_SIZE.x and value <= PARTICLE_SIZE.y
 	if prop == "color":
 		return value is String and Color.html_is_valid(value)
 	if prop in ["strength", "silhouette"]:
@@ -126,7 +158,7 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 	var duration := float(shot.get("duration", 0))
 	var at := clampf(time, 0.0, duration)
 	var result := {"backgrounds": [], "portraits": [], "captions": [], "audio": [], "effects": [],
-		"grayscale_regions": [], "camera": CHANNELS.camera.duplicate()}
+		"grayscale_regions": [], "particles": [], "camera": CHANNELS.camera.duplicate()}
 	for track: Dictionary in shot.get("tracks", []):
 		var start := float(track.start)
 		var end := float(track.end)
@@ -158,6 +190,49 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 			result[ARRAY_KEYS[kind]].append({"id": track.id, "source": track.get("source", ""),
 				"offset": offset, "pose": pose, "track": track})
 	return result
+
+
+# 粒子が生まれた時刻に発生位置を読み、再生履歴や戦闘の乱数なしで現在の座標を求める。
+static func particle_points(frame: Dictionary) -> PackedVector3Array:
+	var track: Dictionary = frame.track
+	var emitter: Dictionary = track.emitter
+	var age: float = frame.offset
+	var rate: float = emitter.rate
+	var lifetime: float = emitter.lifetime
+	var first := maxi(0, floori((age - lifetime) * rate + 1e-7) + 1)
+	var last := floori(age * rate + 1e-7)
+	var points := PackedVector3Array()
+	points.resize(last - first + 1)
+	var pose: Dictionary = frame.pose
+	var base: Dictionary = track.get("properties", {})
+	var keys: Dictionary = track.get("keys", {})
+	var key_x: Array = keys.get("x", [])
+	var key_y: Array = keys.get("y", [])
+	var origin := Vector2(base.get("x", CHANNELS.particle.x), base.get("y", CHANNELS.particle.y))
+	var gravity := Vector2.DOWN * float(emitter.gravity) * 0.5
+	var direction := deg_to_rad(float(emitter.angle)) - PI * 0.5
+	var spread := deg_to_rad(float(emitter.spread))
+	var opacity := clampf(float(pose.opacity), 0.0, 1.0)
+	for i in range(first, last + 1):
+		var birth := float(i) / rate
+		var elapsed := maxf(0.0, age - birth)
+		var angle := direction + (_particle_scatter(i, int(emitter.seed)) - 0.5) * spread
+		var position := origin
+		if not key_x.is_empty():
+			position.x = Keyframes.sample(key_x, birth)
+		if not key_y.is_empty():
+			position.y = Keyframes.sample(key_y, birth)
+		position += Vector2.from_angle(angle) * (float(emitter.speed) * elapsed) + gravity * (elapsed * elapsed)
+		points[i - first] = Vector3(position.x, position.y, opacity * (1.0 - elapsed / lifetime))
+	return points
+
+
+# 生まれた順と散り方の番号から、扇の中の方向を一つ選ぶ。
+static func _particle_scatter(index: int, seed_value: int) -> float:
+	var bits := (index + seed_value * 65537) & 0x7fffffff
+	bits = (((bits >> 16) ^ bits) * 0x45d9f3b) & 0x7fffffff
+	bits = (((bits >> 16) ^ bits) * 0x45d9f3b) & 0x7fffffff
+	return float((bits >> 16) ^ bits) / 2147483648.0
 
 
 static func step_key(keys: Array, time: float) -> Array:

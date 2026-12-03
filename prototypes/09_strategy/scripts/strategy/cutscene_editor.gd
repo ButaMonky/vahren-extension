@@ -7,7 +7,7 @@ const Cuts := preload("cutscene_sample.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
 const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"不透明度", "scale":"大きさ",
-	"rotation":"角度", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "volume":"音量", "strength":"白黒の強さ（%）", "silhouette":"影絵の強さ（%）"}
+	"rotation":"角度", "size":"粒の直径（px）", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "volume":"音量", "strength":"白黒の強さ（%）", "silhouette":"影絵の強さ（%）"}
 
 var shot := {}
 var time := 0.0
@@ -230,6 +230,8 @@ func add_track(kind: String) -> void:
 	if kind == Cuts.REGION_GRAYSCALE:
 		track.region = Cuts.GRAYSCALE_DEFAULT_RECT.duplicate()
 		track.enabled = true
+	elif kind == Cuts.PARTICLE:
+		track.emitter = Cuts.EMITTER_DEFAULT.duplicate()
 	shot.tracks.append(track)
 	_update_kind_choice()
 	_settings_open = true
@@ -491,6 +493,35 @@ func _track_settings(track: Dictionary) -> void:
 		_portrait_frame_settings(track)
 	elif track.kind == Cuts.REGION_GRAYSCALE:
 		_grayscale_settings(track)
+	elif track.kind == Cuts.PARTICLE:
+		_particle_settings(track.emitter)
+
+
+# 粒の発生から消えるまでの設定は、時刻ごとの色や発生位置とは別の欄に置く。
+func _particle_settings(emitter: Dictionary) -> void:
+	var grid := GridContainer.new()
+	grid.columns = 2
+	_fields.add_child(grid)
+	for id: String in Cuts.EMITTER_FIELDS:
+		var spec: Array = Cuts.EMITTER_FIELDS[id]
+		var label := Label.new()
+		label.text = spec[0]
+		grid.add_child(label)
+		var field := SpinBox.new()
+		field.name = "ParticleEmitter_" + id
+		field.min_value = spec[1]
+		field.max_value = spec[2]
+		field.step = spec[3]
+		field.value = emitter[id]
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		field.value_changed.connect(_set_emitter.bind(emitter, id))
+		grid.add_child(field)
+
+
+# 速さや向きが変わったら、今の再生位置の粒をすぐに作り直す。
+func _set_emitter(value: float, emitter: Dictionary, id: String) -> void:
+	emitter[id] = value
+	_changed()
 
 
 # 立ち絵の枠はカメラや立ち絵と別に、演出画面の座標で指定する。
@@ -622,6 +653,10 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 		var prefix := "Grayscale" if channel == "strength" else "PortraitSilhouette"
 		field.name = prefix + ("KeyValue" if title == "キーの値" else "BaseValue")
 		field.suffix = "%"
+	elif channel == "size":
+		var field := _number(title, value, Cuts.PARTICLE_SIZE.x, Cuts.PARTICLE_SIZE.y, callback)
+		field.name = "ParticleSize" + ("KeyValue" if title == "キーの値" else "BaseValue")
+		field.suffix = "px"
 	else:
 		_number(title, value, -10000, 10000, callback)
 
