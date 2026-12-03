@@ -6,6 +6,7 @@ const Map := preload("res://scripts/battle_map.gd")
 const Sim := preload("res://scripts/battle_sim.gd")
 const BRIDGE := Vector2i(13, 10)
 const SEED := 175
+const NEXT_MAP := "maps/st_field.json"
 
 var _ok := 0
 var _ng := 0
@@ -21,7 +22,7 @@ func _initialize() -> void:
 	quit(int(_ng != 0))
 
 
-func _fixture(seed := SEED) -> Sim:
+func _fixture(seed := SEED, changed := "") -> Sim:
 	var map_doc := Map.blank_dict(16, 12)
 	for y in 12:
 		map_doc.height[y] = "40".repeat(16)
@@ -33,7 +34,7 @@ func _fixture(seed := SEED) -> Sim:
 		{"team": 0, "leader": "mover", "troops": [], "x": 2.5, "y": 2.5, "facing": [1, 0]},
 		{"team": 0, "leader": "archer", "troops": [], "x": 3.5, "y": 7.5, "facing": [1, 0]},
 		{"team": 1, "leader": "dummy", "troops": [], "x": 7.5, "y": 7.5, "facing": [-1, 0]}],
-		"events": [{"when": {"type": "time", "t": 0.3}, "do": [{"type": "switch_map", "map": "maps/st_field.json", "delay": 4.0}]}]}
+		"events": [{"when": {"type": "time", "t": 0.3}, "do": [{"type": "switch_map", "map": NEXT_MAP, "delay": 4.0}]}]}
 	var defs := {"mover": mover, "archer": archer, "dummy": mover.merged({"speed": 0.0}, true)}
 	var tracks := [{"name": "橋が崩れる", "start": {"t": 0.0}, "tracks": [
 		{"type":"object_change", "at":0.5, "object":"audit_bridge", "to":"bridge_debris"},
@@ -41,10 +42,23 @@ func _fixture(seed := SEED) -> Sim:
 		{"type":"hazard", "t0":0.6, "t1":2.2, "shape":"rect", "rect":[[7, 7], [7, 7]], "dps":9.0}]},
 		{"name": "遅れて始まる", "start": {"t": 0.0},
 			"trigger": {"lua": "return battle_tick() >= 40"}, "tracks": []}]
+	var objects: Dictionary = _data.objects
+	if changed == "bridge":
+		objects = objects.duplicate()
+		objects.bridge_debris = objects.bridge_debris.merged({"walkable": true, "height": 3}, true)
 	var map := Map.new()
-	map.setup(map_doc, _data.terrains, _data.rules, _data.objects)
+	map.setup(map_doc, _data.terrains, _data.rules, objects)
 	var sim := Sim.new()
 	sim.setup(map, stage, defs, _data.rules, seed, tracks, _data.effects, _data.move_types)
+	match changed:
+		"siege_config":
+			sim.siege.cfg = sim.siege.cfg.merged({"interval_ticks": 1}, true)
+		"siege_role":
+			sim.siege.roles[0] = "attack"
+		"switch_gimmick":
+			# 地図や予約のパスを変えず、読み込んでおいた外部台本の中身だけを差し替える。
+			sim.stage_events.gimmick_files[NEXT_MAP] = [{"name": "切替先の台本", "start": {"t": 1.0},
+				"tracks": [{"type": "terrain", "t0": 0.0, "duration": 1.0, "cells": [[13, 10, 8, ""]]}]}]
 	return sim
 
 
@@ -55,6 +69,7 @@ func _check_recovery() -> void:
 	if not _check(original.prepare_checkpoint() and restored.prepare_checkpoint() and wrong.prepare_checkpoint(),
 			"同じ地図・編成・種で保存準備をする"):
 		return
+	var initial_native: PackedByteArray = original.native.capture_checkpoint()
 	original.set_auto(0, false)
 	original.set_auto(1, false)
 	original.order_move(0, Vector2(9.5, 2.5))
@@ -82,6 +97,8 @@ func _check_recovery() -> void:
 	var before_wrong: PackedByteArray = wrong.capture_checkpoint()
 	_check(not wrong.restore_checkpoint(reopened) and wrong.checkpoint_problem.contains("別の戦場")
 		and wrong.capture_checkpoint() == before_wrong, "別の種を使う戦闘では読み込まず状態を維持")
+	for changed: String in ["siege_config", "siege_role", "bridge", "switch_gimmick"]:
+		_check_changed_setup(changed, initial_native, reopened)
 	_check(_same_state(original, restored) and restored.auto_teams == [false, false]
 		and restored.map.object_by_event_name("audit_bridge").id == "bridge_debris"
 		and restored.map.obj_walk[restored.map.idx(BRIDGE)] == 0 and restored.map.h_at(BRIDGE) == 67,
@@ -103,6 +120,16 @@ func _check_recovery() -> void:
 	bad.append_array(Sim._checkpoint_hash(bad))
 	_check(not restored.restore_checkpoint(bad) and _same_state(original, restored),
 		"正しい照合値でも戦闘にない予約を拒否")
+	damaged = bytes_to_var(checkpoint.slice(0, checkpoint.size() - 32))
+	damaged.native = PackedByteArray([1, 2, 3])
+	damaged.height[0] += 1
+	damaged.auto[0] = true
+	bad = var_to_bytes(damaged)
+	bad.append_array(Sim._checkpoint_hash(bad))
+	var before_native_error: PackedByteArray = restored.capture_checkpoint()
+	_check(not restored.restore_checkpoint(bad) and restored.checkpoint_problem.contains("部隊・移動・技")
+		and restored.capture_checkpoint() == before_native_error and _same_state(original, restored),
+		"内側のC++記録が無効でも、地図や予約を含む実行中の状態を維持")
 	_check(restored.native.capture_checkpoint() == original.native.capture_checkpoint(),
 		"C++ の乱数や進行中の経路を含む状態もすべて一致")
 	original.step()
@@ -131,6 +158,21 @@ func _check_recovery() -> void:
 	_check(events == 1 and restored.map_switches == 1 and restored.stage_events._scheduled.is_empty(),
 		"保存時の変更予約で別地図が一度だけ開く")
 	_check(restored.capture_checkpoint().is_empty(), "地図切替後は今回の保存範囲外として明示的に扱う")
+
+
+func _check_changed_setup(changed: String, initial_native: PackedByteArray, checkpoint: PackedByteArray) -> void:
+	var sim := _fixture(SEED, changed)
+	var labels := {
+		"siege_config": "攻城AIの設定", "siege_role": "攻城AIの陣営の役割",
+		"bridge": "橋の差し替え先の定義", "switch_gimmick": "切替先の外部台本",
+	}
+	if not _check(sim.native.capture_checkpoint() == initial_native and sim.prepare_checkpoint(),
+			"初期のC++状態を保って%sだけ変更した戦闘を準備" % labels[changed]):
+		return
+	var before := sim.capture_checkpoint()
+	_check(not sim.restore_checkpoint(checkpoint) and sim.checkpoint_problem.contains("別の戦場")
+		and not before.is_empty() and sim.capture_checkpoint() == before,
+		"%sが異なる戦闘を拒否して状態を維持" % labels[changed])
 
 
 func _same_state(a, b) -> bool:

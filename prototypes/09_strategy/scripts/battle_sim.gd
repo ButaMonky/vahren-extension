@@ -753,9 +753,22 @@ func prepare_checkpoint() -> bool:
 		return _checkpoint_error("戦闘の初期状態を保存できません。")
 	_checkpoint_origin = _checkpoint_hash(var_to_bytes([
 		initial, map.to_dict(), type_ids, effect_ids, tag_ids, move_ids, stage_squad_ids,
-		stage_events.events, stage_events.maps, _checkpoint_programs,
+		siege.cfg, siege.roles, map.rules, map.terrain_defs, map.common_terrain_defs, move_defs,
+		_checkpoint_object_definitions(),
+		stage_events.events, stage_events.maps, stage_events.gimmick_files, _checkpoint_programs,
 	]))
 	return true
+
+
+func _checkpoint_object_definitions() -> Dictionary:
+	var definitions := {}
+	for id in map.object_defs:
+		var def: Dictionary = map.object_defs[id].duplicate()
+		# 画像リソースは除き、後から差し替える物も含めて足場などの定義を照合する。
+		def.erase("_img")
+		def.erase("_link_img")
+		definitions[id] = def
+	return definitions
 
 
 func capture_checkpoint() -> PackedByteArray:
