@@ -2,7 +2,7 @@
 
 ## 1. まとめ
 
-「技を作る…」の追尾弾・貫通弾・跳ね返る弾・連鎖弾で「溜め・連射・硬直を設定」をオンにすると、発射までの時間、発射数、各発射の間隔、撃ち終わったあとの硬直を設定できる。発射の印をクリックして、最後に発射した弾の軌道と現在の段階を下見する。
+「技を作る…」の追尾弾・貫通弾・跳ね返る弾・連鎖弾で「溜め・連射・硬直を設定する」をオンにすると、発射までの時間、発射数、各発射の間隔、撃ち終わったあとの硬直を設定できる。発射の印をクリックして、最後に発射した弾の軌道と現在の段階を下見する。
 
 ![発射時刻と硬直を編集する](images/projectile-volley-editor.png)
 
@@ -31,7 +31,7 @@
 
 画面から保存した追尾弾は開始から11・21・32刻みで発射し、50刻み（最終発射から18刻み）で硬直を終えた。
 
-1. 「技を作る…」→「追尾弾を追加」→「溜め・連射・硬直を設定」をオンにする。
+1. 「技を作る…」→「追尾弾を追加」→「溜め・連射・硬直を設定する」をオンにする。
 2. 射程と発射時刻を変え、下見の印をクリックして「溜め」「発射」「硬直」を見比べる。
 3. 人材に割り当てて保存し、通常の戦闘画面で残弾の点と発射間隔を見る。
 
@@ -61,6 +61,7 @@ scons: done building targets.
 
 ```text
 OK  docs/codex/reports/2026-12-03_projectile-volley.md（いつでも可：docs/codex/reports/**）
+OK  docs/codex/reports/2026-12-03_reference-capability-inventory.md（いつでも可：docs/codex/reports/**）
 OK  docs/codex/reports/images/projectile-volley-editor.png（いつでも可：docs/codex/reports/**）
 OK  prototypes/09_strategy/bin/libbattle.windows.x86_64.dll（許可：prototypes/09_strategy/bin/libbattle.windows.x86_64.dll）
 OK  prototypes/09_strategy/native/core/battle_core.cpp（許可：prototypes/09_strategy/native/core/battle_core.cpp）
@@ -73,5 +74,5 @@ OK  prototypes/09_strategy/scripts/combat_skill.gd（許可：prototypes/09_stra
 OK  prototypes/09_strategy/scripts/strategy/combat_skill_editor.gd（許可：prototypes/09_strategy/scripts/strategy/combat_skill_editor.gd）
 OK  prototypes/09_strategy/tests/check_projectile_volley.gd（許可：prototypes/09_strategy/tests/check_projectile_volley.gd）
 OK  prototypes/09_strategy/tests/editor_projectile_volley.gd（許可：prototypes/09_strategy/tests/editor_projectile_volley.gd）
-結果：OK 13 件、NG 0 件
+結果：OK 14 件、NG 0 件
 ```

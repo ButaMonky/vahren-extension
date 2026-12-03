@@ -8,13 +8,13 @@
 | --- | --- | --- |
 | `sword` | 発動時の終点を固定する槍。動く相手に外れ、溜めでは当たらない | 本作のエディターと実戦を確認 |
 | `missile`、`speed`、`range`、`homing` | 射程と速度がある追尾弾。対象が動く場合や消失する場合を試す | 本作のエディターと戦闘試験を [#178](https://github.com/ButaMonky/vahren-extension/pull/178) と後続の試験で確認。元作品の細かな障害物の扱いは未確認 |
-| `rush`、`rush_interval`、`next`、`next2` | 三連射と着弾後に別の効果を作る技。間隔と発生順を試す | 本作の固定範囲で複数回作用する技を通常戦闘で確認。連射と着弾からの派生は今後。[PR #184](https://github.com/ButaMonky/vahren-extension/pull/184) |
+| `rush`、`rush_interval`、`next`、`next2` | 三連射と着弾後に別の効果を作る技。間隔と発生順を試す | 本作の固定範囲で複数回作用する技と、4弾種の連射を通常戦闘で確認。着弾から別の技を発生させる設定が残る。[PR #184](https://github.com/ButaMonky/vahren-extension/pull/184) [PR #208](https://github.com/ButaMonky/vahren-extension/pull/208) |
 | `ray`、`bom` | 通過した敵に順に当たる弾と、固定の円で複数の敵に当たる技 | 本作の貫通弾と範囲技は制作・通常戦闘を確認。飛ぶ時間のない光線と弾からの派生は今後。[PR #180](https://github.com/ButaMonky/vahren-extension/pull/180) [PR #188](https://github.com/ButaMonky/vahren-extension/pull/188) |
 | `summon` | 味方を呼ぶ技。出現セル、足場、上限、戦闘終了時の扱いを試す | [#181](https://github.com/ButaMonky/vahren-extension/pull/181) で本作のエディター・通常戦闘・戦闘後の集計を確認 |
 | `heal` | 射程内で体力を最も失った味方を選んで回復する。最大体力で止める | 本作で設定、対象の優先順、実戦の数値表示を確認。[PR #192](https://github.com/ButaMonky/vahren-extension/pull/192) |
 | `status` | 命中で状態を付け、重複と解除を試す | 設定を確認。元作品の詳細な動作は未確認。本作は対応する攻撃技に命中時の毒・冷えを割り当て、通常戦闘で確認。[PR #198](https://github.com/ButaMonky/vahren-extension/pull/198) |
 | 本作の追加見本 | 外周で跳ね返る弾、近くの敵へ飛び移る連鎖弾、足元に設置して繰り返し当たる技 | 保存と通常戦闘を確認。[PR #200](https://github.com/ButaMonky/vahren-extension/pull/200) [PR #204](https://github.com/ButaMonky/vahren-extension/pull/204) [PR #206](https://github.com/ButaMonky/vahren-extension/pull/206) |
-| `charge`、`gun_delay`、`delay` | 溜めの発動・中断、移動しながらの技。再生目盛りと実戦の時刻を照らす | 設定を確認。意味はプレイで検証する |
+| `charge`、`gun_delay`、`delay` | 溜めの発動・中断、移動しながらの技。再生目盛りと実戦の時刻を照らす | 本作では溜め・硬直と標的消失時の中断を確認。元作品の設定の詳しい意味と、移動しながらの技は未確認。[PR #208](https://github.com/ButaMonky/vahren-extension/pull/208) |
 
 調査用の `Vahren.exe` に Windows 7 互換モードを設定し、起動と読み込み画面まで確認した。
 
