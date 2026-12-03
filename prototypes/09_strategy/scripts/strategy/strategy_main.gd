@@ -8,6 +8,7 @@ const StrategyMapEditor := preload("res://scripts/strategy/strategy_map_editor.g
 const StoryView := preload("res://scripts/strategy/scenario_event_view.gd")
 const WORKSHOP_STORY := "res://data/strategy/city_workshop.json"
 const WATERGATE_INTRO := "res://data/strategy/watergate_night.json"
+const HARBOR_CAMPAIGN := "res://data/strategy/harbor_field_and_siege.json"
 const WORKSHOP_BRIDGE_MAP := "maps/town_workshop_bridge.json"
 const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
@@ -704,6 +705,7 @@ func _open_title() -> void:
 	_button(vb, "水路の街の見本を遊ぶ", _open_city_workshop)
 	_button(vb, "木橋の戦いの見本を遊ぶ", _open_city_workshop.bind(true))
 	_button(vb, "水門の夜の見本を遊ぶ", _open_city_workshop.bind(false, true))
+	_button(vb, "「潮を越えて、石の砦へ」を遊ぶ", _open_harbor_campaign)
 	if not _workshop_scenario.is_empty():
 		_button(vb, "標準のシナリオへ", func():
 			_workshop_scenario = {}
@@ -733,6 +735,18 @@ func _open_city_workshop(with_bridge := false, with_watergate := false) -> void:
 			if base.id == "workshop_city":
 				base.maps.default = WORKSHOP_BRIDGE_MAP
 				break
+	_open_builtin_story(scenario)
+
+
+# 新作と見本は同じ勢力選択へ渡す。
+func _open_harbor_campaign() -> void:
+	var scenario = DataLoader.load_json(HARBOR_CAMPAIGN)
+	if scenario is Dictionary:
+		_open_builtin_story(scenario)
+
+
+# ゲームに入っている作品に、直前に開いた持ち運び情報を引き継がない。
+func _open_builtin_story(scenario: Dictionary) -> void:
 	_workshop_scenario = scenario
 	_workshop_portable_work = {}
 	_open_title()
