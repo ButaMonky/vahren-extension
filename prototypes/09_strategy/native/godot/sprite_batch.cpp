@@ -17,6 +17,7 @@ void SpriteBatcher::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_kind", "uv", "size", "foot"), &SpriteBatcher::add_kind);
 	ClassDB::bind_method(D_METHOD("set_unit_kinds", "kinds"), &SpriteBatcher::set_unit_kinds);
 	ClassDB::bind_method(D_METHOD("set_motion_parts", "parts"), &SpriteBatcher::set_motion_parts);
+	ClassDB::bind_method(D_METHOD("supports_motion_corner_pins"), &SpriteBatcher::supports_motion_corner_pins);
 	ClassDB::bind_method(D_METHOD("set_shadow_kind", "kind"), &SpriteBatcher::set_shadow_kind);
 	ClassDB::bind_method(D_METHOD("add_static", "kind", "pos", "depth", "margin"), &SpriteBatcher::add_static);
 	ClassDB::bind_method(D_METHOD("set_no_reveal_kinds", "kinds"), &SpriteBatcher::set_no_reveal_kinds);
@@ -503,8 +504,14 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 			const PackedFloat32Array &parts = motion->second;
 			const float *p = parts.ptr();
 			for (int j = 0; j < parts.size(); j += MOTION_PART_STRIDE) {
-				const int kind = (int)p[j];
-				if (kind < 0 || kind >= (int)kinds.size()) {
+				// 負の番号は、変形したパーツの左右どちらかの三角形を表す。
+				const int encoded = (int)p[j];
+				if (encoded < -2 * (int)kinds.size() || encoded >= (int)kinds.size()) {
+					continue;
+				}
+				const int triangle = encoded < 0 ? 1 + (-encoded - 1) % 2 : 0;
+				const int kind = encoded < 0 ? (-encoded - 1) / 2 : encoded;
+				if (triangle != 0 && (kinds[kind].uw <= 0 || kinds[kind].vh <= 0)) {
 					continue;
 				}
 				const Kind &part = kinds[kind];
@@ -513,6 +520,10 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 						p[j + 6] * part.h, col, part);
 				record[1] = p[j + 5] * part.h;
 				record[4] = p[j + 4] * part.w;
+				if (triangle != 0) {
+					// アトラスの幅か高さの符号で、シェーダーに描く三角形を伝える。
+					record[13 + triangle] = -record[13 + triangle];
+				}
 				count++;
 			}
 			continue;

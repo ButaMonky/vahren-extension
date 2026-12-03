@@ -6,6 +6,7 @@ const FORMAT := "vahren-motion"
 const VERSION := 1
 const CHANNELS := ["x", "y", "rotation", "scale_x", "scale_y"]
 const EASINGS := ["linear", "in", "out", "inout", "step", "curve"]
+const CORNER_UVS := [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN]
 
 
 static func validate(data: Dictionary) -> String:
@@ -42,6 +43,8 @@ static func validate(data: Dictionary) -> String:
 			return "絵 %s の画像・原点を確認してください。" % id
 		if not _finite_number(part.get("order_near", 0)) or not _finite_number(part.get("order_far", 0)):
 			return "絵 %s の重ね順が数値ではありません。" % id
+		if not _valid_corners(part, parents):
+			return "絵 %s の四隅の骨またはずれを確認してください。" % id
 		part_ids[id] = true
 	var expressions: Variant = data.get("expressions", {})
 	if not expressions is Dictionary:
@@ -85,6 +88,25 @@ static func _finite_number(value: Variant) -> bool:
 
 static func _valid_point(value: Variant) -> bool:
 	return value is Array and value.size() == 2 and _finite_number(value[0]) and _finite_number(value[1])
+
+
+# 時計回りの四隅には、存在する骨と有限のずれだけを指定できる。
+static func _valid_corners(part: Dictionary, bones: Dictionary) -> bool:
+	if part.has("corner_bones"):
+		var pins: Variant = part.corner_bones
+		if not pins is Array or pins.size() != CORNER_UVS.size():
+			return false
+		for pin in pins:
+			if not pin is String or (not pin.is_empty() and not bones.has(pin)):
+				return false
+	if part.has("corner_offsets"):
+		var offsets: Variant = part.corner_offsets
+		if not offsets is Array or offsets.size() != CORNER_UVS.size():
+			return false
+		for pair in offsets:
+			if not _valid_point(pair) or not _point(pair).is_finite():
+				return false
+	return true
 
 
 static func _valid_transform(value: Dictionary) -> bool:
@@ -201,12 +223,15 @@ static func sample(data: Dictionary, clip_id: String, time: float, facing: Strin
 	var spear_config: Dictionary = clip.get("spear", {})
 	var spear := _sample_spear(spear_config, bones, elapsed, locked_target)
 	var parts := []
+	var rest_bones: Variant = null
+	var rest_invalid: Variant = null
 	var far := facing == "far"
 	var replacements: Dictionary = data.get("expressions", {}).get(expression, {})
 	for part in data.get("parts", []):
 		if not bones.has(part.bone):
 			continue
-		var transform: Transform2D = bones[part.bone] * _sample_transform(part, {}, elapsed)
+		var local := _sample_transform(part, {}, elapsed)
+		var transform: Transform2D = bones[part.bone] * local
 		if not spear.is_empty() and part.id == spear_config.get("part", ""):
 			var offset := float(spear_config.get("tip_offset", 0))
 			var heading: Vector2 = spear.heading
@@ -214,17 +239,77 @@ static func sample(data: Dictionary, clip_id: String, time: float, facing: Strin
 		var image: String = part.get("image_far", "") if far else ""
 		if image.is_empty():
 			image = part.get("image", "")
-		parts.append({
+		var drawn := {
 			"id": part.id, "bone": part.bone, "image": replacements.get(part.id, image),
 			"transform": transform, "pivot": _point(part.get("pivot", [0, 0])),
 			"order": int(part.get("order_far", part.get("order_near", 0)) if far else part.get("order_near", 0)),
 			"_index": parts.size(),
-		})
+		}
+		if part.has("corner_bones") or part.has("corner_offsets"):
+			if rest_bones == null:
+				rest_bones = {}
+				rest_invalid = {}
+			_sample_corners(part, drawn, local, definitions, bones, rest_bones, rest_invalid)
+		parts.append(drawn)
 	parts.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return a.order < b.order if a.order != b.order else a._index < b._index)
 	for part in parts:
 		part.erase("_index")
 	return {"bones": bones, "parts": parts, "spear": spear}
+
+
+# 絵の寸法から左上・右上・右下・左下を求め、リグの座標で返す。硬い絵にも使える。
+static func corner_positions(part: Dictionary, texture_size: Vector2) -> PackedVector2Array:
+	var result := PackedVector2Array()
+	result.resize(CORNER_UVS.size())
+	var pivot: Vector2 = part.pivot
+	if part.has("corner_transforms"):
+		var offsets: PackedVector2Array = part.corner_offsets
+		var transforms: Array[Transform2D] = part.corner_transforms
+		for i in CORNER_UVS.size():
+			result[i] = transforms[i] * ((CORNER_UVS[i] + offsets[i]) * texture_size - pivot)
+	else:
+		var basis: Transform2D = part.transform
+		for i in CORNER_UVS.size():
+			result[i] = basis * (CORNER_UVS[i] * texture_size - pivot)
+	return result
+
+
+# 角は骨の基準姿勢からの変化だけを受ける。指定した瞬間に角の元位置は変わらない。
+static func _sample_corners(part: Dictionary, drawn: Dictionary, local: Transform2D, definitions: Dictionary,
+		bones: Dictionary, rest_bones: Dictionary, rest_invalid: Dictionary) -> void:
+	var pins: Variant = part.get("corner_bones")
+	var offsets: Variant = part.get("corner_offsets")
+	var has_pins: bool = pins is Array and pins.size() == CORNER_UVS.size()
+	var has_offsets: bool = offsets is Array and offsets.size() == CORNER_UVS.size()
+	var transforms: Array[Transform2D] = []
+	var positions := PackedVector2Array()
+	var deformed := false
+	for i in CORNER_UVS.size():
+		var basis: Transform2D = drawn.transform
+		var offset := _point(offsets[i]) if has_offsets and _valid_point(offsets[i]) else Vector2.ZERO
+		if not offset.is_finite():
+			offset = Vector2.ZERO
+		deformed = deformed or offset != Vector2.ZERO
+		if has_pins and bones.has(pins[i]):
+			var pin: String = pins[i]
+			if not rest_bones.has(pin):
+				_sample_chain(pin, definitions, {}, 0.0, rest_bones, rest_invalid)
+			if not rest_bones.has(part.bone):
+				_sample_chain(part.bone, definitions, {}, 0.0, rest_bones, rest_invalid)
+			if rest_bones.has(pin) and rest_bones.has(part.bone):
+				var rest: Transform2D = rest_bones[pin]
+				if rest.determinant() != 0.0:
+					var delta: Transform2D = bones[pin] * rest.affine_inverse()
+					var pinned: Transform2D = delta * rest_bones[part.bone] * local
+					if pinned.is_finite():
+						basis = pinned
+						deformed = true
+		transforms.append(basis)
+		positions.append(offset)
+	if deformed:
+		drawn.corner_transforms = transforms
+		drawn.corner_offsets = positions
 
 
 # 配列の並び順に頼らず親から積む。不完全な親子関係も編集画面を止めない。

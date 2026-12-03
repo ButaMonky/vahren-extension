@@ -52,14 +52,18 @@ uniform vec4 ghost1 : source_color = vec4(1.0, 0.7, 0.65, 1.0);
 varying vec2 world_pos;
 varying vec4 info;
 varying vec2 atlas_uv;
+varying float corner_triangle;
 
 void vertex() {
-	atlas_uv = INSTANCE_CUSTOM.xy + UV * INSTANCE_CUSTOM.zw;
+	atlas_uv = INSTANCE_CUSTOM.xy + UV * abs(INSTANCE_CUSTOM.zw);
+	corner_triangle = INSTANCE_CUSTOM.z < 0.0 ? 1.0 : (INSTANCE_CUSTOM.w < 0.0 ? -1.0 : 0.0);
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;
 	info = COLOR;
 }
 
 void fragment() {
+	// 四隅の変形は、左上から右下の対角線で分ける。境界の画素は片方だけが描く。
+	if ((corner_triangle > 0.5 && UV.y > UV.x) || (corner_triangle < -0.5 && UV.y <= UV.x)) discard;
 	float depth = floor(info.r * 255.0 + 0.5) + info.g;
 	float code = floor(info.b * 16.0);
 	float kind = floor(code / 4.0);

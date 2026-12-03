@@ -17,6 +17,7 @@ var clip_id := "idle"
 var playhead := 0.0
 var bone_id := "root"
 var part_id := ""
+var corner_index := 0
 var property := "rotation"
 var key_index := -1
 var _playing := false
@@ -157,6 +158,7 @@ func _set_document(data: Dictionary, path: String, reference: bool) -> void:
 	_before.clear()
 	bone_id = "" if draft.bones.is_empty() else draft.bones[0].id
 	part_id = ""
+	corner_index = 0
 	playhead = 0.0
 	key_index = -1
 	_canvas.reset_textures()
@@ -386,6 +388,9 @@ func _remove_selected() -> void:
 			if item.bone == bone_id:
 				_status.text = "画像パーツを先に付け替えてください"
 				return
+			if bone_id in item.get("corner_bones", []):
+				_status.text = "四隅につないだ骨を先に付け替えてください"
+				return
 		for clip_data: Dictionary in draft.clips.values():
 			if clip_data.get("spear", {}).get("bone", "") == bone_id:
 				_status.text = "槍の取り付け先を変更してください"
@@ -400,11 +405,16 @@ func _remove_selected() -> void:
 
 # 動きの描画と時間は、すべて同じ評価結果を使う。
 func current_pose() -> Dictionary:
-	var evaluated_time := playhead
-	# ループでも一時停止中は右端で最後のキーを確認する。
-	if current_clip().get("loop", false) and is_equal_approx(playhead, length_seconds()):
-		evaluated_time = maxf(0.0, playhead - 0.0000001)
-	return Rig.sample(draft, clip_id if moving else "", evaluated_time, facing, null, expression_id)
+	var document := draft
+	# ループでも時間軸の右端は最後のキーそのものを見せる。瞬時の切り替えも反映する。
+	if moving and current_clip().get("loop", false) and is_equal_approx(playhead, length_seconds()):
+		var clip := current_clip().duplicate()
+		clip.loop = false
+		var clips: Dictionary = draft.clips.duplicate()
+		clips[clip_id] = clip
+		document = draft.duplicate()
+		document.clips = clips
+	return Rig.sample(document, clip_id if moving else "", playhead, facing, null, expression_id)
 
 func current_clip() -> Dictionary:
 	return draft.clips.get(clip_id, {})
@@ -567,7 +577,7 @@ func _text(caption: String, value: String, callback: Callable) -> void:
 	field.focus_exited.connect(func(): callback.call(field.text))
 	_row(caption).add_child(field)
 
-func _number(caption: String, value: float, callback: Callable, low := -4096.0, high := 4096.0, step := 0.1) -> void:
+func _number(caption: String, value: float, callback: Callable, low := -4096.0, high := 4096.0, step := 0.1) -> SpinBox:
 	var field := SpinBox.new()
 	field.custom_minimum_size.x = 112
 	field.min_value = low
@@ -576,6 +586,7 @@ func _number(caption: String, value: float, callback: Callable, low := -4096.0, 
 	field.value = value
 	field.value_changed.connect(callback)
 	_row(caption).add_child(field)
+	return field
 
 func _toggle(caption: String, value: bool, callback: Callable) -> void:
 	var check := CheckButton.new()
@@ -597,6 +608,7 @@ func _rebuild_fields() -> void:
 		_label(_inspector, "画像パーツ")
 		_text("名前", str(part.name), _write_name.bind(part))
 		_choices(_row("骨"), _bone_options(), str(part.bone), _assign_bone.bind(part))
+		_corner_fields(part)
 		_button(_inspector, "奥向きの PNG を選ぶ…", _choose_far_image.bind(part))
 		if not str(part.get("image_far", "")).is_empty():
 			_label(_inspector, "奥向きの絵  " + str(part.image_far).get_file())
@@ -632,6 +644,82 @@ func _rebuild_fields() -> void:
 	_label(_inspector, "絵の十字をドラッグして骨の軸を移動。")
 
 # 手前と同じ骨や軸を使い、奥向きで表示する絵だけを差し替える。
+# 選んだパーツだけ四隅の変形を使う。空欄の骨はパーツの軸に従う。
+func _corner_fields(part: Dictionary) -> void:
+	var enabled := has_corners(part.id)
+	var toggle := CheckButton.new()
+	toggle.name = "MotionWarpEnabled"
+	toggle.button_pressed = enabled
+	toggle.tooltip_text = "四隅をドラッグしたり、隅ごとに別の骨を指定したりできます"
+	toggle.toggled.connect(set_corner_enabled.bind(part.id))
+	_row("四隅を変形").add_child(toggle)
+	if not enabled:
+		return
+	var corner_picker := _choices(_row("動かす隅"), {"0": "左上", "1": "右上", "2": "右下", "3": "左下"},
+		str(corner_index), func(id: String): select_corner(int(id)))
+	corner_picker.name = "MotionWarpCorner"
+	var bones := {"": "画像パーツと一緒"}
+	bones.merge(_bone_options())
+	var links: Array = part.get("corner_bones", ["", "", "", ""])
+	var linked := _choices(_row("隅をつなぐ骨"), bones, String(links[corner_index]),
+		set_corner_bone.bind(part.id, corner_index))
+	linked.name = "MotionWarpBone"
+	var offsets: Array = part.get("corner_offsets", [[0, 0], [0, 0], [0, 0], [0, 0]])
+	var cell: Array = offsets[corner_index]
+	_number("ずれ X（画像幅の%）", float(cell[0]) * 100.0,
+		_set_corner_component.bind(part.id, corner_index, 0), -400.0, 400.0, 0.01).name = "MotionWarpOffsetX"
+	_number("ずれ Y（画像高の%）", float(cell[1]) * 100.0,
+		_set_corner_component.bind(part.id, corner_index, 1), -400.0, 400.0, 0.01).name = "MotionWarpOffsetY"
+
+
+# 既存のパーツには切り替えたときだけ変形の項目を書き込む。
+func has_corners(id: String) -> bool:
+	var part := _record(draft.parts, id)
+	return part.has("corner_bones") or part.has("corner_offsets")
+
+
+func set_corner_enabled(enabled: bool, id: String) -> void:
+	var part := _record(draft.parts, id)
+	if part.is_empty() or enabled == has_corners(id):
+		return
+	begin_edit()
+	if enabled:
+		_ensure_corners(part)
+	else:
+		part.erase("corner_bones")
+		part.erase("corner_offsets")
+	end_edit()
+	_rebuild_fields()
+
+
+func _ensure_corners(part: Dictionary) -> void:
+	part.merge({"corner_bones": ["", "", "", ""], "corner_offsets": [[0, 0], [0, 0], [0, 0], [0, 0]]})
+
+
+func select_corner(index: int) -> void:
+	corner_index = clampi(index, 0, 3)
+	_rebuild_fields()
+	_refresh()
+
+
+func set_corner_bone(bone: String, id: String, index: int) -> void:
+	var part := _record(draft.parts, id)
+	if part.is_empty() or (not bone.is_empty() and _record(draft.bones, bone).is_empty()):
+		return
+	begin_edit()
+	_ensure_corners(part)
+	part.corner_bones[index] = bone
+	end_edit()
+
+
+func _set_corner_component(percent: float, id: String, index: int, component: int) -> void:
+	var part := _record(draft.parts, id)
+	begin_edit()
+	_ensure_corners(part)
+	part.corner_offsets[index][component] = percent / 100.0
+	end_edit()
+
+
 func _choose_far_image(part: Dictionary) -> void:
 	_file_dialog("奥向きの画像パーツ", FileDialog.FILE_MODE_OPEN_FILE, "*.png ; 画像パーツ", _set_far_image.bind(part))
 
@@ -912,8 +1000,13 @@ func _change_ease(kind: String, handles: Array, key: Array) -> void:
 	_refresh()
 
 # キャンバスの座標を、親の骨の座標へ変換してから軸や始点を動かす。
-func drag_handle(kind: String, id: String, point: Vector2) -> void:
-	var bones: Dictionary = current_pose().get("bones", {})
+func drag_handle(kind: String, id: String, point: Vector2, corner := -1) -> void:
+	var pose := current_pose()
+	if kind == "corner":
+		_drag_corner(id, corner, point, pose)
+		_refresh()
+		return
+	var bones: Dictionary = pose.get("bones", {})
 	var target := _record(draft.bones, id)
 	if kind == "bone" and not target.is_empty():
 		var parent: Transform2D = bones.get(target.parent, Transform2D.IDENTITY)
@@ -938,8 +1031,34 @@ func drag_handle(kind: String, id: String, point: Vector2) -> void:
 		spear[kind] = [snappedf(point.x, 0.1), snappedf(point.y, 0.1)]
 	_refresh()
 
-func select_handle(kind: String, id: String) -> void:
-	if kind == "bone":
+# キャンバス上の位置を、隅が従う骨の座標と画像の寸法に合わせて逆変換する。
+func _drag_corner(id: String, index: int, point: Vector2, pose: Dictionary) -> void:
+	if not has_corners(id) or index < 0 or index >= Rig.CORNER_UVS.size():
+		return
+	var part := _record(draft.parts, id)
+	for sampled: Dictionary in pose.get("parts", []):
+		if sampled.id != id:
+			continue
+		var art: Texture2D = _canvas.texture_for_path(sampled.image)
+		if art == null:
+			return
+		var transforms: Array = sampled.get("corner_transforms", [])
+		var basis: Transform2D = transforms[index] if not transforms.is_empty() else sampled.transform
+		if is_zero_approx(basis.determinant()):
+			return
+		var local := basis.affine_inverse() * point
+		var offset: Vector2 = (local + Vector2(sampled.pivot)) / art.get_size() - Rig.CORNER_UVS[index]
+		offset = offset.clamp(Vector2(-4, -4), Vector2(4, 4)).snapped(Vector2(0.0001, 0.0001))
+		_ensure_corners(part)
+		part.corner_offsets[index] = [offset.x, offset.y]
+		return
+
+
+func select_handle(kind: String, id: String, corner := -1) -> void:
+	if kind == "corner":
+		part_id = id
+		corner_index = clampi(corner, 0, 3)
+	elif kind == "bone":
 		bone_id = id
 		part_id = ""
 	elif kind == "part":
