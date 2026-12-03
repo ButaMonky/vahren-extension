@@ -4,6 +4,7 @@ extends AcceptDialog
 signal fix_requested(issue: Dictionary)
 
 const Author := preload("scenario_authoring.gd")
+const Composition := preload("cutscene_composition.gd")
 const Equipment := preload("scenario_equipment.gd")
 const Flow := preload("scenario_event.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
@@ -80,6 +81,8 @@ static func inspect(data: Dictionary) -> Array[Dictionary]:
 	_inspect_equipment(result, data)
 	var intro: Variant = data.get("intro_events", {})
 	var valid_events := _inspect_events(result, events, bases, intro)
+	for issue: Dictionary in Composition.issues(data):
+		_add(result, "event", issue.event, "%s　%s" % [issue.label, issue.problem], issue.node)
 	if result.is_empty():
 		var first := Author.validate(data)
 		if not first.is_empty():

@@ -7,9 +7,11 @@ signal battle_requested(base: String)
 
 const Flow := preload("scenario_event.gd")
 const Canvas := preload("cutscene_canvas.gd")
+const Composition := preload("cutscene_composition.gd")
 
 var flow := Flow.new()
 var preview := false
+var project: Dictionary = {}
 var _document := {}
 var _canvas: Control
 var _footer: VBoxContainer
@@ -80,7 +82,14 @@ func _show_current() -> void:
 		return
 	match node.get("kind", ""):
 		"shot":
-			_canvas.present(node.shot)
+			var owner := project if not project.is_empty() else {"events": [_document]}
+			var origin := {"event": _document.get("id", ""), "node": node.id}
+			var resolved := Composition.resolve(node.shot, owner, origin)
+			if not resolved.problem.is_empty():
+				_text(resolved.problem)
+				_button("次へ", _advance)
+				return
+			_canvas.present(resolved.shot)
 			_clock = 0.0
 			_shot_active = true
 			set_process(true)

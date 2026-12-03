@@ -3,14 +3,19 @@ extends RefCounted
 
 const Rig := preload("res://scripts/motion_rig.gd")
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
+const Composition := preload("res://scripts/strategy/cutscene_composition.gd")
 const STRATEGY_SOURCE := "res://data/strategy/scenario.json"
 
 
 # 演出から、地図と一緒に運ぶ画像・音・動きの場所を取り出す。
-static func change_sources(shot: Dictionary, change: Callable) -> void:
+static func change_sources(shot: Dictionary, change: Callable, depth := 0) -> void:
+	if depth > Cuts.COMPOSITION_MAX_DEPTH:
+		return
 	for track: Variant in shot.get("tracks", []):
 		if not track is Dictionary:
 			continue
+		if track.get("kind") == Cuts.COMPOSITION and track.get("shot") is Dictionary:
+			change_sources(track.shot, change, depth + 1)
 		var path: Variant = track.get("source")
 		if not path is String or path.is_empty():
 			continue
@@ -53,6 +58,12 @@ static func resolve_map(map: Dictionary, map_path: String) -> Dictionary:
 	var result := {"relative": false, "problem": ""}
 	var folder := map_path.get_base_dir()
 	for shot: Dictionary in map_shots(map):
+		var tracks: Variant = shot.get("tracks", [])
+		if tracks is Array and tracks.any(func(track: Variant): return track is Dictionary and track.get("kind") == Cuts.COMPOSITION):
+			var compiled := Composition.resolve(shot, {})
+			if not compiled.problem.is_empty():
+				result.problem = "戦闘の演出の参照を確認してください。 " + compiled.problem
+				return result
 		change_sources(shot, func(path: String, _kind: String) -> String:
 			if not path.begins_with("./"):
 				return path
@@ -70,4 +81,4 @@ static func resolve_map(map: Dictionary, map_path: String) -> Dictionary:
 
 # トラックを表示する前に、共通の演出の形式を確かめる。
 static func playable(shot: Variant) -> bool:
-	return shot is Dictionary and not shot.is_empty() and Cuts.validate(shot).is_empty()
+	return shot is Dictionary and not shot.is_empty() and Composition.resolve(shot, {}).problem.is_empty()

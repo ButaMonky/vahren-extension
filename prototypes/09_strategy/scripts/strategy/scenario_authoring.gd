@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Flow := preload("scenario_event.gd")
+const Composition := preload("cutscene_composition.gd")
 const Equipment := preload("scenario_equipment.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
@@ -64,7 +65,7 @@ func set_base_owner(base: Dictionary, owner: String) -> bool:
 	return cleared
 
 
-func open(path: String) -> Error:
+func open(path: String, allow_unresolved_refs := false) -> Error:
 	problem = ""
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
@@ -74,7 +75,7 @@ func open(path: String) -> Error:
 	if result != OK:
 		problem = "%d行目：%s" % [decoded.get_error_line(), decoded.get_error_message()]
 		return result
-	problem = validate(decoded.data)
+	problem = validate(decoded.data, allow_unresolved_refs)
 	if not problem.is_empty():
 		return ERR_INVALID_DATA
 	var home := ""
@@ -133,7 +134,7 @@ static func _write_document(destination: String, payload: Dictionary) -> Error:
 	return result
 
 
-static func validate(value: Variant) -> String:
+static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 	if not value is Dictionary or value.get("format") != "vahren-strategy" or value.get("version") != 1:
 		return "戦略シナリオの形式または版が違います。"
 	for key in ["bases", "roads", "factions", "persons"]:
@@ -211,7 +212,7 @@ static func validate(value: Variant) -> String:
 		var gear_problem := Equipment.loadout_problem(person.get("equipment", {}), equipment)
 		if not gear_problem.is_empty():
 			return "人材「%s」の初期装備　%s" % [person.get("name", person.get("id", "")), gear_problem]
-	return _validate_events(value, bases)
+	return _validate_events(value, bases, allow_unresolved_refs)
 
 
 # 兵種は元の戦闘定義を複製して作り、絵の差し替えはボーンの動きで指定する。
@@ -240,7 +241,7 @@ static func _validate_unit_defs(custom: Dictionary, stock: Dictionary) -> String
 	return ""
 
 
-static func _validate_events(value: Dictionary, bases: Dictionary) -> String:
+static func _validate_events(value: Dictionary, bases: Dictionary, allow_unresolved_refs: bool) -> String:
 	var events: Variant = value.get("events", [])
 	var intro: Variant = value.get("intro_events", {})
 	if not events is Array or not intro is Dictionary:
@@ -265,6 +266,10 @@ static func _validate_events(value: Dictionary, bases: Dictionary) -> String:
 	for id: Variant in intro.values():
 		if not ids.has(id):
 			return "勢力ごとの最初のイベントが見つかりません。"
+	if not allow_unresolved_refs:
+		var issues := Composition.issues(value)
+		if not issues.is_empty():
+			return "%s　%s" % [issues[0].label, issues[0].problem]
 	return ""
 
 

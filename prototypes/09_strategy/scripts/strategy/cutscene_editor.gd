@@ -4,6 +4,7 @@ extends VBoxContainer
 signal edited
 
 const Cuts := preload("cutscene_sample.gd")
+const Composition := preload("cutscene_composition.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const Waveform := preload("cutscene_waveform.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
@@ -28,6 +29,11 @@ var _display := 0
 var _track_picker: OptionButton
 var _timeline_scroll: ScrollContainer
 var _frame_table: Tree
+var _project := {}
+var _origin := {}
+var _composition_choices: Array[Dictionary] = []
+var _composition_labels := {}
+var _composition_status: Label
 
 
 class Timeline extends Control:
@@ -136,7 +142,7 @@ class Timeline extends Control:
 				_draw_audio_band(font, track, band, ink)
 			else:
 				draw_rect(band, Color(ink, 0.55))
-			draw_string(font, Vector2(10, top + 17), Cuts.KINDS[track.kind] + " · " + String(track.get("title", track.id)), 0, 140, 14, Color.WHITE)
+			draw_string(font, Vector2(10, top + 17), Cuts.KINDS[track.kind] + " · " + workbench.track_title(track), 0, 140, 14, Color.WHITE)
 			if i == workbench.selected:
 				for pair: Array in track.get("keys", {}).get(workbench.channel, []):
 					var x := pixel(float(track.start) + float(pair[0]))
@@ -219,11 +225,17 @@ func _ready() -> void:
 	_clock_label = Label.new()
 	bar.add_child(_clock_label)
 	_kinds = OptionButton.new()
+	_kinds.name = "StoryTrackKind"
 	for kind: String in Cuts.KINDS:
 		_kinds.add_item(Cuts.KINDS[kind])
 		_kinds.set_item_metadata(_kinds.item_count - 1, kind)
 	bar.add_child(_kinds)
-	_button(bar, "トラックを足す", func(): add_track(String(_kinds.get_selected_metadata())))
+	_button(bar, "トラックを足す", func(): add_track(String(_kinds.get_selected_metadata()))).name = "StoryTrackAdd"
+	_composition_status = Label.new()
+	_composition_status.name = "StoryCompositionStatus"
+	_composition_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_composition_status.hide()
+	add_child(_composition_status)
 	var split := HSplitContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(split)
@@ -277,12 +289,20 @@ func _ready() -> void:
 		if not is_visible_in_tree(): pause())
 
 
-func edit_shot(value: Dictionary) -> void:
+func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "", node_id := "") -> void:
 	shot = value
+	_project = project_data
+	_origin = {"event": event_id, "node": node_id} if not event_id.is_empty() and not node_id.is_empty() else {}
+	_composition_choices.clear()
+	if not _origin.is_empty():
+		_composition_choices = Composition.choices(_project)
+	_composition_labels.clear()
+	for candidate: Dictionary in _composition_choices:
+		_composition_labels[[candidate.event, candidate.node]] = candidate.label
 	_playing = false
 	set_process(false)
 	_play.text = "再生"
-	_canvas.present(shot)
+	_canvas.present(_resolved_preview())
 	_update_kind_choice()
 	select_track(0 if not shot.tracks.is_empty() else -1)
 	seek(0.0)
@@ -320,6 +340,9 @@ func _process(delta: float) -> void:
 func add_track(kind: String) -> void:
 	if not Cuts.KINDS.has(kind):
 		return
+	if kind == Cuts.COMPOSITION:
+		_choose_composition()
+		return
 	if kind == Cuts.REGION_GRAYSCALE and _has_grayscale():
 		return
 	var track := {"id": _id(kind), "kind": kind, "start": 0.0, "end": shot.duration,
@@ -350,7 +373,12 @@ func _update_kind_choice() -> void:
 			_kinds.get_popup().set_item_tooltip(i, "一つの場面に一つまで")
 			if used and _kinds.selected == i:
 				_kinds.select(0)
-			return
+		elif _kinds.get_item_metadata(i) == Cuts.COMPOSITION:
+			var can_choose := not _available_compositions().is_empty()
+			_kinds.set_item_disabled(i, not can_choose)
+			_kinds.get_popup().set_item_tooltip(i, "同じ作品にある別の演出を選びます。")
+			if not can_choose and _kinds.selected == i:
+				_kinds.select(0)
 
 
 func _id(prefix: String) -> String:
@@ -386,7 +414,7 @@ func _sync_timeline() -> void:
 		return
 	_track_picker.clear()
 	for track: Dictionary in shot.get("tracks", []):
-		_track_picker.add_item(Cuts.KINDS[track.kind] + " · " + String(track.get("title", track.id)))
+		_track_picker.add_item(Cuts.KINDS[track.kind] + " · " + track_title(track))
 	_track_picker.select(selected)
 	if _display == 2:
 		_rebuild_frame_table()
@@ -459,7 +487,7 @@ func _rebuild() -> void:
 	if track.is_empty():
 		_length_field()
 		return
-	_label(Cuts.KINDS[track.kind] + "　" + String(track.get("title", track.id)))
+	_label(Cuts.KINDS[track.kind] + "　" + track_title(track))
 	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
 		_settings_open = not _settings_open
 		_rebuild())
@@ -576,7 +604,7 @@ func _length_field() -> void:
 
 func _track_settings(track: Dictionary) -> void:
 	_length_field()
-	_text("トラック名", String(track.get("title", track.id)), func(v: String):
+	_text("トラック名", String(track.get("title", "" if track.kind == Cuts.COMPOSITION else track.id)), func(v: String):
 		track.title = v
 		_changed())
 	var required := 0.01
@@ -602,6 +630,8 @@ func _track_settings(track: Dictionary) -> void:
 		_grayscale_settings(track)
 	elif track.kind == Cuts.PARTICLE:
 		_particle_settings(track.emitter)
+	elif track.kind == Cuts.COMPOSITION:
+		_composition_settings(track)
 
 
 # 粒の発生から消えるまでの設定は、時刻ごとの色や発生位置とは別の欄に置く。
@@ -684,6 +714,138 @@ func _stage_rect_inputs(region: Dictionary, prefix: String) -> GridContainer:
 	return grid
 
 
+# 場面名の変更が参照にも見えるよう、トラック名の既定値は保存しない。
+func track_title(track: Dictionary) -> String:
+	var title := String(track.get("title", ""))
+	if not title.is_empty():
+		return title
+	return _composition_label(track) if track.kind == Cuts.COMPOSITION else track.id
+
+
+func _composition_label(track: Dictionary) -> String:
+	var reference: Variant = track.get("shot_ref")
+	if reference is Dictionary:
+		var event_id := String(reference.get("event", ""))
+		var node_id := String(reference.get("node", ""))
+		return _composition_labels.get([event_id, node_id], "見つからない場面（%s ／ %s）" % [event_id, node_id])
+	return "取り込んだ演出" if track.has("shot") else "参照先なし"
+
+
+func _available_compositions() -> Array[Dictionary]:
+	return _composition_choices.filter(func(choice: Dictionary) -> bool:
+		return choice.event != _origin.get("event") or choice.node != _origin.get("node"))
+
+
+func _composition_settings(track: Dictionary) -> void:
+	if track.has("shot_ref"):
+		_label("参照する演出　" + _composition_label(track)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_button(_fields, "参照先を選び直す…", _choose_composition.bind(track)).name = "StoryCompositionChange"
+	elif track.has("shot"):
+		_label("戦闘へ取り込んだ演出です。元の場面を編集しても、この内容は変わりません。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	else:
+		_button(_fields, "参照先を選ぶ…", _choose_composition.bind(track)).name = "StoryCompositionChange"
+	var source_in := _number("元の演出の何秒から使うか", float(track.get("source_in", 0.0)), 0.0, 600.0, func(v: float):
+		track.source_in = v
+		_changed())
+	source_in.name = "StoryCompositionSourceIn"
+	source_in.suffix = "秒"
+
+
+# 参照先を決めるまで、現在の演出にはトラックを増やさない。
+func _choose_composition(track: Dictionary = {}) -> void:
+	var choices := _available_compositions()
+	if choices.is_empty():
+		_show_composition_problem("この場面とは別に、同じ作品へ演出の場面を作ってください。")
+		return
+	pause()
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "参照する演出を選ぶ"
+	dialog.ok_button_text = "この演出を使う"
+	dialog.dialog_hide_on_ok = false
+	var panel := VBoxContainer.new()
+	panel.custom_minimum_size.x = 460.0
+	dialog.add_child(panel)
+	var picker := OptionButton.new()
+	picker.name = "StoryCompositionChoice"
+	picker.fit_to_longest_item = false
+	picker.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	panel.add_child(picker)
+	var notice := Label.new()
+	notice.name = "StoryCompositionChoiceProblem"
+	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	panel.add_child(notice)
+	for choice: Dictionary in choices:
+		picker.add_item(choice.label)
+		var index := picker.item_count - 1
+		var reference := {"event": choice.event, "node": choice.node}
+		picker.set_item_metadata(index, reference)
+		if track.get("shot_ref", {}) == reference:
+			picker.select(index)
+	picker.item_selected.connect(func(_index: int): notice.text = "")
+	var accept := dialog.get_ok_button()
+	accept.name = "StoryCompositionAdd"
+	dialog.confirmed.connect(func():
+		var reference: Dictionary = picker.get_selected_metadata()
+		var problem := _check_composition(reference, track)
+		if not problem.is_empty():
+			notice.text = problem
+			return
+		_set_composition(reference, float(choices[picker.selected].duration), track)
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered()
+
+
+# 健全な台本では合計も検査し、壊れた草稿は参照を一つずつ直せる。
+func _check_composition(reference: Dictionary, track: Dictionary = {}) -> String:
+	var end := minf(1.0, float(shot.duration))
+	var candidate := {"id": _id(Cuts.COMPOSITION), "kind": Cuts.COMPOSITION, "start": 0.0, "end": end}
+	if not track.is_empty():
+		candidate = track.duplicate()
+		candidate.erase("shot")
+	candidate["shot_ref"] = reference
+	var trial := {"duration": shot.duration, "tracks": [candidate]}
+	if Composition.resolve(shot, _project, _origin).problem.is_empty():
+		trial.tracks = shot.tracks.duplicate()
+		if track.is_empty():
+			trial.tracks.append(candidate)
+		else:
+			trial.tracks[shot.tracks.find(track)] = candidate
+	return Composition.resolve(trial, _project, _origin).problem
+
+
+func _set_composition(reference: Dictionary, length: float, track: Dictionary) -> void:
+	if track.is_empty():
+		var start := clampf(time, 0.0, maxf(0.0, float(shot.duration) - minf(length, 0.01)))
+		track = {"id": _id(Cuts.COMPOSITION), "kind": Cuts.COMPOSITION, "start": start,
+			"end": minf(float(shot.duration), start + length), "source_in": 0.0}
+		shot.tracks.append(track)
+	track["shot_ref"] = reference
+	_settings_open = true
+	select_track(shot.tracks.find(track))
+	_changed()
+
+
+# 未解決でも元の帯を編集できるように、下見に限り参照の帯を外す。
+func _resolved_preview() -> Dictionary:
+	if not shot.tracks.any(func(track: Dictionary) -> bool: return track.kind == Cuts.COMPOSITION):
+		_show_composition_problem("")
+		return shot
+	var compiled := Composition.resolve(shot, _project, _origin)
+	_show_composition_problem(compiled.problem)
+	if compiled.problem.is_empty():
+		return compiled.shot
+	var preview := shot.duplicate()
+	preview.tracks = shot.tracks.filter(func(track: Dictionary) -> bool: return track.kind != Cuts.COMPOSITION)
+	return preview
+
+
+func _show_composition_problem(problem: String) -> void:
+	_composition_status.text = problem
+	_composition_status.visible = not problem.is_empty()
+
+
 func _choose_asset(track: Dictionary) -> void:
 	var chooser := FileDialog.new()
 	chooser.title = "演出に使う素材"
@@ -709,15 +871,17 @@ func _choose_asset(track: Dictionary) -> void:
 
 
 func _changed() -> void:
+	_canvas.shot = _resolved_preview()
 	_sync_timeline()
 	seek(time)
 	edited.emit()
 
 
-func _label(text: String) -> void:
+func _label(text: String) -> Label:
 	var label := Label.new()
 	label.text = text
 	_fields.add_child(label)
+	return label
 
 
 func _button(parent: Control, title: String, callback: Callable) -> Button:
@@ -763,6 +927,9 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 		var prefix := "Grayscale" if channel == "strength" else "PortraitSilhouette"
 		field.name = prefix + ("KeyValue" if title == "キーの値" else "BaseValue")
 		field.suffix = "%"
+	elif channel == "opacity" and _current().get("kind") == Cuts.COMPOSITION:
+		var field := _number(title, value, 0.0, 1.0, callback)
+		field.name = "StoryCompositionOpacityKey" if title == "キーの値" else "StoryCompositionOpacity"
 	elif channel == "size":
 		var field := _number(title, value, Cuts.PARTICLE_SIZE.x, Cuts.PARTICLE_SIZE.y, callback)
 		field.name = "ParticleSize" + ("KeyValue" if title == "キーの値" else "BaseValue")

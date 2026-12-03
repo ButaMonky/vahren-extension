@@ -7,6 +7,7 @@ signal close_requested
 const Flow := preload("scenario_event.gd")
 const Player := preload("scenario_event_view.gd")
 const Shot := preload("cutscene_editor.gd")
+const Composition := preload("cutscene_composition.gd")
 
 var scenario := {}
 var event_index := -1
@@ -197,7 +198,7 @@ func _rebuild() -> void:
 		"shot":
 			_link(n, "次の場面", "next")
 			_shot.show()
-			_shot.edit_shot(n.shot)
+			_shot.edit_shot(n.shot, scenario, event.id, n.id)
 		"dialogue":
 			_text("話し手", n.get("speaker", ""), func(t: String): n.speaker = t)
 			_multiline("会話", n.text, func(t: String): n.text = t)
@@ -266,6 +267,11 @@ func _confirm_delete() -> void:
 	if event.start == n.id:
 		_status.text = "最初の場面を変更してから削除してください。"
 		return
+	if n.kind == "shot":
+		var referring := Composition.referrer(scenario, event.id, n.id)
+		if not referring.is_empty():
+			_status.text = "「%s」から参照されています。参照を外してから削除してください。" % referring
+			return
 	for other: Dictionary in event.nodes:
 		if other == n:
 			continue
@@ -309,6 +315,7 @@ func _play() -> void:
 # 実際の物語と同じ次章へ下見をつなぐ。
 func _preview_chapter(event: Dictionary, facts: Dictionary) -> void:
 	_preview = Player.new()
+	_preview.project = scenario
 	_preview.preview = true
 	add_child(_preview)
 	_preview.finished.connect(_continue_preview.bind(event))

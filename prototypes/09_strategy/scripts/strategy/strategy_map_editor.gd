@@ -403,7 +403,8 @@ func _export_portable_folder(parent: String) -> void:
 
 
 func _load(path: String) -> void:
-	if doc.open(path) != OK:
+	# 参照先を失った草稿も、作品の検査から参照先を選び直せる。
+	if doc.open(path, true) != OK:
 		_status.text = doc.problem if not doc.problem.is_empty() else "シナリオを開けませんでした。"
 		return
 	_set_document(path)

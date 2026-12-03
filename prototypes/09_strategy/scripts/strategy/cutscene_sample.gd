@@ -16,9 +16,12 @@ const EMITTER_FIELDS := {
 	"seed": ["散り方の番号", 0.0, 65535.0, 1.0],
 }
 const PARTICLE_SIZE := Vector2(1.0, 256.0)
+const COMPOSITION := "composition"
+const COMPOSITION_MAX_DEPTH := 4
+const COMPOSITION_MAX_TRACKS := 512
 const KINDS := {
 	"background": "背景", "portrait": "立ち絵", "camera": "カメラ", "caption": "文字",
-	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする", PARTICLE: "粒子",
+	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする", PARTICLE: "粒子", COMPOSITION: "演出の参照",
 }
 const CHANNELS := {
 	"background": {"x": 0.0, "y": 0.0, "scale": 1.0, "opacity": 1.0},
@@ -27,6 +30,7 @@ const CHANNELS := {
 	"camera": {"x": 960.0, "y": 540.0, "zoom": 1.0},
 	"caption": {"x": 960.0, "y": 930.0, "opacity": 1.0, "text": ""},
 	"audio": {"volume": 1.0},
+	COMPOSITION: {"opacity": 1.0},
 	"effect": {"color": "#FFFFFF00", "opacity": 1.0},
 	REGION_GRAYSCALE: {"strength": 100.0},
 	PARTICLE: {"x": 960.0, "y": 780.0, "size": 36.0, "opacity": 1.0, "color": "#ffd285ff"},
@@ -42,11 +46,23 @@ const PORTRAIT_FRAME_MODES := {"none": "なし", "inside": "枠内", "open_top":
 const PORTRAIT_FRAME_DEFAULT := {"mode": "none", "x": 470.0, "y": 210.0, "width": 980.0, "height": 650.0}
 
 
+# 埋め込んだ演出も含めて同じ形式で検査する。
 static func validate(shot: Variant) -> String:
+	var count: Array[int] = [0]
+	return _validate(shot, 0, count)
+
+
+# 全体のトラック数も数え、幅広い枝に分けても上限を超えないようにする。
+static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
+	if depth > COMPOSITION_MAX_DEPTH:
+		return "演出の入れ子は%d段までです。" % COMPOSITION_MAX_DEPTH
 	if not shot is Dictionary or not _num(shot.get("duration")) or float(shot.duration) <= 0.0:
 		return "演出の長さを指定してください。"
 	if not shot.get("tracks") is Array:
 		return "演出のトラックがありません。"
+	count[0] += shot.tracks.size()
+	if depth > 0 and count[0] > COMPOSITION_MAX_TRACKS:
+		return "入れ子を含めたトラックは%d本までです。" % COMPOSITION_MAX_TRACKS
 	var used := {}
 	var grayscale_seen := false
 	for track in shot.tracks:
@@ -69,18 +85,41 @@ static func validate(shot: Variant) -> String:
 			grayscale_seen = true
 		if kind == PARTICLE and not _valid_emitter(track.get("emitter")):
 			return "トラック「%s」の粒子の設定を確認してください。" % track.id
+		if kind == COMPOSITION:
+			var problem := _composition_problem(track, depth, count)
+			if not problem.is_empty():
+				return "トラック「%s」：%s" % [track.id, problem]
 		var props: Variant = track.get("properties", {})
 		var key_map: Variant = track.get("keys", {})
 		if not props is Dictionary or not key_map is Dictionary:
 			return "トラック「%s」の項目を確認してください。" % track.id
 		var schema: Dictionary = CHANNELS[kind]
 		for prop in props:
-			if not schema.has(prop) or not _value_matches(prop, props[prop], schema[prop]):
+			if not schema.has(prop) or not _value_matches(prop, props[prop], schema[prop], kind):
 				return "トラック「%s」の値を確認してください。" % track.id
 		for prop in key_map:
-			if not schema.has(prop) or not _keys_match(prop, key_map[prop], schema[prop], end - start):
+			if not schema.has(prop) or not _keys_match(prop, key_map[prop], schema[prop], end - start, kind):
 				return "トラック「%s」のキーを確認してください。" % track.id
 		used[track.id] = true
+	return ""
+
+
+# 参照の実在は作品側で確かめる。ここでは指定の形と埋め込んだ子を検査する。
+static func _composition_problem(track: Dictionary, depth: int, count: Array[int]) -> String:
+	var source_in: Variant = track.get("source_in", 0.0)
+	if not _num(source_in) or source_in < 0.0:
+		return "入れ子の素材を読み始める時刻を確認してください。"
+	if track.has("shot") == track.has("shot_ref"):
+		return "入れ子は参照する演出か、埋め込んだ演出の片方を指定してください。"
+	if track.has("shot"):
+		return _validate(track.shot, depth + 1, count)
+	var reference: Variant = track.shot_ref
+	if not reference is Dictionary or reference.size() != 2:
+		return "参照するイベントと演出のIDを指定してください。"
+	var event_id: Variant = reference.get("event")
+	var node_id: Variant = reference.get("node")
+	if not event_id is String or event_id.strip_edges().is_empty() or not node_id is String or node_id.strip_edges().is_empty():
+		return "参照するイベントと演出のIDを指定してください。"
 	return ""
 
 
@@ -119,7 +158,9 @@ static func _valid_emitter(value: Variant) -> bool:
 	return true
 
 
-static func _value_matches(prop: String, value: Variant, example: Variant) -> bool:
+static func _value_matches(prop: String, value: Variant, example: Variant, kind: String) -> bool:
+	if kind == COMPOSITION and prop == "opacity":
+		return _num(value) and value >= 0.0 and value <= 1.0
 	if prop == "size":
 		return _num(value) and value >= PARTICLE_SIZE.x and value <= PARTICLE_SIZE.y
 	if prop == "color":
@@ -131,12 +172,12 @@ static func _value_matches(prop: String, value: Variant, example: Variant) -> bo
 	return _num(value)
 
 
-static func _keys_match(prop: String, keys: Variant, example: Variant, duration: float) -> bool:
+static func _keys_match(prop: String, keys: Variant, example: Variant, duration: float, kind: String) -> bool:
 	if not keys is Array:
 		return false
 	var previous := -1.0
 	for key in keys:
-		if not key is Array or key.size() < 2 or key.size() > 4 or not _num(key[0]) or not _value_matches(prop, key[1], example):
+		if not key is Array or key.size() < 2 or key.size() > 4 or not _num(key[0]) or not _value_matches(prop, key[1], example, kind):
 			return false
 		var time := float(key[0])
 		if time <= previous or time < 0.0 or time > duration:
@@ -158,14 +199,14 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 	var duration := float(shot.get("duration", 0))
 	var at := clampf(time, 0.0, duration)
 	var result := {"backgrounds": [], "portraits": [], "captions": [], "audio": [], "effects": [],
-		"grayscale_regions": [], "particles": [], "camera": CHANNELS.camera.duplicate()}
+		"grayscale_regions": [], "particles": [], "compositions": [], "camera": CHANNELS.camera.duplicate()}
 	for track: Dictionary in shot.get("tracks", []):
 		var start := float(track.start)
 		var end := float(track.end)
-		if at < start or at > end or (at == end and end < duration):
+		var kind: String = track.kind
+		if at < start or at > end or (at == end and (end < duration or kind == COMPOSITION)):
 			continue
 		var offset := at - start
-		var kind: String = track.kind
 		if kind == REGION_GRAYSCALE and not track.get("enabled", true):
 			continue
 		var pose: Dictionary = CHANNELS[kind].duplicate()
@@ -186,10 +227,23 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 			pose["color"] = Color(pose.color)
 		if kind == "camera":
 			result.camera = pose
+		elif kind == COMPOSITION:
+			_sample_composition(track, offset, float(pose.opacity), result.compositions)
 		else:
 			result[ARRAY_KEYS[kind]].append({"id": track.id, "source": track.get("source", ""),
 				"offset": offset, "pose": pose, "track": track})
 	return result
+
+
+# 子の再生位置は親の帯から直接計算し、子の終わりでは画面から外す。
+static func _sample_composition(track: Dictionary, offset: float, opacity: float, output: Array) -> void:
+	var child: Variant = track.get("shot")
+	var source_in: Variant = track.get("source_in", 0.0)
+	if track.has("shot_ref") or not child is Dictionary or not _num(child.get("duration")) or not _num(source_in):
+		return
+	var local_time := offset + float(source_in)
+	if local_time >= 0.0 and local_time < float(child.duration):
+		output.append({"id":track.id, "shot":child, "time":local_time, "opacity":clampf(opacity, 0.0, 1.0)})
 
 
 # 粒子が生まれた時刻に発生位置を読み、再生履歴や戦闘の乱数なしで現在の座標を求める。
