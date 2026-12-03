@@ -69,6 +69,7 @@ var _pointer_owner: Control
 var _pointer_gesture := 0
 var _playing := false
 var _settings_open := false
+var _lifetime_open := false
 var _audio_mix_open := false
 var _canvas: Control
 var _timeline: Timeline
@@ -707,6 +708,7 @@ func end_edit_session() -> void:
 	selected_key = -1
 	_marker_index = -1
 	_audio_mix_open = false
+	_lifetime_open = false
 	_key_selection.clear()
 	_band_selection.clear()
 	_key_status.hide()
@@ -1709,6 +1711,8 @@ func _rebuild() -> void:
 		_sync_preview_bounds()
 		return
 	_label(Cuts.KINDS[track.kind] + "　" + track_title(track))
+	if track.kind == Cuts.PARTICLE:
+		_particle_lifetime_controls(track)
 	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
 		_settings_open = not _settings_open
 		_rebuild())
@@ -2197,7 +2201,314 @@ func _open_particle_presets() -> void:
 	dialog.popup_centered()
 
 
-# 粒の発生から消えるまでの設定は、時刻ごとの色や発生位置とは別の欄に置く。
+# 0〜100%は一粒の生まれた瞬間から消えるまで。一覧の選択や下見は作品に保存しない。
+class ParticleLifetimeEditor extends VBoxContainer:
+	var workbench
+	var track: Dictionary
+	var _channel := "size"
+	var _selected := -1
+	var _progress: HSlider
+	var _births: OptionButton
+	var _keys: OptionButton
+	var _key_time: SpinBox
+	var _value: SpinBox
+	var _color: ColorPickerButton
+	var _remove: Button
+	var _add: Button
+	var _ease
+	var _preview
+	var _preview_pose: Dictionary
+	var _guard := false
+
+	func _ready() -> void:
+		name = &"ParticleLifetimeEditor"
+		var birth_row := HBoxContainer.new()
+		add_child(birth_row)
+		workbench._button(birth_row, "このコマの粒", _refresh_births).name = &"ParticleLifetimeRefreshBirths"
+		_births = OptionButton.new()
+		_births.name = &"ParticleLifetimeBirth"
+		_births.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_births.item_selected.connect(func(i: int): _progress.value = float(_births.get_item_metadata(i)))
+		birth_row.add_child(_births)
+		_progress = HSlider.new()
+		_progress.name = &"ParticleLifetimeAge"
+		_progress.max_value = 100.0
+		_progress.step = 0.1
+		_progress.tooltip_text = "粒の下見。0%は生まれた瞬間、100%は消える直前です。"
+		add_child(_progress)
+		_preview = ParticleLifetimePreview.new()
+		add_child(_preview)
+		_progress.value_changed.connect(_refresh_preview)
+		var aspect: SpinBox = workbench._number_input(track.emitter.get("aspect", 1.0),
+			Cuts.PARTICLE_ASPECT_MIN, 1.0, _set_aspect, 0.01)
+		aspect.name = &"ParticleLifetimeAspect"
+		aspect.tooltip_text = "粒の高さ÷幅。1では円、1より小さくすると細長くなり、回転が見えます。"
+		_add_row("縦横比", aspect)
+		var channel := OptionButton.new()
+		channel.name = &"ParticleLifetimeChannel"
+		_add_row("曲線", channel)
+		for id: String in Cuts.PARTICLE_LIFETIME_CHANNELS:
+			channel.add_item(Cuts.PARTICLE_LIFETIME_CHANNELS[id][0])
+			channel.set_item_metadata(channel.item_count - 1, id)
+		channel.item_selected.connect(func(i: int):
+			_channel = channel.get_item_metadata(i)
+			_selected = -1
+			_sync_lane())
+		var key_row := HBoxContainer.new()
+		add_child(key_row)
+		_keys = OptionButton.new()
+		_keys.name = &"ParticleLifetimeKeys"
+		_keys.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_keys.item_selected.connect(_pick_key)
+		key_row.add_child(_keys)
+		_add = workbench._button(key_row, "キーを足す", _add_key)
+		_add.name = &"ParticleLifetimeAdd"
+		_remove = workbench._button(key_row, "削除", _remove_key)
+		_remove.name = &"ParticleLifetimeRemove"
+		_key_time = workbench._number_input(0.0, 0.0, 100.0, _move_key, 0.1)
+		_key_time.name = &"ParticleLifetimeKeyTime"
+		_key_time.suffix = "%"
+		_add_row("キーの時刻", _key_time)
+		var value_row := HBoxContainer.new()
+		add_child(value_row)
+		var title := Label.new()
+		title.text = "キーの値"
+		value_row.add_child(title)
+		_value = workbench._number_input(0.0, 0.0, 400.0, _set_number, 0.1)
+		_value.name = &"ParticleLifetimeNumberValue"
+		_value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		value_row.add_child(_value)
+		_color = ColorPickerButton.new()
+		_color.name = &"ParticleLifetimeColorValue"
+		_color.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_color.color_changed.connect(_set_color)
+		value_row.add_child(_color)
+		_ease = Ease.new()
+		_ease.name = &"ParticleLifetimeEase"
+		_ease.hide()
+		add_child(_ease)
+		_ease.edit_started.connect(workbench._begin_edit_group)
+		_ease.edit_finished.connect(workbench._finish_edit_group)
+		_ease.changed.connect(_set_ease)
+		_refresh_births()
+		_sync_lane()
+
+	# 長い説明は欄に置かず、名前と設定が同じ行に収まるようにする。
+	func _add_row(caption: String, field: Control) -> void:
+		var row := HBoxContainer.new()
+		add_child(row)
+		var label := Label.new()
+		label.text = caption
+		row.add_child(label)
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(field)
+
+	# 帯自体のキーとは分けて、粒の経過割合だけを並べる。
+	func _lane() -> Array:
+		return track.emitter.get("lifetime_curves", {}).get(_channel, [])
+
+	func _sync_lane() -> void:
+		_guard = true
+		var spec: Array = Cuts.PARTICLE_LIFETIME_CHANNELS[_channel]
+		var keys := _lane()
+		_keys.clear()
+		for key: Array in keys:
+			_keys.add_item("%.1f%%" % (float(key[0]) * 100.0))
+		if keys.is_empty():
+			_keys.add_item("キーなし")
+		_keys.disabled = keys.is_empty()
+		_selected = clampi(_selected, 0, keys.size() - 1) if not keys.is_empty() else -1
+		_keys.select(maxi(_selected, 0))
+		_remove.disabled = _selected < 0
+		_key_time.editable = _selected >= 0
+		_value.editable = _selected >= 0
+		_color.disabled = _selected < 0
+		_color.visible = _channel == "color"
+		_value.visible = not _color.visible
+		_value.min_value = spec[1]
+		_value.max_value = spec[2]
+		_value.suffix = spec[4]
+		var key: Array = keys[_selected] if _selected >= 0 else [0.0, spec[3]]
+		_key_time.set_value_no_signal(float(key[0]) * 100.0)
+		if _color.visible:
+			_color.color = Color(key[1])
+		else:
+			_value.set_value_no_signal(float(key[1]))
+		_ease.visible = _selected >= 0 and _selected + 1 < keys.size()
+		if _ease.visible:
+			_ease.set_segment(key[2] if key.size() >= 3 else "linear", key[3] if key.size() >= 4 else null)
+		_add.disabled = keys.size() >= Cuts.PARTICLE_LIFETIME_MAX_KEYS
+		_guard = false
+		_refresh_preview()
+
+	func _pick_key(index: int) -> void:
+		_selected = index
+		_progress.value = float(_lane()[index][0]) * 100.0
+		_sync_lane()
+
+	func _add_key() -> void:
+		var at := _progress.value * 0.01
+		var keys := _lane()
+		if keys.size() >= Cuts.PARTICLE_LIFETIME_MAX_KEYS:
+			return
+		for index in keys.size():
+			if is_equal_approx(float(keys[index][0]), at):
+				_pick_key(index)
+				return
+		var look := Cuts.particle_lifetime_look(track.emitter, at)
+		var defaults := {"size": look.x * 100.0, "color": "#" + Cuts.particle_lifetime_tint(track.emitter, at).to_html(),
+			"opacity": look.y * 100.0, "rotation": look.z}
+		var key := [at, defaults[_channel], "linear"]
+		keys.append(key)
+		keys.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+		var curves: Dictionary = track.emitter.get("lifetime_curves", {})
+		curves[_channel] = keys
+		track.emitter.lifetime_curves = curves
+		_selected = keys.find(key)
+		_commit()
+		_sync_lane()
+
+	func _remove_key() -> void:
+		var keys := _lane()
+		keys.remove_at(_selected)
+		if keys.is_empty():
+			track.emitter.lifetime_curves.erase(_channel)
+			if track.emitter.lifetime_curves.is_empty():
+				track.emitter.erase("lifetime_curves")
+		_commit()
+		_sync_lane()
+
+	func _move_key(value: float) -> void:
+		if _guard or _selected < 0:
+			return
+		var keys := _lane()
+		var key: Array = keys[_selected]
+		var at := value * 0.01
+		for other: Array in keys:
+			if not is_same(key, other) and is_equal_approx(float(other[0]), at):
+				_key_time.set_value_no_signal(float(key[0]) * 100.0)
+				return
+		key[0] = at
+		keys.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+		_selected = keys.find(key)
+		_progress.value = value
+		_commit()
+		_sync_lane()
+
+	func _set_number(value: float) -> void:
+		if not _guard and _selected >= 0:
+			_lane()[_selected][1] = value
+			_commit()
+
+	func _set_color(value: Color) -> void:
+		if not _guard and _selected >= 0:
+			_lane()[_selected][1] = "#" + value.to_html()
+			_commit()
+
+	func _set_aspect(value: float) -> void:
+		if value == 1.0:
+			track.emitter.erase("aspect")
+		else:
+			track.emitter.aspect = value
+		_commit()
+
+	func _set_ease(kind: String, handles: Array) -> void:
+		if _guard or _selected < 0:
+			return
+		var key: Array = _lane()[_selected]
+		key.resize(4 if kind == "curve" else 3)
+		key[2] = kind
+		if kind == "curve":
+			key[3] = handles.duplicate()
+		_commit()
+
+	func _commit() -> void:
+		workbench._changed("粒の寿命の曲線を変更")
+		_refresh_preview()
+
+	# メニューから今のコマに実在する粒を選び、その粒の経過割合を下見に写す。
+	func _refresh_births() -> void:
+		_births.clear()
+		_preview_pose = Cuts.CHANNELS.particle.duplicate()
+		_preview_pose.merge(track.get("properties", {}), true)
+		if _preview_pose.color is String:
+			_preview_pose.color = Color(_preview_pose.color)
+		for frame: Dictionary in Cuts.sample(workbench.shot, workbench.time).particles:
+			if frame.id != track.id:
+				continue
+			_preview_pose = frame.pose
+			var ages: Array[float] = []
+			Cuts.particle_points(frame, null, ages)
+			for age: float in ages:
+				_births.add_item("粒 %d　%.1f%%" % [_births.item_count + 1, age * 100.0])
+				_births.set_item_metadata(_births.item_count - 1, age * 100.0)
+			break
+		_births.disabled = _births.item_count == 0
+		if _births.disabled:
+			_births.add_item("表示中の粒なし")
+		_births.select(-1 if not _births.disabled else 0)
+		if not _births.disabled:
+			_births.text = "粒を選ぶ…"
+		_refresh_preview()
+
+	func _refresh_preview(_value_ignored := 0.0) -> void:
+		var at := _progress.value * 0.01
+		var look := Cuts.particle_lifetime_look(track.emitter, at)
+		var tint: Color = _preview_pose.color * Cuts.particle_lifetime_tint(track.emitter, at)
+		tint.a *= look.y * clampf(float(_preview_pose.opacity), 0.0, 1.0)
+		_preview.show_particle(look, tint, float(_preview_pose.size), _progress.value)
+		if _ease.visible:
+			var keys := _lane()
+			var earlier := float(keys[_selected][0])
+			var later := float(keys[_selected + 1][0])
+			_ease.set_progress((at - earlier) / (later - earlier))
+
+
+# 本番と同じ色と形を、舞台のカメラから独立した小さな枠で確認する。
+class ParticleLifetimePreview extends Control:
+	var _look := Vector4.ZERO
+	var _tint := Color.TRANSPARENT
+	var _diameter := 0.0
+	var _age := 0.0
+	var _texture: GradientTexture2D
+
+	func _ready() -> void:
+		custom_minimum_size.y = 116
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_texture = Canvas._make_particle_texture()
+
+	func show_particle(look: Vector4, tint: Color, diameter: float, age: float) -> void:
+		_look = look
+		_tint = tint
+		_diameter = clampf(diameter * 0.25, 6.0, 27.0) * look.x
+		_age = age
+		queue_redraw()
+
+	func _draw() -> void:
+		var bounds := Rect2(Vector2.ZERO, size)
+		draw_rect(bounds, Color("#253443"))
+		if _diameter > 0.0 and _tint.a > 0.0:
+			Canvas.paint_lifetime_particle(self, _texture, size * 0.5,
+				Vector2(1.0, _look.w) * _diameter, _look.z, _tint, bounds)
+		draw_string(get_theme_default_font(), Vector2(8, 18), "粒の下見 %.1f%%" % _age, 0, -1, 14, Color.WHITE)
+
+
+
+# 素材と時間を閉じても、一粒の曲線をすぐに開ける。
+func _particle_lifetime_controls(track: Dictionary) -> void:
+	var toggle := _button(_fields, ("▾" if _lifetime_open else "▸") + " 粒の寿命の曲線", func():
+		_lifetime_open = not _lifetime_open
+		_rebuild())
+	toggle.name = &"ParticleLifetimeOpen"
+	toggle.tooltip_text = "帯のキーとは別に、一粒の寿命に沿う大きさ・色・不透明度・回転を編集します。"
+	if _lifetime_open:
+		var editor := ParticleLifetimeEditor.new()
+		editor.workbench = self
+		editor.track = track
+		_fields.add_child(editor)
+
+
+# 粒の発生や飛び方は、時刻ごとの色や発生位置とは別の欄に置く。
 func _particle_settings(emitter: Dictionary) -> void:
 	_button(_fields, "粒子のプリセット…", _open_particle_presets).name = &"ParticlePresets"
 	var grid := GridContainer.new()
