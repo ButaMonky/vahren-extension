@@ -20,11 +20,12 @@ const STRIKE_FIELDS := [
 	["hit_end", "SkillHitEnd", "判定終了（秒）", 0.01, 10.0],
 	["duration", "SkillDuration", "動作の長さ（秒）", 0.01, 10.0],
 ]
-const HOMING_FIELDS := [
+const PROJECTILE_FIELDS := [
 	["reach", "SkillReach", "発射できる射程（マス）", 0.05, 20.0],
 	["speed", "SkillShotSpeed", "弾の速さ（マス/秒）", 0.1, 120.0],
 	["distance", "SkillShotDistance", "弾が飛べる総距離（マス）", 0.1, 120.0],
 ]
+const PIERCING_HITS_FIELD := ["max_hits", "SkillShotMaxHits", "命中する上限（体）", 1.0, Skill.PIERCING_HITS_MAX, 1.0]
 const AREA_FIELDS := [
 	["reach", "SkillReach", "対象を決める射程（マス）", 0.05, 20.0],
 	["radius", "SkillRadius", "円の半径（マス）", 0.05, 8.0],
@@ -32,7 +33,8 @@ const AREA_FIELDS := [
 	["pulse_count", "SkillPulseCount", "発動回数", 1.0, Skill.PULSE_COUNT_MAX, 1.0],
 	["pulse_interval", "SkillPulseInterval", "発動の間隔（秒）", 0.10, 3.0],
 ]
-const PULSE_DEFAULTS := {"pulse_count": 1, "pulse_interval": Skill.PULSE_INTERVAL_DEFAULT}
+const FIELD_DEFAULTS := {"pulse_count": 1, "pulse_interval": Skill.PULSE_INTERVAL_DEFAULT,
+	"max_hits": Skill.PIERCING_HITS_DEFAULT}
 const SUMMON_FIELDS := [
 	["reach", "SkillReach", "発動を始める射程（マス）", 0.05, 20.0],
 	["windup", "SkillWindup", "発動までの溜め（秒）", 0.01, 10.0],
@@ -60,6 +62,9 @@ class SkillPreview extends Control:
 		get: return _matching_pulse(0)
 	var recent_pulse: int:
 		get: return _matching_pulse(PULSE_RECENT_TICKS)
+	var piercing_hit_count: int:
+		get:
+			return _hits_at(piercing_marks(), _piercing_traveled())
 
 	func _ready() -> void:
 		if skill.kind == "area_burst":
@@ -72,11 +77,11 @@ class SkillPreview extends Control:
 
 	# 回数を省いた古い文書は1回のまま扱う。
 	static func area_count(data: Dictionary) -> int:
-		return clampi(int(data.get("pulse_count", PULSE_DEFAULTS.pulse_count)), 1, Skill.PULSE_COUNT_MAX)
+		return clampi(int(data.get("pulse_count", FIELD_DEFAULTS.pulse_count)), 1, Skill.PULSE_COUNT_MAX)
 
 	static func area_frame(data: Dictionary, pulse: int) -> int:
 		return windup_frame(float(data.windup)
-			+ float(pulse) * float(data.get("pulse_interval", PULSE_DEFAULTS.pulse_interval)))
+			+ float(pulse) * float(data.get("pulse_interval", FIELD_DEFAULTS.pulse_interval)))
 
 	static func area_preview_duration(data: Dictionary) -> float:
 		return float(area_frame(data, area_count(data) - 1)) / PREVIEW_TICK_RATE + 0.25
@@ -202,6 +207,66 @@ class SkillPreview extends Control:
 		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
 			"静止した相手で下見　%.2f 秒　%s" % [time, status])
 
+	# 標的の例を飛距離内に並べる。最初の標的は狙える射程内に置く。
+	func piercing_marks() -> PackedFloat64Array:
+		var count := int(skill.get("max_hits", Skill.PIERCING_HITS_DEFAULT))
+		var distance := float(skill.distance)
+		var first := minf(float(skill.reach), distance / float(count + 1))
+		var spacing := (distance - first) / float(count)
+		var marks := PackedFloat64Array()
+		for i in count:
+			marks.append(first + float(i) * spacing)
+		return marks
+
+	# 発射直後は始点にあり、戦闘と同じ30刻みで直進する。
+	func _piercing_traveled() -> float:
+		var frames := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		return minf(float(skill.distance), float(frames) * float(skill.speed) / PREVIEW_TICK_RATE)
+
+	# 過去の再生に頼らず、その時刻までに通った標的だけを数える。
+	func _hits_at(targets: PackedFloat64Array, traveled: float) -> int:
+		var hits := 0
+		for target: float in targets:
+			if target > traveled + 0.0001:
+				break
+			hits += 1
+		return hits
+
+	# 射程と飛距離を別の印にし、通った標的は時刻に応じて明るくする。
+	func _draw_piercing(origin: Vector2) -> void:
+		var reach := float(skill.reach)
+		var distance := float(skill.distance)
+		var step := (size.x - 88.0) / maxf(4.0, maxf(reach, distance))
+		var aim := origin + Vector2(reach * step, 0)
+		var limit := origin + Vector2(distance * step, 0)
+		var targets := piercing_marks()
+		var traveled := _piercing_traveled()
+		var hits := _hits_at(targets, traveled)
+		var radius := clampf((distance - targets[0]) * step / float(targets.size()) * 0.34, 1.0, 6.0)
+		draw_dashed_line(origin, limit, Color("#526579"), 2.0)
+		draw_circle(origin, 6.0, Color("#70a8e2"))
+		draw_line(aim - Vector2(0, 25), aim - Vector2(0, 12), Color("#e89d59"), 2.0)
+		draw_line(limit + Vector2(0, 12), limit + Vector2(0, 25), Color("#70a8e2"), 2.0)
+		for i in targets.size():
+			var point := origin + Vector2(targets[i] * step, 0)
+			var hit := i < hits
+			draw_circle(point, radius, Color("#ffd78b") if hit else Color("#828e9b"),
+				hit, -1.0 if hit else 1.2, true)
+		var status := "発射" if time == 0.0 else "直進中"
+		if hits == targets.size():
+			status = "上限に達して消失"
+		elif traveled >= distance:
+			status = "飛距離を使い切り消失"
+		else:
+			var tip := origin + Vector2(traveled * step + 5.0, 0)
+			draw_line(tip - Vector2(13, 0), tip, Color("#a9fff1"), 2.0)
+			draw_line(tip - Vector2(5, -4), tip, Color("#a9fff1"), 2.0)
+			draw_line(tip - Vector2(5, 4), tip, Color("#a9fff1"), 2.0)
+		var font := get_theme_default_font()
+		draw_string(font, Vector2(12, 19), "上の印：発射の射程　下の印：飛距離　丸：標的の例")
+		draw_string(font, Vector2(12, size.y - 9),
+			"%.2f 秒　命中 %d／%d 体　%s" % [time, hits, targets.size(), status])
+
 	# 足場によって位置が変わる召喚は、術者と呼ぶ数の模式図にする。
 	func _draw_summon() -> void:
 		var center := Vector2(size.x * 0.5, size.y * 0.42)
@@ -224,6 +289,9 @@ class SkillPreview extends Control:
 		match skill.kind:
 			"homing_shot":
 				_draw_homing(origin)
+				return
+			"piercing_shot":
+				_draw_piercing(origin)
 				return
 			"area_burst":
 				_draw_area(origin)
@@ -257,6 +325,7 @@ func _ready() -> void:
 	layout.add_child(add_row)
 	_button(add_row, "槍突きを追加", _add_skill.bind("spear", "槍突き", Skill.spear))
 	_button(add_row, "追尾弾を追加", _add_skill.bind("homing", "追尾弾", Skill.homing_shot))
+	_button(add_row, "貫通弾を追加", _add_skill.bind("piercing", "貫通弾", Skill.piercing_shot))
 	_button(add_row, "範囲技を追加", _add_skill.bind("area", "範囲技", Skill.area_burst))
 	_button(add_row, "召喚を追加", _add_summon)
 	_settings = VBoxContainer.new()
@@ -375,7 +444,8 @@ func _show_skill(id: String) -> void:
 	var summoning: bool = skill.kind == "summon_wave"
 	var fields := STRIKE_FIELDS
 	match skill.kind:
-		"homing_shot": fields = HOMING_FIELDS
+		"homing_shot": fields = PROJECTILE_FIELDS
+		"piercing_shot": fields = PROJECTILE_FIELDS + [PIERCING_HITS_FIELD]
 		"area_burst": fields = AREA_FIELDS
 		"summon_wave": fields = SUMMON_FIELDS
 	for spec: Array in fields:
@@ -387,7 +457,7 @@ func _show_skill(id: String) -> void:
 		field.min_value = spec[3]
 		field.max_value = spec[4]
 		field.step = float(spec[5]) if spec.size() > 5 else 0.01
-		field.value = float(skill.get(spec[0], PULSE_DEFAULTS.get(spec[0], spec[3])))
+		field.value = float(skill.get(spec[0], FIELD_DEFAULTS.get(spec[0], spec[3])))
 		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		grid.add_child(field)
 		numbers[spec[0]] = field
@@ -419,7 +489,7 @@ func _show_skill(id: String) -> void:
 		numbers.pulse_interval.editable = SkillPreview.area_count(skill) > 1
 	for key: String in numbers:
 		numbers[key].value_changed.connect(func(value: float):
-			skill[key] = int(value) if key in ["count", "alive_cap", "pulse_count"] else value
+			skill[key] = int(value) if key in ["count", "alive_cap", "pulse_count", "max_hits"] else value
 			if strike:
 				_limits(numbers, skill)
 			elif summoning:
@@ -436,6 +506,8 @@ func _show_skill(id: String) -> void:
 func _preview_duration(skill: Dictionary) -> float:
 	if skill.kind == "homing_shot":
 		return minf(float(skill.reach), float(skill.distance)) / float(skill.speed) + 0.1
+	if skill.kind == "piercing_shot":
+		return float(skill.distance) / float(skill.speed) + 0.1
 	if skill.kind == "area_burst":
 		return SkillPreview.area_preview_duration(skill)
 	if skill.kind == "summon_wave":

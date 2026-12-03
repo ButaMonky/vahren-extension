@@ -47,6 +47,7 @@ var sprite_ms := 0.0                            # 測定用：描く物を集め
 var _grid_layer: GridLayer
 var _hp_layer: HpLayer
 var _homing_layer: HomingLayer
+var _piercing_layer: PiercingLayer
 var _area_burst_layer: AreaBurstLayer
 var _zone_layer: ZoneLayer
 const TerrainAmbient := preload("terrain_ambient.gd")
@@ -269,6 +270,32 @@ class HomingLayer extends Node2D:
 				draw_circle(point, 3.0, Color("#b9fff2"), true, -1, true)
 
 
+# 貫通弾の向きを読み、地図上で進行方向の分かる短い弾を描く。
+class PiercingLayer extends Node2D:
+	var view
+	var bolts := PackedFloat32Array()
+
+	func refresh() -> void:
+		var next: PackedFloat32Array = view.sim.native.get_piercing_shots()
+		if not next.is_empty() or not bolts.is_empty():
+			bolts = next
+			queue_redraw()
+
+	func _draw() -> void:
+		for i in range(0, bolts.size(), 4):
+			var x := bolts[i]
+			var y := bolts[i + 1]
+			var height: float = view.renderer.ground_at(x, y)
+			var tip: Vector2 = view.world(x, y, height) - Vector2(0, 9)
+			if not view.cull_rect.grow(18).has_point(tip):
+				continue
+			var foot: Vector2 = view.world(x - bolts[i + 2] * 0.55, y - bolts[i + 3] * 0.55, height)
+			var tail := foot - Vector2(0, 9)
+			draw_line(tail, tip, Color(0.86, 0.48, 0.19, 0.42), 7.0, true)
+			draw_line(tail, tip, Color("#ffe6ae"), 2.5, true)
+			draw_circle(tip, 2.5, Color("#fff2cd"), true, -1, true)
+
+
 # 範囲技の位置を地面に表示し、連続技の発動ごとに円を短く光らせる。
 class AreaBurstLayer extends Node2D:
 	const SEGMENTS := 32
@@ -370,6 +397,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	for ch in get_children():
 		ch.queue_free()
 	_homing_layer = null
+	_piercing_layer = null
 	_area_burst_layer = null
 	_sprites = null
 	renderer = SlopeRenderer.new()
@@ -444,6 +472,11 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		_homing_layer.view = self
 		_homing_layer.z_index = 3
 		add_child(_homing_layer)
+	if sim.native.has_method("get_piercing_shots") and sim.types.any(func(type: Dictionary) -> bool: return type.has("piercing_shot")):
+		_piercing_layer = PiercingLayer.new()
+		_piercing_layer.view = self
+		_piercing_layer.z_index = 3
+		add_child(_piercing_layer)
 	if sim.types.any(func(type: Dictionary) -> bool: return type.has("area_burst")) and sim.native.has_method("get_area_bursts"):
 		_area_burst_layer = AreaBurstLayer.new()
 		_area_burst_layer.view = self
@@ -1460,6 +1493,8 @@ func advance(delta: float) -> void:
 	_hp_layer.queue_redraw()
 	if _homing_layer != null:
 		_homing_layer.refresh()
+	if _piercing_layer != null:
+		_piercing_layer.refresh()
 	if _area_burst_layer != null:
 		_area_burst_layer.refresh()
 	# 描く物を C++ で集めて、MultiMesh に詰める

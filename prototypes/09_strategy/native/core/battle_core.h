@@ -9,6 +9,7 @@
 //  - 位置はマス単位（1マス = 1.0）。高さは整数（0〜255）
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -85,6 +86,22 @@ struct HomingShot {
 	float left = 0;
 };
 
+constexpr int PIERCING_SHOT_MAX_HITS = 32;
+struct PiercingDef {
+	float speed = 0, distance = 0;
+	int max_hits = 3;
+};
+
+struct PiercingShot {
+	int source, launched;
+	Vec2 origin, direction;
+	double traveled = 0;
+	int hit_count = 0;
+	std::array<int, PIERCING_SHOT_MAX_HITS> hit_ids{};
+
+	Vec2 position() const { return origin + direction * (float)traveled; }
+};
+
 struct AreaBurstDef {
 	float radius = 0;
 	double windup = 0;
@@ -105,6 +122,7 @@ struct SummonWave {
 struct UnitType {
 	FixedStrike fixed_strike;
 	HomingDef homing;
+	PiercingDef piercing;
 	AreaBurstDef area_burst;
 	SummonWave summon_wave;
 	float hp = 1, atk = 1, def = 0, reach = 0.3f, cooldown = 1, speed = 1, radius = 0.5f;
@@ -280,6 +298,7 @@ public:
 	std::vector<Squad> squads;
 	std::vector<Event> events;
 	const std::vector<HomingShot> &homing_shots() const { return shots; }
+	const std::vector<PiercingShot> &piercing_shots() const { return piercings; }
 	int area_burst_count() const { return pending_area_bursts; }
 	int summon_cast_count() const { return pending_summons; }
 	const std::vector<AreaImpact> &area_impacts() const { return impacts; }
@@ -314,6 +333,9 @@ private:
 	float dt = 1.0f / 30.0f;
 	bool has_fixed_strikes = false;
 	std::vector<HomingShot> shots;
+	std::vector<PiercingShot> piercings;
+	// 貫通弾が進む刻みだけ、移動後の位置で区画を作る。
+	std::vector<int> piercing_head, piercing_next, piercing_cells;
 	int pending_area_bursts = 0;
 	int pending_summons = 0;
 	std::vector<AreaImpact> impacts;
@@ -368,6 +390,8 @@ private:
 	bool can_attack(const Unit &u, const Unit &o) const;
 	void attack(Unit &u, Unit &o, bool impact_only = false);
 	void advance_homing_shots();
+	float build_piercing_grid();
+	void advance_piercing_shots();
 	void advance_area_bursts();
 	void resolve_summon_waves();
 	std::vector<Vec2> summon_positions(const Unit &source, const UnitType &child, int count) const;
