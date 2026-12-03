@@ -8,6 +8,7 @@ const Flow := preload("scenario_event.gd")
 const Player := preload("scenario_event_view.gd")
 const Shot := preload("cutscene_editor.gd")
 const Composition := preload("cutscene_composition.gd")
+const Cuts := preload("cutscene_sample.gd")
 
 var scenario := {}
 var event_index := -1
@@ -15,6 +16,8 @@ var node_index := -1
 var _events: OptionButton
 var _nodes: ItemList
 var _new_kind: OptionButton
+var _duplicate_event_button: Button
+var _duplicate_scene_button: Button
 var _fields: VBoxContainer
 var _status: Label
 var _shot: Shot
@@ -42,6 +45,8 @@ func _ready() -> void:
 	_events.item_selected.connect(func(i: int): select_event(i))
 	bar.add_child(_events)
 	_button(bar, "イベントを足す", add_event)
+	_duplicate_event_button = _button(bar, "イベントを複製", duplicate_event)
+	_duplicate_event_button.name = &"StoryDuplicateEvent"
 	_button(bar, "下見", _play)
 	_button(bar, "地図に戻る", func(): close_requested.emit())
 	var body := HSplitContainer.new()
@@ -62,6 +67,8 @@ func _ready() -> void:
 		_new_kind.set_item_metadata(_new_kind.item_count - 1, id)
 	create.add_child(_new_kind)
 	_button(create, "場面を足す", func(): add_node(String(_new_kind.get_selected_metadata())))
+	_duplicate_scene_button = _button(nav, "場面を複製", duplicate_scene)
+	_duplicate_scene_button.name = &"StoryDuplicateScene"
 	_button(nav, "この場面を削除…", _confirm_delete)
 	var detail := HSplitContainer.new()
 	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -88,17 +95,19 @@ func _node() -> Dictionary:
 	return _event().nodes[node_index] if node_index >= 0 else {}
 
 
-func select_event(i: int) -> void:
+func select_event(i: int, scene := 0) -> void:
 	event_index = i
+	_duplicate_event_button.disabled = i < 0
 	_events.clear()
 	for event: Dictionary in scenario.get("events", []):
 		_events.add_item(event.get("name", event.id))
 	_events.select(i)
-	select_node(0 if i >= 0 else -1)
+	select_node(scene if i >= 0 else -1)
 
 
 func select_node(i: int) -> void:
 	node_index = i
+	_duplicate_scene_button.disabled = i < 0
 	_nodes.clear()
 	for node: Dictionary in _event().get("nodes", []):
 		_nodes.add_item("%s　%s" % [Flow.NODE_KINDS[node.kind], node.get("title", node.id)])
@@ -115,6 +124,55 @@ func add_event() -> void:
 		{"id": "opening", "kind": "dialogue", "speaker": "", "text": "", "next": "ending"},
 		{"id": "ending", "kind": "end", "text": ""}]})
 	select_event(scenario.events.size() - 1)
+	_changed()
+
+
+# 分岐と開始場面は同じIDを使い、複製した演出内の同じイベントへの参照だけ移す。
+func duplicate_event() -> void:
+	var original := _event()
+	if original.is_empty():
+		return
+	var copy := original.duplicate(true)
+	var origin_id: String = original.id
+	var copy_id := _new_id("event", scenario.events)
+	copy.id = copy_id
+	copy.name = "%s（複製）" % original.get("name", origin_id)
+	for node: Dictionary in copy.nodes:
+		if node.kind == "shot":
+			_move_local_shot_refs(node.shot, origin_id, copy_id, 0)
+	var index := event_index + 1
+	scenario.events.insert(index, copy)
+	select_event(index, node_index)
+	_changed()
+
+
+# 別イベントを指す演出はそのまま。帯に埋め込んだ演出の内側も調べる。
+func _move_local_shot_refs(shot: Dictionary, origin: String, target: String, depth: int) -> void:
+	if depth > Cuts.COMPOSITION_MAX_DEPTH:
+		return
+	for value: Variant in shot.get("tracks", []):
+		if not value is Dictionary or value.get("kind") != Cuts.COMPOSITION:
+			continue
+		var ref: Variant = value.get("shot_ref")
+		if ref is Dictionary and ref.get("event") == origin:
+			ref.event = target
+		var embedded: Variant = value.get("shot")
+		if embedded is Dictionary:
+			_move_local_shot_refs(embedded, origin, target, depth + 1)
+
+
+# 置く順番だけを変え、元の場面に向かう選択肢や開始位置を付け替えない。
+func duplicate_scene() -> void:
+	var original := _node()
+	if original.is_empty():
+		return
+	var event := _event()
+	var copy := original.duplicate(true)
+	copy.id = _new_id(original.kind, event.nodes)
+	copy.title = "%s（複製）" % original.get("title", original.id)
+	var index := node_index + 1
+	event.nodes.insert(index, copy)
+	select_node(index)
 	_changed()
 
 
@@ -362,12 +420,13 @@ func _label(parent: Container, value: String, fs := 16) -> Label:
 	return label
 
 
-func _button(parent: Container, label: String, callback: Callable) -> void:
+func _button(parent: Container, label: String, callback: Callable) -> Button:
 	var button := Button.new()
 	button.text = label
 	button.custom_minimum_size.y = 34
 	button.pressed.connect(callback)
 	parent.add_child(button)
+	return button
 
 
 func _text(label: String, value: String, callback: Callable) -> void:
