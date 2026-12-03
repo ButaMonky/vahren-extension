@@ -32,6 +32,11 @@ static func _inspect_range(shot: Dictionary, from: float, until: float, lengths:
 				if at >= 0.0:
 					warnings.append({"track": i, "time": at,
 						"message": "音「%s」はここから音源の範囲外です。" % _title(track)})
+			Cuts.PARTICLE:
+				if track.has("bone_emitter"):
+					var problem := Cuts.BoneEmitters.binding_problem(shot, track, _rig_for_check.bind(lengths))
+					if not problem.is_empty():
+						warnings.append({"track":i, "time":start, "message":problem})
 			Cuts.COMPOSITION:
 				# 参照先の場面は作品検査がその定義を直接案内する。
 				if track.has("shot"):
@@ -62,6 +67,17 @@ static func _inspect_range(shot: Dictionary, from: float, until: float, lengths:
 static func _title(track: Dictionary) -> String:
 	var label := String(track.get("title", "")).strip_edges()
 	return String(track.id) if label.is_empty() else label
+
+
+# 同じ外部ファイルを参照する発生器を続けて検査しても、骨の定義は一度読む。
+static func _rig_for_check(source: String, shared: Dictionary) -> Dictionary:
+	if not source.ends_with(".json"):
+		return {}
+	var path := Rig.image_path(Canvas.SOURCE_BASE, source)
+	var key := ["rig", path]
+	if not shared.has(key):
+		shared[key] = Rig.load_file(path)
+	return shared[key]
 
 
 # 分割前の素材時計を含め、音源が尽きた後も音量がある帯を見つける。
