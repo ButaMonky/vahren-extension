@@ -122,6 +122,9 @@ func add_node(kind: String) -> void:
 	if event.is_empty():
 		_status.text = "先にイベントを足してください。"
 		return
+	if kind == "battle" and scenario.bases.is_empty():
+		_status.text = "先に出撃先の拠点を作ってください。"
+		return
 	var node := {"id": _new_id(kind, event.nodes), "kind": kind}
 	var next: String = event.start
 	for candidate: Dictionary in event.nodes:
