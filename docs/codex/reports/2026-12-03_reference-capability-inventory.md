@@ -12,7 +12,8 @@
 | `ray`、`bom` | 通過した敵に順に当たる弾と、固定の円で複数の敵に当たる技 | 本作の貫通弾と範囲技は制作・通常戦闘を確認。飛ぶ時間のない光線と弾からの派生は今後。[PR #180](https://github.com/ButaMonky/vahren-extension/pull/180) [PR #188](https://github.com/ButaMonky/vahren-extension/pull/188) |
 | `summon` | 味方を呼ぶ技。出現セル、足場、上限、戦闘終了時の扱いを試す | [#181](https://github.com/ButaMonky/vahren-extension/pull/181) で本作のエディター・通常戦闘・戦闘後の集計を確認 |
 | `heal` | 射程内で体力を最も失った味方を選んで回復する。最大体力で止める | 本作で設定、対象の優先順、実戦の数値表示を確認。[PR #192](https://github.com/ButaMonky/vahren-extension/pull/192) |
-| `status` | 命中で状態を付け、重複と解除を試す | 設定を確認。元作品の詳細の動作と、本作で任意の技に割り当てる操作は未確認 |
+| `status` | 命中で状態を付け、重複と解除を試す | 設定を確認。元作品の詳細な動作は未確認。本作は対応する攻撃技に命中時の毒・冷えを割り当て、通常戦闘で確認。[PR #198](https://github.com/ButaMonky/vahren-extension/pull/198) |
+| 本作の追加見本 | 外周で跳ね返る弾、近くの敵へ飛び移る連鎖弾、足元に設置して繰り返し当たる技 | 保存と通常戦闘を確認。[PR #200](https://github.com/ButaMonky/vahren-extension/pull/200) [PR #204](https://github.com/ButaMonky/vahren-extension/pull/204) [PR #206](https://github.com/ButaMonky/vahren-extension/pull/206) |
 | `charge`、`gun_delay`、`delay` | 溜めの発動・中断、移動しながらの技。再生目盛りと実戦の時刻を照らす | 設定を確認。意味はプレイで検証する |
 
 調査用の `Vahren.exe` に Windows 7 互換モードを設定し、起動と読み込み画面まで確認した。
@@ -22,7 +23,9 @@
 | 分野 | 参考にした資料 | 本作で確かめる操作 |
 | --- | --- | --- |
 | Mohoの骨・メッシュ | [公式講座](https://moho.lostmarble.com/blogs/news/learning-moho-from-beginner-to-expert-a-free-course-created-by-the-moho-team-and-chad-troftgruben)、[四隅](https://www.youtube.com/watch?v=TqvUq85FHMg)、[骨に連動する補正](https://www.youtube.com/watch?v=eQGLqROjatU) | 布の一部を固定して形を曲げる。手で支点と影響度を直し、枠と人物を別々に変形する |
-| After Effectsの合成 | [合成・描画順](https://helpx.adobe.com/after-effects/desktop/work-with-compositions/precomposing-and-nesting/precomposing-nesting-pre-rendering.html)、[トラックマット](https://helpx.adobe.com/after-effects/using/track-mattes-and-traveling-mattes.html) | 本作では立ち絵が枠の上に重なる表示と、背景・立ち絵を描いてから指定範囲だけ白黒に変える操作を確認。シルエットの差し替え、水面のゆがみ、形を使うマスクは今後。[PR #186](https://github.com/ButaMonky/vahren-extension/pull/186) [PR #191](https://github.com/ButaMonky/vahren-extension/pull/191) |
+| After Effectsの合成 | [合成・描画順](https://helpx.adobe.com/after-effects/desktop/work-with-compositions/precomposing-and-nesting/precomposing-nesting-pre-rendering.html)、[トラックマット](https://helpx.adobe.com/after-effects/using/track-mattes-and-traveling-mattes.html) | 本作では立ち絵が枠の上に重なる表示と、背景・立ち絵を描いてから指定範囲だけ白黒に変える操作を確認。立ち絵の影絵は [#201](https://github.com/ButaMonky/vahren-extension/pull/201) で確認。水面のゆがみと形を使うマスクが残る。[PR #186](https://github.com/ButaMonky/vahren-extension/pull/186) [PR #191](https://github.com/ButaMonky/vahren-extension/pull/191) |
 | 時間操作と描画の負荷 | [After Effectsの時間操作](https://helpx.adobe.com/after-effects/using/time-stretching-time-remapping.html)、[Godotの画面読み取り](https://docs.godotengine.org/en/stable/tutorials/shaders/screen-reading_shaders.html)、[粒子](https://docs.godotengine.org/en/stable/classes/class_gpuparticles2d.html) | 既存の帯・キー・コマ表を共用。映像とゲームの判定を同じ時刻で下見し、巻き戻した状態も一致することを別々に確認。1920×1080で連続ドラッグ中の遅いフレームを測る |
+
+「粒子」トラックを、見本「灯のともる街」のランタンに使用。放出中の粒は秒を戻しても同じ位置に戻る。戦略・戦闘で同じ演出を使える。[試験と計測](2026-12-03_cutscene-particles.md)
 
 対応表の設定名は機能を調べる手掛かりで、本作のデータ形式は個別に決める。
