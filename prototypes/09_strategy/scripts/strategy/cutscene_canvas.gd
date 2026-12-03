@@ -23,6 +23,9 @@ var _rigs := {}
 var _sounds := {}
 var _playing := {}
 var _audio_origins := {}
+var _preview_hidden := {}
+var _preview_muted := {}
+var _preview_solo := ""
 var _ripple_layer: Control
 var _ripples: Array[Dictionary] = []
 var _glow_layer: Control
@@ -114,20 +117,36 @@ func present(document: Dictionary) -> void:
 	seek(0.0)
 
 
+# 編集画面にだけ、保存する場面を変更せず一時表示と試聴を指定する。
+func set_preview_tracks(hidden: Dictionary, muted: Dictionary, solo: String) -> void:
+	_preview_hidden = hidden.duplicate()
+	_preview_muted = muted.duplicate()
+	_preview_solo = solo
+
+
 func seek(time: float, playing := false) -> void:
 	var at := clampf(time, 0.0, float(shot.get("duration", 0)))
 	var rewind := at < seconds
+	var preview := not _preview_hidden.is_empty() or not _preview_muted.is_empty() or not _preview_solo.is_empty()
+	var document := shot
+	if not _preview_hidden.is_empty():
+		document = shot.duplicate()
+		# カメラ等は他の帯へ戻れるよう、絵を決める前に外す。参照の帯は音を残す。
+		document.tracks = shot.get("tracks", []).filter(func(track: Dictionary) -> bool:
+			return track.kind == Cuts.COMPOSITION or not _preview_hidden.has(track.id))
 	var sounds: Array = []
-	var frame := _sample_frame(shot, at, [], sounds, playing, true)
+	var frame := _sample_frame(document, at, [], sounds, playing, true, preview)
 	_apply_frame(frame, _composition_resolution(frame.count))
 	_sync_audio(sounds, at, rewind)
 
 
 # 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
-func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool) -> Dictionary:
+func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool, preview := false) -> Dictionary:
 	var pose := Cuts.sample(document, at)
 	if playing:
 		for sound: Dictionary in pose.audio:
+			if preview and not _preview_audio_enabled(sound.id):
+				continue
 			var playback_id: String = sound.get("playback_id", sound.id)
 			if path.is_empty() and playback_id == sound.id:
 				sounds.append(sound)
@@ -147,14 +166,24 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 	for fragment: Dictionary in pose.get("compositions", []):
 		var mask: Dictionary = fragment.get("mask", {})
 		var show_child := draw_branch and float(fragment.opacity) > 0.0 and _mask_available(mask)
-		if not playing and not show_child:
+		if preview and _preview_hidden.has(fragment.id):
+			show_child = false
+		var play_child := playing and (not preview or _preview_solo.is_empty())
+		if not play_child and not show_child:
 			continue
-		var child_path := path + [fragment.get("playback_id", fragment.id)] if playing else []
-		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, playing, show_child)
+		var child_path := path + [fragment.get("playback_id", fragment.id)] if play_child else []
+		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child)
 		if show_child:
 			children.append({"id": fragment.id, "shot": fragment.shot, "frame": child, "mask": mask, "opacity": fragment.opacity})
 			count += child.count + 1
 	return {"pose": pose, "children": children, "time": at, "count": count}
+
+
+# 単独試聴中は選んだ音を優先し、解除するとそれまでの消音に戻る。
+func _preview_audio_enabled(id: String) -> bool:
+	if not _preview_solo.is_empty():
+		return id == _preview_solo
+	return not _preview_muted.has(id)
 
 
 # 一画面あたりの解像度をそろえ、同時に使う描画面の合計を1080p四枚分に抑える。
