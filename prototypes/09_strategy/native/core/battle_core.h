@@ -85,9 +85,20 @@ struct HomingShot {
 	float left = 0;
 };
 
+struct AreaBurstDef {
+	float radius = 0;
+	double windup = 0;
+};
+
+struct AreaImpact {
+	Vec2 center;
+	float radius = 0, damage = 0;
+};
+
 struct UnitType {
 	FixedStrike fixed_strike;
 	HomingDef homing;
+	AreaBurstDef area_burst;
 	float hp = 1, atk = 1, def = 0, reach = 0.3f, cooldown = 1, speed = 1, radius = 0.5f;
 	bool ranged = false;
 	bool fly = false;
@@ -147,8 +158,15 @@ struct StrikeState {
 	bool hit = false;
 };
 
+struct AreaBurstState {
+	int start_tick = -1, impact_tick = -1;
+	Vec2 center;
+	float radius = 0;
+};
+
 struct Unit {
 	StrikeState strike;
+	AreaBurstState area_burst;
 	int id = 0, team = 0, type = 0, squad = -1;
 	Vec2 pos, facing{1, 0}, slot;         // slot = 隊列の中の位置（x = 前後、y = 左右）
 	float hp = 1, max_hp = 1, cooldown = 0, radius = 0.5f;
@@ -179,7 +197,7 @@ struct Squad {
 // 表示側へ渡す「この刻みに起きたこと」
 // 効果による体力増減は EV_EFFECT で通知する。b は対象、value は増減量。
 enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4 };
-constexpr int HIT_HOMING = 4;  // 命中の光だけ出し、発射位置からの攻撃線は描かない。
+constexpr int HIT_IMPACT_ONLY = 4;  // 追尾弾や範囲技は命中の光だけ出し、攻撃線は描かない。
 struct Event {
 	int type = 0, a = 0, b = 0, flags = 0;   // HIT: a=攻撃した b=された flags=1:飛び道具 2:高所  DEATH: a  PROMOTE: a=部隊 b=新しい隊長  HAZARD: b=受けた value=ダメージ
 	float value = 0;
@@ -250,6 +268,8 @@ public:
 	std::vector<Squad> squads;
 	std::vector<Event> events;
 	const std::vector<HomingShot> &homing_shots() const { return shots; }
+	int area_burst_count() const { return pending_area_bursts; }
+	const std::vector<AreaImpact> &area_impacts() const { return impacts; }
 	int tick = 0;
 	int winner = -1;                      // -1:続行中 0:青の勝ち 1:赤の勝ち 2:時間切れ
 	int alive_count(int team) const;
@@ -281,6 +301,8 @@ private:
 	float dt = 1.0f / 30.0f;
 	bool has_fixed_strikes = false;
 	std::vector<HomingShot> shots;
+	int pending_area_bursts = 0;
+	std::vector<AreaImpact> impacts;
 
 	// 空間グリッド（1マス = 1区画）
 	std::vector<int> head, next;
@@ -330,8 +352,9 @@ private:
 	void update_unit(Unit &u);
 	void resolve_fixed_strike(Unit &u);
 	bool can_attack(const Unit &u, const Unit &o) const;
-	void attack(Unit &u, Unit &o, bool homing = false);
+	void attack(Unit &u, Unit &o, bool impact_only = false);
 	void advance_homing_shots();
+	void advance_area_bursts();
 	void move_to(Unit &u, Vec2 goal, float mult);
 	void separate();
 	void push_pair(Unit &a, Unit &b);

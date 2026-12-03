@@ -47,6 +47,7 @@ var sprite_ms := 0.0                            # 測定用：描く物を集め
 var _grid_layer: GridLayer
 var _hp_layer: HpLayer
 var _homing_layer: HomingLayer
+var _area_burst_layer: AreaBurstLayer
 var _zone_layer: ZoneLayer
 const TerrainAmbient := preload("terrain_ambient.gd")
 var ambient_cells := TerrainAmbient.Cells.new()
@@ -268,6 +269,62 @@ class HomingLayer extends Node2D:
 				draw_circle(point, 3.0, Color("#b9fff2"), true, -1, true)
 
 
+# 範囲技の溜め中だけ、計算で固定された半径を地面に沿って表示する。
+class AreaBurstLayer extends Node2D:
+	const SEGMENTS := 32
+	var view
+	var marks := PackedFloat32Array()
+	var _tick := -1
+
+	func refresh() -> void:
+		var tick: int = view.sim.tick
+		if _tick == tick:
+			return
+		_tick = tick
+		var next: PackedFloat32Array = view.sim.native.get_area_bursts()
+		var shape_changed := next.size() != marks.size()
+		if not shape_changed:
+			for i in range(0, next.size(), 5):
+				if next[i + 1] != marks[i + 1] or next[i + 2] != marks[i + 2] or next[i + 3] != marks[i + 3]:
+					shape_changed = true
+					break
+		marks = next
+		if shape_changed:
+			queue_redraw()
+
+	# 地面の描き直しが円の範囲に触れたときだけ、円の高さを取り直す。
+	func ground_changed(cells: Rect2i) -> void:
+		if not is_visible_in_tree():
+			return
+		var changed := Rect2(cells)
+		for i in range(0, marks.size(), 5):
+			var center := Vector2(marks[i + 1], marks[i + 2])
+			var extent := Vector2.ONE * marks[i + 3]
+			if changed.intersects(Rect2(center - extent, extent * 2.0), true):
+				queue_redraw()
+				return
+
+	func _draw() -> void:
+		for i in range(0, marks.size(), 5):
+			var center := Vector2(marks[i + 1], marks[i + 2])
+			var radius := marks[i + 3]
+			var origin := _ground(center)
+			var ring := PackedVector2Array()
+			ring.resize(SEGMENTS + 1)
+			for j in SEGMENTS:
+				ring[j] = _ground(center + Vector2.from_angle(TAU * float(j) / SEGMENTS) * radius)
+			ring[SEGMENTS] = ring[0]
+			draw_polyline(ring, Color(0.16, 0.08, 0.05, 0.9), 4.0, true)
+			draw_polyline(ring, Color("#ffc17c"), 2.0, true)
+			draw_circle(origin, 3.0, Color("#ffead2"), true, -1.0, true)
+
+	func _ground(point: Vector2) -> Vector2:
+		var x := clampf(point.x, 0.0, float(view.sim.map.width) - 0.01)
+		var y := clampf(point.y, 0.0, float(view.sim.map.height) - 0.01)
+		var height: float = view.renderer.ground_at(x, y)
+		return view.world(point.x, point.y, height)
+
+
 class GridLayer extends Node2D:
 	var view
 	func _draw() -> void:
@@ -289,6 +346,8 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	step = ts.step_px
 	for ch in get_children():
 		ch.queue_free()
+	_homing_layer = null
+	_area_burst_layer = null
 	_sprites = null
 	renderer = SlopeRenderer.new()
 	renderer.setup(sim.map, ts, int(sim.rules["max_step"]))
@@ -357,11 +416,16 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_hp_layer.view = self
 	_hp_layer.z_index = 3
 	add_child(_hp_layer)
-	if sim.types.any(func(type: Dictionary) -> bool: return type.has("homing_shot")):
+	if sim.types.any(func(type: Dictionary) -> bool: return type.has("homing_shot")) and sim.native.has_method("get_homing_shots"):
 		_homing_layer = HomingLayer.new()
 		_homing_layer.view = self
 		_homing_layer.z_index = 3
 		add_child(_homing_layer)
+	if sim.types.any(func(type: Dictionary) -> bool: return type.has("area_burst")) and sim.native.has_method("get_area_bursts"):
+		_area_burst_layer = AreaBurstLayer.new()
+		_area_burst_layer.view = self
+		_area_burst_layer.z_index = 3
+		add_child(_area_burst_layer)
 
 
 # 深度の絵を作る。背景と同じ大きさの、画面に出ない絵に一度だけ描く
@@ -1286,6 +1350,8 @@ func _apply_terrain_changes() -> void:
 	var tq := Time.get_ticks_usec()
 	var r2 := renderer.update_cells(cells)
 	var t_upd := (Time.get_ticks_usec() - tq) / 1000.0
+	if _area_burst_layer != null:
+		_area_burst_layer.ground_changed(r2)
 	var after := renderer.screen_rect(r2, off)
 	var scr := before.merge(after).grow(2)
 	_patch_rect = scr if not _patch_rect.has_area() else _patch_rect.merge(scr)
@@ -1369,6 +1435,8 @@ func advance(delta: float) -> void:
 	_hp_layer.queue_redraw()
 	if _homing_layer != null:
 		_homing_layer.refresh()
+	if _area_burst_layer != null:
+		_area_burst_layer.refresh()
 	# 描く物を C++ で集めて、MultiMesh に詰める
 	var sel := PackedInt32Array()
 	for sid in selected:

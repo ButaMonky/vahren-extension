@@ -275,7 +275,7 @@ void SpriteBatcher::consume_events() {
 		if (e.b >= 0 && e.b < (int)flash.size()) {
 			flash[e.b] = 0.12f;
 		}
-		if ((e.flags & vx::HIT_HOMING) != 0 || (int)fx.size() >= MAX_FX) {
+		if ((e.flags & vx::HIT_IMPACT_ONLY) != 0 || (int)fx.size() >= MAX_FX) {
 			continue;
 		}
 		Fx f;

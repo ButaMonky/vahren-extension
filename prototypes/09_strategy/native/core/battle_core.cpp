@@ -89,6 +89,8 @@ void Battle::begin(uint64_t seed) {
 	units.clear();
 	has_fixed_strikes = false;
 	shots.clear();
+	pending_area_bursts = 0;
+	impacts.clear();
 	squads.clear();
 	events.clear();
 	tick = 0;
@@ -321,6 +323,7 @@ uint32_t Battle::effects_at(Vec2 p, bool fly) const {
 // ---- 1刻み ----
 void Battle::step() {
 	events.clear();
+	impacts.clear();
 	if (winner != -1) {
 		return;
 	}
@@ -355,6 +358,9 @@ void Battle::step() {
 	if (!shots.empty()) {
 		advance_homing_shots();
 	}
+	if (pending_area_bursts > 0) {
+		advance_area_bursts();
+	}
 	double t4 = now_us();
 	prof[0] += t1 - t0;
 	prof[1] += t2 - t1;
@@ -370,6 +376,12 @@ void Battle::step() {
 	check_end();
 	if (winner != -1) {
 		shots.clear();
+		if (pending_area_bursts > 0) {
+			for (Unit &u : units) {
+				u.area_burst = {};
+			}
+			pending_area_bursts = 0;
+		}
 	}
 }
 
@@ -452,7 +464,8 @@ void Battle::build_grid() {
 }
 
 int Battle::nearest_enemy(const Unit &u, float r) const {
-	const bool homing = types[u.type].homing.speed > 0;
+	const UnitType &type = types[u.type];
+	const bool needs_live_target = type.homing.speed > 0 || type.area_burst.windup > 0;
 	int best = -1;
 	float best_d = r;
 	int g0x = std::clamp((int)(u.pos.x - r), 0, W - 1);
@@ -464,7 +477,7 @@ int Battle::nearest_enemy(const Unit &u, float r) const {
 			int i = head[gy * W + gx];
 			while (i >= 0) {
 				const Unit &o = units[i];
-				if (o.team != u.team && (!homing || o.alive) && (!o.fixed || o.auto_target || ordered_target(u, o))
+				if (o.team != u.team && (!needs_live_target || o.alive) && (!o.fixed || o.auto_target || ordered_target(u, o))
 						&& (o.fixed || o.fly || !melee_walker(u) || same_region(u, o))) {
 					float d = u.pos.distance_to(o.pos) - o.radius - u.radius;
 					if (d < best_d || (d == best_d && best >= 0 && o.id < best)) {
@@ -616,7 +629,7 @@ Vec2 Battle::leader_goal(Squad &sq, const Unit &leader) {
 void Battle::update_unit(Unit &u) {
 	const UnitType &t = types[u.type];
 	u.cooldown = std::max(0.0f, u.cooldown - dt);
-	if (u.fixed || u.strike.start_tick >= 0) {
+	if (u.fixed || u.strike.start_tick >= 0 || u.area_burst.start_tick >= 0) {
 		return;
 	}
 	Squad &sq = squads[u.squad];
@@ -645,6 +658,11 @@ void Battle::update_unit(Unit &u) {
 					u.strike = { tick, o.id, o.pos, false };
 				} else if (t.homing.speed > 0) {
 					shots.push_back({ u.id, o.id, tick, u.pos, t.homing.distance });
+				} else if (t.area_burst.windup > 0) {
+					// 小数の丸めで、刻みちょうどの設定が次の刻みにずれないようにする。
+					const int delay = std::max(1, (int)std::ceil(t.area_burst.windup * rules.tick_rate - 1e-7));
+					u.area_burst = { tick, tick + delay, o.pos, t.area_burst.radius };
+					pending_area_bursts++;
 				} else {
 					attack(u, o);
 				}
@@ -738,6 +756,30 @@ void Battle::advance_homing_shots() {
 	shots.resize(kept);
 }
 
+// 溜めの終わりに、固定した円とその刻みの体の位置を比べる。発動者も命中者も番号の順。
+void Battle::advance_area_bursts() {
+	for (Unit &source : units) {
+		const AreaBurstState cast = source.area_burst;
+		if (cast.start_tick < 0 || tick < cast.impact_tick) {
+			continue;
+		}
+		source.area_burst = {};
+		pending_area_bursts--;
+		// 景観物へはダメージの基準値を渡す。兵への命中や乱数とは独立。
+		const float damage = std::max(1.0f, types[source.type].atk * source.m_atk);
+		impacts.push_back({ cast.center, cast.radius, damage });
+		for (Unit &target : units) {
+			if (!target.alive || target.team == source.team) {
+				continue;
+			}
+			const float radius = cast.radius + target.radius;
+			if ((target.pos - cast.center).length_sq() <= radius * radius) {
+				attack(source, target, true);
+			}
+		}
+	}
+}
+
 bool Battle::can_attack(const Unit &u, const Unit &o) const {
 	const UnitType &t = types[u.type];
 	float gap = u.pos.distance_to(o.pos) - u.radius - o.radius;
@@ -751,7 +793,7 @@ bool Battle::can_attack(const Unit &u, const Unit &o) const {
 	return gap <= reach;
 }
 
-void Battle::attack(Unit &u, Unit &o, bool homing) {
+void Battle::attack(Unit &u, Unit &o, bool impact_only) {
 	const UnitType &t = types[u.type];
 	const UnitType &ot = types[o.type];
 	int dh = std::clamp(u.h - o.h, 0, rules.high_ground_damage_max_steps);
@@ -764,7 +806,7 @@ void Battle::attack(Unit &u, Unit &o, bool homing) {
 	e.type = EV_HIT;
 	e.a = u.id;
 	e.b = o.id;
-	e.flags = (t.ranged ? 1 : 0) | (dh > 0 ? 2 : 0) | (homing ? HIT_HOMING : 0);
+	e.flags = (t.ranged ? 1 : 0) | (dh > 0 ? 2 : 0) | (impact_only ? HIT_IMPACT_ONLY : 0);
 	e.value = dmg;
 	events.push_back(e);
 	if (o.hp <= 0.0f) {
@@ -969,6 +1011,10 @@ std::vector<int> Battle::regions_of(int mt) const {
 void Battle::kill(Unit &o) {
 	o.alive = false;
 	o.hp = 0.0f;
+	if (o.area_burst.start_tick >= 0) {
+		o.area_burst = {};
+		pending_area_bursts--;
+	}
 	Event d;
 	d.type = EV_DEATH;
 	d.a = o.id;
@@ -988,12 +1034,15 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	zones.clear();
 	hazards.clear();
 	shots.clear();
+	pending_area_bursts = 0;
+	impacts.clear();
 	for (Unit &u : units) {
 		if (u.id < (int)positions.size()) {
 			u.pos = landing(positions[u.id],u.mt);
 		}
 		u.target = -1;
 		u.strike = {};
+		u.area_burst = {};
 	}
 	head.assign(W * H, -1);
 	build_edges(0);
@@ -1272,6 +1321,20 @@ std::string Battle::checksum() const {
 		mix((int64_t)std::llround(shot.pos.x * 100000.0));
 		mix((int64_t)std::llround(shot.pos.y * 100000.0));
 		mix((int64_t)std::llround(shot.left * 100000.0));
+	}
+	if (pending_area_bursts > 0) {
+		for (const Unit &u : units) {
+			const AreaBurstState &cast = u.area_burst;
+			if (cast.start_tick < 0) {
+				continue;
+			}
+			mix(u.id);
+			mix(cast.start_tick);
+			mix(cast.impact_tick);
+			mix((int64_t)std::llround(cast.center.x * 100000.0));
+			mix((int64_t)std::llround(cast.center.y * 100000.0));
+			mix((int64_t)std::llround(cast.radius * 100000.0));
+		}
 	}
 	char buf[64];
 	std::snprintf(buf, sizeof(buf), "tick=%d winner=%d hash=%016llx", tick, winner, (unsigned long long)h);

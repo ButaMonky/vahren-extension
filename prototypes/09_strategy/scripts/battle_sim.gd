@@ -16,6 +16,7 @@ const Structures := preload("res://scripts/structures.gd")
 const Scenery := preload("res://scripts/scenery.gd")
 const SiegeAI := preload("res://scripts/siege_ai.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
+const CombatSkill := preload("res://scripts/combat_skill.gd")
 
 const EffectData := preload("res://scripts/effect_data.gd")
 var map: BattleMap
@@ -26,6 +27,7 @@ var map_switches := 0                 # マップを切り替えた回数（表�
 var structures: Structures            # 体力のある物（城門・家・世界樹など）
 var siege := SiegeAI.new()            # 攻城の作戦（敵に歩いて行けないときの CPU の選択。data/battle/siege_ai.json）
 var scenery := Scenery.new()           # 景観物の体力と火（部隊の計算から独立）
+var _read_area_impacts := false         # 範囲技を使う戦闘だけ、景観物用の命中円を読む
 var object_cells_changed: Array[Vector2i] = []   # 物が壊れて変わったマス（表示側が描き直したら空にする）
 var rules := {}
 var native                            # BattleNative（C++）
@@ -454,6 +456,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	# 地図の物の持ち主は「1 = 守り側」の約束。戦略で守り側が青（0）のときは入れ替える
 	structures.swap_teams = int(stage.get("_attack_team", 0)) == 1
 	structures.add_types(map, types, type_ids)
+	_read_area_impacts = native.has_method("get_area_impacts") and types.any(func(def: Dictionary) -> bool: return def.has("area_burst"))
 	# 部隊
 	native.begin(p_seed)
 	for squad_i in stage["squads"].size():
@@ -544,7 +547,10 @@ func step() -> void:
 	_pull()
 	if running: siege.step()
 	var broken_cells: Array[Vector2i] = []
-	if running: scenery.step(tick, dt, view_events, broken_cells)
+	if running:
+		if _read_area_impacts and not scenery.list.is_empty():
+			scenery.add_area_impacts(native.get_area_impacts())
+		scenery.step(tick, dt, view_events, broken_cells)
 	structures.step(broken_cells)
 	events.clear()
 	if not want_events:
@@ -567,9 +573,10 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		var index: int = type_index[id]
 		var path := String(squad.get("leader_motion", ""))
 		var skill: Variant = squad.get("leader_skill")
-		var custom := preload("res://scripts/combat_skill.gd").valid(skill)
-		if custom and skill.kind == "homing_shot":
-			custom = native.has_method("get_homing_shots")
+		var custom := CombatSkill.valid(skill)
+		if custom:
+			var method := CombatSkill.native_method(String(skill.kind))
+			custom = method.is_empty() or native.has_method(method)
 		if not path.is_empty() or custom:
 			var key := [id, path, skill]
 			if not overrides.has(key):
@@ -596,7 +603,7 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 			def["fixed_strike"] = {"duration": strike.duration, "hit_start": config.hit_start,
 				"hit_end": config.hit_end, "radius": def.get("motion_hit_radius", 0.3)}
 	if not skill.is_empty():
-		def = preload("res://scripts/combat_skill.gd").apply(def, skill)
+		def = CombatSkill.apply(def, skill)
 	types.append(def)
 	type_ids.append(id)
 	native.add_unit_type(def)
