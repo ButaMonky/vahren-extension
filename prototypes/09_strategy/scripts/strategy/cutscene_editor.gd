@@ -2064,12 +2064,18 @@ func _rebuild() -> void:
 			selected_key = -1
 			_rebuild()
 			_changed("キーを削除", before))
-	_button(_fields, "このトラックを外す", func():
+	var remove_track := _button(_fields, "このトラックを外す", func():
+		if _feeds_particles(track.id):
+			return
 		var before := _edit_view()
 		shot.tracks.remove_at(selected)
 		_update_kind_choice()
 		select_track(mini(selected, shot.tracks.size() - 1))
 		_changed("トラックを削除", before))
+	remove_track.name = "StoryTrackRemove"
+	remove_track.disabled = _feeds_particles(track.id)
+	if remove_track.disabled:
+		remove_track.tooltip_text = "元の帯を外す前に、参照している子の粒子帯で連鎖を解除してください。"
 	_sync_preview_bounds()
 
 
@@ -2178,9 +2184,13 @@ func _track_settings(track: Dictionary) -> void:
 	elif REGION_EFFECTS.has(track.kind):
 		_region_effect_settings(track)
 	elif track.kind == Cuts.PARTICLE:
-		_particle_space_settings(track)
+		var followup := preload("cutscene_particle_followup_editor.gd").new()
+		_fields.add_child(followup)
+		followup.build(shot, track, _apply_particle_followup.bind(track))
+		if not track.has("followup"):
+			_particle_space_settings(track)
 		_layer_blend_setting(track, Cuts.PARTICLE_BLENDS)
-		_particle_settings(track.emitter)
+		_particle_settings(track.emitter, track.has("followup"))
 	elif track.kind == Cuts.CAMERA_SHAKE:
 		_camera_shake_settings(track)
 	elif track.kind == Cuts.COMPOSITION:
@@ -2209,6 +2219,22 @@ func _set_layer_blend(mode: String, track: Dictionary) -> void:
 	else:
 		track.blend = mode
 	_changed("合成方法を変更")
+
+
+# 参照元を外す前に、どの子が使っているかを確認する。
+func _feeds_particles(id: String) -> bool:
+	return shot.tracks.any(func(track: Dictionary) -> bool:
+		return track.get("followup", {}).get("parent", "") == id)
+
+
+func _apply_particle_followup(link: Dictionary, track: Dictionary) -> void:
+	var before := _edit_view()
+	if link.is_empty():
+		track.erase("followup")
+	else:
+		track.followup = link
+	_rebuild()
+	_changed("粒子の連鎖を変更", before)
 
 
 # 画面とカメラは舞台の座標、戦場は地図側で判明する地点を使う。
@@ -3033,7 +3059,7 @@ func _particle_lifetime_controls(track: Dictionary) -> void:
 
 
 # 粒の発生や飛び方は、時刻ごとの色や発生位置とは別の欄に置く。
-func _particle_settings(emitter: Dictionary) -> void:
+func _particle_settings(emitter: Dictionary, follows := false) -> void:
 	_button(_fields, "粒子のプリセット…", _open_particle_presets).name = &"ParticlePresets"
 	_emission_settings(emitter)
 	_particle_sprite_settings(emitter)
@@ -3041,6 +3067,8 @@ func _particle_settings(emitter: Dictionary) -> void:
 	grid.columns = 2
 	_fields.add_child(grid)
 	for id: String in Cuts.EMITTER_FIELDS:
+		if follows and id == "rate":
+			continue
 		var spec: Array = Cuts.EMITTER_FIELDS[id]
 		var label := Label.new()
 		label.text = spec[0]
@@ -3056,10 +3084,11 @@ func _particle_settings(emitter: Dictionary) -> void:
 		_watch_spin_edit(field)
 		grid.add_child(field)
 	_particle_variation_settings(emitter)
-	var bursts := preload("cutscene_particle_burst_editor.gd").new()
-	_fields.add_child(bursts)
-	bursts.build(emitter, maxi(0, roundi((time - Cuts.key_origin(_current())) * Cuts.Bursts.FPS)))
-	bursts.edited.connect(_changed.bind("粒子の一斉発生を変更"))
+	if not follows:
+		var bursts := preload("cutscene_particle_burst_editor.gd").new()
+		_fields.add_child(bursts)
+		bursts.build(emitter, maxi(0, roundi((time - Cuts.key_origin(_current())) * Cuts.Bursts.FPS)))
+		bursts.edited.connect(_changed.bind("粒子の一斉発生を変更"))
 	var collision_fields := VBoxContainer.new()
 	_fields.add_child(collision_fields)
 	_particle_collision.build(collision_fields, emitter)
@@ -3721,7 +3750,7 @@ func _set_composition(reference: Dictionary, length: float, track: Dictionary) -
 # 未解決でも元の帯を編集できるように、下見に限り参照の帯を外す。
 func _resolved_preview() -> Dictionary:
 	if not shot.tracks.any(func(track: Dictionary) -> bool: return track.kind == Cuts.COMPOSITION):
-		_show_composition_problem("")
+		_show_composition_problem(Cuts.particle_followup_plan(shot).problem)
 		return shot
 	var compiled := Composition.resolve(shot, _project, _origin)
 	_show_composition_problem(compiled.problem)
