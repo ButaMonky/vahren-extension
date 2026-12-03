@@ -7,6 +7,7 @@ extends RefCounted
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleMap := preload("res://scripts/battle_map.gd")
 const BattleSim := preload("res://scripts/battle_sim.gd")
+const Equipment := preload("scenario_equipment.gd")
 
 const MAX_TICKS := 20000     # 念のための上限（ふつうは戦闘の決まりの時間切れ 300 秒で終わる。時間切れは守り側の勝ち）
 
@@ -39,6 +40,7 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 	var squads: Array = []
 	var owners: Array = []      # 部隊の番号 → 人材の id
 	var skills: Dictionary = core.scenario.get("battle_skills", {})
+	var equipment: Dictionary = core.scenario.get("equipment_defs", {})
 	var catalog := {} if skills.is_empty() else DataLoader.effects_for(core.scenario)
 	for side in ["attackers", "defenders"]:
 		var team := att_team if side == "attackers" else 1 - att_team
@@ -53,6 +55,9 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 			var skill: Variant = skills.get(p.get("battle_skill", ""))
 			if preload("res://scripts/combat_skill.gd").valid(skill, catalog):
 				squad["leader_skill"] = skill
+			var gear := Equipment.resolve(p.get("equipment", {}), equipment)
+			if not gear.is_empty():
+				squad["leader_equipment"] = gear.duplicate(true)
 			squads.append(squad)
 			owners.append(id)
 	var sides := {}

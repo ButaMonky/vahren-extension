@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Flow := preload("scenario_event.gd")
+const Equipment := preload("scenario_equipment.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const EffectData := preload("res://scripts/effect_data.gd")
@@ -179,6 +180,13 @@ static func validate(value: Variant) -> String:
 	if not effect_problem.is_empty():
 		return effect_problem
 	var effects := DataLoader.effects_for(value)
+	var equipment: Variant = value.get("equipment_defs", {})
+	if not equipment is Dictionary:
+		return "この作品の装備一覧が正しくありません。"
+	for id: Variant in equipment:
+		var problem := Equipment.definition_problem(str(id), equipment[id])
+		if not id is String or not problem.is_empty():
+			return problem if not problem.is_empty() else "装備のIDは文字で指定してください。"
 	for id in skills:
 		if not id is String or id.is_empty() or not skills[id] is Dictionary:
 			return "戦闘の技「%s」の定義を確認してください。" % str(id)
@@ -200,6 +208,9 @@ static func validate(value: Variant) -> String:
 					person.get("name", person.get("id", "")), role, str(person[field])]
 		if person.has("battle_skill") and (not person.battle_skill is String or not skills.has(person.battle_skill)):
 			return "人材「%s」の戦闘の技が見つかりません。" % person.get("name", person.get("id", ""))
+		var gear_problem := Equipment.loadout_problem(person.get("equipment", {}), equipment)
+		if not gear_problem.is_empty():
+			return "人材「%s」の初期装備　%s" % [person.get("name", person.get("id", "")), gear_problem]
 	return _validate_events(value, bases)
 
 

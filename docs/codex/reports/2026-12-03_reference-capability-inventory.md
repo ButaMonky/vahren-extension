@@ -12,9 +12,11 @@
 | `ray`、`bom` | 通過した敵に順に当たる弾と、固定の円で複数の敵に当たる技 | 本作の貫通弾と範囲技は制作・通常戦闘を確認。飛ぶ時間のない光線と弾からの派生は今後。[PR #180](https://github.com/ButaMonky/vahren-extension/pull/180) [PR #188](https://github.com/ButaMonky/vahren-extension/pull/188) |
 | `summon` | 味方を呼ぶ技。出現セル、足場、上限、戦闘終了時の扱いを試す | [#181](https://github.com/ButaMonky/vahren-extension/pull/181) で本作のエディター・通常戦闘・戦闘後の集計を確認 |
 | `heal` | 射程内で体力を最も失った味方を選んで回復する。最大体力で止める | 本作で設定、対象の優先順、実戦の数値表示を確認。[PR #192](https://github.com/ButaMonky/vahren-extension/pull/192) |
-| `status` | 命中で状態を付け、重複と解除を試す | 設定を確認。元作品の詳細な動作は未確認。本作は対応する攻撃技に命中時の毒・冷えを割り当て、通常戦闘で確認。[PR #198](https://github.com/ButaMonky/vahren-extension/pull/198) |
+| `status` | 命中で状態を付け、重複と解除を試す | 設定を確認。元作品の詳細な動作は未確認。本作は対応する攻撃技に毒・冷えや作品で作った効果を割り当て、通常戦闘で耐性50%による半減を確認。[既存の効果](https://github.com/ButaMonky/vahren-extension/pull/198) [作品内の効果](2026-12-03_scenario-effects.md) |
 | 本作の追加見本 | 外周で跳ね返る弾、近くの敵へ飛び移る連鎖弾、足元に設置して繰り返し当たる技 | 保存と通常戦闘を確認。[PR #200](https://github.com/ButaMonky/vahren-extension/pull/200) [PR #204](https://github.com/ButaMonky/vahren-extension/pull/204) [PR #206](https://github.com/ButaMonky/vahren-extension/pull/206) |
 | `charge`、`gun_delay`、`delay` | 溜めの発動・中断、移動しながらの技。再生目盛りと実戦の時刻を照らす | 本作では溜め・硬直と標的消失時の中断を確認。元作品の設定の詳しい意味と、移動しながらの技は未確認。[PR #208](https://github.com/ButaMonky/vahren-extension/pull/208) |
+
+本作の人材に武器・防具・装飾品を割り当て、同じ兵種の別の隊長や配下と比べて、装備した本人だけが補正を受けることを確認した。[初期装備](2026-12-03_scenario-equipment.md)
 
 調査用の `Vahren.exe` に Windows 7 互換モードを設定し、起動と読み込み画面まで確認した。
 

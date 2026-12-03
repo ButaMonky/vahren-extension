@@ -4,6 +4,7 @@ extends AcceptDialog
 signal fix_requested(issue: Dictionary)
 
 const Author := preload("scenario_authoring.gd")
+const Equipment := preload("scenario_equipment.gd")
 const Flow := preload("scenario_event.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
 const Loader := preload("res://scripts/data_loader.gd")
@@ -76,6 +77,7 @@ static func inspect(data: Dictionary) -> Array[Dictionary]:
 	_inspect_factions(result, factions, bases)
 	_inspect_people(result, _records(data.get("persons")), factions, bases, data)
 	_inspect_skill_effects(result, data)
+	_inspect_equipment(result, data)
 	var intro: Variant = data.get("intro_events", {})
 	var valid_events := _inspect_events(result, events, bases, intro)
 	if result.is_empty():
@@ -102,6 +104,23 @@ static func _inspect_skill_effects(out: Array[Dictionary], data: Dictionary) -> 
 		var legacy := Skill.ON_HIT_EFFECTS.has(effect)
 		if not effects.has(effect) or (not legacy and float(effects[effect].get("duration_sec", 0.0)) <= 0.0):
 			_add(out, "skill_definition", id, "技「%s」で使う効果「%s」を選び直してください。" % [skill.get("name", id), effect])
+
+
+# 装備と初期装備の問題から、それぞれ装備または人材を選択した状態で開く。
+static func _inspect_equipment(out: Array[Dictionary], data: Dictionary) -> void:
+	var definitions: Variant = data.get("equipment_defs", {})
+	if not definitions is Dictionary:
+		_add(out, "", "", "装備の一覧を確認してください。")
+		return
+	for id: Variant in definitions:
+		var problem := Equipment.definition_problem(str(id), definitions[id])
+		if not problem.is_empty():
+			_add(out, "equipment_definition", str(id), problem)
+	for person: Dictionary in _records(data.get("persons")):
+		var problem := Equipment.loadout_problem(person.get("equipment", {}), definitions)
+		if not problem.is_empty():
+			var id := String(person.get("id", ""))
+			_add(out, "person_equipment", id, "人材「%s」の初期装備　%s" % [person.get("name", id), problem])
 
 
 static func _inspect_bases(out: Array[Dictionary], bases: Dictionary, factions: Dictionary) -> void:

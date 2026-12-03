@@ -158,6 +158,7 @@ func _ready() -> void:
 	_button(bar, "人材…", _open_people)
 	_button(bar, "人材の動き…", _open_person_motion)
 	_button(bar, "兵種と配属…", _open_unit_roster)
+	_button(bar, "装備…", _open_equipment)
 	_button(bar, "技を作る…", _open_combat_skills)
 	_button(bar, "効果を作る…", _open_effects)
 	_button(bar, "作品の検査…", _inspect_project)
@@ -488,6 +489,17 @@ func _open_unit_roster(person_id := "") -> void:
 	window.popup_centered()
 
 
+# 装備の定義も人材の初期装備も、同じ作品に保存する。
+func _open_equipment(equipment_id := "", person_id := "") -> void:
+	var window := preload("scenario_equipment_editor.gd").new()
+	window.scenario = doc.data
+	window.selected_equipment = equipment_id
+	window.selected_person = person_id
+	window.edited.connect(mark_dirty)
+	add_child(window)
+	window.popup_centered()
+
+
 # 共通ライブラリの設定と分けて、この作品だけで使う効果を編集する。
 func _open_effects() -> void:
 	var window := preload("scenario_effect_editor.gd").new()
@@ -621,6 +633,8 @@ func _go_to_project_issue(issue: Dictionary) -> void:
 		"roster": _open_unit_roster(id)
 		"skill": _open_combat_skills(id)
 		"skill_definition": _open_combat_skills("", id)
+		"equipment_definition": _open_equipment(id)
+		"person_equipment": _open_equipment("", id)
 		"event": _open_events(id, issue.node)
 
 
