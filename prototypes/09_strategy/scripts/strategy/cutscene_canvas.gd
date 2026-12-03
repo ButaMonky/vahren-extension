@@ -13,7 +13,11 @@ const FRAME := Cuts.STAGE_SIZE
 const MID := FRAME / 2.0
 const SOURCE_BASE := "res://data/strategy/scenario.json"
 
+const CAPTION_FONT_SIZE := 44
+const CAPTION_LINE_SPACING := 50.0
+const CAPTION_SPEAKER_SIZE := 30
 static var _caption_font: SystemFont
+var _caption_layouts := {}
 
 var shot := {}
 var seconds := 0.0
@@ -124,6 +128,7 @@ func present(document: Dictionary) -> void:
 	_particle_births.clear()
 	_sprite_tracks.clear()
 	_sprite_bank.clear()
+	_caption_layouts.clear()
 	_drop_glow_scene()
 	_sync_compositions([], Vector2i.ZERO)
 	_sync_portrait_outputs([], Vector2i.ZERO, false)
@@ -333,6 +338,8 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 			if a.id != b.id or a.source != b.source or a.pose != b.pose or a.track != b.track:
 				return true
 			if key == "particles" and a.offset != b.offset:
+				return true
+			if key == "captions" and a.visible_characters != b.visible_characters:
 				return true
 			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
 					or (at != seconds and _portrait_uses_clock(a))):
@@ -1165,22 +1172,78 @@ static func paint_lifetime_particle(node: CanvasItem, texture: Texture2D, center
 func _draw_captions() -> void:
 	if _pose.is_empty() or _pose.captions.is_empty():
 		return
-	# 戦略・戦闘・入れ子で、戦略画面と同じ候補順の字幕書体を共有する。
+	# 戦略・戦闘・入れ子で同じ字幕書体を使う。
 	if _caption_font == null:
 		_caption_font = SystemFont.new()
 		_caption_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
 	_captions.draw_set_transform_matrix(_stage_view())
-	var font := _caption_font
 	for frame: Dictionary in _pose.captions:
 		var p: Dictionary = frame.pose
-		var lines := String(p.text).split("\n")
-		for i in lines.size():
-			var line := lines[i]
-			var width := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 44).x
-			var pos := Vector2(p.x - width / 2.0, p.y + i * 50.0)
-			var a := clampf(p.opacity, 0, 1)
-			_captions.draw_string_outline(font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, 44, 7, Color(0, 0, 0, a))
-			_captions.draw_string(font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, 44, Color(1, 1, 1, a))
+		var layout := _caption_layout(frame.id, p.text, roundi(p.line_width))
+		var limit: int = frame.visible_characters
+		var end := String(p.text).length()
+		if limit >= 0:
+			if layout.boundaries == null:
+				layout.boundaries = TextServerManager.get_primary_interface().string_get_character_breaks(p.text, "ja")
+			var boundaries: PackedInt32Array = layout.boundaries
+			if boundaries.is_empty():
+				end = mini(limit, end)
+			elif limit < boundaries.size():
+				end = 0 if limit == 0 else boundaries[limit - 1]
+		var ink: Color = p.color
+		var edge: Color = p.outline_color
+		var alpha := clampf(p.opacity, 0.0, 1.0)
+		ink.a *= alpha
+		edge.a *= alpha
+		var thickness := roundi(p.outline_size)
+		if not String(p.speaker).is_empty():
+			if layout.speaker != p.speaker:
+				layout.speaker = p.speaker
+				layout.speaker_width = _caption_line_width(p.speaker, CAPTION_SPEAKER_SIZE)
+			var name_pos := Vector2(p.x - float(layout.speaker_width) * 0.5, p.y - 55.0)
+			_draw_caption_line(p.speaker, name_pos, CAPTION_SPEAKER_SIZE, thickness, ink, edge)
+		for i in layout.lines.size():
+			var line: Dictionary = layout.lines[i]
+			if end <= int(line.start):
+				break
+			var visible := String(p.text).substr(int(line.start), mini(int(line.end), end) - int(line.start))
+			var pos := Vector2(p.x - float(line.width) * 0.5, p.y + i * CAPTION_LINE_SPACING)
+			_draw_caption_line(visible, pos, CAPTION_FONT_SIZE, thickness, ink, edge)
+
+
+# 本文が出そろったときの行位置を先に決め、途中まで表示しても文字が動かないようにする。
+func _caption_layout(id: String, body: String, width: int) -> Dictionary:
+	var cached: Dictionary = _caption_layouts.get(id, {})
+	if cached.get("body") == body and cached.get("width") == width:
+		return cached
+	var lines: Array[Dictionary] = []
+	var start := 0
+	for paragraph: String in body.split("\n"):
+		if width == 0 or paragraph.is_empty():
+			lines.append({"start": start, "end": start + paragraph.length(), "width": _caption_line_width(paragraph, CAPTION_FONT_SIZE)})
+		else:
+			var shaped := TextParagraph.new()
+			shaped.width = maxf(width, CAPTION_FONT_SIZE)
+			shaped.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+			shaped.add_string(paragraph, _caption_font, CAPTION_FONT_SIZE, "ja")
+			for i in shaped.get_line_count():
+				var range_at := shaped.get_line_range(i)
+				lines.append({"start": start + range_at.x, "end": start + range_at.y, "width": shaped.get_line_width(i)})
+		start += paragraph.length() + 1
+	var boundaries: Variant = cached.get("boundaries") if cached.get("body") == body else null
+	var result := {"body": body, "width": width, "lines": lines, "boundaries": boundaries, "speaker": "", "speaker_width": 0.0}
+	_caption_layouts[id] = result
+	return result
+
+
+func _caption_line_width(line: String, size_px: int) -> float:
+	return _caption_font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x
+
+
+func _draw_caption_line(line: String, pos: Vector2, size_px: int, thickness: int, ink: Color, edge: Color) -> void:
+	if thickness > 0 and edge.a > 0.0:
+		_captions.draw_string_outline(_caption_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, thickness, edge)
+	_captions.draw_string(_caption_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, ink)
 
 
 # 表情は動きの文書の見本から選ぶ。

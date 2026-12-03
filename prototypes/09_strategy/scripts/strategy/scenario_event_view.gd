@@ -15,6 +15,7 @@ var project: Dictionary = {}
 var _document := {}
 var _canvas: Control
 var _footer: VBoxContainer
+var _footer_margin: MarginContainer
 var _clock := 0.0
 var _shot_active := false
 
@@ -25,19 +26,18 @@ func _ready() -> void:
 	_canvas = Canvas.new()
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_canvas)
-	var lower := MarginContainer.new()
-	lower.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	lower.offset_top = -240
+	_footer_margin = MarginContainer.new()
+	add_child(_footer_margin)
+	_layout_footer(false)
 	for side in ["left", "right", "top", "bottom"]:
-		lower.add_theme_constant_override("margin_" + side, 22)
-	add_child(lower)
+		_footer_margin.add_theme_constant_override("margin_" + side, 22)
 	var plate := PanelContainer.new()
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.07, 0.10, 0.15, 0.94)
 	for side in ["left", "right", "top", "bottom"]:
 		style.set("content_margin_" + side, 12.0)
 	plate.add_theme_stylebox_override("panel", style)
-	lower.add_child(plate)
+	_footer_margin.add_child(plate)
 	_footer = VBoxContainer.new()
 	plate.add_child(_footer)
 	set_process(false)
@@ -75,6 +75,7 @@ func _show_current() -> void:
 	for child in _footer.get_children():
 		_footer.remove_child(child)
 		child.queue_free()
+	_layout_footer(false)
 	changed.emit({"event": _document.get("id", ""), "node": flow.current_id, "context": flow.context.duplicate(true)})
 	if not flow.problem.is_empty():
 		_text(flow.problem)
@@ -90,6 +91,7 @@ func _show_current() -> void:
 				_button("次へ", _advance)
 				return
 			_canvas.present(resolved.shot)
+			_layout_footer(true)
 			_clock = 0.0
 			_shot_active = true
 			set_process(true)
@@ -116,6 +118,15 @@ func _show_current() -> void:
 			_button("閉じる", func(): finished.emit())
 		_:
 			finished.emit()
+
+
+# 演出中は「次へ」だけを右下に置き、舞台の字幕と重なる幅を減らす。
+func _layout_footer(shot_only: bool) -> void:
+	_footer_margin.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT if shot_only else Control.PRESET_BOTTOM_WIDE)
+	_footer_margin.offset_left = -174.0 if shot_only else 0.0
+	_footer_margin.offset_top = -108.0 if shot_only else -240.0
+	_footer_margin.offset_right = 0.0
+	_footer_margin.offset_bottom = 0.0
 
 
 func resolve_battle(won: bool) -> void:

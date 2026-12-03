@@ -69,7 +69,7 @@ const MASK_CHANNELS := {
 const MASKABLE_KINDS := ["portrait", COMPOSITION]
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const KINDS := {
-	"background": "背景", "portrait": "立ち絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "caption": "文字",
+	"background": "背景", "portrait": "立ち絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "caption": "字幕",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
 	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", COMPOSITION: "演出の参照",
 }
@@ -81,7 +81,9 @@ const CHANNELS := {
 		"clip": "idle", "expression": "", "mouth": "", "facing": "near", "silhouette": 0.0},
 	"camera": {"x": 960.0, "y": 540.0, "zoom": 1.0},
 	CAMERA_SHAKE: {},
-	"caption": {"x": 960.0, "y": 930.0, "opacity": 1.0, "text": ""},
+	"caption": {"text": "", "speaker": "", "x": 960.0, "y": 930.0, "opacity": 1.0,
+		"line_width": 0.0, "color": "#ffffffff", "outline_color": "#000000ff", "outline_size": 7.0,
+		"reveal_speed": 0.0},
 	"audio": {"volume": 1.0, "pan": 0.0},
 	COMPOSITION: {"opacity": 1.0, "x": 960.0, "y": 540.0, "scale": 1.0, "rotation": 0.0},
 	"effect": {"color": "#FFFFFF00", "opacity": 1.0},
@@ -89,6 +91,11 @@ const CHANNELS := {
 	REGION_DISTORTION: {"amount": 12.0, "wavelength": 80.0, "rate": 0.7, "angle": 0.0, "feather": 24.0},
 	REGION_GLOW: {"strength": 100.0, "radius": 24.0, "threshold": 65.0, "feather": 16.0},
 	PARTICLE: {"x": 960.0, "y": 780.0, "size": 36.0, "opacity": 1.0, "color": "#ffd285ff"},
+}
+const CAPTION_FIELDS := {
+	"line_width": ["行幅", 0.0, 1920.0, 1.0, "px"],
+	"outline_size": ["縁取りの太さ", 0.0, 24.0, 1.0, "px"],
+	"reveal_speed": ["文字送りの速さ", 0.0, 120.0, 1.0, "文字/秒"],
 }
 const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", "caption": "captions",
 	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions",
@@ -440,6 +447,14 @@ static func _valid_particle_lifetime(emitter: Dictionary) -> bool:
 	return true
 
 
+static func is_color_channel(prop: String) -> bool:
+	return prop in ["color", "outline_color"]
+
+
+static func is_discrete_channel(prop: String, value: Variant) -> bool:
+	return (value is String and not is_color_channel(prop)) or prop == "reveal_speed"
+
+
 static func _value_matches(prop: String, value: Variant, example: Variant, kind: String) -> bool:
 	if MASK_CHANNELS.has(prop):
 		return _valid_mask_number(prop, value)
@@ -452,11 +467,14 @@ static func _value_matches(prop: String, value: Variant, example: Variant, kind:
 		var fields: Dictionary = DISTORTION_FIELDS if kind == REGION_DISTORTION else GLOW_FIELDS
 		var limits: Array = fields[prop]
 		return _num(value) and value >= limits[1] and value <= limits[2]
+	if kind == "caption" and CAPTION_FIELDS.has(prop):
+		var limits: Array = CAPTION_FIELDS[prop]
+		return _num(value) and float(value) >= limits[1] and float(value) <= limits[2]
 	if kind == "audio" and prop == "pan":
 		return _num(value) and absf(float(value)) <= AUDIO_PAN_LIMIT
 	if prop == "size":
 		return _num(value) and value >= PARTICLE_SIZE.x and value <= PARTICLE_SIZE.y
-	if prop == "color":
+	if is_color_channel(prop):
 		return value is String and Color.html_is_valid(value)
 	if prop in ["strength", "silhouette"]:
 		return _num(value) and value >= 0 and value <= 100
@@ -477,7 +495,7 @@ static func _keys_match(prop: String, keys: Variant, example: Variant, duration:
 			return false
 		previous = time
 		var ease: Variant = key[2] if key.size() >= 3 else "linear"
-		if ease not in EASINGS:
+		if ease not in EASINGS or (prop == "reveal_speed" and key.size() >= 3 and ease != "step"):
 			return false
 		if ease == "curve":
 			if key.size() != 4 or not key[3] is Array or key[3].size() != 4:
@@ -525,22 +543,27 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 			continue
 		var pose: Dictionary = CHANNELS[kind].duplicate()
 		pose.merge(track.get("properties", {}), true)
+		var caption_onset := 0.0
 		for prop: String in track.get("keys", {}):
 			if MASK_CHANNELS.has(prop):
 				continue
 			var keys: Array = track.keys[prop]
 			if keys.is_empty():
 				continue
-			if pose[prop] is String and prop != "color":
+			if is_discrete_channel(prop, pose[prop]):
 				var previous := step_key(keys, key_time)
 				if not previous.is_empty():
 					pose[prop] = previous[1]
 					if prop == "clip":
 						pose["clip_offset"] = key_time - float(previous[0])
+					elif prop == "text":
+						caption_onset = float(previous[0])
 			else:
 				pose[prop] = Keyframes.sample(keys, key_time)
 		if pose.get("color") is String:
 			pose["color"] = Color(pose.color)
+		if pose.get("outline_color") is String:
+			pose["outline_color"] = Color(pose.outline_color)
 		if kind == COMPOSITION:
 			_sample_composition(track, at, key_time, pose, result.compositions)
 		else:
@@ -551,6 +574,8 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 				# 停止中の編集でも前に描いた枠と比較できるよう、設定を写す。
 				if track.has("frame"):
 					frame["portrait_frame"] = track.frame.duplicate()
+			elif kind == "caption":
+				frame.visible_characters = _caption_character_limit(track, key_time, caption_onset)
 			elif kind == "audio":
 				frame.offset = _media_time(track, at)
 				if track.has("split_group"):
@@ -559,6 +584,28 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 	if camera_shake != Vector2.ZERO:
 		result[CAMERA_SHAKE] = camera_shake
 	return result
+
+
+# 本文を出した時刻から、速度が一定の区間ごとに文字数を足す。0はその時刻から全文表示。
+static func _caption_character_limit(track: Dictionary, at: float, onset: float) -> int:
+	var cursor := onset
+	var count := 0.0
+	var speed := float(track.get("properties", {}).get("reveal_speed", 0.0))
+	for key: Array in track.get("keys", {}).get("reveal_speed", []):
+		var when := float(key[0])
+		if when <= onset:
+			speed = float(key[1])
+			continue
+		if when > at:
+			break
+		if speed == 0.0:
+			return -1
+		count += (when - cursor) * speed
+		cursor = when
+		speed = float(key[1])
+	if speed == 0.0:
+		return -1
+	return floori(count + maxf(at - cursor, 0.0) * speed + 0.0000001)
 
 
 # 子の再生位置は親の帯から直接計算し、子の終わりでは画面から外す。
