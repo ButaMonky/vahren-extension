@@ -15,6 +15,9 @@ var _core := Core.new()
 var _draft := {}
 var _index := -1
 var _list: ItemList
+var _search: LineEdit
+var _name_order: CheckButton
+var _filter_message: Label
 var _add: Button
 var _apply_button: Button
 var _form: GridContainer
@@ -45,12 +48,27 @@ func _ready() -> void:
 	roster.custom_minimum_size.x = 235
 	columns.add_child(roster)
 	_label(roster, "作った人材")
+	_search = LineEdit.new()
+	_search.name = &"StrategyPersonSearch"
+	_search.placeholder_text = "表示名・IDで検索"
+	_search.clear_button_enabled = true
+	_search.text_changed.connect(func(_value: String): _refresh_list())
+	roster.add_child(_search)
+	_name_order = CheckButton.new()
+	_name_order.name = &"StrategyPersonSort"
+	_name_order.text = "名前順"
+	_name_order.toggled.connect(func(_enabled: bool): _refresh_list())
+	roster.add_child(_name_order)
 	_list = ItemList.new()
 	_list.name = "StrategyPersonList"
 	_list.custom_minimum_size.y = 190
 	_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_list.item_selected.connect(_select_person)
 	roster.add_child(_list)
+	_filter_message = _label(roster, "")
+	_filter_message.name = &"StrategyPersonFilterMessage"
+	_filter_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_filter_message.custom_minimum_size.y = 42
 	_add = _button(roster, "人材を追加", &"StrategyPersonAdd", _begin_draft)
 	var details := VBoxContainer.new()
 	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -81,12 +99,19 @@ func _ready() -> void:
 	_notice = _label(details, "")
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_notice.custom_minimum_size.y = 42
+	_add.disabled = document.data.bases.is_empty()
+	_load_person(0 if not document.data.persons.is_empty() else -1)
 	_refresh_list()
-	_select_person(0 if _list.item_count > 0 else -1)
+
+
+# 行の表示順と作品に登録された順は、別々に扱う。
+func _select_person(row: int) -> void:
+	_load_person(int(_list.get_item_metadata(row)))
+	_refresh_filter_message()
 
 
 # 選択していない下書きは作品に入れずに切り替える。
-func _select_person(index: int) -> void:
+func _load_person(index: int) -> void:
 	_index = index
 	_draft = document.data.persons[index].duplicate(true) if index >= 0 else {}
 	_show_draft()
@@ -104,17 +129,46 @@ func _begin_draft() -> void:
 	_draft = {"id": "person_%d" % sequence, "name": "新しい人材", "faction": "", "base": "",
 		"leader": STARTER_UNIT, "troop": STARTER_UNIT, "troops": 0, "level": 1, "skills": [], "cost": 0}
 	_show_draft()
+	_refresh_filter_message()
 	_name_field.grab_focus()
 	_name_field.select_all()
 
 
-# 人材の表示名にIDを添える。名前を変えても作品内の参照が維持される。
+# 一覧だけを並べ替え、編集中の人材や未適用の入力は変えない。
 func _refresh_list() -> void:
-	_list.clear()
-	for person: Dictionary in document.data.persons:
+	var people: Array = document.data.persons
+	var query := _search.text.strip_edges().to_lower()
+	var rows: Array[int] = []
+	for index in people.size():
+		var person: Dictionary = people[index]
 		var id: String = person.get("id", "")
-		_list.add_item("%s（%s）" % [person.get("name", id), id])
+		var label := str(person.get("name", id))
+		if query.is_empty() or query in id.to_lower() or query in label.to_lower():
+			rows.append(index)
+	if _name_order.button_pressed:
+		rows.sort_custom(func(a: int, b: int) -> bool:
+			var comparison := str(people[a].get("name", "")).naturalnocasecmp_to(
+				str(people[b].get("name", "")))
+			return a < b if comparison == 0 else comparison < 0
+		)
+	_list.clear()
+	for index in rows:
+		var person: Dictionary = people[index]
+		var id: String = person.get("id", "")
+		var row := _list.add_item("%s（%s）" % [person.get("name", id), id])
+		_list.set_item_metadata(row, index)
+		if index == _index:
+			_list.select(row)
 	_add.disabled = document.data.bases.is_empty()
+	_refresh_filter_message()
+
+
+# 絞り込んで隠れたときも、右の編集がどの人材に効くかを示す。
+func _refresh_filter_message() -> void:
+	var message := "%d人を表示" % _list.item_count if _list.item_count > 0 else "該当する人材がいません。"
+	if _index >= 0 and _list.get_selected_items().is_empty():
+		message += "\n編集中の人材（%s）は一覧に表示されていません。" % _draft.id
+	_filter_message.text = message
 
 
 # 旧作の初期兵数が通常の補充上限を超えていても、開いて減らさない。
@@ -212,9 +266,8 @@ func _apply() -> void:
 	else:
 		document.data.persons[_index].merge(_draft, true)
 	edited.emit()
+	_load_person(_index)
 	_refresh_list()
-	_list.select(_index)
-	_select_person(_index)
 	_notice.text = "人材「%s」を反映しました。兵種や技はそれぞれの画面で設定できます。" % _draft.name
 
 
