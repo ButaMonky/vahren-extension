@@ -33,6 +33,7 @@ var _grayscale_rect: ColorRect
 var _grayscale_material: ShaderMaterial
 var _captions: Control
 var _particle_texture: GradientTexture2D
+var _particle_births := {}
 var _composition_layer: Control
 var _portrait_layer: Control
 var _portrait_outputs := {}
@@ -104,6 +105,7 @@ func present(document: Dictionary) -> void:
 	_textures.clear()
 	_rigs.clear()
 	_sounds.clear()
+	_particle_births.clear()
 	_drop_glow_scene()
 	_sync_compositions([], Vector2i.ZERO)
 	_sync_portrait_outputs([], Vector2i.ZERO, false)
@@ -163,14 +165,19 @@ func _composition_resolution(count: int) -> Vector2i:
 
 
 func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
-	var dirty := force or _visual_changed(frame.pose, frame.time)
+	var has_glow := _has_glow(frame.pose.glow_regions)
+	var births_changed := false
+	if has_glow:
+		_particle_births.clear()
+	else:
+		births_changed = _sync_particle_births(frame.pose.particles)
+	var dirty := force or births_changed or _visual_changed(frame.pose, frame.time)
 	seconds = frame.time
 	_pose = frame.pose
 	_composition_count = frame.count
 	if _particle_texture == null and not _pose.particles.is_empty():
 		_particle_texture = _make_particle_texture()
 	var had_glow := _glow_scene != null
-	var has_glow := _has_glow(_pose.glow_regions)
 	var child_changed := false
 	var portrait_changed := false
 	var layered := false
@@ -242,6 +249,23 @@ func _drop_glow_scene() -> void:
 	_ripple_layer.show()
 
 
+# 画面に出ている帯だけ出生時の値を保持する。停止中のキー編集も描き直しに反映する。
+func _sync_particle_births(frames: Array) -> bool:
+	if frames.is_empty():
+		_particle_births.clear()
+		return false
+	var active := {}
+	var changed := false
+	for track_frame: Dictionary in frames:
+		var cache: Cuts.ParticleBirths = _particle_births.get(track_frame.id)
+		if cache == null:
+			cache = Cuts.ParticleBirths.new()
+		changed = cache.update_track(track_frame.track) or changed
+		active[track_frame.id] = cache
+	_particle_births = active
+	return changed
+
+
 # 音だけが進む時や静止した絵では、GPUに子画面を描き直させない。
 func _visual_changed(pose: Dictionary, at: float) -> bool:
 	if _pose.is_empty() or pose.camera != _pose.camera:
@@ -257,6 +281,8 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 			var a: Dictionary = next[i]
 			var b: Dictionary = previous[i]
 			if a.id != b.id or a.source != b.source or a.pose != b.pose or a.track != b.track:
+				return true
+			if key == "particles" and a.offset != b.offset:
 				return true
 			if key == "portraits" and at != seconds and _portrait_uses_clock(a):
 				return true
@@ -834,7 +860,8 @@ func _draw_particles(frame: Dictionary, world: Transform2D, stage: Rect2) -> voi
 		return
 	var dimensions := Vector2.ONE * diameter
 	var source_scale := _particle_texture.get_width() / diameter
-	for particle: Vector3 in Cuts.particle_points(frame):
+	var cache: Cuts.ParticleBirths = _particle_births.get(frame.id)
+	for particle: Vector3 in Cuts.particle_points(frame, cache):
 		if particle.z <= 0.0:
 			continue
 		var center := world * Vector2(particle.x, particle.y)
