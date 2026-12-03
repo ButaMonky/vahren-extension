@@ -8,6 +8,8 @@ const PULSE_INTERVAL_DEFAULT := 0.50
 const PIERCING_HITS_MAX := 32
 const PIERCING_HITS_DEFAULT := 3
 const HEAL_AMOUNT_MAX := 10000.0
+const ON_HIT_EFFECTS := {"": "なし", "poison": "毒", "chill": "冷え"}
+const ON_HIT_KINDS := ["fixed_strike", "homing_shot", "piercing_shot", "area_burst"]
 
 
 # 槍の届く固定点と発動時刻の初期値。
@@ -66,11 +68,21 @@ static func native_method(kind: String, pulse_count := 1) -> StringName:
 	return &""
 
 
+# 回復・召喚など、敵への命中がない技には状態を付けない。
+static func accepts_on_hit(kind: String) -> bool:
+	return kind in ON_HIT_KINDS
+
+
 # 保存と出撃前の両方で、読み込んだ技の項目を確かめる。
 static func valid(value: Variant) -> bool:
 	if not value is Dictionary or not value.get("name") is String or value.name.strip_edges().is_empty():
 		return false
 	if not _within(value.get("reach"), 0.0, 20.0) or float(value.reach) == 0.0:
+		return false
+	var status: Variant = value.get("on_hit_effect", "")
+	if not status is String or not ON_HIT_EFFECTS.has(status):
+		return false
+	if not status.is_empty() and not accepts_on_hit(String(value.get("kind", ""))):
 		return false
 	match value.get("kind"):
 		"homing_shot":
@@ -123,6 +135,9 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	copy.erase("homing_shot")
 	copy.erase("piercing_shot")
 	copy.erase("ally_heal")
+	copy.erase("on_hit_effect")
+	if accepts_on_hit(skill.kind) and not String(skill.get("on_hit_effect", "")).is_empty():
+		copy["on_hit_effect"] = skill.on_hit_effect
 	copy.erase("fixed_strike")
 	copy.erase("area_burst")
 	copy.erase("summon_wave")

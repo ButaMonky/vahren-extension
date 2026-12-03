@@ -126,6 +126,7 @@ struct UnitType {
 	AreaBurstDef area_burst;
 	SummonWave summon_wave;
 	float ally_heal_amount = 0;
+	int on_hit_effect = -1;
 	float hp = 1, atk = 1, def = 0, reach = 0.3f, cooldown = 1, speed = 1, radius = 0.5f;
 	bool ranged = false;
 	bool fly = false;
@@ -258,6 +259,7 @@ public:
 	void set_unit_type_resist(int type, const std::vector<float> &r) { if (type >= 0 && type < (int)types.size()) types[type].resist = r; }
 	// 指定の印がある地形で兵種にかかる効果を追加する。
 	void add_unit_type_tag_apply(int type, int tag, const EffectApply &a) { if (type >= 0 && type < (int)types.size()) types[type].tag_applies.push_back({tag, a}); }
+	bool set_unit_type_on_hit_effect(int type, int def);
 	void apply_effect(int unit, int def, int stacks);   // 技などから1回だけかける
 	// ---- 動き方（2 以降を追加する。0 = 歩き・1 = 飛行は今まで通り） ----
 	void set_traversal(const std::vector<uint8_t> &borders, const std::vector<int> &up, const std::vector<int> &down);

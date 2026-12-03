@@ -1113,10 +1113,21 @@ void Battle::attack(Unit &u, Unit &o, bool impact_only) {
 	events.push_back(e);
 	if (o.hp <= 0.0f) {
 		kill(o);
+	} else if (t.on_hit_effect >= 0 && o.alive && !o.fixed && o.team != u.team) {
+		// 確実に命中した直接攻撃なので、地面の効果の飛行免除や追加の乱数は使わない。
+		add_stacks(o, t.on_hit_effect, 1, false);
 	}
 }
 
 // ---- 効果 ----
+bool Battle::set_unit_type_on_hit_effect(int type, int def) {
+	if (type < 0 || type >= (int)types.size() || def < 0 || def >= (int)effect_defs.size()) {
+		return false;
+	}
+	types[type].on_hit_effect = def;
+	return true;
+}
+
 void Battle::set_cell_kinds_at(const std::vector<int> &cells, const std::vector<int> &kinds) {
 	for (size_t k = 0; k < cells.size() && k < kinds.size(); k++) {
 		if (cells[k] >= 0 && cells[k] < (int)cell_kind.size()) {

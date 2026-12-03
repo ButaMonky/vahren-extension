@@ -56,6 +56,7 @@ public:
 	// 指定の兵種が地形の印から受ける効果を登録する。
 	void add_unit_type_tag_effect(int type, int tag, int def, int stacks);
 	// 技などから対象に一度だけ効果をかける。
+	bool set_unit_type_on_hit_effect(int type, int def);
 	void apply_effect(int unit, int def, int stacks);
 	// 効果の番号・重なり・残りの刻みを効果ごとに返す。
 	PackedInt32Array get_unit_effects(int unit) const;
