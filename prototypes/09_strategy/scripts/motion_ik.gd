@@ -1,6 +1,7 @@
 # 手足の先から、親とその親の二つの回転を求める。結果は普通の回転キーにできる。
 extends RefCounted
 
+const Rig := preload("res://scripts/motion_rig.gd")
 const MIN_LENGTH := 0.00001
 const BASIS_TOLERANCE := 0.0001
 
@@ -19,6 +20,10 @@ static func solve(data: Dictionary, pose: Dictionary, end_id: String, target: Ve
 	var upper := _parent_id(definitions, lower)
 	if lower.is_empty() or upper.is_empty() or not definitions.has(upper) or lower == end_id or upper in [lower, end_id]:
 		return _failure("終点の骨には、親とその親の二本が必要です。")
+	for id: String in [upper, lower]:
+		var limit_error := Rig.joint_limit_error(definitions[id])
+		if not limit_error.is_empty():
+			return _failure(limit_error)
 	var raw_bones: Variant = pose.get("bones")
 	if not raw_bones is Dictionary:
 		return _failure("現在の姿勢に、選んだ骨の位置がありません。")
@@ -62,28 +67,144 @@ static func solve(data: Dictionary, pose: Dictionary, end_id: String, target: Ve
 	if forward.is_zero_approx():
 		forward = first / first_length
 	var wanted_tip := forward * length
-	var wanted_first := first
+	var along := first_length
+	var sideways := 0.0
 	if length > MIN_LENGTH:
 		# 二つの長さと目標までの距離から、ひじ・ひざの横への張り出しを求める。
-		var along := clampf((first_length * first_length + length * length - second_length * second_length)
+		along = clampf((first_length * first_length + length * length - second_length * second_length)
 			/ (2.0 * length), -first_length, first_length)
-		var sideways := sqrt(maxf(0.0, first_length * first_length - along * along))
-		var perpendicular := Vector2(-forward.y, forward.x)
-		wanted_first = forward * along + perpendicular * sideways * (-1.0 if bend < 0 else 1.0)
-	var upper_delta := first.angle_to(wanted_first)
-	var lower_delta := second.rotated(upper_delta).angle_to(wanted_tip - wanted_first)
-	# 上の骨の座標が反転していれば、下の骨の回転で進む向きも反転する。
-	lower_delta *= signf(shoulder.determinant())
+		sideways = sqrt(maxf(0.0, first_length * first_length - along * along))
+	var upper_start := _rotation_at(pose, definitions[upper], shoulder)
+	var lower_start := _rotation_at(pose, definitions[lower], lower_local)
+	if not is_finite(upper_start) or not is_finite(lower_start):
+		return _failure("現在の骨の回転に有限の数を入れてください。")
+	var reflection := signf(shoulder.determinant())
+	var upper_bounds := _bounds(definitions[upper])
+	var lower_bounds := _bounds(definitions[lower])
+	var candidates: Array = []
+	var side := -1.0 if bend < 0 else 1.0
+	for direction: float in [side, -side]:
+		var wanted_first := first
+		if length > MIN_LENGTH:
+			wanted_first = forward * along + Vector2(-forward.y, forward.x) * sideways * direction
+		var upper_delta := first.angle_to(wanted_first)
+		var lower_delta := second.rotated(upper_delta).angle_to(wanted_tip - wanted_first) * reflection
+		var angles := [upper_start + rad_to_deg(upper_delta), lower_start + rad_to_deg(lower_delta)]
+		if upper_bounds.is_empty() and lower_bounds.is_empty():
+			return {"ok": true, "rotations": {upper: angles[0], lower: angles[1]},
+				"tip": upstream * (shoulder.origin + wanted_tip), "reachable": is_equal_approx(distance, length), "reason": ""}
+		candidates.append(angles)
+
+	# 届かないときの最近点は、どちらかの角度の上下限か、二本が一直線になる所にある。
+	# 片方を固定すると、もう片方の回転による先端の軌道は親座標内の円弧になる。
+	for upper_angle: float in upper_bounds:
+		var turn := deg_to_rad(upper_angle - upper_start)
+		var elbow_to_target := desired - first.rotated(turn)
+		for delta: float in _arc_turns(second.rotated(turn), elbow_to_target, upstream):
+			candidates.append([upper_angle, lower_start + delta * reflection])
+		for lower_angle: float in lower_bounds:
+			candidates.append([upper_angle, lower_angle])
+	var straight := lower_start + rad_to_deg(second.angle_to(first)) * reflection
+	var fixed_lower := lower_bounds.duplicate()
+	fixed_lower.append(straight)
+	fixed_lower.append(straight + 180.0)
+	for lower_angle: float in fixed_lower:
+		lower_angle = _fit_angle(lower_angle, lower_start, lower_bounds)
+		var arm := first + second.rotated(deg_to_rad(lower_angle - lower_start) * reflection)
+		for delta: float in _arc_turns(arm, desired, upstream):
+			candidates.append([upper_start + delta, lower_angle])
+
+	var best_distance := INF
+	var best_tip := Vector2.ZERO
+	var rotations := {}
+	var reachable := false
+	for angles: Array in candidates:
+		var upper_angle := _fit_angle(angles[0], upper_start, upper_bounds)
+		var lower_angle := _fit_angle(angles[1], lower_start, lower_bounds)
+		var forearm := second.rotated(deg_to_rad(lower_angle - lower_start) * reflection)
+		var tip := (first + forearm).rotated(deg_to_rad(upper_angle - upper_start))
+		var rig_tip := upstream * (shoulder.origin + tip)
+		if not rig_tip.is_finite():
+			continue
+		var offset := upstream.basis_xform(tip - desired)
+		var miss := offset.x * offset.x + offset.y * offset.y
+		if miss < best_distance:
+			best_distance = miss
+			rotations = {upper: upper_angle, lower: lower_angle}
+			best_tip = rig_tip
+			reachable = tip.distance_to(desired) <= maxf(1.0, distance) * 0.00001
+			if reachable:
+				break
+	if rotations.is_empty():
+		return _failure("座標や回転が大きすぎます。骨の設定を確認してください。")
 	return {
-		"ok": true,
-		"rotations": {
-			upper: _rotation_at(pose, definitions[upper], shoulder) + rad_to_deg(upper_delta),
-			lower: _rotation_at(pose, definitions[lower], lower_local) + rad_to_deg(lower_delta),
-		},
-		"tip": upstream * (shoulder.origin + wanted_tip),
-		"reachable": is_equal_approx(distance, length),
-		"reason": "",
+		"ok": true, "rotations": rotations, "tip": best_tip, "reachable": reachable, "reason": "",
 	}
+
+
+# 上下限のない骨は従来どおり自由に回す。角度の単位と原点は通常の回転キーと同じ。
+static func _bounds(bone: Dictionary) -> PackedFloat64Array:
+	if bone.has("limit_min_deg") and bone.has("limit_max_deg"):
+		return PackedFloat64Array([bone.limit_min_deg, bone.limit_max_deg])
+	return PackedFloat64Array()
+
+
+# 同じ姿勢を表す角度のうち、可動域に入り、現在の回転キーから最も近い値を選ぶ。
+static func _fit_angle(angle: float, current: float, bounds: PackedFloat64Array) -> float:
+	if absf(angle - current) > 180.0:
+		angle = current + wrapf(angle - current, -180.0, 180.0)
+	if bounds.is_empty() or (angle >= bounds[0] and angle <= bounds[1]):
+		return angle
+	if angle < bounds[0]:
+		angle += 360.0 * ceilf((bounds[0] - angle) / 360.0)
+	else:
+		angle -= 360.0 * ceilf((angle - bounds[1]) / 360.0)
+	if angle >= bounds[0] and angle <= bounds[1]:
+		return angle
+	var to_min := absf(wrapf(angle - bounds[0], -180.0, 180.0))
+	var to_max := absf(wrapf(angle - bounds[1], -180.0, 180.0))
+	return bounds[0] if to_min <= to_max else bounds[1]
+
+
+# 円上で目標との距離が極小になる回転を求める。親の縦横倍率が違うとリグ座標では楕円になる。
+static func _arc_turns(arm: Vector2, target: Vector2, parent: Transform2D) -> PackedFloat64Array:
+	if arm.is_zero_approx() or _uniform_basis(parent):
+		return PackedFloat64Array([rad_to_deg(arm.angle_to(target))])
+	# 楕円の主軸に合わせると、角度 t での距離の二乗の微分は
+	# 2 * (d sin(t) cos(t) + u sin(t) - v cos(t)) となる。
+	var major := 0.5 * atan2(2.0 * parent.x.dot(parent.y), parent.x.length_squared() - parent.y.length_squared())
+	var axis := Vector2.from_angle(major) * arm.length()
+	var x := parent.basis_xform(axis)
+	var y := parent.basis_xform(Vector2(-axis.y, axis.x))
+	var goal := parent.basis_xform(target)
+	var d := y.length_squared() - x.length_squared()
+	var u := goal.dot(x)
+	var v := goal.dot(y)
+	# sin(t) cos(t) で割った微分が単調になるよう、各象限を tan(t)^3 = -v/u で分ける。
+	var cut := atan2(-signf(v) * pow(absf(v), 1.0 / 3.0), signf(u) * pow(absf(u), 1.0 / 3.0))
+	var cuts := PackedFloat64Array([0.0, PI / 2, PI, 3 * PI / 2, TAU, fposmod(cut, TAU), fposmod(cut + PI, TAU)])
+	cuts.sort()
+	var turns := PackedFloat64Array()
+	for i in range(1, cuts.size()):
+		var lo := cuts[i - 1]
+		var hi := cuts[i]
+		turns.append(rad_to_deg(wrapf(major + lo - arm.angle(), -PI, PI)))
+		var initial := signf(_ellipse_slope(lo, d, u, v))
+		if initial == signf(_ellipse_slope(hi, d, u, v)):
+			continue
+		for step in 32:
+			var mid := (lo + hi) * 0.5
+			if signf(_ellipse_slope(mid, d, u, v)) == initial:
+				lo = mid
+			else:
+				hi = mid
+		turns.append(rad_to_deg(wrapf(major + (lo + hi) * 0.5 - arm.angle(), -PI, PI)))
+	return turns
+
+
+# 距離が増える向きから、区間内の極値を二分法で探す。
+static func _ellipse_slope(t: float, d: float, u: float, v: float) -> float:
+	return (d * cos(t) + u) * sin(t) - v * cos(t)
 
 
 static func _parent_id(definitions: Dictionary, id: String) -> String:

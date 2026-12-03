@@ -26,11 +26,9 @@ static func validate(data: Dictionary) -> String:
 		var id: String = bone.id
 		if parents.has(id) or not bone.get("parent", "") is String or not _valid_transform(bone):
 			return "ボーン %s の ID・親・座標を確認してください。" % id
-		if bone.has("limit_min_deg") or bone.has("limit_max_deg"):
-			if not _finite_number(bone.get("limit_min_deg")) or not _finite_number(bone.get("limit_max_deg")):
-				return "ボーン %s の角度制限には下限と上限を数値で指定してください。" % id
-			if bone.limit_min_deg > bone.limit_max_deg:
-				return "ボーン %s の角度制限は下限を上限以下にしてください。" % id
+		var problem := joint_limit_error(bone)
+		if not problem.is_empty():
+			return problem
 		parents[id] = bone.get("parent", "")
 	var checked := {}
 	for id in parents:
@@ -106,6 +104,18 @@ static func _validate_image_variants(variants: Variant, parts: Dictionary, label
 
 static func _finite_number(value: Variant) -> bool:
 	return (value is int or value is float) and is_finite(float(value))
+
+
+# 保存時と手足の姿勢の計算時に、同じ範囲を受け付ける。
+static func joint_limit_error(bone: Dictionary) -> String:
+	if not bone.has("limit_min_deg") and not bone.has("limit_max_deg"):
+		return ""
+	var id: String = bone.get("id", "")
+	if not _finite_number(bone.get("limit_min_deg")) or not _finite_number(bone.get("limit_max_deg")):
+		return "ボーン %s の角度制限には下限と上限を数値で指定してください。" % id
+	if bone.limit_min_deg > bone.limit_max_deg:
+		return "ボーン %s の角度制限は下限を上限以下にしてください。" % id
+	return ""
 
 
 static func _valid_point(value: Variant) -> bool:

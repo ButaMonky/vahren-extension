@@ -751,7 +751,42 @@ func _rebuild_fields() -> void:
 		var scale := key.begins_with("scale")
 		_number(str(PROPS[key]), float(bone.get(key, 1 if scale else 0)), _write.bind(bone, key),
 			0.01 if scale else -4096.0, 100.0 if scale else 4096.0, 0.01 if scale else 0.1)
+	_joint_limit_fields(bone)
 	_label(_inspector, "絵の十字をドラッグして骨の軸を移動。")
+
+# 手足を目標へ動かすときの範囲を、回転キーと同じ親基準の角度で設定する。
+func _joint_limit_fields(bone: Dictionary) -> void:
+	var check := CheckButton.new()
+	check.name = "JointLimitEnabled"
+	check.button_pressed = bone.has("limit_min_deg")
+	check.toggled.connect(_set_joint_limit_enabled.bind(bone))
+	_row("関節角度を制限").add_child(check)
+	if not check.button_pressed:
+		return
+	var lower: float = bone.limit_min_deg
+	var upper: float = bone.limit_max_deg
+	_label(_inspector, "手先・足先でポーズを作るときの\n親の骨を基準にした回転角です。")
+	var min_field := _number("最小角（度）", lower, _write.bind(bone, "limit_min_deg"), minf(-4096.0, lower), upper)
+	var max_field := _number("最大角（度）", upper, _write.bind(bone, "limit_max_deg"), lower, maxf(4096.0, upper))
+	min_field.name = "JointLimitMin"
+	max_field.name = "JointLimitMax"
+	min_field.allow_lesser = true
+	max_field.allow_greater = true
+	min_field.value_changed.connect(max_field.set_min)
+	max_field.value_changed.connect(min_field.set_max)
+
+# 解除時は両端を消し、有効化・解除のどちらもひとつの履歴にまとめる。
+func _set_joint_limit_enabled(enabled: bool, bone: Dictionary) -> void:
+	begin_edit()
+	if enabled:
+		var rest: float = bone.get("rotation", 0.0)
+		bone.limit_min_deg = rest - 180.0
+		bone.limit_max_deg = rest + 180.0
+	else:
+		bone.erase("limit_min_deg")
+		bone.erase("limit_max_deg")
+	end_edit()
+	_rebuild_fields()
 
 # 手前と同じ骨や軸を使い、奥向きで表示する絵だけを差し替える。
 # 選んだパーツだけ四隅の変形を使う。空欄の骨はパーツの軸に従う。
@@ -1267,7 +1302,8 @@ func _update_ik() -> void:
 	if not _ik_result.get("ok", false):
 		_ik_controls.note.text = _ik_result.get("reason", "この姿勢では計算できません。")
 	elif _ik_has_target and not _ik_result.reachable:
-		_ik_controls.note.text = "届かない位置です。届くところまで動かします。"
+		var tip: Vector2 = _ik_result.tip
+		_ik_controls.note.text = "骨の長さ・関節角度の範囲では目標に届かないため、手先・足先は (%.1f, %.1f) まで動きます。" % [tip.x, tip.y]
 	elif _ik_has_target:
 		_ik_controls.note.text = "姿勢は下見中です。ほかの時刻へ移ると下見を戻します。"
 	else:
