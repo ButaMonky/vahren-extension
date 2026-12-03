@@ -16,7 +16,10 @@ var _break_elapsed := 0.0
 var mode := Mode.PLACE
 var object_selection := preload("object_selection.gd").new()
 var _selection_label: Label
+var _selection_shortcuts: Label
 var _use_selected: Button
+var _promote_selected: Button
+var _selection_filter: OptionButton
 const Ops := preload("object_edit_ops.gd")
 var _inspector: VBoxContainer          # 選んだ物の性質の欄
 var _inspector_key: Array = []         # 欄を作ったときの選択（変わったら作り直す）
@@ -42,6 +45,9 @@ func _draw_group_drag(node: Node2D, surface) -> void:
 		var index: Dictionary = {"occupied": {}, "repeated": {}, "support": {}, "level": 0} if ok else {"occupied": {Vector2i(ob.x, ob.y): true}, "repeated": {}, "support": {}, "level": 0}
 		preview.draw_site(editor, node, surface, ob, index, false, false, "" if ok else "置けない")
 const PLACE_HINT := "[左ドラッグ] 配置・直線・移動　[右クリック] 物を拾う　[Q] 回転　[Esc] 直線・移動の取消"
+const SELECT_HINT := "[左クリック] 選択・重なり順の切替　[ドラッグ] 枠で選択　[右クリック] 拾う　[Esc] 取消"
+const AUTO_SELECT_HINT := "[左クリック] 自動の物を選ぶ　[ドラッグ] 枠で選択　[Esc] 取消"
+const SELECT_KEYS := "Shift＋クリック／枠：選択に足す・外す　Ctrl＋ドラッグ：選んだ物をまとめて動かす　Delete：消す　矢印：1マス動かす　Shift＋矢印：少しずらす　Q / Shift+Q：ひとつずつ回す　R / Shift+R：並びごと回す　F：裏返す　Ctrl+C / X / V：写す・切り取る・カーソルの位置に貼る　Ctrl+D：複製　Ctrl+A：すべて選ぶ"
 var spacing := 1
 var along_spacing := 3        # 道に沿って並べる：間隔（マス）
 var along_offset := 1         # 線からの離れ（マス）
@@ -116,7 +122,7 @@ func _choose_mode(index: int) -> void:
 
 func build_options(box: VBoxContainer) -> void:
 	_box = box
-	hint = "[左クリック] 選択・重なり順の切替　[ドラッグ] 枠で選択　[右クリック] 拾う　[Esc] 取消" if mode == Mode.SELECT else PLACE_HINT
+	hint = SELECT_HINT if mode == Mode.SELECT else PLACE_HINT
 	var defs: Dictionary = editor.map.object_defs
 	if current == "" or not defs.has(current):
 		for id in defs:
@@ -126,7 +132,9 @@ func build_options(box: VBoxContainer) -> void:
 	toggle.name = "ShowAutoObjects"
 	toggle.text = "自動の物を表示"
 	toggle.button_pressed = editor.map.show_auto_objects
-	toggle.toggled.connect(func(on: bool): Auto.show_objects(editor,on))
+	toggle.toggled.connect(func(on: bool) -> void:
+		Auto.show_objects(editor, on)
+		if mode == Mode.SELECT: _update_selection_details())
 	box.add_child(toggle)
 	# 種類ごとに一時的に隠す（保存しない）。家の下の道路を直すときなどに
 	var shows := HBoxContainer.new()
@@ -143,7 +151,7 @@ func build_options(box: VBoxContainer) -> void:
 	var buttons := HBoxContainer.new()
 	box.add_child(buttons)
 	var select := Button.new()
-	select.text = "自動の物を選ぶ"
+	select.text = "自動の物のマスを選ぶ"
 	select.pressed.connect(func(): Auto.select_all(editor))
 	buttons.add_child(select)
 	var fix := Button.new()
@@ -194,16 +202,20 @@ func build_options(box: VBoxContainer) -> void:
 		box.add_child(editor.make_label("選ぶ対象"))
 		var only := OptionButton.new()
 		only.name = "ObjectSelectFilter"
-		for t in ["すべて", "立っている物", "地面に描く物（道路・文字）", "浮かせた物"]: only.add_item(t)
+		for t in ["すべての手置き", "立っている物", "地面に描く物（道路・文字）", "浮かせた物", "自動の物"]: only.add_item(t)
 		only.select(object_selection.filter)
-		only.item_selected.connect(func(i: int) -> void:
-			object_selection.filter = i
-			object_selection.clear()
-			_update_selection_details())
+		only.item_selected.connect(_change_selection_filter)
+		_selection_filter = only
 		box.add_child(only)
-		box.add_child(editor.make_note("手で置いた物と固定した物を選べます。重なった物は同じ位置をもう一度クリック。自動の物は足元を右クリックして固定できます。"))
+		box.add_child(editor.make_note("重なった物は、同じ位置をもう一度クリックして切り替えます。"))
 		_selection_label = editor.make_label("")
 		box.add_child(_selection_label)
+		_promote_selected = Button.new()
+		_promote_selected.name = "ObjectPromoteAutomatic"
+		_promote_selected.text = "手で置いた物にする"
+		_promote_selected.tooltip_text = "地形を塗り直しても残るようにし、通常の物と同じ性質を編集します"
+		_promote_selected.pressed.connect(_promote_automatic_selection)
+		box.add_child(_promote_selected)
 		_use_selected = Button.new()
 		_use_selected.name = "PlaceSelectedObject"
 		_use_selected.text = "選んだ物と同じ物を置く"
@@ -213,7 +225,8 @@ func build_options(box: VBoxContainer) -> void:
 		_inspector.name = "ObjectInspector"
 		_inspector_key = [null]
 		box.add_child(_inspector)
-		box.add_child(editor.make_note("Shift＋クリック／枠：選択に足す・外す　Ctrl＋ドラッグ：選んだ物をまとめて動かす　Delete：消す　矢印：1マス動かす　Shift＋矢印：少しずらす　Q / Shift+Q：ひとつずつ回す　R / Shift+R：並びごと回す　F：裏返す　Ctrl+C / X / V：写す・切り取る・カーソルの位置に貼る　Ctrl+D：複製　Ctrl+A：すべて選ぶ"))
+		_selection_shortcuts = editor.make_note("")
+		box.add_child(_selection_shortcuts)
 		_object_census(box)
 		_prefab_maker(box)
 		_update_selection_details()
@@ -573,7 +586,8 @@ func status_text() -> String:
 		var i := object_selection.current_candidate
 		if i >= 0:
 			var candidates := object_selection.candidates
-			var ob: Dictionary = editor.map.objects[i]
+			var ob: Dictionary = object_selection.item_at(editor, i)
+			if ob.is_empty(): return _selection_summary()
 			var label: String = ob.def.get("name",ob.id)
 			if candidates.size() > 1:
 				return "%s　候補 %d/%d（同じ位置をクリックして切替）" % [label,candidates.find(i)+1,candidates.size()]
@@ -588,7 +602,8 @@ func status_text() -> String:
 func _selection_summary() -> String:
 	var selected := object_selection.selected
 	if selected.size() == 1:
-		var ob: Dictionary = editor.map.objects[selected[0]]
+		var ob: Dictionary = object_selection.item_at(editor, selected[0])
+		if ob.is_empty(): return "0 個選択"
 		return "1 個選択　%s" % ob.def.get("name",ob.id)
 	return "%d 個選択" % selected.size()
 
@@ -597,19 +612,48 @@ func _selection_summary() -> String:
 func _update_selection_details() -> void:
 	object_selection.sync(editor)
 	if is_instance_valid(_selection_label): _selection_label.text = _selection_summary()
-	if is_instance_valid(_use_selected): _use_selected.disabled = object_selection.selected.size() != 1
+	var automatic := object_selection.is_automatic()
+	hint = AUTO_SELECT_HINT if automatic else SELECT_HINT
+	if is_instance_valid(_selection_shortcuts):
+		_selection_shortcuts.text = "Shift＋クリック／枠で選択に足す・外す　Ctrl+Aですべて選ぶ" if automatic else SELECT_KEYS
+	if is_instance_valid(_use_selected):
+		_use_selected.visible = not automatic
+		_use_selected.disabled = automatic or object_selection.selected.size() != 1
+	if is_instance_valid(_promote_selected):
+		_promote_selected.visible = automatic
+		_promote_selected.disabled = not automatic or object_selection.selected.is_empty()
 	if is_instance_valid(_census) and _census_rev != editor.revision: _fill_census()
 	if is_instance_valid(_inspector):
-		var key: Array = [editor.revision, object_selection.selected.duplicate()]
+		var key: Array = [editor.revision, object_selection.filter, object_selection.selected.duplicate()]
 		if key != _inspector_key:
 			_inspector_key = key
 			_build_inspector()
 
 
+# 自動配置と通常配置の番号を持ち越さない。
+func _change_selection_filter(index: int) -> void:
+	object_selection.filter = index
+	object_selection.clear()
+	_update_selection_details()
+	editor.queue_redraw()
+
+
+# 手置きにした番号で選び直すと、直後から従来の性質の欄を使える。
+func _promote_automatic_selection() -> void:
+	object_selection.sync(editor)
+	if not object_selection.is_automatic(): return
+	var placed := Auto.fix_selected(editor, object_selection.selected)
+	if placed.is_empty(): return
+	object_selection.filter = 0
+	_selection_filter.select(0)
+	_after_op("", placed)
+	editor._message("%d 個を手で置いた物にしました" % placed.size())
+
 # ---- 選んだ物の性質の欄と、選んだ物への操作 ----
 
 func _sel() -> Array[int]:
 	object_selection.sync(editor)
+	if object_selection.is_automatic(): return []
 	return object_selection.selected.duplicate()
 
 
@@ -621,6 +665,11 @@ func _after_op(reason: String, keep: Array) -> void:
 	_update_selection_details()
 	editor.queue_redraw()
 
+
+# 変更で地図の版が進む前に番号を控え、同じ物の性質を続けて直せるようにする。
+func _set_selected_value(key_name: String, value: Variant, label: String) -> void:
+	var keep := _sel()
+	_after_op(Ops.set_value(editor, keep, key_name, value, label), keep)
 
 func _slider(label: String, lo: float, hi: float, step: float, value: float, apply: Callable) -> void:
 	var row := HBoxContainer.new()
@@ -699,12 +748,12 @@ func _build_inspector() -> void:
 		any_decal = any_decal or bool(ob.def.get("decal", false))
 	if all_adjust:
 		_slider("高さ", 1, 255, 1, float(editor.map.object_height(first)), func(v: float) -> void:
-			_after_op(Ops.set_value(editor, _sel(), "h", int(v), "物の高さ"), _sel()))
+			_set_selected_value("h", int(v), "物の高さ"))
 	if not any_decal:
 		_slider("浮かせる", 0, 200, 1, float(editor.map.object_lift(first)), func(v: float) -> void:
-			_after_op(Ops.set_value(editor, _sel(), "lift", int(v), "浮かせる高さ"), _sel()))
+			_set_selected_value("lift", int(v), "浮かせる高さ"))
 	_slider("大きさ", 0.25, 4.0, 0.05, float(first.get("scale", 1.0)), func(v: float) -> void:
-		_after_op(Ops.set_value(editor, _sel(), "scale", null if is_equal_approx(v, 1.0) else v, "物の大きさ"), _sel()))
+		_set_selected_value("scale", null if is_equal_approx(v, 1.0) else v, "物の大きさ"))
 	if any_team:
 		var tr := HBoxContainer.new()
 		tr.add_child(editor.make_label("勢力"))
@@ -713,7 +762,7 @@ func _build_inspector() -> void:
 		for t in ["なし", "攻め側（0）", "守り側（1）"]: team.add_item(t)
 		team.select(int(first.get("team", -1)) + 1)
 		team.item_selected.connect(func(i: int) -> void:
-			_after_op(Ops.set_value(editor, _sel(), "team", null if i == 0 else i - 1, "物の勢力"), _sel()))
+			_set_selected_value("team", null if i == 0 else i - 1, "物の勢力"))
 		tr.add_child(team)
 		_inspector.add_child(tr)
 	var row := HBoxContainer.new()
@@ -721,20 +770,26 @@ func _build_inspector() -> void:
 		for pair in [["↺ 回す", -1], ["↻ 回す", 1]]:
 			var b := Button.new()
 			b.text = pair[0]
-			b.pressed.connect(func() -> void: _after_op(Ops.rotate(editor, _sel(), pair[1]), _sel()))
+			b.pressed.connect(func() -> void:
+				var keep := _sel()
+				_after_op(Ops.rotate(editor, keep, pair[1]), keep))
 			row.add_child(b)
 	if objs.size() > 1:
 		var rg := Button.new()
 		rg.name = "InspectorRotateGroup"
 		rg.text = "並びごと回す"
 		rg.tooltip_text = "選んだ物の並びを、まとめて右に90度回します（R / Shift+R）"
-		rg.pressed.connect(func() -> void: _after_op(Ops.rotate_group(editor, _sel(), 1), _sel()))
+		rg.pressed.connect(func() -> void:
+			var keep := _sel()
+			_after_op(Ops.rotate_group(editor, keep, 1), keep))
 		row.add_child(rg)
 	var fl := Button.new()
 	fl.name = "InspectorFlip"
 	fl.text = "裏返す"
 	fl.tooltip_text = "左右に裏返します（F）。向きのない物（木・岩など）だけに効きます"
-	fl.pressed.connect(func() -> void: _after_op(Ops.flip(editor, _sel()), _sel()))
+	fl.pressed.connect(func() -> void:
+		var keep := _sel()
+		_after_op(Ops.flip(editor, keep), keep))
 	row.add_child(fl)
 	var del := Button.new()
 	del.name = "InspectorDelete"
@@ -758,7 +813,9 @@ func _build_inspector() -> void:
 	rep.text = "「%s」に入れ替える" % cur_name
 	rep.tooltip_text = "パレットで選んでいる物に、種類だけ入れ替えます（位置・向き・浮かせる高さは残す）"
 	rep.disabled = current == "" or not editor.map.object_defs.has(current)
-	rep.pressed.connect(func() -> void: _after_op(Ops.replace(editor, _sel(), current), _sel()))
+	rep.pressed.connect(func() -> void:
+		var keep := _sel()
+		_after_op(Ops.replace(editor, keep, current), keep))
 	row2.add_child(rep)
 	_inspector.add_child(row2)
 	var info := "置いた位置 (%d, %d)" % [int(first.x), int(first.y)]
@@ -779,6 +836,7 @@ func _object_census(box: VBoxContainer) -> void:
 	list.item_selected.connect(func(i: int) -> void:
 		var want: String = list.get_item_metadata(i)
 		object_selection.filter = 0
+		_selection_filter.select(0)
 		object_selection.select_where(editor, func(ob: Dictionary) -> bool: return ob.id == want)
 		_after_op("", object_selection.selected.duplicate()))
 	box.add_child(list)
@@ -847,6 +905,12 @@ func select_same() -> void:
 # 物を選ぶモードのキー。editor_main が地図の写し（範囲）より先に聞く
 func selection_key(k: InputEventKey) -> bool:
 	if mode != Mode.SELECT or editor.map == null: return false
+	if object_selection.is_automatic():
+		if not k.ctrl_pressed or k.alt_pressed or k.keycode != KEY_A: return false
+		object_selection.select_where(editor, func(_ob: Dictionary) -> bool: return true)
+		_update_selection_details()
+		editor.queue_redraw()
+		return true
 	if k.ctrl_pressed and not k.alt_pressed:
 		match k.keycode:
 			KEY_C: copy_selected(); return true
@@ -885,9 +949,9 @@ func selection_key(k: InputEventKey) -> bool:
 
 # 選んだ物の向きと高さを引き継ぎ、次のクリックから同じ物を置く。
 func _use_selection() -> void:
-	object_selection.sync(editor)
-	if object_selection.selected.size() != 1: return
-	_place_like(editor.map.objects[object_selection.selected[0]])
+	var selected := _sel()
+	if selected.size() != 1: return
+	_place_like(editor.map.objects[selected[0]])
 
 
 # 一覧の分類も採った物に合わせ、高さと向きの値を維持する。
@@ -902,6 +966,8 @@ func _place_like(ob: Dictionary) -> void:
 # 配置へ渡す前に、選択専用のドラッグと地図からの切り取りを区別する。
 func selection_pointer(event: InputEvent) -> bool:
 	if mode != Mode.SELECT or editor.map == null: return false
+	if object_selection.is_automatic():
+		return object_selection.pointer(editor, event) if event is InputEventMouse else false
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 		if object_selection.hover(editor,event.position):
 			_place_like(editor.map.objects[object_selection.current_candidate])
@@ -1203,15 +1269,15 @@ func _prefab_maker(box: VBoxContainer) -> void:
 
 
 func make_prefab(name: String, ground: bool) -> String:
-	object_selection.sync(editor)
-	if object_selection.selected.is_empty():
-		editor._message("先に物を選んでください")
+	var selected := _sel()
+	if selected.is_empty():
+		editor._message("先に手で置いた物を選んでください")
 		return ""
 	if name.strip_edges() == "":
 		editor._message("組み物の名前を入れてください")
 		return ""
 	prefab.sync(editor)
-	var id: String = prefab.make_from(editor, object_selection.selected, name, ground)
+	var id: String = prefab.make_from(editor, selected, name, ground)
 	if id == "":
 		editor._message("組み物を保存できませんでした")
 		return ""

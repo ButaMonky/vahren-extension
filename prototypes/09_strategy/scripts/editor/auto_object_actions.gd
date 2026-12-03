@@ -34,6 +34,33 @@ static func fix(ed, cell: Vector2i, all := false) -> void:
 	show_objects(ed,ed.map.show_auto_objects)
 
 
+# 選んだ自動配置だけを、元の姿と除外印を保って一度に手置きへ移す。
+static func fix_selected(ed, sources: Array[int]) -> Array[int]:
+	var placed: Array[int] = []
+	if not ed.map.show_auto_objects: return placed
+	var order := sources.duplicate()
+	order.sort()
+	var objects := {}
+	for source: int in order:
+		var ob: Dictionary = ed.map.auto_object_at(source)
+		if not ob.is_empty() and not ed.map.hidden_in_editor(ob):
+			objects[source] = ob
+	if objects.is_empty(): return placed
+	ed.begin_edit()
+	ed.remember_auto_marks()
+	var changed: Array[Vector2i] = []
+	for source: int in objects:
+		var ob: Dictionary = objects[source]
+		ed.map.auto_exclusions[source] = true
+		ob.erase("auto_cell")
+		ob.erase("auto_terrain")
+		placed.append(ed.map.objects.size())
+		ed.map.objects.append(ob)
+		changed.append_array(ed.map.object_cells(ob))
+	ed._after_objects(changed)
+	ed.end_edit("自動の物を手で置いた物にする")
+	return placed
+
 # 印を消した直後に、元の地形に合う物が生える。
 static func clear_marks(ed) -> void:
 	if ed.map == null or ed.map.auto_exclusions.is_empty(): return

@@ -1,4 +1,4 @@
-# 手で置いた物と固定した物を、地図とは独立して選ぶ。
+# 手置きと自動配置は、選ぶ対象を切り替えて同じ投影で選ぶ。
 # 枠は画面上の四角。絵の透明部分を除いたクリックと、占有マスの枠判定を使い分ける。
 extends RefCounted
 
@@ -6,6 +6,7 @@ const CORNERS := [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.ONE, Vector2i.DOWN]
 const HOVER := Color("#86f3ff")
 const SELECTED := Color("#ffd666")
 const CLICK_DISTANCE := 4.0
+const AUTO_ONLY := 4
 
 var partial := false
 var selected: Array[int] = []
@@ -18,6 +19,7 @@ var _drag_surface
 var _map_id := 0
 var _revision := -1
 var _size := -1
+var _auto_visible := false
 var _layouts := {}
 var _art := {}
 var _last_click := Vector2.INF
@@ -28,6 +30,16 @@ var _additive := false
 # 選ぶ対象（0 すべて・1 立っている物・2 地面に描く物・3 浮かせた物）。ほかの物の下の道路などを選びやすくする
 var filter := 0
 
+
+# 自動の物の番号は、地図の自動配置が使う配置元のマス番号。
+func is_automatic() -> bool:
+	return filter == AUTO_ONLY
+
+
+func item_at(ed, index: int) -> Dictionary:
+	if is_automatic(): return ed.map.auto_object_at(index)
+	if index >= 0 and index < ed.map.objects.size(): return ed.map.objects[index]
+	return {}
 
 func passes(ed, ob: Dictionary) -> bool:
 	if ed.map.hidden_in_editor(ob): return false   # 隠している物は選ばない
@@ -50,6 +62,12 @@ func keep(ed, indices: Array) -> void:
 func select_where(ed, pred: Callable) -> void:
 	sync(ed)
 	selected.clear()
+	if is_automatic():
+		if not ed.map.show_auto_objects: return
+		for k: int in ed.map.auto_object_indices():
+			var ob: Dictionary = item_at(ed, k)
+			if passes(ed, ob) and pred.call(ob): selected.append(k)
+		return
 	for k in ed.map.objects.size():
 		if passes(ed, ed.map.objects[k]) and pred.call(ed.map.objects[k]): selected.append(k)
 
@@ -57,12 +75,14 @@ func select_where(ed, pred: Callable) -> void:
 # 地図の交換や履歴の復元で、以前の番号が別の物を指すのを防ぐ。
 func sync(ed) -> void:
 	var map_id: int = ed.map.get_instance_id()
-	if map_id == _map_id and _revision == ed.revision and _size == ed.map.objects.size(): return
+	var auto_visible: bool = is_automatic() and ed.map.show_auto_objects
+	if map_id == _map_id and _revision == ed.revision and _size == ed.map.objects.size() and _auto_visible == auto_visible: return
 	if map_id != _map_id: _art.clear()
 	clear()
 	_map_id = map_id
 	_revision = ed.revision
 	_size = ed.map.objects.size()
+	_auto_visible = auto_visible
 	_layouts.clear()
 
 
@@ -165,11 +185,22 @@ func _layout_to_view(ed, surface) -> Transform2D:
 # 両画面の選択と輪郭に使う四隅を、地図や投影方式が変わるまで保持する。
 func _layout(ed, surface) -> Array:
 	sync(ed)
-	var signature := [surface.view_mode, ed.overview.visible]
+	var automatic := is_automatic()
+	var signature := [surface.view_mode, ed.overview.visible, automatic, _auto_visible]
 	var cache: Dictionary = _layouts.get(surface,{})
 	if cache.get("key",[]) == signature: return cache.items
 	var records := []
-	for ob: Dictionary in ed.map.objects:
+	var objects: Array = ed.map.objects
+	var sources := PackedInt32Array()
+	var indices := {}
+	if automatic:
+		objects = []
+		if _auto_visible:
+			sources = ed.map.auto_object_indices()
+			for source: int in sources:
+				indices[source] = objects.size()
+				objects.append(ed.map.auto_object_at(source))
+	for ob: Dictionary in objects:
 		var polygons: Array[PackedVector2Array] = []
 		var bounds := Rect2()
 		for cell in ed.map.object_cells(ob):
@@ -188,7 +219,8 @@ func _layout(ed, surface) -> Array:
 			record.polygons = []
 		else: _sprite(ed,surface,ob,record)
 		records.append(record)
-	_layouts[surface] = {"key":signature,"items":records,"camera":_camera_transform(ed,surface)}
+	_layouts[surface] = {"key":signature,"items":records,"camera":_camera_transform(ed,surface),
+		"sources":sources,"indices":indices,"objects":objects}
 	return records
 
 
@@ -199,9 +231,12 @@ func _hits(ed, surface, pixel: Vector2) -> Array[int]:
 	var point := transform * _local(ed,surface,pixel)
 	var margin := 0.001 * transform.x.x
 	var found: Array[int] = []
+	var automatic := is_automatic()
+	var sources: PackedInt32Array = _layouts[surface].sources
+	var objects: Array = _layouts[surface].objects
 	for i in items.size():
 		var record: Dictionary = items[i]
-		if i < ed.map.objects.size() and not passes(ed, ed.map.objects[i]): continue
+		if not passes(ed, objects[i]): continue
 		if not record.shape.is_empty() and record.art_bounds.has_point(point):
 			var src := Vector2i((record.transform.affine_inverse() * point).floor())
 			if Rect2i(Vector2i.ZERO,record.shape.size).has_point(src) and record.shape.mask.get_bitv(src):
@@ -214,6 +249,8 @@ func _hits(ed, surface, pixel: Vector2) -> Array[int]:
 					break
 	found.sort_custom(func(a:int,b:int) -> bool:
 		return a > b if is_equal_approx(items[a].depth,items[b].depth) else items[a].depth > items[b].depth)
+	if automatic:
+		for j in found.size(): found[j] = sources[found[j]]
 	return found
 
 
@@ -227,7 +264,7 @@ func hover(ed, pixel: Vector2) -> bool:
 		_hover_key.clear()
 		return false
 	var at := _local(ed,surface,pixel)
-	var key := [surface,at,surface.view_mode,ed.overview.visible]
+	var key := [surface,at,surface.view_mode,ed.overview.visible,filter]
 	if surface != ed: key.append_array([surface.size,surface._world_center,surface.zoom_value])
 	if key != _hover_key:
 		_hover_key = key
@@ -262,17 +299,20 @@ func _range(ed, surface, additive := false) -> void:
 			already_selected[i] = true
 	else:
 		selected.clear()
+	var automatic := is_automatic()
+	var sources: PackedInt32Array = _layouts[surface].sources
+	var objects: Array = _layouts[surface].objects
 	for i in items.size():
 		var record: Dictionary = items[i]
 		if record.polygons.is_empty() or not rect.intersects(record.bounds,true): continue
-		if already_selected.has(i): continue
-		if i < ed.map.objects.size() and not passes(ed, ed.map.objects[i]): continue
+		var index: int = sources[i] if automatic else i
+		if already_selected.has(index) or not passes(ed, objects[i]): continue
 		if rect.encloses(record.bounds):
-			selected.append(i)
+			selected.append(index)
 		elif partial:
 			for poly: PackedVector2Array in record.polygons:
 				if _touches(rect,poly):
-					selected.append(i)
+					selected.append(index)
 					break
 
 
@@ -335,8 +375,12 @@ func draw(ed, node: Node2D, surface) -> void:
 	var width := 1.0 / float(ed.camera.zoom.x) if surface == ed else 1.0
 	var marked := selected.duplicate()
 	if current_candidate >= 0 and not marked.has(current_candidate): marked.append(current_candidate)
+	var automatic := is_automatic()
+	var indices: Dictionary = _layouts[surface].indices
 	for i in marked:
-		var record: Dictionary = items[i]
+		var index: int = int(indices.get(i, -1)) if automatic else i
+		if index < 0 or index >= items.size(): continue
+		var record: Dictionary = items[index]
 		var color := HOVER if current_candidate == i and not selected.has(i) else SELECTED
 		for stored: PackedVector2Array in record.polygons:
 			var poly: PackedVector2Array = transform * stored
