@@ -16,6 +16,8 @@ func _initialize() -> void:
 	else:
 		_success(70, 1)
 		_success(271, 3)
+		_moving_landing()
+		_ground_has_no_splash_notice()
 		for trial in ["失効", "標的消失", "詠唱中断", "戦場切替", "無設定"]:
 			_no_splash(trial)
 	print("追尾弾の着弾で周囲にも当たる　成功 %d、失敗 %d" % [passed, failed])
@@ -56,6 +58,8 @@ func _fixture(seed_value: int, shots: int, trial := "") -> Object:
 	battle.add_squad(1, 1, TARGET + Vector2(0.97, 0.0), Vector2.LEFT)
 	battle.add_squad(0, 1, TARGET + Vector2(0.0, -1.0), Vector2.RIGHT)
 	battle.add_squad(1, 1, TARGET + Vector2(0.0, 3.0), Vector2.LEFT)
+	if trial == "着弾位置":
+		battle.add_squad(1, 1, TARGET + Vector2(0.9, -2.0), Vector2.LEFT)
 	battle.finish_setup()
 	battle.set_auto_team(0, false)
 	battle.set_auto_team(1, false)
@@ -93,6 +97,7 @@ func _success(seed_value: int, shots: int) -> void:
 		battle.step()
 		var hits := _hit_events(battle)
 		var impacts: PackedFloat32Array = battle.get_area_impacts()
+		valid_rows = valid_rows and impacts == battle.get_homing_impact_splashes()
 		if hits.has(Vector2i(1, 0)):
 			direct += 1
 			valid_rows = valid_rows and hits == [Vector2i(1, 0), Vector2i(2, SPLASH_FLAG), Vector2i(3, SPLASH_FLAG)]
@@ -108,6 +113,46 @@ func _success(seed_value: int, shots: int) -> void:
 	_check(hp[1] == 100.0 - 20.0 * shots and hp[2] == 100.0 - 10.0 * shots
 		and hp[3] == hp[2], "直接の敵に追加せず、設定した威力で周囲に当たる（%d発）" % shots)
 	_check(hp[4] == 100.0 and hp[5] == 100.0, "味方と円外の敵は無傷（%d発）" % shots)
+
+
+func _moving_landing() -> void:
+	var battle := _fixture(70, 1, "着弾位置")
+	var tick := _launch(battle)
+	_check(tick > 0, "相手を動かす前に発射")
+	if tick < 0:
+		return
+	battle.add_hazard({"shape": "circle", "center": TARGET, "radius": 0.3,
+		"t0": tick + 1, "t1": tick + 2, "push": Vector2(0, -60)})
+	var landed := false
+	for offset in 20:
+		battle.step()
+		var impacts: PackedFloat32Array = battle.get_area_impacts()
+		if impacts.is_empty():
+			continue
+		landed = impacts.size() == 4 and is_equal_approx(impacts[0], TARGET.x) \
+			and is_equal_approx(impacts[1], TARGET.y - 2.0)
+		break
+	var hp: PackedFloat32Array = battle.get_hp()
+	_check(landed and hp[2] == 100.0 and hp[3] == 100.0 and hp[6] == 90.0,
+		"初めに狙った位置の敵に当てず、移動後の着弾位置の周囲だけに当たる")
+
+
+func _ground_has_no_splash_notice() -> void:
+	var battle: Object = ClassDB.instantiate("BattleNative")
+	var ground := _floor()
+	battle.set_map(WIDTH, WIDTH, ground[0], ground[1], ground[2], ground[0])
+	battle.set_rules({"tick_rate": 30, "damage_random": 0.0})
+	battle.add_unit_type({"hp": 100, "atk": 20, "range": 8.0, "radius": 0.25,
+		"speed": 0.0, "ranged": true, "cooldown": 0.0,
+		"ground_field": {"radius": 1.0, "duration": 0.5, "interval": 0.2}})
+	battle.add_unit_type({"hp": 100, "atk": 0, "range": 0.0, "radius": 0.25, "speed": 0.0, "ranged": true})
+	battle.begin(3)
+	battle.add_squad(0, 0, ORIGIN, Vector2.RIGHT)
+	battle.add_squad(1, 1, TARGET, Vector2.LEFT)
+	battle.finish_setup()
+	battle.step()
+	_check(battle.get_area_impacts().size() == 4 and battle.get_homing_impact_splashes().is_empty(),
+		"設置技の命中は景観に伝わり、追尾弾の追加円として描かれない")
 
 
 func _no_splash(trial: String) -> void:

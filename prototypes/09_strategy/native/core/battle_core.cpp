@@ -1012,7 +1012,7 @@ void Battle::advance_homing_shots() {
 				if (def.impact_radius > 0) {
 					area_victims(source, landing, def.impact_radius, target.id, victims);
 					const float power = std::max(1.0f, types[source.type].atk * source.m_atk * def.impact_factor);
-					impacts.push_back({landing, def.impact_radius, power});
+					impacts.push_back({landing, def.impact_radius, power, -1, true});
 					for (int id : victims) {
 						attack(source, units[id], true, def.impact_factor, HIT_SECONDARY);
 					}

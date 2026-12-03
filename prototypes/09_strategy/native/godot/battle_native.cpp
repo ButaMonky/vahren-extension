@@ -53,7 +53,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_fixed_strikes"), &BattleNative::get_fixed_strikes);
 	ClassDB::bind_method(D_METHOD("supports_lunge_strike"), &BattleNative::supports_lunge_strike);
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
-	ClassDB::bind_method(D_METHOD("supports_homing_impact_splash"), &BattleNative::supports_homing_impact_splash);
+	ClassDB::bind_method(D_METHOD("get_homing_impact_splashes"), &BattleNative::get_homing_impact_splashes);
 	ClassDB::bind_method(D_METHOD("get_piercing_shots"), &BattleNative::get_piercing_shots);
 	ClassDB::bind_method(D_METHOD("get_instant_beams"), &BattleNative::get_instant_beams);
 	ClassDB::bind_method(D_METHOD("preview_beam_hits", "origin", "end", "width", "targets", "target_radius"),
@@ -636,6 +636,20 @@ PackedFloat32Array BattleNative::get_area_impacts() const {
 		*out++ = impact.center.y;
 		*out++ = impact.radius;
 		*out++ = impact.damage;
+	}
+	return result;
+}
+
+// 追尾弾の着弾で出た円だけを、範囲の通知と同じ並びで返す。
+PackedFloat32Array BattleNative::get_homing_impact_splashes() const {
+	PackedFloat32Array result;
+	for (const vx::AreaImpact &impact : battle.area_impacts()) {
+		if (impact.homing_splash) {
+			result.append(impact.center.x);
+			result.append(impact.center.y);
+			result.append(impact.radius);
+			result.append(impact.damage);
+		}
 	}
 	return result;
 }
