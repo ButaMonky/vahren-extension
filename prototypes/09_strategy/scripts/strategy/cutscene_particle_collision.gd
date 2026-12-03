@@ -1,4 +1,4 @@
-# 演出の粒子だけを対象に、等加速度の軌道と線分が触れる時刻を計算する。
+# 演出の粒子だけを対象に、重力・風・空気抵抗を受ける軌道と線分が触れる時刻を計算する。
 # 発生から指定時刻までの接触を順に処理し、再生中の状態や戦闘の乱数には頼らない。
 extends RefCounted
 
@@ -77,12 +77,12 @@ static func _segment(a: Vector2, b: Vector2, collider: Dictionary) -> Dictionary
 
 
 # 消えた粒子は null、残る粒子は指定時刻の演出座標を返す。
-static func position(origin: Vector2, velocity: Vector2, acceleration: Vector2, age: float, segments: Array) -> Variant:
+static func position(origin: Vector2, velocity: Vector2, acceleration: Vector2, age: float, segments: Array, drag := 0.0) -> Variant:
 	var remaining := maxf(0.0, age)
 	if remaining == 0.0:
 		return origin
 	if segments.is_empty():
-		return _evaluate(origin, velocity, acceleration, remaining)
+		return _evaluate(origin, velocity, acceleration, remaining, drag)
 	var point := origin
 	var movement := velocity
 	var previous_faces: Array[Dictionary] = []
@@ -90,7 +90,7 @@ static func position(origin: Vector2, velocity: Vector2, acceleration: Vector2, 
 		var earliest := INF
 		var contacts: Array[Dictionary] = []
 		for segment: Dictionary in segments:
-			var time := _intersection(point, movement, acceleration, remaining, segment, segment in previous_faces)
+			var time := _intersection(point, movement, acceleration, remaining, segment, segment in previous_faces, drag)
 			if time < earliest - TIE_EPSILON:
 				earliest = time
 				contacts.clear()
@@ -99,11 +99,11 @@ static func position(origin: Vector2, velocity: Vector2, acceleration: Vector2, 
 				earliest = minf(earliest, time)
 				contacts.append(segment)
 		if contacts.is_empty():
-			return _evaluate(point, movement, acceleration, remaining)
+			return _evaluate(point, movement, acceleration, remaining, drag)
 
 		# 同時に異なる反応へ触れたときは、先に登録した壁の反応を使う。
 		var first: Dictionary = contacts[0]
-		var at := _evaluate(point, movement, acceleration, earliest)
+		var at := _evaluate(point, movement, acceleration, earliest, drag)
 		var along: float = (at - first.start).dot(first.tangent)
 		point = first.start + first.tangent * clampf(along, 0.0, float(first.length))
 		match first.response:
@@ -111,6 +111,8 @@ static func position(origin: Vector2, velocity: Vector2, acceleration: Vector2, 
 			"stop": return point
 
 		var incoming := movement + acceleration * earliest
+		if drag > 0.0:
+			incoming = movement * exp(-drag * earliest) + acceleration * _velocity_time(earliest, drag)
 		movement = _reflect(incoming, contacts)
 		remaining = maxf(0.0, remaining - earliest)
 		if remaining <= TIME_EPSILON or _settled(incoming, movement, acceleration, contacts):
@@ -120,9 +122,9 @@ static func position(origin: Vector2, velocity: Vector2, acceleration: Vector2, 
 	return point
 
 
-# 指定時刻までに線分へ着く最初の解を、等加速度の式から選ぶ。
+# 指定時刻までに線分に触れる最初の解を、抵抗の有無に合わせて選ぶ。
 static func _intersection(point: Vector2, velocity: Vector2, acceleration: Vector2, remaining: float,
-		segment: Dictionary, previous_contact: bool) -> float:
+		segment: Dictionary, previous_contact: bool, drag: float) -> float:
 	var start: Vector2 = segment.start
 	var edge_x: float = segment.edge_x
 	var edge_y: float = segment.edge_y
@@ -131,6 +133,22 @@ static func _intersection(point: Vector2, velocity: Vector2, acceleration: Vecto
 	var constant := 0.0 if previous_contact else (point.x - start.x) * edge_y - (point.y - start.y) * edge_x
 	var linear := velocity.x * edge_y - velocity.y * edge_x
 	var quadratic := 0.5 * (acceleration.x * edge_y - acceleration.y * edge_x)
+	if drag > 0.0:
+		var normal_accel := 2.0 * quadratic
+		var turn := remaining
+		# 壁に垂直な速度がゼロになる時刻で分けると、各区間の距離は単調になる。
+		if linear * normal_accel < 0.0:
+			var ratio := -drag * linear / normal_accel
+			var turn_time := -linear / normal_accel * (1.0 - ratio * 0.5) if ratio < 0.000001 else log(1.0 + ratio) / drag
+			turn = minf(turn, turn_time)
+		var at_turn := _signed_distance(constant, linear, normal_accel, turn, drag)
+		var time := _crossing_time(0.0, turn, constant, at_turn, constant, linear, normal_accel, drag)
+		var hit := _inside(time, point, velocity, acceleration, remaining, segment, drag)
+		if is_finite(hit) or turn >= remaining:
+			return hit
+		var end_distance := _signed_distance(constant, linear, normal_accel, remaining, drag)
+		time = _crossing_time(turn, remaining, at_turn, end_distance, constant, linear, normal_accel, drag)
+		return _inside(time, point, velocity, acceleration, remaining, segment, drag)
 	if quadratic == 0.0:
 		return INF if linear == 0.0 else _inside(-constant / linear, point, velocity, acceleration, remaining, segment)
 	var product := 4.0 * quadratic * constant
@@ -150,10 +168,10 @@ static func _intersection(point: Vector2, velocity: Vector2, acceleration: Vecto
 
 # 線を無限に延長した位置への接触と、発生点での接触を除く。
 static func _inside(time: float, point: Vector2, velocity: Vector2, acceleration: Vector2, remaining: float,
-		segment: Dictionary) -> float:
+		segment: Dictionary, drag := 0.0) -> float:
 	if time <= TIME_EPSILON or time > remaining + TIME_EPSILON:
 		return INF
-	var at := _evaluate(point, velocity, acceleration, time)
+	var at := _evaluate(point, velocity, acceleration, time, drag)
 	var along: float = (at - segment.start).dot(segment.tangent)
 	return minf(time, remaining) if along >= -DISTANCE_EPSILON and along <= float(segment.length) + DISTANCE_EPSILON else INF
 
@@ -192,5 +210,48 @@ static func _settled(incoming: Vector2, movement: Vector2, acceleration: Vector2
 
 
 # 経過時間から、壁がない区間の粒子の位置を求める。
-static func _evaluate(point: Vector2, velocity: Vector2, acceleration: Vector2, age: float) -> Vector2:
+static func _evaluate(point: Vector2, velocity: Vector2, acceleration: Vector2, age: float, drag := 0.0) -> Vector2:
+	if drag > 0.0:
+		var travel := _velocity_time(age, drag)
+		return point + velocity * travel + acceleration * _acceleration_time(age, drag, travel)
 	return point + velocity * age + acceleration * (0.5 * age * age)
+
+
+# 一定の抵抗で初速が指数的に弱まる距離の係数。短時間では桁落ちを避ける。
+static func _velocity_time(age: float, drag: float) -> float:
+	var z := age * drag
+	if z < 0.001:
+		return age * (1.0 - z * (0.5 - z * (1.0 / 6.0 - z / 24.0)))
+	return (1.0 - exp(-z)) / drag
+
+
+# 風・重力による移動距離の係数を、同じ解析式から求める。
+static func _acceleration_time(age: float, drag: float, travel: float) -> float:
+	var z := age * drag
+	if z < 0.001:
+		return age * age * (0.5 - z * (1.0 / 6.0 - z * (1.0 / 24.0 - z / 120.0)))
+	return (age - travel) / drag
+
+
+# 壁の直線からの符号付き距離（線分の長さ倍）を指定時刻で評価する。
+static func _signed_distance(start: float, speed: float, accel: float, age: float, drag: float) -> float:
+	var travel := _velocity_time(age, drag)
+	return start + speed * travel + accel * _acceleration_time(age, drag, travel)
+
+
+# 単調な区間で直線を横切る時刻を二分法で求める。再生の刻み幅には依存しない。
+static func _crossing_time(low: float, high: float, from: float, to: float,
+		start: float, speed: float, accel: float, drag: float) -> float:
+	if from == 0.0:
+		return INF if to == 0.0 else low
+	if to == 0.0:
+		return high
+	if signf(from) == signf(to):
+		return INF
+	for _step in 36:
+		var middle := (low + high) * 0.5
+		if signf(_signed_distance(start, speed, accel, middle, drag)) == signf(from):
+			low = middle
+		else:
+			high = middle
+	return (low + high) * 0.5

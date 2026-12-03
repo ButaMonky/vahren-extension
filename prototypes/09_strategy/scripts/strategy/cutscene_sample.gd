@@ -23,7 +23,7 @@ const DISTORTION_FIELDS := {
 }
 const PARTICLE := "particle"
 const EMITTER_DEFAULT := {"rate": 18, "lifetime": 1.25, "angle": 0.0, "spread": 54.0,
-	"speed": 240.0, "gravity": 130.0, "seed": 731}
+	"speed": 240.0, "gravity": 130.0, "seed": 731, "wind_angle": 0.0, "wind_strength": 0.0, "drag": 0.0}
 const EMITTER_FIELDS := {
 	"rate": ["発生数（個/秒）", 1.0, 60.0, 1.0],
 	"lifetime": ["粒が残る時間（秒）", 0.1, 4.0, 0.05],
@@ -31,6 +31,9 @@ const EMITTER_FIELDS := {
 	"spread": ["広がる角度（°）", 0.0, 180.0, 1.0],
 	"speed": ["初速（px/秒）", 0.0, 1200.0, 1.0],
 	"gravity": ["下向きの加速（px/秒²）", -1200.0, 1200.0, 1.0],
+	"wind_angle": ["風向き（上が0°、右が90°）", 0.0, 360.0, 1.0],
+	"wind_strength": ["風の強さ（px/秒²）", 0.0, 1200.0, 1.0],
+	"drag": ["空気抵抗（毎秒）", 0.0, 10.0, 0.05],
 	"seed": ["散り方の番号", 0.0, 65535.0, 1.0],
 }
 const PARTICLE_SIZE := Vector2(1.0, 256.0)
@@ -142,6 +145,9 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		return "演出の長さを指定してください。"
 	if not shot.get("tracks") is Array:
 		return "演出のトラックがありません。"
+	var marker_problem := _marker_problem(shot.get("markers", []), float(shot.duration))
+	if not marker_problem.is_empty():
+		return marker_problem
 	count[0] += shot.tracks.size()
 	if depth > 0 and count[0] > COMPOSITION_MAX_TRACKS:
 		return "入れ子を含めたトラックは%d本までです。" % COMPOSITION_MAX_TRACKS
@@ -231,6 +237,23 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		for i in range(1, spans.size()):
 			if float(spans[i - 1][1]) > float(spans[i][0]):
 				return "分割グループ「%s」のトラックが同じ時間に重なっています。" % id
+	return ""
+
+
+# 目印はそれぞれの演出自身の時間軸に属する。
+static func _marker_problem(markers: Variant, duration: float) -> String:
+	if not markers is Array:
+		return "演出の目印は一覧で指定してください。"
+	for index: int in markers.size():
+		var marker: Variant = markers[index]
+		if not marker is Dictionary:
+			return "目印 %d の名前と時刻を指定してください。" % (index + 1)
+		var name: Variant = marker.get("name")
+		if not name is String or name.strip_edges().is_empty():
+			return "目印 %d に名前を指定してください。" % (index + 1)
+		var time: Variant = marker.get("time")
+		if not _num(time) or float(time) < 0.0 or float(time) > duration:
+			return "目印「%s」の時刻は演出の開始から終了までの範囲で指定してください。" % name
 	return ""
 
 
@@ -337,6 +360,8 @@ static func _valid_emitter(value: Variant) -> bool:
 		return false
 	for item: String in EMITTER_FIELDS:
 		var limits: Array = EMITTER_FIELDS[item]
+		if item in ["wind_angle", "wind_strength", "drag"] and not value.has(item):
+			continue
 		var number: Variant = value.get(item)
 		if not _num(number) or number < limits[1] or number > limits[2]:
 			return false
@@ -430,6 +455,9 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 				"offset": key_time, "pose": pose, "track": track}
 			if kind == "portrait":
 				frame["mask"] = _sample_mask(track, key_time)
+				# 停止中の編集でも前に描いた枠と比較できるよう、設定を写す。
+				if track.has("frame"):
+					frame["portrait_frame"] = track.frame.duplicate()
 			elif kind == "audio":
 				frame.offset = _media_time(track, at)
 				if track.has("split_group"):
@@ -517,7 +545,11 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null) -> 
 	var key_y: Array = keys.get("y", [])
 	var origin := Vector2(base.get("x", CHANNELS.particle.x), base.get("y", CHANNELS.particle.y))
 	var acceleration := Vector2.DOWN * float(emitter.gravity)
-	var gravity := acceleration * 0.5
+	var wind := float(emitter.get("wind_strength", 0.0))
+	if wind > 0.0:
+		acceleration += Vector2.from_angle(deg_to_rad(float(emitter.get("wind_angle", 0.0)) - 90.0)) * wind
+	var drag := float(emitter.get("drag", 0.0))
+	var half_acceleration := acceleration * 0.5
 	var direction := deg_to_rad(float(emitter.angle)) - PI * 0.5
 	var spread := deg_to_rad(float(emitter.spread))
 	var opacity := clampf(float(pose.opacity), 0.0, 1.0)
@@ -553,11 +585,11 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null) -> 
 				cache._ordinals[slot] = i
 				cache._origins[slot] = position
 				cache._directions[slot] = heading
-		if segments.is_empty():
-			position += heading * (speed * elapsed) + gravity * (elapsed * elapsed)
+		if segments.is_empty() and drag == 0.0:
+			position += heading * (speed * elapsed) + half_acceleration * (elapsed * elapsed)
 		else:
 			var resolved: Variant = ParticleCollision.position(position,
-				heading * speed, acceleration, elapsed, segments)
+				heading * speed, acceleration, elapsed, segments, drag)
 			if resolved == null:
 				continue
 			position = resolved
