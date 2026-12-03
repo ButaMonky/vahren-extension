@@ -1086,7 +1086,9 @@ func _show_skill(id: String) -> void:
 		_add_summon_picker(grid, skill, preview)
 	if Skill.accepts_on_hit(skill.kind):
 		_add_on_hit_picker(grid, skill)
-	if beam or Skill.supports_volley(skill.kind):
+	if ground:
+		_add_particle_settings(grid, skill, "ground_particles")
+	elif beam or Skill.supports_volley(skill.kind):
 		_add_particle_settings(grid, skill, "beam_particles" if beam else "projectile_particles")
 	preview.custom_minimum_size.y = 142 if area or ground or beam else 126 if skill.kind in ["ally_heal", "ricochet_shot", "chain_shot"] else 104
 	var seek := HSlider.new()
@@ -1151,14 +1153,20 @@ func _show_skill(id: String) -> void:
 
 # 登録済みのプリセットを発射と命中へ別々に写す。元のライブラリを持たない環境でも同じ技を使える。
 func _add_particle_settings(grid: GridContainer, skill: Dictionary, field: String) -> void:
-	var prefix := "Beam" if field == "beam_particles" else "Projectile"
+	var prefix := "Projectile"
+	var phases := Skill.PARTICLE_PHASES
+	if field == "beam_particles":
+		prefix = "Beam"
+	elif field == "ground_particles":
+		prefix = "Ground"
+		phases = Skill.GROUND_PARTICLE_PHASES
 	var presets: Array = Skill.ParticlePresets.library().presets
-	for phase: String in Skill.PARTICLE_PHASES:
+	for phase: String in phases:
 		var label := Label.new()
-		label.text = Skill.PARTICLE_PHASES[phase]
+		label.text = phases[phase]
 		grid.add_child(label)
 		var options := OptionButton.new()
-		options.name = prefix + ("LaunchParticles" if phase == "launch" else "HitParticles")
+		options.name = prefix + phase.capitalize() + "Particles"
 		options.fit_to_longest_item = false
 		options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		options.tooltip_text = "選んだ設定を技に保存します。"

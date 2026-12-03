@@ -1114,17 +1114,15 @@ static func load_audio(path: String) -> AudioStream:
 
 # 同じ素材時刻が続く分割の境目は、再生中の音声プレーヤーを使い続ける。
 func _sync_audio(frames: Array, at: float, rewind := false) -> void:
+	var mix: Dictionary = shot.get("audio_mix", {})
+	var duck := float(mix.get("duck_music", 100.0)) / 100.0
+	var attenuate_music := duck < 1.0 and float(mix.get("voice", 100.0)) > 0.0 and _voice_audible(frames)
 	var active := {}
 	for frame: Dictionary in frames:
-		var path := Rig.image_path(SOURCE_BASE, frame.source)
-		if not _sounds.has(path):
-			_sounds[path] = load_audio(path)
-		var stream: AudioStream = _sounds[path]
+		var stream := _audio_frame_stream(frame)
 		if stream == null:
 			continue
 		var offset: float = frame.offset
-		if stream.get_length() > 0.0 and offset >= stream.get_length():
-			continue
 		var origin := offset - at
 		var source_jumped := absf(float(_audio_origins.get(frame.id, origin)) - origin) > 0.000001
 		active[frame.id] = origin
@@ -1137,7 +1135,11 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 			_playing[frame.id] = player
 		if player.stream != stream:
 			player.stream = stream
-		player.volume_db = linear_to_db(maxf(0.0001, frame.pose.volume))
+		var group: String = frame.get("track", {}).get("audio_group", "")
+		var gain := float(frame.pose.volume) * (float(mix.get(group, 100.0)) / 100.0)
+		if group == "music" and attenuate_music:
+			gain *= duck
+		player.volume_db = linear_to_db(maxf(0.0001, gain))
 		if rewind or source_jumped or not player.playing or absf(player.get_playback_position() - offset) > 0.25:
 			player.play(offset)
 	for id in _playing.keys():
@@ -1146,3 +1148,24 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 			_playing[id].queue_free()
 			_playing.erase(id)
 	_audio_origins = active
+
+
+# ファイルが欠けたり素材の終わりを過ぎたりした台詞は、音楽の音量を変えない。
+func _audio_frame_stream(frame: Dictionary) -> AudioStream:
+	var path := Rig.image_path(SOURCE_BASE, frame.source)
+	if not _sounds.has(path):
+		_sounds[path] = load_audio(path)
+	var stream: AudioStream = _sounds[path]
+	if stream == null:
+		return null
+	var length := stream.get_length()
+	return null if length > 0.0 and float(frame.offset) >= length else stream
+
+
+# 下見の消音・単独試聴を通過した親子すべての音から、鳴っている台詞を調べる。
+func _voice_audible(frames: Array) -> bool:
+	for frame: Dictionary in frames:
+		if frame.get("track", {}).get("audio_group") == "voice" and float(frame.pose.volume) > 0.0 \
+				and _audio_frame_stream(frame) != null:
+			return true
+	return false
