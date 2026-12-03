@@ -96,8 +96,8 @@ func update(view, delta: float) -> void:
 			continue
 		var rig: Dictionary = sim.motion_rigs[sim.utype[unit]]
 		var direction: Vector2 = sim.facing[unit]
-		var mirror := -1.0 if direction.x < direction.y else 1.0
-		var facing := "far" if direction.x + direction.y < 0.0 else "near"
+		var mirror := pose_mirror(direction)
+		var facing := pose_facing(direction)
 		var clip := "walk" if state.walking else "idle"
 		var elapsed: float = state.time
 		var locked_target: Variant = null
@@ -130,6 +130,31 @@ func update(view, delta: float) -> void:
 		if not packed.is_empty():
 			parts[unit] = packed
 	view.batcher.set_motion_parts(parts)
+
+
+# 本体と発射の光で、手前・奥と左右反転の切替をそろえる。
+static func pose_facing(direction: Vector2) -> String:
+	return "far" if direction.x + direction.y < 0.0 else "near"
+
+
+static func pose_mirror(direction: Vector2) -> float:
+	return -1.0 if direction.x < direction.y else 1.0
+
+
+# 今の描画フレームの歩行・待機の姿勢から、発射時の向きで発射点を組み立てる。
+func muzzle_offset(sim, source: int, direction: Vector2, muzzle: Dictionary) -> Variant:
+	var rig: Dictionary = sim.motion_rigs.get(sim.utype[source], {})
+	if rig.is_empty():
+		return null
+	var state: Dictionary = _states.get(source, {})
+	var clip := "walk" if state.get("walking", false) else "idle"
+	var pose := MotionRig.sample(rig.data, clip, float(state.get("time", 0.0)), pose_facing(direction))
+	var bone: String = muzzle.bone
+	if not pose.get("bones", {}).has(bone):
+		return null
+	var matrix: Transform2D = pose.bones[bone]
+	var local := matrix * Vector2(muzzle.offset_x, muzzle.offset_y)
+	return Vector2(local.x * pose_mirror(direction), local.y)
 
 
 # 画像の対角線で二つに分け、従来と同じ位置・二軸の形式で描画に渡す。

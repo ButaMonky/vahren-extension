@@ -56,6 +56,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_ricochet_shots"), &BattleNative::get_ricochet_shots);
 	ClassDB::bind_method(D_METHOD("get_chain_shots"), &BattleNative::get_chain_shots);
 	ClassDB::bind_method(D_METHOD("get_projectile_volleys"), &BattleNative::get_projectile_volleys);
+	ClassDB::bind_method(D_METHOD("get_projectile_launches"), &BattleNative::get_projectile_launches);
 	ClassDB::bind_method(D_METHOD("get_heal_events"), &BattleNative::get_heal_events);
 	ClassDB::bind_method(D_METHOD("get_area_bursts"), &BattleNative::get_area_bursts);
 	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
@@ -279,9 +280,20 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			}
 		}
 	}
+	const bool has_projectile = u.homing.speed > 0 || u.piercing.speed > 0 || u.ricochet.speed > 0 || u.chain.speed > 0;
+	const Variant muzzle_value = t.get("projectile_muzzle", Variant());
+	if (has_projectile && muzzle_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary muzzle = muzzle_value;
+		const Variant bone = muzzle.get("bone", Variant());
+		const auto finite_number = [](const Variant &value) {
+			return (value.get_type() == Variant::INT || value.get_type() == Variant::FLOAT)
+					&& std::isfinite((double)value);
+		};
+		u.projectile_muzzle = bone.get_type() == Variant::STRING && !String(bone).strip_edges().is_empty()
+				&& finite_number(muzzle.get("offset_x", Variant())) && finite_number(muzzle.get("offset_y", Variant()));
+	}
 	const Variant volley_value = t.get("projectile_volley", Variant());
-	if ((u.homing.speed > 0 || u.piercing.speed > 0 || u.ricochet.speed > 0 || u.chain.speed > 0)
-			&& volley_value.get_type() == Variant::DICTIONARY) {
+	if (has_projectile && volley_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary volley = volley_value;
 		const double windup = (double)volley.get("windup", 0.0);
 		const double interval = (double)volley.get("shot_interval", 0.1);
@@ -459,6 +471,23 @@ PackedInt32Array BattleNative::get_projectile_volleys() const {
 		result.append(volley.next_shot);
 		result.append(volley.remaining);
 		result.append(volley.recovery_end);
+	}
+	return result;
+}
+
+// 発射者、弾種、発射時の位置と向きの6つで一件。発射した順に返す。
+PackedFloat32Array BattleNative::get_projectile_launches() const {
+	const auto &launches = battle.projectile_launches();
+	PackedFloat32Array result;
+	result.resize(launches.size() * 6);
+	float *out = result.ptrw();
+	for (const vx::ProjectileLaunch &launch : launches) {
+		*out++ = (float)launch.source;
+		*out++ = (float)(int)launch.kind;
+		*out++ = launch.position.x;
+		*out++ = launch.position.y;
+		*out++ = launch.facing.x;
+		*out++ = launch.facing.y;
 	}
 	return result;
 }
