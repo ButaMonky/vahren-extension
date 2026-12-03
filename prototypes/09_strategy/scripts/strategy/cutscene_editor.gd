@@ -1987,10 +1987,24 @@ func _track_settings(track: Dictionary) -> void:
 	elif track.kind == Cuts.COMPOSITION:
 		_composition_settings(track)
 	if track.kind == "portrait" or track.kind == Cuts.COMPOSITION:
+		var blend := _pick("合成方法", Cuts.LAYER_BLENDS, track.get("blend", "normal"), _set_layer_blend.bind(track))
+		blend.name = "StoryLayerBlend"
+		blend.tooltip_text = "下に描いた絵と色を重ねる方法です。透明部分には元の色が出ます。"
 		_mask_settings(track)
 	if track.kind == "caption":
 		var hint := _label("位置は舞台の左上が起点です。行幅0は手動改行のみ、文字送り0は全文表示です。")
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+# 通常へ戻したときは、従来と同じく合成の指定を省く。
+func _set_layer_blend(mode: String, track: Dictionary) -> void:
+	if mode == track.get("blend", "normal"):
+		return
+	if mode == "normal":
+		track.erase("blend")
+	else:
+		track.blend = mode
+	_changed("合成方法を変更")
 
 
 # 揺れの入力欄は区間の下に置き、既存のカメラのキーを編集せず重ねる。

@@ -8,6 +8,7 @@ const Glow := preload("res://shaders/cutscene_region_glow.gdshader")
 const Ripple := preload("res://shaders/cutscene_region_ripple.gdshader")
 const Grayscale := preload("res://shaders/cutscene_region_grayscale.gdshader")
 const LayerMask := preload("res://shaders/cutscene_layer_mask.gdshader")
+const LayerBlend := preload("res://shaders/cutscene_layer_blend.gdshader")
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FRAME := Cuts.STAGE_SIZE
 const MID := FRAME / 2.0
@@ -50,7 +51,7 @@ var _sprite_tracks := {}
 var _composition_layer: Control
 var _portrait_layer: Control
 var _portrait_outputs := {}
-var _has_portrait_masks := false
+var _uses_portrait_outputs := false
 var _composition_outputs := {}
 var _premultiplied: CanvasItemMaterial
 var _foreground: Control
@@ -180,7 +181,7 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 			count += 1
 		for portrait: Dictionary in pose.portraits:
 			var mask: Dictionary = portrait.get("mask", {})
-			if not mask.is_empty() and float(portrait.pose.opacity) > 0.0 and _mask_available(mask):
+			if _needs_portrait_surface(portrait) and float(portrait.pose.opacity) > 0.0 and _mask_available(mask):
 				count += 1
 	for fragment: Dictionary in pose.get("compositions", []):
 		var mask: Dictionary = fragment.get("mask", {})
@@ -194,7 +195,7 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child)
 		if show_child:
 			children.append({"id": fragment.id, "shot": fragment.shot, "frame": child, "mask": mask,
-				"opacity": fragment.opacity, "placement": fragment.placement})
+				"opacity": fragment.opacity, "placement": fragment.placement, "blend": fragment.blend})
 			count += child.count + 1
 	return {"pose": pose, "children": children, "time": at, "count": count}
 
@@ -253,11 +254,11 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 			_drop_glow_scene()
 		child_changed = _sync_compositions(frame.children, resolution, force)
 		var portraits: Array = _pose.portraits
-		layered = portraits.any(func(portrait: Dictionary) -> bool: return not portrait.get("mask", {}).is_empty())
+		layered = portraits.any(_needs_portrait_surface)
 		portrait_changed = _sync_portrait_outputs(portraits, resolution, layered, force)
-	var mask_layout_changed := _has_portrait_masks != layered
-	_has_portrait_masks = layered
-	var layout_changed := had_glow != has_glow or mask_layout_changed
+	var portrait_layout_changed := _uses_portrait_outputs != layered
+	_uses_portrait_outputs = layered
+	var layout_changed := had_glow != has_glow or portrait_layout_changed
 	if dirty or layout_changed:
 		_refresh_frame()
 	if source_changed:
@@ -375,7 +376,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				continue
 			var id: String = frame.id
 			active[id] = true
-			var isolated := not mask.is_empty()
+			var isolated := _needs_portrait_surface(frame)
 			if _portrait_outputs.has(id) and isolated != (_portrait_outputs[id].surface != null):
 				_drop_portrait_output(id)
 			if not _portrait_outputs.has(id):
@@ -388,12 +389,19 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 			var surface: SubViewport = entry.surface
 			if surface != null:
 				_resize_surface(surface, resolution)
-				dirty = _apply_output(layer, mask, 1.0) or dirty
+				var opacity := 1.0 if frame.blend == "normal" else clampf(float(frame.pose.opacity), 0.0, 1.0)
+				dirty = _apply_output(layer, mask, opacity, frame.blend) or dirty
 			# マスクの形や位置は元の絵を描く条件に含めない。
 			var local_time: float = 0.0
 			if _portrait_uses_clock(frame):
 				local_time = frame.pose.get("clip_offset", frame.offset)
-			var art_pose: Dictionary = frame.pose
+			var drawing := frame
+			# 合成する立ち絵は部品を描き終えてから、全体の不透明度を一回だけ掛ける。
+			if frame.blend != "normal":
+				drawing = frame.duplicate()
+				drawing.pose = frame.pose.duplicate()
+				drawing.pose.opacity = 1.0
+			var art_pose: Dictionary = drawing.pose
 			if art_pose.has("clip_offset"):
 				art_pose = art_pose.duplicate()
 				art_pose.erase("clip_offset")
@@ -401,7 +409,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				_pose.camera, _pose.get(Cuts.CAMERA_SHAKE)]
 			if force or entry.get("signature") != signature:
 				entry.signature = signature
-				entry.frame = frame
+				entry.frame = drawing
 				entry.painter.queue_redraw()
 				if surface != null:
 					surface.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -411,6 +419,11 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 			_drop_portrait_output(id)
 			dirty = true
 	return dirty
+
+
+# マスクも合成も、骨で動く部品を先に一枚へ描いてから掛ける。
+func _needs_portrait_surface(frame: Dictionary) -> bool:
+	return not frame.get("mask", {}).is_empty() or frame.blend != "normal"
 
 
 func _new_portrait_output(id: String, isolated: bool, resolution: Vector2i) -> Dictionary:
@@ -461,28 +474,48 @@ func _new_output(surface: SubViewport, container: Control) -> TextureRect:
 	return output
 
 
-func _apply_output(output: TextureRect, mask: Dictionary, opacity: float) -> bool:
+# 通常の帯は背後を読み取らずに描き、合成する帯だけ直前の色を取得する。
+func _apply_output(output: TextureRect, mask: Dictionary, opacity: float, mode: String) -> bool:
 	var tint := Color(opacity, opacity, opacity, opacity)
 	var changed := output.self_modulate != tint
 	if changed:
 		output.self_modulate = tint
-	if output.get_meta(&"mask", {}) == mask:
+	var signature := [mask, mode]
+	if output.get_meta(&"appearance", [{}, "normal"]) == signature:
 		return changed
-	output.set_meta(&"mask", mask)
-	if mask.is_empty():
-		output.material = _premultiplied
+	output.set_meta(&"appearance", signature)
+	var copy := output.get_node_or_null("BlendBackdrop") as BackBufferCopy
+	if mode == "normal":
+		if copy != null:
+			_remove_output(copy)
 	else:
-		var material := output.material as ShaderMaterial
-		if material == null:
-			material = ShaderMaterial.new()
-			material.shader = LayerMask
-			output.material = material
+		if copy == null:
+			copy = BackBufferCopy.new()
+			copy.name = "BlendBackdrop"
+			copy.show_behind_parent = true
+			copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+			output.add_child(copy)
+	if mask.is_empty() and mode == "normal":
+		output.material = _premultiplied
+		return true
+	var shader := LayerMask if mode == "normal" else LayerBlend
+	var material := output.material as ShaderMaterial
+	if material == null or material.shader != shader:
+		material = ShaderMaterial.new()
+		material.shader = shader
+		output.material = material
+	if mode != "normal":
+		material.set_shader_parameter("blend_mode", Cuts.LAYER_BLENDS.keys().find(mode))
+		material.set_shader_parameter("mask_enabled", not mask.is_empty())
+	if not mask.is_empty():
 		var kind := MASK_KINDS.find(mask.kind)
 		material.set_shader_parameter("mask_kind", kind)
 		material.set_shader_parameter("mask_rect", Vector4(mask.x, mask.y, mask.width, mask.height))
 		material.set_shader_parameter("feather", mask.feather)
 		material.set_shader_parameter("invert_mask", mask.invert)
 		material.set_shader_parameter("mask_image", _texture(mask.source) if kind == 2 else null)
+	else:
+		material.set_shader_parameter("mask_image", null)
 	return true
 
 
@@ -561,7 +594,7 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 		var surface: SubViewport = _compositions[id]
 		var output: TextureRect = _composition_outputs[id]
 		dirty = _order_layer(output, i) or dirty
-		dirty = _apply_output(output, item.mask, item.opacity) or dirty
+		dirty = _apply_output(output, item.mask, item.opacity, item.blend) or dirty
 		output.set_meta(&"placement", item.placement)
 		dirty = _set_composition_layout(output, item.placement) or dirty
 		var resized_now := surface.size != resolution
@@ -957,7 +990,7 @@ func _draw() -> void:
 		draw_texture_rect(image, Rect2(Vector2(p.x, p.y), FRAME * maxf(0, p.scale)),
 			false, Color(1, 1, 1, clampf(p.opacity, 0, 1)))
 	# マスクが無い場面は、従来通り一つの描画命令列にまとめる。
-	if not _has_portrait_masks:
+	if not _uses_portrait_outputs:
 		for frame: Dictionary in _pose.portraits:
 			if frame.get("mask", {}).is_empty():
 				_draw_portrait(frame, view, camera_pose, self)

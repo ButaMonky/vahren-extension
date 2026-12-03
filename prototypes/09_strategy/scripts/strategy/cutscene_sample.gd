@@ -67,6 +67,7 @@ const MASK_CHANNELS := {
 	"mask_feather": Vector2(0, 512),
 }
 const MASKABLE_KINDS := ["portrait", COMPOSITION]
+const LAYER_BLENDS := {"normal": "通常", "add": "加算", "multiply": "乗算", "screen": "スクリーン"}
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const KINDS := {
 	"background": "背景", "portrait": "立ち絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "caption": "字幕",
@@ -231,6 +232,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "トラック「%s」の立ち絵の枠を確認してください。" % track.id
 		if track.has("mask") and (kind not in MASKABLE_KINDS or not _valid_mask(track.mask)):
 			return "トラック「%s」のマスクの種類・範囲・PNG素材を確認してください。" % track.id
+		if track.has("blend") and (kind not in MASKABLE_KINDS or not track.blend is String or not LAYER_BLENDS.has(track.blend)):
+			return "トラック「%s」の合成方法を確認してください。" % track.id
 		if kind == CAMERA_SHAKE and not Shake.valid(track.get("shake", {})):
 			return "トラック「%s」の揺れの強さ・速さ・減衰を確認してください。" % track.id
 		if kind == REGION_GRAYSCALE:
@@ -571,6 +574,7 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 				"offset": key_time, "pose": pose, "track": track}
 			if kind == "portrait":
 				frame["mask"] = _sample_mask(track, key_time)
+				frame["blend"] = track.get("blend", "normal")
 				# 停止中の編集でも前に描いた枠と比較できるよう、設定を写す。
 				if track.has("frame"):
 					frame["portrait_frame"] = track.frame.duplicate()
@@ -616,7 +620,8 @@ static func _sample_composition(track: Dictionary, at: float, key_time: float, p
 	var local_time := _media_time(track, at)
 	if local_time >= 0.0 and local_time < float(child.duration):
 		var frame := {"id": track.id, "shot": child, "time": local_time, "opacity": clampf(float(pose.opacity), 0.0, 1.0),
-			"mask": _sample_mask(track, key_time), "placement": composition_placement(pose)}
+			"mask": _sample_mask(track, key_time), "blend": track.get("blend", "normal"),
+			"placement": composition_placement(pose)}
 		if track.has("split_group"):
 			frame.playback_id = track.split_group
 		output.append(frame)
