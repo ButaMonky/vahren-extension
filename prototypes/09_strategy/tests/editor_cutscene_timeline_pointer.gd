@@ -1,0 +1,164 @@
+# 帯のマウス操作で、配置・キー・履歴・再生位置の対応を確認する。
+extends SceneTree
+
+const CutEditor := preload("res://scripts/strategy/cutscene_editor.gd")
+const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
+
+var passed := 0
+var failed := 0
+var graphical := DisplayServer.get_name() != "headless"
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _check(ok: bool, label: String) -> bool:
+	if ok:
+		passed += 1
+	else:
+		failed += 1
+		push_error(label)
+	return ok
+
+
+func _run() -> void:
+	root.size = Vector2i(1920, 1080)
+	var work := CutEditor.new()
+	root.add_child(work)
+	work.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var track := {"id":"first", "kind":"caption", "title":"港の灯", "start":1.0, "end":4.0,
+		"keys":{"text":[[0.8, "灯がつく"], [1.2, "海を照らす"]]}}
+	var shot := {"duration":9.0, "tracks":[track,
+		{"id":"second", "kind":"caption", "title":"港の灯", "start":2.0, "end":6.0},
+		{"id":"vista", "kind":"background", "title":"水門の夕暮れ", "start":0.0, "end":9.0,
+			"source":"res://assets/illustrations/river_gate_twilight.png"}],
+		"markers":[{"id":"light", "name":"灯す", "time":2.0}]}
+	work.edit_shot(shot)
+	await process_frame
+	await process_frame
+	var line: Control = work.get("_timeline")
+	var row := 62.0
+	var center := Vector2(line.pixel(2.5), row)
+	var edge := Vector2(line.pixel(4.0), row)
+	_check(line._get_cursor_shape(center) == Control.CURSOR_MOVE, "帯の中は移動カーソル")
+	_check(line._get_cursor_shape(edge) == Control.CURSOR_HSIZE, "帯の右端は左右カーソル")
+	_check(line._get_cursor_shape(Vector2(line.pixel(2.0), 34.0)) == Control.CURSOR_HSIZE,
+		"目印は左右カーソル")
+	_check(not line._get_tooltip(edge).is_empty(), "端から伸ばせる説明が出る")
+	var split := work.find_child("StoryTimelineSplit", true, false) as VSplitContainer
+	_check(split != null and split.get_drag_area_controls()[0].mouse_default_cursor_shape == Control.CURSOR_VSIZE,
+		"下見とタイムラインを上下カーソルの境目で調整できる")
+	_drag(line, center, Vector2(line.pixel(3.5), row))
+	var changed: Dictionary = work.shot.tracks[0]
+	_check(is_equal_approx(float(changed.start), 2.0) and is_equal_approx(float(changed.end), 5.0)
+		and is_equal_approx(Cuts.key_origin(changed) + float(changed.keys.text[0][0]), 2.8),
+		"帯とキーを1秒移動する")
+	_check(int(work.get_edit_history().position) == 1 and work.undo_edit(), "ドラッグは一度で取り消せる")
+	_check(is_equal_approx(float(work.shot.tracks[0].start), 1.0) and work.redo_edit(),
+		"元の開始時刻に戻り、やり直せる")
+	edge.x = line.pixel(5.0)
+	_drag(line, edge, Vector2(line.pixel(6.13), row), true)
+	_check(is_equal_approx(float(work.shot.tracks[0].end), 6.25), "Shiftで切りのよい目盛りに吸着する")
+	edge.x = line.pixel(6.25)
+	_drag(line, edge, Vector2(line.pixel(6.37), row), true, true)
+	_check(absf(float(work.shot.tracks[0].end) - 6.37) < 0.004, "Altを押すと吸着しない")
+	var left := Vector2(line.pixel(2.0), row)
+	_drag(line, left, Vector2(line.pixel(1.5), row))
+	_check(absf(float(work.shot.tracks[0].start) - 1.5) < 0.004, "帯の左端でも長さを変えられる")
+	_drag(line, Vector2(line.pixel(7.0), 12), Vector2(line.pixel(2.9), 12))
+	_check(absf(work.time - 2.9) < 0.004, "目盛りのドラッグはその場で再生位置を戻す")
+	var center_x: float = line.pixel(4.0)
+	_wheel(line, center_x, true, MOUSE_BUTTON_WHEEL_UP)
+	_check(is_equal_approx(line.time_at(center_x), 4.0) and line.pixel(5.0) - line.pixel(4.0) > center_x * 0.2,
+		"Ctrl＋ホイールでポインター下の時刻を保って拡大する")
+	var before_pan: float = line.time_at(center_x)
+	_wheel(line, center_x, false, MOUSE_BUTTON_WHEEL_DOWN)
+	_check(line.time_at(center_x) > before_pan, "ホイールで右へ送る")
+	if split != null:
+		var bottom := line.get_parent().get_parent() as Control
+		var handle := split.get_drag_area_controls()[0]
+		var start := handle.size * 0.5
+		var original_height := bottom.size.y
+		_drag(handle, start, start + Vector2(0.0, -90.0), false, false, true)
+		await create_timer(0.1).timeout
+		_check(bottom.size.y > original_height + 30.0, "下の時間軸を境目のドラッグで縦に広げられる")
+	var capture := OS.get_environment("VAHREN_TIMELINE_492_CAPTURE")
+	if graphical and not capture.is_empty():
+		await RenderingServer.frame_post_draw
+		_check(root.get_texture().get_image().save_png(capture) == OK, "画面写真を保存")
+	await _check_split_media(work, line)
+	work.queue_free()
+	await process_frame
+	print("演出タイムラインのマウス操作　成功 %d、失敗 %d" % [passed, failed])
+	quit(int(failed != 0))
+
+
+# 分割済みの音声を移しても、素材の読み始めとキーの値は同じ相対位置に残る。
+func _check_split_media(work: Control, line: Control) -> void:
+	var audio := {"id":"bell", "kind":"audio", "start":2.0, "end":5.0,
+		"source_in":0.5, "keys":{"volume":[[0.0, 0.5], [1.5, 0.8]]}}
+	var clips := {"duration":9.0, "tracks":[audio]}
+	var cut := Cuts.split_track(clips, 0, 3.5, "other")
+	if not _check(String(cut.problem).is_empty(), "分割済みの音声帯を用意できる"):
+		return
+	work.edit_shot(cut.shot)
+	await process_frame
+	var right: Dictionary = work.shot.tracks[1]
+	var original: Array = right.source_clock.duplicate()
+	var y := 86.0
+	_drag(line, Vector2(line.pixel(4.25), y), Vector2(line.pixel(5.25), y))
+	_check(is_equal_approx(float(right.start), 4.5) and is_equal_approx(float(right.end), 6.0)
+		and is_equal_approx(float(right.source_clock[0]), float(original[0]) + 1.0)
+		and is_equal_approx(float(right.source_clock[1]), float(original[1]))
+		and is_equal_approx(Cuts.key_origin(right), 3.0) and Cuts.validate(work.shot).is_empty(),
+		"分割した音声の曲線と素材の読み始めを帯と一緒に運ぶ")
+	_drag(line, Vector2(line.pixel(5.25), y), Vector2(line.pixel(3.0), y))
+	_check(is_equal_approx(float(right.start), 3.5) and Cuts.validate(work.shot).is_empty(),
+		"分割した帯が元の片側に重なる位置では境目までで止まる")
+
+
+func _drag(line: Control, from: Vector2, to: Vector2, shift := false, alt := false, grabber := false) -> void:
+	var transform := line.get_global_transform_with_canvas()
+	if graphical or grabber:
+		var hover := InputEventMouseMotion.new()
+		hover.position = transform * from
+		hover.global_position = hover.position
+		root.push_input(hover, true)
+	_button(line, from, MOUSE_BUTTON_LEFT, true, shift, alt, false, grabber)
+	var motion := InputEventMouseMotion.new()
+	motion.position = to
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	motion.shift_pressed = shift
+	motion.alt_pressed = alt
+	if graphical or grabber:
+		motion.position = transform * to
+		motion.global_position = motion.position
+		motion.relative = transform.basis_xform(to - from)
+		root.push_input(motion, true)
+		to = line.get_global_transform_with_canvas().affine_inverse() * motion.position
+	else:
+		line._gui_input(motion)
+	_button(line, to, MOUSE_BUTTON_LEFT, false, shift, alt, false, grabber)
+
+
+func _wheel(line: Control, x: float, control: bool, button: MouseButton) -> void:
+	_button(line, Vector2(x, 12.0), button, true, false, false, control)
+	_button(line, Vector2(x, 12.0), button, false, false, false, control)
+
+
+func _button(line: Control, at: Vector2, button: MouseButton, down: bool,
+		shift: bool, alt: bool, control: bool, grabber := false) -> void:
+	var event := InputEventMouseButton.new()
+	event.position = at
+	event.button_index = button
+	event.pressed = down
+	event.shift_pressed = shift
+	event.alt_pressed = alt
+	event.ctrl_pressed = control
+	if graphical or grabber:
+		event.position = line.get_global_transform_with_canvas() * at
+		event.global_position = event.position
+		root.push_input(event, true)
+	else:
+		line._gui_input(event)

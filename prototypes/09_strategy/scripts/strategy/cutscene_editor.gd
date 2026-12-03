@@ -234,6 +234,8 @@ class Timeline extends Control:
 	const HEADER := 50.0
 	const MARKER_HIT := 7.0
 	const ROW := 24.0
+	const EDGE_HIT := 6.0
+	enum BandHit { OUTSIDE, BODY, LEFT_EDGE, RIGHT_EDGE }
 	const WAVE_BUDGET_USEC := 1600
 	var workbench
 	var dragging := false
@@ -245,6 +247,12 @@ class Timeline extends Control:
 	var _marker_drag_view := {}
 	var _waveforms := {}
 	var _wave_lines := {}
+	var _view_start := 0.0
+	var _zoom := 1.0
+	var _band_row := -1
+	var _band_action := BandHit.OUTSIDE
+	var _band_pointer := 0.0
+	var _band_guide := PackedFloat64Array([0.0, 0.0])
 
 	# 同じ素材を使う複数の帯は解析を共有する。押した再生位置は解析に影響しない。
 	func sync_waveforms(tracks: Array) -> void:
@@ -284,14 +292,151 @@ class Timeline extends Control:
 				return
 		set_process(false)
 
+	# ラベルを固定し、右側の時間だけを拡大・横移動する。
+	func _visible_duration() -> float:
+		return maxf(0.01, float(workbench.shot.get("duration", 0.0))) / _zoom
+
+
+	func _timeline_width() -> float:
+		return maxf(1.0, size.x - LABELS - 12.0)
+
+
 	func time_at(x: float) -> float:
-		return clampf((x - LABELS) / maxf(1.0, size.x - LABELS - 12), 0, 1) * float(workbench.shot.duration)
+		return clampf(_view_start + (x - LABELS) * _visible_duration() / _timeline_width(),
+			0.0, float(workbench.shot.get("duration", 0.0)))
+
 
 	func pixel(at: float) -> float:
-		return LABELS + (size.x - LABELS - 12) * at / maxf(0.01, workbench.shot.duration)
+		return LABELS + (at - _view_start) * _timeline_width() / _visible_duration()
+
+
+	func reset_view() -> void:
+		_view_start = 0.0
+		_zoom = 1.0
+
+
+	func _step() -> float:
+		var target := _visible_duration() * 36.0 / _timeline_width()
+		for step: float in [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0]:
+			if step >= target:
+				return step
+		return 100.0
+
+
+	func _wheel(event: InputEventMouseButton) -> void:
+		var amount := event.factor if event.factor > 0.0 else 1.0
+		if event.button_index in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_RIGHT]:
+			amount = -amount
+		if event.is_command_or_control_pressed():
+			var ratio := clampf((event.position.x - LABELS) / _timeline_width(), 0.0, 1.0)
+			var anchor := _view_start + ratio * _visible_duration()
+			_zoom = clampf(_zoom * pow(1.5, amount), 1.0, 32.0)
+			_view_start = anchor - ratio * _visible_duration()
+		else:
+			_view_start -= amount * _visible_duration() * 0.18
+		clamp_view()
+		queue_redraw()
+
+
+	func clamp_view() -> void:
+		_view_start = clampf(_view_start, 0.0,
+			maxf(0.0, float(workbench.shot.get("duration", 0.0)) - _visible_duration()))
+
+
+	func _row_at(point: Vector2) -> int:
+		return floori((point.y - HEADER) / ROW)
+
+
+	# 帯を描く高さと同じ位置だけを操作対象にする。
+	func _band_hit(point: Vector2) -> BandHit:
+		var row := _row_at(point)
+		if workbench._display != 0 or row < 0 or row >= workbench.shot.get("tracks", []).size() \
+			or point.x < LABELS or point.y - HEADER - row * ROW < 3.0 \
+			or point.y - HEADER - row * ROW > ROW - 4.0:
+			return BandHit.OUTSIDE
+		var track: Dictionary = workbench.shot.tracks[row]
+		var left := pixel(track.start)
+		var right := pixel(track.end)
+		var to_left := absf(point.x - left)
+		var to_right := absf(point.x - right)
+		if minf(to_left, to_right) <= EDGE_HIT:
+			return BandHit.LEFT_EDGE if to_left <= to_right else BandHit.RIGHT_EDGE
+		return BandHit.BODY if point.x > left and point.x < right else BandHit.OUTSIDE
+
+
+	func _get_cursor_shape(point: Vector2) -> int:
+		var hit := _band_action if _band_row >= 0 else _band_hit(point)
+		if hit == BandHit.BODY:
+			return CURSOR_MOVE
+		if hit != BandHit.OUTSIDE or _at_seek_handle(point):
+			return CURSOR_HSIZE
+		return CURSOR_ARROW
+
+
+	func _at_seek_handle(point: Vector2) -> bool:
+		if point.x < LABELS or point.y >= HEADER:
+			return false
+		return absf(pixel(workbench.time) - point.x) <= MARKER_HIT \
+			or (point.y >= MARKER_TOP and _marker_at(point.x) >= 0)
+
+
+	func _get_tooltip(point: Vector2) -> String:
+		var hit := _band_hit(point)
+		if hit == BandHit.BODY:
+			return "ドラッグで帯とキーを移動。途中でShiftを押すと目盛りに吸着、Altで吸着なし。"
+		if hit != BandHit.OUTSIDE:
+			return "ドラッグで帯の端を調整。Shiftで目盛りに吸着、Altで吸着なし。"
+		if _at_seek_handle(point):
+			return "ドラッグで再生位置か目印の時刻を移動します。"
+		if point.x < LABELS and workbench._display == 0:
+			var row := _row_at(point)
+			if row >= 0 and row < workbench.shot.get("tracks", []).size():
+				return workbench._preview_track_label(workbench.shot.tracks[row])
+		return tooltip_text
+
+
+	# 帯の仮の位置はガイドだけで示し、マウスを離したときに一度だけ編集する。
+	func _start_band_drag(point: Vector2, hit: BandHit) -> void:
+		_band_row = _row_at(point)
+		_band_action = hit
+		_band_pointer = point.x
+		var track: Dictionary = workbench.shot.tracks[_band_row]
+		_band_guide = PackedFloat64Array([track.start, track.end])
+		dragging = false
+
+
+	func _update_band_guide(event: InputEventMouse) -> void:
+		var track: Dictionary = workbench.shot.tracks[_band_row]
+		var delta: float = (event.position.x - _band_pointer) * _visible_duration() / _timeline_width()
+		if absf(event.position.x - _band_pointer) < 2.0:
+			delta = 0.0
+		elif event.shift_pressed and not event.alt_pressed:
+			var anchor := float(track.end) if _band_action == BandHit.RIGHT_EDGE else float(track.start)
+			delta = snappedf(anchor + delta, _step()) - anchor
+		_band_guide = workbench._band_drag_time(track, _band_action, delta)
+		queue_redraw()
+
 
 	func _gui_input(event: InputEvent) -> void:
+		if workbench.shot.is_empty():
+			return
+		if event is InputEventMouseButton and event.button_index in [
+			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
+			if event.position.x < LABELS and not event.is_command_or_control_pressed() \
+				and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+				return
+			if event.pressed and _band_row < 0 and not dragging and marker_drag < 0 and _key_range_start < 0.0:
+				_wheel(event)
+			accept_event()
+			return
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if not event.pressed and _band_row >= 0:
+				_update_band_guide(event)
+				var row := _band_row
+				_band_row = -1
+				workbench._commit_band_drag(row, _band_action, _band_guide, time_at(event.position.x))
+				accept_event()
+				return
 			if not event.pressed and marker_drag >= 0:
 				var index := marker_drag
 				marker_drag = -1
@@ -308,6 +453,12 @@ class Timeline extends Control:
 			if event.pressed:
 				grab_focus()
 				if event.position.y >= MARKER_TOP and event.position.y < HEADER and _start_marker_drag(event.position.x):
+					accept_event()
+					return
+				var hit := _band_hit(event.position)
+				var edge := hit in [BandHit.LEFT_EDGE, BandHit.RIGHT_EDGE]
+				if hit != BandHit.OUTSIDE and not event.is_command_or_control_pressed() and (edge or not event.shift_pressed):
+					_start_band_drag(event.position, hit)
 					accept_event()
 					return
 				if workbench._display == 0 and event.shift_pressed and event.position.x >= LABELS and event.position.y >= HEADER:
@@ -336,6 +487,9 @@ class Timeline extends Control:
 			if not event.pressed:
 				dragging = false
 			accept_event()
+		elif event is InputEventMouseMotion and _band_row >= 0:
+			_update_band_guide(event)
+			accept_event()
 		elif event is InputEventMouseMotion and _key_range_start >= 0.0:
 			_key_range_end = time_at(event.position.x)
 			queue_redraw()
@@ -348,20 +502,26 @@ class Timeline extends Control:
 			accept_event()
 
 
-	func _start_marker_drag(x: float) -> bool:
+	func _marker_at(x: float) -> int:
 		var markers: Array = workbench._markers()
+		var found := -1
 		var distance := MARKER_HIT
 		for i in markers.size():
 			var gap := absf(pixel(float(markers[i].time)) - x)
 			if gap > distance:
 				continue
-			if gap < distance or marker_drag < 0 or i == workbench._marker_index:
+			if gap < distance or found < 0 or i == workbench._marker_index:
 				distance = gap
-				marker_drag = i
+				found = i
+		return found
+
+
+	func _start_marker_drag(x: float) -> bool:
+		marker_drag = _marker_at(x)
 		if marker_drag < 0:
 			return false
 		_marker_drag_x = x
-		_marker_drag_start = float(markers[marker_drag].time)
+		_marker_drag_start = float(workbench._markers()[marker_drag].time)
 		_marker_drag_view = workbench._edit_view()
 		dragging = false
 		workbench._select_marker(marker_drag)
@@ -369,6 +529,9 @@ class Timeline extends Control:
 
 
 	func cancel_marker_drag() -> void:
+		if _band_row >= 0:
+			queue_redraw()
+		_band_row = -1
 		marker_drag = -1
 		_marker_drag_view = {}
 		_key_range_start = -1.0
@@ -384,13 +547,14 @@ class Timeline extends Control:
 		if workbench.shot.is_empty():
 			return
 		var font := get_theme_default_font()
-		var length: float = workbench.shot.duration
-		for division in 9:
-			var seconds := length * float(division) / 8
+		var step := _step()
+		var last := _view_start + _visible_duration()
+		for division in range(ceili(_view_start / step), floori(last / step) + 1):
+			var seconds := division * step
 			var x := pixel(seconds)
 			draw_line(Vector2(x, 22), Vector2(x, size.y), Color("#354350"))
-			if division < 8:
-				draw_string(font, Vector2(x + 3, 18), "%.2f" % seconds, 0, -1, 14, Color("#bbcad6"))
+			if x + 42 < size.x:
+				draw_string(font, Vector2(x + 3, 18), String.num(seconds, 2), 0, -1, 14, Color("#bbcad6"))
 		if workbench._display == 1:
 			var track: Dictionary = workbench._current()
 			if not track.is_empty():
@@ -399,10 +563,18 @@ class Timeline extends Control:
 			_draw_bands(font)
 		_draw_markers(font)
 		if _key_range_start >= 0.0:
-			var left := pixel(minf(_key_range_start, _key_range_end))
+			var left := maxf(LABELS, pixel(minf(_key_range_start, _key_range_end)))
 			var right := pixel(maxf(_key_range_start, _key_range_end))
 			draw_rect(Rect2(left, HEADER, maxf(1, right - left), size.y - HEADER), Color(0.91, 0.67, 0.28, 0.22))
-		draw_line(Vector2(pixel(workbench.time), 0), Vector2(pixel(workbench.time), size.y), Color("#ffbb6e"), 2.0)
+		if _band_row >= 0:
+			var guide := Rect2(pixel(_band_guide[0]), HEADER + _band_row * ROW + 3.0,
+				maxf(1.0, pixel(_band_guide[1]) - pixel(_band_guide[0])), ROW - 7.0)
+			guide = guide.intersection(Rect2(LABELS, HEADER, _timeline_width(), size.y - HEADER))
+			if guide.has_area():
+				draw_rect(guide, Color("#fee095"), false, 2.0)
+		var cursor := pixel(workbench.time)
+		if cursor >= LABELS and cursor <= size.x:
+			draw_line(Vector2(cursor, 0), Vector2(cursor, size.y), Color("#ffbb6e"), 2.0)
 
 
 	# 目盛りの下に目印を置き、帯と波形の上へ細い目安線を通す。
@@ -423,6 +595,8 @@ class Timeline extends Control:
 	# 同じ位置に複数あるときも、選んだ目印を手前に描く。
 	func _draw_marker(font: Font, marker: Dictionary, ink: Color, at: float) -> void:
 		var x := pixel(at)
+		if x < LABELS or x > size.x:
+			return
 		draw_line(Vector2(x, HEADER), Vector2(x, size.y), Color(ink, 0.24))
 		draw_colored_polygon(PackedVector2Array([
 			Vector2(x - 5, MARKER_TOP + 3), Vector2(x + 5, MARKER_TOP + 3),
@@ -443,27 +617,31 @@ class Timeline extends Control:
 			if not state.is_empty():
 				ink = Color("#ffd283") if state == "単独" else Color("#77838a")
 			var band := Rect2(pixel(track.start), top + 3, maxf(2, pixel(track.end) - pixel(track.start)), ROW - 7)
-			if track.kind == "audio":
-				_draw_audio_band(font, track, band, ink)
-			else:
-				draw_rect(band, Color(ink, 0.55))
+			if band.end.x > LABELS and band.position.x < size.x:
+				if track.kind == "audio":
+					_draw_audio_band(font, track, band, ink)
+				else:
+					draw_rect(band, Color(ink, 0.55))
+			draw_rect(Rect2(0, top, LABELS, ROW - 1), shade)
 			var marked: bool = workbench._band_selection.has(track.id)
 			var label_ink := Color("#ffdf9d") if marked else Color.WHITE
 			if marked:
 				draw_rect(Rect2(1, top + 1, LABELS - 3, ROW - 2), Color("#c4934c"), false, 1.0)
-			draw_string(font, Vector2(10, top + 17), workbench._preview_track_label(track), 0, 140, 14, label_ink)
+			draw_string(font, Vector2(10, top + 17), "%02d  %s" % [i + 1, workbench._preview_track_label(track)], 0, LABELS - 15, 14, label_ink)
 			if i == workbench.selected:
 				var origin := Cuts.key_origin(track)
 				for pair: Array in track.get("keys", {}).get(workbench.channel, []):
 					var at := origin + float(pair[0])
-					if workbench._time_in_track(track, at):
+					if workbench._time_in_track(track, at) and pixel(at) >= LABELS:
 						draw_circle(Vector2(pixel(at), top + 11), 3, ink)
 			if not workbench._key_selection.is_empty():
 				tracks_by_id[track.id] = [Cuts.key_origin(track), top + 11]
 		for ref: Array in workbench._key_selection:
 			var slot: Array = tracks_by_id.get(ref[0], [])
 			if not slot.is_empty():
-				draw_circle(Vector2(pixel(float(slot[0]) + float(ref[2])), slot[1]), 4, Color("#ffbb6e"))
+				var x := pixel(float(slot[0]) + float(ref[2]))
+				if x >= LABELS:
+					draw_circle(Vector2(x, slot[1]), 4, Color("#ffbb6e"))
 
 	# 濃い帯は音声が届く範囲。素材が先に終わった場合は残りを薄くする。
 	func _draw_audio_band(font: Font, track: Dictionary, band: Rect2, ink: Color) -> void:
@@ -527,13 +705,15 @@ class Timeline extends Control:
 			var active: bool = workbench.channel == prop
 			var shade := Color("#253948") if active else Color("#202a35")
 			draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
-			draw_line(Vector2(pixel(track.start), top + 11), Vector2(pixel(track.end), top + 11), Color("#597489"))
+			if pixel(track.end) >= LABELS:
+				draw_line(Vector2(maxf(LABELS, pixel(track.start)), top + 11),
+					Vector2(pixel(track.end), top + 11), Color("#597489"))
 			draw_string(font, Vector2(10, top + 17), workbench._property_title(prop, track.kind), 0, 140, 14, Color.WHITE)
 			var keys: Array = track.get("keys", {}).get(prop, [])
 			var origin := Cuts.key_origin(track)
 			for j in keys.size():
 				var at := origin + float(keys[j][0])
-				if not workbench._time_in_track(track, at):
+				if not workbench._time_in_track(track, at) or pixel(at) < LABELS:
 					continue
 				var position := Vector2(pixel(at), top + 11)
 				var marked: bool = workbench._key_selection.has([track.id, prop, float(keys[j][0])])
@@ -566,9 +746,21 @@ func _ready() -> void:
 	_composition_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_composition_status.hide()
 	add_child(_composition_status)
+	var stacked := VSplitContainer.new()
+	stacked.name = &"StoryTimelineSplit"
+	stacked.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stacked.add_theme_constant_override("autohide", 0)
+	add_child(stacked)
 	var split := HSplitContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	add_child(split)
+	stacked.add_child(split)
+	var bottom := VBoxContainer.new()
+	bottom.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bottom.size_flags_stretch_ratio = 0.18
+	stacked.add_child(bottom)
+	var handle: Control = stacked.get_drag_area_controls()[0]
+	handle.mouse_default_cursor_shape = Control.CURSOR_VSIZE
+	handle.tooltip_text = "ドラッグで下見とタイムラインの高さを調整します。"
 	var stage := Control.new()
 	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stage.custom_minimum_size = Vector2(460, 255)
@@ -610,7 +802,7 @@ func _ready() -> void:
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inspector.add_child(_fields)
 	var views := HBoxContainer.new()
-	add_child(views)
+	bottom.add_child(views)
 	var pick := OptionButton.new()
 	pick.name = "StoryTimelineDisplay"
 	for title: String in ["帯", "項目のキー", "コマ表"]:
@@ -635,21 +827,23 @@ func _ready() -> void:
 	_track_split.disabled = true
 	_track_split.tooltip_text = "選んだ帯を再生位置で前後に分けます。左右にそれぞれ0.01秒以上残る位置で使えます。"
 	_build_preview_controls(views)
-	_build_key_controls()
+	_build_key_controls(bottom)
 	_track_status = Label.new()
 	_track_status.name = &"StoryTrackStatus"
 	_track_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_track_status.hide()
-	add_child(_track_status)
-	_make_marker_controls()
+	bottom.add_child(_track_status)
+	_make_marker_controls(bottom)
 	_timeline_scroll = ScrollContainer.new()
 	_timeline_scroll.custom_minimum_size.y = 175
 	_timeline_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	add_child(_timeline_scroll)
+	_timeline_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bottom.add_child(_timeline_scroll)
 	_timeline = Timeline.new()
+	_timeline.clip_contents = true
 	_timeline.focus_mode = Control.FOCUS_CLICK
 	_timeline.workbench = self
-	_timeline.tooltip_text = "Shift＋ドラッグで範囲のキーを選択。Ctrl＋クリックで帯の名前や項目のキーを追加・解除します。"
+	_timeline.tooltip_text = "Ctrl＋ホイールで拡大、ホイールで横移動（左の名前では縦に移動）。Shift＋ドラッグで時間範囲のキーを選びます。"
 	_timeline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_timeline.custom_minimum_size.y = 175
 	_timeline_scroll.add_child(_timeline)
@@ -664,7 +858,8 @@ func _ready() -> void:
 	_frame_table.item_selected.connect(_select_frame_row)
 	_frame_table.gui_input.connect(_frame_table_click)
 	_frame_table.tooltip_text = "Ctrl＋クリックで複数のキーを選べます。"
-	add_child(_frame_table)
+	_frame_table.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bottom.add_child(_frame_table)
 	_frame_table.hide()
 	set_process(false)
 	visibility_changed.connect(func():
@@ -679,6 +874,7 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 	var same_shot := is_same(shot, value) and _origin == origin
 	if not same_shot:
 		end_edit_session()
+		_timeline.reset_view()
 	else:
 		_finish_current_gesture()
 	shot = value
@@ -929,9 +1125,9 @@ func seek(seconds: float) -> void:
 	_timeline.queue_redraw()
 
 
-func _make_marker_controls() -> void:
+func _make_marker_controls(parent: Control) -> void:
 	var bar := HBoxContainer.new()
-	add_child(bar)
+	parent.add_child(bar)
 	_button(bar, "再生位置に目印を足す", _add_marker).name = &"TimelineMarkerAdd"
 	_marker_previous = _button(bar, "前の目印", _jump_marker.bind(-1))
 	_marker_previous.name = &"TimelineMarkerPrevious"
@@ -1275,6 +1471,7 @@ func _select_display(value: int) -> void:
 
 
 func _sync_timeline() -> void:
+	_timeline.clamp_view()
 	var count: int = shot.get("tracks", []).size()
 	_track_up.disabled = selected <= 0
 	_track_down.disabled = selected < 0 or selected >= count - 1
@@ -1460,9 +1657,9 @@ func _pick_timeline_key(prop: String, seconds: float, over_time: bool, add := fa
 	return false
 
 
-func _build_key_controls() -> void:
+func _build_key_controls(parent: Control) -> void:
 	var bar := HBoxContainer.new()
-	add_child(bar)
+	parent.add_child(bar)
 	_key_count = Label.new()
 	bar.add_child(_key_count)
 	var clear := _button(bar, "解除", func():
@@ -1505,7 +1702,7 @@ func _build_key_controls() -> void:
 	_key_status.name = &"StoryKeyStatus"
 	_key_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_key_status.hide()
-	add_child(_key_status)
+	parent.add_child(_key_status)
 
 
 func _sync_key_controls() -> void:
@@ -2169,15 +2366,53 @@ func _track_timing_limits(track: Dictionary) -> Dictionary:
 		"end_min": float(track.start) + required, "end_max": latest}
 
 
-# 端を縮めても補間用の元の時刻を残し、もう一方の入力欄には新しい範囲を反映する。
-func _set_track_edge(track: Dictionary, edge: String, value: float, fields: Dictionary) -> void:
+# 物の重なりを避ける条件と、キーが収まる長さは数値欄と同じにする。
+func _band_drag_time(track: Dictionary, action: Timeline.BandHit, delta: float) -> PackedFloat64Array:
+	var first := float(track.start)
+	var last := float(track.end)
 	var limits := _track_timing_limits(track)
+	match action:
+		Timeline.BandHit.LEFT_EDGE:
+			return PackedFloat64Array([clampf(first + delta, limits.start_min, limits.start_max), last])
+		Timeline.BandHit.RIGHT_EDGE:
+			return PackedFloat64Array([first, clampf(last + delta, limits.end_min, limits.end_max)])
+		_:
+			delta = clampf(delta, limits.start_min - first, limits.end_max - last)
+			return PackedFloat64Array([first + delta, last + delta])
+
+
+# ドラッグを一回の履歴にし、元の位置で離したクリックは再生位置だけを変える。
+func _commit_band_drag(row: int, action: Timeline.BandHit, guide: PackedFloat64Array, at: float) -> void:
+	var track: Dictionary = shot.tracks[row]
+	var before := _edit_view()
+	select_track(row)
+	if is_equal_approx(float(track.start), guide[0]) and is_equal_approx(float(track.end), guide[1]):
+		seek(at)
+		return
+	var label := "トラックを時刻方向に移動"
+	if action == Timeline.BandHit.BODY:
+		var shift := float(guide[0]) - float(track.start)
+		if track.has("key_start"):
+			track.key_start = float(track.key_start) + shift
+		if track.has("source_clock"):
+			var clock: Array = track.source_clock
+			var origin := float(clock[0]) + shift
+			track.source_clock = [maxf(0.0, origin), float(clock[1]) - minf(0.0, origin)]
+		track.start = float(guide[0])
+		track.end = float(guide[1])
+	else:
+		var edge := "start" if action == Timeline.BandHit.LEFT_EDGE else "end"
+		_apply_track_edge(track, edge, guide[0] if edge == "start" else guide[1])
+		label = "トラックの開始を変更" if edge == "start" else "トラックの終了を変更"
+	pause()
+	_rebuild()
+	_changed(label, before)
+
+
+# 端を縮めても曲線と素材の読み始めを数値欄と同じ規則で扱う。
+func _apply_track_edge(track: Dictionary, edge: String, position: float) -> void:
 	var old_start := float(track.start)
 	var old_horizon := float(track.end) - Cuts.key_origin(track)
-	var position := clampf(value, limits.start_min, limits.start_max) if edge == "start" \
-		else clampf(value, limits.end_min, limits.end_max)
-	if position == float(track[edge]):
-		return
 	track[edge] = position
 	if edge == "start":
 		if track.has("key_start"):
@@ -2185,6 +2420,16 @@ func _set_track_edge(track: Dictionary, edge: String, value: float, fields: Dict
 		track.erase("source_clock")
 	if track.has("key_duration"):
 		track.key_duration = maxf(float(track.key_duration), maxf(old_horizon, float(track.end) - Cuts.key_origin(track)))
+
+
+# もう一方の入力欄にも、端を変更したあとの範囲を反映する。
+func _set_track_edge(track: Dictionary, edge: String, value: float, fields: Dictionary) -> void:
+	var limits := _track_timing_limits(track)
+	var position := clampf(value, limits.start_min, limits.start_max) if edge == "start" \
+		else clampf(value, limits.end_min, limits.end_max)
+	if position == float(track[edge]):
+		return
+	_apply_track_edge(track, edge, position)
 	limits = _track_timing_limits(track)
 	fields.start.min_value = limits.start_min
 	fields.start.max_value = limits.start_max
