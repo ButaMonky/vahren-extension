@@ -430,6 +430,9 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 				"offset": key_time, "pose": pose, "track": track}
 			if kind == "portrait":
 				frame["mask"] = _sample_mask(track, key_time)
+				# 停止中の編集でも前に描いた枠と比較できるよう、設定を写す。
+				if track.has("frame"):
+					frame["portrait_frame"] = track.frame.duplicate()
 			elif kind == "audio":
 				frame.offset = _media_time(track, at)
 				if track.has("split_group"):

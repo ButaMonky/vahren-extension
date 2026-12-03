@@ -284,7 +284,8 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 				return true
 			if key == "particles" and a.offset != b.offset:
 				return true
-			if key == "portraits" and at != seconds and _portrait_uses_clock(a):
+			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
+					or (at != seconds and _portrait_uses_clock(a))):
 				return true
 			if key == "distortion_regions" and a.offset != b.offset and float(a.pose.amount) > 0.0 and float(a.pose.rate) != 0.0:
 				return true
@@ -339,7 +340,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool) 
 			if art_pose.has("clip_offset"):
 				art_pose = art_pose.duplicate()
 				art_pose.erase("clip_offset")
-			var signature := [frame.source, art_pose, frame.track.get("frame", {}).duplicate(), local_time, _pose.camera]
+			var signature := [frame.source, art_pose, frame.get("portrait_frame"), local_time, _pose.camera]
 			if entry.get("signature") != signature:
 				entry.signature = signature
 				entry.frame = frame
@@ -921,7 +922,7 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 	# RGBだけを暗くする。絵の透明さや穴は描画元のまま残す。
 	var ink := Color(light, light, light, clampf(p.opacity, 0, 1))
 	var fitted_pose := view * pose_transform
-	var settings: Dictionary = frame.track.get("frame", {})
+	var settings: Dictionary = frame.get("portrait_frame", {})
 	var has_frame: bool = settings.get("mode", "none") != "none"
 	var limits := Rect2()
 	if has_frame:
