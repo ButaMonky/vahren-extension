@@ -82,7 +82,7 @@ const CHANNELS := {
 	"camera": {"x": 960.0, "y": 540.0, "zoom": 1.0},
 	CAMERA_SHAKE: {},
 	"caption": {"x": 960.0, "y": 930.0, "opacity": 1.0, "text": ""},
-	"audio": {"volume": 1.0},
+	"audio": {"volume": 1.0, "pan": 0.0},
 	COMPOSITION: {"opacity": 1.0, "x": 960.0, "y": 540.0, "scale": 1.0, "rotation": 0.0},
 	"effect": {"color": "#FFFFFF00", "opacity": 1.0},
 	REGION_GRAYSCALE: {"strength": 100.0},
@@ -93,6 +93,7 @@ const CHANNELS := {
 const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", "caption": "captions",
 	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions",
 	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles"}
+const AUDIO_PAN_LIMIT := 100.0
 const EASINGS := ["linear", "in", "out", "inout", "step", "curve"]
 const STAGE_SIZE := Vector2(1920, 1080)
 const STAGE_RECT_LIMITS := {"x": Vector2(0, STAGE_SIZE.x - 1), "y": Vector2(0, STAGE_SIZE.y - 1),
@@ -449,6 +450,8 @@ static func _value_matches(prop: String, value: Variant, example: Variant, kind:
 		var fields: Dictionary = DISTORTION_FIELDS if kind == REGION_DISTORTION else GLOW_FIELDS
 		var limits: Array = fields[prop]
 		return _num(value) and value >= limits[1] and value <= limits[2]
+	if kind == "audio" and prop == "pan":
+		return _num(value) and absf(float(value)) <= AUDIO_PAN_LIMIT
 	if prop == "size":
 		return _num(value) and value >= PARTICLE_SIZE.x and value <= PARTICLE_SIZE.y
 	if prop == "color":

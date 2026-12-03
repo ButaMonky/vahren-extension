@@ -15,7 +15,7 @@ const ParticlePresets := preload("cutscene_particle_presets.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
 const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"不透明度", "scale":"大きさ",
 	"rotation":"角度", "size":"粒の直径（px）", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "mouth":"口の形", "volume":"音量", "strength":"白黒の強さ（%）", "silhouette":"影絵の強さ（%）",
-	"mask_x":"マスクの横位置", "mask_y":"マスクの縦位置", "mask_width":"マスクの幅",
+	"pan":"左右の位置", "mask_x":"マスクの横位置", "mask_y":"マスクの縦位置", "mask_width":"マスクの幅",
 	"mask_height":"マスクの高さ", "mask_feather":"マスクのぼかし"}
 const TRACK_MIN_LENGTH := 0.01
 const HISTORY_LIMIT := 64
@@ -1751,11 +1751,13 @@ func _rebuild() -> void:
 		selected_key = -1
 	for id: String in schema:
 		names[id] = _property_title(id, track.kind)
-	_pick("項目", names, channel, func(id: String):
+	var channel_picker := _pick("項目", names, channel, func(id: String):
 		channel = id
 		selected_key = -1
 		_rebuild()
 		_timeline.queue_redraw())
+	if track.kind == "audio":
+		channel_picker.name = &"StoryAudioChannel"
 	# 古い帯では設定が省略される。実際に入力したときだけ帯に書き戻す。
 	var prop := channel
 	var base = _base_value(track, prop, schema[prop])
@@ -1784,7 +1786,7 @@ func _rebuild() -> void:
 		_rebuild())
 	if Cuts.MASK_CHANNELS.has(prop):
 		_mask_key_picker = key_picker
-	_button(_fields, "再生位置にキーを足す", _insert_keys.bind([channel]))
+	_button(_fields, "再生位置にキーを足す", _insert_keys.bind([channel])).name = &"StoryAddChannelKey"
 	_button(_fields, "全項目にキーを足す", _insert_keys.bind(schema.keys()))
 	if selected_key >= 0 and selected_key < keys.size():
 		var key: Array = keys[selected_key]
@@ -1803,7 +1805,9 @@ func _rebuild() -> void:
 				_changed("キーの時刻を変更", before))
 		_value("キーの値", key[1], func(v: Variant):
 			key[1] = v
-			if channel in ["strength", "silhouette"]:
+			if channel == "pan":
+				key_picker.set_item_text(key_picker.selected, "%.2f 秒　%+.1f" % [Cuts.key_origin(track) + float(key[0]), v])
+			elif channel in ["strength", "silhouette"]:
 				key_picker.set_item_text(key_picker.selected, "%.2f 秒　%.2f%%" % [Cuts.key_origin(track) + float(key[0]), v])
 			_changed("キーの値を変更"))
 		if not base is String or channel == "color":
@@ -3648,6 +3652,11 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 		var field := _number(title, value, spec[1], spec[2], callback, spec[3])
 		field.suffix = config.units[channel]
 		field.name = config.prefix + ("Key_" if title == "キーの値" else "Base_") + channel
+	elif track_kind == "audio" and channel == "pan":
+		var field := _number(title, value, -Cuts.AUDIO_PAN_LIMIT, Cuts.AUDIO_PAN_LIMIT, callback, 0.1)
+		field.name = &"StoryAudioPanKey" if title == "キーの値" else &"StoryAudioPanBase"
+		field.tooltip_text = "−100 は左、0 は中央、100 は右です。"
+		field.get_line_edit().tooltip_text = field.tooltip_text
 	elif value is String:
 		if channel in ["expression", "mouth"]:
 			var source := String(_current().get("source", ""))
