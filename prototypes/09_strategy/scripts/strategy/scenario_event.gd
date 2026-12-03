@@ -70,6 +70,8 @@ static func validate(document: Variant) -> String:
 			"end":
 				if not node.get("text", "") is String:
 					return "結末の文章を確認してください。"
+				if not node.get("next_event", "") is String:
+					return "結末「%s」の次の章を確認してください。" % node.id
 		for link: Variant in links:
 			if not link is String or not ids.has(link):
 				return "場面「%s」からつながる場面が見つかりません。" % node.id
@@ -106,6 +108,16 @@ func resume(document: Dictionary, state: Dictionary) -> bool:
 
 func current() -> Dictionary:
 	return _nodes.get(current_id, {})
+
+
+# 結末で決めた次章には、選択肢と直前の戦闘結果も渡す。
+func chapter_exit(document: Dictionary) -> Dictionary:
+	var node := current()
+	if not problem.is_empty() or node.get("kind") != "end":
+		return {}
+	if node.has("next_event"):
+		return {"event": node.next_event, "facts": context.duplicate(true)}
+	return {"event": document.get("next_event", ""), "facts": {}}
 
 
 func next() -> bool:
