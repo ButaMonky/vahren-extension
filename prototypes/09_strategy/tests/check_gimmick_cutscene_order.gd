@@ -3,8 +3,10 @@ extends SceneTree
 
 const Cutscenes := preload("res://scripts/battle_cutscene.gd")
 const Viewer := preload("res://scripts/gimmick_view.gd")
+const AUDIO_RELEASE_TIMEOUT_MS := 1500
 var passed := 0
 var failed := 0
+var _playback_ids := {}
 
 
 func _initialize() -> void:
@@ -40,7 +42,15 @@ func _run() -> void:
 	_check(Cutscenes.active_layers(cues, 3.0).is_empty(), "全部が終わると演出が残らない")
 	_check(_ids(Cutscenes.active_layers(cues, 1.25)) == overlap, "巻き戻しでも同じ時刻は同じ順になる")
 	_check_audio()
+	# 停止した音声は、再生ノードが消えた後も音声サーバーの次の処理まで残る。
+	var playback_ids := _playback_ids.keys()
+	var deadline := Time.get_ticks_msec() + AUDIO_RELEASE_TIMEOUT_MS
 	await process_frame
+	while playback_ids.any(is_instance_id_valid):
+		if Time.get_ticks_msec() >= deadline:
+			_check(false, "停止した音声の解放を確認できなかった")
+			break
+		await process_frame
 	print("戦闘演出の重ね順　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -75,28 +85,36 @@ func _check_audio() -> void:
 		viewer._items.append({"tr": {"shot": {"duration": length, "tracks": [
 			{"id": "sound", "kind": "audio", "start": 0.0, "end": length, "source": source},
 		]}}})
-	viewer._update_cutscene_layers(0.75, true)
+	_sample_audio(viewer, 0.75, true)
 	var first := viewer._cutscene
 	var overlay: Control = viewer._cutscene_overlays.get(2)
 	if _check(first != null and overlay != null and first._playing.size() == 1 and overlay._playing.size() == 1,
 			"重ねた二件が、同じ識別子の音でも別々に再生する"):
 		var initial: AudioStreamPlayer = first._playing.values()[0]
 		var upper: AudioStreamPlayer = overlay._playing.values()[0]
-		viewer._update_cutscene_layers(1.25, true)
+		_sample_audio(viewer, 1.25, true)
 		_check(not initial.playing and first._playing.size() == 1 and first._playing.values()[0] != initial
 			and overlay._playing.values() == [upper], "従来演出の交代で上の演出の音を作り直さない")
-		viewer._update_cutscene_layers(3.0, true)
+		_sample_audio(viewer, 3.0, true)
 		_check(not upper.playing and viewer._cutscene_overlays.is_empty() and first._playing.size() == 1,
 			"重ねた演出の終了コマではその音だけを止める")
-		viewer._update_cutscene_layers(0.75, false)
+		_sample_audio(viewer, 0.75, false)
 		overlay = viewer._cutscene_overlays.get(2)
 		_check(overlay != null and overlay._playing.is_empty() and first._playing.is_empty(),
 			"逆向きに時刻を移す下見では、両方の演出を無音にする")
-		viewer._update_cutscene_layers(4.0, true)
+		_sample_audio(viewer, 4.0, true)
 		_check(not first.visible and first._playing.is_empty() and viewer._cutscene_overlays.is_empty(),
 			"すべてが終了すると画面にも音にも演出が残らない")
 	viewer.queue_free()
 	DirAccess.remove_absolute(source)
+
+
+# 再生部品を保持せず、その試験で作った音声の番号だけを後片付けに渡す。
+func _sample_audio(viewer: Viewer, at: float, audible: bool) -> void:
+	viewer._update_cutscene_layers(at, audible)
+	for player: AudioStreamPlayer in viewer.find_children("*", "AudioStreamPlayer", true, false):
+		if player.has_stream_playback():
+			_playback_ids[player.get_stream_playback().get_instance_id()] = true
 
 
 # 合計と失敗した項目を表示する。
