@@ -1385,6 +1385,11 @@ func _motion_fields() -> void:
 		return
 	_number("長さ（秒）", length_seconds(), _change_duration, _required_duration(), 60, 0.01)
 	_toggle("くり返し", bool(clip.get("loop", false)), _write.bind(clip, "loop"))
+	if clip_id in ["idle", "walk"]:
+		var field := _number("%sへつなぐ時間（秒）" % CLIPS[clip_id], float(clip.get("blend_seconds", 0.0)),
+			_write.bind(clip, "blend_seconds"), 0.0, 1.0, 0.01)
+		field.name = "MotionBattleBlendSeconds"
+		field.tooltip_text = "通常戦闘で前の姿勢からこの動きへ移る時間です。0秒で即座に切り替わります。"
 	_ik_fields()
 	var props := PROPS.duplicate()
 	if clip.has("spear"):
