@@ -68,6 +68,8 @@ static func _update_paths(data: Dictionary, convert: Callable) -> void:
 		if maps is Dictionary:
 			for season: Variant in maps:
 				_change(maps, season, "map", convert)
+	for unit: Dictionary in data.get("unit_defs", {}).values():
+		_change(unit, "motion", "rig", convert)
 	for person: Dictionary in data.get("persons", []):
 		_change(person, "leader_motion", "rig", convert)
 	for event: Dictionary in data.get("events", []):

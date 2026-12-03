@@ -10,6 +10,7 @@ const CITY := "res://data/strategy/city_workshop.json"
 const MAP_TITLE := "持ち運び確認用の水路"
 const RIG_TITLE := "持ち運び確認用の動き"
 const SCENARIO := "シナリオ.json"
+const TROOP_ID := "canal_guard"
 
 var passed := 0
 var failed := 0
@@ -48,6 +49,7 @@ func _run() -> void:
 
 	var unit_defs: Dictionary = Loader.load_json("res://data/units.json")
 	var rig_path := source.path_join("motion.json")
+	var troop_path := source.path_join("troop.json")
 	var rig := Rig.load_file(unit_defs.workshop_spearman.motion)
 	rig.name = RIG_TITLE
 	var parts: Array = rig.parts
@@ -67,6 +69,7 @@ func _run() -> void:
 	parts[0].image = "front/frame.png"
 	parts[0].image_far = "back/frame.png"
 	_check(Rig.save_file(rig_path, rig) == OK, "別フォルダーに動きと同名の部品PNGを作る")
+	_check(Rig.save_file(troop_path, rig) == OK, "配下専用の動きを作る")
 	var audio_path := source.path_join("ambience.wav")
 	var audio := AudioStreamWAV.new()
 	audio.mix_rate = 8000
@@ -81,6 +84,10 @@ func _run() -> void:
 	root.add_child(editor)
 	editor.doc.get_base("workshop_city").maps.default = map_path
 	editor.doc.data.persons[0].leader_motion = rig_path
+	var troop: Dictionary = unit_defs.soldier.duplicate(true)
+	troop.merge({"name": "水路の番兵", "hp": 127, "atk": 42, "motion": troop_path}, true)
+	editor.doc.data.unit_defs = {TROOP_ID: troop}
+	editor.doc.data.persons[0].troop = TROOP_ID
 	editor.doc.data.battle_skills = {"canal_spear": Skill.spear("水路の槍")}
 	editor.doc.data.persons[0].battle_skill = "canal_spear"
 	var tracks: Array = editor.doc.data.events[0].nodes[0].shot.tracks
@@ -107,7 +114,8 @@ func _run() -> void:
 	var received := move_to.path_join("別の場所に移した作品")
 	_check(DirAccess.rename_absolute(exported, received) == OK
 		and DirAccess.rename_absolute(source, _folder.path_join("offline")) == OK
-		and not FileAccess.file_exists(map_path) and not FileAccess.file_exists(rig_path),
+		and not FileAccess.file_exists(map_path) and not FileAccess.file_exists(rig_path)
+		and not FileAccess.file_exists(troop_path),
 		"書き出し先を移動し、元の地図と動きを読めなくする")
 	editor.queue_free()
 	await process_frame
@@ -140,6 +148,12 @@ func _open_and_play(received: String, expected_builtin: String) -> void:
 		return
 	var data: Dictionary = editor.doc.data
 	var motion: String = data.persons[0].leader_motion
+	var troop: Dictionary = data.unit_defs[TROOP_ID]
+	var troop_rig := Rig.load_file(troop.motion)
+	_check(troop.motion != motion and troop.motion.begins_with(received + "/assets/")
+		and troop_rig.get("name") == RIG_TITLE
+		and Rig.read_image(troop.motion, troop_rig.parts[0].image_far) != null,
+		"配下専用の動きと画像も、別の素材として移動先から読める")
 	var external_map: String = editor.doc.get_base("workshop_city").maps.default
 	_check(motion.begins_with(received + "/assets/") and external_map.begins_with(received + "/assets/")
 		and data.events[0].nodes[0].shot.tracks[1].source == motion, "地図・隊長・立ち絵が移動先の同じ素材を指す")
@@ -186,14 +200,23 @@ func _open_and_play(received: String, expected_builtin: String) -> void:
 		presentation._footer.get_child(1).pressed.emit()
 	else:
 		_check(false, "会話前の演出を開く")
+	var bridge := root.get_node("Bridge")
+	var slot := int(Time.get_ticks_usec())
+	if not _check(bridge.save_game(slot) and bridge.load_game(slot),
+			"受け取った作品のプレイを保存し、セーブから読み直す"):
+		DirAccess.remove_absolute(bridge.save_path(slot))
+		return
+	DirAccess.remove_absolute(bridge.save_path(slot))
+	game.core = bridge.core
 	var core = game.core
+	_check(core.persons.pilot.troop == TROOP_ID and core.scenario.unit_defs[TROOP_ID].hp == 127,
+		"進行のセーブにも、人材の配属と独自兵種の能力が残る")
 	var attack: Dictionary = core.make_attack(["pilot", "escort"], "workshop_city")
 	attack.seed = 41902
 	core.weather["center"] = "clear"
 	var stage := Battle.build_stage(core, attack, "attack")
 	game._fight(attack, stage)
 	await scene_changed
-	var bridge := root.get_node("Bridge")
 	bridge.battle_request.clear()
 	bridge.core = null
 	current_scene.paused = true
@@ -201,6 +224,15 @@ func _open_and_play(received: String, expected_builtin: String) -> void:
 	var captain_type: int = sim.utype[sim.squad_leader[0]]
 	_check(sim.map.name == MAP_TITLE and sim.motion_rigs[captain_type].data.name == RIG_TITLE
 		and sim.types[captain_type].has("fixed_strike"), "通常戦闘が同梱の地図・隊長の動き・技を使う")
+	var troop_type: int = sim.type_ids.find(TROOP_ID)
+	var members: PackedInt32Array = sim.squad_members[0]
+	var squad_has_custom := false
+	for member: int in members:
+		if sim.utype[member] == troop_type and is_equal_approx(sim.hp[member], 127.0):
+			squad_has_custom = true
+	_check(squad_has_custom and sim.types[troop_type].atk == 42
+		and sim.motion_rigs[troop_type].data.name == RIG_TITLE,
+		"通常戦闘で配下として出撃し、独自の体力・攻撃・動きを使う")
 
 
 # 作業窓のボタンとファイル選択の通知を通常の経路で呼ぶ。

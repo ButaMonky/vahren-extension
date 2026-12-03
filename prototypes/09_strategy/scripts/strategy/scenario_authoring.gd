@@ -4,6 +4,11 @@ extends RefCounted
 const Flow := preload("scenario_event.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
+const EffectData := preload("res://scripts/effect_data.gd")
+const UNIT_FIELDS := {
+	"hp": [1.0, 9999.0], "atk": [0.0, 9999.0], "def": [0.0, 9999.0],
+	"speed": [0.0, 20.0], "range": [0.0, 30.0], "cooldown": [0.05, 60.0], "radius": [0.05, 5.0]
+}
 const Assets := preload("scenario_assets.gd")
 
 var data := {}
@@ -115,22 +120,57 @@ static func validate(value: Variant) -> String:
 	var skills: Variant = value.get("battle_skills", {})
 	if not skills is Dictionary:
 		return "戦闘の技の一覧が正しくありません。"
-	var unit_defs: Variant = null
+	var unit_defs: Dictionary = DataLoader.load_json("res://data/units.json")
+	var custom: Variant = value.get("unit_defs", {})
+	if not custom is Dictionary:
+		return "この作品の兵種一覧が正しくありません。"
+	var unit_problem := _validate_unit_defs(custom, unit_defs)
+	if not unit_problem.is_empty():
+		return unit_problem
+	unit_defs.merge(custom)
 	for id in skills:
 		if not id is String or id.is_empty() or not Skill.valid(skills[id]):
 			return "戦闘の技「%s」の名前・射程・発動条件を確認してください。" % str(id)
 		var skill: Dictionary = skills[id]
-		if skill.kind == "summon_wave":
-			if unit_defs == null:
-				unit_defs = DataLoader.load_json("res://data/units.json")
-			if not unit_defs is Dictionary or not Skill.summon_unit_exists(skill.unit, unit_defs):
-				return "召喚の技「%s」で選んだ兵種「%s」が見つかりません。" % [skill.name, skill.unit]
+		if skill.kind == "summon_wave" and not Skill.summon_unit_exists(skill.unit, unit_defs):
+			return "召喚の技「%s」で選んだ兵種「%s」が見つかりません。" % [skill.name, skill.unit]
 	for person in value.persons:
 		if not person is Dictionary or not _optional_base(person, "base", bases):
 			return "人材の拠点が見つかりません。"
+		for field: String in ["leader", "troop"]:
+			if person.has(field) and (not person[field] is String or not unit_defs.has(person[field])):
+				var role := "隊長" if field == "leader" else "配下"
+				return "人材「%s」の%sに指定した兵種「%s」が見つかりません。" % [
+					person.get("name", person.get("id", "")), role, str(person[field])]
 		if person.has("battle_skill") and (not person.battle_skill is String or not skills.has(person.battle_skill)):
 			return "人材「%s」の戦闘の技が見つかりません。" % person.get("name", person.get("id", ""))
 	return _validate_events(value, bases)
+
+
+# 兵種は元の戦闘定義を複製して作り、絵の差し替えはボーンの動きで指定する。
+static func _validate_unit_defs(custom: Dictionary, stock: Dictionary) -> String:
+	if custom.is_empty():
+		return ""
+	var moves := EffectData.move_types(DataLoader.load_json("res://data/move_types.json"))
+	var chips: Array = []
+	for unit: Dictionary in stock.values():
+		chips.append(unit.get("chip"))
+	for id in custom:
+		if not id is String or id.is_empty() or id != id.strip_edges() or stock.has(id):
+			return "この作品の兵種ID「%s」が空か、本体の兵種と重複しています。" % str(id)
+		var unit: Variant = custom[id]
+		if not Skill.summon_unit_exists(id, custom):
+			return "兵種「%s」の名前を確認してください。" % id
+		if not chips.has(unit.get("chip")) or not moves.has(unit.get("move")) or not unit.get("ranged") is bool:
+			return "兵種「%s」のチップ、動き方、攻撃の種類を確認してください。" % id
+		if not unit.get("motion", "") is String:
+			return "兵種「%s」の動きのファイルを確認してください。" % id
+		for field: String in UNIT_FIELDS:
+			var bounds: Array = UNIT_FIELDS[field]
+			var number: Variant = unit.get(field)
+			if not _coordinate(number) or float(number) < bounds[0] or float(number) > bounds[1]:
+				return "兵種「%s」の能力値「%s」を確認してください。" % [id, field]
+	return ""
 
 
 static func _validate_events(value: Dictionary, bases: Dictionary) -> String:

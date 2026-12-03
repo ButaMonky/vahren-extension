@@ -57,11 +57,15 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 	var sides := {}
 	sides[str(att_team)] = {"role": "attack", "dir": dir}
 	sides[str(1 - att_team)] = {"role": "defend"}
-	return {
+	var stage := {
 		"id": "strategy_battle", "name": "%s の戦い（%s・%s）" % [to["name"], core.season()["name"], core.weather_name(w)],
 		"map": map_path, "sides": sides, "squads": squads, "extra_gimmicks": extra, "weather": w,
 		"_owners": owners, "_attack_team": att_team, "_seed": int(a["seed"]),
 	}
+	var private_units: Variant = core.scenario.get("unit_defs", {})
+	if private_units is Dictionary and not private_units.is_empty():
+		stage["unit_defs"] = private_units.duplicate(true)
+	return stage
 
 
 # 画面なしで最後まで回す

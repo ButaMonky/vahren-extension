@@ -13,7 +13,7 @@ static func make_core(scenario_override: Dictionary = {}):
 		scenario = DataLoader.load_json("res://data/strategy/scenario.json")
 	c.setup_data(scenario, DataLoader.load_json("res://data/strategy/rules.json"),
 		DataLoader.load_json("res://data/strategy/skills.json"), DataLoader.load_json("res://data/strategy/domestic.json"),
-		DataLoader.load_json("res://data/units.json"))
+		DataLoader.units_for(scenario))
 	c.custom_scenario = not scenario_override.is_empty()
 	return c
 
