@@ -52,6 +52,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_fixed_strikes"), &BattleNative::get_fixed_strikes);
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
 	ClassDB::bind_method(D_METHOD("get_piercing_shots"), &BattleNative::get_piercing_shots);
+	ClassDB::bind_method(D_METHOD("get_heal_events"), &BattleNative::get_heal_events);
 	ClassDB::bind_method(D_METHOD("get_area_bursts"), &BattleNative::get_area_bursts);
 	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
 	ClassDB::bind_method(D_METHOD("get_summon_sources"), &BattleNative::get_summon_sources);
@@ -252,6 +253,17 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			u.area_burst = { radius, windup };
 		}
 	}
+	const Variant heal_value = t.get("ally_heal", Variant());
+	if (u.ranged && heal_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary heal = heal_value;
+		const Variant amount = heal.get("amount", 0);
+		if (amount.get_type() == Variant::INT || amount.get_type() == Variant::FLOAT) {
+			const double hp = (double)amount;
+			if (hp >= 1 && hp <= 10000) {
+				u.ally_heal_amount = (float)hp;
+			}
+		}
+	}
 	const Variant summon_value = t.get("summon_wave", Variant());
 	if (u.ranged && summon_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary summon = summon_value;
@@ -333,6 +345,19 @@ PackedFloat32Array BattleNative::get_piercing_shots() const {
 		*out++ = pos.y;
 		*out++ = shot.direction.x;
 		*out++ = shot.direction.y;
+	}
+	return result;
+}
+
+// 回復者、対象、上限を反映した実際の回復量の3つで一件。
+PackedFloat32Array BattleNative::get_heal_events() const {
+	PackedFloat32Array result;
+	for (const vx::Event &event : battle.events) {
+		if (event.type == vx::EV_HEAL) {
+			result.append((float)event.a);
+			result.append((float)event.b);
+			result.append(event.value);
+		}
 	}
 	return result;
 }

@@ -48,6 +48,7 @@ var _grid_layer: GridLayer
 var _hp_layer: HpLayer
 var _homing_layer: HomingLayer
 var _piercing_layer: PiercingLayer
+var _heal_layer: HealLayer
 var _area_burst_layer: AreaBurstLayer
 var _zone_layer: ZoneLayer
 const TerrainAmbient := preload("terrain_ambient.gd")
@@ -296,6 +297,49 @@ class PiercingLayer extends Node2D:
 			draw_circle(tip, 2.5, Color("#fff2cd"), true, -1, true)
 
 
+# 回復した味方を短く光らせ、増えた体力だけを表示する。
+class HealLayer extends Node2D:
+	const LIFE := 0.42
+	var view
+	var flashes := {}
+
+	func on_step() -> void:
+		var changes: PackedFloat32Array = view.sim.native.get_heal_events()
+		for i in range(0, changes.size(), 3):
+			var target := int(changes[i + 1])
+			var amount := changes[i + 2] + float(flashes.get(target, {}).get("amount", 0.0))
+			flashes[target] = {"amount": amount, "left": LIFE}
+		if not changes.is_empty():
+			queue_redraw()
+
+	func advance(delta: float) -> void:
+		if flashes.is_empty():
+			return
+		for target: int in flashes.keys():
+			var flash: Dictionary = flashes[target]
+			flash.left = float(flash.left) - delta
+			if flash.left <= 0.0:
+				flashes.erase(target)
+		queue_redraw()
+
+	func _draw() -> void:
+		var font := ThemeDB.fallback_font
+		for target: int in flashes:
+			if target >= view.sim.n or view.sim.alive[target] == 0:
+				continue
+			var foot: Vector2 = view.foot_of(target)
+			if not view.cull_rect.grow(24).has_point(foot):
+				continue
+			var flash: Dictionary = flashes[target]
+			var progress := 1.0 - float(flash.left) / LIFE
+			var ink := Color(0.65, 1.0, 0.62, 1.0 - 0.72 * progress)
+			draw_circle(foot, lerpf(5.0, 12.0, progress), ink, false, 2.0, true)
+			var text := "+%s" % String.num(float(flash.amount), 1)
+			var origin: Vector2 = view.body_center(target) - Vector2(10, 10 + progress * 10)
+			draw_string_outline(font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 3, Color("#173623"))
+			draw_string(font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ink)
+
+
 # 範囲技の位置を地面に表示し、連続技の発動ごとに円を短く光らせる。
 class AreaBurstLayer extends Node2D:
 	const SEGMENTS := 32
@@ -398,6 +442,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		ch.queue_free()
 	_homing_layer = null
 	_piercing_layer = null
+	_heal_layer = null
 	_area_burst_layer = null
 	_sprites = null
 	renderer = SlopeRenderer.new()
@@ -477,6 +522,11 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		_piercing_layer.view = self
 		_piercing_layer.z_index = 3
 		add_child(_piercing_layer)
+	if sim.native.has_method("get_heal_events") and sim.types.any(func(type: Dictionary) -> bool: return type.has("ally_heal")):
+		_heal_layer = HealLayer.new()
+		_heal_layer.view = self
+		_heal_layer.z_index = 3
+		add_child(_heal_layer)
 	if sim.types.any(func(type: Dictionary) -> bool: return type.has("area_burst")) and sim.native.has_method("get_area_bursts"):
 		_area_burst_layer = AreaBurstLayer.new()
 		_area_burst_layer.view = self
@@ -1450,6 +1500,8 @@ func on_step() -> void:
 	batcher.consume_events()
 	if _area_burst_layer != null and sim.area_pulses_enabled:
 		_area_burst_layer.on_step()
+	if _heal_layer != null:
+		_heal_layer.on_step()
 
 
 # コマが切り替わった時だけ、物を既存の奥行き順に並べ直す。最終コマは再生終了後も ob_key が選ぶ。
@@ -1495,6 +1547,8 @@ func advance(delta: float) -> void:
 		_homing_layer.refresh()
 	if _piercing_layer != null:
 		_piercing_layer.refresh()
+	if _heal_layer != null:
+		_heal_layer.advance(delta)
 	if _area_burst_layer != null:
 		_area_burst_layer.refresh()
 	# 描く物を C++ で集めて、MultiMesh に詰める
