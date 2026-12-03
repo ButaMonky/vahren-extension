@@ -269,12 +269,27 @@ class HomingLayer extends Node2D:
 				draw_circle(point, 3.0, Color("#b9fff2"), true, -1, true)
 
 
-# 範囲技の溜め中だけ、計算で固定された半径を地面に沿って表示する。
+# 範囲技の位置を地面に表示し、連続技の発動ごとに円を短く光らせる。
 class AreaBurstLayer extends Node2D:
 	const SEGMENTS := 32
+	const FLASH_TICKS := 4
 	var view
 	var marks := PackedFloat32Array()
 	var _tick := -1
+	var _flashes: Array[Vector4] = []
+
+	# 描画の間に戦闘が複数の刻みを進んでも、途中の発動を受け取る。
+	func on_step() -> void:
+		var tick: int = view.sim.tick
+		var changed := false
+		while not _flashes.is_empty() and _flashes[0].w <= tick:
+			_flashes.pop_front()
+			changed = true
+		var impacts: PackedFloat32Array = view.sim.native.get_area_impacts()
+		for i in range(0, impacts.size(), 4):
+			_flashes.append(Vector4(impacts[i], impacts[i + 1], impacts[i + 2], tick + FLASH_TICKS))
+		if changed or not impacts.is_empty():
+			queue_redraw()
 
 	func refresh() -> void:
 		var tick: int = view.sim.tick
@@ -297,6 +312,11 @@ class AreaBurstLayer extends Node2D:
 		if not is_visible_in_tree():
 			return
 		var changed := Rect2(cells)
+		for flash: Vector4 in _flashes:
+			var extent := Vector2.ONE * flash.z
+			if changed.intersects(Rect2(Vector2(flash.x, flash.y) - extent, extent * 2.0), true):
+				queue_redraw()
+				return
 		for i in range(0, marks.size(), 5):
 			var center := Vector2(marks[i + 1], marks[i + 2])
 			var extent := Vector2.ONE * marks[i + 3]
@@ -306,17 +326,20 @@ class AreaBurstLayer extends Node2D:
 
 	func _draw() -> void:
 		for i in range(0, marks.size(), 5):
-			var center := Vector2(marks[i + 1], marks[i + 2])
-			var radius := marks[i + 3]
-			var origin := _ground(center)
-			var ring := PackedVector2Array()
-			ring.resize(SEGMENTS + 1)
-			for j in SEGMENTS:
-				ring[j] = _ground(center + Vector2.from_angle(TAU * float(j) / SEGMENTS) * radius)
-			ring[SEGMENTS] = ring[0]
-			draw_polyline(ring, Color(0.16, 0.08, 0.05, 0.9), 4.0, true)
-			draw_polyline(ring, Color("#ffc17c"), 2.0, true)
-			draw_circle(origin, 3.0, Color("#ffead2"), true, -1.0, true)
+			_draw_ring(Vector2(marks[i + 1], marks[i + 2]), marks[i + 3], Color("#ffc17c"), 2.0)
+		for flash: Vector4 in _flashes:
+			_draw_ring(Vector2(flash.x, flash.y), flash.z, Color("#fff1a0"), 3.0)
+
+	# 円の各点を地表の高さに合わせる。
+	func _draw_ring(center: Vector2, radius: float, color: Color, width: float) -> void:
+		var ring := PackedVector2Array()
+		ring.resize(SEGMENTS + 1)
+		for j in SEGMENTS:
+			ring[j] = _ground(center + Vector2.from_angle(TAU * float(j) / SEGMENTS) * radius)
+		ring[SEGMENTS] = ring[0]
+		draw_polyline(ring, Color(0.16, 0.08, 0.05, 0.9), width + 2.0, true)
+		draw_polyline(ring, color, width, true)
+		draw_circle(_ground(center), 3.0, Color("#ffead2"), true, -1.0, true)
 
 	func _ground(point: Vector2) -> Vector2:
 		var x := clampf(point.x, 0.0, float(view.sim.map.width) - 0.01)
@@ -1392,6 +1415,8 @@ func draw_patch(canvas: CanvasItem, rect: Rect2, depth: bool) -> void:
 
 func on_step() -> void:
 	batcher.consume_events()
+	if _area_burst_layer != null and sim.area_pulses_enabled:
+		_area_burst_layer.on_step()
 
 
 # コマが切り替わった時だけ、物を既存の奥行き順に並べ直す。最終コマは再生終了後も ob_key が選ぶ。

@@ -28,8 +28,11 @@ const HOMING_FIELDS := [
 const AREA_FIELDS := [
 	["reach", "SkillReach", "対象を決める射程（マス）", 0.05, 20.0],
 	["radius", "SkillRadius", "円の半径（マス）", 0.05, 8.0],
-	["windup", "SkillWindup", "発動までの溜め（秒）", 0.01, 10.0],
+	["windup", "SkillWindup", "初回までの溜め（秒）", 0.01, 10.0],
+	["pulse_count", "SkillPulseCount", "発動回数", 1.0, Skill.PULSE_COUNT_MAX, 1.0],
+	["pulse_interval", "SkillPulseInterval", "発動の間隔（秒）", 0.10, 3.0],
 ]
+const PULSE_DEFAULTS := {"pulse_count": 1, "pulse_interval": Skill.PULSE_INTERVAL_DEFAULT}
 const SUMMON_FIELDS := [
 	["reach", "SkillReach", "発動を始める射程（マス）", 0.05, 20.0],
 	["windup", "SkillWindup", "発動までの溜め（秒）", 0.01, 10.0],
@@ -39,37 +42,139 @@ const SUMMON_FIELDS := [
 const PREVIEW_TICK_RATE := 30.0
 
 class SkillPreview extends Control:
+	signal seek_requested(seconds: float)
+
+	const PULSE_RECENT_TICKS := 4
+	const PULSE_TRACK_HEIGHT := 38.0
 	var skill: Dictionary
 	var unit_defs: Dictionary
 	var time := 0.0
 	var active: bool:
 		get:
-			if skill.kind in ["area_burst", "summon_wave"]:
+			if skill.kind == "area_burst":
+				return active_pulse >= 0
+			if skill.kind == "summon_wave":
 				return floori(time * PREVIEW_TICK_RATE + 0.0001) == windup_frame(float(skill.windup))
 			return skill.kind == "fixed_strike" and time >= skill.hit_start and time <= skill.hit_end
+	var active_pulse: int:
+		get: return _matching_pulse(0)
+	var recent_pulse: int:
+		get: return _matching_pulse(PULSE_RECENT_TICKS)
+
+	func _ready() -> void:
+		if skill.kind == "area_burst":
+			tooltip_text = "下の印を押すとその発動時刻へ移動"
+			gui_input.connect(_seek_pulse)
 
 	# 小数の誤差で発動が遅れないよう、戦闘側と同じ境目で数える。
 	static func windup_frame(seconds: float) -> int:
 		return maxi(1, ceili(seconds * PREVIEW_TICK_RATE - 1e-7))
 
-	# 狙った点と半径は、溜めから発動まで同じ場所に残す。
+	# 回数を省いた古い文書は1回のまま扱う。
+	static func area_count(data: Dictionary) -> int:
+		return clampi(int(data.get("pulse_count", PULSE_DEFAULTS.pulse_count)), 1, Skill.PULSE_COUNT_MAX)
+
+	static func area_frame(data: Dictionary, pulse: int) -> int:
+		return windup_frame(float(data.windup)
+			+ float(pulse) * float(data.get("pulse_interval", PULSE_DEFAULTS.pulse_interval)))
+
+	static func area_preview_duration(data: Dictionary) -> float:
+		return float(area_frame(data, area_count(data) - 1)) / PREVIEW_TICK_RATE + 0.25
+
+	# 時刻を前後させても、現在の刻みと発動の時刻だけで強調を決める。
+	func _matching_pulse(lookback: int) -> int:
+		if skill.get("kind") != "area_burst":
+			return -1
+		var frame := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		for i in range(area_count(skill) - 1, -1, -1):
+			var since := frame - area_frame(skill, i)
+			if since >= 0:
+				return i if since <= lookback else -1
+		return -1
+
+	# 下見の印は、戦闘で判定が起こる刻みを秒に直して並べる。
+	func pulse_times() -> PackedFloat64Array:
+		var times := PackedFloat64Array()
+		for i in area_count(skill):
+			times.append(float(area_frame(skill, i)) / PREVIEW_TICK_RATE)
+		return times
+
+	func _pulse_track() -> Rect2:
+		return Rect2(16.0, size.y - 27.0, maxf(1.0, size.x - 32.0), 21.0)
+
+	# 目盛りを押すと一番近い発動に合わせ、狭い間隔でもその刻みを見せる。
+	func _seek_pulse(event: InputEvent) -> void:
+		if event is not InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT or not event.pressed:
+			return
+		var line := _pulse_track()
+		if not line.has_point(event.position):
+			return
+		var at: float = (event.position.x - line.position.x) / line.size.x * area_preview_duration(skill)
+		var closest := INF
+		var hit_time := 0.0
+		for due: float in pulse_times():
+			var distance := absf(at - due)
+			if distance < closest:
+				closest = distance
+				hit_time = due
+		seek_requested.emit(hit_time)
+		accept_event()
+
+	# 過ぎた印と直前の印を別の明るさで描く。
+	func _draw_pulse_track() -> void:
+		var line := _pulse_track()
+		var length := area_preview_duration(skill)
+		var start := Vector2(line.position.x, line.get_center().y)
+		draw_line(start, start + Vector2(line.size.x, 0), Color("#526579"), 1.0)
+		var cursor := start + Vector2(line.size.x * clampf(time / length, 0.0, 1.0), 0)
+		draw_line(cursor - Vector2(0, 8), cursor + Vector2(0, 8), Color("#a9fff1"), 1.0)
+		var frames := pulse_times()
+		var hitting := active_pulse
+		var recent := recent_pulse
+		for i in frames.size():
+			var point := start + Vector2(line.size.x * frames[i] / length, 0)
+			var ink := Color("#829bb3")
+			if i == hitting:
+				ink = Color("#ffefb6")
+			elif i == recent:
+				ink = Color("#ffc17c")
+			elif frames[i] < time:
+				ink = Color("#9b7658")
+			draw_circle(point, 4.0 if i == hitting else 2.5, ink, true, -1.0, true)
+
+	# 狙った点と半径は、最初の溜めから最後の発動まで同じ場所に残す。
 	func _draw_area(origin: Vector2) -> void:
 		var reach := float(skill.reach)
 		var radius := float(skill.radius)
-		var scale := minf((size.x - 88.0) / (maxf(reach, radius) + radius), (size.y - 34.0) / (2.0 * radius))
+		var height := size.y - PULSE_TRACK_HEIGHT
+		origin.y = height * 0.5
+		var scale := minf((size.x - 88.0) / (maxf(reach, radius) + radius), (height - 34.0) / (2.0 * radius))
 		origin.x = maxf(origin.x, 16.0 + (radius - reach) * scale)
 		var target := origin + Vector2(reach * scale, 0.0)
-		var waiting := floori(time * PREVIEW_TICK_RATE + 0.0001) < windup_frame(float(skill.windup))
-		var ring := Color("#ffc17c") if waiting or active else Color("#718195")
+		var frame := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		var count := area_count(skill)
+		var waiting := frame < area_frame(skill, 0)
+		var finished := frame > area_frame(skill, count - 1)
+		var hitting := active_pulse
+		var recent := recent_pulse
+		var marked := recent >= 0 and count > 1
+		var ring := Color("#ffc17c") if not finished or marked else Color("#718195")
 		draw_dashed_line(origin, target, Color("#718195"), 1.0)
 		draw_circle(origin, 6.0, Color("#70a8e2"))
-		draw_circle(target, radius * scale, Color(ring, 0.48 if active else 0.14), true, -1.0, true)
+		draw_circle(target, radius * scale, Color(ring, 0.48 if hitting >= 0 else (0.25 if marked else 0.14)), true, -1.0, true)
 		draw_circle(target, radius * scale, ring, false, 2.0, true)
 		draw_line(target - Vector2(4, 0), target + Vector2(4, 0), ring, 1.0)
 		draw_line(target - Vector2(0, 4), target + Vector2(0, 4), ring, 1.0)
-		var label := "円内の敵に命中" if active else ("中心を固定して溜める" if waiting else "判定終了")
-		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
-			"%.2f 秒　%s" % [time, label])
+		var label := "判定終了"
+		if hitting >= 0:
+			label = "第%d回　円内の敵に命中" % (hitting + 1)
+		elif waiting:
+			label = "中心を固定して溜める"
+		elif not finished:
+			label = "次の発動待ち"
+		draw_string(get_theme_default_font(), Vector2(12, height - 9),
+			"%.2f 秒　全%d回　%s" % [time, count, label])
+		_draw_pulse_track()
 
 	# 静止した相手への下見。実戦では相手が動くたびに弾の向きが変わる。
 	func _draw_homing(origin: Vector2) -> void:
@@ -266,6 +371,7 @@ func _show_skill(id: String) -> void:
 	_settings.add_child(grid)
 	var numbers := {}
 	var strike: bool = skill.kind == "fixed_strike"
+	var area: bool = skill.kind == "area_burst"
 	var summoning: bool = skill.kind == "summon_wave"
 	var fields := STRIKE_FIELDS
 	match skill.kind:
@@ -281,7 +387,7 @@ func _show_skill(id: String) -> void:
 		field.min_value = spec[3]
 		field.max_value = spec[4]
 		field.step = float(spec[5]) if spec.size() > 5 else 0.01
-		field.value = skill[spec[0]]
+		field.value = float(skill.get(spec[0], PULSE_DEFAULTS.get(spec[0], spec[3])))
 		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		grid.add_child(field)
 		numbers[spec[0]] = field
@@ -291,7 +397,7 @@ func _show_skill(id: String) -> void:
 	preview.unit_defs = unit_defs
 	if summoning:
 		_add_summon_picker(grid, skill, preview)
-	preview.custom_minimum_size.y = 104
+	preview.custom_minimum_size.y = 142 if area else 104
 	_settings.add_child(preview)
 	var seek := HSlider.new()
 	seek.name = "SkillPreviewTime"
@@ -302,17 +408,24 @@ func _show_skill(id: String) -> void:
 		preview.time = at
 		preview.queue_redraw())
 	_settings.add_child(seek)
+	# 0.01秒のつまみでも、発動する刻みの手前に丸めない。
+	preview.seek_requested.connect(func(seconds: float):
+		seek.value = ceilf(seconds / seek.step - 1e-7) * seek.step)
 	if strike:
 		_limits(numbers, skill)
 	elif summoning:
 		_summon_limits(numbers, skill)
+	elif area:
+		numbers.pulse_interval.editable = SkillPreview.area_count(skill) > 1
 	for key: String in numbers:
 		numbers[key].value_changed.connect(func(value: float):
-			skill[key] = int(value) if key in ["count", "alive_cap"] else value
+			skill[key] = int(value) if key in ["count", "alive_cap", "pulse_count"] else value
 			if strike:
 				_limits(numbers, skill)
 			elif summoning:
 				_summon_limits(numbers, skill)
+			elif area:
+				numbers.pulse_interval.editable = SkillPreview.area_count(skill) > 1
 			seek.max_value = _preview_duration(skill)
 			preview.time = seek.value
 			preview.queue_redraw()
@@ -323,7 +436,9 @@ func _show_skill(id: String) -> void:
 func _preview_duration(skill: Dictionary) -> float:
 	if skill.kind == "homing_shot":
 		return minf(float(skill.reach), float(skill.distance)) / float(skill.speed) + 0.1
-	if skill.kind in ["area_burst", "summon_wave"]:
+	if skill.kind == "area_burst":
+		return SkillPreview.area_preview_duration(skill)
+	if skill.kind == "summon_wave":
 		return float(SkillPreview.windup_frame(float(skill.windup))) / PREVIEW_TICK_RATE + 0.25
 	return skill.duration
 

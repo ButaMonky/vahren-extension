@@ -25,6 +25,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_unit_effects", "unit"), &BattleNative::get_unit_effects);
 	ClassDB::bind_method(D_METHOD("get_unit_mods", "unit"), &BattleNative::get_unit_mods);
 	ClassDB::bind_method(D_METHOD("add_unit_type", "def"), &BattleNative::add_unit_type);
+	ClassDB::bind_method(D_METHOD("set_area_burst_repeat", "type", "count", "interval"), &BattleNative::set_area_burst_repeat);
 	ClassDB::bind_method(D_METHOD("begin", "seed"), &BattleNative::begin);
 	ClassDB::bind_method(D_METHOD("add_squad", "team", "leader_type", "pos", "facing"), &BattleNative::add_squad);
 	ClassDB::bind_method(D_METHOD("add_troops", "squad", "types"), &BattleNative::add_troops);
@@ -248,6 +249,10 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 		}
 	}
 	return battle.add_unit_type(u);
+}
+
+bool BattleNative::set_area_burst_repeat(int type, int count, double interval) {
+	return battle.set_area_burst_repeat(type, count, interval);
 }
 
 void BattleNative::begin(int64_t seed) { battle.begin((uint64_t)seed); }

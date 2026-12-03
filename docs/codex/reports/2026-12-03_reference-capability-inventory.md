@@ -7,10 +7,10 @@
 | 観察した設定 | 本作で作る独自の見本と確認方法 | 状態 |
 | --- | --- | --- |
 | `sword` | 発動時の終点を固定する槍。動く相手に外れ、溜めでは当たらない | 本作のエディターと実戦を確認 |
-| `missile`、`speed`、`range`、`homing` | 射程と速度がある追尾弾。対象の消失と壁の前後を試す | 設定を確認。実戦はこれから |
+| `missile`、`speed`、`range`、`homing` | 射程と速度がある追尾弾。対象が動く場合や消失する場合を試す | 本作のエディターと戦闘試験を [#178](https://github.com/ButaMonky/vahren-extension/pull/178) と後続の試験で確認。元作品の細かな障害物の扱いは未確認 |
 | `rush`、`rush_interval`、`next`、`next2` | 三連射と着弾後に別の効果を作る技。間隔と発生順を試す | 設定を確認。詳細の動作は未確認 |
-| `ray`、`bom` | 一列を通る光と着弾地点に広がる効果。複数対象と一度だけの命中を試す | 設定を確認。詳細の動作は未確認 |
-| `summon` | 味方を呼ぶ技。出現セル、足場、上限、戦闘終了時の扱いを試す | 設定を確認。実戦はこれから |
+| `ray`、`bom` | 固定円に触れている複数の敵を数え、発動ごとに一度ずつ命中させる | 本作では一発の範囲技と、同じ円に間隔を空けて作用する連続範囲技を確認。一列を通る技と弾からの派生は今後 |
+| `summon` | 味方を呼ぶ技。出現セル、足場、上限、戦闘終了時の扱いを試す | [#181](https://github.com/ButaMonky/vahren-extension/pull/181) で本作のエディター・通常戦闘・戦闘後の集計を確認 |
 | `heal`、`status` | 味方の回復と一時的な効果。対象選定、重複、解除を試す | 設定を確認。詳細の動作は未確認 |
 | `charge`、`gun_delay`、`delay` | 溜めの発動・中断、移動しながらの技。再生目盛りと実戦の時刻を照らす | 設定を確認。意味はプレイで検証する |
 
@@ -24,4 +24,4 @@
 | After Effectsの合成 | [合成・描画順](https://helpx.adobe.com/after-effects/desktop/work-with-compositions/precomposing-and-nesting/precomposing-nesting-pre-rendering.html)、[トラックマット](https://helpx.adobe.com/after-effects/using/track-mattes-and-traveling-mattes.html) | 同じ動きを立ち絵とシルエットで使い、髪だけを枠の前に出す。水面にだけゆがみを適用する。効果の順と対象を指定する |
 | 時間操作と描画の負荷 | [After Effectsの時間操作](https://helpx.adobe.com/after-effects/using/time-stretching-time-remapping.html)、[Godotの画面読み取り](https://docs.godotengine.org/en/stable/tutorials/shaders/screen-reading_shaders.html)、[粒子](https://docs.godotengine.org/en/stable/classes/class_gpuparticles2d.html) | 既存の帯・キー・コマ表を共用。映像とゲームの判定を同じ時刻で下見し、巻き戻した状態も一致することを別々に確認。1920×1080で連続ドラッグ中の遅いフレームを測る |
 
-次は飛び道具で確認できる条件を絞り、軌道と発射時刻を試験で再現する。対応表の設定名は機能を調べる手掛かりで、本作のデータ形式は個別に決める。
+対応表の設定名は機能を調べる手掛かりで、本作のデータ形式は個別に決める。
