@@ -221,8 +221,9 @@ func seek(time: float, playing := false) -> void:
 
 
 # 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
-func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool, preview := false) -> Dictionary:
-	var pose := Cuts.sample(document, at)
+func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool,
+		preview := false, allow_trails := true) -> Dictionary:
+	var pose := Cuts.sample(document, at, allow_trails and draw_branch)
 	if pose.has("has_battle_particles") and not _particle_map_projector.is_valid():
 		pose.particles = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("space") != "battle")
 		pose.erase("has_battle_particles")
@@ -247,25 +248,47 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		if _has_glow(pose.glow_regions):
 			count += 1
 		count += int(pose.get("additive_particle_count", 0))
+		if pose.has("has_portrait_trails"):
+			var portraits := []
+			for portrait: Dictionary in pose.portraits:
+				for ghost: Dictionary in portrait.get("trails", []):
+					portraits.append(ghost)
+				portraits.append(portrait)
+			pose.portraits = portraits
 		for portrait: Dictionary in pose.portraits:
-			var mask: Dictionary = portrait.get("mask", {})
-			if _needs_portrait_surface(portrait) and float(portrait.pose.opacity) > 0.0 and _mask_available(mask):
-				count += 1
+			count += int(_visible_portrait_surface(portrait))
 	for fragment: Dictionary in pose.get("compositions", []):
 		var mask: Dictionary = fragment.get("mask", {})
-		var show_child := draw_branch and float(fragment.opacity) > 0.0 and _mask_available(mask)
-		if preview and _preview_hidden.has(fragment.id):
-			show_child = false
+		var visible_branch := draw_branch and (not preview or not _preview_hidden.has(fragment.id))
+		if visible_branch and fragment.has("trails"):
+			for ghost: Dictionary in fragment.trails:
+				if float(ghost.opacity) <= 0.0 or not _mask_available(ghost.mask):
+					continue
+				# 残像の音と、残像の中にある残像は重複させない。
+				var past := _sample_frame(ghost.shot, ghost.time, [], sounds, false, true, false, false)
+				children.append(_composition_frame(ghost, past))
+				count += past.count + 1
+		var show_child := visible_branch and float(fragment.opacity) > 0.0 and _mask_available(mask)
 		var play_child := playing and (not preview or _preview_solo.is_empty())
 		if not play_child and not show_child:
 			continue
 		var child_path := path + [fragment.get("playback_id", fragment.id)] if play_child else []
-		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child)
+		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child,
+			false, allow_trails)
 		if show_child:
-			children.append({"id": fragment.id, "shot": fragment.shot, "frame": child, "mask": mask,
-				"opacity": fragment.opacity, "placement": fragment.placement, "blend": fragment.blend})
+			children.append(_composition_frame(fragment, child))
 			count += child.count + 1
 	return {"pose": pose, "children": children, "time": at, "count": count}
+
+
+# 残像には通常の帯と衝突しないキーを使う。
+func _composition_frame(fragment: Dictionary, child: Dictionary) -> Dictionary:
+	return {"id":fragment.get("trail_key", fragment.id), "shot":fragment.shot, "frame":child,
+		"mask":fragment.mask, "opacity":fragment.opacity, "placement":fragment.placement, "blend":fragment.blend}
+
+
+func _visible_portrait_surface(frame: Dictionary) -> bool:
+	return _needs_portrait_surface(frame) and float(frame.pose.opacity) > 0.0 and _mask_available(frame.get("mask", {}))
 
 
 # 単独試聴中は選んだ音を優先し、解除するとそれまでの消音に戻る。
@@ -427,6 +450,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 			if key == "captions" and a.visible_characters != b.visible_characters:
 				return true
 			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
+					or a.get("trail_key") != b.get("trail_key") or a.get("trail_fade") != b.get("trail_fade")
 					or (at != seconds and _portrait_uses_clock(a))):
 				return true
 			if key == "distortion_regions" and a.offset != b.offset and float(a.pose.amount) > 0.0 and float(a.pose.rate) != 0.0:
@@ -458,7 +482,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 			var mask: Dictionary = frame.get("mask", {})
 			if not _mask_available(mask) or float(frame.pose.opacity) <= 0.0:
 				continue
-			var id: String = frame.id
+			var id: Variant = frame.get("trail_key", frame.id)
 			active[id] = true
 			var isolated := _needs_portrait_surface(frame)
 			if _portrait_outputs.has(id) and isolated != (_portrait_outputs[id].surface != null):
@@ -474,6 +498,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 			if surface != null:
 				_resize_surface(surface, resolution)
 				var opacity := 1.0 if frame.blend == "normal" else clampf(float(frame.pose.opacity), 0.0, 1.0)
+				opacity *= float(frame.get("trail_fade", 1.0))
 				dirty = _apply_output(layer, mask, opacity, frame.blend) or dirty
 			# マスクの形や位置は元の絵を描く条件に含めない。
 			var local_time: float = 0.0
@@ -481,16 +506,18 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				local_time = frame.pose.get("clip_offset", frame.offset)
 			var drawing := frame
 			# 合成する立ち絵は部品を描き終えてから、全体の不透明度を一回だけ掛ける。
-			if frame.blend != "normal":
+			if frame.blend != "normal" or (surface != null and frame.has("trail_fade")):
 				drawing = frame.duplicate()
-				drawing.pose = frame.pose.duplicate()
-				drawing.pose.opacity = 1.0
+				drawing.erase("trail_fade")
+				if frame.blend != "normal":
+					drawing.pose = frame.pose.duplicate()
+					drawing.pose.opacity = 1.0
 			var art_pose: Dictionary = drawing.pose
 			if art_pose.has("clip_offset"):
 				art_pose = art_pose.duplicate()
 				art_pose.erase("clip_offset")
 			var signature := [frame.source, art_pose, frame.get("portrait_frame"), local_time,
-				_pose.camera, _pose.get(Cuts.CAMERA_SHAKE)]
+				_pose.camera, _pose.get(Cuts.CAMERA_SHAKE), drawing.get("trail_fade")]
 			if force or entry.get("signature") != signature:
 				entry.signature = signature
 				entry.frame = drawing
@@ -498,7 +525,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				if surface != null:
 					surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 				dirty = true
-	for id: String in _portrait_outputs.keys():
+	for id: Variant in _portrait_outputs.keys():
 		if not active.has(id):
 			_drop_portrait_output(id)
 			dirty = true
@@ -507,10 +534,11 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 
 # マスクも合成も、骨で動く部品を先に一枚へ描いてから掛ける。
 func _needs_portrait_surface(frame: Dictionary) -> bool:
-	return not frame.get("mask", {}).is_empty() or frame.blend != "normal"
+	return (not frame.get("mask", {}).is_empty() or frame.blend != "normal"
+		or (frame.has("trail_key") and frame.source.ends_with(".json")))
 
 
-func _new_portrait_output(id: String, isolated: bool, resolution: Vector2i) -> Dictionary:
+func _new_portrait_output(id: Variant, isolated: bool, resolution: Vector2i) -> Dictionary:
 	var painter := Control.new()
 	painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	painter.texture_filter = texture_filter
@@ -526,7 +554,7 @@ func _new_portrait_output(id: String, isolated: bool, resolution: Vector2i) -> D
 	return {"layer": layer, "painter": painter, "surface": surface}
 
 
-func _drop_portrait_output(id: String) -> void:
+func _drop_portrait_output(id: Variant) -> void:
 	var entry: Dictionary = _portrait_outputs[id]
 	_portrait_outputs.erase(id)
 	_remove_output(entry.layer)
@@ -534,7 +562,7 @@ func _drop_portrait_output(id: String) -> void:
 		_remove_output(entry.surface)
 
 
-func _draw_portrait_output(id: String, painter: Control) -> void:
+func _draw_portrait_output(id: Variant, painter: Control) -> void:
 	var entry: Dictionary = _portrait_outputs.get(id, {})
 	if not entry.has("frame"):
 		return
@@ -648,9 +676,9 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 	var active := {}
 	for item: Dictionary in frames:
 		active[item.id] = true
-	var retiring: Array[String] = []
+	var retiring := []
 	var dirty := false
-	for id: String in _compositions.keys():
+	for id: Variant in _compositions.keys():
 		if active.has(id):
 			continue
 		if _compositions[id].size == resolution:
@@ -660,7 +688,7 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 		dirty = true
 	for i in frames.size():
 		var item: Dictionary = frames[i]
-		var id: String = item.id
+		var id: Variant = item.id
 		var rebound := false
 		if not _compositions.has(id):
 			if retiring.is_empty():
@@ -668,7 +696,7 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 				_compositions[id] = surface
 				_composition_outputs[id] = _new_output(surface, _composition_layer)
 			else:
-				var previous: String = retiring.pop_back()
+				var previous: Variant = retiring.pop_back()
 				_compositions[id] = _compositions[previous]
 				_composition_outputs[id] = _composition_outputs[previous]
 				_compositions.erase(previous)
@@ -698,7 +726,7 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 
 
 # 引き継ぐ相手のない描画先は、子孫ごと描画ツリーから外す。
-func _drop_composition(id: String) -> void:
+func _drop_composition(id: Variant) -> void:
 	_remove_output(_composition_outputs[id])
 	_remove_output(_compositions[id])
 	_composition_outputs.erase(id)
@@ -769,7 +797,7 @@ func _refresh_frame() -> void:
 		if _glow_scene_output != null:
 			_set_output_layout(_glow_scene_output)
 			_sync_child_particle_map(_glow_scene.get_child(0), _glow_scene_output, _glow_scene)
-		for id: String in _composition_outputs:
+		for id: Variant in _composition_outputs:
 			var output: TextureRect = _composition_outputs[id]
 			_set_composition_layout(output, output.get_meta(&"placement", Transform2D.IDENTITY))
 			var surface: SubViewport = _compositions[id]
@@ -1540,19 +1568,22 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 	var pose_transform := camera * Transform2D(deg_to_rad(p.rotation), Vector2.ONE * p.scale, 0, Vector2(p.x, p.y))
 	var light := 1.0 - clampf(float(p.silhouette) / 100.0, 0.0, 1.0)
 	# RGBだけを暗くする。絵の透明さや穴は描画元のまま残す。
-	var ink := Color(light, light, light, clampf(p.opacity, 0, 1))
+	var ink := Color(light, light, light, clampf(p.opacity, 0, 1) * float(frame.get("trail_fade", 1.0)))
 	var fitted_pose := view * pose_transform
 	var settings: Dictionary = frame.get("portrait_frame", {})
 	var has_frame: bool = settings.get("mode", "none") != "none"
-	var limits := Rect2()
+	var is_trail := frame.has("trail_key")
+	var limits := Rect2(Vector2.ZERO, FRAME)
 	if has_frame:
-		limits = _draw_portrait_frame(settings, view, ink.a, painter)
+		limits = _draw_portrait_frame(settings, view, ink.a, painter, not is_trail)
+	elif is_trail:
+		painter.draw_set_transform_matrix(view)
 	if not frame.source.ends_with(".json"):
 		var image := _texture(frame.source)
 		if image == null:
 			return
 		var pivot := image.get_size() * Vector2(0.5, 1)
-		if has_frame:
+		if has_frame or is_trail:
 			var art := RigArt.part_geometry({"transform": pose_transform, "pivot": pivot}, image.get_size())
 			_draw_clipped_image(image, art, limits, ink, painter)
 		else:
@@ -1572,7 +1603,7 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 			part.pivot = part.mouth_fallback_pivot
 		if image == null:
 			continue
-		if has_frame:
+		if has_frame or is_trail:
 			var art := RigArt.part_geometry(part, image.get_size())
 			var points: PackedVector2Array = art.points
 			for i in points.size():
@@ -1584,11 +1615,13 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 
 
 # 枠を絵より先に描くので、上にはみ出す絵は枠の上辺にも重なる。
-func _draw_portrait_frame(settings: Dictionary, view: Transform2D, opacity: float, painter: CanvasItem) -> Rect2:
+func _draw_portrait_frame(settings: Dictionary, view: Transform2D, opacity: float, painter: CanvasItem,
+		show_outline := true) -> Rect2:
 	var stage := Rect2(Vector2.ZERO, FRAME)
 	var box := stage.intersection(Rect2(settings.x, settings.y, settings.width, settings.height))
 	painter.draw_set_transform_matrix(view)
-	painter.draw_rect(box, Color(0.83, 0.88, 0.92, opacity * 0.85), false, 4.0)
+	if show_outline:
+		painter.draw_rect(box, Color(0.83, 0.88, 0.92, opacity * 0.85), false, 4.0)
 	if settings.mode == "open_top":
 		box.size.y += box.position.y
 		box.position.y = 0

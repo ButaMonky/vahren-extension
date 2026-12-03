@@ -45,7 +45,7 @@ func _run() -> void:
 	if not _check(unit_search != null and person_search != null and scope != null and sort != null, "二つの検索欄と絞り込み、並べ替えがある"):
 		await _finish(window)
 		return
-	var kinds: OptionButton = window.find_child("UnitRosterKind", true, false)
+	var kinds: ItemList = window.find_child("UnitRosterKind", true, false)
 	var people: OptionButton = window.find_child("RosterPerson", true, false)
 	var duplicate: Button = window.find_child("UnitRosterDuplicate", true, false)
 	var remove: Button = window.find_child("UnitRosterDelete", true, false)
@@ -59,10 +59,10 @@ func _run() -> void:
 	_search(unit_search, "同じ名")
 	_check(_ids(kinds) == ["search_01", "search_28"] and kinds.get_item_text(0).contains("search_01")
 		and kinds.get_item_text(1).contains("search_28"), "同名2件をIDで見分ける")
-	_check(kinds.selected < 0 and duplicate.disabled and remove.disabled, "隠れた兵種を別の兵種に切り替えない")
+	_check(kinds.get_selected_items().is_empty() and duplicate.disabled and remove.disabled, "隠れた兵種を別の兵種に切り替えない")
 	_pick(kinds, "search_28")
 	_search(unit_search, "なし_000")
-	_check(kinds.item_count == 0 and kinds.disabled and duplicate.disabled, "該当0件は操作を止める")
+	_check(kinds.item_count == 0 and kinds.get_selected_items().is_empty() and duplicate.disabled, "該当0件は操作を止める")
 	_search(unit_search, "SEARCH_28")
 	_check(_selected(kinds) == "search_28", "大文字のID検索で元の選択に戻る")
 	_search(unit_search, "")
@@ -117,23 +117,25 @@ func _search(field: LineEdit, value: String) -> void:
 	field.text_changed.emit(value)
 
 
-func _ids(picker: OptionButton) -> Array:
+func _ids(picker: Control) -> Array:
 	var ids := []
 	for i in picker.item_count:
 		ids.append(picker.get_item_metadata(i))
 	return ids
 
 
-func _selected(picker: OptionButton) -> String:
-	return String(picker.get_item_metadata(picker.selected)) if picker.selected >= 0 else ""
+func _selected(picker: Control) -> String:
+	var selected: int = picker.get_selected_items()[0] if picker is ItemList and not picker.get_selected_items().is_empty() \
+		else picker.selected if picker is OptionButton else -1
+	return String(picker.get_item_metadata(selected)) if selected >= 0 else ""
 
 
-func _select(picker: OptionButton, index: int) -> void:
+func _select(picker: Control, index: int) -> void:
 	picker.select(index)
 	picker.item_selected.emit(index)
 
 
-func _pick(picker: OptionButton, id: String) -> void:
+func _pick(picker: Control, id: String) -> void:
 	var index := _ids(picker).find(id)
 	if index >= 0:
 		_select(picker, index)

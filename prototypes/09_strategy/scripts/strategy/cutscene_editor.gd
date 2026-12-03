@@ -2196,11 +2196,64 @@ func _track_settings(track: Dictionary) -> void:
 	elif track.kind == Cuts.COMPOSITION:
 		_composition_settings(track)
 	if track.kind == "portrait" or track.kind == Cuts.COMPOSITION:
+		_trail_settings(track)
 		_layer_blend_setting(track, Cuts.LAYER_BLENDS)
 		_mask_settings(track)
 	if track.kind == "caption":
 		var hint := _label("位置は舞台の左上が起点です。行幅0は手動改行のみ、文字送り0は全文表示です。")
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+# 過去の姿勢の間隔と濃さは、現在の立ち絵や子画面の値から独立して保存する。
+func _trail_settings(track: Dictionary) -> void:
+	var options: Dictionary = track.get("trail", Cuts.TRAIL_DEFAULT)
+	_label("残像")
+	var status := Label.new()
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var title := "0本で無効。古い姿勢ほど薄くなります（1場面で最大%d本）。" % Cuts.TRAIL_MAX_PER_SHOT
+	status.text = title
+	var specs := [
+		["count", "本数", 0, Cuts.TRAIL_MAX_PER_TRACK, 1, "StoryTrailCount"],
+		["interval", "残像の間隔（秒）", Cuts.TRAIL_INTERVAL_MIN, Cuts.TRAIL_INTERVAL_MAX, 0.01, "StoryTrailInterval"],
+		["opacity", "一番近い残像の不透明度（％）", 0, 100, 1, "StoryTrailOpacity"],
+	]
+	for spec: Array in specs:
+		var prop: String = spec[0]
+		var multiplier := 100.0 if prop == "opacity" else 1.0
+		_label(spec[1])
+		var box := SpinBox.new()
+		box.name = spec[5]
+		box.min_value = spec[2]
+		box.max_value = spec[3]
+		box.step = spec[4]
+		box.value = float(options[prop]) * multiplier
+		_fields.add_child(box)
+		_watch_spin_edit(box)
+		box.value_changed.connect(_set_trail_option.bind(track, prop, multiplier, box, status, title))
+	_fields.add_child(status)
+
+
+func _set_trail_option(value: float, track: Dictionary, prop: String, multiplier: float,
+		box: SpinBox, status: Label, guide: String) -> void:
+	var existed := track.has("trail")
+	var original: Dictionary = track.get("trail", Cuts.TRAIL_DEFAULT)
+	var next := original.duplicate()
+	next[prop] = value / multiplier
+	if next == original:
+		return
+	var before := _edit_view()
+	track.trail = next
+	var problem := Cuts.validate(shot)
+	if not problem.is_empty():
+		if existed:
+			track.trail = original
+		else:
+			track.erase("trail")
+		box.set_value_no_signal(float(original[prop]) * multiplier)
+		status.text = problem
+		return
+	status.text = guide
+	_changed("残像の設定を変更", before)
 
 
 # 合成できる種類に合わせて、同じ設定欄に選択肢を並べる。
