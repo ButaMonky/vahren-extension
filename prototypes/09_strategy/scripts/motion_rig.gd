@@ -252,6 +252,92 @@ static func read_image(document_path: String, image: String) -> Texture2D:
 	return ImageTexture.create_from_image(drawable)
 
 
+# 付け替える骨の基準姿勢を新しい親の座標へ変換し、表現できる場合だけ反映する。
+static func reparent_rest(rig: Dictionary, bone_id: String, parent_id: String) -> String:
+	var records: Variant = rig.get("bones")
+	if not records is Array:
+		return "ボーンの一覧を確認してください。"
+	var definitions := {}
+	for bone: Variant in records:
+		if not bone is Dictionary or not _valid_id(bone.get("id")) or definitions.has(bone.id) \
+				or not bone.get("parent", "") is String or not _valid_transform(bone):
+			return "ボーンの ID・親・座標を確認してください。"
+		definitions[bone.id] = bone
+	if not definitions.has(bone_id):
+		return "付け替えるボーンが見つかりません。"
+	if not parent_id.is_empty() and not definitions.has(parent_id):
+		return "付け替え先の親が見つかりません。"
+	var bone: Dictionary = definitions[bone_id]
+	var ancestor := parent_id
+	var seen := {}
+	var singular_parent := false
+	while not ancestor.is_empty():
+		if ancestor == bone_id:
+			return "親子関係が循環するため、この親には付け替えられません。"
+		if seen.has(ancestor) or not definitions.has(ancestor):
+			return "付け替え先の親子関係を確認してください。"
+		seen[ancestor] = true
+		var definition: Dictionary = definitions[ancestor]
+		singular_parent = singular_parent or float(definition.get("scale_x", 1.0)) == 0.0 \
+			or float(definition.get("scale_y", 1.0)) == 0.0
+		ancestor = definition.get("parent", "")
+	if bone.get("parent", "") == parent_id:
+		return ""
+
+	var bones := {}
+	var invalid := {}
+	_sample_chain(bone_id, definitions, {}, 0.0, bones, invalid)
+	if not parent_id.is_empty():
+		_sample_chain(parent_id, definitions, {}, 0.0, bones, invalid)
+	if not bones.has(bone_id) or (not parent_id.is_empty() and not bones.has(parent_id)):
+		return "基準姿勢の位置を計算できません。親子関係を確認してください。"
+	var parent_pose: Transform2D = bones.get(parent_id, Transform2D.IDENTITY)
+	var original: Transform2D = bones[bone_id]
+	var determinant := parent_pose.determinant()
+	if not parent_pose.is_finite() or not is_finite(determinant):
+		return "付け替え先の親の基準姿勢を計算できません。"
+	if singular_parent or determinant == 0.0:
+		return "付け替え先の親の拡縮がゼロのため、位置を保てません。"
+
+	var local := parent_pose.affine_inverse() * original
+	if not local.is_finite():
+		return "付け替え後の基準姿勢を計算できません。"
+	# X 軸がつぶれていても、Y 軸が残っていれば回転を求められる。
+	var rotation := local.x.angle()
+	if local.x == Vector2.ZERO and local.y != Vector2.ZERO:
+		rotation = local.y.angle() - PI * 0.5
+	var scale_x := sqrt(local.x.x * local.x.x + local.x.y * local.x.y)
+	if scale_x > 0.0 and float(bone.get("scale_x", 1.0)) < 0.0:
+		# 同じ絵になる二つの表現のうち、既存の回転キーと同じ向きにする。
+		rotation = wrapf(rotation + PI, -PI, PI)
+		scale_x = -scale_x
+	var scale_y := -sin(rotation) * local.y.x + cos(rotation) * local.y.y
+	var values := {"parent": parent_id, "x": local.origin.x, "y": local.origin.y,
+		"rotation": rad_to_deg(rotation), "scale_x": scale_x, "scale_y": scale_y}
+	var reconstructed := _sample_transform(values, {}, 0.0)
+	if not reconstructed.is_finite() or not _reparent_basis_matches(local, reconstructed):
+		return "せん断が発生するため、位置と角度を保って付け替えられません。"
+	var world_pose := parent_pose * reconstructed
+	if not world_pose.is_finite() or not _reparent_basis_matches(original, world_pose):
+		return "付け替え後の軸の精度を保てません。"
+	if world_pose.origin.distance_to(original.origin) > 0.001:
+		return "付け替え後の座標の精度を保てません。"
+	bone.merge(values, true)
+	return ""
+
+
+# 短い軸でも、軸自体の大きさに対する誤差からせん断を判定する。
+static func _reparent_basis_matches(reference: Transform2D, result: Transform2D) -> bool:
+	for axis in 2:
+		var expected: Vector2 = reference[axis]
+		var actual: Vector2 = result[axis]
+		var magnitude := maxf(absf(expected.x), absf(expected.y))
+		var error := maxf(absf(expected.x - actual.x), absf(expected.y - actual.y))
+		if error > magnitude * 0.00001:
+			return false
+	return true
+
+
 # 描く位置は transform に、画像の支点は pivot に返す。向きは絵と重ね順で表す。
 # locked_target は呼び出し側が技の開始時に固定した、リグ原点からの位置。
 static func sample(data: Dictionary, clip_id: String, time: float, facing: String = "near", locked_target: Variant = null, expression := "", mouth := "") -> Dictionary:
