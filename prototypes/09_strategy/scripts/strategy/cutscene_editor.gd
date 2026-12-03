@@ -10,7 +10,10 @@ const Waveform := preload("cutscene_waveform.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
 const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"不透明度", "scale":"大きさ",
-	"rotation":"角度", "size":"粒の直径（px）", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "mouth":"口の形", "volume":"音量", "strength":"白黒の強さ（%）", "silhouette":"影絵の強さ（%）"}
+	"rotation":"角度", "size":"粒の直径（px）", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "mouth":"口の形", "volume":"音量", "strength":"白黒の強さ（%）", "silhouette":"影絵の強さ（%）",
+	"mask_x":"マスクの横位置", "mask_y":"マスクの縦位置", "mask_width":"マスクの幅",
+	"mask_height":"マスクの高さ", "mask_feather":"マスクのぼかし"}
+const MASK_KINDS := {"rectangle":"四角", "ellipse":"楕円", "png_alpha":"PNGの透明度"}
 
 var shot := {}
 var time := 0.0
@@ -34,6 +37,84 @@ var _origin := {}
 var _composition_choices: Array[Dictionary] = []
 var _composition_labels := {}
 var _composition_status: Label
+var _mask_panel_open := false
+var _mask_show_bounds := true
+var _mask_overlay: MaskOverlay
+var _mask_notice: Label
+var _mask_file_problem := ""
+var _mask_jump: Button
+var _mask_inputs := {}
+var _mask_base_field: SpinBox
+var _mask_key_field: SpinBox
+var _mask_key_picker: OptionButton
+
+
+class MaskOverlay extends Control:
+	const INK := Color("#84dac8")
+	var workbench
+	var stage_rect := Rect2()
+	var view := Transform2D.IDENTITY
+	var shape := ""
+	var _drag_mode := ""
+	var _start := Vector2.ZERO
+	var _original := Rect2()
+
+	func _ready() -> void:
+		clip_contents = true
+		mouse_filter = Control.MOUSE_FILTER_PASS
+		visibility_changed.connect(func():
+			if not is_visible_in_tree():
+				_drag_mode = "")
+		hide()
+
+	func present(area: Rect2, transform: Transform2D, kind: String) -> void:
+		stage_rect = area
+		view = transform
+		shape = kind
+		visible = view.x.x > 0.0
+		queue_redraw()
+
+	func _draw() -> void:
+		var box := Rect2(view * stage_rect.position, stage_rect.size * view.x.x)
+		if shape == "ellipse":
+			var points := PackedVector2Array()
+			for i in 49:
+				points.append(box.get_center() + Vector2.from_angle(TAU * i / 48.0) * box.size * 0.5)
+			draw_polyline(points, INK, 1.5, true)
+		else:
+			draw_rect(box, INK, false, 1.5)
+		draw_rect(Rect2(box.end - Vector2(5, 5), Vector2(10, 10)), INK)
+		draw_string(get_theme_default_font(), box.position + Vector2(4, 16), "マスク", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, INK)
+
+	func _gui_input(event: InputEvent) -> void:
+		if view.x.x <= 0.0:
+			return
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				var mode := _hit(event.position)
+				if mode.is_empty():
+					return
+				workbench.pause()
+				_drag_mode = mode
+				_start = view.affine_inverse() * event.position
+				_original = stage_rect
+			elif _drag_mode.is_empty():
+				return
+			else:
+				_drag_mode = ""
+			accept_event()
+		elif event is InputEventMouseMotion:
+			var mode := _drag_mode if not _drag_mode.is_empty() else _hit(event.position)
+			mouse_default_cursor_shape = CURSOR_FDIAGSIZE if mode == "size" else (CURSOR_MOVE if mode == "move" else CURSOR_ARROW)
+			if not _drag_mode.is_empty():
+				var delta: Vector2 = view.affine_inverse() * event.position - _start
+				workbench._drag_mask(_original, delta, _drag_mode)
+				accept_event()
+
+	func _hit(point: Vector2) -> String:
+		if point.distance_to(view * stage_rect.end) <= 11.0:
+			return "size"
+		return "move" if stage_rect.has_point(view.affine_inverse() * point) else ""
 
 
 class Timeline extends Control:
@@ -239,11 +320,21 @@ func _ready() -> void:
 	var split := HSplitContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(split)
+	var stage := Control.new()
+	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stage.custom_minimum_size = Vector2(460, 255)
+	split.add_child(stage)
 	_canvas = Canvas.new()
-	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_canvas.custom_minimum_size = Vector2(460, 255)
-	split.add_child(_canvas)
+	stage.add_child(_canvas)
+	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_mask_overlay = MaskOverlay.new()
+	_mask_overlay.name = "StoryMaskPreviewBounds"
+	_mask_overlay.workbench = self
+	stage.add_child(_mask_overlay)
+	_mask_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	stage.resized.connect(_sync_mask_guide)
 	var inspector := ScrollContainer.new()
+	inspector.follow_focus = true
 	inspector.custom_minimum_size.x = 330
 	inspector.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	split.add_child(inspector)
@@ -312,6 +403,7 @@ func seek(seconds: float) -> void:
 	time = clampf(seconds, 0, float(shot.get("duration", 0)))
 	_clock_label.text = "%.2f / %.2f 秒" % [time, shot.get("duration", 0)]
 	_canvas.seek(time, _playing)
+	_sync_mask_guide()
 	_timeline.queue_redraw()
 
 
@@ -392,7 +484,7 @@ func _id(prefix: String) -> String:
 func select_track(i: int) -> void:
 	selected = i
 	selected_key = -1
-	channel = Cuts.CHANNELS[shot.tracks[i].kind].keys()[0] if i >= 0 else ""
+	channel = _current_channels()[0] if i >= 0 else ""
 	_rebuild()
 	_sync_timeline()
 
@@ -422,7 +514,7 @@ func _sync_timeline() -> void:
 
 func _current_channels() -> Array:
 	var track := _current()
-	return [] if track.is_empty() else Cuts.CHANNELS[track.kind].keys()
+	return [] if track.is_empty() else Cuts.channels_for(track).keys()
 
 
 func _pick_timeline_key(prop: String, seconds: float, over_time: bool) -> void:
@@ -480,12 +572,20 @@ func _current() -> Dictionary:
 
 
 func _rebuild() -> void:
+	_mask_notice = null
+	_mask_file_problem = ""
+	_mask_jump = null
+	_mask_inputs.clear()
+	_mask_base_field = null
+	_mask_key_field = null
+	_mask_key_picker = null
 	for c in _fields.get_children():
 		_fields.remove_child(c)
 		c.queue_free()
 	var track := _current()
 	if track.is_empty():
 		_length_field()
+		_sync_mask_guide()
 		return
 	_label(Cuts.KINDS[track.kind] + "　" + track_title(track))
 	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
@@ -494,7 +594,10 @@ func _rebuild() -> void:
 	if _settings_open:
 		_track_settings(track)
 	var names := {}
-	var schema: Dictionary = Cuts.CHANNELS[track.kind]
+	var schema: Dictionary = Cuts.channels_for(track)
+	if not schema.has(channel):
+		channel = schema.keys()[0]
+		selected_key = -1
 	for id: String in schema:
 		names[id] = PROPS[id]
 	_pick("項目", names, channel, func(id: String):
@@ -503,12 +606,16 @@ func _rebuild() -> void:
 		_rebuild()
 		_timeline.queue_redraw())
 	# 古い帯では設定が省略される。実際に入力したときだけ帯に書き戻す。
-	var properties: Dictionary = track.get("properties", {})
-	var base = properties.get(channel, schema[channel])
+	var prop := channel
+	var base = _base_value(track, prop, schema[prop])
 	_value("キーがない場合の値", base, func(v: Variant):
-		properties[channel] = v
-		track.properties = properties
-		_changed())
+		if Cuts.MASK_CHANNELS.has(prop):
+			_set_mask_base(v, track, prop)
+		else:
+			var properties: Dictionary = track.get("properties", {})
+			properties[prop] = v
+			track.properties = properties
+			_changed())
 	var keys: Array = track.get("keys", {}).get(channel, [])
 	var available := {}
 	for i in keys.size():
@@ -517,6 +624,8 @@ func _rebuild() -> void:
 		selected_key = int(id)
 		seek(track.start + float(keys[selected_key][0]))
 		_rebuild())
+	if Cuts.MASK_CHANNELS.has(prop):
+		_mask_key_picker = key_picker
 	_button(_fields, "再生位置にキーを足す", _insert_keys.bind([channel]))
 	_button(_fields, "全項目にキーを足す", _insert_keys.bind(schema.keys()))
 	if selected_key >= 0 and selected_key < keys.size():
@@ -553,15 +662,14 @@ func _rebuild() -> void:
 		_update_kind_choice()
 		select_track(mini(selected, shot.tracks.size() - 1))
 		_changed())
+	_sync_mask_guide()
 
 
 func _insert_keys(props: Array) -> void:
 	var track := _current()
-	var schema: Dictionary = Cuts.CHANNELS[track.kind]
-	var length := float(track.end) - float(track.start)
-	var t := minf(snappedf(clampf(time - float(track.start), 0.0, length), 0.001), length)
+	var schema: Dictionary = Cuts.channels_for(track)
+	var t := _key_time(track)
 	var key_map: Dictionary = track.get("keys", {})
-	var properties: Dictionary = track.get("properties", {})
 	for prop: String in props:
 		var keys: Array = key_map.get(prop, [])
 		var index := -1
@@ -570,7 +678,7 @@ func _insert_keys(props: Array) -> void:
 				index = i
 				break
 		if index == -1:
-			var value = properties.get(prop, schema[prop])
+			var value = _base_value(track, prop, schema[prop])
 			var discrete: bool = value is String and prop != "color"
 			if not keys.is_empty():
 				if discrete:
@@ -632,6 +740,8 @@ func _track_settings(track: Dictionary) -> void:
 		_particle_settings(track.emitter)
 	elif track.kind == Cuts.COMPOSITION:
 		_composition_settings(track)
+	if track.kind == "portrait" or track.kind == Cuts.COMPOSITION:
+		_mask_settings(track)
 
 
 # 粒の発生から消えるまでの設定は、時刻ごとの色や発生位置とは別の欄に置く。
@@ -846,6 +956,235 @@ func _show_composition_problem(problem: String) -> void:
 	_composition_status.visible = not problem.is_empty()
 
 
+# マスクのキーフレームが無いときの値は、トラックのマスク欄だけに置く。
+func _base_value(track: Dictionary, prop: String, fallback: Variant) -> Variant:
+	if Cuts.MASK_CHANNELS.has(prop):
+		return track.mask.get(prop.trim_prefix("mask_"), fallback)
+	return track.get("properties", {}).get(prop, fallback)
+
+
+func _key_time(track: Dictionary) -> float:
+	var length := float(track.end) - float(track.start)
+	return minf(snappedf(clampf(time - float(track.start), 0.0, length), 0.001), length)
+
+
+func _mask_settings(track: Dictionary) -> void:
+	var section := _button(_fields, ("▾" if _mask_panel_open else "▸") + " マスク", func():
+		_mask_panel_open = not _mask_panel_open
+		_rebuild())
+	section.name = "StoryMaskSection"
+	if not _mask_panel_open:
+		return
+	var mask: Dictionary = track.get("mask", {})
+	var enabled := CheckButton.new()
+	enabled.name = "StoryMaskEnabled"
+	enabled.text = "マスクを使う"
+	enabled.button_pressed = track.has("mask") and bool(mask.get("enabled", true))
+	enabled.toggled.connect(func(active: bool):
+		var saved: Dictionary = track.get("mask", Cuts.MASK_DEFAULTS.duplicate())
+		saved.enabled = active
+		track.mask = saved
+		_rebuild()
+		_changed())
+	_fields.add_child(enabled)
+	if not track.has("mask"):
+		return
+	var shape := String(mask.get("kind", Cuts.MASK_DEFAULTS.kind))
+	var kind_picker := _pick("形", MASK_KINDS, shape, _set_mask_kind.bind(track))
+	kind_picker.name = "StoryMaskKind"
+	for index in kind_picker.item_count:
+		kind_picker.set_item_metadata(index, MASK_KINDS.keys()[index])
+	if shape == "png_alpha":
+		var source := String(mask.get("source", ""))
+		if not FileAccess.file_exists(Rig.image_path("res://data/strategy/scenario.json", source)):
+			_mask_file_problem = "マスクのPNG画像が見つかりません。「PNGを選ぶ…」で選び直してください。"
+		var shown := _label(source.get_file() if not source.is_empty() else "PNG画像が未選択です。")
+		shown.tooltip_text = source
+		shown.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		_button(_fields, "PNGを選ぶ…", _choose_mask_png.bind(track)).name = "StoryMaskChoose"
+	var invert := CheckButton.new()
+	invert.name = "StoryMaskInvert"
+	invert.text = "見せる部分と隠す部分を反転"
+	invert.button_pressed = bool(mask.get("invert", false))
+	invert.toggled.connect(func(active: bool):
+		mask.invert = active
+		_changed())
+	_fields.add_child(invert)
+	_label("位置は画面の左上が基準です。")
+	var rows := GridContainer.new()
+	rows.columns = 2
+	rows.add_theme_constant_override("h_separation", 12)
+	_fields.add_child(rows)
+	var display_fields := {"mask_x":"横位置", "mask_y":"縦位置", "mask_width":"幅", "mask_height":"高さ", "mask_feather":"縁のぼかし"}
+	for prop: String in display_fields:
+		if prop == "mask_feather" and shape == "png_alpha":
+			continue
+		var bounds: Vector2 = Cuts.MASK_CHANNELS[prop]
+		var key := prop.trim_prefix("mask_")
+		var caption := Label.new()
+		caption.text = display_fields[prop]
+		rows.add_child(caption)
+		var field := _number_input(float(mask.get(key, Cuts.MASK_DEFAULTS[key])),
+			bounds.x, bounds.y, _set_mask_base.bind(track, prop))
+		field.name = "StoryMask" + key.capitalize()
+		field.suffix = "px"
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rows.add_child(field)
+		_mask_inputs[prop] = field
+	var overlay := CheckButton.new()
+	overlay.name = "StoryMaskShowBounds"
+	overlay.text = "下見で枠を動かす"
+	overlay.button_pressed = _mask_show_bounds
+	overlay.toggled.connect(func(active: bool):
+		_mask_show_bounds = active
+		_sync_mask_guide())
+	_fields.add_child(overlay)
+	_mask_notice = _label("")
+	_mask_notice.name = "StoryMaskStatus"
+	_mask_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_mask_jump = _button(_fields, "帯の先頭へ", func(): seek(float(track.start)))
+	_mask_jump.name = "StoryMaskJump"
+	_button(_fields, "マスクを消す", _clear_mask.bind(track)).name = "StoryMaskClear"
+
+
+func _set_mask_kind(kind: String, track: Dictionary) -> void:
+	var mask: Dictionary = track.mask
+	if kind == mask.get("kind", Cuts.MASK_DEFAULTS.kind):
+		return
+	if kind == "png_alpha":
+		var source := Rig.image_path("res://data/strategy/scenario.json", String(mask.get("source", "")))
+		if not FileAccess.file_exists(source):
+			_choose_mask_png(track)
+			return
+	mask.kind = kind
+	_rebuild()
+	_changed()
+
+
+# 選択が終わるまでは前の形のままにし、画像が開けたときだけ切り替える。
+func _choose_mask_png(track: Dictionary) -> void:
+	pause()
+	var chooser := FileDialog.new()
+	chooser.name = "StoryMaskPngDialog"
+	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	chooser.title = "マスクのPNG画像を選ぶ"
+	chooser.access = FileDialog.ACCESS_FILESYSTEM
+	chooser.filters = PackedStringArray(["*.png ; PNG"])
+	chooser.file_selected.connect(func(path: String):
+		var image := Image.new()
+		if path.get_extension().to_lower() == "png" and image.load(path) == OK and not image.is_empty():
+			track.mask.kind = "png_alpha"
+			track.mask.source = ProjectSettings.localize_path(path)
+			_rebuild()
+			_changed(true)
+		else:
+			_rebuild()
+			_mask_file_problem = "PNG画像を開けませんでした。別の画像を選んでください。"
+			_sync_mask_guide()
+		chooser.queue_free())
+	chooser.canceled.connect(func():
+		chooser.queue_free()
+		_rebuild())
+	add_child(chooser)
+	chooser.popup_centered_ratio(0.65)
+
+
+func _clear_mask(track: Dictionary) -> void:
+	track.erase("mask")
+	var keys: Dictionary = track.get("keys", {})
+	for prop: String in Cuts.MASK_CHANNELS:
+		keys.erase(prop)
+	selected_key = -1
+	_rebuild()
+	_changed()
+
+
+func _set_mask_base(value: float, track: Dictionary, prop: String) -> void:
+	track.mask[prop.trim_prefix("mask_")] = value
+	_sync_mask_inputs(track)
+	_changed()
+
+
+func _sync_mask_inputs(track: Dictionary) -> void:
+	for prop: String in _mask_inputs:
+		var input: SpinBox = _mask_inputs[prop]
+		input.set_value_no_signal(float(_base_value(track, prop, 0.0)))
+	if _mask_base_field != null:
+		_mask_base_field.set_value_no_signal(float(_base_value(track, channel, 0.0)))
+
+
+# 下見では、今の時刻にキーがあればその値で枠を出す。
+func _mask_rect(track: Dictionary) -> Rect2:
+	var offset := clampf(time - float(track.start), 0.0, float(track.end) - float(track.start))
+	var mask := Cuts._sample_mask(track, offset)
+	return Rect2(mask.x, mask.y, mask.width, mask.height)
+
+
+func _sync_mask_guide() -> void:
+	if _mask_overlay == null or _canvas == null:
+		return
+	if not _mask_panel_open or not _settings_open:
+		_mask_overlay.hide()
+		return
+	var track := _current()
+	var mask: Dictionary = track.get("mask", {})
+	var active := track.has("mask") and bool(mask.get("enabled", true))
+	var on_track := not track.is_empty() and time >= float(track.start) and time <= float(track.end)
+	if _mask_notice != null:
+		_mask_notice.text = "枠をドラッグし、右下の四角で大きさを変えます。" if on_track else "今の再生位置は、この帯の外です。"
+		if not active:
+			_mask_notice.text = "マスクは無効です。設定とキーは残ります。"
+		elif not _mask_file_problem.is_empty():
+			_mask_notice.text = _mask_file_problem
+		elif on_track and track.kind == Cuts.COMPOSITION and not _canvas._pose.get("compositions", []).any(func(frame: Dictionary) -> bool: return frame.id == track.id):
+			_mask_notice.text = "この時刻には、参照した演出の絵がありません。"
+	if _mask_jump != null:
+		_mask_jump.visible = active and not on_track
+	if active and _mask_show_bounds and on_track and not _playing:
+		_mask_overlay.present(_mask_rect(track), _canvas._stage_view(), String(mask.get("kind", Cuts.MASK_DEFAULTS.kind)))
+	else:
+		_mask_overlay.hide()
+
+
+# キーがある項目は、今の位置にキーを置いて下見から直接調整する。
+func _drag_mask(original: Rect2, delta: Vector2, mode: String) -> void:
+	var track := _current()
+	if not track.has("mask"):
+		return
+	var values: Dictionary
+	if mode == "size":
+		values = {"mask_width": original.size.x + delta.x, "mask_height": original.size.y + delta.y}
+	else:
+		values = {"mask_x": original.position.x + delta.x, "mask_y": original.position.y + delta.y}
+	var at := _key_time(track)
+	var next_key := selected_key
+	for prop: String in values:
+		var bounds: Vector2 = Cuts.MASK_CHANNELS[prop]
+		var value := clampf(snappedf(float(values[prop]), 0.01), bounds.x, bounds.y)
+		var keys: Array = track.get("keys", {}).get(prop, [])
+		if keys.is_empty():
+			track.mask[prop.trim_prefix("mask_")] = value
+			continue
+		var index := 0
+		while index < keys.size() and float(keys[index][0]) < at - 0.000001:
+			index += 1
+		if index < keys.size() and absf(float(keys[index][0]) - at) <= 0.000001:
+			keys[index][1] = value
+		else:
+			keys.insert(index, [at, value, "linear"])
+		if prop == channel:
+			next_key = index
+	if next_key != selected_key:
+		selected_key = next_key
+		_rebuild()
+	elif _mask_key_field != null:
+		var key: Array = track.keys[channel][selected_key]
+		_mask_key_field.set_value_no_signal(float(key[1]))
+		_mask_key_picker.set_item_text(selected_key, "%.2f 秒　%s" % [track.start + float(key[0]), str(key[1])])
+	_sync_mask_inputs(track)
+	_changed()
+
+
 func _choose_asset(track: Dictionary) -> void:
 	var chooser := FileDialog.new()
 	chooser.title = "演出に使う素材"
@@ -870,8 +1209,13 @@ func _choose_asset(track: Dictionary) -> void:
 	chooser.popup_centered_ratio(0.65)
 
 
-func _changed() -> void:
-	_canvas.shot = _resolved_preview()
+func _changed(reload_assets := false) -> void:
+	var preview := _resolved_preview()
+	if reload_assets:
+		# 同じ名前でPNGを差し替えた場合も、前の画像の写しを破棄する。
+		_canvas.present(preview)
+	else:
+		_canvas.shot = preview
 	_sync_timeline()
 	seek(time)
 	edited.emit()
@@ -927,6 +1271,16 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 		var prefix := "Grayscale" if channel == "strength" else "PortraitSilhouette"
 		field.name = prefix + ("KeyValue" if title == "キーの値" else "BaseValue")
 		field.suffix = "%"
+	elif Cuts.MASK_CHANNELS.has(channel):
+		var bounds: Vector2 = Cuts.MASK_CHANNELS[channel]
+		var field := _number(title, value, bounds.x, bounds.y, callback)
+		field.suffix = "px"
+		if title == "キーの値":
+			field.name = "StoryMaskKey_" + channel
+			_mask_key_field = field
+		else:
+			field.name = "StoryMaskBase_" + channel
+			_mask_base_field = field
 	elif channel == "opacity" and _current().get("kind") == Cuts.COMPOSITION:
 		var field := _number(title, value, 0.0, 1.0, callback)
 		field.name = "StoryCompositionOpacityKey" if title == "キーの値" else "StoryCompositionOpacity"
@@ -948,6 +1302,12 @@ func _text(title: String, value: String, callback: Callable) -> void:
 
 func _number(title: String, value: float, minimum: float, maximum: float, callback: Callable) -> SpinBox:
 	_label(title)
+	var field := _number_input(value, minimum, maximum, callback)
+	_fields.add_child(field)
+	return field
+
+
+func _number_input(value: float, minimum: float, maximum: float, callback: Callable) -> SpinBox:
 	var field := SpinBox.new()
 	field.min_value = minimum
 	field.max_value = maxf(minimum, maximum)
@@ -955,5 +1315,4 @@ func _number(title: String, value: float, minimum: float, maximum: float, callba
 	field.value = value
 	field.update_on_text_changed = false
 	field.value_changed.connect(callback)
-	_fields.add_child(field)
 	return field
