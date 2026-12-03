@@ -4,8 +4,8 @@
   "name": "桜屋敷・春の中庭",
   "world": "sakura_estate",
   "size": [
-    28,
-    24
+    52,
+    42
   ],
   "terrain_palette": {
     "g": "sakura_estate_moss",
@@ -13,177 +13,211 @@
     "w": "sakura_estate_pond"
   },
   "terrain": [
-    "gggggggggggggggggggggggggggg",
-    "gggggggggggggggggggggggggggg",
-    "gggggggggggggggggggggggggggg",
-    "gggggggggggggggggggggggggggg",
-    "gggggggggggggggggggggggggggg",
-    "gggggggggggggggggggggggggggg",
-    "gggggggggggggggggggggggggggg",
-    "gggggggggggggggggggggggggggg",
-    "gggggggggggggggggggggggggggg",
-    "gggggggggggggggggggggggggggg",
-    "ggggggppppppppppppppppgggggg",
-    "ggggggppppppppppppppppgggggg",
-    "ggggggggpppppppppwwwgggggggg",
-    "ggggggggppppppppwwwwwggggggg",
-    "ggggggggpppppppppwwwgggggggg",
-    "ggggggggggggpppggggggggggggg",
-    "ggggggggggggpppggggggggggggg",
-    "ggggggggggggpppggggggggggggg",
-    "ggggggggggggpppggggggggggggg",
-    "ggggggggggggpppggggggggggggg",
-    "ggggggggggggpppggggggggggggg",
-    "ggggggggggggpppggggggggggggg",
-    "ggggggggggggpppggggggggggggg",
-    "ggggggggggggpppggggggggggggg"
+    "gggggggggggggggggggggggggggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggppppppggggggggggggggggggggggg",
+    "gggggggggggggggggggggggppppppggggggggggggggggggggggg",
+    "gggggggggggggggggggggggppppppggggggggggggggggggggggg",
+    "gggggggggggppppppppppppppppppppppppppppppggggggggggg",
+    "gggggggggggppppppppppppppppppppppppppppppggggggggggg",
+    "gggggggggggppppppppppppppppppppppppppppppggggggggggg",
+    "ggggggggggggpppppppppppggpppgggggggggggggggggggggggg",
+    "ggggggggggggpppppppppppggpppgggggggggggggggggggggggg",
+    "ggggggggggggpppppppppppggpppgpppwwwwpppppggggggggggg",
+    "ggggggggggggpppppppppppggpppgppwwwwwwwwwpggggggggggg",
+    "ggggggggggggpppppppppppggpppgpwwwwwwwwwwwggggggggggg",
+    "ggggggggggggpppppppppppggpppgpwwwwwwwwwwpggggggggggg",
+    "ggggggggggggpppppppppppppppppppwwwwwpppppggggggggggg",
+    "gggggggggggggggggggggpppppppppppwwwppppppggggggggggg",
+    "gggggggggggggggggggggpppppppppppgggggggggggggggggggg",
+    "gggggggggggggggggggggpppppppppppgggggggggggggggggggg",
+    "gggggggggggggggggggggggggpppgggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggpppgggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggpppgggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggpppgggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggpppgggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggpppgggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggpppgggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggpppgggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggpppgggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggpppgggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggpppgggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggpppgggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggpppgggggggggggggggggggggggg"
   ],
   "height": [
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000",
-    "00000000000000000000000000000000000000000000000000000000"
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
   ],
   "edge": [
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000",
-    "0000000000000000000000000000"
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000"
   ],
   "objects": [
     {
       "id": "sakura_estate_wall_corner",
-      "x": 5,
-      "y": 4
-    },
-    {
-      "id": "sakura_estate_wall_straight",
-      "x": 6,
-      "y": 4
-    },
-    {
-      "id": "sakura_estate_wall_straight",
       "x": 7,
-      "y": 4
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 8,
-      "y": 4
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 9,
-      "y": 4
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 10,
-      "y": 4
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 11,
-      "y": 4
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 12,
-      "y": 4
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 13,
-      "y": 4
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 14,
-      "y": 4
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 15,
-      "y": 4
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 16,
-      "y": 4
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 17,
-      "y": 4
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 18,
-      "y": 4
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 19,
-      "y": 4
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 20,
-      "y": 4
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 21,
-      "y": 4
-    },
-    {
-      "id": "sakura_estate_wall_corner",
-      "x": 22,
-      "y": 4
-    },
-    {
-      "id": "sakura_estate_wall_straight",
-      "x": 5,
       "y": 5
     },
     {
@@ -193,133 +227,233 @@
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 5,
-      "y": 6
+      "x": 23,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 22,
-      "y": 6
+      "x": 24,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 5,
-      "y": 7
+      "x": 25,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 22,
-      "y": 7
+      "x": 26,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 5,
-      "y": 8
+      "x": 27,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 22,
-      "y": 8
+      "x": 28,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 5,
-      "y": 9
+      "x": 29,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 22,
-      "y": 9
+      "x": 30,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 5,
-      "y": 10
+      "x": 31,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 22,
-      "y": 10
+      "x": 32,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 5,
-      "y": 11
+      "x": 33,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 22,
-      "y": 11
+      "x": 34,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 5,
-      "y": 12
+      "x": 35,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 22,
-      "y": 12
+      "x": 36,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 5,
-      "y": 13
+      "x": 37,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 22,
-      "y": 13
+      "x": 38,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 5,
-      "y": 14
+      "x": 39,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 22,
-      "y": 14
+      "x": 40,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 5,
-      "y": 15
+      "x": 41,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 22,
-      "y": 15
+      "x": 42,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 5,
-      "y": 16
-    },
-    {
-      "id": "sakura_estate_wall_straight",
-      "x": 22,
-      "y": 16
-    },
-    {
-      "id": "sakura_estate_wall_straight",
-      "x": 5,
-      "y": 17
-    },
-    {
-      "id": "sakura_estate_wall_straight",
-      "x": 22,
-      "y": 17
+      "x": 43,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_corner",
-      "x": 5,
-      "y": 18
+      "x": 44,
+      "y": 5
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 6,
-      "y": 18
+      "x": 7,
+      "y": 6
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 6
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 7
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 7
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 8
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 8
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 9
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 9
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 10
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 10
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 11
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 11
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 12
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 12
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 13
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 13
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 14
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 14
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 15
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 15
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 16
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 16
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 17
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 17
     },
     {
       "id": "sakura_estate_wall_straight",
@@ -328,171 +462,510 @@
     },
     {
       "id": "sakura_estate_wall_straight",
-      "x": 8,
+      "x": 44,
       "y": 18
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 19
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 19
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 20
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 20
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 21
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 21
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 22
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 22
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 23
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 23
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 24
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 24
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 25
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 25
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 26
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 26
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 27
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 27
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 28
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 28
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 29
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 44,
+      "y": 29
+    },
+    {
+      "id": "sakura_estate_wall_corner",
+      "x": 7,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 8,
+      "y": 30
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 9,
-      "y": 18
+      "y": 30
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 10,
-      "y": 18
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 11,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 12,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 13,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 14,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 15,
+      "y": 30
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 16,
-      "y": 18
+      "y": 30
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 17,
-      "y": 18
+      "y": 30
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 18,
-      "y": 18
+      "y": 30
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 19,
-      "y": 18
+      "y": 30
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 20,
-      "y": 18
+      "y": 30
     },
     {
       "id": "sakura_estate_wall_straight",
       "x": 21,
-      "y": 18
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 22,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 23,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 29,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 30,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 31,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 32,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 33,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 34,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 35,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 36,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 37,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 38,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 39,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 40,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 41,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 42,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 43,
+      "y": 30
     },
     {
       "id": "sakura_estate_wall_corner",
-      "x": 22,
-      "y": 18
+      "x": 44,
+      "y": 30
     },
     {
       "id": "sakura_estate_gate",
-      "x": 11,
-      "y": 18
+      "x": 24,
+      "y": 30
+    },
+    {
+      "id": "sakura_estate_hall_foundation",
+      "x": 22,
+      "y": 7
+    },
+    {
+      "id": "sakura_estate_hall_roof",
+      "x": 22,
+      "y": 7
     },
     {
       "id": "sakura_estate_foundation",
-      "x": 7,
-      "y": 7
+      "x": 12,
+      "y": 8
     },
     {
       "id": "sakura_estate_roof",
-      "x": 7,
-      "y": 7
+      "x": 12,
+      "y": 8
     },
     {
       "id": "sakura_estate_foundation",
-      "x": 17,
-      "y": 7
+      "x": 12,
+      "y": 13
     },
     {
       "id": "sakura_estate_roof",
-      "x": 17,
-      "y": 7
+      "x": 12,
+      "y": 13
     },
     {
-      "id": "sakura_estate_cherry",
-      "x": 8,
-      "y": 12
+      "id": "sakura_estate_foundation",
+      "x": 36,
+      "y": 8
     },
     {
-      "id": "sakura_estate_cherry",
-      "x": 11,
-      "y": 7
+      "id": "sakura_estate_roof",
+      "x": 36,
+      "y": 8
     },
     {
-      "id": "sakura_estate_cherry",
-      "x": 16,
-      "y": 6
+      "id": "sakura_estate_foundation",
+      "x": 38,
+      "y": 13
     },
     {
-      "id": "sakura_estate_cherry",
-      "x": 20,
-      "y": 16
-    },
-    {
-      "id": "sakura_estate_cherry",
-      "x": 7,
-      "y": 20
+      "id": "sakura_estate_roof",
+      "x": 38,
+      "y": 13
     },
     {
       "id": "sakura_estate_cherry",
       "x": 10,
-      "y": 21
+      "y": 7
     },
     {
       "id": "sakura_estate_cherry",
-      "x": 16,
-      "y": 21
+      "x": 18,
+      "y": 7
     },
     {
       "id": "sakura_estate_cherry",
-      "x": 19,
+      "x": 33,
+      "y": 7
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 41,
+      "y": 8
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 10,
+      "y": 17
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 18,
+      "y": 19
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 12,
+      "y": 26
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 21,
+      "y": 27
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 42,
       "y": 20
     },
     {
+      "id": "sakura_estate_cherry",
+      "x": 42,
+      "y": 25
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 22,
+      "y": 32
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 30,
+      "y": 32
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 22,
+      "y": 35
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 30,
+      "y": 35
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 22,
+      "y": 38
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 30,
+      "y": 38
+    },
+    {
       "id": "sakura_estate_bridge",
+      "x": 37,
+      "y": 21
+    },
+    {
+      "id": "sakura_estate_stone",
+      "x": 31,
+      "y": 21
+    },
+    {
+      "id": "sakura_estate_stone",
+      "x": 32,
+      "y": 26
+    },
+    {
+      "id": "sakura_estate_stone",
+      "x": 34,
+      "y": 26
+    },
+    {
+      "id": "sakura_estate_stone",
+      "x": 39,
+      "y": 25
+    },
+    {
+      "id": "sakura_estate_stone",
+      "x": 39,
+      "y": 21
+    },
+    {
+      "id": "sakura_estate_stone",
+      "x": 35,
+      "y": 20
+    },
+    {
+      "id": "sakura_estate_stone",
+      "x": 13,
+      "y": 20
+    },
+    {
+      "id": "sakura_estate_stone",
+      "x": 14,
+      "y": 22
+    },
+    {
+      "id": "sakura_estate_stone",
       "x": 18,
-      "y": 11
-    },
-    {
-      "id": "sakura_estate_stone",
-      "x": 16,
-      "y": 12
-    },
-    {
-      "id": "sakura_estate_stone",
-      "x": 20,
-      "y": 15
-    },
-    {
-      "id": "sakura_estate_stone",
-      "x": 19,
-      "y": 11
+      "y": 22
     },
     {
       "id": "sakura_estate_stone",
       "x": 17,
-      "y": 16
+      "y": 24
+    },
+    {
+      "id": "sakura_estate_stone",
+      "x": 20,
+      "y": 21
     }
   ],
   "points": {
     "門の中央": [
-      13.5,
-      18.5
+      26.5,
+      30.5
     ],
     "中庭": [
-      13.5,
-      11.5
+      26.5,
+      18.5
+    ],
+    "主屋": [
+      26,
+      13
     ]
   },
   "areas": {},
   "zones": [],
   "deploy": [
     {
-      "name": "門の外",
+      "name": "桜並木の参道",
       "role": "attack",
       "dir": "any",
       "team": 0,
       "rect": [
         [
-          12,
-          20
+          24,
+          37
         ],
         [
-          15,
-          23
+          29,
+          40
         ]
       ]
     },
@@ -503,12 +976,12 @@
       "team": 1,
       "rect": [
         [
-          12,
-          11
+          25,
+          16
         ],
         [
-          15,
-          13
+          29,
+          19
         ]
       ]
     }
