@@ -14,7 +14,7 @@ const TileSheet := preload("res://scripts/tile_sheet.gd")
 var world := "共通"
 var tab := 0                    # 0 物 1 コマ送りの絵 2 音 3 地形タイル
 var selected := ""
-var _box: VBoxContainer
+var _queries := PackedStringArray(["", "", "", ""])
 # 地形タイル（模様から作るときの設定と、見本の下の地形）
 var make_stencil := "smooth"
 var make_rim := Color(0, 0, 0, 0)
@@ -48,7 +48,6 @@ func _lib() -> Dictionary:
 
 
 func build_options(box: VBoxContainer) -> void:
-	_box = box
 	box.add_child(editor.make_note("素材ライブラリ（%s）に、世界ごとに素材をまとめます。ここに入れた素材は、どの地図・どのシナリオからも使えます" % ProjectSettings.globalize_path(Library.root_dir())))
 	box.add_child(editor.make_label("世界"))
 	var row := HBoxContainer.new()
@@ -85,6 +84,7 @@ func build_options(box: VBoxContainer) -> void:
 	var g := ButtonGroup.new()
 	for i in 4:
 		var b := Button.new()
+		b.name = "AssetShelfTab%d" % i
 		b.text = ["物の画像", "コマ送り", "音", "地形タイル"][i]
 		b.toggle_mode = true
 		b.button_group = g
@@ -96,28 +96,100 @@ func build_options(box: VBoxContainer) -> void:
 		tb.add_child(b)
 	box.add_child(tb)
 	var lib := _lib()
+	var entries = lib.get(["objects", "anims", "sounds", "tiles"][tab], {})
+	var defs: Dictionary = entries if entries is Dictionary else {}
+	var search := LineEdit.new()
+	search.name = "AssetShelfSearch"
+	search.placeholder_text = "名前またはIDで検索"
+	search.text = _queries[tab]
+	box.add_child(search)
+	var status := HBoxContainer.new()
+	var count: Label = editor.make_label("")
+	count.name = "AssetShelfSearchStatus"
+	status.add_child(count)
+	var clear_search := Button.new()
+	clear_search.name = "AssetShelfClear"
+	clear_search.text = "解除"
+	clear_search.tooltip_text = "検索語を消して、このタブの素材をすべて表示"
+	clear_search.disabled = search.text.is_empty()
+	clear_search.pressed.connect(func() -> void:
+		search.clear()
+		search.grab_focus())
+	status.add_child(clear_search)
+	box.add_child(status)
+	var list := ItemList.new()
+	list.name = "AssetShelfList"
+	list.custom_minimum_size = Vector2(0, 112)
+	list.fixed_icon_size = Vector2i(24, 24)
+	box.add_child(list)
+
 	match tab:
 		0:
 			box.add_child(editor._button("＋ 画像を取り込む（PNG、いくつでも）", func() -> void: _ask_files(["*.png ; PNG 画像"], _import_objects)))
-			_object_list(box, lib)
 		1:
 			box.add_child(editor._button("＋ 連番PNGを1つのアニメーションにする", func() -> void: _ask_files(["*.png ; 連番PNG"], _import_sequence)))
 			box.add_child(editor._button("＋ コマ送りの絵を取り込む（横に並んだ PNG）", func() -> void: _ask_files(["*.png ; PNG 画像"], _import_anims)))
-			_anim_list(box, lib)
 		2:
 			box.add_child(editor._button("＋ 音を取り込む（wav / ogg）", func() -> void: _ask_files(["*.wav, *.ogg ; 音"], _import_sounds)))
-			for id in lib["sounds"]:
-				var r := HBoxContainer.new()
-				var l: Label = editor.make_label(String(id))
-				l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				r.add_child(l)
-				r.add_child(editor._button("消す", func() -> void:
-					lib["sounds"].erase(id)
-					_save(lib, [])
-					editor._select_tool(editor.tool_i)))
-				box.add_child(r)
 		3:
-			_tile_tab(box)
+			_tile_import_options(box)
+
+	var details := VBoxContainer.new()
+	details.name = "AssetShelfDetails"
+	box.add_child(details)
+	# 入力中は一覧だけを更新する。選択した素材の ID は、行番号や表示順と独立。
+	var search_tab := tab
+	var refresh := func() -> void:
+		if list.is_inside_tree():
+			_filter_assets(list, count, details, defs, search.text, search_tab)
+	search.text_changed.connect(func(query: String) -> void:
+		_queries[search_tab] = query
+		clear_search.disabled = query.is_empty()
+		refresh.call())
+	list.item_selected.connect(func(index: int) -> void:
+		selected = String(list.get_item_metadata(index))
+		_show_asset_details(details, lib, defs, refresh, search_tab)
+		details.show())
+	_show_asset_details(details, lib, defs, refresh, search_tab)
+	_filter_assets(list, count, details, defs, search.text, search_tab)
+
+
+func _show_asset_details(details: VBoxContainer, lib: Dictionary, defs: Dictionary, refresh: Callable, asset_tab: int) -> void:
+	for child in details.get_children():
+		details.remove_child(child)
+		child.queue_free()
+	if not defs.has(selected):
+		return
+	match asset_tab:
+		0: _object_props(details, lib, selected, refresh)
+		1: _animation_props(details, lib, selected)
+		2: _sound_props(details, lib, selected)
+		3: _tile_props(details, defs[selected], selected, refresh)
+
+
+func _filter_assets(list: ItemList, count: Label, details: VBoxContainer, defs: Dictionary, query: String, asset_tab: int) -> void:
+	var needle := query.strip_edges().to_lower()
+	list.clear()
+	var show_details := false
+	for id: String in defs:
+		var title_text := String(defs[id].get("name", id))
+		if not needle.is_empty() and not title_text.to_lower().contains(needle) and not id.to_lower().contains(needle):
+			continue
+		var label := id if title_text == id else "%s（%s）" % [title_text, id]
+		var icon: Texture2D
+		if asset_tab == 0 and editor.map.object_defs.has(id):
+			icon = editor.object_icon(id)
+		var index := list.add_item(label, icon)
+		list.set_item_metadata(index, id)
+		list.set_item_tooltip(index, label)
+		if id == selected:
+			list.select(index)
+			show_details = true
+	list.visible = list.item_count > 0
+	count.text = "%d / %d 件" % [list.item_count, defs.size()]
+	if list.item_count == 0:
+		count.text += " · 素材がありません" if needle.is_empty() else " · 該当なし"
+	details.visible = show_details
 
 
 func _ask_files(filters: Array, cb: Callable) -> void:
@@ -136,36 +208,10 @@ func _ask_files(filters: Array, cb: Callable) -> void:
 
 
 # ---------- 物の画像 ----------
-func _object_list(box: VBoxContainer, lib: Dictionary) -> void:
-	var defs: Dictionary = lib["objects"]
-	var grid := GridContainer.new()
-	grid.columns = 2
-	var g := ButtonGroup.new()
-	for id in defs:
-		var def: Dictionary = defs[id]
-		var b := Button.new()
-		b.text = String(def.get("name", id))
-		b.toggle_mode = true
-		b.button_group = g
-		b.button_pressed = id == selected
-		b.icon = editor.object_icon(id) if editor.map.object_defs.has(id) else null
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.clip_text = true
-		b.custom_minimum_size = Vector2(124, 36)
-		b.pressed.connect(func() -> void:
-			selected = id
-			editor._select_tool(editor.tool_i))
-		grid.add_child(b)
-	if selected != "" and defs.has(selected):
-		_object_props(box, lib, selected)
-		box.add_child(HSeparator.new())
-	box.add_child(grid)
-
-
-func _object_props(box: VBoxContainer, lib: Dictionary, id: String) -> void:
+func _object_props(box: VBoxContainer, lib: Dictionary, id: String, refresh: Callable) -> void:
 	var def: Dictionary = lib["objects"][id]
 	box.add_child(HSeparator.new())
-	box.add_child(editor.make_label("「%s」の性質（id：%s）" % [String(def.get("name", id)), id]))
+	box.add_child(editor.make_label("物の設定（id：%s）" % id))
 	var save := func() -> void:
 		_save(lib, [])
 		editor.reload_library()
@@ -178,12 +224,15 @@ func _object_props(box: VBoxContainer, lib: Dictionary, id: String) -> void:
 		r.add_child(ctrl)
 		box.add_child(r)
 	var ne := LineEdit.new()
+	ne.name = "AssetShelfObjectName"
 	ne.text = String(def.get("name", id))
 	ne.text_submitted.connect(func(t: String) -> void:
 		def["name"] = t
-		save.call())
+		save.call()
+		refresh.call())
 	add_line.call("名前", ne)
 	var ce := LineEdit.new()
+	ce.name = "AssetShelfObjectCategory"
 	ce.text = String(def.get("category", "取り込んだ物"))
 	ce.text_submitted.connect(func(t: String) -> void:
 		def["category"] = t
@@ -362,42 +411,51 @@ static func _to_text(lib: Dictionary) -> String:
 
 
 # ---------- コマ送りの絵 ----------
-func _anim_list(box: VBoxContainer, lib: Dictionary) -> void:
-	for id in lib["anims"]:
-		var a: Dictionary = lib["anims"][id]
-		box.add_child(HSeparator.new())
-		var r := HBoxContainer.new()
-		var l: Label = editor.make_label("%s（%s）" % [String(a.get("name", id)), id])
-		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		r.add_child(l)
-		r.add_child(editor._button("消す", func() -> void:
-			lib["anims"].erase(id)
-			_save(lib, [])
-			editor._select_tool(editor.tool_i)))
-		box.add_child(r)
-		var r2 := HBoxContainer.new()
-		r2.add_child(editor.make_label("コマ数"))
-		if a.has("sequence"):
-			r2.add_child(editor.make_label(str(a.sequence.size())))
-		else:
-			var fs := preload("number_slider.gd").new()
-			fs.min_value = 1
-			fs.max_value = 128
-			fs.value = float(a.get("frames", 1))
-			fs.value_changed.connect(func(v: float) -> void:
-				a["frames"] = int(v)
-				_save(lib, []))
-			r2.add_child(fs)
-		r2.add_child(editor.make_label("1秒のコマ"))
-		var fp := preload("number_slider.gd").new()
-		fp.min_value = 1
-		fp.max_value = 60
-		fp.value = float(a.get("fps", 12))
-		fp.value_changed.connect(func(v: float) -> void:
-			a["fps"] = int(v)
+func _animation_props(box: VBoxContainer, lib: Dictionary, id: String) -> void:
+	var anim: Dictionary = lib["anims"][id]
+	box.add_child(HSeparator.new())
+	box.add_child(editor.make_label("「%s」の設定（id：%s）" % [String(anim.get("name", id)), id]))
+	var r := HBoxContainer.new()
+	r.add_child(editor.make_label("コマ数"))
+	if anim.has("sequence"):
+		r.add_child(editor.make_label(str(anim.sequence.size())))
+	else:
+		var fs := preload("number_slider.gd").new()
+		fs.min_value = 1
+		fs.max_value = 128
+		fs.value = float(anim.get("frames", 1))
+		fs.value_changed.connect(func(v: float) -> void:
+			anim["frames"] = int(v)
 			_save(lib, []))
-		r2.add_child(fp)
-		box.add_child(r2)
+		r.add_child(fs)
+	r.add_child(editor.make_label("1秒のコマ"))
+	var fp := preload("number_slider.gd").new()
+	fp.name = "AssetShelfAnimationFPS"
+	fp.min_value = 1
+	fp.max_value = 60
+	fp.value = float(anim.get("fps", 12))
+	fp.value_changed.connect(func(v: float) -> void:
+		anim["fps"] = int(v)
+		_save(lib, []))
+	r.add_child(fp)
+	box.add_child(r)
+	box.add_child(editor._button("このコマ送りを消す", func() -> void:
+		lib["anims"].erase(id)
+		selected = ""
+		_save(lib, [])
+		editor._select_tool(editor.tool_i)))
+
+
+func _sound_props(box: VBoxContainer, lib: Dictionary, id: String) -> void:
+	box.add_child(HSeparator.new())
+	box.add_child(editor.make_label("「%s」（id：%s）" % [String(lib.sounds[id].get("name", id)), id]))
+	var remove: Button = editor._button("この音を消す", func() -> void:
+		lib["sounds"].erase(id)
+		selected = ""
+		_save(lib, [])
+		editor._select_tool(editor.tool_i))
+	remove.name = "AssetShelfSoundRemove"
+	box.add_child(remove)
 
 
 # 選んだ複数ファイルを名前の数値順に1本にする。取り込み先だけにシートを保存する。
@@ -481,7 +539,7 @@ func _import_sounds(paths: PackedStringArray) -> void:
 
 
 # ---------- 地形タイル ----------
-func _tile_tab(box: VBoxContainer) -> void:
+func _tile_import_options(box: VBoxContainer) -> void:
 	box.add_child(editor.make_note("地形タイルは 16 枚形式（横 4 × 縦 4 枚、1 枚 32×16、全体 128×64）の PNG です。地形の種類と同じ名前にすると、その地形をこの絵で描きます"))
 	box.add_child(editor._button("＋ 16 枚形式の PNG を取り込む", func() -> void:
 		_ask_files(["*.png ; PNG 画像"], func(ps: PackedStringArray) -> void:
@@ -516,48 +574,43 @@ func _tile_tab(box: VBoxContainer) -> void:
 			editor._select_tool(editor.tool_i))))
 	if last_message != "":
 		box.add_child(editor.make_note(last_message))
-	var tiles := TileLibrary.tiles_of(world)
-	box.add_child(editor.make_label("この世界の地形タイル（%d）" % tiles.size()))
-	var list := ItemList.new()
-	list.custom_minimum_size = Vector2(0, 120)
-	var ids: Array = tiles.keys()
-	for k in ids.size():
-		list.add_item("%s（%s）" % [tiles[ids[k]].get("name", ids[k]), ids[k]])
-		if ids[k] == selected:
-			list.select(k)
-	list.item_selected.connect(func(k: int) -> void:
-		selected = ids[k]
-		editor._select_tool(editor.tool_i))
-	box.add_child(list)
-	if selected == "" or not tiles.has(selected):
-		return
-	var t: Dictionary = tiles[selected]
+
+
+func _tile_props(box: VBoxContainer, t: Dictionary, id: String, refresh: Callable) -> void:
+	box.add_child(HSeparator.new())
+	box.add_child(editor.make_label("地形タイルの設定（id：%s）" % id))
 	var ne := LineEdit.new()
-	ne.text = String(t.get("name", selected))
-	ne.text_submitted.connect(func(v: String) -> void: _show(set_tile(selected, "name", v)))
+	ne.name = "AssetShelfTileName"
+	ne.text = String(t.get("name", id))
+	ne.text_submitted.connect(func(v: String) -> void:
+		var error := set_tile(id, "name", v)
+		_show(error)
+		if error.is_empty():
+			t["name"] = v.strip_edges()
+			refresh.call())
 	box.add_child(editor.make_label("名前"))
 	box.add_child(ne)
 	var lq := CheckBox.new()
 	lq.text = "水面のように平らな液体（水・マグマなど）"
 	lq.button_pressed = bool(t.get("liquid", false))
-	lq.toggled.connect(func(v: bool) -> void: _show(set_tile(selected, "liquid", v)))
+	lq.toggled.connect(func(v: bool) -> void: _show(set_tile(id, "liquid", v)))
 	box.add_child(lq)
 	box.add_child(editor.make_label("重なり順（この層のすぐ上に置く）"))
 	var ab := OptionButton.new()
 	ab.add_item("いちばん上")
 	var layers: Array[String] = editor.tileset.layer_ids
 	for k in layers.size():
-		if layers[k] == selected:
+		if layers[k] == id:
 			continue
 		ab.add_item(layers[k])
 		if layers[k] == String(t.get("above", "")):
 			ab.selected = ab.item_count - 1
-	ab.item_selected.connect(func(k: int) -> void: _show(set_tile(selected, "above", "" if k == 0 else ab.get_item_text(k))))
+	ab.item_selected.connect(func(k: int) -> void: _show(set_tile(id, "above", "" if k == 0 else ab.get_item_text(k))))
 	box.add_child(ab)
 	box.add_child(editor.make_label("この絵で描く地形（, で区切る。同じ名前の地形は書かなくてよい）"))
 	var te := LineEdit.new()
 	te.text = ", ".join(PackedStringArray(t.get("terrains", [])))
-	te.text_submitted.connect(func(v: String) -> void: _show(set_tile(selected, "terrains", Array(v.split(",", false)))))
+	te.text_submitted.connect(func(v: String) -> void: _show(set_tile(id, "terrains", Array(v.split(",", false)))))
 	box.add_child(te)
 	var img := TilesetRes.load_png("%s/%s" % [TileLibrary.dir_of(world), String(t["image"])])
 	for p in TileSheet.check(img):
@@ -580,11 +633,11 @@ func _tile_tab(box: VBoxContainer) -> void:
 	ur.add_child(ub)
 	box.add_child(ur)
 	var pv := TextureRect.new()
-	pv.texture = ImageTexture.create_from_image(_scaled(preview_image(selected), 2))
+	pv.texture = ImageTexture.create_from_image(_scaled(preview_image(id), 2))
 	pv.stretch_mode = TextureRect.STRETCH_KEEP
 	box.add_child(pv)
 	box.add_child(editor._button("このタイルを消す", func() -> void:
-		_show(remove_tile(selected))
+		_show(remove_tile(id))
 		editor._select_tool(editor.tool_i)))
 
 
