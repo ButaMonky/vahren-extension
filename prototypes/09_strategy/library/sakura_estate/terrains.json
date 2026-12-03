@@ -1,0 +1,20 @@
+{
+  "format": "vahren-world-terrains",
+  "version": 1,
+  "terrains": {
+    "sakura_estate_moss": {
+      "name": "屋敷の春草",
+      "color": "#6e8961",
+      "passable": true
+    },
+    "sakura_estate_gravel": {
+      "name": "屋敷の白砂",
+      "color": "#bcae90",
+      "passable": true
+    }
+  },
+  "order": [
+    "sakura_estate_moss",
+    "sakura_estate_gravel"
+  ]
+}

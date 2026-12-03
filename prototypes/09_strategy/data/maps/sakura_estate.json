@@ -1,0 +1,481 @@
+{
+  "format": "vahren-map",
+  "version": 1,
+  "name": "桜屋敷・春の中庭",
+  "world": "sakura_estate",
+  "size": [
+    28,
+    24
+  ],
+  "terrain_palette": {
+    "g": "sakura_estate_moss",
+    "p": "sakura_estate_gravel"
+  },
+  "terrain": [
+    "gggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggg",
+    "gggggggggggggggggggggggggggg",
+    "ggggggppppppppppppppppgggggg",
+    "ggggggppppppppppppppppgggggg",
+    "ggggggppppppppppppppppgggggg",
+    "ggggggggggggpppggggggggggggg",
+    "ggggggggggggpppggggggggggggg",
+    "ggggggggggggpppggggggggggggg",
+    "ggggggggggggpppggggggggggggg",
+    "ggggggggggggpppggggggggggggg",
+    "ggggggggggggpppggggggggggggg",
+    "ggggggggggggpppggggggggggggg",
+    "ggggggggggggpppggggggggggggg",
+    "ggggggggggggpppggggggggggggg",
+    "ggggggggggggpppggggggggggggg",
+    "ggggggggggggpppggggggggggggg"
+  ],
+  "height": [
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000",
+    "00000000000000000000000000000000000000000000000000000000"
+  ],
+  "edge": [
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000",
+    "0000000000000000000000000000"
+  ],
+  "objects": [
+    {
+      "id": "sakura_estate_wall_corner",
+      "x": 5,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 6,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 8,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 9,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 10,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 11,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 12,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 13,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 14,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 15,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 16,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 17,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 18,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 19,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 20,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 21,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_corner",
+      "x": 22,
+      "y": 4
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 5,
+      "y": 5
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 22,
+      "y": 5
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 5,
+      "y": 6
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 22,
+      "y": 6
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 5,
+      "y": 7
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 22,
+      "y": 7
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 5,
+      "y": 8
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 22,
+      "y": 8
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 5,
+      "y": 9
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 22,
+      "y": 9
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 5,
+      "y": 10
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 22,
+      "y": 10
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 5,
+      "y": 11
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 22,
+      "y": 11
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 5,
+      "y": 12
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 22,
+      "y": 12
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 5,
+      "y": 13
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 22,
+      "y": 13
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 5,
+      "y": 14
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 22,
+      "y": 14
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 5,
+      "y": 15
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 22,
+      "y": 15
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 5,
+      "y": 16
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 22,
+      "y": 16
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 5,
+      "y": 17
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 22,
+      "y": 17
+    },
+    {
+      "id": "sakura_estate_wall_corner",
+      "x": 5,
+      "y": 18
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 6,
+      "y": 18
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 7,
+      "y": 18
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 8,
+      "y": 18
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 9,
+      "y": 18
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 10,
+      "y": 18
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 16,
+      "y": 18
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 17,
+      "y": 18
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 18,
+      "y": 18
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 19,
+      "y": 18
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 20,
+      "y": 18
+    },
+    {
+      "id": "sakura_estate_wall_straight",
+      "x": 21,
+      "y": 18
+    },
+    {
+      "id": "sakura_estate_wall_corner",
+      "x": 22,
+      "y": 18
+    },
+    {
+      "id": "sakura_estate_gate",
+      "x": 11,
+      "y": 18
+    },
+    {
+      "id": "sakura_estate_foundation",
+      "x": 7,
+      "y": 7
+    },
+    {
+      "id": "sakura_estate_roof",
+      "x": 7,
+      "y": 7
+    },
+    {
+      "id": "sakura_estate_foundation",
+      "x": 17,
+      "y": 7
+    },
+    {
+      "id": "sakura_estate_roof",
+      "x": 17,
+      "y": 7
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 8,
+      "y": 13
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 19,
+      "y": 13
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 12,
+      "y": 8
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 16,
+      "y": 14
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 9,
+      "y": 20
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 18,
+      "y": 20
+    }
+  ],
+  "points": {
+    "門の中央": [
+      13.5,
+      18.5
+    ],
+    "中庭": [
+      13.5,
+      11.5
+    ]
+  },
+  "areas": {},
+  "zones": [],
+  "deploy": [
+    {
+      "name": "門の外",
+      "role": "attack",
+      "dir": "any",
+      "team": 0,
+      "rect": [
+        [
+          12,
+          20
+        ],
+        [
+          15,
+          23
+        ]
+      ]
+    },
+    {
+      "name": "中庭",
+      "role": "defend",
+      "dir": "any",
+      "team": 1,
+      "rect": [
+        [
+          12,
+          11
+        ],
+        [
+          15,
+          13
+        ]
+      ]
+    }
+  ],
+  "gimmicks": []
+}
