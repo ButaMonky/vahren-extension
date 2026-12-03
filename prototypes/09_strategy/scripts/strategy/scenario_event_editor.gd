@@ -10,7 +10,31 @@ const Shot := preload("cutscene_editor.gd")
 const Composition := preload("cutscene_composition.gd")
 const Cuts := preload("cutscene_sample.gd")
 
+# 地図とイベント画面で、一つの作品の保存状態を共有する。
+class EditState:
+	var saved_shots := {}
+	var dirty_shots := {}
+	var other_dirty := false
+
+	# 演出の取り消しで、地図や会話の未保存の変更を消さない。
+	func is_dirty() -> bool:
+		return other_dirty or not dirty_shots.is_empty()
+
+	# 作品の保存に成功したら、新しい比較元に切り替える。
+	func mark_saved() -> void:
+		saved_shots.clear()
+		dirty_shots.clear()
+		other_dirty = false
+
+	# 削除後に同じIDで作られる場面へ、前の演出の保存状態を引き継がない。
+	func forget_shot(event_id: String, node_id: String) -> void:
+		var key := [event_id, node_id]
+		saved_shots.erase(key)
+		dirty_shots.erase(key)
+
+
 var scenario := {}
+var edit_state := EditState.new()
 var event_index := -1
 var node_index := -1
 var _events: OptionButton
@@ -87,11 +111,14 @@ func _ready() -> void:
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_fields)
 	_shot = Shot.new()
-	_shot.edited.connect(_changed)
+	_shot.saved_shots = edit_state.saved_shots
+	_shot.edited.connect(_shot_changed)
 	detail.add_child(_shot)
 	_status = _label(layout, "", 16)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	select_event(0 if not scenario.get("events", []).is_empty() else -1)
+	if edit_state.is_dirty():
+		_update_edit_status()
 
 
 func _event() -> Dictionary:
@@ -197,8 +224,11 @@ func _delete_event(event_id: String) -> void:
 	if not reason.is_empty():
 		_status.text = reason
 		return
-	events.remove_at(at)
+	var removed: Dictionary = events.pop_at(at)
 	select_event(mini(at, events.size() - 1))
+	for node: Dictionary in removed.nodes:
+		if node.kind == "shot":
+			edit_state.forget_shot(event_id, node.id)
 	_changed()
 
 
@@ -298,6 +328,9 @@ func _rebuild() -> void:
 		_fields.remove_child(c)
 		c.queue_free()
 	_shot.hide()
+	var n := _node()
+	if n.get("kind") != "shot":
+		_shot.end_edit_session()
 	var event := _event()
 	if event.is_empty():
 		_label(_fields, "イベントを足して、会話や演出をつなぎます。", 16)
@@ -328,7 +361,6 @@ func _rebuild() -> void:
 			_changed())
 		_fields.add_child(enabled)
 	_fields.add_child(HSeparator.new())
-	var n := _node()
 	if n.is_empty():
 		return
 	_label(_fields, Flow.NODE_KINDS[n.kind] + "　" + n.id, 20)
@@ -428,8 +460,10 @@ func _confirm_delete() -> void:
 	ask.dialog_text = "選んだ場面を削除しますか？"
 	add_child(ask)
 	ask.confirmed.connect(func():
-		event.nodes.remove_at(node_index)
+		var removed: Dictionary = event.nodes.pop_at(node_index)
 		select_node(mini(node_index, event.nodes.size() - 1))
+		if removed.kind == "shot":
+			edit_state.forget_shot(event.id, removed.id)
 		_changed()
 		ask.queue_free())
 	ask.canceled.connect(ask.queue_free)
@@ -490,9 +524,35 @@ func _close_preview() -> void:
 		_preview = null
 
 
-func _changed() -> void:
-	_status.text = "変更あり　地図に戻ってシナリオを保存"
+# 地図で保存した内容を、開いている演出の基準にもする。
+func mark_edit_saved() -> void:
+	_shot.mark_edit_saved(false)
+	if not _shot._origin.is_empty():
+		edit_state.dirty_shots.erase([_shot._origin.event, _shot._origin.node])
+	_update_edit_status()
+
+
+# 場面をまたいでも、ほかの場面の未保存状態を保つ。
+func _shot_changed() -> void:
+	var key := [_shot._origin.event, _shot._origin.node]
+	if _shot.is_edit_dirty():
+		edit_state.dirty_shots[key] = true
+	else:
+		edit_state.dirty_shots.erase(key)
+	_update_edit_status()
 	edited.emit()
+
+
+# 会話やイベント名など、演出の履歴に入らない変更を知らせる。
+func _changed() -> void:
+	edit_state.other_dirty = true
+	_update_edit_status()
+	edited.emit()
+
+
+# 保存済みの内容に戻ったときは、保存を促す表示も消す。
+func _update_edit_status() -> void:
+	_status.text = "変更あり　地図に戻ってシナリオを保存" if edit_state.is_dirty() else "変更なし"
 
 
 func _label(parent: Container, value: String, fs := 16) -> Label:
