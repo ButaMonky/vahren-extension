@@ -155,13 +155,16 @@ class MapCanvas extends Control:
 				draw_arc(point, 15, 0, TAU, 28, Color.WHITE, 2.0, true)
 		var labels := label_layout(positions, font)
 		for base: Dictionary in panel.doc.data.bases:
+			if not labels.has(base.id):
+				continue
 			var spot: Rect2 = labels[base.id]
 			var baseline := spot.position + Vector2(0, font.get_ascent(16))
 			draw_string_outline(font, baseline, base.name, 0, -1, 16, 5, Color("#161b22"))
 			draw_string(font, baseline, base.name, 0, -1, 16, Color.WHITE)
 
 	# 名前の札が重ならないよう、下・上・右・左の順に空いている場所へ置く（地図ソフトと同じ考え方）。
-	# 選んでいる拠点を先に置き、どこも空いていなければ下へ段をずらす。
+	# 選んでいる拠点を先に置く。どこも空いていない札は描かず、拡大して空けばまた出る。
+	# 画面の端からはみ出す場所も使わない。
 	func label_layout(positions: Dictionary, font: Font) -> Dictionary:
 		var order: Array = panel.doc.data.bases.duplicate()
 		order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -187,16 +190,14 @@ class MapCanvas extends Control:
 					found = true
 					break
 			if not found:
-				var step := 1
-				chosen = Rect2(point + tries[0], Vector2(width, height))
-				while _hits(chosen, placed, [], point) and step < 8:
-					chosen.position.y = point.y + 15 + height * step
-					step += 1
+				continue
 			placed.append(chosen)
 			result[base.id] = chosen
 		return result
 
 	func _hits(rect: Rect2, placed: Array[Rect2], marks: Array, own: Vector2) -> bool:
+		if not Rect2(Vector2.ZERO, size).encloses(rect):
+			return true
 		var padded := rect.grow(2.0)
 		for other: Rect2 in placed:
 			if padded.intersects(other):

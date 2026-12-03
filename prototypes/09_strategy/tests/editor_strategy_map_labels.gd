@@ -40,6 +40,51 @@ func _run() -> void:
 	var point: Vector2 = positions[world.bases[1].id]
 	_check(near.get_center().distance_to(point) < 120.0, "ずらした札も拠点の近くに置く")
 
+	# 密集：先頭の拠点と同じ場所に16拠点を足しても、描く札は重ならず、選んだ拠点の札は必ず出る。
+	var crowd: Dictionary = editor.doc.data.bases[0]
+	for i in 16:
+		editor.doc.data.bases.append({"id": "watch_%02d" % i, "name": "海沿いの物見台 %02d" % i,
+			"x": crowd.x, "y": crowd.y, "region": "center", "kind": "fort"})
+	editor.selected = "watch_07"
+	for base: Dictionary in editor.doc.data.bases:
+		positions[base.id] = canvas.map_to_local(Vector2(base.x, base.y))
+	layout = canvas.label_layout(positions, font)
+	rects = layout.values()
+	overlap = false
+	var inside := true
+	for i in rects.size():
+		inside = inside and Rect2(Vector2.ZERO, canvas.size).encloses(rects[i])
+		for j in range(i + 1, rects.size()):
+			overlap = overlap or (rects[i] as Rect2).intersects(rects[j])
+	_check(not overlap and layout.has("watch_07") and layout.size() < editor.doc.data.bases.size(),
+		"密集した所では入らない札を描かず、選んだ拠点の札を優先する")
+	_check(inside, "札は地図の欄からはみ出さない")
+	var shown_before := layout.size()
+	canvas.zoom = 4.0
+	canvas.pan = Vector2.ZERO
+	var anchor: Vector2 = canvas.map_to_local(Vector2(crowd.x, crowd.y))
+	canvas.pan = canvas.size / 2.0 - anchor
+	for i in 16:
+		editor.doc.data.bases[editor.doc.data.bases.size() - 16 + i].x = crowd.x + 40.0 * (i % 4)
+		editor.doc.data.bases[editor.doc.data.bases.size() - 16 + i].y = crowd.y + 25.0 * (i / 4)
+	for base: Dictionary in editor.doc.data.bases:
+		positions[base.id] = canvas.map_to_local(Vector2(base.x, base.y))
+	layout = canvas.label_layout(positions, font)
+	_check(layout.size() >= shown_before, "拡大して間が空けば、隠れていた札がまた出る")
+	# 画面の端：左端の拠点の札は、はみ出さない側に置く。
+	canvas.zoom = 1.0
+	canvas.pan = Vector2.ZERO
+	for i in 16:
+		editor.doc.data.bases.pop_back()
+	var edge := {"edge": Vector2(4, canvas.size.y / 2.0)}
+	for base: Dictionary in editor.doc.data.bases:
+		edge[base.id] = canvas.map_to_local(Vector2(base.x, base.y))
+	edge.edge = Vector2(4, canvas.size.y / 2.0)
+	editor.doc.data.bases.append({"id": "edge", "name": "とても長い名前の端の拠点", "x": 0.0, "y": 0.0})
+	var edge_layout: Dictionary = canvas.label_layout(edge, font)
+	_check(not edge_layout.has("edge") or Rect2(Vector2.ZERO, canvas.size).encloses(edge_layout.edge),
+		"端の拠点の札も欄の中に収まる")
+	editor.doc.data.bases.pop_back()
 	editor.selected = world.bases[0].id
 	editor._refresh()
 	await process_frame
