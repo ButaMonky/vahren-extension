@@ -63,6 +63,16 @@ func _author(folder: String) -> void:
 	await process_frame
 	_check(editor.doc.data.factions.is_empty() and FileAccess.file_exists(blank_path), "空の下書きも保存して開き直せる")
 
+	_press(editor, "イベントを作る")
+	var event_editor := editor.get_child(editor.get_child_count() - 1)
+	_press(event_editor, "イベントを足す")
+	_pick(event_editor._new_kind, "戦闘")
+	_press(event_editor, "場面を足す")
+	_check(event_editor._status.text.contains("先に出撃先の拠点") and editor.doc.data.events[0].nodes.size() == 2,
+		"空の作品で出撃先がなければ、必要な操作を案内して場面を増やさない")
+	_press(event_editor, "地図に戻る")
+	await process_frame
+
 	if not _check(_press(editor, "勢力…"), "勢力を編集する画面がある"):
 		return
 	var faction_editor := _latest(editor, "AcceptDialog")
