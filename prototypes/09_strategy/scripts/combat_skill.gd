@@ -15,6 +15,8 @@ const HEAL_AMOUNT_MAX := 10000.0
 const MUZZLE_OFFSET_MAX := 128.0
 const BEAM_WIDTH_MAX := 8.0
 const BEAM_OFFSET_MAX := 4.0
+const BEAM_PARTICLE_PHASES := {"launch": "発射の粒子", "hit": "命中の粒子"}
+const ParticlePresets := preload("res://scripts/strategy/cutscene_particle_presets.gd")
 const VOLLEY_SHOT_COUNT_MAX := 8
 const VOLLEY_DEFAULT := {"windup": 0.35, "shot_count": 3, "shot_interval": 0.20, "recovery": 0.45}
 const VOLLEY_KINDS := ["homing_shot", "piercing_shot", "ricochet_shot", "chain_shot"]
@@ -159,6 +161,8 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	if value.get("kind") != "instant_beam" and value.has("projectile_muzzle") and (not supports_volley(String(value.get("kind", ""))) or
 			not _valid_muzzle(value.projectile_muzzle)):
 		return false
+	if value.has("beam_particles") and not _valid_beam_particles(value):
+		return false
 	match value.get("kind"):
 		"homing_shot":
 			return _valid_projectile(value)
@@ -201,6 +205,26 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 
 
 # 入力された秒と発射数を検査する。旧来の技ではこの設定自体を省略する。
+# 演出の衝突形状は場面の絶対位置を使うので、戦場の発射点・足元に置く粒子には持ち込まない。
+static func beam_particle_problem(preset: Variant) -> String:
+	var problem := ParticlePresets.validate(preset)
+	if not problem.is_empty():
+		return problem
+	if not preset.emitter.get("colliders", []).is_empty():
+		return "演出用の衝突形状を持つプリセットは技に使えません。"
+	return ""
+
+
+static func _valid_beam_particles(value: Dictionary) -> bool:
+	var presets: Variant = value.beam_particles
+	if value.get("kind") != "instant_beam" or not presets is Dictionary:
+		return false
+	for phase: Variant in presets:
+		if not BEAM_PARTICLE_PHASES.has(phase) or not beam_particle_problem(presets[phase]).is_empty():
+			return false
+	return true
+
+
 static func _valid_volley(value: Variant) -> bool:
 	return value is Dictionary and _within(value.get("windup"), 0.0, 10.0) \
 		and _whole_within(value.get("shot_count"), 1, VOLLEY_SHOT_COUNT_MAX) \
@@ -242,6 +266,7 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	copy.erase("homing_shot")
 	copy.erase("piercing_shot")
 	copy.erase("instant_beam")
+	copy.erase("beam_particles")
 	copy.erase("ricochet_shot")
 	copy.erase("chain_shot")
 	copy.erase("projectile_volley")
@@ -268,6 +293,8 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 		"instant_beam":
 			copy["instant_beam"] = {"width": skill.width, "forward": skill.projectile_muzzle.forward,
 				"side": skill.projectile_muzzle.side}
+			if not skill.get("beam_particles", {}).is_empty():
+				copy["beam_particles"] = skill.beam_particles.duplicate(true)
 		"ricochet_shot":
 			copy["ricochet_shot"] = {"speed": skill.speed, "distance": skill.distance,
 				"max_bounces": int(skill.get("max_bounces", RICOCHET_BOUNCES_DEFAULT))}

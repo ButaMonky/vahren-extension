@@ -1086,6 +1086,8 @@ func _show_skill(id: String) -> void:
 		_add_summon_picker(grid, skill, preview)
 	if Skill.accepts_on_hit(skill.kind):
 		_add_on_hit_picker(grid, skill)
+	if beam:
+		_add_beam_particle_settings(grid, skill)
 	preview.custom_minimum_size.y = 142 if area or ground or beam else 126 if skill.kind in ["ally_heal", "ricochet_shot", "chain_shot"] else 104
 	var seek := HSlider.new()
 	var volley_timeline: VolleyTimeline
@@ -1145,6 +1147,57 @@ func _show_skill(id: String) -> void:
 			if volley_timeline != null:
 				volley_timeline.queue_redraw()
 			edited.emit())
+
+
+# 登録済みのプリセットを発射と命中へ別々に写す。元のライブラリを持たない環境でも同じ技を使える。
+func _add_beam_particle_settings(grid: GridContainer, skill: Dictionary) -> void:
+	var presets: Array = Skill.ParticlePresets.library().presets
+	for phase: String in Skill.BEAM_PARTICLE_PHASES:
+		var label := Label.new()
+		label.text = Skill.BEAM_PARTICLE_PHASES[phase]
+		grid.add_child(label)
+		var options := OptionButton.new()
+		options.name = "BeamLaunchParticles" if phase == "launch" else "BeamHitParticles"
+		options.fit_to_longest_item = false
+		options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		options.tooltip_text = "選んだ設定を技に保存します。"
+		options.add_item("なし")
+		options.set_item_metadata(0, {})
+		var saved: Dictionary = skill.get("beam_particles", {}).get(phase, {})
+		var selected := 0
+		for preset: Dictionary in presets:
+			var option := options.item_count
+			var problem := Skill.beam_particle_problem(preset)
+			options.add_item(preset.name)
+			options.set_item_metadata(option, preset)
+			if not problem.is_empty():
+				options.set_item_disabled(option, true)
+				options.get_popup().set_item_tooltip(option, problem)
+			elif preset == saved:
+				selected = option
+		if not saved.is_empty() and selected == 0:
+			selected = options.item_count
+			options.add_item("%s（作品に保存済み）" % saved.name)
+			options.set_item_metadata(selected, saved)
+		options.select(selected)
+		options.item_selected.connect(_set_beam_particles.bind(options, skill, phase))
+		grid.add_child(options)
+
+
+func _set_beam_particles(index: int, options: OptionButton, skill: Dictionary, phase: String) -> void:
+	var preset: Dictionary = options.get_item_metadata(index)
+	var settings: Dictionary = skill.get("beam_particles", {})
+	if preset.is_empty():
+		settings.erase(phase)
+	elif Skill.beam_particle_problem(preset).is_empty():
+		settings[phase] = preset.duplicate(true)
+	else:
+		return
+	if settings.is_empty():
+		skill.erase("beam_particles")
+	else:
+		skill.beam_particles = settings
+	edited.emit()
 
 
 func _add_volley_settings(skill: Dictionary, seek: HSlider, timeline: VolleyTimeline) -> void:
