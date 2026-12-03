@@ -32,12 +32,12 @@
 ## 4. 仕様の判断
 
 - 任意の `angle_correction` をパーツまたはメッシュ頂点に保存する。値は入力の骨と、角度・二軸のずれ・補間を2〜16点。画像全体は px、頂点は画像の横幅・高さに対する割合。手前・奥の画像に同じ設定を使う。
-- 基準姿勢との差を ±180° の局所角度として扱い、設定した範囲の外では端の値を使う。補間は直線と、始まり・終わり・両端を緩める設定。±180°をまたぐ動きを連続にしたいときは両側の値をそろえる。
+- 基準姿勢との差を ±180° の局所角度として扱い、設定した範囲の外では端の値を使う。入力の度数を維持し、数値の往復変換で正負の端を取り違えないようにした。補間は直線と、始まり・終わり・両端を緩める設定。±180°をまたぐ動きを連続にしたいときは両側の値をそろえる。
 - `MotionRig.correction_angle(degrees, rest_degrees)` は局所角度を基準との差にする。`angle_correction_problem(rule, bones, limit)` は入力の骨と曲線を検査する。`MotionRig.sample` の最後の引数で下見の補正の有無を切り替えられる。既存の呼び出しは補正済みを受け取る。
 
 ## 5. 試験
 
-Windows、Godot 4.7.2、OpenGL 3、1920 × 1080。補正の実装前は専用計算試験の6項目が失敗した。差分、頂点、待機と歩行の混合、入力の検査で再現した。
+Windows、Godot 4.7.2、OpenGL 3、1920 × 1080。補正の実装前は専用計算試験の6項目が失敗した。差分、頂点、待機と歩行の混合、入力の検査で再現した。レビューで追加した試験は修正前19成功・1失敗。基準30°の局所210°を、制作画面と同じ正の180°として描くことを確認した。表は修正後の6本を試験用コピーで再実行した結果。
 
 ~~~powershell
 ./tools/run_tests.ps1 -Tests @('check_motion_angle_corrections','editor_motion_angle_corrections','editor_motion_mesh_topology','editor_motion_multipart_assets','check_motion_locomotion_pose','editor_projectile_muzzle')
@@ -45,8 +45,8 @@ Windows、Godot 4.7.2、OpenGL 3、1920 × 1080。補正の実装前は専用計
 
 | 試験 | 成功 | 失敗 |
 |---|---:|---:|
-| `check_motion_angle_corrections` | 16 | 0 |
-| `editor_motion_angle_corrections` | 24 | 0 |
+| `check_motion_angle_corrections` | 20 | 0 |
+| `editor_motion_angle_corrections` | 25 | 0 |
 | `editor_motion_mesh_topology` | 44 | 0 |
 | `editor_motion_multipart_assets` | 34 | 0 |
 | `check_motion_locomotion_pose` | 32 | 0 |
@@ -60,4 +60,7 @@ Windows、Godot 4.7.2、OpenGL 3、1920 × 1080。補正の実装前は専用計
 2. 「角度補正の曲線…」を開き、角度を読む骨、角度、横・縦のずれ、補間を設定する。
 3. 「動き」で再生位置を前後へ動かし、「下見に角度補正を反映」を切り替える。右欄の角度とキャンバスの頂点番号で確認する。
 
-コミット `Drive clothing and mesh offsets from local bone angles`
+コミット
+
+- `Drive clothing and mesh offsets from local bone angles`
+- `Keep authored degrees at the correction seam`

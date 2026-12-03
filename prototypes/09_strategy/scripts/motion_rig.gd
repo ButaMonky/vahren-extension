@@ -752,9 +752,15 @@ static func _sample_pose(data: Dictionary, clip: Dictionary, elapsed: float, fac
 		if not driver_angles.has(id):
 			var rest: Dictionary = definitions[id]
 			var lanes: Dictionary = tracks.get(id, {})
-			var walk_lanes: Dictionary = walk_tracks.get(id, {})
-			var angle := _sample_rotation(rest, lanes, elapsed, walk_lanes, walk_time, walk_weight)
-			driver_angles[id] = correction_angle(rad_to_deg(angle), float(rest.get("rotation", 0.0)))
+			var degrees := _channel(rest, lanes, "rotation", elapsed)
+			if walk_weight > 0.0:
+				var walking := _channel(rest, walk_tracks.get(id, {}), "rotation", walk_time)
+				var turn := fmod(walking - degrees, 360.0)
+				# 本体と同じ回り方を使い、補正に渡す度数の境目は往復変換で越えない。
+				var rendered_turn := rad_to_deg(angle_difference(deg_to_rad(degrees), deg_to_rad(walking)))
+				turn += roundf((rendered_turn - turn) / 360.0) * 360.0
+				degrees += turn * walk_weight
+			driver_angles[id] = correction_angle(degrees, float(rest.get("rotation", 0.0)))
 		return driver_angles[id]
 	var spear_config: Dictionary = clip.get("spear", {})
 	var spear := _sample_spear(spear_config, bones, elapsed, locked_target)
@@ -832,9 +838,12 @@ static func _sample_pose(data: Dictionary, clip: Dictionary, elapsed: float, fac
 
 # 行列ではなく局所回転を使う。親や負の倍率によって基準が変わることはない。
 static func correction_angle(degrees: float, rest_degrees: float) -> float:
-	var difference := degrees - rest_degrees
-	var wrapped := wrapf(difference, -180.0, 180.0)
-	return 180.0 if wrapped == -180.0 and difference > 0.0 else wrapped
+	var difference := fmod(degrees - rest_degrees, 360.0)
+	if difference > 180.0:
+		return difference - 360.0
+	if difference < -180.0:
+		return difference + 360.0
+	return difference
 
 
 static func _correction_at(keys: Array, angle: float) -> Vector2:

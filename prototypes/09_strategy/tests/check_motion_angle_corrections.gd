@@ -57,8 +57,37 @@ func _initialize() -> void:
 	_check(not Rig.validate(malformed).is_empty(), "同じ角度や非有限値を許さない")
 	_check(Rig.validate(source).is_empty() and old.parts[0].transform.origin == straight.parts[0].transform.origin,
 		"補正を持たない旧データはそのまま描ける")
+	_seam()
 	print("角度補正　成功 %d、失敗 %d" % [_ok, _ng])
 	quit(int(_ng > 0))
+
+
+# 境目をまたいだ直後のキーは反対側に行く。度とラジアンの往復だけで曲線をまたがない。
+func _seam() -> void:
+	var data := specimen()
+	data.parts[0].angle_correction.keys = [[-180, [-24, 0], "linear"], [180, [24, 0], "linear"]]
+	var elbow: Dictionary = data.bones[1]
+	var lane: Dictionary = data.clips.idle.tracks.elbow
+	elbow.rotation = 30
+	lane.rotation = [[0, 210.0]]
+	_check(Rig.correction_angle(210.0, 30.0) == 180.0
+		and Rig.sample(data, "idle", 0).parts[0].transform.origin.x == 24.0,
+		"基準30°の局所210°は、画面の入力も画像の評価も正の180°")
+	lane.rotation = [[0, 210.000001]]
+	var beyond: float = Rig.sample(data, "idle", 0).parts[0].transform.origin.x
+	lane.rotation = [[0, 209.999999]]
+	var before: float = Rig.sample(data, "idle", 0).parts[0].transform.origin.x
+	_check(beyond < -23.9 and before > 23.9, "正の境目の両側にある異なる角度を区別する")
+	elbow.rotation = -30
+	lane.rotation = [[0, -210.0]]
+	_check(Rig.correction_angle(-210.0, -30.0) == -180.0
+		and Rig.sample(data, "idle", 0).parts[0].transform.origin.x == -24.0,
+		"基準−30°の局所−210°では負の180°を使う")
+	elbow.rotation = 30
+	lane.rotation = [[0, 190.0]]
+	data.clips.walk.tracks.elbow.rotation = [[0, -130.0]]
+	_check(Rig.sample_locomotion(data, 0, "near", 0.5).parts[0].transform.origin.x == 24.0,
+		"歩行へ混ぜた途中でも短い経路の正の180°を使う")
 
 
 static func specimen() -> Dictionary:

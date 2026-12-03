@@ -134,6 +134,7 @@ func _author(source: String, output: String, receiver: String) -> String:
 	_check(_near(await _studio_pixel(maker, Vector2(32, -30)), FAR),
 		"奥向きでも独自の支点を持つ袖口が同じ角度の補正を受ける")
 	maker._change_facing("near")
+	await _verify_seam(maker, list)
 	var capture := OS.get_environment("VAHREN_ANGLE_CORRECTIONS_CAPTURE")
 	if not capture.is_empty():
 		await RenderingServer.frame_post_draw
@@ -148,6 +149,24 @@ func _author(source: String, output: String, receiver: String) -> String:
 		and _near(await _studio_pixel(maker, stretched), SLEEVE), "移設版を開き直して両方の補正を描く")
 	editor.free()
 	return relocated if FileAccess.file_exists(relocated) else ""
+
+
+# 既存の局所キーだけを読み込んだ別の姿勢を使い、数値欄と画素を照合する。
+func _verify_seam(maker: Maker, list: ItemList) -> void:
+	var original := maker.draft
+	var draft := original.duplicate(true)
+	draft.bones[1].rotation = 30
+	draft.clips.idle.tracks.elbow.rotation = [[0, 210.0]]
+	draft.parts[0].angle_correction.keys = [[-180, [-24, 0], "linear"], [180, [24, 0], "linear"]]
+	maker.draft = draft
+	_select_part(list, "cuff")
+	var angle := maker.find_child("MotionAngleReadout", true, false) as Label
+	_check(angle != null and angle.text.contains("elbow  180.0°")
+		and _near(await _studio_pixel(maker, Vector2(24, -30)), CUFF),
+		"局所210°と基準30°の差を正の180°と表示し、その端の画像を描く")
+	maker.draft = original
+	_select_part(list, "sleeve")
+	_choose(maker, "MotionAngleTarget", "0")
 
 
 func _battle(path: String, initial: Dictionary) -> void:
