@@ -777,7 +777,7 @@ func _resume_story_battle() -> void:
 	_open_story(String(core.story.get("event", "")), core.story, won)
 
 
-func _open_story(id: String, previous := {}, outcome: Variant = null) -> void:
+func _open_story(id: String, previous := {}, outcome: Variant = null, carried := {}) -> void:
 	var event: Dictionary = {}
 	for candidate: Dictionary in core.scenario.get("events", []):
 		if candidate.id == id:
@@ -795,12 +795,14 @@ func _open_story(id: String, previous := {}, outcome: Variant = null) -> void:
 		_close_story()
 		hint.text = "出撃先：%s" % core.bases.get(target, {}).get("name", target))
 	_story_view.finished.connect(func():
-		var next := String(event.get("next_event", "")) if _story_view.flow.problem.is_empty() else ""
+		var exit := _story_view.flow.chapter_exit(event)
+		var next: String = exit.get("event", "")
 		core.story = {}
 		_close_story()
 		if not next.is_empty():
-			_open_story(next))
-	_story_view.begin(event, {"faction": core.player_faction()}, previous)
+			_open_story(next, {}, null, exit.get("facts", {})))
+	var facts := carried.merged({"faction": core.player_faction()}, true)
+	_story_view.begin(event, facts, previous)
 	if outcome is bool:
 		_story_view.resolve_battle(outcome)
 

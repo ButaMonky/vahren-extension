@@ -166,7 +166,7 @@ func _rebuild() -> void:
 	for e: Dictionary in scenario.events:
 		if e.id != event.id:
 			chapters[e.id] = e.get("name", e.id)
-	_picker("結末の後に開くイベント", chapters, event.get("next_event", ""), func(id: String): event.next_event = id)
+	_picker("イベント共通の次章", chapters, event.get("next_event", ""), func(id: String): event.next_event = id)
 	for side: Dictionary in scenario.get("factions", []):
 		if side.get("neutral", false):
 			continue
@@ -229,6 +229,19 @@ func _rebuild() -> void:
 			_link(n, "負けた後", "lose")
 		"end":
 			_multiline("結末", n.get("text", ""), func(t: String): n.text = t)
+			var endings := {null: "イベント共通の設定を使う", "": "この結末で終える"}
+			for id: String in chapters:
+				if not id.is_empty():
+					endings[id] = chapters[id]
+			_picker("この結末の次章", endings, n.get("next_event"), _set_ending_chapter.bind(n)).name = &"EndingNextEvent"
+
+
+# 共通を選んだ結末は設定自体を消し、終了を選んだ結末は空の行き先を保存する。
+func _set_ending_chapter(id: Variant, node: Dictionary) -> void:
+	if id == null:
+		node.erase("next_event")
+	else:
+		node.next_event = id
 
 
 func _node_options() -> Dictionary:
@@ -282,16 +295,36 @@ func _play() -> void:
 		_status.text = invalid
 		return
 	_shot.pause()
-	_preview = Player.new()
-	_preview.preview = true
-	add_child(_preview)
-	_preview.finished.connect(_close_preview)
 	var side := ""
 	for f: Dictionary in scenario.factions:
 		if not f.get("neutral", false):
 			side = f.id
 			break
-	_preview.begin(event, {"faction": side})
+	_preview_chapter(event, {"faction": side})
+
+
+# 実際の物語と同じ次章へ下見をつなぐ。
+func _preview_chapter(event: Dictionary, facts: Dictionary) -> void:
+	_preview = Player.new()
+	_preview.preview = true
+	add_child(_preview)
+	_preview.finished.connect(_continue_preview.bind(event))
+	_preview.begin(event, facts)
+
+
+func _continue_preview(event: Dictionary) -> void:
+	var exit := _preview.flow.chapter_exit(event)
+	var next: String = exit.get("event", "")
+	var facts: Dictionary = exit.get("facts", {})
+	facts = facts.merged({"faction": _preview.flow.context.get("faction", "")})
+	_close_preview()
+	if next.is_empty():
+		return
+	for chapter: Dictionary in scenario.events:
+		if chapter.id == next:
+			_preview_chapter(chapter, facts)
+			return
+	_status.text = "次の章が見つかりません。"
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -349,14 +382,15 @@ func _multiline(label: String, value: String, callback: Callable) -> void:
 	_fields.add_child(edit)
 
 
-func _picker(label: String, values: Dictionary, current: String, callback: Callable) -> void:
+func _picker(label: String, values: Dictionary, current: Variant, callback: Callable) -> OptionButton:
 	_label(_fields, label)
 	var menu := OptionButton.new()
 	var ids := values.keys()
-	for id: String in ids:
+	for id: Variant in ids:
 		menu.add_item(values[id])
 	menu.select(ids.find(current))
 	menu.item_selected.connect(func(i: int):
 		callback.call(ids[i])
 		_changed())
 	_fields.add_child(menu)
+	return menu

@@ -192,6 +192,9 @@ static func _validate_events(value: Dictionary, bases: Dictionary) -> String:
 	for entry: Dictionary in events:
 		if not _optional_base(entry, "next_event", ids):
 			return "結末の後に開くイベントが見つかりません。"
+		for node: Dictionary in entry.nodes:
+			if node.kind == "end" and (not _optional_base(node, "next_event", ids) or node.get("next_event") == entry.id):
+				return "イベント「%s」の結末「%s」の次の章を確認してください。" % [entry.id, node.id]
 	for id: Variant in intro.values():
 		if not ids.has(id):
 			return "勢力ごとの最初のイベントが見つかりません。"
