@@ -48,6 +48,7 @@ var _grid_layer: GridLayer
 var _hp_layer: HpLayer
 var _homing_layer: HomingLayer
 var _piercing_layer: StraightBoltLayer
+var _beam_layer: InstantBeamLayer
 var _ricochet_layer: StraightBoltLayer
 var _chain_layer: ChainBoltLayer
 var _volley_layer: VolleyLayer
@@ -302,6 +303,65 @@ class StraightBoltLayer extends Node2D:
 			draw_line(tail, tip, colors[0], 7.0, true)
 			draw_line(tail, tip, colors[1], 2.5, true)
 			draw_circle(tip, 2.5, colors[2], true, -1, true)
+
+
+# 同じ刻みで届いた発射点・終点・幅を地図へ投影して、短い残光を描く。
+class InstantBeamLayer extends Node2D:
+	const LIFE := 0.14
+	const END_STEPS := 10
+	var view
+	var flashes: Array[Dictionary] = []
+	var _last_tick := -1
+
+	# 描画より速く戦闘が進んでも、各刻みの光線を受け取る。
+	func on_step() -> void:
+		var tick: int = view.sim.tick
+		if _last_tick == tick:
+			return
+		_last_tick = tick
+		var raw: PackedFloat32Array = view.sim.native.get_instant_beams()
+		for i in range(0, raw.size(), 6):
+			flashes.append({"start": Vector2(raw[i + 1], raw[i + 2]), "end": Vector2(raw[i + 3], raw[i + 4]),
+				"width": raw[i + 5], "left": LIFE})
+		if not raw.is_empty():
+			queue_redraw()
+
+	# 判定後の残光だけを時間で消す。
+	func advance(delta: float) -> void:
+		if flashes.is_empty():
+			return
+		for i in range(flashes.size() - 1, -1, -1):
+			flashes[i].left -= minf(delta, LIFE * 0.5)
+			if flashes[i].left <= 0.0:
+				flashes.remove_at(i)
+		queue_redraw()
+
+	# 地形の高低があっても、光線の軸は発射点の高さを保つ。
+	func _draw() -> void:
+		for flash: Dictionary in flashes:
+			var start: Vector2 = flash.start
+			var end: Vector2 = flash.end
+			var heading := (end - start).normalized()
+			var height: float = view.renderer.ground_at(
+				clampf(start.x, 0.0, float(view.sim.map.width) - 0.01),
+				clampf(start.y, 0.0, float(view.sim.map.height) - 0.01))
+			var start_screen := _point(start, height)
+			var end_screen := _point(end, height)
+			var radius := float(flash.width) * 0.5
+			var boundary := PackedVector2Array()
+			for cap in 2:
+				var center := end if cap == 0 else start
+				for j in range(END_STEPS + 1):
+					var angle := PI * (float(cap) + float(j) / END_STEPS - 0.5)
+					boundary.append(_point(center + heading.rotated(angle) * radius, height))
+			var opacity := float(flash.left) / LIFE
+			draw_colored_polygon(boundary, Color(0.26, 0.82, 1.0, opacity * 0.62))
+			draw_line(start_screen, end_screen, Color(0.83, 0.99, 1.0, opacity), 2.0, true)
+			draw_circle(start_screen, 3.0, Color(0.83, 0.99, 1.0, opacity), true, -1.0, true)
+
+	# 直進弾の表示と同じ高さだけ発射点から持ち上げる。
+	func _point(point: Vector2, height: float) -> Vector2:
+		return view.world(point.x, point.y, height) - Vector2(0, 9)
 
 
 # 次の標的の方を向く連鎖弾を、他の方向付きの弾と同じ形で描く。
@@ -610,6 +670,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		ch.queue_free()
 	_homing_layer = null
 	_piercing_layer = null
+	_beam_layer = null
 	_ricochet_layer = null
 	_chain_layer = null
 	_volley_layer = null
@@ -692,6 +753,11 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		add_child(_homing_layer)
 	_piercing_layer = _add_straight_bolts("piercing_shot", &"get_piercing_shots",
 		[Color(0.86, 0.48, 0.19, 0.42), Color("#ffe6ae"), Color("#fff2cd")])
+	if sim.native.has_method("get_instant_beams") and sim.types.any(func(type: Dictionary) -> bool: return type.has("instant_beam")):
+		_beam_layer = InstantBeamLayer.new()
+		_beam_layer.view = self
+		_beam_layer.z_index = 3
+		add_child(_beam_layer)
 	_ricochet_layer = _add_straight_bolts("ricochet_shot", &"get_ricochet_shots",
 		[Color(0.39, 0.82, 0.64, 0.42), Color("#a0efd3"), Color("#dbffeb")])
 	_chain_layer = _add_straight_bolts("chain_shot", &"get_chain_shots",
@@ -1704,6 +1770,8 @@ func draw_patch(canvas: CanvasItem, rect: Rect2, depth: bool) -> void:
 
 func on_step() -> void:
 	batcher.consume_events()
+	if _beam_layer != null:
+		_beam_layer.on_step()
 	if _area_burst_layer != null and sim.area_pulses_enabled:
 		_area_burst_layer.on_step()
 	if _heal_layer != null:
@@ -1755,6 +1823,8 @@ func advance(delta: float) -> void:
 		_homing_layer.refresh()
 	if _piercing_layer != null:
 		_piercing_layer.refresh()
+	if _beam_layer != null:
+		_beam_layer.advance(delta)
 	if _ricochet_layer != null:
 		_ricochet_layer.refresh()
 	if _chain_layer != null:

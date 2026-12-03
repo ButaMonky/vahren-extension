@@ -10,14 +10,44 @@ const Shot := preload("cutscene_editor.gd")
 const Composition := preload("cutscene_composition.gd")
 const Cuts := preload("cutscene_sample.gd")
 
+# 地図とイベント画面で、一つの作品の保存状態を共有する。
+class EditState:
+	var saved_shots := {}
+	var dirty_shots := {}
+	var other_dirty := false
+
+	# 演出の取り消しで、地図や会話の未保存の変更を消さない。
+	func is_dirty() -> bool:
+		return other_dirty or not dirty_shots.is_empty()
+
+	# 作品の保存に成功したら、新しい比較元に切り替える。
+	func mark_saved() -> void:
+		saved_shots.clear()
+		dirty_shots.clear()
+		other_dirty = false
+
+	# 削除後に同じIDで作られる場面へ、前の演出の保存状態を引き継がない。
+	func forget_shot(event_id: String, node_id: String) -> void:
+		var key := [event_id, node_id]
+		saved_shots.erase(key)
+		dirty_shots.erase(key)
+
+
 var scenario := {}
+var edit_state := EditState.new()
 var event_index := -1
 var node_index := -1
 var _events: OptionButton
 var _nodes: ItemList
 var _new_kind: OptionButton
 var _duplicate_event_button: Button
+var _delete_event_button: Button
+var _preview_faction: OptionButton
+var _play_button: Button
+var _play_scene_button: Button
+var _add_scene_button: Button
 var _duplicate_scene_button: Button
+var _delete_scene_button: Button
 var _fields: VBoxContainer
 var _status: Label
 var _shot: Shot
@@ -47,8 +77,24 @@ func _ready() -> void:
 	_button(bar, "イベントを足す", add_event)
 	_duplicate_event_button = _button(bar, "イベントを複製", duplicate_event)
 	_duplicate_event_button.name = &"StoryDuplicateEvent"
-	_button(bar, "下見", _play)
+	_delete_event_button = _button(bar, "イベントを削除…", _confirm_delete_event)
+	_delete_event_button.name = &"StoryDeleteEvent"
 	_button(bar, "地図に戻る", func(): close_requested.emit())
+	var preview_bar := HBoxContainer.new()
+	layout.add_child(preview_bar)
+	_label(preview_bar, "下見の勢力")
+	_preview_faction = OptionButton.new()
+	_preview_faction.name = &"PreviewFaction"
+	preview_bar.add_child(_preview_faction)
+	for faction: Dictionary in scenario.get("factions", []):
+		if not faction.get("neutral", false):
+			_preview_faction.add_item(faction.get("name", faction.id))
+			_preview_faction.set_item_metadata(_preview_faction.item_count - 1, faction.id)
+	if _preview_faction.item_count == 0:
+		_preview_faction.add_item("勢力なし")
+		_preview_faction.set_item_metadata(0, "")
+	_play_button = _button(preview_bar, "冒頭から下見", _play)
+	_play_scene_button = _button(preview_bar, "選んだ場面から下見", _play.bind(true))
 	var body := HSplitContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	layout.add_child(body)
@@ -66,10 +112,10 @@ func _ready() -> void:
 		_new_kind.add_item(Flow.NODE_KINDS[id])
 		_new_kind.set_item_metadata(_new_kind.item_count - 1, id)
 	create.add_child(_new_kind)
-	_button(create, "場面を足す", func(): add_node(String(_new_kind.get_selected_metadata())))
+	_add_scene_button = _button(create, "場面を足す", func(): add_node(String(_new_kind.get_selected_metadata())))
 	_duplicate_scene_button = _button(nav, "場面を複製", duplicate_scene)
 	_duplicate_scene_button.name = &"StoryDuplicateScene"
-	_button(nav, "この場面を削除…", _confirm_delete)
+	_delete_scene_button = _button(nav, "この場面を削除…", _confirm_delete)
 	var detail := HSplitContainer.new()
 	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_child(detail)
@@ -81,38 +127,54 @@ func _ready() -> void:
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_fields)
 	_shot = Shot.new()
-	_shot.edited.connect(_changed)
+	_shot.saved_shots = edit_state.saved_shots
+	_shot.edited.connect(_shot_changed)
 	detail.add_child(_shot)
 	_status = _label(layout, "", 16)
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	select_event(0 if not scenario.get("events", []).is_empty() else -1)
+	if edit_state.is_dirty():
+		_update_edit_status()
 
 
 func _event() -> Dictionary:
-	return scenario.events[event_index] if event_index >= 0 else {}
+	var events: Array = scenario.get("events", [])
+	return events[event_index] if event_index >= 0 and event_index < events.size() else {}
 
 
 func _node() -> Dictionary:
-	return _event().nodes[node_index] if node_index >= 0 else {}
+	var nodes: Array = _event().get("nodes", [])
+	return nodes[node_index] if node_index >= 0 and node_index < nodes.size() else {}
 
 
 func select_event(i: int, scene := 0) -> void:
-	event_index = i
-	_duplicate_event_button.disabled = i < 0
+	var events: Array = scenario.get("events", [])
+	event_index = i if i >= 0 and i < events.size() else -1
+	var no_event := event_index < 0
+	_duplicate_event_button.disabled = no_event
+	_delete_event_button.disabled = no_event
+	_preview_faction.disabled = no_event or _preview_faction.item_count <= 1
+	_play_button.disabled = no_event
+	_new_kind.disabled = no_event
+	_add_scene_button.disabled = no_event
 	_events.clear()
-	for event: Dictionary in scenario.get("events", []):
+	for event: Dictionary in events:
 		_events.add_item(event.get("name", event.id))
-	_events.select(i)
-	select_node(scene if i >= 0 else -1)
+	_events.select(event_index)
+	select_node(scene if not no_event else -1)
 
 
 func select_node(i: int) -> void:
-	node_index = i
-	_duplicate_scene_button.disabled = i < 0
+	var nodes: Array = _event().get("nodes", [])
+	node_index = i if i >= 0 and i < nodes.size() else -1
+	_play_scene_button.disabled = node_index < 0
+	_duplicate_scene_button.disabled = node_index < 0
+	_delete_scene_button.disabled = node_index < 0
 	_nodes.clear()
-	for node: Dictionary in _event().get("nodes", []):
+	for node: Dictionary in nodes:
 		_nodes.add_item("%s　%s" % [Flow.NODE_KINDS[node.kind], node.get("title", node.id)])
-	if i >= 0:
-		_nodes.select(i)
+	if node_index >= 0:
+		_nodes.select(node_index)
 	_rebuild()
 
 
@@ -144,6 +206,75 @@ func duplicate_event() -> void:
 	scenario.events.insert(index, copy)
 	select_event(index, node_index)
 	_changed()
+
+
+# 参照を外す手順を示し、削除できるイベントだけ確認窓を開く。
+func _confirm_delete_event() -> void:
+	var event := _event()
+	if event.is_empty():
+		return
+	var event_id: String = event.id
+	var reason := _event_delete_problem(event_id)
+	if not reason.is_empty():
+		_status.text = reason
+		return
+	var ask := ConfirmationDialog.new()
+	ask.name = &"ConfirmDeleteEvent"
+	ask.title = "イベントを削除"
+	ask.dialog_text = "「%s」を削除しますか？\nこのイベントに含まれる場面も削除します。" % event.get("name", event_id)
+	ask.get_ok_button().text = "削除"
+	ask.get_cancel_button().text = "キャンセル"
+	add_child(ask)
+	ask.confirmed.connect(func():
+		_delete_event(event_id)
+		ask.queue_free())
+	ask.canceled.connect(ask.queue_free)
+	ask.popup_centered()
+
+
+# 確認を開いたときのIDから行を探し直し、残った参照をもう一度確かめる。
+func _delete_event(event_id: String) -> void:
+	var events: Array = scenario.get("events", [])
+	var at := events.find_custom(func(event: Dictionary) -> bool: return event.id == event_id)
+	if at < 0:
+		return
+	var reason := _event_delete_problem(event_id)
+	if not reason.is_empty():
+		_status.text = reason
+		return
+	var removed: Dictionary = events.pop_at(at)
+	select_event(mini(at, events.size() - 1))
+	for node: Dictionary in removed.nodes:
+		if node.kind == "shot":
+			edit_state.forget_shot(event_id, node.id)
+	_changed()
+
+
+# イベントを削除しても残る参照だけを調べ、参照元と変更する項目を示す。
+func _event_delete_problem(event_id: String) -> String:
+	var intros: Dictionary = scenario.get("intro_events", {})
+	for faction_id: String in intros:
+		if intros[faction_id] != event_id:
+			continue
+		var title := faction_id
+		for faction: Dictionary in scenario.get("factions", []):
+			if faction.id == faction_id:
+				title = faction.get("name", faction_id)
+				break
+		return "勢力「%s」の開始イベントです。「%s で始めたときに開く」を外してから削除してください。" % [title, title]
+	for event: Dictionary in scenario.get("events", []):
+		if event.id == event_id:
+			continue
+		var title: String = event.get("name", event.id)
+		if event.get("next_event") == event_id:
+			return "「%s」の次章です。「イベント共通の次章」を変更してから削除してください。" % title
+		for node: Dictionary in event.get("nodes", []):
+			if node.kind == "end" and node.get("next_event") == event_id:
+				return "「%s ／ %s」の次章です。「この結末の次章」を変更してから削除してください。" % [title, node.get("title", node.id)]
+	var referring := Composition.event_referrer(scenario, event_id)
+	if not referring.is_empty():
+		return "「%s」の演出が参照しています。「演出の参照」の行き先を変更するか、トラックを外してから削除してください。" % referring
+	return ""
 
 
 # 別イベントを指す演出はそのまま。帯に埋め込んだ演出の内側も調べる。
@@ -215,6 +346,9 @@ func _rebuild() -> void:
 		_fields.remove_child(c)
 		c.queue_free()
 	_shot.hide()
+	var n := _node()
+	if n.get("kind") != "shot":
+		_shot.end_edit_session()
 	var event := _event()
 	if event.is_empty():
 		_label(_fields, "イベントを足して、会話や演出をつなぎます。", 16)
@@ -245,7 +379,6 @@ func _rebuild() -> void:
 			_changed())
 		_fields.add_child(enabled)
 	_fields.add_child(HSeparator.new())
-	var n := _node()
 	if n.is_empty():
 		return
 	_label(_fields, Flow.NODE_KINDS[n.kind] + "　" + n.id, 20)
@@ -345,39 +478,40 @@ func _confirm_delete() -> void:
 	ask.dialog_text = "選んだ場面を削除しますか？"
 	add_child(ask)
 	ask.confirmed.connect(func():
-		event.nodes.remove_at(node_index)
+		var removed: Dictionary = event.nodes.pop_at(node_index)
 		select_node(mini(node_index, event.nodes.size() - 1))
+		if removed.kind == "shot":
+			edit_state.forget_shot(event.id, removed.id)
 		_changed()
 		ask.queue_free())
 	ask.canceled.connect(ask.queue_free)
 	ask.popup_centered()
 
 
-func _play() -> void:
+# 冒頭と選択中の場面のどちらからでも、下見用の勢力で再生する。
+func _play(from_selected := false) -> void:
 	var event := _event()
-	if event.is_empty():
+	if event.is_empty() or is_instance_valid(_preview) or (from_selected and _node().is_empty()):
 		return
 	var invalid := Flow.validate(event)
 	if not invalid.is_empty():
 		_status.text = invalid
 		return
 	_shot.pause()
-	var side := ""
-	for f: Dictionary in scenario.factions:
-		if not f.get("neutral", false):
-			side = f.id
-			break
-	_preview_chapter(event, {"faction": side})
+	var entry: String = _node().id if from_selected else ""
+	_preview_chapter(event, {"faction": _preview_faction.get_selected_metadata()}, entry)
 
 
 # 実際の物語と同じ次章へ下見をつなぐ。
-func _preview_chapter(event: Dictionary, facts: Dictionary) -> void:
+func _preview_chapter(event: Dictionary, facts: Dictionary, entry := "") -> void:
 	_preview = Player.new()
 	_preview.project = scenario
 	_preview.preview = true
 	add_child(_preview)
 	_preview.finished.connect(_continue_preview.bind(event))
-	_preview.begin(event, facts)
+	# 途中開始には再開用の一時状態を渡す。台本の開始点は本番と共有している。
+	var previous := {"node": entry, "context": facts} if not entry.is_empty() else {}
+	_preview.begin(event, facts, previous)
 
 
 func _continue_preview(event: Dictionary) -> void:
@@ -407,9 +541,35 @@ func _close_preview() -> void:
 		_preview = null
 
 
-func _changed() -> void:
-	_status.text = "変更あり　地図に戻ってシナリオを保存"
+# 地図で保存した内容を、開いている演出の基準にもする。
+func mark_edit_saved() -> void:
+	_shot.mark_edit_saved(false)
+	if not _shot._origin.is_empty():
+		edit_state.dirty_shots.erase([_shot._origin.event, _shot._origin.node])
+	_update_edit_status()
+
+
+# 場面をまたいでも、ほかの場面の未保存状態を保つ。
+func _shot_changed() -> void:
+	var key := [_shot._origin.event, _shot._origin.node]
+	if _shot.is_edit_dirty():
+		edit_state.dirty_shots[key] = true
+	else:
+		edit_state.dirty_shots.erase(key)
+	_update_edit_status()
 	edited.emit()
+
+
+# 会話やイベント名など、演出の履歴に入らない変更を知らせる。
+func _changed() -> void:
+	edit_state.other_dirty = true
+	_update_edit_status()
+	edited.emit()
+
+
+# 保存済みの内容に戻ったときは、保存を促す表示も消す。
+func _update_edit_status() -> void:
+	_status.text = "変更あり　地図に戻ってシナリオを保存" if edit_state.is_dirty() else "変更なし"
 
 
 func _label(parent: Container, value: String, fs := 16) -> Label:

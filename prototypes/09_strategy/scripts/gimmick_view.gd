@@ -10,6 +10,7 @@
 # 時間は「ギミックが始まってからの秒」。計算の刻みから求めるので、一時停止・倍速にも合う。
 extends Node2D
 
+const GroundParticles := preload("gimmick_ground_particles.gd")
 const Keyframes := preload("res://scripts/keyframes.gd")
 const Library := preload("res://scripts/library.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
@@ -20,9 +21,13 @@ var sim
 var runner
 var camera: Camera2D
 var show_map_sprites := true
+var show_world_ground_particles := true
 var cutscene_preview_space: Control
 var _cutscene: CutsceneCanvas
 var _cutscene_item := -1
+var _cutscene_layer: CanvasLayer
+var _cutscene_cues: Array[Dictionary] = []
+var _cutscene_overlays: Dictionary = {}
 var _layer: CanvasLayer
 var _modulate: CanvasModulate
 var _flash: ColorRect
@@ -32,6 +37,10 @@ var _splash: GPUParticles2D
 var _splash_mat: ParticleProcessMaterial
 var _splash_pts: Array[Vector2] = []
 var _splash_hold := 0.0
+var _ground_drawer: GroundDrawer
+var _ground_tracks: Array[Dictionary] = []
+var _ground_poses: Array[Dictionary] = []
+var _ground_time := -INF
 var _items: Array = []         # 台本の各トラック {"g": 始まりの秒, "tr": トラック, ...動かす物}
 var _lightning: Array[Dictionary] = [] # 各台本の雷と対応する雷鳴
 var _seen_gimmicks := 0
@@ -41,6 +50,14 @@ var _tex := {}
 var _anims := {}
 var _sprite_textures := {}
 var _sounds := {}
+
+
+# 世界に置く描画面。下見の二画面とは論理上の粒だけを共有する。
+class GroundDrawer extends Node2D:
+	var draw_frame: Callable
+
+	func _draw() -> void:
+		draw_frame.call(self)
 
 
 class BoltDrawer extends Control:
@@ -68,12 +85,20 @@ func setup(p_view, p_camera: Camera2D, p_runner = null) -> void:
 	camera = p_camera
 	runner = p_runner if p_runner != null else sim.gimmicks
 	if _cutscene != null:
-		_cutscene.hide()
+		_pause_cutscene(_cutscene)
+	for canvas: CutsceneCanvas in _cutscene_overlays.values():
+		_pause_cutscene(canvas)
 	for ch in get_children():
 		ch.queue_free()
 	_cutscene = null
 	_cutscene_item = -1
+	_cutscene_layer = null
+	_cutscene_cues.clear()
+	_cutscene_overlays.clear()
 	_items.clear()
+	_ground_tracks.clear()
+	_ground_poses = []
+	_ground_time = -INF
 	_lightning.clear()
 	_fired.clear()
 	_seen_gimmicks = 0
@@ -103,6 +128,11 @@ func setup(p_view, p_camera: Camera2D, p_runner = null) -> void:
 	add.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
 	_flash.material = add
 	_layer.add_child(_flash)
+	_ground_drawer = GroundDrawer.new()
+	_ground_drawer.z_index = 2
+	_ground_drawer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_ground_drawer.draw_frame = _draw_world_ground_particles
+	add_child(_ground_drawer)
 	_append_active_gimmicks()
 
 
@@ -116,7 +146,9 @@ func _append_active_gimmicks() -> void:
 			if track.type == "sound_each_lightning":
 				thunder = track
 		var start: float = float(g["start"]) / float(runner.rate)
-		for tr in g["data"].get("tracks", []):
+		var tracks: Array = g["data"].get("tracks", [])
+		for index: int in tracks.size():
+			var tr: Dictionary = tracks[index]
 			var it := {"g": start, "tr": tr}
 			match String(tr["type"]):
 				"rain":
@@ -133,10 +165,18 @@ func _append_active_gimmicks() -> void:
 					add_child(p)
 					it["player"] = p
 				"particles":
-					var pp := _make_particles(String(tr["preset"]))
-					add_child(pp)
-					it["node"] = pp
-					it["ready"] = false
+					if GroundParticles.supports(String(tr.get("preset", ""))):
+						# 台本を単独で開いても、戦闘に重ねても同じ帯から同じ種を得る。
+						var seed := hash([g.data.get("name", ""), index])
+						var map_size := Vector2i(sim.map.width, sim.map.height)
+						it["ground_state"] = GroundParticles.prepare(tr, map_size, seed)
+						_ground_tracks.append(it)
+						_ground_time = -INF
+					else:
+						var pp := _make_fallback_particles()
+						add_child(pp)
+						it["node"] = pp
+						it["ready"] = false
 				"sprite":
 					var list: Array = []
 					var anim := String(tr["anim"])
@@ -173,33 +213,90 @@ func _append_active_gimmicks() -> void:
 					it["sprites"] = list
 				"cutscene":
 					if BattleCutscene.playable(tr.get("shot")):
-						it["cutscene_index"] = _items.size()
-						it["cutscene_start"] = start + maxf(0.0, float(tr.get("at", 0.0)))
+						_cutscene_cues.append({"index": _items.size(), "start": start + maxf(0.0, float(tr.get("at", 0.0))),
+							"length": float(tr.shot.duration), "order": BattleCutscene.layer_order(tr)})
 				"flood":
 					if bool(tr.get("splash", true)) and _splash == null:
 						_make_splash()
 			_items.append(it)
 
 
-# 重なるときは後から始まった演出を一つ表示する。同時なら後のトラックを上にする。
+# 画面の下見と通常戦闘で、同じ表示先に描く順で演出を並べる。
+func _update_cutscene_layers(at: float, play_audio: bool) -> void:
+	var active := BattleCutscene.active_layers(_cutscene_cues, at)
+	var legacy := -1
+	var legacy_time := 0.0
+	var wanted := {}
+	for cue: Dictionary in active:
+		if cue.order == null:
+			legacy = cue.index
+			legacy_time = at - cue.start
+		else:
+			wanted[cue.index] = true
+	if legacy != -1 or _cutscene_item != -1:
+		_update_cutscene(legacy, legacy_time, play_audio)
+	for index: int in _cutscene_overlays.keys():
+		if not wanted.has(index):
+			var canvas: CutsceneCanvas = _cutscene_overlays[index]
+			_pause_cutscene(canvas)
+			_cutscene_layer.remove_child(canvas)
+			canvas.queue_free()
+			_cutscene_overlays.erase(index)
+	var position := 1 if _cutscene != null else 0
+	for cue: Dictionary in active:
+		if cue.order == null:
+			continue
+		var index: int = cue.index
+		var canvas: CutsceneCanvas = _cutscene_overlays.get(index)
+		if canvas == null:
+			canvas = _add_cutscene_canvas(true)
+			canvas.present(_items[index].tr.shot)
+			_cutscene_overlays[index] = canvas
+		if canvas.get_index() != position:
+			_cutscene_layer.move_child(canvas, position)
+		position += 1
+		_place_cutscene(canvas)
+		canvas.seek(at - cue.start, play_audio)
+
+
+# 透過する演出では、入れ子の演出と同じ描き方で下の絵を見せる。
+func _add_cutscene_canvas(transparent: bool) -> CutsceneCanvas:
+	if _cutscene_layer == null:
+		_cutscene_layer = CanvasLayer.new()
+		_cutscene_layer.layer = 5
+		add_child(_cutscene_layer)
+	var canvas := CutsceneCanvas.new()
+	canvas._inside_composition = transparent
+	_cutscene_layer.add_child(canvas)
+	if not is_instance_valid(cutscene_preview_space):
+		canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	return canvas
+
+
+# 下見だけは地図編集の区画に収める。通常戦闘は画面全体を使う。
+func _place_cutscene(canvas: CutsceneCanvas) -> void:
+	if is_instance_valid(cutscene_preview_space):
+		var bounds := cutscene_preview_space.get_global_rect()
+		canvas.position = bounds.position
+		canvas.size = bounds.size
+
+
+# 中断や終了では絵を隠す前に音を止める。
+func _pause_cutscene(canvas: CutsceneCanvas) -> void:
+	canvas.seek(canvas.seconds, false)
+	canvas.hide()
+
+
+# 従来の演出は同じ表示部品を使い回す。重ねる演出より下に置く。
 func _update_cutscene(index: int, local_time: float, play_audio: bool) -> void:
 	if index == -1:
-		_cutscene.seek(_cutscene.seconds, false)
-		_cutscene.hide()
+		_pause_cutscene(_cutscene)
 		_cutscene_item = -1
 		return
 	if _cutscene == null:
-		var layer := CanvasLayer.new()
-		layer.layer = 5
-		add_child(layer)
-		_cutscene = CutsceneCanvas.new()
-		layer.add_child(_cutscene)
-		if not is_instance_valid(cutscene_preview_space):
-			_cutscene.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	if is_instance_valid(cutscene_preview_space):
-		var bounds := cutscene_preview_space.get_global_rect()
-		_cutscene.position = bounds.position
-		_cutscene.size = bounds.size
+		_cutscene = _add_cutscene_canvas(false)
+		_cutscene_layer.move_child(_cutscene, 0)
+	_place_cutscene(_cutscene)
 	if _cutscene_item != index:
 		_cutscene_item = index
 		_cutscene.present(_items[index].tr.shot)
@@ -211,12 +308,11 @@ func _update_cutscene(index: int, local_time: float, play_audio: bool) -> void:
 # t = 戦闘が始まってからの秒（計算の刻み＋端数）
 func update(t: float, delta: float, play_cutscene_audio := true) -> void:
 	_append_active_gimmicks()
+	_refresh_ground_particles(t)
 	var weather_strength := {}
 	var darken := 0.0
 	var tint := Color.WHITE
 	var shake := 0.0
-	var shown := -1
-	var cutscene_start := -INF
 	for it in _items:
 		var tr: Dictionary = it["tr"]
 		var tl: float = t - float(it["g"])
@@ -241,6 +337,8 @@ func update(t: float, delta: float, play_cutscene_audio := true) -> void:
 			"shake":
 				shake = maxf(shake, Keyframes.sample(tr["keys"], tl))
 			"particles":
+				if it.has("ground_state"):
+					continue
 				var pp: GPUParticles2D = it["node"]
 				var on: bool = tl >= float(tr["t0"]) and tl < float(tr["t1"])
 				if on and not it["ready"]:
@@ -252,14 +350,8 @@ func update(t: float, delta: float, play_cutscene_audio := true) -> void:
 			"sprite":
 				for sp in it["sprites"]:
 					_move_sprite(sp, tl, tr)
-			"cutscene":
-				if it.has("cutscene_index"):
-					var start: float = it.cutscene_start
-					if start >= cutscene_start and t >= start and t < start + float(tr.shot.duration):
-						cutscene_start = start
-						shown = it.cutscene_index
-	if shown != -1 or _cutscene_item != -1:
-		_update_cutscene(shown, t - cutscene_start, play_cutscene_audio)
+	if not _cutscene_cues.is_empty():
+		_update_cutscene_layers(t, play_cutscene_audio)
 	# 雷
 	var flash := 0.0
 	for i in _lightning.size():
@@ -401,51 +493,72 @@ func _make_splash() -> void:
 	add_child(_splash)
 
 
-# ---------- 粒子のひな形 ----------
-func _make_particles(preset: String) -> GPUParticles2D:
+# ---------- 土煙・土砂 ----------
+
+# 時刻が進んだ場合だけ論理上の粒を作り直す。停止中の実時間は使わない。
+func _refresh_ground_particles(seconds: float) -> void:
+	_ground_drawer.visible = show_world_ground_particles
+	var frame := snappedf(seconds, 0.000001)
+	if frame == _ground_time:
+		return
+	_ground_time = frame
+	var had_particles := not _ground_poses.is_empty()
+	_ground_poses = []
+	for entry: Dictionary in _ground_tracks:
+		_ground_poses.append_array(GroundParticles.sample_prepared(entry.ground_state, frame - float(entry.g)))
+	if had_particles or not _ground_poses.is_empty():
+		_ground_drawer.queue_redraw()
+
+
+# 真上・斜め・戦闘の描画が共用する、地面のマスと時間から決まる粒の状態。
+func ground_particle_poses() -> Array[Dictionary]:
+	return _ground_poses
+
+
+# 表示先の地面の投影だけを受け取り、見た目は共通の絵と軌跡を描く。
+func draw_ground_particles(node: Node2D, project: Callable, zoom := 1.0) -> void:
+	if _ground_poses.is_empty():
+		return
+	var puff: Texture2D = _tex["puff"]
+	var chunk: Texture2D = _tex["chunk"]
+	var puff_origin := -puff.get_size() * 0.5
+	var chunk_origin := -chunk.get_size() * 0.5
+	var feet := {}
+	for pose: Dictionary in _ground_poses:
+		if pose.color.a <= 0.0:
+			continue
+		var cell: Vector2 = pose.cell
+		if not feet.has(cell):
+			feet[cell] = project.call(cell.x, cell.y)
+		var size: float = pose.scale * zoom
+		var at: Vector2 = feet[cell] + pose.offset * zoom
+		node.draw_set_transform(at, pose.rotation, Vector2(size, size))
+		var dust: bool = pose.preset == "dust"
+		node.draw_texture(puff if dust else chunk, puff_origin if dust else chunk_origin, pose.color)
+	node.draw_set_transform(Vector2.ZERO)
+
+
+func _draw_world_ground_particles(node: Node2D) -> void:
+	draw_ground_particles(node, _particle_ground)
+
+
+# 戦場と単独の斜め表示では、その時刻の実際の地面を使って足元を投影する。
+func _particle_ground(x: float, y: float) -> Vector2:
+	return view.world(x, y, view.renderer.ground_at(x, y))
+
+
+# 手書き台本で未知のプリセットだったときの、従来の小さい粒。
+func _make_fallback_particles() -> GPUParticles2D:
 	var p := GPUParticles2D.new()
 	p.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	p.visibility_rect = Rect2(-8000, -8000, 16000, 16000)
 	p.emitting = false
 	p.z_index = 2
+	p.amount = 100
+	p.lifetime = 1.0
+	p.texture = _tex["drop"]
 	var m := ParticleProcessMaterial.new()
 	m.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINTS
-	match preset:
-		"dust":
-			p.amount = 420
-			p.lifetime = 2.6
-			p.texture = _tex["puff"]
-			m.direction = Vector3(0.4, -1, 0)
-			m.spread = 60.0
-			m.initial_velocity_min = 8
-			m.initial_velocity_max = 30
-			m.gravity = Vector3(6, -6, 0)
-			m.damping_min = 4
-			m.damping_max = 8
-			m.scale_min = 0.6
-			m.scale_max = 1.4
-			m.scale_curve = _curve([[0.0, 0.4], [1.0, 2.2]])
-			m.angle_min = -180
-			m.angle_max = 180
-			m.color_ramp = _ramp([[0.0, Color(0.62, 0.52, 0.40, 0.0)], [0.12, Color(0.58, 0.49, 0.38, 0.55)], [1.0, Color(0.5, 0.46, 0.42, 0.0)]])
-		"debris":
-			p.amount = 260
-			p.lifetime = 1.1
-			p.texture = _tex["chunk"]
-			m.direction = Vector3(1, -0.6, 0)
-			m.spread = 35.0
-			m.initial_velocity_min = 50
-			m.initial_velocity_max = 140
-			m.gravity = Vector3(0, 380, 0)
-			m.scale_min = 0.6
-			m.scale_max = 1.5
-			m.angular_velocity_min = -400
-			m.angular_velocity_max = 400
-			m.color_ramp = _ramp([[0.0, Color(0.42, 0.32, 0.22, 1.0)], [0.8, Color(0.36, 0.28, 0.2, 1.0)], [1.0, Color(0.36, 0.28, 0.2, 0.0)]])
-		_:
-			p.amount = 100
-			p.lifetime = 1.0
-			p.texture = _tex["drop"]
 	p.process_material = m
 	return p
 

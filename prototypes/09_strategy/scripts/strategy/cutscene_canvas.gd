@@ -13,6 +13,8 @@ const FRAME := Cuts.STAGE_SIZE
 const MID := FRAME / 2.0
 const SOURCE_BASE := "res://data/strategy/scenario.json"
 
+static var _caption_font: SystemFont
+
 var shot := {}
 var seconds := 0.0
 var _pose := {}
@@ -20,6 +22,7 @@ var _textures := {}
 var _rigs := {}
 var _sounds := {}
 var _playing := {}
+var _audio_origins := {}
 var _ripple_layer: Control
 var _ripples: Array[Dictionary] = []
 var _glow_layer: Control
@@ -32,6 +35,7 @@ var _grayscale_rect: ColorRect
 var _grayscale_material: ShaderMaterial
 var _captions: Control
 var _particle_texture: GradientTexture2D
+var _particle_births := {}
 var _composition_layer: Control
 var _portrait_layer: Control
 var _portrait_outputs := {}
@@ -42,7 +46,6 @@ var _foreground: Control
 var _compositions := {}
 var _composition_count := 0
 var _inside_composition := false
-var _composition_font: Font
 
 
 func _ready() -> void:
@@ -103,6 +106,7 @@ func present(document: Dictionary) -> void:
 	_textures.clear()
 	_rigs.clear()
 	_sounds.clear()
+	_particle_births.clear()
 	_drop_glow_scene()
 	_sync_compositions([], Vector2i.ZERO)
 	_sync_portrait_outputs([], Vector2i.ZERO, false)
@@ -116,7 +120,7 @@ func seek(time: float, playing := false) -> void:
 	var sounds: Array = []
 	var frame := _sample_frame(shot, at, [], sounds, playing, true)
 	_apply_frame(frame, _composition_resolution(frame.count))
-	_sync_audio(sounds, rewind)
+	_sync_audio(sounds, at, rewind)
 
 
 # 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
@@ -124,12 +128,13 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 	var pose := Cuts.sample(document, at)
 	if playing:
 		for sound: Dictionary in pose.audio:
-			if path.is_empty():
+			var playback_id: String = sound.get("playback_id", sound.id)
+			if path.is_empty() and playback_id == sound.id:
 				sounds.append(sound)
 			else:
-				var nested := sound.duplicate()
-				nested.id = path + [sound.id]
-				sounds.append(nested)
+				var keyed := sound.duplicate()
+				keyed.id = playback_id if path.is_empty() else path + [playback_id]
+				sounds.append(keyed)
 	var children: Array[Dictionary] = []
 	var count := 0
 	if draw_branch:
@@ -144,7 +149,7 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		var show_child := draw_branch and float(fragment.opacity) > 0.0 and _mask_available(mask)
 		if not playing and not show_child:
 			continue
-		var child_path := path + [fragment.id] if playing else []
+		var child_path := path + [fragment.get("playback_id", fragment.id)] if playing else []
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, playing, show_child)
 		if show_child:
 			children.append({"id": fragment.id, "frame": child, "mask": mask, "opacity": fragment.opacity})
@@ -161,14 +166,19 @@ func _composition_resolution(count: int) -> Vector2i:
 
 
 func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
-	var dirty := force or _visual_changed(frame.pose, frame.time)
+	var has_glow := _has_glow(frame.pose.glow_regions)
+	var births_changed := false
+	if has_glow:
+		_particle_births.clear()
+	else:
+		births_changed = _sync_particle_births(frame.pose.particles)
+	var dirty := force or births_changed or _visual_changed(frame.pose, frame.time)
 	seconds = frame.time
 	_pose = frame.pose
 	_composition_count = frame.count
 	if _particle_texture == null and not _pose.particles.is_empty():
 		_particle_texture = _make_particle_texture()
 	var had_glow := _glow_scene != null
-	var has_glow := _has_glow(_pose.glow_regions)
 	var child_changed := false
 	var portrait_changed := false
 	var layered := false
@@ -240,6 +250,23 @@ func _drop_glow_scene() -> void:
 	_ripple_layer.show()
 
 
+# 画面に出ている帯だけ出生時の値を保持する。停止中のキー編集も描き直しに反映する。
+func _sync_particle_births(frames: Array) -> bool:
+	if frames.is_empty():
+		_particle_births.clear()
+		return false
+	var active := {}
+	var changed := false
+	for track_frame: Dictionary in frames:
+		var cache: Cuts.ParticleBirths = _particle_births.get(track_frame.id)
+		if cache == null:
+			cache = Cuts.ParticleBirths.new()
+		changed = cache.update_track(track_frame.track) or changed
+		active[track_frame.id] = cache
+	_particle_births = active
+	return changed
+
+
 # 音だけが進む時や静止した絵では、GPUに子画面を描き直させない。
 func _visual_changed(pose: Dictionary, at: float) -> bool:
 	if _pose.is_empty() or pose.camera != _pose.camera:
@@ -256,7 +283,10 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 			var b: Dictionary = previous[i]
 			if a.id != b.id or a.source != b.source or a.pose != b.pose or a.track != b.track:
 				return true
-			if key == "portraits" and at != seconds and _portrait_uses_clock(a):
+			if key == "particles" and a.offset != b.offset:
+				return true
+			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
+					or (at != seconds and _portrait_uses_clock(a))):
 				return true
 			if key == "distortion_regions" and a.offset != b.offset and float(a.pose.amount) > 0.0 and float(a.pose.rate) != 0.0:
 				return true
@@ -311,7 +341,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool) 
 			if art_pose.has("clip_offset"):
 				art_pose = art_pose.duplicate()
 				art_pose.erase("clip_offset")
-			var signature := [frame.source, art_pose, frame.track.get("frame", {}).duplicate(), local_time, _pose.camera]
+			var signature := [frame.source, art_pose, frame.get("portrait_frame"), local_time, _pose.camera]
 			if entry.get("signature") != signature:
 				entry.signature = signature
 				entry.frame = frame
@@ -469,7 +499,6 @@ func _new_composition(resolution: Vector2i) -> SubViewport:
 	var surface := _new_surface(resolution)
 	var canvas = get_script().new()
 	canvas._inside_composition = true
-	canvas._composition_font = _composition_font if _composition_font != null else get_theme_default_font()
 	canvas._textures = _textures
 	canvas._rigs = _rigs
 	canvas.size = resolution
@@ -832,7 +861,8 @@ func _draw_particles(frame: Dictionary, world: Transform2D, stage: Rect2) -> voi
 		return
 	var dimensions := Vector2.ONE * diameter
 	var source_scale := _particle_texture.get_width() / diameter
-	for particle: Vector3 in Cuts.particle_points(frame):
+	var cache: Cuts.ParticleBirths = _particle_births.get(frame.id)
+	for particle: Vector3 in Cuts.particle_points(frame, cache):
 		if particle.z <= 0.0:
 			continue
 		var center := world * Vector2(particle.x, particle.y)
@@ -850,10 +880,14 @@ func _draw_particles(frame: Dictionary, world: Transform2D, stage: Rect2) -> voi
 
 # 字幕は白黒の処理より後に描き、ゲームと編集のどちらでも上に出す。
 func _draw_captions() -> void:
-	if _pose.is_empty():
+	if _pose.is_empty() or _pose.captions.is_empty():
 		return
+	# 戦略・戦闘・入れ子で、戦略画面と同じ候補順の字幕書体を共有する。
+	if _caption_font == null:
+		_caption_font = SystemFont.new()
+		_caption_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
 	_captions.draw_set_transform_matrix(_stage_view())
-	var font := _composition_font if _composition_font != null else get_theme_default_font()
+	var font := _caption_font
 	for frame: Dictionary in _pose.captions:
 		var p: Dictionary = frame.pose
 		var lines := String(p.text).split("\n")
@@ -892,7 +926,7 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 	# RGBだけを暗くする。絵の透明さや穴は描画元のまま残す。
 	var ink := Color(light, light, light, clampf(p.opacity, 0, 1))
 	var fitted_pose := view * pose_transform
-	var settings: Dictionary = frame.track.get("frame", {})
+	var settings: Dictionary = frame.get("portrait_frame", {})
 	var has_frame: bool = settings.get("mode", "none") != "none"
 	var limits := Rect2()
 	if has_frame:
@@ -1024,7 +1058,8 @@ static func load_audio(path: String) -> AudioStream:
 	return null
 
 
-func _sync_audio(frames: Array, rewind := false) -> void:
+# 同じ素材時刻が続く分割の境目は、再生中の音声プレーヤーを使い続ける。
+func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 	var active := {}
 	for frame: Dictionary in frames:
 		var path := Rig.image_path(SOURCE_BASE, frame.source)
@@ -1036,7 +1071,9 @@ func _sync_audio(frames: Array, rewind := false) -> void:
 		var offset: float = frame.offset
 		if stream.get_length() > 0.0 and offset >= stream.get_length():
 			continue
-		active[frame.id] = true
+		var origin := offset - at
+		var source_jumped := absf(float(_audio_origins.get(frame.id, origin)) - origin) > 0.000001
+		active[frame.id] = origin
 		var player: AudioStreamPlayer
 		if _playing.has(frame.id):
 			player = _playing[frame.id]
@@ -1047,10 +1084,11 @@ func _sync_audio(frames: Array, rewind := false) -> void:
 		if player.stream != stream:
 			player.stream = stream
 		player.volume_db = linear_to_db(maxf(0.0001, frame.pose.volume))
-		if rewind or not player.playing or absf(player.get_playback_position() - offset) > 0.25:
+		if rewind or source_jumped or not player.playing or absf(player.get_playback_position() - offset) > 0.25:
 			player.play(offset)
 	for id in _playing.keys():
 		if not active.has(id):
 			_playing[id].stop()
 			_playing[id].queue_free()
 			_playing.erase(id)
+	_audio_origins = active

@@ -18,6 +18,34 @@ static func resolve(shot: Dictionary, project: Dictionary, origin: Dictionary = 
 	return _resolve(shot, _index(project), [origin.get("event", ""), origin.get("node", "")])
 
 
+# 分割の候補を仮に置き、参照元も含めて正常だった場面が再生できることを確かめる。
+static func replacement_problem(shot: Dictionary, project: Dictionary, origin: Dictionary) -> String:
+	var indexed := _index(project)
+	var key := [origin.get("event", ""), origin.get("node", "")]
+	var problem: String = _resolve(shot, indexed, key).problem
+	if not problem.is_empty() or not indexed.has(key):
+		return problem
+
+	var before := indexed.duplicate()
+	var replacement: Dictionary = indexed[key].duplicate()
+	replacement.shot = shot
+	indexed[key] = replacement
+	var seen := {key: true}
+	var pending: Array[Array] = [key]
+	while not pending.is_empty():
+		var target: Array = pending.pop_back()
+		for ref_key: Array in indexed:
+			var entry: Dictionary = indexed[ref_key]
+			if seen.has(ref_key) or not _uses(entry.shot, target[0], target[1], 0):
+				continue
+			seen[ref_key] = true
+			pending.append(ref_key)
+			problem = _resolve(entry.shot, indexed, ref_key).problem
+			if not problem.is_empty() and _resolve(entry.shot, before, ref_key).problem.is_empty():
+				return "この分割で「%s」を再生できなくなります。%s" % [entry.label, problem]
+	return ""
+
+
 # 参照切れや循環があるとき、作品の検査から参照している場面を選べるようにする。
 static func issues(project: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
@@ -35,7 +63,15 @@ static func issues(project: Dictionary) -> Array[Dictionary]:
 # 他の場面から使われている演出を削除するときに、参照している場面を示す。
 static func referrer(project: Dictionary, event: String, node: String) -> String:
 	for entry: Dictionary in _index(project).values():
-		if _uses(entry.shot, [event, node], 0):
+		if _uses(entry.shot, event, node, 0):
+			return entry.label
+	return ""
+
+
+# イベントをまとめて消す場合は、同じイベントにある演出からの参照を除く。
+static func event_referrer(project: Dictionary, event: String) -> String:
+	for entry: Dictionary in _index(project).values():
+		if entry.event != event and _uses(entry.shot, event, "", 0):
 			return entry.label
 	return ""
 
@@ -126,15 +162,16 @@ static func _expand_track(track: Dictionary, indexed: Dictionary, active: Dictio
 	return result
 
 
-static func _uses(shot: Dictionary, target: Array, depth: int) -> bool:
+# 場面IDが空ならイベント全体を調べ、埋め込んだ演出の内側も探す。
+static func _uses(shot: Dictionary, event: String, node: String, depth: int) -> bool:
 	if depth > Cuts.COMPOSITION_MAX_DEPTH or not shot.get("tracks", []) is Array:
 		return false
 	for track: Variant in shot.get("tracks", []):
 		if not track is Dictionary or track.get("kind") != "composition":
 			continue
 		var ref: Variant = track.get("shot_ref")
-		if ref is Dictionary and [ref.get("event"), ref.get("node")] == target:
+		if ref is Dictionary and ref.get("event") == event and (node.is_empty() or ref.get("node") == node):
 			return true
-		if track.get("shot") is Dictionary and _uses(track.shot, target, depth + 1):
+		if track.get("shot") is Dictionary and _uses(track.shot, event, node, depth + 1):
 			return true
 	return false

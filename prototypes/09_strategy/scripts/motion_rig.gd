@@ -26,6 +26,9 @@ static func validate(data: Dictionary) -> String:
 		var id: String = bone.id
 		if parents.has(id) or not bone.get("parent", "") is String or not _valid_transform(bone):
 			return "ボーン %s の ID・親・座標を確認してください。" % id
+		var problem := joint_limit_error(bone)
+		if not problem.is_empty():
+			return problem
 		parents[id] = bone.get("parent", "")
 	var checked := {}
 	for id in parents:
@@ -66,6 +69,10 @@ static func validate(data: Dictionary) -> String:
 		var duration: Variant = clip.get("duration")
 		if not _finite_number(duration) or float(duration) <= 0.0 or not clip.get("loop", false) is bool:
 			return "動き %s の長さ・くり返しを確認してください。" % id
+		if id in ["idle", "walk"] and clip.has("blend_seconds"):
+			var seconds: Variant = clip.blend_seconds
+			if not _finite_number(seconds) or float(seconds) < 0.0 or float(seconds) > 1.0:
+				return "動き %s の切り替え時間には 0～1 秒を指定してください。" % id
 		var tracks: Variant = clip.get("tracks", {})
 		if not tracks is Dictionary:
 			return "動き %s のキーフレームを確認してください。" % id
@@ -101,6 +108,18 @@ static func _validate_image_variants(variants: Variant, parts: Dictionary, label
 
 static func _finite_number(value: Variant) -> bool:
 	return (value is int or value is float) and is_finite(float(value))
+
+
+# 保存時と手足の姿勢の計算時に、同じ範囲を受け付ける。
+static func joint_limit_error(bone: Dictionary) -> String:
+	if not bone.has("limit_min_deg") and not bone.has("limit_max_deg"):
+		return ""
+	var id: String = bone.get("id", "")
+	if not _finite_number(bone.get("limit_min_deg")) or not _finite_number(bone.get("limit_max_deg")):
+		return "ボーン %s の角度制限には下限と上限を数値で指定してください。" % id
+	if bone.limit_min_deg > bone.limit_max_deg:
+		return "ボーン %s の角度制限は下限を上限以下にしてください。" % id
+	return ""
 
 
 static func _valid_point(value: Variant) -> bool:
@@ -252,24 +271,138 @@ static func read_image(document_path: String, image: String) -> Texture2D:
 	return ImageTexture.create_from_image(drawable)
 
 
+# 付け替える骨の基準姿勢を新しい親の座標へ変換し、表現できる場合だけ反映する。
+static func reparent_rest(rig: Dictionary, bone_id: String, parent_id: String) -> String:
+	var records: Variant = rig.get("bones")
+	if not records is Array:
+		return "ボーンの一覧を確認してください。"
+	var definitions := {}
+	for bone: Variant in records:
+		if not bone is Dictionary or not _valid_id(bone.get("id")) or definitions.has(bone.id) \
+				or not bone.get("parent", "") is String or not _valid_transform(bone):
+			return "ボーンの ID・親・座標を確認してください。"
+		definitions[bone.id] = bone
+	if not definitions.has(bone_id):
+		return "付け替えるボーンが見つかりません。"
+	if not parent_id.is_empty() and not definitions.has(parent_id):
+		return "付け替え先の親が見つかりません。"
+	var bone: Dictionary = definitions[bone_id]
+	var ancestor := parent_id
+	var seen := {}
+	var singular_parent := false
+	while not ancestor.is_empty():
+		if ancestor == bone_id:
+			return "親子関係が循環するため、この親には付け替えられません。"
+		if seen.has(ancestor) or not definitions.has(ancestor):
+			return "付け替え先の親子関係を確認してください。"
+		seen[ancestor] = true
+		var definition: Dictionary = definitions[ancestor]
+		singular_parent = singular_parent or float(definition.get("scale_x", 1.0)) == 0.0 \
+			or float(definition.get("scale_y", 1.0)) == 0.0
+		ancestor = definition.get("parent", "")
+	if bone.get("parent", "") == parent_id:
+		return ""
+
+	var bones := {}
+	var invalid := {}
+	_sample_chain(bone_id, definitions, {}, 0.0, bones, invalid)
+	if not parent_id.is_empty():
+		_sample_chain(parent_id, definitions, {}, 0.0, bones, invalid)
+	if not bones.has(bone_id) or (not parent_id.is_empty() and not bones.has(parent_id)):
+		return "基準姿勢の位置を計算できません。親子関係を確認してください。"
+	var parent_pose: Transform2D = bones.get(parent_id, Transform2D.IDENTITY)
+	var original: Transform2D = bones[bone_id]
+	var determinant := parent_pose.determinant()
+	if not parent_pose.is_finite() or not is_finite(determinant):
+		return "付け替え先の親の基準姿勢を計算できません。"
+	if singular_parent or determinant == 0.0:
+		return "付け替え先の親の拡縮がゼロのため、位置を保てません。"
+
+	var local := parent_pose.affine_inverse() * original
+	if not local.is_finite():
+		return "付け替え後の基準姿勢を計算できません。"
+	# X 軸がつぶれていても、Y 軸が残っていれば回転を求められる。
+	var rotation := local.x.angle()
+	if local.x == Vector2.ZERO and local.y != Vector2.ZERO:
+		rotation = local.y.angle() - PI * 0.5
+	var scale_x := sqrt(local.x.x * local.x.x + local.x.y * local.x.y)
+	if scale_x > 0.0 and float(bone.get("scale_x", 1.0)) < 0.0:
+		# 同じ絵になる二つの表現のうち、既存の回転キーと同じ向きにする。
+		rotation = wrapf(rotation + PI, -PI, PI)
+		scale_x = -scale_x
+	var scale_y := -sin(rotation) * local.y.x + cos(rotation) * local.y.y
+	var values := {"parent": parent_id, "x": local.origin.x, "y": local.origin.y,
+		"rotation": rad_to_deg(rotation), "scale_x": scale_x, "scale_y": scale_y}
+	var reconstructed := _sample_transform(values, {}, 0.0)
+	if not reconstructed.is_finite() or not _reparent_basis_matches(local, reconstructed):
+		return "せん断が発生するため、位置と角度を保って付け替えられません。"
+	var world_pose := parent_pose * reconstructed
+	if not world_pose.is_finite() or not _reparent_basis_matches(original, world_pose):
+		return "付け替え後の軸の精度を保てません。"
+	if world_pose.origin.distance_to(original.origin) > 0.001:
+		return "付け替え後の座標の精度を保てません。"
+	bone.merge(values, true)
+	return ""
+
+
+# 短い軸でも、軸自体の大きさに対する誤差からせん断を判定する。
+static func _reparent_basis_matches(reference: Transform2D, result: Transform2D) -> bool:
+	for axis in 2:
+		var expected: Vector2 = reference[axis]
+		var actual: Vector2 = result[axis]
+		var magnitude := maxf(absf(expected.x), absf(expected.y))
+		var error := maxf(absf(expected.x - actual.x), absf(expected.y - actual.y))
+		if error > magnitude * 0.00001:
+			return false
+	return true
+
+
 # 描く位置は transform に、画像の支点は pivot に返す。向きは絵と重ね順で表す。
 # locked_target は呼び出し側が技の開始時に固定した、リグ原点からの位置。
 static func sample(data: Dictionary, clip_id: String, time: float, facing: String = "near", locked_target: Variant = null, expression := "", mouth := "") -> Dictionary:
 	var clip: Dictionary = data.get("clips", {}).get(clip_id, {}) if not clip_id.is_empty() else {}
+	return _sample_pose(data, clip, _clip_time(clip, time), facing, locked_target, expression, mouth)
+
+
+# 待機と歩行はそれぞれの長さで進め、骨を親につなぐ前に姿勢を混ぜる。
+static func sample_locomotion(data: Dictionary, time: float, facing: String, walk_weight: float) -> Dictionary:
+	if not is_finite(walk_weight) or walk_weight <= 0.0:
+		return sample(data, "idle", time, facing)
+	if walk_weight >= 1.0:
+		return sample(data, "walk", time, facing)
+	var idle: Dictionary = data.get("clips", {}).get("idle", {})
+	var walk: Dictionary = data.get("clips", {}).get("walk", {})
+	return _sample_pose(data, idle, _clip_time(idle, time), facing, null, "", "",
+		walk, _clip_time(walk, time), walk_weight)
+
+
+# 経過秒を一つの動きの再生位置に直す。
+static func _clip_time(clip: Dictionary, time: float) -> float:
 	var duration := float(clip.get("duration", 0))
 	var elapsed := time if is_finite(time) else 0.0
 	if duration > 0.0:
-		elapsed = fposmod(elapsed, duration) if clip.get("loop", false) else clampf(elapsed, 0.0, duration)
+		return fposmod(elapsed, duration) if clip.get("loop", false) else clampf(elapsed, 0.0, duration)
+	return elapsed
+
+
+# 骨を評価し、通常の絵・四隅・九点メッシュで同じ骨の姿勢を共有する。
+static func _sample_pose(data: Dictionary, clip: Dictionary, elapsed: float, facing: String,
+		locked_target: Variant, expression: String, mouth: String, walk: Dictionary = {},
+		walk_time := 0.0, walk_weight := 0.0) -> Dictionary:
 	var tracks: Dictionary = clip.get("tracks", {})
+	var walk_tracks: Dictionary = walk.get("tracks", {})
 	var definitions := {}
 	for bone in data.get("bones", []):
 		definitions[bone.id] = bone
 	var bones := {}
 	var invalid := {}
 	for id in definitions:
-		_sample_chain(id, definitions, tracks, elapsed, bones, invalid)
+		_sample_chain(id, definitions, tracks, elapsed, bones, invalid, walk_tracks, walk_time, walk_weight)
 	var spear_config: Dictionary = clip.get("spear", {})
 	var spear := _sample_spear(spear_config, bones, elapsed, locked_target)
+	var walk_config: Dictionary = walk.get("spear", {})
+	var walk_spear := _sample_spear(walk_config, bones, walk_time, null) if not walk_config.is_empty() else {}
+	var mix_spear_art := walk_weight > 0.0 and (not spear.is_empty() or not walk_spear.is_empty())
 	var parts := []
 	var rest_bones: Variant = null
 	var rest_invalid: Variant = null
@@ -281,10 +414,15 @@ static func sample(data: Dictionary, clip_id: String, time: float, facing: Strin
 			continue
 		var local := _sample_transform(part, {}, elapsed)
 		var transform: Transform2D = bones[part.bone] * local
+		var bone_transform := transform
 		if not spear.is_empty() and part.id == spear_config.get("part", ""):
-			var offset := float(spear_config.get("tip_offset", 0))
-			var heading: Vector2 = spear.heading
-			transform = Transform2D(heading.angle(), spear.tip - heading * offset)
+			transform = _spear_art(spear_config, spear)
+		if mix_spear_art:
+			var destination := bone_transform
+			if not walk_spear.is_empty() and part.id == walk_config.get("part", ""):
+				destination = _spear_art(walk_config, walk_spear)
+			if transform != destination:
+				transform = transform.interpolate_with(destination, walk_weight)
 		var image: String = part.get("image_far", "") if far else ""
 		if image.is_empty():
 			image = part.get("image", "")
@@ -441,7 +579,8 @@ static func mesh_positions(part: Dictionary, texture_size: Vector2) -> PackedVec
 
 
 # 配列の並び順に頼らず親から積む。不完全な親子関係も編集画面を止めない。
-static func _sample_chain(id: String, definitions: Dictionary, tracks: Dictionary, time: float, bones: Dictionary, invalid: Dictionary) -> void:
+static func _sample_chain(id: String, definitions: Dictionary, tracks: Dictionary, time: float, bones: Dictionary,
+		invalid: Dictionary, walk_tracks: Dictionary = {}, walk_time := 0.0, walk_weight := 0.0) -> void:
 	var chain: Array[String] = []
 	var seen := {}
 	var current := id
@@ -459,14 +598,26 @@ static func _sample_chain(id: String, definitions: Dictionary, tracks: Dictionar
 		current = definitions[current].get("parent", "")
 	for index in range(chain.size() - 1, -1, -1):
 		var bone_id := chain[index]
-		base = base * _sample_transform(definitions[bone_id], tracks.get(bone_id, {}), time)
+		var other: Dictionary = walk_tracks.get(bone_id, {}) if walk_weight > 0.0 else walk_tracks
+		var local := _sample_transform(definitions[bone_id], tracks.get(bone_id, {}), time, other, walk_time, walk_weight)
+		base = base * local
 		bones[bone_id] = base
 
 
-static func _sample_transform(rest: Dictionary, tracks: Dictionary, time: float) -> Transform2D:
+static func _sample_transform(rest: Dictionary, tracks: Dictionary, time: float, walk_tracks: Dictionary = {},
+		walk_time := 0.0, walk_weight := 0.0) -> Transform2D:
 	var position := Vector2(_channel(rest, tracks, "x", time), _channel(rest, tracks, "y", time))
 	var scale := Vector2(_channel(rest, tracks, "scale_x", time, 1.0), _channel(rest, tracks, "scale_y", time, 1.0))
-	return Transform2D(deg_to_rad(_channel(rest, tracks, "rotation", time)), scale, 0.0, position)
+	var angle := deg_to_rad(_channel(rest, tracks, "rotation", time))
+	# 行列から分解すると反転や倍率ゼロで向きが変わるため、作者の値を先に補間する。
+	if walk_weight > 0.0:
+		var walk_position := Vector2(_channel(rest, walk_tracks, "x", walk_time), _channel(rest, walk_tracks, "y", walk_time))
+		var walk_scale := Vector2(_channel(rest, walk_tracks, "scale_x", walk_time, 1.0), _channel(rest, walk_tracks, "scale_y", walk_time, 1.0))
+		var walk_angle := deg_to_rad(_channel(rest, walk_tracks, "rotation", walk_time))
+		position = position.lerp(walk_position, walk_weight)
+		scale = scale.lerp(walk_scale, walk_weight)
+		angle = lerp_angle(angle, walk_angle, walk_weight)
+	return Transform2D(angle, scale, 0.0, position)
 
 
 static func _channel(rest: Dictionary, tracks: Dictionary, id: String, time: float, fallback: float = 0.0) -> float:
@@ -476,6 +627,12 @@ static func _channel(rest: Dictionary, tracks: Dictionary, id: String, time: flo
 
 static func _point(pair: Array) -> Vector2:
 	return Vector2(float(pair[0]), float(pair[1]))
+
+
+# 槍の絵を穂先の位置と向きに合わせる。
+static func _spear_art(config: Dictionary, spear: Dictionary) -> Transform2D:
+	var heading: Vector2 = spear.heading
+	return Transform2D(heading.angle(), spear.tip - heading * float(config.get("tip_offset", 0)))
 
 
 static func _sample_spear(config: Dictionary, bones: Dictionary, time: float, locked_target: Variant) -> Dictionary:

@@ -1,0 +1,389 @@
+{
+  "format": "vahren-motion",
+  "version": 1,
+  "name": "鐘翅の蛾",
+  "bones": [
+    {
+      "id": "anchor",
+      "name": "飛翔位置",
+      "parent": "",
+      "x": 0,
+      "y": 0,
+      "scale_x": 0.25,
+      "scale_y": 0.25
+    },
+    {
+      "id": "body",
+      "name": "胸・腹",
+      "parent": "anchor",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": "hind_left",
+      "name": "左後翅",
+      "parent": "body",
+      "x": -7,
+      "y": 11
+    },
+    {
+      "id": "hind_right",
+      "name": "右後翅",
+      "parent": "body",
+      "x": 7,
+      "y": 11
+    },
+    {
+      "id": "fore_left",
+      "name": "左前翅",
+      "parent": "body",
+      "x": -8,
+      "y": -5
+    },
+    {
+      "id": "fore_right",
+      "name": "右前翅",
+      "parent": "body",
+      "x": 8,
+      "y": -5
+    }
+  ],
+  "parts": [
+    {
+      "id": "body",
+      "name": "胸の灯と触角",
+      "bone": "body",
+      "image": "body.png",
+      "pivot": [
+        46,
+        68
+      ],
+      "order_near": 5,
+      "order_far": 5
+    },
+    {
+      "id": "hind_left",
+      "name": "左後翅",
+      "bone": "hind_left",
+      "image": "hind_left.png",
+      "pivot": [
+        153,
+        17
+      ],
+      "order_near": 1,
+      "order_far": 1
+    },
+    {
+      "id": "hind_right",
+      "name": "右後翅",
+      "bone": "hind_right",
+      "image": "hind_right.png",
+      "pivot": [
+        10,
+        17
+      ],
+      "order_near": 1,
+      "order_far": 1
+    },
+    {
+      "id": "fore_left",
+      "name": "左前翅",
+      "bone": "fore_left",
+      "image": "fore_left.png",
+      "pivot": [
+        216,
+        130
+      ],
+      "order_near": 3,
+      "order_far": 3
+    },
+    {
+      "id": "fore_right",
+      "name": "右前翅",
+      "bone": "fore_right",
+      "image": "fore_right.png",
+      "pivot": [
+        9,
+        130
+      ],
+      "order_near": 3,
+      "order_far": 3
+    }
+  ],
+  "clips": {
+    "idle": {
+      "duration": 1.6,
+      "loop": true,
+      "tracks": {
+        "body": {
+          "y": [
+            [
+              0,
+              0,
+              "inout"
+            ],
+            [
+              0.4,
+              -5,
+              "inout"
+            ],
+            [
+              0.8,
+              1,
+              "inout"
+            ],
+            [
+              1.2,
+              5,
+              "inout"
+            ],
+            [
+              1.6,
+              0
+            ]
+          ],
+          "rotation": [
+            [
+              0,
+              0,
+              "inout"
+            ],
+            [
+              0.8,
+              2,
+              "inout"
+            ],
+            [
+              1.6,
+              0
+            ]
+          ]
+        },
+        "hind_left": {
+          "rotation": [
+            [
+              0.0,
+              -0.0,
+              "inout"
+            ],
+            [
+              0.4,
+              -9.0,
+              "inout"
+            ],
+            [
+              0.8,
+              8.0,
+              "inout"
+            ],
+            [
+              1.2000000000000002,
+              -7.0,
+              "inout"
+            ],
+            [
+              1.6,
+              -0.0,
+              "inout"
+            ]
+          ],
+          "scale_x": [
+            [
+              0.0,
+              1,
+              "inout"
+            ],
+            [
+              0.4,
+              0.9,
+              "inout"
+            ],
+            [
+              0.8,
+              1.03,
+              "inout"
+            ],
+            [
+              1.2000000000000002,
+              0.93,
+              "inout"
+            ],
+            [
+              1.6,
+              1,
+              "inout"
+            ]
+          ]
+        },
+        "hind_right": {
+          "rotation": [
+            [
+              0.0,
+              0.0,
+              "inout"
+            ],
+            [
+              0.4,
+              9.0,
+              "inout"
+            ],
+            [
+              0.8,
+              -8.0,
+              "inout"
+            ],
+            [
+              1.2000000000000002,
+              7.0,
+              "inout"
+            ],
+            [
+              1.6,
+              0.0,
+              "inout"
+            ]
+          ],
+          "scale_x": [
+            [
+              0.0,
+              1,
+              "inout"
+            ],
+            [
+              0.4,
+              0.9,
+              "inout"
+            ],
+            [
+              0.8,
+              1.03,
+              "inout"
+            ],
+            [
+              1.2000000000000002,
+              0.93,
+              "inout"
+            ],
+            [
+              1.6,
+              1,
+              "inout"
+            ]
+          ]
+        },
+        "fore_left": {
+          "rotation": [
+            [
+              0.0,
+              -0.0,
+              "inout"
+            ],
+            [
+              0.4,
+              16.0,
+              "inout"
+            ],
+            [
+              0.8,
+              -8.0,
+              "inout"
+            ],
+            [
+              1.2000000000000002,
+              10.0,
+              "inout"
+            ],
+            [
+              1.6,
+              -0.0,
+              "inout"
+            ]
+          ],
+          "scale_x": [
+            [
+              0.0,
+              1.0,
+              "inout"
+            ],
+            [
+              0.4,
+              0.82,
+              "inout"
+            ],
+            [
+              0.8,
+              1.02,
+              "inout"
+            ],
+            [
+              1.2000000000000002,
+              0.88,
+              "inout"
+            ],
+            [
+              1.6,
+              1.0,
+              "inout"
+            ]
+          ]
+        },
+        "fore_right": {
+          "rotation": [
+            [
+              0.0,
+              0.0,
+              "inout"
+            ],
+            [
+              0.4,
+              -16.0,
+              "inout"
+            ],
+            [
+              0.8,
+              8.0,
+              "inout"
+            ],
+            [
+              1.2000000000000002,
+              -10.0,
+              "inout"
+            ],
+            [
+              1.6,
+              0.0,
+              "inout"
+            ]
+          ],
+          "scale_x": [
+            [
+              0.0,
+              1.0,
+              "inout"
+            ],
+            [
+              0.4,
+              0.82,
+              "inout"
+            ],
+            [
+              0.8,
+              1.02,
+              "inout"
+            ],
+            [
+              1.2000000000000002,
+              0.88,
+              "inout"
+            ],
+            [
+              1.6,
+              1.0,
+              "inout"
+            ]
+          ]
+        }
+      }
+    }
+  }
+}

@@ -522,6 +522,44 @@ func _build_props() -> void:
 	if tr["type"] == "cutscene":
 		_props.add_child(editor.make_note(String(tr.get("shot_name", "演出を選んでください。"))))
 		_props.add_child(editor._button("演出を読み込む…", _choose_cutscene_file.bind(tr)))
+		_add_cutscene_order(tr)
+
+
+# 重ねたい演出だけに順番を保存する。
+func _add_cutscene_order(track: Dictionary) -> void:
+	var current: Variant = BattleCutscene.layer_order(track)
+	var overlap := CheckBox.new()
+	overlap.name = "BattleCutsceneOverlap"
+	overlap.text = "ほかの演出と重ねる"
+	overlap.button_pressed = current != null
+	_props.add_child(overlap)
+
+	var row := HBoxContainer.new()
+	row.add_child(editor.make_label("重ね順"))
+	var order := SpinBox.new()
+	order.name = "BattleCutsceneOrder"
+	order.min_value = BattleCutscene.MIN_LAYER_ORDER
+	order.max_value = BattleCutscene.MAX_LAYER_ORDER
+	order.step = 1
+	order.value = 0 if current == null else float(current)
+	order.editable = overlap.button_pressed
+	order.tooltip_text = "数字が小さい演出が下に重なります。同じ数字なら台本で後ろの演出が上になります。"
+	row.add_child(order)
+	_props.add_child(row)
+
+	order.value_changed.connect(func(value: float) -> void:
+		if overlap.button_pressed:
+			_set_field(track, "cutscene_order", int(value)))
+	overlap.toggled.connect(func(enabled: bool) -> void:
+		order.editable = enabled
+		if enabled:
+			_set_field(track, "cutscene_order", int(order.value))
+		else:
+			edit_begin()
+			track.erase("cutscene_order")
+			editor.end_meta_edit()
+			order.set_value_no_signal(0)
+			changed())
 
 
 # すでに保存した戦略作品を選び、そこにある演出を地図へ取り込む。
@@ -890,6 +928,9 @@ func _projected_tracks() -> Array[Dictionary]:
 
 
 func draw_projected_preview(node: Node2D, surface) -> void:
+	if _preview and _gv != null and (surface != editor or editor.view_mode == "top"):
+		var zoom: float = 1.0 if surface == editor else surface.zoom_value
+		_gv.draw_ground_particles(node, Callable(surface, "_g"), zoom)
 	for entry: Dictionary in _projected_tracks():
 		var tr: Dictionary = entry.track
 		var sel: bool = entry.selected
@@ -958,6 +999,7 @@ func status_text() -> String:
 func process(delta: float) -> void:
 	if _gv != null:
 		_gv.show_map_sprites = not editor.split_view.enabled
+		_gv.show_world_ground_particles = not editor.split_view.enabled and editor.view_mode != "top"
 	if playing:
 		var next := time + delta * speed
 		if not ensemble_preview and loop_span and selected >= 0 and selected < tracks().size():
@@ -1046,6 +1088,7 @@ func _reset_preview_view() -> void:
 		editor.remove_child(previous)
 		previous.queue_free()
 	_gv.show_map_sprites = not editor.split_view.enabled
+	_gv.show_world_ground_particles = not editor.split_view.enabled and editor.view_mode != "top"
 	_gv.cutscene_preview_space = editor.split_view.space
 	editor.add_child(_gv)
 	_gv.setup(editor.view, editor.camera, _preview_runner)

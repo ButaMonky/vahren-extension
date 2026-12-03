@@ -6,6 +6,7 @@ signal fix_requested(issue: Dictionary)
 const Author := preload("scenario_authoring.gd")
 const Composition := preload("cutscene_composition.gd")
 const Cuts := preload("cutscene_sample.gd")
+const Timing := preload("cutscene_timeline_diagnostics.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const Equipment := preload("scenario_equipment.gd")
@@ -14,12 +15,13 @@ const Skill := preload("res://scripts/combat_skill.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 
 var issues: Array[Dictionary] = []
+var repair_title := ""
 var _list: ItemList
 var _jump: Button
 
 
 func _ready() -> void:
-	title = "作品の検査"
+	title = "作品の検査" if repair_title.is_empty() else "欠落素材を修復"
 	ok_button_text = "閉じる"
 	confirmed.connect(queue_free)
 	canceled.connect(queue_free)
@@ -28,6 +30,8 @@ func _ready() -> void:
 	add_child(layout)
 	var note := Label.new()
 	note.text = "確認する項目はありません。" if issues.is_empty() else "確認する項目 %d 件" % issues.size()
+	if not repair_title.is_empty():
+		note.text = "作品「%s」　欠落素材の使用箇所 %d 件" % [repair_title, issues.size()]
 	layout.add_child(note)
 	_list = ItemList.new()
 	_list.name = "StrategyProjectIssues"
@@ -83,7 +87,8 @@ static func inspect(data: Dictionary) -> Array[Dictionary]:
 	_inspect_skill_effects(result, data)
 	_inspect_equipment(result, data)
 	var intro: Variant = data.get("intro_events", {})
-	var valid_events := _inspect_events(result, events, bases, intro)
+	var timing_warnings: Array[Dictionary] = []
+	var valid_events := _inspect_events(result, events, bases, intro, timing_warnings)
 	for issue: Dictionary in Composition.issues(data):
 		_add(result, "event", issue.event, "%s　%s" % [issue.label, issue.problem], issue.node)
 	if result.is_empty():
@@ -91,6 +96,7 @@ static func inspect(data: Dictionary) -> Array[Dictionary]:
 		if not first.is_empty():
 			_add(result, "", "", "保存・試遊の検査　" + first)
 	_inspect_event_routes(result, valid_events, intro)
+	result.append_array(timing_warnings)
 	return result
 
 
@@ -204,8 +210,10 @@ static func _inspect_people(out: Array[Dictionary], people: Array[Dictionary], f
 			_add(out, "skill", id, label + "に割り当てた技が見つかりません。")
 
 
-static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: Dictionary, intro: Variant) -> Dictionary:
+static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: Dictionary, intro: Variant,
+		timing_warnings: Array[Dictionary]) -> Dictionary:
 	var valid := {}
+	var audio_lengths := {}
 	for id: String in events:
 		var event: Dictionary = events[id]
 		var label := "イベント「%s」" % event.get("name", id)
@@ -216,6 +224,9 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 			var scene := label + "の「%s」" % node.get("title", node_id)
 			if node.get("kind") == "shot" and node.get("shot") is Dictionary:
 				_inspect_mask_files(out, id, node_id, scene, node.shot, 0)
+				for warning in Timing.inspect(node.shot, audio_lengths):
+					timing_warnings.append({"route": "event", "id": id, "node": node_id, "track": warning.track,
+						"time": warning.time, "message": "%s　%.2f秒　%s" % [scene, warning.time, warning.message]})
 			if node.get("kind") == "battle" and not bases.has(node.get("base")):
 				_add(out, "event", id, scene + "の出撃先が見つかりません。", node_id)
 			if node.get("kind") == "end" and (not _chapter_exists(node.get("next_event", ""), events)

@@ -12,7 +12,9 @@ const MESH_CORNERS := [0, 2, 8, 6]
 const IMAGE_VARIANTS := {"expressions": "表情", "mouths": "口の形"}
 const PROPS := {"x": "位置 X", "y": "位置 Y", "rotation": "回転", "scale_x": "拡大 X", "scale_y": "拡大 Y"}
 const Timeline := preload("res://scripts/editor/motion_rig_timeline.gd")
+const KeySelection := preload("res://scripts/editor/motion_key_select.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
+const AtlasDialog := preload("res://scripts/editor/motion_sprite_atlas_dialog.gd")
 
 var draft: Dictionary
 var document_path := ""
@@ -20,13 +22,22 @@ var facing := "near"
 var moving := false
 var clip_id := "idle"
 var playhead := 0.0
+var preview_start := 0.0
+var preview_end := 1.0
+var preview_loop := false
+var _preview_duration := 1.0
 var bone_id := "root"
 var part_id := ""
 var corner_index := 0
 var mesh_index := 4
 var _mesh_weight_dragging := false
+var _keep_rest_on_reparent := false
 var property := "rotation"
 var key_index := -1
+var _selected_keys: Array[Dictionary] = []
+var _batch_problem := ""
+var _batch_buttons: Array[Button] = []
+var _batch_status: Label
 var _playing := false
 var _reference := false
 var _saved: Dictionary
@@ -42,6 +53,10 @@ var _bottom: VBoxContainer
 var _timeline: Control
 var _clock: Label
 var _play_button: Button
+var _range_start_button: Button
+var _range_end_button: Button
+var _range_loop_button: Button
+var _range_label: Label
 var _status: Label
 var _phase: OptionButton
 var _expression_picker: OptionButton
@@ -68,7 +83,9 @@ func setup(editor: Node) -> void:
 	_button(_toolbar, "名前を付けて保存…", _choose_save)
 	_button(_toolbar, "見本を開く", func(): _discard_then(_load_draft.bind(Samples, true)))
 	_button(_toolbar, "試験戦闘で確認", func(): editor._test_motion_battle({"data": draft, "path": document_path}))
+	_button(_toolbar, "シート書き出し…", _open_atlas).name = "MotionAtlasOpen"
 	_phase = _choices(_toolbar, {"setup": "組み立て", "motion": "動き"}, "setup", _change_phase)
+	_phase.name = "MotionEditPhase"
 	_choices(_toolbar, {"near": "手前向き", "far": "奥向き"}, "near", _change_facing)
 	_expression_picker = _add_variant_picker("expressions")
 	_mouth_picker = _add_variant_picker("mouths")
@@ -115,9 +132,9 @@ func setup(editor: Node) -> void:
 
 	_bottom = VBoxContainer.new()
 	add_child(_bottom)
-	var transport := HBoxContainer.new()
+	var transport := HFlowContainer.new()
 	_bottom.add_child(transport)
-	_choices(transport, CLIPS, clip_id, _select_clip)
+	_choices(transport, CLIPS, clip_id, _select_clip).name = "MotionClipChoice"
 	_play_button = _button(transport, "▶ 再生", _toggle_play)
 	_button(transport, "最初へ", func(): seek(0.0))
 	_button(transport, "◀ 1コマ", func(): seek(playhead - 1.0 / 30.0))
@@ -126,10 +143,73 @@ func setup(editor: Node) -> void:
 	_clock = _label(transport, "")
 	_timeline = Timeline.new()
 	_timeline.maker = self
+	_make_preview_controls(transport)
+	_make_key_batch_controls()
 	_bottom.add_child(_timeline)
 	_new_draft()
 	if FileAccess.file_exists(Samples):
 		_load_draft(Samples, true)
+
+# 再生位置を使う区間指定と、タイムラインの表示範囲を変える操作を並べる。
+func _make_preview_controls(transport: Container) -> void:
+	var bounds := HBoxContainer.new()
+	transport.add_child(bounds)
+	_range_start_button = _button(bounds, "始点を置く", _set_preview_bound.bind(true))
+	_range_start_button.name = "MotionRangeStart"
+	_range_start_button.tooltip_text = "再生位置を始点にします。終点より前で指定できます。"
+	_range_end_button = _button(bounds, "終点を置く", _set_preview_bound.bind(false))
+	_range_end_button.name = "MotionRangeEnd"
+	_range_end_button.tooltip_text = "再生位置を終点にします。始点より後で指定できます。"
+	_range_loop_button = _button(bounds, "区間ループ", _toggle_preview_loop)
+	_range_loop_button.name = "MotionRangeLoop"
+	_range_loop_button.toggle_mode = true
+	_range_loop_button.tooltip_text = "指定した区間だけをくり返して下見します。"
+	_range_label = _label(bounds, "")
+	_range_label.name = "MotionRangeLabel"
+
+	var view := HBoxContainer.new()
+	transport.add_child(view)
+	_label(view, "時間軸")
+	var zoom_out := _button(view, "縮小", _timeline.zoom_view.bind(0.5))
+	zoom_out.name = "MotionTimelineZoomOut"
+	var zoom_in := _button(view, "拡大", _timeline.zoom_view.bind(2.0))
+	zoom_in.name = "MotionTimelineZoomIn"
+	var left := _button(view, "←", _timeline.pan_view.bind(-0.5))
+	left.name = "MotionTimelinePanLeft"
+	left.tooltip_text = "表示範囲の半分だけ前へ移動します。"
+	var right := _button(view, "→", _timeline.pan_view.bind(0.5))
+	right.name = "MotionTimelinePanRight"
+	right.tooltip_text = "表示範囲の半分だけ後へ移動します。"
+	_button(view, "全体", _timeline.reset_view).name = "MotionTimelineFit"
+
+# 一括操作をタイムラインのすぐ上に置き、現在の選択と移動量を確認できるようにする。
+func _make_key_batch_controls() -> void:
+	var row := HBoxContainer.new()
+	_bottom.add_child(row)
+	_label(row, "選択したキー")
+	var delta := SpinBox.new()
+	delta.name = "MotionSelectedKeyDelta"
+	delta.min_value = -60.0
+	delta.max_value = 60.0
+	delta.step = 0.001
+	delta.suffix = "秒"
+	delta.custom_minimum_size.x = 118.0
+	delta.tooltip_text = "選んだキーを一緒に動かす時間。負の数で前へ移動します。"
+	row.add_child(delta)
+	var move := _button(row, "時間をずらす", func(): move_selected_keys(delta.value))
+	move.name = "MotionMoveSelectedKeys"
+	var copy := _button(row, "再生位置へ複製", duplicate_selected_keys)
+	copy.name = "MotionDuplicateSelectedKeys"
+	copy.tooltip_text = "選んだキーのうち最初の一つを再生位置に合わせて複製します。"
+	var remove := _button(row, "キーをまとめて削除", delete_selected_keys)
+	remove.name = "MotionDeleteSelectedKeys"
+	var clear := _button(row, "選択を解く", _clear_selected_keys)
+	_batch_buttons.assign([move, copy, remove, clear])
+	_batch_status = _label(row, "")
+	_batch_status.name = "MotionSelectedKeyStatus"
+	_batch_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_batch_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+
 
 # 編集できる空の骨組みと、3種類の動きの欄を用意する。
 func _new_draft() -> void:
@@ -177,7 +257,10 @@ func _set_document(data: Dictionary, path: String, reference: bool) -> void:
 	corner_index = 0
 	mesh_index = 4
 	playhead = 0.0
+	_reset_preview()
 	key_index = -1
+	_selected_keys.clear()
+	_batch_problem = ""
 	_canvas.reset_textures()
 	_rebuild()
 
@@ -231,6 +314,20 @@ func _choose_save() -> void:
 
 func _choose_part() -> void:
 	_file_dialog("PNG パーツを追加", FileDialog.FILE_MODE_OPEN_FILE, "*.png ; 画像パーツ", add_part)
+
+# 選んだ動き・向き・表情を、書き出し窓へひと組として渡す。
+func _open_atlas() -> void:
+	var dialog := AtlasDialog.new()
+	dialog.name = "MotionAtlasDialog"
+	dialog.document = draft.duplicate(true)
+	dialog.document_path = document_path
+	dialog.clip = clip_id
+	dialog.clip_label = CLIPS.get(clip_id, clip_id)
+	dialog.facing = facing
+	dialog.expression = expression_id
+	dialog.mouth = mouth_id
+	add_child(dialog)
+	dialog.popup_centered(Vector2i(520, 420))
 
 # 見本は別名で保存する。
 func save_current() -> void:
@@ -328,6 +425,7 @@ func end_edit() -> void:
 		if _undo.size() > 50:
 			_undo.pop_front()
 	_before = {}
+	_prune_selected_keys()
 	_refresh()
 
 func undo() -> void:
@@ -345,6 +443,8 @@ func _restore(source: Array[Dictionary], destination: Array[Dictionary]) -> void
 	draft = source.pop_back()
 	_ik_has_target = false
 	key_index = -1
+	_selected_keys.clear()
+	_batch_problem = ""
 	_rebuild()
 
 func _record(collection: Array, id: String) -> Dictionary:
@@ -469,11 +569,38 @@ func pause() -> void:
 	if _play_button != null:
 		_play_button.text = "▶ 再生"
 
+# 作品または動きの切り替えでは、新しい動き全体を表示して下見を始める。
+func _reset_preview() -> void:
+	_preview_duration = length_seconds()
+	preview_start = 0.0
+	preview_end = _preview_duration
+	preview_loop = false
+	_range_loop_button.set_pressed_no_signal(false)
+	_timeline.reset_view()
+
+# 区間の長さが正のときだけ、現在の再生位置を端点として採用する。
+func _set_preview_bound(start: bool) -> void:
+	if start and playhead < preview_end:
+		preview_start = playhead
+	elif not start and playhead > preview_start:
+		preview_end = playhead
+	_refresh()
+
+# 再生中に区間ループに切り替えたときは、その場で区間に入る。
+func _toggle_preview_loop() -> void:
+	preview_loop = _range_loop_button.button_pressed
+	if _playing and preview_loop and (playhead < preview_start or playhead >= preview_end):
+		seek(preview_start)
+	else:
+		_refresh()
+
 func _toggle_play() -> void:
 	if _playing:
 		pause()
 		return
-	if playhead >= length_seconds():
+	if preview_loop and (playhead < preview_start or playhead >= preview_end):
+		seek(preview_start)
+	elif not preview_loop and playhead >= length_seconds():
 		seek(0.0)
 	_playing = true
 	_play_button.text = "Ⅱ 一時停止"
@@ -481,7 +608,10 @@ func _toggle_play() -> void:
 
 func _process(delta: float) -> void:
 	var next := playhead + delta
-	if next >= length_seconds():
+	if preview_loop:
+		var offset := 0.0 if playhead < preview_start or playhead >= preview_end else playhead - preview_start
+		next = preview_start + fposmod(offset + delta, preview_end - preview_start)
+	elif next >= length_seconds():
 		if current_clip().get("loop", false):
 			next = fposmod(next, length_seconds())
 		else:
@@ -511,7 +641,10 @@ func _select_clip(id: String) -> void:
 	if property == "extension" and not current_clip().has("spear"):
 		property = "rotation"
 	playhead = 0.0
+	_reset_preview()
 	key_index = -1
+	_selected_keys.clear()
+	_batch_problem = ""
 	_rebuild()
 
 func _label(container: Control, caption: String) -> Label:
@@ -539,11 +672,36 @@ func _choices(container: Control, items: Dictionary, value: String, change: Call
 	return button
 
 func _refresh() -> void:
+	_refresh_preview_range()
 	_update_ik()
 	_clock.text = "%.2f / %.2f 秒  ·  %d コマ" % [playhead, length_seconds(), roundi(playhead * 30.0)]
 	_status.text = str(draft.name) + ("  ● 未保存" if draft != _saved else "")
+	for button: Button in _batch_buttons:
+		button.disabled = _selected_keys.is_empty()
+	if not _batch_problem.is_empty():
+		_batch_status.text = _batch_problem
+	elif _selected_keys.is_empty():
+		_batch_status.text = "Shift＋クリックで追加・解除、Shift＋ドラッグで枠選択"
+	else:
+		_batch_status.text = "%d個を選択" % _selected_keys.size()
+	_batch_status.tooltip_text = _batch_status.text
 	_canvas.queue_redraw()
 	_timeline.queue_redraw()
+
+# 長さの編集や履歴の復元に合わせて端点を有効な範囲に保つ。
+func _refresh_preview_range() -> void:
+	var duration := length_seconds()
+	if duration != _preview_duration:
+		preview_end = duration if preview_end == _preview_duration else minf(preview_end, duration)
+		if preview_start >= preview_end:
+			preview_start = 0.0
+		if playhead > duration:
+			playhead = duration
+			_ik_has_target = false
+		_preview_duration = duration
+	_range_start_button.disabled = playhead >= preview_end
+	_range_end_button.disabled = playhead <= preview_start
+	_range_label.text = "%.3f ～ %.3f 秒" % [preview_start, preview_end]
 
 
 
@@ -596,7 +754,7 @@ func _tree_selected() -> void:
 	else:
 		part_id = ""
 		bone_id = value[1]
-	key_index = -1
+	_sync_primary_key()
 	_rebuild_fields()
 	_refresh()
 
@@ -629,11 +787,12 @@ func _number(caption: String, value: float, callback: Callable, low := -4096.0, 
 	_row(caption).add_child(field)
 	return field
 
-func _toggle(caption: String, value: bool, callback: Callable) -> void:
+func _toggle(caption: String, value: bool, callback: Callable) -> CheckButton:
 	var check := CheckButton.new()
 	check.button_pressed = value
 	check.toggled.connect(callback)
 	_row(caption).add_child(check)
+	return check
 
 # リストやキャンバスから選んだ項目の編集欄を組み立て直す。
 func _rebuild_fields() -> void:
@@ -673,17 +832,61 @@ func _rebuild_fields() -> void:
 		return
 	_label(_inspector, "骨の軸")
 	_text("名前", str(bone.name), _write_name.bind(bone))
+	var keep_rest := _toggle("基準の姿勢を保つ", _keep_rest_on_reparent, _toggle_keep_rest_on_reparent)
+	keep_rest.name = &"MotionBoneKeepRest"
+	keep_rest.tooltip_text = "親を変えるとき、基準の姿勢の位置と向きを保ちます。動きのキーはそのままです。"
 	var parents := {"": "なし"}
 	var bones := _bone_options()
 	for id: String in bones:
-		if id != bone_id and not _is_descendant(id, bone_id):
+		if id == bone_id:
+			continue
+		if _is_descendant(id, bone_id):
+			if _keep_rest_on_reparent:
+				parents[id] = "%s（子孫）" % bones[id]
+		else:
 			parents[id] = bones[id]
-	_choices(_row("親の骨"), parents, str(bone.parent), _write_parent.bind(bone))
+	_choices(_row("親の骨"), parents, str(bone.parent), _write_parent.bind(bone)).name = &"MotionBoneParent"
 	for key: String in PROPS:
 		var scale := key.begins_with("scale")
-		_number(str(PROPS[key]), float(bone.get(key, 1 if scale else 0)), _write.bind(bone, key),
-			0.01 if scale else -4096.0, 100.0 if scale else 4096.0, 0.01 if scale else 0.1)
+		var value := float(bone.get(key, 1 if scale else 0))
+		_number(str(PROPS[key]), value, _write.bind(bone, key), minf(value, 0.01 if scale else -4096.0),
+			maxf(value, 100.0 if scale else 4096.0), 0.01 if scale else 0.1)
+	_joint_limit_fields(bone)
 	_label(_inspector, "絵の十字をドラッグして骨の軸を移動。")
+
+# 手足を目標へ動かすときの範囲を、回転キーと同じ親基準の角度で設定する。
+func _joint_limit_fields(bone: Dictionary) -> void:
+	var check := CheckButton.new()
+	check.name = "JointLimitEnabled"
+	check.button_pressed = bone.has("limit_min_deg")
+	check.toggled.connect(_set_joint_limit_enabled.bind(bone))
+	_row("関節角度を制限").add_child(check)
+	if not check.button_pressed:
+		return
+	var lower: float = bone.limit_min_deg
+	var upper: float = bone.limit_max_deg
+	_label(_inspector, "手先・足先でポーズを作るときの\n親の骨を基準にした回転角です。")
+	var min_field := _number("最小角（度）", lower, _write.bind(bone, "limit_min_deg"), minf(-4096.0, lower), upper)
+	var max_field := _number("最大角（度）", upper, _write.bind(bone, "limit_max_deg"), lower, maxf(4096.0, upper))
+	min_field.name = "JointLimitMin"
+	max_field.name = "JointLimitMax"
+	min_field.allow_lesser = true
+	max_field.allow_greater = true
+	min_field.value_changed.connect(max_field.set_min)
+	max_field.value_changed.connect(min_field.set_max)
+
+# 解除時は両端を消し、有効化・解除のどちらもひとつの履歴にまとめる。
+func _set_joint_limit_enabled(enabled: bool, bone: Dictionary) -> void:
+	begin_edit()
+	if enabled:
+		var rest: float = bone.get("rotation", 0.0)
+		bone.limit_min_deg = rest - 180.0
+		bone.limit_max_deg = rest + 180.0
+	else:
+		bone.erase("limit_min_deg")
+		bone.erase("limit_max_deg")
+	end_edit()
+	_rebuild_fields()
 
 # 手前と同じ骨や軸を使い、奥向きで表示する絵だけを差し替える。
 # 選んだパーツだけ四隅の変形を使う。空欄の骨はパーツの軸に従う。
@@ -1096,9 +1299,28 @@ func _write_name(value: String, target: Dictionary) -> void:
 	_write(value, target, "name")
 	_rebuild.call_deferred()
 
+# 保持を使う場合は、選ぶと循環する親にもその理由を示せる。
+func _toggle_keep_rest_on_reparent(enabled: bool) -> void:
+	_keep_rest_on_reparent = enabled
+	_rebuild_fields()
+
+
+# 成功した付け替え全体をひとつの履歴にする。
 func _write_parent(id: String, target: Dictionary) -> void:
-	_write(id, target, "parent")
-	_rebuild()
+	if target.get("parent", "") == id:
+		return
+	if not _keep_rest_on_reparent:
+		_write(id, target, "parent")
+		_rebuild()
+		return
+	begin_edit()
+	var problem := Rig.reparent_rest(draft, str(target.id), id)
+	end_edit()
+	if problem.is_empty():
+		_rebuild()
+	else:
+		_rebuild_fields()
+		_status.text = problem
 
 func _assign_bone(id: String, target: Dictionary) -> void:
 	_write(id, target, "bone")
@@ -1199,7 +1421,8 @@ func _update_ik() -> void:
 	if not _ik_result.get("ok", false):
 		_ik_controls.note.text = _ik_result.get("reason", "この姿勢では計算できません。")
 	elif _ik_has_target and not _ik_result.reachable:
-		_ik_controls.note.text = "届かない位置です。届くところまで動かします。"
+		var tip: Vector2 = _ik_result.tip
+		_ik_controls.note.text = "骨の長さ・関節角度の範囲では目標に届かないため、手先・足先は (%.1f, %.1f) まで動きます。" % [tip.x, tip.y]
 	elif _ik_has_target:
 		_ik_controls.note.text = "姿勢は下見中です。ほかの時刻へ移ると下見を戻します。"
 	else:
@@ -1251,6 +1474,11 @@ func _motion_fields() -> void:
 		return
 	_number("長さ（秒）", length_seconds(), _change_duration, _required_duration(), 60, 0.01)
 	_toggle("くり返し", bool(clip.get("loop", false)), _write.bind(clip, "loop"))
+	if clip_id in ["idle", "walk"]:
+		var field := _number("%sへつなぐ時間（秒）" % CLIPS[clip_id], float(clip.get("blend_seconds", 0.0)),
+			_write.bind(clip, "blend_seconds"), 0.0, 1.0, 0.01)
+		field.name = "MotionBattleBlendSeconds"
+		field.tooltip_text = "通常戦闘で前の姿勢からこの動きへ移る時間です。0秒で即座に切り替わります。"
 	_ik_fields()
 	var props := PROPS.duplicate()
 	if clip.has("spear"):
@@ -1335,26 +1563,176 @@ func _set_hit_time(value: float, spear: Dictionary, key: String) -> void:
 	_rebuild_fields.call_deferred()
 
 func lane_keys(lane: String) -> Array:
-	var clip := current_clip()
-	if lane == "extension":
-		return clip.get("spear", {}).get("keys", [])
-	return clip.get("tracks", {}).get(bone_id, {}).get(lane, [])
+	return _lane_keys_for(bone_id, lane)
 
 func select_property(lane: String) -> void:
 	if lane == "extension" and not current_clip().has("spear"):
 		return
 	if property != lane:
 		property = lane
-		key_index = -1
+		_sync_primary_key()
 	_rebuild_fields()
 	_refresh()
 
-func select_key(lane: String, index: int) -> void:
+# 槍の伸びはクリップに一つ、骨のキーは選んだ骨と項目の組で調べる。
+func _lane_keys_for(bone: String, lane: String) -> Array:
+	var clip := current_clip()
+	if lane == "extension":
+		return clip.get("spear", {}).get("keys", [])
+	return clip.get("tracks", {}).get(bone, {}).get(lane, [])
+
+
+func key_is_selected(lane: String, index: int) -> bool:
+	var keys := lane_keys(lane)
+	return index >= 0 and index < keys.size() and _find_selected_key(keys[index]) >= 0
+
+
+func has_selected_keys() -> bool:
+	return not _selected_keys.is_empty()
+
+
+func _find_selected_key(key: Array) -> int:
+	return _selected_keys.find_custom(func(entry: Dictionary) -> bool: return is_same(entry.key, key))
+
+
+# 参照を使うので、時刻を変えて配列を並べ替えても同じキーを選べる。
+func _key_entry(lane: String, key: Array) -> Dictionary:
+	return {"bone": "" if lane == "extension" else bone_id, "lane": lane, "key": key}
+
+
+func _prune_selected_keys() -> void:
+	_selected_keys.assign(_selected_keys.filter(func(entry: Dictionary) -> bool:
+		return _lane_keys_for(entry.bone, entry.lane).any(func(key: Array) -> bool: return is_same(key, entry.key))))
+
+
+func _sync_primary_key() -> void:
+	var keys := lane_keys(property)
+	key_index = -1
+	for i in range(_selected_keys.size() - 1, -1, -1):
+		var entry := _selected_keys[i]
+		if entry.lane != property:
+			continue
+		var found := keys.find_custom(func(key: Array) -> bool: return is_same(key, entry.key))
+		if found >= 0:
+			key_index = found
+			return
+
+
+func select_key(lane: String, index: int, add := false) -> void:
+	var keys := lane_keys(lane)
+	if index < 0 or index >= keys.size():
+		return
 	pause()
 	property = lane
-	key_index = index
-	seek(float(lane_keys(lane)[index][0]))
+	var key: Array = keys[index]
+	var existing := _find_selected_key(key)
+	if not add:
+		_selected_keys.assign([_key_entry(lane, key)])
+	elif existing < 0:
+		_selected_keys.append(_key_entry(lane, key))
+	else:
+		_selected_keys.remove_at(existing)
+	_batch_problem = ""
+	_sync_primary_key()
+	if not add or existing < 0:
+		seek(float(key[0]))
 	_rebuild_fields()
+	_refresh()
+
+
+# 枠は現在見えている骨の帯を選ぶ。追加選択ではほかの骨のキーを保つ。
+func select_key_box(picks: Array, add := false) -> void:
+	pause()
+	if not add:
+		_selected_keys.clear()
+	for pick: Array in picks:
+		var lane: String = pick[0]
+		var index: int = pick[1]
+		var keys := lane_keys(lane)
+		if index >= 0 and index < keys.size() and _find_selected_key(keys[index]) < 0:
+			_selected_keys.append(_key_entry(lane, keys[index]))
+			property = lane
+	_batch_problem = ""
+	_sync_primary_key()
+	_rebuild_fields()
+	_refresh()
+
+
+func _clear_selected_keys() -> void:
+	_selected_keys.clear()
+	_batch_problem = ""
+	key_index = -1
+	_rebuild_fields()
+	_refresh()
+
+
+# キーの元の帯を集め、骨や項目ごとに重複と範囲を先に検査する。
+func _selected_key_groups() -> Array[Dictionary]:
+	_prune_selected_keys()
+	var by_lane := {}
+	for entry: Dictionary in _selected_keys:
+		var id := [entry.bone, entry.lane]
+		if not by_lane.has(id):
+			by_lane[id] = {"bone": entry.bone, "lane": entry.lane,
+				"keys": _lane_keys_for(entry.bone, entry.lane), "selected": []}
+		by_lane[id].selected.append(entry.key)
+	var groups: Array[Dictionary] = []
+	groups.assign(by_lane.values())
+	return groups
+
+
+func can_move_selected_keys(delta: float) -> bool:
+	return not is_zero_approx(delta) and KeySelection.shift_problem(
+		_selected_key_groups(), length_seconds(), delta, false).is_empty()
+
+
+func move_selected_keys(delta: float) -> bool:
+	if is_zero_approx(delta):
+		return false
+	return _shift_selected_keys(_selected_key_groups(), delta, false)
+
+
+# 最も早いキーの複製先を再生位置にし、ほかのキーとの間隔を保つ。
+func duplicate_selected_keys() -> bool:
+	var groups := _selected_key_groups()
+	var earliest := INF
+	for entry: Dictionary in _selected_keys:
+		earliest = minf(earliest, float(entry.key[0]))
+	return not groups.is_empty() and _shift_selected_keys(groups, playhead - earliest, true)
+
+
+func _shift_selected_keys(groups: Array[Dictionary], delta: float, duplicate: bool) -> bool:
+	_batch_problem = KeySelection.shift_problem(groups, length_seconds(), delta, duplicate)
+	if not _batch_problem.is_empty():
+		_refresh()
+		return false
+	if groups.is_empty():
+		return false
+	pause()
+	begin_edit()
+	_selected_keys = KeySelection.apply_shift(groups, length_seconds(), delta, duplicate)
+	_sync_primary_key()
+	end_edit()
+	_rebuild_fields()
+	return true
+
+
+func delete_selected_keys() -> bool:
+	var groups := _selected_key_groups()
+	_batch_problem = KeySelection.delete_problem(groups)
+	if not _batch_problem.is_empty():
+		_refresh()
+		return false
+	if groups.is_empty():
+		return false
+	pause()
+	begin_edit()
+	KeySelection.apply_delete(groups)
+	_selected_keys.clear()
+	key_index = -1
+	end_edit()
+	_rebuild_fields()
+	return true
 
 func _add_key() -> void:
 	var clip := current_clip()
@@ -1381,6 +1759,8 @@ func _add_key() -> void:
 	if index == keys.size() or not is_equal_approx(float(keys[index][0]), playhead):
 		keys.insert(index, [playhead, value, "linear"])
 	key_index = index
+	_selected_keys.assign([_key_entry(property, keys[index])])
+	_batch_problem = ""
 	end_edit()
 	_rebuild_fields()
 

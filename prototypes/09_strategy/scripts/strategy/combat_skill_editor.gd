@@ -34,6 +34,12 @@ const PROJECTILE_FIELDS := [
 	["distance", "SkillShotDistance", "弾が飛べる総距離（マス）", 0.1, 120.0],
 ]
 const PIERCING_HITS_FIELD := ["max_hits", "SkillShotMaxHits", "命中する上限（体）", 1.0, Skill.PIERCING_HITS_MAX, 1.0]
+const BEAM_FIELDS := [
+	["reach", "SkillReach", "射程（発射点から・マス）", 0.05, 20.0],
+	["width", "SkillBeamWidth", "光線の幅（マス）", 0.05, Skill.BEAM_WIDTH_MAX],
+	["forward", "SkillBeamForward", "発射点の前後（マス）", -Skill.BEAM_OFFSET_MAX, Skill.BEAM_OFFSET_MAX],
+	["side", "SkillBeamSide", "発射点の左右（＋で右・マス）", -Skill.BEAM_OFFSET_MAX, Skill.BEAM_OFFSET_MAX],
+]
 const RICOCHET_BOUNCES_FIELD := ["max_bounces", "SkillRicochetBounces", "跳ね返る上限（回）", 0.0, Skill.RICOCHET_BOUNCES_MAX, 1.0]
 const CHAIN_FIELDS := [
 	PROJECTILE_FIELDS[0],
@@ -88,11 +94,17 @@ class SkillPreview extends Control:
 	const HEAL_EXAMPLE_HEALTH := [40.0, 100.0, 40.0]
 	const HEAL_EXAMPLE_LABELS := ["傷ついた味方", "無傷の味方", "敵"]
 	const HEAL_EXAMPLE_COLORS := [Color("#73dca1"), Color("#70a8e2"), Color("#ee897f")]
+	const BEAM_TARGET_RADIUS := 0.25
+	const BEAM_TARGETS := [Vector2(2, 0), Vector2(4, 0.75), Vector2(6, -1.5), Vector2(9.5, 0)]
+	const BEAM_FIRE_FRAME := 1
 	var skill: Dictionary
 	var unit_defs: Dictionary
 	var time := 0.0
+	var beam_native: Object
 	var active: bool:
 		get:
+			if skill.kind == "instant_beam":
+				return beam_frame() == BEAM_FIRE_FRAME
 			if skill.kind == "area_burst":
 				return active_pulse >= 0
 			if skill.kind == "summon_wave":
@@ -107,6 +119,8 @@ class SkillPreview extends Control:
 			return _hits_at(piercing_marks(), _piercing_traveled())
 
 	func _ready() -> void:
+		if skill.kind == "instant_beam" and ClassDB.class_has_method("BattleNative", "preview_beam_hits"):
+			beam_native = ClassDB.instantiate("BattleNative")
 		if skill.kind in ["area_burst", "ground_field"]:
 			tooltip_text = "下の印を押すとその判定時刻へ移動"
 			gui_input.connect(_seek_pulse)
@@ -384,6 +398,55 @@ class SkillPreview extends Control:
 			hits += 1
 		return hits
 
+	# 30刻みで、発動の前・発動・発動後を切り替える。
+	func beam_frame() -> int:
+		return roundi(time * PREVIEW_TICK_RATE)
+
+	# 発射点の指定は右向きの使用者を基準に表示する。
+	func beam_origin() -> Vector2:
+		return Vector2(skill.projectile_muzzle.forward, skill.projectile_muzzle.side)
+
+	# 実戦と同じ式を読み、発動コマだけ命中した標的の番号を返す。
+	func beam_hit_ids() -> PackedInt32Array:
+		if not active or beam_native == null:
+			return PackedInt32Array()
+		var start := beam_origin()
+		return beam_native.preview_beam_hits(start, start + Vector2(float(skill.reach), 0),
+			float(skill.width), PackedVector2Array(BEAM_TARGETS), BEAM_TARGET_RADIUS)
+
+	# 発射点と丸い両端を含む範囲を真上から描き、命中した標的を光らせる。
+	func _draw_beam() -> void:
+		var start := beam_origin()
+		var reach := float(skill.reach)
+		var radius := float(skill.width) * 0.5
+		var min_x := minf(0.0, start.x - radius)
+		var max_x := maxf(BEAM_TARGETS[-1].x + BEAM_TARGET_RADIUS, start.x + reach + radius)
+		var min_y := minf(-1.5 - BEAM_TARGET_RADIUS, start.y - radius)
+		var max_y := maxf(0.75 + BEAM_TARGET_RADIUS, start.y + radius)
+		var pixels_per_tile := minf((size.x - 40.0) / (max_x - min_x), (size.y - 44.0) / (max_y - min_y))
+		var center := Vector2(size.x * 0.5, (size.y - 20.0) * 0.5)
+		var caster := center - Vector2(min_x + max_x, min_y + max_y) * (pixels_per_tile * 0.5)
+		var from := caster + start * pixels_per_tile
+		var to := from + Vector2(reach * pixels_per_tile, 0)
+		var ink := Color("#69d9ef") if active else Color("#31495d")
+		var wide := radius * pixels_per_tile
+		draw_line(from, to, ink, wide * 2.0)
+		draw_circle(from, wide, ink, true, -1, true)
+		draw_circle(to, wide, ink, true, -1, true)
+		draw_line(from, to, Color("#deffff") if active else Color("#7594a7"), 1.0, true)
+		draw_circle(caster, 4.0, Color("#70a8e2"), true, -1, true)
+		draw_circle(from, 5.5, Color("#9df1ff"), false, 1.5, true)
+		var hits := beam_hit_ids()
+		for i in BEAM_TARGETS.size():
+			var hit := i in hits
+			draw_circle(caster + BEAM_TARGETS[i] * pixels_per_tile, maxf(2.0, BEAM_TARGET_RADIUS * pixels_per_tile),
+				Color("#ffd78b") if hit else Color("#c6cdd7"), hit, -1.0 if hit else 1.0, true)
+		var status: String = ["発動前", "発動　命中 %d 体" % hits.size(), "発動後"][clampi(beam_frame(), 0, 2)]
+		if active and beam_native == null:
+			status = "この環境では命中判定の下見を利用できません"
+		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
+			"%d コマ　%s　○ 発射点　（静止した標的）" % [beam_frame(), status])
+
 	# 射程と飛距離を別の印にし、通った標的は時刻に応じて明るくする。
 	func _draw_piercing(origin: Vector2) -> void:
 		var reach := float(skill.reach)
@@ -614,6 +677,9 @@ class SkillPreview extends Control:
 			"piercing_shot":
 				_draw_piercing(origin)
 				return
+			"instant_beam":
+				_draw_beam()
+				return
 			"ricochet_shot":
 				_draw_ricochet()
 				return
@@ -785,6 +851,7 @@ func _ready() -> void:
 	_button(add_row, "槍突きを追加", _add_skill.bind("spear", "槍突き", Skill.spear))
 	_button(add_row, "追尾弾を追加", _add_skill.bind("homing", "追尾弾", Skill.homing_shot))
 	_button(add_row, "貫通弾を追加", _add_skill.bind("piercing", "貫通弾", Skill.piercing_shot))
+	_button(add_row, "光線を追加", _add_skill.bind("beam", "光線", Skill.instant_beam))
 	_button(add_row, "連鎖弾を追加", _add_skill.bind("chain", "連鎖弾", Skill.chain_shot))
 	_button(add_row, "跳ね返る弾を追加", _add_skill.bind("ricochet", "跳ね返る弾", Skill.ricochet_shot))
 	_button(add_row, "範囲技を追加", _add_skill.bind("area", "範囲技", Skill.area_burst))
@@ -951,10 +1018,12 @@ func _show_skill(id: String) -> void:
 	var ground: bool = skill.kind == "ground_field"
 	var summoning: bool = skill.kind == "summon_wave"
 	var chain: bool = skill.kind == "chain_shot"
+	var beam: bool = skill.kind == "instant_beam"
 	var fields := STRIKE_FIELDS
 	match skill.kind:
 		"homing_shot": fields = PROJECTILE_FIELDS
 		"piercing_shot": fields = PROJECTILE_FIELDS + [PIERCING_HITS_FIELD]
+		"instant_beam": fields = BEAM_FIELDS
 		"ricochet_shot": fields = PROJECTILE_FIELDS + [RICOCHET_BOUNCES_FIELD]
 		"chain_shot": fields = CHAIN_FIELDS
 		"area_burst": fields = AREA_FIELDS
@@ -962,6 +1031,8 @@ func _show_skill(id: String) -> void:
 		"summon_wave": fields = SUMMON_FIELDS
 		"ally_heal": fields = HEAL_FIELDS
 	for spec: Array in fields:
+		var key: String = spec[0]
+		var data: Dictionary = skill.projectile_muzzle if beam and key in ["forward", "side"] else skill
 		var label := Label.new()
 		label.text = spec[2]
 		grid.add_child(label)
@@ -970,7 +1041,7 @@ func _show_skill(id: String) -> void:
 		field.min_value = spec[3]
 		field.max_value = spec[4]
 		field.step = float(spec[5]) if spec.size() > 5 else 0.01
-		field.value = float(skill.get(spec[0], FIELD_DEFAULTS.get(spec[0], spec[3])))
+		field.value = float(data.get(key, FIELD_DEFAULTS.get(key, spec[3])))
 		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		grid.add_child(field)
 		numbers[spec[0]] = field
@@ -982,7 +1053,7 @@ func _show_skill(id: String) -> void:
 		_add_summon_picker(grid, skill, preview)
 	if Skill.accepts_on_hit(skill.kind):
 		_add_on_hit_picker(grid, skill)
-	preview.custom_minimum_size.y = 142 if area or ground else 126 if skill.kind in ["ally_heal", "ricochet_shot", "chain_shot"] else 104
+	preview.custom_minimum_size.y = 142 if area or ground or beam else 126 if skill.kind in ["ally_heal", "ricochet_shot", "chain_shot"] else 104
 	var seek := HSlider.new()
 	var volley_timeline: VolleyTimeline
 	if Skill.supports_volley(skill.kind):
@@ -997,8 +1068,8 @@ func _show_skill(id: String) -> void:
 		_settings.add_child(volley_timeline)
 	seek.name = "SkillPreviewTime"
 	seek.max_value = _preview_duration(skill)
-	seek.step = 0.01
-	seek.tooltip_text = "再生位置を前後に動かす"
+	seek.step = 1.0 / PREVIEW_TICK_RATE if beam else 0.01
+	seek.tooltip_text = "左・右キーで1コマずつ移動" if beam else "再生位置を前後に動かす"
 	seek.value_changed.connect(func(at: float):
 		preview.time = at
 		preview.queue_redraw()
@@ -1022,8 +1093,9 @@ func _show_skill(id: String) -> void:
 	elif area:
 		numbers.pulse_interval.editable = SkillPreview.area_count(skill) > 1
 	for key: String in numbers:
+		var data: Dictionary = skill.projectile_muzzle if beam and key in ["forward", "side"] else skill
 		numbers[key].value_changed.connect(func(value: float):
-			skill[key] = int(value) if key in ["count", "alive_cap", "pulse_count", "max_hits", "max_bounces", "max_hops"] else value
+			data[key] = int(value) if key in ["count", "alive_cap", "pulse_count", "max_hits", "max_bounces", "max_hops"] else value
 			if strike:
 				_limits(numbers, skill)
 			elif summoning:
@@ -1234,6 +1306,8 @@ func _preview_duration(skill: Dictionary) -> float:
 		return float(SkillPreview.windup_frame(float(skill.windup))) / PREVIEW_TICK_RATE + 0.25
 	if skill.kind == "ally_heal":
 		return 0.35
+	if skill.kind == "instant_beam":
+		return 2.0 / PREVIEW_TICK_RATE
 	return skill.duration
 
 

@@ -102,6 +102,21 @@ struct PiercingShot {
 	Vec2 position() const { return origin + direction * (float)traveled; }
 };
 
+struct InstantBeamDef {
+	float width = 0, forward = 0, side = 0;
+};
+
+struct InstantBeam {
+	int source;
+	Vec2 origin, direction;
+	double distance;
+	float width;
+};
+
+// 線分と円が最初に触れる距離を返す。接触しなければ end より大きい値を返す。
+double projectile_contact(Vec2 direction, double origin_x, double origin_y,
+		double start, double end, Vec2 center, double radius);
+
 constexpr int RICOCHET_SHOT_MAX_BOUNCES = 8;
 struct RicochetDef {
 	float speed = 0, distance = 0;
@@ -178,6 +193,7 @@ struct UnitType {
 	FixedStrike fixed_strike;
 	HomingDef homing;
 	PiercingDef piercing;
+	InstantBeamDef instant_beam;
 	RicochetDef ricochet;
 	ChainDef chain;
 	ProjectileVolleyDef projectile_volley;
@@ -363,6 +379,7 @@ public:
 	std::vector<Event> events;
 	const std::vector<HomingShot> &homing_shots() const { return shots; }
 	const std::vector<PiercingShot> &piercing_shots() const { return piercings; }
+	const std::vector<InstantBeam> &instant_beams() const { return beams; }
 	const std::vector<RicochetShot> &ricochet_shots() const { return ricochets; }
 	const std::vector<ChainShot> &chain_shots() const { return chains; }
 	const std::vector<ProjectileLaunch> &projectile_launches() const { return launches; }
@@ -404,6 +421,7 @@ private:
 	bool has_projectile_volleys = false;
 	std::vector<HomingShot> shots;
 	std::vector<PiercingShot> piercings;
+	std::vector<InstantBeam> beams;
 	std::vector<RicochetShot> ricochets;
 	std::vector<ChainShot> chains;
 	std::vector<ProjectileLaunch> launches;
@@ -468,6 +486,13 @@ private:
 	void advance_homing_shots();
 	float prepare_projectile_grid();
 	void advance_piercing_shots();
+	InstantBeam make_instant_beam(const Unit &source, const UnitType &type, Vec2 heading) const;
+	void launch_instant_beam(const Unit &source, const UnitType &type);
+	void resolve_instant_beams();
+	double straight_projectile_limit(Vec2 origin, Vec2 direction, double distance) const;
+	void straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 direction, double start,
+			double end, double half_width, float max_radius, const PiercingShot *shot,
+			std::vector<std::pair<double, int>> &contacts) const;
 	double ricochet_obstacle(const RicochetShot &shot, double limit) const;
 	int first_ricochet_target(const RicochetShot &shot, double travel, double obstacle, float max_radius) const;
 	void advance_ricochet_shots();
