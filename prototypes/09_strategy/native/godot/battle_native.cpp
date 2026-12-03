@@ -53,6 +53,9 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_fixed_strikes"), &BattleNative::get_fixed_strikes);
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
 	ClassDB::bind_method(D_METHOD("get_piercing_shots"), &BattleNative::get_piercing_shots);
+	ClassDB::bind_method(D_METHOD("get_instant_beams"), &BattleNative::get_instant_beams);
+	ClassDB::bind_method(D_METHOD("preview_beam_hits", "origin", "end", "width", "targets", "target_radius"),
+			&BattleNative::preview_beam_hits);
 	ClassDB::bind_method(D_METHOD("get_ricochet_shots"), &BattleNative::get_ricochet_shots);
 	ClassDB::bind_method(D_METHOD("get_chain_shots"), &BattleNative::get_chain_shots);
 	ClassDB::bind_method(D_METHOD("get_projectile_volleys"), &BattleNative::get_projectile_volleys);
@@ -250,6 +253,16 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			}
 		}
 	}
+	const Variant beam_value = t.get("instant_beam", Variant());
+	if (u.ranged && beam_value.get_type() == Variant::DICTIONARY && u.reach >= 0.05f && u.reach <= 20.0f) {
+		const Dictionary beam = beam_value;
+		const float width = (float)beam.get("width", 0);
+		const float forward = (float)beam.get("forward", 0);
+		const float side = (float)beam.get("side", 0);
+		if (width >= 0.05f && width <= 8.0f && std::abs(forward) <= 4.0f && std::abs(side) <= 4.0f) {
+			u.instant_beam = {width, forward, side};
+		}
+	}
 	const Variant ricochet_value = t.get("ricochet_shot", Variant());
 	if (u.ranged && ricochet_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary ricochet = ricochet_value;
@@ -421,6 +434,54 @@ PackedFloat32Array BattleNative::get_piercing_shots() const {
 		*out++ = pos.y;
 		*out++ = shot.direction.x;
 		*out++ = shot.direction.y;
+	}
+	return result;
+}
+
+// 使用者の番号、発射点と終点の各2座標、幅をひと組にして返す。
+PackedFloat32Array BattleNative::get_instant_beams() const {
+	const auto &beams = battle.instant_beams();
+	PackedFloat32Array result;
+	result.resize(beams.size() * 6);
+	float *out = result.ptrw();
+	for (const vx::InstantBeam &beam : beams) {
+		const vx::Vec2 end = beam.origin + beam.direction * (float)beam.distance;
+		*out++ = (float)beam.source;
+		*out++ = beam.origin.x;
+		*out++ = beam.origin.y;
+		*out++ = end.x;
+		*out++ = end.y;
+		*out++ = beam.width;
+	}
+	return result;
+}
+
+// 編集画面の静止標的を戦闘と同じ接触式で確かめ、接触順に番号を返す。
+PackedInt32Array BattleNative::preview_beam_hits(Vector2 origin, Vector2 end, float width,
+		const PackedVector2Array &targets, float target_radius) const {
+	PackedInt32Array result;
+	const vx::Vec2 delta = {end.x - origin.x, end.y - origin.y};
+	const double distance = std::sqrt(delta.length_sq());
+	if (!std::isfinite(distance) || distance <= 0 || !std::isfinite(width) || width <= 0 ||
+			!std::isfinite(target_radius) || target_radius < 0) {
+		return result;
+	}
+	const vx::Vec2 direction = delta.normalized();
+	const double radius = target_radius + width * 0.5;
+	std::vector<std::pair<double, int>> contacts;
+	for (int i = 0; i < targets.size(); i++) {
+		const Vector2 point = targets[i];
+		if (point.is_finite()) {
+			const double contact = vx::projectile_contact(direction, origin.x, origin.y, 0, distance,
+					{point.x, point.y}, radius);
+			if (contact <= distance) {
+				contacts.emplace_back(contact, i);
+			}
+		}
+	}
+	std::sort(contacts.begin(), contacts.end());
+	for (const auto &entry : contacts) {
+		result.append(entry.second);
 	}
 	return result;
 }
