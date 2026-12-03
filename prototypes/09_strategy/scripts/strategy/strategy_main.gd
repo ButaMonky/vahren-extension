@@ -18,7 +18,6 @@ const SLOTS := 6
 
 var _workshop_scenario := {}
 var _story_view: StoryView
-var _story_after_battle := {}
 
 var core
 var font := SystemFont.new()
@@ -203,11 +202,9 @@ func _outline(l: Label, size: int) -> void:
 func _process(delta: float) -> void:
 	if core == null or is_instance_valid(_story_view):
 		return
-	if not _story_after_battle.is_empty():
+	if core.story.get("battle_won") is bool:
 		if dialog == null:
-			var pending := _story_after_battle
-			_story_after_battle = {}
-			_open_story(String(core.story.get("event", "")), core.story, pending.won)
+			_resume_story_battle()
 		return
 	if not cpu_arrow.is_empty():
 		cpu_arrow["t"] = float(cpu_arrow["t"]) - delta
@@ -755,17 +752,29 @@ func _start_new(fid: String) -> void:
 
 
 func _after_load() -> void:
-	Bridge.core = core
+	core = Bridge.core
 	mode = ""
 	picked = []
 	waiting_player = false
 	game_over_shown = false
+	if not core.bases.has(selected_base):
+		selected_base = ""
+	_close_story()
 	_close_dialog()
 	if core.is_player_turn():
 		_on_player_turn_start()
 	_refresh()
-	if not core.story.is_empty() and not core.story.get("waiting", false):
+	if core.story.get("battle_won") is bool:
+		_resume_story_battle()
+	elif not core.story.is_empty() and not core.story.get("waiting", false):
 		_open_story(String(core.story.event), core.story)
+
+
+# 記録した勝敗を物語に一度渡す。領地や経験値は戦闘を終えた時点で反映済み。
+func _resume_story_battle() -> void:
+	var won: bool = core.story["battle_won"]
+	core.story.erase("battle_won")
+	_open_story(String(core.story.get("event", "")), core.story, won)
 
 
 func _open_story(id: String, previous := {}, outcome: Variant = null) -> void:
@@ -869,7 +878,8 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 	var won: bool = (String(res["winner"]) == "attack") == player_att
 	if core.story.get("waiting", false) and core.story.get("base") == at["to"] and \
 			(pf == at["attacker"] or pf == at["defender"]):
-		_story_after_battle = {"won": won}
+		# 結果の窓を閉じる前に保存しても、勝敗を物語へ渡せるようにする。
+		core.story["battle_won"] = won
 	if won:
 		Audio.stinger("fanfare", {"sync": "beat"})
 	var vb := _open_dialog(("勝利！" if won else "敗北……") + "　%s の戦い" % core.bases[at["to"]]["name"], 760)
@@ -1064,7 +1074,6 @@ func _open_slots(saving: bool, from_title := false) -> void:
 				_close_dialog()
 			else:
 				if Bridge.load_game(slot):
-					core = Bridge.core
 					_after_load()
 				else:
 					_say("セーブを読み込めませんでした。"), not saving and empty)
