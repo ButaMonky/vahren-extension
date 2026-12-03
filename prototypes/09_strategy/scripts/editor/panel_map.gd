@@ -99,7 +99,14 @@ func focus(r: Dictionary) -> void:
 	if cells.is_empty():
 		return
 	var c: Vector2i = cells[0]
-	editor.camera.position = editor.to_screen(c.x + 0.5, c.y + 0.5, editor.map.h_at(c))
+	var split = editor.split_view
+	var focus_both: bool = split.enabled and not split.linked
+	# 非連動の二画面も今回の位置だけそろえ、移動後は独立した操作に戻す。
+	if focus_both:
+		split.set_linked(true)
+	editor.look_at_cell(Vector2(c) + Vector2(0.5, 0.5))
+	if focus_both:
+		split.set_linked(false)
 	# 物の結果は、物の道具で当てはまる物を選んだ状態にする（そのまま直せる）
 	var objs: Array = r.get("objects", [])
 	if not objs.is_empty():
@@ -109,6 +116,12 @@ func focus(r: Dictionary) -> void:
 			tool._choose_mode(tool.Mode.SELECT)
 			tool.object_selection.filter = 0
 			tool._after_op("", objs)
+
+
+# 移動先をデータ窓で隠さない。次に窓を開いても検査結果は残る。
+func _show_result_on_map(r: Dictionary) -> void:
+	focus(r)
+	editor.data_window.hide()
 
 
 # ---------- 画面 ----------
@@ -205,8 +218,15 @@ func _refresh() -> void:
 		var b := Button.new()
 		b.text = ("✖ " if r["level"] == "error" else "⚠ ") + String(r["message"])
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		if not r.get("objects", []).is_empty(): b.tooltip_text = "押すと、その場所へ移動して当てはまる物を選びます"
-		b.pressed.connect(focus.bind(r))
+		if r.get("cells", []).is_empty():
+			b.text += "（位置なし）"
+			b.disabled = true
+			b.tooltip_text = "この警告には地図上の位置がありません"
+		else:
+			b.tooltip_text = "地図でこの場所を表示します"
+			if not r.get("objects", []).is_empty():
+				b.tooltip_text = "その場所を表示し、当てはまる物を選びます"
+			b.pressed.connect(_show_result_on_map.bind(r))
 		_box.add_child(b)
 
 
