@@ -19,6 +19,9 @@ var _search: LineEdit
 var _name_order: CheckButton
 var _filter_message: Label
 var _add: Button
+var _duplicate: Button
+var _discard: Button
+var _restore_index := -1   # 下書きをやめたときに戻る人材
 var _apply_button: Button
 var _form: GridContainer
 var _id: LineEdit
@@ -69,7 +72,11 @@ func _ready() -> void:
 	_filter_message.name = &"StrategyPersonFilterMessage"
 	_filter_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_filter_message.custom_minimum_size.y = 42
-	_add = _button(roster, "人材を追加", &"StrategyPersonAdd", _begin_draft)
+	var adders := HBoxContainer.new()
+	roster.add_child(adders)
+	_add = _button(adders, "人材を追加", &"StrategyPersonAdd", _begin_draft)
+	_duplicate = _button(adders, "複製して追加", &"StrategyPersonDuplicate", _begin_duplicate)
+	_duplicate.tooltip_text = "選んでいる人材の所属・配置・兵種・装備・技を引き継いだ下書きを、別のIDで作ります。"
 	var details := VBoxContainer.new()
 	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	columns.add_child(details)
@@ -95,12 +102,17 @@ func _ready() -> void:
 	_cost.suffix = "金"
 	_cost.max_value = 1000000
 	_cost.allow_greater = true
-	_apply_button = _button(details, "追加", &"StrategyPersonApply", _apply)
+	var actions := HBoxContainer.new()
+	details.add_child(actions)
+	_apply_button = _button(actions, "追加", &"StrategyPersonApply", _apply)
+	_discard = _button(actions, "下書きをやめる", &"StrategyPersonDiscard", _discard_draft)
+	_discard.tooltip_text = "追加していない下書きを捨て、元の人材の表示に戻ります。"
 	_notice = _label(details, "")
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_notice.custom_minimum_size.y = 42
 	_add.disabled = document.data.bases.is_empty()
 	_load_person(0 if not document.data.persons.is_empty() else -1)
+	_update_duplicate()
 	_refresh_list()
 
 
@@ -124,6 +136,7 @@ func _begin_draft() -> void:
 	var sequence := 1
 	while _id_exists("person_%d" % sequence):
 		sequence += 1
+	_restore_index = _index if _index >= 0 else _restore_index
 	_index = -1
 	_list.deselect_all()
 	_draft = {"id": "person_%d" % sequence, "name": "新しい人材", "faction": "", "base": "",
@@ -132,6 +145,53 @@ func _begin_draft() -> void:
 	_refresh_filter_message()
 	_name_field.grab_focus()
 	_name_field.select_all()
+
+
+# 選んでいる人材を元に、未使用のIDを持つ下書きを作る。中の配列・辞書はすべて複製し、元と共有しない。
+func _begin_duplicate() -> void:
+	if _index < 0 or _index >= document.data.persons.size():
+		return
+	var source: Dictionary = document.data.persons[_index]
+	_restore_index = _index
+	_draft = source.duplicate(true)
+	_draft.id = _unused_copy_id(String(source.get("id", "person")))
+	_draft.name = "%s（複製）" % String(source.get("name", source.get("id", "")))
+	_index = -1
+	_list.deselect_all()
+	_show_draft()
+	_refresh_filter_message()
+	_notice.text = "「%s」を複製した下書きです。名前とIDを直して「追加」を押してください。" % String(source.get("name", source.get("id", "")))
+	_name_field.grab_focus()
+	_name_field.select_all()
+
+
+# 元のIDに _2、_3 … を付け、使われていない最初のものを返す。
+func _unused_copy_id(base_id: String) -> String:
+	var stem := base_id
+	var m := RegEx.create_from_string("^(.*)_(\\d+)$").search(base_id)
+	if m != null:
+		stem = m.get_string(1)
+	var n := 2
+	while _id_exists("%s_%d" % [stem, n]):
+		n += 1
+	return "%s_%d" % [stem, n]
+
+
+# 追加していない下書きを捨てて、元の人材の表示に戻る（作品は変えない）。
+func _discard_draft() -> void:
+	if _index >= 0:
+		return
+	var back := _restore_index if _restore_index >= 0 and _restore_index < document.data.persons.size() else (0 if not document.data.persons.is_empty() else -1)
+	_restore_index = -1
+	_load_person(back)
+	_refresh_list()
+
+
+func _update_duplicate() -> void:
+	if _duplicate != null:
+		_duplicate.disabled = _index < 0 or document.data.bases.is_empty()
+	if _discard != null:
+		_discard.visible = _index < 0 and not _draft.is_empty()
 
 
 # 一覧だけを並べ替え、編集中の人材や未適用の入力は変えない。
@@ -253,6 +313,7 @@ func _problem() -> String:
 func _update_state() -> void:
 	_notice.text = _problem()
 	_apply_button.disabled = not _notice.text.is_empty()
+	_update_duplicate()
 
 
 # 作った人材のIDを固定し、既存の技や動きはそのまま引き継ぐ。
@@ -262,7 +323,8 @@ func _apply() -> void:
 	_draft.name = String(_draft.name).strip_edges()
 	if _index < 0:
 		_index = document.data.persons.size()
-		document.data.persons.append(_draft)
+		document.data.persons.append(_draft.duplicate(true))
+		_restore_index = -1
 	else:
 		document.data.persons[_index].merge(_draft, true)
 	edited.emit()
