@@ -29,8 +29,11 @@ vec3 bright_energy(vec4 sample_color) {
 	if (sample_color.a <= 0.0001) {
 		return vec3(0.0);
 	}
-	vec3 color = sample_color.rgb / sample_color.a;
-	float brightness = max(max(color.r, color.g), color.b);
+	// 明るさは最も明るい色だけを使う。暗い画素はぼかしに足さない。
+	float brightness = max(max(sample_color.r, sample_color.g), sample_color.b) / sample_color.a;
+	if (brightness <= threshold) {
+		return vec3(0.0);
+	}
 	float weight = smoothstep(threshold, min(1.0, threshold + 0.1), brightness);
 	return decode_light(sample_color.rgb * weight);
 }
