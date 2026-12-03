@@ -130,12 +130,15 @@ static func _write(world: String, lib: Dictionary, root := Library.ROOT) -> Stri
 	var dir := ProjectSettings.globalize_path(dir_of(world,root))
 	DirAccess.make_dir_recursive_absolute(dir)
 	# tiles は id の文字の順に並べる
-	var ids: Array = (lib["tiles"] as Dictionary).keys()
-	ids.sort()
-	var sorted := {}
-	for id in ids:
-		sorted[id] = lib["tiles"][id]
-	lib["tiles"] = sorted
+	if lib.has("tiles"):
+		if not lib.tiles is Dictionary:
+			return "素材台帳の地形タイル欄を読み取れません"
+		var ids: Array = lib.tiles.keys()
+		ids.sort()
+		var sorted := {}
+		for id in ids:
+			sorted[id] = lib.tiles[id]
+		lib.tiles = sorted
 	var target := dir.path_join("library.json")
 	var temp := "%s.%d-%d.tmp" % [target,OS.get_process_id(),Time.get_ticks_usec()]
 	var f := FileAccess.open(temp,FileAccess.WRITE)

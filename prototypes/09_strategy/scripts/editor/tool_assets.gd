@@ -10,11 +10,14 @@ const Library := preload("res://scripts/library.gd")
 const TilesetRes := preload("res://scripts/tileset.gd")
 const TileLibrary := preload("res://scripts/editor/tile_library.gd")
 const TileSheet := preload("res://scripts/tile_sheet.gd")
+const NumberSlider := preload("number_slider.gd")
+const HISTORY_LIMIT := 200
 
 var world := "共通"
 var tab := 0                    # 0 物 1 コマ送りの絵 2 音 3 地形タイル
 var selected := ""
 var _queries := PackedStringArray(["", "", "", ""])
+var _edit_history := {}
 # 地形タイル（模様から作るときの設定と、見本の下の地形）
 var make_stencil := "smooth"
 var make_rim := Color(0, 0, 0, 0)
@@ -45,6 +48,111 @@ func _lib() -> Dictionary:
 		if not lib.has(k):
 			lib[k] = {}
 	return lib
+
+
+func _stored_library() -> Dictionary:
+	if not FileAccess.file_exists(_dir().path_join("library.json")):
+		return {}
+	return Library.load_world(world)
+
+
+# 設定欄の値だけを記録する。取り込んだ画像や、その後ほかの場所で直した項目には触れない。
+func _section_values(entry: Dictionary, keys: Array) -> Dictionary:
+	var values := {}
+	for key in keys:
+		if entry.has(key):
+			values[key] = entry[key]
+	return values.duplicate(true)
+
+
+func _record_edit(kind: String, id: String, keys: Array, before: Dictionary, after: Dictionary) -> void:
+	if before == after:
+		return
+	if not _edit_history.has(world):
+		_edit_history[world] = {"undo": [], "redo": []}
+	var history: Dictionary = _edit_history[world]
+	history.undo.append({"kind": kind, "id": id, "keys": keys, "before": before, "after": after})
+	if history.undo.size() > HISTORY_LIMIT:
+		history.undo.pop_front()
+	history.redo.clear()
+
+
+func _asset_entry(lib: Dictionary, kind: String, id: String) -> Variant:
+	var group: Variant = lib.get(kind)
+	if group is Dictionary:
+		return group.get(id)
+	return null
+
+
+func _write_settings(lib: Dictionary, kind: String) -> String:
+	var problem := TileLibrary._write(world, lib)
+	if problem.is_empty():
+		match kind:
+			"anims": preload("res://scripts/map_anim_clip.gd").invalidate()
+			"objects": editor.reload_library()
+			"tiles": editor.reload_tileset()
+	return problem
+
+
+func _edit_settings(kind: String, id: String, shown: Dictionary, values: Dictionary) -> bool:
+	var lib := _stored_library()
+	var entry: Variant = _asset_entry(lib, kind, id)
+	if not entry is Dictionary:
+		_show("素材台帳を読み直せないか、素材「%s」が見つかりません" % id)
+		return false
+	var keys := values.keys()
+	var before := _section_values(entry, keys)
+	# 台帳のJSONは、整数の設定値も読み直すとfloatになる。
+	var after: Dictionary = JSON.parse_string(JSON.stringify(values))
+	if before == after:
+		shown.merge(values, true)
+		return true
+	entry.merge(values, true)
+	var problem := _write_settings(lib, kind)
+	if not problem.is_empty():
+		_show(problem)
+		return false
+	shown.merge(values, true)
+	_record_edit(kind, id, keys, before, after)
+	return true
+
+
+func _save_number(field: NumberSlider, save: Callable) -> void:
+	field.value_changed.connect(func(value: float) -> void:
+		if not field.held: save.call(int(value)))
+	field.released.connect(func() -> void: save.call(int(field.value)))
+
+
+func undo_settings(redo: bool) -> void:
+	var history: Dictionary = _edit_history.get(world, {})
+	var source: Array = history.get("redo" if redo else "undo", [])
+	if source.is_empty():
+		_show("この世界に%s素材の設定はありません" % ("やり直す" if redo else "戻せる"))
+		return
+	var record: Dictionary = source.back()
+	var lib := _stored_library()
+	var entry: Variant = _asset_entry(lib, record.kind, record.id)
+	if not entry is Dictionary:
+		_show("素材台帳を読み直せないか、素材「%s」が見つかりません" % record.id)
+		return
+	var expected: Dictionary = record.before if redo else record.after
+	if _section_values(entry, record.keys) != expected:
+		_show("素材「%s」の設定が別の操作で変わりました" % record.id)
+		return
+	var values: Dictionary = record.after if redo else record.before
+	for key in record.keys:
+		if values.has(key):
+			entry[key] = values[key]
+		else:
+			entry.erase(key)
+	var problem := _write_settings(lib, record.kind)
+	if not problem.is_empty():
+		_show(problem)
+		return
+	source.pop_back()
+	history["undo" if redo else "redo"].append(record)
+	_show("素材「%s」の設定を%s" % [record.id, "やり直しました" if redo else "戻しました"])
+	editor._select_tool(editor.tool_i)
 
 
 func build_options(box: VBoxContainer) -> void:
@@ -212,9 +320,7 @@ func _object_props(box: VBoxContainer, lib: Dictionary, id: String, refresh: Cal
 	var def: Dictionary = lib["objects"][id]
 	box.add_child(HSeparator.new())
 	box.add_child(editor.make_label("物の設定（id：%s）" % id))
-	var save := func() -> void:
-		_save(lib, [])
-		editor.reload_library()
+	var save := func(values: Dictionary) -> bool: return _edit_settings("objects", id, def, values)
 	var add_line := func(label: String, ctrl: Control) -> void:
 		var r := HBoxContainer.new()
 		var l: Label = editor.make_label(label)
@@ -227,16 +333,15 @@ func _object_props(box: VBoxContainer, lib: Dictionary, id: String, refresh: Cal
 	ne.name = "AssetShelfObjectName"
 	ne.text = String(def.get("name", id))
 	ne.text_submitted.connect(func(t: String) -> void:
-		def["name"] = t
-		save.call()
-		refresh.call())
+		ne.release_focus()
+		if save.call({"name": t}): refresh.call())
 	add_line.call("名前", ne)
 	var ce := LineEdit.new()
 	ce.name = "AssetShelfObjectCategory"
 	ce.text = String(def.get("category", "取り込んだ物"))
 	ce.text_submitted.connect(func(t: String) -> void:
-		def["category"] = t
-		save.call())
+		ce.release_focus()
+		save.call({"category": t}))
 	add_line.call("分類", ce)
 	if def.has("block"):
 		box.add_child(editor.make_note("この物は高さに合わせて絵を作る「箱の物」です（色・模様は library.json で変えられます）"))
@@ -248,12 +353,8 @@ func _object_props(box: VBoxContainer, lib: Dictionary, id: String, refresh: Cal
 		var fy := preload("number_slider.gd").new()
 		fy.max_value = 999
 		fy.value = float(def["foot"][1])
-		fx.value_changed.connect(func(v: float) -> void:
-			def["foot"][0] = int(v)
-			save.call())
-		fy.value_changed.connect(func(v: float) -> void:
-			def["foot"][1] = int(v)
-			save.call())
+		_save_number(fx, func(v: int) -> void: save.call({"foot": [v, def.foot[1]]}))
+		_save_number(fy, func(v: int) -> void: save.call({"foot": [def.foot[0], v]}))
 		fr.add_child(fx)
 		fr.add_child(fy)
 		add_line.call("足元の点", fr)
@@ -273,16 +374,14 @@ func _object_props(box: VBoxContainer, lib: Dictionary, id: String, refresh: Cal
 		my = maxi(my, int(c[1]))
 	sw.value = mx + 1
 	sh.value = my + 1
-	var set_cells := func() -> void:
+	var set_cells := func(_value: int) -> void:
 		var cs: Array = []
 		for y in int(sh.value):
 			for x in int(sw.value):
 				cs.append([x, y])
-		def["cells"] = cs
-		def["anchor"] = [sw.value / 2.0, sh.value / 2.0]
-		save.call()
-	sw.value_changed.connect(func(_v: float) -> void: set_cells.call())
-	sh.value_changed.connect(func(_v: float) -> void: set_cells.call())
+		save.call({"cells": cs, "anchor": [sw.value / 2.0, sh.value / 2.0]})
+	_save_number(sw, set_cells)
+	_save_number(sh, set_cells)
 	sr.add_child(sw)
 	sr.add_child(editor.make_label("×"))
 	sr.add_child(sh)
@@ -290,30 +389,22 @@ func _object_props(box: VBoxContainer, lib: Dictionary, id: String, refresh: Cal
 	var pc := CheckBox.new()
 	pc.text = "地面を歩いて通れる"
 	pc.button_pressed = bool(def.get("passable", true))
-	pc.toggled.connect(func(on: bool) -> void:
-		def["passable"] = on
-		save.call())
+	pc.toggled.connect(func(on: bool) -> void: save.call({"passable": on}))
 	box.add_child(pc)
 	var wc := CheckBox.new()
 	wc.text = "足場（上に乗れる）"
 	wc.button_pressed = bool(def.get("walkable", false))
-	wc.toggled.connect(func(on: bool) -> void:
-		def["walkable"] = on
-		save.call())
+	wc.toggled.connect(func(on: bool) -> void: save.call({"walkable": on}))
 	box.add_child(wc)
 	var hs := preload("number_slider.gd").new()
 	hs.max_value = 120
 	hs.value = float(def.get("height", 0))
-	hs.value_changed.connect(func(v: float) -> void:
-		def["height"] = int(v)
-		save.call())
+	_save_number(hs, func(v: int) -> void: save.call({"height": v}))
 	add_line.call("上の面の高さ", hs)
 	var ac := CheckBox.new()
 	ac.text = "置くときに高さを変えられる"
 	ac.button_pressed = bool(def.get("adjustable", false))
-	ac.toggled.connect(func(on: bool) -> void:
-		def["adjustable"] = on
-		save.call())
+	ac.toggled.connect(func(on: bool) -> void: save.call({"adjustable": on}))
 	box.add_child(ac)
 	box.add_child(editor._button("この物をライブラリから消す", func() -> void:
 		lib["objects"].erase(id)
@@ -424,9 +515,7 @@ func _animation_props(box: VBoxContainer, lib: Dictionary, id: String) -> void:
 		fs.min_value = 1
 		fs.max_value = 128
 		fs.value = float(anim.get("frames", 1))
-		fs.value_changed.connect(func(v: float) -> void:
-			anim["frames"] = int(v)
-			_save(lib, []))
+		_save_number(fs, func(v: int) -> void: _edit_settings("anims", id, anim, {"frames": v}))
 		r.add_child(fs)
 	r.add_child(editor.make_label("1秒のコマ"))
 	var fp := preload("number_slider.gd").new()
@@ -434,9 +523,7 @@ func _animation_props(box: VBoxContainer, lib: Dictionary, id: String) -> void:
 	fp.min_value = 1
 	fp.max_value = 60
 	fp.value = float(anim.get("fps", 12))
-	fp.value_changed.connect(func(v: float) -> void:
-		anim["fps"] = int(v)
-		_save(lib, []))
+	_save_number(fp, func(v: int) -> void: _edit_settings("anims", id, anim, {"fps": v}))
 	r.add_child(fp)
 	box.add_child(r)
 	box.add_child(editor._button("このコマ送りを消す", func() -> void:
@@ -583,6 +670,7 @@ func _tile_props(box: VBoxContainer, t: Dictionary, id: String, refresh: Callabl
 	ne.name = "AssetShelfTileName"
 	ne.text = String(t.get("name", id))
 	ne.text_submitted.connect(func(v: String) -> void:
+		ne.release_focus()
 		var error := set_tile(id, "name", v)
 		_show(error)
 		if error.is_empty():
@@ -610,7 +698,9 @@ func _tile_props(box: VBoxContainer, t: Dictionary, id: String, refresh: Callabl
 	box.add_child(editor.make_label("この絵で描く地形（, で区切る。同じ名前の地形は書かなくてよい）"))
 	var te := LineEdit.new()
 	te.text = ", ".join(PackedStringArray(t.get("terrains", [])))
-	te.text_submitted.connect(func(v: String) -> void: _show(set_tile(id, "terrains", Array(v.split(",", false)))))
+	te.text_submitted.connect(func(v: String) -> void:
+		te.release_focus()
+		_show(set_tile(id, "terrains", Array(v.split(",", false)))))
 	box.add_child(te)
 	var img := TilesetRes.load_png("%s/%s" % [TileLibrary.dir_of(world), String(t["image"])])
 	for p in TileSheet.check(img):
@@ -674,8 +764,15 @@ func make_tile(pattern_path: String, id: String = "") -> String:
 
 
 func set_tile(id: String, key: String, value) -> String:
+	var entry: Variant = _asset_entry(_stored_library(), "tiles", id)
+	if not entry is Dictionary:
+		return "素材台帳を読み直せないか、地形タイル「%s」が見つかりません" % id
+	var before := _section_values(entry, [key])
 	var err := TileLibrary.set_field(world, id, key, value)
 	if err == "":
+		var after: Variant = _asset_entry(_stored_library(), "tiles", id)
+		if after is Dictionary:
+			_record_edit("tiles", id, [key], before, _section_values(after, [key]))
 		editor.reload_tileset()
 	return err
 
