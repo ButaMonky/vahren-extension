@@ -1,10 +1,14 @@
 // 地形の上の透明な連番を共通の時計で送る。マスごとに開始コマをずらす。
 shader_type canvas_item;
 render_mode unshaded;
+
+#include "res://shaders/battle_surface_depth.gdshaderinc"
+
 uniform float frames = 1.;
 uniform float fps = 10.;
 uniform bool use_depth = false;
 uniform sampler2D depth_tex : filter_nearest;
+uniform vec2 depth_origin = vec2(0.0);
 varying vec2 atlas_uv;
 varying vec2 world_pos;
 varying float ground_depth;
@@ -22,10 +26,10 @@ void vertex() {
 void fragment() {
 	if (playing < .5) discard;
 	if (use_depth) {
-		ivec2 p = ivec2(floor(world_pos));
+		ivec2 p = ivec2(floor(world_pos - depth_origin));
 		if (all(greaterThanEqual(p,ivec2(0))) && all(lessThan(p,textureSize(depth_tex,0)))) {
 			vec4 d = texelFetch(depth_tex,p,0);
-			if (d.b > .5 && floor(d.r * 255. + .5) + d.g > ground_depth + .7) discard;
+			if (d.b > .5 && unpack_battle_depth(d.rg, d.b) > ground_depth + .7) discard;
 		}
 	}
 	COLOR = texture(TEXTURE,atlas_uv);

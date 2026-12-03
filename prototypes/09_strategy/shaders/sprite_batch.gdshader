@@ -7,6 +7,8 @@
 //   動かない物の「陣営」の印が 1 の物（固い物・湯気など）は抜かない。
 shader_type canvas_item;
 
+#include "res://shaders/battle_surface_depth.gdshaderinc"
+
 // ユニットまでの距離の絵（reveal_dist.gdshader の結果）。地図の reveal_origin から reveal_scale 画素ごとに1画素
 uniform sampler2D reveal_tex : filter_nearest;
 uniform sampler2D noise_tex : filter_nearest, repeat_enable;   // 64×64 のブルーノイズ
@@ -46,6 +48,7 @@ float quantize(float c) {
 }
 
 uniform sampler2D depth_tex : filter_nearest;
+uniform vec2 depth_origin = vec2(0.0);
 uniform sampler2D motion_uv_tex : filter_nearest, repeat_disable;
 uniform vec4 ghost0 : source_color = vec4(0.6, 0.75, 1.0, 1.0);
 uniform vec4 ghost1 : source_color = vec4(1.0, 0.7, 0.65, 1.0);
@@ -93,11 +96,11 @@ void fragment() {
 	}
 	bool hidden = false;
 	ivec2 size = textureSize(depth_tex, 0);
-	ivec2 p = ivec2(floor(world_pos));
+	ivec2 p = ivec2(floor(world_pos - depth_origin));
 	if (p.x >= 0 && p.y >= 0 && p.x < size.x && p.y < size.y) {
 		vec4 t = texelFetch(depth_tex, p, 0);
 		if (t.b > 0.5) {
-			float terrain = floor(t.r * 255.0 + 0.5) + t.g;
+			float terrain = unpack_battle_depth(t.rg, t.b);
 			hidden = terrain > depth + margin;
 		}
 	}
@@ -110,7 +113,7 @@ void fragment() {
 			if (q.x >= 0 && q.y >= 0 && q.x < rs.x && q.y < rs.y) {
 				vec4 m = texelFetch(reveal_tex, q, 0);
 				if (m.a > 0.5) {
-					float unit_depth = floor(m.r * 255.0 + 0.5) + m.g;
+					float unit_depth = unpack_battle_depth(m.rg, m.a);
 					if (depth > unit_depth + 0.25) {
 						float d = m.b * 255.0 * reveal_scale;
 						float k = d <= reveal_inner ? 1.0 : clamp(1.0 - (d - reveal_inner) / reveal_edge, 0.0, 1.0);

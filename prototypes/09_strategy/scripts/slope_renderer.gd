@@ -44,6 +44,12 @@ var _px := 2.0                       # 高さ1単位の画面上のピクセル
 var _tex_kind: Array = []            # テクスチャの番号 → [種類, 区画]（種類 0=模様 1=岸の模様 2=岸の形）
 var _textures: Array = []            # テクスチャの番号 → ImageTexture
 var _chunk_tex := {}                 # [種類, 区画] → ImageTexture
+var windowed_chunks := false
+var _chunk_bases := PackedInt32Array()
+var _prepared_chunks := Rect2i()
+var _uniform_images := {}
+var _decorated_cells := Rect2i()
+var _decoration_guard := 0
 
 
 func _render_flags(i: int) -> int:
@@ -58,6 +64,13 @@ func setup(p_map, p_ts: TilesetRes, _climb: int) -> void:
 	_ts = p_ts
 	terrain_blend.setup(_map,_ts)
 	_blend_images.clear()
+	_chunk_tex.clear()
+	_prepared_chunks = Rect2i()
+	_uniform_images.clear()
+	if windowed_chunks:
+		decos.clear()
+	_decorated_cells = Rect2i()
+	_decoration_guard = 0
 	_blend_enabled = _map.show_terrain_blend
 	_hw = _ts.tile_w / 2
 	_hh = _ts.tile_h / 2
@@ -93,12 +106,10 @@ func setup(p_map, p_ts: TilesetRes, _climb: int) -> void:
 	var nc: int = native.chunk_count()
 	_textures.clear()
 	_textures.resize(int(base["cliff"]) + 1)
-	for kind in 3:
-		var start: int = base[["atlas", "shore", "smask"][kind]]
+	_chunk_bases = PackedInt32Array([base["atlas"], base["shore"], base["smask"]])
+	if not windowed_chunks:
 		for k in nc:
-			var t := ImageTexture.create_from_image(_chunk_image(kind, k))
-			_textures[start + k] = t
-			_chunk_tex[Vector2i(kind, k)] = t
+			_load_chunk(k)
 	for l in _ts.layer_tiles.size():
 		_textures[int(base["liquid"]) + l] = ImageTexture.create_from_image(_ts.layer_tiles[l][15])
 	_textures[int(base["cliff"])] = cliff_tex
@@ -124,7 +135,68 @@ func setup(p_map, p_ts: TilesetRes, _climb: int) -> void:
 		_set_faces(styled)
 	_bind_textures()
 	native.take_dirty_chunks()
-	_scatter_decos(Rect2i(0, 0, _map.width, _map.height))
+	if windowed_chunks:
+		for info: Dictionary in _ts.decos.values():
+			if info.object: continue
+			var limit := Vector2(info.image.get_size()) - Vector2(info.foot)
+			var extent := Vector2(info.foot).abs().max(limit.abs())
+			_decoration_guard = maxi(_decoration_guard, ceili((extent.x + extent.y) / minf(_hw, _hh)))
+	else:
+		_scatter_decos(Rect2i(0, 0, _map.width, _map.height))
+
+
+func _load_chunk(k: int) -> void:
+	for kind in 3:
+		var texture := ImageTexture.create_from_image(_chunk_image(kind, k))
+		_textures[_chunk_bases[kind] + k] = texture
+		_chunk_tex[Vector2i(kind, k)] = texture
+
+
+# 画面の四隅を地面と高い場所へ逆投影する。斜めの縁のため隣の区画も少し保持する。
+func prepare_surface(area: Rect2, off: Vector2) -> bool:
+	if not windowed_chunks:
+		return false
+	var span: Vector2i = native.chunk_size() / Vector2i(_ts.tile_w, _ts.tile_h)
+	var size := Vector2i(_map.width, _map.height)
+	var chunks := Vector2i(ceili(float(size.x) / span.x), ceili(float(size.y) / span.y))
+	var lo := Vector2i.MAX
+	var hi := Vector2i.MIN
+	for p: Vector2 in [area.position, area.end, Vector2(area.position.x, area.end.y), Vector2(area.end.x, area.position.y)]:
+		for h in [-6, 255]:
+			var offset := p - off + Vector2(0, h * _px)
+			var d := offset.y / _hh
+			var u := offset.x / _hw
+			var cell := Vector2((d + u) * 0.5, (d - u) * 0.5)
+			lo = lo.min(Vector2i(cell.floor()))
+			hi = hi.max(Vector2i(cell.ceil()))
+	var tiles := Rect2i(lo, hi - lo + Vector2i.ONE).grow(4).intersection(Rect2i(Vector2i.ZERO, size))
+	var needed := Rect2i()
+	if tiles.has_area():
+		var first := tiles.position / span
+		needed = Rect2i(first, (tiles.end - Vector2i.ONE) / span - first + Vector2i.ONE)
+	if needed == _prepared_chunks:
+		return false
+	_prepared_chunks = needed
+	var retained := needed.grow(2).intersection(Rect2i(Vector2i.ZERO, chunks)) if needed.has_area() else needed
+	for k: int in _blend_images.keys():
+		var pos := Vector2i(k % chunks.x, floori(float(k) / chunks.x))
+		if retained.has_point(pos):
+			continue
+		for kind in 3:
+			_chunk_tex.erase(Vector2i(kind, k))
+			_textures[_chunk_bases[kind] + k] = null
+		_blend_images.erase(k)
+	for y in range(needed.position.y, needed.end.y):
+		for x in range(needed.position.x, needed.end.x):
+			var k := y * chunks.x + x
+			if not _blend_images.has(k):
+				_load_chunk(k)
+	_bind_textures()
+	var decoration := Rect2i(needed.position * span, needed.size * span)
+	if decoration.has_area():
+		decoration = decoration.grow(_decoration_guard).intersection(Rect2i(Vector2i.ZERO, size))
+	_move_decorated_area(decoration)
+	return true
 
 
 func _face_texture(id: String, lip: bool, artwork: Dictionary) -> int:
@@ -183,6 +255,10 @@ func _chunk_image(kind: int, k: int, dirty := Rect2i()) -> Image:
 	var origin := Vector2i(k % across,k / across)*span
 	var rect := Rect2i(origin,span).intersection(Rect2i(0,0,_map.width,_map.height))
 	if not _blend_images.has(k):
+		var uniform := _uniform_chunk(rect, span, tile, sz)
+		if uniform != null:
+			_blend_images[k] = uniform.duplicate()
+			return _blend_images[k]
 		_blend_images[k] = Image.create_empty(sz.x,sz.y,false,Image.FORMAT_RGBA8)
 	elif dirty.has_area():
 		rect = rect.intersection(dirty)
@@ -193,6 +269,35 @@ func _chunk_image(kind: int, k: int, dirty := Rect2i()) -> Image:
 			var c := Vector2i(x,y)
 			img.blit_rect(terrain_blend.tile_for(c,_blend_enabled),source,(c-origin)*tile)
 	return img
+
+
+# 隣の地形を含めて一種類の区画には境目の絵がない。同じ画素列を敷き詰めて一枚を共用する。
+# 書き換える区画には複製を渡すので、後で一部を変えても別の区画には残らない。
+func _uniform_chunk(rect: Rect2i, span: Vector2i, tile: Vector2i, sz: Vector2i) -> Image:
+	if (not windowed_chunks or rect.size != span or _map.has_tile_variants or not _map.cover.is_empty()
+		or not _map.void_cells.is_empty() or not _map.decal_at.is_empty()):
+		return null
+	var width: int = _map.width
+	var terrain: Array[String] = _map.terrain
+	var id := terrain[rect.position.y * width + rect.position.x]
+	var halo := rect.grow(1).intersection(Rect2i(0, 0, width, _map.height))
+	for y in range(halo.position.y, halo.end.y):
+		for x in range(halo.position.x, halo.end.x):
+			if terrain[y * width + x] != id:
+				return null
+	if not _uniform_images.has(id):
+		var source := terrain_blend.tile_for(rect.position, _blend_enabled).get_data()
+		var strip := PackedByteArray()
+		var stride := tile.x * 4
+		for y in tile.y:
+			var row := source.slice(y * stride, (y + 1) * stride)
+			for x in span.x:
+				strip.append_array(row)
+		var data := PackedByteArray()
+		for y in span.y:
+			data.append_array(strip)
+		_uniform_images[id] = Image.create_from_data(sz.x, sz.y, false, Image.FORMAT_RGBA8, data)
+	return _uniform_images[id]
 
 
 # 地面の色だけを更新する。角の高さ・側面・深度はそのまま使う。
@@ -221,6 +326,7 @@ func refresh_tile_variants(rect: Rect2i) -> void:
 	for y in range(start.y,last.y+1):
 		for x in range(start.x,last.x+1):
 			var k := y*cols+x
+			if not _blend_images.has(k): continue
 			(_chunk_tex[Vector2i(0,k)] as ImageTexture).update(_chunk_image(0,k,dirty))
 			(_chunk_tex[Vector2i(1,k)] as ImageTexture).update(_chunk_image(1,k))
 
@@ -244,12 +350,14 @@ func update_cells(cells: Array) -> Rect2i:
 	if _map.has_tile_variants: _set_shore_art(idx,false)
 	var r2: Rect2i = native.update_cells(idx, hs, ls, es)
 	for k in native.take_dirty_chunks():
+		if not _blend_images.has(k): continue
 		for kind in 3:
 			(_chunk_tex[Vector2i(kind, k)] as ImageTexture).update(_chunk_image(kind, k, r2))
 	var b := Rect2i(cells[0], Vector2i.ONE)
 	for c in cells:
 		b = b.expand(c).expand(c + Vector2i.ONE)
-	_scatter_decos(b.intersection(Rect2i(0, 0, _map.width, _map.height)))
+	var deco_area := _decorated_cells if windowed_chunks else Rect2i(0, 0, _map.width, _map.height)
+	_scatter_decos(b.intersection(deco_area))
 	return r2
 
 
@@ -304,12 +412,52 @@ var _object_cells := {}
 
 # 草・花・石の従来の抽選区間を保つ。木の区間を引いたら、自動配置の物に描画を任せる。
 func _scatter_decos(r: Rect2i) -> void:
+	if not r.has_area(): return
 	var keep: Array = []
 	for d in decos:
 		var p: Vector2 = d["pos"]
 		if not r.has_point(Vector2i(floori(p.x), floori(p.y))):
 			keep.append(d)
-	decos = keep
+	var changed := _scatter_in(r)
+	if windowed_chunks:
+		decos = _merge_decos(keep, changed)
+	else:
+		keep.append_array(changed)
+		decos = keep
+
+
+# 窓が移ったときは重なる区画の飾りを再利用する。追加した区画も地図全体と同じ順へ戻す。
+func _move_decorated_area(area: Rect2i) -> void:
+	var overlap := _decorated_cells.intersection(area)
+	_decorated_cells = area
+	var keep := decos.filter(func(d: Dictionary): return overlap.has_point(Vector2i(Vector2(d.pos).floor())))
+	decos = _merge_decos(keep, _scatter_in(area, overlap))
+
+
+func _merge_decos(keep: Array, added: Array) -> Array:
+	if keep.is_empty(): return added
+	if added.is_empty(): return keep
+	var merged := []
+	var i := 0
+	var j := 0
+	while i < keep.size() and j < added.size():
+		var a: Vector2 = keep[i].pos
+		var b: Vector2 = added[j].pos
+		var y := floori(a.y)
+		var other_y := floori(b.y)
+		if y < other_y or (y == other_y and a.x < b.x):
+			merged.append(keep[i])
+			i += 1
+		else:
+			merged.append(added[j])
+			j += 1
+	merged.append_array(keep.slice(i))
+	merged.append_array(added.slice(j))
+	return merged
+
+
+func _scatter_in(r: Rect2i, except := Rect2i()) -> Array:
+	var found := []
 	_object_cells.clear()
 	for ob in _map.objects:
 		for cc in _map.object_cells(ob):
@@ -317,6 +465,8 @@ func _scatter_decos(r: Rect2i) -> void:
 	for y in range(r.position.y, r.end.y):
 		for x in range(r.position.x, r.end.x):
 			var c := Vector2i(x, y)
+			if except.has_point(c):
+				continue
 			if _map.blocked[_map.idx(c)] == 1 or _object_cells.has(c):
 				continue
 			var tid: String = _map.effective_terrain_at(c)
@@ -331,8 +481,9 @@ func _scatter_decos(r: Rect2i) -> void:
 					if _ts.decos.get(e.deco, {}).get("object", false): break
 					var jx := 0.25 + _hash01(x, y, 2) * 0.5
 					var jy := 0.25 + _hash01(x, y, 3) * 0.5
-					decos.append({"id": String(e["deco"]), "pos": Vector2(x + jx, y + jy)})
+					found.append({"id": String(e["deco"]), "pos": Vector2(x + jx, y + jy)})
 					break
+	return found
 
 
 func _hash01(x: int, y: int, salt: int) -> float:

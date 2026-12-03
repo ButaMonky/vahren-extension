@@ -68,6 +68,13 @@ var _stamp: Array = []
 var _surface_key: Array = []
 var _groups := {}
 var _materials := {}
+var _depth_origin := Vector2.ZERO
+
+
+func set_depth_origin(origin: Vector2) -> void:
+	_depth_origin = origin
+	for mat: ShaderMaterial in _materials.values():
+		mat.set_shader_parameter("depth_origin", origin)
 
 # カメラが映す四隅を、可能な高さの幅を含めて区画番号に戻す。
 func _visible_blocks(view, top_cell: int, screen: Rect2) -> Rect2i:
@@ -145,7 +152,9 @@ func _batch(view, top_cell: int, flat: bool, id: String, clip: Dictionary, cells
 		mat.set_shader_parameter("frames",float(count))
 		mat.set_shader_parameter("fps",clip.fps)
 		mat.set_shader_parameter("use_depth",depth!=null)
-		if depth: mat.set_shader_parameter("depth_tex",depth)
+		if depth:
+			mat.set_shader_parameter("depth_tex",depth)
+			mat.set_shader_parameter("depth_origin",_depth_origin)
 		_materials[id]=mat
 	var quad := QuadMesh.new()
 	var factor := minf(1.0,float(top_cell)/maxf(frame.region.size.x,frame.region.size.y)) if top_cell else 1.0

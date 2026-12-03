@@ -104,6 +104,7 @@ func _ready() -> void:
 	tileset.setup(data["tileset"])
 	_tile_world=String(data.map.get("world",""))
 	view = BattleView.new()
+	view.windowed_terrain = true
 	add_child(view)
 	add_child(camera)
 	add_child(gimmick_view)

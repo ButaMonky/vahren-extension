@@ -75,6 +75,15 @@ var effect_defs := {}        # 効果の定義（effects.json）。main が setu
 var _depth_vp: SubViewport
 var _bg_vp: SubViewport
 var depth_tex: Texture2D
+const FULL_SURFACE_LIMIT := 4096
+const SURFACE_ALIGN := 256
+const SURFACE_PAD := 192.0
+var windowed_terrain := false
+var _terrain_windowed := false
+var _terrain_window := Rect2()
+var _bg_display: Sprite2D
+var _bg_draw_revision := 0
+var _depth_draw_revision := 0
 var _bg_full: Node2D                 # 最初に地形を全部描く係（描き終わったら隠す）
 var _depth_full: Node2D
 var _bg_patch: PatchClip             # 地形が変わった所だけ描き直す係
@@ -100,14 +109,14 @@ var headroom := 24                   # 地形が途中で高くなっても背�
 class BgNode extends Node2D:
 	var view
 	func _draw() -> void:
-		view.renderer.draw_all(self, view.off, false)
+		view.draw_surface(self, false)
 
 
 # 深度の絵を描く（画面には出ない SubViewport の中で、背景と同じ位置に描く）
 class DepthNode extends Node2D:
 	var view
 	func _draw() -> void:
-		view.renderer.draw_all(self, view.off, true)
+		view.draw_surface(self, true)
 
 
 # 固い物の形を深度の絵に書く係（rect が空なら全部、そうでなければ四角に重なる物だけ）
@@ -158,8 +167,8 @@ class PatchClip extends Control:
 			om.shader = ObjectDepth
 			obj.material = om
 			add_child(obj)
-	func show_rect(r: Rect2) -> void:
-		position = r.position
+	func show_rect(r: Rect2, surface_origin: Vector2) -> void:
+		position = r.position - surface_origin
 		size = r.size
 		drawer.position = -r.position
 		drawer.rect = r
@@ -720,17 +729,24 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_summon_skill_particles = null
 	_fixed_strike_particles = null
 	_sprites = null
+	_pending_cells.clear()
+	_patch_rect = Rect2()
 	renderer = SlopeRenderer.new()
-	renderer.setup(sim.map, ts, int(sim.rules["max_step"]))
 	var R: int = renderer.ring
 	var maxh := 0
 	for v in sim.map.heights:
 		maxh = maxi(maxh, v)
 	off = Vector2((sim.map.height + 2 * R) * ts.tile_w / 2, 2 * R * ts.tile_h / 2 + (maxh + headroom) * step + 16)
-	renderer.collect_waterfalls(off)
-	# 背景（地形）は画面に出ない絵に一度だけ描いて、それを1枚の画像として表示する
-	# （何万もの三角形を毎フレーム処理しないで済む）
 	var bg_size := _bg_size(R)
+	_terrain_windowed = windowed_terrain and maxi(bg_size.x, bg_size.y) > FULL_SURFACE_LIMIT
+	_terrain_window = Rect2() if _terrain_windowed else Rect2(Vector2.ZERO, Vector2(bg_size))
+	renderer.windowed_chunks = _terrain_windowed
+	renderer.setup(sim.map, ts, int(sim.rules["max_step"]))
+	renderer.collect_waterfalls(off)
+	# 背景は地形や表示範囲が変わったときだけ描き、カメラからは画像として参照する。
+	if _terrain_windowed:
+		# Main が最初の描画前にカメラ位置と拡大率を渡す。
+		bg_size = Vector2i(4, 4)
 	_bg_vp = SubViewport.new()
 	_bg_vp.size = bg_size
 	_bg_vp.transparent_bg = true
@@ -747,12 +763,12 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_bg_patch.visible = false
 	_bg_vp.add_child(_bg_patch)
 	add_child(_bg_vp)
-	var bgs := Sprite2D.new()
-	bgs.texture = _bg_vp.get_texture()
-	bgs.centered = false
-	bgs.z_index = -1
-	add_child(bgs)
-	_make_depth(R)
+	_bg_display = Sprite2D.new()
+	_bg_display.texture = _bg_vp.get_texture()
+	_bg_display.centered = false
+	_bg_display.z_index = -1
+	add_child(_bg_display)
+	_make_depth(bg_size)
 	_make_reveal(R)
 	_ambient = TerrainAmbient.new()
 	_ambient.position = off
@@ -762,9 +778,6 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_fall_nodes.clear()
 	for w in renderer.waterfalls:
 		_add_fall(w)
-	# 最初の1回を描き終わったら、全部を描く係は隠す（以後は描き直す係だけが描く）
-	if not RenderingServer.frame_post_draw.is_connected(_hide_full):
-		RenderingServer.frame_post_draw.connect(_hide_full, CONNECT_ONE_SHOT)
 	_zone_layer = ZoneLayer.new()
 	_zone_layer.view = self
 	_zone_layer.visible = show_zones
@@ -897,8 +910,7 @@ func _bg_size(R: int) -> Vector2i:
 	return Vector2i(diag * ts.tile_w / 2 + 4, int(off.y) + diag * ts.tile_h / 2 + 32)
 
 
-func _make_depth(R: int) -> void:
-	var size := _bg_size(R)
+func _make_depth(size: Vector2i) -> void:
 	_depth_vp = SubViewport.new()
 	_depth_vp.size = size
 	_depth_vp.transparent_bg = true
@@ -924,6 +936,73 @@ func _make_depth(R: int) -> void:
 	_depth_vp.add_child(_depth_patch)
 	add_child(_depth_vp)
 	depth_tex = _depth_vp.get_texture()
+
+
+# 色と奥行きを同じ世界座標の整数位置に置く。パンで余白を越えるまで絵を使い回す。
+func _update_terrain_window() -> void:
+	if not _terrain_windowed:
+		return
+	var area := cull_rect
+	if area.size.x > 100000.0 or area.size.y > 100000.0:
+		area = get_global_transform_with_canvas().affine_inverse() * get_viewport_rect()
+	if _terrain_window.encloses(area):
+		return
+	var padded := area.grow(SURFACE_PAD)
+	var size := (padded.size / SURFACE_ALIGN).ceil() * SURFACE_ALIGN
+	var origin := (padded.get_center() - size * 0.5).floor()
+	_terrain_window = Rect2(origin, size)
+	if renderer.prepare_surface(_terrain_window, off):
+		_add_statics()
+	_bg_display.position = origin
+	_bg_full.position = -origin
+	_depth_full.position = -origin
+	(_depth_full.get_child(0) as ObjDepthDrawer).rect = _terrain_window
+	var pixels := Vector2i(size)
+	if _bg_vp.size != pixels:
+		_bg_vp.size = pixels
+		_depth_vp.size = pixels
+	for consumer in [_sprites, _zone_layer]:
+		if is_instance_valid(consumer):
+			(consumer.material as ShaderMaterial).set_shader_parameter("depth_origin", origin)
+	for fall in _fall_nodes:
+		(fall.material as ShaderMaterial).set_shader_parameter("depth_origin", origin)
+	_ambient.set_depth_origin(origin)
+	_depth_patch.visible = false
+	_depth_full.visible = true
+	_depth_draw_revision += 1
+	_depth_full.queue_redraw()
+	_depth_full.get_child(0).queue_redraw()
+	_depth_vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ONCE
+	_depth_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_redraw_surface()
+
+
+func draw_surface(canvas: CanvasItem, depth: bool) -> void:
+	if canvas != (_depth_full if depth else _bg_full):
+		return
+	if _terrain_windowed:
+		if not _terrain_window.has_area():
+			return
+		draw_patch(canvas, _terrain_window, depth)
+	else:
+		renderer.draw_all(canvas, off, depth)
+	if DisplayServer.get_name() == "headless":
+		return
+	# ノードが描画命令を出したコマで更新する。前の地図の描画完了は新しい地図へ作用させない。
+	var viewport := _depth_vp if depth else _bg_vp
+	viewport.render_target_clear_mode = SubViewport.CLEAR_MODE_ONCE
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var revision := _depth_draw_revision if depth else _bg_draw_revision
+	var finish := _finish_surface_draw.bind(canvas.get_instance_id(), depth, revision)
+	if not RenderingServer.frame_post_draw.is_connected(finish):
+		RenderingServer.frame_post_draw.connect(finish, CONNECT_ONE_SHOT)
+
+
+func _finish_surface_draw(id: int, depth: bool, revision: int) -> void:
+	var node := _depth_full if depth else _bg_full
+	var current := _depth_draw_revision if depth else _bg_draw_revision
+	if is_instance_valid(node) and node.get_instance_id() == id and revision == current:
+		node.visible = false
 
 
 # ---- まとめて描く仕組みの準備 ----
@@ -973,6 +1052,7 @@ func _build_batch() -> void:
 	var smat := ShaderMaterial.new()
 	smat.shader = SpriteBatch
 	smat.set_shader_parameter("depth_tex", depth_tex)
+	smat.set_shader_parameter("depth_origin", _terrain_window.position)
 	smat.set_shader_parameter("ghost0", TEAM_COLORS[0].lightened(0.5))
 	smat.set_shader_parameter("ghost1", TEAM_COLORS[1].lightened(0.5))
 	if _rv_dist_v != null:
@@ -1189,6 +1269,8 @@ func _add_statics() -> void:
 		var info: Dictionary = ts.decos[d["id"]]
 		var p: Vector2 = d["pos"]
 		var at: Vector2 = world(p.x, p.y, renderer.ground_at(p.x, p.y)) - info["foot"]
+		if _terrain_windowed and not _terrain_window.intersects(Rect2(at, Vector2(info.image.get_size()))):
+			continue
 		batcher.add_static(_kind_of[_deco_slot[d["id"]]], at, p.x + p.y, 0.3)
 	for ob in sim.map.objects:
 		if ob.def.get("decal", false): continue
@@ -1342,7 +1424,7 @@ func set_reveal_config(cfg: Dictionary) -> void:
 func _update_reveal() -> void:
 	if _rv_mask == null or not reveal_enabled or _sprite_mm == null: return
 	var area := cull_rect
-	var full := Rect2(Vector2.ZERO, Vector2(_depth_vp.size)) if _depth_vp != null else area
+	var full := _terrain_window if _terrain_window.has_area() else area
 	if area.size.x > full.size.x * 2.0 or area.size.x <= 0.0: area = full
 	_rv_scale = maxf(2.0, ceilf(area.size.x / 640.0))
 	var size := Vector2i(ceili(area.size.x / _rv_scale), ceili(area.size.y / _rv_scale)).clamp(Vector2i(4, 4), Vector2i(2048, 2048))
@@ -1621,7 +1703,7 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 	items.sort_custom(func(a, b): return a[0] < b[0])
 	var dm := canvas.material as ShaderMaterial
 	if dm != null:
-		dm.set_shader_parameter("off", off)
+		dm.set_shader_parameter("off", off - _terrain_window.position)
 		dm.set_shader_parameter("hw", ts.tile_w / 2.0)
 		dm.set_shader_parameter("bias", renderer.DEPTH_BIAS)
 	for it in items:
@@ -1629,12 +1711,16 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 		if not _obj_tex.has(key):
 			_obj_tex[key] = ImageTexture.create_from_image(it[2])
 		var box: Vector4 = it[4]
-		if box.z >= 0.0 and box.z < 255.0 and box.w < 255.0:
-			# 固い物：手前の面の奥行きをシェーダーで列ごとに求める（r,g = 手前の角 x1, y1 / 255、b = 0.5 の印）
-			canvas.draw_texture(_obj_tex[key], it[3], Color(box.z / 255.0, box.w / 255.0, 0.5, 1.0))
+		if box.z >= 0.0 and box.w >= 0.0:
+			# 手前の面の角。RとGに各座標の下位8ビット、Bに上位各3ビット。
+			var x := int(box.z)
+			var y := int(box.w)
+			var high := 128 + (x >> 8) + ((y >> 8) << 3)
+			canvas.draw_texture(_obj_tex[key], it[3], Color((x & 255) / 255.0, (y & 255) / 255.0, high / 255.0))
 		else:
 			var d: float = it[0] + renderer.DEPTH_BIAS
-			canvas.draw_texture(_obj_tex[key], it[3], Color(floorf(d) / 255.0, d - floorf(d), 1.0, 1.0))
+			var whole := floori(d)
+			canvas.draw_texture(_obj_tex[key], it[3], Color((whole & 255) / 255.0, d - whole, 1.0 - (whole >> 8) / 255.0))
 func batcher_foot(key: String, def: Dictionary) -> Vector2:
 	if _obj_foot.has(key):
 		return _obj_foot[key]
@@ -1767,12 +1853,6 @@ func set_grid(v: bool) -> void:
 
 # 計算の1刻みのあとに呼ぶ。当たったユニットを光らせ、攻撃の線を出す（C++ の SpriteBatcher が出来事を直接読む）
 # ---------- 地形が途中で変わったとき ----------
-func _hide_full() -> void:
-	if is_instance_valid(_bg_full):
-		_bg_full.visible = false
-		_depth_full.visible = false
-
-
 func _add_fall(w: Dictionary) -> void:
 	var n := WaterfallNode.new()
 	n.view = self
@@ -1781,6 +1861,7 @@ func _add_fall(w: Dictionary) -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = WaterfallDepth
 	mat.set_shader_parameter("depth_tex", depth_tex)
+	mat.set_shader_parameter("depth_origin", _terrain_window.position)
 	mat.set_shader_parameter("edge", Vector4(q[0].x, w["da"], q[1].x, w["db"]))
 	n.material = mat
 	_falls_root.add_child(n)
@@ -1813,11 +1894,10 @@ func _redraw_surface() -> void:
 	if not is_instance_valid(_bg_full): return
 	_bg_patch.visible = false
 	_bg_full.visible = true
+	_bg_draw_revision += 1
 	_bg_full.queue_redraw()
 	_bg_vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ONCE
 	_bg_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-	if not RenderingServer.frame_post_draw.is_connected(_hide_full):
-		RenderingServer.frame_post_draw.connect(_hide_full, CONNECT_ONE_SHOT)
 
 
 # 右端と下端のマスも含む外接矩形を作る。
@@ -1890,10 +1970,12 @@ func _apply_terrain_changes() -> void:
 	if show_grid:
 		_grid_layer.queue_redraw()
 	# 背景と深度の絵の、変わった四角だけを描き直す
-	_bg_patch.show_rect(_patch_rect)
-	_depth_patch.show_rect(_patch_rect)
-	_bg_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-	_depth_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var visible_patch := _patch_rect.intersection(_terrain_window) if _terrain_windowed else _patch_rect
+	if visible_patch.has_area():
+		_bg_patch.show_rect(visible_patch, _terrain_window.position)
+		_depth_patch.show_rect(visible_patch, _terrain_window.position)
+		_bg_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		_depth_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_patch_rect = Rect2()
 	patch_ms = (Time.get_ticks_usec() - t0) / 1000.0
 	patch_count += 1
@@ -1977,12 +2059,13 @@ func _advance_loops() -> bool:
 
 
 func advance(delta: float) -> void:
-	_ambient.sync(self,0,get_viewport_rect(),false,depth_tex)
 	if _advance_breaks(delta) or _advance_loops() or _scenery_state_dirty:
 		_scenery_state_dirty = false
 		if not batch_has_all_objects(): rebuild_batch()
 		else: _add_statics()
 	_apply_terrain_changes()
+	_update_terrain_window()
+	_ambient.sync(self,0,get_viewport_rect(),false,depth_tex)
 	anim_time += delta
 	_hp_layer.queue_redraw()
 	if _homing_layer != null:
