@@ -145,6 +145,9 @@ static func _inspect_bases(out: Array[Dictionary], bases: Dictionary, factions: 
 		var owner: Variant = entry.get("owner", "")
 		if owner != "" and not factions.has(owner):
 			_add(out, "base", id, label + "の持ち主が見つかりません。")
+		var switch_problem := Author.battle_switch_problem(entry, true)
+		if not switch_problem.is_empty():
+			_add(out, "repair_battle_switch", id, switch_problem)
 		var maps: Variant = entry.get("maps", {})
 		if not maps is Dictionary:
 			_add(out, "base", id, label + "の戦う地図を指定し直してください。")

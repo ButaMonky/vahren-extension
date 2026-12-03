@@ -1,6 +1,7 @@
 # 戦略シナリオが参照する外部の地図・動き・演出素材を、選んだフォルダーにまとめる。
 extends RefCounted
 
+const BATTLE_SWITCH_SLOT := "battle_map_switch"
 const Rig := preload("res://scripts/motion_rig.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Canvas := preload("cutscene_canvas.gd")
@@ -443,6 +444,10 @@ static func _references(data: Dictionary) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	_ref(out, data, "map_image", "image", {"route": "repair_background", "id": "", "slot": "map_image", "label": "戦略地図／背景画像"})
 	for base: Dictionary in data.get("bases", []):
+		var switch: Variant = base.get(BATTLE_SWITCH_SLOT)
+		if switch is Dictionary:
+			_ref(out, switch, "map", "map", {"route": "repair_battle_switch", "id": base.id,
+				"slot": BATTLE_SWITCH_SLOT, "label": "拠点「%s」／戦闘中の切替先" % base.name})
 		var maps: Variant = base.get("maps")
 		if not maps is Dictionary:
 			continue

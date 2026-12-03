@@ -12,6 +12,7 @@
 extends RefCounted
 
 const DataLoader := preload("res://scripts/data_loader.gd")
+const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 
 # 計算本体がこの係を所有するので、逆向きの参照では寿命を延ばさない。
 var _sim_ref: WeakRef
@@ -33,9 +34,14 @@ func setup(p_sim, list: Array) -> void:
 			if String(a.get("type", "")) == "switch_map":
 				var path := String(a["map"])
 				if not maps.has(path):
-					var map_path := "res://data/" + path
+					var map_path := DataLoader.battle_map_path(path)
 					var m = DataLoader.load_json(map_path)
-					if m != null:
+					if m is Dictionary:
+						# 同梱された戦場の演出も新しく選んだ地図の場所から読む。
+						if a.get("resolve_map_assets", false):
+							var resolved := BattleCutscene.resolve_map(m, map_path)
+							if not resolved.problem.is_empty():
+								push_warning(resolved.problem)
 						DataLoader.resolve_gimmick_sprites(m, map_path)
 						maps[path] = m
 						gimmick_files[path] = DataLoader.load_gimmicks(m.get("gimmicks", []), m.get("gimmick_scripts", {}), DataLoader.TerrainWorld.rename_aliases(m.get("world","")))
@@ -49,9 +55,12 @@ func step(tick: int) -> void:
 		if _check(events[k].get("when", {}), tick):
 			_fired[k] = true
 			for a in events[k].get("do", []):
+				var switching: bool = a.get("type") == "switch_map"
+				if switching and not maps.has(a.get("map")):
+					continue
 				var delay := int(round(float(a.get("delay", 0.0)) * sim.rate()))
 				_scheduled.append([tick + delay, a])
-				if String(a.get("type", "")) == "switch_map":
+				if switching:
 					sim.view_events.append({"type": "switch_begin", "effect": String(a.get("effect", "white")), "ticks": delay})
 	var keep: Array = []
 	for s in _scheduled:
