@@ -24,6 +24,20 @@ static func load_json(path: String) -> Variant:
 	return json.data
 
 
+# 本体の兵種の順を保ち、作品固有の兵種を後ろに足す。
+static func units_for(scenario_or_stage: Dictionary) -> Dictionary:
+	var stock: Variant = load_json("res://data/units.json")
+	if not stock is Dictionary:
+		return {}
+	var private_units: Variant = scenario_or_stage.get("unit_defs", {})
+	if private_units is Dictionary:
+		for id: Variant in private_units:
+			var definition: Variant = private_units[id]
+			if id is String and not id.is_empty() and not stock.has(id) and definition is Dictionary:
+				stock[id] = definition.duplicate(true)
+	return stock
+
+
 static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	var stage: Dictionary
 	var map_data: Dictionary = {}
@@ -67,7 +81,7 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	# 地図の既定の天気（戦闘の設定に "weather" があれば、そちらを使う。戦略画面の戦闘は天気を自分で決めて渡す）
 	if not stage.has("weather") and String(map_data.get("weather", "")) != "":
 		gimmicks += load_gimmicks(weather_gimmicks(String(map_data["weather"])), {}, aliases)
-	var units: Dictionary = load_json("res://data/units.json")
+	var units := units_for(stage)
 	var preview_rig = motion_preview.get("data")
 	var preview_path = motion_preview.get("path")
 	if preview_rig is Dictionary and not preview_rig.is_empty() and preview_path is String:

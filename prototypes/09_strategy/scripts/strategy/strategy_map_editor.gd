@@ -152,6 +152,7 @@ func _ready() -> void:
 	_button(bar, "背景画像…", _choose_background)
 	_button(bar, "イベントを作る", _open_events)
 	_button(bar, "人材の動き…", _open_person_motion)
+	_button(bar, "兵種と配属…", _open_unit_roster)
 	_button(bar, "技を作る…", _open_combat_skills)
 	_button(bar, "試遊", _play)
 	_button(bar, "閉じる", _close)
@@ -410,10 +411,18 @@ func _confirm(title: String, callback: Callable) -> void:
 	dialog.popup_centered()
 
 
+# この作品だけの兵種を作り、隊長と配下に別々に割り当てる。
+func _open_unit_roster() -> void:
+	var window := preload("unit_roster_editor.gd").new()
+	window.scenario = doc.data
+	window.edited.connect(mark_dirty)
+	add_child(window)
+	window.popup_centered()
+
+
 func _open_combat_skills() -> void:
 	var window := preload("combat_skill_editor.gd").new()
-	var unit_defs: Variant = DataLoader.load_json("res://data/units.json")
-	window.unit_defs = unit_defs if unit_defs is Dictionary else {}
+	window.unit_defs = DataLoader.units_for(doc.data)
 	window.scenario = doc.data
 	window.edited.connect(mark_dirty)
 	add_child(window)
