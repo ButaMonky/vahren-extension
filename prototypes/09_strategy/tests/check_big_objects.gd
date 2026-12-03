@@ -53,7 +53,8 @@ func _initialize() -> void:
 		view.advance(0.0)
 		await process_frame
 	var img := root.get_viewport().get_texture().get_image()
-	var xf: Transform2D = root.get_viewport().get_canvas_transform()
+	# 論理座標だけでなく、表示倍率を掛けた画像上の座標で測る。
+	var xf: Transform2D = root.get_final_transform() * root.get_canvas_transform()
 	var count := {}
 	for k in spots:
 		var p: Vector2 = spots[k]
@@ -66,4 +67,4 @@ func _initialize() -> void:
 	check("C++ に描く順番を変える関数がある", view.batcher.has_method("set_last_static_order"))
 	if OS.get_environment("SHOT") != "": img.save_png("/tmp/big_objects.png")
 	print("広い建物の前後の試験：成功 %d、失敗 %d" % [ok, ng])
-	quit()
+	quit(int(ng != 0))
