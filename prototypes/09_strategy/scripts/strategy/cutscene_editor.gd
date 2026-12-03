@@ -1522,7 +1522,7 @@ func _particle_settings(emitter: Dictionary) -> void:
 		field.min_value = spec[1]
 		field.max_value = spec[2]
 		field.step = spec[3]
-		field.value = emitter[id]
+		field.value = emitter.get(id, Cuts.EMITTER_DEFAULT[id])
 		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		field.value_changed.connect(_set_emitter.bind(emitter, id))
 		_watch_spin_edit(field)

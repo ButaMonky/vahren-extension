@@ -23,7 +23,7 @@ const DISTORTION_FIELDS := {
 }
 const PARTICLE := "particle"
 const EMITTER_DEFAULT := {"rate": 18, "lifetime": 1.25, "angle": 0.0, "spread": 54.0,
-	"speed": 240.0, "gravity": 130.0, "seed": 731}
+	"speed": 240.0, "gravity": 130.0, "seed": 731, "wind_angle": 0.0, "wind_strength": 0.0, "drag": 0.0}
 const EMITTER_FIELDS := {
 	"rate": ["発生数（個/秒）", 1.0, 60.0, 1.0],
 	"lifetime": ["粒が残る時間（秒）", 0.1, 4.0, 0.05],
@@ -31,6 +31,9 @@ const EMITTER_FIELDS := {
 	"spread": ["広がる角度（°）", 0.0, 180.0, 1.0],
 	"speed": ["初速（px/秒）", 0.0, 1200.0, 1.0],
 	"gravity": ["下向きの加速（px/秒²）", -1200.0, 1200.0, 1.0],
+	"wind_angle": ["風向き（上が0°、右が90°）", 0.0, 360.0, 1.0],
+	"wind_strength": ["風の強さ（px/秒²）", 0.0, 1200.0, 1.0],
+	"drag": ["空気抵抗（毎秒）", 0.0, 10.0, 0.05],
 	"seed": ["散り方の番号", 0.0, 65535.0, 1.0],
 }
 const PARTICLE_SIZE := Vector2(1.0, 256.0)
@@ -357,6 +360,8 @@ static func _valid_emitter(value: Variant) -> bool:
 		return false
 	for item: String in EMITTER_FIELDS:
 		var limits: Array = EMITTER_FIELDS[item]
+		if item in ["wind_angle", "wind_strength", "drag"] and not value.has(item):
+			continue
 		var number: Variant = value.get(item)
 		if not _num(number) or number < limits[1] or number > limits[2]:
 			return false
@@ -540,7 +545,11 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null) -> 
 	var key_y: Array = keys.get("y", [])
 	var origin := Vector2(base.get("x", CHANNELS.particle.x), base.get("y", CHANNELS.particle.y))
 	var acceleration := Vector2.DOWN * float(emitter.gravity)
-	var gravity := acceleration * 0.5
+	var wind := float(emitter.get("wind_strength", 0.0))
+	if wind > 0.0:
+		acceleration += Vector2.from_angle(deg_to_rad(float(emitter.get("wind_angle", 0.0)) - 90.0)) * wind
+	var drag := float(emitter.get("drag", 0.0))
+	var half_acceleration := acceleration * 0.5
 	var direction := deg_to_rad(float(emitter.angle)) - PI * 0.5
 	var spread := deg_to_rad(float(emitter.spread))
 	var opacity := clampf(float(pose.opacity), 0.0, 1.0)
@@ -576,11 +585,11 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null) -> 
 				cache._ordinals[slot] = i
 				cache._origins[slot] = position
 				cache._directions[slot] = heading
-		if segments.is_empty():
-			position += heading * (speed * elapsed) + gravity * (elapsed * elapsed)
+		if segments.is_empty() and drag == 0.0:
+			position += heading * (speed * elapsed) + half_acceleration * (elapsed * elapsed)
 		else:
 			var resolved: Variant = ParticleCollision.position(position,
-				heading * speed, acceleration, elapsed, segments)
+				heading * speed, acceleration, elapsed, segments, drag)
 			if resolved == null:
 				continue
 			position = resolved
