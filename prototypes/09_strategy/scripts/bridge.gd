@@ -5,12 +5,15 @@
 extends Node
 
 const DataLoader := preload("res://scripts/data_loader.gd")
+const ScenarioAssets := preload("res://scripts/strategy/scenario_assets.gd")
 
 var core = null
 var battle_request := {}      # {"attack": 出撃の中身, "stage": 戦闘の設定}
 var battle_result := {}
 var settings := {}
 var setting_items: Array = []
+var load_problem := ""
+var load_can_choose_work := false
 
 const SETTINGS_PATH := "user://settings.cfg"
 const SAVE_DIR := "user://saves"
@@ -76,6 +79,9 @@ func save_game(slot: int) -> bool:
 	if f == null:
 		return false
 	var d: Dictionary = core.to_dict()
+	if not core.portable_work.is_empty():
+		d["portable_work"] = core.portable_work
+		d = ScenarioAssets.with_relative_save_paths(d)
 	d["saved_at"] = Time.get_datetime_string_from_system(false, true)
 	f.store_string(JSON.stringify(d, " "))
 	return true
@@ -94,7 +100,9 @@ func save_info(slot: int) -> String:
 	return "%d年%d月　%s　（%s）" % [int(d["year"]), int(d["month"]), pf, String(d.get("saved_at", ""))]
 
 
-func load_game(slot: int) -> bool:
+func load_game(slot: int, portable_file := "") -> bool:
+	load_problem = ""
+	load_can_choose_work = false
 	if not FileAccess.file_exists(save_path(slot)):
 		return false
 	var d = DataLoader.load_json(save_path(slot))
@@ -104,7 +112,18 @@ func load_game(slot: int) -> bool:
 	if not scenario is Dictionary or (not scenario.is_empty() and
 			not preload("res://scripts/strategy/scenario_authoring.gd").validate(scenario).is_empty()):
 		return false
+	if d.has("portable_work"):
+		if scenario.is_empty() or not d.get("bases") is Array or not d.get("persons") is Array:
+			return false
+		var resolved := ScenarioAssets.resolve_portable_save(d, portable_file)
+		if not resolved.problem.is_empty():
+			load_problem = resolved.problem
+			load_can_choose_work = resolved.choose
+			return false
+		d = resolved.data
+		scenario = d.scenario
 	var loaded = preload("res://scripts/strategy/strategy_data.gd").make_core(scenario)
 	loaded.from_dict(d)
+	loaded.portable_work = d.get("portable_work", {})
 	core = loaded
 	return true

@@ -18,6 +18,7 @@ const QUICK_SLOT := 0
 const SLOTS := 6
 
 var _workshop_scenario := {}
+var _workshop_portable_work := {}
 var _story_view: StoryView
 
 var core
@@ -588,8 +589,8 @@ func _unhandled_input(e: InputEvent) -> void:
 				core.add_log("（すばやくセーブしました：スロット %d）" % QUICK_SLOT)
 				_refresh()
 		KEY_F9:
-			if core != null and Bridge.load_game(QUICK_SLOT):
-				_after_load()
+			if core != null and FileAccess.file_exists(Bridge.save_path(QUICK_SLOT)):
+				_load_slot(QUICK_SLOT)
 
 
 # ---------- 小さな画面（ダイアログ） ----------
@@ -706,6 +707,7 @@ func _open_title() -> void:
 	if not _workshop_scenario.is_empty():
 		_button(vb, "標準のシナリオへ", func():
 			_workshop_scenario = {}
+			_workshop_portable_work = {}
 			_open_title())
 	_button(vb, "設定", _open_settings)
 	_button(vb, "サウンドテスト", func(): get_tree().change_scene_to_file("res://scenes/sound_test.tscn"))
@@ -732,15 +734,18 @@ func _open_city_workshop(with_bridge := false, with_watergate := false) -> void:
 				base.maps.default = WORKSHOP_BRIDGE_MAP
 				break
 	_workshop_scenario = scenario
+	_workshop_portable_work = {}
 	_open_title()
 
 
 func _open_strategy_workshop() -> void:
 	var workshop := StrategyMapEditor.new()
 	workshop.initial_data = _workshop_scenario
+	workshop.initial_portable_work = _workshop_portable_work
 	workshop.close_requested.connect(workshop.queue_free)
 	workshop.play_requested.connect(func(data: Dictionary):
 		_workshop_scenario = data
+		_workshop_portable_work = workshop.portable_work
 		workshop.queue_free()
 		_open_title())
 	add_child(workshop)
@@ -748,6 +753,7 @@ func _open_strategy_workshop() -> void:
 
 func _start_new(fid: String) -> void:
 	core = StrategyData.make_core(_workshop_scenario)
+	core.portable_work = _workshop_portable_work
 	for f in core.scenario["factions"]:
 		f["player"] = f["id"] == fid
 	core.new_game(int(Time.get_unix_time_from_system()) % 1000000)
@@ -1091,13 +1097,40 @@ func _open_slots(saving: bool, from_title := false) -> void:
 				core.add_log("（スロット %d にセーブしました）" % slot)
 				_close_dialog()
 			else:
-				if Bridge.load_game(slot):
-					_after_load()
-				else:
-					_say("セーブを読み込めませんでした。"), not saving and empty)
+				_load_slot(slot, from_title), not saving and empty)
 	if from_title:
 		_button(vb, "戻る", _open_title)
 	_finish_dialog(vb)
+
+
+func _load_slot(slot: int, from_title := false, portable_file := "") -> void:
+	if Bridge.load_game(slot, portable_file):
+		_after_load()
+		return
+	if not Bridge.load_can_choose_work:
+		_say("セーブを読み込めませんでした。" if Bridge.load_problem.is_empty() else Bridge.load_problem)
+		return
+	var vb := _open_dialog("セーブの作品を探す", 760, false)
+	_label(vb, Bridge.load_problem)
+	_button(vb, "作品ファイルを選ぶ…", _choose_load_work.bind(slot, from_title))
+	_button(vb, "ロード一覧へ戻る", _open_slots.bind(false, from_title))
+	_finish_dialog(vb)
+
+
+func _choose_load_work(slot: int, from_title: bool) -> void:
+	var picker := FileDialog.new()
+	picker.name = "PortableSaveProject"
+	picker.title = "同じ作品のシナリオJSONを選ぶ"
+	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	picker.access = FileDialog.ACCESS_FILESYSTEM
+	picker.filters = PackedStringArray(["*.json ; 戦略シナリオ"])
+	picker.file_selected.connect(func(path: String):
+		picker.hide()
+		picker.queue_free()
+		_load_slot(slot, from_title, path))
+	picker.canceled.connect(picker.queue_free)
+	add_child(picker)
+	picker.popup_centered_ratio(0.65)
 
 
 func _open_settings() -> void:

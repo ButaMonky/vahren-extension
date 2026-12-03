@@ -1,7 +1,6 @@
 # 通常のクイックセーブを別プロフィールへ持ち運び、作品の素材と進行を別々に確認する。
 extends "res://tests/editor_harbor_lantern_intro.gd"
 
-const AUDIT_SCRIPT := "res://tests/editor_portable_play_save_paths.gd"
 const EAST := "workshop_east"
 const PRIVATE_MAP := "res://data/maps/st_field.json"
 const MAP_IMAGE := "res://data/strategy/world.png"
@@ -73,7 +72,7 @@ func _run_profile(name: String) -> bool:
 	var result := OS.execute(OS.get_executable_path(), ["--path", ProjectSettings.globalize_path("res://"),
 		"--windowed", "--resolution", "1920x1080", "--fixed-fps", "60",
 		"--rendering-method", "gl_compatibility", "--audio-driver", "Dummy",
-		"--script", AUDIT_SCRIPT, "--", name + "=" + Marshalls.utf8_to_base64(_folder)], output, true)
+		"--script", get_script().resource_path, "--", name + "=" + Marshalls.utf8_to_base64(_folder)], output, true)
 	for key: String in old_environment:
 		if String(old_environment[key]).is_empty():
 			OS.unset_environment(key)
@@ -110,7 +109,7 @@ func _record_saves() -> void:
 	file.store_string(JSON.stringify(fixture, "  "))
 	file.close()
 	var received := await _make_portable(path, portrait)
-	if received.is_empty():
+	if received.is_empty() or not _prepare_work_fixture(received):
 		return
 	await _play_harbor(received, ["pilot", "escort"])
 	_check(_seen_saves.size() == 2 and _results.size() == 1, "同一の通常試遊で二段階のF5を取り、結末まで到達")
@@ -118,6 +117,7 @@ func _record_saves() -> void:
 
 
 func _harbor_reload(game: Node, label: String) -> Node:
+	_prepare_portable_fixture(game)
 	var image_visible: bool = game.map_picture.texture != null
 	var reopened := await super._harbor_reload(game, label)
 	if reopened != null and SAVES.has(label):
@@ -131,6 +131,23 @@ func _harbor_reload(game: Node, label: String) -> Node:
 		if label == "出撃待ち":
 			await _capture_map("A-title-load")
 	return reopened
+
+
+func _prepare_work_fixture(path: String) -> bool:
+	# 元の調査どおり、識別子のない旧世代の作品を用意してから試遊する。
+	var data: Dictionary = Loader.load_json(path)
+	data.erase("portable_work_id")
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if not _check(file != null, "識別子のない旧世代の作品を試験フォルダーに用意"):
+		return false
+	file.store_string(JSON.stringify(data, "  "))
+	file.close()
+	return true
+
+
+func _prepare_portable_fixture(game: Node) -> void:
+	# 元の調査の条件として、作品識別情報のない旧セーブを実F5で作る。
+	game.core.portable_work = {}
 
 
 func _load_moved_saves() -> void:

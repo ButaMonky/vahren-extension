@@ -18,6 +18,8 @@ const MAP_HISTORY_LIMIT := 40
 
 var doc := Document.new()
 var initial_data := {}
+var initial_portable_work := {}
+var portable_work := {}
 var selected := ""
 var action := "select"
 var map_canvas: MapCanvas
@@ -225,8 +227,9 @@ func _ready() -> void:
 	if initial_data.is_empty():
 		_load(DEFAULT)
 	else:
-		doc.data = initial_data.duplicate(true)
+		doc.begin_trial_edit(initial_data, initial_portable_work)
 		_set_document(DEFAULT)
+		portable_work = initial_portable_work
 	set_action("select")
 
 
@@ -567,7 +570,8 @@ func _load(path: String) -> void:
 	if candidate.repairing_assets:
 		_repair_previous = {"doc": doc, "path": _path, "edit_state": _edit_state,
 			"selected": selected, "action": action, "zoom": map_canvas.zoom, "pan": map_canvas.pan,
-			"status": _status.text, "map_saved": _map_saved, "map_undo": _map_undo, "map_redo": _map_redo}
+			"status": _status.text, "map_saved": _map_saved, "map_undo": _map_undo, "map_redo": _map_redo,
+			"portable_work": portable_work}
 		_repair_cancel.show()
 	doc = candidate
 	_set_document(path)
@@ -588,6 +592,7 @@ func _cancel_repair() -> void:
 	_finish_repair(false)
 	doc = previous.doc
 	_set_document(previous.path)
+	portable_work = previous.portable_work
 	_edit_state = previous.edit_state
 	_map_saved = previous.map_saved
 	_map_undo = previous.map_undo
@@ -614,6 +619,7 @@ func _finish_repair(refresh := true) -> void:
 
 func _set_document(path: String) -> void:
 	_path = path
+	portable_work = Document.Assets.portable_identity(path) if doc.data.get("portable_assets") == 1 else {}
 	_edit_state = EventEditor.EditState.new()
 	selected = ""
 	_repair_map_slot = "default"
@@ -635,6 +641,7 @@ func _save(path: String) -> void:
 		_status.text = doc.problem if not doc.problem.is_empty() else "シナリオを保存できませんでした。"
 		return
 	_path = path
+	portable_work = Document.Assets.portable_identity(path) if doc.data.get("portable_assets") == 1 else {}
 	_edit_state.mark_saved()
 	_map_saved = _map_state()
 	for child in get_children():

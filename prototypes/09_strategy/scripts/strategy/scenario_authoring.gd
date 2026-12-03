@@ -34,6 +34,12 @@ func begin_new() -> void:
 	_portable_root = ""
 
 
+# 試遊のタイトルから編集へ戻る場合も、元の同梱素材の場所を保つ。
+func begin_trial_edit(initial: Dictionary, portable_work: Dictionary) -> void:
+	data = initial.duplicate(true)
+	_portable_root = String(portable_work.get("path", "")).get_base_dir()
+
+
 # ID は名前を変えても維持し、空いている番号を選ぶ。
 func add_faction() -> int:
 	var known := {}
@@ -143,13 +149,21 @@ func save(path: String) -> Error:
 		return ERR_INVALID_DATA
 	var destination := ProjectSettings.globalize_path(path)
 	var payload := data
+	var detached := false
 	if not _portable_root.is_empty():
 		payload = data.duplicate(true)
-		if destination.get_base_dir().simplify_path() == _portable_root:
+		if _absolute_file(destination.get_base_dir()) == _absolute_file(_portable_root):
 			Assets.retain_relative_paths(payload, _portable_root)
 		else:
+			detached = true
 			payload.erase("portable_assets")
-	return _write_document(destination, payload)
+			payload.erase(Assets.WORK_ID)
+	var result := _write_document(destination, payload)
+	if result == OK and detached:
+		_portable_root = ""
+		data.erase("portable_assets")
+		data.erase(Assets.WORK_ID)
+	return result
 
 
 # 元の作品を別表記の同じファイル名で上書きしないよう比較する。
@@ -166,7 +180,7 @@ func export_portable(folder: String) -> Error:
 	if not problem.is_empty():
 		return ERR_INVALID_DATA
 	var assets := Assets.new()
-	var result := assets.export_folder(ProjectSettings.globalize_path(folder), data, _write_document)
+	var result := assets.export_folder(ProjectSettings.globalize_path(folder), data, _write_document, _portable_root)
 	problem = assets.problem
 	return result
 
@@ -191,6 +205,8 @@ static func _write_document(destination: String, payload: Dictionary) -> Error:
 static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 	if not value is Dictionary or value.get("format") != "vahren-strategy" or value.get("version") != 1:
 		return "戦略シナリオの形式または版が違います。"
+	if value.has(Assets.WORK_ID) and (value.get("portable_assets") != 1 or not Assets.valid_work_id(value[Assets.WORK_ID])):
+		return "同梱作品の識別子が正しくありません。"
 	for key in ["bases", "roads", "factions", "persons"]:
 		if not value.get(key) is Array:
 			return "%s の一覧がありません。" % key
