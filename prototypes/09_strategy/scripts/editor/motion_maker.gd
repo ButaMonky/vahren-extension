@@ -14,6 +14,7 @@ const PROPS := {"x": "位置 X", "y": "位置 Y", "rotation": "回転", "scale_x
 const Timeline := preload("res://scripts/editor/motion_rig_timeline.gd")
 const KeySelection := preload("res://scripts/editor/motion_key_select.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
+const AtlasDialog := preload("res://scripts/editor/motion_sprite_atlas_dialog.gd")
 
 var draft: Dictionary
 var document_path := ""
@@ -73,6 +74,7 @@ func setup(editor: Node) -> void:
 	_button(_toolbar, "名前を付けて保存…", _choose_save)
 	_button(_toolbar, "見本を開く", func(): _discard_then(_load_draft.bind(Samples, true)))
 	_button(_toolbar, "試験戦闘で確認", func(): editor._test_motion_battle({"data": draft, "path": document_path}))
+	_button(_toolbar, "シート書き出し…", _open_atlas).name = "MotionAtlasOpen"
 	_phase = _choices(_toolbar, {"setup": "組み立て", "motion": "動き"}, "setup", _change_phase)
 	_phase.name = "MotionEditPhase"
 	_choices(_toolbar, {"near": "手前向き", "far": "奥向き"}, "near", _change_facing)
@@ -269,6 +271,20 @@ func _choose_save() -> void:
 
 func _choose_part() -> void:
 	_file_dialog("PNG パーツを追加", FileDialog.FILE_MODE_OPEN_FILE, "*.png ; 画像パーツ", add_part)
+
+# 選んだ動き・向き・表情を、書き出し窓へひと組として渡す。
+func _open_atlas() -> void:
+	var dialog := AtlasDialog.new()
+	dialog.name = "MotionAtlasDialog"
+	dialog.document = draft.duplicate(true)
+	dialog.document_path = document_path
+	dialog.clip = clip_id
+	dialog.clip_label = CLIPS.get(clip_id, clip_id)
+	dialog.facing = facing
+	dialog.expression = expression_id
+	dialog.mouth = mouth_id
+	add_child(dialog)
+	dialog.popup_centered(Vector2i(520, 420))
 
 # 見本は別名で保存する。
 func save_current() -> void:
