@@ -55,6 +55,8 @@ const KINDS := {
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
 	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", COMPOSITION: "演出の参照",
 }
+const AUDIO_GROUPS := {"voice": "台詞", "music": "音楽", "sfx": "効果音"}
+const AUDIO_MIX_FIELDS := ["voice", "music", "sfx", "duck_music"]
 const CHANNELS := {
 	"background": {"x": 0.0, "y": 0.0, "scale": 1.0, "opacity": 1.0},
 	"portrait": {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0,
@@ -146,6 +148,13 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		return "演出の長さを指定してください。"
 	if not shot.get("tracks") is Array:
 		return "演出のトラックがありません。"
+	var mix: Variant = shot.get("audio_mix", {})
+	if not mix is Dictionary:
+		return "演出の音量は区分ごとに指定してください。"
+	for id: Variant in mix:
+		var value: Variant = mix[id]
+		if id not in AUDIO_MIX_FIELDS or not _num(value) or value < 0 or value > 100:
+			return "演出の音量は、対応する区分に0〜100%で指定してください。"
 	var marker_problem := _marker_problem(shot.get("markers", []), float(shot.duration))
 	if not marker_problem.is_empty():
 		return marker_problem
@@ -185,6 +194,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "トラック「%s」には素材の読み始めを指定できません。" % track.id
 		if kind == "audio" and not _valid_source_in(track):
 			return "トラック「%s」の音を読み始める時刻を確認してください。" % track.id
+		if track.has("audio_group") and (kind != "audio" or not AUDIO_GROUPS.has(track.audio_group)):
+			return "トラック「%s」の音の区分を確認してください。" % track.id
 		if not track.get("source", "") is String:
 			return "トラック「%s」の素材名を確認してください。" % track.id
 		if track.has("frame") and (kind != "portrait" or not _valid_portrait_frame(track.frame)):

@@ -55,6 +55,7 @@ var _pointer_owner: Control
 var _pointer_gesture := 0
 var _playing := false
 var _settings_open := false
+var _audio_mix_open := false
 var _canvas: Control
 var _timeline: Timeline
 var _fields: VBoxContainer
@@ -642,6 +643,7 @@ func end_edit_session() -> void:
 	selected = -1
 	selected_key = -1
 	_marker_index = -1
+	_audio_mix_open = false
 	channel = ""
 	history_changed.emit()
 
@@ -1301,7 +1303,8 @@ func _preview_track_label(track: Dictionary) -> String:
 	var state := _preview_state(track)
 	if not state.is_empty():
 		return "［%s］%s" % [state, track_title(track)]
-	return Cuts.KINDS[track.kind] + " · " + track_title(track)
+	var kind: String = Cuts.AUDIO_GROUPS.get(track.get("audio_group", ""), Cuts.KINDS[track.kind])
+	return kind + " · " + track_title(track)
 
 
 func _property_title(prop: String, kind: String) -> String:
@@ -1390,6 +1393,8 @@ func _rebuild() -> void:
 	for c in _fields.get_children():
 		_fields.remove_child(c)
 		c.queue_free()
+	if not shot.is_empty():
+		_build_audio_mix()
 	var track := _current()
 	if track.is_empty():
 		_length_field()
@@ -1577,6 +1582,7 @@ func _track_settings(track: Dictionary) -> void:
 		_button(_fields, "素材を選ぶ…", _choose_asset.bind(track))
 	if track.kind == "audio":
 		_source_offset_field(track, "元の音の何秒から使うか", &"StoryAudioSourceIn")
+		_audio_group_picker(track)
 		_label("PCM 8/16ビット WAV は帯に波形を表示します。OGG・MP3 は再生できます。")
 	if track.kind == "portrait":
 		_portrait_frame_settings(track)
@@ -1590,6 +1596,65 @@ func _track_settings(track: Dictionary) -> void:
 		_composition_settings(track)
 	if track.kind == "portrait" or track.kind == Cuts.COMPOSITION:
 		_mask_settings(track)
+
+
+# 選んだ帯の種類に関係なく、その場面の全音声の設定を開く。
+func _build_audio_mix() -> void:
+	var open := _button(_fields, ("▾" if _audio_mix_open else "▸") + " 演出の音量", func():
+		_audio_mix_open = not _audio_mix_open
+		_rebuild())
+	open.name = "StoryAudioMix"
+	if not _audio_mix_open:
+		return
+	_label("再生する場面全体に適用します。入れ子の音も含みます。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var values: Dictionary = shot.get("audio_mix", {})
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 12)
+	_fields.add_child(grid)
+	for id: String in Cuts.AUDIO_MIX_FIELDS:
+		var label := Label.new()
+		label.text = Cuts.AUDIO_GROUPS.get(id, "台詞が鳴る間の音楽")
+		grid.add_child(label)
+		var field := _number_input(float(values.get(id, 100.0)), 0.0, 100.0, _set_audio_mix.bind(id), 1.0)
+		field.name = "StoryAudioMix_" + id
+		field.suffix = "%"
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(field)
+
+
+# 既定の100%へ戻した欄は省略し、以前の作品と同じ値にする。
+func _set_audio_mix(value: float, id: String) -> void:
+	var values: Dictionary = shot.get("audio_mix", {}).duplicate()
+	if float(values.get(id, 100.0)) == value:
+		return
+	if value == 100.0:
+		values.erase(id)
+	else:
+		values[id] = value
+	if values.is_empty():
+		shot.erase("audio_mix")
+	else:
+		shot.audio_mix = values
+	_changed("演出の音量を変更")
+
+
+# 未分類の帯は既存の音量だけで再生する。
+func _audio_group_picker(track: Dictionary) -> void:
+	var labels := {"": "未分類"}
+	labels.merge(Cuts.AUDIO_GROUPS)
+	var picker := _pick("音の区分", labels, String(track.get("audio_group", "")), func(id: String):
+		if String(track.get("audio_group", "")) == id:
+			return
+		if id.is_empty():
+			track.erase("audio_group")
+		else:
+			track.audio_group = id
+		_changed("音の区分を変更"))
+	picker.name = "StoryAudioGroup"
+	var ids := labels.keys()
+	for i: int in ids.size():
+		picker.set_item_metadata(i, ids[i])
 
 
 # 分割した帯は同じグループの前後だけで制限し、残している範囲外のキーは長さに含めない。
