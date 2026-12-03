@@ -13,7 +13,7 @@ const CHAIN_HOPS_MAX := 8
 const CHAIN_HOPS_DEFAULT := 2
 const HEAL_AMOUNT_MAX := 10000.0
 const ON_HIT_EFFECTS := {"": "なし", "poison": "毒", "chill": "冷え"}
-const ON_HIT_KINDS := ["fixed_strike", "homing_shot", "piercing_shot", "ricochet_shot", "chain_shot", "area_burst"]
+const ON_HIT_KINDS := ["fixed_strike", "homing_shot", "piercing_shot", "ricochet_shot", "chain_shot", "area_burst", "ground_field"]
 
 
 # 槍の届く固定点と発動時刻の初期値。
@@ -50,6 +50,12 @@ static func area_burst(name: String) -> Dictionary:
 	return {"name": name, "kind": "area_burst", "reach": 6.0, "radius": 2.0, "windup": 0.5}
 
 
+# 敵の足元に残り、間隔を空けて当たる設置技の初期値。
+static func ground_field(name: String) -> Dictionary:
+	return {"name": name, "kind": "ground_field", "reach": 7.0, "radius": 2.0,
+		"duration": 3.0, "interval": 1.0}
+
+
 # 傷を負っている味方を一人回復する技の初期値。
 static func ally_heal(name: String) -> Dictionary:
 	return {"name": name, "kind": "ally_heal", "reach": 6.0, "amount": 25.0}
@@ -81,6 +87,8 @@ static func native_method(kind: String, pulse_count := 1) -> StringName:
 			return &"get_chain_shots"
 		"area_burst":
 			return &"set_area_burst_repeat" if pulse_count > 1 else &"get_area_bursts"
+		"ground_field":
+			return &"get_ground_fields"
 		"summon_wave":
 			return &"get_summon_sources"
 		"ally_heal":
@@ -121,6 +129,9 @@ static func valid(value: Variant) -> bool:
 			return _within(value.get("radius"), 0.05, 8.0) and _within(value.get("windup"), 0.01, 10.0) \
 				and _whole_within(value.get("pulse_count", 1), 1, PULSE_COUNT_MAX) \
 				and _within(value.get("pulse_interval", PULSE_INTERVAL_DEFAULT), 0.10, 3.00)
+		"ground_field":
+			return _within(value.get("radius"), 0.25, 8.0) and _within(value.get("duration"), 0.1, 20.0) \
+				and _within(value.get("interval"), 0.1, minf(5.0, float(value.duration)))
 		"ally_heal":
 			return _within(value.get("amount"), 1.0, HEAL_AMOUNT_MAX)
 		"summon_wave":
@@ -169,6 +180,7 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 		copy["on_hit_effect"] = skill.on_hit_effect
 	copy.erase("fixed_strike")
 	copy.erase("area_burst")
+	copy.erase("ground_field")
 	copy.erase("summon_wave")
 	copy["ranged"] = skill.kind != "fixed_strike"
 	match skill.kind:
@@ -190,6 +202,9 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 				circle["pulse_count"] = pulse_count
 				circle["pulse_interval"] = float(skill.get("pulse_interval", PULSE_INTERVAL_DEFAULT))
 			copy["area_burst"] = circle
+		"ground_field":
+			copy["ground_field"] = {"radius": skill.radius, "duration": skill.duration,
+				"interval": skill.interval}
 		"ally_heal":
 			copy["ally_heal"] = {"amount": float(skill.amount)}
 		"summon_wave":

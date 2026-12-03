@@ -58,6 +58,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_heal_events"), &BattleNative::get_heal_events);
 	ClassDB::bind_method(D_METHOD("get_area_bursts"), &BattleNative::get_area_bursts);
 	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
+	ClassDB::bind_method(D_METHOD("get_ground_fields"), &BattleNative::get_ground_fields);
 	ClassDB::bind_method(D_METHOD("get_summon_sources"), &BattleNative::get_summon_sources);
 	ClassDB::bind_method(D_METHOD("get_summon_casts"), &BattleNative::get_summon_casts);
 	ClassDB::bind_method(D_METHOD("get_facings"), &BattleNative::get_facings);
@@ -286,6 +287,18 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			u.area_burst = { radius, windup };
 		}
 	}
+	const Variant ground_field_value = t.get("ground_field", Variant());
+	if (u.ranged && ground_field_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary field = ground_field_value;
+		const float radius = (float)field.get("radius", 0);
+		const double duration = (double)field.get("duration", 0);
+		const double interval = (double)field.get("interval", 0);
+		const float atk_factor = (float)field.get("atk_factor", 1.0);
+		if (radius >= 0.25f && radius <= 8.0f && duration >= 0.1 && duration <= 20.0 &&
+				interval >= 0.1 && interval <= 5.0 && interval <= duration && atk_factor >= 0.05f && atk_factor <= 10.0f) {
+			u.ground_field = {radius, duration, interval, atk_factor};
+		}
+	}
 	const Variant heal_value = t.get("ally_heal", Variant());
 	if (u.ranged && heal_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary heal = heal_value;
@@ -460,6 +473,24 @@ PackedFloat32Array BattleNative::get_area_impacts() const {
 		*out++ = impact.center.y;
 		*out++ = impact.radius;
 		*out++ = impact.damage;
+	}
+	return result;
+}
+
+// 設置者、固定した中心、半径、経過秒、設置時間、周期の7つで一件。
+PackedFloat32Array BattleNative::get_ground_fields() const {
+	const auto &fields = battle.ground_fields();
+	PackedFloat32Array result;
+	result.resize(fields.size() * 7);
+	float *out = result.ptrw();
+	for (const vx::GroundField &field : fields) {
+		*out++ = (float)field.source;
+		*out++ = field.center.x;
+		*out++ = field.center.y;
+		*out++ = field.def.radius;
+		*out++ = (float)(battle.tick - field.start_tick) / battle.tick_rate();
+		*out++ = (float)field.def.duration;
+		*out++ = (float)field.def.interval;
 	}
 	return result;
 }

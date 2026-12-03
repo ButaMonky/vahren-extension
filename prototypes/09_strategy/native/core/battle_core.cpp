@@ -110,6 +110,7 @@ void Battle::begin(uint64_t seed) {
 	piercings.clear();
 	ricochets.clear();
 	chains.clear();
+	fields.clear();
 	projectile_grid_tick = -1;
 	pending_area_bursts = 0;
 	pending_summons = 0;
@@ -396,6 +397,9 @@ void Battle::step() {
 	if (pending_area_bursts > 0) {
 		advance_area_bursts();
 	}
+	if (!fields.empty()) {
+		advance_ground_fields();
+	}
 	if (has_ally_healers) {
 		resolve_ally_heals();
 	}
@@ -417,6 +421,7 @@ void Battle::step() {
 		piercings.clear();
 		ricochets.clear();
 		chains.clear();
+		fields.clear();
 		if (pending_area_bursts > 0) {
 			for (Unit &u : units) {
 				u.area_burst = {};
@@ -515,7 +520,7 @@ void Battle::build_grid() {
 int Battle::nearest_enemy(const Unit &u, float r) const {
 	const UnitType &type = types[u.type];
 	const bool needs_live_target = type.homing.speed > 0 || type.piercing.speed > 0 || type.ricochet.speed > 0 ||
-			type.chain.speed > 0 || type.area_burst.windup > 0 ||
+			type.chain.speed > 0 || type.area_burst.windup > 0 || type.ground_field.duration > 0 ||
 			(type.summon_wave.unit_type >= 0 && u.summon_source < 0);
 	int best = -1;
 	float best_d = r;
@@ -676,6 +681,11 @@ Vec2 Battle::leader_goal(Squad &sq, const Unit &leader) {
 	return sq.goal;
 }
 
+// 制作画面の秒数を、始まりから数えた刻みに切り上げる。
+static int ground_field_ticks(double seconds, int rate) {
+	return std::max(1, (int)std::ceil(seconds * rate - 1e-7));
+}
+
 // ---- 1体ぶんの行動 ----
 void Battle::update_unit(Unit &u) {
 	const UnitType &t = types[u.type];
@@ -728,6 +738,9 @@ void Battle::update_unit(Unit &u) {
 					const int delay = std::max(1, (int)std::ceil(t.area_burst.windup * rules.tick_rate - 1e-7));
 					u.area_burst = { tick, tick + delay, o.pos, t.area_burst.radius };
 					pending_area_bursts++;
+				} else if (t.ground_field.duration > 0) {
+					const int expiry = tick + ground_field_ticks(t.ground_field.duration, rules.tick_rate);
+					fields.push_back({u.id, tick, expiry, tick, 0, o.pos, t.ground_field});
 				} else if (t.summon_wave.unit_type >= 0 && u.summon_source < 0) {
 					if (u.summon_alive >= t.summon_wave.alive_cap) {
 						return;
@@ -1172,6 +1185,52 @@ void Battle::advance_area_bursts() {
 	}
 }
 
+// 中心は設置時のまま。周期の刻みだけ、移動後の相手を番号順に判定する。
+void Battle::advance_ground_fields() {
+	size_t kept = 0;
+	std::vector<int> victims;
+	for (GroundField field : fields) {
+		if (tick >= field.expire_tick) {
+			continue;
+		}
+		if (tick == field.next_tick) {
+			Unit &source = units[field.source];
+			const float radius = field.def.radius;
+			const float extent = radius + prepare_projectile_grid();
+			const int left = std::clamp((int)std::floor(field.center.x - extent), 0, W - 1);
+			const int right = std::clamp((int)std::floor(field.center.x + extent), 0, W - 1);
+			const int top = std::clamp((int)std::floor(field.center.y - extent), 0, H - 1);
+			const int bottom = std::clamp((int)std::floor(field.center.y + extent), 0, H - 1);
+			victims.clear();
+			for (int y = top; y <= bottom; y++) {
+				for (int x = left; x <= right; x++) {
+					for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
+						const Unit &target = units[id];
+						if (!target.alive || target.team == source.team ||
+								(target.fixed && !target.auto_target && !ordered_target(source, target))) {
+							continue;
+						}
+						const float edge = radius + target.radius;
+						if ((target.pos - field.center).length_sq() <= edge * edge) {
+							victims.push_back(id);
+						}
+					}
+				}
+			}
+			const float power = std::max(1.0f, types[source.type].atk * source.m_atk * field.def.atk_factor);
+			impacts.push_back({field.center, radius, power});
+			std::sort(victims.begin(), victims.end());
+			for (int id : victims) {
+				attack(source, units[id], true, field.def.atk_factor);
+			}
+			const double elapsed = ++field.pulse_index * field.def.interval;
+			field.next_tick = std::max(tick + 1, field.start_tick + ground_field_ticks(elapsed, rules.tick_rate));
+		}
+		fields[kept++] = field;
+	}
+	fields.resize(kept);
+}
+
 // この刻みの攻撃で傷ついた兵も対象にする。治った相手は次の回復者が選び直す。
 void Battle::resolve_ally_heals() {
 	std::array<std::vector<Unit *>, 3> wounded;
@@ -1314,11 +1373,11 @@ bool Battle::can_attack(const Unit &u, const Unit &o) const {
 	return gap <= reach;
 }
 
-void Battle::attack(Unit &u, Unit &o, bool impact_only) {
+void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor) {
 	const UnitType &t = types[u.type];
 	const UnitType &ot = types[o.type];
 	int dh = std::clamp(u.h - o.h, 0, rules.high_ground_damage_max_steps);
-	float base = std::max(1.0f, t.atk * u.m_atk - (ot.def + o.m_def));
+	float base = std::max(1.0f, t.atk * u.m_atk * atk_factor - (ot.def + o.m_def));
 	float high = 1.0f + rules.high_ground_damage_per_step * (float)dh;
 	float r = rules.damage_random;
 	float dmg = base * high * (1.0f + rng.range(-r, r));
@@ -1576,6 +1635,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	piercings.clear();
 	ricochets.clear();
 	chains.clear();
+	fields.clear();
 	projectile_grid_tick = -1;
 	pending_area_bursts = 0;
 	pending_summons = 0;
@@ -1901,6 +1961,16 @@ std::string Battle::checksum() const {
 		for (int i = 0; i < shot.hop_index; i++) {
 			mix(shot.hit_ids[i]);
 		}
+	}
+	for (const GroundField &field : fields) {
+		mix(field.source);
+		mix(field.start_tick);
+		mix(field.expire_tick);
+		mix(field.next_tick);
+		mix(field.pulse_index);
+		mix((int64_t)std::llround(field.center.x * 100000.0));
+		mix((int64_t)std::llround(field.center.y * 100000.0));
+		mix((int64_t)std::llround(field.def.radius * 100000.0));
 	}
 	if (pending_area_bursts > 0) {
 		for (const Unit &u : units) {

@@ -134,6 +134,18 @@ struct AreaBurstDef {
 	double pulse_interval = 0;
 };
 
+struct GroundFieldDef {
+	float radius = 0;
+	double duration = 0, interval = 0;
+	float atk_factor = 1;
+};
+
+struct GroundField {
+	int source, start_tick, expire_tick, next_tick, pulse_index;
+	Vec2 center;
+	GroundFieldDef def;
+};
+
 struct AreaImpact {
 	Vec2 center;
 	float radius = 0, damage = 0;
@@ -151,6 +163,7 @@ struct UnitType {
 	RicochetDef ricochet;
 	ChainDef chain;
 	AreaBurstDef area_burst;
+	GroundFieldDef ground_field;
 	SummonWave summon_wave;
 	float ally_heal_amount = 0;
 	int on_hit_effect = -1;
@@ -334,6 +347,7 @@ public:
 	int area_burst_count() const { return pending_area_bursts; }
 	int summon_cast_count() const { return pending_summons; }
 	const std::vector<AreaImpact> &area_impacts() const { return impacts; }
+	const std::vector<GroundField> &ground_fields() const { return fields; }
 	int tick = 0;
 	int winner = -1;                      // -1:続行中 0:青の勝ち 1:赤の勝ち 2:時間切れ
 	int alive_count(int team) const;
@@ -376,6 +390,7 @@ private:
 	int pending_area_bursts = 0;
 	int pending_summons = 0;
 	std::vector<AreaImpact> impacts;
+	std::vector<GroundField> fields;
 
 	// 空間グリッド（1マス = 1区画）
 	std::vector<int> head, next;
@@ -425,7 +440,7 @@ private:
 	void update_unit(Unit &u);
 	void resolve_fixed_strike(Unit &u);
 	bool can_attack(const Unit &u, const Unit &o) const;
-	void attack(Unit &u, Unit &o, bool impact_only = false);
+	void attack(Unit &u, Unit &o, bool impact_only = false, float atk_factor = 1.0f);
 	void advance_homing_shots();
 	float prepare_projectile_grid();
 	void advance_piercing_shots();
@@ -435,6 +450,7 @@ private:
 	int next_chain_target(const ChainShot &shot, Vec2 center, float range);
 	void advance_chain_shots();
 	void advance_area_bursts();
+	void advance_ground_fields();
 	void resolve_ally_heals();
 	void resolve_summon_waves();
 	std::vector<Vec2> summon_positions(const Unit &source, const UnitType &child, int count) const;

@@ -467,7 +467,8 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	# 地図の物の持ち主は「1 = 守り側」の約束。戦略で守り側が青（0）のときは入れ替える
 	structures.swap_teams = int(stage.get("_attack_team", 0)) == 1
 	structures.add_types(map, types, type_ids)
-	_read_area_impacts = native.has_method("get_area_impacts") and types.any(func(def: Dictionary) -> bool: return def.has("area_burst"))
+	_read_area_impacts = native.has_method("get_area_impacts") and types.any(
+		func(def: Dictionary) -> bool: return def.has("area_burst") or def.has("ground_field"))
 	_read_summon_sources = native.has_method("get_summon_sources") and types.any(func(def: Dictionary) -> bool: return def.has("summon_wave"))
 	# 部隊
 	native.begin(p_seed)
