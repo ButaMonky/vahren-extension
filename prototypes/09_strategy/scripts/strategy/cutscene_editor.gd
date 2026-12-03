@@ -10,6 +10,7 @@ const Canvas := preload("cutscene_canvas.gd")
 const ParticleCollisionEditor := preload("cutscene_particle_collision_editor.gd")
 const Waveform := preload("cutscene_waveform.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
+const ParticlePresets := preload("cutscene_particle_presets.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
 const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"不透明度", "scale":"大きさ",
 	"rotation":"角度", "size":"粒の直径（px）", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "mouth":"口の形", "volume":"音量", "strength":"白黒の強さ（%）", "silhouette":"影絵の強さ（%）",
@@ -1507,8 +1508,190 @@ func _set_track_edge(track: Dictionary, edge: String, value: float, fields: Dict
 	_changed("トラックの開始を変更" if edge == "start" else "トラックの終了を変更")
 
 
+# 粒子の設定を名前で探し、独立した設定として現在の帯に複製する。
+class EmitterPresetWindow extends Window:
+	signal apply_requested(preset: Dictionary)
+
+	var track: Dictionary
+	var _entries: Array[Dictionary] = []
+	var _search: LineEdit
+	var _name_input: LineEdit
+	var _list: ItemList
+	var _apply: Button
+	var _export: Button
+	var _status: Label
+
+	func _ready() -> void:
+		name = &"ParticlePresetWindow"
+		title = "粒子のプリセット"
+		min_size = Vector2i(550, 400)
+		size = min_size
+		transient = true
+		exclusive = true
+		close_requested.connect(queue_free)
+
+		var margin := MarginContainer.new()
+		margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		for side: String in ["left", "right", "top", "bottom"]:
+			margin.add_theme_constant_override("margin_" + side, 12)
+		add_child(margin)
+		var layout := VBoxContainer.new()
+		margin.add_child(layout)
+
+		_search = LineEdit.new()
+		_search.name = &"ParticlePresetSearch"
+		_search.placeholder_text = "名前で検索"
+		_search.text_changed.connect(_filter)
+		layout.add_child(_search)
+		_list = ItemList.new()
+		_list.name = &"ParticlePresetList"
+		_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_list.item_activated.connect(func(_index: int): _request_apply())
+		layout.add_child(_list)
+
+		var actions := HBoxContainer.new()
+		layout.add_child(actions)
+		_apply = _add_button(actions, &"ParticlePresetApply", "選んだ設定を適用", _request_apply)
+		_add_button(actions, &"ParticlePresetImport", "読み込む…", _choose_file.bind(false))
+		_export = _add_button(actions, &"ParticlePresetExport", "書き出す…", _choose_file.bind(true))
+		_add_button(actions, &"ParticlePresetClose", "閉じる", queue_free)
+
+		var capture := HBoxContainer.new()
+		layout.add_child(capture)
+		_name_input = LineEdit.new()
+		_name_input.name = &"ParticlePresetName"
+		_name_input.placeholder_text = "現在の設定の保存名"
+		_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_name_input.text_submitted.connect(func(_text: String): _capture_preset())
+		capture.add_child(_name_input)
+		_add_button(capture, &"ParticlePresetSave", "名前を付けて保存", _capture_preset)
+
+		_status = Label.new()
+		_status.name = &"ParticlePresetStatus"
+		_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		layout.add_child(_status)
+		_reload()
+
+	# 小窓の操作と状態通知を、同じボタンの名前で辿れるようにする。
+	func _add_button(parent: HBoxContainer, id: StringName, label: String, action: Callable) -> Button:
+		var button := Button.new()
+		button.name = id
+		button.text = label
+		button.pressed.connect(action)
+		parent.add_child(button)
+		return button
+
+	func feedback(value: String) -> void:
+		_status.text = value
+
+	# 保存や読み込みのあとにも、入力中の文字に合わせた一覧を作る。
+	func _reload() -> void:
+		var library := ParticlePresets.library()
+		_entries.assign(library.presets)
+		_filter(_search.text)
+		feedback("壊れたファイルか同名の設定を %d 件除きました。" % library.ignored if library.ignored > 0 else "")
+
+	func _filter(query: String) -> void:
+		_list.clear()
+		for preset: Dictionary in ParticlePresets.search(_entries, query):
+			_list.add_item(preset.name)
+			_list.set_item_metadata(_list.item_count - 1, preset)
+		if _list.item_count > 0:
+			_list.select(0)
+		_apply.disabled = _list.item_count == 0
+		_export.disabled = _apply.disabled
+
+	func _chosen() -> Dictionary:
+		var selected_items := _list.get_selected_items()
+		return {} if selected_items.is_empty() else _list.get_item_metadata(selected_items[0])
+
+	func _request_apply() -> void:
+		var preset := _chosen()
+		if not preset.is_empty():
+			apply_requested.emit(preset)
+
+	# 名前を付けて、今の発生と見た目を一覧へ保存する。
+	func _capture_preset() -> void:
+		var result := ParticlePresets.capture(_name_input.text, track)
+		if not result.problem.is_empty():
+			feedback(result.problem)
+			return
+		_save_preset(result.preset, "プリセットを保存しました。")
+
+	func _save_preset(preset: Dictionary, success: String) -> void:
+		var problem := ParticlePresets.save_new(ParticlePresets.DIRECTORY, preset)
+		if not problem.is_empty():
+			feedback(problem)
+			return
+		_search.clear()
+		_reload()
+		for i in _list.item_count:
+			if _list.get_item_text(i) == preset.name:
+				_list.select(i)
+				_list.ensure_current_is_visible()
+				break
+		feedback(success if _status.text.is_empty() else success + " " + _status.text)
+
+	# プリセット一件をファイルとして受け渡し、他の環境の設定も一覧に足す。
+	func _choose_file(exporting: bool) -> void:
+		var preset := _chosen()
+		if exporting and preset.is_empty():
+			return
+		var chooser := FileDialog.new()
+		chooser.name = &"ParticlePresetFile"
+		chooser.title = "粒子プリセットを書き出す" if exporting else "粒子プリセットを読み込む"
+		chooser.access = FileDialog.ACCESS_FILESYSTEM
+		chooser.file_mode = FileDialog.FILE_MODE_SAVE_FILE if exporting else FileDialog.FILE_MODE_OPEN_FILE
+		chooser.add_filter("*.json", "粒子プリセット")
+		if exporting:
+			chooser.current_file = "粒子プリセット.json"
+		chooser.canceled.connect(chooser.queue_free)
+		chooser.file_selected.connect(func(path: String):
+			if exporting:
+				var problem := ParticlePresets.write_file(path, preset)
+				feedback("プリセットを書き出しました。" if problem.is_empty() else problem)
+			else:
+				var result := ParticlePresets.read_file(path)
+				if result.problem.is_empty():
+					_save_preset(result.preset, "プリセットを読み込みました。")
+				else:
+					feedback(result.problem)
+			chooser.queue_free())
+		add_child(chooser)
+		chooser.popup_centered_ratio(0.65)
+
+
+# 適用後は既存の履歴から丸ごと戻せるよう、帯の編集を一回だけ確定する。
+func _apply_particle_preset(preset: Dictionary, dialog: EmitterPresetWindow) -> void:
+	var track := _current()
+	if not is_same(track, dialog.track):
+		dialog.feedback("粒子の帯を選び直し、プリセットを開いてください。")
+		return
+	var result := ParticlePresets.build_track(preset, track)
+	if not result.problem.is_empty():
+		dialog.feedback(result.problem)
+		return
+	var before := _edit_view()
+	track.clear()
+	track.merge(result.track, true)
+	_rebuild()
+	_changed("粒子のプリセットを適用", before)
+	dialog.queue_free()
+
+
+func _open_particle_presets() -> void:
+	_finish_current_gesture()
+	pause()
+	var dialog := EmitterPresetWindow.new()
+	dialog.track = _current()
+	dialog.apply_requested.connect(_apply_particle_preset.bind(dialog))
+	add_child(dialog)
+	dialog.popup_centered()
+
+
 # 粒の発生から消えるまでの設定は、時刻ごとの色や発生位置とは別の欄に置く。
 func _particle_settings(emitter: Dictionary) -> void:
+	_button(_fields, "粒子のプリセット…", _open_particle_presets).name = &"ParticlePresets"
 	var grid := GridContainer.new()
 	grid.columns = 2
 	_fields.add_child(grid)
