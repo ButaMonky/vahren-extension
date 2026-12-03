@@ -44,6 +44,7 @@ func setup(p_sim, list: Array) -> void:
 							if not resolved.problem.is_empty():
 								push_warning(resolved.problem)
 						DataLoader.resolve_gimmick_sprites(m, map_path)
+						DataLoader.ObjectLoops.attach_origin(m, map_path)
 						maps[path] = m
 						gimmick_files[path] = DataLoader.load_gimmicks(m.get("gimmicks", []), m.get("gimmick_scripts", {}), DataLoader.TerrainWorld.rename_aliases(m.get("world","")))
 

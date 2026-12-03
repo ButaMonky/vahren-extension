@@ -595,6 +595,7 @@ func _read_tab(path: String, backup: bool) -> int:
 		return -1
 	var sprite_assets := preload("res://scripts/gimmick_sprite_assets.gd")
 	sprite_assets.attach_origin(model, path)
+	DataLoader.ObjectLoops.attach_origin(model, path)
 	var previous := doc_i
 	var i := _add_tab(model, "" if backup else path)
 	if is_work:
@@ -613,13 +614,15 @@ func _read_tab(path: String, backup: bool) -> int:
 		doc.game_path = files.game_path_for(path)
 		if is_work:
 			doc.work_path = path
-		elif not clip_assets.relative and not sprite_assets.has_references(model):
+		elif not clip_assets.relative and not sprite_assets.has_references(model) and not DataLoader.ObjectLoops.has_references(model):
 			doc.original_game_text = FileAccess.get_file_as_string(path)
 			doc.original_game_digest = BattleMap.dict_to_text(map_for_save()).sha256_text()
 		files.remember(path)
 	var missing: Array[Dictionary] = sprite_assets.issues(model, path)
 	if not missing.is_empty():
 		_message(missing[0].message + "　続きは「この地図」の検査で確認できます。")
+	elif not map.object_loop_issues.is_empty():
+		_message(map.object_loop_issues[0].message)
 	return i
 
 
@@ -1033,7 +1036,7 @@ func map_for_save() -> Dictionary:
 		var box:=preload("../map_footprint.gd").ground_bounds(map)
 		if box.size!=Vector2i(map.width,map.height):
 			var working:=BattleMap.new()
-			working.setup(saved,map.common_terrain_defs,map.rules,map.object_defs,map.terrain_library_root)
+			working.setup(saved,map.common_terrain_defs,map.rules,map.common_object_defs,map.terrain_library_root)
 			saved=preload("resize_map.gd").model(working,box.size,-box.position,"grass",map.sea,false,false,[0,0,0,0,0])
 	return saved
 
@@ -1095,6 +1098,10 @@ func _export_map(path: String) -> bool:
 	var plan := sprite_assets.plan_map(model, "", true)
 	var problem: String = plan.problem
 	if problem.is_empty():
+		var loops := DataLoader.ObjectLoops.plan_map(model, "", map.common_object_defs)
+		problem = loops.problem
+		plan.sheets.merge(loops.sheets)
+	if problem.is_empty():
 		problem = sprite_assets.write_sheets(plan.sheets, path)
 	if not problem.is_empty():
 		_message("書き出せませんでした：%s　%s" % [path, problem])
@@ -1132,7 +1139,7 @@ func _open_test_battle_setup() -> void:
 	if tool.has_method("seek") and tool._preview:
 		# 台本を下見していても、試戦は編集中の元の地面から始まる。
 		dialog.map = BattleMap.new()
-		dialog.map.setup(tool.preview_map_for_save(), map.common_terrain_defs, map.rules, map.object_defs, map.terrain_library_root)
+		dialog.map.setup(tool.preview_map_for_save(), map.common_terrain_defs, map.rules, map.common_object_defs, map.terrain_library_root)
 	dialog.units = DataLoader.units_for({})
 	dialog.launch = func(setup: Dictionary) -> bool: return _test_motion_battle({}, setup)
 	add_child(dialog)
@@ -1158,7 +1165,7 @@ func _test_motion_battle(motion_preview: Dictionary, test_setup: Dictionary = {}
 	var snapshot := map_for_save()
 	if not test_setup.is_empty():
 		snapshot[DataLoader.TEST_BATTLE_SETUP_KEY] = test_setup
-	if motion_preview.is_empty() and test_setup.is_empty():
+	if motion_preview.is_empty() and test_setup.is_empty() and not DataLoader.ObjectLoops.has_references(snapshot):
 		file.store_string(BattleMap.dict_to_text(snapshot))
 	else:
 		if not motion_preview.is_empty(): snapshot["_motion_preview"] = motion_preview
@@ -1921,7 +1928,7 @@ func _set_meta_state(m: Dictionary) -> void:
 # 素材ライブラリを読み直す（素材を取り込んだ・性質を変えたとき）
 func reload_library() -> void:
 	data["objects"] = Library.load_objects()
-	map.object_defs = data["objects"]
+	map.set_object_definitions(data["objects"], map.object_loop_model())
 	var keep: Array = []
 	for ob in map.objects:
 		if map.object_defs.has(ob["id"]):
@@ -2391,6 +2398,8 @@ func _process(delta: float) -> void:
 		view.hide()
 		top_view.hide()
 		overview.hide()
+		# 真上と斜めは、一つの時刻を読んでから両方を描く。
+		view.anim_time += delta
 		split_view.sync()
 	else:
 		overview.sync(self)

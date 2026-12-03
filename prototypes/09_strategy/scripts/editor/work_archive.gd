@@ -26,6 +26,9 @@ static func map_snapshot(source) -> RefCounted:
 		map.set(key,source.get(key))
 	for key in ["terrain","cover","side","auto_exclusions","variant_pins","objects","points","areas","zones","deploy","gimmicks","terrain_overrides","gimmick_scripts"]:
 		map.set(key,source.get(key).duplicate(true))
+	var object_assets: Variant = source._object_loop_bundle
+	map._object_loop_bundle = object_assets.duplicate(true) if object_assets is Dictionary else object_assets
+	map._object_loop_origin = source._object_loop_origin
 	map.borders.horizontal=source.borders.horizontal.duplicate()
 	map.borders.vertical=source.borders.vertical.duplicate()
 	return map

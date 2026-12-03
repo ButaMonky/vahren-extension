@@ -725,7 +725,7 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_pat
 	register_structures = register_structures and native.has_method("get_fixed_units")
 	var nm := BattleMap.new()
 	nm.gates_closed = register_structures
-	nm.setup(m, map.common_terrain_defs, map.rules, map.object_defs, map.terrain_library_root)
+	nm.setup(m, map.common_terrain_defs, map.rules, map.common_object_defs, map.terrain_library_root)
 	nm.freeze_auto_objects()
 	if register_structures and not structures.list.is_empty():
 		if not structures.retire_at_switch():
@@ -1050,7 +1050,7 @@ func _checkpoint_candidate(route: Array):
 	candidate.stage_events.gimmick_files = stage_events.gimmick_files
 	var start := BattleMap.new()
 	start.gates_closed = _checkpoint_start.gates_closed
-	start.setup(_checkpoint_start.map, map.common_terrain_defs, map.rules, map.object_defs, map.terrain_library_root)
+	start.setup(_checkpoint_start.map, map.common_terrain_defs, map.rules, map.common_object_defs, map.terrain_library_root)
 	# 初期記録には既に固定した配置物が入っているため、自動配置を再度追加しない。
 	start.auto_placement = null
 	start._auto_physical.clear()
