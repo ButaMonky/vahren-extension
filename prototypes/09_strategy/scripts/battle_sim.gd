@@ -19,11 +19,12 @@ const MotionRig := preload("res://scripts/motion_rig.gd")
 const CombatSkill := preload("res://scripts/combat_skill.gd")
 const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
 const CheckpointTrigger := preload("res://scripts/gimmick_trigger.gd")
-const CHECKPOINT_VERSION := 1
+const CHECKPOINT_VERSION := 2
 const CHECKPOINT_LIMIT := 128 * 1024 * 1024
 var checkpoint_problem := ""
 var _checkpoint_origin := PackedByteArray()
 var _checkpoint_programs: Array[Dictionary] = []
+var _checkpoint_object_ids := PackedStringArray()
 
 const EffectData := preload("res://scripts/effect_data.gd")
 var map: BattleMap
@@ -162,6 +163,7 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: 
 		map.cover_changed.disconnect(_on_cover_changed)
 	_checkpoint_origin.clear()
 	_checkpoint_programs.clear()
+	_checkpoint_object_ids.clear()
 	map = p_map
 	# 本番の戦闘では門を閉じる（壊れるまで誰も通れない）。エディターの下見（freeze_objects=false）では開けたまま
 	if freeze_objects and not map.gates_closed:
@@ -741,6 +743,7 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
 func prepare_checkpoint() -> bool:
 	checkpoint_problem = ""
 	_checkpoint_origin.clear()
+	_checkpoint_object_ids.clear()
 	if tick != 0 or not _checkpoint_supported() or not native.has_method("capture_checkpoint"):
 		return _checkpoint_error("同じ戦場の開始時に保存の準備をしてください。")
 	_checkpoint_programs.clear()
@@ -751,6 +754,8 @@ func prepare_checkpoint() -> bool:
 	var initial: PackedByteArray = native.capture_checkpoint()
 	if initial.is_empty():
 		return _checkpoint_error("戦闘の初期状態を保存できません。")
+	for ob: Dictionary in map.objects:
+		_checkpoint_object_ids.append(String(ob.get("_initial_id", ob.id)))
 	_checkpoint_origin = _checkpoint_hash(var_to_bytes([
 		initial, map.to_dict(), type_ids, effect_ids, tag_ids, move_ids, stage_squad_ids,
 		siege.cfg, siege.roles, map.rules, map.terrain_defs, map.common_terrain_defs, move_defs,
@@ -774,7 +779,7 @@ func _checkpoint_object_definitions() -> Dictionary:
 func capture_checkpoint() -> PackedByteArray:
 	checkpoint_problem = ""
 	if _checkpoint_origin.is_empty() or not _checkpoint_supported():
-		_checkpoint_error("この戦場では保存できません。地図切替後、洪水、体力を持つ配置物は未対応です。")
+		_checkpoint_error("この戦場では保存できません。地図切替後と洪水は未対応です。")
 		return PackedByteArray()
 	var core: PackedByteArray = native.capture_checkpoint()
 	if core.is_empty():
@@ -795,6 +800,7 @@ func capture_checkpoint() -> PackedByteArray:
 		"objects": objects, "started": started, "pending": pending, "slides": gimmicks._slides,
 		"object_changes": gimmicks._object_changes, "fired": stage_events._fired,
 		"scheduled": stage_events._scheduled, "siege_plans": siege.plans,
+		"structures": structures.checkpoint_state(), "scenery": scenery.checkpoint_state(),
 	})
 	if bytes.size() > CHECKPOINT_LIMIT - 32:
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
@@ -813,12 +819,17 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 	if _checkpoint_hash(payload) != bytes.slice(bytes.size() - 32):
 		return _checkpoint_error("保存した戦闘データが壊れています。")
 	var state: Variant = bytes_to_var(payload)
-	if not state is Dictionary or state.get("version") != CHECKPOINT_VERSION:
+	if not state is Dictionary or not state.get("version") is int or state.version not in [1, CHECKPOINT_VERSION]:
 		return _checkpoint_error("この版の戦闘データを読めません。")
 	if state.get("origin") != _checkpoint_origin:
 		return _checkpoint_error("保存時と別の戦場か戦闘設定です。")
 	if not _validate_checkpoint(state):
 		return _checkpoint_error("戦闘の地図または予約に不正な参照があります。")
+	if state.version == 1:
+		if not structures.list.is_empty() or not scenery.list.is_empty():
+			return _checkpoint_error("この版では耐久物と景観の状態を読めません。")
+	elif not structures.checkpoint_valid(state.get("structures")) or not scenery.checkpoint_valid(state.get("scenery")):
+		return _checkpoint_error("保存された耐久物や景観の状態を読めません。")
 	var monitors: Array[Dictionary] = []
 	for row: Array in state.pending:
 		var program: Dictionary = _checkpoint_programs[row[0]]
@@ -830,6 +841,11 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 		monitors.append({"data": program, "delay": row[1], "monitor": monitor,
 			"area": String(trigger.get("area", "")), "object": String(trigger.get("object", ""))})
 	# ここまで実行中の地図は変えない。C++ 側も成功した場合だけ状態を入れ替える。
+	if not structures.list.is_empty():
+		# 保存されたユニットと耐久物の対応も、実行中の計算へ入れる前に確かめる。
+		var probe = ClassDB.instantiate("BattleNative")
+		if not probe.restore_checkpoint(state.native) or not structures.checkpoint_matches_units(probe, state.structures):
+			return _checkpoint_error("保存された部隊と耐久物の対応を読めません。")
 	if not native.restore_checkpoint(state.native):
 		return _checkpoint_error("保存された部隊・移動・技の状態を読めません。")
 	map.heights = state.height
@@ -844,6 +860,9 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 		ob.erase("state")
 		if saved[1] != "": ob["_initial_id"] = saved[1]
 		if saved[2] != "": ob.state = saved[2]
+	if state.version == CHECKPOINT_VERSION:
+		structures.restore_checkpoint(state.structures)
+		scenery.restore_checkpoint(state.scenery)
 	map.rebuild_objects()
 	map._edges.clear()
 	for i in map.terrain.size():
@@ -876,7 +895,7 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 
 func _checkpoint_supported() -> bool:
 	return native != null and map_switches == 0 and map._auto_frozen and gimmicks != null \
-		and gimmicks._floods.is_empty() and structures.list.is_empty() and scenery.list.is_empty()
+		and gimmicks._floods.is_empty()
 
 
 func _checkpoint_error(problem: String) -> bool:
@@ -907,10 +926,13 @@ func _validate_checkpoint(state: Dictionary) -> bool:
 		if not _checkpoint_index(id, state.terrain.size()) or not state.cover[id] is String \
 				or not _terrain_numbers.has(state.cover[id]):
 			return false
-	for row: Variant in state.objects:
+	for i in state.objects.size():
+		var row: Variant = state.objects[i]
 		if not row is Array or row.size() != 3 or not row[0] is String or not map.object_defs.has(row[0]) \
-				or not row[1] is String or (row[1] != "" and not map.object_defs.has(row[1])) \
-				or not row[2] is String or map.object_defs[row[0]].has("hp"):
+				or not row[1] is String or not row[2] is String \
+				or (row[2] != "" and row[2] not in Structures.CHECKPOINT_STATES) \
+				or (row[0] if row[1] == "" else row[1]) != _checkpoint_object_ids[i] \
+				or (state.version == 1 and map.object_defs[row[0]].has("hp")):
 			return false
 	return _validate_checkpoint_programs(state) and _validate_checkpoint_events(state)
 
