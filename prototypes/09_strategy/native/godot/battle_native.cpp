@@ -51,6 +51,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("squad_count"), &BattleNative::squad_count);
 	ClassDB::bind_method(D_METHOD("get_positions"), &BattleNative::get_positions);
 	ClassDB::bind_method(D_METHOD("get_fixed_strikes"), &BattleNative::get_fixed_strikes);
+	ClassDB::bind_method(D_METHOD("supports_lunge_strike"), &BattleNative::supports_lunge_strike);
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
 	ClassDB::bind_method(D_METHOD("get_piercing_shots"), &BattleNative::get_piercing_shots);
 	ClassDB::bind_method(D_METHOD("get_instant_beams"), &BattleNative::get_instant_beams);
@@ -230,6 +231,22 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 		if (duration > 0 && duration <= 60 && start >= 0 && start <= end && end <= duration &&
 				std::isfinite(radius) && radius > 0) {
 			u.fixed_strike = { duration, start, end, radius };
+			const Variant lunge_value = strike.get("lunge", Variant());
+			if (!u.ranged && !u.fly && lunge_value.get_type() == Variant::DICTIONARY) {
+				const Dictionary lunge = lunge_value;
+				const double distance = lunge.get("distance", -1.0);
+				const double move_start = lunge.get("start", -1.0);
+				const double move_end = lunge.get("end", -1.0);
+				const double hit_start = strike.get("hit_start", 0.0);
+				if (distance > 0.0 && distance <= 3.0 && move_start >= 0.0 &&
+						move_end > move_start && move_end <= hit_start) {
+					u.fixed_strike.lunge_distance = (float)distance;
+					u.fixed_strike.lunge_start = move_start;
+					u.fixed_strike.lunge_end = move_end;
+					u.fixed_strike.lunge_hit_start = hit_start;
+					u.fixed_strike.lunge_hit_end = (double)strike.get("hit_end", 0.0);
+				}
+			}
 		}
 	}
 	const Variant homing_value = t.get("homing_shot", Variant());
@@ -405,7 +422,8 @@ String BattleNative::checksum() const { return String(battle.checksum().c_str())
 PackedFloat32Array BattleNative::get_fixed_strikes() const {
 	PackedFloat32Array strikes;
 	for (const vx::Unit &u : battle.units) {
-		if (u.alive && u.strike.start_tick >= 0) {
+		if (u.alive && u.strike.start_tick >= 0 && !u.strike.interrupted &&
+				(!u.strike.lunge || battle.winner < 0)) {
 			strikes.append((float)u.id);
 			strikes.append(u.strike.point.x);
 			strikes.append(u.strike.point.y);

@@ -783,11 +783,15 @@ void Battle::update_unit(Unit &u) {
 		}
 		u.volley = {};
 	}
+	if (u.strike.start_tick >= 0 && u.strike.lunge) {
+		advance_lunge(u, t.fixed_strike);
+	}
 	if (u.fixed || u.strike.start_tick >= 0 || u.area_burst.start_tick >= 0 || u.summon_start >= 0) {
 		return;
 	}
 	Squad &sq = squads[u.squad];
 	bool is_leader = sq.leader == u.id;
+	const float lunge = u.fly || t.ranged ? 0.0f : t.fixed_strike.lunge_distance;
 	int tgt = t.ally_heal_amount > 0 ? -1 : u.target;
 	if (tgt >= 0 && !units[tgt].alive) {
 		tgt = -1;
@@ -796,7 +800,7 @@ void Battle::update_unit(Unit &u) {
 	}
 	if (t.ally_heal_amount <= 0 && tick >= u.next_search) {
 		u.next_search = tick + rules.retarget_interval_ticks;
-		float r = rules.engage_radius + (t.ranged ? t.reach : 0.0f);
+		float r = rules.engage_radius + (t.ranged ? t.reach : lunge);
 		if (t.instant_beam.width > 0) {
 			const InstantBeamDef &beam = t.instant_beam;
 			r += std::max(0.0f, beam.forward) + std::abs(beam.side) + beam.width * 0.5f;
@@ -806,14 +810,23 @@ void Battle::update_unit(Unit &u) {
 	}
 	if (tgt >= 0) {
 		Unit &o = units[tgt];
-		if (can_attack(u, o)) {
+		if (can_attack(u, o, lunge)) {
 			Vec2 d = o.pos - u.pos;
 			if (d.length_sq() > 0.0f) {
 				u.facing = d.normalized();
 			}
 			if (u.cooldown <= 0.0f) {
 				if (t.fixed_strike.duration > 0 && !t.ranged) {
-					u.strike = { tick, o.id, o.pos, false };
+					u.strike = {};
+					u.strike.start_tick = tick;
+					u.strike.target = o.id;
+					u.strike.point = o.pos;
+					if (lunge > 0) {
+						u.strike.lunge = true;
+						u.strike.lunge_origin = u.pos;
+						const float gap = std::max(0.0f, d.length() - u.radius - o.radius);
+						u.strike.lunge_offset = u.facing * std::min(lunge, gap);
+					}
 				} else if (t.homing.speed > 0 || t.piercing.speed > 0 || t.ricochet.speed > 0 || t.chain.speed > 0) {
 					const ProjectileVolleyDef &volley = t.projectile_volley;
 					if (volley.count > 0) {
@@ -884,18 +897,78 @@ void Battle::update_unit(Unit &u) {
 	}
 }
 
+// 踏み込みの線が通るセルを順に検査する。角では両方の隣を検査する。
+bool Battle::lunge_path_open(const Unit &u, Vec2 goal) const {
+	if (!in_map(goal)) {
+		return false;
+	}
+	int x = int(u.pos.x), y = int(u.pos.y);
+	const int end_x = int(goal.x), end_y = int(goal.y);
+	const double dx = double(goal.x) - u.pos.x, dy = double(goal.y) - u.pos.y;
+	const int sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1;
+	while (x != end_x || y != end_y) {
+		const double tx = x == end_x ? 2.0 : (x + (sx > 0 ? 1 : 0) - u.pos.x) / dx;
+		const double ty = y == end_y ? 2.0 : (y + (sy > 0 ? 1 : 0) - u.pos.y) / dy;
+		const int nx = x + (tx <= ty ? sx : 0);
+		const int ny = y + (ty <= tx ? sy : 0);
+		const int from = y * W + x, to = ny * W + nx;
+		if (!step_ok(u, from, to)) {
+			return false;
+		}
+		if (nx != x && ny != y) {
+			const int across = y * W + nx, down = ny * W + x;
+			if (!step_ok(u, from, across) || !step_ok(u, across, to) ||
+					!step_ok(u, from, down) || !step_ok(u, down, to)) {
+				return false;
+			}
+		}
+		x = nx;
+		y = ny;
+	}
+	return true;
+}
+
+void Battle::advance_lunge(Unit &u, const FixedStrike &def) {
+	StrikeState &strike = u.strike;
+	const Unit &target = units[strike.target];
+	if (strike.interrupted || strike.hit) {
+		return;
+	}
+	if (!target.alive || target.team == u.team) {
+		strike.interrupted = true;
+		return;
+	}
+	const double now = double(tick - strike.start_tick) / rules.tick_rate;
+	const double before = double(tick - strike.start_tick - 1) / rules.tick_rate;
+	if (now <= def.lunge_start || before >= def.lunge_end) {
+		return;
+	}
+	const float phase = float(std::min(1.0, (now - def.lunge_start) / (def.lunge_end - def.lunge_start)));
+	const Vec2 goal = strike.lunge_origin + strike.lunge_offset * phase;
+	if (lunge_path_open(u, goal)) {
+		u.pos = goal;
+	} else {
+		strike.interrupted = true;
+	}
+}
+
 void Battle::resolve_fixed_strike(Unit &u) {
 	const FixedStrike &def = types[u.type].fixed_strike;
 	StrikeState &strike = u.strike;
 	const int elapsed = tick - strike.start_tick;
 	// Even a hit window shorter than a simulation tick gets one tick to connect.
-	const int first = (int)std::ceil(def.hit_start * rules.tick_rate);
-	const int last = std::max(first, (int)std::floor(def.hit_end * rules.tick_rate));
-	if (!strike.hit && elapsed >= first && elapsed <= last) {
+	const int first = strike.lunge ? (int)std::ceil(def.lunge_hit_start * rules.tick_rate - 1e-7)
+		: (int)std::ceil(def.hit_start * rules.tick_rate);
+	const int last = std::max(first, strike.lunge ? (int)std::floor(def.lunge_hit_end * rules.tick_rate + 1e-7)
+		: (int)std::floor(def.hit_end * rules.tick_rate));
+	if (strike.lunge && !units[strike.target].alive) {
+		strike.interrupted = true;
+	}
+	if (!strike.interrupted && !strike.hit && elapsed >= first && elapsed <= last) {
 		Unit &target = units[strike.target];
 		const float radius = def.radius + target.radius;
 		if (target.alive && target.team != u.team &&
-				(target.pos - strike.point).length_sq() <= radius * radius && can_attack(u, target)) {
+				(target.pos - strike.point).length_sq() <= radius * radius && can_attack(u, target, 0.0f, strike.lunge)) {
 			strike.hit = true;
 			attack(u, target);
 		}
@@ -1509,7 +1582,7 @@ void Battle::resolve_summon_waves() {
 	}
 }
 
-bool Battle::can_attack(const Unit &u, const Unit &o) const {
+bool Battle::can_attack(const Unit &u, const Unit &o, float reach_bonus, bool current_height) const {
 	const UnitType &t = types[u.type];
 	if (t.instant_beam.width > 0) {
 		// 照準には軸方向の距離を使い、軸から外れた体も幅に接触すれば命中する。
@@ -1521,8 +1594,8 @@ bool Battle::can_attack(const Unit &u, const Unit &o) const {
 		return beam.distance > 0 && delta.length() - o.radius <= end;
 	}
 	float gap = u.pos.distance_to(o.pos) - u.radius - o.radius;
-	int dh = u.h - o.h;
-	float reach = t.reach + u.m_range;
+	const int dh = current_height ? hts[cidx(u.pos)] - hts[cidx(o.pos)] : u.h - o.h;
+	float reach = t.reach + u.m_range + reach_bonus;
 	if (t.ranged) {
 		reach += rules.ranged_range_per_step * (float)std::max(0, dh);
 	} else if (!o.fixed && std::abs(dh) > rules.melee_max_height_diff) {
