@@ -1082,6 +1082,21 @@ func _build_atlas() -> void:
 
 
 # 動かない物（飾り・オブジェクト）を SpriteBatcher に登録する。地形が変わったら全部入れ直す
+# 編集画面では従来の物の並びを保ち、回した組み物は実際の絵の支点を使う。
+func object_depth_order(ob: Dictionary) -> float:
+	if ob.has("prefab_pose"):
+		var point: Vector2 = sim.map.object_plane_anchor(ob)
+		return point.x + point.y
+	return float(ob.x + ob.y + ob.dx + ob.dy)
+
+
+func _object_render_anchor(ob: Dictionary) -> Vector2:
+	if ob.has("prefab_pose"):
+		return sim.map.object_plane_anchor(ob)
+	var anchor: Array = ob.def.get("anchor", [0.5, 0.5])
+	return Vector2(float(ob.x) + float(anchor[0]) + float(ob.dx), float(ob.y) + float(anchor[1]) + float(ob.dy))
+
+
 func _add_statics() -> void:
 	batcher.clear_statics()
 	for d in renderer.decos:
@@ -1097,7 +1112,7 @@ func _add_statics() -> void:
 		if not _obj_slot.has(key):
 			continue   # まだアトラスに無い（エディターで置いたばかり）。rebuild_batch() で入る
 		var anchor: Array = def.get("anchor", [0.5, 0.5])
-		var p := Vector2(float(ob["x"]) + float(anchor[0]) + float(ob["dx"]), float(ob["y"]) + float(anchor[1]) + float(ob["dy"]))
+		var p := _object_render_anchor(ob)
 		var foot: Vector2 = batcher_foot(key, def)
 		# 物の上に置いた物は、下の物の上の面に立つ。浮かせた物はさらに上
 		var lift := float(sim.map.object_lift(ob))
@@ -1110,6 +1125,11 @@ func _add_statics() -> void:
 			my = maxi(my, int(c[1]))
 		var margin: float = (mx + 1 - float(anchor[0])) + (my + 1 - float(anchor[1])) + 0.05
 		var depth := p.x + p.y
+		if ob.has("prefab_pose"):
+			var front := depth
+			for cell: Vector2i in sim.map.object_cells(ob):
+				front = maxf(front, float(cell.x + cell.y + 2))
+			margin = front - depth + 0.05
 		if lift > 0.0:
 			margin += 0.6   # 浮いた物は、下の物やユニットより少し手前に描く
 		if bool(def.get("walkable", false)):
@@ -1364,13 +1384,16 @@ func _ob_art_plain(ob: Dictionary) -> Array:
 
 
 # 素材の足元を基準に、固定済みの物も配置時と同じ大きさ・向きで編集画面に描く。
-func draw_projected_object(canvas: CanvasItem, ob: Dictionary, point: Vector2, zoom: float, top_cell := 0) -> void:
+func draw_projected_object(canvas: CanvasItem, ob: Dictionary, point: Vector2, zoom: float, top_cell := 0, tint := Color.WHITE) -> void:
 	var def: Dictionary = ob["def"]
 	if def.get("scenery", false) and ob.get("state", "") == "broken": return
 	var key := ob_key(ob)
 	if not _obj_tex.has(key):
 		var image: Image = _obj_img.get(key)
-		if image == null: image = _ob_art(ob)[0] if def.has("_link_img") or def.has("block") or not def.has("_img") else def["_img"]
+		if image == null:
+			var use_art := (ob.has("prefab_pose") and flipped(ob)) or def.has("_link_img") or def.has("block") or not def.has("_img")
+			image = _ob_art(ob)[0] if use_art else def["_img"]
+		if image == null: return
 		_obj_tex[key] = ImageTexture.create_from_image(image)
 	var tex: Texture2D = _obj_tex[key]
 	var foot := batcher_foot(key, def)
@@ -1378,7 +1401,7 @@ func draw_projected_object(canvas: CanvasItem, ob: Dictionary, point: Vector2, z
 		zoom *= float(top_cell) / maxi(tex.get_width(), tex.get_height())
 		foot = tex.get_size() * 0.5
 	canvas.draw_set_transform(point, deg_to_rad(float(ob.get("angle", 0))), Vector2.ONE * zoom * float(ob.get("scale", 1)))
-	canvas.draw_texture(tex, -foot)
+	canvas.draw_texture(tex, -foot, tint)
 	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -1421,8 +1444,7 @@ func on_object_state(ob: Dictionary, st: String, previous_def: Dictionary = {}) 
 
 func _make_fire(ob: Dictionary) -> Array:
 	var def: Dictionary = ob["def"]
-	var anchor: Array = def.get("anchor", [0.5, 0.5])
-	var p := Vector2(float(ob["x"]) + float(anchor[0]) + float(ob["dx"]), float(ob["y"]) + float(anchor[1]) + float(ob["dy"]))
+	var p := _object_render_anchor(ob)
 	var foot := world(p.x, p.y, renderer.ground_at(p.x, p.y) + float(ob["base"]))
 	var size := float(def.get("cells", [[0, 0]]).size())
 	var dot := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
@@ -1484,8 +1506,7 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 				img = def["_img"]
 			else:
 				continue
-		var anchor: Array = ob["def"].get("anchor", [0.5, 0.5])
-		var p := Vector2(float(ob["x"]) + float(anchor[0]) + float(ob["dx"]), float(ob["y"]) + float(anchor[1]) + float(ob["dy"]))
+		var p := _object_render_anchor(ob)
 		var at := world(p.x, p.y, renderer.ground_at(p.x, p.y) + float(ob["base"]) + float(sim.map.object_lift(ob))) - batcher_foot(key, ob["def"])
 		var r := Rect2(at, Vector2(img.get_size()))
 		if rect.has_area() and not rect.intersects(r):

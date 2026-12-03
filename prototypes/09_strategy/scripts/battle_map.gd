@@ -65,6 +65,7 @@ var rules := {}
 const FORMAT := "vahren-map"
 const EffectData := preload("res://scripts/effect_data.gd")
 const VERSION := 1
+const PREFAB_IDENTITY := {"turns": 0, "mirror_x": false}
 
 
 # 地図ファイル（data/maps/*.json）を読む。形の説明は data/maps/README.md
@@ -181,6 +182,10 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 			ob["lift"] = int(o["lift"])
 		if bool(o.get("flip", false)):
 			ob["flip"] = true
+		if not bool(def.get("decal", false)):
+			var pose := read_prefab_pose(o.get("prefab_pose"))
+			if not pose.is_empty():
+				ob.prefab_pose = pose
 		if o.get("event_name") is String:
 			var event_name := String(o.event_name).strip_edges()
 			if not event_name.is_empty():
@@ -641,9 +646,72 @@ static func link_shape(mask: int) -> String:
 	return "十字"
 
 
+# 組み物の向きだけを読む。以前の絵の向きやデカールの足元には使わない。
+static func read_prefab_pose(value) -> Dictionary:
+	if not value is Dictionary:
+		return {}
+	var turns = value.get("turns")
+	var mirror = value.get("mirror_x")
+	if typeof(turns) not in [TYPE_INT, TYPE_FLOAT] or not mirror is bool:
+		return {}
+	if not is_finite(turns) or turns < 0 or turns > 3 or turns != floorf(turns):
+		return {}
+	return {"turns": int(turns), "mirror_x": mirror}
+
+
+# 元の向きに、横・縦の反転を先に行う組み物の操作を重ねる。
+static func compose_prefab_pose(pose: Dictionary, turns: int, h: bool, v: bool) -> Dictionary:
+	var old_turns := int(pose.get("turns", 0))
+	var reflected := h != v
+	var next := posmod(turns + (2 if v else 0) + (-old_turns if reflected else old_turns), 4)
+	return read_prefab_pose({"turns": next, "mirror_x": reflected != bool(pose.get("mirror_x", false))})
+
+
+static func _prefab_delta(point: Vector2, pose: Dictionary) -> Vector2:
+	if pose.mirror_x:
+		point.x = -point.x
+	match int(pose.turns):
+		1: return Vector2(-point.y, point.x)
+		2: return -point
+		3: return Vector2(point.y, -point.x)
+	return point
+
+
+# マスも絵の支点も同じ外接範囲の左上へ移す。足跡に空きがあっても境界を膨らませない。
+static func _prefab_shift(cells: Array, pose: Dictionary) -> Vector2:
+	if cells.is_empty():
+		return Vector2.ZERO
+	var first := Vector2(cells[0][0], cells[0][1])
+	var last := first
+	for cell in cells:
+		var point := Vector2(cell[0], cell[1])
+		first = first.min(point)
+		last = last.max(point)
+	return first - _prefab_delta(first, pose).min(_prefab_delta(last, pose))
+
+
+func object_plane_anchor(ob: Dictionary) -> Vector2:
+	var def: Dictionary = ob["def"]
+	var raw: Array = def.get("anchor", [0.5, 0.5])
+	var anchor := Vector2(raw[0], raw[1])
+	if ob.has("prefab_pose") and ob.prefab_pose != PREFAB_IDENTITY and not bool(def.get("decal", false)):
+		var pose: Dictionary = ob.prefab_pose
+		var center := Vector2(0.5, 0.5)
+		anchor = _prefab_delta(anchor - center, pose) + center + _prefab_shift(def.get("cells", [[0, 0]]), pose)
+	# dx/dy は組み物を回した時点で変換済み。
+	return Vector2(ob.x + ob.get("dx", 0.0) + anchor.x, ob.y + ob.get("dy", 0.0) + anchor.y)
+
+
 func object_cells(ob: Dictionary) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	var def: Dictionary = ob["def"]
+	if ob.has("prefab_pose") and ob.prefab_pose != PREFAB_IDENTITY and not bool(def.get("decal", false)):
+		var pose: Dictionary = ob.prefab_pose
+		var cells: Array = def.get("cells", [[0, 0]])
+		var origin := Vector2(ob.x, ob.y) + _prefab_shift(cells, pose)
+		for cell in cells:
+			out.append(Vector2i(origin + _prefab_delta(Vector2(cell[0], cell[1]), pose)))
+		return out
 	# 地面に描く物は、横向き（向き 1・3）のとき足元の縦横を入れ替える（絵を 90 度回すのに合わせる）
 	var turn := bool(def.get("decal", false)) and posmod(int(ob.get("dir", 0)), 2) == 1
 	for c in def.get("cells", [[0, 0]]):
@@ -1056,6 +1124,8 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 			o["lift"] = ob["lift"]
 		if bool(ob.get("flip", false)):
 			o["flip"] = true
+		if ob.has("prefab_pose") and not bool(ob.def.get("decal", false)):
+			o.prefab_pose = ob.prefab_pose.duplicate()
 		if ob.has("event_name"):
 			o["event_name"] = ob.event_name
 		objs.append(o)

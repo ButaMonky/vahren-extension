@@ -61,21 +61,31 @@ func gate_entries(ed, cell: Vector2i) -> Array[bool]:
 
 
 # 占有マスと絵に同じ足場を使い、複数マスの物も一つの物として判定する。
-func draw_site(ed, node: Node2D, surface, ob: Dictionary, index: Dictionary, caption: bool, reserve: bool, source_reason := "") -> void:
+func draw_site(ed, node: Node2D, surface, ob: Dictionary, index: Dictionary, caption: bool, reserve: bool, source_reason := "", prefab := false) -> void:
 	var c := Vector2i(ob.x,ob.y)
 	var cells: Array[Vector2i] = ed.map.object_cells(ob)
-	var reason: String = source_reason if source_reason != "" else ed._placement_reason(index,c,cells)
+	var reason: String = source_reason if prefab or source_reason != "" else ed._placement_reason(index,c,cells)
 	var tint := OK_COLOR if reason.is_empty() else NG_COLOR
-	var support := 0
-	for cell in cells: support = maxi(support, int(index.support.get(cell,0)))
+	var support := int(ob.base) if prefab else 0
+	if not prefab:
+		for cell in cells: support = maxi(support, int(index.support.get(cell,0)))
 	support += ed.map.object_lift(ob)   # 浮かせて置く物は、その高さに下見を出す
 	var scale_factor: float = 1.0 if surface == ed else surface.zoom_value
 	var pixel: float = 1.0 / node.get_global_transform_with_canvas().get_scale().x
 	for cell in cells: _draw_cell(ed,node,surface,cell,support,tint,pixel)
 	var anchor: Array = ob.def.get("anchor",[0.5,0.5])
-	var p := Vector2(ob.x+ob.get("dx",0.0)+anchor[0], ob.y+ob.get("dy",0.0)+anchor[1])
+	var posed := ob.has("prefab_pose")
+	var p: Vector2 = ed.map.object_plane_anchor(ob) if posed else Vector2(
+		ob.x + ob.get("dx", 0.0) + anchor[0], ob.y + ob.get("dy", 0.0) + anchor[1])
 	var foot: Vector2 = surface._g(p.x,p.y) + surface.to_screen(p.x,p.y,support) - surface.to_screen(p.x,p.y,0)
-	var tex: Texture2D = ed.object_texture(ob.id,ob.h,ob.dir)
+	if posed and surface.view_mode != "top":
+		foot = surface.to_screen(p.x, p.y, ed.view.renderer.ground_at(p.x, p.y) + support)
+	var paint := Color(1,1,1,0.60) if reason.is_empty() else Color(1,0.52,0.48,0.48)
+	var shared_art: bool = prefab and not ed.map.is_decal(ob)
+	if shared_art:
+		ed.view.draw_projected_object(node, ob, foot, scale_factor,
+			ed.TOP_CELL if surface.view_mode == "top" else 0, paint)
+	var tex: Texture2D = null if shared_art else ed.object_texture(ob.id,ob.h,ob.dir)
 	if tex != null:
 		var art_scale := scale_factor * float(ob.get("scale",1.0))
 		var offset: Vector2 = ed.object_foot(ob.id,ob.h,ob.dir)
@@ -83,7 +93,7 @@ func draw_site(ed, node: Node2D, surface, ob: Dictionary, index: Dictionary, cap
 			art_scale *= float(ed.TOP_CELL) / maxf(tex.get_width(),tex.get_height())
 			offset = tex.get_size()*0.5
 		node.draw_set_transform(foot,deg_to_rad(float(ob.get("angle",0.0))),Vector2.ONE*art_scale)
-		node.draw_texture(tex,-offset,Color(1,1,1,0.60) if reason.is_empty() else Color(1,0.52,0.48,0.48))
+		node.draw_texture(tex,-offset,paint)
 		node.draw_set_transform(Vector2.ZERO,0.0,Vector2.ONE)
 	var label := "配置可" if reason.is_empty() else "配置不可・" + reason
 	var label_point := foot
