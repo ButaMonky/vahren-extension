@@ -568,9 +568,9 @@ func _remove_selected() -> void:
 			if bone_id in item.get("corner_bones", []):
 				_status.text = "四隅につないだ骨を先に付け替えてください"
 				return
-			for pin: Dictionary in item.get("mesh", []):
-				if pin.bone == bone_id or pin.get("blend", {}).get("bone", "") == bone_id:
-					_status.text = "格子のピンにつないだ骨を先に付け替えてください"
+			for pin: Dictionary in item.get("mesh_topology", {}).get("vertices", item.get("mesh", [])):
+				if pin.get("bone", "") == bone_id or pin.get("blend", {}).get("bone", "") == bone_id:
+					_status.text = "メッシュの頂点につないだ骨を先に付け替えてください"
 					return
 		for clip_data: Dictionary in draft.clips.values():
 			if clip_data.get("spear", {}).get("bone", "") == bone_id:
@@ -888,6 +888,8 @@ func _rebuild_fields() -> void:
 		if part.has("mesh"):
 			_label(_inspector, "画像パーツのピン")
 			_mesh_binding_fields(part)
+		elif part.has("mesh_topology"):
+			_topology_button(part)
 		_motion_fields()
 		return
 	_text("作品名", str(draft.name), _write.bind(draft, "name"))
@@ -895,8 +897,10 @@ func _rebuild_fields() -> void:
 		_label(_inspector, "画像パーツ")
 		_text("名前", str(part.name), _write_name.bind(part))
 		_choices(_row("骨"), _bone_options(), str(part.bone), _assign_bone.bind(part))
-		_corner_fields(part)
-		_mesh_fields(part)
+		if not part.has("mesh_topology"):
+			_corner_fields(part)
+			_mesh_fields(part)
+		_topology_button(part)
 		_button(_inspector, "奥向きの PNG を選ぶ…", _choose_far_image.bind(part))
 		if not str(part.get("image_far", "")).is_empty():
 			_label(_inspector, "奥向きの絵  " + str(part.image_far).get_file())
@@ -1008,7 +1012,7 @@ func has_corners(id: String) -> bool:
 
 func set_corner_enabled(enabled: bool, id: String) -> void:
 	var part := _record(draft.parts, id)
-	if part.is_empty() or enabled == has_corners(id):
+	if part.is_empty() or part.has("mesh_topology") or enabled == has_corners(id):
 		return
 	begin_edit()
 	if enabled:
@@ -1163,7 +1167,7 @@ func has_mesh(id: String) -> bool:
 # 四隅を残し、増えたピンの基準位置は元の三角形の上に置く。
 func set_mesh_enabled(enabled: bool, id: String) -> void:
 	var part := _record(draft.parts, id)
-	if part.is_empty() or enabled == part.has("mesh"):
+	if part.is_empty() or part.has("mesh_topology") or enabled == part.has("mesh"):
 		return
 	begin_edit()
 	if enabled:
@@ -1186,6 +1190,304 @@ func set_mesh_enabled(enabled: bool, id: String) -> void:
 		part.erase("mesh")
 	end_edit()
 	_rebuild_fields()
+
+
+# 九点や四隅は、作者が適用したときにだけ任意メッシュへ置き換える。
+func _topology_button(part: Dictionary) -> void:
+	var label := "頂点と面を編集…" if part.has("mesh_topology") else "頂点と面を作る…"
+	_button(_inspector, label, _open_topology.bind(part.id)).name = "MotionTopologyOpen"
+
+
+func _open_topology(id: String) -> void:
+	var part := _record(draft.parts, id)
+	var image := str(part.get("image_far", "")) if facing == "far" else ""
+	var texture := part_texture(image if not image.is_empty() else str(part.image))
+	if texture == null:
+		_status.text = "頂点と面を編集するには画像を読み込んでください。"
+		return
+	pause()
+	var dialog := TopologyDialog.new()
+	dialog.name = "MotionTopologyDialog"
+	add_child(dialog)
+	var options := {"": "画像パーツの骨"}
+	options.merge(_bone_options())
+	var initial: Dictionary = part.mesh_topology.duplicate(true) if part.has("mesh_topology") else Rig.topology_from_part(part)
+	dialog.setup(initial, options, texture)
+	dialog.confirmed.connect(func():
+		if _store_topology(id, dialog.topology):
+			dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered(Vector2i(900, 610))
+
+
+func _store_topology(id: String, topology: Dictionary) -> bool:
+	var part := _record(draft.parts, id)
+	var problem := Rig.topology_problem(topology, _bone_options())
+	if part.is_empty() or not problem.is_empty():
+		return false
+	begin_edit()
+	part.erase("mesh")
+	part.erase("corner_bones")
+	part.erase("corner_offsets")
+	part.mesh_topology = topology.duplicate(true)
+	end_edit()
+	_rebuild_fields()
+	return true
+
+
+# この窓の作業は適用まで作品とは独立している。
+class TopologyDialog extends ConfirmationDialog:
+	var topology: Dictionary
+	var bones: Dictionary
+	var vertex := 0
+	var face := -1
+	var placing := false
+	var picture: Control
+	var vertices: OptionButton
+	var triangles: OptionButton
+	var face_picks: Array[OptionButton] = []
+	var add_vertex: Button
+	var delete_vertex: Button
+	var add_face: Button
+	var delete_face: Button
+	var status: Label
+	var coordinates: Array[SpinBox] = []
+	var primary: OptionButton
+	var secondary: OptionButton
+	var blend: CheckButton
+	var weight: SpinBox
+
+	func setup(value: Dictionary, options: Dictionary, texture: Texture2D) -> void:
+		topology = value
+		bones = options
+		title = "画像の頂点と面"
+		get_ok_button().text = "適用"
+		get_cancel_button().text = "キャンセル"
+		var content := HBoxContainer.new()
+		content.add_theme_constant_override("separation", 16)
+		add_child(content)
+		picture = Canvas.TopologyPicture.new()
+		picture.name = "MotionTopologyPicture"
+		picture.editor = self
+		picture.image = texture
+		picture.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		content.add_child(picture)
+		var fields := VBoxContainer.new()
+		fields.custom_minimum_size.x = 310
+		content.add_child(fields)
+
+		vertices = _picker(fields, "頂点", "MotionTopologyVertex")
+		vertices.item_selected.connect(select_vertex)
+		var vertex_tools := HBoxContainer.new()
+		fields.add_child(vertex_tools)
+		add_vertex = _button(vertex_tools, "頂点を置く", "MotionTopologyAddVertex", _place)
+		delete_vertex = _button(vertex_tools, "頂点を削除", "MotionTopologyDeleteVertex", _remove_vertex)
+		for axis in 2:
+			var control := _number(fields, "横位置（％）" if axis == 0 else "縦位置（％）", 0, 100, 0.1)
+			control.name = "MotionTopologyU" if axis == 0 else "MotionTopologyV"
+			control.value_changed.connect(_change_coordinate.bind(axis))
+			coordinates.append(control)
+		primary = _picker(fields, "主ボーン", "MotionTopologyBone")
+		primary.item_selected.connect(_change_bone.bind(false))
+		blend = CheckButton.new()
+		blend.text = "別の骨の影響を混ぜる"
+		fields.add_child(blend)
+		blend.toggled.connect(_set_blend)
+		secondary = _picker(fields, "副ボーン", "MotionTopologySecondaryBone")
+		secondary.item_selected.connect(_change_bone.bind(true))
+		weight = _number(fields, "副ボーンの影響（％）", 0, 100, 1)
+		weight.value_changed.connect(_change_weight)
+		for picker in [primary, secondary]:
+			for key: String in bones:
+				picker.add_item(bones[key])
+				picker.set_item_metadata(picker.item_count - 1, key)
+
+		fields.add_child(HSeparator.new())
+		triangles = _picker(fields, "三角形の面", "MotionTopologyFace")
+		triangles.item_selected.connect(_select_face)
+		for i in 3:
+			face_picks.append(_picker(fields, "頂点 %s" % ["A", "B", "C"][i], "MotionTopologyFace" + str(i)))
+		var face_tools := HBoxContainer.new()
+		fields.add_child(face_tools)
+		add_face = _button(face_tools, "面を張る", "MotionTopologyAddFace", _append_face)
+		delete_face = _button(face_tools, "面を削除", "MotionTopologyDeleteFace", _remove_face)
+		status = Label.new()
+		status.name = "MotionTopologyStatus"
+		status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		fields.add_child(status)
+		_sync_lists()
+		picture.grab_focus()
+
+	func _row(parent: Control, caption: String) -> HBoxContainer:
+		var row := HBoxContainer.new()
+		parent.add_child(row)
+		var label := Label.new()
+		label.text = caption
+		label.custom_minimum_size.x = 142
+		row.add_child(label)
+		return row
+
+	func _picker(parent: Control, caption: String, id: String) -> OptionButton:
+		var picker := OptionButton.new()
+		picker.name = id
+		picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_row(parent, caption).add_child(picker)
+		return picker
+
+	func _number(parent: Control, caption: String, minimum: float, maximum: float, step: float) -> SpinBox:
+		var field := SpinBox.new()
+		field.min_value = minimum
+		field.max_value = maximum
+		field.step = step
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_row(parent, caption).add_child(field)
+		return field
+
+	func _button(parent: Control, caption: String, id: String, action: Callable) -> Button:
+		var button := Button.new()
+		parent.add_child(button)
+		button.name = id
+		button.text = caption
+		button.pressed.connect(action)
+		return button
+
+	func _sync_lists() -> void:
+		var count: int = topology.vertices.size()
+		for picker: OptionButton in [vertices] + face_picks:
+			var previous := picker.selected
+			picker.clear()
+			for i in count:
+				picker.add_item(str(i + 1))
+			picker.select(clampi(previous, 0, count - 1) if count > 0 else -1)
+			picker.disabled = count == 0
+		triangles.clear()
+		for i in topology.triangles.size():
+			var points: Array = topology.triangles[i]
+			triangles.add_item("%d   (%d, %d, %d)" % [i + 1, points[0] + 1, points[1] + 1, points[2] + 1])
+		_select_face(face if face < topology.triangles.size() else -1)
+		add_vertex.disabled = count >= Rig.TOPOLOGY_MAX_VERTICES
+		add_face.disabled = count < 3 or topology.triangles.size() >= Rig.TOPOLOGY_MAX_TRIANGLES
+		delete_vertex.disabled = count == 0
+		select_vertex(clampi(vertex, 0, count - 1) if count > 0 else -1)
+
+	func _select_face(index: int) -> void:
+		face = index
+		triangles.select(face)
+		delete_face.disabled = face < 0
+		if face >= 0:
+			for i in 3:
+				face_picks[i].select(int(topology.triangles[face][i]))
+		picture.queue_redraw()
+
+	func select_vertex(index: int) -> void:
+		vertex = index
+		vertices.select(vertex)
+		for control in coordinates:
+			control.editable = vertex >= 0
+		primary.disabled = vertex < 0
+		blend.disabled = vertex < 0
+		var pin: Dictionary = topology.vertices[vertex] if vertex >= 0 else {}
+		var extra: Dictionary = pin.get("blend", {})
+		blend.set_pressed_no_signal(not extra.is_empty())
+		_select_bone(primary, pin.get("bone", ""))
+		_select_bone(secondary, extra.get("bone", ""))
+		secondary.disabled = extra.is_empty()
+		weight.editable = not extra.is_empty()
+		weight.set_value_no_signal(float(extra.get("weight", 0.0)) * 100)
+		_sync_uv()
+
+	func _select_bone(picker: OptionButton, id: String) -> void:
+		for i in picker.item_count:
+			if picker.get_item_metadata(i) == id:
+				picker.select(i)
+				return
+
+	func _sync_uv() -> void:
+		var uv: Array = topology.vertices[vertex].uv if vertex >= 0 else [0, 0]
+		for axis in 2:
+			coordinates[axis].set_value_no_signal(float(uv[axis]) * 100)
+		_validate()
+
+	func _change_coordinate(value: float, axis: int) -> void:
+		if vertex >= 0:
+			topology.vertices[vertex].uv[axis] = value / 100.0
+			_validate()
+
+	func move_vertex(uv: Vector2) -> void:
+		if vertex >= 0:
+			topology.vertices[vertex].uv = [float(uv.x), float(uv.y)]
+			_sync_uv()
+
+	func _change_bone(index: int, second: bool) -> void:
+		var pin: Dictionary = topology.vertices[vertex]
+		var picker := secondary if second else primary
+		var target: Dictionary = pin.blend if second else pin
+		target.bone = picker.get_item_metadata(index)
+		_validate()
+
+	func _set_blend(enabled: bool) -> void:
+		var pin: Dictionary = topology.vertices[vertex]
+		if enabled:
+			pin.blend = {"bone":"", "weight":0.5}
+		else:
+			pin.erase("blend")
+		select_vertex(vertex)
+
+	func _change_weight(value: float) -> void:
+		topology.vertices[vertex].blend.weight = value / 100.0
+		_validate()
+
+	func _place() -> void:
+		placing = not placing
+		_validate()
+
+	func append_vertex(uv: Vector2) -> void:
+		placing = false
+		if topology.vertices.size() >= Rig.TOPOLOGY_MAX_VERTICES:
+			return
+		topology.vertices.append({"uv":[float(uv.x), float(uv.y)], "bone":"", "offset":[0, 0]})
+		vertex = topology.vertices.size() - 1
+		_sync_lists()
+
+	func _remove_vertex() -> void:
+		if vertex < 0:
+			return
+		topology.vertices.remove_at(vertex)
+		var remaining: Array = []
+		for triangle: Array in topology.triangles:
+			if triangle.has(vertex) or triangle.has(float(vertex)):
+				continue
+			for i in 3:
+				if triangle[i] > vertex:
+					triangle[i] -= 1
+			remaining.append(triangle)
+		topology.triangles = remaining
+		face = -1
+		_sync_lists()
+
+	func _append_face() -> void:
+		topology.triangles.append([face_picks[0].selected, face_picks[1].selected, face_picks[2].selected])
+		face = topology.triangles.size() - 1
+		_sync_lists()
+
+	func _remove_face() -> void:
+		if face < 0:
+			return
+		topology.triangles.remove_at(face)
+		face = -1
+		_sync_lists()
+
+	func _validate() -> void:
+		var problem := Rig.topology_problem(topology, bones)
+		get_ok_button().disabled = not problem.is_empty()
+		if not problem.is_empty():
+			status.text = problem
+		elif placing:
+			status.text = "画像の上をクリックして頂点を置きます。"
+		else:
+			status.text = "%d 頂点・%d 面　画像上の頂点をドラッグできます。" % [
+				topology.vertices.size(), topology.triangles.size()]
+		picture.queue_redraw()
 
 
 func _select_mesh_pin(id: String) -> void:

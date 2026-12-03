@@ -63,10 +63,13 @@ func _draw() -> void:
 		var texture := texture_for_path(part.image)
 		if texture != null:
 			RigArt.draw_part(self, part, texture, view)
-			if not maker.moving and part.id == maker.part_id and not maker.has_corners(part.id) and not maker.has_mesh(part.id):
-				draw_set_transform_matrix(view * part.transform)
-				draw_rect(Rect2(-part.pivot, texture.get_size()), GOLD, false, 0.3)
-				draw_set_transform_matrix(Transform2D.IDENTITY)
+			if not maker.moving and part.id == maker.part_id:
+				if part.has("topology_transforms"):
+					_draw_topology(part, texture.get_size(), view)
+				elif not maker.has_corners(part.id) and not maker.has_mesh(part.id):
+					draw_set_transform_matrix(view * part.transform)
+					draw_rect(Rect2(-part.pivot, texture.get_size()), GOLD, false, 0.3)
+					draw_set_transform_matrix(Transform2D.IDENTITY)
 		if not maker.moving and part.id == maker.part_id:
 			var anchor: Vector2 = view * part.transform.origin
 			_add_handle("part", part.id, anchor, GOLD)
@@ -110,6 +113,18 @@ func _draw() -> void:
 	hint += "   ·   ホイールで拡大"
 	draw_string(get_theme_default_font(), Vector2(16, 26), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color("#a1afc1"))
 	draw_string(get_theme_default_font(), view.origin + Vector2(10, 19), "足元 (0, 0)", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#a1afc1"))
+
+func _draw_topology(part: Dictionary, texture_size: Vector2, view: Transform2D) -> void:
+	var points := Rig.topology_positions(part, texture_size)
+	var indices: PackedInt32Array = part.topology_indices
+	for i in range(0, indices.size(), 3):
+		var a: Vector2 = view * points[indices[i]]
+		var b: Vector2 = view * points[indices[i + 1]]
+		var c: Vector2 = view * points[indices[i + 2]]
+		draw_polyline(PackedVector2Array([a, b, c, a]), BONE, 1.0)
+	for point in points:
+		draw_circle(view * point, 3.0, GOLD)
+
 
 # 前後の姿勢は現在の絵より奥に描く。ポインター操作用の取っ手は作らない。
 func _draw_onion(view: Transform2D) -> void:
@@ -254,3 +269,84 @@ func _gui_input(event: InputEvent) -> void:
 			else:
 				maker.drag_handle(_drag.kind, _drag.id, point, _drag.get("corner", -1))
 			accept_event()
+
+# 元画像の上で UV を直接編集する。姿勢の時間や画像の画素は変更しない。
+class TopologyPicture extends Control:
+	var editor
+	var image: Texture2D
+	var _dragging := false
+
+	func _ready() -> void:
+		focus_mode = Control.FOCUS_CLICK
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		resized.connect(queue_redraw)
+
+	func image_rect() -> Rect2:
+		var extent := image.get_size()
+		var factor := minf((size.x - 38.0) / extent.x, (size.y - 48.0) / extent.y)
+		extent *= maxf(0.0, factor)
+		return Rect2((size - extent) * 0.5, extent)
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), BACK)
+		if image == null or editor.topology.is_empty():
+			return
+		var rect := image_rect()
+		const CHECK := 16.0
+		for y in range(ceili(rect.size.y / CHECK)):
+			for x in range(ceili(rect.size.x / CHECK)):
+				var cell := Rect2(rect.position + Vector2(x, y) * CHECK, Vector2.ONE * CHECK)
+				draw_rect(cell.intersection(rect), GRID if (x + y) % 2 == 0 else BACK.lightened(0.08))
+		draw_texture_rect(image, rect, false)
+		var points := PackedVector2Array()
+		for pin: Dictionary in editor.topology.vertices:
+			points.append(rect.position + Vector2(pin.uv[0], pin.uv[1]) * rect.size)
+		for i in editor.topology.triangles.size():
+			var face: Array = editor.topology.triangles[i]
+			var a := points[int(face[0])]
+			var b := points[int(face[1])]
+			var c := points[int(face[2])]
+			if i == editor.face:
+				if absf((b - a).cross(c - a)) > 0.01:
+					draw_colored_polygon(PackedVector2Array([a, b, c]), Color(GOLD, 0.19))
+				draw_polyline(PackedVector2Array([a, b, c, a]), GOLD, 2.0)
+			else:
+				draw_polyline(PackedVector2Array([a, b, c, a]), BONE, 1.0)
+		for i in points.size():
+			var chosen: bool = i == editor.vertex
+			draw_circle(points[i], 7.0 if chosen else 5.0, BACK)
+			draw_circle(points[i], 5.0 if chosen else 3.0, GOLD if chosen else BONE)
+			draw_string(get_theme_default_font(), points[i] + Vector2(7, -6), str(i + 1),
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 14, GOLD if chosen else Color.WHITE)
+
+	func _gui_input(event: InputEvent) -> void:
+		if image == null:
+			return
+		var rect := image_rect()
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if not event.pressed:
+				_dragging = false
+				return
+			if editor.placing and rect.grow(1.0).has_point(event.position):
+				editor.append_vertex(_uv(rect, event.position))
+				accept_event()
+				return
+			var nearest := -1
+			var distance := 13.0
+			for i in editor.topology.vertices.size():
+				var pin: Dictionary = editor.topology.vertices[i]
+				var point := rect.position + Vector2(pin.uv[0], pin.uv[1]) * rect.size
+				var gap := point.distance_to(event.position)
+				if gap < distance:
+					nearest = i
+					distance = gap
+			if nearest >= 0:
+				editor.select_vertex(nearest)
+				_dragging = true
+				accept_event()
+		elif event is InputEventMouseMotion and _dragging:
+			editor.move_vertex(_uv(rect, event.position))
+			accept_event()
+
+	func _uv(rect: Rect2, point: Vector2) -> Vector2:
+		return ((point - rect.position) / rect.size).clamp(Vector2.ZERO, Vector2.ONE)

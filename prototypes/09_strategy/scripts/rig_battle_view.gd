@@ -9,10 +9,20 @@ const MESH_CELLS := [
 	Vector4i(3, 4, 7, 6), Vector4i(4, 5, 8, 7),
 ]
 
+# 16ビット整数の範囲で任意の三角形を登録し、旧来の種類番号と区別する。
+const TOPOLOGY_TRIANGLE_BASE := 1048576
+const TOPOLOGY_TRIANGLES_PER_ROW := 256
+const MAX_TOPOLOGY_TRIANGLES := 65536
+
 var atlas_kinds := {}
 var _image_sizes := {}
 var _mesh_paths := {}
 var _mesh_kinds := {}
+var _topology_sources := {}
+var _topology_slots := {}
+var _topology_uv_texture: ImageTexture
+var _bound_topology_material: ShaderMaterial
+var _bound_topology_texture: ImageTexture
 var _units: Array[int] = []
 var _seen_units := 0
 var _states := {}
@@ -39,6 +49,7 @@ func _sync_units(sim) -> void:
 func append_atlas_images(sim, images: Array) -> Dictionary:
 	_image_sizes.clear()
 	_mesh_paths.clear()
+	_topology_sources.clear()
 	var slots := {}
 	var used_types := {}
 	for unit: int in _units:
@@ -51,7 +62,9 @@ func append_atlas_images(sim, images: Array) -> Dictionary:
 			used_types[target] = true
 	for kind: int in used_types:
 		var item: Dictionary = sim.motion_rigs[kind]
+		var topology_by_part := {}
 		for part: Dictionary in item.data.parts:
+			var paths := {}
 			for field in ["image", "image_far"]:
 				var filename := String(part.get(field, ""))
 				if filename.is_empty():
@@ -59,6 +72,8 @@ func append_atlas_images(sim, images: Array) -> Dictionary:
 				var path := MotionRig.image_path(item.path, filename)
 				if part.has("mesh"):
 					_mesh_paths[path] = true
+				if part.has("mesh_topology"):
+					paths[path] = true
 				if slots.has(path):
 					continue
 				var tex := MotionRig.read_image(item.path, filename)
@@ -67,6 +82,10 @@ func append_atlas_images(sim, images: Array) -> Dictionary:
 				slots[path] = images.size()
 				_image_sizes[path] = tex.get_size()
 				images.append([tex.get_image(), Vector2.ZERO])
+			if not paths.is_empty():
+				topology_by_part[part.id] = {"mesh":part.mesh_topology, "paths":paths}
+		if not topology_by_part.is_empty():
+			_topology_sources[kind] = topology_by_part
 	return slots
 
 
@@ -90,6 +109,63 @@ func set_atlas_kinds(slots: Dictionary, kinds: Array[int], batcher: Object,
 				var region := Rect2(origin / atlas_size, half / atlas_size)
 				cell_kinds.append(batcher.add_kind(region, half, Vector2.ZERO))
 		_mesh_kinds[path] = cell_kinds
+	_build_topology_atlas(slots, batcher, places, atlas_size)
+
+
+# 画像は既存アトラスを使い、1面につき3点の絶対UVだけを別の表に並べる。
+func _build_topology_atlas(slots: Dictionary, batcher: Object, places: Array[Vector2i], atlas_size: Vector2) -> void:
+	_topology_slots.clear()
+	_topology_uv_texture = null
+	if not batcher.has_method("set_motion_triangle_count"):
+		return
+	var table := PackedFloat32Array()
+	var skipped := false
+	for unit_type: int in _topology_sources:
+		var by_part := {}
+		for id: String in _topology_sources[unit_type]:
+			var source: Dictionary = _topology_sources[unit_type][id]
+			var indices := MotionRig.topology_indices(source.mesh.triangles)
+			var by_image := {}
+			for path: String in source.paths:
+				if not slots.has(path):
+					continue
+				var first := table.size() / 8
+				var count := indices.size() / 3
+				if first + count > MAX_TOPOLOGY_TRIANGLES:
+					skipped = true
+					continue
+				by_image[path] = first
+				var origin := Vector2(places[slots[path]]) / atlas_size
+				var size: Vector2 = _image_sizes[path] / atlas_size
+				var uvs := PackedVector2Array()
+				for vertex: Dictionary in source.mesh.vertices:
+					var uv := Vector2(vertex.uv[0], vertex.uv[1])
+					uvs.append(origin + uv * size)
+				for i in range(0, indices.size(), 3):
+					var a := uvs[indices[i]]
+					var b := uvs[indices[i + 1]]
+					var c := uvs[indices[i + 2]]
+					table.append_array(PackedFloat32Array([a.x, a.y, b.x, b.y, c.x, c.y, 0.0, 0.0]))
+			by_part[id] = by_image
+		_topology_slots[unit_type] = by_part
+	if skipped:
+		push_warning("戦闘の任意メッシュがアトラスの上限を超えました。登録できない画像は剛体で描きます。")
+	var count := table.size() / 8
+	if not batcher.set_motion_triangle_count(count):
+		_topology_slots.clear()
+		push_warning("戦闘の任意メッシュのUVを登録できません。画像は剛体で描きます。")
+		return
+	if count > 0:
+		var width := TOPOLOGY_TRIANGLES_PER_ROW * 2
+		var height := ceili(float(count) / TOPOLOGY_TRIANGLES_PER_ROW)
+		table.resize(width * height * 4)
+		var image := Image.create_from_data(width, height, false, Image.FORMAT_RGBAF, table.to_byte_array())
+		_topology_uv_texture = ImageTexture.create_from_image(image)
+		if _topology_uv_texture == null or not _topology_uv_texture.get_rid().is_valid():
+			_topology_slots.clear()
+			_topology_uv_texture = null
+			batcher.set_motion_triangle_count(0)
+			push_warning("戦闘のUVテクスチャを作成できません。任意メッシュの画像は剛体で描きます。")
 
 
 # アトラスを引き継いでも、変形に使う元の絵の寸法と分割番号を引き続き使う。
@@ -97,6 +173,8 @@ func inherit_atlas(previous: RefCounted) -> void:
 	atlas_kinds = previous.atlas_kinds.duplicate()
 	_image_sizes = previous._image_sizes.duplicate()
 	_mesh_kinds = previous._mesh_kinds.duplicate()
+	_topology_slots = previous._topology_slots.duplicate()
+	_topology_uv_texture = previous._topology_uv_texture
 
 
 func update(view, delta: float) -> void:
@@ -105,6 +183,12 @@ func update(view, delta: float) -> void:
 		_sync_units(sim)
 	if _units.is_empty() or not view.batcher.has_method("set_motion_parts"):
 		return
+	if _topology_uv_texture != null or _bound_topology_material != null:
+		var material := view._sprites.material as ShaderMaterial
+		if material != _bound_topology_material or _bound_topology_texture != _topology_uv_texture:
+			material.set_shader_parameter("motion_uv_tex", _topology_uv_texture)
+			_bound_topology_material = material
+			_bound_topology_texture = _topology_uv_texture
 	var tick_changed: bool = _last_tick != sim.tick
 	if tick_changed:
 		_strikes.clear()
@@ -163,6 +247,7 @@ func update(view, delta: float) -> void:
 				continue
 			pose = MotionRig.sample_locomotion(rig.data, state.time, facing, state.walk_weight)
 		var packed := PackedFloat32Array()
+		var topology_by_part: Dictionary = _topology_slots.get(rig_type, {})
 		for part: Dictionary in pose.parts:
 			var path := MotionRig.image_path(rig.path, part.image)
 			if not atlas_kinds.has(path):
@@ -170,6 +255,11 @@ func update(view, delta: float) -> void:
 			var kind: int = atlas_kinds[path]
 			if kind < 0:
 				continue
+			if part.has("topology_transforms") and topology_by_part.has(part.id):
+				var first: int = topology_by_part[part.id].get(path, -1)
+				if first >= 0:
+					_pack_topology(packed, part, first, _image_sizes[path], mirror)
+					continue
 			if deform and part.has("mesh_transforms") and _mesh_kinds.has(path):
 				var size: Vector2 = _image_sizes[path]
 				var points := MotionRig.mesh_positions(part, size)
@@ -215,6 +305,28 @@ func muzzle_offset(sim, source: int, direction: Vector2, muzzle: Dictionary) -> 
 	var matrix: Transform2D = pose.bones[bone]
 	var local := matrix * Vector2(muzzle.offset_x, muzzle.offset_y)
 	return Vector2(local.x * pose_mirror(direction), local.y)
+
+
+# 並びを変えず、任意三角形も従来と同じ7値で送る。
+func _pack_topology(out: PackedFloat32Array, part: Dictionary, first: int, size: Vector2, mirror: float) -> void:
+	var points := MotionRig.topology_positions(part, size)
+	var indices: PackedInt32Array = part.topology_indices
+	var write := out.size()
+	var face := first
+	out.resize(write + indices.size() * 7 / 3)
+	for i in range(0, indices.size(), 3):
+		var a := points[indices[i]]
+		var ab := points[indices[i + 1]] - a
+		var ac := points[indices[i + 2]] - a
+		out[write] = float(-TOPOLOGY_TRIANGLE_BASE - face)
+		out[write + 1] = a.x * mirror
+		out[write + 2] = a.y
+		out[write + 3] = ab.x * mirror
+		out[write + 4] = ab.y
+		out[write + 5] = ac.x * mirror
+		out[write + 6] = ac.y
+		write += 7
+		face += 1
 
 
 # ひと区画を左上から右下に分け、既存の二つの三角形として送る。

@@ -13,6 +13,10 @@ const MESH_UVS := [
 	Vector2(0, 1), Vector2(0.5, 1), Vector2(1, 1),
 ]
 
+const MESH_TRIANGLES := [[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4], [3, 4, 7], [3, 7, 6], [4, 5, 8], [4, 8, 7]]
+const TOPOLOGY_MAX_VERTICES := 32
+const TOPOLOGY_MAX_TRIANGLES := 64
+
 
 static func validate(data: Dictionary) -> String:
 	if data.get("format") != FORMAT or data.get("version") != VERSION:
@@ -61,6 +65,12 @@ static func validate(data: Dictionary) -> String:
 			return "絵 %s の四隅の骨またはずれを確認してください。" % id
 		if part.has("mesh") and not _valid_mesh(part, parents):
 			return "絵 %s の九点のボーン・ずれ・重みを確認してください。四隅と九点は同じ絵に指定できません。" % id
+		if part.has("mesh_topology"):
+			if part.has("mesh") or part.has("corner_bones") or part.has("corner_offsets"):
+				return "絵 %s の変形方式は一つだけ選んでください。" % id
+			var mesh_problem := topology_problem(part.mesh_topology, parents)
+			if not mesh_problem.is_empty():
+				return "絵 %s：%s" % [id, mesh_problem]
 		part_ids[id] = true
 	var issue := _validate_image_variants(data.get("expressions", {}), part_ids, "表情")
 	if not issue.is_empty():
@@ -159,17 +169,85 @@ static func _valid_mesh(part: Dictionary, bones: Dictionary) -> bool:
 	if not mesh is Array or mesh.size() != MESH_UVS.size():
 		return false
 	for pin in mesh:
-		if not pin is Dictionary:
-			return false
-		var bone: Variant = pin.get("bone", "")
-		var offset: Variant = pin.get("offset", [0, 0])
-		if not bone is String or (not bone.is_empty() and not bones.has(bone)):
-			return false
-		if not _valid_point(offset) or not _point(offset).is_finite():
-			return false
-		if pin.has("blend") and not _valid_mesh_blend(pin.blend, bones):
+		if not _valid_mesh_pin(pin, bones):
 			return false
 	return true
+
+
+static func _valid_mesh_pin(pin: Variant, bones: Dictionary) -> bool:
+	if not pin is Dictionary:
+		return false
+	var bone: Variant = pin.get("bone", "")
+	var offset: Variant = pin.get("offset", [0, 0])
+	return bone is String and (bone.is_empty() or bones.has(bone)) \
+		and _valid_point(offset) and _point(offset).is_finite() \
+		and (not pin.has("blend") or _valid_mesh_blend(pin.blend, bones))
+
+
+# 元のピンと重みを残し、元の三角形と同じ向きに切る。
+static func topology_from_part(part: Dictionary) -> Dictionary:
+	var vertices: Array = []
+	if part.has("mesh"):
+		for i in MESH_UVS.size():
+			var vertex: Dictionary = part.mesh[i].duplicate(true)
+			var uv: Vector2 = MESH_UVS[i]
+			vertex.uv = [uv.x, uv.y]
+			vertices.append(vertex)
+		return {"vertices":vertices, "triangles":MESH_TRIANGLES.duplicate(true)}
+	var bones: Array = part.get("corner_bones", ["", "", "", ""])
+	var offsets: Array = part.get("corner_offsets", [[0, 0], [0, 0], [0, 0], [0, 0]])
+	for i in CORNER_UVS.size():
+		var uv: Vector2 = CORNER_UVS[i]
+		vertices.append({"uv":[uv.x, uv.y], "bone":bones[i], "offset":offsets[i].duplicate()})
+	return {"vertices":vertices, "triangles":[[0, 1, 2], [0, 2, 3]]}
+
+
+# 編集中の図形もファイルと同じ検査に通す。面積は元画像の UV で調べる。
+static func topology_problem(topology: Variant, bones: Dictionary) -> String:
+	if not topology is Dictionary:
+		return "メッシュの頂点と面を確認してください。"
+	var vertices: Variant = topology.get("vertices")
+	var triangles: Variant = topology.get("triangles")
+	if not vertices is Array or vertices.size() < 3 or vertices.size() > TOPOLOGY_MAX_VERTICES:
+		return "頂点は3〜%d個にしてください。" % TOPOLOGY_MAX_VERTICES
+	if not triangles is Array or triangles.is_empty() or triangles.size() > TOPOLOGY_MAX_TRIANGLES:
+		return "三角形の面を1〜%d枚にしてください。" % TOPOLOGY_MAX_TRIANGLES
+	var uvs := PackedVector2Array()
+	for i in vertices.size():
+		var vertex: Variant = vertices[i]
+		if not _valid_mesh_pin(vertex, bones) or not _valid_point(vertex.get("uv")):
+			return "頂点 %d の画像座標・骨・ずれ・重みを確認してください。" % (i + 1)
+		var uv := _point(vertex.uv)
+		if not uv.is_finite() or uv.x < 0.0 or uv.x > 1.0 or uv.y < 0.0 or uv.y > 1.0:
+			return "頂点 %d の画像座標は0〜100％にしてください。" % (i + 1)
+		uvs.append(uv)
+	var seen := {}
+	for face_index in triangles.size():
+		var triangle: Variant = triangles[face_index]
+		if not triangle is Array or triangle.size() != 3:
+			return "面 %d には頂点を3つ指定してください。" % (face_index + 1)
+		var corners: Array[int] = []
+		for index in triangle:
+			if not _finite_number(index) or float(index) != floorf(float(index)) or index < 0 or index >= uvs.size():
+				return "面 %d に存在しない頂点があります。" % (face_index + 1)
+			corners.append(int(index))
+		var area := (uvs[corners[1]] - uvs[corners[0]]).cross(uvs[corners[2]] - uvs[corners[0]])
+		if absf(area) <= 0.00000001:
+			return "面 %d の面積がゼロです。" % (face_index + 1)
+		corners.sort()
+		var key := Vector3i(corners[0], corners[1], corners[2])
+		if seen.has(key):
+			return "面 %d と面 %d が重複しています。" % [seen[key], face_index + 1]
+		seen[key] = face_index + 1
+	return ""
+
+
+static func topology_indices(triangles: Array) -> PackedInt32Array:
+	var indices := PackedInt32Array()
+	for triangle: Array in triangles:
+		for vertex in triangle:
+			indices.append(int(vertex))
+	return indices
 
 
 # 副ボーンと重みを両方確認する。空文字の副ボーンは絵本来の姿勢を指す。
@@ -580,11 +658,16 @@ static func _sample_pose(data: Dictionary, clip: Dictionary, elapsed: float, fac
 			drawn.image = mouth_images[part.id]
 		var mesh: Variant = part.get("mesh")
 		var has_mesh: bool = mesh is Array and mesh.size() == MESH_UVS.size()
-		if has_mesh or part.has("corner_bones") or part.has("corner_offsets"):
+		var topology: Variant = part.get("mesh_topology")
+		var custom: bool = topology is Dictionary and topology.get("vertices") is Array
+		if custom or has_mesh or part.has("corner_bones") or part.has("corner_offsets"):
 			if rest_bones == null:
 				rest_bones = {}
 				rest_invalid = {}
-			if has_mesh:
+			if custom:
+				_sample_mesh(topology.vertices, drawn, local, definitions, bones, rest_bones, rest_invalid, true)
+				drawn.topology_indices = topology_indices(topology.triangles)
+			elif has_mesh:
 				_sample_mesh(mesh, drawn, local, definitions, bones, rest_bones, rest_invalid)
 			else:
 				_sample_corners(part, drawn, local, definitions, bones, rest_bones, rest_invalid)
@@ -662,9 +745,10 @@ static func _pin_basis(pin: String, owner: String, local: Transform2D, definitio
 
 # 九点をそのまま並べるので、まだ何も動かしていない絵にも編集位置がある。
 static func _sample_mesh(mesh: Array, drawn: Dictionary, local: Transform2D, definitions: Dictionary,
-		bones: Dictionary, rest_bones: Dictionary, rest_invalid: Dictionary) -> void:
+		bones: Dictionary, rest_bones: Dictionary, rest_invalid: Dictionary, custom := false) -> void:
 	var transforms: Array[Transform2D] = []
 	var offsets := PackedVector2Array()
+	var uvs := PackedVector2Array()
 	for pin in mesh:
 		var basis: Transform2D = drawn.transform
 		var offset := Vector2.ZERO
@@ -693,8 +777,15 @@ static func _sample_mesh(mesh: Array, drawn: Dictionary, local: Transform2D, def
 					basis = _mix_pin_bases(basis, other, weight)
 		transforms.append(basis)
 		offsets.append(offset)
-	drawn.mesh_transforms = transforms
-	drawn.mesh_offsets = offsets
+		if custom:
+			uvs.append(_point(pin.uv))
+	if custom:
+		drawn.topology_transforms = transforms
+		drawn.topology_offsets = offsets
+		drawn.topology_uvs = uvs
+	else:
+		drawn.mesh_transforms = transforms
+		drawn.mesh_offsets = offsets
 
 
 # 同じピンを両方の姿勢へ置いた結果が、重みに沿って直線で移るよう軸と原点を混ぜる。
@@ -711,13 +802,19 @@ static func _mix_pin_bases(primary: Transform2D, secondary: Transform2D, weight:
 
 # 九点を左上から行ごとに並べ、描画や入力に使うリグの座標で返す。
 static func mesh_positions(part: Dictionary, texture_size: Vector2) -> PackedVector2Array:
+	return _mesh_positions(part.pivot, texture_size, part.mesh_transforms, part.mesh_offsets, MESH_UVS)
+
+
+static func topology_positions(part: Dictionary, texture_size: Vector2) -> PackedVector2Array:
+	return _mesh_positions(part.pivot, texture_size, part.topology_transforms, part.topology_offsets, part.topology_uvs)
+
+
+static func _mesh_positions(pivot: Vector2, texture_size: Vector2, transforms: Array[Transform2D],
+		offsets: PackedVector2Array, uvs: Variant) -> PackedVector2Array:
 	var result := PackedVector2Array()
-	var pivot: Vector2 = part.pivot
-	var transforms: Array[Transform2D] = part.mesh_transforms
-	var offsets: PackedVector2Array = part.mesh_offsets
-	result.resize(MESH_UVS.size())
-	for i in MESH_UVS.size():
-		result[i] = transforms[i] * ((MESH_UVS[i] + offsets[i]) * texture_size - pivot)
+	result.resize(uvs.size())
+	for i in uvs.size():
+		result[i] = transforms[i] * ((uvs[i] + offsets[i]) * texture_size - pivot)
 	return result
 
 
