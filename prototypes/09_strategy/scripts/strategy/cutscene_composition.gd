@@ -18,6 +18,34 @@ static func resolve(shot: Dictionary, project: Dictionary, origin: Dictionary = 
 	return _resolve(shot, _index(project), [origin.get("event", ""), origin.get("node", "")])
 
 
+# 分割の候補を仮に置き、参照元も含めて正常だった場面が再生できることを確かめる。
+static func replacement_problem(shot: Dictionary, project: Dictionary, origin: Dictionary) -> String:
+	var indexed := _index(project)
+	var key := [origin.get("event", ""), origin.get("node", "")]
+	var problem: String = _resolve(shot, indexed, key).problem
+	if not problem.is_empty() or not indexed.has(key):
+		return problem
+
+	var before := indexed.duplicate()
+	var replacement: Dictionary = indexed[key].duplicate()
+	replacement.shot = shot
+	indexed[key] = replacement
+	var seen := {key: true}
+	var pending: Array[Array] = [key]
+	while not pending.is_empty():
+		var target: Array = pending.pop_back()
+		for ref_key: Array in indexed:
+			var entry: Dictionary = indexed[ref_key]
+			if seen.has(ref_key) or not _uses(entry.shot, target[0], target[1], 0):
+				continue
+			seen[ref_key] = true
+			pending.append(ref_key)
+			problem = _resolve(entry.shot, indexed, ref_key).problem
+			if not problem.is_empty() and _resolve(entry.shot, before, ref_key).problem.is_empty():
+				return "この分割で「%s」を再生できなくなります。%s" % [entry.label, problem]
+	return ""
+
+
 # 参照切れや循環があるとき、作品の検査から参照している場面を選べるようにする。
 static func issues(project: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
