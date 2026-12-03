@@ -1,4 +1,4 @@
-# 作品を移しても港の三つのカットが描画され、普段の試遊から水門の戦闘へ進めることを確かめる。
+# 港の作品を移して三つのカットを開き、通常戦闘と各段階の保存・再開を確かめる。
 extends "res://tests/editor_blank_project_campaign.gd"
 
 const HarborEditor := preload("res://scripts/strategy/strategy_map_editor.gd")
@@ -21,6 +21,10 @@ func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	node_added.connect(_use_inner_file_dialog)
 	_bridge = root.get_node("Bridge")
+	var quick_save: String = _bridge.save_path(0)
+	if not _check(not FileAccess.file_exists(quick_save), "最初に空のクイックセーブ枠を確認"):
+		quit(1)
+		return
 	var previous_auto: Variant = _bridge.settings.get("auto_battle_default", false)
 	_bridge.settings["auto_battle_default"] = false
 	_folder = OS.get_temp_dir().path_join("v404-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
@@ -37,6 +41,8 @@ func _run() -> void:
 			await _play_harbor(received, ["escort"])
 
 	_bridge.settings["auto_battle_default"] = previous_auto
+	if FileAccess.file_exists(quick_save):
+		_check(DirAccess.remove_absolute(quick_save) == OK, "試験が作ったクイックセーブを片づける")
 	_bridge.core = null
 	_bridge.battle_request.clear()
 	_bridge.battle_result.clear()
@@ -217,6 +223,12 @@ func _play_harbor(path: String, party_ids: Array) -> void:
 			and game.core.story.base == GATE and game.core.is_player_turn(),
 			"今夜進む選択から、指定された拠点へ普通に出撃できる"):
 		return
+	game = await _harbor_reload(game, "出撃待ち")
+	if not _check(game != null and game._story_view == null and game.core.is_player_turn()
+			and game.core.story.get("event") == INTRO and game.core.story.get("base") == GATE
+			and game.core.story.get("waiting", false) and _bridge.battle_request.is_empty(),
+			"出撃待ちから読み直しても戦闘を重ねず、同じ目標へ出撃できる"):
+		return
 	_click(game.overlay, game.base_pos(HOME))
 	await process_frame
 	if not _check(_select_party(game.person_list, party_ids) and _press(game, "出撃"),
@@ -253,15 +265,17 @@ func _play_harbor(path: String, party_ids: Array) -> void:
 	await scene_changed
 	game = current_scene
 	var owner: String = game.core.bases[GATE].owner
-	if not _check(game.core.story.get("battle_won") == won and owner == ("blue" if won else "wild")
-			and _press(game.dialog, "閉じる [Esc]"), "実際の戦闘結果を領地と勝敗の分岐に渡す"):
+	if not _check(game.dialog != null and game.core.story.get("battle_won") == won
+			and owner == ("blue" if won else "wild"), "実際の戦闘結果を領地と勝敗の分岐に渡す"):
 		return
-	await process_frame
-	await process_frame
+	var result := _harbor_state(game)
+	game = await _harbor_reload(game, "戦闘結果")
+	if game == null:
+		return
 	story = game._story_view
 	if not _check(story != null and story.flow.current_id == ("won" if won else "lost")
-			and story.flow.context.battle == outcome and _press(story._footer, "閉じる"),
-			"実際の勝敗に対応した水門の結末を読む"):
+			and story.flow.context.battle == outcome and not game.core.story.has("battle_won")
+			and _press(story._footer, "閉じる"), "戦闘結果の保存から対応する水門の結末を一度だけ読む"):
 		return
 	story = game._story_view
 	if not _check(story != null and game.core.story.event == ("harbor_open" if won else "harbor_return")
@@ -270,7 +284,41 @@ func _play_harbor(path: String, party_ids: Array) -> void:
 			and game._story_view == null and game.core.story.is_empty(),
 			"対応する次章から最後の結末を閉じ、戦略へ戻る"):
 		return
+	if not _check(_harbor_state(game) == result, "次章を終えても領地と人材の経験値を重ねて変えない"):
+		return
+	var reopened := await _harbor_reload(game, "結末を閉じた後")
+	if not _check(reopened != null and reopened._story_view == null and reopened.core.story.is_empty(),
+			"結末を閉じた後の保存から始めても演出を繰り返さない"):
+		return
 	_results.append("%s %s %d刻み（勝者番号%d）" % [str(party_ids), outcome, tick, winner])
+
+
+# 領地と残兵・経験値を写す。再開時に消費される物語の位置は、個別に確かめる。
+func _harbor_state(game: Node) -> Dictionary:
+	var core = game.core
+	var snapshot := {"owner": core.bases[GATE].owner, "player": core.player_faction()}
+	for id: String in ["pilot", "escort", "keeper"]:
+		var person: Dictionary = core.persons.get(id, {})
+		if not person.is_empty():
+			snapshot[id] = [person.base, person.faction, int(person.level), int(person.exp), int(person.troops)]
+	return snapshot
+
+
+# 普段と同じF5、タイトル、ロードの入口だけで続きへ戻る。
+func _harbor_reload(game: Node, label: String) -> Node:
+	var snapshot := _harbor_state(game)
+	var position: Dictionary = game.core.story.duplicate(true)
+	_key(KEY_F5)
+	var saved: Dictionary = Loader.load_json(_bridge.save_path(0))
+	if not _check(saved.get("format") == "vahren-strategy-save" and saved.get("story", {}) == position, label + "の物語の位置をクイックセーブに記録"):
+		return null
+	var loaded := await _title()
+	if not _check(_press(loaded.dialog, "続きから（ロード）") and _press(loaded.dialog, "すばやく 0", true)
+			and loaded.core != null, label + "の保存をタイトルのロード画面から開く"):
+		return null
+	if not _check(_harbor_state(loaded) == snapshot, label + "から再開して領地・人材・経験値が一致"):
+		return null
+	return loaded
 
 
 func _select_party(list: ItemList, ids: Array) -> bool:
