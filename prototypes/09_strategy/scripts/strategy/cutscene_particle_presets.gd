@@ -6,6 +6,45 @@ const DIRECTORY := "user://cutscene_particle_presets"
 const FORMAT := "vahren-particle-preset"
 const VERSION := 1
 const LOOK := ["color", "size", "opacity"]
+const PURPOSES := {"fire": "火・炎", "water": "水", "hit": "命中", "buff": "強化"}
+
+
+# 元の粒子描画で再生できる独自の見本。どれも別画像を用意せず使える。
+static func examples() -> Array[Dictionary]:
+	return [
+		_example("風に乗る火の粉", "fire", 2.4, {"color": "#ffd16b", "size": 26.0},
+			{"rate": 34, "lifetime": 0.92, "spread": 58.0, "speed": 220.0, "gravity": -120.0,
+				"wind_angle": 90.0, "wind_strength": 88.0, "drag": 0.7, "aspect": 0.55, "seed": 3381,
+				"lifetime_curves": {"color": [[0.0, "#ffffffff"], [0.65, "#ff741dff"], [1.0, "#e92609ff"]],
+					"opacity": [[0.0, 100.0], [0.56, 88.0, "out"], [1.0, 0.0]]}}),
+		_example("弾ける水しぶき", "water", 1.7, {"color": "#80deffff", "size": 26.0},
+			{"continuous": false, "bursts": [[0, 38], [7, 12]], "lifetime": 0.79,
+				"spread": 112.0, "speed": 322.0, "gravity": 720.0, "aspect": 0.76, "seed": 5280,
+				"lifetime_curves": {"size": [[0.0, 76.0], [0.18, 143.0], [1.0, 61.0]],
+					"opacity": [[0.0, 100.0], [0.58, 89.0], [1.0, 0.0]]}}),
+		_example("命中の閃光", "hit", 1.15, {"color": "#ffb95cff", "size": 30.0},
+			{"continuous": false, "bursts": [[0, 29]], "lifetime": 0.48, "angle": 270.0,
+				"spread": 180.0, "speed": 480.0, "gravity": 10.0, "drag": 1.35, "aspect": 0.58, "seed": 602,
+				"lifetime_curves": {"size": [[0.0, 90.0, "out"], [0.24, 150.0, "in"], [0.68, 90.0, "out"], [1.0, 0.0]],
+					"opacity": [[0.0, 100.0], [0.48, 100.0, "in"], [1.0, 0.0]]}}),
+		_example("強化の光の輪", "buff", 2.8, {"color": "#d9adffff", "size": 33.0},
+			{"rate": 32, "lifetime": 1.15, "spread": 33.0, "speed": 98.0, "gravity": -135.0, "seed": 9123,
+				"emission": {"kind": "ellipse", "fill": false, "width": 234.0, "height": 130.0, "rotation": 0.0},
+				"lifetime_curves": {"size": [[0.0, 45.0], [0.44, 100.0], [1.0, 24.0]],
+					"color": [[0.0, "#ffffffff"], [1.0, "#f197ffff"]],
+					"opacity": [[0.0, 40.0], [0.21, 100.0], [1.0, 0.0]]}}),
+	]
+
+
+# 用途の情報は一覧でだけ使い、既存の曲線や適用先の帯には追加しない。
+static func _example(label: String, purpose: String, span: float, look: Dictionary, values: Dictionary) -> Dictionary:
+	return {"format": FORMAT, "version": VERSION, "name": label, "purpose": purpose, "span": span,
+		"emitter": Cuts.EMITTER_DEFAULT.merged(values, true), "properties": look, "keys": {}}
+
+
+static func purpose_of(preset: Dictionary) -> String:
+	var key: Variant = preset.get("purpose")
+	return key if PURPOSES.has(key) else "other"
 
 
 # 帯の時刻と位置を外し、見た目の曲線は帯の中の秒で保存する。
