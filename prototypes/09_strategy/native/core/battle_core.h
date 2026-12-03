@@ -114,6 +114,19 @@ struct RicochetShot {
 	Vec2 direction;
 };
 
+constexpr int CHAIN_SHOT_MAX_HOPS = 8;
+struct ChainDef {
+	float speed = 0, distance = 0, hop_range = 0;
+	int max_hops = 2;
+};
+
+struct ChainShot {
+	int source, target, launched, hop_index;
+	Vec2 pos;
+	float left;
+	std::array<int, CHAIN_SHOT_MAX_HOPS + 1> hit_ids{};
+};
+
 struct AreaBurstDef {
 	float radius = 0;
 	double windup = 0;
@@ -136,6 +149,7 @@ struct UnitType {
 	HomingDef homing;
 	PiercingDef piercing;
 	RicochetDef ricochet;
+	ChainDef chain;
 	AreaBurstDef area_burst;
 	SummonWave summon_wave;
 	float ally_heal_amount = 0;
@@ -316,6 +330,7 @@ public:
 	const std::vector<HomingShot> &homing_shots() const { return shots; }
 	const std::vector<PiercingShot> &piercing_shots() const { return piercings; }
 	const std::vector<RicochetShot> &ricochet_shots() const { return ricochets; }
+	const std::vector<ChainShot> &chain_shots() const { return chains; }
 	int area_burst_count() const { return pending_area_bursts; }
 	int summon_cast_count() const { return pending_summons; }
 	const std::vector<AreaImpact> &area_impacts() const { return impacts; }
@@ -353,6 +368,7 @@ private:
 	std::vector<HomingShot> shots;
 	std::vector<PiercingShot> piercings;
 	std::vector<RicochetShot> ricochets;
+	std::vector<ChainShot> chains;
 	// 弾が進む刻みだけ、移動後の位置で区画を作る。
 	std::vector<int> projectile_head, projectile_next, projectile_cells;
 	int projectile_grid_tick = -1;
@@ -416,6 +432,8 @@ private:
 	double ricochet_obstacle(const RicochetShot &shot, double limit) const;
 	int first_ricochet_target(const RicochetShot &shot, double travel, double obstacle, float max_radius) const;
 	void advance_ricochet_shots();
+	int next_chain_target(const ChainShot &shot, Vec2 center, float range);
+	void advance_chain_shots();
 	void advance_area_bursts();
 	void resolve_ally_heals();
 	void resolve_summon_waves();

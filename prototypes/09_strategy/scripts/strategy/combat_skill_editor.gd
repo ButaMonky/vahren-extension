@@ -27,6 +27,13 @@ const PROJECTILE_FIELDS := [
 ]
 const PIERCING_HITS_FIELD := ["max_hits", "SkillShotMaxHits", "命中する上限（体）", 1.0, Skill.PIERCING_HITS_MAX, 1.0]
 const RICOCHET_BOUNCES_FIELD := ["max_bounces", "SkillRicochetBounces", "跳ね返る上限（回）", 0.0, Skill.RICOCHET_BOUNCES_MAX, 1.0]
+const CHAIN_FIELDS := [
+	PROJECTILE_FIELDS[0],
+	PROJECTILE_FIELDS[1],
+	["distance", "SkillShotDistance", "1区間の最大飛距離（マス）", 0.1, 120.0],
+	["hop_range", "SkillChainHopRange", "次の敵を探す範囲（マス）", 0.05, 20.0],
+	["max_hops", "SkillChainMaxHops", "最初の命中後に連鎖する上限（回）", 0.0, Skill.CHAIN_HOPS_MAX, 1.0],
+]
 const AREA_FIELDS := [
 	["reach", "SkillReach", "対象を決める射程（マス）", 0.05, 20.0],
 	["radius", "SkillRadius", "円の半径（マス）", 0.05, 8.0],
@@ -35,7 +42,8 @@ const AREA_FIELDS := [
 	["pulse_interval", "SkillPulseInterval", "発動の間隔（秒）", 0.10, 3.0],
 ]
 const FIELD_DEFAULTS := {"pulse_count": 1, "pulse_interval": Skill.PULSE_INTERVAL_DEFAULT,
-	"max_hits": Skill.PIERCING_HITS_DEFAULT, "max_bounces": Skill.RICOCHET_BOUNCES_DEFAULT}
+	"max_hits": Skill.PIERCING_HITS_DEFAULT, "max_bounces": Skill.RICOCHET_BOUNCES_DEFAULT,
+	"max_hops": Skill.CHAIN_HOPS_DEFAULT}
 const SUMMON_FIELDS := [
 	["reach", "SkillReach", "発動を始める射程（マス）", 0.05, 20.0],
 	["windup", "SkillWindup", "発動までの溜め（秒）", 0.01, 10.0],
@@ -54,6 +62,8 @@ class SkillPreview extends Control:
 	const PULSE_RECENT_TICKS := 4
 	const PULSE_TRACK_HEIGHT := 38.0
 	const RICOCHET_MAP := Vector2(8.0, 5.0)
+	const CHAIN_TARGETS := [Vector2(4, 0), Vector2(7, -1), Vector2(10, 1),
+		Vector2(13, -1), Vector2(16, 1), Vector2(19, -1), Vector2(22, 1), Vector2(25, -1), Vector2(28, 0)]
 	const HEAL_PREVIEW_LIMIT := 100.0
 	const HEAL_EXAMPLE_HEALTH := [40.0, 100.0, 40.0]
 	const HEAL_EXAMPLE_LABELS := ["傷ついた味方", "無傷の味方", "敵"]
@@ -333,6 +343,76 @@ class SkillPreview extends Control:
 		draw_string(font, Vector2(12, size.y - 8),
 			"%.2f 秒　跳ね返り %d 回の軌道" % [time, route.size() - 2])
 
+	# 動かない標的を並べ、届く区間だけを示す。次の飛距離は命中するたびに使い直す。
+	static func chain_route_for(data: Dictionary) -> PackedVector2Array:
+		var route := PackedVector2Array([Vector2.ZERO])
+		var max_hops := int(data.get("max_hops", Skill.CHAIN_HOPS_DEFAULT))
+		var distance := float(data.distance)
+		for i in range(max_hops + 1):
+			var target: Vector2 = CHAIN_TARGETS[i]
+			var reach: float = data.reach if i == 0 else data.hop_range
+			if route[-1].distance_to(target) > minf(reach, distance):
+				break
+			route.append(target)
+		return route
+
+	func chain_route() -> PackedVector2Array:
+		return chain_route_for(skill)
+
+	# 下見の区間を飛び終わったところまで時間を進められる。
+	static func chain_preview_duration(data: Dictionary) -> float:
+		var route := chain_route_for(data)
+		var length := 0.0
+		for i in range(1, route.size()):
+			length += route[i - 1].distance_to(route[i])
+		return length / float(data.speed) + 0.25
+
+	# 過去の下見の状態に頼らず、時刻から弾の位置と命中済みの標的を求める。
+	func chain_sample() -> Dictionary:
+		return _chain_sample(chain_route())
+
+	func _chain_sample(route: PackedVector2Array) -> Dictionary:
+		var frames := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		var traveled := float(frames) * float(skill.speed) / PREVIEW_TICK_RATE
+		for i in range(1, route.size()):
+			var segment := route[i - 1].distance_to(route[i])
+			if traveled < segment:
+				return {"point": route[i - 1].lerp(route[i], traveled / segment), "hits": i - 1,
+					"active": true, "left": float(skill.distance) - traveled}
+			traveled -= segment
+		return {"point": route[-1], "hits": route.size() - 1, "active": false, "left": 0.0}
+
+	# 区間を進む弾と、先に当たった敵をそれぞれ色で示す。
+	func _draw_chain() -> void:
+		var origin := Vector2(36, size.y * 0.50)
+		var unit := (size.x - 66.0) / 28.0
+		var scale := Vector2(unit, minf(unit, 20.0))
+		var route := chain_route()
+		var shot := _chain_sample(route)
+		var highlighted := Color("#ffe49b")
+		var font := get_theme_default_font()
+		draw_string(font, Vector2(12, 19), "術者 → 敵　最初の射程 %.2f　次の敵まで %.2f マス" % [skill.reach, skill.hop_range])
+		for i in range(1, route.size()):
+			var last := origin + route[i - 1] * scale
+			var next := origin + route[i] * scale
+			if i <= int(shot.hits):
+				draw_line(last, next, highlighted, 2.0, true)
+			else:
+				draw_dashed_line(last, next, Color("#68819a"), 1.5, 5.0, true, true)
+		draw_circle(origin, 6.0, Color("#70a8e2"), true, -1.0, true)
+		for i in CHAIN_TARGETS.size():
+			var target: Vector2 = origin + CHAIN_TARGETS[i] * scale
+			var reached := i < int(shot.hits)
+			var color := highlighted if reached else (Color("#9cb5ca") if i < route.size() - 1 else Color("#687583"))
+			draw_circle(target, 8.0, color, false, 1.5, true)
+			draw_string(font, target + Vector2(-7, 5), str(i + 1), HORIZONTAL_ALIGNMENT_CENTER, 14, 12, color)
+		if shot.active:
+			draw_circle(origin + Vector2(shot.point) * scale, 4.5, Color("#a9fff1"), true, -1, true)
+		var status := "範囲内に最初の敵がいない" if route.size() == 1 else "終了"
+		if shot.active:
+			status = "区間 %d　残り %.2f マス" % [int(shot.hits) + 1, shot.left]
+		draw_string(font, Vector2(12, size.y - 9), "%.2f 秒　命中 %d 体　%s" % [time, shot.hits, status])
+
 	# 射程内にいる三者の例で、傷ついた味方だけに一回分の回復をかける。
 	func heal_preview_health() -> PackedFloat64Array:
 		var health := PackedFloat64Array(HEAL_EXAMPLE_HEALTH)
@@ -396,6 +476,9 @@ class SkillPreview extends Control:
 			"ricochet_shot":
 				_draw_ricochet()
 				return
+			"chain_shot":
+				_draw_chain()
+				return
 			"area_burst":
 				_draw_area(origin)
 				return
@@ -432,6 +515,7 @@ func _ready() -> void:
 	_button(add_row, "槍突きを追加", _add_skill.bind("spear", "槍突き", Skill.spear))
 	_button(add_row, "追尾弾を追加", _add_skill.bind("homing", "追尾弾", Skill.homing_shot))
 	_button(add_row, "貫通弾を追加", _add_skill.bind("piercing", "貫通弾", Skill.piercing_shot))
+	_button(add_row, "連鎖弾を追加", _add_skill.bind("chain", "連鎖弾", Skill.chain_shot))
 	_button(add_row, "跳ね返る弾を追加", _add_skill.bind("ricochet", "跳ね返る弾", Skill.ricochet_shot))
 	_button(add_row, "範囲技を追加", _add_skill.bind("area", "範囲技", Skill.area_burst))
 	_button(add_row, "召喚を追加", _add_summon)
@@ -581,11 +665,13 @@ func _show_skill(id: String) -> void:
 	var strike: bool = skill.kind == "fixed_strike"
 	var area: bool = skill.kind == "area_burst"
 	var summoning: bool = skill.kind == "summon_wave"
+	var chain: bool = skill.kind == "chain_shot"
 	var fields := STRIKE_FIELDS
 	match skill.kind:
 		"homing_shot": fields = PROJECTILE_FIELDS
 		"piercing_shot": fields = PROJECTILE_FIELDS + [PIERCING_HITS_FIELD]
 		"ricochet_shot": fields = PROJECTILE_FIELDS + [RICOCHET_BOUNCES_FIELD]
+		"chain_shot": fields = CHAIN_FIELDS
 		"area_burst": fields = AREA_FIELDS
 		"summon_wave": fields = SUMMON_FIELDS
 		"ally_heal": fields = HEAL_FIELDS
@@ -610,7 +696,7 @@ func _show_skill(id: String) -> void:
 		_add_summon_picker(grid, skill, preview)
 	if Skill.accepts_on_hit(skill.kind):
 		_add_on_hit_picker(grid, skill)
-	preview.custom_minimum_size.y = 142 if area else 126 if skill.kind in ["ally_heal", "ricochet_shot"] else 104
+	preview.custom_minimum_size.y = 142 if area else 126 if skill.kind in ["ally_heal", "ricochet_shot", "chain_shot"] else 104
 	_settings.add_child(preview)
 	var seek := HSlider.new()
 	seek.name = "SkillPreviewTime"
@@ -628,15 +714,19 @@ func _show_skill(id: String) -> void:
 		_limits(numbers, skill)
 	elif summoning:
 		_summon_limits(numbers, skill)
+	elif chain:
+		_chain_limits(numbers, skill)
 	elif area:
 		numbers.pulse_interval.editable = SkillPreview.area_count(skill) > 1
 	for key: String in numbers:
 		numbers[key].value_changed.connect(func(value: float):
-			skill[key] = int(value) if key in ["count", "alive_cap", "pulse_count", "max_hits", "max_bounces"] else value
+			skill[key] = int(value) if key in ["count", "alive_cap", "pulse_count", "max_hits", "max_bounces", "max_hops"] else value
 			if strike:
 				_limits(numbers, skill)
 			elif summoning:
 				_summon_limits(numbers, skill)
+			elif chain:
+				_chain_limits(numbers, skill)
 			elif area:
 				numbers.pulse_interval.editable = SkillPreview.area_count(skill) > 1
 			seek.max_value = _preview_duration(skill)
@@ -651,6 +741,8 @@ func _preview_duration(skill: Dictionary) -> float:
 		return minf(float(skill.reach), float(skill.distance)) / float(skill.speed) + 0.1
 	if skill.kind in ["piercing_shot", "ricochet_shot"]:
 		return float(skill.distance) / float(skill.speed) + 0.1
+	if skill.kind == "chain_shot":
+		return SkillPreview.chain_preview_duration(skill)
 	if skill.kind == "area_burst":
 		return SkillPreview.area_preview_duration(skill)
 	if skill.kind == "summon_wave":
@@ -665,6 +757,17 @@ func _limits(fields: Dictionary, skill: Dictionary) -> void:
 	fields.hit_end.min_value = float(skill.hit_start) + 0.01
 	fields.hit_end.max_value = skill.duration
 	fields.duration.min_value = skill.hit_end
+
+
+# 探す範囲が区間の最大飛距離より大きくならないようにする。
+func _chain_limits(fields: Dictionary, skill: Dictionary) -> void:
+	var field: SpinBox = fields.hop_range
+	var limit := minf(20.0, float(skill.distance))
+	field.set_block_signals(true)
+	field.max_value = limit
+	field.set_block_signals(false)
+	if float(skill.hop_range) > limit:
+		skill.hop_range = limit
 
 
 # 数は1回の上限と同時に場にいる上限の両方に収める。

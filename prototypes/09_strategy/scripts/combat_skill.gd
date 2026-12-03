@@ -9,9 +9,11 @@ const PIERCING_HITS_MAX := 32
 const PIERCING_HITS_DEFAULT := 3
 const RICOCHET_BOUNCES_MAX := 8
 const RICOCHET_BOUNCES_DEFAULT := 2
+const CHAIN_HOPS_MAX := 8
+const CHAIN_HOPS_DEFAULT := 2
 const HEAL_AMOUNT_MAX := 10000.0
 const ON_HIT_EFFECTS := {"": "なし", "poison": "毒", "chill": "冷え"}
-const ON_HIT_KINDS := ["fixed_strike", "homing_shot", "piercing_shot", "ricochet_shot", "area_burst"]
+const ON_HIT_KINDS := ["fixed_strike", "homing_shot", "piercing_shot", "ricochet_shot", "chain_shot", "area_burst"]
 
 
 # 槍の届く固定点と発動時刻の初期値。
@@ -35,6 +37,12 @@ static func piercing_shot(name: String) -> Dictionary:
 static func ricochet_shot(name: String) -> Dictionary:
 	return {"name": name, "kind": "ricochet_shot", "reach": 7.0, "speed": 12.0, "distance": 18.0,
 		"max_bounces": RICOCHET_BOUNCES_DEFAULT}
+
+
+# 命中した相手の位置から近くの敵へ飛ぶ弾の初期値。
+static func chain_shot(name: String) -> Dictionary:
+	return {"name": name, "kind": "chain_shot", "reach": 7.0, "speed": 8.0, "distance": 13.0,
+		"hop_range": 4.0, "max_hops": CHAIN_HOPS_DEFAULT}
 
 
 # 対象のいた位置で円が広がる技の初期値。
@@ -69,6 +77,8 @@ static func native_method(kind: String, pulse_count := 1) -> StringName:
 			return &"get_piercing_shots"
 		"ricochet_shot":
 			return &"get_ricochet_shots"
+		"chain_shot":
+			return &"get_chain_shots"
 		"area_burst":
 			return &"set_area_burst_repeat" if pulse_count > 1 else &"get_area_bursts"
 		"summon_wave":
@@ -103,6 +113,10 @@ static func valid(value: Variant) -> bool:
 		"ricochet_shot":
 			return _valid_projectile(value) and _whole_within(value.get("max_bounces", RICOCHET_BOUNCES_DEFAULT),
 				0, RICOCHET_BOUNCES_MAX)
+		"chain_shot":
+			return _valid_projectile(value) and _within(value.get("hop_range"), 0.05,
+				minf(20.0, float(value.distance))) and _whole_within(value.get("max_hops", CHAIN_HOPS_DEFAULT),
+				0, CHAIN_HOPS_MAX)
 		"area_burst":
 			return _within(value.get("radius"), 0.05, 8.0) and _within(value.get("windup"), 0.01, 10.0) \
 				and _whole_within(value.get("pulse_count", 1), 1, PULSE_COUNT_MAX) \
@@ -148,6 +162,7 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	copy.erase("homing_shot")
 	copy.erase("piercing_shot")
 	copy.erase("ricochet_shot")
+	copy.erase("chain_shot")
 	copy.erase("ally_heal")
 	copy.erase("on_hit_effect")
 	if accepts_on_hit(skill.kind) and not String(skill.get("on_hit_effect", "")).is_empty():
@@ -165,6 +180,9 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 		"ricochet_shot":
 			copy["ricochet_shot"] = {"speed": skill.speed, "distance": skill.distance,
 				"max_bounces": int(skill.get("max_bounces", RICOCHET_BOUNCES_DEFAULT))}
+		"chain_shot":
+			copy["chain_shot"] = {"speed": skill.speed, "distance": skill.distance,
+				"hop_range": skill.hop_range, "max_hops": int(skill.get("max_hops", CHAIN_HOPS_DEFAULT))}
 		"area_burst":
 			var circle := {"radius": skill.radius, "windup": skill.windup}
 			var pulse_count := int(skill.get("pulse_count", 1))

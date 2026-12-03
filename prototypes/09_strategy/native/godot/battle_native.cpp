@@ -54,6 +54,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
 	ClassDB::bind_method(D_METHOD("get_piercing_shots"), &BattleNative::get_piercing_shots);
 	ClassDB::bind_method(D_METHOD("get_ricochet_shots"), &BattleNative::get_ricochet_shots);
+	ClassDB::bind_method(D_METHOD("get_chain_shots"), &BattleNative::get_chain_shots);
 	ClassDB::bind_method(D_METHOD("get_heal_events"), &BattleNative::get_heal_events);
 	ClassDB::bind_method(D_METHOD("get_area_bursts"), &BattleNative::get_area_bursts);
 	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
@@ -260,6 +261,22 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			}
 		}
 	}
+	const Variant chain_value = t.get("chain_shot", Variant());
+	if (u.ranged && chain_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary chain = chain_value;
+		const float speed = (float)chain.get("speed", 0);
+		const float distance = (float)chain.get("distance", 0);
+		const float hop_range = (float)chain.get("hop_range", 0);
+		const Variant limit = chain.get("max_hops", 2);
+		if (limit.get_type() == Variant::INT || limit.get_type() == Variant::FLOAT) {
+			const double hops = (double)limit;
+			if (speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f &&
+					hop_range >= 0.05f && hop_range <= 20.0f && hop_range <= distance &&
+					hops >= 0 && hops <= vx::CHAIN_SHOT_MAX_HOPS && hops == std::floor(hops)) {
+				u.chain = {speed, distance, hop_range, (int)hops};
+			}
+		}
+	}
 	const Variant area_value = t.get("area_burst", Variant());
 	if (u.ranged && area_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary area = area_value;
@@ -376,6 +393,23 @@ PackedFloat32Array BattleNative::get_ricochet_shots() const {
 		*out++ = (float)shot.y;
 		*out++ = shot.direction.x;
 		*out++ = shot.direction.y;
+	}
+	return result;
+}
+
+// 発射者、現在の対象、位置、連鎖の番号、現在の飛距離の残りで一件。
+PackedFloat32Array BattleNative::get_chain_shots() const {
+	const auto &shots = battle.chain_shots();
+	PackedFloat32Array result;
+	result.resize(shots.size() * 6);
+	float *out = result.ptrw();
+	for (const vx::ChainShot &shot : shots) {
+		*out++ = (float)shot.source;
+		*out++ = (float)shot.target;
+		*out++ = shot.pos.x;
+		*out++ = shot.pos.y;
+		*out++ = (float)shot.hop_index;
+		*out++ = shot.left;
 	}
 	return result;
 }
