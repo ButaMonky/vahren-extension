@@ -6,6 +6,7 @@ const Retarget := preload("res://scripts/editor/motion_clip_retarget.gd")
 const MotionIk := preload("res://scripts/motion_ik.gd")
 const Canvas := preload("res://scripts/editor/motion_rig_canvas.gd")
 const Samples := "res://library/共通/motions/workshop_spearman/motion.json"
+const INSPECTOR_PREFS := "user://motion-maker-inspector.cfg"
 const CLIPS := {"idle": "待機", "walk": "歩き", "spear": "槍突き"}
 const MESH_PIN_NAMES := {"0":"左上", "1":"上中央", "2":"右上", "3":"左中央", "4":"中央", "5":"右中央",
 	"6":"左下", "7":"下中央", "8":"右下"}
@@ -69,6 +70,8 @@ var _part_locked: Dictionary = {}
 var _updating_parts := false
 var _canvas: Control
 var _inspector: VBoxContainer
+var _inspector_group: VBoxContainer
+var _inspector_prefs := ConfigFile.new()
 var _bottom: VBoxContainer
 var _timeline: Control
 var _clock: Label
@@ -111,15 +114,27 @@ func setup(editor: Node) -> void:
 	_button(_toolbar, "保存", save_current)
 	_button(_toolbar, "名前を付けて保存…", _choose_save)
 	_button(_toolbar, "見本を開く", func(): _discard_then(_load_draft.bind(Samples, true)))
-	_button(_toolbar, "試験戦闘で確認", func(): editor._test_motion_battle({"data": draft, "path": document_path}))
 	_button(_toolbar, "シート書き出し…", _open_atlas).name = "MotionAtlasOpen"
-	_button(_toolbar, "左右の骨を指定…", _open_mirror_pairs).name = "MotionMirrorPairs"
+
+	_toolbar_divider(&"MotionToolbarFileDivider")
+	_label(_toolbar, "編集")
 	_phase = _choices(_toolbar, {"setup": "組み立て", "motion": "動き"}, "setup", _change_phase)
 	_phase.name = "MotionEditPhase"
-	_choices(_toolbar, {"near": "手前向き", "far": "奥向き"}, "near", _change_facing)
+	_phase.tooltip_text = "骨と画像の組み立て、または時間軸で動きを編集します。"
+	_label(_toolbar, "向き")
+	var direction := _choices(_toolbar, {"near": "手前", "far": "奥"}, "near", _change_facing)
+	direction.name = "MotionFacingPicker"
+	direction.tooltip_text = "手前向きと奥向きの下見を切り替えます。"
 	_expression_picker = _add_variant_picker("expressions")
+	_expression_picker.name = "MotionExpressionPicker"
 	_mouth_picker = _add_variant_picker("mouths")
 	_mouth_picker.name = "MotionMouthPicker"
+
+	_toolbar_divider(&"MotionToolbarToolDivider")
+	_button(_toolbar, "左右の骨を指定…", _open_mirror_pairs).name = "MotionMirrorPairs"
+	for table: String in IMAGE_VARIANTS:
+		_button(_toolbar, "%sを追加…" % IMAGE_VARIANTS[table], _name_image_variant.bind(table))
+	_button(_toolbar, "試験戦闘で確認", func(): editor._test_motion_battle({"data": draft, "path": document_path}))
 	_status = Label.new()
 	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -163,6 +178,7 @@ func setup(editor: Node) -> void:
 	_inspector = VBoxContainer.new()
 	_inspector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_inspector)
+	_inspector_prefs.load(INSPECTOR_PREFS)
 
 	_bottom = VBoxContainer.new()
 	add_child(_bottom)
@@ -1018,6 +1034,13 @@ func _select_clip(id: String) -> void:
 	_batch_problem = ""
 	_rebuild()
 
+# ファイル操作、下見の選択欄、道具の境目を示す。
+func _toolbar_divider(node_id: StringName) -> void:
+	var divider := VSeparator.new()
+	divider.name = node_id
+	divider.custom_minimum_size.x = 10
+	_toolbar.add_child(divider)
+
 func _label(container: Control, caption: String) -> Label:
 	var label := Label.new()
 	label.text = caption
@@ -1135,12 +1158,12 @@ func _tree_selected() -> void:
 # 各枠の名前、単位と値を並べる。
 func _row(caption: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
-	_inspector.add_child(row)
+	_inspector_group.add_child(row)
 	var label := _label(row, caption)
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return row
 
-func _text(caption: String, value: String, callback: Callable) -> void:
+func _text(caption: String, value: String, callback: Callable) -> LineEdit:
 	var field := LineEdit.new()
 	field.custom_minimum_size.x = 160
 	field.text = value
@@ -1149,6 +1172,7 @@ func _text(caption: String, value: String, callback: Callable) -> void:
 		field.release_focus())
 	field.focus_exited.connect(func(): callback.call(field.text))
 	_row(caption).add_child(field)
+	return field
 
 func _number(caption: String, value: float, callback: Callable, low := -4096.0, high := 4096.0, step := 0.1) -> SpinBox:
 	var field := SpinBox.new()
@@ -1168,7 +1192,33 @@ func _toggle(caption: String, value: bool, callback: Callable) -> CheckButton:
 	_row(caption).add_child(check)
 	return check
 
-# リストやキャンバスから選んだ項目の編集欄を組み立て直す。
+# 開閉だけを個人用の表示設定に記録し、作品と取り消し履歴を保つ。
+func _inspector_section(id: String, caption: String, default_open := false) -> void:
+	var header := Button.new()
+	header.name = "MotionInspectorHeader_" + id
+	header.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	header.toggle_mode = true
+	_inspector.add_child(header)
+	var body := VBoxContainer.new()
+	body.name = "MotionInspectorBody_" + id
+	_inspector.add_child(body)
+	_inspector_group = body
+	var expanded: bool = _inspector_prefs.get_value("sections", id, default_open) == true
+	header.set_pressed_no_signal(expanded)
+	_show_inspector_section(expanded, header, body, caption)
+	header.toggled.connect(_toggle_inspector_section.bind(id, header, body, caption))
+
+func _show_inspector_section(expanded: bool, header: Button, body: VBoxContainer, caption: String) -> void:
+	header.text = ("▾  " if expanded else "▸  ") + caption
+	header.tooltip_text = "たたむ" if expanded else "開く"
+	body.visible = expanded
+
+func _toggle_inspector_section(expanded: bool, id: String, header: Button, body: VBoxContainer, caption: String) -> void:
+	_show_inspector_section(expanded, header, body, caption)
+	_inspector_prefs.set_value("sections", id, expanded)
+	_inspector_prefs.save(INSPECTOR_PREFS)
+
+# リストやキャンバスから選んだ項目に応じて、関係のあるまとまりを表示する。
 func _rebuild_fields() -> void:
 	_finish_mesh_weight_drag()
 	_ik_controls.clear()
@@ -1176,53 +1226,64 @@ func _rebuild_fields() -> void:
 	for child in _inspector.get_children():
 		_inspector.remove_child(child)
 		child.queue_free()
+	_inspector_section("works", "作品", true)
+	_text("作品名", str(draft.name), _write.bind(draft, "name")).name = "MotionWorkName"
 	var part := _record(draft.parts, part_id)
 	if not part.is_empty() and not part_editable(part_id):
-		_label(_inspector, "%s（画像を固定中）" % part.name)
+		_inspector_section("part", "選んだパーツ", true)
+		_label(_inspector_group, "%s（画像を固定中）" % part.name)
+	elif not part.is_empty():
 		if moving:
-			_motion_fields()
-		return
-	if not part.is_empty():
+			if part.has("mesh") or part.has("mesh_topology"):
+				_inspector_section("deform", "変形（四隅・格子・ピン）")
+				if part.has("mesh"):
+					_mesh_binding_fields(part)
+				else:
+					_topology_button(part)
+				_weight_brush_button(part)
+		else:
+			_rebuild_part_fields(part)
+		_inspector_section("angle", "角度補正")
 		_angle_controls(part)
 	if moving:
-		if part.has("mesh"):
-			_label(_inspector, "画像パーツのピン")
-			_mesh_binding_fields(part)
-		elif part.has("mesh_topology"):
-			_topology_button(part)
-		if part.has("mesh") or part.has("mesh_topology"):
-			_weight_brush_button(part)
+		_inspector_group = _inspector
 		_motion_fields()
-		return
-	_text("作品名", str(draft.name), _write.bind(draft, "name"))
-	if not part.is_empty():
-		_label(_inspector, "画像パーツ")
-		_text("名前", str(part.name), _write_name.bind(part))
-		_choices(_row("骨"), _bone_options(), str(part.bone), _assign_bone.bind(part))
-		if not part.has("mesh_topology"):
-			_corner_fields(part)
-			_mesh_fields(part)
-		_topology_button(part)
-		if part.has("mesh") or part.has("mesh_topology"):
-			_weight_brush_button(part)
-		_part_image_fields(part)
-		_variant_image_fields(part)
-		_number("ずれ X（px）", float(part.get("x", 0)), _write.bind(part, "x"))
-		_number("ずれ Y（px）", float(part.get("y", 0)), _write.bind(part, "y"))
-		var slot := Rig.part_image_slot(part, facing)
-		var pivot: Array = part.get("pivot_" + slot, part.get("pivot", [0, 0]))
-		var axis_min := minf(-4096, minf(pivot[0], pivot[1]))
-		var axis_max := maxf(4096, maxf(pivot[0], pivot[1]))
-		_number("軸 X（px）", float(pivot[0]), _write_part_anchor_component.bind(part, slot, 0), axis_min, axis_max, 0.01)
-		_number("軸 Y（px）", float(pivot[1]), _write_part_anchor_component.bind(part, slot, 1), axis_min, axis_max, 0.01)
-		_number("描く順・手前向き", int(part.order_near), _write_int.bind(part, "order_near"), -1000, 1000, 1)
-		_number("描く順・奥向き", int(part.order_far), _write_int.bind(part, "order_far"), -1000, 1000, 1)
-		_label(_inspector, "絵を重ねる順は、小さい番号から。")
-		return
-	var bone := _record(draft.bones, bone_id)
-	if bone.is_empty():
-		return
-	_label(_inspector, "骨の軸")
+	elif part.is_empty():
+		var bone := _record(draft.bones, bone_id)
+		if not bone.is_empty():
+			_rebuild_bone_fields(bone)
+
+# 絵を組み立てるときの設定を、変形・素材・重ね順で分ける。
+func _rebuild_part_fields(part: Dictionary) -> void:
+	_inspector_section("part", "選んだパーツ", true)
+	_text("名前", str(part.name), _write_name.bind(part))
+	_choices(_row("骨"), _bone_options(), str(part.bone), _assign_bone.bind(part))
+	_inspector_section("deform", "変形（四隅・格子・ピン）")
+	if not part.has("mesh_topology"):
+		_corner_fields(part)
+		_mesh_fields(part)
+	_topology_button(part)
+	if part.has("mesh") or part.has("mesh_topology"):
+		_weight_brush_button(part)
+	_inspector_section("art", "絵（画像・ずれ・軸）")
+	_part_image_fields(part)
+	_variant_image_fields(part)
+	_number("ずれ X（px）", float(part.get("x", 0)), _write.bind(part, "x"))
+	_number("ずれ Y（px）", float(part.get("y", 0)), _write.bind(part, "y"))
+	var slot := Rig.part_image_slot(part, facing)
+	var pivot: Array = part.get("pivot_" + slot, part.get("pivot", [0, 0]))
+	var axis_min := minf(-4096, minf(pivot[0], pivot[1]))
+	var axis_max := maxf(4096, maxf(pivot[0], pivot[1]))
+	_number("軸 X（px）", float(pivot[0]), _write_part_anchor_component.bind(part, slot, 0), axis_min, axis_max, 0.01)
+	_number("軸 Y（px）", float(pivot[1]), _write_part_anchor_component.bind(part, slot, 1), axis_min, axis_max, 0.01)
+	_inspector_section("order", "描く順")
+	_number("描く順・手前向き", int(part.order_near), _write_int.bind(part, "order_near"), -1000, 1000, 1)
+	_number("描く順・奥向き", int(part.order_far), _write_int.bind(part, "order_far"), -1000, 1000, 1)
+	_label(_inspector_group, "絵を重ねる順は、小さい番号から。")
+
+# 骨を選んだときに、親子関係と基準姿勢を編集する。
+func _rebuild_bone_fields(bone: Dictionary) -> void:
+	_inspector_section("bone", "選んだ骨", true)
 	_text("名前", str(bone.name), _write_name.bind(bone))
 	var keep_rest := _toggle("基準の姿勢を保つ", _keep_rest_on_reparent, _toggle_keep_rest_on_reparent)
 	keep_rest.name = &"MotionBoneKeepRest"
@@ -1244,7 +1305,7 @@ func _rebuild_fields() -> void:
 		_number(str(PROPS[key]), value, _write.bind(bone, key), minf(value, 0.01 if scale else -4096.0),
 			maxf(value, 100.0 if scale else 4096.0), 0.01 if scale else 0.1)
 	_joint_limit_fields(bone)
-	_label(_inspector, "絵の十字をドラッグして骨の軸を移動。")
+	_label(_inspector_group, "絵の十字をドラッグして骨の軸を移動。")
 
 # 手足を目標へ動かすときの範囲を、回転キーと同じ親基準の角度で設定する。
 func _joint_limit_fields(bone: Dictionary) -> void:
@@ -1257,7 +1318,7 @@ func _joint_limit_fields(bone: Dictionary) -> void:
 		return
 	var lower: float = bone.limit_min_deg
 	var upper: float = bone.limit_max_deg
-	_label(_inspector, "手先・足先でポーズを作るときの\n親の骨を基準にした回転角です。")
+	_label(_inspector_group, "手先・足先でポーズを作るときの\n親の骨を基準にした回転角です。")
 	var min_field := _number("最小角（度）", lower, _write.bind(bone, "limit_min_deg"), minf(-4096.0, lower), upper)
 	var max_field := _number("最大角（度）", upper, _write.bind(bone, "limit_max_deg"), lower, maxf(4096.0, upper))
 	min_field.name = "JointLimitMin"
@@ -1527,9 +1588,9 @@ func _angle_controls(part: Dictionary) -> void:
 		targets[str(i)] = "頂点 %d" % (i + 1)
 	var target := _choices(_row("角度補正の対象"), targets, str(_angle_target), _select_angle_target)
 	target.name = "MotionAngleTarget"
-	_button(_inspector, "角度補正の曲線…", _open_angle_correction).name = "MotionAngleEdit"
+	_button(_inspector_group, "角度補正の曲線…", _open_angle_correction).name = "MotionAngleEdit"
 	_toggle("下見に角度補正を反映", _angle_preview, _set_angle_preview).name = "MotionAnglePreview"
-	_angle_readout = _label(_inspector, "")
+	_angle_readout = _label(_inspector_group, "")
 	_angle_readout.name = "MotionAngleReadout"
 	_angle_readout.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
@@ -1751,7 +1812,7 @@ class AngleCorrectionDialog extends ConfirmationDialog:
 
 func _topology_button(part: Dictionary) -> void:
 	var label := "頂点と面を編集…" if part.has("mesh_topology") else "頂点と面を作る…"
-	_button(_inspector, label, _open_topology.bind(part.id)).name = "MotionTopologyOpen"
+	_button(_inspector_group, label, _open_topology.bind(part.id)).name = "MotionTopologyOpen"
 
 
 func _open_topology(id: String) -> void:
@@ -1792,7 +1853,7 @@ func _store_topology(id: String, topology: Dictionary) -> bool:
 
 
 func _weight_brush_button(part: Dictionary) -> void:
-	_button(_inspector, "骨の重みを塗る…", _open_weight_brush.bind(part.id)).name = "MotionWeightBrushOpen"
+	_button(_inspector_group, "骨の重みを塗る…", _open_weight_brush.bind(part.id)).name = "MotionWeightBrushOpen"
 
 
 func _open_weight_brush(id: String) -> void:
@@ -2349,16 +2410,16 @@ func _part_image_fields(part: Dictionary) -> void:
 	var id: String = part.id
 	var slot := Rig.part_image_slot(part, facing)
 	var image_key := "image_far" if slot == "far" else "image"
-	var preview := _button(_inspector, "画像を見ながら支点を合わせる…",
+	var preview := _button(_inspector_group, "画像を見ながら支点を合わせる…",
 		_preview_part_anchor.bind(str(part.get(image_key, "")), id, slot))
 	preview.name = "MotionPartAnchor"
 	preview.disabled = str(part.get(image_key, "")).is_empty()
 	var row := HBoxContainer.new()
-	_inspector.add_child(row)
+	_inspector_group.add_child(row)
 	_button(row, "手前の PNG…", _choose_part_image.bind(id, "near")).name = "MotionPartReplaceNear"
 	_button(row, "奥の PNG…", _choose_part_image.bind(id, "far")).name = "MotionPartReplaceFar"
 	if not str(part.get(image_key, "")).is_empty():
-		var current := _label(_inspector, "%sの絵  %s" % ["奥" if slot == "far" else "手前", str(part[image_key]).get_file()])
+		var current := _label(_inspector_group, "%sの絵  %s" % ["奥" if slot == "far" else "手前", str(part[image_key]).get_file()])
 		current.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 
 
@@ -2463,14 +2524,17 @@ func _write_part_anchor_component(value: float, part: Dictionary, slot: String, 
 # 表情と口の形は別々の名前で、同じように選んで下見できる。
 func _add_variant_picker(table: String) -> OptionButton:
 	var caption: String = IMAGE_VARIANTS[table]
+	_label(_toolbar, caption)
 	var picker := OptionButton.new()
+	picker.custom_minimum_size.x = 78
+	picker.fit_to_longest_item = false
+	picker.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	picker.tooltip_text = "下見する" + caption
 	picker.item_selected.connect(func(index: int):
 		_select_image_variant(table, picker.get_item_metadata(index))
 		_rebuild_fields()
 		_refresh())
 	_toolbar.add_child(picker)
-	_button(_toolbar, caption + "を追加…", _name_image_variant.bind(table))
 	return picker
 
 
@@ -2523,13 +2587,12 @@ func _sync_variant_picker(picker: OptionButton, table: String) -> void:
 	if not options.has(id):
 		id = ""
 		_select_image_variant(table, id)
-	var caption: String = IMAGE_VARIANTS[table]
 	picker.clear()
-	picker.add_item(caption + "：基本")
+	picker.add_item("基本")
 	picker.set_item_metadata(0, "")
 	for variant_id: String in options:
 		var index := picker.item_count
-		picker.add_item(caption + "：" + variant_id)
+		picker.add_item(variant_id)
 		picker.set_item_metadata(index, variant_id)
 		if variant_id == id:
 			picker.select(index)
@@ -2543,11 +2606,11 @@ func _variant_image_fields(part: Dictionary) -> void:
 			continue
 		var photos: Dictionary = draft[table][id]
 		var caption: String = IMAGE_VARIANTS[table]
-		_label(_inspector, "%s「%s」  %s" % [caption, id, String(photos.get(part.id, "")).get_file()])
-		_button(_inspector, caption + "の PNG を選ぶ…", _choose_variant_image.bind(table, id, part.id))
+		_label(_inspector_group, "%s「%s」  %s" % [caption, id, String(photos.get(part.id, "")).get_file()])
+		_button(_inspector_group, caption + "の PNG を選ぶ…", _choose_variant_image.bind(table, id, part.id))
 		if photos.has(part.id):
 			var remove := "この差し替えを外す" if table == "expressions" else "口の差し替えを外す"
-			_button(_inspector, remove, _clear_variant_image.bind(table, id, part.id))
+			_button(_inspector_group, remove, _clear_variant_image.bind(table, id, part.id))
 
 
 func _choose_variant_image(table: String, id: String, part: String) -> void:
@@ -2737,18 +2800,18 @@ func _ik_fields() -> void:
 	var bend := _choices(_row("ひじ・ひざの曲がる側"), {"1": "時計回り側", "-1": "反時計回り側"},
 		str(_ik_bend), _set_ik_bend)
 	bend.name = "MotionIkBend"
-	var note := _label(_inspector, "")
+	var note := _label(_inspector_group, "")
 	note.name = "MotionIkNotice"
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_ik_controls["note"] = note
-	var apply := _button(_inspector, "姿勢を回転キーに記録", _apply_ik)
+	var apply := _button(_inspector_group, "姿勢を回転キーに記録", _apply_ik)
 	apply.name = "MotionIkApply"
 	apply.tooltip_text = "上腕と前腕など、手前にある二本の回転を今の時刻に記録します"
 	_ik_controls["apply"] = apply
-	var lock := _button(_inspector, "区間の足先を固定", _apply_foot_lock)
+	var lock := _button(_inspector_group, "区間の足先を固定", _apply_foot_lock)
 	lock.name = "MotionFootLockApply"
 	lock.tooltip_text = "時間軸の始点にある足先の位置を終点まで保ち、二本の回転キーを記録します"
-	var lock_note := _label(_inspector, "")
+	var lock_note := _label(_inspector_group, "")
 	lock_note.name = "MotionFootLockNotice"
 	lock_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_ik_controls["foot_lock_notice"] = lock_note
@@ -2874,15 +2937,15 @@ func _apply_foot_lock() -> void:
 # 動きのプロパティごとに独立したキーと、キーから次までの補間を編集する。
 func _motion_fields() -> void:
 	var clip := current_clip()
-	_label(_inspector, str(CLIPS.get(clip_id, clip_id)))
+	_label(_inspector_group, str(CLIPS.get(clip_id, clip_id)))
 	var reuse := HBoxContainer.new()
-	_inspector.add_child(reuse)
+	_inspector_group.add_child(reuse)
 	var duplicate := _button(reuse, "動きを複製…", _open_clip_copy)
 	duplicate.name = "MotionClipCopy"
 	duplicate.disabled = clip.is_empty()
 	_button(reuse, "別の作品から移す…", _choose_clip_source).name = "MotionClipImport"
 	if clip.is_empty():
-		_button(_inspector, "動きを作る", _add_clip)
+		_button(_inspector_group, "動きを作る", _add_clip)
 		return
 	_number("長さ（秒）", length_seconds(), _change_duration, _required_duration(), 60, 0.01).name = "MotionClipDuration"
 	_toggle("くり返し", bool(clip.get("loop", false)), _write.bind(clip, "loop"))
@@ -2899,14 +2962,14 @@ func _motion_fields() -> void:
 		props["extension"] = "槍の伸び"
 	_choices(_row("編集する値"), props, property, select_property)
 	var keys := lane_keys(property)
-	_button(_inspector, "再生位置にキーを追加", _add_key).disabled = bone_id.is_empty() and property != "extension"
+	_button(_inspector_group, "再生位置にキーを追加", _add_key).disabled = bone_id.is_empty() and property != "extension"
 	if key_index >= 0 and key_index < keys.size():
 		var key: Array = keys[key_index]
 		var low := 0.0 if key_index == 0 else float(keys[key_index - 1][0]) + 0.001
 		var high := length_seconds() if key_index + 1 == keys.size() else float(keys[key_index + 1][0]) - 0.001
 		_number("キーの位置（秒）", float(key[0]), _move_key.bind(key), low, high, 0.001)
 		_number("値", float(key[1]), _write_component.bind(key, 1), 0.0 if property == "extension" else (-4096.0 if not property.begins_with("scale") else 0.01), 1.0 if property == "extension" else 4096.0, 0.01)
-		_button(_inspector, "キーを削除", _remove_key).disabled = property == "extension" and keys.size() == 1
+		_button(_inspector_group, "キーを削除", _remove_key).disabled = property == "extension" and keys.size() == 1
 		if key_index + 1 < keys.size():
 			var ease := Ease.new()
 			ease.set_segment(str(key[2]) if key.size() > 2 else "linear", key[3] if key.size() > 3 else null)
@@ -2914,11 +2977,11 @@ func _motion_fields() -> void:
 			ease.edit_started.connect(begin_edit)
 			ease.changed.connect(_change_ease.bind(key))
 			ease.edit_finished.connect(end_edit)
-			_inspector.add_child(ease)
+			_inspector_group.add_child(ease)
 	if not clip.has("spear"):
 		return
 	var spear: Dictionary = clip.spear
-	_label(_inspector, "槍先の移動範囲")
+	_label(_inspector_group, "槍先の移動範囲")
 	_choices(_row("取り付け先の骨"), _bone_options(), str(spear.bone), _write.bind(spear, "bone"))
 	var art := {"": "なし"}
 	for part: Dictionary in draft.parts:
@@ -2932,12 +2995,12 @@ func _motion_fields() -> void:
 	_number("終点 Y（足元から）", float(spear.to[1]), _write_component.bind(spear.to, 1))
 	_number("判定の始め（秒）", float(spear.hit_start), _set_hit_time.bind(spear, "hit_start"), 0.0, float(spear.hit_end), 0.01)
 	_number("判定の終わり（秒）", float(spear.hit_end), _set_hit_time.bind(spear, "hit_end"), float(spear.hit_start), length_seconds(), 0.01)
-	_label(_inspector, "青い始点と金色の終点は画面でも移動できます。")
+	_label(_inspector_group, "青い始点と金色の終点は画面でも移動できます。")
 
 # 動きの今の時刻にだけ位置・回転・拡縮のキーを置く。
 func _mirror_fields() -> void:
 	var row := HFlowContainer.new()
-	_inspector.add_child(row)
+	_inspector_group.add_child(row)
 	var available: bool = not draft.get("mirror_pairs", []).is_empty()
 	var choices := [
 		["左から右", "MotionMirrorLeftToRight", "left_to_right"],
@@ -2949,7 +3012,7 @@ func _mirror_fields() -> void:
 		button.name = spec[1]
 		button.disabled = not available
 		button.tooltip_text = "対応する骨の姿勢を現在の時刻へ記録します。"
-	_mirror_notice = _label(_inspector, "ルート骨を通る縦軸で姿勢を写します。" if available else "「左右の骨を指定…」で組を作れます。")
+	_mirror_notice = _label(_inspector_group, "ルート骨を通る縦軸で姿勢を写します。" if available else "「左右の骨を指定…」で組を作れます。")
 	_mirror_notice.name = "MotionMirrorNotice"
 	_mirror_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
@@ -3029,7 +3092,7 @@ func _saved_pose_fields() -> void:
 	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 	var actions := HFlowContainer.new()
-	_inspector.add_child(actions)
+	_inspector_group.add_child(actions)
 	_button(actions, "今の姿勢を登録…", _name_saved_pose).name = "MotionPoseRegister"
 	var import_button := _button(actions, "別作品から移す…", _choose_pose_source)
 	import_button.name = "MotionPoseImport"
@@ -3043,7 +3106,7 @@ func _saved_pose_fields() -> void:
 	var whole := _button(actions, "全身へ貼る", _apply_saved_pose.bind(false))
 	whole.name = "MotionPoseApplyAll"
 	whole.disabled = library.is_empty()
-	_pose_notice = _label(_inspector, "")
+	_pose_notice = _label(_inspector_group, "")
 	_pose_notice.name = "MotionPoseNotice"
 	_pose_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
