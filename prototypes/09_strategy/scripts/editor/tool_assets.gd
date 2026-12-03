@@ -159,7 +159,15 @@ func undo_settings(redo: bool) -> void:
 
 
 func build_options(box: VBoxContainer) -> void:
-	box.add_child(editor.make_note("素材ライブラリ（%s）に、世界ごとに素材をまとめます。ここに入れた素材は、どの地図・どのシナリオからも使えます" % ProjectSettings.globalize_path(Library.root_dir())))
+	# 長い絶対パスは末尾だけ見せ、全体はツールチップで見られるようにする。
+	var library_path := ProjectSettings.globalize_path(Library.root_dir())
+	var parts := library_path.rstrip("/").split("/")
+	var short := "…/" + "/".join(parts.slice(maxi(parts.size() - 2, 0))) if parts.size() > 2 else library_path
+	var library_note: Label = editor.make_note("素材ライブラリ（%s）に、世界ごとに素材をまとめます。ここに入れた素材は、どの地図・どのシナリオからも使えます" % short)
+	library_note.name = "AssetLibraryNote"
+	library_note.tooltip_text = library_path
+	library_note.mouse_filter = Control.MOUSE_FILTER_PASS
+	box.add_child(library_note)
 	box.add_child(editor.make_label("世界"))
 	var row := HBoxContainer.new()
 	var ob := OptionButton.new()
@@ -351,9 +359,13 @@ func _object_props(box: VBoxContainer, lib: Dictionary, id: String, refresh: Cal
 	else:
 		var fr := HBoxContainer.new()
 		var fx := preload("number_slider.gd").new()
+		fx.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fx.custom_minimum_size.x = 80
 		fx.max_value = 999
 		fx.value = float(def["foot"][0])
 		var fy := preload("number_slider.gd").new()
+		fy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fy.custom_minimum_size.x = 80
 		fy.max_value = 999
 		fy.value = float(def["foot"][1])
 		_save_number(fx, func(v: int) -> void: save.call({"foot": [v, def.foot[1]]}))
@@ -364,9 +376,13 @@ func _object_props(box: VBoxContainer, lib: Dictionary, id: String, refresh: Cal
 		box.add_child(editor.make_note("足元の点：絵の中で、土台（マスのひし形）の中心に来る点（左上から何ピクセル）"))
 	var sr := HBoxContainer.new()
 	var sw := preload("number_slider.gd").new()
+	sw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sw.custom_minimum_size.x = 80
 	sw.min_value = 1
 	sw.max_value = 8
 	var sh := preload("number_slider.gd").new()
+	sh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sh.custom_minimum_size.x = 80
 	sh.min_value = 1
 	sh.max_value = 8
 	var cells: Array = def.get("cells", [[0, 0]])

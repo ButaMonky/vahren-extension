@@ -3501,10 +3501,13 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 	_map_space.resized.connect(_refresh_zoom_limits)
 	_inspector = PanelContainer.new()
 	_inspector.name = "Inspector"
-	_inspector.custom_minimum_size.x = INSPECTOR_W
+	_inspector.custom_minimum_size.x = _saved_inspector_width()
 	_inspector.add_theme_stylebox_override("panel", side_style)
+	middle.add_child(_make_inspector_grip())
 	middle.add_child(_inspector)
 	var scroll := ScrollContainer.new()
+	# 横には流さず、欄の幅に合わせて折り返す（右で切れないようにする）。
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_inspector.add_child(scroll)
 	_options = VBoxContainer.new()
 	_options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3627,6 +3630,58 @@ func make_label(s: String) -> Label:
 	l.text = s
 	l.add_theme_color_override("font_color", Color(0.85, 0.9, 1.0))
 	return l
+
+
+# 右の設定の欄の幅は、左端の区切りをドラッグして変えられ、次に開いたときも同じ幅にする。
+const INSPECTOR_SETTINGS := "user://editor_layout.cfg"
+const INSPECTOR_MIN_W := 320.0
+const INSPECTOR_MAX_W := 760.0
+
+
+func _saved_inspector_width() -> float:
+	var stored := ConfigFile.new()
+	stored.load(INSPECTOR_SETTINGS)
+	return clampf(float(stored.get_value("inspector", "width", INSPECTOR_W)), INSPECTOR_MIN_W, INSPECTOR_MAX_W)
+
+
+func set_inspector_width(width: float, remember := true) -> void:
+	_inspector.custom_minimum_size.x = clampf(width, INSPECTOR_MIN_W, INSPECTOR_MAX_W)
+	if remember:
+		var stored := ConfigFile.new()
+		stored.load(INSPECTOR_SETTINGS)
+		stored.set_value("inspector", "width", _inspector.custom_minimum_size.x)
+		stored.save(INSPECTOR_SETTINGS)
+
+
+func _make_inspector_grip() -> Control:
+	var grip := ColorRect.new()
+	grip.name = "InspectorGrip"
+	grip.color = Color(0.2, 0.22, 0.27, 0.95)
+	grip.custom_minimum_size.x = 6
+	grip.mouse_default_cursor_shape = Control.CURSOR_HSIZE
+	grip.tooltip_text = "ドラッグで右の欄の幅を変えます。ダブルクリックで元の幅に戻します。"
+	var dragging := [false]
+	grip.gui_input.connect(func(event: InputEvent) -> void:
+		var button := event as InputEventMouseButton
+		if button != null and button.button_index == MOUSE_BUTTON_LEFT:
+			if button.double_click:
+				set_inspector_width(INSPECTOR_W)
+			dragging[0] = button.pressed
+			if not button.pressed:
+				set_inspector_width(_inspector.custom_minimum_size.x)
+			grip.color = Color(0.45, 0.6, 0.75) if button.pressed else Color(0.2, 0.22, 0.27, 0.95)
+			grip.accept_event()
+		var motion := event as InputEventMouseMotion
+		if motion != null and dragging[0]:
+			set_inspector_width(_inspector.custom_minimum_size.x - motion.relative.x, false)
+			grip.accept_event())
+	grip.mouse_entered.connect(func() -> void:
+		if not dragging[0]:
+			grip.color = Color(0.32, 0.4, 0.5))
+	grip.mouse_exited.connect(func() -> void:
+		if not dragging[0]:
+			grip.color = Color(0.2, 0.22, 0.27, 0.95))
+	return grip
 
 
 func make_note(s: String) -> Label:
