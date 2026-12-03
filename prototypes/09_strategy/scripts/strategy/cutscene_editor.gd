@@ -1188,7 +1188,8 @@ func select_track(i: int) -> void:
 	_show_track_status("")
 	selected = i
 	selected_key = -1
-	channel = _current_channels()[0] if i >= 0 else ""
+	var channels := _current_channels()
+	channel = channels[0] if not channels.is_empty() else ""
 	_rebuild()
 	_sync_timeline()
 
@@ -1740,6 +1741,11 @@ func _rebuild() -> void:
 		_track_settings(track)
 	var names := {}
 	var schema: Dictionary = Cuts.channels_for(track)
+	if schema.is_empty():
+		channel = ""
+		selected_key = -1
+		_sync_preview_bounds()
+		return
 	if not schema.has(channel):
 		channel = schema.keys()[0]
 		selected_key = -1
@@ -1924,10 +1930,30 @@ func _track_settings(track: Dictionary) -> void:
 		_region_effect_settings(track)
 	elif track.kind == Cuts.PARTICLE:
 		_particle_settings(track.emitter)
+	elif track.kind == Cuts.CAMERA_SHAKE:
+		_camera_shake_settings(track)
 	elif track.kind == Cuts.COMPOSITION:
 		_composition_settings(track)
 	if track.kind == "portrait" or track.kind == Cuts.COMPOSITION:
 		_mask_settings(track)
+
+
+# 揺れの入力欄は区間の下に置き、既存のカメラのキーを編集せず重ねる。
+func _camera_shake_settings(track: Dictionary) -> void:
+	var settings: Dictionary = track.get("shake", {})
+	for field_name: String in Cuts.Shake.FIELDS:
+		var spec: Array = Cuts.Shake.FIELDS[field_name]
+		var field := _number(spec[0], settings.get(field_name, Cuts.Shake.DEFAULTS[field_name]), spec[1], spec[2],
+			_set_camera_shake.bind(track, field_name), spec[3])
+		field.name = "StoryShake" + field_name.capitalize()
+	_label("同じ時刻の揺れは足し合わせます。字幕と操作欄の位置は変わりません。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+func _set_camera_shake(value: float, track: Dictionary, field_name: String) -> void:
+	var settings: Dictionary = track.get("shake", {})
+	settings[field_name] = value
+	track.shake = settings
+	_changed("カメラの揺れを変更")
 
 
 # 選んだ帯の種類に関係なく、その場面の全音声の設定を開く。
