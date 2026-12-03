@@ -4,6 +4,14 @@ extends RefCounted
 const Keyframes := preload("res://scripts/keyframes.gd")
 const REGION_GRAYSCALE := "region_grayscale"
 const REGION_DISTORTION := "region_distortion"
+const REGION_GLOW := "region_glow"
+const GLOW_MAX_TRACKS := 4
+const GLOW_FIELDS := {
+	"strength": ["強さ", 0.0, 300.0, 1.0],
+	"radius": ["広がり", 1.0, 96.0, 1.0],
+	"threshold": ["しきい値", 0.0, 100.0, 1.0],
+	"feather": ["縁のぼかし", 0.0, 256.0, 1.0],
+}
 const DISTORTION_MAX_TRACKS := 4
 const DISTORTION_FIELDS := {
 	"amount": ["揺れの幅", 0.0, 96.0, 0.5],
@@ -40,7 +48,7 @@ const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const KINDS := {
 	"background": "背景", "portrait": "立ち絵", "camera": "カメラ", "caption": "文字",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
-	REGION_DISTORTION: "ゆがみ", PARTICLE: "粒子", COMPOSITION: "演出の参照",
+	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", COMPOSITION: "演出の参照",
 }
 const CHANNELS := {
 	"background": {"x": 0.0, "y": 0.0, "scale": 1.0, "opacity": 1.0},
@@ -53,17 +61,19 @@ const CHANNELS := {
 	"effect": {"color": "#FFFFFF00", "opacity": 1.0},
 	REGION_GRAYSCALE: {"strength": 100.0},
 	REGION_DISTORTION: {"amount": 12.0, "wavelength": 80.0, "rate": 0.7, "angle": 0.0, "feather": 24.0},
+	REGION_GLOW: {"strength": 100.0, "radius": 24.0, "threshold": 65.0, "feather": 16.0},
 	PARTICLE: {"x": 960.0, "y": 780.0, "size": 36.0, "opacity": 1.0, "color": "#ffd285ff"},
 }
 const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", "caption": "captions",
 	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions",
-	REGION_DISTORTION: "distortion_regions", PARTICLE: "particles"}
+	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles"}
 const EASINGS := ["linear", "in", "out", "inout", "step", "curve"]
 const STAGE_SIZE := Vector2(1920, 1080)
 const STAGE_RECT_LIMITS := {"x": Vector2(0, STAGE_SIZE.x - 1), "y": Vector2(0, STAGE_SIZE.y - 1),
 	"width": Vector2(1, STAGE_SIZE.x), "height": Vector2(1, STAGE_SIZE.y)}
 const GRAYSCALE_DEFAULT_RECT := {"x": 640.0, "y": 360.0, "width": 640.0, "height": 360.0}
 const DISTORTION_DEFAULT_RECT := GRAYSCALE_DEFAULT_RECT
+const GLOW_DEFAULT_RECT := DISTORTION_DEFAULT_RECT
 const PORTRAIT_FRAME_MODES := {"none": "なし", "inside": "枠内", "open_top": "上にはみ出す"}
 const PORTRAIT_FRAME_DEFAULT := {"mode": "none", "x": 470.0, "y": 210.0, "width": 980.0, "height": 650.0}
 
@@ -88,6 +98,7 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 	var used := {}
 	var grayscale_seen := false
 	var distortion_count := 0
+	var glow_count := 0
 	for track in shot.tracks:
 		if not track is Dictionary or not track.get("id") is String or track.id.is_empty() or used.has(track.id):
 			return "トラックのIDが空か重複しています。"
@@ -114,6 +125,12 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 				return "一部を波で揺らすトラックは、一つの場面に%d本まで使えます。" % DISTORTION_MAX_TRACKS
 			if not track.get("enabled", true) is bool or not _valid_stage_rect(track.get("region")):
 				return "トラック「%s」の波で揺らす範囲を確認してください。" % track.id
+		if kind == REGION_GLOW:
+			glow_count += 1
+			if glow_count > GLOW_MAX_TRACKS:
+				return "発光のトラックは、一つの場面に%d本まで使えます。" % GLOW_MAX_TRACKS
+			if not track.get("enabled", true) is bool or not _valid_stage_rect(track.get("region")):
+				return "トラック「%s」の発光範囲を確認してください。" % track.id
 		if kind == PARTICLE and not _valid_emitter(track.get("emitter")):
 			return "トラック「%s」の粒子の設定を確認してください。" % track.id
 		if kind == COMPOSITION:
@@ -234,8 +251,9 @@ static func _value_matches(prop: String, value: Variant, example: Variant, kind:
 		return _valid_mask_number(prop, value)
 	if kind == COMPOSITION and prop == "opacity":
 		return _num(value) and value >= 0.0 and value <= 1.0
-	if kind == REGION_DISTORTION:
-		var limits: Array = DISTORTION_FIELDS[prop]
+	if kind in [REGION_DISTORTION, REGION_GLOW]:
+		var fields: Dictionary = DISTORTION_FIELDS if kind == REGION_DISTORTION else GLOW_FIELDS
+		var limits: Array = fields[prop]
 		return _num(value) and value >= limits[1] and value <= limits[2]
 	if prop == "size":
 		return _num(value) and value >= PARTICLE_SIZE.x and value <= PARTICLE_SIZE.y
@@ -275,7 +293,7 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 	var duration := float(shot.get("duration", 0))
 	var at := clampf(time, 0.0, duration)
 	var result := {"backgrounds": [], "portraits": [], "captions": [], "audio": [], "effects": [],
-		"grayscale_regions": [], "distortion_regions": [], "particles": [], "compositions": [],
+		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "compositions": [],
 		"camera": CHANNELS.camera.duplicate()}
 	for track: Dictionary in shot.get("tracks", []):
 		var start := float(track.start)
@@ -284,7 +302,7 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 		if at < start or at > end or (at == end and (end < duration or kind == COMPOSITION)):
 			continue
 		var offset := at - start
-		if kind in [REGION_GRAYSCALE, REGION_DISTORTION] and not track.get("enabled", true):
+		if kind in [REGION_GRAYSCALE, REGION_DISTORTION, REGION_GLOW] and not track.get("enabled", true):
 			continue
 		var pose: Dictionary = CHANNELS[kind].duplicate()
 		pose.merge(track.get("properties", {}), true)

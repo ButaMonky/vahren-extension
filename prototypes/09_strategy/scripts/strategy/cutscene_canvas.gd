@@ -4,6 +4,7 @@ extends Control
 const Cuts := preload("cutscene_sample.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
+const Glow := preload("res://shaders/cutscene_region_glow.gdshader")
 const Ripple := preload("res://shaders/cutscene_region_ripple.gdshader")
 const Grayscale := preload("res://shaders/cutscene_region_grayscale.gdshader")
 const LayerMask := preload("res://shaders/cutscene_layer_mask.gdshader")
@@ -21,6 +22,11 @@ var _sounds := {}
 var _playing := {}
 var _ripple_layer: Control
 var _ripples: Array[Dictionary] = []
+var _glow_layer: Control
+var _glow_scene: SubViewport
+var _glow_scene_output: TextureRect
+var _opaque_glow_source := false
+var _glows: Array[Dictionary] = []
 var _grayscale_buffer: BackBufferCopy
 var _grayscale_rect: ColorRect
 var _grayscale_material: ShaderMaterial
@@ -71,6 +77,9 @@ func _ready() -> void:
 	_grayscale_rect.material = _grayscale_material
 	_grayscale_rect.hide()
 	add_child(_grayscale_rect)
+	_glow_layer = Control.new()
+	_glow_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_glow_layer)
 	_captions = Control.new()
 	_captions.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_captions.draw.connect(_draw_captions)
@@ -94,6 +103,7 @@ func present(document: Dictionary) -> void:
 	_textures.clear()
 	_rigs.clear()
 	_sounds.clear()
+	_drop_glow_scene()
 	_sync_compositions([], Vector2i.ZERO)
 	_sync_portrait_outputs([], Vector2i.ZERO, false)
 	_pose = {}
@@ -123,6 +133,8 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 	var children: Array[Dictionary] = []
 	var count := 0
 	if draw_branch:
+		if _has_glow(pose.glow_regions):
+			count += 1
 		for portrait: Dictionary in pose.portraits:
 			var mask: Dictionary = portrait.get("mask", {})
 			if not mask.is_empty() and float(portrait.pose.opacity) > 0.0 and _mask_available(mask):
@@ -155,16 +167,77 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 	_composition_count = frame.count
 	if _particle_texture == null and not _pose.particles.is_empty():
 		_particle_texture = _make_particle_texture()
-	var child_changed := _sync_compositions(frame.children, resolution)
-	var portraits: Array = _pose.portraits
-	var layered := portraits.any(func(portrait: Dictionary) -> bool: return not portrait.get("mask", {}).is_empty())
+	var had_glow := _glow_scene != null
+	var has_glow := _has_glow(_pose.glow_regions)
+	var child_changed := false
+	var portrait_changed := false
+	var layered := false
+	var source_changed := false
+	if has_glow:
+		if not had_glow:
+			_sync_compositions([], resolution)
+			_sync_portrait_outputs([], resolution, false)
+			_glow_scene = _new_composition(resolution)
+			if not _glows.is_empty():
+				_glow_scene.reparent(_glows.back().filter)
+			_glow_scene.get_child(0)._opaque_glow_source = not _inside_composition or _opaque_glow_source
+			_glow_scene_output = _new_output(_glow_scene, _glow_layer)
+			_glow_layer.move_child(_glow_scene_output, 0)
+			_foreground.hide()
+			_ripple_layer.hide()
+			_grayscale_buffer.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
+			_grayscale_rect.hide()
+		source_changed = _render_glow_scene(frame, resolution)
+	else:
+		if had_glow:
+			_drop_glow_scene()
+		child_changed = _sync_compositions(frame.children, resolution)
+		var portraits: Array = _pose.portraits
+		layered = portraits.any(func(portrait: Dictionary) -> bool: return not portrait.get("mask", {}).is_empty())
+		portrait_changed = _sync_portrait_outputs(portraits, resolution, layered)
 	var mask_layout_changed := _has_portrait_masks != layered
 	_has_portrait_masks = layered
-	var portrait_changed := _sync_portrait_outputs(portraits, resolution, layered)
-	if dirty or mask_layout_changed:
+	var layout_changed := had_glow != has_glow or mask_layout_changed
+	if dirty or layout_changed:
 		_refresh_frame()
-	# 子の画素だけ変わるときは合成の描画命令を保ち、必要なビューポートだけ更新する。
-	return dirty or child_changed or portrait_changed or mask_layout_changed
+	if source_changed:
+		for item: Dictionary in _glows:
+			if item.display.visible:
+				item.filter.render_target_update_mode = SubViewport.UPDATE_ONCE
+	# 描いた子画面が変われば、参照している親のビューポートも描き直す。
+	return dirty or child_changed or portrait_changed or source_changed or layout_changed
+
+
+func _has_glow(frames: Array) -> bool:
+	return frames.any(func(frame: Dictionary) -> bool:
+		return float(frame.pose.strength) > 0.0 and float(frame.pose.threshold) < 100.0)
+
+
+# 発光より手前の画面を一度だけ描く。字幕は元の画面で最後に描く。
+func _render_glow_scene(frame: Dictionary, resolution: Vector2i) -> bool:
+	var resized_now := _glow_scene.size != resolution
+	_resize_surface(_glow_scene, resolution)
+	var content := frame.duplicate()
+	var pose: Dictionary = frame.pose.duplicate()
+	pose.glow_regions = []
+	pose.captions = []
+	content.pose = pose
+	var painter = _glow_scene.get_child(0)
+	var changed: bool = painter._apply_frame(content, resolution, resized_now)
+	if changed:
+		_glow_scene.render_target_update_mode = SubViewport.UPDATE_ONCE
+	return changed
+
+
+func _drop_glow_scene() -> void:
+	if _glow_scene == null:
+		return
+	_remove_output(_glow_scene_output)
+	_remove_output(_glow_scene)
+	_glow_scene_output = null
+	_glow_scene = null
+	_foreground.show()
+	_ripple_layer.show()
 
 
 # 音だけが進む時や静止した絵では、GPUに子画面を描き直させない。
@@ -173,7 +246,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 		return true
 	if at != seconds and not pose.particles.is_empty():
 		return true
-	for key: String in ["backgrounds", "portraits", "particles", "effects", "distortion_regions", "grayscale_regions", "captions"]:
+	for key: String in ["backgrounds", "portraits", "particles", "effects", "distortion_regions", "grayscale_regions", "glow_regions", "captions"]:
 		var next: Array = pose[key]
 		var previous: Array = _pose[key]
 		if next.size() != previous.size():
@@ -415,6 +488,9 @@ func _resize_surface(surface: SubViewport, resolution: Vector2i) -> void:
 
 
 func _resize_composition_tree(resolution: Vector2i) -> void:
+	if _glow_scene != null:
+		_resize_surface(_glow_scene, resolution)
+		_glow_scene.get_child(0)._resize_composition_tree(resolution)
 	for entry: Dictionary in _portrait_outputs.values():
 		if entry.surface != null:
 			_resize_surface(entry.surface, resolution)
@@ -433,6 +509,8 @@ func _on_resize() -> void:
 func _refresh_frame() -> void:
 	queue_redraw()
 	if _composition_layer != null:
+		if _glow_scene_output != null:
+			_set_output_layout(_glow_scene_output)
 		for output: TextureRect in _composition_outputs.values():
 			_set_output_layout(output)
 		for entry: Dictionary in _portrait_outputs.values():
@@ -452,23 +530,25 @@ func _stage_view() -> Transform2D:
 	return Transform2D(Vector2.RIGHT * fitted, Vector2.DOWN * fitted, (size - FRAME * fitted) * 0.5)
 
 
-# 先の波を含む画面を次の波が読むよう、トラック順にコピーと描画を交互に置く。
-func _make_ripple() -> Dictionary:
+# 先の効果を含む画面を次の効果が読むよう、トラック順にコピーと描画を交互に置く。
+func _make_screen_region(layer: Control, shader: Shader) -> Dictionary:
 	var copy := BackBufferCopy.new()
 	copy.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
-	_ripple_layer.add_child(copy)
+	layer.add_child(copy)
 	var display := ColorRect.new()
 	display.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var material := ShaderMaterial.new()
-	material.shader = Ripple
+	material.shader = shader
 	display.material = material
-	_ripple_layer.add_child(display)
+	layer.add_child(display)
 	return {"copy": copy, "display": display, "material": material}
 
 
 func _sync_screen_effects() -> void:
-	_sync_ripples()
-	_sync_grayscale()
+	if _glow_scene == null:
+		_sync_ripples()
+		_sync_grayscale()
+	_sync_glows()
 
 
 func _sync_ripples() -> void:
@@ -492,7 +572,7 @@ func _sync_ripples() -> void:
 				if not inside.has_area():
 					continue
 				if used == _ripples.size():
-					_ripples.append(_make_ripple())
+					_ripples.append(_make_screen_region(_ripple_layer, Ripple))
 				_update_ripple(_ripples[used], frame, authored, inside, view, to_pixels, stage_pixels)
 				used += 1
 	for i in range(used, _ripples.size()):
@@ -531,6 +611,119 @@ func _update_ripple(item: Dictionary, frame: Dictionary, authored: Rect2, inside
 	material.set_shader_parameter("phase", fposmod(float(frame.offset) * float(pose.rate), 1.0))
 	material.set_shader_parameter("feather", pose.feather)
 	display.show()
+
+
+# 白黒まで描かれた画面から、各範囲の光だけを小さい画面に作る。
+func _sync_glows() -> void:
+	var frames: Array = _pose.get("glow_regions", [])
+	var used := 0
+	var view := _stage_view()
+	if _glow_scene != null and view.x.x > 0.0:
+		var stage := Rect2(Vector2.ZERO, FRAME)
+		var to_pixels := get_viewport().get_final_transform() * get_global_transform_with_canvas()
+		for frame: Dictionary in frames:
+			var pose: Dictionary = frame.pose
+			if float(pose.strength) <= 0.0 or float(pose.threshold) >= 100.0:
+				continue
+			var region: Dictionary = frame.track.region
+			var authored := Rect2(region.x, region.y, region.width, region.height)
+			var inside := stage.intersection(authored)
+			if not inside.has_area():
+				continue
+			var box := Rect2(view * inside.position, inside.size * view.x.x)
+			var screen := to_pixels * box
+			if not screen.has_area():
+				continue
+			if used == _glows.size():
+				_glows.append(_make_glow_region())
+			_update_glow(_glows[used], pose, authored, inside, box, screen)
+			used += 1
+	for i in range(used, _glows.size()):
+		var item: Dictionary = _glows[i]
+		if not item.display.visible:
+			continue
+		item.copy.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
+		item.display.hide()
+		item.filter.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		item.filter.size = Vector2i(2, 2)
+		item.passes[0].material.set_shader_parameter("source_image", null)
+		item.signature = []
+
+
+# 小さな画面で明るい色を取り出し、横と縦を別にぼかす。
+func _make_glow_region() -> Dictionary:
+	var item := _make_screen_region(_glow_layer, Glow)
+	var filter := _new_surface(Vector2i(2, 2))
+	# 子の画面から先に描く順序を使い、どの発光も今の場面を読めるようにする。
+	var parent: Node = self if _glows.is_empty() else _glows.back().filter
+	parent.add_child(filter)
+	_glow_scene.reparent(filter)
+	var passes: Array[ColorRect] = []
+	for operation in 3:
+		if operation > 0:
+			var copy := BackBufferCopy.new()
+			copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+			filter.add_child(copy)
+		var panel := ColorRect.new()
+		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var material := ShaderMaterial.new()
+		material.shader = Glow
+		material.set_shader_parameter("operation", operation)
+		panel.material = material
+		filter.add_child(panel)
+		passes.append(panel)
+	item["filter"] = filter
+	item["passes"] = passes
+	item["signature"] = []
+	item.material.set_shader_parameter("glow_image", filter.get_texture())
+	return item
+
+
+func _update_glow(item: Dictionary, pose: Dictionary, authored: Rect2, inside: Rect2,
+		box: Rect2, screen: Rect2) -> void:
+	var copy: BackBufferCopy = item.copy
+	var first := screen.position.floor()
+	var rect := Rect2(first, screen.end.ceil() - first)
+	if copy.rect != rect:
+		copy.rect = rect
+	copy.copy_mode = BackBufferCopy.COPY_MODE_RECT
+	var display: ColorRect = item.display
+	display.position = box.position
+	display.size = box.size
+	var material: ShaderMaterial = item.material
+	var offset := inside.position - authored.position
+	material.set_shader_parameter("logical_crop", Vector4(offset.x, offset.y, inside.size.x, inside.size.y))
+	material.set_shader_parameter("region_size", authored.size)
+	material.set_shader_parameter("strength", float(pose.strength) * 0.01)
+	material.set_shader_parameter("feather", pose.feather)
+	var signature := [inside, pose.radius, pose.threshold, _glow_scene, _glow_scene.size]
+	if item.signature != signature:
+		item.signature = signature
+		_filter_glow(item, pose, inside)
+	display.show()
+
+
+func _filter_glow(item: Dictionary, pose: Dictionary, inside: Rect2) -> void:
+	var radius := float(pose.radius)
+	var reduction := 1 if radius <= 4.0 else (2 if radius <= 24.0 else 4)
+	var source_uv := Rect2(inside.position / FRAME, inside.size / FRAME)
+	var full_size := source_uv.size * Vector2(_glow_scene.size)
+	var filtered_size := Vector2i((full_size / float(reduction)).ceil()).max(Vector2i(2, 2))
+	var surface: SubViewport = item.filter
+	surface.size = filtered_size
+	for panel: ColorRect in item.passes:
+		panel.size = filtered_size
+	var prefilter: ShaderMaterial = item.passes[0].material
+	prefilter.set_shader_parameter("source_image", _glow_scene.get_texture())
+	prefilter.set_shader_parameter("source_rect", Vector4(source_uv.position.x, source_uv.position.y, source_uv.size.x, source_uv.size.y))
+	prefilter.set_shader_parameter("source_step", source_uv.size / Vector2(filtered_size))
+	prefilter.set_shader_parameter("samples_per_axis", reduction)
+	prefilter.set_shader_parameter("threshold", float(pose.threshold) * 0.01)
+	var horizontal: ShaderMaterial = item.passes[1].material
+	var vertical: ShaderMaterial = item.passes[2].material
+	horizontal.set_shader_parameter("blur_radius", radius * float(filtered_size.x) / inside.size.x)
+	vertical.set_shader_parameter("blur_radius", radius * float(filtered_size.y) / inside.size.y)
+	surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 # 描く範囲の少し外までコピーし、端のピクセルもコピーされた色を読む。
@@ -580,9 +773,9 @@ func _camera_pose() -> Transform2D:
 
 
 func _draw() -> void:
-	if not _inside_composition:
+	if not _inside_composition or _opaque_glow_source:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#10171f"))
-	if _pose.is_empty():
+	if _pose.is_empty() or _glow_scene != null:
 		return
 	var view := _stage_view()
 	var camera_pose := _camera_pose()
