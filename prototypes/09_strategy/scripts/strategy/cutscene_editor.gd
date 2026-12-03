@@ -5,6 +5,7 @@ signal edited
 signal history_changed
 
 const Cuts := preload("cutscene_sample.gd")
+const KeyTools := preload("cutscene_key_tools.gd")
 const Composition := preload("cutscene_composition.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const ParticleCollisionEditor := preload("cutscene_particle_collision_editor.gd")
@@ -43,6 +44,19 @@ var time := 0.0
 var selected := -1
 var channel := ""
 var selected_key := -1
+var _key_selection := {}
+var _key_clipboard: Array[Dictionary] = []
+var _key_status: Label
+var _key_count: Label
+var _key_shift: SpinBox
+var _key_scale: SpinBox
+var _key_move: Button
+var _key_copy: Button
+var _key_paste: Button
+var _key_paste_here: Button
+var _key_stretch: Button
+var _key_band_stretch: Button
+var _band_selection := {}
 # 地図の編集画面と共有し、演出の窓を開き直しても保存時点を引き継ぐ。
 var saved_shots := {}
 var _saved_model := {}
@@ -207,6 +221,8 @@ class Timeline extends Control:
 	var workbench
 	var dragging := false
 	var marker_drag := -1
+	var _key_range_start := -1.0
+	var _key_range_end := -1.0
 	var _marker_drag_start := 0.0
 	var _marker_drag_x := 0.0
 	var _marker_drag_view := {}
@@ -266,22 +282,46 @@ class Timeline extends Control:
 				_marker_drag_view = {}
 				accept_event()
 				return
+			if not event.pressed and _key_range_start >= 0.0:
+				workbench._select_key_range(_key_range_start, time_at(event.position.x), event.is_command_or_control_pressed())
+				_key_range_start = -1.0
+				queue_redraw()
+				accept_event()
+				return
 			if event.pressed:
+				grab_focus()
 				if event.position.y >= MARKER_TOP and event.position.y < HEADER and _start_marker_drag(event.position.x):
+					accept_event()
+					return
+				if workbench._display == 0 and event.shift_pressed and event.position.x >= LABELS and event.position.y >= HEADER:
+					_key_range_start = time_at(event.position.x)
+					_key_range_end = _key_range_start
+					queue_redraw()
 					accept_event()
 					return
 				var i := floori((event.position.y - HEADER) / ROW)
 				if workbench._display == 1:
 					var props: Array = workbench._current_channels()
 					if i >= 0 and i < props.size():
-						workbench._pick_timeline_key(props[i], time_at(event.position.x), event.position.x >= LABELS)
+						if workbench._pick_timeline_key(props[i], time_at(event.position.x), event.position.x >= LABELS,
+								event.is_command_or_control_pressed()):
+							dragging = true
+							accept_event()
+							return
 				elif i >= 0 and i < workbench.shot.tracks.size():
-					workbench.select_track(i)
+					if event.position.x < LABELS:
+						workbench._select_band(i, event.is_command_or_control_pressed())
+					else:
+						workbench.select_track(i)
 				dragging = event.position.x >= LABELS
 			if dragging:
 				workbench.seek(time_at(event.position.x))
 			if not event.pressed:
 				dragging = false
+			accept_event()
+		elif event is InputEventMouseMotion and _key_range_start >= 0.0:
+			_key_range_end = time_at(event.position.x)
+			queue_redraw()
 			accept_event()
 		elif event is InputEventMouseMotion and marker_drag >= 0:
 			workbench.seek(_marker_drag_time(event.position.x))
@@ -314,6 +354,7 @@ class Timeline extends Control:
 	func cancel_marker_drag() -> void:
 		marker_drag = -1
 		_marker_drag_view = {}
+		_key_range_start = -1.0
 
 
 	func _marker_drag_time(x: float) -> float:
@@ -340,6 +381,10 @@ class Timeline extends Control:
 		else:
 			_draw_bands(font)
 		_draw_markers(font)
+		if _key_range_start >= 0.0:
+			var left := pixel(minf(_key_range_start, _key_range_end))
+			var right := pixel(maxf(_key_range_start, _key_range_end))
+			draw_rect(Rect2(left, HEADER, maxf(1, right - left), size.y - HEADER), Color(0.91, 0.67, 0.28, 0.22))
 		draw_line(Vector2(pixel(workbench.time), 0), Vector2(pixel(workbench.time), size.y), Color("#ffbb6e"), 2.0)
 
 
@@ -370,6 +415,7 @@ class Timeline extends Control:
 			minf(90.0, size.x - left), 13, ink)
 
 	func _draw_bands(font: Font) -> void:
+		var tracks_by_id := {}
 		for i in workbench.shot.tracks.size():
 			var track: Dictionary = workbench.shot.tracks[i]
 			var top: float = HEADER + i * ROW
@@ -384,13 +430,23 @@ class Timeline extends Control:
 				_draw_audio_band(font, track, band, ink)
 			else:
 				draw_rect(band, Color(ink, 0.55))
-			draw_string(font, Vector2(10, top + 17), workbench._preview_track_label(track), 0, 140, 14, Color.WHITE)
+			var marked: bool = workbench._band_selection.has(track.id)
+			var label_ink := Color("#ffdf9d") if marked else Color.WHITE
+			if marked:
+				draw_rect(Rect2(1, top + 1, LABELS - 3, ROW - 2), Color("#c4934c"), false, 1.0)
+			draw_string(font, Vector2(10, top + 17), workbench._preview_track_label(track), 0, 140, 14, label_ink)
 			if i == workbench.selected:
 				var origin := Cuts.key_origin(track)
 				for pair: Array in track.get("keys", {}).get(workbench.channel, []):
 					var at := origin + float(pair[0])
 					if workbench._time_in_track(track, at):
 						draw_circle(Vector2(pixel(at), top + 11), 3, ink)
+			if not workbench._key_selection.is_empty():
+				tracks_by_id[track.id] = [Cuts.key_origin(track), top + 11]
+		for ref: Array in workbench._key_selection:
+			var slot: Array = tracks_by_id.get(ref[0], [])
+			if not slot.is_empty():
+				draw_circle(Vector2(pixel(float(slot[0]) + float(ref[2])), slot[1]), 4, Color("#ffbb6e"))
 
 	# 濃い帯は音声が届く範囲。素材が先に終わった場合は残りを薄くする。
 	func _draw_audio_band(font: Font, track: Dictionary, band: Rect2, ink: Color) -> void:
@@ -463,8 +519,11 @@ class Timeline extends Control:
 				if not workbench._time_in_track(track, at):
 					continue
 				var position := Vector2(pixel(at), top + 11)
-				var ink := Color("#ffbb6e") if active and j == workbench.selected_key else Color("#9adcc7")
+				var marked: bool = workbench._key_selection.has([track.id, prop, float(keys[j][0])])
+				var ink := Color("#ffbb6e") if marked else Color("#9adcc7")
 				draw_circle(position, 4, ink)
+				if active and j == workbench.selected_key and not marked:
+					draw_circle(position, 6, Color("#d4e2e9"), false, 1.0, true)
 			i += 1
 
 
@@ -542,6 +601,7 @@ func _ready() -> void:
 	_track_split.disabled = true
 	_track_split.tooltip_text = "選んだ帯を再生位置で前後に分けます。左右にそれぞれ0.01秒以上残る位置で使えます。"
 	_build_preview_controls(views)
+	_build_key_controls()
 	_track_status = Label.new()
 	_track_status.name = &"StoryTrackStatus"
 	_track_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -555,6 +615,7 @@ func _ready() -> void:
 	_timeline = Timeline.new()
 	_timeline.focus_mode = Control.FOCUS_CLICK
 	_timeline.workbench = self
+	_timeline.tooltip_text = "Shift＋ドラッグで範囲のキーを選択。Ctrl＋クリックで帯の名前や項目のキーを追加・解除します。"
 	_timeline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_timeline.custom_minimum_size.y = 175
 	_timeline_scroll.add_child(_timeline)
@@ -567,6 +628,8 @@ func _ready() -> void:
 	for i in titles.size():
 		_frame_table.set_column_title(i, titles[i])
 	_frame_table.item_selected.connect(_select_frame_row)
+	_frame_table.gui_input.connect(_frame_table_click)
+	_frame_table.tooltip_text = "Ctrl＋クリックで複数のキーを選べます。"
 	add_child(_frame_table)
 	_frame_table.hide()
 	set_process(false)
@@ -644,6 +707,9 @@ func end_edit_session() -> void:
 	selected_key = -1
 	_marker_index = -1
 	_audio_mix_open = false
+	_key_selection.clear()
+	_band_selection.clear()
+	_key_status.hide()
 	channel = ""
 	history_changed.emit()
 
@@ -669,7 +735,8 @@ func is_edit_dirty() -> bool:
 # 編集に伴って動く選択と時刻を、操作の前後で独立して記録する。
 func _edit_view() -> Dictionary:
 	return {"selected":selected, "channel":channel, "key":selected_key, "time":time,
-		"settings":_settings_open, "mask_panel":_mask_panel_open, "marker":_marker_index}
+		"settings":_settings_open, "mask_panel":_mask_panel_open, "marker":_marker_index,
+		"key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
 
 
 # ドラッグ中は下見だけ追随させ、履歴には動かす前後だけを置く。
@@ -794,6 +861,9 @@ func restore_edit_history_position(position: int) -> bool:
 	selected = view.selected
 	channel = view.channel
 	selected_key = view.key
+	_key_selection = view.get("key_selection", {}).duplicate()
+	_band_selection = view.get("band_selection", {}).duplicate()
+	_key_status.hide()
 	_marker_index = int(view.get("marker", -1))
 	time = view.time
 	_settings_open = view.settings
@@ -1175,6 +1245,7 @@ func _sync_timeline() -> void:
 	_timeline.queue_redraw()
 	_prune_preview_tracks()
 	_sync_preview_controls()
+	_sync_key_controls()
 	if _display == 0:
 		return
 	_sync_track_picker()
@@ -1318,27 +1389,238 @@ func _current_channels() -> Array:
 	return [] if track.is_empty() else Cuts.channels_for(track).keys()
 
 
-func _pick_timeline_key(prop: String, seconds: float, over_time: bool) -> void:
+func _pick_timeline_key(prop: String, seconds: float, over_time: bool, add := false) -> bool:
 	var track := _current()
 	channel = prop
 	selected_key = -1
 	if over_time:
 		var keys: Array = track.get("keys", {}).get(prop, [])
 		var origin := Cuts.key_origin(track)
+		var closest := 6.0
 		for i in keys.size():
 			var at := origin + float(keys[i][0])
-			if _time_in_track(track, at) and absf(_timeline.pixel(at) - _timeline.pixel(seconds)) < 6.0:
+			var distance := absf(_timeline.pixel(at) - _timeline.pixel(seconds))
+			if _time_in_track(track, at) and distance < closest:
+				closest = distance
 				selected_key = i
-				break
+		if selected_key >= 0:
+			_select_key_ref([track.id, prop, float(keys[selected_key][0])], add)
+			return true
 	_rebuild()
+	_timeline.queue_redraw()
+	return false
+
+
+func _build_key_controls() -> void:
+	var bar := HBoxContainer.new()
+	add_child(bar)
+	_key_count = Label.new()
+	bar.add_child(_key_count)
+	var clear := _button(bar, "解除", func():
+		_key_selection.clear()
+		_band_selection.clear()
+		_key_status.hide()
+		_sync_timeline())
+	clear.tooltip_text = "キーと帯の複数選択を解除します。"
+	bar.add_child(VSeparator.new())
+	_key_shift = _number_input(0.0, -600.0, 600.0, func(_value: float): pass, 0.001)
+	_key_shift.name = &"StoryKeyShift"
+	_key_shift.suffix = "秒"
+	_key_shift.custom_minimum_size.x = 95
+	bar.add_child(_key_shift)
+	_key_move = _button(bar, "キーを移動", _retime_selected_keys.bind(false))
+	_key_move.name = &"StoryKeyMove"
+	_key_move.tooltip_text = "選んだキーを左の秒数だけ移動します。負の数で手前へ。"
+	_key_scale = _number_input(2.0, 0.001, 100.0, func(_value: float): pass, 0.001)
+	_key_scale.name = &"StoryKeyScale"
+	_key_scale.suffix = "倍"
+	_key_scale.custom_minimum_size.x = 85
+	bar.add_child(_key_scale)
+	_key_stretch = _button(bar, "キーを伸縮", _retime_selected_keys.bind(true))
+	_key_stretch.name = &"StoryKeyStretch"
+	_key_stretch.tooltip_text = "先頭のキーを固定し、選んだキーの間隔を左の倍率にします。"
+	_key_band_stretch = _button(bar, "帯を伸縮", _stretch_selected_bands)
+	_key_band_stretch.name = &"StoryTrackStretch"
+	_key_band_stretch.tooltip_text = "帯の名前をCtrl＋クリックで複数選択。最初の帯を支点に、開始・終了とキーを伸縮します。音源は等速です。"
+	bar.add_child(VSeparator.new())
+	_key_copy = _button(bar, "キーをコピー", _copy_keys)
+	_key_copy.name = &"StoryKeyCopy"
+	_key_copy.tooltip_text = "Ctrl+C。選んだキーの値、補間、時間間隔をコピーします。"
+	_key_paste = _button(bar, "再生位置に貼る", _paste_keys.bind(false))
+	_key_paste.name = &"StoryKeyPaste"
+	_key_paste.tooltip_text = "Ctrl+V。元の帯・項目へ、先頭のキーを再生位置に合わせて貼ります。"
+	_key_paste_here = _button(bar, "現在の項目に貼る", _paste_keys.bind(true))
+	_key_paste_here.name = &"StoryKeyPasteHere"
+	_key_paste_here.tooltip_text = "意味と単位の合う一列のキーを、選んでいる項目に貼ります。"
+	_key_status = Label.new()
+	_key_status.name = &"StoryKeyStatus"
+	_key_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_key_status.hide()
+	add_child(_key_status)
+
+
+func _sync_key_controls() -> void:
+	if _key_count == null:
+		return
+	for ref: Array in _key_selection.keys():
+		var index := KeyTools.track_index(shot, ref[0])
+		if index < 0:
+			_key_selection.erase(ref)
+			continue
+		var track: Dictionary = shot.tracks[index]
+		var at := Cuts.key_origin(track) + float(ref[2])
+		if not Cuts.channels_for(track).has(ref[1]) or KeyTools.key_index(track, ref[1], ref[2]) < 0 \
+				or not _time_in_track(track, at):
+			_key_selection.erase(ref)
+	for id: String in _band_selection.keys():
+		if KeyTools.track_index(shot, id) < 0:
+			_band_selection.erase(id)
+	_key_count.text = "キー %d 件・帯 %d 本" % [_key_selection.size(), _band_selection.size()]
+	_key_band_stretch.disabled = _band_selection.is_empty()
+	_key_move.disabled = _key_selection.is_empty()
+	_key_stretch.disabled = _key_selection.size() < 2
+	_key_copy.disabled = _key_selection.is_empty()
+	_key_paste.disabled = _key_clipboard.is_empty()
+	_key_paste_here.disabled = _key_clipboard.is_empty() or _current().is_empty() or channel.is_empty()
+
+
+func _select_band(index: int, add: bool) -> void:
+	var id: String = shot.tracks[index].id
+	if not add:
+		_band_selection.clear()
+	if _band_selection.has(id):
+		_band_selection.erase(id)
+	else:
+		_band_selection[id] = true
+	_key_status.hide()
+	select_track(index)
+
+
+func _select_key_ref(ref: Array, add: bool) -> void:
+	_key_status.hide()
+	if not add:
+		_key_selection.clear()
+	if _key_selection.has(ref):
+		_key_selection.erase(ref)
+	else:
+		_key_selection[ref] = true
+	_show_primary_key(ref)
+	_sync_key_controls()
+	if _display == 2:
+		_highlight_frame_rows()
+
+
+func _show_primary_key(ref: Array) -> void:
+	var index := KeyTools.track_index(shot, ref[0])
+	if index < 0:
+		return
+	selected = index
+	channel = ref[1]
+	selected_key = KeyTools.key_index(_current(), channel, ref[2])
+	_rebuild()
+	seek(Cuts.key_origin(_current()) + float(ref[2]))
+
+
+func _select_key_range(a: float, b: float, add: bool) -> void:
+	_key_status.hide()
+	if not add:
+		_key_selection.clear()
+	var from := minf(a, b) - KeyTools.TIME_EPSILON
+	var to := maxf(a, b) + KeyTools.TIME_EPSILON
+	for track: Dictionary in shot.tracks:
+		var origin := Cuts.key_origin(track)
+		for prop: String in Cuts.channels_for(track):
+			for key: Array in track.get("keys", {}).get(prop, []):
+				var at := origin + float(key[0])
+				if at >= from and at <= to and _time_in_track(track, at):
+					_key_selection[[track.id, prop, float(key[0])]] = true
+	_sync_key_controls()
 	_timeline.queue_redraw()
 
 
+func _copy_keys() -> void:
+	_key_clipboard = KeyTools.capture(shot, _key_selection.keys())
+	_key_feedback("キーを %d 件コピーしました。" % _key_clipboard.size()
+		if not _key_clipboard.is_empty() else "先にキーを選んでください。")
+	_sync_key_controls()
+
+
+func _paste_keys(current_channel: bool) -> void:
+	var destination := []
+	if current_channel:
+		for entry: Dictionary in _key_clipboard:
+			if entry.ref.slice(0, 2) != _key_clipboard[0].ref.slice(0, 2):
+				_key_feedback("別の項目へは、一つの項目から選んだキーを貼り付けられます。")
+				return
+		var track := _current()
+		if track.is_empty() or channel.is_empty():
+			return
+		destination = [track.id, channel]
+	_apply_key_edit(KeyTools.transform(shot, _key_clipboard, time, 1.0, false, destination), "キーを貼り付け")
+
+
+func _retime_selected_keys(stretch: bool) -> void:
+	var entries := KeyTools.capture(shot, _key_selection.keys())
+	var offset := 0.0 if stretch else _key_shift.value
+	var factor := _key_scale.value if stretch else 1.0
+	if offset == 0.0 and factor == 1.0:
+		return
+	_apply_key_edit(KeyTools.transform(shot, entries, KeyTools.first_time(entries) + offset, factor, true),
+		"キーを伸縮" if stretch else "キーを移動")
+
+
+func _stretch_selected_bands() -> void:
+	var factor := _key_scale.value
+	if factor == 1.0:
+		return
+	var result := KeyTools.stretch_bands(shot, _band_selection.keys(), factor)
+	if result.problem.is_empty():
+		var refs := []
+		for ref: Array in _key_selection:
+			if not _band_selection.has(ref[0]):
+				refs.append(ref)
+				continue
+			var index := KeyTools.track_index(shot, ref[0])
+			var key := KeyTools.key_index(shot.tracks[index], ref[1], ref[2])
+			var offset := float(result.shot.tracks[index].keys[ref[1]][key][0])
+			refs.append([ref[0], ref[1], offset])
+		result.selection = refs
+	_apply_key_edit(result, "帯を伸縮")
+
+
+func _apply_key_edit(result: Dictionary, label: String) -> void:
+	if not result.problem.is_empty():
+		_key_feedback(result.problem)
+		return
+	if shot == result.shot:
+		return
+	_finish_current_gesture()
+	pause()
+	var before := _edit_view()
+	shot.tracks = result.shot.tracks
+	_key_selection.clear()
+	for ref: Array in result.selection:
+		_key_selection[ref] = true
+	_key_status.hide()
+	if result.selection.is_empty():
+		_rebuild()
+	else:
+		_show_primary_key(result.selection[0])
+	_changed(label, before)
+
+
+func _key_feedback(text: String) -> void:
+	_key_status.text = text
+	_key_status.show()
+
+
 func _rebuild_frame_table() -> void:
+	_frame_table.set_block_signals(true)
 	_frame_table.clear()
 	var root := _frame_table.create_item()
 	var track := _current()
 	if track.is_empty():
+		_frame_table.set_block_signals(false)
 		return
 	var entries: Array = []
 	var key_map: Dictionary = track.get("keys", {})
@@ -1361,17 +1643,43 @@ func _rebuild_frame_table() -> void:
 		item.set_metadata(0, entry)
 		if channel == entry[1] and selected_key == entry[2]:
 			item.select(0)
+	_frame_table.set_block_signals(false)
+	_highlight_frame_rows()
 
 
 func _select_frame_row() -> void:
 	var item := _frame_table.get_selected()
 	if item == null:
 		return
+	_select_key_ref(_frame_ref(item), false)
+
+
+func _frame_ref(item: TreeItem) -> Array:
 	var entry: Array = item.get_metadata(0)
-	channel = entry[1]
-	selected_key = entry[2]
-	seek(entry[0])
-	_rebuild()
+	var track := _current()
+	return [track.id, entry[1], float(track.keys[entry[1]][entry[2]][0])]
+
+
+func _frame_table_click(event: InputEvent) -> void:
+	if not event is InputEventMouseButton or not event.pressed or event.button_index != MOUSE_BUTTON_LEFT \
+			or not event.is_command_or_control_pressed():
+		return
+	var item := _frame_table.get_item_at_position(event.position)
+	if item != null:
+		_frame_table.accept_event()
+		_select_key_ref(_frame_ref(item), true)
+
+
+func _highlight_frame_rows() -> void:
+	var root := _frame_table.get_root()
+	if root == null:
+		return
+	var item := root.get_first_child()
+	while item != null:
+		var highlight := Color("#675033") if _key_selection.has(_frame_ref(item)) else Color(0.0, 0.0, 0.0, 0.0)
+		for column in _frame_table.columns:
+			item.set_custom_bg_color(column, highlight)
+		item = item.get_next()
 
 
 func _current() -> Dictionary:
@@ -2556,6 +2864,13 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		handled = redo_edit() if event.shift_pressed else undo_edit()
 	elif event.keycode == KEY_Y and not event.shift_pressed:
 		handled = redo_edit()
+	elif not event.shift_pressed and focus in [_timeline, _frame_table]:
+		if event.keycode == KEY_C and not _key_copy.disabled:
+			_copy_keys()
+			handled = true
+		elif event.keycode == KEY_V and not _key_paste.disabled:
+			_paste_keys(false)
+			handled = true
 	if handled:
 		get_viewport().set_input_as_handled()
 
