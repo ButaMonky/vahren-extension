@@ -17,6 +17,7 @@ void SpriteBatcher::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_kind", "uv", "size", "foot"), &SpriteBatcher::add_kind);
 	ClassDB::bind_method(D_METHOD("set_unit_kinds", "kinds"), &SpriteBatcher::set_unit_kinds);
 	ClassDB::bind_method(D_METHOD("set_motion_parts", "parts"), &SpriteBatcher::set_motion_parts);
+	ClassDB::bind_method(D_METHOD("set_motion_triangle_count", "count"), &SpriteBatcher::set_motion_triangle_count);
 	ClassDB::bind_method(D_METHOD("supports_motion_corner_pins"), &SpriteBatcher::supports_motion_corner_pins);
 	ClassDB::bind_method(D_METHOD("set_shadow_kind", "kind"), &SpriteBatcher::set_shadow_kind);
 	ClassDB::bind_method(D_METHOD("add_static", "kind", "pos", "depth", "margin"), &SpriteBatcher::add_static);
@@ -221,6 +222,18 @@ void SpriteBatcher::set_selected(const PackedInt32Array &squads) {
 }
 
 static constexpr int MOTION_PART_STRIDE = 7;
+// 任意三角形の番号は、旧来の正負の種類番号と別の範囲で送る。
+static constexpr int MOTION_TRIANGLE_BASE = 1048576;
+static constexpr int MOTION_TRIANGLES_PER_ROW = 256;
+static constexpr int MAX_MOTION_TRIANGLES = 65536;
+
+bool SpriteBatcher::set_motion_triangle_count(int count) {
+	if (count < 0 || count > MAX_MOTION_TRIANGLES) {
+		return false;
+	}
+	motion_triangle_count = count;
+	return true;
+}
 
 void SpriteBatcher::set_motion_parts(const Dictionary &parts) {
 	motion_parts.clear();
@@ -510,8 +523,32 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 			const PackedFloat32Array &parts = motion->second;
 			const float *p = parts.ptr();
 			for (int j = 0; j < parts.size(); j += MOTION_PART_STRIDE) {
-				// 負の番号は、変形したパーツの左右どちらかの三角形を表す。
-				const int encoded = (int)p[j];
+				// 任意の三角形は原点と二辺、アトラス上の UV は別の表の番号で渡す。
+				const float code = p[j];
+				if (code <= -MOTION_TRIANGLE_BASE) {
+					if (code < -(MOTION_TRIANGLE_BASE + motion_triangle_count - 1)) {
+						continue;
+					}
+					const int face = -(int)code - MOTION_TRIANGLE_BASE;
+					if (code != (float)(-MOTION_TRIANGLE_BASE - face)
+							|| !std::isfinite(p[j + 1]) || !std::isfinite(p[j + 2])
+							|| !std::isfinite(p[j + 3]) || !std::isfinite(p[j + 4])
+							|| !std::isfinite(p[j + 5]) || !std::isfinite(p[j + 6])) {
+						continue;
+					}
+					float *record = w + count * FLOATS;
+					put(record, gx + p[j + 1], footy + p[j + 2], p[j + 3], p[j + 6], col, Kind{});
+					record[1] = p[j + 5];
+					record[4] = p[j + 4];
+					record[12] = (float)(face % MOTION_TRIANGLES_PER_ROW);
+					record[13] = (float)(face / MOTION_TRIANGLES_PER_ROW);
+					record[14] = -1.0f;
+					record[15] = -1.0f;
+					count++;
+					continue;
+				}
+				// 旧来の負の番号は、四角を対角線で割った左右どちらかの三角形。
+				const int encoded = (int)code;
 				if (encoded < -2 * (int)kinds.size() || encoded >= (int)kinds.size()) {
 					continue;
 				}
