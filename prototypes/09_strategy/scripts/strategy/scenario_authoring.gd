@@ -16,6 +16,53 @@ var problem := ""
 var _portable_root := ""
 
 
+# 新しい作品の下書きに、ほかの作品の拠点や人物を持ち込まない。
+func begin_new() -> void:
+	data = {"format": "vahren-strategy", "version": 1, "name": "新しい作品",
+		"map_image": "strategy/world.png", "start": {"year": 1, "month": 5},
+		"bases": [], "roads": [], "retreat_routes": [], "factions": [], "persons": [],
+		"events": [], "intro_events": {}}
+	problem = ""
+	_portable_root = ""
+
+
+# ID は名前を変えても維持し、空いている番号を選ぶ。
+func add_faction() -> int:
+	var known := {}
+	for faction: Dictionary in data.factions:
+		known[faction.id] = true
+	var index := 1
+	while known.has("faction_%d" % index):
+		index += 1
+	var colors := ["#4877c9", "#bc6653", "#53956c", "#a97cb1"]
+	data.factions.append({"id": "faction_%d" % index, "name": "新しい勢力 %d" % index,
+		"color": colors[(index - 1) % colors.size()], "money": 500, "initiative": 50, "capital": ""})
+	return data.factions.size() - 1
+
+
+# 使われている勢力を外して、既存の参照を壊さない。
+func remove_faction(id: String) -> bool:
+	if data.get("intro_events", {}).has(id) or data.bases.any(func(base: Dictionary): return base.get("owner") == id) \
+			or data.persons.any(func(person: Dictionary): return person.get("faction") == id):
+		return false
+	for faction: Dictionary in data.factions:
+		if faction.id == id:
+			data.factions.erase(faction)
+			return true
+	return false
+
+
+# 拠点の持ち主を変更する。前の勢力の本拠地が外れたかを返す。
+func set_base_owner(base: Dictionary, owner: String) -> bool:
+	base.owner = owner
+	var cleared := false
+	for faction: Dictionary in data.factions:
+		if faction.get("capital", "") == base.id and faction.id != owner:
+			faction.capital = ""
+			cleared = true
+	return cleared
+
+
 func open(path: String) -> Error:
 	problem = ""
 	var file := FileAccess.open(path, FileAccess.READ)
