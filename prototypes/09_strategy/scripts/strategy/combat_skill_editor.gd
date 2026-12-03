@@ -94,6 +94,7 @@ class SkillPreview extends Control:
 	const HEAL_EXAMPLE_HEALTH := [40.0, 100.0, 40.0]
 	const HEAL_EXAMPLE_LABELS := ["傷ついた味方", "無傷の味方", "敵"]
 	const HEAL_EXAMPLE_COLORS := [Color("#73dca1"), Color("#70a8e2"), Color("#ee897f")]
+	const PIERCING_TARGET_RADIUS := 0.25
 	const BEAM_TARGET_RADIUS := 0.25
 	const BEAM_TARGETS := [Vector2(2, 0), Vector2(4, 0.75), Vector2(6, -1.5), Vector2(9.5, 0)]
 	const BEAM_FIRE_FRAME := 1
@@ -101,6 +102,8 @@ class SkillPreview extends Control:
 	var unit_defs: Dictionary
 	var time := 0.0
 	var beam_native: Object
+	var _piercing_flight := PackedFloat32Array()
+	var _piercing_distances := PackedFloat64Array([0.0])
 	var active: bool:
 		get:
 			if skill.kind == "instant_beam":
@@ -116,7 +119,7 @@ class SkillPreview extends Control:
 		get: return _matching_pulse(PULSE_RECENT_TICKS)
 	var piercing_hit_count: int:
 		get:
-			return _hits_at(piercing_marks(), _piercing_traveled())
+			return piercing_sample(piercing_targets()).hits.size()
 
 	func _ready() -> void:
 		if skill.kind == "instant_beam" and ClassDB.class_has_method("BattleNative", "preview_beam_hits"):
@@ -384,19 +387,48 @@ class SkillPreview extends Control:
 			marks.append(first + float(i) * spacing)
 		return marks
 
-	# 発射直後は始点にあり、戦闘と同じ30刻みで直進する。
-	func _piercing_traveled() -> float:
-		var frames := maxi(0, floori(_projectile_age() * PREVIEW_TICK_RATE + 0.0001))
-		return minf(float(skill.distance), float(frames) * float(skill.speed) / PREVIEW_TICK_RATE)
+	# 下見に並べる敵は右向きの弾に対して静止し、当たり半径もそろえる。
+	func piercing_targets() -> PackedVector2Array:
+		var targets := PackedVector2Array()
+		for mark: float in piercing_marks():
+			targets.append(Vector2(mark, 0))
+		return targets
 
-	# 過去の再生に頼らず、その時刻までに通った標的だけを数える。
-	func _hits_at(targets: PackedFloat64Array, traveled: float) -> int:
-		var hits := 0
-		for target: float in targets:
-			if target > traveled + 0.0001:
-				break
-			hits += 1
-		return hits
+	# 戦闘が各刻みで足す距離を保つ。行き戻りの下見では計算済みの刻みを使う。
+	func _piercing_traveled(frame: int) -> float:
+		var flight := PackedFloat32Array([skill.speed, skill.distance])
+		if flight != _piercing_flight:
+			_piercing_flight = flight
+			_piercing_distances.resize(1)
+		var limit := float(flight[1])
+		var step := float(flight[0]) / PREVIEW_TICK_RATE
+		var traveled := _piercing_distances[-1]
+		while _piercing_distances.size() <= frame and traveled < limit:
+			traveled = minf(limit, traveled + step)
+			_piercing_distances.append(traveled)
+		return _piercing_distances[mini(frame, _piercing_distances.size() - 1)]
+
+	# 始点から現在位置までに、右向きの弾が円の縁へ触れた順で標的を返す。
+	func piercing_sample(targets: PackedVector2Array) -> Dictionary:
+		var age := _projectile_age()
+		var frame := maxi(0, floori(age * PREVIEW_TICK_RATE + 0.0001))
+		var traveled := _piercing_traveled(frame)
+		var hits := PackedInt32Array()
+		if frame > 0:
+			var contacts: Array[Array] = []
+			for id in targets.size():
+				var target := targets[id]
+				var square := PIERCING_TARGET_RADIUS * PIERCING_TARGET_RADIUS - target.y * target.y
+				if square < 0.0:
+					continue
+				var half := sqrt(square)
+				var contact := maxf(0.0, target.x - half)
+				if target.x + half >= 0.0 and contact <= traveled:
+					contacts.append([contact, id])
+			contacts.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+			for i in mini(contacts.size(), int(skill.get("max_hits", Skill.PIERCING_HITS_DEFAULT))):
+				hits.append(contacts[i][1])
+		return {"age": age, "traveled": traveled, "hits": hits}
 
 	# 30刻みで、発動の前・発動・発動後を切り替える。
 	func beam_frame() -> int:
@@ -454,26 +486,27 @@ class SkillPreview extends Control:
 		var step := (size.x - 88.0) / maxf(4.0, maxf(reach, distance))
 		var aim := origin + Vector2(reach * step, 0)
 		var limit := origin + Vector2(distance * step, 0)
-		var targets := piercing_marks()
-		var traveled := _piercing_traveled()
-		var hits := _hits_at(targets, traveled)
-		var radius := clampf((distance - targets[0]) * step / float(targets.size()) * 0.34, 1.0, 6.0)
+		var targets := piercing_targets()
+		var sample := piercing_sample(targets)
+		var traveled: float = sample.traveled
+		var hits: PackedInt32Array = sample.hits
+		var radius := clampf((distance - targets[0].x) * step / float(targets.size()) * 0.34, 1.0, 6.0)
 		draw_dashed_line(origin, limit, Color("#526579"), 2.0)
 		draw_circle(origin, 6.0, Color("#70a8e2"))
 		draw_line(aim - Vector2(0, 25), aim - Vector2(0, 12), Color("#e89d59"), 2.0)
 		draw_line(limit + Vector2(0, 12), limit + Vector2(0, 25), Color("#70a8e2"), 2.0)
 		for i in targets.size():
-			var point := origin + Vector2(targets[i] * step, 0)
-			var hit := i < hits
+			var point := origin + targets[i] * step
+			var hit := i in hits
 			draw_circle(point, radius, Color("#ffd78b") if hit else Color("#828e9b"),
 				hit, -1.0 if hit else 1.2, true)
-		var age := _projectile_age()
+		var age: float = sample.age
 		var status := "発射" if age == 0.0 else "直進中"
 		if age < 0.0:
 			status = "溜め"
-		elif hits == targets.size():
+		elif hits.size() == targets.size():
 			status = "上限に達して消失"
-		elif traveled >= distance:
+		elif traveled >= _piercing_flight[1]:
 			status = "飛距離を使い切り消失"
 		else:
 			var tip := origin + Vector2(traveled * step + 5.0, 0)
@@ -483,7 +516,7 @@ class SkillPreview extends Control:
 		var font := get_theme_default_font()
 		draw_string(font, Vector2(12, 19), "上の印：発射の射程　下の印：飛距離　丸：標的の例")
 		draw_string(font, Vector2(12, size.y - 9),
-			"%.2f 秒　命中 %d／%d 体　%s" % [time, hits, targets.size(), status])
+			"%.2f 秒　命中 %d／%d 体　%s" % [time, hits.size(), targets.size(), status])
 
 	# 模式図の小さな地図で、残りの距離と回数から折れ線を作る。
 	func ricochet_route() -> PackedVector2Array:
