@@ -7,6 +7,7 @@ signal play_requested(scenario: Dictionary)
 const Document := preload("scenario_authoring.gd")
 const StrategyData := preload("strategy_data.gd")
 const EventEditor := preload("scenario_event_editor.gd")
+const FactionEditor := preload("scenario_faction_editor.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
 const DEFAULT := "res://data/strategy/scenario.json"
@@ -146,10 +147,12 @@ func _ready() -> void:
 	var bar := HBoxContainer.new()
 	layout.add_child(bar)
 	_label(bar, "戦略地図", 23)
+	_button(bar, "新規", _request_new)
 	_button(bar, "開く…", _choose_file.bind(false))
 	_button(bar, "名前を付けて保存…", _choose_file.bind(true))
 	_button(bar, "作品を書き出す…", _choose_portable_folder)
 	_button(bar, "背景画像…", _choose_background)
+	_button(bar, "勢力…", _open_factions)
 	_button(bar, "イベントを作る", _open_events)
 	_button(bar, "人材の動き…", _open_person_motion)
 	_button(bar, "兵種と配属…", _open_unit_roster)
@@ -250,7 +253,8 @@ func _refresh() -> void:
 		var owners := {"": "なし"}
 		for f: Dictionary in doc.data.factions:
 			owners[f.id] = f.name
-		_options("持ち主", owners, String(base.get("owner", "")), func(value: String): base.owner = value)
+		var owner := _options("持ち主", owners, String(base.get("owner", "")), _change_base_owner.bind(base))
+		owner.name = "StrategyBaseOwner"
 		var battle_map := String(base.get("maps", {}).get("default", ""))
 		_line("戦う地図", battle_map, _assign_battle_map.bind(base))
 		_button(_inspector, "ゲーム用の地図を選ぶ…", _choose_battle_map.bind(base, battle_map))
@@ -269,7 +273,7 @@ func _line(title: String, value: String, change: Callable) -> void:
 	_inspector.add_child(field)
 
 
-func _options(title: String, items: Dictionary, value: String, change: Callable) -> void:
+func _options(title: String, items: Dictionary, value: String, change: Callable) -> OptionButton:
 	_label(_inspector, title, 15)
 	var field := OptionButton.new()
 	var keys := items.keys()
@@ -281,6 +285,7 @@ func _options(title: String, items: Dictionary, value: String, change: Callable)
 		mark_dirty()
 		map_canvas.queue_redraw())
 	_inspector.add_child(field)
+	return field
 
 
 func _label(parent: Container, value: String, fs: int) -> Label:
@@ -311,6 +316,36 @@ func _confirm_remove() -> void:
 			_refresh())
 
 
+# 今の作品に変更がある場合は、捨てる前に選び直せるようにする。
+func _request_new() -> void:
+	if _dirty:
+		_confirm("保存していない変更があります。新しい作品を作りますか？", _begin_new)
+	else:
+		_begin_new()
+
+
+func _begin_new() -> void:
+	doc.begin_new()
+	_set_document("")
+	set_action("select")
+	_status.text = "新しい作品を開きました。拠点や勢力を足せます。"
+
+
+func _open_factions() -> void:
+	var window := FactionEditor.new()
+	window.document = doc
+	window.edited.connect(mark_dirty)
+	window.confirmed.connect(_refresh)
+	window.canceled.connect(_refresh)
+	add_child(window)
+	window.popup_centered()
+
+
+func _change_base_owner(owner: String, base: Dictionary) -> void:
+	if doc.set_base_owner(base, owner):
+		_status.text = "前の持ち主の本拠地の指定を外しました。"
+
+
 func _choose_file(save: bool) -> void:
 	if not save and _dirty:
 		_confirm("保存していない変更があります。別のシナリオを開きますか？", _show_file.bind(false))
@@ -324,7 +359,7 @@ func _show_file(save: bool) -> void:
 	dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE if save else FileDialog.FILE_MODE_OPEN_FILE
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
 	dialog.filters = PackedStringArray(["*.json ; 戦略シナリオ"])
-	dialog.current_dir = ProjectSettings.globalize_path(_path.get_base_dir())
+	dialog.current_dir = ProjectSettings.globalize_path("user://" if _path.is_empty() else _path.get_base_dir())
 	if save:
 		dialog.current_file = "scenario.json"
 	dialog.file_selected.connect(_save if save else _load)
@@ -388,10 +423,17 @@ func _save(path: String) -> void:
 
 func _play() -> void:
 	var validation := Document.validate(doc.data)
-	if validation.is_empty():
-		play_requested.emit(doc.data.duplicate(true))
-	else:
+	if not validation.is_empty():
 		_status.text = validation
+		return
+	var owners := {}
+	for base: Dictionary in doc.data.bases:
+		owners[base.get("owner", "")] = true
+	if not doc.data.factions.any(func(faction: Dictionary):
+			return not faction.get("neutral", false) and owners.has(faction.get("id", ""))):
+		_status.text = "試遊するには、拠点を持つ勢力を一つ以上作ってください。"
+		return
+	play_requested.emit(doc.data.duplicate(true))
 
 
 func _close() -> void:
