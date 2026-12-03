@@ -460,6 +460,45 @@ func _track_settings(track: Dictionary) -> void:
 			track.source = v
 			_changed())
 		_button(_fields, "素材を選ぶ…", _choose_asset.bind(track))
+	if track.kind == "portrait":
+		_portrait_frame_settings(track)
+
+
+# 立ち絵の枠はカメラや立ち絵と別に、演出画面の座標で指定する。
+func _portrait_frame_settings(track: Dictionary) -> void:
+	var frame: Dictionary = track.get("frame", Cuts.PORTRAIT_FRAME_DEFAULT.duplicate())
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.visible = frame.mode != "none"
+	var mode := _pick("立ち絵の枠", Cuts.PORTRAIT_FRAME_MODES, frame.mode, func(id: String):
+		frame.mode = id
+		track.frame = frame
+		grid.visible = id != "none"
+		_changed())
+	mode.name = "PortraitFrameMode"
+	mode.tooltip_text = "「上にはみ出す」は、左右と下を枠で切り、上辺を立ち絵で覆います。"
+	var fields := [
+		["横位置", "X", "x", 0.0, Cuts.STAGE_SIZE.x - 1], ["縦位置", "Y", "y", 0.0, Cuts.STAGE_SIZE.y - 1],
+		["幅", "Width", "width", 1.0, Cuts.STAGE_SIZE.x], ["高さ", "Height", "height", 1.0, Cuts.STAGE_SIZE.y],
+	]
+	for row: Array in fields:
+		var label := Label.new()
+		label.text = row[0]
+		grid.add_child(label)
+		var field := SpinBox.new()
+		field.name = "PortraitFrame" + row[1]
+		field.tooltip_text = "演出画面（1920 × 1080）の左上を基準にしたピクセル数"
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		field.min_value = row[3]
+		field.max_value = row[4]
+		field.step = 1.0
+		var key: String = row[2]
+		field.value = frame[key]
+		field.value_changed.connect(func(value: float):
+			frame[key] = value
+			_changed())
+		grid.add_child(field)
+	_fields.add_child(grid)
 
 
 func _choose_asset(track: Dictionary) -> void:
@@ -506,7 +545,7 @@ func _button(parent: Control, title: String, callback: Callable) -> Button:
 	return b
 
 
-func _pick(title: String, items: Dictionary, value: String, callback: Callable) -> void:
+func _pick(title: String, items: Dictionary, value: String, callback: Callable) -> OptionButton:
 	_label(title)
 	var options := OptionButton.new()
 	var ids := items.keys()
@@ -515,6 +554,7 @@ func _pick(title: String, items: Dictionary, value: String, callback: Callable) 
 	options.select(ids.find(value))
 	options.item_selected.connect(func(i: int): callback.call(ids[i]))
 	_fields.add_child(options)
+	return options
 
 
 func _value(title: String, value: Variant, callback: Callable) -> void:
