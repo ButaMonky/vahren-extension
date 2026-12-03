@@ -59,6 +59,8 @@ var _volley_layer: VolleyLayer
 var _muzzle_layer: MuzzleLayer
 var _heal_layer: HealLayer
 var _area_burst_layer: AreaBurstLayer
+var _area_burst_particles: SkillParticles
+var _area_particle_pulses := false
 var _ground_field_layer: GroundFieldLayer
 var _ground_skill_particles: SkillParticles
 var _summon_skill_particles: SkillParticles
@@ -710,6 +712,8 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_muzzle_layer = null
 	_heal_layer = null
 	_area_burst_layer = null
+	_area_burst_particles = null
+	_area_particle_pulses = false
 	_ground_field_layer = null
 	_ground_skill_particles = null
 	_summon_skill_particles = null
@@ -813,6 +817,15 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		_area_burst_layer.view = self
 		_area_burst_layer.z_index = 3
 		add_child(_area_burst_layer)
+		if sim.types.any(func(type: Dictionary) -> bool: return type.has("area_burst") and type.get("area_burst_particles") is Dictionary and not type.area_burst_particles.is_empty()):
+			_area_burst_particles = SkillParticles.new()
+			_area_burst_particles.configure(self, _area_burst_layer._ground, SkillParticles.Mode.AREA)
+			_area_burst_particles.z_index = 4
+			add_child(_area_burst_particles)
+			if _area_burst_particles.wants_start_notifications():
+				_area_particle_pulses = sim.native.has_method("get_area_burst_pulses")
+				if not _area_particle_pulses:
+					push_warning("範囲技の発動に粒子を表示するには、戦闘用ライブラリの再ビルドが必要です。")
 	if sim.native.has_method("get_ground_fields") and sim.types.any(func(type: Dictionary) -> bool: return type.has("ground_field")):
 		_ground_field_layer = GroundFieldLayer.new()
 		_ground_field_layer.view = self
@@ -1868,6 +1881,11 @@ func on_step() -> void:
 			_beam_particles.on_step(beams)
 	if _area_burst_layer != null and sim.area_pulses_enabled:
 		_area_burst_layer.on_step()
+	if _area_burst_particles != null:
+		var pulses := PackedFloat32Array()
+		if _area_particle_pulses:
+			pulses = sim.native.get_area_burst_pulses()
+		_area_burst_particles.on_step(pulses)
 	if _heal_layer != null:
 		_heal_layer.on_step()
 	if _muzzle_layer != null or _projectile_particles != null:
@@ -1951,6 +1969,8 @@ func advance(delta: float) -> void:
 		_summon_skill_particles.advance(delta)
 	if _fixed_strike_particles != null:
 		_fixed_strike_particles.advance(delta)
+	if _area_burst_particles != null:
+		_area_burst_particles.advance(delta)
 	if _ricochet_layer != null:
 		_ricochet_layer.refresh()
 	if _chain_layer != null:

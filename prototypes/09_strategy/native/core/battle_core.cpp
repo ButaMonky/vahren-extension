@@ -1321,7 +1321,7 @@ void Battle::advance_area_bursts() {
 		}
 		// 景観物へはダメージの基準値を渡す。兵への命中や乱数とは独立。
 		const float damage = std::max(1.0f, types[source.type].atk * source.m_atk);
-		impacts.push_back({ cast.center, cast.radius, damage });
+		impacts.push_back({ cast.center, cast.radius, damage, source.id });
 		for (Unit &target : units) {
 			if (!target.alive || target.team == source.team) {
 				continue;

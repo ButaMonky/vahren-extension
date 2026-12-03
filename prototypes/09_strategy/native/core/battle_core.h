@@ -182,6 +182,7 @@ struct GroundField {
 struct AreaImpact {
 	Vec2 center;
 	float radius = 0, damage = 0;
+	int area_caster = -1;  // 範囲技の術者。地面に残る技の判定は -1。
 };
 
 struct SummonWave {

@@ -1092,6 +1092,8 @@ func _show_skill(id: String) -> void:
 		_add_particle_settings(grid, skill, "summon_particles")
 	elif ground:
 		_add_particle_settings(grid, skill, "ground_particles")
+	elif area:
+		_add_particle_settings(grid, skill, "area_burst_particles")
 	elif beam or Skill.supports_volley(skill.kind):
 		_add_particle_settings(grid, skill, "beam_particles" if beam else "projectile_particles")
 	preview.custom_minimum_size.y = 142 if area or ground or beam else 126 if skill.kind in ["ally_heal", "ricochet_shot", "chain_shot"] else 104
@@ -1170,6 +1172,9 @@ func _add_particle_settings(grid: GridContainer, skill: Dictionary, field: Strin
 	elif field == "fixed_strike_particles":
 		prefix = "Strike"
 		phases = Skill.STRIKE_PARTICLE_PHASES
+	elif field == "area_burst_particles":
+		prefix = "Area"
+		phases = Skill.AREA_PARTICLE_PHASES
 	var presets: Array = Skill.ParticlePresets.library().presets
 	for phase: String in phases:
 		var label := Label.new()
