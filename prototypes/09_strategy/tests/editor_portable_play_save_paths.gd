@@ -109,7 +109,7 @@ func _record_saves() -> void:
 	file.store_string(JSON.stringify(fixture, "  "))
 	file.close()
 	var received := await _make_portable(path, portrait)
-	if received.is_empty():
+	if received.is_empty() or not _prepare_work_fixture(received):
 		return
 	await _play_harbor(received, ["pilot", "escort"])
 	_check(_seen_saves.size() == 2 and _results.size() == 1, "同一の通常試遊で二段階のF5を取り、結末まで到達")
@@ -131,6 +131,18 @@ func _harbor_reload(game: Node, label: String) -> Node:
 		if label == "出撃待ち":
 			await _capture_map("A-title-load")
 	return reopened
+
+
+func _prepare_work_fixture(path: String) -> bool:
+	# 元の調査どおり、識別子のない旧世代の作品を用意してから試遊する。
+	var data: Dictionary = Loader.load_json(path)
+	data.erase("portable_work_id")
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if not _check(file != null, "識別子のない旧世代の作品を試験フォルダーに用意"):
+		return false
+	file.store_string(JSON.stringify(data, "  "))
+	file.close()
+	return true
 
 
 func _prepare_portable_fixture(game: Node) -> void:

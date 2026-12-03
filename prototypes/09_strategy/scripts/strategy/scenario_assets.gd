@@ -9,16 +9,25 @@ const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 const FILE_NAME := "シナリオ.json"
 const PREFIX := "./assets/"
+const WORK_ID := "portable_work_id"
 
 var problem := ""
 var has_missing := false
 var _copies: Dictionary = {}
+var _reserved: Dictionary = {}
+var _new_asset_prefix := ""
 
 
 # 外部参照を先に調べ、問題がなければ新しいフォルダーにだけ書く。
-func export_folder(folder: String, data: Dictionary, write_scenario: Callable) -> Error:
+func export_folder(folder: String, data: Dictionary, write_scenario: Callable, source_root := "") -> Error:
 	var payload := data.duplicate(true)
 	payload.portable_assets = 1
+	if not source_root.is_empty() and valid_work_id(payload.get(WORK_ID)):
+		_retain_package_assets(source_root)
+		# 同じ作品を別々に再書き出しても、新しい素材の名前が衝突しない。
+		_new_asset_prefix = "add-" + Crypto.new().generate_random_bytes(16).hex_encode() + "-"
+	else:
+		payload[WORK_ID] = Crypto.new().generate_random_bytes(16).hex_encode()
 	_update_paths(payload, _pack_external)
 	if not problem.is_empty():
 		return ERR_INVALID_DATA
@@ -63,6 +72,16 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable) -
 		if problem.is_empty():
 			problem = "作品を書き出せませんでした。"
 	return result
+
+
+# 旧セーブの参照も維持するため、同じ作品の再書き出しでは未使用の素材も同名で残す。
+func _retain_package_assets(source_root: String) -> void:
+	var assets := source_root.path_join("assets")
+	for leaf: String in DirAccess.get_files_at(assets):
+		var path := assets.path_join(leaf)
+		var entry := {"source": path, "relative": PREFIX + leaf}
+		_copies["retained|" + path] = entry
+		_reserved[entry.relative] = entry
 
 
 # 持ち運び用の明示した参照だけを、新しいシナリオの場所から開く。
@@ -332,18 +351,31 @@ func _replace_rig_images(matches: Array[Dictionary], replacement: String, staged
 	return true
 
 
-# 同梱済みの作品JSONを識別する。名前が同じ別作品・別版とは区別する。
+static func valid_work_id(value: Variant) -> bool:
+	return value is String and value.length() == 32 and value == value.to_lower() \
+		and value.is_valid_hex_number() and value[0] not in ["+", "-"]
+
+
+# 作品の同一性と版を区別し、両方とも同じ読み込みのバイト列から確認する。
 static func portable_identity(path: String) -> Dictionary:
 	if path.is_empty():
 		return {}
 	var absolute := ProjectSettings.globalize_path(path).simplify_path()
-	if not FileAccess.file_exists(absolute):
+	var bytes := FileAccess.get_file_as_bytes(absolute)
+	if bytes.is_empty():
 		return {}
-	var doc: Variant = JSON.parse_string(FileAccess.get_file_as_string(absolute))
+	var doc: Variant = JSON.parse_string(bytes.get_string_from_utf8())
 	if not doc is Dictionary or doc.get("format") != "vahren-strategy" or doc.get("portable_assets") != 1:
 		return {}
-	var checksum := FileAccess.get_sha256(absolute)
-	return {"path": absolute, "sha256": checksum} if not checksum.is_empty() else {}
+	if doc.has(WORK_ID) and not valid_work_id(doc[WORK_ID]):
+		return {}
+	var hash := HashingContext.new()
+	if hash.start(HashingContext.HASH_SHA256) != OK or hash.update(bytes) != OK:
+		return {}
+	var identity := {"path": absolute, "sha256": hash.finish().hex_encode()}
+	if doc.has(WORK_ID):
+		identity.id = doc[WORK_ID]
+	return identity
 
 
 # 進行側は拠点・人材を独立して持つ。その参照も埋め込んだ作品と同じ場所から辿る。
@@ -360,7 +392,8 @@ static func resolve_portable_save(saved: Dictionary, selected := "") -> Dictiona
 	var result := {"problem": "", "data": {}, "choose": false}
 	if not portable is Dictionary or not portable.get("path") is String \
 			or not portable.get("sha256") is String or portable.sha256.length() != 64 \
-			or not portable.path.is_absolute_path():
+			or not portable.path.is_absolute_path() \
+			or (portable.has("id") and not valid_work_id(portable.id)):
 		result.problem = "セーブに記録された作品の情報を読み込めません。"
 		return result
 	result.choose = true
@@ -369,8 +402,12 @@ static func resolve_portable_save(saved: Dictionary, selected := "") -> Dictiona
 		result.problem = "元の作品が見つかりません。同じ作品のシナリオJSONを選んでください。"
 		return result
 	var actual := portable_identity(candidate)
-	if actual.get("sha256") != portable.sha256:
-		result.problem = "セーブの作品と異なるシナリオです。書き出したときと同じ版の作品を選んでください。"
+	if portable.has("id"):
+		if actual.get("id") != portable.id:
+			result.problem = "セーブの作品と異なるシナリオです。セーブを作った作品のシナリオJSONを選んでください。"
+			return result
+	elif actual.get("sha256") != portable.sha256:
+		result.problem = "セーブの作品と異なるシナリオです。このセーブは書き出したときと同じ版の作品を選んでください。"
 		return result
 	var copy := saved.duplicate(true)
 	var root := String(actual.path).get_base_dir()
@@ -384,7 +421,8 @@ static func resolve_portable_save(saved: Dictionary, selected := "") -> Dictiona
 		if not missing.is_empty():
 			result.problem = "作品に必要な素材が見つかりません。 " + String(missing[0].message)
 			return result
-	copy.portable_work = actual
+	# 進行は初回の作品版から続ける。移設によって変えるのは素材を探す場所だけ。
+	copy.portable_work.path = actual.path
 	result.data = copy
 	return result
 
@@ -497,6 +535,9 @@ func _pack_external(path: String, kind: String) -> String:
 func _plan_copy(path: String, kind: String) -> String:
 	if not problem.is_empty():
 		return path
+	var retained := "retained|" + path
+	if _copies.has(retained):
+		return _copies[retained].relative
 	var key := kind + "|" + path
 	if _copies.has(key):
 		return _copies[key].relative
@@ -507,9 +548,14 @@ func _plan_copy(path: String, kind: String) -> String:
 	if extension.is_empty() or not extension.is_valid_filename():
 		problem = "素材の拡張子を確認してください：" + path
 		return path
-	var relative := "%s%04d.%s" % [PREFIX, _copies.size() + 1, extension]
+	var index := _copies.size() + 1
+	var relative := "%s%s%04d.%s" % [PREFIX, _new_asset_prefix, index, extension]
+	while _reserved.has(relative):
+		index += 1
+		relative = "%s%s%04d.%s" % [PREFIX, _new_asset_prefix, index, extension]
 	var entry := {"source": path, "relative": relative}
 	_copies[key] = entry
+	_reserved[relative] = entry
 	if kind == "rig":
 		var rig := Rig.load_file(path)
 		if rig.is_empty():
@@ -534,8 +580,17 @@ func _pack_battle_map(path: String, entry: Dictionary) -> void:
 		return
 	for filename: String in sprites.sheets:
 		var key := "gimmick_sprite|" + filename
-		if not _copies.has(key):
-			_copies[key] = {"source": filename, "relative": PREFIX + filename, "sprite_bytes": sprites.sheets[filename]}
+		var relative := PREFIX + filename
+		if _copies.has(key):
+			continue
+		if _reserved.has(relative):
+			if FileAccess.get_file_as_bytes(_reserved[relative].source) != sprites.sheets[filename]:
+				problem = "既存の同梱素材と名前が重複しています：" + filename
+				return
+			continue
+		var sprite := {"source": filename, "relative": relative, "sprite_bytes": sprites.sheets[filename]}
+		_copies[key] = sprite
+		_reserved[relative] = sprite
 	if shots.is_empty():
 		if sprites.changed:
 			entry.map = map

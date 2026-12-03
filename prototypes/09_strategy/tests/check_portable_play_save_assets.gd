@@ -2,6 +2,7 @@
 extends SceneTree
 
 const Assets := preload("res://scripts/strategy/scenario_assets.gd")
+const Document := preload("res://scripts/strategy/scenario_authoring.gd")
 const FILE := "シナリオ.json"
 
 var _passed := 0
@@ -17,6 +18,7 @@ func _run() -> void:
 	if _check(assets.has_method("portable_identity") and assets.has_method("with_relative_save_paths")
 			and assets.has_method("resolve_portable_save"), "作品の識別・相対保存・付け替えが可能"):
 		_exercise(assets)
+		_exercise_work_lifecycle(assets)
 	print("作品の移設セーブ　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
 
@@ -87,6 +89,93 @@ func _exercise(assets: Variant) -> void:
 	for child: String in [other, chosen, destination.path_join("assets/world.png"),
 			destination.path_join("assets"), destination, destination.get_base_dir(), temporary]:
 		DirAccess.remove_absolute(child)
+
+
+func _exercise_work_lifecycle(assets: Variant) -> void:
+	var root := OS.get_temp_dir().path_join("v431-identity-%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(root)
+	var old_art := root.path_join("以前の背景.png")
+	var new_art := root.path_join("新しい背景.png")
+	var alternate_art := root.path_join("別の新しい背景.png")
+	var image := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
+	image.fill(Color.AQUAMARINE)
+	image.save_png(old_art)
+	image.fill(Color.ORANGE)
+	image.save_png(new_art)
+	image.fill(Color.PURPLE)
+	image.save_png(alternate_art)
+	var author := Document.new()
+	author.begin_new()
+	author.data.map_image = old_art
+	var original := root.path_join("original")
+	var branch := root.path_join("copy")
+	var alternate := root.path_join("another-copy")
+	var path := original.path_join(FILE)
+	if not _check(author.export_portable(original) == OK, "新規作品を同梱形式で書き出す"):
+		return
+	var origin: Dictionary = assets.portable_identity(path)
+	if not _check(String(origin.get("id", "")).length() == 32, "新しい同梱作品に固有の識別子を発行"):
+		return
+	var same := Document.new()
+	_check(same.open(path) == OK and FileAccess.get_sha256(path) == origin.sha256,
+		"作品は開くだけで書き換わらない")
+	var old_package_art: String = same.data.map_image
+	var saved: Dictionary = assets.with_relative_save_paths({"scenario": same.data, "bases": [], "persons": [],
+		"portable_work": origin, "story": {"battle_won": true}})
+	same.data.map_image = new_art
+	_check(same.save(path) == OK and assets.portable_identity(path).id == origin.id
+			and FileAccess.get_sha256(path) != origin.sha256, "作者の編集保存で版だけが変わる")
+	var adjusted: Dictionary = assets.resolve_portable_save(saved)
+	_check(adjusted.problem.is_empty() and adjusted.data.scenario.map_image == old_package_art
+			and adjusted.data.portable_work.sha256 == origin.sha256,
+		"元の場所では編集保存後も、記録した版の進行と素材で再開")
+	var current_hash := FileAccess.get_sha256(path)
+	same.data.name = null
+	_check(same.save(path) != OK and FileAccess.get_sha256(path) == current_hash,
+		"失敗した上書きでは旧版のファイルと識別子を保つ")
+	same.data.name = author.data.name
+	var collision := original.path_join("書き込み先の既存フォルダー.json")
+	DirAccess.make_dir_absolute(collision)
+	_check(same.save(collision) != OK and FileAccess.get_sha256(path) == current_hash,
+		"差し替え失敗でも元の作品はそのまま")
+	DirAccess.remove_absolute(collision)
+	_check(same.export_portable(branch) == OK and assets.portable_identity(branch.path_join(FILE)).id == origin.id,
+		"同じ作品の別フォルダーへの再書き出しは識別子を保持")
+	var repacked := Document.new()
+	var repacked_path := branch.path_join(FILE)
+	var imported: Dictionary = assets.resolve_portable_save(saved, repacked_path)
+	_check(repacked.open(repacked_path) == OK
+			and FileAccess.get_sha256(repacked.data.map_image) == FileAccess.get_sha256(new_art)
+			and imported.problem.is_empty()
+			and FileAccess.get_sha256(imported.data.scenario.map_image) == FileAccess.get_sha256(old_art),
+		"再書き出しで新しい背景と、旧セーブのための未参照素材を混同しない")
+	var branch_save: Dictionary = assets.with_relative_save_paths({"scenario": repacked.data, "bases": [], "persons": [],
+		"portable_work": assets.portable_identity(repacked_path)})
+	same.data.map_image = alternate_art
+	_check(same.export_portable(alternate) == OK, "同じ作品を別の新素材で再書き出しできる")
+	var wrong_asset: Dictionary = assets.resolve_portable_save(branch_save, alternate.path_join(FILE))
+	_check(wrong_asset.problem.contains(String(branch_save.scenario.map_image).get_file()) and wrong_asset.data.is_empty(),
+		"別々の再書き出しに追加した異なる素材を同じ名前で解決しない")
+	var draft := root.path_join("別作品.json")
+	var other := root.path_join("independent")
+	_check(repacked.save(draft) == OK and not JSON.parse_string(FileAccess.get_file_as_string(draft)).has("portable_work_id")
+			and not repacked.data.has("portable_work_id") and repacked.export_portable(other) == OK
+			and assets.portable_identity(other.path_join(FILE)).id != origin.id,
+		"別フォルダーへの単独保存から書き出すと、独立作品になる")
+	var original_text := FileAccess.get_file_as_string(path)
+	_put(path, FileAccess.get_file_as_string(other.path_join(FILE)))
+	var rejected: Dictionary = assets.resolve_portable_save(saved)
+	_check(rejected.problem.contains("異なる") and rejected.data.is_empty(),
+		"同じ名前・同じ場所でも異なる識別子を拒否")
+	_put(path, original_text)
+	for package: String in [original, branch, alternate, other]:
+		for asset: String in DirAccess.get_files_at(package.path_join("assets")):
+			DirAccess.remove_absolute(package.path_join("assets").path_join(asset))
+		DirAccess.remove_absolute(package.path_join("assets"))
+		DirAccess.remove_absolute(package.path_join(FILE))
+		DirAccess.remove_absolute(package)
+	for leftover: String in [old_art, new_art, alternate_art, draft, root]:
+		DirAccess.remove_absolute(leftover)
 
 
 func _base(id: String, map: String) -> Dictionary:

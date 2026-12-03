@@ -227,7 +227,7 @@ func _ready() -> void:
 	if initial_data.is_empty():
 		_load(DEFAULT)
 	else:
-		doc.data = initial_data.duplicate(true)
+		doc.begin_trial_edit(initial_data, initial_portable_work)
 		_set_document(DEFAULT)
 		portable_work = initial_portable_work
 	set_action("select")

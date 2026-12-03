@@ -6,6 +6,64 @@ const Story := preload("res://scripts/strategy/scenario_event_view.gd")
 const ADDED := "added_during_play"
 
 
+func _prepare_work_fixture(_path: String) -> bool:
+	return true
+
+
+func _record_saves() -> void:
+	await super._record_saves()
+	if _failed != 0:
+		return
+	var source := _folder.path_join("received")
+	var path := source.path_join(SCENARIO_FILE)
+	var recorded: Dictionary = Loader.load_json(_folder.path_join(SAVES["出撃待ち"]))
+	var edition_hash := FileAccess.get_sha256(path)
+	var editor := HarborEditor.new()
+	root.add_child(editor)
+	if not _check(_press(editor, "開く…") and _last_file(editor) != null, "作者がプレイした作品を開き直す"):
+		editor.queue_free()
+		return
+	_last_file(editor).file_selected.emit(path)
+	await process_frame
+	if not _check(FileAccess.get_sha256(path) == edition_hash and editor.portable_work.id == recorded.portable_work.id
+			and _press(editor, "拠点を足す"), "作品を開いただけでは版を変更せず、拠点追加を選ぶ"):
+		editor.queue_free()
+		return
+	var before: int = editor.doc.data.bases.size()
+	_click(editor.map_canvas, editor.map_canvas.map_to_local(Vector2(440, 750)))
+	if not _check(editor.doc.data.bases.size() == before + 1
+			and _press(editor, "名前を付けて保存…") and _last_file(editor) != null,
+			"実際の地図操作で拠点を追加し、作者画面から保存を選ぶ"):
+		editor.queue_free()
+		return
+	_last_file(editor).file_selected.emit(path)
+	await process_frame
+	if not _check(FileAccess.get_sha256(path) != edition_hash and editor.portable_work.id == recorded.portable_work.id
+			and _press(editor, "作品を書き出す…") and _last_file(editor) != null,
+			"作者が元の場所に編集を保存し、同じ作品として書き出す"):
+		editor.queue_free()
+		return
+	var out := _folder.path_join("out")
+	var repacked := out.path_join("作品-" + HARBOR_TITLE)
+	_last_file(editor).dir_selected.emit(out)
+	await process_frame
+	_check(HarborEditor.Document.Assets.portable_identity(repacked.path_join(SCENARIO_FILE)).get("id") == recorded.portable_work.id,
+		"作品の追加拠点を含む再書き出しで同じ作品識別子を保持")
+	editor.queue_free()
+	await process_frame
+	var slot: String = ProjectSettings.globalize_path(_bridge.save_path(0))
+	if not _check(_copy(_folder.path_join(SAVES["出撃待ち"]), slot), "編集前の実F5をロード枠に戻す"):
+		return
+	var game := await _title()
+	_check(_press(game.dialog, "続きから（ロード）") and _press(game.dialog, "すばやく 0", true)
+			and game.core != null and game.core.scenario.bases.size() == before and game.map_picture.texture != null
+			and game.core.story == recorded.story and _harbor_state(game) == _saved_state(recorded),
+			"作者が元の場所で保存し直した後も、同じ場所の通常ロードで旧進行から再開")
+	if _check(FileAccess.file_exists(repacked.path_join(SCENARIO_FILE)), "移すための再書き出し先を確認"):
+		_remove_tree(source)
+		_check(DirAccess.rename_absolute(repacked, source) == OK, "元の作品を外し、別プロフィールに再書き出し版を渡す")
+
+
 func _prepare_portable_fixture(game: Node) -> void:
 	# 現行の作者画面にはプレイ途中の拠点追加がないので、進行中の拠点一覧に用意する。
 	if not game.core.bases.has(ADDED):
@@ -27,11 +85,12 @@ func _load_moved_saves() -> void:
 	var relocated := _asset_paths(project.data)
 	var foreign := moved.path_join("同じ名前の別作品.json")
 	var foreign_data: Dictionary = Loader.load_json(path)
-	foreign_data.start.month = 6
+	# 名前やパスでは区別できない、独立した作品を用意する。
+	foreign_data.portable_work_id = Crypto.new().generate_random_bytes(16).hex_encode()
 	var file := FileAccess.open(foreign, FileAccess.WRITE)
 	file.store_string(JSON.stringify(foreign_data))
 	file.close()
-	var origin_hash := FileAccess.get_sha256(path)
+	var current: Dictionary = HarborEditor.Document.Assets.portable_identity(path)
 	for label: String in SAVES:
 		var received := _folder.path_join(SAVES[label])
 		var saved: Dictionary = Loader.load_json(received)
@@ -39,7 +98,8 @@ func _load_moved_saves() -> void:
 		DirAccess.make_dir_recursive_absolute(slot.get_base_dir())
 		var original_hash := FileAccess.get_sha256(received)
 		if not _check(_copy(received, slot) and FileAccess.get_sha256(slot) == original_hash
-				and saved.portable_work.sha256 == origin_hash
+				and saved.portable_work.id == current.id and saved.portable_work.sha256 != current.sha256
+				and project.data.bases.size() == saved.scenario.bases.size() + 1
 				and _asset_paths(saved.scenario).all(func(asset: String) -> bool: return asset.begins_with("./assets/"))
 				and _record(saved.bases, ADDED).maps.default == _asset_paths(saved.scenario)[2],
 				label + "では同じ作品の識別と、埋め込み・進行の相対素材参照を記録"):
@@ -51,7 +111,7 @@ func _load_moved_saves() -> void:
 			return
 		if label == "出撃待ち":
 			await _reject_other_or_incomplete_work(game, foreign, path, relocated[0])
-			if not _check(FileAccess.get_sha256(slot) == original_hash and FileAccess.get_sha256(path) == origin_hash,
+			if not _check(FileAccess.get_sha256(slot) == original_hash and FileAccess.get_sha256(path) == current.sha256,
 					"別作品、不足、キャンセルではセーブと作品を上書きしない"):
 				return
 		if not _check(await _choose_work(game, path) and game.core != null,
@@ -62,7 +122,8 @@ func _load_moved_saves() -> void:
 				and game.core.round_no == int(saved.round),
 				label + "の領有・残兵・経験値・ターン・乱数を維持")
 		_check(_asset_paths(game.core.scenario) == relocated and game.map_picture.texture != null
-				and game.core.portable_work.path == path and not DirAccess.dir_exists_absolute(_folder.path_join("received")),
+				and game.core.portable_work.path == path and game.core.portable_work.id == current.id
+				and game.core.scenario.bases.size() == saved.scenario.bases.size() and not DirAccess.dir_exists_absolute(_folder.path_join("received")),
 				label + "の作品と背景を新しい場所だけから表示")
 		_check(game.core.bases[EAST].maps.default == relocated[2]
 				and game.core.bases[ADDED].maps.default == relocated[2] and game.core.bases[ADDED].owner == "red"
@@ -77,7 +138,8 @@ func _load_moved_saves() -> void:
 			_end_after_move(game, saved.story, snapshot)
 			_key(KEY_F5)
 			var again: Dictionary = Loader.load_json(slot)
-			_check(again.portable_work.path == path and again.portable_work.sha256 == origin_hash
+			_check(again.portable_work.path == path and again.portable_work.sha256 == saved.portable_work.sha256
+					and again.portable_work.id == current.id
 					and again.scenario.map_image == saved.scenario.map_image and not again.has("story"),
 					"再開後に操作して保存したときだけ、新しい場所と続きの進行でF5を更新")
 		_bridge.battle_request.clear()
@@ -92,7 +154,16 @@ func _reject_other_or_incomplete_work(game: Node, foreign: String, right: String
 		_check(game.core == null and _bridge.core == null, "作品指定をキャンセルしても進行を開かない")
 	_check(await _choose_work(game, foreign) and game.core == null and _bridge.core == null
 			and _shows(game.dialog, "異なる"),
-			"同じ題名の別版を指定したときに、違う作品だと案内")
+			"同じ題名の別作品を指定したときに、違う作品だと案内")
+	var original_work := right + ".held"
+	if not _check(DirAccess.rename_absolute(right, original_work) == OK, "同じ場所で別作品を選ぶ状況を一時的に作る"):
+		return
+	var replaced := _copy(foreign, right)
+	_check(replaced and await _choose_work(game, right) and game.core == null and _shows(game.dialog, "異なる"),
+		"同じ題名で同じパスでも、識別子が違えば別作品と案内")
+	DirAccess.remove_absolute(right)
+	if not _check(DirAccess.rename_absolute(original_work, right) == OK, "元の作品ファイルを確認して戻す"):
+		return
 	var held := art + ".held"
 	if not _check(DirAccess.rename_absolute(art, held) == OK, "背景素材を試験用に一時隔離"):
 		return
