@@ -76,6 +76,8 @@ public:
 
 	// 進める・命令
 	void step();
+	PackedByteArray capture_checkpoint() const;
+	bool restore_checkpoint(const PackedByteArray &data);
 	void set_squad_formation(int squad, int kind) { battle.set_squad_formation(squad, kind); }
 	void set_squad_hold(int squad, bool on) { battle.set_squad_hold(squad, on); }
 	void release_squad(int squad) { battle.release_squad(squad); }

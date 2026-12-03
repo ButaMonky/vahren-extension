@@ -47,6 +47,8 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_winner"), &BattleNative::get_winner);
 	ClassDB::bind_method(D_METHOD("alive_count", "team"), &BattleNative::alive_count);
 	ClassDB::bind_method(D_METHOD("checksum"), &BattleNative::checksum);
+	ClassDB::bind_method(D_METHOD("capture_checkpoint"), &BattleNative::capture_checkpoint);
+	ClassDB::bind_method(D_METHOD("restore_checkpoint", "data"), &BattleNative::restore_checkpoint);
 	ClassDB::bind_method(D_METHOD("unit_count"), &BattleNative::unit_count);
 	ClassDB::bind_method(D_METHOD("squad_count"), &BattleNative::squad_count);
 	ClassDB::bind_method(D_METHOD("get_positions"), &BattleNative::get_positions);
@@ -433,6 +435,18 @@ void BattleNative::set_auto_team(int team, bool on) {
 }
 
 String BattleNative::checksum() const { return String(battle.checksum().c_str()); }
+
+PackedByteArray BattleNative::capture_checkpoint() const {
+	const auto snapshot = battle.capture_checkpoint();
+	PackedByteArray result;
+	result.resize(snapshot.size());
+	if (!snapshot.empty()) std::copy(snapshot.begin(), snapshot.end(), result.ptrw());
+	return result;
+}
+
+bool BattleNative::restore_checkpoint(const PackedByteArray &data) {
+	return battle.restore_checkpoint(data.ptr(), static_cast<size_t>(data.size()));
+}
 
 PackedFloat32Array BattleNative::get_fixed_strikes() const {
 	PackedFloat32Array strikes;
