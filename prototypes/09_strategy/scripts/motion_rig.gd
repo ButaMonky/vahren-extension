@@ -40,6 +40,9 @@ static func validate(data: Dictionary) -> String:
 			chain[current] = true
 			current = parents[current]
 		checked.merge(chain)
+	var pairing := _mirror_pairs_problem(data.get("mirror_pairs", []), parents)
+	if not pairing.is_empty():
+		return pairing
 	var part_ids := {}
 	for part in data.parts:
 		if not part is Dictionary or not _valid_id(part.get("id")):
@@ -321,18 +324,8 @@ static func reparent_rest(rig: Dictionary, bone_id: String, parent_id: String) -
 	var local := parent_pose.affine_inverse() * original
 	if not local.is_finite():
 		return "付け替え後の基準姿勢を計算できません。"
-	# X 軸がつぶれていても、Y 軸が残っていれば回転を求められる。
-	var rotation := local.x.angle()
-	if local.x == Vector2.ZERO and local.y != Vector2.ZERO:
-		rotation = local.y.angle() - PI * 0.5
-	var scale_x := sqrt(local.x.x * local.x.x + local.x.y * local.x.y)
-	if scale_x > 0.0 and float(bone.get("scale_x", 1.0)) < 0.0:
-		# 同じ絵になる二つの表現のうち、既存の回転キーと同じ向きにする。
-		rotation = wrapf(rotation + PI, -PI, PI)
-		scale_x = -scale_x
-	var scale_y := -sin(rotation) * local.y.x + cos(rotation) * local.y.y
-	var values := {"parent": parent_id, "x": local.origin.x, "y": local.origin.y,
-		"rotation": rad_to_deg(rotation), "scale_x": scale_x, "scale_y": scale_y}
+	var values := _local_channels(local, float(bone.get("scale_x", 1.0)))
+	values.parent = parent_id
 	var reconstructed := _sample_transform(values, {}, 0.0)
 	if not reconstructed.is_finite() or not _reparent_basis_matches(local, reconstructed):
 		return "せん断が発生するため、位置と角度を保って付け替えられません。"
@@ -345,6 +338,20 @@ static func reparent_rest(rig: Dictionary, bone_id: String, parent_id: String) -
 	return ""
 
 
+# X 軸がつぶれていても、Y 軸が残っていれば回転を求められる。
+static func _local_channels(local: Transform2D, signed_scale: float) -> Dictionary:
+	var rotation := local.x.angle()
+	if local.x == Vector2.ZERO and local.y != Vector2.ZERO:
+		rotation = local.y.angle() - PI * 0.5
+	var scale_x := sqrt(local.x.x * local.x.x + local.x.y * local.x.y)
+	if scale_x > 0.0 and signed_scale < 0.0:
+		rotation = wrapf(rotation + PI, -PI, PI)
+		scale_x = -scale_x
+	var scale_y := -sin(rotation) * local.y.x + cos(rotation) * local.y.y
+	return {"x": local.origin.x, "y": local.origin.y, "rotation": rad_to_deg(rotation),
+		"scale_x": scale_x, "scale_y": scale_y}
+
+
 # 短い軸でも、軸自体の大きさに対する誤差からせん断を判定する。
 static func _reparent_basis_matches(reference: Transform2D, result: Transform2D) -> bool:
 	for axis in 2:
@@ -355,6 +362,107 @@ static func _reparent_basis_matches(reference: Transform2D, result: Transform2D)
 		if error > magnitude * 0.00001:
 			return false
 	return true
+
+
+static func mirror_pairs_problem(data: Dictionary, pairs: Variant) -> String:
+	var bones := {}
+	for bone: Dictionary in data.bones:
+		bones[bone.id] = true
+	return _mirror_pairs_problem(pairs, bones)
+
+
+static func _mirror_pairs_problem(pairs: Variant, bones: Dictionary) -> String:
+	if not pairs is Array:
+		return "左右の骨の組を確認してください。"
+	var used := {}
+	for pair: Variant in pairs:
+		if not pair is Array or pair.size() != 2:
+			return "一組につき左と右の骨を一つずつ指定してください。"
+		for id: Variant in pair:
+			if not id is String or not bones.has(id):
+				return "左右の両方に作品内の骨を指定してください。"
+			if used.has(id):
+				return "同じ骨を二度指定することはできません。"
+			used[id] = true
+	return ""
+
+
+# 反対側の親の変換も含めて計算する。文書への書き込みは呼び出し側でまとめて行う。
+static func mirror_pose(data: Dictionary, clip_id: String, seconds: float, direction: String) -> Dictionary:
+	var clip: Dictionary = data.get("clips", {}).get(clip_id, {})
+	var pairs: Variant = data.get("mirror_pairs", [])
+	var problem := mirror_pairs_problem(data, pairs)
+	if not problem.is_empty():
+		return {"problem": problem}
+	if pairs.is_empty():
+		return {"problem": "先に左右の骨の組を指定してください。"}
+	if clip.is_empty() or not is_finite(seconds) or not direction in ["left_to_right", "right_to_left", "swap"]:
+		return {"problem": "動きと反転する方向を選んでください。"}
+	var time := clampf(seconds, 0.0, float(clip.duration))
+	var definitions := {}
+	for bone: Dictionary in data.bones:
+		definitions[bone.id] = bone
+	var tracks: Dictionary = clip.get("tracks", {})
+	var original := {}
+	var invalid := {}
+	for id: String in definitions:
+		_sample_chain(id, definitions, tracks, time, original, invalid)
+	if not invalid.is_empty():
+		return {"problem": "骨の親子関係を確認してください。"}
+
+	var targets := {}
+	var paired := {}
+	for pair: Array in pairs:
+		paired[pair[0]] = true
+		paired[pair[1]] = true
+		if direction != "right_to_left":
+			targets[pair[1]] = pair[0]
+		if direction != "left_to_right":
+			targets[pair[0]] = pair[1]
+	if direction != "swap":
+		for source: String in targets.values():
+			var parent: String = definitions[source].get("parent", "")
+			while not parent.is_empty():
+				if targets.has(parent):
+					return {"problem": "写し元の親が反対側の組にあります。左右の組を確認してください。"}
+				parent = definitions[parent].get("parent", "")
+
+	var axis := 0.0
+	for bone: Dictionary in data.bones:
+		if bone.get("parent", "").is_empty() and not paired.has(bone.id):
+			var center: Transform2D = original[bone.id]
+			axis = center.origin.x
+			break
+	var reverse := Transform2D(Vector2.LEFT, Vector2.DOWN, Vector2.ZERO)
+	var across := Transform2D(reverse.x, reverse.y, Vector2(2.0 * axis, 0.0))
+	var mirrored := {}
+	for id: String in targets:
+		mirrored[id] = across * original[targets[id]] * reverse
+	var values := {}
+	for id: String in targets:
+		var bone: Dictionary = definitions[id]
+		var parent: String = bone.get("parent", "")
+		_sample_chain(parent, definitions, tracks, time, mirrored, invalid)
+		var base: Transform2D = mirrored.get(parent, Transform2D.IDENTITY)
+		var desired: Transform2D = mirrored[id]
+		if not base.is_finite() or base.determinant() == 0.0:
+			return {"problem": "反転先の親の拡縮をゼロ以外にしてください。"}
+		var local := base.affine_inverse() * desired
+		var lanes: Dictionary = tracks.get(id, {})
+		var channels := _local_channels(local, _channel(bone, lanes, "scale_x", time, 1.0))
+		var old_angle := _channel(bone, lanes, "rotation", time)
+		channels.rotation = old_angle + wrapf(float(channels.rotation) - old_angle, -180.0, 180.0)
+		var rebuilt := _sample_transform(channels, {}, 0.0)
+		if not local.is_finite() or not rebuilt.is_finite() or not _reparent_basis_matches(local, rebuilt):
+			return {"problem": "縦横の倍率と親の回転が合わず、反転した形を位置・回転・拡縮のキーで表せません。"}
+		var changed := {}
+		for channel: String in CHANNELS:
+			var old := _channel(bone, lanes, channel, time, 1.0 if channel.begins_with("scale") else 0.0)
+			if not is_equal_approx(old, float(channels[channel])):
+				changed[channel] = channels[channel]
+		if not changed.is_empty():
+			values[id] = changed
+	return {"problem": "", "values": values}
 
 
 # 描く位置は transform に、画像の支点は pivot に返す。向きは絵と重ね順で表す。

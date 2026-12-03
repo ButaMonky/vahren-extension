@@ -58,6 +58,7 @@ var _range_end_button: Button
 var _range_loop_button: Button
 var _range_label: Label
 var _status: Label
+var _mirror_notice: Label
 var _phase: OptionButton
 var _expression_picker: OptionButton
 var _mouth_picker: OptionButton
@@ -88,6 +89,7 @@ func setup(editor: Node) -> void:
 	_button(_toolbar, "見本を開く", func(): _discard_then(_load_draft.bind(Samples, true)))
 	_button(_toolbar, "試験戦闘で確認", func(): editor._test_motion_battle({"data": draft, "path": document_path}))
 	_button(_toolbar, "シート書き出し…", _open_atlas).name = "MotionAtlasOpen"
+	_button(_toolbar, "左右の骨を指定…", _open_mirror_pairs).name = "MotionMirrorPairs"
 	_phase = _choices(_toolbar, {"setup": "組み立て", "motion": "動き"}, "setup", _change_phase)
 	_phase.name = "MotionEditPhase"
 	_choices(_toolbar, {"near": "手前向き", "far": "奥向き"}, "near", _change_facing)
@@ -573,6 +575,8 @@ func _remove_selected() -> void:
 		begin_edit()
 		for clip_data: Dictionary in draft.clips.values():
 			clip_data.tracks.erase(bone_id)
+		var pairs: Array = draft.get("mirror_pairs", [])
+		_store_mirror_pairs(pairs.filter(func(pair: Array) -> bool: return not bone_id in pair))
 		draft.bones.erase(_record(draft.bones, bone_id))
 		bone_id = "" if draft.bones.is_empty() else draft.bones[0].id
 	end_edit()
@@ -1347,6 +1351,84 @@ func _bone_options() -> Dictionary:
 		out[bone.id] = str(bone.name)
 	return out
 
+# 左右は作者が骨IDで指定する。名前や画面の向きからは推測しない。
+func _open_mirror_pairs() -> void:
+	var dialog := AcceptDialog.new()
+	dialog.name = "MotionMirrorDialog"
+	dialog.title = "左右の骨の組"
+	dialog.ok_button_text = "閉じる"
+	var body := VBoxContainer.new()
+	body.custom_minimum_size.x = 430
+	dialog.add_child(body)
+	_label(body, "反対側へ写す腕・手・脚の骨を組にします。")
+	var fields := HBoxContainer.new()
+	body.add_child(fields)
+	var options := {"": "骨を選ぶ"}
+	options.merge(_bone_options())
+	var ignore := func(_id: String) -> void: pass
+	_label(fields, "左")
+	var left := _choices(fields, options, "", ignore)
+	left.name = "MotionMirrorLeftBone"
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_label(fields, "右")
+	var right := _choices(fields, options, "", ignore)
+	right.name = "MotionMirrorRightBone"
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var list := ItemList.new()
+	list.name = "MotionMirrorPairList"
+	list.custom_minimum_size.y = 120
+	body.add_child(list)
+	var buttons := HBoxContainer.new()
+	body.add_child(buttons)
+	var notice := _label(body, "")
+	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_button(buttons, "組にする", func():
+		var pairs: Array = draft.get("mirror_pairs", []).duplicate()
+		pairs.append([left.get_item_metadata(left.selected), right.get_item_metadata(right.selected)])
+		var problem := Rig.mirror_pairs_problem(draft, pairs)
+		if not problem.is_empty():
+			notice.text = problem
+			return
+		_edit_mirror_pairs(pairs, list, notice)).name = "MotionMirrorAddPair"
+	_button(buttons, "選んだ組を外す", func():
+		var selected := list.get_selected_items()
+		if selected.is_empty():
+			return
+		var pairs: Array = draft.get("mirror_pairs", []).duplicate()
+		pairs.erase(list.get_item_metadata(selected[0]))
+		_edit_mirror_pairs(pairs, list, notice)).name = "MotionMirrorRemovePair"
+	_show_mirror_pairs(list)
+	add_child(dialog)
+	dialog.visibility_changed.connect(func():
+		if not dialog.visible:
+			dialog.queue_free())
+	dialog.popup_centered()
+
+
+func _show_mirror_pairs(list: ItemList) -> void:
+	list.clear()
+	var labels := _bone_options()
+	for pair: Array in draft.get("mirror_pairs", []):
+		var index := list.add_item("左 %s   ↔   右 %s" % [labels.get(pair[0], pair[0]), labels.get(pair[1], pair[1])])
+		list.set_item_metadata(index, pair)
+
+
+func _store_mirror_pairs(pairs: Array) -> void:
+	if pairs.is_empty():
+		draft.erase("mirror_pairs")
+	else:
+		draft.mirror_pairs = pairs
+
+
+func _edit_mirror_pairs(pairs: Array, list: ItemList, notice: Label) -> void:
+	begin_edit()
+	_store_mirror_pairs(pairs)
+	end_edit()
+	_rebuild_fields()
+	_show_mirror_pairs(list)
+	notice.text = "登録した組：%d" % pairs.size()
+
+
 func _is_descendant(id: String, ancestor: String) -> bool:
 	var bone := _record(draft.bones, id)
 	while not bone.is_empty():
@@ -1578,6 +1660,7 @@ func _motion_fields() -> void:
 			_write.bind(clip, "blend_seconds"), 0.0, 1.0, 0.01)
 		field.name = "MotionBattleBlendSeconds"
 		field.tooltip_text = "通常戦闘で前の姿勢からこの動きへ移る時間です。0秒で即座に切り替わります。"
+	_mirror_fields()
 	_ik_fields()
 	var props := PROPS.duplicate()
 	if clip.has("spear"):
@@ -1618,6 +1701,80 @@ func _motion_fields() -> void:
 	_number("判定の始め（秒）", float(spear.hit_start), _set_hit_time.bind(spear, "hit_start"), 0.0, float(spear.hit_end), 0.01)
 	_number("判定の終わり（秒）", float(spear.hit_end), _set_hit_time.bind(spear, "hit_end"), float(spear.hit_start), length_seconds(), 0.01)
 	_label(_inspector, "青い始点と金色の終点は画面でも移動できます。")
+
+# 動きの今の時刻にだけ位置・回転・拡縮のキーを置く。
+func _mirror_fields() -> void:
+	var row := HFlowContainer.new()
+	_inspector.add_child(row)
+	var available: bool = not draft.get("mirror_pairs", []).is_empty()
+	var choices := [
+		["左から右", "MotionMirrorLeftToRight", "left_to_right"],
+		["右から左", "MotionMirrorRightToLeft", "right_to_left"],
+		["左右を反転", "MotionMirrorSwap", "swap"],
+	]
+	for spec: Array in choices:
+		var button := _button(row, spec[0], _apply_mirror_pose.bind(spec[2]))
+		button.name = spec[1]
+		button.disabled = not available
+		button.tooltip_text = "対応する骨の姿勢を現在の時刻へ記録します。"
+	_mirror_notice = _label(_inspector, "ルート骨を通る縦軸で姿勢を写します。" if available else "「左右の骨を指定…」で組を作れます。")
+	_mirror_notice.name = "MotionMirrorNotice"
+	_mirror_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+func _apply_mirror_pose(direction: String) -> void:
+	pause()
+	if _ik_has_target:
+		_mirror_notice.text = "反転する前に、下見中の姿勢を回転キーに記録してください。"
+		return
+	var seconds := _mirror_key_time()
+	var result := Rig.mirror_pose(draft, clip_id, seconds, direction)
+	if not result.problem.is_empty():
+		_mirror_notice.text = result.problem
+		return
+	if result.values.is_empty():
+		_mirror_notice.text = "反対側と同じ姿勢です。"
+		return
+	begin_edit()
+	var tracks: Dictionary = current_clip().tracks
+	for id: String in result.values:
+		var lanes: Dictionary = tracks.get(id, {})
+		for channel: String in result.values[id]:
+			var keys: Array = lanes.get(channel, [])
+			var index := 0
+			while index < keys.size() and float(keys[index][0]) < seconds:
+				index += 1
+			var value: float = result.values[id][channel]
+			if index < keys.size() and float(keys[index][0]) == seconds:
+				keys[index][1] = value
+			else:
+				keys.insert(index, [seconds, value, "linear"])
+			lanes[channel] = keys
+		tracks[id] = lanes
+	_selected_keys.clear()
+	key_index = -1
+	playhead = seconds
+	end_edit()
+	_rebuild_fields()
+	_mirror_notice.text = "現在の時刻に左右の姿勢を記録しました。"
+
+
+# 目盛りの座標の誤差だけを吸収する。意図的に近いキーは別々に残す。
+func _mirror_key_time() -> float:
+	var nearest := playhead
+	var error := 0.00001
+	for lanes: Dictionary in current_clip().tracks.values():
+		for keys: Array in lanes.values():
+			for key: Array in keys:
+				var seconds := float(key[0])
+				var distance := absf(seconds - playhead)
+				if distance == 0.0:
+					return seconds
+				if distance < error:
+					nearest = seconds
+					error = distance
+	return nearest
+
 
 # 槍の絵がある場合だけ、移動に合わせて絵も描き換える。
 func _assign_spear_art(id: String, spear: Dictionary) -> void:
