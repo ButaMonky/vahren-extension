@@ -5,6 +5,8 @@ signal edited
 
 const Cuts := preload("cutscene_sample.gd")
 const Canvas := preload("cutscene_canvas.gd")
+const Waveform := preload("cutscene_waveform.gd")
+const Rig := preload("res://scripts/motion_rig.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
 const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"不透明度", "scale":"大きさ",
 	"rotation":"角度", "size":"粒の直径（px）", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "volume":"音量", "strength":"白黒の強さ（%）", "silhouette":"影絵の強さ（%）"}
@@ -32,8 +34,49 @@ class Timeline extends Control:
 	const LABELS := 160.0
 	const HEADER := 28.0
 	const ROW := 24.0
+	const WAVE_BUDGET_USEC := 1600
 	var workbench
 	var dragging := false
+	var _waveforms := {}
+	var _wave_lines := {}
+
+	# 同じ素材を使う複数の帯は解析を共有する。押した再生位置は解析に影響しない。
+	func sync_waveforms(tracks: Array) -> void:
+		var next := {}
+		var pending := false
+		for track: Dictionary in tracks:
+			if track.kind != "audio":
+				continue
+			var source := String(track.source)
+			if not next.has(source):
+				var wave: Waveform = _waveforms.get(source)
+				if wave == null:
+					var path := "" if source.is_empty() else Rig.image_path(Canvas.SOURCE_BASE, source)
+					wave = Waveform.new(path)
+				next[source] = wave
+				pending = pending or not wave.done
+		_waveforms = next
+		_wave_lines.clear()
+		set_process(pending)
+
+	# 帯の素材から、現在共有している解析を取り出す。
+	func _audio_waveform(track: Dictionary) -> Waveform:
+		return _waveforms.get(String(track.source))
+
+	# 1フレームの読み込み時間を抑え、長い音声でも編集操作を受け付ける。
+	func _process(_delta: float) -> void:
+		var until := Time.get_ticks_usec() + WAVE_BUDGET_USEC
+		for wave: Waveform in _waveforms.values():
+			if wave.done:
+				continue
+			var before := wave.analyzed
+			while not wave.done and Time.get_ticks_usec() < until:
+				wave.advance()
+			if wave.done or wave.analyzed != before:
+				queue_redraw()
+			if not wave.done:
+				return
+		set_process(false)
 
 	func time_at(x: float) -> float:
 		return clampf((x - LABELS) / maxf(1.0, size.x - LABELS - 12), 0, 1) * float(workbench.shot.duration)
@@ -88,12 +131,66 @@ class Timeline extends Control:
 			var shade := Color("#253948") if i == workbench.selected else Color("#202a35")
 			draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
 			var ink := Color("#9adcc7") if i == workbench.selected else Color("#5d9f9b")
-			draw_rect(Rect2(pixel(track.start), top + 3, maxf(2, pixel(track.end) - pixel(track.start)), ROW - 7), Color(ink, 0.55))
+			var band := Rect2(pixel(track.start), top + 3, maxf(2, pixel(track.end) - pixel(track.start)), ROW - 7)
+			if track.kind == "audio":
+				_draw_audio_band(font, track, band, ink)
+			else:
+				draw_rect(band, Color(ink, 0.55))
 			draw_string(font, Vector2(10, top + 17), Cuts.KINDS[track.kind] + " · " + String(track.get("title", track.id)), 0, 140, 14, Color.WHITE)
 			if i == workbench.selected:
 				for pair: Array in track.get("keys", {}).get(workbench.channel, []):
 					var x := pixel(float(track.start) + float(pair[0]))
 					draw_circle(Vector2(x, top + 11), 3, ink)
+
+	# 濃い帯は音声が届く範囲。素材が先に終わった場合は残りを薄くする。
+	func _draw_audio_band(font: Font, track: Dictionary, band: Rect2, ink: Color) -> void:
+		draw_rect(band, Color(ink, 0.20))
+		var wave := _audio_waveform(track)
+		if wave == null:
+			return
+		var visible_time := minf(wave.seconds, float(track.end) - float(track.start))
+		var analyzed_time := minf(visible_time, wave.analyzed)
+		var right := pixel(float(track.start) + analyzed_time)
+		if not wave.message.is_empty():
+			var note_end := pixel(float(track.start) + visible_time) if wave.seconds > 0.0 else band.end.x
+			if note_end - right > 12.0:
+				draw_string(font, Vector2(right + 5, band.position.y + 13), wave.message,
+					HORIZONTAL_ALIGNMENT_LEFT, note_end - right - 10, 12, Color("#d2e2e9"))
+		var audio_rect := Rect2(band.position, Vector2(right - band.position.x, band.size.y))
+		if audio_rect.size.x < 1.0:
+			return
+		draw_rect(audio_rect, Color(ink, 0.53))
+		var middle := audio_rect.get_center().y
+		draw_line(Vector2(audio_rect.position.x, middle), Vector2(right, middle), Color("#a5cfc9"))
+		var fraction := analyzed_time / wave.seconds
+		var saved: Dictionary = _wave_lines.get(track.id, {})
+		if saved.get("rect") != audio_rect or saved.get("fraction") != fraction:
+			saved = {"rect": audio_rect, "fraction": fraction,
+				"lines": _audio_lines(wave.peaks, audio_rect, fraction)}
+			_wave_lines[track.id] = saved
+		if not saved.lines.is_empty():
+			draw_multiline(saved.lines, Color("#c5fff0"), 1.0)
+
+	# 縮小時に短いピークを捨てないよう、画面上の同じ列に来る山は最大値を使う。
+	func _audio_lines(peaks: PackedFloat32Array, bounds: Rect2, fraction: float) -> PackedVector2Array:
+		var visible_bins := fraction * peaks.size()
+		var columns := clampi(floori(bounds.size.x), 1, peaks.size())
+		var compressed := PackedFloat32Array()
+		compressed.resize(columns)
+		for i in mini(peaks.size(), ceili(visible_bins)):
+			var column := mini(columns - 1, floori(i * columns / visible_bins))
+			compressed[column] = maxf(compressed[column], peaks[i])
+		var middle := bounds.get_center().y
+		var max_height := bounds.size.y * 0.45
+		var result := PackedVector2Array()
+		for i in columns:
+			var height := compressed[i] * max_height
+			if height < 0.5:
+				continue
+			var x := bounds.position.x + (i + 0.5) * bounds.size.x / columns
+			result.append(Vector2(x, middle - height))
+			result.append(Vector2(x, middle + height))
+		return result
 
 	func _draw_channels(font: Font, track: Dictionary) -> void:
 		var i := 0
@@ -283,6 +380,7 @@ func _select_display(value: int) -> void:
 func _sync_timeline() -> void:
 	var rows: int = _current_channels().size() if _display == 1 else shot.get("tracks", []).size()
 	_timeline.custom_minimum_size.y = maxf(175, Timeline.HEADER + Timeline.ROW * rows)
+	_timeline.sync_waveforms(shot.get("tracks", []))
 	_timeline.queue_redraw()
 	if _display == 0:
 		return
@@ -489,6 +587,8 @@ func _track_settings(track: Dictionary) -> void:
 			track.source = v
 			_changed())
 		_button(_fields, "素材を選ぶ…", _choose_asset.bind(track))
+	if track.kind == "audio":
+		_label("PCM 8/16ビット WAV は帯に波形を表示します。OGG・MP3 は再生できます。")
 	if track.kind == "portrait":
 		_portrait_frame_settings(track)
 	elif track.kind == Cuts.REGION_GRAYSCALE:
