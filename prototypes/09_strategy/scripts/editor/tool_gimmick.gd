@@ -521,6 +521,8 @@ func _build_props() -> void:
 	for f in Schema.fields(String(tr["type"])):
 		_add_field(tr, f)
 	if tr["type"] == "cutscene":
+		for problem: String in BattleCutscene.particle_anchor_issues(tr.get("shot", {}), editor.map):
+			_props.add_child(editor.make_note(problem))
 		_props.add_child(editor.make_note(String(tr.get("shot_name", "演出を選んでください。"))))
 		_props.add_child(editor._button("演出を読み込む…", _choose_cutscene_file.bind(tr)))
 		_add_cutscene_order(tr)
@@ -1109,10 +1111,26 @@ func _reset_preview_view() -> void:
 	_gv.show_map_sprites = not editor.split_view.enabled
 	_gv.show_world_ground_particles = not editor.split_view.enabled and editor.view_mode != "top"
 	_gv.cutscene_preview_space = editor.split_view.space
+	_gv.cutscene_map_projections = _project_particle_for_panes
 	editor.add_child(_gv)
 	_gv.setup(editor.view, editor.camera, _preview_runner)
 	# 0 秒に置いた変化も最初のコマから表示する。
 	_preview_runner.advance_preview(0, 0)
+
+
+# 地面の投影をそれぞれの表示で求め、粒が隣のペインへ越えないようにする。
+func _project_particle_for_panes(cell: Vector2) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var split = editor.split_view
+	if split.enabled:
+		for kind: String in ["top", "iso"]:
+			var pane = split.pane(kind)
+			result.append({"at": pane.get_global_transform_with_canvas() * pane._g(cell.x, cell.y),
+				"clip": split.area(kind), "zoom": pane.zoom_value})
+	else:
+		result.append({"at": editor.screen_at_ground(cell),
+			"clip": split.space.get_global_rect(), "zoom": editor.camera.zoom.x})
+	return result
 
 
 # 地図・描画への通知は再生位置を動かすごとに一度だけ送る。

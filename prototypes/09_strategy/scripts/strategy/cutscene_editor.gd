@@ -1981,6 +1981,7 @@ func _track_settings(track: Dictionary) -> void:
 	elif REGION_EFFECTS.has(track.kind):
 		_region_effect_settings(track)
 	elif track.kind == Cuts.PARTICLE:
+		_particle_space_settings(track)
 		_layer_blend_setting(track, Cuts.PARTICLE_BLENDS)
 		_particle_settings(track.emitter)
 	elif track.kind == Cuts.CAMERA_SHAKE:
@@ -2011,6 +2012,61 @@ func _set_layer_blend(mode: String, track: Dictionary) -> void:
 	else:
 		track.blend = mode
 	_changed("合成方法を変更")
+
+
+# 画面とカメラは舞台の座標、戦場は地図側で判明する地点を使う。
+func _particle_space_settings(track: Dictionary) -> void:
+	var space := String(track.get("space", "camera"))
+	var picker := _pick("座標の基準", Cuts.PARTICLE_SPACES, space, func(value: String) -> void:
+		if value == space:
+			return
+		if value == "camera":
+			track.erase("space")
+		else:
+			track.space = value
+		if value == "battle":
+			track.anchor = {"cell": [0, 0]}
+		else:
+			track.erase("anchor")
+		_rebuild()
+		_changed("粒子の座標の基準を変更"))
+	picker.name = "StoryParticleSpace"
+	picker.tooltip_text = "画面固定は演出カメラで動きません。戦場は地図のパン・拡大と地面の高さに従います。"
+	if space != "battle":
+		return
+	var anchor: Dictionary = track.anchor
+	var kind := "point" if anchor.has("point") else "cell"
+	var target := _pick("戦場の地点", {"point": "名前付き地点", "cell": "マスの中心"}, kind,
+		func(value: String) -> void:
+			if value == kind:
+				return
+			track.anchor = {"point": "地点"} if value == "point" else {"cell": [0, 0]}
+			_rebuild()
+			_changed("粒子の地点の種類を変更"))
+	target.name = "StoryParticleAnchorKind"
+	if kind == "point":
+		var name := LineEdit.new()
+		name.name = "StoryParticleAnchorPoint"
+		name.text = String(anchor.point)
+		name.text_submitted.connect(func(value: String) -> void:
+			var new_name := value.strip_edges()
+			if new_name.is_empty():
+				name.text = anchor.point
+				return
+			anchor.point = new_name
+			name.text = new_name
+			_changed("粒子が付く地点を変更"))
+		_fields.add_child(name)
+	else:
+		for i in 2:
+			_label("マス X" if i == 0 else "マス Y")
+			var cell := _number_input(float(anchor.cell[i]), 0.0, 65535.0, func(value: float) -> void:
+				anchor.cell[i] = int(value)
+				_changed("粒子が付くマスを変更"), 1.0)
+			cell.name = "StoryParticleAnchorX" if i == 0 else "StoryParticleAnchorY"
+			_fields.add_child(cell)
+	var hint := _label("舞台の位置 (960, 780) が地点に重なります。戦場で下見し、移設先でも同じ名前を使います。")
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 # 揺れの入力欄は区間の下に置き、既存のカメラのキーを編集せず重ねる。

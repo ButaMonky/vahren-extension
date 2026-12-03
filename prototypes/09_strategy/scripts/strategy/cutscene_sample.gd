@@ -26,6 +26,7 @@ const DISTORTION_FIELDS := {
 	"feather": ["縁のぼかし", 0.0, 256.0, 1.0],
 }
 const PARTICLE := "particle"
+const PARTICLE_SPACES := {"camera": "演出カメラ", "screen": "画面に固定", "battle": "戦場の地点・マス"}
 const CAMERA_SHAKE := "camera_shake"
 const EMITTER_DEFAULT := {"rate": 18, "lifetime": 1.25, "angle": 0.0, "spread": 54.0,
 	"speed": 240.0, "gravity": 130.0, "seed": 731, "wind_angle": 0.0, "wind_strength": 0.0, "drag": 0.0}
@@ -242,6 +243,12 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			var modes: Dictionary = PARTICLE_BLENDS if kind == PARTICLE else LAYER_BLENDS
 			if (kind != PARTICLE and kind not in MASKABLE_KINDS) or not track.blend is String or not modes.has(track.blend):
 				return "トラック「%s」の合成方法を確認してください。" % track.id
+		if track.has("space") or track.has("anchor"):
+			var space: Variant = track.get("space", "camera")
+			if (kind != PARTICLE or not space is String or not PARTICLE_SPACES.has(space)
+					or (space == "battle" and not valid_particle_anchor(track.get("anchor")))
+					or (space != "battle" and track.has("anchor"))):
+				return "トラック「%s」の粒子の座標と戦場の地点を確認してください。" % track.id
 		if kind == CAMERA_SHAKE and not Shake.valid(track.get("shake", {})):
 			return "トラック「%s」の揺れの強さ・速さ・減衰を確認してください。" % track.id
 		if kind == REGION_GRAYSCALE:
@@ -420,6 +427,22 @@ static func _valid_stage_rect(value: Variant) -> bool:
 
 static func _num(value: Variant) -> bool:
 	return (value is float or value is int) and is_finite(float(value))
+
+
+# 地図に依存しない地点の書式。実在するかどうかは、取り込んだ地図で調べる。
+static func valid_particle_anchor(value: Variant) -> bool:
+	if not value is Dictionary or value.size() != 1:
+		return false
+	if value.has("point"):
+		var name: Variant = value.point
+		return name is String and not name.is_empty() and name == name.strip_edges()
+	var cell: Variant = value.get("cell")
+	if not cell is Array or cell.size() != 2:
+		return false
+	for n: Variant in cell:
+		if not _num(n) or n < 0 or n > 65535 or n != floorf(n):
+			return false
+	return true
 
 
 # 発生数と散り方は整数、時間や速度は入力範囲の有限値だけにする。
@@ -604,9 +627,17 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 					frame["portrait_frame"] = track.frame.duplicate()
 			elif kind == "caption":
 				frame.visible_characters = _caption_character_limit(track, key_time, caption_onset)
-			elif kind == PARTICLE and track.get("blend", "normal") == "add":
-				frame.blend = "add"
-				result["additive_particle_count"] = int(result.get("additive_particle_count", 0)) + 1
+			elif kind == PARTICLE:
+				if track.get("blend", "normal") == "add":
+					frame.blend = "add"
+					result["additive_particle_count"] = int(result.get("additive_particle_count", 0)) + 1
+				var space: String = track.get("space", "camera")
+				if space != "camera":
+					frame.space = space
+					if space == "battle":
+						result["has_battle_particles"] = true
+						var anchor: Variant = track.get("anchor")
+						frame.anchor = anchor.duplicate() if anchor is Dictionary else {}
 			elif kind == "audio":
 				frame.offset = _media_time(track, at)
 				if track.has("split_group"):
