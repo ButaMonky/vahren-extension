@@ -918,6 +918,27 @@
       "passable": true,
       "lift": 4,
       "overlap": true
+    },
+    "sakura_estate_pine": {
+      "name": "枝を仕立てた庭松",
+      "category": "桜の和風屋敷",
+      "atlas": [
+        516,
+        10,
+        69,
+        67
+      ],
+      "foot": [
+        34,
+        60
+      ],
+      "cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "passable": false
     }
   },
   "tiles": {

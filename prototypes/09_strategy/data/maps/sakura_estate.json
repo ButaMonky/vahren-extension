@@ -934,6 +934,36 @@
       "id": "sakura_estate_stone",
       "x": 20,
       "y": 21
+    },
+    {
+      "id": "sakura_estate_pine",
+      "x": 29,
+      "y": 22
+    },
+    {
+      "id": "sakura_estate_pine",
+      "x": 39,
+      "y": 27
+    },
+    {
+      "id": "sakura_estate_pine",
+      "x": 40,
+      "y": 19
+    },
+    {
+      "id": "sakura_estate_pine",
+      "x": 31,
+      "y": 13
+    },
+    {
+      "id": "sakura_estate_pine",
+      "x": 16,
+      "y": 15
+    },
+    {
+      "id": "sakura_estate_pine",
+      "x": 11,
+      "y": 23
     }
   ],
   "points": {
