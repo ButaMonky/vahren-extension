@@ -866,6 +866,7 @@ func _fight(at: Dictionary, stage: Dictionary) -> void:
 	Audio.se("army")
 	Bridge.battle_request = {"attack": at, "stage": stage}
 	Bridge.battle_result = {}
+	Bridge.battle_save_id = ""
 	get_tree().change_scene_to_file("res://scenes/main.tscn")
 
 
@@ -882,9 +883,13 @@ func _auto_battle(at: Dictionary, stage: Dictionary) -> void:
 func _apply_returned_battle() -> void:
 	var at: Dictionary = Bridge.battle_request["attack"]
 	var res: Dictionary = Bridge.battle_result
+	var saved_id: String = Bridge.battle_save_id
 	Bridge.battle_request = {}
 	Bridge.battle_result = {}
+	Bridge.battle_save_id = ""
 	_show_result(at, res)
+	if not Bridge.finish_battle_slot(saved_id):
+		core.add_log("（戦闘を終えた状態を保存枠に書けませんでした）")
 
 
 func _show_result(at: Dictionary, res: Dictionary) -> void:
@@ -1105,7 +1110,10 @@ func _open_slots(saving: bool, from_title := false) -> void:
 
 func _load_slot(slot: int, from_title := false, portable_file := "") -> void:
 	if Bridge.load_game(slot, portable_file):
-		_after_load()
+		if Bridge.restored_battle.is_empty():
+			_after_load()
+		else:
+			get_tree().change_scene_to_file("res://scenes/main.tscn")
 		return
 	if not Bridge.load_can_choose_work:
 		_say("セーブを読み込めませんでした。" if Bridge.load_problem.is_empty() else Bridge.load_problem)
