@@ -86,6 +86,10 @@ func _author(source: String) -> bool:
 		if faction.text.begins_with("渡し場の評議会 "):
 			faction.button_pressed = true
 	var authored: Dictionary = editor.doc.data
+	# 出撃の操作を毎回確認できるよう、行動順のばらつき（最大20）より大きい差を付ける。
+	for faction: Dictionary in authored.factions:
+		if faction.id == "blue":
+			faction.initiative = 90
 	_check(authored.intro_events.get("blue") == "chapter", "試遊で開く勢力の開始演出を設定")
 	await _static_child(source.path_join("gold.png"))
 	var saved := editor.doc.save(source.path_join(SOURCE)) == OK
