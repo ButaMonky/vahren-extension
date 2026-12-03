@@ -16,10 +16,14 @@ const Assets := preload("scenario_assets.gd")
 var data := {}
 var problem := ""
 var _portable_root := ""
+var repairing_assets := false
+var _repair_source := ""
 
 
 # 新しい作品の下書きに、ほかの作品の拠点や人物を持ち込まない。
 func begin_new() -> void:
+	repairing_assets = false
+	_repair_source = ""
 	data = {"format": "vahren-strategy", "version": 1, "name": "新しい作品",
 		"map_image": "strategy/world.png", "start": {"year": 1, "month": 5},
 		"bases": [], "roads": [], "retreat_routes": [], "factions": [], "persons": [],
@@ -65,7 +69,7 @@ func set_base_owner(base: Dictionary, owner: String) -> bool:
 	return cleared
 
 
-func open(path: String, allow_unresolved_refs := false) -> Error:
+func open(path: String, allow_unresolved_refs := false, allow_missing_assets := false) -> Error:
 	problem = ""
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
@@ -79,20 +83,66 @@ func open(path: String, allow_unresolved_refs := false) -> Error:
 	if not problem.is_empty():
 		return ERR_INVALID_DATA
 	var home := ""
+	var needs_repair := false
 	if decoded.data.get("portable_assets") == 1:
 		home = ProjectSettings.globalize_path(path).get_base_dir().simplify_path()
 		var assets := Assets.new()
-		assets.resolve(decoded.data, home)
+		assets.resolve(decoded.data, home, allow_missing_assets)
 		if not assets.problem.is_empty():
 			problem = assets.problem
 			return ERR_INVALID_DATA
+		needs_repair = assets.has_missing
 	data = decoded.data
 	_portable_root = home
+	repairing_assets = needs_repair
+	_repair_source = _absolute_file(path) if needs_repair else ""
 	return OK
 
 
+# 作業中の参照を読み直し、元の参照と使用箇所を現在の状態から示す。
+func asset_issues() -> Array[Dictionary]:
+	return Assets.missing_maps(data, _portable_root)
+
+
+# 欠落を残した修復版の保存・書き出し・試遊を止める。
+func validate_assets() -> String:
+	if not repairing_assets:
+		return ""
+	var issues := asset_issues()
+	if not issues.is_empty():
+		return "欠落素材を修復してください。　" + String(issues[0].message)
+	return ""
+
+
+# 実在し、有効な代替地図だけを、選んだ欄または同じ参照の欄に設定する。
+func repair_asset(issue: Dictionary, replacement_path: String, replace_all := false) -> bool:
+	problem = ""
+	var uses := asset_issues()
+	var selected: Dictionary = {}
+	for entry: Dictionary in uses:
+		if entry.id == issue.get("id") and entry.slot == issue.get("slot") and entry.path == issue.get("path"):
+			selected = entry
+			break
+	if selected.is_empty():
+		problem = "欠落一覧を開き直し、修復する欄を選んでください。"
+		return false
+	problem = Assets.new().replacement_map_problem(replacement_path)
+	if not problem.is_empty():
+		return false
+	var stored := ProjectSettings.localize_path(ProjectSettings.globalize_path(replacement_path).simplify_path())
+	for entry: Dictionary in uses:
+		if entry == selected or (replace_all and entry.path == selected.path):
+			get_base(entry.id).maps[entry.slot] = stored
+	return true
+
+
 func save(path: String) -> Error:
-	problem = validate(data)
+	if not _repair_source.is_empty() and _absolute_file(path) == _repair_source:
+		problem = "元の作品を残すため、修復版は別のファイル名か作品フォルダーに保存してください。"
+		return ERR_ALREADY_EXISTS
+	problem = validate_assets()
+	if problem.is_empty():
+		problem = validate(data)
 	if not problem.is_empty():
 		return ERR_INVALID_DATA
 	var destination := ProjectSettings.globalize_path(path)
@@ -106,9 +156,17 @@ func save(path: String) -> Error:
 	return _write_document(destination, payload)
 
 
+# 元の作品を別表記の同じファイル名で上書きしないよう比較する。
+static func _absolute_file(path: String) -> String:
+	var absolute := ProjectSettings.globalize_path(path).simplify_path()
+	return absolute.to_lower() if OS.get_name() == "Windows" else absolute
+
+
 # 個別の保存とは別に、この作品が参照する外部の素材も書き出す。
 func export_portable(folder: String) -> Error:
-	problem = validate(data)
+	problem = validate_assets()
+	if problem.is_empty():
+		problem = validate(data)
 	if not problem.is_empty():
 		return ERR_INVALID_DATA
 	var assets := Assets.new()

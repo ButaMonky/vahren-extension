@@ -24,6 +24,10 @@ var _status: Label
 var _actions := {}
 var _path := ""
 var _dirty := false
+var _repair_previous: Dictionary = {}
+var _repair_cancel: Button
+var _repair_map_slot := "default"
+var _battle_map_picker: Button
 
 
 class MapCanvas extends Control:
@@ -166,6 +170,8 @@ func _ready() -> void:
 	_button(bar, "閉じる", _close)
 	var tools := HBoxContainer.new()
 	layout.add_child(tools)
+	_repair_cancel = _button(tools, "修復を取り消す…", _request_cancel_repair)
+	_repair_cancel.hide()
 	var group := ButtonGroup.new()
 	for key: String in ACTIONS:
 		var b := _button(tools, ACTIONS[key], set_action.bind(key))
@@ -213,6 +219,7 @@ func set_action(value: String) -> void:
 
 
 func map_pressed(id: String, point: Vector2) -> void:
+	_repair_map_slot = "default"
 	if action == "add":
 		if not Rect2(Vector2.ZERO, MapCanvas.MAP_SIZE).has_point(point):
 			return
@@ -241,6 +248,7 @@ func mark_dirty() -> void:
 
 
 func _refresh() -> void:
+	_battle_map_picker = null
 	for child in _inspector.get_children():
 		_inspector.remove_child(child)
 		child.queue_free()
@@ -260,9 +268,16 @@ func _refresh() -> void:
 			owners[f.id] = f.name
 		var owner := _options("持ち主", owners, String(base.get("owner", "")), _change_base_owner.bind(base))
 		owner.name = "StrategyBaseOwner"
-		var battle_map := String(base.get("maps", {}).get("default", ""))
-		_line("戦う地図", battle_map, _assign_battle_map.bind(base))
-		_button(_inspector, "ゲーム用の地図を選ぶ…", _choose_battle_map.bind(base, battle_map))
+		var battle_map := String(base.get("maps", {}).get(_repair_map_slot, ""))
+		var map_label := "戦う地図" if _repair_map_slot == "default" else "戦う地図（%s）" % _repair_map_slot
+		if _repair_previous.is_empty():
+			_line(map_label, battle_map, _assign_battle_map.bind(base))
+		else:
+			var path_label := _label(_inspector, map_label + "　" + battle_map, 15)
+			path_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_battle_map_picker = _button(_inspector, "ゲーム用の地図を選ぶ…",
+			_choose_battle_map.bind(base, battle_map, _repair_map_slot))
+		_battle_map_picker.name = "StrategyBaseMapPicker"
 		_button(_inspector, "この拠点を削除…", _confirm_remove)
 	map_canvas.queue_redraw()
 
@@ -323,6 +338,9 @@ func _confirm_remove() -> void:
 
 # 今の作品に変更がある場合は、捨てる前に選び直せるようにする。
 func _request_new() -> void:
+	if not _repair_previous.is_empty():
+		_status.text = "修復を完了するか、修復を取り消してから新規作成してください。"
+		return
 	if _dirty:
 		_confirm("保存していない変更があります。新しい作品を作りますか？", _begin_new)
 	else:
@@ -355,6 +373,9 @@ func _change_base_owner(owner: String, base: Dictionary) -> void:
 
 
 func _choose_file(save: bool) -> void:
+	if not save and not _repair_previous.is_empty():
+		_status.text = "修復を完了するか、修復を取り消してから別の作品を開いてください。"
+		return
 	if not save and _dirty:
 		_confirm("保存していない変更があります。別のシナリオを開きますか？", _show_file.bind(false))
 	else:
@@ -370,9 +391,14 @@ func _show_file(save: bool) -> void:
 	dialog.current_dir = ProjectSettings.globalize_path("user://" if _path.is_empty() else _path.get_base_dir())
 	if save:
 		dialog.current_file = "scenario.json"
-	dialog.file_selected.connect(_save if save else _load)
+	dialog.file_selected.connect(func(path: String):
+		dialog.hide()
+		dialog.queue_free()
+		if save:
+			_save(path)
+		else:
+			_load(path))
 	dialog.canceled.connect(dialog.queue_free)
-	dialog.file_selected.connect(func(_file: String): dialog.queue_free())
 	add_child(dialog)
 	dialog.popup_centered_ratio(0.65)
 
@@ -397,23 +423,67 @@ func _export_portable_folder(parent: String) -> void:
 	var name := String(doc.data.name).strip_edges().validate_filename().left(72).rstrip(" .")
 	var folder := parent.path_join("作品-" + name)
 	if doc.export_portable(folder) == OK:
+		_finish_repair()
 		_status.text = "作品を書き出しました。「開く…」で、この作品フォルダーの「シナリオ.json」を選べます。　" + folder
 	else:
 		_status.text = doc.problem
 
 
 func _load(path: String) -> void:
-	# 参照先を失った草稿も、作品の検査から参照先を選び直せる。
-	if doc.open(path, true) != OK:
-		_status.text = doc.problem if not doc.problem.is_empty() else "シナリオを開けませんでした。"
+	if not _repair_previous.is_empty():
 		return
+	var candidate := Document.new()
+	# 読み込みは別の文書で試し、失敗時には編集中の作品を保つ。
+	if candidate.open(path, true, true) != OK:
+		_status.text = candidate.problem if not candidate.problem.is_empty() else "シナリオを開けませんでした。"
+		return
+	if candidate.repairing_assets:
+		_repair_previous = {"doc": doc, "path": _path, "dirty": _dirty,
+			"selected": selected, "action": action, "zoom": map_canvas.zoom, "pan": map_canvas.pan,
+			"status": _status.text}
+		_repair_cancel.show()
+	doc = candidate
 	_set_document(path)
+	if candidate.repairing_assets:
+		_status.text = "欠落素材を修復中です。修復版は別名で保存してください。"
+		_inspect_project.call_deferred()
+
+
+# 修復開始前の文書と選択を戻し、作業中の変更は保存しない。
+func _request_cancel_repair() -> void:
+	if not _repair_previous.is_empty():
+		_confirm("修復を取り消して、開く前の作品へ戻りますか？", _cancel_repair)
+
+
+func _cancel_repair() -> void:
+	var previous := _repair_previous
+	_finish_repair(false)
+	doc = previous.doc
+	_set_document(previous.path)
+	_dirty = previous.dirty
+	selected = previous.selected
+	set_action(previous.action)
+	map_canvas.zoom = previous.zoom
+	map_canvas.pan = previous.pan
+	_refresh()
+	_status.text = previous.status
+
+
+func _finish_repair(refresh := true) -> void:
+	if _repair_previous.is_empty():
+		return
+	_repair_previous = {}
+	_repair_cancel.hide()
+	_repair_map_slot = "default"
+	if refresh:
+		_refresh()
 
 
 func _set_document(path: String) -> void:
 	_path = path
 	_dirty = false
 	selected = ""
+	_repair_map_slot = "default"
 	map_canvas.background = StrategyData.map_texture(String(doc.data.get("map_image", "")))
 	map_canvas.zoom = 1.0
 	map_canvas.pan = Vector2.ZERO
@@ -427,11 +497,14 @@ func _save(path: String) -> void:
 		return
 	_path = path
 	_dirty = false
+	_finish_repair()
 	_status.text = "保存しました　" + path
 
 
 func _play() -> void:
-	var validation := Document.validate(doc.data)
+	var validation := doc.validate_assets()
+	if validation.is_empty():
+		validation = Document.validate(doc.data)
 	if not validation.is_empty():
 		_status.text = validation
 		return
@@ -446,6 +519,9 @@ func _play() -> void:
 
 
 func _close() -> void:
+	if not _repair_previous.is_empty():
+		_request_cancel_repair()
+		return
 	if _dirty:
 		_confirm("保存していない変更があります。閉じますか？", close_requested.emit)
 	else:
@@ -610,7 +686,11 @@ func _open_events(event_id := "", node_id := "") -> void:
 # 確認のたびに、編集中の作品から新しい一覧を作る。
 func _inspect_project() -> void:
 	var window := ProjectInspector.new()
-	window.issues = ProjectInspector.inspect(doc.data)
+	if _repair_previous.is_empty():
+		window.issues = ProjectInspector.inspect(doc.data)
+	else:
+		window.repair_title = String(doc.data.name)
+		window.issues = doc.asset_issues()
 	window.fix_requested.connect(_go_to_project_issue, CONNECT_DEFERRED)
 	add_child(window)
 	window.popup_centered(Vector2i(720, 360))
@@ -620,14 +700,18 @@ func _inspect_project() -> void:
 func _go_to_project_issue(issue: Dictionary) -> void:
 	var id: String = issue.id
 	match issue.route:
-		"base":
+		"base", "repair_map":
 			var base := doc.get_base(id)
 			if not base.is_empty():
 				set_action("select")
 				selected = id
+				_repair_map_slot = String(issue.get("slot", "default"))
 				var point := map_canvas.map_to_local(Vector2(base.x, base.y))
 				map_canvas.pan += map_canvas.size * 0.5 - point
 				_refresh()
+				if issue.route == "repair_map":
+					_status.text = issue.message
+					_battle_map_picker.grab_focus.call_deferred()
 		"new_base": set_action("add")
 		"faction": _open_factions(id)
 		"person": _open_people(id)
@@ -653,7 +737,7 @@ func _assign_battle_map(path: String, base: Dictionary) -> void:
 	base.maps = maps
 
 
-func _choose_battle_map(base: Dictionary, current_path: String) -> void:
+func _choose_battle_map(base: Dictionary, current_path: String, slot := "default") -> void:
 	var dialog := FileDialog.new()
 	dialog.title = "戦う地図を選ぶ"
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
@@ -662,18 +746,36 @@ func _choose_battle_map(base: Dictionary, current_path: String) -> void:
 	var start := "res://data/maps" if current_path.is_empty() else DataLoader.battle_map_path(current_path).get_base_dir()
 	dialog.current_dir = ProjectSettings.globalize_path(start)
 	dialog.file_selected.connect(func(path: String):
-		var data = JSON.parse_string(FileAccess.get_file_as_string(path))
-		if _is_exported_map(data):
-			_assign_battle_map(ProjectSettings.localize_path(path), base)
-			mark_dirty()
-			_refresh()
-			_status.text = "戦う地図を指定しました　" + path.get_file()
-		else:
-			_status.text = "ゲーム用の地図を選んでください。マップエディターで「ゲーム用に書き出す」を使います。"
+		_apply_battle_map(path, base, slot)
 		dialog.queue_free())
 	dialog.canceled.connect(dialog.queue_free)
 	add_child(dialog)
 	dialog.popup_centered_ratio(0.65)
+
+
+# 開けない戦場の指定欄は、その拠点のその季節だけを入れ替える。
+func _apply_battle_map(path: String, base: Dictionary, slot: String) -> void:
+	if not _repair_previous.is_empty():
+		for issue in doc.asset_issues():
+			if issue.route == "repair_map" and issue.id == base.id and issue.slot == slot:
+				if not doc.repair_asset(issue, path):
+					_status.text = doc.problem
+					return
+				mark_dirty()
+				_refresh()
+				var left := doc.asset_issues().size()
+				_status.text = ("残りの欠落箇所 %d 件" % left) if left else "欠落素材を修復しました。別名で保存するか、作品を書き出してください。"
+				return
+	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not _is_exported_map(data):
+		_status.text = "ゲーム用の地図を選んでください。マップエディターで「ゲーム用に書き出す」を使います。"
+		return
+	var maps: Dictionary = base.get("maps", {})
+	maps[slot] = ProjectSettings.localize_path(path)
+	base.maps = maps
+	mark_dirty()
+	_refresh()
+	_status.text = "戦う地図を指定しました　" + path.get_file()
 
 
 func _is_exported_map(data: Variant) -> bool:

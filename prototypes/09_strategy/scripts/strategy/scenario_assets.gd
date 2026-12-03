@@ -2,11 +2,13 @@
 extends RefCounted
 
 const Rig := preload("res://scripts/motion_rig.gd")
+const Loader := preload("res://scripts/data_loader.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const FILE_NAME := "シナリオ.json"
 const PREFIX := "./assets/"
 
 var problem := ""
+var has_missing := false
 var _copies: Dictionary = {}
 
 
@@ -53,17 +55,55 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable) -
 
 
 # 持ち運び用の明示した参照だけを、新しいシナリオの場所から開く。
-func resolve(data: Dictionary, root: String) -> void:
-	_update_paths(data, _resolve_path.bind(root))
+func resolve(data: Dictionary, root: String, allow_missing := false) -> void:
+	_update_paths(data, _resolve_path.bind(root, allow_missing))
+
+
+# 欠落した戦場ごとに拠点と指定欄を個別に示す。
+static func missing_maps(data: Dictionary, root: String) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for base: Dictionary in data.get("bases", []):
+		var maps: Variant = base.get("maps")
+		if not maps is Dictionary:
+			continue
+		for slot: Variant in maps:
+			var path: Variant = maps[slot]
+			if not path is String or path.is_empty() or FileAccess.file_exists(Loader.battle_map_path(path)):
+				continue
+			var original := stored_path(path, root)
+			var season := "標準" if slot == "default" else str(slot)
+			result.append({"route": "repair_map", "id": base.id, "slot": str(slot),
+				"kind": "map", "path": path, "original_path": original,
+				"message": "拠点「%s」／戦う地図（%s）　%s" % [base.name, season, original]})
+	return result
+
+
+# 作品の assets 直下に読み替えた参照を、保存時の表記で表示する。
+static func stored_path(path: String, root: String) -> String:
+	var assets := root.path_join("assets") + "/"
+	if not root.is_empty() and path.begins_with(assets) and path.trim_prefix(assets) == path.get_file():
+		return PREFIX + path.get_file()
+	return path
+
+
+# 修復に使う地図はゲーム用の書き出しに限り、埋め込み演出も検査する。
+func replacement_map_problem(path: String) -> String:
+	if not FileAccess.file_exists(path):
+		return "指定した戦場ファイルが見つかりません。"
+	var map: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not map is Dictionary or map.get("format") != "vahren-map" or map.has("editor_layers"):
+		return "マップエディターから書き出したゲーム用の地図を選んでください。"
+	var version: Variant = map.get("version")
+	if version != 1 and version != 2:
+		return "マップエディターから書き出したゲーム用の地図を選んでください。"
+	_check_battle_map(ProjectSettings.globalize_path(path).simplify_path())
+	return problem
 
 
 # 持ち運び用フォルダーで保存し直すときも、同じ素材は相対参照で書く。
 static func retain_relative_paths(data: Dictionary, root: String) -> void:
-	var assets := root.path_join("assets") + "/"
 	_update_paths(data, func(path: String, _kind: String) -> String:
-		if path.begins_with(assets) and path.trim_prefix(assets) == path.get_file():
-			return PREFIX + path.get_file()
-		return path)
+		return stored_path(path, root))
 
 
 # ファイルを参照する欄だけを列挙する。技・イベントのつながりなどのIDは対象外。
@@ -168,7 +208,7 @@ func _pack_rig_image(image: String, rig: String) -> String:
 
 
 # 別の場所を指す相対参照や不足した素材は、試遊前に見つける。
-func _resolve_path(path: String, kind: String, root: String) -> String:
+func _resolve_path(path: String, kind: String, root: String, allow_missing: bool) -> String:
 	if not path.begins_with("./"):
 		return path
 	var leaf := path.trim_prefix(PREFIX)
@@ -179,7 +219,10 @@ func _resolve_path(path: String, kind: String, root: String) -> String:
 	var absolute := root.path_join("assets").path_join(leaf)
 	if problem.is_empty():
 		if not FileAccess.file_exists(absolute):
-			problem = "作品のフォルダーに素材が見つかりません：" + path
+			if allow_missing and kind == "map":
+				has_missing = true
+			else:
+				problem = "作品のフォルダーに素材が見つかりません：" + path
 		elif kind == "rig":
 			var rig := Rig.load_file(absolute)
 			if rig.is_empty():

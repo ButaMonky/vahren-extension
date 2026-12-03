@@ -1,0 +1,244 @@
+{
+ "format": "vahren-strategy",
+ "version": 1,
+ "name": "風待ち峠の二つの道",
+ "map_image": "strategy/world.png",
+ "start": {
+  "year": 1,
+  "month": 5
+ },
+ "bases": [
+  {
+   "id": "base_1",
+   "name": "石畳の宿",
+   "x": 480.0,
+   "y": 479.9999694824219,
+   "kind": "town",
+   "region": "center",
+   "income": 0,
+   "tags": [],
+   "maps": {
+    "default": "./assets/0001.json"
+   },
+   "owner": "faction_1"
+  },
+  {
+   "id": "base_2",
+   "name": "風見の砦",
+   "x": 850.0,
+   "y": 479.9999694824219,
+   "kind": "town",
+   "region": "center",
+   "income": 0,
+   "tags": [],
+   "maps": {
+    "default": "./assets/0001.json"
+   },
+   "owner": "faction_2"
+  }
+ ],
+ "roads": [
+  [
+   "base_1",
+   "base_2"
+  ]
+ ],
+ "retreat_routes": [],
+ "factions": [
+  {
+   "id": "faction_1",
+   "name": "西の道守隊",
+   "color": "#4877c9",
+   "money": 500,
+   "initiative": 50,
+   "capital": "base_1"
+  },
+  {
+   "id": "faction_2",
+   "name": "東の風見隊",
+   "color": "#bc6653",
+   "money": 500,
+   "initiative": 50,
+   "capital": "base_2"
+  }
+ ],
+ "persons": [
+  {
+   "id": "person_1",
+   "name": "西の案内役",
+   "faction": "faction_1",
+   "base": "base_1",
+   "leader": "custom_1",
+   "troop": "soldier",
+   "troops": 8,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "spear_1"
+  },
+  {
+   "id": "person_2",
+   "name": "東の見張り役",
+   "faction": "faction_2",
+   "base": "base_2",
+   "leader": "custom_1",
+   "troop": "soldier",
+   "troops": 8,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "spear_1"
+  }
+ ],
+ "events": [
+  {
+   "id": "event_1",
+   "name": "開いた峠道",
+   "start": "opening",
+   "nodes": [
+    {
+     "id": "opening",
+     "kind": "dialogue",
+     "speaker": "",
+     "text": "峠道が開き、二つの隊は荷を運び直した。",
+     "next": "ending"
+    },
+    {
+     "id": "ending",
+     "kind": "end",
+     "text": "峠道が開き、二つの隊は荷を運び直した。"
+    }
+   ]
+  },
+  {
+   "id": "event_2",
+   "name": "風を待つ夜",
+   "start": "opening",
+   "nodes": [
+    {
+     "id": "opening",
+     "kind": "dialogue",
+     "speaker": "",
+     "text": "一行は火を守り、朝まで風がやむのを待った。",
+     "next": "ending"
+    },
+    {
+     "id": "ending",
+     "kind": "end",
+     "text": "一行は火を守り、朝まで風がやむのを待った。"
+    }
+   ]
+  },
+  {
+   "id": "event_3",
+   "name": "西の道守隊の道",
+   "start": "opening",
+   "nodes": [
+    {
+     "id": "opening",
+     "kind": "dialogue",
+     "speaker": "",
+     "text": "道をたどって相手の草原へ向かう。",
+     "next": "battle_1"
+    },
+    {
+     "id": "ending",
+     "kind": "end",
+     "text": "燈火隊は風見の砦までたどり着いた。",
+     "title": "勝利の結末",
+     "next_event": "event_1"
+    },
+    {
+     "id": "end_1",
+     "kind": "end",
+     "text": "燈火隊は石畳の宿に引き返した。",
+     "title": "敗北の結末",
+     "next_event": "event_2"
+    },
+    {
+     "id": "battle_1",
+     "kind": "battle",
+     "base": "base_2",
+     "win": "ending",
+     "lose": "end_1",
+     "text": "相手の草原へ進む。",
+     "title": "草原への出撃"
+    }
+   ]
+  },
+  {
+   "id": "event_4",
+   "name": "東の風見隊の道",
+   "start": "opening",
+   "nodes": [
+    {
+     "id": "opening",
+     "kind": "dialogue",
+     "speaker": "",
+     "text": "道をたどって相手の草原へ向かう。",
+     "next": "battle_1"
+    },
+    {
+     "id": "ending",
+     "kind": "end",
+     "text": "渡り隊は西までの道を開いた。",
+     "title": "勝利の結末",
+     "next_event": "event_1"
+    },
+    {
+     "id": "end_1",
+     "kind": "end",
+     "text": "渡り隊は風見の砦に戻った。",
+     "title": "敗北の結末",
+     "next_event": "event_2"
+    },
+    {
+     "id": "battle_1",
+     "kind": "battle",
+     "base": "base_1",
+     "win": "ending",
+     "lose": "end_1",
+     "text": "相手の草原へ進む。",
+     "title": "草原への出撃"
+    }
+   ]
+  }
+ ],
+ "intro_events": {
+  "faction_1": "event_3",
+  "faction_2": "event_4"
+ },
+ "unit_defs": {
+  "custom_1": {
+   "name": "峠の歩兵",
+   "hp": 66.0,
+   "atk": 14.0,
+   "def": 4.0,
+   "range": 0.3,
+   "ranged": false,
+   "cooldown": 1.0,
+   "speed": 2.0,
+   "move": "foot",
+   "radius": 0.5,
+   "chip": {
+    "w": 32.0,
+    "h": 32.0,
+    "foot_x": 16.0,
+    "foot_y": 30.0,
+    "image": "res://assets/chips/soldier_%d.png"
+   }
+  }
+ },
+ "battle_skills": {
+  "spear_1": {
+   "name": "道守の槍突き",
+   "kind": "fixed_strike",
+   "reach": 2.75,
+   "radius": 0.45,
+   "duration": 0.8,
+   "hit_start": 0.25,
+   "hit_end": 0.4
+  }
+ },
+ "portable_assets": 1
+}

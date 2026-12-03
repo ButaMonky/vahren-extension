@@ -14,12 +14,13 @@ const Skill := preload("res://scripts/combat_skill.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 
 var issues: Array[Dictionary] = []
+var repair_title := ""
 var _list: ItemList
 var _jump: Button
 
 
 func _ready() -> void:
-	title = "作品の検査"
+	title = "作品の検査" if repair_title.is_empty() else "欠落素材を修復"
 	ok_button_text = "閉じる"
 	confirmed.connect(queue_free)
 	canceled.connect(queue_free)
@@ -28,6 +29,8 @@ func _ready() -> void:
 	add_child(layout)
 	var note := Label.new()
 	note.text = "確認する項目はありません。" if issues.is_empty() else "確認する項目 %d 件" % issues.size()
+	if not repair_title.is_empty():
+		note.text = "作品「%s」　欠落素材の使用箇所 %d 件" % [repair_title, issues.size()]
 	layout.add_child(note)
 	_list = ItemList.new()
 	_list.name = "StrategyProjectIssues"
