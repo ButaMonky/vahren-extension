@@ -9,7 +9,7 @@
 | `sword` | 発動時の終点を固定する槍。動く相手に外れ、溜めでは当たらない | 本作のエディターと実戦を確認 |
 | `missile`、`speed`、`range`、`homing` | 射程と速度がある追尾弾。対象が動く場合や消失する場合を試す | 本作のエディターと戦闘試験を [#178](https://github.com/ButaMonky/vahren-extension/pull/178) と後続の試験で確認。元作品の細かな障害物の扱いは未確認 |
 | `rush`、`rush_interval`、`next`、`next2` | 三連射と着弾後に別の効果を作る技。間隔と発生順を試す | 本作の固定範囲で複数回作用する技と、4弾種の連射を通常戦闘で確認。着弾から別の技を発生させる設定が残る。[PR #184](https://github.com/ButaMonky/vahren-extension/pull/184) [PR #208](https://github.com/ButaMonky/vahren-extension/pull/208) |
-| `ray`、`bom` | 通過した敵に順に当たる弾と、固定の円で複数の敵に当たる技 | 本作の貫通弾と範囲技は制作・通常戦闘を確認。飛ぶ時間のない光線と弾からの派生は今後。[PR #180](https://github.com/ButaMonky/vahren-extension/pull/180) [PR #188](https://github.com/ButaMonky/vahren-extension/pull/188) |
+| `ray`、`bom` | 通過した敵に順に当たる弾と、固定の円で複数の敵に当たる技 | 本作の貫通弾と範囲技は制作・通常戦闘を確認。飛ぶ時間のない光線も制作と通常戦闘を確認。弾から別の技を発生させる設定は引き続き未確認。[PR #273](https://github.com/ButaMonky/vahren-extension/pull/273)[PR #180](https://github.com/ButaMonky/vahren-extension/pull/180) [PR #188](https://github.com/ButaMonky/vahren-extension/pull/188) |
 | `summon` | 味方を呼ぶ技。出現セル、足場、上限、戦闘終了時の扱いを試す | [#181](https://github.com/ButaMonky/vahren-extension/pull/181) で本作のエディター・通常戦闘・戦闘後の集計を確認 |
 | `heal` | 射程内で体力を最も失った味方を選んで回復する。最大体力で止める | 本作で設定、対象の優先順、実戦の数値表示を確認。[PR #192](https://github.com/ButaMonky/vahren-extension/pull/192) |
 | `status` | 命中で状態を付け、重複と解除を試す | 設定を確認。元作品の詳細な動作は未確認。本作は対応する攻撃技に毒・冷えや作品で作った効果を割り当て、通常戦闘で耐性50%による半減を確認。[既存の効果](https://github.com/ButaMonky/vahren-extension/pull/198) [作品内の効果](2026-12-03_scenario-effects.md) |
@@ -32,3 +32,13 @@
 「粒子」トラックを、見本「灯のともる街」のランタンに使用。放出中の粒は秒を戻しても同じ位置に戻る。戦略・戦闘で同じ演出を使える。[試験と計測](2026-12-03_cutscene-particles.md)
 
 対応表の設定名は機能を調べる手掛かりで、本作のデータ形式は個別に決める。
+
+## 制作から試遊までの確認記録
+
+| 対象 | 作った後に確認した経路 | 残る確認 |
+| --- | --- | --- |
+| 光線の粒子 | 発射点と命中相手に別のプリセットを割り当て、元の登録が無い環境の実戦で表示。空振りと同時発射を比較。[#347](https://github.com/ButaMonky/vahren-extension/pull/347) | 追尾・貫通・跳弾・連鎖など、光線以外の発射・命中の演出。[Issue #293](https://github.com/ButaMonky/vahren-extension/issues/293) |
+| 空の戦場から作る木橋 | 水路、区域、攻守の配置、崩落の2段階の判定を画面から作り、真上・斜めで巻き戻して通常戦闘で条件発動を確認。試戦では足場上19人で発動0回、20人で1回。[#340](https://github.com/ButaMonky/vahren-extension/pull/340) [#342](https://github.com/ButaMonky/vahren-extension/pull/342) | 空から作った試作戦場の戦闘は時間切れ。勝利と章の確認は既存の街を使った別試験。[#335](https://github.com/ButaMonky/vahren-extension/pull/335) |
+| ギミックの自作画像を渡す | 送り手のライブラリがないプロジェクトへゲーム用地図と戦略作品を別々に移し、真上・斜め、コマの順を変えた後の通常戦闘、再出力と戦闘中の地図切替でコマ・色・足元を確認。[#349](https://github.com/ButaMonky/vahren-extension/pull/349) | 自作の別素材でも同じ経路を通せるよう、専用試験を維持する。 |
+| ボーンの接地と前後コマ | 接地のキーを作り、保存・再読込と逆送りを確認。現在の操作を続けながら前を青、後ろを桃で各4枚まで表示。[#332](https://github.com/ButaMonky/vahren-extension/pull/332) [#346](https://github.com/ButaMonky/vahren-extension/pull/346) | 左右の骨を割り当てて姿勢を写す制作経路。[Issue #277](https://github.com/ButaMonky/vahren-extension/issues/277) |
+| 戦略作品の移動と二勢力 | 別フォルダーに出力した作品で二勢力それぞれの勝敗を通し、出撃前・戦闘結果からの保存再開と四つの結末を確認。[移した作品の試験](2026-12-03_portable-campaign-endings.md) | 戦闘途中の保存・再開は現在地を確認済み。[保存の点検](2026-12-03_battle-interim-save-review.md) |
