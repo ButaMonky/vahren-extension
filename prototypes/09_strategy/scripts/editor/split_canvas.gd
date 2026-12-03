@@ -376,7 +376,7 @@ func _draw_objects() -> void:
 	if key != _objects_key:
 		_objects_key = key
 		_sorted_objects = map.objects.duplicate()
-		_sorted_objects.sort_custom(func(a,b): return a.x+a.y+a.dx+a.dy < b.x+b.y+b.dx+b.dy)
+		_sorted_objects.sort_custom(func(a, b): return editor.view.object_depth_order(a) < editor.view.object_depth_order(b))
 	var visible_area := _area.grow(8)
 	for ob in _sorted_objects:
 		var c := Vector2i(ob.x,ob.y)
@@ -391,8 +391,13 @@ func _draw_objects() -> void:
 					if not cells.has(cell+step): _marks.draw_line(points[j],points[j+1],Color("#e5e1c9"),1)
 		else:
 			var anchor: Array = ob["def"].get("anchor",[0.5,0.5])
-			var point := Vector2(ob.x+ob.dx+anchor[0],ob.y+ob.dy+anchor[1])
-			var pos := project(point,_height(point)+float(ob.get("base",0)))
+			var posed := ob.has("prefab_pose")
+			var point: Vector2 = map.object_plane_anchor(ob) if posed else Vector2(
+				ob.x + ob.dx + anchor[0], ob.y + ob.dy + anchor[1])
+			var elevation := _height(point) + float(ob.get("base", 0))
+			if posed:
+				elevation = editor.view.renderer.ground_at(point.x, point.y) + float(ob.get("base", 0)) + map.object_lift(ob)
+			var pos := project(point, elevation)
 			editor.view.draw_projected_object(_marks, ob, pos, zoom_value)
 
 

@@ -31,6 +31,8 @@ func _initialize() -> void:
 	if target.x < 0:
 		await finish("組み物の回転と占有")
 		return
+	_verify_asymmetric(tool, target)
+	_verify_legacy_fixture()
 	for index in CASES.size():
 		await _verify_case(tool, target, index)
 	await finish("組み物の回転と占有")
@@ -78,6 +80,89 @@ func _verify_case(tool, target: Vector2i, index: int) -> void:
 		_same_footprints(reopened, reopened.objects.slice(count), expected)
 		and _passage_matches(reopened, expected))
 	ed.undo()
+
+
+
+# 非対称の足跡なら 180 度と単独の反転も、外接寸法だけでは合格しない。
+func _verify_asymmetric(tool, target: Vector2i) -> void:
+	var id := "prefab_test_asymmetric"
+	ed.map.object_defs[id] = ed.map.object_defs[PARTS[0]].duplicate()
+	var def: Dictionary = ed.map.object_defs[id]
+	def.cells = [[0, 0], [1, 0], [2, 0], [0, 1]]
+	def.anchor = [0.75, 0.5]
+	tool.prefab.prefabs[id] = {"size": [3, 2], "objects": [{
+		"id": id, "x": 0, "y": 0, "dx": 0.125, "dy": -0.25, "footprint": def.cells
+	}]}
+	var offsets := [
+		[[0, 0], [1, 0], [2, 0], [0, 1]],
+		[[0, 0], [1, 0], [1, 1], [1, 2]],
+		[[2, 0], [0, 1], [1, 1], [2, 1]],
+		[[0, 0], [0, 1], [0, 2], [1, 2]],
+		[[0, 0], [1, 0], [2, 0], [2, 1]],
+		[[0, 0], [0, 1], [1, 1], [2, 1]],
+		[[0, 0], [1, 0], [0, 1], [0, 2]],
+		[[1, 0], [1, 1], [0, 2], [1, 2]]
+	]
+	var anchors := [Vector2(0.875, 0.25), Vector2(1.75, 0.875), Vector2(2.125, 1.75),
+		Vector2(0.25, 2.125), Vector2(2.125, 0.25), Vector2(0.875, 1.75),
+		Vector2(0.25, 0.875), Vector2(1.75, 2.125)]
+	var source_count: int = ed.map.objects.size()
+	for index in CASES.size():
+		tool.prefab.choose(id)
+		for code: Key in CASES[index][1]:
+			if code == KEY_R:
+				tool.prefab.rotate()
+			else:
+				tool.prefab.flip(code == KEY_F, code == KEY_V)
+		var ob: Dictionary = tool.prefab.placed_objects(ed, target)[0]
+		var cells: Array[Vector2i] = ed.map.object_cells(ob)
+		var expected: Array[Vector2i] = []
+		for pair: Array in offsets[index]:
+			expected.append(target + Vector2i(pair[0], pair[1]))
+		var title: String = CASES[index][0]
+		check(title + "・非対称な足跡は全マス一致", cells.size() == expected.size()
+			and cells.all(func(cell: Vector2i) -> bool: return expected.has(cell)))
+		var anchor: Vector2 = _object_anchor(ed.map, ob)
+		check(title + "・非対称な絵の支点と微調整位置", anchor.is_equal_approx(Vector2(target) + anchors[index]))
+		var saved: Array = tool.prefab.place(ed, target)
+		var raw: Dictionary = ed.map.to_dict()
+		var reopened = ed.BattleMap.new()
+		reopened.setup(raw, ed.map.common_terrain_defs, ed.map.rules, ed.map.object_defs)
+		var placed: bool = int(saved[0]) == 1 and reopened.objects.size() == source_count + 1
+		var loaded: Dictionary = reopened.objects[-1] if placed else {}
+		var loaded_cells: Array[Vector2i] = reopened.object_cells(loaded) if placed else []
+		check(title + "・置いた足跡と支点が保存・再読込で一致", placed
+			and loaded_cells.size() == expected.size()
+			and loaded_cells.all(func(cell: Vector2i) -> bool: return expected.has(cell))
+			and _object_anchor(reopened, loaded).is_equal_approx(anchor)
+			and bool(raw.objects[-1].has("prefab_pose")) == (index != 0))
+		ed.undo()
+	tool.prefab.prefabs.erase(id)
+	ed.map.object_defs.erase(id)
+
+
+func _object_anchor(map, ob: Dictionary) -> Vector2:
+	if map.has_method("object_plane_anchor"):
+		return map.object_plane_anchor(ob)
+	var original: Array = ob.def.get("anchor", [0.5, 0.5])
+	return Vector2(ob.x + ob.dx + original[0], ob.y + ob.dy + original[1])
+
+
+# 旧式の向きと絵だけの反転がある作品も、既定の占有と書き出しを保つ。
+func _verify_legacy_fixture() -> void:
+	var legacy: Dictionary = ed.map.to_dict()
+	for version in [1, 2]:
+		legacy.version = version
+		legacy.objects = [{"id": PARTS[0], "x": 5, "y": 6, "dir": 1, "angle": 37.0, "flip": true}]
+		var reopened = ed.BattleMap.new()
+		reopened.setup(legacy, ed.map.common_terrain_defs, ed.map.rules, ed.map.object_defs)
+		var ob: Dictionary = reopened.objects[0]
+		var cells: Array[Vector2i] = reopened.object_cells(ob)
+		var expected := Rect2i(5, 6, 4, 3)
+		check("旧 v%d・見た目の向きは通行・支点・保存値に影響しない" % version,
+			cells.size() == 12 and cells.all(expected.has_point)
+			and _object_anchor(reopened, ob).is_equal_approx(Vector2(7.0, 7.5))
+			and reopened.to_dict().objects == legacy.objects)
 
 
 func _empty_square() -> Vector2i:

@@ -1362,11 +1362,11 @@ func _placement_index(id: String, h: int, skip := -1) -> Dictionary:
 
 
 # 置いてある物そのもの（浮かせる高さなどを含む）で置き場所を調べるとき
-func _placement_index_for(ob: Dictionary, skip := -1) -> Dictionary:
-	return _index_core(ob.id, int(ob.get("h", -1)), skip, map.overlaps_freely(ob))
+func _placement_index_for(ob: Dictionary, skip := -1, pending: Array = []) -> Dictionary:
+	return _index_core(ob.id, int(ob.get("h", -1)), skip, map.overlaps_freely(ob), pending)
 
 
-func _index_core(id: String, h: int, skip: int, free: bool) -> Dictionary:
+func _index_core(id: String, h: int, skip: int, free: bool, pending: Array = []) -> Dictionary:
 	var occupied := {}
 	var repeated := {}
 	var support := {}
@@ -1376,9 +1376,10 @@ func _index_core(id: String, h: int, skip: int, free: bool) -> Dictionary:
 	var pdef: Dictionary = map.object_defs[id]
 	var placing_decal := bool(pdef.get("decal", false))
 	var placing_free := placing_decal or free
-	for k in map.objects.size():
+	var placed: int = map.objects.size()
+	for k in placed + pending.size():
 		if k == skip: continue
-		var existing: Dictionary = map.objects[k]
+		var existing: Dictionary = map.objects[k] if k < placed else pending[k - placed]
 		if bool(existing.def.get("decal", false)) != placing_decal:
 			continue
 		if placing_free or map.overlaps_freely(existing):

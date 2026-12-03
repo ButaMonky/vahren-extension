@@ -16,10 +16,12 @@ var root := ""
 var current := ""          # 置く組み物のID
 var with_ground := false   # 置くときに地面の高さも写す
 var clip = null            # 置く形（回転・裏返し済み）
+var _object_defs: Dictionary = {}
 
 
 # 地図の世界のファイルを読む（世界か素材ライブラリが変わったときだけ読み直す）
 func sync(ed) -> void:
+	_object_defs = ed.map.object_defs if ed.map != null else {}
 	var w: String = ed.map.world if ed.map != null and String(ed.map.world) != "" else "共通"
 	if w == world and root == ed.terrain_library_root:
 		return
@@ -84,7 +86,7 @@ func make_from(ed, indices: Array, name: String, ground: bool) -> String:
 	for item in cb.objects:
 		var o := {}
 		for key in item:
-			if key in ["pos", "x", "y", "footprint", "footprint_offset", "link", "state", "base"]:
+			if key in ["pos", "x", "y", "footprint", "footprint_offset", "link", "state", "base", "decal"]:
 				continue
 			o[key] = item[key]
 		o.x = int(item.pos.x)
@@ -151,6 +153,12 @@ func _to_clip(rec: Dictionary):
 		var off: Array = o.get("footprint_offset", [0, 0])
 		item.footprint_offset = Vector2i(int(off[0]), int(off[1]))
 		item.directional = bool(o.get("directional", false))
+		item.decal = bool(_object_defs.get(o.id, {}).get("decal", false))
+		var pose := Clipboard.BattleMap.read_prefab_pose(o.get("prefab_pose"))
+		if pose.is_empty() or item.decal:
+			item.erase("prefab_pose")
+		else:
+			item.prefab_pose = pose
 		cb.objects.append(item)
 	for t in rec.get("tiles", []):
 		cb.tiles[Vector2i(int(t[0]), int(t[1]))] = [String(t[2]), int(t[3]), int(t[4])]
@@ -162,11 +170,11 @@ func has_ground() -> bool:
 
 
 func rotate() -> void:
-	if clip != null: clip = clip.rotated(1)
+	if clip != null: clip = clip.rotated(1, true)
 
 
 func flip(h: bool, v: bool) -> void:
-	if clip != null: clip = clip.flipped(h, v)
+	if clip != null: clip = clip.flipped(h, v, true)
 
 
 # 置いたときの物（地図の物の形）の一覧。def は地図の定義から付ける。地図に無い物は除く
@@ -178,7 +186,7 @@ func placed_objects(ed, at: Vector2i) -> Array:
 		if not ed.map.object_defs.has(item.id):
 			continue
 		var ob: Dictionary = item.duplicate(true)
-		for key in ["pos", "directional", "footprint", "footprint_offset"]:
+		for key in ["pos", "directional", "decal", "footprint", "footprint_offset"]:
 			ob.erase(key)
 		ob.x = at.x + int(item.pos.x)
 		ob.y = at.y + int(item.pos.y)
@@ -190,6 +198,32 @@ func placed_objects(ed, at: Vector2i) -> Array:
 		if not ob.has("h"): ob.h = -1
 		out.append(ob)
 	return out
+
+
+# 支持する下の物と置けない候補を、地図を変えずに下見と配置で同じ順に調べる。
+func placement_plan(ed, at: Vector2i) -> Array[Dictionary]:
+	var plan: Array[Dictionary] = []
+	var pending: Array[Dictionary] = []
+	var floor_top := {}
+	var map = ed.map
+	for ob: Dictionary in placed_objects(ed, at):
+		var cells: Array[Vector2i] = map.object_cells(ob)
+		var index: Dictionary = ed._placement_index_for(ob, -1, pending)
+		var reason: String = ed._placement_reason(index, Vector2i(ob.x, ob.y), cells)
+		var needs_ground: bool = not map.is_decal(ob) and map.object_lift(ob) <= 0
+		if needs_ground:
+			for cell in cells:
+				if map.in_bounds(cell):
+					var top := int(floor_top.get(cell, map.obj_add[map.idx(cell)]))
+					ob.base = maxi(ob.base, top)
+		plan.append({"object": ob, "cells": cells, "index": index, "reason": reason})
+		if not reason.is_empty():
+			continue
+		pending.append(ob)
+		if needs_ground and bool(map.obj_props(ob).get("walkable", false)):
+			for cell in cells:
+				floor_top[cell] = ob.base + map.object_height(ob)
+	return plan
 
 
 # 置く。重なる物・地図の外の物は飛ばす。地面を含める設定なら、地面の高さ（クリックしたマスの高さ＋差）と地形も写す。
@@ -208,17 +242,15 @@ func place(ed, at: Vector2i) -> Array:
 			var tid: String = ed.map.terrain_aliases.get(t[0], t[0])
 			ed.set_cell(c, tid if ed.map.terrain_defs.has(tid) else "", clampi(base_h + int(t[1]), 0, 255), -1)
 	var placed := 0
-	var candidates := placed_objects(ed, at)
-	var skipped: int = clip.objects.size() - candidates.size()
+	var plan := placement_plan(ed, at)
+	var skipped: int = clip.objects.size() - plan.size()
 	var changed: Array[Vector2i] = []
-	for ob: Dictionary in candidates:
-		var cells: Array[Vector2i] = ed.map.object_cells(ob)
-		var index: Dictionary = ed._placement_index_for(ob)
-		if not ed._can_place(index, Vector2i(ob.x, ob.y), cells):
+	for site in plan:
+		if not site.reason.is_empty():
 			skipped += 1
 			continue
-		ed.map.objects.append(ob)
-		changed.append_array(cells)
+		ed.map.objects.append(site.object)
+		changed.append_array(site.cells)
 		placed += 1
 	if not changed.is_empty():
 		ed._after_objects(changed)

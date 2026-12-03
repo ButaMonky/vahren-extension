@@ -126,10 +126,11 @@ func _sprite(ed, surface, ob: Dictionary, record: Dictionary) -> void:
 	var shape := _shape(ed,ob)
 	if shape.is_empty(): return
 	var anchor: Array = ob.def.get("anchor",[0.5,0.5])
-	var point := Vector2(ob.x+ob.dx+anchor[0], ob.y+ob.dy+anchor[1])
+	var point: Vector2 = ed.map.object_plane_anchor(ob) if ob.has("prefab_pose") else Vector2(
+		ob.x + ob.dx + anchor[0], ob.y + ob.dy + anchor[1])
 	var base_height := float(ob.get("base",0)) + float(ed.map.object_lift(ob))
 	if not top:
-		if surface == ed or ob.def.get("scenery",false): base_height += ed.view.renderer.ground_at(point.x,point.y)
+		if surface == ed or ob.has("prefab_pose") or ob.def.get("scenery",false): base_height += ed.view.renderer.ground_at(point.x,point.y)
 		else: base_height += surface._height(point)
 	var origin: Vector2 = surface.to_screen(point.x,point.y,base_height)
 	var scale_factor := float(ob.get("scale",1))
@@ -182,7 +183,7 @@ func _layout(ed, surface) -> Array:
 				poly.append(point)
 			polygons.append(poly)
 		var record := {"polygons":polygons,"bounds":bounds,"shape":{},
-			"depth":float(ob.x+ob.y+ob.dx+ob.dy)}
+			"depth":ed.view.object_depth_order(ob)}
 		if ob.def.get("scenery",false) and ob.get("state","")=="broken":
 			record.polygons = []
 		else: _sprite(ed,surface,ob,record)

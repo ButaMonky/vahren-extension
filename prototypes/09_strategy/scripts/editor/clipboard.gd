@@ -2,6 +2,8 @@
 # すべての位置を選択の左上から数えるので、元の地図を閉じても使える。
 extends RefCounted
 
+const BattleMap := preload("res://scripts/battle_map.gd")
+
 var size := Vector2i.ZERO
 var tiles := {}
 var objects: Array = []
@@ -34,6 +36,7 @@ func copy(map, rect: Rect2i, selection = null, source_objects = null) -> void:
 		if selection != null and cells.any(func(c: Vector2i) -> bool: return selection.value(c) < 0.5): continue
 		var item: Dictionary = ob.duplicate()
 		item.directional = bool(ob.def.get("directional", false))
+		item.decal = bool(ob.def.get("decal", false))
 		item.erase("def")
 		item.erase("base")
 		item.erase("event_name")
@@ -53,13 +56,13 @@ func copy(map, rect: Rect2i, selection = null, source_objects = null) -> void:
 
 
 # 右回りの直角回転を times 回施した、新しい写しを返す。
-func rotated(times: int):
-	return _transformed(posmod(times, 4), false, false)
+func rotated(times: int, as_prefab := false):
+	return _transformed(posmod(times, 4), false, false, as_prefab)
 
 
 # 水平・垂直の指定した軸で裏返した、新しい写しを返す。
-func flipped(h: bool, v: bool):
-	return _transformed(0, h, v)
+func flipped(h: bool, v: bool, as_prefab := false):
+	return _transformed(0, h, v, as_prefab)
 
 
 # 入力の大きさを使ってマスを移し、物の基準マスにも同じ変換を使う。
@@ -74,7 +77,7 @@ func _position(p: Vector2i, turns: int, h: bool, v: bool) -> Vector2i:
 
 
 # 元の写しに手を加えず、位置と、階段など向きのある物の方角をそろえる。
-func _transformed(turns: int, h: bool, v: bool):
+func _transformed(turns: int, h: bool, v: bool, as_prefab: bool):
 	var result = get_script().new()
 	result.size = Vector2i(size.y, size.x) if turns % 2 else size
 	result.min_height = min_height
@@ -103,6 +106,12 @@ func _transformed(turns: int, h: bool, v: bool):
 			item.dy = dy
 		item.x = item.pos.x
 		item.y = item.pos.y
+		if (as_prefab or item.has("prefab_pose")) and not bool(item.get("decal", false)):
+			var pose := BattleMap.compose_prefab_pose(item.get("prefab_pose", {}), turns, h, v)
+			if pose.is_empty():
+				item.erase("prefab_pose")
+			else:
+				item.prefab_pose = pose
 		if item.directional:
 			var direction: int = item.get("dir", 0)
 			if h: direction = 2 - direction

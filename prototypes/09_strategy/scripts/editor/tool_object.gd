@@ -1223,8 +1223,8 @@ func make_prefab(name: String, ground: bool) -> String:
 func _draw_prefab_preview(node: Node2D, surface) -> void:
 	var c: Vector2i = editor._hover
 	if prefab.clip == null or not editor.map.in_bounds(c): return
-	var obs: Array = prefab.placed_objects(editor, c)
-	for i in obs.size():
-		var ob: Dictionary = obs[i]
-		var index := placement_preview.index_for(editor, ob.id, int(ob.h), -1)
-		placement_preview.draw_site(editor, node, surface, ob, index, i == obs.size() - 1, false)
+	var plan: Array[Dictionary] = prefab.placement_plan(editor, c)
+	for i in plan.size():
+		var site := plan[i]
+		placement_preview.draw_site(editor, node, surface, site.object, site.index,
+			i == plan.size() - 1, false, site.reason, true)
