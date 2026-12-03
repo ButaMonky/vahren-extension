@@ -126,6 +126,10 @@ static func show_for(editor,height_mode:=false) -> void:
 	if height_mode:
 		d.width_editor=Chart.new()
 		if not d.terrain_path: d.soft_editor=Chart.new()
+	if height_mode and not d.terrain_path:
+		# 地形パスや単独の曲線調整には適用せず、高さパスの各曲線でだけ使う。
+		for curve_editor: Chart in [d.longitudinal, d.width_editor, d.soft_editor, d.chart]:
+			curve_editor.show_point_cursor = true
 	d.defer_histogram=height_mode
 	var title_text := "パスで地形を塗る" if d.terrain_path else ("パスで高さを決める" if height_mode else "パスに沿って彫る")
 	d.setup(editor,title_text,{"new":not d.terrain_path,"road":not height_mode,"mode":3 if height_mode else 0},false)
