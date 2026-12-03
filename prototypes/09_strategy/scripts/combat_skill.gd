@@ -13,11 +13,13 @@ const CHAIN_HOPS_MAX := 8
 const CHAIN_HOPS_DEFAULT := 2
 const HEAL_AMOUNT_MAX := 10000.0
 const MUZZLE_OFFSET_MAX := 128.0
+const BEAM_WIDTH_MAX := 8.0
+const BEAM_OFFSET_MAX := 4.0
 const VOLLEY_SHOT_COUNT_MAX := 8
 const VOLLEY_DEFAULT := {"windup": 0.35, "shot_count": 3, "shot_interval": 0.20, "recovery": 0.45}
 const VOLLEY_KINDS := ["homing_shot", "piercing_shot", "ricochet_shot", "chain_shot"]
 const ON_HIT_EFFECTS := {"": "なし", "poison": "毒", "chill": "冷え"}
-const ON_HIT_KINDS := ["fixed_strike", "homing_shot", "piercing_shot", "ricochet_shot", "chain_shot", "area_burst", "ground_field"]
+const ON_HIT_KINDS := ["fixed_strike", "homing_shot", "piercing_shot", "instant_beam", "ricochet_shot", "chain_shot", "area_burst", "ground_field"]
 
 
 # 槍の届く固定点と発動時刻の初期値。
@@ -35,6 +37,12 @@ static func homing_shot(name: String) -> Dictionary:
 static func piercing_shot(name: String) -> Dictionary:
 	return {"name": name, "kind": "piercing_shot", "reach": 7.0, "speed": 12.0, "distance": 12.0,
 		"max_hits": PIERCING_HITS_DEFAULT}
+
+
+# 発動の刻みに全区間へ当たる光線の初期値。
+static func instant_beam(name: String) -> Dictionary:
+	return {"name": name, "kind": "instant_beam", "reach": 7.0, "width": 0.8,
+		"projectile_muzzle": {"forward": 0.0, "side": 0.0}}
 
 
 # 地図の端で向きを反転する弾の初期値。
@@ -85,6 +93,8 @@ static func native_method(kind: String, pulse_count := 1) -> StringName:
 			return &"get_homing_shots"
 		"piercing_shot":
 			return &"get_piercing_shots"
+		"instant_beam":
+			return &"get_instant_beams"
 		"ricochet_shot":
 			return &"get_ricochet_shots"
 		"chain_shot":
@@ -146,7 +156,7 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	if value.has("projectile_volley") and (not supports_volley(String(value.get("kind", ""))) or
 			not _valid_volley(value.projectile_volley)):
 		return false
-	if value.has("projectile_muzzle") and (not supports_volley(String(value.get("kind", ""))) or
+	if value.get("kind") != "instant_beam" and value.has("projectile_muzzle") and (not supports_volley(String(value.get("kind", ""))) or
 			not _valid_muzzle(value.projectile_muzzle)):
 		return false
 	match value.get("kind"):
@@ -155,6 +165,11 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		"piercing_shot":
 			return _valid_projectile(value) and _whole_within(value.get("max_hits", PIERCING_HITS_DEFAULT),
 				1, PIERCING_HITS_MAX)
+		"instant_beam":
+			var muzzle: Variant = value.get("projectile_muzzle")
+			return _within(value.reach, 0.05, 20.0) and _within(value.get("width"), 0.05, BEAM_WIDTH_MAX) \
+				and muzzle is Dictionary and _within(muzzle.get("forward"), -BEAM_OFFSET_MAX, BEAM_OFFSET_MAX) \
+				and _within(muzzle.get("side"), -BEAM_OFFSET_MAX, BEAM_OFFSET_MAX)
 		"ricochet_shot":
 			return _valid_projectile(value) and _whole_within(value.get("max_bounces", RICOCHET_BOUNCES_DEFAULT),
 				0, RICOCHET_BOUNCES_MAX)
@@ -226,6 +241,7 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	copy["range"] = float(skill.reach)
 	copy.erase("homing_shot")
 	copy.erase("piercing_shot")
+	copy.erase("instant_beam")
 	copy.erase("ricochet_shot")
 	copy.erase("chain_shot")
 	copy.erase("projectile_volley")
@@ -249,6 +265,9 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 		"piercing_shot":
 			copy["piercing_shot"] = {"speed": skill.speed, "distance": skill.distance,
 				"max_hits": int(skill.get("max_hits", PIERCING_HITS_DEFAULT))}
+		"instant_beam":
+			copy["instant_beam"] = {"width": skill.width, "forward": skill.projectile_muzzle.forward,
+				"side": skill.projectile_muzzle.side}
 		"ricochet_shot":
 			copy["ricochet_shot"] = {"speed": skill.speed, "distance": skill.distance,
 				"max_bounces": int(skill.get("max_bounces", RICOCHET_BOUNCES_DEFAULT))}

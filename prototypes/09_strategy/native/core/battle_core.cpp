@@ -117,6 +117,7 @@ void Battle::begin(uint64_t seed) {
 	pending_summons = 0;
 	impacts.clear();
 	launches.clear();
+	beams.clear();
 	squads.clear();
 	events.clear();
 	tick = 0;
@@ -355,6 +356,7 @@ void Battle::step() {
 	events.clear();
 	impacts.clear();
 	launches.clear();
+	beams.clear();
 	if (winner != -1) {
 		return;
 	}
@@ -391,6 +393,9 @@ void Battle::step() {
 	}
 	if (!piercings.empty()) {
 		advance_piercing_shots();
+	}
+	if (!beams.empty()) {
+		resolve_instant_beams();
 	}
 	if (!ricochets.empty()) {
 		advance_ricochet_shots();
@@ -529,7 +534,7 @@ void Battle::build_grid() {
 int Battle::nearest_enemy(const Unit &u, float r) const {
 	const UnitType &type = types[u.type];
 	const bool needs_live_target = type.homing.speed > 0 || type.piercing.speed > 0 || type.ricochet.speed > 0 ||
-			type.chain.speed > 0 || type.area_burst.windup > 0 || type.ground_field.duration > 0 ||
+			type.chain.speed > 0 || type.instant_beam.width > 0 || type.area_burst.windup > 0 || type.ground_field.duration > 0 ||
 			(type.summon_wave.unit_type >= 0 && u.summon_source < 0);
 	int best = -1;
 	float best_d = r;
@@ -792,6 +797,10 @@ void Battle::update_unit(Unit &u) {
 	if (t.ally_heal_amount <= 0 && tick >= u.next_search) {
 		u.next_search = tick + rules.retarget_interval_ticks;
 		float r = rules.engage_radius + (t.ranged ? t.reach : 0.0f);
+		if (t.instant_beam.width > 0) {
+			const InstantBeamDef &beam = t.instant_beam;
+			r += std::max(0.0f, beam.forward) + std::abs(beam.side) + beam.width * 0.5f;
+		}
 		tgt = nearest_enemy(u, r);
 		u.target = tgt;
 	}
@@ -814,6 +823,8 @@ void Battle::update_unit(Unit &u) {
 						return;
 					}
 					launch_projectile(u, o, t);
+				} else if (t.instant_beam.width > 0) {
+					launch_instant_beam(u, t);
 				} else if (t.area_burst.windup > 0) {
 					// 小数の丸めで、刻みちょうどの設定が次の刻みにずれないようにする。
 					const int delay = std::max(1, (int)std::ceil(t.area_burst.windup * rules.tick_rate - 1e-7));
@@ -964,14 +975,14 @@ float Battle::prepare_projectile_grid() {
 }
 
 // 発射点から測った、線分と体の円が最初に触れる距離。縁と終点も含む。
-static double projectile_contact(Vec2 direction, double origin_x, double origin_y,
-		double start, double end, const Unit &target) {
+double projectile_contact(Vec2 direction, double origin_x, double origin_y,
+		double start, double end, Vec2 center, double radius) {
 	const double dx = direction.x, dy = direction.y;
-	const double x = (double)target.pos.x - origin_x;
-	const double y = (double)target.pos.y - origin_y;
+	const double x = (double)center.x - origin_x;
+	const double y = (double)center.y - origin_y;
 	const double scale = dx * dx + dy * dy;
 	const double cross = x * dy - y * dx;
-	const double discriminant = scale * (double)target.radius * target.radius - cross * cross;
+	const double discriminant = scale * radius * radius - cross * cross;
 	if (discriminant < 0) {
 		return end + 1;
 	}
@@ -981,6 +992,93 @@ static double projectile_contact(Vec2 direction, double origin_x, double origin_
 		return end + 1;
 	}
 	return std::max(start, (along - half) / scale);
+}
+
+// 直進する軸の終点を地図内に収める。
+double Battle::straight_projectile_limit(Vec2 origin, Vec2 direction, double distance) const {
+	const double dx = direction.x, dy = direction.y;
+	if (dx != 0) {
+		distance = std::min(distance, ((dx > 0 ? W : 0) - (double)origin.x) / dx);
+	}
+	if (dy != 0) {
+		distance = std::min(distance, ((dy > 0 ? H : 0) - (double)origin.y) / dy);
+	}
+	return distance;
+}
+
+// 貫通弾と光線で候補の絞り込みと接触順を共用する。光線では幅の半分を体の円に足す。
+void Battle::straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 direction, double start,
+		double end, double half_width, float max_radius, const PiercingShot *shot,
+		std::vector<std::pair<double, int>> &contacts) const {
+	const double dx = direction.x, dy = direction.y;
+	const double x0 = origin.x + dx * start, x1 = origin.x + dx * end;
+	const double y0 = origin.y + dy * start, y1 = origin.y + dy * end;
+	const double extent = max_radius + half_width;
+	const int left = std::clamp((int)std::floor(std::min(x0, x1) - extent), 0, W - 1);
+	const int right = std::clamp((int)std::floor(std::max(x0, x1) + extent), 0, W - 1);
+	const int top = std::clamp((int)std::floor(std::min(y0, y1) - extent), 0, H - 1);
+	const int bottom = std::clamp((int)std::floor(std::max(y0, y1) + extent), 0, H - 1);
+	contacts.clear();
+	for (int y = top; y <= bottom; y++) {
+		for (int x = left; x <= right; x++) {
+			for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
+				const Unit &target = units[id];
+				if (!target.alive || target.team == source.team ||
+						(target.fixed && !target.auto_target && !ordered_target(source, target))) {
+					continue;
+				}
+				if (shot) {
+					const auto hit_end = shot->hit_ids.begin() + shot->hit_count;
+					if (std::find(shot->hit_ids.begin(), hit_end, id) != hit_end) {
+						continue;
+					}
+				}
+				const double contact = projectile_contact(direction, origin.x, origin.y, start, end,
+						target.pos, target.radius + half_width);
+				if (contact <= end) {
+					contacts.emplace_back(contact, id);
+				}
+			}
+		}
+	}
+	std::sort(contacts.begin(), contacts.end());
+}
+
+// 発動の可否と命中に同じ地図端の補正を使う。
+InstantBeam Battle::make_instant_beam(const Unit &source, const UnitType &type, Vec2 heading) const {
+	Vec2 direction = heading.normalized();
+	if (direction.length_sq() == 0) {
+		direction = {1, 0};
+	}
+	const Vec2 side = {-direction.y, direction.x};
+	const InstantBeamDef &def = type.instant_beam;
+	Vec2 origin = source.pos + direction * def.forward + side * def.side;
+	origin.x = std::clamp(origin.x, 0.0f, (float)W);
+	origin.y = std::clamp(origin.y, 0.0f, (float)H);
+	const double distance = straight_projectile_limit(origin, direction, type.reach);
+	return {source.id, origin, direction, distance, def.width};
+}
+
+// 発動時の向きと発射点を固定し、移動後の同じ刻みで判定する。
+void Battle::launch_instant_beam(const Unit &source, const UnitType &type) {
+	const InstantBeam beam = make_instant_beam(source, type, source.facing);
+	if (beam.distance > 0) {
+		beams.push_back(beam);
+	}
+}
+
+// 一本ごとに、手前から順に一体一回だけ当てる。線分は描画が読むため次の刻みまで残す。
+void Battle::resolve_instant_beams() {
+	const float max_radius = prepare_projectile_grid();
+	std::vector<std::pair<double, int>> contacts;
+	for (const InstantBeam &beam : beams) {
+		Unit &source = units[beam.source];
+		straight_projectile_contacts(source, beam.origin, beam.direction, 0, beam.distance,
+				beam.width * 0.5, max_radius, nullptr, contacts);
+		for (const auto &entry : contacts) {
+			attack(source, units[entry.second], true);
+		}
+	}
 }
 
 // 発射順・接触した順・同時なら番号順。前の弾で倒れた相手は次の弾で叩かない。
@@ -998,40 +1096,10 @@ void Battle::advance_piercing_shots() {
 		}
 		Unit &source = units[shot.source];
 		const PiercingDef &def = types[source.type].piercing;
-		const double dx = shot.direction.x, dy = shot.direction.y;
-		double limit = def.distance;
-		if (dx != 0) {
-			limit = std::min(limit, ((dx > 0 ? W : 0) - (double)shot.origin.x) / dx);
-		}
-		if (dy != 0) {
-			limit = std::min(limit, ((dy > 0 ? H : 0) - (double)shot.origin.y) / dy);
-		}
+		const double limit = straight_projectile_limit(shot.origin, shot.direction, def.distance);
 		const double end = std::min(limit, shot.traveled + (double)def.speed / rules.tick_rate);
-		const double x0 = shot.origin.x + dx * shot.traveled, x1 = shot.origin.x + dx * end;
-		const double y0 = shot.origin.y + dy * shot.traveled, y1 = shot.origin.y + dy * end;
-		const int left = std::clamp((int)std::floor(std::min(x0, x1) - max_radius), 0, W - 1);
-		const int right = std::clamp((int)std::floor(std::max(x0, x1) + max_radius), 0, W - 1);
-		const int top = std::clamp((int)std::floor(std::min(y0, y1) - max_radius), 0, H - 1);
-		const int bottom = std::clamp((int)std::floor(std::max(y0, y1) + max_radius), 0, H - 1);
-		contacts.clear();
-		const auto hit_end = shot.hit_ids.begin() + shot.hit_count;
-		for (int y = top; y <= bottom; y++) {
-			for (int x = left; x <= right; x++) {
-				for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
-					const Unit &target = units[id];
-					if (!target.alive || target.team == source.team ||
-							(target.fixed && !target.auto_target && !ordered_target(source, target)) ||
-							std::find(shot.hit_ids.begin(), hit_end, id) != hit_end) {
-						continue;
-					}
-					const double contact = projectile_contact(shot.direction, shot.origin.x, shot.origin.y, shot.traveled, end, target);
-					if (contact <= end) {
-						contacts.emplace_back(contact, id);
-					}
-				}
-			}
-		}
-		std::sort(contacts.begin(), contacts.end());
+		straight_projectile_contacts(source, shot.origin, shot.direction, shot.traveled, end, 0,
+				max_radius, &shot, contacts);
 		for (const auto &entry : contacts) {
 			Unit &target = units[entry.second];
 			attack(source, target, true);
@@ -1100,7 +1168,7 @@ int Battle::first_ricochet_target(const RicochetShot &shot, double travel, doubl
 						(target.fixed && !target.auto_target && !ordered_target(source, target))) {
 					continue;
 				}
-				const double contact = projectile_contact(shot.direction, shot.x, shot.y, 0, travel, target);
+				const double contact = projectile_contact(shot.direction, shot.x, shot.y, 0, travel, target.pos, target.radius);
 				if (contact <= travel && contact < obstacle) {
 					first = std::min(first, {contact, id});
 				}
@@ -1443,6 +1511,15 @@ void Battle::resolve_summon_waves() {
 
 bool Battle::can_attack(const Unit &u, const Unit &o) const {
 	const UnitType &t = types[u.type];
+	if (t.instant_beam.width > 0) {
+		// 照準には軸方向の距離を使い、軸から外れた体も幅に接触すれば命中する。
+		const Vec2 delta = o.pos - u.pos;
+		const Vec2 heading = delta.length_sq() > 0 ? delta.normalized() : u.facing;
+		const InstantBeam beam = make_instant_beam(u, t, heading);
+		const Vec2 shift = beam.origin - u.pos;
+		const double end = shift.x * beam.direction.x + shift.y * beam.direction.y + beam.distance + beam.width * 0.5;
+		return beam.distance > 0 && delta.length() - o.radius <= end;
+	}
 	float gap = u.pos.distance_to(o.pos) - u.radius - o.radius;
 	int dh = u.h - o.h;
 	float reach = t.reach + u.m_range;
@@ -1723,6 +1800,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	pending_summons = 0;
 	impacts.clear();
 	launches.clear();
+	beams.clear();
 	for (Unit &u : units) {
 		if (u.id < (int)positions.size()) {
 			u.pos = landing(positions[u.id],u.mt);
