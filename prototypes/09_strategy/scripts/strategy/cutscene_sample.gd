@@ -18,6 +18,9 @@ const CHANNELS := {
 const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", "caption": "captions",
 	"audio": "audio", "effect": "effects"}
 const EASINGS := ["linear", "in", "out", "inout", "step", "curve"]
+const STAGE_SIZE := Vector2(1920, 1080)
+const PORTRAIT_FRAME_MODES := {"none": "なし", "inside": "枠内", "open_top": "上にはみ出す"}
+const PORTRAIT_FRAME_DEFAULT := {"mode": "none", "x": 470.0, "y": 210.0, "width": 980.0, "height": 650.0}
 
 
 static func validate(shot: Variant) -> String:
@@ -36,6 +39,8 @@ static func validate(shot: Variant) -> String:
 			return "トラック「%s」の種類、開始・終了時刻を確認してください。" % track.id
 		if not track.get("source", "") is String:
 			return "トラック「%s」の素材名を確認してください。" % track.id
+		if track.has("frame") and (kind != "portrait" or not _valid_portrait_frame(track.frame)):
+			return "トラック「%s」の立ち絵の枠を確認してください。" % track.id
 		var props: Variant = track.get("properties", {})
 		var key_map: Variant = track.get("keys", {})
 		if not props is Dictionary or not key_map is Dictionary:
@@ -49,6 +54,20 @@ static func validate(shot: Variant) -> String:
 				return "トラック「%s」のキーを確認してください。" % track.id
 		used[track.id] = true
 	return ""
+
+
+# 演出画面の座標で指定し、幅と高さは正の値に限る。
+static func _valid_portrait_frame(value: Variant) -> bool:
+	if not value is Dictionary or not PORTRAIT_FRAME_MODES.has(value.get("mode")):
+		return false
+	var limits := {"x": Vector2(0, STAGE_SIZE.x - 1), "y": Vector2(0, STAGE_SIZE.y - 1),
+		"width": Vector2(1, STAGE_SIZE.x), "height": Vector2(1, STAGE_SIZE.y)}
+	for key: String in limits:
+		var bounds: Vector2 = limits[key]
+		var number: Variant = value.get(key)
+		if not _num(number) or number < bounds.x or number > bounds.y:
+			return false
+	return true
 
 
 static func _num(value: Variant) -> bool:
