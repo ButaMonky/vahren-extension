@@ -32,7 +32,7 @@ func _exercise(assets: Variant) -> void:
 	var image := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
 	image.fill(Color.AQUAMARINE)
 	image.save_png(source.path_join("assets/world.png"))
-	_put(source.path_join("assets/field.json"), "{}")
+	_put(source.path_join("assets/field.json"), '{"format":"vahren-map","size":[4,4]}')
 	var identity: Dictionary = assets.portable_identity(path)
 	_check(identity.get("path") == path and identity.get("sha256") == FileAccess.get_sha256(path),
 		"同梱作品JSONの絶対場所と照合値を記録")
@@ -75,6 +75,10 @@ func _exercise(assets: Variant) -> void:
 	broken.bases[0].maps.default = "./assets/../outside.json"
 	var unsafe: Dictionary = assets.resolve_portable_save(broken, chosen)
 	_check(unsafe.problem.contains("場所") and unsafe.data.is_empty(), "同梱外を指す相対参照を拒否")
+	_put(destination.path_join("assets/field.json"), "{}")
+	var corrupt: Dictionary = assets.resolve_portable_save(copy, chosen)
+	_check(corrupt.problem.contains("戦場") and corrupt.problem.contains("field.json") and corrupt.data.is_empty(),
+		"同じファイル名の地図でないJSONを戦闘前に拒否")
 	DirAccess.remove_absolute(destination.path_join("assets/field.json"))
 	var missing: Dictionary = assets.resolve_portable_save(copy, chosen)
 	_check(missing.problem.contains("field.json") and missing.data.is_empty(),

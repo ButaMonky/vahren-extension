@@ -66,8 +66,8 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable) -
 
 
 # 持ち運び用の明示した参照だけを、新しいシナリオの場所から開く。
-func resolve(data: Dictionary, root: String, allow_missing := false) -> void:
-	_update_paths(data, _resolve_path.bind(root, allow_missing))
+func resolve(data: Dictionary, root: String, allow_missing := false, check_map_header := false) -> void:
+	_update_paths(data, _resolve_path.bind(root, allow_missing, check_map_header))
 
 
 # 参照と使用箇所を同時に集め、壊れた親素材と動きの部品を区別する。
@@ -376,7 +376,7 @@ static func resolve_portable_save(saved: Dictionary, selected := "") -> Dictiona
 	var root := String(actual.path).get_base_dir()
 	var assets = new()
 	for scope: Dictionary in [copy.scenario, copy]:
-		assets.resolve(scope, root)
+		assets.resolve(scope, root, false, true)
 		if not assets.problem.is_empty():
 			result.problem = assets.problem
 			return result
@@ -584,7 +584,7 @@ func _pack_rig_image(image: String, rig: String) -> String:
 
 
 # 別の場所を指す相対参照や不足した素材は、試遊前に見つける。
-func _resolve_path(path: String, kind: String, root: String, allow_missing: bool) -> String:
+func _resolve_path(path: String, kind: String, root: String, allow_missing: bool, check_map_header: bool) -> String:
 	if not path.begins_with("./"):
 		return path
 	var leaf := path.trim_prefix(PREFIX)
@@ -606,13 +606,16 @@ func _resolve_path(path: String, kind: String, root: String, allow_missing: bool
 			else:
 				_update_rig_images(rig, _check_rig_image.bind(absolute, allow_missing))
 		elif kind == "map":
-			_check_battle_map(absolute, allow_missing)
+			_check_battle_map(absolute, allow_missing, check_map_header)
 	return absolute
 
 
 # 戦闘の演出も、作品を開いた時点で必要な部品を確かめる。
-func _check_battle_map(path: String, allow_missing := false) -> void:
+func _check_battle_map(path: String, allow_missing := false, check_header := false) -> void:
 	var map: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if check_header and not _valid_battle_map_header(map):
+		problem = "作品の戦場を開けません。地図の形式が正しくありません：" + path.get_file()
+		return
 	if not map is Dictionary:
 		return
 	for issue: Dictionary in GimmickSprites.issues(map, path):
@@ -648,6 +651,14 @@ func _check_battle_map(path: String, allow_missing := false) -> void:
 					else:
 						_update_rig_images(rig, _check_rig_image.bind(source, allow_missing))
 			return source)
+
+
+static func _valid_battle_map_header(map: Variant) -> bool:
+	if not map is Dictionary or map.get("format") != "vahren-map":
+		return false
+	var size: Variant = map.get("size")
+	return size is Array and size.size() == 2 and size.all(func(edge: Variant) -> bool:
+		return (edge is float or edge is int) and is_finite(float(edge)) and float(edge) >= 1.0)
 
 
 # 動きのJSONだけが残った場合も、足りない部品を開く前に案内する。
