@@ -1,0 +1,90 @@
+# 通常戦闘の保存から、画面に出す前の戦闘を別に組み立てる。
+extends RefCounted
+
+const Loader := preload("res://scripts/data_loader.gd")
+const Map := preload("res://scripts/battle_map.gd")
+const Sim := preload("res://scripts/battle_sim.gd")
+const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
+const ScenarioAssets := preload("res://scripts/strategy/scenario_assets.gd")
+const VERSION := 1
+const MAX_RECORD_CHARS := 179000000
+
+
+# 通常出撃・再開のどちらでも同じ編成と地形から計算部分を作る。
+static func make_sim(data: Dictionary, seed_value: int) -> Sim:
+	var map := Map.new()
+	map.setup(data.map, data.terrains, data.rules, data.objects)
+	var sim := Sim.new()
+	sim.setup(map, data.stage, data.units, data.rules, seed_value, data.gimmicks, data.effects, data.move_types)
+	return sim
+
+
+# 保存時の出撃を、読み込んだ作品の現在の素材位置で組み直す。
+static func restore(core, saved: Variant) -> Dictionary:
+	if not saved is Dictionary or saved.get("version") != VERSION:
+		return _failure("この版の戦闘中セーブを読めません。")
+	var id: Variant = saved.get("id")
+	var code: Variant = saved.get("checkpoint")
+	var attack: Variant = saved.get("attack")
+	if not id is String or id.length() != 32 or not id.is_valid_hex_number() \
+			or not code is String or code.is_empty() or code.length() > MAX_RECORD_CHARS \
+			or not _whole_number(saved.get("tick"), 0, 2000000000) \
+			or not _whole_number(saved.get("seed"), 0, 0x7fffffff) or not _valid_attack(core, attack):
+		return _failure("戦闘中セーブの出撃や時刻が正しくありません。")
+	var checkpoint := Marshalls.base64_to_raw(code)
+	if checkpoint.size() <= 32:
+		return _failure("保存した戦闘の記録が壊れています。")
+	var target: Dictionary = core.bases[attack.to]
+	var maps: Dictionary = target.get("maps", {})
+	var map_path := String(maps.get(String(core.season().id), maps.get("default", "maps/st_field.json")))
+	var problem := ScenarioAssets.new().replacement_map_problem(Loader.battle_map_path(map_path))
+	if not problem.is_empty():
+		return _failure(problem)
+	var is_attack: bool = attack.attacker == core.player_faction()
+	var stage := StrategyBattle.build_stage(core, attack, "attack" if is_attack else "defend")
+	stage._seed = int(saved.seed)
+	var data := Loader.load_all(stage)
+	if data.is_empty():
+		return _failure("戦場を初期化できませんでした。")
+	var sim := make_sim(data, int(saved.seed))
+	if not sim.prepare_checkpoint() or not sim.restore_checkpoint(checkpoint):
+		return _failure(sim.checkpoint_problem)
+	if sim.tick != int(saved.tick) or sim.winner != -1:
+		return _failure("保存時の戦闘の時刻または勝敗が一致しません。")
+	return {"problem": "", "request": {"attack": attack, "stage": stage},
+		"data": data, "sim": sim, "view": saved.get("view", {})}
+
+
+# 人材や拠点の参照を先に調べ、壊れた出撃を計算部分へ渡さない。
+static func _valid_attack(core, attack: Variant) -> bool:
+	if not attack is Dictionary or not attack.get("from") is String or not attack.get("to") is String \
+			or attack.from == attack.to or not core.bases.has(attack.from) or not core.bases.has(attack.to) \
+			or not attack.get("attacker") is String or not attack.get("defender") is String \
+			or attack.attacker != core.bases[attack.from].owner or attack.defender != core.bases[attack.to].owner \
+			or attack.attacker == attack.defender or not _whole_number(attack.get("seed"), 0, 0xffffffff):
+		return false
+	if core.player_faction() not in [attack.attacker, attack.defender] \
+			or not attack.get("attackers") is Array or attack.attackers.is_empty() \
+			or not attack.get("defenders") is Array or attack.defenders.is_empty():
+		return false
+	var seen := {}
+	for side in [[attack.attackers, attack.attacker, attack.from], [attack.defenders, attack.defender, attack.to]]:
+		for id: Variant in side[0]:
+			if not id is String or seen.has(id) or not core.persons.has(id):
+				return false
+			var person: Dictionary = core.persons[id]
+			if person.faction != side[1] or person.base != side[2]:
+				return false
+			seen[id] = true
+	return true
+
+
+# JSONから読む数も含め、戦闘の刻みや乱数の種として使える整数だけを受ける。
+static func _whole_number(value: Variant, low: int, high: int) -> bool:
+	return (value is int or value is float) and is_finite(float(value)) \
+		and value >= low and value <= high and float(int(value)) == float(value)
+
+
+# 原因が分かる文字列だけを返し、画面側の現在の戦闘は入れ替えない。
+static func _failure(problem: String) -> Dictionary:
+	return {"problem": problem if not problem.is_empty() else "保存した戦闘を読み戻せません。"}
