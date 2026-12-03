@@ -142,6 +142,9 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		return "演出の長さを指定してください。"
 	if not shot.get("tracks") is Array:
 		return "演出のトラックがありません。"
+	var marker_problem := _marker_problem(shot.get("markers", []), float(shot.duration))
+	if not marker_problem.is_empty():
+		return marker_problem
 	count[0] += shot.tracks.size()
 	if depth > 0 and count[0] > COMPOSITION_MAX_TRACKS:
 		return "入れ子を含めたトラックは%d本までです。" % COMPOSITION_MAX_TRACKS
@@ -231,6 +234,23 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		for i in range(1, spans.size()):
 			if float(spans[i - 1][1]) > float(spans[i][0]):
 				return "分割グループ「%s」のトラックが同じ時間に重なっています。" % id
+	return ""
+
+
+# 目印はそれぞれの演出自身の時間軸に属する。
+static func _marker_problem(markers: Variant, duration: float) -> String:
+	if not markers is Array:
+		return "演出の目印は一覧で指定してください。"
+	for index: int in markers.size():
+		var marker: Variant = markers[index]
+		if not marker is Dictionary:
+			return "目印 %d の名前と時刻を指定してください。" % (index + 1)
+		var name: Variant = marker.get("name")
+		if not name is String or name.strip_edges().is_empty():
+			return "目印 %d に名前を指定してください。" % (index + 1)
+		var time: Variant = marker.get("time")
+		if not _num(time) or float(time) < 0.0 or float(time) > duration:
+			return "目印「%s」の時刻は演出の開始から終了までの範囲で指定してください。" % name
 	return ""
 
 
