@@ -13,6 +13,7 @@ const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"�
 	"rotation":"角度", "size":"粒の直径（px）", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "mouth":"口の形", "volume":"音量", "strength":"白黒の強さ（%）", "silhouette":"影絵の強さ（%）",
 	"mask_x":"マスクの横位置", "mask_y":"マスクの縦位置", "mask_width":"マスクの幅",
 	"mask_height":"マスクの高さ", "mask_feather":"マスクのぼかし"}
+const TRACK_MIN_LENGTH := 0.01
 const MASK_KINDS := {"rectangle":"四角", "ellipse":"楕円", "png_alpha":"PNGの透明度"}
 const REGION_EFFECTS := {
 	Cuts.REGION_DISTORTION: {
@@ -48,6 +49,8 @@ var _display := 0
 var _track_picker: OptionButton
 var _track_up: Button
 var _track_down: Button
+var _track_split: Button
+var _track_status: Label
 var _timeline_scroll: ScrollContainer
 var _frame_table: Tree
 var _project := {}
@@ -251,9 +254,11 @@ class Timeline extends Control:
 				draw_rect(band, Color(ink, 0.55))
 			draw_string(font, Vector2(10, top + 17), Cuts.KINDS[track.kind] + " · " + workbench.track_title(track), 0, 140, 14, Color.WHITE)
 			if i == workbench.selected:
+				var origin := Cuts.key_origin(track)
 				for pair: Array in track.get("keys", {}).get(workbench.channel, []):
-					var x := pixel(float(track.start) + float(pair[0]))
-					draw_circle(Vector2(x, top + 11), 3, ink)
+					var at := origin + float(pair[0])
+					if workbench._time_in_track(track, at):
+						draw_circle(Vector2(pixel(at), top + 11), 3, ink)
 
 	# 濃い帯は音声が届く範囲。素材が先に終わった場合は残りを薄くする。
 	func _draw_audio_band(font: Font, track: Dictionary, band: Rect2, ink: Color) -> void:
@@ -261,8 +266,9 @@ class Timeline extends Control:
 		var wave := _audio_waveform(track)
 		if wave == null:
 			return
-		var visible_time := minf(wave.seconds, float(track.end) - float(track.start))
-		var analyzed_time := minf(visible_time, wave.analyzed)
+		var source_time := float(track.get("source_in", 0.0))
+		var visible_time := minf(maxf(wave.seconds - source_time, 0.0), float(track.end) - float(track.start))
+		var analyzed_time := minf(visible_time, maxf(wave.analyzed - source_time, 0.0))
 		var right := pixel(float(track.start) + analyzed_time)
 		if not wave.message.is_empty():
 			var note_end := pixel(float(track.start) + visible_time) if wave.seconds > 0.0 else band.end.x
@@ -276,22 +282,26 @@ class Timeline extends Control:
 		var middle := audio_rect.get_center().y
 		draw_line(Vector2(audio_rect.position.x, middle), Vector2(right, middle), Color("#a5cfc9"))
 		var fraction := analyzed_time / wave.seconds
+		var source_fraction := source_time / wave.seconds
 		var saved: Dictionary = _wave_lines.get(track.id, {})
-		if saved.get("rect") != audio_rect or saved.get("fraction") != fraction:
-			saved = {"rect": audio_rect, "fraction": fraction,
-				"lines": _audio_lines(wave.peaks, audio_rect, fraction)}
+		if saved.get("rect") != audio_rect or saved.get("fraction") != fraction or saved.get("source_fraction") != source_fraction:
+			saved = {"rect": audio_rect, "fraction": fraction, "source_fraction": source_fraction,
+				"lines": _audio_lines(wave.peaks, audio_rect, fraction, source_fraction)}
 			_wave_lines[track.id] = saved
 		if not saved.lines.is_empty():
 			draw_multiline(saved.lines, Color("#c5fff0"), 1.0)
 
 	# 縮小時に短いピークを捨てないよう、画面上の同じ列に来る山は最大値を使う。
-	func _audio_lines(peaks: PackedFloat32Array, bounds: Rect2, fraction: float) -> PackedVector2Array:
-		var visible_bins := fraction * peaks.size()
+	func _audio_lines(peaks: PackedFloat32Array, bounds: Rect2, fraction: float, source_fraction := 0.0) -> PackedVector2Array:
+		var first := clampf(source_fraction, 0.0, 1.0) * peaks.size()
+		var visible_bins := minf(fraction * peaks.size(), peaks.size() - first)
+		if visible_bins <= 0.0:
+			return PackedVector2Array()
 		var columns := clampi(floori(bounds.size.x), 1, peaks.size())
 		var compressed := PackedFloat32Array()
 		compressed.resize(columns)
-		for i in mini(peaks.size(), ceili(visible_bins)):
-			var column := mini(columns - 1, floori(i * columns / visible_bins))
+		for i in range(floori(first), mini(peaks.size(), ceili(first + visible_bins))):
+			var column := clampi(floori((i - first) * columns / visible_bins), 0, columns - 1)
 			compressed[column] = maxf(compressed[column], peaks[i])
 		var middle := bounds.get_center().y
 		var max_height := bounds.size.y * 0.45
@@ -315,8 +325,12 @@ class Timeline extends Control:
 			draw_line(Vector2(pixel(track.start), top + 11), Vector2(pixel(track.end), top + 11), Color("#597489"))
 			draw_string(font, Vector2(10, top + 17), workbench._property_title(prop, track.kind), 0, 140, 14, Color.WHITE)
 			var keys: Array = track.get("keys", {}).get(prop, [])
+			var origin := Cuts.key_origin(track)
 			for j in keys.size():
-				var position := Vector2(pixel(float(track.start) + float(keys[j][0])), top + 11)
+				var at := origin + float(keys[j][0])
+				if not workbench._time_in_track(track, at):
+					continue
+				var position := Vector2(pixel(at), top + 11)
 				var ink := Color("#ffbb6e") if active and j == workbench.selected_key else Color("#9adcc7")
 				draw_circle(position, 4, ink)
 			i += 1
@@ -388,6 +402,15 @@ func _ready() -> void:
 	for move_button in [_track_up, _track_down]:
 		move_button.disabled = true
 		move_button.tooltip_text = "選んだトラックを移動します。同じ描画の層では一覧の下の行を後に描きます。背景・立ち絵・字幕など、描画の層の順番は固定です。"
+	_track_split = _button(views, "再生位置で分割", _split_current_track)
+	_track_split.name = &"StoryTrackSplit"
+	_track_split.disabled = true
+	_track_split.tooltip_text = "選んだ帯を再生位置で前後に分けます。左右にそれぞれ0.01秒以上残る位置で使えます。"
+	_track_status = Label.new()
+	_track_status.name = &"StoryTrackStatus"
+	_track_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_track_status.hide()
+	add_child(_track_status)
 	_timeline_scroll = ScrollContainer.new()
 	_timeline_scroll.custom_minimum_size.y = 175
 	_timeline_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -435,6 +458,7 @@ func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "",
 func seek(seconds: float) -> void:
 	time = clampf(seconds, 0, float(shot.get("duration", 0)))
 	_clock_label.text = "%.2f / %.2f 秒" % [time, shot.get("duration", 0)]
+	_sync_split_button()
 	_canvas.seek(time, _playing)
 	_sync_preview_bounds()
 	_timeline.queue_redraw()
@@ -495,7 +519,11 @@ func _has_grayscale() -> bool:
 
 
 func _region_effect_count(kind: String) -> int:
-	return shot.tracks.filter(func(track: Dictionary) -> bool: return track.kind == kind).size()
+	var groups := {}
+	for track: Dictionary in shot.tracks:
+		if track.kind == kind:
+			groups[track.get("split_group", track.id)] = true
+	return groups.size()
 
 
 # 追加済みなら種類の一覧でその項目を無効にする。
@@ -525,13 +553,18 @@ func _update_kind_choice() -> void:
 
 func _id(prefix: String) -> String:
 	var n := 1
-	var ids: Array = shot.tracks.map(func(track: Dictionary): return track.id)
-	while ("%s_%d" % [prefix, n]) in ids:
+	var ids := {}
+	for track: Dictionary in shot.tracks:
+		ids[track.id] = true
+		if track.has("split_group"):
+			ids[track.split_group] = true
+	while ids.has("%s_%d" % [prefix, n]):
 		n += 1
 	return "%s_%d" % [prefix, n]
 
 
 func select_track(i: int) -> void:
+	_show_track_status("")
 	selected = i
 	selected_key = -1
 	channel = _current_channels()[0] if i >= 0 else ""
@@ -555,6 +588,37 @@ func _move_selected_track(direction: int) -> void:
 	_changed()
 
 
+# 元の場面辞書は開いている作品と共有したまま、分割した帯だけを保存する。
+func _split_current_track() -> void:
+	var track := _current()
+	if track.is_empty() or _track_split.disabled:
+		return
+	var result := Cuts.split_track(shot, selected, time, _id(String(track.kind)))
+	if not result.problem.is_empty():
+		_show_track_status(result.problem)
+		return
+	pause()
+	shot.tracks = result.shot.tracks
+	selected += 1
+	selected_key = -1
+	_show_track_status("")
+	_update_kind_choice()
+	_rebuild()
+	_changed()
+
+
+# シーク中はボタンの有効状態だけを更新し、編集欄を作り直さない。
+func _sync_split_button() -> void:
+	var track := _current()
+	_track_split.disabled = track.is_empty() or time < float(track.start) + TRACK_MIN_LENGTH - 0.000001 \
+		or time > float(track.end) - TRACK_MIN_LENGTH + 0.000001
+
+
+func _show_track_status(reason: String) -> void:
+	_track_status.text = reason
+	_track_status.visible = not reason.is_empty()
+
+
 func _select_display(value: int) -> void:
 	_display = value
 	_track_picker.visible = value != 0
@@ -567,6 +631,7 @@ func _sync_timeline() -> void:
 	var count: int = shot.get("tracks", []).size()
 	_track_up.disabled = selected <= 0
 	_track_down.disabled = selected < 0 or selected >= count - 1
+	_sync_split_button()
 	var rows: int = _current_channels().size() if _display == 1 else count
 	_timeline.custom_minimum_size.y = maxf(175, Timeline.HEADER + Timeline.ROW * rows)
 	_timeline.sync_waveforms(shot.get("tracks", []))
@@ -598,9 +663,10 @@ func _pick_timeline_key(prop: String, seconds: float, over_time: bool) -> void:
 	selected_key = -1
 	if over_time:
 		var keys: Array = track.get("keys", {}).get(prop, [])
+		var origin := Cuts.key_origin(track)
 		for i in keys.size():
-			var at := float(track.start) + float(keys[i][0])
-			if absf(_timeline.pixel(at) - _timeline.pixel(seconds)) < 6.0:
+			var at := origin + float(keys[i][0])
+			if _time_in_track(track, at) and absf(_timeline.pixel(at) - _timeline.pixel(seconds)) < 6.0:
 				selected_key = i
 				break
 	_rebuild()
@@ -611,12 +677,17 @@ func _rebuild_frame_table() -> void:
 	_frame_table.clear()
 	var root := _frame_table.create_item()
 	var track := _current()
+	if track.is_empty():
+		return
 	var entries: Array = []
 	var key_map: Dictionary = track.get("keys", {})
+	var origin := Cuts.key_origin(track)
 	for prop: String in _current_channels():
 		var keys: Array = key_map.get(prop, [])
 		for i in keys.size():
-			entries.append([float(track.start) + float(keys[i][0]), prop, i])
+			var at := origin + float(keys[i][0])
+			if _time_in_track(track, at):
+				entries.append([at, prop, i])
 	entries.sort_custom(func(a: Array, b: Array): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
 	for entry: Array in entries:
 		var item := _frame_table.create_item(root)
@@ -695,12 +766,19 @@ func _rebuild() -> void:
 			track.properties = properties
 			_changed())
 	var keys: Array = track.get("keys", {}).get(channel, [])
+	var origin := Cuts.key_origin(track)
 	var available := {}
 	for i in keys.size():
-		available[str(i)] = "%.2f 秒　%s" % [track.start + float(keys[i][0]), str(keys[i][1])]
+		var at := origin + float(keys[i][0])
+		if _time_in_track(track, at):
+			available[str(i)] = "%.2f 秒　%s" % [at, str(keys[i][1])]
+	if selected_key >= 0 and not available.has(str(selected_key)):
+		selected_key = -1
+	if available.size() < keys.size():
+		_label("帯の外のキーは端の動きを保つために残ります。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var key_picker := _pick("キー", available, str(selected_key), func(id: String):
 		selected_key = int(id)
-		seek(track.start + float(keys[selected_key][0]))
+		seek(Cuts.key_origin(track) + float(keys[selected_key][0]))
 		_rebuild())
 	if Cuts.MASK_CHANNELS.has(prop):
 		_mask_key_picker = key_picker
@@ -708,17 +786,22 @@ func _rebuild() -> void:
 	_button(_fields, "全項目にキーを足す", _insert_keys.bind(schema.keys()))
 	if selected_key >= 0 and selected_key < keys.size():
 		var key: Array = keys[selected_key]
-		var first: float = float(keys[selected_key - 1][0]) + 0.01 if selected_key > 0 else 0.0
-		var last: float = float(keys[selected_key + 1][0]) - 0.01 if selected_key + 1 < keys.size() else track.end - track.start
+		var first := float(track.start) - origin
+		var last := float(track.end) - origin
+		if selected_key > 0:
+			first = maxf(first, float(keys[selected_key - 1][0]) + 0.01)
+		if selected_key + 1 < keys.size():
+			last = minf(last, float(keys[selected_key + 1][0]) - 0.01)
 		if first <= last:
-			_number("キーの時刻（秒）", key[0] + track.start, first + track.start, last + track.start, func(v: float):
-				key[0] = clampf(v - track.start, first, last)
-				seek(v)
+			_number("キーの時刻（秒）", float(key[0]) + origin, first + origin, last + origin, func(v: float):
+				var current_origin := Cuts.key_origin(track)
+				key[0] = clampf(v - current_origin, first, last)
+				seek(current_origin + float(key[0]))
 				_changed())
 		_value("キーの値", key[1], func(v: Variant):
 			key[1] = v
 			if channel in ["strength", "silhouette"]:
-				key_picker.set_item_text(selected_key, "%.2f 秒　%.2f%%" % [track.start + float(key[0]), v])
+				key_picker.set_item_text(key_picker.selected, "%.2f 秒　%.2f%%" % [Cuts.key_origin(track) + float(key[0]), v])
 			_changed())
 		if not base is String or channel == "color":
 			var ease := Ease.new()
@@ -793,22 +876,24 @@ func _track_settings(track: Dictionary) -> void:
 	_text("トラック名", String(track.get("title", "" if track.kind == Cuts.COMPOSITION else track.id)), func(v: String):
 		track.title = v
 		_changed())
-	var required := 0.01
-	for list: Array in track.get("keys", {}).values():
-		if not list.is_empty():
-			required = maxf(required, float(list.back()[0]))
-	_number("開始（秒）", track.start, 0, float(track.end) - required, func(v: float):
-		track.start = minf(v, track.end - required)
-		_changed())
-	_number("終了（秒）", track.end, float(track.start) + required, shot.duration, func(v: float):
-		track.end = maxf(v, track.start + required)
-		_changed())
+	var limits := _track_timing_limits(track)
+	var fields := {}
+	var step := 0.001 if track.has("split_group") else 0.01
+	fields.start = _number("開始（秒）", track.start, limits.start_min, limits.start_max, func(v: float):
+		_set_track_edge(track, "start", v, fields), step)
+	fields.end = _number("終了（秒）", track.end, limits.end_min, limits.end_max, func(v: float):
+		_set_track_edge(track, "end", v, fields), step)
+	fields.start.name = &"StoryTrackStart"
+	fields.end.name = &"StoryTrackEnd"
+	if track.has("split_group"):
+		_label("分割した帯は、同じ元の帯から分けた区間と重ならない位置に置けます。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if track.kind in ["background", "portrait", "audio"]:
 		_text("素材ファイル", String(track.get("source", "")), func(v: String):
 			track.source = v
 			_changed())
 		_button(_fields, "素材を選ぶ…", _choose_asset.bind(track))
 	if track.kind == "audio":
+		_source_offset_field(track, "元の音の何秒から使うか", &"StoryAudioSourceIn")
 		_label("PCM 8/16ビット WAV は帯に波形を表示します。OGG・MP3 は再生できます。")
 	if track.kind == "portrait":
 		_portrait_frame_settings(track)
@@ -822,6 +907,57 @@ func _track_settings(track: Dictionary) -> void:
 		_composition_settings(track)
 	if track.kind == "portrait" or track.kind == Cuts.COMPOSITION:
 		_mask_settings(track)
+
+
+# 分割した帯は同じグループの前後だけで制限し、残している範囲外のキーは長さに含めない。
+func _track_timing_limits(track: Dictionary) -> Dictionary:
+	var earliest := 0.0
+	var latest := float(shot.duration)
+	var required := TRACK_MIN_LENGTH
+	var group: String = track.get("split_group", "")
+	if not group.is_empty():
+		required = minf(required, float(track.end) - float(track.start))
+		for sibling: Dictionary in shot.tracks:
+			if sibling.id == track.id or sibling.get("split_group", "") != group:
+				continue
+			if float(sibling.end) <= float(track.start):
+				earliest = maxf(earliest, float(sibling.end))
+			elif float(sibling.start) >= float(track.end):
+				latest = minf(latest, float(sibling.start))
+	else:
+		for keys: Array in track.get("keys", {}).values():
+			if not keys.is_empty():
+				required = maxf(required, float(keys.back()[0]))
+	return {"start_min": earliest, "start_max": float(track.end) - required,
+		"end_min": float(track.start) + required, "end_max": latest}
+
+
+# 端を縮めても補間用の元の時刻を残し、もう一方の入力欄には新しい範囲を反映する。
+func _set_track_edge(track: Dictionary, edge: String, value: float, fields: Dictionary) -> void:
+	var limits := _track_timing_limits(track)
+	var old_start := float(track.start)
+	var old_horizon := float(track.end) - Cuts.key_origin(track)
+	var position := clampf(value, limits.start_min, limits.start_max) if edge == "start" \
+		else clampf(value, limits.end_min, limits.end_max)
+	if position == float(track[edge]):
+		return
+	track[edge] = position
+	if edge == "start":
+		if track.has("key_start"):
+			track.key_start = float(track.key_start) + (position - old_start)
+		track.erase("source_clock")
+	if track.has("key_duration"):
+		track.key_duration = maxf(float(track.key_duration), maxf(old_horizon, float(track.end) - Cuts.key_origin(track)))
+	limits = _track_timing_limits(track)
+	fields.start.min_value = limits.start_min
+	fields.start.max_value = limits.start_max
+	fields.start.set_value_no_signal(track.start)
+	fields.end.min_value = limits.end_min
+	fields.end.max_value = limits.end_max
+	fields.end.set_value_no_signal(track.end)
+	if track.has("split_group"):
+		_rebuild()
+	_changed()
 
 
 # 粒の発生から消えるまでの設定は、時刻ごとの色や発生位置とは別の欄に置く。
@@ -999,10 +1135,19 @@ func _composition_settings(track: Dictionary) -> void:
 		_label("戦闘へ取り込んだ演出です。元の場面を編集しても、この内容は変わりません。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	else:
 		_button(_fields, "参照先を選ぶ…", _choose_composition.bind(track)).name = "StoryCompositionChange"
-	var source_in := _number("元の演出の何秒から使うか", float(track.get("source_in", 0.0)), 0.0, 600.0, func(v: float):
+	_source_offset_field(track, "元の演出の何秒から使うか", &"StoryCompositionSourceIn")
+
+
+# 音と参照演出は、帯の位置を保ったまま元の素材の再生位置を変えられる。
+func _source_offset_field(track: Dictionary, title: String, field_id: StringName) -> void:
+	var offset := float(track.get("source_in", 0.0))
+	var source_in := _number(title, offset, 0.0, maxf(600.0, offset), func(v: float):
+		if v == float(track.get("source_in", 0.0)):
+			return
 		track.source_in = v
+		track.erase("source_clock")
 		_changed())
-	source_in.name = "StoryCompositionSourceIn"
+	source_in.name = field_id
 	source_in.suffix = "秒"
 
 
@@ -1108,9 +1253,14 @@ func _base_value(track: Dictionary, prop: String, fallback: Variant) -> Variant:
 	return track.get("properties", {}).get(prop, fallback)
 
 
+# 分割前の補間を残すキーと、今の帯に表示するキーを見分ける。
+func _time_in_track(track: Dictionary, at: float) -> bool:
+	return at >= float(track.start) - 0.000001 and at <= float(track.end) + 0.000001
+
+
 func _key_time(track: Dictionary) -> float:
-	var length := float(track.end) - float(track.start)
-	return minf(snappedf(clampf(time - float(track.start), 0.0, length), 0.001), length)
+	var origin := Cuts.key_origin(track)
+	return clampf(snappedf(time - origin, 0.001), float(track.start) - origin, float(track.end) - origin)
 
 
 func _mask_settings(track: Dictionary) -> void:
@@ -1260,8 +1410,8 @@ func _sync_mask_inputs(track: Dictionary) -> void:
 
 # 下見では、今の時刻にキーがあればその値で枠を出す。
 func _mask_rect(track: Dictionary) -> Rect2:
-	var offset := clampf(time - float(track.start), 0.0, float(track.end) - float(track.start))
-	var mask := Cuts._sample_mask(track, offset)
+	var at := clampf(time, float(track.start), float(track.end)) - Cuts.key_origin(track)
+	var mask := Cuts._sample_mask(track, at)
 	return Rect2(mask.x, mask.y, mask.width, mask.height)
 
 
@@ -1333,7 +1483,7 @@ func _drag_mask(original: Rect2, delta: Vector2, mode: String) -> void:
 	elif _mask_key_field != null:
 		var key: Array = track.keys[channel][selected_key]
 		_mask_key_field.set_value_no_signal(float(key[1]))
-		_mask_key_picker.set_item_text(selected_key, "%.2f 秒　%s" % [track.start + float(key[0]), str(key[1])])
+		_mask_key_picker.set_item_text(_mask_key_picker.selected, "%.2f 秒　%s" % [Cuts.key_origin(track) + float(key[0]), str(key[1])])
 	_sync_mask_inputs(track)
 	_changed()
 

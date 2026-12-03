@@ -20,6 +20,7 @@ var _textures := {}
 var _rigs := {}
 var _sounds := {}
 var _playing := {}
+var _audio_origins := {}
 var _ripple_layer: Control
 var _ripples: Array[Dictionary] = []
 var _glow_layer: Control
@@ -116,7 +117,7 @@ func seek(time: float, playing := false) -> void:
 	var sounds: Array = []
 	var frame := _sample_frame(shot, at, [], sounds, playing, true)
 	_apply_frame(frame, _composition_resolution(frame.count))
-	_sync_audio(sounds, rewind)
+	_sync_audio(sounds, at, rewind)
 
 
 # 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
@@ -124,12 +125,13 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 	var pose := Cuts.sample(document, at)
 	if playing:
 		for sound: Dictionary in pose.audio:
-			if path.is_empty():
+			var playback_id: String = sound.get("playback_id", sound.id)
+			if path.is_empty() and playback_id == sound.id:
 				sounds.append(sound)
 			else:
-				var nested := sound.duplicate()
-				nested.id = path + [sound.id]
-				sounds.append(nested)
+				var keyed := sound.duplicate()
+				keyed.id = playback_id if path.is_empty() else path + [playback_id]
+				sounds.append(keyed)
 	var children: Array[Dictionary] = []
 	var count := 0
 	if draw_branch:
@@ -144,7 +146,7 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		var show_child := draw_branch and float(fragment.opacity) > 0.0 and _mask_available(mask)
 		if not playing and not show_child:
 			continue
-		var child_path := path + [fragment.id] if playing else []
+		var child_path := path + [fragment.get("playback_id", fragment.id)] if playing else []
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, playing, show_child)
 		if show_child:
 			children.append({"id": fragment.id, "frame": child, "mask": mask, "opacity": fragment.opacity})
@@ -1024,7 +1026,8 @@ static func load_audio(path: String) -> AudioStream:
 	return null
 
 
-func _sync_audio(frames: Array, rewind := false) -> void:
+# 同じ素材時刻が続く分割の境目は、再生中の音声プレーヤーを使い続ける。
+func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 	var active := {}
 	for frame: Dictionary in frames:
 		var path := Rig.image_path(SOURCE_BASE, frame.source)
@@ -1036,7 +1039,9 @@ func _sync_audio(frames: Array, rewind := false) -> void:
 		var offset: float = frame.offset
 		if stream.get_length() > 0.0 and offset >= stream.get_length():
 			continue
-		active[frame.id] = true
+		var origin := offset - at
+		var source_jumped := absf(float(_audio_origins.get(frame.id, origin)) - origin) > 0.000001
+		active[frame.id] = origin
 		var player: AudioStreamPlayer
 		if _playing.has(frame.id):
 			player = _playing[frame.id]
@@ -1047,10 +1052,11 @@ func _sync_audio(frames: Array, rewind := false) -> void:
 		if player.stream != stream:
 			player.stream = stream
 		player.volume_db = linear_to_db(maxf(0.0001, frame.pose.volume))
-		if rewind or not player.playing or absf(player.get_playback_position() - offset) > 0.25:
+		if rewind or source_jumped or not player.playing or absf(player.get_playback_position() - offset) > 0.25:
 			player.play(offset)
 	for id in _playing.keys():
 		if not active.has(id):
 			_playing[id].stop()
 			_playing[id].queue_free()
 			_playing.erase(id)
+	_audio_origins = active
