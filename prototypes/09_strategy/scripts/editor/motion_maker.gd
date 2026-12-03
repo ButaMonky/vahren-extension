@@ -2,6 +2,7 @@
 extends VBoxContainer
 
 const Rig := preload("res://scripts/motion_rig.gd")
+const Retarget := preload("res://scripts/editor/motion_clip_retarget.gd")
 const MotionIk := preload("res://scripts/motion_ik.gd")
 const Canvas := preload("res://scripts/editor/motion_rig_canvas.gd")
 const Samples := "res://library/共通/motions/workshop_spearman/motion.json"
@@ -63,6 +64,8 @@ var _mirror_notice: Label
 var _pose_notice: Label
 var _saved_pose_selection := ""
 var _phase: OptionButton
+var _clip_picker: OptionButton
+var _clip_origins := {}
 var _expression_picker: OptionButton
 var _mouth_picker: OptionButton
 var expression_id := ""
@@ -143,7 +146,8 @@ func setup(editor: Node) -> void:
 	add_child(_bottom)
 	var transport := HFlowContainer.new()
 	_bottom.add_child(transport)
-	_choices(transport, CLIPS, clip_id, _select_clip).name = "MotionClipChoice"
+	_clip_picker = _choices(transport, CLIPS, clip_id, _select_clip)
+	_clip_picker.name = "MotionClipChoice"
 	_play_button = _button(transport, "▶ 再生", _toggle_play)
 	_button(transport, "最初へ", func(): seek(0.0))
 	_button(transport, "◀ 1コマ", func(): seek(playhead - 1.0 / 30.0))
@@ -294,6 +298,7 @@ func _set_document(data: Dictionary, path: String, reference: bool) -> void:
 	expression_id = ""
 	mouth_id = ""
 	_saved_pose_selection = ""
+	_clip_origins.clear()
 	for clip: Dictionary in draft.clips.values():
 		clip.merge({"tracks": {}})
 	document_path = path
@@ -357,6 +362,7 @@ func _file_dialog(title_text: String, mode: FileDialog.FileMode, filter: String,
 # 次の選択でも、開いていたフォルダーを使う。
 func _on_file_selected(path: String, selected: Callable, dialog: FileDialog) -> void:
 	_last_dir = path.get_base_dir()
+	dialog.hide()
 	selected.call(path)
 	dialog.queue_free()
 
@@ -789,6 +795,7 @@ func _refresh_preview_range() -> void:
 
 # 骨は親子関係で表示し、画像は対応する骨の下で選べる。
 func _rebuild() -> void:
+	_sync_clip_picker()
 	_sync_variant_picker(_expression_picker, "expressions")
 	_sync_variant_picker(_mouth_picker, "mouths")
 	if not part_id.is_empty():
@@ -2222,10 +2229,16 @@ func _apply_foot_lock() -> void:
 func _motion_fields() -> void:
 	var clip := current_clip()
 	_label(_inspector, str(CLIPS.get(clip_id, clip_id)))
+	var reuse := HBoxContainer.new()
+	_inspector.add_child(reuse)
+	var duplicate := _button(reuse, "動きを複製…", _open_clip_copy)
+	duplicate.name = "MotionClipCopy"
+	duplicate.disabled = clip.is_empty()
+	_button(reuse, "別の作品から移す…", _choose_clip_source).name = "MotionClipImport"
 	if clip.is_empty():
 		_button(_inspector, "動きを作る", _add_clip)
 		return
-	_number("長さ（秒）", length_seconds(), _change_duration, _required_duration(), 60, 0.01)
+	_number("長さ（秒）", length_seconds(), _change_duration, _required_duration(), 60, 0.01).name = "MotionClipDuration"
 	_toggle("くり返し", bool(clip.get("loop", false)), _write.bind(clip, "loop"))
 	if clip_id in ["idle", "walk"]:
 		var field := _number("%sへつなぐ時間（秒）" % CLIPS[clip_id], float(clip.get("blend_seconds", 0.0)),
@@ -2457,6 +2470,284 @@ func _apply_saved_pose(selected_only: bool) -> void:
 	_pose_notice.text = "現在の時刻に %d 本の骨の姿勢を貼りました。" % values.size()
 	if missing > 0:
 		_pose_notice.text += " この作品にもうない骨 %d 本は省きました。" % missing
+
+
+# 戦闘で使う欄は先頭に残し、作者の名を付けた動きも選べるようにする。
+func _sync_clip_picker() -> void:
+	var labels := CLIPS.duplicate()
+	for id: String in draft.clips:
+		if not labels.has(id):
+			labels[id] = id
+	if not labels.has(clip_id):
+		var original: String = _clip_origins.get(clip_id, "idle")
+		clip_id = original if labels.has(original) else "idle"
+		playhead = 0.0
+		_reset_preview()
+		if property == "extension" and not current_clip().has("spear"):
+			property = "rotation"
+	_clip_picker.clear()
+	for id: String in labels:
+		_clip_picker.add_item(labels[id])
+		_clip_picker.set_item_metadata(_clip_picker.item_count - 1, id)
+		if id == clip_id:
+			_clip_picker.select(_clip_picker.item_count - 1)
+
+
+func _open_clip_copy() -> void:
+	if current_clip().is_empty():
+		return
+	pause()
+	var source_id := clip_id
+	var preferred := str(CLIPS.get(source_id, source_id)) + "のコピー"
+	var id := preferred
+	var count := 2
+	while draft.clips.has(id):
+		id = "%s %d" % [preferred, count]
+		count += 1
+	var dialog := ConfirmationDialog.new()
+	dialog.name = "MotionClipCopyDialog"
+	dialog.title = "動きを複製"
+	dialog.get_ok_button().text = "複製"
+	var fields := VBoxContainer.new()
+	dialog.add_child(fields)
+	var input := LineEdit.new()
+	input.name = "MotionClipCopyName"
+	input.placeholder_text = "新しい動きの名前"
+	input.text = id
+	fields.add_child(input)
+	var note := _label(fields, "")
+	var refresh := func(_text: String):
+		var problem := _clip_name_problem(input.text.strip_edges())
+		note.text = problem
+		dialog.get_ok_button().disabled = not problem.is_empty()
+	input.text_changed.connect(refresh)
+	refresh.call(id)
+	dialog.confirmed.connect(func():
+		var key := input.text.strip_edges()
+		if _clip_name_problem(key).is_empty() and draft.clips.has(source_id):
+			_commit_clip(key, draft.clips[source_id].duplicate(true))
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered(Vector2i(460, 150))
+	input.grab_focus()
+	input.select_all()
+
+
+func _clip_name_problem(id: String) -> String:
+	if id.is_empty() or id.length() > 80:
+		return "動きの名前を1〜80文字で入力してください。"
+	if CLIPS.has(id) or id in CLIPS.values() or draft.clips.has(id):
+		return "同じ名前の動きがあります。別の名前を入力してください。"
+	return ""
+
+
+func _choose_clip_source() -> void:
+	pause()
+	_file_dialog("移す動きがある作品を開く", FileDialog.FILE_MODE_OPEN_FILE, "*.json ; 動き", _open_clip_import)
+
+
+func _open_clip_import(path: String) -> void:
+	var source := Rig.load_file(path)
+	if source.is_empty() or source.clips.is_empty():
+		_status.text = "開ける動きがありません。作品のファイルを確認してください。"
+		return
+	var dialog := RetargetDialog.new()
+	dialog.name = "MotionClipImportDialog"
+	add_child(dialog)
+	dialog.setup(source, draft, path.get_file())
+	dialog.confirmed.connect(func():
+		var result := dialog.request()
+		if result.problem.is_empty():
+			_commit_clip(result.target, result.clip)
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered(Vector2i(820, 370))
+
+
+# 他の動きや骨には触れず、一覧で新しい動きをすぐに選ぶ。
+func _commit_clip(id: String, clip: Dictionary) -> void:
+	_clip_origins[id] = clip_id
+	begin_edit()
+	draft.clips[id] = clip
+	end_edit()
+	_select_clip(id)
+
+
+class RetargetDialog extends ConfirmationDialog:
+	var source: Dictionary
+	var destination: Dictionary
+	var from_bones: Dictionary
+	var to_bones: Dictionary
+	var clip_id := ""
+	var mapping := {}
+	var rows: VBoxContainer
+	var slots: OptionButton
+	var new_name: LineEdit
+	var replace: CheckButton
+	var status: Label
+
+	func setup(original: Dictionary, target: Dictionary, filename: String) -> void:
+		source = original
+		destination = target
+		from_bones = Retarget.bones_by_id(source)
+		to_bones = Retarget.bones_by_id(destination)
+		title = "別の骨組みから動きを移す"
+		get_ok_button().text = "適用"
+		get_cancel_button().text = "キャンセル"
+
+		var fields := VBoxContainer.new()
+		fields.add_theme_constant_override("separation", 8)
+		add_child(fields)
+		var file := _label(fields, "%s  →  %s" % [filename, destination.name])
+		file.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		var clips := _picker(fields, "元の動き", "MotionRetargetSource")
+		for id: String in source.clips:
+			_item(clips, str(CLIPS.get(id, id)), id)
+			if id == "walk":
+				clips.select(clips.item_count - 1)
+		clip_id = clips.get_item_metadata(clips.selected)
+		clips.item_selected.connect(func(index: int):
+			clip_id = clips.get_item_metadata(index)
+			mapping.clear()
+			_build_rows())
+
+		slots = _picker(fields, "書き込む動き", "MotionRetargetDestination")
+		_item(slots, "新しい名前", "")
+		var names := CLIPS.duplicate()
+		for id: String in destination.clips:
+			if not names.has(id):
+				names[id] = id
+		for id: String in names:
+			_item(slots, names[id], id)
+		slots.item_selected.connect(func(_index: int):
+			replace.set_pressed_no_signal(false)
+			_refresh())
+		new_name = LineEdit.new()
+		new_name.name = "MotionRetargetName"
+		new_name.placeholder_text = "新しい動きの名前"
+		new_name.text = str(CLIPS.get(clip_id, clip_id)) + "の移し替え"
+		fields.add_child(new_name)
+		new_name.text_changed.connect(func(_text: String): _refresh())
+		replace = CheckButton.new()
+		replace.name = "MotionRetargetReplace"
+		replace.text = "選んだ動きだけを上書きする"
+		replace.toggled.connect(func(_on: bool): _refresh())
+		fields.add_child(replace)
+
+		var headings := HBoxContainer.new()
+		fields.add_child(headings)
+		_label(headings, "元の骨").custom_minimum_size.x = 130
+		_label(headings, "移し先の骨").size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_label(headings, "基準姿勢の差").custom_minimum_size.x = 320
+		var scroll := ScrollContainer.new()
+		scroll.custom_minimum_size.y = 175
+		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		fields.add_child(scroll)
+		rows = VBoxContainer.new()
+		rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(rows)
+		status = _label(fields, "")
+		status.name = "MotionRetargetStatus"
+		status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_build_rows()
+
+	func _label(parent: Control, text: String) -> Label:
+		var label := Label.new()
+		label.text = text
+		parent.add_child(label)
+		return label
+
+	func _picker(parent: Control, caption: String, name_: String) -> OptionButton:
+		var line := HBoxContainer.new()
+		parent.add_child(line)
+		_label(line, caption).custom_minimum_size.x = 124
+		var choice := OptionButton.new()
+		choice.name = name_
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(choice)
+		return choice
+
+	func _item(picker: OptionButton, title_: String, id: String) -> void:
+		picker.add_item(title_)
+		picker.set_item_metadata(picker.item_count - 1, id)
+
+	func _build_rows() -> void:
+		for child in rows.get_children():
+			rows.remove_child(child)
+			child.queue_free()
+		for id in Retarget.required_bones(source, clip_id):
+			var bone: Dictionary = from_bones[id]
+			var row := HBoxContainer.new()
+			rows.add_child(row)
+			var title_ := _label(row, _bone_caption(bone))
+			title_.custom_minimum_size.x = 130
+			title_.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			var picker := OptionButton.new()
+			picker.name = "MotionRetargetBone_" + id.validate_node_name()
+			picker.custom_minimum_size.x = 160
+			picker.fit_to_longest_item = false
+			picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(picker)
+			_item(picker, "未割当", "")
+			for target: String in to_bones:
+				_item(picker, _bone_caption(to_bones[target]), target)
+			picker.select(0)
+			var difference := _label(row, "")
+			difference.custom_minimum_size.x = 320
+			difference.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			picker.item_selected.connect(func(index: int):
+				var target: String = picker.get_item_metadata(index)
+				mapping[id] = target
+				difference.text = _rest_difference(bone, to_bones[target]) if not target.is_empty() else ""
+				difference.tooltip_text = difference.text
+				_refresh())
+		_refresh()
+
+	func _bone_caption(definition: Dictionary) -> String:
+		var title_: String = definition.get("name", definition.id)
+		return "%s（%s）" % [title_, definition.id] if title_ != definition.id else title_
+
+	func _rest_difference(from: Dictionary, to: Dictionary) -> String:
+		var rotation := float(to.get("rotation", 0.0)) - float(from.get("rotation", 0.0))
+		var dx := float(to.get("x", 0.0)) - float(from.get("x", 0.0))
+		var dy := float(to.get("y", 0.0)) - float(from.get("y", 0.0))
+		if is_zero_approx(rotation) and is_zero_approx(dx) and is_zero_approx(dy) 				and from.get("scale_x", 1.0) == to.get("scale_x", 1.0) and from.get("scale_y", 1.0) == to.get("scale_y", 1.0):
+			return "同じ基準姿勢"
+		var former_x := float(from.get("scale_x", 1.0))
+		var former_y := float(from.get("scale_y", 1.0))
+		var next_x := float(to.get("scale_x", 1.0))
+		var next_y := float(to.get("scale_y", 1.0))
+		if minf(minf(former_x, former_y), minf(next_x, next_y)) <= 0.0:
+			return "反転または倍率ゼロ"
+		return "角度 %+.0f°  位置 %+.1f,%+.1f  倍率 %.2f,%.2f" % [
+			rotation, dx, dy, next_x / former_x, next_y / former_y]
+
+
+	func request() -> Dictionary:
+		var slot: String = slots.get_item_metadata(slots.selected)
+		var result := Retarget.build(source, clip_id, destination, mapping)
+		if not result.problem.is_empty():
+			return result
+		var target := new_name.text.strip_edges() if slot.is_empty() else slot
+		if slot.is_empty() and (target.is_empty() or target.length() > 80 or destination.clips.has(target) or CLIPS.has(target) or target in CLIPS.values()):
+			return {"problem":"重複しない動きの名前を1〜80文字で入力してください。"}
+		if destination.clips.has(target) and not replace.button_pressed:
+			return {"problem":"書き込み先の動きがあります。選んだ動きの上書きを明示してください。"}
+		var candidate := destination.duplicate()
+		candidate.clips = destination.clips.duplicate()
+		candidate.clips[target] = result.clip
+		var problem := Rig.validate(candidate)
+		return {"problem":problem, "target":target, "clip":result.clip}
+
+	func _refresh() -> void:
+		var slot: String = slots.get_item_metadata(slots.selected)
+		new_name.visible = slot.is_empty()
+		replace.visible = not slot.is_empty() and destination.clips.has(slot)
+		var result := request()
+		get_ok_button().disabled = not result.problem.is_empty()
+		status.text = result.problem if get_ok_button().disabled else "選んだ動きだけを書き換えます。"
 
 
 # 槍の絵がある場合だけ、移動に合わせて絵も描き換える。
