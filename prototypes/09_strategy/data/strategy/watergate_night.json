@@ -1,0 +1,179 @@
+{
+  "id": "watergate_night",
+  "name": "水門の夜",
+  "start": "canal",
+  "next_event": "river_story",
+  "nodes": [
+    {
+      "id": "canal",
+      "kind": "shot",
+      "next": "approach",
+      "shot": {
+        "duration": 4.5,
+        "tracks": [
+          {
+            "id": "canal",
+            "kind": "background",
+            "start": 0,
+            "end": 4.5,
+            "title": "夜の水門",
+            "properties": {},
+            "keys": {},
+            "source": "res://data/strategy/art/watergate-night.png"
+          },
+          {
+            "id": "ripple",
+            "kind": "region_distortion",
+            "start": 0,
+            "end": 4.5,
+            "title": "水面に映る灯り",
+            "properties": {
+              "amount": 12,
+              "wavelength": 68,
+              "rate": 0.58,
+              "angle": 0,
+              "feather": 32
+            },
+            "keys": {
+              "amount": [
+                [
+                  0,
+                  0
+                ],
+                [
+                  0.85,
+                  14,
+                  "inout"
+                ],
+                [
+                  4.5,
+                  9,
+                  "inout"
+                ]
+              ]
+            },
+            "region": {
+              "x": 0,
+              "y": 665,
+              "width": 1920,
+              "height": 415
+            },
+            "enabled": true
+          },
+          {
+            "id": "caption",
+            "kind": "caption",
+            "start": 0,
+            "end": 4.5,
+            "title": "場面の説明",
+            "properties": {
+              "text": "水門の灯りが、夜の川にゆれる。",
+              "y": 858
+            },
+            "keys": {}
+          }
+        ]
+      }
+    },
+    {
+      "id": "approach",
+      "kind": "shot",
+      "next": "continue",
+      "shot": {
+        "duration": 3.5,
+        "tracks": [
+          {
+            "id": "canal",
+            "kind": "background",
+            "start": 0,
+            "end": 3.5,
+            "title": "夜の水門",
+            "properties": {},
+            "keys": {},
+            "source": "res://data/strategy/art/watergate-night.png"
+          },
+          {
+            "id": "lens",
+            "kind": "camera",
+            "start": 0,
+            "end": 3.5,
+            "title": "水門へ寄る",
+            "properties": {
+              "x": 1120,
+              "y": 590,
+              "zoom": 1.08
+            },
+            "keys": {
+              "zoom": [
+                [
+                  0,
+                  1.08
+                ],
+                [
+                  3.5,
+                  1.16,
+                  "inout"
+                ]
+              ]
+            }
+          },
+          {
+            "id": "ripple",
+            "kind": "region_distortion",
+            "start": 0,
+            "end": 3.5,
+            "title": "水面に映る灯り",
+            "properties": {
+              "amount": 12,
+              "wavelength": 52,
+              "rate": 0.82,
+              "angle": 0,
+              "feather": 32
+            },
+            "keys": {
+              "amount": [
+                [
+                  0,
+                  0
+                ],
+                [
+                  0.85,
+                  18,
+                  "inout"
+                ],
+                [
+                  3.5,
+                  9,
+                  "inout"
+                ]
+              ]
+            },
+            "region": {
+              "x": 0,
+              "y": 648,
+              "width": 1920,
+              "height": 432
+            },
+            "enabled": true
+          },
+          {
+            "id": "caption",
+            "kind": "caption",
+            "start": 0,
+            "end": 3.5,
+            "title": "場面の説明",
+            "properties": {
+              "text": "見張りを起こす前に、川の様子を確かめよう。",
+              "y": 858
+            },
+            "keys": {}
+          }
+        ]
+      }
+    },
+    {
+      "id": "continue",
+      "kind": "end"
+    }
+  ]
+}
