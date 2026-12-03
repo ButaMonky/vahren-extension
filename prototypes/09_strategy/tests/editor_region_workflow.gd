@@ -78,7 +78,129 @@ func _initialize() -> void:
 		DirAccess.remove_absolute(preview)
 	print("".join(out))
 	check("通常の試験戦闘で両軍が指定区域に出る", status == 0 and "".join(out).contains("DEPLOY attack=4 defend=4"))
+	await check_duplicates()
 	await finish("区域・配置の二画面と試験戦闘")
+
+
+func check_duplicates() -> void:
+	var source_rect := Rect2i(13, 7, 4, 3)
+	var area_name := String(ed.map.areas.find_key(source_rect))
+	ed.new_gimmick_doc("元の区域を参照", {"format": "vahren-gimmick", "version": 1,
+		"name": "元の区域を参照", "start": {"t": 0}, "trigger": {"area": area_name, "lua": "return units_in_area(0) > 0"},
+		"tracks": []})
+	var area_copy := await duplicate_layout(5, source_rect, Vector2i(13, 2), "top")
+	var attack_copy := await duplicate_layout(7, ATTACK, Vector2i(12, 7), "top")
+	var defend_copy := await duplicate_layout(7, DEFEND, Vector2i(10, 16), "iso")
+	check("複製後もギミックは元区域を参照", ed.gimmick_docs.back().data.trigger.area == area_name
+		and ed.map.areas.get(area_name) == source_rect)
+	if area_copy.is_empty() or attack_copy.is_empty() or defend_copy.is_empty():
+		return
+	var original := JSON.stringify(JSON.parse_string(ed.BattleMap.dict_to_text(ed.map_for_save())))
+	var disk := temp_dir.path_join("region-copies.json")
+	check("複製した区域と配置を保存", ed._save(disk))
+	ed._open_dict(ed.DataLoader.load_json(disk))
+	await settle()
+	check("再読込でコピーの名前・形・攻守設定と元のギミック参照を維持",
+		JSON.stringify(JSON.parse_string(ed.BattleMap.dict_to_text(ed.map_for_save()))) == original
+		and ed.gimmick_docs.back().data.trigger.area == area_name)
+	ed._select_tool(5)
+	ed.look_at_cell(Vector2(14, 3))
+	await settle()
+	await pick_region(Vector2i(14, 3), "iso")
+	check("再読込した区域のコピーを斜めで選択", ed.tools[5]._selected_name == area_copy)
+	ed._select_tool(7)
+	ed.look_at_cell(Vector2(13, 8))
+	await settle()
+	await pick_region(Vector2i(13, 8), "top")
+	check("再読込した攻め側のコピーを真上で選択", ed.tools[7]._selected_name == attack_copy)
+	ed.look_at_cell(Vector2(11, 17))
+	await settle()
+	await pick_region(Vector2i(11, 17), "iso")
+	check("再読込した守り側のコピーを斜めで選択", ed.tools[7]._selected_name == defend_copy)
+	var capture := OS.get_environment("VAHREN_REGION_DUPLICATE_CAPTURE")
+	if not capture.is_empty():
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png(capture)
+
+
+func duplicate_layout(tool_index: int, rect: Rect2i, destination: Vector2i, side: String) -> String:
+	ed._select_tool(tool_index)
+	var tool = ed.tools[tool_index]
+	ed.look_at_rect(rect)
+	await settle()
+	await pick_region(rect.get_center(), side)
+	var source_selected: bool = tool.selected >= 0 and tool.item_rect(tool.items()[tool.selected]) == rect
+	check("複製元を" + side + "の地図から選択", source_selected)
+	if not source_selected:
+		return ""
+	if tool_index == 7:
+		for option: String in ["DeploymentLine", "DeploymentHold"]:
+			var toggle := tool._opt_box.find_child(option, true, false) as CheckButton
+			toggle.button_pressed = true
+	var source: String = tool._selected_name
+	var stored := _settings(tool, source)
+	var count: int = tool.items().size()
+	var history_size: int = ed.history.undo_count()
+	var button := ed.find_child("RegionDuplicate", true, false) as Button
+	var can_duplicate := button != null and not button.disabled and button.is_visible_in_tree()
+	check("一覧に「複製」がある", can_duplicate)
+	if not can_duplicate:
+		return ""
+	var ancestor := button.get_parent()
+	while ancestor != null and not ancestor is ScrollContainer:
+		ancestor = ancestor.get_parent()
+	if ancestor is ScrollContainer:
+		ancestor.ensure_control_visible(button)
+		await settle()
+	await tap(button.get_global_rect().get_center())
+	var name: String = tool._selected_name
+	check("別の名前を付け、同じ形・設定のコピーを選択", not name.is_empty() and name != source
+		and tool.items().size() == count + 1 and _settings(tool, name) == stored and _settings(tool, source) == stored)
+	check("複製を履歴一回に記録", ed.history.undo_count() == history_size + 1)
+	ed.undo()
+	await settle()
+	check("一回のUndoでコピーだけ外し、元を選択", tool.items().size() == count
+		and tool._selected_name == source and _settings(tool, source) == stored)
+	ed.redo()
+	await settle()
+	check("Redoで同じ名前・設定のコピーを選択", tool.items().size() == count + 1
+		and tool._selected_name == name and _settings(tool, name) == stored)
+	if tool.selected < 0:
+		return ""
+	tool._bound_fields[0].value = destination.x
+	tool._bound_fields[1].value = destination.y
+	tool._apply_bounds.pressed.emit()
+	await settle()
+	var opposite := "iso" if side == "top" else "top"
+	ed.look_at_rect(Rect2i(destination, rect.size))
+	await settle()
+	await pick_region(Rect2i(destination, rect.size).get_center(), opposite)
+	check("コピーだけ移動し、逆側の画面でコピーを選択", tool._selected_name == name
+		and tool.selected >= 0 and tool.item_rect(tool.items()[tool.selected]) == Rect2i(destination, rect.size) and _settings(tool, source) == stored)
+	ed.look_at_rect(rect)
+	await settle()
+	await pick_region(rect.get_center(), side)
+	check("別々の位置から元の区域を選択", tool._selected_name == source)
+	return name
+
+
+func _settings(tool: Variant, name: String) -> Dictionary:
+	for item: Variant in tool.items():
+		if tool.item_name(item) == name:
+			if item is Dictionary:
+				var copy: Dictionary = item.duplicate(true)
+				copy.erase("name")
+				return copy
+			return {"rect": tool.item_rect(item)}
+	return {}
+
+
+func pick_region(cell: Vector2i, side: String) -> void:
+	var at := pixel(cell, side)
+	await motion(at, root.get_mouse_position())
+	mouse(at, true, false, false, false, MOUSE_BUTTON_RIGHT)
+	mouse(at, false, false, false, false, MOUSE_BUTTON_RIGHT)
+	await settle()
 
 
 func drag_region(start: Vector2i, end: Vector2i, side: String) -> void:

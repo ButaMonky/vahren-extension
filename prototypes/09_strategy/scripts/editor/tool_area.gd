@@ -48,6 +48,11 @@ func name_new_item(_it, n: String):
 	return n
 
 
+func duplicate_named_item(it, n: String):
+	editor.map.areas[n] = item_rect(it)
+	return n
+
+
 func add_item(it) -> int:
 	return items().find(it)
 

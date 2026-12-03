@@ -11,6 +11,7 @@ var _name_edit: LineEdit
 var _bounds: GridContainer
 var _bound_fields: Array[SpinBox] = []
 var _apply_bounds: Button
+var _duplicate_button: Button
 var circle := false               # true なら、押した所を中心に円を引く
 
 
@@ -71,6 +72,11 @@ func name_new_item(it, n: String):
 	return it
 
 
+# 配置区域は形と設定を丸ごと複製する。名前キーで持つ区域は子の道具で作る。
+func duplicate_named_item(it, n: String):
+	return name_new_item(it.duplicate(true), n)
+
+
 # 選んだ物の設定（効果・役割など）。子の道具が足す
 func build_item_options(_box: VBoxContainer) -> void:
 	pass
@@ -97,10 +103,48 @@ func build_common(box: VBoxContainer, note: String) -> void:
 	box.add_child(_bounds)
 	_apply_bounds = editor._button("位置と大きさを適用", _edit_bounds)
 	box.add_child(_apply_bounds)
-	box.add_child(editor.make_label("一覧"))
+	var header := HBoxContainer.new()
+	var list_title: Label = editor.make_label("一覧")
+	list_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(list_title)
+	_duplicate_button = editor._button("複製", _duplicate_selected)
+	_duplicate_button.name = "RegionDuplicate"
+	_duplicate_button.tooltip_text = "選んだ区域の形と設定を、別の名前で複製します。"
+	header.add_child(_duplicate_button)
+	box.add_child(header)
 	_list = VBoxContainer.new()
 	box.add_child(_list)
 	refresh()
+
+
+static func _can_duplicate(item: Variant) -> bool:
+	return item is String or (item is Dictionary and item.has("role"))
+
+
+func _duplicate_selected() -> void:
+	var arr := items()
+	if selected < 0 or selected >= arr.size() or not _can_duplicate(arr[selected]):
+		return
+	var source = arr[selected]
+	var original_name := item_name(source)
+	var names := arr.map(item_name)
+	var copy_name: String = editor.unique_name(original_name + "のコピー", names)
+	var before: Dictionary = editor._meta_state()
+	var copy = duplicate_named_item(source, copy_name)
+	selected = add_item(copy)
+	_sync()
+	refresh()
+	editor.look_at_rect(item_rect(copy))
+	editor.push_custom(title + "を複製",
+		_restore_duplicate.bind(before, original_name), _restore_duplicate.bind(editor._meta_state(), copy_name))
+
+
+# 通常の地図履歴と同じ復元を使い、UndoとRedoで選ぶ名前だけを一緒に戻す。
+func _restore_duplicate(state: Dictionary, selection_name: String) -> void:
+	_selected_name = selection_name
+	editor._apply_record({"cells": {}, "objects_before": null, "meta_before": state}, true)
+	if editor.tools[editor.tool_i] != self:
+		selected = items().map(item_name).find(selection_name)
 
 
 func _rename(t: String) -> void:
@@ -160,6 +204,7 @@ func refresh() -> void:
 	_selected_name = item_name(arr[selected]) if selected >= 0 else ""
 	_name_edit.text = _selected_name
 	_name_edit.editable = selected >= 0
+	_duplicate_button.visible = selected >= 0 and _can_duplicate(arr[selected])
 	_refresh_bounds(arr)
 
 
