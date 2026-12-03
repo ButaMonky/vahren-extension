@@ -1,9 +1,9 @@
-# 光線の確定した発射・命中だけを読む。粒子は戦闘の状態と乱数に触れない。
+# 技の確定した発射・命中だけを読む。粒子は戦闘の状態と乱数に触れない。
 extends Node2D
 
 const Skill := preload("res://scripts/combat_skill.gd")
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
-const BEAM_STRIDE := 6
+const LAUNCH_STRIDE := 6
 const EVENT_STRIDE := 5
 const HIT_EVENT := 0
 const IMPACT_ONLY := 4
@@ -12,24 +12,27 @@ var plays: Array[Dictionary] = []
 var _view
 var _project_launch: Callable
 var _shots := {}
+var _uses_projectiles := false
+var _has_launch := false
+var _has_hit := false
 var _last_tick := -1
 var _display_time := 0.0
 var _texture: GradientTexture2D
 
 
-func configure(view, project_launch: Callable) -> void:
+func configure(view, project_launch: Callable, uses_projectiles := false) -> void:
 	_view = view
 	_project_launch = project_launch
+	_uses_projectiles = uses_projectiles
+	var field := "projectile_particles" if _uses_projectiles else "beam_particles"
 	for type_index in view.sim.types.size():
 		var type: Dictionary = view.sim.types[type_index]
-		if not type.has("instant_beam"):
-			continue
-		var settings: Variant = type.get("beam_particles")
+		var settings: Variant = type.get(field)
 		if not settings is Dictionary:
 			continue
 		var phases := {}
-		for phase: String in Skill.BEAM_PARTICLE_PHASES:
-			if not settings.has(phase) or not Skill.beam_particle_problem(settings[phase]).is_empty():
+		for phase: String in Skill.PARTICLE_PHASES:
+			if not settings.has(phase) or not Skill.particle_problem(settings[phase]).is_empty():
 				continue
 			var preset: Dictionary = settings[phase]
 			var properties: Dictionary = preset.properties.duplicate()
@@ -40,39 +43,54 @@ func configure(view, project_launch: Callable) -> void:
 			phases[phase] = {"duration": preset.span, "tracks": [track]}
 		if not phases.is_empty():
 			_shots[type_index] = phases
+			_has_launch = _has_launch or phases.has("launch")
+			_has_hit = _has_hit or phases.has("hit")
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	_texture = _particle_texture()
 
 
-# 同じ刻みに光線を出した術者だけを照合する。発射と命中、複数人の命中はそれぞれ別の再生。
-func on_step(beams: PackedFloat32Array) -> void:
+# 有効な発射粒子があるときだけ戦闘側の発射通知を読む。
+func wants_launch_notifications() -> bool:
+	return _has_launch
+
+
+# 光線は同じ刻みで照合し、遅れて着弾する弾は発射の刻みと独立して命中を受け取る。
+func on_step(launches: PackedFloat32Array) -> void:
 	var tick: int = _view.sim.tick
 	if tick == _last_tick:
 		return
 	_last_tick = tick
-	if beams.is_empty():
+	if launches.is_empty() and not (_uses_projectiles and _has_hit):
 		return
 	var hit_sources := {}
-	for index in range(0, beams.size(), BEAM_STRIDE):
-		var source := int(beams[index])
+	for index in range(0, launches.size(), LAUNCH_STRIDE):
+		var source := int(launches[index])
 		if source < 0 or source >= _view.sim.n:
 			continue
 		var type: int = _view.sim.utype[source]
 		var shots: Dictionary = _shots.get(type, {})
 		if shots.has("launch"):
-			var origin := Vector2(beams[index + 1], beams[index + 2])
-			_play("launch", shots.launch, source, -1, _project_launch.call(origin))
-		if shots.has("hit"):
+			var coordinate := index + (2 if _uses_projectiles else 1)
+			var origin := Vector2(launches[coordinate], launches[coordinate + 1])
+			var anchor: Vector2 = _project_launch.call(origin, source) if _uses_projectiles else _project_launch.call(origin)
+			_play("launch", shots.launch, source, -1, anchor)
+		if not _uses_projectiles and shots.has("hit"):
 			hit_sources[source] = shots.hit
-	if not hit_sources.is_empty():
+	if not hit_sources.is_empty() or (_uses_projectiles and _has_hit):
 		var events: PackedFloat32Array = _view.sim.native.get_events()
 		for index in range(0, events.size(), EVENT_STRIDE):
 			if int(events[index]) != HIT_EVENT or (int(events[index + 3]) & IMPACT_ONLY) == 0:
 				continue
 			var source := int(events[index + 1])
 			var target := int(events[index + 2])
-			if hit_sources.has(source) and target >= 0 and target < _view.sim.n:
-				_play("hit", hit_sources[source], source, target, _view.foot_of(target))
+			if source < 0 or source >= _view.sim.n or target < 0 or target >= _view.sim.n:
+				continue
+			var shot: Dictionary = hit_sources.get(source, {})
+			if _uses_projectiles:
+				var type: int = _view.sim.utype[source]
+				shot = _shots.get(type, {}).get("hit", {})
+			if not shot.is_empty():
+				_play("hit", shot, source, target, _view.foot_of(target))
 	if not plays.is_empty():
 		queue_redraw()
 

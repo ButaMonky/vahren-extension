@@ -60,6 +60,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_chain_shots"), &BattleNative::get_chain_shots);
 	ClassDB::bind_method(D_METHOD("get_projectile_volleys"), &BattleNative::get_projectile_volleys);
 	ClassDB::bind_method(D_METHOD("get_projectile_launches"), &BattleNative::get_projectile_launches);
+	ClassDB::bind_method(D_METHOD("supports_projectile_particle_launches"), &BattleNative::supports_projectile_particle_launches);
 	ClassDB::bind_method(D_METHOD("get_heal_events"), &BattleNative::get_heal_events);
 	ClassDB::bind_method(D_METHOD("get_area_bursts"), &BattleNative::get_area_bursts);
 	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
@@ -294,6 +295,8 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 		}
 	}
 	const bool has_projectile = u.homing.speed > 0 || u.piercing.speed > 0 || u.ricochet.speed > 0 || u.chain.speed > 0;
+	const Variant launch_particles = t.get("record_projectile_launch", Variant());
+	u.record_projectile_launch = has_projectile && launch_particles.get_type() == Variant::BOOL && (bool)launch_particles;
 	const Variant muzzle_value = t.get("projectile_muzzle", Variant());
 	if (has_projectile && muzzle_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary muzzle = muzzle_value;

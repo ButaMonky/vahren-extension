@@ -723,7 +723,7 @@ void Battle::launch_projectile(const Unit &source, const Unit &target, const Uni
 		chains.push_back({source.id, target.id, tick, 0, source.pos, type.chain.distance});
 		kind = ProjectileLaunchKind::chain;
 	}
-	if (type.projectile_muzzle) {
+	if (type.projectile_muzzle || type.record_projectile_launch) {
 		launches.push_back({source.id, kind, source.pos, source.facing});
 	}
 }

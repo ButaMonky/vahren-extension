@@ -17,7 +17,7 @@ const TilesetRes := preload("res://scripts/tileset.gd")
 const BlockArt := preload("res://scripts/block_art.gd")
 const RigBattleView := preload("res://scripts/rig_battle_view.gd")
 const DecalArt := preload("res://scripts/decal_art.gd")
-const BeamParticles := preload("res://scripts/battle_skill_particles.gd")
+const SkillParticles := preload("res://scripts/battle_skill_particles.gd")
 const ObjectDepth := preload("res://shaders/object_depth.gdshader")
 
 const DepthWrite := preload("res://shaders/depth_write.gdshader")
@@ -50,7 +50,9 @@ var _hp_layer: HpLayer
 var _homing_layer: HomingLayer
 var _piercing_layer: StraightBoltLayer
 var _beam_layer: InstantBeamLayer
-var _beam_particles: BeamParticles
+var _beam_particles: SkillParticles
+var _projectile_particles: SkillParticles
+var _projectile_particle_launches := false
 var _ricochet_layer: StraightBoltLayer
 var _chain_layer: ChainBoltLayer
 var _volley_layer: VolleyLayer
@@ -444,15 +446,23 @@ class MuzzleLayer extends Node2D:
 	var _tick := -1
 
 	# 1フレームに戦闘が複数刻み進んでも、途中で発射した分も拾う。
-	func on_step() -> void:
+	func on_step(raw: PackedFloat32Array) -> void:
 		var tick: int = view.sim.tick
 		if _tick == tick:
 			return
 		_tick = tick
-		var raw: PackedFloat32Array = view.sim.native.get_projectile_launches()
 		for i in range(0, raw.size(), STRIDE):
 			var source := int(raw[i])
 			if source < 0 or source >= view.sim.n:
+				continue
+			var type: Dictionary = view.sim.types[view.sim.utype[source]]
+			var muzzle: Variant = type.get("projectile_muzzle")
+			if not muzzle is Dictionary:
+				continue
+			var bone: Variant = muzzle.get("bone")
+			var offset_x: Variant = muzzle.get("offset_x")
+			var offset_y: Variant = muzzle.get("offset_y")
+			if not bone is String or bone.strip_edges().is_empty() or not _finite_number(offset_x) or not _finite_number(offset_y):
 				continue
 			var tile := Vector2(raw[i + 2], raw[i + 3])
 			var heading := Vector2(raw[i + 4], raw[i + 5])
@@ -460,6 +470,10 @@ class MuzzleLayer extends Node2D:
 				"ground_point": view.project_foot(tile, source), "expires": tick + FLASH_TICKS})
 		if not flashes.is_empty() or not _pending.is_empty():
 			queue_redraw()
+
+	# 粒子専用に届く行もあるため、骨付きの通知と同じ入力条件を確かめる。
+	func _finite_number(value: Variant) -> bool:
+		return (value is int or value is float) and is_finite(float(value))
 
 	# 本体の姿勢を更新してから、同じ時刻の骨に光を置く。置いた光は発射地点に残る。
 	func attach_new() -> void:
@@ -681,6 +695,8 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_piercing_layer = null
 	_beam_layer = null
 	_beam_particles = null
+	_projectile_particles = null
+	_projectile_particle_launches = false
 	_ricochet_layer = null
 	_chain_layer = null
 	_volley_layer = null
@@ -769,7 +785,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		_beam_layer.z_index = 3
 		add_child(_beam_layer)
 		if sim.types.any(func(type: Dictionary) -> bool: return type.has("instant_beam") and type.get("beam_particles") is Dictionary and not type.beam_particles.is_empty()):
-			_beam_particles = BeamParticles.new()
+			_beam_particles = SkillParticles.new()
 			_beam_particles.configure(self, _beam_layer.launch_point)
 			_beam_particles.z_index = 4
 			add_child(_beam_particles)
@@ -804,6 +820,15 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		_muzzle_layer.view = self
 		_muzzle_layer.z_index = 3
 		add_child(_muzzle_layer)
+	if sim.types.any(func(type: Dictionary) -> bool: return type.get("projectile_particles") is Dictionary and not type.projectile_particles.is_empty()):
+		_projectile_particles = SkillParticles.new()
+		_projectile_particles.configure(self, project_foot, true)
+		_projectile_particles.z_index = 4
+		add_child(_projectile_particles)
+		if _projectile_particles.wants_launch_notifications():
+			_projectile_particle_launches = sim.native.has_method("supports_projectile_particle_launches")
+			if not _projectile_particle_launches:
+				push_warning("弾の発射に粒子を表示するには、戦闘用ライブラリの再ビルドが必要です。")
 
 
 # 出撃部隊が使う弾の描画だけを追加する。
@@ -1814,8 +1839,14 @@ func on_step() -> void:
 		_area_burst_layer.on_step()
 	if _heal_layer != null:
 		_heal_layer.on_step()
-	if _muzzle_layer != null:
-		_muzzle_layer.on_step()
+	if _muzzle_layer != null or _projectile_particles != null:
+		var launches := PackedFloat32Array()
+		if _muzzle_layer != null or _projectile_particle_launches:
+			launches = sim.native.get_projectile_launches()
+		if _muzzle_layer != null:
+			_muzzle_layer.on_step(launches)
+		if _projectile_particles != null:
+			_projectile_particles.on_step(launches if _projectile_particle_launches else PackedFloat32Array())
 
 
 # コマが切り替わった時だけ、物を既存の奥行き順に並べ直す。最終コマは再生終了後も ob_key が選ぶ。
@@ -1865,6 +1896,8 @@ func advance(delta: float) -> void:
 		_beam_layer.advance(delta)
 	if _beam_particles != null:
 		_beam_particles.advance(delta)
+	if _projectile_particles != null:
+		_projectile_particles.advance(delta)
 	if _ricochet_layer != null:
 		_ricochet_layer.refresh()
 	if _chain_layer != null:

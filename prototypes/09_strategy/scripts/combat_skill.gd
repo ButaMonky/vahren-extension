@@ -15,7 +15,7 @@ const HEAL_AMOUNT_MAX := 10000.0
 const MUZZLE_OFFSET_MAX := 128.0
 const BEAM_WIDTH_MAX := 8.0
 const BEAM_OFFSET_MAX := 4.0
-const BEAM_PARTICLE_PHASES := {"launch": "発射の粒子", "hit": "命中の粒子"}
+const PARTICLE_PHASES := {"launch": "発射の粒子", "hit": "命中の粒子"}
 const ParticlePresets := preload("res://scripts/strategy/cutscene_particle_presets.gd")
 const VOLLEY_SHOT_COUNT_MAX := 8
 const VOLLEY_DEFAULT := {"windup": 0.35, "shot_count": 3, "shot_interval": 0.20, "recovery": 0.45}
@@ -161,7 +161,10 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	if value.get("kind") != "instant_beam" and value.has("projectile_muzzle") and (not supports_volley(String(value.get("kind", ""))) or
 			not _valid_muzzle(value.projectile_muzzle)):
 		return false
-	if value.has("beam_particles") and not _valid_beam_particles(value):
+	if value.has("beam_particles") and (value.get("kind") != "instant_beam" or not _valid_particles(value.beam_particles)):
+		return false
+	if value.has("projectile_particles") and (not supports_volley(String(value.get("kind", "")))
+			or not _valid_particles(value.projectile_particles)):
 		return false
 	match value.get("kind"):
 		"homing_shot":
@@ -204,9 +207,8 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	return false
 
 
-# 入力された秒と発射数を検査する。旧来の技ではこの設定自体を省略する。
 # 演出の衝突形状は場面の絶対位置を使うので、戦場の発射点・足元に置く粒子には持ち込まない。
-static func beam_particle_problem(preset: Variant) -> String:
+static func particle_problem(preset: Variant) -> String:
 	var problem := ParticlePresets.validate(preset)
 	if not problem.is_empty():
 		return problem
@@ -215,12 +217,11 @@ static func beam_particle_problem(preset: Variant) -> String:
 	return ""
 
 
-static func _valid_beam_particles(value: Dictionary) -> bool:
-	var presets: Variant = value.beam_particles
-	if value.get("kind") != "instant_beam" or not presets is Dictionary:
+static func _valid_particles(presets: Variant) -> bool:
+	if not presets is Dictionary:
 		return false
 	for phase: Variant in presets:
-		if not BEAM_PARTICLE_PHASES.has(phase) or not beam_particle_problem(presets[phase]).is_empty():
+		if not PARTICLE_PHASES.has(phase) or not particle_problem(presets[phase]).is_empty():
 			return false
 	return true
 
@@ -267,10 +268,16 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	copy.erase("piercing_shot")
 	copy.erase("instant_beam")
 	copy.erase("beam_particles")
+	copy.erase("projectile_particles")
+	copy.erase("record_projectile_launch")
 	copy.erase("ricochet_shot")
 	copy.erase("chain_shot")
 	copy.erase("projectile_volley")
 	copy.erase("projectile_muzzle")
+	if supports_volley(skill.kind) and not skill.get("projectile_particles", {}).is_empty():
+		copy["projectile_particles"] = skill.projectile_particles.duplicate(true)
+		if skill.projectile_particles.has("launch"):
+			copy["record_projectile_launch"] = true
 	if supports_volley(skill.kind) and skill.has("projectile_volley"):
 		copy["projectile_volley"] = skill.projectile_volley.duplicate()
 	if supports_volley(skill.kind) and skill.has("projectile_muzzle"):
