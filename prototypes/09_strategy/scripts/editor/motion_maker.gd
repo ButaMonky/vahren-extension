@@ -13,6 +13,7 @@ const IMAGE_VARIANTS := {"expressions": "表情", "mouths": "口の形"}
 const PROPS := {"x": "位置 X", "y": "位置 Y", "rotation": "回転", "scale_x": "拡大 X", "scale_y": "拡大 Y"}
 const Timeline := preload("res://scripts/editor/motion_rig_timeline.gd")
 const KeySelection := preload("res://scripts/editor/motion_key_select.gd")
+const KeyInsert := preload("res://scripts/editor/motion_key_insert.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
 const AtlasDialog := preload("res://scripts/editor/motion_sprite_atlas_dialog.gd")
 
@@ -59,6 +60,8 @@ var _range_loop_button: Button
 var _range_label: Label
 var _status: Label
 var _mirror_notice: Label
+var _pose_notice: Label
+var _saved_pose_selection := ""
 var _phase: OptionButton
 var _expression_picker: OptionButton
 var _mouth_picker: OptionButton
@@ -290,6 +293,7 @@ func _set_document(data: Dictionary, path: String, reference: bool) -> void:
 				photos[id] = Rig.image_path(path, photos[id])
 	expression_id = ""
 	mouth_id = ""
+	_saved_pose_selection = ""
 	for clip: Dictionary in draft.clips.values():
 		clip.merge({"tracks": {}})
 	document_path = path
@@ -577,6 +581,8 @@ func _remove_selected() -> void:
 			clip_data.tracks.erase(bone_id)
 		var pairs: Array = draft.get("mirror_pairs", [])
 		_store_mirror_pairs(pairs.filter(func(pair: Array) -> bool: return not bone_id in pair))
+		for pose: Dictionary in draft.get("saved_poses", {}).values():
+			pose.erase(bone_id)
 		draft.bones.erase(_record(draft.bones, bone_id))
 		bone_id = "" if draft.bones.is_empty() else draft.bones[0].id
 	end_edit()
@@ -1661,6 +1667,7 @@ func _motion_fields() -> void:
 		field.name = "MotionBattleBlendSeconds"
 		field.tooltip_text = "通常戦闘で前の姿勢からこの動きへ移る時間です。0秒で即座に切り替わります。"
 	_mirror_fields()
+	_saved_pose_fields()
 	_ik_fields()
 	var props := PROPS.duplicate()
 	if clip.has("spear"):
@@ -1727,7 +1734,7 @@ func _apply_mirror_pose(direction: String) -> void:
 	if _ik_has_target:
 		_mirror_notice.text = "反転する前に、下見中の姿勢を回転キーに記録してください。"
 		return
-	var seconds := _mirror_key_time()
+	var seconds := _pose_key_time()
 	var result := Rig.mirror_pose(draft, clip_id, seconds, direction)
 	if not result.problem.is_empty():
 		_mirror_notice.text = result.problem
@@ -1735,32 +1742,31 @@ func _apply_mirror_pose(direction: String) -> void:
 	if result.values.is_empty():
 		_mirror_notice.text = "反対側と同じ姿勢です。"
 		return
+	_record_pose_keys(result.values, seconds)
+	_mirror_notice.text = "現在の時刻に左右の姿勢を記録しました。"
+
+
+# 動きに書き込む姿勢を、選んだ時刻の一つの編集として記録する。
+func _record_pose_keys(values: Dictionary, seconds: float) -> void:
 	begin_edit()
 	var tracks: Dictionary = current_clip().tracks
-	for id: String in result.values:
+	for id: String in values:
 		var lanes: Dictionary = tracks.get(id, {})
-		for channel: String in result.values[id]:
+		for channel: String in values[id]:
 			var keys: Array = lanes.get(channel, [])
-			var index := 0
-			while index < keys.size() and float(keys[index][0]) < seconds:
-				index += 1
-			var value: float = result.values[id][channel]
-			if index < keys.size() and float(keys[index][0]) == seconds:
-				keys[index][1] = value
-			else:
-				keys.insert(index, [seconds, value, "linear"])
+			KeyInsert.record_pose_key(keys, seconds, float(values[id][channel]))
 			lanes[channel] = keys
 		tracks[id] = lanes
 	_selected_keys.clear()
 	key_index = -1
+	_ik_has_target = false
 	playhead = seconds
 	end_edit()
 	_rebuild_fields()
-	_mirror_notice.text = "現在の時刻に左右の姿勢を記録しました。"
 
 
 # 目盛りの座標の誤差だけを吸収する。意図的に近いキーは別々に残す。
-func _mirror_key_time() -> float:
+func _pose_key_time() -> float:
 	var nearest := playhead
 	var error := 0.00001
 	for lanes: Dictionary in current_clip().tracks.values():
@@ -1774,6 +1780,117 @@ func _mirror_key_time() -> float:
 					nearest = seconds
 					error = distance
 	return nearest
+
+
+# 登録した姿勢はどの動きからも選べるが、同じ作品の骨だけに使う。
+func _saved_pose_fields() -> void:
+	var library: Dictionary = draft.get("saved_poses", {})
+	var titles: Array = library.keys()
+	titles.sort()
+	if not library.has(_saved_pose_selection):
+		_saved_pose_selection = "" if titles.is_empty() else titles[0]
+	var names := {}
+	for title: String in titles:
+		names[title] = title
+	if names.is_empty():
+		names[""] = "登録した姿勢なし"
+	var row := _row("保存した姿勢")
+	var picker := _choices(row, names, _saved_pose_selection, func(title: String) -> void: _saved_pose_selection = title)
+	picker.name = "MotionPosePicker"
+	picker.disabled = titles.is_empty()
+	picker.fit_to_longest_item = false
+	picker.clip_text = true
+	picker.custom_minimum_size.x = 144
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var actions := HFlowContainer.new()
+	_inspector.add_child(actions)
+	_button(actions, "今の姿勢を登録…", _name_saved_pose).name = "MotionPoseRegister"
+	var remove := _button(actions, "登録を消す", _remove_saved_pose)
+	remove.name = "MotionPoseRemove"
+	remove.disabled = library.is_empty()
+	var selected := _button(actions, "選んだ骨へ貼る", _apply_saved_pose.bind(true))
+	selected.name = "MotionPoseApplySelected"
+	selected.disabled = library.is_empty() or bone_id.is_empty()
+	var whole := _button(actions, "全身へ貼る", _apply_saved_pose.bind(false))
+	whole.name = "MotionPoseApplyAll"
+	whole.disabled = library.is_empty()
+	_pose_notice = _label(_inspector, "")
+	_pose_notice.name = "MotionPoseNotice"
+	_pose_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+func _name_saved_pose() -> void:
+	pause()
+	var dialog := ConfirmationDialog.new()
+	dialog.name = "MotionPoseNameDialog"
+	dialog.title = "今の姿勢を登録"
+	dialog.ok_button_text = "登録"
+	var field := LineEdit.new()
+	field.name = "MotionPoseName"
+	field.placeholder_text = "姿勢の名前"
+	field.custom_minimum_size.x = 280
+	dialog.add_child(field)
+	add_child(dialog)
+	dialog.confirmed.connect(func() -> void: _register_saved_pose(field.text))
+	field.text_submitted.connect(func(_text: String) -> void: dialog.get_ok_button().pressed.emit())
+	dialog.visibility_changed.connect(func() -> void:
+		if not dialog.visible:
+			dialog.queue_free())
+	dialog.popup_centered()
+	field.grab_focus()
+
+
+func _register_saved_pose(label: String) -> void:
+	var title := label.strip_edges()
+	var existing: Dictionary = draft.get("saved_poses", {})
+	if title.is_empty() or existing.has(title):
+		_pose_notice.text = "姿勢の名前を入力してください。" if title.is_empty() else "同じ名前はすでに使われています。"
+		return
+	var values := Rig.local_pose(draft, clip_id, _pose_key_time())
+	if values.is_empty():
+		_pose_notice.text = "登録する骨を作ってください。"
+		return
+	if _ik_has_target and _ik_result.get("ok", false):
+		for id: String in _ik_result.rotations:
+			values[id].rotation = _ik_result.rotations[id]
+	begin_edit()
+	existing[title] = values
+	draft.saved_poses = existing
+	_saved_pose_selection = title
+	end_edit()
+	_rebuild_fields()
+	_pose_notice.text = "「%s」を登録しました。" % title
+
+
+func _remove_saved_pose() -> void:
+	begin_edit()
+	draft.saved_poses.erase(_saved_pose_selection)
+	if draft.saved_poses.is_empty():
+		draft.erase("saved_poses")
+	end_edit()
+	_rebuild_fields()
+
+
+func _apply_saved_pose(selected_only: bool) -> void:
+	pause()
+	var pose: Dictionary = draft.saved_poses.get(_saved_pose_selection, {})
+	var values := {}
+	var missing := pose.size()
+	for bone: Dictionary in draft.bones:
+		var id: String = bone.id
+		if not pose.has(id):
+			continue
+		missing -= 1
+		if not selected_only or id == bone_id:
+			values[id] = pose[id]
+	if values.is_empty():
+		_pose_notice.text = "貼り付けられる骨が保存した姿勢にありません。"
+		return
+	_record_pose_keys(values, _pose_key_time())
+	_pose_notice.text = "現在の時刻に %d 本の骨の姿勢を貼りました。" % values.size()
+	if missing > 0:
+		_pose_notice.text += " この作品にもうない骨 %d 本は省きました。" % missing
 
 
 # 槍の絵がある場合だけ、移動に合わせて絵も描き換える。
