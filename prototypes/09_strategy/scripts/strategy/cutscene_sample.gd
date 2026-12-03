@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Keyframes := preload("res://scripts/keyframes.gd")
+const ParticleCollision := preload("cutscene_particle_collision.gd")
 const REGION_GRAYSCALE := "region_grayscale"
 const REGION_DISTORTION := "region_distortion"
 const REGION_GLOW := "region_glow"
@@ -201,8 +202,11 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 				return "発光のトラックは、一つの場面に%d本まで使えます。" % GLOW_MAX_TRACKS
 			if not track.get("enabled", true) is bool or not _valid_stage_rect(track.get("region")):
 				return "トラック「%s」の発光範囲を確認してください。" % track.id
-		if kind == PARTICLE and not _valid_emitter(track.get("emitter")):
-			return "トラック「%s」の粒子の設定を確認してください。" % track.id
+		if kind == PARTICLE:
+			if not _valid_emitter(track.get("emitter")):
+				return "トラック「%s」の粒子の設定を確認してください。" % track.id
+			if not ParticleCollision.valid(track.emitter.get("colliders", [])):
+				return "トラック「%s」の粒子の衝突形状・座標・反応を確認してください。" % track.id
 		if kind == COMPOSITION:
 			var problem := _composition_problem(track, depth, count)
 			if not problem.is_empty():
@@ -467,8 +471,36 @@ static func _sample_mask(track: Dictionary, offset: float) -> Dictionary:
 	return mask
 
 
+# 表示先ごとに、同時に生きる粒を少し上回る数だけ出生を保存する。
+class ParticleBirths:
+	var _snapshot: Array = []
+	var _ordinals := PackedInt64Array()
+	var _origins := PackedVector2Array()
+	var _directions := PackedVector2Array()
+	var _segments: Array = []
+
+	# 編集画面では辞書の中身も変わるので、前回の設定を独立した写しと照合する。
+	# 同じコマで出生や軌跡が変わったときは、描画側にも知らせる。
+	func update_track(track: Dictionary) -> bool:
+		var emitter: Dictionary = track.emitter
+		var properties: Dictionary = track.get("properties", {})
+		var keys: Dictionary = track.get("keys", {})
+		var origin := Vector2(properties.get("x", CHANNELS.particle.x), properties.get("y", CHANNELS.particle.y))
+		var current := [emitter, origin, keys.get("x", []), keys.get("y", [])]
+		if current == _snapshot:
+			return false
+		_snapshot = current.duplicate(true)
+		_segments = ParticleCollision.prepare(emitter.get("colliders", []))
+		var capacity := ceili(float(emitter.rate) * float(emitter.lifetime)) + 2
+		_ordinals.resize(capacity)
+		_ordinals.fill(-1)
+		_origins.resize(capacity)
+		_directions.resize(capacity)
+		return true
+
+
 # 粒子が生まれた時刻に発生位置を読み、再生履歴や戦闘の乱数なしで現在の座標を求める。
-static func particle_points(frame: Dictionary) -> PackedVector3Array:
+static func particle_points(frame: Dictionary, cache: ParticleBirths = null) -> PackedVector3Array:
 	var track: Dictionary = frame.track
 	var emitter: Dictionary = track.emitter
 	var age: float = frame.offset
@@ -484,21 +516,55 @@ static func particle_points(frame: Dictionary) -> PackedVector3Array:
 	var key_x: Array = keys.get("x", [])
 	var key_y: Array = keys.get("y", [])
 	var origin := Vector2(base.get("x", CHANNELS.particle.x), base.get("y", CHANNELS.particle.y))
-	var gravity := Vector2.DOWN * float(emitter.gravity) * 0.5
+	var acceleration := Vector2.DOWN * float(emitter.gravity)
+	var gravity := acceleration * 0.5
 	var direction := deg_to_rad(float(emitter.angle)) - PI * 0.5
 	var spread := deg_to_rad(float(emitter.spread))
 	var opacity := clampf(float(pose.opacity), 0.0, 1.0)
+	var speed := float(emitter.speed)
+	var seed := int(emitter.seed)
+	var capacity := 0
+	var segments: Array
+	if cache == null:
+		segments = ParticleCollision.prepare(emitter.get("colliders", []))
+	else:
+		cache.update_track(track)
+		capacity = cache._ordinals.size()
+		segments = cache._segments
+	var live := 0
 	for i in range(first, last + 1):
 		var birth := float(i) / rate
 		var elapsed := maxf(0.0, age - birth)
-		var angle := direction + (_particle_scatter(i, int(emitter.seed)) - 0.5) * spread
-		var position := origin
-		if not key_x.is_empty():
-			position.x = Keyframes.sample(key_x, birth)
-		if not key_y.is_empty():
-			position.y = Keyframes.sample(key_y, birth)
-		position += Vector2.from_angle(angle) * (float(emitter.speed) * elapsed) + gravity * (elapsed * elapsed)
-		points[i - first] = Vector3(position.x, position.y, opacity * (1.0 - elapsed / lifetime))
+		var slot := i % capacity if capacity > 0 else 0
+		var position: Vector2
+		var heading: Vector2
+		if capacity > 0 and cache._ordinals[slot] == i:
+			position = cache._origins[slot]
+			heading = cache._directions[slot]
+		else:
+			var angle := direction + (_particle_scatter(i, seed) - 0.5) * spread
+			heading = Vector2.from_angle(angle)
+			position = origin
+			if not key_x.is_empty():
+				position.x = Keyframes.sample(key_x, birth)
+			if not key_y.is_empty():
+				position.y = Keyframes.sample(key_y, birth)
+			if capacity > 0:
+				cache._ordinals[slot] = i
+				cache._origins[slot] = position
+				cache._directions[slot] = heading
+		if segments.is_empty():
+			position += heading * (speed * elapsed) + gravity * (elapsed * elapsed)
+		else:
+			var resolved: Variant = ParticleCollision.position(position,
+				heading * speed, acceleration, elapsed, segments)
+			if resolved == null:
+				continue
+			position = resolved
+		points[live] = Vector3(position.x, position.y, opacity * (1.0 - elapsed / lifetime))
+		live += 1
+	if live < points.size():
+		points.resize(live)
 	return points
 
 

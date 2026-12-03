@@ -890,6 +890,9 @@ func _projected_tracks() -> Array[Dictionary]:
 
 
 func draw_projected_preview(node: Node2D, surface) -> void:
+	if _preview and _gv != null and (surface != editor or editor.view_mode == "top"):
+		var zoom: float = 1.0 if surface == editor else surface.zoom_value
+		_gv.draw_ground_particles(node, Callable(surface, "_g"), zoom)
 	for entry: Dictionary in _projected_tracks():
 		var tr: Dictionary = entry.track
 		var sel: bool = entry.selected
@@ -958,6 +961,7 @@ func status_text() -> String:
 func process(delta: float) -> void:
 	if _gv != null:
 		_gv.show_map_sprites = not editor.split_view.enabled
+		_gv.show_world_ground_particles = not editor.split_view.enabled and editor.view_mode != "top"
 	if playing:
 		var next := time + delta * speed
 		if not ensemble_preview and loop_span and selected >= 0 and selected < tracks().size():
@@ -1046,6 +1050,7 @@ func _reset_preview_view() -> void:
 		editor.remove_child(previous)
 		previous.queue_free()
 	_gv.show_map_sprites = not editor.split_view.enabled
+	_gv.show_world_ground_particles = not editor.split_view.enabled and editor.view_mode != "top"
 	_gv.cutscene_preview_space = editor.split_view.space
 	editor.add_child(_gv)
 	_gv.setup(editor.view, editor.camera, _preview_runner)
