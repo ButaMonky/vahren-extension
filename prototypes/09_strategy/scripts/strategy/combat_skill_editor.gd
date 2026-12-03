@@ -26,6 +26,7 @@ const PROJECTILE_FIELDS := [
 	["distance", "SkillShotDistance", "弾が飛べる総距離（マス）", 0.1, 120.0],
 ]
 const PIERCING_HITS_FIELD := ["max_hits", "SkillShotMaxHits", "命中する上限（体）", 1.0, Skill.PIERCING_HITS_MAX, 1.0]
+const RICOCHET_BOUNCES_FIELD := ["max_bounces", "SkillRicochetBounces", "跳ね返る上限（回）", 0.0, Skill.RICOCHET_BOUNCES_MAX, 1.0]
 const AREA_FIELDS := [
 	["reach", "SkillReach", "対象を決める射程（マス）", 0.05, 20.0],
 	["radius", "SkillRadius", "円の半径（マス）", 0.05, 8.0],
@@ -34,7 +35,7 @@ const AREA_FIELDS := [
 	["pulse_interval", "SkillPulseInterval", "発動の間隔（秒）", 0.10, 3.0],
 ]
 const FIELD_DEFAULTS := {"pulse_count": 1, "pulse_interval": Skill.PULSE_INTERVAL_DEFAULT,
-	"max_hits": Skill.PIERCING_HITS_DEFAULT}
+	"max_hits": Skill.PIERCING_HITS_DEFAULT, "max_bounces": Skill.RICOCHET_BOUNCES_DEFAULT}
 const SUMMON_FIELDS := [
 	["reach", "SkillReach", "発動を始める射程（マス）", 0.05, 20.0],
 	["windup", "SkillWindup", "発動までの溜め（秒）", 0.01, 10.0],
@@ -52,6 +53,7 @@ class SkillPreview extends Control:
 
 	const PULSE_RECENT_TICKS := 4
 	const PULSE_TRACK_HEIGHT := 38.0
+	const RICOCHET_MAP := Vector2(8.0, 5.0)
 	const HEAL_PREVIEW_LIMIT := 100.0
 	const HEAL_EXAMPLE_HEALTH := [40.0, 100.0, 40.0]
 	const HEAL_EXAMPLE_LABELS := ["傷ついた味方", "無傷の味方", "敵"]
@@ -275,6 +277,62 @@ class SkillPreview extends Control:
 		draw_string(font, Vector2(12, size.y - 9),
 			"%.2f 秒　命中 %d／%d 体　%s" % [time, hits, targets.size(), status])
 
+	# 模式図の小さな地図で、残りの距離と回数から折れ線を作る。
+	func ricochet_route() -> PackedVector2Array:
+		var point := Vector2(2.0, 3.5)
+		var direction := Vector2(2.0, -1.0).normalized()
+		var distance := float(skill.distance)
+		var points := PackedVector2Array([point])
+		var legs := int(skill.get("max_bounces", Skill.RICOCHET_BOUNCES_DEFAULT)) + 1
+		for leg in legs:
+			var edge_x := RICOCHET_MAP.x if direction.x > 0.0 else 0.0
+			var edge_y := RICOCHET_MAP.y if direction.y > 0.0 else 0.0
+			var to_x := (edge_x - point.x) / direction.x
+			var to_y := (edge_y - point.y) / direction.y
+			var edge := minf(to_x, to_y)
+			var travel := minf(distance, edge)
+			point = (point + direction * travel).clamp(Vector2.ZERO, RICOCHET_MAP)
+			points.append(point)
+			distance -= travel
+			if distance <= 0.0001:
+				break
+			if is_equal_approx(to_x, edge):
+				direction.x = -direction.x
+			if is_equal_approx(to_y, edge):
+				direction.y = -direction.y
+		return points
+
+	# 再生位置より前の区間をたどり、今の弾の位置を求める。
+	func ricochet_position() -> Vector2:
+		var route := ricochet_route()
+		var tick := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		var traveled := float(tick) * float(skill.speed) / PREVIEW_TICK_RATE
+		for i in range(1, route.size()):
+			var segment := route[i - 1].distance_to(route[i])
+			if traveled < segment:
+				return route[i - 1].lerp(route[i], traveled / segment)
+			traveled -= segment
+		return route[-1]
+
+	# 図の外周と軌跡を重ね、跳ね返る箇所を丸で示す。
+	func _draw_ricochet() -> void:
+		var box := Rect2(Vector2(22, 26), Vector2(size.x - 44, size.y - 50))
+		var scale := box.size / RICOCHET_MAP
+		draw_rect(box, Color("#10161f"))
+		draw_rect(box, Color("#71829a"), false, 1.0)
+		var route := ricochet_route()
+		for i in range(1, route.size()):
+			draw_line(box.position + route[i - 1] * scale, box.position + route[i] * scale,
+				Color("#98c4dc"), 1.5, true)
+			if i < route.size() - 1:
+				draw_circle(box.position + route[i] * scale, 4.0, Color("#f4bb7b"), false, 1.5, true)
+		var tip := box.position + ricochet_position() * scale
+		draw_circle(tip, 4.5, Color("#b4f7e6"), true, -1, true)
+		var font := get_theme_default_font()
+		draw_string(font, Vector2(12, 18), "軌道の例　枠で跳ね返り、地図の中の障害で止まる")
+		draw_string(font, Vector2(12, size.y - 8),
+			"%.2f 秒　跳ね返り %d 回の軌道" % [time, route.size() - 2])
+
 	# 射程内にいる三者の例で、傷ついた味方だけに一回分の回復をかける。
 	func heal_preview_health() -> PackedFloat64Array:
 		var health := PackedFloat64Array(HEAL_EXAMPLE_HEALTH)
@@ -335,6 +393,9 @@ class SkillPreview extends Control:
 			"piercing_shot":
 				_draw_piercing(origin)
 				return
+			"ricochet_shot":
+				_draw_ricochet()
+				return
 			"area_burst":
 				_draw_area(origin)
 				return
@@ -371,6 +432,7 @@ func _ready() -> void:
 	_button(add_row, "槍突きを追加", _add_skill.bind("spear", "槍突き", Skill.spear))
 	_button(add_row, "追尾弾を追加", _add_skill.bind("homing", "追尾弾", Skill.homing_shot))
 	_button(add_row, "貫通弾を追加", _add_skill.bind("piercing", "貫通弾", Skill.piercing_shot))
+	_button(add_row, "跳ね返る弾を追加", _add_skill.bind("ricochet", "跳ね返る弾", Skill.ricochet_shot))
 	_button(add_row, "範囲技を追加", _add_skill.bind("area", "範囲技", Skill.area_burst))
 	_button(add_row, "召喚を追加", _add_summon)
 	_button(add_row, "回復を追加", _add_skill.bind("heal", "回復", Skill.ally_heal))
@@ -523,6 +585,7 @@ func _show_skill(id: String) -> void:
 	match skill.kind:
 		"homing_shot": fields = PROJECTILE_FIELDS
 		"piercing_shot": fields = PROJECTILE_FIELDS + [PIERCING_HITS_FIELD]
+		"ricochet_shot": fields = PROJECTILE_FIELDS + [RICOCHET_BOUNCES_FIELD]
 		"area_burst": fields = AREA_FIELDS
 		"summon_wave": fields = SUMMON_FIELDS
 		"ally_heal": fields = HEAL_FIELDS
@@ -547,7 +610,7 @@ func _show_skill(id: String) -> void:
 		_add_summon_picker(grid, skill, preview)
 	if Skill.accepts_on_hit(skill.kind):
 		_add_on_hit_picker(grid, skill)
-	preview.custom_minimum_size.y = 142 if area else 126 if skill.kind == "ally_heal" else 104
+	preview.custom_minimum_size.y = 142 if area else 126 if skill.kind in ["ally_heal", "ricochet_shot"] else 104
 	_settings.add_child(preview)
 	var seek := HSlider.new()
 	seek.name = "SkillPreviewTime"
@@ -569,7 +632,7 @@ func _show_skill(id: String) -> void:
 		numbers.pulse_interval.editable = SkillPreview.area_count(skill) > 1
 	for key: String in numbers:
 		numbers[key].value_changed.connect(func(value: float):
-			skill[key] = int(value) if key in ["count", "alive_cap", "pulse_count", "max_hits"] else value
+			skill[key] = int(value) if key in ["count", "alive_cap", "pulse_count", "max_hits", "max_bounces"] else value
 			if strike:
 				_limits(numbers, skill)
 			elif summoning:
@@ -586,7 +649,7 @@ func _show_skill(id: String) -> void:
 func _preview_duration(skill: Dictionary) -> float:
 	if skill.kind == "homing_shot":
 		return minf(float(skill.reach), float(skill.distance)) / float(skill.speed) + 0.1
-	if skill.kind == "piercing_shot":
+	if skill.kind in ["piercing_shot", "ricochet_shot"]:
 		return float(skill.distance) / float(skill.speed) + 0.1
 	if skill.kind == "area_burst":
 		return SkillPreview.area_preview_duration(skill)

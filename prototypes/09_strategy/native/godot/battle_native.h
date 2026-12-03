@@ -105,6 +105,7 @@ public:
 	PackedFloat32Array get_fixed_strikes() const;
 	PackedVector2Array get_homing_shots() const;
 	PackedFloat32Array get_piercing_shots() const;
+	PackedFloat32Array get_ricochet_shots() const;
 	PackedFloat32Array get_heal_events() const;
 	PackedFloat32Array get_area_bursts() const;
 	PackedFloat32Array get_area_impacts() const;

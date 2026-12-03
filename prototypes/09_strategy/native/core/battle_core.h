@@ -102,6 +102,18 @@ struct PiercingShot {
 	Vec2 position() const { return origin + direction * (float)traveled; }
 };
 
+constexpr int RICOCHET_SHOT_MAX_BOUNCES = 8;
+struct RicochetDef {
+	float speed = 0, distance = 0;
+	int max_bounces = 2;
+};
+
+struct RicochetShot {
+	int source, launched, bounces_left;
+	double x, y, distance_left;
+	Vec2 direction;
+};
+
 struct AreaBurstDef {
 	float radius = 0;
 	double windup = 0;
@@ -123,6 +135,7 @@ struct UnitType {
 	FixedStrike fixed_strike;
 	HomingDef homing;
 	PiercingDef piercing;
+	RicochetDef ricochet;
 	AreaBurstDef area_burst;
 	SummonWave summon_wave;
 	float ally_heal_amount = 0;
@@ -302,6 +315,7 @@ public:
 	std::vector<Event> events;
 	const std::vector<HomingShot> &homing_shots() const { return shots; }
 	const std::vector<PiercingShot> &piercing_shots() const { return piercings; }
+	const std::vector<RicochetShot> &ricochet_shots() const { return ricochets; }
 	int area_burst_count() const { return pending_area_bursts; }
 	int summon_cast_count() const { return pending_summons; }
 	const std::vector<AreaImpact> &area_impacts() const { return impacts; }
@@ -338,8 +352,11 @@ private:
 	bool has_ally_healers = false;
 	std::vector<HomingShot> shots;
 	std::vector<PiercingShot> piercings;
-	// 貫通弾が進む刻みだけ、移動後の位置で区画を作る。
-	std::vector<int> piercing_head, piercing_next, piercing_cells;
+	std::vector<RicochetShot> ricochets;
+	// 弾が進む刻みだけ、移動後の位置で区画を作る。
+	std::vector<int> projectile_head, projectile_next, projectile_cells;
+	int projectile_grid_tick = -1;
+	float projectile_max_radius = 0;
 	int pending_area_bursts = 0;
 	int pending_summons = 0;
 	std::vector<AreaImpact> impacts;
@@ -394,8 +411,11 @@ private:
 	bool can_attack(const Unit &u, const Unit &o) const;
 	void attack(Unit &u, Unit &o, bool impact_only = false);
 	void advance_homing_shots();
-	float build_piercing_grid();
+	float prepare_projectile_grid();
 	void advance_piercing_shots();
+	double ricochet_obstacle(const RicochetShot &shot, double limit) const;
+	int first_ricochet_target(const RicochetShot &shot, double travel, double obstacle, float max_radius) const;
+	void advance_ricochet_shots();
 	void advance_area_bursts();
 	void resolve_ally_heals();
 	void resolve_summon_waves();
