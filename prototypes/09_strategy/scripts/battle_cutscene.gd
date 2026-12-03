@@ -5,6 +5,37 @@ const Rig := preload("res://scripts/motion_rig.gd")
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
 const Composition := preload("res://scripts/strategy/cutscene_composition.gd")
 const STRATEGY_SOURCE := "res://data/strategy/scenario.json"
+const MIN_LAYER_ORDER := -1000
+const MAX_LAYER_ORDER := 1000
+
+
+# 順番を省いた演出は、重なっても従来どおり一件だけ表示する。
+static func layer_order(track: Dictionary) -> Variant:
+	var value: Variant = track.get("cutscene_order")
+	if not (value is int or value is float):
+		return null
+	var number := float(value)
+	if not is_finite(number) or number < MIN_LAYER_ORDER or number > MAX_LAYER_ORDER or number != floorf(number):
+		return null
+	return int(number)
+
+
+# 従来の演出を下に一件置き、指定のある演出を小さい順に重ねる。同値は台本の順。
+static func active_layers(cues: Array[Dictionary], at: float) -> Array[Dictionary]:
+	var legacy := {}
+	var overlays: Array[Dictionary] = []
+	for cue: Dictionary in cues:
+		if not (at >= cue.start and at < cue.start + cue.length):
+			continue
+		if cue.order != null:
+			overlays.append(cue)
+		elif legacy.is_empty() or cue.start > legacy.start or (cue.start == legacy.start and cue.index > legacy.index):
+			legacy = cue
+	overlays.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a.order < b.order or (a.order == b.order and a.index < b.index))
+	if not legacy.is_empty():
+		overlays.push_front(legacy)
+	return overlays
 
 
 # 演出から、地図と一緒に運ぶ画像・音・動きの場所を取り出す。

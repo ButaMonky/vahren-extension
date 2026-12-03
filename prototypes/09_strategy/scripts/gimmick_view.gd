@@ -25,6 +25,9 @@ var show_world_ground_particles := true
 var cutscene_preview_space: Control
 var _cutscene: CutsceneCanvas
 var _cutscene_item := -1
+var _cutscene_layer: CanvasLayer
+var _cutscene_cues: Array[Dictionary] = []
+var _cutscene_overlays: Dictionary = {}
 var _layer: CanvasLayer
 var _modulate: CanvasModulate
 var _flash: ColorRect
@@ -82,11 +85,16 @@ func setup(p_view, p_camera: Camera2D, p_runner = null) -> void:
 	camera = p_camera
 	runner = p_runner if p_runner != null else sim.gimmicks
 	if _cutscene != null:
-		_cutscene.hide()
+		_pause_cutscene(_cutscene)
+	for canvas: CutsceneCanvas in _cutscene_overlays.values():
+		_pause_cutscene(canvas)
 	for ch in get_children():
 		ch.queue_free()
 	_cutscene = null
 	_cutscene_item = -1
+	_cutscene_layer = null
+	_cutscene_cues.clear()
+	_cutscene_overlays.clear()
 	_items.clear()
 	_ground_tracks.clear()
 	_ground_poses = []
@@ -205,33 +213,90 @@ func _append_active_gimmicks() -> void:
 					it["sprites"] = list
 				"cutscene":
 					if BattleCutscene.playable(tr.get("shot")):
-						it["cutscene_index"] = _items.size()
-						it["cutscene_start"] = start + maxf(0.0, float(tr.get("at", 0.0)))
+						_cutscene_cues.append({"index": _items.size(), "start": start + maxf(0.0, float(tr.get("at", 0.0))),
+							"length": float(tr.shot.duration), "order": BattleCutscene.layer_order(tr)})
 				"flood":
 					if bool(tr.get("splash", true)) and _splash == null:
 						_make_splash()
 			_items.append(it)
 
 
-# 重なるときは後から始まった演出を一つ表示する。同時なら後のトラックを上にする。
+# 画面の下見と通常戦闘で、同じ表示先に描く順で演出を並べる。
+func _update_cutscene_layers(at: float, play_audio: bool) -> void:
+	var active := BattleCutscene.active_layers(_cutscene_cues, at)
+	var legacy := -1
+	var legacy_time := 0.0
+	var wanted := {}
+	for cue: Dictionary in active:
+		if cue.order == null:
+			legacy = cue.index
+			legacy_time = at - cue.start
+		else:
+			wanted[cue.index] = true
+	if legacy != -1 or _cutscene_item != -1:
+		_update_cutscene(legacy, legacy_time, play_audio)
+	for index: int in _cutscene_overlays.keys():
+		if not wanted.has(index):
+			var canvas: CutsceneCanvas = _cutscene_overlays[index]
+			_pause_cutscene(canvas)
+			_cutscene_layer.remove_child(canvas)
+			canvas.queue_free()
+			_cutscene_overlays.erase(index)
+	var position := 1 if _cutscene != null else 0
+	for cue: Dictionary in active:
+		if cue.order == null:
+			continue
+		var index: int = cue.index
+		var canvas: CutsceneCanvas = _cutscene_overlays.get(index)
+		if canvas == null:
+			canvas = _add_cutscene_canvas(true)
+			canvas.present(_items[index].tr.shot)
+			_cutscene_overlays[index] = canvas
+		if canvas.get_index() != position:
+			_cutscene_layer.move_child(canvas, position)
+		position += 1
+		_place_cutscene(canvas)
+		canvas.seek(at - cue.start, play_audio)
+
+
+# 透過する演出では、入れ子の演出と同じ描き方で下の絵を見せる。
+func _add_cutscene_canvas(transparent: bool) -> CutsceneCanvas:
+	if _cutscene_layer == null:
+		_cutscene_layer = CanvasLayer.new()
+		_cutscene_layer.layer = 5
+		add_child(_cutscene_layer)
+	var canvas := CutsceneCanvas.new()
+	canvas._inside_composition = transparent
+	_cutscene_layer.add_child(canvas)
+	if not is_instance_valid(cutscene_preview_space):
+		canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	return canvas
+
+
+# 下見だけは地図編集の区画に収める。通常戦闘は画面全体を使う。
+func _place_cutscene(canvas: CutsceneCanvas) -> void:
+	if is_instance_valid(cutscene_preview_space):
+		var bounds := cutscene_preview_space.get_global_rect()
+		canvas.position = bounds.position
+		canvas.size = bounds.size
+
+
+# 中断や終了では絵を隠す前に音を止める。
+func _pause_cutscene(canvas: CutsceneCanvas) -> void:
+	canvas.seek(canvas.seconds, false)
+	canvas.hide()
+
+
+# 従来の演出は同じ表示部品を使い回す。重ねる演出より下に置く。
 func _update_cutscene(index: int, local_time: float, play_audio: bool) -> void:
 	if index == -1:
-		_cutscene.seek(_cutscene.seconds, false)
-		_cutscene.hide()
+		_pause_cutscene(_cutscene)
 		_cutscene_item = -1
 		return
 	if _cutscene == null:
-		var layer := CanvasLayer.new()
-		layer.layer = 5
-		add_child(layer)
-		_cutscene = CutsceneCanvas.new()
-		layer.add_child(_cutscene)
-		if not is_instance_valid(cutscene_preview_space):
-			_cutscene.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	if is_instance_valid(cutscene_preview_space):
-		var bounds := cutscene_preview_space.get_global_rect()
-		_cutscene.position = bounds.position
-		_cutscene.size = bounds.size
+		_cutscene = _add_cutscene_canvas(false)
+		_cutscene_layer.move_child(_cutscene, 0)
+	_place_cutscene(_cutscene)
 	if _cutscene_item != index:
 		_cutscene_item = index
 		_cutscene.present(_items[index].tr.shot)
@@ -248,8 +313,6 @@ func update(t: float, delta: float, play_cutscene_audio := true) -> void:
 	var darken := 0.0
 	var tint := Color.WHITE
 	var shake := 0.0
-	var shown := -1
-	var cutscene_start := -INF
 	for it in _items:
 		var tr: Dictionary = it["tr"]
 		var tl: float = t - float(it["g"])
@@ -287,14 +350,8 @@ func update(t: float, delta: float, play_cutscene_audio := true) -> void:
 			"sprite":
 				for sp in it["sprites"]:
 					_move_sprite(sp, tl, tr)
-			"cutscene":
-				if it.has("cutscene_index"):
-					var start: float = it.cutscene_start
-					if start >= cutscene_start and t >= start and t < start + float(tr.shot.duration):
-						cutscene_start = start
-						shown = it.cutscene_index
-	if shown != -1 or _cutscene_item != -1:
-		_update_cutscene(shown, t - cutscene_start, play_cutscene_audio)
+	if not _cutscene_cues.is_empty():
+		_update_cutscene_layers(t, play_cutscene_audio)
 	# 雷
 	var flash := 0.0
 	for i in _lightning.size():
