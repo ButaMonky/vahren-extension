@@ -6,6 +6,7 @@ const TerrainWorld := preload("res://scripts/terrain_world.gd")
 const TerrainScriptRefs := preload("res://scripts/terrain_script_refs.gd")
 const EffectData := preload("res://scripts/effect_data.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
+const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 
 const TEST_BATTLE_SETUP_KEY := "_test_battle_setup"
 const TEST_BATTLE_MAX_TROOPS := 99
@@ -127,6 +128,9 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 		var resolved := BattleCutscene.resolve_map(map_data, map_path)
 		if not resolved.problem.is_empty():
 			push_warning(resolved.problem)
+		GimmickSprites.attach_origin(map_data, map_path)
+		for issue: Dictionary in GimmickSprites.issues(map_data, map_path):
+			push_warning(issue.message)
 	# マップギミックの台本：地図ファイルの "gimmicks" に data フォルダからの相対パスで並べる
 	var aliases := TerrainWorld.rename_aliases(map_data.get("world", ""))
 	var gimmicks: Array = load_gimmicks(map_data.get("gimmicks", []), map_data.get("gimmick_scripts", {}), aliases) + load_gimmicks(stage.get("extra_gimmicks", []), {}, aliases)

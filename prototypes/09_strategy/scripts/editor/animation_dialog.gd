@@ -2,6 +2,7 @@
 extends ConfirmationDialog
 signal applied(values: Dictionary)
 const Library := preload("../library.gd")
+const GimmickSprites := preload("../gimmick_sprite_assets.gd")
 const Playback := preload("../gimmick_view.gd")
 const MODES := ["loop", "once", "pingpong"]
 var draft := {}
@@ -30,8 +31,9 @@ func open_track(track: Dictionary, map) -> void:
 	cancel_button_text = "取り消す"
 	draft = {"frames": track.get("frames", []).duplicate(), "fps": track.get("fps", 12),
 		"playback": track.get("playback", "loop"), "paths": track.get("paths", []).duplicate(true)}
-	var art: Dictionary = Library.load_anims().get(track.get("anim", "boulder"), {})
-	var img: Image = art.get("_img")
+	var carried := GimmickSprites.has_reference(track)
+	var art: Dictionary = GimmickSprites.read_sheet(track, {}) if carried else Library.load_anims().get(track.get("anim", "boulder"), {})
+	var img: Image = art.get("image" if carried else "_img")
 	var count := maxi(1, int(art.get("frames", 8)))
 	if img == null:
 		var generator := Playback.new()
