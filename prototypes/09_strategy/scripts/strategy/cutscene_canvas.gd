@@ -4,6 +4,7 @@ extends Control
 const Cuts := preload("cutscene_sample.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
+const Grayscale := preload("res://shaders/cutscene_region_grayscale.gdshader")
 const FRAME := Cuts.STAGE_SIZE
 const PORTRAIT_TRIANGLES := [0, 1, 2, 0, 2, 3]
 const MID := FRAME / 2.0
@@ -16,12 +17,41 @@ var _textures := {}
 var _rigs := {}
 var _sounds := {}
 var _playing := {}
+var _grayscale_buffer: BackBufferCopy
+var _grayscale_rect: ColorRect
+var _grayscale_material: ShaderMaterial
+var _captions: Control
 
 
 func _ready() -> void:
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	resized.connect(queue_redraw)
+	# 親で描いた背景と立ち絵を読み、その後に字幕を描く順番にする。
+	_grayscale_buffer = BackBufferCopy.new()
+	_grayscale_buffer.name = "GrayscaleBuffer"
+	_grayscale_buffer.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
+	add_child(_grayscale_buffer)
+	_grayscale_material = ShaderMaterial.new()
+	_grayscale_material.shader = Grayscale
+	_grayscale_rect = ColorRect.new()
+	_grayscale_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_grayscale_rect.material = _grayscale_material
+	_grayscale_rect.hide()
+	add_child(_grayscale_rect)
+	_captions = Control.new()
+	_captions.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_captions.draw.connect(_draw_captions)
+	add_child(_captions)
+	resized.connect(_refresh_frame)
+	get_viewport().size_changed.connect(_sync_grayscale)
+	set_notify_transform(true)
+	_refresh_frame()
+
+
+# 分割した編集パネルが移動しても、白黒にする範囲とコピー元を合わせる。
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSFORM_CHANGED and _grayscale_rect != null and _grayscale_rect.visible:
+		_sync_grayscale()
 
 
 func present(document: Dictionary) -> void:
@@ -36,7 +66,48 @@ func seek(time: float, playing := false) -> void:
 	seconds = clampf(time, 0.0, float(shot.get("duration", 0)))
 	_pose = Cuts.sample(shot, seconds)
 	_sync_audio(_pose.audio if playing else [])
+	_refresh_frame()
+
+
+# 場面を描く順に、画面を読む範囲と字幕も今の時刻にそろえる。
+func _refresh_frame() -> void:
 	queue_redraw()
+	if _captions != null:
+		_captions.queue_redraw()
+		_sync_grayscale()
+
+
+# 演出座標を余白のある下見と全画面の両方に当てはめる。
+func _stage_view() -> Transform2D:
+	var fitted := minf(size.x / FRAME.x, size.y / FRAME.y)
+	return Transform2D(Vector2.RIGHT * fitted, Vector2.DOWN * fitted, (size - FRAME * fitted) * 0.5)
+
+
+# 描く範囲の少し外までコピーし、端のピクセルもコピーされた色を読む。
+func _sync_grayscale() -> void:
+	var frames: Array = _pose.get("grayscale_regions", [])
+	if frames.is_empty() or float(frames[0].pose.strength) <= 0.0 or size.x <= 0.0 or size.y <= 0.0:
+		if _grayscale_rect.visible:
+			_grayscale_buffer.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
+			_grayscale_rect.hide()
+		return
+	var frame: Dictionary = frames[0]
+	var region: Dictionary = frame.track.region
+	var stage_box := Rect2(Vector2.ZERO, FRAME)
+	var inside := stage_box.intersection(Rect2(region.x, region.y, region.width, region.height))
+	var view := _stage_view()
+	var rect := Rect2(view * inside.position, inside.size * view.x.x)
+	# Godot 4.7 の描画側は、コピー範囲をビューポートの描画ピクセルで受け取る。
+	var to_pixels := get_viewport().get_final_transform() * get_global_transform_with_canvas()
+	var copied := (to_pixels * rect).grow(2.0)
+	if _grayscale_buffer.rect != copied:
+		_grayscale_buffer.rect = copied
+	if _grayscale_buffer.copy_mode != BackBufferCopy.COPY_MODE_RECT:
+		_grayscale_buffer.copy_mode = BackBufferCopy.COPY_MODE_RECT
+	_grayscale_rect.position = rect.position
+	_grayscale_rect.size = rect.size
+	_grayscale_material.set_shader_parameter("strength", clampf(float(frame.pose.strength) * 0.01, 0.0, 1.0))
+	_grayscale_rect.show()
 
 
 func _texture(path: String) -> Texture2D:
@@ -55,8 +126,7 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color("#10171f"))
 	if _pose.is_empty():
 		return
-	var fitted := minf(size.x / FRAME.x, size.y / FRAME.y)
-	var view := Transform2D(Vector2.RIGHT * fitted, Vector2.DOWN * fitted, (size - FRAME * fitted) * 0.5)
+	var view := _stage_view()
 	var camera: Dictionary = _pose.camera
 	var v := clampf(float(camera.zoom), 0.1, 12)
 	var camera_pose := Transform2D(Vector2.RIGHT * v, Vector2.DOWN * v, MID - Vector2(camera.x, camera.y) * v)
@@ -75,8 +145,14 @@ func _draw() -> void:
 	for frame: Dictionary in _pose.effects:
 		var color: Color = frame.pose.color
 		color.a *= clampf(frame.pose.opacity, 0, 1)
-		draw_rect(Rect2(view.origin, FRAME * fitted), color)
-	draw_set_transform_matrix(view)
+		draw_rect(Rect2(view.origin, FRAME * view.x.x), color)
+
+
+# 字幕は白黒の処理より後に描き、ゲームと編集のどちらでも上に出す。
+func _draw_captions() -> void:
+	if _pose.is_empty():
+		return
+	_captions.draw_set_transform_matrix(_stage_view())
 	var font := get_theme_default_font()
 	for frame: Dictionary in _pose.captions:
 		var p: Dictionary = frame.pose
@@ -86,9 +162,8 @@ func _draw() -> void:
 			var width := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 44).x
 			var pos := Vector2(p.x - width / 2.0, p.y + i * 50.0)
 			var a := clampf(p.opacity, 0, 1)
-			draw_string_outline(font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, 44, 7, Color(0, 0, 0, a))
-			draw_string(font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, 44, Color(1, 1, 1, a))
-	draw_set_transform_matrix(Transform2D.IDENTITY)
+			_captions.draw_string_outline(font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, 44, 7, Color(0, 0, 0, a))
+			_captions.draw_string(font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, 44, Color(1, 1, 1, a))
 
 
 # 台本の選択欄と再生で同じ動きの文書を参照する。

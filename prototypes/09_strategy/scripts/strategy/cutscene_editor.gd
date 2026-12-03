@@ -7,7 +7,7 @@ const Cuts := preload("cutscene_sample.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
 const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"不透明度", "scale":"大きさ",
-	"rotation":"角度", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "volume":"音量"}
+	"rotation":"角度", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "volume":"音量", "strength":"白黒の強さ（%）"}
 
 var shot := {}
 var time := 0.0
@@ -186,6 +186,7 @@ func edit_shot(value: Dictionary) -> void:
 	set_process(false)
 	_play.text = "再生"
 	_canvas.present(shot)
+	_update_kind_choice()
 	select_track(0 if not shot.tracks.is_empty() else -1)
 	seek(0.0)
 
@@ -222,12 +223,35 @@ func _process(delta: float) -> void:
 func add_track(kind: String) -> void:
 	if not Cuts.KINDS.has(kind):
 		return
-	var id := _id(kind)
-	shot.tracks.append({"id": id, "kind": kind, "start": 0.0, "end": shot.duration,
-		"source": "", "properties": {}, "keys": {}})
+	if kind == Cuts.REGION_GRAYSCALE and _has_grayscale():
+		return
+	var track := {"id": _id(kind), "kind": kind, "start": 0.0, "end": shot.duration,
+		"source": "", "properties": {}, "keys": {}}
+	if kind == Cuts.REGION_GRAYSCALE:
+		track.region = Cuts.GRAYSCALE_DEFAULT_RECT.duplicate()
+		track.enabled = true
+	shot.tracks.append(track)
+	_update_kind_choice()
 	_settings_open = true
 	select_track(shot.tracks.size() - 1)
 	_changed()
+
+
+# 画面の読み取り順を一意にするため、一つの場面につき一つに絞る。
+func _has_grayscale() -> bool:
+	return shot.tracks.any(func(track: Dictionary) -> bool: return track.kind == Cuts.REGION_GRAYSCALE)
+
+
+# 追加済みなら種類の一覧でその項目を無効にする。
+func _update_kind_choice() -> void:
+	for i in _kinds.item_count:
+		if _kinds.get_item_metadata(i) == Cuts.REGION_GRAYSCALE:
+			var used := _has_grayscale()
+			_kinds.set_item_disabled(i, used)
+			_kinds.get_popup().set_item_tooltip(i, "一つの場面に一つまで")
+			if used and _kinds.selected == i:
+				_kinds.select(0)
+			return
 
 
 func _id(prefix: String) -> String:
@@ -357,7 +381,7 @@ func _rebuild() -> void:
 	var available := {}
 	for i in keys.size():
 		available[str(i)] = "%.2f 秒　%s" % [track.start + float(keys[i][0]), str(keys[i][1])]
-	_pick("キー", available, str(selected_key), func(id: String):
+	var key_picker := _pick("キー", available, str(selected_key), func(id: String):
 		selected_key = int(id)
 		seek(track.start + float(keys[selected_key][0]))
 		_rebuild())
@@ -374,6 +398,8 @@ func _rebuild() -> void:
 				_changed())
 		_value("キーの値", key[1], func(v: Variant):
 			key[1] = v
+			if channel == "strength":
+				key_picker.set_item_text(selected_key, "%.2f 秒　%.2f%%" % [track.start + float(key[0]), v])
 			_changed())
 		if not base is String or channel == "color":
 			var ease := Ease.new()
@@ -392,6 +418,7 @@ func _rebuild() -> void:
 			_changed())
 	_button(_fields, "このトラックを外す", func():
 		shot.tracks.remove_at(selected)
+		_update_kind_choice()
 		select_track(mini(selected, shot.tracks.size() - 1))
 		_changed())
 
@@ -462,13 +489,14 @@ func _track_settings(track: Dictionary) -> void:
 		_button(_fields, "素材を選ぶ…", _choose_asset.bind(track))
 	if track.kind == "portrait":
 		_portrait_frame_settings(track)
+	elif track.kind == Cuts.REGION_GRAYSCALE:
+		_grayscale_settings(track)
 
 
 # 立ち絵の枠はカメラや立ち絵と別に、演出画面の座標で指定する。
 func _portrait_frame_settings(track: Dictionary) -> void:
 	var frame: Dictionary = track.get("frame", Cuts.PORTRAIT_FRAME_DEFAULT.duplicate())
-	var grid := GridContainer.new()
-	grid.columns = 2
+	var grid := _stage_rect_inputs(frame, "PortraitFrame")
 	grid.visible = frame.mode != "none"
 	var mode := _pick("立ち絵の枠", Cuts.PORTRAIT_FRAME_MODES, frame.mode, func(id: String):
 		frame.mode = id
@@ -477,28 +505,45 @@ func _portrait_frame_settings(track: Dictionary) -> void:
 		_changed())
 	mode.name = "PortraitFrameMode"
 	mode.tooltip_text = "「上にはみ出す」は、左右と下を枠で切り、上辺を立ち絵で覆います。"
-	var fields := [
-		["横位置", "X", "x", 0.0, Cuts.STAGE_SIZE.x - 1], ["縦位置", "Y", "y", 0.0, Cuts.STAGE_SIZE.y - 1],
-		["幅", "Width", "width", 1.0, Cuts.STAGE_SIZE.x], ["高さ", "Height", "height", 1.0, Cuts.STAGE_SIZE.y],
-	]
-	for row: Array in fields:
+	_fields.add_child(grid)
+
+
+# 範囲を残したまま、この効果だけを切り替えられる。
+func _grayscale_settings(track: Dictionary) -> void:
+	var enabled := CheckButton.new()
+	enabled.name = "GrayscaleEnabled"
+	enabled.text = "白黒にする"
+	enabled.button_pressed = track.get("enabled", true)
+	enabled.toggled.connect(func(value: bool):
+		track.enabled = value
+		_changed())
+	_fields.add_child(enabled)
+	_fields.add_child(_stage_rect_inputs(track.region, "Grayscale"))
+
+
+# 立ち絵の枠と白黒の範囲で、画面の位置と大きさの入力をそろえる。
+func _stage_rect_inputs(region: Dictionary, prefix: String) -> GridContainer:
+	var grid := GridContainer.new()
+	grid.columns = 2
+	var fields := {"x": ["横位置", "X"], "y": ["縦位置", "Y"], "width": ["幅", "Width"], "height": ["高さ", "Height"]}
+	for key: String in fields:
 		var label := Label.new()
-		label.text = row[0]
+		label.text = fields[key][0]
 		grid.add_child(label)
 		var field := SpinBox.new()
-		field.name = "PortraitFrame" + row[1]
+		field.name = prefix + fields[key][1]
 		field.tooltip_text = "演出画面（1920 × 1080）の左上を基準にしたピクセル数"
 		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		field.min_value = row[3]
-		field.max_value = row[4]
+		var bounds: Vector2 = Cuts.STAGE_RECT_LIMITS[key]
+		field.min_value = bounds.x
+		field.max_value = bounds.y
 		field.step = 1.0
-		var key: String = row[2]
-		field.value = frame[key]
+		field.value = region[key]
 		field.value_changed.connect(func(value: float):
-			frame[key] = value
+			region[key] = value
 			_changed())
 		grid.add_child(field)
-	_fields.add_child(grid)
+	return grid
 
 
 func _choose_asset(track: Dictionary) -> void:
@@ -572,6 +617,10 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 			_fields.add_child(color)
 		else:
 			_text(title, value, callback)
+	elif channel == "strength":
+		var field := _number(title, value, 0, 100, callback)
+		field.name = "GrayscaleKeyValue" if title == "キーの値" else "GrayscaleBaseValue"
+		field.suffix = "%"
 	else:
 		_number(title, value, -10000, 10000, callback)
 
@@ -584,7 +633,7 @@ func _text(title: String, value: String, callback: Callable) -> void:
 	_fields.add_child(field)
 
 
-func _number(title: String, value: float, minimum: float, maximum: float, callback: Callable) -> void:
+func _number(title: String, value: float, minimum: float, maximum: float, callback: Callable) -> SpinBox:
 	_label(title)
 	var field := SpinBox.new()
 	field.min_value = minimum
@@ -594,3 +643,4 @@ func _number(title: String, value: float, minimum: float, maximum: float, callba
 	field.update_on_text_changed = false
 	field.value_changed.connect(callback)
 	_fields.add_child(field)
+	return field
