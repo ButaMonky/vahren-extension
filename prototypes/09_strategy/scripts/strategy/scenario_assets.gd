@@ -332,6 +332,63 @@ func _replace_rig_images(matches: Array[Dictionary], replacement: String, staged
 	return true
 
 
+# 同梱済みの作品JSONを識別する。名前が同じ別作品・別版とは区別する。
+static func portable_identity(path: String) -> Dictionary:
+	if path.is_empty():
+		return {}
+	var absolute := ProjectSettings.globalize_path(path).simplify_path()
+	if not FileAccess.file_exists(absolute):
+		return {}
+	var doc: Variant = JSON.parse_string(FileAccess.get_file_as_string(absolute))
+	if not doc is Dictionary or doc.get("format") != "vahren-strategy" or doc.get("portable_assets") != 1:
+		return {}
+	var checksum := FileAccess.get_sha256(absolute)
+	return {"path": absolute, "sha256": checksum} if not checksum.is_empty() else {}
+
+
+# 進行側は拠点・人材を独立して持つ。その参照も埋め込んだ作品と同じ場所から辿る。
+static func with_relative_save_paths(saved: Dictionary) -> Dictionary:
+	var copy := saved.duplicate(true)
+	var root := String(copy.portable_work.path).get_base_dir()
+	retain_relative_paths(copy.scenario, root)
+	retain_relative_paths(copy, root)
+	return copy
+
+
+static func resolve_portable_save(saved: Dictionary, selected := "") -> Dictionary:
+	var portable: Variant = saved.get("portable_work")
+	var result := {"problem": "", "data": {}, "choose": false}
+	if not portable is Dictionary or not portable.get("path") is String \
+			or not portable.get("sha256") is String or portable.sha256.length() != 64 \
+			or not portable.path.is_absolute_path():
+		result.problem = "セーブに記録された作品の情報を読み込めません。"
+		return result
+	result.choose = true
+	var candidate: String = portable.path if selected.is_empty() else selected
+	if not FileAccess.file_exists(candidate):
+		result.problem = "元の作品が見つかりません。同じ作品のシナリオJSONを選んでください。"
+		return result
+	var actual := portable_identity(candidate)
+	if actual.get("sha256") != portable.sha256:
+		result.problem = "セーブの作品と異なるシナリオです。書き出したときと同じ版の作品を選んでください。"
+		return result
+	var copy := saved.duplicate(true)
+	var root := String(actual.path).get_base_dir()
+	var assets = new()
+	for scope: Dictionary in [copy.scenario, copy]:
+		assets.resolve(scope, root)
+		if not assets.problem.is_empty():
+			result.problem = assets.problem
+			return result
+		var missing := issues(scope, root)
+		if not missing.is_empty():
+			result.problem = "作品に必要な素材が見つかりません。 " + String(missing[0].message)
+			return result
+	copy.portable_work = actual
+	result.data = copy
+	return result
+
+
 # 持ち運び用フォルダーで保存し直すときも、同じ素材は相対参照で書く。
 static func retain_relative_paths(data: Dictionary, root: String) -> void:
 	_update_paths(data, func(path: String, _kind: String) -> String:

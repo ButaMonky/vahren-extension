@@ -8,6 +8,7 @@ const Equipment := preload("scenario_equipment.gd")
 
 var scenario := {}
 var custom_scenario := false
+var portable_work := {}
 var story := {}
 var rules := {}
 var skills := {}
