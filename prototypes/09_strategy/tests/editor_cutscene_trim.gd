@@ -2,6 +2,7 @@
 extends "res://tests/check_battle_cutscene.gd"
 
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
+const Composition := preload("res://scripts/strategy/cutscene_composition.gd")
 const CutEditor := preload("res://scripts/strategy/cutscene_editor.gd")
 const Player := preload("res://scripts/strategy/scenario_event_view.gd")
 const CUT := 3.0
@@ -15,6 +16,7 @@ func _run() -> void:
 	var path := originals.path_join("鐘の音.wav")
 	if _check(_write_wav(path), "強い区間と無音を持つWAVを用意する"):
 		await _exercise(folder, path, originals)
+	await _check_reference_cap()
 	_remove(folder)
 	print("演出画面の帯分割　成功 %d、失敗 %d" % [_passes, _fails])
 	quit(int(_fails != 0))
@@ -55,6 +57,59 @@ func _exercise(folder: String, path: String, originals: String) -> void:
 	map.queue_free()
 	await process_frame
 
+
+# 参照元だけでなく、その場面を組み込んだ別の場面の上限も先に確かめる。
+func _check_reference_cap() -> void:
+	var work := CutEditor.new()
+	root.add_child(work)
+	var wide := _caption_shot(300)
+	var direct := {"duration":4.0, "tracks":[_reference("uses_wide", "wide")]}
+	var project := {"events":[_clip_event("main", direct), _clip_event("wide", wide)]}
+	_check_rejected_split(work, project, direct, "main", "分割した参照自体が合計上限を超える場合は元の帯を保つ")
+	var edited := _caption_shot(1)
+	var ancestor := _caption_shot(510)
+	ancestor.tracks.append(_reference("uses_edited", "editable"))
+	project = {"events":[_clip_event("ancestor", ancestor), _clip_event("editable", edited)]}
+	_check_rejected_split(work, project, edited, "editable", "この場面を参照する別の場面が上限を超える場合も止める")
+	work.queue_free()
+	await process_frame
+
+
+func _check_rejected_split(work: Control, project: Dictionary, shot: Dictionary, id: String, label: String) -> void:
+	if not _check(Composition.issues(project).is_empty(), "分割前の参照を含めた作品が上限内に収まる"):
+		return
+	work.edit_shot(shot, project, id, "opening")
+	work.seek(2.0)
+	var split := _split_button(work)
+	if not _check(split != null and not split.disabled, "帯の中央から分割を試せる"):
+		return
+	var previous := shot.duplicate(true)
+	var observed := [0]
+	var notify := func(): observed[0] += 1
+	work.edited.connect(notify)
+	split.pressed.emit()
+	work.edited.disconnect(notify)
+	var status := work.find_child("StoryTrackStatus", true, false) as Label
+	_check(shot == previous and observed[0] == 0 and Composition.issues(project).is_empty()
+		and status != null and status.visible and status.text.contains(str(Cuts.COMPOSITION_MAX_TRACKS)), label)
+
+
+func _clip_event(id: String, shot: Dictionary) -> Dictionary:
+	return {"id":id, "name":id, "start":"opening", "nodes":[
+		{"id":"opening", "kind":"shot", "next":"end", "shot":shot},
+		{"id":"end", "kind":"end"}]}
+
+
+func _reference(id: String, event: String) -> Dictionary:
+	return {"id":id, "kind":"composition", "start":0.0, "end":4.0,
+		"shot_ref":{"event":event, "node":"opening"}}
+
+
+func _caption_shot(count: int) -> Dictionary:
+	var tracks: Array = []
+	for i in count:
+		tracks.append({"id":"line_%d" % i, "kind":"caption", "start":0.0, "end":4.0})
+	return {"duration":4.0, "tracks":tracks}
 
 func _split_bands(work: Control) -> bool:
 	var old_tracks: Array = work.shot.tracks.duplicate(true)

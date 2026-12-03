@@ -594,8 +594,11 @@ func _split_current_track() -> void:
 	if track.is_empty() or _track_split.disabled:
 		return
 	var result := Cuts.split_track(shot, selected, time, _id(String(track.kind)))
-	if not result.problem.is_empty():
-		_show_track_status(result.problem)
+	var problem: String = result.problem
+	if problem.is_empty():
+		problem = Composition.replacement_problem(result.shot, _project, _origin)
+	if not problem.is_empty():
+		_show_track_status(problem)
 		return
 	pause()
 	shot.tracks = result.shot.tracks
