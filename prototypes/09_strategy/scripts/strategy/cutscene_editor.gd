@@ -7,7 +7,7 @@ const Cuts := preload("cutscene_sample.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
 const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"不透明度", "scale":"大きさ",
-	"rotation":"角度", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "volume":"音量", "strength":"白黒の強さ（%）"}
+	"rotation":"角度", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "volume":"音量", "strength":"白黒の強さ（%）", "silhouette":"影絵の強さ（%）"}
 
 var shot := {}
 var time := 0.0
@@ -398,7 +398,7 @@ func _rebuild() -> void:
 				_changed())
 		_value("キーの値", key[1], func(v: Variant):
 			key[1] = v
-			if channel == "strength":
+			if channel in ["strength", "silhouette"]:
 				key_picker.set_item_text(selected_key, "%.2f 秒　%.2f%%" % [track.start + float(key[0]), v])
 			_changed())
 		if not base is String or channel == "color":
@@ -617,9 +617,10 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 			_fields.add_child(color)
 		else:
 			_text(title, value, callback)
-	elif channel == "strength":
+	elif channel in ["strength", "silhouette"]:
 		var field := _number(title, value, 0, 100, callback)
-		field.name = "GrayscaleKeyValue" if title == "キーの値" else "GrayscaleBaseValue"
+		var prefix := "Grayscale" if channel == "strength" else "PortraitSilhouette"
+		field.name = prefix + ("KeyValue" if title == "キーの値" else "BaseValue")
 		field.suffix = "%"
 	else:
 		_number(title, value, -10000, 10000, callback)

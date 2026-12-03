@@ -178,7 +178,9 @@ func expression_options(source: String) -> Dictionary:
 func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D) -> void:
 	var p: Dictionary = frame.pose
 	var pose_transform := camera * Transform2D(deg_to_rad(p.rotation), Vector2.ONE * p.scale, 0, Vector2(p.x, p.y))
-	var ink := Color(1, 1, 1, clampf(p.opacity, 0, 1))
+	var light := 1.0 - clampf(float(p.silhouette) / 100.0, 0.0, 1.0)
+	# RGBだけを暗くする。絵の透明さや穴は描画元のまま残す。
+	var ink := Color(light, light, light, clampf(p.opacity, 0, 1))
 	var fitted_pose := view * pose_transform
 	var settings: Dictionary = frame.track.get("frame", {})
 	var has_frame: bool = settings.get("mode", "none") != "none"

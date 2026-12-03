@@ -10,7 +10,7 @@ const KINDS := {
 const CHANNELS := {
 	"background": {"x": 0.0, "y": 0.0, "scale": 1.0, "opacity": 1.0},
 	"portrait": {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0,
-		"clip": "idle", "expression": "", "facing": "near"},
+		"clip": "idle", "expression": "", "facing": "near", "silhouette": 0.0},
 	"camera": {"x": 960.0, "y": 540.0, "zoom": 1.0},
 	"caption": {"x": 960.0, "y": 930.0, "opacity": 1.0, "text": ""},
 	"audio": {"volume": 1.0},
@@ -92,7 +92,7 @@ static func _num(value: Variant) -> bool:
 static func _value_matches(prop: String, value: Variant, example: Variant) -> bool:
 	if prop == "color":
 		return value is String and Color.html_is_valid(value)
-	if prop == "strength":
+	if prop in ["strength", "silhouette"]:
 		return _num(value) and value >= 0 and value <= 100
 	if example is String:
 		return value is String
