@@ -221,9 +221,7 @@ func _tick_of(start: int, sec: float) -> int:
 # ---------- 氾濫 ----------
 # 水位を1ずつ上げる。水位 k の段で水につかるマスは、前もって「水から近い順」に並べておく
 func _prepare_flood(tr: Dictionary, start: int) -> Dictionary:
-	var a: Array = tr["area"]
-	var area := Rect2i(int(a[0][0]), int(a[0][1]), int(a[1][0]) - int(a[0][0]) + 1, int(a[1][1]) - int(a[0][1]) + 1)
-	area = area.intersection(Rect2i(0, 0, map.width, map.height))
+	var area := _flood_area(tr)
 	var surface: Array[int] = []      # 水面が上がるマス（もとの水と、つかったマス）
 	var base := 255
 	for y in range(area.position.y, area.end.y):
@@ -265,9 +263,98 @@ func _prepare_flood(tr: Dictionary, start: int) -> Dictionary:
 		for j in order:
 			taken[j] = true
 		levels.append(order)
+	return _flood_progress(tr, start, base, surface, levels, 0, [])
+
+
+func _flood_area(tr: Dictionary) -> Rect2i:
+	var a: Array = tr["area"]
+	var area := Rect2i(int(a[0][0]), int(a[0][1]), int(a[1][0]) - int(a[0][0]) + 1, int(a[1][1]) - int(a[0][1]) + 1)
+	return area.intersection(Rect2i(0, 0, map.width, map.height))
+
+
+func _flood_progress(tr: Dictionary, start: int, base: int, surface: Array, levels: Array, level: int, done: Array) -> Dictionary:
 	return {"t0": _tick_of(start, float(tr["t0"])), "t1": _tick_of(start, float(tr["t1"])),
-		"ease": String(tr.get("ease", "linear")), "rise": rise, "base": base, "terrain": String(tr.get("terrain", "shallow")),
-		"surface": surface, "levels": levels, "level": 0, "done": []}
+		"ease": String(tr.get("ease", "linear")), "rise": int(tr.get("rise", 1)), "base": base,
+		"terrain": String(tr.get("terrain", "shallow")), "surface": surface, "levels": levels, "level": level, "done": done}
+
+
+# 最初の水面と段ごとの順番を保存する。浸水済みの部分は順番と進捗から復元できる。
+func checkpoint_flood_state() -> Array:
+	var rows: Array = []
+	for flood: Dictionary in _floods:
+		var source_count: int = flood.surface.size()
+		for count: int in flood.done:
+			source_count -= count
+		var levels: Array[PackedInt32Array] = []
+		for ordered: Array in flood.levels:
+			levels.append(PackedInt32Array(ordered))
+		rows.append({"base": flood.base, "sources": PackedInt32Array(flood.surface.slice(0, source_count)),
+			"levels": levels, "level": flood.level, "done": PackedInt32Array(flood.done)})
+	return rows
+
+
+# 発火順と各帯の設定は元の台本から取る。発火時に計算した浸水順だけを記録から戻す。
+func checkpoint_floods(rows: Variant, started: Array) -> Variant:
+	if not rows is Array:
+		return null
+	var restored: Array = []
+	for program: Dictionary in started:
+		for track: Dictionary in program.data.get("tracks", []):
+			if track.type != "flood":
+				continue
+			if restored.size() >= rows.size():
+				return null
+			var flood := _decode_checkpoint_flood(rows[restored.size()], track, program.start)
+			if flood.is_empty():
+				return null
+			restored.append(flood)
+	return restored if restored.size() == rows.size() else null
+
+
+func _decode_checkpoint_flood(row: Variant, track: Dictionary, start: int) -> Dictionary:
+	var rise := maxi(0, int(track.get("rise", 1)))
+	if not row is Dictionary or not row.get("base") is int or row.base < -65536 or row.base > 255 \
+			or not row.get("sources") is PackedInt32Array or not row.get("levels") is Array \
+			or row.levels.size() != rise or not row.get("level") is int or row.level < 0 or row.level > rise \
+			or not row.get("done") is PackedInt32Array:
+		return {}
+	var done: Array = Array(row.done)
+	if done.size() != rise and (not done.is_empty() or row.level != 0):
+		return {}
+	var area := _flood_area(track)
+	var visited := {}
+	if not _checkpoint_flood_cells(row.sources, area, visited):
+		return {}
+	var surface: Array[int] = []
+	surface.assign(Array(row.sources))
+	var levels: Array = []
+	for i in rise:
+		var ordered: Variant = row.levels[i]
+		if not ordered is PackedInt32Array or (row.sources.is_empty() and not ordered.is_empty()) \
+				or not _checkpoint_flood_cells(ordered, area, visited):
+			return {}
+		var count: int = done[i] if i < done.size() else 0
+		if count < 0 or count > ordered.size() or (i + 1 < row.level and count != ordered.size()) \
+				or (i + 1 > row.level and count != 0):
+			return {}
+		var cells: Array[int] = []
+		cells.assign(Array(ordered))
+		levels.append(cells)
+		for j in count:
+			surface.append(cells[j])
+	return _flood_progress(track, start, row.base, surface, levels, row.level, done)
+
+
+func _checkpoint_flood_cells(cells: PackedInt32Array, area: Rect2i, visited: Dictionary) -> bool:
+	if cells.size() > area.size.x * area.size.y - visited.size():
+		return false
+	var width: int = map.width
+	var cell_count: int = width * map.height
+	for i: int in cells:
+		if i < 0 or i >= cell_count or visited.has(i) or not area.has_point(Vector2i(i % width, i / width)):
+			return false
+		visited[i] = true
+	return true
 
 
 func _is_liquid(i: int) -> bool:

@@ -19,7 +19,7 @@ const MotionRig := preload("res://scripts/motion_rig.gd")
 const CombatSkill := preload("res://scripts/combat_skill.gd")
 const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
 const CheckpointTrigger := preload("res://scripts/gimmick_trigger.gd")
-const CHECKPOINT_VERSION := 2
+const CHECKPOINT_VERSION := 3
 const CHECKPOINT_LIMIT := 128 * 1024 * 1024
 var checkpoint_problem := ""
 var _checkpoint_origin := PackedByteArray()
@@ -779,7 +779,7 @@ func _checkpoint_object_definitions() -> Dictionary:
 func capture_checkpoint() -> PackedByteArray:
 	checkpoint_problem = ""
 	if _checkpoint_origin.is_empty() or not _checkpoint_supported():
-		_checkpoint_error("この戦場では保存できません。地図切替後と洪水は未対応です。")
+		_checkpoint_error("この戦場では保存できません。地図切替後は未対応です。")
 		return PackedByteArray()
 	var core: PackedByteArray = native.capture_checkpoint()
 	if core.is_empty():
@@ -798,6 +798,7 @@ func capture_checkpoint() -> PackedByteArray:
 		"version": CHECKPOINT_VERSION, "origin": _checkpoint_origin, "native": core,
 		"auto": auto_teams, "height": map.heights, "terrain": map.terrain, "cover": map.cover,
 		"objects": objects, "started": started, "pending": pending, "slides": gimmicks._slides,
+		"floods": gimmicks.checkpoint_flood_state(),
 		"object_changes": gimmicks._object_changes, "fired": stage_events._fired,
 		"scheduled": stage_events._scheduled, "siege_plans": siege.plans,
 		"structures": structures.checkpoint_state(), "scenery": scenery.checkpoint_state(),
@@ -819,7 +820,7 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 	if _checkpoint_hash(payload) != bytes.slice(bytes.size() - 32):
 		return _checkpoint_error("保存した戦闘データが壊れています。")
 	var state: Variant = bytes_to_var(payload)
-	if not state is Dictionary or not state.get("version") is int or state.version not in [1, CHECKPOINT_VERSION]:
+	if not state is Dictionary or not state.get("version") is int or state.version < 1 or state.version > CHECKPOINT_VERSION:
 		return _checkpoint_error("この版の戦闘データを読めません。")
 	if state.get("origin") != _checkpoint_origin:
 		return _checkpoint_error("保存時と別の戦場か戦闘設定です。")
@@ -830,6 +831,12 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 			return _checkpoint_error("この版では耐久物と景観の状態を読めません。")
 	elif not structures.checkpoint_valid(state.get("structures")) or not scenery.checkpoint_valid(state.get("scenery")):
 		return _checkpoint_error("保存された耐久物や景観の状態を読めません。")
+	var started: Array = []
+	for row: Array in state.started:
+		started.append({"data": _checkpoint_programs[row[0]], "start": row[1]})
+	var floods: Variant = gimmicks.checkpoint_floods(state.get("floods") if state.version >= 3 else [], started)
+	if floods == null:
+		return _checkpoint_error("保存された洪水の浸水順を読めません。")
 	var monitors: Array[Dictionary] = []
 	for row: Array in state.pending:
 		var program: Dictionary = _checkpoint_programs[row[0]]
@@ -860,16 +867,15 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 		ob.erase("state")
 		if saved[1] != "": ob["_initial_id"] = saved[1]
 		if saved[2] != "": ob.state = saved[2]
-	if state.version == CHECKPOINT_VERSION:
+	if state.version >= 2:
 		structures.restore_checkpoint(state.structures)
 		scenery.restore_checkpoint(state.scenery)
 	map.rebuild_objects()
 	map._edges.clear()
 	for i in map.terrain.size():
 		_selected[i] = _terrain_numbers[map.cover.get(i, map.terrain[i])]
-	gimmicks.gimmicks.clear()
-	for row: Array in state.started:
-		gimmicks.gimmicks.append({"data": _checkpoint_programs[row[0]], "start": row[1]})
+	gimmicks.gimmicks = started
+	gimmicks._floods = floods
 	gimmicks._pending = monitors
 	gimmicks._slides = state.slides
 	gimmicks._object_changes.assign(state.object_changes)
@@ -894,8 +900,7 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 
 
 func _checkpoint_supported() -> bool:
-	return native != null and map_switches == 0 and map._auto_frozen and gimmicks != null \
-		and gimmicks._floods.is_empty()
+	return native != null and map_switches == 0 and map._auto_frozen and gimmicks != null
 
 
 func _checkpoint_error(problem: String) -> bool:
@@ -958,8 +963,6 @@ func _validate_checkpoint_programs(state: Dictionary) -> bool:
 				object_tracks.append(track)
 			elif track.type == "terrain":
 				slide_count += 1
-			elif track.type == "flood":
-				return false
 	if state.slides.size() != slide_count or state.object_changes.size() > object_tracks.size():
 		return false
 	for row: Variant in state.object_changes:
