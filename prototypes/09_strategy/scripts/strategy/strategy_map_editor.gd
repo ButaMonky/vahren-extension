@@ -24,7 +24,9 @@ var _inspector: VBoxContainer
 var _status: Label
 var _actions := {}
 var _path := ""
-var _dirty := false
+var _edit_state := EventEditor.EditState.new()
+var _dirty: bool:
+	get: return _edit_state.is_dirty()
 var _repair_previous: Dictionary = {}
 var _repair_cancel: Button
 var _repair_map_slot := "default"
@@ -245,7 +247,7 @@ func map_pressed(id: String, point: Vector2) -> void:
 
 
 func mark_dirty() -> void:
-	_dirty = true
+	_edit_state.other_dirty = true
 
 
 func _refresh() -> void:
@@ -439,7 +441,7 @@ func _load(path: String) -> void:
 		_status.text = candidate.problem if not candidate.problem.is_empty() else "シナリオを開けませんでした。"
 		return
 	if candidate.repairing_assets:
-		_repair_previous = {"doc": doc, "path": _path, "dirty": _dirty,
+		_repair_previous = {"doc": doc, "path": _path, "edit_state": _edit_state,
 			"selected": selected, "action": action, "zoom": map_canvas.zoom, "pan": map_canvas.pan,
 			"status": _status.text}
 		_repair_cancel.show()
@@ -462,7 +464,7 @@ func _cancel_repair() -> void:
 	_finish_repair(false)
 	doc = previous.doc
 	_set_document(previous.path)
-	_dirty = previous.dirty
+	_edit_state = previous.edit_state
 	selected = previous.selected
 	set_action(previous.action)
 	map_canvas.zoom = previous.zoom
@@ -483,7 +485,7 @@ func _finish_repair(refresh := true) -> void:
 
 func _set_document(path: String) -> void:
 	_path = path
-	_dirty = false
+	_edit_state = EventEditor.EditState.new()
 	selected = ""
 	_repair_map_slot = "default"
 	map_canvas.background = StrategyData.map_texture(String(doc.data.get("map_image", "")))
@@ -498,7 +500,10 @@ func _save(path: String) -> void:
 		_status.text = doc.problem if not doc.problem.is_empty() else "シナリオを保存できませんでした。"
 		return
 	_path = path
-	_dirty = false
+	_edit_state.mark_saved()
+	for child in get_children():
+		if child is EventEditor and child.edit_state == _edit_state and not child.is_queued_for_deletion():
+			child.mark_edit_saved()
 	_finish_repair()
 	_status.text = "保存しました　" + path
 
@@ -674,8 +679,10 @@ func _choose_person_motion(window: AcceptDialog, person: Dictionary, refresh: Ca
 func _open_events(event_id := "", node_id := "", track_index := -1, seek_time := -1.0) -> EventEditor:
 	var events := EventEditor.new()
 	events.scenario = doc.data
-	events.edited.connect(mark_dirty)
-	events.close_requested.connect(events.queue_free)
+	events.edit_state = _edit_state
+	events.close_requested.connect(func():
+		events._shot.end_edit_session()
+		events.queue_free())
 	add_child(events)
 	_focus_event_issue(events, {"id": event_id, "node": node_id, "track": track_index, "time": seek_time})
 	return events

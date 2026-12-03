@@ -92,9 +92,53 @@ func _run() -> void:
 		await process_frame
 		await RenderingServer.frame_post_draw
 		_check(root.get_texture().get_image().save_png(capture) == OK, "橋の崩落の下見と設定を画像に保存")
+	_check_burst_history(work)
 	work.free()
 	_finish()
 
+
+# 一斉発生の1行ずつの変更は、従来の演出の履歴で往復できる。
+func _check_burst_history(work) -> void:
+	var original: Dictionary = work.shot.duplicate(true)
+	var position: int = work.get_edit_history().position
+	_set_burst(work, 17, 8)
+	var added: Dictionary = work.shot.duplicate(true)
+	_check(work.get_edit_history().position == position + 1 and _burst_count(work, 17) == 8,
+		"一斉発生を足す操作が履歴1件になる")
+	_check(work.undo_edit() and work.shot == original and work.redo_edit() and work.shot == added,
+		"追加を一度で戻し、一度でやり直せる")
+	_set_burst(work, 17, 9)
+	var revised: Dictionary = work.shot.duplicate(true)
+	_check(work.get_edit_history().position == position + 2 and _burst_count(work, 17) == 9,
+		"一斉発生の個数を変更する操作が履歴1件になる")
+	_check(work.undo_edit() and work.shot == added and work.redo_edit() and work.shot == revised,
+		"個数の変更を一度で戻し、一度でやり直せる")
+	var rows := work.find_child("BurstRows", true, false) as OptionButton
+	var index: int = work.shot.tracks[0].emitter.bursts.find([17, 9])
+	if not _check(rows != null and index >= 0, "履歴を移動しても発生予定を選べる"):
+		return
+	rows.select(index)
+	rows.item_selected.emit(index)
+	_press(work, "このコマを削除")
+	_check(work.get_edit_history().position == position + 3 and _burst_count(work, 17) == 0,
+		"一斉発生を削除する操作が履歴1件になる")
+	_check(work.undo_edit() and work.shot == revised and work.redo_edit() and _burst_count(work, 17) == 0,
+		"削除を一度で戻し、一度でやり直せる")
+
+
+func _set_burst(work, at: int, number: int) -> void:
+	var frame := work.find_child("BurstFrame", true, false) as SpinBox
+	var count := work.find_child("BurstCount", true, false) as SpinBox
+	frame.value = at
+	count.value = number
+	_press(work, "追加・更新")
+
+
+func _burst_count(work, at: int) -> int:
+	for row: Array in work.shot.tracks[0].emitter.bursts:
+		if row[0] == at:
+			return int(row[1])
+	return 0
 
 # 比べる範囲をキャンバスの中心に取り、操作欄と時刻表示を含めない。
 func _image(work: Control) -> Image:

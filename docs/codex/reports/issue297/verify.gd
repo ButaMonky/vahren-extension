@@ -198,9 +198,10 @@ func _check_battle(battle: Node) -> void:
 		sim.step()
 	battle._process(0.0)
 	_check(not battle.gimmick_view._cutscene.visible, "上映終了後に戦場が再び見える")
+	_check(_identical_with_text == 12, "戦略と通常戦闘で字幕の字形を含む12時刻の画素が一致")
 
 
-# 字幕は各画面のフォントで描かれる。表示内容と字形を含む画面の両方を記録する。
+# 字幕込みの画素と、字幕を隠した絵および字幕の内容を別々に記録する。
 func _sample_picture(canvas: Control, frame: Image) -> Dictionary:
 	var full := _digest(frame)
 	var captions := []

@@ -13,6 +13,8 @@ const FRAME := Cuts.STAGE_SIZE
 const MID := FRAME / 2.0
 const SOURCE_BASE := "res://data/strategy/scenario.json"
 
+static var _caption_font: SystemFont
+
 var shot := {}
 var seconds := 0.0
 var _pose := {}
@@ -44,7 +46,6 @@ var _foreground: Control
 var _compositions := {}
 var _composition_count := 0
 var _inside_composition := false
-var _composition_font: Font
 
 
 func _ready() -> void:
@@ -284,7 +285,8 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 				return true
 			if key == "particles" and a.offset != b.offset:
 				return true
-			if key == "portraits" and at != seconds and _portrait_uses_clock(a):
+			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
+					or (at != seconds and _portrait_uses_clock(a))):
 				return true
 			if key == "distortion_regions" and a.offset != b.offset and float(a.pose.amount) > 0.0 and float(a.pose.rate) != 0.0:
 				return true
@@ -339,7 +341,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool) 
 			if art_pose.has("clip_offset"):
 				art_pose = art_pose.duplicate()
 				art_pose.erase("clip_offset")
-			var signature := [frame.source, art_pose, frame.track.get("frame", {}).duplicate(), local_time, _pose.camera]
+			var signature := [frame.source, art_pose, frame.get("portrait_frame"), local_time, _pose.camera]
 			if entry.get("signature") != signature:
 				entry.signature = signature
 				entry.frame = frame
@@ -497,7 +499,6 @@ func _new_composition(resolution: Vector2i) -> SubViewport:
 	var surface := _new_surface(resolution)
 	var canvas = get_script().new()
 	canvas._inside_composition = true
-	canvas._composition_font = _composition_font if _composition_font != null else get_theme_default_font()
 	canvas._textures = _textures
 	canvas._rigs = _rigs
 	canvas.size = resolution
@@ -879,10 +880,14 @@ func _draw_particles(frame: Dictionary, world: Transform2D, stage: Rect2) -> voi
 
 # 字幕は白黒の処理より後に描き、ゲームと編集のどちらでも上に出す。
 func _draw_captions() -> void:
-	if _pose.is_empty():
+	if _pose.is_empty() or _pose.captions.is_empty():
 		return
+	# 戦略・戦闘・入れ子で、戦略画面と同じ候補順の字幕書体を共有する。
+	if _caption_font == null:
+		_caption_font = SystemFont.new()
+		_caption_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
 	_captions.draw_set_transform_matrix(_stage_view())
-	var font := _composition_font if _composition_font != null else get_theme_default_font()
+	var font := _caption_font
 	for frame: Dictionary in _pose.captions:
 		var p: Dictionary = frame.pose
 		var lines := String(p.text).split("\n")
@@ -921,7 +926,7 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 	# RGBだけを暗くする。絵の透明さや穴は描画元のまま残す。
 	var ink := Color(light, light, light, clampf(p.opacity, 0, 1))
 	var fitted_pose := view * pose_transform
-	var settings: Dictionary = frame.track.get("frame", {})
+	var settings: Dictionary = frame.get("portrait_frame", {})
 	var has_frame: bool = settings.get("mode", "none") != "none"
 	var limits := Rect2()
 	if has_frame:

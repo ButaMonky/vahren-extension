@@ -108,7 +108,7 @@ func _draw() -> void:
 	draw_string(get_theme_default_font(), Vector2(16, 26), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color("#a1afc1"))
 	draw_string(get_theme_default_font(), view.origin + Vector2(10, 19), "足元 (0, 0)", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#a1afc1"))
 
-# 目標と、伸びきったときに実際に届く手先を印で見分けられるようにする。
+# 目標に届かないときは、ドラッグ中も実際の先端と目標のずれを表示する。
 func _draw_ik_marker(view: Transform2D, bones: Dictionary) -> bool:
 	var marker: Dictionary = maker.ik_marker()
 	if marker.is_empty() or not bones.has(marker.end):
@@ -120,6 +120,7 @@ func _draw_ik_marker(view: Transform2D, bones: Dictionary) -> bool:
 	if not marker.reach:
 		draw_dashed_line(actual, target, color, 1.5)
 		draw_circle(actual, 4.0, BONE, false, 1.5, true)
+		draw_string(get_theme_default_font(), Vector2(16, 48), "目標に届きません", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, color)
 	_handles.append({"kind": "ik", "id": marker.end, "point": target})
 	draw_circle(target, 10.0, color, false, 2.0, true)
 	draw_line(target - Vector2(15, 0), target - Vector2(5, 0), color, 1.5, true)
