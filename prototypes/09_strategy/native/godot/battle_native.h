@@ -107,6 +107,7 @@ public:
 	PackedFloat32Array get_piercing_shots() const;
 	PackedFloat32Array get_ricochet_shots() const;
 	PackedFloat32Array get_chain_shots() const;
+	PackedInt32Array get_projectile_volleys() const;
 	PackedFloat32Array get_heal_events() const;
 	PackedFloat32Array get_area_bursts() const;
 	PackedFloat32Array get_area_impacts() const;

@@ -1,0 +1,206 @@
+# 弾の溜め・連射・硬直を制作し、保存した間隔で通常戦闘から発射することを確かめる。
+extends SceneTree
+
+const Editor := preload("res://scripts/strategy/strategy_map_editor.gd")
+const Loader := preload("res://scripts/data_loader.gd")
+const Skill := preload("res://scripts/combat_skill.gd")
+const FIXTURE_TYPE := "volley_test_archer"
+
+var passed := 0
+var failed := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	root.size = Vector2i(1920, 1080)
+	var editor := Editor.new()
+	editor.initial_data = Loader.load_json("res://data/strategy/city_workshop.json")
+	root.add_child(editor)
+	if not _check(_press(editor, "技を作る…"), "技を作る画面を開く"):
+		_finish()
+		return
+	var dialog := editor.get_child(editor.get_child_count() - 1) as AcceptDialog
+	for label: String in ["追尾弾を追加", "跳ね返る弾を追加", "連鎖弾を追加", "貫通弾を追加"]:
+		if not _check(_press(dialog, label) and _toggle(dialog) != null and not _toggle(dialog).button_pressed,
+				label + "：最初は従来の弾のまま"):
+			_finish()
+			return
+	var id: String = dialog._active
+	var skill: Dictionary = editor.doc.data.battle_skills[id]
+	var toggle := _toggle(dialog)
+	var timeline := dialog.find_child("SkillPreviewTime", true, false) as HSlider
+	var preview := dialog.find_child("SkillPreview", true, false) as Control
+	_check(not skill.has("projectile_volley") and preview.call("volley_state").phase == "legacy",
+		"連射が無効な技を開いただけでは、保存形式も元の下見も変わらない")
+	toggle.button_pressed = true
+	var windup := _number(dialog, "Windup")
+	var count := _number(dialog, "ShotCount")
+	var interval := _number(dialog, "ShotInterval")
+	var recovery := _number(dialog, "Recovery")
+	var strip := dialog.find_child("SkillVolleyTimeline", true, false) as Control
+	if not _check(windup != null and count != null and interval != null and recovery != null
+			and strip != null and strip.visible, "溜め・発数・間隔・硬直と専用の目盛りが出る"):
+		_finish()
+		return
+	_check(windup.value == 0.35 and count.value == 3 and interval.value == 0.2 and recovery.value == 0.45
+		and windup.min_value == 0.0 and windup.max_value == 10.0 and recovery.min_value == 0.0
+		and recovery.max_value == 10.0 and count.min_value == 1 and count.max_value == 8
+		and count.step == 1 and interval.min_value == 0.1 and interval.max_value == 5.0,
+		"各項目の初期値と上下限を保つ")
+	interval.value = 0.35
+	recovery.value = 0.6
+	dialog.find_child("SkillShotSpeed", true, false).value = 5.0
+	var release: PackedFloat64Array = preview.call("volley_shot_times")
+	_check(release == PackedFloat64Array([11.0 / 30.0, 21.0 / 30.0, 32.0 / 30.0]),
+		"端数の溜めと間隔から各発射を独立に刻みへ切り上げる")
+	timeline.value = 0.20
+	var before: Dictionary = preview.call("volley_state")
+	timeline.value = 0.45
+	var first: Dictionary = preview.call("volley_state")
+	timeline.value = 0.71
+	var second: Dictionary = preview.call("volley_state")
+	timeline.value = 1.10
+	var after: Dictionary = preview.call("volley_state")
+	timeline.value = 1.68
+	var complete: Dictionary = preview.call("volley_state")
+	timeline.value = 0.20
+	_check(before.phase == "windup" and before.age < 0 and first.fired == 1 and second.fired == 2
+		and second.age < first.age and after.phase == "recovery" and after.fired == 3
+		and complete.phase == "finished" and preview.call("volley_state") == before,
+		"目盛りで溜め・連射・硬直・終了をたどり、巻き戻すと元に戻る")
+	var path := "user://volley-editor-%d.json" % Time.get_ticks_usec()
+	toggle.button_pressed = false
+	_check(not strip.visible and not skill.has("projectile_volley")
+		and editor.doc.save(path) == OK and not Loader.load_json(path).battle_skills[id].has("projectile_volley"),
+		"無効に戻した設定は空の値としても保存しない")
+	toggle.button_pressed = true
+	_check(strip.visible and is_equal_approx(interval.value, 0.35) and is_equal_approx(recovery.value, 0.6)
+		and int(skill.projectile_volley.shot_count) == 3, "同じ編集の間は有効に戻すと入力した数値が戻る")
+	var invalid := skill.duplicate(true)
+	invalid.projectile_volley.shot_count = 1.5
+	_check(not Skill.valid(invalid), "連射の発数が端数の技を保存しない")
+	var title := dialog.find_child("SkillName", true, false) as LineEdit
+	title.text = "灯りの三連射"
+	title.text_changed.emit(title.text)
+	_check(_press(dialog, "選んだ人材に割り当てる"), "作った技を人材に付ける")
+	timeline.value = 0.78
+	var capture := OS.get_environment("VAHREN_VOLLEY_EDITOR_CAPTURE")
+	if not capture.is_empty() and DisplayServer.get_name() != "headless":
+		await process_frame
+		await RenderingServer.frame_post_draw
+		_check(dialog.get_texture().get_image().save_png(capture) == OK, "軌道と発射時刻を写す")
+	var restored := Editor.Document.new()
+	var loaded := editor.doc.save(path) == OK and restored.open(path) == OK
+	DirAccess.remove_absolute(path)
+	if not _check(loaded and restored.data.persons[0].battle_skill == id, "保存して開き直しても技の割り当てを保つ"):
+		_finish()
+		return
+	var reopened: Dictionary = restored.data.battle_skills[id]
+	_check(reopened.name == "灯りの三連射" and is_equal_approx(float(reopened.projectile_volley.windup), 0.35)
+		and int(reopened.projectile_volley.shot_count) == 3
+		and is_equal_approx(float(reopened.projectile_volley.shot_interval), 0.35)
+		and is_equal_approx(float(reopened.projectile_volley.recovery), 0.6),
+		"四つの設定を保存して開き直せる")
+	editor.queue_free()
+	await process_frame
+	if "--author-only" not in OS.get_cmdline_user_args():
+		await _battle(reopened)
+	_finish()
+
+
+# 制作して保存した技を通常戦闘で使い、発射した弾の数と硬直を読む。
+func _battle(skill: Dictionary) -> void:
+	var stage: Dictionary = Loader.load_json("res://data/stage_motion.json")
+	stage._seed = randi() & 0x7fffffff
+	var archer: Dictionary = Loader.load_json("res://data/units.json").archer.duplicate(true)
+	archer.cooldown = 20.0
+	stage.unit_defs = {FIXTURE_TYPE: archer}
+	stage.squads[0].leader = FIXTURE_TYPE
+	stage.squads[0].leader_skill = skill
+	stage.squads[0].hold = true
+	stage.squads[1].hold = true
+	var bridge := root.get_node("Bridge")
+	bridge.battle_request = {"stage": stage}
+	if not _check(change_scene_to_file("res://scenes/main.tscn") == OK, "通常の戦闘画面を開く"):
+		bridge.battle_request.clear()
+		return
+	await scene_changed
+	bridge.battle_request.clear()
+	var game := current_scene
+	game.paused = true
+	var sim = game.sim
+	if _check(sim != null and sim.native.has_method("get_projectile_volleys") and game.view._volley_layer != null,
+			"通常戦闘で連射の計算と表示が使える"):
+		sim.set_auto(0, false)
+		sim.set_auto(1, false)
+		var first := PackedInt32Array()
+		var start := -1
+		var recovery_end := -1
+		var gone := -1
+		var marked := false
+		var released: Array[int] = []
+		for step in 800:
+			sim.step()
+			game.view.on_step()
+			var state: PackedInt32Array = sim.native.get_projectile_volleys()
+			if state.size() < 6:
+				if recovery_end >= 0:
+					gone = sim.tick
+					break
+				continue
+			if first.is_empty():
+				first = state
+				start = int(first[2])
+			if state[5] >= 0:
+				recovery_end = int(state[5])
+			if sim.native.get_piercing_shots().size() > released.size() * 4:
+				released.append(sim.tick - start)
+			if not marked:
+				game.view._volley_layer.refresh()
+				marked = game.view._volley_layer.volleys == state
+		_check(first.size() == 6 and int(first[0]) == 0 and int(first[1]) == 1 and first[4] == 3
+			and int(first[3]) - start == 11 and marked, "溜めの状態・標的・最初の発射時刻が描画に届く")
+		_check(released == [11, 21, 32], "制作した3発が通常戦闘で11・21・32刻みに発射される")
+		_check(recovery_end - start == 50 and gone == recovery_end, "最終発射から18刻みの硬直が終わると表示も消える")
+	game.set_process(false)
+	for player: AudioStreamPlayer in game.find_children("*", "AudioStreamPlayer", true, false):
+		player.stop()
+		player.stream = null
+	await create_timer(0.2).timeout
+	game.queue_free()
+	await process_frame
+
+
+func _toggle(parent: Node) -> CheckButton:
+	return parent.find_child("SkillVolleyEnabled", true, false) as CheckButton
+
+
+func _number(parent: Node, suffix: String) -> SpinBox:
+	return parent.find_child("SkillVolley" + suffix, true, false) as SpinBox
+
+
+func _press(parent: Node, label: String) -> bool:
+	if parent == null:
+		return false
+	for button in parent.find_children("*", "Button", true, false):
+		if button.text == label:
+			button.pressed.emit()
+			return true
+	return false
+
+
+func _check(ok: bool, label: String) -> bool:
+	if ok:
+		passed += 1
+	else:
+		failed += 1
+		print("NG: " + label)
+	return ok
+
+
+func _finish() -> void:
+	print("弾の溜め・連射・硬直の制作　成功 %d、失敗 %d" % [passed, failed])
+	quit(int(failed != 0))

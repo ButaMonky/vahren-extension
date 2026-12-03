@@ -106,6 +106,7 @@ void Battle::begin(uint64_t seed) {
 	units.clear();
 	has_fixed_strikes = false;
 	has_ally_healers = false;
+	has_projectile_volleys = false;
 	shots.clear();
 	piercings.clear();
 	ricochets.clear();
@@ -128,6 +129,7 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source) {
 	const UnitType &t = types[type];
 	has_fixed_strikes |= t.fixed_strike.duration > 0 && !t.ranged;
 	has_ally_healers |= t.ally_heal_amount > 0;
+	has_projectile_volleys |= t.projectile_volley.count > 0;
 	Unit u;
 	u.id = (int)units.size();
 	u.team = sq.team;
@@ -422,6 +424,11 @@ void Battle::step() {
 		ricochets.clear();
 		chains.clear();
 		fields.clear();
+		if (has_projectile_volleys) {
+			for (Unit &u : units) {
+				u.volley = {};
+			}
+		}
 		if (pending_area_bursts > 0) {
 			for (Unit &u : units) {
 				u.area_burst = {};
@@ -686,10 +693,81 @@ static int ground_field_ticks(double seconds, int rate) {
 	return std::max(1, (int)std::ceil(seconds * rate - 1e-7));
 }
 
+// 弾種を選んだあと、単発も連射中の一発も同じ飛び道具を作る。
+void Battle::launch_projectile(const Unit &source, const Unit &target, const UnitType &type) {
+	if (type.homing.speed > 0) {
+		shots.push_back({source.id, target.id, tick, source.pos, type.homing.distance});
+	} else if (type.piercing.speed > 0 || type.ricochet.speed > 0) {
+		Vec2 direction = source.facing.normalized();
+		if (direction.length_sq() == 0.0f) {
+			direction = {1, 0};
+		}
+		if (type.piercing.speed > 0) {
+			piercings.push_back({source.id, tick, source.pos, direction});
+		} else {
+			ricochets.push_back({source.id, tick, type.ricochet.max_bounces, source.pos.x, source.pos.y,
+					type.ricochet.distance, direction});
+		}
+	} else {
+		chains.push_back({source.id, target.id, tick, 0, source.pos, type.chain.distance});
+	}
+}
+
+static int projectile_volley_ticks(double seconds, int rate) {
+	return std::max(0, (int)std::ceil(seconds * rate - 1e-7));
+}
+
+// 最後の一発または中断の刻みから、硬直と元の攻撃間隔をそれぞれ数える。
+void Battle::finish_projectile_volley(Unit &source, const UnitType &type) {
+	source.cooldown = type.cooldown * source.m_cooldown;
+	const int recovery = projectile_volley_ticks(type.projectile_volley.recovery, rules.tick_rate);
+	if (recovery > 0) {
+		source.volley.next_shot = -1;
+		source.volley.remaining = 0;
+		source.volley.recovery_end = tick + recovery;
+	} else {
+		source.volley = {};
+	}
+}
+
+void Battle::advance_projectile_volley(Unit &source, const UnitType &type) {
+	ProjectileVolley &volley = source.volley;
+	const ProjectileVolleyDef &def = type.projectile_volley;
+	while (volley.remaining > 0 && tick >= volley.next_shot) {
+		const Unit &target = units[volley.target];
+		if (source.fixed || !target.alive || target.team == source.team || !can_attack(source, target)) {
+			finish_projectile_volley(source, type);
+			return;
+		}
+		const Vec2 direction = target.pos - source.pos;
+		if (direction.length_sq() > 0.0f) {
+			source.facing = direction.normalized();
+		}
+		launch_projectile(source, target, type);
+		if (--volley.remaining == 0) {
+			finish_projectile_volley(source, type);
+			return;
+		}
+		// 総経過時間を毎回丸め、連射間隔の丸め誤差を持ち越さない。
+		const int index = def.count - volley.remaining;
+		volley.next_shot = volley.start_tick + projectile_volley_ticks(def.windup + index * def.interval, rules.tick_rate);
+	}
+}
+
 // ---- 1体ぶんの行動 ----
 void Battle::update_unit(Unit &u) {
 	const UnitType &t = types[u.type];
 	u.cooldown = std::max(0.0f, u.cooldown - dt);
+	if (u.volley.target >= 0) {
+		if (u.volley.recovery_end < 0) {
+			advance_projectile_volley(u, t);
+			return;
+		}
+		if (tick < u.volley.recovery_end) {
+			return;
+		}
+		u.volley = {};
+	}
 	if (u.fixed || u.strike.start_tick >= 0 || u.area_burst.start_tick >= 0 || u.summon_start >= 0) {
 		return;
 	}
@@ -717,22 +795,15 @@ void Battle::update_unit(Unit &u) {
 			if (u.cooldown <= 0.0f) {
 				if (t.fixed_strike.duration > 0 && !t.ranged) {
 					u.strike = { tick, o.id, o.pos, false };
-				} else if (t.homing.speed > 0) {
-					shots.push_back({ u.id, o.id, tick, u.pos, t.homing.distance });
-				} else if (t.piercing.speed > 0) {
-					Vec2 direction = u.facing.normalized();
-					if (direction.length_sq() == 0.0f) {
-						direction = {1, 0};
+				} else if (t.homing.speed > 0 || t.piercing.speed > 0 || t.ricochet.speed > 0 || t.chain.speed > 0) {
+					const ProjectileVolleyDef &volley = t.projectile_volley;
+					if (volley.count > 0) {
+						const int first = tick + projectile_volley_ticks(volley.windup, rules.tick_rate);
+						u.volley = {o.id, tick, first, volley.count, -1};
+						advance_projectile_volley(u, t);
+						return;
 					}
-					piercings.push_back({u.id, tick, u.pos, direction});
-				} else if (t.ricochet.speed > 0) {
-					Vec2 direction = u.facing.normalized();
-					if (direction.length_sq() == 0.0f) {
-						direction = {1, 0};
-					}
-					ricochets.push_back({u.id, tick, t.ricochet.max_bounces, u.pos.x, u.pos.y, t.ricochet.distance, direction});
-				} else if (t.chain.speed > 0) {
-					chains.push_back({u.id, o.id, tick, 0, u.pos, t.chain.distance});
+					launch_projectile(u, o, t);
 				} else if (t.area_burst.windup > 0) {
 					// 小数の丸めで、刻みちょうどの設定が次の刻みにずれないようにする。
 					const int delay = std::max(1, (int)std::ceil(t.area_burst.windup * rules.tick_rate - 1e-7));
@@ -1600,6 +1671,7 @@ std::vector<int> Battle::regions_of(int mt) const {
 }
 
 void Battle::kill(Unit &o) {
+	o.volley = {};
 	if (o.alive && o.summon_source >= 0) {
 		units[o.summon_source].summon_alive--;
 	}
@@ -1645,6 +1717,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 			u.pos = landing(positions[u.id],u.mt);
 		}
 		u.target = -1;
+		u.volley = {};
 		u.strike = {};
 		u.area_burst = {};
 		u.summon_start = u.summon_due = -1;
@@ -1960,6 +2033,20 @@ std::string Battle::checksum() const {
 		mix((int64_t)std::llround(shot.left * 100000.0));
 		for (int i = 0; i < shot.hop_index; i++) {
 			mix(shot.hit_ids[i]);
+		}
+	}
+	if (has_projectile_volleys) {
+		for (const Unit &u : units) {
+			const ProjectileVolley &volley = u.volley;
+			if (volley.target < 0) {
+				continue;
+			}
+			mix(u.id);
+			mix(volley.target);
+			mix(volley.start_tick);
+			mix(volley.next_shot);
+			mix(volley.remaining);
+			mix(volley.recovery_end);
 		}
 	}
 	for (const GroundField &field : fields) {

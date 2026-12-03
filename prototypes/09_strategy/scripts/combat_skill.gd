@@ -12,6 +12,9 @@ const RICOCHET_BOUNCES_DEFAULT := 2
 const CHAIN_HOPS_MAX := 8
 const CHAIN_HOPS_DEFAULT := 2
 const HEAL_AMOUNT_MAX := 10000.0
+const VOLLEY_SHOT_COUNT_MAX := 8
+const VOLLEY_DEFAULT := {"windup": 0.35, "shot_count": 3, "shot_interval": 0.20, "recovery": 0.45}
+const VOLLEY_KINDS := ["homing_shot", "piercing_shot", "ricochet_shot", "chain_shot"]
 const ON_HIT_EFFECTS := {"": "なし", "poison": "毒", "chill": "冷え"}
 const ON_HIT_KINDS := ["fixed_strike", "homing_shot", "piercing_shot", "ricochet_shot", "chain_shot", "area_burst", "ground_field"]
 
@@ -101,6 +104,11 @@ static func accepts_on_hit(kind: String) -> bool:
 	return kind in ON_HIT_KINDS
 
 
+# 連射の時刻は弾を飛ばす四つの技で共有する。
+static func supports_volley(kind: String) -> bool:
+	return kind in VOLLEY_KINDS
+
+
 # 保存と出撃前の両方で、読み込んだ技の項目を確かめる。
 static func valid(value: Variant) -> bool:
 	if not value is Dictionary or not value.get("name") is String or value.name.strip_edges().is_empty():
@@ -111,6 +119,9 @@ static func valid(value: Variant) -> bool:
 	if not status is String or not ON_HIT_EFFECTS.has(status):
 		return false
 	if not status.is_empty() and not accepts_on_hit(String(value.get("kind", ""))):
+		return false
+	if value.has("projectile_volley") and (not supports_volley(String(value.get("kind", ""))) or
+			not _valid_volley(value.projectile_volley)):
 		return false
 	match value.get("kind"):
 		"homing_shot":
@@ -148,6 +159,13 @@ static func valid(value: Variant) -> bool:
 	return false
 
 
+# 入力された秒と発射数を検査する。旧来の技ではこの設定自体を省略する。
+static func _valid_volley(value: Variant) -> bool:
+	return value is Dictionary and _within(value.get("windup"), 0.0, 10.0) \
+		and _whole_within(value.get("shot_count"), 1, VOLLEY_SHOT_COUNT_MAX) \
+		and _within(value.get("shot_interval"), 0.1, 5.0) and _within(value.get("recovery"), 0.0, 10.0)
+
+
 # 弾の速さと飛ぶ距離は、追尾弾と貫通弾で同じ範囲にする。
 static func _valid_projectile(value: Dictionary) -> bool:
 	return _within(value.get("speed"), 0.1, 120.0) and _within(value.get("distance"), 0.1, 120.0)
@@ -174,6 +192,9 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	copy.erase("piercing_shot")
 	copy.erase("ricochet_shot")
 	copy.erase("chain_shot")
+	copy.erase("projectile_volley")
+	if supports_volley(skill.kind) and skill.has("projectile_volley"):
+		copy["projectile_volley"] = skill.projectile_volley.duplicate()
 	copy.erase("ally_heal")
 	copy.erase("on_hit_effect")
 	if accepts_on_hit(skill.kind) and not String(skill.get("on_hit_effect", "")).is_empty():

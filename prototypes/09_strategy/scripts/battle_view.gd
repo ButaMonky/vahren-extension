@@ -50,6 +50,7 @@ var _homing_layer: HomingLayer
 var _piercing_layer: StraightBoltLayer
 var _ricochet_layer: StraightBoltLayer
 var _chain_layer: ChainBoltLayer
+var _volley_layer: VolleyLayer
 var _heal_layer: HealLayer
 var _area_burst_layer: AreaBurstLayer
 var _ground_field_layer: GroundFieldLayer
@@ -326,6 +327,42 @@ class ChainBoltLayer extends StraightBoltLayer:
 		queue_redraw()
 
 
+# 硬直と残りの発射数を使う技だけ、使用者の足元に小さく表示する。
+class VolleyLayer extends Node2D:
+	const STRIDE := 6
+	var view
+	var volleys := PackedInt32Array()
+	var _tick := -1
+
+	# 判定の読み取りは刻みごと。印の座標は描画時のユニットに合わせる。
+	func refresh() -> void:
+		var tick: int = view.sim.tick
+		var was_active := not volleys.is_empty()
+		if _tick != tick:
+			_tick = tick
+			volleys = view.sim.native.get_projectile_volleys()
+		if was_active or not volleys.is_empty():
+			queue_redraw()
+
+	func _draw() -> void:
+		for i in range(0, volleys.size(), STRIDE):
+			var source := volleys[i]
+			if source < 0 or source >= view.sim.n or view.sim.alive[source] == 0:
+				continue
+			var at: Vector2 = view.foot_of(source) + Vector2(0, 7)
+			if not view.cull_rect.has_point(at):
+				continue
+			var remaining := volleys[i + 4]
+			var width := maxf(10.0, remaining * 5.0 + 3.0)
+			draw_rect(Rect2(at - Vector2(width * 0.5, 3.5), Vector2(width, 7)), Color("#201b19"))
+			if remaining == 0:
+				draw_line(at - Vector2(3, 0), at + Vector2(3, 0), Color("#a8bfd0"), 2.0)
+			else:
+				var left := at.x - (remaining - 1) * 2.5
+				for shot in remaining:
+					draw_circle(Vector2(left + shot * 5.0, at.y), 1.6, Color("#ffc27d"), true, -1.0, true)
+
+
 # 回復した味方を短く光らせ、増えた体力だけを表示する。
 class HealLayer extends Node2D:
 	const LIFE := 0.42
@@ -515,6 +552,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_piercing_layer = null
 	_ricochet_layer = null
 	_chain_layer = null
+	_volley_layer = null
 	_heal_layer = null
 	_area_burst_layer = null
 	_ground_field_layer = null
@@ -612,6 +650,12 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		_ground_field_layer.view = self
 		_ground_field_layer.z_index = 3
 		add_child(_ground_field_layer)
+	if sim.native.has_method("get_projectile_volleys") and sim.types.any(
+			func(type: Dictionary) -> bool: return type.has("projectile_volley")):
+		_volley_layer = VolleyLayer.new()
+		_volley_layer.view = self
+		_volley_layer.z_index = 3
+		add_child(_volley_layer)
 
 
 # 出撃部隊が使う弾の描画だけを追加する。
@@ -1646,6 +1690,8 @@ func advance(delta: float) -> void:
 		_ricochet_layer.refresh()
 	if _chain_layer != null:
 		_chain_layer.refresh()
+	if _volley_layer != null:
+		_volley_layer.refresh()
 	if _heal_layer != null:
 		_heal_layer.advance(delta)
 	if _area_burst_layer != null:
