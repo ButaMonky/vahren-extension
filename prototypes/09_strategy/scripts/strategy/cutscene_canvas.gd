@@ -3,6 +3,7 @@ extends Control
 
 const Cuts := preload("cutscene_sample.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
+const RigArt := preload("res://scripts/motion_rig_art.gd")
 const FRAME := Vector2(1920, 1080)
 const MID := FRAME / 2.0
 const SOURCE_BASE := "res://data/strategy/scenario.json"
@@ -115,8 +116,7 @@ func _draw_portrait(frame: Dictionary, world: Transform2D) -> void:
 		var image := _texture(Rig.image_path(rig_path, part.image))
 		if image == null:
 			continue
-		draw_set_transform_matrix(pose_transform * part.transform)
-		draw_texture(image, -Vector2(part.pivot), ink)
+		RigArt.draw_part(self, part, image, pose_transform, ink)
 
 
 static func load_audio(path: String) -> AudioStream:

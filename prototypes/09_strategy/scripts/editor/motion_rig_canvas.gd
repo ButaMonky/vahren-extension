@@ -1,6 +1,8 @@
 # 骨・画像パーツ・槍の軌跡を同じ座標に描く。軸と槍の始点・終点はドラッグで編集する。
 extends Control
 
+const Rig := preload("res://scripts/motion_rig.gd")
+const RigArt := preload("res://scripts/motion_rig_art.gd")
 const BACK := Color("#151c25")
 const GRID := Color("#242f3d")
 const BONE := Color("#78d9dc")
@@ -19,6 +21,14 @@ func _ready() -> void:
 
 func reset_textures() -> void:
 	_textures.clear()
+
+
+# ドラッグ中の座標計算にも、同じ画像の寸法を使う。
+func texture_for_path(path: String) -> Texture2D:
+	if not _textures.has(path):
+		_textures[path] = maker.part_texture(path)
+	return _textures[path]
+
 
 # 足元を原点にして、画面の余白に全身と槍を並べて表示する。
 func _view() -> Transform2D:
@@ -47,19 +57,16 @@ func _draw() -> void:
 	var bones: Dictionary = pose.get("bones", {})
 	_handles.clear()
 	for part: Dictionary in pose.get("parts", []):
-		var path: String = part.image
-		if not _textures.has(path):
-			_textures[path] = maker.part_texture(path)
-		var texture: Texture2D = _textures[path]
-		var basis: Transform2D = view * part.transform
+		var texture := texture_for_path(part.image)
 		if texture != null:
-			draw_set_transform_matrix(basis)
-			draw_texture(texture, -part.pivot)
-			if not maker.moving and part.id == maker.part_id:
+			RigArt.draw_part(self, part, texture, view)
+			if not maker.moving and part.id == maker.part_id and not maker.has_corners(part.id):
+				draw_set_transform_matrix(view * part.transform)
 				draw_rect(Rect2(-part.pivot, texture.get_size()), GOLD, false, 0.3)
-			draw_set_transform_matrix(Transform2D.IDENTITY)
-		if not maker.moving and not maker.part_id.is_empty() and part.id == maker.part_id:
-			_add_handle("part", part.id, basis.origin, GOLD)
+				draw_set_transform_matrix(Transform2D.IDENTITY)
+		if not maker.moving and part.id == maker.part_id:
+			var anchor: Vector2 = view * part.transform.origin
+			_add_handle("part", part.id, anchor, GOLD)
 	for bone: Dictionary in maker.draft.bones:
 		if not bones.has(bone.id):
 			continue
@@ -70,6 +77,7 @@ func _draw() -> void:
 		draw_circle(basis.origin, 3, BONE if bone.id == maker.bone_id else BONE.darkened(0.3))
 		if not maker.moving:
 			_add_handle("bone", bone.id, basis.origin, GOLD if bone.id == maker.bone_id and maker.part_id.is_empty() else BONE)
+	_draw_corner_handles(pose.get("parts", []), view)
 	if pose.has("spear") and not pose.spear.is_empty():
 		var spear: Dictionary = pose.spear
 		var origin: Vector2 = view * spear.origin
@@ -85,9 +93,40 @@ func _draw() -> void:
 		var font := get_theme_default_font()
 		draw_string(font, origin + Vector2(-15, -12), "始点", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, BONE)
 		draw_string(font, target + Vector2(-13, -12), "終点", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, GOLD)
-	var hint := "動きの下見   ·   ホイールで拡大" if maker.moving else "骨の組み立て   ·   軸をドラッグ   ·   ホイールで拡大"
+	var hint := "骨の組み立て   ·   軸をドラッグ"
+	if maker.moving:
+		hint = "動きの下見"
+	elif maker.has_corners(maker.part_id):
+		hint = "四隅の変形   ·   枠の角をドラッグ"
+	hint += "   ·   ホイールで拡大"
 	draw_string(get_theme_default_font(), Vector2(16, 26), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color("#a1afc1"))
 	draw_string(get_theme_default_font(), view.origin + Vector2(10, 19), "足元 (0, 0)", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#a1afc1"))
+
+# 骨より手前に四隅を描き、編集できる組み立てモードでだけドラッグを受け付ける。
+func _draw_corner_handles(parts: Array, view: Transform2D) -> void:
+	if not maker.has_corners(maker.part_id):
+		return
+	for part: Dictionary in parts:
+		if part.id != maker.part_id:
+			continue
+		var texture := texture_for_path(part.image)
+		if texture == null:
+			return
+		var points := Rig.corner_positions(part, texture.get_size())
+		for i in points.size():
+			points[i] = view * points[i]
+		points.append(points[0])
+		draw_polyline(points, Color(GOLD, 0.65), 1.0, true)
+		for i in 4:
+			var color := GOLD if maker.corner_index == i else BONE
+			if not maker.moving:
+				_handles.append({"kind": "corner", "id": part.id, "point": points[i], "corner": i})
+			var p := points[i]
+			var marker := PackedVector2Array([p + Vector2(0, -6), p + Vector2(6, 0),
+				p + Vector2(0, 6), p + Vector2(-6, 0)])
+			draw_colored_polygon(marker, color if not maker.moving else Color(color, 0.55))
+		return
+
 
 func _add_handle(kind: String, id: String, point: Vector2, color: Color) -> void:
 	_handles.append({"kind": kind, "id": id, "point": point})
@@ -99,7 +138,7 @@ func _handle_at(point: Vector2) -> Dictionary:
 	var distance := 11.0
 	for handle: Dictionary in _handles:
 		var candidate: float = point.distance_to(handle.point)
-		if candidate < distance:
+		if candidate < distance or (candidate == distance and handle.kind == "corner"):
 			distance = candidate
 			found = handle
 	return found
@@ -118,7 +157,7 @@ func _gui_input(event: InputEvent) -> void:
 				return
 			_drag_offset = _drag.point - event.position
 			maker.pause()
-			maker.select_handle(_drag.kind, _drag.id)
+			maker.select_handle(_drag.kind, _drag.id, _drag.get("corner", -1))
 			maker.begin_edit()
 		elif not _drag.is_empty():
 			maker.finish_drag()
@@ -129,5 +168,6 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		mouse_default_cursor_shape = CURSOR_MOVE if not _drag.is_empty() or not _handle_at(event.position).is_empty() else CURSOR_ARROW
 		if not _drag.is_empty():
-			maker.drag_handle(_drag.kind, _drag.id, _view().affine_inverse() * (event.position + _drag_offset))
+			maker.drag_handle(_drag.kind, _drag.id, _view().affine_inverse() * (event.position + _drag_offset),
+				_drag.get("corner", -1))
 			accept_event()

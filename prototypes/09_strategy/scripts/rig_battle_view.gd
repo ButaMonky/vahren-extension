@@ -5,6 +5,7 @@ extends RefCounted
 const MotionRig := preload("res://scripts/motion_rig.gd")
 
 var atlas_kinds := {}
+var _image_sizes := {}
 var _units: Array[int] = []
 var _states := {}
 var _last_tick := -1
@@ -22,6 +23,7 @@ func reset(sim) -> void:
 
 
 func append_atlas_images(sim, images: Array) -> Dictionary:
+	_image_sizes.clear()
 	var slots := {}
 	var used_types := {}
 	for unit: int in _units:
@@ -40,6 +42,7 @@ func append_atlas_images(sim, images: Array) -> Dictionary:
 				if tex == null:
 					continue
 				slots[path] = images.size()
+				_image_sizes[path] = tex.get_size()
 				images.append([tex.get_image(), Vector2.ZERO])
 	return slots
 
@@ -62,6 +65,7 @@ func update(view, delta: float) -> void:
 			_strikes[int(raw[i])] = [Vector2(raw[i + 1], raw[i + 2]), raw[i + 3]]
 		_last_tick = sim.tick
 	var parts := {}
+	var deform: bool = view.batcher.has_method("supports_motion_corner_pins")
 	for unit: int in _units:
 		if sim.alive[unit] == 0:
 			continue
@@ -98,10 +102,29 @@ func update(view, delta: float) -> void:
 			var path := MotionRig.image_path(rig.path, part.image)
 			if not atlas_kinds.has(path):
 				continue
+			var kind: int = atlas_kinds[path]
+			if kind < 0:
+				continue
+			if deform and part.has("corner_transforms"):
+				_pack_corners(packed, kind, part, _image_sizes[path], mirror)
+				continue
 			var transform: Transform2D = part.transform
 			var corner: Vector2 = transform * -Vector2(part.pivot)
-			packed.append_array(PackedFloat32Array([atlas_kinds[path], corner.x * mirror, corner.y,
+			packed.append_array(PackedFloat32Array([kind, corner.x * mirror, corner.y,
 				transform.x.x * mirror, transform.x.y, transform.y.x * mirror, transform.y.y]))
 		if not packed.is_empty():
 			parts[unit] = packed
 	view.batcher.set_motion_parts(parts)
+
+
+# 画像の対角線で二つに分け、従来と同じ位置・二軸の形式で描画に渡す。
+func _pack_corners(out: PackedFloat32Array, kind: int, part: Dictionary, size: Vector2, mirror: float) -> void:
+	var p := MotionRig.corner_positions(part, size)
+	var top: Vector2 = (p[1] - p[0]) / size.x
+	var right: Vector2 = (p[2] - p[1]) / size.y
+	var bottom: Vector2 = (p[2] - p[3]) / size.x
+	var left: Vector2 = (p[3] - p[0]) / size.y
+	out.append_array(PackedFloat32Array([-2 * kind - 1, p[0].x * mirror, p[0].y,
+		top.x * mirror, top.y, right.x * mirror, right.y]))
+	out.append_array(PackedFloat32Array([-2 * kind - 2, p[0].x * mirror, p[0].y,
+		bottom.x * mirror, bottom.y, left.x * mirror, left.y]))

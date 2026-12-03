@@ -92,6 +92,7 @@ public:
 	int add_kind(Rect2 uv, Vector2 size, Vector2 foot);
 	void set_unit_kinds(const PackedInt32Array &k);
 	void set_motion_parts(const Dictionary &parts);
+	bool supports_motion_corner_pins() const { return true; }
 	void set_shadow_kind(int k) { shadow_kind = k; }
 	void add_static(int kind, Vector2 pos, float depth, float margin);
 	// 後ろのユニットを見せるために網点で抜かない絵（固い物・湯気など）。種類の番号の一覧で受け取る
