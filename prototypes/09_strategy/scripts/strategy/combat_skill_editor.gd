@@ -1086,8 +1086,8 @@ func _show_skill(id: String) -> void:
 		_add_summon_picker(grid, skill, preview)
 	if Skill.accepts_on_hit(skill.kind):
 		_add_on_hit_picker(grid, skill)
-	if beam:
-		_add_beam_particle_settings(grid, skill)
+	if beam or Skill.supports_volley(skill.kind):
+		_add_particle_settings(grid, skill, "beam_particles" if beam else "projectile_particles")
 	preview.custom_minimum_size.y = 142 if area or ground or beam else 126 if skill.kind in ["ally_heal", "ricochet_shot", "chain_shot"] else 104
 	var seek := HSlider.new()
 	var volley_timeline: VolleyTimeline
@@ -1150,24 +1150,25 @@ func _show_skill(id: String) -> void:
 
 
 # 登録済みのプリセットを発射と命中へ別々に写す。元のライブラリを持たない環境でも同じ技を使える。
-func _add_beam_particle_settings(grid: GridContainer, skill: Dictionary) -> void:
+func _add_particle_settings(grid: GridContainer, skill: Dictionary, field: String) -> void:
+	var prefix := "Beam" if field == "beam_particles" else "Projectile"
 	var presets: Array = Skill.ParticlePresets.library().presets
-	for phase: String in Skill.BEAM_PARTICLE_PHASES:
+	for phase: String in Skill.PARTICLE_PHASES:
 		var label := Label.new()
-		label.text = Skill.BEAM_PARTICLE_PHASES[phase]
+		label.text = Skill.PARTICLE_PHASES[phase]
 		grid.add_child(label)
 		var options := OptionButton.new()
-		options.name = "BeamLaunchParticles" if phase == "launch" else "BeamHitParticles"
+		options.name = prefix + ("LaunchParticles" if phase == "launch" else "HitParticles")
 		options.fit_to_longest_item = false
 		options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		options.tooltip_text = "選んだ設定を技に保存します。"
 		options.add_item("なし")
 		options.set_item_metadata(0, {})
-		var saved: Dictionary = skill.get("beam_particles", {}).get(phase, {})
+		var saved: Dictionary = skill.get(field, {}).get(phase, {})
 		var selected := 0
 		for preset: Dictionary in presets:
 			var option := options.item_count
-			var problem := Skill.beam_particle_problem(preset)
+			var problem := Skill.particle_problem(preset)
 			options.add_item(preset.name)
 			options.set_item_metadata(option, preset)
 			if not problem.is_empty():
@@ -1180,23 +1181,23 @@ func _add_beam_particle_settings(grid: GridContainer, skill: Dictionary) -> void
 			options.add_item("%s（作品に保存済み）" % saved.name)
 			options.set_item_metadata(selected, saved)
 		options.select(selected)
-		options.item_selected.connect(_set_beam_particles.bind(options, skill, phase))
+		options.item_selected.connect(_set_skill_particles.bind(options, skill, field, phase))
 		grid.add_child(options)
 
 
-func _set_beam_particles(index: int, options: OptionButton, skill: Dictionary, phase: String) -> void:
+func _set_skill_particles(index: int, options: OptionButton, skill: Dictionary, field: String, phase: String) -> void:
 	var preset: Dictionary = options.get_item_metadata(index)
-	var settings: Dictionary = skill.get("beam_particles", {})
+	var settings: Dictionary = skill.get(field, {})
 	if preset.is_empty():
 		settings.erase(phase)
-	elif Skill.beam_particle_problem(preset).is_empty():
+	elif Skill.particle_problem(preset).is_empty():
 		settings[phase] = preset.duplicate(true)
 	else:
 		return
 	if settings.is_empty():
-		skill.erase("beam_particles")
+		skill.erase(field)
 	else:
-		skill.beam_particles = settings
+		skill[field] = settings
 	edited.emit()
 
 

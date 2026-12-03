@@ -112,6 +112,8 @@ public:
 	PackedFloat32Array get_chain_shots() const;
 	PackedInt32Array get_projectile_volleys() const;
 	PackedFloat32Array get_projectile_launches() const;
+	// 骨を指定しない発射粒子の通知にも対応している。
+	bool supports_projectile_particle_launches() const { return true; }
 	PackedFloat32Array get_heal_events() const;
 	PackedFloat32Array get_area_bursts() const;
 	PackedFloat32Array get_area_impacts() const;
