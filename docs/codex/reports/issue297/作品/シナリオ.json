@@ -1,0 +1,654 @@
+{
+  "format": "vahren-strategy",
+  "version": 1,
+  "name": "岬の観測手帳",
+  "map_image": "strategy/world.png",
+  "start": {
+    "year": 1,
+    "month": 5
+  },
+  "bases": [
+    {
+      "id": "base_1",
+      "name": "岬の観測所",
+      "x": 480,
+      "y": 480,
+      "kind": "town",
+      "region": "center",
+      "income": 0,
+      "tags": [],
+      "maps": {
+        "default": "./assets/field.json"
+      },
+      "owner": "faction_1"
+    },
+    {
+      "id": "base_2",
+      "name": "東の映写台",
+      "x": 850,
+      "y": 480,
+      "kind": "town",
+      "region": "center",
+      "income": 0,
+      "tags": [],
+      "maps": {
+        "default": "./assets/field.json"
+      },
+      "owner": "faction_2"
+    }
+  ],
+  "roads": [
+    [
+      "base_1",
+      "base_2"
+    ]
+  ],
+  "retreat_routes": [],
+  "factions": [
+    {
+      "id": "faction_1",
+      "name": "岬の記録隊",
+      "color": "#398b91",
+      "money": 500,
+      "initiative": 80,
+      "capital": "base_1"
+    },
+    {
+      "id": "faction_2",
+      "name": "映写台の番人",
+      "color": "#bd795a",
+      "money": 500,
+      "initiative": 5,
+      "capital": "base_2"
+    }
+  ],
+  "persons": [
+    {
+      "id": "person_1",
+      "name": "測量士ミナ",
+      "faction": "faction_1",
+      "base": "base_1",
+      "leader": "soldier",
+      "troop": "soldier",
+      "troops": 8,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "person_2",
+      "name": "灯台守",
+      "faction": "faction_2",
+      "base": "base_2",
+      "leader": "soldier",
+      "troop": "soldier",
+      "troops": 8,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    }
+  ],
+  "events": [
+    {
+      "id": "journal",
+      "name": "岬の観測手帳",
+      "start": "monster_loop",
+      "nodes": [
+        {
+          "id": "monster_loop",
+          "title": "鐘翅の蛾",
+          "kind": "shot",
+          "shot": {
+            "duration": 4.0,
+            "tracks": [
+              {
+                "id": "cavern",
+                "kind": "background",
+                "source": "./assets/bell_cavern.png",
+                "start": 0,
+                "end": 4,
+                "title": "水鏡の鐘洞"
+              },
+              {
+                "id": "moth",
+                "kind": "portrait",
+                "source": "./assets/bell_moth.json",
+                "start": 0,
+                "end": 4,
+                "properties": {
+                  "x": 960,
+                  "y": 500,
+                  "scale": 9.6,
+                  "clip": "idle",
+                  "facing": "near"
+                },
+                "title": "鐘翅の蛾・羽ばたき"
+              },
+              {
+                "id": "voice",
+                "kind": "caption",
+                "start": 0.4,
+                "end": 3.7,
+                "properties": {
+                  "x": 960,
+                  "y": 170,
+                  "text": "水鏡の上で、鐘翅の蛾がゆっくりと羽ばたく。"
+                },
+                "keys": {
+                  "opacity": [
+                    [
+                      0,
+                      0
+                    ],
+                    [
+                      0.32,
+                      1
+                    ],
+                    [
+                      3.0,
+                      1
+                    ],
+                    [
+                      3.3,
+                      0
+                    ]
+                  ]
+                },
+                "title": "洞窟の声"
+              }
+            ]
+          },
+          "next": "breakout"
+        },
+        {
+          "id": "breakout",
+          "title": "潮待ちの灯台守",
+          "kind": "shot",
+          "shot": {
+            "duration": 4.5,
+            "tracks": [
+              {
+                "id": "夕凪の灯台",
+                "kind": "background",
+                "source": "./assets/tide.png",
+                "start": 0,
+                "end": 4.5
+              },
+              {
+                "id": "灯台守の立ち絵",
+                "kind": "portrait",
+                "source": "./assets/keeper.png",
+                "start": 0,
+                "end": 4.5,
+                "frame": {
+                  "mode": "open_top",
+                  "x": 600,
+                  "y": 422,
+                  "width": 720,
+                  "height": 394
+                },
+                "properties": {
+                  "x": 968,
+                  "y": 981,
+                  "scale": 4.18,
+                  "opacity": 1.0
+                },
+                "keys": {
+                  "y": [
+                    [
+                      0,
+                      1415
+                    ],
+                    [
+                      0.34,
+                      1388,
+                      "in"
+                    ],
+                    [
+                      1.35,
+                      931,
+                      "out"
+                    ],
+                    [
+                      1.78,
+                      981,
+                      "inout"
+                    ],
+                    [
+                      2.9,
+                      972,
+                      "inout"
+                    ],
+                    [
+                      3.55,
+                      981,
+                      "inout"
+                    ],
+                    [
+                      4.5,
+                      981
+                    ]
+                  ],
+                  "x": [
+                    [
+                      0,
+                      1015
+                    ],
+                    [
+                      1.38,
+                      956,
+                      "out"
+                    ],
+                    [
+                      1.78,
+                      968,
+                      "inout"
+                    ]
+                  ],
+                  "opacity": [
+                    [
+                      0,
+                      0
+                    ],
+                    [
+                      0.42,
+                      1,
+                      "out"
+                    ]
+                  ]
+                }
+              },
+              {
+                "id": "呼びかけ",
+                "kind": "caption",
+                "start": 1.83,
+                "end": 4.5,
+                "properties": {
+                  "text": "灯が消える前に、帰っておいで。",
+                  "x": 434,
+                  "y": 185
+                },
+                "keys": {
+                  "opacity": [
+                    [
+                      0,
+                      0
+                    ],
+                    [
+                      0.4,
+                      1,
+                      "out"
+                    ],
+                    [
+                      2.2,
+                      1
+                    ],
+                    [
+                      2.67,
+                      0,
+                      "in"
+                    ]
+                  ]
+                }
+              }
+            ]
+          },
+          "next": "silhouette"
+        },
+        {
+          "id": "silhouette",
+          "title": "幻灯室の渡り鳥",
+          "kind": "shot",
+          "shot": {
+            "duration": 5.6,
+            "tracks": [
+              {
+                "id": "lantern_room",
+                "kind": "background",
+                "title": "幻灯室の投影幕",
+                "start": 0,
+                "end": 5.6,
+                "source": "./assets/lantern_room.png",
+                "properties": {},
+                "keys": {}
+              },
+              {
+                "id": "wall_shadow",
+                "kind": "portrait",
+                "title": "幕に映る鷺の影",
+                "start": 0,
+                "end": 5.6,
+                "source": "./assets/clockwork_heron.png",
+                "properties": {
+                  "x": 1120,
+                  "y": 797,
+                  "scale": 3.9,
+                  "opacity": 0.77,
+                  "silhouette": 100
+                },
+                "keys": {
+                  "x": [
+                    [
+                      0,
+                      1056
+                    ],
+                    [
+                      2.1,
+                      1160,
+                      "inout"
+                    ],
+                    [
+                      4.3,
+                      1264,
+                      "inout"
+                    ],
+                    [
+                      5.6,
+                      1300,
+                      "out"
+                    ]
+                  ],
+                  "rotation": [
+                    [
+                      0,
+                      -8
+                    ],
+                    [
+                      2.1,
+                      2,
+                      "inout"
+                    ],
+                    [
+                      4.3,
+                      -4,
+                      "inout"
+                    ],
+                    [
+                      5.6,
+                      0,
+                      "out"
+                    ]
+                  ],
+                  "opacity": [
+                    [
+                      0,
+                      0.08
+                    ],
+                    [
+                      0.7,
+                      0.65,
+                      "out"
+                    ],
+                    [
+                      2.1,
+                      0.8,
+                      "inout"
+                    ],
+                    [
+                      4.3,
+                      0.8
+                    ],
+                    [
+                      5.6,
+                      0.3,
+                      "inout"
+                    ]
+                  ],
+                  "silhouette": [
+                    [
+                      0,
+                      55
+                    ],
+                    [
+                      0.7,
+                      82,
+                      "out"
+                    ],
+                    [
+                      2.1,
+                      100,
+                      "inout"
+                    ],
+                    [
+                      5.6,
+                      100
+                    ]
+                  ]
+                }
+              },
+              {
+                "id": "heron_puppet",
+                "kind": "portrait",
+                "title": "手前の琺瑯の鷺",
+                "start": 0,
+                "end": 5.6,
+                "source": "./assets/clockwork_heron.png",
+                "properties": {
+                  "x": 624,
+                  "y": 945,
+                  "scale": 2.55
+                },
+                "keys": {
+                  "x": [
+                    [
+                      0,
+                      614
+                    ],
+                    [
+                      2.1,
+                      656,
+                      "inout"
+                    ],
+                    [
+                      4.3,
+                      705,
+                      "inout"
+                    ],
+                    [
+                      5.6,
+                      722,
+                      "out"
+                    ]
+                  ],
+                  "rotation": [
+                    [
+                      0,
+                      -8
+                    ],
+                    [
+                      2.1,
+                      2,
+                      "inout"
+                    ],
+                    [
+                      4.3,
+                      -4,
+                      "inout"
+                    ],
+                    [
+                      5.6,
+                      0,
+                      "out"
+                    ]
+                  ]
+                }
+              }
+            ]
+          },
+          "next": "surveyor"
+        },
+        {
+          "id": "surveyor",
+          "title": "岬の測量士ミナ",
+          "kind": "shot",
+          "shot": {
+            "duration": 6,
+            "tracks": [
+              {
+                "id": "岬の夜明け",
+                "kind": "background",
+                "start": 0,
+                "end": 6,
+                "source": "./assets/headland.png"
+              },
+              {
+                "id": "方位針の接写",
+                "kind": "portrait",
+                "start": 0,
+                "end": 1.6,
+                "source": "./assets/azimuth.png",
+                "properties": {
+                  "x": 920,
+                  "y": 850,
+                  "scale": 7.8
+                },
+                "keys": {
+                  "rotation": [
+                    [
+                      0,
+                      -12
+                    ],
+                    [
+                      1.5,
+                      0,
+                      "out"
+                    ]
+                  ]
+                }
+              },
+              {
+                "id": "遠景の測角器",
+                "kind": "portrait",
+                "start": 1.6,
+                "end": 3.8,
+                "source": "./assets/azimuth.png",
+                "properties": {
+                  "x": 760,
+                  "y": 815,
+                  "scale": 2.6
+                }
+              },
+              {
+                "id": "岬に立つミナ",
+                "kind": "portrait",
+                "start": 1.6,
+                "end": 3.8,
+                "source": "./assets/surveyor.png",
+                "properties": {
+                  "x": 1230,
+                  "y": 855,
+                  "scale": 3.7
+                },
+                "keys": {
+                  "x": [
+                    [
+                      0,
+                      1320
+                    ],
+                    [
+                      1.6,
+                      1220,
+                      "out"
+                    ]
+                  ]
+                }
+              },
+              {
+                "id": "ミナの寄り",
+                "kind": "portrait",
+                "start": 3.8,
+                "end": 6,
+                "source": "./assets/surveyor.png",
+                "properties": {
+                  "x": 660,
+                  "y": 1130,
+                  "scale": 6.8
+                }
+              },
+              {
+                "id": "測量士の言葉",
+                "kind": "caption",
+                "start": 0.12,
+                "end": 1.55,
+                "properties": {
+                  "x": 1450,
+                  "y": 355,
+                  "text": "針は東を指す。"
+                }
+              },
+              {
+                "id": "岬の観測所",
+                "kind": "caption",
+                "start": 1.7,
+                "end": 3.7,
+                "properties": {
+                  "x": 510,
+                  "y": 410,
+                  "text": "朝一番の測量に出る。"
+                }
+              },
+              {
+                "id": "名前と役目",
+                "kind": "caption",
+                "start": 3.8,
+                "end": 6,
+                "properties": {
+                  "x": 1350,
+                  "y": 420,
+                  "text": "岬の測量士　ミナ"
+                }
+              },
+              {
+                "id": "台詞",
+                "kind": "caption",
+                "start": 4.35,
+                "end": 6,
+                "properties": {
+                  "x": 1350,
+                  "y": 540,
+                  "text": "「潮の道を、地図にしよう」"
+                },
+                "keys": {
+                  "opacity": [
+                    [
+                      0,
+                      0
+                    ],
+                    [
+                      0.35,
+                      1,
+                      "out"
+                    ]
+                  ]
+                }
+              }
+            ]
+          },
+          "next": "sortie"
+        },
+        {
+          "id": "sortie",
+          "kind": "battle",
+          "base": "base_2",
+          "text": "岬の観測所から東の映写台へ出撃する。戦場では四つの記録を順に上映する。",
+          "win": "win",
+          "lose": "lose"
+        },
+        {
+          "id": "win",
+          "kind": "end",
+          "text": "朝の記録が東の映写台に届いた。"
+        },
+        {
+          "id": "lose",
+          "kind": "end",
+          "text": "手帳を携えて、岬の観測所に帰った。"
+        }
+      ]
+    }
+  ],
+  "intro_events": {
+    "faction_1": "journal"
+  },
+  "portable_assets": 1
+}
