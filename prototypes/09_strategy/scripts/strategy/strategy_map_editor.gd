@@ -153,9 +153,58 @@ class MapCanvas extends Control:
 			draw_circle(point, 8, factions.get(base.get("owner", ""), Color("#c0c4ce")))
 			if base.id == panel.selected:
 				draw_arc(point, 15, 0, TAU, 28, Color.WHITE, 2.0, true)
-			var label := Vector2(point.x - font.get_string_size(base.name, 0, -1, 16).x / 2.0, point.y + 29)
-			draw_string_outline(font, label, base.name, 0, -1, 16, 5, Color("#161b22"))
-			draw_string(font, label, base.name, 0, -1, 16, Color.WHITE)
+		var labels := label_layout(positions, font)
+		for base: Dictionary in panel.doc.data.bases:
+			var spot: Rect2 = labels[base.id]
+			var baseline := spot.position + Vector2(0, font.get_ascent(16))
+			draw_string_outline(font, baseline, base.name, 0, -1, 16, 5, Color("#161b22"))
+			draw_string(font, baseline, base.name, 0, -1, 16, Color.WHITE)
+
+	# 名前の札が重ならないよう、下・上・右・左の順に空いている場所へ置く（地図ソフトと同じ考え方）。
+	# 選んでいる拠点を先に置き、どこも空いていなければ下へ段をずらす。
+	func label_layout(positions: Dictionary, font: Font) -> Dictionary:
+		var order: Array = panel.doc.data.bases.duplicate()
+		order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return a.id == panel.selected and b.id != panel.selected)
+		var marks: Array[Rect2] = []
+		for base: Dictionary in order:
+			var point: Vector2 = positions[base.id]
+			marks.append(Rect2(point - Vector2(13, 13), Vector2(26, 26)))
+		var placed: Array[Rect2] = []
+		var result := {}
+		var height := font.get_height(16)
+		for base: Dictionary in order:
+			var point: Vector2 = positions[base.id]
+			var width := font.get_string_size(base.name, 0, -1, 16).x
+			var tries := [Vector2(-width / 2.0, 15), Vector2(-width / 2.0, -15 - height),
+				Vector2(17, -height / 2.0), Vector2(-17 - width, -height / 2.0)]
+			var chosen := Rect2()
+			var found := false
+			for offset: Vector2 in tries:
+				var rect := Rect2(point + offset, Vector2(width, height))
+				if not _hits(rect, placed, marks, point):
+					chosen = rect
+					found = true
+					break
+			if not found:
+				var step := 1
+				chosen = Rect2(point + tries[0], Vector2(width, height))
+				while _hits(chosen, placed, [], point) and step < 8:
+					chosen.position.y = point.y + 15 + height * step
+					step += 1
+			placed.append(chosen)
+			result[base.id] = chosen
+		return result
+
+	func _hits(rect: Rect2, placed: Array[Rect2], marks: Array, own: Vector2) -> bool:
+		var padded := rect.grow(2.0)
+		for other: Rect2 in placed:
+			if padded.intersects(other):
+				return true
+		for mark: Rect2 in marks:
+			if not mark.has_point(own) and padded.intersects(mark):
+				return true
+		return false
 
 
 func _ready() -> void:
@@ -399,14 +448,20 @@ func _refresh() -> void:
 		_inspector.remove_child(child)
 		child.queue_free()
 	var base := doc.get_base(selected)
-	_label(_inspector, "拠点", 21)
+	# 作品全体の設定と、選んだ拠点の設定を分けて見せる。
+	_label(_inspector, "作品", 21)
 	_line("シナリオ名", doc.data.get("name", ""), func(value: String): doc.data.name = value)
+	_inspector.add_child(HSeparator.new())
+	_label(_inspector, "拠点", 21)
 	if base.is_empty():
 		_label(_inspector, "地図の拠点を選ぶ", 16)
 	else:
-		_label(_inspector, base.id, 15)
+		var id_label := _label(_inspector, "ID：" + String(base.id), 13)
+		id_label.name = "StrategyBaseId"
+		id_label.modulate = Color(1, 1, 1, 0.55)
+		id_label.tooltip_text = "保存やイベントで使う名前です。表示には使いません。"
 		_line("名前", base.name, func(value: String): base.name = value)
-		_line("地方", String(base.get("region", "")), func(value: String): base.region = value)
+		_region_field(base)
 		_options("形", {"castle": "城", "fort": "砦", "town": "町", "village": "村"},
 			String(base.get("kind", "town")), func(value: String): base.kind = value)
 		var owners := {"": "なし"}
@@ -468,6 +523,49 @@ func _battle_switch_settings(base: Dictionary) -> void:
 	_battle_switch_picker = _button(_inspector, "切替先の地図を選ぶ…",
 		_choose_battle_map.bind(base, current, slot))
 	_battle_switch_picker.name = &"StrategyBattleSwitchMapPicker"
+
+
+# 地方は、ほかの拠点で使っている地方から選べる。新しい地方は名前を打てば作れる。
+func _region_field(base: Dictionary) -> void:
+	_label(_inspector, "地方", 15)
+	var row := HBoxContainer.new()
+	var field := LineEdit.new()
+	field.name = "StrategyBaseRegion"
+	field.text = String(base.get("region", ""))
+	field.placeholder_text = "新しい地方の名前"
+	field.tooltip_text = "同じ地方の拠点は、天気などを共有します。"
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	field.text_changed.connect(func(text: String):
+		base.region = text
+		mark_dirty())
+	row.add_child(field)
+	var picker := MenuButton.new()
+	picker.name = "StrategyBaseRegionPicker"
+	picker.text = "選ぶ ▾"
+	picker.flat = false
+	picker.tooltip_text = "ほかの拠点で使っている地方から選びます。"
+	var regions: Array[String] = []
+	for other: Dictionary in doc.data.bases:
+		var region := String(other.get("region", "")).strip_edges()
+		if not region.is_empty() and region not in regions:
+			regions.append(region)
+	regions.sort()
+	var popup := picker.get_popup()
+	for region in regions:
+		var count := 0
+		for other: Dictionary in doc.data.bases:
+			if String(other.get("region", "")) == region:
+				count += 1
+		popup.add_item("%s（%d 拠点）" % [region, count])
+		popup.set_item_metadata(popup.item_count - 1, region)
+	picker.disabled = regions.is_empty()
+	popup.index_pressed.connect(func(index: int):
+		var region: String = popup.get_item_metadata(index)
+		field.text = region
+		base.region = region
+		mark_dirty())
+	row.add_child(picker)
+	_inspector.add_child(row)
 
 
 func _line(title: String, value: String, change: Callable) -> void:
