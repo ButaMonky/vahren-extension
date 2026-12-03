@@ -1,0 +1,73 @@
+# 戦闘の演出トラックで参照する台本と素材を扱う。描画は戦略イベントと共通。
+extends RefCounted
+
+const Rig := preload("res://scripts/motion_rig.gd")
+const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
+const STRATEGY_SOURCE := "res://data/strategy/scenario.json"
+
+
+# 演出から、地図と一緒に運ぶ画像・音・動きの場所を取り出す。
+static func change_sources(shot: Dictionary, change: Callable) -> void:
+	for track: Variant in shot.get("tracks", []):
+		if not track is Dictionary:
+			continue
+		var path: Variant = track.get("source")
+		if not path is String or path.is_empty():
+			continue
+		match track.get("kind", ""):
+			"background":
+				track.source = change.call(path, "image")
+			"portrait":
+				track.source = change.call(path, "rig" if path.get_extension().to_lower() == "json" else "image")
+			"audio":
+				track.source = change.call(path, "audio")
+
+
+# 戦略の場面を複製し、地図をどこに保存しても参照先が変わらない形にする。
+static func copy_shot(shot: Dictionary, scenario_path: String) -> Dictionary:
+	var copied := shot.duplicate(true)
+	change_sources(copied, func(path: String, _kind: String) -> String:
+		var source := Rig.image_path(scenario_path, path)
+		return source if FileAccess.file_exists(source) else Rig.image_path(STRATEGY_SOURCE, path))
+	return copied
+
+
+static func map_shots(map: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var scripts: Variant = map.get("gimmick_scripts", {})
+	if not scripts is Dictionary:
+		return result
+	for definition: Variant in scripts.values():
+		if not definition is Dictionary or not definition.get("tracks", []) is Array:
+			continue
+		for track: Variant in definition.get("tracks", []):
+			if track is Dictionary and track.get("type") == "cutscene" and track.get("shot") is Dictionary \
+					and not track.shot.is_empty():
+				result.append(track.shot)
+	return result
+
+
+# 作品内の地図は、同じフォルダーにある素材だけを ./名前 で指す。
+# 絶対参照・ゲーム本体の参照は、通常の編集ファイルで従来どおり使う。
+static func resolve_map(map: Dictionary, map_path: String) -> Dictionary:
+	var result := {"relative": false, "problem": ""}
+	var folder := map_path.get_base_dir()
+	for shot: Dictionary in map_shots(map):
+		change_sources(shot, func(path: String, _kind: String) -> String:
+			if not path.begins_with("./"):
+				return path
+			result.relative = true
+			var leaf := path.trim_prefix("./")
+			if leaf != leaf.get_file() or leaf in [".", ".."] or not leaf.is_valid_filename():
+				result.problem = "戦闘の演出素材の場所が正しくありません：" + path
+				return ""
+			var resolved := folder.path_join(leaf)
+			if not FileAccess.file_exists(resolved):
+				result.problem = "戦闘の演出素材が見つかりません：" + resolved
+			return resolved)
+	return result
+
+
+# トラックを表示する前に、共通の演出の形式を確かめる。
+static func playable(shot: Variant) -> bool:
+	return shot is Dictionary and not shot.is_empty() and Cuts.validate(shot).is_empty()

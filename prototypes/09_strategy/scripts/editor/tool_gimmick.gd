@@ -10,6 +10,8 @@ const Schema := preload("res://scripts/editor/gimmick_schema.gd")
 const TimelineView := preload("res://scripts/editor/timeline_view.gd")
 const GimmickRunner := preload("res://scripts/gimmick_runner.gd")
 const GimmickView := preload("res://scripts/gimmick_view.gd")
+const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
+const ScenarioDocument := preload("res://scripts/strategy/scenario_authoring.gd")
 const RATE := 30
 
 var doc_i := 0                  # 編集中の台本（editor.gimmick_docs の番号）
@@ -516,6 +518,62 @@ func _build_props() -> void:
 	_props.add_child(editor.make_note(Schema.info(String(tr["type"]))[3]))
 	for f in Schema.fields(String(tr["type"])):
 		_add_field(tr, f)
+	if tr["type"] == "cutscene":
+		_props.add_child(editor.make_note(String(tr.get("shot_name", "演出を選んでください。"))))
+		_props.add_child(editor._button("演出を読み込む…", _choose_cutscene_file.bind(tr)))
+
+
+# すでに保存した戦略作品を選び、そこにある演出を地図へ取り込む。
+func _choose_cutscene_file(track: Dictionary) -> void:
+	var chooser := FileDialog.new()
+	chooser.title = "戦略シナリオを選ぶ"
+	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	chooser.access = FileDialog.ACCESS_FILESYSTEM
+	chooser.filters = PackedStringArray(["*.json ; 戦略シナリオ"])
+	chooser.file_selected.connect(func(path: String) -> void:
+		chooser.queue_free()
+		await editor.get_tree().process_frame
+		_choose_cutscene(path, track))
+	chooser.canceled.connect(chooser.queue_free)
+	editor._ui.add_child(chooser)
+	chooser.popup_centered(Vector2i(780, 550))
+
+
+func _choose_cutscene(path: String, track: Dictionary) -> void:
+	var source := ScenarioDocument.new()
+	if source.open(path) != OK:
+		editor._message("戦略シナリオを開けませんでした：" + source.problem)
+		return
+	var clips: Array[Dictionary] = []
+	for event: Dictionary in source.data.get("events", []):
+		for node: Dictionary in event.get("nodes", []):
+			if node.kind == "shot":
+				clips.append({"name": "%s ／ %s" % [event.get("name", event.id), node.get("title", node.id)], "shot": node.shot})
+	if clips.is_empty():
+		editor._message("この作品には演出の場面がありません。")
+		return
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "戦闘で使う演出"
+	dialog.ok_button_text = "取り込む"
+	var options := OptionButton.new()
+	options.name = "BattleCutsceneChoice"
+	options.custom_minimum_size.x = 410
+	for clip: Dictionary in clips:
+		options.add_item(clip.name)
+	dialog.add_child(options)
+	dialog.confirmed.connect(func() -> void:
+		if tracks().has(track):
+			var chosen: Dictionary = clips[options.selected]
+			edit_begin()
+			track.shot = BattleCutscene.copy_shot(chosen.shot, path)
+			track.shot_name = chosen.name
+			editor.end_meta_edit()
+			changed()
+			_build_props()
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	editor._ui.add_child(dialog)
+	dialog.popup_centered()
 
 
 func _set_field(tr: Dictionary, k: String, v) -> void:
@@ -905,7 +963,7 @@ func process(delta: float) -> void:
 				elif next >= bounds.y: next = bounds.x + fmod(next - bounds.x, bounds.y - bounds.x)
 		seek(next)
 	elif _preview and _gv != null:
-		_gv.update(time, delta)
+		_gv.update(time, delta, false)
 	if _time_label != null:
 		var clock := "戦闘" if ensemble_preview else "台本"
 		_time_label.text = "%s %.2f 秒%s" % [clock, time, "（再生中）" if playing else ("（止めている）" if _preview else "")]
@@ -941,7 +999,7 @@ func seek(t: float) -> void:
 		return
 	_advance_preview(target)
 	if _gv != null:
-		_gv.update(time, maxf(0.0, time - prev))
+		_gv.update(time, maxf(0.0, time - prev), playing)
 	_redraw()
 
 
@@ -984,6 +1042,7 @@ func _reset_preview_view() -> void:
 		editor.remove_child(previous)
 		previous.queue_free()
 	_gv.show_map_sprites = not editor.split_view.enabled
+	_gv.cutscene_preview_space = editor.split_view.space
 	editor.add_child(_gv)
 	_gv.setup(editor.view, editor.camera, _preview_runner)
 	# 0 秒に置いた変化も最初のコマから表示する。
@@ -1025,7 +1084,7 @@ func _restart_at(t: float, tracks_changed := false) -> void:
 	time = t
 	_advance_preview(roundi(time * _preview_runner.rate))
 	if _gv != null:
-		_gv.update(time, 0.0)
+		_gv.update(time, 0.0, playing)
 	_redraw()
 
 
