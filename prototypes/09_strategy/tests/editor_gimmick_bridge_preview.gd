@@ -1,12 +1,15 @@
 # 作成画面で橋の崩落を前後に動かし、二画面と保存用の地図を確かめる。
 extends "res://tests/editor_split_overlays.gd"
 
+const OldWater := preload("res://tests/support/legacy_water.gd")
+
 const Schema := preload("res://scripts/editor/gimmick_schema.gd")
 
 
 func _initialize() -> void:
 	await launch()
 	ed._open_path("res://data/maps/town_workshop.json")
+	OldWater.block_on_map(ed.map)
 	ed.set_mode("gimmick")
 	ed.split_view.restore({"enabled": true, "active": "iso", "linked": false, "ratio": 0.43,
 		"centers": {"top": Vector2(23,14), "iso": Vector2(23,14)},

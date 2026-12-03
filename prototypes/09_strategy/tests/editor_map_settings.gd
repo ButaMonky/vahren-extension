@@ -3,6 +3,8 @@
 # 全部通れば最後に「地図の設定と検査の試験：成功 N、失敗 0」と出て、終了コード 0。
 extends SceneTree
 
+const OldWater := preload("res://tests/support/legacy_water.gd")
+
 const MapCheck := preload("res://scripts/map_check.gd")
 const MapPanel := preload("res://scripts/editor/panel_map.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
@@ -34,6 +36,7 @@ func _initialize() -> void:
 	for k in 3:
 		await process_frame
 	ed.replace_map(ed.BattleMap.blank_dict(20, 12), false)
+	OldWater.block_on_map(ed.map)
 	var m = ed.map
 
 	# ---- つながり ----

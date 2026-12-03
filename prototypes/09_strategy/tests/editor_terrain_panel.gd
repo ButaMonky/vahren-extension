@@ -3,6 +3,8 @@
 # 全部通れば最後に「地形の種類パネルの試験：成功 N、失敗 0」と出て、終了コード 0。
 extends SceneTree
 
+const OldWater := preload("res://tests/support/legacy_water.gd")
+
 const EffectData := preload("res://scripts/effect_data.gd")
 const TerrainPanel := preload("res://scripts/editor/panel_terrain_types.gd")
 
@@ -24,6 +26,8 @@ func _initialize() -> void:
 	root.add_child(ed)
 	for k in 3:
 		await process_frame
+	OldWater.block_in_catalog(ed.common_terrain_defs)
+	ed.refresh_world_terrains()
 	var p = TerrainPanel.new()
 	p.editor = ed
 	check("タブの名前", p.title, "地形の種類")

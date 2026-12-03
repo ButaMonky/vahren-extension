@@ -2,6 +2,8 @@
 # 使い方（コマンドで）：godot --headless --path . --script res://tests/check_determinism.gd
 extends SceneTree
 
+const OldWater := preload("res://tests/support/legacy_water.gd")
+
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleMap := preload("res://scripts/battle_map.gd")
 const BattleSim := preload("res://scripts/battle_sim.gd")
@@ -32,6 +34,7 @@ func run(data: Dictionary, p_seed: int):
 
 func _init() -> void:
 	var data := DataLoader.load_all()
+	OldWater.block_in_catalog(data.terrains)
 	var a = run(data, 12345)
 	var b = run(data, 12345)
 	var c = run(data, 999)

@@ -2,6 +2,8 @@
 # さらに小さい地図で実際の台本を動かし、景観物が傷つき、燃え、壊れる順を調べる。
 extends SceneTree
 
+const OldWater := preload("res://tests/support/legacy_water.gd")
+
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleMap := preload("res://scripts/battle_map.gd")
 const BattleSim := preload("res://scripts/battle_sim.gd")
@@ -118,6 +120,7 @@ func fire_test(data: Dictionary) -> void:
 # 個別の戦闘試験と、旧版の決着との照合をまとめる。
 func _init() -> void:
 	var data := DataLoader.load_all()
+	OldWater.block_in_catalog(data.terrains)
 	var baseline := valley(data, 0)
 	check(baseline[0] == 342 and baseline.slice(2) == [1, 2942, 0, 34, "cb28a9fe94cc8b20"], "同梱の谷の従来の決着")
 	check(valley(data, 1) == baseline, "木 1 本で登録数・生存・決着・照合値が一致")

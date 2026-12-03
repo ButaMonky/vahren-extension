@@ -1,6 +1,8 @@
 # 画面なしで攻城戦を回し、体力のある物（城門・世界樹など）の状態の移り変わりを表示する
 extends SceneTree
 
+const OldWater := preload("res://tests/support/legacy_water.gd")
+
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleMap := preload("res://scripts/battle_map.gd")
 const BattleSim := preload("res://scripts/battle_sim.gd")
@@ -8,6 +10,7 @@ const BattleSim := preload("res://scripts/battle_sim.gd")
 
 func _init() -> void:
 	var data := DataLoader.load_all()
+	OldWater.block_in_catalog(data.terrains)
 	var m := BattleMap.new()
 	m.setup(data["map"], data["terrains"], data["rules"], data["objects"])
 	var sim := BattleSim.new()
