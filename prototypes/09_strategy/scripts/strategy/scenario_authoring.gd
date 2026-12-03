@@ -301,6 +301,9 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 		var effect: Variant = skill.get("on_hit_effect", "")
 		if effect is String and not effect.is_empty() and not Skill.ON_HIT_EFFECTS.has(effect) and float(effects.get(effect, {}).get("duration_sec", 0.0)) <= 0.0:
 			return "戦闘の技「%s」で使う効果「%s」の定義と続く秒を確認してください。" % [id, effect]
+		var followup_problem := Skill.impact_followup_problem(skill, skills, effects)
+		if not followup_problem.is_empty():
+			return "戦闘の技「%s」　%s" % [id, followup_problem]
 		if not Skill.valid(skill, effects):
 			return "戦闘の技「%s」の名前・射程・発動条件を確認してください。" % id
 		if skill.kind == "summon_wave" and not Skill.summon_unit_exists(skill.unit, unit_defs):
