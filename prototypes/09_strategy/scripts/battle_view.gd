@@ -741,6 +741,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_terrain_windowed = windowed_terrain and maxi(bg_size.x, bg_size.y) > FULL_SURFACE_LIMIT
 	_terrain_window = Rect2() if _terrain_windowed else Rect2(Vector2.ZERO, Vector2(bg_size))
 	renderer.windowed_chunks = _terrain_windowed
+	renderer.surface_height_ceiling = maxh
 	renderer.setup(sim.map, ts, int(sim.rules["max_step"]))
 	renderer.collect_waterfalls(off)
 	# 背景は地形や表示範囲が変わったときだけ描き、カメラからは画像として参照する。
@@ -951,8 +952,8 @@ func _update_terrain_window() -> void:
 	var size := (padded.size / SURFACE_ALIGN).ceil() * SURFACE_ALIGN
 	var origin := (padded.get_center() - size * 0.5).floor()
 	_terrain_window = Rect2(origin, size)
-	if renderer.prepare_surface(_terrain_window, off):
-		_add_statics()
+	renderer.prepare_surface(_terrain_window, off)
+	_add_statics()
 	_bg_display.position = origin
 	_bg_full.position = -origin
 	_depth_full.position = -origin
@@ -1268,9 +1269,18 @@ func _add_statics() -> void:
 	for d in renderer.decos:
 		var info: Dictionary = ts.decos[d["id"]]
 		var p: Vector2 = d["pos"]
-		var at: Vector2 = world(p.x, p.y, renderer.ground_at(p.x, p.y)) - info["foot"]
-		if _terrain_windowed and not _terrain_window.intersects(Rect2(at, Vector2(info.image.get_size()))):
-			continue
+		var at: Vector2
+		if _terrain_windowed:
+			# 地面の角と素材が同じ飾りは、窓が移るたびに投影し直さない。
+			if not d.has("screen_rect"):
+				var top_left: Vector2 = world(p.x, p.y, renderer.ground_at(p.x, p.y)) - info["foot"]
+				d["screen_rect"] = Rect2(top_left, Vector2(info.image.get_size()))
+			var rect: Rect2 = d["screen_rect"]
+			if not _terrain_window.intersects(rect):
+				continue
+			at = rect.position
+		else:
+			at = world(p.x, p.y, renderer.ground_at(p.x, p.y)) - info["foot"]
 		batcher.add_static(_kind_of[_deco_slot[d["id"]]], at, p.x + p.y, 0.3)
 	for ob in sim.map.objects:
 		if ob.def.get("decal", false): continue
@@ -1746,6 +1756,8 @@ func rebuild_batch() -> void:
 func ground_corners(r: Rect2i) -> PackedFloat32Array:
 	var c: PackedFloat32Array = renderer.native.corners_rect(r)
 	var m = sim.map
+	if _terrain_windowed and r.get_area() >= 4096 and m.obj_add.count(0) == m.obj_add.size():
+		return c
 	var k := 0
 	for y in range(r.position.y, r.end.y):
 		for x in range(r.position.x, r.end.x):
@@ -1942,6 +1954,9 @@ func _apply_terrain_changes() -> void:
 	var before := renderer.screen_rect(b.grow(2).intersection(all), off)
 	var tq := Time.get_ticks_usec()
 	var r2 := renderer.update_cells(cells)
+	if _terrain_windowed and _terrain_window.has_area():
+		# 新しい高台が窓に届くと、これまでより遠くの色素材が必要になる。
+		renderer.prepare_surface(_terrain_window, off)
 	var t_upd := (Time.get_ticks_usec() - tq) / 1000.0
 	if _area_burst_layer != null:
 		_area_burst_layer.ground_changed(r2)
