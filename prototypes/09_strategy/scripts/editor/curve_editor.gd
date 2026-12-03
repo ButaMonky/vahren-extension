@@ -1,5 +1,7 @@
 extends VBoxContainer
 signal changed
+
+const NO_POINT := Vector2i(-1, 0)
 var curve := preload("repeat_curve.gd").new()
 var histogram := PackedInt32Array()
 var readout:=Label.new()
@@ -16,6 +18,8 @@ var lane_press: InputEventMouseButton
 var press_area := Rect2()
 var click_timer: Timer
 var last_single := {}
+var show_point_cursor := false
+var _pointer_target := NO_POINT
 
 func _ready() -> void:
 	canvas.custom_minimum_size=Vector2(256,132 if tracks!=null else 144)
@@ -23,6 +27,9 @@ func _ready() -> void:
 	add_child(canvas)
 	canvas.draw.connect(_draw_chart)
 	canvas.gui_input.connect(_input_chart)
+	if show_point_cursor:
+		canvas.mouse_exited.connect(_leave_plot)
+		canvas.visibility_changed.connect(_reset_plot_cursor)
 	add_child(readout)
 	var bar:=HBoxContainer.new()
 	add_child(bar)
@@ -151,8 +158,81 @@ func _draw_edit_points() -> void:
 		canvas.draw_line(_pos(curve.nodes[i]),end,Color.GOLD);canvas.draw_circle(end,4,Color.GOLD)
 	for p in curve.nodes:
 		canvas.draw_circle(_pos(p),4,tracks.active_color() if tracks!=null else Color.SKY_BLUE)
+	if _pointer_target.x >= 0 and _pointer_target.x < curve.nodes.size():
+		var point := curve.nodes[_pointer_target.x] if _pointer_target.y == 0 else curve.control(_pointer_target.x, _pointer_target.y)
+		canvas.draw_arc(_pos(point), 6.5, 0, TAU, 24, Color.WHITE, 1.5, true)
 
+# ホバーとクリックに同じ当たり判定を使い、重なった取っ手と点でも表示と操作を合わせる。
+func _target_at(position: Vector2, include_handles: bool) -> Vector2i:
+	var count := curve.nodes.size()
+	if include_handles:
+		if selected >= 0 and selected < count:
+			for side: int in [-1, 1]:
+				if selected + side >= 0 and selected + side < count and _pos(curve.control(selected, side)).distance_to(position) < 7:
+					return Vector2i(selected, side)
+		if count > 1:
+			for index: int in [0, count - 1]:
+				var side := 1 if index == 0 else -1
+				if _pos(curve.control(index, side)).distance_to(position) < 7:
+					return Vector2i(index, side)
+	for index in count:
+		if _pos(curve.nodes[index]).distance_to(position) < 9:
+			return Vector2i(index, 0)
+	return NO_POINT
+
+# 入力によって変わった点の位置と持ち手を、同じイベントでカーソルへ反映する。
 func _input_chart(ev: InputEvent) -> void:
+	_handle_chart_input(ev)
+	if not show_point_cursor or not ev is InputEventMouse:
+		return
+	var left_held: bool = (ev.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0
+	if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
+		left_held = ev.pressed
+	_update_plot_cursor(ev.position, left_held)
+
+# 比較中は編集中の段だけが対象。離したあとはポインターの位置から判定し直す。
+func _update_plot_cursor(position: Vector2, left_held: bool) -> void:
+	if left_held and dragging and selected >= 0:
+		_show_plot_cursor(Vector2i(selected, drag_part), true)
+		return
+	if left_held and lane_press != null:
+		_show_plot_cursor(_target_at(lane_press.position, true), true)
+		return
+	if tracks != null:
+		var limits: Vector2 = tracks.range_for(self)
+		if tracks.id_for(self) != tracks.active_id or tracks.section_shown or is_equal_approx(limits.x, limits.y):
+			_reset_plot_cursor()
+			return
+		var area := plot_rect()
+		if tracks.compare.button_pressed and (position.y < area.position.y or position.y > area.end.y):
+			_reset_plot_cursor()
+			return
+		if not area.grow(4).has_point(position):
+			_reset_plot_cursor()
+			return
+	if not Rect2(Vector2.ZERO, canvas.size).has_point(position):
+		_reset_plot_cursor()
+		return
+	_show_plot_cursor(_target_at(position, true), false)
+
+func _show_plot_cursor(target: Vector2i, held: bool) -> void:
+	var shape := Control.CURSOR_ARROW
+	if target.x >= 0:
+		shape = Control.CURSOR_DRAG if held else Control.CURSOR_MOVE
+	if canvas.mouse_default_cursor_shape != shape:
+		canvas.mouse_default_cursor_shape = shape
+	if _pointer_target != target:
+		_pointer_target = target
+		canvas.queue_redraw()
+
+func _reset_plot_cursor() -> void:
+	_show_plot_cursor(NO_POINT, false)
+
+func _leave_plot() -> void:
+	if not dragging:
+		_reset_plot_cursor()
+
+func _handle_chart_input(ev: InputEvent) -> void:
 	var area:=plot_rect()
 	if tracks!=null:
 		if tracks.id_for(self)!=tracks.active_id or tracks.section_shown:return
@@ -236,20 +316,11 @@ func _edit_chart(ev: InputEvent,area: Rect2, adjust_input:=true) -> void:
 			dragging=false
 			return
 		dragging=ev.button_index==MOUSE_BUTTON_LEFT
-		drag_part=0
-		if dragging and selected>=0 and selected<pts.size():
-			for side in [-1,1]:
-				if selected+side>=0 and selected+side<pts.size() and _pos(curve.control(selected,side)).distance_to(ev.position)<7:
-					drag_part=side;return
-		if dragging and pts.size()>1:
-			for i in [0,pts.size()-1]:
-				var side:=1 if i==0 else -1
-				if _pos(curve.control(i,side)).distance_to(ev.position)<7:selected=i;drag_part=side;return
-		selected=-1
-		for i in pts.size():
-			if _pos(pts[i]).distance_to(ev.position)<9:
-				selected=i
-				break
+		var target := _target_at(ev.position, dragging)
+		selected = target.x
+		drag_part = target.y
+		if drag_part != 0:
+			return
 		if ev.button_index==MOUSE_BUTTON_RIGHT:
 			if selected>0 and selected<pts.size()-1:
 				pts.remove_at(selected)
