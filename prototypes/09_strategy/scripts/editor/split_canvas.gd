@@ -31,6 +31,10 @@ var _selected_texture: ImageTexture
 var _show_selection := false
 var _selection_bounds := Rect2i()
 var _objects_key := []
+var _object_runs: Array[Node2D] = []
+var _animated_objects: Array[Dictionary] = []
+var _scenery_frames := PackedStringArray()
+var _animated_scenery: Array[Dictionary] = []
 var _outline_zoom := 0.0
 var _outline_points := PackedVector2Array()
 var _brush_key := []
@@ -387,6 +391,19 @@ func _sync_objects() -> void:
 		_objects_key = key
 		if projection == "top":
 			_build_object_outlines()
+		_build_animated_objects()
+	for row: Dictionary in _animated_objects:
+		var frame_key: String = editor.view.ob_key(row.object)
+		if frame_key != row.key:
+			row.key = frame_key
+			row.canvas.queue_redraw()
+	if not _animated_scenery.is_empty():
+		var frames := PackedStringArray()
+		for ob: Dictionary in _animated_scenery:
+			frames.append(editor.view.ob_key(ob))
+		if frames != _scenery_frames:
+			_scenery_frames = frames
+			_auto_layer._fixed.queue_redraw()
 	# 真上の線幅はズームしても画面の1ピクセルに揃える。
 	if changed or (projection == "top" and _outline_zoom != zoom_value):
 		_outline_zoom = zoom_value
@@ -408,6 +425,56 @@ func _build_object_outlines() -> void:
 	_outline_points = points
 
 
+# 動く物だけに個別の描画面を持たせる。斜めの静止絵は、前後順を守って間のまとまりに置く。
+func _build_animated_objects() -> void:
+	for canvas: Node2D in _object_runs:
+		_placed_objects.remove_child(canvas)
+		canvas.queue_free()
+	_object_runs.clear()
+	_animated_objects.clear()
+	_animated_scenery.clear()
+	_scenery_frames.clear()
+	if editor.view._loop_clips.is_empty():
+		return
+	var has_regular := false
+	for ob: Dictionary in map.objects:
+		if not editor.view.object_loop_active(ob): continue
+		if ob.def.get("scenery", false):
+			_animated_scenery.append(ob)
+		else:
+			has_regular = true
+			if projection == "top":
+				_add_object_run([ob], true)
+	if not has_regular or projection == "top":
+		return
+	var still: Array = []
+	for ob: Dictionary in _objects_by_depth():
+		if editor.view.object_loop_active(ob):
+			if not still.is_empty():
+				_add_object_run(still, false)
+				still = []
+			_add_object_run([ob], true)
+		else:
+			still.append(ob)
+	if not still.is_empty(): _add_object_run(still, false)
+
+
+func _add_object_run(objects: Array, animates: bool) -> void:
+	var canvas := Node2D.new()
+	canvas.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_placed_objects.add_child(canvas)
+	_object_runs.append(canvas)
+	canvas.draw.connect(_draw_object_run.bind(canvas, objects))
+	if animates:
+		_animated_objects.append({"canvas": canvas, "object": objects[0], "key": ""})
+
+
+func _objects_by_depth() -> Array:
+	var objects: Array = map.objects.duplicate()
+	objects.sort_custom(func(a, b): return editor.view.object_depth_order(a) < editor.view.object_depth_order(b))
+	return objects.filter(func(ob: Dictionary) -> bool: return not ob.def.get("scenery", false))
+
+
 # 斜めでは元の足元、回転・倍率、素材と前後順を使い、画面端は親の切り抜きに任せる。
 func _draw_objects() -> void:
 	if editor == null or map == null or _objects_key.is_empty():
@@ -416,11 +483,12 @@ func _draw_objects() -> void:
 		if not _outline_points.is_empty():
 			_placed_objects.draw_multiline(_outline_points, OBJECT_EDGE_COLOR, 1.0 / _outline_zoom)
 		return
-	var sorted: Array = map.objects.duplicate()
-	sorted.sort_custom(func(a, b): return editor.view.object_depth_order(a) < editor.view.object_depth_order(b))
-	for ob: Dictionary in sorted:
-		if ob.def.get("scenery", false):
-			continue
+	if _object_runs.is_empty():
+		_draw_object_run(_placed_objects, _objects_by_depth())
+
+
+func _draw_object_run(canvas: CanvasItem, objects: Array) -> void:
+	for ob: Dictionary in objects:
 		var anchor: Array = ob.def.get("anchor", [0.5, 0.5])
 		var posed := ob.has("prefab_pose")
 		var point: Vector2 = map.object_plane_anchor(ob) if posed else Vector2(
@@ -428,7 +496,8 @@ func _draw_objects() -> void:
 		var elevation := _height(point) + float(ob.get("base", 0))
 		if posed:
 			elevation = editor.view.renderer.ground_at(point.x, point.y) + float(ob.get("base", 0)) + map.object_lift(ob)
-		editor.view.draw_projected_object(_placed_objects, ob, _world(point, elevation), 1.0)
+		var cell_size: int = editor.TOP_CELL if projection == "top" else 0
+		editor.view.draw_projected_object(canvas, ob, _world(point, elevation), 1.0, cell_size)
 
 
 # 選択していない画面の筆先は水色にする。左右で同じ実効サイズと対称位置を表示する。

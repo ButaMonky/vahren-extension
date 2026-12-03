@@ -8,6 +8,7 @@ const Canvas := preload("cutscene_canvas.gd")
 const Cuts := preload("cutscene_sample.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
+const ObjectLoops := preload("res://scripts/object_loop_assets.gd")
 const FILE_NAME := "シナリオ.json"
 const PREFIX := "./assets/"
 const WORK_ID := "portable_work_id"
@@ -170,6 +171,15 @@ static func _collect_map_missing(out: Array[Dictionary], base_ref: Dictionary, p
 			issue.path = missing.path
 			issue.label = "%s／%s" % [base_ref.label, missing.message]
 			_add_missing(out, issue, root)
+		for missing: Dictionary in ObjectLoops.read_map(model, path).issues:
+			var issue := base_ref.duplicate()
+			issue.route = "repair_embedded"
+			issue.map_path = path
+			issue.slot = "%s/object_loop/%s/%s" % [base_ref.slot, missing.id, missing.clip]
+			issue.kind = "map"
+			issue.path = path
+			issue.label = "%s／%s" % [base_ref.label, missing.message]
+			_add_missing(out, issue, root)
 	for ref: Dictionary in _embedded_fields(path, base_ref):
 		var source := _embedded_source(path, ref.path)
 		if not _exists(source, ref.kind):
@@ -250,7 +260,7 @@ func replace_missing(data: Dictionary, root: String, issue: Dictionary, replacem
 		problem = "欠落一覧を開き直し、修復する欄を選んでください。"
 		return false
 	if selected.route == "repair_embedded":
-		problem = "この素材は戦闘地図に埋め込まれています。地図のギミックにある使用箇所を確認してください。"
+		problem = "この素材は戦闘地図に埋め込まれています。地図の使用箇所を確認して書き出し直してください。"
 		return false
 	var stored := ProjectSettings.localize_path(ProjectSettings.globalize_path(replacement).simplify_path())
 	problem = replacement_problem(selected.kind, stored)
@@ -530,7 +540,7 @@ func _pack_external(path: String, kind: String) -> String:
 		if kind == "map":
 			var source := Loader.battle_map_path(path)
 			var model: Variant = JSON.parse_string(FileAccess.get_file_as_string(source)) if FileAccess.file_exists(source) else null
-			if model is Dictionary and GimmickSprites.has_references(model):
+			if model is Dictionary and (GimmickSprites.has_references(model) or ObjectLoops.has_references(model)):
 				return _plan_copy(ProjectSettings.globalize_path(source).simplify_path(), kind)
 		return path
 	return _plan_copy(ProjectSettings.globalize_path(path).simplify_path(), kind)
@@ -583,21 +593,27 @@ func _pack_battle_map(path: String, entry: Dictionary) -> void:
 	if not sprites.problem.is_empty():
 		problem = sprites.problem
 		return
-	for filename: String in sprites.sheets:
-		var key := "gimmick_sprite|" + filename
+	var loops := ObjectLoops.plan_map(map, path)
+	if not loops.problem.is_empty():
+		problem = loops.problem
+		return
+	var sheets: Dictionary = sprites.sheets
+	sheets.merge(loops.sheets)
+	for filename: String in sheets:
+		var key := "map_sprite|" + filename
 		var relative := PREFIX + filename
 		if _copies.has(key):
 			continue
 		if _reserved.has(relative):
-			if FileAccess.get_file_as_bytes(_reserved[relative].source) != sprites.sheets[filename]:
+			if FileAccess.get_file_as_bytes(_reserved[relative].source) != sheets[filename]:
 				problem = "既存の同梱素材と名前が重複しています：" + filename
 				return
 			continue
-		var sprite := {"source": filename, "relative": relative, "sprite_bytes": sprites.sheets[filename]}
+		var sprite := {"source": filename, "relative": relative, "sprite_bytes": sheets[filename]}
 		_copies[key] = sprite
 		_reserved[relative] = sprite
 	if shots.is_empty():
-		if sprites.changed:
+		if sprites.changed or loops.changed:
 			entry.map = map
 		return
 	var resolved := BattleCutscene.resolve_map(map, path)
@@ -678,7 +694,9 @@ func _check_battle_map(path: String, allow_missing := false, check_header := fal
 		return
 	if not map is Dictionary:
 		return
-	for issue: Dictionary in GimmickSprites.issues(map, path):
+	var issues := GimmickSprites.issues(map, path)
+	issues.append_array(ObjectLoops.read_map(map, path).issues)
+	for issue: Dictionary in issues:
 		if issue.unsafe or not allow_missing:
 			problem = issue.message
 			return

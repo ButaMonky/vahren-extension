@@ -16,6 +16,7 @@ var cover := {}                      # マス番号 → 地面にかぶせる地
 var side := {}                       # マス番号 → 崖の縦の面に描く地形
 var heights := PackedInt32Array()    # マスごとの高さ（0〜255）
 const Footprint := preload("res://scripts/map_footprint.gd")
+const ObjectLoops := preload("res://scripts/object_loop_assets.gd")
 var void_cells := PackedByteArray()
 var borders:=preload("map_borders.gd").new()
 var visual_threshold:=6
@@ -59,6 +60,11 @@ var common_terrain_defs := {}        # 別世界への地図切り替えでは�
 var terrain_library_root := preload("library.gd").ROOT
 var terrain_aliases := {}            # 開いた世界で過去に変更した地形IDと現在のID
 var terrain_defs := {}               # 地形IDごとの定義（terrains.json）
+var common_object_defs := {}         # 別の地図へ移るときに地図固有の同梱物を引き継がない
+var _object_loop_bundle: Variant
+var _object_loop_origin := ""
+var object_loop_clips := {}
+var object_loop_issues: Array = []
 var object_defs := {}                # オブジェクトIDごとの定義（素材ライブラリの library.json）
 var rules := {}
 
@@ -82,7 +88,9 @@ func setup(m: Dictionary, p_terrain_defs: Dictionary, p_rules: Dictionary, p_obj
 	variation_seed = int(m.get("variation_seed", 0))
 	terrain_library_root=library_root
 	common_terrain_defs = EffectData.terrains_v2(p_terrain_defs)
-	object_defs = p_object_defs
+	_object_loop_bundle = m.get(ObjectLoops.FIELD)
+	_object_loop_origin = String(m.get(ObjectLoops.ORIGIN, ""))
+	set_object_definitions(p_object_defs, m)
 	rules = p_rules
 	if String(m.get("format", "")) != FORMAT:
 		push_error("地図ファイルではありません（format が %s ではない）" % FORMAT)
@@ -1120,6 +1128,29 @@ func object_by_event_name(event_name: String) -> Dictionary:
 	return found
 
 
+# 素材を読み直す時は、地面の大きな配列を書き出さずに配置IDだけを渡す。
+func object_loop_model() -> Dictionary:
+	if _object_loop_bundle == null:
+		return {}
+	return {ObjectLoops.FIELD: _object_loop_bundle, ObjectLoops.ORIGIN: _object_loop_origin,
+		"name": name, "objects": objects}
+
+
+# 素材台帳を読み直しても、この地図が持つ同名の物とコマを優先する。
+func set_object_definitions(base: Dictionary, model: Dictionary) -> void:
+	common_object_defs = base
+	object_defs = base
+	object_loop_clips.clear()
+	object_loop_issues.clear()
+	if not ObjectLoops.has_references(model):
+		return
+	var resolved := ObjectLoops.read_map(model)
+	object_loop_clips = resolved.clips
+	object_loop_issues = resolved.issues
+	object_defs = base.duplicate()
+	object_defs.merge(resolved.definitions, true)
+
+
 func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 	var objs: Array = []
 	for ob in objects:
@@ -1192,6 +1223,9 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 			result[k] = String(get(k))
 	if not gimmick_scripts.is_empty():
 		result["gimmick_scripts"] = gimmick_scripts.duplicate(true)
+	if _object_loop_bundle != null:
+		result[ObjectLoops.FIELD] = _object_loop_bundle.duplicate(true) if _object_loop_bundle is Dictionary else _object_loop_bundle
+		if not _object_loop_origin.is_empty(): result[ObjectLoops.ORIGIN] = _object_loop_origin
 	if sea!=64: result.sea=sea
 	var overrides:=borders.export_at(width,Vector2i(width,height))
 	if not overrides.is_empty(): result.edges=overrides
@@ -1207,7 +1241,7 @@ func _map_dict(grid: Dictionary, save_holes: bool) -> Dictionary:
 
 # 地図ファイルの文字（行ごとに1行で、人が読みやすい形）
 static func dict_to_text(m: Dictionary) -> String:
-	var keys := ["format", "version", "sea", "void", "edges", "cover", "side", "slope_threshold", "variation_seed", "visual_seed", "variant_pins", "auto_exclusions", "name", "world", "weather", "bgm", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts"]
+	var keys := ["format", "version", "sea", "void", "edges", "cover", "side", "slope_threshold", "variation_seed", "visual_seed", "variant_pins", "auto_exclusions", "name", "world", "weather", "bgm", "size", "terrain_palette", "terrain", "height", "edge", "objects", "points", "areas", "zones", "deploy", "gimmicks", "terrain_overrides", "gimmick_scripts", ObjectLoops.FIELD]
 	var parts: Array[String] = []
 	for k in keys:
 		if not m.has(k):

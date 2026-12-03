@@ -1,5 +1,6 @@
 extends Node
 const Archive:=preload("work_archive.gd")
+const ObjectLoops := preload("res://scripts/object_loop_assets.gd")
 var ed
 var directory:="user://autosave"
 var marker:=""
@@ -85,6 +86,8 @@ func _write(batch: Array,path: String,keep: int) -> bool:
 			if not snap[key].is_empty():model["editor_"+key]=snap[key]
 		var stem: String=snap.id+"-"+str(int(Time.get_unix_time_from_system()*1000))+"-"+str(Time.get_ticks_usec())
 		var dest:=path.path_join(stem+".work.json")
+		if ObjectLoops.has_references(model) and not ObjectLoops.preserve_existing(model, dest).is_empty():
+			return false
 		var temp:=dest+".tmp"
 		var f:=FileAccess.open(temp,FileAccess.WRITE)
 		if not f:return false

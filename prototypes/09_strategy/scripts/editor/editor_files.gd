@@ -1,6 +1,7 @@
 # 最近の地図の一覧と、未保存の地図だけを残す定期バックアップ。
 extends RefCounted
 const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
+const ObjectLoops := preload("res://scripts/object_loop_assets.gd")
 var recent_path := "user://editor_recent.json"
 var backup_dir := "user://editor_backups"
 var paths: Array[String] = []
@@ -26,6 +27,7 @@ static func game_path_for(path: String) -> String:
 func work_text(model: Dictionary = {}) -> String:
 	editor._height_ui.palette.flush_selection()
 	if model.is_empty(): model = editor.map_for_save()
+	model.erase(ObjectLoops.ORIGIN)
 	model.editor_palette_group = editor._height_ui.palette.active_group
 	var area:=preload("../map_footprint.gd").ground_bounds(editor.map)
 	if editor.trim_void and area.size!=Vector2i(editor.map.width,editor.map.height):
@@ -51,6 +53,8 @@ func write_work(path: String) -> String:
 	var model: Dictionary = editor.map_for_save()
 	var plan := GimmickSprites.plan_map(model, "", false, true)
 	var problem: String = plan.problem
+	if problem.is_empty():
+		problem = ObjectLoops.preserve_existing(model, path)
 	if problem.is_empty():
 		problem = GimmickSprites.write_sheets(plan.sheets, path)
 	if problem.is_empty() and not write_text(path, work_text(model)):
