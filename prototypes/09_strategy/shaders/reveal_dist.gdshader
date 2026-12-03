@@ -1,5 +1,5 @@
 // 目印の絵から「いちばん近いユニットまでの距離」を求める（横と縦の2回に分けて調べる）。
-// 出力：r,g = そのユニットの奥行き、b = 距離（目印の絵の画素数 / 255）、a = 1（届く範囲にユニットがいる）
+// 出力：R・G・Aは一番近いユニットの奥行き。Bは距離（目印の絵の画素数 / 255）。
 shader_type canvas_item;
 render_mode blend_disabled, unshaded;
 
@@ -12,7 +12,7 @@ void fragment() {
 	ivec2 sz = textureSize(src, 0);
 	ivec2 p = ivec2(UV * vec2(sz));
 	float best = 1e9;
-	vec2 dep = vec2(0.0);
+	vec3 dep = vec3(0.0);
 	for (int k = -reach; k <= reach; k++) {
 		ivec2 q = horizontal ? p + ivec2(k, 0) : p + ivec2(0, k);
 		if (q.x < 0 || q.y < 0 || q.x >= sz.x || q.y >= sz.y) continue;
@@ -28,8 +28,8 @@ void fragment() {
 		}
 		if (d < best) {
 			best = d;
-			dep = m.rg;
+			dep = m.rga;
 		}
 	}
-	COLOR = best > 1e8 ? vec4(0.0) : vec4(dep, min(best, 255.0) / 255.0, 1.0);
+	COLOR = best > 1e8 ? vec4(0.0) : vec4(dep.xy, min(best, 255.0) / 255.0, dep.z);
 }

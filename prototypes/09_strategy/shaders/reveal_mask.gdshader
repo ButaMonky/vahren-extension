@@ -1,7 +1,9 @@
 // ユニットだけを「目印の絵」に書く（木などを網点で抜くため）。絵の四角は戦闘の MultiMesh をそのまま使う。
-// r,g = ユニットの奥行き（整数部分 / 255・小数部分）、a = 1（ユニットがいる）
+// R・G・Aにユニットの奥行き。Bは次の距離の描画で使う。
 shader_type canvas_item;
 render_mode blend_disabled, unshaded;
+
+#include "res://shaders/battle_surface_depth.gdshaderinc"
 
 uniform int team_mask = 3;   // 抜く陣営（1 = 陣営0、2 = 陣営1）
 
@@ -21,5 +23,6 @@ void fragment() {
 	if (kind > 0.5 || c.a < 0.5 || ((team_mask >> team) & 1) == 0) {
 		discard;
 	}
-	COLOR = vec4(info.r, info.g, 0.0, 1.0);
+	vec4 depth = pack_battle_depth(floor(info.r * 255.0 + 0.5) + info.g);
+	COLOR = vec4(depth.rg, 0.0, depth.b);
 }
