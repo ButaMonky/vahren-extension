@@ -70,6 +70,7 @@ var _ik_target := Vector2.ZERO
 var _ik_has_target := false
 var _ik_result := {}
 var _ik_controls := {}
+var _foot_lock_message := ""
 
 # 最初に見本を開き、すぐに骨や再生位置を試せるようにする。
 func setup(editor: Node) -> void:
@@ -249,6 +250,7 @@ func _set_document(data: Dictionary, path: String, reference: bool) -> void:
 	_ik_enabled = false
 	_ik_bend = 1
 	_ik_has_target = false
+	_foot_lock_message = ""
 	_undo.clear()
 	_redo.clear()
 	_before.clear()
@@ -442,6 +444,7 @@ func _restore(source: Array[Dictionary], destination: Array[Dictionary]) -> void
 	destination.append(draft)
 	draft = source.pop_back()
 	_ik_has_target = false
+	_foot_lock_message = ""
 	key_index = -1
 	_selected_keys.clear()
 	_batch_problem = ""
@@ -584,6 +587,7 @@ func _set_preview_bound(start: bool) -> void:
 		preview_start = playhead
 	elif not start and playhead > preview_start:
 		preview_end = playhead
+	_foot_lock_message = ""
 	_refresh()
 
 # 再生中に区間ループに切り替えたときは、その場で区間に入る。
@@ -638,6 +642,7 @@ func _select_clip(id: String) -> void:
 	pause()
 	clip_id = id
 	_ik_has_target = false
+	_foot_lock_message = ""
 	if property == "extension" and not current_clip().has("spear"):
 		property = "rotation"
 	playhead = 0.0
@@ -1366,6 +1371,13 @@ func _ik_fields() -> void:
 	apply.name = "MotionIkApply"
 	apply.tooltip_text = "上腕と前腕など、手前にある二本の回転を今の時刻に記録します"
 	_ik_controls["apply"] = apply
+	var lock := _button(_inspector, "区間の足先を固定", _apply_foot_lock)
+	lock.name = "MotionFootLockApply"
+	lock.tooltip_text = "時間軸の始点にある足先の位置を終点まで保ち、二本の回転キーを記録します"
+	var lock_note := _label(_inspector, "")
+	lock_note.name = "MotionFootLockNotice"
+	lock_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_ik_controls["foot_lock_notice"] = lock_note
 	_update_ik()
 
 
@@ -1401,8 +1413,10 @@ func _update_ik() -> void:
 	if _ik_end != bone_id:
 		_ik_end = bone_id
 		_ik_has_target = false
+		_foot_lock_message = ""
 	if not moving or _ik_controls.is_empty():
 		return
+	_ik_controls.foot_lock_notice.text = _foot_lock_message if not _foot_lock_message.is_empty() 		else "%.3f ～ %.3f 秒、始点の足先を固定します。" % [preview_start, preview_end]
 	var pose := _pose({})
 	if not pose.bones.has(_ik_end):
 		return
@@ -1461,6 +1475,24 @@ func _apply_ik() -> void:
 	begin_edit()
 	draft.clips[clip_id] = _ik_keyed_clip(current_clip(), _ik_result.rotations)
 	_ik_has_target = false
+	end_edit()
+	_rebuild_fields()
+
+
+# 失敗なら履歴を含め何も変更せず、記録する場合だけ二本を一緒に確定する。
+func _apply_foot_lock() -> void:
+	pause()
+	var bake := MotionIk.bake_foot_lock(draft, clip_id, bone_id, preview_start, preview_end, _ik_bend)
+	if not bake.problem.is_empty():
+		_foot_lock_message = bake.problem
+		_refresh()
+		return
+	begin_edit()
+	draft.clips[clip_id] = bake.clip
+	_ik_has_target = false
+	_selected_keys.clear()
+	key_index = -1
+	_foot_lock_message = "足先を固定しました。二本に各 %d 個の回転キーを記録。" % bake.count
 	end_edit()
 	_rebuild_fields()
 

@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Rig := preload("res://scripts/motion_rig.gd")
+const Keyframes := preload("res://scripts/keyframes.gd")
 const MIN_LENGTH := 0.00001
 const BASIS_TOLERANCE := 0.0001
 
@@ -140,6 +141,130 @@ static func solve(data: Dictionary, pose: Dictionary, end_id: String, target: Ve
 	return {
 		"ok": true, "rotations": rotations, "tip": best_tip, "reachable": reachable, "reason": "",
 	}
+
+
+# 指定区間の始点で足先を決め、二本の回転だけを通常のキーにする。
+static func bake_foot_lock(data: Dictionary, clip_id: String, end_id: String,
+		from: float, to: float, bend: int) -> Dictionary:
+	var source: Dictionary = data.get("clips", {}).get(clip_id, {})
+	var duration := float(source.get("duration", 0.0))
+	if not is_finite(from) or not is_finite(to) or from < 0.0 or to > duration or to - from < 0.001 or to - from > 60.0:
+		return {"problem": "時間軸で 0.001～60 秒の接地区間を指定してください。"}
+	var definitions := {}
+	for bone: Dictionary in data.bones:
+		definitions[bone.id] = bone
+	var lower := _parent_id(definitions, end_id)
+	var upper := _parent_id(definitions, lower)
+	if upper.is_empty() or not definitions.has(upper):
+		return {"problem": "親が二本つながった足先の骨を選んでください。"}
+	var chain := [upper, lower]
+	var original_tracks: Dictionary = source.get("tracks", {})
+	var probe_clip := source.duplicate()
+	probe_clip.loop = false
+	probe_clip.erase("spear")
+	var probe := {"bones": data.bones, "clips": {clip_id: probe_clip}}
+	var start_pose := Rig.sample(probe, clip_id, from)
+	if not start_pose.bones.has(end_id):
+		return {"problem": "始点の足先を計算できません。"}
+	var foot: Transform2D = start_pose.bones[end_id]
+	var anchor := foot.origin
+	var authored := _foot_lock_key_times(definitions, original_tracks, end_id, chain, from, to)
+	var miss := from
+	for rate: float in [30.0, 60.0, 120.0]:
+		probe_clip.tracks = original_tracks
+		var times := _foot_lock_sample_times(authored, from, to, rate)
+		var baked := {upper: [], lower: []}
+		for frame in times.size():
+			var time := times[frame]
+			var pose := Rig.sample(probe, clip_id, time)
+			pose.local_rotations = {}
+			for id: String in chain:
+				var keys: Array = original_tracks.get(id, {}).get("rotation", [])
+				pose.local_rotations[id] = float(definitions[id].get("rotation", 0.0)) 					if keys.is_empty() else float(Keyframes.sample(keys, time))
+			var solved := solve(data, pose, end_id, anchor, bend)
+			if not solved.ok:
+				return {"problem": "%.3f 秒の接地を計算できません。%s" % [time, solved.reason]}
+			if not solved.reachable:
+				return {"problem": "%.3f 秒で足先が接地点に届かないため、記録しませんでした。" % time}
+			for id: String in chain:
+				var angle: float = solved.rotations[id]
+				if frame > 0:
+					angle = _fit_angle(angle, float(baked[id][-1][1]), _bounds(definitions[id]))
+				baked[id].append([time, angle, "linear"])
+
+		var checked := _check_foot_lock(probe, clip_id, end_id, original_tracks, chain, baked, anchor)
+		if checked < 0.0:
+			var tracks := original_tracks.duplicate()
+			for id: String in chain:
+				var lanes: Dictionary = tracks.get(id, {}).duplicate()
+				var old: Array = lanes.get("rotation", [])
+				var prefix := old.filter(func(key: Array) -> bool: return float(key[0]) < from)
+				var suffix := old.filter(func(key: Array) -> bool: return float(key[0]) > to)
+				lanes.rotation = prefix + baked[id] + suffix
+				tracks[id] = lanes
+			var clip := source.duplicate()
+			clip.tracks = tracks
+			return {"problem": "", "clip": clip, "count": times.size()}
+		miss = checked
+	return {"problem": "%.3f 秒の前後で姿勢が急に変わり、足先が接地点からずれます。区間を分けてください。" % miss}
+
+
+# コマの間にある親のキーなど、足先に影響が残る元の時刻も必ず評価する。
+static func _foot_lock_key_times(definitions: Dictionary, tracks: Dictionary, end_id: String,
+		chain: Array, from: float, to: float) -> PackedFloat64Array:
+	var times := PackedFloat64Array()
+	var seen := {}
+	var id := end_id
+	while definitions.has(id) and not seen.has(id):
+		seen[id] = true
+		var lanes: Dictionary = tracks.get(id, {})
+		for lane: String in lanes:
+			if lane == "rotation" and id in chain:
+				continue
+			for key: Array in lanes[lane]:
+				var time := float(key[0])
+				if time > from and time < to:
+					times.append(time)
+		id = _parent_id(definitions, id)
+	return times
+
+
+static func _foot_lock_sample_times(authored: PackedFloat64Array, from: float, to: float,
+		rate: float) -> PackedFloat64Array:
+	var candidates := authored.duplicate()
+	var steps := ceili((to - from) * rate)
+	for i in range(1, steps):
+		candidates.append(lerpf(from, to, float(i) / steps))
+	candidates.sort()
+	var times := PackedFloat64Array([from])
+	for time in candidates:
+		if time - times[-1] > 0.0000001 and to - time > 0.0000001:
+			times.append(time)
+	times.append(to)
+	return times
+
+
+# 通常再生でキー間も同じ地点を保つか測る。丸ごとのキー列を毎回走査しない。
+static func _check_foot_lock(probe: Dictionary, clip_id: String, end_id: String, source: Dictionary,
+		chain: Array, baked: Dictionary, anchor: Vector2) -> float:
+	var tracks := source.duplicate()
+	var window := {}
+	for id: String in chain:
+		var lanes: Dictionary = tracks.get(id, {}).duplicate()
+		lanes.rotation = []
+		window[id] = lanes.rotation
+		tracks[id] = lanes
+	probe.clips[clip_id].tracks = tracks
+	var samples: Array = baked[chain[0]]
+	for i in samples.size() - 1:
+		for id: String in chain:
+			window[id].assign([baked[id][i], baked[id][i + 1]])
+		for fraction: float in [0.25, 0.5, 0.75]:
+			var time := lerpf(float(samples[i][0]), float(samples[i + 1][0]), fraction)
+			var foot: Transform2D = Rig.sample(probe, clip_id, time).bones[end_id]
+			if foot.origin.distance_to(anchor) > 0.25:
+				return time
+	return -1.0
 
 
 # 上下限のない骨は従来どおり自由に回す。角度の単位と原点は通常の回転キーと同じ。
