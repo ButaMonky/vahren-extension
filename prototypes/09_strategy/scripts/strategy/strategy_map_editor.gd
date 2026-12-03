@@ -159,6 +159,7 @@ func _ready() -> void:
 	_button(bar, "人材の動き…", _open_person_motion)
 	_button(bar, "兵種と配属…", _open_unit_roster)
 	_button(bar, "技を作る…", _open_combat_skills)
+	_button(bar, "効果を作る…", _open_effects)
 	_button(bar, "作品の検査…", _inspect_project)
 	_button(bar, "試遊", _play)
 	_button(bar, "閉じる", _close)
@@ -487,7 +488,16 @@ func _open_unit_roster(person_id := "") -> void:
 	window.popup_centered()
 
 
-func _open_combat_skills(person_id := "") -> void:
+# 共通ライブラリの設定と分けて、この作品だけで使う効果を編集する。
+func _open_effects() -> void:
+	var window := preload("scenario_effect_editor.gd").new()
+	window.scenario = doc.data
+	window.edited.connect(mark_dirty)
+	add_child(window)
+	window.popup_centered()
+
+
+func _open_combat_skills(person_id := "", skill_id := "") -> void:
 	var window := preload("combat_skill_editor.gd").new()
 	window.unit_defs = DataLoader.units_for(doc.data)
 	window.scenario = doc.data
@@ -497,6 +507,11 @@ func _open_combat_skills(person_id := "") -> void:
 	if index >= 0:
 		window._people.select(index)
 		window._status()
+	for i in window._skills.item_count:
+		if window._skills.get_item_metadata(i) == skill_id:
+			window._skills.select(i)
+			window._show_skill(skill_id)
+			break
 	window.popup_centered()
 
 
@@ -605,6 +620,7 @@ func _go_to_project_issue(issue: Dictionary) -> void:
 		"person": _open_people(id)
 		"roster": _open_unit_roster(id)
 		"skill": _open_combat_skills(id)
+		"skill_definition": _open_combat_skills("", id)
 		"event": _open_events(id, issue.node)
 
 

@@ -110,17 +110,39 @@ static func supports_volley(kind: String) -> bool:
 	return kind in VOLLEY_KINDS
 
 
+# 一回の命中に使える、続く時間を持つ効果だけを名前の順に返す。
+static func on_hit_effect_ids(effect_defs: Dictionary) -> Array[String]:
+	var ids: Array[String] = []
+	for id: Variant in effect_defs:
+		if id is String and not id.is_empty() and _timed_effect(effect_defs[id]):
+			ids.append(id)
+	ids.sort()
+	return ids
+
+
+# 継続して地面からかかる0秒の効果は、一回の攻撃には使わない。
+static func _timed_effect(definition: Variant) -> bool:
+	if not definition is Dictionary:
+		return false
+	var duration: Variant = definition.get("duration_sec")
+	return _within(duration, 0.0, INF) and is_finite(float(duration)) and float(duration) > 0.0
+
+
 # 保存と出撃前の両方で、読み込んだ技の項目を確かめる。
-static func valid(value: Variant) -> bool:
+static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	if not value is Dictionary or not value.get("name") is String or value.name.strip_edges().is_empty():
 		return false
 	if not _within(value.get("reach"), 0.0, 20.0) or float(value.reach) == 0.0:
 		return false
 	var status: Variant = value.get("on_hit_effect", "")
-	if not status is String or not ON_HIT_EFFECTS.has(status):
+	if not status is String:
 		return false
-	if not status.is_empty() and not accepts_on_hit(String(value.get("kind", ""))):
-		return false
+	if not status.is_empty():
+		if not accepts_on_hit(String(value.get("kind", ""))):
+			return false
+		# 以前の毒と冷えは、共通定義を変更した作品でも技そのものを失わない。
+		if not ON_HIT_EFFECTS.has(status) and (not effect_defs is Dictionary or not _timed_effect(effect_defs.get(status))):
+			return false
 	if value.has("projectile_volley") and (not supports_volley(String(value.get("kind", ""))) or
 			not _valid_volley(value.projectile_volley)):
 		return false

@@ -39,6 +39,20 @@ static func units_for(scenario_or_stage: Dictionary) -> Dictionary:
 	return stock
 
 
+# 本体の定義を保ち、作品の効果を独立した複製として足す。
+static func effects_for(scenario_or_stage: Dictionary) -> Dictionary:
+	var stock := EffectData.effects_v2(load_json("res://data/effects.json"))
+	var private_effects: Variant = scenario_or_stage.get("effect_defs", {})
+	if private_effects is Dictionary:
+		var definitions := {}
+		for id: Variant in private_effects:
+			var definition: Variant = private_effects[id]
+			if id is String and not id.is_empty() and not stock.has(id) and definition is Dictionary:
+				definitions[id] = definition.duplicate(true)
+		stock.merge(EffectData.effects_v2(definitions))
+	return stock
+
+
 static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	var stage: Dictionary
 	var map_data: Dictionary = {}
@@ -101,7 +115,7 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 		"terrains": EffectData.terrains_v2(load_json("res://data/terrains.json")),
 		"units": units,
 		"objects": Library.load_objects(),   # 物は素材ライブラリから読む
-		"effects": EffectData.effects_v2(load_json("res://data/effects.json")),
+		"effects": effects_for(stage),
 		"move_types": EffectData.move_types(load_json("res://data/move_types.json")),
 		"stage": stage,
 		"map": map_data,

@@ -4,11 +4,14 @@ extends AcceptDialog
 const Skill := preload("res://scripts/combat_skill.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
+const DataLoader := preload("res://scripts/data_loader.gd")
 
 signal edited
 
 var scenario: Dictionary
 var unit_defs: Dictionary
+var _effect_catalog: Dictionary
+var _effect_choices: Array[String]
 var _skills: OptionButton
 var _people: OptionButton
 var _notice: Label
@@ -765,6 +768,8 @@ class MuzzlePreview extends Control:
 
 
 func _ready() -> void:
+	_effect_catalog = DataLoader.effects_for(scenario)
+	_effect_choices = Skill.on_hit_effect_ids(_effect_catalog)
 	title = "戦闘の技を作る"
 	ok_button_text = "閉じる"
 	confirmed.connect(queue_free)
@@ -883,14 +888,24 @@ func _add_on_hit_picker(grid: GridContainer, skill: Dictionary) -> void:
 	var options := OptionButton.new()
 	options.name = "SkillOnHitEffect"
 	options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	options.tooltip_text = "攻撃が当たり、相手が生き残った場合に、耐性に応じて状態が付きます。"
+	options.tooltip_text = "攻撃が当たり、相手が生き残った場合に、耐性に応じて状態が付きます。続く時間のある効果を選べます。"
 	var active_effect: String = skill.get("on_hit_effect", "")
-	for id: String in Skill.ON_HIT_EFFECTS:
-		options.add_item(Skill.ON_HIT_EFFECTS[id])
+	options.add_item("なし")
+	options.set_item_metadata(0, "")
+	for id: String in _effect_choices:
+		options.add_item(_effect_catalog[id].name)
 		var index := options.item_count - 1
 		options.set_item_metadata(index, id)
 		if id == active_effect:
 			options.select(index)
+	if not active_effect.is_empty() and active_effect not in _effect_choices:
+		var named := String(_effect_catalog.get(active_effect, {}).get("name", active_effect))
+		var legacy := Skill.ON_HIT_EFFECTS.has(active_effect) and _effect_catalog.has(active_effect)
+		options.add_item(named + ("（旧設定）" if legacy else "（効果がないか、時間が未設定）"))
+		var index := options.item_count - 1
+		options.set_item_metadata(index, active_effect)
+		options.select(index)
+		options.set_item_disabled(index, true)
 	options.item_selected.connect(_choose_on_hit.bind(options, skill))
 	grid.add_child(options)
 
@@ -1283,8 +1298,15 @@ func _status() -> void:
 	var method := Skill.native_method(String(selected.get("kind", "")))
 	if not method.is_empty() and not ClassDB.class_has_method("BattleNative", method):
 		_notice.text += "\nこの環境の戦闘機能ではこの技を試せません。"
-	if not String(selected.get("on_hit_effect", "")).is_empty() and not ClassDB.class_has_method("BattleNative", "set_unit_type_on_hit_effect"):
-		_notice.text += "\nこの環境の戦闘機能では命中時の状態を試せません。"
+	var on_hit: String = selected.get("on_hit_effect", "")
+	if not on_hit.is_empty():
+		if on_hit not in _effect_choices:
+			if Skill.ON_HIT_EFFECTS.has(on_hit) and _effect_catalog.has(on_hit):
+				_notice.text += "\n命中時の効果は保存した旧設定を使います。"
+			else:
+				_notice.text += "\n命中時の効果が見つからないか、続く時間が設定されていません。"
+		elif not ClassDB.class_has_method("BattleNative", "set_unit_type_on_hit_effect"):
+			_notice.text += "\nこの環境の戦闘機能では命中時の状態を試せません。"
 
 
 func _button(parent: Container, label: String, callback: Callable) -> void:
