@@ -788,6 +788,7 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 		core.story = {}
 		return
 	_story_view = StoryView.new()
+	_story_view.project = core.scenario
 	add_child(_story_view)
 	_story_view.changed.connect(func(state: Dictionary): core.story = state)
 	_story_view.battle_requested.connect(func(target: String):

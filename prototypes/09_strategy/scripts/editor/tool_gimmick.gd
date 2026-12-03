@@ -11,6 +11,7 @@ const TimelineView := preload("res://scripts/editor/timeline_view.gd")
 const GimmickRunner := preload("res://scripts/gimmick_runner.gd")
 const GimmickView := preload("res://scripts/gimmick_view.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
+const Composition := preload("res://scripts/strategy/cutscene_composition.gd")
 const ScenarioDocument := preload("res://scripts/strategy/scenario_authoring.gd")
 const RATE := 30
 
@@ -548,7 +549,10 @@ func _choose_cutscene(path: String, track: Dictionary) -> void:
 	for event: Dictionary in source.data.get("events", []):
 		for node: Dictionary in event.get("nodes", []):
 			if node.kind == "shot":
-				clips.append({"name": "%s ／ %s" % [event.get("name", event.id), node.get("title", node.id)], "shot": node.shot})
+				var origin := {"event": event.id, "node": node.id}
+				var resolved := Composition.resolve(node.shot, source.data, origin)
+				if resolved.problem.is_empty():
+					clips.append({"name": "%s ／ %s" % [event.get("name", event.id), node.get("title", node.id)], "shot": resolved.shot})
 	if clips.is_empty():
 		editor._message("この作品には演出の場面がありません。")
 		return

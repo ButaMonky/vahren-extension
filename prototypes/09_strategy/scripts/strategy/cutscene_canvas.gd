@@ -21,11 +21,30 @@ var _grayscale_rect: ColorRect
 var _grayscale_material: ShaderMaterial
 var _captions: Control
 var _particle_texture: GradientTexture2D
+var _composition_layer: Control
+var _foreground: Control
+var _compositions := {}
+var _composition_count := 0
+var _inside_composition := false
+var _composition_font: Font
 
 
 func _ready() -> void:
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# 子の画面はそれぞれ描いてから重ね、親自身の画面効果と字幕をその上に描く。
+	_composition_layer = Control.new()
+	_composition_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_composition_layer.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	var blend := CanvasItemMaterial.new()
+	blend.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	_composition_layer.material = blend
+	_composition_layer.draw.connect(_draw_compositions)
+	add_child(_composition_layer)
+	_foreground = Control.new()
+	_foreground.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_foreground.draw.connect(_draw_foreground)
+	add_child(_foreground)
 	# 親で描いた背景と立ち絵を読み、その後に字幕を描く順番にする。
 	_grayscale_buffer = BackBufferCopy.new()
 	_grayscale_buffer.name = "GrayscaleBuffer"
@@ -42,7 +61,7 @@ func _ready() -> void:
 	_captions.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_captions.draw.connect(_draw_captions)
 	add_child(_captions)
-	resized.connect(_refresh_frame)
+	resized.connect(_on_resize)
 	get_viewport().size_changed.connect(_sync_grayscale)
 	set_notify_transform(true)
 	_refresh_frame()
@@ -59,21 +78,165 @@ func present(document: Dictionary) -> void:
 	_textures.clear()
 	_rigs.clear()
 	_sounds.clear()
+	_sync_compositions([], Vector2i.ZERO)
+	_pose = {}
 	seek(0.0)
 
 
 func seek(time: float, playing := false) -> void:
-	seconds = clampf(time, 0.0, float(shot.get("duration", 0)))
-	_pose = Cuts.sample(shot, seconds)
+	var at := clampf(time, 0.0, float(shot.get("duration", 0)))
+	var rewind := at < seconds
+	var sounds: Array = []
+	var frame := _sample_frame(shot, at, [], sounds, playing, true)
+	_apply_frame(frame, _composition_resolution(frame.count))
+	_sync_audio(sounds, rewind)
+
+
+# 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
+func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool) -> Dictionary:
+	var pose := Cuts.sample(document, at)
+	if playing:
+		for sound: Dictionary in pose.audio:
+			if path.is_empty():
+				sounds.append(sound)
+			else:
+				var nested := sound.duplicate()
+				nested.id = path + [sound.id]
+				sounds.append(nested)
+	var children: Array[Dictionary] = []
+	var count := 0
+	for fragment: Dictionary in pose.get("compositions", []):
+		var show_child := draw_branch and float(fragment.opacity) > 0.0
+		if not playing and not show_child:
+			continue
+		var child_path := path + [fragment.id] if playing else []
+		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, playing, show_child)
+		if show_child:
+			children.append({"id": fragment.id, "frame": child})
+			count += child.count + 1
+	return {"pose": pose, "children": children, "time": at, "count": count}
+
+
+# 一画面あたりの解像度をそろえ、同時に使う描画面の合計を1080p四枚分に抑える。
+func _composition_resolution(count: int) -> Vector2i:
+	var usable := (FRAME * _stage_view().x.x).min(FRAME).max(Vector2.ONE * 2.0)
+	var pixels := usable.x * usable.y * maxi(1, count)
+	var factor := sqrt(minf(1.0, 4.0 * FRAME.x * FRAME.y / pixels))
+	return Vector2i((usable * factor).floor()).max(Vector2i(2, 2))
+
+
+func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
+	var dirty := force or _visual_changed(frame.pose, frame.time)
+	seconds = frame.time
+	_pose = frame.pose
+	_composition_count = frame.count
 	if _particle_texture == null and not _pose.particles.is_empty():
 		_particle_texture = _make_particle_texture()
-	_sync_audio(_pose.audio if playing else [])
+	var child_changed := _sync_compositions(frame.children, resolution)
+	if dirty:
+		_refresh_frame()
+	# 子の画素だけ変わるときは合成の描画命令を保ち、必要なビューポートだけ更新する。
+	return dirty or child_changed
+
+
+# 音だけが進む時や静止した絵では、GPUに子画面を描き直させない。
+func _visual_changed(pose: Dictionary, at: float) -> bool:
+	if _pose.is_empty() or pose.camera != _pose.camera:
+		return true
+	if at != seconds and not pose.particles.is_empty():
+		return true
+	for key: String in ["backgrounds", "portraits", "particles", "effects", "grayscale_regions", "captions"]:
+		var next: Array = pose[key]
+		var previous: Array = _pose[key]
+		if next.size() != previous.size():
+			return true
+		for i in next.size():
+			var a: Dictionary = next[i]
+			var b: Dictionary = previous[i]
+			if a.id != b.id or a.source != b.source or a.pose != b.pose or a.track != b.track:
+				return true
+			if key == "portraits" and at != seconds and a.source.ends_with(".json"):
+				return true
+	var next_children: Array = pose.get("compositions", [])
+	var previous_children: Array = _pose.get("compositions", [])
+	if next_children.size() != previous_children.size():
+		return true
+	for i in next_children.size():
+		if next_children[i].id != previous_children[i].id or next_children[i].opacity != previous_children[i].opacity:
+			return true
+	return false
+
+
+func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i) -> bool:
+	if _compositions.is_empty() and frames.is_empty():
+		return false
+	var active := {}
+	var dirty := false
+	for item: Dictionary in frames:
+		var id: String = item.id
+		active[id] = true
+		if not _compositions.has(id):
+			_compositions[id] = _new_composition(resolution)
+			dirty = true
+		var surface: SubViewport = _compositions[id]
+		var resized_now := surface.size != resolution
+		_resize_composition(surface, resolution)
+		var canvas = surface.get_child(0)
+		if canvas._apply_frame(item.frame, resolution, resized_now):
+			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+			dirty = true
+	for id: String in _compositions.keys():
+		if not active.has(id):
+			var surface: SubViewport = _compositions[id]
+			_compositions.erase(id)
+			remove_child(surface)
+			surface.queue_free()
+			dirty = true
+	return dirty
+
+
+func _new_composition(resolution: Vector2i) -> SubViewport:
+	var surface := SubViewport.new()
+	surface.disable_3d = true
+	surface.transparent_bg = true
+	surface.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	surface.size = resolution
+	var canvas = get_script().new()
+	canvas._inside_composition = true
+	canvas._composition_font = _composition_font if _composition_font != null else get_theme_default_font()
+	canvas._textures = _textures
+	canvas._rigs = _rigs
+	canvas.size = resolution
+	surface.add_child(canvas)
+	add_child(surface)
+	return surface
+
+
+func _resize_composition(surface: SubViewport, resolution: Vector2i) -> void:
+	if surface.size != resolution:
+		surface.size = resolution
+		surface.get_child(0).size = resolution
+		surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+func _resize_composition_tree(resolution: Vector2i) -> void:
+	for surface: SubViewport in _compositions.values():
+		_resize_composition(surface, resolution)
+		surface.get_child(0)._resize_composition_tree(resolution)
+
+
+func _on_resize() -> void:
+	if not _inside_composition and not _compositions.is_empty():
+		_resize_composition_tree(_composition_resolution(_composition_count))
 	_refresh_frame()
 
 
 # 場面を描く順に、画面を読む範囲と字幕も今の時刻にそろえる。
 func _refresh_frame() -> void:
 	queue_redraw()
+	if _composition_layer != null:
+		_composition_layer.queue_redraw()
+		_foreground.queue_redraw()
 	if _captions != null:
 		_captions.queue_redraw()
 		_sync_grayscale()
@@ -124,14 +287,20 @@ func _rig(path: String) -> Dictionary:
 	return _rigs[path]
 
 
+# カメラは自分の画面にある絵と粒子にだけ掛ける。
+func _camera_pose() -> Transform2D:
+	var camera: Dictionary = _pose.camera
+	var zoom := clampf(float(camera.zoom), 0.1, 12)
+	return Transform2D(Vector2.RIGHT * zoom, Vector2.DOWN * zoom, MID - Vector2(camera.x, camera.y) * zoom)
+
+
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color("#10171f"))
+	if not _inside_composition:
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#10171f"))
 	if _pose.is_empty():
 		return
 	var view := _stage_view()
-	var camera: Dictionary = _pose.camera
-	var v := clampf(float(camera.zoom), 0.1, 12)
-	var camera_pose := Transform2D(Vector2.RIGHT * v, Vector2.DOWN * v, MID - Vector2(camera.x, camera.y) * v)
+	var camera_pose := _camera_pose()
 	var world := view * camera_pose
 	for frame: Dictionary in _pose.backgrounds:
 		var image := _texture(frame.source)
@@ -143,15 +312,35 @@ func _draw() -> void:
 			false, Color(1, 1, 1, clampf(p.opacity, 0, 1)))
 	for frame: Dictionary in _pose.portraits:
 		_draw_portrait(frame, view, camera_pose)
-	draw_set_transform_matrix(Transform2D.IDENTITY)
+
+
+# 子の透過画面に入っている色は、既にアルファを掛けた状態で重ねる。
+func _draw_compositions() -> void:
+	if _compositions.is_empty():
+		return
+	var view := _stage_view()
 	var stage := Rect2(view.origin, FRAME * view.x.x)
-	for frame: Dictionary in _pose.particles:
-		_draw_particles(frame, world, stage)
+	for frame: Dictionary in _pose.get("compositions", []):
+		var surface: SubViewport = _compositions.get(frame.id)
+		if surface != null:
+			var opacity: float = frame.opacity
+			_composition_layer.draw_texture_rect(surface.get_texture(), stage, false,
+				Color(opacity, opacity, opacity, opacity))
+
+
+func _draw_foreground() -> void:
+	if _pose.is_empty():
+		return
+	var view := _stage_view()
+	var stage := Rect2(view.origin, FRAME * view.x.x)
+	if not _pose.particles.is_empty():
+		var world := view * _camera_pose()
+		for frame: Dictionary in _pose.particles:
+			_draw_particles(frame, world, stage)
 	for frame: Dictionary in _pose.effects:
 		var color: Color = frame.pose.color
 		color.a *= clampf(frame.pose.opacity, 0, 1)
-		draw_rect(Rect2(view.origin, FRAME * view.x.x), color)
-
+		_foreground.draw_rect(stage, color)
 
 # 柔らかい縁のテクスチャを、最初に粒が見える時だけ作る。
 func _make_particle_texture() -> GradientTexture2D:
@@ -187,10 +376,10 @@ func _draw_particles(frame: Dictionary, world: Transform2D, stage: Rect2) -> voi
 			continue
 		tint.a = alpha * particle.z
 		if clipped == area:
-			draw_texture_rect(_particle_texture, area, false, tint)
+			_foreground.draw_texture_rect(_particle_texture, area, false, tint)
 		else:
 			var source := Rect2((clipped.position - area.position) * source_scale, clipped.size * source_scale)
-			draw_texture_rect_region(_particle_texture, clipped, source, tint)
+			_foreground.draw_texture_rect_region(_particle_texture, clipped, source, tint)
 
 
 # 字幕は白黒の処理より後に描き、ゲームと編集のどちらでも上に出す。
@@ -198,7 +387,7 @@ func _draw_captions() -> void:
 	if _pose.is_empty():
 		return
 	_captions.draw_set_transform_matrix(_stage_view())
-	var font := get_theme_default_font()
+	var font := _composition_font if _composition_font != null else get_theme_default_font()
 	for frame: Dictionary in _pose.captions:
 		var p: Dictionary = frame.pose
 		var lines := String(p.text).split("\n")
@@ -369,7 +558,7 @@ static func load_audio(path: String) -> AudioStream:
 	return null
 
 
-func _sync_audio(frames: Array) -> void:
+func _sync_audio(frames: Array, rewind := false) -> void:
 	var active := {}
 	for frame: Dictionary in frames:
 		var path := Rig.image_path(SOURCE_BASE, frame.source)
@@ -392,7 +581,7 @@ func _sync_audio(frames: Array) -> void:
 		if player.stream != stream:
 			player.stream = stream
 		player.volume_db = linear_to_db(maxf(0.0001, frame.pose.volume))
-		if not player.playing or absf(player.get_playback_position() - offset) > 0.25:
+		if rewind or not player.playing or absf(player.get_playback_position() - offset) > 0.25:
 			player.play(offset)
 	for id in _playing.keys():
 		if not active.has(id):
