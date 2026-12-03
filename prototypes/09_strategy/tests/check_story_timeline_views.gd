@@ -1,5 +1,7 @@
 extends "res://tests/check_story_editor.gd"
 
+const PORTRAIT_CHANNELS := ["x", "y", "scale", "opacity", "rotation", "clip", "expression", "mouth", "facing", "silhouette"]
+
 
 func _run() -> void:
 	var workshop := MapEditor.new()
@@ -17,13 +19,15 @@ func _run() -> void:
 	display.select(1)
 	display.item_selected.emit(1)
 	await process_frame
+	var channels: Array = panel._current_channels()
 	_check(panel._timeline.visible and panel._track_picker.selected == 1
-		and panel._current_channels().size() == 8, "立ち絵の全項目を独立した列で表示")
-	var row: int = panel._current_channels().find("x")
+		and channels == PORTRAIT_CHANNELS, "立ち絵の全項目を独立した列で表示")
+	var row: int = channels.find("x")
 	var mouse := InputEventMouseButton.new()
 	mouse.button_index = MOUSE_BUTTON_LEFT
 	mouse.pressed = true
-	mouse.position = Vector2(panel._timeline.pixel(0.0), 28 + row * 24 + 11)
+	var row_center: float = panel.Timeline.HEADER + (row + 0.5) * panel.Timeline.ROW
+	mouse.position = Vector2(panel._timeline.pixel(0.0), row_center)
 	panel._timeline._gui_input(mouse)
 	mouse.pressed = false
 	panel._timeline._gui_input(mouse)
