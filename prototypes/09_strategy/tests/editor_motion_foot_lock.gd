@@ -29,8 +29,9 @@ func _author(maker: Maker) -> void:
 	var document := _document()
 	maker._set_document(document, "", false)
 	document = maker.draft.duplicate(true)
-	maker._change_phase("motion")
-	maker._select_clip("walk")
+	maker._phase.select(1)
+	maker._phase.item_selected.emit(1)
+	_choose_walk(maker)
 	maker.select_handle("bone", FOOT)
 	var enable := maker.find_child("MotionIkEnabled", true, false) as CheckButton
 	enable.button_pressed = true
@@ -81,7 +82,6 @@ func _author(maker: Maker) -> void:
 	var reopened := Rig.load_file(path)
 	_verify("保存した既存形式を再読込しても接地点に留まる", not reopened.is_empty()
 		and _max_slip(reopened, contact) < 0.30)
-	DirAccess.remove_absolute(path)
 
 	# 同じ接地点のまま歩きすぎると、後半だけ届かなくなる。
 	maker.undo()
@@ -99,6 +99,16 @@ func _author(maker: Maker) -> void:
 		await _settle()
 		await RenderingServer.frame_post_draw
 		_verify("接地区間と届かない理由を1枚に保存する", root.get_texture().get_image().save_png(capture) == OK)
+	maker._load_draft(path, false)
+	_choose_walk(maker)
+	var reverse_slip := 0.0
+	for at: float in [0.74, 0.62, 0.39, 0.22]:
+		await _scrub(maker, at)
+		var pose: Transform2D = maker.current_pose().bones[FOOT]
+		reverse_slip = maxf(reverse_slip, pose.origin.distance_to(contact))
+	_verify("作品を編集画面で開き直し、逆向きのスクラブでも足先が滑らない",
+		maker.document_path == path and reverse_slip < 0.30)
+	DirAccess.remove_absolute(path)
 	_check_short_spike(maker)
 
 
@@ -129,6 +139,12 @@ func _document() -> Dictionary:
 			HIP: {"rotation": [[0.0, 35.0, "in"], [0.48, 37.0, "curve", [0.3, 0.2, 0.7, 0.8]], [1.0, 35.0, "out"]]},
 			KNEE: {"rotation": [[0.0, -70.0, "inout"], [1.0, -70.0, "out"]],
 				"y": [[0.0, -25.0], [1.0, -25.0]]}}}}}
+
+
+func _choose_walk(maker: Maker) -> void:
+	var chooser := maker.find_child("MotionClipChoice", true, false) as OptionButton
+	chooser.select(1)
+	chooser.item_selected.emit(1)
 
 
 func _scrub(maker: Maker, at: float) -> void:
