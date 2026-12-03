@@ -16,6 +16,17 @@ static func insert_key(keys: Array, seconds: float, value: Variant) -> void:
 	keys.insert(index, next)
 
 
+# 新しい姿勢を入れるときは、元のキーの補間設定をそのまま残す。
+static func record_pose_key(keys: Array, seconds: float, value: float) -> void:
+	var index := 0
+	while index < keys.size() and float(keys[index][0]) < seconds:
+		index += 1
+	if index < keys.size() and float(keys[index][0]) == seconds:
+		keys[index][1] = value
+	else:
+		keys.insert(index, [seconds, value, "linear"])
+
+
 static func _split_ease(previous: Array, next: Array, time_ratio: float) -> void:
 	if previous.size() < 3:
 		return

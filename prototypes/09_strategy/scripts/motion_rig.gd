@@ -43,6 +43,9 @@ static func validate(data: Dictionary) -> String:
 	var pairing := _mirror_pairs_problem(data.get("mirror_pairs", []), parents)
 	if not pairing.is_empty():
 		return pairing
+	var poses := _saved_poses_problem(data.get("saved_poses", {}))
+	if not poses.is_empty():
+		return poses
 	var part_ids := {}
 	for part in data.parts:
 		if not part is Dictionary or not _valid_id(part.get("id")):
@@ -463,6 +466,38 @@ static func mirror_pose(data: Dictionary, clip_id: String, seconds: float, direc
 		if not changed.is_empty():
 			values[id] = changed
 	return {"problem": "", "values": values}
+
+
+# 名前付きの姿勢は、同じ骨組みで再利用できる親座標の値を持つ。
+static func local_pose(data: Dictionary, clip_id: String, seconds: float) -> Dictionary:
+	var clip: Dictionary = data.get("clips", {}).get(clip_id, {})
+	var tracks: Dictionary = clip.get("tracks", {})
+	var time := clampf(seconds, 0.0, float(clip.get("duration", 0.0)))
+	var result := {}
+	for bone: Dictionary in data.get("bones", []):
+		var lanes: Dictionary = tracks.get(bone.id, {})
+		var values := {}
+		for channel: String in CHANNELS:
+			values[channel] = _channel(bone, lanes, channel, time, 1.0 if channel.begins_with("scale") else 0.0)
+		result[bone.id] = values
+	return result
+
+
+static func _saved_poses_problem(poses: Variant) -> String:
+	if not poses is Dictionary:
+		return "保存した姿勢の一覧を確認してください。"
+	for title: Variant in poses:
+		if not _valid_id(title) or not poses[title] is Dictionary:
+			return "保存した姿勢の名前と内容を確認してください。"
+		var pose: Dictionary = poses[title]
+		for id: Variant in pose:
+			var values: Variant = pose[id]
+			if not _valid_id(id) or not values is Dictionary or values.size() != CHANNELS.size():
+				return "姿勢「%s」に入っている骨と値を確認してください。" % title
+			for channel: String in CHANNELS:
+				if not _finite_number(values.get(channel)):
+					return "姿勢「%s」の位置・回転・拡縮に数値を入れてください。" % title
+	return ""
 
 
 # 描く位置は transform に、画像の支点は pivot に返す。向きは絵と重ね順で表す。
