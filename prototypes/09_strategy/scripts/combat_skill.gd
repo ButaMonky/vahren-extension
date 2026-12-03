@@ -26,6 +26,9 @@ const VOLLEY_DEFAULT := {"windup": 0.35, "shot_count": 3, "shot_interval": 0.20,
 const VOLLEY_KINDS := ["homing_shot", "piercing_shot", "ricochet_shot", "chain_shot"]
 const ON_HIT_EFFECTS := {"": "なし", "poison": "毒", "chill": "冷え"}
 const LUNGE_DISTANCE_MAX := 3.0
+const SPLASH_RADIUS_MIN := 0.05
+const SPLASH_RADIUS_MAX := 8.0
+const SPLASH_POWER_MAX := 200.0
 const ON_HIT_KINDS := ["fixed_strike", "homing_shot", "piercing_shot", "instant_beam", "ricochet_shot", "chain_shot", "area_burst", "ground_field"]
 
 
@@ -179,6 +182,8 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		return false
 	if value.has("lunge") and (value.get("kind") != "fixed_strike" or not _valid_lunge(value)):
 		return false
+	if value.has("impact_splash") and (value.get("kind") != "homing_shot" or not _valid_impact_splash(value.impact_splash)):
+		return false
 	if value.has("fixed_strike_particles") and (value.get("kind") != "fixed_strike"
 			or not _valid_particles(value.fixed_strike_particles, STRIKE_PARTICLE_PHASES)):
 		return false
@@ -256,6 +261,12 @@ static func _valid_lunge(skill: Dictionary) -> bool:
 		and float(motion.end) > float(motion.start)
 
 
+# 着弾だけで出す追加効果の設定を確認する。威力は直接攻撃に対する割合。
+static func _valid_impact_splash(value: Variant) -> bool:
+	return value is Dictionary and _within(value.get("radius"), SPLASH_RADIUS_MIN, SPLASH_RADIUS_MAX) \
+		and _within(value.get("power"), 1.0, SPLASH_POWER_MAX)
+
+
 static func _valid_volley(value: Variant) -> bool:
 	return value is Dictionary and _within(value.get("windup"), 0.0, 10.0) \
 		and _whole_within(value.get("shot_count"), 1, VOLLEY_SHOT_COUNT_MAX) \
@@ -295,6 +306,7 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 		return copy
 	copy["range"] = float(skill.reach)
 	copy.erase("homing_shot")
+	copy.erase("impact_splash")
 	copy.erase("piercing_shot")
 	copy.erase("instant_beam")
 	copy.erase("beam_particles")
@@ -328,6 +340,8 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	match skill.kind:
 		"homing_shot":
 			copy["homing_shot"] = {"speed": skill.speed, "distance": skill.distance}
+			if skill.has("impact_splash"):
+				copy["impact_splash"] = {"radius": skill.impact_splash.radius, "factor": float(skill.impact_splash.power) / 100.0}
 		"piercing_shot":
 			copy["piercing_shot"] = {"speed": skill.speed, "distance": skill.distance,
 				"max_hits": int(skill.get("max_hits", PIERCING_HITS_DEFAULT))}
