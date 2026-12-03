@@ -292,15 +292,8 @@ class TopologyPicture extends Control:
 		if image == null or editor.topology.is_empty():
 			return
 		var rect := image_rect()
-		const CHECK := 16.0
-		for y in range(ceili(rect.size.y / CHECK)):
-			for x in range(ceili(rect.size.x / CHECK)):
-				var cell := Rect2(rect.position + Vector2(x, y) * CHECK, Vector2.ONE * CHECK)
-				draw_rect(cell.intersection(rect), GRID if (x + y) % 2 == 0 else BACK.lightened(0.08))
-		draw_texture_rect(image, rect, false)
-		var points := PackedVector2Array()
-		for pin: Dictionary in editor.topology.vertices:
-			points.append(rect.position + Vector2(pin.uv[0], pin.uv[1]) * rect.size)
+		_draw_image(rect)
+		var points := vertex_points(rect)
 		for i in editor.topology.triangles.size():
 			var face: Array = editor.topology.triangles[i]
 			var a := points[int(face[0])]
@@ -319,6 +312,30 @@ class TopologyPicture extends Control:
 			draw_string(get_theme_default_font(), points[i] + Vector2(7, -6), str(i + 1),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 14, GOLD if chosen else Color.WHITE)
 
+	func _draw_image(rect: Rect2, tint := Color.WHITE) -> void:
+		const CHECK := 16.0
+		for y in range(ceili(rect.size.y / CHECK)):
+			for x in range(ceili(rect.size.x / CHECK)):
+				var cell := Rect2(rect.position + Vector2(x, y) * CHECK, Vector2.ONE * CHECK)
+				draw_rect(cell.intersection(rect), GRID if (x + y) % 2 == 0 else BACK.lightened(0.08))
+		draw_texture_rect(image, rect, false, tint)
+
+	func vertex_points(rect: Rect2) -> PackedVector2Array:
+		var points := PackedVector2Array()
+		for pin: Dictionary in editor.topology.vertices:
+			points.append(rect.position + Vector2(pin.uv[0], pin.uv[1]) * rect.size)
+		return points
+
+	func _nearest_vertex(points: PackedVector2Array, at: Vector2) -> int:
+		var nearest := -1
+		var distance := 13.0
+		for i in points.size():
+			var gap := points[i].distance_to(at)
+			if gap < distance:
+				nearest = i
+				distance = gap
+		return nearest
+
 	func _gui_input(event: InputEvent) -> void:
 		if image == null:
 			return
@@ -331,15 +348,7 @@ class TopologyPicture extends Control:
 				editor.append_vertex(_uv(rect, event.position))
 				accept_event()
 				return
-			var nearest := -1
-			var distance := 13.0
-			for i in editor.topology.vertices.size():
-				var pin: Dictionary = editor.topology.vertices[i]
-				var point := rect.position + Vector2(pin.uv[0], pin.uv[1]) * rect.size
-				var gap := point.distance_to(event.position)
-				if gap < distance:
-					nearest = i
-					distance = gap
+			var nearest := _nearest_vertex(vertex_points(rect), event.position)
 			if nearest >= 0:
 				editor.select_vertex(nearest)
 				_dragging = true
@@ -350,3 +359,76 @@ class TopologyPicture extends Control:
 
 	func _uv(rect: Rect2, point: Vector2) -> Vector2:
 		return ((point - rect.position) / rect.size).clamp(Vector2.ZERO, Vector2.ONE)
+
+# 元画像の上に選んだ骨の影響を重ねる。位置や面は重みを塗っても変えない。
+class WeightBrushPicture extends TopologyPicture:
+	const LOW := Color("#4787ee")
+	const HIGH := Color("#ffd065")
+	var _previous := Vector2.ZERO
+	var _cursor := Vector2.INF
+
+	func _ready() -> void:
+		super._ready()
+		mouse_exited.connect(func():
+			_cursor = Vector2.INF
+			queue_redraw())
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), BACK)
+		if image == null or editor.topology.is_empty():
+			return
+		var rect := image_rect()
+		_draw_image(rect, Color(0.4, 0.4, 0.4))
+		var points := vertex_points(rect)
+		var colors := PackedColorArray()
+		for pin: Dictionary in editor.topology.vertices:
+			colors.append(LOW.lerp(HIGH, Rig.pin_weight(pin, editor.bone)))
+		for face: Array in editor.topology.triangles:
+			var ids := Vector3i(int(face[0]), int(face[1]), int(face[2]))
+			var a := points[ids.x]
+			var b := points[ids.y]
+			var c := points[ids.z]
+			draw_polygon(PackedVector2Array([a, b, c]), PackedColorArray([
+				Color(colors[ids.x], 0.68), Color(colors[ids.y], 0.68), Color(colors[ids.z], 0.68)]))
+			draw_polyline(PackedVector2Array([a, b, c, a]), Color(0.65, 0.8, 0.9, 0.6), 1.0)
+		for i in points.size():
+			draw_circle(points[i], 7.0 if i == editor.vertex else 5.0, BACK)
+			draw_circle(points[i], 5.0 if i == editor.vertex else 3.5, colors[i])
+		if _cursor.is_finite() and editor.brush_mode != 2:
+			var radius: float = editor.radius_px(rect)
+			draw_arc(_cursor, radius, 0.0, TAU, 44, Color.WHITE, 1.0, true)
+			if editor.symmetry.button_pressed:
+				var opposite := Vector2(2.0 * rect.get_center().x - _cursor.x, _cursor.y)
+				draw_arc(opposite, radius, 0.0, TAU, 44, BONE, 1.0, true)
+
+	func _gui_input(event: InputEvent) -> void:
+		if image == null:
+			return
+		var rect := image_rect()
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if not event.pressed:
+				if _dragging:
+					_dragging = false
+					editor.end_stroke()
+					accept_event()
+				return
+			if not rect.grow(12.0).has_point(event.position):
+				return
+			var points := vertex_points(rect)
+			var near := _nearest_vertex(points, event.position)
+			if near >= 0:
+				editor.select_vertex(near)
+			if editor.brush_mode != 2:
+				_dragging = true
+				_previous = event.position
+				_cursor = event.position
+				editor.begin_stroke()
+				editor.paint(_previous, _previous, rect, points)
+			accept_event()
+		elif event is InputEventMouseMotion:
+			_cursor = event.position
+			if _dragging:
+				editor.paint(_previous, event.position, rect, vertex_points(rect))
+				_previous = event.position
+				accept_event()
+			queue_redraw()

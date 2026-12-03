@@ -260,6 +260,75 @@ static func _valid_mesh_blend(blend: Variant, bones: Dictionary) -> bool:
 		and _finite_number(weight) and float(weight) >= 0.0 and float(weight) <= 1.0
 
 
+# 既存の2骨をそのまま読み、同じ骨が両方に入っている場合は合計する。
+static func pin_weight(pin: Dictionary, bone: String) -> float:
+	var primary: String = pin.get("bone", "")
+	var blend: Dictionary = pin.get("blend", {})
+	var secondary: String = blend.get("bone", primary)
+	var weight: float = blend.get("weight", 0.0)
+	return (1.0 - weight if primary == bone else 0.0) + (weight if secondary == bone else 0.0)
+
+
+# 3本目を選ぶ場合は重い方の既存骨を残す。同率なら主骨を残す。
+static func set_pin_weight(pin: Dictionary, bone: String, value: float, fallback: String) -> bool:
+	if not is_finite(value):
+		return false
+	var weight := clampf(value, 0.0, 1.0)
+	if is_equal_approx(pin_weight(pin, bone), weight):
+		return false
+	var primary: String = pin.get("bone", "")
+	var blend: Dictionary = pin.get("blend", {})
+	var secondary: String = blend.get("bone", primary)
+	if primary == bone and secondary != bone:
+		blend.weight = 1.0 - weight
+	elif secondary == bone and primary != bone:
+		blend.weight = weight
+	else:
+		var other: String = primary if float(blend.get("weight", 0.0)) <= 0.5 else secondary
+		if other == bone:
+			other = fallback
+		if other == bone:
+			return false
+		pin.bone = other
+		pin.blend = {"bone":bone, "weight":weight}
+	return true
+
+
+# 三角形の辺で接する頂点だけを均す。面を共有する辺も一度だけ数える。
+static func pin_neighbours(topology: Dictionary) -> Array:
+	var links: Array = []
+	for i in topology.vertices.size():
+		links.append({})
+	for face: Array in topology.triangles:
+		for i in 3:
+			var a := int(face[i])
+			var b := int(face[(i + 1) % 3])
+			links[a][b] = true
+			links[b][a] = true
+	return links
+
+
+# UV の中心線に対する相互の最寄りを対にする。重なった頂点を多重に塗らない。
+static func pin_mirrors(vertices: Array) -> PackedInt32Array:
+	var nearest := PackedInt32Array()
+	nearest.resize(vertices.size())
+	nearest.fill(-1)
+	for i in vertices.size():
+		var uv := _point(vertices[i].uv)
+		var opposite := Vector2(1.0 - uv.x, uv.y)
+		var distance := 0.015 * 0.015
+		for j in vertices.size():
+			var gap := opposite.distance_squared_to(_point(vertices[j].uv))
+			if gap < distance:
+				nearest[i] = j
+				distance = gap
+	var paired := nearest.duplicate()
+	for i in nearest.size():
+		if nearest[i] >= 0 and nearest[nearest[i]] != i:
+			paired[i] = -1
+	return paired
+
+
 static func _valid_transform(value: Dictionary) -> bool:
 	for channel in CHANNELS:
 		if value.has(channel) and not _finite_number(value[channel]):
