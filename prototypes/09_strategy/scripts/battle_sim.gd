@@ -24,6 +24,7 @@ const CHECKPOINT_VERSION := 4
 const CHECKPOINT_LIMIT := 128 * 1024 * 1024
 var checkpoint_problem := ""
 var _checkpoint_origin := PackedByteArray()
+var _checkpoint_initial: Array = []
 var _checkpoint_programs: Array[Dictionary] = []
 var _checkpoint_object_ids := PackedStringArray()
 var _checkpoint_route: Array = []
@@ -165,6 +166,7 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: 
 	if map != null and map.cover_changed.is_connected(_on_cover_changed):
 		map.cover_changed.disconnect(_on_cover_changed)
 	_checkpoint_origin.clear()
+	_checkpoint_initial.clear()
 	_checkpoint_programs.clear()
 	_checkpoint_object_ids.clear()
 	_checkpoint_route.clear()
@@ -741,7 +743,7 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_pat
 	gimmicks.setup(self, gimmick_list, tick)
 	map.cover_changed.connect(_on_cover_changed)
 	map_switches += 1
-	if not _checkpoint_origin.is_empty():
+	if _checkpoint_ready():
 		_checkpoint_route.append([checkpoint_path, tick, _checkpoint_terrain_hash()])
 		_remember_checkpoint_map()
 	_pull()
@@ -751,6 +753,7 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_pat
 func prepare_checkpoint() -> bool:
 	checkpoint_problem = ""
 	_checkpoint_origin.clear()
+	_checkpoint_initial.clear()
 	_checkpoint_start.clear()
 	if tick != 0 or map_switches != 0 or not _checkpoint_supported() or not native.has_method("capture_checkpoint"):
 		return _checkpoint_error("同じ戦場の開始時に保存の準備をしてください。")
@@ -758,20 +761,39 @@ func prepare_checkpoint() -> bool:
 	if initial.is_empty():
 		return _checkpoint_error("戦闘の初期状態を保存できません。")
 	_remember_checkpoint_map()
-	var start_map := map.to_dict()
-	_checkpoint_origin = _checkpoint_hash(var_to_bytes([
-		initial, start_map, type_ids, effect_ids, tag_ids, move_ids, stage_squad_ids,
-		siege.cfg, siege.roles, map.rules, map.terrain_defs, map.common_terrain_defs, move_defs,
+	# 初回の保存まで地図の文字列化と照合を保留する。止めていた初期状態だけを使う。
+	_checkpoint_initial = [
+		initial, map.editor_snapshot(), type_ids.duplicate(), effect_ids.duplicate(), tag_ids.duplicate(),
+		move_ids.duplicate(), stage_squad_ids, siege.cfg.duplicate(true), siege.roles.duplicate(true),
+		map.rules.duplicate(true), map.terrain_defs.duplicate(true), map.common_terrain_defs.duplicate(true),
+		move_defs.duplicate(true),
 		_checkpoint_object_definitions(),
-		stage_events.events, stage_events.maps, stage_events.gimmick_files, _checkpoint_programs,
-	]))
+		stage_events.events.duplicate(true), stage_events.maps.duplicate(true), stage_events.gimmick_files.duplicate(true),
+		_checkpoint_programs.duplicate(),
+	]
 	if not stage_events.maps.is_empty() and structures.list.is_empty():
 		# 宣言済みの地図切替がある戦闘だけ、別の計算候補を作るため初期記録を保持する。
-		_checkpoint_start = {"native": initial, "map": start_map, "programs": _checkpoint_programs.duplicate(),
+		_checkpoint_start = {"native": initial, "programs": _checkpoint_programs.duplicate(),
 			"kinds": _kind_index.duplicate(), "effects": effect_names.duplicate(),
 			"terrain_hash": _checkpoint_terrain_hash(), "destinations": _checkpoint_destination_hash(),
 			"gates_closed": map.gates_closed}
 	return true
+
+
+func _checkpoint_ready() -> bool:
+	return not _checkpoint_initial.is_empty() or not _checkpoint_origin.is_empty()
+
+
+# 照合値の材料と古い保存との比較順は同じまま、重い変換を最初の読み書きに移す。
+func _resolve_checkpoint_origin() -> void:
+	if _checkpoint_initial.is_empty():
+		return
+	var start_map := map.encode_saved_grid(_checkpoint_initial[1])
+	_checkpoint_initial[1] = start_map
+	_checkpoint_origin = _checkpoint_hash(var_to_bytes(_checkpoint_initial))
+	_checkpoint_initial.clear()
+	if not _checkpoint_start.is_empty():
+		_checkpoint_start.map = start_map
 
 
 func _remember_checkpoint_map() -> void:
@@ -808,13 +830,13 @@ func _checkpoint_object_definitions() -> Dictionary:
 		# 画像リソースは除き、後から差し替える物も含めて足場などの定義を照合する。
 		def.erase("_img")
 		def.erase("_link_img")
-		definitions[id] = def
+		definitions[id] = def.duplicate(true)
 	return definitions
 
 
 func capture_checkpoint() -> PackedByteArray:
 	checkpoint_problem = ""
-	if _checkpoint_origin.is_empty() or not _checkpoint_supported():
+	if not _checkpoint_ready() or not _checkpoint_supported():
 		_checkpoint_error("この戦場では保存できません。")
 		return PackedByteArray()
 	if map_switches > 0 and not structures.list.is_empty():
@@ -831,6 +853,7 @@ func capture_checkpoint() -> PackedByteArray:
 	if core.is_empty():
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
 		return PackedByteArray()
+	_resolve_checkpoint_origin()
 	var objects: Array = []
 	for ob: Dictionary in map.objects:
 		objects.append([String(ob.id), String(ob.get("_initial_id", "")), String(ob.get("state", ""))])
@@ -860,7 +883,7 @@ func capture_checkpoint() -> PackedByteArray:
 
 func restore_checkpoint(bytes: PackedByteArray) -> bool:
 	checkpoint_problem = ""
-	if _checkpoint_origin.is_empty() or not _checkpoint_supported():
+	if not _checkpoint_ready() or not _checkpoint_supported():
 		return _checkpoint_error("保存に対応する戦場の開始状態を用意してください。")
 	if bytes.size() <= 32 or bytes.size() > CHECKPOINT_LIMIT:
 		return _checkpoint_error("保存した戦闘データの大きさが正しくありません。")
@@ -870,6 +893,7 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 	var state: Variant = bytes_to_var(payload)
 	if not state is Dictionary or not state.get("version") is int or state.version < 1 or state.version > CHECKPOINT_VERSION:
 		return _checkpoint_error("この版の戦闘データを読めません。")
+	_resolve_checkpoint_origin()
 	if state.get("origin") != _checkpoint_origin:
 		return _checkpoint_error("保存時と別の戦場か戦闘設定です。")
 	if state.version >= 4 and state.get("destinations") != _checkpoint_start.get("destinations", PackedByteArray()):
