@@ -37,6 +37,7 @@ class SpriteBatcher : public RefCounted {
 		float x = 0, y = 0;                   // 描く位置（左上）
 		float depth = 0, margin = 0;
 		float cos_scale = 1, sin_scale = 0;
+		float key = -1e30f;                   // 描く順番の奥行き（無ければ depth）。広い建物は奥の角で先に描く
 	};
 	struct Scenery {
 		int cell = 0, kind = 0;
@@ -99,6 +100,8 @@ public:
 	void add_static(int kind, Vector2 pos, float depth, float margin);
 	// 後ろのユニットを見せるために網点で抜かない絵（固い物・湯気など）。種類の番号の一覧で受け取る
 	void set_no_reveal_kinds(const PackedInt32Array &k);
+	// 直前に足した動かない物の、描く順番の奥行きだけを変える（広い建物を先に描き、前後は画素ごとの奥行きで決めるため）
+	void set_last_static_order(float key_depth);
 	void clear_statics() { statics.clear(); }
 	void add_transformed_static(int kind, Vector2 foot, float depth, float margin, float scale, float angle);
 	void set_scenery_region(Rect2i region, int width, const PackedInt32Array &types, const PackedVector2Array &points, const PackedVector2Array &transforms, const PackedInt32Array &kind_by_type);
