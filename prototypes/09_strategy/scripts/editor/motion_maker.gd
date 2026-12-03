@@ -890,6 +890,8 @@ func _rebuild_fields() -> void:
 			_mesh_binding_fields(part)
 		elif part.has("mesh_topology"):
 			_topology_button(part)
+		if part.has("mesh") or part.has("mesh_topology"):
+			_weight_brush_button(part)
 		_motion_fields()
 		return
 	_text("作品名", str(draft.name), _write.bind(draft, "name"))
@@ -901,6 +903,8 @@ func _rebuild_fields() -> void:
 			_corner_fields(part)
 			_mesh_fields(part)
 		_topology_button(part)
+		if part.has("mesh") or part.has("mesh_topology"):
+			_weight_brush_button(part)
 		_button(_inspector, "奥向きの PNG を選ぶ…", _choose_far_image.bind(part))
 		if not str(part.get("image_far", "")).is_empty():
 			_label(_inspector, "奥向きの絵  " + str(part.image_far).get_file())
@@ -1020,8 +1024,8 @@ func set_corner_enabled(enabled: bool, id: String) -> void:
 		if part.has("mesh"):
 			for i in 4:
 				var pin: Dictionary = part.mesh[MESH_CORNERS[i]]
-				part.corner_bones[i] = pin.bone
-				part.corner_offsets[i] = pin.offset.duplicate()
+				part.corner_bones[i] = pin.get("bone", "")
+				part.corner_offsets[i] = pin.get("offset", [0, 0]).duplicate()
 			part.erase("mesh")
 	else:
 		part.erase("corner_bones")
@@ -1070,13 +1074,14 @@ func _mesh_fields(part: Dictionary) -> void:
 		return
 	_mesh_binding_fields(part)
 	var current: Dictionary = part.mesh[mesh_index]
+	var offset: Array = current.get("offset", [0, 0])
 	var column := _row("骨の設定を列に適用")
 	for i in 3:
 		var button := _button(column, ["左列", "中央列", "右列"][i], _apply_mesh_column.bind(part.id, i))
 		button.tooltip_text = "選んだピンの骨と影響度をこの列の3点に適用します"
-	_number("ずれ X（画像幅の%）", float(current.offset[0]) * 100.0,
+	_number("ずれ X（画像幅の%）", float(offset[0]) * 100.0,
 		_set_mesh_component.bind(part.id, mesh_index, 0), -400.0, 400.0, 0.01).name = "MotionMeshOffsetX"
-	_number("ずれ Y（画像高の%）", float(current.offset[1]) * 100.0,
+	_number("ずれ Y（画像高の%）", float(offset[1]) * 100.0,
 		_set_mesh_component.bind(part.id, mesh_index, 1), -400.0, 400.0, 0.01).name = "MotionMeshOffsetY"
 
 
@@ -1087,7 +1092,7 @@ func _mesh_binding_fields(part: Dictionary) -> void:
 	var bones := {"": "画像パーツと一緒"}
 	bones.merge(_bone_options())
 	var current: Dictionary = part.mesh[mesh_index]
-	var bone := _choices(_row("ピンをつなぐ骨"), bones, String(current.bone),
+	var bone := _choices(_row("ピンをつなぐ骨"), bones, String(current.get("bone", "")),
 		_set_mesh_bone.bind(part.id, mesh_index))
 	bone.name = "MotionMeshBone"
 	var toggle := CheckButton.new()
@@ -1106,7 +1111,9 @@ func _mesh_blend_enabled(enabled: bool, part: Dictionary, index: int) -> void:
 	var pin: Dictionary = part.mesh[index]
 	begin_edit()
 	if enabled:
-		var primary: String = part.bone if pin.bone.is_empty() else pin.bone
+		var primary: String = pin.get("bone", "")
+		if primary.is_empty():
+			primary = part.bone
 		var secondary := ""
 		for other: Dictionary in draft.bones:
 			if other.id != primary:
@@ -1233,6 +1240,260 @@ func _store_topology(id: String, topology: Dictionary) -> bool:
 	end_edit()
 	_rebuild_fields()
 	return true
+
+
+func _weight_brush_button(part: Dictionary) -> void:
+	_button(_inspector, "骨の重みを塗る…", _open_weight_brush.bind(part.id)).name = "MotionWeightBrushOpen"
+
+
+func _open_weight_brush(id: String) -> void:
+	var part := _record(draft.parts, id)
+	var image := str(part.get("image_far", "")) if facing == "far" else ""
+	var texture := part_texture(image if not image.is_empty() else str(part.image))
+	if texture == null:
+		_status.text = "重みを塗るには画像を読み込んでください。"
+		return
+	var custom := part.has("mesh_topology")
+	var guide: Dictionary = part.mesh_topology.duplicate(true) if custom else Rig.topology_from_part(part)
+	var options := {"": "画像パーツに従う"}
+	options.merge(_bone_options())
+	pause()
+	var dialog := WeightBrushDialog.new()
+	dialog.name = "MotionWeightBrushDialog"
+	add_child(dialog)
+	dialog.setup(guide, options, draft.get("mirror_pairs", []), texture, part.bone)
+	dialog.confirmed.connect(func():
+		_store_pin_weights(id, dialog.topology, custom)
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered(Vector2i(900, 560))
+
+
+# 九点を編集した作品は元どおり九点で保存する。
+func _store_pin_weights(id: String, topology: Dictionary, custom: bool) -> void:
+	var part := _record(draft.parts, id)
+	if part.is_empty() or not Rig.topology_problem(topology, _bone_options()).is_empty():
+		return
+	begin_edit()
+	if custom:
+		part.mesh_topology.vertices = topology.vertices.duplicate(true)
+	else:
+		var vertices: Array = topology.vertices.duplicate(true)
+		for vertex: Dictionary in vertices:
+			vertex.erase("uv")
+		part.mesh = vertices
+	end_edit()
+	_rebuild_fields()
+
+
+# 一筆の履歴は窓の中で戻せる。適用時は作品の履歴を一度だけ作る。
+class WeightBrushDialog extends ConfirmationDialog:
+	var topology: Dictionary
+	var picture: Control
+	var vertex := 0
+	var bone := ""
+	var brush_mode := 0
+	var symmetry: CheckButton
+	var radius: SpinBox
+	var target: SpinBox
+	var value: SpinBox
+	var vertex_picker: OptionButton
+	var undo_button: Button
+	var status: Label
+	var bone_pairs := {}
+	var options: Dictionary
+	var mirrors: PackedInt32Array
+	var neighbours: Array
+	var _before: Array = []
+	var _undo: Array[Array] = []
+
+	func setup(shape: Dictionary, labels: Dictionary, pairs: Array, texture: Texture2D, selected_bone: String) -> void:
+		topology = shape
+		options = labels
+		bone = selected_bone if topology.vertices.any(func(pin: Dictionary) -> bool:
+			return Rig.pin_weight(pin, selected_bone) > 0.0) else ""
+		mirrors = Rig.pin_mirrors(topology.vertices)
+		neighbours = Rig.pin_neighbours(topology)
+		for pair: Array in pairs:
+			bone_pairs[pair[0]] = pair[1]
+			bone_pairs[pair[1]] = pair[0]
+		title = "骨の重みを塗る"
+		get_ok_button().text = "適用"
+		get_cancel_button().text = "キャンセル"
+		var layout := HBoxContainer.new()
+		layout.add_theme_constant_override("separation", 16)
+		add_child(layout)
+		picture = Canvas.WeightBrushPicture.new()
+		picture.name = "MotionWeightBrushCanvas"
+		picture.editor = self
+		picture.image = texture
+		picture.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		layout.add_child(picture)
+		var fields := VBoxContainer.new()
+		fields.custom_minimum_size.x = 320
+		layout.add_child(fields)
+
+		var bones := OptionButton.new()
+		bones.name = "MotionWeightBrushBone"
+		_row(fields, "ぬる骨", bones)
+		for id: String in options:
+			bones.add_item(options[id])
+			bones.set_item_metadata(bones.item_count - 1, id)
+			if id == bone:
+				bones.select(bones.item_count - 1)
+		bones.item_selected.connect(func(index: int):
+			bone = bones.get_item_metadata(index)
+			_refresh())
+
+		var tools := OptionButton.new()
+		tools.name = "MotionWeightBrushMode"
+		_row(fields, "道具", tools)
+		for caption in ["塗る", "均す", "頂点を選ぶ"]:
+			tools.add_item(caption)
+		tools.select(0)
+		tools.item_selected.connect(func(index: int):
+			brush_mode = index
+			target.editable = brush_mode == 0
+			radius.editable = brush_mode != 2
+			picture.queue_redraw())
+		radius = _number(fields, "半径（絵の短辺％）", "MotionWeightBrushRadius", 1.0, 100.0, 15.0)
+		target = _number(fields, "目標の重み（％）", "MotionWeightBrushTarget", 0.0, 100.0, 100.0)
+		radius.value_changed.connect(func(_number_value: float): picture.queue_redraw())
+		symmetry = CheckButton.new()
+		symmetry.name = "MotionWeightBrushSymmetry"
+		symmetry.text = "左右対称"
+		symmetry.tooltip_text = "画像の中央で対称に塗ります。左右の骨の組がある場合は、反対側で対の骨を使います。"
+		symmetry.toggled.connect(func(_enabled: bool): picture.queue_redraw())
+		fields.add_child(symmetry)
+
+		fields.add_child(HSeparator.new())
+		vertex_picker = OptionButton.new()
+		vertex_picker.name = "MotionWeightBrushVertex"
+		_row(fields, "頂点", vertex_picker)
+		for i in topology.vertices.size():
+			vertex_picker.add_item(str(i + 1))
+		vertex_picker.select(0)
+		vertex_picker.item_selected.connect(select_vertex)
+		value = _number(fields, "この頂点の重み（％）", "MotionWeightBrushValue", 0.0, 100.0, 0.0)
+		value.value_changed.connect(_set_vertex_weight)
+		undo_button = Button.new()
+		undo_button.name = "MotionWeightBrushUndo"
+		undo_button.text = "元に戻す"
+		var key := InputEventKey.new()
+		key.keycode = KEY_Z
+		key.ctrl_pressed = true
+		undo_button.shortcut = Shortcut.new()
+		undo_button.shortcut.events = [key]
+		undo_button.pressed.connect(_undo_stroke)
+		fields.add_child(undo_button)
+		status = Label.new()
+		status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		fields.add_child(status)
+		_refresh()
+
+	func _row(parent: Control, caption: String, control: Control) -> void:
+		var row := HBoxContainer.new()
+		parent.add_child(row)
+		var label := Label.new()
+		label.text = caption
+		label.custom_minimum_size.x = 152
+		row.add_child(label)
+		control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(control)
+
+	func _number(parent: Control, caption: String, id: String, low: float, high: float, initial: float) -> SpinBox:
+		var field := SpinBox.new()
+		field.name = id
+		field.min_value = low
+		field.max_value = high
+		field.step = 0.1
+		field.set_value_no_signal(initial)
+		_row(parent, caption, field)
+		return field
+
+	func select_vertex(index: int) -> void:
+		vertex = index
+		vertex_picker.select(vertex)
+		_refresh()
+
+	func radius_px(rect: Rect2) -> float:
+		return minf(rect.size.x, rect.size.y) * radius.value / 100.0
+
+	func begin_stroke() -> void:
+		if _before.is_empty():
+			_before = topology.vertices.duplicate(true)
+
+	func end_stroke() -> void:
+		if not _before.is_empty() and _before != topology.vertices:
+			_undo.append(_before)
+			if _undo.size() > 50:
+				_undo.pop_front()
+		_before = []
+		_refresh()
+
+	func _undo_stroke() -> void:
+		end_stroke()
+		if not _undo.is_empty():
+			topology.vertices = _undo.pop_back()
+		_refresh()
+
+	func _set_vertex_weight(percent: float) -> void:
+		begin_stroke()
+		_apply(vertex, percent / 100.0)
+		end_stroke()
+
+	# 同じ移動で左右の頂点に届く場合は筆に近い側から配分する。
+	func paint(from: Vector2, to: Vector2, rect: Rect2, points: PackedVector2Array) -> void:
+		var reach := radius_px(rect)
+		if reach <= 0.0:
+			return
+		var hits := PackedFloat32Array()
+		var weights := PackedFloat32Array()
+		for i in points.size():
+			var near := Geometry2D.get_closest_point_to_segment(points[i], from, to) if from != to else from
+			var strength := clampf(1.0 - near.distance_to(points[i]) / reach, 0.0, 1.0)
+			hits.append(strength)
+			weights.append(Rig.pin_weight(topology.vertices[i], bone))
+		for i in hits.size():
+			if hits[i] <= 0.0:
+				continue
+			var mirror := mirrors[i] if symmetry.button_pressed else -1
+			if mirror >= 0 and mirror != i and (hits[mirror] > hits[i] or (hits[mirror] == hits[i] and mirror < i)):
+				continue
+			var desired := target.value / 100.0
+			var strength := hits[i]
+			if brush_mode == 1:
+				var adjacent: Dictionary = neighbours[i]
+				if adjacent.is_empty():
+					continue
+				desired = 0.0
+				for other: int in adjacent:
+					desired += weights[other]
+				desired /= adjacent.size()
+				strength *= 0.5
+			_apply(i, lerpf(weights[i], desired, strength))
+		_refresh()
+
+	func _apply(index: int, weight: float) -> void:
+		Rig.set_pin_weight(topology.vertices[index], bone, weight, _fallback(bone))
+		if symmetry.button_pressed and mirrors[index] >= 0 and mirrors[index] != index:
+			var opposite: String = bone_pairs.get(bone, bone)
+			Rig.set_pin_weight(topology.vertices[mirrors[index]], opposite, weight, _fallback(opposite))
+
+	func _fallback(id: String) -> String:
+		if not id.is_empty():
+			return ""
+		for option: String in options:
+			if not option.is_empty():
+				return option
+		return id
+
+	func _refresh() -> void:
+		var weight := Rig.pin_weight(topology.vertices[vertex], bone)
+		value.set_value_no_signal(weight * 100)
+		undo_button.disabled = _undo.is_empty()
+		status.text = "青 0％　●　黄 100％\n頂点 %d　選んだ骨 %.1f％" % [vertex + 1, weight * 100.0]
+		picture.queue_redraw()
 
 
 # この窓の作業は適用まで作品とは独立している。
@@ -1514,7 +1775,7 @@ func _apply_mesh_column(id: String, column: int) -> void:
 	begin_edit()
 	for row in 3:
 		var pin: Dictionary = part.mesh[row * 3 + column]
-		pin.bone = source.bone
+		pin.bone = source.get("bone", "")
 		if source.has("blend"):
 			pin.blend = source.blend.duplicate()
 		else:
@@ -1528,7 +1789,10 @@ func _set_mesh_component(percent: float, id: String, index: int, component: int)
 	if not part.has("mesh"):
 		return
 	begin_edit()
-	part.mesh[index].offset[component] = percent / 100.0
+	var pin: Dictionary = part.mesh[index]
+	var offset: Array = pin.get("offset", [0, 0])
+	offset[component] = percent / 100.0
+	pin.offset = offset
 	end_edit()
 
 
