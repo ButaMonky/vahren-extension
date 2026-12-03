@@ -1981,19 +1981,25 @@ func _track_settings(track: Dictionary) -> void:
 	elif REGION_EFFECTS.has(track.kind):
 		_region_effect_settings(track)
 	elif track.kind == Cuts.PARTICLE:
+		_layer_blend_setting(track, Cuts.PARTICLE_BLENDS)
 		_particle_settings(track.emitter)
 	elif track.kind == Cuts.CAMERA_SHAKE:
 		_camera_shake_settings(track)
 	elif track.kind == Cuts.COMPOSITION:
 		_composition_settings(track)
 	if track.kind == "portrait" or track.kind == Cuts.COMPOSITION:
-		var blend := _pick("合成方法", Cuts.LAYER_BLENDS, track.get("blend", "normal"), _set_layer_blend.bind(track))
-		blend.name = "StoryLayerBlend"
-		blend.tooltip_text = "下に描いた絵と色を重ねる方法です。透明部分には元の色が出ます。"
+		_layer_blend_setting(track, Cuts.LAYER_BLENDS)
 		_mask_settings(track)
 	if track.kind == "caption":
 		var hint := _label("位置は舞台の左上が起点です。行幅0は手動改行のみ、文字送り0は全文表示です。")
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+# 合成できる種類に合わせて、同じ設定欄に選択肢を並べる。
+func _layer_blend_setting(track: Dictionary, modes: Dictionary) -> void:
+	var blend := _pick("合成方法", modes, track.get("blend", "normal"), _set_layer_blend.bind(track))
+	blend.name = "StoryLayerBlend"
+	blend.tooltip_text = "下に描いた絵と色を重ねる方法です。透明部分には元の色が出ます。"
 
 
 # 通常へ戻したときは、従来と同じく合成の指定を省く。

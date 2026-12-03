@@ -46,6 +46,9 @@ var _grayscale_material: ShaderMaterial
 var _captions: Control
 var _particle_texture: GradientTexture2D
 var _particle_births := {}
+var _particle_layer: Control
+var _particle_outputs := {}
+var _particle_resolution := Vector2i.ZERO
 var _sprite_bank := ParticleSpriteBank.new()
 var _sprite_tracks := {}
 var _composition_layer: Control
@@ -133,6 +136,7 @@ func present(document: Dictionary) -> void:
 	_drop_glow_scene()
 	_sync_compositions([], Vector2i.ZERO)
 	_sync_portrait_outputs([], Vector2i.ZERO, false)
+	_sync_particle_outputs([], Vector2i.ZERO)
 	_pose = {}
 	seek(0.0)
 
@@ -179,6 +183,7 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 	if draw_branch:
 		if _has_glow(pose.glow_regions):
 			count += 1
+		count += int(pose.get("additive_particle_count", 0))
 		for portrait: Dictionary in pose.portraits:
 			var mask: Dictionary = portrait.get("mask", {})
 			if _needs_portrait_surface(portrait) and float(portrait.pose.opacity) > 0.0 and _mask_available(mask):
@@ -230,6 +235,7 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 	if _particle_texture == null and not _pose.particles.is_empty():
 		_particle_texture = _make_particle_texture()
 	var had_glow := _glow_scene != null
+	var had_particle_outputs := _particle_layer != null
 	var child_changed := false
 	var portrait_changed := false
 	var layered := false
@@ -238,6 +244,7 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 		if not had_glow:
 			_sync_compositions([], resolution)
 			_sync_portrait_outputs([], resolution, false)
+			_sync_particle_outputs([], resolution)
 			_glow_scene = _new_composition(resolution)
 			if not _glows.is_empty():
 				_glow_scene.reparent(_glows.back().filter)
@@ -256,9 +263,14 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 		var portraits: Array = _pose.portraits
 		layered = portraits.any(_needs_portrait_surface)
 		portrait_changed = _sync_portrait_outputs(portraits, resolution, layered, force)
+		if _pose.has("additive_particle_count"):
+			if dirty or not had_particle_outputs or resolution != _particle_resolution:
+				_sync_particle_outputs(_pose.particles, resolution)
+		elif had_particle_outputs:
+			_sync_particle_outputs([], resolution)
 	var portrait_layout_changed := _uses_portrait_outputs != layered
 	_uses_portrait_outputs = layered
-	var layout_changed := had_glow != has_glow or portrait_layout_changed
+	var layout_changed := had_glow != has_glow or portrait_layout_changed or had_particle_outputs != (_particle_layer != null)
 	if dirty or layout_changed:
 		_refresh_frame()
 	if source_changed:
@@ -338,7 +350,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 			var b: Dictionary = previous[i]
 			if a.id != b.id or a.source != b.source or a.pose != b.pose or a.track != b.track:
 				return true
-			if key == "particles" and a.offset != b.offset:
+			if key == "particles" and (a.offset != b.offset or a.get("blend") != b.get("blend")):
 				return true
 			if key == "captions" and a.visible_characters != b.visible_characters:
 				return true
@@ -658,6 +670,11 @@ func _resize_composition_tree(resolution: Vector2i) -> void:
 	for entry: Dictionary in _portrait_outputs.values():
 		if entry.surface != null:
 			_resize_surface(entry.surface, resolution)
+	if _particle_layer != null:
+		_particle_resolution = resolution
+		for entry: Dictionary in _particle_outputs.values():
+			if entry.surface != null:
+				_resize_surface(entry.surface, resolution)
 	for surface: SubViewport in _compositions.values():
 		_resize_surface(surface, resolution)
 		surface.get_child(0)._resize_composition_tree(resolution)
@@ -681,6 +698,11 @@ func _refresh_frame() -> void:
 		for output: TextureRect in _composition_outputs.values():
 			_set_composition_layout(output, output.get_meta(&"placement", Transform2D.IDENTITY))
 		for entry: Dictionary in _portrait_outputs.values():
+			if entry.surface == null:
+				entry.painter.queue_redraw()
+			else:
+				_set_output_layout(entry.layer)
+		for entry: Dictionary in _particle_outputs.values():
 			if entry.surface == null:
 				entry.painter.queue_redraw()
 			else:
@@ -1000,14 +1022,101 @@ func _draw_foreground() -> void:
 		return
 	var view := _stage_view()
 	var stage := Rect2(view.origin, FRAME * view.x.x)
-	if not _pose.particles.is_empty():
+	if _particle_layer == null and not _pose.particles.is_empty():
 		var world := view * _camera_pose()
 		for frame: Dictionary in _pose.particles:
-			_draw_particles(frame, world, stage)
+			_draw_particles(_foreground, frame, world, stage)
 	for frame: Dictionary in _pose.effects:
 		var color: Color = frame.pose.color
 		color.a *= clampf(frame.pose.opacity, 0, 1)
 		_foreground.draw_rect(stage, color)
+
+
+# 通常帯の連続部分をまとめ、加算帯だけ直前の画面と重ねる。
+func _sync_particle_outputs(frames: Array, resolution: Vector2i) -> void:
+	if frames.is_empty():
+		if _particle_layer != null:
+			for id: String in _particle_outputs.keys():
+				_drop_particle_output(id)
+			_remove_output(_particle_layer)
+			_particle_layer = null
+		return
+	if _particle_layer == null:
+		_particle_layer = Control.new()
+		_particle_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_particle_layer.show_behind_parent = true
+		_foreground.add_child(_particle_layer)
+	_particle_resolution = resolution
+	var groups: Array[Dictionary] = []
+	for frame: Dictionary in frames:
+		var additive: bool = frame.get("blend", "normal") == "add"
+		if additive or groups.is_empty() or groups.back().additive:
+			groups.append({"id": frame.id, "additive": additive, "frames": []})
+		groups.back().frames.append(frame)
+	var active := {}
+	for i in groups.size():
+		var group: Dictionary = groups[i]
+		var id: String = group.id
+		active[id] = true
+		if _particle_outputs.has(id) and (_particle_outputs[id].surface != null) != group.additive:
+			_drop_particle_output(id)
+		if not _particle_outputs.has(id):
+			_particle_outputs[id] = _new_particle_output(id, group.additive, resolution)
+		var entry: Dictionary = _particle_outputs[id]
+		entry.frames = group.frames
+		_order_layer(entry.layer, i)
+		entry.painter.queue_redraw()
+		var surface: SubViewport = entry.surface
+		if surface != null:
+			_resize_surface(surface, resolution)
+			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+	for id: String in _particle_outputs.keys():
+		if not active.has(id):
+			_drop_particle_output(id)
+
+
+# 加算帯を一枚の透過面に描いてから、立ち絵と同じ計算で重ねる。
+func _new_particle_output(id: String, additive: bool, resolution: Vector2i) -> Dictionary:
+	var painter := Control.new()
+	painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	painter.texture_filter = texture_filter
+	painter.draw.connect(_draw_particle_output.bind(id, painter))
+	if not additive:
+		_particle_layer.add_child(painter)
+		return {"layer": painter, "painter": painter, "surface": null}
+	var surface := _new_surface(resolution)
+	painter.size = resolution
+	surface.add_child(painter)
+	add_child(surface)
+	var layer := _new_output(surface, _particle_layer)
+	_apply_output(layer, {}, 1.0, "add")
+	return {"layer": layer, "painter": painter, "surface": surface}
+
+
+func _drop_particle_output(id: String) -> void:
+	var entry: Dictionary = _particle_outputs[id]
+	_particle_outputs.erase(id)
+	_remove_output(entry.layer)
+	if entry.surface != null:
+		_remove_output(entry.surface)
+
+
+# 表示の描画先が変わっても、同じカメラと粒子の位置・見た目を使う。
+func _draw_particle_output(id: String, painter: Control) -> void:
+	var entry: Dictionary = _particle_outputs.get(id, {})
+	if not entry.has("frames"):
+		return
+	var view := _stage_view()
+	var stage := Rect2(view.origin, FRAME * view.x.x)
+	var surface: SubViewport = entry.surface
+	if surface != null:
+		var scale_xy := Vector2(surface.size) / FRAME
+		view = Transform2D(Vector2.RIGHT * scale_xy.x, Vector2.DOWN * scale_xy.y, Vector2.ZERO)
+		stage = Rect2(Vector2.ZERO, Vector2(surface.size))
+	var world := view * _camera_pose()
+	for frame: Dictionary in entry.frames:
+		_draw_particles(painter, frame, world, stage)
+
 
 # 柔らかい縁のテクスチャを、最初に粒が見える時だけ作る。
 static func _make_particle_texture() -> GradientTexture2D:
@@ -1093,15 +1202,15 @@ func _sync_particle_sprites(frames: Array) -> bool:
 
 
 # 描画は演出の枠で切り、黒い余白には出さない。
-func _draw_particles(frame: Dictionary, world: Transform2D, stage: Rect2) -> void:
+func _draw_particles(painter: CanvasItem, frame: Dictionary, world: Transform2D, stage: Rect2) -> void:
 	var emitter: Dictionary = frame.track.emitter
 	if emitter.has("sprite"):
 		var art: Dictionary = _sprite_tracks.get(frame.id, {}).get("art", {})
 		if not art.is_empty() and not art.textures.is_empty():
-			_draw_lifetime_particles(frame, world, stage, emitter, art)
+			_draw_lifetime_particles(painter, frame, world, stage, emitter, art)
 		return
 	if not emitter.get("lifetime_curves", {}).is_empty() or float(emitter.get("aspect", 1.0)) < 1.0:
-		_draw_lifetime_particles(frame, world, stage, emitter)
+		_draw_lifetime_particles(painter, frame, world, stage, emitter)
 		return
 	var tint: Color = frame.pose.color
 	var alpha := tint.a
@@ -1121,14 +1230,14 @@ func _draw_particles(frame: Dictionary, world: Transform2D, stage: Rect2) -> voi
 			continue
 		tint.a = alpha * particle.z
 		if clipped == area:
-			_foreground.draw_texture_rect(_particle_texture, area, false, tint)
+			painter.draw_texture_rect(_particle_texture, area, false, tint)
 		else:
 			var source := Rect2((clipped.position - area.position) * source_scale, clipped.size * source_scale)
-			_foreground.draw_texture_rect_region(_particle_texture, clipped, source, tint)
+			painter.draw_texture_rect_region(_particle_texture, clipped, source, tint)
 
 
 # 形を設定した帯だけは、出生時刻ごとに見た目を変えて描く。
-func _draw_lifetime_particles(frame: Dictionary, world: Transform2D, stage: Rect2, emitter: Dictionary,
+func _draw_lifetime_particles(painter: CanvasItem, frame: Dictionary, world: Transform2D, stage: Rect2, emitter: Dictionary,
 		art := {}) -> void:
 	var color: Color = frame.pose.color
 	color.a *= clampf(float(frame.pose.opacity), 0.0, 1.0)
@@ -1149,9 +1258,9 @@ func _draw_lifetime_particles(frame: Dictionary, world: Transform2D, stage: Rect
 		var center := world * Vector2(point.x, point.y)
 		var dimensions := Vector2(1.0, look.w) * (diameter * look.x)
 		if art.is_empty():
-			paint_lifetime_particle(_foreground, _particle_texture, center, dimensions, look.z, tint, stage)
+			paint_lifetime_particle(painter, _particle_texture, center, dimensions, look.z, tint, stage)
 		else:
-			paint_sprite_particle(_foreground, art, emitter, age, center, dimensions, look.z, tint, stage)
+			paint_sprite_particle(painter, art, emitter, age, center, dimensions, look.z, tint, stage)
 
 
 # 大きさは横を基準にし、縦は原画の比率と設定した縦横比を掛ける。
