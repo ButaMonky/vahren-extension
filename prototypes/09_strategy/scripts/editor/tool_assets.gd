@@ -11,6 +11,7 @@ const TilesetRes := preload("res://scripts/tileset.gd")
 const TileLibrary := preload("res://scripts/editor/tile_library.gd")
 const TileSheet := preload("res://scripts/tile_sheet.gd")
 const NumberSlider := preload("number_slider.gd")
+const FrameClipEditor := preload("frame_clip_editor.gd")
 const HISTORY_LIMIT := 200
 
 var world := "共通"
@@ -50,10 +51,11 @@ func _lib() -> Dictionary:
 	return lib
 
 
-func _stored_library() -> Dictionary:
-	if not FileAccess.file_exists(_dir().path_join("library.json")):
+func _stored_library(source_world := "") -> Dictionary:
+	var target := world if source_world.is_empty() else source_world
+	if not FileAccess.file_exists(Library.root_dir().path_join(target).path_join("library.json")):
 		return {}
-	return Library.load_world(world)
+	return Library.load_world(target)
 
 
 # 設定欄の値だけを記録する。取り込んだ画像や、その後ほかの場所で直した項目には触れない。
@@ -65,12 +67,12 @@ func _section_values(entry: Dictionary, keys: Array) -> Dictionary:
 	return values.duplicate(true)
 
 
-func _record_edit(kind: String, id: String, keys: Array, before: Dictionary, after: Dictionary) -> void:
+func _record_edit(kind: String, id: String, keys: Array, before: Dictionary, after: Dictionary, source_world: String) -> void:
 	if before == after:
 		return
-	if not _edit_history.has(world):
-		_edit_history[world] = {"undo": [], "redo": []}
-	var history: Dictionary = _edit_history[world]
+	if not _edit_history.has(source_world):
+		_edit_history[source_world] = {"undo": [], "redo": []}
+	var history: Dictionary = _edit_history[source_world]
 	history.undo.append({"kind": kind, "id": id, "keys": keys, "before": before, "after": after})
 	if history.undo.size() > HISTORY_LIMIT:
 		history.undo.pop_front()
@@ -84,8 +86,8 @@ func _asset_entry(lib: Dictionary, kind: String, id: String) -> Variant:
 	return null
 
 
-func _write_settings(lib: Dictionary, kind: String) -> String:
-	var problem := TileLibrary._write(world, lib)
+func _write_settings(lib: Dictionary, kind: String, source_world := "") -> String:
+	var problem := TileLibrary._write(world if source_world.is_empty() else source_world, lib)
 	if problem.is_empty():
 		match kind:
 			"anims": preload("res://scripts/map_anim_clip.gd").invalidate()
@@ -94,8 +96,9 @@ func _write_settings(lib: Dictionary, kind: String) -> String:
 	return problem
 
 
-func _edit_settings(kind: String, id: String, shown: Dictionary, values: Dictionary) -> bool:
-	var lib := _stored_library()
+func _edit_settings(kind: String, id: String, shown: Dictionary, values: Dictionary, source_world := "") -> bool:
+	var target := world if source_world.is_empty() else source_world
+	var lib := _stored_library(target)
 	var entry: Variant = _asset_entry(lib, kind, id)
 	if not entry is Dictionary:
 		_show("素材台帳を読み直せないか、素材「%s」が見つかりません" % id)
@@ -108,12 +111,12 @@ func _edit_settings(kind: String, id: String, shown: Dictionary, values: Diction
 		shown.merge(values, true)
 		return true
 	entry.merge(values, true)
-	var problem := _write_settings(lib, kind)
+	var problem := _write_settings(lib, kind, target)
 	if not problem.is_empty():
 		_show(problem)
 		return false
 	shown.merge(values, true)
-	_record_edit(kind, id, keys, before, after)
+	_record_edit(kind, id, keys, before, after, target)
 	return true
 
 
@@ -526,12 +529,95 @@ func _animation_props(box: VBoxContainer, lib: Dictionary, id: String) -> void:
 	_save_number(fp, func(v: int) -> void: _edit_settings("anims", id, anim, {"fps": v}))
 	r.add_child(fp)
 	box.add_child(r)
+	var clip_edit: Button = editor._button("コマと区間を編集…", open_frame_clip.bind(world, id))
+	clip_edit.name = "AssetFrameClipEdit"
+	box.add_child(clip_edit)
 	box.add_child(editor._button("このコマ送りを消す", func() -> void:
 		lib["anims"].erase(id)
 		selected = ""
 		_save(lib, [])
 		editor._select_tool(editor.tool_i)))
 
+
+# どちらの制作画面から開いても、選んだ世界の同じ素材台帳で保存する。
+func open_frame_clip(source_world: String, id: String, after_save := Callable()) -> void:
+	if not Library.worlds().has(source_world):
+		_show("素材の世界が見つかりません")
+		return
+	var entry: Variant = _asset_entry(_stored_library(source_world), "anims", id)
+	if not entry is Dictionary or not _clip_sources_valid(entry):
+		_show("コマ送りのPNGの指定を確認してください　" + id)
+		return
+	var art := Library._read_anim(entry, source_world, Library.root_dir(), true)
+	if art.is_empty():
+		_show("コマ送りのPNGを開けません　" + id)
+		return
+	var window := FrameClipEditor.new()
+	editor.add_child(window)
+	window.setup(id, art, _save_frame_clip.bind(source_world, id, entry, after_save),
+		_copy_frame_clip.bind(source_world, id, entry, after_save))
+	window.popup_centered(Vector2i(920, 600))
+
+
+# 台帳の画像の指定は同じ世界に含まれるPNGだけを開く。
+func _clip_sources_valid(entry: Dictionary) -> bool:
+	var sources: Variant = entry.get("sequence", [entry.get("image", "")])
+	if not sources is Array or sources.is_empty(): return false
+	for source: Variant in sources:
+		if not source is String: return false
+		var path: String = source.trim_prefix("./")
+		if path.is_empty() or path.begins_with("/") or path.begins_with(".") or path.contains(":"):
+			return false
+		if path.contains(String.chr(92)) or path != path.simplify_path() or path.get_extension().to_lower() != "png":
+			return false
+	return true
+
+
+# 同じ項目や画像の指定が他の操作で変わった場合は、開き直しを案内する。
+func _current_frame_entry(lib: Dictionary, id: String, original: Dictionary, changes: Dictionary) -> Dictionary:
+	var entry: Variant = _asset_entry(lib, "anims", id)
+	if not entry is Dictionary:
+		return {}
+	var keys := ["sequence", "image", "frames", "fps", "foot"]
+	keys.append_array(changes.keys())
+	return entry if _section_values(entry, keys) == _section_values(original, keys) else {}
+
+
+func _save_frame_clip(changes: Dictionary, source_world: String, id: String, original: Dictionary, done: Callable) -> String:
+	if _current_frame_entry(_stored_library(source_world), id, original, changes).is_empty():
+		return "素材が変更されたため、編集窓を開き直してください"
+	if not _edit_settings("anims", id, original, changes, source_world):
+		return last_message
+	_after_frame_clip(id, done)
+	return ""
+
+
+# 画像は既存の参照を保ち、時間や区間を直せる別の素材IDを作る。
+func _copy_frame_clip(changes: Dictionary, source_world: String, id: String, original: Dictionary, done: Callable) -> String:
+	var lib := _stored_library(source_world)
+	var current := _current_frame_entry(lib, id, original, changes)
+	if current.is_empty():
+		return "素材が変更されたため、編集窓を開き直してください"
+	var used := {}
+	for place: String in Library.worlds():
+		used.merge(Library.load_world(place).get("anims", {}))
+	var fresh_id := _unique_id(id + "_copy", used)
+	var clip := current.duplicate(true)
+	clip.name = String(current.get("name", id)) + "の複製"
+	clip.merge(changes, true)
+	lib.anims[fresh_id] = clip
+	var problem := _write_settings(lib, "anims", source_world)
+	if problem.is_empty():
+		_after_frame_clip(fresh_id, done)
+	return problem
+
+
+func _after_frame_clip(id: String, done: Callable) -> void:
+	if done.is_valid():
+		done.call(id)
+	elif editor.mode == "assets":
+		selected = id
+		editor._select_tool(editor.tool_i)
 
 func _sound_props(box: VBoxContainer, lib: Dictionary, id: String) -> void:
 	box.add_child(HSeparator.new())
@@ -772,7 +858,7 @@ func set_tile(id: String, key: String, value) -> String:
 	if err == "":
 		var after: Variant = _asset_entry(_stored_library(), "tiles", id)
 		if after is Dictionary:
-			_record_edit("tiles", id, [key], before, _section_values(after, [key]))
+			_record_edit("tiles", id, [key], before, _section_values(after, [key]), world)
 		editor.reload_tileset()
 	return err
 

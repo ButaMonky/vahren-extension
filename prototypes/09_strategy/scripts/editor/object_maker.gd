@@ -8,6 +8,7 @@ extends VBoxContainer
 
 const Library := preload("res://scripts/library.gd")
 const TilesetRes := preload("res://scripts/tileset.gd")
+const FrameClipEditor := preload("frame_clip_editor.gd")
 const GRID := 6
 
 var editor
@@ -314,8 +315,7 @@ func request_delete() -> void:
 
 
 func _delete_confirmed() -> void:
-	objects().erase(selected_id)
-	if not _write(): return
+	if not _write_current(null): return
 	_message.text = "「%s」を削除しました" % selected_id
 	selected_id = ""
 	draft = {}
@@ -324,18 +324,31 @@ func _delete_confirmed() -> void:
 	_load_world(world)
 
 
-# 世界の library.json を丸ごと書き直す（ほかの物・コマ送り・音はそのまま）。
-func _write() -> bool:
+# 先に開いた台帳で上書きすると、コマ編集や複製が消える。最新の台帳の物一つだけを更新する。
+func _write_current(value: Variant) -> bool:
 	var dir := root.path_join(world)
 	if DirAccess.make_dir_recursive_absolute(dir) != OK:
 		_message.text = "保存先を作れません"
 		return false
 	var path := dir.path_join("library.json")
-	var text := JSON.stringify(_library, "\t", false) + "\n"
+	var current := _library.duplicate(true)
+	if FileAccess.file_exists(path):
+		current = Library.load_world(world, root)
+		if current.is_empty() or not current.get("objects", {}) is Dictionary:
+			_message.text = "素材台帳を読み直せません：" + path
+			return false
+	var group: Dictionary = current.get("objects", {})
+	if value == null: group.erase(selected_id)
+	else: group[selected_id] = value
+	current.objects = group
+	var text := JSON.stringify(current, "	", false) + "
+"
 	var ok: bool = editor.files.write_text(path, text) if editor.get("files") != null else _write_plain(path, text)
-	if not ok: _message.text = "保存できません：" + path
+	if ok:
+		_library = current
+	else:
+		_message.text = "保存できません：" + path
 	return ok
-
 
 func _write_plain(path: String, text: String) -> bool:
 	var f := FileAccess.open(path, FileAccess.WRITE)
@@ -353,8 +366,7 @@ func save_current() -> bool:
 	if cells.is_empty():
 		_message.text = "足元のマスを1つ以上選んでください"
 		return false
-	objects()[selected_id] = draft.duplicate(true)
-	if not _write(): return false
+	if not _write_current(draft.duplicate(true)): return false
 	_new = false
 	_original = draft.duplicate(true)
 	_message.text = "世界「%s」に「%s」（%s）を保存しました" % [world, draft.name, selected_id]
@@ -559,7 +571,8 @@ func _show_record() -> void:
 	var anims := OptionButton.new()
 	anims.name = "ObjectMakerBreakAnim"
 	anims.add_item("なし")
-	var anim_ids: Array = Library.load_anims().keys()
+	var motion_sources := _frame_sources()
+	var anim_ids: Array = motion_sources.keys()
 	anim_ids.sort()
 	for id in anim_ids: anims.add_item(id)
 	var current := str(draft.get("break_anim", ""))
@@ -569,22 +582,91 @@ func _show_record() -> void:
 		else: _put("break_anim", anims.get_item_text(i)))
 	anim_row.add_child(anims)
 	_form.add_child(anim_row)
-	# ふだんの動き（旗が揺れる・火が燃えるなど、ずっと繰り返すコマ送り）
-	var loop_row := HBoxContainer.new()
-	loop_row.add_child(editor.make_label("ふだんの動き"))
+	_loop_fields(anim_ids, motion_sources)
+	_transition_fields()
+	_form.add_child(editor.make_note("コマ送りの絵は「素材」から取り込めます。Pixelorama からの書き出しにも対応しています。"))
+
+
+# 絵を一覧に保持せず、割当に必要な名前付き区間と世界だけを控える。
+func _frame_sources() -> Dictionary:
+	var result := {}
+	var clips := Library.load_anims()
+	for id: String in clips:
+		var clip: Dictionary = clips[id]
+		result[id] = {"world": clip.world, "frames": int(clip.get("frames", 1)), "tags": clip.get("tags", {})}
+	return result
+
+
+# 同じ素材を開く場所と、物ごとの再生区間を並べて置く。
+func _loop_fields(ids: Array, sources: Dictionary) -> void:
+	var controls := HBoxContainer.new()
+	controls.add_child(editor.make_label("ふだんの動き"))
 	var loops := OptionButton.new()
 	loops.name = "ObjectMakerLoopAnim"
 	loops.add_item("なし（止まった絵）")
-	for id in anim_ids: loops.add_item(id)
-	loops.select(maxi(0, anim_ids.find(str(draft.get("anim", ""))) + 1))
-	loops.item_selected.connect(func(i):
-		if i == 0: draft.erase("anim"); _put("name", draft.get("name", ""))
-		else: _put("anim", loops.get_item_text(i)))
-	loop_row.add_child(loops)
-	_form.add_child(loop_row)
-	_transition_fields()
-	_form.add_child(editor.make_note("コマ送りの絵は Pixelorama の拡張機能「迫真戦記へ書き出す」で素材ライブラリに入れられます。"))
+	for id: String in ids: loops.add_item(id)
+	loops.select(maxi(0, ids.find(String(draft.get("anim", ""))) + 1))
+	controls.add_child(loops)
+	var edit: Button = editor._button("コマを編集…", _open_loop_clip.bind(sources))
+	edit.name = "ObjectMakerFrameClipEdit"
+	edit.disabled = loops.selected == 0
+	controls.add_child(edit)
+	_form.add_child(controls)
 
+	var row := HBoxContainer.new()
+	row.add_child(editor.make_label("繰り返す区間"))
+	var tags := OptionButton.new()
+	tags.name = "ObjectMakerLoopTag"
+	_fill_loop_tags(tags, sources)
+	row.add_child(tags)
+	_form.add_child(row)
+	tags.item_selected.connect(func(i: int) -> void:
+		var tag: String = tags.get_item_metadata(i)
+		if tag.is_empty():
+			draft.erase("anim_tag")
+			_put("name", draft.get("name", ""))
+		else: _put("anim_tag", tag))
+	loops.item_selected.connect(func(i: int) -> void:
+		draft.erase("anim_tag")
+		if i == 0:
+			draft.erase("anim")
+			_put("name", draft.get("name", ""))
+		else: _put("anim", loops.get_item_text(i))
+		_fill_loop_tags(tags, sources)
+		edit.disabled = i == 0)
+
+
+func _fill_loop_tags(choices: OptionButton, sources: Dictionary) -> void:
+	choices.clear()
+	choices.add_item("全コマ")
+	choices.set_item_metadata(0, "")
+	choices.select(0)
+	var source: Dictionary = sources.get(draft.get("anim", ""), {})
+	var tags: Variant = source.get("tags", {})
+	if tags is Dictionary:
+		var keys: Array = tags.keys()
+		keys.sort()
+		for tag: String in keys:
+			if not FrameClipEditor.valid_range(tags[tag], source.get("frames", 0)): continue
+			var index := choices.item_count
+			choices.add_item(tag)
+			choices.set_item_metadata(index, tag)
+			if draft.get("anim_tag") == tag: choices.select(index)
+	choices.disabled = choices.item_count <= 1
+
+
+func _open_loop_clip(sources: Dictionary) -> void:
+	var id := String(draft.get("anim", ""))
+	if not sources.has(id): return
+	var shelf = editor.tools[editor._tool_numbers.tool_assets]
+	shelf.open_frame_clip(sources[id].world, id, _frame_clip_saved)
+
+
+# 複製した場合は、作業中の物だけを新しい素材へ差し替える。
+func _frame_clip_saved(id: String) -> void:
+	if id != draft.get("anim", ""):
+		_put("anim", id)
+	_show_record()
 
 # つながる物：同じ「仲間」の物が隣にあると、つながり方（単独・端・まっすぐ・角・T字・十字）で絵が変わる
 const LINK_DIR_NAMES := ["東", "南", "西", "北"]
