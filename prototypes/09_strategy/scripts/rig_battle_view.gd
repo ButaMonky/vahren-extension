@@ -7,6 +7,7 @@ const MotionRig := preload("res://scripts/motion_rig.gd")
 var atlas_kinds := {}
 var _image_sizes := {}
 var _units: Array[int] = []
+var _seen_units := 0
 var _states := {}
 var _last_tick := -1
 var _strikes := {}
@@ -17,9 +18,15 @@ func reset(sim) -> void:
 	_states.clear()
 	_strikes.clear()
 	_last_tick = -1
-	for unit in sim.n:
+	_seen_units = 0
+	_sync_units(sim)
+
+
+func _sync_units(sim) -> void:
+	for unit: int in range(_seen_units, sim.n):
 		if sim.motion_rigs.has(sim.utype[unit]):
 			_units.append(unit)
+	_seen_units = sim.n
 
 
 func append_atlas_images(sim, images: Array) -> Dictionary:
@@ -28,6 +35,12 @@ func append_atlas_images(sim, images: Array) -> Dictionary:
 	var used_types := {}
 	for unit: int in _units:
 		used_types[sim.utype[unit]] = true
+	# 戦闘中の増員に備え、召喚できる兵種の絵も開始時に取り込む。
+	for definition: Dictionary in sim.types:
+		var wave: Dictionary = definition.get("summon_wave", {})
+		var target := int(wave.get("unit_type", -1))
+		if sim.motion_rigs.has(target):
+			used_types[target] = true
 	for kind: int in used_types:
 		var item: Dictionary = sim.motion_rigs[kind]
 		for part: Dictionary in item.data.parts:
@@ -54,9 +67,11 @@ func set_atlas_kinds(slots: Dictionary, kinds: Array[int]) -> void:
 
 
 func update(view, delta: float) -> void:
+	var sim = view.sim
+	if sim.n > _seen_units:
+		_sync_units(sim)
 	if _units.is_empty() or not view.batcher.has_method("set_motion_parts"):
 		return
-	var sim = view.sim
 	var tick_changed: bool = _last_tick != sim.tick
 	if tick_changed:
 		_strikes.clear()

@@ -6,6 +6,7 @@ const Skill := preload("res://scripts/combat_skill.gd")
 signal edited
 
 var scenario: Dictionary
+var unit_defs: Dictionary
 var _skills: OptionButton
 var _people: OptionButton
 var _notice: Label
@@ -29,19 +30,26 @@ const AREA_FIELDS := [
 	["radius", "SkillRadius", "円の半径（マス）", 0.05, 8.0],
 	["windup", "SkillWindup", "発動までの溜め（秒）", 0.01, 10.0],
 ]
+const SUMMON_FIELDS := [
+	["reach", "SkillReach", "発動を始める射程（マス）", 0.05, 20.0],
+	["windup", "SkillWindup", "発動までの溜め（秒）", 0.01, 10.0],
+	["count", "SkillSummonCount", "一度に呼ぶ数（体）", 1.0, Skill.SUMMON_COUNT_MAX, 1.0],
+	["alive_cap", "SkillSummonAliveCap", "同時に場に残る上限（体）", 1.0, Skill.SUMMON_ALIVE_MAX, 1.0],
+]
 const PREVIEW_TICK_RATE := 30.0
 
 class SkillPreview extends Control:
 	var skill: Dictionary
+	var unit_defs: Dictionary
 	var time := 0.0
 	var active: bool:
 		get:
-			if skill.kind == "area_burst":
-				return floori(time * PREVIEW_TICK_RATE + 0.0001) == area_impact_frame(float(skill.windup))
+			if skill.kind in ["area_burst", "summon_wave"]:
+				return floori(time * PREVIEW_TICK_RATE + 0.0001) == windup_frame(float(skill.windup))
 			return skill.kind == "fixed_strike" and time >= skill.hit_start and time <= skill.hit_end
 
 	# 小数の誤差で発動が遅れないよう、戦闘側と同じ境目で数える。
-	static func area_impact_frame(seconds: float) -> int:
+	static func windup_frame(seconds: float) -> int:
 		return maxi(1, ceili(seconds * PREVIEW_TICK_RATE - 1e-7))
 
 	# 狙った点と半径は、溜めから発動まで同じ場所に残す。
@@ -51,7 +59,7 @@ class SkillPreview extends Control:
 		var scale := minf((size.x - 88.0) / (maxf(reach, radius) + radius), (size.y - 34.0) / (2.0 * radius))
 		origin.x = maxf(origin.x, 16.0 + (radius - reach) * scale)
 		var target := origin + Vector2(reach * scale, 0.0)
-		var waiting := floori(time * PREVIEW_TICK_RATE + 0.0001) < area_impact_frame(float(skill.windup))
+		var waiting := floori(time * PREVIEW_TICK_RATE + 0.0001) < windup_frame(float(skill.windup))
 		var ring := Color("#ffc17c") if waiting or active else Color("#718195")
 		draw_dashed_line(origin, target, Color("#718195"), 1.0)
 		draw_circle(origin, 6.0, Color("#70a8e2"))
@@ -89,6 +97,22 @@ class SkillPreview extends Control:
 		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
 			"静止した相手で下見　%.2f 秒　%s" % [time, status])
 
+	# 足場によって位置が変わる召喚は、術者と呼ぶ数の模式図にする。
+	func _draw_summon() -> void:
+		var center := Vector2(size.x * 0.5, size.y * 0.42)
+		var waiting := floori(time * PREVIEW_TICK_RATE + 0.0001) < windup_frame(float(skill.windup))
+		var mark := Color("#9de8ba")
+		var count := int(skill.count)
+		draw_circle(center, 28.0, Color("#567388"), false, 2.0, true)
+		draw_circle(center, 7.0, Color("#70a8e2"), true, -1.0, true)
+		for i in count:
+			var spot := center + Vector2.from_angle(-PI / 2.0 + TAU * float(i) / count) * 28.0
+			draw_circle(spot, 5.0, Color(mark, 0.45 if waiting else 1.0), not waiting, 2.0, true)
+		var label := "溜め" if waiting else ("召喚" if active else "一時部隊が戦う")
+		var def: Dictionary = unit_defs.get(skill.unit, {})
+		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
+			"%.2f 秒　%s　%s %d体（足場がある場所へ）" % [time, label, def.get("name", skill.unit), count])
+
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
 		var origin := Vector2(44, size.y * 0.5)
@@ -98,6 +122,9 @@ class SkillPreview extends Control:
 				return
 			"area_burst":
 				_draw_area(origin)
+				return
+			"summon_wave":
+				_draw_summon()
 				return
 		var scale := (size.x - 88.0) / maxf(6.0, float(skill.reach) + float(skill.radius))
 		var target := origin + Vector2(float(skill.reach) * scale, 0)
@@ -126,6 +153,7 @@ func _ready() -> void:
 	_button(add_row, "槍突きを追加", _add_skill.bind("spear", "槍突き", Skill.spear))
 	_button(add_row, "追尾弾を追加", _add_skill.bind("homing", "追尾弾", Skill.homing_shot))
 	_button(add_row, "範囲技を追加", _add_skill.bind("area", "範囲技", Skill.area_burst))
+	_button(add_row, "召喚を追加", _add_summon)
 	_settings = VBoxContainer.new()
 	layout.add_child(_settings)
 	var row := HBoxContainer.new()
@@ -169,6 +197,52 @@ func _add_skill(prefix: String, label: String, make: Callable) -> void:
 	_reload()
 
 
+# 選べる兵種がなければ、保存できない召喚の技を作らない。
+func _add_summon() -> void:
+	var choices := _summon_choices()
+	if choices.is_empty():
+		_notice.text = "召喚できる兵種がありません。"
+		return
+	var first: String = "soldier" if "soldier" in choices else choices[0]
+	_add_skill("summon", "召喚", func(label: String) -> Dictionary: return Skill.summon_wave(label, first))
+
+
+# 表示名順に並べ、選択欄には名前と別に参照用のIDを保持する。
+func _summon_choices() -> Array[String]:
+	var choices: Array[String] = []
+	for id: String in unit_defs:
+		if Skill.summon_unit_exists(id, unit_defs):
+			choices.append(id)
+	choices.sort_custom(func(a: String, b: String) -> bool:
+		return String(unit_defs[a].name).naturalnocasecmp_to(String(unit_defs[b].name)) < 0)
+	return choices
+
+
+# 同名の兵種にはIDを補い、空の項目や自由入力を使わせない。
+func _add_summon_picker(grid: GridContainer, skill: Dictionary, preview: Control) -> void:
+	var label := Label.new()
+	label.text = "召喚する兵種"
+	grid.add_child(label)
+	var picker := OptionButton.new()
+	picker.name = "SkillSummonUnit"
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_child(picker)
+	var choices := _summon_choices()
+	var names := {}
+	for id: String in choices:
+		var unit_name: String = unit_defs[id].name
+		names[unit_name] = int(names.get(unit_name, 0)) + 1
+	for id: String in choices:
+		var unit_name: String = unit_defs[id].name
+		picker.add_item("%s（%s）" % [unit_name, id] if names[unit_name] > 1 else unit_name)
+		picker.set_item_metadata(picker.item_count - 1, id)
+	picker.select(choices.find(skill.unit))
+	picker.item_selected.connect(func(i: int):
+		skill.unit = String(picker.get_item_metadata(i))
+		preview.queue_redraw()
+		edited.emit())
+
+
 func _show_skill(id: String) -> void:
 	_active = id
 	for child in _settings.get_children():
@@ -192,10 +266,12 @@ func _show_skill(id: String) -> void:
 	_settings.add_child(grid)
 	var numbers := {}
 	var strike: bool = skill.kind == "fixed_strike"
+	var summoning: bool = skill.kind == "summon_wave"
 	var fields := STRIKE_FIELDS
 	match skill.kind:
 		"homing_shot": fields = HOMING_FIELDS
 		"area_burst": fields = AREA_FIELDS
+		"summon_wave": fields = SUMMON_FIELDS
 	for spec: Array in fields:
 		var label := Label.new()
 		label.text = spec[2]
@@ -204,7 +280,7 @@ func _show_skill(id: String) -> void:
 		field.name = spec[1]
 		field.min_value = spec[3]
 		field.max_value = spec[4]
-		field.step = 0.01
+		field.step = float(spec[5]) if spec.size() > 5 else 0.01
 		field.value = skill[spec[0]]
 		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		grid.add_child(field)
@@ -212,6 +288,9 @@ func _show_skill(id: String) -> void:
 	var preview := SkillPreview.new()
 	preview.name = "SkillPreview"
 	preview.skill = skill
+	preview.unit_defs = unit_defs
+	if summoning:
+		_add_summon_picker(grid, skill, preview)
 	preview.custom_minimum_size.y = 104
 	_settings.add_child(preview)
 	var seek := HSlider.new()
@@ -225,11 +304,15 @@ func _show_skill(id: String) -> void:
 	_settings.add_child(seek)
 	if strike:
 		_limits(numbers, skill)
+	elif summoning:
+		_summon_limits(numbers, skill)
 	for key: String in numbers:
 		numbers[key].value_changed.connect(func(value: float):
-			skill[key] = value
+			skill[key] = int(value) if key in ["count", "alive_cap"] else value
 			if strike:
 				_limits(numbers, skill)
+			elif summoning:
+				_summon_limits(numbers, skill)
 			seek.max_value = _preview_duration(skill)
 			preview.time = seek.value
 			preview.queue_redraw()
@@ -240,8 +323,8 @@ func _show_skill(id: String) -> void:
 func _preview_duration(skill: Dictionary) -> float:
 	if skill.kind == "homing_shot":
 		return minf(float(skill.reach), float(skill.distance)) / float(skill.speed) + 0.1
-	if skill.kind == "area_burst":
-		return float(SkillPreview.area_impact_frame(float(skill.windup))) / PREVIEW_TICK_RATE + 0.25
+	if skill.kind in ["area_burst", "summon_wave"]:
+		return float(SkillPreview.windup_frame(float(skill.windup))) / PREVIEW_TICK_RATE + 0.25
 	return skill.duration
 
 
@@ -250,6 +333,12 @@ func _limits(fields: Dictionary, skill: Dictionary) -> void:
 	fields.hit_end.min_value = float(skill.hit_start) + 0.01
 	fields.hit_end.max_value = skill.duration
 	fields.duration.min_value = skill.hit_end
+
+
+# 数は1回の上限と同時に場にいる上限の両方に収める。
+func _summon_limits(fields: Dictionary, skill: Dictionary) -> void:
+	fields.count.max_value = mini(Skill.SUMMON_COUNT_MAX, int(skill.alive_cap))
+	fields.alive_cap.min_value = int(skill.count)
 
 
 func _assign() -> void:

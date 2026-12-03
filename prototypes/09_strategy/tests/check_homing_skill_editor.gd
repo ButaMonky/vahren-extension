@@ -133,11 +133,13 @@ func _check_battle(assigned: Dictionary) -> void:
 # 戦闘のループ音を止め、音声スレッドが再生を手放してから試験を終了する。
 func _close_trial() -> void:
 	if current_scene != null:
+		current_scene.set_process(false)
 		for player: AudioStreamPlayer in current_scene.find_children("*", "AudioStreamPlayer", true, false):
 			player.stop()
 			player.stream = null
+		await create_timer(0.2).timeout
 		current_scene.queue_free()
-	await create_timer(0.05).timeout
+	await process_frame
 
 
 # 制作画面のボタンを通常の信号で操作する。

@@ -28,6 +28,7 @@ var structures: Structures            # 体力のある物（城門・家・世�
 var siege := SiegeAI.new()            # 攻城の作戦（敵に歩いて行けないときの CPU の選択。data/battle/siege_ai.json）
 var scenery := Scenery.new()           # 景観物の体力と火（部隊の計算から独立）
 var _read_area_impacts := false         # 範囲技を使う戦闘だけ、景観物用の命中円を読む
+var _read_summon_sources := false       # 召喚を使う戦闘だけ、呼び手の番号を受け取る
 var object_cells_changed: Array[Vector2i] = []   # 物が壊れて変わったマス（表示側が描き直したら空にする）
 var rules := {}
 var native                            # BattleNative（C++）
@@ -65,6 +66,7 @@ var utype := PackedInt32Array()
 var squad_of := PackedInt32Array()
 var radius := PackedFloat32Array()
 var fly := PackedByteArray()
+var summon_sources := PackedInt32Array()  # ユニットの番号 → 呼び手の番号。元のユニットは -1
 
 var squad_n := 0
 var squad_alive := PackedInt32Array()
@@ -73,6 +75,7 @@ var squad_order := PackedInt32Array()
 var squad_team := PackedInt32Array()
 var squad_goal := PackedVector2Array()
 var squad_members: Array[PackedInt32Array] = []
+var stage_squad_ids := PackedInt32Array()  # 戦闘設定の並び → 実際の部隊番号。配置できなかった部隊は -1
 
 
 # マス i の [歩けるか(0/1), 進む重さ, 地形の効果のビット]
@@ -457,13 +460,17 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	structures.swap_teams = int(stage.get("_attack_team", 0)) == 1
 	structures.add_types(map, types, type_ids)
 	_read_area_impacts = native.has_method("get_area_impacts") and types.any(func(def: Dictionary) -> bool: return def.has("area_burst"))
+	_read_summon_sources = native.has_method("get_summon_sources") and types.any(func(def: Dictionary) -> bool: return def.has("summon_wave"))
 	# 部隊
 	native.begin(p_seed)
+	stage_squad_ids.resize(stage["squads"].size())
+	stage_squad_ids.fill(-1)
 	for squad_i in stage["squads"].size():
 		var s: Dictionary = stage["squads"][squad_i]
 		if not map.void_cells.is_empty() and map.nearest_land(Vector2i(int(s.x),int(s.y)),"fly").x<0: continue
 		var sid: int = native.add_squad(int(s["team"]), leader_types[squad_i],
 			Vector2(float(s["x"]), float(s["y"])), Vector2(float(s["facing"][0]), float(s["facing"][1])))
+		stage_squad_ids[squad_i] = sid
 		var troops := PackedInt32Array()
 		for tr in s["troops"]:
 			for i in int(tr["count"]):
@@ -480,26 +487,10 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	gimmicks.setup(self, p_gimmicks)
 	stage_events = EventRunner.new()
 	stage_events.setup(self, stage.get("events", []))
-	# 変わらない情報
-	n = native.unit_count()
-	var info: PackedInt32Array = native.get_unit_info()
-	team.resize(n)
-	utype.resize(n)
-	squad_of.resize(n)
-	radius.resize(n)
-	fly.resize(n)
-	for i in n:
-		team[i] = info[i * 3]
-		utype[i] = info[i * 3 + 1]
-		squad_of[i] = info[i * 3 + 2]
-		var t: Dictionary = types[utype[i]]
-		radius[i] = float(t["radius"])
-		fly[i] = 1 if String(t["move"]) == "fly" else 0
-	max_hp = native.get_max_hp()
-	squad_n = native.squad_count()
+	# 配置開始時に全件を受け取る。途中に召喚された部隊は末尾へ足す。
+	_sync_unit_info(0, native.unit_count())
 	squad_members.clear()
-	for s in squad_n:
-		squad_members.append(native.get_squad_members(s))
+	_sync_squad_members(0, native.squad_count())
 	order_log.clear()
 	for t in 2:
 		native.set_auto_team(t, auto_teams[t])
@@ -516,11 +507,45 @@ func _effect_bit(name: String) -> int:
 	return i
 
 
+# 毎刻み変わらない情報は、戦闘開始時とユニットが増えたときに受け取る。
+func _sync_unit_info(first: int, count: int) -> void:
+	n = count
+	var info: PackedInt32Array = native.get_unit_info()
+	team.resize(n)
+	utype.resize(n)
+	squad_of.resize(n)
+	radius.resize(n)
+	fly.resize(n)
+	for i in range(first, n):
+		team[i] = info[i * 3]
+		utype[i] = info[i * 3 + 1]
+		squad_of[i] = info[i * 3 + 2]
+		var t: Dictionary = types[utype[i]]
+		radius[i] = float(t["radius"])
+		fly[i] = 1 if String(t["move"]) == "fly" else 0
+	max_hp = native.get_max_hp()
+	if _read_summon_sources:
+		summon_sources = native.get_summon_sources()
+	else:
+		summon_sources.resize(n)
+		summon_sources.fill(-1)
+
+
+# 召喚は既存部隊の隊列へ入れず、新しい一時部隊を残りの後へ登録する。
+func _sync_squad_members(first: int, count: int) -> void:
+	squad_n = count
+	for s in range(first, squad_n):
+		squad_members.append(native.get_squad_members(s))
+
+
 # C++ から最新の状態を受け取る
 func _pull() -> void:
 	tick = native.get_tick()
 	winner = native.get_winner()
 	pos = native.get_positions()
+	if pos.size() > n:
+		_sync_unit_info(n, pos.size())
+		_sync_squad_members(squad_n, native.squad_count())
 	facing = native.get_facings()
 	hp = native.get_hp()
 	alive = native.get_alive()
@@ -577,6 +602,8 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		if custom:
 			var method := CombatSkill.native_method(String(skill.kind))
 			custom = method.is_empty() or native.has_method(method)
+			if skill.kind == "summon_wave":
+				custom = custom and type_index.has(skill.get("unit"))
 		if not path.is_empty() or custom:
 			var key := [id, path, skill]
 			if not overrides.has(key):
@@ -586,13 +613,16 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 					var base: Dictionary = motion_rigs.get(index, {})
 					rig = base.get("data", {})
 					source = base.get("path", "")
-				overrides[key] = _add_motion_type(id, unit_defs[id], source, rig, skill if custom else {}) 					if custom or not rig.is_empty() else index
+				if custom or not rig.is_empty():
+					overrides[key] = _add_motion_type(id, unit_defs[id], source, rig, skill if custom else {}, type_index)
+				else:
+					overrides[key] = index
 			index = overrides[key]
 		result.append(index)
 	return result
 
 
-func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary, skill := {}) -> int:
+func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary, skill := {}, type_index := {}) -> int:
 	var index := types.size()
 	if not rig.is_empty() and MotionRig.validate(rig).is_empty():
 		motion_rigs[index] = {"data": rig, "path": path}
@@ -603,7 +633,7 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 			def["fixed_strike"] = {"duration": strike.duration, "hit_start": config.hit_start,
 				"hit_end": config.hit_end, "radius": def.get("motion_hit_radius", 0.3)}
 	if not skill.is_empty():
-		def = CombatSkill.apply(def, skill)
+		def = CombatSkill.apply(def, skill, type_index)
 	types.append(def)
 	type_ids.append(id)
 	native.add_unit_type(def)

@@ -1,6 +1,9 @@
 # 戦略シナリオで使う、制作した戦闘の技。
 extends RefCounted
 
+const SUMMON_COUNT_MAX := 12
+const SUMMON_ALIVE_MAX := 24
+
 
 # 槍の届く固定点と発動時刻の初期値。
 static func spear(name: String) -> Dictionary:
@@ -18,6 +21,19 @@ static func area_burst(name: String) -> Dictionary:
 	return {"name": name, "kind": "area_burst", "reach": 6.0, "radius": 2.0, "windup": 0.5}
 
 
+# 自分のそばに一時部隊を呼ぶ技の初期値。
+static func summon_wave(name: String, unit_id: String) -> Dictionary:
+	return {"name": name, "kind": "summon_wave", "unit": unit_id, "count": 1,
+		"alive_cap": 3, "reach": 6.0, "windup": 0.5}
+
+
+# 台本に保存した兵種IDは、ゲームが読む一覧と同じもので確認する。
+static func summon_unit_exists(unit_id: String, unit_defs: Dictionary) -> bool:
+	var def: Variant = unit_defs.get(unit_id)
+	return not unit_id.is_empty() and def is Dictionary and def.get("name") is String \
+		and not String(def.name).strip_edges().is_empty()
+
+
 # 古い戦闘機能でも、対応している技は引き続き使う。
 static func native_method(kind: String) -> StringName:
 	match kind:
@@ -25,6 +41,8 @@ static func native_method(kind: String) -> StringName:
 			return &"get_homing_shots"
 		"area_burst":
 			return &"get_area_bursts"
+		"summon_wave":
+			return &"get_summon_sources"
 	return &""
 
 
@@ -39,6 +57,11 @@ static func valid(value: Variant) -> bool:
 			return _within(value.get("speed"), 0.1, 120.0) and _within(value.get("distance"), 0.1, 120.0)
 		"area_burst":
 			return _within(value.get("radius"), 0.05, 8.0) and _within(value.get("windup"), 0.01, 10.0)
+		"summon_wave":
+			return value.get("unit") is String and not value.unit.strip_edges().is_empty() \
+				and _whole_within(value.get("count"), 1, SUMMON_COUNT_MAX) \
+				and _whole_within(value.get("alive_cap"), int(value.count), SUMMON_ALIVE_MAX) \
+				and _within(value.get("windup"), 0.01, 10.0)
 		"fixed_strike":
 			return _within(value.get("radius"), 0.0, 8.0) and float(value.radius) > 0.0 \
 				and _within(value.get("duration"), 0.0, 10.0) \
@@ -53,19 +76,31 @@ static func _within(value: Variant, low: float, high: float) -> bool:
 	return (value is int or value is float) and float(value) >= low and float(value) <= high
 
 
-# 兵種の攻撃に、出撃する隊長自身の技を上書きする。
-static func apply(unit: Dictionary, skill: Dictionary) -> Dictionary:
+# 整数を保存したJSONは、小数型として読み込まれる場合もある。
+static func _whole_within(value: Variant, low: int, high: int) -> bool:
+	return _within(value, low, high) and float(value) == floorf(float(value))
+
+
+# 兵種の攻撃に出撃する隊長の技を上書きし、召喚先のIDを登録済みの番号にする。
+static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dictionary:
 	var copy := unit.duplicate()
+	var summoned_type: Variant = type_index.get(skill.get("unit", ""), -1)
+	if skill.kind == "summon_wave" and (not summoned_type is int or summoned_type < 0):
+		return copy
 	copy["range"] = float(skill.reach)
 	copy.erase("homing_shot")
 	copy.erase("fixed_strike")
 	copy.erase("area_burst")
+	copy.erase("summon_wave")
 	copy["ranged"] = skill.kind != "fixed_strike"
 	match skill.kind:
 		"homing_shot":
 			copy["homing_shot"] = {"speed": skill.speed, "distance": skill.distance}
 		"area_burst":
 			copy["area_burst"] = {"radius": skill.radius, "windup": skill.windup}
+		"summon_wave":
+			copy["summon_wave"] = {"unit_type": summoned_type, "count": int(skill.count),
+				"alive_cap": int(skill.alive_cap), "windup": float(skill.windup)}
 		"fixed_strike":
 			copy["fixed_strike"] = {"duration": skill.duration, "hit_start": skill.hit_start,
 				"hit_end": skill.hit_end, "radius": skill.radius}
