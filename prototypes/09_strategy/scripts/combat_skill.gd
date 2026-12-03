@@ -18,6 +18,7 @@ const BEAM_OFFSET_MAX := 4.0
 const PARTICLE_PHASES := {"launch": "発射の粒子", "hit": "命中の粒子"}
 const GROUND_PARTICLE_PHASES := {"place": "設置の粒子", "hit": "命中の粒子"}
 const SUMMON_PARTICLE_PHASES := {"cast": "詠唱の粒子", "appear": "出現の粒子"}
+const STRIKE_PARTICLE_PHASES := {"prepare": "構えの粒子", "hit": "命中の粒子"}
 const ParticlePresets := preload("res://scripts/strategy/cutscene_particle_presets.gd")
 const VOLLEY_SHOT_COUNT_MAX := 8
 const VOLLEY_DEFAULT := {"windup": 0.35, "shot_count": 3, "shot_interval": 0.20, "recovery": 0.45}
@@ -174,6 +175,9 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	if value.has("summon_particles") and (value.get("kind") != "summon_wave"
 			or not _valid_particles(value.summon_particles, SUMMON_PARTICLE_PHASES)):
 		return false
+	if value.has("fixed_strike_particles") and (value.get("kind") != "fixed_strike"
+			or not _valid_particles(value.fixed_strike_particles, STRIKE_PARTICLE_PHASES)):
+		return false
 	match value.get("kind"):
 		"homing_shot":
 			return _valid_projectile(value)
@@ -279,6 +283,7 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	copy.erase("projectile_particles")
 	copy.erase("ground_particles")
 	copy.erase("summon_particles")
+	copy.erase("fixed_strike_particles")
 	copy.erase("record_projectile_launch")
 	copy.erase("ricochet_shot")
 	copy.erase("chain_shot")
@@ -338,6 +343,8 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 			copy["summon_wave"] = {"unit_type": summoned_type, "count": int(skill.count),
 				"alive_cap": int(skill.alive_cap), "windup": float(skill.windup)}
 		"fixed_strike":
+			if not skill.get("fixed_strike_particles", {}).is_empty():
+				copy["fixed_strike_particles"] = skill.fixed_strike_particles.duplicate(true)
 			copy["fixed_strike"] = {"duration": skill.duration, "hit_start": skill.hit_start,
 				"hit_end": skill.hit_end, "radius": skill.radius}
 	return copy

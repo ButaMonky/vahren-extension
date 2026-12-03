@@ -3,14 +3,16 @@ extends Node2D
 
 const Skill := preload("res://scripts/combat_skill.gd")
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
-enum Mode { BEAM, PROJECTILE, GROUND, SUMMON }
+enum Mode { BEAM, PROJECTILE, GROUND, SUMMON, STRIKE }
 
-const SETTINGS := ["beam_particles", "projectile_particles", "ground_particles", "summon_particles"]
+const SETTINGS := ["beam_particles", "projectile_particles", "ground_particles", "summon_particles", "fixed_strike_particles"]
 const LAUNCH_STRIDE := 6
 const GROUND_STRIDE := 7
 const CAST_STRIDE := 4
+const STRIKE_STRIDE := 4
 const EVENT_STRIDE := 5
 const HIT_EVENT := 0
+const RANGED_HIT := 1
 const IMPACT_ONLY := 4
 
 var plays: Array[Dictionary] = []
@@ -45,9 +47,14 @@ func configure(view, project_launch: Callable, mode := Mode.BEAM) -> void:
 			_last_tick = view.sim.tick
 			_known_units = view.sim.n
 			_summon_map_switches = view.sim.map_switches
+		Mode.STRIKE:
+			phases_for_mode = Skill.STRIKE_PARTICLE_PHASES
+			_start_phase = "prepare"
 	for type_index in view.sim.types.size():
 		var type: Dictionary = view.sim.types[type_index]
-		if (mode == Mode.GROUND and not type.has("ground_field")) or (mode == Mode.SUMMON and not type.has("summon_wave")):
+		if (mode == Mode.GROUND and not type.has("ground_field")) \
+				or (mode == Mode.SUMMON and not type.has("summon_wave")) \
+				or (mode == Mode.STRIKE and not type.has("fixed_strike")):
 			continue
 		var settings: Variant = type.get(field)
 		if not settings is Dictionary:
@@ -71,12 +78,12 @@ func configure(view, project_launch: Callable, mode := Mode.BEAM) -> void:
 	_texture = _particle_texture()
 
 
-# 有効な発射・設置・詠唱の粒子があるときだけ、対応する通知を読む。
+# 有効な開始の粒子があるときだけ、発射・設置・詠唱・構えの通知を読む。
 func wants_start_notifications() -> bool:
 	return _has_start
 
 
-# 光線は同じ刻みで照合し、弾と地面の技は開始の刻みと独立して命中を受け取る。
+# 光線は同じ刻みで照合し、弾・地面の技・槍は開始と独立して命中を受け取る。
 func on_step(starts: PackedFloat32Array) -> void:
 	var tick: int = _view.sim.tick
 	if tick == _last_tick:
@@ -89,18 +96,22 @@ func on_step(starts: PackedFloat32Array) -> void:
 	if starts.is_empty() and not separate_hit:
 		return
 	var ground := _mode == Mode.GROUND
-	var stride := GROUND_STRIDE if ground else LAUNCH_STRIDE
+	var strike := _mode == Mode.STRIKE
+	var stride := STRIKE_STRIDE if strike else (GROUND_STRIDE if ground else LAUNCH_STRIDE)
 	var hit_sources := {}
 	for index in range(0, starts.size(), stride):
 		# 経過がゼロになるのは、地面の技が戦闘側で成立した刻みだけ。
-		if ground and starts[index + 4] != 0.0:
+		if (ground and starts[index + 4] != 0.0) or (strike and starts[index + 3] != 0.0):
 			continue
 		var source := int(starts[index])
 		if source < 0 or source >= _view.sim.n:
 			continue
 		var type: int = _view.sim.utype[source]
 		var shots: Dictionary = _shots.get(type, {})
-		if shots.has(_start_phase):
+		if shots.has(_start_phase) and strike:
+			# スナップショットの座標は固定された狙い。構えの粒子は術者の足元に置く。
+			_play(_start_phase, shots[_start_phase], source, -1, _project_launch.call(source))
+		elif shots.has(_start_phase):
 			var projectile := _mode == Mode.PROJECTILE
 			var coordinate := index + (2 if projectile else 1)
 			var origin := Vector2(starts[coordinate], starts[coordinate + 1])
@@ -111,7 +122,11 @@ func on_step(starts: PackedFloat32Array) -> void:
 	if not hit_sources.is_empty() or separate_hit:
 		var events: PackedFloat32Array = _view.sim.native.get_events()
 		for index in range(0, events.size(), EVENT_STRIDE):
-			if int(events[index]) != HIT_EVENT or (int(events[index + 3]) & IMPACT_ONLY) == 0:
+			if int(events[index]) != HIT_EVENT:
+				continue
+			var flags := int(events[index + 3])
+			var matching_hit := (flags & (IMPACT_ONLY | RANGED_HIT)) == 0 if strike else (flags & IMPACT_ONLY) != 0
+			if not matching_hit:
 				continue
 			var source := int(events[index + 1])
 			var target := int(events[index + 2])
