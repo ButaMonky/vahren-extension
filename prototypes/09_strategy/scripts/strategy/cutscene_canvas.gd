@@ -152,7 +152,7 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		var child_path := path + [fragment.get("playback_id", fragment.id)] if playing else []
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, playing, show_child)
 		if show_child:
-			children.append({"id": fragment.id, "frame": child, "mask": mask, "opacity": fragment.opacity})
+			children.append({"id": fragment.id, "shot": fragment.shot, "frame": child, "mask": mask, "opacity": fragment.opacity})
 			count += child.count + 1
 	return {"pose": pose, "children": children, "time": at, "count": count}
 
@@ -197,14 +197,14 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 			_ripple_layer.hide()
 			_grayscale_buffer.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
 			_grayscale_rect.hide()
-		source_changed = _render_glow_scene(frame, resolution)
+		source_changed = _render_glow_scene(frame, resolution, force)
 	else:
 		if had_glow:
 			_drop_glow_scene()
-		child_changed = _sync_compositions(frame.children, resolution)
+		child_changed = _sync_compositions(frame.children, resolution, force)
 		var portraits: Array = _pose.portraits
 		layered = portraits.any(func(portrait: Dictionary) -> bool: return not portrait.get("mask", {}).is_empty())
-		portrait_changed = _sync_portrait_outputs(portraits, resolution, layered)
+		portrait_changed = _sync_portrait_outputs(portraits, resolution, layered, force)
 	var mask_layout_changed := _has_portrait_masks != layered
 	_has_portrait_masks = layered
 	var layout_changed := had_glow != has_glow or mask_layout_changed
@@ -224,7 +224,7 @@ func _has_glow(frames: Array) -> bool:
 
 
 # 発光より手前の画面を一度だけ描く。字幕は元の画面で最後に描く。
-func _render_glow_scene(frame: Dictionary, resolution: Vector2i) -> bool:
+func _render_glow_scene(frame: Dictionary, resolution: Vector2i, force: bool) -> bool:
 	var resized_now := _glow_scene.size != resolution
 	_resize_surface(_glow_scene, resolution)
 	var content := frame.duplicate()
@@ -233,7 +233,7 @@ func _render_glow_scene(frame: Dictionary, resolution: Vector2i) -> bool:
 	pose.captions = []
 	content.pose = pose
 	var painter = _glow_scene.get_child(0)
-	var changed: bool = painter._apply_frame(content, resolution, resized_now)
+	var changed: bool = painter._apply_frame(content, resolution, force or resized_now)
 	if changed:
 		_glow_scene.render_target_update_mode = SubViewport.UPDATE_ONCE
 	return changed
@@ -306,7 +306,7 @@ func _portrait_uses_clock(frame: Dictionary) -> bool:
 
 
 # 一つの立ち絵の部品をすべて同じ透明面に描き、切り抜きはその後の一回で済ませる。
-func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool) -> bool:
+func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, force := false) -> bool:
 	if _portrait_layer == null:
 		return false
 	var active := {}
@@ -342,7 +342,7 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool) 
 				art_pose = art_pose.duplicate()
 				art_pose.erase("clip_offset")
 			var signature := [frame.source, art_pose, frame.get("portrait_frame"), local_time, _pose.camera]
-			if entry.get("signature") != signature:
+			if force or entry.get("signature") != signature:
 				entry.signature = signature
 				entry.frame = frame
 				entry.painter.queue_redraw()
@@ -425,8 +425,7 @@ func _apply_output(output: TextureRect, mask: Dictionary, opacity: float) -> boo
 		material.set_shader_parameter("mask_rect", Vector4(mask.x, mask.y, mask.width, mask.height))
 		material.set_shader_parameter("feather", mask.feather)
 		material.set_shader_parameter("invert_mask", mask.invert)
-		if kind == 2:
-			material.set_shader_parameter("mask_image", _texture(mask.source))
+		material.set_shader_parameter("mask_image", _texture(mask.source) if kind == 2 else null)
 	return true
 
 
@@ -452,19 +451,39 @@ func _set_output_layout(output: TextureRect) -> void:
 	output.size = FRAME * view.x.x
 
 
-func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i) -> bool:
+# 同じ描画更新で交代する兄弟にだけ、同じ解像度の面と表示先を渡す。予備は次の更新へ持ち越さない。
+func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force := false) -> bool:
 	if _composition_layer == null or (_compositions.is_empty() and frames.is_empty()):
 		return false
 	var active := {}
+	for item: Dictionary in frames:
+		active[item.id] = true
+	var retiring: Array[String] = []
 	var dirty := false
+	for id: String in _compositions.keys():
+		if active.has(id):
+			continue
+		if _compositions[id].size == resolution:
+			retiring.append(id)
+		else:
+			_drop_composition(id)
+		dirty = true
 	for i in frames.size():
 		var item: Dictionary = frames[i]
 		var id: String = item.id
-		active[id] = true
+		var rebound := false
 		if not _compositions.has(id):
-			var surface := _new_composition(resolution)
-			_compositions[id] = surface
-			_composition_outputs[id] = _new_output(surface, _composition_layer)
+			if retiring.is_empty():
+				var surface := _new_composition(resolution)
+				_compositions[id] = surface
+				_composition_outputs[id] = _new_output(surface, _composition_layer)
+			else:
+				var previous: String = retiring.pop_back()
+				_compositions[id] = _compositions[previous]
+				_composition_outputs[id] = _composition_outputs[previous]
+				_compositions.erase(previous)
+				_composition_outputs.erase(previous)
+				rebound = true
 			dirty = true
 		var surface: SubViewport = _compositions[id]
 		var output: TextureRect = _composition_outputs[id]
@@ -473,17 +492,23 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i) -> bool
 		var resized_now := surface.size != resolution
 		_resize_surface(surface, resolution)
 		var canvas = surface.get_child(0)
-		if canvas._apply_frame(item.frame, resolution, resized_now):
+		# 子のIDが同じでも、参照先や親が替わった最初の描画では奥の面から描き直す。
+		var source_changed := not is_same(canvas.shot, item.shot)
+		canvas.shot = item.shot
+		if canvas._apply_frame(item.frame, resolution, force or rebound or source_changed or resized_now):
 			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 			dirty = true
-	for id: String in _compositions.keys():
-		if not active.has(id):
-			_remove_output(_composition_outputs[id])
-			_remove_output(_compositions[id])
-			_composition_outputs.erase(id)
-			_compositions.erase(id)
-			dirty = true
+	for id in retiring:
+		_drop_composition(id)
 	return dirty
+
+
+# 引き継ぐ相手のない描画先は、子孫ごと描画ツリーから外す。
+func _drop_composition(id: String) -> void:
+	_remove_output(_composition_outputs[id])
+	_remove_output(_compositions[id])
+	_composition_outputs.erase(id)
+	_compositions.erase(id)
 
 
 func _new_surface(resolution: Vector2i) -> SubViewport:

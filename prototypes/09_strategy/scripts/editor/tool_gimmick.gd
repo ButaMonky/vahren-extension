@@ -1007,7 +1007,7 @@ func process(delta: float) -> void:
 			if bounds.x >= 0 and bounds.y > bounds.x:
 				if next < bounds.x: next = bounds.x
 				elif next >= bounds.y: next = bounds.x + fmod(next - bounds.x, bounds.y - bounds.x)
-		seek(next)
+		seek(next, true)
 	elif _preview and _gv != null:
 		_gv.update(time, delta, false)
 	if _time_label != null:
@@ -1032,20 +1032,21 @@ func toggle_play() -> void:
 		_play_button.text = "⏸ 一時停止" if playing else "▶ 再生"
 
 
-func seek(t: float) -> void:
+# 再生ボタンで時間を進めたときだけ音を出し、目盛りの直接操作は無音にする。
+func seek(t: float, play_audio := false) -> void:
 	if doc().is_empty():
 		return
 	var prev := time
 	time = maxf(0.0, t)
 	if not _preview:
 		_start_preview()
-	var target := roundi(time * _preview_runner.rate)
+	var target := _completed_tick(time)
 	if target < _ptick:
-		_restart_at(time)
+		_restart_at(time, false, play_audio)
 		return
 	_advance_preview(target)
 	if _gv != null:
-		_gv.update(time, maxf(0.0, time - prev), playing)
+		_gv.update(time, maxf(0.0, time - prev), play_audio, speed)
 	_redraw()
 
 
@@ -1083,6 +1084,7 @@ func _reset_preview_view() -> void:
 	_ptick = 0
 	var previous = _gv
 	_gv = GimmickView.new()
+	_gv.timeline_preview = true
 	if previous != null:
 		_gv.inherit_resources(previous)
 		editor.remove_child(previous)
@@ -1120,8 +1122,13 @@ func _flush_changes() -> void:
 
 
 
+# 実戦と同様、次の刻みに届くまでは直前に完了した刻みを表示する。
+func _completed_tick(seconds: float) -> int:
+	return floori(seconds * _preview_runner.rate + 1e-7)
+
+
 # 地図をもとに戻してから、時間 t の様子まで進め直す。
-func _restart_at(t: float, tracks_changed := false) -> void:
+func _restart_at(t: float, tracks_changed := false, play_audio := false) -> void:
 	_restore_map()
 	if tracks_changed:
 		_make_runner()
@@ -1129,9 +1136,9 @@ func _restart_at(t: float, tracks_changed := false) -> void:
 		_preview_runner.rewind_preview()
 		_reset_preview_view()
 	time = t
-	_advance_preview(roundi(time * _preview_runner.rate))
+	_advance_preview(_completed_tick(time))
 	if _gv != null:
-		_gv.update(time, 0.0, playing)
+		_gv.update(time, 0.0, play_audio, speed)
 	_redraw()
 
 

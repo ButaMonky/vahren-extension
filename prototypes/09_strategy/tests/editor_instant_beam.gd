@@ -59,6 +59,17 @@ func _run() -> void:
 	_check(preview.active and preview.beam_hit_ids() == PackedInt32Array([0, 1]), "戻したコマも同じ結果を示す")
 	var expected: Dictionary = editor.doc.data.battle_skills[id].duplicate(true)
 	await _capture(dialog, "VAHREN_BEAM_EDITOR_CAPTURE")
+	if not _check(_press(dialog, "貫通弾を追加"), "同じ編集画面で比較用の貫通弾を作る"):
+		_finish()
+		return
+	var piercing_id: String = dialog._active
+	var piercing_values := {"SkillReach": 4.0, "SkillShotSpeed": 12.0, "SkillShotDistance": 6.0}
+	for key: String in piercing_values:
+		var field := dialog.find_child(key, true, false) as SpinBox
+		field.value = piercing_values[key]
+	var expected_piercing: Dictionary = editor.doc.data.battle_skills[piercing_id].duplicate(true)
+	# JSONで読み直した数値の型に、比較用の控えを合わせる。
+	expected_piercing.max_hits = float(expected_piercing.max_hits)
 	editor._save(path)
 	editor.queue_free()
 	await process_frame
@@ -71,10 +82,12 @@ func _run() -> void:
 		_finish()
 		return
 	dialog = _open_skills(editor)
-	for i in dialog._skills.item_count:
-		if dialog._skills.get_item_metadata(i) == id:
-			dialog._skills.select(i)
-			dialog._skills.item_selected.emit(i)
+	_select_skill(dialog, piercing_id)
+	var piercing := dialog.find_child("SkillPreview", true, false) as SkillEditor.SkillPreview
+	if _check(piercing != null and piercing.skill == expected_piercing
+			and piercing.skill.distance == 6.0 and piercing.skill.speed == 12.0, "保存した貫通弾の設定で下見を開き直す"):
+		_compare_piercing(piercing)
+	_select_skill(dialog, id)
 	_check(_press(dialog, "選んだ人材に割り当てる") and editor.doc.data.persons[0].battle_skill == id,
 		"開き直した技を選んだ人材に割り当てる")
 	editor._save(path)
@@ -94,7 +107,6 @@ func _run() -> void:
 	editor.queue_free()
 	await process_frame
 	await _battle(departure.squads[0])
-	_compare_piercing()
 	_finish()
 
 
@@ -169,11 +181,37 @@ func _step(game: Node) -> void:
 	game.view.on_step()
 
 
-# 貫通弾は標的の中心まで進むと下見で光る。体の端で当たる戦闘と同じ配置で比べる。
-func _compare_piercing() -> void:
-	var preview := SkillEditor.SkillPreview.new()
-	preview.skill = Skill.piercing_shot("比較用の貫通弾")
-	preview.skill.merge({"reach": 4.0, "distance": 6.0, "speed": 12.0}, true)
+# 保存した設定の下見を、通常戦闘が記録する対象の番号と命中コマに合わせる。
+func _compare_piercing(preview: SkillEditor.SkillPreview) -> void:
+	var base := _trace_piercing(preview, preview.piercing_targets())
+	var expected := [Vector2i(0, 4), Vector2i(1, 7), Vector2i(2, 11)]
+	_check(base.launched and base.estimated.size() == 3 and base.observed.size() == 3,
+		"貫通弾で三体の命中コマを下見と戦闘から取る")
+	_check(base.estimated == expected and base.observed == expected and base.rewound,
+		"貫通弾の対象と命中コマが一致し、巻き戻しても同じ")
+	print("貫通弾の命中（標的、コマ）　下見 %s、戦闘 %s" % [base.estimated, base.observed])
+
+	var other := SkillEditor.SkillPreview.new()
+	other.skill = preview.skill.duplicate(true)
+	other.skill.max_hits = 4
+	var points := PackedVector2Array([Vector2(4.0, 0.2509765625), Vector2(1.5, 0),
+		Vector2(3.125, 0.25), Vector2(5.0, -0.125)])
+	var side := _trace_piercing(other, points)
+	expected = [Vector2i(1, 4), Vector2i(2, 8), Vector2i(3, 12)]
+	_check(side.launched and side.estimated == expected and side.observed == expected and side.rewound,
+		"別の配置でも接線の標的は命中し、円のすぐ外の標的は通り過ぎる")
+
+	points = PackedVector2Array([Vector2(1.5, 0), Vector2(4.0, 0.25),
+		Vector2(6.0, -0.25), Vector2(6.25, 0.25)])
+	var edge := _trace_piercing(other, points)
+	expected = [Vector2i(0, 4), Vector2i(1, 11), Vector2i(2, 15)]
+	_check(edge.launched and edge.estimated == expected and edge.observed == expected,
+		"進行距離の丸めと最終コマの端をそろえ、総距離の先には当たらない")
+	other.free()
+
+
+# 同じ例を静止させ、発射の次の刻みから通常戦闘の命中通知を読む。
+func _trace_piercing(preview: SkillEditor.SkillPreview, targets: PackedVector2Array) -> Dictionary:
 	var ground := PackedInt32Array()
 	var walk := PackedByteArray()
 	var cost := PackedInt32Array()
@@ -185,37 +223,53 @@ func _compare_piercing() -> void:
 	var battle: Object = ClassDB.instantiate("BattleNative")
 	battle.set_map(16, 12, ground, walk, cost, ground)
 	battle.set_rules({"tick_rate": 30, "damage_random": 0})
+	var radius := SkillEditor.SkillPreview.PIERCING_TARGET_RADIUS
 	var caster: int = battle.add_unit_type(Skill.apply({"hp": 100, "atk": 20, "speed": 0,
-		"radius": 0.25, "cooldown": 10}, preview.skill))
-	var target: int = battle.add_unit_type({"hp": 100, "speed": 0, "radius": 0.25, "range": 0, "ranged": true})
+		"radius": radius, "cooldown": 10}, preview.skill))
+	var target: int = battle.add_unit_type({"hp": 100, "speed": 0, "radius": radius, "range": 0, "ranged": true})
 	battle.begin(41902)
 	var start := Vector2(2.5, 5.5)
 	battle.add_squad(0, caster, start, Vector2.RIGHT)
-	for mark: float in preview.piercing_marks():
-		battle.add_squad(1, target, start + Vector2(mark, 0), Vector2.LEFT)
+	for point: Vector2 in targets:
+		battle.add_squad(1, target, start + point, Vector2.LEFT)
 	battle.finish_setup()
 	battle.set_auto_team(0, false)
 	battle.set_auto_team(1, false)
 	var launched := false
-	for i in 320:
+	for tick in 320:
 		battle.step()
 		if not battle.get_piercing_shots().is_empty():
 			launched = true
 			break
-	var estimated: Array[int] = []
-	var observed: Array[int] = []
+	var estimated: Array[Vector2i] = []
+	var observed: Array[Vector2i] = []
+	var first := PackedInt32Array()
 	for after_launch in range(1, 17):
 		preview.time = after_launch / SkillEditor.PREVIEW_TICK_RATE
-		while estimated.size() < preview.piercing_hit_count:
-			estimated.append(after_launch)
+		var ids: PackedInt32Array = preview.piercing_sample(targets).hits
+		if after_launch == 4:
+			first = ids
+		for index in range(estimated.size(), ids.size()):
+			estimated.append(Vector2i(ids[index], after_launch))
 		battle.step()
 		var events: PackedFloat32Array = battle.get_events()
 		for i in range(0, events.size(), 5):
 			if events[i] == 0 and events[i + 1] == 0:
-				observed.append(after_launch)
-	preview.free()
-	_check(launched and estimated.size() == 3 and observed.size() == 3, "貫通弾で三体の命中コマを下見と戦闘から取る")
-	print("貫通弾の命中コマ（発射から）　下見 %s、戦闘 %s" % [estimated, observed])
+				observed.append(Vector2i(int(events[i + 2]) - 1, after_launch))
+	preview.time = 0.0
+	var empty: bool = preview.piercing_sample(targets).hits.is_empty()
+	preview.time = 4.0 / SkillEditor.PREVIEW_TICK_RATE
+	return {"launched": launched, "estimated": estimated, "observed": observed,
+		"rewound": empty and preview.piercing_sample(targets).hits == first}
+
+
+# 保存して開き直した技を一覧から選ぶ。
+func _select_skill(dialog: Window, id: String) -> void:
+	for i in dialog._skills.item_count:
+		if dialog._skills.get_item_metadata(i) == id:
+			dialog._skills.select(i)
+			dialog._skills.item_selected.emit(i)
+			return
 
 
 # 戦略エディターの通常の入口から技エディターを開く。
