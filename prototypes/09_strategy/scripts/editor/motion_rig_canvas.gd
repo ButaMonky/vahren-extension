@@ -65,6 +65,7 @@ func _draw() -> void:
 		var texture := texture_for_path(part.image)
 		if texture != null:
 			RigArt.draw_part(self, part, texture, view)
+			_draw_angle_vertex(part, texture.get_size(), view)
 			if not maker.moving and part.id == maker.part_id:
 				if part.has("topology_transforms"):
 					_draw_topology(part, texture.get_size(), view)
@@ -126,6 +127,19 @@ func _draw_topology(part: Dictionary, texture_size: Vector2, view: Transform2D) 
 		draw_polyline(PackedVector2Array([a, b, c, a]), BONE, 1.0)
 	for point in points:
 		draw_circle(view * point, 3.0, GOLD)
+
+
+# 選んだ頂点を画像と照合できるよう、動きの下見でも番号を表示する。
+func _draw_angle_vertex(part: Dictionary, size_px: Vector2, view: Transform2D) -> void:
+	var vertex: int = maker.angle_preview_vertex(part.id)
+	if vertex < 0:
+		return
+	var points := Rig.topology_positions(part, size_px) if part.has("topology_transforms") else Rig.mesh_positions(part, size_px)
+	if vertex < points.size():
+		var at := view * points[vertex]
+		draw_arc(at, 7.0, 0.0, TAU, 16, GOLD, 2.0)
+		draw_string(get_theme_default_font(), at + Vector2(9, -8), str(vertex + 1),
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 15, GOLD)
 
 
 # 前後の姿勢は現在の絵より奥に描く。ポインター操作用の取っ手は作らない。

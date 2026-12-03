@@ -18,6 +18,14 @@ const TOPOLOGY_MAX_VERTICES := 32
 const TOPOLOGY_MAX_TRIANGLES := 64
 
 
+const ANGLE_CORRECTION_LIMIT := 16
+const PART_CORRECTION_RANGE := 2048.0
+const VERTEX_CORRECTION_RANGE := 2.0
+const ANGLE_CORRECTION_EASINGS := {
+	"linear":"直線", "in":"ゆっくり始める", "out":"ゆっくり止める", "inout":"両端をゆっくり",
+}
+
+
 static func validate(data: Dictionary) -> String:
 	if data.get("format") != FORMAT or data.get("version") != VERSION:
 		return "モーションの形式または版が違います。"
@@ -66,6 +74,10 @@ static func validate(data: Dictionary) -> String:
 			return "絵 %s の重ね順が数値ではありません。" % id
 		if not part.get("visible_near", true) is bool or not part.get("visible_far", true) is bool:
 			return "絵 %s の表示には、表示するか隠すかを指定してください。" % id
+		if part.has("angle_correction"):
+			var problem := angle_correction_problem(part.angle_correction, parents, PART_CORRECTION_RANGE)
+			if not problem.is_empty():
+				return "絵 %s の角度補正  %s" % [id, problem]
 		if not _valid_corners(part, parents):
 			return "絵 %s の四隅の骨またはずれを確認してください。" % id
 		if part.has("mesh") and not _valid_mesh(part, parents):
@@ -186,7 +198,30 @@ static func _valid_mesh_pin(pin: Variant, bones: Dictionary) -> bool:
 	var offset: Variant = pin.get("offset", [0, 0])
 	return bone is String and (bone.is_empty() or bones.has(bone)) \
 		and _valid_point(offset) and _point(offset).is_finite() \
-		and (not pin.has("blend") or _valid_mesh_blend(pin.blend, bones))
+		and (not pin.has("blend") or _valid_mesh_blend(pin.blend, bones)) \
+		and (not pin.has("angle_correction") or angle_correction_problem(pin.angle_correction, bones,
+			VERTEX_CORRECTION_RANGE).is_empty())
+
+
+# X・Y は画像パーツでは px、頂点では画像寸法を1とするずれ。
+static func angle_correction_problem(rule: Variant, bones: Dictionary, limit: float) -> String:
+	if not rule is Dictionary or not rule.get("bone") is String or not bones.has(rule.bone):
+		return "角度に使う骨を選んでください。"
+	var keys: Variant = rule.get("keys")
+	if not keys is Array or keys.size() < 2 or keys.size() > ANGLE_CORRECTION_LIMIT:
+		return "補正の点を2〜%d個指定してください。" % ANGLE_CORRECTION_LIMIT
+	var last := -INF
+	for entry: Variant in keys:
+		if not entry is Array or entry.size() != 3 or not _finite_number(entry[0]) or not _valid_point(entry[1]):
+			return "各点に角度と横・縦のずれを指定してください。"
+		var angle := float(entry[0])
+		if angle < -180.0 or angle > 180.0 or angle <= last:
+			return "角度は −180〜180° の範囲で、重複せず小さい順に指定してください。"
+		var offset := _point(entry[1])
+		if absf(offset.x) > limit or absf(offset.y) > limit or not ANGLE_CORRECTION_EASINGS.has(entry[2]):
+			return "横・縦のずれと補正曲線のつなぎ方を確認してください。"
+		last = angle
+	return ""
 
 
 # 元のピンと重みを残し、元の三角形と同じ向きに切る。
@@ -654,9 +689,10 @@ static func _saved_poses_problem(poses: Variant) -> String:
 
 # 描く位置は transform に、画像の支点は pivot に返す。向きは絵と重ね順で表す。
 # locked_target は呼び出し側が技の開始時に固定した、リグ原点からの位置。
-static func sample(data: Dictionary, clip_id: String, time: float, facing: String = "near", locked_target: Variant = null, expression := "", mouth := "") -> Dictionary:
+static func sample(data: Dictionary, clip_id: String, time: float, facing: String = "near", locked_target: Variant = null, expression := "", mouth := "",
+		corrections := true) -> Dictionary:
 	var clip: Dictionary = data.get("clips", {}).get(clip_id, {}) if not clip_id.is_empty() else {}
-	return _sample_pose(data, clip, _clip_time(clip, time), facing, locked_target, expression, mouth)
+	return _sample_pose(data, clip, _clip_time(clip, time), facing, locked_target, expression, mouth, corrections)
 
 
 # 待機と歩行はそれぞれの長さで進め、骨を親につなぐ前に姿勢を混ぜる。
@@ -668,7 +704,7 @@ static func sample_locomotion(data: Dictionary, time: float, facing: String, wal
 	var idle: Dictionary = data.get("clips", {}).get("idle", {})
 	var walk: Dictionary = data.get("clips", {}).get("walk", {})
 	return _sample_pose(data, idle, _clip_time(idle, time), facing, null, "", "",
-		walk, _clip_time(walk, time), walk_weight)
+		true, walk, _clip_time(walk, time), walk_weight)
 
 
 # 経過秒を一つの動きの再生位置に直す。
@@ -700,7 +736,7 @@ static func part_image_slot(part: Dictionary, facing: String) -> String:
 
 # 骨を評価し、通常の絵・四隅・九点メッシュで同じ骨の姿勢を共有する。
 static func _sample_pose(data: Dictionary, clip: Dictionary, elapsed: float, facing: String,
-		locked_target: Variant, expression: String, mouth: String, walk: Dictionary = {},
+		locked_target: Variant, expression: String, mouth: String, corrections := true, walk: Dictionary = {},
 		walk_time := 0.0, walk_weight := 0.0) -> Dictionary:
 	var tracks: Dictionary = clip.get("tracks", {})
 	var walk_tracks: Dictionary = walk.get("tracks", {})
@@ -711,6 +747,15 @@ static func _sample_pose(data: Dictionary, clip: Dictionary, elapsed: float, fac
 	var invalid := {}
 	for id in definitions:
 		_sample_chain(id, definitions, tracks, elapsed, bones, invalid, walk_tracks, walk_time, walk_weight)
+	var driver_angles := {}
+	var driver := func(id: String) -> float:
+		if not driver_angles.has(id):
+			var rest: Dictionary = definitions[id]
+			var lanes: Dictionary = tracks.get(id, {})
+			var walk_lanes: Dictionary = walk_tracks.get(id, {})
+			var angle := _sample_rotation(rest, lanes, elapsed, walk_lanes, walk_time, walk_weight)
+			driver_angles[id] = correction_angle(rad_to_deg(angle), float(rest.get("rotation", 0.0)))
+		return driver_angles[id]
 	var spear_config: Dictionary = clip.get("spear", {})
 	var spear := _sample_spear(spear_config, bones, elapsed, locked_target)
 	var walk_config: Dictionary = walk.get("spear", {})
@@ -763,12 +808,17 @@ static func _sample_pose(data: Dictionary, clip: Dictionary, elapsed: float, fac
 				rest_bones = {}
 				rest_invalid = {}
 			if custom:
-				_sample_mesh(topology.vertices, drawn, local, definitions, bones, rest_bones, rest_invalid, true)
+				_sample_mesh(topology.vertices, drawn, local, definitions, bones, rest_bones, rest_invalid,
+					true, driver if corrections else Callable())
 				drawn.topology_indices = topology_indices(topology.triangles)
 			elif has_mesh:
-				_sample_mesh(mesh, drawn, local, definitions, bones, rest_bones, rest_invalid)
+				_sample_mesh(mesh, drawn, local, definitions, bones, rest_bones, rest_invalid,
+					false, driver if corrections else Callable())
 			else:
 				_sample_corners(part, drawn, local, definitions, bones, rest_bones, rest_invalid)
+		if corrections and part.has("angle_correction"):
+			var rule: Dictionary = part.angle_correction
+			_shift_part_geometry(drawn, _correction_at(rule.keys, driver.call(rule.bone)))
 		parts.append(drawn)
 	parts.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return a.order < b.order if a.order != b.order else a._index < b._index)
@@ -778,6 +828,39 @@ static func _sample_pose(data: Dictionary, clip: Dictionary, elapsed: float, fac
 	if part_hidden:
 		pose.has_hidden_parts = true
 	return pose
+
+
+# 行列ではなく局所回転を使う。親や負の倍率によって基準が変わることはない。
+static func correction_angle(degrees: float, rest_degrees: float) -> float:
+	var difference := degrees - rest_degrees
+	var wrapped := wrapf(difference, -180.0, 180.0)
+	return 180.0 if wrapped == -180.0 and difference > 0.0 else wrapped
+
+
+static func _correction_at(keys: Array, angle: float) -> Vector2:
+	if angle <= float(keys[0][0]):
+		return _point(keys[0][1])
+	for i in range(1, keys.size()):
+		var right: Array = keys[i]
+		if angle < float(right[0]):
+			var left: Array = keys[i - 1]
+			var t := inverse_lerp(float(left[0]), float(right[0]), angle)
+			return _point(left[1]).lerp(_point(right[1]), Keyframes.ease_t(left[2], t))
+	return _point(keys[-1][1])
+
+
+# 絵全体のずれは、骨に固定した頂点を含めて同じだけ移動する。
+static func _shift_part_geometry(part: Dictionary, local_delta: Vector2) -> void:
+	if local_delta == Vector2.ZERO:
+		return
+	var transform: Transform2D = part.transform
+	var delta := transform.basis_xform(local_delta)
+	part.transform = transform.translated(delta)
+	for key: String in ["corner_transforms", "mesh_transforms", "topology_transforms"]:
+		if part.has(key):
+			var transforms: Array[Transform2D] = part[key]
+			for i in transforms.size():
+				transforms[i] = transforms[i].translated(delta)
 
 
 # 絵の寸法から左上・右上・右下・左下を求め、リグの座標で返す。硬い絵にも使える。
@@ -846,7 +929,8 @@ static func _pin_basis(pin: String, owner: String, local: Transform2D, definitio
 
 # 九点をそのまま並べるので、まだ何も動かしていない絵にも編集位置がある。
 static func _sample_mesh(mesh: Array, drawn: Dictionary, local: Transform2D, definitions: Dictionary,
-		bones: Dictionary, rest_bones: Dictionary, rest_invalid: Dictionary, custom := false) -> void:
+		bones: Dictionary, rest_bones: Dictionary, rest_invalid: Dictionary, custom := false,
+		driver := Callable()) -> void:
 	var transforms: Array[Transform2D] = []
 	var offsets := PackedVector2Array()
 	var uvs := PackedVector2Array()
@@ -876,6 +960,9 @@ static func _sample_mesh(mesh: Array, drawn: Dictionary, local: Transform2D, def
 						if pinned is Transform2D:
 							other = pinned
 					basis = _mix_pin_bases(basis, other, weight)
+			var rule: Variant = pin.get("angle_correction")
+			if rule is Dictionary and driver.is_valid():
+				offset += _correction_at(rule.keys, driver.call(rule.bone))
 		transforms.append(basis)
 		offsets.append(offset)
 		if custom:
@@ -949,16 +1036,22 @@ static func _sample_transform(rest: Dictionary, tracks: Dictionary, time: float,
 		walk_time := 0.0, walk_weight := 0.0) -> Transform2D:
 	var position := Vector2(_channel(rest, tracks, "x", time), _channel(rest, tracks, "y", time))
 	var scale := Vector2(_channel(rest, tracks, "scale_x", time, 1.0), _channel(rest, tracks, "scale_y", time, 1.0))
-	var angle := deg_to_rad(_channel(rest, tracks, "rotation", time))
+	var angle := _sample_rotation(rest, tracks, time, walk_tracks, walk_time, walk_weight)
 	# 行列から分解すると反転や倍率ゼロで向きが変わるため、作者の値を先に補間する。
 	if walk_weight > 0.0:
 		var walk_position := Vector2(_channel(rest, walk_tracks, "x", walk_time), _channel(rest, walk_tracks, "y", walk_time))
 		var walk_scale := Vector2(_channel(rest, walk_tracks, "scale_x", walk_time, 1.0), _channel(rest, walk_tracks, "scale_y", walk_time, 1.0))
-		var walk_angle := deg_to_rad(_channel(rest, walk_tracks, "rotation", walk_time))
 		position = position.lerp(walk_position, walk_weight)
 		scale = scale.lerp(walk_scale, walk_weight)
-		angle = lerp_angle(angle, walk_angle, walk_weight)
 	return Transform2D(angle, scale, 0.0, position)
+
+
+static func _sample_rotation(rest: Dictionary, tracks: Dictionary, time: float, walk_tracks: Dictionary,
+		walk_time: float, walk_weight: float) -> float:
+	var angle := deg_to_rad(_channel(rest, tracks, "rotation", time))
+	if walk_weight > 0.0:
+		return lerp_angle(angle, deg_to_rad(_channel(rest, walk_tracks, "rotation", walk_time)), walk_weight)
+	return angle
 
 
 static func _channel(rest: Dictionary, tracks: Dictionary, id: String, time: float, fallback: float = 0.0) -> float:
