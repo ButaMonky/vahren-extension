@@ -53,16 +53,12 @@ static func validate(data: Dictionary) -> String:
 		if part.has("mesh") and not _valid_mesh(part, parents):
 			return "絵 %s の九点のボーン・ずれ・重みを確認してください。四隅と九点は同じ絵に指定できません。" % id
 		part_ids[id] = true
-	var expressions: Variant = data.get("expressions", {})
-	if not expressions is Dictionary:
-		return "表情差分の形式を確認してください。"
-	for expression in expressions:
-		if not _valid_id(expression) or not expressions[expression] is Dictionary:
-			return "表情の名前と差し替える画像を確認してください。"
-		for part in expressions[expression]:
-			var image: Variant = expressions[expression][part]
-			if not part_ids.has(part) or not _valid_id(image):
-				return "表情「%s」の差し替え先や画像を確認してください。" % expression
+	var issue := _validate_image_variants(data.get("expressions", {}), part_ids, "表情")
+	if not issue.is_empty():
+		return issue
+	issue = _validate_image_variants(data.get("mouths", {}), part_ids, "口の形", true)
+	if not issue.is_empty():
+		return issue
 	for id in data.clips:
 		var clip: Variant = data.clips[id]
 		if not _valid_id(id) or not clip is Dictionary:
@@ -87,6 +83,20 @@ static func validate(data: Dictionary) -> String:
 
 static func _valid_id(value: Variant) -> bool:
 	return value is String and not value.strip_edges().is_empty()
+
+
+# 見本の名前と差し替え先を確かめる。口の形はパーツのPNG画像として保存する。
+static func _validate_image_variants(variants: Variant, parts: Dictionary, label: String, png_only := false) -> String:
+	if not variants is Dictionary:
+		return label + "差分の形式を確認してください。"
+	for id in variants:
+		if not _valid_id(id) or not variants[id] is Dictionary:
+			return label + "の名前と差し替える画像を確認してください。"
+		for part in variants[id]:
+			var image: Variant = variants[id][part]
+			if not parts.has(part) or not _valid_id(image) or (png_only and image.get_extension().to_lower() != "png"):
+				return "%s「%s」の差し替え先や画像を確認してください。" % [label, id]
+	return ""
 
 
 static func _finite_number(value: Variant) -> bool:
@@ -244,7 +254,7 @@ static func read_image(document_path: String, image: String) -> Texture2D:
 
 # 描く位置は transform に、画像の支点は pivot に返す。向きは絵と重ね順で表す。
 # locked_target は呼び出し側が技の開始時に固定した、リグ原点からの位置。
-static func sample(data: Dictionary, clip_id: String, time: float, facing: String = "near", locked_target: Variant = null, expression := "") -> Dictionary:
+static func sample(data: Dictionary, clip_id: String, time: float, facing: String = "near", locked_target: Variant = null, expression := "", mouth := "") -> Dictionary:
 	var clip: Dictionary = data.get("clips", {}).get(clip_id, {}) if not clip_id.is_empty() else {}
 	var duration := float(clip.get("duration", 0))
 	var elapsed := time if is_finite(time) else 0.0
@@ -265,6 +275,7 @@ static func sample(data: Dictionary, clip_id: String, time: float, facing: Strin
 	var rest_invalid: Variant = null
 	var far := facing == "far"
 	var replacements: Dictionary = data.get("expressions", {}).get(expression, {})
+	var mouth_images: Dictionary = {} if mouth.is_empty() else data.get("mouths", {}).get(mouth, {})
 	for part in data.get("parts", []):
 		if not bones.has(part.bone):
 			continue
@@ -283,6 +294,9 @@ static func sample(data: Dictionary, clip_id: String, time: float, facing: Strin
 			"order": int(part.get("order_far", part.get("order_near", 0)) if far else part.get("order_near", 0)),
 			"_index": parts.size(),
 		}
+		if mouth_images.has(part.id):
+			drawn.mouth_fallback = drawn.image
+			drawn.image = mouth_images[part.id]
 		var mesh: Variant = part.get("mesh")
 		var has_mesh: bool = mesh is Array and mesh.size() == MESH_UVS.size()
 		if has_mesh or part.has("corner_bones") or part.has("corner_offsets"):
