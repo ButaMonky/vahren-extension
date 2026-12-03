@@ -53,6 +53,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_fixed_strikes"), &BattleNative::get_fixed_strikes);
 	ClassDB::bind_method(D_METHOD("supports_lunge_strike"), &BattleNative::supports_lunge_strike);
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
+	ClassDB::bind_method(D_METHOD("supports_homing_impact_splash"), &BattleNative::supports_homing_impact_splash);
 	ClassDB::bind_method(D_METHOD("get_piercing_shots"), &BattleNative::get_piercing_shots);
 	ClassDB::bind_method(D_METHOD("get_instant_beams"), &BattleNative::get_instant_beams);
 	ClassDB::bind_method(D_METHOD("preview_beam_hits", "origin", "end", "width", "targets", "target_radius"),
@@ -256,6 +257,20 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 		const float distance = (float)homing.get("distance", 0);
 		if (speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f) {
 			u.homing = { speed, distance };
+			const Variant splash_value = t.get("impact_splash", Variant());
+			if (splash_value.get_type() == Variant::DICTIONARY) {
+				const Dictionary splash = splash_value;
+				const Variant radius_value = splash.get("radius", Variant());
+				const Variant factor_value = splash.get("factor", Variant());
+				if ((radius_value.get_type() == Variant::FLOAT || radius_value.get_type() == Variant::INT) &&
+						(factor_value.get_type() == Variant::FLOAT || factor_value.get_type() == Variant::INT)) {
+					const float radius = (float)radius_value, factor = (float)factor_value;
+					if (radius >= 0.05f && radius <= 8.0f && factor >= 0.01f && factor <= 2.0f) {
+						u.homing.impact_radius = radius;
+						u.homing.impact_factor = factor;
+					}
+				}
+			}
 		}
 	}
 	const Variant piercing_value = t.get("piercing_shot", Variant());
