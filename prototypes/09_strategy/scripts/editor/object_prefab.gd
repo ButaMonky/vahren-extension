@@ -196,6 +196,8 @@ func placed_objects(ed, at: Vector2i) -> Array:
 		if not ob.has("dx"): ob.dx = 0.0
 		if not ob.has("dy"): ob.dy = 0.0
 		if not ob.has("h"): ob.h = -1
+		if not ob.has("prefab_pose") and not ed.map.is_decal(ob):
+			ob.prefab_pose = Clipboard.BattleMap.PREFAB_IDENTITY.duplicate()
 		out.append(ob)
 	return out
 
@@ -216,7 +218,7 @@ func placement_plan(ed, at: Vector2i) -> Array[Dictionary]:
 				if map.in_bounds(cell):
 					var top := int(floor_top.get(cell, map.obj_add[map.idx(cell)]))
 					ob.base = maxi(ob.base, top)
-		plan.append({"object": ob, "cells": cells, "index": index, "reason": reason})
+		plan.append({"object": ob, "cells": cells, "reason": reason})
 		if not reason.is_empty():
 			continue
 		pending.append(ob)

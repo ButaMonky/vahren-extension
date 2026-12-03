@@ -1226,5 +1226,5 @@ func _draw_prefab_preview(node: Node2D, surface) -> void:
 	var plan: Array[Dictionary] = prefab.placement_plan(editor, c)
 	for i in plan.size():
 		var site := plan[i]
-		placement_preview.draw_site(editor, node, surface, site.object, site.index,
+		placement_preview.draw_site(editor, node, surface, site.object, {},
 			i == plan.size() - 1, false, site.reason, true)

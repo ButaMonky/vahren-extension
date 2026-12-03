@@ -1390,7 +1390,9 @@ func draw_projected_object(canvas: CanvasItem, ob: Dictionary, point: Vector2, z
 	var key := ob_key(ob)
 	if not _obj_tex.has(key):
 		var image: Image = _obj_img.get(key)
-		if image == null: image = _ob_art(ob)[0] if flipped(ob) or def.has("_link_img") or def.has("block") or not def.has("_img") else def["_img"]
+		if image == null:
+			var use_art := (ob.has("prefab_pose") and flipped(ob)) or def.has("_link_img") or def.has("block") or not def.has("_img")
+			image = _ob_art(ob)[0] if use_art else def["_img"]
 		if image == null: return
 		_obj_tex[key] = ImageTexture.create_from_image(image)
 	var tex: Texture2D = _obj_tex[key]

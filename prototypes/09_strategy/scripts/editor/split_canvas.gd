@@ -391,7 +391,7 @@ func _draw_objects() -> void:
 					if not cells.has(cell+step): _marks.draw_line(points[j],points[j+1],Color("#e5e1c9"),1)
 		else:
 			var anchor: Array = ob["def"].get("anchor",[0.5,0.5])
-			var posed := ob.has("prefab_pose")
+			var posed: bool = ob.has("prefab_pose")
 			var point: Vector2 = map.object_plane_anchor(ob) if posed else Vector2(
 				ob.x + ob.dx + anchor[0], ob.y + ob.dy + anchor[1])
 			var elevation := _height(point) + float(ob.get("base", 0))

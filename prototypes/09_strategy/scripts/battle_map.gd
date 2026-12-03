@@ -65,6 +65,7 @@ var rules := {}
 const FORMAT := "vahren-map"
 const EffectData := preload("res://scripts/effect_data.gd")
 const VERSION := 1
+const PREFAB_IDENTITY := {"turns": 0, "mirror_x": false}
 
 
 # 地図ファイル（data/maps/*.json）を読む。形の説明は data/maps/README.md
@@ -655,7 +656,7 @@ static func read_prefab_pose(value) -> Dictionary:
 		return {}
 	if not is_finite(turns) or turns < 0 or turns > 3 or turns != floorf(turns):
 		return {}
-	return {"turns": int(turns), "mirror_x": mirror} if turns != 0 or mirror else {}
+	return {"turns": int(turns), "mirror_x": mirror}
 
 
 # 元の向きに、横・縦の反転を先に行う組み物の操作を重ねる。
@@ -693,7 +694,7 @@ func object_plane_anchor(ob: Dictionary) -> Vector2:
 	var def: Dictionary = ob["def"]
 	var raw: Array = def.get("anchor", [0.5, 0.5])
 	var anchor := Vector2(raw[0], raw[1])
-	if ob.has("prefab_pose") and not bool(def.get("decal", false)):
+	if ob.has("prefab_pose") and ob.prefab_pose != PREFAB_IDENTITY and not bool(def.get("decal", false)):
 		var pose: Dictionary = ob.prefab_pose
 		var center := Vector2(0.5, 0.5)
 		anchor = _prefab_delta(anchor - center, pose) + center + _prefab_shift(def.get("cells", [[0, 0]]), pose)
@@ -704,7 +705,7 @@ func object_plane_anchor(ob: Dictionary) -> Vector2:
 func object_cells(ob: Dictionary) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	var def: Dictionary = ob["def"]
-	if ob.has("prefab_pose") and not bool(def.get("decal", false)):
+	if ob.has("prefab_pose") and ob.prefab_pose != PREFAB_IDENTITY and not bool(def.get("decal", false)):
 		var pose: Dictionary = ob.prefab_pose
 		var cells: Array = def.get("cells", [[0, 0]])
 		var origin := Vector2(ob.x, ob.y) + _prefab_shift(cells, pose)

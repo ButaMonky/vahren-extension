@@ -107,11 +107,7 @@ func _transformed(turns: int, h: bool, v: bool, as_prefab: bool):
 		item.x = item.pos.x
 		item.y = item.pos.y
 		if (as_prefab or item.has("prefab_pose")) and not bool(item.get("decal", false)):
-			var pose := BattleMap.compose_prefab_pose(item.get("prefab_pose", {}), turns, h, v)
-			if pose.is_empty():
-				item.erase("prefab_pose")
-			else:
-				item.prefab_pose = pose
+			item.prefab_pose = BattleMap.compose_prefab_pose(item.get("prefab_pose", {}), turns, h, v)
 		if item.directional:
 			var direction: int = item.get("dir", 0)
 			if h: direction = 2 - direction
