@@ -74,11 +74,13 @@ static func inspect(data: Dictionary) -> Array[Dictionary]:
 	_inspect_bases(result, bases, factions)
 	_inspect_factions(result, factions, bases)
 	_inspect_people(result, _records(data.get("persons")), factions, bases, data)
-	_inspect_events(result, events, bases, data.get("intro_events", {}))
+	var intro: Variant = data.get("intro_events", {})
+	var valid_events := _inspect_events(result, events, bases, intro)
 	if result.is_empty():
 		var first := Author.validate(data)
 		if not first.is_empty():
 			_add(result, "", "", "保存・試遊の検査　" + first)
+	_inspect_event_routes(result, valid_events, intro)
 	return result
 
 
@@ -157,7 +159,8 @@ static func _inspect_people(out: Array[Dictionary], people: Array[Dictionary], f
 			_add(out, "skill", id, label + "に割り当てた技が見つかりません。")
 
 
-static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: Dictionary, intro: Variant) -> void:
+static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: Dictionary, intro: Variant) -> Dictionary:
+	var valid := {}
 	for id: String in events:
 		var event: Dictionary = events[id]
 		var label := "イベント「%s」" % event.get("name", id)
@@ -181,11 +184,82 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 			var invalid := Flow.validate(event)
 			if not invalid.is_empty():
 				_add(out, "event", id, label + "　" + invalid)
+			else:
+				valid[id] = event
 	if intro is Dictionary:
 		var first := String(events.keys()[0]) if not events.is_empty() else ""
 		for event: Variant in intro.values():
 			if not events.has(event):
 				_add(out, "event", first, "勢力の開始イベントが見つかりません。正しいイベントを開始に指定してください。")
+	return valid
+
+
+# 場面と次章の接続を調べる。Luaの分岐はどちらにも進めるものとして扱う。
+static func _inspect_event_routes(out: Array[Dictionary], events: Dictionary, intro: Variant) -> void:
+	var next_scenes := {}
+	var previous_scenes := {}
+	var possible_exits := []
+	var scenes := {}
+	for id: String in events:
+		var event: Dictionary = events[id]
+		for scene: Dictionary in event.nodes:
+			var at := [id, scene.id]
+			var following := []
+			scenes[at] = scene
+			if scene.kind == "end":
+				var chapter: String = scene.get("next_event", event.get("next_event", ""))
+				if events.has(chapter):
+					following.append([chapter, events[chapter].start])
+				else:
+					# 次章なしなら結末。壊れた次章は参照の検査で案内済みなので、そこで判断を保留する。
+					possible_exits.append(at)
+			else:
+				for node_id: String in _scene_links(scene):
+					following.append([id, node_id])
+			next_scenes[at] = following
+			for after: Array in following:
+				if not previous_scenes.has(after):
+					previous_scenes[after] = []
+				previous_scenes[after].append(at)
+
+	var roots := []
+	var chapters: Array = intro.values() if intro is Dictionary and not intro.is_empty() else events.keys()
+	for id: Variant in chapters:
+		if events.has(id):
+			roots.append([id, events[id].start])
+	var reachable := _walk_event_links(roots, next_scenes)
+	var can_finish := _walk_event_links(possible_exits, previous_scenes)
+	var entries := roots.duplicate()
+	for at: Array in reachable:
+		if can_finish.has(at):
+			entries.append_array(next_scenes[at])
+	# 開始点か、結末に行ける流れから外れた最初の場面だけを一覧に出す。
+	var reported := {}
+	for at: Array in entries:
+		if can_finish.has(at) or reported.has(at):
+			continue
+		reported[at] = true
+		var event: Dictionary = events[at[0]]
+		var scene: Dictionary = scenes[at]
+		_add(out, "event", at[0], "イベント「%s」の「%s」から結末へ進む道がありません。" %
+			[event.get("name", at[0]), scene.get("title", at[1])], at[1])
+
+
+# 前向きは開始から入れる場面、逆向きは結末まで進める場面を集める。
+static func _walk_event_links(start: Array, links: Dictionary) -> Dictionary:
+	var pending := start.duplicate()
+	var visited := {}
+	for at: Array in pending:
+		visited[at] = true
+	var index := 0
+	while index < pending.size():
+		var at: Array = pending[index]
+		index += 1
+		for next: Array in links.get(at, []):
+			if not visited.has(next):
+				visited[next] = true
+				pending.append(next)
+	return visited
 
 
 static func _scene_links(node: Dictionary) -> Array:
