@@ -142,13 +142,13 @@ func _refresh_list() -> void:
 	for index in people.size():
 		var person: Dictionary = people[index]
 		var id: String = person.get("id", "")
-		var label: String = person.get("name", id)
+		var label := str(person.get("name", id))
 		if query.is_empty() or query in id.to_lower() or query in label.to_lower():
 			rows.append(index)
 	if _name_order.button_pressed:
 		rows.sort_custom(func(a: int, b: int) -> bool:
-			var comparison := String(people[a].get("name", "")).naturalnocasecmp_to(
-				String(people[b].get("name", "")))
+			var comparison := str(people[a].get("name", "")).naturalnocasecmp_to(
+				str(people[b].get("name", "")))
 			return a < b if comparison == 0 else comparison < 0
 		)
 	_list.clear()
