@@ -134,7 +134,7 @@ func setup(editor: Node) -> void:
 	var actions := HBoxContainer.new()
 	left.add_child(actions)
 	_button(actions, "＋ 骨", add_bone)
-	_button(actions, "＋ PNG", _choose_part)
+	_button(actions, "＋ PNG", _choose_part).tooltip_text = "選んだ骨へ PNG を複数追加できます。"
 	_button(actions, "削除", _remove_selected)
 	_tree = Tree.new()
 	_tree.hide_root = true
@@ -198,6 +198,7 @@ func _make_part_layers() -> void:
 	_part_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_part_list.multi_selected.connect(_part_row_selected)
 	layers.add_child(_part_list)
+	_button(layers, "＋ PNG を追加…", _choose_part).name = "MotionPartAddImages"
 	var order_tools := HBoxContainer.new()
 	layers.add_child(order_tools)
 	_part_forward = _button(order_tools, "前へ", _move_part_layers.bind(1))
@@ -569,7 +570,10 @@ func _file_dialog(title_text: String, mode: FileDialog.FileMode, filter: String,
 	if not _last_dir.is_empty():
 		dialog.current_dir = _last_dir
 	add_child(dialog)
-	dialog.file_selected.connect(_on_file_selected.bind(selected, dialog))
+	if mode == FileDialog.FILE_MODE_OPEN_FILES:
+		dialog.files_selected.connect(_on_files_selected.bind(selected, dialog))
+	else:
+		dialog.file_selected.connect(_on_file_selected.bind(selected, dialog))
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.popup_centered_ratio(0.65)
 
@@ -580,6 +584,14 @@ func _on_file_selected(path: String, selected: Callable, dialog: FileDialog) -> 
 	selected.call(path)
 	dialog.queue_free()
 
+func _on_files_selected(paths: PackedStringArray, selected: Callable, dialog: FileDialog) -> void:
+	dialog.hide()
+	if not paths.is_empty():
+		_last_dir = paths[0].get_base_dir()
+		selected.call(paths)
+	dialog.queue_free()
+
+
 func _choose_open() -> void:
 	_file_dialog("動きの文書を開く", FileDialog.FILE_MODE_OPEN_FILE, "*.json ; 動き", _load_draft)
 
@@ -587,7 +599,12 @@ func _choose_save() -> void:
 	_file_dialog("動きの文書を保存", FileDialog.FILE_MODE_SAVE_FILE, "*.json ; 動き", _save_to)
 
 func _choose_part() -> void:
-	_file_dialog("PNG パーツを追加", FileDialog.FILE_MODE_OPEN_FILE, "*.png ; 画像パーツ", add_part)
+	var bone := _record(draft.bones, bone_id)
+	if bone.is_empty():
+		_status.text = "先に取り付け先の骨を選んでください"
+		return
+	_file_dialog("%s に PNG を追加（複数可）" % bone.name, FileDialog.FILE_MODE_OPEN_FILES,
+		"*.png ; 画像パーツ", _add_parts.bind(bone_id))
 
 # 選んだ動き・向き・表情を、書き出し窓へひと組として渡す。
 func _open_atlas() -> void:
@@ -748,20 +765,51 @@ func add_bone() -> void:
 	_rebuild()
 
 func add_part(path: String) -> void:
-	if _record(draft.bones, bone_id).is_empty():
+	_add_parts(PackedStringArray([path]), bone_id)
+
+
+# 下見を開ける画像だけをまとめて取り込み、途中失敗で作品を半端に変えない。
+func _add_parts(paths: PackedStringArray, owner: String) -> void:
+	if paths.is_empty():
+		return
+	if _record(draft.bones, owner).is_empty():
 		_status.text = "先に取り付け先の骨を選んでください"
 		return
-	var image := Rig.read_image(document_path, path)
-	if image == null:
-		_status.text = "PNG を開けませんでした"
-		return
+	var centers: Array[Vector2] = []
+	for path: String in paths:
+		var image := _read_part_png(path)
+		if image == null:
+			_status.text = "PNG を開けませんでした  " + path.get_file()
+			return
+		centers.append(Vector2(image.get_size()) / 2.0)
+	var near_order := -1
+	var far_order := -1
+	for part: Dictionary in draft.parts:
+		near_order = maxi(near_order, Rig.part_order(part, "near"))
+		far_order = maxi(far_order, Rig.part_order(part, "far"))
 	begin_edit()
-	part_id = _next_id("part", draft.parts)
-	draft.parts.append({"id": part_id, "name": path.get_file().get_basename(), "image": path,
-		"bone": bone_id, "x": 0, "y": 0, "pivot": [image.get_width() / 2.0, image.get_height() / 2.0],
-		"order_near": draft.parts.size(), "order_far": draft.parts.size()})
+	bone_id = owner
+	_part_selection.clear()
+	for i in paths.size():
+		part_id = _next_id("part", draft.parts)
+		draft.parts.append({"id": part_id, "name": paths[i].get_file().get_basename(), "image": _image_path(paths[i]),
+			"bone": owner, "x": 0, "y": 0, "pivot": [centers[i].x, centers[i].y],
+			"order_near": near_order + i + 1, "order_far": far_order + i + 1})
+		_part_selection[part_id] = true
 	end_edit()
+	if paths.size() > 1:
+		_part_search.set_text("")
+		_part_tabs.current_tab = 1
 	_rebuild()
+
+
+func _read_part_png(path: String) -> Image:
+	var absolute := _image_path(path)
+	if path.get_extension().to_lower() != "png" or not FileAccess.file_exists(absolute):
+		return null
+	var image := Image.new()
+	return image if image.load(absolute) == OK else null
+
 
 # 使用中の骨を誤って消さない。孤立した骨のキーは同じ履歴で消す。
 func _remove_selected() -> void:
@@ -938,6 +986,8 @@ func _change_phase(id: String) -> void:
 func _change_facing(id: String) -> void:
 	facing = id
 	_rebuild_part_layers()
+	if not moving:
+		_rebuild_fields()
 	_refresh()
 
 func _select_clip(id: String) -> void:
@@ -1037,6 +1087,7 @@ func _rebuild() -> void:
 		item.set_metadata(0, ["part", part.id])
 		if part.id == part_id:
 			item.select(0)
+	_rebuild_part_layers()
 	_rebuild_fields()
 	_refresh()
 
@@ -1136,14 +1187,16 @@ func _rebuild_fields() -> void:
 		_topology_button(part)
 		if part.has("mesh") or part.has("mesh_topology"):
 			_weight_brush_button(part)
-		_button(_inspector, "奥向きの PNG を選ぶ…", _choose_far_image.bind(part))
-		if not str(part.get("image_far", "")).is_empty():
-			_label(_inspector, "奥向きの絵  " + str(part.image_far).get_file())
+		_part_image_fields(part)
 		_variant_image_fields(part)
 		_number("ずれ X（px）", float(part.get("x", 0)), _write.bind(part, "x"))
 		_number("ずれ Y（px）", float(part.get("y", 0)), _write.bind(part, "y"))
-		_number("軸 X（px）", float(part.pivot[0]), _write_component.bind(part.pivot, 0))
-		_number("軸 Y（px）", float(part.pivot[1]), _write_component.bind(part.pivot, 1))
+		var slot := Rig.part_image_slot(part, facing)
+		var pivot: Array = part.get("pivot_" + slot, part.get("pivot", [0, 0]))
+		var axis_min := minf(-4096, minf(pivot[0], pivot[1]))
+		var axis_max := maxf(4096, maxf(pivot[0], pivot[1]))
+		_number("軸 X（px）", float(pivot[0]), _write_part_anchor_component.bind(part, slot, 0), axis_min, axis_max, 0.01)
+		_number("軸 Y（px）", float(pivot[1]), _write_part_anchor_component.bind(part, slot, 1), axis_min, axis_max, 0.01)
 		_number("描く順・手前向き", int(part.order_near), _write_int.bind(part, "order_near"), -1000, 1000, 1)
 		_number("描く順・奥向き", int(part.order_far), _write_int.bind(part, "order_far"), -1000, 1000, 1)
 		_label(_inspector, "絵を重ねる順は、小さい番号から。")
@@ -2027,16 +2080,120 @@ func _set_mesh_component(percent: float, id: String, index: int, component: int)
 	end_edit()
 
 
-func _choose_far_image(part: Dictionary) -> void:
-	_file_dialog("奥向きの画像パーツ", FileDialog.FILE_MODE_OPEN_FILE, "*.png ; 画像パーツ", _set_far_image.bind(part))
+func _part_image_fields(part: Dictionary) -> void:
+	var id: String = part.id
+	var slot := Rig.part_image_slot(part, facing)
+	var image_key := "image_far" if slot == "far" else "image"
+	var preview := _button(_inspector, "画像を見ながら支点を合わせる…",
+		_preview_part_anchor.bind(str(part.get(image_key, "")), id, slot))
+	preview.name = "MotionPartAnchor"
+	preview.disabled = str(part.get(image_key, "")).is_empty()
+	var row := HBoxContainer.new()
+	_inspector.add_child(row)
+	_button(row, "手前の PNG…", _choose_part_image.bind(id, "near")).name = "MotionPartReplaceNear"
+	_button(row, "奥の PNG…", _choose_part_image.bind(id, "far")).name = "MotionPartReplaceFar"
+	if not str(part.get(image_key, "")).is_empty():
+		var current := _label(_inspector, "%sの絵  %s" % ["奥" if slot == "far" else "手前", str(part[image_key]).get_file()])
+		current.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 
-func _set_far_image(path: String, part: Dictionary) -> void:
-	var image := Rig.read_image(document_path, path)
-	if image == null:
-		_status.text = "PNG を開けませんでした"
+
+func _choose_part_image(id: String, slot: String) -> void:
+	var side := "奥向き" if slot == "far" else "手前向き"
+	_file_dialog(side + "の画像パーツを差し替え", FileDialog.FILE_MODE_OPEN_FILE,
+		"*.png ; 画像パーツ", _preview_part_anchor.bind(id, slot))
+
+
+# 絵だけの支点を編集する。元の骨・配置・表情の共有支点は触らない。
+func _preview_part_anchor(path: String, id: String, slot: String) -> void:
+	var part := _record(draft.parts, id)
+	if part.is_empty() or not part_editable(id):
 		return
-	_write(path, part, "image_far")
+	var image := _read_part_png(path)
+	if image == null:
+		_status.text = "PNG を開けませんでした  " + path.get_file()
+		return
+	var previous_slot := Rig.part_image_slot(part, slot)
+	var pair: Array = part.get("pivot_" + previous_slot, part.get("pivot", [0, 0]))
+	var anchor := Vector2(pair[0], pair[1])
+	var previous := str(part.get("image_far" if previous_slot == "far" else "image", ""))
+	if _image_path(path) != _image_path(previous) and not previous.is_empty():
+		var previous_texture: Texture2D = _canvas.texture_for_path(previous)
+		if previous_texture != null:
+			anchor *= Vector2(image.get_size()) / previous_texture.get_size()
+	var dialog := ConfirmationDialog.new()
+	dialog.name = "MotionPartAnchorDialog"
+	dialog.title = "%sの支点 — %s" % ["奥向き" if slot == "far" else "手前向き", part.name]
+	dialog.get_ok_button().text = "適用"
+	dialog.get_cancel_button().text = "キャンセル"
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	var body := VBoxContainer.new()
+	body.custom_minimum_size = Vector2(550, 360)
+	dialog.add_child(body)
+	_label(body, "%s   %d × %d px" % [path.get_file(), image.get_width(), image.get_height()])
+	_label(body, "画像をクリックまたはドラッグして、骨に重ねる位置を選びます。")
+	var picture := Canvas.PartAnchorPicture.new()
+	picture.name = "MotionPartAnchorPicture"
+	picture.image = ImageTexture.create_from_image(image)
+	picture.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_child(picture)
+	var coords := HBoxContainer.new()
+	body.add_child(coords)
+	var x := _anchor_number(coords, "X（px）", anchor.x, "MotionPartAnchorX")
+	var y := _anchor_number(coords, "Y（px）", anchor.y, "MotionPartAnchorY")
+	picture.show_anchor(Vector2(x.value, y.value))
+	x.value_changed.connect(func(value: float): picture.show_anchor(Vector2(value, y.value)))
+	y.value_changed.connect(func(value: float): picture.show_anchor(Vector2(x.value, value)))
+	picture.anchor_picked.connect(func(value: Vector2):
+		x.value = value.x
+		y.value = value.y)
+	dialog.confirmed.connect(func(): _apply_part_anchor(id, slot, path, picture.anchor))
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.popup_centered()
+
+
+func _anchor_number(parent: Control, label_text: String, value: float, control_name: String) -> SpinBox:
+	_label(parent, label_text)
+	var number := SpinBox.new()
+	number.name = control_name
+	number.min_value = minf(-65536, value)
+	number.max_value = maxf(65536, value)
+	number.step = 0.01
+	number.value = value
+	number.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(number)
+	return number
+
+
+func _apply_part_anchor(id: String, slot: String, path: String, anchor: Vector2) -> void:
+	var part := _record(draft.parts, id)
+	if part.is_empty() or not part_editable(id):
+		return
+	var image_key := "image_far" if slot == "far" else "image"
+	var pivot_key := "pivot_" + slot
+	var normalized := _image_path(path)
+	var pair: Array = part.get(pivot_key, part.get("pivot", [0, 0]))
+	if normalized == _image_path(str(part.get(image_key, ""))) and Vector2(pair[0], pair[1]).is_equal_approx(anchor):
+		return
+	begin_edit()
+	part[image_key] = normalized
+	part[pivot_key] = [anchor.x, anchor.y]
+	end_edit()
+	_canvas.reset_textures()
 	_rebuild_fields()
+	_refresh()
+
+
+func _write_part_anchor_component(value: float, part: Dictionary, slot: String, component: int) -> void:
+	begin_edit()
+	var pivot_key := "pivot_" + slot
+	var key := pivot_key if part.has(pivot_key) else "pivot"
+	var pair: Array = part.get(key, [0, 0])
+	pair[component] = value
+	part[key] = pair
+	end_edit()
+	_refresh()
+
 
 # 表情と口の形は別々の名前で、同じように選んで下見できる。
 func _add_variant_picker(table: String) -> OptionButton:

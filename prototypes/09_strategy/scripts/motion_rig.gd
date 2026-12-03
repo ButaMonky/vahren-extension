@@ -59,6 +59,9 @@ static func validate(data: Dictionary) -> String:
 			return "絵 %s の ID・ボーン・座標を確認してください。" % id
 		if not part.get("image", "") is String or not part.get("image_far", "") is String or not _valid_point(part.get("pivot", [0, 0])):
 			return "絵 %s の画像・原点を確認してください。" % id
+		for key: String in ["pivot_near", "pivot_far"]:
+			if part.has(key) and not _valid_point(part[key]):
+				return "絵 %s の向きごとの支点を確認してください。" % id
 		if not _finite_number(part.get("order_near", 0)) or not _finite_number(part.get("order_far", 0)):
 			return "絵 %s の重ね順が数値ではありません。" % id
 		if not part.get("visible_near", true) is bool or not part.get("visible_far", true) is bool:
@@ -690,6 +693,11 @@ static func part_order(part: Dictionary, facing: String) -> int:
 	return int(part.get("order_far", near)) if facing == "far" else near
 
 
+# 奥専用の素材を持たないときは、表示する手前の素材と支点を一緒に使う。
+static func part_image_slot(part: Dictionary, facing: String) -> String:
+	return "far" if facing == "far" and not str(part.get("image_far", "")).is_empty() else "near"
+
+
 # 骨を評価し、通常の絵・四隅・九点メッシュで同じ骨の姿勢を共有する。
 static func _sample_pose(data: Dictionary, clip: Dictionary, elapsed: float, facing: String,
 		locked_target: Variant, expression: String, mouth: String, walk: Dictionary = {},
@@ -712,7 +720,6 @@ static func _sample_pose(data: Dictionary, clip: Dictionary, elapsed: float, fac
 	var part_hidden := false
 	var rest_bones: Variant = null
 	var rest_invalid: Variant = null
-	var far := facing == "far"
 	var replacements: Dictionary = data.get("expressions", {}).get(expression, {})
 	var mouth_images: Dictionary = {} if mouth.is_empty() else data.get("mouths", {}).get(mouth, {})
 	for part in data.get("parts", []):
@@ -732,18 +739,20 @@ static func _sample_pose(data: Dictionary, clip: Dictionary, elapsed: float, fac
 				destination = _spear_art(walk_config, walk_spear)
 			if transform != destination:
 				transform = transform.interpolate_with(destination, walk_weight)
-		var image: String = part.get("image_far", "") if far else ""
-		if image.is_empty():
-			image = part.get("image", "")
+		var slot := part_image_slot(part, facing)
+		var image: String = part.get("image_far" if slot == "far" else "image", "")
+		var shared_pivot: Array = part.get("pivot", [0, 0])
+		var pivot := _point(shared_pivot if replacements.has(part.id) else part.get("pivot_" + slot, shared_pivot))
 		var drawn := {
 			"id": part.id, "bone": part.bone, "image": replacements.get(part.id, image),
-			"transform": transform, "pivot": _point(part.get("pivot", [0, 0])),
+			"transform": transform, "pivot": pivot,
 			"order": part_order(part, facing),
 			"_index": parts.size(),
 		}
 		if mouth_images.has(part.id):
 			drawn.mouth_fallback = drawn.image
 			drawn.image = mouth_images[part.id]
+			drawn.pivot = _point(shared_pivot)
 		var mesh: Variant = part.get("mesh")
 		var has_mesh: bool = mesh is Array and mesh.size() == MESH_UVS.size()
 		var topology: Variant = part.get("mesh_topology")
