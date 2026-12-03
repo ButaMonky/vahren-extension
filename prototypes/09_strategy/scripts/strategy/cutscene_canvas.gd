@@ -49,6 +49,10 @@ var _particle_births := {}
 var _particle_layer: Control
 var _particle_outputs := {}
 var _particle_resolution := Vector2i.ZERO
+var _particle_map_projector: Callable
+var _particle_map_transform: Variant = null
+var _particle_map_views := {}
+var _particle_map_last_transform := Transform2D.IDENTITY
 var _sprite_bank := ParticleSpriteBank.new()
 var _sprite_tracks := {}
 var _composition_layer: Control
@@ -64,6 +68,7 @@ var _inside_composition := false
 
 
 func _ready() -> void:
+	set_process(false)
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# 立ち絵、合成した子画面、画面全体の効果、字幕の順に描く。
@@ -137,8 +142,59 @@ func present(document: Dictionary) -> void:
 	_sync_compositions([], Vector2i.ZERO)
 	_sync_portrait_outputs([], Vector2i.ZERO, false)
 	_sync_particle_outputs([], Vector2i.ZERO)
+	_particle_map_views.clear()
 	_pose = {}
 	seek(0.0)
+
+
+# 戦場に取り込まれたときだけ、表示先の地図とカメラを受け取る。
+func set_particle_map_projector(projector: Callable, to_screen: Variant = null) -> void:
+	_particle_map_projector = projector
+	_particle_map_transform = to_screen
+
+
+func _particle_canvas_to_screen() -> Transform2D:
+	return get_global_transform_with_canvas() if _particle_map_transform == null else _particle_map_transform
+
+
+# 再生位置を止めたまま、両方の地図の移動と拡大を反映する。
+func _process(_delta: float) -> void:
+	if is_visible_in_tree():
+		_refresh_particle_map_views()
+
+
+func _refresh_particle_map_views() -> void:
+	var next := {}
+	if _particle_map_projector.is_valid():
+		for frame: Dictionary in _pose.get("particles", []):
+			if frame.get("space") == "battle":
+				next[frame.id] = _particle_map_projector.call(frame.anchor)
+	var current := _particle_canvas_to_screen()
+	if next == _particle_map_views and current == _particle_map_last_transform:
+		return
+	_particle_map_views = next
+	_particle_map_last_transform = current
+	_foreground.queue_redraw()
+	for entry: Dictionary in _particle_outputs.values():
+		entry.painter.queue_redraw()
+		if entry.surface != null:
+			entry.surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var node := get_parent()
+	while node != null:
+		if node is SubViewport:
+			node.render_target_update_mode = SubViewport.UPDATE_ONCE
+		node = node.get_parent()
+
+
+# 入れ子を置いたときの変換も伝え、戦場の点を同じ表示ピクセルに保つ。
+func _sync_child_particle_map(child, output: Control, surface: SubViewport) -> void:
+	if not _particle_map_projector.is_valid():
+		return
+	var container := output.get_parent() as Control
+	var pixel_scale := output.size / Vector2(surface.size)
+	var image_to_output := Transform2D(0.0, pixel_scale, 0.0, Vector2.ZERO)
+	var to_screen := _particle_canvas_to_screen() * container.get_transform() * output.get_transform() * image_to_output
+	child.set_particle_map_projector(_particle_map_projector, to_screen)
 
 
 # 編集画面にだけ、保存する場面を変更せず一時表示と試聴を指定する。
@@ -167,6 +223,13 @@ func seek(time: float, playing := false) -> void:
 # 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
 func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool, preview := false) -> Dictionary:
 	var pose := Cuts.sample(document, at)
+	if pose.has("has_battle_particles") and not _particle_map_projector.is_valid():
+		pose.particles = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("space") != "battle")
+		pose.erase("has_battle_particles")
+		if pose.has("additive_particle_count"):
+			pose.additive_particle_count = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("blend") == "add").size()
+			if pose.additive_particle_count == 0:
+				pose.erase("additive_particle_count")
 	if playing:
 		for sound: Dictionary in pose.audio:
 			if preview and not _preview_audio_enabled(sound.id):
@@ -231,6 +294,10 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 	var dirty := force or births_changed or sprites_changed or _visual_changed(frame.pose, frame.time)
 	seconds = frame.time
 	_pose = frame.pose
+	var map_particles := _particle_map_projector.is_valid() and _pose.has("has_battle_particles")
+	set_process(map_particles)
+	if map_particles or not _particle_map_views.is_empty():
+		_refresh_particle_map_views()
 	_composition_count = frame.count
 	if _particle_texture == null and not _pose.particles.is_empty():
 		_particle_texture = _make_particle_texture()
@@ -296,6 +363,7 @@ func _render_glow_scene(frame: Dictionary, resolution: Vector2i, force: bool) ->
 	pose.captions = []
 	content.pose = pose
 	var painter = _glow_scene.get_child(0)
+	_sync_child_particle_map(painter, _glow_scene_output, _glow_scene)
 	var view_changed: bool = painter._camera_overview != _camera_overview
 	painter._camera_overview = _camera_overview
 	var changed: bool = painter._apply_frame(content, resolution, force or resized_now or view_changed)
@@ -350,7 +418,8 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 			var b: Dictionary = previous[i]
 			if a.id != b.id or a.source != b.source or a.pose != b.pose or a.track != b.track:
 				return true
-			if key == "particles" and (a.offset != b.offset or a.get("blend") != b.get("blend")):
+			if key == "particles" and (a.offset != b.offset or a.get("blend") != b.get("blend")
+					or a.get("space") != b.get("space") or a.get("anchor") != b.get("anchor")):
 				return true
 			if key == "captions" and a.visible_characters != b.visible_characters:
 				return true
@@ -613,6 +682,7 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 		if resized_now:
 			_resize_surface(surface, resolution)
 		var canvas = surface.get_child(0)
+		_sync_child_particle_map(canvas, output, surface)
 		# 子のIDが同じでも、参照先や親が替わった最初の描画では奥の面から描き直す。
 		var source_changed := not is_same(canvas.shot, item.shot)
 		canvas.shot = item.shot
@@ -674,7 +744,7 @@ func _resize_composition_tree(resolution: Vector2i) -> void:
 		_particle_resolution = resolution
 		for entry: Dictionary in _particle_outputs.values():
 			if entry.surface != null:
-				_resize_surface(entry.surface, resolution)
+				_resize_surface(entry.surface, _particle_output_resolution(resolution, entry.battle))
 	for surface: SubViewport in _compositions.values():
 		_resize_surface(surface, resolution)
 		surface.get_child(0)._resize_composition_tree(resolution)
@@ -695,8 +765,12 @@ func _refresh_frame() -> void:
 		_composition_layer.size = FRAME * view.x.x
 		if _glow_scene_output != null:
 			_set_output_layout(_glow_scene_output)
-		for output: TextureRect in _composition_outputs.values():
+			_sync_child_particle_map(_glow_scene.get_child(0), _glow_scene_output, _glow_scene)
+		for id: String in _composition_outputs:
+			var output: TextureRect = _composition_outputs[id]
 			_set_composition_layout(output, output.get_meta(&"placement", Transform2D.IDENTITY))
+			var surface: SubViewport = _compositions[id]
+			_sync_child_particle_map(surface.get_child(0), output, surface)
 		for entry: Dictionary in _portrait_outputs.values():
 			if entry.surface == null:
 				entry.painter.queue_redraw()
@@ -706,7 +780,7 @@ func _refresh_frame() -> void:
 			if entry.surface == null:
 				entry.painter.queue_redraw()
 			else:
-				_set_output_layout(entry.layer)
+				_place_particle_output(entry)
 		_foreground.queue_redraw()
 	if _captions != null:
 		_captions.queue_redraw()
@@ -996,7 +1070,7 @@ func _camera_pose() -> Transform2D:
 
 
 func _draw() -> void:
-	if not _inside_composition or _opaque_glow_source:
+	if (not _inside_composition or _opaque_glow_source) and not _particle_map_projector.is_valid():
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#10171f"))
 	if _pose.is_empty() or _glow_scene != null:
 		return
@@ -1025,7 +1099,7 @@ func _draw_foreground() -> void:
 	if _particle_layer == null and not _pose.particles.is_empty():
 		var world := view * _camera_pose()
 		for frame: Dictionary in _pose.particles:
-			_draw_particles(_foreground, frame, world, stage)
+			_draw_spaced_particles(_foreground, frame, world, view, stage)
 	for frame: Dictionary in _pose.effects:
 		var color: Color = frame.pose.color
 		color.a *= clampf(frame.pose.opacity, 0, 1)
@@ -1051,24 +1125,27 @@ func _sync_particle_outputs(frames: Array, resolution: Vector2i) -> void:
 	for frame: Dictionary in frames:
 		var additive: bool = frame.get("blend", "normal") == "add"
 		if additive or groups.is_empty() or groups.back().additive:
-			groups.append({"id": frame.id, "additive": additive, "frames": []})
+			groups.append({"id": frame.id, "additive": additive,
+				"battle": additive and frame.get("space") == "battle", "frames": []})
 		groups.back().frames.append(frame)
 	var active := {}
 	for i in groups.size():
 		var group: Dictionary = groups[i]
 		var id: String = group.id
 		active[id] = true
-		if _particle_outputs.has(id) and (_particle_outputs[id].surface != null) != group.additive:
-			_drop_particle_output(id)
+		if _particle_outputs.has(id):
+			var previous: Dictionary = _particle_outputs[id]
+			if (previous.surface != null) != group.additive or previous.battle != group.battle:
+				_drop_particle_output(id)
 		if not _particle_outputs.has(id):
-			_particle_outputs[id] = _new_particle_output(id, group.additive, resolution)
+			_particle_outputs[id] = _new_particle_output(id, group.additive, resolution, group.battle)
 		var entry: Dictionary = _particle_outputs[id]
 		entry.frames = group.frames
 		_order_layer(entry.layer, i)
 		entry.painter.queue_redraw()
 		var surface: SubViewport = entry.surface
 		if surface != null:
-			_resize_surface(surface, resolution)
+			_resize_surface(surface, _particle_output_resolution(resolution, entry.battle))
 			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 	for id: String in _particle_outputs.keys():
 		if not active.has(id):
@@ -1076,21 +1153,39 @@ func _sync_particle_outputs(frames: Array, resolution: Vector2i) -> void:
 
 
 # 加算帯を一枚の透過面に描いてから、立ち絵と同じ計算で重ねる。
-func _new_particle_output(id: String, additive: bool, resolution: Vector2i) -> Dictionary:
+func _new_particle_output(id: String, additive: bool, resolution: Vector2i, battle: bool) -> Dictionary:
 	var painter := Control.new()
 	painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	painter.texture_filter = texture_filter
 	painter.draw.connect(_draw_particle_output.bind(id, painter))
 	if not additive:
 		_particle_layer.add_child(painter)
-		return {"layer": painter, "painter": painter, "surface": null}
-	var surface := _new_surface(resolution)
-	painter.size = resolution
+		return {"layer": painter, "painter": painter, "surface": null, "battle": false}
+	var surface := _new_surface(_particle_output_resolution(resolution, battle))
+	painter.size = surface.size
 	surface.add_child(painter)
 	add_child(surface)
 	var layer := _new_output(surface, _particle_layer)
 	_apply_output(layer, {}, 1.0, "add")
-	return {"layer": layer, "painter": painter, "surface": surface}
+	var entry := {"layer": layer, "painter": painter, "surface": surface, "battle": battle}
+	_place_particle_output(entry)
+	return entry
+
+
+# 戦場は舞台の黒帯の範囲にも映るため、加算面を表示区画全体に広げる。
+func _particle_output_resolution(resolution: Vector2i, battle: bool) -> Vector2i:
+	if not battle or size.x <= 0.0 or size.y <= 0.0:
+		return resolution
+	var ratio := sqrt(minf(1.0, float(resolution.x * resolution.y) / (size.x * size.y)))
+	return Vector2i((size * ratio).floor()).max(Vector2i(2, 2))
+
+
+func _place_particle_output(entry: Dictionary) -> void:
+	if entry.battle:
+		entry.layer.position = Vector2.ZERO
+		entry.layer.size = size
+	else:
+		_set_output_layout(entry.layer)
 
 
 func _drop_particle_output(id: String) -> void:
@@ -1109,13 +1204,38 @@ func _draw_particle_output(id: String, painter: Control) -> void:
 	var view := _stage_view()
 	var stage := Rect2(view.origin, FRAME * view.x.x)
 	var surface: SubViewport = entry.surface
+	var canvas_to_painter := Transform2D.IDENTITY
 	if surface != null:
-		var scale_xy := Vector2(surface.size) / FRAME
-		view = Transform2D(Vector2.RIGHT * scale_xy.x, Vector2.DOWN * scale_xy.y, Vector2.ZERO)
-		stage = Rect2(Vector2.ZERO, Vector2(surface.size))
+		if entry.battle:
+			canvas_to_painter = Transform2D(0.0, Vector2(surface.size) / size, 0.0, Vector2.ZERO)
+		else:
+			var scale_xy := Vector2(surface.size) / FRAME
+			view = Transform2D(Vector2.RIGHT * scale_xy.x, Vector2.DOWN * scale_xy.y, Vector2.ZERO)
+			stage = Rect2(Vector2.ZERO, Vector2(surface.size))
 	var world := view * _camera_pose()
 	for frame: Dictionary in entry.frames:
-		_draw_particles(painter, frame, world, stage)
+		_draw_spaced_particles(painter, frame, world, view, stage, canvas_to_painter)
+
+
+# 出生と運動は一つの式で求め、描く場所だけを切り替える。
+func _draw_spaced_particles(painter: CanvasItem, frame: Dictionary, camera_world: Transform2D,
+		stage_view: Transform2D, stage: Rect2, canvas_to_painter := Transform2D.IDENTITY) -> void:
+	match frame.get("space", "camera"):
+		"battle":
+			var projections: Array = _particle_map_views.get(frame.id, [])
+			if projections.is_empty():
+				return
+			painter.draw_set_transform_matrix(canvas_to_painter * _particle_canvas_to_screen().affine_inverse())
+			var origin := Vector2(Cuts.CHANNELS.particle.x, Cuts.CHANNELS.particle.y)
+			for selection: Dictionary in projections:
+				var zoom: float = selection.zoom
+				var at: Vector2 = selection.at - origin * zoom
+				_draw_particles(painter, frame, Transform2D(0.0, Vector2.ONE * zoom, 0.0, at), selection.clip)
+			painter.draw_set_transform_matrix(Transform2D.IDENTITY)
+		"screen":
+			_draw_particles(painter, frame, stage_view, stage)
+		_:
+			_draw_particles(painter, frame, camera_world, stage)
 
 
 # 柔らかい縁のテクスチャを、最初に粒が見える時だけ作る。

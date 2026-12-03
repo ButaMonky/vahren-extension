@@ -25,6 +25,7 @@ var timeline_preview := false # 作者の下見では効果音と揺れを選ん
 var show_map_sprites := true
 var show_world_ground_particles := true
 var cutscene_preview_space: Control
+var cutscene_map_projections: Callable
 var _cutscene: CutsceneCanvas
 var _cutscene_item := -1
 var _cutscene_layer: CanvasLayer
@@ -280,7 +281,7 @@ func _update_cutscene_layers(at: float, play_audio: bool) -> void:
 		var canvas: CutsceneCanvas = _cutscene_overlays.get(index)
 		if canvas == null:
 			canvas = _add_cutscene_canvas(true)
-			canvas.present(_items[index].tr.shot)
+			_present_cutscene(canvas, _items[index].tr.shot)
 			_cutscene_overlays[index] = canvas
 		if canvas.get_index() != position:
 			_cutscene_layer.move_child(canvas, position)
@@ -311,6 +312,23 @@ func _place_cutscene(canvas: CutsceneCanvas) -> void:
 		canvas.size = bounds.size
 
 
+# 世界の位置がある演出だけ、表示ごとのカメラへ座標を問い合わせる。
+func _present_cutscene(canvas: CutsceneCanvas, shot: Dictionary) -> void:
+	var has_anchors := not BattleCutscene.particle_anchors(shot).is_empty()
+	canvas.set_particle_map_projector(_project_cutscene_particle if has_anchors else Callable())
+	canvas.present(shot)
+
+
+func _project_cutscene_particle(anchor: Dictionary) -> Array[Dictionary]:
+	var target: Variant = BattleCutscene.particle_anchor_cell(anchor, sim.map)
+	if target == null:
+		return []
+	if cutscene_map_projections.is_valid():
+		return cutscene_map_projections.call(target)
+	var at: Vector2 = view.get_global_transform_with_canvas() * _particle_ground(target.x, target.y)
+	return [{"at": at, "clip": get_viewport().get_visible_rect(), "zoom": camera.zoom.x}]
+
+
 # 中断や終了では絵を隠す前に音を止める。
 func _pause_cutscene(canvas: CutsceneCanvas) -> void:
 	canvas.seek(canvas.seconds, false)
@@ -329,7 +347,7 @@ func _update_cutscene(index: int, local_time: float, play_audio: bool) -> void:
 	_place_cutscene(_cutscene)
 	if _cutscene_item != index:
 		_cutscene_item = index
-		_cutscene.present(_items[index].tr.shot)
+		_present_cutscene(_cutscene, _items[index].tr.shot)
 	_cutscene.show()
 	_cutscene.seek(local_time, play_audio)
 

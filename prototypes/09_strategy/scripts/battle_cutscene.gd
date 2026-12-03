@@ -20,6 +20,48 @@ static func layer_order(track: Dictionary) -> Variant:
 	return int(number)
 
 
+# 位置名は作品の素材パスでなく出撃中の地図に対して解決する。
+static func particle_anchor_cell(anchor: Dictionary, map) -> Variant:
+	if not Cuts.valid_particle_anchor(anchor):
+		return null
+	var position: Variant
+	if anchor.has("point"):
+		position = map.points.get(anchor.point)
+	else:
+		position = Vector2(float(anchor.cell[0]) + 0.5, float(anchor.cell[1]) + 0.5)
+	if not position is Vector2:
+		return null
+	var cell := Vector2i(floori(position.x), floori(position.y))
+	return position if map.in_bounds(cell) and not map.is_void(cell) else null
+
+
+static func particle_anchors(shot: Dictionary, prefix := "", depth := 0) -> Array[Dictionary]:
+	var found: Array[Dictionary] = []
+	if depth > Cuts.COMPOSITION_MAX_DEPTH:
+		return found
+	for track: Variant in shot.get("tracks", []):
+		if not track is Dictionary:
+			continue
+		var path := prefix + String(track.get("id", ""))
+		if track.get("kind") == Cuts.PARTICLE and track.get("space") == "battle":
+			var anchor: Variant = track.get("anchor")
+			found.append({"path": path, "anchor": anchor if anchor is Dictionary else {}})
+		elif track.get("kind") == Cuts.COMPOSITION and track.get("shot") is Dictionary:
+			found.append_array(particle_anchors(track.shot, path + " / ", depth + 1))
+	return found
+
+
+# 地図の作者が、欠けた地点とその帯をすぐに見つけられるようにする。
+static func particle_anchor_issues(shot: Dictionary, map) -> Array[String]:
+	var issues: Array[String] = []
+	for usage: Dictionary in particle_anchors(shot):
+		if particle_anchor_cell(usage.anchor, map) != null:
+			continue
+		var name := String(usage.anchor.get("point", str(usage.anchor.get("cell", []))))
+		issues.append("粒子「%s」の戦場の地点「%s」がこの地図にありません。" % [usage.path, name])
+	return issues
+
+
 # 従来の演出を下に一件置き、指定のある演出を小さい順に重ねる。同値は台本の順。
 static func active_layers(cues: Array[Dictionary], at: float) -> Array[Dictionary]:
 	var legacy := {}
