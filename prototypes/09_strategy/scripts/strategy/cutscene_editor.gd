@@ -8,6 +8,7 @@ const Cuts := preload("cutscene_sample.gd")
 const KeyTools := preload("cutscene_key_tools.gd")
 const Composition := preload("cutscene_composition.gd")
 const Canvas := preload("cutscene_canvas.gd")
+const CameraGuide := preload("cutscene_camera_guide.gd")
 const ParticleCollisionEditor := preload("cutscene_particle_collision_editor.gd")
 const Waveform := preload("cutscene_waveform.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
@@ -113,6 +114,10 @@ var _mask_show_bounds := true
 var _mask_overlay: BoundsOverlay
 var _particle_collision := ParticleCollisionEditor.new()
 var _emission_guide: EmissionGuide
+var _camera_guide: CameraGuide
+var _camera_editing := false
+var _camera_drag_refresh := false
+var _camera_key_field: SpinBox
 var _emission_inputs := {}
 var _show_emission_guide := true
 var _mask_notice: Label
@@ -582,6 +587,18 @@ func _ready() -> void:
 	stage.add_child(_emission_guide)
 	_emission_guide.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_particle_collision.mount(stage, _changed.bind("粒子の衝突ガイドを変更"), pause)
+	_camera_guide = CameraGuide.new()
+	_camera_guide.name = &"StoryCameraPathGuide"
+	_camera_guide.clip_contents = true
+	_camera_guide.hide()
+	stage.add_child(_camera_guide)
+	_camera_guide.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_camera_guide.view_changed.connect(_sync_preview_bounds)
+	_camera_guide.point_selected.connect(_pick_camera_path_point)
+	_camera_guide.edit_started.connect(_begin_camera_path_edit)
+	_camera_guide.center_changed.connect(_move_camera_center)
+	_camera_guide.zoom_changed.connect(_resize_camera_frame)
+	_camera_guide.edit_finished.connect(_finish_camera_path_edit)
 	stage.resized.connect(_sync_preview_bounds)
 	var inspector := ScrollContainer.new()
 	inspector.follow_focus = true
@@ -804,6 +821,8 @@ func _finish_current_gesture() -> void:
 		_mask_overlay._finish_drag()
 	if _emission_guide != null:
 		_emission_guide.finish_drag()
+	if _camera_guide != null:
+		_camera_guide.finish_drag()
 	_finish_edit_group()
 
 
@@ -1709,6 +1728,7 @@ func _current() -> Dictionary:
 
 
 func _rebuild() -> void:
+	_camera_key_field = null
 	_particle_collision.clear_panel()
 	_emission_inputs.clear()
 	_mask_notice = null
@@ -1732,6 +1752,8 @@ func _rebuild() -> void:
 		_sync_preview_bounds()
 		return
 	_label(Cuts.KINDS[track.kind] + "　" + track_title(track))
+	if track.kind == "camera":
+		_build_camera_path_controls()
 	if track.kind == Cuts.PARTICLE:
 		_particle_lifetime_controls(track)
 	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
@@ -3402,6 +3424,7 @@ func _sync_preview_bounds() -> void:
 	if _mask_overlay == null or _canvas == null:
 		return
 	var track := _current()
+	_sync_camera_path(track)
 	if _preview_hidden_ids.has(track.get("id", "")):
 		_particle_collision.sync_preview(false, Transform2D.IDENTITY, Transform2D.IDENTITY)
 		_emission_guide.hide()
@@ -3416,6 +3439,122 @@ func _sync_preview_bounds() -> void:
 		_sync_region_effect_guide(track)
 	else:
 		_sync_mask_guide(track)
+
+
+# 切替は作品に保存せず、再生中は本番と同じ画角に戻す。
+func _build_camera_path_controls() -> void:
+	var toggle := _button(_fields, "経路編集を終える" if _camera_editing else "カメラの経路を編集", _toggle_camera_path)
+	toggle.name = &"StoryCameraPathMode"
+	toggle.tooltip_text = "停止中の下見を固定し、カメラの注目点と画角のキーを画面上で編集します。"
+	if _camera_editing:
+		var help := _label("キーの点を押すとその時刻へ移動します。注目点と枠の角はドラッグで編集できます。中ドラッグで下見を移動、ホイールで拡大縮小。")
+		help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_button(_fields, "下見の位置と倍率を戻す", _camera_guide.reset_view).name = &"StoryCameraPathReset"
+
+
+func _toggle_camera_path() -> void:
+	_finish_current_gesture()
+	pause()
+	_camera_editing = not _camera_editing
+	_rebuild()
+
+
+func _sync_camera_path(track: Dictionary) -> void:
+	if _camera_guide == null:
+		return
+	var enabled: bool = _camera_editing and not _playing and track.get("kind") == "camera" \
+		and not _preview_hidden_ids.has(track.id)
+	if enabled:
+		_canvas.set_camera_overview(_camera_guide.overview())
+		_camera_guide.present(track, time, _canvas._stage_view(), _canvas.camera_background_bounds())
+	else:
+		_camera_guide.finish_drag()
+		_camera_guide.hide()
+		_canvas.set_camera_overview(null)
+
+
+# 座標と拡大のキーは同じ時刻に揃っていなくても、その点から編集を始められる。
+func _pick_camera_path_point(at: float) -> void:
+	var track := _current()
+	var candidates: Array[String] = [channel, "x", "y", "zoom"]
+	for choice: String in candidates:
+		var keys: Array = track.get("keys", {}).get(choice, [])
+		var index := _camera_key_at(keys, at - Cuts.key_origin(track))
+		if index >= 0:
+			_select_key_ref([track.id, choice, float(keys[index][0])], false)
+			return
+	seek(at)
+
+
+func _camera_key_at(keys: Array, at: float) -> int:
+	var nearest := -1
+	var gap := 0.00051
+	for i: int in keys.size():
+		var distance := absf(float(keys[i][0]) - at)
+		if distance < gap:
+			nearest = i
+			gap = distance
+	return nearest
+
+
+func _begin_camera_path_edit(chosen_channel: String) -> void:
+	_begin_edit_group()
+	channel = chosen_channel
+	_camera_drag_refresh = true
+
+
+func _move_camera_center(center: Vector2) -> void:
+	_update_camera_path({"x": clampf(snappedf(center.x, 0.01), -10000.0, 10000.0),
+		"y": clampf(snappedf(center.y, 0.01), -10000.0, 10000.0)})
+
+
+func _resize_camera_frame(zoom: float) -> void:
+	_update_camera_path({"zoom": snappedf(zoom, 0.001)})
+
+
+# マウスからは値だけを更新し、既存キーの時刻とイージングを保つ。
+func _update_camera_path(values: Dictionary) -> void:
+	var track := _current()
+	var key_map: Dictionary = track.get("keys", {})
+	var at := time - Cuts.key_origin(track)
+	if _camera_drag_refresh:
+		_key_selection.clear()
+	for id: String in values:
+		var keys: Array = key_map.get(id, [])
+		var index := _camera_key_at(keys, at)
+		if index < 0:
+			var entry := [_key_time(track), values[id], "linear"]
+			keys.append(entry)
+			keys.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+			index = keys.find(entry)
+		else:
+			keys[index][1] = values[id]
+		key_map[id] = keys
+		if _camera_drag_refresh:
+			_key_selection[[track.id, id, float(keys[index][0])]] = true
+		if channel == id:
+			selected_key = index
+	track.keys = key_map
+	# 入れ子の参照は解決済みのまま、自分のカメラ帯だけを下見に渡す。
+	if not is_same(_canvas.shot, shot):
+		var preview_tracks: Array = _canvas.shot.tracks
+		for i: int in preview_tracks.size():
+			if preview_tracks[i].id == track.id:
+				preview_tracks[i] = track
+				break
+	if _camera_drag_refresh:
+		_camera_drag_refresh = false
+		_rebuild()
+	if _camera_key_field != null:
+		_camera_key_field.set_value_no_signal(values[channel])
+	seek(time)
+	_queue_edit("カメラの画角を変更" if channel == "zoom" else "カメラの注目点を変更", _edit_view())
+
+
+func _finish_camera_path_edit() -> void:
+	_finish_edit_group()
+	_rebuild()
+	_sync_timeline()
 
 
 func _sync_emission_guide(track: Dictionary, active: bool, world: Transform2D) -> void:
@@ -3652,6 +3791,17 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 		var field := _number(title, value, spec[1], spec[2], callback, spec[3])
 		field.suffix = config.units[channel]
 		field.name = config.prefix + ("Key_" if title == "キーの値" else "Base_") + channel
+	elif track_kind == "camera":
+		var is_zoom := channel == "zoom"
+		var field := _number(title, value,
+			minf(value, Cuts.CAMERA_ZOOM_MIN) if is_zoom else -10000.0,
+			maxf(value, Cuts.CAMERA_ZOOM_MAX) if is_zoom else 10000.0, callback, 0.001 if is_zoom else 0.01)
+		if title == "キーの値":
+			field.name = "StoryCameraKey_" + channel
+			_camera_key_field = field
+		else:
+			field.name = "StoryCameraBase_" + channel
+		field.suffix = "×" if is_zoom else "px"
 	elif track_kind == "audio" and channel == "pan":
 		var field := _number(title, value, -Cuts.AUDIO_PAN_LIMIT, Cuts.AUDIO_PAN_LIMIT, callback, 0.1)
 		field.name = &"StoryAudioPanKey" if title == "キーの値" else &"StoryAudioPanBase"
