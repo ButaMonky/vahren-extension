@@ -11,7 +11,9 @@ var _active := ""
 var _list: ItemList
 var _form: GridContainer
 var _id: LineEdit
+var _new_name: LineEdit
 var _remove_button: Button
+var _confirm: ConfirmationDialog
 var _status: Label
 var _stock: Dictionary
 
@@ -28,15 +30,24 @@ func _ready() -> void:
 	add_child(body)
 	var top := HBoxContainer.new()
 	body.add_child(top)
+	# 名前から始める。IDは保存用の英字の名前で、空なら名前から自動で決める。
+	_new_name = LineEdit.new()
+	_new_name.name = "ScenarioEffectNewName"
+	_new_name.placeholder_text = "新しい効果の名前（例：灰霧）"
+	_new_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_new_name.text_submitted.connect(func(_text: String): _add_effect())
+	_new_name.text_changed.connect(func(_text: String): _update_id_hint())
+	top.add_child(_new_name)
 	_id = LineEdit.new()
 	_id.name = "ScenarioEffectId"
-	_id.placeholder_text = "効果のID（例：ash_cloud）"
-	_id.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_id.custom_minimum_size.x = 210
+	_id.tooltip_text = "保存用のID。小文字の英字で始め、英字・数字・下線を使います。空なら自動で決めます。"
 	top.add_child(_id)
 	_id.text_submitted.connect(func(_text: String): _add_effect())
 	var add := Button.new()
 	add.name = "ScenarioEffectAdd"
 	add.text = "効果を足す"
+	add.tooltip_text = "名前とIDで新しい効果を作ります。"
 	add.pressed.connect(_add_effect)
 	top.add_child(add)
 	_remove_button = Button.new()
@@ -44,6 +55,13 @@ func _ready() -> void:
 	_remove_button.text = "選んだ効果を消す"
 	_remove_button.pressed.connect(_remove_effect)
 	top.add_child(_remove_button)
+	_confirm = ConfirmationDialog.new()
+	_confirm.name = "ScenarioEffectRemoveConfirm"
+	_confirm.title = "効果を消す"
+	_confirm.ok_button_text = "消す"
+	_confirm.cancel_button_text = "やめる"
+	_confirm.confirmed.connect(_erase_active)
+	add_child(_confirm)
 	_status = Label.new()
 	_status.name = "ScenarioEffectStatus"
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -67,6 +85,7 @@ func _ready() -> void:
 	_form.add_theme_constant_override("v_separation", 5)
 	scroll.add_child(_form)
 	_stock = Loader.effects_for({})
+	_update_id_hint()
 	_refresh_list()
 	_rebuild()
 
@@ -75,8 +94,47 @@ func _definitions() -> Dictionary:
 	return scenario.get("effect_defs", {})
 
 
+func _taken(id: String) -> bool:
+	return _definitions().has(id) or _stock.has(id)
+
+
+# 名前が英字ならそれを小文字のIDにし、日本語などなら effect_1, effect_2… の空いている番号にする。
+func suggest_id(display_name: String) -> String:
+	var base := ""
+	for character in display_name.strip_edges().to_lower():
+		var code := character.unicode_at(0)
+		if (code >= 97 and code <= 122) or (code >= 48 and code <= 57):
+			base += character
+		elif character in [" ", "-", "_"] and not base.is_empty() and not base.ends_with("_"):
+			base += "_"
+	base = base.rstrip("_")
+	if base.is_empty() or not EffectData.valid_effect_id(base):
+		base = "effect"
+		var number := 1
+		while _taken("%s_%d" % [base, number]):
+			number += 1
+		return "%s_%d" % [base, number]
+	if not _taken(base):
+		return base
+	var copy := 2
+	while _taken("%s_%d" % [base, copy]):
+		copy += 1
+	return "%s_%d" % [base, copy]
+
+
+func _update_id_hint() -> void:
+	_id.placeholder_text = "ID（空なら %s）" % suggest_id(_new_name.text)
+
+
 func _add_effect() -> void:
+	var display_name := _new_name.text.strip_edges()
 	var id := _id.text.strip_edges()
+	if id.is_empty():
+		if display_name.is_empty():
+			_status.text = "新しい効果の名前を入力してください。"
+			_new_name.grab_focus.call_deferred()
+			return
+		id = suggest_id(display_name)
 	if not EffectData.valid_effect_id(id):
 		_status.text = "IDは小文字の英字で始め、小文字の英字・数字・下線を使ってください。"
 		return
@@ -85,24 +143,36 @@ func _add_effect() -> void:
 		_status.text = "効果「%s」はすでにあります。" % id
 		return
 	var definition := EffectData.EFFECT_DEFAULTS.duplicate()
-	definition.name = id
+	definition.name = display_name if not display_name.is_empty() else id
 	definition.duration_sec = 3.0
 	definitions[id] = definition
 	scenario["effect_defs"] = definitions
 	_active = id
 	_id.clear()
+	_new_name.clear()
+	_update_id_hint()
 	_refresh_list()
 	_rebuild()
 	edited.emit()
 
 
 # 技が参照中の効果を消すと出撃できなくなるので、削除する前に使っている技を示す。
+# 使われていなくても、消す前に確認する（地図の効果範囲から使っている場合は効かなくなる）。
 func _remove_effect() -> void:
 	if _active.is_empty():
 		return
 	var used_by := _skill_for_effect(_active)
 	if not used_by.is_empty():
 		_status.text = "技「%s」で使われています。技の効果を外すと削除できます。" % used_by
+		return
+	var definition: Dictionary = _definitions().get(_active, {})
+	_confirm.dialog_text = "効果「%s（%s）」を消しますか？\n地図の効果範囲でこの効果を使っている場合は、その範囲が効かなくなります。\nこの画面では元に戻せません。" % [
+		String(definition.get("name", _active)), _active]
+	_confirm.popup_centered()
+
+
+func _erase_active() -> void:
+	if _active.is_empty():
 		return
 	var definitions := _definitions()
 	definitions.erase(_active)
@@ -158,8 +228,23 @@ func _rebuild() -> void:
 	color.edit_alpha = false
 	color.color = Color.from_string(definition.color, Color.WHITE)
 	color.custom_minimum_size.y = 28
+	color.tooltip_text = "押すと色を選べます。状態にかかったユニットの印や文字の色です。"
+	color.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var code := Label.new()
+	code.name = "ScenarioEffect_color_code"
+	code.text = "#" + color.color.to_html(false)
+	code.custom_minimum_size.x = 90
+	color.color_changed.connect(func(value: Color): code.text = "#" + value.to_html(false))
 	color.popup_closed.connect(func(): _set_field("#" + color.color.to_html(false), "color", id))
-	_add_row("表示色", color)
+	var color_row := HBoxContainer.new()
+	color_row.add_child(color)
+	color_row.add_child(code)
+	var pick := Button.new()
+	pick.name = "ScenarioEffect_color_pick"
+	pick.text = "選ぶ…"
+	pick.pressed.connect(func(): color.get_popup().popup_centered())
+	color_row.add_child(pick)
+	_add_row("表示色", color_row)
 	var stack := OptionButton.new()
 	stack.name = "ScenarioEffect_stack"
 	for text: String in EffectData.STACK_NAMES:
@@ -168,6 +253,9 @@ func _rebuild() -> void:
 	stack.item_selected.connect(func(index: int): _set_field(EffectData.STACKS[index], "stack", id))
 	_add_row("重なり方", stack)
 	for key: String in EffectData.NUMBERS:
+		if key == "hp_per_period":
+			_add_hp_row(definition, id)
+			continue
 		var settings: Array = EffectData.NUMBERS[key]
 		var input := SpinBox.new()
 		input.name = "ScenarioEffect_" + key
@@ -183,6 +271,43 @@ func _rebuild() -> void:
 	fly.button_pressed = definition.fly_immune
 	fly.toggled.connect(_set_field.bind("fly_immune", id))
 	_add_row("飛行ユニット", fly)
+
+
+# 保存は今までどおり hp_per_period（負＝ダメージ）。画面では「ダメージ／回復」と正の数で入れる。
+const HP_KINDS := ["変化なし", "ダメージ", "回復"]
+
+
+func _add_hp_row(definition: Dictionary, id: String) -> void:
+	var value := float(definition.hp_per_period)
+	var kind := OptionButton.new()
+	kind.name = "ScenarioEffect_hp_kind"
+	for text: String in HP_KINDS:
+		kind.add_item(text)
+	kind.select(0 if is_zero_approx(value) else (1 if value < 0.0 else 2))
+	var amount := SpinBox.new()
+	amount.name = "ScenarioEffect_hp_amount"
+	var limit: Array = EffectData.NUMBERS.hp_per_period
+	amount.min_value = 0.0
+	amount.max_value = maxf(absf(limit[1]), absf(limit[2]))
+	amount.step = limit[3]
+	amount.value = absf(value)
+	amount.editable = kind.selected != 0
+	amount.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	amount.tooltip_text = "間隔ごと・1重あたりに減る（ダメージ）か増える（回復）体力の量。"
+	var write := func() -> void:
+		amount.editable = kind.selected != 0
+		var signed := 0.0
+		if kind.selected == 1:
+			signed = -amount.value
+		elif kind.selected == 2:
+			signed = amount.value
+		_set_field(signed, "hp_per_period", id)
+	kind.item_selected.connect(func(_index: int): write.call())
+	amount.value_changed.connect(func(_value: float): write.call())
+	var row := HBoxContainer.new()
+	row.add_child(kind)
+	row.add_child(amount)
+	_add_row("間隔ごとの体力（1重あたり）", row)
 
 
 func _add_text(key: String, label: String, value: String, hint := "") -> void:
