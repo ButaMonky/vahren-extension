@@ -47,7 +47,7 @@ class Timeline extends Control:
 		for track: Dictionary in tracks:
 			if track.kind != "audio":
 				continue
-			var source := String(track.source)
+			var source := String(track.get("source", ""))
 			if not next.has(source):
 				var wave: Waveform = _waveforms.get(source)
 				if wave == null:
@@ -61,7 +61,7 @@ class Timeline extends Control:
 
 	# 帯の素材から、現在共有している解析を取り出す。
 	func _audio_waveform(track: Dictionary) -> Waveform:
-		return _waveforms.get(String(track.source))
+		return _waveforms.get(String(track.get("source", "")))
 
 	# 1フレームの読み込み時間を抑え、長い音声でも編集操作を受け付ける。
 	func _process(_delta: float) -> void:
@@ -201,7 +201,7 @@ class Timeline extends Control:
 			draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
 			draw_line(Vector2(pixel(track.start), top + 11), Vector2(pixel(track.end), top + 11), Color("#597489"))
 			draw_string(font, Vector2(10, top + 17), PROPS[prop], 0, 140, 14, Color.WHITE)
-			var keys: Array = track.keys.get(prop, [])
+			var keys: Array = track.get("keys", {}).get(prop, [])
 			for j in keys.size():
 				var position := Vector2(pixel(float(track.start) + float(keys[j][0])), top + 11)
 				var ink := Color("#ffbb6e") if active and j == workbench.selected_key else Color("#9adcc7")
@@ -402,7 +402,7 @@ func _pick_timeline_key(prop: String, seconds: float, over_time: bool) -> void:
 	channel = prop
 	selected_key = -1
 	if over_time:
-		var keys: Array = track.keys.get(prop, [])
+		var keys: Array = track.get("keys", {}).get(prop, [])
 		for i in keys.size():
 			var at := float(track.start) + float(keys[i][0])
 			if absf(_timeline.pixel(at) - _timeline.pixel(seconds)) < 6.0:
@@ -417,14 +417,15 @@ func _rebuild_frame_table() -> void:
 	var root := _frame_table.create_item()
 	var track := _current()
 	var entries: Array = []
+	var key_map: Dictionary = track.get("keys", {})
 	for prop: String in _current_channels():
-		var keys: Array = track.keys.get(prop, [])
+		var keys: Array = key_map.get(prop, [])
 		for i in keys.size():
 			entries.append([float(track.start) + float(keys[i][0]), prop, i])
 	entries.sort_custom(func(a: Array, b: Array): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
 	for entry: Array in entries:
 		var item := _frame_table.create_item(root)
-		var key: Array = track.keys[entry[1]][entry[2]]
+		var key: Array = key_map[entry[1]][entry[2]]
 		item.set_text(0, "%.3f" % entry[0])
 		item.set_text(1, PROPS[entry[1]])
 		item.set_text(2, str(key[1]))
@@ -473,11 +474,14 @@ func _rebuild() -> void:
 		selected_key = -1
 		_rebuild()
 		_timeline.queue_redraw())
-	var base = track.properties.get(channel, schema[channel])
+	# 古い帯では設定が省略される。実際に入力したときだけ帯に書き戻す。
+	var properties: Dictionary = track.get("properties", {})
+	var base = properties.get(channel, schema[channel])
 	_value("キーがない場合の値", base, func(v: Variant):
-		track.properties[channel] = v
+		properties[channel] = v
+		track.properties = properties
 		_changed())
-	var keys: Array = track.keys.get(channel, [])
+	var keys: Array = track.get("keys", {}).get(channel, [])
 	var available := {}
 	for i in keys.size():
 		available[str(i)] = "%.2f 秒　%s" % [track.start + float(keys[i][0]), str(keys[i][1])]
@@ -528,15 +532,17 @@ func _insert_keys(props: Array) -> void:
 	var schema: Dictionary = Cuts.CHANNELS[track.kind]
 	var length := float(track.end) - float(track.start)
 	var t := minf(snappedf(clampf(time - float(track.start), 0.0, length), 0.001), length)
+	var key_map: Dictionary = track.get("keys", {})
+	var properties: Dictionary = track.get("properties", {})
 	for prop: String in props:
-		var keys: Array = track.keys.get(prop, [])
+		var keys: Array = key_map.get(prop, [])
 		var index := -1
 		for i in keys.size():
 			if is_equal_approx(float(keys[i][0]), t):
 				index = i
 				break
 		if index == -1:
-			var value = track.properties.get(prop, schema[prop])
+			var value = properties.get(prop, schema[prop])
 			var discrete: bool = value is String and prop != "color"
 			if not keys.is_empty():
 				if discrete:
@@ -550,7 +556,8 @@ func _insert_keys(props: Array) -> void:
 			var key := [t, value, "step" if discrete else "linear"]
 			keys.append(key)
 			keys.sort_custom(func(a: Array, b: Array): return a[0] < b[0])
-			track.keys[prop] = keys
+			key_map[prop] = keys
+			track.keys = key_map
 			index = keys.find(key)
 		if prop == channel:
 			selected_key = index
@@ -573,7 +580,7 @@ func _track_settings(track: Dictionary) -> void:
 		track.title = v
 		_changed())
 	var required := 0.01
-	for list: Array in track.keys.values():
+	for list: Array in track.get("keys", {}).values():
 		if not list.is_empty():
 			required = maxf(required, float(list.back()[0]))
 	_number("開始（秒）", track.start, 0, float(track.end) - required, func(v: float):
@@ -583,7 +590,7 @@ func _track_settings(track: Dictionary) -> void:
 		track.end = maxf(v, track.start + required)
 		_changed())
 	if track.kind in ["background", "portrait", "audio"]:
-		_text("素材ファイル", String(track.source), func(v: String):
+		_text("素材ファイル", String(track.get("source", "")), func(v: String):
 			track.source = v
 			_changed())
 		_button(_fields, "素材を選ぶ…", _choose_asset.bind(track))
@@ -736,7 +743,7 @@ func _pick(title: String, items: Dictionary, value: String, callback: Callable) 
 func _value(title: String, value: Variant, callback: Callable) -> void:
 	if value is String:
 		if channel in ["expression", "mouth"]:
-			var source := String(_current().source)
+			var source := String(_current().get("source", ""))
 			var options: Dictionary = _canvas.mouth_options(source) if channel == "mouth" else _canvas.expression_options(source)
 			if not options.has(value):
 				options[value] = value + "（素材にありません）"
