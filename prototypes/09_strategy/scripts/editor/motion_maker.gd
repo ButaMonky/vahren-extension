@@ -3007,7 +3007,7 @@ func _pose_key_time() -> float:
 	return nearest
 
 
-# 登録した姿勢はどの動きからも選べるが、同じ作品の骨だけに使う。
+# 登録した姿勢はどの動きからも選べる。別作品の姿勢は骨を対応させてから登録する。
 func _saved_pose_fields() -> void:
 	var library: Dictionary = draft.get("saved_poses", {})
 	var titles: Array = library.keys()
@@ -3031,6 +3031,9 @@ func _saved_pose_fields() -> void:
 	var actions := HFlowContainer.new()
 	_inspector.add_child(actions)
 	_button(actions, "今の姿勢を登録…", _name_saved_pose).name = "MotionPoseRegister"
+	var import_button := _button(actions, "別作品から移す…", _choose_pose_source)
+	import_button.name = "MotionPoseImport"
+	import_button.tooltip_text = "別の骨組みで登録した姿勢を、この作品の姿勢一覧へ移します。"
 	var remove := _button(actions, "登録を消す", _remove_saved_pose)
 	remove.name = "MotionPoseRemove"
 	remove.disabled = library.is_empty()
@@ -3082,6 +3085,42 @@ func _register_saved_pose(label: String) -> void:
 	begin_edit()
 	existing[title] = values
 	draft.saved_poses = existing
+	_saved_pose_selection = title
+	end_edit()
+	_rebuild_fields()
+	_pose_notice.text = "「%s」を登録しました。" % title
+
+
+# 別作品からは姿勢だけを取り出し、元のファイルと現在の動きのキーは変えない。
+func _choose_pose_source() -> void:
+	pause()
+	_file_dialog("姿勢がある作品を開く", FileDialog.FILE_MODE_OPEN_FILE, "*.json ; 動き", _open_pose_import)
+
+
+func _open_pose_import(path: String) -> void:
+	var source := Rig.load_file(path)
+	if source.is_empty() or source.get("saved_poses", {}).is_empty():
+		_pose_notice.text = "開ける姿勢がありません。登録済みの姿勢がある作品を選んでください。"
+		return
+	var dialog := RetargetDialog.new()
+	dialog.name = "MotionPoseImportDialog"
+	add_child(dialog)
+	dialog.setup(source, draft, path.get_file(), true)
+	dialog.confirmed.connect(func():
+		var result := dialog.request()
+		if result.problem.is_empty():
+			_store_imported_pose(result.target, result.pose)
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered(Vector2i(820, 370))
+
+
+# 姿勢の登録を一回で取り消せるよう、既存の作品履歴を使う。
+func _store_imported_pose(title: String, values: Dictionary) -> void:
+	begin_edit()
+	var library: Dictionary = draft.get("saved_poses", {})
+	library[title] = values
+	draft.saved_poses = library
 	_saved_pose_selection = title
 	end_edit()
 	_rebuild_fields()
@@ -3232,13 +3271,17 @@ class RetargetDialog extends ConfirmationDialog:
 	var new_name: LineEdit
 	var replace: CheckButton
 	var status: Label
+	var importing_pose := false
+	var transfer_source: Dictionary
+	var ignored_bones := 0
 
-	func setup(original: Dictionary, target: Dictionary, filename: String) -> void:
+	func setup(original: Dictionary, target: Dictionary, filename: String, pose := false) -> void:
 		source = original
 		destination = target
 		from_bones = Retarget.bones_by_id(source)
 		to_bones = Retarget.bones_by_id(destination)
-		title = "別の骨組みから動きを移す"
+		importing_pose = pose
+		title = "別の骨組みから姿勢を移す" if pose else "別の骨組みから動きを移す"
 		get_ok_button().text = "適用"
 		get_cancel_button().text = "キャンセル"
 
@@ -3247,39 +3290,36 @@ class RetargetDialog extends ConfirmationDialog:
 		add_child(fields)
 		var file := _label(fields, "%s  →  %s" % [filename, destination.name])
 		file.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		var clips := _picker(fields, "元の動き", "MotionRetargetSource")
-		for id: String in source.clips:
-			_item(clips, str(CLIPS.get(id, id)), id)
-			if id == "walk":
+		var clips := _picker(fields, "元の姿勢" if pose else "元の動き", "MotionRetargetSource")
+		var available: Array = source.saved_poses.keys() if pose else source.clips.keys()
+		if pose:
+			available.sort()
+		for id: String in available:
+			_item(clips, id if pose else str(CLIPS.get(id, id)), id)
+			if not pose and id == "walk":
 				clips.select(clips.item_count - 1)
 		clip_id = clips.get_item_metadata(clips.selected)
 		clips.item_selected.connect(func(index: int):
 			clip_id = clips.get_item_metadata(index)
 			mapping.clear()
+			if importing_pose:
+				new_name.text = clip_id + "の移し替え"
 			_build_rows())
 
-		slots = _picker(fields, "書き込む動き", "MotionRetargetDestination")
-		_item(slots, "新しい名前", "")
-		var names := CLIPS.duplicate()
-		for id: String in destination.clips:
-			if not names.has(id):
-				names[id] = id
-		for id: String in names:
-			_item(slots, names[id], id)
-		slots.item_selected.connect(func(_index: int):
-			replace.set_pressed_no_signal(false)
-			_refresh())
+		if not pose:
+			_add_clip_destination(fields)
 		new_name = LineEdit.new()
 		new_name.name = "MotionRetargetName"
-		new_name.placeholder_text = "新しい動きの名前"
-		new_name.text = str(CLIPS.get(clip_id, clip_id)) + "の移し替え"
+		new_name.placeholder_text = "新しい姿勢の名前" if pose else "新しい動きの名前"
+		new_name.text = (clip_id if pose else str(CLIPS.get(clip_id, clip_id))) + "の移し替え"
 		fields.add_child(new_name)
 		new_name.text_changed.connect(func(_text: String): _refresh())
-		replace = CheckButton.new()
-		replace.name = "MotionRetargetReplace"
-		replace.text = "選んだ動きだけを上書きする"
-		replace.toggled.connect(func(_on: bool): _refresh())
-		fields.add_child(replace)
+		if not pose:
+			replace = CheckButton.new()
+			replace.name = "MotionRetargetReplace"
+			replace.text = "選んだ動きだけを上書きする"
+			replace.toggled.connect(func(_on: bool): _refresh())
+			fields.add_child(replace)
 
 		var headings := HBoxContainer.new()
 		fields.add_child(headings)
@@ -3296,6 +3336,8 @@ class RetargetDialog extends ConfirmationDialog:
 		scroll.add_child(rows)
 		status = _label(fields, "")
 		status.name = "MotionRetargetStatus"
+		status.custom_minimum_size.x = 620
+		status.max_lines_visible = 3
 		status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_build_rows()
 
@@ -3315,6 +3357,20 @@ class RetargetDialog extends ConfirmationDialog:
 		line.add_child(choice)
 		return choice
 
+	# 動きを移すときだけ、既存の動きへの明示的な上書きを選べる。
+	func _add_clip_destination(fields: VBoxContainer) -> void:
+		slots = _picker(fields, "書き込む動き", "MotionRetargetDestination")
+		_item(slots, "新しい名前", "")
+		var names := CLIPS.duplicate()
+		for id: String in destination.clips:
+			if not names.has(id):
+				names[id] = id
+		for id: String in names:
+			_item(slots, names[id], id)
+		slots.item_selected.connect(func(_index: int):
+			replace.set_pressed_no_signal(false)
+			_refresh())
+
 	func _item(picker: OptionButton, title_: String, id: String) -> void:
 		picker.add_item(title_)
 		picker.set_item_metadata(picker.item_count - 1, id)
@@ -3323,7 +3379,11 @@ class RetargetDialog extends ConfirmationDialog:
 		for child in rows.get_children():
 			rows.remove_child(child)
 			child.queue_free()
-		for id in Retarget.required_bones(source, clip_id):
+		transfer_source = Retarget.with_pose_clip(source, clip_id) if importing_pose else source
+		if importing_pose:
+			var tracks: Dictionary = transfer_source.clips.get(clip_id, {}).get("tracks", {})
+			ignored_bones = source.saved_poses[clip_id].size() - tracks.size()
+		for id in Retarget.required_bones(transfer_source, clip_id):
 			var bone: Dictionary = from_bones[id]
 			var row := HBoxContainer.new()
 			rows.add_child(row)
@@ -3372,10 +3432,14 @@ class RetargetDialog extends ConfirmationDialog:
 
 
 	func request() -> Dictionary:
-		var slot: String = slots.get_item_metadata(slots.selected)
-		var result := Retarget.build(source, clip_id, destination, mapping)
+		if importing_pose and transfer_source.clips.is_empty():
+			return {"problem":"この姿勢には作品に残っている骨がありません。"}
+		var result := Retarget.build(transfer_source, clip_id, destination, mapping)
 		if not result.problem.is_empty():
 			return result
+		if importing_pose:
+			return _pose_request(result.clip)
+		var slot: String = slots.get_item_metadata(slots.selected)
 		var target := new_name.text.strip_edges() if slot.is_empty() else slot
 		if slot.is_empty() and (target.is_empty() or target.length() > 80 or destination.clips.has(target) or CLIPS.has(target) or target in CLIPS.values()):
 			return {"problem":"重複しない動きの名前を1〜80文字で入力してください。"}
@@ -3387,13 +3451,40 @@ class RetargetDialog extends ConfirmationDialog:
 		var problem := Rig.validate(candidate)
 		return {"problem":problem, "target":target, "clip":result.clip}
 
+	# 変換したキーから、対応した骨の姿勢だけを取り出して登録する。
+	func _pose_request(clip: Dictionary) -> Dictionary:
+		var target := new_name.text.strip_edges()
+		var library: Dictionary = destination.get("saved_poses", {})
+		if target.is_empty() or target.length() > 80:
+			return {"problem":"姿勢の名前を1〜80文字で入力してください。"}
+		if library.has(target):
+			return {"problem":"同じ名前の姿勢があります。別の名前を入力してください。"}
+		var temporary := destination.duplicate()
+		temporary.clips = {target: clip}
+		var values := Rig.local_pose(temporary, target, 0.0)
+		var pose := {}
+		for id: String in clip.tracks:
+			pose[id] = values[id]
+		temporary.saved_poses = library.duplicate()
+		temporary.saved_poses[target] = pose
+		return {"problem":Rig.validate(temporary), "target":target, "pose":pose}
+
 	func _refresh() -> void:
-		var slot: String = slots.get_item_metadata(slots.selected)
-		new_name.visible = slot.is_empty()
-		replace.visible = not slot.is_empty() and destination.clips.has(slot)
+		if not importing_pose:
+			var slot: String = slots.get_item_metadata(slots.selected)
+			new_name.visible = slot.is_empty()
+			replace.visible = not slot.is_empty() and destination.clips.has(slot)
 		var result := request()
 		get_ok_button().disabled = not result.problem.is_empty()
-		status.text = result.problem if get_ok_button().disabled else "選んだ動きだけを書き換えます。"
+		if get_ok_button().disabled:
+			status.text = result.problem
+		elif importing_pose:
+			status.text = "姿勢の一覧へ登録します。動きのキーはそのままです。"
+			if ignored_bones > 0:
+				status.text += " 元の作品にもうない骨 %d 本は省きます。" % ignored_bones
+		else:
+			status.text = "選んだ動きだけを書き換えます。"
+		status.tooltip_text = status.text
 
 
 # 槍の絵がある場合だけ、移動に合わせて絵も描き換える。

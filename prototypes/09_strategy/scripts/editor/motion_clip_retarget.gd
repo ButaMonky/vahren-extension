@@ -33,6 +33,22 @@ static func bones_by_id(document: Dictionary) -> Dictionary:
 	return result
 
 
+# 保存した一コマだけを動きの対応表と変換に渡せる一時のキーにする。
+static func with_pose_clip(document: Dictionary, title: String) -> Dictionary:
+	var pose: Dictionary = document.get("saved_poses", {}).get(title, {})
+	var tracks := {}
+	for bone: Dictionary in document.bones:
+		if not pose.has(bone.id):
+			continue
+		var keys := {}
+		for channel: String in Rig.CHANNELS:
+			keys[channel] = [[0.0, float(pose[bone.id][channel])]]
+		tracks[bone.id] = keys
+	var copy := document.duplicate()
+	copy.clips = {title: {"duration":1.0, "tracks":tracks}} if not tracks.is_empty() else {}
+	return copy
+
+
 # ファイルも作品も変更せず、組が全部決まった時だけ書き込めるクリップを返す。
 static func build(source: Dictionary, clip_id: String, destination: Dictionary, mapping: Dictionary) -> Dictionary:
 	var source_problem := Rig.validate(source)
