@@ -33,8 +33,10 @@ func setup(p_sim, list: Array) -> void:
 			if String(a.get("type", "")) == "switch_map":
 				var path := String(a["map"])
 				if not maps.has(path):
-					var m = DataLoader.load_json("res://data/" + path)
+					var map_path := "res://data/" + path
+					var m = DataLoader.load_json(map_path)
 					if m != null:
+						DataLoader.resolve_gimmick_sprites(m, map_path)
 						maps[path] = m
 						gimmick_files[path] = DataLoader.load_gimmicks(m.get("gimmicks", []), m.get("gimmick_scripts", {}), DataLoader.TerrainWorld.rename_aliases(m.get("world","")))
 

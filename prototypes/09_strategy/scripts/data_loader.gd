@@ -82,6 +82,13 @@ static func test_battle_stage(setup: Variant, units: Dictionary) -> Dictionary:
 		"1": {"role": "defend"}}, "squads": squads}
 
 
+# 最初の地図と戦闘中の切り替えで、同梱画像を実際の地図の場所から開く。
+static func resolve_gimmick_sprites(map_data: Dictionary, map_path: String) -> void:
+	GimmickSprites.attach_origin(map_data, map_path)
+	for issue: Dictionary in GimmickSprites.issues(map_data, map_path):
+		push_warning(issue.message)
+
+
 static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	var stage: Dictionary
 	var map_data: Dictionary = {}
@@ -128,9 +135,7 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 		var resolved := BattleCutscene.resolve_map(map_data, map_path)
 		if not resolved.problem.is_empty():
 			push_warning(resolved.problem)
-		GimmickSprites.attach_origin(map_data, map_path)
-		for issue: Dictionary in GimmickSprites.issues(map_data, map_path):
-			push_warning(issue.message)
+		resolve_gimmick_sprites(map_data, map_path)
 	# マップギミックの台本：地図ファイルの "gimmicks" に data フォルダからの相対パスで並べる
 	var aliases := TerrainWorld.rename_aliases(map_data.get("world", ""))
 	var gimmicks: Array = load_gimmicks(map_data.get("gimmicks", []), map_data.get("gimmick_scripts", {}), aliases) + load_gimmicks(stage.get("extra_gimmicks", []), {}, aliases)

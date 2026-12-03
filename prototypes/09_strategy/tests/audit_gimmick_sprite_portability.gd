@@ -231,6 +231,7 @@ func _receive() -> void:
 			pair[0] + "：地図検査はシートがない場合に素材IDとギミック名を案内する")
 		print(phase, " ", pair[0], " ", result.frames, " 地図検査：固有IDの案内 ", String(result.warnings).contains(asset_id))
 	if phase == "clean" and expectation == "portable":
+		await _check_battle_switch(map_path)
 		await _resave_and_show(map_path, doc)
 	if missing:
 		var editor := (load("res://scenes/editor.tscn") as PackedScene).instantiate()
@@ -454,32 +455,72 @@ func _strategy_stage(doc) -> Dictionary:
 	return StrategyBattle.build_stage(core, sortie, "attack")
 
 
-# 実際の戦闘画面を、同じ戦場とコマまで進める。
-func _battle(map_path: String, strategy_stage: Dictionary = {}) -> Dictionary:
-	var bridge := root.get_node("Bridge")
-	var stage := {"map": map_path, "_attack_team": 0, "_seed": 711,
+# 戦闘を始めた地図と、同じIDで別のシートを持つ地図を順に描く。
+func _check_battle_switch(map_path: String) -> void:
+	var colors := ["ff8931", "706cff"]
+	var relative := "maps/" + asset_id + "_arrive"
+	var folder := ProjectSettings.globalize_path("res://data/".path_join(relative))
+	DirAccess.make_dir_recursive_absolute(folder)
+	var atlas := Image.create_empty(SIZE.x * 2, SIZE.y, false, Image.FORMAT_RGBA8)
+	for i: int in colors.size():
+		atlas.fill_rect(Rect2i(i * SIZE.x, 0, SIZE.x, SIZE.y), Color("#" + colors[i]))
+	if not _check(atlas.save_png(folder.path_join("arrive.png")) == OK, "別の2色を描く切り替え先シートを用意する"):
+		return
+	var model: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(map_path))
+	for event: Dictionary in model.gimmick_scripts.values():
+		for track: Dictionary in event.tracks:
+			if track.has("sprite_asset"):
+				track.sprite_asset.sheet = "./arrive.png"
+	var output := FileAccess.open(folder.path_join("arrive.json"), FileAccess.WRITE)
+	output.store_string(JSON.stringify(model))
+	output.close()
+	var stage := _battle_stage(map_path)
+	stage.events = [{"when": {"type": "time", "t": 5.0 / 30.0},
+		"do": [{"type": "switch_map", "map": relative.path_join("arrive.json"), "mode": "keep"}]}]
+	var check := await _battle(map_path, stage, [1, 7, 9], true)
+	var frames: Array = check.frames
+	var before: bool = frames[0].get("frame") == 0 and frames[0].get("texture") == COLOR[0] and frames[0].get("pixel") == COLOR[0]
+	_check(before and check.switches == 1 and frames[1].get("texture") == colors[1] and frames[1].get("pixel") == colors[1]
+		and frames[2].get("texture") == colors[0] and frames[2].get("pixel") == colors[0]
+		and not String(check.warnings).contains(asset_id),
+		"戦闘中の地図切替で元の絵を外し、同じIDの新しい画像の2コマを描く")
+	print("戦闘中の地図切替 ", check)
+
+
+# 地図試戦と切り替え試験で使う部隊を用意する。
+func _battle_stage(map_path: String) -> Dictionary:
+	return {"map": map_path, "_attack_team": 0, "_seed": 711,
 		"sides": {"0": {"role": "attack", "dir": "west"}, "1": {"role": "defend"}},
 		"squads": [{"team": 0, "leader": "soldier", "x": 2, "y": 3, "facing": [1, 0], "troops": []},
 			{"team": 1, "leader": "soldier", "x": 30, "y": 21, "facing": [-1, 0], "troops": []}]}
-	bridge.battle_request = {"stage": stage if strategy_stage.is_empty() else strategy_stage}
+
+
+# 実際の戦闘画面を、同じ戦場とコマまで進める。
+func _battle(map_path: String, strategy_stage: Dictionary = {}, ticks: Array = TICKS, wait_for_flash := false) -> Dictionary:
+	var bridge := root.get_node("Bridge")
+	bridge.battle_request = {"stage": _battle_stage(map_path) if strategy_stage.is_empty() else strategy_stage}
 	var battle := (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(battle)
 	battle.camera.make_current()
 	battle.set_process(false)
 	battle.paused = true
 	var frames: Array[Dictionary] = []
-	for tick: int in TICKS:
+	for tick: int in ticks:
 		while battle.sim.tick < tick:
 			battle.sim.step()
 			battle.view.on_step()
 		battle._process(0.0)
+		if wait_for_flash and battle.sim.map_switches > 0:
+			battle._process(2.0)
+			battle._process(2.0)
 		await _render()
 		frames.append(_sprite(battle.gimmick_view))
 	var warnings := JSON.stringify(MapCheck.run(battle.sim.map))
+	var switches: int = battle.sim.map_switches
 	bridge.battle_request = {}
 	battle.queue_free()
 	await process_frame
-	return {"frames": frames, "warnings": warnings}
+	return {"frames": frames, "warnings": warnings, "switches": switches}
 
 
 # 実際に使っている素材の色、コマ、描画された位置の画素を比べる。
