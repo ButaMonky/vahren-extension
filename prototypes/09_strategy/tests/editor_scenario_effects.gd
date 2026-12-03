@@ -102,17 +102,20 @@ func _author(editor: Editor) -> bool:
 	add.pressed.emit()
 	var name_field := _field(effects, "ScenarioEffect_name") as LineEdit
 	var duration := _field(effects, "ScenarioEffect_duration_sec") as SpinBox
-	var damage := _field(effects, "ScenarioEffect_hp_per_period") as SpinBox
+	var damage_kind := _field(effects, "ScenarioEffect_hp_kind") as OptionButton
+	var damage := _field(effects, "ScenarioEffect_hp_amount") as SpinBox
 	var period := _field(effects, "ScenarioEffect_period_sec") as SpinBox
 	var resist := _field(effects, "ScenarioEffect_resist") as LineEdit
-	if not _check(name_field != null and duration != null and damage != null and period != null and resist != null,
+	if not _check(name_field != null and duration != null and damage != null and damage_kind != null and period != null and resist != null,
 			"選択した効果の名前・持続・間隔・体力・耐性を編集する"):
 		return false
 	_submit(name_field, "灰霧")
 	_submit(resist, RESIST)
 	duration.value = 3.0
 	period.value = 1.0
-	damage.value = -8.0
+	damage_kind.select(1)
+	damage_kind.item_selected.emit(1)
+	damage.value = 8.0
 	if not _check(editor._dirty and editor.doc.data.get("effect_defs", {}).has(EFFECT),
 			"作品内の効果を追加すると未保存として扱う"):
 		return false
