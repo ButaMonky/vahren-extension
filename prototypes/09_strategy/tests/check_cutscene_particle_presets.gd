@@ -95,6 +95,7 @@ func _files(model, preset: Dictionary, destination: Dictionary) -> void:
 	_check(imported.problem.is_empty() and model.save_new(receiving, imported.preset).is_empty(),
 		"別のライブラリへ持ち込める")
 	DirAccess.remove_absolute(portable)
+	_check(not model.read_file(portable).problem.is_empty(), "消えたプリセットファイルを開くと理由を返す")
 	_clear_files(library)
 	var received: Dictionary = model.library(receiving)
 	var result: Dictionary = model.build_track(received.presets[0], destination)
