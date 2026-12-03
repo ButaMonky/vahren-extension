@@ -57,9 +57,10 @@ func _copy_source_rig() -> String:
 			if source.is_empty():
 				continue
 			var original := Rig.image_path(RIG_PATH, source).simplify_path()
-			var relative := original.trim_prefix(library)
 			if not original.begins_with(library):
+				_check(false, "部品のPNGが葦殻の素材フォルダー外を参照しています %s" % original)
 				return ""
+			var relative := original.trim_prefix(library)
 			var path := target_root.path_join(relative)
 			DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 			copied = DirAccess.copy_absolute(ProjectSettings.globalize_path(original), path) == OK and copied
