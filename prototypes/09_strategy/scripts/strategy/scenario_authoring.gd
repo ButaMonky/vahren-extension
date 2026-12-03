@@ -12,6 +12,7 @@ const UNIT_FIELDS := {
 	"speed": [0.0, 20.0], "range": [0.0, 30.0], "cooldown": [0.05, 60.0], "radius": [0.05, 5.0]
 }
 const Assets := preload("scenario_assets.gd")
+const BATTLE_SWITCH_MAX_SECONDS := 300.0
 
 var data := {}
 var problem := ""
@@ -177,6 +178,8 @@ func export_portable(folder: String) -> Error:
 	problem = validate_assets()
 	if problem.is_empty():
 		problem = validate(data)
+	if problem.is_empty():
+		problem = validate_switch_maps()
 	if not problem.is_empty():
 		return ERR_INVALID_DATA
 	var assets := Assets.new()
@@ -202,6 +205,36 @@ static func _write_document(destination: String, payload: Dictionary) -> Error:
 	return result
 
 
+# 作品を開く段階では値の形を検査する。欠けた地図は制作画面で選び直せる。
+static func battle_switch_problem(base: Dictionary, check_file := false) -> String:
+	if not base.has(Assets.BATTLE_SWITCH_SLOT):
+		return ""
+	var config: Variant = base[Assets.BATTLE_SWITCH_SLOT]
+	var label := "拠点「%s」の戦闘中の切替先" % base.get("name", base.get("id", ""))
+	if not config is Dictionary:
+		return label + "の設定が正しくありません。"
+	var after: Variant = config.get("after_sec")
+	if not (after is float or after is int) or not is_finite(float(after)) \
+			or float(after) < 0.0 or float(after) > BATTLE_SWITCH_MAX_SECONDS:
+		return label + "を選び、切替時刻を0〜300秒で指定してください。"
+	var path: Variant = config.get("map")
+	if not path is String or (check_file and path.strip_edges().is_empty()):
+		return label + "の地図を指定してください。"
+	if check_file:
+		var reason := Assets.new().replacement_map_problem(DataLoader.battle_map_path(path))
+		if not reason.is_empty():
+			return label + "　" + reason
+	return ""
+
+
+func validate_switch_maps() -> String:
+	for base: Dictionary in data.get("bases", []):
+		var reason := battle_switch_problem(base, true)
+		if not reason.is_empty():
+			return reason
+	return ""
+
+
 static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 	if not value is Dictionary or value.get("format") != "vahren-strategy" or value.get("version") != 1:
 		return "戦略シナリオの形式または版が違います。"
@@ -218,6 +251,9 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 			return "拠点のIDが空か重複しています。"
 		if not base.get("name") is String or not _coordinate(base.get("x")) or not _coordinate(base.get("y")):
 			return "拠点「%s」の名前または座標を確認してください。" % base.id
+		var switch_problem := battle_switch_problem(base)
+		if not switch_problem.is_empty():
+			return switch_problem
 		bases[base.id] = true
 	for key in ["roads", "retreat_routes"]:
 		var links: Variant = value.get(key, [])

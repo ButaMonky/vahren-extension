@@ -39,6 +39,7 @@ var _repair_previous: Dictionary = {}
 var _repair_cancel: Button
 var _repair_map_slot := "default"
 var _battle_map_picker: Button
+var _battle_switch_picker: Button
 
 
 class MapCanvas extends Control:
@@ -377,6 +378,7 @@ func _apply_map_state(state: Dictionary, previous: Dictionary) -> bool:
 
 func _refresh() -> void:
 	_battle_map_picker = null
+	_battle_switch_picker = null
 	for child in _inspector.get_children():
 		_inspector.remove_child(child)
 		child.queue_free()
@@ -406,8 +408,50 @@ func _refresh() -> void:
 		_battle_map_picker = _button(_inspector, "ゲーム用の地図を選ぶ…",
 			_choose_battle_map.bind(base, battle_map, _repair_map_slot))
 		_battle_map_picker.name = "StrategyBaseMapPicker"
+		_battle_switch_settings(base)
 		_button(_inspector, "この拠点を削除…", _confirm_remove)
 	map_canvas.queue_redraw()
+
+
+func _battle_switch_settings(base: Dictionary) -> void:
+	var slot := Document.Assets.BATTLE_SWITCH_SLOT
+	_inspector.add_child(HSeparator.new())
+	var enabled := CheckButton.new()
+	enabled.name = &"StrategyBattleSwitchEnabled"
+	enabled.text = "戦闘中に地図を切り替える"
+	enabled.button_pressed = base.has(slot)
+	enabled.disabled = not _repair_previous.is_empty()
+	enabled.toggled.connect(func(active: bool):
+		if active:
+			base[slot] = {"after_sec": 3.0, "map": ""}
+		else:
+			base.erase(slot)
+		mark_dirty()
+		_refresh())
+	_inspector.add_child(enabled)
+	if not enabled.button_pressed:
+		return
+	var config: Dictionary = base[slot]
+	_label(_inspector, "開始から切替まで", 15)
+	var time := SpinBox.new()
+	time.name = &"StrategyBattleSwitchAfter"
+	time.min_value = 0.0
+	time.max_value = Document.BATTLE_SWITCH_MAX_SECONDS
+	time.step = 0.01
+	time.suffix = "秒"
+	time.value = config.after_sec
+	time.editable = _repair_previous.is_empty()
+	time.value_changed.connect(func(seconds: float):
+		config.after_sec = seconds
+		mark_dirty())
+	_inspector.add_child(time)
+	var current := String(config.map)
+	var label := _label(_inspector, "切替先　" + ("未指定" if current.is_empty() else current.get_file()), 15)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.tooltip_text = current
+	_battle_switch_picker = _button(_inspector, "切替先の地図を選ぶ…",
+		_choose_battle_map.bind(base, current, slot))
+	_battle_switch_picker.name = &"StrategyBattleSwitchMapPicker"
 
 
 func _line(title: String, value: String, change: Callable) -> void:
@@ -655,6 +699,8 @@ func _play() -> void:
 	var validation := doc.validate_assets()
 	if validation.is_empty():
 		validation = Document.validate(doc.data)
+	if validation.is_empty():
+		validation = doc.validate_switch_maps()
 	if not validation.is_empty():
 		_status.text = validation
 		return
@@ -869,18 +915,25 @@ func _inspect_project() -> void:
 func _go_to_project_issue(issue: Dictionary) -> void:
 	var id: String = issue.id
 	match issue.route:
-		"base", "repair_map", "repair_embedded":
+		"base", "repair_map", "repair_battle_switch", "repair_embedded":
 			var base := doc.get_base(id)
 			if not base.is_empty():
 				set_action("select")
 				selected = id
 				_repair_map_slot = String(issue.get("map_slot", issue.get("slot", "default")))
+				if _repair_map_slot == Document.Assets.BATTLE_SWITCH_SLOT:
+					_repair_map_slot = "default"
 				var point := map_canvas.map_to_local(Vector2(base.x, base.y))
 				map_canvas.pan += map_canvas.size * 0.5 - point
 				_refresh()
 				if issue.route == "repair_map":
 					_status.text = issue.message
 					_battle_map_picker.grab_focus.call_deferred()
+				elif issue.route == "repair_battle_switch" and _battle_switch_picker != null:
+					_status.text = issue.message
+					_battle_switch_picker.grab_focus.call_deferred()
+					var scroll := _inspector.get_parent() as ScrollContainer
+					scroll.ensure_control_visible.call_deferred(_battle_switch_picker)
 				elif issue.route == "repair_embedded":
 					_open_asset_repair(issue)
 		"repair_event", "repair_rig", "repair_background":
@@ -941,7 +994,7 @@ func _assign_battle_map(path: String, base: Dictionary) -> void:
 
 func _choose_battle_map(base: Dictionary, current_path: String, slot := "default") -> void:
 	var dialog := FileDialog.new()
-	dialog.title = "戦う地図を選ぶ"
+	dialog.title = "切替先の地図を選ぶ" if slot == Document.Assets.BATTLE_SWITCH_SLOT else "戦う地図を選ぶ"
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
 	dialog.filters = PackedStringArray(["*.json ; ゲーム用の地図"])
@@ -957,9 +1010,11 @@ func _choose_battle_map(base: Dictionary, current_path: String, slot := "default
 
 # 開けない戦場の指定欄は、その拠点のその季節だけを入れ替える。
 func _apply_battle_map(path: String, base: Dictionary, slot: String) -> void:
+	var switching := slot == Document.Assets.BATTLE_SWITCH_SLOT
 	if not _repair_previous.is_empty():
+		var route := "repair_battle_switch" if switching else "repair_map"
 		for issue in doc.asset_issues():
-			if issue.route == "repair_map" and issue.id == base.id and issue.slot == slot:
+			if issue.route == route and issue.id == base.id and issue.slot == slot:
 				if not doc.repair_asset(issue, path):
 					_status.text = doc.problem
 					return
@@ -967,6 +1022,18 @@ func _apply_battle_map(path: String, base: Dictionary, slot: String) -> void:
 				_refresh()
 				_report_repair_progress()
 				return
+	if switching:
+		if not base.get(slot) is Dictionary:
+			return
+		var problem := Document.Assets.new().replacement_map_problem(path)
+		if not problem.is_empty():
+			_status.text = problem
+			return
+		base[slot].map = ProjectSettings.localize_path(path)
+		mark_dirty()
+		_refresh()
+		_status.text = "戦闘中の切替先を指定しました　" + path.get_file()
+		return
 	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not _is_exported_map(data):
 		_status.text = "ゲーム用の地図を選んでください。マップエディターで「ゲーム用に書き出す」を使います。"

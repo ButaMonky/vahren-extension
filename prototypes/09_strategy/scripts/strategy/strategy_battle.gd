@@ -68,6 +68,10 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 		"map": map_path, "sides": sides, "squads": squads, "extra_gimmicks": extra, "weather": w,
 		"_owners": owners, "_attack_team": att_team, "_seed": int(a["seed"]),
 	}
+	var switch: Variant = to.get("battle_map_switch")
+	if switch is Dictionary and not String(switch.get("map", "")).is_empty():
+		stage["events"] = [{"when": {"type": "time", "t": switch.after_sec},
+			"do": [{"type": "switch_map", "map": switch.map, "mode": "keep", "resolve_map_assets": true}]}]
 	var private_units: Variant = core.scenario.get("unit_defs", {})
 	if private_units is Dictionary and not private_units.is_empty():
 		stage["unit_defs"] = private_units.duplicate(true)
