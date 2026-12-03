@@ -892,7 +892,7 @@ func _draw_foreground() -> void:
 		_foreground.draw_rect(stage, color)
 
 # 柔らかい縁のテクスチャを、最初に粒が見える時だけ作る。
-func _make_particle_texture() -> GradientTexture2D:
+static func _make_particle_texture() -> GradientTexture2D:
 	var gradient := Gradient.new()
 	gradient.offsets = PackedFloat32Array([0.0, 0.32, 1.0])
 	gradient.colors = PackedColorArray([Color.WHITE, Color(1, 1, 1, 0.65), Color(1, 1, 1, 0)])
@@ -908,6 +908,10 @@ func _make_particle_texture() -> GradientTexture2D:
 
 # 描画は演出の枠で切り、黒い余白には出さない。
 func _draw_particles(frame: Dictionary, world: Transform2D, stage: Rect2) -> void:
+	var emitter: Dictionary = frame.track.emitter
+	if not emitter.get("lifetime_curves", {}).is_empty() or float(emitter.get("aspect", 1.0)) < 1.0:
+		_draw_lifetime_particles(frame, world, stage, emitter)
+		return
 	var tint: Color = frame.pose.color
 	var alpha := tint.a
 	var diameter := float(frame.pose.size) * world.x.x
@@ -930,6 +934,61 @@ func _draw_particles(frame: Dictionary, world: Transform2D, stage: Rect2) -> voi
 		else:
 			var source := Rect2((clipped.position - area.position) * source_scale, clipped.size * source_scale)
 			_foreground.draw_texture_rect_region(_particle_texture, clipped, source, tint)
+
+
+# 形を設定した帯だけは、出生時刻ごとに見た目を変えて描く。
+func _draw_lifetime_particles(frame: Dictionary, world: Transform2D, stage: Rect2, emitter: Dictionary) -> void:
+	var color: Color = frame.pose.color
+	color.a *= clampf(float(frame.pose.opacity), 0.0, 1.0)
+	var diameter := float(frame.pose.size) * world.x.x
+	if color.a <= 0.0 or diameter <= 0.0:
+		return
+	var cache: Cuts.ParticleBirths = _particle_births.get(frame.id)
+	var ages: Array[float] = []
+	var points := Cuts.particle_points(frame, cache, ages)
+	for index in points.size():
+		var age := ages[index]
+		var look := Cuts.particle_lifetime_look(emitter, age)
+		var tint := color * Cuts.particle_lifetime_tint(emitter, age)
+		tint.a *= look.y
+		if tint.a <= 0.0 or look.x <= 0.0:
+			continue
+		var point := points[index]
+		var center := world * Vector2(point.x, point.y)
+		var dimensions := Vector2(1.0, look.w) * (diameter * look.x)
+		paint_lifetime_particle(_foreground, _particle_texture, center, dimensions, look.z, tint, stage)
+
+
+# 回転した四隅を舞台の縁で切り、切った点のテクスチャ座標を求める。
+static func paint_lifetime_particle(node: CanvasItem, texture: Texture2D, center: Vector2,
+		dimensions: Vector2, degrees: float, tint: Color, bounds: Rect2) -> void:
+	var half := dimensions * 0.5
+	if is_zero_approx(fmod(degrees, 360.0)):
+		var area := Rect2(center - half, dimensions)
+		var clipped := bounds.intersection(area)
+		if clipped == area:
+			node.draw_texture_rect(texture, area, false, tint)
+		elif clipped.has_area():
+			var scale := texture.get_size() / dimensions
+			node.draw_texture_rect_region(texture, clipped,
+				Rect2((clipped.position - area.position) * scale, clipped.size * scale), tint)
+		return
+	var pose := Transform2D(deg_to_rad(degrees), center)
+	var polygon := PackedVector2Array([
+		pose * -half, pose * Vector2(half.x, -half.y), pose * half, pose * Vector2(-half.x, half.y)])
+	if bounds.has_point(polygon[0]) and bounds.has_point(polygon[1]) \
+			and bounds.has_point(polygon[2]) and bounds.has_point(polygon[3]):
+		node.draw_colored_polygon(polygon, tint,
+			PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN]), texture)
+		return
+	var border := PackedVector2Array([bounds.position, Vector2(bounds.end.x, bounds.position.y),
+		bounds.end, Vector2(bounds.position.x, bounds.end.y)])
+	var inverse := pose.affine_inverse()
+	for visible: PackedVector2Array in Geometry2D.intersect_polygons(polygon, border):
+		var uv := PackedVector2Array()
+		for point: Vector2 in visible:
+			uv.append((inverse * point + half) / dimensions)
+		node.draw_colored_polygon(visible, tint, uv, texture)
 
 
 # 字幕は白黒の処理より後に描き、ゲームと編集のどちらでも上に出す。

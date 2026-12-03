@@ -38,6 +38,14 @@ const EMITTER_FIELDS := {
 	"seed": ["散り方の番号", 0.0, 65535.0, 1.0],
 }
 const PARTICLE_SIZE := Vector2(1.0, 256.0)
+const PARTICLE_LIFETIME_CHANNELS := {
+	"size": ["大きさ", 0.0, 400.0, 100.0, "%"],
+	"color": ["色", 0.0, 1.0, "#ffffffff", ""],
+	"opacity": ["不透明度", 0.0, 100.0, 100.0, "%"],
+	"rotation": ["回転", -1440.0, 1440.0, 0.0, "°"],
+}
+const PARTICLE_LIFETIME_MAX_KEYS := 32
+const PARTICLE_ASPECT_MIN := 0.2
 const COMPOSITION := "composition"
 const COMPOSITION_MAX_DEPTH := 4
 const COMPOSITION_MAX_TRACKS := 512
@@ -223,6 +231,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		if kind == PARTICLE:
 			if not _valid_emitter(track.get("emitter")):
 				return "トラック「%s」の粒子の設定を確認してください。" % track.id
+			if not _valid_particle_lifetime(track.emitter):
+				return "トラック「%s」の粒の寿命の曲線か縦横比を確認してください。" % track.id
 			if not Bursts.valid(track.emitter):
 				return "トラック「%s」の一斉発生のコマ・個数・周期を確認してください。" % track.id
 			if not ParticleCollision.valid(track.emitter.get("colliders", [])):
@@ -384,6 +394,28 @@ static func _valid_emitter(value: Variant) -> bool:
 	return true
 
 
+# 寿命に対する割合と、項目ごとの値域を舞台の時刻とは独立して検査する。
+static func _valid_particle_lifetime(emitter: Dictionary) -> bool:
+	var aspect: Variant = emitter.get("aspect", 1.0)
+	var curves: Variant = emitter.get("lifetime_curves", {})
+	if not _num(aspect) or aspect < PARTICLE_ASPECT_MIN or aspect > 1.0 or not curves is Dictionary:
+		return false
+	for prop: Variant in curves:
+		if not PARTICLE_LIFETIME_CHANNELS.has(prop):
+			return false
+		var keys: Variant = curves[prop]
+		var spec: Array = PARTICLE_LIFETIME_CHANNELS[prop]
+		var value_kind := "color" if prop == "color" else "lifetime_number"
+		if not keys is Array or keys.size() > PARTICLE_LIFETIME_MAX_KEYS \
+				or not _keys_match(value_kind, keys, spec[3], 1.0, PARTICLE):
+			return false
+		if prop != "color":
+			for key: Array in keys:
+				if float(key[1]) < float(spec[1]) or float(key[1]) > float(spec[2]):
+					return false
+	return true
+
+
 static func _value_matches(prop: String, value: Variant, example: Variant, kind: String) -> bool:
 	if MASK_CHANNELS.has(prop):
 		return _valid_mask_number(prop, value)
@@ -542,8 +574,10 @@ class ParticleBirths:
 
 
 # 粒子が生まれた時刻に発生位置を読み、再生履歴や戦闘の乱数なしで現在の座標を求める。
-static func particle_points(frame: Dictionary, cache: ParticleBirths = null) -> PackedVector3Array:
+static func particle_points(frame: Dictionary, cache: ParticleBirths = null, ages: Variant = null) -> PackedVector3Array:
 	var track: Dictionary = frame.track
+	if ages != null:
+		ages.clear()
 	var emitter: Dictionary = track.emitter
 	var age: float = frame.offset
 	var rate: float = emitter.rate
@@ -617,10 +651,32 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null) -> 
 				continue
 			position = resolved
 		points[live] = Vector3(position.x, position.y, opacity * (1.0 - elapsed / lifetime))
+		if ages != null:
+			ages.append(clampf(elapsed / lifetime, 0.0, 1.0))
 		live += 1
 	if live < points.size():
 		points.resize(live)
 	return points
+
+
+# 大きさと帯への不透明度の倍率、回転の度数、縦横比を返す。旧来は寿命とともに薄まる。
+static func particle_lifetime_look(emitter: Dictionary, age: float) -> Vector4:
+	var at := clampf(age, 0.0, 1.0)
+	var curves: Dictionary = emitter.get("lifetime_curves", {})
+	var size: Array = curves.get("size", [])
+	var opacity: Array = curves.get("opacity", [])
+	var rotation: Array = curves.get("rotation", [])
+	return Vector4(1.0 if size.is_empty() else float(Keyframes.sample(size, at)) * 0.01,
+		1.0 - at if opacity.is_empty() else float(Keyframes.sample(opacity, at)) * 0.01,
+		0.0 if rotation.is_empty() else float(Keyframes.sample(rotation, at)),
+		float(emitter.get("aspect", 1.0)))
+
+
+# 色は帯の色に掛けるので、旧作の色や時間で変わる帯の演出を保てる。
+static func particle_lifetime_tint(emitter: Dictionary, age: float) -> Color:
+	var curves: Dictionary = emitter.get("lifetime_curves", {})
+	var keys: Array = curves.get("color", [])
+	return Color.WHITE if keys.is_empty() else Keyframes.sample(keys, clampf(age, 0.0, 1.0))
 
 
 # 生まれた順と散り方の番号から、扇の中の方向を一つ選ぶ。
