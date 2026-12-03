@@ -3,6 +3,7 @@ extends Node2D
 
 const Skill := preload("res://scripts/combat_skill.gd")
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
+const ParticlePaint := preload("res://scripts/strategy/cutscene_canvas.gd")
 enum Mode { BEAM, PROJECTILE, GROUND, SUMMON, STRIKE }
 
 const SETTINGS := ["beam_particles", "projectile_particles", "ground_particles", "summon_particles", "fixed_strike_particles"]
@@ -234,6 +235,10 @@ func _draw() -> void:
 		if frames.is_empty():
 			continue
 		var frame: Dictionary = frames[0]
+		var emitter: Dictionary = frame.track.emitter
+		if not emitter.get("lifetime_curves", {}).is_empty() or float(emitter.get("aspect", 1.0)) < 1.0:
+			_draw_lifetime_particles(frame, emitter, play.anchor)
+			continue
 		var color: Color = frame.pose.color
 		var size := Vector2.ONE * float(frame.pose.size)
 		var alpha := color.a
@@ -245,6 +250,35 @@ func _draw() -> void:
 			if _view.cull_rect.intersects(rect):
 				color.a = alpha * point.z
 				draw_texture_rect(_texture, rect, false, color)
+
+
+# 発射点と命中点はそのまま使い、粒自身の経過割合で見た目を求める。
+func _draw_lifetime_particles(frame: Dictionary, emitter: Dictionary, anchor: Vector2) -> void:
+	var base: Color = frame.pose.color
+	base.a *= clampf(float(frame.pose.opacity), 0.0, 1.0)
+	var diameter := float(frame.pose.size)
+	if base.a <= 0.0 or diameter <= 0.0:
+		return
+	var bounds: Rect2 = _view.cull_rect
+	var ages: Array[float] = []
+	var points := Cuts.particle_points(frame, null, ages)
+	for index in points.size():
+		var point := points[index]
+		var age := ages[index]
+		var look := Cuts.particle_lifetime_look(emitter, age)
+		var size := Vector2(1.0, look.w) * (diameter * look.x)
+		if look.y <= 0.0 or size.x <= 0.0:
+			continue
+		var center := anchor + Vector2(point.x, point.y)
+		# 回転後の四隅を含む範囲で、完全に画面外の粒を先に除く。
+		var radius := size.length() * 0.5
+		var margin := Vector2.ONE * radius
+		if not bounds.intersects(Rect2(center - margin, margin * 2.0)):
+			continue
+		var tint := base * Cuts.particle_lifetime_tint(emitter, age)
+		tint.a *= look.y
+		if tint.a > 0.0:
+			ParticlePaint.paint_lifetime_particle(self, _texture, center, size, look.z, tint, bounds)
 
 
 func _particle_texture() -> GradientTexture2D:
