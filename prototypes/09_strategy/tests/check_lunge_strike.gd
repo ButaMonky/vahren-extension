@@ -18,8 +18,10 @@ func _initialize() -> void:
 		_open_lane(seed)
 	for obstacle in ["wall", "void", "step", "gate", "corner"]:
 		_blocked(obstacle)
+	_height_at_impact()
 	_moving_target()
 	_disappearing_target()
+	_disappearing_caster()
 	_switch_map()
 	_legacy()
 	print("踏み込み　成功 %d、失敗 %d" % [passed, failed])
@@ -40,16 +42,18 @@ func _map(obstacle: String) -> Array:
 		"wall", "corner": walk[cell] = 0
 		"void": walk[cell] = 2
 		"step": heights[cell] = 100
+		"upper": heights[cell + 1] = 3
 	var effects := PackedInt32Array()
 	effects.resize(WIDTH * WIDTH)
 	return [heights, walk, costs, effects]
 
 
-func _battle(seed: int, obstacle := "", target := TARGET, optional := true) -> Object:
+func _battle(seed: int, obstacle := "", target := TARGET, optional := true, reserve := 0) -> Object:
 	var battle: Object = ClassDB.instantiate("BattleNative")
 	var map := _map(obstacle)
 	battle.set_map(WIDTH, WIDTH, map[0], map[1], map[2], map[3])
-	battle.set_rules({"tick_rate": 30, "damage_random": 0.0})
+	battle.set_rules({"tick_rate": 30, "damage_random": 0.0,
+		"max_step": 6, "melee_max_height_diff": 2})
 	var strike := {"duration": 0.7, "hit_start": 0.3, "hit_end": 0.4, "radius": 0.3}
 	if optional:
 		strike.lunge = {"distance": 1.5, "start": 0.1, "end": 0.3}
@@ -60,6 +64,8 @@ func _battle(seed: int, obstacle := "", target := TARGET, optional := true) -> O
 	battle.begin(seed)
 	battle.add_squad(0, 0, ORIGIN, Vector2.RIGHT)
 	battle.add_squad(1, 1, target, Vector2.LEFT)
+	if reserve > 0:
+		battle.add_squad(reserve - 1, 1, Vector2(10.5, 10.5), Vector2.UP)
 	battle.finish_setup()
 	battle.set_auto_team(0, false)
 	battle.set_auto_team(1, false)
@@ -102,6 +108,15 @@ func _blocked(obstacle: String) -> void:
 		"%s で止まり命中しない" % obstacle)
 
 
+func _height_at_impact() -> void:
+	var battle := _battle(175, "upper")
+	_steps(battle, 9)
+	_check(battle.get_positions()[0].x < 5.0, "命中直前は段差を上る前にいる")
+	_steps(battle, 1)
+	_check(battle.get_positions()[0].is_equal_approx(ORIGIN + Vector2(1.5, 0))
+		and battle.get_hp()[1] == 100, "命中する刻みに段へ上ると、その後の高さで判定")
+
+
 func _moving_target() -> void:
 	var battle := _battle(175)
 	battle.add_hazard({"shape": "circle", "center": TARGET, "radius": 0.3,
@@ -113,13 +128,25 @@ func _moving_target() -> void:
 
 
 func _disappearing_target() -> void:
-	var battle := _battle(175)
+	var battle := _battle(175, "", TARGET, true, 2)
 	battle.add_hazard({"shape": "circle", "center": TARGET, "radius": 0.3,
 		"t0": 2, "t1": 3, "dps": 6000.0})
 	_steps(battle, 8)
 	_check(battle.get_positions()[0].is_equal_approx(ORIGIN)
-		and battle.get_fixed_strikes().is_empty() and battle.get_hp()[1] <= 0,
+		and battle.get_fixed_strikes().is_empty() and battle.get_hp()[1] <= 0
+		and battle.get_winner() == -1,
 		"命中前に相手が消えると古い発動を残さない")
+
+
+func _disappearing_caster() -> void:
+	var battle := _battle(175, "", TARGET, true, 1)
+	battle.add_hazard({"shape": "circle", "center": ORIGIN, "radius": 0.3,
+		"t0": 2, "t1": 3, "dps": 6000.0})
+	_steps(battle, 13)
+	_check(battle.get_positions()[0].is_equal_approx(ORIGIN)
+		and battle.get_fixed_strikes().is_empty() and battle.get_hp()[0] <= 0
+		and battle.get_hp()[1] == 100 and battle.get_winner() == -1,
+		"使用者が倒れると戦闘が続いても移動・命中・表示を残さない")
 
 
 func _switch_map() -> void:
