@@ -1,0 +1,263 @@
+{
+  "format": "vahren-strategy",
+  "version": 1,
+  "name": "葦殻、渡しを守る",
+  "map_image": "strategy/world.png",
+  "start": {
+    "year": 1,
+    "month": 6
+  },
+  "bases": [
+    {
+      "id": "reed_watch",
+      "name": "葦原の渡し場",
+      "x": 545,
+      "y": 545,
+      "kind": "town",
+      "region": "center",
+      "income": 120,
+      "tags": [],
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "owner": "blue"
+    },
+    {
+      "id": "shoal_watch",
+      "name": "霧の浅瀬",
+      "x": 910,
+      "y": 535,
+      "kind": "town",
+      "region": "center",
+      "income": 100,
+      "tags": [],
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "owner": "red"
+    }
+  ],
+  "roads": [
+    [
+      "reed_watch",
+      "shoal_watch"
+    ]
+  ],
+  "factions": [
+    {
+      "id": "blue",
+      "name": "渡しの見回り隊",
+      "color": "#5298a0",
+      "initiative": 95,
+      "money": 500,
+      "player": true,
+      "capital": "reed_watch"
+    },
+    {
+      "id": "red",
+      "name": "浅瀬の見張り隊",
+      "color": "#ad6660",
+      "initiative": 60,
+      "money": 450,
+      "capital": "shoal_watch"
+    }
+  ],
+  "persons": [
+    {
+      "id": "reed_shell",
+      "name": "葦殻",
+      "faction": "blue",
+      "base": "reed_watch",
+      "leader": "reed_guardian",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "skills": [],
+      "cost": 0,
+      "leader_motion": "res://library/共通/motions/original_marsh_guardian/motion.json"
+    },
+    {
+      "id": "shoal_lookout",
+      "name": "浅瀬の見張り",
+      "faction": "red",
+      "base": "shoal_watch",
+      "leader": "marsh_lookout",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    }
+  ],
+  "unit_defs": {
+    "reed_guardian": {
+      "name": "湿地の番獣",
+      "hp": 180,
+      "atk": 26,
+      "def": 8,
+      "range": 1.4,
+      "ranged": false,
+      "cooldown": 1.2,
+      "speed": 1.1,
+      "move": "foot",
+      "radius": 0.68,
+      "chip": {
+        "w": 32,
+        "h": 32,
+        "foot_x": 16,
+        "foot_y": 30,
+        "image": "res://assets/chips/soldier_%d.png"
+      }
+    },
+    "marsh_lookout": {
+      "name": "浅瀬の見張り",
+      "hp": 70,
+      "atk": 11,
+      "def": 4,
+      "range": 0.4,
+      "ranged": false,
+      "cooldown": 1,
+      "speed": 0.6,
+      "move": "foot",
+      "radius": 0.5,
+      "chip": {
+        "w": 32,
+        "h": 32,
+        "foot_x": 16,
+        "foot_y": 30,
+        "image": "res://assets/chips/soldier_%d.png"
+      }
+    }
+  },
+  "intro_events": {
+    "blue": "reed_intro"
+  },
+  "events": [
+    {
+      "id": "reed_intro",
+      "name": "葦殻の灯",
+      "start": "watch",
+      "nodes": [
+        {
+          "id": "watch",
+          "kind": "shot",
+          "title": "水辺で待つ葦殻",
+          "shot": {
+            "duration": 9,
+            "markers": [
+              {
+                "name": "ひと息目",
+                "time": 0
+              },
+              {
+                "name": "胴が上がる",
+                "time": 1
+              },
+              {
+                "name": "二巡目",
+                "time": 4
+              },
+              {
+                "name": "三巡目",
+                "time": 8
+              }
+            ],
+            "tracks": [
+              {
+                "id": "前を向く",
+                "kind": "portrait",
+                "start": 0,
+                "end": 9,
+                "source": "res://library/共通/motions/original_marsh_guardian/motion.json",
+                "properties": {
+                  "clip": "idle",
+                  "facing": "near",
+                  "x": 600,
+                  "y": 810,
+                  "scale": 4.7
+                }
+              },
+              {
+                "id": "背を向ける",
+                "kind": "portrait",
+                "start": 0,
+                "end": 9,
+                "source": "res://library/共通/motions/original_marsh_guardian/motion.json",
+                "properties": {
+                  "clip": "idle",
+                  "facing": "far",
+                  "x": 1320,
+                  "y": 810,
+                  "scale": 4.7
+                }
+              },
+              {
+                "id": "紹介",
+                "kind": "caption",
+                "start": 0,
+                "end": 9,
+                "properties": {
+                  "text": "湿地の番獣　葦殻",
+                  "x": 960,
+                  "y": 230
+                }
+              },
+              {
+                "id": "手前の表示",
+                "kind": "caption",
+                "start": 0,
+                "end": 9,
+                "properties": {
+                  "text": "手前向き",
+                  "x": 600,
+                  "y": 325
+                }
+              },
+              {
+                "id": "奥の表示",
+                "kind": "caption",
+                "start": 0,
+                "end": 9,
+                "properties": {
+                  "text": "奥向き",
+                  "x": 1320,
+                  "y": 325
+                }
+              }
+            ]
+          },
+          "next": "word"
+        },
+        {
+          "id": "word",
+          "kind": "dialogue",
+          "title": "渡し場の合図",
+          "speaker": "渡し守",
+          "text": "葦殻が灯を掲げた。霧が薄いうちに浅瀬へ出よう。",
+          "next": "skirmish"
+        },
+        {
+          "id": "skirmish",
+          "kind": "battle",
+          "title": "霧の浅瀬へ",
+          "base": "shoal_watch",
+          "text": "渡し場で葦殻を選び、霧の浅瀬へ出撃してください。",
+          "win": "clear",
+          "lose": "retreat"
+        },
+        {
+          "id": "clear",
+          "kind": "end",
+          "title": "浅瀬を渡る",
+          "text": "葦殻の灯が、浅瀬を渡る船を導いた。"
+        },
+        {
+          "id": "retreat",
+          "kind": "end",
+          "title": "渡し場に戻る",
+          "text": "葦殻は灯を持ち直し、岸で霧が晴れるのを待った。"
+        }
+      ]
+    }
+  ]
+}
