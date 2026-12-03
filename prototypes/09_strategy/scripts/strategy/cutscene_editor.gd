@@ -9,7 +9,7 @@ const Waveform := preload("cutscene_waveform.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
 const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"不透明度", "scale":"大きさ",
-	"rotation":"角度", "size":"粒の直径（px）", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "volume":"音量", "strength":"白黒の強さ（%）", "silhouette":"影絵の強さ（%）"}
+	"rotation":"角度", "size":"粒の直径（px）", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "mouth":"口の形", "volume":"音量", "strength":"白黒の強さ（%）", "silhouette":"影絵の強さ（%）"}
 
 var shot := {}
 var time := 0.0
@@ -735,11 +735,14 @@ func _pick(title: String, items: Dictionary, value: String, callback: Callable) 
 
 func _value(title: String, value: Variant, callback: Callable) -> void:
 	if value is String:
-		if channel == "expression":
-			var options: Dictionary = _canvas.expression_options(String(_current().source))
+		if channel in ["expression", "mouth"]:
+			var source := String(_current().source)
+			var options: Dictionary = _canvas.mouth_options(source) if channel == "mouth" else _canvas.expression_options(source)
 			if not options.has(value):
 				options[value] = value + "（素材にありません）"
-			_pick(title, options, value, callback)
+			var selector := _pick(title, options, value, callback)
+			if channel == "mouth":
+				selector.name = "PortraitMouth" + ("KeyValue" if title == "キーの値" else "BaseValue")
 		elif channel == "color":
 			_label(title)
 			var color := ColorPickerButton.new()
