@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Keyframes := preload("res://scripts/keyframes.gd")
+const ParticleCollision := preload("cutscene_particle_collision.gd")
 const REGION_GRAYSCALE := "region_grayscale"
 const REGION_DISTORTION := "region_distortion"
 const REGION_GLOW := "region_glow"
@@ -131,8 +132,11 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 				return "発光のトラックは、一つの場面に%d本まで使えます。" % GLOW_MAX_TRACKS
 			if not track.get("enabled", true) is bool or not _valid_stage_rect(track.get("region")):
 				return "トラック「%s」の発光範囲を確認してください。" % track.id
-		if kind == PARTICLE and not _valid_emitter(track.get("emitter")):
-			return "トラック「%s」の粒子の設定を確認してください。" % track.id
+		if kind == PARTICLE:
+			if not _valid_emitter(track.get("emitter")):
+				return "トラック「%s」の粒子の設定を確認してください。" % track.id
+			if not ParticleCollision.valid(track.emitter.get("colliders", [])):
+				return "トラック「%s」の粒子の衝突形状・座標・反応を確認してください。" % track.id
 		if kind == COMPOSITION:
 			var problem := _composition_problem(track, depth, count)
 			if not problem.is_empty():
@@ -383,7 +387,11 @@ static func particle_points(frame: Dictionary) -> PackedVector3Array:
 	var key_x: Array = keys.get("x", [])
 	var key_y: Array = keys.get("y", [])
 	var origin := Vector2(base.get("x", CHANNELS.particle.x), base.get("y", CHANNELS.particle.y))
-	var gravity := Vector2.DOWN * float(emitter.gravity) * 0.5
+	var acceleration := Vector2.DOWN * float(emitter.gravity)
+	var gravity := acceleration * 0.5
+	var speed := float(emitter.speed)
+	var segments := ParticleCollision.prepare(emitter.get("colliders", []))
+	var live := 0
 	var direction := deg_to_rad(float(emitter.angle)) - PI * 0.5
 	var spread := deg_to_rad(float(emitter.spread))
 	var opacity := clampf(float(pose.opacity), 0.0, 1.0)
@@ -396,8 +404,18 @@ static func particle_points(frame: Dictionary) -> PackedVector3Array:
 			position.x = Keyframes.sample(key_x, birth)
 		if not key_y.is_empty():
 			position.y = Keyframes.sample(key_y, birth)
-		position += Vector2.from_angle(angle) * (float(emitter.speed) * elapsed) + gravity * (elapsed * elapsed)
-		points[i - first] = Vector3(position.x, position.y, opacity * (1.0 - elapsed / lifetime))
+		if segments.is_empty():
+			position += Vector2.from_angle(angle) * (speed * elapsed) + gravity * (elapsed * elapsed)
+		else:
+			var resolved: Variant = ParticleCollision.position(position,
+				Vector2.from_angle(angle) * speed, acceleration, elapsed, segments)
+			if resolved == null:
+				continue
+			position = resolved
+		points[live] = Vector3(position.x, position.y, opacity * (1.0 - elapsed / lifetime))
+		live += 1
+	if live < points.size():
+		points.resize(live)
 	return points
 
 
