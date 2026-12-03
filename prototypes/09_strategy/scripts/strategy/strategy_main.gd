@@ -508,6 +508,7 @@ func on_map_click(pos: Vector2, button: int) -> void:
 				if at["defenders"].is_empty():
 					core.apply_battle(at, {"winner": "attack", "survivors": {}})
 					selected_base = hit
+					_record_story_battle(hit, true)
 				else:
 					_open_battle_dialog(at, "attack")
 			mode = ""
@@ -878,10 +879,8 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 	var pf: String = core.player_faction()
 	var player_att: bool = at["attacker"] == pf
 	var won: bool = (String(res["winner"]) == "attack") == player_att
-	if core.story.get("waiting", false) and core.story.get("base") == at["to"] and \
-			(pf == at["attacker"] or pf == at["defender"]):
-		# 結果の窓を閉じる前に保存しても、勝敗を物語へ渡せるようにする。
-		core.story["battle_won"] = won
+	if pf == at["attacker"] or pf == at["defender"]:
+		_record_story_battle(at["to"], won)
 	if won:
 		Audio.stinger("fanfare", {"sync": "beat"})
 	var vb := _open_dialog(("勝利！" if won else "敗北……") + "　%s の戦い" % core.bases[at["to"]]["name"], 760)
@@ -894,6 +893,12 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 	_label(vb, "%s の持ち主：%s" % [core.bases[at["to"]]["name"], core.faction_name(String(core.bases[at["to"]]["owner"]))], 20, Color(1, 0.9, 0.6))
 	selected_base = at["to"] if String(core.bases[at["to"]]["owner"]) == pf else at["from"] if core.bases[at["from"]]["owner"] == pf else selected_base
 	_finish_dialog(vb)
+
+
+# 出撃待ちの物語へ渡す勝敗を保存に残す。戦闘画面を開かない占領も同じように進める。
+func _record_story_battle(target: String, won: bool) -> void:
+	if core.story.get("waiting", false) and core.story.get("base") == target:
+		core.story["battle_won"] = won
 
 
 func _open_game_over() -> void:
