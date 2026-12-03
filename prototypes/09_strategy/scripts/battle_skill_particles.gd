@@ -1,9 +1,13 @@
-# 技の確定した発射・命中だけを読む。粒子は戦闘の状態と乱数に触れない。
+# 技の確定した発射・設置・命中だけを読む。粒子は戦闘の状態と乱数に触れない。
 extends Node2D
 
 const Skill := preload("res://scripts/combat_skill.gd")
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
+enum Mode { BEAM, PROJECTILE, GROUND }
+
+const SETTINGS := ["beam_particles", "projectile_particles", "ground_particles"]
 const LAUNCH_STRIDE := 6
+const GROUND_STRIDE := 7
 const EVENT_STRIDE := 5
 const HIT_EVENT := 0
 const IMPACT_ONLY := 4
@@ -12,26 +16,31 @@ var plays: Array[Dictionary] = []
 var _view
 var _project_launch: Callable
 var _shots := {}
-var _uses_projectiles := false
-var _has_launch := false
+var _mode := Mode.BEAM
+var _start_phase := "launch"
+var _has_start := false
 var _has_hit := false
 var _last_tick := -1
 var _display_time := 0.0
 var _texture: GradientTexture2D
 
 
-func configure(view, project_launch: Callable, uses_projectiles := false) -> void:
+func configure(view, project_launch: Callable, mode := Mode.BEAM) -> void:
 	_view = view
 	_project_launch = project_launch
-	_uses_projectiles = uses_projectiles
-	var field := "projectile_particles" if _uses_projectiles else "beam_particles"
+	_mode = mode
+	var field: String = SETTINGS[mode]
+	var phases_for_mode := Skill.GROUND_PARTICLE_PHASES if mode == Mode.GROUND else Skill.PARTICLE_PHASES
+	_start_phase = "place" if mode == Mode.GROUND else "launch"
 	for type_index in view.sim.types.size():
 		var type: Dictionary = view.sim.types[type_index]
+		if mode == Mode.GROUND and not type.has("ground_field"):
+			continue
 		var settings: Variant = type.get(field)
 		if not settings is Dictionary:
 			continue
 		var phases := {}
-		for phase: String in Skill.PARTICLE_PHASES:
+		for phase: String in phases_for_mode:
 			if not settings.has(phase) or not Skill.particle_problem(settings[phase]).is_empty():
 				continue
 			var preset: Dictionary = settings[phase]
@@ -43,40 +52,47 @@ func configure(view, project_launch: Callable, uses_projectiles := false) -> voi
 			phases[phase] = {"duration": preset.span, "tracks": [track]}
 		if not phases.is_empty():
 			_shots[type_index] = phases
-			_has_launch = _has_launch or phases.has("launch")
+			_has_start = _has_start or phases.has(_start_phase)
 			_has_hit = _has_hit or phases.has("hit")
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	_texture = _particle_texture()
 
 
-# 有効な発射粒子があるときだけ戦闘側の発射通知を読む。
-func wants_launch_notifications() -> bool:
-	return _has_launch
+# 有効な発射・設置の粒子があるときだけ、対応する通知を読む。
+func wants_start_notifications() -> bool:
+	return _has_start
 
 
-# 光線は同じ刻みで照合し、遅れて着弾する弾は発射の刻みと独立して命中を受け取る。
-func on_step(launches: PackedFloat32Array) -> void:
+# 光線は同じ刻みで照合し、弾と地面の技は開始の刻みと独立して命中を受け取る。
+func on_step(starts: PackedFloat32Array) -> void:
 	var tick: int = _view.sim.tick
 	if tick == _last_tick:
 		return
 	_last_tick = tick
-	if launches.is_empty() and not (_uses_projectiles and _has_hit):
+	var separate_hit := _mode != Mode.BEAM and _has_hit
+	if starts.is_empty() and not separate_hit:
 		return
+	var ground := _mode == Mode.GROUND
+	var stride := GROUND_STRIDE if ground else LAUNCH_STRIDE
 	var hit_sources := {}
-	for index in range(0, launches.size(), LAUNCH_STRIDE):
-		var source := int(launches[index])
+	for index in range(0, starts.size(), stride):
+		# 経過がゼロになるのは、地面の技が戦闘側で成立した刻みだけ。
+		if ground and starts[index + 4] != 0.0:
+			continue
+		var source := int(starts[index])
 		if source < 0 or source >= _view.sim.n:
 			continue
 		var type: int = _view.sim.utype[source]
 		var shots: Dictionary = _shots.get(type, {})
-		if shots.has("launch"):
-			var coordinate := index + (2 if _uses_projectiles else 1)
-			var origin := Vector2(launches[coordinate], launches[coordinate + 1])
-			var anchor: Vector2 = _project_launch.call(origin, source) if _uses_projectiles else _project_launch.call(origin)
-			_play("launch", shots.launch, source, -1, anchor)
-		if not _uses_projectiles and shots.has("hit"):
+		if shots.has(_start_phase):
+			var projectile := _mode == Mode.PROJECTILE
+			var coordinate := index + (2 if projectile else 1)
+			var origin := Vector2(starts[coordinate], starts[coordinate + 1])
+			var anchor: Vector2 = _project_launch.call(origin, source) if projectile else _project_launch.call(origin)
+			_play(_start_phase, shots[_start_phase], source, -1, anchor)
+		if _mode == Mode.BEAM and shots.has("hit"):
 			hit_sources[source] = shots.hit
-	if not hit_sources.is_empty() or (_uses_projectiles and _has_hit):
+	if not hit_sources.is_empty() or separate_hit:
 		var events: PackedFloat32Array = _view.sim.native.get_events()
 		for index in range(0, events.size(), EVENT_STRIDE):
 			if int(events[index]) != HIT_EVENT or (int(events[index + 3]) & IMPACT_ONLY) == 0:
@@ -86,7 +102,7 @@ func on_step(launches: PackedFloat32Array) -> void:
 			if source < 0 or source >= _view.sim.n or target < 0 or target >= _view.sim.n:
 				continue
 			var shot: Dictionary = hit_sources.get(source, {})
-			if _uses_projectiles:
+			if separate_hit:
 				var type: int = _view.sim.utype[source]
 				shot = _shots.get(type, {}).get("hit", {})
 			if not shot.is_empty():

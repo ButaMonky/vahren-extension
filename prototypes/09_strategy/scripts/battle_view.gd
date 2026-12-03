@@ -60,6 +60,7 @@ var _muzzle_layer: MuzzleLayer
 var _heal_layer: HealLayer
 var _area_burst_layer: AreaBurstLayer
 var _ground_field_layer: GroundFieldLayer
+var _ground_skill_particles: SkillParticles
 var _zone_layer: ZoneLayer
 const TerrainAmbient := preload("terrain_ambient.gd")
 var ambient_cells := TerrainAmbient.Cells.new()
@@ -704,6 +705,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_heal_layer = null
 	_area_burst_layer = null
 	_ground_field_layer = null
+	_ground_skill_particles = null
 	_sprites = null
 	renderer = SlopeRenderer.new()
 	renderer.setup(sim.map, ts, int(sim.rules["max_step"]))
@@ -808,6 +810,11 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		_ground_field_layer.view = self
 		_ground_field_layer.z_index = 3
 		add_child(_ground_field_layer)
+		if sim.types.any(func(type: Dictionary) -> bool: return type.has("ground_field") and type.get("ground_particles") is Dictionary and not type.ground_particles.is_empty()):
+			_ground_skill_particles = SkillParticles.new()
+			_ground_skill_particles.configure(self, _ground_field_layer._ground, SkillParticles.Mode.GROUND)
+			_ground_skill_particles.z_index = 4
+			add_child(_ground_skill_particles)
 	if sim.native.has_method("get_projectile_volleys") and sim.types.any(
 			func(type: Dictionary) -> bool: return type.has("projectile_volley")):
 		_volley_layer = VolleyLayer.new()
@@ -822,10 +829,10 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		add_child(_muzzle_layer)
 	if sim.types.any(func(type: Dictionary) -> bool: return type.get("projectile_particles") is Dictionary and not type.projectile_particles.is_empty()):
 		_projectile_particles = SkillParticles.new()
-		_projectile_particles.configure(self, project_foot, true)
+		_projectile_particles.configure(self, project_foot, SkillParticles.Mode.PROJECTILE)
 		_projectile_particles.z_index = 4
 		add_child(_projectile_particles)
-		if _projectile_particles.wants_launch_notifications():
+		if _projectile_particles.wants_start_notifications():
 			_projectile_particle_launches = sim.native.has_method("supports_projectile_particle_launches")
 			if not _projectile_particle_launches:
 				push_warning("弾の発射に粒子を表示するには、戦闘用ライブラリの再ビルドが必要です。")
@@ -1847,6 +1854,12 @@ func on_step() -> void:
 			_muzzle_layer.on_step(launches)
 		if _projectile_particles != null:
 			_projectile_particles.on_step(launches if _projectile_particle_launches else PackedFloat32Array())
+	if _ground_skill_particles != null:
+		var fields := PackedFloat32Array()
+		if _ground_skill_particles.wants_start_notifications():
+			_ground_field_layer.refresh()
+			fields = _ground_field_layer.fields
+		_ground_skill_particles.on_step(fields)
 
 
 # コマが切り替わった時だけ、物を既存の奥行き順に並べ直す。最終コマは再生終了後も ob_key が選ぶ。
@@ -1898,6 +1911,8 @@ func advance(delta: float) -> void:
 		_beam_particles.advance(delta)
 	if _projectile_particles != null:
 		_projectile_particles.advance(delta)
+	if _ground_skill_particles != null:
+		_ground_skill_particles.advance(delta)
 	if _ricochet_layer != null:
 		_ricochet_layer.refresh()
 	if _chain_layer != null:

@@ -16,6 +16,7 @@ const MUZZLE_OFFSET_MAX := 128.0
 const BEAM_WIDTH_MAX := 8.0
 const BEAM_OFFSET_MAX := 4.0
 const PARTICLE_PHASES := {"launch": "発射の粒子", "hit": "命中の粒子"}
+const GROUND_PARTICLE_PHASES := {"place": "設置の粒子", "hit": "命中の粒子"}
 const ParticlePresets := preload("res://scripts/strategy/cutscene_particle_presets.gd")
 const VOLLEY_SHOT_COUNT_MAX := 8
 const VOLLEY_DEFAULT := {"windup": 0.35, "shot_count": 3, "shot_interval": 0.20, "recovery": 0.45}
@@ -166,6 +167,9 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	if value.has("projectile_particles") and (not supports_volley(String(value.get("kind", "")))
 			or not _valid_particles(value.projectile_particles)):
 		return false
+	if value.has("ground_particles") and (value.get("kind") != "ground_field"
+			or not _valid_particles(value.ground_particles, GROUND_PARTICLE_PHASES)):
+		return false
 	match value.get("kind"):
 		"homing_shot":
 			return _valid_projectile(value)
@@ -217,11 +221,11 @@ static func particle_problem(preset: Variant) -> String:
 	return ""
 
 
-static func _valid_particles(presets: Variant) -> bool:
+static func _valid_particles(presets: Variant, phases := PARTICLE_PHASES) -> bool:
 	if not presets is Dictionary:
 		return false
 	for phase: Variant in presets:
-		if not PARTICLE_PHASES.has(phase) or not particle_problem(presets[phase]).is_empty():
+		if not phases.has(phase) or not particle_problem(presets[phase]).is_empty():
 			return false
 	return true
 
@@ -269,6 +273,7 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	copy.erase("instant_beam")
 	copy.erase("beam_particles")
 	copy.erase("projectile_particles")
+	copy.erase("ground_particles")
 	copy.erase("record_projectile_launch")
 	copy.erase("ricochet_shot")
 	copy.erase("chain_shot")
@@ -316,6 +321,8 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 				circle["pulse_interval"] = float(skill.get("pulse_interval", PULSE_INTERVAL_DEFAULT))
 			copy["area_burst"] = circle
 		"ground_field":
+			if not skill.get("ground_particles", {}).is_empty():
+				copy["ground_particles"] = skill.ground_particles.duplicate(true)
 			copy["ground_field"] = {"radius": skill.radius, "duration": skill.duration,
 				"interval": skill.interval}
 		"ally_heal":
