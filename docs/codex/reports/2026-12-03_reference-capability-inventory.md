@@ -42,9 +42,22 @@
 | ギミックの自作画像を渡す | 送り手のライブラリがないプロジェクトへゲーム用地図と戦略作品を別々に移し、真上・斜め、コマの順を変えた後の通常戦闘、再出力と戦闘中の地図切替でコマ・色・足元を確認。[#349](https://github.com/ButaMonky/vahren-extension/pull/349) | 自作の別素材でも同じ経路を通せるよう、専用試験を維持する。 |
 | ボーンの接地と姿勢 | 接地のキーと前後コマ、左右の骨を組にして姿勢を写す操作、名前を付けた姿勢を別の動きへ貼る操作を確認。Undoと再読込を含む。[接地 #332](https://github.com/ButaMonky/vahren-extension/pull/332) [前後コマ #346](https://github.com/ButaMonky/vahren-extension/pull/346) [左右 #354](https://github.com/ButaMonky/vahren-extension/pull/354) [姿勢 #355](https://github.com/ButaMonky/vahren-extension/pull/355) | 名前を付けた姿勢を別の骨組みに移す機能。[Issue #246](https://github.com/ButaMonky/vahren-extension/issues/246) |
 | 絵に合わせたメッシュ | 頂点と面を編集して持ち運び、戦略・戦闘の演出と通常戦闘を確認。Windows版の実画面で4方向、半透明の共有辺、地形の遮蔽を比較。[#362](https://github.com/ButaMonky/vahren-extension/pull/362) | 骨の重みを筆で配る編集。[Issue #243](https://github.com/ButaMonky/vahren-extension/issues/243) |
-| 演出のキーと音 | 効果音・立ち絵・文字のキーと帯の編集、下見の消音と単独試聴、台詞中に音楽を下げる設定を確認。演出の音量は通常戦略・通常戦闘で確認。[キー #367](https://github.com/ButaMonky/vahren-extension/pull/367) [下見 #356](https://github.com/ButaMonky/vahren-extension/pull/356) [音量 #360](https://github.com/ButaMonky/vahren-extension/pull/360) | 音の左右への移動は別項目。[Issue #287](https://github.com/ButaMonky/vahren-extension/issues/287) |
-| 戦略作品の移動と二勢力 | 別フォルダーに出力した作品で二勢力それぞれの勝敗を通し、出撃前・戦闘結果からの保存再開と四つの結末を確認。[移した作品の試験](2026-12-03_portable-campaign-endings.md) | 戦闘途中の保存・再開は現在地を確認済み。[保存の点検](2026-12-03_battle-interim-save-review.md) |
+| 演出のキーと音 | 効果音・立ち絵・文字のキーと帯の編集、下見の消音と単独試聴、台詞中に音楽を下げる設定を確認。演出の音量は通常戦略・通常戦闘で確認。[キー #367](https://github.com/ButaMonky/vahren-extension/pull/367) [下見 #356](https://github.com/ButaMonky/vahren-extension/pull/356) [音量 #360](https://github.com/ButaMonky/vahren-extension/pull/360) | 音の左右の位置を時刻で変え、移した作品の通常戦略と通常戦闘で確認。[音の位置](2026-12-04_issue-287-cutscene-audio-pan.md) |
+| 戦略作品の移動と二勢力 | 別フォルダーに出力した作品で二勢力それぞれの勝敗を通し、出撃前・戦闘結果からの保存再開と四つの結末を確認。[移した作品の試験](2026-12-03_portable-campaign-endings.md) | 戦闘途中からの通常ロードは [Issue #442](https://github.com/ButaMonky/vahren-extension/issues/442) で追跡する。 |
 | 槍の踏み込み | 固定した狙いへの地上移動、段差・閉門・対象消失による中断。画面の下見、実戦と照合値7本を確認。[#392](2026-12-04_issue-388-lunge-strike.md) | 飛行する使い手はその場から突く。 |
 | 演出の小窓とマスク | 回転・移動・拡大縮小する入れ子を別環境に渡し、戦略と戦闘で再生。窓と一緒に動くマスクを確認。[#385](2026-12-04_TASK-283.md) | 複数の動画に相当する完成見本は引き続き制作中。 |
 | 拠点と道の編集履歴 | 実画面で拠点のドラッグ、削除時に消える道の復元、開始拠点を参照する人材の保護を確認。[#390](2026-12-04_issue-389-strategy-map-history.md) | 地図構造を対象とする履歴。 |
 | 勝敗別の演出と次章 | 同じ自作作品で戦闘の勝利・敗北からそれぞれの自作演出を再生し、別環境で保存から再開して次の章を確認。[#383](https://github.com/ButaMonky/vahren-extension/pull/383) | 作品の全勢力・全章を通す完成確認が残る。 |
+
+### 12月4日の制作と通常プレイの確認
+
+製品の基準は `b4ec0ad`。各試験は下の経路に対応する。一本の完成作品として全機能・全勢力・全章を通す受入は引き続き行う。
+
+| 経路 | 確認できたこと | 残る確認 |
+| --- | --- | --- |
+| 葦殻の動き | 自作の手前・奥、10本の骨、4秒の待機を作者画面でシーク。元素材を外した別環境の通常戦略演出と通常戦闘で2周期以上を確認。専用29件。[報告書](2026-12-04_issue-408-marsh-guardian-loop.md) | 動きに連動する複数の場面を一作品に通す。 |
+| カメラと音 | 固定した下見で注目点と画角を編集し、別環境の通常戦略・戦闘で人物と門への寄り、逆シーク、字幕・揺れ・音を確認。音は通常の再生で左右の周波数成分も測った。[カメラ](2026-12-04_issue-251-cutscene-camera-path.md) [音](2026-12-04_issue-287-cutscene-audio-pan.md) | 動くカメラと発光を重ねたときの負荷。[Issue #232](https://github.com/ButaMonky/vahren-extension/issues/232) |
+| 粒子を選ぶ | 火の粉・水しぶき・命中・強化を用途で探し、一回とループを下見。個人設定として保存し、別環境の通常戦闘で新旧の粒子の画素を確認。作者30件、通常戦闘6件。[報告書](2026-12-04_issue-425-particle-preset-browser.md) | 粒子を画面・カメラ・戦場に固定する指定と、戦場の壁や高低差で隠す処理。[固定 #262](https://github.com/ButaMonky/vahren-extension/issues/262) [遮蔽 #292](https://github.com/ButaMonky/vahren-extension/issues/292) |
+| 灯が呼ぶ水門 | 移設した一つの作品から灯守隊と見張り隊を選べる。見張り隊は通常野戦の勝敗から別々の結末へ進み、出撃待ち・結果・結末後にタイトルのロードを確認。作者が編集して再書き出しした作品でも、旧F5から背景・立ち絵・戦場・領有・経験値・章を復元した。[港の別勢力](2026-12-04_issue-417-harbor-east-campaign.md) [移設セーブ](2026-12-04_issue-431-portable-play-save-assets.md) [取り込み後の再確認](https://github.com/ButaMonky/vahren-extension/issues/417#issuecomment-7391145748) | 識別子のない旧形式を移すときは、保存時と同じ書き出し版が必要。 |
+| 戦闘の途中の復元 | 別の戦闘インスタンスに移動中の部隊、追尾弾、崩落した橋と足場、地面の変化、残る予約を戻し、次の刻みと切替までを確認。専用26件、照合値7本一致。[報告書](2026-12-04_issue-432-battle-checkpoint.md) | 洪水・耐久物・地図切替後の保存。[Issue #432](https://github.com/ButaMonky/vahren-extension/issues/432) 通常タイトルから再開する操作。[Issue #442](https://github.com/ButaMonky/vahren-extension/issues/442) |
+| 二画面の検査と描画 | 地図検査から真上と斜めで同じ場所を表示し、警告に対応する物を選ぶ。1920×1080、配置物3,000個の比較で、ドラッグから次の描画通知までの95%点は真上139.85→24.93 ms、斜め59.57→25.28 ms。[検査](2026-12-04_issue-419-map-check-split-focus.md) [描画](2026-12-04_issue-430-editor-split-object-pan.md) | 拡大して一部だけ表示する、より大きな地図での負荷。 |
