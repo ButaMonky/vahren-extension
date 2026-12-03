@@ -154,6 +154,7 @@ func _ready() -> void:
 	_button(bar, "背景画像…", _choose_background)
 	_button(bar, "勢力…", _open_factions)
 	_button(bar, "イベントを作る", _open_events)
+	_button(bar, "人材…", _open_people)
 	_button(bar, "人材の動き…", _open_person_motion)
 	_button(bar, "兵種と配属…", _open_unit_roster)
 	_button(bar, "技を作る…", _open_combat_skills)
@@ -451,6 +452,15 @@ func _confirm(title: String, callback: Callable) -> void:
 	dialog.canceled.connect(dialog.queue_free)
 	add_child(dialog)
 	dialog.popup_centered()
+
+
+# 作った人材を作品に反映した時だけ、シナリオを変更済みにする。
+func _open_people() -> void:
+	var window := preload("scenario_person_editor.gd").new()
+	window.document = doc
+	window.edited.connect(mark_dirty)
+	add_child(window)
+	window.popup_centered(Vector2i(730, 395))
 
 
 # この作品だけの兵種を作り、隊長と配下に別々に割り当てる。
