@@ -642,6 +642,42 @@ func _slider(label: String, lo: float, hi: float, step: float, value: float, app
 	_inspector.add_child(row)
 
 
+# 数値や素材の設定とは別に、置いた物ひとつにイベント用の名前を付ける。
+func _event_name_field(ob: Dictionary) -> void:
+	_inspector.add_child(editor.make_label("イベントで使う名前"))
+	var row := HBoxContainer.new()
+	var field := LineEdit.new()
+	field.name = "ObjectEventName"
+	field.text = String(ob.get("event_name", ""))
+	field.placeholder_text = "例：北の橋（空欄でも可）"
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	field.text_submitted.connect(_apply_event_name.bind(field, ob))
+	row.add_child(field)
+	var apply_button := Button.new()
+	apply_button.text = "適用"
+	apply_button.pressed.connect(func() -> void: _apply_event_name(field.text, field, ob))
+	row.add_child(apply_button)
+	_inspector.add_child(row)
+
+
+# 名前が重なるときは元の参照を保つ。空欄にすると名前を外す。
+func _apply_event_name(text: String, field: LineEdit, original: Dictionary) -> void:
+	var sel := _sel()
+	if sel.size() != 1 or not is_same(editor.map.objects[sel[0]], original):
+		return
+	var event_name := text.strip_edges()
+	field.text = event_name
+	var previous: String = original.get("event_name", "")
+	if event_name == previous:
+		return
+	if not event_name.is_empty():
+		for ob: Dictionary in editor.map.objects:
+			if not is_same(ob, original) and ob.get("event_name", "") == event_name:
+				editor._message("イベントで使う名前「%s」はすでに使われています" % event_name)
+				return
+	_after_op(Ops.set_value(editor, sel, "event_name", null if event_name.is_empty() else event_name, "物のイベント名"), sel)
+
+
 func _build_inspector() -> void:
 	for c in _inspector.get_children(): c.queue_free()
 	var sel := _sel()
@@ -650,6 +686,8 @@ func _build_inspector() -> void:
 	for k in sel: objs.append(editor.map.objects[k])
 	var first: Dictionary = objs[0]
 	_inspector.add_child(editor.make_label("選んだ物の性質（%d 個）" % objs.size()))
+	if objs.size() == 1:
+		_event_name_field(first)
 	var all_adjust := true
 	var any_dir := false
 	var any_team := false
@@ -1185,8 +1223,8 @@ func make_prefab(name: String, ground: bool) -> String:
 func _draw_prefab_preview(node: Node2D, surface) -> void:
 	var c: Vector2i = editor._hover
 	if prefab.clip == null or not editor.map.in_bounds(c): return
-	var obs: Array = prefab.placed_objects(editor, c)
-	for i in obs.size():
-		var ob: Dictionary = obs[i]
-		var index := placement_preview.index_for(editor, ob.id, int(ob.h), -1)
-		placement_preview.draw_site(editor, node, surface, ob, index, i == obs.size() - 1, false)
+	var plan: Array[Dictionary] = prefab.placement_plan(editor, c)
+	for i in plan.size():
+		var site := plan[i]
+		placement_preview.draw_site(editor, node, surface, site.object, {},
+			i == plan.size() - 1, false, site.reason, true)

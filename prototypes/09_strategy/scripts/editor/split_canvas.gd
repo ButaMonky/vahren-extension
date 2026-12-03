@@ -4,6 +4,9 @@ extends Control
 const MapBrush := preload("map_brush.gd")
 const TopView := preload("top_view.gd")
 const SHADER := preload("split_canvas.gdshader")
+const OBJECT_EDGE_DIRS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+const OBJECT_EDGE_CORNERS := [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.ONE, Vector2i.DOWN, Vector2i.ZERO]
+const OBJECT_EDGE_COLOR := Color("#e5e1c9")
 var editor
 var projection := "top"
 var map_center := Vector2.ZERO
@@ -13,6 +16,7 @@ var overlay_items := {}
 var _ground := MultiMeshInstance2D.new()
 var _auto_layer := preload("auto_objects_layer.gd").new()
 var _marks := Node2D.new()
+var _placed_objects := Node2D.new()
 var _batch := MultiMesh.new()
 var _runs:=MultiMesh.new()
 var _run_update:=-1
@@ -26,8 +30,9 @@ var _grid := false
 var _selected_texture: ImageTexture
 var _show_selection := false
 var _selection_bounds := Rect2i()
-var _objects_key := ""
-var _sorted_objects: Array = []
+var _objects_key := []
+var _outline_zoom := 0.0
+var _outline_points := PackedVector2Array()
 var _brush_key := []
 var _brush_paths: Array[PackedVector2Array] = []
 
@@ -45,6 +50,8 @@ func setup(ed, kind: String) -> void:
 	_ground.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	add_child(_ground)
 	add_child(_auto_layer)
+	add_child(_placed_objects)
+	_placed_objects.draw.connect(_draw_objects)
 	add_child(_marks)
 	_marks.draw.connect(_draw_marks)
 
@@ -175,8 +182,7 @@ func sync() -> void:
 	if _source != shared.height_texture:
 		_source = shared.height_texture
 		_material.set_shader_parameter("elevation",shared.height_texture)
-		_sorted_objects.clear()
-		_objects_key = ""
+		_objects_key.clear()
 		_ground.multimesh = _batch
 		_batch.mesh = shared.multimesh.mesh
 		_runs.mesh=_batch.mesh
@@ -203,6 +209,7 @@ func sync() -> void:
 	_ground.scale = Vector2.ONE*zoom_value
 	_ground.position = size*0.5-_world_center*zoom_value
 	_auto_layer.sync(editor.view, projection == "top", editor.TOP_CELL, editor.revision, _ground.position, zoom_value)
+	_sync_objects()
 	_area = _visible_cells()
 	var draw_slice := _area if projection == "iso" else Rect2i(0,0,1,1)
 	var compact:bool=projection=="iso" and editor.map.width*editor.map.height>=131072 and maxi(editor.map.width,editor.map.height)<=2048
@@ -326,9 +333,8 @@ func _rect_points(rect: Rect2i) -> PackedVector2Array:
 func _draw_marks() -> void:
 	if editor == null or editor.map == null or _source == null: return
 	overlay_items = {"brush":PackedVector2Array(),"selection":PackedVector2Array(),"line":PackedVector2Array(),"gradient":PackedVector2Array()}
-	_draw_objects()
 	_draw_markers()
-	if editor.mode == "object" and editor.tools[editor.tool_i].has_method("draw_projected_preview"):
+	if editor.mode in ["object", "region", "gimmick"] and editor.tools[editor.tool_i].has_method("draw_projected_preview"):
 		editor.tools[editor.tool_i].draw_projected_preview(_marks,self)
 	editor.precision.grid.draw(editor,_marks,self,editor.precision)
 	editor.precision.draw_marker(_marks,self)
@@ -369,31 +375,60 @@ func _draw_marks() -> void:
 	if editor._section.is_visible_in_tree(): _draw_section()
 
 
-# 物の絵と足元は斜め画面と同じ素材を使用。真上では占有範囲の外周を描く。
-func _draw_objects() -> void:
-	if map.objects.is_empty(): return
-	var key := str(editor.revision)+"/"+str(map.objects.size())
-	if key != _objects_key:
+# 物を地面と同じ座標系に一度描き、移動中は描画面の変換だけ更新する。
+func _sync_objects() -> void:
+	_placed_objects.position = _ground.position
+	_placed_objects.scale = _ground.scale
+	# ギミックの記録終了は、編集の番号を進めず元の高さへ戻す。
+	var recording := projection == "iso" and editor._recording != null
+	var key := [map.get_instance_id(), editor.revision, map.objects.size(), editor.view._atlas, recording]
+	var changed := key != _objects_key
+	if changed:
 		_objects_key = key
-		_sorted_objects = map.objects.duplicate()
-		_sorted_objects.sort_custom(func(a,b): return a.x+a.y+a.dx+a.dy < b.x+b.y+b.dx+b.dy)
-	var visible_area := _area.grow(8)
-	for ob in _sorted_objects:
-		var c := Vector2i(ob.x,ob.y)
-		if not visible_area.has_point(c): continue
-		if ob["def"].get("scenery", false): continue
 		if projection == "top":
-			var cells: Array[Vector2i] = map.object_cells(ob)
-			for cell in cells:
-				var points := _rect_points(Rect2i(cell,Vector2i.ONE))
-				for j in 4:
-					var step: Vector2i = [Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN,Vector2i.LEFT][j]
-					if not cells.has(cell+step): _marks.draw_line(points[j],points[j+1],Color("#e5e1c9"),1)
-		else:
-			var anchor: Array = ob["def"].get("anchor",[0.5,0.5])
-			var point := Vector2(ob.x+ob.dx+anchor[0],ob.y+ob.dy+anchor[1])
-			var pos := project(point,_height(point)+float(ob.get("base",0)))
-			editor.view.draw_projected_object(_marks, ob, pos, zoom_value)
+			_build_object_outlines()
+	# 真上の線幅はズームしても画面の1ピクセルに揃える。
+	if changed or (projection == "top" and _outline_zoom != zoom_value):
+		_outline_zoom = zoom_value
+		_placed_objects.queue_redraw()
+
+
+# 外周の線をまとめて保持し、隣に同じ物のマスがある辺を除く。
+func _build_object_outlines() -> void:
+	var points := PackedVector2Array()
+	for ob: Dictionary in map.objects:
+		if ob.def.get("scenery", false):
+			continue
+		var cells: Array[Vector2i] = map.object_cells(ob)
+		for cell: Vector2i in cells:
+			for edge in OBJECT_EDGE_DIRS.size():
+				if not cells.has(cell + OBJECT_EDGE_DIRS[edge]):
+					points.append(Vector2(cell + OBJECT_EDGE_CORNERS[edge]) * editor.TOP_CELL)
+					points.append(Vector2(cell + OBJECT_EDGE_CORNERS[edge + 1]) * editor.TOP_CELL)
+	_outline_points = points
+
+
+# 斜めでは元の足元、回転・倍率、素材と前後順を使い、画面端は親の切り抜きに任せる。
+func _draw_objects() -> void:
+	if editor == null or map == null or _objects_key.is_empty():
+		return
+	if projection == "top":
+		if not _outline_points.is_empty():
+			_placed_objects.draw_multiline(_outline_points, OBJECT_EDGE_COLOR, 1.0 / _outline_zoom)
+		return
+	var sorted: Array = map.objects.duplicate()
+	sorted.sort_custom(func(a, b): return editor.view.object_depth_order(a) < editor.view.object_depth_order(b))
+	for ob: Dictionary in sorted:
+		if ob.def.get("scenery", false):
+			continue
+		var anchor: Array = ob.def.get("anchor", [0.5, 0.5])
+		var posed := ob.has("prefab_pose")
+		var point: Vector2 = map.object_plane_anchor(ob) if posed else Vector2(
+			ob.x + ob.dx + anchor[0], ob.y + ob.dy + anchor[1])
+		var elevation := _height(point) + float(ob.get("base", 0))
+		if posed:
+			elevation = editor.view.renderer.ground_at(point.x, point.y) + float(ob.get("base", 0)) + map.object_lift(ob)
+		editor.view.draw_projected_object(_placed_objects, ob, _world(point, elevation), 1.0)
 
 
 # 選択していない画面の筆先は水色にする。左右で同じ実効サイズと対称位置を表示する。

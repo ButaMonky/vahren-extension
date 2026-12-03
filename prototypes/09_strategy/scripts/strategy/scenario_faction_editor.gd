@@ -1,0 +1,166 @@
+# 作品に勢力を足し、自分の拠点の中から本拠地を選ぶ。
+extends AcceptDialog
+
+signal edited
+
+var document
+var _active := 0
+var _list: OptionButton
+var _name_field: LineEdit
+var _color: ColorPickerButton
+var _capital: OptionButton
+var _remove: Button
+var _notice: Label
+
+
+func _ready() -> void:
+	title = "勢力"
+	ok_button_text = "閉じる"
+	confirmed.connect(queue_free)
+	canceled.connect(queue_free)
+	var layout := VBoxContainer.new()
+	layout.custom_minimum_size.x = 420
+	add_child(layout)
+	var row := HBoxContainer.new()
+	layout.add_child(row)
+	_list = OptionButton.new()
+	_list.name = "StrategyFactionList"
+	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_list.item_selected.connect(_select_faction)
+	row.add_child(_list)
+	_button(row, "勢力を足す", _add_faction)
+	_remove = _button(row, "外す", _request_remove)
+	_label(layout, "名前")
+	_name_field = LineEdit.new()
+	_name_field.name = "StrategyFactionName"
+	_name_field.text_changed.connect(_rename)
+	layout.add_child(_name_field)
+	row = HBoxContainer.new()
+	layout.add_child(row)
+	_label(row, "地図で使う色")
+	_color = ColorPickerButton.new()
+	_color.edit_alpha = false
+	_color.custom_minimum_size.x = 74
+	_color.color_changed.connect(_change_color)
+	row.add_child(_color)
+	_label(layout, "本拠地")
+	_capital = OptionButton.new()
+	_capital.name = "StrategyFactionCapital"
+	_capital.item_selected.connect(_choose_capital)
+	layout.add_child(_capital)
+	_notice = _label(layout, "")
+	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_refresh()
+
+
+# 勢力の名前と、選んだ勢力が持っている拠点を表示する。
+func _refresh() -> void:
+	_list.clear()
+	for faction: Dictionary in document.data.factions:
+		_list.add_item(faction.name)
+	_select_faction(clampi(_active, 0, document.data.factions.size() - 1) if _list.item_count > 0 else -1)
+
+
+func _select_faction(index: int) -> void:
+	_active = index
+	_list.select(index)
+	var faction := _faction()
+	var editable := not faction.is_empty()
+	_name_field.editable = editable
+	_remove.disabled = not editable
+	_color.disabled = not editable
+	_capital.disabled = not editable
+	_name_field.text = faction.get("name", "")
+	_color.color = Color(String(faction.get("color", "#4877c9")))
+	_capital.clear()
+	_capital.add_item("指定なし")
+	_capital.set_item_metadata(0, "")
+	_capital.select(0)
+	if not editable:
+		_notice.text = "最初の勢力を足してください。"
+		return
+	for base: Dictionary in document.data.bases:
+		if base.get("owner", "") == faction.id:
+			_capital.add_item("%s（%s）" % [base.name, base.id])
+			var i := _capital.item_count - 1
+			_capital.set_item_metadata(i, base.id)
+			if base.id == faction.get("capital", ""):
+				_capital.select(i)
+	_notice.text = "拠点の「持ち主」でこの勢力を選ぶと、本拠地の候補に出ます。" if _capital.item_count == 1 else ""
+
+
+func _faction() -> Dictionary:
+	return document.data.factions[_active] if _active >= 0 else {}
+
+
+func _add_faction() -> void:
+	_active = document.add_faction()
+	_refresh()
+	_name_field.grab_focus()
+	_name_field.select_all()
+	edited.emit()
+
+
+func _rename(value: String) -> void:
+	var faction := _faction()
+	if faction.is_empty():
+		return
+	var label := value.strip_edges()
+	if label.is_empty():
+		_notice.text = "勢力の名前を入力してください。"
+		return
+	faction.name = label
+	_list.set_item_text(_active, label)
+	_notice.text = ""
+	edited.emit()
+
+
+func _change_color(value: Color) -> void:
+	var faction := _faction()
+	if faction.is_empty():
+		return
+	faction.color = "#" + value.to_html(false)
+	edited.emit()
+
+
+func _choose_capital(choice: int) -> void:
+	var faction := _faction()
+	if faction.is_empty():
+		return
+	faction.capital = _capital.get_item_metadata(choice)
+	edited.emit()
+
+
+# 拠点・人材・開始イベントから使われている勢力は外せない。
+func _request_remove() -> void:
+	var faction := _faction()
+	if faction.is_empty():
+		return
+	var warning := ConfirmationDialog.new()
+	warning.dialog_text = "「%s」を作品から外しますか？" % faction.name
+	warning.confirmed.connect(func():
+		if document.remove_faction(faction.id):
+			_refresh()
+			edited.emit()
+		else:
+			_notice.text = "拠点・人材・開始イベントで使われている勢力は外せません。"
+		warning.queue_free())
+	warning.canceled.connect(warning.queue_free)
+	add_child(warning)
+	warning.popup_centered()
+
+
+func _button(parent: Container, text: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.custom_minimum_size.y = 32
+	button.pressed.connect(action)
+	parent.add_child(button)
+	return button
+
+
+func _label(parent: Container, text: String) -> Label:
+	var label := Label.new()
+	label.text = text
+	parent.add_child(label)
+	return label

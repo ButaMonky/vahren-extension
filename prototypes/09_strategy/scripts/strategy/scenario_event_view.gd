@@ -1,0 +1,152 @@
+# 再生する場面と、プレイヤーの操作を待つ場面を同じ演出画面で渡す。
+extends Control
+
+signal changed(state: Dictionary)
+signal finished
+signal battle_requested(base: String)
+
+const Flow := preload("scenario_event.gd")
+const Canvas := preload("cutscene_canvas.gd")
+const Composition := preload("cutscene_composition.gd")
+
+var flow := Flow.new()
+var preview := false
+var project: Dictionary = {}
+var _document := {}
+var _canvas: Control
+var _footer: VBoxContainer
+var _footer_margin: MarginContainer
+var _clock := 0.0
+var _shot_active := false
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	_canvas = Canvas.new()
+	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_canvas)
+	_footer_margin = MarginContainer.new()
+	add_child(_footer_margin)
+	_layout_footer(false)
+	for side in ["left", "right", "top", "bottom"]:
+		_footer_margin.add_theme_constant_override("margin_" + side, 22)
+	var plate := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.07, 0.10, 0.15, 0.94)
+	for side in ["left", "right", "top", "bottom"]:
+		style.set("content_margin_" + side, 12.0)
+	plate.add_theme_stylebox_override("panel", style)
+	_footer_margin.add_child(plate)
+	_footer = VBoxContainer.new()
+	plate.add_child(_footer)
+	set_process(false)
+
+
+func begin(document: Dictionary, facts: Dictionary, previous := {}) -> bool:
+	_document = document
+	var ok := flow.resume(document, previous) if not previous.is_empty() else flow.start(document, facts)
+	_show_current()
+	return ok
+
+
+func _process(delta: float) -> void:
+	if not _shot_active:
+		return
+	var length := float(flow.current().shot.duration)
+	_clock = minf(_clock + delta, length)
+	_canvas.seek(_clock, _clock < length)
+	if _clock >= length:
+		_advance()
+
+
+func _advance() -> void:
+	flow.next()
+	_show_current()
+
+
+func _show_current() -> void:
+	var node := flow.current()
+	var was_playing := _shot_active
+	_shot_active = false
+	set_process(false)
+	if was_playing:
+		_canvas.seek(_clock)
+	for child in _footer.get_children():
+		_footer.remove_child(child)
+		child.queue_free()
+	_layout_footer(false)
+	changed.emit({"event": _document.get("id", ""), "node": flow.current_id, "context": flow.context.duplicate(true)})
+	if not flow.problem.is_empty():
+		_text(flow.problem)
+		_button("閉じる", func(): finished.emit())
+		return
+	match node.get("kind", ""):
+		"shot":
+			var owner := project if not project.is_empty() else {"events": [_document]}
+			var origin := {"event": _document.get("id", ""), "node": node.id}
+			var resolved := Composition.resolve(node.shot, owner, origin)
+			if not resolved.problem.is_empty():
+				_text(resolved.problem)
+				_button("次へ", _advance)
+				return
+			_canvas.present(resolved.shot)
+			_layout_footer(true)
+			_clock = 0.0
+			_shot_active = true
+			set_process(true)
+			_button("次へ", _advance)
+		"dialogue":
+			_text(String(node.get("speaker", "")), 23)
+			_text(node.text)
+			_button("次へ", _advance)
+		"choice":
+			_text(node.text)
+			for index in node.options.size():
+				_button(node.options[index].label, func():
+					flow.choose(index)
+					_show_current())
+		"battle":
+			_text(String(node.get("text", "戦略地図に戻り、指定された拠点へ出撃してください。")))
+			if preview:
+				_button("勝利した場合", resolve_battle.bind(true))
+				_button("敗北した場合", resolve_battle.bind(false))
+			else:
+				_button("戦略地図へ", func(): battle_requested.emit(node.base))
+		"end":
+			_text(node.get("text", ""))
+			_button("閉じる", func(): finished.emit())
+		_:
+			finished.emit()
+
+
+# 演出中は「次へ」だけを右下に置き、舞台の字幕と重なる幅を減らす。
+func _layout_footer(shot_only: bool) -> void:
+	_footer_margin.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT if shot_only else Control.PRESET_BOTTOM_WIDE)
+	_footer_margin.offset_left = -174.0 if shot_only else 0.0
+	_footer_margin.offset_top = -108.0 if shot_only else -240.0
+	_footer_margin.offset_right = 0.0
+	_footer_margin.offset_bottom = 0.0
+
+
+func resolve_battle(won: bool) -> void:
+	flow.resolve_battle(won)
+	_show_current()
+
+
+func _text(value: String, font_size := 20) -> void:
+	if value.is_empty():
+		return
+	var label := Label.new()
+	label.text = value
+	label.add_theme_font_size_override("font_size", font_size)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_footer.add_child(label)
+
+
+func _button(title: String, callback: Callable) -> void:
+	var b := Button.new()
+	b.text = title
+	b.custom_minimum_size.y = 36
+	b.pressed.connect(callback)
+	_footer.add_child(b)

@@ -46,20 +46,39 @@ float quantize(float c) {
 }
 
 uniform sampler2D depth_tex : filter_nearest;
+uniform sampler2D motion_uv_tex : filter_nearest, repeat_disable;
 uniform vec4 ghost0 : source_color = vec4(0.6, 0.75, 1.0, 1.0);
 uniform vec4 ghost1 : source_color = vec4(1.0, 0.7, 0.65, 1.0);
 
 varying vec2 world_pos;
 varying vec4 info;
 varying vec2 atlas_uv;
+varying float corner_triangle;
 
 void vertex() {
-	atlas_uv = INSTANCE_CUSTOM.xy + UV * INSTANCE_CUSTOM.zw;
+	if (INSTANCE_CUSTOM.z < 0.0 && INSTANCE_CUSTOM.w < 0.0) {
+		// 右下を右上へ畳み、残る1枚を実際の三角形としてラスタライズする。
+		if (UV.x > 0.5 && UV.y > 0.5) VERTEX = vec2(1.0, 0.0);
+		ivec2 texel = ivec2(int(INSTANCE_CUSTOM.x) * 2, int(INSTANCE_CUSTOM.y));
+		vec4 ab = texelFetch(motion_uv_tex, texel, 0);
+		vec2 c = texelFetch(motion_uv_tex, texel + ivec2(1, 0), 0).xy;
+		atlas_uv = ab.xy * (1.0 - VERTEX.x - VERTEX.y) + ab.zw * VERTEX.x + c * VERTEX.y;
+		corner_triangle = 0.0;
+	} else {
+		atlas_uv = INSTANCE_CUSTOM.xy + UV * abs(INSTANCE_CUSTOM.zw);
+		corner_triangle = INSTANCE_CUSTOM.z < 0.0 ? 1.0 : (INSTANCE_CUSTOM.w < 0.0 ? -1.0 : 0.0);
+	}
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy;
 	info = COLOR;
 }
 
 void fragment() {
+	// 対角線を画面上の距離でわずかに寄せ、左右反転時も境界を片方だけが受け持つ。
+	if (abs(corner_triangle) > 0.5) {
+		float side = UV.y - UV.x;
+		float edge = 0.01 * fwidth(side);
+		if ((corner_triangle > 0.0 && side > edge) || (corner_triangle < 0.0 && side <= edge)) discard;
+	}
 	float depth = floor(info.r * 255.0 + 0.5) + info.g;
 	float code = floor(info.b * 16.0);
 	float kind = floor(code / 4.0);

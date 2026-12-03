@@ -7,6 +7,22 @@
 #   move_types(生のJSON)   → 動き方の名前 → 定義（name / fly / max_step / tags）
 extends RefCounted
 
+# 効果を編集する二つの画面で使う表示名、範囲、刻み。
+const ID_RULE := "^[a-z][a-z0-9_]*$"
+const NUMBERS := {
+	"max_stacks": ["重なりの上限", 1, 99, 1],
+	"duration_sec": ["続く秒（0 = かかっている間だけ）", 0, 3600, 0.1],
+	"period_sec": ["間隔（秒）", 0.1, 60, 0.1],
+	"hp_per_period": ["間隔ごとの体力（1重あたり。負 = ダメージ）", -9999, 9999, 0.5],
+	"speed_mul": ["速さの倍率", 0, 10, 0.05],
+	"atk_mul": ["攻撃の倍率", 0, 10, 0.05],
+	"cooldown_mul": ["攻撃の間隔の倍率", 0, 10, 0.05],
+	"def_add": ["守りに足す", -999, 999, 0.5],
+	"range_add": ["射程に足す", -99, 99, 0.1],
+}
+const STACKS := ["add", "max", "refresh"]
+const STACK_NAMES := ["足す（add）", "強い方（max）", "時間を戻す（refresh）"]
+
 const EFFECT_DEFAULTS := {
 	"name": "", "color": "#ffffff", "stack": "refresh", "max_stacks": 1, "duration_sec": 0.0, "period_sec": 1.0,
 	"hp_per_period": 0.0, "speed_mul": 1.0, "atk_mul": 1.0, "cooldown_mul": 1.0, "def_add": 0.0, "range_add": 0.0,
@@ -14,12 +30,45 @@ const EFFECT_DEFAULTS := {
 }
 
 
+# 作品単位で新しく作る効果のID。共通の効果のIDと同じ規則を使う。
+static func valid_effect_id(id: String) -> bool:
+	return RegEx.create_from_string(ID_RULE).search(id) != null
+
+
+# 移動した作品や手書きの定義も、数値を計算に渡す前に確かめる。省略欄は共通の初期値を使う。
+static func private_effect_problem(raw: Variant, stock: Dictionary) -> String:
+	if not raw is Dictionary:
+		return "この作品の効果一覧が正しくありません。"
+	for id in raw:
+		if not id is String or not valid_effect_id(id) or stock.has(id):
+			return "効果ID「%s」を確認してください。本体と同じIDは使えません。" % str(id)
+		if not raw[id] is Dictionary:
+			return "効果「%s」の定義が正しくありません。" % id
+		var definition: Dictionary = raw[id]
+		var display_name: Variant = definition.get("name", id)
+		var color: Variant = definition.get("color", EFFECT_DEFAULTS.color)
+		if not display_name is String or display_name.strip_edges().is_empty() or not color is String or not Color.html_is_valid(color):
+			return "効果「%s」の名前と表示色を確認してください。" % id
+		if not STACKS.has(definition.get("stack", EFFECT_DEFAULTS.stack)) or not definition.get("resist", "") is String or not definition.get("fly_immune", false) is bool:
+			return "効果「%s」の重なり方・耐性名・飛行時の設定を確認してください。" % id
+		for key: String in NUMBERS:
+			var value: Variant = definition.get(key, EFFECT_DEFAULTS[key])
+			var field: Array = NUMBERS[key]
+			if not (value is float or value is int) or not is_finite(float(value)) or float(value) < field[1] or float(value) > field[2]:
+				return "効果「%s」の「%s」の範囲を確認してください。" % [id, field[0]]
+		var stacks := float(definition.get("max_stacks", EFFECT_DEFAULTS.max_stacks))
+		if stacks != floorf(stacks):
+			return "効果「%s」の重なりの上限は整数で指定してください。" % id
+	return ""
+
+
 # 効果のファイル（v1 でも v2 でも）を、名前 → 定義（全部の項目つき）にする
 static func effects_v2(raw) -> Dictionary:
 	var out := {}
 	if not raw is Dictionary:
 		return out
-	var src: Dictionary = raw["effects"] if String(raw.get("format", "")) == "vahren-effects" and raw.get("effects") is Dictionary else raw
+	var header: Variant = raw.get("format")
+	var src: Dictionary = raw["effects"] if header is String and header == "vahren-effects" and raw.get("effects") is Dictionary else raw
 	for id in src:
 		if not src[id] is Dictionary:
 			continue

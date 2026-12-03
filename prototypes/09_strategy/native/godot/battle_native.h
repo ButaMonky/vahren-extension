@@ -56,6 +56,7 @@ public:
 	// 指定の兵種が地形の印から受ける効果を登録する。
 	void add_unit_type_tag_effect(int type, int tag, int def, int stacks);
 	// 技などから対象に一度だけ効果をかける。
+	bool set_unit_type_on_hit_effect(int type, int def);
 	void apply_effect(int unit, int def, int stacks);
 	// 効果の番号・重なり・残りの刻みを効果ごとに返す。
 	PackedInt32Array get_unit_effects(int unit) const;
@@ -67,6 +68,7 @@ public:
 	void set_layer_cells(int mt, const PackedInt32Array &cells, const PackedByteArray &walk, const PackedInt32Array &cost, const PackedFloat32Array &speed);
 	void set_unit_type_move(int type, int mt);
 	int add_unit_type(const Dictionary &t);
+	bool set_area_burst_repeat(int type, int count, double interval);
 	void begin(int64_t seed);
 	int add_squad(int team, int leader_type, Vector2 pos, Vector2 facing);
 	void add_troops(int squad, const PackedInt32Array &types);
@@ -74,6 +76,8 @@ public:
 
 	// 進める・命令
 	void step();
+	PackedByteArray capture_checkpoint() const;
+	bool restore_checkpoint(const PackedByteArray &data);
 	void set_squad_formation(int squad, int kind) { battle.set_squad_formation(squad, kind); }
 	void set_squad_hold(int squad, bool on) { battle.set_squad_hold(squad, on); }
 	void release_squad(int squad) { battle.release_squad(squad); }
@@ -100,6 +104,27 @@ public:
 	int unit_count() const { return (int)battle.units.size(); }
 	int squad_count() const { return (int)battle.squads.size(); }
 	PackedVector2Array get_positions() const;
+	PackedFloat32Array get_fixed_strikes() const;
+	bool supports_lunge_strike() const { return true; }
+	PackedVector2Array get_homing_shots() const;
+	PackedFloat32Array get_homing_impact_splashes() const;
+	PackedFloat32Array get_piercing_shots() const;
+	PackedFloat32Array get_instant_beams() const;
+	PackedInt32Array preview_beam_hits(Vector2 origin, Vector2 end, float width,
+			const PackedVector2Array &targets, float target_radius) const;
+	PackedFloat32Array get_ricochet_shots() const;
+	PackedFloat32Array get_chain_shots() const;
+	PackedInt32Array get_projectile_volleys() const;
+	PackedFloat32Array get_projectile_launches() const;
+	// 骨を指定しない発射粒子の通知にも対応している。
+	bool supports_projectile_particle_launches() const { return true; }
+	PackedFloat32Array get_heal_events() const;
+	PackedFloat32Array get_area_bursts() const;
+	PackedFloat32Array get_area_impacts() const;
+	PackedFloat32Array get_area_burst_pulses() const;
+	PackedFloat32Array get_ground_fields() const;
+	PackedInt32Array get_summon_sources() const;
+	PackedFloat32Array get_summon_casts() const;
 	PackedVector2Array get_facings() const;
 	PackedFloat32Array get_hp() const;
 	PackedByteArray get_alive() const;

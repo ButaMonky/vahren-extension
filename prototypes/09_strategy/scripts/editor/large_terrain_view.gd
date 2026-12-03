@@ -45,7 +45,7 @@ func rebuild_batch() -> void:
 	_build_atlas()
 	_prepare_auto_objects()
 	sorted_objects=sim.map.objects.duplicate()
-	sorted_objects.sort_custom(func(a,b): return a.x+a.y+a.dx+a.dy<b.x+b.y+b.dx+b.dy)
+	sorted_objects.sort_custom(func(a, b): return object_depth_order(a) < object_depth_order(b))
 	redraw_needed=true
 
 func terrain_changed(cells:Array) -> void:
@@ -98,7 +98,8 @@ func _draw_fixed_objects() -> void:
 		if ob["def"].has("_link_img") and not _obj_img.has(key):img=_ob_art(ob)[0]
 		if img==null:continue
 		var anchor:Array=ob["def"].get("anchor",[0.5,0.5])
-		var p:=Vector2(ob.x+ob.dx+anchor[0],ob.y+ob.dy+anchor[1])
+		var p: Vector2 = sim.map.object_plane_anchor(ob) if ob.has("prefab_pose") else Vector2(
+			ob.x + ob.dx + anchor[0], ob.y + ob.dy + anchor[1])
 		var pos:=world(p.x,p.y,renderer.ground_at(p.x,p.y)+float(ob.base)+float(sim.map.object_lift(ob)))-batcher_foot(key,ob["def"])
 		if not cull_rect.intersects(Rect2(pos,Vector2(img.get_size()))):continue
 		draw_projected_object(_fixed_layer, ob, pos + batcher_foot(key, ob["def"]), 1.0)

@@ -1,0 +1,38 @@
+{
+ "id": "workshop_motion",
+ "name": "水路の街・槍兵の試戦",
+ "map": "maps/town_workshop.json",
+ "sides": {
+  "0": {
+   "role": "attack",
+   "dir": "west"
+  },
+  "1": {
+   "role": "defend"
+  }
+ },
+ "squads": [
+  {
+   "team": 0,
+   "leader": "workshop_spearman",
+   "x": 6.5,
+   "y": 13.5,
+   "facing": [
+    1,
+    0
+   ],
+   "troops": []
+  },
+  {
+   "team": 1,
+   "leader": "soldier",
+   "x": 12.5,
+   "y": 13.5,
+   "facing": [
+    -1,
+    0
+   ],
+   "troops": []
+  }
+ ]
+}

@@ -4,6 +4,11 @@
 extends Control
 
 const StrategyData := preload("res://scripts/strategy/strategy_data.gd")
+const StrategyMapEditor := preload("res://scripts/strategy/strategy_map_editor.gd")
+const StoryView := preload("res://scripts/strategy/scenario_event_view.gd")
+const WORKSHOP_STORY := "res://data/strategy/city_workshop.json"
+const WATERGATE_INTRO := "res://data/strategy/watergate_night.json"
+const WORKSHOP_BRIDGE_MAP := "maps/town_workshop_bridge.json"
 const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 
@@ -12,9 +17,14 @@ const PANEL_W := 420
 const QUICK_SLOT := 0
 const SLOTS := 6
 
+var _workshop_scenario := {}
+var _workshop_portable_work := {}
+var _story_view: StoryView
+
 var core
 var font := SystemFont.new()
-var map_tex: Texture2D
+var map_picture := TextureRect.new()
+var _map_source := ""
 var overlay: MapOverlay
 var selected_base := ""
 var mode := ""                   # "" / "attack" / "move"：人材を選んだあと、行き先の拠点を選ぶところ
@@ -80,17 +90,16 @@ func _music() -> void:
 
 # ---------- 画面の組み立て ----------
 func _build_ui() -> void:
-	map_tex = load("res://data/strategy/world.png")
 	var bg := ColorRect.new()
 	bg.color = Color(0.08, 0.09, 0.12)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
-	var tr := TextureRect.new()
-	tr.texture = map_tex
-	tr.position = Vector2.ZERO
-	tr.size = Vector2(MAP_W, 1080)
-	tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	add_child(tr)
+	map_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	map_picture.size = Vector2(MAP_W, 1080)
+	map_picture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	map_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(map_picture)
+	_update_map_picture("strategy/world.png")
 	overlay = MapOverlay.new()
 	overlay.ui = self
 	overlay.size = Vector2(MAP_W, 1080)
@@ -193,7 +202,11 @@ func _outline(l: Label, size: int) -> void:
 
 # ---------- 毎フレーム：CPU の番を少しずつ進める ----------
 func _process(delta: float) -> void:
-	if core == null:
+	if core == null or is_instance_valid(_story_view):
+		return
+	if core.story.get("battle_won") is bool:
+		if dialog == null:
+			_resume_story_battle()
 		return
 	if not cpu_arrow.is_empty():
 		cpu_arrow["t"] = float(cpu_arrow["t"]) - delta
@@ -265,10 +278,17 @@ func _on_player_turn_start() -> void:
 
 
 # ---------- 表示を最新にする ----------
+func _update_map_picture(source: String) -> void:
+	if source != _map_source:
+		_map_source = source
+		map_picture.texture = StrategyData.map_texture(source)
+
+
 func _refresh() -> void:
 	if core == null:
 		top_label.text = ""
 		return
+	_update_map_picture(String(core.scenario.get("map_image", "strategy/world.png")))
 	var pf: String = core.player_faction()
 	var f: Dictionary = core.faction(pf)
 	var cur: String = core.current_faction()
@@ -490,6 +510,7 @@ func on_map_click(pos: Vector2, button: int) -> void:
 				if at["defenders"].is_empty():
 					core.apply_battle(at, {"winner": "attack", "survivors": {}})
 					selected_base = hit
+					_record_story_battle(hit, true)
 				else:
 					_open_battle_dialog(at, "attack")
 			mode = ""
@@ -568,8 +589,8 @@ func _unhandled_input(e: InputEvent) -> void:
 				core.add_log("（すばやくセーブしました：スロット %d）" % QUICK_SLOT)
 				_refresh()
 		KEY_F9:
-			if core != null and Bridge.load_game(QUICK_SLOT):
-				_after_load()
+			if core != null and FileAccess.file_exists(Bridge.save_path(QUICK_SLOT)):
+				_load_slot(QUICK_SLOT)
 
 
 # ---------- 小さな画面（ダイアログ） ----------
@@ -666,7 +687,7 @@ func _button(vb: Container, text: String, cb: Callable, disabled := false, tip :
 # ---------- タイトル（勢力を選んで始める・続きから） ----------
 func _open_title() -> void:
 	var vb := _open_dialog("試作09　戦略画面の雛形", 820, false)
-	var tmp = StrategyData.make_core()
+	var tmp = StrategyData.make_core(_workshop_scenario)
 	_label(vb, "%s\nどの勢力で遊びますか？（行動順の値が大きいほど、毎月早く動けます）" % tmp.scenario["name"])
 	for f in tmp.scenario["factions"]:
 		if bool(f.get("neutral", false)):
@@ -679,14 +700,60 @@ func _open_title() -> void:
 		b.add_theme_color_override("font_color", Color(String(f["color"])).lightened(0.4))
 	vb.add_child(HSeparator.new())
 	_button(vb, "続きから（ロード）", func(): _open_slots(false, true))
+	_button(vb, "戦略地図を作る", _open_strategy_workshop)
+	_button(vb, "水路の街の見本を遊ぶ", _open_city_workshop)
+	_button(vb, "木橋の戦いの見本を遊ぶ", _open_city_workshop.bind(true))
+	_button(vb, "水門の夜の見本を遊ぶ", _open_city_workshop.bind(false, true))
+	if not _workshop_scenario.is_empty():
+		_button(vb, "標準のシナリオへ", func():
+			_workshop_scenario = {}
+			_workshop_portable_work = {}
+			_open_title())
 	_button(vb, "設定", _open_settings)
 	_button(vb, "サウンドテスト", func(): get_tree().change_scene_to_file("res://scenes/sound_test.tscn"))
 	_button(vb, "ヘルプ", _open_help)
 	_finish_dialog(vb)
 
 
+func _open_city_workshop(with_bridge := false, with_watergate := false) -> void:
+	var scenario = DataLoader.load_json(WORKSHOP_STORY)
+	if not scenario is Dictionary:
+		return
+	if with_watergate:
+		var intro = DataLoader.load_json(WATERGATE_INTRO)
+		if not intro is Dictionary:
+			return
+		scenario.name = intro.name
+		scenario.events.push_front(intro)
+		for faction: String in scenario.intro_events:
+			scenario.intro_events[faction] = intro.id
+	if with_bridge:
+		scenario.name = String(scenario.name) + "（木橋の戦い）"
+		for base: Dictionary in scenario.bases:
+			if base.id == "workshop_city":
+				base.maps.default = WORKSHOP_BRIDGE_MAP
+				break
+	_workshop_scenario = scenario
+	_workshop_portable_work = {}
+	_open_title()
+
+
+func _open_strategy_workshop() -> void:
+	var workshop := StrategyMapEditor.new()
+	workshop.initial_data = _workshop_scenario
+	workshop.initial_portable_work = _workshop_portable_work
+	workshop.close_requested.connect(workshop.queue_free)
+	workshop.play_requested.connect(func(data: Dictionary):
+		_workshop_scenario = data
+		_workshop_portable_work = workshop.portable_work
+		workshop.queue_free()
+		_open_title())
+	add_child(workshop)
+
+
 func _start_new(fid: String) -> void:
-	core = StrategyData.make_core()
+	core = StrategyData.make_core(_workshop_scenario)
+	core.portable_work = _workshop_portable_work
 	for f in core.scenario["factions"]:
 		f["player"] = f["id"] == fid
 	core.new_game(int(Time.get_unix_time_from_system()) % 1000000)
@@ -696,17 +763,72 @@ func _start_new(fid: String) -> void:
 	_close_dialog()
 	if core.is_player_turn():
 		_on_player_turn_start()
+	var intro: String = core.scenario.get("intro_events", {}).get(fid, "")
+	if not intro.is_empty():
+		_open_story(intro)
 
 
 func _after_load() -> void:
-	Bridge.core = core
+	core = Bridge.core
 	mode = ""
 	picked = []
 	waiting_player = false
 	game_over_shown = false
+	if not core.bases.has(selected_base):
+		selected_base = ""
+	_close_story()
 	_close_dialog()
 	if core.is_player_turn():
 		_on_player_turn_start()
+	_refresh()
+	if core.story.get("battle_won") is bool:
+		_resume_story_battle()
+	elif not core.story.is_empty() and not core.story.get("waiting", false):
+		_open_story(String(core.story.event), core.story)
+
+
+# 記録した勝敗を物語に一度渡す。領地や経験値は戦闘を終えた時点で反映済み。
+func _resume_story_battle() -> void:
+	var won: bool = core.story["battle_won"]
+	core.story.erase("battle_won")
+	_open_story(String(core.story.get("event", "")), core.story, won)
+
+
+func _open_story(id: String, previous := {}, outcome: Variant = null, carried := {}) -> void:
+	var event: Dictionary = {}
+	for candidate: Dictionary in core.scenario.get("events", []):
+		if candidate.id == id:
+			event = candidate
+			break
+	if event.is_empty():
+		core.story = {}
+		return
+	_story_view = StoryView.new()
+	_story_view.project = core.scenario
+	add_child(_story_view)
+	_story_view.changed.connect(func(state: Dictionary): core.story = state)
+	_story_view.battle_requested.connect(func(target: String):
+		core.story["waiting"] = true
+		core.story["base"] = target
+		_close_story()
+		hint.text = "出撃先：%s" % core.bases.get(target, {}).get("name", target))
+	_story_view.finished.connect(func():
+		var exit := _story_view.flow.chapter_exit(event)
+		var next: String = exit.get("event", "")
+		core.story = {}
+		_close_story()
+		if not next.is_empty():
+			_open_story(next, {}, null, exit.get("facts", {})))
+	var facts := carried.merged({"faction": core.player_faction()}, true)
+	_story_view.begin(event, facts, previous)
+	if outcome is bool:
+		_story_view.resolve_battle(outcome)
+
+
+func _close_story() -> void:
+	if is_instance_valid(_story_view):
+		_story_view.queue_free()
+		_story_view = null
 	_refresh()
 
 
@@ -744,6 +866,7 @@ func _fight(at: Dictionary, stage: Dictionary) -> void:
 	Audio.se("army")
 	Bridge.battle_request = {"attack": at, "stage": stage}
 	Bridge.battle_result = {}
+	Bridge.battle_save_id = ""
 	get_tree().change_scene_to_file("res://scenes/main.tscn")
 
 
@@ -760,9 +883,13 @@ func _auto_battle(at: Dictionary, stage: Dictionary) -> void:
 func _apply_returned_battle() -> void:
 	var at: Dictionary = Bridge.battle_request["attack"]
 	var res: Dictionary = Bridge.battle_result
+	var saved_id: String = Bridge.battle_save_id
 	Bridge.battle_request = {}
 	Bridge.battle_result = {}
+	Bridge.battle_save_id = ""
 	_show_result(at, res)
+	if not Bridge.finish_battle_slot(saved_id):
+		core.add_log("（戦闘を終えた状態を保存枠に書けませんでした）")
 
 
 func _show_result(at: Dictionary, res: Dictionary) -> void:
@@ -774,6 +901,8 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 	var pf: String = core.player_faction()
 	var player_att: bool = at["attacker"] == pf
 	var won: bool = (String(res["winner"]) == "attack") == player_att
+	if pf == at["attacker"] or pf == at["defender"]:
+		_record_story_battle(at["to"], won)
 	if won:
 		Audio.stinger("fanfare", {"sync": "beat"})
 	var vb := _open_dialog(("勝利！" if won else "敗北……") + "　%s の戦い" % core.bases[at["to"]]["name"], 760)
@@ -786,6 +915,12 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 	_label(vb, "%s の持ち主：%s" % [core.bases[at["to"]]["name"], core.faction_name(String(core.bases[at["to"]]["owner"]))], 20, Color(1, 0.9, 0.6))
 	selected_base = at["to"] if String(core.bases[at["to"]]["owner"]) == pf else at["from"] if core.bases[at["from"]]["owner"] == pf else selected_base
 	_finish_dialog(vb)
+
+
+# 出撃待ちの物語へ渡す勝敗を保存に残す。戦闘画面を開かない占領も同じように進める。
+func _record_story_battle(target: String, won: bool) -> void:
+	if core.story.get("waiting", false) and core.story.get("base") == target:
+		core.story["battle_won"] = won
 
 
 func _open_game_over() -> void:
@@ -850,7 +985,7 @@ func _open_domestic(target: String, pid: String) -> void:
 
 
 # ---------- 人材一覧 ----------
-func _open_roster(filter := "mine") -> void:
+func _open_roster(filter := "mine", sort_column := -1, ascending := true) -> void:
 	var vb := _open_dialog("人材一覧", 1300)
 	var hb := HBoxContainer.new()
 	vb.add_child(hb)
@@ -859,9 +994,10 @@ func _open_roster(filter := "mine") -> void:
 		b.text = e[1]
 		b.toggle_mode = true
 		b.button_pressed = filter == e[0]
-		b.pressed.connect(_open_roster.bind(e[0]))
+		b.pressed.connect(_open_roster.bind(e[0], sort_column, ascending))
 		hb.add_child(b)
 	var tree := Tree.new()
+	tree.name = "RosterTable"
 	tree.custom_minimum_size = Vector2(1260, 620)
 	tree.columns = 8
 	tree.column_titles_visible = true
@@ -869,36 +1005,65 @@ func _open_roster(filter := "mine") -> void:
 	var heads := ["名前", "勢力", "いる拠点", "Lv", "兵", "兵の数", "技", "状態"]
 	var widths := [200, 180, 180, 60, 120, 110, 260, 120]
 	for i in heads.size():
-		tree.set_column_title(i, heads[i])
+		var mark := (" ▲" if ascending else " ▼") if sort_column == i else ""
+		tree.set_column_title(i, heads[i] + mark)
 		tree.set_column_custom_minimum_width(i, widths[i])
 		tree.set_column_expand(i, i == 6)
 	var root := tree.create_item()
+	for row: Dictionary in _roster_rows(filter, sort_column, ascending):
+		var p: Dictionary = row.person
+		var it := tree.create_item(root)
+		for i in row.cells.size():
+			it.set_text(i, String(row.cells[i]))
+		if p["faction"] != "":
+			it.set_custom_color(0, core.faction_color(String(p["faction"])).lightened(0.4))
+		it.set_metadata(0, p["id"])
+	tree.column_title_clicked.connect(func(column: int, button: int):
+		if button == MOUSE_BUTTON_LEFT:
+			_open_roster(filter, column, not ascending if column == sort_column else true))
+	tree.item_activated.connect(func():
+		var it := tree.get_selected()
+		if it == null:
+			return
+		var pid := String(it.get_metadata(0))
+		selected_base = String(core.persons[pid]["base"])
+		_close_dialog()
+		person_list.deselect_all()
+		for i in person_list.item_count:
+			if person_list.get_item_metadata(i) == pid:
+				person_list.select(i, false)
+				person_list.ensure_current_is_visible()
+				break
+		_refresh_buttons())
+	vb.add_child(tree)
+	_label(vb, "列名をクリックして並べ替え。行をダブルクリックして、その人材を選びます。", 16, Color(0.7, 0.7, 0.7))
+	_finish_dialog(vb)
+
+
+func _roster_rows(filter: String, column: int, ascending: bool) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
 	var pf: String = core.player_faction()
 	for id in core.person_order:
 		var p: Dictionary = core.persons[id]
-		if p["base"] == "":
+		if p["base"] == "" or (filter == "mine" and p["faction"] != pf) or (filter == "free" and p["faction"] != ""):
 			continue
-		if filter == "mine" and p["faction"] != pf:
-			continue
-		if filter == "free" and p["faction"] != "":
-			continue
-		var it := tree.create_item(root)
 		var sk: Array = (p["skills"] as Array).map(func(s): return core.skills.get(s, {}).get("name", s))
-		var vals := [p["name"], "在野" if p["faction"] == "" else core.faction_name(String(p["faction"])), core.bases[p["base"]]["name"], str(int(p["level"])),
-			core.troop_name(String(p["troop"])), "%d / %d" % [int(p["troops"]), core.max_troops(p)], "、".join(sk), "行動済み" if bool(p["acted"]) else ""]
-		for i in vals.size():
-			it.set_text(i, String(vals[i]))
-		if p["faction"] != "":
-			it.set_custom_color(0, core.faction_color(String(p["faction"])).lightened(0.4))
-		it.set_metadata(0, p["base"])
-	tree.item_activated.connect(func():
-		var it2 := tree.get_selected()
-		if it2 != null:
-			selected_base = String(it2.get_metadata(0))
-			_close_dialog())
-	vb.add_child(tree)
-	_label(vb, "行をダブルクリックすると、その人材のいる拠点を選びます。", 16, Color(0.7, 0.7, 0.7))
-	_finish_dialog(vb)
+		var cells := [p["name"], "在野" if p["faction"] == "" else core.faction_name(String(p["faction"])), core.bases[p["base"]]["name"],
+			str(int(p["level"])), core.troop_name(String(p["troop"])), "%d / %d" % [int(p["troops"]), core.max_troops(p)],
+			"、".join(sk), "行動済み" if bool(p["acted"]) else ""]
+		rows.append({"person": p, "cells": cells, "sequence": rows.size()})
+	if column >= 0 and column < 8:
+		rows.sort_custom(func(a: Dictionary, b: Dictionary):
+			var cmp: int
+			if column == 3 or column == 5:
+				var key := "level" if column == 3 else "troops"
+				cmp = signi(int(a.person[key]) - int(b.person[key]))
+			else:
+				cmp = String(a.cells[column]).naturalnocasecmp_to(String(b.cells[column]))
+			if cmp == 0:
+				return a.sequence < b.sequence
+			return cmp < 0 if ascending else cmp > 0)
+	return rows
 
 
 # ---------- システム（セーブ・ロード・設定・ヘルプ）。項目は SYSTEM_ITEMS に足せる ----------
@@ -937,18 +1102,43 @@ func _open_slots(saving: bool, from_title := false) -> void:
 				core.add_log("（スロット %d にセーブしました）" % slot)
 				_close_dialog()
 			else:
-				var fresh: bool = core == null
-				if fresh:
-					core = StrategyData.make_core()
-					Bridge.core = core
-				if Bridge.load_game(slot):
-					_after_load()
-				elif fresh:
-					core = null
-					Bridge.core = null, not saving and empty)
+				_load_slot(slot, from_title), not saving and empty)
 	if from_title:
 		_button(vb, "戻る", _open_title)
 	_finish_dialog(vb)
+
+
+func _load_slot(slot: int, from_title := false, portable_file := "") -> void:
+	if Bridge.load_game(slot, portable_file):
+		if Bridge.restored_battle.is_empty():
+			_after_load()
+		else:
+			get_tree().change_scene_to_file("res://scenes/main.tscn")
+		return
+	if not Bridge.load_can_choose_work:
+		_say("セーブを読み込めませんでした。" if Bridge.load_problem.is_empty() else Bridge.load_problem)
+		return
+	var vb := _open_dialog("セーブの作品を探す", 760, false)
+	_label(vb, Bridge.load_problem)
+	_button(vb, "作品ファイルを選ぶ…", _choose_load_work.bind(slot, from_title))
+	_button(vb, "ロード一覧へ戻る", _open_slots.bind(false, from_title))
+	_finish_dialog(vb)
+
+
+func _choose_load_work(slot: int, from_title: bool) -> void:
+	var picker := FileDialog.new()
+	picker.name = "PortableSaveProject"
+	picker.title = "同じ作品のシナリオJSONを選ぶ"
+	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	picker.access = FileDialog.ACCESS_FILESYSTEM
+	picker.filters = PackedStringArray(["*.json ; 戦略シナリオ"])
+	picker.file_selected.connect(func(path: String):
+		picker.hide()
+		picker.queue_free()
+		_load_slot(slot, from_title, path))
+	picker.canceled.connect(picker.queue_free)
+	add_child(picker)
+	picker.popup_centered_ratio(0.65)
 
 
 func _open_settings() -> void:

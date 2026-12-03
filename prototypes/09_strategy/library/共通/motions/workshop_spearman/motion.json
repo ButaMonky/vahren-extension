@@ -1,0 +1,751 @@
+{
+  "format": "vahren-motion",
+  "version": 1,
+  "name": "工房の槍兵",
+  "bones": [
+    {
+      "id": "root",
+      "name": "足元",
+      "parent": "",
+      "x": 0,
+      "y": 0,
+      "rotation": 0,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "hips",
+      "name": "腰",
+      "parent": "root",
+      "x": 0,
+      "y": -12,
+      "rotation": 0,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "chest",
+      "name": "胴",
+      "parent": "hips",
+      "x": 0,
+      "y": -2,
+      "rotation": 0,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "head",
+      "name": "頭",
+      "parent": "chest",
+      "x": 0,
+      "y": -8,
+      "rotation": 0,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "rear_upper_leg",
+      "name": "奥の太もも",
+      "parent": "hips",
+      "x": -3,
+      "y": 1,
+      "rotation": 16,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "rear_lower_leg",
+      "name": "奥のすね",
+      "parent": "rear_upper_leg",
+      "x": 0,
+      "y": 5,
+      "rotation": -8,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "front_upper_leg",
+      "name": "手前の太もも",
+      "parent": "hips",
+      "x": 3,
+      "y": 1,
+      "rotation": -10,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "front_lower_leg",
+      "name": "手前のすね",
+      "parent": "front_upper_leg",
+      "x": 0,
+      "y": 5,
+      "rotation": 8,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "rear_upper_arm",
+      "name": "奥の上腕",
+      "parent": "chest",
+      "x": -3,
+      "y": -6,
+      "rotation": 45,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "rear_lower_arm",
+      "name": "奥の前腕",
+      "parent": "rear_upper_arm",
+      "x": 5,
+      "y": 0,
+      "rotation": -70,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "front_upper_arm",
+      "name": "手前の上腕",
+      "parent": "chest",
+      "x": 3,
+      "y": -6,
+      "rotation": 28,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "front_lower_arm",
+      "name": "手前の前腕",
+      "parent": "front_upper_arm",
+      "x": 5,
+      "y": 0,
+      "rotation": -43,
+      "scale_x": 1,
+      "scale_y": 1
+    },
+    {
+      "id": "hand",
+      "name": "武器の握り",
+      "parent": "front_lower_arm",
+      "x": 6,
+      "y": 0,
+      "rotation": 0,
+      "scale_x": 1,
+      "scale_y": 1
+    }
+  ],
+  "parts": [
+    {
+      "id": "rear_thigh",
+      "name": "奥の太もも",
+      "bone": "rear_upper_leg",
+      "image": "thigh_far.png",
+      "x": 0,
+      "y": 0,
+      "pivot": [3, 1],
+      "order_near": 1,
+      "order_far": 21
+    },
+    {
+      "id": "rear_greave",
+      "name": "奥のすね",
+      "bone": "rear_lower_leg",
+      "image": "greave_far.png",
+      "x": 0,
+      "y": 0,
+      "pivot": [3, 1],
+      "order_near": 2,
+      "order_far": 22
+    },
+    {
+      "id": "rear_pauldron",
+      "name": "奥の肩当て",
+      "bone": "rear_upper_arm",
+      "image": "pauldron_far.png",
+      "x": 0,
+      "y": 0,
+      "pivot": [1, 3],
+      "order_near": 3,
+      "order_far": 42
+    },
+    {
+      "id": "rear_forearm",
+      "name": "奥の前腕",
+      "bone": "rear_lower_arm",
+      "image": "forearm_far.png",
+      "x": 0,
+      "y": 0,
+      "pivot": [1, 3],
+      "order_near": 4,
+      "order_far": 43
+    },
+    {
+      "id": "front_thigh",
+      "name": "手前の太もも",
+      "bone": "front_upper_leg",
+      "image": "thigh.png",
+      "x": 0,
+      "y": 0,
+      "pivot": [3, 1],
+      "order_near": 21,
+      "order_far": 1
+    },
+    {
+      "id": "front_greave",
+      "name": "手前のすね",
+      "bone": "front_lower_leg",
+      "image": "greave.png",
+      "x": 0,
+      "y": 0,
+      "pivot": [3, 1],
+      "order_near": 22,
+      "order_far": 2
+    },
+    {
+      "id": "body",
+      "name": "胴",
+      "bone": "chest",
+      "image": "brigandine.png",
+      "image_far": "brigandine_far.png",
+      "x": 0,
+      "y": 0,
+      "pivot": [7, 9],
+      "order_near": 31,
+      "order_far": 31
+    },
+    {
+      "id": "helmet",
+      "name": "兜",
+      "bone": "head",
+      "image": "helmet.png",
+      "image_far": "helmet_far.png",
+      "x": 0,
+      "y": 0,
+      "pivot": [6, 8],
+      "order_near": 34,
+      "order_far": 34
+    },
+    {
+      "id": "front_pauldron",
+      "name": "手前の肩当て",
+      "bone": "front_upper_arm",
+      "image": "pauldron.png",
+      "x": 0,
+      "y": 0,
+      "pivot": [1, 3],
+      "order_near": 42,
+      "order_far": 3
+    },
+    {
+      "id": "front_forearm",
+      "name": "手前の前腕",
+      "bone": "front_lower_arm",
+      "image": "forearm.png",
+      "x": 0,
+      "y": 0,
+      "pivot": [1, 3],
+      "order_near": 43,
+      "order_far": 5
+    },
+    {
+      "id": "weapon",
+      "name": "槍",
+      "bone": "hand",
+      "image": "spear.png",
+      "x": 0,
+      "y": 0,
+      "pivot": [17, 4],
+      "order_near": 41,
+      "order_far": 4
+    }
+  ],
+  "expressions": {
+    "警戒": {"helmet": "helmet_alert.png"}
+  },
+  "clips": {
+    "idle": {
+      "duration": 1.2,
+      "loop": true,
+      "tracks": {
+        "chest": {
+          "y": [
+            [0, -2, "inout"],
+            [0.6, -3, "inout"],
+            [1.2, -2]
+          ]
+        },
+        "head": {
+          "rotation": [
+            [0, 0, "inout"],
+            [0.6, 3, "inout"],
+            [1.2, 0]
+          ]
+        },
+        "front_lower_arm": {
+          "rotation": [
+            [0, -43, "inout"],
+            [0.6, -38, "inout"],
+            [1.2, -43]
+          ]
+        },
+        "hand": {
+          "rotation": [
+            [0, 0, "inout"],
+            [0.6, -3, "inout"],
+            [1.2, 0]
+          ]
+        }
+      }
+    },
+    "walk": {
+      "duration": 0.8,
+      "loop": true,
+      "tracks": {
+        "hips": {
+          "y": [
+            [0, -12, "inout"],
+            [0.2, -11, "inout"],
+            [0.4, -12, "inout"],
+            [0.6, -11, "inout"],
+            [0.8, -12]
+          ]
+        },
+        "chest": {
+          "rotation": [
+            [0.0, 0, "inout"],
+            [0.2, 5, "inout"],
+            [0.4, 0, "inout"],
+            [0.6, -5, "inout"],
+            [0.8, 0, "inout"]
+          ]
+        },
+        "head": {
+          "rotation": [
+            [0.0, 0, "inout"],
+            [0.2, -4, "inout"],
+            [0.4, 0, "inout"],
+            [0.6, 4, "inout"],
+            [0.8, 0, "inout"]
+          ]
+        },
+        "front_upper_leg": {
+          "rotation": [
+            [0.0, -24, "inout"],
+            [0.2, -2, "inout"],
+            [0.4, 26, "inout"],
+            [0.6, 8, "inout"],
+            [0.8, -24, "inout"]
+          ]
+        },
+        "front_lower_leg": {
+          "rotation": [
+            [0.0, 2, "inout"],
+            [0.2, -27, "inout"],
+            [0.4, -4, "inout"],
+            [0.6, -6, "inout"],
+            [0.8, 2, "inout"]
+          ]
+        },
+        "rear_upper_leg": {
+          "rotation": [
+            [0.0, 26, "inout"],
+            [0.2, 8, "inout"],
+            [0.4, -24, "inout"],
+            [0.6, -2, "inout"],
+            [0.8, 26, "inout"]
+          ]
+        },
+        "rear_lower_leg": {
+          "rotation": [
+            [0.0, -4, "inout"],
+            [0.2, -6, "inout"],
+            [0.4, 2, "inout"],
+            [0.6, -27, "inout"],
+            [0.8, -4, "inout"]
+          ]
+        },
+        "front_upper_arm": {
+          "rotation": [
+            [0.0, 32, "inout"],
+            [0.2, 27, "inout"],
+            [0.4, 19, "inout"],
+            [0.6, 25, "inout"],
+            [0.8, 32, "inout"]
+          ]
+        },
+        "front_lower_arm": {
+          "rotation": [
+            [0.0, -47, "inout"],
+            [0.2, -45, "inout"],
+            [0.4, -35, "inout"],
+            [0.6, -40, "inout"],
+            [0.8, -47, "inout"]
+          ]
+        },
+        "rear_upper_arm": {
+          "rotation": [
+            [0.0, 23, "inout"],
+            [0.2, 48, "inout"],
+            [0.4, 62, "inout"],
+            [0.6, 45, "inout"],
+            [0.8, 23, "inout"]
+          ]
+        }
+      }
+    },
+    "spear": {
+      "duration": 0.78,
+      "loop": false,
+      "tracks": {
+        "hips": {
+          "x": [
+            [0, 0],
+            [
+              0.15,
+              -2,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.32,
+              5,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.4,
+              5,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.78,
+              0,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ]
+          ],
+          "y": [
+            [0, -12],
+            [
+              0.15,
+              -11,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.32,
+              -12,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.4,
+              -12,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.78,
+              -12,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ]
+          ]
+        },
+        "chest": {
+          "rotation": [
+            [0, 0],
+            [
+              0.15,
+              -12,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.32,
+              25,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.4,
+              23,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.78,
+              0,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ]
+          ]
+        },
+        "head": {
+          "rotation": [
+            [0, 0],
+            [
+              0.15,
+              7,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.32,
+              -16,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.4,
+              -14,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.78,
+              0,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ]
+          ]
+        },
+        "front_upper_arm": {
+          "rotation": [
+            [0, 28],
+            [
+              0.15,
+              70,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.32,
+              -19,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.4,
+              -17,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.78,
+              28,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ]
+          ]
+        },
+        "front_lower_arm": {
+          "rotation": [
+            [0, -43],
+            [
+              0.15,
+              -113,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.32,
+              -15,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.4,
+              -16,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.78,
+              -43,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ]
+          ]
+        },
+        "rear_upper_arm": {
+          "rotation": [
+            [0, 45],
+            [
+              0.15,
+              64,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.32,
+              61,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.4,
+              59,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.78,
+              45,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ]
+          ]
+        },
+        "front_upper_leg": {
+          "rotation": [
+            [0, -10],
+            [
+              0.15,
+              -4,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.32,
+              -27,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.4,
+              -25,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.78,
+              -10,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ]
+          ]
+        },
+        "front_lower_leg": {
+          "rotation": [
+            [0, 8],
+            [
+              0.15,
+              5,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.32,
+              36,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.4,
+              33,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.78,
+              8,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ]
+          ]
+        },
+        "rear_upper_leg": {
+          "rotation": [
+            [0, 16],
+            [
+              0.15,
+              26,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.32,
+              54,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.4,
+              53,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.78,
+              16,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ]
+          ]
+        },
+        "rear_lower_leg": {
+          "rotation": [
+            [0, -8],
+            [
+              0.15,
+              -11,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.32,
+              -11,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.4,
+              -11,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ],
+            [
+              0.78,
+              -8,
+              "curve",
+              [0.33, 0.0, 0.67, 1.0]
+            ]
+          ]
+        }
+      },
+      "spear": {
+        "bone": "hand",
+        "part": "weapon",
+        "tip_offset": 27,
+        "from": [0, 0],
+        "to": [51, -20],
+        "keys": [
+          [
+            0.0,
+            0.0,
+            "curve",
+            [0.3, 0.0, 0.7, 1.0]
+          ],
+          [
+            0.15,
+            0.0,
+            "curve",
+            [0.45, 0.03, 0.82, 0.89]
+          ],
+          [0.32, 1.0, "linear"],
+          [
+            0.4,
+            1.0,
+            "curve",
+            [0.23, 0.0, 0.57, 1.0]
+          ],
+          [0.78, 0.0]
+        ],
+        "hit_start": 0.32,
+        "hit_end": 0.4
+      }
+    }
+  }
+}

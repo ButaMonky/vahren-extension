@@ -126,10 +126,11 @@ func _sprite(ed, surface, ob: Dictionary, record: Dictionary) -> void:
 	var shape := _shape(ed,ob)
 	if shape.is_empty(): return
 	var anchor: Array = ob.def.get("anchor",[0.5,0.5])
-	var point := Vector2(ob.x+ob.dx+anchor[0], ob.y+ob.dy+anchor[1])
+	var point: Vector2 = ed.map.object_plane_anchor(ob) if ob.has("prefab_pose") else Vector2(
+		ob.x + ob.dx + anchor[0], ob.y + ob.dy + anchor[1])
 	var base_height := float(ob.get("base",0)) + float(ed.map.object_lift(ob))
 	if not top:
-		if surface == ed or ob.def.get("scenery",false): base_height += ed.view.renderer.ground_at(point.x,point.y)
+		if surface == ed or ob.has("prefab_pose") or ob.def.get("scenery",false): base_height += ed.view.renderer.ground_at(point.x,point.y)
 		else: base_height += surface._height(point)
 	var origin: Vector2 = surface.to_screen(point.x,point.y,base_height)
 	var scale_factor := float(ob.get("scale",1))
@@ -146,11 +147,25 @@ func _sprite(ed, surface, ob: Dictionary, record: Dictionary) -> void:
 	record.art_bounds = transform * Rect2(Vector2.ZERO,shape.size)
 
 
-# 両画面の選択と輪郭には同じ高さ・四隅を使う。カメラが止まっている間は再投影しない。
+# 分割画面の投影済み座標を移すため、平行移動と拡大だけを取り出す。
+func _camera_transform(ed, surface) -> Transform2D:
+	if surface == ed:
+		return Transform2D.IDENTITY
+	var zoom: float = surface.zoom_value
+	var origin: Vector2 = surface.size * 0.5 - surface._world_center * zoom
+	return Transform2D(Vector2(zoom, 0), Vector2(0, zoom), origin)
+
+
+# 保存時の画面から現在の画面へ。指した点の判定にはこの逆を使う。
+func _layout_to_view(ed, surface) -> Transform2D:
+	var original: Transform2D = _layouts[surface].camera
+	return _camera_transform(ed, surface) * original.affine_inverse()
+
+
+# 両画面の選択と輪郭に使う四隅を、地図や投影方式が変わるまで保持する。
 func _layout(ed, surface) -> Array:
 	sync(ed)
 	var signature := [surface.view_mode, ed.overview.visible]
-	if surface != ed: signature.append_array([surface.size,surface._world_center,surface.zoom_value])
 	var cache: Dictionary = _layouts.get(surface,{})
 	if cache.get("key",[]) == signature: return cache.items
 	var records := []
@@ -168,19 +183,21 @@ func _layout(ed, surface) -> Array:
 				poly.append(point)
 			polygons.append(poly)
 		var record := {"polygons":polygons,"bounds":bounds,"shape":{},
-			"depth":float(ob.x+ob.y+ob.dx+ob.dy)}
+			"depth":ed.view.object_depth_order(ob)}
 		if ob.def.get("scenery",false) and ob.get("state","")=="broken":
 			record.polygons = []
 		else: _sprite(ed,surface,ob,record)
 		records.append(record)
-	_layouts[surface] = {"key":signature,"items":records}
+	_layouts[surface] = {"key":signature,"items":records,"camera":_camera_transform(ed,surface)}
 	return records
 
 
 # 占有マスの境界や不透明な画素に触れた物を、手前から順に並べる。
 func _hits(ed, surface, pixel: Vector2) -> Array[int]:
-	var point := _local(ed,surface,pixel)
 	var items := _layout(ed,surface)
+	var transform := _layout_to_view(ed,surface).affine_inverse()
+	var point := transform * _local(ed,surface,pixel)
+	var margin := 0.001 * transform.x.x
 	var found: Array[int] = []
 	for i in items.size():
 		var record: Dictionary = items[i]
@@ -190,7 +207,7 @@ func _hits(ed, surface, pixel: Vector2) -> Array[int]:
 			if Rect2i(Vector2i.ZERO,record.shape.size).has_point(src) and record.shape.mask.get_bitv(src):
 				found.append(i)
 				continue
-		if record.bounds.grow(0.001).has_point(point):
+		if record.bounds.grow(margin).has_point(point):
 			for poly: PackedVector2Array in record.polygons:
 				if Geometry2D.is_point_in_polygon(point,poly):
 					found.append(i)
@@ -234,15 +251,21 @@ func _touches(rect: Rect2, poly: PackedVector2Array) -> bool:
 
 # 足元全体は全占有マスの外接矩形で判定し、「一部」は各マスの実際の輪郭を調べる。
 func _range(ed, surface, additive := false) -> void:
-	var a := _local(ed,surface,start)
-	var b := _local(ed,surface,endpoint)
-	var rect := Rect2(a,b-a).abs().grow(0.001)
 	var items := _layout(ed,surface)
-	if not additive: selected.clear()
+	var transform := _layout_to_view(ed,surface).affine_inverse()
+	var a := transform * _local(ed,surface,start)
+	var b := transform * _local(ed,surface,endpoint)
+	var rect := Rect2(a,b-a).abs().grow(0.001 * transform.x.x)
+	var already_selected := {}
+	if additive:
+		for i in selected:
+			already_selected[i] = true
+	else:
+		selected.clear()
 	for i in items.size():
 		var record: Dictionary = items[i]
 		if record.polygons.is_empty() or not rect.intersects(record.bounds,true): continue
-		if selected.has(i): continue
+		if already_selected.has(i): continue
 		if i < ed.map.objects.size() and not passes(ed, ed.map.objects[i]): continue
 		if rect.encloses(record.bounds):
 			selected.append(i)
@@ -308,13 +331,15 @@ func draw(ed, node: Node2D, surface) -> void:
 	sync(ed)
 	if selected.is_empty() and current_candidate < 0 and not dragging: return
 	var items := _layout(ed,surface)
+	var transform := _layout_to_view(ed,surface)
 	var width := 1.0 / float(ed.camera.zoom.x) if surface == ed else 1.0
 	var marked := selected.duplicate()
 	if current_candidate >= 0 and not marked.has(current_candidate): marked.append(current_candidate)
 	for i in marked:
 		var record: Dictionary = items[i]
 		var color := HOVER if current_candidate == i and not selected.has(i) else SELECTED
-		for poly: PackedVector2Array in record.polygons:
+		for stored: PackedVector2Array in record.polygons:
+			var poly: PackedVector2Array = transform * stored
 			if absf((poly[1]-poly[0]).cross(poly[2]-poly[0])) > 0.01:
 				node.draw_colored_polygon(poly, Color(color,0.18))
 			var closed := poly.duplicate()
@@ -322,7 +347,7 @@ func draw(ed, node: Node2D, surface) -> void:
 			node.draw_polyline(closed,color,width*2)
 		if not record.shape.is_empty():
 			for contour: PackedVector2Array in record.shape.outlines:
-				var line: PackedVector2Array = record.transform * contour
+				var line: PackedVector2Array = (transform * record.transform) * contour
 				if line.size() < 3: continue
 				line.append(line[0])
 				node.draw_polyline(line,color,width*1.5)

@@ -2,6 +2,8 @@
 # 地面そのものが雪の戦場でも同じ経路と効果になることを対照にする。
 extends RefCounted
 
+const OldWater := preload("res://tests/support/legacy_water.gd")
+
 const BattleMap := preload("res://scripts/battle_map.gd")
 const BattleSim := preload("res://scripts/battle_sim.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
@@ -61,6 +63,7 @@ static func finish(sim: BattleSim) -> String:
 # cover_core の集計へ各結果を渡す。
 static func run(check: Callable) -> void:
 	var data := DataLoader.load_all()
+	OldWater.block_in_catalog(data.terrains)
 	var sim := make_sim(data, false)
 	var plain_snow := make_sim(data, true)
 	var i := sim.map.idx(CENTER)

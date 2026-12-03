@@ -15,7 +15,9 @@ extends Node2D
 const SlopeRenderer := preload("res://scripts/slope_renderer.gd")
 const TilesetRes := preload("res://scripts/tileset.gd")
 const BlockArt := preload("res://scripts/block_art.gd")
+const RigBattleView := preload("res://scripts/rig_battle_view.gd")
 const DecalArt := preload("res://scripts/decal_art.gd")
+const SkillParticles := preload("res://scripts/battle_skill_particles.gd")
 const ObjectDepth := preload("res://shaders/object_depth.gdshader")
 
 const DepthWrite := preload("res://shaders/depth_write.gdshader")
@@ -38,12 +40,32 @@ var _sprite_mm: MultiMesh
 var _sprites: MultiMeshInstance2D
 var _bar_mm: MultiMesh
 var _atlas: ImageTexture
+var _rig_view := RigBattleView.new()
 var _sel_layer: SelectionLayer
 var cull_rect := Rect2(-1e9, -1e9, 2e9, 2e9)   # 画面に映っている範囲（main が毎フレーム入れる）
 var selected := {}                              # 選んでいる部隊の id → true（main が入れる）
 var sprite_ms := 0.0                            # 測定用：描く物を集めて詰めるのにかかった時間
 var _grid_layer: GridLayer
 var _hp_layer: HpLayer
+var _homing_layer: HomingLayer
+var _piercing_layer: StraightBoltLayer
+var _beam_layer: InstantBeamLayer
+var _beam_particles: SkillParticles
+var _projectile_particles: SkillParticles
+var _projectile_particle_launches := false
+var _ricochet_layer: StraightBoltLayer
+var _chain_layer: ChainBoltLayer
+var _volley_layer: VolleyLayer
+var _muzzle_layer: MuzzleLayer
+var _heal_layer: HealLayer
+var _area_burst_layer: AreaBurstLayer
+var _area_burst_particles: SkillParticles
+var _area_particle_pulses := false
+var _ground_field_layer: GroundFieldLayer
+var _ground_skill_particles: SkillParticles
+var _summon_skill_particles: SkillParticles
+var _fixed_strike_particles: SkillParticles
+var _summon_render_map := -1
 var _zone_layer: ZoneLayer
 const TerrainAmbient := preload("terrain_ambient.gd")
 var ambient_cells := TerrainAmbient.Cells.new()
@@ -245,6 +267,416 @@ class HpLayer extends Node2D:
 				view.draw_effects(self, i)
 
 
+# 戦闘の計算から現在位置だけを受け取り、地図の位置に発光する弾を描く。
+class HomingLayer extends Node2D:
+	var view
+	var positions := PackedVector2Array()
+
+	func refresh() -> void:
+		var next: PackedVector2Array = view.sim.native.get_homing_shots()
+		if not next.is_empty() or not positions.is_empty():
+			positions = next
+			queue_redraw()
+
+	func _draw() -> void:
+		for p: Vector2 in positions:
+			var height: float = view.renderer.ground_at(p.x, p.y)
+			var point: Vector2 = view.world(p.x, p.y, height) - Vector2(0, 9)
+			if view.cull_rect.has_point(point):
+				draw_circle(point, 6.0, Color(0.24, 0.87, 1.0, 0.35), true, -1, true)
+				draw_circle(point, 3.0, Color("#b9fff2"), true, -1, true)
+
+
+# 方向を持つ弾の位置を読み、地図上で進行方向が分かる短い弾を描く。
+class StraightBoltLayer extends Node2D:
+	var view
+	var method: StringName
+	var colors: PackedColorArray
+	var bolts := PackedFloat32Array()
+
+	func refresh() -> void:
+		var next: PackedFloat32Array = view.sim.native.call(method)
+		if not next.is_empty() or not bolts.is_empty():
+			bolts = next
+			queue_redraw()
+
+	func _draw() -> void:
+		for i in range(0, bolts.size(), 4):
+			var x := bolts[i]
+			var y := bolts[i + 1]
+			var height: float = view.renderer.ground_at(x, y)
+			var tip: Vector2 = view.world(x, y, height) - Vector2(0, 9)
+			if not view.cull_rect.grow(18).has_point(tip):
+				continue
+			var foot: Vector2 = view.world(x - bolts[i + 2] * 0.55, y - bolts[i + 3] * 0.55, height)
+			var tail := foot - Vector2(0, 9)
+			draw_line(tail, tip, colors[0], 7.0, true)
+			draw_line(tail, tip, colors[1], 2.5, true)
+			draw_circle(tip, 2.5, colors[2], true, -1, true)
+
+
+# 同じ刻みで届いた発射点・終点・幅を地図へ投影して、短い残光を描く。
+class InstantBeamLayer extends Node2D:
+	const LIFE := 0.14
+	const END_STEPS := 10
+	var view
+	var flashes: Array[Dictionary] = []
+	var _last_tick := -1
+
+	# 描画より速く戦闘が進んでも、各刻みの光線を受け取る。
+	func on_step() -> PackedFloat32Array:
+		var tick: int = view.sim.tick
+		if _last_tick == tick:
+			return PackedFloat32Array()
+		_last_tick = tick
+		var raw: PackedFloat32Array = view.sim.native.get_instant_beams()
+		for i in range(0, raw.size(), 6):
+			flashes.append({"start": Vector2(raw[i + 1], raw[i + 2]), "end": Vector2(raw[i + 3], raw[i + 4]),
+				"width": raw[i + 5], "left": LIFE})
+		if not raw.is_empty():
+			queue_redraw()
+		return raw
+
+	# 判定後の残光だけを時間で消す。
+	func advance(delta: float) -> void:
+		if flashes.is_empty():
+			return
+		for i in range(flashes.size() - 1, -1, -1):
+			flashes[i].left -= minf(delta, LIFE * 0.5)
+			if flashes[i].left <= 0.0:
+				flashes.remove_at(i)
+		queue_redraw()
+
+	# 地形の高低があっても、光線の軸は発射点の高さを保つ。
+	func _draw() -> void:
+		for flash: Dictionary in flashes:
+			var start: Vector2 = flash.start
+			var end: Vector2 = flash.end
+			var heading := (end - start).normalized()
+			var height := _ground_at_start(start)
+			var start_screen := _point(start, height)
+			var end_screen := _point(end, height)
+			var radius := float(flash.width) * 0.5
+			var boundary := PackedVector2Array()
+			for cap in 2:
+				var center := end if cap == 0 else start
+				for j in range(END_STEPS + 1):
+					var angle := PI * (float(cap) + float(j) / END_STEPS - 0.5)
+					boundary.append(_point(center + heading.rotated(angle) * radius, height))
+			var opacity := float(flash.left) / LIFE
+			draw_colored_polygon(boundary, Color(0.26, 0.82, 1.0, opacity * 0.62))
+			draw_line(start_screen, end_screen, Color(0.83, 0.99, 1.0, opacity), 2.0, true)
+			draw_circle(start_screen, 3.0, Color(0.83, 0.99, 1.0, opacity), true, -1.0, true)
+
+	func launch_point(start: Vector2) -> Vector2:
+		return _point(start, _ground_at_start(start))
+
+	func _ground_at_start(start: Vector2) -> float:
+		return view.renderer.ground_at(
+			clampf(start.x, 0.0, float(view.sim.map.width) - 0.01),
+			clampf(start.y, 0.0, float(view.sim.map.height) - 0.01))
+
+	# 直進弾の表示と同じ高さだけ発射点から持ち上げる。
+	func _point(point: Vector2, height: float) -> Vector2:
+		return view.world(point.x, point.y, height) - Vector2(0, 9)
+
+
+# 次の標的の方を向く連鎖弾を、他の方向付きの弾と同じ形で描く。
+class ChainBoltLayer extends StraightBoltLayer:
+	var shots := PackedFloat32Array()
+
+	func refresh() -> void:
+		var next: PackedFloat32Array = view.sim.native.call(method)
+		if next.is_empty() and shots.is_empty():
+			return
+		shots = next
+		var positions: PackedVector2Array = view.sim.pos
+		bolts.resize(int(shots.size() / 6.0) * 4)
+		var at := 0
+		for i in range(0, shots.size(), 6):
+			var target := int(shots[i + 1])
+			var point := Vector2(shots[i + 2], shots[i + 3])
+			var heading := (positions[target] - point).normalized() if target >= 0 and target < positions.size() else Vector2.ZERO
+			bolts[at] = point.x
+			bolts[at + 1] = point.y
+			bolts[at + 2] = heading.x
+			bolts[at + 3] = heading.y
+			at += 4
+		queue_redraw()
+
+
+# 硬直と残りの発射数を使う技だけ、使用者の足元に小さく表示する。
+class VolleyLayer extends Node2D:
+	const STRIDE := 6
+	var view
+	var volleys := PackedInt32Array()
+	var _tick := -1
+
+	# 判定の読み取りは刻みごと。印の座標は描画時のユニットに合わせる。
+	func refresh() -> void:
+		var tick: int = view.sim.tick
+		var was_active := not volleys.is_empty()
+		if _tick != tick:
+			_tick = tick
+			volleys = view.sim.native.get_projectile_volleys()
+		if was_active or not volleys.is_empty():
+			queue_redraw()
+
+	func _draw() -> void:
+		for i in range(0, volleys.size(), STRIDE):
+			var source := volleys[i]
+			if source < 0 or source >= view.sim.n or view.sim.alive[source] == 0:
+				continue
+			var at: Vector2 = view.foot_of(source) + Vector2(0, 7)
+			if not view.cull_rect.has_point(at):
+				continue
+			var remaining := volleys[i + 4]
+			var width := maxf(10.0, remaining * 5.0 + 3.0)
+			draw_rect(Rect2(at - Vector2(width * 0.5, 3.5), Vector2(width, 7)), Color("#201b19"))
+			if remaining == 0:
+				draw_line(at - Vector2(3, 0), at + Vector2(3, 0), Color("#a8bfd0"), 2.0)
+			else:
+				var left := at.x - (remaining - 1) * 2.5
+				for shot in remaining:
+					draw_circle(Vector2(left + shot * 5.0, at.y), 1.6, Color("#ffc27d"), true, -1.0, true)
+
+
+# 発射した刻みに受け取り、描画フレームの骨と元の発射座標を合わせる。
+class MuzzleLayer extends Node2D:
+	const FLASH_TICKS := 6
+	const STRIDE := 6
+	const COLORS := [Color("#aaf7ee"), Color("#ffe5ac"), Color("#a7f6c9"), Color("#b5daff")]
+	var view
+	var flashes: Array[Dictionary] = []
+	var _pending: Array[Dictionary] = []
+	var _tick := -1
+
+	# 1フレームに戦闘が複数刻み進んでも、途中で発射した分も拾う。
+	func on_step(raw: PackedFloat32Array) -> void:
+		var tick: int = view.sim.tick
+		if _tick == tick:
+			return
+		_tick = tick
+		for i in range(0, raw.size(), STRIDE):
+			var source := int(raw[i])
+			if source < 0 or source >= view.sim.n:
+				continue
+			var type: Dictionary = view.sim.types[view.sim.utype[source]]
+			var muzzle: Variant = type.get("projectile_muzzle")
+			if not muzzle is Dictionary:
+				continue
+			var bone: Variant = muzzle.get("bone")
+			var offset_x: Variant = muzzle.get("offset_x")
+			var offset_y: Variant = muzzle.get("offset_y")
+			if not bone is String or bone.strip_edges().is_empty() or not _finite_number(offset_x) or not _finite_number(offset_y):
+				continue
+			var tile := Vector2(raw[i + 2], raw[i + 3])
+			var heading := Vector2(raw[i + 4], raw[i + 5])
+			_pending.append({"source": source, "kind": int(raw[i + 1]), "direction": heading,
+				"ground_point": view.project_foot(tile, source), "expires": tick + FLASH_TICKS})
+		if not flashes.is_empty() or not _pending.is_empty():
+			queue_redraw()
+
+	# 粒子専用に届く行もあるため、骨付きの通知と同じ入力条件を確かめる。
+	func _finite_number(value: Variant) -> bool:
+		return (value is int or value is float) and is_finite(float(value))
+
+	# 本体の姿勢を更新してから、同じ時刻の骨に光を置く。置いた光は発射地点に残る。
+	func attach_new() -> void:
+		while not flashes.is_empty() and flashes[0].expires <= view.sim.tick:
+			flashes.pop_front()
+		for flash: Dictionary in _pending:
+			if flash.expires <= view.sim.tick:
+				continue
+			var source: int = flash.source
+			var muzzle: Dictionary = view.sim.types[view.sim.utype[source]].projectile_muzzle
+			var offset: Variant = view._rig_view.muzzle_offset(view.sim, source, flash.direction, muzzle)
+			flash.facing = RigBattleView.pose_facing(flash.direction)
+			flash.found_bone = offset is Vector2
+			flash.bone_point = flash.ground_point + (offset if flash.found_bone else Vector2(0, -9))
+			flashes.append(flash)
+		_pending.clear()
+
+	func _draw() -> void:
+		for flash: Dictionary in flashes:
+			var at: Vector2 = flash.bone_point
+			if not view.cull_rect.grow(12.0).has_point(at):
+				continue
+			var alpha := clampf(float(flash.expires - view.sim.tick) / FLASH_TICKS, 0.0, 1.0)
+			var heading: Vector2 = flash.direction
+			var ray := Vector2(heading.x - heading.y, (heading.x + heading.y) * 0.5).normalized()
+			var ink: Color = COLORS[flash.kind]
+			ink.a = alpha
+			draw_circle(at, 5.5, Color(ink, alpha * 0.32), true, -1.0, true)
+			draw_line(at, at + ray * 8.0, ink, 2.0, true)
+			draw_circle(at, 2.4, Color(1, 1, 1, alpha), true, -1.0, true)
+
+
+# 回復した味方を短く光らせ、増えた体力だけを表示する。
+class HealLayer extends Node2D:
+	const LIFE := 0.42
+	var view
+	var flashes := {}
+
+	func on_step() -> void:
+		var changes: PackedFloat32Array = view.sim.native.get_heal_events()
+		for i in range(0, changes.size(), 3):
+			var target := int(changes[i + 1])
+			var amount := changes[i + 2] + float(flashes.get(target, {}).get("amount", 0.0))
+			flashes[target] = {"amount": amount, "left": LIFE}
+		if not changes.is_empty():
+			queue_redraw()
+
+	func advance(delta: float) -> void:
+		if flashes.is_empty():
+			return
+		for target: int in flashes.keys():
+			var flash: Dictionary = flashes[target]
+			flash.left = float(flash.left) - delta
+			if flash.left <= 0.0:
+				flashes.erase(target)
+		queue_redraw()
+
+	func _draw() -> void:
+		var font := ThemeDB.fallback_font
+		for target: int in flashes:
+			if target >= view.sim.n or view.sim.alive[target] == 0:
+				continue
+			var foot: Vector2 = view.foot_of(target)
+			if not view.cull_rect.grow(24).has_point(foot):
+				continue
+			var flash: Dictionary = flashes[target]
+			var progress := 1.0 - float(flash.left) / LIFE
+			var ink := Color(0.65, 1.0, 0.62, 1.0 - 0.72 * progress)
+			draw_circle(foot, lerpf(5.0, 12.0, progress), ink, false, 2.0, true)
+			var text := "+%s" % String.num(float(flash.amount), 1)
+			var origin: Vector2 = view.body_center(target) - Vector2(10, 10 + progress * 10)
+			draw_string_outline(font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, 3, Color("#173623"))
+			draw_string(font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, ink)
+
+
+# 戦闘中の判定円を実際の地表へ投影する。
+class GroundRingLayer extends Node2D:
+	const SEGMENTS := 32
+	var view
+
+	# 円の各点を地表の高さに合わせる。
+	func _draw_ring(center: Vector2, radius: float, color: Color, width: float) -> void:
+		var ring := PackedVector2Array()
+		ring.resize(SEGMENTS + 1)
+		for j in SEGMENTS:
+			ring[j] = _ground(center + Vector2.from_angle(TAU * float(j) / SEGMENTS) * radius)
+		ring[SEGMENTS] = ring[0]
+		draw_polyline(ring, Color(0.16, 0.08, 0.05, 0.9), width + 2.0, true)
+		draw_polyline(ring, color, width, true)
+		draw_circle(_ground(center), 3.0, Color("#ffead2"), true, -1.0, true)
+
+	func _ground(point: Vector2) -> Vector2:
+		var x := clampf(point.x, 0.0, float(view.sim.map.width) - 0.01)
+		var y := clampf(point.y, 0.0, float(view.sim.map.height) - 0.01)
+		var height: float = view.renderer.ground_at(x, y)
+		return view.world(point.x, point.y, height)
+
+
+# 範囲技の位置を地面に表示し、連続技の発動ごとに円を短く光らせる。
+class AreaBurstLayer extends GroundRingLayer:
+	const FLASH_TICKS := 4
+	var marks := PackedFloat32Array()
+	var _tick := -1
+	var _flashes: Array[Vector4] = []
+
+	# 描画の間に戦闘が複数の刻みを進んでも、途中の発動を受け取る。
+	func on_step() -> void:
+		var tick: int = view.sim.tick
+		var changed := false
+		while not _flashes.is_empty() and _flashes[0].w <= tick:
+			_flashes.pop_front()
+			changed = true
+		var impacts: PackedFloat32Array = view.sim.native.get_area_impacts() if view.sim.area_pulses_enabled \
+			else view.sim.native.get_homing_impact_splashes()
+		for i in range(0, impacts.size(), 4):
+			_flashes.append(Vector4(impacts[i], impacts[i + 1], impacts[i + 2], tick + FLASH_TICKS))
+		if changed or not impacts.is_empty():
+			queue_redraw()
+
+	func refresh() -> void:
+		var tick: int = view.sim.tick
+		if _tick == tick:
+			return
+		_tick = tick
+		var next: PackedFloat32Array = view.sim.native.get_area_bursts()
+		var shape_changed := next.size() != marks.size()
+		if not shape_changed:
+			for i in range(0, next.size(), 5):
+				if next[i + 1] != marks[i + 1] or next[i + 2] != marks[i + 2] or next[i + 3] != marks[i + 3]:
+					shape_changed = true
+					break
+		marks = next
+		if shape_changed:
+			queue_redraw()
+
+	# 地面の描き直しが円の範囲に触れたときだけ、円の高さを取り直す。
+	func ground_changed(cells: Rect2i) -> void:
+		if not is_visible_in_tree():
+			return
+		var changed := Rect2(cells)
+		for flash: Vector4 in _flashes:
+			var extent := Vector2.ONE * flash.z
+			if changed.intersects(Rect2(Vector2(flash.x, flash.y) - extent, extent * 2.0), true):
+				queue_redraw()
+				return
+		for i in range(0, marks.size(), 5):
+			var center := Vector2(marks[i + 1], marks[i + 2])
+			var extent := Vector2.ONE * marks[i + 3]
+			if changed.intersects(Rect2(center - extent, extent * 2.0), true):
+				queue_redraw()
+				return
+
+	func _draw() -> void:
+		for i in range(0, marks.size(), 5):
+			_draw_ring(Vector2(marks[i + 1], marks[i + 2]), marks[i + 3], Color("#ffc17c"), 2.0)
+		for flash: Vector4 in _flashes:
+			_draw_ring(Vector2(flash.x, flash.y), flash.z, Color("#fff1a0"), 3.0)
+
+# 設置技が残っている場所を示す。経過時間だけでは円を描き直さない。
+class GroundFieldLayer extends GroundRingLayer:
+	const STRIDE := 7
+	var fields := PackedFloat32Array()
+	var _tick := -1
+
+	# 出現・消滅で円を更新し、経過時間も最新の値を保持する。
+	func refresh() -> void:
+		var tick: int = view.sim.tick
+		if _tick == tick:
+			return
+		_tick = tick
+		var next: PackedFloat32Array = view.sim.native.get_ground_fields()
+		var changed := next.size() != fields.size()
+		if not changed:
+			for i in range(0, next.size(), STRIDE):
+				if next[i + 1] != fields[i + 1] or next[i + 2] != fields[i + 2] or next[i + 3] != fields[i + 3]:
+					changed = true
+					break
+		fields = next
+		if changed:
+			queue_redraw()
+
+	# 円と重なる地形が変わったときは高度を取り直す。
+	func ground_changed(cells: Rect2i) -> void:
+		var changed := Rect2(cells)
+		for i in range(0, fields.size(), STRIDE):
+			var center := Vector2(fields[i + 1], fields[i + 2])
+			var radius := Vector2.ONE * fields[i + 3]
+			if changed.intersects(Rect2(center - radius, radius * 2.0), true):
+				queue_redraw()
+				return
+
+	func _draw() -> void:
+		for i in range(0, fields.size(), STRIDE):
+			var center := Vector2(fields[i + 1], fields[i + 2])
+			_draw_ring(center, fields[i + 3], Color("#9aebce"), 2.0)
+
+
 class GridLayer extends Node2D:
 	var view
 	func _draw() -> void:
@@ -258,6 +690,9 @@ class GridLayer extends Node2D:
 
 
 func setup(p_sim, p_ts: TilesetRes) -> void:
+	var previous_summons: SkillParticles
+	if _summon_skill_particles != null and sim == p_sim and _summon_render_map != p_sim.map_switches:
+		previous_summons = _summon_skill_particles
 	_break_plays.clear()
 	sim = p_sim
 	ts = p_ts
@@ -266,6 +701,24 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	step = ts.step_px
 	for ch in get_children():
 		ch.queue_free()
+	_homing_layer = null
+	_piercing_layer = null
+	_beam_layer = null
+	_beam_particles = null
+	_projectile_particles = null
+	_projectile_particle_launches = false
+	_ricochet_layer = null
+	_chain_layer = null
+	_volley_layer = null
+	_muzzle_layer = null
+	_heal_layer = null
+	_area_burst_layer = null
+	_area_burst_particles = null
+	_area_particle_pulses = false
+	_ground_field_layer = null
+	_ground_skill_particles = null
+	_summon_skill_particles = null
+	_fixed_strike_particles = null
 	_sprites = null
 	renderer = SlopeRenderer.new()
 	renderer.setup(sim.map, ts, int(sim.rules["max_step"]))
@@ -334,6 +787,107 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_hp_layer.view = self
 	_hp_layer.z_index = 3
 	add_child(_hp_layer)
+	if sim.types.any(func(type: Dictionary) -> bool: return type.has("homing_shot")) and sim.native.has_method("get_homing_shots"):
+		_homing_layer = HomingLayer.new()
+		_homing_layer.view = self
+		_homing_layer.z_index = 3
+		add_child(_homing_layer)
+	_piercing_layer = _add_straight_bolts("piercing_shot", &"get_piercing_shots",
+		[Color(0.86, 0.48, 0.19, 0.42), Color("#ffe6ae"), Color("#fff2cd")])
+	if sim.native.has_method("get_instant_beams") and sim.types.any(func(type: Dictionary) -> bool: return type.has("instant_beam")):
+		_beam_layer = InstantBeamLayer.new()
+		_beam_layer.view = self
+		_beam_layer.z_index = 3
+		add_child(_beam_layer)
+		if sim.types.any(func(type: Dictionary) -> bool: return type.has("instant_beam") and type.get("beam_particles") is Dictionary and not type.beam_particles.is_empty()):
+			_beam_particles = SkillParticles.new()
+			_beam_particles.configure(self, _beam_layer.launch_point)
+			_beam_particles.z_index = 4
+			add_child(_beam_particles)
+	_ricochet_layer = _add_straight_bolts("ricochet_shot", &"get_ricochet_shots",
+		[Color(0.39, 0.82, 0.64, 0.42), Color("#a0efd3"), Color("#dbffeb")])
+	_chain_layer = _add_straight_bolts("chain_shot", &"get_chain_shots",
+		[Color(0.42, 0.64, 0.97, 0.52), Color("#9cdfff"), Color("#dfedff")]) as ChainBoltLayer
+	if sim.native.has_method("get_heal_events") and sim.types.any(func(type: Dictionary) -> bool: return type.has("ally_heal")):
+		_heal_layer = HealLayer.new()
+		_heal_layer.view = self
+		_heal_layer.z_index = 3
+		add_child(_heal_layer)
+	if (sim.homing_splash_enabled or sim.types.any(func(type: Dictionary) -> bool: return type.has("area_burst"))) \
+			and sim.native.has_method("get_area_bursts"):
+		_area_burst_layer = AreaBurstLayer.new()
+		_area_burst_layer.view = self
+		_area_burst_layer.z_index = 3
+		add_child(_area_burst_layer)
+		if sim.types.any(func(type: Dictionary) -> bool: return type.has("area_burst") and type.get("area_burst_particles") is Dictionary and not type.area_burst_particles.is_empty()):
+			_area_burst_particles = SkillParticles.new()
+			_area_burst_particles.configure(self, _area_burst_layer._ground, SkillParticles.Mode.AREA)
+			_area_burst_particles.z_index = 4
+			add_child(_area_burst_particles)
+			if _area_burst_particles.wants_start_notifications():
+				_area_particle_pulses = sim.native.has_method("get_area_burst_pulses")
+				if not _area_particle_pulses:
+					push_warning("範囲技の発動に粒子を表示するには、戦闘用ライブラリの再ビルドが必要です。")
+	if sim.native.has_method("get_ground_fields") and sim.types.any(func(type: Dictionary) -> bool: return type.has("ground_field")):
+		_ground_field_layer = GroundFieldLayer.new()
+		_ground_field_layer.view = self
+		_ground_field_layer.z_index = 3
+		add_child(_ground_field_layer)
+		if sim.types.any(func(type: Dictionary) -> bool: return type.has("ground_field") and type.get("ground_particles") is Dictionary and not type.ground_particles.is_empty()):
+			_ground_skill_particles = SkillParticles.new()
+			_ground_skill_particles.configure(self, _ground_field_layer._ground, SkillParticles.Mode.GROUND)
+			_ground_skill_particles.z_index = 4
+			add_child(_ground_skill_particles)
+	if sim.native.has_method("get_summon_casts") and sim.native.has_method("get_summon_sources") and sim.types.any(
+			func(type: Dictionary) -> bool: return type.has("summon_wave") and type.get("summon_particles") is Dictionary and not type.summon_particles.is_empty()):
+		_summon_render_map = sim.map_switches
+		_summon_skill_particles = SkillParticles.new()
+		_summon_skill_particles.configure(self, project_foot, SkillParticles.Mode.SUMMON)
+		_summon_skill_particles.z_index = 4
+		add_child(_summon_skill_particles)
+		if previous_summons != null:
+			previous_summons.hide()
+			_summon_skill_particles.restore_summons_after_map_switch(previous_summons)
+	if sim.native.has_method("get_fixed_strikes") and sim.types.any(
+			func(type: Dictionary) -> bool: return type.has("fixed_strike") and type.get("fixed_strike_particles") is Dictionary and not type.fixed_strike_particles.is_empty()):
+		_fixed_strike_particles = SkillParticles.new()
+		_fixed_strike_particles.configure(self, foot_of, SkillParticles.Mode.STRIKE)
+		_fixed_strike_particles.z_index = 4
+		add_child(_fixed_strike_particles)
+	if sim.native.has_method("get_projectile_volleys") and sim.types.any(
+			func(type: Dictionary) -> bool: return type.has("projectile_volley")):
+		_volley_layer = VolleyLayer.new()
+		_volley_layer.view = self
+		_volley_layer.z_index = 3
+		add_child(_volley_layer)
+	if sim.native.has_method("get_projectile_launches") and sim.types.any(
+			func(type: Dictionary) -> bool: return type.has("projectile_muzzle")):
+		_muzzle_layer = MuzzleLayer.new()
+		_muzzle_layer.view = self
+		_muzzle_layer.z_index = 3
+		add_child(_muzzle_layer)
+	if sim.types.any(func(type: Dictionary) -> bool: return type.get("projectile_particles") is Dictionary and not type.projectile_particles.is_empty()):
+		_projectile_particles = SkillParticles.new()
+		_projectile_particles.configure(self, project_foot, SkillParticles.Mode.PROJECTILE)
+		_projectile_particles.z_index = 4
+		add_child(_projectile_particles)
+		if _projectile_particles.wants_start_notifications():
+			_projectile_particle_launches = sim.native.has_method("supports_projectile_particle_launches")
+			if not _projectile_particle_launches:
+				push_warning("弾の発射に粒子を表示するには、戦闘用ライブラリの再ビルドが必要です。")
+
+
+# 出撃部隊が使う弾の描画だけを追加する。
+func _add_straight_bolts(kind: String, method: StringName, colors: PackedColorArray) -> StraightBoltLayer:
+	if not sim.native.has_method(method) or not sim.types.any(func(type: Dictionary) -> bool: return type.has(kind)):
+		return null
+	var layer: StraightBoltLayer = ChainBoltLayer.new() if kind == "chain_shot" else StraightBoltLayer.new()
+	layer.view = self
+	layer.method = method
+	layer.colors = colors
+	layer.z_index = 3
+	add_child(layer)
+	return layer
 
 
 # 深度の絵を作る。背景と同じ大きさの、画面に出ない絵に一度だけ描く
@@ -390,6 +944,7 @@ func inherit_batch_assets(previous) -> void:
 	_obj_foot = previous._obj_foot
 	_obj_img = previous._obj_img
 	_break_clips = previous._break_clips
+	_rig_view.inherit_atlas(previous._rig_view)
 
 func _build_batch() -> void:
 	var reuse: bool = _inherited_types != null and (sim.types.is_empty() or _inherited_types == sim.type_ids) and batch_has_all_objects()
@@ -397,6 +952,7 @@ func _build_batch() -> void:
 	if not reuse:
 		batcher = ClassDB.instantiate("SpriteBatcher")
 	batcher.set_battle(sim.native)
+	_rig_view.reset(sim)
 	batcher.set_projection(off, ts.tile_w / 2.0, ts.tile_h / 2.0, float(step), renderer.DEPTH_BIAS)
 	batcher.set_ground(sim.map.width, sim.map.height, ground_corners(Rect2i(0, 0, sim.map.width, sim.map.height)))
 	if not reuse:
@@ -511,6 +1067,7 @@ func _build_atlas() -> void:
 				images.append([TilesetRes.load_png(String(chip["image"]) % tm), Vector2(float(chip["foot_x"]), float(chip["foot_y"]))])
 			else:
 				unit_slot.append(-1)
+	var rig_slots := _rig_view.append_atlas_images(sim, images)
 	var shadow_slot := images.size()
 	var simg := Image.create_empty(32, 16, false, Image.FORMAT_RGBA8)
 	for y in 16:
@@ -606,10 +1163,26 @@ func _build_atlas() -> void:
 	for slot in unit_slot:
 		uk.append(kind_of[slot] if slot >= 0 else -1)
 	batcher.set_unit_kinds(uk)
+	_rig_view.set_atlas_kinds(rig_slots, kind_of, batcher, places, Vector2(aw, ah))
 	batcher.set_shadow_kind(kind_of[shadow_slot])
 
 
 # 動かない物（飾り・オブジェクト）を SpriteBatcher に登録する。地形が変わったら全部入れ直す
+# 編集画面では従来の物の並びを保ち、回した組み物は実際の絵の支点を使う。
+func object_depth_order(ob: Dictionary) -> float:
+	if ob.has("prefab_pose"):
+		var point: Vector2 = sim.map.object_plane_anchor(ob)
+		return point.x + point.y
+	return float(ob.x + ob.y + ob.dx + ob.dy)
+
+
+func _object_render_anchor(ob: Dictionary) -> Vector2:
+	if ob.has("prefab_pose"):
+		return sim.map.object_plane_anchor(ob)
+	var anchor: Array = ob.def.get("anchor", [0.5, 0.5])
+	return Vector2(float(ob.x) + float(anchor[0]) + float(ob.dx), float(ob.y) + float(anchor[1]) + float(ob.dy))
+
+
 func _add_statics() -> void:
 	batcher.clear_statics()
 	for d in renderer.decos:
@@ -625,7 +1198,7 @@ func _add_statics() -> void:
 		if not _obj_slot.has(key):
 			continue   # まだアトラスに無い（エディターで置いたばかり）。rebuild_batch() で入る
 		var anchor: Array = def.get("anchor", [0.5, 0.5])
-		var p := Vector2(float(ob["x"]) + float(anchor[0]) + float(ob["dx"]), float(ob["y"]) + float(anchor[1]) + float(ob["dy"]))
+		var p := _object_render_anchor(ob)
 		var foot: Vector2 = batcher_foot(key, def)
 		# 物の上に置いた物は、下の物の上の面に立つ。浮かせた物はさらに上
 		var lift := float(sim.map.object_lift(ob))
@@ -638,6 +1211,11 @@ func _add_statics() -> void:
 			my = maxi(my, int(c[1]))
 		var margin: float = (mx + 1 - float(anchor[0])) + (my + 1 - float(anchor[1])) + 0.05
 		var depth := p.x + p.y
+		if ob.has("prefab_pose"):
+			var front := depth
+			for cell: Vector2i in sim.map.object_cells(ob):
+				front = maxf(front, float(cell.x + cell.y + 2))
+			margin = front - depth + 0.05
 		if lift > 0.0:
 			margin += 0.6   # 浮いた物は、下の物やユニットより少し手前に描く
 		if bool(def.get("walkable", false)):
@@ -860,6 +1438,9 @@ func _loop_key(clip_id: String, frame: int) -> String:
 
 
 func ob_key(ob: Dictionary) -> String:
+	if ob.has("_initial_id"):
+		for play in _break_plays:
+			if is_same(play.ob, ob): return _break_key(play.clip_id, play.frame)
 	if ob.def.has("anim") and String(ob.get("state", "")) in ["", "normal"] and _loop_clips.has(String(ob.def.anim)):
 		return _loop_key(String(ob.def.anim), _loop_frame(ob))
 	if ob.get("state","") == "broken" and ob.def.has("break_anim"):
@@ -909,13 +1490,16 @@ func _ob_art_plain(ob: Dictionary) -> Array:
 
 
 # 素材の足元を基準に、固定済みの物も配置時と同じ大きさ・向きで編集画面に描く。
-func draw_projected_object(canvas: CanvasItem, ob: Dictionary, point: Vector2, zoom: float, top_cell := 0) -> void:
+func draw_projected_object(canvas: CanvasItem, ob: Dictionary, point: Vector2, zoom: float, top_cell := 0, tint := Color.WHITE) -> void:
 	var def: Dictionary = ob["def"]
 	if def.get("scenery", false) and ob.get("state", "") == "broken": return
 	var key := ob_key(ob)
 	if not _obj_tex.has(key):
 		var image: Image = _obj_img.get(key)
-		if image == null: image = _ob_art(ob)[0] if def.has("_link_img") or def.has("block") or not def.has("_img") else def["_img"]
+		if image == null:
+			var use_art := (ob.has("prefab_pose") and flipped(ob)) or def.has("_link_img") or def.has("block") or not def.has("_img")
+			image = _ob_art(ob)[0] if use_art else def["_img"]
+		if image == null: return
 		_obj_tex[key] = ImageTexture.create_from_image(image)
 	var tex: Texture2D = _obj_tex[key]
 	var foot := batcher_foot(key, def)
@@ -923,7 +1507,7 @@ func draw_projected_object(canvas: CanvasItem, ob: Dictionary, point: Vector2, z
 		zoom *= float(top_cell) / maxi(tex.get_width(), tex.get_height())
 		foot = tex.get_size() * 0.5
 	canvas.draw_set_transform(point, deg_to_rad(float(ob.get("angle", 0))), Vector2.ONE * zoom * float(ob.get("scale", 1)))
-	canvas.draw_texture(tex, -foot)
+	canvas.draw_texture(tex, -foot, tint)
 	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -938,10 +1522,11 @@ var _fires := {}                     # 燃えている物の番号 → 火と煙
 
 
 # 物の状態が変わった（傷・燃える・壊れた）：絵を差し替え、深度の絵も描き直し、火と煙を出す
-func on_object_state(ob: Dictionary, st: String) -> void:
-	var clip_id := String(ob.def.get("break_anim",""))
+func on_object_state(ob: Dictionary, st: String, previous_def: Dictionary = {}) -> void:
+	var source: Dictionary = ob.def if previous_def.is_empty() else previous_def
+	var clip_id := String(source.get("break_anim", ""))
 	if st == "broken" and _break_clips.has(clip_id):
-		_break_plays.append({"ob":ob, "clip":_break_clips[clip_id], "frame":0, "elapsed":0.0})
+		_break_plays.append({"ob":ob, "clip":_break_clips[clip_id], "clip_id":clip_id, "frame":0, "elapsed":0.0})
 	if ob["def"].get("scenery", false):
 		# 同じ刻みに多数の木が燃えても、アトラス・描画一覧の更新は一回にまとめる。
 		_scenery_state_dirty = true
@@ -950,7 +1535,7 @@ func on_object_state(ob: Dictionary, st: String) -> void:
 	else:
 		_add_statics()
 	if not ob["def"].get("scenery", false): terrain_changed(sim.map.object_cells(ob))
-	var id := "%s:%d:%d" % [ob["id"], int(ob["x"]), int(ob["y"])]
+	var id := "%s:%d:%d" % [ob.get("_initial_id", ob.id), int(ob.x), int(ob.y)]
 	if st == "burning" and not _fires.has(id):
 		_fires[id] = _make_fire(ob)
 	elif st == "broken" and _fires.has(id):
@@ -965,8 +1550,7 @@ func on_object_state(ob: Dictionary, st: String) -> void:
 
 func _make_fire(ob: Dictionary) -> Array:
 	var def: Dictionary = ob["def"]
-	var anchor: Array = def.get("anchor", [0.5, 0.5])
-	var p := Vector2(float(ob["x"]) + float(anchor[0]) + float(ob["dx"]), float(ob["y"]) + float(anchor[1]) + float(ob["dy"]))
+	var p := _object_render_anchor(ob)
 	var foot := world(p.x, p.y, renderer.ground_at(p.x, p.y) + float(ob["base"]))
 	var size := float(def.get("cells", [[0, 0]]).size())
 	var dot := Image.create_empty(4, 4, false, Image.FORMAT_RGBA8)
@@ -1028,8 +1612,7 @@ func draw_object_depth(canvas: CanvasItem, rect: Rect2) -> void:
 				img = def["_img"]
 			else:
 				continue
-		var anchor: Array = ob["def"].get("anchor", [0.5, 0.5])
-		var p := Vector2(float(ob["x"]) + float(anchor[0]) + float(ob["dx"]), float(ob["y"]) + float(anchor[1]) + float(ob["dy"]))
+		var p := _object_render_anchor(ob)
 		var at := world(p.x, p.y, renderer.ground_at(p.x, p.y) + float(ob["base"]) + float(sim.map.object_lift(ob))) - batcher_foot(key, ob["def"])
 		var r := Rect2(at, Vector2(img.get_size()))
 		if rect.has_area() and not rect.intersects(r):
@@ -1280,6 +1863,10 @@ func _apply_terrain_changes() -> void:
 	var tq := Time.get_ticks_usec()
 	var r2 := renderer.update_cells(cells)
 	var t_upd := (Time.get_ticks_usec() - tq) / 1000.0
+	if _area_burst_layer != null:
+		_area_burst_layer.ground_changed(r2)
+	if _ground_field_layer != null:
+		_ground_field_layer.ground_changed(r2)
 	var after := renderer.screen_rect(r2, off)
 	var scr := before.merge(after).grow(2)
 	_patch_rect = scr if not _patch_rect.has_area() else _patch_rect.merge(scr)
@@ -1320,6 +1907,43 @@ func draw_patch(canvas: CanvasItem, rect: Rect2, depth: bool) -> void:
 
 func on_step() -> void:
 	batcher.consume_events()
+	if _beam_layer != null:
+		var beams := _beam_layer.on_step()
+		if _beam_particles != null:
+			_beam_particles.on_step(beams)
+	if _area_burst_layer != null and (sim.area_pulses_enabled or sim.homing_splash_enabled):
+		_area_burst_layer.on_step()
+	if _area_burst_particles != null:
+		var pulses := PackedFloat32Array()
+		if _area_particle_pulses:
+			pulses = sim.native.get_area_burst_pulses()
+		_area_burst_particles.on_step(pulses)
+	if _heal_layer != null:
+		_heal_layer.on_step()
+	if _muzzle_layer != null or _projectile_particles != null:
+		var launches := PackedFloat32Array()
+		if _muzzle_layer != null or _projectile_particle_launches:
+			launches = sim.native.get_projectile_launches()
+		if _muzzle_layer != null:
+			_muzzle_layer.on_step(launches)
+		if _projectile_particles != null:
+			_projectile_particles.on_step(launches if _projectile_particle_launches else PackedFloat32Array())
+	if _ground_skill_particles != null:
+		var fields := PackedFloat32Array()
+		if _ground_skill_particles.wants_start_notifications():
+			_ground_field_layer.refresh()
+			fields = _ground_field_layer.fields
+		_ground_skill_particles.on_step(fields)
+	if _summon_skill_particles != null:
+		var casts := PackedFloat32Array()
+		if _summon_skill_particles.wants_start_notifications():
+			casts = sim.native.get_summon_casts()
+		_summon_skill_particles.on_step(casts)
+	if _fixed_strike_particles != null:
+		var strikes := PackedFloat32Array()
+		if _fixed_strike_particles.wants_start_notifications():
+			strikes = sim.native.get_fixed_strikes()
+		_fixed_strike_particles.on_step(strikes)
 
 
 # コマが切り替わった時だけ、物を既存の奥行き順に並べ直す。最終コマは再生終了後も ob_key が選ぶ。
@@ -1361,6 +1985,36 @@ func advance(delta: float) -> void:
 	_apply_terrain_changes()
 	anim_time += delta
 	_hp_layer.queue_redraw()
+	if _homing_layer != null:
+		_homing_layer.refresh()
+	if _piercing_layer != null:
+		_piercing_layer.refresh()
+	if _beam_layer != null:
+		_beam_layer.advance(delta)
+	if _beam_particles != null:
+		_beam_particles.advance(delta)
+	if _projectile_particles != null:
+		_projectile_particles.advance(delta)
+	if _ground_skill_particles != null:
+		_ground_skill_particles.advance(delta)
+	if _summon_skill_particles != null:
+		_summon_skill_particles.advance(delta)
+	if _fixed_strike_particles != null:
+		_fixed_strike_particles.advance(delta)
+	if _area_burst_particles != null:
+		_area_burst_particles.advance(delta)
+	if _ricochet_layer != null:
+		_ricochet_layer.refresh()
+	if _chain_layer != null:
+		_chain_layer.refresh()
+	if _volley_layer != null:
+		_volley_layer.refresh()
+	if _heal_layer != null:
+		_heal_layer.advance(delta)
+	if _area_burst_layer != null:
+		_area_burst_layer.refresh()
+	if _ground_field_layer != null:
+		_ground_field_layer.refresh()
 	# 描く物を C++ で集めて、MultiMesh に詰める
 	var sel := PackedInt32Array()
 	for sid in selected:
@@ -1369,6 +2023,9 @@ func advance(delta: float) -> void:
 	batcher.set_all_bars(show_zones)
 	var t0 := Time.get_ticks_usec()
 	# 本体は描画時に確保した最大件数ぶんを毎回送る。物を消した後も同じ大きさで受け取る。
+	_rig_view.update(self, delta)
+	if _muzzle_layer != null:
+		_muzzle_layer.attach_new()
 	var sprite_count: int = batcher.capacity()
 	var bar_count: int = batcher.bar_capacity()
 	if _sprite_mm.instance_count < sprite_count:
@@ -1382,7 +2039,11 @@ func advance(delta: float) -> void:
 
 # ユニット i の足元の画面上の位置（飛ぶユニットは少し浮かせる）
 func foot_of(i: int) -> Vector2:
-	var p: Vector2 = sim.pos[i]
+	return project_foot(sim.pos[i], i)
+
+
+# 発射済みの演出も、発射地点からユニットと同じ高さで投影する。
+func project_foot(p: Vector2, i: int) -> Vector2:
 	var lift := 14.0 if sim.fly[i] == 1 else 0.0
 	return world(p.x, p.y, renderer.ground_at(p.x, p.y)) - Vector2(0, lift)
 

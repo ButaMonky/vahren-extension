@@ -9,6 +9,9 @@ extends RefCounted
 
 const ROOT := "res://library"
 const TilesetRes := preload("res://scripts/tileset.gd")
+# 本体資源として配布する「共通」のアニメ。別の世界による上書きは持ち出す。
+const STOCK_ANIMS := ["flag_blue_wave", "flag_red_wave", "bridge_collapse", "poison_bubbles",
+	"snowman_crush", "campfire_loop", "boulder"]
 
 
 static func root_dir() -> String:
@@ -105,7 +108,7 @@ static func join_frames(images:Array[Image]) -> Image:
 	return sheet
 
 
-static func _read_anim(def:Dictionary, world:String, root:String) -> Dictionary:
+static func _read_anim(def:Dictionary, world:String, root:String, strict := false) -> Dictionary:
 	var art:=def.duplicate(true)
 	var path:=root.path_join(world)
 	if art.has("sequence"):
@@ -113,25 +116,39 @@ static func _read_anim(def:Dictionary, world:String, root:String) -> Dictionary:
 		for file in art.sequence:
 			var source:=path.path_join(String(file))
 			if not FileAccess.file_exists(source): return {}
-			images.append(TilesetRes.load_png(source))
+			images.append(_anim_png(source, strict))
 		art._img=join_frames(images)
 		art.frames=images.size()
 	else:
 		var source:=path.path_join(String(art.get("image","")))
 		if not FileAccess.file_exists(source): return {}
-		art._img=TilesetRes.load_png(source)
+		art._img=_anim_png(source, strict)
 	var count:=int(art.get("frames",1))
 	if art._img==null or count<1 or art._img.get_width()<count: return {}
 	art.world=world
 	return art
 
 
-static func load_anim(id:String, root:=ROOT) -> Dictionary:
+# 従来の画面表示は既定の画像の代替を保ち、書き出しには実際に読めた画像だけを使う。
+static func _anim_png(source: String, strict: bool) -> Image:
+	if not strict:
+		return TilesetRes.load_png(source)
+	var image := Image.new()
+	if image.load_png_from_buffer(FileAccess.get_file_as_bytes(source)) != OK or image.is_empty():
+		return null
+	image.convert(Image.FORMAT_RGBA8)
+	return image
+
+
+# より後ろの世界を優先する。書き出しでは通常戦闘と同じく壊れた登録を飛ばす。
+static func load_anim(id:String, root:=ROOT, skip_missing := false) -> Dictionary:
 	var names:=worlds(root)
 	names.reverse()
 	for world in names:
 		var defs:Dictionary=load_world(world,root).get("anims",{})
-		if defs.has(id): return _read_anim(defs[id],world,root)
+		if defs.has(id):
+			var art := _read_anim(defs[id],world,root,skip_missing)
+			if not skip_missing or not art.is_empty(): return art
 	return {}
 
 

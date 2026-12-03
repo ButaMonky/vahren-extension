@@ -1,0 +1,1645 @@
+# 戦略シナリオに技を保存し、選んだ人材の攻撃として使う。
+extends AcceptDialog
+
+const Skill := preload("res://scripts/combat_skill.gd")
+const Rig := preload("res://scripts/motion_rig.gd")
+const RigArt := preload("res://scripts/motion_rig_art.gd")
+const DataLoader := preload("res://scripts/data_loader.gd")
+
+signal edited
+
+var scenario: Dictionary
+var unit_defs: Dictionary
+var _effect_catalog: Dictionary
+var _effect_choices: Array[String]
+var _skills: OptionButton
+var _people: OptionButton
+var _notice: Label
+var _settings: VBoxContainer
+var _active := ""
+var _muzzle_preview: MuzzlePreview
+var _muzzle_bone: LineEdit
+var _muzzle_bones: OptionButton
+
+const STRIKE_FIELDS := [
+	["reach", "SkillReach", "射程（マス）", 0.05, 20.0],
+	["radius", "SkillRadius", "当たりの半径（マス）", 0.05, 8.0],
+	["hit_start", "SkillHitStart", "判定開始（秒）", 0.0, 10.0],
+	["hit_end", "SkillHitEnd", "判定終了（秒）", 0.01, 10.0],
+	["duration", "SkillDuration", "動作の長さ（秒）", 0.01, 10.0],
+]
+const PROJECTILE_FIELDS := [
+	["reach", "SkillReach", "発射できる射程（マス）", 0.05, 20.0],
+	["speed", "SkillShotSpeed", "弾の速さ（マス/秒）", 0.1, 120.0],
+	["distance", "SkillShotDistance", "弾が飛べる総距離（マス）", 0.1, 120.0],
+]
+const PIERCING_HITS_FIELD := ["max_hits", "SkillShotMaxHits", "命中する上限（体）", 1.0, Skill.PIERCING_HITS_MAX, 1.0]
+const BEAM_FIELDS := [
+	["reach", "SkillReach", "射程（発射点から・マス）", 0.05, 20.0],
+	["width", "SkillBeamWidth", "光線の幅（マス）", 0.05, Skill.BEAM_WIDTH_MAX],
+	["forward", "SkillBeamForward", "発射点の前後（マス）", -Skill.BEAM_OFFSET_MAX, Skill.BEAM_OFFSET_MAX],
+	["side", "SkillBeamSide", "発射点の左右（＋で右・マス）", -Skill.BEAM_OFFSET_MAX, Skill.BEAM_OFFSET_MAX],
+]
+const RICOCHET_BOUNCES_FIELD := ["max_bounces", "SkillRicochetBounces", "跳ね返る上限（回）", 0.0, Skill.RICOCHET_BOUNCES_MAX, 1.0]
+const CHAIN_FIELDS := [
+	PROJECTILE_FIELDS[0],
+	PROJECTILE_FIELDS[1],
+	["distance", "SkillShotDistance", "1区間の最大飛距離（マス）", 0.1, 120.0],
+	["hop_range", "SkillChainHopRange", "次の敵を探す範囲（マス）", 0.05, 20.0],
+	["max_hops", "SkillChainMaxHops", "最初の命中後に連鎖する上限（回）", 0.0, Skill.CHAIN_HOPS_MAX, 1.0],
+]
+const AREA_FIELDS := [
+	["reach", "SkillReach", "対象を決める射程（マス）", 0.05, 20.0],
+	["radius", "SkillRadius", "円の半径（マス）", 0.05, 8.0],
+	["windup", "SkillWindup", "初回までの溜め（秒）", 0.01, 10.0],
+	["pulse_count", "SkillPulseCount", "発動回数", 1.0, Skill.PULSE_COUNT_MAX, 1.0],
+	["pulse_interval", "SkillPulseInterval", "発動の間隔（秒）", 0.10, 3.0],
+]
+const GROUND_FIELDS := [
+	["reach", "SkillReach", "対象を決める射程（マス）", 0.05, 20.0],
+	["radius", "SkillRadius", "残る範囲の半径（マス）", 0.25, 8.0],
+	["duration", "SkillGroundDuration", "地面に残る時間（秒）", 0.1, 20.0],
+	["interval", "SkillGroundInterval", "判定の間隔（秒）", 0.1, 5.0],
+]
+const FIELD_DEFAULTS := {"pulse_count": 1, "pulse_interval": Skill.PULSE_INTERVAL_DEFAULT,
+	"max_hits": Skill.PIERCING_HITS_DEFAULT, "max_bounces": Skill.RICOCHET_BOUNCES_DEFAULT,
+	"max_hops": Skill.CHAIN_HOPS_DEFAULT}
+const SUMMON_FIELDS := [
+	["reach", "SkillReach", "発動を始める射程（マス）", 0.05, 20.0],
+	["windup", "SkillWindup", "発動までの溜め（秒）", 0.01, 10.0],
+	["count", "SkillSummonCount", "一度に呼ぶ数（体）", 1.0, Skill.SUMMON_COUNT_MAX, 1.0],
+	["alive_cap", "SkillSummonAliveCap", "同時に場に残る上限（体）", 1.0, Skill.SUMMON_ALIVE_MAX, 1.0],
+]
+const HEAL_FIELDS := [
+	["reach", "SkillReach", "回復が届く射程（マス）", 0.05, 20.0],
+	["amount", "SkillHealAmount", "回復量（体力）", 1.0, Skill.HEAL_AMOUNT_MAX],
+]
+const VOLLEY_FIELDS := [
+	["windup", "SkillVolleyWindup", "発射までの溜め（秒）", 0.0, 10.0, 0.01],
+	["shot_count", "SkillVolleyShotCount", "発射数（発）", 1.0, Skill.VOLLEY_SHOT_COUNT_MAX, 1.0],
+	["shot_interval", "SkillVolleyShotInterval", "発射の間隔（秒）", 0.1, 5.0, 0.01],
+	["recovery", "SkillVolleyRecovery", "最後の弾を撃った後の硬直（秒）", 0.0, 10.0, 0.01],
+]
+const PREVIEW_TICK_RATE := 30.0
+
+class SkillPreview extends Control:
+	signal seek_requested(seconds: float)
+
+	const PULSE_RECENT_TICKS := 4
+	const PULSE_TRACK_HEIGHT := 38.0
+	const RICOCHET_MAP := Vector2(8.0, 5.0)
+	const CHAIN_TARGETS := [Vector2(4, 0), Vector2(7, -1), Vector2(10, 1),
+		Vector2(13, -1), Vector2(16, 1), Vector2(19, -1), Vector2(22, 1), Vector2(25, -1), Vector2(28, 0)]
+	const HEAL_PREVIEW_LIMIT := 100.0
+	const HEAL_EXAMPLE_HEALTH := [40.0, 100.0, 40.0]
+	const HEAL_EXAMPLE_LABELS := ["傷ついた味方", "無傷の味方", "敵"]
+	const HEAL_EXAMPLE_COLORS := [Color("#73dca1"), Color("#70a8e2"), Color("#ee897f")]
+	const PIERCING_TARGET_RADIUS := 0.25
+	const BEAM_TARGET_RADIUS := 0.25
+	const BEAM_TARGETS := [Vector2(2, 0), Vector2(4, 0.75), Vector2(6, -1.5), Vector2(9.5, 0)]
+	const BEAM_FIRE_FRAME := 1
+	var skill: Dictionary
+	var unit_defs: Dictionary
+	var time := 0.0
+	var beam_native: Object
+	var _piercing_flight := PackedFloat32Array()
+	var _piercing_distances := PackedFloat64Array([0.0])
+	var active: bool:
+		get:
+			if skill.kind == "instant_beam":
+				return beam_frame() == BEAM_FIRE_FRAME
+			if skill.kind == "area_burst":
+				return active_pulse >= 0
+			if skill.kind == "summon_wave":
+				return floori(time * PREVIEW_TICK_RATE + 0.0001) == windup_frame(float(skill.windup))
+			if skill.kind == "fixed_strike" and float(skill.get("lunge", {}).get("distance", 0.0)) > 0.0:
+				var tick := floori(time * PREVIEW_TICK_RATE + 1e-7)
+				var first := ceili(float(skill.hit_start) * PREVIEW_TICK_RATE - 1e-7)
+				var last := maxi(first, floori(float(skill.hit_end) * PREVIEW_TICK_RATE + 1e-7))
+				return tick >= first and tick <= last
+			return skill.kind == "fixed_strike" and time >= skill.hit_start and time <= skill.hit_end
+	var active_pulse: int:
+		get: return _matching_pulse(0)
+	var recent_pulse: int:
+		get: return _matching_pulse(PULSE_RECENT_TICKS)
+	var piercing_hit_count: int:
+		get:
+			return piercing_sample(piercing_targets()).hits.size()
+
+	func _ready() -> void:
+		if skill.kind == "instant_beam" and ClassDB.class_has_method("BattleNative", "preview_beam_hits"):
+			beam_native = ClassDB.instantiate("BattleNative")
+		if skill.kind in ["area_burst", "ground_field"]:
+			tooltip_text = "下の印を押すとその判定時刻へ移動"
+			gui_input.connect(_seek_pulse)
+
+	# 小数の誤差で発動が遅れないよう、戦闘側と同じ境目で数える。
+	static func windup_frame(seconds: float) -> int:
+		return maxi(1, ceili(seconds * PREVIEW_TICK_RATE - 1e-7))
+
+	# 回数を省いた古い文書は1回のまま扱う。
+	static func area_count(data: Dictionary) -> int:
+		return clampi(int(data.get("pulse_count", FIELD_DEFAULTS.pulse_count)), 1, Skill.PULSE_COUNT_MAX)
+
+	static func area_frame(data: Dictionary, pulse: int) -> int:
+		return windup_frame(float(data.windup)
+			+ float(pulse) * float(data.get("pulse_interval", FIELD_DEFAULTS.pulse_interval)))
+
+	static func area_preview_duration(data: Dictionary) -> float:
+		return float(area_frame(data, area_count(data) - 1)) / PREVIEW_TICK_RATE + 0.25
+
+	# 時刻を前後させても、現在の刻みと発動の時刻だけで強調を決める。
+	func _matching_pulse(lookback: int) -> int:
+		if skill.get("kind") != "area_burst":
+			return -1
+		var frame := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		for i in range(area_count(skill) - 1, -1, -1):
+			var since := frame - area_frame(skill, i)
+			if since >= 0:
+				return i if since <= lookback else -1
+		return -1
+
+	# 下見の印は、戦闘で判定が起こる刻みを秒に直して並べる。
+	func pulse_times() -> PackedFloat64Array:
+		var times := PackedFloat64Array()
+		for i in area_count(skill):
+			times.append(float(area_frame(skill, i)) / PREVIEW_TICK_RATE)
+		return times
+
+	# 初回は発生と同時。次からの時刻と消滅時刻は、別々に戦闘の刻みへ合わせる。
+	static func ground_frame(data: Dictionary, pulse: int) -> int:
+		return ceili(float(pulse) * float(data.interval) * PREVIEW_TICK_RATE - 1e-7)
+
+	static func ground_preview_duration(data: Dictionary) -> float:
+		return float(windup_frame(float(data.duration))) / PREVIEW_TICK_RATE + 0.25
+
+	func ground_pulse_times() -> PackedFloat64Array:
+		var times := PackedFloat64Array()
+		var expiry := windup_frame(float(skill.duration))
+		var pulse := 0
+		var tick := 0
+		while tick < expiry:
+			times.append(float(tick) / PREVIEW_TICK_RATE)
+			pulse += 1
+			tick = ground_frame(skill, pulse)
+		return times
+
+	# 時刻を戻しても、範囲・今の判定・残り時間は同じ値になる。
+	func ground_sample() -> Dictionary:
+		var tick := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		var expiry := windup_frame(float(skill.duration))
+		var live := tick < expiry
+		var pulse := floori((float(tick) / PREVIEW_TICK_RATE + 1e-7) / float(skill.interval))
+		var since := tick - ground_frame(skill, pulse)
+		return {"live": live, "hit": pulse if live and since == 0 else -1,
+			"recent": pulse if live and since <= PULSE_RECENT_TICKS else -1,
+			"left": float(maxi(0, expiry - tick)) / PREVIEW_TICK_RATE}
+
+	func _pulse_track() -> Rect2:
+		return Rect2(16.0, size.y - 27.0, maxf(1.0, size.x - 32.0), 21.0)
+
+	# 目盛りを押すと一番近い発動に合わせ、狭い間隔でもその刻みを見せる。
+	func _seek_pulse(event: InputEvent) -> void:
+		if event is not InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT or not event.pressed:
+			return
+		var line := _pulse_track()
+		if not line.has_point(event.position):
+			return
+		var ground: bool = skill.kind == "ground_field"
+		var length := ground_preview_duration(skill) if ground else area_preview_duration(skill)
+		var at: float = (event.position.x - line.position.x) / line.size.x * length
+		var closest := INF
+		var hit_time := 0.0
+		var times := ground_pulse_times() if ground else pulse_times()
+		for due: float in times:
+			var distance := absf(at - due)
+			if distance < closest:
+				closest = distance
+				hit_time = due
+		seek_requested.emit(hit_time)
+		accept_event()
+
+	# 過ぎた印と直前の印を別の明るさで描く。
+	func _draw_pulse_track(frames: PackedFloat64Array, length: float, hitting: int, recent: int, expiry := -1.0) -> void:
+		var line := _pulse_track()
+		var start := Vector2(line.position.x, line.get_center().y)
+		draw_line(start, start + Vector2(line.size.x, 0), Color("#526579"), 1.0)
+		if expiry > 0:
+			var end := start + Vector2(line.size.x * expiry / length, 0)
+			draw_line(start, end, Color("#416c69"), 5.0)
+			draw_line(end - Vector2(0, 7), end + Vector2(0, 7), Color("#c5deda"), 1.0)
+		var cursor := start + Vector2(line.size.x * clampf(time / length, 0.0, 1.0), 0)
+		draw_line(cursor - Vector2(0, 8), cursor + Vector2(0, 8), Color("#a9fff1"), 1.0)
+		var marker_size := 2.5
+		if expiry > 0 and frames.size() > 1:
+			marker_size = clampf((frames[1] - frames[0]) / length * line.size.x * 0.33, 0.8, 2.5)
+		for i in frames.size():
+			var point := start + Vector2(line.size.x * frames[i] / length, 0)
+			var ink := Color("#829bb3")
+			if i == hitting:
+				ink = Color("#ffefb6")
+			elif i == recent:
+				ink = Color("#ffc17c")
+			elif frames[i] < time:
+				ink = Color("#9b7658")
+			draw_circle(point, 4.0 if i == hitting else marker_size, ink, true, -1.0, true)
+
+	# 狙った点と半径は、最初の溜めから最後の発動まで同じ場所に残す。
+	func _draw_area(origin: Vector2) -> void:
+		var reach := float(skill.reach)
+		var radius := float(skill.radius)
+		var height := size.y - PULSE_TRACK_HEIGHT
+		origin.y = height * 0.5
+		var scale := minf((size.x - 88.0) / (maxf(reach, radius) + radius), (height - 34.0) / (2.0 * radius))
+		origin.x = maxf(origin.x, 16.0 + (radius - reach) * scale)
+		var target := origin + Vector2(reach * scale, 0.0)
+		var frame := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		var count := area_count(skill)
+		var waiting := frame < area_frame(skill, 0)
+		var finished := frame > area_frame(skill, count - 1)
+		var hitting := active_pulse
+		var recent := recent_pulse
+		var marked := recent >= 0 and count > 1
+		var ring := Color("#ffc17c") if not finished or marked else Color("#718195")
+		draw_dashed_line(origin, target, Color("#718195"), 1.0)
+		draw_circle(origin, 6.0, Color("#70a8e2"))
+		draw_circle(target, radius * scale, Color(ring, 0.48 if hitting >= 0 else (0.25 if marked else 0.14)), true, -1.0, true)
+		draw_circle(target, radius * scale, ring, false, 2.0, true)
+		draw_line(target - Vector2(4, 0), target + Vector2(4, 0), ring, 1.0)
+		draw_line(target - Vector2(0, 4), target + Vector2(0, 4), ring, 1.0)
+		var label := "判定終了"
+		if hitting >= 0:
+			label = "第%d回　円内の敵に命中" % (hitting + 1)
+		elif waiting:
+			label = "中心を固定して溜める"
+		elif not finished:
+			label = "次の発動待ち"
+		draw_string(get_theme_default_font(), Vector2(12, height - 9),
+			"%.2f 秒　全%d回　%s" % [time, count, label])
+		_draw_pulse_track(pulse_times(), area_preview_duration(skill), hitting, recent)
+
+	# 発動後の中心を固定し、消滅までの帯と判定の時刻を同じ下見に出す。
+	func _draw_ground(origin: Vector2) -> void:
+		var reach := float(skill.reach)
+		var radius := float(skill.radius)
+		var height := size.y - PULSE_TRACK_HEIGHT
+		var drawing_height := height - 22.0
+		origin.y = drawing_height * 0.5
+		var scale := minf((size.x - 88.0) / (maxf(reach, radius) + radius),
+			(drawing_height - 16.0) / (2.0 * radius))
+		origin.x = maxf(origin.x, 16.0 + (radius - reach) * scale)
+		var center := origin + Vector2(reach * scale, 0.0)
+		var shown := ground_sample()
+		var ink := Color("#89d8c3")
+		var expiry := float(windup_frame(float(skill.duration))) / PREVIEW_TICK_RATE
+		draw_dashed_line(origin, center, Color("#718195"), 1.0)
+		draw_circle(origin, 6.0, Color("#70a8e2"))
+		if shown.live:
+			var strength := 0.12 + 0.16 * float(shown.left) / expiry
+			if int(shown.recent) >= 0:
+				strength += 0.16
+			draw_circle(center, radius * scale, Color(ink, strength), true, -1.0, true)
+			draw_circle(center, radius * scale, ink, false, 2.0, true)
+		draw_line(center - Vector2(4, 0), center + Vector2(4, 0), ink, 1.0)
+		draw_line(center - Vector2(0, 4), center + Vector2(0, 4), ink, 1.0)
+		var label := "範囲が消滅"
+		if shown.live and int(shown.hit) >= 0:
+			label = "第%d回　範囲内の敵に判定　残り %.2f 秒" % [int(shown.hit) + 1, shown.left]
+		elif shown.live:
+			label = "発動した場所に範囲が残る　残り %.2f 秒" % shown.left
+		draw_string(get_theme_default_font(), Vector2(12, height - 9), "%.2f 秒　%s" % [time, label])
+		draw_string(get_theme_default_font(), Vector2(size.x - 171.0, height - 9.0),
+			"帯：残る時間　点：判定", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#a1c1bf"))
+		_draw_pulse_track(ground_pulse_times(), ground_preview_duration(skill), shown.hit, shown.recent, expiry)
+
+	# 戦闘と同じく、最初の溜めからの絶対時刻を刻みに切り上げる。
+	static func volley_release_tick(data: Dictionary, index: int) -> int:
+		return ceili((float(data.windup) + index * float(data.shot_interval)) * PREVIEW_TICK_RATE - 1e-7)
+
+	static func volley_recovery_ticks(data: Dictionary) -> int:
+		return ceili(float(data.recovery) * PREVIEW_TICK_RATE)
+
+	func volley_shot_times() -> PackedFloat64Array:
+		var times := PackedFloat64Array()
+		if skill.has("projectile_volley"):
+			var data: Dictionary = skill.projectile_volley
+			for index in int(data.shot_count):
+				times.append(float(volley_release_tick(data, index)) / PREVIEW_TICK_RATE)
+		return times
+
+	# 進めても戻しても、同じ刻みでは最後に発射した弾と発射数は同じ。
+	func volley_state() -> Dictionary:
+		if not skill.has("projectile_volley"):
+			return {"phase": "legacy", "age": time, "fired": 1}
+		var data: Dictionary = skill.projectile_volley
+		var count := int(data.shot_count)
+		var latest := volley_release_tick(data, 0)
+		var end := volley_release_tick(data, count - 1) + volley_recovery_ticks(data)
+		var frame := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		var phase := "windup"
+		var fired := 0
+		for index in count:
+			var incoming := volley_release_tick(data, index)
+			if incoming > frame:
+				break
+			fired += 1
+			latest = incoming
+		if fired > 0:
+			phase = "burst" if fired < count else ("recovery" if frame < end else "finished")
+		return {"phase": phase, "age": float(frame - latest) / PREVIEW_TICK_RATE,
+			"fired": fired, "recovery_end": float(end) / PREVIEW_TICK_RATE}
+
+	func _projectile_age() -> float:
+		return float(volley_state().age)
+
+	# 静止した相手への下見。実戦では相手が動くたびに弾の向きが変わる。
+	func _draw_homing(origin: Vector2) -> void:
+		var reach := float(skill.reach)
+		var distance := float(skill.distance)
+		var splash: Dictionary = skill.get("impact_splash", {})
+		var radius := float(splash.get("radius", 0.0))
+		var step := (size.x - 88.0) / maxf(4.0, maxf(reach + radius, distance))
+		if radius > 0.0:
+			step = minf(step, (size.y - 38.0) / (2.0 * radius))
+			origin.x = maxf(origin.x, 10.0 + (radius - reach) * step)
+		var target := origin + Vector2(reach * step, 0)
+		var limit := origin + Vector2(distance * step, 0)
+		# 戦闘で普段使う毎秒30刻みで、下見の弾も1コマずつ進む。
+		var age := _projectile_age()
+		var frames := floori(age * PREVIEW_TICK_RATE + 0.0001)
+		var traveled := float(frames) * float(skill.speed) / PREVIEW_TICK_RATE
+		var contact := maxf(0.0, reach - 0.35)
+		draw_dashed_line(origin, limit, Color("#526579"), 2.0)
+		draw_circle(origin, 6.0, Color("#70a8e2"))
+		draw_circle(target, 7.0, Color("#e89d59"), false, 2.0)
+		draw_line(limit + Vector2(0, -11), limit + Vector2(0, 11), Color("#70839a"), 2.0)
+		var status := "発射" if age == 0.0 else "飛行中"
+		if age < 0.0:
+			status = "溜め"
+		elif frames > 0 and traveled >= contact and contact <= distance:
+			status = "命中"
+			if radius > 0.0:
+				draw_circle(target, radius * step, Color("#dc855042"))
+				draw_circle(target, radius * step, Color("#e89d59"), false, 1.5, true)
+				status = "命中・周囲に威力 %.0f%%" % float(splash.power)
+			draw_circle(origin + Vector2(contact * step, 0), 4.0, Color("#ffe59b"))
+		elif traveled >= distance:
+			status = "飛距離を使い切り消失"
+		else:
+			draw_circle(origin + Vector2(traveled * step, 0), 4.0, Color("#a9fff1"))
+		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
+			"静止した相手で下見　%.2f 秒　%s" % [time, status])
+
+	# 標的の例を飛距離内に並べる。最初の標的は狙える射程内に置く。
+	func piercing_marks() -> PackedFloat64Array:
+		var count := int(skill.get("max_hits", Skill.PIERCING_HITS_DEFAULT))
+		var distance := float(skill.distance)
+		var first := minf(float(skill.reach), distance / float(count + 1))
+		var spacing := (distance - first) / float(count)
+		var marks := PackedFloat64Array()
+		for i in count:
+			marks.append(first + float(i) * spacing)
+		return marks
+
+	# 下見に並べる敵は右向きの弾に対して静止し、当たり半径もそろえる。
+	func piercing_targets() -> PackedVector2Array:
+		var targets := PackedVector2Array()
+		for mark: float in piercing_marks():
+			targets.append(Vector2(mark, 0))
+		return targets
+
+	# 戦闘が各刻みで足す距離を保つ。行き戻りの下見では計算済みの刻みを使う。
+	func _piercing_traveled(frame: int) -> float:
+		var flight := PackedFloat32Array([skill.speed, skill.distance])
+		if flight != _piercing_flight:
+			_piercing_flight = flight
+			_piercing_distances.resize(1)
+		var limit := float(flight[1])
+		var step := float(flight[0]) / PREVIEW_TICK_RATE
+		var traveled := _piercing_distances[-1]
+		while _piercing_distances.size() <= frame and traveled < limit:
+			traveled = minf(limit, traveled + step)
+			_piercing_distances.append(traveled)
+		return _piercing_distances[mini(frame, _piercing_distances.size() - 1)]
+
+	# 始点から現在位置までに、右向きの弾が円の縁へ触れた順で標的を返す。
+	func piercing_sample(targets: PackedVector2Array) -> Dictionary:
+		var age := _projectile_age()
+		var frame := maxi(0, floori(age * PREVIEW_TICK_RATE + 0.0001))
+		var traveled := _piercing_traveled(frame)
+		var hits := PackedInt32Array()
+		if frame > 0:
+			var contacts: Array[Array] = []
+			for id in targets.size():
+				var target := targets[id]
+				var square := PIERCING_TARGET_RADIUS * PIERCING_TARGET_RADIUS - target.y * target.y
+				if square < 0.0:
+					continue
+				var half := sqrt(square)
+				var contact := maxf(0.0, target.x - half)
+				if target.x + half >= 0.0 and contact <= traveled:
+					contacts.append([contact, id])
+			contacts.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+			for i in mini(contacts.size(), int(skill.get("max_hits", Skill.PIERCING_HITS_DEFAULT))):
+				hits.append(contacts[i][1])
+		return {"age": age, "traveled": traveled, "hits": hits}
+
+	# 30刻みで、発動の前・発動・発動後を切り替える。
+	func beam_frame() -> int:
+		return roundi(time * PREVIEW_TICK_RATE)
+
+	# 発射点の指定は右向きの使用者を基準に表示する。
+	func beam_origin() -> Vector2:
+		return Vector2(skill.projectile_muzzle.forward, skill.projectile_muzzle.side)
+
+	# 実戦と同じ式を読み、発動コマだけ命中した標的の番号を返す。
+	func beam_hit_ids() -> PackedInt32Array:
+		if not active or beam_native == null:
+			return PackedInt32Array()
+		var start := beam_origin()
+		return beam_native.preview_beam_hits(start, start + Vector2(float(skill.reach), 0),
+			float(skill.width), PackedVector2Array(BEAM_TARGETS), BEAM_TARGET_RADIUS)
+
+	# 発射点と丸い両端を含む範囲を真上から描き、命中した標的を光らせる。
+	func _draw_beam() -> void:
+		var start := beam_origin()
+		var reach := float(skill.reach)
+		var radius := float(skill.width) * 0.5
+		var min_x := minf(0.0, start.x - radius)
+		var max_x := maxf(BEAM_TARGETS[-1].x + BEAM_TARGET_RADIUS, start.x + reach + radius)
+		var min_y := minf(-1.5 - BEAM_TARGET_RADIUS, start.y - radius)
+		var max_y := maxf(0.75 + BEAM_TARGET_RADIUS, start.y + radius)
+		var pixels_per_tile := minf((size.x - 40.0) / (max_x - min_x), (size.y - 44.0) / (max_y - min_y))
+		var center := Vector2(size.x * 0.5, (size.y - 20.0) * 0.5)
+		var caster := center - Vector2(min_x + max_x, min_y + max_y) * (pixels_per_tile * 0.5)
+		var from := caster + start * pixels_per_tile
+		var to := from + Vector2(reach * pixels_per_tile, 0)
+		var ink := Color("#69d9ef") if active else Color("#31495d")
+		var wide := radius * pixels_per_tile
+		draw_line(from, to, ink, wide * 2.0)
+		draw_circle(from, wide, ink, true, -1, true)
+		draw_circle(to, wide, ink, true, -1, true)
+		draw_line(from, to, Color("#deffff") if active else Color("#7594a7"), 1.0, true)
+		draw_circle(caster, 4.0, Color("#70a8e2"), true, -1, true)
+		draw_circle(from, 5.5, Color("#9df1ff"), false, 1.5, true)
+		var hits := beam_hit_ids()
+		for i in BEAM_TARGETS.size():
+			var hit := i in hits
+			draw_circle(caster + BEAM_TARGETS[i] * pixels_per_tile, maxf(2.0, BEAM_TARGET_RADIUS * pixels_per_tile),
+				Color("#ffd78b") if hit else Color("#c6cdd7"), hit, -1.0 if hit else 1.0, true)
+		var status: String = ["発動前", "発動　命中 %d 体" % hits.size(), "発動後"][clampi(beam_frame(), 0, 2)]
+		if active and beam_native == null:
+			status = "この環境では命中判定の下見を利用できません"
+		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
+			"%d コマ　%s　○ 発射点　（静止した標的）" % [beam_frame(), status])
+
+	# 射程と飛距離を別の印にし、通った標的は時刻に応じて明るくする。
+	func _draw_piercing(origin: Vector2) -> void:
+		var reach := float(skill.reach)
+		var distance := float(skill.distance)
+		var step := (size.x - 88.0) / maxf(4.0, maxf(reach, distance))
+		var aim := origin + Vector2(reach * step, 0)
+		var limit := origin + Vector2(distance * step, 0)
+		var targets := piercing_targets()
+		var sample := piercing_sample(targets)
+		var traveled: float = sample.traveled
+		var hits: PackedInt32Array = sample.hits
+		var radius := clampf((distance - targets[0].x) * step / float(targets.size()) * 0.34, 1.0, 6.0)
+		draw_dashed_line(origin, limit, Color("#526579"), 2.0)
+		draw_circle(origin, 6.0, Color("#70a8e2"))
+		draw_line(aim - Vector2(0, 25), aim - Vector2(0, 12), Color("#e89d59"), 2.0)
+		draw_line(limit + Vector2(0, 12), limit + Vector2(0, 25), Color("#70a8e2"), 2.0)
+		for i in targets.size():
+			var point := origin + targets[i] * step
+			var hit := i in hits
+			draw_circle(point, radius, Color("#ffd78b") if hit else Color("#828e9b"),
+				hit, -1.0 if hit else 1.2, true)
+		var age: float = sample.age
+		var status := "発射" if age == 0.0 else "直進中"
+		if age < 0.0:
+			status = "溜め"
+		elif hits.size() == targets.size():
+			status = "上限に達して消失"
+		elif traveled >= _piercing_flight[1]:
+			status = "飛距離を使い切り消失"
+		else:
+			var tip := origin + Vector2(traveled * step + 5.0, 0)
+			draw_line(tip - Vector2(13, 0), tip, Color("#a9fff1"), 2.0)
+			draw_line(tip - Vector2(5, -4), tip, Color("#a9fff1"), 2.0)
+			draw_line(tip - Vector2(5, 4), tip, Color("#a9fff1"), 2.0)
+		var font := get_theme_default_font()
+		draw_string(font, Vector2(12, 19), "上の印：発射の射程　下の印：飛距離　丸：標的の例")
+		draw_string(font, Vector2(12, size.y - 9),
+			"%.2f 秒　命中 %d／%d 体　%s" % [time, hits.size(), targets.size(), status])
+
+	# 模式図の小さな地図で、残りの距離と回数から折れ線を作る。
+	func ricochet_route() -> PackedVector2Array:
+		var point := Vector2(2.0, 3.5)
+		var direction := Vector2(2.0, -1.0).normalized()
+		var distance := float(skill.distance)
+		var points := PackedVector2Array([point])
+		var legs := int(skill.get("max_bounces", Skill.RICOCHET_BOUNCES_DEFAULT)) + 1
+		for leg in legs:
+			var edge_x := RICOCHET_MAP.x if direction.x > 0.0 else 0.0
+			var edge_y := RICOCHET_MAP.y if direction.y > 0.0 else 0.0
+			var to_x := (edge_x - point.x) / direction.x
+			var to_y := (edge_y - point.y) / direction.y
+			var edge := minf(to_x, to_y)
+			var travel := minf(distance, edge)
+			point = (point + direction * travel).clamp(Vector2.ZERO, RICOCHET_MAP)
+			points.append(point)
+			distance -= travel
+			if distance <= 0.0001:
+				break
+			if is_equal_approx(to_x, edge):
+				direction.x = -direction.x
+			if is_equal_approx(to_y, edge):
+				direction.y = -direction.y
+		return points
+
+	# 再生位置より前の区間をたどり、今の弾の位置を求める。
+	func ricochet_position() -> Vector2:
+		var route := ricochet_route()
+		var tick := maxi(0, floori(_projectile_age() * PREVIEW_TICK_RATE + 0.0001))
+		var traveled := float(tick) * float(skill.speed) / PREVIEW_TICK_RATE
+		for i in range(1, route.size()):
+			var segment := route[i - 1].distance_to(route[i])
+			if traveled < segment:
+				return route[i - 1].lerp(route[i], traveled / segment)
+			traveled -= segment
+		return route[-1]
+
+	# 図の外周と軌跡を重ね、跳ね返る箇所を丸で示す。
+	func _draw_ricochet() -> void:
+		var box := Rect2(Vector2(22, 26), Vector2(size.x - 44, size.y - 50))
+		var scale := box.size / RICOCHET_MAP
+		draw_rect(box, Color("#10161f"))
+		draw_rect(box, Color("#71829a"), false, 1.0)
+		var route := ricochet_route()
+		for i in range(1, route.size()):
+			draw_line(box.position + route[i - 1] * scale, box.position + route[i] * scale,
+				Color("#98c4dc"), 1.5, true)
+			if i < route.size() - 1:
+				draw_circle(box.position + route[i] * scale, 4.0, Color("#f4bb7b"), false, 1.5, true)
+		if _projectile_age() >= 0.0:
+			var tip := box.position + ricochet_position() * scale
+			draw_circle(tip, 4.5, Color("#b4f7e6"), true, -1, true)
+		var font := get_theme_default_font()
+		draw_string(font, Vector2(12, 18), "軌道の例　枠で跳ね返り、地図の中の障害で止まる")
+		draw_string(font, Vector2(12, size.y - 8),
+			"%.2f 秒　跳ね返り %d 回の軌道" % [time, route.size() - 2])
+
+	# 動かない標的を並べ、届く区間だけを示す。次の飛距離は命中するたびに使い直す。
+	static func chain_route_for(data: Dictionary) -> PackedVector2Array:
+		var route := PackedVector2Array([Vector2.ZERO])
+		var max_hops := int(data.get("max_hops", Skill.CHAIN_HOPS_DEFAULT))
+		var distance := float(data.distance)
+		for i in range(max_hops + 1):
+			var target: Vector2 = CHAIN_TARGETS[i]
+			var reach: float = data.reach if i == 0 else data.hop_range
+			if route[-1].distance_to(target) > minf(reach, distance):
+				break
+			route.append(target)
+		return route
+
+	func chain_route() -> PackedVector2Array:
+		return chain_route_for(skill)
+
+	# 下見の区間を飛び終わったところまで時間を進められる。
+	static func chain_preview_duration(data: Dictionary) -> float:
+		var route := chain_route_for(data)
+		var length := 0.0
+		for i in range(1, route.size()):
+			length += route[i - 1].distance_to(route[i])
+		return length / float(data.speed) + 0.25
+
+	# 過去の下見の状態に頼らず、時刻から弾の位置と命中済みの標的を求める。
+	func chain_sample() -> Dictionary:
+		return _chain_sample(chain_route())
+
+	func _chain_sample(route: PackedVector2Array) -> Dictionary:
+		var age := _projectile_age()
+		if age < 0.0:
+			return {"point": route[0], "hits": 0, "active": false, "left": 0.0}
+		var frames := floori(age * PREVIEW_TICK_RATE + 0.0001)
+		var traveled := float(frames) * float(skill.speed) / PREVIEW_TICK_RATE
+		for i in range(1, route.size()):
+			var segment := route[i - 1].distance_to(route[i])
+			if traveled < segment:
+				return {"point": route[i - 1].lerp(route[i], traveled / segment), "hits": i - 1,
+					"active": true, "left": float(skill.distance) - traveled}
+			traveled -= segment
+		return {"point": route[-1], "hits": route.size() - 1, "active": false, "left": 0.0}
+
+	# 区間を進む弾と、先に当たった敵をそれぞれ色で示す。
+	func _draw_chain() -> void:
+		var origin := Vector2(36, size.y * 0.50)
+		var unit := (size.x - 66.0) / 28.0
+		var scale := Vector2(unit, minf(unit, 20.0))
+		var route := chain_route()
+		var shot := _chain_sample(route)
+		var highlighted := Color("#ffe49b")
+		var font := get_theme_default_font()
+		draw_string(font, Vector2(12, 19), "術者 → 敵　最初の射程 %.2f　次の敵まで %.2f マス" % [skill.reach, skill.hop_range])
+		for i in range(1, route.size()):
+			var last := origin + route[i - 1] * scale
+			var next := origin + route[i] * scale
+			if i <= int(shot.hits):
+				draw_line(last, next, highlighted, 2.0, true)
+			else:
+				draw_dashed_line(last, next, Color("#68819a"), 1.5, 5.0, true, true)
+		draw_circle(origin, 6.0, Color("#70a8e2"), true, -1.0, true)
+		for i in CHAIN_TARGETS.size():
+			var target: Vector2 = origin + CHAIN_TARGETS[i] * scale
+			var reached := i < int(shot.hits)
+			var color := highlighted if reached else (Color("#9cb5ca") if i < route.size() - 1 else Color("#687583"))
+			draw_circle(target, 8.0, color, false, 1.5, true)
+			draw_string(font, target + Vector2(-7, 5), str(i + 1), HORIZONTAL_ALIGNMENT_CENTER, 14, 12, color)
+		if shot.active:
+			draw_circle(origin + Vector2(shot.point) * scale, 4.5, Color("#a9fff1"), true, -1, true)
+		var status := "範囲内に最初の敵がいない" if route.size() == 1 else "終了"
+		if _projectile_age() < 0.0:
+			status = "溜め"
+		elif shot.active:
+			status = "区間 %d　残り %.2f マス" % [int(shot.hits) + 1, shot.left]
+		draw_string(font, Vector2(12, size.y - 9), "%.2f 秒　命中 %d 体　%s" % [time, shot.hits, status])
+
+	# 射程内にいる三者の例で、傷ついた味方だけに一回分の回復をかける。
+	func heal_preview_health() -> PackedFloat64Array:
+		var health := PackedFloat64Array(HEAL_EXAMPLE_HEALTH)
+		if time * PREVIEW_TICK_RATE >= 1.0:
+			health[0] = minf(HEAL_PREVIEW_LIMIT, health[0] + float(skill.amount))
+		return health
+
+	# 射程内でも無傷の味方と敵は回復せず、回復に溜め時間は要らない。
+	func _draw_heal() -> void:
+		var origin := Vector2(37, size.y * 0.39)
+		var end := Vector2(size.x - 35, origin.y)
+		var font := get_theme_default_font()
+		var health := heal_preview_health()
+		var healed := health[0] - HEAL_EXAMPLE_HEALTH[0]
+		draw_dashed_line(origin, end, Color("#526579"), 1.5)
+		draw_circle(origin, 6.0, Color("#70a8e2"))
+		draw_line(end - Vector2(0, 11), end + Vector2(0, 11), Color("#70a8e2"), 2.0)
+		draw_string(font, Vector2(12, 19), "左：術者　射程内の例（%.2f マス）" % float(skill.reach))
+		for i in health.size():
+			var point := origin.lerp(end, (float(i) + 1.0) * 0.26)
+			var tint: Color = HEAL_EXAMPLE_COLORS[i]
+			draw_circle(point, 6.0, tint, true, -1.0, true)
+			if i == 0 and healed > 0.0:
+				draw_circle(point, 12.0, tint, false, 2.0, true)
+			var bar := Rect2(point + Vector2(-26, 16), Vector2(52, 4))
+			draw_rect(bar, Color("#49576b"))
+			draw_rect(Rect2(bar.position, Vector2(bar.size.x * health[i] / HEAL_PREVIEW_LIMIT, bar.size.y)), tint)
+			draw_string(font, point + Vector2(-53, 37), HEAL_EXAMPLE_LABELS[i],
+				HORIZONTAL_ALIGNMENT_CENTER, 106, 14)
+			draw_string(font, point + Vector2(-53, 54), "%.2f／100" % health[i],
+				HORIZONTAL_ALIGNMENT_CENTER, 106, 14)
+		var status := "傷ついた味方1体を回復" if healed == 0.0 else "傷ついた味方に ＋%.2f" % healed
+		draw_string(font, Vector2(12, size.y - 9), "%.2f 秒　%s" % [time, status])
+
+	# 足場によって位置が変わる召喚は、術者と呼ぶ数の模式図にする。
+	func _draw_summon() -> void:
+		var center := Vector2(size.x * 0.5, size.y * 0.42)
+		var waiting := floori(time * PREVIEW_TICK_RATE + 0.0001) < windup_frame(float(skill.windup))
+		var mark := Color("#9de8ba")
+		var count := int(skill.count)
+		draw_circle(center, 28.0, Color("#567388"), false, 2.0, true)
+		draw_circle(center, 7.0, Color("#70a8e2"), true, -1.0, true)
+		for i in count:
+			var spot := center + Vector2.from_angle(-PI / 2.0 + TAU * float(i) / count) * 28.0
+			draw_circle(spot, 5.0, Color(mark, 0.45 if waiting else 1.0), not waiting, 2.0, true)
+		var label := "溜め" if waiting else ("召喚" if active else "一時部隊が戦う")
+		var def: Dictionary = unit_defs.get(skill.unit, {})
+		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
+			"%.2f 秒　%s　%s %d体（足場がある場所へ）" % [time, label, def.get("name", skill.unit), count])
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
+		var origin := Vector2(44, size.y * 0.5)
+		match skill.kind:
+			"homing_shot":
+				_draw_homing(origin)
+				return
+			"piercing_shot":
+				_draw_piercing(origin)
+				return
+			"instant_beam":
+				_draw_beam()
+				return
+			"ricochet_shot":
+				_draw_ricochet()
+				return
+			"chain_shot":
+				_draw_chain()
+				return
+			"area_burst":
+				_draw_area(origin)
+				return
+			"ground_field":
+				_draw_ground(origin)
+				return
+			"summon_wave":
+				_draw_summon()
+				return
+			"ally_heal":
+				_draw_heal()
+				return
+		var distance := float(skill.get("lunge", {}).get("distance", 0.0))
+		var aim := float(skill.reach) + distance
+		var scale := (size.x - 88.0) / maxf(6.0, aim + float(skill.radius))
+		var target := origin + Vector2(aim * scale, 0)
+		draw_line(origin, target, Color("#819bb6"), 2.0)
+		if distance > 0.0:
+			draw_line(origin, origin + Vector2(distance * scale, 0), Color("#52cdb2"), 3.0)
+		var attacker := origin + Vector2(lunge_traveled() * scale, 0)
+		draw_circle(attacker, 7.0, Color("#70a8e2"))
+		draw_circle(target, clampf(float(skill.radius) * scale, 4, size.y * 0.4),
+			Color("#e89d59") if active else Color("#394b62"))
+		draw_circle(target, 3.0, Color.WHITE)
+		var phase := "判定中" if active else ("溜め" if time < skill.hit_start else "硬直")
+		if distance > 0.0 and not active:
+			var motion: Dictionary = skill.lunge
+			if time >= motion.start and time < motion.end:
+				phase = "踏み込み中"
+			elif time < skill.hit_start:
+				phase = "構え"
+		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
+			"攻撃者　・　最大射程の固定点　・　" + phase)
+
+	# 下見は平地で、通常戦闘と同じ刻みの位置を表示する。
+	func lunge_traveled() -> float:
+		var motion: Dictionary = skill.get("lunge", {})
+		if motion.is_empty():
+			return 0.0
+		var at := floorf(time * PREVIEW_TICK_RATE + 1e-7) / PREVIEW_TICK_RATE
+		return float(motion.distance) * clampf(inverse_lerp(float(motion.start), float(motion.end), at), 0.0, 1.0)
+
+
+class VolleyTimeline extends Control:
+	const PHASE_NAMES := {"windup": "溜め", "burst": "連射", "recovery": "硬直", "finished": "発射と硬直は終了"}
+	const AXIS_LEFT := 12.0
+	const AXIS_Y := 29.0
+	var preview: SkillPreview
+
+	func _ready() -> void:
+		custom_minimum_size.y = 50.0
+		tooltip_text = "発射の印をクリックするとその時刻へ移動"
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+	func _track_end() -> float:
+		return maxf(0.1, float(preview.volley_state().recovery_end) + 0.1)
+
+	func _track_x(seconds: float, total: float) -> float:
+		return lerpf(AXIS_LEFT, size.x - AXIS_LEFT, clampf(seconds / total, 0.0, 1.0))
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is not InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT or not event.pressed:
+			return
+		var times := preview.volley_shot_times()
+		if times.is_empty():
+			return
+		var total := _track_end()
+		var nearest := times[0]
+		for release in times:
+			if absf(_track_x(release, total) - event.position.x) < absf(_track_x(nearest, total) - event.position.x):
+				nearest = release
+		preview.seek_requested.emit(nearest)
+		accept_event()
+
+	func _draw() -> void:
+		var times := preview.volley_shot_times()
+		if times.is_empty():
+			return
+		var shown := preview.volley_state()
+		var total := _track_end()
+		var first := _track_x(times[0], total)
+		var last := _track_x(times[-1], total)
+		var end := _track_x(shown.recovery_end, total)
+		var font := get_theme_default_font()
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
+		draw_string(font, Vector2(AXIS_LEFT, 17), "%s　%d／%d 発　軌道は最後に発射した弾" %
+			[PHASE_NAMES[shown.phase], shown.fired, times.size()], HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+		draw_line(Vector2(AXIS_LEFT, AXIS_Y), Vector2(size.x - AXIS_LEFT, AXIS_Y), Color("#465364"), 4.0)
+		draw_line(Vector2(AXIS_LEFT, AXIS_Y), Vector2(first, AXIS_Y), Color("#6da6d4"), 4.0)
+		draw_line(Vector2(first, AXIS_Y), Vector2(last, AXIS_Y), Color("#8acdc0"), 4.0)
+		draw_line(Vector2(last, AXIS_Y), Vector2(end, AXIS_Y), Color("#b69fdd"), 4.0)
+		for index in times.size():
+			var x := _track_x(times[index], total)
+			var tint := Color("#ffe49b") if index < int(shown.fired) else Color("#a5b2c0")
+			draw_circle(Vector2(x, AXIS_Y), 3.0, tint, true, -1, true)
+			if index == 0 or index == times.size() - 1 or x - _track_x(times[index - 1], total) >= 14.0:
+				draw_string(font, Vector2(x - 4.0, 44.0), str(index + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tint)
+		var cursor := _track_x(preview.time, total)
+		draw_line(Vector2(cursor, AXIS_Y - 8.0), Vector2(cursor, AXIS_Y + 8.0), Color("#f8fafc"), 1.0)
+
+
+class MuzzlePreview extends Control:
+	const FALLBACK := Vector2(0, -9)
+	var skill: Dictionary
+	var rig: Dictionary
+	var rig_path := ""
+	var facing := "near"
+	var time := 0.0
+	var _textures := {}
+
+	# 人材を選び直したときだけ、参照先から絵と骨を読み直す。
+	func set_rig(path: String) -> void:
+		if path == rig_path:
+			return
+		rig_path = path
+		rig = Rig.load_file(path) if not path.is_empty() else {}
+		_textures.clear()
+		queue_redraw()
+
+	# 骨のローカル座標を構えの姿勢へ移す。骨が無ければ戦闘と同じ通常位置を使う。
+	func muzzle_sample() -> Dictionary:
+		var settings: Dictionary = skill.get("projectile_muzzle", {})
+		var pose := Rig.sample(rig, "idle", time, facing)
+		var transform: Variant = pose.bones.get(settings.get("bone", ""))
+		if transform is Transform2D:
+			return {"found": true, "point": transform * Vector2(settings.offset_x, settings.offset_y), "parts": pose.parts}
+		return {"found": false, "point": FALLBACK, "parts": pose.parts}
+
+	# 向きが変わっても同じ画像を繰り返し読み込まない。
+	func _texture(image: String) -> Texture2D:
+		if not _textures.has(image):
+			_textures[image] = Rig.read_image(rig_path, image)
+		return _textures[image]
+
+	func _draw() -> void:
+		if not skill.has("projectile_muzzle"):
+			return
+		var sample := muzzle_sample()
+		var point: Vector2 = sample.point
+		var displayed: Array[Dictionary] = []
+		var bounds := Rect2(Vector2(-12, -25), Vector2(24, 36)).expand(point)
+		for part: Dictionary in sample.parts:
+			var texture := _texture(part.image)
+			if texture == null:
+				continue
+			displayed.append({"part": part, "texture": texture})
+			for corner in Rig.corner_positions(part, texture.get_size()):
+				bounds = bounds.expand(corner)
+		var diagram := Rect2(9.0, 6.0, 196.0, size.y - 12.0)
+		var fit := minf(diagram.size.x / bounds.size.x, diagram.size.y / bounds.size.y)
+		var placement := Transform2D(0.0, Vector2.ONE * fit, 0.0, diagram.get_center() - bounds.get_center() * fit)
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
+		for entry in displayed:
+			RigArt.draw_part(self, entry.part, entry.texture, placement, Color("#b0bbc9"))
+		var foot: Vector2 = placement * Vector2.ZERO
+		var muzzle: Vector2 = placement * point
+		draw_line(foot, muzzle, Color("#8acdc0"), 1.0, true)
+		draw_circle(foot, 3.0, Color("#83a8cc"), true, -1.0, true)
+		draw_circle(muzzle, 6.0, Color("#ffe69b"), false, 1.5, true)
+		draw_circle(muzzle, 2.0, Color("#ffe69b"), true, -1.0, true)
+		var font := get_theme_default_font()
+		var label := "発射の骨：%s" % skill.projectile_muzzle.bone if sample.found else "骨が見つからないため通常の位置"
+		draw_string(font, Vector2(215, 20), label, HORIZONTAL_ALIGNMENT_LEFT, size.x - 225, 14)
+		draw_string(font, Vector2(215, 41), "青：足元　黄：発射演出の位置", HORIZONTAL_ALIGNMENT_LEFT, size.x - 225, 13)
+		draw_string(font, Vector2(215, 59), "この設定は発射の光に使います。", HORIZONTAL_ALIGNMENT_LEFT, size.x - 225, 13)
+
+
+func _ready() -> void:
+	_effect_catalog = DataLoader.effects_for(scenario)
+	_effect_choices = Skill.on_hit_effect_ids(_effect_catalog)
+	title = "戦闘の技を作る"
+	ok_button_text = "閉じる"
+	confirmed.connect(queue_free)
+	canceled.connect(queue_free)
+	var layout := VBoxContainer.new()
+	layout.custom_minimum_size.x = 570
+	add_child(layout)
+	_skills = OptionButton.new()
+	layout.add_child(_skills)
+	_skills.item_selected.connect(func(i: int): _show_skill(String(_skills.get_item_metadata(i))))
+	var add_row := HFlowContainer.new()
+	layout.add_child(add_row)
+	_button(add_row, "槍突きを追加", _add_skill.bind("spear", "槍突き", Skill.spear))
+	_button(add_row, "追尾弾を追加", _add_skill.bind("homing", "追尾弾", Skill.homing_shot))
+	_button(add_row, "貫通弾を追加", _add_skill.bind("piercing", "貫通弾", Skill.piercing_shot))
+	_button(add_row, "光線を追加", _add_skill.bind("beam", "光線", Skill.instant_beam))
+	_button(add_row, "連鎖弾を追加", _add_skill.bind("chain", "連鎖弾", Skill.chain_shot))
+	_button(add_row, "跳ね返る弾を追加", _add_skill.bind("ricochet", "跳ね返る弾", Skill.ricochet_shot))
+	_button(add_row, "範囲技を追加", _add_skill.bind("area", "範囲技", Skill.area_burst))
+	_button(add_row, "地面に残る技を追加", _add_skill.bind("ground", "地面に残る技", Skill.ground_field))
+	_button(add_row, "召喚を追加", _add_summon)
+	_button(add_row, "回復を追加", _add_skill.bind("heal", "回復", Skill.ally_heal))
+	_settings = VBoxContainer.new()
+	layout.add_child(_settings)
+	var row := HBoxContainer.new()
+	layout.add_child(row)
+	_people = OptionButton.new()
+	_people.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for person: Dictionary in scenario.persons:
+		_people.add_item(String(person.get("name", person.id)))
+	row.add_child(_people)
+	_people.item_selected.connect(func(_i: int): _status())
+	_button(row, "選んだ人材に割り当てる", _assign)
+	_button(row, "割り当てを外す", _clear)
+	_notice = Label.new()
+	layout.add_child(_notice)
+	_reload()
+
+
+func _reload() -> void:
+	_skills.clear()
+	var skills: Dictionary = scenario.get("battle_skills", {})
+	for id: String in skills:
+		_skills.add_item(skills[id].name)
+		_skills.set_item_metadata(_skills.item_count - 1, id)
+	if not skills.has(_active):
+		_active = skills.keys()[0] if not skills.is_empty() else ""
+	if not _active.is_empty():
+		_skills.select(skills.keys().find(_active))
+	_show_skill(_active)
+
+
+# 作った技に、ほかの技と重ならない参照用の名前を付ける。
+func _add_skill(prefix: String, label: String, make: Callable) -> void:
+	var skills: Dictionary = scenario.get("battle_skills", {})
+	var number := 1
+	while skills.has("%s_%d" % [prefix, number]):
+		number += 1
+	_active = "%s_%d" % [prefix, number]
+	skills[_active] = make.call("%s %d" % [label, number])
+	scenario["battle_skills"] = skills
+	edited.emit()
+	_reload()
+
+
+# 選べる兵種がなければ、保存できない召喚の技を作らない。
+func _add_summon() -> void:
+	var choices := _summon_choices()
+	if choices.is_empty():
+		_notice.text = "召喚できる兵種がありません。"
+		return
+	var first: String = "soldier" if "soldier" in choices else choices[0]
+	_add_skill("summon", "召喚", func(label: String) -> Dictionary: return Skill.summon_wave(label, first))
+
+
+# 表示名順に並べ、選択欄には名前と別に参照用のIDを保持する。
+func _summon_choices() -> Array[String]:
+	var choices: Array[String] = []
+	for id: String in unit_defs:
+		if Skill.summon_unit_exists(id, unit_defs):
+			choices.append(id)
+	choices.sort_custom(func(a: String, b: String) -> bool:
+		return String(unit_defs[a].name).naturalnocasecmp_to(String(unit_defs[b].name)) < 0)
+	return choices
+
+
+# 同名の兵種にはIDを補い、空の項目や自由入力を使わせない。
+func _add_summon_picker(grid: GridContainer, skill: Dictionary, preview: Control) -> void:
+	var label := Label.new()
+	label.text = "召喚する兵種"
+	grid.add_child(label)
+	var picker := OptionButton.new()
+	picker.name = "SkillSummonUnit"
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_child(picker)
+	var choices := _summon_choices()
+	var names := {}
+	for id: String in choices:
+		var unit_name: String = unit_defs[id].name
+		names[unit_name] = int(names.get(unit_name, 0)) + 1
+	for id: String in choices:
+		var unit_name: String = unit_defs[id].name
+		picker.add_item("%s（%s）" % [unit_name, id] if names[unit_name] > 1 else unit_name)
+		picker.set_item_metadata(picker.item_count - 1, id)
+	picker.select(choices.find(skill.unit))
+	picker.item_selected.connect(func(i: int):
+		skill.unit = String(picker.get_item_metadata(i))
+		preview.queue_redraw()
+		edited.emit())
+
+
+# 命中で付く状態を選ぶ。効果なしの技は従来と同じ保存のままにする。
+func _add_on_hit_picker(grid: GridContainer, skill: Dictionary) -> void:
+	var label := Label.new()
+	label.text = "命中で付く状態"
+	grid.add_child(label)
+	var options := OptionButton.new()
+	options.name = "SkillOnHitEffect"
+	options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	options.tooltip_text = "攻撃が当たり、相手が生き残った場合に、耐性に応じて状態が付きます。続く時間のある効果を選べます。"
+	var active_effect: String = skill.get("on_hit_effect", "")
+	options.add_item("なし")
+	options.set_item_metadata(0, "")
+	for id: String in _effect_choices:
+		options.add_item(_effect_catalog[id].name)
+		var index := options.item_count - 1
+		options.set_item_metadata(index, id)
+		if id == active_effect:
+			options.select(index)
+	if not active_effect.is_empty() and active_effect not in _effect_choices:
+		var named := String(_effect_catalog.get(active_effect, {}).get("name", active_effect))
+		var legacy := Skill.ON_HIT_EFFECTS.has(active_effect) and _effect_catalog.has(active_effect)
+		options.add_item(named + ("（旧設定）" if legacy else "（効果がないか、時間が未設定）"))
+		var index := options.item_count - 1
+		options.set_item_metadata(index, active_effect)
+		options.select(index)
+		options.set_item_disabled(index, true)
+	options.item_selected.connect(_choose_on_hit.bind(options, skill))
+	grid.add_child(options)
+
+
+# 保存値は表示名と分け、各言語で同じ状態を使う。
+func _choose_on_hit(index: int, options: OptionButton, skill: Dictionary) -> void:
+	var id: String = options.get_item_metadata(index)
+	if id.is_empty():
+		skill.erase("on_hit_effect")
+	else:
+		skill.on_hit_effect = id
+	edited.emit()
+	_status()
+
+
+func _show_skill(id: String) -> void:
+	_active = id
+	_muzzle_preview = null
+	_muzzle_bone = null
+	_muzzle_bones = null
+	for child in _settings.get_children():
+		_settings.remove_child(child)
+		child.queue_free()
+	_status()
+	if id.is_empty():
+		return
+	var skill: Dictionary = scenario.battle_skills[id]
+	var name_field := LineEdit.new()
+	name_field.name = "SkillName"
+	name_field.placeholder_text = "技の名前"
+	name_field.text = skill.name
+	name_field.text_changed.connect(func(value: String):
+		skill.name = value
+		_skills.set_item_text(_skills.selected, value)
+		edited.emit())
+	_settings.add_child(name_field)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	_settings.add_child(grid)
+	var numbers := {}
+	var strike: bool = skill.kind == "fixed_strike"
+	var area: bool = skill.kind == "area_burst"
+	var ground: bool = skill.kind == "ground_field"
+	var summoning: bool = skill.kind == "summon_wave"
+	var chain: bool = skill.kind == "chain_shot"
+	var beam: bool = skill.kind == "instant_beam"
+	var fields := STRIKE_FIELDS
+	match skill.kind:
+		"homing_shot": fields = PROJECTILE_FIELDS
+		"piercing_shot": fields = PROJECTILE_FIELDS + [PIERCING_HITS_FIELD]
+		"instant_beam": fields = BEAM_FIELDS
+		"ricochet_shot": fields = PROJECTILE_FIELDS + [RICOCHET_BOUNCES_FIELD]
+		"chain_shot": fields = CHAIN_FIELDS
+		"area_burst": fields = AREA_FIELDS
+		"ground_field": fields = GROUND_FIELDS
+		"summon_wave": fields = SUMMON_FIELDS
+		"ally_heal": fields = HEAL_FIELDS
+	for spec: Array in fields:
+		var key: String = spec[0]
+		var data: Dictionary = skill.projectile_muzzle if beam and key in ["forward", "side"] else skill
+		var label := Label.new()
+		label.text = spec[2]
+		grid.add_child(label)
+		var field := SpinBox.new()
+		field.name = spec[1]
+		field.min_value = spec[3]
+		field.max_value = spec[4]
+		field.step = float(spec[5]) if spec.size() > 5 else 0.01
+		field.value = float(data.get(key, FIELD_DEFAULTS.get(key, spec[3])))
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(field)
+		numbers[spec[0]] = field
+	var preview := SkillPreview.new()
+	preview.name = "SkillPreview"
+	preview.skill = skill
+	preview.unit_defs = unit_defs
+	if summoning:
+		_add_summon_picker(grid, skill, preview)
+	if Skill.accepts_on_hit(skill.kind):
+		_add_on_hit_picker(grid, skill)
+	if skill.kind == "homing_shot":
+		_add_impact_splash_settings(grid, skill, preview)
+	if strike:
+		_add_lunge_settings(grid, skill, numbers.hit_start, preview)
+		_add_particle_settings(grid, skill, "fixed_strike_particles")
+	elif summoning:
+		_add_particle_settings(grid, skill, "summon_particles")
+	elif ground:
+		_add_particle_settings(grid, skill, "ground_particles")
+	elif area:
+		_add_particle_settings(grid, skill, "area_burst_particles")
+	elif beam or Skill.supports_volley(skill.kind):
+		_add_particle_settings(grid, skill, "beam_particles" if beam else "projectile_particles")
+	preview.custom_minimum_size.y = 142 if area or ground or beam else 126 if skill.kind in ["ally_heal", "ricochet_shot", "chain_shot"] else 104
+	var seek := HSlider.new()
+	var volley_timeline: VolleyTimeline
+	if Skill.supports_volley(skill.kind):
+		volley_timeline = VolleyTimeline.new()
+		volley_timeline.name = "SkillVolleyTimeline"
+		volley_timeline.preview = preview
+		volley_timeline.visible = skill.has("projectile_volley")
+		_add_volley_settings(skill, seek, volley_timeline)
+		_add_muzzle_settings(skill, seek)
+	_settings.add_child(preview)
+	if volley_timeline != null:
+		_settings.add_child(volley_timeline)
+	seek.name = "SkillPreviewTime"
+	seek.max_value = _preview_duration(skill)
+	seek.step = 1.0 / PREVIEW_TICK_RATE if beam else 0.01
+	seek.tooltip_text = "左・右キーで1コマずつ移動" if beam else "再生位置を前後に動かす"
+	seek.value_changed.connect(func(at: float):
+		preview.time = at
+		preview.queue_redraw()
+		if volley_timeline != null:
+			volley_timeline.queue_redraw()
+		if _muzzle_preview != null:
+			_muzzle_preview.time = at
+			_muzzle_preview.queue_redraw())
+	_settings.add_child(seek)
+	# 0.01秒のつまみでも、発動する刻みの手前に丸めない。
+	preview.seek_requested.connect(func(seconds: float):
+		seek.value = ceilf(seconds / seek.step - 1e-7) * seek.step)
+	if strike:
+		_limits(numbers, skill)
+	elif summoning:
+		_summon_limits(numbers, skill)
+	elif chain:
+		_chain_limits(numbers, skill)
+	elif ground:
+		_ground_limits(numbers, skill)
+	elif area:
+		numbers.pulse_interval.editable = SkillPreview.area_count(skill) > 1
+	for key: String in numbers:
+		var data: Dictionary = skill.projectile_muzzle if beam and key in ["forward", "side"] else skill
+		numbers[key].value_changed.connect(func(value: float):
+			data[key] = int(value) if key in ["count", "alive_cap", "pulse_count", "max_hits", "max_bounces", "max_hops"] else value
+			if strike:
+				_limits(numbers, skill)
+			elif summoning:
+				_summon_limits(numbers, skill)
+			elif chain:
+				_chain_limits(numbers, skill)
+			elif ground:
+				_ground_limits(numbers, skill)
+			elif area:
+				numbers.pulse_interval.editable = SkillPreview.area_count(skill) > 1
+			seek.max_value = _preview_duration(skill)
+			preview.time = seek.value
+			preview.queue_redraw()
+			if volley_timeline != null:
+				volley_timeline.queue_redraw()
+			edited.emit())
+
+
+# 追尾弾の実命中を起点にする追加効果を設定する。
+func _add_impact_splash_settings(grid: GridContainer, skill: Dictionary, preview: SkillPreview) -> void:
+	var toggle := CheckButton.new()
+	toggle.name = "SkillImpactSplash"
+	toggle.text = "着弾で周囲にも当たる"
+	toggle.tooltip_text = "弾が当たった位置を中心に、周りの敵へ1回当たります。直接当たった敵と味方は対象から外します。"
+	toggle.button_pressed = skill.has("impact_splash")
+	grid.add_child(toggle)
+	grid.add_child(Control.new())
+	var draft: Dictionary = skill.get("impact_splash", {"radius": 1.25, "power": 50.0})
+	var fields: Array[SpinBox] = []
+	for spec: Array in [["radius", "SkillImpactRadius", "着弾の半径（マス）", Skill.SPLASH_RADIUS_MIN, Skill.SPLASH_RADIUS_MAX, 0.01],
+			["power", "SkillImpactPower", "着弾の威力（%）", 1.0, Skill.SPLASH_POWER_MAX, 1.0]]:
+		var key: String = spec[0]
+		var label := Label.new()
+		label.text = spec[2]
+		grid.add_child(label)
+		var field := SpinBox.new()
+		field.name = spec[1]
+		field.min_value = spec[3]
+		field.max_value = spec[4]
+		field.step = spec[5]
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		field.value = draft[key]
+		field.editable = toggle.button_pressed
+		field.value_changed.connect(func(value: float):
+			draft[key] = value
+			preview.queue_redraw()
+			edited.emit())
+		grid.add_child(field)
+		fields.append(field)
+	toggle.toggled.connect(func(on: bool):
+		for field: SpinBox in fields:
+			field.editable = on
+		if on:
+			skill.impact_splash = draft
+		else:
+			skill.erase("impact_splash")
+		preview.queue_redraw()
+		_status()
+		edited.emit())
+
+
+# 開始より後に終了し、命中区間へ入る前に踏み込みを終える。
+func _add_lunge_settings(grid: GridContainer, skill: Dictionary, hit_start: SpinBox, preview: SkillPreview) -> void:
+	var toggle := CheckButton.new()
+	toggle.name = "SkillLunge"
+	toggle.text = "地上で踏み込む"
+	toggle.tooltip_text = "狙いへ直進します。通れない地形や閉門で止まると攻撃を中止します。判定開始を0秒より後に設定すると使えます。"
+	toggle.button_pressed = skill.has("lunge")
+	grid.add_child(toggle)
+	grid.add_child(Control.new())
+	var draft: Dictionary = skill.get("lunge", {"distance": 1.0, "start": 0.0,
+		"end": clampf(float(skill.hit_start), 0.01, 0.2)})
+	var spin := {}
+	for spec: Array in [["distance", "SkillLungeDistance", "踏み込みの距離（マス）", Skill.LUNGE_DISTANCE_MAX],
+			["start", "SkillLungeStart", "踏み込み開始（秒）", 10.0],
+			["end", "SkillLungeEnd", "踏み込み終了（秒）", 10.0]]:
+		var label := Label.new()
+		label.text = spec[2]
+		grid.add_child(label)
+		var field := SpinBox.new()
+		field.name = spec[1]
+		field.max_value = spec[3]
+		field.step = 0.01
+		field.set_value_no_signal(draft[spec[0]])
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(field)
+		spin[spec[0]] = field
+	var set_limits := func():
+		toggle.disabled = not toggle.button_pressed and float(skill.hit_start) < 0.01
+		hit_start.min_value = float(draft.end) if toggle.button_pressed else 0.0
+		if toggle.button_pressed:
+			spin.start.max_value = maxf(0.0, float(draft.end) - 0.01)
+			spin.end.min_value = float(draft.start) + 0.01
+			spin.end.max_value = float(skill.hit_start)
+		for field: SpinBox in spin.values():
+			field.editable = toggle.button_pressed
+	set_limits.call()
+	hit_start.value_changed.connect(func(value: float):
+		toggle.disabled = not toggle.button_pressed and value < 0.01
+		if toggle.button_pressed:
+			spin.end.max_value = value)
+	toggle.toggled.connect(func(on: bool):
+		if on:
+			draft.end = minf(float(draft.end), float(skill.hit_start))
+			draft.start = clampf(float(draft.start), 0.0, maxf(0.0, float(draft.end) - 0.01))
+			spin.start.set_value_no_signal(draft.start)
+			spin.end.set_value_no_signal(draft.end)
+			skill.lunge = draft
+		else:
+			skill.erase("lunge")
+		set_limits.call()
+		preview.queue_redraw()
+		_status()
+		edited.emit())
+	for key: String in spin:
+		spin[key].value_changed.connect(func(value: float):
+			draft[key] = value
+			set_limits.call()
+			preview.queue_redraw()
+			edited.emit())
+
+
+# 登録済みのプリセットを発射と命中へ別々に写す。元のライブラリを持たない環境でも同じ技を使える。
+func _add_particle_settings(grid: GridContainer, skill: Dictionary, field: String) -> void:
+	var prefix := "Projectile"
+	var phases := Skill.PARTICLE_PHASES
+	if field == "beam_particles":
+		prefix = "Beam"
+	elif field == "ground_particles":
+		prefix = "Ground"
+		phases = Skill.GROUND_PARTICLE_PHASES
+	elif field == "summon_particles":
+		prefix = "Summon"
+		phases = Skill.SUMMON_PARTICLE_PHASES
+	elif field == "fixed_strike_particles":
+		prefix = "Strike"
+		phases = Skill.STRIKE_PARTICLE_PHASES
+	elif field == "area_burst_particles":
+		prefix = "Area"
+		phases = Skill.AREA_PARTICLE_PHASES
+	var presets: Array = Skill.ParticlePresets.library().presets
+	for phase: String in phases:
+		var label := Label.new()
+		label.text = phases[phase]
+		grid.add_child(label)
+		var options := OptionButton.new()
+		options.name = prefix + phase.capitalize() + "Particles"
+		options.fit_to_longest_item = false
+		options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		options.tooltip_text = "選んだ設定を技に保存します。"
+		options.add_item("なし")
+		options.set_item_metadata(0, {})
+		var saved: Dictionary = skill.get(field, {}).get(phase, {})
+		var selected := 0
+		for preset: Dictionary in presets:
+			var option := options.item_count
+			var problem := Skill.particle_problem(preset)
+			options.add_item(preset.name)
+			options.set_item_metadata(option, preset)
+			if not problem.is_empty():
+				options.set_item_disabled(option, true)
+				options.get_popup().set_item_tooltip(option, problem)
+			elif preset == saved:
+				selected = option
+		if not saved.is_empty() and selected == 0:
+			selected = options.item_count
+			options.add_item("%s（作品に保存済み）" % saved.name)
+			options.set_item_metadata(selected, saved)
+		options.select(selected)
+		options.item_selected.connect(_set_skill_particles.bind(options, skill, field, phase))
+		grid.add_child(options)
+
+
+func _set_skill_particles(index: int, options: OptionButton, skill: Dictionary, field: String, phase: String) -> void:
+	var preset: Dictionary = options.get_item_metadata(index)
+	var settings: Dictionary = skill.get(field, {})
+	if preset.is_empty():
+		settings.erase(phase)
+	elif Skill.particle_problem(preset).is_empty():
+		settings[phase] = preset.duplicate(true)
+	else:
+		return
+	if settings.is_empty():
+		skill.erase(field)
+	else:
+		skill[field] = settings
+	edited.emit()
+
+
+func _add_volley_settings(skill: Dictionary, seek: HSlider, timeline: VolleyTimeline) -> void:
+	var toggle := CheckButton.new()
+	toggle.name = "SkillVolleyEnabled"
+	toggle.text = "溜め・連射・硬直を設定する"
+	toggle.button_pressed = skill.has("projectile_volley")
+	_settings.add_child(toggle)
+	var data: Dictionary = skill.get("projectile_volley", Skill.VOLLEY_DEFAULT.duplicate())
+	var fields := GridContainer.new()
+	fields.columns = 2
+	fields.visible = toggle.button_pressed
+	_settings.add_child(fields)
+	var refresh := func():
+		seek.max_value = _preview_duration(skill)
+		timeline.preview.time = seek.value
+		timeline.preview.queue_redraw()
+		timeline.queue_redraw()
+		edited.emit()
+	var interval: SpinBox
+	for spec: Array in VOLLEY_FIELDS:
+		var key: String = spec[0]
+		var label := Label.new()
+		label.text = spec[2]
+		fields.add_child(label)
+		var field := SpinBox.new()
+		field.name = spec[1]
+		field.min_value = spec[3]
+		field.max_value = spec[4]
+		field.step = spec[5]
+		field.value = float(data[key])
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fields.add_child(field)
+		if key == "shot_interval":
+			interval = field
+			interval.editable = int(data.shot_count) > 1
+		field.value_changed.connect(func(value: float):
+			data[key] = int(value) if key == "shot_count" else value
+			# 値の反映は隠した行からも同じ設定を再使用できるようにする。
+			if key == "shot_count":
+				var interval_field: SpinBox = fields.get_node("SkillVolleyShotInterval")
+				interval_field.editable = int(value) > 1
+			refresh.call())
+	toggle.toggled.connect(func(enabled: bool):
+		if enabled:
+			skill.projectile_volley = data
+		else:
+			skill.erase("projectile_volley")
+		fields.visible = enabled
+		timeline.visible = enabled
+		refresh.call())
+
+
+# 選んだ人材の専用リグを優先し、無ければ兵種が使うリグを引く。
+func _muzzle_rig_path() -> String:
+	if _people.selected < 0:
+		return ""
+	var person: Dictionary = scenario.persons[_people.selected]
+	var path := String(person.get("leader_motion", ""))
+	return path if not path.is_empty() else String(unit_defs.get(person.get("leader", ""), {}).get("motion", ""))
+
+
+# 骨の名前が変わっても技に残るIDを、選択欄と文字入力の両方から扱う。
+func _refresh_muzzle_bones() -> void:
+	if _muzzle_preview == null:
+		return
+	_muzzle_preview.set_rig(_muzzle_rig_path())
+	_muzzle_bones.clear()
+	_muzzle_bones.add_item("選んだ人材の骨")
+	_muzzle_bones.set_item_metadata(0, "")
+	var selected := 0
+	for bone: Dictionary in _muzzle_preview.rig.get("bones", []):
+		var label := String(bone.get("name", bone.id))
+		_muzzle_bones.add_item("%s（%s）" % [label, bone.id] if label != bone.id else label)
+		var index := _muzzle_bones.item_count - 1
+		_muzzle_bones.set_item_metadata(index, bone.id)
+		if bone.id == _muzzle_bone.text:
+			selected = index
+	_muzzle_bones.select(selected)
+	_muzzle_bones.disabled = _muzzle_bones.item_count == 1
+	_muzzle_preview.queue_redraw()
+
+
+func _add_muzzle_settings(skill: Dictionary, seek: HSlider) -> void:
+	var toggle := CheckButton.new()
+	toggle.name = "SkillMuzzleEnabled"
+	toggle.text = "発射の光を骨につける"
+	toggle.button_pressed = skill.has("projectile_muzzle")
+	_settings.add_child(toggle)
+	var panel := VBoxContainer.new()
+	panel.visible = toggle.button_pressed
+	_settings.add_child(panel)
+	var preview := MuzzlePreview.new()
+	preview.name = "SkillMuzzlePreview"
+	preview.skill = skill
+	preview.custom_minimum_size.y = 66.0
+	var data: Dictionary = skill.get("projectile_muzzle", {})
+	var links := HBoxContainer.new()
+	panel.add_child(links)
+	var label := Label.new()
+	label.text = "発射の骨"
+	links.add_child(label)
+	_muzzle_bones = OptionButton.new()
+	_muzzle_bones.name = "SkillMuzzleBoneChoices"
+	_muzzle_bones.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	links.add_child(_muzzle_bones)
+	_muzzle_bone = LineEdit.new()
+	_muzzle_bone.name = "SkillMuzzleBone"
+	_muzzle_bone.placeholder_text = "骨のID"
+	_muzzle_bone.max_length = 64
+	_muzzle_bone.custom_minimum_size.x = 122.0
+	_muzzle_bone.text = String(data.get("bone", ""))
+	links.add_child(_muzzle_bone)
+	var offsets := HBoxContainer.new()
+	panel.add_child(offsets)
+	for spec: Array in [["offset_x", "SkillMuzzleOffsetX", "左右 X（px）"], ["offset_y", "SkillMuzzleOffsetY", "上下 Y（px）"]]:
+		var key: String = spec[0]
+		var caption := Label.new()
+		caption.text = spec[2]
+		offsets.add_child(caption)
+		var field := SpinBox.new()
+		field.name = spec[1]
+		field.min_value = -Skill.MUZZLE_OFFSET_MAX
+		field.max_value = Skill.MUZZLE_OFFSET_MAX
+		field.step = 0.1
+		field.value = float(data.get(key, 0.0))
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		offsets.add_child(field)
+		field.value_changed.connect(func(value: float):
+			data[key] = value
+			preview.queue_redraw()
+			edited.emit())
+	var facing := OptionButton.new()
+	facing.add_item("手前向き")
+	facing.add_item("奥向き")
+	facing.item_selected.connect(func(index: int):
+		preview.facing = "far" if index == 1 else "near"
+		preview.queue_redraw())
+	offsets.add_child(facing)
+	panel.add_child(preview)
+	_muzzle_preview = preview
+	_refresh_muzzle_bones()
+	var enter_id := func(value: String):
+		if not value.strip_edges().is_empty():
+			data.bone = value.strip_edges()
+			_refresh_muzzle_bones()
+			edited.emit()
+	_muzzle_bone.text_changed.connect(enter_id)
+	_muzzle_bone.focus_exited.connect(func():
+		_muzzle_bone.text = String(data.get("bone", "")))
+	_muzzle_bones.item_selected.connect(func(index: int):
+		if index > 0:
+			_muzzle_bone.text = String(_muzzle_bones.get_item_metadata(index))
+			enter_id.call(_muzzle_bone.text))
+	toggle.toggled.connect(func(enabled: bool):
+		if enabled:
+			if data.is_empty():
+				var default_id := "body"
+				if _muzzle_bones.item_count > 1:
+					default_id = String(_muzzle_bones.get_item_metadata(1))
+					for index in range(1, _muzzle_bones.item_count):
+						if _muzzle_bones.get_item_metadata(index) == "body":
+							default_id = "body"
+							break
+				data.merge({"bone": default_id, "offset_x": 0.0, "offset_y": 0.0})
+				_muzzle_bone.text = default_id
+			skill.projectile_muzzle = data
+		else:
+			skill.erase("projectile_muzzle")
+		panel.visible = enabled
+		preview.time = seek.value
+		_refresh_muzzle_bones()
+		edited.emit())
+
+
+# 弾が消えた後の下見まで時間を進められるようにする。
+func _preview_duration(skill: Dictionary) -> float:
+	if Skill.supports_volley(skill.kind):
+		var distance := minf(float(skill.reach), float(skill.distance)) if skill.kind == "homing_shot" else float(skill.distance)
+		var flight := SkillPreview.chain_preview_duration(skill) if skill.kind == "chain_shot" else distance / float(skill.speed) + 0.1
+		if not skill.has("projectile_volley"):
+			return flight
+		var data: Dictionary = skill.projectile_volley
+		var last := float(SkillPreview.volley_release_tick(data, int(data.shot_count) - 1)) / PREVIEW_TICK_RATE
+		var recovery := float(SkillPreview.volley_recovery_ticks(data)) / PREVIEW_TICK_RATE
+		return last + maxf(flight, recovery + 0.1)
+	if skill.kind == "area_burst":
+		return SkillPreview.area_preview_duration(skill)
+	if skill.kind == "ground_field":
+		return SkillPreview.ground_preview_duration(skill)
+	if skill.kind == "summon_wave":
+		return float(SkillPreview.windup_frame(float(skill.windup))) / PREVIEW_TICK_RATE + 0.25
+	if skill.kind == "ally_heal":
+		return 0.35
+	if skill.kind == "instant_beam":
+		return 2.0 / PREVIEW_TICK_RATE
+	return skill.duration
+
+
+func _limits(fields: Dictionary, skill: Dictionary) -> void:
+	fields.hit_start.max_value = maxf(0.0, float(skill.hit_end) - 0.01)
+	fields.hit_end.min_value = float(skill.hit_start) + 0.01
+	fields.hit_end.max_value = skill.duration
+	fields.duration.min_value = skill.hit_end
+
+
+# 探す範囲が区間の最大飛距離より大きくならないようにする。
+func _chain_limits(fields: Dictionary, skill: Dictionary) -> void:
+	var field: SpinBox = fields.hop_range
+	var limit := minf(20.0, float(skill.distance))
+	field.set_block_signals(true)
+	field.max_value = limit
+	field.set_block_signals(false)
+	if float(skill.hop_range) > limit:
+		skill.hop_range = limit
+
+
+# 残る時間を縮めたときも、次の判定の間隔がはみ出さないようにする。
+func _ground_limits(fields: Dictionary, skill: Dictionary) -> void:
+	var field: SpinBox = fields.interval
+	var limit := minf(5.0, float(skill.duration))
+	field.set_block_signals(true)
+	field.max_value = limit
+	field.set_block_signals(false)
+	if float(skill.interval) > limit:
+		skill.interval = limit
+
+
+# 数は1回の上限と同時に場にいる上限の両方に収める。
+func _summon_limits(fields: Dictionary, skill: Dictionary) -> void:
+	fields.count.max_value = mini(Skill.SUMMON_COUNT_MAX, int(skill.alive_cap))
+	fields.alive_cap.min_value = int(skill.count)
+
+
+func _assign() -> void:
+	if _people.selected < 0 or _active.is_empty():
+		return
+	scenario.persons[_people.selected]["battle_skill"] = _active
+	edited.emit()
+	_status()
+
+
+func _clear() -> void:
+	if _people.selected >= 0 and scenario.persons[_people.selected].erase("battle_skill"):
+		edited.emit()
+	_status()
+
+
+func _status() -> void:
+	_refresh_muzzle_bones()
+	if _people.selected < 0:
+		_notice.text = "人材を作ってから技を割り当てます。"
+		return
+	var id: String = scenario.persons[_people.selected].get("battle_skill", "")
+	var skill: Dictionary = scenario.get("battle_skills", {}).get(id, {})
+	_notice.text = "現在の攻撃：%s" % skill.get("name", "兵種の既定")
+	var selected: Dictionary = scenario.get("battle_skills", {}).get(_active, {})
+	var method := Skill.native_method(String(selected.get("kind", "")))
+	if not method.is_empty() and not ClassDB.class_has_method("BattleNative", method):
+		_notice.text += "\nこの環境の戦闘機能ではこの技を試せません。"
+	if selected.has("lunge") and not ClassDB.class_has_method("BattleNative", "supports_lunge_strike"):
+		_notice.text += "\nこの環境の戦闘では踏み込みなしの固定点攻撃になります。"
+	if selected.has("impact_splash") and not ClassDB.class_has_method("BattleNative", "get_homing_impact_splashes"):
+		_notice.text += "\nこの環境の戦闘では追尾弾の追加効果が出ません。"
+	var on_hit: String = selected.get("on_hit_effect", "")
+	if not on_hit.is_empty():
+		if on_hit not in _effect_choices:
+			if Skill.ON_HIT_EFFECTS.has(on_hit) and _effect_catalog.has(on_hit):
+				_notice.text += "\n命中時の効果は保存した旧設定を使います。"
+			else:
+				_notice.text += "\n命中時の効果が見つからないか、続く時間が設定されていません。"
+		elif not ClassDB.class_has_method("BattleNative", "set_unit_type_on_hit_effect"):
+			_notice.text += "\nこの環境の戦闘機能では命中時の状態を試せません。"
+
+
+func _button(parent: Container, label: String, callback: Callable) -> void:
+	var button := Button.new()
+	button.text = label
+	button.pressed.connect(callback)
+	parent.add_child(button)

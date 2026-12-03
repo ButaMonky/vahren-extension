@@ -5,6 +5,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <limits>
+#include <utility>
 
 namespace vx {
 
@@ -83,10 +85,39 @@ int Battle::add_unit_type(const UnitType &t) {
 	return (int)types.size() - 1;
 }
 
+// 技を登録するときだけ設定し、発動中の技の間隔は変えない。
+bool Battle::set_area_burst_repeat(int type, int count, double interval) {
+	if (!units.empty() || type < 0 || type >= (int)types.size() || count < 2 || count > 8 ||
+			!(interval >= 0.10 && interval <= 3.0)) {
+		return false;
+	}
+	AreaBurstDef &def = types[type].area_burst;
+	if (def.windup <= 0) {
+		return false;
+	}
+	def.pulse_count = count;
+	def.pulse_interval = interval;
+	return true;
+}
+
 void Battle::begin(uint64_t seed) {
 	rng.seed(seed);
 	dt = 1.0f / (float)rules.tick_rate;
 	units.clear();
+	has_fixed_strikes = false;
+	has_ally_healers = false;
+	has_projectile_volleys = false;
+	shots.clear();
+	piercings.clear();
+	ricochets.clear();
+	chains.clear();
+	fields.clear();
+	projectile_grid_tick = -1;
+	pending_area_bursts = 0;
+	pending_summons = 0;
+	impacts.clear();
+	launches.clear();
+	beams.clear();
 	squads.clear();
 	events.clear();
 	tick = 0;
@@ -96,20 +127,25 @@ void Battle::begin(uint64_t seed) {
 	}
 }
 
-int Battle::add_unit(Squad &sq, int type, Vec2 p) {
+int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source) {
 	const UnitType &t = types[type];
+	has_fixed_strikes |= t.fixed_strike.duration > 0 && !t.ranged;
+	has_ally_healers |= t.ally_heal_amount > 0;
+	has_projectile_volleys |= t.projectile_volley.count > 0;
 	Unit u;
 	u.id = (int)units.size();
 	u.team = sq.team;
 	u.type = type;
 	u.squad = sq.id;
+	u.summon_source = summon_source;
 	u.pos = landing(p,t.fly ? 1 : t.mt);
 	u.hp = t.hp;
 	u.max_hp = t.hp;
 	u.radius = t.radius;
 	u.fly = t.fly;
 	u.mt = t.fly ? 1 : (layer(t.mt) != nullptr ? t.mt : 0);
-	u.cooldown = rng.range(0.0f, t.cooldown);
+	// 召喚時の初期状態で既存の部隊が使う乱数列を進めない。
+	u.cooldown = summon_source < 0 ? rng.range(0.0f, t.cooldown) : t.cooldown;
 	u.facing = sq.facing;
 	u.next_search = u.id % std::max(1, rules.retarget_interval_ticks);
 	sq.members.push_back(u.id);
@@ -318,6 +354,9 @@ uint32_t Battle::effects_at(Vec2 p, bool fly) const {
 // ---- 1刻み ----
 void Battle::step() {
 	events.clear();
+	impacts.clear();
+	launches.clear();
+	beams.clear();
 	if (winner != -1) {
 		return;
 	}
@@ -342,6 +381,37 @@ void Battle::step() {
 	separate();
 	apply_hazards();
 	update_effects();
+	if (has_fixed_strikes) {
+		for (Unit &u : units) {
+			if (u.alive && u.strike.start_tick >= 0) {
+				resolve_fixed_strike(u);
+			}
+		}
+	}
+	if (!shots.empty()) {
+		advance_homing_shots();
+	}
+	if (!piercings.empty()) {
+		advance_piercing_shots();
+	}
+	if (!beams.empty()) {
+		resolve_instant_beams();
+	}
+	if (!ricochets.empty()) {
+		advance_ricochet_shots();
+	}
+	if (!chains.empty()) {
+		advance_chain_shots();
+	}
+	if (pending_area_bursts > 0) {
+		advance_area_bursts();
+	}
+	if (!fields.empty()) {
+		advance_ground_fields();
+	}
+	if (has_ally_healers) {
+		resolve_ally_heals();
+	}
 	double t4 = now_us();
 	prof[0] += t1 - t0;
 	prof[1] += t2 - t1;
@@ -355,6 +425,32 @@ void Battle::step() {
 		}
 	}
 	check_end();
+	if (winner != -1) {
+		shots.clear();
+		piercings.clear();
+		ricochets.clear();
+		chains.clear();
+		fields.clear();
+		if (has_projectile_volleys) {
+			for (Unit &u : units) {
+				u.volley = {};
+			}
+		}
+		if (pending_area_bursts > 0) {
+			for (Unit &u : units) {
+				u.area_burst = {};
+			}
+			pending_area_bursts = 0;
+		}
+		if (pending_summons > 0) {
+			for (Unit &u : units) {
+				u.summon_start = u.summon_due = -1;
+			}
+			pending_summons = 0;
+		}
+	} else if (pending_summons > 0) {
+		resolve_summon_waves();
+	}
 }
 
 // 歩行用の隣接表をたどり、つながったマスに走査順で同じ番号を付ける。
@@ -436,6 +532,10 @@ void Battle::build_grid() {
 }
 
 int Battle::nearest_enemy(const Unit &u, float r) const {
+	const UnitType &type = types[u.type];
+	const bool needs_live_target = type.homing.speed > 0 || type.piercing.speed > 0 || type.ricochet.speed > 0 ||
+			type.chain.speed > 0 || type.instant_beam.width > 0 || type.area_burst.windup > 0 || type.ground_field.duration > 0 ||
+			(type.summon_wave.unit_type >= 0 && u.summon_source < 0);
 	int best = -1;
 	float best_d = r;
 	int g0x = std::clamp((int)(u.pos.x - r), 0, W - 1);
@@ -447,7 +547,8 @@ int Battle::nearest_enemy(const Unit &u, float r) const {
 			int i = head[gy * W + gx];
 			while (i >= 0) {
 				const Unit &o = units[i];
-				if (o.team != u.team && (!o.fixed || o.auto_target || ordered_target(u, o)) && (o.fixed || o.fly || !melee_walker(u) || same_region(u, o))) {
+				if (o.team != u.team && (!needs_live_target || o.alive) && (!o.fixed || o.auto_target || ordered_target(u, o))
+						&& (o.fixed || o.fly || !melee_walker(u) || same_region(u, o))) {
 					float d = u.pos.distance_to(o.pos) - o.radius - u.radius;
 					if (d < best_d || (d == best_d && best >= 0 && o.id < best)) {
 						best_d = d;
@@ -594,36 +695,168 @@ Vec2 Battle::leader_goal(Squad &sq, const Unit &leader) {
 	return sq.goal;
 }
 
+// 制作画面の秒数を、始まりから数えた刻みに切り上げる。
+static int ground_field_ticks(double seconds, int rate) {
+	return std::max(1, (int)std::ceil(seconds * rate - 1e-7));
+}
+
+// 弾種を選んだあと、単発も連射中の一発も同じ飛び道具を作る。
+void Battle::launch_projectile(const Unit &source, const Unit &target, const UnitType &type) {
+	ProjectileLaunchKind kind;
+	if (type.homing.speed > 0) {
+		shots.push_back({source.id, target.id, tick, source.pos, type.homing.distance});
+		kind = ProjectileLaunchKind::homing;
+	} else if (type.piercing.speed > 0 || type.ricochet.speed > 0) {
+		Vec2 direction = source.facing.normalized();
+		if (direction.length_sq() == 0.0f) {
+			direction = {1, 0};
+		}
+		if (type.piercing.speed > 0) {
+			piercings.push_back({source.id, tick, source.pos, direction});
+			kind = ProjectileLaunchKind::piercing;
+		} else {
+			ricochets.push_back({source.id, tick, type.ricochet.max_bounces, source.pos.x, source.pos.y,
+					type.ricochet.distance, direction});
+			kind = ProjectileLaunchKind::ricochet;
+		}
+	} else {
+		chains.push_back({source.id, target.id, tick, 0, source.pos, type.chain.distance});
+		kind = ProjectileLaunchKind::chain;
+	}
+	if (type.projectile_muzzle || type.record_projectile_launch) {
+		launches.push_back({source.id, kind, source.pos, source.facing});
+	}
+}
+
+static int projectile_volley_ticks(double seconds, int rate) {
+	return std::max(0, (int)std::ceil(seconds * rate - 1e-7));
+}
+
+// 最後の一発または中断の刻みから、硬直と元の攻撃間隔をそれぞれ数える。
+void Battle::finish_projectile_volley(Unit &source, const UnitType &type) {
+	source.cooldown = type.cooldown * source.m_cooldown;
+	const int recovery = projectile_volley_ticks(type.projectile_volley.recovery, rules.tick_rate);
+	if (recovery > 0) {
+		source.volley.next_shot = -1;
+		source.volley.remaining = 0;
+		source.volley.recovery_end = tick + recovery;
+	} else {
+		source.volley = {};
+	}
+}
+
+void Battle::advance_projectile_volley(Unit &source, const UnitType &type) {
+	ProjectileVolley &volley = source.volley;
+	const ProjectileVolleyDef &def = type.projectile_volley;
+	while (volley.remaining > 0 && tick >= volley.next_shot) {
+		const Unit &target = units[volley.target];
+		if (source.fixed || !target.alive || target.team == source.team || !can_attack(source, target)) {
+			finish_projectile_volley(source, type);
+			return;
+		}
+		const Vec2 direction = target.pos - source.pos;
+		if (direction.length_sq() > 0.0f) {
+			source.facing = direction.normalized();
+		}
+		launch_projectile(source, target, type);
+		if (--volley.remaining == 0) {
+			finish_projectile_volley(source, type);
+			return;
+		}
+		// 総経過時間を毎回丸め、連射間隔の丸め誤差を持ち越さない。
+		const int index = def.count - volley.remaining;
+		volley.next_shot = volley.start_tick + projectile_volley_ticks(def.windup + index * def.interval, rules.tick_rate);
+	}
+}
+
 // ---- 1体ぶんの行動 ----
 void Battle::update_unit(Unit &u) {
 	const UnitType &t = types[u.type];
 	u.cooldown = std::max(0.0f, u.cooldown - dt);
-	if (u.fixed) {
+	if (u.volley.target >= 0) {
+		if (u.volley.recovery_end < 0) {
+			advance_projectile_volley(u, t);
+			return;
+		}
+		if (tick < u.volley.recovery_end) {
+			return;
+		}
+		u.volley = {};
+	}
+	if (u.strike.start_tick >= 0 && u.strike.lunge) {
+		advance_lunge(u, t.fixed_strike);
+	}
+	if (u.fixed || u.strike.start_tick >= 0 || u.area_burst.start_tick >= 0 || u.summon_start >= 0) {
 		return;
 	}
 	Squad &sq = squads[u.squad];
 	bool is_leader = sq.leader == u.id;
-	int tgt = u.target;
+	const float lunge = u.fly || t.ranged ? 0.0f : t.fixed_strike.lunge_distance;
+	int tgt = t.ally_heal_amount > 0 ? -1 : u.target;
 	if (tgt >= 0 && !units[tgt].alive) {
 		tgt = -1;
 		u.target = -1;
 		u.next_search = tick;      // 相手が倒れたら、すぐ次を探す
 	}
-	if (tick >= u.next_search) {
+	if (t.ally_heal_amount <= 0 && tick >= u.next_search) {
 		u.next_search = tick + rules.retarget_interval_ticks;
-		float r = rules.engage_radius + (t.ranged ? t.reach : 0.0f);
+		float r = rules.engage_radius + (t.ranged ? t.reach : lunge);
+		if (t.instant_beam.width > 0) {
+			const InstantBeamDef &beam = t.instant_beam;
+			r += std::max(0.0f, beam.forward) + std::abs(beam.side) + beam.width * 0.5f;
+		}
 		tgt = nearest_enemy(u, r);
 		u.target = tgt;
 	}
 	if (tgt >= 0) {
 		Unit &o = units[tgt];
-		if (can_attack(u, o)) {
+		if (can_attack(u, o, lunge)) {
 			Vec2 d = o.pos - u.pos;
 			if (d.length_sq() > 0.0f) {
 				u.facing = d.normalized();
 			}
 			if (u.cooldown <= 0.0f) {
-				attack(u, o);
+				if (t.fixed_strike.duration > 0 && !t.ranged) {
+					u.strike = {};
+					u.strike.start_tick = tick;
+					u.strike.target = o.id;
+					u.strike.point = o.pos;
+					if (lunge > 0) {
+						u.strike.lunge = true;
+						u.strike.lunge_origin = u.pos;
+						const float gap = std::max(0.0f, d.length() - u.radius - o.radius);
+						u.strike.lunge_offset = u.facing * std::min(lunge, gap);
+					}
+				} else if (t.homing.speed > 0 || t.piercing.speed > 0 || t.ricochet.speed > 0 || t.chain.speed > 0) {
+					const ProjectileVolleyDef &volley = t.projectile_volley;
+					if (volley.count > 0) {
+						const int first = tick + projectile_volley_ticks(volley.windup, rules.tick_rate);
+						u.volley = {o.id, tick, first, volley.count, -1};
+						advance_projectile_volley(u, t);
+						return;
+					}
+					launch_projectile(u, o, t);
+				} else if (t.instant_beam.width > 0) {
+					launch_instant_beam(u, t);
+				} else if (t.area_burst.windup > 0) {
+					// 小数の丸めで、刻みちょうどの設定が次の刻みにずれないようにする。
+					const int delay = std::max(1, (int)std::ceil(t.area_burst.windup * rules.tick_rate - 1e-7));
+					u.area_burst = { tick, tick + delay, o.pos, t.area_burst.radius };
+					pending_area_bursts++;
+				} else if (t.ground_field.duration > 0) {
+					const int expiry = tick + ground_field_ticks(t.ground_field.duration, rules.tick_rate);
+					fields.push_back({u.id, tick, expiry, tick, 0, o.pos, t.ground_field});
+				} else if (t.summon_wave.unit_type >= 0 && u.summon_source < 0) {
+					if (u.summon_alive >= t.summon_wave.alive_cap) {
+						return;
+					}
+					const int delay = std::max(1, (int)std::ceil(t.summon_wave.windup * rules.tick_rate - 1e-7));
+					u.summon_start = tick;
+					u.summon_due = tick + delay;
+					pending_summons++;
+				} else {
+					attack(u, o);
+				}
 				u.cooldown = t.cooldown * u.m_cooldown;
 			}
 			return;
@@ -664,11 +897,721 @@ void Battle::update_unit(Unit &u) {
 	}
 }
 
-bool Battle::can_attack(const Unit &u, const Unit &o) const {
+// 踏み込みの線が通るセルを順に検査する。角では両方の隣を検査する。
+bool Battle::lunge_path_open(const Unit &u, Vec2 goal) const {
+	if (!in_map(goal)) {
+		return false;
+	}
+	int x = int(u.pos.x), y = int(u.pos.y);
+	const int end_x = int(goal.x), end_y = int(goal.y);
+	const double dx = double(goal.x) - u.pos.x, dy = double(goal.y) - u.pos.y;
+	const int sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1;
+	while (x != end_x || y != end_y) {
+		const double tx = x == end_x ? 2.0 : (x + (sx > 0 ? 1 : 0) - u.pos.x) / dx;
+		const double ty = y == end_y ? 2.0 : (y + (sy > 0 ? 1 : 0) - u.pos.y) / dy;
+		const int nx = x + (tx <= ty ? sx : 0);
+		const int ny = y + (ty <= tx ? sy : 0);
+		const int from = y * W + x, to = ny * W + nx;
+		if (!step_ok(u, from, to)) {
+			return false;
+		}
+		if (nx != x && ny != y) {
+			const int across = y * W + nx, down = ny * W + x;
+			if (!step_ok(u, from, across) || !step_ok(u, across, to) ||
+					!step_ok(u, from, down) || !step_ok(u, down, to)) {
+				return false;
+			}
+		}
+		x = nx;
+		y = ny;
+	}
+	return true;
+}
+
+void Battle::advance_lunge(Unit &u, const FixedStrike &def) {
+	StrikeState &strike = u.strike;
+	const Unit &target = units[strike.target];
+	if (strike.interrupted || strike.hit) {
+		return;
+	}
+	if (!target.alive || target.team == u.team) {
+		strike.interrupted = true;
+		return;
+	}
+	const double now = double(tick - strike.start_tick) / rules.tick_rate;
+	const double before = double(tick - strike.start_tick - 1) / rules.tick_rate;
+	if (now <= def.lunge_start || before >= def.lunge_end) {
+		return;
+	}
+	const float phase = float(std::min(1.0, (now - def.lunge_start) / (def.lunge_end - def.lunge_start)));
+	const Vec2 goal = strike.lunge_origin + strike.lunge_offset * phase;
+	if (lunge_path_open(u, goal)) {
+		u.pos = goal;
+	} else {
+		strike.interrupted = true;
+	}
+}
+
+void Battle::resolve_fixed_strike(Unit &u) {
+	const FixedStrike &def = types[u.type].fixed_strike;
+	StrikeState &strike = u.strike;
+	const int elapsed = tick - strike.start_tick;
+	// Even a hit window shorter than a simulation tick gets one tick to connect.
+	const int first = strike.lunge ? (int)std::ceil(def.lunge_hit_start * rules.tick_rate - 1e-7)
+		: (int)std::ceil(def.hit_start * rules.tick_rate);
+	const int last = std::max(first, strike.lunge ? (int)std::floor(def.lunge_hit_end * rules.tick_rate + 1e-7)
+		: (int)std::floor(def.hit_end * rules.tick_rate));
+	if (strike.lunge && !units[strike.target].alive) {
+		strike.interrupted = true;
+	}
+	if (!strike.interrupted && !strike.hit && elapsed >= first && elapsed <= last) {
+		Unit &target = units[strike.target];
+		const float radius = def.radius + target.radius;
+		if (target.alive && target.team != u.team &&
+				(target.pos - strike.point).length_sq() <= radius * radius && can_attack(u, target, 0.0f, strike.lunge)) {
+			strike.hit = true;
+			attack(u, target);
+		}
+	}
+	if (elapsed >= std::max(last, (int)std::ceil(def.duration * rules.tick_rate))) {
+		strike = {};
+	}
+}
+
+enum class Flight { moving, hit, expired };
+
+static Flight fly_toward(Vec2 &pos, float &left, const Unit &target, float requested) {
+	const Vec2 direction = target.pos - pos;
+	const float center = direction.length();
+	const float gap = std::max(0.0f, center - target.radius);
+	const float travel = std::min(left, requested);
+	if (gap <= travel) {
+		return Flight::hit;
+	}
+	pos = pos + direction * (travel / center);
+	left -= travel;
+	return left > 0.0f ? Flight::moving : Flight::expired;
+}
+
+// 発射順で動かし、相手の移動が済んだ位置まで追う。消えた相手を選び直さない。
+void Battle::advance_homing_shots() {
+	size_t kept = 0;
+	std::vector<int> victims;
+	for (HomingShot shot : shots) {
+		Unit &source = units[shot.source];
+		Unit &target = units[shot.target];
+		if (!target.alive || target.team == source.team) {
+			continue;
+		}
+		if (shot.launched != tick) {
+			const HomingDef &def = types[source.type].homing;
+			const Flight result = fly_toward(shot.pos, shot.left, target, def.speed * dt);
+			if (result == Flight::hit) {
+				const Vec2 landing = target.pos;
+				attack(source, target, true);
+				if (def.impact_radius > 0) {
+					area_victims(source, landing, def.impact_radius, target.id, victims);
+					const float power = std::max(1.0f, types[source.type].atk * source.m_atk * def.impact_factor);
+					impacts.push_back({landing, def.impact_radius, power, -1, true});
+					for (int id : victims) {
+						attack(source, units[id], true, def.impact_factor, HIT_SECONDARY);
+					}
+				}
+			}
+			if (result != Flight::moving) {
+				continue;
+			}
+		}
+		shots[kept++] = shot;
+	}
+	shots.resize(kept);
+}
+
+// 歩く処理の区画と分け、ユニットの高さ・通常の索敵には触れない。
+float Battle::prepare_projectile_grid() {
+	if (projectile_grid_tick == tick) {
+		return projectile_max_radius;
+	}
+	projectile_grid_tick = tick;
+	if (projectile_head.size() != head.size()) {
+		projectile_head.assign(head.size(), -1);
+		projectile_cells.clear();
+	}
+	for (int cell : projectile_cells) {
+		projectile_head[cell] = -1;
+	}
+	projectile_cells.clear();
+	projectile_next.resize(units.size());
+	projectile_max_radius = 0;
+	for (const Unit &target : units) {
+		if (!target.alive) {
+			continue;
+		}
+		const int cell = cidx(target.pos);
+		if (projectile_head[cell] == -1) {
+			projectile_cells.push_back(cell);
+		}
+		projectile_next[target.id] = projectile_head[cell];
+		projectile_head[cell] = target.id;
+		projectile_max_radius = std::max(projectile_max_radius, target.radius);
+	}
+	return projectile_max_radius;
+}
+
+// 発射点から測った、線分と体の円が最初に触れる距離。縁と終点も含む。
+double projectile_contact(Vec2 direction, double origin_x, double origin_y,
+		double start, double end, Vec2 center, double radius) {
+	const double dx = direction.x, dy = direction.y;
+	const double x = (double)center.x - origin_x;
+	const double y = (double)center.y - origin_y;
+	const double scale = dx * dx + dy * dy;
+	const double cross = x * dy - y * dx;
+	const double discriminant = scale * radius * radius - cross * cross;
+	if (discriminant < 0) {
+		return end + 1;
+	}
+	const double along = x * dx + y * dy;
+	const double half = std::sqrt(discriminant);
+	if ((along + half) / scale < start) {
+		return end + 1;
+	}
+	return std::max(start, (along - half) / scale);
+}
+
+// 直進する軸の終点を地図内に収める。
+double Battle::straight_projectile_limit(Vec2 origin, Vec2 direction, double distance) const {
+	const double dx = direction.x, dy = direction.y;
+	if (dx != 0) {
+		distance = std::min(distance, ((dx > 0 ? W : 0) - (double)origin.x) / dx);
+	}
+	if (dy != 0) {
+		distance = std::min(distance, ((dy > 0 ? H : 0) - (double)origin.y) / dy);
+	}
+	return distance;
+}
+
+// 貫通弾と光線で候補の絞り込みと接触順を共用する。光線では幅の半分を体の円に足す。
+void Battle::straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 direction, double start,
+		double end, double half_width, float max_radius, const PiercingShot *shot,
+		std::vector<std::pair<double, int>> &contacts) const {
+	const double dx = direction.x, dy = direction.y;
+	const double x0 = origin.x + dx * start, x1 = origin.x + dx * end;
+	const double y0 = origin.y + dy * start, y1 = origin.y + dy * end;
+	const double extent = max_radius + half_width;
+	const int left = std::clamp((int)std::floor(std::min(x0, x1) - extent), 0, W - 1);
+	const int right = std::clamp((int)std::floor(std::max(x0, x1) + extent), 0, W - 1);
+	const int top = std::clamp((int)std::floor(std::min(y0, y1) - extent), 0, H - 1);
+	const int bottom = std::clamp((int)std::floor(std::max(y0, y1) + extent), 0, H - 1);
+	contacts.clear();
+	for (int y = top; y <= bottom; y++) {
+		for (int x = left; x <= right; x++) {
+			for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
+				const Unit &target = units[id];
+				if (!target.alive || target.team == source.team ||
+						(target.fixed && !target.auto_target && !ordered_target(source, target))) {
+					continue;
+				}
+				if (shot) {
+					const auto hit_end = shot->hit_ids.begin() + shot->hit_count;
+					if (std::find(shot->hit_ids.begin(), hit_end, id) != hit_end) {
+						continue;
+					}
+				}
+				const double contact = projectile_contact(direction, origin.x, origin.y, start, end,
+						target.pos, target.radius + half_width);
+				if (contact <= end) {
+					contacts.emplace_back(contact, id);
+				}
+			}
+		}
+	}
+	std::sort(contacts.begin(), contacts.end());
+}
+
+// 発動の可否と命中に同じ地図端の補正を使う。
+InstantBeam Battle::make_instant_beam(const Unit &source, const UnitType &type, Vec2 heading) const {
+	Vec2 direction = heading.normalized();
+	if (direction.length_sq() == 0) {
+		direction = {1, 0};
+	}
+	const Vec2 side = {-direction.y, direction.x};
+	const InstantBeamDef &def = type.instant_beam;
+	Vec2 origin = source.pos + direction * def.forward + side * def.side;
+	origin.x = std::clamp(origin.x, 0.0f, (float)W);
+	origin.y = std::clamp(origin.y, 0.0f, (float)H);
+	const double distance = straight_projectile_limit(origin, direction, type.reach);
+	return {source.id, origin, direction, distance, def.width};
+}
+
+// 発動時の向きと発射点を固定し、移動後の同じ刻みで判定する。
+void Battle::launch_instant_beam(const Unit &source, const UnitType &type) {
+	const InstantBeam beam = make_instant_beam(source, type, source.facing);
+	if (beam.distance > 0) {
+		beams.push_back(beam);
+	}
+}
+
+// 一本ごとに、手前から順に一体一回だけ当てる。線分は描画が読むため次の刻みまで残す。
+void Battle::resolve_instant_beams() {
+	const float max_radius = prepare_projectile_grid();
+	std::vector<std::pair<double, int>> contacts;
+	for (const InstantBeam &beam : beams) {
+		Unit &source = units[beam.source];
+		straight_projectile_contacts(source, beam.origin, beam.direction, 0, beam.distance,
+				beam.width * 0.5, max_radius, nullptr, contacts);
+		for (const auto &entry : contacts) {
+			attack(source, units[entry.second], true);
+		}
+	}
+}
+
+// 発射順・接触した順・同時なら番号順。前の弾で倒れた相手は次の弾で叩かない。
+void Battle::advance_piercing_shots() {
+	size_t kept = 0;
+	float max_radius = -1;
+	std::vector<std::pair<double, int>> contacts;
+	for (PiercingShot shot : piercings) {
+		if (shot.launched == tick) {
+			piercings[kept++] = shot;
+			continue;
+		}
+		if (max_radius < 0) {
+			max_radius = prepare_projectile_grid();
+		}
+		Unit &source = units[shot.source];
+		const PiercingDef &def = types[source.type].piercing;
+		const double limit = straight_projectile_limit(shot.origin, shot.direction, def.distance);
+		const double end = std::min(limit, shot.traveled + (double)def.speed / rules.tick_rate);
+		straight_projectile_contacts(source, shot.origin, shot.direction, shot.traveled, end, 0,
+				max_radius, &shot, contacts);
+		for (const auto &entry : contacts) {
+			Unit &target = units[entry.second];
+			attack(source, target, true);
+			shot.hit_ids[shot.hit_count++] = target.id;
+			if (shot.hit_count == def.max_hits) {
+				break;
+			}
+		}
+		if (shot.hit_count < def.max_hits && end < limit) {
+			shot.traveled = end;
+			piercings[kept++] = shot;
+		}
+	}
+	piercings.resize(kept);
+}
+
+// 線が入ったマスだけを順に調べる。穴や通れないマスは止め、外周の反射とは分ける。
+double Battle::ricochet_obstacle(const RicochetShot &shot, double limit) const {
+	const double infinity = std::numeric_limits<double>::infinity();
+	const double dx = shot.direction.x, dy = shot.direction.y;
+	const int step_x = dx < 0 ? -1 : 1, step_y = dy < 0 ? -1 : 1;
+	auto entered_cell = [](double at, int step, int size) {
+		const int cell = step < 0 ? (int)std::ceil(at) - 1 : (int)std::floor(at);
+		return std::clamp(cell, 0, size - 1);
+	};
+	int x = entered_cell(shot.x, step_x, W), y = entered_cell(shot.y, step_y, H);
+	const double stride_x = dx == 0 ? infinity : 1.0 / std::abs(dx);
+	const double stride_y = dy == 0 ? infinity : 1.0 / std::abs(dy);
+	double next_x = dx == 0 ? infinity : (x + (dx > 0) - shot.x) / dx;
+	double next_y = dy == 0 ? infinity : (y + (dy > 0) - shot.y) / dy;
+	double entered_at = 0;
+	while (x >= 0 && x < W && y >= 0 && y < H) {
+		if (walk[y * W + x] != 1) {
+			return entered_at;
+		}
+		entered_at = std::min(next_x, next_y);
+		if (entered_at > limit) {
+			break;
+		}
+		// 角だけに触れた脇のマスは通らない。
+		if (next_x == entered_at) {
+			x += step_x;
+			next_x += stride_x;
+		}
+		if (next_y == entered_at) {
+			y += step_y;
+			next_y += stride_y;
+		}
+	}
+	return infinity;
+}
+
+int Battle::first_ricochet_target(const RicochetShot &shot, double travel, double obstacle, float max_radius) const {
+	const Unit &source = units[shot.source];
+	const double x1 = shot.x + shot.direction.x * travel, y1 = shot.y + shot.direction.y * travel;
+	const int left = std::clamp((int)std::floor(std::min(shot.x, x1) - max_radius), 0, W - 1);
+	const int right = std::clamp((int)std::floor(std::max(shot.x, x1) + max_radius), 0, W - 1);
+	const int top = std::clamp((int)std::floor(std::min(shot.y, y1) - max_radius), 0, H - 1);
+	const int bottom = std::clamp((int)std::floor(std::max(shot.y, y1) + max_radius), 0, H - 1);
+	std::pair<double, int> first{travel + 1, -1};
+	for (int y = top; y <= bottom; y++) {
+		for (int x = left; x <= right; x++) {
+			for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
+				const Unit &target = units[id];
+				if (!target.alive || target.team == source.team ||
+						(target.fixed && !target.auto_target && !ordered_target(source, target))) {
+					continue;
+				}
+				const double contact = projectile_contact(shot.direction, shot.x, shot.y, 0, travel, target.pos, target.radius);
+				if (contact <= travel && contact < obstacle) {
+					first = std::min(first, {contact, id});
+				}
+			}
+		}
+	}
+	return first.second;
+}
+
+// 外周まで進み、余った距離を反射後の線に使う。命中や地面の障害物で弾は終わる。
+void Battle::advance_ricochet_shots() {
+	const double infinity = std::numeric_limits<double>::infinity();
+	constexpr double corner_tolerance = 1e-9;
+	size_t kept = 0;
+	for (RicochetShot shot : ricochets) {
+		if (shot.launched == tick) {
+			ricochets[kept++] = shot;
+			continue;
+		}
+		const float max_radius = prepare_projectile_grid();
+		Unit &source = units[shot.source];
+		double budget = std::min(shot.distance_left, (double)types[source.type].ricochet.speed / rules.tick_rate);
+		while (budget > 0) {
+			const double dx = shot.direction.x, dy = shot.direction.y;
+			const double edge_x = dx == 0 ? infinity : ((dx > 0 ? W : 0) - shot.x) / dx;
+			const double edge_y = dy == 0 ? infinity : ((dy > 0 ? H : 0) - shot.y) / dy;
+			const double edge = std::min(edge_x, edge_y);
+			const double segment = std::min(budget, edge);
+			const double obstacle = ricochet_obstacle(shot, segment);
+			const int target = first_ricochet_target(shot, std::min(segment, obstacle), obstacle, max_radius);
+			if (target >= 0) {
+				attack(source, units[target], true);
+				shot.distance_left = 0;
+				break;
+			}
+			if (obstacle <= segment) {
+				shot.distance_left = 0;
+				break;
+			}
+			shot.x += dx * segment;
+			shot.y += dy * segment;
+			budget -= segment;
+			shot.distance_left -= segment;
+			if (edge <= segment) {
+				if (shot.bounces_left == 0) {
+					shot.distance_left = 0;
+					break;
+				}
+				shot.bounces_left--;
+				if (edge_x <= edge + corner_tolerance) {
+					shot.x = dx > 0 ? W : 0;
+					shot.direction.x = -shot.direction.x;
+				}
+				if (edge_y <= edge + corner_tolerance) {
+					shot.y = dy > 0 ? H : 0;
+					shot.direction.y = -shot.direction.y;
+				}
+			}
+		}
+		if (shot.distance_left > 0) {
+			ricochets[kept++] = shot;
+		}
+	}
+	ricochets.resize(kept);
+}
+
+// 命中した位置から、体の縁が近い敵を探す。同距離なら番号の小さい方を選ぶ。
+int Battle::next_chain_target(const ChainShot &shot, Vec2 center, float range) {
+	const Unit &source = units[shot.source];
+	const float extent = range + prepare_projectile_grid();
+	const int left = std::clamp((int)std::floor(center.x - extent), 0, W - 1);
+	const int right = std::clamp((int)std::floor(center.x + extent), 0, W - 1);
+	const int top = std::clamp((int)std::floor(center.y - extent), 0, H - 1);
+	const int bottom = std::clamp((int)std::floor(center.y + extent), 0, H - 1);
+	const auto hit_end = shot.hit_ids.begin() + shot.hop_index + 1;
+	std::pair<float, int> best{range, std::numeric_limits<int>::max()};
+	for (int y = top; y <= bottom; y++) {
+		for (int x = left; x <= right; x++) {
+			for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
+				const Unit &target = units[id];
+				if (!target.alive || target.team == source.team ||
+						(target.fixed && !target.auto_target && !ordered_target(source, target)) ||
+						std::find(shot.hit_ids.begin(), hit_end, id) != hit_end) {
+					continue;
+				}
+				const float gap = std::max(0.0f, center.distance_to(target.pos) - target.radius);
+				best = std::min(best, {gap, id});
+			}
+		}
+	}
+	return best.second == std::numeric_limits<int>::max() ? -1 : best.second;
+}
+
+void Battle::advance_chain_shots() {
+	size_t kept = 0;
+	for (ChainShot shot : chains) {
+		Unit &source = units[shot.source];
+		Unit &target = units[shot.target];
+		if (!target.alive || target.team == source.team) {
+			continue;
+		}
+		if (shot.launched != tick) {
+			const ChainDef &def = types[source.type].chain;
+			const Flight result = fly_toward(shot.pos, shot.left, target, def.speed * dt);
+			if (result == Flight::expired) {
+				continue;
+			}
+			if (result == Flight::hit) {
+				const Vec2 landing = target.pos;
+				attack(source, target, true);
+				if (shot.hop_index >= def.max_hops) {
+					continue;
+				}
+				shot.hit_ids[shot.hop_index] = target.id;
+				const int next = next_chain_target(shot, landing, def.hop_range);
+				if (next < 0) {
+					continue;
+				}
+				// その敵の位置から次の刻みに飛び始める。着弾を同じ刻みに重ねない。
+				shot.target = next;
+				shot.launched = tick;
+				shot.hop_index++;
+				shot.pos = landing;
+				shot.left = def.distance;
+			}
+		}
+		chains[kept++] = shot;
+	}
+	chains.resize(kept);
+}
+
+// 溜めの終わりに、固定した円とその刻みの体の位置を比べる。発動者も命中者も番号の順。
+void Battle::advance_area_bursts() {
+	for (Unit &source : units) {
+		const AreaBurstState cast = source.area_burst;
+		if (cast.start_tick < 0 || tick < cast.impact_tick) {
+			continue;
+		}
+		const AreaBurstDef &def = types[source.type].area_burst;
+		const int next_pulse = cast.pulse_index + 1;
+		if (next_pulse < def.pulse_count) {
+			// 毎回、開始からの時刻を丸める。間隔の丸め誤差を次の回へ持ち越さない。
+			const double seconds = def.windup + next_pulse * def.pulse_interval;
+			const int offset = (int)std::ceil(seconds * rules.tick_rate - 1e-7);
+			source.area_burst.impact_tick = std::max(tick + 1, cast.start_tick + offset);
+			source.area_burst.pulse_index = next_pulse;
+		} else {
+			source.area_burst = {};
+			pending_area_bursts--;
+		}
+		// 景観物へはダメージの基準値を渡す。兵への命中や乱数とは独立。
+		const float damage = std::max(1.0f, types[source.type].atk * source.m_atk);
+		impacts.push_back({ cast.center, cast.radius, damage, source.id });
+		for (Unit &target : units) {
+			if (!target.alive || target.team == source.team) {
+				continue;
+			}
+			const float radius = cast.radius + target.radius;
+			if ((target.pos - cast.center).length_sq() <= radius * radius) {
+				attack(source, target, true);
+			}
+		}
+	}
+}
+
+// 動いた後の区画から円に触れる敵を集め、効果を与える順番をそろえる。
+void Battle::area_victims(Unit &source, Vec2 center, float radius, int excluded, std::vector<int> &victims) {
+	const float extent = radius + prepare_projectile_grid();
+	const int left = std::clamp((int)std::floor(center.x - extent), 0, W - 1);
+	const int right = std::clamp((int)std::floor(center.x + extent), 0, W - 1);
+	const int top = std::clamp((int)std::floor(center.y - extent), 0, H - 1);
+	const int bottom = std::clamp((int)std::floor(center.y + extent), 0, H - 1);
+	victims.clear();
+	for (int y = top; y <= bottom; y++) {
+		for (int x = left; x <= right; x++) {
+			for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
+				const Unit &target = units[id];
+				if (id == excluded || !target.alive || target.team == source.team ||
+						(target.fixed && !target.auto_target && !ordered_target(source, target))) {
+					continue;
+				}
+				const float edge = radius + target.radius;
+				if ((target.pos - center).length_sq() <= edge * edge) {
+					victims.push_back(id);
+				}
+			}
+		}
+	}
+	std::sort(victims.begin(), victims.end());
+}
+
+// 中心は設置時のまま。周期の刻みだけ、移動後の相手を番号順に判定する。
+void Battle::advance_ground_fields() {
+	size_t kept = 0;
+	std::vector<int> victims;
+	for (GroundField field : fields) {
+		if (tick >= field.expire_tick) {
+			continue;
+		}
+		if (tick == field.next_tick) {
+			Unit &source = units[field.source];
+			const float radius = field.def.radius;
+			area_victims(source, field.center, radius, -1, victims);
+			const float power = std::max(1.0f, types[source.type].atk * source.m_atk * field.def.atk_factor);
+			impacts.push_back({field.center, radius, power});
+			for (int id : victims) {
+				attack(source, units[id], true, field.def.atk_factor);
+			}
+			const double elapsed = ++field.pulse_index * field.def.interval;
+			field.next_tick = std::max(tick + 1, field.start_tick + ground_field_ticks(elapsed, rules.tick_rate));
+		}
+		fields[kept++] = field;
+	}
+	fields.resize(kept);
+}
+
+// この刻みの攻撃で傷ついた兵も対象にする。治った相手は次の回復者が選び直す。
+void Battle::resolve_ally_heals() {
+	std::array<std::vector<Unit *>, 3> wounded;
+	for (Unit &u : units) {
+		if (u.alive && !u.fixed && u.team >= 0 && u.team < (int)wounded.size() && u.hp < u.max_hp) {
+			wounded[u.team].push_back(&u);
+		}
+	}
+	for (Unit &caster : units) {
+		const UnitType &type = types[caster.type];
+		if (type.ally_heal_amount <= 0 || !caster.alive || caster.fixed || caster.cooldown > 0 ||
+				caster.team < 0 || caster.team >= (int)wounded.size()) {
+			continue;
+		}
+		const float reach = std::max(0.0f, type.reach + caster.m_range);
+		Unit *best = nullptr;
+		float best_loss = 0, best_gap = 0;
+		for (Unit *target : wounded[caster.team]) {
+			const float loss = target->max_hp - target->hp;
+			if (loss <= 0 || loss < best_loss) {
+				continue;
+			}
+			const float gap = std::max(0.0f, caster.pos.distance_to(target->pos) - caster.radius - target->radius);
+			if (gap > reach || (loss == best_loss && gap >= best_gap)) {
+				continue;
+			}
+			// 傷・距離が同じときは、先に出た番号の小さい兵をそのまま使う。
+			best = target;
+			best_loss = loss;
+			best_gap = gap;
+		}
+		if (best == nullptr) {
+			continue;
+		}
+		const float before = best->hp;
+		best->hp = std::min(best->max_hp, before + type.ally_heal_amount);
+		const float recovered = best->hp - before;
+		if (recovered <= 0) {
+			continue;
+		}
+		const Vec2 direction = best->pos - caster.pos;
+		if (direction.length_sq() > 0) {
+			caster.facing = direction.normalized();
+		}
+		caster.cooldown = type.cooldown * caster.m_cooldown;
+		events.push_back({EV_HEAL, caster.id, best->id, 0, recovered});
+	}
+}
+
+// 呼び出す場所は近い四角い輪から行・列の順に見て、地面のないマスと体が重なる場所を避ける。
+std::vector<Vec2> Battle::summon_positions(const Unit &source, const UnitType &child, int count) const {
+	std::vector<Vec2> spots;
+	const int cx = (int)std::floor(source.pos.x), cy = (int)std::floor(source.pos.y);
+	const int mt = child.fly ? 1 : (layer(child.mt) != nullptr ? child.mt : 0);
+	for (int ring = 1; ring <= 3; ring++) {
+		for (int y = std::max(0, cy - ring); y <= std::min(H - 1, cy + ring); y++) {
+			for (int x = std::max(0, cx - ring); x <= std::min(W - 1, cx + ring); x++) {
+				if (std::max(std::abs(x - cx), std::abs(y - cy)) != ring) {
+					continue;
+				}
+				const int cell = y * W + x;
+				if (walk[cell] == 2 || !walkable(cell, mt) ||
+						(!child.fly && cell < (int)gate_team.size() && gate_team[cell] >= 0 && gate_team[cell] != source.team)) {
+					continue;
+				}
+				const Vec2 p(x + 0.5f, y + 0.5f);
+				const bool occupied = std::any_of(units.begin(), units.end(), [&](const Unit &u) {
+					const float radius = u.radius + child.radius;
+					return u.alive && (u.pos - p).length_sq() < radius * radius;
+				});
+				if (occupied || std::any_of(spots.begin(), spots.end(), [&](Vec2 spot) {
+						return (spot - p).length_sq() < 4 * child.radius * child.radius;
+					})) {
+					continue;
+				}
+				spots.push_back(p);
+				if ((int)spots.size() == count) {
+					return spots;
+				}
+			}
+		}
+	}
+	return spots;
+}
+
+// 全員が動き終わってから番号順に部隊を加える。出た兵は次の刻みから行動する。
+void Battle::resolve_summon_waves() {
+	const size_t initial_count = units.size();
+	for (size_t id = 0; id < initial_count; id++) {
+		Unit &source = units[id];
+		if (source.summon_start < 0 || tick < source.summon_due) {
+			continue;
+		}
+		source.summon_start = source.summon_due = -1;
+		pending_summons--;
+		const SummonWave &wave = types[source.type].summon_wave;
+		const int count = std::min(wave.count, wave.alive_cap - source.summon_alive);
+		if (count <= 0 || wave.unit_type >= (int)types.size()) {
+			continue;
+		}
+		const std::vector<Vec2> spots = summon_positions(source, types[wave.unit_type], count);
+		if (spots.empty()) {
+			continue;
+		}
+		const std::vector<Vec2> slots = formation((int)spots.size() - 1);
+		Squad summoned;
+		summoned.id = (int)squads.size();
+		summoned.team = source.team;
+		summoned.facing = source.facing;
+		source.summon_alive += (int)spots.size();
+		squads.push_back(summoned);
+		Squad &squad = squads.back();
+		for (size_t i = 0; i < spots.size(); i++) {
+			const int unit = add_unit(squad, wave.unit_type, spots[i], (int)id);
+			Unit &child = units[unit];
+			child.h = hts[cidx(child.pos)];
+			child.effects = effects_at(child.pos, child.fly);
+			if (i == 0) {
+				squad.leader = unit;
+			} else {
+				child.slot = slots[i - 1];
+			}
+		}
+	}
+	if (units.size() != initial_count) {
+		next.resize(units.size(), -1);
+	}
+}
+
+bool Battle::can_attack(const Unit &u, const Unit &o, float reach_bonus, bool current_height) const {
 	const UnitType &t = types[u.type];
+	if (t.instant_beam.width > 0) {
+		// 照準には軸方向の距離を使い、軸から外れた体も幅に接触すれば命中する。
+		const Vec2 delta = o.pos - u.pos;
+		const Vec2 heading = delta.length_sq() > 0 ? delta.normalized() : u.facing;
+		const InstantBeam beam = make_instant_beam(u, t, heading);
+		const Vec2 shift = beam.origin - u.pos;
+		const double end = shift.x * beam.direction.x + shift.y * beam.direction.y + beam.distance + beam.width * 0.5;
+		return beam.distance > 0 && delta.length() - o.radius <= end;
+	}
 	float gap = u.pos.distance_to(o.pos) - u.radius - o.radius;
-	int dh = u.h - o.h;
-	float reach = t.reach + u.m_range;
+	const int dh = current_height ? hts[cidx(u.pos)] - hts[cidx(o.pos)] : u.h - o.h;
+	float reach = t.reach + u.m_range + reach_bonus;
 	if (t.ranged) {
 		reach += rules.ranged_range_per_step * (float)std::max(0, dh);
 	} else if (!o.fixed && std::abs(dh) > rules.melee_max_height_diff) {
@@ -677,11 +1620,11 @@ bool Battle::can_attack(const Unit &u, const Unit &o) const {
 	return gap <= reach;
 }
 
-void Battle::attack(Unit &u, Unit &o) {
+void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int extra_flags) {
 	const UnitType &t = types[u.type];
 	const UnitType &ot = types[o.type];
 	int dh = std::clamp(u.h - o.h, 0, rules.high_ground_damage_max_steps);
-	float base = std::max(1.0f, t.atk * u.m_atk - (ot.def + o.m_def));
+	float base = std::max(1.0f, t.atk * u.m_atk * atk_factor - (ot.def + o.m_def));
 	float high = 1.0f + rules.high_ground_damage_per_step * (float)dh;
 	float r = rules.damage_random;
 	float dmg = base * high * (1.0f + rng.range(-r, r));
@@ -690,15 +1633,26 @@ void Battle::attack(Unit &u, Unit &o) {
 	e.type = EV_HIT;
 	e.a = u.id;
 	e.b = o.id;
-	e.flags = (t.ranged ? 1 : 0) | (dh > 0 ? 2 : 0);
+	e.flags = (t.ranged ? 1 : 0) | (dh > 0 ? 2 : 0) | (impact_only ? HIT_IMPACT_ONLY : 0) | extra_flags;
 	e.value = dmg;
 	events.push_back(e);
 	if (o.hp <= 0.0f) {
 		kill(o);
+	} else if (t.on_hit_effect >= 0 && (extra_flags & HIT_SECONDARY) == 0 && o.alive && !o.fixed && o.team != u.team) {
+		// 確実に命中した直接攻撃なので、地面の効果の飛行免除や追加の乱数は使わない。
+		add_stacks(o, t.on_hit_effect, 1, false);
 	}
 }
 
 // ---- 効果 ----
+bool Battle::set_unit_type_on_hit_effect(int type, int def) {
+	if (type < 0 || type >= (int)types.size() || def < 0 || def >= (int)effect_defs.size()) {
+		return false;
+	}
+	types[type].on_hit_effect = def;
+	return true;
+}
+
 void Battle::set_cell_kinds_at(const std::vector<int> &cells, const std::vector<int> &kinds) {
 	for (size_t k = 0; k < cells.size() && k < kinds.size(); k++) {
 		if (cells[k] >= 0 && cells[k] < (int)cell_kind.size()) {
@@ -893,8 +1847,20 @@ std::vector<int> Battle::regions_of(int mt) const {
 }
 
 void Battle::kill(Unit &o) {
+	o.volley = {};
+	if (o.alive && o.summon_source >= 0) {
+		units[o.summon_source].summon_alive--;
+	}
+	if (o.summon_start >= 0) {
+		o.summon_start = o.summon_due = -1;
+		pending_summons--;
+	}
 	o.alive = false;
 	o.hp = 0.0f;
+	if (o.area_burst.start_tick >= 0) {
+		o.area_burst = {};
+		pending_area_bursts--;
+	}
 	Event d;
 	d.type = EV_DEATH;
 	d.a = o.id;
@@ -913,11 +1879,26 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	terrain_fx = p_fx;
 	zones.clear();
 	hazards.clear();
+	shots.clear();
+	piercings.clear();
+	ricochets.clear();
+	chains.clear();
+	fields.clear();
+	projectile_grid_tick = -1;
+	pending_area_bursts = 0;
+	pending_summons = 0;
+	impacts.clear();
+	launches.clear();
+	beams.clear();
 	for (Unit &u : units) {
 		if (u.id < (int)positions.size()) {
 			u.pos = landing(positions[u.id],u.mt);
 		}
 		u.target = -1;
+		u.volley = {};
+		u.strike = {};
+		u.area_burst = {};
+		u.summon_start = u.summon_due = -1;
 	}
 	head.assign(W * H, -1);
 	build_edges(0);
@@ -1188,6 +2169,95 @@ std::string Battle::checksum() const {
 		mix((int64_t)std::llround(u.pos.x * 100000.0));
 		mix((int64_t)std::llround(u.pos.y * 100000.0));
 		mix((int64_t)std::llround(u.hp * 1000.0));
+	}
+	for (const HomingShot &shot : shots) {
+		mix(shot.source);
+		mix(shot.target);
+		mix(shot.launched);
+		mix((int64_t)std::llround(shot.pos.x * 100000.0));
+		mix((int64_t)std::llround(shot.pos.y * 100000.0));
+		mix((int64_t)std::llround(shot.left * 100000.0));
+	}
+	for (const PiercingShot &shot : piercings) {
+		mix(shot.source);
+		mix(shot.launched);
+		mix((int64_t)std::llround(shot.origin.x * 100000.0));
+		mix((int64_t)std::llround(shot.origin.y * 100000.0));
+		mix((int64_t)std::llround(shot.direction.x * 100000.0));
+		mix((int64_t)std::llround(shot.direction.y * 100000.0));
+		mix((int64_t)std::llround(shot.traveled * 100000.0));
+		mix(shot.hit_count);
+		for (int i = 0; i < shot.hit_count; i++) {
+			mix(shot.hit_ids[i]);
+		}
+	}
+	for (const RicochetShot &shot : ricochets) {
+		mix(shot.source);
+		mix(shot.launched);
+		mix(shot.bounces_left);
+		mix((int64_t)std::llround(shot.x * 100000.0));
+		mix((int64_t)std::llround(shot.y * 100000.0));
+		mix((int64_t)std::llround(shot.direction.x * 100000.0));
+		mix((int64_t)std::llround(shot.direction.y * 100000.0));
+		mix((int64_t)std::llround(shot.distance_left * 100000.0));
+	}
+	for (const ChainShot &shot : chains) {
+		mix(shot.source);
+		mix(shot.target);
+		mix(shot.launched);
+		mix(shot.hop_index);
+		mix((int64_t)std::llround(shot.pos.x * 100000.0));
+		mix((int64_t)std::llround(shot.pos.y * 100000.0));
+		mix((int64_t)std::llround(shot.left * 100000.0));
+		for (int i = 0; i < shot.hop_index; i++) {
+			mix(shot.hit_ids[i]);
+		}
+	}
+	if (has_projectile_volleys) {
+		for (const Unit &u : units) {
+			const ProjectileVolley &volley = u.volley;
+			if (volley.target < 0) {
+				continue;
+			}
+			mix(u.id);
+			mix(volley.target);
+			mix(volley.start_tick);
+			mix(volley.next_shot);
+			mix(volley.remaining);
+			mix(volley.recovery_end);
+		}
+	}
+	for (const GroundField &field : fields) {
+		mix(field.source);
+		mix(field.start_tick);
+		mix(field.expire_tick);
+		mix(field.next_tick);
+		mix(field.pulse_index);
+		mix((int64_t)std::llround(field.center.x * 100000.0));
+		mix((int64_t)std::llround(field.center.y * 100000.0));
+		mix((int64_t)std::llround(field.def.radius * 100000.0));
+	}
+	if (pending_area_bursts > 0) {
+		for (const Unit &u : units) {
+			const AreaBurstState &cast = u.area_burst;
+			if (cast.start_tick < 0) {
+				continue;
+			}
+			mix(u.id);
+			mix(cast.start_tick);
+			mix(cast.impact_tick);
+			mix((int64_t)std::llround(cast.center.x * 100000.0));
+			mix((int64_t)std::llround(cast.center.y * 100000.0));
+			mix((int64_t)std::llround(cast.radius * 100000.0));
+		}
+	}
+	for (const Unit &u : units) {
+		if (u.summon_start >= 0 || u.summon_source >= 0) {
+			mix(u.id);
+			mix(u.summon_source);
+			mix(u.summon_start);
+			mix(u.summon_due);
+		}
 	}
 	char buf[64];
 	std::snprintf(buf, sizeof(buf), "tick=%d winner=%d hash=%016llx", tick, winner, (unsigned long long)h);

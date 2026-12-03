@@ -1,8 +1,8 @@
 # TASK-036。実際のエディターを開き、表示中の部品と入力経路を確かめる。
 extends SceneTree
 
-const IDS := ["terrain", "height", "object", "region", "gimmick", "assets", "terrain_maker", "object_maker"]
-const NAMES := ["地形", "高さ", "物", "区域・配置", "ギミック", "素材", "地形を作る", "物を作る"]
+const IDS := ["terrain", "height", "object", "region", "gimmick", "assets", "terrain_maker", "object_maker", "motion_maker"]
+const NAMES := ["地形", "高さ", "物", "区域・配置", "ギミック", "素材", "地形を作る", "物を作る", "ボーン・動き"]
 const TOOLS := [
 	["地形を塗る", "岸の形", "守り", "範囲を選ぶ"],
 	["高さ", "形を作る", "守り", "範囲を選ぶ"],
@@ -12,6 +12,7 @@ const TOOLS := [
 	["素材"],
 	["地形を作る"],
 	["物を作る"],
+	["ボーン・動き"],
 ]
 # 高さモードでは左の各アイコンから、同じまとまりの全道具へ進める。
 const HEIGHT_GROUPS := [
@@ -184,7 +185,7 @@ func test_modes() -> void:
 		check(pair[0] + "の部品を取得", is_instance_valid(pair[1]), true)
 	if tabs == null or quick == null or strip == null or inspector == null or dock == null:
 		return
-	check("タブの数", tabs.tab_count, 8)
+	check("タブの数", tabs.tab_count, 9)
 	var tab_names := []
 	for i in tabs.tab_count:
 		tab_names.append(tabs.get_tab_title(i))
@@ -198,6 +199,8 @@ func test_modes() -> void:
 			check("定義の編集領域を表示",ed.terrain_maker.is_visible_in_tree(),true)
 		elif IDS[i] == "object_maker":
 			check("物の定義の編集領域を表示",ed.object_maker.is_visible_in_tree() and not ed.terrain_maker.is_visible_in_tree(),true)
+		elif IDS[i] == "motion_maker":
+			check("骨と動きの編集画面を表示", ed.motion_maker.is_visible_in_tree() and not ed.object_maker.is_visible_in_tree(), true)
 		else:
 			check(NAMES[i] + "の表示中の道具（順序・数）", button_titles(), expected_tools(i))
 		check(NAMES[i] + "のタブを選択", tabs.current_tab, i)
@@ -366,6 +369,9 @@ func test_clicks_and_layout() -> void:
 		if IDS[i] == "object_maker":
 			check("物の定義編集画面が地図の代わりに画面内に収まる", Rect2(Vector2.ZERO,Vector2(root.size)).encloses(ed.object_maker.get_global_rect()) and ed.object_maker.is_visible_in_tree(),true)
 			continue
+		if IDS[i] == "motion_maker":
+			check("骨と動きの編集画面が地図の代わりに画面内に収まる", Rect2(Vector2.ZERO, Vector2(root.size)).encloses(ed.motion_maker.get_global_rect()) and ed.motion_maker.is_visible_in_tree(), true)
+			continue
 		var right: Control = inspector
 		var workbench: bool = IDS[i] in ["height", "terrain", "object"]
 		if workbench:
@@ -407,7 +413,7 @@ func test_clicks_and_layout() -> void:
 		same_buttons = same_buttons and is_instance_valid(old) and old.get_parent() == strip
 	check("すべての道具ボタンをそのまま再利用", same_buttons, true)
 	ed.set_mode("存在しないモード")
-	check("未知のモードでは現在の選択を保つ", [ed.mode, selected_title()], ["object_maker", "物を作る"])
+	check("未知のモードでは現在の選択を保つ", [ed.mode, selected_title()], ["motion_maker", "ボーン・動き"])
 
 	# 全数字の対応を、定義のキーを参照せずに実入力で調べる。
 	for i in IDS.size():

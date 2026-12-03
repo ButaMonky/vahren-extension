@@ -8,8 +8,7 @@
 extends Node2D
 
 const DataLoader := preload("res://scripts/data_loader.gd")
-const BattleMap := preload("res://scripts/battle_map.gd")
-const BattleSim := preload("res://scripts/battle_sim.gd")
+const ActiveBattle := preload("res://scripts/strategy/active_battle_save.gd")
 const BattleView := preload("res://scripts/battle_view.gd")
 const TilesetRes := preload("res://scripts/tileset.gd")
 const Minimap := preload("res://scripts/minimap.gd")
@@ -84,12 +83,16 @@ var _fps_t := 0.0
 var _fps_frames := 0
 var _fps := 0.0
 var _step_ms := 0.0
+var _save_status: Label
+var _save_prepare_ms := 0.0
 
 
 func _ready() -> void:
 	# 戦略画面から来たときは、渡された戦闘の設定を使う（種も戦略が決める）
 	var req: Dictionary = Bridge.battle_request
-	data = DataLoader.load_all(req.get("stage", {}))
+	var resumed: Dictionary = Bridge.restored_battle
+	Bridge.restored_battle = {}
+	data = DataLoader.load_all(req.get("stage", {})) if resumed.is_empty() else resumed.data
 	if data.is_empty():
 		push_error("試験戦闘の地図を読み込めませんでした")
 		get_tree().quit(1)
@@ -135,8 +138,17 @@ func _ready() -> void:
 	end_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	end_label.visible = false
 	layer.add_child(end_label)
-	_restart(seed_value)
-	camera.position = view.map_center()
+	if not req.is_empty() and Bridge.core != null:
+		_build_battle_save_bar(layer)
+	if resumed.is_empty():
+		_restart(seed_value)
+		camera.position = view.map_center()
+	else:
+		sim = resumed.sim
+		_setup_battle_view()
+		_restore_battle_view(resumed.view)
+		paused = true
+		_save_status.text = "保存した戦闘を再開しました。Spaceで続けます。"
 	# 戦闘の曲：城の地図（城門などの持ち主つきの物がある）なら城の曲、ボスがいればボスの曲
 	var boss := false
 	for s in data["stage"]["squads"]:
@@ -153,12 +165,20 @@ func _ready() -> void:
 
 func _restart(p_seed: int) -> void:
 	seed_value = p_seed
-	var m := BattleMap.new()
-	m.setup(data["map"], data["terrains"], data["rules"], data["objects"])
-	sim = BattleSim.new()
-	sim.setup(m, data["stage"], data["units"], data["rules"], seed_value, data["gimmicks"], data["effects"], data["move_types"])
+	sim = ActiveBattle.make_sim(data, seed_value)
 	var battle_input: Dictionary = Bridge.battle_request.get("stage", data.stage)
-	preload("terrain_lua.gd").battle_start(m, battle_input, seed_value)
+	preload("terrain_lua.gd").battle_start(sim.map, battle_input, seed_value)
+	if is_instance_valid(_save_status):
+		var t0 := Time.get_ticks_usec()
+		sim.prepare_checkpoint()
+		_save_prepare_ms = (Time.get_ticks_usec() - t0) / 1000.0
+		_save_status.text = ""
+	_setup_battle_view()
+
+
+# 復元後は保存された地形と戦闘の計算から画面を組み立てる。
+func _setup_battle_view() -> void:
+	var m = sim.map
 	view.effect_defs = data["effects"]
 	_sync_tiles_for(m.world)
 	view.setup(sim, tileset)
@@ -167,6 +187,72 @@ func _restart(p_seed: int) -> void:
 	view.minimap = minimap
 	gimmick_view.setup(view, camera)
 	_acc = 0.0
+
+
+# 戦略から始めた戦闘で、同じクイックセーブ枠へ保存できる。
+func _build_battle_save_bar(layer: CanvasLayer) -> void:
+	var bar := HBoxContainer.new()
+	bar.name = "BattleSaveBar"
+	bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	bar.offset_left = 12
+	bar.offset_top = -54
+	bar.offset_bottom = -12
+	layer.add_child(bar)
+	var save := Button.new()
+	save.text = "戦闘を保存（F5）"
+	save.pressed.connect(_save_battle.bind(false))
+	bar.add_child(save)
+	var suspend := Button.new()
+	suspend.text = "保存してタイトルへ"
+	suspend.pressed.connect(_save_battle.bind(true))
+	bar.add_child(suspend)
+	_save_status = Label.new()
+	_save_status.add_theme_color_override("font_outline_color", Color.BLACK)
+	_save_status.add_theme_constant_override("outline_size", 5)
+	bar.add_child(_save_status)
+
+
+# 入力が届く時点は処理済みの刻み。保存成功後だけ中断できる。
+func _save_battle(suspend: bool) -> void:
+	if not is_instance_valid(_save_status):
+		return
+	var at: Vector2 = view.screen_to_map(camera.position)
+	if not Bridge.save_active_battle(sim, seed_value,
+			{"x": at.x, "y": at.y, "zoom": zoom_i, "speed": speed_i}):
+		_save_status.text = Bridge.save_problem
+		return
+	_save_status.text = "戦闘をすばやく 0 に保存しました。"
+	if suspend:
+		Bridge.core = null
+		Bridge.battle_request.clear()
+		Bridge.battle_result.clear()
+		Bridge.battle_save_id = ""
+		get_tree().change_scene_to_file("res://scenes/strategy.tscn")
+
+
+# 保存した位置を現在の高さで表示し、燃焼中の物にだけ今の火を出す。
+func _restore_battle_view(saved: Variant) -> void:
+	camera.position = view.map_center()
+	if saved is Dictionary:
+		var x: Variant = saved.get("x")
+		var y: Variant = saved.get("y")
+		if (x is float or x is int) and (y is float or y is int) and is_finite(float(x)) and is_finite(float(y)):
+			var at := Vector2(clampf(x, 0.0, sim.map.width - 0.01), clampf(y, 0.0, sim.map.height - 0.01))
+			camera.position = view.world(at.x, at.y, view.renderer.ground_at(at.x, at.y))
+		var zoom: Variant = saved.get("zoom", zoom_i)
+		var speed: Variant = saved.get("speed", speed_i)
+		if (zoom is float or zoom is int) and is_finite(float(zoom)):
+			zoom_i = int(clampf(zoom, 0, ZOOMS.size() - 1))
+		if (speed is float or speed is int) and is_finite(float(speed)):
+			speed_i = int(clampf(speed, 0, SPEEDS.size() - 1))
+	for item: Dictionary in sim.structures.list:
+		if item.state == "burning":
+			view.on_object_state(item.ob, "burning")
+	for item: Dictionary in sim.scenery.list:
+		var ob: Dictionary = item.ob
+		var state: String = item.get("life_state", "")
+		if (ob.get("state", "") if state.is_empty() else state) == "burning":
+			view.on_object_state(ob, "burning")
 
 
 var _tab_fade := false   # Tab を押している間、木などを薄くしている
@@ -196,9 +282,12 @@ func _process(delta: float) -> void:
 			"object_state", "scenery_state":
 				if ev.get("map", sim.map) != sim.map: continue
 				var ob: Dictionary = ev["ob"] if ev.has("ob") else sim.structures.list[int(ev["index"])]["ob"]
-				view.on_object_state(ob, String(ev["state"]))
+				var previous_def: Dictionary = ev.get("previous_def", {})
+				view.on_object_state(ob, String(ev["state"]), previous_def)
 				match String(ev["state"]):
-					"broken": Audio.se("collapse" if int(ob["def"].get("hp", 0)) >= 500 else "break")
+					"broken":
+						var broken_def: Dictionary = ob.def if previous_def.is_empty() else previous_def
+						Audio.se("collapse" if int(broken_def.get("hp", 0)) >= 500 else "break")
 					"burning": Audio.se("fire")
 	sim.view_events.clear()
 	if _flash_in > 0.0:
@@ -218,7 +307,7 @@ func _process(delta: float) -> void:
 	if not sim.gimmicks.changed.is_empty():
 		view.terrain_changed(sim.gimmicks.changed)
 		sim.gimmicks.changed.clear()
-	gimmick_view.update(sim.tick * sim.dt + (0.0 if paused else _acc), delta)
+	gimmick_view.update(sim.tick * sim.dt + (0.0 if paused else _acc), delta, not paused)
 	# Tab を押している間は、木・飾りをまとめて網点で薄くする（部隊を見失ったとき）
 	var tab := Input.is_key_pressed(KEY_TAB)
 	if tab != _tab_fade:
@@ -314,11 +403,17 @@ func _apply_zoom() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F5 and is_instance_valid(_save_status):
+			_save_battle(false)
+			return
 		if not Bridge.battle_request.is_empty() and (event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER):
 			_back_to_strategy()
 			return
 		match event.keycode:
-			KEY_SPACE: paused = not paused
+			KEY_SPACE:
+				paused = not paused
+				if is_instance_valid(_save_status):
+					_save_status.text = ""
 			KEY_1: speed_i = 0
 			KEY_2: speed_i = 1
 			KEY_3: speed_i = 2

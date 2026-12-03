@@ -1,0 +1,816 @@
+# 戦略の演出画面とゲームで同じ時刻を使う。再生前の状態は読まず、時刻から全項目を求める。
+extends RefCounted
+
+const Keyframes := preload("res://scripts/keyframes.gd")
+const Bursts := preload("cutscene_particle_bursts.gd")
+const ParticleCollision := preload("cutscene_particle_collision.gd")
+const ParticleSprites := preload("cutscene_particle_sprites.gd")
+const Emission := preload("cutscene_emission_shapes.gd")
+const Shake := preload("cutscene_camera_shake.gd")
+const REGION_GRAYSCALE := "region_grayscale"
+const REGION_DISTORTION := "region_distortion"
+const REGION_GLOW := "region_glow"
+const GLOW_MAX_TRACKS := 4
+const GLOW_FIELDS := {
+	"strength": ["強さ", 0.0, 300.0, 1.0],
+	"radius": ["広がり", 1.0, 96.0, 1.0],
+	"threshold": ["しきい値", 0.0, 100.0, 1.0],
+	"feather": ["縁のぼかし", 0.0, 256.0, 1.0],
+}
+const DISTORTION_MAX_TRACKS := 4
+const DISTORTION_FIELDS := {
+	"amount": ["揺れの幅", 0.0, 96.0, 0.5],
+	"wavelength": ["波の長さ", 8.0, 1024.0, 1.0],
+	"rate": ["流れる速さ", -4.0, 4.0, 0.01],
+	"angle": ["揺れる向き", -360.0, 360.0, 1.0],
+	"feather": ["縁のぼかし", 0.0, 256.0, 1.0],
+}
+const PARTICLE := "particle"
+const CAMERA_SHAKE := "camera_shake"
+const EMITTER_DEFAULT := {"rate": 18, "lifetime": 1.25, "angle": 0.0, "spread": 54.0,
+	"speed": 240.0, "gravity": 130.0, "seed": 731, "wind_angle": 0.0, "wind_strength": 0.0, "drag": 0.0}
+const EMITTER_FIELDS := {
+	"rate": ["発生数（個/秒）", 1.0, 60.0, 1.0],
+	"lifetime": ["粒が残る時間（秒）", 0.1, 4.0, 0.05],
+	"angle": ["向き（上が0°）", 0.0, 360.0, 1.0],
+	"spread": ["広がる角度（°）", 0.0, 180.0, 1.0],
+	"speed": ["初速（px/秒）", 0.0, 1200.0, 1.0],
+	"gravity": ["下向きの加速（px/秒²）", -1200.0, 1200.0, 1.0],
+	"wind_angle": ["風向き（上が0°、右が90°）", 0.0, 360.0, 1.0],
+	"wind_strength": ["風の強さ（px/秒²）", 0.0, 1200.0, 1.0],
+	"drag": ["空気抵抗（毎秒）", 0.0, 10.0, 0.05],
+	"seed": ["散り方の番号", 0.0, 65535.0, 1.0],
+}
+const PARTICLE_SIZE := Vector2(1.0, 256.0)
+const PARTICLE_LIFETIME_CHANNELS := {
+	"size": ["大きさ", 0.0, 400.0, 100.0, "%"],
+	"color": ["色", 0.0, 1.0, "#ffffffff", ""],
+	"opacity": ["不透明度", 0.0, 100.0, 100.0, "%"],
+	"rotation": ["回転", -1440.0, 1440.0, 0.0, "°"],
+}
+const PARTICLE_LIFETIME_MAX_KEYS := 32
+const PARTICLE_ASPECT_MIN := 0.2
+const COMPOSITION := "composition"
+const COMPOSITION_MAX_DEPTH := 4
+const COMPOSITION_MAX_TRACKS := 512
+const COMPOSITION_FIELDS := {
+	"x": ["窓の中心 X（px）", -3840.0, 5760.0, 1.0, " px"],
+	"y": ["窓の中心 Y（px）", -2160.0, 3240.0, 1.0, " px"],
+	"scale": ["窓の拡大率", 0.05, 4.0, 0.01, " 倍"],
+	"rotation": ["窓の回転（°）", -1440.0, 1440.0, 0.1, "°"],
+}
+const MASK_DEFAULTS := {"kind": "rectangle", "enabled": true, "invert": false,
+	"x": 480.0, "y": 270.0, "width": 960.0, "height": 540.0, "feather": 0.0, "source": ""}
+const MASK_CHANNELS := {
+	"mask_x": Vector2(-1920, 3840), "mask_y": Vector2(-1080, 2160),
+	"mask_width": Vector2(1, 3840), "mask_height": Vector2(1, 2160),
+	"mask_feather": Vector2(0, 512),
+}
+const MASKABLE_KINDS := ["portrait", COMPOSITION]
+const LAYER_BLENDS := {"normal": "通常", "add": "加算", "multiply": "乗算", "screen": "スクリーン"}
+const PARTICLE_BLENDS := {"normal": "通常", "add": "加算"}
+const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
+const KINDS := {
+	"background": "背景", "portrait": "立ち絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "caption": "字幕",
+	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
+	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", COMPOSITION: "演出の参照",
+}
+const AUDIO_GROUPS := {"voice": "台詞", "music": "音楽", "sfx": "効果音"}
+const AUDIO_MIX_FIELDS := ["voice", "music", "sfx", "duck_music"]
+const CHANNELS := {
+	"background": {"x": 0.0, "y": 0.0, "scale": 1.0, "opacity": 1.0},
+	"portrait": {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0,
+		"clip": "idle", "expression": "", "mouth": "", "facing": "near", "silhouette": 0.0},
+	"camera": {"x": 960.0, "y": 540.0, "zoom": 1.0},
+	CAMERA_SHAKE: {},
+	"caption": {"text": "", "speaker": "", "x": 960.0, "y": 930.0, "opacity": 1.0,
+		"line_width": 0.0, "color": "#ffffffff", "outline_color": "#000000ff", "outline_size": 7.0,
+		"reveal_speed": 0.0},
+	"audio": {"volume": 1.0, "pan": 0.0},
+	COMPOSITION: {"opacity": 1.0, "x": 960.0, "y": 540.0, "scale": 1.0, "rotation": 0.0},
+	"effect": {"color": "#FFFFFF00", "opacity": 1.0},
+	REGION_GRAYSCALE: {"strength": 100.0},
+	REGION_DISTORTION: {"amount": 12.0, "wavelength": 80.0, "rate": 0.7, "angle": 0.0, "feather": 24.0},
+	REGION_GLOW: {"strength": 100.0, "radius": 24.0, "threshold": 65.0, "feather": 16.0},
+	PARTICLE: {"x": 960.0, "y": 780.0, "size": 36.0, "opacity": 1.0, "color": "#ffd285ff"},
+}
+const CAPTION_FIELDS := {
+	"line_width": ["行幅", 0.0, 1920.0, 1.0, "px"],
+	"outline_size": ["縁取りの太さ", 0.0, 24.0, 1.0, "px"],
+	"reveal_speed": ["文字送りの速さ", 0.0, 120.0, 1.0, "文字/秒"],
+}
+const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", "caption": "captions",
+	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions",
+	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles"}
+const CAMERA_ZOOM_MIN := 0.1
+const CAMERA_ZOOM_MAX := 12.0
+const AUDIO_PAN_LIMIT := 100.0
+const EASINGS := ["linear", "in", "out", "inout", "step", "curve"]
+const STAGE_SIZE := Vector2(1920, 1080)
+const STAGE_RECT_LIMITS := {"x": Vector2(0, STAGE_SIZE.x - 1), "y": Vector2(0, STAGE_SIZE.y - 1),
+	"width": Vector2(1, STAGE_SIZE.x), "height": Vector2(1, STAGE_SIZE.y)}
+const GRAYSCALE_DEFAULT_RECT := {"x": 640.0, "y": 360.0, "width": 640.0, "height": 360.0}
+const DISTORTION_DEFAULT_RECT := GRAYSCALE_DEFAULT_RECT
+const GLOW_DEFAULT_RECT := DISTORTION_DEFAULT_RECT
+const PORTRAIT_FRAME_MODES := {"none": "なし", "inside": "枠内", "open_top": "上にはみ出す"}
+const PORTRAIT_FRAME_DEFAULT := {"mode": "none", "x": 470.0, "y": 210.0, "width": 980.0, "height": 650.0}
+
+
+# 曲線の0秒が演出全体のどこにあるか。帯からはみ出したキーもこの基準を保つ。
+static func key_origin(track: Dictionary) -> float:
+	return float(track.get("key_start", track.get("start", 0.0)))
+
+
+static func _key_horizon(track: Dictionary) -> float:
+	return maxf(float(track.get("key_duration", 0.0)), float(track.end) - key_origin(track))
+
+
+# 元の素材や曲線を作り直す必要がないよう、二つの帯に同じ曲線と別々の読み始めを持たせる。
+static func split_track(shot: Dictionary, index: int, at: float, new_id: String) -> Dictionary:
+	var problem := validate(shot)
+	if not problem.is_empty():
+		return {"shot": {}, "problem": problem}
+	var tracks: Array = shot.tracks
+	if index < 0 or index >= tracks.size():
+		return {"shot": {}, "problem": "分割するトラックを選んでください。"}
+	var original: Dictionary = tracks[index]
+	if not is_finite(at) or at <= float(original.start) or at >= float(original.end):
+		return {"shot": {}, "problem": "トラックの開始と終了の間で分割してください。"}
+	if new_id.strip_edges().is_empty() or tracks.any(func(track: Dictionary) -> bool: return track.id == new_id):
+		return {"shot": {}, "problem": "分割後のトラックには重複しないIDを指定してください。"}
+	var left := original.duplicate(true)
+	var right := original.duplicate(true)
+	var origin := key_origin(original)
+	var horizon := _key_horizon(original)
+	var group: String = original.get("split_group", original.id)
+	left.end = at
+	right.id = new_id
+	right.start = at
+	left.split_group = group
+	right.split_group = group
+	left.key_duration = horizon
+	right.key_duration = horizon
+	left.key_start = origin
+	right.key_start = origin
+	if original.kind in ["audio", COMPOSITION]:
+		right.source_in = _media_time(original, at)
+		var clock: Array = original.get("source_clock", [float(original.start), float(original.get("source_in", 0.0))])
+		right.source_clock = clock.duplicate(true)
+	var output := shot.duplicate()
+	var arranged := tracks.duplicate()
+	arranged[index] = left
+	arranged.insert(index + 1, right)
+	output.tracks = arranged
+	problem = validate(output)
+	return {"shot": output if problem.is_empty() else {}, "problem": problem}
+
+
+# 埋め込んだ演出も含めて同じ形式で検査する。
+static func validate(shot: Variant) -> String:
+	var count: Array[int] = [0]
+	return _validate(shot, 0, count)
+
+
+# 全体のトラック数も数え、幅広い枝に分けても上限を超えないようにする。
+static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
+	if depth > COMPOSITION_MAX_DEPTH:
+		return "演出の入れ子は%d段までです。" % COMPOSITION_MAX_DEPTH
+	if not shot is Dictionary or not _num(shot.get("duration")) or float(shot.duration) <= 0.0:
+		return "演出の長さを指定してください。"
+	if not shot.get("tracks") is Array:
+		return "演出のトラックがありません。"
+	var mix: Variant = shot.get("audio_mix", {})
+	if not mix is Dictionary:
+		return "演出の音量は区分ごとに指定してください。"
+	for id: Variant in mix:
+		var value: Variant = mix[id]
+		if id not in AUDIO_MIX_FIELDS or not _num(value) or value < 0 or value > 100:
+			return "演出の音量は、対応する区分に0〜100%で指定してください。"
+	var marker_problem := _marker_problem(shot.get("markers", []), float(shot.duration))
+	if not marker_problem.is_empty():
+		return marker_problem
+	count[0] += shot.tracks.size()
+	if depth > 0 and count[0] > COMPOSITION_MAX_TRACKS:
+		return "入れ子を含めたトラックは%d本までです。" % COMPOSITION_MAX_TRACKS
+	var used := {}
+	var groups := {}
+	var grayscale_seen := false
+	var distortion_count := 0
+	var glow_count := 0
+	for track in shot.tracks:
+		if not track is Dictionary or not track.get("id") is String or track.id.is_empty() or used.has(track.id):
+			return "トラックのIDが空か重複しています。"
+		var kind: Variant = track.get("kind")
+		var start: Variant = track.get("start")
+		var end: Variant = track.get("end")
+		if not KINDS.has(kind) or not _num(start) or not _num(end) or start < 0 or end <= start or end > shot.duration:
+			return "トラック「%s」の種類、開始・終了時刻を確認してください。" % track.id
+		var key_start: Variant = track.get("key_start", start)
+		var key_duration: Variant = track.get("key_duration", 0.0)
+		if not _num(key_start) or float(key_start) > float(start) or not _num(key_duration) or float(key_duration) < 0.0:
+			return "トラック「%s」の曲線の読み始めと長さを確認してください。" % track.id
+		var horizon := _key_horizon(track)
+		if not is_finite(horizon):
+			return "トラック「%s」の曲線の長さは有限の数値で指定してください。" % track.id
+		var group_id: Variant = track.get("split_group", track.id)
+		if not group_id is String or group_id.is_empty():
+			return "トラック「%s」の分割グループを確認してください。" % track.id
+		var first_in_group := not groups.has(group_id)
+		var group: Dictionary = groups.get(group_id, {"kind": kind, "spans": []})
+		if group.kind != kind:
+			return "分割グループ「%s」に種類の異なるトラックがあります。" % group_id
+		group.spans.append([float(start), float(end)])
+		groups[group_id] = group
+		if track.has("source_clock") and kind not in ["audio", COMPOSITION]:
+			return "トラック「%s」には素材の読み始めを指定できません。" % track.id
+		if kind == "audio" and not _valid_source_in(track):
+			return "トラック「%s」の音を読み始める時刻を確認してください。" % track.id
+		if track.has("audio_group") and (kind != "audio" or not AUDIO_GROUPS.has(track.audio_group)):
+			return "トラック「%s」の音の区分を確認してください。" % track.id
+		if not track.get("source", "") is String:
+			return "トラック「%s」の素材名を確認してください。" % track.id
+		if track.has("frame") and (kind != "portrait" or not _valid_portrait_frame(track.frame)):
+			return "トラック「%s」の立ち絵の枠を確認してください。" % track.id
+		if track.has("mask") and (kind not in MASKABLE_KINDS or not _valid_mask(track.mask)):
+			return "トラック「%s」のマスクの種類・範囲・PNG素材を確認してください。" % track.id
+		if track.has("blend"):
+			var modes: Dictionary = PARTICLE_BLENDS if kind == PARTICLE else LAYER_BLENDS
+			if (kind != PARTICLE and kind not in MASKABLE_KINDS) or not track.blend is String or not modes.has(track.blend):
+				return "トラック「%s」の合成方法を確認してください。" % track.id
+		if kind == CAMERA_SHAKE and not Shake.valid(track.get("shake", {})):
+			return "トラック「%s」の揺れの強さ・速さ・減衰を確認してください。" % track.id
+		if kind == REGION_GRAYSCALE:
+			if grayscale_seen and first_in_group:
+				return "一部を白黒にするトラックは、一つの場面に一つだけ使えます。"
+			if not track.get("enabled", true) is bool or not _valid_stage_rect(track.get("region")):
+				return "トラック「%s」の白黒にする範囲を確認してください。" % track.id
+			grayscale_seen = true
+		if kind == REGION_DISTORTION:
+			distortion_count += int(first_in_group)
+			if distortion_count > DISTORTION_MAX_TRACKS:
+				return "一部を波で揺らすトラックは、一つの場面に%d本まで使えます。" % DISTORTION_MAX_TRACKS
+			if not track.get("enabled", true) is bool or not _valid_stage_rect(track.get("region")):
+				return "トラック「%s」の波で揺らす範囲を確認してください。" % track.id
+		if kind == REGION_GLOW:
+			glow_count += int(first_in_group)
+			if glow_count > GLOW_MAX_TRACKS:
+				return "発光のトラックは、一つの場面に%d本まで使えます。" % GLOW_MAX_TRACKS
+			if not track.get("enabled", true) is bool or not _valid_stage_rect(track.get("region")):
+				return "トラック「%s」の発光範囲を確認してください。" % track.id
+		if kind == PARTICLE:
+			if not _valid_emitter(track.get("emitter")):
+				return "トラック「%s」の粒子の設定を確認してください。" % track.id
+			if track.emitter.has("emission") and not Emission.valid(track.emitter.emission):
+				return "トラック「%s」の粒が出る範囲を確認してください。" % track.id
+			if not _valid_particle_lifetime(track.emitter):
+				return "トラック「%s」の粒の寿命の曲線か縦横比を確認してください。" % track.id
+			if not track.emitter.get("sprite_tint", false) is bool:
+				return "トラック「%s」の粒子画像の色の設定を確認してください。" % track.id
+			if track.emitter.has("sprite"):
+				var problem := ParticleSprites.validate(track.emitter.sprite)
+				if not problem.is_empty():
+					return "トラック「%s」の粒子画像　%s" % [track.id, problem]
+			if not Bursts.valid(track.emitter):
+				return "トラック「%s」の一斉発生のコマ・個数・周期を確認してください。" % track.id
+			if not ParticleCollision.valid(track.emitter.get("colliders", [])):
+				return "トラック「%s」の粒子の衝突形状・座標・反応を確認してください。" % track.id
+		if kind == COMPOSITION:
+			var problem := _composition_problem(track, depth, count)
+			if not problem.is_empty():
+				return "トラック「%s」：%s" % [track.id, problem]
+		var props: Variant = track.get("properties", {})
+		var key_map: Variant = track.get("keys", {})
+		if not props is Dictionary or not key_map is Dictionary:
+			return "トラック「%s」の項目を確認してください。" % track.id
+		var schema: Dictionary = CHANNELS[kind]
+		for prop in props:
+			if not schema.has(prop) or not _value_matches(prop, props[prop], schema[prop], kind):
+				return "トラック「%s」の値を確認してください。" % track.id
+		for prop in key_map:
+			# PNGへ切り替えた間も、形に戻すときのぼかしキーは保持する。
+			var mask_key: bool = track.has("mask") and MASK_CHANNELS.has(prop)
+			if (not schema.has(prop) and not mask_key) or not _keys_match(prop, key_map[prop], schema.get(prop, 0.0), horizon, kind):
+				return "トラック「%s」のキーを確認してください。" % track.id
+		used[track.id] = true
+	for id: String in groups:
+		var spans: Array = groups[id].spans
+		spans.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+		for i in range(1, spans.size()):
+			if float(spans[i - 1][1]) > float(spans[i][0]):
+				return "分割グループ「%s」のトラックが同じ時間に重なっています。" % id
+	return ""
+
+
+# 目印はそれぞれの演出自身の時間軸に属する。
+static func _marker_problem(markers: Variant, duration: float) -> String:
+	if not markers is Array:
+		return "演出の目印は一覧で指定してください。"
+	for index: int in markers.size():
+		var marker: Variant = markers[index]
+		if not marker is Dictionary:
+			return "目印 %d の名前と時刻を指定してください。" % (index + 1)
+		var name: Variant = marker.get("name")
+		if not name is String or name.strip_edges().is_empty():
+			return "目印 %d に名前を指定してください。" % (index + 1)
+		var time: Variant = marker.get("time")
+		if not _num(time) or float(time) < 0.0 or float(time) > duration:
+			return "目印「%s」の時刻は演出の開始から終了までの範囲で指定してください。" % name
+	return ""
+
+
+# 編集欄には、帯の既存の項目に現在のマスクで使える基準値を足す。
+static func channels_for(track: Dictionary) -> Dictionary:
+	var kind: Variant = track.get("kind")
+	var channels: Dictionary = CHANNELS.get(kind, {}).duplicate()
+	var mask: Variant = track.get("mask")
+	if kind in MASKABLE_KINDS and mask is Dictionary:
+		var shape: Variant = mask.get("kind", MASK_DEFAULTS.kind)
+		for channel: String in MASK_CHANNELS:
+			if shape == "png_alpha" and channel == "mask_feather":
+				continue
+			var field := channel.trim_prefix("mask_")
+			channels[channel] = mask.get(field, MASK_DEFAULTS[field])
+	return channels
+
+
+# 有限の舞台座標を使う。PNGを選んだ場合は、透過を読む画像が必要。
+static func _valid_mask(mask: Variant) -> bool:
+	if not mask is Dictionary or not mask.get("enabled", true) is bool or not mask.get("invert", false) is bool:
+		return false
+	var kind: Variant = mask.get("kind", MASK_DEFAULTS.kind)
+	var source: Variant = mask.get("source", "")
+	if not kind is String or not kind in MASK_KINDS or not source is String:
+		return false
+	if kind == "png_alpha" and source.get_extension().to_lower() != "png":
+		return false
+	for channel: String in MASK_CHANNELS:
+		var field := channel.trim_prefix("mask_")
+		if not _valid_mask_number(channel, mask.get(field, MASK_DEFAULTS[field])):
+			return false
+	return true
+
+
+# マスクの基準値とキーは同じ数値範囲を使う。
+static func _valid_mask_number(channel: String, value: Variant) -> bool:
+	var bounds: Vector2 = MASK_CHANNELS[channel]
+	return _num(value) and value >= bounds.x and value <= bounds.y
+
+
+static func _valid_source_in(track: Dictionary) -> bool:
+	var source_in: Variant = track.get("source_in", 0.0)
+	if not _num(source_in) or float(source_in) < 0.0:
+		return false
+	if not track.has("source_clock"):
+		return true
+	var clock: Variant = track.source_clock
+	if not clock is Array or clock.size() != 2 or not _num(clock[0]) or not _num(clock[1]):
+		return false
+	return float(clock[0]) >= 0.0 and float(clock[0]) <= float(track.start) and float(clock[1]) >= 0.0
+
+
+# 元と同じ順番で引き算と足し算を行い、分割後も小数時刻の境界が動かないようにする。
+static func _media_time(track: Dictionary, at: float) -> float:
+	if track.has("source_clock"):
+		var clock: Array = track.source_clock
+		return (at - float(clock[0])) + float(clock[1])
+	return (at - float(track.start)) + float(track.get("source_in", 0.0))
+
+
+# 参照の実在は作品側で確かめる。ここでは指定の形と埋め込んだ子を検査する。
+static func _composition_problem(track: Dictionary, depth: int, count: Array[int]) -> String:
+	if not _valid_source_in(track):
+		return "入れ子の素材を読み始める時刻を確認してください。"
+	if track.has("shot") == track.has("shot_ref"):
+		return "入れ子は参照する演出か、埋め込んだ演出の片方を指定してください。"
+	if track.has("shot"):
+		return _validate(track.shot, depth + 1, count)
+	var reference: Variant = track.shot_ref
+	if not reference is Dictionary or reference.size() != 2:
+		return "参照するイベントと演出のIDを指定してください。"
+	var event_id: Variant = reference.get("event")
+	var node_id: Variant = reference.get("node")
+	if not event_id is String or event_id.strip_edges().is_empty() or not node_id is String or node_id.strip_edges().is_empty():
+		return "参照するイベントと演出のIDを指定してください。"
+	return ""
+
+
+# 演出画面の座標で指定し、幅と高さは正の値に限る。
+static func _valid_portrait_frame(value: Variant) -> bool:
+	return value is Dictionary and PORTRAIT_FRAME_MODES.has(value.get("mode")) and _valid_stage_rect(value)
+
+
+# 画面からはみ出した部分は描画時に切り、入力は見えている左上と正の寸法に限る。
+static func _valid_stage_rect(value: Variant) -> bool:
+	if not value is Dictionary:
+		return false
+	for key: String in STAGE_RECT_LIMITS:
+		var bounds: Vector2 = STAGE_RECT_LIMITS[key]
+		var number: Variant = value.get(key)
+		if not _num(number) or number < bounds.x or number > bounds.y:
+			return false
+	return true
+
+
+static func _num(value: Variant) -> bool:
+	return (value is float or value is int) and is_finite(float(value))
+
+
+# 発生数と散り方は整数、時間や速度は入力範囲の有限値だけにする。
+static func _valid_emitter(value: Variant) -> bool:
+	if not value is Dictionary:
+		return false
+	for item: String in EMITTER_FIELDS:
+		var limits: Array = EMITTER_FIELDS[item]
+		if item in ["wind_angle", "wind_strength", "drag"] and not value.has(item):
+			continue
+		var number: Variant = value.get(item)
+		if not _num(number) or number < limits[1] or number > limits[2]:
+			return false
+		if item in ["rate", "seed"] and number != floorf(number):
+			return false
+	return true
+
+
+# 寿命に対する割合と、項目ごとの値域を舞台の時刻とは独立して検査する。
+static func _valid_particle_lifetime(emitter: Dictionary) -> bool:
+	var aspect: Variant = emitter.get("aspect", 1.0)
+	var curves: Variant = emitter.get("lifetime_curves", {})
+	if not _num(aspect) or aspect < PARTICLE_ASPECT_MIN or aspect > 1.0 or not curves is Dictionary:
+		return false
+	for prop: Variant in curves:
+		if not PARTICLE_LIFETIME_CHANNELS.has(prop):
+			return false
+		var keys: Variant = curves[prop]
+		var spec: Array = PARTICLE_LIFETIME_CHANNELS[prop]
+		var value_kind := "color" if prop == "color" else "lifetime_number"
+		if not keys is Array or keys.size() > PARTICLE_LIFETIME_MAX_KEYS \
+				or not _keys_match(value_kind, keys, spec[3], 1.0, PARTICLE):
+			return false
+		if prop != "color":
+			for key: Array in keys:
+				if float(key[1]) < float(spec[1]) or float(key[1]) > float(spec[2]):
+					return false
+	return true
+
+
+static func is_color_channel(prop: String) -> bool:
+	return prop in ["color", "outline_color"]
+
+
+static func is_discrete_channel(prop: String, value: Variant) -> bool:
+	return (value is String and not is_color_channel(prop)) or prop == "reveal_speed"
+
+
+static func _value_matches(prop: String, value: Variant, example: Variant, kind: String) -> bool:
+	if MASK_CHANNELS.has(prop):
+		return _valid_mask_number(prop, value)
+	if kind == COMPOSITION:
+		if prop == "opacity":
+			return _num(value) and value >= 0.0 and value <= 1.0
+		var limits: Array = COMPOSITION_FIELDS[prop]
+		return _num(value) and value >= limits[1] and value <= limits[2]
+	if kind in [REGION_DISTORTION, REGION_GLOW]:
+		var fields: Dictionary = DISTORTION_FIELDS if kind == REGION_DISTORTION else GLOW_FIELDS
+		var limits: Array = fields[prop]
+		return _num(value) and value >= limits[1] and value <= limits[2]
+	if kind == "caption" and CAPTION_FIELDS.has(prop):
+		var limits: Array = CAPTION_FIELDS[prop]
+		return _num(value) and float(value) >= limits[1] and float(value) <= limits[2]
+	if kind == "audio" and prop == "pan":
+		return _num(value) and absf(float(value)) <= AUDIO_PAN_LIMIT
+	if prop == "size":
+		return _num(value) and value >= PARTICLE_SIZE.x and value <= PARTICLE_SIZE.y
+	if is_color_channel(prop):
+		return value is String and Color.html_is_valid(value)
+	if prop in ["strength", "silhouette"]:
+		return _num(value) and value >= 0 and value <= 100
+	if example is String:
+		return value is String
+	return _num(value)
+
+
+static func _keys_match(prop: String, keys: Variant, example: Variant, duration: float, kind: String) -> bool:
+	if not keys is Array:
+		return false
+	var previous := -1.0
+	for key in keys:
+		if not key is Array or key.size() < 2 or key.size() > 4 or not _num(key[0]) or not _value_matches(prop, key[1], example, kind):
+			return false
+		var time := float(key[0])
+		if time <= previous or time < 0.0 or time > duration:
+			return false
+		previous = time
+		var ease: Variant = key[2] if key.size() >= 3 else "linear"
+		if ease not in EASINGS or (prop == "reveal_speed" and key.size() >= 3 and ease != "step"):
+			return false
+		if ease == "curve":
+			if key.size() != 4 or not key[3] is Array or key[3].size() != 4:
+				return false
+			for handle in key[3]:
+				if not _num(handle) or handle < 0.0 or handle > 1.0:
+					return false
+	return true
+
+
+# カメラ帯の補間を、再生と全体下見の経路計算で揃える。
+static func camera_at(track: Dictionary, at: float) -> Dictionary:
+	var pose: Dictionary = CHANNELS.camera.duplicate()
+	pose.merge(track.get("properties", {}), true)
+	var key_time := at - key_origin(track)
+	for channel: String in track.get("keys", {}):
+		var keys: Array = track.keys[channel]
+		if not keys.is_empty():
+			pose[channel] = Keyframes.sample(keys, key_time)
+	return pose
+
+
+static func sample(shot: Dictionary, time: float) -> Dictionary:
+	var duration := float(shot.get("duration", 0))
+	var at := clampf(time, 0.0, duration)
+	var result := {"backgrounds": [], "portraits": [], "captions": [], "audio": [], "effects": [],
+		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "compositions": [],
+		"camera": CHANNELS.camera.duplicate()}
+	var camera_shake := Vector2.ZERO
+	for track: Dictionary in shot.get("tracks", []):
+		var start := float(track.start)
+		var end := float(track.end)
+		var kind: String = track.kind
+		if at < start or at > end or (at == end and (end < duration or kind == COMPOSITION)):
+			continue
+		if kind == "camera":
+			result.camera = camera_at(track, at)
+			continue
+		var key_time := at - key_origin(track)
+		if kind == CAMERA_SHAKE:
+			camera_shake += Shake.offset(track.get("shake", {}), key_time, _key_horizon(track),
+				track.get("split_group", track.id))
+			continue
+		if kind in [REGION_GRAYSCALE, REGION_DISTORTION, REGION_GLOW] and not track.get("enabled", true):
+			continue
+		var pose: Dictionary = CHANNELS[kind].duplicate()
+		pose.merge(track.get("properties", {}), true)
+		var caption_onset := 0.0
+		for prop: String in track.get("keys", {}):
+			if MASK_CHANNELS.has(prop):
+				continue
+			var keys: Array = track.keys[prop]
+			if keys.is_empty():
+				continue
+			if is_discrete_channel(prop, pose[prop]):
+				var previous := step_key(keys, key_time)
+				if not previous.is_empty():
+					pose[prop] = previous[1]
+					if prop == "clip":
+						pose["clip_offset"] = key_time - float(previous[0])
+					elif prop == "text":
+						caption_onset = float(previous[0])
+			else:
+				pose[prop] = Keyframes.sample(keys, key_time)
+		if pose.get("color") is String:
+			pose["color"] = Color(pose.color)
+		if pose.get("outline_color") is String:
+			pose["outline_color"] = Color(pose.outline_color)
+		if kind == COMPOSITION:
+			_sample_composition(track, at, key_time, pose, result.compositions)
+		else:
+			var frame := {"id": track.id, "source": track.get("source", ""),
+				"offset": key_time, "pose": pose, "track": track}
+			if kind == "portrait":
+				frame["mask"] = _sample_mask(track, key_time)
+				frame["blend"] = track.get("blend", "normal")
+				# 停止中の編集でも前に描いた枠と比較できるよう、設定を写す。
+				if track.has("frame"):
+					frame["portrait_frame"] = track.frame.duplicate()
+			elif kind == "caption":
+				frame.visible_characters = _caption_character_limit(track, key_time, caption_onset)
+			elif kind == PARTICLE and track.get("blend", "normal") == "add":
+				frame.blend = "add"
+				result["additive_particle_count"] = int(result.get("additive_particle_count", 0)) + 1
+			elif kind == "audio":
+				frame.offset = _media_time(track, at)
+				if track.has("split_group"):
+					frame.playback_id = track.split_group
+			result[ARRAY_KEYS[kind]].append(frame)
+	if camera_shake != Vector2.ZERO:
+		result[CAMERA_SHAKE] = camera_shake
+	return result
+
+
+# 本文を出した時刻から、速度が一定の区間ごとに文字数を足す。0はその時刻から全文表示。
+static func _caption_character_limit(track: Dictionary, at: float, onset: float) -> int:
+	var cursor := onset
+	var count := 0.0
+	var speed := float(track.get("properties", {}).get("reveal_speed", 0.0))
+	for key: Array in track.get("keys", {}).get("reveal_speed", []):
+		var when := float(key[0])
+		if when <= onset:
+			speed = float(key[1])
+			continue
+		if when > at:
+			break
+		if speed == 0.0:
+			return -1
+		count += (when - cursor) * speed
+		cursor = when
+		speed = float(key[1])
+	if speed == 0.0:
+		return -1
+	return floori(count + maxf(at - cursor, 0.0) * speed + 0.0000001)
+
+
+# 子の再生位置は親の帯から直接計算し、子の終わりでは画面から外す。
+static func _sample_composition(track: Dictionary, at: float, key_time: float, pose: Dictionary, output: Array) -> void:
+	var child: Variant = track.get("shot")
+	if track.has("shot_ref") or not child is Dictionary or not _num(child.get("duration")) or not _valid_source_in(track):
+		return
+	var local_time := _media_time(track, at)
+	if local_time >= 0.0 and local_time < float(child.duration):
+		var frame := {"id": track.id, "shot": child, "time": local_time, "opacity": clampf(float(pose.opacity), 0.0, 1.0),
+			"mask": _sample_mask(track, key_time), "blend": track.get("blend", "normal"),
+			"placement": composition_placement(pose)}
+		if track.has("split_group"):
+			frame.playback_id = track.split_group
+		output.append(frame)
+
+
+# 子の座標を、子の中心を回転・拡大の支点として親の舞台へ写す。
+static func composition_placement(pose: Dictionary) -> Transform2D:
+	var result := Transform2D(deg_to_rad(float(pose.rotation)), Vector2.ONE * float(pose.scale),
+		0.0, Vector2(pose.x, pose.y))
+	result.origin -= result.basis_xform(STAGE_SIZE * 0.5)
+	return result
+
+
+# マスクだけの曲線を親の帯の時刻で引く。PNGのぼかしは画像の透過を使う。
+static func _sample_mask(track: Dictionary, offset: float) -> Dictionary:
+	var saved: Variant = track.get("mask")
+	if not saved is Dictionary or not saved.get("enabled", true):
+		return {}
+	var mask := MASK_DEFAULTS.duplicate()
+	for field: String in mask:
+		mask[field] = saved.get(field, mask[field])
+	var key_map: Dictionary = track.get("keys", {})
+	for channel: String in MASK_CHANNELS:
+		var field := channel.trim_prefix("mask_")
+		if mask.kind == "png_alpha" and channel == "mask_feather":
+			mask[field] = 0.0
+		else:
+			var keys: Array = key_map.get(channel, [])
+			mask[field] = float(mask[field]) if keys.is_empty() else Keyframes.sample(keys, offset)
+	return mask
+
+
+# 表示先ごとに、同時に生きる粒を少し上回る数だけ出生を保存する。
+class ParticleBirths:
+	var _snapshot: Array = []
+	var _ordinals := PackedInt64Array()
+	var _origins := PackedVector2Array()
+	var _directions := PackedVector2Array()
+	var _segments: Array = []
+
+	# 編集画面では辞書の中身も変わるので、前回の設定を独立した写しと照合する。
+	# 同じコマで出生や軌跡が変わったときは、描画側にも知らせる。
+	func update_track(track: Dictionary) -> bool:
+		var emitter: Dictionary = track.emitter
+		var properties: Dictionary = track.get("properties", {})
+		var keys: Dictionary = track.get("keys", {})
+		var origin := Vector2(properties.get("x", CHANNELS.particle.x), properties.get("y", CHANNELS.particle.y))
+		var current := [emitter, origin, keys.get("x", []), keys.get("y", [])]
+		if current == _snapshot:
+			return false
+		_snapshot = current.duplicate(true)
+		_segments = ParticleCollision.prepare(emitter.get("colliders", []))
+		var capacity := ceili(float(emitter.rate) * float(emitter.lifetime)) + 2
+		_ordinals.resize(capacity)
+		_ordinals.fill(-1)
+		_origins.resize(capacity)
+		_directions.resize(capacity)
+		return true
+
+
+# 粒子が生まれた時刻に発生位置を読み、再生履歴や戦闘の乱数なしで現在の座標を求める。
+static func particle_points(frame: Dictionary, cache: ParticleBirths = null, ages: Variant = null) -> PackedVector3Array:
+	var track: Dictionary = frame.track
+	if ages != null:
+		ages.clear()
+	var emitter: Dictionary = track.emitter
+	var age: float = frame.offset
+	var rate: float = emitter.rate
+	var lifetime: float = emitter.lifetime
+	var first := maxi(0, floori((age - lifetime) * rate + 1e-7) + 1)
+	var last := floori(age * rate + 1e-7)
+	var points := PackedVector3Array()
+	var regular := maxi(0, last - first + 1) if emitter.get("continuous", true) else 0
+	var bursts := Bursts.living(emitter, age)
+	points.resize(regular + bursts.size())
+	var pose: Dictionary = frame.pose
+	var base: Dictionary = track.get("properties", {})
+	var keys: Dictionary = track.get("keys", {})
+	var key_x: Array = keys.get("x", [])
+	var key_y: Array = keys.get("y", [])
+	var origin := Vector2(base.get("x", CHANNELS.particle.x), base.get("y", CHANNELS.particle.y))
+	var acceleration := Vector2.DOWN * float(emitter.gravity)
+	var wind := float(emitter.get("wind_strength", 0.0))
+	if wind > 0.0:
+		acceleration += Vector2.from_angle(deg_to_rad(float(emitter.get("wind_angle", 0.0)) - 90.0)) * wind
+	var drag := float(emitter.get("drag", 0.0))
+	var half_acceleration := acceleration * 0.5
+	var direction := deg_to_rad(float(emitter.angle)) - PI * 0.5
+	var spread := deg_to_rad(float(emitter.spread))
+	var opacity := clampf(float(pose.opacity), 0.0, 1.0)
+	var speed := float(emitter.speed)
+	var seed := int(emitter.seed)
+	var emission: Dictionary = emitter.get("emission", {})
+	var shaped := not emission.is_empty()
+	var axes := Emission.basis(emission) if shaped else Transform2D.IDENTITY
+	var capacity := 0
+	var segments: Array
+	if cache == null:
+		segments = ParticleCollision.prepare(emitter.get("colliders", []))
+	else:
+		cache.update_track(track)
+		capacity = cache._ordinals.size()
+		segments = cache._segments
+	var live := 0
+	for index in points.size():
+		var i := first + index
+		var birth := float(i) / rate
+		if index >= regular:
+			var event := bursts[index - regular]
+			birth = float(event.x) / Bursts.FPS
+			i = -(event.x * Bursts.LIMIT + event.y + 2)
+			# 一斉発生は毎秒の出生と別の番号を使い、連続発生のキャッシュを保つ。
+			capacity = 0
+		var elapsed := maxf(0.0, age - birth)
+		var slot := i % capacity if capacity > 0 else 0
+		var position: Vector2
+		var heading: Vector2
+		if capacity > 0 and cache._ordinals[slot] == i:
+			position = cache._origins[slot]
+			heading = cache._directions[slot]
+		else:
+			var angle := direction + (_particle_scatter(i, seed) - 0.5) * spread
+			heading = Vector2.from_angle(angle)
+			position = origin
+			if not key_x.is_empty():
+				position.x = Keyframes.sample(key_x, birth)
+			if not key_y.is_empty():
+				position.y = Keyframes.sample(key_y, birth)
+			if shaped:
+				position += Emission.offset(emission, axes, i, seed)
+			if capacity > 0:
+				cache._ordinals[slot] = i
+				cache._origins[slot] = position
+				cache._directions[slot] = heading
+		if segments.is_empty() and drag == 0.0:
+			position += heading * (speed * elapsed) + half_acceleration * (elapsed * elapsed)
+		else:
+			var resolved: Variant = ParticleCollision.position(position,
+				heading * speed, acceleration, elapsed, segments, drag)
+			if resolved == null:
+				continue
+			position = resolved
+		points[live] = Vector3(position.x, position.y, opacity * (1.0 - elapsed / lifetime))
+		if ages != null:
+			ages.append(clampf(elapsed / lifetime, 0.0, 1.0))
+		live += 1
+	if live < points.size():
+		points.resize(live)
+	return points
+
+
+# 大きさと帯への不透明度の倍率、回転の度数、縦横比を返す。旧来は寿命とともに薄まる。
+static func particle_lifetime_look(emitter: Dictionary, age: float) -> Vector4:
+	var at := clampf(age, 0.0, 1.0)
+	var curves: Dictionary = emitter.get("lifetime_curves", {})
+	var size: Array = curves.get("size", [])
+	var opacity: Array = curves.get("opacity", [])
+	var rotation: Array = curves.get("rotation", [])
+	return Vector4(1.0 if size.is_empty() else float(Keyframes.sample(size, at)) * 0.01,
+		1.0 - at if opacity.is_empty() else float(Keyframes.sample(opacity, at)) * 0.01,
+		0.0 if rotation.is_empty() else float(Keyframes.sample(rotation, at)),
+		float(emitter.get("aspect", 1.0)))
+
+
+# 色は帯の色に掛けるので、旧作の色や時間で変わる帯の演出を保てる。
+static func particle_lifetime_tint(emitter: Dictionary, age: float) -> Color:
+	var curves: Dictionary = emitter.get("lifetime_curves", {})
+	var keys: Array = curves.get("color", [])
+	return Color.WHITE if keys.is_empty() else Keyframes.sample(keys, clampf(age, 0.0, 1.0))
+
+
+# 生まれた順と散り方の番号から、扇の中の方向を一つ選ぶ。
+static func _particle_scatter(index: int, seed_value: int) -> float:
+	var bits := (index + seed_value * 65537) & 0x7fffffff
+	bits = (((bits >> 16) ^ bits) * 0x45d9f3b) & 0x7fffffff
+	bits = (((bits >> 16) ^ bits) * 0x45d9f3b) & 0x7fffffff
+	return float((bits >> 16) ^ bits) / 2147483648.0
+
+
+static func step_key(keys: Array, time: float) -> Array:
+	var result: Array = []
+	for key: Array in keys:
+		if float(key[0]) > time:
+			break
+		result = key
+	return result

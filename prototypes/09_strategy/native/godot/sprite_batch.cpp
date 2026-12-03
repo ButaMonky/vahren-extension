@@ -16,6 +16,9 @@ void SpriteBatcher::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_ground", "w", "h", "corners"), &SpriteBatcher::set_ground);
 	ClassDB::bind_method(D_METHOD("add_kind", "uv", "size", "foot"), &SpriteBatcher::add_kind);
 	ClassDB::bind_method(D_METHOD("set_unit_kinds", "kinds"), &SpriteBatcher::set_unit_kinds);
+	ClassDB::bind_method(D_METHOD("set_motion_parts", "parts"), &SpriteBatcher::set_motion_parts);
+	ClassDB::bind_method(D_METHOD("set_motion_triangle_count", "count"), &SpriteBatcher::set_motion_triangle_count);
+	ClassDB::bind_method(D_METHOD("supports_motion_corner_pins"), &SpriteBatcher::supports_motion_corner_pins);
 	ClassDB::bind_method(D_METHOD("set_shadow_kind", "kind"), &SpriteBatcher::set_shadow_kind);
 	ClassDB::bind_method(D_METHOD("add_static", "kind", "pos", "depth", "margin"), &SpriteBatcher::add_static);
 	ClassDB::bind_method(D_METHOD("set_no_reveal_kinds", "kinds"), &SpriteBatcher::set_no_reveal_kinds);
@@ -211,6 +214,9 @@ void SpriteBatcher::add_flash(int unit, float t) {
 }
 
 void SpriteBatcher::set_selected(const PackedInt32Array &squads) {
+	if (battle.is_valid()) {
+		selected.resize(battle->core().squads.size(), 0);
+	}
 	std::fill(selected.begin(), selected.end(), 0);
 	for (int i = 0; i < squads.size(); i++) {
 		int s = squads[i];
@@ -220,9 +226,38 @@ void SpriteBatcher::set_selected(const PackedInt32Array &squads) {
 	}
 }
 
+static constexpr int MOTION_PART_STRIDE = 7;
+// 任意三角形の番号は、旧来の正負の種類番号と別の範囲で送る。
+static constexpr int MOTION_TRIANGLE_BASE = 1048576;
+static constexpr int MOTION_TRIANGLES_PER_ROW = 256;
+static constexpr int MAX_MOTION_TRIANGLES = 65536;
+
+bool SpriteBatcher::set_motion_triangle_count(int count) {
+	if (count < 0 || count > MAX_MOTION_TRIANGLES) {
+		return false;
+	}
+	motion_triangle_count = count;
+	return true;
+}
+
+void SpriteBatcher::set_motion_parts(const Dictionary &parts) {
+	motion_parts.clear();
+	motion_part_count = 0;
+	const Array ids = parts.keys();
+	for (int i = 0; i < ids.size(); i++) {
+		const int unit = ids[i];
+		const PackedFloat32Array items = parts[unit];
+		if (items.is_empty() || items.size() % MOTION_PART_STRIDE != 0) {
+			continue;
+		}
+		motion_part_count += items.size() / MOTION_PART_STRIDE;
+		motion_parts.emplace(unit, items);
+	}
+}
+
 int SpriteBatcher::capacity() const {
 	size_t n = battle.is_valid() ? battle->core().units.size() : 0;
-	return (int)(statics.size() + scenery.size() + n * 2 + 16);
+	return (int)(statics.size() + scenery.size() + n * 2 + motion_part_count + 16);
 }
 
 static const int MAX_FX = 600;
@@ -248,6 +283,9 @@ void SpriteBatcher::consume_events() {
 		return;
 	}
 	const vx::Battle &b = battle->core();
+	if (flash.size() != b.units.size()) {
+		flash.resize(b.units.size(), 0.0f);
+	}
 	for (const vx::Event &e : b.events) {
 		if (e.type == vx::EV_HAZARD) {
 			if (e.b >= 0 && e.b < (int)flash.size()) {
@@ -261,7 +299,7 @@ void SpriteBatcher::consume_events() {
 		if (e.b >= 0 && e.b < (int)flash.size()) {
 			flash[e.b] = 0.12f;
 		}
-		if ((int)fx.size() >= MAX_FX) {
+		if ((e.flags & vx::HIT_IMPACT_ONLY) != 0 || (int)fx.size() >= MAX_FX) {
 			continue;
 		}
 		Fx f;
@@ -305,7 +343,7 @@ int SpriteBatcher::fill_minimap(RID mm, Vector2 origin, float k, float scale, Ve
 		return 0;
 	}
 	const vx::Battle &b = battle->core();
-	if (mini_buf.size() < (int64_t)b.units.size() * FLOATS) {
+	if (mini_buf.size() != (int64_t)b.units.size() * FLOATS) {
 		mini_buf.resize(b.units.size() * FLOATS);
 	}
 	float *w = mini_buf.ptrw();
@@ -396,7 +434,7 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 	const vx::Battle &b = battle->core();
 	const size_t n = b.units.size();
 	if (flash.size() != n) {
-		flash.assign(n, 0.0f);
+		flash.resize(n, 0.0f);
 	}
 	for (float &f : flash) {
 		if (f > 0.0f) {
@@ -485,6 +523,60 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 			count++;
 		}
 		float footy = gy - (u.fly ? 14.0f : 0.0f);
+		auto motion = motion_parts.find((int)ui);
+		if (motion != motion_parts.end()) {
+			pack(col, depth, 0, u.team & 1, flash[ui] > 0.0f, 0.5f);
+			const PackedFloat32Array &parts = motion->second;
+			const float *p = parts.ptr();
+			for (int j = 0; j < parts.size(); j += MOTION_PART_STRIDE) {
+				// 任意の三角形は原点と二辺、アトラス上の UV は別の表の番号で渡す。
+				const float code = p[j];
+				if (code <= -MOTION_TRIANGLE_BASE) {
+					if (code < -(MOTION_TRIANGLE_BASE + motion_triangle_count - 1)) {
+						continue;
+					}
+					const int face = -(int)code - MOTION_TRIANGLE_BASE;
+					if (code != (float)(-MOTION_TRIANGLE_BASE - face)
+							|| !std::isfinite(p[j + 1]) || !std::isfinite(p[j + 2])
+							|| !std::isfinite(p[j + 3]) || !std::isfinite(p[j + 4])
+							|| !std::isfinite(p[j + 5]) || !std::isfinite(p[j + 6])) {
+						continue;
+					}
+					float *record = w + count * FLOATS;
+					put(record, gx + p[j + 1], footy + p[j + 2], p[j + 3], p[j + 6], col, Kind{});
+					record[1] = p[j + 5];
+					record[4] = p[j + 4];
+					record[12] = (float)(face % MOTION_TRIANGLES_PER_ROW);
+					record[13] = (float)(face / MOTION_TRIANGLES_PER_ROW);
+					record[14] = -1.0f;
+					record[15] = -1.0f;
+					count++;
+					continue;
+				}
+				// 旧来の負の番号は、四角を対角線で割った左右どちらかの三角形。
+				const int encoded = (int)code;
+				if (encoded < -2 * (int)kinds.size() || encoded >= (int)kinds.size()) {
+					continue;
+				}
+				const int triangle = encoded < 0 ? 1 + (-encoded - 1) % 2 : 0;
+				const int kind = encoded < 0 ? (-encoded - 1) / 2 : encoded;
+				if (triangle != 0 && (kinds[kind].uw <= 0 || kinds[kind].vh <= 0)) {
+					continue;
+				}
+				const Kind &part = kinds[kind];
+				float *record = w + count * FLOATS;
+				put(record, gx + p[j + 1], footy + p[j + 2], p[j + 3] * part.w,
+						p[j + 6] * part.h, col, part);
+				record[1] = p[j + 5] * part.h;
+				record[4] = p[j + 4] * part.w;
+				if (triangle != 0) {
+					// アトラスの幅か高さの符号で、シェーダーに描く三角形を伝える。
+					record[13 + triangle] = -record[13 + triangle];
+				}
+				count++;
+			}
+			continue;
+		}
 		float tlx = gx - k.fx;
 		float tly = footy - k.fy;
 		pack(col, depth, 0, u.team & 1, flash[ui] > 0.0f, 0.5f);

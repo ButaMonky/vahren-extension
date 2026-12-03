@@ -1,0 +1,726 @@
+{
+  "format": "vahren-strategy",
+  "version": 1,
+  "portable_assets": 1,
+  "name": "灯が呼ぶ水門",
+  "map_image": "strategy/world.png",
+  "start": {
+    "year": 1,
+    "month": 5
+  },
+  "bases": [
+    {
+      "id": "workshop_west",
+      "name": "南の船着場",
+      "x": 420,
+      "y": 490,
+      "kind": "town",
+      "region": "center",
+      "income": 120,
+      "tags": [],
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "owner": "blue"
+    },
+    {
+      "id": "workshop_city",
+      "name": "三つ鐘の水門",
+      "x": 755,
+      "y": 565,
+      "kind": "town",
+      "region": "center",
+      "income": 120,
+      "tags": [],
+      "maps": {
+        "default": "maps/town_workshop.json"
+      },
+      "owner": "wild"
+    },
+    {
+      "id": "workshop_east",
+      "name": "北の潮道",
+      "x": 1090,
+      "y": 505,
+      "kind": "town",
+      "region": "center",
+      "income": 120,
+      "tags": [],
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "owner": "red"
+    },
+    {
+      "id": "workshop_ridge",
+      "name": "潮見の外砦",
+      "x": 1070,
+      "y": 310,
+      "kind": "town",
+      "region": "center",
+      "income": 120,
+      "tags": [],
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "owner": "wild"
+    }
+  ],
+  "roads": [
+    [
+      "workshop_west",
+      "workshop_city"
+    ],
+    [
+      "workshop_east",
+      "workshop_city"
+    ],
+    [
+      "workshop_east",
+      "workshop_ridge"
+    ]
+  ],
+  "retreat_routes": [
+    [
+      "workshop_city",
+      "workshop_west"
+    ],
+    [
+      "workshop_city",
+      "workshop_east"
+    ],
+    [
+      "workshop_ridge",
+      "workshop_east"
+    ]
+  ],
+  "factions": [
+    {
+      "id": "blue",
+      "name": "港の灯守隊",
+      "color": "#4279d2",
+      "initiative": 95,
+      "money": 600,
+      "player": true,
+      "capital": "workshop_west"
+    },
+    {
+      "id": "red",
+      "name": "潮道の見張り隊",
+      "color": "#c05242",
+      "initiative": 60,
+      "money": 600,
+      "capital": "workshop_east"
+    },
+    {
+      "id": "wild",
+      "name": "水門の留守番",
+      "color": "#a59483",
+      "neutral": true,
+      "money": 0
+    }
+  ],
+  "persons": [
+    {
+      "id": "pilot",
+      "name": "ユノ",
+      "faction": "blue",
+      "base": "workshop_west",
+      "leader": "workshop_spearman",
+      "troop": "soldier",
+      "troops": 14,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "escort",
+      "name": "ハル",
+      "faction": "blue",
+      "base": "workshop_west",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 12,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "marshal",
+      "name": "セラ",
+      "faction": "red",
+      "base": "workshop_east",
+      "leader": "workshop_spearman",
+      "troop": "soldier",
+      "troops": 14,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "scout",
+      "name": "トワ",
+      "faction": "red",
+      "base": "workshop_east",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 12,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "keeper",
+      "name": "水門の番人",
+      "faction": "wild",
+      "base": "workshop_city",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 20,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "ridge_keeper",
+      "name": "外砦の番人",
+      "faction": "wild",
+      "base": "workshop_ridge",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 22,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    }
+  ],
+  "intro_events": {
+    "blue": "harbor_intro",
+    "red": "harbor_watch"
+  },
+  "events": [
+    {
+      "id": "harbor_intro",
+      "name": "灯守の合図",
+      "start": "introduction",
+      "nodes": [
+        {
+          "id": "introduction",
+          "kind": "shot",
+          "title": "灯守ユノの人物紹介",
+          "shot": {
+            "duration": 7.25,
+            "markers": [
+              {
+                "name": "船を待つ影",
+                "time": 0
+              },
+              {
+                "name": "灯がともる",
+                "time": 2.25
+              },
+              {
+                "name": "水門への合図",
+                "time": 4.85
+              }
+            ],
+            "tracks": [
+              {
+                "id": "夜の水路",
+                "kind": "background",
+                "start": 0,
+                "end": 4.85,
+                "source": "res://data/strategy/art/watergate-night.png"
+              },
+              {
+                "id": "夕映えの水門",
+                "kind": "background",
+                "start": 4.85,
+                "end": 7.25,
+                "source": "res://assets/illustrations/river_gate_twilight.png"
+              },
+              {
+                "id": "水面のゆらぎ",
+                "kind": "region_distortion",
+                "start": 0,
+                "end": 4.85,
+                "properties": {
+                  "amount": 8,
+                  "wavelength": 128,
+                  "rate": 0.5,
+                  "angle": 0,
+                  "feather": 120
+                },
+                "region": {
+                  "x": 0,
+                  "y": 700,
+                  "width": 920,
+                  "height": 380
+                }
+              },
+              {
+                "id": "冷たい夜の色",
+                "kind": "effect",
+                "start": 0,
+                "end": 2.25,
+                "properties": {
+                  "color": "#26344f77",
+                  "opacity": 1
+                }
+              },
+              {
+                "id": "水門へ寄る",
+                "kind": "camera",
+                "start": 4.85,
+                "end": 7.25,
+                "properties": {
+                  "x": 960,
+                  "y": 540,
+                  "zoom": 1
+                },
+                "keys": {
+                  "x": [
+                    [
+                      0,
+                      960,
+                      "inout"
+                    ],
+                    [
+                      2.4,
+                      1010,
+                      "linear"
+                    ]
+                  ],
+                  "zoom": [
+                    [
+                      0,
+                      1,
+                      "inout"
+                    ],
+                    [
+                      2.4,
+                      1.1,
+                      "linear"
+                    ]
+                  ]
+                }
+              },
+              {
+                "id": "船を待つ影",
+                "kind": "portrait",
+                "start": 0,
+                "end": 2.25,
+                "source": "./assets/harbor_lantern_keeper.png",
+                "properties": {
+                  "x": 1350,
+                  "y": 1045,
+                  "scale": 0.66,
+                  "silhouette": 100
+                },
+                "keys": {
+                  "x": [
+                    [
+                      0,
+                      1390,
+                      "out"
+                    ],
+                    [
+                      1.9,
+                      1350,
+                      "linear"
+                    ]
+                  ]
+                },
+                "frame": {
+                  "x": 985,
+                  "y": 190,
+                  "width": 730,
+                  "height": 760,
+                  "mode": "inside"
+                }
+              },
+              {
+                "id": "明かりの中のユノ",
+                "kind": "portrait",
+                "start": 2.25,
+                "end": 4.85,
+                "source": "./assets/harbor_lantern_keeper.png",
+                "properties": {
+                  "x": 1350,
+                  "y": 1045,
+                  "scale": 0.66,
+                  "silhouette": 100
+                },
+                "keys": {
+                  "silhouette": [
+                    [
+                      0,
+                      100,
+                      "out"
+                    ],
+                    [
+                      0.72,
+                      0,
+                      "linear"
+                    ]
+                  ],
+                  "y": [
+                    [
+                      0,
+                      1045,
+                      "out"
+                    ],
+                    [
+                      0.75,
+                      1010,
+                      "linear"
+                    ]
+                  ]
+                },
+                "frame": {
+                  "x": 970,
+                  "y": 462,
+                  "width": 760,
+                  "height": 466,
+                  "mode": "open_top"
+                }
+              },
+              {
+                "id": "水門へ向くユノ",
+                "kind": "portrait",
+                "start": 4.85,
+                "end": 7.25,
+                "source": "./assets/harbor_lantern_keeper.png",
+                "properties": {
+                  "x": 635,
+                  "y": 1160,
+                  "scale": 0.77
+                }
+              },
+              {
+                "id": "灯の火の粉",
+                "kind": "particle",
+                "start": 4.85,
+                "end": 7.25,
+                "properties": {
+                  "x": 385,
+                  "y": 830,
+                  "size": 11,
+                  "opacity": 0.84,
+                  "color": "#ffd78dff"
+                },
+                "emitter": {
+                  "rate": 19,
+                  "lifetime": 1.35,
+                  "angle": 0,
+                  "spread": 48,
+                  "speed": 75,
+                  "gravity": -36,
+                  "seed": 78,
+                  "emission": {
+                    "kind": "line",
+                    "width": 45,
+                    "height": 1,
+                    "rotation": -8,
+                    "fill": true
+                  }
+                }
+              },
+              {
+                "id": "夜の音",
+                "kind": "audio",
+                "start": 0,
+                "end": 7.25,
+                "source": "res://assets/sounds/rain_loop.wav",
+                "properties": {
+                  "volume": 35
+                },
+                "keys": {
+                  "volume": [
+                    [
+                      0,
+                      35,
+                      "linear"
+                    ],
+                    [
+                      6.8,
+                      35,
+                      "out"
+                    ],
+                    [
+                      7.25,
+                      0,
+                      "linear"
+                    ]
+                  ]
+                },
+                "audio_group": "sfx"
+              },
+              {
+                "id": "街の名前",
+                "kind": "caption",
+                "start": 0.45,
+                "end": 2.25,
+                "properties": {
+                  "text": "潮が戻る前に\n港の明かりを探す。",
+                  "x": 505,
+                  "y": 415
+                },
+                "keys": {
+                  "opacity": [
+                    [
+                      0,
+                      0,
+                      "out"
+                    ],
+                    [
+                      0.25,
+                      1,
+                      "linear"
+                    ]
+                  ]
+                }
+              },
+              {
+                "id": "灯守の名前",
+                "kind": "caption",
+                "start": 2.8,
+                "end": 4.85,
+                "properties": {
+                  "text": "灯守　ユノ\n三つ鐘の水門を知る案内役",
+                  "x": 515,
+                  "y": 422
+                },
+                "keys": {
+                  "opacity": [
+                    [
+                      0,
+                      0,
+                      "out"
+                    ],
+                    [
+                      0.25,
+                      1,
+                      "linear"
+                    ]
+                  ]
+                }
+              },
+              {
+                "id": "船着場への合図",
+                "kind": "caption",
+                "start": 5.18,
+                "end": 7.25,
+                "properties": {
+                  "text": "「私が灯を振ったら、\n　岸を離れて」",
+                  "x": 1395,
+                  "y": 490
+                },
+                "keys": {
+                  "opacity": [
+                    [
+                      0,
+                      0,
+                      "out"
+                    ],
+                    [
+                      0.25,
+                      1,
+                      "linear"
+                    ]
+                  ]
+                }
+              }
+            ]
+          },
+          "next": "arrival"
+        },
+        {
+          "id": "arrival",
+          "kind": "dialogue",
+          "title": "船着場の会話",
+          "speaker": "ユノ",
+          "text": "高潮が来るまでに、壊れた水門を押さえたい。鐘は三つ。最後の音を合図に渡ろう。",
+          "next": "choice"
+        },
+        {
+          "id": "choice",
+          "kind": "choice",
+          "title": "水門へ向かうか",
+          "text": "隊をどう動かしますか？",
+          "options": [
+            {
+              "label": "今夜、水門へ向かう",
+              "value": "sail",
+              "next": "battle"
+            },
+            {
+              "label": "港で潮を待つ",
+              "value": "wait",
+              "next": "stay"
+            }
+          ]
+        },
+        {
+          "id": "battle",
+          "kind": "battle",
+          "title": "三つ鐘の水門",
+          "base": "workshop_city",
+          "text": "南の船着場で人材を選び、三つ鐘の水門へ出撃してください。",
+          "win": "won",
+          "lose": "lost"
+        },
+        {
+          "id": "won",
+          "kind": "end",
+          "title": "水門を開いた",
+          "text": "灯守の灯を目印に、船が港へ戻った。",
+          "next_event": "harbor_open"
+        },
+        {
+          "id": "lost",
+          "kind": "end",
+          "title": "船を引き返した",
+          "text": "最後の灯を消さずに、生き残った船を呼び戻した。",
+          "next_event": "harbor_return"
+        },
+        {
+          "id": "stay",
+          "kind": "end",
+          "title": "潮を待つ",
+          "text": "灯を低くし、夜が明けるのを待った。"
+        }
+      ]
+    },
+    {
+      "id": "harbor_open",
+      "name": "朝の水門",
+      "start": "words",
+      "nodes": [
+        {
+          "id": "words",
+          "kind": "dialogue",
+          "title": "朝の水門",
+          "speaker": "ユノ",
+          "text": "もう橋の影で合図を待たなくていい。",
+          "next": "ending"
+        },
+        {
+          "id": "ending",
+          "kind": "end",
+          "title": "灯が呼ぶ水門　結び",
+          "text": "夜明け、灯守隊の船が水門をくぐった。"
+        }
+      ]
+    },
+    {
+      "id": "harbor_return",
+      "name": "帰った船",
+      "start": "words",
+      "nodes": [
+        {
+          "id": "words",
+          "kind": "dialogue",
+          "title": "帰った船",
+          "speaker": "ユノ",
+          "text": "守れた船はある。明日は別の航路を探そう。",
+          "next": "ending"
+        },
+        {
+          "id": "ending",
+          "kind": "end",
+          "title": "灯が呼ぶ水門　結び",
+          "text": "消えなかった灯を目印に、漁師たちが戻った。"
+        }
+      ]
+    },
+    {
+      "id": "harbor_watch",
+      "name": "北の潮道の見張り",
+      "start": "signal",
+      "nodes": [
+        {
+          "id": "signal",
+          "kind": "dialogue",
+          "title": "消えた潮見の火",
+          "speaker": "セラ",
+          "text": "北の潮道で火が消えた。岬の向こうには、潮の満ち引きを知らない帰り船がいる。",
+          "next": "warning"
+        },
+        {
+          "id": "warning",
+          "kind": "dialogue",
+          "title": "見張り隊の役目",
+          "speaker": "トワ",
+          "text": "水門へは南の灯守が向かう。私たちは外砦へ行こう。高台の火なら、船に浅瀬の端を知らせられる。",
+          "next": "battle"
+        },
+        {
+          "id": "battle",
+          "kind": "battle",
+          "title": "潮見の外砦",
+          "base": "workshop_ridge",
+          "text": "北の潮道で見張り隊を選び、潮見の外砦へ出撃してください。",
+          "win": "won",
+          "lose": "lost"
+        },
+        {
+          "id": "won",
+          "kind": "end",
+          "title": "丘を取り戻した",
+          "text": "見張り隊は外砦の火皿に薪をくべた。白い煙が、岬の沖まで届きはじめる。",
+          "next_event": "harbor_watch_beacon"
+        },
+        {
+          "id": "lost",
+          "kind": "end",
+          "title": "潮道へ退いた",
+          "text": "外砦までは届かなかった。セラは手元の明かりで退路を示し、隊を北の潮道へ戻した。",
+          "next_event": "harbor_watch_shelter"
+        }
+      ]
+    },
+    {
+      "id": "harbor_watch_beacon",
+      "name": "岬に立つ煙",
+      "start": "words",
+      "nodes": [
+        {
+          "id": "words",
+          "kind": "dialogue",
+          "title": "岬に立つ煙",
+          "speaker": "トワ",
+          "text": "一番船が煙を見た。沖で帆の角度を変えて、浅瀬を回り込んでくる。",
+          "next": "ending"
+        },
+        {
+          "id": "ending",
+          "kind": "end",
+          "title": "潮道の見張り隊　結び",
+          "text": "風が落ちるまで、見張り隊は丘の火と北の浜を交代で守った。"
+        }
+      ]
+    },
+    {
+      "id": "harbor_watch_shelter",
+      "name": "小舟の知らせ",
+      "start": "words",
+      "nodes": [
+        {
+          "id": "words",
+          "kind": "dialogue",
+          "title": "小舟の知らせ",
+          "speaker": "セラ",
+          "text": "今日は丘の火を諦める。浅瀬を知る漁師に頼もう。小舟を出して、帰る船に直接知らせてほしい。",
+          "next": "ending"
+        },
+        {
+          "id": "ending",
+          "kind": "end",
+          "title": "潮道の見張り隊　結び",
+          "text": "夜明け、見張り隊は北の入り江で待った。漁師の小舟に続き、帰り船が一艘ずつ姿を現した。"
+        }
+      ]
+    }
+  ]
+}

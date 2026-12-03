@@ -5,12 +5,20 @@
 extends Node
 
 const DataLoader := preload("res://scripts/data_loader.gd")
+const ScenarioAssets := preload("res://scripts/strategy/scenario_assets.gd")
+const Authoring := preload("res://scripts/strategy/scenario_authoring.gd")
+const ActiveBattle := preload("res://scripts/strategy/active_battle_save.gd")
 
 var core = null
 var battle_request := {}      # {"attack": 出撃の中身, "stage": 戦闘の設定}
 var battle_result := {}
+var restored_battle := {}    # 検証を終えた新しい戦場と、その画面の位置
+var battle_save_id := ""
+var save_problem := ""
 var settings := {}
 var setting_items: Array = []
+var load_problem := ""
+var load_can_choose_work := false
 
 const SETTINGS_PATH := "user://settings.cfg"
 const SAVE_DIR := "user://saves"
@@ -71,34 +79,111 @@ func save_path(slot: int) -> String:
 
 
 func save_game(slot: int) -> bool:
-	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
-	var f := FileAccess.open(save_path(slot), FileAccess.WRITE)
-	if f == null:
+	if core == null:
 		return false
-	var d: Dictionary = core.to_dict()
-	d["saved_at"] = Time.get_datetime_string_from_system(false, true)
-	f.store_string(JSON.stringify(d, " "))
+	return _write_slot(slot, _campaign_snapshot())
+
+
+# 戦闘中は戦略の状態と出撃の記録を同じ枠に確定する。
+func save_active_battle(sim, seed_value: int, camera_state: Dictionary) -> bool:
+	save_problem = ""
+	if core == null or battle_request.is_empty() or sim.winner != -1:
+		save_problem = "進行中の戦略戦闘を保存できます。"
+		return false
+	var checkpoint: PackedByteArray = sim.capture_checkpoint()
+	if checkpoint.is_empty():
+		save_problem = sim.checkpoint_problem
+		return false
+	var id := Crypto.new().generate_random_bytes(16).hex_encode()
+	var payload := _campaign_snapshot()
+	payload["active_battle"] = {"version": ActiveBattle.VERSION, "id": id,
+		"attack": battle_request.attack, "seed": seed_value, "tick": sim.tick,
+		"checkpoint": Marshalls.raw_to_base64(checkpoint), "view": camera_state}
+	if not _write_slot(0, payload):
+		return false
+	battle_save_id = id
 	return true
+
+
+# 戦闘結果を反映したら、その戦闘を保存した枠だけを結果後の記録に進める。
+func finish_battle_slot(id: String) -> bool:
+	if id.is_empty() or not FileAccess.file_exists(save_path(0)):
+		return true
+	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(save_path(0)))
+	if not saved is Dictionary or not saved.get("active_battle") is Dictionary \
+			or saved.active_battle.get("id") != id:
+		return true
+	return save_game(0)
+
+
+# 従来の戦略セーブと同じ形で、移設可能な作品の参照も保持する。
+func _campaign_snapshot() -> Dictionary:
+	var data: Dictionary = core.to_dict()
+	if not core.portable_work.is_empty():
+		data["portable_work"] = core.portable_work
+		data = ScenarioAssets.with_relative_save_paths(data)
+	data["saved_at"] = Time.get_datetime_string_from_system(false, true)
+	return data
+
+
+# 全内容の書き込みを終えてから同じ保存枠を置き換える。
+func _write_slot(slot: int, payload: Dictionary) -> bool:
+	var err := DirAccess.make_dir_recursive_absolute(SAVE_DIR)
+	if err == OK:
+		err = Authoring._write_document(ProjectSettings.globalize_path(save_path(slot)), payload)
+	save_problem = "" if err == OK else "保存枠に書き込めませんでした。"
+	return err == OK
 
 
 func save_info(slot: int) -> String:
 	if not FileAccess.file_exists(save_path(slot)):
 		return "（空き）"
 	var d = DataLoader.load_json(save_path(slot))
-	if d == null:
+	if not d is Dictionary or not d.get("factions") is Array:
 		return "（読めません）"
 	var pf := ""
 	for f in d["factions"]:
 		if bool(f.get("player", false)):
 			pf = String(f["name"])
-	return "%d年%d月　%s　（%s）" % [int(d["year"]), int(d["month"]), pf, String(d.get("saved_at", ""))]
+	var phase := "　戦闘中" if d.has("active_battle") else ""
+	return "%d年%d月　%s%s　（%s）" % [int(d["year"]), int(d["month"]), pf, phase, String(d.get("saved_at", ""))]
 
 
-func load_game(slot: int) -> bool:
+func load_game(slot: int, portable_file := "") -> bool:
+	load_problem = ""
+	load_can_choose_work = false
 	if not FileAccess.file_exists(save_path(slot)):
 		return false
 	var d = DataLoader.load_json(save_path(slot))
-	if d == null:
+	if not d is Dictionary or d.get("format") != "vahren-strategy-save":
 		return false
-	core.from_dict(d)
+	var scenario: Variant = d.get("scenario", {})
+	if not scenario is Dictionary or (not scenario.is_empty() and
+			not Authoring.validate(scenario).is_empty()):
+		return false
+	if d.has("portable_work"):
+		if scenario.is_empty() or not d.get("bases") is Array or not d.get("persons") is Array:
+			return false
+		var resolved := ScenarioAssets.resolve_portable_save(d, portable_file)
+		if not resolved.problem.is_empty():
+			load_problem = resolved.problem
+			load_can_choose_work = resolved.choose
+			return false
+		d = resolved.data
+		scenario = d.scenario
+	var loaded = preload("res://scripts/strategy/strategy_data.gd").make_core(scenario)
+	loaded.from_dict(d)
+	loaded.portable_work = d.get("portable_work", {})
+	var pending := {}
+	if d.has("active_battle"):
+		pending = ActiveBattle.restore(loaded, d.active_battle)
+		if not pending.problem.is_empty():
+			load_problem = pending.problem
+			return false
+	# 検証を終えた状態だけを、場面をまたぐ受け渡しに入れる。
+	core = loaded
+	battle_request = pending.get("request", {})
+	battle_result = {}
+	restored_battle = pending
+	battle_save_id = String(d.active_battle.id) if not pending.is_empty() else ""
 	return true

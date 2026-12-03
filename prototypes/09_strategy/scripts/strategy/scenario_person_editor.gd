@@ -1,0 +1,330 @@
+# 戦略作品に人材を追加し、開始時の所属・配置・兵数を決める。
+# 入力中は下書きに保持し、適用した項目だけが作品に入る。
+extends AcceptDialog
+
+signal edited
+
+const Author := preload("scenario_authoring.gd")
+const Core := preload("core.gd")
+const Loader := preload("res://scripts/data_loader.gd")
+const STARTER_UNIT := "soldier"
+
+var document: Author
+
+var _core := Core.new()
+var _draft := {}
+var _index := -1
+var _list: ItemList
+var _search: LineEdit
+var _name_order: CheckButton
+var _filter_message: Label
+var _add: Button
+var _apply_button: Button
+var _form: GridContainer
+var _id: LineEdit
+var _name_field: LineEdit
+var _faction: OptionButton
+var _base: OptionButton
+var _troops: SpinBox
+var _cost: SpinBox
+var _cost_label: Label
+var _notice: Label
+
+
+func _ready() -> void:
+	title = "人材"
+	ok_button_text = "閉じる"
+	confirmed.connect(queue_free)
+	canceled.connect(queue_free)
+	_core.rules = Loader.load_json("res://data/strategy/rules.json")
+	var layout := VBoxContainer.new()
+	layout.custom_minimum_size.x = 690
+	add_child(layout)
+	var columns := HBoxContainer.new()
+	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	columns.add_theme_constant_override("separation", 16)
+	layout.add_child(columns)
+	var roster := VBoxContainer.new()
+	roster.custom_minimum_size.x = 235
+	columns.add_child(roster)
+	_label(roster, "作った人材")
+	_search = LineEdit.new()
+	_search.name = &"StrategyPersonSearch"
+	_search.placeholder_text = "表示名・IDで検索"
+	_search.clear_button_enabled = true
+	_search.text_changed.connect(func(_value: String): _refresh_list())
+	roster.add_child(_search)
+	_name_order = CheckButton.new()
+	_name_order.name = &"StrategyPersonSort"
+	_name_order.text = "名前順"
+	_name_order.toggled.connect(func(_enabled: bool): _refresh_list())
+	roster.add_child(_name_order)
+	_list = ItemList.new()
+	_list.name = "StrategyPersonList"
+	_list.custom_minimum_size.y = 190
+	_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_list.item_selected.connect(_select_person)
+	roster.add_child(_list)
+	_filter_message = _label(roster, "")
+	_filter_message.name = &"StrategyPersonFilterMessage"
+	_filter_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_filter_message.custom_minimum_size.y = 42
+	_add = _button(roster, "人材を追加", &"StrategyPersonAdd", _begin_draft)
+	var details := VBoxContainer.new()
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	columns.add_child(details)
+	_form = GridContainer.new()
+	_form.columns = 2
+	_form.add_theme_constant_override("h_separation", 12)
+	details.add_child(_form)
+	_id = _line("ID", &"StrategyPersonId", "id")
+	_id.tooltip_text = "他の場所から人材を指すための名前です。追加した後は固定します。"
+	_name_field = _line("表示名", &"StrategyPersonName", "name")
+	_label(_form, "所属勢力")
+	_faction = _picker(&"StrategyPersonFaction")
+	_faction.item_selected.connect(_choose_faction)
+	_label(_form, "初期配置拠点")
+	_base = _picker(&"StrategyPersonBase")
+	_base.item_selected.connect(_choose_base)
+	_base.tooltip_text = "在野の人材は、配置先の拠点を持つ勢力が登用できます。"
+	_label(_form, "最初の兵数")
+	_troops = _number(&"StrategyPersonTroops", "troops")
+	_troops.suffix = "人"
+	_cost_label = _label(_form, "登用費")
+	_cost = _number(&"StrategyPersonCost", "cost")
+	_cost.suffix = "金"
+	_cost.max_value = 1000000
+	_cost.allow_greater = true
+	_apply_button = _button(details, "追加", &"StrategyPersonApply", _apply)
+	_notice = _label(details, "")
+	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_notice.custom_minimum_size.y = 42
+	_add.disabled = document.data.bases.is_empty()
+	_load_person(0 if not document.data.persons.is_empty() else -1)
+	_refresh_list()
+
+
+# 行の表示順と作品に登録された順は、別々に扱う。
+func _select_person(row: int) -> void:
+	_load_person(int(_list.get_item_metadata(row)))
+	_refresh_filter_message()
+
+
+# 選択していない下書きは作品に入れずに切り替える。
+func _load_person(index: int) -> void:
+	_index = index
+	_draft = document.data.persons[index].duplicate(true) if index >= 0 else {}
+	_show_draft()
+
+
+# IDは使用済みの値を避けて提案し、最初に名前を入力できるようにする。
+func _begin_draft() -> void:
+	if document.data.bases.is_empty():
+		return
+	var sequence := 1
+	while _id_exists("person_%d" % sequence):
+		sequence += 1
+	_index = -1
+	_list.deselect_all()
+	_draft = {"id": "person_%d" % sequence, "name": "新しい人材", "faction": "", "base": "",
+		"leader": STARTER_UNIT, "troop": STARTER_UNIT, "troops": 0, "level": 1, "skills": [], "cost": 0}
+	_show_draft()
+	_refresh_filter_message()
+	_name_field.grab_focus()
+	_name_field.select_all()
+
+
+# 一覧だけを並べ替え、編集中の人材や未適用の入力は変えない。
+func _refresh_list() -> void:
+	var people: Array = document.data.persons
+	var query := _search.text.strip_edges().to_lower()
+	var rows: Array[int] = []
+	for index in people.size():
+		var person: Dictionary = people[index]
+		var id: String = person.get("id", "")
+		var label := str(person.get("name", id))
+		if query.is_empty() or query in id.to_lower() or query in label.to_lower():
+			rows.append(index)
+	if _name_order.button_pressed:
+		rows.sort_custom(func(a: int, b: int) -> bool:
+			var comparison := str(people[a].get("name", "")).naturalnocasecmp_to(
+				str(people[b].get("name", "")))
+			return a < b if comparison == 0 else comparison < 0
+		)
+	_list.clear()
+	for index in rows:
+		var person: Dictionary = people[index]
+		var id: String = person.get("id", "")
+		var row := _list.add_item("%s（%s）" % [person.get("name", id), id])
+		_list.set_item_metadata(row, index)
+		if index == _index:
+			_list.select(row)
+	_add.disabled = document.data.bases.is_empty()
+	_refresh_filter_message()
+
+
+# 絞り込んで隠れたときも、右の編集がどの人材に効くかを示す。
+func _refresh_filter_message() -> void:
+	var message := "%d人を表示" % _list.item_count if _list.item_count > 0 else "該当する人材がいません。"
+	if _index >= 0 and _list.get_selected_items().is_empty():
+		message += "\n編集中の人材（%s）は一覧に表示されていません。" % _draft.id
+	_filter_message.text = message
+
+
+# 旧作の初期兵数が通常の補充上限を超えていても、開いて減らさない。
+func _show_draft() -> void:
+	_form.visible = not _draft.is_empty()
+	_apply_button.visible = _form.visible
+	if _draft.is_empty():
+		_update_state()
+		return
+	var current_faction: String = _draft.get("faction", "")
+	_faction.clear()
+	_option(_faction, "在野（未所属）", "", current_faction)
+	for faction: Dictionary in document.data.factions:
+		_option(_faction, "%s（%s）" % [faction.get("name", faction.id), faction.id], faction.id, current_faction)
+	if _faction.get_selected_metadata() != current_faction:
+		_faction.select(-1)
+	_id.text = _draft.get("id", "")
+	_id.editable = _index < 0
+	_name_field.text = _draft.get("name", "")
+	var existing_count := int(_draft.get("troops", 0))
+	var enough := {"level": int(_draft.get("level", 1)), "skills": _draft.get("skills", [])}
+	_troops.set_value_no_signal(0)
+	_troops.max_value = maxi(existing_count, _core.max_troops(enough))
+	_troops.set_value_no_signal(existing_count)
+	_cost.set_value_no_signal(float(_draft.get("cost", 0)))
+	_apply_button.text = "追加" if _index < 0 else "適用"
+	_update_base_choices()
+
+
+# 今の拠点が選べるなら保持し、他勢力の拠点になったら選び直してもらう。
+func _update_base_choices() -> void:
+	var faction: String = _draft.get("faction", "")
+	var current_base: String = _draft.get("base", "")
+	_base.clear()
+	_option(_base, "選んでください", "", "")
+	for base: Dictionary in document.data.bases:
+		if faction.is_empty() or base.get("owner", "") == faction:
+			_option(_base, "%s（%s）" % [base.name, base.id], base.id, current_base)
+	_draft.base = _base.get_selected_metadata()
+	_cost.visible = faction.is_empty()
+	_cost_label.visible = _cost.visible
+	_update_state()
+
+
+func _choose_faction(index: int) -> void:
+	_draft.faction = _faction.get_item_metadata(index)
+	_update_base_choices()
+
+
+func _choose_base(index: int) -> void:
+	_draft.base = _base.get_item_metadata(index)
+	_update_state()
+
+
+func _id_exists(candidate: String) -> bool:
+	for person: Dictionary in document.data.persons:
+		if person.get("id", "") == candidate:
+			return true
+	return false
+
+
+# 配置と名前の不足は、適用前に入力欄の近くで知らせる。
+func _problem() -> String:
+	if _draft.is_empty():
+		return "先に戦略地図で拠点を足してください。" if _add.disabled else "人材を追加して、名前と初期配置を決めます。"
+	var id: String = _draft.get("id", "")
+	if id.is_empty() or id != id.strip_edges():
+		return "IDを入力してください。前後には空白を入れません。"
+	if _index < 0 and _id_exists(id):
+		return "そのIDは別の人材に使われています。"
+	if String(_draft.get("name", "")).strip_edges().is_empty():
+		return "表示名を入力してください。"
+	if _faction.selected < 0:
+		return "所属勢力を選び直してください。"
+	if _base.item_count < 2:
+		return "この勢力の拠点がありません。戦略地図で拠点に持ち主を指定してください。"
+	if String(_draft.get("base", "")).is_empty():
+		return "開始時にいる拠点を選んでください。"
+	return ""
+
+
+func _update_state() -> void:
+	_notice.text = _problem()
+	_apply_button.disabled = not _notice.text.is_empty()
+
+
+# 作った人材のIDを固定し、既存の技や動きはそのまま引き継ぐ。
+func _apply() -> void:
+	if not _problem().is_empty():
+		return
+	_draft.name = String(_draft.name).strip_edges()
+	if _index < 0:
+		_index = document.data.persons.size()
+		document.data.persons.append(_draft)
+	else:
+		document.data.persons[_index].merge(_draft, true)
+	edited.emit()
+	_load_person(_index)
+	_refresh_list()
+	_notice.text = "人材「%s」を反映しました。兵種や技はそれぞれの画面で設定できます。" % _draft.name
+
+
+# 選択肢の表示名とは別に保存用のIDを持つ。
+func _option(field: OptionButton, label: String, id: String, current: String) -> void:
+	field.add_item(label)
+	var index := field.item_count - 1
+	field.set_item_metadata(index, id)
+	if id == current:
+		field.select(index)
+	elif index == 0:
+		field.select(-1)
+
+
+func _line(title: String, field_name: StringName, key: String) -> LineEdit:
+	_label(_form, title)
+	var field := LineEdit.new()
+	field.name = field_name
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	field.text_changed.connect(func(value: String):
+		_draft[key] = value
+		_update_state())
+	_form.add_child(field)
+	return field
+
+
+func _number(field_name: StringName, key: String) -> SpinBox:
+	var field := SpinBox.new()
+	field.name = field_name
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	field.step = 1
+	field.value_changed.connect(func(value: float): _draft[key] = int(value))
+	_form.add_child(field)
+	return field
+
+
+func _picker(field_name: StringName) -> OptionButton:
+	var field := OptionButton.new()
+	field.name = field_name
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	field.fit_to_longest_item = false
+	field.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_form.add_child(field)
+	return field
+
+
+func _button(parent: Container, title: String, button_name: StringName, action: Callable) -> Button:
+	var button := Button.new()
+	button.name = button_name
+	button.text = title
+	button.pressed.connect(action)
+	parent.add_child(button)
+	return button
+
+
+func _label(parent: Container, text: String) -> Label:
+	var label := Label.new()
+	label.text = text
+	parent.add_child(label)
+	return label

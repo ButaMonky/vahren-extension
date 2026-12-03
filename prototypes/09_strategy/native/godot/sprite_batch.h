@@ -10,6 +10,7 @@
 #include "battle_native.h"
 
 #include <godot_cpp/classes/ref_counted.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/rect2.hpp>
@@ -52,6 +53,10 @@ class SpriteBatcher : public RefCounted {
 	bool scenery_visible = true;
 	Static projected(const Scenery &s, bool top, float cell_size, float height) const;
 	void put_static(float *w, const Static &s, const float col[4]) const;
+	// Per visible unit: atlas kind, local top-left, and two pixel-space basis vectors.
+	std::unordered_map<int, PackedFloat32Array> motion_parts;
+	int motion_part_count = 0;
+	int motion_triangle_count = 0;
 	std::vector<int> unit_kind;               // 兵種 × 2 + 陣営 → 種類
 	int shadow_kind = -1;
 	float off_x = 0, off_y = 0, hw = 16, hh = 8, step_px = 2, bias = 16;
@@ -88,6 +93,9 @@ public:
 	void set_ground_rect(int x0, int y0, int rw, int rh, const PackedFloat32Array &p_corners);
 	int add_kind(Rect2 uv, Vector2 size, Vector2 foot);
 	void set_unit_kinds(const PackedInt32Array &k);
+	void set_motion_parts(const Dictionary &parts);
+	bool set_motion_triangle_count(int count);
+	bool supports_motion_corner_pins() const { return true; }
 	void set_shadow_kind(int k) { shadow_kind = k; }
 	void add_static(int kind, Vector2 pos, float depth, float margin);
 	// 後ろのユニットを見せるために網点で抜かない絵（固い物・湯気など）。種類の番号の一覧で受け取る

@@ -1,0 +1,523 @@
+{
+ "format": "vahren-strategy",
+ "version": 1,
+ "name": "橋番の三つのしるし",
+ "map_image": "strategy/world.png",
+ "start": {
+  "year": 1,
+  "month": 5
+ },
+ "bases": [
+  {
+   "id": "base_1",
+   "name": "灯火の詰所",
+   "x": 480.0,
+   "y": 479.9999694824219,
+   "kind": "town",
+   "region": "center",
+   "income": 0,
+   "tags": [],
+   "maps": {
+    "default": "./assets/field.json"
+   },
+   "owner": "faction_1"
+  },
+  {
+   "id": "base_2",
+   "name": "沼橋の渡し",
+   "x": 850.0,
+   "y": 479.9999694824219,
+   "kind": "town",
+   "region": "center",
+   "income": 0,
+   "tags": [],
+   "maps": {
+    "default": "./assets/field.json"
+   },
+   "owner": "faction_2"
+  }
+ ],
+ "roads": [
+  [
+   "base_1",
+   "base_2"
+  ]
+ ],
+ "retreat_routes": [],
+ "factions": [
+  {
+   "id": "faction_1",
+   "name": "西の道守隊",
+   "color": "#4877c9",
+   "money": 500,
+   "initiative": 50,
+   "capital": "base_1"
+  },
+  {
+   "id": "faction_2",
+   "name": "東の風見隊",
+   "color": "#bc6653",
+   "money": 500,
+   "initiative": 50,
+   "capital": "base_2"
+  }
+ ],
+ "persons": [
+  {
+   "id": "person_1",
+   "name": "西の案内役",
+   "faction": "faction_1",
+   "base": "base_1",
+   "leader": "custom_1",
+   "troop": "soldier",
+   "troops": 8,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "spear_1"
+  },
+  {
+   "id": "person_2",
+   "name": "東の見張り役",
+   "faction": "faction_2",
+   "base": "base_2",
+   "leader": "custom_1",
+   "troop": "soldier",
+   "troops": 8,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "spear_1"
+  }
+ ],
+ "events": [
+  {
+   "id": "effects",
+   "name": "橋番の観測記録",
+   "start": "comparison",
+   "nodes": [
+    {
+     "id": "comparison",
+     "kind": "shot",
+     "title": "火の粉・泡・土煙",
+     "shot": {
+      "duration": 14,
+      "tracks": [
+       {
+        "id": "stations",
+        "kind": "background",
+        "source": "./assets/stations.png",
+        "start": 0,
+        "end": 14
+       },
+       {
+        "id": "ember_0",
+        "kind": "particle",
+        "start": 0,
+        "end": 3,
+        "emitter": {
+         "rate": 6,
+         "lifetime": 1.25,
+         "angle": 0,
+         "spread": 44,
+         "speed": 94,
+         "gravity": -16,
+         "seed": 61
+        },
+        "properties": {
+         "x": 520,
+         "y": 690,
+         "size": 10,
+         "opacity": 0.92,
+         "color": "#ffac55"
+        }
+       },
+       {
+        "id": "ember_1",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 0,
+         "spread": 44,
+         "speed": 94,
+         "gravity": -16,
+         "seed": 171
+        },
+        "properties": {
+         "x": 488,
+         "y": 690,
+         "size": 10,
+         "opacity": 0.72,
+         "color": "#ffac55"
+        }
+       },
+       {
+        "id": "ember_2",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 0,
+         "spread": 44,
+         "speed": 94,
+         "gravity": -16,
+         "seed": 172
+        },
+        "properties": {
+         "x": 520,
+         "y": 690,
+         "size": 10,
+         "opacity": 0.72,
+         "color": "#ffac55"
+        }
+       },
+       {
+        "id": "ember_3",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 0,
+         "spread": 44,
+         "speed": 94,
+         "gravity": -16,
+         "seed": 173
+        },
+        "properties": {
+         "x": 552,
+         "y": 690,
+         "size": 10,
+         "opacity": 0.72,
+         "color": "#ffac55"
+        }
+       },
+       {
+        "id": "bog_0",
+        "kind": "particle",
+        "start": 0,
+        "end": 3,
+        "emitter": {
+         "rate": 6,
+         "lifetime": 1.25,
+         "angle": 0,
+         "spread": 25,
+         "speed": 59,
+         "gravity": 2,
+         "seed": 62
+        },
+        "properties": {
+         "x": 960,
+         "y": 714,
+         "size": 14,
+         "opacity": 0.92,
+         "color": "#a9de64"
+        }
+       },
+       {
+        "id": "bog_1",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 0,
+         "spread": 25,
+         "speed": 59,
+         "gravity": 2,
+         "seed": 180
+        },
+        "properties": {
+         "x": 928,
+         "y": 714,
+         "size": 14,
+         "opacity": 0.72,
+         "color": "#a9de64"
+        }
+       },
+       {
+        "id": "bog_2",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 0,
+         "spread": 25,
+         "speed": 59,
+         "gravity": 2,
+         "seed": 181
+        },
+        "properties": {
+         "x": 960,
+         "y": 714,
+         "size": 14,
+         "opacity": 0.72,
+         "color": "#a9de64"
+        }
+       },
+       {
+        "id": "bog_3",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 0,
+         "spread": 25,
+         "speed": 59,
+         "gravity": 2,
+         "seed": 182
+        },
+        "properties": {
+         "x": 992,
+         "y": 714,
+         "size": 14,
+         "opacity": 0.72,
+         "color": "#a9de64"
+        }
+       },
+       {
+        "id": "dust_0",
+        "kind": "particle",
+        "start": 0,
+        "end": 3,
+        "emitter": {
+         "rate": 6,
+         "lifetime": 1.25,
+         "angle": 320,
+         "spread": 90,
+         "speed": 73,
+         "gravity": -8,
+         "seed": 63
+        },
+        "properties": {
+         "x": 1400,
+         "y": 710,
+         "size": 23,
+         "opacity": 0.92,
+         "color": "#c5ae91"
+        }
+       },
+       {
+        "id": "dust_1",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 320,
+         "spread": 90,
+         "speed": 73,
+         "gravity": -8,
+         "seed": 189
+        },
+        "properties": {
+         "x": 1368,
+         "y": 710,
+         "size": 23,
+         "opacity": 0.72,
+         "color": "#c5ae91"
+        }
+       },
+       {
+        "id": "dust_2",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 320,
+         "spread": 90,
+         "speed": 73,
+         "gravity": -8,
+         "seed": 190
+        },
+        "properties": {
+         "x": 1400,
+         "y": 710,
+         "size": 23,
+         "opacity": 0.72,
+         "color": "#c5ae91"
+        }
+       },
+       {
+        "id": "dust_3",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 320,
+         "spread": 90,
+         "speed": 73,
+         "gravity": -8,
+         "seed": 191
+        },
+        "properties": {
+         "x": 1432,
+         "y": 710,
+         "size": 23,
+         "opacity": 0.72,
+         "color": "#c5ae91"
+        }
+       },
+       {
+        "id": "view",
+        "kind": "camera",
+        "start": 0,
+        "end": 14,
+        "keys": {
+         "x": [
+          [
+           0,
+           960
+          ],
+          [
+           10,
+           960
+          ],
+          [
+           11.5,
+           720
+          ],
+          [
+           13.5,
+           1130
+          ],
+          [
+           14,
+           960
+          ]
+         ],
+         "zoom": [
+          [
+           0,
+           1
+          ],
+          [
+           10,
+           1
+          ],
+          [
+           11.5,
+           1.13
+          ],
+          [
+           13.5,
+           1.13
+          ],
+          [
+           14,
+           1
+          ]
+         ]
+        }
+       },
+       {
+        "id": "sparse",
+        "kind": "caption",
+        "start": 0,
+        "end": 3,
+        "properties": {
+         "text": "少数　火の粉・毒沼の泡・橋崩落の土煙",
+         "x": 960,
+         "y": 126
+        }
+       },
+       {
+        "id": "density",
+        "kind": "caption",
+        "start": 3,
+        "end": 10,
+        "properties": {
+         "text": "密集　同じ位置で粒を増やす",
+         "x": 960,
+         "y": 126
+        }
+       },
+       {
+        "id": "pan",
+        "kind": "caption",
+        "start": 10,
+        "end": 14,
+        "properties": {
+         "text": "カメラ移動　密集した粒を見渡す",
+         "x": 960,
+         "y": 126
+        }
+       }
+      ]
+     },
+     "next": "sortie"
+    },
+    {
+     "id": "sortie",
+     "kind": "battle",
+     "base": "base_2",
+     "text": "沼橋の渡しへ進み、橋の崩落と演出を確認する。",
+     "win": "win",
+     "lose": "lose"
+    },
+    {
+     "id": "win",
+     "kind": "end",
+     "text": "灯火隊は渡し場に到達した。"
+    },
+    {
+     "id": "lose",
+     "kind": "end",
+     "text": "灯火隊は詰所に引き返した。"
+    }
+   ]
+  }
+ ],
+ "intro_events": {
+  "faction_1": "effects"
+ },
+ "unit_defs": {
+  "custom_1": {
+   "name": "峠の歩兵",
+   "hp": 66.0,
+   "atk": 14.0,
+   "def": 4.0,
+   "range": 0.3,
+   "ranged": false,
+   "cooldown": 1.0,
+   "speed": 2.0,
+   "move": "foot",
+   "radius": 0.5,
+   "chip": {
+    "w": 32.0,
+    "h": 32.0,
+    "foot_x": 16.0,
+    "foot_y": 30.0,
+    "image": "res://assets/chips/soldier_%d.png"
+   }
+  }
+ },
+ "battle_skills": {
+  "spear_1": {
+   "name": "道守の槍突き",
+   "kind": "fixed_strike",
+   "reach": 2.75,
+   "radius": 0.45,
+   "duration": 0.8,
+   "hit_start": 0.25,
+   "hit_end": 0.4
+  }
+ },
+ "portable_assets": 1
+}

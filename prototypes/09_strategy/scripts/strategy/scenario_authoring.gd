@@ -1,0 +1,463 @@
+# 戦略シナリオと同じ形式で、拠点・道・退却路を編集する。
+extends RefCounted
+
+const Flow := preload("scenario_event.gd")
+const Composition := preload("cutscene_composition.gd")
+const Equipment := preload("scenario_equipment.gd")
+const Skill := preload("res://scripts/combat_skill.gd")
+const DataLoader := preload("res://scripts/data_loader.gd")
+const EffectData := preload("res://scripts/effect_data.gd")
+const UNIT_FIELDS := {
+	"hp": [1.0, 9999.0], "atk": [0.0, 9999.0], "def": [0.0, 9999.0],
+	"speed": [0.0, 20.0], "range": [0.0, 30.0], "cooldown": [0.05, 60.0], "radius": [0.05, 5.0]
+}
+const Assets := preload("scenario_assets.gd")
+const BATTLE_SWITCH_MAX_SECONDS := 300.0
+
+var data := {}
+var problem := ""
+var _portable_root := ""
+var repairing_assets := false
+var _repair_source := ""
+var _staged_rigs: Array[String] = []
+
+
+# 新しい作品の下書きに、ほかの作品の拠点や人物を持ち込まない。
+func begin_new() -> void:
+	repairing_assets = false
+	_repair_source = ""
+	_staged_rigs.clear()
+	data = {"format": "vahren-strategy", "version": 1, "name": "新しい作品",
+		"map_image": "strategy/world.png", "start": {"year": 1, "month": 5},
+		"bases": [], "roads": [], "retreat_routes": [], "factions": [], "persons": [],
+		"events": [], "intro_events": {}}
+	problem = ""
+	_portable_root = ""
+
+
+# 試遊のタイトルから編集へ戻る場合も、元の同梱素材の場所を保つ。
+func begin_trial_edit(initial: Dictionary, portable_work: Dictionary) -> void:
+	data = initial.duplicate(true)
+	_portable_root = String(portable_work.get("path", "")).get_base_dir()
+
+
+# ID は名前を変えても維持し、空いている番号を選ぶ。
+func add_faction() -> int:
+	var known := {}
+	for faction: Dictionary in data.factions:
+		known[faction.id] = true
+	var index := 1
+	while known.has("faction_%d" % index):
+		index += 1
+	var colors := ["#4877c9", "#bc6653", "#53956c", "#a97cb1"]
+	data.factions.append({"id": "faction_%d" % index, "name": "新しい勢力 %d" % index,
+		"color": colors[(index - 1) % colors.size()], "money": 500, "initiative": 50, "capital": ""})
+	return data.factions.size() - 1
+
+
+# 使われている勢力を外して、既存の参照を壊さない。
+func remove_faction(id: String) -> bool:
+	if data.get("intro_events", {}).has(id) or data.bases.any(func(base: Dictionary): return base.get("owner") == id) \
+			or data.persons.any(func(person: Dictionary): return person.get("faction") == id):
+		return false
+	for faction: Dictionary in data.factions:
+		if faction.id == id:
+			data.factions.erase(faction)
+			return true
+	return false
+
+
+# 拠点の持ち主を変更する。前の勢力の本拠地が外れたかを返す。
+func set_base_owner(base: Dictionary, owner: String) -> bool:
+	base.owner = owner
+	var cleared := false
+	for faction: Dictionary in data.factions:
+		if faction.get("capital", "") == base.id and faction.id != owner:
+			faction.capital = ""
+			cleared = true
+	return cleared
+
+
+func open(path: String, allow_unresolved_refs := false, allow_missing_assets := false) -> Error:
+	problem = ""
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return FileAccess.get_open_error()
+	var decoded := JSON.new()
+	var result := decoded.parse(file.get_as_text())
+	if result != OK:
+		problem = "%d行目：%s" % [decoded.get_error_line(), decoded.get_error_message()]
+		return result
+	problem = validate(decoded.data, allow_unresolved_refs)
+	if not problem.is_empty():
+		return ERR_INVALID_DATA
+	var home := ""
+	var needs_repair := false
+	if decoded.data.get("portable_assets") == 1:
+		home = ProjectSettings.globalize_path(path).get_base_dir().simplify_path()
+		var assets := Assets.new()
+		assets.resolve(decoded.data, home, allow_missing_assets)
+		if not assets.problem.is_empty():
+			problem = assets.problem
+			return ERR_INVALID_DATA
+		needs_repair = assets.has_missing or (allow_missing_assets and not Assets.issues(decoded.data, home).is_empty())
+	data = decoded.data
+	_portable_root = home
+	repairing_assets = needs_repair
+	_repair_source = _absolute_file(path) if needs_repair else ""
+	_staged_rigs.clear()
+	return OK
+
+
+# 作業中の参照を読み直し、元の参照と使用箇所を現在の状態から示す。
+func asset_issues() -> Array[Dictionary]:
+	return Assets.issues(data, _portable_root)
+
+
+# 欠落を残した修復版の保存・書き出し・試遊を止める。
+func validate_assets() -> String:
+	if not repairing_assets:
+		return ""
+	var issues := asset_issues()
+	if not issues.is_empty():
+		return "欠落素材を修復してください。　" + String(issues[0].message)
+	return ""
+
+
+# 選んだ使用箇所の参照を、検査を通った素材へ置き換える。
+func repair_asset(issue: Dictionary, replacement_path: String, replace_all := false) -> bool:
+	var assets := Assets.new()
+	var repaired := assets.replace_missing(data, _portable_root, issue, replacement_path, replace_all, _staged_rigs)
+	problem = assets.problem
+	return repaired
+
+
+# 修復を取り消した文書のためだけに作った動きの複製を取り除く。
+func discard_asset_repair() -> void:
+	for path: String in _staged_rigs:
+		DirAccess.remove_absolute(path)
+	_staged_rigs.clear()
+
+
+func save(path: String) -> Error:
+	if not _repair_source.is_empty() and _absolute_file(path) == _repair_source:
+		problem = "元の作品を残すため、修復版は別のファイル名か作品フォルダーに保存してください。"
+		return ERR_ALREADY_EXISTS
+	problem = validate_assets()
+	if problem.is_empty():
+		problem = validate(data)
+	if not problem.is_empty():
+		return ERR_INVALID_DATA
+	var destination := ProjectSettings.globalize_path(path)
+	var payload := data
+	var detached := false
+	if not _portable_root.is_empty():
+		payload = data.duplicate(true)
+		if _absolute_file(destination.get_base_dir()) == _absolute_file(_portable_root):
+			Assets.retain_relative_paths(payload, _portable_root)
+		else:
+			detached = true
+			payload.erase("portable_assets")
+			payload.erase(Assets.WORK_ID)
+	var result := _write_document(destination, payload)
+	if result == OK and detached:
+		_portable_root = ""
+		data.erase("portable_assets")
+		data.erase(Assets.WORK_ID)
+	return result
+
+
+# 元の作品を別表記の同じファイル名で上書きしないよう比較する。
+static func _absolute_file(path: String) -> String:
+	var absolute := ProjectSettings.globalize_path(path).simplify_path()
+	return absolute.to_lower() if OS.get_name() == "Windows" else absolute
+
+
+# 個別の保存とは別に、この作品が参照する外部の素材も書き出す。
+func export_portable(folder: String) -> Error:
+	problem = validate_assets()
+	if problem.is_empty():
+		problem = validate(data)
+	if problem.is_empty():
+		problem = validate_switch_maps()
+	if not problem.is_empty():
+		return ERR_INVALID_DATA
+	var assets := Assets.new()
+	var result := assets.export_folder(ProjectSettings.globalize_path(folder), data, _write_document, _portable_root)
+	problem = assets.problem
+	return result
+
+
+# JSONの中身を先に一時ファイルに書き、すべて書けたときだけ差し替える。
+static func _write_document(destination: String, payload: Dictionary) -> Error:
+	var temp := "%s.%d.tmp" % [destination, Time.get_ticks_usec()]
+	var file := FileAccess.open(temp, FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	file.store_string(JSON.stringify(payload, " ", false, true) + "\n")
+	file.flush()
+	var result := file.get_error()
+	file.close()
+	if result == OK:
+		result = DirAccess.rename_absolute(temp, destination)
+	if result != OK:
+		DirAccess.remove_absolute(temp)
+	return result
+
+
+# 作品を開く段階では値の形を検査する。欠けた地図は制作画面で選び直せる。
+static func battle_switch_problem(base: Dictionary, check_file := false) -> String:
+	if not base.has(Assets.BATTLE_SWITCH_SLOT):
+		return ""
+	var config: Variant = base[Assets.BATTLE_SWITCH_SLOT]
+	var label := "拠点「%s」の戦闘中の切替先" % base.get("name", base.get("id", ""))
+	if not config is Dictionary:
+		return label + "の設定が正しくありません。"
+	var after: Variant = config.get("after_sec")
+	if not (after is float or after is int) or not is_finite(float(after)) \
+			or float(after) < 0.0 or float(after) > BATTLE_SWITCH_MAX_SECONDS:
+		return label + "を選び、切替時刻を0〜300秒で指定してください。"
+	var path: Variant = config.get("map")
+	if not path is String or (check_file and path.strip_edges().is_empty()):
+		return label + "の地図を指定してください。"
+	if check_file:
+		var reason := Assets.new().replacement_map_problem(DataLoader.battle_map_path(path))
+		if not reason.is_empty():
+			return label + "　" + reason
+	return ""
+
+
+func validate_switch_maps() -> String:
+	for base: Dictionary in data.get("bases", []):
+		var reason := battle_switch_problem(base, true)
+		if not reason.is_empty():
+			return reason
+	return ""
+
+
+static func validate(value: Variant, allow_unresolved_refs := false) -> String:
+	if not value is Dictionary or value.get("format") != "vahren-strategy" or value.get("version") != 1:
+		return "戦略シナリオの形式または版が違います。"
+	if value.has(Assets.WORK_ID) and (value.get("portable_assets") != 1 or not Assets.valid_work_id(value[Assets.WORK_ID])):
+		return "同梱作品の識別子が正しくありません。"
+	for key in ["bases", "roads", "factions", "persons"]:
+		if not value.get(key) is Array:
+			return "%s の一覧がありません。" % key
+	if not value.get("name") is String or not value.get("start") is Dictionary:
+		return "シナリオ名または開始年月がありません。"
+	var bases := {}
+	for base in value.bases:
+		if not base is Dictionary or not base.get("id") is String or base.id.is_empty() or bases.has(base.id):
+			return "拠点のIDが空か重複しています。"
+		if not base.get("name") is String or not _coordinate(base.get("x")) or not _coordinate(base.get("y")):
+			return "拠点「%s」の名前または座標を確認してください。" % base.id
+		var switch_problem := battle_switch_problem(base)
+		if not switch_problem.is_empty():
+			return switch_problem
+		bases[base.id] = true
+	for key in ["roads", "retreat_routes"]:
+		var links: Variant = value.get(key, [])
+		if not links is Array:
+			return "%s の一覧を確認してください。" % key
+		var seen := {}
+		for link in links:
+			if not link is Array or link.size() != 2 or link[0] == link[1] or not bases.has(link[0]) or not bases.has(link[1]):
+				return "道の両端には、異なる拠点を指定してください。"
+			var arc := [link[0], link[1]]
+			if key == "roads":
+				arc.sort()
+			if seen.has(arc):
+				return "同じ道が二重に指定されています。"
+			seen[arc] = true
+	for faction in value.factions:
+		if not faction is Dictionary or not _optional_base(faction, "capital", bases):
+			return "勢力の本拠地が見つかりません。"
+	var skills: Variant = value.get("battle_skills", {})
+	if not skills is Dictionary:
+		return "戦闘の技の一覧が正しくありません。"
+	var unit_defs: Dictionary = DataLoader.load_json("res://data/units.json")
+	var custom: Variant = value.get("unit_defs", {})
+	if not custom is Dictionary:
+		return "この作品の兵種一覧が正しくありません。"
+	var unit_problem := _validate_unit_defs(custom, unit_defs)
+	if not unit_problem.is_empty():
+		return unit_problem
+	unit_defs.merge(custom)
+	var effect_problem := EffectData.private_effect_problem(value.get("effect_defs", {}), DataLoader.effects_for({}))
+	if not effect_problem.is_empty():
+		return effect_problem
+	var effects := DataLoader.effects_for(value)
+	var equipment: Variant = value.get("equipment_defs", {})
+	if not equipment is Dictionary:
+		return "この作品の装備一覧が正しくありません。"
+	for id: Variant in equipment:
+		var problem := Equipment.definition_problem(str(id), equipment[id])
+		if not id is String or not problem.is_empty():
+			return problem if not problem.is_empty() else "装備のIDは文字で指定してください。"
+	for id in skills:
+		if not id is String or id.is_empty() or not skills[id] is Dictionary:
+			return "戦闘の技「%s」の定義を確認してください。" % str(id)
+		var skill: Dictionary = skills[id]
+		var effect: Variant = skill.get("on_hit_effect", "")
+		if effect is String and not effect.is_empty() and not Skill.ON_HIT_EFFECTS.has(effect) and float(effects.get(effect, {}).get("duration_sec", 0.0)) <= 0.0:
+			return "戦闘の技「%s」で使う効果「%s」の定義と続く秒を確認してください。" % [id, effect]
+		if not Skill.valid(skill, effects):
+			return "戦闘の技「%s」の名前・射程・発動条件を確認してください。" % id
+		if skill.kind == "summon_wave" and not Skill.summon_unit_exists(skill.unit, unit_defs):
+			return "召喚の技「%s」で選んだ兵種「%s」が見つかりません。" % [skill.name, skill.unit]
+	for person in value.persons:
+		if not person is Dictionary or not _optional_base(person, "base", bases):
+			return "人材の拠点が見つかりません。"
+		for field: String in ["leader", "troop"]:
+			if person.has(field) and (not person[field] is String or not unit_defs.has(person[field])):
+				var role := "隊長" if field == "leader" else "配下"
+				return "人材「%s」の%sに指定した兵種「%s」が見つかりません。" % [
+					person.get("name", person.get("id", "")), role, str(person[field])]
+		if person.has("battle_skill") and (not person.battle_skill is String or not skills.has(person.battle_skill)):
+			return "人材「%s」の戦闘の技が見つかりません。" % person.get("name", person.get("id", ""))
+		var gear_problem := Equipment.loadout_problem(person.get("equipment", {}), equipment)
+		if not gear_problem.is_empty():
+			return "人材「%s」の初期装備　%s" % [person.get("name", person.get("id", "")), gear_problem]
+	return _validate_events(value, bases, allow_unresolved_refs)
+
+
+# 兵種は元の戦闘定義を複製して作り、絵の差し替えはボーンの動きで指定する。
+static func _validate_unit_defs(custom: Dictionary, stock: Dictionary) -> String:
+	if custom.is_empty():
+		return ""
+	var moves := EffectData.move_types(DataLoader.load_json("res://data/move_types.json"))
+	var chips: Array = []
+	for unit: Dictionary in stock.values():
+		chips.append(unit.get("chip"))
+	for id in custom:
+		if not id is String or id.is_empty() or id != id.strip_edges() or stock.has(id):
+			return "この作品の兵種ID「%s」が空か、本体の兵種と重複しています。" % str(id)
+		var unit: Variant = custom[id]
+		if not Skill.summon_unit_exists(id, custom):
+			return "兵種「%s」の名前を確認してください。" % id
+		if not chips.has(unit.get("chip")) or not moves.has(unit.get("move")) or not unit.get("ranged") is bool:
+			return "兵種「%s」のチップ、動き方、攻撃の種類を確認してください。" % id
+		if not unit.get("motion", "") is String:
+			return "兵種「%s」の動きのファイルを確認してください。" % id
+		for field: String in UNIT_FIELDS:
+			var bounds: Array = UNIT_FIELDS[field]
+			var number: Variant = unit.get(field)
+			if not _coordinate(number) or float(number) < bounds[0] or float(number) > bounds[1]:
+				return "兵種「%s」の能力値「%s」を確認してください。" % [id, field]
+	return ""
+
+
+static func _validate_events(value: Dictionary, bases: Dictionary, allow_unresolved_refs: bool) -> String:
+	var events: Variant = value.get("events", [])
+	var intro: Variant = value.get("intro_events", {})
+	if not events is Array or not intro is Dictionary:
+		return "イベント一覧と最初のイベントを確認してください。"
+	var ids := {}
+	for entry in events:
+		if not entry is Dictionary or not entry.get("id") is String or entry.id.is_empty() or ids.has(entry.id):
+			return "イベントのIDが空か重複しています。"
+		var invalid := Flow.validate(entry)
+		if not invalid.is_empty():
+			return "%s：%s" % [entry.get("name", entry.id), invalid]
+		for node: Dictionary in entry.nodes:
+			if node.kind == "battle" and not bases.has(node.base):
+				return "イベント「%s」の戦闘の拠点が見つかりません。" % entry.id
+		ids[entry.id] = true
+	for entry: Dictionary in events:
+		if not _optional_base(entry, "next_event", ids):
+			return "結末の後に開くイベントが見つかりません。"
+		for node: Dictionary in entry.nodes:
+			if node.kind == "end" and (not _optional_base(node, "next_event", ids) or node.get("next_event") == entry.id):
+				return "イベント「%s」の結末「%s」の次の章を確認してください。" % [entry.id, node.id]
+	for id: Variant in intro.values():
+		if not ids.has(id):
+			return "勢力ごとの最初のイベントが見つかりません。"
+	if not allow_unresolved_refs:
+		var issues := Composition.issues(value)
+		if not issues.is_empty():
+			return "%s　%s" % [issues[0].label, issues[0].problem]
+	return ""
+
+
+static func _coordinate(value: Variant) -> bool:
+	return (value is float or value is int) and is_finite(float(value))
+
+
+static func _optional_base(entry: Dictionary, key: String, bases: Dictionary) -> bool:
+	var id: Variant = entry.get(key, "")
+	return id is String and (id.is_empty() or bases.has(id))
+
+
+func get_base(id: String) -> Dictionary:
+	for base: Dictionary in data.get("bases", []):
+		if base.id == id:
+			return base
+	return {}
+
+
+func add_base(label: String, pos: Vector2, kind: String, owner: String) -> String:
+	if not data.has("bases") or label.strip_edges().is_empty() or not pos.is_finite():
+		return ""
+	var sequence := 1
+	while not get_base("base_%d" % sequence).is_empty():
+		sequence += 1
+	var id := "base_%d" % sequence
+	data.bases.append({"id": id, "name": label.strip_edges(), "x": pos.x, "y": pos.y,
+		"kind": kind, "region": "center", "income": 0, "tags": [],
+		"maps": {"default": "maps/st_field.json"}, "owner": owner})
+	return id
+
+
+func move_base(id: String, pos: Vector2) -> bool:
+	var base := get_base(id)
+	if base.is_empty() or not pos.is_finite() or Vector2(float(base.x), float(base.y)) == pos:
+		return false
+	base.x = pos.x
+	base.y = pos.y
+	return true
+
+
+func remove_base(id: String) -> bool:
+	var base := get_base(id)
+	if base.is_empty() or data.bases.size() <= 1:
+		return false
+	for faction: Dictionary in data.factions:
+		if faction.get("capital") == id:
+			return false
+	for person: Dictionary in data.persons:
+		if person.get("base") == id:
+			return false
+	for event: Dictionary in data.get("events", []):
+		for node: Dictionary in event.nodes:
+			if node.kind == "battle" and node.base == id:
+				return false
+	data.bases.erase(base)
+	for key in ["roads", "retreat_routes"]:
+		if data.has(key):
+			data[key] = data[key].filter(func(link: Array) -> bool: return id not in link)
+	return true
+
+
+func set_road(first: String, second: String, enabled: bool) -> bool:
+	return _set_link("roads", first, second, enabled)
+
+
+func set_retreat(origin: String, destination: String, enabled: bool) -> bool:
+	return _set_link("retreat_routes", origin, destination, enabled)
+
+
+func _set_link(key: String, first: String, second: String, enabled: bool) -> bool:
+	if first == second or get_base(first).is_empty() or get_base(second).is_empty():
+		return false
+	var links: Array = data.get(key, [])
+	var index := links.find([first, second])
+	if index < 0 and key == "roads":
+		index = links.find([second, first])
+	if enabled == (index >= 0):
+		return false
+	if enabled:
+		links.append([first, second])
+	else:
+		links.remove_at(index)
+	data[key] = links
+	return true

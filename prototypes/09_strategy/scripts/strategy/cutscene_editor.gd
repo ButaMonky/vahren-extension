@@ -1,0 +1,4043 @@
+# 演出のプレビューと時刻・項目ごとのキーを編集する。
+extends VBoxContainer
+
+signal edited
+signal history_changed
+
+const Cuts := preload("cutscene_sample.gd")
+const KeyTools := preload("cutscene_key_tools.gd")
+const Composition := preload("cutscene_composition.gd")
+const Canvas := preload("cutscene_canvas.gd")
+const CameraGuide := preload("cutscene_camera_guide.gd")
+const ParticleCollisionEditor := preload("cutscene_particle_collision_editor.gd")
+const Waveform := preload("cutscene_waveform.gd")
+const Rig := preload("res://scripts/motion_rig.gd")
+const ParticlePresets := preload("cutscene_particle_presets.gd")
+const ParticlePreview := preload("cutscene_particle_preview.gd")
+const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
+const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"不透明度", "scale":"大きさ",
+	"rotation":"角度", "size":"粒の直径（px）", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "mouth":"口の形", "volume":"音量", "strength":"白黒の強さ（%）", "silhouette":"影絵の強さ（%）",
+	"pan":"左右の位置", "speaker":"話者名", "outline_color":"縁取りの色", "mask_x":"マスクの横位置", "mask_y":"マスクの縦位置", "mask_width":"マスクの幅",
+	"mask_height":"マスクの高さ", "mask_feather":"マスクのぼかし"}
+const TRACK_MIN_LENGTH := 0.01
+const HISTORY_LIMIT := 64
+const MARKER_FPS := 60.0
+const MARKER_TIME_EPSILON := 0.000001
+const MASK_KINDS := {"rectangle":"四角", "ellipse":"楕円", "png_alpha":"PNGの透明度"}
+const REGION_EFFECTS := {
+	Cuts.REGION_DISTORTION: {
+		"prefix":"Distortion", "default_rect":Cuts.DISTORTION_DEFAULT_RECT, "limit":Cuts.DISTORTION_MAX_TRACKS,
+		"enabled_label":"ゆがみをかける",
+		"guide":"位置は画面左上が基準です。揺れの向きは右が0°、下が90°です。再生位置を動かすと、その時刻の波が見えます。",
+		"fields":Cuts.DISTORTION_FIELDS,
+		"units":{"amount":"px", "wavelength":"px", "rate":"回/秒", "angle":"°", "feather":"px"},
+	},
+	Cuts.REGION_GLOW: {
+		"prefix":"Glow", "default_rect":Cuts.GLOW_DEFAULT_RECT, "limit":Cuts.GLOW_MAX_TRACKS,
+		"enabled_label":"発光をかける",
+		"guide":"しきい値より明るい部分から光が広がります。位置は画面左上が基準です。",
+		"fields":Cuts.GLOW_FIELDS,
+		"units":{"strength":"%", "radius":"px", "threshold":"%", "feather":"px"},
+	},
+}
+
+var shot := {}
+var time := 0.0
+var selected := -1
+var channel := ""
+var selected_key := -1
+var _key_selection := {}
+var _key_clipboard: Array[Dictionary] = []
+var _key_status: Label
+var _key_count: Label
+var _key_shift: SpinBox
+var _key_scale: SpinBox
+var _key_move: Button
+var _key_copy: Button
+var _key_paste: Button
+var _key_paste_here: Button
+var _key_stretch: Button
+var _key_band_stretch: Button
+var _band_selection := {}
+# 地図の編集画面と共有し、演出の窓を開き直しても保存時点を引き継ぐ。
+var saved_shots := {}
+var _saved_model := {}
+var _last_model := {}
+var _history: Array[Dictionary] = []
+var _history_position := 0
+var _group_view := {}
+var _group_label := ""
+var _pointer_owner: Control
+var _pointer_gesture := 0
+var _playing := false
+var _settings_open := false
+var _lifetime_open := false
+var _audio_mix_open := false
+var _canvas: Control
+var _timeline: Timeline
+var _fields: VBoxContainer
+var _clock_label: Label
+var _undo_button: Button
+var _redo_button: Button
+var _history_menu: MenuButton
+var _history_status: Label
+var _play: Button
+var _kinds: OptionButton
+var _display := 0
+var _track_picker: OptionButton
+var _track_up: Button
+var _track_down: Button
+var _track_split: Button
+var _track_status: Label
+var _preview_mute: CheckButton
+var _preview_solo: CheckButton
+var _preview_reset: Button
+var _preview_hidden_ids := {}
+var _preview_muted_ids := {}
+var _preview_solo_id := ""
+var _timeline_scroll: ScrollContainer
+var _marker_list: OptionButton
+var _marker_name: LineEdit
+var _marker_seconds: SpinBox
+var _marker_frames: SpinBox
+var _marker_delete: Button
+var _marker_previous: Button
+var _marker_next: Button
+var _marker_index := -1
+var _frame_table: Tree
+var _project := {}
+var _origin := {}
+var _composition_choices: Array[Dictionary] = []
+var _composition_labels := {}
+var _composition_status: Label
+var _mask_panel_open := false
+var _mask_show_bounds := true
+var _mask_overlay: BoundsOverlay
+var _particle_collision := ParticleCollisionEditor.new()
+var _emission_guide: EmissionGuide
+var _camera_guide: CameraGuide
+var _camera_editing := false
+var _camera_drag_refresh := false
+var _camera_key_field: SpinBox
+var _emission_inputs := {}
+var _show_emission_guide := true
+var _mask_notice: Label
+var _mask_file_problem := ""
+var _mask_jump: Button
+var _mask_inputs := {}
+var _mask_base_field: SpinBox
+var _mask_key_field: SpinBox
+var _mask_key_picker: OptionButton
+var _region_show_bounds := {}
+var _region_notice: Label
+var _region_jump: Button
+var _region_inputs := {}
+
+
+# 色選びは別のビューポートなので、その中でマウスを押した時と離した時を受ける。
+class ColorGesture extends Node:
+	var pointer_input: Callable
+
+	func _input(event: InputEvent) -> void:
+		pointer_input.call(event)
+
+
+class BoundsOverlay extends Control:
+	const INK := Color("#84dac8")
+	var workbench
+	var stage_rect := Rect2()
+	var view := Transform2D.IDENTITY
+	var shape := ""
+	var caption := ""
+	var _change_bounds: Callable
+	var _drag_mode := ""
+	var _start := Vector2.ZERO
+	var _original := Rect2()
+
+	func _ready() -> void:
+		clip_contents = true
+		mouse_filter = Control.MOUSE_FILTER_PASS
+		visibility_changed.connect(func():
+			if not is_visible_in_tree():
+				_finish_drag())
+		hide()
+
+	func present(area: Rect2, transform: Transform2D, kind: String, label: String, change: Callable) -> void:
+		stage_rect = area
+		view = transform
+		shape = kind
+		caption = label
+		_change_bounds = change
+		visible = view.determinant() > 0.0
+		queue_redraw()
+
+	func _draw() -> void:
+		if shape == "ellipse":
+			var points := PackedVector2Array()
+			for i in 49:
+				var local := stage_rect.get_center() + Vector2.from_angle(TAU * i / 48.0) * stage_rect.size * 0.5
+				points.append(view * local)
+			draw_polyline(points, INK, 1.5, true)
+		elif is_zero_approx(view.x.y) and is_zero_approx(view.y.x) and view.x.x > 0.0:
+			draw_rect(Rect2(view * stage_rect.position, stage_rect.size * view.get_scale()), INK, false, 1.5)
+		else:
+			var upper := view * Vector2(stage_rect.end.x, stage_rect.position.y)
+			var lower := view * Vector2(stage_rect.position.x, stage_rect.end.y)
+			draw_polyline(PackedVector2Array([view * stage_rect.position, upper, view * stage_rect.end,
+				lower, view * stage_rect.position]), INK, 1.5, true)
+		draw_rect(Rect2(view * stage_rect.end - Vector2(5, 5), Vector2(10, 10)), INK)
+		draw_string(get_theme_default_font(), view * stage_rect.position + Vector2(4, 16),
+			caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, INK)
+
+
+	func _gui_input(event: InputEvent) -> void:
+		if view.determinant() <= 0.0:
+			return
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				var mode := _hit(event.position)
+				if mode.is_empty():
+					return
+				workbench.pause()
+				workbench._begin_edit_group()
+				_drag_mode = mode
+				_start = view.affine_inverse() * event.position
+				_original = stage_rect
+			elif _drag_mode.is_empty():
+				return
+			else:
+				_finish_drag()
+			accept_event()
+		elif event is InputEventMouseMotion:
+			var mode := _drag_mode if not _drag_mode.is_empty() else _hit(event.position)
+			mouse_default_cursor_shape = CURSOR_FDIAGSIZE if mode == "size" else (CURSOR_MOVE if mode == "move" else CURSOR_ARROW)
+			if not _drag_mode.is_empty():
+				var delta: Vector2 = view.affine_inverse() * event.position - _start
+				_change_bounds.call(_original, delta, _drag_mode)
+				accept_event()
+
+	func _hit(point: Vector2) -> String:
+		if point.distance_to(view * stage_rect.end) <= 11.0:
+			return "size"
+		return "move" if stage_rect.has_point(view.affine_inverse() * point) else ""
+
+	# 枠を隠した場合も、そこまでの移動を一操作で確定する。
+	func _finish_drag() -> void:
+		if not _drag_mode.is_empty():
+			_drag_mode = ""
+			workbench._finish_edit_group()
+
+
+class Timeline extends Control:
+	const LABELS := 160.0
+	const MARKER_TOP := 28.0
+	const HEADER := 50.0
+	const MARKER_HIT := 7.0
+	const ROW := 24.0
+	const WAVE_BUDGET_USEC := 1600
+	var workbench
+	var dragging := false
+	var marker_drag := -1
+	var _key_range_start := -1.0
+	var _key_range_end := -1.0
+	var _marker_drag_start := 0.0
+	var _marker_drag_x := 0.0
+	var _marker_drag_view := {}
+	var _waveforms := {}
+	var _wave_lines := {}
+
+	# 同じ素材を使う複数の帯は解析を共有する。押した再生位置は解析に影響しない。
+	func sync_waveforms(tracks: Array) -> void:
+		var next := {}
+		var pending := false
+		for track: Dictionary in tracks:
+			if track.kind != "audio":
+				continue
+			var source := String(track.get("source", ""))
+			if not next.has(source):
+				var wave: Waveform = _waveforms.get(source)
+				if wave == null:
+					var path := "" if source.is_empty() else Rig.image_path(Canvas.SOURCE_BASE, source)
+					wave = Waveform.new(path)
+				next[source] = wave
+				pending = pending or not wave.done
+		_waveforms = next
+		_wave_lines.clear()
+		set_process(pending)
+
+	# 帯の素材から、現在共有している解析を取り出す。
+	func _audio_waveform(track: Dictionary) -> Waveform:
+		return _waveforms.get(String(track.get("source", "")))
+
+	# 1フレームの読み込み時間を抑え、長い音声でも編集操作を受け付ける。
+	func _process(_delta: float) -> void:
+		var until := Time.get_ticks_usec() + WAVE_BUDGET_USEC
+		for wave: Waveform in _waveforms.values():
+			if wave.done:
+				continue
+			var before := wave.analyzed
+			while not wave.done and Time.get_ticks_usec() < until:
+				wave.advance()
+			if wave.done or wave.analyzed != before:
+				queue_redraw()
+			if not wave.done:
+				return
+		set_process(false)
+
+	func time_at(x: float) -> float:
+		return clampf((x - LABELS) / maxf(1.0, size.x - LABELS - 12), 0, 1) * float(workbench.shot.duration)
+
+	func pixel(at: float) -> float:
+		return LABELS + (size.x - LABELS - 12) * at / maxf(0.01, workbench.shot.duration)
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if not event.pressed and marker_drag >= 0:
+				var index := marker_drag
+				marker_drag = -1
+				workbench._move_marker(index, _marker_drag_time(event.position.x), _marker_drag_view)
+				_marker_drag_view = {}
+				accept_event()
+				return
+			if not event.pressed and _key_range_start >= 0.0:
+				workbench._select_key_range(_key_range_start, time_at(event.position.x), event.is_command_or_control_pressed())
+				_key_range_start = -1.0
+				queue_redraw()
+				accept_event()
+				return
+			if event.pressed:
+				grab_focus()
+				if event.position.y >= MARKER_TOP and event.position.y < HEADER and _start_marker_drag(event.position.x):
+					accept_event()
+					return
+				if workbench._display == 0 and event.shift_pressed and event.position.x >= LABELS and event.position.y >= HEADER:
+					_key_range_start = time_at(event.position.x)
+					_key_range_end = _key_range_start
+					queue_redraw()
+					accept_event()
+					return
+				var i := floori((event.position.y - HEADER) / ROW)
+				if workbench._display == 1:
+					var props: Array = workbench._current_channels()
+					if i >= 0 and i < props.size():
+						if workbench._pick_timeline_key(props[i], time_at(event.position.x), event.position.x >= LABELS,
+								event.is_command_or_control_pressed()):
+							dragging = true
+							accept_event()
+							return
+				elif i >= 0 and i < workbench.shot.tracks.size():
+					if event.position.x < LABELS:
+						workbench._select_band(i, event.is_command_or_control_pressed())
+					else:
+						workbench.select_track(i)
+				dragging = event.position.x >= LABELS
+			if dragging:
+				workbench.seek(time_at(event.position.x))
+			if not event.pressed:
+				dragging = false
+			accept_event()
+		elif event is InputEventMouseMotion and _key_range_start >= 0.0:
+			_key_range_end = time_at(event.position.x)
+			queue_redraw()
+			accept_event()
+		elif event is InputEventMouseMotion and marker_drag >= 0:
+			workbench.seek(_marker_drag_time(event.position.x))
+			accept_event()
+		elif event is InputEventMouseMotion and dragging:
+			workbench.seek(time_at(event.position.x))
+			accept_event()
+
+
+	func _start_marker_drag(x: float) -> bool:
+		var markers: Array = workbench._markers()
+		var distance := MARKER_HIT
+		for i in markers.size():
+			var gap := absf(pixel(float(markers[i].time)) - x)
+			if gap > distance:
+				continue
+			if gap < distance or marker_drag < 0 or i == workbench._marker_index:
+				distance = gap
+				marker_drag = i
+		if marker_drag < 0:
+			return false
+		_marker_drag_x = x
+		_marker_drag_start = float(markers[marker_drag].time)
+		_marker_drag_view = workbench._edit_view()
+		dragging = false
+		workbench._select_marker(marker_drag)
+		return true
+
+
+	func cancel_marker_drag() -> void:
+		marker_drag = -1
+		_marker_drag_view = {}
+		_key_range_start = -1.0
+
+
+	func _marker_drag_time(x: float) -> float:
+		if absf(x - _marker_drag_x) < 0.01:
+			return _marker_drag_start
+		return time_at(pixel(_marker_drag_start) + x - _marker_drag_x)
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#19212b"))
+		if workbench.shot.is_empty():
+			return
+		var font := get_theme_default_font()
+		var length: float = workbench.shot.duration
+		for division in 9:
+			var seconds := length * float(division) / 8
+			var x := pixel(seconds)
+			draw_line(Vector2(x, 22), Vector2(x, size.y), Color("#354350"))
+			if division < 8:
+				draw_string(font, Vector2(x + 3, 18), "%.2f" % seconds, 0, -1, 14, Color("#bbcad6"))
+		if workbench._display == 1:
+			var track: Dictionary = workbench._current()
+			if not track.is_empty():
+				_draw_channels(font, track)
+		else:
+			_draw_bands(font)
+		_draw_markers(font)
+		if _key_range_start >= 0.0:
+			var left := pixel(minf(_key_range_start, _key_range_end))
+			var right := pixel(maxf(_key_range_start, _key_range_end))
+			draw_rect(Rect2(left, HEADER, maxf(1, right - left), size.y - HEADER), Color(0.91, 0.67, 0.28, 0.22))
+		draw_line(Vector2(pixel(workbench.time), 0), Vector2(pixel(workbench.time), size.y), Color("#ffbb6e"), 2.0)
+
+
+	# 目盛りの下に目印を置き、帯と波形の上へ細い目安線を通す。
+	func _draw_markers(font: Font) -> void:
+		draw_rect(Rect2(0, MARKER_TOP, size.x, HEADER - MARKER_TOP), Color("#202c39"))
+		draw_string(font, Vector2(8, HEADER - 6), "目印", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#9aaebd"))
+		var markers: Array = workbench._markers()
+		var selected: int = workbench._marker_index
+		for i in markers.size():
+			if i != selected:
+				_draw_marker(font, markers[i], Color("#7cb7cb"), float(markers[i].time))
+		if selected >= 0 and selected < markers.size():
+			var marker: Dictionary = markers[selected]
+			var at: float = workbench.time if selected == marker_drag else float(marker.time)
+			_draw_marker(font, marker, Color("#fee095"), at)
+
+
+	# 同じ位置に複数あるときも、選んだ目印を手前に描く。
+	func _draw_marker(font: Font, marker: Dictionary, ink: Color, at: float) -> void:
+		var x := pixel(at)
+		draw_line(Vector2(x, HEADER), Vector2(x, size.y), Color(ink, 0.24))
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(x - 5, MARKER_TOP + 3), Vector2(x + 5, MARKER_TOP + 3),
+			Vector2(x, MARKER_TOP + 12)]), ink)
+		var left := x + 8.0 if x < size.x - 100.0 else maxf(LABELS, x - 96.0)
+		draw_string(font, Vector2(left, HEADER - 5), String(marker.name), HORIZONTAL_ALIGNMENT_LEFT,
+			minf(90.0, size.x - left), 13, ink)
+
+	func _draw_bands(font: Font) -> void:
+		var tracks_by_id := {}
+		for i in workbench.shot.tracks.size():
+			var track: Dictionary = workbench.shot.tracks[i]
+			var top: float = HEADER + i * ROW
+			var shade := Color("#253948") if i == workbench.selected else Color("#202a35")
+			draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
+			var ink := Color("#9adcc7") if i == workbench.selected else Color("#5d9f9b")
+			var state: String = workbench._preview_state(track)
+			if not state.is_empty():
+				ink = Color("#ffd283") if state == "単独" else Color("#77838a")
+			var band := Rect2(pixel(track.start), top + 3, maxf(2, pixel(track.end) - pixel(track.start)), ROW - 7)
+			if track.kind == "audio":
+				_draw_audio_band(font, track, band, ink)
+			else:
+				draw_rect(band, Color(ink, 0.55))
+			var marked: bool = workbench._band_selection.has(track.id)
+			var label_ink := Color("#ffdf9d") if marked else Color.WHITE
+			if marked:
+				draw_rect(Rect2(1, top + 1, LABELS - 3, ROW - 2), Color("#c4934c"), false, 1.0)
+			draw_string(font, Vector2(10, top + 17), workbench._preview_track_label(track), 0, 140, 14, label_ink)
+			if i == workbench.selected:
+				var origin := Cuts.key_origin(track)
+				for pair: Array in track.get("keys", {}).get(workbench.channel, []):
+					var at := origin + float(pair[0])
+					if workbench._time_in_track(track, at):
+						draw_circle(Vector2(pixel(at), top + 11), 3, ink)
+			if not workbench._key_selection.is_empty():
+				tracks_by_id[track.id] = [Cuts.key_origin(track), top + 11]
+		for ref: Array in workbench._key_selection:
+			var slot: Array = tracks_by_id.get(ref[0], [])
+			if not slot.is_empty():
+				draw_circle(Vector2(pixel(float(slot[0]) + float(ref[2])), slot[1]), 4, Color("#ffbb6e"))
+
+	# 濃い帯は音声が届く範囲。素材が先に終わった場合は残りを薄くする。
+	func _draw_audio_band(font: Font, track: Dictionary, band: Rect2, ink: Color) -> void:
+		draw_rect(band, Color(ink, 0.20))
+		var wave := _audio_waveform(track)
+		if wave == null:
+			return
+		var source_time := float(track.get("source_in", 0.0))
+		var visible_time := minf(maxf(wave.seconds - source_time, 0.0), float(track.end) - float(track.start))
+		var analyzed_time := minf(visible_time, maxf(wave.analyzed - source_time, 0.0))
+		var right := pixel(float(track.start) + analyzed_time)
+		if not wave.message.is_empty():
+			var note_end := pixel(float(track.start) + visible_time) if wave.seconds > 0.0 else band.end.x
+			if note_end - right > 12.0:
+				draw_string(font, Vector2(right + 5, band.position.y + 13), wave.message,
+					HORIZONTAL_ALIGNMENT_LEFT, note_end - right - 10, 12, Color("#d2e2e9"))
+		var audio_rect := Rect2(band.position, Vector2(right - band.position.x, band.size.y))
+		if audio_rect.size.x < 1.0:
+			return
+		draw_rect(audio_rect, Color(ink, 0.53))
+		var middle := audio_rect.get_center().y
+		draw_line(Vector2(audio_rect.position.x, middle), Vector2(right, middle), Color("#a5cfc9"))
+		var fraction := analyzed_time / wave.seconds
+		var source_fraction := source_time / wave.seconds
+		var saved: Dictionary = _wave_lines.get(track.id, {})
+		if saved.get("rect") != audio_rect or saved.get("fraction") != fraction or saved.get("source_fraction") != source_fraction:
+			saved = {"rect": audio_rect, "fraction": fraction, "source_fraction": source_fraction,
+				"lines": _audio_lines(wave.peaks, audio_rect, fraction, source_fraction)}
+			_wave_lines[track.id] = saved
+		if not saved.lines.is_empty():
+			draw_multiline(saved.lines, Color("#c5fff0"), 1.0)
+
+	# 縮小時に短いピークを捨てないよう、画面上の同じ列に来る山は最大値を使う。
+	func _audio_lines(peaks: PackedFloat32Array, bounds: Rect2, fraction: float, source_fraction := 0.0) -> PackedVector2Array:
+		var first := clampf(source_fraction, 0.0, 1.0) * peaks.size()
+		var visible_bins := minf(fraction * peaks.size(), peaks.size() - first)
+		if visible_bins <= 0.0:
+			return PackedVector2Array()
+		var columns := clampi(floori(bounds.size.x), 1, peaks.size())
+		var compressed := PackedFloat32Array()
+		compressed.resize(columns)
+		for i in range(floori(first), mini(peaks.size(), ceili(first + visible_bins))):
+			var column := clampi(floori((i - first) * columns / visible_bins), 0, columns - 1)
+			compressed[column] = maxf(compressed[column], peaks[i])
+		var middle := bounds.get_center().y
+		var max_height := bounds.size.y * 0.45
+		var result := PackedVector2Array()
+		for i in columns:
+			var height := compressed[i] * max_height
+			if height < 0.5:
+				continue
+			var x := bounds.position.x + (i + 0.5) * bounds.size.x / columns
+			result.append(Vector2(x, middle - height))
+			result.append(Vector2(x, middle + height))
+		return result
+
+	func _draw_channels(font: Font, track: Dictionary) -> void:
+		var i := 0
+		for prop: String in workbench._current_channels():
+			var top := HEADER + i * ROW
+			var active: bool = workbench.channel == prop
+			var shade := Color("#253948") if active else Color("#202a35")
+			draw_rect(Rect2(0, top, size.x, ROW - 1), shade)
+			draw_line(Vector2(pixel(track.start), top + 11), Vector2(pixel(track.end), top + 11), Color("#597489"))
+			draw_string(font, Vector2(10, top + 17), workbench._property_title(prop, track.kind), 0, 140, 14, Color.WHITE)
+			var keys: Array = track.get("keys", {}).get(prop, [])
+			var origin := Cuts.key_origin(track)
+			for j in keys.size():
+				var at := origin + float(keys[j][0])
+				if not workbench._time_in_track(track, at):
+					continue
+				var position := Vector2(pixel(at), top + 11)
+				var marked: bool = workbench._key_selection.has([track.id, prop, float(keys[j][0])])
+				var ink := Color("#ffbb6e") if marked else Color("#9adcc7")
+				draw_circle(position, 4, ink)
+				if active and j == workbench.selected_key and not marked:
+					draw_circle(position, 6, Color("#d4e2e9"), false, 1.0, true)
+			i += 1
+
+
+func _ready() -> void:
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var bar := HBoxContainer.new()
+	add_child(bar)
+	_play = _button(bar, "再生", _toggle)
+	_button(bar, "最初へ", seek.bind(0.0))
+	_clock_label = Label.new()
+	bar.add_child(_clock_label)
+	_kinds = OptionButton.new()
+	_kinds.name = "StoryTrackKind"
+	for kind: String in Cuts.KINDS:
+		_kinds.add_item(Cuts.KINDS[kind])
+		_kinds.set_item_metadata(_kinds.item_count - 1, kind)
+	bar.add_child(_kinds)
+	_button(bar, "トラックを足す", func(): add_track(String(_kinds.get_selected_metadata()))).name = "StoryTrackAdd"
+	_build_history_controls(bar)
+	_composition_status = Label.new()
+	_composition_status.name = "StoryCompositionStatus"
+	_composition_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_composition_status.hide()
+	add_child(_composition_status)
+	var split := HSplitContainer.new()
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(split)
+	var stage := Control.new()
+	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stage.custom_minimum_size = Vector2(460, 255)
+	split.add_child(stage)
+	_canvas = Canvas.new()
+	stage.add_child(_canvas)
+	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_mask_overlay = BoundsOverlay.new()
+	_mask_overlay.focus_mode = Control.FOCUS_CLICK
+	_mask_overlay.name = "StoryMaskPreviewBounds"
+	_mask_overlay.workbench = self
+	stage.add_child(_mask_overlay)
+	_mask_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_emission_guide = EmissionGuide.new()
+	_emission_guide.name = &"StoryEmissionGuide"
+	_emission_guide.workbench = self
+	stage.add_child(_emission_guide)
+	_emission_guide.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_particle_collision.mount(stage, _changed.bind("粒子の衝突ガイドを変更"), pause)
+	_camera_guide = CameraGuide.new()
+	_camera_guide.name = &"StoryCameraPathGuide"
+	_camera_guide.clip_contents = true
+	_camera_guide.hide()
+	stage.add_child(_camera_guide)
+	_camera_guide.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_camera_guide.view_changed.connect(_sync_preview_bounds)
+	_camera_guide.point_selected.connect(_pick_camera_path_point)
+	_camera_guide.edit_started.connect(_begin_camera_path_edit)
+	_camera_guide.center_changed.connect(_move_camera_center)
+	_camera_guide.zoom_changed.connect(_resize_camera_frame)
+	_camera_guide.edit_finished.connect(_finish_camera_path_edit)
+	stage.resized.connect(_sync_preview_bounds)
+	var inspector := ScrollContainer.new()
+	inspector.follow_focus = true
+	inspector.custom_minimum_size.x = 330
+	inspector.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	split.add_child(inspector)
+	_fields = VBoxContainer.new()
+	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inspector.add_child(_fields)
+	var views := HBoxContainer.new()
+	add_child(views)
+	var pick := OptionButton.new()
+	pick.name = "StoryTimelineDisplay"
+	for title: String in ["帯", "項目のキー", "コマ表"]:
+		pick.add_item(title)
+	pick.item_selected.connect(_select_display)
+	views.add_child(pick)
+	_track_picker = OptionButton.new()
+	_track_picker.fit_to_longest_item = false
+	_track_picker.custom_minimum_size.x = 220
+	_track_picker.item_selected.connect(select_track)
+	views.add_child(_track_picker)
+	_track_picker.hide()
+	_track_up = _button(views, "上へ", _move_selected_track.bind(-1))
+	_track_up.name = "StoryTrackUp"
+	_track_down = _button(views, "下へ", _move_selected_track.bind(1))
+	_track_down.name = "StoryTrackDown"
+	for move_button in [_track_up, _track_down]:
+		move_button.disabled = true
+		move_button.tooltip_text = "選んだトラックを移動します。同じ描画の層では一覧の下の行を後に描きます。背景・立ち絵・字幕など、描画の層の順番は固定です。"
+	_track_split = _button(views, "再生位置で分割", _split_current_track)
+	_track_split.name = &"StoryTrackSplit"
+	_track_split.disabled = true
+	_track_split.tooltip_text = "選んだ帯を再生位置で前後に分けます。左右にそれぞれ0.01秒以上残る位置で使えます。"
+	_build_preview_controls(views)
+	_build_key_controls()
+	_track_status = Label.new()
+	_track_status.name = &"StoryTrackStatus"
+	_track_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_track_status.hide()
+	add_child(_track_status)
+	_make_marker_controls()
+	_timeline_scroll = ScrollContainer.new()
+	_timeline_scroll.custom_minimum_size.y = 175
+	_timeline_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(_timeline_scroll)
+	_timeline = Timeline.new()
+	_timeline.focus_mode = Control.FOCUS_CLICK
+	_timeline.workbench = self
+	_timeline.tooltip_text = "Shift＋ドラッグで範囲のキーを選択。Ctrl＋クリックで帯の名前や項目のキーを追加・解除します。"
+	_timeline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_timeline.custom_minimum_size.y = 175
+	_timeline_scroll.add_child(_timeline)
+	_frame_table = Tree.new()
+	_frame_table.columns = 4
+	_frame_table.column_titles_visible = true
+	_frame_table.hide_root = true
+	_frame_table.custom_minimum_size.y = 175
+	var titles := ["時刻（秒）", "項目", "値", "次への変わり方"]
+	for i in titles.size():
+		_frame_table.set_column_title(i, titles[i])
+	_frame_table.item_selected.connect(_select_frame_row)
+	_frame_table.gui_input.connect(_frame_table_click)
+	_frame_table.tooltip_text = "Ctrl＋クリックで複数のキーを選べます。"
+	add_child(_frame_table)
+	_frame_table.hide()
+	set_process(false)
+	visibility_changed.connect(func():
+		if not is_visible_in_tree():
+			_finish_current_gesture()
+			pause()
+			_reset_track_preview())
+
+
+func edit_shot(value: Dictionary, project_data: Dictionary = {}, event_id := "", node_id := "") -> void:
+	var origin := {"event": event_id, "node": node_id} if not event_id.is_empty() and not node_id.is_empty() else {}
+	var same_shot := is_same(shot, value) and _origin == origin
+	if not same_shot:
+		end_edit_session()
+	else:
+		_finish_current_gesture()
+	shot = value
+	_timeline.dragging = false
+	_project = project_data
+	_origin = origin
+	_composition_choices.clear()
+	if not _origin.is_empty():
+		_composition_choices = Composition.choices(_project)
+	_composition_labels.clear()
+	for candidate: Dictionary in _composition_choices:
+		_composition_labels[[candidate.event, candidate.node]] = candidate.label
+	_playing = false
+	set_process(false)
+	_play.text = "再生"
+	_canvas.present(_resolved_preview())
+	_update_kind_choice()
+	if same_shot:
+		# 素材修復など別の画面で変わった文書に、以前の操作を上書きしない。
+		if shot != _last_model:
+			_history.clear()
+			_history_position = 0
+			_last_model = shot.duplicate(true)
+			selected = clampi(selected, 0, shot.tracks.size() - 1) if not shot.tracks.is_empty() else -1
+			if selected < 0:
+				channel = ""
+				selected_key = -1
+		_rebuild()
+		_sync_timeline()
+		seek(time)
+	else:
+		_last_model = shot.duplicate(true)
+		_saved_model = _last_model
+		if not _origin.is_empty():
+			var id := [event_id, node_id]
+			if not saved_shots.has(id):
+				saved_shots[id] = _last_model
+			_saved_model = saved_shots[id]
+		select_track(0 if not shot.tracks.is_empty() else -1)
+		seek(0.0)
+	_refresh_markers()
+	history_changed.emit()
+
+
+# 別の場面から前の場面を取り消せないよう、操作の列を閉じる。
+func end_edit_session() -> void:
+	if shot.is_empty():
+		return
+	_finish_current_gesture()
+	pause()
+	_reset_track_preview()
+	shot = {}
+	_origin = {}
+	_project = {}
+	_saved_model = {}
+	_last_model = {}
+	_history.clear()
+	_history_position = 0
+	selected = -1
+	selected_key = -1
+	_marker_index = -1
+	_audio_mix_open = false
+	_lifetime_open = false
+	_key_selection.clear()
+	_band_selection.clear()
+	_key_status.hide()
+	channel = ""
+	history_changed.emit()
+
+
+# 実際に保存できた時点を基準にする。取り消し・やり直しの列は保つ。
+func mark_edit_saved(clear_saved_shots := true) -> void:
+	_finish_current_gesture()
+	if shot != _last_model:
+		edit_shot(shot, _project, _origin.get("event", ""), _origin.get("node", ""))
+	if clear_saved_shots:
+		saved_shots.clear()
+	_saved_model = _last_model
+	if not _origin.is_empty():
+		saved_shots[[_origin.event, _origin.node]] = _saved_model
+	history_changed.emit()
+
+
+# 保存時点と同じ内容に戻った場合も反映する。
+func is_edit_dirty() -> bool:
+	return shot != _saved_model
+
+
+# 編集に伴って動く選択と時刻を、操作の前後で独立して記録する。
+func _edit_view() -> Dictionary:
+	return {"selected":selected, "channel":channel, "key":selected_key, "time":time,
+		"settings":_settings_open, "mask_panel":_mask_panel_open, "marker":_marker_index,
+		"key_selection":_key_selection.duplicate(), "band_selection":_band_selection.duplicate()}
+
+
+# ドラッグ中は下見だけ追随させ、履歴には動かす前後だけを置く。
+func _begin_edit_group() -> void:
+	if _group_view.is_empty():
+		_group_view = _edit_view()
+		_group_label = ""
+
+
+# 離した時点の値で確定し、元と同じならやり直しを残す。
+func _finish_edit_group() -> void:
+	if _group_view.is_empty() or _pointer_owner != null:
+		return
+	var before := _group_view
+	var label := _group_label
+	_group_view = {}
+	_group_label = ""
+	if not label.is_empty():
+		_record_edit(label, before)
+
+
+# 数値欄や色選びは押してから離すまでまとめる。最後に届く値も同じ操作にする。
+func _pointer_edit_input(event: InputEvent, owner: Control) -> void:
+	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if event.pressed:
+		_finish_current_gesture()
+		_pointer_gesture += 1
+		_pointer_owner = owner
+		_begin_edit_group()
+	elif _pointer_owner == owner:
+		_finish_pointer_edit.call_deferred(_pointer_gesture)
+
+
+# 離した直後に次の入力が始まっても、新しい操作を閉じない。
+func _finish_pointer_edit(gesture: int) -> void:
+	if _pointer_owner != null and _pointer_gesture == gesture:
+		_pointer_owner = null
+		_finish_edit_group()
+
+
+# 再読込・履歴の移動・窓を閉じる操作では、途中のドラッグを先に確定する。
+func _finish_current_gesture() -> void:
+	_pointer_owner = null
+	if _timeline != null:
+		_timeline.cancel_marker_drag()
+	if _mask_overlay != null:
+		_mask_overlay._finish_drag()
+	if _emission_guide != null:
+		_emission_guide.finish_drag()
+	if _camera_guide != null:
+		_camera_guide.finish_drag()
+	_finish_edit_group()
+
+
+# 入力欄が途中で作り直された場合も、その欄で受けた値まで確定する。
+func _watch_spin_edit(field: SpinBox) -> void:
+	field.gui_input.connect(_pointer_edit_input.bind(field))
+	field.tree_exiting.connect(func():
+		if _pointer_owner == field:
+			_finish_pointer_edit(_pointer_gesture))
+
+
+# 前後で変わった文書だけを積む。隣り合う操作は同じ時点の写しを共有する。
+func _record_edit(label: String, before: Dictionary) -> void:
+	if shot == _last_model:
+		return
+	_history.resize(_history_position)
+	var after := shot.duplicate(true)
+	_history.append({"label":label, "before":_last_model, "after":after,
+		"before_view":before, "after_view":_edit_view()})
+	if _history.size() > HISTORY_LIMIT:
+		_history.pop_front()
+	_history_position = _history.size()
+	_last_model = after
+	history_changed.emit()
+	edited.emit()
+
+
+# 適用済み件数を境に、戻せる操作とやり直せる操作を一覧にする。
+func get_edit_history() -> Dictionary:
+	var labels: Array[String] = []
+	for entry in _history:
+		labels.append(entry.label)
+	return {"labels":labels, "position":_history_position}
+
+
+# 今の場面で一つ前へ戻れるかを返す。
+func can_undo_edit() -> bool:
+	return _history_position > 0
+
+
+# 今の場面で次の操作をやり直せるかを返す。
+func can_redo_edit() -> bool:
+	return _history_position < _history.size()
+
+
+# 直前の操作の前に戻す。
+func undo_edit() -> bool:
+	_finish_current_gesture()
+	return restore_edit_history_position(_history_position - 1)
+
+
+# 次の操作の結果に進める。
+func redo_edit() -> bool:
+	_finish_current_gesture()
+	return restore_edit_history_position(_history_position + 1)
+
+
+# 開いた作品の場面辞書を共有したまま、指定位置の文書と選択と下見を復元する。
+func restore_edit_history_position(position: int) -> bool:
+	_finish_current_gesture()
+	if shot != _last_model:
+		edit_shot(shot, _project, _origin.get("event", ""), _origin.get("node", ""))
+		return false
+	if position < 0 or position > _history.size() or position == _history_position:
+		return false
+	var backward := position < _history_position
+	var entry := _history[position] if backward else _history[position - 1]
+	var view: Dictionary = entry.before_view if backward else entry.after_view
+	pause()
+	_last_model = entry.before if backward else entry.after
+	shot.clear()
+	shot.merge(_last_model.duplicate(true))
+	_history_position = position
+	selected = view.selected
+	channel = view.channel
+	selected_key = view.key
+	_key_selection = view.get("key_selection", {}).duplicate()
+	_band_selection = view.get("band_selection", {}).duplicate()
+	_key_status.hide()
+	_marker_index = int(view.get("marker", -1))
+	time = view.time
+	_settings_open = view.settings
+	_mask_panel_open = view.mask_panel
+	_show_track_status("")
+	_update_kind_choice()
+	_rebuild()
+	_canvas.present(_resolved_preview())
+	_sync_timeline()
+	seek(time)
+	_refresh_markers()
+	history_changed.emit()
+	edited.emit()
+	return true
+
+
+func seek(seconds: float) -> void:
+	time = clampf(seconds, 0, float(shot.get("duration", 0)))
+	_clock_label.text = "%.2f / %.2f 秒" % [time, shot.get("duration", 0)]
+	_sync_split_button()
+	_sync_marker_navigation()
+	_canvas.seek(time, _playing)
+	_sync_preview_bounds()
+	_timeline.queue_redraw()
+
+
+func _make_marker_controls() -> void:
+	var bar := HBoxContainer.new()
+	add_child(bar)
+	_button(bar, "再生位置に目印を足す", _add_marker).name = &"TimelineMarkerAdd"
+	_marker_previous = _button(bar, "前の目印", _jump_marker.bind(-1))
+	_marker_previous.name = &"TimelineMarkerPrevious"
+	_marker_next = _button(bar, "次の目印", _jump_marker.bind(1))
+	_marker_next.name = &"TimelineMarkerNext"
+	_marker_list = OptionButton.new()
+	_marker_list.name = &"TimelineMarkerList"
+	_marker_list.fit_to_longest_item = false
+	_marker_list.custom_minimum_size.x = 140
+	_marker_list.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_marker_list.item_selected.connect(func(row: int): _select_marker(int(_marker_list.get_item_metadata(row))))
+	bar.add_child(_marker_list)
+	_marker_name = LineEdit.new()
+	_marker_name.name = &"TimelineMarkerName"
+	_marker_name.placeholder_text = "目印の名前"
+	_marker_name.custom_minimum_size.x = 130
+	_marker_name.text_submitted.connect(_rename_marker)
+	_marker_name.focus_exited.connect(func(): _rename_marker(_marker_name.text))
+	bar.add_child(_marker_name)
+	_marker_seconds = _number_input(0.0, 0.0, 0.0, _move_selected_marker, 0.001)
+	_marker_seconds.name = &"TimelineMarkerSeconds"
+	_marker_seconds.custom_minimum_size.x = 110.0
+	_marker_seconds.suffix = "秒"
+	bar.add_child(_marker_seconds)
+	_marker_frames = _number_input(0.0, 0.0, 0.0,
+		func(frames: float): _move_selected_marker(frames / MARKER_FPS), 1.0)
+	_marker_frames.name = &"TimelineMarkerFrames"
+	_marker_frames.custom_minimum_size.x = 110.0
+	_marker_frames.suffix = "コマ"
+	_marker_frames.tooltip_text = "1秒を60コマとして指定します。"
+	bar.add_child(_marker_frames)
+	_marker_delete = _button(bar, "目印を削除", _delete_marker)
+	_marker_delete.name = &"TimelineMarkerDelete"
+	_refresh_markers()
+
+
+func _markers() -> Array:
+	return shot.get("markers", [])
+
+
+func _refresh_markers() -> void:
+	var markers := _markers()
+	if _marker_index >= markers.size():
+		_marker_index = -1
+	var order := range(markers.size())
+	order.sort_custom(func(a: int, b: int) -> bool:
+		var first := float(markers[a].time)
+		var second := float(markers[b].time)
+		return a < b if first == second else first < second)
+	_marker_list.clear()
+	for index: int in order:
+		var marker: Dictionary = markers[index]
+		_marker_list.add_item("%.3f秒　%s" % [float(marker.time), marker.name])
+		var row := _marker_list.item_count - 1
+		_marker_list.set_item_metadata(row, index)
+		if index == _marker_index:
+			_marker_list.select(row)
+	if _marker_index < 0:
+		_marker_list.select(-1)
+	_marker_list.disabled = markers.is_empty()
+	var enabled := _marker_index >= 0 and _marker_index < markers.size()
+	_marker_name.editable = enabled
+	_marker_seconds.editable = enabled
+	_marker_frames.editable = enabled
+	_marker_delete.disabled = not enabled
+	# 入力範囲の更新で値が丸められても、別の編集として扱わない。
+	_marker_seconds.set_block_signals(true)
+	_marker_frames.set_block_signals(true)
+	_marker_seconds.max_value = float(shot.get("duration", 0.0))
+	_marker_frames.max_value = floorf(_marker_seconds.max_value * MARKER_FPS + MARKER_TIME_EPSILON)
+	var current: Dictionary = markers[_marker_index] if enabled else {}
+	var at := float(current.get("time", 0.0))
+	_marker_name.text = String(current.get("name", ""))
+	_marker_seconds.set_value_no_signal(at)
+	_marker_frames.set_value_no_signal(roundf(at * MARKER_FPS))
+	_marker_seconds.set_block_signals(false)
+	_marker_frames.set_block_signals(false)
+	_sync_marker_navigation()
+
+
+func _sync_marker_navigation() -> void:
+	_marker_previous.disabled = _adjacent_marker(-1) < 0
+	_marker_next.disabled = _adjacent_marker(1) < 0
+
+
+func _adjacent_marker(direction: int) -> int:
+	var result := -1
+	var nearest := INF
+	var markers := _markers()
+	for i in markers.size():
+		var distance := (float(markers[i].time) - time) * direction
+		if distance > MARKER_TIME_EPSILON and distance < nearest:
+			result = i
+			nearest = distance
+	return result
+
+
+func _jump_marker(direction: int) -> void:
+	_select_marker(_adjacent_marker(direction))
+
+
+func _select_marker(index: int) -> void:
+	var markers := _markers()
+	if index < 0 or index >= markers.size():
+		return
+	_marker_index = index
+	pause()
+	_refresh_markers()
+	seek(float(markers[index].time))
+
+
+func _add_marker() -> void:
+	var before := _edit_view()
+	pause()
+	var markers := _markers()
+	markers.append({"name": "目印 %d" % (markers.size() + 1), "time": time})
+	shot.markers = markers
+	_marker_index = markers.size() - 1
+	_markers_changed("目印を追加", before)
+
+
+func _rename_marker(value: String) -> void:
+	var markers := _markers()
+	if _marker_index < 0 or _marker_index >= markers.size():
+		return
+	var marker: Dictionary = markers[_marker_index]
+	var title := value.strip_edges()
+	if title.is_empty():
+		_marker_name.text = String(marker.name)
+	elif title != marker.name:
+		var before := _edit_view()
+		marker.name = title
+		_markers_changed("目印の名前を変更", before)
+
+
+func _move_selected_marker(at: float) -> void:
+	_move_marker(_marker_index, at)
+
+
+func _move_marker(index: int, at: float, before: Dictionary = {}) -> void:
+	var markers := _markers()
+	if index < 0 or index >= markers.size():
+		return
+	if before.is_empty():
+		before = _edit_view()
+	at = clampf(at, 0.0, float(shot.duration))
+	pause()
+	seek(at)
+	if absf(float(markers[index].time) - at) > MARKER_TIME_EPSILON:
+		markers[index].time = at
+		_markers_changed("目印を移動", before)
+
+
+func _delete_marker() -> void:
+	var markers := _markers()
+	if _marker_index < 0 or _marker_index >= markers.size():
+		return
+	var before := _edit_view()
+	markers.remove_at(_marker_index)
+	if markers.is_empty():
+		shot.erase("markers")
+	_marker_index = -1
+	_markers_changed("目印を削除", before)
+
+
+# 目印だけでは素材の解析や演出の組み直しを必要としない。
+func _markers_changed(label: String, before: Dictionary) -> void:
+	_refresh_markers()
+	_timeline.queue_redraw()
+	_queue_edit(label, before)
+
+
+func pause() -> void:
+	if _playing:
+		_toggle()
+
+
+func _toggle() -> void:
+	_playing = not _playing
+	if _playing and time >= shot.duration:
+		time = 0.0
+	_play.text = "一時停止" if _playing else "再生"
+	set_process(_playing)
+	seek(time)
+
+
+func _process(delta: float) -> void:
+	if time + delta >= shot.duration:
+		_toggle()
+		seek(shot.duration)
+	else:
+		seek(time + delta)
+
+
+func add_track(kind: String) -> void:
+	if not Cuts.KINDS.has(kind):
+		return
+	if kind == Cuts.COMPOSITION:
+		_choose_composition()
+		return
+	if kind == Cuts.REGION_GRAYSCALE and _has_grayscale():
+		return
+	if REGION_EFFECTS.has(kind) and _region_effect_count(kind) >= int(REGION_EFFECTS[kind].limit):
+		return
+	var before := _edit_view()
+	var track := {"id": _id(kind), "kind": kind, "start": 0.0, "end": shot.duration,
+		"source": "", "properties": {}, "keys": {}}
+	if kind == Cuts.REGION_GRAYSCALE:
+		track.region = Cuts.GRAYSCALE_DEFAULT_RECT.duplicate()
+		track.enabled = true
+	elif REGION_EFFECTS.has(kind):
+		track.region = REGION_EFFECTS[kind].default_rect.duplicate()
+		track.enabled = true
+	elif kind == Cuts.PARTICLE:
+		track.emitter = Cuts.EMITTER_DEFAULT.duplicate()
+	shot.tracks.append(track)
+	_update_kind_choice()
+	_settings_open = true
+	select_track(shot.tracks.size() - 1)
+	_changed("トラックを追加（%s）" % Cuts.KINDS[kind], before)
+
+
+# 画面の読み取り順を一意にするため、一つの場面につき一つに絞る。
+func _has_grayscale() -> bool:
+	return shot.tracks.any(func(track: Dictionary) -> bool: return track.kind == Cuts.REGION_GRAYSCALE)
+
+
+func _region_effect_count(kind: String) -> int:
+	var groups := {}
+	for track: Dictionary in shot.tracks:
+		if track.kind == kind:
+			groups[track.get("split_group", track.id)] = true
+	return groups.size()
+
+
+# 追加済みなら種類の一覧でその項目を無効にする。
+func _update_kind_choice() -> void:
+	for i in _kinds.item_count:
+		if _kinds.get_item_metadata(i) == Cuts.REGION_GRAYSCALE:
+			var used := _has_grayscale()
+			_kinds.set_item_disabled(i, used)
+			_kinds.get_popup().set_item_tooltip(i, "一つの場面に一つまで")
+			if used and _kinds.selected == i:
+				_kinds.select(0)
+		elif REGION_EFFECTS.has(_kinds.get_item_metadata(i)):
+			var kind: String = _kinds.get_item_metadata(i)
+			var limit: int = REGION_EFFECTS[kind].limit
+			var full := _region_effect_count(kind) >= limit
+			_kinds.set_item_disabled(i, full)
+			_kinds.get_popup().set_item_tooltip(i, "一つの場面に%d本まで" % limit)
+			if full and _kinds.selected == i:
+				_kinds.select(0)
+		elif _kinds.get_item_metadata(i) == Cuts.COMPOSITION:
+			var can_choose := not _available_compositions().is_empty()
+			_kinds.set_item_disabled(i, not can_choose)
+			_kinds.get_popup().set_item_tooltip(i, "同じ作品にある別の演出を選びます。")
+			if not can_choose and _kinds.selected == i:
+				_kinds.select(0)
+
+
+func _id(prefix: String) -> String:
+	var n := 1
+	var ids := {}
+	for track: Dictionary in shot.tracks:
+		ids[track.id] = true
+		if track.has("split_group"):
+			ids[track.split_group] = true
+	while ids.has("%s_%d" % [prefix, n]):
+		n += 1
+	return "%s_%d" % [prefix, n]
+
+
+func select_track(i: int) -> void:
+	_show_track_status("")
+	selected = i
+	selected_key = -1
+	var channels := _current_channels()
+	channel = channels[0] if not channels.is_empty() else ""
+	_rebuild()
+	_sync_timeline()
+
+
+# 同じトラックを選んだまま、保存する並びを隣の行と入れ替える。
+func _move_selected_track(direction: int) -> void:
+	var track := _current()
+	if track.is_empty():
+		return
+	var track_id: String = track.id
+	var tracks: Array = shot.tracks
+	var from := tracks.find_custom(func(candidate: Dictionary) -> bool: return candidate.id == track_id)
+	var to := from + direction
+	if from < 0 or to < 0 or to >= tracks.size():
+		return
+	var before := _edit_view()
+	tracks.insert(to, tracks.pop_at(from))
+	selected = to
+	_changed("トラックを並べ替え（%s）" % track_title(track), before)
+
+
+# 元の場面辞書は開いている作品と共有したまま、分割した帯だけを保存する。
+func _split_current_track() -> void:
+	var track := _current()
+	if track.is_empty() or _track_split.disabled:
+		return
+	var result := Cuts.split_track(shot, selected, time, _id(String(track.kind)))
+	var problem: String = result.problem
+	if problem.is_empty():
+		problem = Composition.replacement_problem(result.shot, _project, _origin)
+	if not problem.is_empty():
+		_show_track_status(problem)
+		return
+	var before := _edit_view()
+	pause()
+	shot.tracks = result.shot.tracks
+	selected += 1
+	selected_key = -1
+	_show_track_status("")
+	_update_kind_choice()
+	_rebuild()
+	_changed("トラックを分割", before)
+
+
+# シーク中はボタンの有効状態だけを更新し、編集欄を作り直さない。
+func _sync_split_button() -> void:
+	var track := _current()
+	_track_split.disabled = track.is_empty() or time < float(track.start) + TRACK_MIN_LENGTH - 0.000001 \
+		or time > float(track.end) - TRACK_MIN_LENGTH + 0.000001
+
+
+func _show_track_status(reason: String) -> void:
+	_track_status.text = reason
+	_track_status.visible = not reason.is_empty()
+
+
+func _select_display(value: int) -> void:
+	_display = value
+	_track_picker.visible = value != 0
+	_timeline_scroll.visible = value != 2
+	_frame_table.visible = value == 2
+	_sync_timeline()
+
+
+func _sync_timeline() -> void:
+	var count: int = shot.get("tracks", []).size()
+	_track_up.disabled = selected <= 0
+	_track_down.disabled = selected < 0 or selected >= count - 1
+	_sync_split_button()
+	var rows: int = _current_channels().size() if _display == 1 else count
+	_timeline.custom_minimum_size.y = maxf(175, Timeline.HEADER + Timeline.ROW * rows)
+	_timeline.sync_waveforms(shot.get("tracks", []))
+	_timeline.queue_redraw()
+	_prune_preview_tracks()
+	_sync_preview_controls()
+	_sync_key_controls()
+	if _display == 0:
+		return
+	_sync_track_picker()
+	if _display == 2:
+		_rebuild_frame_table()
+
+
+# 帯一覧の操作では波形やキーの一覧を作り直さない。
+func _sync_track_picker() -> void:
+	_track_picker.clear()
+	for track: Dictionary in shot.get("tracks", []):
+		_track_picker.add_item(_preview_track_label(track))
+	_track_picker.select(selected)
+
+
+func _build_preview_controls(parent: Control) -> void:
+	var divider := VSeparator.new()
+	divider.custom_minimum_size.x = 8
+	parent.add_child(divider)
+	var title := Label.new()
+	title.text = "下見"
+	parent.add_child(title)
+	_preview_mute = CheckButton.new()
+	_preview_mute.name = "StoryPreviewMute"
+	_preview_mute.text = "隠す"
+	_preview_mute.disabled = true
+	_preview_mute.toggled.connect(_set_track_preview_mute)
+	parent.add_child(_preview_mute)
+	_preview_solo = CheckButton.new()
+	_preview_solo.name = "StoryPreviewSolo"
+	_preview_solo.text = "単独試聴"
+	_preview_solo.disabled = true
+	_preview_solo.tooltip_text = "選んだ音だけを聞きます。外すと、それまでの消音に戻ります。"
+	_preview_solo.toggled.connect(_set_track_preview_solo)
+	parent.add_child(_preview_solo)
+	_preview_reset = _button(parent, "すべて解除", _reset_track_preview)
+	_preview_reset.name = "StoryPreviewReset"
+	_preview_reset.disabled = true
+	_preview_reset.tooltip_text = "下見の非表示・消音・単独試聴を解除します。保存する作品は変わりません。"
+
+
+# 選んだ帯の種類と、保存しない設定を操作欄へ反映する。
+func _sync_preview_controls() -> void:
+	var track := _current() if not shot.is_empty() else {}
+	var id := String(track.get("id", ""))
+	var audio: bool = track.get("kind") == "audio"
+	_preview_mute.text = "消音" if audio else "隠す"
+	_preview_mute.tooltip_text = "下見で選んだ音を止めます。" if audio else "下見で選んだ帯の映像を外します。"
+	_preview_mute.disabled = id.is_empty()
+	_preview_mute.set_pressed_no_signal(_preview_muted_ids.has(id) if audio else _preview_hidden_ids.has(id))
+	_preview_solo.disabled = not audio
+	_preview_solo.set_pressed_no_signal(audio and _preview_solo_id == id)
+	_preview_reset.disabled = _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty()
+
+
+func _set_track_preview_mute(on: bool) -> void:
+	var track := _current()
+	if track.is_empty():
+		return
+	var entries := _preview_muted_ids if track.kind == "audio" else _preview_hidden_ids
+	if on:
+		entries[track.id] = true
+	else:
+		entries.erase(track.id)
+	_refresh_track_preview()
+
+
+func _set_track_preview_solo(on: bool) -> void:
+	var track := _current()
+	if track.get("kind") != "audio":
+		return
+	_preview_solo_id = String(track.id) if on else ""
+	_refresh_track_preview()
+
+
+# 削除された帯の設定を、同じIDで後から足した帯へ引き継がない。
+func _prune_preview_tracks() -> void:
+	if _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty():
+		return
+	var kinds := {}
+	for track: Dictionary in shot.get("tracks", []):
+		kinds[track.id] = track.kind
+	var changed := false
+	for id: String in _preview_hidden_ids.keys():
+		if not kinds.has(id) or kinds[id] == "audio":
+			changed = _preview_hidden_ids.erase(id) or changed
+	for id: String in _preview_muted_ids.keys():
+		if kinds.get(id) != "audio":
+			changed = _preview_muted_ids.erase(id) or changed
+	if not _preview_solo_id.is_empty() and kinds.get(_preview_solo_id) != "audio":
+		_preview_solo_id = ""
+		changed = true
+	if changed:
+		_canvas.set_preview_tracks(_preview_hidden_ids, _preview_muted_ids, _preview_solo_id)
+
+
+# 下見の設定から、現在の映像と再生中の音だけを更新する。
+func _refresh_track_preview() -> void:
+	_canvas.set_preview_tracks(_preview_hidden_ids, _preview_muted_ids, _preview_solo_id)
+	_sync_preview_controls()
+	if _display != 0:
+		_sync_track_picker()
+	seek(time)
+
+
+func _reset_track_preview() -> void:
+	if _preview_reset == null or _preview_reset.disabled:
+		return
+	_preview_hidden_ids.clear()
+	_preview_muted_ids.clear()
+	_preview_solo_id = ""
+	_refresh_track_preview()
+
+
+func _preview_state(track: Dictionary) -> String:
+	if track.kind != "audio":
+		return "非表示" if _preview_hidden_ids.has(track.id) else ""
+	if _preview_solo_id == track.id:
+		return "単独"
+	if _preview_muted_ids.has(track.id):
+		return "消音"
+	return "試聴外" if not _preview_solo_id.is_empty() else ""
+
+
+func _preview_track_label(track: Dictionary) -> String:
+	var state := _preview_state(track)
+	if not state.is_empty():
+		return "［%s］%s" % [state, track_title(track)]
+	var kind: String = Cuts.AUDIO_GROUPS.get(track.get("audio_group", ""), Cuts.KINDS[track.kind])
+	return kind + " · " + track_title(track)
+
+
+func _property_title(prop: String, kind: String) -> String:
+	if REGION_EFFECTS.has(kind):
+		return REGION_EFFECTS[kind].fields[prop][0]
+	if kind == Cuts.COMPOSITION and Cuts.COMPOSITION_FIELDS.has(prop):
+		return Cuts.COMPOSITION_FIELDS[prop][0]
+	if kind == "caption":
+		if Cuts.CAPTION_FIELDS.has(prop):
+			return Cuts.CAPTION_FIELDS[prop][0]
+		if prop == "text":
+			return "字幕の本文"
+		if prop == "color":
+			return "文字の色"
+	return PROPS.get(prop, prop)
+
+
+func _current_channels() -> Array:
+	var track := _current()
+	return [] if track.is_empty() else Cuts.channels_for(track).keys()
+
+
+func _pick_timeline_key(prop: String, seconds: float, over_time: bool, add := false) -> bool:
+	var track := _current()
+	channel = prop
+	selected_key = -1
+	if over_time:
+		var keys: Array = track.get("keys", {}).get(prop, [])
+		var origin := Cuts.key_origin(track)
+		var closest := 6.0
+		for i in keys.size():
+			var at := origin + float(keys[i][0])
+			var distance := absf(_timeline.pixel(at) - _timeline.pixel(seconds))
+			if _time_in_track(track, at) and distance < closest:
+				closest = distance
+				selected_key = i
+		if selected_key >= 0:
+			_select_key_ref([track.id, prop, float(keys[selected_key][0])], add)
+			return true
+	_rebuild()
+	_timeline.queue_redraw()
+	return false
+
+
+func _build_key_controls() -> void:
+	var bar := HBoxContainer.new()
+	add_child(bar)
+	_key_count = Label.new()
+	bar.add_child(_key_count)
+	var clear := _button(bar, "解除", func():
+		_key_selection.clear()
+		_band_selection.clear()
+		_key_status.hide()
+		_sync_timeline())
+	clear.tooltip_text = "キーと帯の複数選択を解除します。"
+	bar.add_child(VSeparator.new())
+	_key_shift = _number_input(0.0, -600.0, 600.0, func(_value: float): pass, 0.001)
+	_key_shift.name = &"StoryKeyShift"
+	_key_shift.suffix = "秒"
+	_key_shift.custom_minimum_size.x = 95
+	bar.add_child(_key_shift)
+	_key_move = _button(bar, "キーを移動", _retime_selected_keys.bind(false))
+	_key_move.name = &"StoryKeyMove"
+	_key_move.tooltip_text = "選んだキーを左の秒数だけ移動します。負の数で手前へ。"
+	_key_scale = _number_input(2.0, 0.001, 100.0, func(_value: float): pass, 0.001)
+	_key_scale.name = &"StoryKeyScale"
+	_key_scale.suffix = "倍"
+	_key_scale.custom_minimum_size.x = 85
+	bar.add_child(_key_scale)
+	_key_stretch = _button(bar, "キーを伸縮", _retime_selected_keys.bind(true))
+	_key_stretch.name = &"StoryKeyStretch"
+	_key_stretch.tooltip_text = "先頭のキーを固定し、選んだキーの間隔を左の倍率にします。"
+	_key_band_stretch = _button(bar, "帯を伸縮", _stretch_selected_bands)
+	_key_band_stretch.name = &"StoryTrackStretch"
+	_key_band_stretch.tooltip_text = "帯の名前をCtrl＋クリックで複数選択。最初の帯を支点に、開始・終了とキーを伸縮します。音源は等速です。"
+	bar.add_child(VSeparator.new())
+	_key_copy = _button(bar, "キーをコピー", _copy_keys)
+	_key_copy.name = &"StoryKeyCopy"
+	_key_copy.tooltip_text = "Ctrl+C。選んだキーの値、補間、時間間隔をコピーします。"
+	_key_paste = _button(bar, "再生位置に貼る", _paste_keys.bind(false))
+	_key_paste.name = &"StoryKeyPaste"
+	_key_paste.tooltip_text = "Ctrl+V。元の帯・項目へ、先頭のキーを再生位置に合わせて貼ります。"
+	_key_paste_here = _button(bar, "現在の項目に貼る", _paste_keys.bind(true))
+	_key_paste_here.name = &"StoryKeyPasteHere"
+	_key_paste_here.tooltip_text = "意味と単位の合う一列のキーを、選んでいる項目に貼ります。"
+	_key_status = Label.new()
+	_key_status.name = &"StoryKeyStatus"
+	_key_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_key_status.hide()
+	add_child(_key_status)
+
+
+func _sync_key_controls() -> void:
+	if _key_count == null:
+		return
+	for ref: Array in _key_selection.keys():
+		var index := KeyTools.track_index(shot, ref[0])
+		if index < 0:
+			_key_selection.erase(ref)
+			continue
+		var track: Dictionary = shot.tracks[index]
+		var at := Cuts.key_origin(track) + float(ref[2])
+		if not Cuts.channels_for(track).has(ref[1]) or KeyTools.key_index(track, ref[1], ref[2]) < 0 \
+				or not _time_in_track(track, at):
+			_key_selection.erase(ref)
+	for id: String in _band_selection.keys():
+		if KeyTools.track_index(shot, id) < 0:
+			_band_selection.erase(id)
+	_key_count.text = "キー %d 件・帯 %d 本" % [_key_selection.size(), _band_selection.size()]
+	_key_band_stretch.disabled = _band_selection.is_empty()
+	_key_move.disabled = _key_selection.is_empty()
+	_key_stretch.disabled = _key_selection.size() < 2
+	_key_copy.disabled = _key_selection.is_empty()
+	_key_paste.disabled = _key_clipboard.is_empty()
+	_key_paste_here.disabled = _key_clipboard.is_empty() or _current().is_empty() or channel.is_empty()
+
+
+func _select_band(index: int, add: bool) -> void:
+	var id: String = shot.tracks[index].id
+	if not add:
+		_band_selection.clear()
+	if _band_selection.has(id):
+		_band_selection.erase(id)
+	else:
+		_band_selection[id] = true
+	_key_status.hide()
+	select_track(index)
+
+
+func _select_key_ref(ref: Array, add: bool) -> void:
+	_key_status.hide()
+	if not add:
+		_key_selection.clear()
+	if _key_selection.has(ref):
+		_key_selection.erase(ref)
+	else:
+		_key_selection[ref] = true
+	_show_primary_key(ref)
+	_sync_key_controls()
+	if _display == 2:
+		_highlight_frame_rows()
+
+
+func _show_primary_key(ref: Array) -> void:
+	var index := KeyTools.track_index(shot, ref[0])
+	if index < 0:
+		return
+	selected = index
+	channel = ref[1]
+	selected_key = KeyTools.key_index(_current(), channel, ref[2])
+	_rebuild()
+	seek(Cuts.key_origin(_current()) + float(ref[2]))
+
+
+func _select_key_range(a: float, b: float, add: bool) -> void:
+	_key_status.hide()
+	if not add:
+		_key_selection.clear()
+	var from := minf(a, b) - KeyTools.TIME_EPSILON
+	var to := maxf(a, b) + KeyTools.TIME_EPSILON
+	for track: Dictionary in shot.tracks:
+		var origin := Cuts.key_origin(track)
+		for prop: String in Cuts.channels_for(track):
+			for key: Array in track.get("keys", {}).get(prop, []):
+				var at := origin + float(key[0])
+				if at >= from and at <= to and _time_in_track(track, at):
+					_key_selection[[track.id, prop, float(key[0])]] = true
+	_sync_key_controls()
+	_timeline.queue_redraw()
+
+
+func _copy_keys() -> void:
+	_key_clipboard = KeyTools.capture(shot, _key_selection.keys())
+	_key_feedback("キーを %d 件コピーしました。" % _key_clipboard.size()
+		if not _key_clipboard.is_empty() else "先にキーを選んでください。")
+	_sync_key_controls()
+
+
+func _paste_keys(current_channel: bool) -> void:
+	var destination := []
+	if current_channel:
+		for entry: Dictionary in _key_clipboard:
+			if entry.ref.slice(0, 2) != _key_clipboard[0].ref.slice(0, 2):
+				_key_feedback("別の項目へは、一つの項目から選んだキーを貼り付けられます。")
+				return
+		var track := _current()
+		if track.is_empty() or channel.is_empty():
+			return
+		destination = [track.id, channel]
+	_apply_key_edit(KeyTools.transform(shot, _key_clipboard, time, 1.0, false, destination), "キーを貼り付け")
+
+
+func _retime_selected_keys(stretch: bool) -> void:
+	var entries := KeyTools.capture(shot, _key_selection.keys())
+	var offset := 0.0 if stretch else _key_shift.value
+	var factor := _key_scale.value if stretch else 1.0
+	if offset == 0.0 and factor == 1.0:
+		return
+	_apply_key_edit(KeyTools.transform(shot, entries, KeyTools.first_time(entries) + offset, factor, true),
+		"キーを伸縮" if stretch else "キーを移動")
+
+
+func _stretch_selected_bands() -> void:
+	var factor := _key_scale.value
+	if factor == 1.0:
+		return
+	var result := KeyTools.stretch_bands(shot, _band_selection.keys(), factor)
+	if result.problem.is_empty():
+		var refs := []
+		for ref: Array in _key_selection:
+			if not _band_selection.has(ref[0]):
+				refs.append(ref)
+				continue
+			var index := KeyTools.track_index(shot, ref[0])
+			var key := KeyTools.key_index(shot.tracks[index], ref[1], ref[2])
+			var offset := float(result.shot.tracks[index].keys[ref[1]][key][0])
+			refs.append([ref[0], ref[1], offset])
+		result.selection = refs
+	_apply_key_edit(result, "帯を伸縮")
+
+
+func _apply_key_edit(result: Dictionary, label: String) -> void:
+	if not result.problem.is_empty():
+		_key_feedback(result.problem)
+		return
+	if shot == result.shot:
+		return
+	_finish_current_gesture()
+	pause()
+	var before := _edit_view()
+	shot.tracks = result.shot.tracks
+	_key_selection.clear()
+	for ref: Array in result.selection:
+		_key_selection[ref] = true
+	_key_status.hide()
+	if result.selection.is_empty():
+		_rebuild()
+	else:
+		_show_primary_key(result.selection[0])
+	_changed(label, before)
+
+
+func _key_feedback(text: String) -> void:
+	_key_status.text = text
+	_key_status.show()
+
+
+func _rebuild_frame_table() -> void:
+	_frame_table.set_block_signals(true)
+	_frame_table.clear()
+	var root := _frame_table.create_item()
+	var track := _current()
+	if track.is_empty():
+		_frame_table.set_block_signals(false)
+		return
+	var entries: Array = []
+	var key_map: Dictionary = track.get("keys", {})
+	var origin := Cuts.key_origin(track)
+	for prop: String in _current_channels():
+		var keys: Array = key_map.get(prop, [])
+		for i in keys.size():
+			var at := origin + float(keys[i][0])
+			if _time_in_track(track, at):
+				entries.append([at, prop, i])
+	entries.sort_custom(func(a: Array, b: Array): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+	for entry: Array in entries:
+		var item := _frame_table.create_item(root)
+		var key: Array = key_map[entry[1]][entry[2]]
+		item.set_text(0, "%.3f" % entry[0])
+		item.set_text(1, _property_title(entry[1], track.kind))
+		item.set_text(2, str(key[1]))
+		item.set_text(3, String({"linear":"等速", "in":"加速", "out":"減速", "inout":"加速減速",
+			"step":"瞬時", "curve":"ベジェ"}.get(key[2] if key.size() > 2 else "linear", "")))
+		item.set_metadata(0, entry)
+		if channel == entry[1] and selected_key == entry[2]:
+			item.select(0)
+	_frame_table.set_block_signals(false)
+	_highlight_frame_rows()
+
+
+func _select_frame_row() -> void:
+	var item := _frame_table.get_selected()
+	if item == null:
+		return
+	_select_key_ref(_frame_ref(item), false)
+
+
+func _frame_ref(item: TreeItem) -> Array:
+	var entry: Array = item.get_metadata(0)
+	var track := _current()
+	return [track.id, entry[1], float(track.keys[entry[1]][entry[2]][0])]
+
+
+func _frame_table_click(event: InputEvent) -> void:
+	if not event is InputEventMouseButton or not event.pressed or event.button_index != MOUSE_BUTTON_LEFT \
+			or not event.is_command_or_control_pressed():
+		return
+	var item := _frame_table.get_item_at_position(event.position)
+	if item != null:
+		_frame_table.accept_event()
+		_select_key_ref(_frame_ref(item), true)
+
+
+func _highlight_frame_rows() -> void:
+	var root := _frame_table.get_root()
+	if root == null:
+		return
+	var item := root.get_first_child()
+	while item != null:
+		var highlight := Color("#675033") if _key_selection.has(_frame_ref(item)) else Color(0.0, 0.0, 0.0, 0.0)
+		for column in _frame_table.columns:
+			item.set_custom_bg_color(column, highlight)
+		item = item.get_next()
+
+
+func _current() -> Dictionary:
+	return shot.tracks[selected] if selected >= 0 and selected < shot.tracks.size() else {}
+
+
+func _rebuild() -> void:
+	_camera_key_field = null
+	_particle_collision.clear_panel()
+	_emission_inputs.clear()
+	_mask_notice = null
+	_mask_file_problem = ""
+	_mask_jump = null
+	_mask_inputs.clear()
+	_mask_base_field = null
+	_mask_key_field = null
+	_mask_key_picker = null
+	_region_notice = null
+	_region_jump = null
+	_region_inputs.clear()
+	for c in _fields.get_children():
+		_fields.remove_child(c)
+		c.queue_free()
+	if not shot.is_empty():
+		_build_audio_mix()
+	var track := _current()
+	if track.is_empty():
+		_length_field()
+		_sync_preview_bounds()
+		return
+	_label(Cuts.KINDS[track.kind] + "　" + track_title(track))
+	if track.kind == "camera":
+		_build_camera_path_controls()
+	if track.kind == Cuts.PARTICLE:
+		_particle_lifetime_controls(track)
+	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
+		_settings_open = not _settings_open
+		_rebuild())
+	if _settings_open:
+		_track_settings(track)
+	var names := {}
+	var schema: Dictionary = Cuts.channels_for(track)
+	if schema.is_empty():
+		channel = ""
+		selected_key = -1
+		_sync_preview_bounds()
+		return
+	if not schema.has(channel):
+		channel = schema.keys()[0]
+		selected_key = -1
+	for id: String in schema:
+		names[id] = _property_title(id, track.kind)
+	var channel_picker := _pick("項目", names, channel, func(id: String):
+		channel = id
+		selected_key = -1
+		_rebuild()
+		_timeline.queue_redraw())
+	if track.kind == "audio":
+		channel_picker.name = &"StoryAudioChannel"
+	elif track.kind == "caption":
+		channel_picker.name = &"StoryCaptionChannel"
+	# 古い帯では設定が省略される。実際に入力したときだけ帯に書き戻す。
+	var prop := channel
+	var base = _base_value(track, prop, schema[prop])
+	_value("キーがない場合の値", base, func(v: Variant):
+		if Cuts.MASK_CHANNELS.has(prop):
+			_set_mask_base(v, track, prop)
+		else:
+			var properties: Dictionary = track.get("properties", {})
+			properties[prop] = v
+			track.properties = properties
+			_changed("項目の基本値を変更"))
+	var keys: Array = track.get("keys", {}).get(channel, [])
+	var origin := Cuts.key_origin(track)
+	var available := {}
+	for i in keys.size():
+		var at := origin + float(keys[i][0])
+		if _time_in_track(track, at):
+			available[str(i)] = _caption_key_label(at, prop, keys[i][1]) if track.kind == "caption" \
+				else "%.2f 秒　%s" % [at, str(keys[i][1])]
+	if selected_key >= 0 and not available.has(str(selected_key)):
+		selected_key = -1
+	if available.size() < keys.size():
+		_label("帯の外のキーは端の動きを保つために残ります。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var key_picker := _pick("キー", available, str(selected_key), func(id: String):
+		selected_key = int(id)
+		seek(Cuts.key_origin(track) + float(keys[selected_key][0]))
+		_rebuild())
+	if Cuts.MASK_CHANNELS.has(prop):
+		_mask_key_picker = key_picker
+	elif track.kind == "caption":
+		key_picker.name = &"StoryCaptionKeyList"
+	_button(_fields, "再生位置にキーを足す", _insert_keys.bind([channel])).name = &"StoryAddChannelKey"
+	_button(_fields, "全項目にキーを足す", _insert_keys.bind(schema.keys()))
+	if selected_key >= 0 and selected_key < keys.size():
+		var key: Array = keys[selected_key]
+		var first := float(track.start) - origin
+		var last := float(track.end) - origin
+		if selected_key > 0:
+			first = maxf(first, float(keys[selected_key - 1][0]) + 0.01)
+		if selected_key + 1 < keys.size():
+			last = minf(last, float(keys[selected_key + 1][0]) - 0.01)
+		if first <= last:
+			_number("キーの時刻（秒）", float(key[0]) + origin, first + origin, last + origin, func(v: float):
+				var before := _edit_view()
+				var current_origin := Cuts.key_origin(track)
+				key[0] = clampf(v - current_origin, first, last)
+				seek(current_origin + float(key[0]))
+				_changed("キーの時刻を変更", before))
+		_value("キーの値", key[1], func(v: Variant):
+			key[1] = v
+			if track.kind == "caption":
+				key_picker.set_item_text(key_picker.selected, _caption_key_label(Cuts.key_origin(track) + float(key[0]), prop, v))
+			elif channel == "pan":
+				key_picker.set_item_text(key_picker.selected, "%.2f 秒　%+.1f" % [Cuts.key_origin(track) + float(key[0]), v])
+			elif channel in ["strength", "silhouette"]:
+				key_picker.set_item_text(key_picker.selected, "%.2f 秒　%.2f%%" % [Cuts.key_origin(track) + float(key[0]), v])
+			_changed("キーの値を変更"))
+		if not Cuts.is_discrete_channel(channel, base):
+			var ease := Ease.new()
+			_fields.add_child(ease)
+			for field: SpinBox in ease.find_children("*", "SpinBox", true, false):
+				_watch_spin_edit(field)
+			ease.set_segment(String(key[2]) if key.size() > 2 else "linear", key[3] if key.size() > 3 else [])
+			ease.edit_started.connect(_begin_edit_group)
+			ease.edit_finished.connect(_finish_edit_group)
+			ease.changed.connect(func(kind: String, handles: Array):
+				key.resize(4 if kind == "curve" else 3)
+				key[2] = kind
+				if kind == "curve":
+					key[3] = handles
+				_changed("キーの曲線を変更"))
+		_button(_fields, "このキーを消す", func():
+			var before := _edit_view()
+			keys.remove_at(selected_key)
+			selected_key = -1
+			_rebuild()
+			_changed("キーを削除", before))
+	_button(_fields, "このトラックを外す", func():
+		var before := _edit_view()
+		shot.tracks.remove_at(selected)
+		_update_kind_choice()
+		select_track(mini(selected, shot.tracks.size() - 1))
+		_changed("トラックを削除", before))
+	_sync_preview_bounds()
+
+
+# 長い本文や改行を含むキーでも、時刻と先頭の文字を一覧に収める。
+func _caption_key_label(at: float, prop: String, value: Variant) -> String:
+	var text := str(value)
+	if prop == "text" or prop == "speaker":
+		var first := text.get_slice("\n", 0)
+		text = first.left(14) + ("…" if text.length() > 14 or first != text else "")
+	elif prop == "reveal_speed":
+		text = "全文" if float(value) == 0.0 else "%s 文字/秒" % String.num(float(value), 1)
+	return "%.2f 秒　%s" % [at, text]
+
+
+func _insert_keys(props: Array) -> void:
+	var before := _edit_view()
+	var track := _current()
+	var schema: Dictionary = Cuts.channels_for(track)
+	var t := _key_time(track)
+	var key_map: Dictionary = track.get("keys", {})
+	for prop: String in props:
+		var keys: Array = key_map.get(prop, [])
+		var index := -1
+		for i in keys.size():
+			if is_equal_approx(float(keys[i][0]), t):
+				index = i
+				break
+		if index == -1:
+			var value = _base_value(track, prop, schema[prop])
+			var discrete := Cuts.is_discrete_channel(prop, value)
+			if not keys.is_empty():
+				if discrete:
+					var previous := Cuts.step_key(keys, t)
+					if not previous.is_empty():
+						value = previous[1]
+				else:
+					value = Cuts.Keyframes.sample(keys, t)
+					if value is Color:
+						value = "#" + value.to_html()
+			var key := [t, value, "step" if discrete else "linear"]
+			keys.append(key)
+			keys.sort_custom(func(a: Array, b: Array): return a[0] < b[0])
+			key_map[prop] = keys
+			track.keys = key_map
+			index = keys.find(key)
+		if prop == channel:
+			selected_key = index
+	_rebuild()
+	_changed("キーを追加", before)
+
+
+func _length_field() -> void:
+	_label("演出の長さ")
+	var field := SpinBox.new()
+	field.min_value = 0.1
+	field.max_value = 600.0
+	field.step = 0.01
+	field.value = shot.duration
+	_fields.add_child(field)
+	field.value_changed.connect(_set_shot_duration.bind(field))
+	_watch_spin_edit(field)
+
+
+# 帯や目印の終端を残せる長さにそろえ、入力欄にもその長さを戻す。
+func _set_shot_duration(value: float, field: SpinBox) -> void:
+	var required := 0.1
+	for track: Dictionary in shot.tracks:
+		required = maxf(required, float(track.end))
+	for marker: Dictionary in _markers():
+		required = maxf(required, float(marker.time))
+	shot.duration = maxf(required, value)
+	field.set_value_no_signal(shot.duration)
+	_refresh_markers()
+	_changed("演出の長さを変更")
+
+
+func _track_settings(track: Dictionary) -> void:
+	_length_field()
+	_text("トラック名", String(track.get("title", "" if track.kind == Cuts.COMPOSITION else track.id)), func(v: String):
+		track.title = v
+		_changed("トラック名を変更"))
+	var limits := _track_timing_limits(track)
+	var fields := {}
+	var step := 0.001 if track.has("split_group") else 0.01
+	fields.start = _number("開始（秒）", track.start, limits.start_min, limits.start_max, func(v: float):
+		_set_track_edge(track, "start", v, fields), step)
+	fields.end = _number("終了（秒）", track.end, limits.end_min, limits.end_max, func(v: float):
+		_set_track_edge(track, "end", v, fields), step)
+	fields.start.name = &"StoryTrackStart"
+	fields.end.name = &"StoryTrackEnd"
+	if track.has("split_group"):
+		_label("分割した帯は、同じ元の帯から分けた区間と重ならない位置に置けます。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if track.kind in ["background", "portrait", "audio"]:
+		_text("素材ファイル", String(track.get("source", "")), func(v: String):
+			track.source = v
+			_changed("素材ファイルを変更"))
+		_button(_fields, "素材を選ぶ…", _choose_asset.bind(track))
+	if track.kind == "audio":
+		_source_offset_field(track, "元の音の何秒から使うか", &"StoryAudioSourceIn")
+		_audio_group_picker(track)
+		_label("PCM 8/16ビット WAV は帯に波形を表示します。OGG・MP3 は再生できます。")
+	if track.kind == "portrait":
+		_portrait_frame_settings(track)
+	elif track.kind == Cuts.REGION_GRAYSCALE:
+		_grayscale_settings(track)
+	elif REGION_EFFECTS.has(track.kind):
+		_region_effect_settings(track)
+	elif track.kind == Cuts.PARTICLE:
+		_layer_blend_setting(track, Cuts.PARTICLE_BLENDS)
+		_particle_settings(track.emitter)
+	elif track.kind == Cuts.CAMERA_SHAKE:
+		_camera_shake_settings(track)
+	elif track.kind == Cuts.COMPOSITION:
+		_composition_settings(track)
+	if track.kind == "portrait" or track.kind == Cuts.COMPOSITION:
+		_layer_blend_setting(track, Cuts.LAYER_BLENDS)
+		_mask_settings(track)
+	if track.kind == "caption":
+		var hint := _label("位置は舞台の左上が起点です。行幅0は手動改行のみ、文字送り0は全文表示です。")
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+# 合成できる種類に合わせて、同じ設定欄に選択肢を並べる。
+func _layer_blend_setting(track: Dictionary, modes: Dictionary) -> void:
+	var blend := _pick("合成方法", modes, track.get("blend", "normal"), _set_layer_blend.bind(track))
+	blend.name = "StoryLayerBlend"
+	blend.tooltip_text = "下に描いた絵と色を重ねる方法です。透明部分には元の色が出ます。"
+
+
+# 通常へ戻したときは、従来と同じく合成の指定を省く。
+func _set_layer_blend(mode: String, track: Dictionary) -> void:
+	if mode == track.get("blend", "normal"):
+		return
+	if mode == "normal":
+		track.erase("blend")
+	else:
+		track.blend = mode
+	_changed("合成方法を変更")
+
+
+# 揺れの入力欄は区間の下に置き、既存のカメラのキーを編集せず重ねる。
+func _camera_shake_settings(track: Dictionary) -> void:
+	var settings: Dictionary = track.get("shake", {})
+	for field_name: String in Cuts.Shake.FIELDS:
+		var spec: Array = Cuts.Shake.FIELDS[field_name]
+		var field := _number(spec[0], settings.get(field_name, Cuts.Shake.DEFAULTS[field_name]), spec[1], spec[2],
+			_set_camera_shake.bind(track, field_name), spec[3])
+		field.name = "StoryShake" + field_name.capitalize()
+	_label("同じ時刻の揺れは足し合わせます。字幕と操作欄の位置は変わりません。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+func _set_camera_shake(value: float, track: Dictionary, field_name: String) -> void:
+	var settings: Dictionary = track.get("shake", {})
+	settings[field_name] = value
+	track.shake = settings
+	_changed("カメラの揺れを変更")
+
+
+# 選んだ帯の種類に関係なく、その場面の全音声の設定を開く。
+func _build_audio_mix() -> void:
+	var open := _button(_fields, ("▾" if _audio_mix_open else "▸") + " 演出の音量", func():
+		_audio_mix_open = not _audio_mix_open
+		_rebuild())
+	open.name = "StoryAudioMix"
+	if not _audio_mix_open:
+		return
+	_label("再生する場面全体に適用します。入れ子の音も含みます。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var values: Dictionary = shot.get("audio_mix", {})
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 12)
+	_fields.add_child(grid)
+	for id: String in Cuts.AUDIO_MIX_FIELDS:
+		var label := Label.new()
+		label.text = Cuts.AUDIO_GROUPS.get(id, "台詞が鳴る間の音楽")
+		grid.add_child(label)
+		var field := _number_input(float(values.get(id, 100.0)), 0.0, 100.0, _set_audio_mix.bind(id), 1.0)
+		field.name = "StoryAudioMix_" + id
+		field.suffix = "%"
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(field)
+
+
+# 既定の100%へ戻した欄は省略し、以前の作品と同じ値にする。
+func _set_audio_mix(value: float, id: String) -> void:
+	var values: Dictionary = shot.get("audio_mix", {}).duplicate()
+	if float(values.get(id, 100.0)) == value:
+		return
+	if value == 100.0:
+		values.erase(id)
+	else:
+		values[id] = value
+	if values.is_empty():
+		shot.erase("audio_mix")
+	else:
+		shot.audio_mix = values
+	_changed("演出の音量を変更")
+
+
+# 未分類の帯は既存の音量だけで再生する。
+func _audio_group_picker(track: Dictionary) -> void:
+	var labels := {"": "未分類"}
+	labels.merge(Cuts.AUDIO_GROUPS)
+	var picker := _pick("音の区分", labels, String(track.get("audio_group", "")), func(id: String):
+		if String(track.get("audio_group", "")) == id:
+			return
+		if id.is_empty():
+			track.erase("audio_group")
+		else:
+			track.audio_group = id
+		_changed("音の区分を変更"))
+	picker.name = "StoryAudioGroup"
+	var ids := labels.keys()
+	for i: int in ids.size():
+		picker.set_item_metadata(i, ids[i])
+
+
+# 分割した帯は同じグループの前後だけで制限し、残している範囲外のキーは長さに含めない。
+func _track_timing_limits(track: Dictionary) -> Dictionary:
+	var earliest := 0.0
+	var latest := float(shot.duration)
+	var required := TRACK_MIN_LENGTH
+	var group: String = track.get("split_group", "")
+	if not group.is_empty():
+		required = minf(required, float(track.end) - float(track.start))
+		for sibling: Dictionary in shot.tracks:
+			if sibling.id == track.id or sibling.get("split_group", "") != group:
+				continue
+			if float(sibling.end) <= float(track.start):
+				earliest = maxf(earliest, float(sibling.end))
+			elif float(sibling.start) >= float(track.end):
+				latest = minf(latest, float(sibling.start))
+	else:
+		for keys: Array in track.get("keys", {}).values():
+			if not keys.is_empty():
+				required = maxf(required, float(keys.back()[0]))
+	return {"start_min": earliest, "start_max": float(track.end) - required,
+		"end_min": float(track.start) + required, "end_max": latest}
+
+
+# 端を縮めても補間用の元の時刻を残し、もう一方の入力欄には新しい範囲を反映する。
+func _set_track_edge(track: Dictionary, edge: String, value: float, fields: Dictionary) -> void:
+	var limits := _track_timing_limits(track)
+	var old_start := float(track.start)
+	var old_horizon := float(track.end) - Cuts.key_origin(track)
+	var position := clampf(value, limits.start_min, limits.start_max) if edge == "start" \
+		else clampf(value, limits.end_min, limits.end_max)
+	if position == float(track[edge]):
+		return
+	track[edge] = position
+	if edge == "start":
+		if track.has("key_start"):
+			track.key_start = float(track.key_start) + (position - old_start)
+		track.erase("source_clock")
+	if track.has("key_duration"):
+		track.key_duration = maxf(float(track.key_duration), maxf(old_horizon, float(track.end) - Cuts.key_origin(track)))
+	limits = _track_timing_limits(track)
+	fields.start.min_value = limits.start_min
+	fields.start.max_value = limits.start_max
+	fields.start.set_value_no_signal(track.start)
+	fields.end.min_value = limits.end_min
+	fields.end.max_value = limits.end_max
+	fields.end.set_value_no_signal(track.end)
+	if track.has("split_group"):
+		_rebuild()
+	_changed("トラックの開始を変更" if edge == "start" else "トラックの終了を変更")
+
+
+# 粒子の設定を名前で探し、独立した設定として現在の帯に複製する。
+class EmitterPresetWindow extends Window:
+	signal apply_requested(preset: Dictionary)
+
+	var track: Dictionary
+	var _entries: Array[Dictionary] = []
+	var _examples := ParticlePresets.examples()
+	var _source: TabBar
+	var _purpose: OptionButton
+	var _search: LineEdit
+	var _name_input: LineEdit
+	var _list: ItemList
+	var _preview: ParticlePreview
+	var _last_preview := {}
+	var _apply: Button
+	var _export: Button
+	var _copy: Button
+	var _status: Label
+
+	func _ready() -> void:
+		name = &"ParticlePresetWindow"
+		title = "粒子のプリセット"
+		min_size = Vector2i(844, 472)
+		size = min_size
+		transient = true
+		exclusive = true
+		close_requested.connect(queue_free)
+
+		var margin := MarginContainer.new()
+		margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		for side: String in ["left", "right", "top", "bottom"]:
+			margin.add_theme_constant_override("margin_" + side, 12)
+		add_child(margin)
+		var layout := VBoxContainer.new()
+		margin.add_child(layout)
+
+		_source = TabBar.new()
+		_source.name = &"ParticlePresetSource"
+		_source.add_tab("保存した設定")
+		_source.add_tab("見本")
+		_source.tab_changed.connect(_change_source)
+		layout.add_child(_source)
+		var browser := HBoxContainer.new()
+		browser.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		layout.add_child(browser)
+		var column := VBoxContainer.new()
+		column.custom_minimum_size.x = 290.0
+		column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		browser.add_child(column)
+		_purpose = OptionButton.new()
+		_purpose.name = &"ParticlePresetPurpose"
+		_purpose.item_selected.connect(func(_item: int): _filter(_search.text))
+		column.add_child(_purpose)
+		_search = LineEdit.new()
+		_search.name = &"ParticlePresetSearch"
+		_search.placeholder_text = "名前で検索"
+		_search.text_changed.connect(_filter)
+		column.add_child(_search)
+		_list = ItemList.new()
+		_list.name = &"ParticlePresetList"
+		_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_list.tooltip_text = "選ぶと右に下見が出ます。ダブルクリックで適用します。"
+		_list.item_selected.connect(func(_index: int): _show_selection())
+		_list.item_activated.connect(func(_index: int): _request_apply())
+		column.add_child(_list)
+		_preview = ParticlePreview.new()
+		_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_preview.size_flags_stretch_ratio = 1.45
+		browser.add_child(_preview)
+
+		var actions := HBoxContainer.new()
+		layout.add_child(actions)
+		_apply = _add_button(actions, &"ParticlePresetApply", "選んだ設定を適用", _request_apply)
+		_add_button(actions, &"ParticlePresetImport", "読み込む…", _choose_file.bind(false))
+		_export = _add_button(actions, &"ParticlePresetExport", "書き出す…", _choose_file.bind(true))
+		_copy = _add_button(actions, &"ParticlePresetCopyExample", "保存した設定に追加", _copy_example)
+		_copy.tooltip_text = "見本を個人用に保存すると、技の粒子にも選べます。"
+		_add_button(actions, &"ParticlePresetClose", "閉じる", queue_free)
+
+		var capture := HBoxContainer.new()
+		layout.add_child(capture)
+		_name_input = LineEdit.new()
+		_name_input.name = &"ParticlePresetName"
+		_name_input.placeholder_text = "現在の設定の保存名"
+		_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_name_input.text_submitted.connect(func(_text: String): _capture_preset())
+		capture.add_child(_name_input)
+		_add_button(capture, &"ParticlePresetSave", "名前を付けて保存", _capture_preset)
+
+		_status = Label.new()
+		_status.name = &"ParticlePresetStatus"
+		_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		layout.add_child(_status)
+		_set_purposes()
+		_reload()
+
+	# 小窓の操作と状態通知を、同じボタンの名前で辿れるようにする。
+	func _add_button(parent: HBoxContainer, id: StringName, label: String, action: Callable) -> Button:
+		var button := Button.new()
+		button.name = id
+		button.text = label
+		button.pressed.connect(action)
+		parent.add_child(button)
+		return button
+
+	func feedback(value: String) -> void:
+		_status.text = value
+
+	# 保存や読み込みのあとにも、入力中の文字に合わせた一覧を作る。
+	func _reload() -> void:
+		var library := ParticlePresets.library()
+		_entries.assign(library.presets)
+		_filter(_search.text)
+		feedback("壊れたファイルか同名の設定を %d 件除きました。" % library.ignored if library.ignored > 0 else "")
+
+	# 用途は両方の一覧に使う。以前保存した用途のない設定は未分類に置く。
+	func _set_purposes() -> void:
+		_purpose.clear()
+		var labels := {"": "すべての用途"}
+		labels.merge(ParticlePresets.PURPOSES)
+		if _source.current_tab == 0:
+			labels["other"] = "未分類"
+		for id: String in labels:
+			_purpose.add_item(labels[id])
+			_purpose.set_item_metadata(_purpose.item_count - 1, id)
+		_purpose.select(0)
+
+	func _change_source(_tab: int) -> void:
+		_search.clear()
+		_set_purposes()
+		_filter(_search.text)
+
+	func _filter(query: String) -> void:
+		var prior := _chosen()
+		var purpose: String = _purpose.get_selected_metadata()
+		var entries: Array[Dictionary] = _entries if _source.current_tab == 0 else _examples
+		_list.clear()
+		var selected_index := 0
+		for preset: Dictionary in ParticlePresets.search(entries, query):
+			if not purpose.is_empty() and purpose != ParticlePresets.purpose_of(preset):
+				continue
+			_list.add_item(preset.name)
+			_list.set_item_metadata(_list.item_count - 1, preset)
+			if preset == prior:
+				selected_index = _list.item_count - 1
+		if _list.item_count > 0:
+			_list.select(selected_index)
+		_show_selection()
+
+	func _show_selection() -> void:
+		var selected := _chosen()
+		_apply.disabled = selected.is_empty()
+		_export.disabled = selected.is_empty()
+		_copy.visible = _source.current_tab == 1
+		_copy.disabled = selected.is_empty()
+		if selected != _last_preview:
+			_last_preview = selected
+			_preview.select_preset(selected)
+
+	func _copy_example() -> void:
+		var preset := _chosen()
+		if _source.current_tab == 1 and not preset.is_empty():
+			_save_preset(preset, "見本を保存した設定に追加しました。")
+
+	func _chosen() -> Dictionary:
+		var selected_items := _list.get_selected_items()
+		return {} if selected_items.is_empty() else _list.get_item_metadata(selected_items[0])
+
+	func _request_apply() -> void:
+		var preset := _chosen()
+		if not preset.is_empty():
+			apply_requested.emit(preset)
+
+	# 名前を付けて、今の発生と見た目を一覧へ保存する。
+	func _capture_preset() -> void:
+		var result := ParticlePresets.capture(_name_input.text, track)
+		if not result.problem.is_empty():
+			feedback(result.problem)
+			return
+		_save_preset(result.preset, "プリセットを保存しました。")
+
+	func _save_preset(preset: Dictionary, success: String) -> void:
+		var problem := ParticlePresets.save_new(ParticlePresets.DIRECTORY, preset)
+		if not problem.is_empty():
+			feedback(problem)
+			return
+		_source.current_tab = 0
+		_search.clear()
+		_set_purposes()
+		_reload()
+		for i in _list.item_count:
+			if _list.get_item_text(i) == preset.name:
+				_list.select(i)
+				_list.ensure_current_is_visible()
+				_show_selection()
+				break
+		feedback(success if _status.text.is_empty() else success + " " + _status.text)
+
+	# プリセット一件をファイルとして受け渡し、他の環境の設定も一覧に足す。
+	func _choose_file(exporting: bool) -> void:
+		var preset := _chosen()
+		if exporting and preset.is_empty():
+			return
+		var chooser := FileDialog.new()
+		chooser.name = &"ParticlePresetFile"
+		chooser.title = "粒子プリセットを書き出す" if exporting else "粒子プリセットを読み込む"
+		chooser.access = FileDialog.ACCESS_FILESYSTEM
+		chooser.file_mode = FileDialog.FILE_MODE_SAVE_FILE if exporting else FileDialog.FILE_MODE_OPEN_FILE
+		chooser.add_filter("*.json", "粒子プリセット")
+		if exporting:
+			chooser.current_file = "粒子プリセット.json"
+		chooser.canceled.connect(chooser.queue_free)
+		chooser.file_selected.connect(func(path: String):
+			if exporting:
+				var problem := ParticlePresets.write_file(path, preset)
+				feedback("プリセットを書き出しました。" if problem.is_empty() else problem)
+			else:
+				var result := ParticlePresets.read_file(path)
+				if result.problem.is_empty():
+					_save_preset(result.preset, "プリセットを読み込みました。")
+				else:
+					feedback(result.problem)
+			chooser.queue_free())
+		add_child(chooser)
+		chooser.popup_centered_ratio(0.65)
+
+
+# 適用後は既存の履歴から丸ごと戻せるよう、帯の編集を一回だけ確定する。
+func _apply_particle_preset(preset: Dictionary, dialog: EmitterPresetWindow) -> void:
+	var track := _current()
+	if not is_same(track, dialog.track):
+		dialog.feedback("粒子の帯を選び直し、プリセットを開いてください。")
+		return
+	var result := ParticlePresets.build_track(preset, track)
+	if not result.problem.is_empty():
+		dialog.feedback(result.problem)
+		return
+	var before := _edit_view()
+	track.clear()
+	track.merge(result.track, true)
+	_rebuild()
+	_changed("粒子のプリセットを適用", before)
+	dialog.queue_free()
+
+
+func _open_particle_presets() -> void:
+	_finish_current_gesture()
+	pause()
+	var dialog := EmitterPresetWindow.new()
+	dialog.track = _current()
+	dialog.apply_requested.connect(_apply_particle_preset.bind(dialog))
+	add_child(dialog)
+	dialog.popup_centered()
+
+
+# 0〜100%は一粒の生まれた瞬間から消えるまで。一覧の選択や下見は作品に保存しない。
+class ParticleLifetimeEditor extends VBoxContainer:
+	var workbench
+	var track: Dictionary
+	var _channel := "size"
+	var _selected := -1
+	var _progress: HSlider
+	var _births: OptionButton
+	var _keys: OptionButton
+	var _key_time: SpinBox
+	var _value: SpinBox
+	var _color: ColorPickerButton
+	var _remove: Button
+	var _add: Button
+	var _ease
+	var _preview
+	var _preview_pose: Dictionary
+	var _guard := false
+
+	func _ready() -> void:
+		name = &"ParticleLifetimeEditor"
+		var birth_row := HBoxContainer.new()
+		add_child(birth_row)
+		workbench._button(birth_row, "このコマの粒", _refresh_births).name = &"ParticleLifetimeRefreshBirths"
+		_births = OptionButton.new()
+		_births.name = &"ParticleLifetimeBirth"
+		_births.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_births.item_selected.connect(func(i: int): _progress.value = float(_births.get_item_metadata(i)))
+		birth_row.add_child(_births)
+		_progress = HSlider.new()
+		_progress.name = &"ParticleLifetimeAge"
+		_progress.max_value = 100.0
+		_progress.step = 0.1
+		_progress.tooltip_text = "粒の下見。0%は生まれた瞬間、100%は消える直前です。"
+		add_child(_progress)
+		_preview = ParticleLifetimePreview.new()
+		add_child(_preview)
+		_progress.value_changed.connect(_refresh_preview)
+		var aspect: SpinBox = workbench._number_input(track.emitter.get("aspect", 1.0),
+			Cuts.PARTICLE_ASPECT_MIN, 1.0, _set_aspect, 0.01)
+		aspect.name = &"ParticleLifetimeAspect"
+		aspect.tooltip_text = "粒の高さ÷幅。1では円、1より小さくすると細長くなり、回転が見えます。"
+		_add_row("縦横比", aspect)
+		var channel := OptionButton.new()
+		channel.name = &"ParticleLifetimeChannel"
+		_add_row("曲線", channel)
+		for id: String in Cuts.PARTICLE_LIFETIME_CHANNELS:
+			channel.add_item(Cuts.PARTICLE_LIFETIME_CHANNELS[id][0])
+			channel.set_item_metadata(channel.item_count - 1, id)
+		channel.item_selected.connect(func(i: int):
+			_channel = channel.get_item_metadata(i)
+			_selected = -1
+			_sync_lane())
+		var key_row := HBoxContainer.new()
+		add_child(key_row)
+		_keys = OptionButton.new()
+		_keys.name = &"ParticleLifetimeKeys"
+		_keys.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_keys.item_selected.connect(_pick_key)
+		key_row.add_child(_keys)
+		_add = workbench._button(key_row, "キーを足す", _add_key)
+		_add.name = &"ParticleLifetimeAdd"
+		_remove = workbench._button(key_row, "削除", _remove_key)
+		_remove.name = &"ParticleLifetimeRemove"
+		_key_time = workbench._number_input(0.0, 0.0, 100.0, _move_key, 0.1)
+		_key_time.name = &"ParticleLifetimeKeyTime"
+		_key_time.suffix = "%"
+		_add_row("キーの時刻", _key_time)
+		var value_row := HBoxContainer.new()
+		add_child(value_row)
+		var title := Label.new()
+		title.text = "キーの値"
+		value_row.add_child(title)
+		_value = workbench._number_input(0.0, 0.0, 400.0, _set_number, 0.1)
+		_value.name = &"ParticleLifetimeNumberValue"
+		_value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		value_row.add_child(_value)
+		_color = ColorPickerButton.new()
+		_color.name = &"ParticleLifetimeColorValue"
+		_color.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_color.color_changed.connect(_set_color)
+		value_row.add_child(_color)
+		_ease = Ease.new()
+		_ease.name = &"ParticleLifetimeEase"
+		_ease.hide()
+		add_child(_ease)
+		_ease.edit_started.connect(workbench._begin_edit_group)
+		_ease.edit_finished.connect(workbench._finish_edit_group)
+		_ease.changed.connect(_set_ease)
+		_refresh_births()
+		_sync_lane()
+
+	# 長い説明は欄に置かず、名前と設定が同じ行に収まるようにする。
+	func _add_row(caption: String, field: Control) -> void:
+		var row := HBoxContainer.new()
+		add_child(row)
+		var label := Label.new()
+		label.text = caption
+		row.add_child(label)
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(field)
+
+	# 帯自体のキーとは分けて、粒の経過割合だけを並べる。
+	func _lane() -> Array:
+		return track.emitter.get("lifetime_curves", {}).get(_channel, [])
+
+	func _sync_lane() -> void:
+		_guard = true
+		var spec: Array = Cuts.PARTICLE_LIFETIME_CHANNELS[_channel]
+		var keys := _lane()
+		_keys.clear()
+		for key: Array in keys:
+			_keys.add_item("%.1f%%" % (float(key[0]) * 100.0))
+		if keys.is_empty():
+			_keys.add_item("キーなし")
+		_keys.disabled = keys.is_empty()
+		_selected = clampi(_selected, 0, keys.size() - 1) if not keys.is_empty() else -1
+		_keys.select(maxi(_selected, 0))
+		_remove.disabled = _selected < 0
+		_key_time.editable = _selected >= 0
+		_value.editable = _selected >= 0
+		_color.disabled = _selected < 0
+		_color.visible = _channel == "color"
+		_value.visible = not _color.visible
+		_value.min_value = spec[1]
+		_value.max_value = spec[2]
+		_value.suffix = spec[4]
+		var key: Array = keys[_selected] if _selected >= 0 else [0.0, spec[3]]
+		_key_time.set_value_no_signal(float(key[0]) * 100.0)
+		if _color.visible:
+			_color.color = Color(key[1])
+		else:
+			_value.set_value_no_signal(float(key[1]))
+		_ease.visible = _selected >= 0 and _selected + 1 < keys.size()
+		if _ease.visible:
+			_ease.set_segment(key[2] if key.size() >= 3 else "linear", key[3] if key.size() >= 4 else null)
+		_add.disabled = keys.size() >= Cuts.PARTICLE_LIFETIME_MAX_KEYS
+		_guard = false
+		_refresh_preview()
+
+	func _pick_key(index: int) -> void:
+		_selected = index
+		_progress.value = float(_lane()[index][0]) * 100.0
+		_sync_lane()
+
+	func _add_key() -> void:
+		var at := _progress.value * 0.01
+		var keys := _lane()
+		if keys.size() >= Cuts.PARTICLE_LIFETIME_MAX_KEYS:
+			return
+		for index in keys.size():
+			if is_equal_approx(float(keys[index][0]), at):
+				_pick_key(index)
+				return
+		var look := Cuts.particle_lifetime_look(track.emitter, at)
+		var defaults := {"size": look.x * 100.0, "color": "#" + Cuts.particle_lifetime_tint(track.emitter, at).to_html(),
+			"opacity": look.y * 100.0, "rotation": look.z}
+		var key := [at, defaults[_channel], "linear"]
+		keys.append(key)
+		keys.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+		var curves: Dictionary = track.emitter.get("lifetime_curves", {})
+		curves[_channel] = keys
+		track.emitter.lifetime_curves = curves
+		_selected = keys.find(key)
+		_commit()
+		_sync_lane()
+
+	func _remove_key() -> void:
+		var keys := _lane()
+		keys.remove_at(_selected)
+		if keys.is_empty():
+			track.emitter.lifetime_curves.erase(_channel)
+			if track.emitter.lifetime_curves.is_empty():
+				track.emitter.erase("lifetime_curves")
+		_commit()
+		_sync_lane()
+
+	func _move_key(value: float) -> void:
+		if _guard or _selected < 0:
+			return
+		var keys := _lane()
+		var key: Array = keys[_selected]
+		var at := value * 0.01
+		for other: Array in keys:
+			if not is_same(key, other) and is_equal_approx(float(other[0]), at):
+				_key_time.set_value_no_signal(float(key[0]) * 100.0)
+				return
+		key[0] = at
+		keys.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+		_selected = keys.find(key)
+		_progress.value = value
+		_commit()
+		_sync_lane()
+
+	func _set_number(value: float) -> void:
+		if not _guard and _selected >= 0:
+			_lane()[_selected][1] = value
+			_commit()
+
+	func _set_color(value: Color) -> void:
+		if not _guard and _selected >= 0:
+			_lane()[_selected][1] = "#" + value.to_html()
+			_commit()
+
+	func _set_aspect(value: float) -> void:
+		if value == 1.0:
+			track.emitter.erase("aspect")
+		else:
+			track.emitter.aspect = value
+		_commit()
+
+	func _set_ease(kind: String, handles: Array) -> void:
+		if _guard or _selected < 0:
+			return
+		var key: Array = _lane()[_selected]
+		key.resize(4 if kind == "curve" else 3)
+		key[2] = kind
+		if kind == "curve":
+			key[3] = handles.duplicate()
+		_commit()
+
+	func _commit() -> void:
+		workbench._changed("粒の寿命の曲線を変更")
+		_refresh_preview()
+
+	# メニューから今のコマに実在する粒を選び、その粒の経過割合を下見に写す。
+	func _refresh_births() -> void:
+		_births.clear()
+		_preview_pose = Cuts.CHANNELS.particle.duplicate()
+		_preview_pose.merge(track.get("properties", {}), true)
+		if _preview_pose.color is String:
+			_preview_pose.color = Color(_preview_pose.color)
+		for frame: Dictionary in Cuts.sample(workbench.shot, workbench.time).particles:
+			if frame.id != track.id:
+				continue
+			_preview_pose = frame.pose
+			var ages: Array[float] = []
+			Cuts.particle_points(frame, null, ages)
+			for age: float in ages:
+				_births.add_item("粒 %d　%.1f%%" % [_births.item_count + 1, age * 100.0])
+				_births.set_item_metadata(_births.item_count - 1, age * 100.0)
+			break
+		_births.disabled = _births.item_count == 0
+		if _births.disabled:
+			_births.add_item("表示中の粒なし")
+		_births.select(-1 if not _births.disabled else 0)
+		if not _births.disabled:
+			_births.text = "粒を選ぶ…"
+		_refresh_preview()
+
+	func _refresh_preview(_value_ignored := 0.0) -> void:
+		var at := _progress.value * 0.01
+		var look := Cuts.particle_lifetime_look(track.emitter, at)
+		var tint: Color = _preview_pose.color * Cuts.particle_lifetime_tint(track.emitter, at)
+		tint.a *= look.y * clampf(float(_preview_pose.opacity), 0.0, 1.0)
+		_preview.show_particle(look, tint, float(_preview_pose.size), _progress.value, track.emitter,
+			workbench._canvas._sprite_bank)
+		if _ease.visible:
+			var keys := _lane()
+			var earlier := float(keys[_selected][0])
+			var later := float(keys[_selected + 1][0])
+			_ease.set_progress((at - earlier) / (later - earlier))
+
+
+# 本番と同じ色と形を、舞台のカメラから独立した小さな枠で確認する。
+class ParticleLifetimePreview extends Control:
+	var _look := Vector4.ZERO
+	var _tint := Color.TRANSPARENT
+	var _diameter := 0.0
+	var _age := 0.0
+	var _texture: GradientTexture2D
+	var _emitter := {}
+	var _sprite := {}
+	var _art := {}
+
+	func _ready() -> void:
+		custom_minimum_size.y = 116
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_texture = Canvas._make_particle_texture()
+
+	func show_particle(look: Vector4, tint: Color, diameter: float, age: float, emitter: Dictionary,
+			bank: Canvas.ParticleSpriteBank) -> void:
+		var raw: Dictionary = emitter.get("sprite", {})
+		if not is_same(_sprite, raw):
+			_sprite = raw
+			_art = {}
+			if not raw.is_empty() and Cuts.ParticleSprites.validate(raw).is_empty():
+				_art = bank.fetch(raw, Cuts.ParticleSprites.image_key(raw))
+		_emitter = emitter
+		_look = look
+		_tint = tint
+		_diameter = clampf(diameter * 0.25, 6.0, 27.0) * look.x
+		_age = age
+		queue_redraw()
+
+	func _draw() -> void:
+		var bounds := Rect2(Vector2.ZERO, size)
+		draw_rect(bounds, Color("#253443"))
+		if _diameter > 0.0 and _tint.a > 0.0:
+			var dimensions := Vector2(1.0, _look.w) * _diameter
+			if _sprite.is_empty():
+				Canvas.paint_lifetime_particle(self, _texture, size * 0.5, dimensions, _look.z, _tint, bounds)
+			elif not _art.is_empty() and not _art.textures.is_empty():
+				Canvas.paint_sprite_particle(self, _art, _emitter, _age * 0.01, size * 0.5,
+					dimensions, _look.z, _tint, bounds)
+		draw_string(get_theme_default_font(), Vector2(8, 18), "粒の下見 %.1f%%" % _age, 0, -1, 14, Color.WHITE)
+
+
+
+# 素材と時間を閉じても、一粒の曲線をすぐに開ける。
+func _particle_lifetime_controls(track: Dictionary) -> void:
+	var toggle := _button(_fields, ("▾" if _lifetime_open else "▸") + " 粒の寿命の曲線", func():
+		_lifetime_open = not _lifetime_open
+		_rebuild())
+	toggle.name = &"ParticleLifetimeOpen"
+	toggle.tooltip_text = "帯のキーとは別に、一粒の寿命に沿う大きさ・色・不透明度・回転を編集します。"
+	if _lifetime_open:
+		var editor := ParticleLifetimeEditor.new()
+		editor.workbench = self
+		editor.track = track
+		_fields.add_child(editor)
+
+
+# 粒の発生や飛び方は、時刻ごとの色や発生位置とは別の欄に置く。
+func _particle_settings(emitter: Dictionary) -> void:
+	_button(_fields, "粒子のプリセット…", _open_particle_presets).name = &"ParticlePresets"
+	_emission_settings(emitter)
+	_particle_sprite_settings(emitter)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	_fields.add_child(grid)
+	for id: String in Cuts.EMITTER_FIELDS:
+		var spec: Array = Cuts.EMITTER_FIELDS[id]
+		var label := Label.new()
+		label.text = spec[0]
+		grid.add_child(label)
+		var field := SpinBox.new()
+		field.name = "ParticleEmitter_" + id
+		field.min_value = spec[1]
+		field.max_value = spec[2]
+		field.step = spec[3]
+		field.value = emitter.get(id, Cuts.EMITTER_DEFAULT[id])
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		field.value_changed.connect(_set_emitter.bind(emitter, id))
+		_watch_spin_edit(field)
+		grid.add_child(field)
+	var bursts := preload("cutscene_particle_burst_editor.gd").new()
+	_fields.add_child(bursts)
+	bursts.build(emitter, maxi(0, roundi((time - Cuts.key_origin(_current())) * Cuts.Bursts.FPS)))
+	bursts.edited.connect(_changed.bind("粒子の一斉発生を変更"))
+	var collision_fields := VBoxContainer.new()
+	_fields.add_child(collision_fields)
+	_particle_collision.build(collision_fields, emitter)
+	for field: SpinBox in collision_fields.find_children("*", "SpinBox", true, false):
+		_watch_spin_edit(field)
+
+
+# 発生元の形を編集する。点を選ぶと従来の発生元に戻る。
+func _emission_settings(emitter: Dictionary) -> void:
+	var shape: Dictionary = emitter.get("emission", {})
+	var pick := _pick("粒が出る範囲", Cuts.Emission.KINDS, shape.get("kind", "point"),
+		_pick_emission_shape.bind(emitter))
+	pick.name = &"StoryEmissionShape"
+	if shape.is_empty():
+		return
+	var grid := GridContainer.new()
+	grid.columns = 2
+	_fields.add_child(grid)
+	var dimensions := {"width": "幅（px）", "height": "高さ（px）", "rotation": "角度（°）"}
+	if shape.kind == "line":
+		dimensions.erase("height")
+	for field: String in dimensions:
+		var angle := field == "rotation"
+		var value := _particle_sprite_number(grid, dimensions[field], shape[field],
+			-Cuts.Emission.ANGLE_LIMIT if angle else Cuts.Emission.MIN_SIDE,
+			Cuts.Emission.ANGLE_LIMIT if angle else Cuts.Emission.MAX_SIDE, 0.1,
+			_set_emission_value.bind(shape, field))
+		value.name = "StoryEmission" + field.capitalize()
+		_emission_inputs[field] = value
+	if shape.kind != "line":
+		_pick("出す場所", {"area": "面の中", "edge": "輪郭だけ"}, "area" if shape.fill else "edge", func(id: String):
+			shape.fill = id == "area"
+			_changed("粒が出る場所を変更")).name = &"StoryEmissionFill"
+	var guide := CheckButton.new()
+	guide.name = &"StoryEmissionShowGuide"
+	guide.text = "下見に発生範囲を表示"
+	guide.tooltip_text = "中心と幅・高さ・角度の目印をドラッグできます。位置にキーがあると今の時刻を直します。"
+	guide.button_pressed = _show_emission_guide
+	guide.toggled.connect(func(enabled: bool):
+		_show_emission_guide = enabled
+		_sync_preview_bounds())
+	_fields.add_child(guide)
+
+
+func _pick_emission_shape(kind: String, emitter: Dictionary) -> void:
+	var before := _edit_view()
+	if kind == "point":
+		emitter.erase("emission")
+	else:
+		var shape: Dictionary = emitter.get("emission", Cuts.Emission.settings(kind))
+		shape.kind = kind
+		emitter.emission = shape
+	_rebuild()
+	_changed("粒が出る範囲を変更", before)
+
+
+func _set_emission_value(value: float, shape: Dictionary, field: String) -> void:
+	shape[field] = value
+	_changed("発生範囲の寸法を変更")
+
+
+func _set_emission_from_guide(field: String, point: Vector2, origin: Vector2) -> void:
+	var track := _current()
+	var shape: Dictionary = track.emitter.emission
+	if field == "center":
+		_set_emission_center(track, point)
+		_changed("粒の発生中心を移動")
+		return
+	var change := point - origin
+	var axes := change.rotated(deg_to_rad(-float(shape.rotation)))
+	var value := 0.0
+	match field:
+		"width":
+			value = clampf(axes.x * 2.0, Cuts.Emission.MIN_SIDE, Cuts.Emission.MAX_SIDE)
+		"height":
+			value = clampf(axes.y * 2.0, Cuts.Emission.MIN_SIDE, Cuts.Emission.MAX_SIDE)
+		"rotation":
+			if change.length_squared() < 1.0:
+				return
+			value = wrapf(rad_to_deg(change.angle()) + 90.0, -180.0, 180.0)
+	shape[field] = snappedf(value, 0.1)
+	var input: SpinBox = _emission_inputs.get(field)
+	if input != null:
+		input.set_value_no_signal(shape[field])
+	_changed("発生範囲の寸法を変更")
+
+
+# 既存の位置キーを持つ帯は、選んだ時刻の値だけを変える。
+func _set_emission_center(track: Dictionary, point: Vector2) -> void:
+	var base: Dictionary = track.get("properties", {})
+	var key_map: Dictionary = track.get("keys", {})
+	var at := _key_time(track)
+	for axis in 2:
+		var field := "x" if axis == 0 else "y"
+		var value := snappedf(point[axis], 0.1)
+		var keys: Array = key_map.get(field, [])
+		if keys.is_empty():
+			base[field] = value
+			continue
+		var replaced := false
+		for key: Array in keys:
+			if is_equal_approx(float(key[0]), at):
+				key[1] = value
+				replaced = true
+				break
+		if not replaced:
+			keys.append([at, value, "linear"])
+			keys.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	track.properties = base
+
+
+# 下見のガイドはハンドルに触れたときだけ入力を受け取り、通常の舞台操作に重ねられる。
+class EmissionGuide extends Control:
+	const INK := Color("#f0be70")
+	const GUIDE_FILL := Color(0.94, 0.75, 0.44, 0.09)
+	const GRIP_SIZE := 11.0
+	var workbench
+	var _shape := {}
+	var _origin := Vector2.ZERO
+	var _world := Transform2D.IDENTITY
+	var _outline := PackedVector2Array()
+	var _handles := {}
+	var _drag := ""
+	var _pickup := Vector2.ZERO
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		hide()
+
+	func position_guide(shape: Dictionary, origin: Vector2, world: Transform2D) -> void:
+		_shape = shape
+		_origin = origin
+		_world = world
+		var form := Cuts.Emission.basis(shape)
+		form.origin = origin
+		var view := world * form
+		_outline.clear()
+		_handles = {"center": world * origin, "width": view * Vector2.RIGHT}
+		var rotation_handle := Vector2(0.0, -32.0)
+		match shape.kind:
+			"line":
+				_outline = PackedVector2Array([view * Vector2.LEFT, view * Vector2.RIGHT])
+			"ellipse":
+				for index in 65:
+					_outline.append(view * Vector2.from_angle(TAU * index / 64.0))
+			"rectangle":
+				for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1)]:
+					_outline.append(view * corner)
+		if shape.kind != "line":
+			_handles["height"] = view * Vector2.DOWN
+			rotation_handle.y -= float(shape.height) * 0.5
+		_handles["rotation"] = world * (origin + rotation_handle.rotated(deg_to_rad(float(shape.rotation))))
+		show()
+		queue_redraw()
+
+	func _draw() -> void:
+		if _outline.is_empty():
+			return
+		if _shape.kind != "line" and _shape.fill:
+			draw_colored_polygon(_outline.slice(0, _outline.size() - 1), GUIDE_FILL)
+		draw_polyline(_outline, INK, 1.5, true)
+		draw_dashed_line(_handles.center, _handles.rotation, INK, 1.0, 5.0)
+		draw_circle(_handles.center, 4.5, INK)
+		draw_circle(_handles.rotation, 5.0, INK, false, 1.7, true)
+		for field: String in ["width", "height"]:
+			if _handles.has(field):
+				var point: Vector2 = _handles[field]
+				draw_rect(Rect2(point - Vector2(4, 4), Vector2(8, 8)), INK)
+
+	func _handle_at(point: Vector2) -> String:
+		var nearest := GRIP_SIZE * GRIP_SIZE
+		var field := ""
+		for id: String in _handles:
+			var distance: float = point.distance_squared_to(_handles[id])
+			if distance < nearest:
+				nearest = distance
+				field = id
+		return field
+
+	func _has_point(point: Vector2) -> bool:
+		return not _drag.is_empty() or not _handle_at(point).is_empty()
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				var field := _handle_at(event.position)
+				if field.is_empty():
+					return
+				workbench.pause()
+				workbench._pointer_edit_input(event, self)
+				_drag = field
+				_pickup = event.position - Vector2(_handles[field])
+			elif not _drag.is_empty():
+				finish_drag()
+				workbench._pointer_edit_input(event, self)
+			else:
+				return
+			accept_event()
+		elif event is InputEventMouseMotion:
+			if _drag.is_empty():
+				mouse_default_cursor_shape = Control.CURSOR_MOVE
+				return
+			var point: Vector2 = _world.affine_inverse() * (event.position - _pickup)
+			workbench._set_emission_from_guide(_drag, point, _origin)
+			accept_event()
+
+	func finish_drag() -> void:
+		_drag = ""
+
+
+# 粒の画像は読み込んだときに作品へ取り込み、元のファイルを外しても使える。
+func _particle_sprite_settings(emitter: Dictionary) -> void:
+	_label("粒の絵")
+	var status := Label.new()
+	status.name = &"StoryParticleImageStatus"
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_button(_fields, "PNG一枚を選ぶ…", _choose_particle_png.bind(emitter, status, false)).name = &"StoryParticleImage"
+	var sequence := _button(_fields, "連番PNGを選ぶ…", _choose_particle_png.bind(emitter, status, true))
+	sequence.name = &"StoryParticleSequence"
+	sequence.tooltip_text = "連番はファイル名の数字順に取り込みます。"
+	_button(_fields, "格子シートを選ぶ…", _particle_sheet_setup.bind(emitter, status)).name = &"StoryParticleSheet"
+	_fields.add_child(status)
+	var sprite: Dictionary = emitter.get("sprite", {})
+	status.text = "丸い粒" if sprite.is_empty() else "取り込んだ絵　%dコマ" % int(sprite.frames)
+	if sprite.is_empty():
+		return
+	var grid := GridContainer.new()
+	grid.columns = 2
+	_fields.add_child(grid)
+	if sprite.frames > 1:
+		var fps := _particle_sprite_number(grid, "1秒のコマ数", sprite.fps, 1.0, Cuts.ParticleSprites.MAX_FPS,
+			0.01, _set_particle_sprite_fps.bind(sprite))
+		fps.name = &"StoryParticleFps"
+	for axis in 2:
+		var field := _particle_sprite_number(grid, "支点の横（%）" if axis == 0 else "支点の縦（%）",
+			float(sprite.pivot[axis]) * 100.0, 0.0, 100.0, 0.1, _set_particle_sprite_pivot.bind(sprite, axis))
+		field.name = &"StoryParticlePivotX" if axis == 0 else &"StoryParticlePivotY"
+	var tint := CheckButton.new()
+	tint.name = &"StoryParticleTint"
+	tint.text = "粒子の色を絵に掛ける"
+	tint.button_pressed = emitter.get("sprite_tint", false)
+	tint.toggled.connect(func(enabled: bool):
+		if enabled:
+			emitter.sprite_tint = true
+		else:
+			emitter.erase("sprite_tint")
+		_changed("粒の絵に掛ける色を変更"))
+	_fields.add_child(tint)
+	_button(_fields, "丸い粒に戻す", func():
+		var before := _edit_view()
+		emitter.erase("sprite")
+		emitter.erase("sprite_tint")
+		_rebuild()
+		_changed("丸い粒に戻す", before)).name = &"StoryParticleRemoveImage"
+
+
+func _particle_sprite_number(table: GridContainer, title: String, value: float, minimum: float,
+		maximum: float, step: float, callback: Callable) -> SpinBox:
+	var label := Label.new()
+	label.text = title
+	table.add_child(label)
+	var input := _number_input(value, minimum, maximum, callback, step)
+	input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	table.add_child(input)
+	return input
+
+
+func _set_particle_sprite_fps(value: float, sprite: Dictionary) -> void:
+	sprite.fps = value
+	_changed("粒の絵の速さを変更")
+
+
+func _set_particle_sprite_pivot(value: float, sprite: Dictionary, axis: int) -> void:
+	sprite.pivot[axis] = value * 0.01
+	_changed("粒の絵の支点を変更")
+
+
+func _particle_sheet_setup(emitter: Dictionary, status: Label) -> void:
+	var panel := ConfirmationDialog.new()
+	panel.name = &"StoryParticleSheetSettings"
+	panel.title = "格子シートのコマ"
+	panel.ok_button_text = "PNGシートを開く…"
+	var grid := GridContainer.new()
+	grid.columns = 2
+	panel.add_child(grid)
+	var columns := _particle_sprite_number(grid, "列数", 2, 1, Cuts.ParticleSprites.MAX_FRAMES, 1, func(_value: float): pass)
+	var rows := _particle_sprite_number(grid, "行数", 1, 1, Cuts.ParticleSprites.MAX_FRAMES, 1, func(_value: float): pass)
+	var count := _particle_sprite_number(grid, "使うコマ数（0で全て）", 0, 0, Cuts.ParticleSprites.MAX_FRAMES, 1,
+		func(_value: float): pass)
+	columns.name = &"StoryParticleSheetColumns"
+	rows.name = &"StoryParticleSheetRows"
+	count.name = &"StoryParticleSheetFrames"
+	panel.confirmed.connect(func():
+		_choose_particle_png(emitter, status, false, Vector3i(int(columns.value), int(rows.value), int(count.value)))
+		panel.queue_free())
+	panel.canceled.connect(panel.queue_free)
+	add_child(panel)
+	panel.popup_centered(Vector2i(410, 180))
+
+
+func _choose_particle_png(emitter: Dictionary, status: Label, sequence: bool, sheet := Vector3i.ZERO) -> void:
+	var chooser := FileDialog.new()
+	chooser.name = &"StoryParticleImageFile"
+	chooser.title = "粒の絵にするPNG"
+	chooser.access = FileDialog.ACCESS_FILESYSTEM
+	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILES if sequence else FileDialog.FILE_MODE_OPEN_FILE
+	chooser.filters = PackedStringArray(["*.png ; 透過PNG"])
+	chooser.files_selected.connect(func(paths: PackedStringArray):
+		chooser.queue_free()
+		_import_particle_png(paths, emitter, status, true, sheet))
+	chooser.file_selected.connect(func(path: String):
+		chooser.queue_free()
+		_import_particle_png(PackedStringArray([path]), emitter, status, false, sheet))
+	chooser.canceled.connect(chooser.queue_free)
+	add_child(chooser)
+	chooser.popup_centered_ratio(0.65)
+
+
+func _import_particle_png(paths: PackedStringArray, emitter: Dictionary, status: Label,
+		sequence: bool, sheet: Vector3i) -> void:
+	if paths.is_empty() or not is_instance_valid(status) or not is_same(_current().get("emitter"), emitter):
+		return
+	if paths.size() > Cuts.ParticleSprites.MAX_FRAMES:
+		status.text = "連番は%dコマまで取り込めます。" % Cuts.ParticleSprites.MAX_FRAMES
+		return
+	var ordered := Array(paths)
+	ordered.sort_custom(func(a: String, b: String) -> bool:
+		var order := a.get_file().naturalnocasecmp_to(b.get_file())
+		return a < b if order == 0 else order < 0)
+	var bytes: Array[PackedByteArray] = []
+	for file: String in ordered:
+		var loaded := Cuts.ParticleSprites.read_png_file(file)
+		if not loaded.problem.is_empty():
+			status.text = "%s　%s" % [file.get_file(), loaded.problem]
+			return
+		bytes.append(loaded.bytes)
+	var original: Dictionary = emitter.get("sprite", {})
+	var pivot: Array = original.get("pivot", [0.5, 0.5])
+	var anchor := Vector2(float(pivot[0]), float(pivot[1]))
+	var fps := float(original.get("fps", 12.0)) if original.get("frames", 1) > 1 else 12.0
+	var result: Dictionary
+	if sequence:
+		result = Cuts.ParticleSprites.pack_sequence(bytes, fps, anchor)
+	elif sheet != Vector3i.ZERO:
+		var count := sheet.z if sheet.z > 0 else sheet.x * sheet.y
+		result = Cuts.ParticleSprites.pack_sheet(bytes[0], sheet.x, sheet.y, count, fps, anchor)
+	else:
+		result = Cuts.ParticleSprites.pack_png(bytes[0], anchor)
+	if not result.problem.is_empty():
+		status.text = result.problem
+		return
+	var before := _edit_view()
+	emitter.sprite = result.sprite
+	_rebuild()
+	_changed("粒の絵を取り込む", before)
+
+
+# 速さや向きが変わったら、今の再生位置の粒をすぐに作り直す。
+func _set_emitter(value: float, emitter: Dictionary, id: String) -> void:
+	emitter[id] = value
+	_changed("粒子の設定を変更")
+
+
+# 立ち絵の枠はカメラや立ち絵と別に、演出画面の座標で指定する。
+func _portrait_frame_settings(track: Dictionary) -> void:
+	var frame: Dictionary = track.get("frame", Cuts.PORTRAIT_FRAME_DEFAULT.duplicate())
+	var grid := _stage_rect_inputs(frame, "PortraitFrame")
+	grid.visible = frame.mode != "none"
+	var mode := _pick("立ち絵の枠", Cuts.PORTRAIT_FRAME_MODES, frame.mode, func(id: String):
+		frame.mode = id
+		track.frame = frame
+		grid.visible = id != "none"
+		_changed("立ち絵の枠を変更"))
+	mode.name = "PortraitFrameMode"
+	mode.tooltip_text = "「上にはみ出す」は、左右と下を枠で切り、上辺を立ち絵で覆います。"
+	_fields.add_child(grid)
+
+
+# 範囲を残したまま、この効果だけを切り替えられる。
+func _grayscale_settings(track: Dictionary) -> void:
+	var enabled := CheckButton.new()
+	enabled.name = "GrayscaleEnabled"
+	enabled.text = "白黒にする"
+	enabled.button_pressed = track.get("enabled", true)
+	enabled.toggled.connect(func(value: bool):
+		track.enabled = value
+		_changed("白黒の有効状態を変更"))
+	_fields.add_child(enabled)
+	_fields.add_child(_stage_rect_inputs(track.region, "Grayscale"))
+
+
+# 範囲は画面に固定し、効果の値だけを通常のキーで動かせるようにする。
+func _region_effect_settings(track: Dictionary) -> void:
+	var config: Dictionary = REGION_EFFECTS[track.kind]
+	var prefix: String = config.prefix
+	var enabled := CheckButton.new()
+	enabled.name = prefix + "Enabled"
+	enabled.text = config.enabled_label
+	enabled.button_pressed = track.get("enabled", true)
+	enabled.toggled.connect(func(active: bool):
+		track.enabled = active
+		_changed("画面効果の有効状態を変更"))
+	_fields.add_child(enabled)
+	var grid := _stage_rect_inputs(track.region, prefix)
+	_fields.add_child(grid)
+	for key: String in ["x", "y", "width", "height"]:
+		_region_inputs[key] = grid.get_node(prefix + key.capitalize())
+	var outline := CheckButton.new()
+	outline.name = prefix + "ShowBounds"
+	outline.text = "下見で範囲を動かす"
+	outline.button_pressed = _region_show_bounds.get(track.kind, true)
+	outline.toggled.connect(func(active: bool):
+		_region_show_bounds[track.kind] = active
+		_sync_preview_bounds())
+	_fields.add_child(outline)
+	var guide := _label(config.guide)
+	guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_region_notice = _label("")
+	_region_notice.name = prefix + "Status"
+	_region_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_region_jump = _button(_fields, "帯の先頭へ", func(): seek(float(track.start)))
+	_region_jump.name = prefix + "Jump"
+
+
+# 帯が有効な時刻にだけ、手で動かせる範囲を表示する。
+func _sync_region_effect_guide(track: Dictionary) -> void:
+	var active := bool(track.get("enabled", true))
+	var on_track := time >= float(track.start) and (time < float(track.end) or time == float(shot.duration) and time == float(track.end))
+	var caption: String = Cuts.KINDS[track.kind]
+	if _region_notice != null:
+		_region_notice.text = "今の再生位置は、%sの帯の外です。" % caption
+		_region_notice.visible = active and not on_track
+		_region_jump.visible = _region_notice.visible
+	if active and on_track and _settings_open and _region_show_bounds.get(track.kind, true) and not _playing:
+		var area: Dictionary = track.region
+		var box := Rect2(area.x, area.y, area.width, area.height)
+		_mask_overlay.present(box, _canvas._stage_view(), "rectangle", caption, _drag_region_effect)
+	else:
+		_mask_overlay.hide()
+
+
+func _drag_region_effect(original: Rect2, delta: Vector2, mode: String) -> void:
+	var track := _current()
+	var edited_values: Dictionary
+	if mode == "size":
+		edited_values = {"width": original.size.x + delta.x, "height": original.size.y + delta.y}
+	else:
+		edited_values = {"x": original.position.x + delta.x, "y": original.position.y + delta.y}
+	for key: String in edited_values:
+		var bounds: Vector2 = Cuts.STAGE_RECT_LIMITS[key]
+		var value := clampf(roundf(float(edited_values[key])), bounds.x, bounds.y)
+		track.region[key] = value
+		_region_inputs[key].set_value_no_signal(value)
+	_changed("画面効果の範囲を変更")
+
+
+# 立ち絵の枠と画面効果で、位置と大きさの入力をそろえる。
+func _stage_rect_inputs(region: Dictionary, prefix: String) -> GridContainer:
+	var grid := GridContainer.new()
+	grid.columns = 2
+	var fields := {"x": ["横位置", "X"], "y": ["縦位置", "Y"], "width": ["幅", "Width"], "height": ["高さ", "Height"]}
+	for key: String in fields:
+		var label := Label.new()
+		label.text = fields[key][0]
+		grid.add_child(label)
+		var field := SpinBox.new()
+		field.name = prefix + fields[key][1]
+		field.tooltip_text = "演出画面（1920 × 1080）の左上を基準にしたピクセル数"
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var bounds: Vector2 = Cuts.STAGE_RECT_LIMITS[key]
+		field.min_value = bounds.x
+		field.max_value = bounds.y
+		field.step = 1.0
+		field.value = region[key]
+		field.value_changed.connect(func(value: float):
+			region[key] = value
+			_changed("範囲の位置・大きさを変更"))
+		_watch_spin_edit(field)
+		grid.add_child(field)
+	return grid
+
+
+# 場面名の変更が参照にも見えるよう、トラック名の既定値は保存しない。
+func track_title(track: Dictionary) -> String:
+	var title := String(track.get("title", ""))
+	if not title.is_empty():
+		return title
+	return _composition_label(track) if track.kind == Cuts.COMPOSITION else track.id
+
+
+func _composition_label(track: Dictionary) -> String:
+	var reference: Variant = track.get("shot_ref")
+	if reference is Dictionary:
+		var event_id := String(reference.get("event", ""))
+		var node_id := String(reference.get("node", ""))
+		return _composition_labels.get([event_id, node_id], "見つからない場面（%s ／ %s）" % [event_id, node_id])
+	return "取り込んだ演出" if track.has("shot") else "参照先なし"
+
+
+func _available_compositions() -> Array[Dictionary]:
+	return _composition_choices.filter(func(choice: Dictionary) -> bool:
+		return choice.event != _origin.get("event") or choice.node != _origin.get("node"))
+
+
+func _composition_settings(track: Dictionary) -> void:
+	if track.has("shot_ref"):
+		_label("参照する演出　" + _composition_label(track)).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_button(_fields, "参照先を選び直す…", _choose_composition.bind(track)).name = "StoryCompositionChange"
+	elif track.has("shot"):
+		_label("戦闘へ取り込んだ演出です。元の場面を編集しても、この内容は変わりません。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	else:
+		_button(_fields, "参照先を選ぶ…", _choose_composition.bind(track)).name = "StoryCompositionChange"
+	_source_offset_field(track, "元の演出の何秒から使うか", &"StoryCompositionSourceIn")
+	var note := _label("小窓の位置と回転の支点は窓の中心。拡大率1が原寸です。")
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+# 音と参照演出は、帯の位置を保ったまま元の素材の再生位置を変えられる。
+func _source_offset_field(track: Dictionary, title: String, field_id: StringName) -> void:
+	var offset := float(track.get("source_in", 0.0))
+	var source_in := _number(title, offset, 0.0, maxf(600.0, offset), func(v: float):
+		if v == float(track.get("source_in", 0.0)):
+			return
+		track.source_in = v
+		track.erase("source_clock")
+		_changed("素材の再生開始位置を変更"))
+	source_in.name = field_id
+	source_in.suffix = "秒"
+
+
+# 参照先を決めるまで、現在の演出にはトラックを増やさない。
+func _choose_composition(track: Dictionary = {}) -> void:
+	var choices := _available_compositions()
+	if choices.is_empty():
+		_show_composition_problem("この場面とは別に、同じ作品へ演出の場面を作ってください。")
+		return
+	pause()
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "参照する演出を選ぶ"
+	dialog.ok_button_text = "この演出を使う"
+	dialog.dialog_hide_on_ok = false
+	var panel := VBoxContainer.new()
+	panel.custom_minimum_size.x = 460.0
+	dialog.add_child(panel)
+	var picker := OptionButton.new()
+	picker.name = "StoryCompositionChoice"
+	picker.fit_to_longest_item = false
+	picker.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	panel.add_child(picker)
+	var notice := Label.new()
+	notice.name = "StoryCompositionChoiceProblem"
+	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	panel.add_child(notice)
+	for choice: Dictionary in choices:
+		picker.add_item(choice.label)
+		var index := picker.item_count - 1
+		var reference := {"event": choice.event, "node": choice.node}
+		picker.set_item_metadata(index, reference)
+		if track.get("shot_ref", {}) == reference:
+			picker.select(index)
+	picker.item_selected.connect(func(_index: int): notice.text = "")
+	var accept := dialog.get_ok_button()
+	accept.name = "StoryCompositionAdd"
+	dialog.confirmed.connect(func():
+		var reference: Dictionary = picker.get_selected_metadata()
+		var problem := _check_composition(reference, track)
+		if not problem.is_empty():
+			notice.text = problem
+			return
+		_set_composition(reference, float(choices[picker.selected].duration), track)
+		dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered()
+
+
+# 健全な台本では合計も検査し、壊れた草稿は参照を一つずつ直せる。
+func _check_composition(reference: Dictionary, track: Dictionary = {}) -> String:
+	var end := minf(1.0, float(shot.duration))
+	var candidate := {"id": _id(Cuts.COMPOSITION), "kind": Cuts.COMPOSITION, "start": 0.0, "end": end}
+	if not track.is_empty():
+		candidate = track.duplicate()
+		candidate.erase("shot")
+	candidate["shot_ref"] = reference
+	var trial := {"duration": shot.duration, "tracks": [candidate]}
+	if Composition.resolve(shot, _project, _origin).problem.is_empty():
+		trial.tracks = shot.tracks.duplicate()
+		if track.is_empty():
+			trial.tracks.append(candidate)
+		else:
+			trial.tracks[shot.tracks.find(track)] = candidate
+	return Composition.resolve(trial, _project, _origin).problem
+
+
+func _set_composition(reference: Dictionary, length: float, track: Dictionary) -> void:
+	var before := _edit_view()
+	if track.is_empty():
+		var start := clampf(time, 0.0, maxf(0.0, float(shot.duration) - minf(length, 0.01)))
+		track = {"id": _id(Cuts.COMPOSITION), "kind": Cuts.COMPOSITION, "start": start,
+			"end": minf(float(shot.duration), start + length), "source_in": 0.0}
+		shot.tracks.append(track)
+	track["shot_ref"] = reference
+	_settings_open = true
+	select_track(shot.tracks.find(track))
+	_changed("参照する演出を設定", before)
+
+
+# 未解決でも元の帯を編集できるように、下見に限り参照の帯を外す。
+func _resolved_preview() -> Dictionary:
+	if not shot.tracks.any(func(track: Dictionary) -> bool: return track.kind == Cuts.COMPOSITION):
+		_show_composition_problem("")
+		return shot
+	var compiled := Composition.resolve(shot, _project, _origin)
+	_show_composition_problem(compiled.problem)
+	if compiled.problem.is_empty():
+		return compiled.shot
+	var preview := shot.duplicate()
+	preview.tracks = shot.tracks.filter(func(track: Dictionary) -> bool: return track.kind != Cuts.COMPOSITION)
+	return preview
+
+
+func _show_composition_problem(problem: String) -> void:
+	_composition_status.text = problem
+	_composition_status.visible = not problem.is_empty()
+
+
+# マスクのキーフレームが無いときの値は、トラックのマスク欄だけに置く。
+func _base_value(track: Dictionary, prop: String, fallback: Variant) -> Variant:
+	if Cuts.MASK_CHANNELS.has(prop):
+		return track.mask.get(prop.trim_prefix("mask_"), fallback)
+	return track.get("properties", {}).get(prop, fallback)
+
+
+# 分割前の補間を残すキーと、今の帯に表示するキーを見分ける。
+func _time_in_track(track: Dictionary, at: float) -> bool:
+	return at >= float(track.start) - 0.000001 and at <= float(track.end) + 0.000001
+
+
+func _key_time(track: Dictionary) -> float:
+	var origin := Cuts.key_origin(track)
+	return clampf(snappedf(time - origin, 0.001), float(track.start) - origin, float(track.end) - origin)
+
+
+func _mask_settings(track: Dictionary) -> void:
+	var section := _button(_fields, ("▾" if _mask_panel_open else "▸") + " マスク", func():
+		_mask_panel_open = not _mask_panel_open
+		_rebuild())
+	section.name = "StoryMaskSection"
+	if not _mask_panel_open:
+		return
+	var mask: Dictionary = track.get("mask", {})
+	var enabled := CheckButton.new()
+	enabled.name = "StoryMaskEnabled"
+	enabled.text = "マスクを使う"
+	enabled.button_pressed = track.has("mask") and bool(mask.get("enabled", true))
+	enabled.toggled.connect(func(active: bool):
+		var before := _edit_view()
+		var saved: Dictionary = track.get("mask", Cuts.MASK_DEFAULTS.duplicate())
+		saved.enabled = active
+		track.mask = saved
+		_rebuild()
+		_changed("マスクの有効状態を変更", before))
+	_fields.add_child(enabled)
+	if not track.has("mask"):
+		return
+	var shape := String(mask.get("kind", Cuts.MASK_DEFAULTS.kind))
+	var kind_picker := _pick("形", MASK_KINDS, shape, _set_mask_kind.bind(track))
+	kind_picker.name = "StoryMaskKind"
+	for index in kind_picker.item_count:
+		kind_picker.set_item_metadata(index, MASK_KINDS.keys()[index])
+	if shape == "png_alpha":
+		var source := String(mask.get("source", ""))
+		if not FileAccess.file_exists(Rig.image_path("res://data/strategy/scenario.json", source)):
+			_mask_file_problem = "マスクのPNG画像が見つかりません。「PNGを選ぶ…」で選び直してください。"
+		var shown := _label(source.get_file() if not source.is_empty() else "PNG画像が未選択です。")
+		shown.tooltip_text = source
+		shown.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		_button(_fields, "PNGを選ぶ…", _choose_mask_png.bind(track)).name = "StoryMaskChoose"
+	var invert := CheckButton.new()
+	invert.name = "StoryMaskInvert"
+	invert.text = "見せる部分と隠す部分を反転"
+	invert.button_pressed = bool(mask.get("invert", false))
+	invert.toggled.connect(func(active: bool):
+		mask.invert = active
+		_changed("マスクの反転を変更"))
+	_fields.add_child(invert)
+	_label("位置は画面の左上が基準です。")
+	var rows := GridContainer.new()
+	rows.columns = 2
+	rows.add_theme_constant_override("h_separation", 12)
+	_fields.add_child(rows)
+	var display_fields := {"mask_x":"横位置", "mask_y":"縦位置", "mask_width":"幅", "mask_height":"高さ", "mask_feather":"縁のぼかし"}
+	for prop: String in display_fields:
+		if prop == "mask_feather" and shape == "png_alpha":
+			continue
+		var bounds: Vector2 = Cuts.MASK_CHANNELS[prop]
+		var key := prop.trim_prefix("mask_")
+		var caption := Label.new()
+		caption.text = display_fields[prop]
+		rows.add_child(caption)
+		var field := _number_input(float(mask.get(key, Cuts.MASK_DEFAULTS[key])),
+			bounds.x, bounds.y, _set_mask_base.bind(track, prop))
+		field.name = "StoryMask" + key.capitalize()
+		field.suffix = "px"
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rows.add_child(field)
+		_mask_inputs[prop] = field
+	var overlay := CheckButton.new()
+	overlay.name = "StoryMaskShowBounds"
+	overlay.text = "下見で枠を動かす"
+	overlay.button_pressed = _mask_show_bounds
+	overlay.toggled.connect(func(active: bool):
+		_mask_show_bounds = active
+		_sync_preview_bounds())
+	_fields.add_child(overlay)
+	_mask_notice = _label("")
+	_mask_notice.name = "StoryMaskStatus"
+	_mask_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_mask_jump = _button(_fields, "帯の先頭へ", func(): seek(float(track.start)))
+	_mask_jump.name = "StoryMaskJump"
+	_button(_fields, "マスクを消す", _clear_mask.bind(track)).name = "StoryMaskClear"
+
+
+func _set_mask_kind(kind: String, track: Dictionary) -> void:
+	var mask: Dictionary = track.mask
+	if kind == mask.get("kind", Cuts.MASK_DEFAULTS.kind):
+		return
+	if kind == "png_alpha":
+		var source := Rig.image_path("res://data/strategy/scenario.json", String(mask.get("source", "")))
+		if not FileAccess.file_exists(source):
+			_choose_mask_png(track)
+			return
+	mask.kind = kind
+	_rebuild()
+	_changed("マスクの形を変更")
+
+
+# 選択が終わるまでは前の形のままにし、画像が開けたときだけ切り替える。
+func _choose_mask_png(track: Dictionary) -> void:
+	pause()
+	var chooser := FileDialog.new()
+	chooser.name = "StoryMaskPngDialog"
+	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	chooser.title = "マスクのPNG画像を選ぶ"
+	chooser.access = FileDialog.ACCESS_FILESYSTEM
+	chooser.filters = PackedStringArray(["*.png ; PNG"])
+	chooser.file_selected.connect(func(path: String):
+		var image := Image.new()
+		if path.get_extension().to_lower() == "png" and image.load(path) == OK and not image.is_empty():
+			track.mask.kind = "png_alpha"
+			track.mask.source = ProjectSettings.localize_path(path)
+			_rebuild()
+			_changed("マスクの画像を変更", {}, true)
+		else:
+			_rebuild()
+			_mask_file_problem = "PNG画像を開けませんでした。別の画像を選んでください。"
+			_sync_preview_bounds()
+		chooser.queue_free())
+	chooser.canceled.connect(func():
+		chooser.queue_free()
+		_rebuild())
+	add_child(chooser)
+	chooser.popup_centered_ratio(0.65)
+
+
+func _clear_mask(track: Dictionary) -> void:
+	var before := _edit_view()
+	track.erase("mask")
+	var keys: Dictionary = track.get("keys", {})
+	for prop: String in Cuts.MASK_CHANNELS:
+		keys.erase(prop)
+	selected_key = -1
+	_rebuild()
+	_changed("マスクを削除", before)
+
+
+func _set_mask_base(value: float, track: Dictionary, prop: String) -> void:
+	track.mask[prop.trim_prefix("mask_")] = value
+	_sync_mask_inputs(track)
+	_changed("マスクの基本値を変更")
+
+
+func _sync_mask_inputs(track: Dictionary) -> void:
+	for prop: String in _mask_inputs:
+		var input: SpinBox = _mask_inputs[prop]
+		input.set_value_no_signal(float(_base_value(track, prop, 0.0)))
+	if _mask_base_field != null:
+		_mask_base_field.set_value_no_signal(float(_base_value(track, channel, 0.0)))
+
+
+# 下見では、今の時刻にキーがあればその値で枠を出す。
+func _mask_rect(track: Dictionary) -> Rect2:
+	var at := clampf(time, float(track.start), float(track.end)) - Cuts.key_origin(track)
+	var mask := Cuts._sample_mask(track, at)
+	return Rect2(mask.x, mask.y, mask.width, mask.height)
+
+
+func _sync_preview_bounds() -> void:
+	if _mask_overlay == null or _canvas == null:
+		return
+	var track := _current()
+	_sync_camera_path(track)
+	if _preview_hidden_ids.has(track.get("id", "")):
+		_particle_collision.sync_preview(false, Transform2D.IDENTITY, Transform2D.IDENTITY)
+		_emission_guide.hide()
+		_mask_overlay.hide()
+		return
+	var particle_settings: bool = track.get("kind") == Cuts.PARTICLE and _settings_open and not _playing
+	var stage_view: Transform2D = _canvas._stage_view()
+	var camera_pose: Transform2D = _canvas._camera_pose() if particle_settings and _canvas._pose.has("camera") else Transform2D.IDENTITY
+	_particle_collision.sync_preview(particle_settings, stage_view, camera_pose)
+	_sync_emission_guide(track, particle_settings, stage_view * camera_pose)
+	if REGION_EFFECTS.has(track.get("kind")):
+		_sync_region_effect_guide(track)
+	else:
+		_sync_mask_guide(track)
+
+
+# 切替は作品に保存せず、再生中は本番と同じ画角に戻す。
+func _build_camera_path_controls() -> void:
+	var toggle := _button(_fields, "経路編集を終える" if _camera_editing else "カメラの経路を編集", _toggle_camera_path)
+	toggle.name = &"StoryCameraPathMode"
+	toggle.tooltip_text = "停止中の下見を固定し、カメラの注目点と画角のキーを画面上で編集します。"
+	if _camera_editing:
+		var help := _label("キーの点を押すとその時刻へ移動します。注目点と枠の角はドラッグで編集できます。中ドラッグで下見を移動、ホイールで拡大縮小。")
+		help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_button(_fields, "下見の位置と倍率を戻す", _camera_guide.reset_view).name = &"StoryCameraPathReset"
+
+
+func _toggle_camera_path() -> void:
+	_finish_current_gesture()
+	pause()
+	_camera_editing = not _camera_editing
+	_rebuild()
+
+
+func _sync_camera_path(track: Dictionary) -> void:
+	if _camera_guide == null:
+		return
+	var enabled: bool = _camera_editing and not _playing and track.get("kind") == "camera" \
+		and not _preview_hidden_ids.has(track.id)
+	if enabled:
+		_canvas.set_camera_overview(_camera_guide.overview())
+		_camera_guide.present(track, time, _canvas._stage_view(), _canvas.camera_background_bounds())
+	else:
+		_camera_guide.finish_drag()
+		_camera_guide.hide()
+		_canvas.set_camera_overview(null)
+
+
+# 座標と拡大のキーは同じ時刻に揃っていなくても、その点から編集を始められる。
+func _pick_camera_path_point(at: float) -> void:
+	var track := _current()
+	var candidates: Array[String] = [channel, "x", "y", "zoom"]
+	for choice: String in candidates:
+		var keys: Array = track.get("keys", {}).get(choice, [])
+		var index := _camera_key_at(keys, at - Cuts.key_origin(track))
+		if index >= 0:
+			_select_key_ref([track.id, choice, float(keys[index][0])], false)
+			return
+	seek(at)
+
+
+func _camera_key_at(keys: Array, at: float) -> int:
+	var nearest := -1
+	var gap := 0.00051
+	for i: int in keys.size():
+		var distance := absf(float(keys[i][0]) - at)
+		if distance < gap:
+			nearest = i
+			gap = distance
+	return nearest
+
+
+func _begin_camera_path_edit(chosen_channel: String) -> void:
+	_begin_edit_group()
+	channel = chosen_channel
+	_camera_drag_refresh = true
+
+
+func _move_camera_center(center: Vector2) -> void:
+	_update_camera_path({"x": clampf(snappedf(center.x, 0.01), -10000.0, 10000.0),
+		"y": clampf(snappedf(center.y, 0.01), -10000.0, 10000.0)})
+
+
+func _resize_camera_frame(zoom: float) -> void:
+	_update_camera_path({"zoom": snappedf(zoom, 0.001)})
+
+
+# マウスからは値だけを更新し、既存キーの時刻とイージングを保つ。
+func _update_camera_path(values: Dictionary) -> void:
+	var track := _current()
+	var key_map: Dictionary = track.get("keys", {})
+	var at := time - Cuts.key_origin(track)
+	if _camera_drag_refresh:
+		_key_selection.clear()
+	for id: String in values:
+		var keys: Array = key_map.get(id, [])
+		var index := _camera_key_at(keys, at)
+		if index < 0:
+			var entry := [_key_time(track), values[id], "linear"]
+			keys.append(entry)
+			keys.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+			index = keys.find(entry)
+		else:
+			keys[index][1] = values[id]
+		key_map[id] = keys
+		if _camera_drag_refresh:
+			_key_selection[[track.id, id, float(keys[index][0])]] = true
+		if channel == id:
+			selected_key = index
+	track.keys = key_map
+	# 入れ子の参照は解決済みのまま、自分のカメラ帯だけを下見に渡す。
+	if not is_same(_canvas.shot, shot):
+		var preview_tracks: Array = _canvas.shot.tracks
+		for i: int in preview_tracks.size():
+			if preview_tracks[i].id == track.id:
+				preview_tracks[i] = track
+				break
+	if _camera_drag_refresh:
+		_camera_drag_refresh = false
+		_rebuild()
+	if _camera_key_field != null:
+		_camera_key_field.set_value_no_signal(values[channel])
+	seek(time)
+	_queue_edit("カメラの画角を変更" if channel == "zoom" else "カメラの注目点を変更", _edit_view())
+
+
+func _finish_camera_path_edit() -> void:
+	_finish_edit_group()
+	_rebuild()
+	_sync_timeline()
+
+
+func _sync_emission_guide(track: Dictionary, active: bool, world: Transform2D) -> void:
+	var shape: Variant = track.get("emitter", {}).get("emission")
+	if active and _show_emission_guide and shape is Dictionary and world.determinant() != 0.0:
+		for frame: Dictionary in _canvas._pose.get("particles", []):
+			if frame.id == track.id:
+				_emission_guide.position_guide(shape, Vector2(frame.pose.x, frame.pose.y), world)
+				return
+	_emission_guide.hide()
+
+
+func _sync_mask_guide(track: Dictionary) -> void:
+	if not _mask_panel_open or not _settings_open:
+		_mask_overlay.hide()
+		return
+	var mask: Dictionary = track.get("mask", {})
+	var active := track.has("mask") and bool(mask.get("enabled", true))
+	var on_track := not track.is_empty() and time >= float(track.start) and time <= float(track.end)
+	if _mask_notice != null:
+		_mask_notice.text = "枠をドラッグし、右下の四角で大きさを変えます。" if on_track else "今の再生位置は、この帯の外です。"
+		if not active:
+			_mask_notice.text = "マスクは無効です。設定とキーは残ります。"
+		elif not _mask_file_problem.is_empty():
+			_mask_notice.text = _mask_file_problem
+		elif on_track and track.kind == Cuts.COMPOSITION and not _canvas._pose.get("compositions", []).any(func(frame: Dictionary) -> bool: return frame.id == track.id):
+			_mask_notice.text = "この時刻には、参照した演出の絵がありません。"
+	if _mask_jump != null:
+		_mask_jump.visible = active and not on_track
+	if active and _mask_show_bounds and on_track and not _playing:
+		var view: Transform2D = _canvas._stage_view()
+		if track.kind == Cuts.COMPOSITION:
+			for frame: Dictionary in _canvas._pose.get("compositions", []):
+				if frame.id == track.id:
+					view *= frame.placement
+					break
+		_mask_overlay.present(_mask_rect(track), view,
+			String(mask.get("kind", Cuts.MASK_DEFAULTS.kind)), "マスク", _drag_mask)
+	else:
+		_mask_overlay.hide()
+
+
+# キーがある項目は、今の位置にキーを置いて下見から直接調整する。
+func _drag_mask(original: Rect2, delta: Vector2, mode: String) -> void:
+	var before := _edit_view()
+	var track := _current()
+	if not track.has("mask"):
+		return
+	var values: Dictionary
+	if mode == "size":
+		values = {"mask_width": original.size.x + delta.x, "mask_height": original.size.y + delta.y}
+	else:
+		values = {"mask_x": original.position.x + delta.x, "mask_y": original.position.y + delta.y}
+	var at := _key_time(track)
+	var next_key := selected_key
+	for prop: String in values:
+		var bounds: Vector2 = Cuts.MASK_CHANNELS[prop]
+		var value := clampf(snappedf(float(values[prop]), 0.01), bounds.x, bounds.y)
+		var keys: Array = track.get("keys", {}).get(prop, [])
+		if keys.is_empty():
+			track.mask[prop.trim_prefix("mask_")] = value
+			continue
+		var index := 0
+		while index < keys.size() and float(keys[index][0]) < at - 0.000001:
+			index += 1
+		if index < keys.size() and absf(float(keys[index][0]) - at) <= 0.000001:
+			keys[index][1] = value
+		else:
+			keys.insert(index, [at, value, "linear"])
+		if prop == channel:
+			next_key = index
+	if next_key != selected_key:
+		selected_key = next_key
+		_rebuild()
+	elif _mask_key_field != null:
+		var key: Array = track.keys[channel][selected_key]
+		_mask_key_field.set_value_no_signal(float(key[1]))
+		_mask_key_picker.set_item_text(_mask_key_picker.selected, "%.2f 秒　%s" % [Cuts.key_origin(track) + float(key[0]), str(key[1])])
+	_sync_mask_inputs(track)
+	_changed("マスクの範囲を変更", before)
+
+
+func _choose_asset(track: Dictionary) -> void:
+	var chooser := FileDialog.new()
+	chooser.title = "演出に使う素材"
+	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	chooser.access = FileDialog.ACCESS_FILESYSTEM
+	match track.kind:
+		"background": chooser.filters = PackedStringArray(["*.png ; PNG"])
+		"portrait": chooser.filters = PackedStringArray(["*.png,*.json ; PNG・動きの文書"])
+		"audio": chooser.filters = PackedStringArray(["*.ogg,*.wav,*.mp3 ; 音声"])
+	chooser.file_selected.connect(func(path: String):
+		var source := ProjectSettings.localize_path(path)
+		if track.kind == "audio" and Canvas.load_audio(source) == null:
+			_rebuild()
+			_label("音声を開けませんでした。WAV・OGG・MP3 の音声を選んでください。")
+		else:
+			track.source = source
+			_rebuild()
+			_changed("素材ファイルを変更")
+		chooser.queue_free())
+	chooser.canceled.connect(chooser.queue_free)
+	add_child(chooser)
+	chooser.popup_centered_ratio(0.65)
+
+
+func _changed(label: String, before: Dictionary = {}, reload_assets := false) -> void:
+	if before.is_empty():
+		before = _edit_view()
+	var preview := _resolved_preview()
+	if reload_assets:
+		# 同じ名前でPNGを差し替えた場合も、前の画像の写しを破棄する。
+		_canvas.present(preview)
+	else:
+		_canvas.shot = preview
+	_sync_timeline()
+	seek(time)
+	_queue_edit(label, before)
+
+
+func _queue_edit(label: String, before: Dictionary) -> void:
+	if _group_view.is_empty():
+		_record_edit(label, before)
+	else:
+		_group_label = label
+
+
+func _label(text: String) -> Label:
+	var label := Label.new()
+	label.text = text
+	_fields.add_child(label)
+	return label
+
+
+# 再生やトラック追加の並びから、現在の演出の履歴を操作する。
+func _build_history_controls(bar: Control) -> void:
+	_undo_button = _button(bar, "元に戻す", undo_edit)
+	_undo_button.name = &"StoryHistoryUndo"
+	_redo_button = _button(bar, "やり直す", redo_edit)
+	_redo_button.name = &"StoryHistoryRedo"
+	_history_menu = MenuButton.new()
+	_history_menu.name = &"StoryHistoryList"
+	_history_menu.text = "履歴"
+	_history_menu.tooltip_text = "操作を選ぶと、その直後の状態に戻ります。"
+	bar.add_child(_history_menu)
+	_history_menu.about_to_popup.connect(_populate_history_menu)
+	_history_menu.get_popup().id_pressed.connect(restore_edit_history_position)
+	_history_status = Label.new()
+	_history_status.name = &"StoryHistoryStatus"
+	bar.add_child(_history_status)
+	history_changed.connect(_sync_history_controls)
+	_sync_history_controls()
+
+
+# 直前と次の操作名をボタンの説明に出し、変更の有無を知らせる。
+func _sync_history_controls() -> void:
+	var history := get_edit_history()
+	var labels: Array = history.labels
+	var position: int = history.position
+	_undo_button.disabled = not can_undo_edit()
+	_redo_button.disabled = not can_redo_edit()
+	_history_menu.disabled = labels.is_empty()
+	_undo_button.tooltip_text = "元に戻す（Ctrl+Z）"
+	_redo_button.tooltip_text = "やり直す（Ctrl+Shift+Z / Ctrl+Y）"
+	if position > 0:
+		_undo_button.tooltip_text += "　" + String(labels[position - 1])
+	if position < labels.size():
+		_redo_button.tooltip_text += "　" + String(labels[position])
+	_history_status.text = "未保存" if is_edit_dirty() else ""
+	_history_status.tooltip_text = "この演出に未保存の変更があります。"
+
+
+# 履歴の先頭と各操作後の状態を並べ、今表示している位置に印を付ける。
+func _populate_history_menu() -> void:
+	var history := get_edit_history()
+	var popup := _history_menu.get_popup()
+	popup.clear()
+	popup.add_radio_check_item("履歴の先頭", 0)
+	for label: String in history.labels:
+		popup.add_radio_check_item(label, popup.item_count)
+	popup.set_item_checked(history.position, true)
+
+
+# 入力欄自身の取り消しを優先し、演出パネル内で残ったキーだけ扱う。
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not is_visible_in_tree() or not event is InputEventKey or not event.pressed or event.echo:
+		return
+	if not event.is_command_or_control_pressed() or event.alt_pressed:
+		return
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus == null or not is_ancestor_of(focus) or focus is LineEdit or focus is TextEdit:
+		return
+	var handled := false
+	if event.keycode == KEY_Z:
+		handled = redo_edit() if event.shift_pressed else undo_edit()
+	elif event.keycode == KEY_Y and not event.shift_pressed:
+		handled = redo_edit()
+	elif not event.shift_pressed and focus in [_timeline, _frame_table]:
+		if event.keycode == KEY_C and not _key_copy.disabled:
+			_copy_keys()
+			handled = true
+		elif event.keycode == KEY_V and not _key_paste.disabled:
+			_paste_keys(false)
+			handled = true
+	if handled:
+		get_viewport().set_input_as_handled()
+
+
+func _button(parent: Control, title: String, callback: Callable) -> Button:
+	var b := Button.new()
+	b.text = title
+	b.pressed.connect(callback)
+	parent.add_child(b)
+	return b
+
+
+func _pick(title: String, items: Dictionary, value: String, callback: Callable) -> OptionButton:
+	_label(title)
+	var options := OptionButton.new()
+	var ids := items.keys()
+	for id in ids:
+		options.add_item(items[id])
+	options.select(ids.find(value))
+	options.item_selected.connect(func(i: int): callback.call(ids[i]))
+	_fields.add_child(options)
+	return options
+
+
+func _value(title: String, value: Variant, callback: Callable) -> void:
+	var track_kind: String = _current().get("kind", "")
+	if REGION_EFFECTS.has(track_kind):
+		var config: Dictionary = REGION_EFFECTS[track_kind]
+		var spec: Array = config.fields[channel]
+		var field := _number(title, value, spec[1], spec[2], callback, spec[3])
+		field.suffix = config.units[channel]
+		field.name = config.prefix + ("Key_" if title == "キーの値" else "Base_") + channel
+	elif track_kind == "camera":
+		var is_zoom := channel == "zoom"
+		var field := _number(title, value,
+			minf(value, Cuts.CAMERA_ZOOM_MIN) if is_zoom else -10000.0,
+			maxf(value, Cuts.CAMERA_ZOOM_MAX) if is_zoom else 10000.0, callback, 0.001 if is_zoom else 0.01)
+		if title == "キーの値":
+			field.name = "StoryCameraKey_" + channel
+			_camera_key_field = field
+		else:
+			field.name = "StoryCameraBase_" + channel
+		field.suffix = "×" if is_zoom else "px"
+	elif track_kind == "audio" and channel == "pan":
+		var field := _number(title, value, -Cuts.AUDIO_PAN_LIMIT, Cuts.AUDIO_PAN_LIMIT, callback, 0.1)
+		field.name = &"StoryAudioPanKey" if title == "キーの値" else &"StoryAudioPanBase"
+		field.tooltip_text = "−100 は左、0 は中央、100 は右です。"
+		field.get_line_edit().tooltip_text = field.tooltip_text
+	elif track_kind == "caption":
+		var prefix := "StoryCaptionKey_" if title == "キーの値" else "StoryCaptionBase_"
+		var name := prefix + channel
+		if Cuts.CAPTION_FIELDS.has(channel):
+			var spec: Array = Cuts.CAPTION_FIELDS[channel]
+			var field := _number(title, value, spec[1], spec[2], callback, spec[3])
+			field.name = name
+			field.suffix = spec[4]
+		elif channel == "text":
+			_label(title)
+			var body := TextEdit.new()
+			body.name = name
+			body.custom_minimum_size.y = 94
+			body.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+			body.text = value
+			body.text_changed.connect(func(): callback.call(body.text))
+			_fields.add_child(body)
+		elif channel == "speaker":
+			_text(title, value, callback).name = name
+		elif Cuts.is_color_channel(channel):
+			_color_input(title, value, callback).name = name
+		else:
+			var low := 0.0 if channel == "opacity" else -10000.0
+			var high := 1.0 if channel == "opacity" else 10000.0
+			_number(title, value, low, high, callback).name = name
+	elif value is String:
+		if channel in ["expression", "mouth"]:
+			var source := String(_current().get("source", ""))
+			var options: Dictionary = _canvas.mouth_options(source) if channel == "mouth" else _canvas.expression_options(source)
+			if not options.has(value):
+				options[value] = value + "（素材にありません）"
+			var selector := _pick(title, options, value, callback)
+			if channel == "mouth":
+				selector.name = "PortraitMouth" + ("KeyValue" if title == "キーの値" else "BaseValue")
+		elif Cuts.is_color_channel(channel):
+			_color_input(title, value, callback)
+		else:
+			_text(title, value, callback)
+	elif channel in ["strength", "silhouette"]:
+		var field := _number(title, value, 0, 100, callback)
+		var prefix := "Grayscale" if channel == "strength" else "PortraitSilhouette"
+		field.name = prefix + ("KeyValue" if title == "キーの値" else "BaseValue")
+		field.suffix = "%"
+	elif Cuts.MASK_CHANNELS.has(channel):
+		var bounds: Vector2 = Cuts.MASK_CHANNELS[channel]
+		var field := _number(title, value, bounds.x, bounds.y, callback)
+		field.suffix = "px"
+		if title == "キーの値":
+			field.name = "StoryMaskKey_" + channel
+			_mask_key_field = field
+		else:
+			field.name = "StoryMaskBase_" + channel
+			_mask_base_field = field
+	elif channel == "opacity" and track_kind == Cuts.COMPOSITION:
+		var field := _number(title, value, 0.0, 1.0, callback)
+		field.name = "StoryCompositionOpacityKey" if title == "キーの値" else "StoryCompositionOpacity"
+	elif track_kind == Cuts.COMPOSITION and Cuts.COMPOSITION_FIELDS.has(channel):
+		var spec: Array = Cuts.COMPOSITION_FIELDS[channel]
+		var field := _number(title, value, spec[1], spec[2], callback, spec[3])
+		field.name = ("StoryCompositionKey_" if title == "キーの値" else "StoryCompositionBase_") + channel
+		field.suffix = spec[4]
+	elif channel == "size":
+		var field := _number(title, value, Cuts.PARTICLE_SIZE.x, Cuts.PARTICLE_SIZE.y, callback)
+		field.name = "ParticleSize" + ("KeyValue" if title == "キーの値" else "BaseValue")
+		field.suffix = "px"
+	else:
+		_number(title, value, -10000, 10000, callback)
+
+
+func _color_input(title: String, value: String, callback: Callable) -> ColorPickerButton:
+	_label(title)
+	var color := ColorPickerButton.new()
+	color.color = Color(value)
+	color.color_changed.connect(func(c: Color): callback.call("#" + c.to_html()))
+	color.picker_created.connect(func():
+		var gesture := ColorGesture.new()
+		gesture.pointer_input = _pointer_edit_input.bind(color)
+		color.get_picker().add_child(gesture))
+	color.popup_closed.connect(func():
+		if _pointer_owner == color:
+			_finish_pointer_edit(_pointer_gesture))
+	_fields.add_child(color)
+	return color
+
+
+func _text(title: String, value: String, callback: Callable) -> LineEdit:
+	_label(title)
+	var field := LineEdit.new()
+	field.text = value
+	field.text_changed.connect(callback)
+	_fields.add_child(field)
+	return field
+
+
+func _number(title: String, value: float, minimum: float, maximum: float, callback: Callable, step := 0.01) -> SpinBox:
+	_label(title)
+	var field := _number_input(value, minimum, maximum, callback, step)
+	_fields.add_child(field)
+	return field
+
+
+func _number_input(value: float, minimum: float, maximum: float, callback: Callable, step := 0.01) -> SpinBox:
+	var field := SpinBox.new()
+	field.min_value = minimum
+	field.max_value = maxf(minimum, maximum)
+	field.step = step
+	field.value = value
+	field.update_on_text_changed = false
+	field.value_changed.connect(callback)
+	_watch_spin_edit(field)
+	return field

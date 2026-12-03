@@ -1,0 +1,734 @@
+# 戦略シナリオが参照する外部の地図・動き・演出素材を、選んだフォルダーにまとめる。
+extends RefCounted
+
+const BATTLE_SWITCH_SLOT := "battle_map_switch"
+const Rig := preload("res://scripts/motion_rig.gd")
+const Loader := preload("res://scripts/data_loader.gd")
+const Canvas := preload("cutscene_canvas.gd")
+const Cuts := preload("cutscene_sample.gd")
+const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
+const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
+const FILE_NAME := "シナリオ.json"
+const PREFIX := "./assets/"
+const WORK_ID := "portable_work_id"
+
+var problem := ""
+var has_missing := false
+var _copies: Dictionary = {}
+var _reserved: Dictionary = {}
+var _new_asset_prefix := ""
+
+
+# 外部参照を先に調べ、問題がなければ新しいフォルダーにだけ書く。
+func export_folder(folder: String, data: Dictionary, write_scenario: Callable, source_root := "") -> Error:
+	var payload := data.duplicate(true)
+	payload.portable_assets = 1
+	if not source_root.is_empty() and valid_work_id(payload.get(WORK_ID)):
+		_retain_package_assets(source_root)
+		# 同じ作品を別々に再書き出しても、新しい素材の名前が衝突しない。
+		_new_asset_prefix = "add-" + Crypto.new().generate_random_bytes(16).hex_encode() + "-"
+	else:
+		payload[WORK_ID] = Crypto.new().generate_random_bytes(16).hex_encode()
+	_update_paths(payload, _pack_external)
+	if not problem.is_empty():
+		return ERR_INVALID_DATA
+	if DirAccess.dir_exists_absolute(folder) or FileAccess.file_exists(folder):
+		problem = "同じ名前の作品フォルダーがあるため書き出せません。別の保存先を選んでください。"
+		return ERR_ALREADY_EXISTS
+	var result := DirAccess.make_dir_absolute(folder)
+	if result != OK:
+		problem = "新しい作品フォルダーを作れません。同じ名前のフォルダーがあれば、別の保存先を選んでください。"
+		return result
+	var assets := folder.path_join("assets")
+	var created: PackedStringArray = []
+	result = DirAccess.make_dir_absolute(assets)
+	if result == OK:
+		for entry: Dictionary in _copies.values():
+			var target := folder.path_join(String(entry.relative).trim_prefix("./"))
+			created.append(target)
+			if entry.has("rig"):
+				result = Rig.save_file(target, entry.rig)
+			elif entry.has("map"):
+				result = write_scenario.call(target, entry.map)
+			elif entry.has("sprite_bytes"):
+				var file := FileAccess.open(target, FileAccess.WRITE)
+				result = FileAccess.get_open_error() if file == null else OK
+				if file != null:
+					file.store_buffer(entry.sprite_bytes)
+					file.flush()
+					result = file.get_error()
+					file.close()
+			else:
+				result = DirAccess.copy_absolute(entry.source, target)
+			if result != OK:
+				problem = "素材をコピーできませんでした：" + String(entry.source)
+				break
+	if result == OK:
+		result = write_scenario.call(folder.path_join(FILE_NAME), payload)
+	if result != OK:
+		for path: String in created:
+			DirAccess.remove_absolute(path)
+		DirAccess.remove_absolute(assets)
+		DirAccess.remove_absolute(folder)
+		if problem.is_empty():
+			problem = "作品を書き出せませんでした。"
+	return result
+
+
+# 旧セーブの参照も維持するため、同じ作品の再書き出しでは未使用の素材も同名で残す。
+func _retain_package_assets(source_root: String) -> void:
+	var assets := source_root.path_join("assets")
+	for leaf: String in DirAccess.get_files_at(assets):
+		var path := assets.path_join(leaf)
+		var entry := {"source": path, "relative": PREFIX + leaf}
+		_copies["retained|" + path] = entry
+		_reserved[entry.relative] = entry
+
+
+# 持ち運び用の明示した参照だけを、新しいシナリオの場所から開く。
+func resolve(data: Dictionary, root: String, allow_missing := false, check_map_header := false) -> void:
+	_update_paths(data, _resolve_path.bind(root, allow_missing, check_map_header))
+
+
+# 参照と使用箇所を同時に集め、壊れた親素材と動きの部品を区別する。
+static func missing_uses(data: Dictionary, root: String) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for ref: Dictionary in _references(data):
+		var source := _source_path(ref)
+		if not _exists(source, ref.kind):
+			_add_missing(result, ref, root)
+		elif ref.kind == "rig":
+			_collect_rig_missing(result, ref, source, root)
+		elif ref.kind == "map":
+			_collect_map_missing(result, ref, source, root)
+	return result
+
+
+# 修復用の一覧には参照先のコンテナを渡さない。
+static func issues(data: Dictionary, root: String) -> Array[Dictionary]:
+	var result := missing_uses(data, root)
+	for entry: Dictionary in result:
+		entry.erase("owner")
+		entry.erase("key")
+	return result
+
+
+static func _add_missing(out: Array[Dictionary], ref: Dictionary, root: String) -> void:
+	var problem := ref.duplicate()
+	problem.original_path = stored_path(ref.path, root)
+	problem.message = "%s　%s" % [ref.label, problem.original_path]
+	out.append(problem)
+
+
+static func _source_path(ref: Dictionary) -> String:
+	if ref.kind == "map" or ref.route == "repair_background":
+		return Loader.battle_map_path(ref.path)
+	if ref.route == "repair_rig" and not ref.has("node"):
+		return ref.path
+	return Rig.image_path(Canvas.SOURCE_BASE, ref.path)
+
+
+static func _exists(path: String, kind: String) -> bool:
+	if FileAccess.file_exists(path):
+		return true
+	if kind == "image":
+		return ResourceLoader.exists(path, "Texture2D")
+	if kind == "audio":
+		return ResourceLoader.exists(path, "AudioStream")
+	return false
+
+
+# 動きの文書を使う箇所ごとに、そこで欠けている部品画像を示す。
+static func _collect_rig_missing(out: Array[Dictionary], ref: Dictionary, source: String, root: String) -> void:
+	var rig := Rig.load_file(source)
+	if rig.is_empty():
+		return
+	for field: Dictionary in _rig_fields(rig):
+		var path := Rig.image_path(source, field.path)
+		if _exists(path, "image"):
+			continue
+		var missing := ref.duplicate()
+		missing.route = "repair_rig"
+		missing.label = "%s／動きの部品画像「%s」" % [ref.label, field.label]
+		missing.kind = "image"
+		missing.path = path
+		missing.rig_source = source
+		missing.rig_slot = field.slot
+		_add_missing(out, missing, root)
+
+
+# 戦闘地図に埋め込まれた参照は、地図と使用箇所の案内だけを返す。
+static func _collect_map_missing(out: Array[Dictionary], base_ref: Dictionary, path: String, root: String) -> void:
+	var model: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if model is Dictionary:
+		for missing: Dictionary in GimmickSprites.issues(model, path):
+			var issue := base_ref.duplicate()
+			issue.route = "repair_embedded"
+			issue.map_path = path
+			issue.slot = "%s/%s/%d" % [base_ref.slot, missing.event, missing.track + 1]
+			issue.kind = "image"
+			issue.path = missing.path
+			issue.label = "%s／%s" % [base_ref.label, missing.message]
+			_add_missing(out, issue, root)
+	for ref: Dictionary in _embedded_fields(path, base_ref):
+		var source := _embedded_source(path, ref.path)
+		if not _exists(source, ref.kind):
+			ref.path = source
+			_add_missing(out, ref, root)
+		elif ref.kind == "rig":
+			var rig := Rig.load_file(source)
+			if rig.is_empty():
+				continue
+			_update_rig_images(rig, func(image: String) -> String:
+				var absolute := Rig.image_path(source, image)
+				if not _exists(absolute, "image"):
+					var missing := ref.duplicate()
+					missing.label = String(ref.label) + "／動きの部品画像"
+					missing.kind = "image"
+					missing.path = absolute
+					_add_missing(out, missing, root)
+				return image)
+
+
+static func _embedded_source(map: String, asset: String) -> String:
+	return Rig.image_path(map, asset) if asset.begins_with("./") else Rig.image_path(Canvas.SOURCE_BASE, asset)
+
+
+static func _embedded_fields(path: String, base_ref: Dictionary) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var map: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not map is Dictionary or not map.get("gimmick_scripts", {}) is Dictionary:
+		return out
+	for program: Variant in map.get("gimmick_scripts", {}):
+		var script: Variant = map.gimmick_scripts[program]
+		if not script is Dictionary or not script.get("tracks", []) is Array:
+			continue
+		var tracks: Array = script.get("tracks", [])
+		for index: int in tracks.size():
+			var track: Variant = tracks[index]
+			if not track is Dictionary or track.get("type") != "cutscene" or not track.get("shot") is Dictionary:
+				continue
+			var context := {"route": "repair_embedded", "id": base_ref.id, "slot": "%s/%s/%d" % [base_ref.slot, program, index],
+				"map_slot": base_ref.slot, "map_path": path,
+				"label": "%s／地図「%s」／ギミック「%s」の%d番目の演出" % [base_ref.label, path.get_file(), program, index + 1]}
+			_shot_fields(out, track.shot, context)
+	return out
+
+
+# 作品の assets 直下に読み替えた参照を、保存時の表記で表示する。
+static func stored_path(path: String, root: String) -> String:
+	var assets := root.path_join("assets") + "/"
+	if not root.is_empty() and path.begins_with(assets) and path.trim_prefix(assets) == path.get_file():
+		return PREFIX + path.get_file()
+	return path
+
+
+# 修復に使う地図はゲーム用の書き出しに限り、埋め込み演出も検査する。
+func replacement_map_problem(path: String) -> String:
+	if not FileAccess.file_exists(path):
+		return "指定した戦場ファイルが見つかりません。"
+	var map: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not map is Dictionary or map.get("format") != "vahren-map" or map.has("editor_layers"):
+		return "マップエディターから書き出したゲーム用の地図を選んでください。"
+	var version: Variant = map.get("version")
+	if version != 1 and version != 2:
+		return "マップエディターから書き出したゲーム用の地図を選んでください。"
+	_check_battle_map(ProjectSettings.globalize_path(path).simplify_path())
+	return problem
+
+
+# 欠落一覧の選択を現在の参照に照合し、検査した素材だけを書き換える。
+func replace_missing(data: Dictionary, root: String, issue: Dictionary, replacement: String,
+		replace_all: bool, staged: Array[String]) -> bool:
+	var uses := missing_uses(data, root)
+	var selected: Dictionary = {}
+	for ref: Dictionary in uses:
+		if _same_use(ref, issue):
+			selected = ref
+			break
+	if selected.is_empty():
+		problem = "欠落一覧を開き直し、修復する欄を選んでください。"
+		return false
+	if selected.route == "repair_embedded":
+		problem = "この素材は戦闘地図に埋め込まれています。地図のギミックにある使用箇所を確認してください。"
+		return false
+	var stored := ProjectSettings.localize_path(ProjectSettings.globalize_path(replacement).simplify_path())
+	problem = replacement_problem(selected.kind, stored)
+	if not problem.is_empty():
+		return false
+	var matches: Array[Dictionary] = []
+	for ref: Dictionary in uses:
+		if _same_use(ref, selected) or (replace_all and ref.route != "repair_embedded"
+				and ref.kind == selected.kind and ref.has("rig_source") == selected.has("rig_source")
+				and _asset_key(_source_path(ref)) == _asset_key(_source_path(selected))):
+			matches.append(ref)
+	if selected.has("rig_source"):
+		return _replace_rig_images(matches, stored, staged)
+	for ref: Dictionary in matches:
+		ref.owner[ref.key] = stored
+	return true
+
+
+static func _same_use(a: Dictionary, b: Dictionary) -> bool:
+	for key: String in ["route", "id", "slot", "kind", "path", "rig_slot"]:
+		if a.get(key) != b.get(key):
+			return false
+	return true
+
+
+static func _asset_key(path: String) -> String:
+	var absolute := ProjectSettings.globalize_path(path).simplify_path()
+	return absolute.to_lower() if OS.get_name() == "Windows" else absolute
+
+
+# 実際の下見と同じデコーダーで、差し替え元を検査する。
+func replacement_problem(kind: String, path: String) -> String:
+	if not FileAccess.file_exists(path):
+		return "指定した素材ファイルが見つかりません。"
+	match kind:
+		"map":
+			return replacement_map_problem(path)
+		"image":
+			if not _png_signature(path) or Rig.read_image(path, path) == null:
+				return "開けるPNG画像を選んでください。"
+		"audio":
+			if Canvas.load_audio(path) == null:
+				return "開けるWAV・OGG・MP3の音声を選んでください。"
+		"rig":
+			if path.get_extension().to_lower() != "json":
+				return "ボーン・動きから保存したJSONを選んでください。"
+			var rig := Rig.load_file(path)
+			if rig.is_empty():
+				return "ボーン・動きから保存したJSONを選んでください。"
+			for field: Dictionary in _rig_fields(rig):
+				if Rig.read_image(path, field.path) == null:
+					return "指定した動きの部品画像が開けません：" + String(field.path)
+	return ""
+
+
+# 拡張子だけがPNGの別形式を画像デコーダーに渡さない。
+static func _png_signature(path: String) -> bool:
+	if path.get_extension().to_lower() != "png":
+		return false
+	var file := FileAccess.open(path, FileAccess.READ)
+	return file != null and file.get_buffer(8) == PackedByteArray([137, 80, 78, 71, 13, 10, 26, 10])
+
+
+# 元の動きは変更せず、使用元ごとに直した画像を参照する複製を作る。
+func _replace_rig_images(matches: Array[Dictionary], replacement: String, staged: Array[String]) -> bool:
+	var by_source := {}
+	for ref: Dictionary in matches:
+		if not by_source.has(ref.rig_source):
+			by_source[ref.rig_source] = {"slots": {}, "uses": []}
+		by_source[ref.rig_source].slots[ref.rig_slot] = true
+		by_source[ref.rig_source].uses.append(ref)
+	var folder := ProjectSettings.globalize_path("user://scenario_asset_repairs")
+	if DirAccess.make_dir_recursive_absolute(folder) != OK:
+		problem = "修復した動きの作業フォルダーを作れません。"
+		return false
+	var created: Array[String] = []
+	for source: String in by_source:
+		var instructions: Dictionary = by_source[source]
+		var rig := Rig.load_file(source)
+		if rig.is_empty():
+			problem = "選んだ動きの文書を開き直せません。"
+			break
+		for field: Dictionary in _rig_fields(rig):
+			field.owner[field.key] = replacement if instructions.slots.has(field.slot) else Rig.image_path(source, field.path)
+		var destination := folder.path_join(Crypto.new().generate_random_bytes(16).hex_encode() + ".json")
+		if Rig.save_file(destination, rig) != OK:
+			problem = "修復した動きの複製を保存できません。"
+			break
+		instructions.destination = destination
+		created.append(destination)
+	if not problem.is_empty():
+		for path: String in created:
+			DirAccess.remove_absolute(path)
+		return false
+	for instructions: Dictionary in by_source.values():
+		for ref: Dictionary in instructions.uses:
+			ref.owner[ref.key] = instructions.destination
+	staged.append_array(created)
+	return true
+
+
+static func valid_work_id(value: Variant) -> bool:
+	return value is String and value.length() == 32 and value == value.to_lower() \
+		and value.is_valid_hex_number() and value[0] not in ["+", "-"]
+
+
+# 作品の同一性と版を区別し、両方とも同じ読み込みのバイト列から確認する。
+static func portable_identity(path: String) -> Dictionary:
+	if path.is_empty():
+		return {}
+	var absolute := ProjectSettings.globalize_path(path).simplify_path()
+	var bytes := FileAccess.get_file_as_bytes(absolute)
+	if bytes.is_empty():
+		return {}
+	var doc: Variant = JSON.parse_string(bytes.get_string_from_utf8())
+	if not doc is Dictionary or doc.get("format") != "vahren-strategy" or doc.get("portable_assets") != 1:
+		return {}
+	if doc.has(WORK_ID) and not valid_work_id(doc[WORK_ID]):
+		return {}
+	var hash := HashingContext.new()
+	if hash.start(HashingContext.HASH_SHA256) != OK or hash.update(bytes) != OK:
+		return {}
+	var identity := {"path": absolute, "sha256": hash.finish().hex_encode()}
+	if doc.has(WORK_ID):
+		identity.id = doc[WORK_ID]
+	return identity
+
+
+# 進行側は拠点・人材を独立して持つ。その参照も埋め込んだ作品と同じ場所から辿る。
+static func with_relative_save_paths(saved: Dictionary) -> Dictionary:
+	var copy := saved.duplicate(true)
+	var root := String(copy.portable_work.path).get_base_dir()
+	retain_relative_paths(copy.scenario, root)
+	retain_relative_paths(copy, root)
+	return copy
+
+
+static func resolve_portable_save(saved: Dictionary, selected := "") -> Dictionary:
+	var portable: Variant = saved.get("portable_work")
+	var result := {"problem": "", "data": {}, "choose": false}
+	if not portable is Dictionary or not portable.get("path") is String \
+			or not portable.get("sha256") is String or portable.sha256.length() != 64 \
+			or not portable.path.is_absolute_path() \
+			or (portable.has("id") and not valid_work_id(portable.id)):
+		result.problem = "セーブに記録された作品の情報を読み込めません。"
+		return result
+	result.choose = true
+	var candidate: String = portable.path if selected.is_empty() else selected
+	if not FileAccess.file_exists(candidate):
+		result.problem = "元の作品が見つかりません。同じ作品のシナリオJSONを選んでください。"
+		return result
+	var actual := portable_identity(candidate)
+	if portable.has("id"):
+		if actual.get("id") != portable.id:
+			result.problem = "セーブの作品と異なるシナリオです。セーブを作った作品のシナリオJSONを選んでください。"
+			return result
+	elif actual.get("sha256") != portable.sha256:
+		result.problem = "セーブの作品と異なるシナリオです。このセーブは書き出したときと同じ版の作品を選んでください。"
+		return result
+	var copy := saved.duplicate(true)
+	var root := String(actual.path).get_base_dir()
+	var assets = new()
+	for scope: Dictionary in [copy.scenario, copy]:
+		assets.resolve(scope, root, false, true)
+		if not assets.problem.is_empty():
+			result.problem = assets.problem
+			return result
+		var missing := issues(scope, root)
+		if not missing.is_empty():
+			result.problem = "作品に必要な素材が見つかりません。 " + String(missing[0].message)
+			return result
+	# 進行は初回の作品版から続ける。移設によって変えるのは素材を探す場所だけ。
+	copy.portable_work.path = actual.path
+	result.data = copy
+	return result
+
+
+# 持ち運び用フォルダーで保存し直すときも、同じ素材は相対参照で書く。
+static func retain_relative_paths(data: Dictionary, root: String) -> void:
+	_update_paths(data, func(path: String, _kind: String) -> String:
+		return stored_path(path, root))
+
+
+# ファイルを参照する欄だけを列挙する。技・イベントを結ぶIDは対象外。
+static func _update_paths(data: Dictionary, convert: Callable) -> void:
+	for ref: Dictionary in _references(data):
+		ref.owner[ref.key] = convert.call(ref.path, ref.kind)
+
+
+static func _references(data: Dictionary) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	_ref(out, data, "map_image", "image", {"route": "repair_background", "id": "", "slot": "map_image", "label": "戦略地図／背景画像"})
+	for base: Dictionary in data.get("bases", []):
+		var switch: Variant = base.get(BATTLE_SWITCH_SLOT)
+		if switch is Dictionary:
+			_ref(out, switch, "map", "map", {"route": "repair_battle_switch", "id": base.id,
+				"slot": BATTLE_SWITCH_SLOT, "label": "拠点「%s」／戦闘中の切替先" % base.name})
+		var maps: Variant = base.get("maps")
+		if not maps is Dictionary:
+			continue
+		for season: Variant in maps:
+			var label := "標準" if season == "default" else str(season)
+			_ref(out, maps, season, "map", {"route": "repair_map", "id": base.id, "slot": str(season),
+				"label": "拠点「%s」／戦う地図（%s）" % [base.name, label]})
+	for id: String in data.get("unit_defs", {}):
+		var unit: Dictionary = data.unit_defs[id]
+		_ref(out, unit, "motion", "rig", {"route": "repair_rig", "id": id, "slot": "motion",
+			"label": "兵種「%s」／動き" % unit.get("name", id)})
+	for person: Dictionary in data.get("persons", []):
+		var id := String(person.get("id", ""))
+		_ref(out, person, "leader_motion", "rig", {"route": "repair_rig", "id": id, "slot": "leader_motion",
+			"label": "人材「%s」／動き" % person.get("name", id)})
+	for event: Dictionary in data.get("events", []):
+		for node: Dictionary in event.nodes:
+			if node.kind == "shot":
+				var context := {"route": "repair_event", "id": event.id, "node": node.id,
+					"slot": node.id, "label": "イベント「%s」／場面「%s」" % [event.get("name", event.id), node.get("title", node.id)]}
+				_shot_fields(out, node.shot, context)
+	return out
+
+
+# 参照帯は元の場面で数える。インラインの子帯だけはここで辿る。
+static func _shot_fields(out: Array[Dictionary], shot: Dictionary, parent: Dictionary, depth := 0) -> void:
+	if depth > Cuts.COMPOSITION_MAX_DEPTH:
+		return
+	var tracks: Variant = shot.get("tracks", [])
+	if not tracks is Array:
+		return
+	for index: int in tracks.size():
+		var track: Variant = tracks[index]
+		if not track is Dictionary:
+			continue
+		var context := parent.duplicate()
+		context.slot = "%s/%d/%s" % [parent.slot, index, track.get("id", "")]
+		context.track = index if depth == 0 else parent.track
+		context.label = "%s／帯「%s」" % [parent.label, track.get("title", track.get("id", index + 1))]
+		var kind := String(track.get("kind", ""))
+		if kind == Cuts.COMPOSITION and track.get("shot") is Dictionary:
+			_shot_fields(out, track.shot, context, depth + 1)
+		var mask: Variant = track.get("mask")
+		if mask is Dictionary and String(mask.get("source", "")).get_extension().to_lower() == "png":
+			_ref(out, mask, "source", "image", _with_field(context, "mask", "マスク画像"))
+		match kind:
+			"background":
+				_ref(out, track, "source", "image", _with_field(context, "source", "背景画像"))
+			"portrait":
+				var rig := String(track.get("source", "")).get_extension().to_lower() == "json"
+				_ref(out, track, "source", "rig" if rig else "image", _with_field(context, "source", "立ち絵の動き" if rig else "立ち絵画像"))
+			"audio":
+				_ref(out, track, "source", "audio", _with_field(context, "source", "音声"))
+
+
+static func _with_field(context: Dictionary, field: String, label: String) -> Dictionary:
+	var result := context.duplicate()
+	result.slot = "%s/%s" % [context.slot, field]
+	result.label = "%s／%s" % [context.label, label]
+	result.field = field
+	return result
+
+
+static func _ref(out: Array[Dictionary], owner: Dictionary, key: Variant, kind: String, context: Dictionary) -> void:
+	var path: Variant = owner.get(key)
+	if not path is String or path.is_empty():
+		return
+	var result := context.duplicate()
+	result.owner = owner
+	result.key = key
+	result.path = path
+	result.kind = kind
+	out.append(result)
+
+
+# ゲーム本体の相対参照と res:// は別環境にもある。外部ファイルだけをコピーする。
+func _pack_external(path: String, kind: String) -> String:
+	if path.begins_with("res://") or (not path.is_absolute_path() and not path.begins_with("user://")):
+		# 本体にある地図は従来の参照を保つ。同梱画像のある自作地図だけ一緒に運ぶ。
+		if kind == "map":
+			var source := Loader.battle_map_path(path)
+			var model: Variant = JSON.parse_string(FileAccess.get_file_as_string(source)) if FileAccess.file_exists(source) else null
+			if model is Dictionary and GimmickSprites.has_references(model):
+				return _plan_copy(ProjectSettings.globalize_path(source).simplify_path(), kind)
+		return path
+	return _plan_copy(ProjectSettings.globalize_path(path).simplify_path(), kind)
+
+
+# 同じ素材の参照は一つにまとめ、異なるフォルダーにある同名の素材を区別する。
+func _plan_copy(path: String, kind: String) -> String:
+	if not problem.is_empty():
+		return path
+	var retained := "retained|" + path
+	if _copies.has(retained):
+		return _copies[retained].relative
+	var key := kind + "|" + path
+	if _copies.has(key):
+		return _copies[key].relative
+	if not FileAccess.file_exists(path):
+		problem = "作品に必要な素材が見つかりません：" + path
+		return path
+	var extension := path.get_extension().to_lower()
+	if extension.is_empty() or not extension.is_valid_filename():
+		problem = "素材の拡張子を確認してください：" + path
+		return path
+	var index := _copies.size() + 1
+	var relative := "%s%s%04d.%s" % [PREFIX, _new_asset_prefix, index, extension]
+	while _reserved.has(relative):
+		index += 1
+		relative = "%s%s%04d.%s" % [PREFIX, _new_asset_prefix, index, extension]
+	var entry := {"source": path, "relative": relative}
+	_copies[key] = entry
+	_reserved[relative] = entry
+	if kind == "rig":
+		var rig := Rig.load_file(path)
+		if rig.is_empty():
+			problem = "動きのJSONを開けません：" + path
+			return path
+		_update_rig_images(rig, _pack_rig_image.bind(path))
+		entry.rig = rig
+	elif kind == "map":
+		_pack_battle_map(path, entry)
+	return relative
+
+
+# 戦闘の台本の素材も、地図と同じ assets フォルダーで開けるようにする。
+func _pack_battle_map(path: String, entry: Dictionary) -> void:
+	var map: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not map is Dictionary:
+		return
+	var shots := BattleCutscene.map_shots(map)
+	var sprites := GimmickSprites.plan_map(map, path, true)
+	if not sprites.problem.is_empty():
+		problem = sprites.problem
+		return
+	for filename: String in sprites.sheets:
+		var key := "gimmick_sprite|" + filename
+		var relative := PREFIX + filename
+		if _copies.has(key):
+			continue
+		if _reserved.has(relative):
+			if FileAccess.get_file_as_bytes(_reserved[relative].source) != sprites.sheets[filename]:
+				problem = "既存の同梱素材と名前が重複しています：" + filename
+				return
+			continue
+		var sprite := {"source": filename, "relative": relative, "sprite_bytes": sprites.sheets[filename]}
+		_copies[key] = sprite
+		_reserved[relative] = sprite
+	if shots.is_empty():
+		if sprites.changed:
+			entry.map = map
+		return
+	var resolved := BattleCutscene.resolve_map(map, path)
+	if not resolved.problem.is_empty():
+		problem = resolved.problem
+		return
+	for shot: Dictionary in BattleCutscene.map_shots(map):
+		BattleCutscene.change_sources(shot, func(source: String, asset_kind: String) -> String:
+			var packed := _pack_external(source, asset_kind)
+			return "./" + packed.get_file() if packed.begins_with(PREFIX) else packed)
+	entry.map = map
+
+
+# 動きのJSONから、手前・奥・表情・口で使う画像を集める。
+static func _rig_fields(rig: Dictionary) -> Array[Dictionary]:
+	var fields: Array[Dictionary] = []
+	for index: int in rig.parts.size():
+		var part: Dictionary = rig.parts[index]
+		for key: String in ["image", "image_far"]:
+			_ref(fields, part, key, "image", {"slot": "parts/%d/%s" % [index, key],
+				"label": "%s／%s" % [part.get("name", part.get("id", index+1)), "奥" if key == "image_far" else "手前"]})
+	for section: String in ["expressions", "mouths"]:
+		var choices: Dictionary = rig.get(section, {})
+		for name: String in choices:
+			var choice: Dictionary = choices[name]
+			for id: String in choice:
+				_ref(fields, choice, id, "image", {"slot":"%s/%s/%s" % [section, name, id],
+					"label": "%s／%s" % [name, id]})
+	return fields
+
+
+static func _update_rig_images(rig: Dictionary, convert: Callable) -> void:
+	for field: Dictionary in _rig_fields(rig):
+		field.owner[field.key] = convert.call(field.path)
+
+
+# 動きのファイルと画像は同じ assets の中に置く。
+func _pack_rig_image(image: String, rig: String) -> String:
+	var path := Rig.image_path(rig, image)
+	if path.begins_with("res://"):
+		return path
+	var packed := _pack_external(path, "image")
+	return packed.get_file() if packed.begins_with(PREFIX) else packed
+
+
+# 別の場所を指す相対参照や不足した素材は、試遊前に見つける。
+func _resolve_path(path: String, kind: String, root: String, allow_missing: bool, check_map_header: bool) -> String:
+	if not path.begins_with("./"):
+		return path
+	var leaf := path.trim_prefix(PREFIX)
+	if not path.begins_with(PREFIX) or leaf != path.get_file() or not leaf.is_valid_filename() or leaf in [".", ".."]:
+		if problem.is_empty():
+			problem = "持ち運び用の素材の場所が正しくありません：" + path
+		return path
+	var absolute := root.path_join("assets").path_join(leaf)
+	if problem.is_empty():
+		if not FileAccess.file_exists(absolute):
+			if allow_missing:
+				has_missing = true
+			else:
+				problem = "作品のフォルダーに素材が見つかりません：" + path
+		elif kind == "rig":
+			var rig := Rig.load_file(absolute)
+			if rig.is_empty():
+				problem = "作品の動きのJSONを開けません：" + path
+			else:
+				_update_rig_images(rig, _check_rig_image.bind(absolute, allow_missing))
+		elif kind == "map":
+			_check_battle_map(absolute, allow_missing, check_map_header)
+	return absolute
+
+
+# 戦闘の演出も、作品を開いた時点で必要な部品を確かめる。
+func _check_battle_map(path: String, allow_missing := false, check_header := false) -> void:
+	var map: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if check_header and not _valid_battle_map_header(map):
+		problem = "作品の戦場を開けません。地図の形式が正しくありません：" + path.get_file()
+		return
+	if not map is Dictionary:
+		return
+	for issue: Dictionary in GimmickSprites.issues(map, path):
+		if issue.unsafe or not allow_missing:
+			problem = issue.message
+			return
+		has_missing = true
+	# 既存の戦闘演出の読込は維持し、修復用だけ欠落と危険な場所を分ける。
+	if allow_missing:
+		var scope := {"id": "", "slot": "", "label": ""}
+		for ref: Dictionary in _embedded_fields(path, scope):
+			var asset: String = ref.path
+			if not asset.begins_with("./"):
+				continue
+			if BattleCutscene.adjacent_asset_path(path, asset).is_empty():
+				problem = "戦闘の演出素材の場所が正しくありません：" + asset
+				return
+	var resolved := BattleCutscene.resolve_map(map, path)
+	if not resolved.problem.is_empty():
+		if not allow_missing or not String(resolved.problem).begins_with("戦闘の演出素材が見つかりません："):
+			problem = resolved.problem
+			return
+		has_missing = true
+	for shot: Dictionary in BattleCutscene.map_shots(map):
+		BattleCutscene.change_sources(shot, func(source: String, kind: String) -> String:
+			if problem.is_empty() and kind == "rig" and not source.begins_with("res://"):
+				if allow_missing and not FileAccess.file_exists(source):
+					has_missing = true
+				else:
+					var rig := Rig.load_file(source)
+					if rig.is_empty():
+						problem = "戦闘の演出の動きを開けません：" + source
+					else:
+						_update_rig_images(rig, _check_rig_image.bind(source, allow_missing))
+			return source)
+
+
+static func _valid_battle_map_header(map: Variant) -> bool:
+	if not map is Dictionary or map.get("format") != "vahren-map":
+		return false
+	var size: Variant = map.get("size")
+	return size is Array and size.size() == 2 and size.all(func(edge: Variant) -> bool:
+		return (edge is float or edge is int) and is_finite(float(edge)) and float(edge) >= 1.0)
+
+
+# 動きのJSONだけが残った場合も、足りない部品を開く前に案内する。
+func _check_rig_image(image: String, rig: String, allow_missing := false) -> String:
+	if problem.is_empty() and not image.begins_with("res://"):
+		if image != image.get_file() or image in [".", ".."] or not image.is_valid_filename():
+			problem = "作品の動きの部品の場所が正しくありません：" + image
+		elif not FileAccess.file_exists(Rig.image_path(rig, image)):
+			if allow_missing:
+				has_missing = true
+			else:
+				problem = "作品の動きの部品が見つかりません：" + image
+	return image

@@ -7,6 +7,8 @@
 extends RefCounted
 
 const Keyframes := preload("res://scripts/keyframes.gd")
+const Trigger := preload("res://scripts/gimmick_trigger.gd")
+const ObjectTracks := preload("res://scripts/gimmick_object_tracks.gd")
 
 # 計算本体がこの係を所有するので、逆向きの参照では寿命を延ばさない。
 var _sim_ref: WeakRef
@@ -20,6 +22,15 @@ var changed: Array[Vector2i] = []   # 変わったマス（表示側が受け取
 var flooded_recent: Array[Vector2i] = []   # 新しく水につかったマス（しぶきの演出用。表示側が空にする）
 var _floods: Array = []
 var _slides: Array = []
+var _pending: Array[Dictionary] = []
+var _object_changes: Array[Dictionary] = []
+var object_track_changed := false # 下見では物の描画一覧も更新する
+var _preview_floods: Array = []
+var _preview_slides: Array = []
+var _preview_objects: Array[Dictionary] = []
+var _preview_changes: Dictionary[int, bool] = {}
+var _preview_intervals: Array[Vector2i] = []
+var last_preview_flood_tick := -1 # しぶきを出す秒を、表示フレームの到着時刻から独立させる。
 
 
 # base_tick：台本の「0秒」に当たる刻み（戦闘の途中で地図が切り替わったときは、その刻み）
@@ -27,17 +38,180 @@ func setup(p_sim, list: Array, base_tick := 0) -> void:
 	sim = p_sim
 	map = sim.map
 	rate = int(sim.rules["tick_rate"])
-	for g in list:
-		var start := base_tick + int(round(float(g.get("start", {}).get("t", 0)) * rate))
-		gimmicks.append({"data": g, "start": start})
-		for tr in g.get("tracks", []):
-			match String(tr["type"]):
-				"flood":
-					_floods.append(_prepare_flood(tr, start))
-				"terrain":
-					_slides.append(_prepare_slide(tr, start))
-				"hazard":
+	_reset_tracks(list, base_tick)
+
+
+# 地図の下見にも実戦と同じ地形・物の更新を使う。部隊と戦闘の経路は作らない。
+func setup_preview(p_map, list: Array, tick_rate: int) -> void:
+	sim = null
+	map = p_map
+	rate = tick_rate
+	_reset_tracks(list, 0)
+	_preview_floods = _floods
+	_preview_slides = _slides
+	_preview_objects = _object_changes
+	_set_preview_intervals()
+	rewind_preview()
+
+
+# 入り口で計算した洪水の広がり方を残し、途中経過だけを開き直す。
+func rewind_preview() -> void:
+	last_preview_flood_tick = -1
+	_floods = []
+	for prepared: Dictionary in _preview_floods:
+		var flood := prepared.duplicate()
+		flood.surface = prepared.surface.duplicate()
+		flood.done = []
+		_floods.append(flood)
+	_slides = _preview_slides.duplicate(true)
+	_object_changes = _preview_objects.duplicate()
+	_preview_changes.clear()
+	flooded_recent.clear()
+	object_track_changed = false
+
+
+# 地面や物が変わる区間だけを進める。途中の刻みは順番どおりに適用する。
+func advance_preview(first: int, last: int) -> void:
+	for interval: Vector2i in _preview_intervals:
+		if interval.x > last:
+			break
+		for tick in range(maxi(first, interval.x), mini(last, interval.y) + 1):
+			var flooded_before := flooded_recent.size()
+			step(tick)
+			if flooded_recent.size() > flooded_before:
+				last_preview_flood_tick = tick
+
+
+# 複数の台本が同じマスを触っても、画面へは最後に一度だけ渡す。
+func take_preview_changes() -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	var indices := _preview_changes.keys()
+	indices.sort()
+	for i: int in indices:
+		cells.append(Vector2i(i % map.width, i / map.width))
+	_preview_changes.clear()
+	return cells
+
+
+# 遠い再生位置へ飛んでも、変化のない空白時間を順に調べなくてよい。
+func _set_preview_intervals() -> void:
+	var intervals: Array[Vector2i] = []
+	for flood: Dictionary in _preview_floods:
+		intervals.append(Vector2i(flood.t0, maxi(flood.t1, flood.t0 + 1)))
+	for slide: Dictionary in _preview_slides:
+		if not slide.cells.is_empty():
+			intervals.append(Vector2i(slide.first, slide.last))
+	for entry: Dictionary in _preview_objects:
+		intervals.append(Vector2i(entry.tick, entry.tick))
+	intervals.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.x < b.x)
+	_preview_intervals.clear()
+	for interval: Vector2i in intervals:
+		if _preview_intervals.is_empty() or interval.x > _preview_intervals[-1].y + 1:
+			_preview_intervals.append(interval)
+		else:
+			var previous: Vector2i = _preview_intervals[-1]
+			_preview_intervals[-1] = Vector2i(previous.x, maxi(previous.y, interval.y))
+
+
+func _reset_tracks(list: Array, base_tick: int) -> void:
+	gimmicks.clear()
+	_floods.clear()
+	_slides.clear()
+	_pending.clear()
+	_object_changes.clear()
+	object_track_changed = false
+	changed.clear()
+	flooded_recent.clear()
+	for g: Dictionary in list:
+		var delay := int(round(float(g.get("start", {}).get("t", 0)) * rate))
+		var condition = g.get("trigger")
+		if not condition is Dictionary or String(condition.get("lua", "")).strip_edges().is_empty():
+			_activate(g, base_tick + delay)
+			continue
+		if sim == null:
+			continue
+		var area_name := String(condition.get("area", ""))
+		var object_name := String(condition.get("object", ""))
+		var monitor := Trigger.new()
+		monitor.prepare(String(condition.lua), String(g.get("name", "台本")))
+		_pending.append({"data": g, "area": area_name, "object": object_name, "monitor": monitor,
+			"delay": maxi(0, delay)})
+
+
+func _activate(data: Dictionary, start: int) -> void:
+	gimmicks.append({"data": data, "start": start})
+	for tr in data.get("tracks", []):
+		match String(tr["type"]):
+			"flood":
+				_floods.append(_prepare_flood(tr, start))
+			"terrain":
+				_slides.append(_prepare_slide(tr, start))
+			"hazard":
+				if sim != null:
 					_add_hazard(tr, start)
+			"object_change":
+				_object_changes.append({"track": tr, "tick": _tick_of(start, float(tr.get("at", 0.0)))})
+
+
+# 台本は並び順に1回だけ発動する。対象が同じ待機台本は人数を共有する。
+func _activate_pending(tick: int) -> void:
+	if _pending.is_empty():
+		return
+	var remaining: Array[Dictionary] = []
+	var counts := {}
+	var buildings := {}
+	for structure: Dictionary in sim.structures.list:
+		buildings[structure.unit] = true
+	for entry in _pending:
+		var bounds: Rect2i = map.areas.get(entry.area, Rect2i())
+		var object: Dictionary = map.object_by_event_name(entry.object) if entry.object != "" else {}
+		var monitor = entry.monitor
+		var problem: String = monitor.problem
+		if problem.is_empty() and entry.area != "" and not bounds.has_area():
+			problem = "区域「%s」が見つかりません" % entry.area
+		if problem.is_empty() and entry.object != "" and object.is_empty():
+			problem = "物「%s」を一つに決められません" % entry.object
+		if problem.is_empty():
+			var key: Array = [entry.area, entry.object]
+			if not counts.has(key):
+				counts[key] = _count_units(bounds, object, buildings)
+			var count: Array = counts[key]
+			if monitor.evaluate(count[0], count[1], entry.area != "", tick, rate, count[2]):
+				_activate(entry.data, tick + int(entry.delay))
+				continue
+			problem = monitor.problem
+		if problem.is_empty():
+			remaining.append(entry)
+		else:
+			push_warning("ギミック「%s」の開始条件: %s" % [entry.data.get("name", "台本"), problem])
+	_pending = remaining
+
+
+func _count_units(bounds: Rect2i, object: Dictionary, buildings: Dictionary) -> Array[Vector2i]:
+	var by_area := Vector2i.ZERO
+	var by_object := Vector2i.ZERO
+	var by_footing := Vector2i.ZERO
+	var object_cells := {}
+	if not object.is_empty() and map.object_lift(object) == 0 and map.obj_props(object).get("walkable", false):
+		var surface: int = int(object.base) + map.object_height(object)
+		for cell: Vector2i in map.object_cells(object):
+			if map.in_bounds(cell) and map.obj_add[map.idx(cell)] == surface:
+				object_cells[cell] = true
+	if not bounds.has_area() and object_cells.is_empty():
+		return [by_area, by_object, by_footing]
+	for i in sim.pos.size():
+		var team: int = sim.team[i]
+		if team < 0 or team > 1 or sim.alive[i] == 0 or buildings.has(i):
+			continue
+		var cell := Vector2i(Vector2(sim.pos[i]).floor())
+		var grounded: bool = sim.fly[i] == 0
+		if bounds.has_point(cell):
+			by_area[team] += 1
+			if grounded and map.in_bounds(cell) and map.obj_walk[map.idx(cell)] == 1:
+				by_footing[team] += 1
+		if grounded and object_cells.has(cell):
+			by_object[team] += 1
+	return [by_area, by_object, by_footing]
 
 
 func _tick_of(start: int, sec: float) -> int:
@@ -47,9 +221,7 @@ func _tick_of(start: int, sec: float) -> int:
 # ---------- 氾濫 ----------
 # 水位を1ずつ上げる。水位 k の段で水につかるマスは、前もって「水から近い順」に並べておく
 func _prepare_flood(tr: Dictionary, start: int) -> Dictionary:
-	var a: Array = tr["area"]
-	var area := Rect2i(int(a[0][0]), int(a[0][1]), int(a[1][0]) - int(a[0][0]) + 1, int(a[1][1]) - int(a[0][1]) + 1)
-	area = area.intersection(Rect2i(0, 0, map.width, map.height))
+	var area := _flood_area(tr)
 	var surface: Array[int] = []      # 水面が上がるマス（もとの水と、つかったマス）
 	var base := 255
 	for y in range(area.position.y, area.end.y):
@@ -91,9 +263,98 @@ func _prepare_flood(tr: Dictionary, start: int) -> Dictionary:
 		for j in order:
 			taken[j] = true
 		levels.append(order)
+	return _flood_progress(tr, start, base, surface, levels, 0, [])
+
+
+func _flood_area(tr: Dictionary) -> Rect2i:
+	var a: Array = tr["area"]
+	var area := Rect2i(int(a[0][0]), int(a[0][1]), int(a[1][0]) - int(a[0][0]) + 1, int(a[1][1]) - int(a[0][1]) + 1)
+	return area.intersection(Rect2i(0, 0, map.width, map.height))
+
+
+func _flood_progress(tr: Dictionary, start: int, base: int, surface: Array, levels: Array, level: int, done: Array) -> Dictionary:
 	return {"t0": _tick_of(start, float(tr["t0"])), "t1": _tick_of(start, float(tr["t1"])),
-		"ease": String(tr.get("ease", "linear")), "rise": rise, "base": base, "terrain": String(tr.get("terrain", "shallow")),
-		"surface": surface, "levels": levels, "level": 0, "done": []}
+		"ease": String(tr.get("ease", "linear")), "rise": int(tr.get("rise", 1)), "base": base,
+		"terrain": String(tr.get("terrain", "shallow")), "surface": surface, "levels": levels, "level": level, "done": done}
+
+
+# 最初の水面と段ごとの順番を保存する。浸水済みの部分は順番と進捗から復元できる。
+func checkpoint_flood_state() -> Array:
+	var rows: Array = []
+	for flood: Dictionary in _floods:
+		var source_count: int = flood.surface.size()
+		for count: int in flood.done:
+			source_count -= count
+		var levels: Array[PackedInt32Array] = []
+		for ordered: Array in flood.levels:
+			levels.append(PackedInt32Array(ordered))
+		rows.append({"base": flood.base, "sources": PackedInt32Array(flood.surface.slice(0, source_count)),
+			"levels": levels, "level": flood.level, "done": PackedInt32Array(flood.done)})
+	return rows
+
+
+# 発火順と各帯の設定は元の台本から取る。発火時に計算した浸水順だけを記録から戻す。
+func checkpoint_floods(rows: Variant, started: Array) -> Variant:
+	if not rows is Array:
+		return null
+	var restored: Array = []
+	for program: Dictionary in started:
+		for track: Dictionary in program.data.get("tracks", []):
+			if track.type != "flood":
+				continue
+			if restored.size() >= rows.size():
+				return null
+			var flood := _decode_checkpoint_flood(rows[restored.size()], track, program.start)
+			if flood.is_empty():
+				return null
+			restored.append(flood)
+	return restored if restored.size() == rows.size() else null
+
+
+func _decode_checkpoint_flood(row: Variant, track: Dictionary, start: int) -> Dictionary:
+	var rise := maxi(0, int(track.get("rise", 1)))
+	if not row is Dictionary or not row.get("base") is int or row.base < -65536 or row.base > 255 \
+			or not row.get("sources") is PackedInt32Array or not row.get("levels") is Array \
+			or row.levels.size() != rise or not row.get("level") is int or row.level < 0 or row.level > rise \
+			or not row.get("done") is PackedInt32Array:
+		return {}
+	var done: Array = Array(row.done)
+	if done.size() != rise and (not done.is_empty() or row.level != 0):
+		return {}
+	var area := _flood_area(track)
+	var visited := {}
+	if not _checkpoint_flood_cells(row.sources, area, visited):
+		return {}
+	var surface: Array[int] = []
+	surface.assign(Array(row.sources))
+	var levels: Array = []
+	for i in rise:
+		var ordered: Variant = row.levels[i]
+		if not ordered is PackedInt32Array or (row.sources.is_empty() and not ordered.is_empty()) \
+				or not _checkpoint_flood_cells(ordered, area, visited):
+			return {}
+		var count: int = done[i] if i < done.size() else 0
+		if count < 0 or count > ordered.size() or (i + 1 < row.level and count != ordered.size()) \
+				or (i + 1 > row.level and count != 0):
+			return {}
+		var cells: Array[int] = []
+		cells.assign(Array(ordered))
+		levels.append(cells)
+		for j in count:
+			surface.append(cells[j])
+	return _flood_progress(track, start, row.base, surface, levels, row.level, done)
+
+
+func _checkpoint_flood_cells(cells: PackedInt32Array, area: Rect2i, visited: Dictionary) -> bool:
+	if cells.size() > area.size.x * area.size.y - visited.size():
+		return false
+	var width: int = map.width
+	var cell_count: int = width * map.height
+	for i: int in cells:
+		if i < 0 or i >= cell_count or visited.has(i) or not area.has_point(Vector2i(i % width, i / width)):
+			return false
+		visited[i] = true
+	return true
 
 
 func _is_liquid(i: int) -> bool:
@@ -141,19 +402,30 @@ func _flood_cells(f: Dictionary, k: int, upto: int, out: Dictionary) -> void:
 # ---------- 地形の変化（土砂崩れなど） ----------
 func _prepare_slide(tr: Dictionary, start: int) -> Dictionary:
 	var cells: Array = []
+	var first_delay := 2147483647
+	var last_delay := -2147483647
 	for c in tr["cells"]:
-		var i: int = int(c[1]) * map.width + int(c[0])
+		var cell := Vector2i(int(c[0]), int(c[1]))
+		if not map.in_bounds(cell):
+			continue
+		var i: int = cell.y * map.width + cell.x
+		var delay := int(round(float(c[4]) * rate)) if c.size() > 4 else 0
+		first_delay = mini(first_delay, delay)
+		last_delay = maxi(last_delay, delay)
 		cells.append({"i": i, "h0": map.heights[i], "dh": int(c[2]), "terrain": String(c[3]),
-			"delay": int(round(float(c[4]) * rate)) if c.size() > 4 else 0, "switched": false})
-	return {"t0": _tick_of(start, float(tr["t0"])), "dur": maxi(1, int(round(float(tr.get("duration", 1.0)) * rate))),
+			"delay": delay, "switched": false, "finished": false})
+	var t0 := _tick_of(start, float(tr["t0"]))
+	var duration := maxi(1, roundi(float(tr.get("duration", 1.0)) * rate))
+	return {"t0": t0, "dur": duration, "first": t0 + first_delay, "last": t0 + last_delay + duration,
 		"ease": String(tr.get("ease", "linear")), "cells": cells}
 
 
 func _step_slide(sl: Dictionary, tick: int, out: Dictionary) -> void:
 	for c in sl["cells"]:
 		var t: int = tick - sl["t0"] - c["delay"]
-		if t < 0:
+		if t < 0 or c["finished"]:
 			continue
+		c["finished"] = t >= sl["dur"]
 		var p := Keyframes.ease_t(sl["ease"], float(t) / float(sl["dur"]))
 		var i: int = c["i"]
 		var h: int = c["h0"] + int(round(float(c["dh"]) * p))
@@ -181,24 +453,55 @@ func _add_hazard(tr: Dictionary, start: int) -> void:
 	sim.scenery.add_hazard(h)
 
 
+# 物の通行・足場の変更を地形変更と同じ通知に混ぜる。複数の道具が同じマスに触れても一度だけ送る。
+func _step_object_changes(tick: int, out: Dictionary) -> void:
+	if _object_changes.is_empty():
+		return
+	var remaining: Array[Dictionary] = []
+	for entry in _object_changes:
+		if tick < int(entry.tick):
+			remaining.append(entry)
+			continue
+		var cells := ObjectTracks.apply(map, entry.track)
+		if cells.is_empty():
+			continue
+		object_track_changed = true
+		if sim != null:
+			sim.object_cells_changed.append_array(cells)
+		for cell in cells:
+			var i: int = map.idx(cell)
+			out[i] = [map.heights[i], ""]
+	_object_changes = remaining
+
+
 # ---------- 毎刻み ----------
 # 刻み tick の地形の変化を求めて、地図と C++ の計算の両方に入れる
 func step(tick: int) -> void:
+	_activate_pending(tick)
+	var battle = sim
 	var out := {}   # マスの番号 → [高さ, 地形（空なら変えない）]
+	_step_object_changes(tick, out)
 	for f in _floods:
-		_step_flood(f, tick, out)
+		if battle != null or tick <= maxi(f.t1, f.t0 + 1):
+			_step_flood(f, tick, out)
 	for sl in _slides:
-		_step_slide(sl, tick, out)
+		if battle != null or (tick >= sl.first and tick <= sl.last):
+			_step_slide(sl, tick, out)
 	if out.is_empty():
 		return
 	var keys: Array = out.keys()
-	keys.sort()   # 番号の順に入れる（辞書の並び順に頼らない）
+	if battle != null:
+		keys.sort()   # 戦闘側の更新は常にマスの番号順。
 	var cells := PackedInt32Array()
 	for i in keys:
 		var v: Array = out[i]
 		map.heights[i] = int(v[0])
 		if String(v[1]) != "":
 			map.terrain[i] = String(v[1])
-		cells.append(i)
-		changed.append(Vector2i(i % map.width, i / map.width))
-	sim.update_cell_kinds(cells)
+		if battle == null:
+			_preview_changes[i] = true
+		else:
+			cells.append(i)
+			changed.append(Vector2i(i % map.width, i / map.width))
+	if battle != null:
+		battle.update_cell_kinds(cells)

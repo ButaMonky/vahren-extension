@@ -4,7 +4,12 @@
 #   一覧はいつもデータに書かれた順番で回す（辞書の並び順に結果を左右させない）。
 extends RefCounted
 
+const Equipment := preload("scenario_equipment.gd")
+
 var scenario := {}
+var custom_scenario := false
+var portable_work := {}
+var story := {}
 var rules := {}
 var skills := {}
 var domestic: Array = []
@@ -71,6 +76,7 @@ func new_game(p_seed: int) -> void:
 	_build_roads()
 	log_lines.clear()
 	game_over = ""
+	story.clear()
 	used_once.clear()
 	add_log("%d年%d月　%s が始まった" % [year, month, scenario.get("name", "")])
 	start_round()
@@ -86,7 +92,7 @@ func _build_roads() -> void:
 
 
 func to_dict() -> Dictionary:
-	return {
+	var result := {
 		"format": "vahren-strategy-save", "version": 1, "scenario_name": scenario.get("name", ""),
 		"seed": seed_value, "rng_state": str(rng.state), "year": year, "month": month, "round": round_no,
 		"bases": base_order.map(func(id): return bases[id]),
@@ -94,6 +100,11 @@ func to_dict() -> Dictionary:
 		"weather": weather, "turn_order": turn_order, "turn_index": turn_index, "used_once": used_once,
 		"log": log_lines.slice(maxi(0, log_lines.size() - 60)), "game_over": game_over,
 	}
+	if custom_scenario:
+		result["scenario"] = scenario
+	if not story.is_empty():
+		result["story"] = story
+	return result
 
 
 func from_dict(d: Dictionary) -> void:
@@ -132,6 +143,7 @@ func from_dict(d: Dictionary) -> void:
 	used_once = d.get("used_once", {})
 	log_lines.assign(d.get("log", []))
 	game_over = String(d.get("game_over", ""))
+	story = d.get("story", {}).duplicate(true)
 	_build_roads()
 
 
@@ -242,7 +254,10 @@ func troop_name(type: String) -> String:
 
 # 部隊の強さの見積もり（CPU の判断と、おまかせでない CPU 同士の戦いに使う）
 func unit_strength(type: String) -> float:
-	var u: Dictionary = unit_defs.get(type, {})
+	return _unit_strength(unit_defs.get(type, {}))
+
+
+func _unit_strength(u: Dictionary) -> float:
 	if u.is_empty():
 		return 1.0
 	var s := float(u["hp"]) / 60.0 * float(u["atk"]) / 14.0 * (1.0 + float(u["def"]) / 10.0)
@@ -252,7 +267,11 @@ func unit_strength(type: String) -> float:
 
 
 func person_power(p: Dictionary) -> float:
-	return unit_strength(String(p["leader"])) * (1.0 + 0.1 * float(p["level"])) + unit_strength(String(p["troop"])) * float(p["troops"])
+	var leader: Dictionary = unit_defs.get(p["leader"], {})
+	var gear := Equipment.resolve(p.get("equipment", {}), scenario.get("equipment_defs", {}))
+	if not leader.is_empty():
+		leader = Equipment.apply(leader, gear)
+	return _unit_strength(leader) * (1.0 + 0.1 * float(p["level"])) + unit_strength(String(p["troop"])) * float(p["troops"])
 
 
 func power_of(list: Array) -> float:
@@ -641,6 +660,12 @@ func _retreat(p: Dictionary, from: String) -> void:
 	var fid := String(p["faction"])
 	if bool(faction(fid).get("neutral", false)):
 		return
+	# 退却専用の道を台本に書いた順に優先する。
+	for link: Array in scenario.get("retreat_routes", []):
+		var to: String = link[1]
+		if link[0] == from and bases.has(to) and bases[to]["owner"] == fid:
+			p["base"] = to
+			return
 	for nb in roads[from]:
 		if bases[nb]["owner"] == fid:
 			p["base"] = nb

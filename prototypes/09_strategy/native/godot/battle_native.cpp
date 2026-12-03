@@ -3,6 +3,7 @@
 #include <godot_cpp/core/class_db.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 using namespace godot;
 
@@ -20,10 +21,12 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_zone_effect_rect", "x0", "y0", "x1", "y1", "def", "stacks"), &BattleNative::add_zone_effect_rect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_resist", "type", "resist"), &BattleNative::set_unit_type_resist);
 	ClassDB::bind_method(D_METHOD("add_unit_type_tag_effect", "type", "tag", "def", "stacks"), &BattleNative::add_unit_type_tag_effect);
+	ClassDB::bind_method(D_METHOD("set_unit_type_on_hit_effect", "type", "def"), &BattleNative::set_unit_type_on_hit_effect);
 	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks"), &BattleNative::apply_effect);
 	ClassDB::bind_method(D_METHOD("get_unit_effects", "unit"), &BattleNative::get_unit_effects);
 	ClassDB::bind_method(D_METHOD("get_unit_mods", "unit"), &BattleNative::get_unit_mods);
 	ClassDB::bind_method(D_METHOD("add_unit_type", "def"), &BattleNative::add_unit_type);
+	ClassDB::bind_method(D_METHOD("set_area_burst_repeat", "type", "count", "interval"), &BattleNative::set_area_burst_repeat);
 	ClassDB::bind_method(D_METHOD("begin", "seed"), &BattleNative::begin);
 	ClassDB::bind_method(D_METHOD("add_squad", "team", "leader_type", "pos", "facing"), &BattleNative::add_squad);
 	ClassDB::bind_method(D_METHOD("add_troops", "squad", "types"), &BattleNative::add_troops);
@@ -44,9 +47,31 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_winner"), &BattleNative::get_winner);
 	ClassDB::bind_method(D_METHOD("alive_count", "team"), &BattleNative::alive_count);
 	ClassDB::bind_method(D_METHOD("checksum"), &BattleNative::checksum);
+	ClassDB::bind_method(D_METHOD("capture_checkpoint"), &BattleNative::capture_checkpoint);
+	ClassDB::bind_method(D_METHOD("restore_checkpoint", "data"), &BattleNative::restore_checkpoint);
 	ClassDB::bind_method(D_METHOD("unit_count"), &BattleNative::unit_count);
 	ClassDB::bind_method(D_METHOD("squad_count"), &BattleNative::squad_count);
 	ClassDB::bind_method(D_METHOD("get_positions"), &BattleNative::get_positions);
+	ClassDB::bind_method(D_METHOD("get_fixed_strikes"), &BattleNative::get_fixed_strikes);
+	ClassDB::bind_method(D_METHOD("supports_lunge_strike"), &BattleNative::supports_lunge_strike);
+	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
+	ClassDB::bind_method(D_METHOD("get_homing_impact_splashes"), &BattleNative::get_homing_impact_splashes);
+	ClassDB::bind_method(D_METHOD("get_piercing_shots"), &BattleNative::get_piercing_shots);
+	ClassDB::bind_method(D_METHOD("get_instant_beams"), &BattleNative::get_instant_beams);
+	ClassDB::bind_method(D_METHOD("preview_beam_hits", "origin", "end", "width", "targets", "target_radius"),
+			&BattleNative::preview_beam_hits);
+	ClassDB::bind_method(D_METHOD("get_ricochet_shots"), &BattleNative::get_ricochet_shots);
+	ClassDB::bind_method(D_METHOD("get_chain_shots"), &BattleNative::get_chain_shots);
+	ClassDB::bind_method(D_METHOD("get_projectile_volleys"), &BattleNative::get_projectile_volleys);
+	ClassDB::bind_method(D_METHOD("get_projectile_launches"), &BattleNative::get_projectile_launches);
+	ClassDB::bind_method(D_METHOD("supports_projectile_particle_launches"), &BattleNative::supports_projectile_particle_launches);
+	ClassDB::bind_method(D_METHOD("get_heal_events"), &BattleNative::get_heal_events);
+	ClassDB::bind_method(D_METHOD("get_area_bursts"), &BattleNative::get_area_bursts);
+	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
+	ClassDB::bind_method(D_METHOD("get_area_burst_pulses"), &BattleNative::get_area_burst_pulses);
+	ClassDB::bind_method(D_METHOD("get_ground_fields"), &BattleNative::get_ground_fields);
+	ClassDB::bind_method(D_METHOD("get_summon_sources"), &BattleNative::get_summon_sources);
+	ClassDB::bind_method(D_METHOD("get_summon_casts"), &BattleNative::get_summon_casts);
 	ClassDB::bind_method(D_METHOD("get_facings"), &BattleNative::get_facings);
 	ClassDB::bind_method(D_METHOD("get_hp"), &BattleNative::get_hp);
 	ClassDB::bind_method(D_METHOD("get_alive"), &BattleNative::get_alive);
@@ -199,7 +224,189 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	u.radius = (float)t.get("radius", 0.5);
 	u.ranged = (bool)t.get("ranged", false);
 	u.fly = String(t.get("move", "foot")) == "fly";
+	const Variant strike_value = t.get("fixed_strike", Variant());
+	if (strike_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary strike = strike_value;
+		const float duration = (float)strike.get("duration", 0);
+		const float start = (float)strike.get("hit_start", 0);
+		const float end = (float)strike.get("hit_end", 0);
+		const float radius = (float)strike.get("radius", 0.3);
+		if (duration > 0 && duration <= 60 && start >= 0 && start <= end && end <= duration &&
+				std::isfinite(radius) && radius > 0) {
+			u.fixed_strike = { duration, start, end, radius };
+			const Variant lunge_value = strike.get("lunge", Variant());
+			if (!u.ranged && !u.fly && lunge_value.get_type() == Variant::DICTIONARY) {
+				const Dictionary lunge = lunge_value;
+				const double distance = lunge.get("distance", -1.0);
+				const double move_start = lunge.get("start", -1.0);
+				const double move_end = lunge.get("end", -1.0);
+				const double hit_start = strike.get("hit_start", 0.0);
+				if (distance > 0.0 && distance <= 3.0 && move_start >= 0.0 &&
+						move_end > move_start && move_end <= hit_start) {
+					u.fixed_strike.lunge_distance = (float)distance;
+					u.fixed_strike.lunge_start = move_start;
+					u.fixed_strike.lunge_end = move_end;
+					u.fixed_strike.lunge_hit_start = hit_start;
+					u.fixed_strike.lunge_hit_end = (double)strike.get("hit_end", 0.0);
+				}
+			}
+		}
+	}
+	const Variant homing_value = t.get("homing_shot", Variant());
+	if (u.ranged && homing_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary homing = homing_value;
+		const float speed = (float)homing.get("speed", 0);
+		const float distance = (float)homing.get("distance", 0);
+		if (speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f) {
+			u.homing = { speed, distance };
+			const Variant splash_value = t.get("impact_splash", Variant());
+			if (splash_value.get_type() == Variant::DICTIONARY) {
+				const Dictionary splash = splash_value;
+				const Variant radius_value = splash.get("radius", Variant());
+				const Variant factor_value = splash.get("factor", Variant());
+				if ((radius_value.get_type() == Variant::FLOAT || radius_value.get_type() == Variant::INT) &&
+						(factor_value.get_type() == Variant::FLOAT || factor_value.get_type() == Variant::INT)) {
+					const float radius = (float)radius_value, factor = (float)factor_value;
+					if (radius >= 0.05f && radius <= 8.0f && factor >= 0.01f && factor <= 2.0f) {
+						u.homing.impact_radius = radius;
+						u.homing.impact_factor = factor;
+					}
+				}
+			}
+		}
+	}
+	const Variant piercing_value = t.get("piercing_shot", Variant());
+	if (u.ranged && piercing_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary piercing = piercing_value;
+		const float speed = (float)piercing.get("speed", 0);
+		const float distance = (float)piercing.get("distance", 0);
+		const Variant limit = piercing.get("max_hits", 3);
+		if (limit.get_type() == Variant::INT || limit.get_type() == Variant::FLOAT) {
+			const double max_hits = (double)limit;
+			if (speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f &&
+					max_hits >= 1 && max_hits <= vx::PIERCING_SHOT_MAX_HITS && max_hits == std::floor(max_hits)) {
+				u.piercing = {speed, distance, (int)max_hits};
+			}
+		}
+	}
+	const Variant beam_value = t.get("instant_beam", Variant());
+	if (u.ranged && beam_value.get_type() == Variant::DICTIONARY && u.reach >= 0.05f && u.reach <= 20.0f) {
+		const Dictionary beam = beam_value;
+		const float width = (float)beam.get("width", 0);
+		const float forward = (float)beam.get("forward", 0);
+		const float side = (float)beam.get("side", 0);
+		if (width >= 0.05f && width <= 8.0f && std::abs(forward) <= 4.0f && std::abs(side) <= 4.0f) {
+			u.instant_beam = {width, forward, side};
+		}
+	}
+	const Variant ricochet_value = t.get("ricochet_shot", Variant());
+	if (u.ranged && ricochet_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary ricochet = ricochet_value;
+		const float speed = (float)ricochet.get("speed", 0);
+		const float distance = (float)ricochet.get("distance", 0);
+		const Variant limit = ricochet.get("max_bounces", 2);
+		if (limit.get_type() == Variant::INT || limit.get_type() == Variant::FLOAT) {
+			const double bounces = (double)limit;
+			if (speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f &&
+					bounces >= 0 && bounces <= vx::RICOCHET_SHOT_MAX_BOUNCES && bounces == std::floor(bounces)) {
+				u.ricochet = {speed, distance, (int)bounces};
+			}
+		}
+	}
+	const Variant chain_value = t.get("chain_shot", Variant());
+	if (u.ranged && chain_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary chain = chain_value;
+		const float speed = (float)chain.get("speed", 0);
+		const float distance = (float)chain.get("distance", 0);
+		const float hop_range = (float)chain.get("hop_range", 0);
+		const Variant limit = chain.get("max_hops", 2);
+		if (limit.get_type() == Variant::INT || limit.get_type() == Variant::FLOAT) {
+			const double hops = (double)limit;
+			if (speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f &&
+					hop_range >= 0.05f && hop_range <= 20.0f && hop_range <= distance &&
+					hops >= 0 && hops <= vx::CHAIN_SHOT_MAX_HOPS && hops == std::floor(hops)) {
+				u.chain = {speed, distance, hop_range, (int)hops};
+			}
+		}
+	}
+	const bool has_projectile = u.homing.speed > 0 || u.piercing.speed > 0 || u.ricochet.speed > 0 || u.chain.speed > 0;
+	const Variant launch_particles = t.get("record_projectile_launch", Variant());
+	u.record_projectile_launch = has_projectile && launch_particles.get_type() == Variant::BOOL && (bool)launch_particles;
+	const Variant muzzle_value = t.get("projectile_muzzle", Variant());
+	if (has_projectile && muzzle_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary muzzle = muzzle_value;
+		const Variant bone = muzzle.get("bone", Variant());
+		const auto finite_number = [](const Variant &value) {
+			return (value.get_type() == Variant::INT || value.get_type() == Variant::FLOAT)
+					&& std::isfinite((double)value);
+		};
+		u.projectile_muzzle = bone.get_type() == Variant::STRING && !String(bone).strip_edges().is_empty()
+				&& finite_number(muzzle.get("offset_x", Variant())) && finite_number(muzzle.get("offset_y", Variant()));
+	}
+	const Variant volley_value = t.get("projectile_volley", Variant());
+	if (has_projectile && volley_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary volley = volley_value;
+		const double windup = (double)volley.get("windup", 0.0);
+		const double interval = (double)volley.get("shot_interval", 0.1);
+		const double recovery = (double)volley.get("recovery", 0.0);
+		const Variant count = volley.get("shot_count", 1);
+		if (count.get_type() == Variant::INT || count.get_type() == Variant::FLOAT) {
+			const double shots = (double)count;
+			if (windup >= 0 && windup <= 10 && interval >= 0.1 && interval <= 5 &&
+					recovery >= 0 && recovery <= 10 && shots >= 1 && shots <= vx::PROJECTILE_VOLLEY_MAX_SHOTS &&
+					shots == std::floor(shots)) {
+				u.projectile_volley = {windup, interval, recovery, (int)shots};
+			}
+		}
+	}
+	const Variant area_value = t.get("area_burst", Variant());
+	if (u.ranged && area_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary area = area_value;
+		const float radius = (float)area.get("radius", 0);
+		const double windup = (double)area.get("windup", 0);
+		if (radius > 0 && radius <= 8 && windup > 0 && windup <= 10) {
+			u.area_burst = { radius, windup };
+		}
+	}
+	const Variant ground_field_value = t.get("ground_field", Variant());
+	if (u.ranged && ground_field_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary field = ground_field_value;
+		const float radius = (float)field.get("radius", 0);
+		const double duration = (double)field.get("duration", 0);
+		const double interval = (double)field.get("interval", 0);
+		const float atk_factor = (float)field.get("atk_factor", 1.0);
+		if (radius >= 0.25f && radius <= 8.0f && duration >= 0.1 && duration <= 20.0 &&
+				interval >= 0.1 && interval <= 5.0 && interval <= duration && atk_factor >= 0.05f && atk_factor <= 10.0f) {
+			u.ground_field = {radius, duration, interval, atk_factor};
+		}
+	}
+	const Variant heal_value = t.get("ally_heal", Variant());
+	if (u.ranged && heal_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary heal = heal_value;
+		const Variant amount = heal.get("amount", 0);
+		if (amount.get_type() == Variant::INT || amount.get_type() == Variant::FLOAT) {
+			const double hp = (double)amount;
+			if (hp >= 1 && hp <= 10000) {
+				u.ally_heal_amount = (float)hp;
+			}
+		}
+	}
+	const Variant summon_value = t.get("summon_wave", Variant());
+	if (u.ranged && summon_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary summon = summon_value;
+		const int child = (int)summon.get("unit_type", -1);
+		const int count = (int)summon.get("count", 0);
+		const int cap = (int)summon.get("alive_cap", 0);
+		const double windup = (double)summon.get("windup", 0);
+		if (child >= 0 && count >= 1 && count <= 12 && cap >= 1 && cap <= 24 && windup > 0 && windup <= 10) {
+			u.summon_wave = { child, count, cap, windup };
+		}
+	}
 	return battle.add_unit_type(u);
+}
+
+bool BattleNative::set_area_burst_repeat(int type, int count, double interval) {
+	return battle.set_area_burst_repeat(type, count, interval);
 }
 
 void BattleNative::begin(int64_t seed) { battle.begin((uint64_t)seed); }
@@ -228,6 +435,302 @@ void BattleNative::set_auto_team(int team, bool on) {
 }
 
 String BattleNative::checksum() const { return String(battle.checksum().c_str()); }
+
+PackedByteArray BattleNative::capture_checkpoint() const {
+	const auto snapshot = battle.capture_checkpoint();
+	PackedByteArray result;
+	result.resize(snapshot.size());
+	if (!snapshot.empty()) std::copy(snapshot.begin(), snapshot.end(), result.ptrw());
+	return result;
+}
+
+bool BattleNative::restore_checkpoint(const PackedByteArray &data) {
+	return battle.restore_checkpoint(data.ptr(), static_cast<size_t>(data.size()));
+}
+
+PackedFloat32Array BattleNative::get_fixed_strikes() const {
+	PackedFloat32Array strikes;
+	for (const vx::Unit &u : battle.units) {
+		if (u.alive && u.strike.start_tick >= 0 && !u.strike.interrupted &&
+				(!u.strike.lunge || battle.winner < 0)) {
+			strikes.append((float)u.id);
+			strikes.append(u.strike.point.x);
+			strikes.append(u.strike.point.y);
+			strikes.append((float)(battle.tick - u.strike.start_tick) / battle.tick_rate());
+		}
+	}
+	return strikes;
+}
+
+PackedVector2Array BattleNative::get_homing_shots() const {
+	const auto &shots = battle.homing_shots();
+	PackedVector2Array positions;
+	positions.resize(shots.size());
+	Vector2 *out = positions.ptrw();
+	for (size_t i = 0; i < shots.size(); i++) {
+		out[i] = Vector2(shots[i].pos.x, shots[i].pos.y);
+	}
+	return positions;
+}
+
+// 現在位置と、発射時に固定した向きの4つで一件。
+PackedFloat32Array BattleNative::get_piercing_shots() const {
+	const auto &shots = battle.piercing_shots();
+	PackedFloat32Array result;
+	result.resize(shots.size() * 4);
+	float *out = result.ptrw();
+	for (const vx::PiercingShot &shot : shots) {
+		const vx::Vec2 pos = shot.position();
+		*out++ = pos.x;
+		*out++ = pos.y;
+		*out++ = shot.direction.x;
+		*out++ = shot.direction.y;
+	}
+	return result;
+}
+
+// 使用者の番号、発射点と終点の各2座標、幅をひと組にして返す。
+PackedFloat32Array BattleNative::get_instant_beams() const {
+	const auto &beams = battle.instant_beams();
+	PackedFloat32Array result;
+	result.resize(beams.size() * 6);
+	float *out = result.ptrw();
+	for (const vx::InstantBeam &beam : beams) {
+		const vx::Vec2 end = beam.origin + beam.direction * (float)beam.distance;
+		*out++ = (float)beam.source;
+		*out++ = beam.origin.x;
+		*out++ = beam.origin.y;
+		*out++ = end.x;
+		*out++ = end.y;
+		*out++ = beam.width;
+	}
+	return result;
+}
+
+// 編集画面の静止標的を戦闘と同じ接触式で確かめ、接触順に番号を返す。
+PackedInt32Array BattleNative::preview_beam_hits(Vector2 origin, Vector2 end, float width,
+		const PackedVector2Array &targets, float target_radius) const {
+	PackedInt32Array result;
+	const vx::Vec2 delta = {end.x - origin.x, end.y - origin.y};
+	const double distance = std::sqrt(delta.length_sq());
+	if (!std::isfinite(distance) || distance <= 0 || !std::isfinite(width) || width <= 0 ||
+			!std::isfinite(target_radius) || target_radius < 0) {
+		return result;
+	}
+	const vx::Vec2 direction = delta.normalized();
+	const double radius = target_radius + width * 0.5;
+	std::vector<std::pair<double, int>> contacts;
+	for (int i = 0; i < targets.size(); i++) {
+		const Vector2 point = targets[i];
+		if (point.is_finite()) {
+			const double contact = vx::projectile_contact(direction, origin.x, origin.y, 0, distance,
+					{point.x, point.y}, radius);
+			if (contact <= distance) {
+				contacts.emplace_back(contact, i);
+			}
+		}
+	}
+	std::sort(contacts.begin(), contacts.end());
+	for (const auto &entry : contacts) {
+		result.append(entry.second);
+	}
+	return result;
+}
+
+// 現在位置と、外周で反転する現在の向きの4つで一件。
+PackedFloat32Array BattleNative::get_ricochet_shots() const {
+	const auto &shots = battle.ricochet_shots();
+	PackedFloat32Array result;
+	result.resize(shots.size() * 4);
+	float *out = result.ptrw();
+	for (const vx::RicochetShot &shot : shots) {
+		*out++ = (float)shot.x;
+		*out++ = (float)shot.y;
+		*out++ = shot.direction.x;
+		*out++ = shot.direction.y;
+	}
+	return result;
+}
+
+// 発射者、現在の対象、位置、連鎖の番号、現在の飛距離の残りで一件。
+PackedFloat32Array BattleNative::get_chain_shots() const {
+	const auto &shots = battle.chain_shots();
+	PackedFloat32Array result;
+	result.resize(shots.size() * 6);
+	float *out = result.ptrw();
+	for (const vx::ChainShot &shot : shots) {
+		*out++ = (float)shot.source;
+		*out++ = (float)shot.target;
+		*out++ = shot.pos.x;
+		*out++ = shot.pos.y;
+		*out++ = (float)shot.hop_index;
+		*out++ = shot.left;
+	}
+	return result;
+}
+
+// 発射者、固定した対象、開始刻み、次の発射、残弾、硬直の終わりで一件。
+PackedInt32Array BattleNative::get_projectile_volleys() const {
+	PackedInt32Array result;
+	for (const vx::Unit &unit : battle.units) {
+		const vx::ProjectileVolley &volley = unit.volley;
+		if (volley.target < 0) {
+			continue;
+		}
+		result.append(unit.id);
+		result.append(volley.target);
+		result.append(volley.start_tick);
+		result.append(volley.next_shot);
+		result.append(volley.remaining);
+		result.append(volley.recovery_end);
+	}
+	return result;
+}
+
+// 発射者、弾種、発射時の位置と向きの6つで一件。発射した順に返す。
+PackedFloat32Array BattleNative::get_projectile_launches() const {
+	const auto &launches = battle.projectile_launches();
+	PackedFloat32Array result;
+	result.resize(launches.size() * 6);
+	float *out = result.ptrw();
+	for (const vx::ProjectileLaunch &launch : launches) {
+		*out++ = (float)launch.source;
+		*out++ = (float)(int)launch.kind;
+		*out++ = launch.position.x;
+		*out++ = launch.position.y;
+		*out++ = launch.facing.x;
+		*out++ = launch.facing.y;
+	}
+	return result;
+}
+
+// 回復者、対象、上限を反映した実際の回復量の3つで一件。
+PackedFloat32Array BattleNative::get_heal_events() const {
+	PackedFloat32Array result;
+	for (const vx::Event &event : battle.events) {
+		if (event.type == vx::EV_HEAL) {
+			result.append((float)event.a);
+			result.append((float)event.b);
+			result.append(event.value);
+		}
+	}
+	return result;
+}
+
+// 発動者・地面に固定した中心・半径・経過秒の5つで一件。
+PackedFloat32Array BattleNative::get_area_bursts() const {
+	PackedFloat32Array circles;
+	const int count = battle.area_burst_count();
+	if (count == 0) {
+		return circles;
+	}
+	circles.resize(count * 5);
+	float *out = circles.ptrw();
+	for (const vx::Unit &u : battle.units) {
+		const vx::AreaBurstState &cast = u.area_burst;
+		if (cast.start_tick >= 0) {
+			*out++ = (float)u.id;
+			*out++ = cast.center.x;
+			*out++ = cast.center.y;
+			*out++ = cast.radius;
+			*out++ = (float)(battle.tick - cast.start_tick) / battle.tick_rate();
+		}
+	}
+	return circles;
+}
+
+// 固定した中心・半径・景観物へのダメージの4つで一件。
+PackedFloat32Array BattleNative::get_area_impacts() const {
+	const auto &impacts = battle.area_impacts();
+	PackedFloat32Array result;
+	result.resize(impacts.size() * 4);
+	float *out = result.ptrw();
+	for (const vx::AreaImpact &impact : impacts) {
+		*out++ = impact.center.x;
+		*out++ = impact.center.y;
+		*out++ = impact.radius;
+		*out++ = impact.damage;
+	}
+	return result;
+}
+
+// 追尾弾の着弾で出た円だけを、範囲の通知と同じ並びで返す。
+PackedFloat32Array BattleNative::get_homing_impact_splashes() const {
+	PackedFloat32Array result;
+	for (const vx::AreaImpact &impact : battle.area_impacts()) {
+		if (impact.homing_splash) {
+			result.append(impact.center.x);
+			result.append(impact.center.y);
+			result.append(impact.radius);
+			result.append(impact.damage);
+		}
+	}
+	return result;
+}
+
+// 確定した範囲技だけを、術者・固定中心・半径の順で返す。
+PackedFloat32Array BattleNative::get_area_burst_pulses() const {
+	PackedFloat32Array result;
+	for (const vx::AreaImpact &impact : battle.area_impacts()) {
+		if (impact.area_caster < 0) {
+			continue;
+		}
+		result.append((float)impact.area_caster);
+		result.append(impact.center.x);
+		result.append(impact.center.y);
+		result.append(impact.radius);
+	}
+	return result;
+}
+
+// 設置者、固定した中心、半径、経過秒、設置時間、周期の7つで一件。
+PackedFloat32Array BattleNative::get_ground_fields() const {
+	const auto &fields = battle.ground_fields();
+	PackedFloat32Array result;
+	result.resize(fields.size() * 7);
+	float *out = result.ptrw();
+	for (const vx::GroundField &field : fields) {
+		*out++ = (float)field.source;
+		*out++ = field.center.x;
+		*out++ = field.center.y;
+		*out++ = field.def.radius;
+		*out++ = (float)(battle.tick - field.start_tick) / battle.tick_rate();
+		*out++ = (float)field.def.duration;
+		*out++ = (float)field.def.interval;
+	}
+	return result;
+}
+
+// 番号ごとの呼び出し元。始めからいた兵は -1。
+PackedInt32Array BattleNative::get_summon_sources() const {
+	PackedInt32Array result;
+	result.resize(battle.units.size());
+	int32_t *out = result.ptrw();
+	for (const vx::Unit &u : battle.units) {
+		*out++ = u.summon_source;
+	}
+	return result;
+}
+
+// 呼び出す人材、現在の座標、溜め始めからの秒数を一件ずつ渡す。
+PackedFloat32Array BattleNative::get_summon_casts() const {
+	PackedFloat32Array result;
+	const int count = battle.summon_cast_count();
+	if (count == 0) {
+		return result;
+	}
+	result.resize(count * 4);
+	float *out = result.ptrw();
+	for (const vx::Unit &u : battle.units) {
+		if (u.summon_start >= 0) {
+			*out++ = (float)u.id;
+			*out++ = u.pos.x;
+			*out++ = u.pos.y;
+			*out++ = (float)(battle.tick - u.summon_start) / battle.tick_rate();
+		}
+	}
+	return result;
+}
 
 PackedVector2Array BattleNative::get_positions() const {
 	PackedVector2Array a;
@@ -471,6 +974,10 @@ void BattleNative::add_unit_type_tag_effect(int type, int tag, int def, int stac
 	ap.def = def;
 	ap.stacks = stacks;
 	battle.add_unit_type_tag_apply(type, tag, ap);
+}
+
+bool BattleNative::set_unit_type_on_hit_effect(int type, int def) {
+	return battle.set_unit_type_on_hit_effect(type, def);
 }
 
 void BattleNative::apply_effect(int unit, int def, int stacks) {

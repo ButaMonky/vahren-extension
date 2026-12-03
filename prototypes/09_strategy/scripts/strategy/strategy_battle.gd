@@ -7,6 +7,7 @@ extends RefCounted
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleMap := preload("res://scripts/battle_map.gd")
 const BattleSim := preload("res://scripts/battle_sim.gd")
+const Equipment := preload("scenario_equipment.gd")
 
 const MAX_TICKS := 20000     # 念のための上限（ふつうは戦闘の決まりの時間切れ 300 秒で終わる。時間切れは守り側の勝ち）
 
@@ -19,14 +20,16 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 	var maps: Dictionary = to.get("maps", {})
 	var map_path := String(maps.get(sid, maps.get("default", "maps/st_field.json")))
 	var w: String = core.weather_of_base(a["to"])
-	var extra: Array = core.rules["weathers"].get(w, {}).get("gimmicks", [])
+	var weather_events: Array = core.rules["weathers"].get(w, {}).get("gimmicks", [])
+	var base_events: Array = to.get("battle_gimmicks", [])
+	var extra := weather_events + base_events
 	var att_team := 1 if player_side == "defend" else 0
 	# 攻め手の来る向き：戦略マップの上で、攻め先から見た出撃元の向き
 	var dx := float(from["x"]) - float(to["x"])
 	var dy := float(from["y"]) - float(to["y"])
 	var dir := ("west" if dx < 0 else "east") if absf(dx) > absf(dy) else ("north" if dy < 0 else "south")
 	# 地図に攻め口（配置区域）があって向きが合わないときは、地図の攻め口を使う
-	var md = DataLoader.load_json("res://data/" + map_path)
+	var md = DataLoader.load_json(DataLoader.battle_map_path(map_path))
 	if md != null:
 		var dirs: Array = []
 		for d in md.get("deploy", []):
@@ -36,6 +39,9 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 			dir = dirs[0]
 	var squads: Array = []
 	var owners: Array = []      # 部隊の番号 → 人材の id
+	var skills: Dictionary = core.scenario.get("battle_skills", {})
+	var equipment: Dictionary = core.scenario.get("equipment_defs", {})
+	var catalog := {} if skills.is_empty() else DataLoader.effects_for(core.scenario)
 	for side in ["attackers", "defenders"]:
 		var team := att_team if side == "attackers" else 1 - att_team
 		for id in a[side]:
@@ -43,16 +49,36 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 			var troops: Array = []
 			if int(p["troops"]) > 0:
 				troops.append({"type": String(p["troop"]), "count": int(p["troops"])})
-			squads.append({"team": team, "leader": String(p["leader"]), "troops": troops})
+			var squad := {"team": team, "leader": String(p["leader"]), "troops": troops}
+			if not String(p.get("leader_motion", "")).is_empty():
+				squad["leader_motion"] = p["leader_motion"]
+			var skill: Variant = skills.get(p.get("battle_skill", ""))
+			if preload("res://scripts/combat_skill.gd").valid(skill, catalog):
+				squad["leader_skill"] = skill
+			var gear := Equipment.resolve(p.get("equipment", {}), equipment)
+			if not gear.is_empty():
+				squad["leader_equipment"] = gear.duplicate(true)
+			squads.append(squad)
 			owners.append(id)
 	var sides := {}
 	sides[str(att_team)] = {"role": "attack", "dir": dir}
 	sides[str(1 - att_team)] = {"role": "defend"}
-	return {
+	var stage := {
 		"id": "strategy_battle", "name": "%s の戦い（%s・%s）" % [to["name"], core.season()["name"], core.weather_name(w)],
 		"map": map_path, "sides": sides, "squads": squads, "extra_gimmicks": extra, "weather": w,
 		"_owners": owners, "_attack_team": att_team, "_seed": int(a["seed"]),
 	}
+	var switch: Variant = to.get("battle_map_switch")
+	if switch is Dictionary and not String(switch.get("map", "")).is_empty():
+		stage["events"] = [{"when": {"type": "time", "t": switch.after_sec},
+			"do": [{"type": "switch_map", "map": switch.map, "mode": "keep", "resolve_map_assets": true}]}]
+	var private_units: Variant = core.scenario.get("unit_defs", {})
+	if private_units is Dictionary and not private_units.is_empty():
+		stage["unit_defs"] = private_units.duplicate(true)
+	var private_effects: Variant = core.scenario.get("effect_defs", {})
+	if private_effects is Dictionary and not private_effects.is_empty():
+		stage["effect_defs"] = private_effects.duplicate(true)
+	return stage
 
 
 # 画面なしで最後まで回す
@@ -72,11 +98,15 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 	var att_team := int(stage["_attack_team"])
 	var owners: Array = stage["_owners"]
 	var res := {"winner": "attack" if sim.winner == att_team else "defend", "survivors": {}, "ticks": sim.tick}
-	for s in owners.size():
+	# 元の出撃枠だけを集計する。召喚や地図の物に、戦略上の持ち主は割り当てない。
+	for slot in mini(owners.size(), sim.stage_squad_ids.size()):
+		var s: int = sim.stage_squad_ids[slot]
+		if s < 0:
+			continue
 		var leader: int = sim.squad_leader[s]
 		var left := 0
 		for u in sim.squad_members[s]:
 			if u != leader and sim.alive[u] == 1:
 				left += 1
-		res["survivors"][owners[s]] = {"leader": sim.alive[leader] == 1, "troops": left}
+		res["survivors"][owners[slot]] = {"leader": sim.alive[leader] == 1, "troops": left}
 	return res

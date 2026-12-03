@@ -9,6 +9,8 @@
 //  - 位置はマス単位（1マス = 1.0）。高さは整数（0〜255）
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -71,9 +73,145 @@ struct ActiveEffect {
 	int def = 0, stacks = 0, expire_tick = 0;
 };
 
+struct FixedStrike {
+	float duration = 0, hit_start = 0, hit_end = 0, radius = 0;
+	double lunge_start = 0, lunge_end = 0, lunge_hit_start = 0, lunge_hit_end = 0;
+	float lunge_distance = 0;
+};
+
+struct HomingDef {
+	float speed = 0, distance = 0;
+	float impact_radius = 0, impact_factor = 0;
+};
+
+struct HomingShot {
+	int source = 0, target = 0, launched = 0;
+	Vec2 pos;
+	float left = 0;
+};
+
+constexpr int PIERCING_SHOT_MAX_HITS = 32;
+struct PiercingDef {
+	float speed = 0, distance = 0;
+	int max_hits = 3;
+};
+
+struct PiercingShot {
+	int source, launched;
+	Vec2 origin, direction;
+	double traveled = 0;
+	int hit_count = 0;
+	std::array<int, PIERCING_SHOT_MAX_HITS> hit_ids{};
+
+	Vec2 position() const { return origin + direction * (float)traveled; }
+};
+
+struct InstantBeamDef {
+	float width = 0, forward = 0, side = 0;
+};
+
+struct InstantBeam {
+	int source;
+	Vec2 origin, direction;
+	double distance;
+	float width;
+};
+
+// 線分と円が最初に触れる距離を返す。接触しなければ end より大きい値を返す。
+double projectile_contact(Vec2 direction, double origin_x, double origin_y,
+		double start, double end, Vec2 center, double radius);
+
+constexpr int RICOCHET_SHOT_MAX_BOUNCES = 8;
+struct RicochetDef {
+	float speed = 0, distance = 0;
+	int max_bounces = 2;
+};
+
+struct RicochetShot {
+	int source, launched, bounces_left;
+	double x, y, distance_left;
+	Vec2 direction;
+};
+
+constexpr int CHAIN_SHOT_MAX_HOPS = 8;
+struct ChainDef {
+	float speed = 0, distance = 0, hop_range = 0;
+	int max_hops = 2;
+};
+
+struct ChainShot {
+	int source, target, launched, hop_index;
+	Vec2 pos;
+	float left;
+	std::array<int, CHAIN_SHOT_MAX_HOPS + 1> hit_ids{};
+};
+
+constexpr int PROJECTILE_VOLLEY_MAX_SHOTS = 8;
+struct ProjectileVolleyDef {
+	double windup = 0, interval = 0, recovery = 0;
+	int count = 0;
+};
+
+// 戦闘画面が発射の刻みを拾うための知らせ。弾の衝突や移動には使わない。
+enum class ProjectileLaunchKind { homing = 0, piercing = 1, ricochet = 2, chain = 3 };
+struct ProjectileLaunch {
+	int source;
+	ProjectileLaunchKind kind;
+	Vec2 position, facing;
+};
+
+struct ProjectileVolley {
+	int target = -1, start_tick = -1, next_shot = -1, remaining = 0, recovery_end = -1;
+};
+
+struct AreaBurstDef {
+	float radius = 0;
+	double windup = 0;
+	int pulse_count = 1;
+	double pulse_interval = 0;
+};
+
+struct GroundFieldDef {
+	float radius = 0;
+	double duration = 0, interval = 0;
+	float atk_factor = 1;
+};
+
+struct GroundField {
+	int source, start_tick, expire_tick, next_tick, pulse_index;
+	Vec2 center;
+	GroundFieldDef def;
+};
+
+struct AreaImpact {
+	Vec2 center;
+	float radius = 0, damage = 0;
+	int area_caster = -1;  // 範囲技の術者。それ以外は -1。
+	bool homing_splash = false;
+};
+
+struct SummonWave {
+	int unit_type = -1, count = 0, alive_cap = 0;
+	double windup = 0;
+};
+
 struct UnitType {
+	FixedStrike fixed_strike;
+	HomingDef homing;
+	PiercingDef piercing;
+	InstantBeamDef instant_beam;
+	RicochetDef ricochet;
+	ChainDef chain;
+	ProjectileVolleyDef projectile_volley;
+	AreaBurstDef area_burst;
+	GroundFieldDef ground_field;
+	SummonWave summon_wave;
+	float ally_heal_amount = 0;
+	int on_hit_effect = -1;
 	float hp = 1, atk = 1, def = 0, reach = 0.3f, cooldown = 1, speed = 1, radius = 0.5f;
 	bool ranged = false;
+	bool projectile_muzzle = false;
+	bool record_projectile_launch = false;
 	bool fly = false;
 	int mt = 0;                           // 動き方の番号（0 = 歩き、1 = 飛行、2 以降 = 追加した動き方）
 	std::vector<float> resist;            // 耐性の番号ごとの強さ（1 = 効かない、負 = 弱点）
@@ -125,7 +263,27 @@ struct Rules {
 	int time_limit_ticks = 9000;
 };
 
+struct StrikeState {
+	int start_tick = -1, target = -1;
+	Vec2 point;
+	bool hit = false;
+	Vec2 lunge_origin, lunge_offset;
+	bool lunge = false, interrupted = false;
+};
+
+struct AreaBurstState {
+	int start_tick = -1, impact_tick = -1;
+	Vec2 center;
+	float radius = 0;
+	int pulse_index = 0;
+};
+
 struct Unit {
+	ProjectileVolley volley;
+	StrikeState strike;
+	AreaBurstState area_burst;
+	int summon_source = -1, summon_alive = 0;
+	int summon_start = -1, summon_due = -1;
 	int id = 0, team = 0, type = 0, squad = -1;
 	Vec2 pos, facing{1, 0}, slot;         // slot = 隊列の中の位置（x = 前後、y = 左右）
 	float hp = 1, max_hp = 1, cooldown = 0, radius = 0.5f;
@@ -155,7 +313,9 @@ struct Squad {
 
 // 表示側へ渡す「この刻みに起きたこと」
 // 効果による体力増減は EV_EFFECT で通知する。b は対象、value は増減量。
-enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4 };
+enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5 };
+constexpr int HIT_SECONDARY = 8;  // 元の弾とは別の効果による命中。
+constexpr int HIT_IMPACT_ONLY = 4;  // 追尾弾や範囲技は命中の光だけ出し、攻撃線は描かない。
 struct Event {
 	int type = 0, a = 0, b = 0, flags = 0;   // HIT: a=攻撃した b=された flags=1:飛び道具 2:高所  DEATH: a  PROMOTE: a=部隊 b=新しい隊長  HAZARD: b=受けた value=ダメージ
 	float value = 0;
@@ -186,6 +346,7 @@ public:
 	void set_unit_type_resist(int type, const std::vector<float> &r) { if (type >= 0 && type < (int)types.size()) types[type].resist = r; }
 	// 指定の印がある地形で兵種にかかる効果を追加する。
 	void add_unit_type_tag_apply(int type, int tag, const EffectApply &a) { if (type >= 0 && type < (int)types.size()) types[type].tag_applies.push_back({tag, a}); }
+	bool set_unit_type_on_hit_effect(int type, int def);
 	void apply_effect(int unit, int def, int stacks);   // 技などから1回だけかける
 	// ---- 動き方（2 以降を追加する。0 = 歩き・1 = 飛行は今まで通り） ----
 	void set_traversal(const std::vector<uint8_t> &borders, const std::vector<int> &up, const std::vector<int> &down);
@@ -194,6 +355,7 @@ public:
 	void set_unit_type_move(int type, int mt) { if (type >= 0 && type < (int)types.size()) types[type].mt = mt; }
 	std::vector<int> regions_of(int mt) const;
 	int add_unit_type(const UnitType &t);
+	bool set_area_burst_repeat(int type, int count, double interval);
 	void begin(uint64_t seed);
 	int add_squad(int team, int leader_type, Vec2 pos, Vec2 facing);
 	void add_troops(int squad, const std::vector<int> &types);   // 隊列を組んで兵を並べる
@@ -225,10 +387,22 @@ public:
 	std::vector<Unit> units;
 	std::vector<Squad> squads;
 	std::vector<Event> events;
+	const std::vector<HomingShot> &homing_shots() const { return shots; }
+	const std::vector<PiercingShot> &piercing_shots() const { return piercings; }
+	const std::vector<InstantBeam> &instant_beams() const { return beams; }
+	const std::vector<RicochetShot> &ricochet_shots() const { return ricochets; }
+	const std::vector<ChainShot> &chain_shots() const { return chains; }
+	const std::vector<ProjectileLaunch> &projectile_launches() const { return launches; }
+	int area_burst_count() const { return pending_area_bursts; }
+	int summon_cast_count() const { return pending_summons; }
+	const std::vector<AreaImpact> &area_impacts() const { return impacts; }
+	const std::vector<GroundField> &ground_fields() const { return fields; }
 	int tick = 0;
 	int winner = -1;                      // -1:続行中 0:青の勝ち 1:赤の勝ち 2:時間切れ
 	int alive_count(int team) const;
 	std::string checksum() const;
+	std::vector<uint8_t> capture_checkpoint() const;
+	bool restore_checkpoint(const uint8_t *data, size_t size);
 	std::vector<Vec2> find_path(int sx, int sy, int gx, int gy, bool fly);
 	// Godot に各マスの歩行区域を渡すための読み取り口。
 	const std::vector<int> &regions() const { return region; }
@@ -237,6 +411,7 @@ public:
 	double prof[4] = {0, 0, 0, 0};
 
 private:
+	friend struct BattleCheckpoint;
 	int W = 0, H = 0;
 	std::vector<uint8_t> borders;
 	std::vector<int> step_limit, drop_limit;
@@ -254,6 +429,23 @@ private:
 	Rules rules;
 	Rng rng;
 	float dt = 1.0f / 30.0f;
+	bool has_fixed_strikes = false;
+	bool has_ally_healers = false;
+	bool has_projectile_volleys = false;
+	std::vector<HomingShot> shots;
+	std::vector<PiercingShot> piercings;
+	std::vector<InstantBeam> beams;
+	std::vector<RicochetShot> ricochets;
+	std::vector<ChainShot> chains;
+	std::vector<ProjectileLaunch> launches;
+	// 弾が進む刻みだけ、移動後の位置で区画を作る。
+	std::vector<int> projectile_head, projectile_next, projectile_cells;
+	int projectile_grid_tick = -1;
+	float projectile_max_radius = 0;
+	int pending_area_bursts = 0;
+	int pending_summons = 0;
+	std::vector<AreaImpact> impacts;
+	std::vector<GroundField> fields;
 
 	// 空間グリッド（1マス = 1区画）
 	std::vector<int> head, next;
@@ -301,8 +493,35 @@ private:
 	bool ordered_target(const Unit &u, const Unit &o) const;
 	Vec2 leader_goal(Squad &sq, const Unit &leader);
 	void update_unit(Unit &u);
-	bool can_attack(const Unit &u, const Unit &o) const;
-	void attack(Unit &u, Unit &o);
+	void resolve_fixed_strike(Unit &u);
+	void advance_lunge(Unit &u, const FixedStrike &def);
+	bool lunge_path_open(const Unit &u, Vec2 goal) const;
+	bool can_attack(const Unit &u, const Unit &o, float reach_bonus = 0, bool current_height = false) const;
+	void attack(Unit &u, Unit &o, bool impact_only = false, float atk_factor = 1.0f, int extra_flags = 0);
+	void advance_homing_shots();
+	float prepare_projectile_grid();
+	void area_victims(Unit &source, Vec2 center, float radius, int excluded, std::vector<int> &victims);
+	void advance_piercing_shots();
+	InstantBeam make_instant_beam(const Unit &source, const UnitType &type, Vec2 heading) const;
+	void launch_instant_beam(const Unit &source, const UnitType &type);
+	void resolve_instant_beams();
+	double straight_projectile_limit(Vec2 origin, Vec2 direction, double distance) const;
+	void straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 direction, double start,
+			double end, double half_width, float max_radius, const PiercingShot *shot,
+			std::vector<std::pair<double, int>> &contacts) const;
+	double ricochet_obstacle(const RicochetShot &shot, double limit) const;
+	int first_ricochet_target(const RicochetShot &shot, double travel, double obstacle, float max_radius) const;
+	void advance_ricochet_shots();
+	int next_chain_target(const ChainShot &shot, Vec2 center, float range);
+	void advance_chain_shots();
+	void launch_projectile(const Unit &source, const Unit &target, const UnitType &type);
+	void advance_projectile_volley(Unit &source, const UnitType &type);
+	void finish_projectile_volley(Unit &source, const UnitType &type);
+	void advance_area_bursts();
+	void advance_ground_fields();
+	void resolve_ally_heals();
+	void resolve_summon_waves();
+	std::vector<Vec2> summon_positions(const Unit &source, const UnitType &child, int count) const;
 	void move_to(Unit &u, Vec2 goal, float mult);
 	void separate();
 	void push_pair(Unit &a, Unit &b);
@@ -310,7 +529,7 @@ private:
 	void apply_hazards();
 	void kill(Unit &o);
 	void check_end();
-	int add_unit(Squad &sq, int type, Vec2 p);
+	int add_unit(Squad &sq, int type, Vec2 p, int summon_source = -1);
 	void heap_push(int64_t v);
 	int64_t heap_pop();
 	int octile(int a, int b) const;

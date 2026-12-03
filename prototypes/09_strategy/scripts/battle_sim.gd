@@ -15,6 +15,20 @@ const Deploy := preload("res://scripts/deploy.gd")
 const Structures := preload("res://scripts/structures.gd")
 const Scenery := preload("res://scripts/scenery.gd")
 const SiegeAI := preload("res://scripts/siege_ai.gd")
+const MotionRig := preload("res://scripts/motion_rig.gd")
+const CombatSkill := preload("res://scripts/combat_skill.gd")
+const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
+const CheckpointTrigger := preload("res://scripts/gimmick_trigger.gd")
+const CheckpointTerrainWorld := preload("res://scripts/terrain_world.gd")
+const CHECKPOINT_VERSION := 4
+const CHECKPOINT_LIMIT := 128 * 1024 * 1024
+var checkpoint_problem := ""
+var _checkpoint_origin := PackedByteArray()
+var _checkpoint_initial: Array = []
+var _checkpoint_programs: Array[Dictionary] = []
+var _checkpoint_object_ids := PackedStringArray()
+var _checkpoint_route: Array = []
+var _checkpoint_start := {}
 
 const EffectData := preload("res://scripts/effect_data.gd")
 var map: BattleMap
@@ -25,6 +39,10 @@ var map_switches := 0                 # マップを切り替えた回数（表�
 var structures: Structures            # 体力のある物（城門・家・世界樹など）
 var siege := SiegeAI.new()            # 攻城の作戦（敵に歩いて行けないときの CPU の選択。data/battle/siege_ai.json）
 var scenery := Scenery.new()           # 景観物の体力と火（部隊の計算から独立）
+var _read_area_impacts := false         # 範囲技を使う戦闘だけ、景観物用の命中円を読む
+var homing_splash_enabled := false      # 追尾弾に着弾の追加効果がある戦闘だけ円の表示を読む。
+var area_pulses_enabled := false        # 連続する発動を戦闘画面で表示する
+var _read_summon_sources := false       # 召喚を使う戦闘だけ、呼び手の番号を受け取る
 var object_cells_changed: Array[Vector2i] = []   # 物が壊れて変わったマス（表示側が描き直したら空にする）
 var rules := {}
 var native                            # BattleNative（C++）
@@ -34,6 +52,7 @@ var winner := -1
 var auto_teams := [true, true]
 var types: Array = []                 # 兵種の番号 → 定義（units.json の中身）
 var type_ids: Array[String] = []
+var motion_rigs := {}   # 兵種番号 → モーションと素材の基準パス
 var effect_names: Array[String] = []  # 効果のビットの番号 → 名前
 var effect_defs := {}                # 効果の名前 → 定義（v2）。空なら効果の計算はしない
 var effect_ids: Array[String] = []   # C++ の効果の番号 → 名前（名前の文字の順）
@@ -61,6 +80,7 @@ var utype := PackedInt32Array()
 var squad_of := PackedInt32Array()
 var radius := PackedFloat32Array()
 var fly := PackedByteArray()
+var summon_sources := PackedInt32Array()  # ユニットの番号 → 呼び手の番号。元のユニットは -1
 
 var squad_n := 0
 var squad_alive := PackedInt32Array()
@@ -69,6 +89,7 @@ var squad_order := PackedInt32Array()
 var squad_team := PackedInt32Array()
 var squad_goal := PackedVector2Array()
 var squad_members: Array[PackedInt32Array] = []
+var stage_squad_ids := PackedInt32Array()  # 戦闘設定の並び → 実際の部隊番号。配置できなかった部隊は -1
 
 
 # マス i の [歩けるか(0/1), 進む重さ, 地形の効果のビット]
@@ -144,6 +165,12 @@ func _on_cover_changed(cell: Vector2i) -> void:
 func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: Dictionary, p_seed: int, p_gimmicks: Array = [], p_effects: Dictionary = {}, p_move_types: Dictionary = {}, freeze_objects := true) -> void:
 	if map != null and map.cover_changed.is_connected(_on_cover_changed):
 		map.cover_changed.disconnect(_on_cover_changed)
+	_checkpoint_origin.clear()
+	_checkpoint_initial.clear()
+	_checkpoint_programs.clear()
+	_checkpoint_object_ids.clear()
+	_checkpoint_route.clear()
+	_checkpoint_start.clear()
 	map = p_map
 	# 本番の戦闘では門を閉じる（壊れるまで誰も通れない）。エディターの下見（freeze_objects=false）では開けたまま
 	if freeze_objects and not map.gates_closed:
@@ -195,8 +222,8 @@ func _add_zones() -> void:
 
 # ---------- 効果（D-01） ----------
 # 効果・耐性・印・地形の種類・兵種の耐性と印の効果を C++ に登録する（効果の定義が無ければ何もしない）
-func _setup_effects(p_effects: Dictionary) -> void:
-	effect_defs = EffectData.effects_v2(p_effects)
+func _setup_effects(catalog: Dictionary) -> void:
+	effect_defs = catalog
 	effect_ids.clear()
 	resist_ids.clear()
 	tag_ids.clear()
@@ -235,9 +262,16 @@ func _setup_effects(p_effects: Dictionary) -> void:
 		push_warning("地形の印は 32 個までです（%d 個あります）。後ろの印は使われません" % tag_ids.size())
 		tag_ids.resize(32)
 	_register_kinds()
-	# 兵種の耐性と、印の地形にいる間だけかかる効果
+	# 兵種の耐性、地形の印、命中したときにかかる効果を、登録済みの効果番号にそろえる。
+	var can_bind_on_hit: bool = native.has_method(&"set_unit_type_on_hit_effect")
+	var on_hit_ids := CombatSkill.on_hit_effect_ids(effect_defs)
 	for ti in types.size():
 		var t: Dictionary = types[ti]
+		var status: String = String(t.get("on_hit_effect", ""))
+		if can_bind_on_hit and not status.is_empty() and (status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(status)):
+			var status_index := effect_ids.find(status)
+			if status_index >= 0:
+				native.set_unit_type_on_hit_effect(ti, status_index)
 		if t.get("resist") is Dictionary:
 			var arr := PackedFloat32Array()
 			arr.resize(resist_ids.size())
@@ -432,15 +466,21 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	# 兵種
 	types.clear()
 	type_ids.clear()
+	motion_rigs.clear()
+	area_pulses_enabled = false
 	var type_index := {}
 	for id in unit_defs:
 		if typeof(unit_defs[id]) != TYPE_DICTIONARY:
 			continue
-		type_index[id] = types.size()
-		types.append(unit_defs[id])
-		type_ids.append(String(id))
-		native.add_unit_type(unit_defs[id])
-	_setup_effects(p_effects)
+		var def: Dictionary = unit_defs[id]
+		var path := String(def.get("motion", ""))
+		var rig: Dictionary = def.get("_motion_preview", {})
+		if rig.is_empty() and not path.is_empty():
+			rig = MotionRig.load_file(path)
+		type_index[id] = _add_motion_type(String(id), def, path, rig)
+	var catalog := EffectData.effects_v2(p_effects)
+	var leader_types := _leader_motion_types(stage["squads"], unit_defs, type_index, catalog)
+	_setup_effects(catalog)
 	_setup_moves(p_move_types)
 	_add_zones()
 	structures = Structures.new()
@@ -448,12 +488,21 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	# 地図の物の持ち主は「1 = 守り側」の約束。戦略で守り側が青（0）のときは入れ替える
 	structures.swap_teams = int(stage.get("_attack_team", 0)) == 1
 	structures.add_types(map, types, type_ids)
+	homing_splash_enabled = native.has_method("get_homing_impact_splashes") and types.any(
+		func(def: Dictionary) -> bool: return def.has("homing_shot") and def.has("impact_splash"))
+	_read_area_impacts = native.has_method("get_area_impacts") and (homing_splash_enabled or types.any(
+		func(def: Dictionary) -> bool: return def.has("area_burst") or def.has("ground_field")))
+	_read_summon_sources = native.has_method("get_summon_sources") and types.any(func(def: Dictionary) -> bool: return def.has("summon_wave"))
 	# 部隊
 	native.begin(p_seed)
-	for s in stage["squads"]:
+	stage_squad_ids.resize(stage["squads"].size())
+	stage_squad_ids.fill(-1)
+	for squad_i in stage["squads"].size():
+		var s: Dictionary = stage["squads"][squad_i]
 		if not map.void_cells.is_empty() and map.nearest_land(Vector2i(int(s.x),int(s.y)),"fly").x<0: continue
-		var sid: int = native.add_squad(int(s["team"]), type_index[String(s["leader"])],
+		var sid: int = native.add_squad(int(s["team"]), leader_types[squad_i],
 			Vector2(float(s["x"]), float(s["y"])), Vector2(float(s["facing"][0]), float(s["facing"][1])))
+		stage_squad_ids[squad_i] = sid
 		var troops := PackedInt32Array()
 		for tr in s["troops"]:
 			for i in int(tr["count"]):
@@ -470,26 +519,10 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	gimmicks.setup(self, p_gimmicks)
 	stage_events = EventRunner.new()
 	stage_events.setup(self, stage.get("events", []))
-	# 変わらない情報
-	n = native.unit_count()
-	var info: PackedInt32Array = native.get_unit_info()
-	team.resize(n)
-	utype.resize(n)
-	squad_of.resize(n)
-	radius.resize(n)
-	fly.resize(n)
-	for i in n:
-		team[i] = info[i * 3]
-		utype[i] = info[i * 3 + 1]
-		squad_of[i] = info[i * 3 + 2]
-		var t: Dictionary = types[utype[i]]
-		radius[i] = float(t["radius"])
-		fly[i] = 1 if String(t["move"]) == "fly" else 0
-	max_hp = native.get_max_hp()
-	squad_n = native.squad_count()
+	# 配置開始時に全件を受け取る。途中に召喚された部隊は末尾へ足す。
+	_sync_unit_info(0, native.unit_count())
 	squad_members.clear()
-	for s in squad_n:
-		squad_members.append(native.get_squad_members(s))
+	_sync_squad_members(0, native.squad_count())
 	order_log.clear()
 	for t in 2:
 		native.set_auto_team(t, auto_teams[t])
@@ -506,11 +539,45 @@ func _effect_bit(name: String) -> int:
 	return i
 
 
+# 毎刻み変わらない情報は、戦闘開始時とユニットが増えたときに受け取る。
+func _sync_unit_info(first: int, count: int) -> void:
+	n = count
+	var info: PackedInt32Array = native.get_unit_info()
+	team.resize(n)
+	utype.resize(n)
+	squad_of.resize(n)
+	radius.resize(n)
+	fly.resize(n)
+	for i in range(first, n):
+		team[i] = info[i * 3]
+		utype[i] = info[i * 3 + 1]
+		squad_of[i] = info[i * 3 + 2]
+		var t: Dictionary = types[utype[i]]
+		radius[i] = float(t["radius"])
+		fly[i] = 1 if String(t["move"]) == "fly" else 0
+	max_hp = native.get_max_hp()
+	if _read_summon_sources:
+		summon_sources = native.get_summon_sources()
+	else:
+		summon_sources.resize(n)
+		summon_sources.fill(-1)
+
+
+# 召喚は既存部隊の隊列へ入れず、新しい一時部隊を残りの後へ登録する。
+func _sync_squad_members(first: int, count: int) -> void:
+	squad_n = count
+	for s in range(first, squad_n):
+		squad_members.append(native.get_squad_members(s))
+
+
 # C++ から最新の状態を受け取る
 func _pull() -> void:
 	tick = native.get_tick()
 	winner = native.get_winner()
 	pos = native.get_positions()
+	if pos.size() > n:
+		_sync_unit_info(n, pos.size())
+		_sync_squad_members(squad_n, native.squad_count())
 	facing = native.get_facings()
 	hp = native.get_hp()
 	alive = native.get_alive()
@@ -537,7 +604,10 @@ func step() -> void:
 	_pull()
 	if running: siege.step()
 	var broken_cells: Array[Vector2i] = []
-	if running: scenery.step(tick, dt, view_events, broken_cells)
+	if running:
+		if _read_area_impacts and not scenery.list.is_empty():
+			scenery.add_area_impacts(native.get_area_impacts())
+		scenery.step(tick, dt, view_events, broken_cells)
 	structures.step(broken_cells)
 	events.clear()
 	if not want_events:
@@ -549,6 +619,69 @@ func step() -> void:
 			0: events.append({"type": "hit", "from": int(ev[k + 1]), "to": int(ev[k + 2]), "ranged": (flags & 1) != 0, "high": (flags & 2) != 0, "dmg": ev[k + 4]})
 			1: events.append({"type": "death", "id": int(ev[k + 1])})
 			2: events.append({"type": "promote", "squad": int(ev[k + 1]), "id": int(ev[k + 2])})
+
+
+# 人材ごとの動き・技・装備は同じ兵種のほかの隊長や一般兵に波及させない。
+func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dictionary, catalog: Dictionary) -> PackedInt32Array:
+	var overrides := {}
+	var result := PackedInt32Array()
+	for squad: Dictionary in squads:
+		var id := String(squad["leader"])
+		var index: int = type_index[id]
+		var path := String(squad.get("leader_motion", ""))
+		var skill: Variant = squad.get("leader_skill")
+		var custom := CombatSkill.valid(skill, catalog)
+		if custom:
+			var pulse_count := int(skill.get("pulse_count", 1)) if skill.kind == "area_burst" else 1
+			var method := CombatSkill.native_method(String(skill.kind), pulse_count)
+			custom = method.is_empty() or native.has_method(method)
+			if skill.has("projectile_volley"):
+				custom = custom and native.has_method(&"get_projectile_volleys")
+			if skill.kind == "summon_wave":
+				custom = custom and type_index.has(skill.get("unit"))
+		var saved_gear: Variant = squad.get("leader_equipment", [])
+		var gear: Array = saved_gear if saved_gear is Array else []
+		var definition := Equipment.apply(unit_defs[id], gear)
+		var equipped := not is_same(definition, unit_defs[id])
+		if not path.is_empty() or custom or equipped:
+			var key := [id, path, skill, gear]
+			if not overrides.has(key):
+				var rig := MotionRig.load_file(path) if not path.is_empty() else {}
+				var source := path
+				if rig.is_empty() and (custom or equipped):
+					var base: Dictionary = motion_rigs.get(index, {})
+					rig = base.get("data", {})
+					source = base.get("path", "")
+				if custom or not rig.is_empty() or equipped:
+					overrides[key] = _add_motion_type(id, definition, source, rig, skill if custom else {}, type_index)
+				else:
+					overrides[key] = index
+			index = overrides[key]
+		result.append(index)
+	return result
+
+
+func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary, skill := {}, type_index := {}) -> int:
+	var index := types.size()
+	if not rig.is_empty() and MotionRig.validate(rig).is_empty():
+		motion_rigs[index] = {"data": rig, "path": path}
+		var strike: Dictionary = rig.get("clips", {}).get("spear", {})
+		var config: Dictionary = strike.get("spear", {})
+		if not config.is_empty():
+			def = def.duplicate()
+			def["fixed_strike"] = {"duration": strike.duration, "hit_start": config.hit_start,
+				"hit_end": config.hit_end, "radius": def.get("motion_hit_radius", 0.3)}
+	if not skill.is_empty():
+		def = CombatSkill.apply(def, skill, type_index)
+	types.append(def)
+	type_ids.append(id)
+	native.add_unit_type(def)
+	var circle: Dictionary = def.get("area_burst", {})
+	var pulse_count := int(circle.get("pulse_count", 1))
+	if pulse_count > 1 and native.has_method(&"set_area_burst_repeat"):
+		if native.set_area_burst_repeat(index, pulse_count, float(circle.get("pulse_interval", CombatSkill.PULSE_INTERVAL_DEFAULT))):
+			area_pulses_enabled = true
+	return index
 
 
 func order_move(squad_id: int, p: Vector2) -> void:
@@ -587,7 +720,7 @@ func type_of(i: int) -> Dictionary:
 
 # ---------- マップの切り替え ----------
 # 戦闘を続けたまま、地図を m（地図ファイルの中身）に差し替える。mode は keep（同じ位置）か arrive（到着区域）
-func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
+func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_path := "") -> void:
 	var nm := BattleMap.new()
 	nm.setup(m, map.common_terrain_defs, map.rules, map.object_defs, map.terrain_library_root)
 	nm.freeze_auto_objects()
@@ -610,4 +743,497 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
 	gimmicks.setup(self, gimmick_list, tick)
 	map.cover_changed.connect(_on_cover_changed)
 	map_switches += 1
+	if _checkpoint_ready():
+		_checkpoint_route.append([checkpoint_path, tick, _checkpoint_terrain_hash()])
+		_remember_checkpoint_map()
 	_pull()
+
+# ---------- 完了した刻みの保存と復元 ----------
+# この入口は内部試験用。通常の出撃に地図全体の照合処理を追加しない。
+func prepare_checkpoint() -> bool:
+	checkpoint_problem = ""
+	_checkpoint_origin.clear()
+	_checkpoint_initial.clear()
+	_checkpoint_start.clear()
+	if tick != 0 or map_switches != 0 or not _checkpoint_supported() or not native.has_method("capture_checkpoint"):
+		return _checkpoint_error("同じ戦場の開始時に保存の準備をしてください。")
+	var initial: PackedByteArray = native.capture_checkpoint()
+	if initial.is_empty():
+		return _checkpoint_error("戦闘の初期状態を保存できません。")
+	_remember_checkpoint_map()
+	# 初回の保存まで地図の文字列化と照合を保留する。止めていた初期状態だけを使う。
+	_checkpoint_initial = [
+		initial, map.editor_snapshot(), type_ids.duplicate(), effect_ids.duplicate(), tag_ids.duplicate(),
+		move_ids.duplicate(), stage_squad_ids, siege.cfg.duplicate(true), siege.roles.duplicate(true),
+		map.rules.duplicate(true), map.terrain_defs.duplicate(true), map.common_terrain_defs.duplicate(true),
+		move_defs.duplicate(true),
+		_checkpoint_object_definitions(),
+		stage_events.events.duplicate(true), stage_events.maps.duplicate(true), stage_events.gimmick_files.duplicate(true),
+		_checkpoint_programs.duplicate(),
+	]
+	if not stage_events.maps.is_empty() and structures.list.is_empty():
+		# 宣言済みの地図切替がある戦闘だけ、別の計算候補を作るため初期記録を保持する。
+		_checkpoint_start = {"native": initial, "programs": _checkpoint_programs.duplicate(),
+			"kinds": _kind_index.duplicate(), "effects": effect_names.duplicate(),
+			"terrain_hash": _checkpoint_terrain_hash(), "destinations": _checkpoint_destination_hash(),
+			"gates_closed": map.gates_closed}
+	return true
+
+
+func _checkpoint_ready() -> bool:
+	return not _checkpoint_initial.is_empty() or not _checkpoint_origin.is_empty()
+
+
+# 照合値の材料と古い保存との比較順は同じまま、重い変換を最初の読み書きに移す。
+func _resolve_checkpoint_origin() -> void:
+	if _checkpoint_initial.is_empty():
+		return
+	var start_map := map.encode_saved_grid(_checkpoint_initial[1])
+	_checkpoint_initial[1] = start_map
+	_checkpoint_origin = _checkpoint_hash(var_to_bytes(_checkpoint_initial))
+	_checkpoint_initial.clear()
+	if not _checkpoint_start.is_empty():
+		_checkpoint_start.map = start_map
+
+
+func _remember_checkpoint_map() -> void:
+	_checkpoint_programs.clear()
+	for row: Dictionary in gimmicks.gimmicks:
+		_checkpoint_programs.append(row.data.duplicate(true))
+	for row: Dictionary in gimmicks._pending:
+		_checkpoint_programs.append(row.data.duplicate(true))
+	_checkpoint_object_ids.clear()
+	for ob: Dictionary in map.objects:
+		_checkpoint_object_ids.append(String(ob.get("_initial_id", ob.id)))
+
+
+func _checkpoint_terrain_hash() -> PackedByteArray:
+	return _checkpoint_hash(var_to_bytes([map.terrain_defs, map.terrain_aliases]))
+
+
+# この先に切り替わる世界を含め、地図の外にある地形定義も照合に含める。
+func _checkpoint_destination_hash() -> PackedByteArray:
+	var catalog := {}
+	for document: Dictionary in stage_events.maps.values():
+		var world := String(document.get("world", ""))
+		if not catalog.has(world):
+			var aliases := {}
+			var definitions := CheckpointTerrainWorld.resolve(map.common_terrain_defs, world, map.terrain_library_root, aliases)
+			catalog[world] = [definitions, aliases]
+	return _checkpoint_hash(var_to_bytes(catalog))
+
+
+func _checkpoint_object_definitions() -> Dictionary:
+	var definitions := {}
+	for id in map.object_defs:
+		var def: Dictionary = map.object_defs[id].duplicate()
+		# 画像リソースは除き、後から差し替える物も含めて足場などの定義を照合する。
+		def.erase("_img")
+		def.erase("_link_img")
+		definitions[id] = def.duplicate(true)
+	return definitions
+
+
+func capture_checkpoint() -> PackedByteArray:
+	checkpoint_problem = ""
+	if not _checkpoint_ready() or not _checkpoint_supported():
+		_checkpoint_error("この戦場では保存できません。")
+		return PackedByteArray()
+	if map_switches > 0 and not structures.list.is_empty():
+		_checkpoint_error("耐久建物を持ち越す地図切替は保存できません。")
+		return PackedByteArray()
+	if map_switches != _checkpoint_route.size() or (map_switches > 0 and _checkpoint_start.is_empty()):
+		_checkpoint_error("戦闘の台本で宣言されていない地図切替は保存できません。")
+		return PackedByteArray()
+	for row: Array in _checkpoint_route:
+		if not stage_events.maps.has(row[0]):
+			_checkpoint_error("戦闘の台本で宣言されていない地図切替は保存できません。")
+			return PackedByteArray()
+	var core: PackedByteArray = native.capture_checkpoint()
+	if core.is_empty():
+		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
+		return PackedByteArray()
+	_resolve_checkpoint_origin()
+	var objects: Array = []
+	for ob: Dictionary in map.objects:
+		objects.append([String(ob.id), String(ob.get("_initial_id", "")), String(ob.get("state", ""))])
+	var started: Array = []
+	for row: Dictionary in gimmicks.gimmicks:
+		started.append([_checkpoint_programs.find(row.data), int(row.start)])
+	var pending: Array = []
+	for row: Dictionary in gimmicks._pending:
+		pending.append([_checkpoint_programs.find(row.data), int(row.delay)])
+	var bytes := var_to_bytes({
+		"version": CHECKPOINT_VERSION, "origin": _checkpoint_origin, "native": core,
+		"route": _checkpoint_route, "effect_names": effect_names,
+		"destinations": _checkpoint_start.get("destinations", PackedByteArray()),
+		"auto": auto_teams, "height": map.heights, "terrain": map.terrain, "cover": map.cover,
+		"objects": objects, "started": started, "pending": pending, "slides": gimmicks._slides,
+		"floods": gimmicks.checkpoint_flood_state(),
+		"object_changes": gimmicks._object_changes, "fired": stage_events._fired,
+		"scheduled": stage_events._scheduled, "siege_plans": siege.plans,
+		"structures": structures.checkpoint_state(), "scenery": scenery.checkpoint_state(),
+	})
+	if bytes.size() > CHECKPOINT_LIMIT - 32:
+		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
+		return PackedByteArray()
+	bytes.append_array(_checkpoint_hash(bytes))
+	return bytes
+
+
+func restore_checkpoint(bytes: PackedByteArray) -> bool:
+	checkpoint_problem = ""
+	if not _checkpoint_ready() or not _checkpoint_supported():
+		return _checkpoint_error("保存に対応する戦場の開始状態を用意してください。")
+	if bytes.size() <= 32 or bytes.size() > CHECKPOINT_LIMIT:
+		return _checkpoint_error("保存した戦闘データの大きさが正しくありません。")
+	var payload := bytes.slice(0, bytes.size() - 32)
+	if _checkpoint_hash(payload) != bytes.slice(bytes.size() - 32):
+		return _checkpoint_error("保存した戦闘データが壊れています。")
+	var state: Variant = bytes_to_var(payload)
+	if not state is Dictionary or not state.get("version") is int or state.version < 1 or state.version > CHECKPOINT_VERSION:
+		return _checkpoint_error("この版の戦闘データを読めません。")
+	_resolve_checkpoint_origin()
+	if state.get("origin") != _checkpoint_origin:
+		return _checkpoint_error("保存時と別の戦場か戦闘設定です。")
+	if state.version >= 4 and state.get("destinations") != _checkpoint_start.get("destinations", PackedByteArray()):
+		return _checkpoint_error("切替先の地形定義が保存時と異なります。")
+	var route: Variant = state.get("route") if state.version >= 4 else []
+	if not route is Array or (state.version >= 4 and
+			(not _validate_checkpoint_route(state, route) or not _validate_checkpoint_effect_names(state.get("effect_names")))):
+		return _checkpoint_error("保存された地図切替または効果の記録を読めません。")
+	if route != _checkpoint_route:
+		if not structures.list.is_empty():
+			return _checkpoint_error("耐久建物を持ち越す地図切替は読み戻せません。")
+		var candidate = _checkpoint_candidate(route)
+		if candidate == null:
+			return _checkpoint_error("保存された戦場の地図切替を作り直せません。")
+		if not candidate._restore_checkpoint_state(state):
+			return _checkpoint_error(candidate.checkpoint_problem)
+		if not route.is_empty() and route[-1][1] >= candidate.tick:
+			return _checkpoint_error("保存された地図切替の時刻を読めません。")
+		_install_checkpoint_candidate(candidate)
+		return true
+	return _restore_checkpoint_state(state)
+
+
+func _restore_checkpoint_state(state: Dictionary) -> bool:
+	if not _validate_checkpoint(state):
+		return _checkpoint_error("戦闘の地図または予約に不正な参照があります。")
+	if state.version == 1:
+		if not structures.list.is_empty() or not scenery.list.is_empty():
+			return _checkpoint_error("この版では耐久物と景観の状態を読めません。")
+	elif not structures.checkpoint_valid(state.get("structures")) or not scenery.checkpoint_valid(state.get("scenery")):
+		return _checkpoint_error("保存された耐久物や景観の状態を読めません。")
+	var started: Array = []
+	for row: Array in state.started:
+		started.append({"data": _checkpoint_programs[row[0]], "start": row[1]})
+	var floods: Variant = gimmicks.checkpoint_floods(state.get("floods") if state.version >= 3 else [], started)
+	if floods == null:
+		return _checkpoint_error("保存された洪水の浸水順を読めません。")
+	var monitors: Array[Dictionary] = []
+	for row: Array in state.pending:
+		var program: Dictionary = _checkpoint_programs[row[0]]
+		var trigger: Dictionary = program.trigger
+		var monitor := CheckpointTrigger.new()
+		monitor.prepare(String(trigger.lua), String(program.get("name", "台本")))
+		if not monitor.problem.is_empty():
+			return _checkpoint_error("待機中の開始条件を読み直せません。")
+		monitors.append({"data": program, "delay": row[1], "monitor": monitor,
+			"area": String(trigger.get("area", "")), "object": String(trigger.get("object", ""))})
+	# ここまで実行中の地図は変えない。C++ 側も成功した場合だけ状態を入れ替える。
+	if not structures.list.is_empty():
+		# 保存されたユニットと耐久物の対応も、実行中の計算へ入れる前に確かめる。
+		var probe = ClassDB.instantiate("BattleNative")
+		if not probe.restore_checkpoint(state.native) or not structures.checkpoint_matches_units(probe, state.structures):
+			return _checkpoint_error("保存された部隊と耐久物の対応を読めません。")
+	if not native.restore_checkpoint(state.native):
+		return _checkpoint_error("保存された部隊・移動・技の状態を読めません。")
+	map.heights = state.height
+	map.terrain.assign(state.terrain)
+	map.cover = state.cover
+	for i in map.objects.size():
+		var ob: Dictionary = map.objects[i]
+		var saved: Array = state.objects[i]
+		ob.id = saved[0]
+		ob.def = map.object_defs[ob.id]
+		ob.erase("_initial_id")
+		ob.erase("state")
+		if saved[1] != "": ob["_initial_id"] = saved[1]
+		if saved[2] != "": ob.state = saved[2]
+	if state.version >= 2:
+		structures.restore_checkpoint(state.structures)
+		scenery.restore_checkpoint(state.scenery)
+	map.rebuild_objects()
+	map._edges.clear()
+	for i in map.terrain.size():
+		_selected[i] = _terrain_numbers[map.cover.get(i, map.terrain[i])]
+	gimmicks.gimmicks = started
+	gimmicks._floods = floods
+	gimmicks._pending = monitors
+	gimmicks._slides = state.slides
+	gimmicks._object_changes.assign(state.object_changes)
+	gimmicks.changed.clear()
+	gimmicks.flooded_recent.clear()
+	gimmicks.object_track_changed = false
+	stage_events._fired = state.fired
+	stage_events._scheduled = state.scheduled
+	siege.plans = state.siege_plans
+	auto_teams.assign(state.auto)
+	if state.version >= 4:
+		effect_names.assign(state.effect_names)
+	_finish_checkpoint_restore()
+	return true
+
+
+func _finish_checkpoint_restore() -> void:
+	# 元の初期編成に加わった召喚部隊も取り直す。表示通知は次の刻みから受け取る。
+	squad_members.clear()
+	_sync_unit_info(0, native.unit_count())
+	_sync_squad_members(0, native.squad_count())
+	_pull()
+	view_events.clear()
+	object_cells_changed.clear()
+	events.clear()
+	order_log.clear()
+	siege.log.clear()
+
+
+# 初期の兵種と地形の登録を持つ別候補へ、宣言済みの地図だけを同じ順で通す。
+func _checkpoint_candidate(route: Array):
+	if _checkpoint_start.is_empty():
+		return null
+	var candidate = get_script().new()
+	candidate.native = ClassDB.instantiate("BattleNative")
+	if not candidate.native.restore_checkpoint(_checkpoint_start.native):
+		return null
+	candidate.rules = rules
+	candidate.dt = dt
+	candidate.types = types
+	candidate.effect_ids.assign(effect_ids)
+	candidate.tag_ids.assign(tag_ids)
+	candidate.move_ids.assign(move_ids)
+	candidate.move_defs = move_defs
+	candidate._kind_index = _checkpoint_start.kinds.duplicate()
+	candidate.effect_names.assign(_checkpoint_start.effects)
+	candidate._read_summon_sources = _read_summon_sources
+	candidate.structures = Structures.new()
+	candidate.structures.sim = candidate
+	candidate.structures.swap_teams = structures.swap_teams
+	candidate.stage_events = EventRunner.new()
+	candidate.stage_events.sim = candidate
+	candidate.stage_events.events = stage_events.events
+	candidate.stage_events.maps = stage_events.maps
+	candidate.stage_events.gimmick_files = stage_events.gimmick_files
+	var start := BattleMap.new()
+	start.gates_closed = _checkpoint_start.gates_closed
+	start.setup(_checkpoint_start.map, map.common_terrain_defs, map.rules, map.object_defs, map.terrain_library_root)
+	# 初期記録には既に固定した配置物が入っているため、自動配置を再度追加しない。
+	start.auto_placement = null
+	start._auto_physical.clear()
+	start.freeze_auto_objects()
+	start.rebuild_objects()
+	start.moves = move_defs
+	candidate.map = start
+	if candidate._checkpoint_terrain_hash() != _checkpoint_start.terrain_hash:
+		return null
+	start.cover_changed.connect(candidate._on_cover_changed)
+	candidate._select_terrains()
+	candidate._sync_unit_info(0, candidate.native.unit_count())
+	candidate._sync_squad_members(0, candidate.native.squad_count())
+	candidate._pull()
+	for row: Array in route:
+		var path: String = row[0]
+		candidate.switch_map(stage_events.maps[path], stage_events.gimmick_files[path], "keep")
+		if candidate._checkpoint_terrain_hash() != row[2]:
+			return null
+	if route.is_empty():
+		candidate.scenery.setup(start)
+		candidate.gimmicks = GimmickRunner.new()
+		candidate.gimmicks.sim = candidate
+		candidate.gimmicks.map = start
+		candidate.gimmicks.rate = rate()
+		candidate._remember_checkpoint_map()
+		candidate._checkpoint_programs.assign(_checkpoint_start.programs)
+	else:
+		candidate._remember_checkpoint_map()
+	candidate._checkpoint_route = route
+	return candidate
+
+
+# 別候補で復元が成立してから、盤面・計算・地図ごとの状態を入れ替える。
+func _install_checkpoint_candidate(candidate) -> void:
+	map.cover_changed.disconnect(_on_cover_changed)
+	candidate.map.cover_changed.disconnect(candidate._on_cover_changed)
+	map = candidate.map
+	map.cover_changed.connect(_on_cover_changed)
+	native = candidate.native
+	gimmicks = candidate.gimmicks
+	gimmicks.sim = self
+	scenery = candidate.scenery
+	map_switches = candidate.map_switches
+	_checkpoint_route = candidate._checkpoint_route
+	_checkpoint_programs = candidate._checkpoint_programs
+	_checkpoint_object_ids = candidate._checkpoint_object_ids
+	_terrain_ids = candidate._terrain_ids
+	_terrain_numbers = candidate._terrain_numbers
+	_selected = candidate._selected
+	_kind_index = candidate._kind_index
+	effect_names.assign(candidate.effect_names)
+	auto_teams.assign(candidate.auto_teams)
+	stage_events._fired = candidate.stage_events._fired
+	stage_events._scheduled = candidate.stage_events._scheduled
+	siege.plans = candidate.siege.plans
+	_finish_checkpoint_restore()
+
+
+func _validate_checkpoint_route(state: Dictionary, route: Array) -> bool:
+	if not _validate_checkpoint_events(state):
+		return false
+	var completed := {}
+	for id: int in state.fired:
+		for action: Dictionary in stage_events.events[id].get("do", []):
+			var path: String = action.get("map", "")
+			if action.get("type") == "switch_map" and stage_events.maps.has(path):
+				completed[path] = int(completed.get(path, 0)) + 1
+	for slot: Array in state.scheduled:
+		var action: Dictionary = slot[1]
+		var path: String = action.get("map", "")
+		if action.get("type") == "switch_map" and completed.has(path):
+			completed[path] -= 1
+	var previous := -1
+	for row: Variant in route:
+		if not row is Array or row.size() != 3 or not row[0] is String or not stage_events.gimmick_files.has(row[0]) \
+				or not _checkpoint_tick(row[1]) or row[1] < previous \
+				or not row[2] is PackedByteArray or row[2].size() != 32 or int(completed.get(row[0], 0)) <= 0:
+			return false
+		completed[row[0]] -= 1
+		previous = row[1]
+	return completed.values().all(func(count: int) -> bool: return count == 0)
+
+
+static func _validate_checkpoint_effect_names(names: Variant) -> bool:
+	if not names is Array:
+		return false
+	var seen := {}
+	for id: Variant in names:
+		if not id is String or seen.has(id):
+			return false
+		seen[id] = true
+	return true
+
+
+func _checkpoint_supported() -> bool:
+	return native != null and map._auto_frozen and gimmicks != null
+
+
+func _checkpoint_error(problem: String) -> bool:
+	checkpoint_problem = problem
+	return false
+
+
+static func _checkpoint_hash(payload: PackedByteArray) -> PackedByteArray:
+	var context := HashingContext.new()
+	context.start(HashingContext.HASH_SHA256)
+	context.update(payload)
+	return context.finish()
+
+
+func _validate_checkpoint(state: Dictionary) -> bool:
+	if not state.get("native") is PackedByteArray or not state.get("auto") is Array \
+			or state.auto.size() != 2 or not state.auto[0] is bool or not state.auto[1] is bool \
+			or not state.get("height") is PackedInt32Array or state.height.size() != map.heights.size() \
+			or not state.get("terrain") is Array or state.terrain.size() != map.terrain.size() \
+			or not state.get("cover") is Dictionary or not state.get("objects") is Array \
+			or state.objects.size() != map.objects.size():
+		return false
+	for i in state.terrain.size():
+		if not state.terrain[i] is String or not _terrain_numbers.has(state.terrain[i]) \
+				or absi(state.height[i]) > 65536:
+			return false
+	for id: Variant in state.cover:
+		if not _checkpoint_index(id, state.terrain.size()) or not state.cover[id] is String \
+				or not _terrain_numbers.has(state.cover[id]):
+			return false
+	for i in state.objects.size():
+		var row: Variant = state.objects[i]
+		if not row is Array or row.size() != 3 or not row[0] is String or not map.object_defs.has(row[0]) \
+				or not row[1] is String or not row[2] is String \
+				or (row[2] != "" and row[2] not in Structures.CHECKPOINT_STATES) \
+				or (row[0] if row[1] == "" else row[1]) != _checkpoint_object_ids[i] \
+				or (state.version == 1 and map.object_defs[row[0]].has("hp")):
+			return false
+	return _validate_checkpoint_programs(state) and _validate_checkpoint_events(state)
+
+
+func _validate_checkpoint_programs(state: Dictionary) -> bool:
+	if not state.get("started") is Array or not state.get("pending") is Array \
+			or state.started.size() + state.pending.size() > _checkpoint_programs.size() \
+			or not state.get("slides") is Array or not state.get("object_changes") is Array:
+		return false
+	var object_tracks: Array = []
+	var slide_count := 0
+	for row: Variant in state.started + state.pending:
+		if not row is Array or row.size() != 2 or not _checkpoint_index(row[0], _checkpoint_programs.size()) \
+				or not _checkpoint_tick(row[1]):
+			return false
+	for row: Array in state.pending:
+		var trigger: Variant = _checkpoint_programs[row[0]].get("trigger")
+		if not trigger is Dictionary or not trigger.get("lua") is String:
+			return false
+	for row: Array in state.started:
+		for track: Dictionary in _checkpoint_programs[row[0]].get("tracks", []):
+			if track.type == "object_change":
+				object_tracks.append(track)
+			elif track.type == "terrain":
+				slide_count += 1
+	if state.slides.size() != slide_count or state.object_changes.size() > object_tracks.size():
+		return false
+	for row: Variant in state.object_changes:
+		if not row is Dictionary or not object_tracks.has(row.get("track")) or not _checkpoint_tick(row.get("tick")):
+			return false
+		object_tracks.erase(row.track)
+	for slide: Variant in state.slides:
+		if not slide is Dictionary or not _checkpoint_tick(slide.get("t0")) or not _checkpoint_tick(slide.get("dur")) \
+				or slide.dur < 1 or not slide.get("first") is int or not slide.get("last") is int \
+				or not slide.get("ease") is String or not slide.get("cells") is Array:
+			return false
+		for cell: Variant in slide.cells:
+			if not cell is Dictionary or not _checkpoint_index(cell.get("i"), map.terrain.size()) \
+					or not cell.get("h0") is int or absi(cell.h0) > 65536 \
+					or not cell.get("dh") is int or absi(cell.dh) > 65536 \
+					or not cell.get("delay") is int or absi(cell.delay) > 2000000000 \
+					or not cell.get("switched") is bool or not cell.get("finished") is bool \
+					or not cell.get("terrain") is String or (cell.terrain != "" and not _terrain_numbers.has(cell.terrain)):
+				return false
+	return true
+
+
+func _validate_checkpoint_events(state: Dictionary) -> bool:
+	if not state.get("fired") is Dictionary or not state.get("scheduled") is Array \
+			or not state.get("siege_plans") is Dictionary:
+		return false
+	var actions: Array = []
+	for id: Variant in state.fired:
+		if not _checkpoint_index(id, stage_events.events.size()) or state.fired[id] != true:
+			return false
+		actions.append_array(stage_events.events[id].get("do", []))
+	for row: Variant in state.scheduled:
+		if not row is Array or row.size() != 2 or not _checkpoint_tick(row[0]) or not actions.has(row[1]):
+			return false
+		actions.erase(row[1])
+	for id: Variant in state.siege_plans:
+		var plan: Variant = state.siege_plans[id]
+		if not id is int or id < 0 or not plan is Dictionary \
+				or not plan.get("kind") is String or not plan.get("target") is int \
+				or not plan.get("score") is float:
+			return false
+	return true
+
+
+static func _checkpoint_index(value: Variant, size: int) -> bool:
+	return value is int and value >= 0 and value < size
+
+
+static func _checkpoint_tick(value: Variant) -> bool:
+	return value is int and value >= 0 and value <= 2000000000

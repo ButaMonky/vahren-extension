@@ -129,6 +129,8 @@ func _process(_d: float) -> void:
 	_frame += 1
 	if _frame % 3 == 0:   # 点と枠は3フレームに1回描き直せば十分
 		if _dots_mm != null and view.batcher != null and view.sim.n > 0:
+			if _dots_mm.instance_count != view.sim.n:
+				_dots_mm.instance_count = view.sim.n
 			view.batcher.fill_minimap(_dots_mm.get_rid(), _origin, float(_k), _scale, Vector2(PAD, PAD))
 		queue_redraw()
 

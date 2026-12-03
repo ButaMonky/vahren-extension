@@ -1,0 +1,1655 @@
+# 作業中の下見と戦略画面で共通の演出表示。
+extends Control
+
+const Cuts := preload("cutscene_sample.gd")
+const Rig := preload("res://scripts/motion_rig.gd")
+const RigArt := preload("res://scripts/motion_rig_art.gd")
+const Glow := preload("res://shaders/cutscene_region_glow.gdshader")
+const Ripple := preload("res://shaders/cutscene_region_ripple.gdshader")
+const Grayscale := preload("res://shaders/cutscene_region_grayscale.gdshader")
+const LayerMask := preload("res://shaders/cutscene_layer_mask.gdshader")
+const LayerBlend := preload("res://shaders/cutscene_layer_blend.gdshader")
+const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
+const FRAME := Cuts.STAGE_SIZE
+const MID := FRAME / 2.0
+const SOURCE_BASE := "res://data/strategy/scenario.json"
+
+const CAPTION_FONT_SIZE := 44
+const CAPTION_LINE_SPACING := 50.0
+const CAPTION_SPEAKER_SIZE := 30
+static var _caption_font: SystemFont
+var _caption_layouts := {}
+
+var shot := {}
+var seconds := 0.0
+var _pose := {}
+var _textures := {}
+var _rigs := {}
+var _sounds := {}
+var _playing := {}
+var _audio_origins := {}
+var _camera_overview: Variant = null
+var _audio_panners: Dictionary[Variant, AudioEffectPanner] = {}
+var _preview_hidden := {}
+var _preview_muted := {}
+var _preview_solo := ""
+var _ripple_layer: Control
+var _ripples: Array[Dictionary] = []
+var _glow_layer: Control
+var _glow_scene: SubViewport
+var _glow_scene_output: TextureRect
+var _opaque_glow_source := false
+var _glows: Array[Dictionary] = []
+var _grayscale_buffer: BackBufferCopy
+var _grayscale_rect: ColorRect
+var _grayscale_material: ShaderMaterial
+var _captions: Control
+var _particle_texture: GradientTexture2D
+var _particle_births := {}
+var _particle_layer: Control
+var _particle_outputs := {}
+var _particle_resolution := Vector2i.ZERO
+var _sprite_bank := ParticleSpriteBank.new()
+var _sprite_tracks := {}
+var _composition_layer: Control
+var _portrait_layer: Control
+var _portrait_outputs := {}
+var _uses_portrait_outputs := false
+var _composition_outputs := {}
+var _premultiplied: CanvasItemMaterial
+var _foreground: Control
+var _compositions := {}
+var _composition_count := 0
+var _inside_composition := false
+
+
+func _ready() -> void:
+	clip_contents = true
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# 立ち絵、合成した子画面、画面全体の効果、字幕の順に描く。
+	_portrait_layer = Control.new()
+	_portrait_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_portrait_layer)
+	_composition_layer = Control.new()
+	_composition_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_composition_layer.clip_contents = true
+	_composition_layer.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	add_child(_composition_layer)
+	_premultiplied = CanvasItemMaterial.new()
+	_premultiplied.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	_foreground = Control.new()
+	_foreground.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_foreground.draw.connect(_draw_foreground)
+	add_child(_foreground)
+	_ripple_layer = Control.new()
+	_ripple_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_ripple_layer)
+	# 親で描いた背景と立ち絵を読み、その後に字幕を描く順番にする。
+	_grayscale_buffer = BackBufferCopy.new()
+	_grayscale_buffer.name = "GrayscaleBuffer"
+	_grayscale_buffer.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
+	add_child(_grayscale_buffer)
+	_grayscale_material = ShaderMaterial.new()
+	_grayscale_material.shader = Grayscale
+	_grayscale_rect = ColorRect.new()
+	_grayscale_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_grayscale_rect.material = _grayscale_material
+	_grayscale_rect.hide()
+	add_child(_grayscale_rect)
+	_glow_layer = Control.new()
+	_glow_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_glow_layer)
+	_captions = Control.new()
+	_captions.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_captions.draw.connect(_draw_captions)
+	add_child(_captions)
+	resized.connect(_on_resize)
+	get_viewport().size_changed.connect(_sync_screen_effects)
+	set_notify_transform(true)
+	_refresh_frame()
+	if not _pose.is_empty():
+		seek(seconds)
+
+
+# 分割した編集パネルが移動しても、画面効果の範囲とコピー元を合わせる。
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSFORM_CHANGED and _grayscale_rect != null:
+		_sync_screen_effects()
+
+
+# 再生中の演出を閉じると音と一時バスを片付ける。
+func _exit_tree() -> void:
+	for id in _playing.keys():
+		_stop_audio(id)
+	_audio_origins.clear()
+
+
+func present(document: Dictionary) -> void:
+	shot = document
+	_textures.clear()
+	_rigs.clear()
+	_sounds.clear()
+	_particle_births.clear()
+	_sprite_tracks.clear()
+	_sprite_bank.clear()
+	_caption_layouts.clear()
+	_drop_glow_scene()
+	_sync_compositions([], Vector2i.ZERO)
+	_sync_portrait_outputs([], Vector2i.ZERO, false)
+	_sync_particle_outputs([], Vector2i.ZERO)
+	_pose = {}
+	seek(0.0)
+
+
+# 編集画面にだけ、保存する場面を変更せず一時表示と試聴を指定する。
+func set_preview_tracks(hidden: Dictionary, muted: Dictionary, solo: String) -> void:
+	_preview_hidden = hidden.duplicate()
+	_preview_muted = muted.duplicate()
+	_preview_solo = solo
+
+
+func seek(time: float, playing := false) -> void:
+	var at := clampf(time, 0.0, float(shot.get("duration", 0)))
+	var rewind := at < seconds
+	var preview := not _preview_hidden.is_empty() or not _preview_muted.is_empty() or not _preview_solo.is_empty()
+	var document := shot
+	if not _preview_hidden.is_empty():
+		document = shot.duplicate()
+		# カメラ等は他の帯へ戻れるよう、絵を決める前に外す。参照の帯は音を残す。
+		document.tracks = shot.get("tracks", []).filter(func(track: Dictionary) -> bool:
+			return track.kind == Cuts.COMPOSITION or not _preview_hidden.has(track.id))
+	var sounds: Array = []
+	var frame := _sample_frame(document, at, [], sounds, playing, true, preview)
+	_apply_frame(frame, _composition_resolution(frame.count))
+	_sync_audio(sounds, at, rewind)
+
+
+# 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
+func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool, preview := false) -> Dictionary:
+	var pose := Cuts.sample(document, at)
+	if playing:
+		for sound: Dictionary in pose.audio:
+			if preview and not _preview_audio_enabled(sound.id):
+				continue
+			var playback_id: String = sound.get("playback_id", sound.id)
+			if path.is_empty() and playback_id == sound.id:
+				sounds.append(sound)
+			else:
+				var keyed := sound.duplicate()
+				keyed.id = playback_id if path.is_empty() else path + [playback_id]
+				sounds.append(keyed)
+	var children: Array[Dictionary] = []
+	var count := 0
+	if draw_branch:
+		if _has_glow(pose.glow_regions):
+			count += 1
+		count += int(pose.get("additive_particle_count", 0))
+		for portrait: Dictionary in pose.portraits:
+			var mask: Dictionary = portrait.get("mask", {})
+			if _needs_portrait_surface(portrait) and float(portrait.pose.opacity) > 0.0 and _mask_available(mask):
+				count += 1
+	for fragment: Dictionary in pose.get("compositions", []):
+		var mask: Dictionary = fragment.get("mask", {})
+		var show_child := draw_branch and float(fragment.opacity) > 0.0 and _mask_available(mask)
+		if preview and _preview_hidden.has(fragment.id):
+			show_child = false
+		var play_child := playing and (not preview or _preview_solo.is_empty())
+		if not play_child and not show_child:
+			continue
+		var child_path := path + [fragment.get("playback_id", fragment.id)] if play_child else []
+		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child)
+		if show_child:
+			children.append({"id": fragment.id, "shot": fragment.shot, "frame": child, "mask": mask,
+				"opacity": fragment.opacity, "placement": fragment.placement, "blend": fragment.blend})
+			count += child.count + 1
+	return {"pose": pose, "children": children, "time": at, "count": count}
+
+
+# 単独試聴中は選んだ音を優先し、解除するとそれまでの消音に戻る。
+func _preview_audio_enabled(id: String) -> bool:
+	if not _preview_solo.is_empty():
+		return id == _preview_solo
+	return not _preview_muted.has(id)
+
+
+# 一画面あたりの解像度をそろえ、同時に使う描画面の合計を1080p四枚分に抑える。
+func _composition_resolution(count: int) -> Vector2i:
+	var usable := (FRAME * _stage_view().x.x).min(FRAME).max(Vector2.ONE * 2.0)
+	var pixels := usable.x * usable.y * maxi(1, count)
+	var factor := sqrt(minf(1.0, 4.0 * FRAME.x * FRAME.y / pixels))
+	return Vector2i((usable * factor).floor()).max(Vector2i(2, 2))
+
+
+func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bool:
+	var has_glow := _has_glow(frame.pose.glow_regions)
+	var births_changed := false
+	if has_glow:
+		_particle_births.clear()
+	else:
+		births_changed = _sync_particle_births(frame.pose.particles)
+	var sprites_changed := _sync_particle_sprites([] if has_glow else frame.pose.particles)
+	var dirty := force or births_changed or sprites_changed or _visual_changed(frame.pose, frame.time)
+	seconds = frame.time
+	_pose = frame.pose
+	_composition_count = frame.count
+	if _particle_texture == null and not _pose.particles.is_empty():
+		_particle_texture = _make_particle_texture()
+	var had_glow := _glow_scene != null
+	var had_particle_outputs := _particle_layer != null
+	var child_changed := false
+	var portrait_changed := false
+	var layered := false
+	var source_changed := false
+	if has_glow:
+		if not had_glow:
+			_sync_compositions([], resolution)
+			_sync_portrait_outputs([], resolution, false)
+			_sync_particle_outputs([], resolution)
+			_glow_scene = _new_composition(resolution)
+			if not _glows.is_empty():
+				_glow_scene.reparent(_glows.back().filter)
+			_glow_scene.get_child(0)._opaque_glow_source = not _inside_composition or _opaque_glow_source
+			_glow_scene_output = _new_output(_glow_scene, _glow_layer)
+			_glow_layer.move_child(_glow_scene_output, 0)
+			_foreground.hide()
+			_ripple_layer.hide()
+			_grayscale_buffer.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
+			_grayscale_rect.hide()
+		source_changed = _render_glow_scene(frame, resolution, force)
+	else:
+		if had_glow:
+			_drop_glow_scene()
+		child_changed = _sync_compositions(frame.children, resolution, force)
+		var portraits: Array = _pose.portraits
+		layered = portraits.any(_needs_portrait_surface)
+		portrait_changed = _sync_portrait_outputs(portraits, resolution, layered, force)
+		if _pose.has("additive_particle_count"):
+			if dirty or not had_particle_outputs or resolution != _particle_resolution:
+				_sync_particle_outputs(_pose.particles, resolution)
+		elif had_particle_outputs:
+			_sync_particle_outputs([], resolution)
+	var portrait_layout_changed := _uses_portrait_outputs != layered
+	_uses_portrait_outputs = layered
+	var layout_changed := had_glow != has_glow or portrait_layout_changed or had_particle_outputs != (_particle_layer != null)
+	if dirty or layout_changed:
+		_refresh_frame()
+	if source_changed:
+		for item: Dictionary in _glows:
+			if item.display.visible:
+				item.filter.render_target_update_mode = SubViewport.UPDATE_ONCE
+	# 描いた子画面が変われば、参照している親のビューポートも描き直す。
+	return dirty or child_changed or portrait_changed or source_changed or layout_changed
+
+
+func _has_glow(frames: Array) -> bool:
+	return frames.any(func(frame: Dictionary) -> bool:
+		return float(frame.pose.strength) > 0.0 and float(frame.pose.threshold) < 100.0)
+
+
+# 発光より手前の画面を一度だけ描く。字幕は元の画面で最後に描く。
+func _render_glow_scene(frame: Dictionary, resolution: Vector2i, force: bool) -> bool:
+	var resized_now := _glow_scene.size != resolution
+	_resize_surface(_glow_scene, resolution)
+	var content := frame.duplicate()
+	var pose: Dictionary = frame.pose.duplicate()
+	pose.glow_regions = []
+	pose.captions = []
+	content.pose = pose
+	var painter = _glow_scene.get_child(0)
+	var view_changed: bool = painter._camera_overview != _camera_overview
+	painter._camera_overview = _camera_overview
+	var changed: bool = painter._apply_frame(content, resolution, force or resized_now or view_changed)
+	if changed:
+		_glow_scene.render_target_update_mode = SubViewport.UPDATE_ONCE
+	return changed
+
+
+func _drop_glow_scene() -> void:
+	if _glow_scene == null:
+		return
+	_remove_output(_glow_scene_output)
+	_remove_output(_glow_scene)
+	_glow_scene_output = null
+	_glow_scene = null
+	_foreground.show()
+	_ripple_layer.show()
+
+
+# 画面に出ている帯だけ出生時の値を保持する。停止中のキー編集も描き直しに反映する。
+func _sync_particle_births(frames: Array) -> bool:
+	if frames.is_empty():
+		_particle_births.clear()
+		return false
+	var active := {}
+	var changed := false
+	for track_frame: Dictionary in frames:
+		var cache: Cuts.ParticleBirths = _particle_births.get(track_frame.id)
+		if cache == null:
+			cache = Cuts.ParticleBirths.new()
+		changed = cache.update_track(track_frame.track) or changed
+		active[track_frame.id] = cache
+	_particle_births = active
+	return changed
+
+
+# 音だけが進む時や静止した絵では、GPUに子画面を描き直させない。
+func _visual_changed(pose: Dictionary, at: float) -> bool:
+	if _pose.is_empty() or pose.camera != _pose.camera:
+		return true
+	if pose.get(Cuts.CAMERA_SHAKE) != _pose.get(Cuts.CAMERA_SHAKE):
+		return true
+	if at != seconds and not pose.particles.is_empty():
+		return true
+	for key: String in ["backgrounds", "portraits", "particles", "effects", "distortion_regions", "grayscale_regions", "glow_regions", "captions"]:
+		var next: Array = pose[key]
+		var previous: Array = _pose[key]
+		if next.size() != previous.size():
+			return true
+		for i in next.size():
+			var a: Dictionary = next[i]
+			var b: Dictionary = previous[i]
+			if a.id != b.id or a.source != b.source or a.pose != b.pose or a.track != b.track:
+				return true
+			if key == "particles" and (a.offset != b.offset or a.get("blend") != b.get("blend")):
+				return true
+			if key == "captions" and a.visible_characters != b.visible_characters:
+				return true
+			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
+					or (at != seconds and _portrait_uses_clock(a))):
+				return true
+			if key == "distortion_regions" and a.offset != b.offset and float(a.pose.amount) > 0.0 and float(a.pose.rate) != 0.0:
+				return true
+	var next_children: Array = pose.get("compositions", [])
+	var previous_children: Array = _pose.get("compositions", [])
+	if next_children.size() != previous_children.size():
+		return true
+	for i in next_children.size():
+		if next_children[i].id != previous_children[i].id or next_children[i].opacity != previous_children[i].opacity:
+			return true
+	return false
+
+
+# 名前があってもリグに動きが無ければ、絵は時刻によらない。
+func _portrait_uses_clock(frame: Dictionary) -> bool:
+	return frame.source.ends_with(".json") and _rig(frame.source).get("clips", {}).has(frame.pose.clip)
+
+
+# 一つの立ち絵の部品をすべて同じ透明面に描き、切り抜きはその後の一回で済ませる。
+func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, force := false) -> bool:
+	if _portrait_layer == null:
+		return false
+	var active := {}
+	var dirty := false
+	if layered:
+		var at := 0
+		for frame: Dictionary in frames:
+			var mask: Dictionary = frame.get("mask", {})
+			if not _mask_available(mask) or float(frame.pose.opacity) <= 0.0:
+				continue
+			var id: String = frame.id
+			active[id] = true
+			var isolated := _needs_portrait_surface(frame)
+			if _portrait_outputs.has(id) and isolated != (_portrait_outputs[id].surface != null):
+				_drop_portrait_output(id)
+			if not _portrait_outputs.has(id):
+				_portrait_outputs[id] = _new_portrait_output(id, isolated, resolution)
+				dirty = true
+			var entry: Dictionary = _portrait_outputs[id]
+			var layer: Control = entry.layer
+			dirty = _order_layer(layer, at) or dirty
+			at += 1
+			var surface: SubViewport = entry.surface
+			if surface != null:
+				_resize_surface(surface, resolution)
+				var opacity := 1.0 if frame.blend == "normal" else clampf(float(frame.pose.opacity), 0.0, 1.0)
+				dirty = _apply_output(layer, mask, opacity, frame.blend) or dirty
+			# マスクの形や位置は元の絵を描く条件に含めない。
+			var local_time: float = 0.0
+			if _portrait_uses_clock(frame):
+				local_time = frame.pose.get("clip_offset", frame.offset)
+			var drawing := frame
+			# 合成する立ち絵は部品を描き終えてから、全体の不透明度を一回だけ掛ける。
+			if frame.blend != "normal":
+				drawing = frame.duplicate()
+				drawing.pose = frame.pose.duplicate()
+				drawing.pose.opacity = 1.0
+			var art_pose: Dictionary = drawing.pose
+			if art_pose.has("clip_offset"):
+				art_pose = art_pose.duplicate()
+				art_pose.erase("clip_offset")
+			var signature := [frame.source, art_pose, frame.get("portrait_frame"), local_time,
+				_pose.camera, _pose.get(Cuts.CAMERA_SHAKE)]
+			if force or entry.get("signature") != signature:
+				entry.signature = signature
+				entry.frame = drawing
+				entry.painter.queue_redraw()
+				if surface != null:
+					surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+				dirty = true
+	for id: String in _portrait_outputs.keys():
+		if not active.has(id):
+			_drop_portrait_output(id)
+			dirty = true
+	return dirty
+
+
+# マスクも合成も、骨で動く部品を先に一枚へ描いてから掛ける。
+func _needs_portrait_surface(frame: Dictionary) -> bool:
+	return not frame.get("mask", {}).is_empty() or frame.blend != "normal"
+
+
+func _new_portrait_output(id: String, isolated: bool, resolution: Vector2i) -> Dictionary:
+	var painter := Control.new()
+	painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	painter.texture_filter = texture_filter
+	painter.draw.connect(_draw_portrait_output.bind(id, painter))
+	if not isolated:
+		_portrait_layer.add_child(painter)
+		return {"layer": painter, "painter": painter, "surface": null}
+	var surface := _new_surface(resolution)
+	painter.size = resolution
+	surface.add_child(painter)
+	add_child(surface)
+	var layer := _new_output(surface, _portrait_layer)
+	return {"layer": layer, "painter": painter, "surface": surface}
+
+
+func _drop_portrait_output(id: String) -> void:
+	var entry: Dictionary = _portrait_outputs[id]
+	_portrait_outputs.erase(id)
+	_remove_output(entry.layer)
+	if entry.surface != null:
+		_remove_output(entry.surface)
+
+
+func _draw_portrait_output(id: String, painter: Control) -> void:
+	var entry: Dictionary = _portrait_outputs.get(id, {})
+	if not entry.has("frame"):
+		return
+	var view := _stage_view()
+	var surface: SubViewport = entry.surface
+	if surface != null:
+		var scale_xy := Vector2(surface.size) / FRAME
+		view = Transform2D(Vector2.RIGHT * scale_xy.x, Vector2.DOWN * scale_xy.y, Vector2.ZERO)
+	_draw_portrait(entry.frame, view, _camera_pose(), painter)
+
+
+func _new_output(surface: SubViewport, container: Control) -> TextureRect:
+	var output := TextureRect.new()
+	output.texture = surface.get_texture()
+	output.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	output.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	output.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	output.material = _premultiplied
+	_set_output_layout(output)
+	container.add_child(output)
+	return output
+
+
+# 通常の帯は背後を読み取らずに描き、合成する帯だけ直前の色を取得する。
+func _apply_output(output: TextureRect, mask: Dictionary, opacity: float, mode: String) -> bool:
+	var tint := Color(opacity, opacity, opacity, opacity)
+	var changed := output.self_modulate != tint
+	if changed:
+		output.self_modulate = tint
+	var signature := [mask, mode]
+	if output.get_meta(&"appearance", [{}, "normal"]) == signature:
+		return changed
+	output.set_meta(&"appearance", signature)
+	var copy := output.get_node_or_null("BlendBackdrop") as BackBufferCopy
+	if mode == "normal":
+		if copy != null:
+			_remove_output(copy)
+	else:
+		if copy == null:
+			copy = BackBufferCopy.new()
+			copy.name = "BlendBackdrop"
+			copy.show_behind_parent = true
+			copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+			output.add_child(copy)
+	if mask.is_empty() and mode == "normal":
+		output.material = _premultiplied
+		return true
+	var shader := LayerMask if mode == "normal" else LayerBlend
+	var material := output.material as ShaderMaterial
+	if material == null or material.shader != shader:
+		material = ShaderMaterial.new()
+		material.shader = shader
+		output.material = material
+	if mode != "normal":
+		material.set_shader_parameter("blend_mode", Cuts.LAYER_BLENDS.keys().find(mode))
+		material.set_shader_parameter("mask_enabled", not mask.is_empty())
+	if not mask.is_empty():
+		var kind := MASK_KINDS.find(mask.kind)
+		material.set_shader_parameter("mask_kind", kind)
+		material.set_shader_parameter("mask_rect", Vector4(mask.x, mask.y, mask.width, mask.height))
+		material.set_shader_parameter("feather", mask.feather)
+		material.set_shader_parameter("invert_mask", mask.invert)
+		material.set_shader_parameter("mask_image", _texture(mask.source) if kind == 2 else null)
+	else:
+		material.set_shader_parameter("mask_image", null)
+	return true
+
+
+func _mask_available(mask: Dictionary) -> bool:
+	return mask.is_empty() or mask.kind != "png_alpha" or _texture(mask.source) != null
+
+
+func _order_layer(layer: Control, index: int) -> bool:
+	if layer.get_index() == index:
+		return false
+	layer.get_parent().move_child(layer, index)
+	return true
+
+
+func _remove_output(node: Node) -> void:
+	node.get_parent().remove_child(node)
+	node.queue_free()
+
+
+func _set_output_layout(output: TextureRect) -> void:
+	var view := _stage_view()
+	output.position = view.origin
+	output.size = FRAME * view.x.x
+
+
+# 子を描いた面とUVは保ち、親に重ねる絵だけを舞台内で移動・拡大・回転する。
+func _set_composition_layout(output: TextureRect, placement: Transform2D) -> bool:
+	var stage_scale := _stage_view().x.x
+	var top_left := placement.origin * stage_scale
+	var size := FRAME * stage_scale
+	var factor := placement.get_scale()
+	var angle := placement.get_rotation()
+	if output.position == top_left and output.size == size and output.scale == factor and output.rotation == angle:
+		return false
+	output.position = top_left
+	output.size = size
+	output.scale = factor
+	output.rotation = angle
+	return true
+
+
+# 同じ描画更新で交代する兄弟にだけ、同じ解像度の面と表示先を渡す。予備は次の更新へ持ち越さない。
+func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force := false) -> bool:
+	if _composition_layer == null or (_compositions.is_empty() and frames.is_empty()):
+		return false
+	var active := {}
+	for item: Dictionary in frames:
+		active[item.id] = true
+	var retiring: Array[String] = []
+	var dirty := false
+	for id: String in _compositions.keys():
+		if active.has(id):
+			continue
+		if _compositions[id].size == resolution:
+			retiring.append(id)
+		else:
+			_drop_composition(id)
+		dirty = true
+	for i in frames.size():
+		var item: Dictionary = frames[i]
+		var id: String = item.id
+		var rebound := false
+		if not _compositions.has(id):
+			if retiring.is_empty():
+				var surface := _new_composition(resolution)
+				_compositions[id] = surface
+				_composition_outputs[id] = _new_output(surface, _composition_layer)
+			else:
+				var previous: String = retiring.pop_back()
+				_compositions[id] = _compositions[previous]
+				_composition_outputs[id] = _composition_outputs[previous]
+				_compositions.erase(previous)
+				_composition_outputs.erase(previous)
+				rebound = true
+			dirty = true
+		var surface: SubViewport = _compositions[id]
+		var output: TextureRect = _composition_outputs[id]
+		dirty = _order_layer(output, i) or dirty
+		dirty = _apply_output(output, item.mask, item.opacity, item.blend) or dirty
+		output.set_meta(&"placement", item.placement)
+		dirty = _set_composition_layout(output, item.placement) or dirty
+		var resized_now := surface.size != resolution
+		if resized_now:
+			_resize_surface(surface, resolution)
+		var canvas = surface.get_child(0)
+		# 子のIDが同じでも、参照先や親が替わった最初の描画では奥の面から描き直す。
+		var source_changed := not is_same(canvas.shot, item.shot)
+		canvas.shot = item.shot
+		if canvas._apply_frame(item.frame, resolution, force or rebound or source_changed or resized_now):
+			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+			dirty = true
+	for id in retiring:
+		_drop_composition(id)
+	return dirty
+
+
+# 引き継ぐ相手のない描画先は、子孫ごと描画ツリーから外す。
+func _drop_composition(id: String) -> void:
+	_remove_output(_composition_outputs[id])
+	_remove_output(_compositions[id])
+	_composition_outputs.erase(id)
+	_compositions.erase(id)
+
+
+func _new_surface(resolution: Vector2i) -> SubViewport:
+	var surface := SubViewport.new()
+	surface.disable_3d = true
+	surface.transparent_bg = true
+	surface.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	surface.size = resolution
+	return surface
+
+
+func _new_composition(resolution: Vector2i) -> SubViewport:
+	var surface := _new_surface(resolution)
+	var canvas = get_script().new()
+	canvas._inside_composition = true
+	canvas._textures = _textures
+	canvas._rigs = _rigs
+	canvas._sprite_bank = _sprite_bank
+	canvas.size = resolution
+	surface.add_child(canvas)
+	add_child(surface)
+	return surface
+
+
+func _resize_surface(surface: SubViewport, resolution: Vector2i) -> void:
+	if surface.size != resolution:
+		surface.size = resolution
+		var content: Control = surface.get_child(0)
+		content.size = resolution
+		content.queue_redraw()
+		surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+func _resize_composition_tree(resolution: Vector2i) -> void:
+	if _glow_scene != null:
+		_resize_surface(_glow_scene, resolution)
+		_glow_scene.get_child(0)._resize_composition_tree(resolution)
+	for entry: Dictionary in _portrait_outputs.values():
+		if entry.surface != null:
+			_resize_surface(entry.surface, resolution)
+	if _particle_layer != null:
+		_particle_resolution = resolution
+		for entry: Dictionary in _particle_outputs.values():
+			if entry.surface != null:
+				_resize_surface(entry.surface, resolution)
+	for surface: SubViewport in _compositions.values():
+		_resize_surface(surface, resolution)
+		surface.get_child(0)._resize_composition_tree(resolution)
+
+
+func _on_resize() -> void:
+	if not _inside_composition and _composition_count > 0:
+		_resize_composition_tree(_composition_resolution(_composition_count))
+	_refresh_frame()
+
+
+# 場面を描く順に、画面を読む範囲と字幕も今の時刻にそろえる。
+func _refresh_frame() -> void:
+	queue_redraw()
+	if _composition_layer != null:
+		var view := _stage_view()
+		_composition_layer.position = view.origin
+		_composition_layer.size = FRAME * view.x.x
+		if _glow_scene_output != null:
+			_set_output_layout(_glow_scene_output)
+		for output: TextureRect in _composition_outputs.values():
+			_set_composition_layout(output, output.get_meta(&"placement", Transform2D.IDENTITY))
+		for entry: Dictionary in _portrait_outputs.values():
+			if entry.surface == null:
+				entry.painter.queue_redraw()
+			else:
+				_set_output_layout(entry.layer)
+		for entry: Dictionary in _particle_outputs.values():
+			if entry.surface == null:
+				entry.painter.queue_redraw()
+			else:
+				_set_output_layout(entry.layer)
+		_foreground.queue_redraw()
+	if _captions != null:
+		_captions.queue_redraw()
+		_sync_screen_effects()
+
+
+# 演出座標を余白のある下見と全画面の両方に当てはめる。
+func _stage_view() -> Transform2D:
+	var fitted := minf(size.x / FRAME.x, size.y / FRAME.y)
+	return Transform2D(Vector2.RIGHT * fitted, Vector2.DOWN * fitted, (size - FRAME * fitted) * 0.5)
+
+
+# 先の効果を含む画面を次の効果が読むよう、トラック順にコピーと描画を交互に置く。
+func _make_screen_region(layer: Control, shader: Shader) -> Dictionary:
+	var copy := BackBufferCopy.new()
+	copy.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
+	layer.add_child(copy)
+	var display := ColorRect.new()
+	display.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	display.material = material
+	layer.add_child(display)
+	return {"copy": copy, "display": display, "material": material}
+
+
+func _sync_screen_effects() -> void:
+	if _glow_scene == null:
+		_sync_ripples()
+		_sync_grayscale()
+	_sync_glows()
+
+
+func _sync_ripples() -> void:
+	var frames: Array = _pose.get("distortion_regions", [])
+	if frames.is_empty() and _ripples.is_empty():
+		return
+	var used := 0
+	var view := _stage_view()
+	if view.x.x > 0.0 and not frames.is_empty():
+		var stage := Rect2(Vector2.ZERO, FRAME)
+		var to_pixels := get_viewport().get_final_transform() * get_global_transform_with_canvas()
+		var stage_pixels := to_pixels * Rect2(view.origin, FRAME * view.x.x)
+		if stage_pixels.has_area():
+			for frame: Dictionary in frames:
+				var pose: Dictionary = frame.pose
+				if float(pose.amount) <= 0.0:
+					continue
+				var region: Dictionary = frame.track.region
+				var authored := Rect2(region.x, region.y, region.width, region.height)
+				var inside := stage.intersection(authored)
+				if not inside.has_area():
+					continue
+				if used == _ripples.size():
+					_ripples.append(_make_screen_region(_ripple_layer, Ripple))
+				_update_ripple(_ripples[used], frame, authored, inside, view, to_pixels, stage_pixels)
+				used += 1
+	for i in range(used, _ripples.size()):
+		var item: Dictionary = _ripples[i]
+		item.copy.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
+		item.display.hide()
+
+
+func _update_ripple(item: Dictionary, frame: Dictionary, authored: Rect2, inside: Rect2,
+		view: Transform2D, to_pixels: Transform2D, stage_pixels: Rect2) -> void:
+	var pose: Dictionary = frame.pose
+	var axis := Vector2.RIGHT.rotated(deg_to_rad(float(pose.angle)))
+	var displacement := to_pixels.basis_xform(axis * float(pose.amount) * view.x.x)
+	var box := Rect2(view * inside.position, inside.size * view.x.x)
+	var screen := to_pixels * box
+	# 端の画素を補間できるように、波が届く範囲の少し外まで取る。
+	var margin := displacement.abs() + Vector2.ONE * 2.0
+	var padded := Rect2(screen.position - margin, screen.size + 2.0 * margin).intersection(stage_pixels)
+	var first := padded.position.floor()
+	var copy: BackBufferCopy = item.copy
+	var copy_rect := Rect2(first, padded.end.ceil() - first)
+	if copy.rect != copy_rect:
+		copy.rect = copy_rect
+	copy.copy_mode = BackBufferCopy.COPY_MODE_RECT
+	var display: ColorRect = item.display
+	display.position = box.position
+	display.size = box.size
+	var material: ShaderMaterial = item.material
+	var offset := inside.position - authored.position
+	material.set_shader_parameter("stage_pixels", Vector4(stage_pixels.position.x, stage_pixels.position.y,
+		stage_pixels.size.x, stage_pixels.size.y))
+	material.set_shader_parameter("logical_crop", Vector4(offset.x, offset.y, inside.size.x, inside.size.y))
+	material.set_shader_parameter("region_size", authored.size)
+	material.set_shader_parameter("wave_axis", Vector2(-axis.y, axis.x) / float(pose.wavelength))
+	material.set_shader_parameter("amplitude_pixels", displacement)
+	material.set_shader_parameter("phase", fposmod(float(frame.offset) * float(pose.rate), 1.0))
+	material.set_shader_parameter("feather", pose.feather)
+	display.show()
+
+
+# 白黒まで描かれた画面から、各範囲の光だけを小さい画面に作る。
+func _sync_glows() -> void:
+	var frames: Array = _pose.get("glow_regions", [])
+	var used := 0
+	var view := _stage_view()
+	if _glow_scene != null and view.x.x > 0.0:
+		var stage := Rect2(Vector2.ZERO, FRAME)
+		var to_pixels := get_viewport().get_final_transform() * get_global_transform_with_canvas()
+		for frame: Dictionary in frames:
+			var pose: Dictionary = frame.pose
+			if float(pose.strength) <= 0.0 or float(pose.threshold) >= 100.0:
+				continue
+			var region: Dictionary = frame.track.region
+			var authored := Rect2(region.x, region.y, region.width, region.height)
+			var inside := stage.intersection(authored)
+			if not inside.has_area():
+				continue
+			var box := Rect2(view * inside.position, inside.size * view.x.x)
+			var screen := to_pixels * box
+			if not screen.has_area():
+				continue
+			if used == _glows.size():
+				_glows.append(_make_glow_region())
+			_update_glow(_glows[used], pose, authored, inside, box, screen)
+			used += 1
+	for i in range(used, _glows.size()):
+		var item: Dictionary = _glows[i]
+		if not item.display.visible:
+			continue
+		item.copy.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
+		item.display.hide()
+		item.filter.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		item.filter.size = Vector2i(2, 2)
+		item.passes[0].material.set_shader_parameter("source_image", null)
+		item.signature = []
+
+
+# 小さな画面で明るい色を取り出し、横と縦を別にぼかす。
+func _make_glow_region() -> Dictionary:
+	var item := _make_screen_region(_glow_layer, Glow)
+	var filter := _new_surface(Vector2i(2, 2))
+	# 子の画面から先に描く順序を使い、どの発光も今の場面を読めるようにする。
+	var parent: Node = self if _glows.is_empty() else _glows.back().filter
+	parent.add_child(filter)
+	_glow_scene.reparent(filter)
+	var passes: Array[ColorRect] = []
+	for operation in 3:
+		if operation > 0:
+			var copy := BackBufferCopy.new()
+			copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
+			filter.add_child(copy)
+		var panel := ColorRect.new()
+		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var material := ShaderMaterial.new()
+		material.shader = Glow
+		material.set_shader_parameter("operation", operation)
+		panel.material = material
+		filter.add_child(panel)
+		passes.append(panel)
+	item["filter"] = filter
+	item["passes"] = passes
+	item["signature"] = []
+	item.material.set_shader_parameter("glow_image", filter.get_texture())
+	return item
+
+
+func _update_glow(item: Dictionary, pose: Dictionary, authored: Rect2, inside: Rect2,
+		box: Rect2, screen: Rect2) -> void:
+	var copy: BackBufferCopy = item.copy
+	var first := screen.position.floor()
+	var rect := Rect2(first, screen.end.ceil() - first)
+	if copy.rect != rect:
+		copy.rect = rect
+	copy.copy_mode = BackBufferCopy.COPY_MODE_RECT
+	var display: ColorRect = item.display
+	display.position = box.position
+	display.size = box.size
+	var material: ShaderMaterial = item.material
+	var offset := inside.position - authored.position
+	material.set_shader_parameter("logical_crop", Vector4(offset.x, offset.y, inside.size.x, inside.size.y))
+	material.set_shader_parameter("region_size", authored.size)
+	material.set_shader_parameter("strength", float(pose.strength) * 0.01)
+	material.set_shader_parameter("feather", pose.feather)
+	var signature := [inside, pose.radius, pose.threshold, _glow_scene, _glow_scene.size]
+	if item.signature != signature:
+		item.signature = signature
+		_filter_glow(item, pose, inside)
+	display.show()
+
+
+func _filter_glow(item: Dictionary, pose: Dictionary, inside: Rect2) -> void:
+	var radius := float(pose.radius)
+	var reduction := 1 if radius <= 4.0 else (2 if radius <= 24.0 else 4)
+	var source_uv := Rect2(inside.position / FRAME, inside.size / FRAME)
+	var full_size := source_uv.size * Vector2(_glow_scene.size)
+	var filtered_size := Vector2i((full_size / float(reduction)).ceil()).max(Vector2i(2, 2))
+	var surface: SubViewport = item.filter
+	surface.size = filtered_size
+	for panel: ColorRect in item.passes:
+		panel.size = filtered_size
+	var prefilter: ShaderMaterial = item.passes[0].material
+	prefilter.set_shader_parameter("source_image", _glow_scene.get_texture())
+	prefilter.set_shader_parameter("source_rect", Vector4(source_uv.position.x, source_uv.position.y, source_uv.size.x, source_uv.size.y))
+	prefilter.set_shader_parameter("source_step", source_uv.size / Vector2(filtered_size))
+	prefilter.set_shader_parameter("samples_per_axis", reduction)
+	prefilter.set_shader_parameter("threshold", float(pose.threshold) * 0.01)
+	var horizontal: ShaderMaterial = item.passes[1].material
+	var vertical: ShaderMaterial = item.passes[2].material
+	horizontal.set_shader_parameter("blur_radius", radius * float(filtered_size.x) / inside.size.x)
+	vertical.set_shader_parameter("blur_radius", radius * float(filtered_size.y) / inside.size.y)
+	surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+# 描く範囲の少し外までコピーし、端のピクセルもコピーされた色を読む。
+func _sync_grayscale() -> void:
+	var frames: Array = _pose.get("grayscale_regions", [])
+	if frames.is_empty() or float(frames[0].pose.strength) <= 0.0 or size.x <= 0.0 or size.y <= 0.0:
+		if _grayscale_rect.visible:
+			_grayscale_buffer.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
+			_grayscale_rect.hide()
+		return
+	var frame: Dictionary = frames[0]
+	var region: Dictionary = frame.track.region
+	var stage_box := Rect2(Vector2.ZERO, FRAME)
+	var inside := stage_box.intersection(Rect2(region.x, region.y, region.width, region.height))
+	var view := _stage_view()
+	var rect := Rect2(view * inside.position, inside.size * view.x.x)
+	# Godot 4.7 の描画側は、コピー範囲をビューポートの描画ピクセルで受け取る。
+	var to_pixels := get_viewport().get_final_transform() * get_global_transform_with_canvas()
+	var copied := (to_pixels * rect).grow(2.0)
+	if _grayscale_buffer.rect != copied:
+		_grayscale_buffer.rect = copied
+	if _grayscale_buffer.copy_mode != BackBufferCopy.COPY_MODE_RECT:
+		_grayscale_buffer.copy_mode = BackBufferCopy.COPY_MODE_RECT
+	_grayscale_rect.position = rect.position
+	_grayscale_rect.size = rect.size
+	_grayscale_material.set_shader_parameter("strength", clampf(float(frame.pose.strength) * 0.01, 0.0, 1.0))
+	_grayscale_rect.show()
+
+
+func _texture(path: String) -> Texture2D:
+	if not _textures.has(path):
+		_textures[path] = Rig.read_image("res://data/strategy/scenario.json", path)
+	return _textures[path]
+
+
+func _rig(path: String) -> Dictionary:
+	if not _rigs.has(path):
+		_rigs[path] = Rig.load_file(Rig.image_path("res://data/strategy/scenario.json", path))
+	return _rigs[path]
+
+
+# 作者が経路を操作する間だけ、世界を固定した倍率と位置で描く。
+func set_camera_overview(view: Variant) -> void:
+	if _camera_overview == view:
+		return
+	_camera_overview = view
+	for entry: Dictionary in _portrait_outputs.values():
+		if entry.surface != null:
+			entry.painter.queue_redraw()
+			entry.surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if _glow_scene != null:
+		var painter = _glow_scene.get_child(0)
+		painter.set_camera_overview(view)
+		_glow_scene.render_target_update_mode = SubViewport.UPDATE_ONCE
+		for item: Dictionary in _glows:
+			if item.display.visible:
+				item.filter.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_refresh_frame()
+
+
+# 現在絵がある背景の矩形を、画角に余白が入るかの判定に使う。
+func camera_background_bounds() -> Array[Rect2]:
+	var result: Array[Rect2] = []
+	for frame: Dictionary in _pose.get("backgrounds", []):
+		var pose: Dictionary = frame.pose
+		if float(pose.opacity) > 0.0 and float(pose.scale) > 0.0 and _texture(frame.source) != null:
+			result.append(Rect2(Vector2(pose.x, pose.y), FRAME * float(pose.scale)))
+	return result
+
+
+# カメラは自分の画面にある絵と粒子にだけ掛ける。
+func _camera_pose() -> Transform2D:
+	if _camera_overview != null:
+		return _camera_overview
+	var camera: Dictionary = _pose.camera
+	var zoom := clampf(float(camera.zoom), Cuts.CAMERA_ZOOM_MIN, Cuts.CAMERA_ZOOM_MAX)
+	var origin := MID - Vector2(camera.x, camera.y) * zoom
+	if _pose.has(Cuts.CAMERA_SHAKE):
+		origin += Vector2(_pose[Cuts.CAMERA_SHAKE])
+	return Transform2D(Vector2.RIGHT * zoom, Vector2.DOWN * zoom, origin)
+
+
+func _draw() -> void:
+	if not _inside_composition or _opaque_glow_source:
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#10171f"))
+	if _pose.is_empty() or _glow_scene != null:
+		return
+	var view := _stage_view()
+	var camera_pose := _camera_pose()
+	var world := view * camera_pose
+	for frame: Dictionary in _pose.backgrounds:
+		var image := _texture(frame.source)
+		if image == null:
+			continue
+		var p: Dictionary = frame.pose
+		draw_set_transform_matrix(world)
+		draw_texture_rect(image, Rect2(Vector2(p.x, p.y), FRAME * maxf(0, p.scale)),
+			false, Color(1, 1, 1, clampf(p.opacity, 0, 1)))
+	# マスクが無い場面は、従来通り一つの描画命令列にまとめる。
+	if not _uses_portrait_outputs:
+		for frame: Dictionary in _pose.portraits:
+			if frame.get("mask", {}).is_empty():
+				_draw_portrait(frame, view, camera_pose, self)
+
+func _draw_foreground() -> void:
+	if _pose.is_empty():
+		return
+	var view := _stage_view()
+	var stage := Rect2(view.origin, FRAME * view.x.x)
+	if _particle_layer == null and not _pose.particles.is_empty():
+		var world := view * _camera_pose()
+		for frame: Dictionary in _pose.particles:
+			_draw_particles(_foreground, frame, world, stage)
+	for frame: Dictionary in _pose.effects:
+		var color: Color = frame.pose.color
+		color.a *= clampf(frame.pose.opacity, 0, 1)
+		_foreground.draw_rect(stage, color)
+
+
+# 通常帯の連続部分をまとめ、加算帯だけ直前の画面と重ねる。
+func _sync_particle_outputs(frames: Array, resolution: Vector2i) -> void:
+	if frames.is_empty():
+		if _particle_layer != null:
+			for id: String in _particle_outputs.keys():
+				_drop_particle_output(id)
+			_remove_output(_particle_layer)
+			_particle_layer = null
+		return
+	if _particle_layer == null:
+		_particle_layer = Control.new()
+		_particle_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_particle_layer.show_behind_parent = true
+		_foreground.add_child(_particle_layer)
+	_particle_resolution = resolution
+	var groups: Array[Dictionary] = []
+	for frame: Dictionary in frames:
+		var additive: bool = frame.get("blend", "normal") == "add"
+		if additive or groups.is_empty() or groups.back().additive:
+			groups.append({"id": frame.id, "additive": additive, "frames": []})
+		groups.back().frames.append(frame)
+	var active := {}
+	for i in groups.size():
+		var group: Dictionary = groups[i]
+		var id: String = group.id
+		active[id] = true
+		if _particle_outputs.has(id) and (_particle_outputs[id].surface != null) != group.additive:
+			_drop_particle_output(id)
+		if not _particle_outputs.has(id):
+			_particle_outputs[id] = _new_particle_output(id, group.additive, resolution)
+		var entry: Dictionary = _particle_outputs[id]
+		entry.frames = group.frames
+		_order_layer(entry.layer, i)
+		entry.painter.queue_redraw()
+		var surface: SubViewport = entry.surface
+		if surface != null:
+			_resize_surface(surface, resolution)
+			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+	for id: String in _particle_outputs.keys():
+		if not active.has(id):
+			_drop_particle_output(id)
+
+
+# 加算帯を一枚の透過面に描いてから、立ち絵と同じ計算で重ねる。
+func _new_particle_output(id: String, additive: bool, resolution: Vector2i) -> Dictionary:
+	var painter := Control.new()
+	painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	painter.texture_filter = texture_filter
+	painter.draw.connect(_draw_particle_output.bind(id, painter))
+	if not additive:
+		_particle_layer.add_child(painter)
+		return {"layer": painter, "painter": painter, "surface": null}
+	var surface := _new_surface(resolution)
+	painter.size = resolution
+	surface.add_child(painter)
+	add_child(surface)
+	var layer := _new_output(surface, _particle_layer)
+	_apply_output(layer, {}, 1.0, "add")
+	return {"layer": layer, "painter": painter, "surface": surface}
+
+
+func _drop_particle_output(id: String) -> void:
+	var entry: Dictionary = _particle_outputs[id]
+	_particle_outputs.erase(id)
+	_remove_output(entry.layer)
+	if entry.surface != null:
+		_remove_output(entry.surface)
+
+
+# 表示の描画先が変わっても、同じカメラと粒子の位置・見た目を使う。
+func _draw_particle_output(id: String, painter: Control) -> void:
+	var entry: Dictionary = _particle_outputs.get(id, {})
+	if not entry.has("frames"):
+		return
+	var view := _stage_view()
+	var stage := Rect2(view.origin, FRAME * view.x.x)
+	var surface: SubViewport = entry.surface
+	if surface != null:
+		var scale_xy := Vector2(surface.size) / FRAME
+		view = Transform2D(Vector2.RIGHT * scale_xy.x, Vector2.DOWN * scale_xy.y, Vector2.ZERO)
+		stage = Rect2(Vector2.ZERO, Vector2(surface.size))
+	var world := view * _camera_pose()
+	for frame: Dictionary in entry.frames:
+		_draw_particles(painter, frame, world, stage)
+
+
+# 柔らかい縁のテクスチャを、最初に粒が見える時だけ作る。
+static func _make_particle_texture() -> GradientTexture2D:
+	var gradient := Gradient.new()
+	gradient.offsets = PackedFloat32Array([0.0, 0.32, 1.0])
+	gradient.colors = PackedColorArray([Color.WHITE, Color(1, 1, 1, 0.65), Color(1, 1, 1, 0)])
+	var texture := GradientTexture2D.new()
+	texture.width = 32
+	texture.height = 32
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(1.0, 0.5)
+	texture.gradient = gradient
+	return texture
+
+
+# 入れ子の描画もアトラスを共有する。現在の帯で使う絵は再生中に捨てない。
+class ParticleSpriteBank extends RefCounted:
+	const MAX_PIXELS := 8 * 1024 * 1024
+	const MAX_ENTRIES := 24
+	var _entries := {}
+	var _pixels := 0
+
+	func fetch(sprite: Dictionary, key: Array) -> Dictionary:
+		if _entries.has(key):
+			var cached: Dictionary = _entries[key]
+			_entries.erase(key)
+			_entries[key] = cached
+			return cached
+		var loaded := Cuts.ParticleSprites.read(sprite)
+		var textures: Array[Texture2D] = []
+		var frame_size := Vector2i.ZERO
+		if loaded.problem.is_empty():
+			var image: Image = loaded.image
+			frame_size = Cuts.ParticleSprites.frame_rect(sprite, image.get_size(), 0).size
+			for index in int(sprite.frames):
+				var region := Cuts.ParticleSprites.frame_rect(sprite, image.get_size(), index)
+				# 隣のコマが混ざらないように切り出し、透明の縁を線形補間に合わせる。
+				var frame := image.get_region(region)
+				frame.fix_alpha_edges()
+				textures.append(ImageTexture.create_from_image(frame))
+		else:
+			push_warning(String(loaded.problem))
+		var pixels := frame_size.x * frame_size.y * textures.size()
+		while not _entries.is_empty() and (_entries.size() >= MAX_ENTRIES or _pixels + pixels > MAX_PIXELS):
+			var oldest: Array = _entries.keys()[0]
+			_pixels -= int(_entries[oldest].pixels)
+			_entries.erase(oldest)
+		var art := {"textures": textures, "size": frame_size, "pixels": pixels}
+		_entries[key] = art
+		_pixels += pixels
+		return art
+
+	func clear() -> void:
+		_entries.clear()
+		_pixels = 0
+
+
+# 秒ごとのサンプルからは、同じ帯と画像を参照するだけで復号しない。
+func _sync_particle_sprites(frames: Array) -> bool:
+	var records := {}
+	var changed := false
+	for frame: Dictionary in frames:
+		var raw: Variant = frame.track.emitter.get("sprite")
+		if not raw is Dictionary:
+			continue
+		var record: Dictionary = _sprite_tracks.get(frame.id, {})
+		var pivot: Array = raw.get("pivot", []) if raw.get("pivot", []) is Array else []
+		var look := [raw.get("fps"), pivot.duplicate(), frame.track.emitter.get("sprite_tint", false)]
+		if record.is_empty() or not is_same(raw, record.sprite):
+			var art := {}
+			if Cuts.ParticleSprites.validate(raw).is_empty():
+				art = _sprite_bank.fetch(raw, Cuts.ParticleSprites.image_key(raw))
+			record = {"sprite": raw, "art": art, "look": look}
+			changed = true
+		elif record.look != look:
+			record.look = look
+			changed = true
+		records[frame.id] = record
+	changed = changed or records.size() != _sprite_tracks.size()
+	_sprite_tracks = records
+	return changed
+
+
+# 描画は演出の枠で切り、黒い余白には出さない。
+func _draw_particles(painter: CanvasItem, frame: Dictionary, world: Transform2D, stage: Rect2) -> void:
+	var emitter: Dictionary = frame.track.emitter
+	if emitter.has("sprite"):
+		var art: Dictionary = _sprite_tracks.get(frame.id, {}).get("art", {})
+		if not art.is_empty() and not art.textures.is_empty():
+			_draw_lifetime_particles(painter, frame, world, stage, emitter, art)
+		return
+	if not emitter.get("lifetime_curves", {}).is_empty() or float(emitter.get("aspect", 1.0)) < 1.0:
+		_draw_lifetime_particles(painter, frame, world, stage, emitter)
+		return
+	var tint: Color = frame.pose.color
+	var alpha := tint.a
+	var diameter := float(frame.pose.size) * world.x.x
+	if alpha <= 0.0 or diameter <= 0.0:
+		return
+	var dimensions := Vector2.ONE * diameter
+	var source_scale := _particle_texture.get_width() / diameter
+	var cache: Cuts.ParticleBirths = _particle_births.get(frame.id)
+	for particle: Vector3 in Cuts.particle_points(frame, cache):
+		if particle.z <= 0.0:
+			continue
+		var center := world * Vector2(particle.x, particle.y)
+		var area := Rect2(center - dimensions * 0.5, dimensions)
+		var clipped := stage.intersection(area)
+		if not clipped.has_area():
+			continue
+		tint.a = alpha * particle.z
+		if clipped == area:
+			painter.draw_texture_rect(_particle_texture, area, false, tint)
+		else:
+			var source := Rect2((clipped.position - area.position) * source_scale, clipped.size * source_scale)
+			painter.draw_texture_rect_region(_particle_texture, clipped, source, tint)
+
+
+# 形を設定した帯だけは、出生時刻ごとに見た目を変えて描く。
+func _draw_lifetime_particles(painter: CanvasItem, frame: Dictionary, world: Transform2D, stage: Rect2, emitter: Dictionary,
+		art := {}) -> void:
+	var color: Color = frame.pose.color
+	color.a *= clampf(float(frame.pose.opacity), 0.0, 1.0)
+	var diameter := float(frame.pose.size) * world.x.x
+	if color.a <= 0.0 or diameter <= 0.0:
+		return
+	var cache: Cuts.ParticleBirths = _particle_births.get(frame.id)
+	var ages: Array[float] = []
+	var points := Cuts.particle_points(frame, cache, ages)
+	for index in points.size():
+		var age := ages[index]
+		var look := Cuts.particle_lifetime_look(emitter, age)
+		var tint := color * Cuts.particle_lifetime_tint(emitter, age)
+		tint.a *= look.y
+		if tint.a <= 0.0 or look.x <= 0.0:
+			continue
+		var point := points[index]
+		var center := world * Vector2(point.x, point.y)
+		var dimensions := Vector2(1.0, look.w) * (diameter * look.x)
+		if art.is_empty():
+			paint_lifetime_particle(painter, _particle_texture, center, dimensions, look.z, tint, stage)
+		else:
+			paint_sprite_particle(painter, art, emitter, age, center, dimensions, look.z, tint, stage)
+
+
+# 大きさは横を基準にし、縦は原画の比率と設定した縦横比を掛ける。
+static func paint_sprite_particle(node: CanvasItem, art: Dictionary, emitter: Dictionary, age: float,
+		anchor: Vector2, dimensions: Vector2, degrees: float, tint: Color, bounds: Rect2) -> void:
+	var sprite: Dictionary = emitter.sprite
+	var size: Vector2i = art.size
+	var dimension := dimensions * Vector2(1.0, float(size.y) / size.x)
+	var pivot := Vector2(float(sprite.pivot[0]), float(sprite.pivot[1]))
+	var look := tint if emitter.get("sprite_tint", false) else Color(1.0, 1.0, 1.0, tint.a)
+	var age_seconds := age * float(emitter.lifetime)
+	var texture: Texture2D = art.textures[Cuts.ParticleSprites.frame_at(sprite, age_seconds)]
+	paint_lifetime_particle(node, texture, anchor, dimension, degrees, look, bounds, pivot)
+
+
+# 回転した四隅を舞台の縁で切り、切った点のテクスチャ座標を求める。
+static func paint_lifetime_particle(node: CanvasItem, texture: Texture2D, center: Vector2,
+		dimensions: Vector2, degrees: float, tint: Color, bounds: Rect2,
+		pivot := Vector2(0.5, 0.5)) -> void:
+	var offset := dimensions * pivot
+	var opposite := dimensions - offset
+	if is_zero_approx(fmod(degrees, 360.0)):
+		var area := Rect2(center - offset, dimensions)
+		var clipped := bounds.intersection(area)
+		if clipped == area:
+			node.draw_texture_rect(texture, area, false, tint)
+		elif clipped.has_area():
+			var scale := texture.get_size() / dimensions
+			node.draw_texture_rect_region(texture, clipped,
+				Rect2((clipped.position - area.position) * scale, clipped.size * scale), tint)
+		return
+	var pose := Transform2D(deg_to_rad(degrees), center)
+	var polygon := PackedVector2Array([
+		pose * -offset, pose * Vector2(opposite.x, -offset.y), pose * opposite, pose * Vector2(-offset.x, opposite.y)])
+	if bounds.has_point(polygon[0]) and bounds.has_point(polygon[1]) \
+			and bounds.has_point(polygon[2]) and bounds.has_point(polygon[3]):
+		node.draw_colored_polygon(polygon, tint,
+			PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN]), texture)
+		return
+	var border := PackedVector2Array([bounds.position, Vector2(bounds.end.x, bounds.position.y),
+		bounds.end, Vector2(bounds.position.x, bounds.end.y)])
+	var inverse := pose.affine_inverse()
+	for visible: PackedVector2Array in Geometry2D.intersect_polygons(polygon, border):
+		var uv := PackedVector2Array()
+		for point: Vector2 in visible:
+			uv.append((inverse * point + offset) / dimensions)
+		node.draw_colored_polygon(visible, tint, uv, texture)
+
+
+# 字幕は白黒の処理より後に描き、ゲームと編集のどちらでも上に出す。
+func _draw_captions() -> void:
+	if _pose.is_empty() or _pose.captions.is_empty():
+		return
+	# 戦略・戦闘・入れ子で同じ字幕書体を使う。
+	if _caption_font == null:
+		_caption_font = SystemFont.new()
+		_caption_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
+	_captions.draw_set_transform_matrix(_stage_view())
+	for frame: Dictionary in _pose.captions:
+		var p: Dictionary = frame.pose
+		var layout := _caption_layout(frame.id, p.text, roundi(p.line_width))
+		var limit: int = frame.visible_characters
+		var end := String(p.text).length()
+		if limit >= 0:
+			if layout.boundaries == null:
+				layout.boundaries = TextServerManager.get_primary_interface().string_get_character_breaks(p.text, "ja")
+			var boundaries: PackedInt32Array = layout.boundaries
+			if boundaries.is_empty():
+				end = mini(limit, end)
+			elif limit < boundaries.size():
+				end = 0 if limit == 0 else boundaries[limit - 1]
+		var ink: Color = p.color
+		var edge: Color = p.outline_color
+		var alpha := clampf(p.opacity, 0.0, 1.0)
+		ink.a *= alpha
+		edge.a *= alpha
+		var thickness := roundi(p.outline_size)
+		if not String(p.speaker).is_empty():
+			if layout.speaker != p.speaker:
+				layout.speaker = p.speaker
+				layout.speaker_width = _caption_line_width(p.speaker, CAPTION_SPEAKER_SIZE)
+			var name_pos := Vector2(p.x - float(layout.speaker_width) * 0.5, p.y - 55.0)
+			_draw_caption_line(p.speaker, name_pos, CAPTION_SPEAKER_SIZE, thickness, ink, edge)
+		for i in layout.lines.size():
+			var line: Dictionary = layout.lines[i]
+			if end <= int(line.start):
+				break
+			var visible := String(p.text).substr(int(line.start), mini(int(line.end), end) - int(line.start))
+			var pos := Vector2(p.x - float(line.width) * 0.5, p.y + i * CAPTION_LINE_SPACING)
+			_draw_caption_line(visible, pos, CAPTION_FONT_SIZE, thickness, ink, edge)
+
+
+# 本文が出そろったときの行位置を先に決め、途中まで表示しても文字が動かないようにする。
+func _caption_layout(id: String, body: String, width: int) -> Dictionary:
+	var cached: Dictionary = _caption_layouts.get(id, {})
+	if cached.get("body") == body and cached.get("width") == width:
+		return cached
+	var lines: Array[Dictionary] = []
+	var start := 0
+	for paragraph: String in body.split("\n"):
+		if width == 0 or paragraph.is_empty():
+			lines.append({"start": start, "end": start + paragraph.length(), "width": _caption_line_width(paragraph, CAPTION_FONT_SIZE)})
+		else:
+			var shaped := TextParagraph.new()
+			shaped.width = maxf(width, CAPTION_FONT_SIZE)
+			shaped.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+			shaped.add_string(paragraph, _caption_font, CAPTION_FONT_SIZE, "ja")
+			for i in shaped.get_line_count():
+				var range_at := shaped.get_line_range(i)
+				lines.append({"start": start + range_at.x, "end": start + range_at.y, "width": shaped.get_line_width(i)})
+		start += paragraph.length() + 1
+	var boundaries: Variant = cached.get("boundaries") if cached.get("body") == body else null
+	var result := {"body": body, "width": width, "lines": lines, "boundaries": boundaries, "speaker": "", "speaker_width": 0.0}
+	_caption_layouts[id] = result
+	return result
+
+
+func _caption_line_width(line: String, size_px: int) -> float:
+	return _caption_font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x
+
+
+func _draw_caption_line(line: String, pos: Vector2, size_px: int, thickness: int, ink: Color, edge: Color) -> void:
+	if thickness > 0 and edge.a > 0.0:
+		_captions.draw_string_outline(_caption_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, thickness, edge)
+	_captions.draw_string(_caption_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, ink)
+
+
+# 表情は動きの文書の見本から選ぶ。
+func expression_options(source: String) -> Dictionary:
+	return _variant_options(source, "expressions", "基本")
+
+
+# 口の指定を解除すると元の表情へ戻る。
+func mouth_options(source: String) -> Dictionary:
+	return _variant_options(source, "mouths", "基本／解除")
+
+
+# 台本の選択欄と再生で同じ動きの文書を参照する。
+func _variant_options(source: String, field: String, default_label: String) -> Dictionary:
+	var options := {"": default_label}
+	if source.ends_with(".json"):
+		for id: String in _rig(source).get(field, {}):
+			options[id] = id
+	return options
+
+# 枠は画面に固定する。立ち絵とカメラの動きは枠の中の絵にだけかける。
+func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, painter: CanvasItem) -> void:
+	var p: Dictionary = frame.pose
+	var pose_transform := camera * Transform2D(deg_to_rad(p.rotation), Vector2.ONE * p.scale, 0, Vector2(p.x, p.y))
+	var light := 1.0 - clampf(float(p.silhouette) / 100.0, 0.0, 1.0)
+	# RGBだけを暗くする。絵の透明さや穴は描画元のまま残す。
+	var ink := Color(light, light, light, clampf(p.opacity, 0, 1))
+	var fitted_pose := view * pose_transform
+	var settings: Dictionary = frame.get("portrait_frame", {})
+	var has_frame: bool = settings.get("mode", "none") != "none"
+	var limits := Rect2()
+	if has_frame:
+		limits = _draw_portrait_frame(settings, view, ink.a, painter)
+	if not frame.source.ends_with(".json"):
+		var image := _texture(frame.source)
+		if image == null:
+			return
+		var pivot := image.get_size() * Vector2(0.5, 1)
+		if has_frame:
+			var art := RigArt.part_geometry({"transform": pose_transform, "pivot": pivot}, image.get_size())
+			_draw_clipped_image(image, art, limits, ink, painter)
+		else:
+			painter.draw_set_transform_matrix(fitted_pose)
+			painter.draw_texture(image, -pivot, ink)
+		return
+	var rig := _rig(frame.source)
+	if rig.is_empty():
+		return
+	var callback := Rig.sample(rig, p.clip, p.get("clip_offset", frame.offset), p.facing, null, p.expression, p.mouth)
+	var rig_path := Rig.image_path(SOURCE_BASE, frame.source)
+	for part: Dictionary in callback.parts:
+		var image := _texture(Rig.image_path(rig_path, part.image))
+		if image == null and part.has("mouth_fallback") and not part.mouth_fallback.is_empty():
+			image = _texture(Rig.image_path(rig_path, part.mouth_fallback))
+			# 口の代わりに描く PNG と、その画像の支点を一緒に戻す。
+			part.pivot = part.mouth_fallback_pivot
+		if image == null:
+			continue
+		if has_frame:
+			var art := RigArt.part_geometry(part, image.get_size())
+			var points: PackedVector2Array = art.points
+			for i in points.size():
+				points[i] = pose_transform * points[i]
+			art.points = points
+			_draw_clipped_image(image, art, limits, ink, painter)
+		else:
+			RigArt.draw_part(painter, part, image, fitted_pose, ink)
+
+
+# 枠を絵より先に描くので、上にはみ出す絵は枠の上辺にも重なる。
+func _draw_portrait_frame(settings: Dictionary, view: Transform2D, opacity: float, painter: CanvasItem) -> Rect2:
+	var stage := Rect2(Vector2.ZERO, FRAME)
+	var box := stage.intersection(Rect2(settings.x, settings.y, settings.width, settings.height))
+	painter.draw_set_transform_matrix(view)
+	painter.draw_rect(box, Color(0.83, 0.88, 0.92, opacity * 0.85), false, 4.0)
+	if settings.mode == "open_top":
+		box.size.y += box.position.y
+		box.position.y = 0
+	return box
+
+
+# 元の三角形を個別に切り、切り口まで画像内の位置を補間して絵を歪めない。
+func _draw_clipped_image(image: Texture2D, art: Dictionary, limits: Rect2, tint: Color, painter: CanvasItem) -> void:
+	var original_points: PackedVector2Array = art.points
+	var original_uvs: PackedVector2Array = art.uvs
+	var original_indices: PackedInt32Array = art.indices
+	var bounds := Rect2(original_points[0], Vector2.ZERO)
+	for point in original_points:
+		bounds = bounds.expand(point)
+	if not limits.intersects(bounds):
+		return
+	var points := PackedVector2Array()
+	var uvs := PackedVector2Array()
+	var colors := PackedColorArray()
+	var indices := PackedInt32Array()
+	if limits.encloses(bounds):
+		points = original_points
+		uvs = original_uvs
+		colors.resize(points.size())
+		colors.fill(tint)
+		indices = original_indices
+	else:
+		for i in range(0, original_indices.size(), 3):
+			var triangle: Array[Vector4] = []
+			for index in range(i, i + 3):
+				var vertex := original_indices[index]
+				var point := original_points[vertex]
+				var uv := original_uvs[vertex]
+				triangle.append(Vector4(point.x, point.y, uv.x, uv.y))
+			triangle = _clip_edge(triangle, 0, limits.position.x, true)
+			triangle = _clip_edge(triangle, 0, limits.end.x, false)
+			triangle = _clip_edge(triangle, 1, limits.position.y, true)
+			triangle = _clip_edge(triangle, 1, limits.end.y, false)
+			if triangle.size() < 3:
+				continue
+			var first := points.size()
+			for point in triangle:
+				points.append(Vector2(point.x, point.y))
+				uvs.append(Vector2(point.z, point.w))
+				colors.append(tint)
+			for offset in range(1, triangle.size() - 1):
+				indices.append(first)
+				indices.append(first + offset)
+				indices.append(first + offset + 1)
+	if not indices.is_empty():
+		RenderingServer.canvas_item_add_triangle_array(painter.get_canvas_item(), indices, points, colors, uvs,
+			PackedInt32Array(), PackedFloat32Array(), image.get_rid())
+
+
+# 凸多角形を軸に沿った一辺で切る。xyは画面の点、zwは元の画像の位置。
+func _clip_edge(polygon: Array[Vector4], axis: int, edge: float, keep_after: bool) -> Array[Vector4]:
+	if polygon.is_empty():
+		return polygon
+	var result: Array[Vector4] = []
+	var previous: Vector4 = polygon.back()
+	var was_inside: bool = previous[axis] >= edge if keep_after else previous[axis] <= edge
+	for point in polygon:
+		var inside: bool = point[axis] >= edge if keep_after else point[axis] <= edge
+		if inside != was_inside:
+			var weight: float = (edge - previous[axis]) / (point[axis] - previous[axis])
+			result.append(previous.lerp(point, weight))
+		if inside:
+			result.append(point)
+		previous = point
+		was_inside = inside
+	return result
+
+
+static func load_audio(path: String) -> AudioStream:
+	if path.is_empty():
+		return null
+	if ResourceLoader.exists(path, "AudioStream"):
+		return ResourceLoader.load(path, "AudioStream") as AudioStream
+	if not FileAccess.file_exists(path):
+		return null
+	match path.get_extension().to_lower():
+		"wav": return AudioStreamWAV.load_from_file(path)
+		"ogg": return AudioStreamOggVorbis.load_from_file(path)
+		"mp3": return AudioStreamMP3.load_from_file(path)
+	return null
+
+
+# 同じ素材時刻が続く分割の境目は、再生中の音声プレーヤーを使い続ける。
+func _sync_audio(frames: Array, at: float, rewind := false) -> void:
+	var mix: Dictionary = shot.get("audio_mix", {})
+	var duck := float(mix.get("duck_music", 100.0)) / 100.0
+	var attenuate_music := duck < 1.0 and float(mix.get("voice", 100.0)) > 0.0 and _voice_audible(frames)
+	var active := {}
+	for frame: Dictionary in frames:
+		var stream := _audio_frame_stream(frame)
+		if stream == null:
+			continue
+		var offset: float = frame.offset
+		var origin := offset - at
+		var source_jumped := absf(float(_audio_origins.get(frame.id, origin)) - origin) > 0.000001
+		active[frame.id] = origin
+		var player: AudioStreamPlayer
+		if _playing.has(frame.id):
+			player = _playing[frame.id]
+		else:
+			player = AudioStreamPlayer.new()
+			add_child(player)
+			_playing[frame.id] = player
+		_sync_audio_pan(frame, player)
+		if player.stream != stream:
+			player.stream = stream
+		var group: String = frame.get("track", {}).get("audio_group", "")
+		var gain := float(frame.pose.volume) * (float(mix.get(group, 100.0)) / 100.0)
+		if group == "music" and attenuate_music:
+			gain *= duck
+		player.volume_db = linear_to_db(maxf(0.0001, gain))
+		if rewind or source_jumped or not player.playing or absf(player.get_playback_position() - offset) > 0.25:
+			player.play(offset)
+	for id in _playing.keys():
+		if not active.has(id):
+			_stop_audio(id)
+	_audio_origins = active
+
+
+# 定位を使う帯だけを一時バスに送り、既存の音量・出力先を使う。
+func _sync_audio_pan(frame: Dictionary, player: AudioStreamPlayer) -> void:
+	var amount := float(frame.pose.pan) / Cuts.AUDIO_PAN_LIMIT
+	var effect: AudioEffectPanner = _audio_panners.get(frame.id)
+	if effect != null:
+		if not is_equal_approx(effect.pan, amount):
+			# パナーは同じ値を別のスレッドのミックスで直接読む。
+			AudioServer.lock()
+			effect.pan = amount
+			AudioServer.unlock()
+		return
+	if amount == 0.0 and frame.track.get("keys", {}).get("pan", []).is_empty():
+		return
+	var bus := "CutscenePan_%d" % player.get_instance_id()
+	while AudioServer.get_bus_index(bus) >= 0:
+		bus += "_"
+	var send := player.bus
+	var index := AudioServer.bus_count
+	# Godot 4.7.2では追加と送り先の更新が、内部でミックスを止めない。
+	AudioServer.lock()
+	AudioServer.add_bus()
+	var added := AudioServer.bus_count > index
+	if added:
+		AudioServer.set_bus_send(index, send)
+	AudioServer.unlock()
+	if not added:
+		return
+	# 改名・効果の登録・削除は Godot がロックを取る。
+	AudioServer.set_bus_name(index, bus)
+	effect = AudioEffectPanner.new()
+	effect.pan = amount
+	AudioServer.add_bus_effect(index, effect)
+	_audio_panners[frame.id] = effect
+	player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
+	player.bus = bus
+
+
+# 保持していたプレーヤーと、そのプレーヤーだけの定位バスを解放する。
+func _stop_audio(id: Variant) -> void:
+	var player: AudioStreamPlayer = _playing[id]
+	player.stop()
+	if _audio_panners.erase(id):
+		var index := AudioServer.get_bus_index(player.bus)
+		if index > 0:
+			AudioServer.remove_bus(index)
+	player.queue_free()
+	_playing.erase(id)
+
+
+# ファイルが欠けたり素材の終わりを過ぎたりした台詞は、音楽の音量を変えない。
+func _audio_frame_stream(frame: Dictionary) -> AudioStream:
+	var path := Rig.image_path(SOURCE_BASE, frame.source)
+	if not _sounds.has(path):
+		_sounds[path] = load_audio(path)
+	var stream: AudioStream = _sounds[path]
+	if stream == null:
+		return null
+	var length := stream.get_length()
+	return null if length > 0.0 and float(frame.offset) >= length else stream
+
+
+# 下見の消音・単独試聴を通過した親子すべての音から、鳴っている台詞を調べる。
+func _voice_audible(frames: Array) -> bool:
+	for frame: Dictionary in frames:
+		if frame.get("track", {}).get("audio_group") == "voice" and float(frame.pose.volume) > 0.0 \
+				and _audio_frame_stream(frame) != null:
+			return true
+	return false

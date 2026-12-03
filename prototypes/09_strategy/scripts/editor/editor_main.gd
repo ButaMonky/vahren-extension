@@ -48,6 +48,7 @@ const TOOLS := [
 	preload("res://scripts/editor/tool_assets.gd"),
 	preload("res://scripts/editor/tool_terrain_maker.gd"),
 	preload("res://scripts/editor/tool_object_maker.gd"),
+	preload("res://scripts/editor/tool_motion_maker.gd"),
 ]
 const TEAM_COLORS := [Color("#5b9bff"), Color("#ff6a5e")]
 const ZOOMS := [1, 2, 3, 4]
@@ -132,6 +133,7 @@ var _top_bar: HBoxContainer
 var terrain_maker
 var object_library_root := "res://library"   # 物を作るの保存先（試験では一時フォルダ）
 var object_maker
+var motion_maker
 var _maker_page: PanelContainer
 var _maker_minimap_visible := true
 var _map_space: Control
@@ -587,6 +589,12 @@ func _read_tab(path: String, backup: bool) -> int:
 	if (files.is_work_path(path) and not is_work) or (is_work and not model.editor_layers is Dictionary):
 		_message("作業ファイルのレイヤーを読み込めませんでした：%s" % path)
 		return -1
+	var clip_assets := preload("res://scripts/battle_cutscene.gd").resolve_map(model, path)
+	if not clip_assets.problem.is_empty():
+		_message(clip_assets.problem)
+		return -1
+	var sprite_assets := preload("res://scripts/gimmick_sprite_assets.gd")
+	sprite_assets.attach_origin(model, path)
 	var previous := doc_i
 	var i := _add_tab(model, "" if backup else path)
 	if is_work:
@@ -605,10 +613,13 @@ func _read_tab(path: String, backup: bool) -> int:
 		doc.game_path = files.game_path_for(path)
 		if is_work:
 			doc.work_path = path
-		else:
+		elif not clip_assets.relative and not sprite_assets.has_references(model):
 			doc.original_game_text = FileAccess.get_file_as_string(path)
 			doc.original_game_digest = BattleMap.dict_to_text(map_for_save()).sha256_text()
 		files.remember(path)
+	var missing: Array[Dictionary] = sprite_assets.issues(model, path)
+	if not missing.is_empty():
+		_message(missing[0].message + "　続きは「この地図」の検査で確認できます。")
 	return i
 
 
@@ -707,6 +718,7 @@ func _show_active_doc() -> void:
 	_select_tool(tool_i)
 	if mode == "terrain_maker" and terrain_maker != null: _show_maker(true)
 	if mode == "object_maker" and object_maker != null: _show_maker(true)
+	if mode == "motion_maker" and motion_maker != null: _show_maker(true)
 	_refresh_zoom_limits()
 
 
@@ -1006,7 +1018,7 @@ func map_for_save() -> Dictionary:
 	var tool = tools[tool_i]
 	var saved: Dictionary
 	if tool.has_method("seek") and tool._preview:
-		saved = map.to_dict(tool._snap_terrain, tool._snap_heights, tool._snap_edge)
+		saved = tool.preview_map_for_save()
 	elif _recording != null:
 		saved = map.to_dict(_recording._record_terrain, _recording._record_heights)
 	else:
@@ -1047,8 +1059,9 @@ func _save(path: String) -> bool:
 	if other >= 0 and other != doc_i:
 		_message("ほかのタブで開いています：%s" % path)
 		return false
-	if not files.write_text(path, files.work_text()):
-		_message("保存できませんでした：%s" % path)
+	var problem: String = files.write_work(path)
+	if not problem.is_empty():
+		_message("保存できませんでした：%s　%s" % [path, problem])
 		return false
 	var doc := docs[doc_i]
 	if path != _work_destination() or doc.game_path.is_empty():
@@ -1077,7 +1090,16 @@ func _export_map(path: String) -> bool:
 		_message("ほかのタブで開いています：%s" % path)
 		return false
 	var doc := docs[doc_i]
-	var content := BattleMap.dict_to_text(map_for_save())
+	var model := map_for_save()
+	var sprite_assets := preload("res://scripts/gimmick_sprite_assets.gd")
+	var plan := sprite_assets.plan_map(model, "", true)
+	var problem: String = plan.problem
+	if problem.is_empty():
+		problem = sprite_assets.write_sheets(plan.sheets, path)
+	if not problem.is_empty():
+		_message("書き出せませんでした：%s　%s" % [path, problem])
+		return false
+	var content := BattleMap.dict_to_text(model)
 	if content.sha256_text() == doc.original_game_digest:
 		content = doc.original_game_text
 	if not files.write_text(path, content):
@@ -1096,13 +1118,51 @@ func _export_current(choose := false) -> void:
 
 # 未保存の編集内容を独立した戦闘窓に渡す。読み終わった一時地図は子側で片付ける。
 func _test_battle() -> void:
+	_test_motion_battle({})
+
+
+func _open_test_battle_setup() -> void:
+	if map == null or doc_i < 0:
+		_message("試験戦闘に使う地図を開いてください")
+		return
+	var dialog := preload("test_battle_setup.gd").new()
+	dialog.name = "TestBattleSetup"
+	dialog.map = map
+	var tool = tools[tool_i]
+	if tool.has_method("seek") and tool._preview:
+		# 台本を下見していても、試戦は編集中の元の地面から始まる。
+		dialog.map = BattleMap.new()
+		dialog.map.setup(tool.preview_map_for_save(), map.common_terrain_defs, map.rules, map.object_defs, map.terrain_library_root)
+	dialog.units = DataLoader.units_for({})
+	dialog.launch = func(setup: Dictionary) -> bool: return _test_motion_battle({}, setup)
+	add_child(dialog)
+	dialog.popup_centered(Vector2i(620, 290))
+
+
+func _test_motion_battle(motion_preview: Dictionary, test_setup: Dictionary = {}) -> bool:
+	if map == null or doc_i < 0:
+		_message("試験戦闘に使う地図を開いてください")
+		return false
+	if not motion_preview.is_empty():
+		var rig: Dictionary = motion_preview.get("data", {})
+		var problem := preload("res://scripts/motion_rig.gd").validate(rig)
+		if not problem.is_empty():
+			_message(problem)
+			return false
 	var token := Crypto.new().generate_random_bytes(16).hex_encode()
 	var path := "user://editor_preview_%s.json" % token
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		_message("試験戦闘用の地図を作れませんでした")
-		return
-	file.store_string(BattleMap.dict_to_text(map_for_save()))
+		return false
+	var snapshot := map_for_save()
+	if not test_setup.is_empty():
+		snapshot[DataLoader.TEST_BATTLE_SETUP_KEY] = test_setup
+	if motion_preview.is_empty() and test_setup.is_empty():
+		file.store_string(BattleMap.dict_to_text(snapshot))
+	else:
+		if not motion_preview.is_empty(): snapshot["_motion_preview"] = motion_preview
+		file.store_string(JSON.stringify(snapshot))
 	file.flush()
 	var error := file.get_error()
 	file.close()
@@ -1110,8 +1170,9 @@ func _test_battle() -> void:
 	if error != OK or _launch_test_battle(args) < 0:
 		DirAccess.remove_absolute(path)
 		_message("試験戦闘を起動できませんでした")
-		return
+		return false
 	_message("編集中の地図で試験戦闘を開きました")
+	return true
 
 
 func _launch_test_battle(args: PackedStringArray) -> int:
@@ -1337,11 +1398,11 @@ func _placement_index(id: String, h: int, skip := -1) -> Dictionary:
 
 
 # 置いてある物そのもの（浮かせる高さなどを含む）で置き場所を調べるとき
-func _placement_index_for(ob: Dictionary, skip := -1) -> Dictionary:
-	return _index_core(ob.id, int(ob.get("h", -1)), skip, map.overlaps_freely(ob))
+func _placement_index_for(ob: Dictionary, skip := -1, pending: Array = []) -> Dictionary:
+	return _index_core(ob.id, int(ob.get("h", -1)), skip, map.overlaps_freely(ob), pending)
 
 
-func _index_core(id: String, h: int, skip: int, free: bool) -> Dictionary:
+func _index_core(id: String, h: int, skip: int, free: bool, pending: Array = []) -> Dictionary:
 	var occupied := {}
 	var repeated := {}
 	var support := {}
@@ -1351,9 +1412,10 @@ func _index_core(id: String, h: int, skip: int, free: bool) -> Dictionary:
 	var pdef: Dictionary = map.object_defs[id]
 	var placing_decal := bool(pdef.get("decal", false))
 	var placing_free := placing_decal or free
-	for k in map.objects.size():
+	var placed: int = map.objects.size()
+	for k in placed + pending.size():
 		if k == skip: continue
-		var existing: Dictionary = map.objects[k]
+		var existing: Dictionary = map.objects[k] if k < placed else pending[k - placed]
 		if bool(existing.def.get("decal", false)) != placing_decal:
 			continue
 		if placing_free or map.overlaps_freely(existing):
@@ -1634,7 +1696,11 @@ func paste_at(cell: Vector2i, options: Dictionary) -> int:
 
 
 func _captures_endpoint() -> bool:
-	return _painting and mode=="height" and _height_ui.selected_id in ["ramp","terrace","shape"]
+	if not _painting:
+		return false
+	if mode == "region":
+		return tools[tool_i].has_method("set_selected_bounds")
+	return mode == "height" and _height_ui.selected_id in ["ramp", "terrace", "shape"]
 
 func _begin_stroke() -> void:
 	var selection = selection_tool()
@@ -1871,22 +1937,22 @@ func reload_library() -> void:
 
 
 # ---------- マップギミックの台本 ----------
-func new_gimmick_doc() -> void:
+func new_gimmick_doc(event_name := "新しいイベント", copied_data: Dictionary = {}) -> void:
 	begin_meta_edit()
 	var base := current_path.get_file().get_basename() if current_path != "" else "new_map"
-	var names: Array = []
-	for d in gimmick_docs:
-		names.append(String(d["path"]))
-	var path := unique_name("gimmicks/%s_gimmick" % base, names.map(func(n): return String(n).trim_suffix(".json"))) + ".json"
-	gimmick_docs.append({"path": path, "data": {"format": "vahren-gimmick", "version": 1, "name": "新しい台本",
-		"start": {"type": "time", "t": 0}, "tracks": []}})
+	var names: Array = map.gimmicks.map(func(n): return String(n).trim_suffix(".json"))
+	var path := unique_name("gimmicks/%s_gimmick" % base, names) + ".json"
+	var data: Dictionary = copied_data if not copied_data.is_empty() else {
+		"format": "vahren-gimmick", "version": 1, "name": event_name,
+		"start": {"type": "time", "t": 0}, "tracks": []}
+	gimmick_docs.append({"path": path, "data": data})
 	map.gimmicks.append(path)
 	end_meta_edit()
 
 
 static func gimmick_to_text(d: Dictionary) -> String:
 	var parts: Array[String] = []
-	for k in ["format", "version", "name", "start"]:
+	for k in ["format", "version", "name", "start", "trigger"]:
 		if d.has(k):
 			parts.append(' "%s": %s' % [k, JSON.stringify(d[k])])
 	var rows: Array[String] = []
@@ -2133,12 +2199,13 @@ func draw_ground_rect(node: Node2D, r: Rect2i, line: Color, fill: Color, surface
 	node.draw_polyline(pts, line, 1.5)
 
 
-func draw_ground_circle(node: Node2D, c: Vector2, rad: float, line: Color, fill: Color) -> void:
+func draw_ground_circle(node: Node2D, c: Vector2, rad: float, line: Color, fill: Color, surface = null) -> void:
+	if surface == null: surface = self
 	var pts := PackedVector2Array()
 	for i in 40:
 		var a := TAU * i / 40.0
-		pts.append(_g(c.x + cos(a) * rad, c.y + sin(a) * rad))
-	if fill.a > 0.0:
+		pts.append(surface._g(c.x + cos(a) * rad, c.y + sin(a) * rad))
+	if fill.a > 0.0 and not Geometry2D.triangulate_polygon(pts).is_empty():
 		node.draw_colored_polygon(pts, fill)
 	pts.append(pts[0])
 	node.draw_polyline(pts, line, 1.5)
@@ -2515,11 +2582,13 @@ func _input(event: InputEvent) -> void:
 	if _captures_endpoint():
 		if event is InputEventMouseMotion:
 			_hover = _selection_drag_cell(event.position)
+			if mode == "region": _apply_tool()
 			if _click_pos.distance_to(event.position) >= 3: _click_before.clear()
 			get_viewport().set_input_as_handled()
 			return
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 			_hover = _selection_drag_cell(event.position)
+			if mode == "region": _apply_tool()
 			_end_stroke()
 			get_viewport().set_input_as_handled()
 			return
@@ -2675,8 +2744,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			var owner := get_viewport().gui_get_focus_owner()
 			if event.ctrl_pressed and event.keycode == KEY_S:
 				if mode == "object_maker": object_maker.save_current()
+				elif mode == "motion_maker": motion_maker.save_current()
 				else: terrain_maker.save_current()
 				get_viewport().set_input_as_handled()
+			elif mode == "motion_maker" and event.ctrl_pressed and not (owner is LineEdit or owner is TextEdit):
+				if event.keycode in [KEY_Z, KEY_Y]:
+					if event.keycode == KEY_Y or event.shift_pressed: motion_maker.redo()
+					else: motion_maker.undo()
+					get_viewport().set_input_as_handled()
 			elif not (owner is LineEdit or owner is TextEdit or event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
 				for definition in EditorModes.MODES:
 					if event.keycode == definition.key:
@@ -2685,6 +2760,12 @@ func _unhandled_input(event: InputEvent) -> void:
 						break
 		return
 	if paint_input.drawing and event is InputEventKey: return
+	if mode == "assets" and event is InputEventKey and event.pressed and event.ctrl_pressed and event.keycode in [KEY_Z, KEY_Y]:
+		var owner := get_viewport().gui_get_focus_owner()
+		if not (owner is LineEdit or owner is TextEdit or event.alt_pressed or event.meta_pressed):
+			tools[tool_i].undo_settings(event.keycode == KEY_Y or event.shift_pressed)
+			get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and event.echo and event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed and event.keycode in [KEY_Y,KEY_Z]:
 		var owner:=get_viewport().gui_get_focus_owner()
 		if owner is LineEdit or owner is TextEdit or _painting or _section.is_dragging():return
@@ -2917,7 +2998,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					_end_stroke()
 			MOUSE_BUTTON_RIGHT:
 				if mb.pressed:
-					_hover = ground_cell_at(get_global_mouse_position())
+					_hover = ground_cell_at(get_canvas_transform().affine_inverse() * mb.position)
 					if mode == "terrain" and map.in_bounds(_hover) and preload("tile_pin_menu.gd").open(self,_hover):
 						get_viewport().set_input_as_handled()
 						return
@@ -3091,7 +3172,9 @@ func set_mode(id: String, requested_tool := -1) -> void:
 		return
 	var definition: Dictionary = EditorModes.MODES[index]
 	mode = id
-	_top_bar.get_parent().visible = mode not in ["height","terrain","object"]
+	_top_bar.get_parent().visible = mode not in ["height", "terrain", "object", "motion_maker"]
+	_map_tabs.visible = mode != "motion_maker"
+	_status.get_parent().visible = mode != "motion_maker"
 	_top_bar.get_node("TerrainFileMenu").visible = mode=="terrain"
 	if mode != "height":
 		_tool_strip.get_parent().show()
@@ -3116,25 +3199,36 @@ func set_mode(id: String, requested_tool := -1) -> void:
 func _show_maker(on: bool) -> void:
 	if on:
 		if not _maker_page.visible: _maker_minimap_visible = minimap.visible
-		if mode == "object_maker":
-			if object_maker == null:
-				object_maker = preload("object_maker.gd").new()
-				_maker_page.add_child(object_maker)
-				object_maker.setup(self)
-			if terrain_maker != null: terrain_maker.hide()
-			object_maker.show()
-			object_maker.open()
-		else:
-			if terrain_maker == null:
-				terrain_maker = preload("terrain_maker.gd").new()
-				_maker_page.add_child(terrain_maker)
-				terrain_maker.setup(self)
-			if object_maker != null: object_maker.hide()
-			terrain_maker.show()
-			terrain_maker.open()
+		if object_maker != null: object_maker.hide()
+		if terrain_maker != null: terrain_maker.hide()
+		if motion_maker != null:
+			motion_maker.pause()
+			motion_maker.hide()
+		match mode:
+			"object_maker":
+				if object_maker == null:
+					object_maker = preload("object_maker.gd").new()
+					_maker_page.add_child(object_maker)
+					object_maker.setup(self)
+				object_maker.show()
+				object_maker.open()
+			"motion_maker":
+				if motion_maker == null:
+					motion_maker = preload("motion_maker.gd").new()
+					_maker_page.add_child(motion_maker)
+					motion_maker.setup(self)
+				motion_maker.show()
+			_:
+				if terrain_maker == null:
+					terrain_maker = preload("terrain_maker.gd").new()
+					_maker_page.add_child(terrain_maker)
+					terrain_maker.setup(self)
+				terrain_maker.show()
+				terrain_maker.open()
 		minimap.hide()
 		_quick_bar.get_parent().hide()
 	elif _maker_page.visible:
+		if motion_maker != null: motion_maker.pause()
 		minimap.visible = _maker_minimap_visible
 	_maker_page.visible = on
 	_map_space.get_parent().visible = not on
@@ -3301,6 +3395,9 @@ func _build_ui() -> void:
 	var battle_button := _button("試験戦闘", _test_battle)
 	battle_button.name = "TestBattle"
 	bar.add_child(battle_button)
+	var roster_button := _button("試験戦闘の編成…", _open_test_battle_setup)
+	roster_button.name = "TestBattleRoster"
+	bar.add_child(roster_button)
 	bar.add_child(_title)
 	var help_button := _button("？",_help)
 	help_button.tooltip_text = "キー操作の一覧（F1）"

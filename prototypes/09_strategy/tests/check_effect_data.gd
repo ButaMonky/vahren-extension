@@ -52,7 +52,7 @@ func _init() -> void:
 	check("v2：cost と効果", [t2["holy"]["passable"], t2["holy"]["move_cost"], t2["holy"]["effects"]], [true, 12, [{"id": "heal", "stacks": 2}]])
 	check("v1 を 2 回そろえても同じ", EffectData.terrains_v2(t1), t1)
 	check("v2 を 2 回そろえても同じ", EffectData.terrains_v2(t2), t2)
-	check("読み込み（load_all）の地形も cost つき", DataLoader.load_all()["terrains"]["water"]["cost"], null)
+	check("読み込み（load_all）の地形も cost つき", DataLoader.load_all()["terrains"]["magma"]["cost"], null)
 
 	# ---- 上書き ----
 	var o := EffectData.apply_overrides(t1, {"water": {"cost": 14}, "poison": {"effects": [{"id": "poison", "stacks": 3}]}, "nothing": {"cost": 1}})

@@ -6,6 +6,8 @@
 # x 10〜13 は高さ 9 の台（段差 5：歩きは登れる、騎馬（max_step 4）は登れない）。
 extends SceneTree
 
+const OldWater := preload("res://tests/support/legacy_water.gd")
+
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleMap := preload("res://scripts/battle_map.gd")
 const BattleSim := preload("res://scripts/battle_sim.gd")
@@ -60,6 +62,7 @@ func region(sim: BattleSim, mt: int, x: int, y: int) -> int:
 
 func _init() -> void:
 	var data := DataLoader.load_all()
+	OldWater.block_in_catalog(data.terrains)
 	# ---- データ ----
 	var mv: Dictionary = data["move_types"]
 	var ids: Array = mv.keys()

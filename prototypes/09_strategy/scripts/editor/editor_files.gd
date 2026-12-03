@@ -1,5 +1,6 @@
 # 最近の地図の一覧と、未保存の地図だけを残す定期バックアップ。
 extends RefCounted
+const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 var recent_path := "user://editor_recent.json"
 var backup_dir := "user://editor_backups"
 var paths: Array[String] = []
@@ -22,9 +23,9 @@ static func game_path_for(path: String) -> String:
 	return path
 
 # レイヤーを含む作業用の辞書は、通常の地図の書き出しとは独立して組み立てる。
-func work_text() -> String:
+func work_text(model: Dictionary = {}) -> String:
 	editor._height_ui.palette.flush_selection()
-	var model: Dictionary = editor.map_for_save()
+	if model.is_empty(): model = editor.map_for_save()
 	model.editor_palette_group = editor._height_ui.palette.active_group
 	var area:=preload("../map_footprint.gd").ground_bounds(editor.map)
 	if editor.trim_void and area.size!=Vector2i(editor.map.width,editor.map.height):
@@ -44,6 +45,17 @@ func work_text() -> String:
 		model.editor_guides=guides
 	if editor.map.width*editor.map.height>=65536: model.editor_layers=preload("work_archive.gd").pack(model.editor_layers)
 	return JSON.stringify(model, "", false, true)
+
+# 開いた地図が既に持つ素材は、別名の作業ファイルやバックアップにも添える。
+func write_work(path: String) -> String:
+	var model: Dictionary = editor.map_for_save()
+	var plan := GimmickSprites.plan_map(model, "", false, true)
+	var problem: String = plan.problem
+	if problem.is_empty():
+		problem = GimmickSprites.write_sheets(plan.sheets, path)
+	if problem.is_empty() and not write_text(path, work_text(model)):
+		problem = "地図の書き込みに失敗しました。"
+	return problem
 
 # 一時ファイルを書き終えてから差し替え、失敗時は元のファイルを保つ。
 func write_text(path: String, content: String) -> bool:
@@ -125,8 +137,9 @@ func backup() -> void:
 		elif file.begins_with(stem.get_file()+"_") and file.ends_with(".work.json"):
 			seq = maxi(seq,int(file.trim_suffix(".work.json").get_slice("_",file.count("_"))))
 	if seq >= 0: path = stem+"_%03d.work.json" % (seq+1)
-	if not write_text(path, work_text()):
-		editor._message("バックアップを保存できません")
+	var problem := write_work(path)
+	if not problem.is_empty():
+		editor._message("バックアップを保存できません。" + problem)
 		return
 	var entries := []
 	var pattern := RegEx.new()

@@ -29,6 +29,10 @@ func item_rect(it) -> Rect2i:
 	return editor.map.areas.get(String(it), Rect2i())
 
 
+func set_item_rect(it, rect: Rect2i) -> void:
+	editor.map.areas[String(it)] = rect
+
+
 func item_label(it) -> String:
 	var r := item_rect(it)
 	return "%s（%d×%d）" % [String(it), r.size.x, r.size.y]
@@ -41,6 +45,11 @@ func make_item(rect: Rect2i, _c: Vector2, _r: float):
 
 func name_new_item(_it, n: String):
 	editor.map.areas[n] = _pending
+	return n
+
+
+func duplicate_named_item(it, n: String):
+	editor.map.areas[n] = item_rect(it)
 	return n
 
 

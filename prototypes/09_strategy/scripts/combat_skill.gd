@@ -1,0 +1,387 @@
+# 戦略シナリオで使う、制作した戦闘の技。
+extends RefCounted
+
+const SUMMON_COUNT_MAX := 12
+const SUMMON_ALIVE_MAX := 24
+const PULSE_COUNT_MAX := 8
+const PULSE_INTERVAL_DEFAULT := 0.50
+const PIERCING_HITS_MAX := 32
+const PIERCING_HITS_DEFAULT := 3
+const RICOCHET_BOUNCES_MAX := 8
+const RICOCHET_BOUNCES_DEFAULT := 2
+const CHAIN_HOPS_MAX := 8
+const CHAIN_HOPS_DEFAULT := 2
+const HEAL_AMOUNT_MAX := 10000.0
+const MUZZLE_OFFSET_MAX := 128.0
+const BEAM_WIDTH_MAX := 8.0
+const BEAM_OFFSET_MAX := 4.0
+const PARTICLE_PHASES := {"launch": "発射の粒子", "hit": "命中の粒子"}
+const GROUND_PARTICLE_PHASES := {"place": "設置の粒子", "hit": "命中の粒子"}
+const SUMMON_PARTICLE_PHASES := {"cast": "詠唱の粒子", "appear": "出現の粒子"}
+const STRIKE_PARTICLE_PHASES := {"prepare": "構えの粒子", "hit": "命中の粒子"}
+const AREA_PARTICLE_PHASES := {"activate": "発動の粒子", "hit": "命中の粒子"}
+const ParticlePresets := preload("res://scripts/strategy/cutscene_particle_presets.gd")
+const VOLLEY_SHOT_COUNT_MAX := 8
+const VOLLEY_DEFAULT := {"windup": 0.35, "shot_count": 3, "shot_interval": 0.20, "recovery": 0.45}
+const VOLLEY_KINDS := ["homing_shot", "piercing_shot", "ricochet_shot", "chain_shot"]
+const ON_HIT_EFFECTS := {"": "なし", "poison": "毒", "chill": "冷え"}
+const LUNGE_DISTANCE_MAX := 3.0
+const SPLASH_RADIUS_MIN := 0.05
+const SPLASH_RADIUS_MAX := 8.0
+const SPLASH_POWER_MAX := 200.0
+const ON_HIT_KINDS := ["fixed_strike", "homing_shot", "piercing_shot", "instant_beam", "ricochet_shot", "chain_shot", "area_burst", "ground_field"]
+
+
+# 槍の届く固定点と発動時刻の初期値。
+static func spear(name: String) -> Dictionary:
+	return {"name": name, "kind": "fixed_strike", "reach": 3.0, "radius": 0.45,
+		"duration": 0.8, "hit_start": 0.25, "hit_end": 0.40}
+
+
+# 追尾弾の射程、速さ、総飛距離の初期値。
+static func homing_shot(name: String) -> Dictionary:
+	return {"name": name, "kind": "homing_shot", "reach": 7.0, "speed": 8.0, "distance": 13.0}
+
+
+# 発射時の向きに直進し、複数の敵に命中する技の初期値。
+static func piercing_shot(name: String) -> Dictionary:
+	return {"name": name, "kind": "piercing_shot", "reach": 7.0, "speed": 12.0, "distance": 12.0,
+		"max_hits": PIERCING_HITS_DEFAULT}
+
+
+# 発動の刻みに全区間へ当たる光線の初期値。
+static func instant_beam(name: String) -> Dictionary:
+	return {"name": name, "kind": "instant_beam", "reach": 7.0, "width": 0.8,
+		"projectile_muzzle": {"forward": 0.0, "side": 0.0}}
+
+
+# 地図の端で向きを反転する弾の初期値。
+static func ricochet_shot(name: String) -> Dictionary:
+	return {"name": name, "kind": "ricochet_shot", "reach": 7.0, "speed": 12.0, "distance": 18.0,
+		"max_bounces": RICOCHET_BOUNCES_DEFAULT}
+
+
+# 命中した相手の位置から近くの敵へ飛ぶ弾の初期値。
+static func chain_shot(name: String) -> Dictionary:
+	return {"name": name, "kind": "chain_shot", "reach": 7.0, "speed": 8.0, "distance": 13.0,
+		"hop_range": 4.0, "max_hops": CHAIN_HOPS_DEFAULT}
+
+
+# 対象のいた位置で円が広がる技の初期値。
+static func area_burst(name: String) -> Dictionary:
+	return {"name": name, "kind": "area_burst", "reach": 6.0, "radius": 2.0, "windup": 0.5}
+
+
+# 敵の足元に残り、間隔を空けて当たる設置技の初期値。
+static func ground_field(name: String) -> Dictionary:
+	return {"name": name, "kind": "ground_field", "reach": 7.0, "radius": 2.0,
+		"duration": 3.0, "interval": 1.0}
+
+
+# 傷を負っている味方を一人回復する技の初期値。
+static func ally_heal(name: String) -> Dictionary:
+	return {"name": name, "kind": "ally_heal", "reach": 6.0, "amount": 25.0}
+
+
+# 自分のそばに一時部隊を呼ぶ技の初期値。
+static func summon_wave(name: String, unit_id: String) -> Dictionary:
+	return {"name": name, "kind": "summon_wave", "unit": unit_id, "count": 1,
+		"alive_cap": 3, "reach": 6.0, "windup": 0.5}
+
+
+# 台本に保存した兵種IDは、ゲームが読む一覧と同じもので確認する。
+static func summon_unit_exists(unit_id: String, unit_defs: Dictionary) -> bool:
+	var def: Variant = unit_defs.get(unit_id)
+	return not unit_id.is_empty() and def is Dictionary and def.get("name") is String \
+		and not String(def.name).strip_edges().is_empty()
+
+
+# 古い戦闘機能でも、対応している技は引き続き使う。
+static func native_method(kind: String, pulse_count := 1) -> StringName:
+	match kind:
+		"homing_shot":
+			return &"get_homing_shots"
+		"piercing_shot":
+			return &"get_piercing_shots"
+		"instant_beam":
+			return &"get_instant_beams"
+		"ricochet_shot":
+			return &"get_ricochet_shots"
+		"chain_shot":
+			return &"get_chain_shots"
+		"area_burst":
+			return &"set_area_burst_repeat" if pulse_count > 1 else &"get_area_bursts"
+		"ground_field":
+			return &"get_ground_fields"
+		"summon_wave":
+			return &"get_summon_sources"
+		"ally_heal":
+			return &"get_heal_events"
+	return &""
+
+
+# 回復・召喚など、敵への命中がない技には状態を付けない。
+static func accepts_on_hit(kind: String) -> bool:
+	return kind in ON_HIT_KINDS
+
+
+# 連射の時刻は弾を飛ばす四つの技で共有する。
+static func supports_volley(kind: String) -> bool:
+	return kind in VOLLEY_KINDS
+
+
+# 一回の命中に使える、続く時間を持つ効果だけを名前の順に返す。
+static func on_hit_effect_ids(effect_defs: Dictionary) -> Array[String]:
+	var ids: Array[String] = []
+	for id: Variant in effect_defs:
+		if id is String and not id.is_empty() and _timed_effect(effect_defs[id]):
+			ids.append(id)
+	ids.sort()
+	return ids
+
+
+# 継続して地面からかかる0秒の効果は、一回の攻撃には使わない。
+static func _timed_effect(definition: Variant) -> bool:
+	if not definition is Dictionary:
+		return false
+	var duration: Variant = definition.get("duration_sec")
+	return _within(duration, 0.0, INF) and is_finite(float(duration)) and float(duration) > 0.0
+
+
+# 保存と出撃前の両方で、読み込んだ技の項目を確かめる。
+static func valid(value: Variant, effect_defs: Variant = null) -> bool:
+	if not value is Dictionary or not value.get("name") is String or value.name.strip_edges().is_empty():
+		return false
+	if not _within(value.get("reach"), 0.0, 20.0) or float(value.reach) == 0.0:
+		return false
+	var status: Variant = value.get("on_hit_effect", "")
+	if not status is String:
+		return false
+	if not status.is_empty():
+		if not accepts_on_hit(String(value.get("kind", ""))):
+			return false
+		# 以前の毒と冷えは、共通定義を変更した作品でも技そのものを失わない。
+		if not ON_HIT_EFFECTS.has(status) and (not effect_defs is Dictionary or not _timed_effect(effect_defs.get(status))):
+			return false
+	if value.has("projectile_volley") and (not supports_volley(String(value.get("kind", ""))) or
+			not _valid_volley(value.projectile_volley)):
+		return false
+	if value.get("kind") != "instant_beam" and value.has("projectile_muzzle") and (not supports_volley(String(value.get("kind", ""))) or
+			not _valid_muzzle(value.projectile_muzzle)):
+		return false
+	if value.has("beam_particles") and (value.get("kind") != "instant_beam" or not _valid_particles(value.beam_particles)):
+		return false
+	if value.has("projectile_particles") and (not supports_volley(String(value.get("kind", "")))
+			or not _valid_particles(value.projectile_particles)):
+		return false
+	if value.has("ground_particles") and (value.get("kind") != "ground_field"
+			or not _valid_particles(value.ground_particles, GROUND_PARTICLE_PHASES)):
+		return false
+	if value.has("summon_particles") and (value.get("kind") != "summon_wave"
+			or not _valid_particles(value.summon_particles, SUMMON_PARTICLE_PHASES)):
+		return false
+	if value.has("lunge") and (value.get("kind") != "fixed_strike" or not _valid_lunge(value)):
+		return false
+	if value.has("impact_splash") and (value.get("kind") != "homing_shot" or not _valid_impact_splash(value.impact_splash)):
+		return false
+	if value.has("fixed_strike_particles") and (value.get("kind") != "fixed_strike"
+			or not _valid_particles(value.fixed_strike_particles, STRIKE_PARTICLE_PHASES)):
+		return false
+	if value.has("area_burst_particles") and (value.get("kind") != "area_burst"
+			or not _valid_particles(value.area_burst_particles, AREA_PARTICLE_PHASES)):
+		return false
+	match value.get("kind"):
+		"homing_shot":
+			return _valid_projectile(value)
+		"piercing_shot":
+			return _valid_projectile(value) and _whole_within(value.get("max_hits", PIERCING_HITS_DEFAULT),
+				1, PIERCING_HITS_MAX)
+		"instant_beam":
+			var muzzle: Variant = value.get("projectile_muzzle")
+			return _within(value.reach, 0.05, 20.0) and _within(value.get("width"), 0.05, BEAM_WIDTH_MAX) \
+				and muzzle is Dictionary and _within(muzzle.get("forward"), -BEAM_OFFSET_MAX, BEAM_OFFSET_MAX) \
+				and _within(muzzle.get("side"), -BEAM_OFFSET_MAX, BEAM_OFFSET_MAX)
+		"ricochet_shot":
+			return _valid_projectile(value) and _whole_within(value.get("max_bounces", RICOCHET_BOUNCES_DEFAULT),
+				0, RICOCHET_BOUNCES_MAX)
+		"chain_shot":
+			return _valid_projectile(value) and _within(value.get("hop_range"), 0.05,
+				minf(20.0, float(value.distance))) and _whole_within(value.get("max_hops", CHAIN_HOPS_DEFAULT),
+				0, CHAIN_HOPS_MAX)
+		"area_burst":
+			return _within(value.get("radius"), 0.05, 8.0) and _within(value.get("windup"), 0.01, 10.0) \
+				and _whole_within(value.get("pulse_count", 1), 1, PULSE_COUNT_MAX) \
+				and _within(value.get("pulse_interval", PULSE_INTERVAL_DEFAULT), 0.10, 3.00)
+		"ground_field":
+			return _within(value.get("radius"), 0.25, 8.0) and _within(value.get("duration"), 0.1, 20.0) \
+				and _within(value.get("interval"), 0.1, minf(5.0, float(value.duration)))
+		"ally_heal":
+			return _within(value.get("amount"), 1.0, HEAL_AMOUNT_MAX)
+		"summon_wave":
+			return value.get("unit") is String and not value.unit.strip_edges().is_empty() \
+				and _whole_within(value.get("count"), 1, SUMMON_COUNT_MAX) \
+				and _whole_within(value.get("alive_cap"), int(value.count), SUMMON_ALIVE_MAX) \
+				and _within(value.get("windup"), 0.01, 10.0)
+		"fixed_strike":
+			return _within(value.get("radius"), 0.0, 8.0) and float(value.radius) > 0.0 \
+				and _within(value.get("duration"), 0.0, 10.0) \
+				and _within(value.get("hit_start"), 0.0, float(value.duration)) \
+				and _within(value.get("hit_end"), float(value.hit_start), float(value.duration)) \
+				and value.hit_start < value.hit_end
+	return false
+
+
+# 演出の衝突形状は場面の絶対位置を使うので、戦場の発射点・足元に置く粒子には持ち込まない。
+static func particle_problem(preset: Variant) -> String:
+	var problem := ParticlePresets.validate(preset)
+	if not problem.is_empty():
+		return problem
+	if not preset.emitter.get("colliders", []).is_empty():
+		return "演出用の衝突形状を持つプリセットは技に使えません。"
+	return ""
+
+
+static func _valid_particles(presets: Variant, phases := PARTICLE_PHASES) -> bool:
+	if not presets is Dictionary:
+		return false
+	for phase: Variant in presets:
+		if not phases.has(phase) or not particle_problem(presets[phase]).is_empty():
+			return false
+	return true
+
+
+# 踏み込む時間帯は、固定点の命中判定が始まるまでに収める。
+static func _valid_lunge(skill: Dictionary) -> bool:
+	var motion: Variant = skill.lunge
+	var hit_start: Variant = skill.get("hit_start")
+	return motion is Dictionary and _within(hit_start, 0.0, 10.0) \
+		and _within(motion.get("distance"), 0.0, LUNGE_DISTANCE_MAX) \
+		and _within(motion.get("start"), 0.0, float(hit_start)) \
+		and _within(motion.get("end"), float(motion.start), float(hit_start)) \
+		and float(motion.end) > float(motion.start)
+
+
+# 着弾だけで出す追加効果の設定を確認する。威力は直接攻撃に対する割合。
+static func _valid_impact_splash(value: Variant) -> bool:
+	return value is Dictionary and _within(value.get("radius"), SPLASH_RADIUS_MIN, SPLASH_RADIUS_MAX) \
+		and _within(value.get("power"), 1.0, SPLASH_POWER_MAX)
+
+
+static func _valid_volley(value: Variant) -> bool:
+	return value is Dictionary and _within(value.get("windup"), 0.0, 10.0) \
+		and _whole_within(value.get("shot_count"), 1, VOLLEY_SHOT_COUNT_MAX) \
+		and _within(value.get("shot_interval"), 0.1, 5.0) and _within(value.get("recovery"), 0.0, 10.0)
+
+
+# 発射の光を出す骨のIDと、骨の向きに沿ったピクセル単位のずれを保つ。
+static func _valid_muzzle(value: Variant) -> bool:
+	if not value is Dictionary:
+		return false
+	var bone: Variant = value.get("bone")
+	return bone is String and not bone.strip_edges().is_empty() and bone.length() <= 64 \
+		and _within(value.get("offset_x"), -MUZZLE_OFFSET_MAX, MUZZLE_OFFSET_MAX) \
+		and _within(value.get("offset_y"), -MUZZLE_OFFSET_MAX, MUZZLE_OFFSET_MAX)
+
+
+# 弾の速さと飛ぶ距離は、追尾弾と貫通弾で同じ範囲にする。
+static func _valid_projectile(value: Dictionary) -> bool:
+	return _within(value.get("speed"), 0.1, 120.0) and _within(value.get("distance"), 0.1, 120.0)
+
+
+# JSON の整数と小数の両方を受け取る。
+static func _within(value: Variant, low: float, high: float) -> bool:
+	return (value is int or value is float) and float(value) >= low and float(value) <= high
+
+
+# 整数を保存したJSONは、小数型として読み込まれる場合もある。
+static func _whole_within(value: Variant, low: int, high: int) -> bool:
+	return _within(value, low, high) and float(value) == floorf(float(value))
+
+
+# 兵種の攻撃に出撃する隊長の技を上書きし、召喚先のIDを登録済みの番号にする。
+static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dictionary:
+	var copy := unit.duplicate()
+	var summoned_type: Variant = type_index.get(skill.get("unit", ""), -1)
+	if skill.kind == "summon_wave" and (not summoned_type is int or summoned_type < 0):
+		return copy
+	copy["range"] = float(skill.reach)
+	copy.erase("homing_shot")
+	copy.erase("impact_splash")
+	copy.erase("piercing_shot")
+	copy.erase("instant_beam")
+	copy.erase("beam_particles")
+	copy.erase("projectile_particles")
+	copy.erase("ground_particles")
+	copy.erase("summon_particles")
+	copy.erase("fixed_strike_particles")
+	copy.erase("area_burst_particles")
+	copy.erase("record_projectile_launch")
+	copy.erase("ricochet_shot")
+	copy.erase("chain_shot")
+	copy.erase("projectile_volley")
+	copy.erase("projectile_muzzle")
+	if supports_volley(skill.kind) and not skill.get("projectile_particles", {}).is_empty():
+		copy["projectile_particles"] = skill.projectile_particles.duplicate(true)
+		if skill.projectile_particles.has("launch"):
+			copy["record_projectile_launch"] = true
+	if supports_volley(skill.kind) and skill.has("projectile_volley"):
+		copy["projectile_volley"] = skill.projectile_volley.duplicate()
+	if supports_volley(skill.kind) and skill.has("projectile_muzzle"):
+		copy["projectile_muzzle"] = skill.projectile_muzzle.duplicate()
+	copy.erase("ally_heal")
+	copy.erase("on_hit_effect")
+	if accepts_on_hit(skill.kind) and not String(skill.get("on_hit_effect", "")).is_empty():
+		copy["on_hit_effect"] = skill.on_hit_effect
+	copy.erase("fixed_strike")
+	copy.erase("area_burst")
+	copy.erase("ground_field")
+	copy.erase("summon_wave")
+	copy["ranged"] = skill.kind != "fixed_strike"
+	match skill.kind:
+		"homing_shot":
+			copy["homing_shot"] = {"speed": skill.speed, "distance": skill.distance}
+			if skill.has("impact_splash"):
+				copy["impact_splash"] = {"radius": skill.impact_splash.radius, "factor": float(skill.impact_splash.power) / 100.0}
+		"piercing_shot":
+			copy["piercing_shot"] = {"speed": skill.speed, "distance": skill.distance,
+				"max_hits": int(skill.get("max_hits", PIERCING_HITS_DEFAULT))}
+		"instant_beam":
+			copy["instant_beam"] = {"width": skill.width, "forward": skill.projectile_muzzle.forward,
+				"side": skill.projectile_muzzle.side}
+			if not skill.get("beam_particles", {}).is_empty():
+				copy["beam_particles"] = skill.beam_particles.duplicate(true)
+		"ricochet_shot":
+			copy["ricochet_shot"] = {"speed": skill.speed, "distance": skill.distance,
+				"max_bounces": int(skill.get("max_bounces", RICOCHET_BOUNCES_DEFAULT))}
+		"chain_shot":
+			copy["chain_shot"] = {"speed": skill.speed, "distance": skill.distance,
+				"hop_range": skill.hop_range, "max_hops": int(skill.get("max_hops", CHAIN_HOPS_DEFAULT))}
+		"area_burst":
+			var circle := {"radius": skill.radius, "windup": skill.windup}
+			var pulse_count := int(skill.get("pulse_count", 1))
+			if pulse_count > 1:
+				circle["pulse_count"] = pulse_count
+				circle["pulse_interval"] = float(skill.get("pulse_interval", PULSE_INTERVAL_DEFAULT))
+			copy["area_burst"] = circle
+			if not skill.get("area_burst_particles", {}).is_empty():
+				copy["area_burst_particles"] = skill.area_burst_particles.duplicate(true)
+		"ground_field":
+			if not skill.get("ground_particles", {}).is_empty():
+				copy["ground_particles"] = skill.ground_particles.duplicate(true)
+			copy["ground_field"] = {"radius": skill.radius, "duration": skill.duration,
+				"interval": skill.interval}
+		"ally_heal":
+			copy["ally_heal"] = {"amount": float(skill.amount)}
+		"summon_wave":
+			if not skill.get("summon_particles", {}).is_empty():
+				copy["summon_particles"] = skill.summon_particles.duplicate(true)
+			copy["summon_wave"] = {"unit_type": summoned_type, "count": int(skill.count),
+				"alive_cap": int(skill.alive_cap), "windup": float(skill.windup)}
+		"fixed_strike":
+			if not skill.get("fixed_strike_particles", {}).is_empty():
+				copy["fixed_strike_particles"] = skill.fixed_strike_particles.duplicate(true)
+			copy["fixed_strike"] = {"duration": skill.duration, "hit_start": skill.hit_start,
+				"hit_end": skill.hit_end, "radius": skill.radius}
+			if skill.has("lunge"):
+				copy.fixed_strike.lunge = skill.lunge.duplicate()
+	return copy

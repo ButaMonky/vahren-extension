@@ -1,0 +1,625 @@
+# シナリオにある複数のイベントを選び、場面とつなぎ先を編集する。
+extends Control
+
+signal edited
+signal close_requested
+
+const Flow := preload("scenario_event.gd")
+const Player := preload("scenario_event_view.gd")
+const Shot := preload("cutscene_editor.gd")
+const Composition := preload("cutscene_composition.gd")
+const Cuts := preload("cutscene_sample.gd")
+
+# 地図とイベント画面で、一つの作品の保存状態を共有する。
+class EditState:
+	var saved_shots := {}
+	var dirty_shots := {}
+	var other_dirty := false
+
+	# 演出の取り消しで、地図や会話の未保存の変更を消さない。
+	func is_dirty() -> bool:
+		return other_dirty or not dirty_shots.is_empty()
+
+	# 作品の保存に成功したら、新しい比較元に切り替える。
+	func mark_saved() -> void:
+		saved_shots.clear()
+		dirty_shots.clear()
+		other_dirty = false
+
+	# 削除後に同じIDで作られる場面へ、前の演出の保存状態を引き継がない。
+	func forget_shot(event_id: String, node_id: String) -> void:
+		var key := [event_id, node_id]
+		saved_shots.erase(key)
+		dirty_shots.erase(key)
+
+
+var scenario := {}
+var edit_state := EditState.new()
+var event_index := -1
+var node_index := -1
+var _events: OptionButton
+var _nodes: ItemList
+var _new_kind: OptionButton
+var _duplicate_event_button: Button
+var _delete_event_button: Button
+var _preview_faction: OptionButton
+var _play_button: Button
+var _play_scene_button: Button
+var _add_scene_button: Button
+var _duplicate_scene_button: Button
+var _delete_scene_button: Button
+var _fields: VBoxContainer
+var _status: Label
+var _shot: Shot
+var _preview: Player
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var bg := ColorRect.new()
+	bg.color = Color("#222832")
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	var frame := MarginContainer.new()
+	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for side in ["left", "top", "right", "bottom"]:
+		frame.add_theme_constant_override("margin_" + side, 12)
+	add_child(frame)
+	var layout := VBoxContainer.new()
+	frame.add_child(layout)
+	var bar := HBoxContainer.new()
+	layout.add_child(bar)
+	_label(bar, "戦略イベント", 23)
+	_events = OptionButton.new()
+	_events.custom_minimum_size.x = 225
+	_events.item_selected.connect(func(i: int): select_event(i))
+	bar.add_child(_events)
+	_button(bar, "イベントを足す", add_event)
+	_duplicate_event_button = _button(bar, "イベントを複製", duplicate_event)
+	_duplicate_event_button.name = &"StoryDuplicateEvent"
+	_delete_event_button = _button(bar, "イベントを削除…", _confirm_delete_event)
+	_delete_event_button.name = &"StoryDeleteEvent"
+	_button(bar, "地図に戻る", func(): close_requested.emit())
+	var preview_bar := HBoxContainer.new()
+	layout.add_child(preview_bar)
+	_label(preview_bar, "下見の勢力")
+	_preview_faction = OptionButton.new()
+	_preview_faction.name = &"PreviewFaction"
+	preview_bar.add_child(_preview_faction)
+	for faction: Dictionary in scenario.get("factions", []):
+		if not faction.get("neutral", false):
+			_preview_faction.add_item(faction.get("name", faction.id))
+			_preview_faction.set_item_metadata(_preview_faction.item_count - 1, faction.id)
+	if _preview_faction.item_count == 0:
+		_preview_faction.add_item("勢力なし")
+		_preview_faction.set_item_metadata(0, "")
+	_play_button = _button(preview_bar, "冒頭から下見", _play)
+	_play_scene_button = _button(preview_bar, "選んだ場面から下見", _play.bind(true))
+	var body := HSplitContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(body)
+	var nav := VBoxContainer.new()
+	nav.custom_minimum_size.x = 270
+	body.add_child(nav)
+	_nodes = ItemList.new()
+	_nodes.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_nodes.item_selected.connect(select_node)
+	nav.add_child(_nodes)
+	var create := HBoxContainer.new()
+	nav.add_child(create)
+	_new_kind = OptionButton.new()
+	for id: String in Flow.NODE_KINDS:
+		_new_kind.add_item(Flow.NODE_KINDS[id])
+		_new_kind.set_item_metadata(_new_kind.item_count - 1, id)
+	create.add_child(_new_kind)
+	_add_scene_button = _button(create, "場面を足す", func(): add_node(String(_new_kind.get_selected_metadata())))
+	_duplicate_scene_button = _button(nav, "場面を複製", duplicate_scene)
+	_duplicate_scene_button.name = &"StoryDuplicateScene"
+	_delete_scene_button = _button(nav, "この場面を削除…", _confirm_delete)
+	var detail := HSplitContainer.new()
+	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_child(detail)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.x = 390
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	detail.add_child(scroll)
+	_fields = VBoxContainer.new()
+	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_fields)
+	_shot = Shot.new()
+	_shot.saved_shots = edit_state.saved_shots
+	_shot.edited.connect(_shot_changed)
+	detail.add_child(_shot)
+	_status = _label(layout, "", 16)
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	select_event(0 if not scenario.get("events", []).is_empty() else -1)
+	if edit_state.is_dirty():
+		_update_edit_status()
+
+
+func _event() -> Dictionary:
+	var events: Array = scenario.get("events", [])
+	return events[event_index] if event_index >= 0 and event_index < events.size() else {}
+
+
+func _node() -> Dictionary:
+	var nodes: Array = _event().get("nodes", [])
+	return nodes[node_index] if node_index >= 0 and node_index < nodes.size() else {}
+
+
+func select_event(i: int, scene := 0) -> void:
+	var events: Array = scenario.get("events", [])
+	event_index = i if i >= 0 and i < events.size() else -1
+	var no_event := event_index < 0
+	_duplicate_event_button.disabled = no_event
+	_delete_event_button.disabled = no_event
+	_preview_faction.disabled = no_event or _preview_faction.item_count <= 1
+	_play_button.disabled = no_event
+	_new_kind.disabled = no_event
+	_add_scene_button.disabled = no_event
+	_events.clear()
+	for event: Dictionary in events:
+		_events.add_item(event.get("name", event.id))
+	_events.select(event_index)
+	select_node(scene if not no_event else -1)
+
+
+func select_node(i: int) -> void:
+	var nodes: Array = _event().get("nodes", [])
+	node_index = i if i >= 0 and i < nodes.size() else -1
+	_play_scene_button.disabled = node_index < 0
+	_duplicate_scene_button.disabled = node_index < 0
+	_delete_scene_button.disabled = node_index < 0
+	_nodes.clear()
+	for node: Dictionary in nodes:
+		_nodes.add_item("%s　%s" % [Flow.NODE_KINDS[node.kind], node.get("title", node.id)])
+	if node_index >= 0:
+		_nodes.select(node_index)
+	_rebuild()
+
+
+func add_event() -> void:
+	if not scenario.has("events"):
+		scenario.events = []
+	var id := _new_id("event", scenario.events)
+	scenario.events.append({"id": id, "name": "新しいイベント", "start": "opening", "nodes": [
+		{"id": "opening", "kind": "dialogue", "speaker": "", "text": "", "next": "ending"},
+		{"id": "ending", "kind": "end", "text": ""}]})
+	select_event(scenario.events.size() - 1)
+	_changed()
+
+
+# 分岐と開始場面は同じIDを使い、複製した演出内の同じイベントへの参照だけ移す。
+func duplicate_event() -> void:
+	var original := _event()
+	if original.is_empty():
+		return
+	var copy := original.duplicate(true)
+	var origin_id: String = original.id
+	var copy_id := _new_id("event", scenario.events)
+	copy.id = copy_id
+	copy.name = "%s（複製）" % original.get("name", origin_id)
+	for node: Dictionary in copy.nodes:
+		if node.kind == "shot":
+			_move_local_shot_refs(node.shot, origin_id, copy_id, 0)
+	var index := event_index + 1
+	scenario.events.insert(index, copy)
+	select_event(index, node_index)
+	_changed()
+
+
+# 参照を外す手順を示し、削除できるイベントだけ確認窓を開く。
+func _confirm_delete_event() -> void:
+	var event := _event()
+	if event.is_empty():
+		return
+	var event_id: String = event.id
+	var reason := _event_delete_problem(event_id)
+	if not reason.is_empty():
+		_status.text = reason
+		return
+	var ask := ConfirmationDialog.new()
+	ask.name = &"ConfirmDeleteEvent"
+	ask.title = "イベントを削除"
+	ask.dialog_text = "「%s」を削除しますか？\nこのイベントに含まれる場面も削除します。" % event.get("name", event_id)
+	ask.get_ok_button().text = "削除"
+	ask.get_cancel_button().text = "キャンセル"
+	add_child(ask)
+	ask.confirmed.connect(func():
+		_delete_event(event_id)
+		ask.queue_free())
+	ask.canceled.connect(ask.queue_free)
+	ask.popup_centered()
+
+
+# 確認を開いたときのIDから行を探し直し、残った参照をもう一度確かめる。
+func _delete_event(event_id: String) -> void:
+	var events: Array = scenario.get("events", [])
+	var at := events.find_custom(func(event: Dictionary) -> bool: return event.id == event_id)
+	if at < 0:
+		return
+	var reason := _event_delete_problem(event_id)
+	if not reason.is_empty():
+		_status.text = reason
+		return
+	var removed: Dictionary = events.pop_at(at)
+	select_event(mini(at, events.size() - 1))
+	for node: Dictionary in removed.nodes:
+		if node.kind == "shot":
+			edit_state.forget_shot(event_id, node.id)
+	_changed()
+
+
+# イベントを削除しても残る参照だけを調べ、参照元と変更する項目を示す。
+func _event_delete_problem(event_id: String) -> String:
+	var intros: Dictionary = scenario.get("intro_events", {})
+	for faction_id: String in intros:
+		if intros[faction_id] != event_id:
+			continue
+		var title := faction_id
+		for faction: Dictionary in scenario.get("factions", []):
+			if faction.id == faction_id:
+				title = faction.get("name", faction_id)
+				break
+		return "勢力「%s」の開始イベントです。「%s で始めたときに開く」を外してから削除してください。" % [title, title]
+	for event: Dictionary in scenario.get("events", []):
+		if event.id == event_id:
+			continue
+		var title: String = event.get("name", event.id)
+		if event.get("next_event") == event_id:
+			return "「%s」の次章です。「イベント共通の次章」を変更してから削除してください。" % title
+		for node: Dictionary in event.get("nodes", []):
+			if node.kind == "end" and node.get("next_event") == event_id:
+				return "「%s ／ %s」の次章です。「この結末の次章」を変更してから削除してください。" % [title, node.get("title", node.id)]
+	var referring := Composition.event_referrer(scenario, event_id)
+	if not referring.is_empty():
+		return "「%s」の演出が参照しています。「演出の参照」の行き先を変更するか、トラックを外してから削除してください。" % referring
+	return ""
+
+
+# 別イベントを指す演出はそのまま。帯に埋め込んだ演出の内側も調べる。
+func _move_local_shot_refs(shot: Dictionary, origin: String, target: String, depth: int) -> void:
+	if depth > Cuts.COMPOSITION_MAX_DEPTH:
+		return
+	for value: Variant in shot.get("tracks", []):
+		if not value is Dictionary or value.get("kind") != Cuts.COMPOSITION:
+			continue
+		var ref: Variant = value.get("shot_ref")
+		if ref is Dictionary and ref.get("event") == origin:
+			ref.event = target
+		var embedded: Variant = value.get("shot")
+		if embedded is Dictionary:
+			_move_local_shot_refs(embedded, origin, target, depth + 1)
+
+
+# 置く順番だけを変え、元の場面に向かう選択肢や開始位置を付け替えない。
+func duplicate_scene() -> void:
+	var original := _node()
+	if original.is_empty():
+		return
+	var event := _event()
+	var copy := original.duplicate(true)
+	copy.id = _new_id(original.kind, event.nodes)
+	copy.title = "%s（複製）" % original.get("title", original.id)
+	var index := node_index + 1
+	event.nodes.insert(index, copy)
+	select_node(index)
+	_changed()
+
+
+func add_node(kind: String) -> void:
+	var event := _event()
+	if event.is_empty():
+		_status.text = "先にイベントを足してください。"
+		return
+	if kind == "battle" and scenario.bases.is_empty():
+		_status.text = "先に出撃先の拠点を作ってください。"
+		return
+	var node := {"id": _new_id(kind, event.nodes), "kind": kind}
+	var next: String = event.start
+	for candidate: Dictionary in event.nodes:
+		if candidate.kind == "end":
+			next = candidate.id
+			break
+	match kind:
+		"shot": node.merge({"shot": {"duration": 4.0, "tracks": []}, "next": next})
+		"dialogue": node.merge({"speaker": "", "text": "", "next": next})
+		"choice": node.merge({"text": "", "options": [{"label":"進む", "value":"go", "next":next}]})
+		"branch": node.merge({"lua": "return true", "yes": next, "no": next})
+		"battle": node.merge({"base": scenario.bases[0].id, "win": next, "lose": next, "text": ""})
+		"end": node["text"] = ""
+	event.nodes.append(node)
+	select_node(event.nodes.size() - 1)
+	_changed()
+
+
+func _new_id(prefix: String, values: Array) -> String:
+	var ids := values.map(func(item: Dictionary): return item.id)
+	var count := 1
+	while ("%s_%d" % [prefix, count]) in ids:
+		count += 1
+	return "%s_%d" % [prefix, count]
+
+
+func _rebuild() -> void:
+	for c in _fields.get_children():
+		_fields.remove_child(c)
+		c.queue_free()
+	_shot.hide()
+	var n := _node()
+	if n.get("kind") != "shot":
+		_shot.end_edit_session()
+	var event := _event()
+	if event.is_empty():
+		_label(_fields, "イベントを足して、会話や演出をつなぎます。", 16)
+		return
+	_text("イベント名", event.get("name", event.id), func(t: String):
+		event.name = t
+		_events.set_item_text(event_index, t))
+	var start_options := _node_options()
+	_picker("最初の場面", start_options, event.start, func(id: String): event.start = id)
+	var chapters := {"": "なし"}
+	for e: Dictionary in scenario.events:
+		if e.id != event.id:
+			chapters[e.id] = e.get("name", e.id)
+	_picker("イベント共通の次章", chapters, event.get("next_event", ""), func(id: String): event.next_event = id)
+	for side: Dictionary in scenario.get("factions", []):
+		if side.get("neutral", false):
+			continue
+		var enabled := CheckBox.new()
+		enabled.text = "%s で始めたときに開く" % side.name
+		enabled.button_pressed = scenario.get("intro_events", {}).get(side.id) == event.id
+		enabled.toggled.connect(func(on: bool):
+			if not scenario.has("intro_events"):
+				scenario.intro_events = {}
+			if on:
+				scenario.intro_events[side.id] = event.id
+			else:
+				scenario.intro_events.erase(side.id)
+			_changed())
+		_fields.add_child(enabled)
+	_fields.add_child(HSeparator.new())
+	if n.is_empty():
+		return
+	_label(_fields, Flow.NODE_KINDS[n.kind] + "　" + n.id, 20)
+	_text("場面名", n.get("title", n.id), func(t: String):
+		n.title = t
+		_nodes.set_item_text(node_index, Flow.NODE_KINDS[n.kind] + "　" + t))
+	match n.kind:
+		"shot":
+			_link(n, "次の場面", "next")
+			_shot.show()
+			_shot.edit_shot(n.shot, scenario, event.id, n.id)
+		"dialogue":
+			_text("話し手", n.get("speaker", ""), func(t: String): n.speaker = t)
+			_multiline("会話", n.text, func(t: String): n.text = t)
+			_link(n, "クリック後", "next")
+		"choice":
+			_multiline("質問", n.text, func(t: String): n.text = t)
+			for i in n.options.size():
+				var option: Dictionary = n.options[i]
+				_text("選択肢 %d" % (i + 1), option.label, func(t: String): option.label = t)
+				_text("Luaで使う値", option.value, func(t: String): option.value = t)
+				_link(option, "選んだ先", "next")
+				if n.options.size() > 1:
+					_button(_fields, "この選択肢を外す", func():
+						n.options.remove_at(i)
+						_rebuild()
+						_changed())
+			_button(_fields, "選択肢を足す", func():
+				n.options.append({"label": "", "value": "", "next": event.start})
+				_rebuild()
+				_changed())
+		"branch":
+			_multiline("Lua条件", n.lua, func(t: String): n.lua = t)
+			_link(n, "true の行き先", "yes")
+			_link(n, "false の行き先", "no")
+		"battle":
+			var options := {}
+			for base: Dictionary in scenario.bases:
+				options[base.id] = base.name
+			_picker("出撃先", options, n.base, func(id: String): n.base = id)
+			_multiline("出撃前に表示", n.get("text", ""), func(t: String): n.text = t)
+			_link(n, "勝った後", "win")
+			_link(n, "負けた後", "lose")
+		"end":
+			_multiline("結末", n.get("text", ""), func(t: String): n.text = t)
+			var endings := {null: "イベント共通の設定を使う", "": "この結末で終える"}
+			for id: String in chapters:
+				if not id.is_empty():
+					endings[id] = chapters[id]
+			_picker("この結末の次章", endings, n.get("next_event"), _set_ending_chapter.bind(n)).name = &"EndingNextEvent"
+
+
+# 共通を選んだ結末は設定自体を消し、終了を選んだ結末は空の行き先を保存する。
+func _set_ending_chapter(id: Variant, node: Dictionary) -> void:
+	if id == null:
+		node.erase("next_event")
+	else:
+		node.next_event = id
+
+
+func _node_options() -> Dictionary:
+	var options := {}
+	for node: Dictionary in _event().nodes:
+		options[node.id] = Flow.NODE_KINDS[node.kind] + "　" + node.get("title", node.id)
+	return options
+
+
+func _link(node: Dictionary, title: String, key: String) -> void:
+	_picker(title, _node_options(), node.get(key, ""), func(id: String): node[key] = id)
+
+
+func _confirm_delete() -> void:
+	var event := _event()
+	var n := _node()
+	if n.is_empty():
+		return
+	if event.start == n.id:
+		_status.text = "最初の場面を変更してから削除してください。"
+		return
+	if n.kind == "shot":
+		var referring := Composition.referrer(scenario, event.id, n.id)
+		if not referring.is_empty():
+			_status.text = "「%s」から参照されています。参照を外してから削除してください。" % referring
+			return
+	for other: Dictionary in event.nodes:
+		if other == n:
+			continue
+		for key in ["next", "yes", "no", "win", "lose"]:
+			if other.get(key) == n.id:
+				_status.text = "この場面に向かうつながりを変更してから削除してください。"
+				return
+		for option: Dictionary in other.get("options", []):
+			if option.next == n.id:
+				_status.text = "この場面に向かう選択肢を変更してから削除してください。"
+				return
+	var ask := ConfirmationDialog.new()
+	ask.dialog_text = "選んだ場面を削除しますか？"
+	add_child(ask)
+	ask.confirmed.connect(func():
+		var removed: Dictionary = event.nodes.pop_at(node_index)
+		select_node(mini(node_index, event.nodes.size() - 1))
+		if removed.kind == "shot":
+			edit_state.forget_shot(event.id, removed.id)
+		_changed()
+		ask.queue_free())
+	ask.canceled.connect(ask.queue_free)
+	ask.popup_centered()
+
+
+# 冒頭と選択中の場面のどちらからでも、下見用の勢力で再生する。
+func _play(from_selected := false) -> void:
+	var event := _event()
+	if event.is_empty() or is_instance_valid(_preview) or (from_selected and _node().is_empty()):
+		return
+	var invalid := Flow.validate(event)
+	if not invalid.is_empty():
+		_status.text = invalid
+		return
+	_shot.pause()
+	var entry: String = _node().id if from_selected else ""
+	_preview_chapter(event, {"faction": _preview_faction.get_selected_metadata()}, entry)
+
+
+# 実際の物語と同じ次章へ下見をつなぐ。
+func _preview_chapter(event: Dictionary, facts: Dictionary, entry := "") -> void:
+	_preview = Player.new()
+	_preview.project = scenario
+	_preview.preview = true
+	add_child(_preview)
+	_preview.finished.connect(_continue_preview.bind(event))
+	# 途中開始には再開用の一時状態を渡す。台本の開始点は本番と共有している。
+	var previous := {"node": entry, "context": facts} if not entry.is_empty() else {}
+	_preview.begin(event, facts, previous)
+
+
+func _continue_preview(event: Dictionary) -> void:
+	var exit := _preview.flow.chapter_exit(event)
+	var next: String = exit.get("event", "")
+	var facts: Dictionary = exit.get("facts", {})
+	facts = facts.merged({"faction": _preview.flow.context.get("faction", "")})
+	_close_preview()
+	if next.is_empty():
+		return
+	for chapter: Dictionary in scenario.events:
+		if chapter.id == next:
+			_preview_chapter(chapter, facts)
+			return
+	_status.text = "次の章が見つかりません。"
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if is_instance_valid(_preview) and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		_close_preview()
+		get_viewport().set_input_as_handled()
+
+
+func _close_preview() -> void:
+	if is_instance_valid(_preview):
+		_preview.queue_free()
+		_preview = null
+
+
+# 地図で保存した内容を、開いている演出の基準にもする。
+func mark_edit_saved() -> void:
+	_shot.mark_edit_saved(false)
+	if not _shot._origin.is_empty():
+		edit_state.dirty_shots.erase([_shot._origin.event, _shot._origin.node])
+	_update_edit_status()
+
+
+# 場面をまたいでも、ほかの場面の未保存状態を保つ。
+func _shot_changed() -> void:
+	var key := [_shot._origin.event, _shot._origin.node]
+	if _shot.is_edit_dirty():
+		edit_state.dirty_shots[key] = true
+	else:
+		edit_state.dirty_shots.erase(key)
+	_update_edit_status()
+	edited.emit()
+
+
+# 会話やイベント名など、演出の履歴に入らない変更を知らせる。
+func _changed() -> void:
+	edit_state.other_dirty = true
+	_update_edit_status()
+	edited.emit()
+
+
+# 保存済みの内容に戻ったときは、保存を促す表示も消す。
+func _update_edit_status() -> void:
+	_status.text = "変更あり　地図に戻ってシナリオを保存" if edit_state.is_dirty() else "変更なし"
+
+
+func _label(parent: Container, value: String, fs := 16) -> Label:
+	var label := Label.new()
+	label.text = value
+	label.add_theme_font_size_override("font_size", fs)
+	parent.add_child(label)
+	return label
+
+
+func _button(parent: Container, label: String, callback: Callable) -> Button:
+	var button := Button.new()
+	button.text = label
+	button.custom_minimum_size.y = 34
+	button.pressed.connect(callback)
+	parent.add_child(button)
+	return button
+
+
+func _text(label: String, value: String, callback: Callable) -> void:
+	_label(_fields, label)
+	var edit := LineEdit.new()
+	edit.text = value
+	edit.text_changed.connect(func(t: String):
+		callback.call(t)
+		_changed())
+	_fields.add_child(edit)
+
+
+func _multiline(label: String, value: String, callback: Callable) -> void:
+	_label(_fields, label)
+	var edit := TextEdit.new()
+	edit.custom_minimum_size.y = 108
+	edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	edit.text = value
+	edit.text_changed.connect(func():
+		callback.call(edit.text)
+		_changed())
+	_fields.add_child(edit)
+
+
+func _picker(label: String, values: Dictionary, current: Variant, callback: Callable) -> OptionButton:
+	_label(_fields, label)
+	var menu := OptionButton.new()
+	var ids := values.keys()
+	for id: Variant in ids:
+		menu.add_item(values[id])
+	menu.select(ids.find(current))
+	menu.item_selected.connect(func(i: int):
+		callback.call(ids[i])
+		_changed())
+	_fields.add_child(menu)
+	return menu
