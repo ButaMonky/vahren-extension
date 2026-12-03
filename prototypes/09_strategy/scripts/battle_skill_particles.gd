@@ -31,6 +31,7 @@ var _summon_map_switches := -1
 var _last_tick := -1
 var _display_time := 0.0
 var _texture: GradientTexture2D
+var _sprite_bank := ParticlePaint.ParticleSpriteBank.new()
 
 
 func configure(view, project_launch: Callable, mode := Mode.BEAM) -> void:
@@ -77,6 +78,8 @@ func configure(view, project_launch: Callable, mode := Mode.BEAM) -> void:
 			var track := {"id": phase, "kind": Cuts.PARTICLE, "start": 0.0, "end": preset.span,
 				"emitter": preset.emitter, "properties": properties, "keys": preset.keys}
 			phases[phase] = {"duration": preset.span, "tracks": [track]}
+			if preset.emitter.has("sprite"):
+				phases[phase]["sprite_key"] = Cuts.ParticleSprites.image_key(preset.emitter.sprite)
 		if not phases.is_empty():
 			_shots[type_index] = phases
 			_has_start = _has_start or phases.has(_start_phase)
@@ -212,8 +215,11 @@ func _summon_shot(source: int, phase: String) -> Dictionary:
 
 
 func _play(phase: String, shot: Dictionary, source: int, target: int, anchor: Vector2) -> void:
-	plays.append({"phase": phase, "shot": shot, "source": source, "target": target, "anchor": anchor,
-		"tick": _last_tick, "shown_at": _display_time})
+	var play := {"phase": phase, "shot": shot, "source": source, "target": target, "anchor": anchor,
+		"tick": _last_tick, "shown_at": _display_time}
+	if shot.has("sprite_key"):
+		play["art"] = _sprite_bank.fetch(shot.tracks[0].emitter.sprite, shot.sprite_key)
+	plays.append(play)
 
 
 func _age(play: Dictionary) -> float:
@@ -244,6 +250,10 @@ func _draw() -> void:
 			continue
 		var frame: Dictionary = frames[0]
 		var emitter: Dictionary = frame.track.emitter
+		if play.has("art"):
+			if not play.art.textures.is_empty():
+				_draw_lifetime_particles(frame, emitter, play.anchor, play.art)
+			continue
 		if not emitter.get("lifetime_curves", {}).is_empty() or float(emitter.get("aspect", 1.0)) < 1.0:
 			_draw_lifetime_particles(frame, emitter, play.anchor)
 			continue
@@ -261,7 +271,7 @@ func _draw() -> void:
 
 
 # 発射点と命中点はそのまま使い、粒自身の経過割合で見た目を求める。
-func _draw_lifetime_particles(frame: Dictionary, emitter: Dictionary, anchor: Vector2) -> void:
+func _draw_lifetime_particles(frame: Dictionary, emitter: Dictionary, anchor: Vector2, art := {}) -> void:
 	var base: Color = frame.pose.color
 	base.a *= clampf(float(frame.pose.opacity), 0.0, 1.0)
 	var diameter := float(frame.pose.size)
@@ -278,14 +288,16 @@ func _draw_lifetime_particles(frame: Dictionary, emitter: Dictionary, anchor: Ve
 		if look.y <= 0.0 or size.x <= 0.0:
 			continue
 		var center := anchor + Vector2(point.x, point.y)
-		# 回転後の四隅を含む範囲で、完全に画面外の粒を先に除く。
-		var radius := size.length() * 0.5
-		var margin := Vector2.ONE * radius
-		if not bounds.intersects(Rect2(center - margin, margin * 2.0)):
-			continue
 		var tint := base * Cuts.particle_lifetime_tint(emitter, age)
 		tint.a *= look.y
-		if tint.a > 0.0:
+		if tint.a <= 0.0:
+			continue
+		if not art.is_empty():
+			ParticlePaint.paint_sprite_particle(self, art, emitter, age, center, size, look.z, tint, bounds)
+			continue
+		# 回転後の四隅を含む範囲で、完全に画面外の粒を先に除く。
+		var margin := Vector2.ONE * (size.length() * 0.5)
+		if bounds.intersects(Rect2(center - margin, margin * 2.0)):
 			ParticlePaint.paint_lifetime_particle(self, _texture, center, size, look.z, tint, bounds)
 
 

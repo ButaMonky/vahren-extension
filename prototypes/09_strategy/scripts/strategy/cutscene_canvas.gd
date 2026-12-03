@@ -39,6 +39,8 @@ var _grayscale_material: ShaderMaterial
 var _captions: Control
 var _particle_texture: GradientTexture2D
 var _particle_births := {}
+var _sprite_bank := ParticleSpriteBank.new()
+var _sprite_tracks := {}
 var _composition_layer: Control
 var _portrait_layer: Control
 var _portrait_outputs := {}
@@ -111,6 +113,8 @@ func present(document: Dictionary) -> void:
 	_rigs.clear()
 	_sounds.clear()
 	_particle_births.clear()
+	_sprite_tracks.clear()
+	_sprite_bank.clear()
 	_drop_glow_scene()
 	_sync_compositions([], Vector2i.ZERO)
 	_sync_portrait_outputs([], Vector2i.ZERO, false)
@@ -203,7 +207,8 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 		_particle_births.clear()
 	else:
 		births_changed = _sync_particle_births(frame.pose.particles)
-	var dirty := force or births_changed or _visual_changed(frame.pose, frame.time)
+	var sprites_changed := _sync_particle_sprites([] if has_glow else frame.pose.particles)
+	var dirty := force or births_changed or sprites_changed or _visual_changed(frame.pose, frame.time)
 	seconds = frame.time
 	_pose = frame.pose
 	_composition_count = frame.count
@@ -576,6 +581,7 @@ func _new_composition(resolution: Vector2i) -> SubViewport:
 	canvas._inside_composition = true
 	canvas._textures = _textures
 	canvas._rigs = _rigs
+	canvas._sprite_bank = _sprite_bank
 	canvas.size = resolution
 	surface.add_child(canvas)
 	add_child(surface)
@@ -930,9 +936,82 @@ static func _make_particle_texture() -> GradientTexture2D:
 	return texture
 
 
+# 入れ子の描画もアトラスを共有する。現在の帯で使う絵は再生中に捨てない。
+class ParticleSpriteBank extends RefCounted:
+	const MAX_PIXELS := 8 * 1024 * 1024
+	const MAX_ENTRIES := 24
+	var _entries := {}
+	var _pixels := 0
+
+	func fetch(sprite: Dictionary, key: Array) -> Dictionary:
+		if _entries.has(key):
+			var cached: Dictionary = _entries[key]
+			_entries.erase(key)
+			_entries[key] = cached
+			return cached
+		var loaded := Cuts.ParticleSprites.read(sprite)
+		var textures: Array[Texture2D] = []
+		var frame_size := Vector2i.ZERO
+		if loaded.problem.is_empty():
+			var image: Image = loaded.image
+			frame_size = Cuts.ParticleSprites.frame_rect(sprite, image.get_size(), 0).size
+			for index in int(sprite.frames):
+				var region := Cuts.ParticleSprites.frame_rect(sprite, image.get_size(), index)
+				# 隣のコマが混ざらないように切り出し、透明の縁を線形補間に合わせる。
+				var frame := image.get_region(region)
+				frame.fix_alpha_edges()
+				textures.append(ImageTexture.create_from_image(frame))
+		else:
+			push_warning(String(loaded.problem))
+		var pixels := frame_size.x * frame_size.y * textures.size()
+		while not _entries.is_empty() and (_entries.size() >= MAX_ENTRIES or _pixels + pixels > MAX_PIXELS):
+			var oldest: Array = _entries.keys()[0]
+			_pixels -= int(_entries[oldest].pixels)
+			_entries.erase(oldest)
+		var art := {"textures": textures, "size": frame_size, "pixels": pixels}
+		_entries[key] = art
+		_pixels += pixels
+		return art
+
+	func clear() -> void:
+		_entries.clear()
+		_pixels = 0
+
+
+# 秒ごとのサンプルからは、同じ帯と画像を参照するだけで復号しない。
+func _sync_particle_sprites(frames: Array) -> bool:
+	var records := {}
+	var changed := false
+	for frame: Dictionary in frames:
+		var raw: Variant = frame.track.emitter.get("sprite")
+		if not raw is Dictionary:
+			continue
+		var record: Dictionary = _sprite_tracks.get(frame.id, {})
+		var pivot: Array = raw.get("pivot", []) if raw.get("pivot", []) is Array else []
+		var look := [raw.get("fps"), pivot.duplicate(), frame.track.emitter.get("sprite_tint", false)]
+		if record.is_empty() or not is_same(raw, record.sprite):
+			var art := {}
+			if Cuts.ParticleSprites.validate(raw).is_empty():
+				art = _sprite_bank.fetch(raw, Cuts.ParticleSprites.image_key(raw))
+			record = {"sprite": raw, "art": art, "look": look}
+			changed = true
+		elif record.look != look:
+			record.look = look
+			changed = true
+		records[frame.id] = record
+	changed = changed or records.size() != _sprite_tracks.size()
+	_sprite_tracks = records
+	return changed
+
+
 # 描画は演出の枠で切り、黒い余白には出さない。
 func _draw_particles(frame: Dictionary, world: Transform2D, stage: Rect2) -> void:
 	var emitter: Dictionary = frame.track.emitter
+	if emitter.has("sprite"):
+		var art: Dictionary = _sprite_tracks.get(frame.id, {}).get("art", {})
+		if not art.is_empty() and not art.textures.is_empty():
+			_draw_lifetime_particles(frame, world, stage, emitter, art)
+		return
 	if not emitter.get("lifetime_curves", {}).is_empty() or float(emitter.get("aspect", 1.0)) < 1.0:
 		_draw_lifetime_particles(frame, world, stage, emitter)
 		return
@@ -961,7 +1040,8 @@ func _draw_particles(frame: Dictionary, world: Transform2D, stage: Rect2) -> voi
 
 
 # 形を設定した帯だけは、出生時刻ごとに見た目を変えて描く。
-func _draw_lifetime_particles(frame: Dictionary, world: Transform2D, stage: Rect2, emitter: Dictionary) -> void:
+func _draw_lifetime_particles(frame: Dictionary, world: Transform2D, stage: Rect2, emitter: Dictionary,
+		art := {}) -> void:
 	var color: Color = frame.pose.color
 	color.a *= clampf(float(frame.pose.opacity), 0.0, 1.0)
 	var diameter := float(frame.pose.size) * world.x.x
@@ -980,15 +1060,33 @@ func _draw_lifetime_particles(frame: Dictionary, world: Transform2D, stage: Rect
 		var point := points[index]
 		var center := world * Vector2(point.x, point.y)
 		var dimensions := Vector2(1.0, look.w) * (diameter * look.x)
-		paint_lifetime_particle(_foreground, _particle_texture, center, dimensions, look.z, tint, stage)
+		if art.is_empty():
+			paint_lifetime_particle(_foreground, _particle_texture, center, dimensions, look.z, tint, stage)
+		else:
+			paint_sprite_particle(_foreground, art, emitter, age, center, dimensions, look.z, tint, stage)
+
+
+# 大きさは横を基準にし、縦は原画の比率と設定した縦横比を掛ける。
+static func paint_sprite_particle(node: CanvasItem, art: Dictionary, emitter: Dictionary, age: float,
+		anchor: Vector2, dimensions: Vector2, degrees: float, tint: Color, bounds: Rect2) -> void:
+	var sprite: Dictionary = emitter.sprite
+	var size: Vector2i = art.size
+	var dimension := dimensions * Vector2(1.0, float(size.y) / size.x)
+	var pivot := Vector2(float(sprite.pivot[0]), float(sprite.pivot[1]))
+	var look := tint if emitter.get("sprite_tint", false) else Color(1.0, 1.0, 1.0, tint.a)
+	var age_seconds := age * float(emitter.lifetime)
+	var texture: Texture2D = art.textures[Cuts.ParticleSprites.frame_at(sprite, age_seconds)]
+	paint_lifetime_particle(node, texture, anchor, dimension, degrees, look, bounds, pivot)
 
 
 # 回転した四隅を舞台の縁で切り、切った点のテクスチャ座標を求める。
 static func paint_lifetime_particle(node: CanvasItem, texture: Texture2D, center: Vector2,
-		dimensions: Vector2, degrees: float, tint: Color, bounds: Rect2) -> void:
-	var half := dimensions * 0.5
+		dimensions: Vector2, degrees: float, tint: Color, bounds: Rect2,
+		pivot := Vector2(0.5, 0.5)) -> void:
+	var offset := dimensions * pivot
+	var opposite := dimensions - offset
 	if is_zero_approx(fmod(degrees, 360.0)):
-		var area := Rect2(center - half, dimensions)
+		var area := Rect2(center - offset, dimensions)
 		var clipped := bounds.intersection(area)
 		if clipped == area:
 			node.draw_texture_rect(texture, area, false, tint)
@@ -999,7 +1097,7 @@ static func paint_lifetime_particle(node: CanvasItem, texture: Texture2D, center
 		return
 	var pose := Transform2D(deg_to_rad(degrees), center)
 	var polygon := PackedVector2Array([
-		pose * -half, pose * Vector2(half.x, -half.y), pose * half, pose * Vector2(-half.x, half.y)])
+		pose * -offset, pose * Vector2(opposite.x, -offset.y), pose * opposite, pose * Vector2(-offset.x, opposite.y)])
 	if bounds.has_point(polygon[0]) and bounds.has_point(polygon[1]) \
 			and bounds.has_point(polygon[2]) and bounds.has_point(polygon[3]):
 		node.draw_colored_polygon(polygon, tint,
@@ -1011,7 +1109,7 @@ static func paint_lifetime_particle(node: CanvasItem, texture: Texture2D, center
 	for visible: PackedVector2Array in Geometry2D.intersect_polygons(polygon, border):
 		var uv := PackedVector2Array()
 		for point: Vector2 in visible:
-			uv.append((inverse * point + half) / dimensions)
+			uv.append((inverse * point + offset) / dimensions)
 		node.draw_colored_polygon(visible, tint, uv, texture)
 
 
