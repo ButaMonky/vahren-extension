@@ -74,6 +74,11 @@ const MASK_CHANNELS := {
 	"mask_feather": Vector2(0, 512),
 }
 const MASKABLE_KINDS := ["portrait", COMPOSITION]
+const TRAIL_DEFAULT := {"count":0, "interval":0.1, "opacity":0.5}
+const TRAIL_MAX_PER_TRACK := 4
+const TRAIL_MAX_PER_SHOT := 12
+const TRAIL_INTERVAL_MIN := 0.02
+const TRAIL_INTERVAL_MAX := 1.0
 const LAYER_BLENDS := {"normal": "通常", "add": "加算", "multiply": "乗算", "screen": "スクリーン"}
 const PARTICLE_BLENDS := {"normal": "通常", "add": "加算"}
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
@@ -204,6 +209,7 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		return "入れ子を含めたトラックは%d本までです。" % COMPOSITION_MAX_TRACKS
 	var used := {}
 	var groups := {}
+	var trail_counts := {}
 	var grayscale_seen := false
 	var distortion_count := 0
 	var glow_count := 0
@@ -243,6 +249,11 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "トラック「%s」の立ち絵の枠を確認してください。" % track.id
 		if track.has("mask") and (kind not in MASKABLE_KINDS or not _valid_mask(track.mask)):
 			return "トラック「%s」のマスクの種類・範囲・PNG素材を確認してください。" % track.id
+		if track.has("trail"):
+			if kind not in MASKABLE_KINDS or not valid_trail(track.trail):
+				return "トラック「%s」の残像の本数・間隔・不透明度を確認してください。" % track.id
+			if float(track.trail.opacity) > 0.0:
+				trail_counts[group_id] = maxi(int(trail_counts.get(group_id, 0)), int(track.trail.count))
 		if track.has("blend"):
 			var modes: Dictionary = PARTICLE_BLENDS if kind == PARTICLE else LAYER_BLENDS
 			if (kind != PARTICLE and kind not in MASKABLE_KINDS) or not track.blend is String or not modes.has(track.blend):
@@ -310,6 +321,11 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			if (not schema.has(prop) and not mask_key) or not _keys_match(prop, key_map[prop], schema.get(prop, 0.0), horizon, kind):
 				return "トラック「%s」のキーを確認してください。" % track.id
 		used[track.id] = true
+	var trails := 0
+	for count_in_group: int in trail_counts.values():
+		trails += count_in_group
+	if trails > TRAIL_MAX_PER_SHOT:
+		return "一つの場面の残像の上限は%d本です。" % TRAIL_MAX_PER_SHOT
 	for id: String in groups:
 		var spans: Array = groups[id].spans
 		spans.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
@@ -572,7 +588,7 @@ static func camera_at(track: Dictionary, at: float) -> Dictionary:
 	return pose
 
 
-static func sample(shot: Dictionary, time: float) -> Dictionary:
+static func sample(shot: Dictionary, time: float, include_trails := true) -> Dictionary:
 	var duration := float(shot.get("duration", 0))
 	var at := clampf(time, 0.0, duration)
 	var result := {"backgrounds": [], "portraits": [], "captions": [], "audio": [], "effects": [],
@@ -596,31 +612,12 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 			continue
 		if kind in [REGION_GRAYSCALE, REGION_DISTORTION, REGION_GLOW] and not track.get("enabled", true):
 			continue
-		var pose: Dictionary = CHANNELS[kind].duplicate()
-		pose.merge(track.get("properties", {}), true)
-		var caption_onset := 0.0
-		for prop: String in track.get("keys", {}):
-			if MASK_CHANNELS.has(prop):
-				continue
-			var keys: Array = track.keys[prop]
-			if keys.is_empty():
-				continue
-			if is_discrete_channel(prop, pose[prop]):
-				var previous := step_key(keys, key_time)
-				if not previous.is_empty():
-					pose[prop] = previous[1]
-					if prop == "clip":
-						pose["clip_offset"] = key_time - float(previous[0])
-					elif prop == "text":
-						caption_onset = float(previous[0])
-			else:
-				pose[prop] = Keyframes.sample(keys, key_time)
-		if pose.get("color") is String:
-			pose["color"] = Color(pose.color)
-		if pose.get("outline_color") is String:
-			pose["outline_color"] = Color(pose.outline_color)
+		var pose := _track_pose(track, key_time)
 		if kind == COMPOSITION:
+			var previous_frames: int = result.compositions.size()
 			_sample_composition(track, at, key_time, pose, result.compositions)
+			if include_trails and result.compositions.size() > previous_frames and track.has("trail"):
+				_attach_trails(shot, track, at, result.compositions.back())
 		else:
 			var frame := {"id": track.id, "source": track.get("source", ""),
 				"offset": key_time, "pose": pose, "track": track}
@@ -630,8 +627,13 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 				# 停止中の編集でも前に描いた枠と比較できるよう、設定を写す。
 				if track.has("frame"):
 					frame["portrait_frame"] = track.frame.duplicate()
+				if include_trails and track.has("trail"):
+					_attach_trails(shot, track, at, frame)
+					if frame.has("trails"):
+						result["has_portrait_trails"] = true
 			elif kind == "caption":
-				frame.visible_characters = _caption_character_limit(track, key_time, caption_onset)
+				frame.visible_characters = pose.caption_characters
+				pose.erase("caption_characters")
 			elif kind == PARTICLE:
 				has_followup = has_followup or track.has("followup")
 				if track.get("blend", "normal") == "add":
@@ -654,6 +656,96 @@ static func sample(shot: Dictionary, time: float) -> Dictionary:
 	if camera_shake != Vector2.ZERO:
 		result[CAMERA_SHAKE] = camera_shake
 	return result
+
+
+# 本数は整数だけを許し、旧作品や無効化した帯は従来の描画へ渡す。
+static func valid_trail(value: Variant) -> bool:
+	if not value is Dictionary or value.size() != TRAIL_DEFAULT.size():
+		return false
+	var count: Variant = value.get("count")
+	var interval: Variant = value.get("interval")
+	var opacity: Variant = value.get("opacity")
+	return (_num(count) and count == floorf(count) and count >= 0 and count <= TRAIL_MAX_PER_TRACK
+		and _num(interval) and interval >= TRAIL_INTERVAL_MIN and interval <= TRAIL_INTERVAL_MAX
+		and _num(opacity) and opacity >= 0.0 and opacity <= 1.0)
+
+
+# 立ち絵の現在と過去で、動きや表情の切替、補間を共通にする。
+static func _track_pose(track: Dictionary, key_time: float) -> Dictionary:
+	var kind: String = track.kind
+	var pose: Dictionary = CHANNELS[kind].duplicate()
+	pose.merge(track.get("properties", {}), true)
+	var caption_onset := 0.0
+	for prop: String in track.get("keys", {}):
+		if MASK_CHANNELS.has(prop):
+			continue
+		var keys: Array = track.keys[prop]
+		if keys.is_empty():
+			continue
+		if is_discrete_channel(prop, pose[prop]):
+			var previous := step_key(keys, key_time)
+			if not previous.is_empty():
+				pose[prop] = previous[1]
+				if prop == "clip":
+					pose["clip_offset"] = key_time - float(previous[0])
+				elif prop == "text":
+					caption_onset = float(previous[0])
+		else:
+			pose[prop] = Keyframes.sample(keys, key_time)
+	if pose.get("color") is String:
+		pose["color"] = Color(pose.color)
+	if pose.get("outline_color") is String:
+		pose["outline_color"] = Color(pose.outline_color)
+	if kind == "caption":
+		pose.caption_characters = _caption_character_limit(track, key_time, caption_onset)
+	return pose
+
+
+# 同じ帯を分割しても、過去の指定時刻にある分割前半へ戻る。
+static func _trail_source(shot: Dictionary, track: Dictionary, at: float) -> Dictionary:
+	if at >= float(track.start):
+		return track
+	if track.has("split_group"):
+		for earlier: Dictionary in shot.tracks:
+			if (earlier.get("split_group") == track.split_group and earlier.kind == track.kind
+					and at >= float(earlier.start) and at < float(earlier.end)):
+				return earlier
+	return {}
+
+
+# 再生履歴を参照せず、過去の時刻・素材・マスクを古い順に並べる。
+static func _attach_trails(shot: Dictionary, track: Dictionary, at: float, frame: Dictionary) -> void:
+	var options: Variant = track.trail
+	if not valid_trail(options) or options.count == 0 or options.opacity == 0.0:
+		return
+	var previous := []
+	var count := int(options.count)
+	for index in range(count, 0, -1):
+		var when := at - float(options.interval) * index
+		var source := _trail_source(shot, track, when)
+		if source.is_empty():
+			continue
+		var fade := float(options.opacity) * float(count - index + 1) / float(count)
+		var local := when - key_origin(source)
+		var pose := _track_pose(source, local)
+		var key := [track.id, index]
+		if track.kind == COMPOSITION:
+			var item := []
+			_sample_composition(source, when, local, pose, item)
+			if item.is_empty():
+				continue
+			item[0].trail_key = key
+			item[0].opacity = float(item[0].opacity) * fade
+			previous.append(item[0])
+		else:
+			var ghost := {"id": track.id, "source": source.get("source", ""), "offset":local, "pose":pose,
+				"track": source, "mask":_sample_mask(source, local), "blend":source.get("blend", "normal"),
+				"trail_key":key, "trail_fade":fade}
+			if source.has("frame"):
+				ghost.portrait_frame = source.frame.duplicate()
+			previous.append(ghost)
+	if not previous.is_empty():
+		frame.trails = previous
 
 
 # 本文を出した時刻から、速度が一定の区間ごとに文字数を足す。0はその時刻から全文表示。
