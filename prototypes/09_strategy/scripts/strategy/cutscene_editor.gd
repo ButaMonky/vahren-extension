@@ -17,7 +17,7 @@ const ParticlePreview := preload("cutscene_particle_preview.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
 const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"不透明度", "scale":"大きさ",
 	"rotation":"角度", "size":"粒の直径（px）", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "mouth":"口の形", "volume":"音量", "strength":"白黒の強さ（%）", "silhouette":"影絵の強さ（%）",
-	"pan":"左右の位置", "mask_x":"マスクの横位置", "mask_y":"マスクの縦位置", "mask_width":"マスクの幅",
+	"pan":"左右の位置", "speaker":"話者名", "outline_color":"縁取りの色", "mask_x":"マスクの横位置", "mask_y":"マスクの縦位置", "mask_width":"マスクの幅",
 	"mask_height":"マスクの高さ", "mask_feather":"マスクのぼかし"}
 const TRACK_MIN_LENGTH := 0.01
 const HISTORY_LIMIT := 64
@@ -1423,6 +1423,13 @@ func _property_title(prop: String, kind: String) -> String:
 		return REGION_EFFECTS[kind].fields[prop][0]
 	if kind == Cuts.COMPOSITION and Cuts.COMPOSITION_FIELDS.has(prop):
 		return Cuts.COMPOSITION_FIELDS[prop][0]
+	if kind == "caption":
+		if Cuts.CAPTION_FIELDS.has(prop):
+			return Cuts.CAPTION_FIELDS[prop][0]
+		if prop == "text":
+			return "字幕の本文"
+		if prop == "color":
+			return "文字の色"
 	return PROPS.get(prop, prop)
 
 
@@ -1781,6 +1788,8 @@ func _rebuild() -> void:
 		_timeline.queue_redraw())
 	if track.kind == "audio":
 		channel_picker.name = &"StoryAudioChannel"
+	elif track.kind == "caption":
+		channel_picker.name = &"StoryCaptionChannel"
 	# 古い帯では設定が省略される。実際に入力したときだけ帯に書き戻す。
 	var prop := channel
 	var base = _base_value(track, prop, schema[prop])
@@ -1798,7 +1807,8 @@ func _rebuild() -> void:
 	for i in keys.size():
 		var at := origin + float(keys[i][0])
 		if _time_in_track(track, at):
-			available[str(i)] = "%.2f 秒　%s" % [at, str(keys[i][1])]
+			available[str(i)] = _caption_key_label(at, prop, keys[i][1]) if track.kind == "caption" \
+				else "%.2f 秒　%s" % [at, str(keys[i][1])]
 	if selected_key >= 0 and not available.has(str(selected_key)):
 		selected_key = -1
 	if available.size() < keys.size():
@@ -1809,6 +1819,8 @@ func _rebuild() -> void:
 		_rebuild())
 	if Cuts.MASK_CHANNELS.has(prop):
 		_mask_key_picker = key_picker
+	elif track.kind == "caption":
+		key_picker.name = &"StoryCaptionKeyList"
 	_button(_fields, "再生位置にキーを足す", _insert_keys.bind([channel])).name = &"StoryAddChannelKey"
 	_button(_fields, "全項目にキーを足す", _insert_keys.bind(schema.keys()))
 	if selected_key >= 0 and selected_key < keys.size():
@@ -1828,12 +1840,14 @@ func _rebuild() -> void:
 				_changed("キーの時刻を変更", before))
 		_value("キーの値", key[1], func(v: Variant):
 			key[1] = v
-			if channel == "pan":
+			if track.kind == "caption":
+				key_picker.set_item_text(key_picker.selected, _caption_key_label(Cuts.key_origin(track) + float(key[0]), prop, v))
+			elif channel == "pan":
 				key_picker.set_item_text(key_picker.selected, "%.2f 秒　%+.1f" % [Cuts.key_origin(track) + float(key[0]), v])
 			elif channel in ["strength", "silhouette"]:
 				key_picker.set_item_text(key_picker.selected, "%.2f 秒　%.2f%%" % [Cuts.key_origin(track) + float(key[0]), v])
 			_changed("キーの値を変更"))
-		if not base is String or channel == "color":
+		if not Cuts.is_discrete_channel(channel, base):
 			var ease := Ease.new()
 			_fields.add_child(ease)
 			for field: SpinBox in ease.find_children("*", "SpinBox", true, false):
@@ -1862,6 +1876,17 @@ func _rebuild() -> void:
 	_sync_preview_bounds()
 
 
+# 長い本文や改行を含むキーでも、時刻と先頭の文字を一覧に収める。
+func _caption_key_label(at: float, prop: String, value: Variant) -> String:
+	var text := str(value)
+	if prop == "text" or prop == "speaker":
+		var first := text.get_slice("\n", 0)
+		text = first.left(14) + ("…" if text.length() > 14 or first != text else "")
+	elif prop == "reveal_speed":
+		text = "全文" if float(value) == 0.0 else "%s 文字/秒" % String.num(float(value), 1)
+	return "%.2f 秒　%s" % [at, text]
+
+
 func _insert_keys(props: Array) -> void:
 	var before := _edit_view()
 	var track := _current()
@@ -1877,7 +1902,7 @@ func _insert_keys(props: Array) -> void:
 				break
 		if index == -1:
 			var value = _base_value(track, prop, schema[prop])
-			var discrete: bool = value is String and prop != "color"
+			var discrete := Cuts.is_discrete_channel(prop, value)
 			if not keys.is_empty():
 				if discrete:
 					var previous := Cuts.step_key(keys, t)
@@ -1963,6 +1988,9 @@ func _track_settings(track: Dictionary) -> void:
 		_composition_settings(track)
 	if track.kind == "portrait" or track.kind == Cuts.COMPOSITION:
 		_mask_settings(track)
+	if track.kind == "caption":
+		var hint := _label("位置は舞台の左上が起点です。行幅0は手動改行のみ、文字送り0は全文表示です。")
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 # 揺れの入力欄は区間の下に置き、既存のカメラのキーを編集せず重ねる。
@@ -3882,6 +3910,31 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 		field.name = &"StoryAudioPanKey" if title == "キーの値" else &"StoryAudioPanBase"
 		field.tooltip_text = "−100 は左、0 は中央、100 は右です。"
 		field.get_line_edit().tooltip_text = field.tooltip_text
+	elif track_kind == "caption":
+		var prefix := "StoryCaptionKey_" if title == "キーの値" else "StoryCaptionBase_"
+		var name := prefix + channel
+		if Cuts.CAPTION_FIELDS.has(channel):
+			var spec: Array = Cuts.CAPTION_FIELDS[channel]
+			var field := _number(title, value, spec[1], spec[2], callback, spec[3])
+			field.name = name
+			field.suffix = spec[4]
+		elif channel == "text":
+			_label(title)
+			var body := TextEdit.new()
+			body.name = name
+			body.custom_minimum_size.y = 94
+			body.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+			body.text = value
+			body.text_changed.connect(func(): callback.call(body.text))
+			_fields.add_child(body)
+		elif channel == "speaker":
+			_text(title, value, callback).name = name
+		elif Cuts.is_color_channel(channel):
+			_color_input(title, value, callback).name = name
+		else:
+			var low := 0.0 if channel == "opacity" else -10000.0
+			var high := 1.0 if channel == "opacity" else 10000.0
+			_number(title, value, low, high, callback).name = name
 	elif value is String:
 		if channel in ["expression", "mouth"]:
 			var source := String(_current().get("source", ""))
@@ -3891,19 +3944,8 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 			var selector := _pick(title, options, value, callback)
 			if channel == "mouth":
 				selector.name = "PortraitMouth" + ("KeyValue" if title == "キーの値" else "BaseValue")
-		elif channel == "color":
-			_label(title)
-			var color := ColorPickerButton.new()
-			color.color = Color(value)
-			color.color_changed.connect(func(c: Color): callback.call("#" + c.to_html()))
-			color.picker_created.connect(func():
-				var gesture := ColorGesture.new()
-				gesture.pointer_input = _pointer_edit_input.bind(color)
-				color.get_picker().add_child(gesture))
-			color.popup_closed.connect(func():
-				if _pointer_owner == color:
-					_finish_pointer_edit(_pointer_gesture))
-			_fields.add_child(color)
+		elif Cuts.is_color_channel(channel):
+			_color_input(title, value, callback)
 		else:
 			_text(title, value, callback)
 	elif channel in ["strength", "silhouette"]:
@@ -3937,12 +3979,29 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 		_number(title, value, -10000, 10000, callback)
 
 
-func _text(title: String, value: String, callback: Callable) -> void:
+func _color_input(title: String, value: String, callback: Callable) -> ColorPickerButton:
+	_label(title)
+	var color := ColorPickerButton.new()
+	color.color = Color(value)
+	color.color_changed.connect(func(c: Color): callback.call("#" + c.to_html()))
+	color.picker_created.connect(func():
+		var gesture := ColorGesture.new()
+		gesture.pointer_input = _pointer_edit_input.bind(color)
+		color.get_picker().add_child(gesture))
+	color.popup_closed.connect(func():
+		if _pointer_owner == color:
+			_finish_pointer_edit(_pointer_gesture))
+	_fields.add_child(color)
+	return color
+
+
+func _text(title: String, value: String, callback: Callable) -> LineEdit:
 	_label(title)
 	var field := LineEdit.new()
 	field.text = value
 	field.text_changed.connect(callback)
 	_fields.add_child(field)
+	return field
 
 
 func _number(title: String, value: float, minimum: float, maximum: float, callback: Callable, step := 0.01) -> SpinBox:
