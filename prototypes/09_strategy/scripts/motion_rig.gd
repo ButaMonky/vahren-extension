@@ -751,6 +751,7 @@ static func _sample_pose(data: Dictionary, clip: Dictionary, elapsed: float, fac
 		}
 		if mouth_images.has(part.id):
 			drawn.mouth_fallback = drawn.image
+			drawn.mouth_fallback_pivot = drawn.pivot
 			drawn.image = mouth_images[part.id]
 			drawn.pivot = _point(shared_pivot)
 		var mesh: Variant = part.get("mesh")

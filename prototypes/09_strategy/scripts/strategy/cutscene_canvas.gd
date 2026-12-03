@@ -1187,6 +1187,8 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 		var image := _texture(Rig.image_path(rig_path, part.image))
 		if image == null and part.has("mouth_fallback") and not part.mouth_fallback.is_empty():
 			image = _texture(Rig.image_path(rig_path, part.mouth_fallback))
+			# 口の代わりに描く PNG と、その画像の支点を一緒に戻す。
+			part.pivot = part.mouth_fallback_pivot
 		if image == null:
 			continue
 		if has_frame:
