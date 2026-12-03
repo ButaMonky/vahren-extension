@@ -10,6 +10,7 @@ const Schema := preload("res://scripts/editor/gimmick_schema.gd")
 const TimelineView := preload("res://scripts/editor/timeline_view.gd")
 const GimmickRunner := preload("res://scripts/gimmick_runner.gd")
 const GimmickView := preload("res://scripts/gimmick_view.gd")
+const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const Composition := preload("res://scripts/strategy/cutscene_composition.gd")
 const ScenarioDocument := preload("res://scripts/strategy/scenario_authoring.gd")
@@ -620,6 +621,9 @@ func _choose_cutscene(path: String, track: Dictionary) -> void:
 
 func _set_field(tr: Dictionary, k: String, v) -> void:
 	edit_begin()
+	if k == "anim" and tr.get(k) != v:
+		tr.erase(GimmickSprites.FIELD)
+		tr.erase(GimmickSprites.ORIGIN)
 	tr[k] = v
 	editor.end_meta_edit()
 	changed()
@@ -652,9 +656,14 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 		"choice":
 			var ob := OptionButton.new()
 			var cs := Schema.choices(String(f["choices"]), editor)
+			var carried := k == "anim" and GimmickSprites.has_reference(tr)
+			var id := String(tr.get(k, ""))
+			if carried and not cs.any(func(item: Array) -> bool: return item[0] == id):
+				cs.append([id, id])
 			for i in cs.size():
-				ob.add_item(String(cs[i][1]))
-				if cs[i][0] == String(tr.get(k, "")):
+				var selected_id: bool = cs[i][0] == id
+				ob.add_item(id + "（地図に同梱）" if carried and selected_id else String(cs[i][1]))
+				if selected_id:
 					ob.selected = i
 			ob.item_selected.connect(func(i: int) -> void: _set_field(tr, k, cs[i][0]))
 			_props.add_child(ob)
@@ -971,8 +980,9 @@ func draw_projected_preview(node: Node2D, surface) -> void:
 
 
 func _draw_projected_sprites(node: Node2D, surface, track: Dictionary, local_time: float) -> void:
-	var clip := preload("res://scripts/map_anim_clip.gd").get_clip(String(track.get("anim", "")))
-	if clip.is_empty():
+	var portable: Dictionary = _gv.portable_sprite(track) if _gv != null else {}
+	var clip := preload("res://scripts/map_anim_clip.gd").get_clip(String(track.get("anim", ""))) if portable.is_empty() else {}
+	if clip.is_empty() and portable.is_empty():
 		return
 	var zoom: float = surface.zoom_value
 	var art_scale := zoom * clampf(float(track.get("appearance", {}).get("scale", 1)), 0.1, 8.0)
@@ -980,11 +990,18 @@ func _draw_projected_sprites(node: Node2D, surface, track: Dictionary, local_tim
 		var pose := GimmickView.sample_sprite(path, local_time, track, editor.view.step)
 		if pose.is_empty():
 			continue
-		var frame: Texture2D = clip.frames[GimmickView.frame_at(track, pose.frame_time, clip.frames.size())]
 		var p: Vector2 = pose.point
 		var foot: Vector2 = surface._g(p.x, p.y) - Vector2(0, float(pose.lift) * zoom)
-		node.draw_texture_rect(frame, Rect2(foot - Vector2(clip.foot) * art_scale, frame.get_size() * art_scale), false,
-			Color(1.0, 1.0, 1.0, float(pose.fade)))
+		var tint := Color(1.0, 1.0, 1.0, float(pose.fade))
+		if portable.is_empty():
+			var frame: Texture2D = clip.frames[GimmickView.frame_at(track, pose.frame_time, clip.frames.size())]
+			node.draw_texture_rect(frame, Rect2(foot - Vector2(clip.foot) * art_scale, frame.get_size() * art_scale), false, tint)
+		else:
+			var sheet: Texture2D = portable.texture
+			var size := sheet.get_size() / Vector2(portable.frames, 1)
+			var index := GimmickView.frame_at(track, pose.frame_time, portable.frames)
+			var region := Rect2(Vector2(size.x * index, 0), size)
+			node.draw_texture_rect_region(sheet, Rect2(foot - Vector2(portable.foot) * art_scale, size * art_scale), region, tint)
 
 
 func status_text() -> String:

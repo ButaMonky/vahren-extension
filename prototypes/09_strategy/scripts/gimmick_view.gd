@@ -13,6 +13,7 @@ extends Node2D
 const GroundParticles := preload("gimmick_ground_particles.gd")
 const Keyframes := preload("res://scripts/keyframes.gd")
 const Library := preload("res://scripts/library.gd")
+const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const CutsceneCanvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 
@@ -51,6 +52,8 @@ var _shake_rng := RandomNumberGenerator.new()
 var _tex := {}
 var _anims := {}
 var _sprite_textures := {}
+var _portable_sprite_images := {}
+var _portable_sprite_textures := {}
 var _sounds := {}
 
 
@@ -77,7 +80,25 @@ func inherit_resources(previous) -> void:
 	_tex = previous._tex
 	_anims = previous._anims
 	_sprite_textures = previous._sprite_textures
+	_portable_sprite_images = previous._portable_sprite_images
+	_portable_sprite_textures = previous._portable_sprite_textures
 	_sounds = previous._sounds
+
+
+# 同梱のシートを戦闘と二画面の下見で共用する。登録表と別のファイルは別の絵として扱う。
+func portable_sprite(track: Dictionary) -> Dictionary:
+	if not GimmickSprites.has_reference(track):
+		return {}
+	var art := GimmickSprites.read_sheet(track, _portable_sprite_images)
+	if art.has("error"):
+		var fallback: Texture2D = _tex.get(String(track.get("anim", "")), _tex.get("boulder"))
+		if fallback == null:
+			return {}
+		var size := fallback.get_size() / Vector2(8, 1)
+		return {"texture": fallback, "frames": 8, "foot": Vector2(size.x * 0.5, size.y - 2)}
+	if not _portable_sprite_textures.has(art.path):
+		_portable_sprite_textures[art.path] = ImageTexture.create_from_image(art.image)
+	return {"texture": _portable_sprite_textures[art.path], "frames": art.frames, "foot": art.foot}
 
 
 # p_runner：台本を動かしている係（省略すると戦闘の計算のもの）。エディターの再生では別の係を渡す
@@ -185,12 +206,16 @@ func _append_active_gimmicks() -> void:
 				"sprite":
 					var list: Array = []
 					var anim := String(tr["anim"])
-					var lib_anim: Dictionary = _anims.get(anim, {})
+					var portable := portable_sprite(tr)
+					var lib_anim: Dictionary = {} if GimmickSprites.has_reference(tr) else _anims.get(anim, {})
 					for path in tr["paths"]:
 						if path.is_empty():
 							continue
 						var s := Sprite2D.new()
-						if not lib_anim.is_empty() and lib_anim.get("_img") != null:
+						if not portable.is_empty():
+							s.texture = portable.texture
+							s.hframes = portable.frames
+						elif not lib_anim.is_empty() and lib_anim.get("_img") != null:
 							if not _sprite_textures.has(anim):
 								_sprite_textures[anim] = ImageTexture.create_from_image(lib_anim["_img"])
 							s.texture = _sprite_textures[anim]
@@ -200,7 +225,7 @@ func _append_active_gimmicks() -> void:
 							s.hframes = 8
 						if tr.has("appearance"):
 							var size := s.texture.get_size() / Vector2(s.hframes, 1)
-							var foot: Array = lib_anim.get("foot", [size.x * 0.5, size.y - 2])
+							var foot: Array = [portable.foot.x, portable.foot.y] if not portable.is_empty() else lib_anim.get("foot", [size.x * 0.5, size.y - 2])
 							s.centered = false
 							s.offset = -Vector2(foot[0], foot[1])
 							s.scale = Vector2.ONE * clampf(float(tr.appearance.get("scale", 1)), 0.1, 8.0)

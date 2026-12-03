@@ -6,6 +6,7 @@ const Loader := preload("res://scripts/data_loader.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const Cuts := preload("cutscene_sample.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
+const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 const FILE_NAME := "シナリオ.json"
 const PREFIX := "./assets/"
 
@@ -39,6 +40,14 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable) -
 				result = Rig.save_file(target, entry.rig)
 			elif entry.has("map"):
 				result = write_scenario.call(target, entry.map)
+			elif entry.has("sprite_bytes"):
+				var file := FileAccess.open(target, FileAccess.WRITE)
+				result = FileAccess.get_open_error() if file == null else OK
+				if file != null:
+					file.store_buffer(entry.sprite_bytes)
+					file.flush()
+					result = file.get_error()
+					file.close()
 			else:
 				result = DirAccess.copy_absolute(entry.source, target)
 			if result != OK:
@@ -130,6 +139,17 @@ static func _collect_rig_missing(out: Array[Dictionary], ref: Dictionary, source
 
 # 戦闘地図に埋め込まれた参照は、地図と使用箇所の案内だけを返す。
 static func _collect_map_missing(out: Array[Dictionary], base_ref: Dictionary, path: String, root: String) -> void:
+	var model: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if model is Dictionary:
+		for missing: Dictionary in GimmickSprites.issues(model, path):
+			var issue := base_ref.duplicate()
+			issue.route = "repair_embedded"
+			issue.map_path = path
+			issue.slot = "%s/%s/%d" % [base_ref.slot, missing.event, missing.track + 1]
+			issue.kind = "image"
+			issue.path = missing.path
+			issue.label = "%s／%s" % [base_ref.label, missing.message]
+			_add_missing(out, issue, root)
 	for ref: Dictionary in _embedded_fields(path, base_ref):
 		var source := _embedded_source(path, ref.path)
 		if not _exists(source, ref.kind):
@@ -406,6 +426,12 @@ static func _ref(out: Array[Dictionary], owner: Dictionary, key: Variant, kind: 
 # ゲーム本体の相対参照と res:// は別環境にもある。外部ファイルだけをコピーする。
 func _pack_external(path: String, kind: String) -> String:
 	if path.begins_with("res://") or (not path.is_absolute_path() and not path.begins_with("user://")):
+		# 本体にある地図は従来の参照を保つ。同梱画像のある自作地図だけ一緒に運ぶ。
+		if kind == "map":
+			var source := Loader.battle_map_path(path)
+			var model: Variant = JSON.parse_string(FileAccess.get_file_as_string(source)) if FileAccess.file_exists(source) else null
+			if model is Dictionary and GimmickSprites.has_references(model):
+				return _plan_copy(ProjectSettings.globalize_path(source).simplify_path(), kind)
 		return path
 	return _plan_copy(ProjectSettings.globalize_path(path).simplify_path(), kind)
 
@@ -445,13 +471,23 @@ func _pack_battle_map(path: String, entry: Dictionary) -> void:
 	if not map is Dictionary:
 		return
 	var shots := BattleCutscene.map_shots(map)
+	var sprites := GimmickSprites.plan_map(map, path, true)
+	if not sprites.problem.is_empty():
+		problem = sprites.problem
+		return
+	for filename: String in sprites.sheets:
+		var key := "gimmick_sprite|" + filename
+		if not _copies.has(key):
+			_copies[key] = {"source": filename, "relative": PREFIX + filename, "sprite_bytes": sprites.sheets[filename]}
 	if shots.is_empty():
+		if sprites.changed:
+			entry.map = map
 		return
 	var resolved := BattleCutscene.resolve_map(map, path)
 	if not resolved.problem.is_empty():
 		problem = resolved.problem
 		return
-	for shot: Dictionary in shots:
+	for shot: Dictionary in BattleCutscene.map_shots(map):
 		BattleCutscene.change_sources(shot, func(source: String, asset_kind: String) -> String:
 			var packed := _pack_external(source, asset_kind)
 			return "./" + packed.get_file() if packed.begins_with(PREFIX) else packed)
@@ -522,6 +558,11 @@ func _check_battle_map(path: String, allow_missing := false) -> void:
 	var map: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not map is Dictionary:
 		return
+	for issue: Dictionary in GimmickSprites.issues(map, path):
+		if issue.unsafe or not allow_missing:
+			problem = issue.message
+			return
+		has_missing = true
 	# 既存の戦闘演出の読込は維持し、修復用だけ欠落と危険な場所を分ける。
 	if allow_missing:
 		var scope := {"id": "", "slot": "", "label": ""}
@@ -529,8 +570,7 @@ func _check_battle_map(path: String, allow_missing := false) -> void:
 			var asset: String = ref.path
 			if not asset.begins_with("./"):
 				continue
-			var leaf := asset.trim_prefix("./")
-			if leaf != asset.get_file() or leaf in [".", ".."] or not leaf.is_valid_filename():
+			if BattleCutscene.adjacent_asset_path(path, asset).is_empty():
 				problem = "戦闘の演出素材の場所が正しくありません：" + asset
 				return
 	var resolved := BattleCutscene.resolve_map(map, path)

@@ -593,6 +593,8 @@ func _read_tab(path: String, backup: bool) -> int:
 	if not clip_assets.problem.is_empty():
 		_message(clip_assets.problem)
 		return -1
+	var sprite_assets := preload("res://scripts/gimmick_sprite_assets.gd")
+	sprite_assets.attach_origin(model, path)
 	var previous := doc_i
 	var i := _add_tab(model, "" if backup else path)
 	if is_work:
@@ -611,10 +613,13 @@ func _read_tab(path: String, backup: bool) -> int:
 		doc.game_path = files.game_path_for(path)
 		if is_work:
 			doc.work_path = path
-		elif not clip_assets.relative:
+		elif not clip_assets.relative and not sprite_assets.has_references(model):
 			doc.original_game_text = FileAccess.get_file_as_string(path)
 			doc.original_game_digest = BattleMap.dict_to_text(map_for_save()).sha256_text()
 		files.remember(path)
+	var missing: Array[Dictionary] = sprite_assets.issues(model, path)
+	if not missing.is_empty():
+		_message(missing[0].message + "　続きは「この地図」の検査で確認できます。")
 	return i
 
 
@@ -1054,8 +1059,9 @@ func _save(path: String) -> bool:
 	if other >= 0 and other != doc_i:
 		_message("ほかのタブで開いています：%s" % path)
 		return false
-	if not files.write_text(path, files.work_text()):
-		_message("保存できませんでした：%s" % path)
+	var problem: String = files.write_work(path)
+	if not problem.is_empty():
+		_message("保存できませんでした：%s　%s" % [path, problem])
 		return false
 	var doc := docs[doc_i]
 	if path != _work_destination() or doc.game_path.is_empty():
@@ -1084,7 +1090,16 @@ func _export_map(path: String) -> bool:
 		_message("ほかのタブで開いています：%s" % path)
 		return false
 	var doc := docs[doc_i]
-	var content := BattleMap.dict_to_text(map_for_save())
+	var model := map_for_save()
+	var sprite_assets := preload("res://scripts/gimmick_sprite_assets.gd")
+	var plan := sprite_assets.plan_map(model, "", true)
+	var problem: String = plan.problem
+	if problem.is_empty():
+		problem = sprite_assets.write_sheets(plan.sheets, path)
+	if not problem.is_empty():
+		_message("書き出せませんでした：%s　%s" % [path, problem])
+		return false
+	var content := BattleMap.dict_to_text(model)
 	if content.sha256_text() == doc.original_game_digest:
 		content = doc.original_game_text
 	if not files.write_text(path, content):

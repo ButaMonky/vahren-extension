@@ -88,11 +88,24 @@ static func map_shots(map: Dictionary) -> Array[Dictionary]:
 	return result
 
 
+# 地図の隣にある素材だけを、フォルダーを含まない ./名前 で開く。
+static func adjacent_asset_path(document_path: String, path: String, reject_link := false) -> String:
+	if document_path.is_empty() or not path.begins_with("./"):
+		return ""
+	var leaf := path.trim_prefix("./")
+	if leaf != leaf.get_file() or leaf in [".", ".."] or not leaf.is_valid_filename():
+		return ""
+	var folder := document_path.get_base_dir()
+	var dir := DirAccess.open(folder) if reject_link else null
+	if dir != null and dir.is_link(leaf):
+		return ""
+	return folder.path_join(leaf)
+
+
 # 作品内の地図は、同じフォルダーにある素材だけを ./名前 で指す。
 # 絶対参照・ゲーム本体の参照は、通常の編集ファイルで従来どおり使う。
 static func resolve_map(map: Dictionary, map_path: String) -> Dictionary:
 	var result := {"relative": false, "problem": ""}
-	var folder := map_path.get_base_dir()
 	for shot: Dictionary in map_shots(map):
 		var tracks: Variant = shot.get("tracks", [])
 		if tracks is Array and tracks.any(func(track: Variant): return track is Dictionary and track.get("kind") == Cuts.COMPOSITION):
@@ -104,11 +117,10 @@ static func resolve_map(map: Dictionary, map_path: String) -> Dictionary:
 			if not path.begins_with("./"):
 				return path
 			result.relative = true
-			var leaf := path.trim_prefix("./")
-			if leaf != leaf.get_file() or leaf in [".", ".."] or not leaf.is_valid_filename():
+			var resolved := adjacent_asset_path(map_path, path)
+			if resolved.is_empty():
 				result.problem = "戦闘の演出素材の場所が正しくありません：" + path
 				return ""
-			var resolved := folder.path_join(leaf)
 			if not FileAccess.file_exists(resolved):
 				result.problem = "戦闘の演出素材が見つかりません：" + resolved
 			return resolved)

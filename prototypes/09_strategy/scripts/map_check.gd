@@ -6,6 +6,7 @@ extends RefCounted
 
 const MIN_ISLAND := 4      # これより小さい「つながらない場所」は知らせない（柱の上などのため）
 const DIRS4: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 
 
 # 歩いてつながっている所ごとの番号（歩けないマスは -1）。番号は左上から見つけた順に 0, 1, 2 …
@@ -148,6 +149,9 @@ static func run(map) -> Array:
 			out.append({"level": "warn", "kind": "island", "cells": cells,
 				"message": "どの配置区域からも歩いて行けない場所があります（%d マス。(%d, %d) のあたり）" % [sizes[k], first[k].x, first[k].y]})
 	_check_objects(map, out)
+	var sprite_model := {"name": map.name, "gimmicks": map.gimmicks, "gimmick_scripts": map.gimmick_scripts}
+	for issue: Dictionary in GimmickSprites.issues(sprite_model):
+		out.append({"level": "warn", "kind": "gimmick_sprite_asset", "cells": [], "message": issue.message})
 	return out
 
 
