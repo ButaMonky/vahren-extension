@@ -12,7 +12,10 @@ var scenario: Dictionary
 var unit_defs: Dictionary
 var _effect_catalog: Dictionary
 var _effect_choices: Array[String]
-var _skills: OptionButton
+var _skills: ItemList
+var _duplicate_button: Button
+var _delete_button: Button
+var _preview_panel: VBoxContainer
 var _people: OptionButton
 var _notice: Label
 var _settings: VBoxContainer
@@ -81,6 +84,9 @@ const VOLLEY_FIELDS := [
 	["recovery", "SkillVolleyRecovery", "最後の弾を撃った後の硬直（秒）", 0.0, 10.0, 0.01],
 ]
 const PREVIEW_TICK_RATE := 30.0
+const WINDOW_SETTINGS := "user://combat-skill-editor.cfg"
+const DEFAULT_WINDOW := Vector2i(1420, 820)
+const MINIMUM_WINDOW := Vector2i(980, 570)
 
 class SkillPreview extends Control:
 	signal seek_requested(seconds: float)
@@ -125,6 +131,10 @@ class SkillPreview extends Control:
 	var piercing_hit_count: int:
 		get:
 			return piercing_sample(piercing_targets()).hits.size()
+
+	# 判定の印だけがクリックで移動できる。
+	func _get_cursor_shape(at_position: Vector2) -> int:
+		return CURSOR_POINTING_HAND if skill.kind in ["area_burst", "ground_field"] and _pulse_track().has_point(at_position) else CURSOR_ARROW
 
 	func _ready() -> void:
 		if skill.kind == "instant_beam" and ClassDB.class_has_method("BattleNative", "preview_beam_hits"):
@@ -835,7 +845,17 @@ class VolleyTimeline extends Control:
 
 
 class MuzzlePreview extends Control:
+	signal offset_dragged(value: Vector2)
+
 	const FALLBACK := Vector2(0, -9)
+	const HANDLE_RADIUS := 13.0
+	var _handle_at := Vector2.INF
+	var _to_bone := Transform2D.IDENTITY
+	var _dragging := false
+	var _drag_at_start := Transform2D.IDENTITY
+	var _placement := Transform2D.IDENTITY
+	var _drag_placement := Transform2D.IDENTITY
+	var _grab_delta := Vector2.ZERO
 	var skill: Dictionary
 	var rig: Dictionary
 	var rig_path := ""
@@ -858,7 +878,7 @@ class MuzzlePreview extends Control:
 		var pose := Rig.sample(rig, "idle", time, facing)
 		var transform: Variant = pose.bones.get(settings.get("bone", ""))
 		if transform is Transform2D:
-			return {"found": true, "point": transform * Vector2(settings.offset_x, settings.offset_y), "parts": pose.parts}
+			return {"found": true, "point": transform * Vector2(settings.offset_x, settings.offset_y), "parts": pose.parts, "transform": transform}
 		return {"found": false, "point": FALLBACK, "parts": pose.parts}
 
 	# 向きが変わっても同じ画像を繰り返し読み込まない。
@@ -867,7 +887,31 @@ class MuzzlePreview extends Control:
 			_textures[image] = Rig.read_image(rig_path, image)
 		return _textures[image]
 
+	# ドラッグ中は開始時の表示倍率で骨の座標へ戻す。絵の収まり直しで値を跳ねさせない。
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed and _handle_at.distance_to(event.position) <= HANDLE_RADIUS:
+				_dragging = true
+				_drag_at_start = _to_bone
+				_drag_placement = _placement
+				_grab_delta = event.position - _handle_at
+				accept_event()
+			elif not event.pressed and _dragging:
+				_dragging = false
+				queue_redraw()
+				accept_event()
+		elif event is InputEventMouseMotion and _dragging:
+			offset_dragged.emit(_drag_at_start * (event.position - _grab_delta))
+			accept_event()
+
+	func _get_cursor_shape(at_position: Vector2) -> int:
+		return CURSOR_DRAG if _dragging or _handle_at.distance_to(at_position) <= HANDLE_RADIUS else CURSOR_ARROW
+
+	func _get_tooltip(at_position: Vector2) -> String:
+		return "黄色い発射点をドラッグして、選んだ骨からのずれを調整します。" if _handle_at.distance_to(at_position) <= HANDLE_RADIUS else ""
+
 	func _draw() -> void:
+		_handle_at = Vector2.INF
 		if not skill.has("projectile_muzzle"):
 			return
 		var sample := muzzle_sample()
@@ -883,12 +927,19 @@ class MuzzlePreview extends Control:
 				bounds = bounds.expand(corner)
 		var diagram := Rect2(9.0, 6.0, 196.0, size.y - 12.0)
 		var fit := minf(diagram.size.x / bounds.size.x, diagram.size.y / bounds.size.y)
-		var placement := Transform2D(0.0, Vector2.ONE * fit, 0.0, diagram.get_center() - bounds.get_center() * fit)
+		var placement := _drag_placement if _dragging else Transform2D(0.0, Vector2.ONE * fit,
+			0.0, diagram.get_center() - bounds.get_center() * fit)
+		_placement = placement
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
 		for entry in displayed:
 			RigArt.draw_part(self, entry.part, entry.texture, placement, Color("#b0bbc9"))
 		var foot: Vector2 = placement * Vector2.ZERO
 		var muzzle: Vector2 = placement * point
+		if sample.found:
+			var bone_transform: Transform2D = sample.transform
+			if not is_zero_approx(bone_transform.determinant()):
+				_handle_at = muzzle
+				_to_bone = bone_transform.affine_inverse() * placement.affine_inverse()
 		draw_line(foot, muzzle, Color("#8acdc0"), 1.0, true)
 		draw_circle(foot, 3.0, Color("#83a8cc"), true, -1.0, true)
 		draw_circle(muzzle, 6.0, Color("#ffe69b"), false, 1.5, true)
@@ -905,41 +956,119 @@ func _ready() -> void:
 	_effect_choices = Skill.on_hit_effect_ids(_effect_catalog)
 	title = "戦闘の技を作る"
 	ok_button_text = "閉じる"
-	confirmed.connect(queue_free)
-	canceled.connect(queue_free)
-	var layout := VBoxContainer.new()
-	layout.custom_minimum_size.x = 570
-	add_child(layout)
-	_skills = OptionButton.new()
-	layout.add_child(_skills)
+	unresizable = false
+	min_size = MINIMUM_WINDOW
+	confirmed.connect(_close_editor)
+	canceled.connect(_close_editor)
+	var columns := HBoxContainer.new()
+	columns.add_theme_constant_override("separation", 16)
+	add_child(columns)
+
+	var left := VBoxContainer.new()
+	left.custom_minimum_size.x = 204
+	columns.add_child(left)
+	_add_skill_menu(left)
+	_skills = ItemList.new()
+	_skills.name = "SkillList"
+	_skills.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_skills.item_selected.connect(func(i: int): _show_skill(String(_skills.get_item_metadata(i))))
-	var add_row := HFlowContainer.new()
-	layout.add_child(add_row)
-	_button(add_row, "槍突きを追加", _add_skill.bind("spear", "槍突き", Skill.spear))
-	_button(add_row, "追尾弾を追加", _add_skill.bind("homing", "追尾弾", Skill.homing_shot))
-	_button(add_row, "貫通弾を追加", _add_skill.bind("piercing", "貫通弾", Skill.piercing_shot))
-	_button(add_row, "光線を追加", _add_skill.bind("beam", "光線", Skill.instant_beam))
-	_button(add_row, "連鎖弾を追加", _add_skill.bind("chain", "連鎖弾", Skill.chain_shot))
-	_button(add_row, "跳ね返る弾を追加", _add_skill.bind("ricochet", "跳ね返る弾", Skill.ricochet_shot))
-	_button(add_row, "範囲技を追加", _add_skill.bind("area", "範囲技", Skill.area_burst))
-	_button(add_row, "地面に残る技を追加", _add_skill.bind("ground", "地面に残る技", Skill.ground_field))
-	_button(add_row, "召喚を追加", _add_summon)
-	_button(add_row, "回復を追加", _add_skill.bind("heal", "回復", Skill.ally_heal))
+	left.add_child(_skills)
+	var actions := HBoxContainer.new()
+	left.add_child(actions)
+	_duplicate_button = _button(actions, "複製", _duplicate_skill)
+	_duplicate_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_delete_button = _button(actions, "削除", _confirm_skill_deletion)
+	_delete_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.add_child(HSeparator.new())
+	_build_assignment(left)
+
+	_preview_panel = VBoxContainer.new()
+	_preview_panel.name = "SkillPreviewPanel"
+	_preview_panel.custom_minimum_size.x = 280
+	_preview_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	columns.add_child(_preview_panel)
+
+	var scroll := ScrollContainer.new()
+	scroll.name = "SkillSettingsScroll"
+	scroll.custom_minimum_size.x = 428
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	columns.add_child(scroll)
 	_settings = VBoxContainer.new()
-	layout.add_child(_settings)
-	var row := HBoxContainer.new()
-	layout.add_child(row)
+	_settings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_settings)
+
+	about_to_popup.connect(func(): _restore_editor_size.call_deferred(), CONNECT_ONE_SHOT)
+	_reload()
+
+
+# popup_centered の初回表示が最小寸法になるため、開いた直後に保存済みの寸法で置き直す。
+func _restore_editor_size() -> void:
+	if not is_inside_tree() or not visible:
+		return
+	var stored := ConfigFile.new()
+	stored.load(WINDOW_SETTINGS)
+	var saved: Variant = stored.get_value("window", "size", DEFAULT_WINDOW)
+	var available := Vector2i(get_tree().root.get_visible_rect().size) - Vector2i(60, 72)
+	size = (saved if saved is Vector2i else DEFAULT_WINDOW).clamp(MINIMUM_WINDOW, available.max(MINIMUM_WINDOW))
+	position = (available + Vector2i(60, 72) - size) / 2
+
+
+# 追加の項目は、ボタンを押したときだけ開く一覧に置く。
+func _add_skill_menu(parent: VBoxContainer) -> void:
+	var popup := PopupPanel.new()
+	popup.name = "SkillAddPopup"
+	add_child(popup)
+	var items := VBoxContainer.new()
+	items.custom_minimum_size.x = 216
+	popup.add_child(items)
+	_button(items, "槍突きを追加", _add_skill.bind("spear", "槍突き", Skill.spear))
+	_button(items, "追尾弾を追加", _add_skill.bind("homing", "追尾弾", Skill.homing_shot))
+	_button(items, "貫通弾を追加", _add_skill.bind("piercing", "貫通弾", Skill.piercing_shot))
+	_button(items, "光線を追加", _add_skill.bind("beam", "光線", Skill.instant_beam))
+	_button(items, "連鎖弾を追加", _add_skill.bind("chain", "連鎖弾", Skill.chain_shot))
+	_button(items, "跳ね返る弾を追加", _add_skill.bind("ricochet", "跳ね返る弾", Skill.ricochet_shot))
+	_button(items, "範囲技を追加", _add_skill.bind("area", "範囲技", Skill.area_burst))
+	_button(items, "地面に残る技を追加", _add_skill.bind("ground", "地面に残る技", Skill.ground_field))
+	_button(items, "召喚を追加", _add_summon)
+	_button(items, "回復を追加", _add_skill.bind("heal", "回復", Skill.ally_heal))
+	for choice: Button in items.get_children():
+		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		choice.pressed.connect(popup.hide)
+	var opener := Button.new()
+	opener.name = "SkillAddMenu"
+	opener.text = "技を追加 ▾"
+	parent.add_child(opener)
+	opener.pressed.connect(func():
+		var rect := opener.get_global_rect()
+		popup.popup_on_parent(Rect2i(Vector2i(rect.position.x, rect.end.y), Vector2i(opener.size.x, 0)))
+		(items.get_child(0) as Button).grab_focus())
+	popup.popup_hide.connect(opener.grab_focus)
+
+
+# 割り当ては一覧の下へ置き、今の人材と技を同時に見せる。
+func _build_assignment(parent: VBoxContainer) -> void:
 	_people = OptionButton.new()
-	_people.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_people.fit_to_longest_item = false
+	_people.clip_text = true
 	for person: Dictionary in scenario.persons:
 		_people.add_item(String(person.get("name", person.id)))
-	row.add_child(_people)
+	parent.add_child(_people)
 	_people.item_selected.connect(func(_i: int): _status())
-	_button(row, "選んだ人材に割り当てる", _assign)
-	_button(row, "割り当てを外す", _clear)
+	_button(parent, "選んだ人材に割り当てる", _assign)
+	_button(parent, "割り当てを外す", _clear)
 	_notice = Label.new()
-	layout.add_child(_notice)
-	_reload()
+	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_notice.custom_minimum_size.x = 200
+	_notice.max_lines_visible = 6
+	parent.add_child(_notice)
+
+
+# PCを閉じた後でも、次に開くときに最後の大きさを使う。
+func _close_editor() -> void:
+	var stored := ConfigFile.new()
+	stored.set_value("window", "size", size)
+	stored.save(WINDOW_SETTINGS)
+	queue_free()
 
 
 func _reload() -> void:
@@ -958,12 +1087,68 @@ func _reload() -> void:
 # 作った技に、ほかの技と重ならない参照用の名前を付ける。
 func _add_skill(prefix: String, label: String, make: Callable) -> void:
 	var skills: Dictionary = scenario.get("battle_skills", {})
+	_active = _available_skill_id(skills, prefix)
+	skills[_active] = make.call("%s %s" % [label, _active.get_slice("_", 1)])
+	scenario["battle_skills"] = skills
+	edited.emit()
+	_reload()
+
+
+# 新規と複製のどちらでも既存の割り当てに使うIDを上書きしない。
+func _available_skill_id(skills: Dictionary, prefix: String) -> String:
 	var number := 1
 	while skills.has("%s_%d" % [prefix, number]):
 		number += 1
-	_active = "%s_%d" % [prefix, number]
-	skills[_active] = make.call("%s %d" % [label, number])
-	scenario["battle_skills"] = skills
+	return "%s_%d" % [prefix, number]
+
+
+func _duplicate_skill() -> void:
+	var skills: Dictionary = scenario.get("battle_skills", {})
+	if not skills.has(_active):
+		return
+	var source: Dictionary = skills[_active]
+	var copy := source.duplicate(true)
+	copy.name = String(source.name) + "（複製）"
+	_active = _available_skill_id(skills, _active)
+	skills[_active] = copy
+	edited.emit()
+	_reload()
+
+
+# 使用中のものだけ確認し、決定するまで技も人材も変えない。
+func _confirm_skill_deletion() -> void:
+	var skills: Dictionary = scenario.get("battle_skills", {})
+	if not skills.has(_active):
+		return
+	var names := PackedStringArray()
+	for person: Dictionary in scenario.persons:
+		if person.get("battle_skill", "") == _active:
+			names.append(String(person.get("name", person.id)))
+	if names.is_empty():
+		_delete_skill(_active)
+		return
+	var dialog := ConfirmationDialog.new()
+	dialog.name = "SkillDeleteConfirm"
+	dialog.title = "技の削除"
+	dialog.ok_button_text = "割り当てを外して削除"
+	var affected := "、".join(names.slice(0, 4))
+	if names.size() > 4:
+		affected += " ほか%d人" % (names.size() - 4)
+	dialog.dialog_text = "「%s」を使う人材：%s\n削除すると、この技の割り当てを外します。" % [skills[_active].name, affected]
+	dialog.confirmed.connect(_delete_skill.bind(_active))
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered(Vector2i(520, 0))
+
+
+func _delete_skill(id: String) -> void:
+	var skills: Dictionary = scenario.get("battle_skills", {})
+	if not skills.erase(id):
+		return
+	for person: Dictionary in scenario.persons:
+		if person.get("battle_skill", "") == id:
+			person.erase("battle_skill")
 	edited.emit()
 	_reload()
 
@@ -1060,9 +1245,12 @@ func _show_skill(id: String) -> void:
 	_muzzle_preview = null
 	_muzzle_bone = null
 	_muzzle_bones = null
-	for child in _settings.get_children():
-		_settings.remove_child(child)
-		child.queue_free()
+	for panel in [_settings, _preview_panel]:
+		for child in panel.get_children():
+			panel.remove_child(child)
+			child.queue_free()
+	_duplicate_button.disabled = id.is_empty()
+	_delete_button.disabled = id.is_empty()
 	_status()
 	if id.is_empty():
 		return
@@ -1073,7 +1261,7 @@ func _show_skill(id: String) -> void:
 	name_field.text = skill.name
 	name_field.text_changed.connect(func(value: String):
 		skill.name = value
-		_skills.set_item_text(_skills.selected, value)
+		_skills.set_item_text(scenario.battle_skills.keys().find(id), value)
 		edited.emit())
 	_settings.add_child(name_field)
 	var grid := GridContainer.new()
@@ -1134,6 +1322,8 @@ func _show_skill(id: String) -> void:
 	elif beam or Skill.supports_volley(skill.kind):
 		_add_particle_settings(grid, skill, "beam_particles" if beam else "projectile_particles")
 	preview.custom_minimum_size.y = 142 if area or ground or beam else 126 if skill.kind in ["ally_heal", "ricochet_shot", "chain_shot"] else 104
+	preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_preview_panel.add_child(preview)
 	var seek := HSlider.new()
 	var volley_timeline: VolleyTimeline
 	if Skill.supports_volley(skill.kind):
@@ -1143,14 +1333,19 @@ func _show_skill(id: String) -> void:
 		volley_timeline.visible = skill.has("projectile_volley")
 		_add_volley_settings(skill, seek, volley_timeline)
 		_add_muzzle_settings(skill, seek)
-	_settings.add_child(preview)
 	if volley_timeline != null:
-		_settings.add_child(volley_timeline)
+		_preview_panel.add_child(volley_timeline)
 	seek.name = "SkillPreviewTime"
 	seek.max_value = _preview_duration(skill)
 	seek.step = 1.0 / PREVIEW_TICK_RATE if beam else 0.01
-	seek.tooltip_text = "左・右キーで1コマずつ移動" if beam else "再生位置を前後に動かす"
+	seek.tooltip_text = "ドラッグで再生位置を移動します。光線は左・右キーで1コマずつ移動します。"
+	seek.mouse_default_cursor_shape = Control.CURSOR_HSIZE
+	var clock := Label.new()
+	clock.name = "SkillPreviewClock"
+	clock.text = _preview_clock(0.0)
+	_preview_panel.add_child(clock)
 	seek.value_changed.connect(func(at: float):
+		clock.text = _preview_clock(at)
 		preview.time = at
 		preview.queue_redraw()
 		if volley_timeline != null:
@@ -1158,7 +1353,7 @@ func _show_skill(id: String) -> void:
 		if _muzzle_preview != null:
 			_muzzle_preview.time = at
 			_muzzle_preview.queue_redraw())
-	_settings.add_child(seek)
+	_preview_panel.add_child(seek)
 	# 0.01秒のつまみでも、発動する刻みの手前に丸めない。
 	preview.seek_requested.connect(func(seconds: float):
 		seek.value = ceilf(seconds / seek.step - 1e-7) * seek.step)
@@ -1192,6 +1387,11 @@ func _show_skill(id: String) -> void:
 			if volley_timeline != null:
 				volley_timeline.queue_redraw()
 			edited.emit())
+
+
+# 秒に加えて、戦闘の1秒30刻みに合うコマ番号を示す。
+func _preview_clock(at: float) -> String:
+	return "再生位置　%.2f 秒　%02d コマ" % [at, floori(at * PREVIEW_TICK_RATE + 1e-7)]
 
 
 # 追尾弾の実命中を起点にする追加効果を設定する。
@@ -1476,8 +1676,9 @@ func _add_muzzle_settings(skill: Dictionary, seek: HSlider) -> void:
 	_muzzle_bone.custom_minimum_size.x = 122.0
 	_muzzle_bone.text = String(data.get("bone", ""))
 	links.add_child(_muzzle_bone)
-	var offsets := HBoxContainer.new()
+	var offsets := HFlowContainer.new()
 	panel.add_child(offsets)
+	var offset_fields: Array[SpinBox] = []
 	for spec: Array in [["offset_x", "SkillMuzzleOffsetX", "左右 X（px）"], ["offset_y", "SkillMuzzleOffsetY", "上下 Y（px）"]]:
 		var key: String = spec[0]
 		var caption := Label.new()
@@ -1491,6 +1692,7 @@ func _add_muzzle_settings(skill: Dictionary, seek: HSlider) -> void:
 		field.value = float(data.get(key, 0.0))
 		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		offsets.add_child(field)
+		offset_fields.append(field)
 		field.value_changed.connect(func(value: float):
 			data[key] = value
 			preview.queue_redraw()
@@ -1502,7 +1704,12 @@ func _add_muzzle_settings(skill: Dictionary, seek: HSlider) -> void:
 		preview.facing = "far" if index == 1 else "near"
 		preview.queue_redraw())
 	offsets.add_child(facing)
-	panel.add_child(preview)
+	preview.custom_minimum_size.y = 116
+	preview.visible = toggle.button_pressed
+	_preview_panel.add_child(preview)
+	preview.offset_dragged.connect(func(value: Vector2):
+		offset_fields[0].value = value.x
+		offset_fields[1].value = value.y)
 	_muzzle_preview = preview
 	_refresh_muzzle_bones()
 	var enter_id := func(value: String):
@@ -1533,6 +1740,7 @@ func _add_muzzle_settings(skill: Dictionary, seek: HSlider) -> void:
 		else:
 			skill.erase("projectile_muzzle")
 		panel.visible = enabled
+		preview.visible = enabled
 		preview.time = seek.value
 		_refresh_muzzle_bones()
 		edited.emit())
@@ -1638,8 +1846,9 @@ func _status() -> void:
 			_notice.text += "\nこの環境の戦闘機能では命中時の状態を試せません。"
 
 
-func _button(parent: Container, label: String, callback: Callable) -> void:
+func _button(parent: Container, label: String, callback: Callable) -> Button:
 	var button := Button.new()
 	button.text = label
 	button.pressed.connect(callback)
 	parent.add_child(button)
+	return button
