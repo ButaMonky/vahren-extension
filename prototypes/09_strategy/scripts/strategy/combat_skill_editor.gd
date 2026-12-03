@@ -12,7 +12,12 @@ var scenario: Dictionary
 var unit_defs: Dictionary
 var _effect_catalog: Dictionary
 var _effect_choices: Array[String]
-var _skills: OptionButton
+var _skills: ItemList
+var _add_panel: PopupPanel
+var _delete_button: Button
+var _duplicate_button: Button
+var _delete_confirm: ConfirmationDialog
+var _time_label: Label
 var _people: OptionButton
 var _notice: Label
 var _settings: VBoxContainer
@@ -900,6 +905,21 @@ class MuzzlePreview extends Control:
 		draw_string(font, Vector2(215, 59), "この設定は発射の光に使います。", HORIZONTAL_ALIGNMENT_LEFT, size.x - 225, 13)
 
 
+# 技の種類ごとの追加ボタン。表示の文言は試験と作品の手順書でも使う。
+const ADD_KINDS := [
+	["槍突きを追加", "spear", "槍突き", "目の前の決まった場所を突く近接の技。"],
+	["追尾弾を追加", "homing", "追尾弾", "狙った相手を追いかけて飛ぶ弾。"],
+	["貫通弾を追加", "piercing", "貫通弾", "まっすぐ飛び、何体かを突き抜ける弾。"],
+	["光線を追加", "beam", "光線", "一瞬で届く帯状の攻撃。"],
+	["連鎖弾を追加", "chain", "連鎖弾", "当たると近くの敵へ次々に飛び移る弾。"],
+	["跳ね返る弾を追加", "ricochet", "跳ね返る弾", "壁や相手で跳ね返る弾。"],
+	["範囲技を追加", "area", "範囲技", "指定した場所の周りにまとめて当たる技。"],
+	["地面に残る技を追加", "ground", "地面に残る技", "しばらく地面に残り、上にいる相手に効く技。"],
+	["召喚を追加", "summon", "召喚", "兵を呼び出す技。"],
+	["回復を追加", "heal", "回復", "味方の体力を戻す技。"],
+]
+
+
 func _ready() -> void:
 	_effect_catalog = DataLoader.effects_for(scenario)
 	_effect_choices = Skill.on_hit_effect_ids(_effect_catalog)
@@ -907,28 +927,82 @@ func _ready() -> void:
 	ok_button_text = "閉じる"
 	confirmed.connect(queue_free)
 	canceled.connect(queue_free)
-	var layout := VBoxContainer.new()
-	layout.custom_minimum_size.x = 570
-	add_child(layout)
-	_skills = OptionButton.new()
-	layout.add_child(_skills)
+	# 左に技の一覧と追加・複製・削除、右に設定と下見（よくある素材の編集画面と同じ並び）。
+	var split := HSplitContainer.new()
+	split.name = "SkillEditorSplit"
+	split.custom_minimum_size = Vector2(1180, 760)
+	add_child(split)
+	var side := VBoxContainer.new()
+	side.custom_minimum_size.x = 250
+	split.add_child(side)
+	var heading := Label.new()
+	heading.text = "技の一覧"
+	side.add_child(heading)
+	_skills = ItemList.new()
+	_skills.name = "SkillList"
+	_skills.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_skills.item_selected.connect(func(i: int): _show_skill(String(_skills.get_item_metadata(i))))
-	var add_row := HFlowContainer.new()
-	layout.add_child(add_row)
-	_button(add_row, "槍突きを追加", _add_skill.bind("spear", "槍突き", Skill.spear))
-	_button(add_row, "追尾弾を追加", _add_skill.bind("homing", "追尾弾", Skill.homing_shot))
-	_button(add_row, "貫通弾を追加", _add_skill.bind("piercing", "貫通弾", Skill.piercing_shot))
-	_button(add_row, "光線を追加", _add_skill.bind("beam", "光線", Skill.instant_beam))
-	_button(add_row, "連鎖弾を追加", _add_skill.bind("chain", "連鎖弾", Skill.chain_shot))
-	_button(add_row, "跳ね返る弾を追加", _add_skill.bind("ricochet", "跳ね返る弾", Skill.ricochet_shot))
-	_button(add_row, "範囲技を追加", _add_skill.bind("area", "範囲技", Skill.area_burst))
-	_button(add_row, "地面に残る技を追加", _add_skill.bind("ground", "地面に残る技", Skill.ground_field))
-	_button(add_row, "召喚を追加", _add_summon)
-	_button(add_row, "回復を追加", _add_skill.bind("heal", "回復", Skill.ally_heal))
+	side.add_child(_skills)
+	var add_menu := Button.new()
+	add_menu.name = "SkillAddMenu"
+	add_menu.text = "＋ 技を追加…"
+	add_menu.tooltip_text = "技の種類を選んで新しい技を作ります。"
+	add_menu.pressed.connect(_open_add_panel.bind(add_menu))
+	side.add_child(add_menu)
+	var manage := HBoxContainer.new()
+	side.add_child(manage)
+	_duplicate_button = Button.new()
+	_duplicate_button.name = "SkillDuplicate"
+	_duplicate_button.text = "複製"
+	_duplicate_button.tooltip_text = "選んだ技の設定を写した新しい技を作ります。"
+	_duplicate_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_duplicate_button.pressed.connect(_duplicate_skill)
+	manage.add_child(_duplicate_button)
+	_delete_button = Button.new()
+	_delete_button.name = "SkillDelete"
+	_delete_button.text = "削除…"
+	_delete_button.tooltip_text = "選んだ技を消します。消す前に確認します。"
+	_delete_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_delete_button.pressed.connect(_ask_delete)
+	manage.add_child(_delete_button)
+	_add_panel = PopupPanel.new()
+	_add_panel.name = "SkillAddPanel"
+	var kinds := GridContainer.new()
+	kinds.columns = 2
+	_add_panel.add_child(kinds)
+	for entry: Array in ADD_KINDS:
+		var callback: Callable = _add_summon if entry[1] == "summon" else _add_skill.bind(entry[1], entry[2], _maker(entry[1]))
+		var kind_button := Button.new()
+		kind_button.text = entry[0]
+		kind_button.tooltip_text = entry[3]
+		kind_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		kind_button.custom_minimum_size.x = 190
+		kind_button.pressed.connect(func():
+			_add_panel.hide()
+			callback.call())
+		kinds.add_child(kind_button)
+	add_child(_add_panel)
+	_delete_confirm = ConfirmationDialog.new()
+	_delete_confirm.name = "SkillDeleteConfirm"
+	_delete_confirm.title = "技を消す"
+	_delete_confirm.ok_button_text = "消す"
+	_delete_confirm.cancel_button_text = "やめる"
+	_delete_confirm.confirmed.connect(_delete_active)
+	add_child(_delete_confirm)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	split.add_child(scroll)
+	var layout := VBoxContainer.new()
+	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(layout)
 	_settings = VBoxContainer.new()
 	layout.add_child(_settings)
 	var row := HBoxContainer.new()
 	layout.add_child(row)
+	var people_title := Label.new()
+	people_title.text = "使う人材"
+	row.add_child(people_title)
 	_people = OptionButton.new()
 	_people.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for person: Dictionary in scenario.persons:
@@ -938,8 +1012,29 @@ func _ready() -> void:
 	_button(row, "選んだ人材に割り当てる", _assign)
 	_button(row, "割り当てを外す", _clear)
 	_notice = Label.new()
+	_notice.name = "SkillNotice"
+	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	layout.add_child(_notice)
 	_reload()
+
+
+func _maker(prefix: String) -> Callable:
+	match prefix:
+		"spear": return Skill.spear
+		"homing": return Skill.homing_shot
+		"piercing": return Skill.piercing_shot
+		"beam": return Skill.instant_beam
+		"chain": return Skill.chain_shot
+		"ricochet": return Skill.ricochet_shot
+		"area": return Skill.area_burst
+		"ground": return Skill.ground_field
+		"heal": return Skill.ally_heal
+	return Callable()
+
+
+func _open_add_panel(anchor: Button) -> void:
+	var at := Vector2i(anchor.get_screen_position() + Vector2(0, anchor.size.y))
+	_add_panel.popup(Rect2i(at, Vector2i.ZERO))
 
 
 func _reload() -> void:
@@ -948,11 +1043,72 @@ func _reload() -> void:
 	for id: String in skills:
 		_skills.add_item(skills[id].name)
 		_skills.set_item_metadata(_skills.item_count - 1, id)
+		_skills.set_item_tooltip(_skills.item_count - 1, "%s（%s）" % [skills[id].name, id])
 	if not skills.has(_active):
 		_active = skills.keys()[0] if not skills.is_empty() else ""
 	if not _active.is_empty():
 		_skills.select(skills.keys().find(_active))
+		_skills.ensure_current_is_visible()
+	_duplicate_button.disabled = _active.is_empty()
+	_delete_button.disabled = _active.is_empty()
 	_show_skill(_active)
+
+
+func _people_using(id: String) -> Array[String]:
+	var names: Array[String] = []
+	for person: Dictionary in scenario.get("persons", []):
+		if person.get("battle_skill", "") == id:
+			names.append(String(person.get("name", person.get("id", ""))))
+	return names
+
+
+# 末尾の番号を除いた名前に、空いている番号を付けて写す。
+func _duplicate_skill() -> void:
+	if _active.is_empty():
+		return
+	var skills: Dictionary = scenario.battle_skills
+	var base := _active
+	var cut := base.rfind("_")
+	if cut > 0 and base.substr(cut + 1).is_valid_int():
+		base = base.substr(0, cut)
+	var number := 1
+	while skills.has("%s_%d" % [base, number]):
+		number += 1
+	var copy: Dictionary = skills[_active].duplicate(true)
+	copy.name = "%s（複製）" % String(copy.get("name", _active))
+	_active = "%s_%d" % [base, number]
+	skills[_active] = copy
+	edited.emit()
+	_reload()
+
+
+# 人材が使っている技を消すときは、その人材が兵種の既定の攻撃に戻ることを知らせる。
+func _ask_delete() -> void:
+	if _active.is_empty():
+		return
+	var skill: Dictionary = scenario.battle_skills[_active]
+	var text := "技「%s」を消しますか？" % String(skill.get("name", _active))
+	var users := _people_using(_active)
+	if not users.is_empty():
+		text += "\n使っている人材（%s）は、兵種の既定の攻撃に戻ります。" % "・".join(users)
+	text += "\nこの画面では元に戻せません。"
+	_delete_confirm.dialog_text = text
+	_delete_confirm.popup_centered()
+
+
+func _delete_active() -> void:
+	if _active.is_empty():
+		return
+	for person: Dictionary in scenario.get("persons", []):
+		if person.get("battle_skill", "") == _active:
+			person.erase("battle_skill")
+	var skills: Dictionary = scenario.battle_skills
+	skills.erase(_active)
+	if skills.is_empty():
+		scenario.erase("battle_skills")
+	_active = ""
+	edited.emit()
+	_reload()
 
 
 # 作った技に、ほかの技と重ならない参照用の名前を付ける。
@@ -1073,7 +1229,9 @@ func _show_skill(id: String) -> void:
 	name_field.text = skill.name
 	name_field.text_changed.connect(func(value: String):
 		skill.name = value
-		_skills.set_item_text(_skills.selected, value)
+		var shown := _skills.get_selected_items()
+		if not shown.is_empty():
+			_skills.set_item_text(shown[0], value)
 		edited.emit())
 	_settings.add_child(name_field)
 	var grid := GridContainer.new()
@@ -1134,6 +1292,7 @@ func _show_skill(id: String) -> void:
 	elif beam or Skill.supports_volley(skill.kind):
 		_add_particle_settings(grid, skill, "beam_particles" if beam else "projectile_particles")
 	preview.custom_minimum_size.y = 142 if area or ground or beam else 126 if skill.kind in ["ally_heal", "ricochet_shot", "chain_shot"] else 104
+	preview.tooltip_text = "技の動きの下見。下の横棒で再生位置を動かせます。"
 	var seek := HSlider.new()
 	var volley_timeline: VolleyTimeline
 	if Skill.supports_volley(skill.kind):
@@ -1158,7 +1317,23 @@ func _show_skill(id: String) -> void:
 		if _muzzle_preview != null:
 			_muzzle_preview.time = at
 			_muzzle_preview.queue_redraw())
-	_settings.add_child(seek)
+	seek.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var seek_row := HBoxContainer.new()
+	var seek_title := Label.new()
+	seek_title.text = "再生位置"
+	seek_row.add_child(seek_title)
+	seek_row.add_child(seek)
+	_time_label = Label.new()
+	_time_label.name = "SkillPreviewTimeLabel"
+	_time_label.custom_minimum_size.x = 170
+	seek_row.add_child(_time_label)
+	var time_label := _time_label
+	var show_time := func(at: float) -> void:
+		time_label.text = "%.2f / %.2f 秒（%d コマ）" % [at, seek.max_value, int(roundf(at * PREVIEW_TICK_RATE))]
+	seek.value_changed.connect(func(at: float): show_time.call(at))
+	seek.changed.connect(func(): show_time.call(seek.value))
+	show_time.call(seek.value)
+	_settings.add_child(seek_row)
 	# 0.01秒のつまみでも、発動する刻みの手前に丸めない。
 	preview.seek_requested.connect(func(seconds: float):
 		seek.value = ceilf(seconds / seek.step - 1e-7) * seek.step)
