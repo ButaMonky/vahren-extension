@@ -46,6 +46,8 @@ var _play: Button
 var _kinds: OptionButton
 var _display := 0
 var _track_picker: OptionButton
+var _track_up: Button
+var _track_down: Button
 var _timeline_scroll: ScrollContainer
 var _frame_table: Tree
 var _project := {}
@@ -379,6 +381,13 @@ func _ready() -> void:
 	_track_picker.item_selected.connect(select_track)
 	views.add_child(_track_picker)
 	_track_picker.hide()
+	_track_up = _button(views, "上へ", _move_selected_track.bind(-1))
+	_track_up.name = "StoryTrackUp"
+	_track_down = _button(views, "下へ", _move_selected_track.bind(1))
+	_track_down.name = "StoryTrackDown"
+	for move_button in [_track_up, _track_down]:
+		move_button.disabled = true
+		move_button.tooltip_text = "選んだトラックを移動します。同じ描画の層では一覧の下の行を後に描きます。背景・立ち絵・字幕など、描画の層の順番は固定です。"
 	_timeline_scroll = ScrollContainer.new()
 	_timeline_scroll.custom_minimum_size.y = 175
 	_timeline_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -530,6 +539,22 @@ func select_track(i: int) -> void:
 	_sync_timeline()
 
 
+# 同じトラックを選んだまま、保存する並びを隣の行と入れ替える。
+func _move_selected_track(direction: int) -> void:
+	var track := _current()
+	if track.is_empty():
+		return
+	var track_id: String = track.id
+	var tracks: Array = shot.tracks
+	var from := tracks.find_custom(func(candidate: Dictionary) -> bool: return candidate.id == track_id)
+	var to := from + direction
+	if from < 0 or to < 0 or to >= tracks.size():
+		return
+	tracks.insert(to, tracks.pop_at(from))
+	selected = to
+	_changed()
+
+
 func _select_display(value: int) -> void:
 	_display = value
 	_track_picker.visible = value != 0
@@ -539,7 +564,10 @@ func _select_display(value: int) -> void:
 
 
 func _sync_timeline() -> void:
-	var rows: int = _current_channels().size() if _display == 1 else shot.get("tracks", []).size()
+	var count: int = shot.get("tracks", []).size()
+	_track_up.disabled = selected <= 0
+	_track_down.disabled = selected < 0 or selected >= count - 1
+	var rows: int = _current_channels().size() if _display == 1 else count
 	_timeline.custom_minimum_size.y = maxf(175, Timeline.HEADER + Timeline.ROW * rows)
 	_timeline.sync_waveforms(shot.get("tracks", []))
 	_timeline.queue_redraw()
