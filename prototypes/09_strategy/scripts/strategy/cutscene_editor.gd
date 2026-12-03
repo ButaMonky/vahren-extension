@@ -112,6 +112,9 @@ var _mask_panel_open := false
 var _mask_show_bounds := true
 var _mask_overlay: BoundsOverlay
 var _particle_collision := ParticleCollisionEditor.new()
+var _emission_guide: EmissionGuide
+var _emission_inputs := {}
+var _show_emission_guide := true
 var _mask_notice: Label
 var _mask_file_problem := ""
 var _mask_jump: Button
@@ -573,6 +576,11 @@ func _ready() -> void:
 	_mask_overlay.workbench = self
 	stage.add_child(_mask_overlay)
 	_mask_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_emission_guide = EmissionGuide.new()
+	_emission_guide.name = &"StoryEmissionGuide"
+	_emission_guide.workbench = self
+	stage.add_child(_emission_guide)
+	_emission_guide.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_particle_collision.mount(stage, _changed.bind("粒子の衝突ガイドを変更"), pause)
 	stage.resized.connect(_sync_preview_bounds)
 	var inspector := ScrollContainer.new()
@@ -794,6 +802,8 @@ func _finish_current_gesture() -> void:
 		_timeline.cancel_marker_drag()
 	if _mask_overlay != null:
 		_mask_overlay._finish_drag()
+	if _emission_guide != null:
+		_emission_guide.finish_drag()
 	_finish_edit_group()
 
 
@@ -1699,6 +1709,7 @@ func _current() -> Dictionary:
 
 func _rebuild() -> void:
 	_particle_collision.clear_panel()
+	_emission_inputs.clear()
 	_mask_notice = null
 	_mask_file_problem = ""
 	_mask_jump = null
@@ -2536,6 +2547,7 @@ func _particle_lifetime_controls(track: Dictionary) -> void:
 # 粒の発生や飛び方は、時刻ごとの色や発生位置とは別の欄に置く。
 func _particle_settings(emitter: Dictionary) -> void:
 	_button(_fields, "粒子のプリセット…", _open_particle_presets).name = &"ParticlePresets"
+	_emission_settings(emitter)
 	_particle_sprite_settings(emitter)
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -2564,6 +2576,209 @@ func _particle_settings(emitter: Dictionary) -> void:
 	_particle_collision.build(collision_fields, emitter)
 	for field: SpinBox in collision_fields.find_children("*", "SpinBox", true, false):
 		_watch_spin_edit(field)
+
+
+# 発生元の形を編集する。点を選ぶと従来の発生元に戻る。
+func _emission_settings(emitter: Dictionary) -> void:
+	var shape: Dictionary = emitter.get("emission", {})
+	var pick := _pick("粒が出る範囲", Cuts.Emission.KINDS, shape.get("kind", "point"),
+		_pick_emission_shape.bind(emitter))
+	pick.name = &"StoryEmissionShape"
+	if shape.is_empty():
+		return
+	var grid := GridContainer.new()
+	grid.columns = 2
+	_fields.add_child(grid)
+	var dimensions := {"width": "幅（px）", "height": "高さ（px）", "rotation": "角度（°）"}
+	if shape.kind == "line":
+		dimensions.erase("height")
+	for field: String in dimensions:
+		var angle := field == "rotation"
+		var value := _particle_sprite_number(grid, dimensions[field], shape[field],
+			-Cuts.Emission.ANGLE_LIMIT if angle else Cuts.Emission.MIN_SIDE,
+			Cuts.Emission.ANGLE_LIMIT if angle else Cuts.Emission.MAX_SIDE, 0.1,
+			_set_emission_value.bind(shape, field))
+		value.name = "StoryEmission" + field.capitalize()
+		_emission_inputs[field] = value
+	if shape.kind != "line":
+		_pick("出す場所", {"area": "面の中", "edge": "輪郭だけ"}, "area" if shape.fill else "edge", func(id: String):
+			shape.fill = id == "area"
+			_changed("粒が出る場所を変更")).name = &"StoryEmissionFill"
+	var guide := CheckButton.new()
+	guide.name = &"StoryEmissionShowGuide"
+	guide.text = "下見に発生範囲を表示"
+	guide.tooltip_text = "中心と幅・高さ・角度の目印をドラッグできます。位置にキーがあると今の時刻を直します。"
+	guide.button_pressed = _show_emission_guide
+	guide.toggled.connect(func(enabled: bool):
+		_show_emission_guide = enabled
+		_sync_preview_bounds())
+	_fields.add_child(guide)
+
+
+func _pick_emission_shape(kind: String, emitter: Dictionary) -> void:
+	var before := _edit_view()
+	if kind == "point":
+		emitter.erase("emission")
+	else:
+		var shape: Dictionary = emitter.get("emission", Cuts.Emission.settings(kind))
+		shape.kind = kind
+		emitter.emission = shape
+	_rebuild()
+	_changed("粒が出る範囲を変更", before)
+
+
+func _set_emission_value(value: float, shape: Dictionary, field: String) -> void:
+	shape[field] = value
+	_changed("発生範囲の寸法を変更")
+
+
+func _set_emission_from_guide(field: String, point: Vector2, origin: Vector2) -> void:
+	var track := _current()
+	var shape: Dictionary = track.emitter.emission
+	if field == "center":
+		_set_emission_center(track, point)
+		_changed("粒の発生中心を移動")
+		return
+	var change := point - origin
+	var axes := change.rotated(deg_to_rad(-float(shape.rotation)))
+	var value := 0.0
+	match field:
+		"width":
+			value = clampf(axes.x * 2.0, Cuts.Emission.MIN_SIDE, Cuts.Emission.MAX_SIDE)
+		"height":
+			value = clampf(axes.y * 2.0, Cuts.Emission.MIN_SIDE, Cuts.Emission.MAX_SIDE)
+		"rotation":
+			if change.length_squared() < 1.0:
+				return
+			value = wrapf(rad_to_deg(change.angle()) + 90.0, -180.0, 180.0)
+	shape[field] = snappedf(value, 0.1)
+	var input: SpinBox = _emission_inputs.get(field)
+	if input != null:
+		input.set_value_no_signal(shape[field])
+	_changed("発生範囲の寸法を変更")
+
+
+# 既存の位置キーを持つ帯は、選んだ時刻の値だけを変える。
+func _set_emission_center(track: Dictionary, point: Vector2) -> void:
+	var base: Dictionary = track.get("properties", {})
+	var key_map: Dictionary = track.get("keys", {})
+	var at := _key_time(track)
+	for axis in 2:
+		var field := "x" if axis == 0 else "y"
+		var value := snappedf(point[axis], 0.1)
+		var keys: Array = key_map.get(field, [])
+		if keys.is_empty():
+			base[field] = value
+			continue
+		var replaced := false
+		for key: Array in keys:
+			if is_equal_approx(float(key[0]), at):
+				key[1] = value
+				replaced = true
+				break
+		if not replaced:
+			keys.append([at, value, "linear"])
+			keys.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	track.properties = base
+
+
+# 下見のガイドはハンドルに触れたときだけ入力を受け取り、通常の舞台操作に重ねられる。
+class EmissionGuide extends Control:
+	const INK := Color("#f0be70")
+	const GUIDE_FILL := Color(0.94, 0.75, 0.44, 0.09)
+	const GRIP_SIZE := 11.0
+	var workbench
+	var _shape := {}
+	var _origin := Vector2.ZERO
+	var _world := Transform2D.IDENTITY
+	var _outline := PackedVector2Array()
+	var _handles := {}
+	var _drag := ""
+	var _pickup := Vector2.ZERO
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		hide()
+
+	func position_guide(shape: Dictionary, origin: Vector2, world: Transform2D) -> void:
+		_shape = shape
+		_origin = origin
+		_world = world
+		var form := Cuts.Emission.basis(shape)
+		form.origin = origin
+		var view := world * form
+		_outline.clear()
+		_handles = {"center": world * origin, "width": view * Vector2.RIGHT}
+		var rotation_handle := Vector2(0.0, -32.0)
+		match shape.kind:
+			"line":
+				_outline = PackedVector2Array([view * Vector2.LEFT, view * Vector2.RIGHT])
+			"ellipse":
+				for index in 65:
+					_outline.append(view * Vector2.from_angle(TAU * index / 64.0))
+			"rectangle":
+				for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1)]:
+					_outline.append(view * corner)
+		if shape.kind != "line":
+			_handles["height"] = view * Vector2.DOWN
+			rotation_handle.y -= float(shape.height) * 0.5
+		_handles["rotation"] = world * (origin + rotation_handle.rotated(deg_to_rad(float(shape.rotation))))
+		show()
+		queue_redraw()
+
+	func _draw() -> void:
+		if _outline.is_empty():
+			return
+		if _shape.kind != "line" and _shape.fill:
+			draw_colored_polygon(_outline.slice(0, _outline.size() - 1), GUIDE_FILL)
+		draw_polyline(_outline, INK, 1.5, true)
+		draw_dashed_line(_handles.center, _handles.rotation, INK, 1.0, 5.0)
+		draw_circle(_handles.center, 4.5, INK)
+		draw_circle(_handles.rotation, 5.0, INK, false, 1.7, true)
+		for field: String in ["width", "height"]:
+			if _handles.has(field):
+				var point: Vector2 = _handles[field]
+				draw_rect(Rect2(point - Vector2(4, 4), Vector2(8, 8)), INK)
+
+	func _handle_at(point: Vector2) -> String:
+		var nearest := GRIP_SIZE * GRIP_SIZE
+		var field := ""
+		for id: String in _handles:
+			var distance: float = point.distance_squared_to(_handles[id])
+			if distance < nearest:
+				nearest = distance
+				field = id
+		return field
+
+	func _has_point(point: Vector2) -> bool:
+		return not _drag.is_empty() or not _handle_at(point).is_empty()
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				var field := _handle_at(event.position)
+				if field.is_empty():
+					return
+				workbench.pause()
+				workbench._pointer_edit_input(event, self)
+				_drag = field
+				_pickup = event.position - Vector2(_handles[field])
+			elif not _drag.is_empty():
+				finish_drag()
+				workbench._pointer_edit_input(event, self)
+			else:
+				return
+			accept_event()
+		elif event is InputEventMouseMotion:
+			if _drag.is_empty():
+				mouse_default_cursor_shape = Control.CURSOR_MOVE
+				return
+			var point: Vector2 = _world.affine_inverse() * (event.position - _pickup)
+			workbench._set_emission_from_guide(_drag, point, _origin)
+			accept_event()
+
+	func finish_drag() -> void:
+		_drag = ""
 
 
 # 粒の画像は読み込んだときに作品へ取り込み、元のファイルを外しても使える。
@@ -3159,16 +3374,28 @@ func _sync_preview_bounds() -> void:
 	var track := _current()
 	if _preview_hidden_ids.has(track.get("id", "")):
 		_particle_collision.sync_preview(false, Transform2D.IDENTITY, Transform2D.IDENTITY)
+		_emission_guide.hide()
 		_mask_overlay.hide()
 		return
 	var particle_settings: bool = track.get("kind") == Cuts.PARTICLE and _settings_open and not _playing
 	var stage_view: Transform2D = _canvas._stage_view()
 	var camera_pose: Transform2D = _canvas._camera_pose() if particle_settings and _canvas._pose.has("camera") else Transform2D.IDENTITY
 	_particle_collision.sync_preview(particle_settings, stage_view, camera_pose)
+	_sync_emission_guide(track, particle_settings, stage_view * camera_pose)
 	if REGION_EFFECTS.has(track.get("kind")):
 		_sync_region_effect_guide(track)
 	else:
 		_sync_mask_guide(track)
+
+
+func _sync_emission_guide(track: Dictionary, active: bool, world: Transform2D) -> void:
+	var shape: Variant = track.get("emitter", {}).get("emission")
+	if active and _show_emission_guide and shape is Dictionary and world.determinant() != 0.0:
+		for frame: Dictionary in _canvas._pose.get("particles", []):
+			if frame.id == track.id:
+				_emission_guide.position_guide(shape, Vector2(frame.pose.x, frame.pose.y), world)
+				return
+	_emission_guide.hide()
 
 
 func _sync_mask_guide(track: Dictionary) -> void:

@@ -5,6 +5,7 @@ const Keyframes := preload("res://scripts/keyframes.gd")
 const Bursts := preload("cutscene_particle_bursts.gd")
 const ParticleCollision := preload("cutscene_particle_collision.gd")
 const ParticleSprites := preload("cutscene_particle_sprites.gd")
+const Emission := preload("cutscene_emission_shapes.gd")
 const REGION_GRAYSCALE := "region_grayscale"
 const REGION_DISTORTION := "region_distortion"
 const REGION_GLOW := "region_glow"
@@ -238,6 +239,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		if kind == PARTICLE:
 			if not _valid_emitter(track.get("emitter")):
 				return "トラック「%s」の粒子の設定を確認してください。" % track.id
+			if track.emitter.has("emission") and not Emission.valid(track.emitter.emission):
+				return "トラック「%s」の粒が出る範囲を確認してください。" % track.id
 			if not _valid_particle_lifetime(track.emitter):
 				return "トラック「%s」の粒の寿命の曲線か縦横比を確認してください。" % track.id
 			if not track.emitter.get("sprite_tint", false) is bool:
@@ -629,6 +632,9 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 	var opacity := clampf(float(pose.opacity), 0.0, 1.0)
 	var speed := float(emitter.speed)
 	var seed := int(emitter.seed)
+	var emission: Dictionary = emitter.get("emission", {})
+	var shaped := not emission.is_empty()
+	var axes := Emission.basis(emission) if shaped else Transform2D.IDENTITY
 	var capacity := 0
 	var segments: Array
 	if cache == null:
@@ -662,6 +668,8 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 				position.x = Keyframes.sample(key_x, birth)
 			if not key_y.is_empty():
 				position.y = Keyframes.sample(key_y, birth)
+			if shaped:
+				position += Emission.offset(emission, axes, i, seed)
 			if capacity > 0:
 				cache._ordinals[slot] = i
 				cache._origins[slot] = position
