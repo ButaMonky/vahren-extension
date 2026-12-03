@@ -3,6 +3,7 @@ extends SceneTree
 
 const EditorScene := preload("res://scenes/editor.tscn")
 const SETTINGS := "user://editor_layout.cfg"
+const Library := preload("res://scripts/library.gd")
 
 var _passed := 0
 var _failed := 0
@@ -62,7 +63,8 @@ func _run() -> void:
 	for i in 3:
 		await process_frame
 	var note := again.find_child("AssetLibraryNote", true, false) as Label
-	_check(note != null and note.text.contains("…/") and note.tooltip_text.begins_with("/"),
+	_check(note != null and note.text.contains("…/")
+		and note.tooltip_text == ProjectSettings.globalize_path(Library.root_dir()),
 		"素材ライブラリの場所は末尾だけ見せ、全体はツールチップ")
 	again.queue_free()
 	await process_frame
