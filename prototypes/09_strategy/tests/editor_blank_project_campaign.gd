@@ -207,11 +207,11 @@ func _add_people_and_skill(editor: Control) -> bool:
 		return false
 	_press(editor, "兵種と配属…")
 	var roster := _last_dialog(editor)
-	var kinds := roster.find_child("UnitRosterKind", true, false) as OptionButton
+	var kinds := roster.find_child("UnitRosterKind", true, false) as ItemList
 	if not _check(_pick_id(kinds, "soldier"), "内蔵の歩兵を複製するため選ぶ"):
 		return false
 	roster.find_child("UnitRosterDuplicate", true, false).pressed.emit()
-	_custom = String(kinds.get_selected_metadata())
+	_custom = String(kinds.get_item_metadata(kinds.get_selected_items()[0]))
 	_set_text(roster.find_child("UnitName", true, false), UNIT_NAME)
 	roster.find_child("UnitHp", true, false).value = PORTRAIT_HP
 	for id: String in _people:
@@ -446,9 +446,13 @@ func _selected_row(list: ItemList, kind: String, name: String) -> void:
 			return
 
 
-func _pick_id(menu: OptionButton, id: String) -> bool:
+func _pick_id(menu: Control, id: String) -> bool:
 	for i in menu.item_count:
 		if menu.get_item_metadata(i) == id:
+			if menu is ItemList:
+				menu.select(i)
+				menu.item_selected.emit(i)
+				return true
 			return _pick(menu, i)
 	return false
 

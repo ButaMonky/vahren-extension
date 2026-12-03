@@ -5,6 +5,11 @@ const DataLoader := preload("res://scripts/data_loader.gd")
 const EffectData := preload("res://scripts/effect_data.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
 const Document := preload("scenario_authoring.gd")
+const RigArt := preload("res://scripts/motion_rig_art.gd")
+const WINDOW_SETTINGS := "user://unit-roster-editor.cfg"
+const DEFAULT_WINDOW := Vector2i(1380, 850)
+const MINIMUM_WINDOW := Vector2i(1020, 620)
+const STAT_REFERENCE := "authoring_stat_reference"
 const STATS := [
 	["hp", "UnitHp", "体力", 1.0],
 	["atk", "UnitAttack", "攻撃", 1.0],
@@ -23,7 +28,11 @@ var _catalog := {}
 var _move_types := {}
 var _unit_id := ""
 var _person_id := ""
-var _defs: OptionButton
+var _defs: ItemList
+var _preview: RecruitPreview
+var _preview_facing: OptionButton
+var _preview_motion: OptionButton
+var _preview_note: Label
 var _unit_search: LineEdit
 var _unit_scope: OptionButton
 var _unit_results: Label
@@ -40,34 +49,133 @@ var _notice: Label
 var _remove_reason: Label
 
 
+# 兵種に登録されている絵とボーンを、同じ表示位置と足元で下見する。
+class RecruitPreview extends Control:
+	var motion_path := ""
+	var rig := {}
+	var chip: Texture2D
+	var foot := Vector2.ZERO
+	var facing := "near"
+	var clip := ""
+	var seconds := 0.0
+	var _art := {}
+	var _fit_box := Rect2()
+
+
+	func configure(unit: Dictionary) -> void:
+		var requested := String(unit.get("motion", ""))
+		if motion_path != requested:
+			motion_path = requested
+			rig = MotionRig.load_file(motion_path) if not motion_path.is_empty() else {}
+			_art.clear()
+		var source: Dictionary = unit.get("chip", {})
+		var texture_path := String(source.get("image", ""))
+		if "%d" in texture_path:
+			texture_path = texture_path % 0
+		chip = MotionRig.read_image("", texture_path)
+		foot = Vector2(float(source.get("foot_x", 0)), float(source.get("foot_y", 0)))
+		set_process(not rig.is_empty())
+		queue_redraw()
+
+
+	func has_visual() -> bool:
+		return chip != null or not rig.is_empty()
+
+
+	func play(direction: String, clip_id: String) -> void:
+		facing = direction
+		clip = clip_id
+		seconds = 0.0
+		_fit_box = Rect2()
+		if not rig.is_empty():
+			var interval: Dictionary = rig.get("clips", {}).get(clip, {})
+			var duration := float(interval.get("duration", 0.0))
+			for fraction: float in [0.0, 0.25, 0.5, 0.75, 0.999]:
+				var pose := MotionRig.sample(rig, clip, duration * fraction, facing)
+				for part: Dictionary in pose.parts:
+					var image := _texture(part.image)
+					if image == null:
+						continue
+					var geometry := RigArt.part_geometry(part, image.get_size())
+					for point: Vector2 in geometry.points:
+						_fit_box = _fit_box.expand(point)
+		queue_redraw()
+
+
+	func sample_pose() -> Dictionary:
+		if rig.is_empty():
+			return {}
+		var definition: Dictionary = rig.get("clips", {}).get(clip, {})
+		var duration := float(definition.get("duration", 0.0))
+		var at := fposmod(seconds, duration) if duration > 0.0 else 0.0
+		return MotionRig.sample(rig, clip, at, facing)
+
+
+	func _texture(path: String) -> Texture2D:
+		if not _art.has(path):
+			_art[path] = MotionRig.read_image(motion_path, path)
+		return _art[path]
+
+
+	func _process(delta: float) -> void:
+		if is_visible_in_tree():
+			seconds += delta
+			queue_redraw()
+
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#19232d"))
+		var origin := Vector2(size.x * 0.5, size.y * 0.76)
+		draw_line(Vector2(14, origin.y), Vector2(size.x - 14, origin.y), Color("#435361"))
+		var fit := Rect2(-foot, chip.get_size()) if chip != null else Rect2()
+		if not rig.is_empty():
+			fit = _fit_box
+		if not fit.has_area():
+			return
+		var scale := clampf(minf((size.x - 36.0) / fit.size.x, (size.y * 0.68) / fit.size.y), 0.10, 5.0)
+		origin.x -= fit.get_center().x * scale
+		origin.y -= fit.end.y * scale
+		var transform := Transform2D(0.0, Vector2.ONE * scale, 0.0, origin)
+		if rig.is_empty():
+			draw_set_transform_matrix(transform)
+			draw_texture(chip, -foot)
+			draw_set_transform_matrix(Transform2D.IDENTITY)
+			return
+		for part: Dictionary in sample_pose().parts:
+			var image := _texture(part.image)
+			if image != null:
+				RigArt.draw_part(self, part, image, transform)
+
+
 func _ready() -> void:
 	title = "兵種と配属"
 	wrap_controls = false
-	size = Vector2i(820, 720)
+	min_size = MINIMUM_WINDOW
 	ok_button_text = "閉じる"
-	confirmed.connect(queue_free)
-	canceled.connect(queue_free)
+	confirmed.connect(_close_editor)
+	canceled.connect(_close_editor)
+	about_to_popup.connect(func(): _restore_editor_size.call_deferred(), CONNECT_ONE_SHOT)
 	_catalog = DataLoader.units_for(scenario)
 	_move_types = EffectData.move_types(DataLoader.load_json("res://data/move_types.json"))
 	var layout := VBoxContainer.new()
-	layout.custom_minimum_size.x = 760
 	add_child(layout)
-	_sort_names = CheckButton.new()
-	_sort_names.name = "RosterSortNames"
-	_sort_names.text = "名前順"
-	_sort_names.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	_sort_names.tooltip_text = "兵種と人材を名前順に並べます。解除すると登録順に戻ります。"
-	_sort_names.toggled.connect(func(_enabled: bool): _refresh_lists(_defs.selected >= 0))
-	layout.add_child(_sort_names)
 	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 12)
 	layout.add_child(body)
 	var left := VBoxContainer.new()
-	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.custom_minimum_size.x = 270
 	body.add_child(left)
 	var section := _label(left, "兵種")
 	section.add_theme_font_size_override("font_size", 18)
-	var filters := HBoxContainer.new()
+	var filters := VBoxContainer.new()
 	left.add_child(filters)
+	_sort_names = CheckButton.new()
+	_sort_names.name = "RosterSortNames"
+	_sort_names.text = "一覧を名前順にする"
+	_sort_names.tooltip_text = "兵種と人材を名前順に並べます。解除すると登録順に戻ります。"
+	_sort_names.toggled.connect(func(_enabled: bool): _refresh_lists(_unit_selected()))
+	left.add_child(_sort_names)
 	_unit_search = _search_field(filters, &"UnitRosterSearch", "兵種名・IDで検索")
 	_unit_search.text_changed.connect(func(_text: String): _filter_units())
 	_unit_scope = OptionButton.new()
@@ -76,10 +184,10 @@ func _ready() -> void:
 		_unit_scope.add_item(option)
 	_unit_scope.item_selected.connect(func(_index: int): _filter_units())
 	filters.add_child(_unit_scope)
-	_defs = OptionButton.new()
+	_defs = ItemList.new()
 	_defs.name = "UnitRosterKind"
-	_defs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_defs.fit_to_longest_item = false
+	_defs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_defs.custom_minimum_size.y = 180
 	left.add_child(_defs)
 	_defs.item_selected.connect(_choose_unit)
 	_unit_results = _label(left, "該当する兵種がありません。")
@@ -89,21 +197,23 @@ func _ready() -> void:
 	_delete_button = _button(actions, "削除…", &"UnitRosterDelete", _request_delete)
 	_remove_reason = _label(left, "")
 	_remove_reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	body.add_child(VSeparator.new())
+	_build_preview(body)
+	body.add_child(VSeparator.new())
 	var scroll := ScrollContainer.new()
 	scroll.name = "RosterFieldsScroll"
-	scroll.custom_minimum_size.y = 420
+	scroll.custom_minimum_size.x = 365
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	left.add_child(scroll)
-	_fields = VBoxContainer.new()
-	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(_fields)
-	body.add_child(VSeparator.new())
+	body.add_child(scroll)
 	var right := VBoxContainer.new()
-	right.custom_minimum_size.x = 280
-	body.add_child(right)
-	var roster := _label(right, "配属")
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(right)
+	_label(right, "能力と耐性").add_theme_font_size_override("font_size", 18)
+	_fields = VBoxContainer.new()
+	right.add_child(_fields)
+	right.add_child(HSeparator.new())
+	var roster := _label(right, "人材ごとの兵種の割り当て")
 	roster.add_theme_font_size_override("font_size", 18)
 	_person_search = _search_field(right, &"RosterPersonSearch", "人材名・IDで検索")
 	_person_search.text_changed.connect(func(_text: String): _refresh_people())
@@ -128,19 +238,99 @@ func _ready() -> void:
 	_rebuild_fields()
 
 
+# 窓の大きさを同じPCの次回の制作に引き継ぐ。
+func _restore_editor_size() -> void:
+	if not is_inside_tree() or not visible:
+		return
+	var stored := ConfigFile.new()
+	stored.load(WINDOW_SETTINGS)
+	var saved: Variant = stored.get_value("window", "size", DEFAULT_WINDOW)
+	var usable := Vector2i(get_tree().root.get_visible_rect().size)
+	var available := usable - Vector2i(50, 58)
+	size = (saved if saved is Vector2i else DEFAULT_WINDOW).clamp(MINIMUM_WINDOW, available.max(MINIMUM_WINDOW))
+	position = (usable - size) / 2
+
+
+func _close_editor() -> void:
+	var stored := ConfigFile.new()
+	stored.set_value("window", "size", size)
+	stored.save(WINDOW_SETTINGS)
+	queue_free()
+
+
+func _build_preview(parent: HBoxContainer) -> void:
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.custom_minimum_size.x = 310
+	parent.add_child(column)
+	_label(column, "兵種の下見").add_theme_font_size_override("font_size", 18)
+	_preview = RecruitPreview.new()
+	_preview.name = &"RosterPreviewArt"
+	_preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_preview.custom_minimum_size.y = 280
+	_preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_preview.clip_contents = true
+	column.add_child(_preview)
+	var controls := HBoxContainer.new()
+	column.add_child(controls)
+	_preview_facing = _picker(controls, "向き", &"RosterPreviewFacing")
+	_set_items(_preview_facing, {"near": "手前向き", "far": "奥向き"}, "near")
+	_preview_facing.item_selected.connect(_restart_preview)
+	_preview_motion = _picker(controls, "動き", &"RosterPreviewMotion")
+	_preview_motion.item_selected.connect(_restart_preview)
+	_preview_note = _label(column, "")
+	_preview_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+# 画像しかない兵種は静止画、設定済みの兵種は作品にあるクリップを表示する。
+func _refresh_preview(unit: Dictionary) -> void:
+	var previous: Variant = _preview_motion.get_selected_metadata()
+	_preview.configure(unit)
+	var clips := {}
+	var titles := {"idle": "待機", "walk": "歩き", "spear": "槍を突く"}
+	for id: String in _preview.rig.get("clips", {}):
+		clips[id] = titles.get(id, id)
+	var active_clip := String(previous) if previous is String and clips.has(previous) else ""
+	if active_clip.is_empty() and not clips.is_empty():
+		active_clip = String(clips.keys()[0])
+	_set_items(_preview_motion, clips, active_clip)
+	_preview_facing.disabled = _preview.rig.is_empty()
+	_preview_motion.disabled = clips.is_empty()
+	if not _preview.has_visual():
+		_preview_note.text = "一覧で兵種を選ぶと絵が出ます。" if unit.is_empty() else "兵種の絵を読めません。"
+	elif _preview.rig.is_empty():
+		_preview_note.text = "兵種の画像　動きの指定で、歩きや攻撃を下見できます。"
+	else:
+		_preview_note.text = "選んだ動きを繰り返し表示します。"
+	_restart_preview(0)
+
+
+func _restart_preview(_index: int) -> void:
+	var clip_id: Variant = _preview_motion.get_selected_metadata()
+	_preview.play(String(_preview_facing.get_selected_metadata()), String(clip_id) if clip_id is String else "")
+
+
+func _unit_selected() -> bool:
+	return not _defs.get_selected_items().is_empty()
+
+
 # 選んだ兵種を表示・編集する。
 func _choose_unit(index: int) -> void:
 	_unit_id = String(_defs.get_item_metadata(index))
 	_notice.text = ""
-	_refresh_units()
 	_rebuild_fields()
 
 
 # 元の絵・足元の点・能力を引き継ぎ、別の作品内IDにする。
 func _duplicate_unit() -> void:
-	if _defs.selected < 0 or not _catalog.has(_unit_id):
+	if not _unit_selected() or not _catalog.has(_unit_id):
 		return
-	var copy: Dictionary = _record().duplicate(true)
+	var source := _record()
+	var copy: Dictionary = source.duplicate(true)
+	var baseline := {}
+	for spec: Array in STATS:
+		baseline[spec[0]] = source[spec[0]]
+	copy[STAT_REFERENCE] = baseline
 	var next := 1
 	while _catalog.has("custom_%d" % next):
 		next += 1
@@ -166,10 +356,12 @@ func _rebuild_fields() -> void:
 		_fields.remove_child(child)
 		child.queue_free()
 	_update_delete()
-	_duplicate_button.disabled = _defs.selected < 0 or not _catalog.has(_unit_id)
+	_duplicate_button.disabled = not _unit_selected() or not _catalog.has(_unit_id)
 	if _duplicate_button.disabled:
+		_refresh_preview({})
 		return
 	var unit := _record()
+	_refresh_preview(unit)
 	var writable := _can_edit()
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -198,9 +390,17 @@ func _rebuild_fields() -> void:
 		spin.editable = writable
 		spin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		spin.tooltip_text = String(spec[2])
+		var cell := HBoxContainer.new()
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(cell)
+		cell.add_child(spin)
+		var diff := _label(cell, "")
+		diff.name = String(spec[1]) + "Delta"
+		diff.custom_minimum_size.x = 58
+		diff.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_update_delta(diff, unit, String(spec[0]))
 		if writable:
-			spin.value_changed.connect(_write_stat.bind(unit, String(spec[0])))
-		grid.add_child(spin)
+			spin.value_changed.connect(_write_stat.bind(unit, String(spec[0]), diff))
 	var move := _picker(grid, "動き方", &"UnitMove")
 	var move_names := {}
 	for id: String in _move_types:
@@ -316,9 +516,24 @@ func _write_resistance(percent: float, unit: Dictionary, id: String, legacy_note
 	edited.emit()
 
 
-func _write_stat(value: float, unit: Dictionary, key: String) -> void:
+func _write_stat(value: float, unit: Dictionary, key: String, result: Label) -> void:
 	unit[key] = value
+	_update_delta(result, unit, key)
 	edited.emit()
+
+
+# 複製時の値があるときだけ、作者用に差を符号付きで示す。
+func _update_delta(result: Label, unit: Dictionary, key: String) -> void:
+	var saved: Variant = unit.get(STAT_REFERENCE, {})
+	if not saved is Dictionary:
+		return
+	var before: Variant = saved.get(key)
+	if not before is int and not before is float:
+		return
+	var delta := snappedf(float(unit[key]) - float(before), 0.01)
+	result.text = ("+" if delta > 0 else "") + String.num(delta, 2).trim_suffix(".0")
+	result.tooltip_text = "複製時の値からの差（%s）" % String.num(float(before), 2)
+	result.modulate = Color("#9fd9c2") if delta > 0 else Color("#efb8a6") if delta < 0 else Color("#abb6c3")
 
 
 # 既存の動きと同じ形式を確かめてから、兵種共通の動きに指定する。
@@ -369,9 +584,9 @@ func _refresh_lists(keep_editing := false) -> void:
 
 
 func _filter_units() -> void:
-	var was_visible := _defs.selected >= 0
+	var was_visible := _unit_selected()
 	_refresh_units()
-	if was_visible != (_defs.selected >= 0):
+	if was_visible != (_unit_selected()):
 		_rebuild_fields()
 
 
@@ -384,8 +599,14 @@ func _refresh_units(keep_editing := false) -> void:
 		var matches_scope := _unit_scope.selected == 0 or custom.has(id) == (_unit_scope.selected == 1)
 		if matches_scope and ((keep_editing and id == _unit_id) or _matches(id, names[id], query)):
 			visible[id] = names[id]
-	_set_items(_defs, _ordered(visible), _unit_id)
-	_defs.disabled = visible.is_empty()
+	_defs.clear()
+	var ordered := _ordered(visible)
+	for id: String in ordered:
+		var row := _defs.add_item(ordered[id])
+		_defs.set_item_metadata(row, id)
+		if id == _unit_id:
+			_defs.select(row)
+			_defs.ensure_current_is_visible.call_deferred()
 	_unit_results.visible = visible.is_empty()
 
 
@@ -492,15 +713,16 @@ func _in_use(id: String) -> String:
 
 func _update_delete() -> void:
 	var reason := ""
-	if _defs.selected >= 0:
+	if _unit_selected():
 		reason = _in_use(_unit_id) if _can_edit() else "内蔵の兵種は複製して編集します。"
-	_delete_button.disabled = _defs.selected < 0 or not reason.is_empty()
+	_delete_button.disabled = not _unit_selected() or not reason.is_empty()
+	_delete_button.tooltip_text = reason if _unit_selected() else "一覧から兵種を選んでください。"
 	_remove_reason.text = reason
 	_remove_reason.visible = not reason.is_empty()
 
 
 func _request_delete() -> void:
-	if _defs.selected < 0 or not _can_edit() or not _in_use(_unit_id).is_empty():
+	if not _unit_selected() or not _can_edit() or not _in_use(_unit_id).is_empty():
 		return
 	var id := _unit_id
 	var dialog := ConfirmationDialog.new()
