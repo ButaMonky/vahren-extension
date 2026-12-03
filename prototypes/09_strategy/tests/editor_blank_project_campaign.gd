@@ -224,6 +224,7 @@ func _add_people_and_skill(editor: Control) -> bool:
 		return false
 	_press(editor, "技を作る…")
 	var skills := _last_dialog(editor)
+	_press(skills, "技を追加 ▾")
 	_press(skills, "槍突きを追加")
 	_set_text(skills.find_child("SkillName", true, false), SKILL_NAME)
 	skills.find_child("SkillReach", true, false).value = 2.75

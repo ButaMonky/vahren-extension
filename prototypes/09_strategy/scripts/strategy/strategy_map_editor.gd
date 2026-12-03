@@ -36,6 +36,8 @@ var _map_redo: Array[Dictionary] = []
 var _undo_button: Button
 var _redo_button: Button
 var _repair_previous: Dictionary = {}
+var _title_label: Label
+var _shown_title := ""
 var _repair_cancel: Button
 var _repair_map_slot := "default"
 var _battle_map_picker: Button
@@ -157,6 +159,11 @@ class MapCanvas extends Control:
 
 
 func _ready() -> void:
+	var title_timer := Timer.new()
+	title_timer.wait_time = 0.4
+	title_timer.autostart = true
+	title_timer.timeout.connect(refresh_title)
+	add_child(title_timer)
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var surface := ColorRect.new()
 	surface.color = Color("#232932")
@@ -175,6 +182,9 @@ func _ready() -> void:
 	_label(bar, "戦略地図", 23)
 	_button(bar, "新規", _request_new)
 	_button(bar, "開く…", _choose_file.bind(false))
+	var quick_save := _button(bar, "保存", _quick_save)
+	quick_save.name = "StrategyQuickSave"
+	quick_save.tooltip_text = "今のファイルに上書きします（Ctrl+S）。まだ保存先がなければ、保存先を選びます。"
 	_button(bar, "名前を付けて保存…", _choose_file.bind(true))
 	_button(bar, "作品を書き出す…", _choose_portable_folder)
 	_button(bar, "背景画像…", _choose_background)
@@ -206,6 +216,12 @@ func _ready() -> void:
 	_redo_button = _button(tools, "やり直す", _change_map_history.bind(true))
 	_redo_button.name = "StrategyMapRedo"
 	_redo_button.tooltip_text = "戻した地図の編集をやり直します。地図上でCtrl+Y。"
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tools.add_child(spacer)
+	_title_label = _label(tools, "新しい作品", 15)
+	_title_label.name = "StrategyEditorFile"
+	_title_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	var body := HSplitContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	layout.add_child(body)
@@ -480,6 +496,38 @@ func _options(title: String, items: Dictionary, value: String, change: Callable)
 	return field
 
 
+# 上書き保存。保存先がない・同梱の見本（res://）・修復中は、名前を付けて保存にする。
+func _quick_save() -> void:
+	if _path.is_empty() or _path.begins_with("res://") or not _repair_previous.is_empty():
+		_show_file(true)
+		return
+	_save(_path)
+
+
+func _shortcut_input(event: InputEvent) -> void:
+	if not is_visible_in_tree():
+		return
+	var key := event as InputEventKey
+	if key != null and key.pressed and not key.echo and key.ctrl_pressed and key.keycode == KEY_S:
+		if key.shift_pressed:
+			_choose_file(true)
+		else:
+			_quick_save()
+		get_viewport().set_input_as_handled()
+
+
+# 題名にファイル名と未保存の印（＊）を出す。毎フレームではなく、ときどき確かめる。
+func refresh_title() -> void:
+	if _title_label == null:
+		return
+	var file := "新しい作品" if _path.is_empty() else _path.get_file()
+	var shown := "%s%s" % [file, "　＊未保存" if _dirty else ""]
+	if shown != _shown_title:
+		_shown_title = shown
+		_title_label.text = shown
+		_title_label.tooltip_text = "未保存の変更があります（Ctrl+S で保存）" if _dirty else (_path if not _path.is_empty() else "")
+
+
 func _label(parent: Container, value: String, fs: int) -> Label:
 	var node := Label.new()
 	node.text = value
@@ -693,6 +741,7 @@ func _save(path: String) -> void:
 			child.mark_edit_saved()
 	_finish_repair()
 	_status.text = "保存しました　" + path
+	refresh_title()
 
 
 func _play() -> void:
