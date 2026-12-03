@@ -18,6 +18,12 @@ const SiegeAI := preload("res://scripts/siege_ai.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
 const CombatSkill := preload("res://scripts/combat_skill.gd")
 const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
+const CheckpointTrigger := preload("res://scripts/gimmick_trigger.gd")
+const CHECKPOINT_VERSION := 1
+const CHECKPOINT_LIMIT := 128 * 1024 * 1024
+var checkpoint_problem := ""
+var _checkpoint_origin := PackedByteArray()
+var _checkpoint_programs: Array[Dictionary] = []
 
 const EffectData := preload("res://scripts/effect_data.gd")
 var map: BattleMap
@@ -154,6 +160,8 @@ func _on_cover_changed(cell: Vector2i) -> void:
 func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: Dictionary, p_seed: int, p_gimmicks: Array = [], p_effects: Dictionary = {}, p_move_types: Dictionary = {}, freeze_objects := true) -> void:
 	if map != null and map.cover_changed.is_connected(_on_cover_changed):
 		map.cover_changed.disconnect(_on_cover_changed)
+	_checkpoint_origin.clear()
+	_checkpoint_programs.clear()
 	map = p_map
 	# 本番の戦闘では門を閉じる（壊れるまで誰も通れない）。エディターの下見（freeze_objects=false）では開けたまま
 	if freeze_objects and not map.gates_closed:
@@ -727,3 +735,243 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String) -> void:
 	map.cover_changed.connect(_on_cover_changed)
 	map_switches += 1
 	_pull()
+
+# ---------- 完了した刻みの保存と復元 ----------
+# この入口は内部試験用。通常の出撃に地図全体の照合処理を追加しない。
+func prepare_checkpoint() -> bool:
+	checkpoint_problem = ""
+	_checkpoint_origin.clear()
+	if tick != 0 or not _checkpoint_supported() or not native.has_method("capture_checkpoint"):
+		return _checkpoint_error("同じ戦場の開始時に保存の準備をしてください。")
+	_checkpoint_programs.clear()
+	for row: Dictionary in gimmicks.gimmicks:
+		_checkpoint_programs.append(row.data.duplicate(true))
+	for row: Dictionary in gimmicks._pending:
+		_checkpoint_programs.append(row.data.duplicate(true))
+	var initial: PackedByteArray = native.capture_checkpoint()
+	if initial.is_empty():
+		return _checkpoint_error("戦闘の初期状態を保存できません。")
+	_checkpoint_origin = _checkpoint_hash(var_to_bytes([
+		initial, map.to_dict(), type_ids, effect_ids, tag_ids, move_ids, stage_squad_ids,
+		stage_events.events, stage_events.maps, _checkpoint_programs,
+	]))
+	return true
+
+
+func capture_checkpoint() -> PackedByteArray:
+	checkpoint_problem = ""
+	if _checkpoint_origin.is_empty() or not _checkpoint_supported():
+		_checkpoint_error("この戦場では保存できません。地図切替後、洪水、体力を持つ配置物は未対応です。")
+		return PackedByteArray()
+	var core: PackedByteArray = native.capture_checkpoint()
+	if core.is_empty():
+		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
+		return PackedByteArray()
+	var objects: Array = []
+	for ob: Dictionary in map.objects:
+		objects.append([String(ob.id), String(ob.get("_initial_id", "")), String(ob.get("state", ""))])
+	var started: Array = []
+	for row: Dictionary in gimmicks.gimmicks:
+		started.append([_checkpoint_programs.find(row.data), int(row.start)])
+	var pending: Array = []
+	for row: Dictionary in gimmicks._pending:
+		pending.append([_checkpoint_programs.find(row.data), int(row.delay)])
+	var bytes := var_to_bytes({
+		"version": CHECKPOINT_VERSION, "origin": _checkpoint_origin, "native": core,
+		"auto": auto_teams, "height": map.heights, "terrain": map.terrain, "cover": map.cover,
+		"objects": objects, "started": started, "pending": pending, "slides": gimmicks._slides,
+		"object_changes": gimmicks._object_changes, "fired": stage_events._fired,
+		"scheduled": stage_events._scheduled, "siege_plans": siege.plans,
+	})
+	if bytes.size() > CHECKPOINT_LIMIT - 32:
+		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
+		return PackedByteArray()
+	bytes.append_array(_checkpoint_hash(bytes))
+	return bytes
+
+
+func restore_checkpoint(bytes: PackedByteArray) -> bool:
+	checkpoint_problem = ""
+	if _checkpoint_origin.is_empty() or not _checkpoint_supported():
+		return _checkpoint_error("保存に対応する戦場の開始状態を用意してください。")
+	if bytes.size() <= 32 or bytes.size() > CHECKPOINT_LIMIT:
+		return _checkpoint_error("保存した戦闘データの大きさが正しくありません。")
+	var payload := bytes.slice(0, bytes.size() - 32)
+	if _checkpoint_hash(payload) != bytes.slice(bytes.size() - 32):
+		return _checkpoint_error("保存した戦闘データが壊れています。")
+	var state: Variant = bytes_to_var(payload)
+	if not state is Dictionary or state.get("version") != CHECKPOINT_VERSION:
+		return _checkpoint_error("この版の戦闘データを読めません。")
+	if state.get("origin") != _checkpoint_origin:
+		return _checkpoint_error("保存時と別の戦場か戦闘設定です。")
+	if not _validate_checkpoint(state):
+		return _checkpoint_error("戦闘の地図または予約に不正な参照があります。")
+	var monitors: Array[Dictionary] = []
+	for row: Array in state.pending:
+		var program: Dictionary = _checkpoint_programs[row[0]]
+		var trigger: Dictionary = program.trigger
+		var monitor := CheckpointTrigger.new()
+		monitor.prepare(String(trigger.lua), String(program.get("name", "台本")))
+		if not monitor.problem.is_empty():
+			return _checkpoint_error("待機中の開始条件を読み直せません。")
+		monitors.append({"data": program, "delay": row[1], "monitor": monitor,
+			"area": String(trigger.get("area", "")), "object": String(trigger.get("object", ""))})
+	# ここまで実行中の地図は変えない。C++ 側も成功した場合だけ状態を入れ替える。
+	if not native.restore_checkpoint(state.native):
+		return _checkpoint_error("保存された部隊・移動・技の状態を読めません。")
+	map.heights = state.height
+	map.terrain.assign(state.terrain)
+	map.cover = state.cover
+	for i in map.objects.size():
+		var ob: Dictionary = map.objects[i]
+		var saved: Array = state.objects[i]
+		ob.id = saved[0]
+		ob.def = map.object_defs[ob.id]
+		ob.erase("_initial_id")
+		ob.erase("state")
+		if saved[1] != "": ob["_initial_id"] = saved[1]
+		if saved[2] != "": ob.state = saved[2]
+	map.rebuild_objects()
+	map._edges.clear()
+	for i in map.terrain.size():
+		_selected[i] = _terrain_numbers[map.cover.get(i, map.terrain[i])]
+	gimmicks.gimmicks.clear()
+	for row: Array in state.started:
+		gimmicks.gimmicks.append({"data": _checkpoint_programs[row[0]], "start": row[1]})
+	gimmicks._pending = monitors
+	gimmicks._slides = state.slides
+	gimmicks._object_changes.assign(state.object_changes)
+	gimmicks.changed.clear()
+	gimmicks.flooded_recent.clear()
+	gimmicks.object_track_changed = false
+	stage_events._fired = state.fired
+	stage_events._scheduled = state.scheduled
+	siege.plans = state.siege_plans
+	auto_teams.assign(state.auto)
+	# 元の初期編成に加わった召喚部隊も取り直す。表示通知は次の刻みから受け取る。
+	squad_members.clear()
+	_sync_unit_info(0, native.unit_count())
+	_sync_squad_members(0, native.squad_count())
+	_pull()
+	view_events.clear()
+	object_cells_changed.clear()
+	events.clear()
+	order_log.clear()
+	siege.log.clear()
+	return true
+
+
+func _checkpoint_supported() -> bool:
+	return native != null and map_switches == 0 and map._auto_frozen and gimmicks != null \
+		and gimmicks._floods.is_empty() and structures.list.is_empty() and scenery.list.is_empty()
+
+
+func _checkpoint_error(problem: String) -> bool:
+	checkpoint_problem = problem
+	return false
+
+
+static func _checkpoint_hash(payload: PackedByteArray) -> PackedByteArray:
+	var context := HashingContext.new()
+	context.start(HashingContext.HASH_SHA256)
+	context.update(payload)
+	return context.finish()
+
+
+func _validate_checkpoint(state: Dictionary) -> bool:
+	if not state.get("native") is PackedByteArray or not state.get("auto") is Array \
+			or state.auto.size() != 2 or not state.auto[0] is bool or not state.auto[1] is bool \
+			or not state.get("height") is PackedInt32Array or state.height.size() != map.heights.size() \
+			or not state.get("terrain") is Array or state.terrain.size() != map.terrain.size() \
+			or not state.get("cover") is Dictionary or not state.get("objects") is Array \
+			or state.objects.size() != map.objects.size():
+		return false
+	for i in state.terrain.size():
+		if not state.terrain[i] is String or not _terrain_numbers.has(state.terrain[i]) \
+				or absi(state.height[i]) > 65536:
+			return false
+	for id: Variant in state.cover:
+		if not _checkpoint_index(id, state.terrain.size()) or not state.cover[id] is String \
+				or not _terrain_numbers.has(state.cover[id]):
+			return false
+	for row: Variant in state.objects:
+		if not row is Array or row.size() != 3 or not row[0] is String or not map.object_defs.has(row[0]) \
+				or not row[1] is String or (row[1] != "" and not map.object_defs.has(row[1])) \
+				or not row[2] is String or map.object_defs[row[0]].has("hp"):
+			return false
+	return _validate_checkpoint_programs(state) and _validate_checkpoint_events(state)
+
+
+func _validate_checkpoint_programs(state: Dictionary) -> bool:
+	if not state.get("started") is Array or not state.get("pending") is Array \
+			or state.started.size() + state.pending.size() > _checkpoint_programs.size() \
+			or not state.get("slides") is Array or not state.get("object_changes") is Array:
+		return false
+	var object_tracks: Array = []
+	var slide_count := 0
+	for row: Variant in state.started + state.pending:
+		if not row is Array or row.size() != 2 or not _checkpoint_index(row[0], _checkpoint_programs.size()) \
+				or not _checkpoint_tick(row[1]):
+			return false
+	for row: Array in state.pending:
+		var trigger: Variant = _checkpoint_programs[row[0]].get("trigger")
+		if not trigger is Dictionary or not trigger.get("lua") is String:
+			return false
+	for row: Array in state.started:
+		for track: Dictionary in _checkpoint_programs[row[0]].get("tracks", []):
+			if track.type == "object_change":
+				object_tracks.append(track)
+			elif track.type == "terrain":
+				slide_count += 1
+			elif track.type == "flood":
+				return false
+	if state.slides.size() != slide_count or state.object_changes.size() > object_tracks.size():
+		return false
+	for row: Variant in state.object_changes:
+		if not row is Dictionary or not object_tracks.has(row.get("track")) or not _checkpoint_tick(row.get("tick")):
+			return false
+		object_tracks.erase(row.track)
+	for slide: Variant in state.slides:
+		if not slide is Dictionary or not _checkpoint_tick(slide.get("t0")) or not _checkpoint_tick(slide.get("dur")) \
+				or slide.dur < 1 or not slide.get("first") is int or not slide.get("last") is int \
+				or not slide.get("ease") is String or not slide.get("cells") is Array:
+			return false
+		for cell: Variant in slide.cells:
+			if not cell is Dictionary or not _checkpoint_index(cell.get("i"), map.terrain.size()) \
+					or not cell.get("h0") is int or absi(cell.h0) > 65536 \
+					or not cell.get("dh") is int or absi(cell.dh) > 65536 \
+					or not cell.get("delay") is int or absi(cell.delay) > 2000000000 \
+					or not cell.get("switched") is bool or not cell.get("finished") is bool \
+					or not cell.get("terrain") is String or (cell.terrain != "" and not _terrain_numbers.has(cell.terrain)):
+				return false
+	return true
+
+
+func _validate_checkpoint_events(state: Dictionary) -> bool:
+	if not state.get("fired") is Dictionary or not state.get("scheduled") is Array \
+			or not state.get("siege_plans") is Dictionary:
+		return false
+	var actions: Array = []
+	for id: Variant in state.fired:
+		if not _checkpoint_index(id, stage_events.events.size()) or state.fired[id] != true:
+			return false
+		actions.append_array(stage_events.events[id].get("do", []))
+	for row: Variant in state.scheduled:
+		if not row is Array or row.size() != 2 or not _checkpoint_tick(row[0]) or not actions.has(row[1]):
+			return false
+		actions.erase(row[1])
+	for id: Variant in state.siege_plans:
+		var plan: Variant = state.siege_plans[id]
+		if not id is int or id < 0 or not plan is Dictionary \
+				or not plan.get("kind") is String or not plan.get("target") is int \
+				or not plan.get("score") is float:
+			return false
+	return true
+
+
+static func _checkpoint_index(value: Variant, size: int) -> bool:
+	return value is int and value >= 0 and value < size
+
+
+static func _checkpoint_tick(value: Variant) -> bool:
+	return value is int and value >= 0 and value <= 2000000000

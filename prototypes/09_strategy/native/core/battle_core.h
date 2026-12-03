@@ -10,6 +10,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -400,6 +401,8 @@ public:
 	int winner = -1;                      // -1:続行中 0:青の勝ち 1:赤の勝ち 2:時間切れ
 	int alive_count(int team) const;
 	std::string checksum() const;
+	std::vector<uint8_t> capture_checkpoint() const;
+	bool restore_checkpoint(const uint8_t *data, size_t size);
 	std::vector<Vec2> find_path(int sx, int sy, int gx, int gy, bool fly);
 	// Godot に各マスの歩行区域を渡すための読み取り口。
 	const std::vector<int> &regions() const { return region; }
@@ -408,6 +411,7 @@ public:
 	double prof[4] = {0, 0, 0, 0};
 
 private:
+	friend struct BattleCheckpoint;
 	int W = 0, H = 0;
 	std::vector<uint8_t> borders;
 	std::vector<int> step_limit, drop_limit;
