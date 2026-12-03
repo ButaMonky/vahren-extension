@@ -9,7 +9,8 @@
   ],
   "terrain_palette": {
     "g": "sakura_estate_moss",
-    "p": "sakura_estate_gravel"
+    "p": "sakura_estate_gravel",
+    "w": "sakura_estate_pond"
   },
   "terrain": [
     "gggggggggggggggggggggggggggg",
@@ -24,9 +25,9 @@
     "gggggggggggggggggggggggggggg",
     "ggggggppppppppppppppppgggggg",
     "ggggggppppppppppppppppgggggg",
-    "ggggggppppppppppppppppgggggg",
-    "ggggggggggggpppggggggggggggg",
-    "ggggggggggggpppggggggggggggg",
+    "ggggggggpppppppppwwwgggggggg",
+    "ggggggggppppppppwwwwwggggggg",
+    "ggggggggpppppppppwwwgggggggg",
     "ggggggggggggpppggggggggggggg",
     "ggggggggggggpppggggggggggggg",
     "ggggggggggggpppggggggggggggg",
@@ -403,32 +404,67 @@
     {
       "id": "sakura_estate_cherry",
       "x": 8,
-      "y": 13
+      "y": 12
     },
     {
       "id": "sakura_estate_cherry",
-      "x": 19,
-      "y": 13
-    },
-    {
-      "id": "sakura_estate_cherry",
-      "x": 12,
-      "y": 8
+      "x": 11,
+      "y": 7
     },
     {
       "id": "sakura_estate_cherry",
       "x": 16,
-      "y": 14
+      "y": 6
     },
     {
       "id": "sakura_estate_cherry",
-      "x": 9,
+      "x": 20,
+      "y": 16
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 7,
       "y": 20
     },
     {
       "id": "sakura_estate_cherry",
+      "x": 10,
+      "y": 21
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 16,
+      "y": 21
+    },
+    {
+      "id": "sakura_estate_cherry",
+      "x": 19,
+      "y": 20
+    },
+    {
+      "id": "sakura_estate_bridge",
       "x": 18,
-      "y": 20
+      "y": 11
+    },
+    {
+      "id": "sakura_estate_stone",
+      "x": 16,
+      "y": 12
+    },
+    {
+      "id": "sakura_estate_stone",
+      "x": 20,
+      "y": 15
+    },
+    {
+      "id": "sakura_estate_stone",
+      "x": 19,
+      "y": 11
+    },
+    {
+      "id": "sakura_estate_stone",
+      "x": 17,
+      "y": 16
     }
   ],
   "points": {

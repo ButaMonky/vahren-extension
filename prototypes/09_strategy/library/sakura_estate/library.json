@@ -425,6 +425,70 @@
         ]
       ],
       "passable": false
+    },
+    "sakura_estate_bridge": {
+      "name": "朱塗りの太鼓橋",
+      "category": "桜の和風屋敷",
+      "atlas": [
+        350,
+        103,
+        105,
+        73
+      ],
+      "foot": [
+        52,
+        46
+      ],
+      "anchor": [
+        0.5,
+        2.5
+      ],
+      "cells": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          0,
+          3
+        ],
+        [
+          0,
+          4
+        ]
+      ],
+      "passable": true,
+      "walkable": true,
+      "height": 0
+    },
+    "sakura_estate_stone": {
+      "name": "庭の苔石",
+      "category": "桜の和風屋敷",
+      "atlas": [
+        467,
+        108,
+        36,
+        34
+      ],
+      "foot": [
+        18,
+        27
+      ],
+      "cells": [
+        [
+          0,
+          0
+        ]
+      ],
+      "passable": false
     }
   },
   "tiles": {
@@ -438,6 +502,12 @@
       "name": "屋敷の白砂",
       "terrains": [
         "sakura_estate_gravel"
+      ]
+    },
+    "sakura_estate_pond": {
+      "name": "屋敷の池",
+      "terrains": [
+        "sakura_estate_pond"
       ]
     }
   }

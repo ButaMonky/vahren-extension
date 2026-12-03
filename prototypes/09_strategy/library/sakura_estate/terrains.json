@@ -9,12 +9,18 @@
     },
     "sakura_estate_gravel": {
       "name": "屋敷の白砂",
-      "color": "#bcae90",
+      "color": "#c9bea6",
       "passable": true
+    },
+    "sakura_estate_pond": {
+      "name": "屋敷の池",
+      "color": "#467582",
+      "passable": false
     }
   },
   "order": [
     "sakura_estate_moss",
-    "sakura_estate_gravel"
+    "sakura_estate_gravel",
+    "sakura_estate_pond"
   ]
 }
