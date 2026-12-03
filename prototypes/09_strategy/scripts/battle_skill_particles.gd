@@ -1,16 +1,18 @@
-# 技の確定した発射・設置・命中・詠唱・出現だけを読む。粒子は戦闘の状態と乱数に触れない。
+# 技の確定した発射・設置・発動・命中・詠唱・出現だけを読む。粒子は戦闘の状態と乱数に触れない。
 extends Node2D
 
 const Skill := preload("res://scripts/combat_skill.gd")
 const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
 const ParticlePaint := preload("res://scripts/strategy/cutscene_canvas.gd")
-enum Mode { BEAM, PROJECTILE, GROUND, SUMMON, STRIKE }
+enum Mode { BEAM, PROJECTILE, GROUND, SUMMON, STRIKE, AREA }
 
-const SETTINGS := ["beam_particles", "projectile_particles", "ground_particles", "summon_particles", "fixed_strike_particles"]
+const SETTINGS := ["beam_particles", "projectile_particles", "ground_particles", "summon_particles", "fixed_strike_particles",
+	"area_burst_particles"]
 const LAUNCH_STRIDE := 6
 const GROUND_STRIDE := 7
 const CAST_STRIDE := 4
 const STRIKE_STRIDE := 4
+const AREA_STRIDE := 4
 const EVENT_STRIDE := 5
 const HIT_EVENT := 0
 const RANGED_HIT := 1
@@ -51,11 +53,15 @@ func configure(view, project_launch: Callable, mode := Mode.BEAM) -> void:
 		Mode.STRIKE:
 			phases_for_mode = Skill.STRIKE_PARTICLE_PHASES
 			_start_phase = "prepare"
+		Mode.AREA:
+			phases_for_mode = Skill.AREA_PARTICLE_PHASES
+			_start_phase = "activate"
 	for type_index in view.sim.types.size():
 		var type: Dictionary = view.sim.types[type_index]
 		if (mode == Mode.GROUND and not type.has("ground_field")) \
 				or (mode == Mode.SUMMON and not type.has("summon_wave")) \
-				or (mode == Mode.STRIKE and not type.has("fixed_strike")):
+				or (mode == Mode.STRIKE and not type.has("fixed_strike")) \
+				or (mode == Mode.AREA and not type.has("area_burst")):
 			continue
 		var settings: Variant = type.get(field)
 		if not settings is Dictionary:
@@ -84,7 +90,7 @@ func wants_start_notifications() -> bool:
 	return _has_start
 
 
-# 光線は同じ刻みで照合し、弾・地面の技・槍は開始と独立して命中を受け取る。
+# 光線は同じ刻みで照合し、ほかの攻撃技は開始と独立して命中を受け取る。
 func on_step(starts: PackedFloat32Array) -> void:
 	var tick: int = _view.sim.tick
 	if tick == _last_tick:
@@ -99,6 +105,8 @@ func on_step(starts: PackedFloat32Array) -> void:
 	var ground := _mode == Mode.GROUND
 	var strike := _mode == Mode.STRIKE
 	var stride := STRIKE_STRIDE if strike else (GROUND_STRIDE if ground else LAUNCH_STRIDE)
+	if _mode == Mode.AREA:
+		stride = AREA_STRIDE
 	var hit_sources := {}
 	for index in range(0, starts.size(), stride):
 		# 経過がゼロになるのは、地面の技が戦闘側で成立した刻みだけ。
