@@ -2065,7 +2065,7 @@ func _rebuild() -> void:
 			_rebuild()
 			_changed("キーを削除", before))
 	var remove_track := _button(_fields, "このトラックを外す", func():
-		if _feeds_particles(track.id):
+		if _feeds_particles(track.id) or Cuts.bone_emitter_uses(shot, track.id):
 			return
 		var before := _edit_view()
 		shot.tracks.remove_at(selected)
@@ -2073,8 +2073,10 @@ func _rebuild() -> void:
 		select_track(mini(selected, shot.tracks.size() - 1))
 		_changed("トラックを削除", before))
 	remove_track.name = "StoryTrackRemove"
-	remove_track.disabled = _feeds_particles(track.id)
-	if remove_track.disabled:
+	remove_track.disabled = _feeds_particles(track.id) or Cuts.bone_emitter_uses(shot, track.id)
+	if Cuts.bone_emitter_uses(shot, track.id):
+		remove_track.tooltip_text = "この立ち絵を外す前に、使っている粒子帯で骨の指定を解除してください。"
+	elif remove_track.disabled:
 		remove_track.tooltip_text = "元の帯を外す前に、参照している子の粒子帯で連鎖を解除してください。"
 	_sync_preview_bounds()
 
@@ -2184,11 +2186,15 @@ func _track_settings(track: Dictionary) -> void:
 	elif REGION_EFFECTS.has(track.kind):
 		_region_effect_settings(track)
 	elif track.kind == Cuts.PARTICLE:
-		var followup := preload("cutscene_particle_followup_editor.gd").new()
-		_fields.add_child(followup)
-		followup.build(shot, track, _apply_particle_followup.bind(track))
+		if not track.has("bone_emitter"):
+			var followup := preload("cutscene_particle_followup_editor.gd").new()
+			_fields.add_child(followup)
+			followup.build(shot, track, _apply_particle_followup.bind(track))
 		if not track.has("followup"):
-			_particle_space_settings(track)
+			if not track.has("bone_emitter"):
+				_particle_space_settings(track)
+			if track.get("space", "camera") == "camera":
+				_bone_emitter_settings(track)
 		_layer_blend_setting(track, Cuts.PARTICLE_BLENDS)
 		_particle_settings(track.emitter, track.has("followup"))
 	elif track.kind == Cuts.CAMERA_SHAKE:
@@ -2288,6 +2294,75 @@ func _apply_particle_followup(link: Dictionary, track: Dictionary) -> void:
 		track.followup = link
 	_rebuild()
 	_changed("粒子の連鎖を変更", before)
+
+
+# 出生中の位置を決める立ち絵と骨を、同じ場面の候補から選ぶ。
+func _bone_emitter_settings(track: Dictionary) -> void:
+	var binding: Dictionary = track.get("bone_emitter", {})
+	var known := {}
+	var choices := {"":"粒子帯の位置を使う"}
+	for other: Dictionary in shot.tracks:
+		if other.kind != "portrait":
+			continue
+		var rig: Dictionary = _canvas._rig(other.get("source", ""))
+		if rig.get("bones", []).is_empty():
+			continue
+		known[other.id] = rig
+		var label := Cuts.BoneEmitters.name_of(other, other.id)
+		choices[other.id] = label if label == other.id else "%s（%s）" % [label, other.id]
+	var portrait_id: String = binding.get("portrait", "")
+	if not choices.has(portrait_id):
+		choices[portrait_id] = "参照切れ（%s）" % portrait_id
+	var picker := _pick("粒子を出す立ち絵", choices, portrait_id, func(id: String) -> void:
+		if id == portrait_id:
+			return
+		if id.is_empty():
+			_edit_bone_link(track, {})
+		elif known.has(id):
+			_edit_bone_link(track, {"portrait":id, "bone":known[id].bones[0].id, "offset":[0,0]}))
+	picker.name = "StoryEmitterPortrait"
+	var portrait_ids := choices.keys()
+	for i in portrait_ids.size():
+		picker.set_item_metadata(i, portrait_ids[i])
+	if binding.is_empty():
+		return
+	var bone_id: String = binding.bone
+	var bones := {}
+	for bone: Dictionary in known.get(portrait_id, {}).get("bones", []):
+		bones[bone.id] = Cuts.BoneEmitters.name_of(bone, bone.id)
+	if not bones.has(bone_id):
+		bones[bone_id] = "参照切れ（%s）" % bone_id
+	var bone_picker := _pick("発生元の骨", bones, bone_id, func(id: String) -> void:
+		if id == bone_id:
+			return
+		var changes := binding.duplicate(true)
+		changes.bone = id
+		_edit_bone_link(track, changes))
+	bone_picker.name = "StoryEmitterBone"
+	var bone_ids := bones.keys()
+	for i in bone_ids.size():
+		bone_picker.set_item_metadata(i, bone_ids[i])
+	for i in 2:
+		var field := _number("骨から横（px）" if i == 0 else "骨から縦（px）", binding.offset[i],
+			-Cuts.BoneEmitters.LIMIT_OFFSET, Cuts.BoneEmitters.LIMIT_OFFSET, func(value: float) -> void:
+				var before := _edit_view()
+				binding.offset[i] = value
+				_changed("発生位置の骨からのずれを変更", before), 0.1)
+		field.name = "StoryEmitterBoneOffsetX" if i == 0 else "StoryEmitterBoneOffsetY"
+	var problem := Cuts.BoneEmitters.binding_problem(shot, track, _canvas._rig)
+	var note := _label("骨の位置は、粒が生まれた時刻に決まります。" if problem.is_empty() else problem)
+	note.name = "StoryEmitterBoneStatus"
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+func _edit_bone_link(track: Dictionary, binding: Dictionary) -> void:
+	var before := _edit_view()
+	if binding.is_empty():
+		track.erase("bone_emitter")
+	else:
+		track.bone_emitter = binding
+	_rebuild()
+	_changed("粒子を出す骨を変更", before)
 
 
 # 画面とカメラは舞台の座標、戦場は地図側で判明する地点を使う。
@@ -3229,7 +3304,8 @@ func _emission_settings(emitter: Dictionary) -> void:
 	var guide := CheckButton.new()
 	guide.name = &"StoryEmissionShowGuide"
 	guide.text = "下見に発生範囲を表示"
-	guide.tooltip_text = "中心と幅・高さ・角度の目印をドラッグできます。位置にキーがあると今の時刻を直します。"
+	guide.tooltip_text = ("骨の位置を基準に、幅・高さ・角度の目印をドラッグできます。" if _current().has("bone_emitter")
+		else "中心と幅・高さ・角度の目印をドラッグできます。位置にキーがあると今の時刻を直します。")
 	guide.button_pressed = _show_emission_guide
 	guide.toggled.connect(func(enabled: bool):
 		_show_emission_guide = enabled
@@ -3258,6 +3334,8 @@ func _set_emission_from_guide(field: String, point: Vector2, origin: Vector2) ->
 	var track := _current()
 	var shape: Dictionary = track.emitter.emission
 	if field == "center":
+		if track.has("bone_emitter"):
+			return
 		_set_emission_center(track, point)
 		_changed("粒の発生中心を移動")
 		return
@@ -3315,6 +3393,7 @@ class EmissionGuide extends Control:
 	var _world := Transform2D.IDENTITY
 	var _outline := PackedVector2Array()
 	var _handles := {}
+	var _move_center := true
 	var _drag := ""
 	var _pickup := Vector2.ZERO
 
@@ -3322,8 +3401,9 @@ class EmissionGuide extends Control:
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		hide()
 
-	func position_guide(shape: Dictionary, origin: Vector2, world: Transform2D) -> void:
+	func position_guide(shape: Dictionary, origin: Vector2, world: Transform2D, move_center := true) -> void:
 		_shape = shape
+		_move_center = move_center
 		_origin = origin
 		_world = world
 		var form := Cuts.Emission.basis(shape)
@@ -3366,6 +3446,8 @@ class EmissionGuide extends Control:
 		var nearest := GRIP_SIZE * GRIP_SIZE
 		var field := ""
 		for id: String in _handles:
+			if id == "center" and not _move_center:
+				continue
 			var distance: float = point.distance_squared_to(_handles[id])
 			if distance < nearest:
 				nearest = distance
@@ -4131,8 +4213,15 @@ func _sync_emission_guide(track: Dictionary, active: bool, world: Transform2D) -
 	var shape: Variant = track.get("emitter", {}).get("emission")
 	if active and _show_emission_guide and shape is Dictionary and world.determinant() != 0.0:
 		for frame: Dictionary in _canvas._pose.get("particles", []):
-			if frame.id == track.id:
-				_emission_guide.position_guide(shape, Vector2(frame.pose.x, frame.pose.y), world)
+			if frame.id != track.id:
+				continue
+			var attached := track.has("bone_emitter")
+			var center: Variant = Vector2(frame.pose.x, frame.pose.y)
+			if attached:
+				var series: Cuts.BoneEmitters.Series = frame.get("bone_origin")
+				center = series.at(time) if series != null else null
+			if center is Vector2:
+				_emission_guide.position_guide(shape, center, world, not attached)
 				return
 	_emission_guide.hide()
 

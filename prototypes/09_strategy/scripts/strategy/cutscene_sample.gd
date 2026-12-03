@@ -4,6 +4,7 @@ extends RefCounted
 const Keyframes := preload("res://scripts/keyframes.gd")
 const Bursts := preload("cutscene_particle_bursts.gd")
 const Followups := preload("cutscene_particle_followups.gd")
+const BoneEmitters := preload("cutscene_bone_emitter.gd")
 const ParticleCollision := preload("cutscene_particle_collision.gd")
 const ParticleSprites := preload("cutscene_particle_sprites.gd")
 const Emission := preload("cutscene_emission_shapes.gd")
@@ -153,6 +154,8 @@ static func split_track(shot: Dictionary, index: int, at: float, new_id: String)
 	if original.has("followup") or shot.tracks.any(func(track: Dictionary) -> bool:
 			return track.get("followup", {}).get("parent", "") == original.id):
 		return {"shot": {}, "problem": "粒子連鎖で使う帯は、連鎖の設定を外してから分割してください。"}
+	if bone_emitter_uses(shot, original.id):
+		return {"shot": {}, "problem": "粒子の発生に使う立ち絵は、粒子帯で骨の指定を外してから分割してください。"}
 	var left := original.duplicate(true)
 	var right := original.duplicate(true)
 	var origin := key_origin(original)
@@ -264,6 +267,9 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 					or (space == "battle" and not valid_particle_anchor(track.get("anchor")))
 					or (space != "battle" and track.has("anchor"))):
 				return "トラック「%s」の粒子の座標と戦場の地点を確認してください。" % track.id
+		if track.has("bone_emitter") and (kind != PARTICLE or track.get("space", "camera") != "camera"
+				or track.has("followup") or not BoneEmitters.valid(track.bone_emitter)):
+			return "トラック「%s」の骨への付け方を確認してください。演出カメラ基準で、立ち絵の帯と骨を指定できます。" % track.id
 		if kind == CAMERA_SHAKE and not Shake.valid(track.get("shake", {})):
 			return "トラック「%s」の揺れの強さ・速さ・減衰を確認してください。" % track.id
 		if kind == REGION_GRAYSCALE:
@@ -356,6 +362,10 @@ static func _marker_problem(markers: Variant, duration: float) -> String:
 static func channels_for(track: Dictionary) -> Dictionary:
 	var kind: Variant = track.get("kind")
 	var channels: Dictionary = CHANNELS.get(kind, {}).duplicate()
+	if track.has("bone_emitter"):
+		# 解除したときに戻せるよう、座標のキー自体は作品に残す。
+		channels.erase("x")
+		channels.erase("y")
 	var mask: Variant = track.get("mask")
 	if kind in MASKABLE_KINDS and mask is Dictionary:
 		var shape: Variant = mask.get("kind", MASK_DEFAULTS.kind)
@@ -588,7 +598,7 @@ static func camera_at(track: Dictionary, at: float) -> Dictionary:
 	return pose
 
 
-static func sample(shot: Dictionary, time: float, include_trails := true) -> Dictionary:
+static func sample(shot: Dictionary, time: float, include_trails := true, origins: BoneEmitters.Origins = null) -> Dictionary:
 	var duration := float(shot.get("duration", 0))
 	var at := clampf(time, 0.0, duration)
 	var result := {"backgrounds": [], "portraits": [], "captions": [], "audio": [], "effects": [],
@@ -635,6 +645,8 @@ static func sample(shot: Dictionary, time: float, include_trails := true) -> Dic
 				frame.visible_characters = pose.caption_characters
 				pose.erase("caption_characters")
 			elif kind == PARTICLE:
+				if track.has("bone_emitter") and origins != null:
+					frame.bone_origin = origins.resolve(shot, track)
 				has_followup = has_followup or track.has("followup")
 				if track.get("blend", "normal") == "add":
 					frame.blend = "add"
@@ -652,10 +664,29 @@ static func sample(shot: Dictionary, time: float, include_trails := true) -> Dic
 					frame.playback_id = track.split_group
 			result[ARRAY_KEYS[kind]].append(frame)
 	if has_followup:
-		_sample_followups(shot, at, result)
+		_sample_followups(shot, at, result, origins)
 	if camera_shake != Vector2.ZERO:
 		result[CAMERA_SHAKE] = camera_shake
 	return result
+
+
+# この立ち絵を消すと発生元が失われるため、先に使用中の粒子帯を確認する。
+static func bone_emitter_uses(shot: Dictionary, portrait_id: String) -> bool:
+	return shot.get("tracks", []).any(func(track: Dictionary) -> bool:
+		var link: Variant = track.get("bone_emitter")
+		return link is Dictionary and link.get("portrait") == portrait_id)
+
+
+# 再生側と試験は、同じ立ち絵の値と出生時刻のキャッシュを使う。
+static func bone_origins(load_rig: Callable) -> BoneEmitters.Origins:
+	return BoneEmitters.origins(load_rig, _bone_portrait_pose)
+
+
+static func _bone_portrait_pose(portrait: Dictionary, at: float) -> Dictionary:
+	var elapsed := at - key_origin(portrait)
+	var pose := _track_pose(portrait, elapsed)
+	pose.offset = elapsed
+	return pose
 
 
 # 本数は整数だけを許し、旧作品や無効化した帯は従来の描画へ渡す。
@@ -820,11 +851,11 @@ static func particle_followup_plan(shot: Dictionary) -> Dictionary:
 
 
 # 他の帯の描画が終わった後でも、子の横縦位置は出生時の親から求める。
-static func _sample_followups(shot: Dictionary, at: float, result: Dictionary) -> void:
+static func _sample_followups(shot: Dictionary, at: float, result: Dictionary, origins: BoneEmitters.Origins) -> void:
 	var plan := particle_followup_plan(shot)
 	var payloads := {}
 	if plan.problem.is_empty():
-		payloads = _followup_payloads(plan, at)
+		payloads = _followup_payloads(plan, at, shot, origins)
 	for frame: Dictionary in result.particles:
 		if not frame.track.has("followup"):
 			continue
@@ -840,7 +871,7 @@ static func _sample_followups(shot: Dictionary, at: float, result: Dictionary) -
 
 
 # 親の元の出生から追い、表示順とは独立に浅い段から新しい粒を作る。
-static func _followup_payloads(plan: Dictionary, at: float) -> Dictionary:
+static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, origins: BoneEmitters.Origins) -> Dictionary:
 	var births := {}
 	var states := {}
 	for root: String in plan.roots:
@@ -848,8 +879,13 @@ static func _followup_payloads(plan: Dictionary, at: float) -> Dictionary:
 		var state := _followup_state(track)
 		states[root] = state
 		var records := []
-		for event: Array in Followups.root_births(track, state.origin, at - float(plan.roots[root]), at):
-			records.append(_followup_birth(state, event[0], event[1]))
+		var attached := track.has("bone_emitter")
+		var series: BoneEmitters.Series = origins.resolve(shot, track) if attached and origins != null else null
+		if not attached or series != null:
+			for event: Array in Followups.root_births(track, state.origin, at - float(plan.roots[root]), at):
+				var point: Variant = series.at(event[0]) if attached else null
+				if not attached or point != null:
+					records.append(_followup_birth(state, event[0], event[1], point))
 		births[root] = records
 	var payloads := {}
 	var ends := {}
@@ -1016,6 +1052,10 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 			for i in points.size():
 				points[i].z *= opacity
 		return points
+	var attached := track.has("bone_emitter")
+	var bone_origin: BoneEmitters.Series = frame.get("bone_origin")
+	if attached and bone_origin == null:
+		return PackedVector3Array()
 	var emitter: Dictionary = track.emitter
 	var age: float = frame.offset
 	var rate: float = emitter.rate
@@ -1063,8 +1103,9 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 		segments = ParticleCollision.prepare(emitter.get("colliders", []))
 	else:
 		cache.update_track(track, longest)
-		capacity = cache._ordinals.size()
+		capacity = cache._ordinals.size() if not attached else 0
 		segments = cache._segments
+	var born_from := key_origin(track) if attached else 0.0
 	var live := 0
 	for index in points.size():
 		var i := first + index
@@ -1093,11 +1134,17 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 		else:
 			var angle := direction + (_particle_scatter(i, seed) - 0.5) * spread
 			heading = Vector2.from_angle(angle)
-			position = origin
-			if not key_x.is_empty():
-				position.x = Keyframes.sample(key_x, birth)
-			if not key_y.is_empty():
-				position.y = Keyframes.sample(key_y, birth)
+			if attached:
+				var anchored: Variant = bone_origin.at(born_from + birth)
+				if anchored == null:
+					continue
+				position = anchored
+			else:
+				position = origin
+				if not key_x.is_empty():
+					position.x = Keyframes.sample(key_x, birth)
+				if not key_y.is_empty():
+					position.y = Keyframes.sample(key_y, birth)
 			if shaped:
 				position += Emission.offset(emission, axes, i, seed)
 			if capacity > 0:
