@@ -1,0 +1,620 @@
+{
+ "format": "vahren-map",
+ "version": 1,
+ "name": "沼橋の渡し",
+ "size": [
+  48,
+  30
+ ],
+ "terrain_palette": {
+  "g": "grass",
+  "w": "water"
+ },
+ "terrain": [
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggwwwwwwwwggggggwwwwgggggggggggggggggggggg",
+  "ggggggggwwwwwwwwggggggwwwwgggggggggggggggggggggg",
+  "ggggggggwwwwwwwwggggggwwwwgggggggggggggggggggggg",
+  "ggggggggwwwwwwwwggggggwwwwgggggggggggggggggggggg",
+  "ggggggggwwwwwwwwggggggwwwwgggggggggggggggggggggg",
+  "ggggggggwwwwwwwwggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg",
+  "ggggggggggggggggggggggwwwwgggggggggggggggggggggg"
+ ],
+ "height": [
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040401010101010101010404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040401010101010101010404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040401010101010101010404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040401010101010101010404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040401010101010101010404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040401010101010101010404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404",
+  "040404040404040404040404040404040404040404040101010104040404040404040404040404040404040404040404"
+ ],
+ "edge": [
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000",
+  "000000000000000000000000000000000000000000000000"
+ ],
+ "objects": [
+  {
+   "id": "bridge_wood",
+   "x": 22,
+   "y": 14,
+   "h": 3
+  },
+  {
+   "id": "bridge_wood",
+   "x": 22,
+   "y": 15,
+   "h": 3
+  },
+  {
+   "id": "bridge_wood",
+   "x": 22,
+   "y": 16,
+   "h": 3
+  },
+  {
+   "id": "bridge_wood",
+   "x": 23,
+   "y": 14,
+   "h": 3
+  },
+  {
+   "id": "bridge_wood",
+   "x": 23,
+   "y": 15,
+   "h": 3
+  },
+  {
+   "id": "bridge_wood",
+   "x": 23,
+   "y": 16,
+   "h": 3
+  },
+  {
+   "id": "bridge_wood",
+   "x": 24,
+   "y": 14,
+   "h": 3
+  },
+  {
+   "id": "bridge_wood",
+   "x": 24,
+   "y": 15,
+   "h": 3
+  },
+  {
+   "id": "bridge_wood",
+   "x": 24,
+   "y": 16,
+   "h": 3
+  },
+  {
+   "id": "bridge_wood",
+   "x": 25,
+   "y": 14,
+   "h": 3
+  },
+  {
+   "id": "bridge_wood",
+   "x": 25,
+   "y": 15,
+   "h": 3
+  },
+  {
+   "id": "bridge_wood",
+   "x": 25,
+   "y": 16,
+   "h": 3
+  }
+ ],
+ "points": {},
+ "areas": {
+  "沼橋": [
+   [
+    22,
+    14
+   ],
+   [
+    25,
+    16
+   ]
+  ]
+ },
+ "zones": [],
+ "deploy": [
+  {
+   "name": "西の詰所",
+   "role": "attack",
+   "dir": "any",
+   "team": 0,
+   "rect": [
+    [
+     4,
+     13
+    ],
+    [
+     8,
+     17
+    ]
+   ]
+  },
+  {
+   "name": "東の渡し場",
+   "role": "defend",
+   "dir": "any",
+   "team": 1,
+   "rect": [
+    [
+     39,
+     13
+    ],
+    [
+     43,
+     17
+    ]
+   ]
+  }
+ ],
+ "gimmicks": [
+  "gimmicks/vfx_comparison.json"
+ ],
+ "gimmick_scripts": {
+  "gimmicks/vfx_comparison.json": {
+   "format": "vahren-gimmick",
+   "version": 1,
+   "name": "橋崩落と三つの粒子",
+   "start": {
+    "type": "time",
+    "t": 1
+   },
+   "tracks": [
+    {
+     "type": "object_change",
+     "at": 0,
+     "object": "",
+     "area": "沼橋",
+     "from": "bridge_wood",
+     "to": "bridge_debris"
+    },
+    {
+     "type": "cutscene",
+     "at": 0,
+     "shot": {
+      "duration": 14,
+      "tracks": [
+       {
+        "id": "stations",
+        "kind": "background",
+        "source": "./stations.png",
+        "start": 0,
+        "end": 14
+       },
+       {
+        "id": "ember_0",
+        "kind": "particle",
+        "start": 0,
+        "end": 3,
+        "emitter": {
+         "rate": 6,
+         "lifetime": 1.25,
+         "angle": 0,
+         "spread": 44,
+         "speed": 94,
+         "gravity": -16,
+         "seed": 61
+        },
+        "properties": {
+         "x": 520,
+         "y": 690,
+         "size": 10,
+         "opacity": 0.92,
+         "color": "#ffac55"
+        }
+       },
+       {
+        "id": "ember_1",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 0,
+         "spread": 44,
+         "speed": 94,
+         "gravity": -16,
+         "seed": 171
+        },
+        "properties": {
+         "x": 488,
+         "y": 690,
+         "size": 10,
+         "opacity": 0.72,
+         "color": "#ffac55"
+        }
+       },
+       {
+        "id": "ember_2",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 0,
+         "spread": 44,
+         "speed": 94,
+         "gravity": -16,
+         "seed": 172
+        },
+        "properties": {
+         "x": 520,
+         "y": 690,
+         "size": 10,
+         "opacity": 0.72,
+         "color": "#ffac55"
+        }
+       },
+       {
+        "id": "ember_3",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 0,
+         "spread": 44,
+         "speed": 94,
+         "gravity": -16,
+         "seed": 173
+        },
+        "properties": {
+         "x": 552,
+         "y": 690,
+         "size": 10,
+         "opacity": 0.72,
+         "color": "#ffac55"
+        }
+       },
+       {
+        "id": "bog_0",
+        "kind": "particle",
+        "start": 0,
+        "end": 3,
+        "emitter": {
+         "rate": 6,
+         "lifetime": 1.25,
+         "angle": 0,
+         "spread": 25,
+         "speed": 59,
+         "gravity": 2,
+         "seed": 62
+        },
+        "properties": {
+         "x": 960,
+         "y": 714,
+         "size": 14,
+         "opacity": 0.92,
+         "color": "#a9de64"
+        }
+       },
+       {
+        "id": "bog_1",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 0,
+         "spread": 25,
+         "speed": 59,
+         "gravity": 2,
+         "seed": 180
+        },
+        "properties": {
+         "x": 928,
+         "y": 714,
+         "size": 14,
+         "opacity": 0.72,
+         "color": "#a9de64"
+        }
+       },
+       {
+        "id": "bog_2",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 0,
+         "spread": 25,
+         "speed": 59,
+         "gravity": 2,
+         "seed": 181
+        },
+        "properties": {
+         "x": 960,
+         "y": 714,
+         "size": 14,
+         "opacity": 0.72,
+         "color": "#a9de64"
+        }
+       },
+       {
+        "id": "bog_3",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 0,
+         "spread": 25,
+         "speed": 59,
+         "gravity": 2,
+         "seed": 182
+        },
+        "properties": {
+         "x": 992,
+         "y": 714,
+         "size": 14,
+         "opacity": 0.72,
+         "color": "#a9de64"
+        }
+       },
+       {
+        "id": "dust_0",
+        "kind": "particle",
+        "start": 0,
+        "end": 3,
+        "emitter": {
+         "rate": 6,
+         "lifetime": 1.25,
+         "angle": 320,
+         "spread": 90,
+         "speed": 73,
+         "gravity": -8,
+         "seed": 63
+        },
+        "properties": {
+         "x": 1400,
+         "y": 710,
+         "size": 23,
+         "opacity": 0.92,
+         "color": "#c5ae91"
+        }
+       },
+       {
+        "id": "dust_1",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 320,
+         "spread": 90,
+         "speed": 73,
+         "gravity": -8,
+         "seed": 189
+        },
+        "properties": {
+         "x": 1368,
+         "y": 710,
+         "size": 23,
+         "opacity": 0.72,
+         "color": "#c5ae91"
+        }
+       },
+       {
+        "id": "dust_2",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 320,
+         "spread": 90,
+         "speed": 73,
+         "gravity": -8,
+         "seed": 190
+        },
+        "properties": {
+         "x": 1400,
+         "y": 710,
+         "size": 23,
+         "opacity": 0.72,
+         "color": "#c5ae91"
+        }
+       },
+       {
+        "id": "dust_3",
+        "kind": "particle",
+        "start": 3,
+        "end": 14,
+        "emitter": {
+         "rate": 60,
+         "lifetime": 4,
+         "angle": 320,
+         "spread": 90,
+         "speed": 73,
+         "gravity": -8,
+         "seed": 191
+        },
+        "properties": {
+         "x": 1432,
+         "y": 710,
+         "size": 23,
+         "opacity": 0.72,
+         "color": "#c5ae91"
+        }
+       },
+       {
+        "id": "view",
+        "kind": "camera",
+        "start": 0,
+        "end": 14,
+        "keys": {
+         "x": [
+          [
+           0,
+           960
+          ],
+          [
+           10,
+           960
+          ],
+          [
+           11.5,
+           720
+          ],
+          [
+           13.5,
+           1130
+          ],
+          [
+           14,
+           960
+          ]
+         ],
+         "zoom": [
+          [
+           0,
+           1
+          ],
+          [
+           10,
+           1
+          ],
+          [
+           11.5,
+           1.13
+          ],
+          [
+           13.5,
+           1.13
+          ],
+          [
+           14,
+           1
+          ]
+         ]
+        }
+       },
+       {
+        "id": "sparse",
+        "kind": "caption",
+        "start": 0,
+        "end": 3,
+        "properties": {
+         "text": "少数　火の粉・毒沼の泡・橋崩落の土煙",
+         "x": 960,
+         "y": 126
+        }
+       },
+       {
+        "id": "density",
+        "kind": "caption",
+        "start": 3,
+        "end": 10,
+        "properties": {
+         "text": "密集　同じ位置で粒を増やす",
+         "x": 960,
+         "y": 126
+        }
+       },
+       {
+        "id": "pan",
+        "kind": "caption",
+        "start": 10,
+        "end": 14,
+        "properties": {
+         "text": "カメラ移動　密集した粒を見渡す",
+         "x": 960,
+         "y": 126
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ }
+}
