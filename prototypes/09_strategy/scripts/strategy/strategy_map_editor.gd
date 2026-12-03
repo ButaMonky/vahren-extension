@@ -8,6 +8,7 @@ const Document := preload("scenario_authoring.gd")
 const StrategyData := preload("strategy_data.gd")
 const EventEditor := preload("scenario_event_editor.gd")
 const FactionEditor := preload("scenario_faction_editor.gd")
+const ProjectInspector := preload("scenario_project_inspector.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
 const DEFAULT := "res://data/strategy/scenario.json"
@@ -158,6 +159,7 @@ func _ready() -> void:
 	_button(bar, "人材の動き…", _open_person_motion)
 	_button(bar, "兵種と配属…", _open_unit_roster)
 	_button(bar, "技を作る…", _open_combat_skills)
+	_button(bar, "作品の検査…", _inspect_project)
 	_button(bar, "試遊", _play)
 	_button(bar, "閉じる", _close)
 	var tools := HBoxContainer.new()
@@ -332,13 +334,16 @@ func _begin_new() -> void:
 	_status.text = "新しい作品を開きました。拠点や勢力を足せます。"
 
 
-func _open_factions() -> void:
+func _open_factions(faction_id := "") -> void:
 	var window := FactionEditor.new()
 	window.document = doc
 	window.edited.connect(mark_dirty)
 	window.confirmed.connect(_refresh)
 	window.canceled.connect(_refresh)
 	add_child(window)
+	var index := _entry_index(doc.data.factions, faction_id)
+	if index >= 0:
+		window._select_faction(index)
 	window.popup_centered()
 
 
@@ -455,29 +460,43 @@ func _confirm(title: String, callback: Callable) -> void:
 
 
 # 作った人材を作品に反映した時だけ、シナリオを変更済みにする。
-func _open_people() -> void:
+func _open_people(person_id := "") -> void:
 	var window := preload("scenario_person_editor.gd").new()
 	window.document = doc
 	window.edited.connect(mark_dirty)
 	add_child(window)
+	var index := _entry_index(doc.data.persons, person_id)
+	if index >= 0:
+		window._list.select(index)
+		window._select_person(index)
 	window.popup_centered(Vector2i(730, 395))
 
 
 # この作品だけの兵種を作り、隊長と配下に別々に割り当てる。
-func _open_unit_roster() -> void:
+func _open_unit_roster(person_id := "") -> void:
 	var window := preload("unit_roster_editor.gd").new()
 	window.scenario = doc.data
 	window.edited.connect(mark_dirty)
 	add_child(window)
+	var pick := window.find_child("RosterPerson", true, false) as OptionButton
+	for i in pick.item_count:
+		if pick.get_item_metadata(i) == person_id:
+			pick.select(i)
+			window._refresh_assignments()
+			break
 	window.popup_centered()
 
 
-func _open_combat_skills() -> void:
+func _open_combat_skills(person_id := "") -> void:
 	var window := preload("combat_skill_editor.gd").new()
 	window.unit_defs = DataLoader.units_for(doc.data)
 	window.scenario = doc.data
 	window.edited.connect(mark_dirty)
 	add_child(window)
+	var index := _entry_index(doc.data.persons, person_id)
+	if index >= 0:
+		window._people.select(index)
+		window._status()
 	window.popup_centered()
 
 
@@ -546,12 +565,55 @@ func _choose_person_motion(window: AcceptDialog, person: Dictionary, refresh: Ca
 	dialog.popup_centered_ratio(0.65)
 
 
-func _open_events() -> void:
+func _open_events(event_id := "", node_id := "") -> void:
 	var events := EventEditor.new()
 	events.scenario = doc.data
 	events.edited.connect(mark_dirty)
 	events.close_requested.connect(events.queue_free)
 	add_child(events)
+	var index := _entry_index(doc.data.get("events", []), event_id)
+	if index >= 0:
+		events.select_event(index)
+		var scene := _entry_index(events._event().get("nodes", []), node_id)
+		if scene >= 0:
+			events.select_node(scene)
+
+
+# 確認のたびに、編集中の作品から新しい一覧を作る。
+func _inspect_project() -> void:
+	var window := ProjectInspector.new()
+	window.issues = ProjectInspector.inspect(doc.data)
+	window.fix_requested.connect(_go_to_project_issue, CONNECT_DEFERRED)
+	add_child(window)
+	window.popup_centered(Vector2i(720, 360))
+
+
+# 一覧にあった場所を、作者が普段使う編集画面で選ぶ。
+func _go_to_project_issue(issue: Dictionary) -> void:
+	var id: String = issue.id
+	match issue.route:
+		"base":
+			var base := doc.get_base(id)
+			if not base.is_empty():
+				set_action("select")
+				selected = id
+				var point := map_canvas.map_to_local(Vector2(base.x, base.y))
+				map_canvas.pan += map_canvas.size * 0.5 - point
+				_refresh()
+		"new_base": set_action("add")
+		"faction": _open_factions(id)
+		"person": _open_people(id)
+		"roster": _open_unit_roster(id)
+		"skill": _open_combat_skills(id)
+		"event": _open_events(id, issue.node)
+
+
+func _entry_index(rows: Array, id: String) -> int:
+	if not id.is_empty():
+		for i in rows.size():
+			if rows[i] is Dictionary and rows[i].get("id") == id:
+				return i
+	return -1
 
 
 func _assign_battle_map(path: String, base: Dictionary) -> void:

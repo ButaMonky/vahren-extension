@@ -1,0 +1,223 @@
+# 戦略作品の困っている場所を調べ、既存の編集画面へ案内する。
+extends AcceptDialog
+
+signal fix_requested(issue: Dictionary)
+
+const Author := preload("scenario_authoring.gd")
+const Flow := preload("scenario_event.gd")
+const Loader := preload("res://scripts/data_loader.gd")
+
+var issues: Array[Dictionary] = []
+var _list: ItemList
+var _jump: Button
+
+
+func _ready() -> void:
+	title = "作品の検査"
+	ok_button_text = "閉じる"
+	confirmed.connect(queue_free)
+	canceled.connect(queue_free)
+	var layout := VBoxContainer.new()
+	layout.custom_minimum_size = Vector2(690, 260)
+	add_child(layout)
+	var note := Label.new()
+	note.text = "確認する項目はありません。" if issues.is_empty() else "確認する項目 %d 件" % issues.size()
+	layout.add_child(note)
+	_list = ItemList.new()
+	_list.name = "StrategyProjectIssues"
+	_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_list.custom_minimum_size.y = 165
+	_list.item_activated.connect(_follow)
+	_list.item_selected.connect(_select_issue)
+	layout.add_child(_list)
+	_jump = Button.new()
+	_jump.text = "問題の場所へ"
+	_jump.pressed.connect(_open_selected)
+	_jump.disabled = true
+	layout.add_child(_jump)
+	for issue: Dictionary in issues:
+		_list.add_item(issue.message)
+		var index := _list.item_count - 1
+		_list.set_item_metadata(index, issue)
+		_list.set_item_tooltip(index, issue.message)
+	if not issues.is_empty():
+		_list.select(0)
+		_select_issue(0)
+
+
+func _select_issue(index: int) -> void:
+	_jump.disabled = String(issues[index].route).is_empty()
+
+
+func _open_selected() -> void:
+	var selection := _list.get_selected_items()
+	if not selection.is_empty():
+		_follow(selection[0])
+
+
+# 先に一覧を閉じ、押した場所を既存の編集画面で開く。
+func _follow(index: int) -> void:
+	var issue: Dictionary = issues[index]
+	if String(issue.route).is_empty():
+		return
+	hide()
+	fix_requested.emit(issue)
+	queue_free()
+
+
+# 作品の状態だけを調べ、変更はそれぞれの編集画面に任せる。
+static func inspect(data: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var bases := _by_id(_records(data.get("bases")))
+	var factions := _by_id(_records(data.get("factions")))
+	var events := _by_id(_records(data.get("events")))
+	_inspect_bases(result, bases, factions)
+	_inspect_factions(result, factions, bases)
+	_inspect_people(result, _records(data.get("persons")), factions, bases, data)
+	_inspect_events(result, events, bases, data.get("intro_events", {}))
+	if result.is_empty():
+		var first := Author.validate(data)
+		if not first.is_empty():
+			_add(result, "", "", "保存・試遊の検査　" + first)
+	return result
+
+
+static func _inspect_bases(out: Array[Dictionary], bases: Dictionary, factions: Dictionary) -> void:
+	if bases.is_empty():
+		_add(out, "new_base", "", "試遊の準備　戦略地図に拠点を作ってください。")
+	var files := {}
+	for id: String in bases:
+		var entry: Dictionary = bases[id]
+		var label := "拠点「%s」" % entry.get("name", id)
+		var owner: Variant = entry.get("owner", "")
+		if owner != "" and not factions.has(owner):
+			_add(out, "base", id, label + "の持ち主が見つかりません。")
+		var maps: Variant = entry.get("maps", {})
+		if not maps is Dictionary:
+			_add(out, "base", id, label + "の戦う地図を指定し直してください。")
+			continue
+		for when: Variant in maps:
+			var path: Variant = maps[when]
+			var found := false
+			if path is String and not path.strip_edges().is_empty():
+				if not files.has(path):
+					files[path] = FileAccess.file_exists(Loader.battle_map_path(path))
+				found = files[path]
+			if not found:
+				var season := "標準" if when == "default" else str(when)
+				_add(out, "base", id, "%sで戦う地図（%s）が見つかりません。" % [label, season])
+
+
+static func _inspect_factions(out: Array[Dictionary], factions: Dictionary, bases: Dictionary) -> void:
+	var owned := {}
+	for base: Dictionary in bases.values():
+		owned[base.get("owner", "")] = true
+	var playable := false
+	for id: String in factions:
+		var entry: Dictionary = factions[id]
+		var capital: Variant = entry.get("capital", "")
+		var label := "勢力「%s」" % entry.get("name", id)
+		var human_start: bool = not entry.get("neutral", false)
+		if human_start and owned.has(id):
+			playable = true
+		if capital != "" and (not bases.has(capital) or bases[capital].get("owner", "") != id):
+			_add(out, "faction", id, label + "の本拠地が見つからないか、別の勢力の持ち物です。")
+		elif human_start and owned.has(id) and capital == "":
+			_add(out, "faction", id, label + "の本拠地を確認してください。")
+		elif human_start and not owned.has(id) and not bases.is_empty():
+			_add(out, "faction", id, label + "の拠点を指定してください。")
+	if not playable:
+		var id := ""
+		for candidate: String in factions:
+			if not factions[candidate].get("neutral", false):
+				id = candidate
+				break
+		_add(out, "faction", id, "試遊の準備　拠点を持つ、遊べる勢力を一つ以上作ってください。")
+
+
+static func _inspect_people(out: Array[Dictionary], people: Array[Dictionary], factions: Dictionary,
+		bases: Dictionary, data: Dictionary) -> void:
+	if people.is_empty():
+		return
+	var units := Loader.units_for(data)
+	var skills: Variant = data.get("battle_skills", {})
+	for person: Dictionary in people:
+		var id: String = str(person.get("id", ""))
+		var label := "人材「%s」" % person.get("name", id)
+		var base: Variant = person.get("base", "")
+		var faction: Variant = person.get("faction", "")
+		if faction != "" and not factions.has(faction):
+			_add(out, "person", id, label + "の所属勢力が見つかりません。")
+		if not bases.has(base) or (faction != "" and bases[base].get("owner", "") != faction):
+			_add(out, "person", id, label + "の初期配置拠点を確認してください。")
+		for role in ["leader", "troop"]:
+			if not units.has(person.get(role)):
+				_add(out, "roster", id, label + "の%sの兵種が見つかりません。" % ("隊長" if role == "leader" else "配下"))
+		if person.has("battle_skill") and skills is Dictionary and not skills.has(person.battle_skill):
+			_add(out, "skill", id, label + "に割り当てた技が見つかりません。")
+
+
+static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: Dictionary, intro: Variant) -> void:
+	for id: String in events:
+		var event: Dictionary = events[id]
+		var label := "イベント「%s」" % event.get("name", id)
+		var nodes := _by_id(_records(event.get("nodes")))
+		var count := out.size()
+		for node_id: String in nodes:
+			var node: Dictionary = nodes[node_id]
+			var scene := label + "の「%s」" % node.get("title", node_id)
+			if node.get("kind") == "battle" and not bases.has(node.get("base")):
+				_add(out, "event", id, scene + "の出撃先が見つかりません。", node_id)
+			if node.get("kind") == "end" and (not _chapter_exists(node.get("next_event", ""), events)
+					or node.get("next_event") == id):
+				_add(out, "event", id, scene + "の次章が見つからないか、同じイベントを指しています。", node_id)
+			for link: Variant in _scene_links(node):
+				if not nodes.has(link):
+					_add(out, "event", id, scene + "からつながる場面が見つかりません。", node_id)
+					break
+		if not _chapter_exists(event.get("next_event", ""), events):
+			_add(out, "event", id, label + "の次章が見つかりません。")
+		if out.size() == count:
+			var invalid := Flow.validate(event)
+			if not invalid.is_empty():
+				_add(out, "event", id, label + "　" + invalid)
+	if intro is Dictionary:
+		var first := String(events.keys()[0]) if not events.is_empty() else ""
+		for event: Variant in intro.values():
+			if not events.has(event):
+				_add(out, "event", first, "勢力の開始イベントが見つかりません。正しいイベントを開始に指定してください。")
+
+
+static func _scene_links(node: Dictionary) -> Array:
+	match node.get("kind"):
+		"shot", "dialogue": return [node.get("next")]
+		"battle": return [node.get("win"), node.get("lose")]
+		"branch": return [node.get("yes"), node.get("no")]
+		"choice":
+			return _records(node.get("options")).map(func(option: Dictionary) -> Variant: return option.get("next"))
+	return []
+
+
+static func _chapter_exists(id: Variant, events: Dictionary) -> bool:
+	return id is String and (id.is_empty() or events.has(id))
+
+
+static func _records(values: Variant) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	if values is Array:
+		for row in values:
+			if row is Dictionary:
+				rows.append(row)
+	return rows
+
+
+static func _by_id(values: Array[Dictionary]) -> Dictionary:
+	var rows := {}
+	for row: Dictionary in values:
+		if row.get("id") is String and not row.id.is_empty():
+			rows[row.id] = row
+	return rows
+
+
+static func _add(output: Array[Dictionary], route: String, id: String, message: String, node := "") -> void:
+	output.append({"route": route, "id": id, "message": message, "node": node})
