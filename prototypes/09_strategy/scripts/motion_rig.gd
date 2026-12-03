@@ -51,7 +51,7 @@ static func validate(data: Dictionary) -> String:
 		if not _valid_corners(part, parents):
 			return "絵 %s の四隅の骨またはずれを確認してください。" % id
 		if part.has("mesh") and not _valid_mesh(part, parents):
-			return "絵 %s の九点のボーンとずれを確認してください。四隅と九点は同じ絵に指定できません。" % id
+			return "絵 %s の九点のボーン・ずれ・重みを確認してください。四隅と九点は同じ絵に指定できません。" % id
 		part_ids[id] = true
 	var expressions: Variant = data.get("expressions", {})
 	if not expressions is Dictionary:
@@ -132,7 +132,19 @@ static func _valid_mesh(part: Dictionary, bones: Dictionary) -> bool:
 			return false
 		if not _valid_point(offset) or not _point(offset).is_finite():
 			return false
+		if pin.has("blend") and not _valid_mesh_blend(pin.blend, bones):
+			return false
 	return true
+
+
+# 副ボーンと重みを両方確認する。空文字の副ボーンは絵本来の姿勢を指す。
+static func _valid_mesh_blend(blend: Variant, bones: Dictionary) -> bool:
+	if not blend is Dictionary:
+		return false
+	var bone: Variant = blend.get("bone")
+	var weight: Variant = blend.get("weight")
+	return bone is String and (bone.is_empty() or bones.has(bone)) \
+		and _finite_number(weight) and float(weight) >= 0.0 and float(weight) <= 1.0
 
 
 static func _valid_transform(value: Dictionary) -> bool:
@@ -372,10 +384,34 @@ static func _sample_mesh(mesh: Array, drawn: Dictionary, local: Transform2D, def
 				var pinned: Variant = _pin_basis(id, drawn.bone, local, definitions, bones, rest_bones, rest_invalid)
 				if pinned is Transform2D:
 					basis = pinned
+			var blend: Variant = pin.get("blend")
+			if blend is Dictionary:
+				var amount: Variant = blend.get("weight")
+				var weight := clampf(float(amount), 0.0, 1.0) if _finite_number(amount) else 0.0
+				if weight > 0.0:
+					var other: Transform2D = drawn.transform
+					var other_id: Variant = blend.get("bone")
+					if other_id is String and not other_id.is_empty():
+						var pinned: Variant = _pin_basis(other_id, drawn.bone, local, definitions, bones, rest_bones, rest_invalid)
+						if pinned is Transform2D:
+							other = pinned
+					basis = _mix_pin_bases(basis, other, weight)
 		transforms.append(basis)
 		offsets.append(offset)
 	drawn.mesh_transforms = transforms
 	drawn.mesh_offsets = offsets
+
+
+# 同じピンを両方の姿勢へ置いた結果が、重みに沿って直線で移るよう軸と原点を混ぜる。
+static func _mix_pin_bases(primary: Transform2D, secondary: Transform2D, weight: float) -> Transform2D:
+	if weight == 1.0:
+		return secondary
+	if primary == secondary:
+		return primary
+	var primary_weight := 1.0 - weight
+	return Transform2D(primary.x * primary_weight + secondary.x * weight,
+		primary.y * primary_weight + secondary.y * weight,
+		primary.origin * primary_weight + secondary.origin * weight)
 
 
 # 九点を左上から行ごとに並べ、描画や入力に使うリグの座標で返す。
