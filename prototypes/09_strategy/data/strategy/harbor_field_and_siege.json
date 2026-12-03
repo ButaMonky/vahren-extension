@@ -1,0 +1,1054 @@
+{
+  "format": "vahren-strategy",
+  "version": 1,
+  "name": "潮を越えて、石の砦へ",
+  "map_image": "strategy/world.png",
+  "start": {
+    "year": 1,
+    "month": 5
+  },
+  "bases": [
+    {
+      "id": "west_port",
+      "name": "汐杭の船着場",
+      "x": 402,
+      "y": 548,
+      "kind": "town",
+      "region": "center",
+      "income": 120,
+      "tags": [],
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "owner": "blue"
+    },
+    {
+      "id": "west_field",
+      "name": "西の潮原",
+      "x": 616,
+      "y": 590,
+      "kind": "village",
+      "region": "center",
+      "income": 120,
+      "tags": [],
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "owner": "wild"
+    },
+    {
+      "id": "west_castle",
+      "name": "赤礁の石砦",
+      "x": 550,
+      "y": 315,
+      "kind": "castle",
+      "region": "center",
+      "income": 120,
+      "tags": [],
+      "maps": {
+        "default": "maps/st_castle.json"
+      },
+      "owner": "wild"
+    },
+    {
+      "id": "east_port",
+      "name": "北岬の待合所",
+      "x": 1230,
+      "y": 490,
+      "kind": "town",
+      "region": "center",
+      "income": 120,
+      "tags": [],
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "owner": "red"
+    },
+    {
+      "id": "east_field",
+      "name": "東の潮原",
+      "x": 1030,
+      "y": 590,
+      "kind": "village",
+      "region": "center",
+      "income": 120,
+      "tags": [],
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "owner": "wild"
+    },
+    {
+      "id": "east_castle",
+      "name": "北岬の石砦",
+      "x": 1130,
+      "y": 275,
+      "kind": "castle",
+      "region": "center",
+      "income": 120,
+      "tags": [],
+      "maps": {
+        "default": "maps/st_castle.json"
+      },
+      "owner": "wild"
+    }
+  ],
+  "roads": [
+    [
+      "west_port",
+      "west_field"
+    ],
+    [
+      "west_port",
+      "west_castle"
+    ],
+    [
+      "east_port",
+      "east_field"
+    ],
+    [
+      "east_port",
+      "east_castle"
+    ],
+    [
+      "west_field",
+      "east_field"
+    ]
+  ],
+  "retreat_routes": [
+    [
+      "west_field",
+      "west_port"
+    ],
+    [
+      "east_field",
+      "east_port"
+    ],
+    [
+      "west_castle",
+      "west_port"
+    ],
+    [
+      "east_castle",
+      "east_port"
+    ]
+  ],
+  "factions": [
+    {
+      "id": "blue",
+      "name": "汐杭の舟組",
+      "color": "#3E87BA",
+      "initiative": 95,
+      "money": 650,
+      "player": true,
+      "capital": "west_port"
+    },
+    {
+      "id": "red",
+      "name": "岬守の烽火隊",
+      "color": "#CB6854",
+      "initiative": 60,
+      "money": 650,
+      "capital": "east_port"
+    },
+    {
+      "id": "wild",
+      "name": "入り江の占拠隊",
+      "color": "#948469",
+      "neutral": true,
+      "money": 0
+    }
+  ],
+  "persons": [
+    {
+      "id": "west_vanguard",
+      "name": "舟番の澪",
+      "faction": "blue",
+      "base": "west_port",
+      "leader": "workshop_spearman",
+      "troop": "soldier",
+      "troops": 17,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_guard",
+      "name": "甲板長の柊",
+      "faction": "blue",
+      "base": "west_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 15,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_scout",
+      "name": "早舟の真砂",
+      "faction": "blue",
+      "base": "west_port",
+      "leader": "soldier",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_siege_01",
+      "name": "航路のミナ",
+      "faction": "blue",
+      "base": "west_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_siege_02",
+      "name": "船大工のジョウ",
+      "faction": "blue",
+      "base": "west_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_siege_03",
+      "name": "青帆のルカ",
+      "faction": "blue",
+      "base": "west_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_siege_04",
+      "name": "櫂手のニル",
+      "faction": "blue",
+      "base": "west_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_siege_05",
+      "name": "綱取りのアサナ",
+      "faction": "blue",
+      "base": "west_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_siege_06",
+      "name": "梯子のガロ",
+      "faction": "blue",
+      "base": "west_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_siege_07",
+      "name": "足場組のユリ",
+      "faction": "blue",
+      "base": "west_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_siege_08",
+      "name": "舟宿のロロ",
+      "faction": "blue",
+      "base": "west_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_siege_09",
+      "name": "岩先のカナン",
+      "faction": "blue",
+      "base": "west_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_siege_10",
+      "name": "弓手のシズ",
+      "faction": "blue",
+      "base": "west_port",
+      "leader": "knight",
+      "troop": "archer",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_siege_11",
+      "name": "弓手のネラ",
+      "faction": "blue",
+      "base": "west_port",
+      "leader": "knight",
+      "troop": "archer",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_siege_12",
+      "name": "弓手のエナ",
+      "faction": "blue",
+      "base": "west_port",
+      "leader": "knight",
+      "troop": "archer",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_siege_13",
+      "name": "翼舟のユウサ",
+      "faction": "blue",
+      "base": "west_port",
+      "leader": "knight",
+      "troop": "archer",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_field_guard",
+      "name": "潮原の哨戒長",
+      "faction": "wild",
+      "base": "west_field",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 20,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_castle_guard_01",
+      "name": "城壁の射手 1",
+      "faction": "wild",
+      "base": "west_castle",
+      "leader": "knight",
+      "troop": "archer",
+      "troops": 5,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_castle_guard_02",
+      "name": "中庭の守り手 2",
+      "faction": "wild",
+      "base": "west_castle",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 9,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_castle_guard_03",
+      "name": "城壁の射手 3",
+      "faction": "wild",
+      "base": "west_castle",
+      "leader": "knight",
+      "troop": "archer",
+      "troops": 5,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_castle_guard_04",
+      "name": "中庭の守り手 4",
+      "faction": "wild",
+      "base": "west_castle",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 9,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_castle_guard_05",
+      "name": "城壁の射手 5",
+      "faction": "wild",
+      "base": "west_castle",
+      "leader": "knight",
+      "troop": "archer",
+      "troops": 5,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_castle_guard_06",
+      "name": "中庭の守り手 6",
+      "faction": "wild",
+      "base": "west_castle",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 9,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_castle_guard_07",
+      "name": "城壁の射手 7",
+      "faction": "wild",
+      "base": "west_castle",
+      "leader": "knight",
+      "troop": "archer",
+      "troops": 5,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "west_castle_guard_08",
+      "name": "中庭の守り手 8",
+      "faction": "wild",
+      "base": "west_castle",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 9,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_vanguard",
+      "name": "烽火のイサナ",
+      "faction": "red",
+      "base": "east_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 17,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_guard",
+      "name": "潮目のアヤ",
+      "faction": "red",
+      "base": "east_port",
+      "leader": "workshop_spearman",
+      "troop": "soldier",
+      "troops": 15,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_scout",
+      "name": "先触れのミツ",
+      "faction": "red",
+      "base": "east_port",
+      "leader": "soldier",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_siege_01",
+      "name": "先松明のエダ",
+      "faction": "red",
+      "base": "east_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_siege_02",
+      "name": "門番のアラ",
+      "faction": "red",
+      "base": "east_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_siege_03",
+      "name": "尾根のトウキ",
+      "faction": "red",
+      "base": "east_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_siege_04",
+      "name": "詰所のウル",
+      "faction": "red",
+      "base": "east_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_siege_05",
+      "name": "小鴎のメイ",
+      "faction": "red",
+      "base": "east_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_siege_06",
+      "name": "長槍のルシ",
+      "faction": "red",
+      "base": "east_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_siege_07",
+      "name": "砂道のソウ",
+      "faction": "red",
+      "base": "east_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_siege_08",
+      "name": "坂手のハダ",
+      "faction": "red",
+      "base": "east_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_siege_09",
+      "name": "岩戸のノノ",
+      "faction": "red",
+      "base": "east_port",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_siege_10",
+      "name": "弓手のマヤ",
+      "faction": "red",
+      "base": "east_port",
+      "leader": "knight",
+      "troop": "archer",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_siege_11",
+      "name": "弓手のサギリ",
+      "faction": "red",
+      "base": "east_port",
+      "leader": "knight",
+      "troop": "archer",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_siege_12",
+      "name": "弓手のタル",
+      "faction": "red",
+      "base": "east_port",
+      "leader": "knight",
+      "troop": "archer",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_siege_13",
+      "name": "風乗りのトウ",
+      "faction": "red",
+      "base": "east_port",
+      "leader": "knight",
+      "troop": "archer",
+      "troops": 11,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_field_guard",
+      "name": "潮原の哨戒長",
+      "faction": "wild",
+      "base": "east_field",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 20,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_castle_guard_01",
+      "name": "城壁の射手 1",
+      "faction": "wild",
+      "base": "east_castle",
+      "leader": "knight",
+      "troop": "archer",
+      "troops": 5,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_castle_guard_02",
+      "name": "中庭の守り手 2",
+      "faction": "wild",
+      "base": "east_castle",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 9,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_castle_guard_03",
+      "name": "城壁の射手 3",
+      "faction": "wild",
+      "base": "east_castle",
+      "leader": "knight",
+      "troop": "archer",
+      "troops": 5,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_castle_guard_04",
+      "name": "中庭の守り手 4",
+      "faction": "wild",
+      "base": "east_castle",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 9,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_castle_guard_05",
+      "name": "城壁の射手 5",
+      "faction": "wild",
+      "base": "east_castle",
+      "leader": "knight",
+      "troop": "archer",
+      "troops": 5,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_castle_guard_06",
+      "name": "中庭の守り手 6",
+      "faction": "wild",
+      "base": "east_castle",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 9,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_castle_guard_07",
+      "name": "城壁の射手 7",
+      "faction": "wild",
+      "base": "east_castle",
+      "leader": "knight",
+      "troop": "archer",
+      "troops": 5,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "east_castle_guard_08",
+      "name": "中庭の守り手 8",
+      "faction": "wild",
+      "base": "east_castle",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 9,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    }
+  ],
+  "intro_events": {
+    "blue": "west_field_chapter",
+    "red": "east_field_chapter"
+  },
+  "events": [
+    {
+      "id": "west_field_chapter",
+      "name": "西の野戦",
+      "start": "opening",
+      "nodes": [
+        {
+          "id": "opening",
+          "kind": "shot",
+          "title": "潮の合図",
+          "next": "words",
+          "shot": {
+            "duration": 2.3,
+            "tracks": [
+              {
+                "id": "lantern",
+                "kind": "portrait",
+                "start": 0,
+                "end": 2.3,
+                "source": "res://data/strategy/assets/harbor_lantern_keeper.png",
+                "properties": {
+                  "x": 950,
+                  "y": 805,
+                  "scale": 7
+                }
+              },
+              {
+                "id": "heading",
+                "kind": "caption",
+                "start": 0.2,
+                "end": 2.3,
+                "properties": {
+                  "text": "西の渡しに灯がともる",
+                  "x": 960,
+                  "y": 915,
+                  "line_width": 850,
+                  "color": "#ffe69aff",
+                  "outline_size": 6,
+                  "reveal_speed": 18
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "words",
+          "kind": "dialogue",
+          "speaker": "舟番の澪",
+          "text": "待合所の沖に、満ち潮を待つ舟がいる。潮原の哨戒を追い払い、船が渡れるうちに岸へ向かおう。 主力の二隊で出撃しよう。",
+          "next": "battle"
+        },
+        {
+          "id": "battle",
+          "kind": "battle",
+          "base": "west_field",
+          "win": "won",
+          "lose": "lost"
+        },
+        {
+          "id": "won",
+          "kind": "end",
+          "text": "潮原の哨戒が退いた。船を呼ぶ合図が上がる。",
+          "next_event": "west_siege_chapter"
+        },
+        {
+          "id": "lost",
+          "kind": "end",
+          "text": "哨戒を崩せず、岸の灯を目印に引き返す。",
+          "next_event": "west_harbor_return"
+        }
+      ]
+    },
+    {
+      "id": "west_siege_chapter",
+      "name": "赤礁の石砦へ",
+      "start": "words",
+      "nodes": [
+        {
+          "id": "words",
+          "kind": "dialogue",
+          "speaker": "舟番の澪",
+          "text": "西の潮原が開いた。澪と柊は岸を守る。船着場に残した攻城隊を揃え、赤礁の石砦へ。西の門を落として中庭を取ろう。",
+          "next": "battle"
+        },
+        {
+          "id": "battle",
+          "kind": "battle",
+          "base": "west_castle",
+          "win": "won",
+          "lose": "lost"
+        },
+        {
+          "id": "won",
+          "kind": "end",
+          "text": "門を抜け、中庭の守備隊を退けた。",
+          "next_event": "west_castle_ending"
+        },
+        {
+          "id": "lost",
+          "kind": "end",
+          "text": "石の砦を落とせず、陣を引いた。",
+          "next_event": "west_harbor_return"
+        }
+      ]
+    },
+    {
+      "id": "west_castle_ending",
+      "name": "灯を渡す",
+      "start": "words",
+      "nodes": [
+        {
+          "id": "words",
+          "kind": "dialogue",
+          "speaker": "舟番の澪",
+          "text": "砦の門が落ちた。朝の舟に、帰れる岸が二つになったと知らせよう。",
+          "next": "ending"
+        },
+        {
+          "id": "ending",
+          "kind": "end",
+          "text": "潮を越えて、石の砦へ　了"
+        }
+      ]
+    },
+    {
+      "id": "west_harbor_return",
+      "name": "早舟の帰還",
+      "start": "words",
+      "nodes": [
+        {
+          "id": "words",
+          "kind": "dialogue",
+          "speaker": "舟番の澪",
+          "text": "突っ込むには舟が少なかった。今夜は船着場へ戻り、取り残された舟が潮に流されないように待とう。",
+          "next": "ending"
+        },
+        {
+          "id": "ending",
+          "kind": "end",
+          "text": "潮を越えて、石の砦へ　退路の章　了"
+        }
+      ]
+    },
+    {
+      "id": "east_field_chapter",
+      "name": "東の野戦",
+      "start": "opening",
+      "nodes": [
+        {
+          "id": "opening",
+          "kind": "shot",
+          "title": "潮の合図",
+          "next": "words",
+          "shot": {
+            "duration": 2.3,
+            "tracks": [
+              {
+                "id": "lantern",
+                "kind": "portrait",
+                "start": 0,
+                "end": 2.3,
+                "source": "res://data/strategy/assets/harbor_lantern_keeper.png",
+                "properties": {
+                  "x": 950,
+                  "y": 805,
+                  "scale": 7
+                }
+              },
+              {
+                "id": "heading",
+                "kind": "caption",
+                "start": 0.2,
+                "end": 2.3,
+                "properties": {
+                  "text": "北岬から届いた合図",
+                  "x": 960,
+                  "y": 915,
+                  "line_width": 850,
+                  "color": "#ffe69aff",
+                  "outline_size": 6,
+                  "reveal_speed": 18
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "words",
+          "kind": "dialogue",
+          "speaker": "烽火のイサナ",
+          "text": "北岬の灯が昼のうちに消えた。岬へ続く東の潮原を越えないと、夜は船が浅瀬に入ってしまう。 主力の二隊で出撃しよう。",
+          "next": "battle"
+        },
+        {
+          "id": "battle",
+          "kind": "battle",
+          "base": "east_field",
+          "win": "won",
+          "lose": "lost"
+        },
+        {
+          "id": "won",
+          "kind": "end",
+          "text": "潮原の哨戒が退いた。船を呼ぶ合図が上がる。",
+          "next_event": "east_siege_chapter"
+        },
+        {
+          "id": "lost",
+          "kind": "end",
+          "text": "哨戒を崩せず、岸の灯を目印に引き返す。",
+          "next_event": "east_harbor_return"
+        }
+      ]
+    },
+    {
+      "id": "east_siege_chapter",
+      "name": "北岬の石砦へ",
+      "start": "words",
+      "nodes": [
+        {
+          "id": "words",
+          "kind": "dialogue",
+          "speaker": "烽火のイサナ",
+          "text": "東の潮原から旗が見える。イサナとアヤはそこを守って。待合所の攻城隊を集め、西の攻め口から北岬の石砦へ向かう。",
+          "next": "battle"
+        },
+        {
+          "id": "battle",
+          "kind": "battle",
+          "base": "east_castle",
+          "win": "won",
+          "lose": "lost"
+        },
+        {
+          "id": "won",
+          "kind": "end",
+          "text": "門を抜け、中庭の守備隊を退けた。",
+          "next_event": "east_castle_ending"
+        },
+        {
+          "id": "lost",
+          "kind": "end",
+          "text": "石の砦を落とせず、陣を引いた。",
+          "next_event": "east_harbor_return"
+        }
+      ]
+    },
+    {
+      "id": "east_castle_ending",
+      "name": "岬から三度",
+      "start": "words",
+      "nodes": [
+        {
+          "id": "words",
+          "kind": "dialogue",
+          "speaker": "烽火のイサナ",
+          "text": "岬の石砦を取り返した。灯を三度振って、暗い沖に航路が開いたことを伝えよう。",
+          "next": "ending"
+        },
+        {
+          "id": "ending",
+          "kind": "end",
+          "text": "潮を越えて、石の砦へ　了"
+        }
+      ]
+    },
+    {
+      "id": "east_harbor_return",
+      "name": "浜辺の合図",
+      "start": "words",
+      "nodes": [
+        {
+          "id": "words",
+          "kind": "dialogue",
+          "speaker": "烽火のイサナ",
+          "text": "岬の守りはまだ厚い。待合所に引き返して舟を浜へ寄せよう。今夜は岸から灯を振って迂回を知らせる。",
+          "next": "ending"
+        },
+        {
+          "id": "ending",
+          "kind": "end",
+          "text": "潮を越えて、石の砦へ　退路の章　了"
+        }
+      ]
+    }
+  ]
+}
