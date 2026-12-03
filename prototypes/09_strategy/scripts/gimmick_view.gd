@@ -758,10 +758,16 @@ func _play_later(sound: String, delay: float, vol: float) -> void:
 	p.stream = _load_sound(sound, false)
 	p.volume_db = vol
 	add_child(p)
-	get_tree().create_timer(delay).timeout.connect(func() -> void:
-		if is_instance_valid(p) and p.is_inside_tree() and not p.is_queued_for_deletion():
-			p.finished.connect(p.queue_free)
-			p.play())
+	# 戦場が消えても、タイマーに破棄したノードを捕捉させない。
+	get_tree().create_timer(delay).timeout.connect(_start_delayed_sound.bind(p.get_instance_id()))
+
+
+# 同じ表示で台本を替えたときも、古い音の番号から別の音を再生しない。
+func _start_delayed_sound(player_id: int) -> void:
+	var player := instance_from_id(player_id) as AudioStreamPlayer
+	if player != null and player.is_inside_tree() and not player.is_queued_for_deletion():
+		player.finished.connect(player.queue_free)
+		player.play()
 
 
 func _load_sound(id: String, loop: bool) -> AudioStream:
