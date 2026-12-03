@@ -7,6 +7,10 @@ const TerrainScriptRefs := preload("res://scripts/terrain_script_refs.gd")
 const EffectData := preload("res://scripts/effect_data.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 
+const TEST_BATTLE_SETUP_KEY := "_test_battle_setup"
+const TEST_BATTLE_MAX_TROOPS := 99
+const TEST_BATTLE_DIRECTIONS := ["west", "east", "north", "south"]
+
 
 static func battle_map_path(path: String) -> String:
 	return path if path.is_absolute_path() else "res://data/".path_join(path)
@@ -53,11 +57,37 @@ static func effects_for(scenario_or_stage: Dictionary) -> Dictionary:
 	return stock
 
 
+# 地図試戦用の指定から、通常戦闘と同じ陣営・部隊を作る。
+static func test_battle_stage(setup: Variant, units: Dictionary) -> Dictionary:
+	if not setup is Dictionary or setup.get("attack_dir") not in TEST_BATTLE_DIRECTIONS:
+		return {"problem": "攻めの方角を選んでください。"}
+	var teams: Variant = setup.get("teams")
+	if not teams is Array or teams.size() != 2:
+		return {"problem": "攻めと守りの部隊を指定してください。"}
+	var squads: Array[Dictionary] = []
+	for team in teams.size():
+		var row: Variant = teams[team]
+		var side := "攻め" if team == 0 else "守り"
+		if not row is Dictionary or not row.get("leader") is String or not units.has(row.leader):
+			return {"problem": "%sの隊長が見つかりません。" % side}
+		if not row.get("troop") is String or not units.has(row.troop):
+			return {"problem": "%sの兵種が見つかりません。" % side}
+		var count: Variant = row.get("count")
+		if typeof(count) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(count) or count != floorf(count) or count < 0 or count > TEST_BATTLE_MAX_TROOPS:
+			return {"problem": "%sの兵数は0〜%d人の整数で指定してください。" % [side, TEST_BATTLE_MAX_TROOPS]}
+		var troops := [{"type": row.troop, "count": int(count)}] if count > 0 else []
+		squads.append({"team": team, "leader": row.leader, "troops": troops})
+	return {"problem": "", "sides": {"0": {"role": "attack", "dir": setup.attack_dir},
+		"1": {"role": "defend"}}, "squads": squads}
+
+
 static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	var stage: Dictionary
 	var map_data: Dictionary = {}
 	var preview_id := ""
 	var motion_preview := {}
+	var has_test_setup := false
+	var test_setup: Variant
 	if stage_override.is_empty():
 		for arg in OS.get_cmdline_user_args():
 			if arg.begins_with("editor_preview="):
@@ -74,6 +104,9 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 		if map_data.get("_motion_preview", {}) is Dictionary:
 			motion_preview = map_data.get("_motion_preview", {})
 		map_data.erase("_motion_preview")
+		has_test_setup = map_data.has(TEST_BATTLE_SETUP_KEY)
+		test_setup = map_data.get(TEST_BATTLE_SETUP_KEY)
+		map_data.erase(TEST_BATTLE_SETUP_KEY)
 		stage = {"map": "編集地図", "sides": {"0": {"role": "attack", "dir": "west"}, "1": {"role": "defend"}},
 			"squads": [{"team": 0, "leader": "soldier", "troops": [{"type": "soldier", "count": 3}]},
 				{"team": 1, "leader": "soldier", "troops": [{"type": "soldier", "count": 3}]}]}
@@ -101,6 +134,13 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	if not stage.has("weather") and String(map_data.get("weather", "")) != "":
 		gimmicks += load_gimmicks(weather_gimmicks(String(map_data["weather"])), {}, aliases)
 	var units := units_for(stage)
+	if has_test_setup:
+		var trial := test_battle_stage(test_setup, units)
+		if not trial.problem.is_empty():
+			push_error("試験戦闘の編成を読み込めません。 " + trial.problem)
+			return {}
+		stage.sides = trial.sides
+		stage.squads = trial.squads
 	var preview_rig = motion_preview.get("data")
 	var preview_path = motion_preview.get("path")
 	if preview_rig is Dictionary and not preview_rig.is_empty() and preview_path is String:

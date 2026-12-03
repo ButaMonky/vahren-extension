@@ -314,6 +314,8 @@ func _build_menu(popup: PopupMenu, category: String) -> void:
 		Catalog.menu_hint(popup, popup.item_count - 1, Catalog.menu_key(caption, editor.mode))
 		if caption in ["1 画面","2 画面（左に真上・右に斜め）"]:
 			popup.set_item_tooltip(popup.item_count - 1, "1画面と2画面を切り替える（Shift+F2）")
+	if category == "地図":
+		popup.add_item("試験戦闘の編成…")
 	if category in ["選択", "表示"]:
 		popup.about_to_popup.connect(_refresh_display.bind(popup))
 
@@ -385,7 +387,9 @@ func _menu_choice(item: int, category: String) -> void:
 	if popup == null: return
 	var index := popup.get_item_index(item)
 	var caption := popup.get_item_text(index)
-	if editor.mode=="terrain" and caption=="陰影を重ねる":
+	if caption == "試験戦闘の編成…":
+		editor._open_test_battle_setup()
+	elif editor.mode=="terrain" and caption=="陰影を重ねる":
 		settings.set_terrain_height_shading(not settings.terrain_height_shading)
 	elif editor.mode=="terrain" and caption=="境界線を描く":
 		editor.height_command("stroke_selection")
