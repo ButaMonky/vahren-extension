@@ -53,6 +53,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_fixed_strikes"), &BattleNative::get_fixed_strikes);
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
 	ClassDB::bind_method(D_METHOD("get_piercing_shots"), &BattleNative::get_piercing_shots);
+	ClassDB::bind_method(D_METHOD("get_ricochet_shots"), &BattleNative::get_ricochet_shots);
 	ClassDB::bind_method(D_METHOD("get_heal_events"), &BattleNative::get_heal_events);
 	ClassDB::bind_method(D_METHOD("get_area_bursts"), &BattleNative::get_area_bursts);
 	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
@@ -245,6 +246,20 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			}
 		}
 	}
+	const Variant ricochet_value = t.get("ricochet_shot", Variant());
+	if (u.ranged && ricochet_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary ricochet = ricochet_value;
+		const float speed = (float)ricochet.get("speed", 0);
+		const float distance = (float)ricochet.get("distance", 0);
+		const Variant limit = ricochet.get("max_bounces", 2);
+		if (limit.get_type() == Variant::INT || limit.get_type() == Variant::FLOAT) {
+			const double bounces = (double)limit;
+			if (speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f &&
+					bounces >= 0 && bounces <= vx::RICOCHET_SHOT_MAX_BOUNCES && bounces == std::floor(bounces)) {
+				u.ricochet = {speed, distance, (int)bounces};
+			}
+		}
+	}
 	const Variant area_value = t.get("area_burst", Variant());
 	if (u.ranged && area_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary area = area_value;
@@ -344,6 +359,21 @@ PackedFloat32Array BattleNative::get_piercing_shots() const {
 		const vx::Vec2 pos = shot.position();
 		*out++ = pos.x;
 		*out++ = pos.y;
+		*out++ = shot.direction.x;
+		*out++ = shot.direction.y;
+	}
+	return result;
+}
+
+// 現在位置と、外周で反転する現在の向きの4つで一件。
+PackedFloat32Array BattleNative::get_ricochet_shots() const {
+	const auto &shots = battle.ricochet_shots();
+	PackedFloat32Array result;
+	result.resize(shots.size() * 4);
+	float *out = result.ptrw();
+	for (const vx::RicochetShot &shot : shots) {
+		*out++ = (float)shot.x;
+		*out++ = (float)shot.y;
 		*out++ = shot.direction.x;
 		*out++ = shot.direction.y;
 	}

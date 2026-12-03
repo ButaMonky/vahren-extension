@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <utility>
 
 namespace vx {
@@ -107,6 +108,8 @@ void Battle::begin(uint64_t seed) {
 	has_ally_healers = false;
 	shots.clear();
 	piercings.clear();
+	ricochets.clear();
+	projectile_grid_tick = -1;
 	pending_area_bursts = 0;
 	pending_summons = 0;
 	impacts.clear();
@@ -383,6 +386,9 @@ void Battle::step() {
 	if (!piercings.empty()) {
 		advance_piercing_shots();
 	}
+	if (!ricochets.empty()) {
+		advance_ricochet_shots();
+	}
 	if (pending_area_bursts > 0) {
 		advance_area_bursts();
 	}
@@ -405,6 +411,7 @@ void Battle::step() {
 	if (winner != -1) {
 		shots.clear();
 		piercings.clear();
+		ricochets.clear();
 		if (pending_area_bursts > 0) {
 			for (Unit &u : units) {
 				u.area_burst = {};
@@ -502,7 +509,7 @@ void Battle::build_grid() {
 
 int Battle::nearest_enemy(const Unit &u, float r) const {
 	const UnitType &type = types[u.type];
-	const bool needs_live_target = type.homing.speed > 0 || type.piercing.speed > 0 || type.area_burst.windup > 0 ||
+	const bool needs_live_target = type.homing.speed > 0 || type.piercing.speed > 0 || type.ricochet.speed > 0 || type.area_burst.windup > 0 ||
 			(type.summon_wave.unit_type >= 0 && u.summon_source < 0);
 	int best = -1;
 	float best_d = r;
@@ -702,6 +709,12 @@ void Battle::update_unit(Unit &u) {
 						direction = {1, 0};
 					}
 					piercings.push_back({u.id, tick, u.pos, direction});
+				} else if (t.ricochet.speed > 0) {
+					Vec2 direction = u.facing.normalized();
+					if (direction.length_sq() == 0.0f) {
+						direction = {1, 0};
+					}
+					ricochets.push_back({u.id, tick, t.ricochet.max_bounces, u.pos.x, u.pos.y, t.ricochet.distance, direction});
 				} else if (t.area_burst.windup > 0) {
 					// 小数の丸めで、刻みちょうどの設定が次の刻みにずれないようにする。
 					const int delay = std::max(1, (int)std::ceil(t.area_burst.windup * rules.tick_rate - 1e-7));
@@ -809,37 +822,42 @@ void Battle::advance_homing_shots() {
 }
 
 // 歩く処理の区画と分け、ユニットの高さ・通常の索敵には触れない。
-float Battle::build_piercing_grid() {
-	if (piercing_head.size() != head.size()) {
-		piercing_head.assign(head.size(), -1);
-		piercing_cells.clear();
+float Battle::prepare_projectile_grid() {
+	if (projectile_grid_tick == tick) {
+		return projectile_max_radius;
 	}
-	for (int cell : piercing_cells) {
-		piercing_head[cell] = -1;
+	projectile_grid_tick = tick;
+	if (projectile_head.size() != head.size()) {
+		projectile_head.assign(head.size(), -1);
+		projectile_cells.clear();
 	}
-	piercing_cells.clear();
-	piercing_next.resize(units.size());
-	float radius = 0;
+	for (int cell : projectile_cells) {
+		projectile_head[cell] = -1;
+	}
+	projectile_cells.clear();
+	projectile_next.resize(units.size());
+	projectile_max_radius = 0;
 	for (const Unit &target : units) {
 		if (!target.alive) {
 			continue;
 		}
 		const int cell = cidx(target.pos);
-		if (piercing_head[cell] == -1) {
-			piercing_cells.push_back(cell);
+		if (projectile_head[cell] == -1) {
+			projectile_cells.push_back(cell);
 		}
-		piercing_next[target.id] = piercing_head[cell];
-		piercing_head[cell] = target.id;
-		radius = std::max(radius, target.radius);
+		projectile_next[target.id] = projectile_head[cell];
+		projectile_head[cell] = target.id;
+		projectile_max_radius = std::max(projectile_max_radius, target.radius);
 	}
-	return radius;
+	return projectile_max_radius;
 }
 
 // 発射点から測った、線分と体の円が最初に触れる距離。縁と終点も含む。
-static double piercing_contact(const PiercingShot &shot, const Unit &target, double end) {
-	const double dx = shot.direction.x, dy = shot.direction.y;
-	const double x = (double)target.pos.x - shot.origin.x;
-	const double y = (double)target.pos.y - shot.origin.y;
+static double projectile_contact(Vec2 direction, double origin_x, double origin_y,
+		double start, double end, const Unit &target) {
+	const double dx = direction.x, dy = direction.y;
+	const double x = (double)target.pos.x - origin_x;
+	const double y = (double)target.pos.y - origin_y;
 	const double scale = dx * dx + dy * dy;
 	const double cross = x * dy - y * dx;
 	const double discriminant = scale * (double)target.radius * target.radius - cross * cross;
@@ -848,10 +866,10 @@ static double piercing_contact(const PiercingShot &shot, const Unit &target, dou
 	}
 	const double along = x * dx + y * dy;
 	const double half = std::sqrt(discriminant);
-	if ((along + half) / scale < shot.traveled) {
+	if ((along + half) / scale < start) {
 		return end + 1;
 	}
-	return std::max(shot.traveled, (along - half) / scale);
+	return std::max(start, (along - half) / scale);
 }
 
 // 発射順・接触した順・同時なら番号順。前の弾で倒れた相手は次の弾で叩かない。
@@ -865,7 +883,7 @@ void Battle::advance_piercing_shots() {
 			continue;
 		}
 		if (max_radius < 0) {
-			max_radius = build_piercing_grid();
+			max_radius = prepare_projectile_grid();
 		}
 		Unit &source = units[shot.source];
 		const PiercingDef &def = types[source.type].piercing;
@@ -888,14 +906,14 @@ void Battle::advance_piercing_shots() {
 		const auto hit_end = shot.hit_ids.begin() + shot.hit_count;
 		for (int y = top; y <= bottom; y++) {
 			for (int x = left; x <= right; x++) {
-				for (int id = piercing_head[y * W + x]; id >= 0; id = piercing_next[id]) {
+				for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
 					const Unit &target = units[id];
 					if (!target.alive || target.team == source.team ||
 							(target.fixed && !target.auto_target && !ordered_target(source, target)) ||
 							std::find(shot.hit_ids.begin(), hit_end, id) != hit_end) {
 						continue;
 					}
-					const double contact = piercing_contact(shot, target, end);
+					const double contact = projectile_contact(shot.direction, shot.origin.x, shot.origin.y, shot.traveled, end, target);
 					if (contact <= end) {
 						contacts.emplace_back(contact, id);
 					}
@@ -917,6 +935,125 @@ void Battle::advance_piercing_shots() {
 		}
 	}
 	piercings.resize(kept);
+}
+
+// 線が入ったマスだけを順に調べる。穴や通れないマスは止め、外周の反射とは分ける。
+double Battle::ricochet_obstacle(const RicochetShot &shot, double limit) const {
+	const double infinity = std::numeric_limits<double>::infinity();
+	const double dx = shot.direction.x, dy = shot.direction.y;
+	const int step_x = dx < 0 ? -1 : 1, step_y = dy < 0 ? -1 : 1;
+	auto entered_cell = [](double at, int step, int size) {
+		const int cell = step < 0 ? (int)std::ceil(at) - 1 : (int)std::floor(at);
+		return std::clamp(cell, 0, size - 1);
+	};
+	int x = entered_cell(shot.x, step_x, W), y = entered_cell(shot.y, step_y, H);
+	const double stride_x = dx == 0 ? infinity : 1.0 / std::abs(dx);
+	const double stride_y = dy == 0 ? infinity : 1.0 / std::abs(dy);
+	double next_x = dx == 0 ? infinity : (x + (dx > 0) - shot.x) / dx;
+	double next_y = dy == 0 ? infinity : (y + (dy > 0) - shot.y) / dy;
+	double entered_at = 0;
+	while (x >= 0 && x < W && y >= 0 && y < H) {
+		if (walk[y * W + x] != 1) {
+			return entered_at;
+		}
+		entered_at = std::min(next_x, next_y);
+		if (entered_at > limit) {
+			break;
+		}
+		// 角だけに触れた脇のマスは通らない。
+		if (next_x == entered_at) {
+			x += step_x;
+			next_x += stride_x;
+		}
+		if (next_y == entered_at) {
+			y += step_y;
+			next_y += stride_y;
+		}
+	}
+	return infinity;
+}
+
+int Battle::first_ricochet_target(const RicochetShot &shot, double travel, double obstacle, float max_radius) const {
+	const Unit &source = units[shot.source];
+	const double x1 = shot.x + shot.direction.x * travel, y1 = shot.y + shot.direction.y * travel;
+	const int left = std::clamp((int)std::floor(std::min(shot.x, x1) - max_radius), 0, W - 1);
+	const int right = std::clamp((int)std::floor(std::max(shot.x, x1) + max_radius), 0, W - 1);
+	const int top = std::clamp((int)std::floor(std::min(shot.y, y1) - max_radius), 0, H - 1);
+	const int bottom = std::clamp((int)std::floor(std::max(shot.y, y1) + max_radius), 0, H - 1);
+	std::pair<double, int> first{travel + 1, -1};
+	for (int y = top; y <= bottom; y++) {
+		for (int x = left; x <= right; x++) {
+			for (int id = projectile_head[y * W + x]; id >= 0; id = projectile_next[id]) {
+				const Unit &target = units[id];
+				if (!target.alive || target.team == source.team ||
+						(target.fixed && !target.auto_target && !ordered_target(source, target))) {
+					continue;
+				}
+				const double contact = projectile_contact(shot.direction, shot.x, shot.y, 0, travel, target);
+				if (contact <= travel && contact < obstacle) {
+					first = std::min(first, {contact, id});
+				}
+			}
+		}
+	}
+	return first.second;
+}
+
+// 外周まで進み、余った距離を反射後の線に使う。命中や地面の障害物で弾は終わる。
+void Battle::advance_ricochet_shots() {
+	const double infinity = std::numeric_limits<double>::infinity();
+	constexpr double corner_tolerance = 1e-9;
+	size_t kept = 0;
+	for (RicochetShot shot : ricochets) {
+		if (shot.launched == tick) {
+			ricochets[kept++] = shot;
+			continue;
+		}
+		const float max_radius = prepare_projectile_grid();
+		Unit &source = units[shot.source];
+		double budget = std::min(shot.distance_left, (double)types[source.type].ricochet.speed / rules.tick_rate);
+		while (budget > 0) {
+			const double dx = shot.direction.x, dy = shot.direction.y;
+			const double edge_x = dx == 0 ? infinity : ((dx > 0 ? W : 0) - shot.x) / dx;
+			const double edge_y = dy == 0 ? infinity : ((dy > 0 ? H : 0) - shot.y) / dy;
+			const double edge = std::min(edge_x, edge_y);
+			const double segment = std::min(budget, edge);
+			const double obstacle = ricochet_obstacle(shot, segment);
+			const int target = first_ricochet_target(shot, std::min(segment, obstacle), obstacle, max_radius);
+			if (target >= 0) {
+				attack(source, units[target], true);
+				shot.distance_left = 0;
+				break;
+			}
+			if (obstacle <= segment) {
+				shot.distance_left = 0;
+				break;
+			}
+			shot.x += dx * segment;
+			shot.y += dy * segment;
+			budget -= segment;
+			shot.distance_left -= segment;
+			if (edge <= segment) {
+				if (shot.bounces_left == 0) {
+					shot.distance_left = 0;
+					break;
+				}
+				shot.bounces_left--;
+				if (edge_x <= edge + corner_tolerance) {
+					shot.x = dx > 0 ? W : 0;
+					shot.direction.x = -shot.direction.x;
+				}
+				if (edge_y <= edge + corner_tolerance) {
+					shot.y = dy > 0 ? H : 0;
+					shot.direction.y = -shot.direction.y;
+				}
+			}
+		}
+		if (shot.distance_left > 0) {
+			ricochets[kept++] = shot;
+		}
+	}
+	ricochets.resize(kept);
 }
 
 // 溜めの終わりに、固定した円とその刻みの体の位置を比べる。発動者も命中者も番号の順。
@@ -1355,6 +1492,8 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	hazards.clear();
 	shots.clear();
 	piercings.clear();
+	ricochets.clear();
+	projectile_grid_tick = -1;
 	pending_area_bursts = 0;
 	pending_summons = 0;
 	impacts.clear();
@@ -1657,6 +1796,16 @@ std::string Battle::checksum() const {
 		for (int i = 0; i < shot.hit_count; i++) {
 			mix(shot.hit_ids[i]);
 		}
+	}
+	for (const RicochetShot &shot : ricochets) {
+		mix(shot.source);
+		mix(shot.launched);
+		mix(shot.bounces_left);
+		mix((int64_t)std::llround(shot.x * 100000.0));
+		mix((int64_t)std::llround(shot.y * 100000.0));
+		mix((int64_t)std::llround(shot.direction.x * 100000.0));
+		mix((int64_t)std::llround(shot.direction.y * 100000.0));
+		mix((int64_t)std::llround(shot.distance_left * 100000.0));
 	}
 	if (pending_area_bursts > 0) {
 		for (const Unit &u : units) {

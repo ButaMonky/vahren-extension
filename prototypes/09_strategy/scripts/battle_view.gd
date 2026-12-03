@@ -47,7 +47,8 @@ var sprite_ms := 0.0                            # 測定用：描く物を集め
 var _grid_layer: GridLayer
 var _hp_layer: HpLayer
 var _homing_layer: HomingLayer
-var _piercing_layer: PiercingLayer
+var _piercing_layer: StraightBoltLayer
+var _ricochet_layer: StraightBoltLayer
 var _heal_layer: HealLayer
 var _area_burst_layer: AreaBurstLayer
 var _zone_layer: ZoneLayer
@@ -271,13 +272,15 @@ class HomingLayer extends Node2D:
 				draw_circle(point, 3.0, Color("#b9fff2"), true, -1, true)
 
 
-# 貫通弾の向きを読み、地図上で進行方向の分かる短い弾を描く。
-class PiercingLayer extends Node2D:
+# 方向を持つ弾の位置を読み、地図上で進行方向が分かる短い弾を描く。
+class StraightBoltLayer extends Node2D:
 	var view
+	var method: StringName
+	var colors: PackedColorArray
 	var bolts := PackedFloat32Array()
 
 	func refresh() -> void:
-		var next: PackedFloat32Array = view.sim.native.get_piercing_shots()
+		var next: PackedFloat32Array = view.sim.native.call(method)
 		if not next.is_empty() or not bolts.is_empty():
 			bolts = next
 			queue_redraw()
@@ -292,9 +295,9 @@ class PiercingLayer extends Node2D:
 				continue
 			var foot: Vector2 = view.world(x - bolts[i + 2] * 0.55, y - bolts[i + 3] * 0.55, height)
 			var tail := foot - Vector2(0, 9)
-			draw_line(tail, tip, Color(0.86, 0.48, 0.19, 0.42), 7.0, true)
-			draw_line(tail, tip, Color("#ffe6ae"), 2.5, true)
-			draw_circle(tip, 2.5, Color("#fff2cd"), true, -1, true)
+			draw_line(tail, tip, colors[0], 7.0, true)
+			draw_line(tail, tip, colors[1], 2.5, true)
+			draw_circle(tip, 2.5, colors[2], true, -1, true)
 
 
 # 回復した味方を短く光らせ、増えた体力だけを表示する。
@@ -442,6 +445,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		ch.queue_free()
 	_homing_layer = null
 	_piercing_layer = null
+	_ricochet_layer = null
 	_heal_layer = null
 	_area_burst_layer = null
 	_sprites = null
@@ -517,11 +521,10 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		_homing_layer.view = self
 		_homing_layer.z_index = 3
 		add_child(_homing_layer)
-	if sim.native.has_method("get_piercing_shots") and sim.types.any(func(type: Dictionary) -> bool: return type.has("piercing_shot")):
-		_piercing_layer = PiercingLayer.new()
-		_piercing_layer.view = self
-		_piercing_layer.z_index = 3
-		add_child(_piercing_layer)
+	_piercing_layer = _add_straight_bolts("piercing_shot", &"get_piercing_shots",
+		[Color(0.86, 0.48, 0.19, 0.42), Color("#ffe6ae"), Color("#fff2cd")])
+	_ricochet_layer = _add_straight_bolts("ricochet_shot", &"get_ricochet_shots",
+		[Color(0.39, 0.82, 0.64, 0.42), Color("#a0efd3"), Color("#dbffeb")])
 	if sim.native.has_method("get_heal_events") and sim.types.any(func(type: Dictionary) -> bool: return type.has("ally_heal")):
 		_heal_layer = HealLayer.new()
 		_heal_layer.view = self
@@ -532,6 +535,19 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		_area_burst_layer.view = self
 		_area_burst_layer.z_index = 3
 		add_child(_area_burst_layer)
+
+
+# 出撃部隊が使う弾の描画だけを追加する。
+func _add_straight_bolts(kind: String, method: StringName, colors: PackedColorArray) -> StraightBoltLayer:
+	if not sim.native.has_method(method) or not sim.types.any(func(type: Dictionary) -> bool: return type.has(kind)):
+		return null
+	var layer := StraightBoltLayer.new()
+	layer.view = self
+	layer.method = method
+	layer.colors = colors
+	layer.z_index = 3
+	add_child(layer)
+	return layer
 
 
 # 深度の絵を作る。背景と同じ大きさの、画面に出ない絵に一度だけ描く
@@ -1547,6 +1563,8 @@ func advance(delta: float) -> void:
 		_homing_layer.refresh()
 	if _piercing_layer != null:
 		_piercing_layer.refresh()
+	if _ricochet_layer != null:
+		_ricochet_layer.refresh()
 	if _heal_layer != null:
 		_heal_layer.advance(delta)
 	if _area_burst_layer != null:
