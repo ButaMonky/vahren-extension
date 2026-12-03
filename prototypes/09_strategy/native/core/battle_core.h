@@ -205,6 +205,7 @@ struct UnitType {
 	float hp = 1, atk = 1, def = 0, reach = 0.3f, cooldown = 1, speed = 1, radius = 0.5f;
 	bool ranged = false;
 	bool projectile_muzzle = false;
+	bool record_projectile_launch = false;
 	bool fly = false;
 	int mt = 0;                           // 動き方の番号（0 = 歩き、1 = 飛行、2 以降 = 追加した動き方）
 	std::vector<float> resist;            // 耐性の番号ごとの強さ（1 = 効かない、負 = 弱点）
