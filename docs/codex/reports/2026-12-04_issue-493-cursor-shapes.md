@@ -16,7 +16,7 @@
 - prototypes/09_strategy/tests/editor_cursor_shapes.gd（新規）
 
 ## 試験（Linux）
-- editor_cursor_shapes 16/0（新規。乗せたカーソルと押したときの操作の一致、行の名前の上で離す、止めたマウスでの拡大を含む）
+- editor_cursor_shapes 20/0（新規。欄の外（右・下・左）で離す、欄の中へ戻る、乗せたカーソルと押したときの操作の一致、行の名前の上で離す、止めたマウスでの拡大を含む）
 - editor_gimmick_timeline_modes 13/0、editor_gimmick_ensemble_preview 5/0、editor_gimmick_seek_state 25/0
 
 ## 残り（#493 は開いたまま）

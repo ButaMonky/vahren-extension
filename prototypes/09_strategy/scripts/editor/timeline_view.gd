@@ -339,12 +339,13 @@ func update_cursor(p: Vector2) -> String:
 func _hit(p: Vector2) -> Dictionary:
 	if _is_ensemble():
 		return {"kind": "seek" if p.x >= LABEL_W else ""}
-	var r := _row_at(p.y)
-	if r == -1:
+	if p.y < RULER_H:
 		return {"kind": "seek" if p.x >= LABEL_W else ""}
-	if r < 0:
+	var rows := _rows()
+	var r := int((p.y - RULER_H) / ROW_H) + scroll_row
+	if r >= rows.size():
 		return {"kind": ""}
-	var row: Array = _rows()[r]
+	var row: Array = rows[r]
 	var track_index: int = row[0]
 	var property: String = row[1]
 	if p.x < LABEL_W:
@@ -374,10 +375,12 @@ func _release(p := Vector2(-1, -1)) -> void:
 	_drag = ""
 	_drag_changed = false
 	# 離した場所で判定し直す（行の名前や空白の上で離したら、移動のカーソルを残さない）。
-	if p.x >= 0.0:
+	# 欄の外（左右上下どこでも）で離したら、ふつうの矢印にして説明も消す。
+	if Rect2(Vector2.ZERO, size).has_point(p):
 		update_cursor(p)
 	else:
 		mouse_default_cursor_shape = Control.CURSOR_ARROW
+		tooltip_text = ""
 
 
 func _press(p: Vector2) -> void:

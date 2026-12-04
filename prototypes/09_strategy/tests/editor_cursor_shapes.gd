@@ -57,6 +57,13 @@ func _initialize() -> void:
 	timeline._press(inside)
 	timeline._release(Vector2(timeline.LABEL_W * 0.5, y))
 	check("行の名前の上で離すと、移動のカーソルを残さない", timeline.mouse_default_cursor_shape == Control.CURSOR_ARROW)
+	for away: Vector2 in [Vector2(timeline.size.x + 30, y), Vector2(timeline.t_to_x(1.0), timeline.size.y + 30), Vector2(-20, y)]:
+		timeline._press(inside)
+		timeline._release(away)
+		check("欄の外 %s で離すとふつうの矢印で説明も消える" % away, timeline.mouse_default_cursor_shape == Control.CURSOR_ARROW
+			and timeline.tooltip_text.is_empty())
+	timeline.update_cursor(inside)
+	check("欄の中へ戻ると、乗せた所のカーソルに戻る", timeline.mouse_default_cursor_shape == Control.CURSOR_MOVE)
 	# 押したときの動作が、乗せたときのカーソルとそろう。
 	for point: Vector2 in [inside, end_edge, outside]:
 		var kind: String = timeline.update_cursor(point)
