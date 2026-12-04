@@ -1141,7 +1141,7 @@ func _open_test_battle_setup() -> void:
 		_message("先に「%s」に答えてください。答えると試験戦闘の編成を開きます" % waiting.title)
 		waiting.grab_focus()
 		if not waiting.visibility_changed.is_connected(_open_test_battle_setup):
-			waiting.visibility_changed.connect(_open_test_battle_setup, CONNECT_ONE_SHOT)
+			waiting.visibility_changed.connect(_open_test_battle_setup, CONNECT_DEFERRED | CONNECT_ONE_SHOT)
 		return
 	var dialog := preload("test_battle_setup.gd").new()
 	dialog.name = "TestBattleSetup"

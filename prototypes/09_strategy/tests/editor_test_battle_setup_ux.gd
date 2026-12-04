@@ -36,11 +36,16 @@ func _run() -> void:
 	_check(editor.deploy_caption({"name": "北の門", "role": "attack", "team": 0, "dir": "north"}) == "北の門（攻め側・北から・青）",
 		"作者が付けた名前は名前と役割を出す")
 	# 復元の確認が出ている間は、編成の窓を重ねて出さない。
-	var waiting := AcceptDialog.new()
-	waiting.title = "復元できる作業があります"
-	editor.add_child(waiting)
-	editor.autosave.recovery = waiting
-	waiting.popup_centered()
+	# 起動時の復元の確認がすでに出ていればそれを使い、なければ同じ形の窓を出す（排他の窓を2つ重ねない）。
+	var made := false
+	var waiting = editor.autosave.recovery
+	if not (is_instance_valid(waiting) and waiting.visible):
+		waiting = AcceptDialog.new()
+		waiting.title = "復元できる作業があります"
+		editor.add_child(waiting)
+		editor.autosave.recovery = waiting
+		waiting.popup_centered()
+		made = true
 	await process_frame
 	editor._open_test_battle_setup()
 	await process_frame
@@ -56,8 +61,9 @@ func _run() -> void:
 			headings.append(label.text)
 		_check(headings.has("隊長の兵種") and headings.has("兵の兵種") and not headings.has("隊長"), "見出しは「隊長の兵種」「兵の兵種」")
 		dialog.queue_free()
-	editor.autosave.recovery = null
-	waiting.queue_free()
+	if made:
+		editor.autosave.recovery = null
+		waiting.queue_free()
 	DirAccess.remove_absolute(FIXTURE)
 	editor.queue_free()
 	await process_frame
