@@ -95,7 +95,11 @@ func _author_hit_lua() -> void:
 	trial.pressed.emit()
 	_check(status.text.contains("付けません"), "ダメージが足りない下見は状態なし")
 	damage.value = 12
-	trial.pressed.emit()
+	if DisplayServer.get_name() == "headless":
+		trial.pressed.emit()
+	else:
+		_click_lua_trial(dialog, trial)
+		await process_frame
 	_check(status.text.contains(EFFECT) and not skill.has("on_hit_lua"), "試すだけでは作品を変更しない")
 	var window_rect := Rect2(Vector2(dialog.position), Vector2(dialog.size))
 	_check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(window_rect)
@@ -243,6 +247,22 @@ func _resume_hit_lua() -> void:
 	var state: PackedInt32Array = battle.sim.native.get_unit_effects(target)
 	_check(damage >= 12.0 and state.size() == 3 and state[0] == battle.sim.effect_ids.find(EFFECT) and state[1] == 1,
 		"移動後も確定した命中でだけLuaの状態が一重付き、固定の毒は付かない")
+
+# 埋め込んだダイアログにも、表示されているボタンの位置で入力を送る。
+func _click_lua_trial(dialog: Window, button: Button) -> void:
+	var point := Vector2(dialog.position) + dialog.get_final_transform() * button.get_global_rect().get_center()
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	root.push_input(motion, true)
+	for down in [true, false]:
+		var input := InputEventMouseButton.new()
+		input.position = point
+		input.global_position = point
+		input.button_index = MOUSE_BUTTON_LEFT
+		input.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+		input.pressed = down
+		root.push_input(input, true)
 
 func _finish_hit_lua() -> void:
 	print("命中Luaを制作し通常出撃　成功 %d、失敗 %d" % [_passed, _failed])
