@@ -265,6 +265,7 @@
     {
      "id": "w_field_sortie",
      "kind": "battle",
+     "objective": "番衆の守備隊を退け、西の葦原を確保する。",
      "base": "west_reed",
      "text": "葦の渡りを確保する。開始拠点の主力2隊で出撃しよう。",
      "win": "w_field_won",
@@ -586,6 +587,7 @@
     {
      "id": "w_siege_sortie",
      "kind": "battle",
+     "objective": "西の桟橋から灯台城に入り、城を確保する。",
      "base": "tide_keep",
      "text": "水門台から灯台城へ出撃する。桟橋を渡り、城門を壊して中庭へ進む。",
      "win": "w_siege_won",
@@ -688,6 +690,7 @@
     {
      "id": "e_field_sortie",
      "kind": "battle",
+     "objective": "番衆の守備隊を退け、東の原を確保する。",
      "base": "east_flat",
      "text": "火打ち原を確保する。開始拠点の主力2隊で出撃しよう。",
      "win": "e_field_won",
@@ -1009,6 +1012,7 @@
     {
      "id": "e_siege_sortie",
      "kind": "battle",
+     "objective": "東の桟橋から灯台城に入り、城を確保する。",
      "base": "tide_keep",
      "text": "山明かり台から灯台城へ出撃する。桟橋を渡り、城門を壊して中庭へ進む。",
      "win": "e_siege_won",

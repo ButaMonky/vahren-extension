@@ -5,6 +5,7 @@ const Cuts := preload("cutscene_sample.gd")
 const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択肢", "branch": "Lua条件",
 	"lua_effect": "Lua変更", "battle": "戦闘", "end": "結末"}
 const LUA_SOURCE_LIMIT := 65536
+const BATTLE_OBJECTIVE_LENGTH := 64
 const EVALUATE := r"""
 local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect = ...
 local env = {
@@ -126,6 +127,9 @@ static func validate(document: Variant) -> String:
 			"battle":
 				if not node.get("base") is String or node.base.is_empty():
 					return "戦闘の拠点を指定してください。"
+				var objective: Variant = node.get("objective", "")
+				if not objective is String or objective.length() > BATTLE_OBJECTIVE_LENGTH or "\n" in objective or "\r" in objective:
+					return "場面「%s」の目標は1行、%d文字以内で入力してください。" % [node.id, BATTLE_OBJECTIVE_LENGTH]
 				links = [node.get("win"), node.get("lose")]
 				if node.has("retreat"):
 					links.append(node.retreat)

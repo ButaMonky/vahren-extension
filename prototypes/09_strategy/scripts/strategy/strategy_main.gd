@@ -42,6 +42,8 @@ var game_over_shown := false
 
 # 画面の部品
 var top_label := Label.new()
+var _top_background := ColorRect.new()
+var _chapter_objective := Label.new()
 var log_label := Label.new()
 var base_title := Label.new()
 var base_info := Label.new()
@@ -116,15 +118,23 @@ func _build_ui() -> void:
 	overlay.size = Vector2(MAP_W, 1080)
 	add_child(overlay)
 	# 上の帯
-	var top_bg := ColorRect.new()
-	top_bg.color = Color(0, 0, 0, 0.55)
-	top_bg.size = Vector2(MAP_W, 70)
-	top_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(top_bg)
+	_top_background.color = Color(0, 0, 0, 0.55)
+	_top_background.size = Vector2(MAP_W, 70)
+	_top_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_top_background)
 	_outline(top_label, 22)
 	top_label.position = Vector2(14, 6)
 	top_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(top_label)
+	_chapter_objective.name = &"ChapterObjective"
+	_outline(_chapter_objective, 19)
+	_chapter_objective.add_theme_color_override("font_color", Color("#ffdf9b"))
+	_chapter_objective.position = Vector2(14, 65)
+	_chapter_objective.size.x = MAP_W - 28
+	_chapter_objective.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_chapter_objective.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_chapter_objective.hide()
+	add_child(_chapter_objective)
 	# 下の記録
 	var log_bg := ColorRect.new()
 	log_bg.color = Color(0, 0, 0, 0.5)
@@ -311,6 +321,7 @@ func _update_map_picture(source: String) -> void:
 
 
 func _refresh() -> void:
+	_refresh_chapter_objective()
 	_base_compare.refresh(core, _add_person_formation)
 	if core == null:
 		top_label.text = ""
@@ -334,6 +345,23 @@ func _refresh() -> void:
 	var lines: Array = core.log_lines.slice(maxi(0, core.log_lines.size() - 8))
 	log_label.text = "\n".join(lines)
 	_refresh_panel()
+
+
+# 出撃を待つ場面から作者の目標を引く。保存には元からある場面IDを使う。
+func _refresh_chapter_objective() -> void:
+	var objective := ""
+	if core != null and core.story.get("waiting", false) and not core.story.has("battle_won"):
+		for event: Dictionary in core.scenario.get("events", []):
+			if event.id != core.story.get("event"):
+				continue
+			for node: Dictionary in event.nodes:
+				if node.id == core.story.get("node") and node.kind == "battle":
+					objective = String(node.get("objective", "")).strip_edges()
+					break
+			break
+	_chapter_objective.visible = not objective.is_empty()
+	_chapter_objective.text = "目標　" + objective if _chapter_objective.visible else ""
+	_top_background.size.y = 100 if _chapter_objective.visible else 70
 
 
 func _refresh_panel() -> void:
@@ -1130,6 +1158,7 @@ func _record_story_battle(target: String, won: bool, withdrew := false, timed_ou
 			core.story["battle_timed_out"] = true
 		else:
 			core.story.erase("battle_timed_out")
+		_refresh_chapter_objective()
 
 
 func _open_game_over() -> void:
