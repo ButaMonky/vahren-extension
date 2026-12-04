@@ -472,11 +472,12 @@ class MuzzleLayer extends Node2D:
 		if _tick == tick:
 			return
 		_tick = tick
+		var profiles := SkillParticles.cast_profiles(view.sim, &"get_projectile_launch_cast_profiles", not raw.is_empty())
 		for i in range(0, raw.size(), STRIDE):
 			var source := int(raw[i])
 			if source < 0 or source >= view.sim.n:
 				continue
-			var type: Dictionary = view.sim.types[view.sim.utype[source]]
+			var type: Dictionary = view.sim.types[SkillParticles.cast_type(profiles, i / STRIDE, view.sim.utype[source])]
 			var muzzle: Variant = type.get("projectile_muzzle")
 			if not muzzle is Dictionary:
 				continue
@@ -487,7 +488,7 @@ class MuzzleLayer extends Node2D:
 				continue
 			var tile := Vector2(raw[i + 2], raw[i + 3])
 			var heading := Vector2(raw[i + 4], raw[i + 5])
-			_pending.append({"source": source, "kind": int(raw[i + 1]), "direction": heading,
+			_pending.append({"source": source, "kind": int(raw[i + 1]), "direction": heading, "muzzle": muzzle,
 				"ground_point": view.project_foot(tile, source), "expires": tick + FLASH_TICKS})
 		if not flashes.is_empty() or not _pending.is_empty():
 			queue_redraw()
@@ -504,7 +505,7 @@ class MuzzleLayer extends Node2D:
 			if flash.expires <= view.sim.tick:
 				continue
 			var source: int = flash.source
-			var muzzle: Dictionary = view.sim.types[view.sim.utype[source]].projectile_muzzle
+			var muzzle: Dictionary = flash.muzzle
 			var offset: Variant = view._rig_view.muzzle_offset(view.sim, source, flash.direction, muzzle)
 			flash.facing = RigBattleView.pose_facing(flash.direction)
 			flash.found_bone = offset is Vector2

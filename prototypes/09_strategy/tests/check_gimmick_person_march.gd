@@ -59,6 +59,8 @@ func _run() -> void:
 	_deadline()
 	_scripted_skill()
 	_scripted_area_skill()
+	_explicit_profile()
+	_scripted_other_skill()
 	if DisplayServer.get_name() != "headless":
 		await _author()
 	print("戦闘台本の部隊移動　成功 %d、失敗 %d" % [passed, failed])
@@ -221,7 +223,114 @@ func _scripted_area_skill() -> void:
 	_check(unavailable.native.get_projectile_volleys().is_empty(), "追尾専用の技で区域を指定しても別の人材へ照準を変えない")
 
 
-func _skill_fixture(order: Dictionary, condition := "", cooldown := 0.02, target_pos := Vector2(5.5, 10.5), chosen_skill := {}, loaded_map := {}) -> Sim:
+# 発技した技と、戦闘を続ける本人の兵種は別々に扱う。
+func _explicit_profile() -> void:
+	var sim := _profile_battle()
+	var restored := _profile_battle()
+	if not sim.has_method("get_event_cast_profiles"):
+		_check(false, "指定技ごとの発動と命中を追えるライブラリ")
+		return
+	sim.queue_person_skill(0, 2, 2)
+	sim.step()
+	var volleys: PackedInt32Array = sim.get_projectile_volleys()
+	_check(volleys.size() == 6 and volleys[1] == 2 and sim.get_unit_info()[1] == 0,
+		"術者の兵種を保ち、別の技で指定人材へ溜めを開始")
+	_check(restored.restore_checkpoint(sim.capture_checkpoint()), "指定した技の溜めから再開")
+	while sim.get_tick() < 12:
+		sim.step()
+		restored.step()
+	_check(not sim.get_homing_shots().is_empty() and sim.checksum() == restored.checksum(),
+		"指定した技が飛び、溜めから再開しても一致")
+	var flying := _profile_battle()
+	_check(flying.restore_checkpoint(sim.capture_checkpoint()), "指定した技の飛翔から再開")
+	var target_hit := false
+	for tick in range(12, 38):
+		sim.step()
+		flying.step()
+		var hits: PackedFloat32Array = flying.get_events()
+		var profiles: PackedInt32Array = flying.get_event_cast_profiles()
+		for row in range(profiles.size()):
+			var i := row * 5
+			target_hit = target_hit or (profiles[row] == 2 and int(hits[i]) == 0 and int(hits[i + 1]) == 0 and int(hits[i + 2]) == 2)
+	_check(target_hit and sim.checksum() == flying.checksum() and flying.get_unit_info()[1] == 0,
+		"実際の術者と指定技は、飛翔から再開した命中にも残る")
+
+
+func _profile_battle() -> Object:
+	var battle: Object = ClassDB.instantiate("BattleNative")
+	var grid := PackedInt32Array()
+	var walk := PackedByteArray()
+	grid.resize(144)
+	walk.resize(144)
+	walk.fill(1)
+	var cost := grid.duplicate()
+	cost.fill(10)
+	battle.set_map(12, 12, grid, walk, cost, grid)
+	battle.set_rules({"tick_rate": 30, "damage_random": 0.0})
+	var quiet := {"hp": 100, "radius": 0.25, "atk": 1, "speed": 0.0, "range": 0.05, "cooldown": 0.01}
+	battle.add_unit_type(quiet)
+	battle.add_unit_type(quiet)
+	battle.add_unit_type(quiet.merged({"ranged": true, "atk": 21, "range": 8.0,
+		"homing_shot": {"speed": 15.0, "distance": 10.0},
+		"projectile_volley": {"windup": 0.2, "shot_count": 1, "shot_interval": 0.1, "recovery": 0.5}}, true))
+	battle.begin(125)
+	battle.add_squad(0, 0, Vector2(2.5, 2.5), Vector2.RIGHT)
+	battle.add_squad(1, 1, Vector2(4.5, 2.5), Vector2.LEFT)
+	battle.add_squad(1, 1, Vector2(2.5, 7.5), Vector2.UP)
+	battle.finish_setup()
+	return battle
+
+
+# 通常の発動条件が偽でも、台本から選んだ別の技は自分の条件で動く。
+func _scripted_other_skill() -> void:
+	var order := {"type": "person_skill", "at": 0.2, "person": PERSON, "target": "captain", "skill": "salt_wave"}
+	var shot := {"name": "塩のしるし", "kind": "homing_shot", "reach": 9.0, "speed": 12.0, "distance": 10.0,
+		"cast_lua": "return has_target() and target_hp() == target_max_hp()",
+		"on_hit_lua": 'apply_status("script_mark")',
+		"impact_followup": {"skill": "shore_mark", "delay": 0.1},
+		"projectile_volley": {"shot_count": 1, "windup": 0.2, "shot_interval": 0.1, "recovery": 0.5}}
+	var skills := {"salt_wave": shot, "shore_mark": {"name": "岸辺の印", "kind": "ground_field",
+		"reach": 9.0, "radius": 0.5, "duration": 1.0, "interval": 0.2}}
+	var sim := _skill_fixture(order, "return false", 0.02, Vector2(5.5, 10.5), {}, {}, skills)
+	var restored := _skill_fixture(order, "return false", 0.02, Vector2(5.5, 10.5), {}, {}, skills)
+	_check(sim.prepare_checkpoint() and restored.prepare_checkpoint(), "作品で指定した技の途中保存を準備")
+	_advance(sim, 14)
+	var source: int = sim.squad_members[sim.stage_squad_ids[0]][0]
+	var target: int = sim.squad_members[sim.stage_squad_ids[2]][0]
+	var equipment: int = sim.utype[source]
+	_check(not sim.native.get_homing_shots().is_empty() and sim.types[equipment].get("cast_lua") == "return false",
+		"台本の技は装備技の発動条件や兵種を上書きしない")
+	_check(restored.restore_checkpoint(sim.capture_checkpoint()), "台本で選んだ技を飛翔中から再開")
+	_advance(sim, 40)
+	var log = preload("res://scripts/battle_hit_log.gd").new()
+	root.add_child(log)
+	log.start(restored, {"squads": [], "_battle_transform_skills": skills}, null)
+	while restored.tick < 40 and restored.winner == -1:
+		restored.step()
+		log.record(restored)
+	_check(log._history.any(func(row: PackedStringArray) -> bool: return row[1] == "塩のしるし [salt_wave]"),
+		"戦闘ログに登録した技の名前とIDを表示")
+	log.free()
+	var status: PackedInt32Array = restored.native.get_unit_effects(target)
+	_check(not status.is_empty() and status[0] == restored.effect_ids.find("script_mark") and
+		restored.utype[source] == equipment and restored.checksum() == sim.checksum(),
+		"指定した技自身の命中Luaが再開後に働く")
+	var lingering: PackedInt32Array = restored.native.get_ground_field_cast_profiles()
+	var profile: int = restored._scripted_skill_types.get([equipment, "salt_wave"], -1)
+	_check(profile >= 0 and lingering == PackedInt32Array([profile]),
+		"命中から派生した設置にも指定技の型を引き継ぐ")
+	var field_save := _skill_fixture(order, "return false", 0.02, Vector2(5.5, 10.5), {}, {}, skills)
+	_check(field_save.prepare_checkpoint() and field_save.restore_checkpoint(restored.capture_checkpoint())
+		and field_save.checksum() == restored.checksum()
+		and field_save.native.get_ground_field_cast_profiles() == lingering,
+		"派生の設置技を保存しても発生元の技を保つ")
+	var bad := _skill_fixture(order.merged({"skill": "missing"}, true), "return false", 0.02,
+		Vector2(5.5, 10.5), {}, {}, skills)
+	_advance(bad, 14)
+	_check(bad.native.get_homing_shots().is_empty(), "存在しない技の指定を装備技で埋めない")
+
+
+func _skill_fixture(order: Dictionary, condition := "", cooldown := 0.02, target_pos := Vector2(5.5, 10.5), chosen_skill := {}, loaded_map := {}, script_catalog := {}) -> Sim:
 	var map := Map.new()
 	var blank := Map.blank_dict(40, 30)
 	blank.areas = {"crossing": [[5, 5], [5, 5]], "aim": [[5, 8], [5, 8]]}
@@ -233,7 +342,7 @@ func _skill_fixture(order: Dictionary, condition := "", cooldown := 0.02, target
 		skill = chosen_skill.duplicate(true)
 	if not condition.is_empty():
 		skill.cast_lua = condition
-	var stage := {"_owners": [PERSON, "decoy", "captain", "lookout"], "squads": [
+	var stage := {"_battle_transform_skills": script_catalog, "_owners": [PERSON, "decoy", "captain", "lookout"], "squads": [
 		{"team": 0, "leader": "test_bow", "leader_skill": skill, "x": 4.5, "y": 5.5, "facing": [1, 0], "hold": true, "troops": []},
 		{"team": 1, "leader": "test_wall", "x": 7.5, "y": 5.5, "facing": [-1, 0], "hold": true, "troops": []},
 		{"team": 1, "leader": "test_wall", "x": target_pos.x, "y": target_pos.y, "facing": [-1, 0], "hold": true, "troops": []},
@@ -407,17 +516,24 @@ func _author() -> void:
 			area_choice.select(i)
 			area_choice.item_selected.emit(i)
 			break
+	var selected_skill := tool._props.find_child("GimmickTrack_skill", true, false) as LineEdit
+	if selected_skill == null:
+		_check(false, "区域への命令で技IDを入力する欄がある")
+		editor.queue_free()
+		return
+	selected_skill.text = "salt_wave"
+	selected_skill.text_submitted.emit("salt_wave")
 	var area_time := tool._props.find_children("*", "SpinBox", true, false)[0] as SpinBox
 	area_time.value = 0.2
 	var area_track: Dictionary = tool.tracks()[3]
-	_check(area_track.person == PERSON and area_track.area == "aim" and is_equal_approx(area_track.at, 0.2),
+	_check(area_track.person == PERSON and area_track.area == "aim" and area_track.skill == "salt_wave" and is_equal_approx(area_track.at, 0.2),
 		"2画面で発技する人材と区域・時刻を設定")
 	await process_frame
-	scroller = area_choice.get_parent()
+	scroller = selected_skill.get_parent()
 	while scroller != null and not scroller is ScrollContainer:
 		scroller = scroller.get_parent()
 	if scroller is ScrollContainer:
-		(scroller as ScrollContainer).ensure_control_visible(area_choice)
+		(scroller as ScrollContainer).ensure_control_visible(selected_skill)
 	await process_frame
 	await RenderingServer.frame_post_draw
 	var area_shot := OS.get_environment("VAHREN_AREA_SKILL_CAPTURE")
@@ -455,7 +571,7 @@ func _author() -> void:
 		_check(reloaded_area == area_track, "保存した区域の発技を読み直す")
 		var field := {"name": "区域の印", "kind": "ground_field", "reach": 9.0, "radius": 0.5,
 			"duration": 0.6, "interval": 0.2}
-		var aimed := _skill_fixture(reloaded_area, "", 0.02, Vector2(5.5, 10.5), field, decoded)
+		var aimed := _skill_fixture(reloaded_area, "return false", 0.02, Vector2(5.5, 10.5), {}, decoded, {"salt_wave": field})
 		_advance(aimed, 6)
 		var fields: PackedFloat32Array = aimed.native.get_ground_fields()
 		_check(fields.size() >= 7 and Vector2(fields[1], fields[2]).is_equal_approx(Vector2(20.5, 16.5)),

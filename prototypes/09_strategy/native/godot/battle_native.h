@@ -115,8 +115,8 @@ public:
 	void set_auto_team(int team, bool on);
 
 	// 状態を読む（毎刻みの後に GDScript がまとめて受け取る）
-	void queue_person_skill_at(int caster, Vector2 point) { battle.queue_person_skill_at(caster, {point.x, point.y}); }
-	void queue_person_skill(int caster, int target) { battle.queue_person_skill(caster, target); }
+	void queue_person_skill_at(int caster, Vector2 point, int profile) { battle.queue_person_skill_at(caster, {point.x, point.y}, profile); }
+	void queue_person_skill(int caster, int target, int profile) { battle.queue_person_skill(caster, target, profile); }
 	int get_deadline_ticks() const { return battle.deadline_ticks(); }
 	void change_deadline(int seconds) { battle.change_deadline(seconds); }
 	int get_tick() const { return battle.tick; }
@@ -170,6 +170,16 @@ public:
 	PackedInt32Array get_squad_state() const;      // 部隊ごとに [生きているか, 隊長, 命令, 陣営] の4つずつ
 	PackedVector2Array get_squad_goals() const;
 	PackedInt32Array get_squad_members(int squad) const;
+	PackedInt32Array get_event_cast_profiles() const;
+	PackedInt32Array get_projectile_launch_cast_profiles() const;
+	PackedInt32Array get_projectile_volley_cast_profiles() const;
+	PackedInt32Array get_ground_field_cast_profiles() const;
+	PackedInt32Array get_instant_beam_cast_profiles() const;
+	PackedInt32Array get_area_burst_cast_profiles() const;
+	PackedInt32Array get_area_burst_pulse_cast_profiles() const;
+	PackedInt32Array get_fixed_strike_cast_profiles() const;
+	PackedInt32Array get_summon_cast_profiles() const;
+	PackedInt32Array get_summon_source_cast_profiles() const;
 	PackedFloat32Array get_events() const;         // 出来事ごとに [種類, a, b, flags, value] の5つずつ
 	PackedFloat32Array get_profile() const;        // 測定用：グリッド・部隊・ユニット・押し合いの合計（ms）
 	PackedVector2Array find_path(Vector2i start, Vector2i goal, bool fly);

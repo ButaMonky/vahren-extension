@@ -204,6 +204,8 @@ func _queue_person_orders(data: Dictionary, start: int, earliest: int) -> void:
 				continue
 		elif track.get("type") not in ["person_march", "person_arrival", "person_skill_area"] or not _valid_person_order(track):
 			continue
+		if track.get("type") in ["person_skill", "person_skill_area"] and not track.get("skill", "") is String:
+			continue
 		var due := maxi(_first_order_tick, _tick_of(start, float(track.at)))
 		if due >= earliest:
 			var orders: Array = _person_orders.get_or_add(due, [])
@@ -220,7 +222,7 @@ func _step_person_orders(tick: int) -> void:
 			sim.change_deadline(int(track.seconds))
 			continue
 		if track.type == "person_skill":
-			sim.use_person_skill(track.person, track.target)
+			sim.use_person_skill(track.person, track.target, track.get("skill", ""))
 			continue
 		var area: Rect2i = map.areas.get(track.area, Rect2i())
 		if area.has_area():
@@ -228,7 +230,7 @@ func _step_person_orders(tick: int) -> void:
 			if track.type == "person_arrival":
 				sim.deploy_reserve(track.person, destination)
 			elif track.type == "person_skill_area":
-				sim.use_person_skill_at(track.person, destination)
+				sim.use_person_skill_at(track.person, destination, track.get("skill", ""))
 			else:
 				sim.march_person(track.person, destination)
 

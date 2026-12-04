@@ -2,6 +2,7 @@
 extends PanelContainer
 
 const CombatSkill := preload("res://scripts/combat_skill.gd")
+const SkillParticles := preload("res://scripts/battle_skill_particles.gd")
 const Sim := preload("res://scripts/battle_sim.gd")
 enum NativeEvent { HIT = 0, HAZARD = 3, EFFECT = 4, HEAL = 5 }
 const LIMIT := 160
@@ -13,6 +14,9 @@ var _known_units := 0
 var _names := {}
 var _skills := {}
 var _followups := {}
+var _profile_skills := {}
+var _profile_followups := {}
+var _summon_profiles := PackedInt32Array()
 var _table := Tree.new()
 var _filter := LineEdit.new()
 var _dirty := false
@@ -75,6 +79,7 @@ func _ready() -> void:
 func start(sim: RefCounted, stage: Dictionary, core: RefCounted) -> void:
 	_last_tick = sim.tick
 	_known_units = sim.n
+	_summon_profiles = SkillParticles.cast_profiles(sim, &"get_summon_source_cast_profiles", sim._read_summon_sources)
 	show()
 	if _battle_id == sim.get_instance_id():
 		_refresh()
@@ -84,6 +89,8 @@ func start(sim: RefCounted, stage: Dictionary, core: RefCounted) -> void:
 	_names.clear()
 	_skills.clear()
 	_followups.clear()
+	_profile_skills.clear()
+	_profile_followups.clear()
 	_next = 0
 	var owners: Array = stage.get("_owners", [])
 	for slot in mini(stage.squads.size(), sim.stage_squad_ids.size()):
@@ -102,37 +109,44 @@ func start(sim: RefCounted, stage: Dictionary, core: RefCounted) -> void:
 			var skill_id: String = person.get("battle_skill", "")
 			var saved_skills: Dictionary = core.scenario.get("battle_skills", {}) if core != null else {}
 			_skills[unit] = "%s [%s]" % [skill.name, skill_id] if saved_skills.get(skill_id) == skill else String(skill.name)
-			var follow: Variant = deployed.get("leader_impact_followup")
-			if follow is Dictionary and follow.get("field") is Dictionary and follow.field.get("name") is String:
-				_followups[Vector2i(unit, 0)] = follow.field.name
-			if follow is Dictionary:
-				var range_end: Dictionary = follow.get("range_end", {}).get("field", {})
-				if range_end.get("name") is String:
-					_followups[Vector2i(unit, 1)] = range_end.name
-				var flight: Dictionary = follow.get("flight", {}).get("field", {})
-				if flight.get("name") is String:
-					_followups[Vector2i(unit, 2)] = flight.name
-				var child: Dictionary = follow.get("child", {}).get("projectile", {})
-				if child.get("name") is String:
-					_followups[Vector2i(unit, 3)] = child.name
-				var options: Array = follow.get("child", {}).get("projectiles", [])
-				for child_index in options.size():
-					if options[child_index].get("name") is String:
-						_followups[Vector2i(unit, 4 + child_index)] = options[child_index].name
-		var definition: Dictionary = sim.types[sim.utype[unit]]
-		var flight_names: Array = definition.get("homing_mixed_flight_names", [])
-		for child_index in flight_names.size():
-			_followups[Vector2i(unit, _child_key(child_index))] = flight_names[child_index]
-		var groups: Dictionary = definition.get("field_options", {})
-		for channel in CombatSkill.FIELD_OPTION_BRANCHES.size():
-			var group: Dictionary = groups.get(CombatSkill.FIELD_OPTION_BRANCHES[channel], {})
-			var choices: Array = group.get("names", [])
-			for slot_index in choices.size():
-				_followups[Vector2i(unit, _field_option_key(channel, slot_index))] = choices[slot_index]
-		var terminal: Dictionary = definition.get("homing_terminal_child_names", {})
-		for child_slot: int in terminal:
-			_followups[Vector2i(unit, _child_key(child_slot))] = terminal[child_slot]
+		_followups[unit] = _followup_names(sim.types[sim.utype[unit]], deployed.get("leader_impact_followup", {}))
+	var skills: Dictionary = stage.get("_battle_transform_skills", {})
+	for key: Array in sim._scripted_skill_types:
+		var profile: int = sim._scripted_skill_types[key]
+		if _profile_skills.has(profile) or not skills.has(key[1]):
+			continue
+		var skill: Dictionary = skills[key[1]]
+		_profile_skills[profile] = "%s [%s]" % [skill.name, key[1]]
+		var follow := CombatSkill.resolve_impact_followup(skill, skills, sim.effect_defs)
+		_profile_followups[profile] = _followup_names(sim.types[profile], follow)
 	_refresh()
+
+
+func _followup_names(definition: Dictionary, follow: Dictionary) -> Dictionary:
+	var names := {}
+	var first: Array = [follow.get("field", {}), follow.get("range_end", {}).get("field", {}),
+		follow.get("flight", {}).get("field", {}), follow.get("child", {}).get("projectile", {})]
+	first.append_array(follow.get("child", {}).get("projectiles", []))
+	for i in first.size():
+		if first[i].get("name") is String:
+			names[i] = first[i].name
+	var flight_names: Array = definition.get("homing_mixed_flight_names", [])
+	for i in flight_names.size():
+		names[_child_key(i)] = flight_names[i]
+	var groups: Dictionary = definition.get("field_options", {})
+	for channel in CombatSkill.FIELD_OPTION_BRANCHES.size():
+		var choices: Array = groups.get(CombatSkill.FIELD_OPTION_BRANCHES[channel], {}).get("names", [])
+		for i in choices.size():
+			names[_field_option_key(channel, i)] = choices[i]
+	var terminal: Dictionary = definition.get("homing_terminal_child_names", {})
+	for slot: int in terminal:
+		names[_child_key(slot)] = terminal[slot]
+	return names
+
+
+func _summoning_skill(caster: int, child: int) -> String:
+	var profile := SkillParticles.cast_type(_summon_profiles, child, -1)
+	return _profile_skills.get(profile, _skills.get(caster, "召喚"))
 
 
 func editing_filter() -> bool:
@@ -158,13 +172,16 @@ func record(sim: RefCounted) -> void:
 	if sim.tick == _last_tick:
 		return
 	_last_tick = sim.tick
+	if sim.n != _known_units and sim._read_summon_sources:
+		_summon_profiles = SkillParticles.cast_profiles(sim, &"get_summon_source_cast_profiles", true)
 	for unit in range(_known_units, sim.n):
 		var caster: int = sim.summon_sources[unit]
 		if caster >= 0:
-			_append(sim.tick, "召喚・" + String(_skills.get(caster, "召喚")), _unit_name(sim, caster), _unit_name(sim, unit), "")
+			_append(sim.tick, "召喚・" + _summoning_skill(caster, unit), _unit_name(sim, caster), _unit_name(sim, unit), "")
 	_known_units = sim.n
 	# get_events は読み取り専用。既存の表示や命中Luaの購読・消費方法を変更しない。
 	var events: PackedFloat32Array = sim.native.get_events()
+	var profiles := SkillParticles.cast_profiles(sim, &"get_event_cast_profiles", not events.is_empty())
 	for k in range(0, events.size(), 5):
 		var kind := int(events[k])
 		if kind not in [NativeEvent.HIT, NativeEvent.HAZARD, NativeEvent.EFFECT, NativeEvent.HEAL]:
@@ -178,29 +195,33 @@ func record(sim: RefCounted) -> void:
 		match kind:
 			NativeEvent.HIT, NativeEvent.HEAL:
 				actor = _unit_name(sim, source)
-				effect = _skills.get(source, "回復" if kind == NativeEvent.HEAL else "通常攻撃")
+				var profile := SkillParticles.cast_type(profiles, k / 5, -1)
+				var root_skill: String = _profile_skills.get(profile, _skills.get(source, "回復" if kind == NativeEvent.HEAL else "通常攻撃"))
+				var followups: Dictionary = _profile_followups.get(profile, _followups.get(source, {}))
+				effect = root_skill
 				if flags & Sim.HIT_HOMING_CHILD:
 					var slot := Sim.homing_child_slot(flags)
-					effect += " → " + String(_followups.get(Vector2i(source, _child_key(slot)), "子弾"))
+					effect += " → " + String(followups.get(_child_key(slot), "子弾"))
 					if flags & Sim.HIT_SECONDARY:
 						effect += "（爆風）"
 				elif flags & Sim.HIT_IMPACT_FIELD:
 					var channel := 2 if (flags & Sim.HIT_FLIGHT_FIELD) != 0 else int((flags & Sim.HIT_RANGE_END_FIELD) != 0)
 					var slot := Sim.homing_child_slot(flags)
-					var key := Vector2i(source, _field_option_key(channel, slot) if slot >= 0 else channel)
-					effect += " → " + String(_followups.get(key, "派生設置"))
+					var key := _field_option_key(channel, slot) if slot >= 0 else channel
+					effect += " → " + String(followups.get(key, "派生設置"))
 				elif flags & Sim.HIT_SECONDARY:
 					effect += "（爆風）"
 				var nested := Sim.homing_chain_slot(flags)
 				if nested >= 0:
-					var metadata: Array = sim.types[sim.utype[source]].get("homing_chain_metadata", [])
+					var effective: int = profile if profile >= 0 else sim.utype[source]
+					var metadata: Array = sim.types[effective].get("homing_chain_metadata", [])
 					if nested < metadata.size():
-						effect = String(_skills.get(source, "技")) + " → " + String(metadata[nested].name)
+						effect = root_skill + " → " + String(metadata[nested].name)
 						if flags & Sim.HIT_SECONDARY:
 							effect += "（爆風）"
 				var caster: int = sim.summon_sources[source]
 				if caster >= 0:
-					actor += "（召喚元 %s・%s）" % [_unit_name(sim, caster), _skills.get(caster, "召喚")]
+					actor += "（召喚元 %s・%s）" % [_unit_name(sim, caster), _summoning_skill(caster, source)]
 				if kind == NativeEvent.HIT:
 					value = -value
 			NativeEvent.HAZARD:

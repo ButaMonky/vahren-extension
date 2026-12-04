@@ -8,6 +8,9 @@ enum Mode { BEAM, PROJECTILE, GROUND, SUMMON, STRIKE, AREA }
 
 const SETTINGS := ["beam_particles", "projectile_particles", "ground_particles", "summon_particles", "fixed_strike_particles",
 	"area_burst_particles"]
+const START_PROFILES := [&"get_instant_beam_cast_profiles", &"get_projectile_launch_cast_profiles",
+	&"get_ground_field_cast_profiles", &"get_summon_cast_profiles", &"get_fixed_strike_cast_profiles",
+	&"get_area_burst_pulse_cast_profiles"]
 const LAUNCH_STRIDE := 6
 const GROUND_STRIDE := 7
 const CAST_STRIDE := 4
@@ -127,14 +130,26 @@ func has_chain_presets() -> bool:
 	return not _chain_fields.is_empty()
 
 
+# 指定技が登場する戦闘だけ、通知と同じ行順の技番号を取得する。
+static func cast_profiles(sim, getter: StringName, needed: bool) -> PackedInt32Array:
+	if needed and not sim._scripted_skill_types.is_empty() and sim.native.has_method(getter):
+		return sim.native.call(getter)
+	return PackedInt32Array()
+
+
+static func cast_type(profiles: PackedInt32Array, row: int, equipped: int) -> int:
+	return profiles[row] if row < profiles.size() and profiles[row] >= 0 else equipped
+
+
 # 光線は同じ刻みで照合し、ほかの攻撃技は開始と独立して命中を受け取る。
 func on_step(starts: PackedFloat32Array, channels := PackedByteArray(), slots := PackedInt32Array(), chain_slots := PackedInt32Array()) -> void:
 	var tick: int = _view.sim.tick
 	if tick == _last_tick:
 		return
 	_last_tick = tick
+	var profiles := cast_profiles(_view.sim, START_PROFILES[_mode], not starts.is_empty())
 	if _mode == Mode.SUMMON:
-		_read_summons(starts)
+		_read_summons(starts, profiles)
 		return
 	var separate_hit := _mode != Mode.BEAM and _has_hit
 	if starts.is_empty() and not separate_hit:
@@ -152,7 +167,7 @@ func on_step(starts: PackedFloat32Array, channels := PackedByteArray(), slots :=
 		var source := int(starts[index])
 		if source < 0 or source >= _view.sim.n:
 			continue
-		var type: int = _view.sim.utype[source]
+		var type := cast_type(profiles, index / stride, _view.sim.utype[source])
 		var channel := channels[index / GROUND_STRIDE] if ground and not channels.is_empty() else 0
 		var slot := slots[index / GROUND_STRIDE] if ground and not slots.is_empty() else -1
 		var chain_slot := chain_slots[index / GROUND_STRIDE] if ground and not chain_slots.is_empty() else -1
@@ -167,9 +182,10 @@ func on_step(starts: PackedFloat32Array, channels := PackedByteArray(), slots :=
 			var anchor: Vector2 = _project_launch.call(origin, source) if projectile else _project_launch.call(origin)
 			_play(_start_phase, shots[_start_phase], source, -1, anchor)
 		if _mode == Mode.BEAM and shots.has("hit"):
-			hit_sources[source] = shots.hit
+			hit_sources[Vector2i(source, type)] = shots.hit
 	if not hit_sources.is_empty() or separate_hit:
 		var events: PackedFloat32Array = _view.sim.native.get_events()
+		var hit_profiles := cast_profiles(_view.sim, &"get_event_cast_profiles", not events.is_empty())
 		for index in range(0, events.size(), EVENT_STRIDE):
 			if int(events[index]) != HIT_EVENT:
 				continue
@@ -181,14 +197,14 @@ func on_step(starts: PackedFloat32Array, channels := PackedByteArray(), slots :=
 			var target := int(events[index + 2])
 			if source < 0 or source >= _view.sim.n or target < 0 or target >= _view.sim.n:
 				continue
-			var type: int = _view.sim.utype[source]
+			var type := cast_type(hit_profiles, index / EVENT_STRIDE, _view.sim.utype[source])
 			var field_hit := (flags & IMPACT_FIELD_HIT) != 0
 			if field_hit and not ground:
 				continue
 			var definition: Dictionary = _view.sim.types[type]
 			if ground and (definition.has("impact_field") or definition.has("range_end_field") or definition.has("flight_field") or definition.has("field_options") or definition.has("homing_chain_metadata")) and not field_hit:
 				continue
-			var shot: Dictionary = hit_sources.get(source, {})
+			var shot: Dictionary = hit_sources.get(Vector2i(source, type), {})
 			if separate_hit:
 				var channel := 2 if (flags & FLIGHT_FIELD_HIT) != 0 else int((flags & RANGE_END_FIELD_HIT) != 0)
 				var slot := ((flags >> 8) & 15) - 1 if ground and field_hit else -1
@@ -215,7 +231,7 @@ func _bank(channel: int) -> Dictionary:
 
 
 # 詠唱は開始の刻みだけ、出現は同期済みの名簿に加わった番号の範囲だけを読む。
-func _read_summons(casts: PackedFloat32Array) -> void:
+func _read_summons(casts: PackedFloat32Array, profiles: PackedInt32Array) -> void:
 	if _summon_map_switches != _view.sim.map_switches:
 		_summon_map_switches = _view.sim.map_switches
 		plays.clear()
@@ -224,15 +240,16 @@ func _read_summons(casts: PackedFloat32Array) -> void:
 		if casts[index + 3] != 0.0:
 			continue
 		var source := int(casts[index])
-		var shot := _summon_shot(source, "cast")
+		var shot := _summon_shot(source, "cast", profiles, index / CAST_STRIDE)
 		if not shot.is_empty():
 			var tile := Vector2(casts[index + 1], casts[index + 2])
 			_play_summon("cast", shot, source, -1, tile)
 	var count: int = _view.sim.n
 	var sources: PackedInt32Array = _view.sim.summon_sources
+	var spawned := cast_profiles(_view.sim, &"get_summon_source_cast_profiles", count > _known_units)
 	for target in range(_known_units, mini(count, sources.size())):
 		var source: int = sources[target]
-		var shot := _summon_shot(source, "appear")
+		var shot := _summon_shot(source, "appear", spawned, target)
 		if not shot.is_empty():
 			_play_summon("appear", shot, source, target, _view.sim.pos[target])
 	_known_units = count
@@ -267,10 +284,10 @@ func restore_summons_after_map_switch(previous) -> void:
 
 
 # 新しく加わった兵自身の設定ではなく、召喚者が選んだ粒子を読む。
-func _summon_shot(source: int, phase: String) -> Dictionary:
+func _summon_shot(source: int, phase: String, profiles: PackedInt32Array, row: int) -> Dictionary:
 	if source < 0 or source >= _view.sim.n:
 		return {}
-	var type: int = _view.sim.utype[source]
+	var type := cast_type(profiles, row, _view.sim.utype[source])
 	return _shots.get(type, {}).get(phase, {})
 
 
