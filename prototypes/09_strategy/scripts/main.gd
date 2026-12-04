@@ -9,6 +9,7 @@ extends Node2D
 
 const DataLoader := preload("res://scripts/data_loader.gd")
 const ActiveBattle := preload("res://scripts/strategy/active_battle_save.gd")
+const TerrainLua := preload("res://scripts/terrain_lua.gd")
 const BattleView := preload("res://scripts/battle_view.gd")
 const TilesetRes := preload("res://scripts/tileset.gd")
 const Minimap := preload("res://scripts/minimap.gd")
@@ -166,9 +167,8 @@ func _ready() -> void:
 
 func _restart(p_seed: int) -> void:
 	seed_value = p_seed
-	sim = ActiveBattle.make_sim(data, seed_value)
 	var battle_input: Dictionary = Bridge.battle_request.get("stage", data.stage)
-	preload("terrain_lua.gd").battle_start(sim.map, battle_input, seed_value)
+	sim = ActiveBattle.make_sim(data, seed_value, battle_input)
 	if is_instance_valid(_save_status):
 		var t0 := Time.get_ticks_usec()
 		sim.prepare_checkpoint()
@@ -219,7 +219,7 @@ func _save_battle(suspend: bool) -> void:
 		return
 	var at: Vector2 = view.screen_to_map(camera.position)
 	if not Bridge.save_active_battle(sim, seed_value,
-			{"x": at.x, "y": at.y, "zoom": zoom_i, "speed": speed_i}):
+			{"x": at.x, "y": at.y, "zoom": zoom_i, "speed": speed_i}, data.get(TerrainLua.SAVED_EFFECTS, [])):
 		_save_status.text = Bridge.save_problem
 		return
 	_save_status.text = "戦闘をすばやく 0 に保存しました。"

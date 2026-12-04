@@ -4,11 +4,13 @@ extends RefCounted
 const Context := preload("terrain_lua_context.gd")
 const Library := preload("library.gd")
 const FIELD := "battle_start_lua"
+const SAVED_EFFECTS := "terrain_lua_effects"
+const MAX_EFFECTS_PER_TERRAIN := 16
 
 # 作者へ公開する関数は api に登録する。作者の戻り値やテーブルをゲームへ直接渡さない。
 const DRIVER := r"""
-local source, id, run, read, values, next_word, reset_rng, clock = ...
-local messages = {}
+local source, id, run, read, values, next_word, reset_rng, clock, effect_caps, effect_limit = ...
+local messages, effects = {}, {}
 local api = {terrain_id = id}
 function api.log(message)
     if type(message) ~= "string" and type(message) ~= "number" then
@@ -66,6 +68,19 @@ local function integer(n)
     end
     return n
 end
+local effect_count = 0
+function api.add_terrain_effect(effect_id, stacks)
+    effect_id = host_text(effect_id, 256)
+    stacks = stacks == nil and 1 or integer(stacks)
+    local cap = effect_caps[effect_id]
+    if cap == nil then error("登録済みの効果IDを指定してください: " .. effect_id, 2) end
+    if stacks < 1 or stacks > cap then error("効果「" .. effect_id .. "」の重数は1〜" .. cap .. "です", 2) end
+    if effects[effect_id] == nil then
+        if effect_count >= effect_limit then error("地形に登録できる効果数を超えました", 2) end
+        effect_count = effect_count + 1
+    end
+    effects[effect_id] = effects[effect_id] and (effects[effect_id] > stacks and effects[effect_id] or stacks) or stacks
+end
 api.math = {}
 function api.math.randomseed(n)
     reset_rng(n == nil and 0 or integer(n))
@@ -101,7 +116,7 @@ if chunk and run then
     debug.sethook()
     if not ok then problem = reason end
 end
-return {problem = problem or "", lines = table.concat(messages, "\n")}
+return {problem = problem or "", lines = table.concat(messages, "\n"), effects = problem == nil and effects or {}}
 """
 
 
@@ -109,7 +124,7 @@ static func start_context(world: String, game_seed: int, record: Dictionary, roo
 	return Context.new(world, game_seed, record, root)
 
 
-static func _evaluate(source: String, id: String, run: bool, ctx: Context = null) -> Dictionary:
+static func _evaluate(source: String, id: String, run: bool, ctx: Context = null, effect_caps := {}) -> Dictionary:
 	if source.strip_edges().is_empty(): return {"problem":"", "lines":""}
 	if source.to_utf8_buffer().size() > 65536:
 		return {"problem":"%s: Lua 本文の上限は64 KiBです" % id, "lines":""}
@@ -124,7 +139,8 @@ static func _evaluate(source: String, id: String, run: bool, ctx: Context = null
 		var bridge := (Engine.get_main_loop() as SceneTree).root.get_node_or_null("Bridge")
 		var strategy_seed := int(bridge.core.seed_value) if bridge != null and bridge.core != null else 0
 		ctx = start_context("", strategy_seed, {})
-	var result = vm.do_string(DRIVER,[source,id,run,ctx.read_text,ctx.value_access,ctx.rng.randi,ctx.reset_rng,ctx.input.time])
+	var result = vm.do_string(DRIVER,[source,id,run,ctx.read_text,ctx.value_access,ctx.rng.randi,ctx.reset_rng,ctx.input.time,
+		effect_caps, MAX_EFFECTS_PER_TERRAIN])
 	if result is Dictionary: return result
 	return {"problem":str(result.message) if result != null else "Lua の実行に失敗しました", "lines":""}
 
@@ -133,12 +149,12 @@ static func validate(source: String, id: String) -> String:
 	return _evaluate(source,id,false).problem
 
 
-static func battle_start(map, stage := {}, game_seed := 12345) -> void:
+static func battle_start(map, stage := {}, game_seed := 12345, catalog := {}) -> Array:
 	var scripts := {}
 	for id: String in map.terrain_defs:
 		var source: String = map.terrain_defs[id].get(FIELD,"")
 		if not source.strip_edges().is_empty(): scripts[id] = source
-	if scripts.is_empty(): return
+	if scripts.is_empty(): return []
 	var present := {}
 	for i in map.terrain.size():
 		if not map.void_cells.is_empty() and map.void_cells[i]: continue
@@ -149,12 +165,67 @@ static func battle_start(map, stage := {}, game_seed := 12345) -> void:
 		if present.size() == scripts.size(): break
 	var ids := present.keys()
 	ids.sort()
-	if ids.is_empty(): return
+	if ids.is_empty(): return []
 	var ctx := start_context(map.world, game_seed, stage, map.terrain_library_root)
+	var caps := {}
+	for effect_id: String in catalog: caps[effect_id] = int(catalog[effect_id].get("max_stacks", 1))
+	var added: Array = []
 	for id: String in ids:
-		var result := _evaluate(scripts[id],id,true,ctx)
+		var result := _evaluate(scripts[id],id,true,ctx,caps)
 		for line in String(result.lines).split("\n",false):
 			print("[地形Lua:%s] %s" % [id,line])
 		if not String(result.problem).is_empty():
 			push_warning("地形Lua「%s」: %s" % [map.terrain_defs[id].get("name",id),result.problem])
+			continue
+		var requested: Variant = result.get("effects", {})
+		if requested is Dictionary:
+			var effect_ids: Array = requested.keys()
+			effect_ids.sort()
+			for effect_id: String in effect_ids:
+				added.append([id, effect_id, int(requested[effect_id])])
 	ctx.finish_battle()
+	var problem := apply_effects(map, added, catalog)
+	if not problem.is_empty():
+		push_warning(problem)
+		return []
+	return added
+
+
+# 地形に登録できる値を先に全部検査する。保存の復元でもLuaを実行せず同じ処理を使う。
+static func apply_effects(map, added: Variant, catalog: Dictionary) -> String:
+	if not added is Array or added.size() > map.terrain_defs.size() * MAX_EFFECTS_PER_TERRAIN:
+		return "保存した地形Luaの効果の数が正しくありません。"
+	if added.is_empty(): return ""
+	var by_terrain := {}
+	for row: Variant in added:
+		if not row is Array or row.size() != 3 or not row[0] is String or not row[1] is String \
+				or not map.terrain_defs.has(row[0]) or not catalog.has(row[1]):
+			return "保存した地形Luaに知らない地形か効果があります。"
+		var count: Variant = row[2]
+		var max_stacks: int = catalog[row[1]].get("max_stacks", 1)
+		if not (count is int or count is float) or not is_finite(count) or count < 1 or count > max_stacks or count != floorf(count):
+			return "保存した地形Luaの重数が正しくありません。"
+		if not by_terrain.has(row[0]):
+			by_terrain[row[0]] = {}
+		var group: Dictionary = by_terrain[row[0]]
+		if group.size() >= MAX_EFFECTS_PER_TERRAIN or group.has(row[1]):
+			return "保存した地形Luaの効果が多すぎるか重複しています。"
+		group[row[1]] = int(count)
+
+	# 元の世界の定義に触れず、地図の写しだけを更新する。橋・移動・耐性の適用は既存の計算に渡す。
+	for id: String in by_terrain:
+		var definition: Dictionary = map.terrain_defs[id].duplicate()
+		var effects: Array = definition.effects.duplicate(true)
+		for effect_id: String in by_terrain[id]:
+			var stacks: int = by_terrain[id][effect_id]
+			var existing := effects.find_custom(func(row: Dictionary) -> bool: return row.id == effect_id)
+			if existing < 0:
+				effects.append({"id": effect_id, "stacks": stacks})
+			else:
+				effects[existing].stacks = maxi(effects[existing].stacks, stacks)
+		definition.effects = effects
+		map.terrain_defs[id] = definition
+		var overrides: Dictionary = map.terrain_overrides.get(id, {}).duplicate()
+		overrides.effects = effects.duplicate(true)
+		map.terrain_overrides[id] = overrides
+	return ""
