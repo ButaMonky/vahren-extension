@@ -7,6 +7,7 @@
 extends Control
 
 const Schema := preload("res://scripts/editor/gimmick_schema.gd")
+const RulerScale := preload("res://scripts/editor/timeline_ruler.gd")
 const ROW_H := 21
 const RULER_H := 24
 const LABEL_W := 170
@@ -158,12 +159,6 @@ func _marks_for(tr: Dictionary, property: String) -> Array:
 	return Schema.marks(tr)
 
 
-func _ruler_step() -> float:
-	for seconds in [FRAME_STEP, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 300.0]:
-		if px_per_sec * seconds >= 20.0:
-			return seconds
-	return 600.0
-
 
 func _draw() -> void:
 	var w := size.x
@@ -258,19 +253,18 @@ func _draw_ruler(w: float, h: float) -> void:
 	draw_line(Vector2(LABEL_W, 0), Vector2(LABEL_W, h), Color(1, 1, 1, 0.2))
 	# 目盛り
 	draw_rect(Rect2(LABEL_W, 0, w - LABEL_W, RULER_H), Color(0.15, 0.16, 0.20))
-	var step := _ruler_step()
-	var i := floori(scroll / step)
-	while t_to_x(i * step) < w:
-		var t := i * step
-		var x := t_to_x(t)
-		if x >= LABEL_W:
-			var big := i % 4 == 0
-			draw_line(Vector2(x, RULER_H - (10 if big else 5)), Vector2(x, RULER_H), Color(1, 1, 1, 0.6))
-			if big:
-				var caption := "%d秒" % roundi(t) if step >= 1.0 else "%.2f秒" % t
+	var frame_rate := 1.0 / FRAME_STEP
+	if tool != null and tool.editor != null:
+		frame_rate = float(tool.editor.data.get("rules", {}).get("tick_rate", frame_rate))
+	for mark in RulerScale.marks(scroll, x_to_t(w), px_per_sec, frame_rate):
+		var x := t_to_x(mark.at)
+		var caption: String = mark.text
+		var labeled := not caption.is_empty()
+		draw_line(Vector2(x, RULER_H - (10 if labeled else 5)), Vector2(x, RULER_H), Color(1, 1, 1, 0.6))
+		if labeled:
+			if x + 5 + font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x <= w:
 				draw_string(font, Vector2(x + 3, 14), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.8))
-				draw_line(Vector2(x, RULER_H), Vector2(x, h), Color(1, 1, 1, 0.05))
-		i += 1
+			draw_line(Vector2(x, RULER_H), Vector2(x, h), Color(1, 1, 1, 0.05))
 	var ruler_label := "トラック" if display_mode == "bands" else "トラック・項目"
 	if _is_ensemble():
 		ruler_label = "イベント"
