@@ -3384,7 +3384,7 @@ func _build_ui() -> void:
 	# 上の帯
 	var top := PanelContainer.new()
 	top.custom_minimum_size = Vector2(0, 44)
-	top.add_theme_stylebox_override("panel", _panel_style(Color(0.13, 0.14, 0.17, 0.96)))
+	top.add_theme_stylebox_override("panel", _panel_style(Color(0.13, 0.14, 0.17)))
 	layout.add_child(top)
 	var bar := HBoxContainer.new()
 	_top_bar = bar
@@ -3446,7 +3446,7 @@ func _build_ui() -> void:
 	# 下の帯
 	var bottom := PanelContainer.new()
 	bottom.custom_minimum_size.y = 60
-	bottom.add_theme_stylebox_override("panel", _panel_style(Color(0.10, 0.11, 0.13, 0.96)))
+	bottom.add_theme_stylebox_override("panel", _panel_style(Color(0.10, 0.11, 0.13)))
 	layout.add_child(bottom)
 	_status = Label.new()
 	bottom.add_child(_status)
@@ -3461,7 +3461,7 @@ func _build_ui() -> void:
 func _build_mode_layout(layout: VBoxContainer) -> void:
 	var tab_panel := PanelContainer.new()
 	var tab_background := StyleBoxFlat.new()
-	tab_background.bg_color = Color(0.13, 0.14, 0.17, 0.96)
+	tab_background.bg_color = Color(0.13, 0.14, 0.17)
 	tab_panel.add_theme_stylebox_override("panel", tab_background)
 	layout.add_child(tab_panel)
 	_mode_tabs = TabBar.new()
@@ -3476,7 +3476,7 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 		_mode_tabs.add_tab(definition.name)
 	_mode_tabs.tab_changed.connect(_on_mode_tab)
 	var quick_panel := PanelContainer.new()
-	var quick_style := _panel_style(Color(0.13, 0.14, 0.17, 0.96))
+	var quick_style := _panel_style(Color(0.13, 0.14, 0.17))
 	quick_style.content_margin_top = 0
 	quick_style.content_margin_bottom = 0
 	quick_panel.add_theme_stylebox_override("panel", quick_style)
@@ -3507,7 +3507,7 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 	layout.add_child(middle)
 	var left := PanelContainer.new()
 	left.custom_minimum_size.x = TOOL_STRIP_W
-	var side_style := _panel_style(Color(0.13, 0.14, 0.17, 0.94))
+	var side_style := _panel_style(Color(0.13, 0.14, 0.17))
 	var strip_style: StyleBoxFlat = side_style.duplicate()
 	strip_style.content_margin_left = 0
 	strip_style.content_margin_right = 0
@@ -3562,7 +3562,7 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 	_bottom_dock = PanelContainer.new()
 	_bottom_dock.name = "BottomDock"
 	_bottom_dock.custom_minimum_size.y = 300
-	_bottom_dock.add_theme_stylebox_override("panel", _panel_style(Color(0.11, 0.12, 0.14, 0.97)))
+	_bottom_dock.add_theme_stylebox_override("panel", _panel_style(Color(0.11, 0.12, 0.14)))
 	layout.add_child(_bottom_dock)
 	_section = SectionView.new()
 	_section.name = "SectionView"

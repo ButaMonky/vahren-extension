@@ -157,7 +157,8 @@ func activate(on: bool) -> void:
 		if not left_brush: brush_parent.move_child(editor._brush_number,2)
 	_terrain_quick.visible = terrain
 	_target_row.visible = terrain and is_surface_tool()
-	_tab_back.visible = on
+	# 地図のタブの帯は、どのモードでも不透明にする（後ろの地図が透けないように。#770）。
+	_tab_back.visible = true
 	# 区域・配置・ギミック・素材でも同じメニューの帯を出す（#755）。中身はそのモードで使える物に絞る。
 	menu_bar.visible = on or editor.mode in MAP_MENU_MODES
 	_left.visible = on
