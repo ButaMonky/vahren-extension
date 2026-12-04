@@ -94,18 +94,27 @@ const KINDS := {
 }
 const AUDIO_GROUPS := {"voice": "台詞", "music": "音楽", "sfx": "効果音"}
 const AUDIO_MIX_FIELDS := ["voice", "music", "sfx", "duck_music"]
+const FIGURE_OUTLINE_MAX := 24.0
+const EXPRESSION_MOTION_CHANNELS := ["expression_motion", "gaze_motion", "blink_motion", "mouth_open_motion"]
+const EXPRESSION_PROGRESS_CHANNELS := ["expression_progress", "gaze_progress", "blink_progress", "mouth_open_progress"]
 const CHANNELS := {
-	FRAME_CLIP: {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0},
+	FRAME_CLIP: {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0,
+		"figure_outline_size": 0.0, "figure_outline_color": "#101820ff"},
 	"background": {"x": 0.0, "y": 0.0, "scale": 1.0, "opacity": 1.0},
 	"portrait": {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0,
-		"clip": "idle", "expression": "", "mouth": "", "facing": "near", "silhouette": 0.0},
+		"clip": "idle", "expression": "", "mouth": "", "facing": "near", "silhouette": 0.0,
+		"expression_motion": "", "expression_progress": 0.0,
+		"gaze_motion": "", "gaze_progress": 0.0, "blink_motion": "", "blink_progress": 0.0,
+		"mouth_open_motion": "", "mouth_open_progress": 0.0,
+		"figure_outline_size": 0.0, "figure_outline_color": "#101820ff"},
 	"camera": {"x": 960.0, "y": 540.0, "zoom": 1.0},
 	CAMERA_SHAKE: {},
 	"caption": {"text": "", "speaker": "", "x": 960.0, "y": 930.0, "opacity": 1.0,
 		"line_width": 0.0, "color": "#ffffffff", "outline_color": "#000000ff", "outline_size": 7.0,
 		"reveal_speed": 0.0},
 	"audio": {"volume": 1.0, "pan": 0.0},
-	COMPOSITION: {"opacity": 1.0, "x": 960.0, "y": 540.0, "scale": 1.0, "rotation": 0.0},
+	COMPOSITION: {"opacity": 1.0, "x": 960.0, "y": 540.0, "scale": 1.0, "rotation": 0.0,
+		"figure_outline_size": 0.0, "figure_outline_color": "#101820ff"},
 	"effect": {"color": "#FFFFFF00", "opacity": 1.0},
 	REGION_GRAYSCALE: {"strength": 100.0},
 	REGION_DISTORTION: {"amount": 12.0, "wavelength": 80.0, "rate": 0.7, "angle": 0.0, "feather": 24.0},
@@ -614,8 +623,18 @@ static func _valid_particle_lifetime(emitter: Dictionary) -> bool:
 	return true
 
 
+# 従来の表情の上に、視線・まばたき・口の順でキーを重ねる。
+static func expression_axes(pose: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for i in range(1, EXPRESSION_MOTION_CHANNELS.size()):
+		var clip: String = pose.get(EXPRESSION_MOTION_CHANNELS[i], "")
+		if not clip.is_empty():
+			result.append({"clip": clip, "progress": pose.get(EXPRESSION_PROGRESS_CHANNELS[i], 0.0)})
+	return result
+
+
 static func is_color_channel(prop: String) -> bool:
-	return prop in ["color", "outline_color"]
+	return prop in ["color", "outline_color", "figure_outline_color"]
 
 
 static func is_discrete_channel(prop: String, value: Variant) -> bool:
@@ -625,6 +644,12 @@ static func is_discrete_channel(prop: String, value: Variant) -> bool:
 static func _value_matches(prop: String, value: Variant, example: Variant, kind: String) -> bool:
 	if MASK_CHANNELS.has(prop):
 		return _valid_mask_number(prop, value)
+	if prop in EXPRESSION_PROGRESS_CHANNELS:
+		return _num(value) and value >= 0.0 and value <= 100.0
+	if prop == "figure_outline_size":
+		return _num(value) and value >= 0.0 and value <= FIGURE_OUTLINE_MAX
+	if prop == "figure_outline_color":
+		return value is String and Color.html_is_valid(value)
 	if kind == COMPOSITION:
 		if prop == "opacity":
 			return _num(value) and value >= 0.0 and value <= 1.0
@@ -836,6 +861,8 @@ static func _track_pose(track: Dictionary, key_time: float) -> Dictionary:
 		pose["color"] = Color(pose.color)
 	if pose.get("outline_color") is String:
 		pose["outline_color"] = Color(pose.outline_color)
+	if pose.get("figure_outline_color") is String:
+		pose["figure_outline_color"] = Color(pose.figure_outline_color)
 	if kind == "caption":
 		pose.caption_characters = _caption_character_limit(track, key_time, caption_onset)
 	return pose
@@ -937,12 +964,19 @@ static func _sample_composition(track: Dictionary, at: float, key_time: float, p
 	if local_time >= 0.0 and local_time < length:
 		var frame := {"id": track.id, "shot": child, "time": local_time, "opacity": clampf(float(pose.opacity), 0.0, 1.0),
 			"mask": _sample_mask(track, key_time), "blend": track.get("blend", "normal"),
-			"placement": composition_placement(pose)}
+			"placement": composition_placement(pose), "outline": figure_outline(pose)}
 		if track.has("split_group"):
 			frame.playback_id = track.split_group
 		if independent:
 			frame.independent_clock = true
 		output.append(frame)
+
+
+# 色が透明な帯は、太さの設定が残っていても追加の描画面を使わない。
+static func figure_outline(pose: Dictionary) -> Dictionary:
+	var width := float(pose.get("figure_outline_size", 0.0))
+	var color: Color = pose.get("figure_outline_color", Color.TRANSPARENT)
+	return {"width": width, "color": color} if width > 0.0 and color.a > 0.0 else {}
 
 
 # 子の座標を、子の中心を回転・拡大の支点として親の舞台へ写す。

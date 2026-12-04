@@ -550,6 +550,42 @@ func _build_props() -> void:
 		_props.add_child(editor.make_note(String(tr.get("shot_name", "演出を選んでください。"))))
 		_props.add_child(editor._button("演出を読み込む…", _choose_cutscene_file.bind(tr)))
 		_add_cutscene_order(tr)
+		var pause := CheckBox.new()
+		pause.name = "BattleCutscenePause"
+		pause.text = "演出中は戦闘を止める"
+		pause.button_pressed = tr.get("pause_battle", false) == true
+		pause.tooltip_text = "演出とクリック送りだけが進み、戦闘と制限時間は演出が終わるまで止まります。"
+		pause.toggled.connect(func(enabled: bool):
+			_set_field(tr, "pause_battle", enabled)
+			_build_props())
+		_props.add_child(pause)
+		if pause.button_pressed:
+			var action := FoldableContainer.new()
+			action.title = "演出のあとに人材を変身させる"
+			action.folded = String(tr.get("awakening_person", "")).is_empty()
+			var fields := VBoxContainer.new()
+			action.add_child(fields)
+			_props.add_child(action)
+			for item in [
+				["awakening_person", "変身する人材のID"],
+				["awakening_unit", "変身先の兵種ID"],
+				["awakening_skill", "変身後の技ID（空欄で兵種の技）"],
+			]:
+				var field := LineEdit.new()
+				var key: String = item[0]
+				field.name = key
+				field.placeholder_text = item[1]
+				field.tooltip_text = item[1]
+				field.text = String(tr.get(key, ""))
+				var save := func():
+					var value := field.text.strip_edges()
+					if tr.get(key, "") != value:
+						_set_field(tr, key, value)
+				field.text_submitted.connect(func(_text: String): save.call())
+				field.focus_exited.connect(save)
+				fields.add_child(editor.make_label(item[1]))
+				fields.add_child(field)
+			fields.add_child(editor.make_note("作品の「人材」「兵種」「戦闘の技」で使うIDを指定します。人材と兵種を空欄にすると変身しません。"))
 
 
 # 重ねたい演出だけに順番を保存する。
@@ -671,16 +707,30 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 	var kind: String = f["kind"]
 	_props.add_child(editor.make_label(String(f["label"])))
 	match kind:
+		"text":
+			var field := LineEdit.new()
+			field.name = "GimmickTrack_" + k
+			field.text = String(tr.get(k, ""))
+			var save := func() -> void:
+				var value := field.text.strip_edges()
+				if tr.get(k, "") != value:
+					_set_field(tr, k, value)
+			field.text_submitted.connect(func(_text: String) -> void: save.call())
+			field.focus_exited.connect(save)
+			_props.add_child(field)
 		"number":
 			_props.add_child(_spin(float(tr.get(k, 0)), f["min"], f["max"], f["step"], func(v: float) -> void: _set_field(tr, k, v)))
 		"bool":
 			var cb := CheckBox.new()
+			cb.name = "GimmickTrack_" + k
 			cb.text = "はい"
 			cb.button_pressed = bool(tr.get(k, false))
 			cb.toggled.connect(func(on: bool) -> void: _set_field(tr, k, on))
 			_props.add_child(cb)
 		"choice":
 			var ob := OptionButton.new()
+			if tr.type in ["person_march", "person_arrival", "person_skill_area", "defeated_skill", "battle_finish"]:
+				ob.name = "GimmickTrack_" + k
 			var cs := Schema.choices(String(f["choices"]), editor)
 			var carried := k == "anim" and GimmickSprites.has_reference(tr)
 			var id := String(tr.get(k, ""))
@@ -979,6 +1029,14 @@ func draw_projected_preview(node: Node2D, surface) -> void:
 				continue
 		var col := Schema.color(String(tr["type"]))
 		var a := 0.9 if sel or (_preview and tr["type"] == "hazard") else 0.3
+		var aims_at_area: bool = tr.type != "defeated_skill" or String(tr.get("target", "")).is_empty()
+		if aims_at_area and tr["type"] in ["person_march", "person_arrival", "person_skill_area", "defeated_skill"] and sel:
+			var destination: Rect2i = editor.map.areas.get(tr.get("area", ""), Rect2i())
+			if destination.has_area():
+				editor.draw_ground_rect(node, destination, Color(col, a), Color(col, 0.15), surface)
+				if tr.type in ["person_skill_area", "defeated_skill"]:
+					var center := Vector2(destination.position) + Vector2(destination.size) * 0.5
+					editor.draw_ground_circle(node, center, 0.4, Color(col, a), Color(col, 0.3), surface)
 		for k in ["area", "rect"]:
 			if tr.has(k) and tr[k] is Array and tr[k].size() == 2 and tr[k][0] is Array:
 				var r: Array = tr[k]

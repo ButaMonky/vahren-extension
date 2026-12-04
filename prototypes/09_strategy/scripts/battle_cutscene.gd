@@ -9,6 +9,22 @@ const MIN_LAYER_ORDER := -1000
 const MAX_LAYER_ORDER := 1000
 
 
+# 会話の終了後に切り替える人材と形。未入力の草稿や停止なしの演出では何も変えない。
+static func awakening(track: Dictionary) -> Dictionary:
+	if track.get("type") != "cutscene" or track.get("pause_battle") != true:
+		return {}
+	var person: Variant = track.get("awakening_person")
+	var unit: Variant = track.get("awakening_unit")
+	var skill: Variant = track.get("awakening_skill", "")
+	if not person is String or person.is_empty() or not unit is String or unit.is_empty() or not skill is String:
+		return {}
+	return {"person": person, "unit": unit, "skill": skill}
+
+
+static func start_tick(track: Dictionary, base: int, rate: int) -> int:
+	return base + ceili(maxf(0.0, float(track.get("at", 0.0))) * rate - 0.000001)
+
+
 # 順番を省いた演出は、重なっても従来どおり一件だけ表示する。
 static func layer_order(track: Dictionary) -> Variant:
 	var value: Variant = track.get("cutscene_order")

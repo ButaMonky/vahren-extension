@@ -8,6 +8,7 @@ const Glow := preload("res://shaders/cutscene_region_glow.gdshader")
 const Ripple := preload("res://shaders/cutscene_region_ripple.gdshader")
 const Grayscale := preload("res://shaders/cutscene_region_grayscale.gdshader")
 const LayerMask := preload("res://shaders/cutscene_layer_mask.gdshader")
+const OutlineHorizontal := preload("res://shaders/cutscene_outline_horizontal.gdshader")
 const LayerBlend := preload("res://shaders/cutscene_layer_blend.gdshader")
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FRAME := Cuts.STAGE_SIZE
@@ -266,7 +267,8 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 				portraits.append(portrait)
 			pose.portraits = portraits
 		for portrait: Dictionary in pose.portraits:
-			count += int(_visible_portrait_surface(portrait))
+			if _visible_portrait_surface(portrait):
+				count += 1 + int(not Cuts.figure_outline(portrait.pose).is_empty())
 	for fragment: Dictionary in pose.get("compositions", []):
 		var mask: Dictionary = fragment.get("mask", {})
 		var visible_branch := draw_branch and (not preview or not _preview_hidden.has(fragment.id))
@@ -277,7 +279,7 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 				# 残像の音と、残像の中にある残像は重複させない。
 				var past := _sample_frame(ghost.shot, ghost.time, [], sounds, false, true, false, false)
 				children.append(_composition_frame(ghost, past))
-				count += past.count + 1
+				count += past.count + 1 + int(not ghost.get("outline", {}).is_empty())
 		var show_child := visible_branch and float(fragment.opacity) > 0.0 and _mask_available(mask)
 		var independent: bool = fragment.get("independent_clock", false)
 		var child_audio_clock := float(clock.e) if independent and not clock.is_empty() else audio_clock
@@ -295,14 +297,15 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 			false, allow_trails, child_clock, child_audio_clock)
 		if show_child:
 			children.append(_composition_frame(fragment, child))
-			count += child.count + 1
+			count += child.count + 1 + int(not fragment.get("outline", {}).is_empty())
 	return {"pose": pose, "children": children, "time": at, "count": count}
 
 
 # 残像には通常の帯と衝突しないキーを使う。
 func _composition_frame(fragment: Dictionary, child: Dictionary) -> Dictionary:
 	return {"id":fragment.get("trail_key", fragment.id), "shot":fragment.shot, "frame":child,
-		"mask":fragment.mask, "opacity":fragment.opacity, "placement":fragment.placement, "blend":fragment.blend}
+		"mask":fragment.mask, "opacity":fragment.opacity, "placement":fragment.placement, "blend":fragment.blend,
+		"outline":fragment.get("outline", {})}
 
 
 func _visible_portrait_surface(frame: Dictionary) -> bool:
@@ -586,10 +589,17 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 			dirty = _order_layer(layer, at) or dirty
 			at += 1
 			var surface: SubViewport = entry.surface
+			var stroke := Cuts.figure_outline(frame.pose)
+			var combined_opacity: bool = frame.blend != "normal" or not stroke.is_empty()
 			if surface != null:
-				var opacity := 1.0 if frame.blend == "normal" else clampf(float(frame.pose.opacity), 0.0, 1.0)
+				var filter := texture_filter if stroke.is_empty() else CanvasItem.TEXTURE_FILTER_NEAREST
+				if entry.painter.texture_filter != filter:
+					entry.painter.texture_filter = filter
+					surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+				var opacity := clampf(float(frame.pose.opacity), 0.0, 1.0) if combined_opacity else 1.0
 				opacity *= float(frame.get("trail_fade", 1.0))
-				var appearance_changed := _apply_output(layer, mask, opacity, frame.blend)
+				var appearance_changed := _apply_output(layer, mask, opacity, frame.blend, not stroke.is_empty())
+				layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if not stroke.is_empty() else CanvasItem.TEXTURE_FILTER_LINEAR
 				if _sync_portrait_surface(entry, frame, resolution, appearance_changed):
 					entry.painter.queue_redraw()
 					dirty = true
@@ -600,16 +610,20 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				local_time = frame.pose.get("clip_offset", frame.offset)
 			var drawing := frame
 			# 合成する立ち絵は部品を描き終えてから、全体の不透明度を一回だけ掛ける。
-			if frame.blend != "normal" or (surface != null and frame.has("trail_fade")):
+			if frame.blend != "normal" or (surface != null and (frame.has("trail_fade") or not stroke.is_empty())):
 				drawing = frame.duplicate()
 				drawing.erase("trail_fade")
-				if frame.blend != "normal":
+				if combined_opacity:
 					drawing.pose = frame.pose.duplicate()
 					drawing.pose.opacity = 1.0
 			var art_pose: Dictionary = drawing.pose
 			if art_pose.has("clip_offset"):
 				art_pose = art_pose.duplicate()
 				art_pose.erase("clip_offset")
+			if art_pose.has("figure_outline_size"):
+				art_pose = art_pose.duplicate()
+				art_pose.erase("figure_outline_size")
+				art_pose.erase("figure_outline_color")
 			var signature := [frame.source, art_pose, frame.get("portrait_frame"), frame.get("frame_clip"),
 				frame.get("frame_tag"), local_time,
 				_pose.camera, _pose.get(Cuts.CAMERA_SHAKE), drawing.get("trail_fade")]
@@ -620,6 +634,8 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				if surface != null:
 					surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 				dirty = true
+			if surface != null:
+				_sync_outline(layer, surface, resolution, stroke)
 	for id: Variant in _portrait_outputs.keys():
 		if not active.has(id):
 			_drop_portrait_output(id)
@@ -630,24 +646,26 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 # マスクも合成も、骨で動く部品を先に一枚へ描いてから掛ける。
 func _needs_portrait_surface(frame: Dictionary) -> bool:
 	return (not frame.get("mask", {}).is_empty() or frame.blend != "normal"
-		or (frame.has("trail_key") and frame.source.ends_with(".json")))
+		or (frame.has("trail_key") and frame.source.ends_with(".json")) or not Cuts.figure_outline(frame.pose).is_empty())
 
 
 # 枠や骨を使わない一枚絵は、回転後の外接矩形と線形補間の余白だけを描く。
 func _portrait_surface_rect(frame: Dictionary, resolution: Vector2i) -> Rect2i:
 	var full := Rect2i(Vector2i.ZERO, resolution)
 	var mask: Dictionary = frame.get("mask", {})
-	if frame.blend != "normal" or mask.is_empty() or frame.has("frame_clip") \
+	var stroke := Cuts.figure_outline(frame.pose)
+	if frame.blend != "normal" or (mask.is_empty() and stroke.is_empty()) or frame.has("frame_clip") \
 			or frame.has("trail_key") or frame.get("portrait_frame", {}).get("mode", "none") != "none" \
 			or String(frame.source).get_extension().nocasecmp_to("png") != 0 \
-			or not _portrait_pixels_align(resolution) or not _portrait_mask_edge_is_stable(mask, resolution):
+			or not _portrait_pixels_align(resolution) or (not mask.is_empty() and not _portrait_mask_edge_is_stable(mask, resolution)):
 		return full
 	var image := _texture(frame.source)
 	if image == null:
 		return full
 	var art := Rect2(-image.get_size() * Vector2(0.5, 1), image.get_size())
 	var projected := _portrait_surface_view(resolution) * _portrait_pose_transform(frame.pose, _camera_pose()) * art
-	var covered := projected.grow(2.0).intersection(Rect2(full))
+	var padding := 2.0 + ceilf(float(stroke.get("width", 0.0)) * maxf(resolution.x / FRAME.x, resolution.y / FRAME.y))
+	var covered := projected.grow(padding).intersection(Rect2(full))
 	if not covered.has_area():
 		return Rect2i(0, 0, 2, 2)
 	var start := Vector2i(covered.position.floor()).min(resolution - Vector2i(2, 2))
@@ -767,13 +785,13 @@ func _new_output(surface: SubViewport, container: Control) -> TextureRect:
 
 
 # 通常の帯は背後を読み取らずに描き、合成する帯だけ直前の色を取得する。
-func _apply_output(output: TextureRect, mask: Dictionary, opacity: float, mode: String) -> bool:
+func _apply_output(output: TextureRect, mask: Dictionary, opacity: float, mode: String, outlined := false) -> bool:
 	var tint := Color(opacity, opacity, opacity, opacity)
 	var changed := output.self_modulate != tint
 	if changed:
 		output.self_modulate = tint
-	var signature := [mask, mode]
-	if output.get_meta(&"appearance", [{}, "normal"]) == signature:
+	var signature := [mask, mode, outlined]
+	if output.get_meta(&"appearance", [{}, "normal", false]) == signature:
 		return changed
 	output.set_meta(&"appearance", signature)
 	var copy := output.get_node_or_null("BlendBackdrop") as BackBufferCopy
@@ -787,7 +805,7 @@ func _apply_output(output: TextureRect, mask: Dictionary, opacity: float, mode: 
 			copy.show_behind_parent = true
 			copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
 			output.add_child(copy)
-	if mask.is_empty() and mode == "normal":
+	if mask.is_empty() and mode == "normal" and not outlined:
 		output.material = _premultiplied
 		return true
 	var shader := LayerMask if mode == "normal" else LayerBlend
@@ -798,7 +816,8 @@ func _apply_output(output: TextureRect, mask: Dictionary, opacity: float, mode: 
 		output.material = material
 	if mode != "normal":
 		material.set_shader_parameter("blend_mode", Cuts.LAYER_BLENDS.keys().find(mode))
-		material.set_shader_parameter("mask_enabled", not mask.is_empty())
+	material.set_shader_parameter("mask_enabled", not mask.is_empty())
+	material.set_shader_parameter("outline_enabled", outlined)
 	if not mask.is_empty():
 		var kind := MASK_KINDS.find(mask.kind)
 		material.set_shader_parameter("mask_kind", kind)
@@ -809,6 +828,53 @@ func _apply_output(output: TextureRect, mask: Dictionary, opacity: float, mode: 
 	else:
 		material.set_shader_parameter("mask_image", null)
 	return true
+
+
+# 横方向に透過を広げ、表示時に縦方向へ広げる。元の絵は一枚へ合成済み。
+func _sync_outline(output: TextureRect, source: SubViewport, resolution: Vector2i, stroke: Dictionary) -> void:
+	var horizontal := output.get_node_or_null("OutlineHorizontal") as SubViewport
+	if stroke.is_empty():
+		if horizontal != null:
+			source.reparent(self)
+			_remove_output(horizontal)
+			output.remove_meta(&"outline")
+			output.remove_meta(&"outline_parameters")
+		return
+	output.set_meta(&"outline", stroke)
+	if horizontal == null:
+		horizontal = _new_surface(source.size)
+		horizontal.name = "OutlineHorizontal"
+		output.add_child(horizontal)
+		var plate := TextureRect.new()
+		plate.texture = source.get_texture()
+		plate.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		horizontal.add_child(plate)
+		var material := ShaderMaterial.new()
+		material.shader = OutlineHorizontal
+		plate.material = material
+		source.reparent(horizontal)
+		horizontal.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var plate := horizontal.get_child(0) as TextureRect
+	var radius: Vector2 = float(stroke.width) * Vector2(resolution) / FRAME
+	if horizontal.size != source.size:
+		horizontal.size = source.size
+		horizontal.render_target_update_mode = SubViewport.UPDATE_ONCE
+	plate.size = horizontal.size
+	var horizontal_material := plate.material as ShaderMaterial
+	if horizontal_material.get_shader_parameter("radius") != radius.x:
+		horizontal_material.set_shader_parameter("radius", radius.x)
+		horizontal.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if source.render_target_update_mode == SubViewport.UPDATE_ONCE:
+		horizontal.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var output_material := output.material as ShaderMaterial
+	var parameters := [stroke.color, radius.y, output.self_modulate.a, output_material.get_instance_id()]
+	if output.get_meta(&"outline_parameters", []) != parameters:
+		output.set_meta(&"outline_parameters", parameters)
+		output_material.set_shader_parameter("outline_alpha", horizontal.get_texture())
+		output_material.set_shader_parameter("outline_radius_y", radius.y)
+		output_material.set_shader_parameter("outline_color", stroke.color)
+		output_material.set_shader_parameter("outline_opacity", output.self_modulate.a)
 
 
 func _mask_available(mask: Dictionary) -> bool:
@@ -886,7 +952,8 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 		var surface: SubViewport = _compositions[id]
 		var output: TextureRect = _composition_outputs[id]
 		dirty = _order_layer(output, i) or dirty
-		dirty = _apply_output(output, item.mask, item.opacity, item.blend) or dirty
+		var stroke: Dictionary = item.get("outline", {})
+		dirty = _apply_output(output, item.mask, item.opacity, item.blend, not stroke.is_empty()) or dirty
 		output.set_meta(&"placement", item.placement)
 		dirty = _set_composition_layout(output, item.placement) or dirty
 		var resized_now := surface.size != resolution
@@ -900,6 +967,7 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 		if canvas._apply_frame(item.frame, resolution, force or rebound or source_changed or resized_now):
 			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 			dirty = true
+		_sync_outline(output, surface, resolution, stroke)
 	for id in retiring:
 		_drop_composition(id)
 	return dirty
@@ -952,14 +1020,18 @@ func _resize_composition_tree(resolution: Vector2i) -> void:
 		if entry.surface != null:
 			if _sync_portrait_surface(entry, entry.frame, resolution):
 				entry.painter.queue_redraw()
+			_sync_outline(entry.layer, entry.surface, resolution, Cuts.figure_outline(entry.frame.pose))
 	if _particle_layer != null:
 		_particle_resolution = resolution
 		for entry: Dictionary in _particle_outputs.values():
 			if entry.surface != null:
 				_resize_surface(entry.surface, _particle_output_resolution(resolution, entry.battle))
-	for surface: SubViewport in _compositions.values():
+	for id: Variant in _compositions:
+		var surface: SubViewport = _compositions[id]
+		var output: TextureRect = _composition_outputs[id]
 		_resize_surface(surface, resolution)
 		surface.get_child(0)._resize_composition_tree(resolution)
+		_sync_outline(output, surface, resolution, output.get_meta(&"outline", {}))
 
 
 func _on_resize() -> void:
@@ -1257,6 +1329,7 @@ func set_camera_overview(view: Variant) -> void:
 			_sync_portrait_surface(entry, entry.frame, entry.resolution)
 			entry.painter.queue_redraw()
 			entry.surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+			_sync_outline(entry.layer, entry.surface, entry.resolution, Cuts.figure_outline(entry.frame.pose))
 	if _glow_scene != null:
 		var painter = _glow_scene.get_child(0)
 		painter.set_camera_overview(view)
@@ -1788,6 +1861,10 @@ func mouth_options(source: String) -> Dictionary:
 	return _variant_options(source, "mouths", "基本／解除")
 
 
+func expression_motion_options(source: String) -> Dictionary:
+	return _variant_options(source, "clips", "指定なし")
+
+
 # 台本の選択欄と再生で同じ動きの文書を参照する。
 func _variant_options(source: String, field: String, default_label: String) -> Dictionary:
 	var options := {"": default_label}
@@ -1840,7 +1917,8 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 	var rig := _rig(frame.source)
 	if rig.is_empty():
 		return
-	var callback := Rig.sample(rig, p.clip, p.get("clip_offset", frame.offset), p.facing, null, p.expression, p.mouth)
+	var callback := Rig.sample(rig, p.clip, p.get("clip_offset", frame.offset), p.facing, null, p.expression, p.mouth, true,
+		{"clip": p.get("expression_motion", ""), "progress": p.get("expression_progress", 0.0)}, Cuts.expression_axes(p))
 	var rig_path := Rig.image_path(SOURCE_BASE, frame.source)
 	for part: Dictionary in callback.parts:
 		var image := _texture(Rig.image_path(rig_path, part.image))

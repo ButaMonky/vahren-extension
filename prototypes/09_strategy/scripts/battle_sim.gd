@@ -11,6 +11,7 @@ extends RefCounted
 const BattleMap := preload("res://scripts/battle_map.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
 const GimmickRunner := preload("res://scripts/gimmick_runner.gd")
+const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const EventRunner := preload("res://scripts/event_runner.gd")
 const Deploy := preload("res://scripts/deploy.gd")
 const Structures := preload("res://scripts/structures.gd")
@@ -24,6 +25,10 @@ const SkillCastLua := preload("res://scripts/skill_cast_lua.gd")
 const HIT_IMPACT_ONLY := 4
 const HIT_SECONDARY := 8
 const HIT_IMPACT_FIELD := 16
+const HIT_RANGE_END_FIELD := 32
+const HIT_FLIGHT_FIELD := 64
+const HIT_HOMING_CHILD := 128
+const HOMING_CHILD_SLOT_SHIFT := 8
 const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
 const CheckpointTrigger := preload("res://scripts/gimmick_trigger.gd")
 const CheckpointTerrainWorld := preload("res://scripts/terrain_world.gd")
@@ -116,6 +121,16 @@ var squad_team := PackedInt32Array()
 var squad_goal := PackedVector2Array()
 var squad_members: Array[PackedInt32Array] = []
 var _battle_person_slots := {}
+var _reserves := {}
+var _arrived_reserves := {}
+var _initial_squad_count := 0
+var awakening_types := {}
+var _scripted_skill_types := {} # [術者の現在の兵種番号, 作品の技ID] → 発技だけに使う型。
+var _automatic_awakening_map := -1
+var _automatic_awakening_seen := 0
+var _automatic_awakening_pending: Array[Dictionary] = []
+var _attack_team := 0
+var _scripted_winner := -1
 var stage_squad_ids := PackedInt32Array()  # 戦闘設定の並び → 実際の部隊番号。配置できなかった部隊は -1
 
 
@@ -236,7 +251,15 @@ func rate() -> int:
 
 # エンジンが使う制限時間と同じ刻みに換算する。
 func time_limit_ticks() -> int:
+	if native.has_method("get_deadline_ticks"):
+		return native.get_deadline_ticks()
 	return int(float(rules.get(BattleTime.RULE_FIELD, BattleTime.DEFAULT_SECONDS)) * float(rate()))
+
+
+# 台本の時刻に戦闘側の期限だけを変える。旧DLLではこのトラックを適用しない。
+func change_deadline(seconds: int) -> void:
+	if native.has_method("change_deadline"):
+		native.change_deadline(seconds)
 
 
 # 残り1刻みでも、画面上は戦闘が続いていると分かる秒数を出す。
@@ -327,6 +350,59 @@ func _setup_effects(catalog: Dictionary) -> void:
 				var field_status_index := effect_ids.find(field_status)
 				if field_status_index >= 0:
 					native.set_unit_type_impact_field_effect(ti, field_status_index)
+		if native.has_method(&"set_unit_type_range_end_field_effect"):
+			var field_status := String(t.get("range_end_field_effect", ""))
+			if not field_status.is_empty() and (field_status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(field_status)):
+				var field_status_index := effect_ids.find(field_status)
+				if field_status_index >= 0:
+					native.set_unit_type_range_end_field_effect(ti, field_status_index)
+		if native.has_method(&"set_unit_type_flight_field_effect"):
+			var field_status := String(t.get("flight_field_effect", ""))
+			if not field_status.is_empty() and (field_status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(field_status)):
+				var field_status_index := effect_ids.find(field_status)
+				if field_status_index >= 0:
+					native.set_unit_type_flight_field_effect(ti, field_status_index)
+		if native.has_method(&"set_unit_type_field_option_effect"):
+			var groups: Dictionary = t.get("field_options", {})
+			for channel in CombatSkill.FIELD_OPTION_BRANCHES.size():
+				var group: Dictionary = groups.get(CombatSkill.FIELD_OPTION_BRANCHES[channel], {})
+				var options: Array = group.get("effects", [])
+				for slot in options.size():
+					var status_id: String = options[slot]
+					if not status_id.is_empty() and (status_id in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(status_id)):
+						var effect_index := effect_ids.find(status_id)
+						if effect_index >= 0:
+							native.set_unit_type_field_option_effect(ti, channel, slot, effect_index)
+		if native.has_method(&"set_unit_type_homing_child_effect"):
+			var child_status := String(t.get("homing_child_effect", ""))
+			if not child_status.is_empty() and (child_status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(child_status)):
+				var child_status_index := effect_ids.find(child_status)
+				if child_status_index >= 0:
+					native.set_unit_type_homing_child_effect(ti, child_status_index)
+		if native.has_method(&"set_unit_type_homing_child_slot_effect"):
+			var options: Array = t.get("homing_child_option_effects", [])
+			for slot in options.size():
+				var effect: String = options[slot]
+				if not effect.is_empty() and (effect in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(effect)):
+					var effect_index := effect_ids.find(effect)
+					if effect_index >= 0:
+						native.set_unit_type_homing_child_slot_effect(ti, slot, effect_index)
+		if native.has_method(&"supports_terminal_homing_children"):
+			var terminal: Dictionary = t.get("homing_terminal_child_effects", {})
+			for slot: int in terminal:
+				var status_id: String = terminal[slot]
+				if not status_id.is_empty() and (status_id in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(status_id)):
+					var effect_index := effect_ids.find(status_id)
+					if effect_index >= 0:
+						native.set_unit_type_homing_child_slot_effect(ti, slot, effect_index)
+		if native.has_method(&"set_unit_type_chain_effect"):
+			var metadata: Array = t.get("homing_chain_metadata", [])
+			for chain_slot in metadata.size():
+				var effect: String = metadata[chain_slot].effect
+				if not effect.is_empty() and (effect in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(effect)):
+					var effect_index := effect_ids.find(effect)
+					if effect_index >= 0:
+						native.set_unit_type_chain_effect(ti, chain_slot, effect_index)
 		if t.get("resist") is Dictionary:
 			var arr := PackedFloat32Array()
 			arr.resize(resist_ids.size())
@@ -536,6 +612,14 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		type_index[id] = _add_motion_type(String(id), def, path, rig)
 	var catalog := EffectData.effects_v2(p_effects)
 	var leader_types := _leader_motion_types(stage["squads"], unit_defs, type_index, catalog)
+	stage_events = EventRunner.new()
+	stage_events.setup(self, stage.get("events", []))
+	var programs := p_gimmicks.duplicate()
+	for switched: Array in stage_events.gimmick_files.values():
+		programs.append_array(switched)
+	var skills: Dictionary = stage.get("_battle_transform_skills", {})
+	_register_awakenings(programs, skills, unit_defs, type_index, catalog)
+	_register_scripted_skills(programs, stage, leader_types, skills, unit_defs, type_index, catalog)
 	_setup_effects(catalog)
 	_setup_skill_cast_lua()
 	_setup_skill_hit_lua()
@@ -544,7 +628,9 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	structures = Structures.new()
 	structures.sim = self
 	# 地図の物の持ち主は「1 = 守り側」の約束。戦略で守り側が青（0）のときは入れ替える
-	structures.swap_teams = int(stage.get("_attack_team", 0)) == 1
+	_attack_team = int(stage.get("_attack_team", 0))
+	_scripted_winner = -1
+	structures.swap_teams = _attack_team == 1
 	structures.add_types(map, types, type_ids)
 	homing_splash_enabled = native.has_method("get_homing_impact_splashes") and types.any(
 		func(def: Dictionary) -> bool: return def.has("homing_shot") and def.has("impact_splash"))
@@ -553,27 +639,36 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_read_summon_sources = native.has_method("get_summon_sources") and types.any(func(def: Dictionary) -> bool: return def.has("summon_wave"))
 	# 部隊
 	native.begin(p_seed)
+	_enable_defeated_skills(programs)
 	stage_squad_ids.resize(stage["squads"].size())
 	stage_squad_ids.fill(-1)
 	_battle_person_slots.clear()
 	var owners: Array = stage.get("_owners", [])
+	_reserves.clear()
+	_arrived_reserves.clear()
+	var requested: Dictionary = GimmickRunner.reserve_requests(p_gimmicks, map.areas) if native.has_method("deploy_reserve") else {}
+	var counts := {}
+	if not requested.is_empty():
+		for i in stage.squads.size():
+			var id := _stage_person(owners, stage.squads[i], i)
+			counts[id] = int(counts.get(id, 0)) + 1
 	for squad_i in stage["squads"].size():
 		var s: Dictionary = stage["squads"][squad_i]
 		if not map.void_cells.is_empty() and map.nearest_land(Vector2i(int(s.x),int(s.y)),"fly").x<0: continue
-		var sid: int = native.add_squad(int(s["team"]), leader_types[squad_i],
-			Vector2(float(s["x"]), float(s["y"])), Vector2(float(s["facing"][0]), float(s["facing"][1])))
-		stage_squad_ids[squad_i] = sid
-		var person := String(owners[squad_i]) if squad_i < owners.size() else ""
-		if person.is_empty():
-			person = String(s.get("leader_person", ""))
-		if not person.is_empty():
-			if not _battle_person_slots.has(person):
-				_battle_person_slots[person] = []
-			_battle_person_slots[person].append(sid)
+		var person := _stage_person(owners, s, squad_i)
 		var troops := PackedInt32Array()
 		for tr in s["troops"]:
 			for i in int(tr["count"]):
 				troops.append(type_index[String(tr["type"])])
+		var facing_vector := Vector2(float(s.facing[0]), float(s.facing[1]))
+		if requested.has(person) and counts[person] == 1:
+			_reserves[person] = {"slot": squad_i, "team": int(s.team), "leader": leader_types[squad_i],
+				"troops": troops, "facing": facing_vector, "form": int(s.get("formation", "") == "line"),
+				"hold": bool(s.get("hold", false))}
+			continue
+		var sid: int = native.add_squad(int(s.team), leader_types[squad_i], Vector2(float(s.x), float(s.y)), facing_vector)
+		stage_squad_ids[squad_i] = sid
+		_record_person(person, sid)
 		if String(s.get("formation", "")) == "line":
 			native.set_squad_formation(sid, 1)
 		if bool(s.get("hold", false)):
@@ -581,11 +676,10 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		native.add_troops(sid, troops)
 	structures.add_units(map)
 	native.finish_setup()
+	_initial_squad_count = native.squad_count()
 	send_gates()
 	gimmicks = GimmickRunner.new()
 	gimmicks.setup(self, p_gimmicks)
-	stage_events = EventRunner.new()
-	stage_events.setup(self, stage.get("events", []))
 	# 配置開始時に全件を受け取る。途中に召喚された部隊は末尾へ足す。
 	_sync_unit_info(0, native.unit_count())
 	squad_members.clear()
@@ -596,6 +690,33 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_pull()
 	structures.link_units()
 	siege.setup(self, stage)
+
+
+func _stage_person(owners: Array, squad: Dictionary, slot: int) -> String:
+	var person := String(owners[slot]) if slot < owners.size() else ""
+	return person if not person.is_empty() else String(squad.get("leader_person", ""))
+
+
+func _record_person(person: String, squad: int) -> void:
+	if not person.is_empty():
+		var slots: Array = _battle_person_slots.get_or_add(person, [])
+		slots.append(squad)
+
+
+func deploy_reserve(person: String, destination: Vector2) -> void:
+	if not _reserves.has(person) or _arrived_reserves.has(person):
+		return
+	var row: Dictionary = _reserves[person]
+	var squad: int = native.deploy_reserve(row.team, row.leader, destination, row.facing, row.troops, row.form, row.hold)
+	if squad >= 0:
+		_arrived_reserves[person] = squad
+		stage_squad_ids[row.slot] = squad
+		_record_person(person, squad)
+		_pull()
+
+
+func pending_reserve(person: String) -> bool:
+	return _reserves.has(person) and not _arrived_reserves.has(person)
 
 
 func _effect_bit(name: String) -> int:
@@ -673,8 +794,275 @@ func battle_person_state(id: String) -> String:
 			continue
 		if alive[unit] != 0:
 			return "alive"
-		state = "defeated"
+		if hp[unit] > 0 and not squad_withdrawal(squad).is_empty():
+			state = "withdrawn"
+		else:
+			state = "defeated"
 	return state
+
+
+# 本人が倒れていても、元の出撃枠の生存兵には撤退を指示できる。
+func withdraw_person_squad(person: String) -> void:
+	var squads: Array = _battle_person_slots.get(person, [])
+	if squads.size() != 1:
+		return
+	if not native.has_method("withdraw_squad"):
+		push_warning("この戦闘ライブラリでは部隊を撤退させられません。")
+		return
+	var squad: int = squads[0]
+	if native.withdraw_squad(squad):
+		squad_alive[squad] = 0
+		for unit: int in squad_members[squad]:
+			alive[unit] = 0
+
+
+# 戦闘不能と区別して、元の隊長の生存と帰還できる兵数を読む。
+func squad_withdrawal(squad: int) -> PackedInt32Array:
+	return native.get_squad_withdrawal(squad) if native.has_method("get_squad_withdrawal") else PackedInt32Array()
+
+
+# 台本の命令は戦闘の刻みに発行する。プレイヤーの操作履歴には加えない。
+func march_person(id: String, destination: Vector2) -> void:
+	var squads: Array = _battle_person_slots.get(id, [])
+	if squads.size() != 1 or battle_person_state(id) != "alive":
+		return
+	native.order_move(squads[0], destination)
+
+
+# 追従は本人同士を指定し、攻撃命令と区別する。
+func follow_person(person: String, target: String) -> void:
+	if not native.has_method("order_follow"):
+		push_warning("この戦闘ライブラリでは部隊を追従させられません。")
+		return
+	native.order_follow(_living_person_unit(person), _living_person_unit(target))
+
+
+# 作者の追従を解除し、別の移動命令は維持する。
+func stop_following_person(person: String) -> void:
+	if native.has_method("stop_follow"):
+		native.stop_follow(_person_unit(person))
+
+
+# 指名は出撃枠の本人を使う。欠場・重複・戦闘不能なら代わりの隊長を使わない。
+func _person_unit(id: String) -> int:
+	var squads: Array = _battle_person_slots.get(id, [])
+	if squads.size() != 1:
+		return -1
+	var members: PackedInt32Array = squad_members[squads[0]]
+	return members[0] if not members.is_empty() else -1
+
+
+func _living_person_unit(id: String) -> int:
+	var unit := _person_unit(id)
+	return unit if unit >= 0 and alive[unit] != 0 else -1
+
+
+# 条件Luaでは、部隊の中心や後任隊長ではなく生存している本人を見る。
+func battle_person_in_area(person: String, area: String) -> bool:
+	var unit := _living_person_unit(person)
+	var bounds: Rect2i = map.areas.get(area, Rect2i())
+	return unit >= 0 and bounds.has_point(Vector2i(pos[unit].floor()))
+
+
+# 同じ刻みの勝敗指定は台本順で最初のものを保留する。
+func queue_battle_result(side: String) -> void:
+	if _scripted_winner == -1:
+		_scripted_winner = _attack_team if side == "attack" else 1 - _attack_team
+
+
+# 出撃時の本人を起点にする。部隊全員のときも召喚された別部隊は含めない。
+func _skill_casters(person: String, all_members: bool) -> PackedInt32Array:
+	var caster := _living_person_unit(person)
+	if caster < 0:
+		return PackedInt32Array()
+	if all_members:
+		return squad_members[_battle_person_slots[person][0]]
+	return PackedInt32Array([caster])
+
+
+func use_person_skill(person: String, target: String, skill_id := "", all_members := false) -> void:
+	if not native.has_method("queue_person_skill"):
+		return
+	var target_unit := _living_person_unit(target)
+	if target_unit < 0:
+		return
+	for caster: int in _skill_casters(person, all_members):
+		if alive[caster] == 0:
+			continue
+		if skill_id.is_empty():
+			native.queue_person_skill(caster, target_unit)
+		else:
+			var profile: int = _scripted_skill_types.get([utype[caster], skill_id], -1)
+			if profile >= 0:
+				native.queue_person_skill(caster, target_unit, profile)
+
+
+# 区域は戦場上の座標として渡す。発技のためのユニットは作らない。
+func use_person_skill_at(person: String, point: Vector2, skill_id := "", all_members := false) -> void:
+	if not native.has_method("queue_person_skill_at"):
+		return
+	for caster: int in _skill_casters(person, all_members):
+		if alive[caster] == 0:
+			continue
+		if skill_id.is_empty():
+			native.queue_person_skill_at(caster, point)
+		else:
+			var profile: int = _scripted_skill_types.get([utype[caster], skill_id], -1)
+			if profile >= 0:
+				native.queue_person_skill_at(caster, point, profile)
+
+
+# この命令がある作品でだけ、戦闘不能となった地点をネイティブ側に記録する。
+func _enable_defeated_skills(programs: Array) -> void:
+	if not native.has_method("enable_defeated_skills"):
+		return
+	for program: Dictionary in programs:
+		for track: Dictionary in program.get("tracks", []):
+			if track.get("type") == "defeated_skill":
+				native.enable_defeated_skills()
+				return
+
+
+# 戦闘不能の本人の地点から、対象か固定地点へ発技を予約する。
+func use_defeated_skill(person: String, target: String, point: Vector2, skill_id: String) -> void:
+	if not native.has_method("queue_defeated_skill"):
+		return
+	var caster := _person_unit(person)
+	if caster < 0 or alive[caster] != 0:
+		return
+	var target_unit := _living_person_unit(target) if not target.is_empty() else -1
+	if not target.is_empty() and target_unit < 0:
+		return
+	var profile: int = _scripted_skill_types.get([utype[caster], skill_id], -1)
+	if skill_id.is_empty() or profile >= 0:
+		native.queue_defeated_skill(caster, target_unit, pos[caster] if point == Vector2.INF else point, profile)
+
+
+# 変身の姿も開始時に登録し、復元側の兵種表と一致させる。
+func _register_awakenings(programs: Array, skills: Dictionary, unit_defs: Dictionary, ids: Dictionary, catalog: Dictionary) -> void:
+	awakening_types.clear()
+	_automatic_awakening_map = -1
+	_automatic_awakening_seen = 0
+	_automatic_awakening_pending.clear()
+	for program: Dictionary in programs:
+		for track: Dictionary in program.get("tracks", []):
+			var form := BattleCutscene.awakening(track)
+			if form.is_empty() or not ids.has(form.unit):
+				continue
+			var key: Array = [form.unit, form.skill]
+			if awakening_types.has(key):
+				continue
+			if form.skill.is_empty():
+				awakening_types[key] = ids[form.unit]
+				continue
+			var skill: Variant = skills.get(form.skill)
+			if not CombatSkill.valid(skill, catalog):
+				continue
+			var followup := CombatSkill.resolve_impact_followup(skill, skills, catalog)
+			var synthetic := [{"leader": form.unit, "leader_skill": skill, "leader_impact_followup": followup}]
+			var kind: int = _leader_motion_types(synthetic, unit_defs, ids, catalog)[0]
+			if kind != ids[form.unit]:
+				awakening_types[key] = kind
+
+
+# 装備と兵種を保ったまま別の技を発動するため、台本にある組み合わせだけを開始時に用意する。
+func _register_scripted_skills(programs: Array, stage: Dictionary, leaders: PackedInt32Array, skills: Dictionary,
+		unit_defs: Dictionary, ids: Dictionary, catalog: Dictionary) -> void:
+	_scripted_skill_types.clear()
+	if skills.is_empty() or not native.has_method("get_event_cast_profiles"):
+		return
+	var requests := {}
+	var forms := {}
+	for program: Dictionary in programs:
+		for track: Dictionary in program.get("tracks", []):
+			var form := BattleCutscene.awakening(track)
+			if not form.is_empty():
+				var index: int = awakening_types.get([form.unit, form.skill], -1)
+				if index >= 0:
+					forms[[form.person, index, false]] = {"leader": form.unit}
+			if track.get("type") not in ["person_skill", "person_skill_area", "defeated_skill"]:
+				continue
+			var skill_id: Variant = track.get("skill", "")
+			var person: Variant = track.get("person", "")
+			var all_members: Variant = track.get("all_members", false)
+			if skill_id is String and skills.has(skill_id) and person is String and not person.is_empty() and all_members is bool:
+				var person_requests: Dictionary = requests.get_or_add(person, {})
+				person_requests[skill_id] = person_requests.get(skill_id, false) or all_members
+	if requests.is_empty():
+		return
+	var owners: Array = stage.get("_owners", [])
+	for i in leaders.size():
+		var squad: Dictionary = stage.squads[i]
+		var person := _stage_person(owners, squad, i)
+		if not requests.has(person):
+			continue
+		forms[[person, leaders[i], false]] = squad
+		if not requests[person].values().has(true):
+			continue
+		for troop: Dictionary in squad.troops:
+			if int(troop.count) > 0 and ids.has(troop.type):
+				forms[[person, ids[troop.type], true]] = {"leader": troop.type}
+	var profiles := {}
+	for form: Array in forms:
+		var person_requests: Dictionary = requests.get(form[0], {})
+		for skill_id: String in person_requests:
+			if form[2] and not person_requests[skill_id]:
+				continue
+			var key := [form[1], skill_id]
+			var skill: Variant = skills[skill_id]
+			if profiles.has(key) or not _supported_personal_skill(skill, ids, catalog):
+				continue
+			var squad: Dictionary = forms[form].duplicate()
+			squad.leader_skill = skill
+			squad.script_skill_id = skill_id
+			squad.leader_impact_followup = CombatSkill.resolve_impact_followup(skill, skills, catalog)
+			profiles[key] = squad
+	var keys := profiles.keys()
+	var indices := _leader_motion_types(profiles.values(), unit_defs, ids, catalog)
+	for i in keys.size():
+		_scripted_skill_types[keys[i]] = indices[i]
+
+
+# おまかせ戦闘は会話の表示時間を待たず、通常戦闘と同じ刻みに結果を適用する。
+func process_automatic_awakenings() -> void:
+	if awakening_types.is_empty() or winner != -1:
+		return
+	if _automatic_awakening_map != map_switches:
+		_automatic_awakening_map = map_switches
+		_automatic_awakening_seen = 0
+		_automatic_awakening_pending.clear()
+	while _automatic_awakening_seen < gimmicks.gimmicks.size():
+		var event: Dictionary = gimmicks.gimmicks[_automatic_awakening_seen]
+		for track: Dictionary in event.data.get("tracks", []):
+			var form := BattleCutscene.awakening(track)
+			if not form.is_empty() and BattleCutscene.playable(track.get("shot")):
+				_automatic_awakening_pending.append({"tick": BattleCutscene.start_tick(track, event.start, rate()),
+					"form": form})
+		_automatic_awakening_seen += 1
+	if _automatic_awakening_pending.is_empty():
+		return
+	var remaining: Array[Dictionary] = []
+	for entry in _automatic_awakening_pending:
+		if entry.tick <= tick:
+			awaken_person(entry.form)
+		else:
+			remaining.append(entry)
+	_automatic_awakening_pending = remaining
+
+
+# 変わったユニット番号を返す。欠場・戦闘不能・対象が重複する試戦などでは -1。
+func awaken_person(form: Dictionary) -> int:
+	var squads: Array = _battle_person_slots.get(form.get("person", ""), [])
+	var kind: int = awakening_types.get([form.get("unit", ""), form.get("skill", "")], -1)
+	if squads.size() != 1 or kind < 0 or not native.has_method("transform_unit"):
+		return -1
+	var members: PackedInt32Array = squad_members[squads[0]]
+	if members.is_empty() or not native.transform_unit(members[0], kind):
+		return -1
+	var unit: int = members[0]
+	_sync_unit_info(unit, n)
+	_pull()
+	return unit
 
 
 func step() -> void:
@@ -690,6 +1078,12 @@ func step() -> void:
 		_flush_effect_period_statuses()
 	else:
 		native.step()
+	if _scripted_winner != -1:
+		if native.has_method("resolve_battle"):
+			native.resolve_battle(_scripted_winner)
+		else:
+			push_warning("この戦闘ライブラリでは台本から勝敗を決められません。")
+		_scripted_winner = -1
 	_pull()
 	if running: siege.step()
 	var broken_cells: Array[Vector2i] = []
@@ -800,7 +1194,7 @@ func _setup_skill_cast_lua() -> void:
 
 
 # 発動直前の値を読む。失敗の警告は同じ本文につき戦闘で一度だけ出す。
-func _evaluate_skill_cast_lua(type_index: int, at_tick: int, hp: float, maximum: float, target_hp: float, target_max: float) -> bool:
+func _evaluate_skill_cast_lua(type_index: int, at_tick: int, hp: float, maximum: float, target_hp: Variant, target_max: Variant) -> bool:
 	var program: String = _cast_lua_programs.get(type_index, "")
 	if program.is_empty():
 		return false
@@ -825,11 +1219,52 @@ func _setup_skill_hit_lua() -> void:
 		var source: Variant = definition.get("on_hit_lua", "")
 		if source is String and not source.is_empty() and _has_hit_lua_route(definition):
 			_skill_hit_sources.append([type_number, source])
-			_register_skill_hit_program(type_number, false, source, compiled)
+			_register_skill_hit_program(type_number, 0, source, compiled)
 		var followup: Variant = definition.get("impact_field_lua", "")
 		if followup is String and not followup.is_empty() and native.has_method("set_unit_type_impact_field_effect"):
 			_skill_hit_sources.append([type_number, followup, "impact_field"])
-			_register_skill_hit_program(type_number, true, followup, compiled)
+			_register_skill_hit_program(type_number, 1, followup, compiled)
+		var range_end: Variant = definition.get("range_end_field_lua", "")
+		if range_end is String and not range_end.is_empty():
+			_skill_hit_sources.append([type_number, range_end, "range_end_field"])
+			_register_skill_hit_program(type_number, 2, range_end, compiled)
+		var flight: Variant = definition.get("flight_field_lua", "")
+		if flight is String and not flight.is_empty():
+			_skill_hit_sources.append([type_number, flight, "flight_field"])
+			_register_skill_hit_program(type_number, 3, flight, compiled)
+		var child: Variant = definition.get("homing_child_lua", "")
+		if child is String and not child.is_empty():
+			_skill_hit_sources.append([type_number, child, "homing_child"])
+			_register_skill_hit_program(type_number, 4, child, compiled)
+		var option_lua: Array = definition.get("homing_child_option_lua", [])
+		for slot in option_lua.size():
+			var body: String = option_lua[slot]
+			if not body.is_empty():
+				_skill_hit_sources.append([type_number, body, "homing_child_slot", slot])
+				_register_skill_hit_program(type_number, 5 + slot, body, compiled)
+
+		var groups: Dictionary = definition.get("field_options", {})
+		for channel in CombatSkill.FIELD_OPTION_BRANCHES.size():
+			var group: Dictionary = groups.get(CombatSkill.FIELD_OPTION_BRANCHES[channel], {})
+			var bodies: Array = group.get("lua", [])
+			for slot in bodies.size():
+				var body: String = bodies[slot]
+				if not body.is_empty():
+					_skill_hit_sources.append([type_number, body, "field_option", channel, slot])
+					_register_skill_hit_program(type_number, _field_option_lua_channel(channel, slot), body, compiled)
+
+		var terminal: Dictionary = definition.get("homing_terminal_child_lua", {})
+		for slot: int in terminal:
+			var body: String = terminal[slot]
+			_skill_hit_sources.append([type_number, body, "terminal_homing_child", slot])
+			_register_skill_hit_program(type_number, _child_lua_channel(slot), body, compiled)
+
+		var metadata: Array = definition.get("homing_chain_metadata", [])
+		for chain_slot in metadata.size():
+			var body: String = metadata[chain_slot].lua
+			if not body.is_empty():
+				_skill_hit_sources.append([type_number, body, "homing_chain", chain_slot])
+				_register_skill_hit_program(type_number, 64 + chain_slot, body, compiled)
 
 
 # 作者の技を読めるDLLでだけ、既存の命中イベントにLuaをつなぐ。
@@ -845,7 +1280,7 @@ func _has_hit_lua_route(definition: Dictionary) -> bool:
 
 
 # 同じ本文は一度だけ組み立て、元の技と派生の設置を書いた場所ごとに結び付ける。
-func _register_skill_hit_program(type_number: int, derived: bool, source: String, compiled: Dictionary) -> void:
+func _register_skill_hit_program(type_number: int, channel: int, source: String, compiled: Dictionary) -> void:
 	if not native.has_method("apply_effect") or not native.has_method("get_fixed_units"):
 		return
 	if _skill_hit_runner == null:
@@ -859,13 +1294,16 @@ func _register_skill_hit_program(type_number: int, derived: bool, source: String
 			push_warning("命中時のLua（%s）: %s" % [type_ids[type_number], problem])
 	var program: String = compiled[source]
 	if not program.is_empty():
-		_skill_hit_programs[Vector2i(type_number, int(derived))] = program
+		_skill_hit_programs[Vector2i(type_number, channel)] = program
 
 
 # 実命中を順番に評価する。派生した設置は設置技自身のLuaを使う。
 func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 	const HIT_RANGED := 1
 	var fixed := PackedByteArray()
+	var profiles := PackedInt32Array()
+	if not _scripted_skill_types.is_empty():
+		profiles = native.get_event_cast_profiles()
 	for row in range(0, raw.size(), 5):
 		if int(raw[row]) != 0:
 			continue
@@ -877,8 +1315,24 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 		if alive[target] == 0 or team[target] == team[source]:
 			continue
 		var source_type := utype[source]
-		var derived := (flags & HIT_IMPACT_FIELD) != 0
-		var program: String = _skill_hit_programs.get(Vector2i(source_type, int(derived)), "")
+		var index := row / 5
+		if index < profiles.size() and profiles[index] >= 0:
+			source_type = profiles[index]
+		var channel := int((flags & HIT_IMPACT_FIELD) != 0)
+		if (flags & HIT_HOMING_CHILD) != 0:
+			channel = _child_lua_channel(homing_child_slot(flags))
+		elif (flags & HIT_FLIGHT_FIELD) != 0:
+			channel = 3
+		elif (flags & HIT_RANGE_END_FIELD) != 0:
+			channel = 2
+		if (flags & HIT_IMPACT_FIELD) != 0:
+			var slot := homing_child_slot(flags)
+			if slot >= 0:
+				channel = _field_option_lua_channel(channel - 1, slot)
+		var nested := homing_chain_slot(flags)
+		if nested >= 0:
+			channel = 64 + nested
+		var program: String = _skill_hit_programs.get(Vector2i(source_type, channel), "")
 		if program.is_empty():
 			continue
 		# 固定点の槍を持つ近接型では、ネイティブの近接命中はその槍の成立からだけ届く。
@@ -906,6 +1360,16 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 			native.apply_effect(target, effect_ids.find(result.effect), 1)
 
 
+func _supported_personal_skill(skill: Variant, ids: Dictionary, catalog: Dictionary) -> bool:
+	if not CombatSkill.valid(skill, catalog):
+		return false
+	var pulses := int(skill.get("pulse_count", 1)) if skill.kind == "area_burst" else 1
+	var method := CombatSkill.native_method(String(skill.kind), pulses)
+	return (method.is_empty() or native.has_method(method)) \
+		and (not skill.has("projectile_volley") or native.has_method(&"get_projectile_volleys")) \
+		and (skill.kind != "summon_wave" or ids.has(skill.get("unit")))
+
+
 # 人材ごとの動き・技・装備は同じ兵種のほかの隊長や一般兵に波及させない。
 func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dictionary, catalog: Dictionary) -> PackedInt32Array:
 	var overrides := {}
@@ -915,29 +1379,65 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		var index: int = type_index[id]
 		var path := String(squad.get("leader_motion", ""))
 		var skill: Variant = squad.get("leader_skill")
-		var custom := CombatSkill.valid(skill, catalog)
-		if custom:
-			var pulse_count := int(skill.get("pulse_count", 1)) if skill.kind == "area_burst" else 1
-			var method := CombatSkill.native_method(String(skill.kind), pulse_count)
-			custom = method.is_empty() or native.has_method(method)
-			if skill.has("projectile_volley"):
-				custom = custom and native.has_method(&"get_projectile_volleys")
-			if skill.kind == "summon_wave":
-				custom = custom and type_index.has(skill.get("unit"))
+		var custom := _supported_personal_skill(skill, type_index, catalog)
 		var followup: Dictionary = {}
 		if custom and skill.kind == "homing_shot" and native.has_method(&"set_unit_type_impact_field_effect"):
 			var saved_followup: Variant = squad.get("leader_impact_followup")
 			if saved_followup is Dictionary:
-				var field: Variant = saved_followup.get("field")
-				var delay: Variant = saved_followup.get("delay")
-				if CombatSkill.valid(field, catalog) and field.kind == "ground_field" and (delay is int or delay is float) and float(delay) >= 0.0 and float(delay) <= 10.0:
-					followup = saved_followup
+				if _valid_deployed_followup(saved_followup, catalog):
+					followup = saved_followup.duplicate()
+					followup.erase("range_end")
+					followup.erase("flight")
+					followup.erase("child")
+					followup.erase("field_choices")
+					followup.erase("child_ends")
+					followup.erase("mixed")
+					followup.erase("chain_profiles")
+				var range_end: Variant = saved_followup.get("range_end")
+				if range_end is Dictionary and _valid_deployed_followup(range_end, catalog):
+					followup.range_end = range_end
+				var flight: Variant = saved_followup.get("flight")
+				if flight is Dictionary:
+					var field: Variant = flight.get("field")
+					var interval: Variant = flight.get("interval")
+					if CombatSkill.valid(field, catalog) and field.kind == "ground_field" \
+							and (interval is int or interval is float) and float(interval) >= 0.1 and float(interval) <= 10.0:
+						followup.flight = flight
+				var child: Variant = saved_followup.get("child")
+				if child is Dictionary and _valid_deployed_child(child, catalog):
+					followup.child = child
+				var groups: Variant = saved_followup.get("field_choices")
+				if groups is Dictionary and _valid_deployed_field_choices(groups, catalog):
+					followup.field_choices = groups
+				var child_ends: Variant = saved_followup.get("child_ends")
+				if child_ends is Dictionary:
+					for branch: String in CombatSkill.CHILD_BRANCHES:
+						var group: Variant = child_ends.get(branch)
+						if group is Dictionary and _valid_deployed_child(group, catalog, false):
+							if not followup.has("child_ends"):
+								followup.child_ends = {}
+							followup.child_ends[branch] = group
+				var mixed: Variant = saved_followup.get("mixed")
+				if CombatSkill.valid_resolved_mixed(mixed, catalog):
+					followup.mixed = mixed
+				var chain_profiles: Variant = saved_followup.get("chain_profiles")
+				if CombatSkill.valid_chain_profiles(chain_profiles, catalog):
+					followup.chain_profiles = chain_profiles
+		elif custom and skill.kind == "ground_field" and native.has_method(&"supports_ground_expiry_followup"):
+			var saved: Variant = squad.get("leader_impact_followup")
+			if saved is Dictionary:
+				var profiles: Variant = saved.get("chain_profiles")
+				var root_profile: Variant = saved.get("ground_root")
+				if profiles is Array and (root_profile is int or root_profile is float) \
+						and float(root_profile) == floorf(float(root_profile)) and int(root_profile) >= 0 \
+						and int(root_profile) < profiles.size() and CombatSkill.valid_chain_profiles(profiles, catalog, int(root_profile)):
+					followup = {"chain_profiles": profiles, "ground_root": int(root_profile)}
 		var saved_gear: Variant = squad.get("leader_equipment", [])
 		var gear: Array = saved_gear if saved_gear is Array else []
 		var definition := Equipment.apply(unit_defs[id], gear)
 		var equipped := not is_same(definition, unit_defs[id])
 		if not path.is_empty() or custom or equipped:
-			var key := [id, path, skill, gear, followup]
+			var key := [id, path, skill, gear, followup, squad.get("script_skill_id", "")]
 			if not overrides.has(key):
 				var rig := MotionRig.load_file(path) if not path.is_empty() else {}
 				var source := path
@@ -954,6 +1454,69 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 	return result
 
 
+static func homing_chain_slot(flags: int) -> int:
+	return (flags >> 13) - 1
+
+
+static func homing_child_slot(flags: int) -> int:
+	return ((flags >> HOMING_CHILD_SLOT_SHIFT) & 31) - 1
+
+
+static func _child_lua_channel(slot: int) -> int:
+	# 旧子弾は4〜12、設置先の候補は13〜36、終点からの子弾は37〜52。
+	return 5 + slot + (3 * CombatSkill.CHILD_OPTION_LIMIT if slot >= CombatSkill.CHILD_OPTION_LIMIT else 0)
+
+
+static func _field_option_lua_channel(channel: int, slot: int) -> int:
+	return 5 + CombatSkill.CHILD_OPTION_LIMIT * (1 + channel) + slot
+
+
+func _valid_deployed_field_choices(groups: Dictionary, catalog: Dictionary) -> bool:
+	if groups.is_empty():
+		return false
+	for key: Variant in groups:
+		var group: Variant = groups[key]
+		if key not in CombatSkill.FIELD_OPTION_BRANCHES or not group is Dictionary:
+			return false
+		var options: Variant = group.get("fields")
+		var seconds: Variant = group.get("time")
+		var minimum := 0.1 if key == "flight" else 0.0
+		if not options is Array or options.is_empty() or options.size() > CombatSkill.CHILD_OPTION_LIMIT \
+				or group.get("mode") not in CombatSkill.CHILD_MODES \
+				or not ((seconds is int or seconds is float) and float(seconds) >= minimum and float(seconds) <= 10.0):
+			return false
+		for field: Variant in options:
+			if not CombatSkill.valid(field, catalog) or field.kind != "ground_field":
+				return false
+	return true
+
+
+func _valid_deployed_child(value: Dictionary, catalog: Dictionary, periodic := true) -> bool:
+	var interval: Variant = value.get("interval")
+	var power: Variant = value.get("power")
+	if not ((power is int or power is float) and float(power) >= 0.05 and float(power) <= 2.0):
+		return false
+	if periodic and not ((interval is int or interval is float) and float(interval) >= 0.1 and float(interval) <= 10.0):
+		return false
+	if not periodic and (not value.has("projectiles") or value.has("interval")):
+		return false
+	var options: Variant = value.get("projectiles", [value.get("projectile")])
+	if not options is Array or options.is_empty() or options.size() > CombatSkill.CHILD_OPTION_LIMIT \
+			or (value.has("projectiles") and value.get("mode") not in CombatSkill.CHILD_MODES):
+		return false
+	for skill: Variant in options:
+		if not skill is Dictionary or not CombatSkill.usable_as_child(skill, catalog):
+			return false
+	return true
+
+
+func _valid_deployed_followup(value: Dictionary, catalog: Dictionary) -> bool:
+	var field: Variant = value.get("field")
+	var delay: Variant = value.get("delay")
+	return CombatSkill.valid(field, catalog) and field.kind == "ground_field" \
+		and (delay is int or delay is float) and float(delay) >= 0.0 and float(delay) <= 10.0
+
+
 func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary, skill := {}, type_index := {}, followup := {}) -> int:
 	var index := types.size()
 	if not rig.is_empty() and MotionRig.validate(rig).is_empty():
@@ -966,14 +1529,7 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 				"hit_end": config.hit_end, "radius": def.get("motion_hit_radius", 0.3)}
 	if not skill.is_empty():
 		def = CombatSkill.apply(def, skill, type_index)
-	if not followup.is_empty():
-		var field := CombatSkill.apply({}, followup.field)
-		def["impact_field"] = field.ground_field
-		def["impact_field_delay"] = followup.delay
-		def["impact_field_effect"] = field.get("on_hit_effect", "")
-		def["impact_field_lua"] = field.get("on_hit_lua", "")
-		if field.has("ground_particles"):
-			def["ground_particles"] = field.ground_particles
+	CombatSkill.apply_homing_followups(def, followup)
 	types.append(def)
 	type_ids.append(id)
 	native.add_unit_type(def)
@@ -1045,6 +1601,7 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_pat
 	_select_terrains()
 	_fill_cell_properties(walk, cost, tfx)
 	native.switch_map(map.width, map.height, map.surface_heights(), walk, cost, tfx, positions)
+	_enable_defeated_skills(gimmick_list)
 	_register_kinds()
 	_send_layers()
 	_add_zones()
@@ -1083,13 +1640,18 @@ func prepare_checkpoint() -> bool:
 	# 初回の保存まで地図の文字列化と照合を保留する。止めていた初期状態だけを使う。
 	_checkpoint_initial = [
 		initial, map.editor_snapshot(), type_ids.duplicate(), effect_ids.duplicate(), tag_ids.duplicate(),
-		move_ids.duplicate(), stage_squad_ids, siege.cfg.duplicate(true), siege.roles.duplicate(true),
+		move_ids.duplicate(), stage_squad_ids.duplicate(), siege.cfg.duplicate(true), siege.roles.duplicate(true),
 		map.rules.duplicate(true), map.terrain_defs.duplicate(true), map.common_terrain_defs.duplicate(true),
 		move_defs.duplicate(true),
 		_checkpoint_object_definitions(),
 		stage_events.events.duplicate(true), stage_events.maps.duplicate(true), stage_events.gimmick_files.duplicate(true),
 		_checkpoint_programs.duplicate(),
 	]
+	if _checkpoint_has_battle_result():
+		_checkpoint_initial.append({"battle_result_attack_team": _attack_team,
+			"battle_result_people": _battle_person_slots.duplicate(true)})
+	if not _reserves.is_empty():
+		_checkpoint_initial.append(_reserves.duplicate(true))
 	# スクリプトがある作品だけ初期照合に加え、別の本文のまま再開できないようにする。
 	if not _skill_hit_sources.is_empty():
 		_checkpoint_initial.append(_skill_hit_sources.duplicate(true))
@@ -1108,6 +1670,16 @@ func prepare_checkpoint() -> bool:
 			"terrain_hash": _checkpoint_terrain_hash(), "destinations": _checkpoint_destination_hash(),
 			"gates_closed": map.gates_closed}
 	return true
+
+
+# 切り替え先にだけ勝敗を決める台本が置かれている作品も対象にする。
+func _checkpoint_has_battle_result() -> bool:
+	if GimmickRunner.has_battle_result(_checkpoint_programs):
+		return true
+	for programs: Array in stage_events.gimmick_files.values():
+		if GimmickRunner.has_battle_result(programs):
+			return true
+	return false
 
 
 func _checkpoint_ready() -> bool:
@@ -1193,7 +1765,7 @@ func capture_checkpoint() -> PackedByteArray:
 	var pending: Array = []
 	for row: Dictionary in gimmicks._pending:
 		pending.append([_checkpoint_programs.find(row.data), int(row.delay)])
-	var bytes := var_to_bytes({
+	var payload := {
 		"version": CHECKPOINT_VERSION, "origin": _checkpoint_origin, "native": core,
 		"route": _checkpoint_route, "effect_names": effect_names,
 		"destinations": _checkpoint_start.get("destinations", PackedByteArray()),
@@ -1203,7 +1775,10 @@ func capture_checkpoint() -> PackedByteArray:
 		"object_changes": gimmicks._object_changes, "fired": stage_events._fired,
 		"scheduled": stage_events._scheduled, "siege_plans": siege.plans,
 		"structures": structures.checkpoint_state(), "scenery": scenery.checkpoint_state(),
-	})
+	}
+	if not _reserves.is_empty():
+		payload.reserve_arrivals = _arrived_reserves.duplicate()
+	var bytes := var_to_bytes(payload)
 	if bytes.size() > CHECKPOINT_LIMIT - 32:
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
 		return PackedByteArray()
@@ -1250,6 +1825,9 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 func _restore_checkpoint_state(state: Dictionary) -> bool:
 	if not _validate_checkpoint(state):
 		return _checkpoint_error("戦闘の地図または予約に不正な参照があります。")
+	var arrivals: Variant = state.get("reserve_arrivals", {})
+	if not arrivals is Dictionary or (_reserves.is_empty() and not arrivals.is_empty()):
+		return _checkpoint_error("保存された予備隊の記録を読めません。")
 	var relink: bool = not _checkpoint_route.is_empty() and _checkpoint_route[-1].size() == 4
 	if state.version == 1:
 		if not structures.list.is_empty() or not scenery.list.is_empty():
@@ -1273,13 +1851,18 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		monitors.append({"data": program, "delay": row[1], "monitor": monitor,
 			"area": String(trigger.get("area", "")), "object": String(trigger.get("object", ""))})
 	# ここまで実行中の地図は変えない。C++ 側も成功した場合だけ状態を入れ替える。
-	if not structures.list.is_empty() or relink:
-		# 保存されたユニットと耐久物の対応も、実行中の計算へ入れる前に確かめる。
+	if not structures.list.is_empty() or relink or not _reserves.is_empty():
+		# 保存された部隊と物の対応も、実行中の戦闘へ入れる前に確かめる。
 		var probe = ClassDB.instantiate("BattleNative")
-		if not probe.restore_checkpoint(state.native) or not structures.checkpoint_matches_units(probe, state.structures):
+		if not probe.restore_checkpoint(state.native):
+			return _checkpoint_error("保存された部隊の状態を読めません。")
+		if (not structures.list.is_empty() or relink) and not structures.checkpoint_matches_units(probe, state.structures):
 			return _checkpoint_error("保存された部隊と耐久物の対応を読めません。")
+		if not _valid_reserve_arrivals(probe, arrivals):
+			return _checkpoint_error("保存された予備隊の対応を読めません。")
 	if not native.restore_checkpoint(state.native):
 		return _checkpoint_error("保存された部隊・移動・技の状態を読めません。")
+	_restore_reserve_arrivals(arrivals)
 	map.heights = state.height
 	map.terrain.assign(state.terrain)
 	map.cover = state.cover
@@ -1300,6 +1883,8 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	for i in map.terrain.size():
 		_selected[i] = _terrain_numbers[map.cover.get(i, map.terrain[i])]
 	gimmicks.gimmicks = started
+	var base_tick := 0 if _checkpoint_route.is_empty() else int(_checkpoint_route[-1][1])
+	gimmicks.restore_person_orders(native.get_tick(), base_tick)
 	gimmicks._floods = floods
 	gimmicks._pending = monitors
 	gimmicks._slides = state.slides
@@ -1315,6 +1900,35 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		effect_names.assign(state.effect_names)
 	_finish_checkpoint_restore()
 	return true
+
+
+func _valid_reserve_arrivals(probe, arrivals: Variant) -> bool:
+	if not arrivals is Dictionary or arrivals.size() > _reserves.size():
+		return false
+	var seen := {}
+	var state: PackedInt32Array = probe.get_squad_state()
+	for person: Variant in arrivals:
+		var squad: Variant = arrivals[person]
+		if not person is String or not _reserves.has(person) or not squad is int \
+				or squad < _initial_squad_count or squad >= state.size() / 4:
+			return false
+		if seen.has(squad) or state[squad * 4 + 3] != _reserves[person].team:
+			return false
+		var members: PackedInt32Array = probe.get_squad_members(squad)
+		if members.size() != _reserves[person].troops.size() + 1:
+			return false
+		seen[squad] = true
+	return true
+
+
+func _restore_reserve_arrivals(arrivals: Dictionary) -> void:
+	_arrived_reserves = arrivals.duplicate()
+	for person: String in _reserves:
+		var squad: int = arrivals.get(person, -1)
+		stage_squad_ids[_reserves[person].slot] = squad
+		_battle_person_slots.erase(person)
+		if squad >= 0:
+			_record_person(person, squad)
 
 
 func _finish_checkpoint_restore() -> void:
@@ -1335,6 +1949,11 @@ func _checkpoint_candidate(route: Array):
 	if _checkpoint_start.is_empty():
 		return null
 	var candidate = get_script().new()
+	candidate._scripted_skill_types = _scripted_skill_types.duplicate()
+	candidate._attack_team = _attack_team
+	candidate._reserves = _reserves
+	candidate._initial_squad_count = _initial_squad_count
+	candidate.stage_squad_ids = stage_squad_ids.duplicate()
 	candidate.native = ClassDB.instantiate("BattleNative")
 	if not candidate.native.restore_checkpoint(_checkpoint_start.native):
 		return null
@@ -1404,6 +2023,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	native = candidate.native
 	types = candidate.types
 	type_ids = candidate.type_ids
+	_scripted_skill_types = candidate._scripted_skill_types
 	_setup_skill_cast_lua()
 	_setup_skill_hit_lua()
 	structures = candidate.structures
@@ -1424,6 +2044,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	stage_events._fired = candidate.stage_events._fired
 	stage_events._scheduled = candidate.stage_events._scheduled
 	siege.plans = candidate.siege.plans
+	_restore_reserve_arrivals(candidate._arrived_reserves)
 	_finish_checkpoint_restore()
 
 

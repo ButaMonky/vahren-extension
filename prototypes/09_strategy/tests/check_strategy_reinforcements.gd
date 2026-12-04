@@ -1,0 +1,187 @@
+extends SceneTree
+
+const StrategyData := preload("res://scripts/strategy/strategy_data.gd")
+const Active := preload("res://scripts/strategy/active_battle_save.gd")
+const Battle := preload("res://scripts/strategy/strategy_battle.gd")
+const Map := preload("res://scripts/battle_map.gd")
+const Loader := preload("res://scripts/data_loader.gd")
+
+var passed := 0
+var failed := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var core = StrategyData.make_core()
+	core.new_game(980)
+	if not _check(core.has_method("reinforcement_origins") and core.has_method("with_reinforcements"),
+			"出撃に別拠点の援軍を追加できる"):
+		_finish()
+		return
+	var at: Dictionary = core.make_attack(["p01"], "b15")
+	var fixture := _fixture(core, at)
+	var blue: Array = fixture.attack
+	var red: Array = fixture.defend
+	var offered: Dictionary = core.reinforcement_origins(at, "attack")
+	_check(blue.all(func(id): return offered.has(id)) and not offered.has(fixture.acted), "隣接した同勢力の未行動部隊だけを選べる")
+	var ready: Dictionary = core.with_reinforcements(at, "attack", blue.slice(0, 3))
+	_check(ready.get("reinforcements", {}).size() == 3 and ready.seed == at.seed
+		and ready.attackers == at.attackers + blue.slice(0, 3) and not at.has("reinforcements"), "三拠点の援軍を追加し、元の出撃は維持")
+	_check(core.with_reinforcements(at, "attack", blue).is_empty(), "四つ目の拠点からの追加を拒否")
+	_check(core.with_reinforcements(at, "attack", [blue[0], blue[0]]).is_empty(), "同じ部隊の二重登録を拒否")
+	_check(core.with_reinforcements(at, "attack", red).is_empty(), "敵の部隊の追加を拒否")
+	var both: Dictionary = core.with_reinforcements(ready, "defend", red)
+	_check(both.get("defenders", []).has(red[0]) and both.get("reinforcements", {}).size() == 4, "攻めと守りの両方の援軍を保持")
+	_check(Active._valid_attack(core, both), "保存データの出発地も検査できる")
+	var broken := both.duplicate(true)
+	broken.reinforcements[blue[0]] = at.from
+	_check(not Active._valid_attack(core, broken), "保存データの出発地が本人の拠点と違う場合は拒否")
+	var stage := Battle.build_stage(core, both, "attack")
+	_check(stage._owners.has(blue[0]) and stage._owners.has(red[0]), "両軍の援軍が戦闘の編成に入る")
+	if DisplayServer.get_name() != "headless":
+		await _author(core, at, blue)
+	_play(core, both, blue[0])
+	var own_base: String = core.persons[blue[0]].base
+	var defended_base: String = core.persons[red[0]].base
+	core.apply_battle(both, {"winner": "attack", "survivors": {
+		blue[0]: {"leader": true, "troops": 2}, red[0]: {"leader": true, "troops": 1}},
+		"undeployed_reserves": [blue[2]]})
+	_check(core.persons[blue[0]].base == own_base and core.persons[blue[0]].troops == 2 and core.persons[blue[0]].acted,
+		"勝った攻めの援軍も出発地へ帰る")
+	_check(core.persons[red[0]].base == defended_base and core.persons[red[0]].troops == 1 and core.persons[red[0]].acted,
+		"守備側の援軍は敗北時も出発地を保つ")
+	_check(not core.persons[blue[2]].acted, "未到着の援軍は行動済みにならない")
+	_finish()
+
+
+func _fixture(core, at: Dictionary) -> Dictionary:
+	var attackers: Array = []
+	var defenders: Array = []
+	var candidates: Array = core.base_order.filter(func(id): return id != at.from and id != at.to)
+	for i in 5:
+		var base: String = candidates[i]
+		var team: String = at.attacker if i < 4 else at.defender
+		core.bases[base].owner = team
+		if not core.roads[at.to].has(base):
+			core.roads[at.to].append(base)
+		if not core.roads[base].has(at.to):
+			core.roads[base].append(at.to)
+		core.bases[base].erase(core.HIDDEN_FORTRESS)
+		var donor: String = at.attackers[0] if i < 4 else at.defenders[0]
+		var person: Dictionary = core.persons[donor].duplicate(true)
+		person.merge({"id": "reserve_%d" % i, "base": base, "faction": team, "acted": false}, true)
+		core.persons[person.id] = person
+		core.person_order.append(person.id)
+		(attackers if i < 4 else defenders).append(person.id)
+	var acted: Dictionary = core.persons[attackers[0]].duplicate()
+	acted.id = "already_acted"
+	acted.acted = true
+	core.persons[acted.id] = acted
+	core.person_order.append(acted.id)
+	return {"attack": attackers, "defend": defenders, "acted": acted.id}
+
+
+func _check(ok: bool, label: String) -> bool:
+	if ok:
+		passed += 1
+	else:
+		failed += 1
+		print("FAIL ", label)
+	return ok
+
+
+func _finish() -> void:
+	print("戦略の援軍　成功 %d、失敗 %d" % [passed, failed])
+	quit(1 if failed else 0)
+
+func _author(core, attack: Dictionary, blue: Array) -> void:
+	root.mode = Window.MODE_WINDOWED
+	root.size = Vector2i(1920, 1080)
+	var bridge := root.get_node("Bridge")
+	bridge.core = core
+	var view = load("res://scenes/strategy.tscn").instantiate()
+	root.add_child(view)
+	await process_frame
+	view._open_battle_dialog(attack, "attack", false)
+	var choose := view.dialog.find_child("SortieChooseReinforcements", true, false) as Button
+	if not _check(choose != null, "戦略画面の出撃確認に援軍のボタンがある"):
+		view.queue_free()
+		bridge.core = null
+		return
+	choose.pressed.emit()
+	var picks: Array[CheckBox] = []
+	for id: String in blue:
+		var item := view.dialog.find_child("Reinforcement_" + id, true, false) as CheckBox
+		if item != null:
+			picks.append(item)
+	if not _check(picks.size() == 4 and not view.dialog.find_children("FormationStrip*", "", true, false).is_empty(),
+		"出発地とユニットチップを見ながら部隊を選べる"):
+		view.queue_free()
+		bridge.core = null
+		return
+	for item in picks:
+		item.button_pressed = true
+	var apply := view.dialog.find_child("SortieApplyReinforcements", true, false) as Button
+	_check(apply.disabled, "四拠点を選ぶと確定できない")
+	picks[-1].button_pressed = false
+	_check(not apply.disabled, "三拠点に戻すと確定できる")
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var capture := OS.get_environment("VAHREN_STRATEGY_REINFORCEMENT_CAPTURE")
+	if not capture.is_empty():
+		root.get_texture().get_image().save_png(capture)
+	apply.pressed.emit()
+	var columns: Node = view.dialog.find_child("SortieSquadColumns", true, false)
+	var badges := 0
+	for label: Label in columns.find_children("*", "Label", true, false):
+		if label.text.begins_with("援軍　"):
+			badges += 1
+	_check(badges == 3, "確定すると出撃確認の編成と出発地に表示")
+	choose = view.dialog.find_child("SortieChooseReinforcements", true, false) as Button
+	choose.pressed.emit()
+	var prior := view.dialog.find_child("Reinforcement_" + blue[0], true, false) as CheckBox
+	_check(prior != null and prior.button_pressed, "選び直しで元の援軍を保持")
+	view.queue_free()
+	bridge.core = null
+	await process_frame
+
+
+func _play(core, attack: Dictionary, reinforcement: String) -> void:
+	var path := OS.get_temp_dir().path_join("vahren-coalition-%s.json" % Time.get_ticks_usec())
+	var fixture := Map.blank_dict(52, 36)
+	fixture.areas = {"entry": [[26, 17], [28, 19]]}
+	fixture.gimmicks = ["reserve"]
+	fixture.gimmick_scripts = {"reserve": {"name": "援軍到着", "tracks": [
+		{"type": "person_arrival", "at": 0.2, "person": reinforcement, "area": "entry"}]}}
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(Map.dict_to_text(fixture))
+	file.close()
+	var target: Dictionary = core.bases[attack.to]
+	var original_maps: Dictionary = target.maps
+	target.maps = {"default": path}
+	target.battle_time_limit_sec = 1
+	var stage := Battle.build_stage(core, attack, "attack")
+	var seed := int(stage._seed) & 0x7fffffff
+	var sim := Active.make_sim(Loader.load_all(stage), seed, stage)
+	var ready := sim.prepare_checkpoint()
+	_check(ready and sim.battle_person_state(reinforcement) == "absent", "選んだ援軍が作者指定の予備隊として待つ")
+	for i in 5:
+		sim.step()
+	var saved := {"version": Active.VERSION, "id": "0123456789abcdef0123456789abcdef",
+		"checkpoint": Marshalls.raw_to_base64(sim.capture_checkpoint()), "attack": attack,
+		"seed": seed, "tick": sim.tick}
+	var restored := Active.restore(core, JSON.parse_string(JSON.stringify(saved)))
+	if _check(restored.get("problem", "不明").is_empty(), "別拠点の援軍を含む出撃を通常の途中セーブから復元"):
+		sim.step()
+		restored.sim.step()
+		_check(restored.sim.battle_person_state(reinforcement) == "alive" and
+			restored.sim.checksum() == sim.checksum(), "再開した通常の戦闘で同じ刻みに援軍が到着")
+		var auto := Battle.run_auto(stage)
+		_check(auto.get("timeout", false) and auto.survivors.has(reinforcement),
+			"通常の時間切れ集計に到着した援軍が含まれる")
+	target.maps = original_maps
+	target.erase("battle_time_limit_sec")
+	DirAccess.remove_absolute(path)

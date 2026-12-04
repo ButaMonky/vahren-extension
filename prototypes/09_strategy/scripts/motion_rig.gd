@@ -690,9 +690,40 @@ static func _saved_poses_problem(poses: Variant) -> String:
 # 描く位置は transform に、画像の支点は pivot に返す。向きは絵と重ね順で表す。
 # locked_target は呼び出し側が技の開始時に固定した、リグ原点からの位置。
 static func sample(data: Dictionary, clip_id: String, time: float, facing: String = "near", locked_target: Variant = null, expression := "", mouth := "",
-		corrections := true) -> Dictionary:
-	var clip: Dictionary = data.get("clips", {}).get(clip_id, {}) if not clip_id.is_empty() else {}
-	return _sample_pose(data, clip, _clip_time(clip, time), facing, locked_target, expression, mouth, corrections)
+		corrections := true, expression_driver: Dictionary = {}, expression_axes: Array[Dictionary] = []) -> Dictionary:
+	var clips: Dictionary = data.get("clips", {})
+	var clip: Dictionary = clips.get(clip_id, {}) if not clip_id.is_empty() else {}
+	var elapsed := _clip_time(clip, time)
+	if not expression_driver.get("clip", "").is_empty() or not expression_axes.is_empty():
+		var drivers: Array[Dictionary] = [expression_driver]
+		drivers.append_array(expression_axes)
+		clip = _overlay_expression(clip, clips, drivers)
+	return _sample_pose(data, clip, elapsed, facing, locked_target, expression, mouth, corrections)
+
+
+# 同じ骨でも、別々の項目であれば複数の表情の動きを同時に使える。
+static func _overlay_expression(body: Dictionary, clips: Dictionary, drivers: Array[Dictionary]) -> Dictionary:
+	var overrides := {}
+	for driver: Dictionary in drivers:
+		var motion: Dictionary = clips.get(driver.get("clip", ""), {})
+		var time := float(motion.get("duration", 0.0)) * clampf(driver.get("progress", 0.0), 0.0, 100.0) / 100.0
+		var motion_tracks: Dictionary = motion.get("tracks", {})
+		for id: String in motion_tracks:
+			var lanes: Dictionary = overrides.get_or_add(id, {})
+			for channel: String in motion_tracks[id]:
+				var keys: Array = motion_tracks[id][channel]
+				if not keys.is_empty():
+					lanes[channel] = [[0.0, Keyframes.sample(keys, time)]]
+	if overrides.is_empty():
+		return body
+	var result := body.duplicate()
+	var tracks: Dictionary = body.get("tracks", {}).duplicate()
+	for id: String in overrides:
+		var lanes: Dictionary = tracks.get(id, {}).duplicate()
+		lanes.merge(overrides[id], true)
+		tracks[id] = lanes
+	result.tracks = tracks
+	return result
 
 
 # 一つの骨までの親子の順を前もって取り出す。絵やメッシュはこの計算には要らない。

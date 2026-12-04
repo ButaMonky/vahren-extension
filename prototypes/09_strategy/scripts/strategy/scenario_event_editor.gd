@@ -11,6 +11,8 @@ const Shot := preload("cutscene_editor.gd")
 const Composition := preload("cutscene_composition.gd")
 const Cuts := preload("cutscene_sample.gd")
 const StrategyCore := preload("core.gd")
+const StrategyData := preload("strategy_data.gd")
+const Authoring := preload("scenario_authoring.gd")
 const Loader := preload("../data_loader.gd")
 const BATTLE_FIELD_CONTROLS := {
 	"base": &"BattleBase", "win": &"BattleWinLink", "lose": &"BattleLoseLink",
@@ -70,6 +72,9 @@ var _fields: VBoxContainer
 var _status: Label
 var _shot: Shot
 var _preview: Player
+var _preview_relations: Array = []
+var _preview_timed_truces: Array = []
+var _preview_strategy: StrategyCore
 
 
 func _ready() -> void:
@@ -110,7 +115,7 @@ func _ready() -> void:
 		if result != null:
 			result.text = "")
 	for faction: Dictionary in scenario.get("factions", []):
-		if not faction.get("neutral", false):
+		if not faction.get("neutral", false) and not faction.get("dormant", false):
 			_preview_faction.add_item(faction.get("name", faction.id))
 			_preview_faction.set_item_metadata(_preview_faction.item_count - 1, faction.id)
 	if _preview_faction.item_count == 0:
@@ -388,7 +393,7 @@ func _rebuild() -> void:
 			chapters[e.id] = e.get("name", e.id)
 	_picker("イベント共通の次章", chapters, event.get("next_event", ""), func(id: String): event.next_event = id)
 	for side: Dictionary in scenario.get("factions", []):
-		if side.get("neutral", false):
+		if side.get("neutral", false) or side.get("dormant", false):
 			continue
 		var enabled := CheckBox.new()
 		enabled.text = "%s で始めたときに開く" % side.name
@@ -491,6 +496,7 @@ func _effect_editor(node: Dictionary) -> void:
 	_label(_fields, "部隊移管　transfer_person('人材ID', '元の勢力ID', '移管先ID')")
 	_label(_fields, "城の公開　reveal_fortress('城ID', '進軍元の拠点ID')")
 	_label(_fields, "部隊配置　move_person('人材ID', '配置元ID', '配置先ID')")
+	_label(_fields, "勢力の関係　set_faction_relation('勢力ID', '勢力ID', 'allied')")
 	var edit := CodeEdit.new()
 	edit.name = &"ScenarioEffectLua"
 	edit.custom_minimum_size.y = 160
@@ -586,8 +592,11 @@ func _condition_editor(node: Dictionary) -> void:
 		var withdrew := outcome == "retreat"
 		var timed_out := outcome.begins_with("timeout_")
 		var verdict := "lose" if withdrew else outcome.trim_prefix("timeout_")
-		var facts := {"faction": _preview_faction.get_selected_metadata(), "choice": choice.text,
-			"battle": verdict, "battle_withdrawn": withdrew, "battle_timed_out": timed_out, "world": _initial_condition_world()}
+		var faction: String = _preview_faction.get_selected_metadata()
+		var initial := _new_preview_strategy(faction)
+		var world := _strategy_world(initial) if initial != null else _initial_condition_world()
+		var facts := {"faction": faction, "choice": choice.text, "battle": verdict,
+			"battle_withdrawn": withdrew, "battle_timed_out": timed_out, "world": world}
 		var decision: Variant = Flow.evaluate_condition(edit.text, facts)
 		if decision is bool:
 			var id: String = node.yes if decision else node.no
@@ -700,12 +709,27 @@ func _play(from_selected := false) -> void:
 		_status.text = invalid
 		return
 	_shot.pause()
+	_preview_relations.clear()
+	_preview_timed_truces.clear()
+	var faction: String = _preview_faction.get_selected_metadata()
+	_preview_strategy = _new_preview_strategy(faction)
 	var entry: String = _node().id if from_selected else ""
-	_preview_chapter(event, {"faction": _preview_faction.get_selected_metadata()}, entry)
+	_preview_chapter(event, {"faction": faction}, entry)
+
+
+# 条件の試し書きと章の下見は同じ初月の戦略状態を使う。
+func _new_preview_strategy(faction: String) -> StrategyCore:
+	if not Authoring.validate(scenario, true).is_empty():
+		return null
+	var initial: StrategyCore = StrategyData.make_core(scenario)
+	for side: Dictionary in initial.scenario["factions"]:
+		side["player"] = side["id"] == faction
+	initial.new_game(0)
+	return initial
 
 
 # 試し書きでも指定された作品の開始値から読める。
-func _initial_condition_world() -> Dictionary:
+func _initial_condition_world(relations: Array = [], timed_truces: Array = []) -> Dictionary:
 	var date: Dictionary = scenario.get("start", {})
 	var month: Variant = date.get("month")
 	var season: Variant = null
@@ -716,7 +740,7 @@ func _initial_condition_world() -> Dictionary:
 		season = initial.season().id
 	return Flow.world_facts(scenario.get("bases", []), scenario.get("persons", []),
 		{"year": int(date.year) if date.has("year") else null,
-			"month": int(month) if month != null else null, "season": season})
+			"month": int(month) if month != null else null, "season": season}, scenario.get("factions", []), relations, timed_truces)
 
 
 # 実際の物語と同じ次章へ下見をつなぐ。
@@ -724,7 +748,7 @@ func _preview_chapter(event: Dictionary, facts: Dictionary, entry := "") -> void
 	_preview = Player.new()
 	_preview.project = scenario
 	_preview.preview = true
-	_preview.flow.world_state = _initial_condition_world
+	_preview.flow.world_state = _preview_condition_world
 	_preview.flow.apply_world_changes = _preview_world_changes
 	add_child(_preview)
 	_preview.finished.connect(_continue_preview.bind(event))
@@ -733,17 +757,53 @@ func _preview_chapter(event: Dictionary, facts: Dictionary, entry := "") -> void
 	_preview.begin(event, facts, previous)
 
 
+# 前の場面で反映した土地・所属を条件から参照する。
+func _preview_condition_world() -> Dictionary:
+	if _preview_strategy == null:
+		return _initial_condition_world(_preview_relations, _preview_timed_truces)
+	return _strategy_world(_preview_strategy)
+
+
+# 変更を反映した戦略状態のうち、条件から読める情報を取り出す。
+func _strategy_world(strategy: StrategyCore) -> Dictionary:
+	return Flow.world_facts(strategy.bases.values(), strategy.persons.values(),
+		{"year": strategy.year, "month": strategy.month, "season": strategy.season().get("id"), "round": strategy.round_no},
+		strategy.factions, strategy.faction_relations, strategy.timed_truces,
+		Flow.road_facts(strategy.scenario.roads, strategy.roads))
+
+
 # 変更を検査して下見に知らせる。作品の拠点や道は書き換えない。
 func _preview_world_changes(changes: Dictionary) -> String:
-	var problem := StrategyCore.world_change_problem(scenario, scenario.get("bases", []), changes)
+	if _preview_strategy == null:
+		for row: Array in changes.get("faction_changes", []):
+			if row[0] == "union":
+				return "勢力併合を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	if _preview_strategy == null and not changes.get("economy", []).is_empty():
+		return "資金・雇用の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	if _preview_strategy == null and not changes.get("contracts", []).is_empty():
+		return "傭兵契約を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	if _preview_strategy == null and changes.get("road_access", []).size() > changes.get("roads", []).size():
+		return "道の開閉を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	var problem := _preview_strategy.apply_world_changes(changes) if _preview_strategy != null \
+		else StrategyCore.world_change_problem(scenario, scenario.get("bases", []), changes)
 	if not problem.is_empty():
 		return problem
 	var lines := PackedStringArray()
+	for row: Array in changes.get("road_access", []):
+		lines.append("道路の下見　%s・%s（%s）" % [
+			_world_change_name("bases", row[0]), _world_change_name("bases", row[1]),
+			"開通" if row[2] else "封鎖"])
 	for town: Array in changes.towns:
 		lines.append("再開発の下見　%s → %s（%s）" % [
 			town[0], town[1].strip_edges(), StrategyCore.TOWN_APPEARANCES[town[2]]])
 	for row: Array in changes.get("faction_changes", []):
 		match row[0]:
+			"union":
+				lines.append("勢力併合の下見　%s → %s" % [
+					_world_change_name("factions", row[2]), _world_change_name("factions", row[1])])
+			"activate":
+				lines.append("勢力登場の下見　%s（本拠地 %s）" % [
+					_world_change_name("factions", row[1]), _world_change_name("bases", row[2])])
 			"leader":
 				lines.append("指揮交代の下見　%s → %s" % [
 					_world_change_name("factions", row[1]), _world_change_name("persons", row[2])])
@@ -758,6 +818,32 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		else:
 			lines.append("部隊配置の下見　%s → %s" % [
 				_world_change_name("persons", row[1]), _world_change_name("bases", row[3])])
+	for row: Array in changes.get("relations", []):
+		lines.append("関係変更の下見　%s・%s → %s" % [_world_change_name("factions", row[0]),
+			_world_change_name("factions", row[1]), StrategyCore.RELATION_NAMES[row[2]]])
+	var truces: Array = changes.get("timed_truces", [])
+	for row: Array in truces:
+		var duration := "解除" if row[2] == 0 else "%dか月" % int(row[2])
+		lines.append("期限つき停戦の下見　%s %s %s（%s）" % [_world_change_name("factions", row[0]),
+			"→" if row[3] else "↔", _world_change_name("factions", row[1]), duration])
+	for row: Array in changes.get("economy", []):
+		var faction_name := _world_change_name("factions", row[1])
+		match row[0]:
+			"set_money":
+				lines.append("資金の下見　%s → %d 金" % [faction_name, int(row[2])])
+			"add_money":
+				lines.append("資金の下見　%s %+d 金" % [faction_name, int(row[2])])
+			"hire":
+				var modes := {"allow": "許可", "block": "禁止", "standard": "標準"}
+				var unit_name := _preview_strategy.troop_name(row[2]) if _preview_strategy != null else String(row[2])
+				lines.append("雇用の下見　%s・%s → %s" % [faction_name, unit_name, modes[row[3]]])
+	for row: Array in changes.get("contracts", []):
+		var duration := "解除" if row[2] == 0 else "%dか月" % int(row[2])
+		lines.append("傭兵契約の下見　%s・%s（%s）" % [
+			_world_change_name("persons", row[0]), _world_change_name("factions", row[1]), duration])
+	if _preview_strategy == null:
+		StrategyCore.apply_faction_relations(_preview_relations, changes.get("relations", []))
+		StrategyCore.apply_timed_truces(_preview_timed_truces, truces, 0)
 	_preview.world_change_preview = "\n".join(lines)
 	return ""
 

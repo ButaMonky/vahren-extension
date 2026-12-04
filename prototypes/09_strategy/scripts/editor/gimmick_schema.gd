@@ -18,6 +18,16 @@ const TYPES := [
 	["object_change", "物・足場の差し替え", "#e9bc7e", "指定した時刻に物を別の素材へ変える"],
 	["hazard", "当たり判定", "#ff5f5f", "中にいるユニットにダメージ・押し流し（計算に効く）"],
 	["cutscene", "戦略演出", "#e4a5fb", "戦略イベントで作った演出をここで再生する"],
+	["person_march", "人材の部隊を移動", "#a1dcac", "指定時刻に、戦闘中の人材の部隊へ区域の中央に移動する命令を出す"],
+	["defeated_skill", "戦闘不能地点から発技", "#dca9f5", "倒れた本人の位置から技を使う。空欄では倒れた地点に設置。台本の開始条件に戦闘不能を指定できる"],
+	["person_skill_area", "区域を狙って技を使う", "#ffaf8c", "区域の中央が照準。設置・範囲・光線・貫通弾・反射弾を使える"],
+	["person_skill", "人材の技を使う", "#efa0a2", "指定した人材に向けて作品の技を使う。技IDが空なら術者に割り当てた技。射程・再使用待ち・発動条件が有効"],
+	["deadline_change", "戦闘の残り時間を変更", "#ffe29a", "正の秒数で延長、負の秒数で短縮。残りが尽きると防衛側が勝利"],
+	["person_arrival", "予備隊を登場させる", "#7edac8", "編成に含む人材を予備隊にし、指定時刻に区域へ登場させる"],
+	["battle_finish", "戦闘の勝敗を決める", "#f7d981", "台本の指定時刻に戦闘を終える。攻め側と守り側のどちらが勝つかを選ぶ"],
+	["person_withdraw", "人材の部隊を撤退させる", "#a9cbe4", "指定時刻に、人材の部隊の生存者が戦場を離れる。本人が倒れていても後任の隊長と残った兵は帰還する"],
+	["person_follow", "人材の部隊を追従させる", "#98cdb5", "指定した部隊が味方または敵の人材本人を追う。プレイヤーや台本が別の移動を命じたとき、または追従先の本人が倒れるか撤退したときに追従を終える"],
+	["person_release", "部隊の追従を解除する", "#c3cdb5", "指定した部隊の追従を終え、通常の行動に戻す"],
 ]
 const EASES := ["linear", "in", "out", "inout", "step"]
 const EASE_NAMES := ["一定", "ゆっくり始まる", "ゆっくり終わる", "両方ゆっくり", "急に変わる"]
@@ -56,6 +66,15 @@ static func make(type: String, t: float, map) -> Dictionary:
 		"sprite": return {"type": type, "anim": "boulder", "fps": 14, "playback": "loop", "appearance": {"bounce": 3.0}, "paths": [[[t, cx - 4, cy], [t + 2, cx + 4, cy]]]}
 		"object_change": return {"type": type, "at": t, "object": "", "area": "", "from": "", "to": ""}
 		"cutscene": return {"type": type, "at": t, "shot": {}}
+		"defeated_skill": return {"type": type, "at": t, "person": "", "skill": "", "target": "", "area": ""}
+		"person_skill": return {"type": type, "at": t, "person": "", "target": "", "skill": "", "all_members": false}
+		"person_skill_area": return {"type": type, "at": t, "person": "", "area": "", "skill": "", "all_members": false}
+		"deadline_change": return {"type": type, "at": t, "seconds": 30}
+		"battle_finish": return {"type": type, "at": t, "side": "attack"}
+		"person_withdraw": return {"type": type, "at": t, "person": ""}
+		"person_follow": return {"type": type, "at": t, "person": "", "target": ""}
+		"person_release": return {"type": type, "at": t, "person": ""}
+		"person_march", "person_arrival": return {"type": type, "at": t, "person": "", "area": ""}
 		"hazard": return {"type": type, "t0": t, "t1": t + 3, "shape": "rect", "rect": area, "dps": 20, "push": [0, 0]}
 	return {"type": type}
 
@@ -115,6 +134,12 @@ static func marks(tr: Dictionary) -> Array:
 	var out: Array = []
 	if tr["type"] == "object_change":
 		return [["object_change_at", 0, float(tr.get("at", 0.0))]]
+	if tr["type"] == "deadline_change":
+		return [["deadline_change_at", 0, float(tr.get("at", 0.0))]]
+	if tr["type"] == "battle_finish":
+		return [["battle_finish_at", 0, float(tr.get("at", 0.0))]]
+	if tr["type"] in ["person_march", "person_arrival", "person_skill", "person_skill_area", "defeated_skill", "person_withdraw", "person_follow", "person_release"]:
+		return [["person_march_at", 0, float(tr.get("at", 0.0))]]
 	if tr["type"] == "lightning":
 		for i in tr["at"].size():
 			out.append(["at", i, float(tr["at"][i])])
@@ -129,7 +154,7 @@ static func marks(tr: Dictionary) -> Array:
 
 static func set_mark_time(tr: Dictionary, list: String, i: int, t: float) -> void:
 	t = maxf(0.0, snappedf(t, 0.1))
-	if list == "object_change_at":
+	if list in ["object_change_at", "person_march_at", "deadline_change_at", "battle_finish_at"]:
 		tr["at"] = t
 		return
 	if list == "at":
@@ -181,6 +206,44 @@ static func fields(type: String) -> Array:
 	match type:
 		"cutscene":
 			return [{"key": "at", "label": "始める時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1}]
+		"defeated_skill":
+			return [{"key": "at", "label": "技を使う時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "person", "label": "倒れた人材ID", "kind": "text"},
+				{"key": "skill", "label": "作品の技ID（空欄で装備中の技）", "kind": "text"},
+				{"key": "target", "label": "狙う人材ID（空欄で区域）", "kind": "text"},
+				{"key": "area", "label": "狙う区域（なしで倒れた地点）", "kind": "choice", "choices": "named_areas"}]
+		"person_skill_area":
+			return [{"key": "at", "label": "技を使う時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "person", "label": "技を使う人材ID", "kind": "text"},
+			{"key": "skill", "label": "作品の技ID（空欄で装備中の技）", "kind": "text"},
+				{"key": "area", "label": "狙う区域", "kind": "choice", "choices": "named_areas"},
+				{"key": "all_members", "label": "生存している部隊員も技を使う", "kind": "bool"}]
+		"person_skill":
+			return [{"key": "at", "label": "技を使う時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "person", "label": "技を使う人材ID", "kind": "text"},
+			{"key": "skill", "label": "作品の技ID（空欄で装備中の技）", "kind": "text"},
+				{"key": "target", "label": "狙う人材ID", "kind": "text"},
+				{"key": "all_members", "label": "生存している部隊員も技を使う", "kind": "bool"}]
+		"deadline_change":
+			return [{"key": "at", "label": "変更する時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "seconds", "label": "残り時間の増減（秒）", "kind": "number", "min": -3600, "max": 3600, "step": 1}]
+		"battle_finish":
+			return [{"key": "at", "label": "勝敗を決める時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "side", "label": "勝つ側", "kind": "choice", "choices": "battle_sides"}]
+		"person_withdraw":
+			return [{"key": "at", "label": "撤退する時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "person", "label": "撤退する部隊の人材ID", "kind": "text"}]
+		"person_follow":
+			return [{"key": "at", "label": "追従を始める時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "person", "label": "追従する部隊の人材ID", "kind": "text"},
+				{"key": "target", "label": "追従先の人材ID（味方・敵）", "kind": "text"}]
+		"person_release":
+			return [{"key": "at", "label": "追従を終える時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "person", "label": "追従を解除する部隊の人材ID", "kind": "text"}]
+		"person_march", "person_arrival":
+			return [{"key": "at", "label": "時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "person", "label": "人材ID", "kind": "text"},
+				{"key": "area", "label": "行き先の区域", "kind": "choice", "choices": "named_areas"}]
 		"rain":
 			return [{"key": "keys", "label": "雨の強さ", "kind": "keys", "min": 0, "max": 1, "step": 0.05}]
 		"screen":
@@ -240,6 +303,8 @@ static func fields(type: String) -> Array:
 
 static func choices(name: String, editor) -> Array:
 	match name:
+		"battle_sides":
+			return [["attack", "攻め側の勝ち"], ["defend", "守り側の勝ち"]]
 		"eases":
 			var out: Array = []
 			for i in EASES.size():

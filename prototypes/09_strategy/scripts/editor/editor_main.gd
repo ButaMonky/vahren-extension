@@ -2479,6 +2479,9 @@ func _update_status() -> void:
 		s = "長さ %.1f マス、角度 %.0f°　" % [Vector2(paint_input.guide - paint_input.anchor).length(), paint_input.angle] + s
 	if Time.get_ticks_msec() < _notice_until:
 		s = _notice + "　｜　" + s
+		_status.tooltip_text = _notice
+	else:
+		_status.tooltip_text = ""
 	if _height_ui.surface_preview.active(self):
 		_height_ui.surface_preview.refresh(self)
 		s += "　｜　崖の面 %d か所" % _height_ui.surface_preview.count
@@ -3449,6 +3452,8 @@ func _build_ui() -> void:
 	bottom.add_theme_stylebox_override("panel", _panel_style(Color(0.10, 0.11, 0.13, 0.96)))
 	layout.add_child(bottom)
 	_status = Label.new()
+	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_status.mouse_filter = Control.MOUSE_FILTER_PASS
 	bottom.add_child(_status)
 	_empty_workspace = EmptyWorkspace.new()
 	_ui.add_child(_empty_workspace)
