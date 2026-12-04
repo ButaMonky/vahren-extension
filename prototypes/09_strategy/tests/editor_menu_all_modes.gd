@@ -64,6 +64,8 @@ func _initialize() -> void:
 	var data_window = ed.data_window
 	check("データの窓が開く", data_window != null and data_window.visible)
 	if data_window != null: data_window.hide()
+	ed._update_status()
+	check("区域・配置でも下の帯に地図の大きさ", ed._status.text.contains("地図 24×18 マス"))
 	ed.set_mode("height")
 	await settle()
 	check("高さに戻るとレイヤー・選択のメニューが戻る", menus(bar).has("レイヤー") and menus(bar).has("選択"))

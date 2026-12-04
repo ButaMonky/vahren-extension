@@ -2480,6 +2480,8 @@ func _update_status() -> void:
 	if _height_ui.surface_preview.active(self):
 		_height_ui.surface_preview.refresh(self)
 		s += "　｜　崖の面 %d か所" % _height_ui.surface_preview.count
+	# 前の上の帯の右にあった地図の大きさは、どのモードでも下の帯に出す（#755、作者の決定）。
+	s += "　｜　地図 %d×%d マス" % [map.width, map.height]
 	s += "　｜　描き直し %.1f ms" % view.patch_ms
 	var ts: String = tools[tool_i].status_text()
 	if ts != "":
