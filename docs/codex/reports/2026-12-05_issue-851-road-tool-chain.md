@@ -11,7 +11,7 @@
 6. 道具に替えた時に選んでいた拠点（例：足したばかりの拠点）は、そのまま始点になる（今までどおり、足した拠点からすぐ道を引ける）。
 
 ## 試験
-- 新規 `tests/strategy_road_tool_chain.gd`：16/0（A・B・B・C の順・A–C ができない・右クリック／Esc／空の所で外す・仮の線・同じ道で外す・元に戻す）。
+- 新規 `tests/strategy_road_tool_chain.gd`：15/0（A・B・B・C の順・A–C ができない・右クリック／Esc／空の所で外す・仮の線・同じ道で外す・元に戻す）。
 - 既存：`check_strategy_map_editor` 6/0、`editor_strategy_map_history` 19/0、`strategy_base_default_names` 21/0、`check_strategy_new_project` 22/0、`editor_blank_project_campaign` 62/0、`check_mountain_pass` 34/0。
 
 ## 点検で A–C ができた理由
