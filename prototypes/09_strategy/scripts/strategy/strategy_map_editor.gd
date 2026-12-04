@@ -49,6 +49,8 @@ var _repair_cancel: Button
 var _repair_map_slot := "default"
 var _battle_map_picker: Button
 var _battle_switch_picker: Button
+var _battle_map_event: EventEditor
+var _battle_map_return: Button
 
 
 class MapCanvas extends Control:
@@ -255,6 +257,9 @@ func _ready() -> void:
 	_redo_button = _button(tools, "やり直す", _change_map_history.bind(true))
 	_redo_button.name = "StrategyMapRedo"
 	_redo_button.tooltip_text = "戻した地図の編集をやり直します。地図上でCtrl+Y。"
+	_battle_map_return = _button(tools, "戦闘場面に戻る", _return_to_battle_scene)
+	_battle_map_return.name = &"StrategyReturnToBattleScene"
+	_battle_map_return.hide()
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tools.add_child(spacer)
@@ -1039,6 +1044,10 @@ func _finish_repair(refresh := true) -> void:
 
 
 func _set_document(path: String) -> void:
+	if is_instance_valid(_battle_map_event):
+		_battle_map_event.queue_free()
+	_battle_map_event = null
+	_battle_map_return.hide()
 	_path = path
 	portable_work = Document.Assets.portable_identity(path) if doc.data.get("portable_assets") == 1 else {}
 	_edit_state = EventEditor.EditState.new()
@@ -1256,15 +1265,50 @@ func _choose_person_motion(window: AcceptDialog, person: Dictionary, refresh: Ca
 
 
 func _open_events(event_id := "", node_id := "", track_index := -1, seek_time := -1.0) -> EventEditor:
-	var events := EventEditor.new()
-	events.scenario = doc.data
-	events.edit_state = _edit_state
-	events.close_requested.connect(func():
-		events._shot.end_edit_session()
-		events.queue_free())
-	add_child(events)
+	var events := _battle_map_event
+	if is_instance_valid(events):
+		_return_to_battle_scene(event_id.is_empty())
+	else:
+		events = EventEditor.new()
+		events.scenario = doc.data
+		events.edit_state = _edit_state
+		events.battle_map_requested.connect(_focus_battle_map.bind(events))
+		events.close_requested.connect(func():
+			events._shot.end_edit_session()
+			events.queue_free())
+		add_child(events)
 	_focus_event_issue(events, {"id": event_id, "node": node_id, "track": track_index, "time": seek_time})
 	return events
+
+
+# 戦闘場面を保持し、出撃先の拠点と既定の戦場選択欄を開く。
+func _focus_battle_map(base_id: String, events: EventEditor) -> void:
+	var base := doc.get_base(base_id)
+	if base.is_empty():
+		return
+	_battle_map_event = events
+	events.hide()
+	_battle_map_return.show()
+	set_action("select")
+	selected = base_id
+	_repair_map_slot = "default"
+	var point := map_canvas.map_to_local(Vector2(base.x, base.y))
+	map_canvas.pan += map_canvas.size * 0.5 - point
+	_refresh()
+	var scroll := _inspector.get_parent() as ScrollContainer
+	scroll.ensure_control_visible.call_deferred(_battle_map_picker)
+	_battle_map_picker.grab_focus.call_deferred()
+
+
+# 同じイベント編集窓を再表示し、出撃先の欄へフォーカスを戻す。
+func _return_to_battle_scene(focus_destination := true) -> void:
+	var events := _battle_map_event
+	_battle_map_event = null
+	_battle_map_return.hide()
+	if is_instance_valid(events):
+		events.show()
+		if focus_destination:
+			events.refresh_battle_destination()
 
 
 # 該当場面と直接編集できる帯を、既存の演出画面で選ぶ。
