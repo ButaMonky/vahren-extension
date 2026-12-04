@@ -16,6 +16,7 @@ var failed := 0
 var work := ""
 var _selected: Array = []
 var delayed_orders := false
+var profile_startup := false
 
 
 func _initialize() -> void:
@@ -25,6 +26,7 @@ func _initialize() -> void:
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
 	root.size = Vector2i(1920, 1080)
+	profile_startup = "--coalition-profile" in OS.get_cmdline_user_args()
 	bridge = root.get_node("Bridge")
 	work = "user://coalition-sortie-%s" % Time.get_ticks_usec()
 	DirAccess.make_dir_recursive_absolute(work)
@@ -96,6 +98,8 @@ func _run() -> void:
 	if not _check(fight != null, "出撃確認から通常戦闘へ進める"):
 		_finish()
 		return
+	if profile_startup:
+		await create_timer(1.2).timeout
 	begin = Time.get_ticks_usec()
 	fight.pressed.emit()
 	await scene_changed
@@ -103,8 +107,11 @@ func _run() -> void:
 	game.set_process(false)
 	var sim: RefCounted = game.sim
 	game.paused = false
-	await process_frame
-	await RenderingServer.frame_post_draw
+	if profile_startup:
+		await _profile_frame("初回", sim.tick, begin, Time.get_ticks_usec())
+	else:
+		await process_frame
+		await RenderingServer.frame_post_draw
 	print("通常戦闘の最初の描画　%.2f ms" % _ms(begin))
 	var reserve := _id(2, 0) if delayed_orders else ""
 	var blue := 952 if delayed_orders else 960
@@ -125,9 +132,13 @@ func _run() -> void:
 	for i in 45:
 		var start := Time.get_ticks_usec()
 		game._process(sim.dt)
-		processes.append(_ms(start))
-		await process_frame
-		await RenderingServer.frame_post_draw
+		var updated := Time.get_ticks_usec()
+		processes.append((updated - start) / 1000.0)
+		if profile_startup:
+			await _profile_frame("出撃後", sim.tick, start, updated)
+		else:
+			await process_frame
+			await RenderingServer.frame_post_draw
 		frames.append(_ms(start))
 	_stats("通常戦闘の描画込み45フレーム", frames)
 	_stats("通常戦闘の更新処理45フレーム", processes)
@@ -161,6 +172,7 @@ func _run() -> void:
 	while sim.winner == -1 and sim.tick < 100:
 		var frame_started := Time.get_ticks_usec()
 		game._process(sim.dt)
+		var updated := Time.get_ticks_usec()
 		if delayed_orders:
 			if sim.tick == 50:
 				_check(sim.pending_reserve(reserve) and sim.battle_person_state(reserve) == "absent",
@@ -176,9 +188,13 @@ func _run() -> void:
 					if volleys[index] == source and volleys[index + 1] == target_unit:
 						staged_cast = true
 						break
-		await process_frame
+		if profile_startup:
+			await _profile_frame("再開後", sim.tick, frame_started, updated)
+		else:
+			await process_frame
+			if delayed_orders:
+				await RenderingServer.frame_post_draw
 		if delayed_orders:
-			await RenderingServer.frame_post_draw
 			resumed_frames.append(_ms(frame_started))
 	if delayed_orders:
 		_stats("再開から時間切れまでの描画込み45フレーム", resumed_frames)
@@ -323,6 +339,19 @@ func _capture(label: String) -> void:
 
 func _ms(start: int) -> float:
 	return (Time.get_ticks_usec() - start) / 1000.0
+
+
+# 描画通知の間は画面側の実時間。GPUの実行時間そのものではない。
+func _profile_frame(label: String, tick: int, start: int, updated: int) -> void:
+	await RenderingServer.frame_pre_draw
+	var draw_started := Time.get_ticks_usec()
+	await RenderingServer.frame_post_draw
+	var draw_finished := Time.get_ticks_usec()
+	var total := (draw_finished - start) / 1000.0
+	if total >= 50.0:
+		print("フレーム内訳 %s %d刻み　更新 %.2f ms／描画開始まで %.2f ms／描画通知間 %.2f ms／合計 %.2f ms" % [
+			label, tick, (updated - start) / 1000.0, (draw_started - updated) / 1000.0,
+			(draw_finished - draw_started) / 1000.0, total])
 
 
 func _stats(label: String, samples: PackedFloat64Array) -> void:
