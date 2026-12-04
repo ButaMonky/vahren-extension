@@ -61,7 +61,10 @@ func capture() -> void:
 		var stack=Archive.stack_snapshot(ed.layer_stack,model) if live else Archive.stack_snapshot(doc.layer_stack)
 		var palette_group: String = ed._height_ui.palette.active_group if live else doc.palette_group
 		var source: String = ed.current_path if live else String(doc.path)
-		snapshots.append({"id":doc.autosave_id,"source":source,"model":model,"stack":stack,"palette_group":palette_group,"guides":doc.guides.duplicate(true),"paths":doc.paths.duplicate(true),"channels":doc.channels.duplicate(true)})
+		var colors:={}
+		if ed.map:
+			for terrain_id in ed.map.terrain_defs:colors[terrain_id]=Color(String(ed.map.terrain_defs[terrain_id].get("color","#808080")))
+		snapshots.append({"id":doc.autosave_id,"source":source,"colors":colors,"model":model,"stack":stack,"palette_group":palette_group,"guides":doc.guides.duplicate(true),"paths":doc.paths.duplicate(true),"channels":doc.channels.duplicate(true)})
 	last_snapshot_ms=(Time.get_ticks_usec()-start)/1000.0
 	if snapshots.is_empty():return
 	var path:=ProjectSettings.globalize_path(directory)
@@ -96,7 +99,7 @@ func _write(batch: Array,path: String,keep: int) -> bool:
 		var err:=f.get_error();f.close()
 		if err!=OK or DirAccess.rename_absolute(temp,dest)!=OK:
 			DirAccess.remove_absolute(temp);return false
-		thumbnail(model,size).save_png(path.path_join(stem+".png"))
+		thumbnail(model,size,snap.get("colors",{})).save_png(path.path_join(stem+".png"))
 		var info:=FileAccess.open(path.path_join(stem+".meta"),FileAccess.WRITE)
 		if info:info.store_string(JSON.stringify({"name":model.name,"source":String(snap.get("source","")),"size":[size.x,size.y]}));info.close()
 		var backups:=Array(DirAccess.get_files_at(path)).filter(func(n):return n.begins_with(snap.id+"-") and n.ends_with(".work.json"))
@@ -104,8 +107,9 @@ func _write(batch: Array,path: String,keep: int) -> bool:
 		for i in maxi(0,backups.size()-keep):discard(path.path_join(backups[i]))
 	return true
 
-# 一覧の小さな絵。高さを低い所から高い所までの濃淡に広げる（平らな地図でも真っ黒にしない）。
-static func thumbnail(model: Dictionary, size: Vector2i) -> Image:
+# 一覧の小さな絵。地形の色（地図での色）を、高さで明暗をつけて描く。
+# 高さは低い所から高い所までに広げる（平らな地図でも真っ黒にしない）。地形の色がなければ緑の濃淡。
+static func thumbnail(model: Dictionary, size: Vector2i, colors: Dictionary = {}) -> Image:
 	var img:=Image.create_empty(56,40,false,Image.FORMAT_RGB8)
 	var low:=255
 	var high:=0
@@ -118,10 +122,21 @@ static func thumbnail(model: Dictionary, size: Vector2i) -> Image:
 			low=mini(low,v);high=maxi(high,v)
 			line.append(v)
 		samples.append(line)
+	var palette:Dictionary=model.get("terrain_palette",{})
+	var rows:Array=model.get("terrain",[])
 	for y in 40:
+		var cy:=mini(size.y-1,y*size.y/40)
 		for x in 56:
 			var k:=0.5 if high==low else float(samples[y][x]-low)/float(high-low)
-			img.set_pixel(x,y,Color(0.24,0.36,0.24).lerp(Color(0.82,0.86,0.7),k))
+			var cx:=mini(size.x-1,x*size.x/56)
+			var base:=Color(-1,0,0)
+			if not colors.is_empty() and cy<rows.size() and cx<String(rows[cy]).length():
+				var terrain_id:=String(palette.get(String(rows[cy])[cx],""))
+				if colors.has(terrain_id):base=colors[terrain_id]
+			if base.r<0:
+				img.set_pixel(x,y,Color(0.24,0.36,0.24).lerp(Color(0.82,0.86,0.7),k))
+			else:
+				img.set_pixel(x,y,base.darkened(0.35*(1.0-k)) if k<1.0 else base)
 	return img
 
 
@@ -140,8 +155,11 @@ static func describe(file: String) -> Dictionary:
 		elif not text.strip_edges().is_empty():
 			info.name=text
 	var saved_at:=FileAccess.get_modified_time(file)
-	var label:=String(info.name) if not String(info.name).is_empty() else "名前のない地図"
 	var source:=String(info.source)
+	# 名前がなければ、元のファイル名で補う。
+	var label:=String(info.name).strip_edges()
+	if label.is_empty():
+		label=source.get_file().get_basename() if not source.is_empty() else "名前のない地図"
 	var parts:=[label]
 	if not source.is_empty():
 		parts.append("元：%s" % source.get_file())
@@ -152,8 +170,14 @@ static func describe(file: String) -> Dictionary:
 	if info.size is Array and info.size.size()==2:
 		parts.append("%d×%d マス" % [int(info.size[0]),int(info.size[1])])
 	parts.append(Time.get_datetime_string_from_unix_time(saved_at+int(Time.get_time_zone_from_system().bias)*60,true))
-	var newer:=not source.is_empty() and FileAccess.file_exists(source) and saved_at>FileAccess.get_modified_time(source)
-	if newer:parts.append("保存した版より新しい")
+	var newer:=false
+	if not source.is_empty():
+		if not FileAccess.file_exists(source):
+			parts.append("元のファイルが見つかりません")
+		else:
+			var original:=FileAccess.get_modified_time(source)
+			newer=saved_at>original
+			parts.append("保存した版より新しい" if newer else ("保存した版と同じ時刻" if saved_at==original else "保存した版より古い"))
 	info.text="　".join(parts)
 	if not source.is_empty():
 		info.tooltip="元のファイル：%s" % source
@@ -192,8 +216,9 @@ func open_list(after_crash:=false) -> void:
 		var file:=base.path_join(n)
 		var stem:=file.trim_suffix(".work.json")
 		var info:=describe(file)
-		var pic:=Image.load_from_file(stem+".png") if FileAccess.file_exists(stem+".png") else null
-		list.add_item(info.text,ImageTexture.create_from_image(pic) if pic and not pic.is_empty() else null)
+		# 古い形式の絵は高さだけで真っ黒になりやすいので出さず、文で古い版と分かるようにする。
+		var pic:=Image.load_from_file(stem+".png") if FileAccess.file_exists(stem+".png") and not info.legacy else null
+		list.add_item(info.text+("　（古い版のため絵なし）" if info.legacy else ""),ImageTexture.create_from_image(pic) if pic and not pic.is_empty() else null)
 		list.set_item_tooltip(list.item_count-1,info.tooltip)
 	if entries.size():list.select(0)
 	var row:=HBoxContainer.new();box.add_child(row)
@@ -217,7 +242,11 @@ func open_list(after_crash:=false) -> void:
 			confirm.dialog_text="この自動保存を捨てますか？\n%s\n捨てると元に戻せません。" % list.get_item_text(chosen[0])
 			confirm.popup_centered()))
 	var later_note:=Label.new()
-	later_note.text="「後で」か×で閉じると、次にエディターを開いたときにもう一度聞きます。"
+	later_note.name="RecoveryLaterNote"
+	if after_crash:
+		later_note.text="「後で」か×で閉じると、次にエディターを開いたときにもう一度聞きます。"
+	else:
+		later_note.text="「後で」か×で閉じても自動保存は残ります。もう一度開くときは「自動保存から開く」を使ってください。"
 	later_note.add_theme_font_size_override("font_size",13)
 	later_note.modulate=Color(1,1,1,0.7)
 	box.add_child(later_note)

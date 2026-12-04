@@ -29,6 +29,12 @@ func _run() -> void:
 	var hill := {"height": ["0010", "1020"]}
 	var shaded := Autosave.thumbnail(hill, Vector2i(2, 2))
 	check("高い所ほど明るい", shaded.get_pixel(50, 35).get_luminance() > shaded.get_pixel(2, 2).get_luminance())
+	# 同じ大きさ・同じ高さでも、地形が違えば絵が違う。
+	var colors := {"grass": Color("#5f9e4c"), "snow": Color("#eef2f6")}
+	var grass := {"height": ["0404", "0404"], "terrain_palette": {"g": "grass"}, "terrain": ["gg", "gg"]}
+	var snow := {"height": ["0404", "0404"], "terrain_palette": {"s": "snow"}, "terrain": ["ss", "ss"]}
+	check("同じ高さでも草地と雪原の地図は絵で見分けられる",
+		Autosave.thumbnail(grass, Vector2i(2, 2), colors).get_pixel(20, 20) != Autosave.thumbnail(snow, Vector2i(2, 2), colors).get_pixel(20, 20))
 	# 元のファイルより新しい自動保存。
 	var source := folder.path_join("valley.json")
 	_write(source, "{}")
@@ -41,6 +47,19 @@ func _run() -> void:
 		and info.text.contains("16×12 マス"))
 	check("保存した版より新しいと分かる", info.newer and info.text.contains("保存した版より新しい"))
 	check("ツールチップに元のファイルの場所", info.tooltip.contains(source))
+	# 名前がなければ元のファイル名で補う。元のファイルより古い・見つからない場合も結果を出す。
+	var nameless := folder.path_join("doc5-1-1.work.json")
+	_write(nameless, "{}")
+	_write(nameless.trim_suffix(".work.json") + ".meta", JSON.stringify({"name": "", "source": source, "size": [4, 4]}))
+	OS.delay_msec(1100)
+	_write(source, "{\"later\": true}")
+	var older: Dictionary = Autosave.describe(nameless)
+	check("名前がなければ元のファイル名で補う", older.text.begins_with("valley"))
+	check("元のファイルより古い自動保存はそう出す", older.text.contains("保存した版より古い") and not older.newer)
+	var lost := folder.path_join("doc6-1-1.work.json")
+	_write(lost, "{}")
+	_write(lost.trim_suffix(".work.json") + ".meta", JSON.stringify({"name": "消えた谷", "source": folder.path_join("gone.json"), "size": [4, 4]}))
+	check("元のファイルが見つからなければそう出す", Autosave.describe(lost).text.contains("元のファイルが見つかりません"))
 	var old := folder.path_join("doc2-1-1.work.json")
 	_write(old, "{}")
 	_write(old.trim_suffix(".work.json") + ".meta", "古い形式の名前")
@@ -68,7 +87,16 @@ func _run() -> void:
 	service.open_list(false)
 	await process_frame
 	var list := service.recovery.find_child("RecoveryList", true, false) as ItemList
-	check("一覧に4件の作業が並ぶ", list != null and list.item_count == 4)
+	check("一覧に6件の作業が並ぶ", list != null and list.item_count == 6)
+	var later := service.recovery.find_child("RecoveryLaterNote", true, false) as Label
+	check("手で開いた一覧では、次回の再表示を約束しない", later != null and later.text.contains("自動保存から開く")
+		and not later.text.contains("もう一度聞きます"))
+	var legacy_index := -1
+	for i in list.item_count:
+		if list.get_item_text(i).begins_with("古い形式の名前"):
+			legacy_index = i
+	check("古い版の行は絵を出さず、古い版と分かる", legacy_index >= 0 and list.get_item_icon(legacy_index) == null
+		and list.get_item_text(legacy_index).contains("古い版"))
 	var discard: Button = null
 	for button: Button in service.recovery.find_children("*", "Button", true, false):
 		if button.text == "捨てる…":
@@ -76,15 +104,15 @@ func _run() -> void:
 	var confirm := service.recovery.find_child("RecoveryDiscardConfirm", true, false) as ConfirmationDialog
 	discard.pressed.emit()
 	await process_frame
-	check("捨てる前に確認を出す", confirm.visible and list.item_count == 4)
+	check("捨てる前に確認を出す", confirm.visible and list.item_count == 6)
 	confirm.hide()
 	confirm.canceled.emit()
-	check("やめると捨てない", list.item_count == 4)
+	check("やめると捨てない", list.item_count == 6)
 	discard.pressed.emit()
 	await process_frame
 	confirm.hide()
 	confirm.confirmed.emit()
-	check("捨てるを押すと一覧から消える", list.item_count == 3)
+	check("捨てるを押すと一覧から消える", list.item_count == 5)
 	service.recovery.hide()
 	await process_frame
 	editor.queue_free()
