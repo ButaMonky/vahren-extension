@@ -1918,7 +1918,7 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 	if rig.is_empty():
 		return
 	var callback := Rig.sample(rig, p.clip, p.get("clip_offset", frame.offset), p.facing, null, p.expression, p.mouth, true,
-		{"clip": p.get("expression_motion", ""), "progress": p.get("expression_progress", 0.0)})
+		{"clip": p.get("expression_motion", ""), "progress": p.get("expression_progress", 0.0)}, Cuts.expression_axes(p))
 	var rig_path := Rig.image_path(SOURCE_BASE, frame.source)
 	for part: Dictionary in callback.parts:
 		var image := _texture(Rig.image_path(rig_path, part.image))

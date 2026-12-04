@@ -95,6 +95,8 @@ const KINDS := {
 const AUDIO_GROUPS := {"voice": "台詞", "music": "音楽", "sfx": "効果音"}
 const AUDIO_MIX_FIELDS := ["voice", "music", "sfx", "duck_music"]
 const FIGURE_OUTLINE_MAX := 24.0
+const EXPRESSION_MOTION_CHANNELS := ["expression_motion", "gaze_motion", "blink_motion", "mouth_open_motion"]
+const EXPRESSION_PROGRESS_CHANNELS := ["expression_progress", "gaze_progress", "blink_progress", "mouth_open_progress"]
 const CHANNELS := {
 	FRAME_CLIP: {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0,
 		"figure_outline_size": 0.0, "figure_outline_color": "#101820ff"},
@@ -102,6 +104,8 @@ const CHANNELS := {
 	"portrait": {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0,
 		"clip": "idle", "expression": "", "mouth": "", "facing": "near", "silhouette": 0.0,
 		"expression_motion": "", "expression_progress": 0.0,
+		"gaze_motion": "", "gaze_progress": 0.0, "blink_motion": "", "blink_progress": 0.0,
+		"mouth_open_motion": "", "mouth_open_progress": 0.0,
 		"figure_outline_size": 0.0, "figure_outline_color": "#101820ff"},
 	"camera": {"x": 960.0, "y": 540.0, "zoom": 1.0},
 	CAMERA_SHAKE: {},
@@ -619,6 +623,16 @@ static func _valid_particle_lifetime(emitter: Dictionary) -> bool:
 	return true
 
 
+# 従来の表情の上に、視線・まばたき・口の順でキーを重ねる。
+static func expression_axes(pose: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for i in range(1, EXPRESSION_MOTION_CHANNELS.size()):
+		var clip: String = pose.get(EXPRESSION_MOTION_CHANNELS[i], "")
+		if not clip.is_empty():
+			result.append({"clip": clip, "progress": pose.get(EXPRESSION_PROGRESS_CHANNELS[i], 0.0)})
+	return result
+
+
 static func is_color_channel(prop: String) -> bool:
 	return prop in ["color", "outline_color", "figure_outline_color"]
 
@@ -630,7 +644,7 @@ static func is_discrete_channel(prop: String, value: Variant) -> bool:
 static func _value_matches(prop: String, value: Variant, example: Variant, kind: String) -> bool:
 	if MASK_CHANNELS.has(prop):
 		return _valid_mask_number(prop, value)
-	if prop == "expression_progress":
+	if prop in EXPRESSION_PROGRESS_CHANNELS:
 		return _num(value) and value >= 0.0 and value <= 100.0
 	if prop == "figure_outline_size":
 		return _num(value) and value >= 0.0 and value <= FIGURE_OUTLINE_MAX
