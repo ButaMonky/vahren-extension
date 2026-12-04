@@ -870,6 +870,60 @@ func _tag_name(t: String) -> String:
 
 
 # ---------- 出撃と戦闘の結果 ----------
+const REINFORCEMENT_BASE_LIMIT := 3
+
+
+# 戦場へ通じる別拠点から、まだ行動していない同勢力の部隊を選ぶ。
+func reinforcement_origins(attack: Dictionary, side: String) -> Dictionary:
+	if side not in ["attack", "defend"]:
+		return {}
+	var faction_id: String = attack.attacker if side == "attack" else attack.defender
+	if faction_id.is_empty():
+		return {}
+	var neighbors: Array = roads.get(attack.to, [])
+	var people := {}
+	for id: String in person_order:
+		var person: Dictionary = persons[id]
+		var origin: String = person.base
+		if person.faction == faction_id and not person.acted and origin not in [attack.from, attack.to] \
+				and neighbors.has(origin) and is_base_visible(origin) and bases[origin].owner == faction_id:
+			people[id] = origin
+	return people
+
+
+# 選び直しは自軍の援軍だけを差し替える。出撃の種と相手側の編成を保持する。
+func with_reinforcements(attack: Dictionary, side: String, selected: Array) -> Dictionary:
+	if side not in ["attack", "defend"]:
+		return {}
+	var candidates := reinforcement_origins(attack, side)
+	var origins := {}
+	var added := {}
+	for id: Variant in selected:
+		if not id is String or not candidates.has(id) or added.has(id):
+			return {}
+		var origin: String = candidates[id]
+		origins[origin] = true
+		added[id] = origin
+	if origins.size() > REINFORCEMENT_BASE_LIMIT:
+		return {}
+	var result := attack.duplicate(true)
+	var slots := "attackers" if side == "attack" else "defenders"
+	var previous: Dictionary = result.get("reinforcements", {})
+	var main: Array = []
+	for id: String in result[slots]:
+		if previous.has(id):
+			previous.erase(id)
+		else:
+			main.append(id)
+	result[slots] = main + selected
+	previous.merge(added)
+	if previous.is_empty():
+		result.erase("reinforcements")
+	else:
+		result.reinforcements = previous
+	return result
+
+
 func can_attack(ids: Array, to: String) -> String:
 	if ids.is_empty():
 		return "出撃する人材を選んでください"
@@ -931,6 +985,7 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 	var timed_out := bool(res.get("timeout", false))
 	var surv: Dictionary = res.get("survivors", {})
 	var waiting: Array = res.get("undeployed_reserves", [])
+	var reinforcements: Dictionary = a.get("reinforcements", {})
 	for id in a["attackers"] + a["defenders"]:
 		var p: Dictionary = persons[id]
 		if surv.has(id):
@@ -939,7 +994,7 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 				if not (timed_out and id in a["attackers"]):
 					p["troops"] = 0
 				p["fled"] = true
-	for id in a["attackers"]:
+	for id in a["attackers"] + reinforcements.keys().filter(func(id): return id in a["defenders"]):
 		if id not in waiting:
 			persons[id]["acted"] = true
 	var tname := String(bases[to]["name"])
@@ -949,10 +1004,12 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 		for id in a["attackers"]:
 			var p: Dictionary = persons[id]
 			if id not in waiting and not p.get("fled", false):
-				p["base"] = to
+				if not reinforcements.has(id):
+					p["base"] = to
 				_gain_exp(p)
 		for id in a["defenders"]:
-			_retreat(persons[id], to)
+			if not reinforcements.has(id):
+				_retreat(persons[id], to)
 		# 拠点に残っていた魔物（中立）は消える
 		if old != "" and bool(faction(old).get("neutral", false)):
 			for p in persons_in(to, old):

@@ -81,16 +81,35 @@ static func _valid_attack(core, attack: Variant) -> bool:
 			or not attack.get("attackers") is Array or attack.attackers.is_empty() \
 			or not attack.get("defenders") is Array or attack.defenders.is_empty():
 		return false
+	var support: Variant = attack.get("reinforcements", {})
+	if not support is Dictionary:
+		return false
 	var seen := {}
-	for side in [[attack.attackers, attack.attacker, attack.from], [attack.defenders, attack.defender, attack.to]]:
+	var verified_support := 0
+	for side in [[attack.attackers, attack.attacker, attack.from, "attack"],
+			[attack.defenders, attack.defender, attack.to, "defend"]]:
+		var eligible: Dictionary = {} if support.is_empty() else core.reinforcement_origins(attack, side[3])
+		var sources := {}
+		var regular := 0
 		for id: Variant in side[0]:
 			if not id is String or seen.has(id) or not core.persons.has(id):
 				return false
 			var person: Dictionary = core.persons[id]
-			if person.faction != side[1] or person.base != side[2]:
+			if person.faction != side[1]:
+				return false
+			if support.has(id):
+				if not support[id] is String or not eligible.has(id) or support[id] != eligible[id]:
+					return false
+				sources[support[id]] = true
+				verified_support += 1
+			elif person.base == side[2]:
+				regular += 1
+			else:
 				return false
 			seen[id] = true
-	return true
+		if regular == 0 or sources.size() > core.REINFORCEMENT_BASE_LIMIT:
+			return false
+	return verified_support == support.size()
 
 
 # JSONから読む数も含め、戦闘の刻みや乱数の種として使える整数だけを受ける。

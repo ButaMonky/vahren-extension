@@ -1017,7 +1017,7 @@ func _close_story() -> void:
 
 
 # ---------- 戦闘 ----------
-func _open_battle_dialog(at: Dictionary, side: String) -> void:
+func _open_battle_dialog(at: Dictionary, side: String, auto_on_open := true) -> void:
 	var vb := _open_dialog("戦闘：%s" % core.bases[at["to"]]["name"], 860, false)
 	var stage := StrategyBattle.build_stage(core, at, side)
 	var att: Array = at["attackers"].map(func(id): return core.persons[id])
@@ -1041,6 +1041,7 @@ func _open_battle_dialog(at: Dictionary, side: String) -> void:
 	hb.add_theme_constant_override("separation", 24)
 	scroll.add_child(hb)
 	var slot := 0
+	var support: Dictionary = at.get("reinforcements", {})
 	for e in [["攻め：" + core.faction_name(at["attacker"]), att], ["守り：" + core.faction_name(at["defender"]), dfn]]:
 		var col := VBoxContainer.new()
 		col.custom_minimum_size.x = 380
@@ -1049,17 +1050,77 @@ func _open_battle_dialog(at: Dictionary, side: String) -> void:
 		_label(col, e[0], 20, Color(1, 0.9, 0.6))
 		_label(col, "強さの見積もり %.0f" % core.power_of(e[1]), 16, Color(0.7, 0.7, 0.7))
 		for p: Dictionary in e[1]:
+			var origin: String = support.get(p.id, "")
+			if not origin.is_empty():
+				_label(col, "援軍　" + String(core.bases[origin].name), 16, Color(0.60, 0.86, 0.80))
 			_add_sortie_squad(col, p, stage.squads[slot])
 			slot += 1
 	vb.add_child(HSeparator.new())
+	var offered: Dictionary = core.reinforcement_origins(at, side)
+	if not offered.is_empty():
+		var select := _button(vb, "援軍を選ぶ…", _open_reinforcements.bind(at, side, offered))
+		select.name = "SortieChooseReinforcements"
 	_button(vb, "戦う（戦闘画面へ）", _fight.bind(at, stage))
 	_button(vb, "おまかせ（画面を出さずに計算で決着）", _auto_battle.bind(at, stage))
 	if side == "attack":
 		_button(vb, "やめる", func():
 			_close_dialog())
 	_finish_dialog(vb)
-	if bool(Bridge.setting("auto_battle_default", false)):
+	if auto_on_open and bool(Bridge.setting("auto_battle_default", false)):
 		_auto_battle(at, stage)
+
+
+func _open_reinforcements(at: Dictionary, side: String, offered: Dictionary) -> void:
+	var vb := _open_dialog("援軍を選ぶ", 840, false)
+	_label(vb, "戦場と道でつながる拠点から選びます。戦闘後は出発地へ戻ります。")
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 470
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	var selected := {}
+	var previous: Dictionary = at.get("reinforcements", {})
+	for id: String in offered:
+		if previous.has(id):
+			selected[id] = offered[id]
+	var summary := _label(vb, "")
+	summary.name = "SortieReinforcementSummary"
+	var confirm := _button(vb, "選んだ援軍で戻る", func() -> void:
+		var revised: Dictionary = core.with_reinforcements(at, side, selected.keys())
+		if not revised.is_empty():
+			_open_battle_dialog(revised, side, false))
+	confirm.name = "SortieApplyReinforcements"
+	_button(vb, "変更せずに戻る", _open_battle_dialog.bind(at, side, false))
+	var update_summary := func() -> void:
+		var count := {}
+		for base: String in selected.values():
+			count[base] = true
+		var limit: int = core.REINFORCEMENT_BASE_LIMIT
+		confirm.disabled = count.size() > limit
+		summary.text = "%d 部隊・%d / %d 拠点%s" % [selected.size(), count.size(), limit,
+			"　援軍を出す拠点を減らしてください" if confirm.disabled else ""]
+	for base: String in core.base_order:
+		var ids: Array = offered.keys().filter(func(id): return offered[id] == base)
+		if ids.is_empty():
+			continue
+		_label(list, String(core.bases[base].name), 20, Color(1, 0.9, 0.6))
+		for id: String in ids:
+			var person: Dictionary = core.persons[id]
+			var pick := CheckBox.new()
+			pick.name = "Reinforcement_" + id
+			pick.tooltip_text = "この部隊を援軍にする"
+			pick.button_pressed = selected.has(id)
+			pick.toggled.connect(func(enabled: bool) -> void:
+				if enabled:
+					selected[id] = base
+				else:
+					selected.erase(id)
+				update_summary.call())
+			_add_formation(list, person, person.leader, person.troop, int(person.troops), 0, pick)
+	update_summary.call()
+	_finish_dialog(vb)
 
 
 # 出撃確認は戦闘へ実際に渡す隊長・兵種・兵数・陣営を使う。
@@ -1073,10 +1134,15 @@ func _add_sortie_squad(col: VBoxContainer, person: Dictionary, squad: Dictionary
 
 # 名前と兵数の下に1人ずつ並べる。チップを指すと誰の絵か分かる。
 func _add_formation(parent: VBoxContainer, person: Dictionary, leader: String, troop: String,
-		troops: int, team: int) -> void:
+		troops: int, team: int, pick: CheckBox = null) -> void:
 	var troop_name: String = core.troop_name(troop) if troops > 0 else ""
 	var summary := "%s ×%d" % [troop_name, troops] if troops > 0 else "兵 0人"
-	_label(parent, "%s　%s" % [person["name"], summary], 17)
+	var title := "%s　%s" % [person["name"], summary]
+	if pick == null:
+		_label(parent, title, 17)
+	else:
+		pick.text = title
+		parent.add_child(pick)
 	var strip := FormationStrip.new()
 	strip.name = "FormationStrip"
 	strip.setup(_unit_chips.texture(core.unit_defs, leader, team),
@@ -1139,6 +1205,9 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 		_label(vb, "退却しました", 20, Color(1, 0.7, 0.6))
 	for id in at["attackers"] + at["defenders"]:
 		var p: Dictionary = core.persons[id]
+		if id in res.get("undeployed_reserves", []):
+			_label(vb, "%s　未到着" % p.name, 18)
+			continue
 		var s: Dictionary = res["survivors"].get(id, {"leader": true, "troops": before[id]})
 		var defeated := "　隊長が倒れ、敗走"
 		if timed_out and id in at["attackers"]:
