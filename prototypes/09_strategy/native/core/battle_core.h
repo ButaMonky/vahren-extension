@@ -206,6 +206,7 @@ struct GroundFieldDef {
 	float radius = 0;
 	double duration = 0, interval = 0;
 	float atk_factor = 1;
+	int next_profile = -1;
 };
 
 struct GroundFieldOption {
@@ -259,6 +260,7 @@ struct GroundField {
 	bool in_flight = false;
 	int option_slot = -1;
 	int chain_option = -1;
+	float followup_power = 1;
 };
 
 struct AreaImpact {
@@ -306,6 +308,7 @@ struct UnitType {
 	std::vector<HomingChainProfile> chain_profiles;
 	std::vector<HomingChainOption> chain_options;
 	bool valid_homing_chain() const;
+	bool has_ground_expiry() const;
 
 	bool valid_mixed_homing(int channel) const {
 		const MixedHomingGroup &group = mixed_homing[channel];
@@ -663,8 +666,9 @@ private:
 	void attack(Unit &u, Unit &o, bool impact_only = false, float atk_factor = 1.0f, int extra_flags = 0,
 			int effect_override = GROUND_FIELD_SOURCE_EFFECT);
 	void advance_homing_shots();
-	void emit_homing_chain(const HomingShot &shot, Vec2 center, int profile, int channel, float power,
-			int &child_count, std::vector<HomingShot> &children, std::vector<int> &victims);
+	void emit_homing_chain(int source_id, int type_index, int target_id, Vec2 center,
+			int profile, int channel, int age, float power, int &child_count,
+			std::vector<HomingShot> &children, std::vector<int> &victims);
 	void emit_mixed_homing(const HomingShot &shot, Vec2 center, int channel, int age,
 			int &child_count, std::vector<HomingShot> &children, std::vector<int> &victims);
 	float prepare_projectile_grid();

@@ -74,6 +74,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
 	ClassDB::bind_method(D_METHOD("get_homing_shot_children"), &BattleNative::get_homing_shot_children);
 	ClassDB::bind_method(D_METHOD("get_homing_child_slots"), &BattleNative::get_homing_child_slots);
+	ClassDB::bind_method(D_METHOD("supports_ground_expiry_followup"), &BattleNative::supports_ground_expiry_followup);
 	ClassDB::bind_method(D_METHOD("supports_homing_chain"), &BattleNative::supports_homing_chain);
 	ClassDB::bind_method(D_METHOD("set_unit_type_chain_effect", "type", "slot", "def"), &BattleNative::set_unit_type_chain_effect);
 	ClassDB::bind_method(D_METHOD("get_homing_chain_slots"), &BattleNative::get_homing_chain_slots);
@@ -478,7 +479,7 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 		const float atk_factor = (float)field.get("atk_factor", 1.0);
 		if (radius >= 0.25f && radius <= 8.0f && duration >= 0.1 && duration <= 20.0 &&
 				interval >= 0.1 && interval <= 5.0 && interval <= duration && atk_factor >= 0.05f && atk_factor <= 10.0f) {
-			return {radius, duration, interval, atk_factor};
+			return {radius, duration, interval, atk_factor, (int)field.get("next_profile", -1)};
 		}
 		return {};
 	};
@@ -614,6 +615,11 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 		u.chain_profiles.clear();
 		u.chain_options.clear();
 		u.homing_child_next_profile = -1;
+		u.ground_field.next_profile = u.impact_field.next_profile = -1;
+		u.range_end_field.next_profile = u.flight_field.next_profile = -1;
+		for (auto &group : u.field_groups) {
+			for (auto &option : group.options) option.def.next_profile = -1;
+		}
 		for (auto &option : u.homing_child_options) option.next_profile = -1;
 		for (auto &group : u.terminal_children) {
 			for (auto &option : group.options) option.next_profile = -1;

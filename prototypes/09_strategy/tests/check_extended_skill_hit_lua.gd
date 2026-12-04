@@ -51,6 +51,7 @@ func _run() -> void:
 	_check_terminal_children_lua()
 	_check_mixed_followup_lua()
 	_check_multi_stage_lua()
+	_check_field_expiry_lua()
 	print("技の命中Lua拡張　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
 
@@ -429,6 +430,42 @@ func _check_multi_stage_lua() -> void:
 		previous = extra
 	_check("4段" in Skill.impact_followup_problem(root, skills, {}),
 		"4段を超える連鎖を作者画面の検査で止める")
+
+
+func _check_field_expiry_lua() -> void:
+	var field := Skill.ground_field("消える設置技")
+	field.duration = 0.2
+	field.interval = 0.1
+	field.field_expiry_followup = {"skills": ["child", "second"], "mode": "together", "power": 0.5}
+	var child := Skill.homing_shot("消えた後の弾")
+	child.on_hit_lua = 'apply_status("first_mark")'
+	var second := Skill.ground_field("消えた後の設置技")
+	second.on_hit_lua = 'apply_status("second_mark")'
+	var skills := {"first": field, "child": child, "second": second}
+	var route := Skill.resolve_impact_followup(field, skills, {})
+	_check(route.get("ground_root", -1) == 0 and route.get("chain_profiles", []).size() == 1, "設置技の消滅候補を出撃用に固定する")
+	var sim := _battle(field, route)
+	var target: int = sim.squad_leader[1]
+	var tagged := {}
+	for frame in 120:
+		sim.step()
+		for flags: int in _hit_flags(sim, target):
+			var slot := Sim.homing_chain_slot(flags)
+			if slot >= 0:
+				tagged[slot] = true
+		if tagged.size() == 2 and _has(sim, target, DIRECT) and _has(sim, target, FOLLOWUP):
+			break
+	_check(tagged.size() == 2 and _has(sim, target, DIRECT) and _has(sim, target, FOLLOWUP),
+		"消えて出た弾と設置技がそれぞれの命中Luaを実行する")
+	var parent := Skill.homing_shot("先に当たる弾")
+	parent.impact_followup = {"skill": "first", "delay": 0.15}
+	skills.parent = parent
+	var parent_route := Skill.resolve_impact_followup(parent, skills, {})
+	_check(parent_route.get("chain_profiles", []).size() == 1 and parent_route.field.get("homing_chain_profile") == 0,
+		"別の技から置いた設置技にも終了時の設定を引き継ぐ")
+	second.field_expiry_followup = {"skills": ["first"], "mode": "ordered", "power": 0.5}
+	_check("循環" in Skill.impact_followup_problem(field, skills, {}),
+		"設置技を経由して元の技へ戻る設定は検査で検出する")
 
 
 # C++が出したイベントを読み、画面に見える光で命中を推定しない。
