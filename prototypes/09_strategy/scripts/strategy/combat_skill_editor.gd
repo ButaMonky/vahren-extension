@@ -1078,29 +1078,39 @@ class SkillPreview extends Control:
 			draw_circle(center, radius, Color("#e9b65b35") if trail else Color("#50c7b444"))
 			draw_circle(center, radius, Color("#f4c77d") if trail else Color("#78e4d2"), false, 1.5, true)
 		var children: PackedByteArray = shown.children
+		var slots: PackedInt32Array = shown.child_slots
 		var child_count := 0
 		for index in shown.shots.size():
 			var shot: Vector2 = shown.shots[index]
 			var child: bool = index < children.size() and children[index] != 0
 			child_count += int(child)
-			draw_circle(field.position + shot * scale, 3.0 if child else 4.0,
-				Color("#ffd482") if child or children.is_empty() else Color("#a9fff1"), true, -1.0, true)
+			var slot := slots[index] if index < slots.size() else -1
+			var color := Color("#a9fff1") if not child and not children.is_empty() else _child_preview_color(slot)
+			draw_circle(field.position + shot * scale, 3.0 if child else 4.0, color, true, -1.0, true)
 		if skill.kind == "homing_shot" and show_hit_guide:
 			var center: Vector2 = shown.hit_center if shown.hit_center != null else shown.target
 			var splash: Dictionary = skill.get("impact_splash", {})
 			var radius := float(splash.get("radius", VolleyFlight.TARGET_RADIUS))
 			_draw_hit_guide(caster, field.position + center * scale, radius * scale, true)
 			if shown.child_hit_center != null:
-				var projectile: Dictionary = resolved_followups.get("child", {}).get("projectile", {})
-				var child_radius := float(projectile.get("impact_splash", {}).get("radius", VolleyFlight.TARGET_RADIUS))
-				draw_circle(field.position + Vector2(shown.child_hit_center) * scale, child_radius * scale,
-					Color("#ffd482"), false, 1.5, true)
+				var route: Dictionary = resolved_followups.get("child", {})
+				var options: Array = route.get("projectiles", [])
+				for slot: int in shown.child_hit_slots:
+					var projectile: Dictionary = options[slot] if slot >= 0 and slot < options.size() else route.get("projectile", {})
+					var child_radius := float(projectile.get("impact_splash", {}).get("radius", VolleyFlight.TARGET_RADIUS))
+					draw_circle(field.position + Vector2(shown.child_hit_center) * scale, child_radius * scale,
+						_child_preview_color(slot), false, 1.5, true)
 		var status := "射程内"
 		if changed:
 			status = "指定の射程外" if shown.alive else "倒れた"
 		var children_label := "（うち子弾 %d 発）" % child_count if child_count > 0 else ""
 		draw_string(font, Vector2(16, size.y - 8),
 			"標的：%s　｜　飛行中：%d 発%s　｜　設置：%d 件" % [status, shown.shots.size(), children_label, areas.size() / 7])
+
+	func _child_preview_color(slot: int) -> Color:
+		if slot < 0:
+			return Color("#ffd482")
+		return Color.from_hsv(fposmod(0.10 + slot * 0.17, 1.0), 0.40, 1.0)
 
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
@@ -1539,7 +1549,7 @@ func _next_skill_user(id: String) -> String:
 	for other: String in skills:
 		for key: String in ["impact_followup", "range_end_followup", "flight_followup", "flight_child_followup"]:
 			var link: Variant = skills[other].get(key)
-			if link is Dictionary and link.get("skill") == id:
+			if link is Dictionary and (link.get("skill") == id or (key == "flight_child_followup" and id in Skill.child_option_ids(link))):
 				var label := String(skills[other].get("name", "")).strip_edges()
 				return other if label.is_empty() else label
 	return ""
@@ -2256,7 +2266,11 @@ func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, previ
 		if id != _active and Skill.usable_as_child(skills[id], _effect_catalog):
 			child_ids.append(id)
 	var child_link: Dictionary = skill.get("flight_child_followup", {})
-	var child := _followup_row(grid, "飛行中の子弾", "SkillFlightChild", child_link, skills, child_ids, true, true)
+	var child_order := Skill.child_option_ids(child_link)
+	var first_link := child_link.duplicate()
+	if not child_order.is_empty():
+		first_link.skill = child_order[0]
+	var child := _followup_row(grid, "飛行中の子弾", "SkillFlightChild", first_link, skills, child_ids, true, true)
 	child.picker.tooltip_text = "飛行中の弾から、同じ標的を追う別の弾を出します。子弾から続く派生は発動しません。"
 	var power_label := Label.new()
 	power_label.text = "子弾の威力（%）"
@@ -2269,6 +2283,55 @@ func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, previ
 	power.value = float(child_link.get("power", 0.5)) * 100.0
 	power.editable = child.picker.selected > 0
 	grid.add_child(power)
+	var mode_label := Label.new()
+	mode_label.text = "子弾の選び方"
+	grid.add_child(mode_label)
+	var mode := OptionButton.new()
+	mode.name = "SkillFlightChildMode"
+	mode.add_item("順番")
+	mode.add_item("抽選")
+	mode.add_item("同時発射")
+	mode.tooltip_text = "順番は上から繰り返します。抽選は毎回1つを同じ確率で選び、同時発射はすべてを放ちます。"
+	mode.select(maxi(0, Skill.CHILD_MODES.find(child_link.get("mode", "ordered"))))
+	grid.add_child(mode)
+	var order_label := Label.new()
+	order_label.text = "子弾の候補順"
+	grid.add_child(order_label)
+	var candidates := VBoxContainer.new()
+	grid.add_child(candidates)
+	var order := ItemList.new()
+	order.name = "SkillFlightChildOrder"
+	order.custom_minimum_size.y = 72
+	candidates.add_child(order)
+	var buttons := HBoxContainer.new()
+	candidates.add_child(buttons)
+	var add_picker := OptionButton.new()
+	add_picker.name = "SkillFlightChildCandidate"
+	add_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add_picker.fit_to_longest_item = false
+	add_picker.clip_text = true
+	for id: String in child_ids:
+		add_picker.add_item(String(skills[id].get("name", id)))
+		add_picker.set_item_metadata(add_picker.item_count - 1, id)
+	buttons.add_child(add_picker)
+	var append := Button.new()
+	append.name = "SkillFlightChildAdd"
+	append.text = "追加"
+	buttons.add_child(append)
+	var up := Button.new()
+	up.name = "SkillFlightChildUp"
+	up.text = "↑"
+	up.tooltip_text = "選んだ候補を1つ上へ"
+	buttons.add_child(up)
+	var down := Button.new()
+	down.name = "SkillFlightChildDown"
+	down.text = "↓"
+	down.tooltip_text = "選んだ候補を1つ下へ"
+	buttons.add_child(down)
+	var drop := Button.new()
+	drop.name = "SkillFlightChildRemove"
+	drop.text = "削除"
+	buttons.add_child(drop)
 	var picker := OptionButton.new()
 	picker.name = "SkillFollowupPreview"
 	picker.add_item("命中する例")
@@ -2298,6 +2361,27 @@ func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, previ
 		seek.max_value = _skill_preview_end(skill, _volley_preview)
 		preview.time = seek.value
 		preview.queue_redraw()
+	var refresh_order := func(selected: int):
+		order.clear()
+		for id: String in child_order:
+			var slot := order.item_count
+			order.add_item("%d  %s" % [slot + 1, skills.get(id, {}).get("name", id)])
+			order.set_item_metadata(slot, id)
+		if selected >= 0 and selected < order.item_count:
+			order.select(selected)
+		mode.disabled = child_order.is_empty()
+		order_label.visible = not child_order.is_empty()
+		candidates.visible = order_label.visible
+		append.disabled = add_picker.item_count == 0 or child_order.size() >= Skill.CHILD_OPTION_LIMIT
+		up.disabled = selected <= 0
+		down.disabled = selected < 0 or selected >= child_order.size() - 1
+		drop.disabled = selected < 0
+		child.picker.select(0)
+		if not child_order.is_empty():
+			for index in range(1, child.picker.item_count):
+				if child.picker.get_item_metadata(index) == child_order[0]:
+					child.picker.select(index)
+					break
 	var write := func():
 		for entry: Array in [["impact_followup", hit], ["range_end_followup", expiry], ["flight_followup", flight]]:
 			var row: Dictionary = entry[1]
@@ -2307,11 +2391,16 @@ func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, previ
 				skill[entry[0]] = {"skill": row.picker.get_selected_metadata(), time_key: row.time.value}
 			else:
 				skill.erase(entry[0])
-		power.editable = child.picker.selected > 0
+		power.editable = not child_order.is_empty()
 		child.time.editable = power.editable
 		if power.editable:
-			skill.flight_child_followup = {"skill": child.picker.get_selected_metadata(),
-				"interval": child.time.value, "power": power.value / 100.0}
+			var child_config := {"interval": child.time.value, "power": power.value / 100.0}
+			if child_order.size() == 1 and mode.selected == 0:
+				child_config.skill = child_order[0]
+			else:
+				child_config.skills = child_order.duplicate()
+				child_config.mode = Skill.CHILD_MODES[mode.selected]
+			skill.flight_child_followup = child_config
 		else:
 			skill.erase("flight_child_followup")
 		show_case.call()
@@ -2319,9 +2408,57 @@ func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, previ
 		edited.emit()
 	picker.item_selected.connect(func(_index: int): show_case.call())
 	power.value_changed.connect(func(_next: float): write.call())
-	for row: Dictionary in [hit, expiry, flight, child]:
+	for row: Dictionary in [hit, expiry, flight]:
 		row.picker.item_selected.connect(func(_index: int): write.call())
 		row.time.value_changed.connect(func(_seconds: float): write.call())
+	child.picker.item_selected.connect(func(index: int):
+		if index == 0:
+			child_order.clear()
+		else:
+			var id: String = child.picker.get_item_metadata(index)
+			var old := child_order.find(id)
+			if child_order.is_empty():
+				child_order.append(id)
+			elif old > 0:
+				child_order[old] = child_order[0]
+				child_order[0] = id
+			else:
+				child_order[0] = id
+		refresh_order.call(0 if not child_order.is_empty() else -1)
+		write.call())
+	child.time.value_changed.connect(func(_seconds: float): write.call())
+	mode.item_selected.connect(func(_index: int): write.call())
+	order.item_selected.connect(func(index: int):
+		up.disabled = index == 0
+		down.disabled = index == child_order.size() - 1
+		drop.disabled = false)
+	append.pressed.connect(func():
+		var id: String = add_picker.get_selected_metadata()
+		if id not in child_order and child_order.size() < Skill.CHILD_OPTION_LIMIT:
+			child_order.append(id)
+			refresh_order.call(child_order.size() - 1)
+			write.call())
+	var move := func(delta: int):
+		var selected := order.get_selected_items()
+		if selected.is_empty():
+			return
+		var from := selected[0]
+		var to := from + delta
+		if to >= 0 and to < child_order.size():
+			var id := child_order[from]
+			child_order[from] = child_order[to]
+			child_order[to] = id
+			refresh_order.call(to)
+			write.call()
+	up.pressed.connect(func(): move.call(-1))
+	down.pressed.connect(func(): move.call(1))
+	drop.pressed.connect(func():
+		var selected := order.get_selected_items()
+		if not selected.is_empty():
+			child_order.remove_at(selected[0])
+			refresh_order.call(mini(selected[0], child_order.size() - 1))
+			write.call())
+	refresh_order.call(0 if not child_order.is_empty() else -1)
 	show_case.call()
 
 
@@ -2905,8 +3042,11 @@ func _status() -> void:
 		_notice.text += "\nこの環境の戦闘では独立した射程切れの設置技を試せません。"
 	if selected.has("flight_followup") and not ClassDB.class_has_method("BattleNative", "set_unit_type_flight_field_effect"):
 		_notice.text += "\nこの環境の戦闘では飛行中の設置技を試せません。"
-	if selected.has("flight_child_followup") and not ClassDB.class_has_method("BattleNative", "get_homing_shot_children"):
-		_notice.text += "\nこの環境の戦闘では子弾を試せません。"
+	if selected.has("flight_child_followup"):
+		if not ClassDB.class_has_method("BattleNative", "get_homing_shot_children"):
+			_notice.text += "\nこの環境の戦闘では子弾を試せません。"
+		elif selected.flight_child_followup.has("skills") and not ClassDB.class_has_method("BattleNative", "get_homing_child_slots"):
+			_notice.text += "\nこの環境の戦闘では子弾の候補を切り替えられません。"
 	if selected.has("on_hit_lua") and (not ClassDB.class_exists("LuaAPI")
 			or not ClassDB.class_has_method("BattleNative", "apply_effect")
 			or not ClassDB.class_has_method("BattleNative", "get_fixed_units")

@@ -124,6 +124,8 @@ public:
 	bool supports_lunge_strike() const { return true; }
 	PackedVector2Array get_homing_shots() const;
 	PackedByteArray get_homing_shot_children() const;
+	PackedInt32Array get_homing_child_slots() const;
+	bool set_unit_type_homing_child_slot_effect(int type, int slot, int def);
 	bool set_unit_type_homing_child_effect(int type, int def);
 	PackedFloat32Array get_homing_impact_splashes() const;
 	PackedFloat32Array get_piercing_shots() const;

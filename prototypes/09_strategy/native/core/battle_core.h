@@ -100,9 +100,18 @@ struct HomingShot {
 	Vec2 pos;
 	float left = 0;
 	int child_type = -1;  // 派生した時点の兵種から子弾の設定を読む。
+	int child_slot = -1;
+};
+
+struct HomingChildOption {
+	HomingDef homing;
+	int effect = -1;
 };
 
 constexpr int HOMING_CHILD_LIMIT = 256;
+constexpr int HOMING_CHILD_OPTIONS = 8;
+constexpr int HOMING_CHILD_SLOT_SHIFT = 8;
+enum HomingChildMode { CHILD_ORDERED, CHILD_RANDOM, CHILD_TOGETHER };
 
 constexpr int PIERCING_SHOT_MAX_HITS = 32;
 struct PiercingDef {
@@ -239,6 +248,8 @@ struct UnitType {
 	double homing_child_interval = 0;
 	float homing_child_power = 0;
 	int homing_child_effect = -1;
+	std::vector<HomingChildOption> homing_child_options;
+	int homing_child_mode = CHILD_ORDERED;
 	SummonWave summon_wave;
 	float ally_heal_amount = 0;
 	int on_hit_effect = -1;
@@ -400,6 +411,7 @@ public:
 	bool set_unit_type_on_hit_effect(int type, int def);
 	bool set_unit_type_impact_field_effect(int type, int def, int channel = 0);
 	bool set_unit_type_homing_child_effect(int type, int def);
+	bool set_unit_type_homing_child_slot_effect(int type, int slot, int def);
 	bool remove_effect(int unit, int def);
 	void apply_effect(int unit, int def, int stacks);   // 技などから1回だけかける
 	// ---- 動き方（2 以降を追加する。0 = 歩き・1 = 飛行は今まで通り） ----

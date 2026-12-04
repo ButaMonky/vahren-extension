@@ -70,6 +70,9 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("supports_lunge_strike"), &BattleNative::supports_lunge_strike);
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
 	ClassDB::bind_method(D_METHOD("get_homing_shot_children"), &BattleNative::get_homing_shot_children);
+	ClassDB::bind_method(D_METHOD("get_homing_child_slots"), &BattleNative::get_homing_child_slots);
+	ClassDB::bind_method(D_METHOD("set_unit_type_homing_child_slot_effect", "type", "slot", "def"),
+			&BattleNative::set_unit_type_homing_child_slot_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_homing_child_effect", "type", "def"), &BattleNative::set_unit_type_homing_child_effect);
 	ClassDB::bind_method(D_METHOD("get_homing_impact_splashes"), &BattleNative::get_homing_impact_splashes);
 	ClassDB::bind_method(D_METHOD("get_piercing_shots"), &BattleNative::get_piercing_shots);
@@ -309,6 +312,43 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			if (radius >= 0.05f && radius <= 8.0f && factor >= 0.01f && factor <= 2.0f) {
 				u.homing_child.impact_radius = radius;
 				u.homing_child.impact_factor = factor;
+			}
+		}
+	}
+	const Variant options_value = t.get("homing_children", Variant());
+	if (u.homing.speed > 0 && options_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary options = options_value;
+		const Variant projectiles_value = options.get("projectiles", Variant());
+		const String mode = options.get("mode", "ordered");
+		const double interval = (double)options.get("interval", 0);
+		const float power = (float)options.get("power", 0);
+		if (projectiles_value.get_type() == Variant::ARRAY && (mode == "ordered" || mode == "random" || mode == "together")
+				&& interval >= 0.1 && interval <= 10 && power >= 0.05f && power <= 2.0f) {
+			const Array projectiles = projectiles_value;
+			std::vector<vx::HomingChildOption> candidates;
+			if (projectiles.size() <= vx::HOMING_CHILD_OPTIONS) {
+				for (int i = 0; i < projectiles.size(); ++i) {
+					if (projectiles[i].get_type() != Variant::DICTIONARY) break;
+					const Dictionary entry = projectiles[i];
+					const float speed = (float)entry.get("speed", 0);
+					const float distance = (float)entry.get("distance", 0);
+					if (!(speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f)) break;
+					vx::HomingDef homing{speed, distance};
+					const float radius = (float)entry.get("splash_radius", 0);
+					const float factor = (float)entry.get("splash_factor", 0);
+					if (radius >= 0.05f && radius <= 8.0f && factor >= 0.01f && factor <= 2.0f) {
+						homing.impact_radius = radius;
+						homing.impact_factor = factor;
+					}
+					candidates.push_back({homing});
+				}
+			}
+			if (!candidates.empty() && (int)candidates.size() == projectiles.size()) {
+				u.homing_child_options = std::move(candidates);
+				u.homing_child_interval = interval;
+				u.homing_child_power = power;
+				u.homing_child_mode = mode == "random" ? vx::CHILD_RANDOM :
+						(mode == "together" ? vx::CHILD_TOGETHER : vx::CHILD_ORDERED);
 			}
 		}
 	}
@@ -597,6 +637,19 @@ PackedByteArray BattleNative::get_homing_shot_children() const {
 	uint8_t *out = children.ptrw();
 	for (size_t i = 0; i < shots.size(); ++i) out[i] = shots[i].child_type >= 0;
 	return children;
+}
+
+PackedInt32Array BattleNative::get_homing_child_slots() const {
+	const auto &shots = battle.homing_shots();
+	PackedInt32Array slots;
+	slots.resize(shots.size());
+	int32_t *out = slots.ptrw();
+	for (size_t i = 0; i < shots.size(); ++i) out[i] = shots[i].child_slot;
+	return slots;
+}
+
+bool BattleNative::set_unit_type_homing_child_slot_effect(int type, int slot, int def) {
+	return battle.set_unit_type_homing_child_slot_effect(type, slot, def);
 }
 
 bool BattleNative::set_unit_type_homing_child_effect(int type, int def) {

@@ -114,6 +114,10 @@ func start(sim: RefCounted, stage: Dictionary, core: RefCounted) -> void:
 				var child: Dictionary = follow.get("child", {}).get("projectile", {})
 				if child.get("name") is String:
 					_followups[Vector2i(unit, 3)] = child.name
+				var options: Array = follow.get("child", {}).get("projectiles", [])
+				for child_index in options.size():
+					if options[child_index].get("name") is String:
+						_followups[Vector2i(unit, 4 + child_index)] = options[child_index].name
 	_refresh()
 
 
@@ -154,7 +158,8 @@ func record(sim: RefCounted) -> void:
 				actor = _unit_name(sim, source)
 				effect = _skills.get(source, "回復" if kind == NativeEvent.HEAL else "通常攻撃")
 				if flags & Sim.HIT_HOMING_CHILD:
-					effect += " → " + String(_followups.get(Vector2i(source, 3), "子弾"))
+					var slot := Sim.homing_child_slot(flags)
+					effect += " → " + String(_followups.get(Vector2i(source, 4 + slot), "子弾"))
 					if flags & Sim.HIT_SECONDARY:
 						effect += "（爆風）"
 				elif flags & Sim.HIT_IMPACT_FIELD:

@@ -46,6 +46,7 @@ func _run() -> void:
 	_check_child_hit(true)
 	_check_child_cancellation_on_transform()
 	_check_child_preview()
+	_check_child_options_lua()
 	print("技の命中Lua拡張　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
 
@@ -290,6 +291,27 @@ func _check_child_preview() -> void:
 		saw_range_end = saw_range_end or 1 in sample.field_channels
 		hit_in_miss = hit_in_miss or sample.hit_center != null
 	_check(saw_range_end and not hit_in_miss, "子弾付きの既定の追尾弾も、射程切れの例では親弾が外れる")
+
+
+func _check_child_options_lua() -> void:
+	var shot := Skill.homing_shot("二つの弾を生む光")
+	shot.merge({"speed": 7.5, "distance": 8.0}, true)
+	var first := Skill.homing_shot("一番目の印")
+	first.merge({"speed": 30.0, "distance": 6.0, "on_hit_lua": 'apply_status("first_mark")'}, true)
+	var second := Skill.homing_shot("二番目の印")
+	second.merge({"speed": 30.0, "distance": 6.0, "on_hit_lua": 'apply_status("second_mark")'}, true)
+	var sim := _battle(shot, {"child": {"projectiles": [first, second], "mode": "together", "interval": 0.1, "power": 0.5}})
+	var target: int = sim.squad_leader[1]
+	var slots := {}
+	for frame in 80:
+		sim.step()
+		for flags: int in _hit_flags(sim, target):
+			if flags & Sim.HIT_HOMING_CHILD:
+				slots[Sim.homing_child_slot(flags)] = true
+		if slots.size() == 2:
+			break
+	_check(slots.has(0) and slots.has(1) and _has(sim, target, DIRECT) and _has(sim, target, FOLLOWUP),
+		"同時発射した子弾は候補番号とそれぞれの命中Luaを保つ")
 
 
 # C++が出したイベントを読み、画面に見える光で命中を推定しない。

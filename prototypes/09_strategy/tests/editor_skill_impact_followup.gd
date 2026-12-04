@@ -10,7 +10,9 @@ const MOVED := "user://impact-followup-moved/"
 var _authored_work: Dictionary = {}
 var _parent := ""
 var _projectile_child := ""
-var _flight_child := OS.get_environment("VAHREN_FOLLOWUP_CHILD") == "1"
+var _alternate_child := ""
+var _child_options := OS.get_environment("VAHREN_FOLLOWUP_CHILD") == "2"
+var _flight_child := _child_options or OS.get_environment("VAHREN_FOLLOWUP_CHILD") == "1"
 var _child := ""
 var _expiry_child := ""
 var _landing := -1
@@ -98,6 +100,12 @@ func _author() -> void:
 		_projectile_child = dialog._active
 		(dialog.find_child("SkillShotSpeed", true, false) as SpinBox).value = 30.0
 		(dialog.find_child("SkillShotDistance", true, false) as SpinBox).value = 10.0
+		if _child_options:
+			if not _check(_press(dialog, "複製"), "別速度の子弾候補を作る"):
+				editor.queue_free()
+				return
+			_alternate_child = dialog._active
+			(dialog.find_child("SkillShotSpeed", true, false) as SpinBox).value = 24.0
 		if not _check(_press(dialog, "技を追加", true) and _press(dialog, "追尾弾を追加"), "子弾とは別に親の追尾弾を作る"):
 			editor.queue_free()
 			return
@@ -183,13 +191,47 @@ func _author() -> void:
 				break
 		interval.value = 0.1
 		power.value = 50.0
+		if _child_options:
+			var mode := dialog.find_child("SkillFlightChildMode", true, false) as OptionButton
+			var candidates := dialog.find_child("SkillFlightChildCandidate", true, false) as OptionButton
+			var order := dialog.find_child("SkillFlightChildOrder", true, false) as ItemList
+			for index in candidates.item_count:
+				if candidates.get_item_metadata(index) == _alternate_child:
+					candidates.select(index)
+					break
+			var add := dialog.find_child("SkillFlightChildAdd", true, false) as Button
+			add.pressed.emit()
+			_check(order.item_count == 2, "2種類目の子弾を候補として追加する")
+			var up := dialog.find_child("SkillFlightChildUp", true, false) as Button
+			up.pressed.emit()
+			_check(order.get_item_metadata(0) == _alternate_child and order.get_item_metadata(1) == _projectile_child,
+				"候補順を画面で入れ替える")
+			for mode_index in [0, 1]:
+				mode.select(mode_index)
+				mode.item_selected.emit(mode_index)
+				seek.value = 0.16
+				var result: Dictionary = preview.volley_flight_frame()
+				var slots: PackedInt32Array = result.get("child_slots", PackedInt32Array())
+				_check(slots.size() == 2 and slots[0] == -1 and slots[1] in [0, 1]
+					and (mode_index != 0 or slots[1] == 0), "順番・抽選の下見は候補を1つ出す")
+			mode.select(2)
+			mode.item_selected.emit(2)
+			var panel := mode.get_parent()
+			while panel != null and not panel is ScrollContainer:
+				panel = panel.get_parent()
+			if panel is ScrollContainer:
+				panel.ensure_control_visible(order)
 		(dialog.find_child("SkillShotSpeed", true, false) as SpinBox).value = 15.0
 		seek.value = 0.16
 		var sample: Dictionary = preview.volley_flight_frame()
 		var shots: PackedVector2Array = sample.get("shots", PackedVector2Array())
-		_check(sample.get("children", PackedByteArray()) == PackedByteArray([0, 1])
-			and shots.size() == 2 and shots[0].distance_to(shots[1]) > 0.1,
-			"下見で飛行中の親弾から異なる速さの子弾が出る")
+		if _child_options:
+			_check(sample.get("child_slots", PackedInt32Array()) == PackedInt32Array([-1, 0, 1]),
+				"同時発射の下見で候補全部が出る")
+		else:
+			_check(sample.get("children", PackedByteArray()) == PackedByteArray([0, 1])
+				and shots.size() == 2 and shots[0].distance_to(shots[1]) > 0.1,
+				"下見で飛行中の親弾から異なる速さの子弾が出る")
 	var capture := OS.get_environment("VAHREN_FOLLOWUP_CAPTURE")
 	if not capture.is_empty():
 		await RenderingServer.frame_post_draw
@@ -262,10 +304,13 @@ func _install_fixture(game: Node) -> bool:
 	game._workshop_scenario = receiver.data
 	game._workshop_portable_work = BundleAssets.portable_identity(scenario_path)
 	var parent: Dictionary = receiver.data.battle_skills[_parent]
+	var expected_child := {"skill": _projectile_child, "interval": 0.1, "power": 0.5}
+	if _child_options:
+		expected_child = {"skills": [_alternate_child, _projectile_child], "mode": "together", "interval": 0.1, "power": 0.5}
 	return parent.impact_followup == {"skill": _child, "delay": 0.4} \
 		and parent.range_end_followup == {"skill": _expiry_child, "delay": 0.2} \
 		and (not _flight or parent.flight_followup == {"skill": _expiry_child, "interval": 0.1}) \
-		and (not _flight_child or parent.flight_child_followup == {"skill": _projectile_child, "interval": 0.1, "power": 0.5})
+		and (not _flight_child or parent.flight_child_followup == expected_child)
 
 
 func _begin() -> void:
@@ -356,6 +401,7 @@ func _resume() -> void:
 		return
 	var visible := PackedInt32Array()
 	var child_hit := false
+	var child_slots := {}
 	var correct := true
 	var same := true
 	var placed_particle := false
@@ -371,6 +417,7 @@ func _resume() -> void:
 			for row in range(0, events.size(), 5):
 				if int(events[row]) == 0 and (int(events[row + 3]) & FollowupSim.HIT_HOMING_CHILD) != 0:
 					child_hit = true
+					child_slots[FollowupSim.homing_child_slot(int(events[row + 3]))] = true
 		same = same and reference.checksum() == battle.sim.checksum() and reference.get_events() == battle.sim.native.get_events()
 		var fields := _terminal_fields(battle)
 		if not fields.is_empty():
@@ -399,6 +446,8 @@ func _resume() -> void:
 		_check(placed_particle and hit_particle, "子の設置技で選んだ粒子が発動とともに出る")
 	if _flight_child:
 		_check(child_hit, "親弾が消えた後、移設先で保存から再開して子弾が命中する")
+	if _child_options:
+		_check(child_slots.has(0) and child_slots.has(1), "出撃と再開後に両方の候補が実際に命中する")
 	_check(same, "描画と粒子の有無で命中と発動順が変わらない")
 
 

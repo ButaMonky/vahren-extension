@@ -106,7 +106,7 @@ func sample(frame: int) -> Dictionary:
 	if frame < _history.size():
 		return _history[frame]
 	# 最終コマの座標は保つが、そのコマの命中を繰り返さない。
-	return _history.back().merged({"hit_center": null, "child_hit_center": null}, true)
+	return _history.back().merged({"hit_center": null, "child_hit_center": null, "child_hit_slots": PackedInt32Array()}, true)
 
 
 # 戦闘の弾配列から、刻みごとの座標を取り出す。
@@ -124,6 +124,7 @@ func _snapshot(battle: Object) -> Dictionary:
 	var target: Vector2 = battle.get_positions()[1]
 	var hit_center: Variant = null
 	var child_hit_center: Variant = null
+	var child_hit_slots := PackedInt32Array()
 	if _skill.kind == "homing_shot":
 		var events: PackedFloat32Array = battle.get_events()
 		for i in range(0, events.size(), EVENT_STRIDE):
@@ -133,11 +134,17 @@ func _snapshot(battle: Object) -> Dictionary:
 				continue
 			if flags & Sim.HIT_HOMING_CHILD:
 				child_hit_center = target
+				var slot := Sim.homing_child_slot(flags)
+				if slot not in child_hit_slots:
+					child_hit_slots.append(slot)
 			else:
 				hit_center = target
 	var children := PackedByteArray()
 	if _followups.has("child") and battle.has_method("get_homing_shot_children"):
 		children = battle.get_homing_shot_children()
+	var child_slots := PackedInt32Array()
+	if _followups.has("child") and battle.has_method("get_homing_child_slots"):
+		child_slots = battle.get_homing_child_slots()
 	var fields := PackedFloat32Array()
 	var channels := PackedByteArray()
 	if not _followups.is_empty() and battle.has_method("get_ground_fields"):
@@ -149,7 +156,8 @@ func _snapshot(battle: Object) -> Dictionary:
 	return {"target": target, "alive": battle.get_alive()[1] != 0,
 		"target_changed": _change_at >= 0 and battle.get_tick() >= _change_at + 1,
 		"shots": shots, "hit_center": hit_center,
-		"child_hit_center": child_hit_center, "fields": fields, "field_channels": channels, "children": children}
+		"child_hit_center": child_hit_center, "child_hit_slots": child_hit_slots,
+		"fields": fields, "field_channels": channels, "children": children, "child_slots": child_slots}
 
 
 static func followup_tail(followups: Dictionary) -> float:
@@ -157,9 +165,11 @@ static func followup_tail(followups: Dictionary) -> float:
 	for branch: Dictionary in [followups, followups.get("range_end", {}), followups.get("flight", {})]:
 		if branch.has("field"):
 			tail = maxf(tail, float(branch.get("delay", 0.0)) + float(branch.field.duration))
-	var child: Dictionary = followups.get("child", {}).get("projectile", {})
-	if not child.is_empty():
-		tail = maxf(tail, float(child.distance) / float(child.speed))
+	var route: Dictionary = followups.get("child", {})
+	var options: Array = route.get("projectiles", [route.get("projectile", {})])
+	for child: Dictionary in options:
+		if not child.is_empty():
+			tail = maxf(tail, float(child.distance) / float(child.speed))
 	return tail
 
 

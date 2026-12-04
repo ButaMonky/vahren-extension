@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 6;
+constexpr uint32_t VERSION = 7;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -59,9 +59,11 @@ struct BattleCheckpoint {
 	CHECKPOINT_RECORD(FixedStrike, v.duration, v.hit_start, v.hit_end, v.radius,
 			v.lunge_start, v.lunge_end, v.lunge_hit_start, v.lunge_hit_end, v.lunge_distance)
 	CHECKPOINT_RECORD(HomingDef, v.speed, v.distance, v.impact_radius, v.impact_factor)
+	CHECKPOINT_RECORD(HomingChildOption, v.homing, v.effect)
 	template <class A, class T> static void record_homing(A &io, T &v) {
 		io(v.source, v.target, v.launched, v.pos, v.left);
 		if (io.version >= 6) io(v.child_type);
+		if (io.version >= 7) io(v.child_slot);
 	}
 	template <class A> static void record(A &io, const HomingShot &v) { record_homing(io, v); }
 	template <class A> static void record(A &io, HomingShot &v) { record_homing(io, v); }
@@ -95,6 +97,7 @@ struct BattleCheckpoint {
 		if (io.version >= 4) io(v.range_end_field, v.range_end_field_delay, v.range_end_field_effect);
 		if (io.version >= 5) io(v.flight_field, v.flight_field_interval, v.flight_field_effect);
 		if (io.version >= 6) io(v.homing_child, v.homing_child_interval, v.homing_child_power, v.homing_child_effect);
+		if (io.version >= 7) io(v.homing_child_options, v.homing_child_mode);
 	}
 	template <class A> static void record(A &io, const UnitType &v) { record_unit_type(io, v); }
 	template <class A> static void record(A &io, UnitType &v) { record_unit_type(io, v); }
@@ -316,6 +319,17 @@ struct BattleCheckpoint {
 					|| type.piercing.max_hits < 1 || type.piercing.max_hits > PIERCING_SHOT_MAX_HITS
 					|| type.chain.max_hops < 0 || type.chain.max_hops > CHAIN_SHOT_MAX_HOPS) return false;
 		}
+		for (const UnitType &type : b.types) {
+			if (type.homing_child_options.empty()) continue;
+			if (type.homing_child_options.size() > HOMING_CHILD_OPTIONS || type.homing.speed <= 0
+					|| type.homing_child_mode < CHILD_ORDERED || type.homing_child_mode > CHILD_TOGETHER
+					|| type.homing_child_interval < 0.1 || type.homing_child_interval > 10
+					|| type.homing_child_power < 0.05f || type.homing_child_power > 2.0f) return false;
+			for (const HomingChildOption &option : type.homing_child_options) {
+				if (option.homing.speed < 0.1f || option.homing.speed > 120 || option.homing.distance < 0.1f
+						|| option.homing.distance > 120 || !optional_index(option.effect, b.effect_defs.size())) return false;
+			}
+		}
 		const size_t nu = b.units.size();
 		const size_t ns = b.squads.size();
 		for (const Unit &u : b.units) {
@@ -338,9 +352,14 @@ struct BattleCheckpoint {
 		}
 		int child_shots = 0;
 		for (const HomingShot &shot : b.shots) {
-			if (!index(shot.source, nu) || !index(shot.target, nu) || !optional_index(shot.child_type, b.types.size())
-					|| (shot.child_type >= 0 && (b.types[shot.child_type].homing_child.speed <= 0
-					|| ++child_shots > HOMING_CHILD_LIMIT))) return false;
+			if (!index(shot.source, nu) || !index(shot.target, nu) || !optional_index(shot.child_type, b.types.size())) return false;
+			if (shot.child_type < 0) {
+				if (shot.child_slot != -1) return false;
+			} else {
+				const UnitType &type = b.types[shot.child_type];
+				if (++child_shots > HOMING_CHILD_LIMIT || !optional_index(shot.child_slot, type.homing_child_options.size())
+						|| (shot.child_slot < 0 && type.homing_child.speed <= 0)) return false;
+			}
 		}
 		for (const PiercingShot &shot : b.piercings) {
 			if (!index(shot.source, nu) || shot.hit_count < 0 || shot.hit_count > PIERCING_SHOT_MAX_HITS) return false;
@@ -385,11 +404,12 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	// 新しい予約を使わない戦闘は従来の環境でも読み込める版のまま保存する。
 	writer.version = 1;
 	for (const UnitType &type : types) {
-		if (type.homing_child.speed > 0) {
-			writer.version = 6;
+		if (!type.homing_child_options.empty()) {
+			writer.version = 7;
 			break;
 		}
-		if (type.flight_field.radius > 0) writer.version = 5;
+		if (type.homing_child.speed > 0) writer.version = 6;
+		else if (type.flight_field.radius > 0) writer.version = std::max(writer.version, uint32_t(5));
 		else if (type.range_end_field.radius > 0) writer.version = std::max(writer.version, uint32_t(4));
 		else if (type.impact_field_on_range_end) writer.version = std::max(writer.version, uint32_t(3));
 		else if (type.impact_field.radius > 0) writer.version = std::max(writer.version, uint32_t(2));
