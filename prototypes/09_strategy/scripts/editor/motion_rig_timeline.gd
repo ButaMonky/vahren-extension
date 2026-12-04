@@ -1,6 +1,7 @@
 # 再生位置とキーを表示する。目盛りをドラッグして、その場で絵を確認できる。
 extends Control
 
+const RulerScale := preload("res://scripts/editor/timeline_ruler.gd")
 const LABEL_SPACE := 122.0
 const RULER := 25.0
 const ROW := 23.0
@@ -136,14 +137,12 @@ func _draw() -> void:
 		return
 	var font := get_theme_default_font()
 	var duration := _sync_view()
-	var divisions := clampi(int(size.x / 110.0), 2, 12)
-	for tick in range(divisions + 1):
-		var time := _view_start + _view_span * float(tick) / divisions
-		var x := _ruler_x(time)
-		draw_line(Vector2(x, RULER), Vector2(x, size.y), Color("#364454"))
-		var label := "%.3f" % time if _view_span / divisions < 0.01 else "%.2f" % time
-		var label_width := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
-		draw_string(font, Vector2(minf(x + 3, size.x - label_width - 2), 17), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#b5c2d3"))
+	for mark in RulerScale.marks(_view_start, _view_start + _view_span, _width() / _view_span, 1.0 / FRAME_SECONDS):
+		var x := _ruler_x(mark.at)
+		var label: String = mark.text
+		draw_line(Vector2(x, RULER - 4), Vector2(x, size.y), Color("#364454"))
+		if not label.is_empty() and x + 5 + font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x <= size.x:
+			draw_string(font, Vector2(x + 3, 17), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color("#b5c2d3"))
 	if maker.preview_loop:
 		var start_x := _ruler_x(maxf(maker.preview_start, _view_start))
 		var end_x := _ruler_x(minf(maker.preview_end, _view_start + _view_span))

@@ -233,6 +233,7 @@ class BoundsOverlay extends Control:
 
 
 class Timeline extends Control:
+	const RulerScale := preload("res://scripts/editor/timeline_ruler.gd")
 	const LABELS := 160.0
 	const MARKER_TOP := 28.0
 	const HEADER := 50.0
@@ -320,11 +321,7 @@ class Timeline extends Control:
 
 
 	func _step() -> float:
-		var target := _visible_duration() * 36.0 / _timeline_width()
-		for step: float in [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0]:
-			if step >= target:
-				return step
-		return 100.0
+		return RulerScale.interval(_timeline_width() / _visible_duration())
 
 
 	func _wheel(event: InputEventMouseButton) -> void:
@@ -551,14 +548,13 @@ class Timeline extends Control:
 		if workbench.shot.is_empty():
 			return
 		var font := get_theme_default_font()
-		var step := _step()
 		var last := _view_start + _visible_duration()
-		for division in range(ceili(_view_start / step), floori(last / step) + 1):
-			var seconds := division * step
-			var x := pixel(seconds)
+		for mark in RulerScale.marks(_view_start, last, _timeline_width() / _visible_duration()):
+			var x := pixel(mark.at)
+			var label: String = mark.text
 			draw_line(Vector2(x, 22), Vector2(x, size.y), Color("#354350"))
-			if x + 42 < size.x:
-				draw_string(font, Vector2(x + 3, 18), String.num(seconds, 2), 0, -1, 14, Color("#bbcad6"))
+			if not label.is_empty() and x + 5 + font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x <= size.x:
+				draw_string(font, Vector2(x + 3, 18), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#bbcad6"))
 		if workbench._display == 1:
 			var track: Dictionary = workbench._current()
 			if not track.is_empty():
