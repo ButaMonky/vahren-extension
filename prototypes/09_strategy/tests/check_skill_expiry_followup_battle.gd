@@ -19,11 +19,13 @@ func _initialize() -> void:
 	_check_termination(false, true, true)
 	_check_independent(false)
 	_check_independent(true)
+	_check_flight_interval(0.1)
+	_check_flight_interval(0.15)
 	print("射程切れの派生　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
 
-func _fixture(on_expiry: bool, hit: bool, independent := false) -> Object:
+func _fixture(on_expiry: bool, hit: bool, independent := false, flight_interval := 0.0) -> Object:
 	var battle: Object = ClassDB.instantiate("BattleNative")
 	var height_map := PackedInt32Array()
 	var walk := PackedByteArray()
@@ -45,13 +47,16 @@ func _fixture(on_expiry: bool, hit: bool, independent := false) -> Object:
 	if independent:
 		shooter.range_end_field = {"radius": 2.25, "duration": 0.4, "interval": 0.2, "atk_factor": 0.75}
 		shooter.range_end_field_delay = 0.2
+	if flight_interval > 0.0:
+		shooter.flight_field = {"radius": 0.5, "duration": 0.1, "interval": 0.1, "atk_factor": 0.5}
+		shooter.flight_field_interval = flight_interval
 	battle.add_unit_type(shooter)
 	battle.add_unit_type({"hp": 100, "atk": 0, "range": 0.0, "radius": 0.35,
 		"speed": 0.0, "ranged": true})
 	battle.begin(83)
 	battle.add_squad(0, 0, ORIGIN, Vector2.RIGHT)
-	battle.add_squad(1, 1, TARGET, Vector2.LEFT)
-	battle.add_squad(1, 1, TARGET + Vector2(0.0, 3.0), Vector2.LEFT)
+	battle.add_squad(1, 1, TARGET + (Vector2(2.0, 0.0) if flight_interval > 0.0 else Vector2.ZERO), Vector2.LEFT)
+	battle.add_squad(1, 1, TARGET + Vector2(2.0 if flight_interval > 0.0 else 0.0, 3.0), Vector2.LEFT)
 	battle.finish_setup()
 	battle.set_auto_team(0, false)
 	battle.set_auto_team(1, false)
@@ -135,6 +140,41 @@ func _check_independent(hit: bool) -> void:
 				and Vector2(fields[1], fields[2]).is_equal_approx(expected_center) and fields[3] == expected_radius
 	_check(observed, "命中なら命中用、飛距離切れなら別に指定した設置技が所定の地点と刻みで出る")
 	_check(replay_same, "保存して開き直しても選ばれる設置技が同じ")
+
+
+func _check_flight_interval(period: float) -> void:
+	var battle := _fixture(false, true, true, period)
+	for step in 45:
+		battle.step()
+		if not battle.get_homing_shots().is_empty():
+			break
+	var fired: int = battle.get_tick()
+	var starts := PackedInt32Array()
+	var positions := PackedVector2Array()
+	var restored: Object = ClassDB.instantiate("BattleNative")
+	var replaying := false
+	var equal := true
+	for elapsed in range(1, 26):
+		battle.step()
+		var fields: PackedFloat32Array = battle.get_ground_fields()
+		for index in range(0, fields.size(), 7):
+			if fields[index + 3] == 0.5 and fields[index + 4] == 0.0:
+				starts.append(battle.get_tick() - fired)
+				positions.append(Vector2(fields[index + 1], fields[index + 2]))
+		if elapsed == 5:
+			var data: PackedByteArray = battle.capture_checkpoint()
+			replaying = restored.restore_checkpoint(data)
+			_check(replaying, "複数のきっかけを設定した弾の飛行中に保存して再開できる")
+		elif replaying:
+			restored.step()
+			equal = equal and restored.get_ground_fields() == fields and restored.checksum() == battle.checksum()
+	var expected := PackedInt32Array([3, 6, 9]) if period == 0.1 else PackedInt32Array([5, 9])
+	var expected_positions := PackedVector2Array()
+	for offset in expected:
+		expected_positions.append(ORIGIN + Vector2(0.5 * offset, 0))
+	_check(starts == expected, "端数を含む時間間隔でも飛行中だけ設置する（%s秒）" % period)
+	_check(positions == expected_positions, "毎回その刻みに通った地点へ設置する")
+	_check(replaying and equal, "再開後も周期の位相、設置位置、戦闘結果が同じ")
 
 
 func _check(ok: bool, label: String) -> void:

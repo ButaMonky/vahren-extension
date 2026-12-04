@@ -490,6 +490,8 @@ class SkillPreview extends Control:
 		return hit + (windup_frame(float(followup.delay)) if float(followup.delay) > 0.0 else 0)
 
 	var impact_followup: Dictionary = {}
+	var flight_followup: Dictionary = {}
+	var resolved_followups: Dictionary = {}
 	var followup_preview_range_end := false
 	var followup_preview_hit := false
 
@@ -517,6 +519,27 @@ class SkillPreview extends Control:
 				pending += 1
 		return {"active": active, "pending": pending}
 
+	# 発射コマと終了コマは周期から除く。各弾の発射コマを起点にする。
+	func flight_followup_centers() -> PackedFloat32Array:
+		var centers := PackedFloat32Array()
+		if flight_followup.is_empty():
+			return centers
+		var path := _current_homing_flight()
+		var positions: PackedFloat32Array = path.positions
+		var interval := float(flight_followup.interval) * PREVIEW_TICK_RATE
+		var duration := windup_frame(float(flight_followup.field.duration))
+		var frame := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		var volley: Dictionary = skill.get("projectile_volley", {})
+		for index in int(volley.get("shot_count", 1)):
+			var release := volley_release_tick(volley, index) if not volley.is_empty() else 0
+			var age := frame - release
+			var first := maxi(1, 1 + floori((age - duration + 1e-7) / interval))
+			var last := floori((mini(positions.size() - 2, age) + 1e-7) / interval)
+			for occurrence in range(first, last + 1):
+				var pulse := ceili(occurrence * interval - 1e-7)
+				centers.append(positions[pulse])
+		return centers
+
 	# 後続の弾を発射した後でも、先に撃った弾の着弾コマは残る。
 	func _homing_hits_now() -> bool:
 		var travel := int(_current_homing_flight().hit)
@@ -538,7 +561,8 @@ class SkillPreview extends Control:
 		var radius := float(splash.get("radius", 0.0))
 		var field: Dictionary = impact_followup.get("field", {})
 		var field_radius := float(field.get("radius", 0.0))
-		var outer_radius := maxf(radius, field_radius)
+		var flight_radius := float(flight_followup.get("field", {}).get("radius", 0.0))
+		var outer_radius := maxf(maxf(radius, field_radius), flight_radius)
 		var miss: bool = followup_preview_range_end or impact_followup.get("trigger", "hit") == "range_end"
 		if miss:
 			reach = maxf(reach, distance + HOMING_TARGET_RADIUS + 1.0)
@@ -578,6 +602,13 @@ class SkillPreview extends Control:
 				draw_circle(target, radius * step, Color("#e89d59"), false, 1.5, true)
 				status = "命中・周囲に威力 %.0f%%" % float(splash.power)
 			draw_circle(origin + Vector2(positions[-1] * step, 0), 4.0, Color("#ffe59b"))
+		var trails := flight_followup_centers()
+		for offset in trails:
+			var center := origin + Vector2(offset * step, 0)
+			draw_circle(center, flight_radius * step, Color("#e9b65b35"))
+			draw_circle(center, flight_radius * step, Color("#f4c77d"), false, 1.5, true)
+		if not trails.is_empty():
+			status += "　飛行中の設置 %d 件" % trails.size()
 		var next := followup_state()
 		if int(next.get("active", 0)) > 0:
 			var field_center := limit if miss else target
@@ -998,11 +1029,11 @@ class SkillPreview extends Control:
 			_volley_flight = null
 			_volley_flight_key.clear()
 			return {}
-		var key := [skill, volley_target_invalid_tick, volley_target_defeated]
+		var key := [skill, volley_target_invalid_tick, volley_target_defeated, resolved_followups]
 		if _volley_flight_key != key:
 			_volley_flight_key = key.duplicate(true)
 			_volley_flight = VolleyFlight.new(skill, volley_target_invalid_tick, volley_target_defeated,
-				volley_shots_before_change().size())
+				volley_shots_before_change().size(), resolved_followups)
 		return _volley_flight.sample(floori(time * PREVIEW_TICK_RATE + 0.0001))
 
 	# 飛んでいる弾と標的を、時間を移動しても同じ縮尺の地図に描く。
@@ -1030,6 +1061,14 @@ class SkillPreview extends Control:
 			draw_line(target - Vector2(5, 5), target + Vector2(5, 5), Color("#ee897f"), 2.0, true)
 			draw_line(target - Vector2(5, -5), target + Vector2(5, -5), Color("#ee897f"), 2.0, true)
 		draw_string(font, target + Vector2(9, 4), "標的", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#f4b1a9"))
+		var areas: PackedFloat32Array = shown.fields
+		var channels: PackedByteArray = shown.field_channels
+		for row in range(0, areas.size(), 7):
+			var center := field.position + Vector2(areas[row + 1], areas[row + 2]) * scale
+			var radius := areas[row + 3] * scale
+			var trail := not channels.is_empty() and channels[row / 7] == 2
+			draw_circle(center, radius, Color("#e9b65b35") if trail else Color("#50c7b444"))
+			draw_circle(center, radius, Color("#f4c77d") if trail else Color("#78e4d2"), false, 1.5, true)
 		for shot: Vector2 in shown.shots:
 			draw_circle(field.position + shot * scale, 4.0, Color("#ffd482"), true, -1.0, true)
 		if skill.kind == "homing_shot" and show_hit_guide:
@@ -1041,7 +1080,7 @@ class SkillPreview extends Control:
 		if changed:
 			status = "指定の射程外" if shown.alive else "倒れた"
 		draw_string(font, Vector2(16, size.y - 8),
-			"標的：%s　｜　飛行中：%d 発" % [status, shown.shots.size()])
+			"標的：%s　｜　飛行中：%d 発　｜　設置：%d 件" % [status, shown.shots.size(), areas.size() / 7])
 
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
@@ -1478,7 +1517,7 @@ func _duplicate_skill() -> void:
 func _next_skill_user(id: String) -> String:
 	var skills: Dictionary = scenario.get("battle_skills", {})
 	for other: String in skills:
-		for key: String in ["impact_followup", "range_end_followup"]:
+		for key: String in ["impact_followup", "range_end_followup", "flight_followup"]:
 			var link: Variant = skills[other].get(key)
 			if link is Dictionary and link.get("skill") == id:
 				var label := String(skills[other].get("name", "")).strip_edges()
@@ -2190,6 +2229,8 @@ func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, previ
 			fields.append(id)
 	var hit := _followup_row(grid, "命中時", "SkillImpactFollowup", hit_link, skills, fields)
 	var expiry := _followup_row(grid, "射程切れ", "SkillRangeEndFollowup", expiry_link, skills, fields)
+	var flight := _followup_row(grid, "飛行中", "SkillFlightFollowup",
+		skill.get("flight_followup", {}), skills, fields, true)
 	var picker := OptionButton.new()
 	picker.name = "SkillFollowupPreview"
 	picker.add_item("命中する例")
@@ -2203,6 +2244,8 @@ func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, previ
 		var resolved := Skill.resolve_impact_followup(skill, skills, _effect_catalog)
 		var old_expiry: bool = resolved.get("trigger", "hit") == "range_end"
 		preview.impact_followup = {}
+		preview.resolved_followups = resolved
+		preview.flight_followup = resolved.get("flight", {})
 		if picker.selected == 0 and resolved.has("field") and not old_expiry:
 			preview.impact_followup = resolved
 		elif picker.selected == 1:
@@ -2214,28 +2257,29 @@ func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, previ
 		picker.disabled = resolved.is_empty()
 		preview.followup_preview_range_end = picker.selected == 1 and not picker.disabled
 		preview.followup_preview_hit = picker.selected == 0 and not picker.disabled
-		seek.max_value = _preview_duration(skill)
+		seek.max_value = _skill_preview_end(skill, _volley_preview)
 		preview.time = seek.value
 		preview.queue_redraw()
 	var write := func():
-		for entry: Array in [["impact_followup", hit], ["range_end_followup", expiry]]:
+		for entry: Array in [["impact_followup", hit], ["range_end_followup", expiry], ["flight_followup", flight]]:
 			var row: Dictionary = entry[1]
-			row.delay.editable = row.picker.selected > 0
-			if row.delay.editable:
-				skill[entry[0]] = {"skill": row.picker.get_selected_metadata(), "delay": row.delay.value}
+			row.time.editable = row.picker.selected > 0
+			if row.time.editable:
+				var time_key := "interval" if entry[0] == "flight_followup" else "delay"
+				skill[entry[0]] = {"skill": row.picker.get_selected_metadata(), time_key: row.time.value}
 			else:
 				skill.erase(entry[0])
 		show_case.call()
 		_status()
 		edited.emit()
 	picker.item_selected.connect(func(_index: int): show_case.call())
-	for row: Dictionary in [hit, expiry]:
+	for row: Dictionary in [hit, expiry, flight]:
 		row.picker.item_selected.connect(func(_index: int): write.call())
-		row.delay.value_changed.connect(func(_seconds: float): write.call())
+		row.time.value_changed.connect(func(_seconds: float): write.call())
 	show_case.call()
 
 
-func _followup_row(grid: GridContainer, title: String, id: String, link: Dictionary, skills: Dictionary, fields: Array[String]) -> Dictionary:
+func _followup_row(grid: GridContainer, title: String, id: String, link: Dictionary, skills: Dictionary, fields: Array[String], periodic := false) -> Dictionary:
 	var label := Label.new()
 	label.text = title + "の設置技"
 	grid.add_child(label)
@@ -2253,16 +2297,17 @@ func _followup_row(grid: GridContainer, title: String, id: String, link: Diction
 			picker.select(picker.item_count - 1)
 	grid.add_child(picker)
 	var delay_label := Label.new()
-	delay_label.text = title + "からの遅れ（秒）"
+	delay_label.text = "飛行中の設置間隔（秒）" if periodic else title + "からの遅れ（秒）"
 	grid.add_child(delay_label)
-	var delay := SpinBox.new()
-	delay.name = id + "Delay"
-	delay.max_value = 10.0
-	delay.step = 0.01
-	delay.value = float(link.get("delay", 0.0))
-	delay.editable = picker.selected > 0
-	grid.add_child(delay)
-	return {"picker": picker, "delay": delay}
+	var time := SpinBox.new()
+	time.name = id + ("Interval" if periodic else "Delay")
+	time.min_value = 0.1 if periodic else 0.0
+	time.max_value = 10.0
+	time.step = 0.01
+	time.value = float(link.get("interval" if periodic else "delay", 0.2 if periodic else 0.0))
+	time.editable = picker.selected > 0
+	grid.add_child(time)
+	return {"picker": picker, "time": time}
 
 
 # 追尾弾の実命中を起点にする追加効果を設定する。
@@ -2542,7 +2587,8 @@ func _skill_preview_end(skill: Dictionary, timeline: VolleyTimeline) -> float:
 		seconds = maxf(seconds, maxf(change_at, float(timeline.preview.volley_state().reuse_ready_at)) + 0.1)
 		var releases := timeline.preview.volley_shots_before_change()
 		if not releases.is_empty():
-			seconds = maxf(seconds, releases[-1] + VolleyFlight.flight_seconds(skill))
+			seconds = maxf(seconds, releases[-1] + VolleyFlight.flight_seconds(skill)
+				+ VolleyFlight.followup_tail(timeline.preview.resolved_followups))
 	return seconds
 
 
@@ -2704,6 +2750,8 @@ func _preview_duration(skill: Dictionary) -> float:
 		var flight := SkillPreview.chain_preview_duration(skill) if skill.kind == "chain_shot" else distance / float(skill.speed) + 0.1
 		if skill.kind == "homing_shot":
 			var followup := Skill.resolve_impact_followup(skill, scenario.get("battle_skills", {}), _effect_catalog)
+			if followup.has("flight"):
+				flight = maxf(flight, float(skill.distance) / float(skill.speed) + float(followup.flight.field.duration) + 0.1)
 			for branch: Dictionary in [followup, followup.get("range_end", {})]:
 				if not branch.has("field"):
 					continue
@@ -2807,6 +2855,8 @@ func _status() -> void:
 			_notice.text += "\nこの環境の戦闘では射程切れの設置技を試せません。"
 	if selected.has("range_end_followup") and not ClassDB.class_has_method("BattleNative", "set_unit_type_range_end_field_effect"):
 		_notice.text += "\nこの環境の戦闘では独立した射程切れの設置技を試せません。"
+	if selected.has("flight_followup") and not ClassDB.class_has_method("BattleNative", "set_unit_type_flight_field_effect"):
+		_notice.text += "\nこの環境の戦闘では飛行中の設置技を試せません。"
 	if selected.has("on_hit_lua") and (not ClassDB.class_exists("LuaAPI")
 			or not ClassDB.class_has_method("BattleNative", "apply_effect")
 			or not ClassDB.class_has_method("BattleNative", "get_fixed_units")

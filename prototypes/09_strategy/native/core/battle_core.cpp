@@ -1153,19 +1153,28 @@ void Battle::advance_homing_shots() {
 			}
 			const bool range_end = result == Flight::expired && type.range_end_field.radius > 0;
 			const bool legacy_trigger = type.impact_field_on_range_end ? result == Flight::expired : result == Flight::hit;
-			const GroundFieldDef &field = range_end ? type.range_end_field : type.impact_field;
-			if ((range_end || legacy_trigger) && field.radius > 0) {
+			bool in_flight = false;
+			if (result == Flight::moving && type.flight_field.radius > 0) {
+				const double period = type.flight_field_interval * rules.tick_rate;
+				const int age = tick - shot.launched;
+				// 最初からの秒数で毎回丸める。端数を含む周期を整数刻みに固定しない。
+				in_flight = std::floor((age + 1e-7) / period) > std::floor((age - 1 + 1e-7) / period);
+			}
+			const GroundFieldDef &field = in_flight ? type.flight_field :
+					(range_end ? type.range_end_field : type.impact_field);
+			if ((in_flight || range_end || legacy_trigger) && field.radius > 0) {
 				const auto reserved = std::count_if(fields.begin(), fields.end(), [](const GroundField &field) {
 					return field.effect_override != GROUND_FIELD_SOURCE_EFFECT;
 				});
 				if (reserved < IMPACT_FIELD_LIMIT) {
-					const double wait = range_end ? type.range_end_field_delay : type.impact_field_delay;
+					const double wait = in_flight ? 0 : (range_end ? type.range_end_field_delay : type.impact_field_delay);
 					const int delay = wait > 0 ? ground_field_ticks(wait, rules.tick_rate) : 0;
 					const int start = tick + delay;
 					const int expiry = start + ground_field_ticks(field.duration, rules.tick_rate);
 					const Vec2 center = result == Flight::hit ? landing : shot.pos;
-					const int effect = range_end ? type.range_end_field_effect : type.impact_field_effect;
-					fields.push_back({source.id, start, expiry, start, 0, center, field, effect, range_end});
+					const int effect = in_flight ? type.flight_field_effect :
+							(range_end ? type.range_end_field_effect : type.impact_field_effect);
+					fields.push_back({source.id, start, expiry, start, 0, center, field, effect, range_end, in_flight});
 				}
 			}
 			if (result == Flight::hit && def.impact_radius > 0) {
@@ -1618,7 +1627,8 @@ void Battle::advance_ground_fields() {
 			impacts.push_back({field.center, radius, power});
 			for (int id : victims) {
 				const int flags = field.effect_override == GROUND_FIELD_SOURCE_EFFECT ? 0 :
-						HIT_IMPACT_FIELD | (field.range_end ? HIT_RANGE_END_FIELD : 0);
+						HIT_IMPACT_FIELD | (field.range_end ? HIT_RANGE_END_FIELD : 0)
+						| (field.in_flight ? HIT_FLIGHT_FIELD : 0);
 				attack(source, units[id], true, field.def.atk_factor, flags, field.effect_override);
 			}
 			const double elapsed = ++field.pulse_index * field.def.interval;
@@ -1814,14 +1824,17 @@ bool Battle::set_unit_type_on_hit_effect(int type, int def) {
 	return true;
 }
 
-bool Battle::set_unit_type_impact_field_effect(int type, int def, bool range_end) {
+bool Battle::set_unit_type_impact_field_effect(int type, int def, int channel) {
 	if (type < 0 || type >= (int)types.size() || def < 0 || def >= (int)effect_defs.size()) {
 		return false;
 	}
 	UnitType &unit_type = types[type];
-	const GroundFieldDef &field = range_end ? unit_type.range_end_field : unit_type.impact_field;
+	const GroundFieldDef &field = channel == 2 ? unit_type.flight_field :
+			(channel == 1 ? unit_type.range_end_field : unit_type.impact_field);
 	if (field.radius <= 0) return false;
-	(range_end ? unit_type.range_end_field_effect : unit_type.impact_field_effect) = def;
+	int &effect = channel == 2 ? unit_type.flight_field_effect :
+			(channel == 1 ? unit_type.range_end_field_effect : unit_type.impact_field_effect);
+	effect = def;
 	return true;
 }
 
@@ -2458,6 +2471,7 @@ std::string Battle::checksum() const {
 		mix((int64_t)std::llround(field.def.radius * 100000.0));
 		if (field.effect_override != GROUND_FIELD_SOURCE_EFFECT) mix(field.effect_override);
 		if (field.range_end) mix(HIT_RANGE_END_FIELD);
+		if (field.in_flight) mix(HIT_FLIGHT_FIELD);
 	}
 	if (pending_area_bursts > 0) {
 		for (const Unit &u : units) {

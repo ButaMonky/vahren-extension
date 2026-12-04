@@ -5,6 +5,7 @@ const Skill := preload("res://scripts/combat_skill.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Map := preload("res://scripts/battle_map.gd")
 const Sim := preload("res://scripts/battle_sim.gd")
+const VolleyFlight := preload("res://scripts/strategy/projectile_volley_preview.gd")
 const DIRECT := "first_mark"
 const FOLLOWUP := "second_mark"
 const SOURCE := 'if hit_damage() >= 10 and battle_tick() > 0 then apply_status("first_mark") end'
@@ -39,6 +40,8 @@ func _run() -> void:
 	_check_resumed_field()
 	_check_independent_range_end(false)
 	_check_independent_range_end(true)
+	_check_flight_field()
+	_check_moving_followup_preview()
 	print("技の命中Lua拡張　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
 
@@ -158,6 +161,59 @@ func _check_independent_range_end(use_lua: bool) -> void:
 	_check(saw_expiry and not wrong_hit, "射程切れの円の命中を独立したイベントとして識別する")
 	_check(_has(sim, target, expected) and not _has(sim, target, DIRECT) and not _has(sim, ally, expected),
 		"射程切れの円に設定した効果だけが敵に付く（Lua %s）" % str(use_lua))
+
+
+# 弾が飛んでいる間の円は、親の命中や射程切れと別のLuaを評価する。
+func _check_flight_field() -> void:
+	var shot := Skill.homing_shot("尾を引く光")
+	shot.speed = 10.0
+	shot.on_hit_lua = SOURCE
+	var trail := Skill.ground_field("通り道の光")
+	trail.radius = 2.5
+	trail.on_hit_lua = FIELD_SOURCE
+	var sim := _battle(shot, {"flight": {"field": trail, "interval": 0.1}})
+	var target: int = sim.squad_leader[1]
+	var saw := false
+	for step in 90:
+		sim.step()
+		for flag: int in _hit_flags(sim, target):
+			if (flag & Sim.HIT_FLIGHT_FIELD) != 0:
+				saw = not sim.native.get_homing_shots().is_empty()
+		if saw:
+			break
+	_check(saw and _has(sim, target, FOLLOWUP) and not _has(sim, target, DIRECT),
+		"親の弾が飛んでいる間の実命中で、飛行中の設置技自身のLuaだけが働く")
+
+
+# 下見でも標的の移動後に曲がった弾の位置を使い、倒れた標的は射程切れに数えない。
+func _check_moving_followup_preview() -> void:
+	var shot := Skill.homing_shot("流れる火")
+	shot.merge({"reach": 3.0, "speed": 10.0, "distance": 4.0,
+		"projectile_volley": {"windup": 0.0, "shot_count": 1, "shot_interval": 0.1, "recovery": 0.1}}, true)
+	var trail := Skill.ground_field("火の跡")
+	var expiry := Skill.ground_field("消える火")
+	var followups := {"flight": {"field": trail, "interval": 0.1},
+		"range_end": {"field": expiry, "delay": 0.2}}
+	var moving := VolleyFlight.new(shot, 4, false, 1, followups)
+	var bent := false
+	var terminal := false
+	for frame in 55:
+		var sample := moving.sample(frame)
+		var fields: PackedFloat32Array = sample.fields
+		var channels: PackedByteArray = sample.field_channels
+		for index in channels.size():
+			if channels[index] == 2:
+				bent = bent or fields[index * 7 + 2] > VolleyFlight.CASTER.y + 0.01
+			elif channels[index] == 1:
+				terminal = terminal or sample.shots.is_empty()
+	_check(bent and terminal, "標的が動く下見では曲がった弾の座標に派生し、射程切れの遅延も表示する")
+	var defeated := VolleyFlight.new(shot, 4, true, 1, followups)
+	var before := defeated.sample(3)
+	var after := defeated.sample(6)
+	var end := defeated.sample(120)
+	_check(2 in before.field_channels and after.field_channels == PackedByteArray([2])
+		and end.field_channels.is_empty() and defeated.sample(3) == before,
+		"標的消失後は新しい円を置かず、消失前に置いたものを巻き戻して確認できる")
 
 
 # C++が出したイベントを読み、画面に見える光で命中を推定しない。

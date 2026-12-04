@@ -26,6 +26,8 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("supports_range_end_followup"), &BattleNative::supports_range_end_followup);
 	ClassDB::bind_method(D_METHOD("set_unit_type_range_end_field_effect", "type", "def"), &BattleNative::set_unit_type_range_end_field_effect);
 	ClassDB::bind_method(D_METHOD("get_ground_field_range_ends"), &BattleNative::get_ground_field_range_ends);
+	ClassDB::bind_method(D_METHOD("get_ground_field_channels"), &BattleNative::get_ground_field_channels);
+	ClassDB::bind_method(D_METHOD("set_unit_type_flight_field_effect", "type", "def"), &BattleNative::set_unit_type_flight_field_effect);
 	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks"), &BattleNative::apply_effect);
 	ClassDB::bind_method(D_METHOD("remove_effect", "unit", "def"), &BattleNative::remove_effect);
 	ClassDB::bind_method(D_METHOD("get_unit_effects", "unit"), &BattleNative::get_unit_effects);
@@ -407,6 +409,11 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	if (u.homing.speed > 0 && range_end_delay >= 0 && range_end_delay <= 10) {
 		u.range_end_field = read_field(t.get("range_end_field", Variant()));
 		u.range_end_field_delay = range_end_delay;
+	}
+	const double flight_interval = (double)t.get("flight_field_interval", 0);
+	if (u.homing.speed > 0 && flight_interval >= 0.1 && flight_interval <= 10) {
+		u.flight_field = read_field(t.get("flight_field", Variant()));
+		u.flight_field_interval = flight_interval;
 	}
 	const Variant heal_value = t.get("ally_heal", Variant());
 	if (u.ranged && heal_value.get_type() == Variant::DICTIONARY) {
@@ -1088,8 +1095,20 @@ PackedByteArray BattleNative::get_ground_field_range_ends() const {
 	return result;
 }
 
+PackedByteArray BattleNative::get_ground_field_channels() const {
+	PackedByteArray result;
+	for (const vx::GroundField &field : battle.ground_fields()) {
+		if (field.start_tick <= battle.tick) result.push_back(field.in_flight ? 2 : int(field.range_end));
+	}
+	return result;
+}
+
 bool BattleNative::set_unit_type_range_end_field_effect(int type, int def) {
-	return battle.set_unit_type_impact_field_effect(type, def, true);
+	return battle.set_unit_type_impact_field_effect(type, def, 1);
+}
+
+bool BattleNative::set_unit_type_flight_field_effect(int type, int def) {
+	return battle.set_unit_type_impact_field_effect(type, def, 2);
 }
 
 bool BattleNative::set_unit_type_impact_field_effect(int type, int def) {
