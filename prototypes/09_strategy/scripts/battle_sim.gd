@@ -264,6 +264,7 @@ func _setup_effects(catalog: Dictionary) -> void:
 	_register_kinds()
 	# 兵種の耐性、地形の印、命中したときにかかる効果を、登録済みの効果番号にそろえる。
 	var can_bind_on_hit: bool = native.has_method(&"set_unit_type_on_hit_effect")
+	var can_bind_impact_field: bool = native.has_method(&"set_unit_type_impact_field_effect")
 	var on_hit_ids := CombatSkill.on_hit_effect_ids(effect_defs)
 	for ti in types.size():
 		var t: Dictionary = types[ti]
@@ -272,6 +273,12 @@ func _setup_effects(catalog: Dictionary) -> void:
 			var status_index := effect_ids.find(status)
 			if status_index >= 0:
 				native.set_unit_type_on_hit_effect(ti, status_index)
+		if can_bind_impact_field:
+			var field_status := String(t.get("impact_field_effect", ""))
+			if not field_status.is_empty() and (field_status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(field_status)):
+				var field_status_index := effect_ids.find(field_status)
+				if field_status_index >= 0:
+					native.set_unit_type_impact_field_effect(ti, field_status_index)
 		if t.get("resist") is Dictionary:
 			var arr := PackedFloat32Array()
 			arr.resize(resist_ids.size())
@@ -640,12 +647,20 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 				custom = custom and native.has_method(&"get_projectile_volleys")
 			if skill.kind == "summon_wave":
 				custom = custom and type_index.has(skill.get("unit"))
+		var followup: Dictionary = {}
+		if custom and skill.kind == "homing_shot" and native.has_method(&"set_unit_type_impact_field_effect"):
+			var saved_followup: Variant = squad.get("leader_impact_followup")
+			if saved_followup is Dictionary:
+				var field: Variant = saved_followup.get("field")
+				var delay: Variant = saved_followup.get("delay")
+				if CombatSkill.valid(field, catalog) and field.kind == "ground_field" and (delay is int or delay is float) and float(delay) >= 0.0 and float(delay) <= 10.0:
+					followup = saved_followup
 		var saved_gear: Variant = squad.get("leader_equipment", [])
 		var gear: Array = saved_gear if saved_gear is Array else []
 		var definition := Equipment.apply(unit_defs[id], gear)
 		var equipped := not is_same(definition, unit_defs[id])
 		if not path.is_empty() or custom or equipped:
-			var key := [id, path, skill, gear]
+			var key := [id, path, skill, gear, followup]
 			if not overrides.has(key):
 				var rig := MotionRig.load_file(path) if not path.is_empty() else {}
 				var source := path
@@ -654,7 +669,7 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 					rig = base.get("data", {})
 					source = base.get("path", "")
 				if custom or not rig.is_empty() or equipped:
-					overrides[key] = _add_motion_type(id, definition, source, rig, skill if custom else {}, type_index)
+					overrides[key] = _add_motion_type(id, definition, source, rig, skill if custom else {}, type_index, followup)
 				else:
 					overrides[key] = index
 			index = overrides[key]
@@ -662,7 +677,7 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 	return result
 
 
-func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary, skill := {}, type_index := {}) -> int:
+func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary, skill := {}, type_index := {}, followup := {}) -> int:
 	var index := types.size()
 	if not rig.is_empty() and MotionRig.validate(rig).is_empty():
 		motion_rigs[index] = {"data": rig, "path": path}
@@ -674,6 +689,13 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 				"hit_end": config.hit_end, "radius": def.get("motion_hit_radius", 0.3)}
 	if not skill.is_empty():
 		def = CombatSkill.apply(def, skill, type_index)
+	if not followup.is_empty():
+		var field := CombatSkill.apply({}, followup.field)
+		def["impact_field"] = field.ground_field
+		def["impact_field_delay"] = followup.delay
+		def["impact_field_effect"] = field.get("on_hit_effect", "")
+		if field.has("ground_particles"):
+			def["ground_particles"] = field.ground_particles
 	types.append(def)
 	type_ids.append(id)
 	native.add_unit_type(def)

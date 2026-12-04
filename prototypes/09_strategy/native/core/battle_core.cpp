@@ -1057,11 +1057,24 @@ void Battle::advance_homing_shots() {
 			continue;
 		}
 		if (shot.launched != tick) {
-			const HomingDef &def = types[source.type].homing;
+			const UnitType &type = types[source.type];
+			const HomingDef &def = type.homing;
 			const Flight result = fly_toward(shot.pos, shot.left, target, def.speed * dt);
 			if (result == Flight::hit) {
 				const Vec2 landing = target.pos;
 				attack(source, target, true);
+				if (type.impact_field.radius > 0) {
+					const auto reserved = std::count_if(fields.begin(), fields.end(), [](const GroundField &field) {
+						return field.effect_override != GROUND_FIELD_SOURCE_EFFECT;
+					});
+					if (reserved < IMPACT_FIELD_LIMIT) {
+						const int delay = type.impact_field_delay > 0 ? ground_field_ticks(type.impact_field_delay, rules.tick_rate) : 0;
+						const int start = tick + delay;
+						const int expiry = start + ground_field_ticks(type.impact_field.duration, rules.tick_rate);
+						fields.push_back({source.id, start, expiry, start, 0, landing,
+								type.impact_field, type.impact_field_effect});
+					}
+				}
 				if (def.impact_radius > 0) {
 					area_victims(source, landing, def.impact_radius, target.id, victims);
 					const float power = std::max(1.0f, types[source.type].atk * source.m_atk * def.impact_factor);
@@ -1512,7 +1525,8 @@ void Battle::advance_ground_fields() {
 			const float power = std::max(1.0f, types[source.type].atk * source.m_atk * field.def.atk_factor);
 			impacts.push_back({field.center, radius, power});
 			for (int id : victims) {
-				attack(source, units[id], true, field.def.atk_factor);
+				const int flags = field.effect_override == GROUND_FIELD_SOURCE_EFFECT ? 0 : HIT_IMPACT_FIELD;
+				attack(source, units[id], true, field.def.atk_factor, flags, field.effect_override);
 			}
 			const double elapsed = ++field.pulse_index * field.def.interval;
 			field.next_tick = std::max(tick + 1, field.start_tick + ground_field_ticks(elapsed, rules.tick_rate));
@@ -1673,7 +1687,7 @@ bool Battle::can_attack(const Unit &u, const Unit &o, float reach_bonus, bool cu
 	return gap <= reach;
 }
 
-void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int extra_flags) {
+void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int extra_flags, int effect_override) {
 	const UnitType &t = types[u.type];
 	const UnitType &ot = types[o.type];
 	int dh = std::clamp(u.h - o.h, 0, rules.high_ground_damage_max_steps);
@@ -1689,11 +1703,12 @@ void Battle::attack(Unit &u, Unit &o, bool impact_only, float atk_factor, int ex
 	e.flags = (t.ranged ? 1 : 0) | (dh > 0 ? 2 : 0) | (impact_only ? HIT_IMPACT_ONLY : 0) | extra_flags;
 	e.value = dmg;
 	events.push_back(e);
+	const int effect = effect_override == GROUND_FIELD_SOURCE_EFFECT ? t.on_hit_effect : effect_override;
 	if (o.hp <= 0.0f) {
 		kill(o);
-	} else if (t.on_hit_effect >= 0 && (extra_flags & HIT_SECONDARY) == 0 && o.alive && !o.fixed && o.team != u.team) {
+	} else if (effect >= 0 && (extra_flags & HIT_SECONDARY) == 0 && o.alive && !o.fixed && o.team != u.team) {
 		// 確実に命中した直接攻撃なので、地面の効果の飛行免除や追加の乱数は使わない。
-		add_stacks(o, t.on_hit_effect, 1, false);
+		add_stacks(o, effect, 1, false);
 	}
 }
 
@@ -1703,6 +1718,15 @@ bool Battle::set_unit_type_on_hit_effect(int type, int def) {
 		return false;
 	}
 	types[type].on_hit_effect = def;
+	return true;
+}
+
+bool Battle::set_unit_type_impact_field_effect(int type, int def) {
+	if (type < 0 || type >= (int)types.size() || types[type].impact_field.radius <= 0
+			|| def < 0 || def >= (int)effect_defs.size()) {
+		return false;
+	}
+	types[type].impact_field_effect = def;
 	return true;
 }
 
@@ -2289,6 +2313,7 @@ std::string Battle::checksum() const {
 		mix((int64_t)std::llround(field.center.x * 100000.0));
 		mix((int64_t)std::llround(field.center.y * 100000.0));
 		mix((int64_t)std::llround(field.def.radius * 100000.0));
+		if (field.effect_override != GROUND_FIELD_SOURCE_EFFECT) mix(field.effect_override);
 	}
 	if (pending_area_bursts > 0) {
 		for (const Unit &u : units) {

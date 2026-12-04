@@ -842,12 +842,12 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 				_area_particle_pulses = sim.native.has_method("get_area_burst_pulses")
 				if not _area_particle_pulses:
 					push_warning("範囲技の発動に粒子を表示するには、戦闘用ライブラリの再ビルドが必要です。")
-	if sim.native.has_method("get_ground_fields") and sim.types.any(func(type: Dictionary) -> bool: return type.has("ground_field")):
+	if sim.native.has_method("get_ground_fields") and sim.types.any(func(type: Dictionary) -> bool: return type.has("ground_field") or type.has("impact_field")):
 		_ground_field_layer = GroundFieldLayer.new()
 		_ground_field_layer.view = self
 		_ground_field_layer.z_index = 3
 		add_child(_ground_field_layer)
-		if sim.types.any(func(type: Dictionary) -> bool: return type.has("ground_field") and type.get("ground_particles") is Dictionary and not type.ground_particles.is_empty()):
+		if sim.types.any(func(type: Dictionary) -> bool: return type.get("ground_particles") is Dictionary and not type.ground_particles.is_empty()):
 			_ground_skill_particles = SkillParticles.new()
 			_ground_skill_particles.configure(self, _ground_field_layer._ground, SkillParticles.Mode.GROUND)
 			_ground_skill_particles.z_index = 4

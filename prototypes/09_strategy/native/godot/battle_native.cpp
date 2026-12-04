@@ -22,6 +22,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_unit_type_resist", "type", "resist"), &BattleNative::set_unit_type_resist);
 	ClassDB::bind_method(D_METHOD("add_unit_type_tag_effect", "type", "tag", "def", "stacks"), &BattleNative::add_unit_type_tag_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_on_hit_effect", "type", "def"), &BattleNative::set_unit_type_on_hit_effect);
+	ClassDB::bind_method(D_METHOD("set_unit_type_impact_field_effect", "type", "def"), &BattleNative::set_unit_type_impact_field_effect);
 	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks"), &BattleNative::apply_effect);
 	ClassDB::bind_method(D_METHOD("get_unit_effects", "unit"), &BattleNative::get_unit_effects);
 	ClassDB::bind_method(D_METHOD("get_unit_mods", "unit"), &BattleNative::get_unit_mods);
@@ -371,17 +372,26 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			u.area_burst = { radius, windup };
 		}
 	}
-	const Variant ground_field_value = t.get("ground_field", Variant());
-	if (u.ranged && ground_field_value.get_type() == Variant::DICTIONARY) {
-		const Dictionary field = ground_field_value;
+	const auto read_field = [](const Variant &value) -> vx::GroundFieldDef {
+		if (value.get_type() != Variant::DICTIONARY) return {};
+		const Dictionary field = value;
 		const float radius = (float)field.get("radius", 0);
 		const double duration = (double)field.get("duration", 0);
 		const double interval = (double)field.get("interval", 0);
 		const float atk_factor = (float)field.get("atk_factor", 1.0);
 		if (radius >= 0.25f && radius <= 8.0f && duration >= 0.1 && duration <= 20.0 &&
 				interval >= 0.1 && interval <= 5.0 && interval <= duration && atk_factor >= 0.05f && atk_factor <= 10.0f) {
-			u.ground_field = {radius, duration, interval, atk_factor};
+			return {radius, duration, interval, atk_factor};
 		}
+		return {};
+	};
+	if (u.ranged) {
+		u.ground_field = read_field(t.get("ground_field", Variant()));
+	}
+	const double impact_delay = (double)t.get("impact_field_delay", 0);
+	if (u.homing.speed > 0 && impact_delay >= 0 && impact_delay <= 10) {
+		u.impact_field = read_field(t.get("impact_field", Variant()));
+		u.impact_field_delay = impact_delay;
 	}
 	const Variant heal_value = t.get("ally_heal", Variant());
 	if (u.ranged && heal_value.get_type() == Variant::DICTIONARY) {
@@ -702,7 +712,10 @@ PackedFloat32Array BattleNative::get_ground_fields() const {
 	PackedFloat32Array result;
 	result.resize(fields.size() * 7);
 	float *out = result.ptrw();
+	int visible = 0;
 	for (const vx::GroundField &field : fields) {
+		if (field.start_tick > battle.tick) continue;
+		++visible;
 		*out++ = (float)field.source;
 		*out++ = field.center.x;
 		*out++ = field.center.y;
@@ -711,6 +724,7 @@ PackedFloat32Array BattleNative::get_ground_fields() const {
 		*out++ = (float)field.def.duration;
 		*out++ = (float)field.def.interval;
 	}
+	if (visible != (int)fields.size()) result.resize(visible * 7);
 	return result;
 }
 
@@ -999,6 +1013,10 @@ void BattleNative::add_unit_type_tag_effect(int type, int tag, int def, int stac
 
 bool BattleNative::set_unit_type_on_hit_effect(int type, int def) {
 	return battle.set_unit_type_on_hit_effect(type, def);
+}
+
+bool BattleNative::set_unit_type_impact_field_effect(int type, int def) {
+	return battle.set_unit_type_impact_field_effect(type, def);
 }
 
 void BattleNative::apply_effect(int unit, int def, int stacks) {

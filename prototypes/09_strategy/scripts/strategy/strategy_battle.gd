@@ -8,6 +8,7 @@ const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleMap := preload("res://scripts/battle_map.gd")
 const BattleSim := preload("res://scripts/battle_sim.gd")
 const Equipment := preload("scenario_equipment.gd")
+const CombatSkill := preload("res://scripts/combat_skill.gd")
 
 const MAX_TICKS := 20000     # 念のための上限（ふつうは戦闘の決まりの時間切れ 300 秒で終わる。時間切れは守り側の勝ち）
 
@@ -53,8 +54,11 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 			if not String(p.get("leader_motion", "")).is_empty():
 				squad["leader_motion"] = p["leader_motion"]
 			var skill: Variant = skills.get(p.get("battle_skill", ""))
-			if preload("res://scripts/combat_skill.gd").valid(skill, catalog):
+			if CombatSkill.valid(skill, catalog):
 				squad["leader_skill"] = skill
+				var followup := CombatSkill.resolve_impact_followup(skill, skills, catalog)
+				if not followup.is_empty():
+					squad["leader_impact_followup"] = followup
 			var gear := Equipment.resolve(p.get("equipment", {}), equipment)
 			if not gear.is_empty():
 				squad["leader_equipment"] = gear.duplicate(true)

@@ -363,15 +363,49 @@ class SkillPreview extends Control:
 		return float(volley_state().age)
 
 	# 静止した相手への下見。実戦では相手が動くたびに弾の向きが変わる。
+	static func followup_start_frame(data: Dictionary, followup: Dictionary) -> int:
+		var contact := maxf(0.0, float(data.reach) - 0.35)
+		if contact > float(data.distance):
+			return -1
+		var travel := maxi(1, ceili(contact / float(data.speed) * PREVIEW_TICK_RATE - 1e-7))
+		return travel + (windup_frame(float(followup.delay)) if float(followup.delay) > 0.0 else 0)
+
+	var impact_followup: Dictionary = {}
+
+	func followup_state() -> Dictionary:
+		if impact_followup.is_empty():
+			return {}
+		var first := followup_start_frame(skill, impact_followup)
+		if first < 0:
+			return {}
+		var frame := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		var delay := float(impact_followup.delay)
+		var delay_frames := windup_frame(delay) if delay > 0.0 else 0
+		var duration := windup_frame(float(impact_followup.field.duration))
+		var volley: Dictionary = skill.get("projectile_volley", {})
+		var active := 0
+		var pending := 0
+		for index in int(volley.get("shot_count", 1)):
+			var release := volley_release_tick(volley, index) if not volley.is_empty() else 0
+			var start := release + first
+			if frame >= start and frame < start + duration:
+				active += 1
+			elif frame < start and frame >= start - delay_frames:
+				pending += 1
+		return {"active": active, "pending": pending}
+
 	func _draw_homing(origin: Vector2) -> void:
 		var reach := float(skill.reach)
 		var distance := float(skill.distance)
 		var splash: Dictionary = skill.get("impact_splash", {})
 		var radius := float(splash.get("radius", 0.0))
-		var step := (size.x - 88.0) / maxf(4.0, maxf(reach + radius, distance))
-		if radius > 0.0:
-			step = minf(step, (size.y - 38.0) / (2.0 * radius))
-			origin.x = maxf(origin.x, 10.0 + (radius - reach) * step)
+		var field: Dictionary = impact_followup.get("field", {})
+		var field_radius := float(field.get("radius", 0.0))
+		var outer_radius := maxf(radius, field_radius)
+		var step := (size.x - 88.0) / maxf(4.0, maxf(reach + outer_radius, distance))
+		if outer_radius > 0.0:
+			step = minf(step, (size.y - 38.0) / (2.0 * outer_radius))
+			origin.x = maxf(origin.x, 10.0 + (outer_radius - reach) * step)
 		var target := origin + Vector2(reach * step, 0)
 		var limit := origin + Vector2(distance * step, 0)
 		# 戦闘で普段使う毎秒30刻みで、下見の弾も1コマずつ進む。
@@ -397,6 +431,13 @@ class SkillPreview extends Control:
 			status = "飛距離を使い切り消失"
 		else:
 			draw_circle(origin + Vector2(traveled * step, 0), 4.0, Color("#a9fff1"))
+		var next := followup_state()
+		if int(next.get("active", 0)) > 0:
+			draw_circle(target, field_radius * step, Color("#50c7b444"))
+			draw_circle(target, field_radius * step, Color("#78e4d2"), false, 2.0, true)
+			status += "　設置技 %d 件" % int(next.active)
+		if int(next.get("pending", 0)) > 0:
+			status += "　発動待ち %d 件" % int(next.pending)
 		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
 			"静止した相手で下見　%.2f 秒　%s" % [time, status])
 
@@ -1115,10 +1156,24 @@ func _duplicate_skill() -> void:
 	_reload()
 
 
+func _next_skill_user(id: String) -> String:
+	var skills: Dictionary = scenario.get("battle_skills", {})
+	for other: String in skills:
+		var link: Variant = skills[other].get("impact_followup")
+		if link is Dictionary and link.get("skill") == id:
+			var label := String(skills[other].get("name", "")).strip_edges()
+			return other if label.is_empty() else label
+	return ""
+
+
 # 使用中のものだけ確認し、決定するまで技も人材も変えない。
 func _confirm_skill_deletion() -> void:
 	var skills: Dictionary = scenario.get("battle_skills", {})
 	if not skills.has(_active):
+		return
+	var user_name := _next_skill_user(_active)
+	if not user_name.is_empty():
+		_notice.text = "「%s」の着弾後の技で使用中です。先にその割り当てを外してください。" % user_name
 		return
 	var names := PackedStringArray()
 	for person: Dictionary in scenario.persons:
@@ -1144,7 +1199,7 @@ func _confirm_skill_deletion() -> void:
 
 func _delete_skill(id: String) -> void:
 	var skills: Dictionary = scenario.get("battle_skills", {})
-	if not skills.erase(id):
+	if not _next_skill_user(id).is_empty() or not skills.erase(id):
 		return
 	for person: Dictionary in scenario.persons:
 		if person.get("battle_skill", "") == id:
@@ -1325,6 +1380,8 @@ func _show_skill(id: String) -> void:
 	preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_preview_panel.add_child(preview)
 	var seek := HSlider.new()
+	if skill.kind == "homing_shot":
+		_add_impact_followup_settings(grid, skill, preview, seek)
 	var volley_timeline: VolleyTimeline
 	if Skill.supports_volley(skill.kind):
 		volley_timeline = VolleyTimeline.new()
@@ -1392,6 +1449,62 @@ func _show_skill(id: String) -> void:
 # 秒に加えて、戦闘の1秒30刻みに合うコマ番号を示す。
 func _preview_clock(at: float) -> String:
 	return "再生位置　%.2f 秒　%02d コマ" % [at, floori(at * PREVIEW_TICK_RATE + 1e-7)]
+
+
+# 相手に命中した位置から別の設置技を発動できる。
+func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, preview: SkillPreview, seek: HSlider) -> void:
+	var skills: Dictionary = scenario.get("battle_skills", {})
+	var link: Dictionary = skill.get("impact_followup", {})
+	var label := Label.new()
+	label.text = "着弾後に出す設置技"
+	grid.add_child(label)
+	var picker := OptionButton.new()
+	picker.name = "SkillImpactFollowup"
+	picker.fit_to_longest_item = false
+	picker.clip_text = true
+	picker.tooltip_text = "追尾弾が命中した場所で発動します。"
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	picker.add_item("なし")
+	picker.set_item_metadata(0, "")
+	var ids := skills.keys()
+	ids.sort()
+	for id: String in ids:
+		var child: Dictionary = skills[id]
+		if child.get("kind") == "ground_field" and not child.has("impact_followup") and Skill.valid(child, _effect_catalog):
+			picker.add_item(String(child.get("name", id)))
+			picker.set_item_metadata(picker.item_count - 1, id)
+			if link.get("skill") == id:
+				picker.select(picker.item_count - 1)
+	grid.add_child(picker)
+	var delay_label := Label.new()
+	delay_label.text = "着弾からの遅れ（秒）"
+	grid.add_child(delay_label)
+	var delay := SpinBox.new()
+	delay.name = "SkillImpactFollowupDelay"
+	delay.max_value = 10.0
+	delay.step = 0.01
+	delay.value = float(link.get("delay", 0.0))
+	delay.editable = picker.selected > 0
+	grid.add_child(delay)
+	var update := func():
+		preview.impact_followup = Skill.resolve_impact_followup(skill, skills, _effect_catalog)
+		seek.max_value = _preview_duration(skill)
+		preview.time = seek.value
+		preview.queue_redraw()
+		_status()
+		edited.emit()
+	picker.item_selected.connect(func(index: int):
+		delay.editable = index > 0
+		if index > 0:
+			skill.impact_followup = {"skill": picker.get_item_metadata(index), "delay": delay.value}
+		else:
+			skill.erase("impact_followup")
+		update.call())
+	delay.value_changed.connect(func(seconds: float):
+		if skill.has("impact_followup"):
+			skill.impact_followup.delay = seconds
+			update.call())
+	preview.impact_followup = Skill.resolve_impact_followup(skill, skills, _effect_catalog)
 
 
 # 追尾弾の実命中を起点にする追加効果を設定する。
@@ -1751,6 +1864,12 @@ func _preview_duration(skill: Dictionary) -> float:
 	if Skill.supports_volley(skill.kind):
 		var distance := minf(float(skill.reach), float(skill.distance)) if skill.kind == "homing_shot" else float(skill.distance)
 		var flight := SkillPreview.chain_preview_duration(skill) if skill.kind == "chain_shot" else distance / float(skill.speed) + 0.1
+		if skill.kind == "homing_shot":
+			var followup := Skill.resolve_impact_followup(skill, scenario.get("battle_skills", {}), _effect_catalog)
+			if not followup.is_empty():
+				var start := SkillPreview.followup_start_frame(skill, followup)
+				if start >= 0:
+					flight = maxf(flight, float(start) / PREVIEW_TICK_RATE + float(followup.field.duration) + 0.1)
 		if not skill.has("projectile_volley"):
 			return flight
 		var data: Dictionary = skill.projectile_volley
@@ -1835,6 +1954,8 @@ func _status() -> void:
 		_notice.text += "\nこの環境の戦闘では踏み込みなしの固定点攻撃になります。"
 	if selected.has("impact_splash") and not ClassDB.class_has_method("BattleNative", "get_homing_impact_splashes"):
 		_notice.text += "\nこの環境の戦闘では追尾弾の追加効果が出ません。"
+	if selected.has("impact_followup") and not ClassDB.class_has_method("BattleNative", "set_unit_type_impact_field_effect"):
+		_notice.text += "\nこの環境の戦闘では着弾後の設置技を試せません。"
 	var on_hit: String = selected.get("on_hit_effect", "")
 	if not on_hit.is_empty():
 		if on_hit not in _effect_choices:
