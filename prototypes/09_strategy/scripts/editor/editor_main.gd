@@ -55,6 +55,9 @@ const ZOOMS := [1, 2, 3, 4]
 const UNDO_MAX := 200
 const TOOL_STRIP_W := 150
 const INSPECTOR_W := 380
+var _inspector_grip: Control
+var _asset_tools_toggle: Button
+var _asset_tools_collapsed := false
 const PANELS := [preload("res://scripts/editor/panel_map.gd"), preload("res://scripts/editor/panel_terrain_types.gd"), preload("res://scripts/editor/panel_effects.gd")]
 
 var data := {}
@@ -3189,6 +3192,8 @@ func set_mode(id: String, requested_tool := -1) -> void:
 		_tool_strip.get_parent().show()
 		_inspector.show()
 	_height_ui.activate(mode in ["height","terrain","object"])
+	_sync_inspector_grip()
+	_sync_asset_tools()
 	_mode_tabs.set_block_signals(true)
 	_mode_tabs.current_tab = index
 	_mode_tabs.set_block_signals(false)
@@ -3500,6 +3505,11 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 		button.custom_minimum_size.y = 40
 		_tool_strip.add_child(button)
 		_tool_buttons.append(button)
+	_asset_tools_toggle = _button("", _toggle_asset_tools)
+	_asset_tools_toggle.name = "AssetToolsToggle"
+	_asset_tools_toggle.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_asset_tools_toggle.custom_minimum_size = Vector2(26, 32)
+	middle.add_child(_asset_tools_toggle)
 	_map_space = Control.new()
 	_map_space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_map_space.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3512,8 +3522,10 @@ func _build_mode_layout(layout: VBoxContainer) -> void:
 	_inspector.name = "Inspector"
 	_inspector.custom_minimum_size.x = _saved_inspector_width()
 	_inspector.add_theme_stylebox_override("panel", side_style)
-	middle.add_child(_make_inspector_grip())
+	_inspector_grip = _make_inspector_grip()
+	middle.add_child(_inspector_grip)
 	middle.add_child(_inspector)
+	_inspector.visibility_changed.connect(_sync_inspector_grip)
 	var scroll := ScrollContainer.new()
 	# 横には流さず、欄の幅に合わせて折り返す（右で切れないようにする）。
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -3662,11 +3674,33 @@ func set_inspector_width(width: float, remember := true) -> void:
 		stored.save(INSPECTOR_SETTINGS)
 
 
+# 高さ・地形・物では開閉ボタンと一体の区切りを使う。
+func _sync_inspector_grip() -> void:
+	_inspector_grip.visible = _inspector.visible and mode not in ["height", "terrain", "object"] and not EditorModes.is_maker(mode)
+
+
+# 素材を選ぶ列だけ畳む。ここから同じ地図・道具へ戻れる。
+func _toggle_asset_tools() -> void:
+	_asset_tools_collapsed = not _asset_tools_collapsed
+	_sync_asset_tools()
+
+
+# ほかのモードの道具箱の表示は、それぞれの設定に任せる。
+func _sync_asset_tools() -> void:
+	_asset_tools_toggle.visible = mode == "assets"
+	if mode != "assets":
+		return
+	_tool_strip.get_parent().visible = not _asset_tools_collapsed
+	_asset_tools_toggle.text = "›" if _asset_tools_collapsed else "‹"
+	_asset_tools_toggle.tooltip_text = "素材の道具を表示" if _asset_tools_collapsed else "素材の道具をたたむ"
+
+
+# 既定の設定欄に、幅を変えるつかみ手を付ける。
 func _make_inspector_grip() -> Control:
 	var grip := ColorRect.new()
 	grip.name = "InspectorGrip"
 	grip.color = Color(0.2, 0.22, 0.27, 0.95)
-	grip.custom_minimum_size.x = 6
+	grip.custom_minimum_size.x = 12
 	grip.mouse_default_cursor_shape = Control.CURSOR_HSIZE
 	grip.tooltip_text = "ドラッグで右の欄の幅を変えます。ダブルクリックで元の幅に戻します。"
 	var dragging := [false]
@@ -3675,7 +3709,7 @@ func _make_inspector_grip() -> Control:
 		if button != null and button.button_index == MOUSE_BUTTON_LEFT:
 			if button.double_click:
 				set_inspector_width(INSPECTOR_W)
-			dragging[0] = button.pressed
+			dragging[0] = button.pressed and not button.double_click
 			if not button.pressed:
 				set_inspector_width(_inspector.custom_minimum_size.x)
 			grip.color = Color(0.45, 0.6, 0.75) if button.pressed else Color(0.2, 0.22, 0.27, 0.95)
