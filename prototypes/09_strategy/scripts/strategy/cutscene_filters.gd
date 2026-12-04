@@ -12,6 +12,7 @@ const SILHOUETTE := preload("res://shaders/cutscene_filter_silhouette.gdshader")
 const COMPOSITE := preload("res://shaders/cutscene_filter_composite.gdshader")
 const GENERATE := preload("res://shaders/cutscene_filter_generate.gdshader")
 const WARP := preload("res://shaders/cutscene_filter_warp.gdshader")
+const LIGHT := preload("res://shaders/cutscene_filter_light.gdshader")
 
 const MAX_FILTERS := 16
 const MAX_PADDING := 512
@@ -37,6 +38,14 @@ const TYPES := {
 	"luma_key": {"level": 50.0, "softness": 10.0, "invert": false},
 	"colorize": {"dark": "#000000ff", "mid": "#808080ff", "bright": "#ffffffff", "use_alpha": false},
 	"matte": {"mode": "luma", "invert": false, "filters": []},
+	# ここから第3段（#901）：生成する光。位置・長さ・太さは「短い辺の半分」に対する %。
+	"radial_streaks": {"count": 120.0, "center_x": 50.0, "center_y": 50.0, "inner": 10.0, "length_min": 30.0, "length_max": 100.0,
+		"width": 50.0, "speed": 0.0, "variance": 60.0, "color_a": "#ffffffff", "color_b": "#ffffffff", "intensity": 100.0, "seed": 0.0, "light_only": false},
+	"light_rays": {"rays": 8.0, "center_x": 50.0, "center_y": 50.0, "length": 60.0, "width": 1.0, "jitter": 30.0, "rotation": 0.0,
+		"core": 6.0, "color": "#ffffffff", "core_color": "#ffffffff", "intensity": 100.0, "seed": 0.0, "light_only": false},
+	"lens_flare": {"center_x": 30.0, "center_y": 30.0, "rays": 12.0, "ray_length": 40.0, "ray_width": 0.6, "jitter": 40.0, "rotation": 0.0,
+		"core": 5.0, "streak": 80.0, "ghosts": 6.0, "ghost_size": 8.0, "halo_radius": 35.0, "halo_width": 4.0, "sparkles": 16.0,
+		"color": "#ffd9a0ff", "streak_color": "#9fc8ffff", "intensity": 100.0, "seed": 0.0, "light_only": false},
 }
 
 # 文字で選ぶ項目の選択肢。
@@ -50,6 +59,9 @@ const CHOICES := {
 # 種類によって意味が違う項目の範囲（「種類.項目」）。無ければ RANGES を使う。
 const TYPE_RANGES := {
 	"noise.brightness": [-200.0, 200.0],
+	"radial_streaks.width": [1.0, 400.0],
+	"light_rays.width": [0.0, 100.0],
+	"light_rays.length": [0.0, 400.0],
 }
 
 const RANGES := {
@@ -64,6 +76,10 @@ const RANGES := {
 	"interpolation": [0.0, 100.0], "length": [0.0, 1000.0], "center_x": [-100.0, 200.0], "center_y": [-100.0, 200.0],
 	"input_black": [0.0, 255.0], "input_white": [0.0, 255.0], "gamma": [0.1, 10.0], "output_black": [0.0, 255.0], "output_white": [0.0, 255.0],
 	"level": [0.0, 100.0], "softness": [0.0, 100.0],
+	"count": [1.0, 1000.0], "inner": [0.0, 200.0], "length_min": [0.0, 400.0], "length_max": [0.0, 400.0], "variance": [0.0, 100.0],
+	"intensity": [0.0, 1000.0], "rays": [0.0, 32.0], "jitter": [0.0, 100.0], "rotation": [-3600.0, 3600.0], "core": [0.0, 200.0],
+	"ray_length": [0.0, 400.0], "ray_width": [0.0, 100.0], "streak": [0.0, 1000.0], "ghosts": [0.0, 12.0], "ghost_size": [0.0, 200.0],
+	"halo_radius": [0.0, 400.0], "halo_width": [0.0, 200.0], "sparkles": [0.0, 32.0],
 }
 
 var output: Texture2D
@@ -298,7 +314,60 @@ func _build_filter(index: Dictionary, input: SubViewport) -> SubViewport:
 				var luma: bool = v.mode != "alpha"
 				m.set_shader_parameter("mode", (3 if luma else 5) + int(bool(v.invert)))
 				m.set_shader_parameter("amount", 1.0))
+		"radial_streaks":
+			return _step(input, LIGHT, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				_light_common(m, v, 0)
+				m.set_shader_parameter("color_a", v.color_a)
+				m.set_shader_parameter("color_b", v.color_b)
+				m.set_shader_parameter("count", int(v.count))
+				m.set_shader_parameter("inner", float(v.inner) / 100.0)
+				m.set_shader_parameter("length_min", float(v.length_min) / 100.0)
+				m.set_shader_parameter("length_max", float(v.length_max) / 100.0)
+				m.set_shader_parameter("width", float(v.width) / 100.0)
+				m.set_shader_parameter("speed", float(v.speed))
+				m.set_shader_parameter("variance", float(v.variance) / 100.0))
+		"light_rays":
+			return _step(input, LIGHT, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				_light_common(m, v, 1)
+				m.set_shader_parameter("color_a", v.color)
+				m.set_shader_parameter("color_b", v.core_color)
+				m.set_shader_parameter("rays", int(v.rays))
+				m.set_shader_parameter("ray_length", float(v.length) / 100.0)
+				m.set_shader_parameter("ray_width", float(v.width) / 100.0)
+				m.set_shader_parameter("ray_jitter", float(v.jitter) / 100.0)
+				m.set_shader_parameter("rotation", deg_to_rad(float(v.rotation)))
+				m.set_shader_parameter("core", float(v.core) / 100.0))
+		"lens_flare":
+			return _step(input, LIGHT, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				_light_common(m, v, 2)
+				m.set_shader_parameter("color_a", v.color)
+				m.set_shader_parameter("color_b", v.streak_color)
+				m.set_shader_parameter("rays", int(v.rays))
+				m.set_shader_parameter("ray_length", float(v.ray_length) / 100.0)
+				m.set_shader_parameter("ray_width", float(v.ray_width) / 100.0)
+				m.set_shader_parameter("ray_jitter", float(v.jitter) / 100.0)
+				m.set_shader_parameter("rotation", deg_to_rad(float(v.rotation)))
+				m.set_shader_parameter("core", float(v.core) / 100.0)
+				m.set_shader_parameter("streak", float(v.streak) / 100.0)
+				m.set_shader_parameter("ghosts", int(v.ghosts))
+				m.set_shader_parameter("ghost_size", float(v.ghost_size) / 100.0)
+				m.set_shader_parameter("halo_radius", float(v.halo_radius) / 100.0)
+				m.set_shader_parameter("halo_width", float(v.halo_width) / 100.0)
+				m.set_shader_parameter("sparkles", int(v.sparkles)))
 	return input
+
+
+# 生成する光で共通の値（光の位置・強さ・種・時刻・光だけか）。
+func _light_common(m: ShaderMaterial, v: Dictionary, light_mode: int) -> void:
+	var out := Vector2(output_size)
+	var pad := Vector2(padding, padding)
+	m.set_shader_parameter("mode", light_mode)
+	m.set_shader_parameter("area", Vector4(pad.x / out.x, pad.y / out.y, (out.x - pad.x * 2.0) / out.x, (out.y - pad.y * 2.0) / out.y))
+	m.set_shader_parameter("center", Vector2(float(v.center_x), float(v.center_y)) / 100.0)
+	m.set_shader_parameter("intensity", float(v.intensity) / 100.0)
+	m.set_shader_parameter("seed", float(v.seed))
+	m.set_shader_parameter("time", float(v._time))
+	m.set_shader_parameter("light_only", bool(v.light_only))
 
 
 func _blur_pair(input: SubViewport, index: Dictionary, radius: Callable) -> SubViewport:

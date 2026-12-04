@@ -1,0 +1,42 @@
+{
+	"format": "vahren-texture",
+	"version": 1,
+	"name": "ワープ",
+	"note": "中心が黒く抜けた放射の筋が外へ流れる（青・水色）。",
+	"size": [
+		960,
+		540
+	],
+	"filters": [
+		{
+			"type": "fill",
+			"properties": {
+				"color": "#000000ff"
+			}
+		},
+		{
+			"type": "radial_streaks",
+			"properties": {
+				"count": 260,
+				"inner": 24,
+				"length_min": 25,
+				"length_max": 110,
+				"width": 35,
+				"speed": 0.6,
+				"variance": 55,
+				"color_a": "#2f56ffff",
+				"color_b": "#8ef6ffff",
+				"intensity": 150,
+				"seed": 3
+			}
+		},
+		{
+			"type": "glow",
+			"properties": {
+				"strength": 40,
+				"range": 12,
+				"threshold": 40
+			}
+		}
+	]
+}
