@@ -1,6 +1,8 @@
 # 再生する場面と、プレイヤーの操作を待つ場面を同じ演出画面で渡す。
 extends Control
 
+const Cuts := preload("cutscene_sample.gd")
+
 signal changed(state: Dictionary)
 signal finished
 signal battle_requested(base: String)
@@ -142,7 +144,8 @@ func _show_current(resume_clock: Dictionary = {}) -> void:
 				_text(resolved.problem)
 				_button("次へ", _advance)
 				return
-			_canvas.present(resolved.shot)
+			var scene := Cuts.upgrade_layer_order(resolved.shot)
+			_canvas.present(scene)
 			_layout_footer(true)
 			_stops = Clock.stop_times(resolved.shot)
 			_stop_state = Clock.State.new() if _stops.is_empty() else Clock.State.from_dict(resume_clock, float(resolved.shot.duration))

@@ -38,7 +38,8 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	var line: Control = work.get("_timeline")
-	var row := 62.0
+	var first := CutEditor.KeyTools.track_index(work.shot, "first")
+	var row := float(line.HEADER + (first + 0.5) * line.ROW)
 	var center := Vector2(line.pixel(2.5), row)
 	var edge := Vector2(line.pixel(4.0), row)
 	_check(line._get_cursor_shape(center) == Control.CURSOR_MOVE, "帯の中は移動カーソル")
@@ -50,22 +51,22 @@ func _run() -> void:
 	_check(split != null and split.get_drag_area_controls()[0].mouse_default_cursor_shape == Control.CURSOR_VSIZE,
 		"下見とタイムラインを上下カーソルの境目で調整できる")
 	_drag(line, center, Vector2(line.pixel(3.5), row))
-	var changed: Dictionary = work.shot.tracks[0]
+	var changed: Dictionary = work.shot.tracks[first]
 	_check(is_equal_approx(float(changed.start), 2.0) and is_equal_approx(float(changed.end), 5.0)
 		and is_equal_approx(Cuts.key_origin(changed) + float(changed.keys.text[0][0]), 2.8),
 		"帯とキーを1秒移動する")
 	_check(int(work.get_edit_history().position) == 1 and work.undo_edit(), "ドラッグは一度で取り消せる")
-	_check(is_equal_approx(float(work.shot.tracks[0].start), 1.0) and work.redo_edit(),
+	_check(is_equal_approx(float(work.shot.tracks[first].start), 1.0) and work.redo_edit(),
 		"元の開始時刻に戻り、やり直せる")
 	edge.x = line.pixel(5.0)
 	_drag(line, edge, Vector2(line.pixel(6.13), row), true)
-	_check(is_equal_approx(float(work.shot.tracks[0].end), 6.25), "Shiftで切りのよい目盛りに吸着する")
+	_check(is_equal_approx(float(work.shot.tracks[first].end), 6.25), "Shiftで切りのよい目盛りに吸着する")
 	edge.x = line.pixel(6.25)
 	_drag(line, edge, Vector2(line.pixel(6.37), row), true, true)
-	_check(absf(float(work.shot.tracks[0].end) - 6.37) < 0.004, "Altを押すと吸着しない")
+	_check(absf(float(work.shot.tracks[first].end) - 6.37) < 0.004, "Altを押すと吸着しない")
 	var left := Vector2(line.pixel(2.0), row)
 	_drag(line, left, Vector2(line.pixel(1.5), row))
-	_check(absf(float(work.shot.tracks[0].start) - 1.5) < 0.004, "帯の左端でも長さを変えられる")
+	_check(absf(float(work.shot.tracks[first].start) - 1.5) < 0.004, "帯の左端でも長さを変えられる")
 	_drag(line, Vector2(line.pixel(7.0), 12), Vector2(line.pixel(2.9), 12))
 	_check(absf(work.time - 2.9) < 0.004, "目盛りのドラッグはその場で再生位置を戻す")
 	var center_x: float = line.pixel(4.0)
