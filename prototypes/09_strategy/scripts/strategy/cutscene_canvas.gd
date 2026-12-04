@@ -12,6 +12,7 @@ const LayerBlend := preload("res://shaders/cutscene_layer_blend.gdshader")
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FRAME := Cuts.STAGE_SIZE
 const MID := FRAME / 2.0
+const FrameTiming := preload("res://scripts/map_anim_clip.gd")
 const SOURCE_BASE := "res://data/strategy/scenario.json"
 
 const CAPTION_FONT_SIZE := 44
@@ -24,6 +25,7 @@ var shot := {}
 var seconds := 0.0
 var _pose := {}
 var _textures := {}
+var _frame_timings: Dictionary = {}
 var _rigs := {}
 var _sounds := {}
 var _playing := {}
@@ -132,6 +134,7 @@ func _exit_tree() -> void:
 
 func present(document: Dictionary) -> void:
 	shot = document
+	_frame_timings.clear()
 	_textures.clear()
 	_rigs.clear()
 	_bone_origins.clear()
@@ -453,6 +456,8 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 				return true
 			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
 					or a.get("trail_key") != b.get("trail_key") or a.get("trail_fade") != b.get("trail_fade")
+					or a.get("frame_clip") != b.get("frame_clip") or a.get("frame_tag") != b.get("frame_tag")
+					or (a.has("frame_clip") and a.offset != b.offset)
 					or (at != seconds and _portrait_uses_clock(a))):
 				return true
 			if key == "distortion_regions" and a.offset != b.offset and float(a.pose.amount) > 0.0 and float(a.pose.rate) != 0.0:
@@ -469,7 +474,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 
 # 名前があってもリグに動きが無ければ、絵は時刻によらない。
 func _portrait_uses_clock(frame: Dictionary) -> bool:
-	return frame.source.ends_with(".json") and _rig(frame.source).get("clips", {}).has(frame.pose.clip)
+	return frame.has("frame_clip") or (frame.source.ends_with(".json") and _rig(frame.source).get("clips", {}).has(frame.pose.clip))
 
 
 # 一つの立ち絵の部品をすべて同じ透明面に描き、切り抜きはその後の一回で済ませる。
@@ -518,7 +523,8 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 			if art_pose.has("clip_offset"):
 				art_pose = art_pose.duplicate()
 				art_pose.erase("clip_offset")
-			var signature := [frame.source, art_pose, frame.get("portrait_frame"), local_time,
+			var signature := [frame.source, art_pose, frame.get("portrait_frame"), frame.get("frame_clip"),
+				frame.get("frame_tag"), local_time,
 				_pose.camera, _pose.get(Cuts.CAMERA_SHAKE), drawing.get("trail_fade")]
 			if force or entry.get("signature") != signature:
 				entry.signature = signature
@@ -1568,6 +1574,14 @@ func _variant_options(source: String, field: String, default_label: String) -> D
 func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, painter: CanvasItem) -> void:
 	var p: Dictionary = frame.pose
 	var pose_transform := camera * Transform2D(deg_to_rad(p.rotation), Vector2.ONE * p.scale, 0, Vector2(p.x, p.y))
+	if frame.has("frame_clip"):
+		var art := _frame_clip_art(frame)
+		if not art.is_empty():
+			var region: Rect2 = art.region
+			painter.draw_set_transform_matrix(view * pose_transform)
+			painter.draw_texture_rect_region(art.texture, Rect2(-art.foot, region.size), region,
+				Color(1, 1, 1, clampf(p.opacity, 0, 1)))
+		return
 	var light := 1.0 - clampf(float(p.silhouette) / 100.0, 0.0, 1.0)
 	# RGBだけを暗くする。絵の透明さや穴は描画元のまま残す。
 	var ink := Color(light, light, light, clampf(p.opacity, 0, 1) * float(frame.get("trail_fade", 1.0)))
@@ -1614,6 +1628,29 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 			_draw_clipped_image(image, art, limits, ink, painter)
 		else:
 			RigArt.draw_part(painter, part, image, fitted_pose, ink)
+
+
+# 画像を切り出さず、現在のコマの矩形だけを共通のテクスチャから描く。
+func _frame_clip_art(frame: Dictionary) -> Dictionary:
+	var clip: Dictionary = frame.frame_clip
+	var timing_key := [clip.frames, clip.fps, clip.get("durations_ms", []), clip.get("tags", {})]
+	if not _frame_timings.has(timing_key):
+		_frame_timings[timing_key] = FrameTiming.timing(clip, int(clip.frames))
+	# 帯の開始時刻との差による丸め誤差で、コマの境目を一瞬遅らせない。
+	var offset := snappedf(float(frame.offset), 0.000000001)
+	var index := FrameTiming.frame_at(_frame_timings[timing_key], offset, true, frame.frame_tag)
+	var sheet: bool = clip.images.size() == 1
+	var path: String = clip.images[0 if sheet else index].source
+	var texture := _texture(path)
+	if texture == null:
+		return {}
+	var columns := int(clip.frames) if sheet else 1
+	var size := Vector2(floorf(float(texture.get_width()) / columns), texture.get_height())
+	if size.x < 1.0:
+		return {}
+	var foot: Array = clip.get("foot", [floorf(size.x * 0.5), size.y - 1.0])
+	var region := Rect2(Vector2(index * size.x if sheet else 0.0, 0.0), size)
+	return {"index":index, "texture":texture, "region":region, "foot":Vector2(foot[0], foot[1])}
 
 
 # 枠を絵より先に描くので、上にはみ出す絵は枠の上辺にも重なる。

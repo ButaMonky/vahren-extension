@@ -13,6 +13,7 @@ const ParticleCollisionEditor := preload("cutscene_particle_collision_editor.gd"
 const Waveform := preload("cutscene_waveform.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const MotionMaker := preload("res://scripts/editor/motion_maker.gd")
+const FrameClip := preload("cutscene_frame_clip.gd")
 const ParticlePresets := preload("cutscene_particle_presets.gd")
 const ParticlePreview := preload("cutscene_particle_preview.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
@@ -90,6 +91,7 @@ var _track_up: Button
 var _track_down: Button
 var _track_split: Button
 var _motion_edit_button: Button
+var frame_library_root := FrameClip.Library.ROOT
 var _track_status: Label
 var _preview_mute: CheckButton
 var _preview_solo: CheckButton
@@ -1613,6 +1615,8 @@ func _preview_track_label(track: Dictionary) -> String:
 	var state := _preview_state(track)
 	if not state.is_empty():
 		return "［%s］%s" % [state, track_title(track)]
+	if track.kind == Cuts.FRAME_CLIP:
+		return "コマ · " + track_title(track)
 	var kind: String = Cuts.AUDIO_GROUPS.get(track.get("audio_group", ""), Cuts.KINDS[track.kind])
 	return kind + " · " + track_title(track)
 
@@ -2186,6 +2190,8 @@ func _track_settings(track: Dictionary) -> void:
 		_motion_edit_button = _button(_fields, "現在の姿勢をボーン編集…", _open_scene_motion)
 		_motion_edit_button.name = &"StoryEditMotion"
 		_portrait_frame_settings(track)
+	elif track.kind == Cuts.FRAME_CLIP:
+		_frame_clip_settings(track)
 	elif track.kind == Cuts.REGION_GRAYSCALE:
 		_grayscale_settings(track)
 	elif REGION_EFFECTS.has(track.kind):
@@ -2213,6 +2219,65 @@ func _track_settings(track: Dictionary) -> void:
 	if track.kind == "caption":
 		var hint := _label("位置は舞台の左上が起点です。行幅0は手動改行のみ、文字送り0は全文表示です。")
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+# 共有素材を選んだ時点のタイミングと、名前付き区間を帯に保存する。
+func _frame_clip_settings(track: Dictionary) -> void:
+	var clip: Dictionary = track.get("frame_clip", {})
+	_label("コマ送り素材")
+	var materials := OptionButton.new()
+	materials.name = &"StoryFrameClipAsset"
+	materials.fit_to_longest_item = false
+	materials.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	materials.add_item("素材を選ぶ…" if clip.is_empty() else "使用中　" + String(clip.name))
+	materials.set_item_disabled(0, true)
+	var choices := FrameClip.choices(frame_library_root)
+	for item: Dictionary in choices:
+		materials.add_item("%s（%s）" % [item.name, item.world])
+		materials.set_item_metadata(materials.item_count - 1, [item.world, item.id])
+	materials.select(0)
+	materials.item_selected.connect(func(index: int):
+		if index <= 0:
+			return
+		var before := _edit_view()
+		var replacement := choices[index - 1]
+		if not replacement.tags.has(track.get("frame_tag", "")):
+			track.erase("frame_tag")
+		track.frame_clip = replacement
+		_changed("コマ送り素材を選択", before, true)
+		_rebuild())
+	_fields.add_child(materials)
+	if clip.is_empty():
+		if choices.is_empty():
+			_label("「素材」か「物を作る」でコマ送りを登録してから選べます。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		return
+	var ranges := {"": "全体"}
+	for tag: String in clip.get("tags", {}):
+		ranges[tag] = tag
+	var range_box := _pick("繰り返す区間", ranges, track.get("frame_tag", ""), func(tag: String):
+		var before := _edit_view()
+		track.frame_tag = tag
+		_changed("コマ送りの区間を変更", before))
+	range_box.name = &"StoryFrameClipTag"
+	var tags := ranges.keys()
+	for index in tags.size():
+		range_box.set_item_metadata(index, tags[index])
+	var status := _label("%dコマ　足元を基準に配置" % clip.frames)
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	for frame: Dictionary in clip.images:
+		if not FrameClip.png_header(Rig.image_path(Canvas.SOURCE_BASE, frame.source)):
+			status.text = "場面「%s」／帯「%s」／素材「%s」の画像を開けません  %s" % [
+				_frame_clip_scene_name(), track_title(track), clip.name, frame.source.get_file()]
+			break
+
+
+func _frame_clip_scene_name() -> String:
+	for event: Dictionary in _project.get("events", []):
+		if event.get("id") == _origin.get("event", ""):
+			for node: Dictionary in event.nodes:
+				if node.get("id") == _origin.get("node", ""):
+					return node.get("title", node.id)
+	return "編集中の場面"
 
 
 # 現在の帯の本体から姿勢を取り、残像は編集に渡さない。
@@ -3823,7 +3888,11 @@ func track_title(track: Dictionary) -> String:
 	var title := String(track.get("title", ""))
 	if not title.is_empty():
 		return title
-	return _composition_label(track) if track.kind == Cuts.COMPOSITION else track.id
+	if track.kind == Cuts.COMPOSITION:
+		return _composition_label(track)
+	if track.kind == Cuts.FRAME_CLIP:
+		return track.get("frame_clip", {}).get("name", track.id)
+	return track.id
 
 
 func _composition_label(track: Dictionary) -> String:
