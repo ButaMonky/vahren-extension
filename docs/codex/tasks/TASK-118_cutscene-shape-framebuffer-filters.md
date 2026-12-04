@@ -49,23 +49,23 @@
 - `properties` は値、`keys` は中間点（TASK-115 の移動方法がそのまま使える。キーの時刻は帯の中の時刻）。
 - 対象：絵を描く種類すべて（背景・立ち絵・コマ送り・シーン・字幕・パーティクル・図形・フレームバッファ）。
 - 順番：物を描く → フィルタを上から順に → マスク → 合成モードで重ねる。
-- フィルタのある物は、その物だけを子画面（SubViewport）に描いてからフィルタをかける（今のマスクありの立ち絵と同じ考え方）。子画面は物が入る大きさ＋フィルタが広げる分（ぼかし・グロー・縁取り・シャドーの幅）だけ取る。
-- 1つの帯にフィルタは 16 個まで。同時に見えるフィルタつきの物は 32 個まで（超えたら検査でエラー）。
+- **フィルタは Claude が作った部品 `scripts/strategy/cutscene_filters.gd` を使う（2026-12-05 に変更）。シェーダーを新しく作らない。** 部品は #895・#898・#901・#868・#905・#795（PR #896〜#908）で作成済み。
+  - フィルタのある物は、その物だけを子画面（今の `composition` と同じ考え方）に描き、その絵を `Filters.setup(絵, filters)` に渡す。毎コマ `update(帯の中の時刻)` を呼び、`output`（仕上がりの絵）を、`padding`（外へ広がる余白）だけずらして描く。
+  - `filters` の中身（type と項目名・既定値・範囲）は `cutscene_filters.gd` の `TYPES`・`RANGES`・`TYPE_RANGES`・`CHOICES` を正とする。検査は `Filters.validate(filters)` を呼ぶ（16 個まで・知らない種類・範囲外・選択肢・入れ子の中も調べる）。
+  - フィルタの組み立て直し（`setup`）は filters の並び・種類・有効が変わった時だけ。値やキーが変わっただけなら `update` だけでよい。
+- 同時に見えるフィルタつきの物は 32 個まで（超えたら検査でエラー）。
 - `enabled: false` のフィルタはかけない（保存は残る）。
 
-## 4. 最初のフィルタ（AviUtl の呼び名、項目は AviUtl と同じ考え方）
-| type | 呼び名 | 項目（既定） | 中身 |
-|---|---|---|---|
-| `blur` | ぼかし | `range` 範囲 0〜500（10）、`aspect` 縦横比 -100〜100（0） | ガウスぼかし（横・縦の2回）。今の発光のぼかし（`cutscene_region_glow.gdshader` の横・縦）を使い回す |
-| `color_correct` | 色調補正 | `brightness` 明るさ 0〜200（100）、`contrast` コントラスト 0〜200（100）、`hue` 色相 -360〜360（0）、`luminance` 輝度 0〜200（100）、`saturation` 彩度 0〜200（100） | 100 で変化なし |
-| `monochrome` | 単色化 | `color`（#ffffffff）、`strength` 強さ 0〜100（100）、`keep_luminance` 輝度を保持する（true） | 色を1色に寄せる |
-| `glow` | グロー | `strength` 強さ 0〜200（40）、`range` 拡散 0〜500（30）、`threshold` しきい値 0〜100（40）、`color`（無し＝元の色） | 明るい所を広げて足す。今の発光のシェーダーの考え方を物ごとに |
-| `border` | 縁取り | `size` サイズ 0〜500（3）、`blur` ぼかし 0〜100（10）、`color`（#000000ff） | 透明でない所の外側に色の縁 |
-| `shadow` | シャドー | `x`（20）、`y`（20）、`density` 濃さ 0〜100（60）、`diffusion` 拡散 0〜500（10）、`color`（#000000ff）、`shadow_only` 影のみ（false） | ずらした影 |
-| `clip` | クリッピング | `top`・`bottom`・`left`・`right` 0〜4000（0）、`center` 中心の位置を変更（false） | 端を切り落とす |
-| `fade` | フェード | `fade_in` イン 0〜60 秒（0.5）、`fade_out` アウト 0〜60 秒（0.5） | 帯の始まりと終わりで透明度を変える（キーなし） |
-- 言葉の表（`terms.json`）に、フィルタ名と項目名の AviUtl／AE の呼び名を足す（AE 側：ブラー（ガウス）・色相/彩度＋明るさ・コントラスト・色合い・グロー・境界線・ドロップシャドウ・切り抜き・フェード）。
-- シェーダーは `shaders/` に置く（`cutscene_filter_blur.gdshader`・`cutscene_filter_color.gdshader`（色調補正と単色化）・`cutscene_filter_glow.gdshader`・`cutscene_filter_border.gdshader`（縁取りとシャドー））。クリッピング・フェードは描き方で行う。
+## 4. フィルタの種類（`cutscene_filters.gd` にあるもの）
+- 第1段（最初に画面へ出す）：ぼかし `blur`・色調補正 `color_correct`・単色化 `monochrome`・グロー `glow`・縁取り `border`（重ねると多重の縁取り）・シャドー `shadow`・クリッピング `clip`。
+- ほかに部品にあるもの（画面の「＋」の一覧には全部出してよい。まとまりで分ける）：
+  - 抜き・切り替え：クロマキー `chroma_key`・カラーキー `color_key`・ワイプ `wipe`・モザイク `mosaic`・振動 `vibrate`・色ずれ `rgb_shift`・反転 `invert`・シャープ `sharpen`
+  - ゆがみ：タービュレント `turbulent_displace`・波形ワープ `wave_warp`・極座標 `polar`・方向ブラー `directional_blur`・放射ブラー `radial_blur`・衝撃波 `shockwave`・ディスプレイスメントマップ `displacement_map`
+  - 色：レベル補正 `levels`・ルミナンスキー `luma_key`・着色 `colorize`
+  - 生成：塗り `fill`・リニアワイプ `linear_wipe`・フラクタルノイズ `noise`・図形 `shape`・模様 `pattern`・ざらざらの陰影 `grain_shade`・放射の筋 `radial_streaks`・光芒 `light_rays`・レンズフレア `lens_flare`
+  - 合わせ方：マット `matte`（中に別の filters を持つ。設定欄では入れ子の一覧として出す）
+- `fade`（フェード）だけは部品に無い。帯の始まりと終わりで透明度を変える描き方で作る（キーなし）。
+- 言葉の表（`terms.json`）に、フィルタ名と項目名の AviUtl／AE の呼び名を足す。名前の対応は各段の報告書（docs/codex/reports/2026-12-05_issue-895・898・901・868・905・795）の表を使う。
 
 ## 5. 画面（`cutscene_editor.gd`）
 - 帯の設定の欄の右上に「＋」ボタン（AviUtl の設定ダイアログの右上の「+」と同じ場所・役目）。押すとフィルタの一覧が出て、選ぶと一番下に足す。
@@ -77,7 +77,7 @@
 ## さわってよいファイル
 - `scripts/strategy/cutscene_sample.gd`（`shape`・`framebuffer`・`filters` のデータと検査）
 - `scripts/strategy/cutscene_canvas.gd`（図形・フレームバッファ・フィルタの描き方）
-- 新規：`shaders/cutscene_filter_blur.gdshader`・`cutscene_filter_color.gdshader`・`cutscene_filter_glow.gdshader`・`cutscene_filter_border.gdshader`
+- `scripts/strategy/cutscene_filters.gd` と `shaders/cutscene_filter_*.gdshader` は**さわらない**（Claude の担当。足りない所は報告書に書けば Claude が直す）。
 - `scripts/strategy/cutscene_editor.gd`（5 章）
 - `data/system/terms.json`（言葉を足すだけ）
 - 試験（新規）：`tests/check_cutscene_filters.gd`、`tests/cutscene_filters_pixels.gd`、`tests/cutscene_galge_examples_pixels.gd`、`tests/editor_cutscene_filters.gd`
@@ -91,8 +91,8 @@
    - `shape`・`framebuffer`・`filters` の既定値と範囲・型の検査。フィルタ 17 個・フレームバッファ 5 個・フィルタつきの物 33 個でエラー。
    - フィルタの中間点が移動方法どおりに読める（帯の中の時刻）。`enabled: false` は `Cuts.sample` の結果に入らない。
 2. `cutscene_filters_pixels.gd`（xvfb）
-   - 各フィルタを、決まった絵（例：白い四角と赤い円）にかけて書き出し、報告書に貼る。数で確かめられる所を確かめる：色調補正の明るさ 50 で中心の画素がほぼ半分、彩度 0 で灰色、単色化の強さ 100 で指定の色合い、ぼかしの範囲 0 で元と同じ、範囲 20 で縁がなだらか、クリッピングで切った所が透明、フェードの真ん中で透明度 0.5。
-   - フィルタの順を入れ替えると結果が変わる（例：ぼかし→縁取り と 縁取り→ぼかし）。
+   - 演出の帯にフィルタを積んだ時に、部品の結果と同じ絵が出ること（帯の位置・余白のずれが無い）。色調補正の明るさ 50 で中心の画素がほぼ半分、ぼかしの範囲 20 で縁がなだらか、クリッピングで切った所が透明、フェードの真ん中で透明度 0.5。
+   - 部品そのものの試験（tests/cutscene_filters*.gd）は Claude 側にあるので、ここでは繋ぎ込みを確かめる。
 3. `cutscene_galge_examples_pixels.gd`（作者の例を見本の演出として作り、xvfb で書き出す）
    - **目覚め**：0 秒で画面のほとんどが黒、1.25 秒で中央に楕円の明るい所があり縁がぼけている、3 秒でほぼ全体が見えてぼかしが無い。
    - **喋っていない側を暗く**：立ち絵 A を明るさ 60 にした所の画素が、元のほぼ 0.6 倍。B は元のまま。

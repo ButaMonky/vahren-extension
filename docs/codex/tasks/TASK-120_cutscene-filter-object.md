@@ -15,7 +15,7 @@
  "mask": {"kind": "rectangle", "enabled": true, "invert": false},
  "properties": {"mask_x": 640, "mask_y": 360, "mask_width": 640, "mask_height": 360, "mask_feather": 24},
  "filters": [
-   {"type": "raster", "enabled": true, "properties": {"amplitude": 12, "wavelength": 80, "speed": 0.7, "angle": 0}},
+   {"type": "wave_warp", "enabled": true, "properties": {"wave": "sine", "height": 12, "width": 80, "speed": 0.7, "angle": 0}},
    {"type": "monochrome", "enabled": true, "properties": {"color": "#ffffffff", "strength": 60, "keep_luminance": true}}
  ]}
 ```
@@ -23,30 +23,21 @@
 - かける範囲は**マスク**で決める（TASK-117 のマスク：四角・楕円・PNG、縁のぼかし、反転）。マスクが無ければ画面全体。マスクの外は元の絵のまま。
 - 透明度（`opacity`）：フィルタをかけた絵と元の絵の混ぜ具合（0 で元のまま、1 で全部かかる）。キーが打てる。
 - 位置・回転などの基本の項目は持たない（画面全体にかかる物なので）。マスクの位置は今のマスクの項目で動かす。
-- 作り：
-  - 1回で済むフィルタ（色調補正・単色化・ラスター・クリッピング）は `BackBufferCopy`（それまでの絵を読む）＋シェーダーで、その段の位置で描く。
-  - ぼかし・グローのように何回か描くフィルタは、上の段をまとめて子画面に描き（TASK-118 のフレームバッファと同じ作り）、フィルタをかけてから、その段の位置に置く。
+- 作り（2026-12-05 に変更）：上の段（奥）をまとめて子画面に描き（TASK-118 のフレームバッファと同じ作り）、その絵を **Claude の部品 `scripts/strategy/cutscene_filters.gd`** の `Filters.setup(絵, filters)` に渡し、毎コマ `update(帯の中の時刻)`。`output` を、マスクと透明度で元の絵と混ぜてその段の位置に置く。**シェーダーを新しく作らない**（`cutscene_filters.gd` と `shaders/cutscene_filter_*.gdshader` はさわらない。足りない所は報告書に書く）。
 - 同時に見えるフィルタオブジェクトは 8 個まで（超えたら検査でエラー）。
 - `CHANNELS`（`opacity` とマスクの項目だけ）・`KINDS`・検査・エディターの「物を追加」に足す。
 
-## 2. 新しいフィルタ：ラスター（`raster`、AviUtl の「ラスター」）
-| 項目 | 呼び名 | 既定 | 範囲 |
-|---|---|---|---|
-| `amplitude` | 振幅（横幅） | 12 | 0〜500 px |
-| `wavelength` | 波の長さ（高さ） | 80 | 8〜2000 px |
-| `speed` | 周期（流れる速さ） | 0.7 | -10〜10（1秒あたりの波の数） |
-| `angle` | 揺れる向き | 0 | -360〜360（度）。0 で横に揺れる（AviUtl の横ラスター）、90 で縦（縦ラスター） |
-| `random` | ランダムに振幅を変える | false | bool |
-- 計算は今の `cutscene_region_ripple.gdshader` と同じ式にする（今の「ゆがみ」と同じ見た目になるように、シェーダーを使い回すか中身を移す）。
-- フィルタオブジェクトにも、ふつうの物（TASK-118 の帯のフィルタ）にも使える。
-- 言葉の表（`terms.json`）：`filter.raster`（AviUtl：ラスター、AE：波形ワープ）、`object.filter_object`（フィルタオブジェクト／調整レイヤー）。
+## 2. ラスター（AviUtl の「ラスター」）は部品の波形ワープで作る
+- 新しい種類は作らない。部品の `wave_warp`（波形ワープ）を使う：`wave: "sine"`、`height` ＝振幅（px）、`width` ＝波の長さ（px）、`speed` ＝1秒あたりの波の数、`angle` ＝波の進む向き（0 で波が縦に進み、各行が横に揺れる＝AviUtl の横ラスター。90 で縦ラスター）。
+- 画面の「＋」の一覧では、AviUtl の呼び名「ラスター」で `wave_warp` を出してよい（言葉の表 `terms.json`：`filter.wave_warp`＝AviUtl：ラスター、AE：波形ワープ）。
+- 今の `cutscene_region_ripple.gdshader` と見た目が違う所（揺れの向き・位相）は、変換の時に数値を合わせ、合わない所は報告書に書く。
 
 ## 3. 今の範囲の効果を移す（古い演出は読み込み時に変換）
 - `cutscene_sample.gd` に `static func upgrade_region_effects(shot: Dictionary) -> Dictionary`（複製を返す）。TASK-116 の `upgrade_layer_order` の**後**に、同じ3か所（エディターで開くとき・遊ぶ側・`cutscene_canvas.gd` の `present`）で呼ぶ。入れ子のシーンの中も変換する。
 - 変換の表：
 | 古い帯 | 新しい帯 |
 |---|---|
-| `region_distortion` | `filter_object`＋四角のマスク（`region` → mask_x・mask_y・mask_width・mask_height、`feather` → mask_feather）＋`raster`（amount → amplitude、wavelength、rate → speed、angle） |
+| `region_distortion` | `filter_object`＋四角のマスク（`region` → mask_x・mask_y・mask_width・mask_height、`feather` → mask_feather）＋`wave_warp`（wave sine、amount → height、wavelength → width、rate → speed、angle は向きを合わせて変換） |
 | `region_grayscale` | `filter_object`＋四角のマスク（縁のぼかし 0）＋`monochrome`（色 白、keep_luminance true、strength → strength） |
 | `region_glow` | `filter_object`＋四角のマスク（feather → mask_feather）＋`glow`（strength、radius → range、threshold） |
 - 帯の id・start・end・段の位置・`enabled`（false ならフィルタの `enabled` を false に）・キー（項目名を上の表のとおり付け替え）を引き継ぐ。
@@ -61,9 +52,9 @@
 - 時間軸で、フィルタオブジェクトの段には印（例：段の名前の前に「◇」）を付け、tooltip「この段より上の段に効果がかかります」。
 
 ## さわってよいファイル
-- `scripts/strategy/cutscene_sample.gd`（`filter_object`・`raster`・`upgrade_region_effects`・検査）
+- `scripts/strategy/cutscene_sample.gd`（`filter_object`・`upgrade_region_effects`・検査）
 - `scripts/strategy/cutscene_canvas.gd`（フィルタオブジェクトの描き方、範囲の効果の描き方の移し替えと削除）
-- `shaders/`（`cutscene_filter_raster.gdshader` 新規。今の region の3つのシェーダーは中身を移したら消してよい）
+- `shaders/`：新規は無し。今の region の3つのシェーダーは、変換後に使われなくなったら消してよい（`cutscene_filter_*.gdshader` はさわらない）
 - `scripts/strategy/cutscene_editor.gd`（4 章。範囲の効果の専用の設定欄は、使われなくなったら消してよい）
 - `data/system/terms.json`（言葉を足すだけ）
 - 今ある範囲の効果の試験（`tests/` の region・glow・grayscale・ripple 関係）：新しい形に合わせて直すか、同じことを確かめる新しい試験に置き換える（置き換えた対応を報告書に）
@@ -76,12 +67,12 @@
 ## 合格の試験
 1. `check_cutscene_filter_object.gd`（計算）
    - `upgrade_region_effects`：3種類を表のとおりに変換。id・時刻・段の位置・enabled・キーを引き継ぐ。入れ子の中も変換。新しい形はそのまま。
-   - `filter_object` の検査（位置・回転の項目はエラー、9個でエラー）。`raster` の範囲。
+   - `filter_object` の検査（位置・回転の項目はエラー、9個でエラー）。ラスター（`wave_warp`）の項目の変換。
 2. `cutscene_filter_object_pixels.gd`（xvfb）
    - **今ある演出の見本すべて**（範囲の効果を使う物を含む）が、作業の前と後で画素の差 2/255 以内（0.5 秒ごと）。
    - フィルタオブジェクトを背景のすぐ下に置くと背景だけ、一番下に置くと全部にかかる（白黒で確かめる）。
    - マスクの外は元のまま。縁のぼかしで境目がなだらか。透明度 0.5 で半分かかる。
-   - ラスターの振幅 0 で元のまま。向き 0 と 90 で揺れる向きが変わる。
+   - ラスター（`wave_warp`）の振幅 0 で元のまま。向き 0 と 90 で揺れる向きが変わる。
    - フィルタを2つ積んだ順番で結果が変わる。
 3. `editor_cutscene_filter_object.gd`
    - フィルタオブジェクトを足し、フィルタを積み、マスクを下見で動かし、保存・読み込み・Undo。
