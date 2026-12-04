@@ -1,6 +1,7 @@
 # 戦略シナリオで使う、制作した戦闘の技。
 extends RefCounted
 
+const CastLua := preload("res://scripts/skill_cast_lua.gd")
 const HitLua := preload("res://scripts/skill_hit_lua.gd")
 
 const SUMMON_COUNT_MAX := 12
@@ -160,6 +161,10 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	if not value is Dictionary or not value.get("name") is String or value.name.strip_edges().is_empty():
 		return false
 	if not _within(value.get("reach"), 0.0, 20.0) or float(value.reach) == 0.0:
+		return false
+	var condition: Variant = value.get("cast_lua", "")
+	if not condition is String or (value.has("cast_lua")
+			and (condition.strip_edges().is_empty() or condition.to_utf8_buffer().size() > CastLua.SOURCE_LIMIT)):
 		return false
 	var lua: Variant = value.get("on_hit_lua", "")
 	if not lua is String or (value.has("on_hit_lua") and (not supports_hit_lua(String(value.get("kind", "")))
@@ -350,6 +355,9 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	if skill.kind == "summon_wave" and (not summoned_type is int or summoned_type < 0):
 		return copy
 	copy["range"] = float(skill.reach)
+	copy.erase("cast_lua")
+	if skill.has("cast_lua"):
+		copy["cast_lua"] = skill.cast_lua
 	copy.erase("homing_shot")
 	copy.erase("impact_splash")
 	copy.erase("piercing_shot")

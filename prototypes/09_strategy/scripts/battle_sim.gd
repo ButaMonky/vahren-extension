@@ -19,6 +19,7 @@ const MotionRig := preload("res://scripts/motion_rig.gd")
 const CombatSkill := preload("res://scripts/combat_skill.gd")
 const SkillHitLua := preload("res://scripts/skill_hit_lua.gd")
 const EffectPeriodLua := preload("res://scripts/effect_period_lua.gd")
+const SkillCastLua := preload("res://scripts/skill_cast_lua.gd")
 const HIT_IMPACT_ONLY := 4
 const HIT_SECONDARY := 8
 const HIT_IMPACT_FIELD := 16
@@ -77,6 +78,13 @@ var _period_lua_sources: Array[Array] = []
 var _period_lua_issues := {}
 var _period_lua_status_ids := {}
 var _period_lua_status_queue: Array[Vector2i] = []
+
+var _cast_lua_runner: SkillCastLua
+var _cast_lua_mask := PackedByteArray()
+var _cast_lua_sources: Array[Array] = []
+var _cast_lua_programs := {}
+var _cast_lua_compile_issues: Array[int] = []
+var _cast_lua_runtime_issues := {}
 
 var _skill_hit_runner: SkillHitLua
 var _skill_hit_sources: Array[Array] = []
@@ -513,6 +521,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	var catalog := EffectData.effects_v2(p_effects)
 	var leader_types := _leader_motion_types(stage["squads"], unit_defs, type_index, catalog)
 	_setup_effects(catalog)
+	_setup_skill_cast_lua()
 	_setup_skill_hit_lua()
 	_setup_moves(p_move_types)
 	_add_zones()
@@ -633,7 +642,10 @@ func step() -> void:
 	if running:
 		stage_events.step(tick + 1)
 		gimmicks.step(tick + 1)
-	if not _period_lua_mask.is_empty():
+	if not _cast_lua_mask.is_empty():
+		native.step_author_lua(_period_lua_mask, _evaluate_effect_period_lua, _cast_lua_mask, _evaluate_skill_cast_lua)
+		_flush_effect_period_statuses()
+	elif not _period_lua_mask.is_empty():
 		native.step_effect_pulses(_period_lua_mask, _evaluate_effect_period_lua)
 		_flush_effect_period_statuses()
 	else:
@@ -708,6 +720,56 @@ func _flush_effect_period_statuses() -> void:
 	for request: Vector2i in _period_lua_status_queue:
 		native.apply_effect(request.x, request.y, 1)
 	_period_lua_status_queue.clear()
+
+
+# 作者の条件がある兵種だけをネイティブの発動判定につなぐ。
+func _setup_skill_cast_lua() -> void:
+	_cast_lua_runner = null
+	_cast_lua_mask.clear()
+	_cast_lua_sources.clear()
+	_cast_lua_programs.clear()
+	_cast_lua_compile_issues.clear()
+	_cast_lua_runtime_issues.clear()
+	for index in types.size():
+		var source: Variant = types[index].get("cast_lua", "")
+		if source is String and not source.is_empty():
+			_cast_lua_sources.append([index, source])
+	if _cast_lua_sources.is_empty():
+		return
+	if not native.has_method(&"step_author_lua"):
+		push_warning("この戦闘ライブラリでは技の発動条件のLuaを使えません。")
+		return
+	_cast_lua_runner = SkillCastLua.new()
+	_cast_lua_mask.resize(types.size())
+	var compiled := {}
+	for entry in _cast_lua_sources:
+		var index: int = entry[0]
+		var source: String = entry[1]
+		_cast_lua_mask[index] = 1
+		if not compiled.has(source):
+			var key := str(index)
+			var problem := _cast_lua_runner.compile(key, source)
+			compiled[source] = key if problem.is_empty() else ""
+			if not problem.is_empty():
+				push_warning("発動条件のLua（%s）: %s" % [type_ids[index], problem])
+		var program: String = compiled[source]
+		if program.is_empty():
+			_cast_lua_compile_issues.append(index)
+		else:
+			_cast_lua_programs[index] = program
+
+
+# 発動直前の値を読む。失敗の警告は同じ本文につき戦闘で一度だけ出す。
+func _evaluate_skill_cast_lua(type_index: int, at_tick: int, hp: float, maximum: float, target_hp: float, target_max: float) -> bool:
+	var program: String = _cast_lua_programs.get(type_index, "")
+	if program.is_empty():
+		return false
+	var result := _cast_lua_runner.evaluate(program, at_tick, hp, maximum, target_hp, target_max)
+	var problem: String = result.problem
+	if not problem.is_empty() and not _cast_lua_runtime_issues.has(program):
+		_cast_lua_runtime_issues[program] = true
+		push_warning("発動条件のLua（%s）: %s" % [type_ids[type_index], problem])
+	return bool(result.allowed)
 
 
 # 同じ本文は戦闘ごとに一度だけ組み立て、命中通知から隊長の型で引く。
@@ -987,6 +1049,9 @@ func prepare_checkpoint() -> bool:
 	if not _period_lua_sources.is_empty():
 		_checkpoint_initial.append({"effect_period_lua": _period_lua_sources.duplicate(true),
 			"supported": not _period_lua_mask.is_empty(), "invalid": _period_lua_issues.keys()})
+	if not _cast_lua_sources.is_empty():
+		_checkpoint_initial.append({"skill_cast_lua": _cast_lua_sources.duplicate(true),
+			"supported": not _cast_lua_mask.is_empty(), "invalid": _cast_lua_compile_issues.duplicate()})
 	if not stage_events.maps.is_empty():
 		# 宣言済みの地図切替がある戦闘だけ、別の計算候補を作るため初期記録を保持する。
 		_checkpoint_start = {"native": initial, "programs": _checkpoint_programs.duplicate(),
@@ -1292,6 +1357,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	native = candidate.native
 	types = candidate.types
 	type_ids = candidate.type_ids
+	_setup_skill_cast_lua()
 	_setup_skill_hit_lua()
 	structures = candidate.structures
 	structures.sim = self

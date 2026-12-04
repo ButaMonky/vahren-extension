@@ -1,6 +1,7 @@
 # 戦略シナリオに技を保存し、選んだ人材の攻撃として使う。
 extends AcceptDialog
 
+const CastLua := preload("res://scripts/skill_cast_lua.gd")
 const HitLua := preload("res://scripts/skill_hit_lua.gd")
 
 const Skill := preload("res://scripts/combat_skill.gd")
@@ -1295,6 +1296,126 @@ func _add_on_hit_picker(grid: GridContainer, skill: Dictionary) -> void:
 		edit.name = "SkillHitLuaOpen"
 
 
+# 命中のLuaとは独立に、技を始める前の発動条件を編集する。
+func _add_cast_lua_button(grid: GridContainer, skill: Dictionary) -> void:
+	var caption := Label.new()
+	caption.text = "発動条件のLua"
+	grid.add_child(caption)
+	var edit := _button(grid, "条件を編集…" if skill.has("cast_lua") else "条件を書く…", _open_cast_lua.bind(skill))
+	edit.name = "SkillCastLuaOpen"
+	edit.tooltip_text = "使う側と対象の体力などを読み、発動を許す条件をLuaで書きます。"
+
+
+# 本文と試し実行の入力を分け、戦闘で使うのと同じLuaで確かめる。
+func _open_cast_lua(skill: Dictionary) -> void:
+	var dialog := ConfirmationDialog.new()
+	dialog.name = "SkillCastLuaDialog"
+	dialog.title = String(skill.name) + "の発動条件Lua"
+	dialog.ok_button_text = "保存"
+	dialog.cancel_button_text = "キャンセル"
+	dialog.dialog_hide_on_ok = false
+	var fields := VBoxContainer.new()
+	dialog.add_child(fields)
+	var intro := Label.new()
+	intro.text = ("true を返すと発動でき、false を返すと保留します。空欄なら既定のままです。\n"
+		+ "使う側：caster_hp() / caster_max_hp()　　対象：target_hp() / target_max_hp()\n"
+		+ "経過した戦闘の刻み：battle_tick()")
+	fields.add_child(intro)
+	var source := CodeEdit.new()
+	source.name = "SkillCastLuaSource"
+	source.custom_minimum_size = Vector2(610, 156)
+	source.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	source.gutters_draw_line_numbers = true
+	source.placeholder_text = "return target_hp() < target_max_hp() * 0.5"
+	source.text = skill.get("cast_lua", "")
+	fields.add_child(source)
+
+	var sample := GridContainer.new()
+	sample.columns = 4
+	fields.add_child(sample)
+	var inputs: Array[SpinBox] = [
+		_cast_lua_sample(sample, "使う側の体力", "SkillCastLuaCasterHp", 100, 0),
+		_cast_lua_sample(sample, "最大体力", "SkillCastLuaCasterMaxHp", 100, 1),
+		_cast_lua_sample(sample, "対象の体力", "SkillCastLuaTargetHp", 60, 0),
+		_cast_lua_sample(sample, "最大体力", "SkillCastLuaTargetMaxHp", 100, 1),
+	]
+	var trial := HBoxContainer.new()
+	fields.add_child(trial)
+	inputs.append(_cast_lua_sample(trial, "戦闘の刻み", "SkillCastLuaTick", 1, 0, 1000000, 1))
+	inputs[4].size_flags_horizontal = Control.SIZE_FILL
+	var notice := Label.new()
+	notice.name = "SkillCastLuaProblem"
+	notice.custom_minimum_size = Vector2(610, 55)
+	notice.max_lines_visible = 3
+	notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	notice.text = "試すと、指定した体力と刻みでの発動条件を表示します。"
+	_button(trial, "試す", _trial_cast_lua.bind(source, inputs, notice)).name = "SkillCastLuaTry"
+	fields.add_child(notice)
+
+	dialog.confirmed.connect(_save_cast_lua.bind(dialog, skill, source, notice))
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered(Vector2i(678, 440))
+	source.grab_focus()
+
+
+# 試し実行だけで使う入力値を、ラベル付きで用意する。
+func _cast_lua_sample(parent: Container, caption: String, id: StringName, initial: float,
+		minimum: float, maximum := 100000.0, step := 0.1) -> SpinBox:
+	var label := Label.new()
+	label.text = caption
+	parent.add_child(label)
+	var sample := SpinBox.new()
+	sample.name = id
+	sample.min_value = minimum
+	sample.max_value = maximum
+	sample.step = step
+	sample.value = initial
+	sample.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(sample)
+	return sample
+
+
+# この場で試した結果だけを表示し、技や作品の本文には書き込まない。
+func _trial_cast_lua(source: CodeEdit, inputs: Array[SpinBox], notice: Label) -> void:
+	if source.text.strip_edges().is_empty():
+		notice.text = "Luaは空欄です。技の既定の条件を使います。"
+		return
+	var caster_hp := inputs[0].value
+	var caster_max := inputs[1].value
+	var target_hp := inputs[2].value
+	var target_max := inputs[3].value
+	if caster_hp > caster_max or target_hp > target_max:
+		notice.text = "試しの体力は、それぞれの最大体力以下にしてください。"
+		return
+	var trial := CastLua.new()
+	var problem := trial.compile("試し", source.text)
+	if not problem.is_empty():
+		notice.text = "発動条件Lua：%s" % problem
+		return
+	var result := trial.evaluate("試し", int(inputs[4].value), caster_hp, caster_max, target_hp, target_max)
+	if not String(result.problem).is_empty():
+		notice.text = "発動条件Lua：%s" % result.problem
+	else:
+		notice.text = "この条件では発動できます。" if result.allowed else "この条件では発動を保留します。"
+
+
+# 本文は構文を確認してからそのまま保存し、空欄では条件を外す。
+func _save_cast_lua(dialog: ConfirmationDialog, skill: Dictionary, source: CodeEdit, notice: Label) -> void:
+	var text := source.text
+	if text.strip_edges().is_empty():
+		skill.erase("cast_lua")
+	else:
+		var problem := CastLua.new().compile("発動条件", text)
+		if not problem.is_empty():
+			notice.text = "発動条件Lua：%s" % problem
+			return
+		skill.cast_lua = text
+	dialog.queue_free()
+	_show_skill(_active)
+	edited.emit()
+
+
 # 本文を試す欄は保存から分け、試し実行では作品にも戦闘にも変更を加えない。
 func _open_hit_lua(skill: Dictionary) -> void:
 	var dialog := ConfirmationDialog.new()
@@ -1521,6 +1642,7 @@ func _show_skill(id: String) -> void:
 	preview.unit_defs = unit_defs
 	if summoning:
 		_add_summon_picker(grid, skill, preview)
+	_add_cast_lua_button(grid, skill)
 	if Skill.accepts_on_hit(skill.kind):
 		_add_on_hit_picker(grid, skill)
 	if skill.kind == "homing_shot":
@@ -2121,6 +2243,9 @@ func _status() -> void:
 			or not ClassDB.class_has_method("BattleNative", "get_fixed_units")
 			or (selected.kind == "fixed_strike" and not ClassDB.class_has_method("BattleNative", "get_fixed_strikes"))):
 		_notice.text += "\nこの環境の戦闘では命中時のLuaを実行できません。"
+	if selected.has("cast_lua") and (not ClassDB.class_exists("LuaAPI")
+			or not ClassDB.class_has_method("BattleNative", "step_author_lua")):
+		_notice.text += "\nこの環境の戦闘では発動条件のLuaを実行できません。"
 	var on_hit: String = selected.get("on_hit_effect", "")
 	if not on_hit.is_empty() and not selected.has("on_hit_lua"):
 		if on_hit not in _effect_choices:

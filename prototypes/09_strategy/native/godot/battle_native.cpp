@@ -36,6 +36,8 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("finish_setup"), &BattleNative::finish_setup);
 	ClassDB::bind_method(D_METHOD("step"), &BattleNative::step);
 	ClassDB::bind_method(D_METHOD("step_effect_pulses", "enabled", "evaluate"), &BattleNative::step_effect_pulses);
+	ClassDB::bind_method(D_METHOD("step_author_lua", "effect_mask", "effect_eval", "cast_mask", "cast_eval"),
+			&BattleNative::step_author_lua);
 	ClassDB::bind_method(D_METHOD("set_squad_formation", "squad", "kind"), &BattleNative::set_squad_formation);
 	ClassDB::bind_method(D_METHOD("set_squad_hold", "squad", "on"), &BattleNative::set_squad_hold);
 	ClassDB::bind_method(D_METHOD("release_squad", "squad"), &BattleNative::release_squad);
@@ -450,20 +452,41 @@ void BattleNative::add_troops(int squad, const PackedInt32Array &types) {
 void BattleNative::finish_setup() { battle.finish_setup(); }
 void BattleNative::step() { battle.step(); }
 
-void BattleNative::step_effect_pulses(const PackedByteArray &enabled, const Callable &evaluate) {
-	if (enabled.is_empty() || !evaluate.is_valid()) {
-		battle.step();
-		return;
+// Godot側の戻り値を検査してから、戦闘の計算へ渡す。
+static float effect_pulse_delta(const Callable &evaluate, const vx::EffectPulse &pulse) {
+	const Variant value = evaluate.call(pulse.effect, pulse.unit, pulse.tick, pulse.stacks, pulse.hp, pulse.max_hp);
+	if (value.get_type() != Variant::FLOAT && value.get_type() != Variant::INT) {
+		return 0;
 	}
-	battle.step(enabled.ptr(), (size_t)enabled.size(), [&evaluate](const vx::EffectPulse &pulse) -> float {
-		const Variant value = evaluate.call(pulse.effect, pulse.unit, pulse.tick, pulse.stacks, pulse.hp, pulse.max_hp);
-		if (value.get_type() != Variant::FLOAT && value.get_type() != Variant::INT) {
-			return 0;
-		}
-		const double delta = (double)value;
-		return std::isfinite(delta) && std::abs(delta) <= 9999.0 ? (float)delta : 0.0f;
-	});
+	const double delta = (double)value;
+	return std::isfinite(delta) && std::abs(delta) <= 9999.0 ? (float)delta : 0.0f;
 }
+
+void BattleNative::step_effect_pulses(const PackedByteArray &enabled, const Callable &evaluate) {
+	step_author_lua(enabled, evaluate, PackedByteArray(), Callable());
+}
+
+// 周期効果と技の条件を、同じ一刻みの決まった位置で呼ぶ。
+void BattleNative::step_author_lua(const PackedByteArray &effect_mask, const Callable &effect_eval,
+		const PackedByteArray &cast_mask, const Callable &cast_eval) {
+	vx::EffectPulseHandler period;
+	if (!effect_mask.is_empty() && effect_eval.is_valid()) {
+		period = [&effect_eval](const vx::EffectPulse &pulse) { return effect_pulse_delta(effect_eval, pulse); };
+	}
+	vx::SkillCastGate casts;
+	if (!cast_mask.is_empty()) {
+		casts.enabled = cast_mask.ptr();
+		casts.count = (size_t)cast_mask.size();
+		if (cast_eval.is_valid()) {
+			casts.evaluate = [&cast_eval](const vx::Unit &caster, const vx::Unit &target, int tick) {
+				const Variant value = cast_eval.call(caster.type, tick, caster.hp, caster.max_hp, target.hp, target.max_hp);
+				return value.get_type() == Variant::BOOL && (bool)value;
+			};
+		}
+	}
+	battle.step(period ? effect_mask.ptr() : nullptr, period ? (size_t)effect_mask.size() : 0, period, casts);
+}
+
 void BattleNative::order_move(int squad, Vector2 p) { battle.order_move(squad, vx::Vec2(p.x, p.y)); }
 void BattleNative::order_attack(int squad, int target) { battle.order_attack(squad, target); }
 

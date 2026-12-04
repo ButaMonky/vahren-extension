@@ -81,6 +81,8 @@ public:
 	// 進める・命令
 	void step();
 	void step_effect_pulses(const PackedByteArray &enabled, const Callable &evaluate);
+	void step_author_lua(const PackedByteArray &effect_mask, const Callable &effect_eval,
+			const PackedByteArray &cast_mask, const Callable &cast_eval);
 	PackedByteArray capture_checkpoint() const;
 	bool restore_checkpoint(const PackedByteArray &data);
 	void set_squad_formation(int squad, int kind) { battle.set_squad_formation(squad, kind); }
