@@ -5,6 +5,7 @@ const CastLua := preload("res://scripts/skill_cast_lua.gd")
 const HitLua := preload("res://scripts/skill_hit_lua.gd")
 
 const Skill := preload("res://scripts/combat_skill.gd")
+const VolleyFlight := preload("projectile_volley_preview.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
@@ -117,6 +118,9 @@ class SkillPreview extends Control:
 	var time := 0.0
 	var show_hit_guide := false
 	var volley_target_invalid_tick := -1
+	var volley_target_defeated := false
+	var _volley_flight: VolleyFlight
+	var _volley_flight_key: Array = []
 	var volley_cooldown_ticks := 0
 	var heal_health := PackedFloat64Array([40, 100, 40, 100])
 	var heal_maxima := PackedFloat64Array([100, 100, 100, 100])
@@ -957,8 +961,69 @@ class SkillPreview extends Control:
 		draw_string(font, Vector2(12, size.y - 9),
 			"%.2f 秒　%s　%s" % [time, label, def.get("name", skill.unit)])
 
+	# 変化より前に発射した弾だけが下見の戦場に残る。
+	func volley_shots_before_change() -> PackedFloat64Array:
+		var earlier := PackedFloat64Array()
+		var change_at := float(volley_target_invalid_tick) / PREVIEW_TICK_RATE
+		for release: float in volley_shot_times():
+			if release >= change_at:
+				break
+			earlier.append(release)
+		return earlier
+
+	# 変化の理由・刻み・技が変わった場合だけ、下見の戦場を作り直す。
+	func volley_flight_frame() -> Dictionary:
+		if volley_target_invalid_tick < 0 or not skill.has("projectile_volley") \
+				or not ClassDB.class_has_method("BattleNative", "step_author_lua"):
+			_volley_flight = null
+			_volley_flight_key.clear()
+			return {}
+		var key := [skill, volley_target_invalid_tick, volley_target_defeated]
+		if _volley_flight_key != key:
+			_volley_flight_key = key.duplicate(true)
+			_volley_flight = VolleyFlight.new(skill, volley_target_invalid_tick, volley_target_defeated,
+				volley_shots_before_change().size())
+		return _volley_flight.sample(floori(time * PREVIEW_TICK_RATE + 0.0001))
+
+	# 飛んでいる弾と標的を、時間を移動しても同じ縮尺の地図に描く。
+	func _draw_volley_flight(shown: Dictionary) -> void:
+		var field := Rect2(Vector2(16, 12), size - Vector2(32, 39))
+		var board_size := Vector2(_volley_flight.board)
+		var scale := minf(field.size.x / board_size.x, field.size.y / board_size.y)
+		var bounds := board_size * scale
+		field = Rect2(field.get_center() - bounds * 0.5, bounds)
+		draw_rect(field, Color("#344658"), false, 1.0)
+		var caster := field.position + VolleyFlight.CASTER * scale
+		var aim := field.position + _volley_flight.aim * scale
+		var target: Vector2 = field.position + shown.target * scale
+		var changed := volley_target_is_invalid()
+		draw_line(caster, aim, Color("#56697e"), 1.0, true)
+		draw_circle(caster, 6.0, Color("#70a8e2"), true, -1.0, true)
+		if changed and shown.alive:
+			draw_dashed_line(aim, target, Color("#819bb6"), 1.0, 4.0)
+			draw_circle(aim, 6.0, Color("#819bb6"), false, 1.0, true)
+		var font := get_theme_default_font()
+		draw_string(font, caster - Vector2(14, 11), "使用者", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#a9ccef"))
+		if shown.alive:
+			draw_circle(target, 7.0, Color("#ee897f"), true, -1.0, true)
+		else:
+			draw_line(target - Vector2(5, 5), target + Vector2(5, 5), Color("#ee897f"), 2.0, true)
+			draw_line(target - Vector2(5, -5), target + Vector2(5, -5), Color("#ee897f"), 2.0, true)
+		draw_string(font, target + Vector2(9, 4), "標的", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#f4b1a9"))
+		for shot: Vector2 in shown.shots:
+			draw_circle(field.position + shot * scale, 4.0, Color("#ffd482"), true, -1.0, true)
+		var status := "射程内"
+		if changed:
+			status = "指定の射程外" if shown.alive else "倒れた"
+		draw_string(font, Vector2(16, size.y - 8),
+			"標的：%s　｜　飛行中：%d 発" % [status, shown.shots.size()])
+
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
+		var flight := volley_flight_frame()
+		if not flight.is_empty():
+			_draw_volley_flight(flight)
+			return
 		if volley_target_is_invalid():
 			draw_string(get_theme_default_font(), Vector2(12, size.y * 0.5),
 				"対象が変わった後の発射と硬直は、下の帯で確認できます。")
@@ -2350,6 +2415,7 @@ func _add_volley_interruption_preview(timeline: VolleyTimeline) -> HBoxContainer
 	var refresh := func():
 		frame.editable = choice.selected != 0
 		timeline.preview.volley_target_invalid_tick = int(frame.value) if frame.editable else -1
+		timeline.preview.volley_target_defeated = choice.selected == 2
 		_refresh_volley_preview(timeline)
 	choice.item_selected.connect(func(_index: int): refresh.call())
 	frame.value_changed.connect(func(_value: float): refresh.call())
@@ -2411,7 +2477,11 @@ func _add_volley_settings(skill: Dictionary, timeline: VolleyTimeline, interrupt
 func _skill_preview_end(skill: Dictionary, timeline: VolleyTimeline) -> float:
 	var seconds := _preview_duration(skill)
 	if timeline != null and skill.has("projectile_volley"):
-		seconds = maxf(seconds, float(timeline.preview.volley_state().reuse_ready_at) + 0.1)
+		var change_at := float(timeline.preview.volley_target_invalid_tick) / PREVIEW_TICK_RATE
+		seconds = maxf(seconds, maxf(change_at, float(timeline.preview.volley_state().reuse_ready_at)) + 0.1)
+		var releases := timeline.preview.volley_shots_before_change()
+		if not releases.is_empty():
+			seconds = maxf(seconds, releases[-1] + VolleyFlight.flight_seconds(skill))
 	return seconds
 
 

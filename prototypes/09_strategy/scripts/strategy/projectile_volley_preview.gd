@@ -1,0 +1,115 @@
+# 技の連射を、小さな戦場で一度だけ発動して下見する。
+# 弾の移動や命中は通常戦闘と同じ処理に任せ、画面用の位置だけを記録する。
+extends RefCounted
+
+const Skill := preload("res://scripts/combat_skill.gd")
+const CASTER := Vector2(18.5, 22.5)
+const TARGET_HP := 1000
+
+var aim: Vector2
+var board: Vector2i
+var _skill: Dictionary
+var _change_at: int
+var _defeated: bool
+var _allowed_shots: int
+var _battle: Object
+var _casters := PackedByteArray([1])
+var _history: Array[Dictionary] = []
+var _settled := false
+
+
+# 発動開始を0刻みにそろえ、指定の変化を一度だけ起こす。
+func _init(skill: Dictionary, change_at: int, defeated: bool, allowed_shots: int) -> void:
+	_skill = skill.duplicate(true)
+	_change_at = change_at
+	_defeated = defeated
+	_allowed_shots = allowed_shots
+	aim = CASTER + Vector2(maxf(0.5, float(skill.reach)), 0)
+	var flight_end := ceili(CASTER.x + float(skill.distance)) + 2
+	var width := ceili(aim.x) + 6 if skill.kind == "ricochet_shot" else maxi(ceili(aim.x) + 6, flight_end)
+	board = Vector2i(width, ceili(CASTER.y + float(skill.reach)) + 8)
+	_battle = _new_battle()
+	var native_tick := change_at + 1
+	_battle.add_hazard({"shape": "circle", "center": aim, "radius": 0.1,
+		"t0": native_tick, "t1": native_tick + 1,
+		"push": Vector2.ZERO if _defeated else Vector2(0, (float(_skill.reach) + 2.0) * 30.0),
+		"dps": float(TARGET_HP * 60) if _defeated else 0.0})
+
+
+# 変化の場面で使う戦場。予備の敵は射程外に置き、標的が倒れても弾の処理が続くようにする。
+func _new_battle() -> Object:
+	var battle: Object = ClassDB.instantiate("BattleNative")
+	var heights := PackedInt32Array()
+	var walk := PackedByteArray()
+	var costs := PackedInt32Array()
+	heights.resize(board.x * board.y)
+	walk.resize(heights.size())
+	costs.resize(heights.size())
+	walk.fill(1)
+	costs.fill(10)
+	battle.set_map(board.x, board.y, heights, walk, costs, heights)
+	battle.set_rules({"tick_rate": 30, "time_limit_sec": 1800})
+	var caster_def := Skill.apply({
+		"hp": 100, "atk": 10, "radius": 0.25, "speed": 0.0, "cooldown": 0.0}, _skill)
+	# 実戦はハザードより先に発射を判定する。変化の刻み以降の弾を用意しないことで、
+	# 先に出た弾の飛び方を保ちつつ、その刻みの発射だけを止める。
+	caster_def.projectile_volley.shot_count = maxi(1, _allowed_shots)
+	var caster: int = battle.add_unit_type(caster_def)
+	var idle: int = battle.add_unit_type({
+		"hp": TARGET_HP, "radius": 0.25, "speed": 0.0, "range": 0.0})
+	battle.begin(9017)
+	battle.add_squad(0, caster, CASTER, Vector2.RIGHT)
+	battle.add_squad(1, idle, aim, Vector2.LEFT)
+	battle.add_squad(1, idle, Vector2(0.5, 0.5), Vector2.LEFT)
+	battle.finish_setup()
+	battle.set_auto_team(0, false)
+	battle.set_auto_team(1, false)
+	return battle
+
+
+# 下見では指定した最初の発動だけを通す。作者のLuaを実行しない。
+func _first_cast(_type: int, tick: int, _hp: float, _max_hp: float, _target_hp: float, _target_max: float) -> bool:
+	return tick == 1 and _allowed_shots > 0
+
+
+# 未来へ進んだときだけ計算し、戻すときは同じ刻みを読み直す。
+func sample(frame: int) -> Dictionary:
+	while _history.size() <= frame and not _settled:
+		_battle.step_author_lua(PackedByteArray(), Callable(), _casters, _first_cast)
+		var shown := _snapshot(_battle)
+		# 変化後に弾がなくなれば、以後の座標は動かない。
+		_settled = _history.size() >= _change_at and shown.shots.is_empty()
+		_history.append(shown)
+	return _history[mini(frame, _history.size() - 1)]
+
+
+# 戦闘の弾配列から、刻みごとの座標を取り出す。
+func _snapshot(battle: Object) -> Dictionary:
+	var shots := PackedVector2Array()
+	match _skill.kind:
+		"homing_shot":
+			shots = battle.get_homing_shots()
+		"piercing_shot":
+			shots = _positions(battle.get_piercing_shots(), 4, 0)
+		"ricochet_shot":
+			shots = _positions(battle.get_ricochet_shots(), 4, 0)
+		"chain_shot":
+			shots = _positions(battle.get_chain_shots(), 6, 2)
+	return {"target": battle.get_positions()[1], "alive": battle.get_alive()[1] != 0, "shots": shots}
+
+
+# 弾の種類ごとに異なる位置の欄を、画面共通の座標配列に直す。
+static func _positions(values: PackedFloat32Array, stride: int, offset: int) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for i in range(offset, values.size(), stride):
+		points.append(Vector2(values[i], values[i + 1]))
+	return points
+
+
+# この試し場で最後の弾が消えるまでの上限。追う弾には標的の移動分も見込む。
+static func flight_seconds(skill: Dictionary) -> float:
+	var distance := float(skill.distance)
+	if skill.kind == "homing_shot" or skill.kind == "chain_shot":
+		var reach := float(skill.reach)
+		distance = minf(distance, maxf(0.5, reach) + reach + 2.0)
+	return distance / float(skill.speed) + 0.1
