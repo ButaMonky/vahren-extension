@@ -60,6 +60,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("order_move", "squad", "p"), &BattleNative::order_move);
 	ClassDB::bind_method(D_METHOD("order_attack", "squad", "target"), &BattleNative::order_attack);
 	ClassDB::bind_method(D_METHOD("set_auto_team", "team", "on"), &BattleNative::set_auto_team);
+	ClassDB::bind_method(D_METHOD("queue_person_skill_at", "caster", "point"), &BattleNative::queue_person_skill_at);
 	ClassDB::bind_method(D_METHOD("queue_person_skill", "caster", "target"), &BattleNative::queue_person_skill);
 	ClassDB::bind_method(D_METHOD("change_deadline", "seconds"), &BattleNative::change_deadline);
 	ClassDB::bind_method(D_METHOD("get_deadline_ticks"), &BattleNative::get_deadline_ticks);
@@ -724,8 +725,10 @@ void BattleNative::step_author_lua(const PackedByteArray &effect_mask, const Cal
 		casts.enabled = cast_mask.ptr();
 		casts.count = (size_t)cast_mask.size();
 		if (cast_eval.is_valid()) {
-			casts.evaluate = [&cast_eval](const vx::Unit &caster, const vx::Unit &target, int tick) {
-				const Variant value = cast_eval.call(caster.type, tick, caster.hp, caster.max_hp, target.hp, target.max_hp);
+			casts.evaluate = [&cast_eval](const vx::Unit &caster, const vx::Unit *target, int tick) {
+				const Variant hp = target ? Variant(target->hp) : Variant();
+				const Variant max_hp = target ? Variant(target->max_hp) : Variant();
+				const Variant value = cast_eval.call(caster.type, tick, caster.hp, caster.max_hp, hp, max_hp);
 				return value.get_type() == Variant::BOOL && (bool)value;
 			};
 		}
@@ -918,7 +921,7 @@ PackedInt32Array BattleNative::get_projectile_volleys() const {
 	PackedInt32Array result;
 	for (const vx::Unit &unit : battle.units) {
 		const vx::ProjectileVolley &volley = unit.volley;
-		if (volley.target < 0) {
+		if (!volley.active()) {
 			continue;
 		}
 		result.append(unit.id);

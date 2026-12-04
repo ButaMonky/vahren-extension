@@ -854,10 +854,10 @@ static int ground_field_ticks(double seconds, int rate) {
 }
 
 // 弾種を選んだあと、単発も連射中の一発も同じ飛び道具を作る。
-void Battle::launch_projectile(const Unit &source, const Unit &target, const UnitType &type) {
+void Battle::launch_projectile(const Unit &source, int target, const UnitType &type) {
 	ProjectileLaunchKind kind;
 	if (type.homing.speed > 0) {
-		shots.push_back({source.id, target.id, tick, source.pos, type.homing.distance});
+		shots.push_back({source.id, target, tick, source.pos, type.homing.distance});
 		kind = ProjectileLaunchKind::homing;
 	} else if (type.piercing.speed > 0 || type.ricochet.speed > 0) {
 		Vec2 direction = source.facing.normalized();
@@ -873,7 +873,7 @@ void Battle::launch_projectile(const Unit &source, const Unit &target, const Uni
 			kind = ProjectileLaunchKind::ricochet;
 		}
 	} else {
-		chains.push_back({source.id, target.id, tick, 0, source.pos, type.chain.distance});
+		chains.push_back({source.id, target, tick, 0, source.pos, type.chain.distance});
 		kind = ProjectileLaunchKind::chain;
 	}
 	if (type.projectile_muzzle || type.record_projectile_launch) {
@@ -902,16 +902,18 @@ void Battle::advance_projectile_volley(Unit &source, const UnitType &type) {
 	ProjectileVolley &volley = source.volley;
 	const ProjectileVolleyDef &def = type.projectile_volley;
 	while (volley.remaining > 0 && tick >= volley.next_shot) {
-		const Unit &target = units[volley.target];
-		if (source.fixed || !target.alive || target.team == source.team || !can_attack(source, target)) {
+		const Unit *target = volley.point_aim ? nullptr : &units[volley.target];
+		const bool in_reach = target ? target->alive && target->team != source.team && can_attack(source, *target)
+				: can_aim_at(source, volley.point);
+		if (source.fixed || !in_reach) {
 			finish_projectile_volley(source, type);
 			return;
 		}
-		const Vec2 direction = target.pos - source.pos;
+		const Vec2 direction = (target ? target->pos : volley.point) - source.pos;
 		if (direction.length_sq() > 0.0f) {
 			source.facing = direction.normalized();
 		}
-		launch_projectile(source, target, type);
+		launch_projectile(source, volley.target, type);
 		if (--volley.remaining == 0) {
 			finish_projectile_volley(source, type);
 			return;
@@ -927,49 +929,55 @@ void Battle::queue_person_skill(int caster, int target) {
 	if (winner != -1 || caster < 0 || target < 0 ||
 			caster >= (int)units.size() || target >= (int)units.size() ||
 			!units[caster].alive || units[caster].fixed || !units[target].alive) return;
-	if (scripted_target(caster) < 0) scripted_casts.emplace_back(caster, target);
+	if (!scripted_cast(caster)) scripted_casts.push_back({caster, target, {}});
 }
 
-int Battle::scripted_target(int caster) const {
-	for (const auto &order : scripted_casts) {
-		if (order.first == caster) return order.second;
+void Battle::queue_person_skill_at(int caster, Vec2 point) {
+	if (winner != -1 || caster < 0 || caster >= (int)units.size() || !in_map(point) ||
+			!units[caster].alive || units[caster].fixed || scripted_cast(caster)) return;
+	scripted_casts.push_back({caster, -1, point});
+}
+
+const Battle::ScriptedCast *Battle::scripted_cast(int caster) const {
+	for (const ScriptedCast &order : scripted_casts) {
+		if (order.caster == caster) return &order;
 	}
-	return -1;
+	return nullptr;
 }
 
 // 通常の照準と台本の照準で、溜めから命中へ進む処理を共有する。
-void Battle::start_attack(Unit &u, Unit &o, Vec2 d, float lunge) {
+void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge) {
 	const UnitType &t = types[u.type];
 	if (t.fixed_strike.duration > 0 && !t.ranged) {
 		u.strike = {};
 		u.strike.start_tick = tick;
-		u.strike.target = o.id;
-		u.strike.point = o.pos;
+		u.strike.target = target->id;
+		u.strike.point = point;
 		if (lunge > 0) {
 			u.strike.lunge = true;
 			u.strike.lunge_origin = u.pos;
-			const float gap = std::max(0.0f, d.length() - u.radius - o.radius);
+			const float gap = std::max(0.0f, (point - u.pos).length() - u.radius - target->radius);
 			u.strike.lunge_offset = u.facing * std::min(lunge, gap);
 		}
 	} else if (t.homing.speed > 0 || t.piercing.speed > 0 || t.ricochet.speed > 0 || t.chain.speed > 0) {
 		const ProjectileVolleyDef &volley = t.projectile_volley;
 		if (volley.count > 0) {
 			const int first = tick + projectile_volley_ticks(volley.windup, rules.tick_rate);
-			u.volley = {o.id, tick, first, volley.count, -1};
+			u.volley = {target ? target->id : -1, tick, first, volley.count, -1, target ? Vec2{} : point, !target};
 			advance_projectile_volley(u, t);
 			return;
 		}
-		launch_projectile(u, o, t);
+		launch_projectile(u, target ? target->id : -1, t);
 	} else if (t.instant_beam.width > 0) {
 		launch_instant_beam(u, t);
 	} else if (t.area_burst.windup > 0) {
 		// 小数の丸めで、刻みちょうどの設定が次の刻みにずれないようにする。
 		const int delay = std::max(1, (int)std::ceil(t.area_burst.windup * rules.tick_rate - 1e-7));
-		u.area_burst = { tick, tick + delay, o.pos, t.area_burst.radius };
+		u.area_burst = { tick, tick + delay, point, t.area_burst.radius };
 		pending_area_bursts++;
 	} else if (t.ground_field.duration > 0) {
 		const int expiry = tick + ground_field_ticks(t.ground_field.duration, rules.tick_rate);
-		fields.push_back({u.id, tick, expiry, tick, 0, o.pos, t.ground_field});
+		fields.push_back({u.id, tick, expiry, tick, 0, point, t.ground_field});
 	} else if (t.summon_wave.unit_type >= 0 && u.summon_source < 0) {
 		if (u.summon_alive >= t.summon_wave.alive_cap) {
 			return;
@@ -979,7 +987,7 @@ void Battle::start_attack(Unit &u, Unit &o, Vec2 d, float lunge) {
 		u.summon_due = tick + delay;
 		pending_summons++;
 	} else {
-		attack(u, o);
+		attack(u, *target);
 	}
 	u.cooldown = t.cooldown * u.m_cooldown;
 }
@@ -988,7 +996,7 @@ void Battle::start_attack(Unit &u, Unit &o, Vec2 d, float lunge) {
 void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	const UnitType &t = types[u.type];
 	u.cooldown = std::max(0.0f, u.cooldown - dt);
-	if (u.volley.target >= 0) {
+	if (u.volley.active()) {
 		if (u.volley.recovery_end < 0) {
 			advance_projectile_volley(u, t);
 			return;
@@ -1007,14 +1015,16 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	Squad &sq = squads[u.squad];
 	bool is_leader = sq.leader == u.id;
 	const float lunge = u.fly || t.ranged ? 0.0f : t.fixed_strike.lunge_distance;
-	const int instructed = scripted_casts.empty() ? -1 : scripted_target(u.id);
-	if (instructed >= 0 && t.ally_heal_amount <= 0) {
-		Unit &target = units[instructed];
-		if (target.alive && target.team != u.team && u.cooldown <= 0 &&
-				can_attack(u, target, lunge) && casts.permits(u, target, tick)) {
-			const Vec2 delta = target.pos - u.pos;
+	const ScriptedCast *order = scripted_casts.empty() ? nullptr : scripted_cast(u.id);
+	if (order && t.ally_heal_amount <= 0) {
+		Unit *target = order->target < 0 ? nullptr : &units[order->target];
+		const Vec2 point = target ? target->pos : order->point;
+		const bool in_reach = target ? target->alive && target->team != u.team && can_attack(u, *target, lunge)
+				: can_aim_at(u, point);
+		if (u.cooldown <= 0 && in_reach && casts.permits(u, target, tick)) {
+			const Vec2 delta = point - u.pos;
 			if (delta.length_sq() > 0) u.facing = delta.normalized();
-			start_attack(u, target, delta, lunge);
+			start_attack(u, target, point, lunge);
 		}
 		return;
 	}
@@ -1037,7 +1047,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	if (tgt >= 0) {
 		Unit &o = units[tgt];
 		if (can_attack(u, o, lunge)) {
-			if (u.cooldown <= 0.0f && !casts.permits(u, o, tick)) {
+			if (u.cooldown <= 0.0f && !casts.permits(u, &o, tick)) {
 				return;
 			}
 			Vec2 d = o.pos - u.pos;
@@ -1045,7 +1055,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 				u.facing = d.normalized();
 			}
 			if (u.cooldown <= 0.0f) {
-				start_attack(u, o, d, lunge);
+				start_attack(u, &o, o.pos, lunge);
 			}
 			return;
 		}
@@ -2058,11 +2068,11 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 			continue;
 		}
 		const float reach = std::max(0.0f, type.reach + caster.m_range);
-		const int instructed = scripted_casts.empty() ? -1 : scripted_target(caster.id);
+		const ScriptedCast *order = scripted_casts.empty() ? nullptr : scripted_cast(caster.id);
 		Unit *best = nullptr;
 		float best_loss = 0, best_gap = 0;
 		for (Unit *target : wounded[caster.team]) {
-			if (instructed >= 0 && target->id != instructed) continue;
+			if (order && target->id != order->target) continue;
 			const float loss = target->max_hp - target->hp;
 			if (loss <= 0 || loss < best_loss) {
 				continue;
@@ -2076,7 +2086,7 @@ void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 			best_loss = loss;
 			best_gap = gap;
 		}
-		if (best == nullptr || !casts.permits(caster, *best, tick)) {
+		if (best == nullptr || !casts.permits(caster, best, tick)) {
 			continue;
 		}
 		const float before = best->hp;
@@ -2174,17 +2184,31 @@ void Battle::resolve_summon_waves() {
 	}
 }
 
+// 光線の発射点のずれを、人材・地点の両方の射程に含める。
+bool Battle::beam_reaches(const Unit &source, Vec2 point, float radius) const {
+	const Vec2 delta = point - source.pos;
+	const Vec2 heading = delta.length_sq() > 0 ? delta.normalized() : source.facing;
+	const InstantBeam beam = make_instant_beam(source, types[source.type], heading);
+	const Vec2 shift = beam.origin - source.pos;
+	const double end = shift.x * beam.direction.x + shift.y * beam.direction.y + beam.distance + beam.width * 0.5;
+	return beam.distance > 0 && delta.length() - radius <= end;
+}
+
+bool Battle::can_aim_at(const Unit &source, Vec2 point) const {
+	if (!in_map(point)) return false;
+	const UnitType &type = types[source.type];
+	if (!type.ranged || type.homing.speed > 0 || type.chain.speed > 0) return false;
+	const bool straight = type.piercing.speed > 0 || type.ricochet.speed > 0;
+	if (!straight && type.instant_beam.width > 0) return beam_reaches(source, point, 0);
+	if (!straight && type.area_burst.windup <= 0 && type.ground_field.duration <= 0) return false;
+	const int height_difference = std::max(0, source.h - hts[cidx(point)]);
+	const float reach = type.reach + source.m_range + rules.ranged_range_per_step * (float)height_difference;
+	return source.pos.distance_to(point) - source.radius <= reach;
+}
+
 bool Battle::can_attack(const Unit &u, const Unit &o, float reach_bonus, bool current_height) const {
 	const UnitType &t = types[u.type];
-	if (t.instant_beam.width > 0) {
-		// 照準には軸方向の距離を使い、軸から外れた体も幅に接触すれば命中する。
-		const Vec2 delta = o.pos - u.pos;
-		const Vec2 heading = delta.length_sq() > 0 ? delta.normalized() : u.facing;
-		const InstantBeam beam = make_instant_beam(u, t, heading);
-		const Vec2 shift = beam.origin - u.pos;
-		const double end = shift.x * beam.direction.x + shift.y * beam.direction.y + beam.distance + beam.width * 0.5;
-		return beam.distance > 0 && delta.length() - o.radius <= end;
-	}
+	if (t.instant_beam.width > 0) return beam_reaches(u, o.pos, o.radius);
 	float gap = u.pos.distance_to(o.pos) - u.radius - o.radius;
 	const int dh = current_height ? hts[cidx(u.pos)] - hts[cidx(o.pos)] : u.h - o.h;
 	float reach = t.reach + u.m_range + reach_bonus;
@@ -2894,7 +2918,7 @@ std::string Battle::checksum() const {
 	if (has_projectile_volleys) {
 		for (const Unit &u : units) {
 			const ProjectileVolley &volley = u.volley;
-			if (volley.target < 0) {
+			if (!volley.active()) {
 				continue;
 			}
 			mix(u.id);
@@ -2903,6 +2927,10 @@ std::string Battle::checksum() const {
 			mix(volley.next_shot);
 			mix(volley.remaining);
 			mix(volley.recovery_end);
+			if (volley.point_aim) {
+				mix((int64_t)std::llround(volley.point.x * 100000.0));
+				mix((int64_t)std::llround(volley.point.y * 100000.0));
+			}
 		}
 	}
 	for (const GroundField &field : fields) {

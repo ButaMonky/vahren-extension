@@ -202,7 +202,7 @@ func _queue_person_orders(data: Dictionary, start: int, earliest: int) -> void:
 			if not ((time is float or time is int) and is_finite(float(time)) and time >= 0 and time <= 9999
 				and person is String and not person.is_empty() and target is String and not target.is_empty()):
 				continue
-		elif track.get("type") not in ["person_march", "person_arrival"] or not _valid_person_order(track):
+		elif track.get("type") not in ["person_march", "person_arrival", "person_skill_area"] or not _valid_person_order(track):
 			continue
 		var due := maxi(_first_order_tick, _tick_of(start, float(track.at)))
 		if due >= earliest:
@@ -227,6 +227,8 @@ func _step_person_orders(tick: int) -> void:
 			var destination := Vector2(area.position) + Vector2(area.size) * 0.5
 			if track.type == "person_arrival":
 				sim.deploy_reserve(track.person, destination)
+			elif track.type == "person_skill_area":
+				sim.use_person_skill_at(track.person, destination)
 			else:
 				sim.march_person(track.person, destination)
 
