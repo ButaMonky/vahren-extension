@@ -22,6 +22,11 @@ var _img: Image
 var _maxh := 1
 
 
+func _init() -> void:
+	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	tooltip_text = "クリック・ドラッグで、地図の見る場所を動かします"
+
+
 # マス c のひし形を、地形の色（高い所ほど明るく）で塗る
 func _paint(c: Vector2i) -> void:
 	var m = view.sim.map
@@ -166,6 +171,8 @@ func _draw() -> void:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		_dragging = event.pressed
+		# つかんでいる間は「つかむ手」、ふだんは「指」（押すとその場所へ移る）。
+		mouse_default_cursor_shape = Control.CURSOR_DRAG if event.pressed else Control.CURSOR_POINTING_HAND
 		if event.pressed:
 			camera.position = _mini_to_world(event.position)
 		accept_event()
