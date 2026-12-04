@@ -201,7 +201,7 @@ func _press(target: Node, title: String) -> bool:
 		if button.text == title:
 			button.pressed.emit()
 			return true
-	return false
+	return preload("res://tests/strategy_menu_test_input.gd").press_item(target, title)
 
 
 func _battle(data: Dictionary) -> void:

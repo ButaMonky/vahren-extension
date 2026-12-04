@@ -407,7 +407,7 @@ func _press_text(parent: Node, label: String) -> bool:
 		if button.text == label and not button.disabled:
 			button.pressed.emit()
 			return true
-	return false
+	return preload("res://tests/strategy_menu_test_input.gd").press_item(parent, label)
 
 
 func _check(ok: bool, text: String) -> bool:

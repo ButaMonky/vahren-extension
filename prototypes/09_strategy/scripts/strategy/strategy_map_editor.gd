@@ -39,6 +39,7 @@ var _map_undo: Array[Dictionary] = []
 var _map_redo: Array[Dictionary] = []
 var _undo_button: Button
 var _redo_button: Button
+var _edit_menu: PopupMenu
 var _repair_previous: Dictionary = {}
 var _title_label: Label
 var _shown_title := ""
@@ -231,34 +232,7 @@ func _ready() -> void:
 	var layout := VBoxContainer.new()
 	layout.add_theme_constant_override("separation", 10)
 	margin.add_child(layout)
-	var bar := HBoxContainer.new()
-	layout.add_child(bar)
-	_label(bar, "戦略地図", 23)
-	var file_menu := MenuButton.new()
-	file_menu.name = "StrategyFileMenu"
-	file_menu.text = "ファイル"
-	file_menu.get_popup().add_item("作品の設定…")
-	file_menu.get_popup().id_pressed.connect(_open_project_settings)
-	bar.add_child(file_menu)
-	_button(bar, "新規", _request_new)
-	_button(bar, "開く…", _choose_file.bind(false))
-	var quick_save := _button(bar, "保存", _quick_save)
-	quick_save.name = "StrategyQuickSave"
-	quick_save.tooltip_text = "今のファイルに上書きします（Ctrl+S）。まだ保存先がなければ、保存先を選びます。"
-	_button(bar, "名前を付けて保存…", _choose_file.bind(true))
-	_button(bar, "作品を書き出す…", _choose_portable_folder)
-	_button(bar, "背景画像…", _choose_background)
-	_button(bar, "勢力…", _open_factions)
-	_button(bar, "イベントを作る", _open_events)
-	_button(bar, "人材…", _open_people)
-	_button(bar, "人材の動き…", _open_person_motion)
-	_button(bar, "兵種と配属…", _open_unit_roster)
-	_button(bar, "装備…", _open_equipment)
-	_button(bar, "技を作る…", _open_combat_skills)
-	_button(bar, "効果を作る…", _open_effects)
-	_button(bar, "作品の検査…", _inspect_project)
-	_button(bar, "試遊", _play)
-	_button(bar, "閉じる", _close)
+	_build_author_menu(layout)
 	var tools := HBoxContainer.new()
 	layout.add_child(tools)
 	_repair_cancel = _button(tools, "修復を取り消す…", _request_cancel_repair)
@@ -390,6 +364,8 @@ func _record_map_edit(before: Dictionary) -> void:
 func _refresh_map_history() -> void:
 	_undo_button.disabled = not _repair_previous.is_empty() or _map_undo.is_empty()
 	_redo_button.disabled = not _repair_previous.is_empty() or _map_redo.is_empty()
+	_edit_menu.set_item_disabled(0, _undo_button.disabled)
+	_edit_menu.set_item_disabled(1, _redo_button.disabled)
 
 
 func _change_map_history(forward: bool) -> void:
@@ -489,7 +465,7 @@ func _refresh() -> void:
 
 
 # 作品全体の名前を、拠点の設定と独立して変更する。
-func _open_project_settings(_item: int) -> void:
+func _open_project_settings() -> void:
 	var settings := ConfirmationDialog.new()
 	settings.name = "StrategyProjectSettings"
 	settings.title = "作品の設定"
@@ -759,6 +735,63 @@ func _label(parent: Container, value: String, fs: int) -> Label:
 	node.add_theme_font_size_override("font_size", fs)
 	parent.add_child(node)
 	return node
+
+
+# 保存と試遊は上段に置き、ほかの操作は作者が探す用途ごとにまとめる。
+func _build_author_menu(layout: VBoxContainer) -> void:
+	var bar := HBoxContainer.new()
+	bar.name = "StrategyMenuBar"
+	layout.add_child(bar)
+	_label(bar, "戦略地図", 23)
+	_author_menu(bar, "StrategyFileMenu", "ファイル", [
+		["新規", _request_new], ["開く…", _choose_file.bind(false)],
+		["保存", _quick_save], ["名前を付けて保存…", _choose_file.bind(true)],
+		["作品を書き出す…", _choose_portable_folder], ["作品の設定…", _open_project_settings],
+		["閉じる", _close],
+	])
+	_edit_menu = _author_menu(bar, "StrategyEditMenu", "編集", [
+		["元に戻す", _change_map_history.bind(false)], ["やり直す", _change_map_history.bind(true)],
+	])
+	_author_menu(bar, "StrategyDataMenu", "データ", [
+		["勢力…", _open_factions], ["人材…", _open_people], ["人材の動き…", _open_person_motion],
+		["兵種と配属…", _open_unit_roster], ["装備…", _open_equipment],
+		["技を作る…", _open_combat_skills], ["効果を作る…", _open_effects],
+	])
+	_author_menu(bar, "StrategyEventMenu", "イベント", [["イベントを作る", _open_events]])
+	_author_menu(bar, "StrategyToolsMenu", "ツール", [
+		["背景画像…", _choose_background], ["作品の検査…", _inspect_project],
+	])
+	bar.add_child(VSeparator.new())
+	var save := _button(bar, "保存", _quick_save)
+	save.name = "StrategyQuickSave"
+	save.tooltip_text = "今のファイルに上書きします（Ctrl+S）。まだ保存先がなければ、保存先を選びます。"
+	var play := _button(bar, "試遊", _play)
+	play.name = "StrategyPlay"
+	play.tooltip_text = "いまの作品を遊び、戦略画面や戦闘を確認します。"
+
+
+# 項目の番号から、元の操作を呼び出す。キー操作の入力はエディターで受け取る。
+func _author_menu(bar: HBoxContainer, id: String, caption: String, commands: Array) -> PopupMenu:
+	var menu := MenuButton.new()
+	menu.name = id
+	menu.text = caption
+	menu.focus_mode = Control.FOCUS_ALL
+	menu.set_disable_shortcuts(true)
+	bar.add_child(menu)
+	var popup := menu.get_popup()
+	for j in commands.size():
+		var label: String = commands[j][0]
+		popup.add_item(label, j)
+		if label == "保存":
+			popup.set_item_accelerator(j, KEY_MASK_CTRL | KEY_S)
+	popup.id_pressed.connect(_run_author_command.bind(commands))
+	return popup
+
+
+# 表示と同じ順のコマンドを、ポップアップの選択から直接呼ぶ。
+func _run_author_command(index: int, commands: Array) -> void:
+	var action: Callable = commands[index][1]
+	action.call()
 
 
 func _button(parent: Container, title: String, callback: Callable) -> Button:

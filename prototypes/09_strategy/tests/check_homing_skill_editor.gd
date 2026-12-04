@@ -148,7 +148,7 @@ func _press(parent: Node, title: String) -> bool:
 		if node.text == title:
 			node.pressed.emit()
 			return true
-	return false
+	return preload("res://tests/strategy_menu_test_input.gd").press_item(parent, title)
 
 
 # 独立した確認項目を数え、後続の確認ができるかを返す。

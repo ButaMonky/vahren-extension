@@ -313,7 +313,7 @@ func _press(parent: Node, caption: String) -> bool:
 		if button.text == caption and not button.disabled:
 			button.pressed.emit()
 			return true
-	return false
+	return preload("res://tests/strategy_menu_test_input.gd").press_item(parent, caption)
 
 
 func _field(panel: Node, node_name: String) -> Node:

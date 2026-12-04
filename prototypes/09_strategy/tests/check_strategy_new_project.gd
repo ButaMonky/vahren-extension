@@ -200,7 +200,7 @@ func _has_button(parent: Node, title: String, prefix: bool) -> bool:
 func _press(parent: Node, title: String) -> bool:
 	var button := _find_button(parent, title, false)
 	if button == null:
-		return false
+		return preload("res://tests/strategy_menu_test_input.gd").press_item(parent, title)
 	button.pressed.emit()
 	return true
 

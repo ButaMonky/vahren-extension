@@ -521,7 +521,7 @@ func _press_text(node: Node, label: String) -> bool:
 		if control.text == label and not control.disabled:
 			control.pressed.emit()
 			return true
-	return false
+	return preload("res://tests/strategy_menu_test_input.gd").press_item(node, label)
 
 
 func _write(path: String, data: String) -> bool:
