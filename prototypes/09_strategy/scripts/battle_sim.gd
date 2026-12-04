@@ -701,33 +701,46 @@ func _setup_skill_hit_lua() -> void:
 	for type_number in types.size():
 		var definition: Dictionary = types[type_number]
 		var source: Variant = definition.get("on_hit_lua", "")
-		if not source is String or source.is_empty():
-			continue
-		var ranged := bool(definition.get("ranged", false))
+		if source is String and not source.is_empty() and _has_hit_lua_route(definition):
+			_skill_hit_sources.append([type_number, source])
+			_register_skill_hit_program(type_number, false, source, compiled)
+		var followup: Variant = definition.get("impact_field_lua", "")
+		if followup is String and not followup.is_empty() and native.has_method("set_unit_type_impact_field_effect"):
+			_skill_hit_sources.append([type_number, followup, "impact_field"])
+			_register_skill_hit_program(type_number, true, followup, compiled)
+
+
+# 作者の技を読めるDLLでだけ、既存の命中イベントにLuaをつなぐ。
+func _has_hit_lua_route(definition: Dictionary) -> bool:
+	if not bool(definition.get("ranged", false)):
 		var strike: Variant = definition.get("fixed_strike")
-		var uses_strike := not ranged and strike is Dictionary and float(strike.get("duration", 0.0)) > 0.0
-		if not uses_strike and not (ranged and definition.has("homing_shot")):
-			continue
-		_skill_hit_sources.append([type_number, source])
-		if not native.has_method("apply_effect") or not native.has_method("get_fixed_units"):
-			continue
-		if uses_strike and not native.has_method("get_fixed_strikes"):
-			continue
-		if _skill_hit_runner == null:
-			_skill_hit_runner = SkillHitLua.new()
-			_skill_hit_effects = CombatSkill.on_hit_effect_ids(effect_defs)
-		if not compiled.has(source):
-			var program := str(type_number)
-			var problem := _skill_hit_runner.compile(program, source)
-			compiled[source] = program if problem.is_empty() else ""
-			if not problem.is_empty():
-				push_warning("命中時のLua（%s）: %s" % [type_ids[type_number], problem])
-		var program: String = compiled[source]
-		if not program.is_empty():
-			_skill_hit_programs[type_number] = program
+		return strike is Dictionary and float(strike.get("duration", 0.0)) > 0.0 \
+			and native.has_method(&"get_fixed_strikes")
+	for kind: String in CombatSkill.ON_HIT_KINDS:
+		if kind != "fixed_strike" and definition.has(kind) and native.has_method(CombatSkill.native_method(kind)):
+			return true
+	return false
 
 
-# 確定した直接命中の順番で一件ずつ評価する。派生する飛沫や設置技は対象外。
+# 同じ本文は一度だけ組み立て、元の技と派生の設置を書いた場所ごとに結び付ける。
+func _register_skill_hit_program(type_number: int, derived: bool, source: String, compiled: Dictionary) -> void:
+	if not native.has_method("apply_effect") or not native.has_method("get_fixed_units"):
+		return
+	if _skill_hit_runner == null:
+		_skill_hit_runner = SkillHitLua.new()
+		_skill_hit_effects = CombatSkill.on_hit_effect_ids(effect_defs)
+	if not compiled.has(source):
+		var key := str(compiled.size())
+		var problem := _skill_hit_runner.compile(key, source)
+		compiled[source] = key if problem.is_empty() else ""
+		if not problem.is_empty():
+			push_warning("命中時のLua（%s）: %s" % [type_ids[type_number], problem])
+	var program: String = compiled[source]
+	if not program.is_empty():
+		_skill_hit_programs[Vector2i(type_number, int(derived))] = program
+
+
+# 実命中を順番に評価する。派生した設置は設置技自身のLuaを使う。
 func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 	const HIT_RANGED := 1
 	var fixed := PackedByteArray()
@@ -735,19 +748,21 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 		if int(raw[row]) != 0:
 			continue
 		var flags := int(raw[row + 3])
-		if (flags & (HIT_SECONDARY | HIT_IMPACT_FIELD)) != 0:
+		if (flags & HIT_SECONDARY) != 0:
 			continue
 		var source := int(raw[row + 1])
 		var target := int(raw[row + 2])
 		if alive[target] == 0 or team[target] == team[source]:
 			continue
 		var source_type := utype[source]
-		var program: String = _skill_hit_programs.get(source_type, "")
+		var derived := (flags & HIT_IMPACT_FIELD) != 0
+		var program: String = _skill_hit_programs.get(Vector2i(source_type, int(derived)), "")
 		if program.is_empty():
 			continue
 		# 固定点の槍を持つ近接型では、ネイティブの近接命中はその槍の成立からだけ届く。
 		var ranged := bool(types[source_type].get("ranged", false))
-		var matches := (flags & HIT_IMPACT_ONLY) != 0 if ranged else (flags & (HIT_IMPACT_ONLY | HIT_RANGED)) == 0
+		var attack_flags := HIT_IMPACT_ONLY | HIT_RANGED
+		var matches := (flags & attack_flags) == (attack_flags if ranged else 0)
 		if not matches:
 			continue
 		if fixed.is_empty():
@@ -827,6 +842,7 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 		def["impact_field"] = field.ground_field
 		def["impact_field_delay"] = followup.delay
 		def["impact_field_effect"] = field.get("on_hit_effect", "")
+		def["impact_field_lua"] = field.get("on_hit_lua", "")
 		if field.has("ground_particles"):
 			def["ground_particles"] = field.ground_particles
 	types.append(def)

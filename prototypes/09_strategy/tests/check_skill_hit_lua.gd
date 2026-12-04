@@ -31,9 +31,9 @@ func _run() -> void:
 	var resolved := Skill.apply({}, scripted)
 	_check(Skill.valid(scripted) and resolved.get("on_hit_lua") == code and not resolved.has("on_hit_effect"),
 		"Luaがある間は固定効果を保存に保持し、戦闘ではLuaだけを使う")
-	var ground := Skill.ground_field("設置")
-	ground.on_hit_lua = code
-	_check(not Skill.valid(ground), "今回サポートしない技に命中Luaを付けない")
+	var recovery := Skill.ally_heal("回復")
+	recovery.on_hit_lua = code
+	_check(not Skill.valid(recovery), "敵への命中がない回復技に命中Luaを付けない")
 	var huge := shot.merged({"on_hit_lua": "あ".repeat(22000)}, true)
 	_check(not Skill.valid(huge), "Lua本文はUTF-8で64 KiBまで")
 	if ResourceLoader.exists(HIT_SCRIPT):
