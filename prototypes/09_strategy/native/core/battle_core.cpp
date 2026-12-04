@@ -1133,9 +1133,16 @@ static Flight fly_toward(Vec2 &pos, float &left, const Unit &target, float reque
 	return left > 0.0f ? Flight::moving : Flight::expired;
 }
 
+// 発射からの秒数で丸める。端数を含む周期を整数刻みに固定しない。
+static bool flight_interval_elapsed(int age, double period) {
+	return std::floor((age + 1e-7) / period) > std::floor((age - 1 + 1e-7) / period);
+}
+
 // 発射順で動かし、相手の移動が済んだ位置まで追う。消えた相手を選び直さない。
 void Battle::advance_homing_shots() {
 	size_t kept = 0;
+	int child_count = -1;
+	std::vector<HomingShot> children;
 	std::vector<int> victims;
 	for (HomingShot shot : shots) {
 		Unit &source = units[shot.source];
@@ -1144,10 +1151,39 @@ void Battle::advance_homing_shots() {
 			continue;
 		}
 		if (shot.launched != tick) {
-			const UnitType &type = types[source.type];
-			const HomingDef &def = type.homing;
+			const bool child = shot.child_type >= 0;
+			const UnitType &type = types[child ? shot.child_type : source.type];
+			const HomingDef &def = child ? type.homing_child : type.homing;
 			const Flight result = fly_toward(shot.pos, shot.left, target, def.speed * dt);
 			const Vec2 landing = target.pos;
+			if (child) {
+				if (result == Flight::hit) {
+					attack(source, target, true, type.homing_child_power, HIT_HOMING_CHILD, type.homing_child_effect);
+					if (def.impact_radius > 0) {
+						area_victims(source, landing, def.impact_radius, target.id, victims);
+						const float factor = type.homing_child_power * def.impact_factor;
+						const float power = std::max(1.0f, types[source.type].atk * source.m_atk * factor);
+						impacts.push_back({landing, def.impact_radius, power, -1, true});
+						for (int id : victims) {
+							attack(source, units[id], true, factor, HIT_SECONDARY | HIT_HOMING_CHILD);
+						}
+					}
+				}
+				if (result == Flight::moving) shots[kept++] = shot;
+				continue;  // 子弾は親の派生を繰り返さない。
+			}
+			if (result == Flight::moving && type.homing_child.speed > 0
+					&& flight_interval_elapsed(tick - shot.launched, type.homing_child_interval * rules.tick_rate)) {
+				if (child_count < 0) {
+					child_count = (int)std::count_if(shots.begin(), shots.end(), [](const HomingShot &entry) {
+						return entry.child_type >= 0;
+					});
+				}
+				if (child_count < HOMING_CHILD_LIMIT) {
+					children.push_back({shot.source, shot.target, tick, shot.pos, type.homing_child.distance, source.type});
+					++child_count;
+				}
+			}
 			if (result == Flight::hit) {
 				attack(source, target, true);
 			}
@@ -1157,8 +1193,7 @@ void Battle::advance_homing_shots() {
 			if (result == Flight::moving && type.flight_field.radius > 0) {
 				const double period = type.flight_field_interval * rules.tick_rate;
 				const int age = tick - shot.launched;
-				// 最初からの秒数で毎回丸める。端数を含む周期を整数刻みに固定しない。
-				in_flight = std::floor((age + 1e-7) / period) > std::floor((age - 1 + 1e-7) / period);
+				in_flight = flight_interval_elapsed(age, period);
 			}
 			const GroundFieldDef &field = in_flight ? type.flight_field :
 					(range_end ? type.range_end_field : type.impact_field);
@@ -1192,6 +1227,7 @@ void Battle::advance_homing_shots() {
 		shots[kept++] = shot;
 	}
 	shots.resize(kept);
+	shots.insert(shots.end(), children.begin(), children.end());
 }
 
 // 歩く処理の区画と分け、ユニットの高さ・通常の索敵には触れない。
@@ -1824,6 +1860,13 @@ bool Battle::set_unit_type_on_hit_effect(int type, int def) {
 	return true;
 }
 
+bool Battle::set_unit_type_homing_child_effect(int type, int def) {
+	if (type < 0 || type >= (int)types.size() || def < 0 || def >= (int)effect_defs.size()
+			|| types[type].homing_child.speed <= 0) return false;
+	types[type].homing_child_effect = def;
+	return true;
+}
+
 bool Battle::set_unit_type_impact_field_effect(int type, int def, int channel) {
 	if (type < 0 || type >= (int)types.size() || def < 0 || def >= (int)effect_defs.size()) {
 		return false;
@@ -2410,6 +2453,7 @@ std::string Battle::checksum() const {
 		mix((int64_t)std::llround(shot.pos.x * 100000.0));
 		mix((int64_t)std::llround(shot.pos.y * 100000.0));
 		mix((int64_t)std::llround(shot.left * 100000.0));
+		if (shot.child_type >= 0) mix(shot.child_type);
 	}
 	for (const PiercingShot &shot : piercings) {
 		mix(shot.source);

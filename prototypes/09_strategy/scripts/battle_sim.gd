@@ -27,6 +27,7 @@ const HIT_SECONDARY := 8
 const HIT_IMPACT_FIELD := 16
 const HIT_RANGE_END_FIELD := 32
 const HIT_FLIGHT_FIELD := 64
+const HIT_HOMING_CHILD := 128
 const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
 const CheckpointTrigger := preload("res://scripts/gimmick_trigger.gd")
 const CheckpointTerrainWorld := preload("res://scripts/terrain_world.gd")
@@ -349,6 +350,12 @@ func _setup_effects(catalog: Dictionary) -> void:
 				var field_status_index := effect_ids.find(field_status)
 				if field_status_index >= 0:
 					native.set_unit_type_flight_field_effect(ti, field_status_index)
+		if native.has_method(&"set_unit_type_homing_child_effect"):
+			var child_status := String(t.get("homing_child_effect", ""))
+			if not child_status.is_empty() and (child_status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(child_status)):
+				var child_status_index := effect_ids.find(child_status)
+				if child_status_index >= 0:
+					native.set_unit_type_homing_child_effect(ti, child_status_index)
 		if t.get("resist") is Dictionary:
 			var arr := PackedFloat32Array()
 			arr.resize(resist_ids.size())
@@ -977,6 +984,10 @@ func _setup_skill_hit_lua() -> void:
 		if flight is String and not flight.is_empty():
 			_skill_hit_sources.append([type_number, flight, "flight_field"])
 			_register_skill_hit_program(type_number, 3, flight, compiled)
+		var child: Variant = definition.get("homing_child_lua", "")
+		if child is String and not child.is_empty():
+			_skill_hit_sources.append([type_number, child, "homing_child"])
+			_register_skill_hit_program(type_number, 4, child, compiled)
 
 
 # 作者の技を読めるDLLでだけ、既存の命中イベントにLuaをつなぐ。
@@ -1025,7 +1036,9 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 			continue
 		var source_type := utype[source]
 		var channel := int((flags & HIT_IMPACT_FIELD) != 0)
-		if (flags & HIT_FLIGHT_FIELD) != 0:
+		if (flags & HIT_HOMING_CHILD) != 0:
+			channel = 4
+		elif (flags & HIT_FLIGHT_FIELD) != 0:
 			channel = 3
 		elif (flags & HIT_RANGE_END_FIELD) != 0:
 			channel = 2
@@ -1083,6 +1096,7 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 					followup = saved_followup.duplicate()
 					followup.erase("range_end")
 					followup.erase("flight")
+					followup.erase("child")
 				var range_end: Variant = saved_followup.get("range_end")
 				if range_end is Dictionary and _valid_deployed_followup(range_end, catalog):
 					followup.range_end = range_end
@@ -1093,6 +1107,9 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 					if CombatSkill.valid(field, catalog) and field.kind == "ground_field" \
 							and (interval is int or interval is float) and float(interval) >= 0.1 and float(interval) <= 10.0:
 						followup.flight = flight
+				var child: Variant = saved_followup.get("child")
+				if child is Dictionary and _valid_deployed_child(child, catalog):
+					followup.child = child
 		var saved_gear: Variant = squad.get("leader_equipment", [])
 		var gear: Array = saved_gear if saved_gear is Array else []
 		var definition := Equipment.apply(unit_defs[id], gear)
@@ -1113,6 +1130,15 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 			index = overrides[key]
 		result.append(index)
 	return result
+
+
+func _valid_deployed_child(value: Dictionary, catalog: Dictionary) -> bool:
+	var skill: Variant = value.get("projectile")
+	var interval: Variant = value.get("interval")
+	var power: Variant = value.get("power")
+	return skill is Dictionary and CombatSkill.usable_as_child(skill, catalog) \
+		and (interval is int or interval is float) and float(interval) >= 0.1 and float(interval) <= 10.0 \
+		and (power is int or power is float) and float(power) >= 0.05 and float(power) <= 2.0
 
 
 func _valid_deployed_followup(value: Dictionary, catalog: Dictionary) -> bool:

@@ -206,6 +206,8 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		return false
 	if value.has("flight_followup") and not _valid_impact_followup(value, "flight_followup"):
 		return false
+	if value.has("flight_child_followup") and not _valid_flight_child(value):
+		return false
 	if value.has("fixed_strike_particles") and (value.get("kind") != "fixed_strike"
 			or not _valid_particles(value.fixed_strike_particles, STRIKE_PARTICLE_PHASES)):
 		return false
@@ -265,6 +267,18 @@ static func _valid_impact_followup(skill: Dictionary, key: String) -> bool:
 		and (key == "impact_followup" or not config.has("trigger"))
 
 
+static func _valid_flight_child(skill: Dictionary) -> bool:
+	var config: Variant = skill.get("flight_child_followup")
+	return skill.get("kind") == "homing_shot" and config is Dictionary \
+		and config.get("skill") is String and not config.skill.strip_edges().is_empty() \
+		and config.skill.strip_edges() == config.skill and _within(config.get("interval"), 0.1, 10.0) \
+		and _within(config.get("power"), 0.05, 2.0)
+
+
+static func usable_as_child(skill: Dictionary, effects: Dictionary) -> bool:
+	return skill.get("kind") == "homing_shot" and valid(skill, effects)
+
+
 # 技の一覧を持つ作品では、参照元と行き先が分かる理由を返す。
 static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effects: Dictionary) -> String:
 	for key: String in ["impact_followup", "range_end_followup", "flight_followup"]:
@@ -282,6 +296,15 @@ static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effec
 			return "派生先の「%s」は有効な設置技である必要があります。" % id
 	if skill.has("range_end_followup") and skill.get("impact_followup", {}).get("trigger", "hit") == "range_end":
 		return "射程切れの設置技が二重に指定されています。"
+	if skill.has("flight_child_followup"):
+		if not _valid_flight_child(skill):
+			return "飛行中に出す追尾弾、0.1秒から10秒の間隔、5%から200%の威力を指定してください。"
+		var id: String = skill.flight_child_followup.skill
+		var child: Variant = skills.get(id)
+		if not child is Dictionary or not usable_as_child(child, effects):
+			return "飛行中に出す追尾弾「%s」が見つからないか無効です。" % id
+		if is_same(skill, child):
+			return "子弾には別の追尾弾を指定してください。"
 	return ""
 
 
@@ -301,6 +324,10 @@ static func resolve_impact_followup(skill: Dictionary, skills: Dictionary, effec
 	if skill.has("flight_followup"):
 		var link: Dictionary = skill.flight_followup
 		resolved.flight = {"interval": float(link.interval), "field": skills[link.skill].duplicate(true)}
+	if skill.has("flight_child_followup"):
+		var link: Dictionary = skill.flight_child_followup
+		resolved.child = {"interval": float(link.interval), "power": float(link.power),
+			"projectile": skills[link.skill].duplicate(true)}
 	return resolved
 
 
@@ -319,6 +346,16 @@ static func apply_homing_followups(definition: Dictionary, followup: Dictionary)
 	if followup.has("flight") and ClassDB.class_has_method("BattleNative", "set_unit_type_flight_field_effect"):
 		_apply_followup_field(definition, followup.flight.field, "flight", "flight_particles")
 		definition.flight_field_interval = followup.flight.interval
+	if followup.has("child") and ClassDB.class_has_method("BattleNative", "get_homing_shot_children"):
+		var entry: Dictionary = followup.child
+		var skill: Dictionary = entry.projectile
+		var settings := {"speed": skill.speed, "distance": skill.distance, "interval": entry.interval, "power": entry.power}
+		if skill.has("impact_splash"):
+			settings.splash_radius = skill.impact_splash.radius
+			settings.splash_factor = float(skill.impact_splash.power) / 100.0
+		definition.homing_child = settings
+		definition.homing_child_effect = "" if skill.has("on_hit_lua") else skill.get("on_hit_effect", "")
+		definition.homing_child_lua = skill.get("on_hit_lua", "")
 
 
 static func _apply_followup_field(definition: Dictionary, field: Dictionary, prefix: String, particles: String) -> void:

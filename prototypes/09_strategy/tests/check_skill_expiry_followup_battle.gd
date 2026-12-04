@@ -21,11 +21,12 @@ func _initialize() -> void:
 	_check_independent(true)
 	_check_flight_interval(0.1)
 	_check_flight_interval(0.15)
+	_check_child_shot()
 	print("射程切れの派生　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
 
-func _fixture(on_expiry: bool, hit: bool, independent := false, flight_interval := 0.0) -> Object:
+func _fixture(on_expiry: bool, hit: bool, independent := false, flight_interval := 0.0, child := false) -> Object:
 	var battle: Object = ClassDB.instantiate("BattleNative")
 	var height_map := PackedInt32Array()
 	var walk := PackedByteArray()
@@ -39,7 +40,7 @@ func _fixture(on_expiry: bool, hit: bool, independent := false, flight_interval 
 	battle.set_rules({"tick_rate": 30, "damage_random": 0.0})
 	var shooter := {
 		"hp": 100, "atk": 20, "range": 8.0, "radius": 0.35, "speed": 0.0,
-		"ranged": true, "cooldown": 2.0, "homing_shot": {"speed": 15.0, "distance": 8.0 if hit else 1.0},
+		"ranged": true, "cooldown": 2.0, "homing_shot": {"speed": 15.0, "distance": 2.0 if child else (8.0 if hit else 1.0)},
 		"impact_field": {"radius": 1.25, "duration": 0.4, "interval": 0.2, "atk_factor": 0.5},
 		"impact_field_delay": 0.4,
 		"impact_field_trigger": "range_end" if on_expiry else "hit",
@@ -50,6 +51,8 @@ func _fixture(on_expiry: bool, hit: bool, independent := false, flight_interval 
 	if flight_interval > 0.0:
 		shooter.flight_field = {"radius": 0.5, "duration": 0.1, "interval": 0.1, "atk_factor": 0.5}
 		shooter.flight_field_interval = flight_interval
+	if child:
+		shooter.homing_child = {"speed": 30.0, "distance": 5.0, "interval": 0.1, "power": 0.5}
 	battle.add_unit_type(shooter)
 	battle.add_unit_type({"hp": 100, "atk": 0, "range": 0.0, "radius": 0.35,
 		"speed": 0.0, "ranged": true})
@@ -175,6 +178,41 @@ func _check_flight_interval(period: float) -> void:
 	_check(starts == expected, "端数を含む時間間隔でも飛行中だけ設置する（%s秒）" % period)
 	_check(positions == expected_positions, "毎回その刻みに通った地点へ設置する")
 	_check(replaying and equal, "再開後も周期の位相、設置位置、戦闘結果が同じ")
+
+
+func _check_child_shot() -> void:
+	var battle := _fixture(false, false, false, 0.0, true)
+	for step in 45:
+		battle.step()
+		if not battle.get_homing_shots().is_empty():
+			break
+	for step in 3:
+		battle.step()
+	var shots: PackedVector2Array = battle.get_homing_shots()
+	_check(shots.size() == 2 and shots[1].is_equal_approx(ORIGIN + Vector2(1.5, 0)),
+		"発射から3刻み後、親弾が飛んでいる地点に子弾が出る")
+	var data: PackedByteArray = battle.capture_checkpoint()
+	var restored: Object = ClassDB.instantiate("BattleNative")
+	var loaded: bool = data.size() >= 8 and data.decode_u32(4) == 6 and restored.restore_checkpoint(data)
+	_check(loaded, "親弾と子弾が飛行中に版6の途中保存を再開できる")
+	if loaded:
+		_check(restored.get_homing_shot_children() == PackedByteArray([0, 1]),
+			"保存から再開しても親弾と子弾を識別できる")
+	if not loaded:
+		return
+	var equal := true
+	var flagged := false
+	for step in 9:
+		battle.step()
+		restored.step()
+		var events: PackedFloat32Array = battle.get_events()
+		for row in range(0, events.size(), 5):
+			if int(events[row]) == 0 and (int(events[row + 3]) & 128) != 0:
+				flagged = true
+		equal = equal and events == restored.get_events() and battle.checksum() == restored.checksum()
+	_check(flagged and battle.get_hp()[1] == 90.0 and battle.get_homing_shots().is_empty(),
+		"親弾が消えた後、子弾だけが届き半分の威力で命中する")
+	_check(equal, "保存から再開しても子弾の命中時刻・結果が変わらない")
 
 
 func _check(ok: bool, label: String) -> void:

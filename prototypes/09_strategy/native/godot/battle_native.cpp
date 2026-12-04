@@ -69,6 +69,8 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_fixed_strikes"), &BattleNative::get_fixed_strikes);
 	ClassDB::bind_method(D_METHOD("supports_lunge_strike"), &BattleNative::supports_lunge_strike);
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
+	ClassDB::bind_method(D_METHOD("get_homing_shot_children"), &BattleNative::get_homing_shot_children);
+	ClassDB::bind_method(D_METHOD("set_unit_type_homing_child_effect", "type", "def"), &BattleNative::set_unit_type_homing_child_effect);
 	ClassDB::bind_method(D_METHOD("get_homing_impact_splashes"), &BattleNative::get_homing_impact_splashes);
 	ClassDB::bind_method(D_METHOD("get_piercing_shots"), &BattleNative::get_piercing_shots);
 	ClassDB::bind_method(D_METHOD("get_instant_beams"), &BattleNative::get_instant_beams);
@@ -287,6 +289,26 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 						u.homing.impact_factor = factor;
 					}
 				}
+			}
+		}
+	}
+	const Variant child_value = t.get("homing_child", Variant());
+	if (u.homing.speed > 0 && child_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary child = child_value;
+		const float speed = (float)child.get("speed", 0);
+		const float distance = (float)child.get("distance", 0);
+		const float power = (float)child.get("power", 0);
+		const double interval = (double)child.get("interval", 0);
+		if (speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f
+				&& power >= 0.05f && power <= 2.0f && interval >= 0.1 && interval <= 10.0) {
+			u.homing_child = {speed, distance};
+			u.homing_child_power = power;
+			u.homing_child_interval = interval;
+			const float radius = (float)child.get("splash_radius", 0);
+			const float factor = (float)child.get("splash_factor", 0);
+			if (radius >= 0.05f && radius <= 8.0f && factor >= 0.01f && factor <= 2.0f) {
+				u.homing_child.impact_radius = radius;
+				u.homing_child.impact_factor = factor;
 			}
 		}
 	}
@@ -566,6 +588,19 @@ PackedVector2Array BattleNative::get_homing_shots() const {
 		out[i] = Vector2(shots[i].pos.x, shots[i].pos.y);
 	}
 	return positions;
+}
+
+PackedByteArray BattleNative::get_homing_shot_children() const {
+	const auto &shots = battle.homing_shots();
+	PackedByteArray children;
+	children.resize(shots.size());
+	uint8_t *out = children.ptrw();
+	for (size_t i = 0; i < shots.size(); ++i) out[i] = shots[i].child_type >= 0;
+	return children;
+}
+
+bool BattleNative::set_unit_type_homing_child_effect(int type, int def) {
+	return battle.set_unit_type_homing_child_effect(type, def);
 }
 
 // 現在位置と、発射時に固定した向きの4つで一件。

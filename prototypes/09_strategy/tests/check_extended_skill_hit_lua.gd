@@ -42,6 +42,10 @@ func _run() -> void:
 	_check_independent_range_end(true)
 	_check_flight_field()
 	_check_moving_followup_preview()
+	_check_child_hit(false)
+	_check_child_hit(true)
+	_check_child_cancellation_on_transform()
+	_check_child_preview()
 	print("技の命中Lua拡張　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
 
@@ -214,6 +218,78 @@ func _check_moving_followup_preview() -> void:
 	_check(2 in before.field_channels and after.field_channels == PackedByteArray([2])
 		and end.field_channels.is_empty() and defeated.sample(3) == before,
 		"標的消失後は新しい円を置かず、消失前に置いたものを巻き戻して確認できる")
+
+
+# 子弾の本体と親の本体で、命中時に選ぶ処理が独立している。
+func _check_child_hit(use_lua: bool) -> void:
+	var shot := Skill.homing_shot("弾を生む光")
+	shot.merge({"speed": 15.0, "distance": 2.0, "on_hit_lua": SOURCE}, true)
+	var child := Skill.homing_shot("小さな光")
+	child.merge({"speed": 30.0, "distance": 6.0}, true)
+	if use_lua:
+		child.on_hit_lua = FIELD_SOURCE
+	else:
+		child.on_hit_effect = "chill"
+	var sim := _battle(shot, {"child": {"projectile": child, "interval": 0.1, "power": 0.5}})
+	var target: int = sim.squad_leader[1]
+	var saw_child := false
+	var saw_parent := false
+	for frame in 80:
+		sim.step()
+		for flag: int in _hit_flags(sim, target):
+			saw_child = saw_child or (flag & Sim.HIT_HOMING_CHILD) != 0
+			saw_parent = saw_parent or (flag & Sim.HIT_HOMING_CHILD) == 0
+		if saw_child:
+			break
+	var expected := FOLLOWUP if use_lua else "chill"
+	_check(saw_child and not saw_parent and _has(sim, target, expected) and not _has(sim, target, DIRECT),
+		"子弾に設定した命中効果だけを使う（Lua %s）" % str(use_lua))
+
+
+func _check_child_cancellation_on_transform() -> void:
+	var shot := Skill.homing_shot("弾を生む術者")
+	shot.merge({"speed": 15.0, "distance": 2.0}, true)
+	var child := Skill.homing_shot("変身前の子弾")
+	child.merge({"speed": 30.0, "distance": 6.0, "on_hit_lua": 'apply_status("second_mark")'}, true)
+	var sim := _battle(shot, {"child": {"projectile": child, "interval": 0.1, "power": 0.5}})
+	var source: int = sim.squad_leader[0]
+	var target: int = sim.squad_leader[1]
+	var transformed := false
+	var cancelled := false
+	for frame in 80:
+		sim.step()
+		if not transformed and 1 in sim.native.get_homing_shot_children():
+			transformed = sim.native.transform_unit(source, sim.type_ids.find("guard"))
+			cancelled = transformed and sim.native.get_homing_shots().is_empty()
+	_check(transformed and cancelled and not _has(sim, target, FOLLOWUP),
+		"現行の変身ルールに従い、親弾と子弾を消して旧技を命中させない")
+
+
+func _check_child_preview() -> void:
+	var parent := Skill.homing_shot("遠くに届かない弾")
+	parent.merge({"reach": 7.0, "speed": 15.0, "distance": 2.0}, true)
+	var child := Skill.homing_shot("遠くへ届く子弾")
+	child.merge({"speed": 30.0, "distance": 10.0}, true)
+	var preview := VolleyFlight.new(parent, -1, false, 1,
+		{"child": {"projectile": child, "interval": 0.1, "power": 0.5}})
+	var hit := false
+	var parent_hit := false
+	for frame in 25:
+		var sample := preview.sample(frame)
+		hit = hit or sample.child_hit_center != null
+		parent_hit = parent_hit or sample.hit_center != null
+	_check(hit and not parent_hit, "子弾だけが命中したコマを親弾の命中として下見しない")
+	var standard := Skill.homing_shot("既定の追尾弾")
+	var misses := VolleyFlight.new(standard, 1, false, 1,
+		{"child": {"projectile": child, "interval": 0.1, "power": 0.5},
+			"range_end": {"field": Skill.ground_field("飛距離切れの跡"), "delay": 0.2}}, false, true)
+	var saw_range_end := false
+	var hit_in_miss := false
+	for frame in 80:
+		var sample := misses.sample(frame)
+		saw_range_end = saw_range_end or 1 in sample.field_channels
+		hit_in_miss = hit_in_miss or sample.hit_center != null
+	_check(saw_range_end and not hit_in_miss, "子弾付きの既定の追尾弾も、射程切れの例では親弾が外れる")
 
 
 # C++が出したイベントを読み、画面に見える光で命中を推定しない。

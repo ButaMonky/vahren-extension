@@ -280,20 +280,26 @@ class HpLayer extends Node2D:
 class HomingLayer extends Node2D:
 	var view
 	var positions := PackedVector2Array()
+	var children := PackedByteArray()
+	var show_children := false
 
 	func refresh() -> void:
 		var next: PackedVector2Array = view.sim.native.get_homing_shots()
 		if not next.is_empty() or not positions.is_empty():
 			positions = next
+			if show_children:
+				children = view.sim.native.get_homing_shot_children()
 			queue_redraw()
 
 	func _draw() -> void:
-		for p: Vector2 in positions:
+		for index in positions.size():
+			var p := positions[index]
 			var height: float = view.renderer.ground_at(p.x, p.y)
 			var point: Vector2 = view.world(p.x, p.y, height) - Vector2(0, 9)
 			if view.cull_rect.has_point(point):
-				draw_circle(point, 6.0, Color(0.24, 0.87, 1.0, 0.35), true, -1, true)
-				draw_circle(point, 3.0, Color("#b9fff2"), true, -1, true)
+				var child: bool = index < children.size() and children[index] != 0
+				draw_circle(point, 4.5 if child else 6.0, Color("#f7bc6b66") if child else Color(0.24, 0.87, 1.0, 0.35), true, -1, true)
+				draw_circle(point, 2.5 if child else 3.0, Color("#ffd482") if child else Color("#b9fff2"), true, -1, true)
 
 
 # 方向を持つ弾の位置を読み、地図上で進行方向が分かる短い弾を描く。
@@ -803,6 +809,8 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	add_child(_hp_layer)
 	if sim.types.any(func(type: Dictionary) -> bool: return type.has("homing_shot")) and sim.native.has_method("get_homing_shots"):
 		_homing_layer = HomingLayer.new()
+		_homing_layer.show_children = sim.native.has_method("get_homing_shot_children") and sim.types.any(
+			func(type: Dictionary) -> bool: return type.has("homing_child"))
 		_homing_layer.view = self
 		_homing_layer.z_index = 3
 		add_child(_homing_layer)
