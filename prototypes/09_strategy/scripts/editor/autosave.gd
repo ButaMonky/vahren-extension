@@ -11,8 +11,22 @@ var last_snapshot_ms:=0.0
 var recovery:AcceptDialog
 var previous_marks:Array[String]=[]
 
+const TEST_ROOT := "user://autosave-test"
+var isolated := false
+
+
+# 試験（--script で起動）では、実行ごとに別の置き場所を使う。止めた試験の自動保存が、
+# 次の試験やユーザーの起動で「復元できる作業」の窓を開かないようにする（#730）。
+static func running_as_test() -> bool:
+	return OS.get_cmdline_args().has("--script")
+
+
 func setup(editor) -> void:
 	ed=editor
+	if running_as_test() and directory == "user://autosave":
+		isolated = true
+		_drop_finished_test_folders()
+		directory = TEST_ROOT.path_join(str(OS.get_process_id()))
 	var base:=ProjectSettings.globalize_path(directory)
 	DirAccess.make_dir_recursive_absolute(base)
 	for file in DirAccess.get_files_at(base):
@@ -26,6 +40,39 @@ func setup(editor) -> void:
 func _exit_tree() -> void:
 	if worker and worker.is_started():worker.wait_to_finish()
 	if marker!="" and FileAccess.file_exists(marker):DirAccess.remove_absolute(marker)
+	if isolated:
+		_remove_folder(ProjectSettings.globalize_path(TEST_ROOT.path_join(str(OS.get_process_id()))))
+
+
+const TEST_FOLDER_STALE_SECONDS := 6 * 3600
+
+
+# 前に止めた試験の置き場所のうち、6時間以上さわられていない物を消す。
+# 同時に動いている別の試験の置き場所は消さない（ほかの実行が動いているかは確かめられないため時刻で見る）。
+func _drop_finished_test_folders() -> void:
+	var root := ProjectSettings.globalize_path(TEST_ROOT)
+	if not DirAccess.dir_exists_absolute(root):
+		return
+	var now := int(Time.get_unix_time_from_system())
+	for name in DirAccess.get_directories_at(root):
+		if not name.is_valid_int() or int(name) == OS.get_process_id():
+			continue
+		var folder := root.path_join(name)
+		var newest := 0
+		for file in DirAccess.get_files_at(folder):
+			newest = maxi(newest, int(FileAccess.get_modified_time(folder.path_join(file))))
+		if now - newest >= TEST_FOLDER_STALE_SECONDS:
+			_remove_folder(folder)
+
+
+static func _remove_folder(path: String) -> void:
+	if not DirAccess.dir_exists_absolute(path):
+		return
+	for file in DirAccess.get_files_at(path):
+		DirAccess.remove_absolute(path.path_join(file))
+	for child in DirAccess.get_directories_at(path):
+		_remove_folder(path.path_join(child))
+	DirAccess.remove_absolute(path)
 
 func busy() -> bool:
 	if ed.has_node("TerrainNoiseScatter"): return true
