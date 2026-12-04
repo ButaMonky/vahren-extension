@@ -111,7 +111,7 @@ func _author(folder: String) -> void:
 	_check(capital.item_count == 2 and _pick_value(capital, east_home), "東の本拠地は東の拠点から選べる")
 	_pick(picker, "西の騎士団")
 	_check(capital.item_count == 2 and _pick_value(capital, west_home), "西の本拠地は西の拠点から選べる")
-	_press(faction_editor, "外す")
+	_press(faction_editor, "削除…")
 	warning = _latest(faction_editor, "ConfirmationDialog") as ConfirmationDialog
 	warning.confirmed.emit()
 	await process_frame
