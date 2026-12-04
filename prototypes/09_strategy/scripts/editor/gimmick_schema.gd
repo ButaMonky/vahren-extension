@@ -19,6 +19,7 @@ const TYPES := [
 	["hazard", "当たり判定", "#ff5f5f", "中にいるユニットにダメージ・押し流し（計算に効く）"],
 	["cutscene", "戦略演出", "#e4a5fb", "戦略イベントで作った演出をここで再生する"],
 	["person_march", "人材の部隊を移動", "#a1dcac", "指定時刻に、戦闘中の人材の部隊へ区域の中央に移動する命令を出す"],
+	["deadline_change", "戦闘の残り時間を変更", "#ffe29a", "正の秒数で延長、負の秒数で短縮。残りが尽きると防衛側が勝利"],
 	["person_arrival", "予備隊を登場させる", "#7edac8", "編成に含む人材を予備隊にし、指定時刻に区域へ登場させる"],
 ]
 const EASES := ["linear", "in", "out", "inout", "step"]
@@ -58,6 +59,7 @@ static func make(type: String, t: float, map) -> Dictionary:
 		"sprite": return {"type": type, "anim": "boulder", "fps": 14, "playback": "loop", "appearance": {"bounce": 3.0}, "paths": [[[t, cx - 4, cy], [t + 2, cx + 4, cy]]]}
 		"object_change": return {"type": type, "at": t, "object": "", "area": "", "from": "", "to": ""}
 		"cutscene": return {"type": type, "at": t, "shot": {}}
+		"deadline_change": return {"type": type, "at": t, "seconds": 30}
 		"person_march", "person_arrival": return {"type": type, "at": t, "person": "", "area": ""}
 		"hazard": return {"type": type, "t0": t, "t1": t + 3, "shape": "rect", "rect": area, "dps": 20, "push": [0, 0]}
 	return {"type": type}
@@ -118,6 +120,8 @@ static func marks(tr: Dictionary) -> Array:
 	var out: Array = []
 	if tr["type"] == "object_change":
 		return [["object_change_at", 0, float(tr.get("at", 0.0))]]
+	if tr["type"] == "deadline_change":
+		return [["deadline_change_at", 0, float(tr.get("at", 0.0))]]
 	if tr["type"] in ["person_march", "person_arrival"]:
 		return [["person_march_at", 0, float(tr.get("at", 0.0))]]
 	if tr["type"] == "lightning":
@@ -134,7 +138,7 @@ static func marks(tr: Dictionary) -> Array:
 
 static func set_mark_time(tr: Dictionary, list: String, i: int, t: float) -> void:
 	t = maxf(0.0, snappedf(t, 0.1))
-	if list in ["object_change_at", "person_march_at"]:
+	if list in ["object_change_at", "person_march_at", "deadline_change_at"]:
 		tr["at"] = t
 		return
 	if list == "at":
@@ -186,6 +190,9 @@ static func fields(type: String) -> Array:
 	match type:
 		"cutscene":
 			return [{"key": "at", "label": "始める時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1}]
+		"deadline_change":
+			return [{"key": "at", "label": "変更する時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "seconds", "label": "残り時間の増減（秒）", "kind": "number", "min": -3600, "max": 3600, "step": 1}]
 		"person_march", "person_arrival":
 			return [{"key": "at", "label": "時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
 				{"key": "person", "label": "人材ID", "kind": "text"},

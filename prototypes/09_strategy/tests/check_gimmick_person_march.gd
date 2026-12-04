@@ -56,17 +56,54 @@ func _run() -> void:
 	_advance(defeated, 6)
 	_check(defeated.battle_person_state(PERSON) == "defeated" and
 		not defeated.squad_goal[0].is_equal_approx(DESTINATION), "本人の戦闘不能後は後任の隊長を動かさない")
+	_deadline()
 	if DisplayServer.get_name() != "headless":
 		await _author()
 	print("戦闘台本の部隊移動　成功 %d、失敗 %d" % [passed, failed])
 	quit(1 if failed else 0)
 
 
+# 時間切れ直前の変更、再開をまたぐ順序、同じ刻みの加減を確かめる。
+func _deadline() -> void:
+	var extend := {"type": "deadline_change", "at": 1.0, "seconds": 2}
+	var shorten := {"type": "deadline_change", "at": 1.5, "seconds": -1}
+	var bad := {"type": "deadline_change", "at": 0.1, "seconds": "30"}
+	var tracks := [extend, shorten, bad]
+	var authored := Schema.make("deadline_change", 1.0, Map.new())
+	var marks := Schema.marks(extend)
+	_check(authored.has("seconds") and marks.size() == 1 and marks[0][2] == 1.0,
+		"制限時間の変更をタイムラインで作成できる")
+	var sim := _fixture(tracks, false, {}, "enemy", 1)
+	var restored := _fixture(tracks, false, {}, "enemy", 1)
+	_check(sim.prepare_checkpoint() and restored.prepare_checkpoint(), "時間変更つきの保存を準備")
+	_advance(sim, 29)
+	_check(sim.time_limit_ticks() == 30 and sim.remaining_seconds() == 1, "不正な秒数は無視し、変更前は残り1秒")
+	_check(restored.restore_checkpoint(sim.capture_checkpoint()), "延長前の保存を開く")
+	sim.step()
+	restored.step()
+	_check(sim.winner == -1 and sim.time_limit_ticks() == 90 and restored.time_limit_ticks() == 90
+		and sim.remaining_seconds() == 2, "時間切れの刻みに延長し、両方の残り時間に反映")
+	var after := _fixture(tracks, false, {}, "enemy", 1)
+	_check(after.prepare_checkpoint() and after.restore_checkpoint(sim.capture_checkpoint())
+		and after.time_limit_ticks() == 90, "延長済みの期限は新しい戦闘を用意しても復元できる")
+	_advance(after, 59)
+	_check(after.time_limit_ticks() == 60 and after.winner == -1, "短縮を一度だけ適用し、新しい期限直前も進行中")
+	after.step()
+	_check(after.tick == 60 and after.winner == 2, "短縮後の期限に防衛側勝利")
+	var immediate := _fixture([{"type": "deadline_change", "at": 0.2, "seconds": -90}], false, {}, "enemy", 1)
+	_advance(immediate, 7)
+	_check(immediate.tick == 6 and immediate.winner == 2, "残り時間を超える短縮はその刻みで時間切れ")
+	var combined := _fixture([{"type": "deadline_change", "at": 0.2, "seconds": -90},
+		{"type": "deadline_change", "at": 0.2, "seconds": 2}], false, {}, "enemy", 1)
+	_advance(combined, 7)
+	_check(combined.winner == -1 and combined.time_limit_ticks() == 66, "同時刻の複数変更をトラック順に適用")
+
+
 func _move(at := 0.2, person := PERSON, area := "crossing") -> Dictionary:
 	return {"type": "person_march", "at": at, "person": person, "area": area}
 
 
-func _fixture(tracks: Array, automatic := false, trigger := {}, other := "enemy") -> Sim:
+func _fixture(tracks: Array, automatic := false, trigger := {}, other := "enemy", limit := 0) -> Sim:
 	var map := Map.new()
 	var blank := Map.blank_dict(40, 30)
 	blank.areas = {"crossing": [[18, 11], [20, 13]]}
@@ -76,6 +113,8 @@ func _fixture(tracks: Array, automatic := false, trigger := {}, other := "enemy"
 			"troops": [{"type": "soldier", "count": 2}]},
 		{"team": 1, "leader": "soldier", "x": 37.5, "y": 27.5, "facing": [-1, 0], "hold": true, "troops": []},
 	]}
+	if limit > 0:
+		stage["time_limit_sec"] = limit
 	var sim := Sim.new()
 	sim.setup(map, stage, data.units, data.rules, 331, [{"name": "渡し場へ", "tracks": tracks, "trigger": trigger}],
 		data.effects, data.move_types)
@@ -145,6 +184,24 @@ func _author() -> void:
 	var screenshot := OS.get_environment("VAHREN_MARCH_CAPTURE")
 	if not screenshot.is_empty():
 		root.get_texture().get_image().save_png(screenshot)
+	for i in Schema.TYPES.size():
+		if Schema.TYPES[i][0] == "deadline_change":
+			tool._add_track.get_popup().id_pressed.emit(i)
+			break
+	var numbers: Array[Node] = tool._props.find_children("*", "SpinBox", true, false)
+	if numbers.size() != 2:
+		_check(false, "画面から制限時間を変更するトラックを追加")
+		editor.queue_free()
+		return
+	(numbers[0] as SpinBox).value = 1.0
+	(numbers[1] as SpinBox).value = 2
+	var deadline: Dictionary = tool.tracks()[1]
+	_check(is_equal_approx(deadline.at, 1.0) and deadline.seconds == 2, "画面で制限時間を延長する時刻と秒数を設定")
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var deadline_shot := OS.get_environment("VAHREN_DEADLINE_CAPTURE")
+	if not deadline_shot.is_empty():
+		root.get_texture().get_image().save_png(deadline_shot)
 	var saved := "user://person-march-%s.json" % Time.get_ticks_usec()
 	var file := FileAccess.open(saved, FileAccess.WRITE)
 	file.store_string(Map.dict_to_text(editor.map_for_save()))
@@ -159,6 +216,9 @@ func _author() -> void:
 	var scripts := Loader.load_gimmicks(decoded.gimmicks, decoded.gimmick_scripts)
 	_check(not scripts.is_empty() and scripts[0].tracks[0] == track, "命令の時刻と指定を地図から読み直す")
 	if not scripts.is_empty():
-		var sim := _fixture(scripts[0].tracks)
+		_check(scripts[0].tracks.size() == 2 and scripts[0].tracks[1] == deadline, "制限時間の変更を地図から読み直す")
+		var sim := _fixture(scripts[0].tracks, false, {}, "enemy", 1)
 		_advance(sim, 6)
 		_check(sim.squad_goal[0].is_equal_approx(DESTINATION), "作者画面で保存した命令を戦闘で適用")
+		_advance(sim, 30)
+		_check(sim.winner == -1 and sim.remaining_seconds() == 2, "作者画面で保存した延長を戦闘で適用")

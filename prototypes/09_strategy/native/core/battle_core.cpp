@@ -100,6 +100,13 @@ bool Battle::set_area_burst_repeat(int type, int count, double interval) {
 	return true;
 }
 
+// 次の刻みの開始前に呼ぶ。残りが0以下なら次の刻みで通常の勝敗順を適用する。
+void Battle::change_deadline(int seconds) {
+	if (winner != -1 || seconds == 0 || seconds < -3600 || seconds > 3600) return;
+	const int limit = std::max(rules.time_limit_ticks, 3600 * rules.tick_rate);
+	deadline_override = std::max(tick + 1, std::min(limit, deadline_ticks() + seconds * rules.tick_rate));
+}
+
 void Battle::begin(uint64_t seed) {
 	rng.seed(seed);
 	dt = 1.0f / (float)rules.tick_rate;
@@ -121,6 +128,7 @@ void Battle::begin(uint64_t seed) {
 	squads.clear();
 	events.clear();
 	tick = 0;
+	deadline_override = -1;
 	winner = -1;
 	for (double &p : prof) {
 		p = 0;
@@ -2770,7 +2778,7 @@ void Battle::check_end() {
 		winner = 1;
 	} else if (alive[1] == 0) {
 		winner = 0;
-	} else if (tick >= rules.time_limit_ticks) {
+	} else if (tick >= deadline_ticks()) {
 		winner = 2;
 	}
 }

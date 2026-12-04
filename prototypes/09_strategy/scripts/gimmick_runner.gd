@@ -159,7 +159,7 @@ func _activate(data: Dictionary, start: int) -> void:
 				_object_changes.append({"track": tr, "tick": _tick_of(start, float(tr.get("at", 0.0)))})
 
 
-# 開始済みの台本だけから、まだ実行していない人材への命令を組み立て直す。
+# 開始済みの台本だけから、未実行の戦闘命令を組み立て直す。
 func restore_person_orders(after_tick: int, base_tick: int) -> void:
 	_person_orders.clear()
 	_first_order_tick = base_tick + 1
@@ -188,9 +188,14 @@ static func _valid_person_order(track: Dictionary) -> bool:
 
 func _queue_person_orders(data: Dictionary, start: int, earliest: int) -> void:
 	for track: Dictionary in data.get("tracks", []):
-		if track.get("type") not in ["person_march", "person_arrival"]:
-			continue
-		if not _valid_person_order(track):
+		if track.get("type") == "deadline_change":
+			var time: Variant = track.get("at")
+			var seconds: Variant = track.get("seconds")
+			if not ((time is float or time is int) and is_finite(float(time)) and time >= 0 and time <= 9999
+				and (seconds is float or seconds is int) and is_finite(float(seconds))
+				and absf(float(seconds)) <= 3600 and float(seconds) == floorf(float(seconds))):
+				continue
+		elif track.get("type") not in ["person_march", "person_arrival"] or not _valid_person_order(track):
 			continue
 		var due := maxi(_first_order_tick, _tick_of(start, float(track.at)))
 		if due >= earliest:
@@ -204,6 +209,9 @@ func _step_person_orders(tick: int) -> void:
 	var orders: Array = _person_orders[tick]
 	_person_orders.erase(tick)
 	for track: Dictionary in orders:
+		if track.type == "deadline_change":
+			sim.change_deadline(int(track.seconds))
+			continue
 		var area: Rect2i = map.areas.get(track.area, Rect2i())
 		if area.has_area():
 			var destination := Vector2(area.position) + Vector2(area.size) * 0.5
