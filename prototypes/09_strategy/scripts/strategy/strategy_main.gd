@@ -384,6 +384,9 @@ func _refresh_panel() -> void:
 		core.faction_name(String(b["owner"])), {"castle": "城", "fort": "砦", "town": "町・村", "forest": "森", "ruin": "遺跡"}.get(String(b["kind"]), b["kind"]),
 		int(b["income"]), core.weather_name(w), {"north": "北", "east": "東", "south": "南", "west": "西", "center": "中央"}.get(String(b["region"]), b["region"]),
 		"、".join(tags) if not tags.is_empty() else "なし"]
+	var relation: String = core.faction_relation(core.player_faction(), b.owner)
+	if relation in ["allied", "truce"]:
+		base_info.text += "\n関係　" + StrategyCore.RELATION_NAMES[relation]
 	var commander: String = core.faction_leader_name(String(b["owner"]))
 	if not commander.is_empty():
 		base_info.text += "\n指揮：%s" % commander
@@ -1006,7 +1009,7 @@ func _apply_story_world_changes(changes: Dictionary) -> String:
 # 分岐の時点で読むため、出撃前の拠点や人材を再開データに持ち越さない。
 func _story_condition_world() -> Dictionary:
 	return StoryView.Flow.world_facts(core.bases.values(), core.persons.values(),
-		{"year": core.year, "month": core.month, "season": core.season().get("id")})
+		{"year": core.year, "month": core.month, "season": core.season().get("id")}, core.factions, core.faction_relations)
 
 
 func _close_story() -> void:
@@ -1072,7 +1075,7 @@ func _open_battle_dialog(at: Dictionary, side: String, auto_on_open := true) -> 
 
 func _open_reinforcements(at: Dictionary, side: String, offered: Dictionary) -> void:
 	var vb := _open_dialog("援軍を選ぶ", 840, false)
-	_label(vb, "戦場と道でつながる拠点から選びます。戦闘後は出発地へ戻ります。")
+	_label(vb, "戦場につながる自勢力・同盟の拠点から選びます。戦闘後は出発地へ戻ります。")
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size.y = 470
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1105,7 +1108,7 @@ func _open_reinforcements(at: Dictionary, side: String, offered: Dictionary) -> 
 		var ids: Array = offered.keys().filter(func(id): return offered[id] == base)
 		if ids.is_empty():
 			continue
-		_label(list, String(core.bases[base].name), 20, Color(1, 0.9, 0.6))
+		_label(list, "%s ／ %s" % [core.faction_name(core.bases[base].owner), core.bases[base].name], 20, Color(1, 0.9, 0.6))
 		for id: String in ids:
 			var person: Dictionary = core.persons[id]
 			var pick := CheckBox.new()
