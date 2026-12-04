@@ -1223,51 +1223,52 @@ func _open_domestic(target: String, pid: String) -> void:
 
 
 # ---------- 人材一覧 ----------
-func _open_roster(filter := "mine", sort_column := -1, ascending := true) -> void:
+const ROSTER_COLUMNS := ["名前", "勢力", "いる拠点", "Lv", "兵", "兵の数", "技", "状態", "ID"]
+const ROSTER_SESSION := &"roster_display"
+var _roster_display := {}
+
+
+func _open_roster(filter := "", sort_column := -1, ascending := true) -> void:
+	if not core.has_meta(ROSTER_SESSION):
+		core.set_meta(ROSTER_SESSION, {"faction": "mine", "query": "", "unit": "", "level": 0,
+			"status": "all", "column": -1, "ascending": true, "person": ""})
+	_roster_display = core.get_meta(ROSTER_SESSION)
+	if not filter.is_empty():
+		_roster_display.faction = filter
+		_roster_display.column = sort_column
+		_roster_display.ascending = ascending
 	var vb := _open_dialog("人材一覧", 1300)
-	var hb := HBoxContainer.new()
-	vb.add_child(hb)
-	for e in [["mine", "自分の勢力"], ["all", "すべて"], ["free", "在野"]]:
-		var b := Button.new()
-		b.text = e[1]
-		b.toggle_mode = true
-		b.button_pressed = filter == e[0]
-		b.pressed.connect(_open_roster.bind(e[0], sort_column, ascending))
-		hb.add_child(b)
+	var filters := HBoxContainer.new()
+	filters.name = &"RosterFilters"
+	vb.add_child(filters)
 	var tree := Tree.new()
-	tree.name = "RosterTable"
+	tree.name = &"RosterTable"
 	tree.custom_minimum_size = Vector2(1260, 505)
-	tree.columns = 8
+	tree.columns = ROSTER_COLUMNS.size()
 	tree.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	tree.column_titles_visible = true
 	tree.hide_root = true
-	var heads := ["名前", "勢力", "いる拠点", "Lv", "兵", "兵の数", "技", "状態"]
-	var widths := [200, 180, 180, 60, 120, 110, 260, 120]
-	for i in heads.size():
-		var mark := (" ▲" if ascending else " ▼") if sort_column == i else ""
-		tree.set_column_title(i, heads[i] + mark)
+	var widths := [190, 158, 160, 54, 102, 97, 175, 102, 175]
+	for i in ROSTER_COLUMNS.size():
 		tree.set_column_custom_minimum_width(i, widths[i])
 		tree.set_column_expand(i, i == 6)
-	var root := tree.create_item()
-	for row: Dictionary in _roster_rows(filter, sort_column, ascending):
-		var p: Dictionary = row.person
-		var it := tree.create_item(root)
-		for i in row.cells.size():
-			it.set_text(i, String(row.cells[i]))
-		var team := 0 if p["faction"] == core.player_faction() else 1
-		it.set_icon(0, _unit_chips.texture(core.unit_defs, String(p["leader"]), team))
-		if int(p["troops"]) > 0:
-			it.set_icon(4, _unit_chips.texture(core.unit_defs, String(p["troop"]), team))
-		if p["faction"] != "":
-			it.set_custom_color(0, core.faction_color(String(p["faction"])).lightened(0.4))
-		it.set_metadata(0, p["id"])
-	tree.column_title_clicked.connect(func(column: int, button: int):
-		if button == MOUSE_BUTTON_LEFT:
-			_open_roster(filter, column, not ascending if column == sort_column else true))
 	vb.add_child(tree)
 	var preview := _formation_preview(vb, "RosterFormation", 115)
-	tree.item_selected.connect(_refresh_roster_formation.bind(tree, preview))
-	_refresh_roster_formation(tree, preview)
+	var count := Label.new()
+	count.name = &"RosterCount"
+	var refresh := _refresh_roster_table.bind(tree, preview, count)
+	_build_roster_filters(filters, refresh)
+	filters.add_child(count)
+	tree.column_title_clicked.connect(func(column: int, button: int):
+		if button == MOUSE_BUTTON_LEFT:
+			_roster_display.ascending = not _roster_display.ascending if column == _roster_display.column else true
+			_roster_display.column = column
+			refresh.call())
+	tree.item_selected.connect(func():
+		var item := tree.get_selected()
+		if item != null:
+			_roster_display.person = String(item.get_metadata(0))
+		_refresh_roster_formation(tree, preview))
 	tree.item_activated.connect(func():
 		var it := tree.get_selected()
 		if it == null:
@@ -1282,33 +1283,133 @@ func _open_roster(filter := "mine", sort_column := -1, ascending := true) -> voi
 				person_list.ensure_current_is_visible()
 				break
 		_refresh_formation_selection())
+	refresh.call()
 	_label(vb, "列名をクリックして並べ替え。行をダブルクリックして、その人材を選びます。", 16, Color(0.7, 0.7, 0.7))
 	_finish_dialog(vb)
+
+
+# 絞り込みと並べ替えは、選び直すたびに一覧の中身だけに反映する。
+func _build_roster_filters(parent: HBoxContainer, refresh: Callable) -> void:
+	var query := LineEdit.new()
+	query.name = &"RosterSearch"
+	query.placeholder_text = "人材名・IDで検索"
+	query.text = _roster_display.query
+	query.clear_button_enabled = true
+	query.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	query.custom_minimum_size.x = 195
+	query.text_changed.connect(func(value: String):
+		_roster_display.query = value
+		refresh.call())
+	parent.add_child(query)
+	var factions := {"mine": "自分の勢力", "all": "すべて", "free": "在野"}
+	for faction: Dictionary in core.factions:
+		factions["faction:" + String(faction.id)] = String(faction.get("name", faction.id))
+	_roster_picker(parent, "勢力", &"RosterFaction", "faction", factions, refresh)
+	var units := {"": "すべて"}
+	for id: String in core.unit_defs:
+		units[id] = core.troop_name(id)
+	var unit := _roster_picker(parent, "兵種", &"RosterUnit", "unit", units, refresh)
+	unit.tooltip_text = "隊長または配下に指定した兵種で探します。"
+	_label(parent, "Lv以上", 16).autowrap_mode = TextServer.AUTOWRAP_OFF
+	var level := SpinBox.new()
+	level.name = &"RosterMinLevel"
+	level.min_value = 0
+	level.max_value = 999
+	level.step = 1
+	level.allow_greater = true
+	level.value = int(_roster_display.level)
+	level.custom_minimum_size.x = 85
+	level.tooltip_text = "指定したレベル以上を表示します。0なら指定なしです。"
+	level.value_changed.connect(func(value: float):
+		_roster_display.level = int(value)
+		refresh.call())
+	parent.add_child(level)
+	_roster_picker(parent, "状態", &"RosterStatus", "status",
+		{"all": "すべて", "ready": "行動前", "acted": "行動済み"}, refresh)
+
+
+# 選択肢の表示名が変わっても、作品のIDを絞り込みに使う。
+func _roster_picker(parent: Container, caption: String, node_name: StringName, key: String,
+		options: Dictionary, refresh: Callable) -> OptionButton:
+	_label(parent, caption, 16).autowrap_mode = TextServer.AUTOWRAP_OFF
+	var picker := OptionButton.new()
+	picker.name = node_name
+	picker.fit_to_longest_item = false
+	picker.clip_text = true
+	picker.custom_minimum_size.x = 143
+	for id: String in options:
+		picker.add_item(options[id])
+		var index := picker.item_count - 1
+		picker.set_item_metadata(index, id)
+		if id == _roster_display[key]:
+			picker.select(index)
+	picker.item_selected.connect(func(index: int):
+		_roster_display[key] = picker.get_item_metadata(index)
+		refresh.call())
+	parent.add_child(picker)
+	return picker
+
+
+# 一覧の再表示後も、人材IDで選択を見つけ直す。
+func _refresh_roster_table(tree: Tree, preview: VBoxContainer, count: Label) -> void:
+	tree.clear()
+	var root := tree.create_item()
+	var column: int = _roster_display.column
+	var ascending: bool = _roster_display.ascending
+	for i in ROSTER_COLUMNS.size():
+		var mark := (" ▲" if ascending else " ▼") if column == i else ""
+		tree.set_column_title(i, ROSTER_COLUMNS[i] + mark)
+	var rows := _roster_rows(_roster_display.faction, column, ascending, _roster_display)
+	count.text = "%d人" % rows.size()
+	for row: Dictionary in rows:
+		var p: Dictionary = row.person
+		var it := tree.create_item(root)
+		for i in row.cells.size():
+			it.set_text(i, String(row.cells[i]))
+		it.set_tooltip_text(0, "%s（%s）" % [p.name, p.id])
+		it.set_tooltip_text(8, p.id)
+		var team := 0 if p["faction"] == core.player_faction() else 1
+		it.set_icon(0, _unit_chips.texture(core.unit_defs, String(p["leader"]), team))
+		if int(p["troops"]) > 0:
+			it.set_icon(4, _unit_chips.texture(core.unit_defs, String(p["troop"]), team))
+		if p["faction"] != "":
+			it.set_custom_color(0, core.faction_color(String(p["faction"])).lightened(0.4))
+		it.set_metadata(0, p["id"])
+		if p.id == _roster_display.person:
+			it.select(0)
+	if tree.get_selected() != null:
+		tree.ensure_cursor_is_visible.call_deferred()
+	_refresh_roster_formation(tree, preview)
 
 
 # 人材一覧では、選択中の行の部隊を下に展開する。
 func _refresh_roster_formation(tree: Tree, preview: VBoxContainer) -> void:
 	_clear_formation_preview(preview)
 	var item := tree.get_selected()
-	if item == null:
+	if item == null and _roster_display.person.is_empty():
 		item = tree.get_root().get_first_child()
 	if item != null:
 		_add_person_formation(preview, core.persons[item.get_metadata(0)])
 
 
-func _roster_rows(filter: String, column: int, ascending: bool) -> Array[Dictionary]:
+func _roster_rows(filter: String, column: int, ascending: bool, criteria := {}) -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	var pf: String = core.player_faction()
+	var query: String = String(criteria.get("query", "")).strip_edges()
 	for id in core.person_order:
 		var p: Dictionary = core.persons[id]
 		if not core.is_base_visible(p["base"]) or (filter == "mine" and p["faction"] != pf) or (filter == "free" and p["faction"] != ""):
 			continue
+		if filter.begins_with("faction:") and p.faction != filter.trim_prefix("faction:"):
+			continue
+		if not _roster_matches(p, query, criteria):
+			continue
 		var sk: Array = (p["skills"] as Array).map(func(s): return core.skills.get(s, {}).get("name", s))
 		var cells := [p["name"], "在野" if p["faction"] == "" else core.faction_name(String(p["faction"])), core.bases[p["base"]]["name"],
 			str(int(p["level"])), core.troop_name(String(p["troop"])), "%d / %d" % [int(p["troops"]), core.max_troops(p)],
-			"、".join(sk), "行動済み" if bool(p["acted"]) else ""]
+			"、".join(sk), "行動済み" if bool(p["acted"]) else "", p.id]
 		rows.append({"person": p, "cells": cells, "sequence": rows.size()})
-	if column >= 0 and column < 8:
+	if column >= 0 and column < ROSTER_COLUMNS.size():
 		rows.sort_custom(func(a: Dictionary, b: Dictionary):
 			var cmp: int
 			if column == 3 or column == 5:
@@ -1320,6 +1421,19 @@ func _roster_rows(filter: String, column: int, ascending: bool) -> Array[Diction
 				return a.sequence < b.sequence
 			return cmp < 0 if ascending else cmp > 0)
 	return rows
+
+
+# 入力された条件をすべて満たす人材だけを表示する。
+func _roster_matches(person: Dictionary, query: String, criteria: Dictionary) -> bool:
+	if not query.is_empty() and not String(person.name).containsn(query) and not String(person.id).containsn(query):
+		return false
+	var unit: String = criteria.get("unit", "")
+	if not unit.is_empty() and unit not in [person.leader, person.troop]:
+		return false
+	if int(person.level) < int(criteria.get("level", 0)):
+		return false
+	var status: String = criteria.get("status", "all")
+	return status == "all" or bool(person.acted) == (status == "acted")
 
 
 # ---------- システム（セーブ・ロード・設定・ヘルプ）。項目は SYSTEM_ITEMS に足せる ----------
