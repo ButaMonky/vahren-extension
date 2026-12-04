@@ -211,6 +211,28 @@ func tracks() -> Array:
 	return d.get("tracks", []) if not d.is_empty() else []
 
 
+func battle_tick_rate() -> int:
+	return maxi(1, int(editor.data["rules"].get("tick_rate", RATE)))
+
+
+func add_frame_hazard(first_tick: int, end_tick: int, cell: Vector2i) -> void:
+	if ensemble_preview or doc().is_empty():
+		return
+	if playing:
+		toggle_play()
+	var rate := battle_tick_rate()
+	var hazard := Schema.make("hazard", float(first_tick) / rate, editor.map)
+	hazard.t1 = float(end_tick) / rate
+	hazard.rect = [[cell.x, cell.y], [cell.x, cell.y]]
+	edit_begin()
+	tracks().append(hazard)
+	selected = tracks().size() - 1
+	_timeline_picker.select(0)
+	_set_timeline_view(0)
+	edit_end()
+	changed()
+
+
 func select(i: int) -> void:
 	if selected != i:
 		picking = ""
@@ -519,6 +541,8 @@ func _build_props() -> void:
 	_props.add_child(head)
 	_props.add_child(editor.make_note(Schema.info(String(tr["type"]))[3]))
 	for f in Schema.fields(String(tr["type"])):
+		if tr.type == "hazard" and f.key in ["t0", "t1"]:
+			f.step = 1.0 / battle_tick_rate()
 		_add_field(tr, f)
 	if tr["type"] == "cutscene":
 		for problem: String in BattleCutscene.particle_anchor_issues(tr.get("shot", {}), editor.map):

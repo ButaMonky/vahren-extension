@@ -173,6 +173,8 @@ func _append_active_gimmicks() -> void:
 		var tracks: Array = g["data"].get("tracks", [])
 		for index: int in tracks.size():
 			var tr: Dictionary = tracks[index]
+			if tr["type"] == "hazard":
+				continue  # 当たり判定の囲いはエディターの下見だけに描く。
 			var it := {"g": start, "tr": tr}
 			match String(tr["type"]):
 				"rain":

@@ -89,4 +89,66 @@ func _check_views(editor, tool, timeline) -> void:
 	check("コマ表の並べ替えがトラックに反映する", tool.tracks()[1].frames == [2, 0, 0])
 	tool._set_timeline_view(0)
 	check("帯に戻ってもコマの編集が残る", timeline.visible and not sheet.visible and tool.tracks()[1].frames == [2, 0, 0])
+	tool.select(1)
+	tool.tracks()[1].fps = 30
+	tool._set_timeline_view(2)
+	sheet.choose_frame(0)
+	var hazard_button := sheet.find_child("GimmickAddFrameHazard", true, false) as Button
+	hazard_button.pressed.emit()
+	var hazard: Dictionary = tool.tracks()[2]
+	check("再生中のコマから地図上の1マス・戦闘の1刻みの判定を作れる",
+		hazard.rect == [[3, 3], [3, 3]] and is_equal_approx(hazard.t0 * 30.0, 15.0)
+		and is_equal_approx(hazard.t1 * 30.0, 16.0))
+	timeline.scroll = 0
+	timeline.scroll_row = 0
+	timeline.px_per_sec = 120
+	var y: float = timeline.RULER_H + 2 * timeline.ROW_H + 5.0
+	var left := Vector2(timeline.t_to_x(hazard.t0) + 0.8, y)
+	var right := Vector2(timeline.t_to_x(hazard.t1), y)
+	check("幅4pxの判定でも左側で移動、右端で伸縮を選べる",
+		timeline.hit_kind(left) == "move" and timeline.hit_kind(right) == "end")
+	timeline._press(left)
+	timeline._motion(left + Vector2(4.0, 0.0))
+	timeline._release()
+	check("判定を1刻みずらしても幅を保つ", is_equal_approx(hazard.t0 * 30.0, 16.0)
+		and is_equal_approx(hazard.t1 * 30.0, 17.0))
+	right.x = timeline.t_to_x(hazard.t1)
+	timeline._press(right)
+	timeline._motion(right + Vector2(4.0, 0.0))
+	timeline._release()
+	check("判定の右端だけを1刻み延ばす", is_equal_approx(hazard.t0 * 30.0, 16.0)
+		and is_equal_approx(hazard.t1 * 30.0, 18.0))
+	tool.select(1)
+	tool.tracks()[1].fps = 60
+	tool.tracks()[1].paths.append([[0.7, 7, 6], [1.5, 8, 7]])
+	tool._set_timeline_view(2)
+	var paths := sheet.find_child("GimmickFramePath", true, false) as OptionButton
+	paths.select(1)
+	paths.item_selected.emit(1)
+	sheet.choose_frame(1)
+	hazard_button.pressed.emit()
+	check("戦闘の刻みがないコマでは空の判定を作らない", tool.tracks().size() == 3)
+	sheet.choose_frame(0)
+	hazard_button.pressed.emit()
+	var second: Dictionary = tool.tracks()[3]
+	check("複数の道筋では選んだ道筋の開始と位置を使う", second.rect == [[7, 6], [7, 6]]
+		and is_equal_approx(second.t0 * 30.0, 21.0))
+	var path := "user://gimmick-two-frame-%d.png" % Time.get_ticks_usec()
+	var image := Image.create_empty(8, 4, false, Image.FORMAT_RGBA8)
+	image.fill(Color.LIGHT_BLUE)
+	check("同梱する2コマのシートを用意", image.save_png(path) == OK)
+	var sprite: Dictionary = tool.tracks()[1]
+	sprite.fps = 10
+	sprite.erase("frames")
+	sprite.sprite_asset = {"id": sprite.anim, "sheet": "./" + path.get_file(), "frames": 2, "foot": [2, 3]}
+	sprite._sprite_origin = "user://gimmick-test.json"
+	tool.select(1)
+	tool._set_timeline_view(2)
+	check("同梱素材が2コマなら登録素材の代替枚数を使わない", sheet.current_order() == [0, 1])
+	sheet.choose_frame(1)
+	hazard_button.pressed.emit()
+	var held: Dictionary = tool.tracks()[4]
+	check("選んだ道筋を保ち、最終コマは絵が消えるまでを判定にできる",
+		is_equal_approx(held.t0, 0.8) and is_equal_approx(held.t1, 1.9))
+	DirAccess.remove_absolute(path)
 	tool.stop()

@@ -140,7 +140,14 @@ static func set_mark_time(tr: Dictionary, list: String, i: int, t: float) -> voi
 
 
 # トラック全体の時間をずらす
-static func shift(tr: Dictionary, dt: float) -> void:
+static func shift(tr: Dictionary, dt: float, rate := 30) -> void:
+	if tr.type == "hazard":
+		var start_tick := roundi(float(tr.t0) * rate)
+		var length := maxi(1, roundi(float(tr.t1) * rate) - start_tick)
+		var next := maxi(0, start_tick + roundi(dt * rate))
+		tr.t0 = float(next) / rate
+		tr.t1 = float(next + length) / rate
+		return
 	for k in ["t0", "t1", "at"]:
 		if tr.has(k) and not (tr[k] is Array):
 			tr[k] = maxf(0.0, snappedf(float(tr[k]) + dt, 0.1))
@@ -157,9 +164,11 @@ static func shift(tr: Dictionary, dt: float) -> void:
 
 
 # 棒の終わりを動かす（長さを変える）
-static func set_end(tr: Dictionary, t1: float) -> void:
+static func set_end(tr: Dictionary, t1: float, rate := 30) -> void:
 	match String(tr["type"]):
-		"flood", "particles", "hazard":
+		"hazard":
+			tr.t1 = float(maxi(roundi(float(tr.t0) * rate) + 1, roundi(t1 * rate))) / rate
+		"flood", "particles":
 			tr["t1"] = maxf(float(tr["t0"]) + 0.1, snappedf(t1, 0.1))
 		"terrain":
 			var md := span(tr).y - float(tr["t0"]) - float(tr["duration"])
