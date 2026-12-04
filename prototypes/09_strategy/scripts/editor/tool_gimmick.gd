@@ -728,7 +728,7 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 			_props.add_child(cb)
 		"choice":
 			var ob := OptionButton.new()
-			if tr.type == "person_march":
+			if tr.type in ["person_march", "person_arrival"]:
 				ob.name = "GimmickTrack_" + k
 			var cs := Schema.choices(String(f["choices"]), editor)
 			var carried := k == "anim" and GimmickSprites.has_reference(tr)
@@ -1028,7 +1028,7 @@ func draw_projected_preview(node: Node2D, surface) -> void:
 				continue
 		var col := Schema.color(String(tr["type"]))
 		var a := 0.9 if sel or (_preview and tr["type"] == "hazard") else 0.3
-		if tr["type"] == "person_march" and sel:
+		if tr["type"] in ["person_march", "person_arrival"] and sel:
 			var destination: Rect2i = editor.map.areas.get(tr.get("area", ""), Rect2i())
 			if destination.has_area():
 				editor.draw_ground_rect(node, destination, Color(col, a), Color(col, 0.15), surface)

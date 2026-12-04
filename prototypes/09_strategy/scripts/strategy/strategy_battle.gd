@@ -102,12 +102,15 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 	var owners: Array = stage["_owners"]
 	var res := {"winner": "attack" if sim.winner == att_team else "defend", "survivors": {}, "ticks": sim.tick}
 	var timed_out: bool = sim.winner == BattleTime.TIMEOUT_WINNER
+	var pending: Array = []
 	if timed_out:
 		res["timeout"] = true
 	# 元の出撃枠だけを集計する。召喚や地図の物に、戦略上の持ち主は割り当てない。
 	for slot in mini(owners.size(), sim.stage_squad_ids.size()):
 		var s: int = sim.stage_squad_ids[slot]
 		if s < 0:
+			if sim.pending_reserve(owners[slot]):
+				pending.append(owners[slot])
 			continue
 		var leader: int = sim.squad_leader[s]
 		# 時間切れで引き上げる攻め手は、昇格した兵も帰還兵に含める。
@@ -119,4 +122,6 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 			if u != leader and sim.alive[u] == 1:
 				left += 1
 		res["survivors"][owners[slot]] = {"leader": sim.alive[leader] == 1, "troops": left}
+	if not pending.is_empty():
+		res["undeployed_reserves"] = pending
 	return res

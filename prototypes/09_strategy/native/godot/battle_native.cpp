@@ -30,6 +30,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_unit_type", "def"), &BattleNative::add_unit_type);
 	ClassDB::bind_method(D_METHOD("set_area_burst_repeat", "type", "count", "interval"), &BattleNative::set_area_burst_repeat);
 	ClassDB::bind_method(D_METHOD("begin", "seed"), &BattleNative::begin);
+	ClassDB::bind_method(D_METHOD("deploy_reserve", "team", "leader", "pos", "facing", "troops", "form", "hold"), &BattleNative::deploy_reserve);
 	ClassDB::bind_method(D_METHOD("add_squad", "team", "leader_type", "pos", "facing"), &BattleNative::add_squad);
 	ClassDB::bind_method(D_METHOD("transform_unit", "unit", "type"), &BattleNative::transform_unit);
 	ClassDB::bind_method(D_METHOD("add_fixed_structure", "team", "type", "pos", "auto_target"), &BattleNative::add_fixed_structure);
@@ -431,6 +432,16 @@ void BattleNative::begin(int64_t seed) { battle.begin((uint64_t)seed); }
 
 bool BattleNative::transform_unit(int unit, int type) {
 	return battle.transform_unit(unit, type);
+}
+
+int BattleNative::deploy_reserve(int team, int leader, Vector2 pos, Vector2 facing,
+		const PackedInt32Array &troops, int form, bool hold) {
+	std::vector<int> types;
+	types.reserve(troops.size());
+	for (int i = 0; i < troops.size(); ++i) {
+		types.push_back(troops[i]);
+	}
+	return battle.deploy_reserve(team, leader, vx::Vec2(pos.x, pos.y), vx::Vec2(facing.x, facing.y), types, form, hold);
 }
 
 int BattleNative::add_squad(int team, int leader_type, Vector2 pos, Vector2 facing) {

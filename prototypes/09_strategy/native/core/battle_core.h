@@ -391,6 +391,8 @@ public:
 	int add_unit_type(const UnitType &t);
 	bool set_area_burst_repeat(int type, int count, double interval);
 	void begin(uint64_t seed);
+	int deploy_reserve(int team, int leader, Vec2 pos, Vec2 facing,
+			const std::vector<int> &troops, int form, bool hold);
 	int add_squad(int team, int leader_type, Vec2 pos, Vec2 facing);
 	bool transform_unit(int unit, int type);
 	int add_fixed_structure(int team, int type, Vec2 pos, bool auto_target);
