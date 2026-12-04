@@ -128,26 +128,39 @@ static func thumbnail(model: Dictionary, size: Vector2i) -> Image:
 # 一覧に出す情報。古い形式（名前だけの .meta）も読む。
 static func describe(file: String) -> Dictionary:
 	var stem:=file.trim_suffix(".work.json")
-	var info:={"name":file.get_file(),"source":"","size":[]}
+	# legacy＝元のファイルを記録していなかった古い形式（名前だけ、または記録なし）。
+	var info:={"name":file.get_file(),"source":"","size":[],"legacy":true}
 	if FileAccess.file_exists(stem+".meta"):
 		var text:=FileAccess.get_file_as_string(stem+".meta")
-		var parsed=JSON.parse_string(text)
-		if parsed is Dictionary:
-			info.merge(parsed,true)
-		else:
+		var json:=JSON.new()
+		# 名前だけの古い形式を JSON として読まない（読むとエラーが出る）。
+		if text.strip_edges().begins_with("{") and json.parse(text)==OK and json.data is Dictionary:
+			info.merge(json.data,true)
+			info.legacy=false
+		elif not text.strip_edges().is_empty():
 			info.name=text
 	var saved_at:=FileAccess.get_modified_time(file)
 	var label:=String(info.name) if not String(info.name).is_empty() else "名前のない地図"
 	var source:=String(info.source)
 	var parts:=[label]
-	parts.append("元：%s" % source.get_file() if not source.is_empty() else "まだ保存していない地図")
+	if not source.is_empty():
+		parts.append("元：%s" % source.get_file())
+	elif info.legacy:
+		parts.append("元のファイル：記録なし（古い自動保存）")
+	else:
+		parts.append("まだ保存していない地図")
 	if info.size is Array and info.size.size()==2:
 		parts.append("%d×%d マス" % [int(info.size[0]),int(info.size[1])])
 	parts.append(Time.get_datetime_string_from_unix_time(saved_at+int(Time.get_time_zone_from_system().bias)*60,true))
 	var newer:=not source.is_empty() and FileAccess.file_exists(source) and saved_at>FileAccess.get_modified_time(source)
 	if newer:parts.append("保存した版より新しい")
 	info.text="　".join(parts)
-	info.tooltip=("元のファイル：%s" % source) if not source.is_empty() else "一度も保存していない地図の自動保存です"
+	if not source.is_empty():
+		info.tooltip="元のファイル：%s" % source
+	elif info.legacy:
+		info.tooltip="古い形式の自動保存のため、元のファイルの場所は記録されていません"
+	else:
+		info.tooltip="一度も保存していない地図の自動保存です"
 	info.newer=newer
 	return info
 

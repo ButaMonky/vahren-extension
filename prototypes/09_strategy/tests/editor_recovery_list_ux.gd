@@ -45,7 +45,16 @@ func _run() -> void:
 	_write(old, "{}")
 	_write(old.trim_suffix(".work.json") + ".meta", "古い形式の名前")
 	var legacy: Dictionary = Autosave.describe(old)
-	check("古い形式の名前だけの記録も読める", legacy.text.begins_with("古い形式の名前") and legacy.text.contains("まだ保存していない地図"))
+	check("古い形式の名前だけの記録も読め、元のファイルは「記録なし」", legacy.text.begins_with("古い形式の名前")
+		and legacy.text.contains("記録なし") and not legacy.text.contains("まだ保存していない"))
+	var unsaved := folder.path_join("doc3-1-1.work.json")
+	_write(unsaved, "{}")
+	_write(unsaved.trim_suffix(".work.json") + ".meta", JSON.stringify({"name": "新しい地図", "source": "", "size": [8, 8]}))
+	check("新しい形式で保存先が空なら「まだ保存していない地図」", Autosave.describe(unsaved).text.contains("まだ保存していない地図"))
+	var broken := folder.path_join("doc4-1-1.work.json")
+	_write(broken, "{}")
+	_write(broken.trim_suffix(".work.json") + ".meta", "{\"name\": \"途中で切れ")
+	check("壊れた記録でも読み取りを止めない", not Autosave.describe(broken).text.is_empty())
 	# 窓：捨てる前に確認。
 	var editor = load("res://scenes/editor.tscn").instantiate()
 	root.add_child(editor)
@@ -59,7 +68,7 @@ func _run() -> void:
 	service.open_list(false)
 	await process_frame
 	var list := service.recovery.find_child("RecoveryList", true, false) as ItemList
-	check("一覧に2件の作業が並ぶ", list != null and list.item_count == 2)
+	check("一覧に4件の作業が並ぶ", list != null and list.item_count == 4)
 	var discard: Button = null
 	for button: Button in service.recovery.find_children("*", "Button", true, false):
 		if button.text == "捨てる…":
@@ -67,15 +76,15 @@ func _run() -> void:
 	var confirm := service.recovery.find_child("RecoveryDiscardConfirm", true, false) as ConfirmationDialog
 	discard.pressed.emit()
 	await process_frame
-	check("捨てる前に確認を出す", confirm.visible and list.item_count == 2)
+	check("捨てる前に確認を出す", confirm.visible and list.item_count == 4)
 	confirm.hide()
 	confirm.canceled.emit()
-	check("やめると捨てない", list.item_count == 2)
+	check("やめると捨てない", list.item_count == 4)
 	discard.pressed.emit()
 	await process_frame
 	confirm.hide()
 	confirm.confirmed.emit()
-	check("捨てるを押すと一覧から消える", list.item_count == 1)
+	check("捨てるを押すと一覧から消える", list.item_count == 3)
 	service.recovery.hide()
 	await process_frame
 	editor.queue_free()
