@@ -252,6 +252,47 @@ static func stored_path(path: String, root: String) -> String:
 	return path
 
 
+# 戦闘を起動する前に、ゲーム用地図として読める基本構造か調べる。
+static func exported_battle_map_problem(path: String) -> String:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return "戦場ファイルを読み取れません。" if FileAccess.file_exists(path) else "戦場ファイルが見つかりません。"
+	var json := JSON.new()
+	if json.parse(file.get_as_text()) != OK:
+		return "JSONの構文に誤りがあります（%d行）。" % (json.get_error_line() + 1)
+	var map: Variant = json.data
+	if not map is Dictionary or map.get("format") != "vahren-map" or map.has("editor_layers"):
+		return "マップエディターから書き出したゲーム用の地図を選んでください。"
+	var version: Variant = map.get("version")
+	if version != 1 and version != 2:
+		return "地図の版が対応範囲外です（版1・2のみ）。"
+	if not _valid_battle_map_header(map):
+		return "地図の幅と高さが正しくありません。"
+	var dimensions: Array = map["size"]
+	var width := int(dimensions[0])
+	var height := int(dimensions[1])
+	if width < 1 or height < 1:
+		return "地図の幅と高さが正しくありません。"
+	var terrain: Variant = map.get("terrain")
+	var levels: Variant = map.get("height")
+	var palette: Variant = map.get("terrain_palette")
+	if not terrain is Array or not levels is Array or not palette is Dictionary \
+			or terrain.size() < height or levels.size() < height or not map.get("edge", []) is Array:
+		return "地形と高さの行、または地形の記号表がありません。"
+	var seen := {}
+	for y in height:
+		var row: Variant = terrain[y]
+		if not row is String or row.length() < width or not levels[y] is String:
+			return "地形と高さの行が正しくありません（地図の%d行目）。" % (y + 1)
+		if seen.has(row):
+			continue
+		for symbol: String in row.left(width):
+			if not palette.has(symbol):
+				return "地形の記号「%s」が記号表にありません（地図の%d行目）。" % [symbol, y + 1]
+		seen[row] = true
+	return ""
+
+
 # 修復に使う地図はゲーム用の書き出しに限り、埋め込み演出も検査する。
 func replacement_map_problem(path: String) -> String:
 	if not FileAccess.file_exists(path):

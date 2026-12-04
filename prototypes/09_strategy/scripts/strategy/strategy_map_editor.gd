@@ -540,10 +540,11 @@ func _show_battle_map_preview(heading: String, reference: String) -> void:
 	if file.get_length() > 16 * 1024 * 1024:
 		caption.text += "　下見の上限を超えています"
 		return
-	var data: Variant = JSON.parse_string(file.get_as_text())
-	if not _is_exported_map(data):
+	var json := JSON.new()
+	if json.parse(file.get_as_text()) != OK or not _is_exported_map(json.data):
 		caption.text += "　下見を表示できません"
 		return
+	var data: Dictionary = json.data
 	var image := _battle_map_preview(data)
 	if image == null:
 		caption.text += "　下見を表示できません"
@@ -1360,9 +1361,11 @@ func _go_to_project_issue(issue: Dictionary) -> void:
 				var point := map_canvas.map_to_local(Vector2(base.x, base.y))
 				map_canvas.pan += map_canvas.size * 0.5 - point
 				_refresh()
-				if issue.route == "repair_map":
+				if issue.route == "repair_map" or (issue.route == "base" and issue.has("map_slot")):
 					_status.text = issue.message
 					_battle_map_picker.grab_focus.call_deferred()
+					var scroll := _inspector.get_parent() as ScrollContainer
+					scroll.ensure_control_visible.call_deferred(_battle_map_picker)
 				elif issue.route == "repair_battle_switch" and _battle_switch_picker != null:
 					_status.text = issue.message
 					_battle_switch_picker.grab_focus.call_deferred()
@@ -1465,9 +1468,9 @@ func _apply_battle_map(path: String, base: Dictionary, slot: String) -> void:
 		_refresh()
 		_status.text = "戦闘中の切替先を指定しました　" + path.get_file()
 		return
-	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
-	if not _is_exported_map(data):
-		_status.text = "ゲーム用の地図を選んでください。マップエディターで「ゲーム用に書き出す」を使います。"
+	var problem := Document.Assets.exported_battle_map_problem(path)
+	if not problem.is_empty():
+		_status.text = problem
 		return
 	var maps: Dictionary = base.get("maps", {})
 	maps[slot] = ProjectSettings.localize_path(path)
