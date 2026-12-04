@@ -11,6 +11,7 @@ const ObjectLoops := preload("res://scripts/object_loop_assets.gd")
 
 const TEST_BATTLE_SETUP_KEY := "_test_battle_setup"
 const TEST_BATTLE_MAX_TROOPS := 99
+const TEST_BATTLE_MAX_EXTRA := 6
 const TEST_BATTLE_DIRECTIONS := ["west", "east", "north", "south"]
 
 
@@ -79,6 +80,24 @@ static func test_battle_stage(setup: Variant, units: Dictionary) -> Dictionary:
 			return {"problem": "%sの兵数は0〜%d人の整数で指定してください。" % [side, TEST_BATTLE_MAX_TROOPS]}
 		var troops := [{"type": row.troop, "count": int(count)}] if count > 0 else []
 		squads.append({"team": team, "leader": row.leader, "troops": troops})
+	# 任意の追加部隊（試戦で複数の部隊を試す）。teams の2部隊はそのまま先頭に置く。
+	var extra: Variant = setup.get("extra_squads", [])
+	if not extra is Array or extra.size() > TEST_BATTLE_MAX_EXTRA:
+		return {"problem": "追加の部隊は%d部隊までです。" % TEST_BATTLE_MAX_EXTRA}
+	for row: Variant in extra:
+		var team: Variant = row.get("team") if row is Dictionary else null
+		if typeof(team) not in [TYPE_INT, TYPE_FLOAT] or int(team) not in [0, 1]:
+			return {"problem": "追加の部隊の陣営を選んでください。"}
+		var side := "攻め" if int(team) == 0 else "守り"
+		if not row.get("leader") is String or not units.has(row.leader):
+			return {"problem": "%sの追加の部隊の隊長が見つかりません。" % side}
+		if not row.get("troop") is String or not units.has(row.troop):
+			return {"problem": "%sの追加の部隊の兵種が見つかりません。" % side}
+		var count: Variant = row.get("count")
+		if typeof(count) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(count) or count != floorf(count) or count < 0 or count > TEST_BATTLE_MAX_TROOPS:
+			return {"problem": "%sの追加の部隊の兵数は0〜%d人の整数で指定してください。" % [side, TEST_BATTLE_MAX_TROOPS]}
+		squads.append({"team": int(team), "leader": row.leader,
+			"troops": [{"type": row.troop, "count": int(count)}] if count > 0 else []})
 	return {"problem": "", "sides": {"0": {"role": "attack", "dir": setup.attack_dir},
 		"1": {"role": "defend"}}, "squads": squads}
 
