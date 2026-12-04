@@ -22,11 +22,13 @@ func _initialize() -> void:
 	_check_flight_interval(0.1)
 	_check_flight_interval(0.15)
 	_check_child_shot()
+	_check_child_selection()
+	_check_child_limit()
 	print("射程切れの派生　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
 
-func _fixture(on_expiry: bool, hit: bool, independent := false, flight_interval := 0.0, child := false) -> Object:
+func _fixture(on_expiry: bool, hit: bool, independent := false, flight_interval := 0.0, child := false, selection := "", seed := 83) -> Object:
 	var battle: Object = ClassDB.instantiate("BattleNative")
 	var height_map := PackedInt32Array()
 	var walk := PackedByteArray()
@@ -53,10 +55,13 @@ func _fixture(on_expiry: bool, hit: bool, independent := false, flight_interval 
 		shooter.flight_field_interval = flight_interval
 	if child:
 		shooter.homing_child = {"speed": 30.0, "distance": 5.0, "interval": 0.1, "power": 0.5}
+	if not selection.is_empty():
+		shooter.homing_children = {"mode": selection, "interval": 0.1, "power": 0.5,
+			"projectiles": [{"speed": 30.0, "distance": 0.8}, {"speed": 45.0, "distance": 0.8}]}
 	battle.add_unit_type(shooter)
 	battle.add_unit_type({"hp": 100, "atk": 0, "range": 0.0, "radius": 0.35,
 		"speed": 0.0, "ranged": true})
-	battle.begin(83)
+	battle.begin(seed)
 	battle.add_squad(0, 0, ORIGIN, Vector2.RIGHT)
 	battle.add_squad(1, 1, TARGET + (Vector2(2.0, 0.0) if flight_interval > 0.0 else Vector2.ZERO), Vector2.LEFT)
 	battle.add_squad(1, 1, TARGET + Vector2(2.0 if flight_interval > 0.0 else 0.0, 3.0), Vector2.LEFT)
@@ -213,6 +218,91 @@ func _check_child_shot() -> void:
 	_check(flagged and battle.get_hp()[1] == 90.0 and battle.get_homing_shots().is_empty(),
 		"親弾が消えた後、子弾だけが届き半分の威力で命中する")
 	_check(equal, "保存から再開しても子弾の命中時刻・結果が変わらない")
+
+
+func _check_child_selection() -> void:
+	var probe := _fixture(false, true, false, 0.1, false, "ordered")
+	_check(probe.has_method("get_homing_child_slots"), "発射した子弾を候補番号で確認できる")
+	if not probe.has_method("get_homing_child_slots"):
+		return
+	_check(_child_selection("ordered", 83, true) == PackedInt32Array([0, 1, 0]),
+		"飛行中に候補を順に使い、末尾の次は先頭に戻る")
+	_check(_child_selection("together", 83) == PackedInt32Array([0, 1, 0, 1, 0, 1]),
+		"同時発射は各周期で候補全部を登録順に出す")
+	var sampled := {}
+	for seed in range(80, 88):
+		var result := _child_selection("random", seed, seed == 83)
+		_check(result.size() == 3 and not result.has(-1), "抽選では各周期に候補を1つ出す")
+		for slot in result:
+			sampled[slot] = true
+	_check(sampled.size() == 2, "複数の戦闘の種で、どちらの候補も選ばれる")
+
+
+func _child_selection(mode: String, seed: int, save_during := false) -> PackedInt32Array:
+	var battle := _fixture(false, true, false, 0.1, false, mode, seed)
+	for step in 90:
+		battle.step()
+		if not battle.get_homing_shots().is_empty():
+			break
+	var sequence := PackedInt32Array()
+	var resumed: Object = ClassDB.instantiate("BattleNative")
+	var equal := true
+	for age in range(1, 13):
+		battle.step()
+		if age in [3, 6, 9]:
+			var slots: PackedInt32Array = battle.get_homing_child_slots()
+			for slot in slots:
+				if slot >= 0:
+					sequence.append(slot)
+		if save_during and age == 3:
+			var snapshot: PackedByteArray = battle.capture_checkpoint()
+			var loaded: bool = snapshot.size() >= 8 and snapshot.decode_u32(4) == 7 and resumed.restore_checkpoint(snapshot)
+			_check(loaded, "候補を指定した戦闘を発射途中の版7から再開する")
+			if not loaded:
+				return sequence
+		elif save_during and age > 3:
+			resumed.step()
+			equal = equal and battle.get_homing_child_slots() == resumed.get_homing_child_slots() \
+				and battle.get_homing_shots() == resumed.get_homing_shots() and battle.checksum() == resumed.checksum()
+	if save_during:
+		_check(equal, "保存から再開しても候補と座標が同じ")
+	return sequence
+
+
+func _check_child_limit() -> void:
+	if not ClassDB.class_has_method("BattleNative", "get_homing_child_slots"):
+		return
+	var battle: Object = ClassDB.instantiate("BattleNative")
+	var heights := PackedInt32Array()
+	var walk := PackedByteArray()
+	var costs := PackedInt32Array()
+	heights.resize(400)
+	walk.resize(400)
+	costs.resize(400)
+	walk.fill(1)
+	costs.fill(10)
+	battle.set_map(20, 20, heights, walk, costs, heights)
+	battle.set_rules({"tick_rate": 30})
+	var child := {"speed": 0.1, "distance": 8.0}
+	battle.add_unit_type({"hp": 100, "atk": 1, "range": 24.0, "speed": 0.0, "ranged": true,
+		"cooldown": 0.0, "homing_shot": {"speed": 0.5, "distance": 8.0},
+		"homing_children": {"mode": "together", "interval": 0.1, "power": 0.5, "projectiles": [child, child, child]}})
+	battle.add_unit_type({"hp": 10000, "atk": 0, "range": 0.0, "speed": 0.0})
+	battle.begin(83)
+	for index in 86:
+		battle.add_squad(0, 0, Vector2(1.5 + index % 10, 1.5 + floorf(index / 10.0)), Vector2.RIGHT)
+	battle.add_squad(1, 1, Vector2(14.5, 6.5), Vector2.LEFT)
+	battle.finish_setup()
+	battle.set_auto_team(0, false)
+	battle.set_auto_team(1, false)
+	for step in 12:
+		battle.step()
+	var counts := PackedInt32Array([0, 0, 0])
+	for slot: int in battle.get_homing_child_slots():
+		if slot >= 0:
+			counts[slot] += 1
+	_check(counts == PackedInt32Array([85, 85, 85]),
+		"空きが候補数に足りない最後の周期は、同時発射の全候補を見送る")
 
 
 func _check(ok: bool, label: String) -> void:

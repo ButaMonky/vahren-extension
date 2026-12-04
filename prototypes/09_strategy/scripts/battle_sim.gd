@@ -28,6 +28,7 @@ const HIT_IMPACT_FIELD := 16
 const HIT_RANGE_END_FIELD := 32
 const HIT_FLIGHT_FIELD := 64
 const HIT_HOMING_CHILD := 128
+const HOMING_CHILD_SLOT_SHIFT := 8
 const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
 const CheckpointTrigger := preload("res://scripts/gimmick_trigger.gd")
 const CheckpointTerrainWorld := preload("res://scripts/terrain_world.gd")
@@ -356,6 +357,14 @@ func _setup_effects(catalog: Dictionary) -> void:
 				var child_status_index := effect_ids.find(child_status)
 				if child_status_index >= 0:
 					native.set_unit_type_homing_child_effect(ti, child_status_index)
+		if native.has_method(&"set_unit_type_homing_child_slot_effect"):
+			var options: Array = t.get("homing_child_option_effects", [])
+			for slot in options.size():
+				var effect: String = options[slot]
+				if not effect.is_empty() and (effect in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(effect)):
+					var effect_index := effect_ids.find(effect)
+					if effect_index >= 0:
+						native.set_unit_type_homing_child_slot_effect(ti, slot, effect_index)
 		if t.get("resist") is Dictionary:
 			var arr := PackedFloat32Array()
 			arr.resize(resist_ids.size())
@@ -988,6 +997,12 @@ func _setup_skill_hit_lua() -> void:
 		if child is String and not child.is_empty():
 			_skill_hit_sources.append([type_number, child, "homing_child"])
 			_register_skill_hit_program(type_number, 4, child, compiled)
+		var option_lua: Array = definition.get("homing_child_option_lua", [])
+		for slot in option_lua.size():
+			var body: String = option_lua[slot]
+			if not body.is_empty():
+				_skill_hit_sources.append([type_number, body, "homing_child_slot", slot])
+				_register_skill_hit_program(type_number, 5 + slot, body, compiled)
 
 
 # 作者の技を読めるDLLでだけ、既存の命中イベントにLuaをつなぐ。
@@ -1037,7 +1052,7 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 		var source_type := utype[source]
 		var channel := int((flags & HIT_IMPACT_FIELD) != 0)
 		if (flags & HIT_HOMING_CHILD) != 0:
-			channel = 4
+			channel = 5 + homing_child_slot(flags)
 		elif (flags & HIT_FLIGHT_FIELD) != 0:
 			channel = 3
 		elif (flags & HIT_RANGE_END_FIELD) != 0:
@@ -1132,13 +1147,24 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 	return result
 
 
+static func homing_child_slot(flags: int) -> int:
+	return ((flags >> HOMING_CHILD_SLOT_SHIFT) & 15) - 1
+
+
 func _valid_deployed_child(value: Dictionary, catalog: Dictionary) -> bool:
-	var skill: Variant = value.get("projectile")
 	var interval: Variant = value.get("interval")
 	var power: Variant = value.get("power")
-	return skill is Dictionary and CombatSkill.usable_as_child(skill, catalog) \
-		and (interval is int or interval is float) and float(interval) >= 0.1 and float(interval) <= 10.0 \
-		and (power is int or power is float) and float(power) >= 0.05 and float(power) <= 2.0
+	if not ((interval is int or interval is float) and float(interval) >= 0.1 and float(interval) <= 10.0 \
+			and (power is int or power is float) and float(power) >= 0.05 and float(power) <= 2.0):
+		return false
+	var options: Variant = value.get("projectiles", [value.get("projectile")])
+	if not options is Array or options.is_empty() or options.size() > CombatSkill.CHILD_OPTION_LIMIT \
+			or (value.has("projectiles") and value.get("mode") not in CombatSkill.CHILD_MODES):
+		return false
+	for skill: Variant in options:
+		if not skill is Dictionary or not CombatSkill.usable_as_child(skill, catalog):
+			return false
+	return true
 
 
 func _valid_deployed_followup(value: Dictionary, catalog: Dictionary) -> bool:

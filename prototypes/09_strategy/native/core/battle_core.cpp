@@ -1153,35 +1153,60 @@ void Battle::advance_homing_shots() {
 		if (shot.launched != tick) {
 			const bool child = shot.child_type >= 0;
 			const UnitType &type = types[child ? shot.child_type : source.type];
-			const HomingDef &def = child ? type.homing_child : type.homing;
+			const HomingChildOption *option = child && shot.child_slot >= 0 ? &type.homing_child_options[shot.child_slot] : nullptr;
+			const HomingDef &def = option ? option->homing : (child ? type.homing_child : type.homing);
 			const Flight result = fly_toward(shot.pos, shot.left, target, def.speed * dt);
 			const Vec2 landing = target.pos;
 			if (child) {
 				if (result == Flight::hit) {
-					attack(source, target, true, type.homing_child_power, HIT_HOMING_CHILD, type.homing_child_effect);
+					const int flags = HIT_HOMING_CHILD | ((shot.child_slot + 1) << HOMING_CHILD_SLOT_SHIFT);
+					attack(source, target, true, type.homing_child_power, flags,
+							option ? option->effect : type.homing_child_effect);
 					if (def.impact_radius > 0) {
 						area_victims(source, landing, def.impact_radius, target.id, victims);
 						const float factor = type.homing_child_power * def.impact_factor;
 						const float power = std::max(1.0f, types[source.type].atk * source.m_atk * factor);
 						impacts.push_back({landing, def.impact_radius, power, -1, true});
 						for (int id : victims) {
-							attack(source, units[id], true, factor, HIT_SECONDARY | HIT_HOMING_CHILD);
+							attack(source, units[id], true, factor, HIT_SECONDARY | flags);
 						}
 					}
 				}
 				if (result == Flight::moving) shots[kept++] = shot;
 				continue;  // 子弾は親の派生を繰り返さない。
 			}
-			if (result == Flight::moving && type.homing_child.speed > 0
-					&& flight_interval_elapsed(tick - shot.launched, type.homing_child_interval * rules.tick_rate)) {
+			const int options = (int)type.homing_child_options.size();
+			const double child_period = type.homing_child_interval * rules.tick_rate;
+			const int age = tick - shot.launched;
+			if (result == Flight::moving && (options > 0 || type.homing_child.speed > 0)
+					&& flight_interval_elapsed(age, child_period)) {
 				if (child_count < 0) {
 					child_count = (int)std::count_if(shots.begin(), shots.end(), [](const HomingShot &entry) {
 						return entry.child_type >= 0;
 					});
 				}
 				if (child_count < HOMING_CHILD_LIMIT) {
-					children.push_back({shot.source, shot.target, tick, shot.pos, type.homing_child.distance, source.type});
-					++child_count;
+					int first = -1;
+					int last = -1;
+					if (options > 0) {
+						if (type.homing_child_mode == CHILD_TOGETHER) {
+							first = 0;
+							last = options - 1;
+						} else {
+							const int occurrence = (int)std::floor((age + 1e-7) / child_period) - 1;
+							first = type.homing_child_mode == CHILD_RANDOM
+									? (int)((uint64_t(rng.next_u32()) * options) >> 32) : occurrence % options;
+							last = first;
+						}
+					}
+					// 同時発射を一部だけ出さない。全候補を置ける枠がある場合だけ実行する。
+					if (last - first + 1 <= HOMING_CHILD_LIMIT - child_count) {
+						for (int slot = first; slot <= last; ++slot) {
+							const HomingDef &next = slot < 0 ? type.homing_child : type.homing_child_options[slot].homing;
+							children.push_back({shot.source, shot.target, tick, shot.pos, next.distance, source.type, slot});
+							++child_count;
+						}
+					}
 				}
 			}
 			if (result == Flight::hit) {
@@ -1860,6 +1885,14 @@ bool Battle::set_unit_type_on_hit_effect(int type, int def) {
 	return true;
 }
 
+bool Battle::set_unit_type_homing_child_slot_effect(int type, int slot, int def) {
+	if (type < 0 || type >= (int)types.size() || def < 0 || def >= (int)effect_defs.size()) return false;
+	auto &options = types[type].homing_child_options;
+	if (slot < 0 || slot >= (int)options.size()) return false;
+	options[slot].effect = def;
+	return true;
+}
+
 bool Battle::set_unit_type_homing_child_effect(int type, int def) {
 	if (type < 0 || type >= (int)types.size() || def < 0 || def >= (int)effect_defs.size()
 			|| types[type].homing_child.speed <= 0) return false;
@@ -2454,6 +2487,7 @@ std::string Battle::checksum() const {
 		mix((int64_t)std::llround(shot.pos.y * 100000.0));
 		mix((int64_t)std::llround(shot.left * 100000.0));
 		if (shot.child_type >= 0) mix(shot.child_type);
+		if (shot.child_slot >= 0) mix(shot.child_slot);
 	}
 	for (const PiercingShot &shot : piercings) {
 		mix(shot.source);

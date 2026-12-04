@@ -267,12 +267,28 @@ static func _valid_impact_followup(skill: Dictionary, key: String) -> bool:
 		and (key == "impact_followup" or not config.has("trigger"))
 
 
+const CHILD_OPTION_LIMIT := 8
+const CHILD_MODES := ["ordered", "random", "together"]
+
+
+static func child_option_ids(config: Dictionary) -> Array[String]:
+	var ids: Array[String] = []
+	var raw: Variant = config.get("skills", [config.get("skill", "")])
+	if not raw is Array or raw.is_empty() or raw.size() > CHILD_OPTION_LIMIT:
+		return ids
+	for id: Variant in raw:
+		if not id is String or id.is_empty() or id != id.strip_edges() or id in ids:
+			return []
+		ids.append(id)
+	return ids
+
+
 static func _valid_flight_child(skill: Dictionary) -> bool:
 	var config: Variant = skill.get("flight_child_followup")
 	return skill.get("kind") == "homing_shot" and config is Dictionary \
-		and config.get("skill") is String and not config.skill.strip_edges().is_empty() \
-		and config.skill.strip_edges() == config.skill and _within(config.get("interval"), 0.1, 10.0) \
-		and _within(config.get("power"), 0.05, 2.0)
+		and not child_option_ids(config).is_empty() and config.get("mode", "ordered") in CHILD_MODES \
+		and (not config.has("mode") or config.has("skills")) \
+		and _within(config.get("interval"), 0.1, 10.0) and _within(config.get("power"), 0.05, 2.0)
 
 
 static func usable_as_child(skill: Dictionary, effects: Dictionary) -> bool:
@@ -299,12 +315,12 @@ static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effec
 	if skill.has("flight_child_followup"):
 		if not _valid_flight_child(skill):
 			return "飛行中に出す追尾弾、0.1秒から10秒の間隔、5%から200%の威力を指定してください。"
-		var id: String = skill.flight_child_followup.skill
-		var child: Variant = skills.get(id)
-		if not child is Dictionary or not usable_as_child(child, effects):
-			return "飛行中に出す追尾弾「%s」が見つからないか無効です。" % id
-		if is_same(skill, child):
-			return "子弾には別の追尾弾を指定してください。"
+		for id in child_option_ids(skill.flight_child_followup):
+			var child: Variant = skills.get(id)
+			if not child is Dictionary or not usable_as_child(child, effects):
+				return "飛行中に出す追尾弾「%s」が見つからないか無効です。" % id
+			if is_same(skill, child):
+				return "子弾には別の追尾弾を指定してください。"
 	return ""
 
 
@@ -326,8 +342,15 @@ static func resolve_impact_followup(skill: Dictionary, skills: Dictionary, effec
 		resolved.flight = {"interval": float(link.interval), "field": skills[link.skill].duplicate(true)}
 	if skill.has("flight_child_followup"):
 		var link: Dictionary = skill.flight_child_followup
-		resolved.child = {"interval": float(link.interval), "power": float(link.power),
-			"projectile": skills[link.skill].duplicate(true)}
+		resolved.child = {"interval": float(link.interval), "power": float(link.power)}
+		if link.has("skills"):
+			resolved.child.mode = link.get("mode", "ordered")
+			var options: Array[Dictionary] = []
+			for id in child_option_ids(link):
+				options.append(skills[id].duplicate(true))
+			resolved.child.projectiles = options
+		else:
+			resolved.child.projectile = skills[link.skill].duplicate(true)
 	return resolved
 
 
@@ -348,14 +371,34 @@ static func apply_homing_followups(definition: Dictionary, followup: Dictionary)
 		definition.flight_field_interval = followup.flight.interval
 	if followup.has("child") and ClassDB.class_has_method("BattleNative", "get_homing_shot_children"):
 		var entry: Dictionary = followup.child
-		var skill: Dictionary = entry.projectile
-		var settings := {"speed": skill.speed, "distance": skill.distance, "interval": entry.interval, "power": entry.power}
-		if skill.has("impact_splash"):
-			settings.splash_radius = skill.impact_splash.radius
-			settings.splash_factor = float(skill.impact_splash.power) / 100.0
-		definition.homing_child = settings
-		definition.homing_child_effect = "" if skill.has("on_hit_lua") else skill.get("on_hit_effect", "")
-		definition.homing_child_lua = skill.get("on_hit_lua", "")
+		if entry.has("projectiles"):
+			if ClassDB.class_has_method("BattleNative", "get_homing_child_slots"):
+				var options: Array[Dictionary] = []
+				var effects: Array[String] = []
+				var lua: Array[String] = []
+				for skill: Dictionary in entry.projectiles:
+					options.append(_child_motion(skill))
+					effects.append("" if skill.has("on_hit_lua") else String(skill.get("on_hit_effect", "")))
+					lua.append(String(skill.get("on_hit_lua", "")))
+				definition.homing_children = {"projectiles": options, "mode": entry.mode,
+					"interval": entry.interval, "power": entry.power}
+				definition.homing_child_option_effects = effects
+				definition.homing_child_option_lua = lua
+		elif entry.has("projectile"):
+			var skill: Dictionary = entry.projectile
+			var settings := _child_motion(skill)
+			settings.merge({"interval": entry.interval, "power": entry.power}, true)
+			definition.homing_child = settings
+			definition.homing_child_effect = "" if skill.has("on_hit_lua") else skill.get("on_hit_effect", "")
+			definition.homing_child_lua = skill.get("on_hit_lua", "")
+
+
+static func _child_motion(skill: Dictionary) -> Dictionary:
+	var settings := {"speed": skill.speed, "distance": skill.distance}
+	if skill.has("impact_splash"):
+		settings.splash_radius = skill.impact_splash.radius
+		settings.splash_factor = float(skill.impact_splash.power) / 100.0
+	return settings
 
 
 static func _apply_followup_field(definition: Dictionary, field: Dictionary, prefix: String, particles: String) -> void:

@@ -810,7 +810,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	if sim.types.any(func(type: Dictionary) -> bool: return type.has("homing_shot")) and sim.native.has_method("get_homing_shots"):
 		_homing_layer = HomingLayer.new()
 		_homing_layer.show_children = sim.native.has_method("get_homing_shot_children") and sim.types.any(
-			func(type: Dictionary) -> bool: return type.has("homing_child"))
+			func(type: Dictionary) -> bool: return type.has("homing_child") or type.has("homing_children"))
 		_homing_layer.view = self
 		_homing_layer.z_index = 3
 		add_child(_homing_layer)
