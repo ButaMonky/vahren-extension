@@ -10,6 +10,8 @@ const BLUR := preload("res://shaders/cutscene_filter_blur.gdshader")
 const COLOR := preload("res://shaders/cutscene_filter_color.gdshader")
 const SILHOUETTE := preload("res://shaders/cutscene_filter_silhouette.gdshader")
 const COMPOSITE := preload("res://shaders/cutscene_filter_composite.gdshader")
+const GENERATE := preload("res://shaders/cutscene_filter_generate.gdshader")
+const WARP := preload("res://shaders/cutscene_filter_warp.gdshader")
 
 const MAX_FILTERS := 16
 const MAX_PADDING := 512
@@ -22,15 +24,46 @@ const TYPES := {
 	"glow": {"strength": 40.0, "range": 30.0, "threshold": 40.0, "color": ""},
 	"border": {"size": 3.0, "blur": 10.0, "color": "#000000ff"},
 	"shadow": {"x": 20.0, "y": 20.0, "density": 60.0, "diffusion": 10.0, "color": "#000000ff", "shadow_only": false},
+	# ここから第2段（#898）：手順で作るテクスチャ。
+	"fill": {"color": "#ffffffff", "keep_alpha": false},
+	"linear_wipe": {"completion": 0.0, "angle": 0.0, "feather": 0.0},
+	"noise": {"size": 64.0, "contrast": 100.0, "brightness": 0.0, "seed": 0.0, "evolution": 0.0, "speed": 0.0, "complexity": 4.0, "multiply": false},
+	"turbulent_displace": {"amount": 20.0, "size": 32.0, "seed": 0.0, "evolution": 0.0, "speed": 0.0, "complexity": 2.0},
+	"wave_warp": {"wave": "sine", "height": 10.0, "width": 40.0, "angle": 90.0, "phase": 0.0, "speed": 0.0, "seed": 0.0},
+	"polar": {"mode": "rect_to_polar", "interpolation": 100.0},
+	"directional_blur": {"angle": 0.0, "length": 20.0},
+	"radial_blur": {"amount": 50.0, "center_x": 50.0, "center_y": 50.0, "fading": true},
+	"levels": {"input_black": 0.0, "input_white": 255.0, "gamma": 1.0, "output_black": 0.0, "output_white": 255.0, "alpha": false},
+	"luma_key": {"level": 50.0, "softness": 10.0, "invert": false},
+	"colorize": {"dark": "#000000ff", "mid": "#808080ff", "bright": "#ffffffff", "use_alpha": false},
+	"matte": {"mode": "luma", "invert": false, "filters": []},
+}
+
+# 文字で選ぶ項目の選択肢。
+const CHOICES := {
+	"wave_warp.wave": ["sine", "semicircle", "noise"],
+	"polar.mode": ["rect_to_polar", "polar_to_rect"],
+	"matte.mode": ["luma", "alpha"],
 }
 
 # 数値の範囲（検査用）。
+# 種類によって意味が違う項目の範囲（「種類.項目」）。無ければ RANGES を使う。
+const TYPE_RANGES := {
+	"noise.brightness": [-200.0, 200.0],
+}
+
 const RANGES := {
 	"range": [0.0, 500.0], "aspect": [-100.0, 100.0],
-	"brightness": [0.0, 200.0], "contrast": [0.0, 200.0], "hue": [-360.0, 360.0], "luminance": [0.0, 200.0], "saturation": [0.0, 200.0],
+	"brightness": [0.0, 200.0], "contrast": [0.0, 1000.0], "hue": [-360.0, 360.0], "luminance": [0.0, 200.0], "saturation": [0.0, 200.0],
 	"strength": [0.0, 200.0], "threshold": [0.0, 100.0],
-	"size": [0.0, 500.0], "blur": [0.0, 100.0],
+	"size": [0.0, 2000.0], "blur": [0.0, 100.0],
 	"x": [-2000.0, 2000.0], "y": [-2000.0, 2000.0], "density": [0.0, 100.0], "diffusion": [0.0, 500.0],
+	"completion": [0.0, 100.0], "angle": [-3600.0, 3600.0], "feather": [0.0, 1000.0],
+	"seed": [0.0, 100000.0], "evolution": [-100000.0, 100000.0], "speed": [-1000.0, 1000.0], "complexity": [1.0, 8.0],
+	"amount": [0.0, 1000.0], "height": [-1000.0, 1000.0], "width": [1.0, 4000.0], "phase": [-1000.0, 1000.0],
+	"interpolation": [0.0, 100.0], "length": [0.0, 1000.0], "center_x": [-100.0, 200.0], "center_y": [-100.0, 200.0],
+	"input_black": [0.0, 255.0], "input_white": [0.0, 255.0], "gamma": [0.1, 10.0], "output_black": [0.0, 255.0], "output_white": [0.0, 255.0],
+	"level": [0.0, 100.0], "softness": [0.0, 100.0],
 }
 
 var output: Texture2D
@@ -44,12 +77,13 @@ var _outermost: SubViewport
 
 
 # 絵と filters を渡して、子画面のつながりを作り直す。output が仕上がりの絵。
-func setup(source: Texture2D, filters: Array) -> void:
+# 絵が無い（null）ときは canvas の大きさの透明な画面から始める（生成のフィルタで素材を作る時）。
+func setup(source: Texture2D, filters: Array, canvas := Vector2i(256, 256)) -> void:
 	_clear()
 	_source = source
-	_filters = filters.filter(func(f: Variant) -> bool: return f is Dictionary and f.get("enabled", true) and TYPES.has(f.get("type")))
-	padding = padding_for(_filters)
-	var source_size := Vector2i(source.get_size()) if source != null else Vector2i(1, 1)
+	_filters = _enabled(filters)
+	padding = padding_for(_filters) if source != null else 0
+	var source_size := Vector2i(source.get_size()) if source != null else canvas
 	output_size = source_size + Vector2i(padding, padding) * 2
 	# 1段目：元の絵を余白つきで置く。
 	var first := _new_pass(null, null)
@@ -60,10 +94,14 @@ func setup(source: Texture2D, filters: Array) -> void:
 	holder.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	first.viewport.add_child(holder)
 	var current: SubViewport = first.viewport
-	for index in _filters.size():
-		current = _build_filter(index, current)
+	for filter: Dictionary in _filters:
+		current = _build_filter(filter, current)
 	output = current.get_texture()
 	update(0.0)
+
+
+static func _enabled(filters: Array) -> Array:
+	return filters.filter(func(f: Variant) -> bool: return f is Dictionary and f.get("enabled", true) and TYPES.has(f.get("type")))
 
 
 # 帯の中の時刻 time の値で、各段のシェーダーの値を入れる。
@@ -71,7 +109,9 @@ func update(time: float) -> void:
 	for pass_info: Dictionary in _passes:
 		var callback: Callable = pass_info.get("apply", Callable())
 		if callback.is_valid():
-			callback.call(values_at(_filters[pass_info.filter], time))
+			var values := values_at(pass_info.filter, time)
+			values["_time"] = time
+			callback.call(values)
 
 
 func _clear() -> void:
@@ -111,7 +151,7 @@ func _new_pass(inner: SubViewport, shader: Shader) -> Dictionary:
 
 
 # 前の段 input の絵を読む段を作る（読む絵は input、つまり1つ内側の子画面）。
-func _step(input: SubViewport, shader: Shader, filter: int, apply: Callable) -> SubViewport:
+func _step(input: SubViewport, shader: Shader, filter: Dictionary, apply: Callable) -> SubViewport:
 	var info := _new_pass(input, shader)
 	info.rect.texture = input.get_texture()
 	info.filter = filter
@@ -120,8 +160,8 @@ func _step(input: SubViewport, shader: Shader, filter: int, apply: Callable) -> 
 	return info.viewport
 
 
-func _build_filter(index: int, input: SubViewport) -> SubViewport:
-	match String(_filters[index].type):
+func _build_filter(index: Dictionary, input: SubViewport) -> SubViewport:
+	match String(index.type):
 		"blur":
 			var horizontal := _step(input, BLUR, index, func(m: ShaderMaterial, v: Dictionary) -> void:
 				m.set_shader_parameter("direction", Vector2(1, 0))
@@ -171,10 +211,97 @@ func _build_filter(index: int, input: SubViewport) -> SubViewport:
 			return _composite(soft, input, index, func(m: ShaderMaterial, v: Dictionary) -> void:
 				m.set_shader_parameter("mode", 1 if bool(v.shadow_only) else 0)
 				m.set_shader_parameter("amount", 1.0))
+		"fill":
+			return _step(input, GENERATE, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				m.set_shader_parameter("mode", 0)
+				m.set_shader_parameter("fill", v.color)
+				m.set_shader_parameter("keep_alpha", bool(v.keep_alpha)))
+		"linear_wipe":
+			return _step(input, GENERATE, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				m.set_shader_parameter("mode", 1)
+				m.set_shader_parameter("completion", float(v.completion) / 100.0)
+				m.set_shader_parameter("angle", float(v.angle))
+				m.set_shader_parameter("feather", float(v.feather)))
+		"noise":
+			return _step(input, GENERATE, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				m.set_shader_parameter("mode", 2)
+				m.set_shader_parameter("noise_size", float(v.size))
+				m.set_shader_parameter("contrast", float(v.contrast))
+				m.set_shader_parameter("brightness", float(v.brightness))
+				m.set_shader_parameter("seed", float(v.seed))
+				m.set_shader_parameter("evolution", float(v.evolution) + float(v.speed) * float(v._time))
+				m.set_shader_parameter("complexity", int(v.complexity))
+				m.set_shader_parameter("multiply", bool(v.multiply)))
+		"turbulent_displace":
+			return _step(input, WARP, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				m.set_shader_parameter("mode", 0)
+				m.set_shader_parameter("amount", float(v.amount))
+				m.set_shader_parameter("noise_size", float(v.size))
+				m.set_shader_parameter("seed", float(v.seed))
+				m.set_shader_parameter("evolution", float(v.evolution) + float(v.speed) * float(v._time))
+				m.set_shader_parameter("complexity", int(v.complexity)))
+		"wave_warp":
+			return _step(input, WARP, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				m.set_shader_parameter("mode", 1)
+				m.set_shader_parameter("wave", maxi(CHOICES["wave_warp.wave"].find(v.wave), 0))
+				m.set_shader_parameter("height", float(v.height))
+				m.set_shader_parameter("width", float(v.width))
+				m.set_shader_parameter("angle", float(v.angle))
+				m.set_shader_parameter("phase", float(v.phase) + float(v.speed) * float(v._time))
+				m.set_shader_parameter("seed", float(v.seed)))
+		"polar":
+			return _step(input, WARP, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				m.set_shader_parameter("mode", 2)
+				m.set_shader_parameter("polar_mode", 1 if v.mode == "polar_to_rect" else 0)
+				m.set_shader_parameter("interpolation", float(v.interpolation) / 100.0))
+		"directional_blur":
+			return _step(input, BLUR, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				var a := deg_to_rad(float(v.angle))
+				m.set_shader_parameter("mode", 0)
+				m.set_shader_parameter("direction", Vector2(sin(a), -cos(a)))
+				m.set_shader_parameter("radius", float(v.length) * 0.5))
+		"radial_blur":
+			return _step(input, BLUR, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				var inner_size := Vector2(output_size - Vector2i(padding, padding) * 2)
+				var center := (Vector2(padding, padding) + inner_size * Vector2(float(v.center_x), float(v.center_y)) / 100.0) / Vector2(output_size)
+				m.set_shader_parameter("mode", 1)
+				m.set_shader_parameter("center_uv", center)
+				m.set_shader_parameter("amount", clampf(float(v.amount) / 100.0, 0.0, 1.0))
+				m.set_shader_parameter("fading", bool(v.fading)))
+		"levels":
+			return _step(input, COLOR, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				m.set_shader_parameter("mode", 2)
+				for key: String in ["input_black", "input_white", "output_black", "output_white"]:
+					m.set_shader_parameter(key, float(v[key]) / 255.0)
+				m.set_shader_parameter("gamma", float(v.gamma))
+				m.set_shader_parameter("levels_alpha", bool(v.alpha)))
+		"luma_key":
+			return _step(input, COLOR, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				m.set_shader_parameter("mode", 3)
+				m.set_shader_parameter("key_level", float(v.level) / 100.0)
+				m.set_shader_parameter("key_softness", float(v.softness) / 100.0)
+				m.set_shader_parameter("key_invert", bool(v.invert)))
+		"colorize":
+			return _step(input, COLOR, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				m.set_shader_parameter("mode", 4)
+				m.set_shader_parameter("color_dark", v.dark)
+				m.set_shader_parameter("color_mid", v.mid)
+				m.set_shader_parameter("color_bright", v.bright)
+				m.set_shader_parameter("map_alpha", bool(v.use_alpha)))
+		"matte":
+			# 別の手順（filters）で、透明な画面からマットの絵を作り、その明るさか透明度で元の絵を切り抜く。
+			var blank := _new_pass(input, null)
+			var cut: SubViewport = blank.viewport
+			for child: Dictionary in _enabled(index.get("properties", {}).get("filters", [])):
+				cut = _build_filter(child, cut)
+			return _composite(cut, input, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				var luma: bool = v.mode != "alpha"
+				m.set_shader_parameter("mode", (3 if luma else 5) + int(bool(v.invert)))
+				m.set_shader_parameter("amount", 1.0))
 	return input
 
 
-func _blur_pair(input: SubViewport, index: int, radius: Callable) -> SubViewport:
+func _blur_pair(input: SubViewport, index: Dictionary, radius: Callable) -> SubViewport:
 	var horizontal := _step(input, BLUR, index, func(m: ShaderMaterial, v: Dictionary) -> void:
 		m.set_shader_parameter("direction", Vector2(1, 0))
 		m.set_shader_parameter("radius", float(radius.call(v))))
@@ -184,7 +311,7 @@ func _blur_pair(input: SubViewport, index: int, radius: Callable) -> SubViewport
 
 
 # 作った絵（top）と、フィルタをかける前の絵（base）を重ねる段。
-func _composite(top: SubViewport, base: SubViewport, index: int, apply: Callable) -> SubViewport:
+func _composite(top: SubViewport, base: SubViewport, index: Dictionary, apply: Callable) -> SubViewport:
 	var result := _step(top, COMPOSITE, index, apply)
 	_passes.back().material.set_shader_parameter("base", base.get_texture())
 	return result
@@ -206,8 +333,10 @@ static func values_at(filter: Dictionary, time: float) -> Dictionary:
 		if values.has(key) and keys[key] is Array and not keys[key].is_empty():
 			values[key] = Motion.sample(keys[key], time)
 	for key: String in values:
-		if key == "color" and values[key] is String:
-			values[key] = Color(values[key]) if not String(values[key]).is_empty() else ""
+		if values[key] is String and String(values[key]).begins_with("#"):
+			values[key] = Color(values[key])
+		elif key == "color" and values[key] is String:
+			values[key] = ""
 	return values
 
 
@@ -233,6 +362,12 @@ static func padding_for(filters: Array) -> int:
 				total += most.call("size") * (1.0 + most.call("blur") / 100.0) + 1.0
 			"shadow":
 				total += maxf(most.call("x"), most.call("y")) + most.call("diffusion") * 1.5
+			"turbulent_displace":
+				total += most.call("amount")
+			"wave_warp":
+				total += most.call("height")
+			"directional_blur":
+				total += most.call("length") * 0.75
 	return mini(int(ceil(total)) + 2, MAX_PADDING)
 
 
@@ -250,8 +385,17 @@ static func validate(filters: Variant) -> String:
 			if not known.has(key):
 				return "%s に %s という項目はありません。" % [filter.type, key]
 			var value: Variant = filter.properties[key]
-			if RANGES.has(key) and (not (value is float or value is int) or float(value) < RANGES[key][0] or float(value) > RANGES[key][1]):
-				return "%s の %s が範囲（%s〜%s）の外です。" % [filter.type, key, RANGES[key][0], RANGES[key][1]]
+			if key == "filters":
+				var inner := validate(value)
+				if not inner.is_empty():
+					return "マットの中：" + inner
+				continue
+			var choice_key := "%s.%s" % [filter.type, key]
+			if CHOICES.has(choice_key) and not CHOICES[choice_key].has(value):
+				return "%s の %s に %s は選べません。" % [filter.type, key, str(value)]
+			var limits: Array = TYPE_RANGES.get(choice_key, RANGES.get(key, []))
+			if not limits.is_empty() and (not (value is float or value is int) or float(value) < limits[0] or float(value) > limits[1]):
+				return "%s の %s が範囲（%s〜%s）の外です。" % [filter.type, key, limits[0], limits[1]]
 		for key: String in filter.get("keys", {}):
 			if not known.has(key) or not RANGES.has(key):
 				return "%s の %s にはキーを打てません。" % [filter.type, key]
