@@ -28,6 +28,7 @@ const ParticlePreview := preload("cutscene_particle_preview.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
 const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"不透明度", "scale":"大きさ",
 	"rotation":"角度", "size":"粒の直径（px）", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "mouth":"口の形", "volume":"音量", "strength":"白黒の強さ（%）", "silhouette":"影絵の強さ（%）",
+	"figure_outline_size":"輪郭の太さ（px）", "figure_outline_color":"輪郭の色",
 	"pan":"左右の位置", "speaker":"話者名", "outline_color":"縁取りの色", "mask_x":"マスクの横位置", "mask_y":"マスクの縦位置", "mask_width":"マスクの幅",
 	"mask_height":"マスクの高さ", "mask_feather":"マスクのぼかし"}
 const TRACK_MIN_LENGTH := 0.01
@@ -5508,6 +5509,10 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 			_color_input(title, value, callback)
 		else:
 			_text(title, value, callback)
+	elif channel == "figure_outline_size":
+		var field := _number(title, value, 0, Cuts.FIGURE_OUTLINE_MAX, callback)
+		field.name = "FigureOutlineSize" + ("KeyValue" if title == "キーの値" else "BaseValue")
+		field.suffix = "px"
 	elif channel in ["strength", "silhouette"]:
 		var field := _number(title, value, 0, 100, callback)
 		var prefix := "Grayscale" if channel == "strength" else "PortraitSilhouette"
