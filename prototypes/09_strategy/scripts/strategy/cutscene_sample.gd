@@ -118,6 +118,7 @@ const CAPTION_FIELDS := {
 const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", FRAME_CLIP: "portraits", "caption": "captions",
 	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions",
 	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles"}
+const BACKGROUND_PAN_FOLLOW_MAX := 2.0
 const CAMERA_ZOOM_MIN := 0.1
 const CAMERA_ZOOM_MAX := 12.0
 const AUDIO_PAN_LIMIT := 100.0
@@ -251,6 +252,10 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "トラック「%s」の音の区分を確認してください。" % track.id
 		if not track.get("source", "") is String:
 			return "トラック「%s」の素材名を確認してください。" % track.id
+		if track.has("pan_follow"):
+			var follow: Variant = track.pan_follow
+			if kind != "background" or not _num(follow) or follow < 0.0 or follow > BACKGROUND_PAN_FOLLOW_MAX:
+				return "帯「%s」のカメラ追従は背景に 0〜200%% で指定してください。" % track.id
 		if track.has("frame_clip"):
 			var clip: Variant = track.frame_clip
 			var tag: Variant = track.get("frame_tag", "")
