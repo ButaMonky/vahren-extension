@@ -1783,6 +1783,7 @@ void Battle::add_stacks(Unit &u, int def, int stacks, bool ground) {
 	a.def = def;
 	a.stacks = d.stack == 2 ? 1 : std::min(d.max_stacks, stacks);
 	a.expire_tick = expire;
+	a.modifier_applied = false;
 	u.active.insert(u.active.begin() + (long)k, a);
 }
 
@@ -1790,6 +1791,57 @@ void Battle::apply_effect(int unit, int def, int stacks) {
 	if (unit >= 0 && unit < (int)units.size() && units[unit].alive) {
 		add_stacks(units[unit], def, stacks, false);
 	}
+}
+
+// 残っている効果を番号順に合成する。解除時にも体力の周期処理を再実行せず補正だけを戻せる。
+struct EffectModifiers {
+	float speed = 1, attack = 1, cooldown = 1, defense = 0, range = 0;
+
+	void add(const EffectDef &d, float f) {
+		speed *= 1.0f + (d.speed_mul - 1.0f) * f;
+		attack *= 1.0f + (d.atk_mul - 1.0f) * f;
+		cooldown *= 1.0f + (d.cooldown_mul - 1.0f) * f;
+		defense += d.def_add * f;
+		range += d.range_add * f;
+	}
+
+	void store(Unit &u) const {
+		u.m_speed = speed;
+		u.m_atk = attack;
+		u.m_cooldown = cooldown;
+		u.m_def = defense;
+		u.m_range = range;
+	}
+};
+
+bool Battle::remove_effect(int unit, int def) {
+	if (unit < 0 || unit >= (int)units.size() || def < 0 || def >= (int)effect_defs.size()) {
+		return false;
+	}
+	Unit &u = units[unit];
+	if (!u.alive || u.fixed) {
+		return false;
+	}
+	auto found = std::lower_bound(u.active.begin(), u.active.end(), def,
+			[](const ActiveEffect &effect, int id) { return effect.def < id; });
+	if (found == u.active.end() || found->def != def) {
+		return false;
+	}
+	const bool applied = found->modifier_applied;
+	u.active.erase(found);
+	if (!applied) {
+		return true;
+	}
+	EffectModifiers mods;
+	for (const ActiveEffect &a : u.active) {
+		if (!a.modifier_applied) {
+			continue;
+		}
+		const EffectDef &d = effect_defs[a.def];
+		mods.add(d, 1.0f - resist_of(u, d));
+	}
+	mods.store(u);
+	return true;
 }
 
 // 毎刻み：古い効果を消す → 地形・印・効果範囲からかける → 体力の増減 → 数値の計算し直し（ユニットの番号の順）
@@ -1844,9 +1896,9 @@ void Battle::update_effects(const uint8_t *scripted_effects, size_t scripted_cou
 			}
 		}
 		// 3) 体力の増減と、4) 数値の計算し直し
-		float sp = 1, at = 1, cd = 1, df = 0, rg = 0;
+		EffectModifiers mods;
 		float hp_change = 0;
-		for (const ActiveEffect &a : u.active) {
+		for (ActiveEffect &a : u.active) {
 			const EffectDef &d = effect_defs[a.def];
 			float f = 1.0f - resist_of(u, d);
 			const bool scripted = scripted_effects && (size_t)a.def < scripted_count && scripted_effects[a.def];
@@ -1855,17 +1907,10 @@ void Battle::update_effects(const uint8_t *scripted_effects, size_t scripted_cou
 			} else if (!scripted && d.hp_per_period != 0.0f && tick % d.period_ticks == 0) {
 				hp_change += d.hp_per_period * (float)a.stacks * f;
 			}
-			sp *= 1.0f + (d.speed_mul - 1.0f) * f;
-			at *= 1.0f + (d.atk_mul - 1.0f) * f;
-			cd *= 1.0f + (d.cooldown_mul - 1.0f) * f;
-			df += d.def_add * f;
-			rg += d.range_add * f;
+			mods.add(d, f);
+			a.modifier_applied = true;
 		}
-		u.m_speed = sp;
-		u.m_atk = at;
-		u.m_cooldown = cd;
-		u.m_def = df;
-		u.m_range = rg;
+		mods.store(u);
 		if (hp_change != 0.0f) {
 			u.hp = std::min(u.max_hp, u.hp + hp_change);
 			Event e;

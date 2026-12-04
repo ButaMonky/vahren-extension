@@ -24,6 +24,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_unit_type_on_hit_effect", "type", "def"), &BattleNative::set_unit_type_on_hit_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_impact_field_effect", "type", "def"), &BattleNative::set_unit_type_impact_field_effect);
 	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks"), &BattleNative::apply_effect);
+	ClassDB::bind_method(D_METHOD("remove_effect", "unit", "def"), &BattleNative::remove_effect);
 	ClassDB::bind_method(D_METHOD("get_unit_effects", "unit"), &BattleNative::get_unit_effects);
 	ClassDB::bind_method(D_METHOD("get_unit_mods", "unit"), &BattleNative::get_unit_mods);
 	ClassDB::bind_method(D_METHOD("add_unit_type", "def"), &BattleNative::add_unit_type);
@@ -1060,6 +1061,10 @@ bool BattleNative::set_unit_type_impact_field_effect(int type, int def) {
 
 void BattleNative::apply_effect(int unit, int def, int stacks) {
 	battle.apply_effect(unit, def, stacks);
+}
+
+bool BattleNative::remove_effect(int unit, int def) {
+	return battle.remove_effect(unit, def);
 }
 
 PackedInt32Array BattleNative::get_unit_effects(int unit) const {
