@@ -1114,8 +1114,14 @@ func _build_assignment(parent: VBoxContainer) -> void:
 	_people = OptionButton.new()
 	_people.fit_to_longest_item = false
 	_people.clip_text = true
+	var names := {}
 	for person: Dictionary in scenario.persons:
-		_people.add_item(String(person.get("name", person.id)))
+		var label := String(person.get("name", person.id))
+		names[label] = int(names.get(label, 0)) + 1
+	for person: Dictionary in scenario.persons:
+		var label := String(person.get("name", person.id))
+		_people.add_item("%s（%s）" % [label, person.id] if names[label] > 1 else label)
+		_people.set_item_metadata(_people.item_count - 1, person.id)
 	parent.add_child(_people)
 	_people.item_selected.connect(func(_i: int): _status())
 	_button(parent, "選んだ人材に割り当てる", _assign)
