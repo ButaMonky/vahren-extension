@@ -125,6 +125,7 @@ var _reserves := {}
 var _arrived_reserves := {}
 var _initial_squad_count := 0
 var awakening_types := {}
+var _scripted_skill_types := {} # [術者の現在の兵種番号, 作品の技ID] → 発技だけに使う型。
 var _automatic_awakening_map := -1
 var _automatic_awakening_seen := 0
 var _automatic_awakening_pending: Array[Dictionary] = []
@@ -611,7 +612,12 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	var leader_types := _leader_motion_types(stage["squads"], unit_defs, type_index, catalog)
 	stage_events = EventRunner.new()
 	stage_events.setup(self, stage.get("events", []))
-	_register_awakenings(p_gimmicks, stage.get("_battle_transform_skills", {}), unit_defs, type_index, catalog)
+	var programs := p_gimmicks.duplicate()
+	for switched: Array in stage_events.gimmick_files.values():
+		programs.append_array(switched)
+	var skills: Dictionary = stage.get("_battle_transform_skills", {})
+	_register_awakenings(programs, skills, unit_defs, type_index, catalog)
+	_register_scripted_skills(programs, stage, leader_types, skills, unit_defs, type_index, catalog)
 	_setup_effects(catalog)
 	_setup_skill_cast_lua()
 	_setup_skill_hit_lua()
@@ -804,22 +810,34 @@ func _living_person_unit(id: String) -> int:
 	return members[0] if not members.is_empty() and alive[members[0]] != 0 else -1
 
 
-func use_person_skill(person: String, target: String) -> void:
+func use_person_skill(person: String, target: String, skill_id := "") -> void:
 	if not native.has_method("queue_person_skill"):
 		return
 	var caster_unit := _living_person_unit(person)
 	var target_unit := _living_person_unit(target)
-	if caster_unit >= 0 and target_unit >= 0:
+	if caster_unit < 0 or target_unit < 0:
+		return
+	if skill_id.is_empty():
 		native.queue_person_skill(caster_unit, target_unit)
+	else:
+		var profile: int = _scripted_skill_types.get([utype[caster_unit], skill_id], -1)
+		if profile >= 0:
+			native.queue_person_skill(caster_unit, target_unit, profile)
 
 
 # 区域は戦場上の座標として渡す。発技のためのユニットは作らない。
-func use_person_skill_at(person: String, point: Vector2) -> void:
+func use_person_skill_at(person: String, point: Vector2, skill_id := "") -> void:
 	if not native.has_method("queue_person_skill_at"):
 		return
 	var caster := _living_person_unit(person)
-	if caster >= 0:
+	if caster < 0:
+		return
+	if skill_id.is_empty():
 		native.queue_person_skill_at(caster, point)
+	else:
+		var profile: int = _scripted_skill_types.get([utype[caster], skill_id], -1)
+		if profile >= 0:
+			native.queue_person_skill_at(caster, point, profile)
 
 
 # 変身の姿も開始時に登録し、復元側の兵種表と一致させる。
@@ -828,10 +846,7 @@ func _register_awakenings(programs: Array, skills: Dictionary, unit_defs: Dictio
 	_automatic_awakening_map = -1
 	_automatic_awakening_seen = 0
 	_automatic_awakening_pending.clear()
-	var all := programs.duplicate()
-	for switched: Array in stage_events.gimmick_files.values():
-		all.append_array(switched)
-	for program: Dictionary in all:
+	for program: Dictionary in programs:
 		for track: Dictionary in program.get("tracks", []):
 			var form := BattleCutscene.awakening(track)
 			if form.is_empty() or not ids.has(form.unit):
@@ -850,6 +865,51 @@ func _register_awakenings(programs: Array, skills: Dictionary, unit_defs: Dictio
 			var kind: int = _leader_motion_types(synthetic, unit_defs, ids, catalog)[0]
 			if kind != ids[form.unit]:
 				awakening_types[key] = kind
+
+
+# 装備と兵種を保ったまま別の技を発動するため、台本にある組み合わせだけを開始時に用意する。
+func _register_scripted_skills(programs: Array, stage: Dictionary, leaders: PackedInt32Array, skills: Dictionary,
+		unit_defs: Dictionary, ids: Dictionary, catalog: Dictionary) -> void:
+	_scripted_skill_types.clear()
+	if skills.is_empty() or not native.has_method("get_event_cast_profiles"):
+		return
+	var requests := {}
+	var forms := {}
+	for program: Dictionary in programs:
+		for track: Dictionary in program.get("tracks", []):
+			var form := BattleCutscene.awakening(track)
+			if not form.is_empty():
+				var index: int = awakening_types.get([form.unit, form.skill], -1)
+				if index >= 0:
+					forms[[form.person, index]] = {"leader": form.unit}
+			if track.get("type") not in ["person_skill", "person_skill_area"]:
+				continue
+			var skill_id: Variant = track.get("skill", "")
+			var person: Variant = track.get("person", "")
+			if skill_id is String and skills.has(skill_id) and person is String and not person.is_empty():
+				requests.get_or_add(person, {})[skill_id] = true
+	if requests.is_empty():
+		return
+	var owners: Array = stage.get("_owners", [])
+	for i in leaders.size():
+		var squad: Dictionary = stage.squads[i]
+		forms[[_stage_person(owners, squad, i), leaders[i]]] = squad
+	var profiles := {}
+	for form: Array in forms:
+		for skill_id: String in requests.get(form[0], {}):
+			var key := [form[1], skill_id]
+			var skill: Variant = skills[skill_id]
+			if profiles.has(key) or not _supported_personal_skill(skill, ids, catalog):
+				continue
+			var squad: Dictionary = forms[form].duplicate()
+			squad.leader_skill = skill
+			squad.script_skill_id = skill_id
+			squad.leader_impact_followup = CombatSkill.resolve_impact_followup(skill, skills, catalog)
+			profiles[key] = squad
+	var keys := profiles.keys()
+	var indices := _leader_motion_types(profiles.values(), unit_defs, ids, catalog)
+	for i in keys.size():
+		_scripted_skill_types[keys[i]] = indices[i]
 
 
 # おまかせ戦闘は会話の表示時間を待たず、通常戦闘と同じ刻みに結果を適用する。
@@ -1124,6 +1184,9 @@ func _register_skill_hit_program(type_number: int, channel: int, source: String,
 func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 	const HIT_RANGED := 1
 	var fixed := PackedByteArray()
+	var profiles := PackedInt32Array()
+	if not _scripted_skill_types.is_empty():
+		profiles = native.get_event_cast_profiles()
 	for row in range(0, raw.size(), 5):
 		if int(raw[row]) != 0:
 			continue
@@ -1135,6 +1198,9 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 		if alive[target] == 0 or team[target] == team[source]:
 			continue
 		var source_type := utype[source]
+		var index := row / 5
+		if index < profiles.size() and profiles[index] >= 0:
+			source_type = profiles[index]
 		var channel := int((flags & HIT_IMPACT_FIELD) != 0)
 		if (flags & HIT_HOMING_CHILD) != 0:
 			channel = _child_lua_channel(homing_child_slot(flags))
@@ -1177,6 +1243,16 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 			native.apply_effect(target, effect_ids.find(result.effect), 1)
 
 
+func _supported_personal_skill(skill: Variant, ids: Dictionary, catalog: Dictionary) -> bool:
+	if not CombatSkill.valid(skill, catalog):
+		return false
+	var pulses := int(skill.get("pulse_count", 1)) if skill.kind == "area_burst" else 1
+	var method := CombatSkill.native_method(String(skill.kind), pulses)
+	return (method.is_empty() or native.has_method(method)) \
+		and (not skill.has("projectile_volley") or native.has_method(&"get_projectile_volleys")) \
+		and (skill.kind != "summon_wave" or ids.has(skill.get("unit")))
+
+
 # 人材ごとの動き・技・装備は同じ兵種のほかの隊長や一般兵に波及させない。
 func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dictionary, catalog: Dictionary) -> PackedInt32Array:
 	var overrides := {}
@@ -1186,15 +1262,7 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		var index: int = type_index[id]
 		var path := String(squad.get("leader_motion", ""))
 		var skill: Variant = squad.get("leader_skill")
-		var custom := CombatSkill.valid(skill, catalog)
-		if custom:
-			var pulse_count := int(skill.get("pulse_count", 1)) if skill.kind == "area_burst" else 1
-			var method := CombatSkill.native_method(String(skill.kind), pulse_count)
-			custom = method.is_empty() or native.has_method(method)
-			if skill.has("projectile_volley"):
-				custom = custom and native.has_method(&"get_projectile_volleys")
-			if skill.kind == "summon_wave":
-				custom = custom and type_index.has(skill.get("unit"))
+		var custom := _supported_personal_skill(skill, type_index, catalog)
 		var followup: Dictionary = {}
 		if custom and skill.kind == "homing_shot" and native.has_method(&"set_unit_type_impact_field_effect"):
 			var saved_followup: Variant = squad.get("leader_impact_followup")
@@ -1252,7 +1320,7 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		var definition := Equipment.apply(unit_defs[id], gear)
 		var equipped := not is_same(definition, unit_defs[id])
 		if not path.is_empty() or custom or equipped:
-			var key := [id, path, skill, gear, followup]
+			var key := [id, path, skill, gear, followup, squad.get("script_skill_id", "")]
 			if not overrides.has(key):
 				var rig := MotionRig.load_file(path) if not path.is_empty() else {}
 				var source := path
@@ -1750,6 +1818,7 @@ func _checkpoint_candidate(route: Array):
 	if _checkpoint_start.is_empty():
 		return null
 	var candidate = get_script().new()
+	candidate._scripted_skill_types = _scripted_skill_types.duplicate()
 	candidate._reserves = _reserves
 	candidate._initial_squad_count = _initial_squad_count
 	candidate.stage_squad_ids = stage_squad_ids.duplicate()
@@ -1822,6 +1891,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	native = candidate.native
 	types = candidate.types
 	type_ids = candidate.type_ids
+	_scripted_skill_types = candidate._scripted_skill_types
 	_setup_skill_cast_lua()
 	_setup_skill_hit_lua()
 	structures = candidate.structures

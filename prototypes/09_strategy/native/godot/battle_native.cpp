@@ -60,8 +60,8 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("order_move", "squad", "p"), &BattleNative::order_move);
 	ClassDB::bind_method(D_METHOD("order_attack", "squad", "target"), &BattleNative::order_attack);
 	ClassDB::bind_method(D_METHOD("set_auto_team", "team", "on"), &BattleNative::set_auto_team);
-	ClassDB::bind_method(D_METHOD("queue_person_skill_at", "caster", "point"), &BattleNative::queue_person_skill_at);
-	ClassDB::bind_method(D_METHOD("queue_person_skill", "caster", "target"), &BattleNative::queue_person_skill);
+	ClassDB::bind_method(D_METHOD("queue_person_skill_at", "caster", "point", "profile"), &BattleNative::queue_person_skill_at, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("queue_person_skill", "caster", "target", "profile"), &BattleNative::queue_person_skill, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("change_deadline", "seconds"), &BattleNative::change_deadline);
 	ClassDB::bind_method(D_METHOD("get_deadline_ticks"), &BattleNative::get_deadline_ticks);
 	ClassDB::bind_method(D_METHOD("get_tick"), &BattleNative::get_tick);
@@ -121,6 +121,16 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_squad_state"), &BattleNative::get_squad_state);
 	ClassDB::bind_method(D_METHOD("get_squad_goals"), &BattleNative::get_squad_goals);
 	ClassDB::bind_method(D_METHOD("get_squad_members", "squad"), &BattleNative::get_squad_members);
+	ClassDB::bind_method(D_METHOD("get_event_cast_profiles"), &BattleNative::get_event_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_projectile_launch_cast_profiles"), &BattleNative::get_projectile_launch_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_projectile_volley_cast_profiles"), &BattleNative::get_projectile_volley_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_ground_field_cast_profiles"), &BattleNative::get_ground_field_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_instant_beam_cast_profiles"), &BattleNative::get_instant_beam_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_area_burst_cast_profiles"), &BattleNative::get_area_burst_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_area_burst_pulse_cast_profiles"), &BattleNative::get_area_burst_pulse_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_fixed_strike_cast_profiles"), &BattleNative::get_fixed_strike_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_summon_cast_profiles"), &BattleNative::get_summon_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_summon_source_cast_profiles"), &BattleNative::get_summon_source_cast_profiles);
 	ClassDB::bind_method(D_METHOD("get_events"), &BattleNative::get_events);
 	ClassDB::bind_method(D_METHOD("get_profile"), &BattleNative::get_profile);
 	ClassDB::bind_method(D_METHOD("find_path", "start", "goal", "fly"), &BattleNative::find_path);
@@ -725,10 +735,10 @@ void BattleNative::step_author_lua(const PackedByteArray &effect_mask, const Cal
 		casts.enabled = cast_mask.ptr();
 		casts.count = (size_t)cast_mask.size();
 		if (cast_eval.is_valid()) {
-			casts.evaluate = [&cast_eval](const vx::Unit &caster, const vx::Unit *target, int tick) {
+			casts.evaluate = [&cast_eval](const vx::Unit &caster, const vx::Unit *target, int tick, int profile) {
 				const Variant hp = target ? Variant(target->hp) : Variant();
 				const Variant max_hp = target ? Variant(target->max_hp) : Variant();
-				const Variant value = cast_eval.call(caster.type, tick, caster.hp, caster.max_hp, hp, max_hp);
+				const Variant value = cast_eval.call(profile, tick, caster.hp, caster.max_hp, hp, max_hp);
 				return value.get_type() == Variant::BOOL && (bool)value;
 			};
 		}
@@ -1198,6 +1208,88 @@ PackedInt32Array BattleNative::get_squad_members(int squad) const {
 		a.set(i, m[i]);
 	}
 	return a;
+}
+
+// get_events と同じ順・行数で、指定した技の型を返す。通常攻撃は -1。
+PackedInt32Array BattleNative::get_event_cast_profiles() const {
+	PackedInt32Array out;
+	out.resize(battle.events.size());
+	int32_t *data = out.ptrw();
+	for (const auto &event : battle.events) *data++ = event.cast_profile;
+	return out;
+}
+
+// 元の表示データと同じ順番・同じ行数で技の型を渡す。
+PackedInt32Array BattleNative::get_projectile_launch_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.projectile_launches()) {
+		out.append(entry.cast_profile);
+	}
+	return out;
+}
+
+PackedInt32Array BattleNative::get_projectile_volley_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.units) {
+		if (entry.volley.active()) out.append(entry.volley.cast_profile);
+	}
+	return out;
+}
+
+PackedInt32Array BattleNative::get_ground_field_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.ground_fields()) {
+		if (entry.start_tick <= battle.tick) out.append(entry.cast_profile);
+	}
+	return out;
+}
+
+PackedInt32Array BattleNative::get_instant_beam_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.instant_beams()) {
+		out.append(entry.cast_profile);
+	}
+	return out;
+}
+
+PackedInt32Array BattleNative::get_area_burst_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.units) {
+		if (entry.area_burst.start_tick >= 0) out.append(entry.area_burst.cast_profile);
+	}
+	return out;
+}
+
+PackedInt32Array BattleNative::get_area_burst_pulse_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.area_impacts()) {
+		if (entry.area_caster >= 0) out.append(entry.cast_profile);
+	}
+	return out;
+}
+
+PackedInt32Array BattleNative::get_fixed_strike_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.units) {
+		if (entry.alive && entry.strike.start_tick >= 0 && !entry.strike.interrupted && (!entry.strike.lunge || battle.winner < 0)) out.append(entry.strike.cast_profile);
+	}
+	return out;
+}
+
+PackedInt32Array BattleNative::get_summon_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.units) {
+		if (entry.summon_start >= 0) out.append(entry.summon_profile);
+	}
+	return out;
+}
+
+PackedInt32Array BattleNative::get_summon_source_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.units) {
+		out.append(entry.summon_source_profile);
+	}
+	return out;
 }
 
 PackedFloat32Array BattleNative::get_events() const {
