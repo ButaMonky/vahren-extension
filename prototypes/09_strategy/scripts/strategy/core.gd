@@ -5,6 +5,8 @@
 extends RefCounted
 
 const Equipment := preload("scenario_equipment.gd")
+const TOWN_APPEARANCES := {"town": "町・村", "city": "市街", "fort": "砦", "castle": "城", "forest": "森", "ruin": "遺跡"}
+const TOWN_NAME_LIMIT := 32
 
 var scenario := {}
 var custom_scenario := false
@@ -132,6 +134,52 @@ func open_roads(requested: Array) -> String:
 	if _opened_roads.size() != previous_count:
 		_build_roads()
 	return ""
+
+
+# 名前と外観、開通する道をそろえて検査する。本番と下見で同じ判断を使う。
+static func world_change_problem(document: Dictionary, current_bases: Array, requested: Dictionary) -> String:
+	var openings: Variant = requested.get("roads", [])
+	var towns: Variant = requested.get("towns", [])
+	if not openings is Array or not towns is Array:
+		return "戦略を変更する要求の形式が正しくありません。"
+	var problem := road_opening_problem(document, openings)
+	if not problem.is_empty():
+		return problem
+	for request: Variant in towns:
+		if not request is Array or request.size() != 3 or not request[0] is String \
+				or not request[1] is String or not request[2] is String:
+			return "再開発には拠点ID、表示名、外観を文字で指定してください。"
+		var base_id: String = request[0]
+		var base_index := current_bases.find_custom(func(base: Dictionary) -> bool: return base.id == base_id)
+		if base_index < 0 or current_bases[base_index].get("kind") not in ["town", "village"]:
+			return "再開発する町・村「%s」が見つかりません。" % base_id
+		var label: String = request[1].strip_edges()
+		if label.is_empty() or label.length() > TOWN_NAME_LIMIT or "\n" in label or "\r" in label or "\t" in label:
+			return "街「%s」の名前は改行なしの1〜%d文字で指定してください。" % [base_id, TOWN_NAME_LIMIT]
+		if not TOWN_APPEARANCES.has(request[2]):
+			return "街「%s」の外観「%s」は使えません。" % [base_id, request[2]]
+	return ""
+
+
+# 自動で進む場面の変更は、一つでも誤りがあれば何も反映しない。
+func apply_world_changes(requested: Dictionary) -> String:
+	var problem := world_change_problem(scenario, bases.values(), requested)
+	if not problem.is_empty():
+		return problem
+	problem = open_roads(requested.get("roads", []))
+	if not problem.is_empty():
+		return problem
+	for row: Array in requested.get("towns", []):
+		var base: Dictionary = bases[row[0]]
+		base["name"] = row[1].strip_edges()
+		base["map_appearance"] = row[2]
+	return ""
+
+
+# 古い地図や保存に外観の指定がなければ、これまでの拠点の絵を表示する。
+static func base_appearance(base: Dictionary) -> String:
+	var appearance: Variant = base.get("map_appearance")
+	return appearance if TOWN_APPEARANCES.has(appearance) else String(base.get("kind", "town"))
 
 
 func to_dict() -> Dictionary:

@@ -4,6 +4,7 @@
 extends Control
 
 const StrategyData := preload("res://scripts/strategy/strategy_data.gd")
+const StrategyCore := preload("res://scripts/strategy/core.gd")
 const StrategyMapEditor := preload("res://scripts/strategy/strategy_map_editor.gd")
 const StoryView := preload("res://scripts/strategy/scenario_event_view.gd")
 const WORKSHOP_STORY := "res://data/strategy/city_workshop.json"
@@ -154,6 +155,7 @@ func _build_ui() -> void:
 	vb.add_theme_constant_override("separation", 8)
 	panel.add_child(vb)
 	base_title.add_theme_font_size_override("font_size", 30)
+	base_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	vb.add_child(base_title)
 	base_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	base_info.add_theme_font_size_override("font_size", 18)
@@ -335,17 +337,22 @@ func _refresh_panel() -> void:
 	person_list.clear()
 	if selected_base == "":
 		base_title.text = "拠点を選んでください"
+		base_title.tooltip_text = ""
 		base_info.text = "地図の拠点をクリックすると、ここに情報と命令が出ます。"
 		_refresh_formation_selection()
 		return
 	var b: Dictionary = core.bases[selected_base]
 	base_title.text = String(b["name"])
+	base_title.tooltip_text = base_title.text
 	var tags: Array = (b["tags"] as Array).map(func(t): return core._tag_name(String(t)))
 	var w: String = core.weather_of_base(selected_base)
 	base_info.text = "持ち主：%s　｜　%s\n収入 %d　｜　天気：%s（%s地方）\n施設：%s" % [
 		core.faction_name(String(b["owner"])), {"castle": "城", "fort": "砦", "town": "町・村", "forest": "森", "ruin": "遺跡"}.get(String(b["kind"]), b["kind"]),
 		int(b["income"]), core.weather_name(w), {"north": "北", "east": "東", "south": "南", "west": "西", "center": "中央"}.get(String(b["region"]), b["region"]),
 		"、".join(tags) if not tags.is_empty() else "なし"]
+	var appearance: Variant = b.get("map_appearance")
+	if StrategyCore.TOWN_APPEARANCES.has(appearance):
+		base_info.text += "\n外観：%s" % StrategyCore.TOWN_APPEARANCES[appearance]
 	for p in core.persons_in(selected_base):
 		var fname: String = "在野" if p["faction"] == "" else core.faction_name(String(p["faction"]))
 		var mark := "　済" if bool(p["acted"]) and p["faction"] == core.player_faction() else ""
@@ -508,7 +515,7 @@ func draw_map(c: CanvasItem, t: float) -> void:
 			c.draw_circle(p, 34, Color(1, 1, 0.6, 0.35 + 0.15 * sin(t * 5.0)))
 		if targets.has(bid):
 			c.draw_arc(p, 30, 0, TAU, 32, Color(1, 0.4, 0.2) if mode == "attack" else Color(0.4, 1, 0.5), 5.0 + 2.0 * sin(t * 8.0))
-		_draw_base_icon(c, p, String(b["kind"]), col)
+		_draw_base_icon(c, p, StrategyCore.base_appearance(b), col)
 		# 名前
 		var name := String(b["name"])
 		var fs := 18
@@ -534,6 +541,7 @@ const ICONS := {
 	"castle": ["..#.#.#..", "..#####..", "#.#####.#", "#########", "##.###.##", "#########", "####.####", "####.####"],
 	"fort": [".#.#.#.", ".#####.", ".#####.", ".##.##.", ".#####.", ".##.##."],
 	"town": ["...##...", "..####..", ".######.", "########", ".#....#.", ".#.##.#.", ".######."],
+	"city": ["...###....", "...###.##.", ".#####.##.", ".#.#.####.", ".#####.##.", ".#.##.###.", "#######.##", "##########"],
 	"forest": ["...#...", "..###..", ".#####.", "..###..", ".#####.", "#######", "...#..."],
 	"ruin": ["#...#..", "#.#.#.#", "#.#.###", "###.###", "#######"],
 }
@@ -913,7 +921,7 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 		return
 	_story_view = StoryView.new()
 	_story_view.flow.world_state = _story_condition_world
-	_story_view.flow.open_roads = core.open_roads
+	_story_view.flow.apply_world_changes = _apply_story_world_changes
 	_story_view.project = core.scenario
 	add_child(_story_view)
 	_story_view.changed.connect(func(state: Dictionary): core.story = state)
@@ -933,6 +941,14 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 	_story_view.begin(event, facts, previous)
 	if outcome is bool:
 		_story_view.resolve_battle(outcome, withdrew, timed_out)
+
+
+# 街の表示や道を、台本を閉じる前から最新の状態にそろえる。
+func _apply_story_world_changes(changes: Dictionary) -> String:
+	var problem: String = core.apply_world_changes(changes)
+	if problem.is_empty():
+		_refresh()
+	return problem
 
 
 # 分岐の時点で読むため、出撃前の拠点や人材を再開データに持ち越さない。

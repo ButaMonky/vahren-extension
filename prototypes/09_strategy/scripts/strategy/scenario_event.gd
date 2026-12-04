@@ -20,12 +20,19 @@ local env = {
     season_id = function() return current_season end
 }
 local roads = {}
+local towns = {}
 if effect then
     env.open_road = function(from, to)
         if type(from) ~= "string" or type(to) ~= "string" then
             error("open_road には道の両端の拠点IDを文字で指定してください", 2)
         end
         roads[#roads + 1] = {from, to}
+    end
+    env.redevelop_town = function(id, name, appearance)
+        if type(id) ~= "string" or type(name) ~= "string" or type(appearance) ~= "string" then
+            error("redevelop_town には拠点ID、表示名、外観を文字で指定してください", 2)
+        end
+        towns[#towns + 1] = {id, name, appearance}
     end
 end
 local script, problem = load(source, effect and "@scenario_effect" or "@scenario_condition", "t", env)
@@ -35,7 +42,7 @@ limit(function() error("Luaの命令数が多すぎます") end, "", 10000)
 local ok, condition = pcall(script)
 limit()
 if not ok then return tostring(condition) end
-if effect then return {roads = roads} end
+if effect then return {roads = roads, towns = towns} end
 if type(condition) ~= "boolean" then return "条件は true または false を返してください" end
 return condition
 """
@@ -44,6 +51,7 @@ var current_id := ""
 var problem := ""
 var context := {}
 var world_state: Callable
+var apply_world_changes: Callable
 var open_roads: Callable
 var _nodes := {}
 
@@ -189,7 +197,7 @@ func resolve_battle(won: bool, withdrew := false, timed_out := false) -> bool:
 
 func _go(id: String) -> bool:
 	var visited := {}
-	var openings := []
+	var changes := {"roads": [], "towns": []}
 	var effect_id := ""
 	while true:
 		if visited.has(id):
@@ -200,8 +208,8 @@ func _go(id: String) -> bool:
 		var node := current()
 		if node.kind not in ["branch", "lua_effect"]:
 			# 自動で進む場面をすべて通過した時点でまとめて反映する。
-			if not openings.is_empty():
-				problem = open_roads.call(openings) if open_roads.is_valid() else "道を開通する先が見つかりません。"
+			if not changes.roads.is_empty() or not changes.towns.is_empty():
+				problem = _apply_changes(changes)
 				if not problem.is_empty():
 					current_id = effect_id
 			return problem.is_empty()
@@ -215,7 +223,8 @@ func _go(id: String) -> bool:
 			if effect is String:
 				problem = "Lua変更「%s」: %s" % [id, effect]
 				return false
-			openings.append_array(effect)
+			changes.roads.append_array(effect.roads)
+			changes.towns.append_array(effect.towns)
 			id = node.next
 		else:
 			var decision = evaluate_condition(node.lua, facts)
@@ -224,6 +233,15 @@ func _go(id: String) -> bool:
 				return false
 			id = node.yes if decision else node.no
 	return false
+
+
+# 道だけの台本には、従来の開通の窓口も使える。
+func _apply_changes(changes: Dictionary) -> String:
+	if apply_world_changes.is_valid():
+		return apply_world_changes.call(changes)
+	if changes.towns.is_empty() and open_roads.is_valid():
+		return open_roads.call(changes.roads)
+	return "戦略の変更を反映する先が見つかりません。"
 
 
 # Luaに渡す値だけを取り出し、拠点や人材の辞書自体は渡さない。
@@ -260,7 +278,8 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 	var result = lua.do_string(EVALUATE, arguments)
 	if effect and result is Dictionary:
 		# Luaの空の表は辞書、要素のある並びは配列で返る。
-		return result.roads if result.roads is Array else []
+		return {"roads": result.roads if result.roads is Array else [],
+			"towns": result.towns if result.towns is Array else []}
 	if result is bool or result is String:
 		return result
 	return str(result.message) if result is Object and result.get("message") != null else "条件を評価できませんでした。"
