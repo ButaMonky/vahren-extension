@@ -12,6 +12,7 @@ const HARBOR_CAMPAIGN := "res://data/strategy/harbor_field_and_siege.json"
 const WORKSHOP_BRIDGE_MAP := "maps/town_workshop_bridge.json"
 const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
+const UnitChip := preload("res://scripts/formation_unit_chip.gd")
 
 const MAP_W := 1500
 const PANEL_W := 420
@@ -41,6 +42,7 @@ var log_label := Label.new()
 var base_title := Label.new()
 var base_info := Label.new()
 var person_list := ItemList.new()
+var _unit_chips := UnitChip.new()
 var hint := Label.new()
 var buttons := {}
 var dialog_layer := Control.new()
@@ -155,8 +157,14 @@ func _build_ui() -> void:
 	pl.add_theme_font_size_override("font_size", 16)
 	pl.modulate = Color(0.8, 0.8, 0.75)
 	vb.add_child(pl)
+	var chip_key := Label.new()
+	chip_key.text = "チップは左から隊長、兵"
+	chip_key.add_theme_font_size_override("font_size", 15)
+	chip_key.modulate = Color(0.8, 0.8, 0.75)
+	vb.add_child(chip_key)
 	person_list.select_mode = ItemList.SELECT_MULTI
 	person_list.custom_minimum_size = Vector2(0, 330)
+	person_list.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	person_list.add_theme_font_size_override("font_size", 18)
 	person_list.multi_selected.connect(func(_i, _s): _refresh_buttons())
 	person_list.item_selected.connect(func(_i): _refresh_buttons())
@@ -325,8 +333,12 @@ func _refresh_panel() -> void:
 	for p in core.persons_in(selected_base):
 		var fname: String = "在野" if p["faction"] == "" else core.faction_name(String(p["faction"]))
 		var mark := "　済" if bool(p["acted"]) and p["faction"] == core.player_faction() else ""
-		var txt := "%s  Lv%d  %s %d/%d  [%s]%s" % [p["name"], int(p["level"]), core.troop_name(String(p["troop"])), int(p["troops"]), core.max_troops(p), fname, mark]
-		var idx := person_list.add_item(txt)
+		var txt := "%s%s  Lv%d  %s %d/%d  [%s]" % [p["name"], mark, int(p["level"]), core.troop_name(String(p["troop"])), int(p["troops"]), core.max_troops(p), fname]
+		var team := 0 if p["faction"] == core.player_faction() else 1
+		var troop_id := String(p["troop"]) if int(p["troops"]) > 0 else ""
+		var icon := _unit_chips.pair(core.unit_defs, String(p["leader"]), troop_id, team)
+		var idx := person_list.add_item(txt, icon)
+		person_list.set_item_tooltip(idx, txt)
 		person_list.set_item_metadata(idx, p["id"])
 		if p["faction"] != "":
 			person_list.set_item_custom_fg_color(idx, core.faction_color(String(p["faction"])).lightened(0.35))
@@ -862,17 +874,27 @@ func _open_battle_dialog(at: Dictionary, side: String) -> void:
 	var dfn: Array = at["defenders"].map(func(id): return core.persons[id])
 	_label(vb, "%s が %s から攻めてきた" % [core.faction_name(at["attacker"]), core.bases[at["from"]]["name"]] if side == "defend" else "%s へ出撃する" % core.bases[at["to"]]["name"], 22)
 	_label(vb, "季節：%s　天気：%s　地図：%s" % [core.season()["name"], core.weather_name(core.weather_of_base(at["to"])), stage["map"].get_file()], 18, Color(0.8, 0.85, 1))
+	var scroll := ScrollContainer.new()
+	scroll.name = "SortieSquads"
+	scroll.custom_minimum_size.y = minf(460, 88 + 70 * maxi(att.size(), dfn.size()))
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(scroll)
 	var hb := HBoxContainer.new()
+	hb.name = "SortieSquadColumns"
+	hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hb.add_theme_constant_override("separation", 24)
-	vb.add_child(hb)
+	scroll.add_child(hb)
+	var slot := 0
 	for e in [["攻め：" + core.faction_name(at["attacker"]), att], ["守り：" + core.faction_name(at["defender"]), dfn]]:
 		var col := VBoxContainer.new()
-		col.custom_minimum_size = Vector2(380, 0)
+		col.custom_minimum_size.x = 380
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hb.add_child(col)
 		_label(col, e[0], 20, Color(1, 0.9, 0.6))
-		for p in e[1]:
-			_label(col, "%s  Lv%d  %s %d" % [p["name"], int(p["level"]), core.troop_name(String(p["troop"])), int(p["troops"])], 18)
 		_label(col, "強さの見積もり %.0f" % core.power_of(e[1]), 16, Color(0.7, 0.7, 0.7))
+		for p: Dictionary in e[1]:
+			_add_sortie_squad(col, p, stage.squads[slot])
+			slot += 1
 	vb.add_child(HSeparator.new())
 	_button(vb, "戦う（戦闘画面へ）", _fight.bind(at, stage))
 	_button(vb, "おまかせ（画面を出さずに計算で決着）", _auto_battle.bind(at, stage))
@@ -882,6 +904,45 @@ func _open_battle_dialog(at: Dictionary, side: String) -> void:
 	_finish_dialog(vb)
 	if bool(Bridge.setting("auto_battle_default", false)):
 		_auto_battle(at, stage)
+
+
+# 戦闘に渡す隊長・兵・陣営を使い、兵のチップは人数にかかわらず1枚で示す。
+func _add_sortie_squad(col: VBoxContainer, person: Dictionary, squad: Dictionary) -> void:
+	col.add_child(HSeparator.new())
+	_label(col, "%s  Lv%d" % [person["name"], int(person["level"])], 18)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	col.add_child(row)
+	var team := int(squad["team"])
+	_add_sortie_chip(row, String(squad["leader"]), team)
+	_label(row, "隊長", 16).autowrap_mode = TextServer.AUTOWRAP_OFF
+	var troops: Array = squad["troops"]
+	if troops.is_empty():
+		_add_sortie_chip(row, "", team)
+		_label(row, "兵 0人", 16).autowrap_mode = TextServer.AUTOWRAP_OFF
+	else:
+		var troop: Dictionary = troops[0]
+		var id := String(troop["type"])
+		_add_sortie_chip(row, id, team)
+		var troop_label := _label(row, core.troop_name(id), 16)
+		troop_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+		troop_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		troop_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		troop_label.tooltip_text = troop_label.text
+		_label(row, "×%d" % int(troop["count"]), 16).autowrap_mode = TextServer.AUTOWRAP_OFF
+
+
+# 画像がない兵種でも、固定枠の隣の名称と人数は表示する。
+func _add_sortie_chip(row: HBoxContainer, id: String, team: int) -> void:
+	var chip := TextureRect.new()
+	chip.custom_minimum_size = Vector2(UnitChip.CHIP_SIZE, UnitChip.CHIP_SIZE)
+	chip.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	chip.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	chip.texture = _unit_chips.texture(core.unit_defs, id, team)
+	chip.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(chip)
 
 
 func _fight(at: Dictionary, stage: Dictionary) -> void:
@@ -1022,6 +1083,7 @@ func _open_roster(filter := "mine", sort_column := -1, ascending := true) -> voi
 	tree.name = "RosterTable"
 	tree.custom_minimum_size = Vector2(1260, 620)
 	tree.columns = 8
+	tree.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	tree.column_titles_visible = true
 	tree.hide_root = true
 	var heads := ["名前", "勢力", "いる拠点", "Lv", "兵", "兵の数", "技", "状態"]
@@ -1037,6 +1099,10 @@ func _open_roster(filter := "mine", sort_column := -1, ascending := true) -> voi
 		var it := tree.create_item(root)
 		for i in row.cells.size():
 			it.set_text(i, String(row.cells[i]))
+		var team := 0 if p["faction"] == core.player_faction() else 1
+		it.set_icon(0, _unit_chips.texture(core.unit_defs, String(p["leader"]), team))
+		if int(p["troops"]) > 0:
+			it.set_icon(4, _unit_chips.texture(core.unit_defs, String(p["troop"]), team))
 		if p["faction"] != "":
 			it.set_custom_color(0, core.faction_color(String(p["faction"])).lightened(0.4))
 		it.set_metadata(0, p["id"])
