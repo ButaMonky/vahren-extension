@@ -312,9 +312,53 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and _drag != "":
 		_motion((event as InputEventMouseMotion).position)
 		accept_event()
+	elif event is InputEventMouseMotion:
+		update_cursor((event as InputEventMouseMotion).position)
+
+
+# 乗せた所でできる操作に合わせてカーソルの形を変える（docs/editor-cursor-rules.md）。
+# ◆と帯の終わり＝左右の矢印、帯の中＝移動、それ以外＝ふつうの矢印。
+const CURSORS := {"mark": Control.CURSOR_HSIZE, "end": Control.CURSOR_HSIZE, "move": Control.CURSOR_MOVE,
+	"seek": Control.CURSOR_ARROW, "": Control.CURSOR_ARROW}
+const HINTS := {"mark": "ドラッグで◆の時間を動かします", "end": "ドラッグで帯の終わりを動かします",
+	"move": "ドラッグで帯ごと動かします（0.1秒刻み）", "seek": "クリック・ドラッグで再生位置を動かします。Ctrl+ホイールで拡大縮小", "": ""}
+
+
+func update_cursor(p: Vector2) -> String:
+	var kind := hit_kind(p)
+	mouse_default_cursor_shape = CURSORS[kind]
+	tooltip_text = HINTS[kind]
+	return kind
+
+
+# _press と同じ判定を、何も変えずに行う。
+func hit_kind(p: Vector2) -> String:
+	if _is_ensemble():
+		return "seek" if p.x >= LABEL_W else ""
+	var r := _row_at(p.y)
+	if r == -1:
+		return "seek" if p.x >= LABEL_W else ""
+	if r < 0 or p.x < LABEL_W:
+		return ""
+	var row := _rows()[r]
+	var tr: Dictionary = _tracks()[row[0]]
+	for m in _marks_for(tr, row[1]):
+		if absf(t_to_x(float(m[2])) - p.x) <= 7.0:
+			return "mark"
+	var sp := Schema.span(tr) if String(row[1]).is_empty() else Vector2(-1, -1)
+	if sp.x >= 0.0:
+		var x0 := t_to_x(sp.x)
+		var x1 := t_to_x(sp.y)
+		if absf(p.x - x1) <= 5.0 and tr["type"] in ["flood", "particles", "hazard", "terrain"]:
+			return "end"
+		if p.x >= x0 and p.x <= x1:
+			return "move"
+	return "seek"
 
 
 func _release() -> void:
+	if _drag == "move":
+		mouse_default_cursor_shape = CURSORS.move
 	if _drag_changed:
 		tool.edit_end()
 	_drag = ""
@@ -365,6 +409,7 @@ func _press(p: Vector2) -> void:
 			_drag = "move"
 			_drag_track = track_index
 			_drag_t0 = x_to_t(p.x)
+			mouse_default_cursor_shape = Control.CURSOR_DRAG
 			return
 	# 何もない所：再生位置を動かす
 	_drag = "seek"
