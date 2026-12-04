@@ -8,6 +8,7 @@ const Skill := preload("res://scripts/combat_skill.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
+const Equipment := preload("scenario_equipment.gd")
 
 signal edited
 
@@ -24,6 +25,7 @@ var _people: OptionButton
 var _notice: Label
 var _settings: VBoxContainer
 var _active := ""
+var _volley_preview: VolleyTimeline
 var _muzzle_preview: MuzzlePreview
 var _muzzle_bone: LineEdit
 var _muzzle_bones: OptionButton
@@ -115,6 +117,7 @@ class SkillPreview extends Control:
 	var time := 0.0
 	var show_hit_guide := false
 	var volley_target_invalid_tick := -1
+	var volley_cooldown_ticks := 0
 	var heal_health := PackedFloat64Array([40, 100, 40, 100])
 	var heal_maxima := PackedFloat64Array([100, 100, 100, 100])
 	var heal_gaps := PackedFloat64Array([2, 3, 2.5, 0])
@@ -375,6 +378,17 @@ class SkillPreview extends Control:
 	static func volley_recovery_ticks(data: Dictionary) -> int:
 		return ceili(float(data.recovery) * PREVIEW_TICK_RATE - 1e-7)
 
+
+	# 攻撃間隔は、硬直と異なり実戦の単精度の残り秒から毎刻み引く。
+	static func volley_cooldown_frames(seconds: float) -> int:
+		var step := _single(1.0 / PREVIEW_TICK_RATE)
+		var remaining := _single(seconds)
+		var ticks := 0
+		while remaining > 0.0:
+			remaining = _single(remaining - step)
+			ticks += 1
+		return ticks
+
 	func volley_shot_times() -> PackedFloat64Array:
 		var times := PackedFloat64Array()
 		if skill.has("projectile_volley"):
@@ -404,6 +418,7 @@ class SkillPreview extends Control:
 				fired += 1
 				latest = incoming
 		var end := recovery_start + volley_recovery_ticks(data)
+		var ready := maxi(end, recovery_start + volley_cooldown_ticks)
 		var canceled := cancel_tick >= 0 and frame >= cancel_tick
 		var phase := "windup" if fired == 0 else "burst"
 		if canceled or fired == count:
@@ -412,7 +427,8 @@ class SkillPreview extends Control:
 		return {"phase": phase, "age": age if fired > 0 else minf(-1.0 / PREVIEW_TICK_RATE, age),
 			"fired": fired, "cancel_tick": cancel_tick, "canceled": canceled,
 			"recovery_start": float(recovery_start) / PREVIEW_TICK_RATE,
-			"recovery_end": float(end) / PREVIEW_TICK_RATE}
+			"recovery_end": float(end) / PREVIEW_TICK_RATE, "reuse_ready_at": float(ready) / PREVIEW_TICK_RATE,
+			"waiting_for_reuse": frame >= end and frame < ready}
 
 
 	func volley_target_is_invalid() -> bool:
@@ -1014,15 +1030,17 @@ class VolleyTimeline extends Control:
 	const AXIS_LEFT := 12.0
 	const AXIS_Y := 29.0
 	var preview: SkillPreview
+	var seek: HSlider
+	var interval: SpinBox
 
 	func _ready() -> void:
-		custom_minimum_size.y = 50.0
-		tooltip_text = "発射の印をクリックするとその時刻へ移動"
+		custom_minimum_size.y = 73.0
+		tooltip_text = "発射・最短再使用の印をクリックするとその時刻へ移動"
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
 	func _track_end() -> float:
 		var times := preview.volley_shot_times()
-		return maxf(times[-1] if not times.is_empty() else 0.0, float(preview.volley_state().recovery_end)) + 0.1
+		return maxf(times[-1] if not times.is_empty() else 0.0, float(preview.volley_state().reuse_ready_at)) + 0.1
 
 	func _track_x(seconds: float, total: float) -> float:
 		return lerpf(AXIS_LEFT, size.x - AXIS_LEFT, clampf(seconds / total, 0.0, 1.0))
@@ -1035,9 +1053,10 @@ class VolleyTimeline extends Control:
 			return
 		var total := _track_end()
 		var nearest := times[0]
-		for release in times:
-			if absf(_track_x(release, total) - event.position.x) < absf(_track_x(nearest, total) - event.position.x):
-				nearest = release
+		times.append(preview.volley_state().reuse_ready_at)
+		for mark: float in times:
+			if absf(_track_x(mark, total) - event.position.x) < absf(_track_x(nearest, total) - event.position.x):
+				nearest = mark
 		preview.seek_requested.emit(nearest)
 		accept_event()
 
@@ -1050,11 +1069,14 @@ class VolleyTimeline extends Control:
 		var first := _track_x(times[0], total)
 		var last := _track_x(shown.recovery_start, total)
 		var end := _track_x(shown.recovery_end, total)
+		var ready := _track_x(shown.reuse_ready_at, total)
 		var font := get_theme_default_font()
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
 		var phase: String = PHASE_NAMES[shown.phase]
 		if shown.canceled:
 			phase = "中断・硬直" if shown.phase == "recovery" else "中断後の硬直は終了"
+		if shown.waiting_for_reuse:
+			phase = "再使用待ち"
 		var explanation := "×は取り消す発射" if shown.cancel_tick >= 0 else "軌道は最後に発射した弾"
 		draw_string(font, Vector2(AXIS_LEFT, 17), "%s　%d／%d 発　%s" %
 			[phase, shown.fired, times.size(), explanation], HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
@@ -1062,6 +1084,11 @@ class VolleyTimeline extends Control:
 		draw_line(Vector2(AXIS_LEFT, AXIS_Y), Vector2(first, AXIS_Y), Color("#6da6d4"), 4.0)
 		draw_line(Vector2(first, AXIS_Y), Vector2(last, AXIS_Y), Color("#8acdc0"), 4.0)
 		draw_line(Vector2(last, AXIS_Y), Vector2(end, AXIS_Y), Color("#b69fdd"), 4.0)
+		if ready > end:
+			draw_line(Vector2(end, AXIS_Y), Vector2(ready, AXIS_Y), Color("#e2b477"), 4.0)
+		draw_line(Vector2(ready, AXIS_Y - 6), Vector2(ready, AXIS_Y + 6), Color("#ffe49b"), 2.0)
+		draw_string(font, Vector2(AXIS_LEFT, 64), "硬直終了 %.2f 秒　最短再使用 %.2f 秒（対象・条件が有効な場合）" %
+			[shown.recovery_end, shown.reuse_ready_at], HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
 		for index in times.size():
 			var x := _track_x(times[index], total)
 			var tint := Color("#ffe49b") if index < int(shown.fired) else Color("#a5b2c0")
@@ -1282,6 +1309,7 @@ func _add_skill_menu(parent: VBoxContainer) -> void:
 # 割り当ては一覧の下へ置き、今の人材と技を同時に見せる。
 func _build_assignment(parent: VBoxContainer) -> void:
 	_people = OptionButton.new()
+	_people.name = &"SkillAssignmentPerson"
 	_people.fit_to_longest_item = false
 	_people.clip_text = true
 	var names := {}
@@ -1293,7 +1321,9 @@ func _build_assignment(parent: VBoxContainer) -> void:
 		_people.add_item("%s（%s）" % [label, person.id] if names[label] > 1 else label)
 		_people.set_item_metadata(_people.item_count - 1, person.id)
 	parent.add_child(_people)
-	_people.item_selected.connect(func(_i: int): _status())
+	_people.item_selected.connect(func(_i: int):
+		_status()
+		_refresh_volley_reuse_from_person())
 	_button(parent, "選んだ人材に割り当てる", _assign)
 	_button(parent, "割り当てを外す", _clear)
 	_notice = Label.new()
@@ -1788,6 +1818,7 @@ func _choose_on_hit(index: int, options: OptionButton, skill: Dictionary) -> voi
 func _show_skill(id: String) -> void:
 	_active = id
 	_muzzle_preview = null
+	_volley_preview = null
 	_muzzle_bone = null
 	_muzzle_bones = null
 	for panel in [_settings, _preview_panel]:
@@ -1889,14 +1920,17 @@ func _show_skill(id: String) -> void:
 		volley_timeline = VolleyTimeline.new()
 		volley_timeline.name = "SkillVolleyTimeline"
 		volley_timeline.preview = preview
+		volley_timeline.seek = seek
+		_volley_preview = volley_timeline
 		volley_timeline.visible = skill.has("projectile_volley")
 		var interruption := _add_volley_interruption_preview(volley_timeline)
-		_add_volley_settings(skill, seek, volley_timeline, interruption)
+		_add_volley_settings(skill, volley_timeline, interruption)
+		_refresh_volley_reuse_from_person()
 		_add_muzzle_settings(skill, seek)
 	if volley_timeline != null:
 		_preview_panel.add_child(volley_timeline)
 	seek.name = "SkillPreviewTime"
-	seek.max_value = _preview_duration(skill)
+	seek.max_value = _skill_preview_end(skill, volley_timeline)
 	seek.step = 1.0 / PREVIEW_TICK_RATE if beam else 0.01
 	seek.tooltip_text = "ドラッグで再生位置を移動します。光線は左・右キーで1コマずつ移動します。"
 	seek.mouse_default_cursor_shape = Control.CURSOR_HSIZE
@@ -1944,7 +1978,7 @@ func _show_skill(id: String) -> void:
 				_ground_limits(numbers, skill)
 			elif area:
 				numbers.pulse_interval.editable = SkillPreview.area_count(skill) > 1
-			seek.max_value = _preview_duration(skill)
+			seek.max_value = _skill_preview_end(skill, volley_timeline)
 			preview.time = seek.value
 			preview.queue_redraw()
 			if volley_timeline != null:
@@ -2292,6 +2326,7 @@ func _add_volley_interruption_preview(timeline: VolleyTimeline) -> HBoxContainer
 	row.add_child(choice)
 	var frame := SpinBox.new()
 	frame.name = &"SkillVolleyPreviewTargetTick"
+	frame.custom_minimum_size.x = 106
 	frame.min_value = 0
 	frame.max_value = 1800
 	frame.step = 1
@@ -2300,17 +2335,31 @@ func _add_volley_interruption_preview(timeline: VolleyTimeline) -> HBoxContainer
 	frame.editable = false
 	frame.tooltip_text = "溜めの開始から数えた刻み。同じ刻みに予定した発射も中断します。"
 	row.add_child(frame)
+	var interval_label := Label.new()
+	interval_label.text = "攻撃間隔"
+	row.add_child(interval_label)
+	timeline.interval = SpinBox.new()
+	timeline.interval.name = &"SkillVolleyPreviewCooldown"
+	timeline.interval.custom_minimum_size.x = 105
+	timeline.interval.min_value = 0
+	timeline.interval.max_value = 120
+	timeline.interval.step = 0.001
+	timeline.interval.suffix = "秒"
+	timeline.interval.tooltip_text = "選んだ人材の兵種と装備から設定。戦闘中の補正込みの値を下見だけで試せます。"
+	row.add_child(timeline.interval)
 	var refresh := func():
 		frame.editable = choice.selected != 0
 		timeline.preview.volley_target_invalid_tick = int(frame.value) if frame.editable else -1
-		timeline.preview.queue_redraw()
-		timeline.queue_redraw()
+		_refresh_volley_preview(timeline)
 	choice.item_selected.connect(func(_index: int): refresh.call())
 	frame.value_changed.connect(func(_value: float): refresh.call())
+	timeline.interval.value_changed.connect(func(value: float):
+		timeline.preview.volley_cooldown_ticks = SkillPreview.volley_cooldown_frames(value)
+		_refresh_volley_preview(timeline))
 	return row
 
 
-func _add_volley_settings(skill: Dictionary, seek: HSlider, timeline: VolleyTimeline, interruption: Control) -> void:
+func _add_volley_settings(skill: Dictionary, timeline: VolleyTimeline, interruption: Control) -> void:
 	var toggle := CheckButton.new()
 	toggle.name = "SkillVolleyEnabled"
 	toggle.text = "溜め・連射・硬直を設定する"
@@ -2322,10 +2371,7 @@ func _add_volley_settings(skill: Dictionary, seek: HSlider, timeline: VolleyTime
 	fields.visible = toggle.button_pressed
 	_settings.add_child(fields)
 	var refresh := func():
-		seek.max_value = _preview_duration(skill)
-		timeline.preview.time = seek.value
-		timeline.preview.queue_redraw()
-		timeline.queue_redraw()
+		_refresh_volley_preview(timeline)
 		edited.emit()
 	var interval: SpinBox
 	for spec: Array in VOLLEY_FIELDS:
@@ -2360,6 +2406,34 @@ func _add_volley_settings(skill: Dictionary, seek: HSlider, timeline: VolleyTime
 		timeline.visible = enabled
 		interruption.visible = enabled
 		refresh.call())
+
+
+func _skill_preview_end(skill: Dictionary, timeline: VolleyTimeline) -> float:
+	var seconds := _preview_duration(skill)
+	if timeline != null and skill.has("projectile_volley"):
+		seconds = maxf(seconds, float(timeline.preview.volley_state().reuse_ready_at) + 0.1)
+	return seconds
+
+
+func _refresh_volley_preview(timeline: VolleyTimeline) -> void:
+	timeline.seek.max_value = _skill_preview_end(timeline.preview.skill, timeline)
+	timeline.preview.time = timeline.seek.value
+	timeline.preview.queue_redraw()
+	timeline.queue_redraw()
+
+
+func _refresh_volley_reuse_from_person() -> void:
+	if not is_instance_valid(_volley_preview):
+		return
+	var seconds := 1.0
+	if _people.selected >= 0:
+		var person: Dictionary = scenario.persons[_people.selected]
+		var unit_type: Dictionary = unit_defs.get(person.get("leader", ""), {})
+		var gear := Equipment.resolve(person.get("equipment", {}), scenario.get("equipment_defs", {}))
+		seconds = float(Equipment.apply(unit_type, gear).get("cooldown", seconds))
+	_volley_preview.interval.set_value_no_signal(seconds)
+	_volley_preview.preview.volley_cooldown_ticks = SkillPreview.volley_cooldown_frames(seconds)
+	_refresh_volley_preview(_volley_preview)
 
 
 # 選んだ人材の専用リグを優先し、無ければ兵種が使うリグを引く。

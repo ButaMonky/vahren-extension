@@ -18,6 +18,13 @@ func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	var editor := Editor.new()
 	editor.initial_data = Loader.load_json("res://data/strategy/city_workshop.json")
+	var unit: Dictionary = Loader.load_json("res://data/units.json").soldier.duplicate(true)
+	unit.cooldown = 1.0
+	editor.initial_data["unit_defs"] = {"preview_interval": unit}
+	editor.initial_data["equipment_defs"] = {"preview_glove": {"name": "早撃ちの手袋", "slot": "armor",
+		"bonuses": {"cooldown": -0.5}, "resist": {}}}
+	editor.initial_data.persons[0].leader = "preview_interval"
+	editor.initial_data.persons[0]["equipment"] = {"armor": "preview_glove"}
 	root.add_child(editor)
 	if not _check(_press(editor, "技を作る…"), "技を作る画面を開く"):
 		_finish()
@@ -71,6 +78,7 @@ func _run() -> void:
 		and second.age < first.age and after.phase == "recovery" and after.fired == 3
 		and complete.phase == "finished" and preview.call("volley_state") == before,
 		"目盛りで溜め・連射・硬直・終了をたどり、巻き戻すと元に戻る")
+	await _check_reuse_preview(dialog, timeline, preview, skill)
 	await _check_interruption_preview(dialog, timeline, preview, skill)
 	var path := "user://volley-editor-%d.json" % Time.get_ticks_usec()
 	toggle.button_pressed = false
@@ -112,6 +120,56 @@ func _run() -> void:
 	_finish()
 
 
+func _check_reuse_preview(dialog: Node, seek: HSlider, preview: Control, skill: Dictionary) -> void:
+	var cooldown := dialog.find_child("SkillVolleyPreviewCooldown", true, false) as SpinBox
+	if not _check(cooldown != null and cooldown.value == 0.5, "下見の初期値は兵種1秒に装備の-0.5秒を反映する"):
+		return
+	var windup := _number(dialog, "Windup")
+	var interval := _number(dialog, "ShotInterval")
+	var recovery := _number(dialog, "Recovery")
+	var count := _number(dialog, "ShotCount")
+	var original := Vector4(windup.value, interval.value, recovery.value, count.value)
+	windup.value = 0.35
+	interval.value = 0.25
+	recovery.value = 0.4
+	count.value = 4
+	var authored := skill.duplicate(true)
+	seek.value = 1.57
+	var waiting: Dictionary = preview.call("volley_state")
+	_check(waiting.phase == "finished" and waiting.waiting_for_reuse
+		and is_equal_approx(waiting.recovery_end * 30, 45) and is_equal_approx(waiting.reuse_ready_at * 30, 49),
+		"0.5秒の攻撃間隔では硬直終了45刻みから再使用の49刻みまで待つ")
+	seek.value = 1.64
+	_check(not preview.call("volley_state").waiting_for_reuse, "最短再使用の印より後では再使用待ちを表示しない")
+	var capture := OS.get_environment("VAHREN_VOLLEY_REUSE_CAPTURE")
+	if not capture.is_empty() and DisplayServer.get_name() != "headless":
+		seek.value = 1.57
+		await process_frame
+		await RenderingServer.frame_post_draw
+		_check(dialog.get_texture().get_image().save_png(capture) == OK, "硬直終了と最短再使用を撮影する")
+	cooldown.value = 0.25
+	recovery.value = 0.6
+	seek.value = 1.65
+	var recovery_limited: Dictionary = preview.call("volley_state")
+	_check(recovery_limited.phase == "recovery" and is_equal_approx(recovery_limited.reuse_ready_at * 30, 51),
+		"攻撃間隔より硬直が長いときは51刻み目まで待つ")
+	recovery.value = 0.4
+	cooldown.value = 8.0
+	_check(is_equal_approx(float(preview.call("volley_state").reuse_ready_at) * 30, 274)
+		and seek.max_value > 9.0 and skill == authored,
+		"長い攻撃間隔でも再生位置を伸ばし、下見の数値を技に保存しない")
+	var people := dialog.find_child("SkillAssignmentPerson", true, false) as OptionButton
+	people.select(1)
+	people.item_selected.emit(1)
+	people.select(0)
+	people.item_selected.emit(0)
+	_check(cooldown.value == 0.5, "人材を選び直すと装備込みの間隔に戻る")
+	windup.value = original.x
+	interval.value = original.y
+	recovery.value = original.z
+	count.value = original.w
+
+
 func _check_interruption_preview(dialog: Node, seek: HSlider, preview: Control, skill: Dictionary) -> void:
 	var choice := dialog.find_child("SkillVolleyPreviewTarget", true, false) as OptionButton
 	var tick := dialog.find_child("SkillVolleyPreviewTargetTick", true, false) as SpinBox
@@ -140,7 +198,9 @@ func _check_interruption_preview(dialog: Node, seek: HSlider, preview: Control, 
 			and is_equal_approx(canceled.age, 12.0 / 30.0) and is_equal_approx(canceled.recovery_end, 33.0 / 30.0),
 			"対象の無効化の後、次の発射で中断し、発射済みの数を保つ: " + choice.text)
 		seek.value = 1.10
-		_check(preview.call("volley_state").phase == "finished", "実戦と同じ33刻み目で硬直が終わる")
+		var recovered: Dictionary = preview.call("volley_state")
+		_check(recovered.phase == "finished" and recovered.waiting_for_reuse and is_equal_approx(recovered.reuse_ready_at * 30, 34),
+			"中断した18刻みから硬直は33刻み、再使用は34刻みまで待つ")
 		seek.value = 0.20
 		_check(preview.call("volley_state").fired == 1 and not preview.call("volley_target_is_invalid"),
 			"巻き戻せば対象が有効だった最初の発射を再現する")
