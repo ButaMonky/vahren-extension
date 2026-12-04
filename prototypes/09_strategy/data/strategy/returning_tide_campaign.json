@@ -1,7 +1,7 @@
 {
  "format": "vahren-strategy",
  "version": 1,
- "name": "返し潮の灯台（制作中）",
+ "name": "返し潮の灯台",
  "map_image": "strategy/assets/returning_tide_chart.png",
  "start": {
   "year": 1,
@@ -138,18 +138,19 @@
   },
   {
    "id": "tide_keep",
-   "name": "沖の標柱（浮上待ち）",
+   "name": "返し潮の灯台城",
    "x": 950,
    "y": 550,
-   "kind": "ruin",
-   "owner": "",
+   "kind": "castle",
+   "owner": "sill_order",
    "region": "center",
    "income": 0,
    "tags": [],
    "maps": {
     "default": "maps/siege_tide_keep.json"
    },
-   "battle_time_limit_sec": 300
+   "battle_time_limit_sec": 300,
+   "hidden_until_revealed": true
   }
  ],
  "roads": [
@@ -186,14 +187,6 @@
   [
    "east_flat",
    "east_slip"
-  ],
-  [
-   "west_slip",
-   "tide_keep"
-  ],
-  [
-   "east_slip",
-   "tide_keep"
   ]
  ],
  "retreat_routes": [
@@ -418,6 +411,136 @@
      "kind": "dialogue",
      "speaker": "番頭のオサギ",
      "text": "塔とレンは潮門衆に渡った。番所はまだ私たちの手にある。塔の新しい合図を、避難の灯と取り違えるな。",
+     "next": "w_fortress_rise"
+    },
+    {
+     "id": "w_fortress_rise",
+     "kind": "shot",
+     "title": "返し潮の灯台城、浮上",
+     "shot": {
+      "duration": 5.6,
+      "markers": [
+       {
+        "name": "沖の渦",
+        "time": 0
+       },
+       {
+        "name": "灯台城が現れる",
+        "time": 1.45
+       },
+       {
+        "name": "桟橋の合図",
+        "time": 3.35
+       }
+      ],
+      "tracks": [
+       {
+        "id": "沖の渦",
+        "kind": "background",
+        "start": 0,
+        "end": 3.4,
+        "source": "res://data/strategy/assets/returning_tide_keep_before.png"
+       },
+       {
+        "id": "浮上した灯台城",
+        "kind": "background",
+        "start": 1.45,
+        "end": 5.6,
+        "source": "res://data/strategy/assets/returning_tide_keep_rise.png",
+        "keys": {
+         "opacity": [
+          [
+           0,
+           0,
+           "inout"
+          ],
+          [
+           1.9,
+           1,
+           "inout"
+          ]
+         ]
+        }
+       },
+       {
+        "id": "灯火の反射",
+        "kind": "effect",
+        "start": 1.55,
+        "end": 2.7,
+        "properties": {
+         "color": "#ffe0b466"
+        },
+        "keys": {
+         "opacity": [
+          [
+           0,
+           0,
+           "linear"
+          ],
+          [
+           0.43,
+           0.28,
+           "out"
+          ],
+          [
+           1.15,
+           0,
+           "inout"
+          ]
+         ]
+        }
+       },
+       {
+        "id": "渦の字幕",
+        "kind": "caption",
+        "start": 0.35,
+        "end": 1.83,
+        "properties": {
+         "text": "沖の流れが、ひとつの輪を描いた。",
+         "x": 960,
+         "y": 886
+        }
+       },
+       {
+        "id": "灯台城の字幕",
+        "kind": "caption",
+        "start": 3.35,
+        "end": 5.6,
+        "properties": {
+         "text": "返し潮の灯台城\n灯がともり、桟橋が水面に現れた。",
+         "x": 960,
+         "y": 866
+        },
+        "keys": {
+         "opacity": [
+          [
+           0,
+           0,
+           "linear"
+          ],
+          [
+           0.32,
+           1,
+           "out"
+          ]
+         ]
+        }
+       }
+      ]
+     },
+     "next": "w_reveal_keep"
+    },
+    {
+     "id": "w_reveal_keep",
+     "kind": "lua_effect",
+     "lua": "reveal_fortress('tide_keep', 'west_slip')\nmove_person('razu', 'shoal_mooring', 'tide_keep')\nmove_person('muro', 'shoal_mooring', 'tide_keep')",
+     "next": "w_landing_notice"
+    },
+    {
+     "id": "w_landing_notice",
+     "kind": "dialogue",
+     "speaker": "櫂のサヤ",
+     "text": "水門台から桟橋に届く。野戦の隊も山道を通して、予備隊と合流させよう。",
      "next": "w_siege_ready"
     },
     {
@@ -437,13 +560,13 @@
      "id": "w_siege_pending",
      "kind": "dialogue",
      "speaker": "櫂のサヤ",
-     "text": "沖の標柱が鳴った。灯台が上がるまで、開いた道と避難先を確かめよう。",
+     "text": "桟橋と守り手の配置を確認できなかった。岸へ戻って陣を整えよう。",
      "next": "w_blocked"
     },
     {
      "id": "w_blocked",
      "kind": "end",
-     "text": "制作中の区切りです。合図塔とレンの隊は潮門衆に移りました。戦略地図に戻り、再開発した街、山道、引き継ぎ後の所属を確認できます。灯台城の浮上は準備中です。",
+     "text": "攻城に必要な状態がそろわないため、戦略地図へ戻ります。",
      "next_event": ""
     }
    ]
@@ -711,6 +834,136 @@
      "kind": "dialogue",
      "speaker": "番頭のオサギ",
      "text": "塔とレンは潮門衆に渡った。番所はまだ私たちの手にある。塔の新しい合図を、避難の灯と取り違えるな。",
+     "next": "e_fortress_rise"
+    },
+    {
+     "id": "e_fortress_rise",
+     "kind": "shot",
+     "title": "返し潮の灯台城、浮上",
+     "shot": {
+      "duration": 5.6,
+      "markers": [
+       {
+        "name": "沖の渦",
+        "time": 0
+       },
+       {
+        "name": "灯台城が現れる",
+        "time": 1.45
+       },
+       {
+        "name": "桟橋の合図",
+        "time": 3.35
+       }
+      ],
+      "tracks": [
+       {
+        "id": "沖の渦",
+        "kind": "background",
+        "start": 0,
+        "end": 3.4,
+        "source": "res://data/strategy/assets/returning_tide_keep_before.png"
+       },
+       {
+        "id": "浮上した灯台城",
+        "kind": "background",
+        "start": 1.45,
+        "end": 5.6,
+        "source": "res://data/strategy/assets/returning_tide_keep_rise.png",
+        "keys": {
+         "opacity": [
+          [
+           0,
+           0,
+           "inout"
+          ],
+          [
+           1.9,
+           1,
+           "inout"
+          ]
+         ]
+        }
+       },
+       {
+        "id": "灯火の反射",
+        "kind": "effect",
+        "start": 1.55,
+        "end": 2.7,
+        "properties": {
+         "color": "#ffe0b466"
+        },
+        "keys": {
+         "opacity": [
+          [
+           0,
+           0,
+           "linear"
+          ],
+          [
+           0.43,
+           0.28,
+           "out"
+          ],
+          [
+           1.15,
+           0,
+           "inout"
+          ]
+         ]
+        }
+       },
+       {
+        "id": "渦の字幕",
+        "kind": "caption",
+        "start": 0.35,
+        "end": 1.83,
+        "properties": {
+         "text": "沖の流れが、ひとつの輪を描いた。",
+         "x": 960,
+         "y": 886
+        }
+       },
+       {
+        "id": "灯台城の字幕",
+        "kind": "caption",
+        "start": 3.35,
+        "end": 5.6,
+        "properties": {
+         "text": "返し潮の灯台城\n灯がともり、桟橋が水面に現れた。",
+         "x": 960,
+         "y": 866
+        },
+        "keys": {
+         "opacity": [
+          [
+           0,
+           0,
+           "linear"
+          ],
+          [
+           0.32,
+           1,
+           "out"
+          ]
+         ]
+        }
+       }
+      ]
+     },
+     "next": "e_reveal_keep"
+    },
+    {
+     "id": "e_reveal_keep",
+     "kind": "lua_effect",
+     "lua": "reveal_fortress('tide_keep', 'east_slip')\nmove_person('razu', 'shoal_mooring', 'tide_keep')\nmove_person('muro', 'shoal_mooring', 'tide_keep')",
+     "next": "e_landing_notice"
+    },
+    {
+     "id": "e_landing_notice",
+     "kind": "dialogue",
+     "speaker": "灯守のトウマ",
+     "text": "山明かり台から桟橋に届く。野戦の隊も山道を通して、予備隊と合流させよう。",
      "next": "e_siege_ready"
     },
     {
@@ -730,13 +983,13 @@
      "id": "e_siege_pending",
      "kind": "dialogue",
      "speaker": "灯守のトウマ",
-     "text": "沖の標柱が鳴った。灯台が上がるまで、開いた道と避難先を確かめよう。",
+     "text": "桟橋と守り手の配置を確認できなかった。岸へ戻って陣を整えよう。",
      "next": "e_blocked"
     },
     {
      "id": "e_blocked",
      "kind": "end",
-     "text": "制作中の区切りです。合図塔とレンの隊は潮門衆に移りました。戦略地図に戻り、再開発した街、山道、引き継ぎ後の所属を確認できます。灯台城の浮上は準備中です。",
+     "text": "攻城に必要な状態がそろわないため、戦略地図へ戻ります。",
      "next_event": ""
     }
    ]
