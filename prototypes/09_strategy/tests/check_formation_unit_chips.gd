@@ -105,15 +105,55 @@ func _strategy() -> void:
 		_check(false, "戦略画面で守備隊のいる出撃先を選べる")
 		ui.queue_free()
 		return
+	core.persons[selected_id].troops = 7
 	ui.on_map_click(ui.base_pos(core.persons[selected_id].base), MOUSE_BUTTON_LEFT)
+	var detail := ui.find_child("SelectedFormation", true, false)
+	_check(detail != null and detail.find_child("FormationStrip", true, false) != null and ui.person_list.get_selected_items().is_empty(),
+		"拠点を開いた時点で先頭の部隊を表示し、人材は選択しない")
+	var picked_index := -1
 	for i: int in ui.person_list.item_count:
 		if ui.person_list.get_item_metadata(i) == selected_id:
+			picked_index = i
 			_check(ui.person_list.get_item_icon(i) != null, "拠点の人材選択にチップ")
 			ui.person_list.select(i)
 			ui.person_list.multi_selected.emit(i, true)
 			break
 	await process_frame
+	var preview := detail.find_child("FormationStrip", true, false) if detail != null else null
+	_check(preview != null and preview.slot_count() == 8, "拠点で隊長1人と兵7人を個別表示")
+	if preview != null:
+		_check("Lv" in preview._get_tooltip(Vector2(20, 20))
+			and "兵 1人目" in preview._get_tooltip(Vector2(64, 20))
+			and not "Lv" in preview._get_tooltip(Vector2(64, 20)), "隊長のレベルと兵の役割だけを表示")
+	var second_index: int = (picked_index + 1) % ui.person_list.item_count
+	ui.person_list.select(second_index, false)
+	ui.person_list.multi_selected.emit(second_index, true)
+	await process_frame
+	_check(detail != null and detail.find_children("FormationStrip*", "Control", true, false).size() == 2,
+		"拠点で2部隊を選ぶと両方の隊員を見比べられる")
+	_check(ui.get_global_rect().encloses(ui.buttons.end.get_global_rect()),
+		"編成を複数表示しても右欄下のボタンが画面内にある")
 	await _capture("selection")
+	ui.person_list.deselect(second_index)
+	ui.person_list.multi_selected.emit(second_index, false)
+	ui.buttons.roster.pressed.emit()
+	await process_frame
+	var tree := ui.dialog.find_child("RosterTable", true, false) as Tree
+	if tree != null:
+		var item := tree.get_root().get_first_child()
+		while item != null and item.get_metadata(0) != selected_id:
+			item = item.get_next()
+		if item != null:
+			item.select(0)
+			tree.item_selected.emit()
+	await process_frame
+	var roster_detail: Node = ui.dialog.find_child("RosterFormation", true, false)
+	var roster_strip: Node = roster_detail.find_child("FormationStrip", true, false) if roster_detail != null else null
+	_check(roster_strip != null and roster_strip.slot_count() == 8, "人材一覧でも隊長1人と兵7人を個別表示")
+	await _capture("roster")
+	if tree != null:
+		tree.item_activated.emit()
+	_check(ui.dialog == null and ui._selected_ids() == [selected_id], "人材一覧から選んだ隊長がそのまま出撃の選択に入る")
 	_check(not ui.buttons.attack.disabled, "プレイヤーの人材を選ぶと出撃ボタンを押せる")
 	ui.buttons.attack.pressed.emit()
 	ui.on_map_click(ui.base_pos(target), MOUSE_BUTTON_LEFT)
@@ -125,13 +165,13 @@ func _strategy() -> void:
 	var compact := true
 	var columns := scroll.get_node_or_null("SortieSquadColumns") if scroll != null else null
 	if columns != null:
-		for chip: TextureRect in columns.find_children("*", "TextureRect", true, false):
-			has_texture = has_texture or chip.texture != null
-			compact = compact and is_equal_approx(chip.size.x, chip.size.y)
+		for strip: Control in columns.find_children("FormationStrip*", "Control", true, false):
+			has_texture = has_texture or strip.leader_texture != null
+			compact = compact and strip.get_combined_minimum_size().x <= 380
 		for label: Label in columns.find_children("*", "Label", true, false):
-			has_count = has_count or label.text.begins_with("×")
+			has_count = has_count or "×" in label.text
 	_check(has_texture and has_count, "普段の出撃操作で確認一覧にチップと兵数")
-	_check(scroll != null and compact, "出撃確認のチップは正方形の枠に収まる")
+	_check(scroll != null and has_texture and compact, "出撃確認のチップが各陣営の列に収まる")
 	if ui.dialog != null:
 		var stop: Button
 		for button: Button in ui.dialog.find_children("*", "Button", true, false):
@@ -149,6 +189,8 @@ func _strategy() -> void:
 		person.name = "確認用の人材 %d" % (i + 1)
 		if i == 0:
 			person.troops = 0
+		if i == 1:
+			person.troops = 10
 		core.persons[pid] = person
 		attack.attackers.append(pid)
 	ui._open_battle_dialog(attack, "attack")
@@ -164,6 +206,13 @@ func _strategy() -> void:
 		for label: Label in scroll.find_children("*", "Label", true, false):
 			zero = zero or "兵 0人" in label.text
 		_check(zero, "兵0人は文字で確認できる")
+		var strips := scroll.find_children("FormationStrip*", "Control", true, false)
+		var single := strips.filter(func(s): return s.slot_count() == 1)
+		var wrapped := strips.filter(func(s): return s.slot_count() == 11 and s._get_tooltip(Vector2(20, 20)).begins_with("確認用の人材 2　"))
+		_check(single.size() == 1, "兵0人の部隊は隊長だけ1枚")
+		_check(wrapped.size() == 1 and single.size() == 1 and wrapped[0].get_combined_minimum_size().y > single[0].get_combined_minimum_size().y
+			and "兵 8人目" in wrapped[0]._get_tooltip(Vector2(20, 70)), "隊長1人と兵10人は9枚目から折り返す")
+		_check(strips.size() == attack.attackers.size() + attack.defenders.size(), "多数の部隊でも1部隊につき描画部品は1個")
 		scroll.scroll_vertical = 0
 	else:
 		_check(false, "多数の部隊の確認にスクロール欄がある")

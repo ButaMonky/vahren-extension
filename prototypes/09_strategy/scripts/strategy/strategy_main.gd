@@ -13,6 +13,7 @@ const WORKSHOP_BRIDGE_MAP := "maps/town_workshop_bridge.json"
 const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const UnitChip := preload("res://scripts/formation_unit_chip.gd")
+const FormationStrip := preload("res://scripts/strategy/formation_strip.gd")
 
 const MAP_W := 1500
 const PANEL_W := 420
@@ -43,6 +44,8 @@ var base_title := Label.new()
 var base_info := Label.new()
 var person_list := ItemList.new()
 var _unit_chips := UnitChip.new()
+var _selected_formation: ScrollContainer
+var _selected_formation_rows: VBoxContainer
 var hint := Label.new()
 var buttons := {}
 var dialog_layer := Control.new()
@@ -158,17 +161,19 @@ func _build_ui() -> void:
 	pl.modulate = Color(0.8, 0.8, 0.75)
 	vb.add_child(pl)
 	var chip_key := Label.new()
-	chip_key.text = "チップは左から隊長、兵"
+	chip_key.text = "一覧のチップは左から隊長、兵"
 	chip_key.add_theme_font_size_override("font_size", 15)
 	chip_key.modulate = Color(0.8, 0.8, 0.75)
 	vb.add_child(chip_key)
 	person_list.select_mode = ItemList.SELECT_MULTI
-	person_list.custom_minimum_size = Vector2(0, 330)
+	person_list.custom_minimum_size = Vector2(0, 165)
 	person_list.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	person_list.add_theme_font_size_override("font_size", 18)
-	person_list.multi_selected.connect(func(_i, _s): _refresh_buttons())
-	person_list.item_selected.connect(func(_i): _refresh_buttons())
+	person_list.multi_selected.connect(func(_i, _s): _refresh_formation_selection())
+	person_list.item_selected.connect(func(_i): _refresh_formation_selection())
 	vb.add_child(person_list)
+	_selected_formation_rows = _formation_preview(vb, "SelectedFormation", 210)
+	_selected_formation = _selected_formation_rows.get_parent() as ScrollContainer
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 8)
@@ -320,7 +325,7 @@ func _refresh_panel() -> void:
 	if selected_base == "":
 		base_title.text = "拠点を選んでください"
 		base_info.text = "地図の拠点をクリックすると、ここに情報と命令が出ます。"
-		_refresh_buttons()
+		_refresh_formation_selection()
 		return
 	var b: Dictionary = core.bases[selected_base]
 	base_title.text = String(b["name"])
@@ -344,7 +349,46 @@ func _refresh_panel() -> void:
 			person_list.set_item_custom_fg_color(idx, core.faction_color(String(p["faction"])).lightened(0.35))
 		if prev.has(p["id"]):
 			person_list.select(idx, false)
+	_refresh_formation_selection()
+
+
+# 選んだ人材の部隊を見比べる。選ぶ前は、この拠点の先頭の部隊を表示する。
+func _refresh_formation_selection() -> void:
+	_clear_formation_preview(_selected_formation_rows)
+	_selected_formation.visible = person_list.item_count > 0
+	if person_list.item_count > 0:
+		var ids := _selected_ids()
+		if ids.is_empty():
+			ids.append(person_list.get_item_metadata(0))
+		for pid in ids:
+			_add_person_formation(_selected_formation_rows, core.persons[pid])
 	_refresh_buttons()
+
+
+# 部隊が大きいときも、一覧の操作ボタンを押せる高さに収める。
+func _formation_preview(parent: Container, preview_name: String, height: int) -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	scroll.name = preview_name
+	scroll.custom_minimum_size.y = height
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	parent.add_child(scroll)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(rows)
+	return rows
+
+
+# 選択一覧を描き直す前に、前の部隊の画面部品を外す。
+func _clear_formation_preview(rows: VBoxContainer) -> void:
+	for old in rows.get_children():
+		rows.remove_child(old)
+		old.queue_free()
+
+
+# 戦略画面の選択では人材の現在の兵種と兵数を表示する。
+func _add_person_formation(parent: VBoxContainer, person: Dictionary) -> void:
+	var team := 0 if person["faction"] == core.player_faction() else 1
+	_add_formation(parent, person, String(person["leader"]), String(person["troop"]), int(person["troops"]), team)
 
 
 func _selected_ids() -> Array:
@@ -876,7 +920,13 @@ func _open_battle_dialog(at: Dictionary, side: String) -> void:
 	_label(vb, "季節：%s　天気：%s　地図：%s" % [core.season()["name"], core.weather_name(core.weather_of_base(at["to"])), stage["map"].get_file()], 18, Color(0.8, 0.85, 1))
 	var scroll := ScrollContainer.new()
 	scroll.name = "SortieSquads"
-	scroll.custom_minimum_size.y = minf(460, 88 + 70 * maxi(att.size(), dfn.size()))
+	var tallies := [0, 0]
+	for squad: Dictionary in stage.squads:
+		var team := int(squad["team"])
+		var troops: Array = squad["troops"]
+		var count := int(troops[0]["count"]) if not troops.is_empty() else 0
+		tallies[team] += 58 + int(FormationStrip.CELL.y) * ceili(float(count + 1) / FormationStrip.COLUMNS)
+	scroll.custom_minimum_size.y = minf(460, 76 + maxi(tallies[0], tallies[1]))
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	vb.add_child(scroll)
 	var hb := HBoxContainer.new()
@@ -906,43 +956,27 @@ func _open_battle_dialog(at: Dictionary, side: String) -> void:
 		_auto_battle(at, stage)
 
 
-# 戦闘に渡す隊長・兵・陣営を使い、兵のチップは人数にかかわらず1枚で示す。
+# 出撃確認は戦闘へ実際に渡す隊長・兵種・兵数・陣営を使う。
 func _add_sortie_squad(col: VBoxContainer, person: Dictionary, squad: Dictionary) -> void:
 	col.add_child(HSeparator.new())
-	_label(col, "%s  Lv%d" % [person["name"], int(person["level"])], 18)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
-	col.add_child(row)
-	var team := int(squad["team"])
-	_add_sortie_chip(row, String(squad["leader"]), team)
-	_label(row, "隊長", 16).autowrap_mode = TextServer.AUTOWRAP_OFF
 	var troops: Array = squad["troops"]
-	if troops.is_empty():
-		_add_sortie_chip(row, "", team)
-		_label(row, "兵 0人", 16).autowrap_mode = TextServer.AUTOWRAP_OFF
-	else:
-		var troop: Dictionary = troops[0]
-		var id := String(troop["type"])
-		_add_sortie_chip(row, id, team)
-		var troop_label := _label(row, core.troop_name(id), 16)
-		troop_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-		troop_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		troop_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		troop_label.tooltip_text = troop_label.text
-		_label(row, "×%d" % int(troop["count"]), 16).autowrap_mode = TextServer.AUTOWRAP_OFF
+	var troop: Dictionary = troops[0] if not troops.is_empty() else {}
+	_add_formation(col, person, String(squad["leader"]), String(troop.get("type", "")),
+		int(troop.get("count", 0)), int(squad["team"]))
 
 
-# 画像がない兵種でも、固定枠の隣の名称と人数は表示する。
-func _add_sortie_chip(row: HBoxContainer, id: String, team: int) -> void:
-	var chip := TextureRect.new()
-	chip.custom_minimum_size = Vector2(UnitChip.CHIP_SIZE, UnitChip.CHIP_SIZE)
-	chip.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	chip.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
-	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	chip.texture = _unit_chips.texture(core.unit_defs, id, team)
-	chip.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(chip)
+# 名前と兵数の下に1人ずつ並べる。チップを指すと誰の絵か分かる。
+func _add_formation(parent: VBoxContainer, person: Dictionary, leader: String, troop: String,
+		troops: int, team: int) -> void:
+	var troop_name: String = core.troop_name(troop) if troops > 0 else ""
+	var summary := "%s ×%d" % [troop_name, troops] if troops > 0 else "兵 0人"
+	_label(parent, "%s　%s" % [person["name"], summary], 17)
+	var strip := FormationStrip.new()
+	strip.name = "FormationStrip"
+	strip.setup(_unit_chips.texture(core.unit_defs, leader, team),
+		_unit_chips.texture(core.unit_defs, troop, team) if troops > 0 else null,
+		String(person["name"]), core.troop_name(leader), troop_name, int(person["level"]), troops)
+	parent.add_child(strip, true)
 
 
 func _fight(at: Dictionary, stage: Dictionary) -> void:
@@ -1081,7 +1115,7 @@ func _open_roster(filter := "mine", sort_column := -1, ascending := true) -> voi
 		hb.add_child(b)
 	var tree := Tree.new()
 	tree.name = "RosterTable"
-	tree.custom_minimum_size = Vector2(1260, 620)
+	tree.custom_minimum_size = Vector2(1260, 505)
 	tree.columns = 8
 	tree.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	tree.column_titles_visible = true
@@ -1109,6 +1143,10 @@ func _open_roster(filter := "mine", sort_column := -1, ascending := true) -> voi
 	tree.column_title_clicked.connect(func(column: int, button: int):
 		if button == MOUSE_BUTTON_LEFT:
 			_open_roster(filter, column, not ascending if column == sort_column else true))
+	vb.add_child(tree)
+	var preview := _formation_preview(vb, "RosterFormation", 115)
+	tree.item_selected.connect(_refresh_roster_formation.bind(tree, preview))
+	_refresh_roster_formation(tree, preview)
 	tree.item_activated.connect(func():
 		var it := tree.get_selected()
 		if it == null:
@@ -1122,10 +1160,19 @@ func _open_roster(filter := "mine", sort_column := -1, ascending := true) -> voi
 				person_list.select(i, false)
 				person_list.ensure_current_is_visible()
 				break
-		_refresh_buttons())
-	vb.add_child(tree)
+		_refresh_formation_selection())
 	_label(vb, "列名をクリックして並べ替え。行をダブルクリックして、その人材を選びます。", 16, Color(0.7, 0.7, 0.7))
 	_finish_dialog(vb)
+
+
+# 人材一覧では、選択中の行の部隊を下に展開する。
+func _refresh_roster_formation(tree: Tree, preview: VBoxContainer) -> void:
+	_clear_formation_preview(preview)
+	var item := tree.get_selected()
+	if item == null:
+		item = tree.get_root().get_first_child()
+	if item != null:
+		_add_person_formation(preview, core.persons[item.get_metadata(0)])
 
 
 func _roster_rows(filter: String, column: int, ascending: bool) -> Array[Dictionary]:
