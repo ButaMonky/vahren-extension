@@ -1147,28 +1147,30 @@ void Battle::advance_homing_shots() {
 			const UnitType &type = types[source.type];
 			const HomingDef &def = type.homing;
 			const Flight result = fly_toward(shot.pos, shot.left, target, def.speed * dt);
+			const Vec2 landing = target.pos;
 			if (result == Flight::hit) {
-				const Vec2 landing = target.pos;
 				attack(source, target, true);
-				if (type.impact_field.radius > 0) {
-					const auto reserved = std::count_if(fields.begin(), fields.end(), [](const GroundField &field) {
-						return field.effect_override != GROUND_FIELD_SOURCE_EFFECT;
-					});
-					if (reserved < IMPACT_FIELD_LIMIT) {
-						const int delay = type.impact_field_delay > 0 ? ground_field_ticks(type.impact_field_delay, rules.tick_rate) : 0;
-						const int start = tick + delay;
-						const int expiry = start + ground_field_ticks(type.impact_field.duration, rules.tick_rate);
-						fields.push_back({source.id, start, expiry, start, 0, landing,
-								type.impact_field, type.impact_field_effect});
-					}
+			}
+			const bool start_field = type.impact_field_on_range_end ? result == Flight::expired : result == Flight::hit;
+			if (start_field && type.impact_field.radius > 0) {
+				const auto reserved = std::count_if(fields.begin(), fields.end(), [](const GroundField &field) {
+					return field.effect_override != GROUND_FIELD_SOURCE_EFFECT;
+				});
+				if (reserved < IMPACT_FIELD_LIMIT) {
+					const int delay = type.impact_field_delay > 0 ? ground_field_ticks(type.impact_field_delay, rules.tick_rate) : 0;
+					const int start = tick + delay;
+					const int expiry = start + ground_field_ticks(type.impact_field.duration, rules.tick_rate);
+					const Vec2 center = result == Flight::hit ? landing : shot.pos;
+					fields.push_back({source.id, start, expiry, start, 0, center,
+							type.impact_field, type.impact_field_effect});
 				}
-				if (def.impact_radius > 0) {
-					area_victims(source, landing, def.impact_radius, target.id, victims);
-					const float power = std::max(1.0f, types[source.type].atk * source.m_atk * def.impact_factor);
-					impacts.push_back({landing, def.impact_radius, power, -1, true});
-					for (int id : victims) {
-						attack(source, units[id], true, def.impact_factor, HIT_SECONDARY);
-					}
+			}
+			if (result == Flight::hit && def.impact_radius > 0) {
+				area_victims(source, landing, def.impact_radius, target.id, victims);
+				const float power = std::max(1.0f, types[source.type].atk * source.m_atk * def.impact_factor);
+				impacts.push_back({landing, def.impact_radius, power, -1, true});
+				for (int id : victims) {
+					attack(source, units[id], true, def.impact_factor, HIT_SECONDARY);
 				}
 			}
 			if (result != Flight::moving) {

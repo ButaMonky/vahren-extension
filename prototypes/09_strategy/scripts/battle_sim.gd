@@ -1091,10 +1091,12 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 				"hit_end": config.hit_end, "radius": def.get("motion_hit_radius", 0.3)}
 	if not skill.is_empty():
 		def = CombatSkill.apply(def, skill, type_index)
-	if not followup.is_empty():
+	if not followup.is_empty() and (followup.get("trigger", "hit") != "range_end"
+			or native.has_method(&"supports_range_end_followup")):
 		var field := CombatSkill.apply({}, followup.field)
 		def["impact_field"] = field.ground_field
 		def["impact_field_delay"] = followup.delay
+		def["impact_field_trigger"] = followup.get("trigger", "hit")
 		def["impact_field_effect"] = field.get("on_hit_effect", "")
 		def["impact_field_lua"] = field.get("on_hit_lua", "")
 		if field.has("ground_particles"):

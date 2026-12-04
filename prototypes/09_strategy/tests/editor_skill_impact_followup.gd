@@ -11,6 +11,7 @@ var _parent := ""
 var _child := ""
 var _landing := -1
 var _created_preset := ""
+var _range_end := OS.get_environment("VAHREN_FOLLOWUP_RANGE_END") == "1"
 
 
 func _run() -> void:
@@ -107,12 +108,28 @@ func _author() -> void:
 	_check(preview.followup_state() == {"active": 0, "pending": 1}, "命中の後、発動までの待ち時間を下見")
 	seek.value = 0.70
 	_check(preview.followup_state() == {"active": 1, "pending": 0}, "遅れが過ぎると設置技の円を下見")
+	var trigger := dialog.find_child("SkillImpactFollowupTrigger", true, false) as OptionButton
+	_check(trigger != null and not trigger.disabled and trigger.selected == 0, "従来の設置技は命中が初期値")
+	if trigger != null:
+		trigger.select(1)
+		trigger.item_selected.emit(1)
+		seek.value = 0.40
+		_check(preview.followup_state() == {"active": 0, "pending": 1}, "射程切れの後に予約が始まる")
+		seek.value = 0.75
+		_check(preview.followup_state() == {"active": 1, "pending": 0}
+			and preview.impact_followup.trigger == "range_end", "射程切れの設置技を下見")
+		if not _range_end:
+			trigger.select(0)
+			trigger.item_selected.emit(0)
+			seek.value = 0.70
 	var capture := OS.get_environment("VAHREN_FOLLOWUP_CAPTURE")
 	if not capture.is_empty():
 		await RenderingServer.frame_post_draw
 		_check(root.get_texture().get_image().save_png(capture) == OK, "1920×1080の制作画面を撮影")
 	seek.value = 0.0
 	_check(preview.followup_state() == {"active": 0, "pending": 0}, "下見を戻すと発動状態も戻る")
+	if _range_end:
+		(dialog.find_child("SkillShotDistance", true, false) as SpinBox).value = 2.0
 	var parent: Dictionary = editor.doc.data.battle_skills[_parent]
 	var label: String = parent.name
 	parent.name = ""
@@ -167,7 +184,10 @@ func _install_fixture(game: Node) -> bool:
 		return false
 	game._workshop_scenario = receiver.data
 	game._workshop_portable_work = BundleAssets.portable_identity(scenario_path)
-	return receiver.data.battle_skills[_parent].impact_followup == {"skill": _child, "delay": 0.4}
+	var expected := {"skill": _child, "delay": 0.4}
+	if _range_end:
+		expected.trigger = "range_end"
+	return receiver.data.battle_skills[_parent].impact_followup == expected
 
 
 func _begin() -> void:
@@ -198,9 +218,17 @@ func _begin() -> void:
 	var battle := current_scene
 	battle.paused = true
 	battle.sim.set_auto(0, true)
+	var seen_flight := false
 	for step in 280:
 		battle.sim.step()
 		battle.view.on_step()
+		if _range_end:
+			var flying: bool = not battle.sim.native.get_homing_shots().is_empty()
+			if seen_flight and not flying:
+				_landing = battle.sim.tick
+				break
+			seen_flight = flying
+			continue
 		var events: PackedFloat32Array = battle.sim.native.get_events()
 		for row in range(0, events.size(), 5):
 			if int(events[row]) == 0 and int(events[row + 1]) == battle.sim.squad_leader[0]:
@@ -209,13 +237,13 @@ func _begin() -> void:
 		if _landing >= 0:
 			break
 	if not _check(_landing > 0 and battle.sim.native.get_ground_fields().is_empty(),
-			"通常戦闘で着弾し、設置技がまだ出ていない刻みを選ぶ"):
+			"通常戦闘で弾が消え、設置技がまだ出ていない刻みを選ぶ"):
 		return
 	_check(battle.view._ground_skill_particles != null and battle.view._ground_skill_particles.plays.is_empty(),
 		"親の直撃で子の粒子を先に出さない")
 	_key(KEY_F5)
 	var saved: Dictionary = Loader.load_json(_bridge.save_path(0))
-	_check(int(saved.get("active_battle", {}).get("tick", -1)) == _landing, "着弾直後の予約を通常のF5で保存")
+	_check(int(saved.get("active_battle", {}).get("tick", -1)) == _landing, "飛行終了直後の予約を通常のF5で保存")
 	if not _check(_press(battle, "保存してタイトルへ"), "通常の操作で戦闘を中断する"):
 		return
 	await scene_changed
@@ -240,7 +268,9 @@ func _resume() -> void:
 	var visible := PackedInt32Array()
 	var correct := true
 	var same := true
-	var particle_started := false
+	var placed_particle := false
+	var hit_particle := false
+	var enemies_in_field := 0
 	for delta in range(1, 15):
 		battle.sim.step()
 		battle.view.on_step()
@@ -252,8 +282,20 @@ func _resume() -> void:
 			correct = correct and fields.size() == 7
 		if delta == 12 and battle.view._ground_skill_particles != null:
 			var phases: Array = battle.view._ground_skill_particles.plays.map(func(play: Dictionary) -> String: return play.phase)
-			particle_started = "place" in phases and "hit" in phases
+			placed_particle = "place" in phases
+			hit_particle = "hit" in phases
+			if fields.size() == 7:
+				var center := Vector2(fields[1], fields[2])
+				var positions: PackedVector2Array = battle.sim.native.get_positions()
+				for index in positions.size():
+					if battle.sim.team[index] != battle.sim.team[int(fields[0])] \
+							and positions[index].distance_to(center) <= fields[3] + 0.35:
+						enemies_in_field += 1
 	_check(correct and visible == PackedInt32Array([12, 13, 14]),
 		"12刻み後から円が描かれ、保留分は一度だけ発動する")
-	_check(particle_started, "子の設置技で選んだ粒子が発動とともに出る")
+	if _range_end:
+		_check(placed_particle and not hit_particle and enemies_in_field == 0,
+			"空の場所に設置粒子が出て、命中粒子は出ない")
+	else:
+		_check(placed_particle and hit_particle, "子の設置技で選んだ粒子が発動とともに出る")
 	_check(same, "描画と粒子の有無で命中と発動順が変わらない")

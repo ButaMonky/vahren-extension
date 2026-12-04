@@ -59,6 +59,7 @@ public:
 	// 技などから対象に一度だけ効果をかける。
 	bool set_unit_type_on_hit_effect(int type, int def);
 	bool set_unit_type_impact_field_effect(int type, int def);
+	bool supports_range_end_followup() const { return true; }
 	void apply_effect(int unit, int def, int stacks);
 	bool remove_effect(int unit, int def);
 	// 効果の番号・重なり・残りの刻みを効果ごとに返す。

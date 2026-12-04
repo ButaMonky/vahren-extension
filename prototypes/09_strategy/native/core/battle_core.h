@@ -223,6 +223,7 @@ struct UnitType {
 	GroundFieldDef impact_field;
 	double impact_field_delay = 0;
 	int impact_field_effect = -1;
+	bool impact_field_on_range_end = false;
 	SummonWave summon_wave;
 	float ally_heal_amount = 0;
 	int on_hit_effect = -1;

@@ -449,8 +449,12 @@ class SkillPreview extends Control:
 		return Vector2(value, 0).x
 
 	# 静止した相手への下見。fly_toward と同じく、各刻みで現在の座標と残距離を更新する。
-	static func homing_flight(data: Dictionary) -> Dictionary:
-		var target := HOMING_ORIGIN + Vector2(float(data.reach), 0)
+	static func homing_flight(data: Dictionary, miss := false) -> Dictionary:
+		var reach := float(data.reach)
+		if miss:
+			# 発射は射程内で成立し、最初の飛行刻みまでに標的が離れた例。
+			reach = maxf(reach, float(data.distance) + HOMING_TARGET_RADIUS + 1.0)
+		var target := HOMING_ORIGIN + Vector2(reach, 0)
 		var point := HOMING_ORIGIN
 		var left := _single(float(data.distance))
 		var step := _single(_single(float(data.speed)) * _single(1.0 / PREVIEW_TICK_RATE))
@@ -469,12 +473,13 @@ class SkillPreview extends Control:
 			point = next
 			positions.append(point.x - HOMING_ORIGIN.x)
 			left = _single(left - travel)
-		return {"positions": positions, "hit": -1}
+		return {"positions": positions, "hit": -1, "end": positions.size() - 1}
 
 	func _current_homing_flight() -> Dictionary:
-		var inputs := Vector3(float(skill.reach), float(skill.speed), float(skill.distance))
+		var miss: bool = impact_followup.get("trigger", "hit") == "range_end"
+		var inputs := Vector3(-float(skill.reach) if miss else float(skill.reach), float(skill.speed), float(skill.distance))
 		if _homing_flight.is_empty() or _homing_inputs != inputs:
-			_homing_flight = homing_flight(skill)
+			_homing_flight = homing_flight(skill, miss)
 			_homing_inputs = inputs
 		return _homing_flight
 
@@ -488,7 +493,9 @@ class SkillPreview extends Control:
 	func followup_state() -> Dictionary:
 		if impact_followup.is_empty():
 			return {}
-		var first := followup_start_frame(int(_current_homing_flight().hit), impact_followup)
+		var flight := _current_homing_flight()
+		var trigger_frame := int(flight.get("end", -1)) if impact_followup.get("trigger", "hit") == "range_end" else int(flight.hit)
+		var first := followup_start_frame(trigger_frame, impact_followup)
 		if first < 0:
 			return {}
 		var frame := floori(time * PREVIEW_TICK_RATE + 0.0001)
@@ -529,6 +536,9 @@ class SkillPreview extends Control:
 		var field: Dictionary = impact_followup.get("field", {})
 		var field_radius := float(field.get("radius", 0.0))
 		var outer_radius := maxf(radius, field_radius)
+		var miss: bool = impact_followup.get("trigger", "hit") == "range_end"
+		if miss:
+			reach = maxf(reach, distance + HOMING_TARGET_RADIUS + 1.0)
 		var step := (size.x - 88.0) / maxf(4.0, maxf(reach + outer_radius, distance))
 		if outer_radius > 0.0:
 			step = minf(step, (size.y - 38.0) / (2.0 * outer_radius))
@@ -540,6 +550,8 @@ class SkillPreview extends Control:
 		var frames := floori(age * PREVIEW_TICK_RATE + 0.0001)
 		var flight := _current_homing_flight()
 		var positions: PackedFloat32Array = flight.positions
+		if miss and frames <= 0:
+			target.x = origin.x + float(skill.reach) * step
 		var traveled := positions[clampi(frames, 0, positions.size() - 1)]
 		draw_dashed_line(origin, limit, Color("#526579"), 2.0)
 		draw_circle(origin, 6.0, Color("#70a8e2"))
@@ -563,14 +575,15 @@ class SkillPreview extends Control:
 			draw_circle(origin + Vector2(positions[-1] * step, 0), 4.0, Color("#ffe59b"))
 		var next := followup_state()
 		if int(next.get("active", 0)) > 0:
-			draw_circle(target, field_radius * step, Color("#50c7b444"))
-			draw_circle(target, field_radius * step, Color("#78e4d2"), false, 2.0, true)
+			var field_center := limit if miss else target
+			draw_circle(field_center, field_radius * step, Color("#50c7b444"))
+			draw_circle(field_center, field_radius * step, Color("#78e4d2"), false, 2.0, true)
 			status += "　設置技 %d 件" % int(next.active)
 		if int(next.get("pending", 0)) > 0:
 			status += "　発動待ち %d 件" % int(next.pending)
 		_draw_hit_guide(origin, target, (radius if radius > 0.0 else HOMING_TARGET_RADIUS) * step)
 		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
-			"静止した相手で下見　%.2f 秒　%s" % [time, status])
+			"%s　%.2f 秒　%s" % ["発射後に標的が離れた例" if miss else "静止した相手で下見", time, status])
 
 	# 標的の例を飛距離内に並べる。最初の標的は狙える射程内に置く。
 	func piercing_marks() -> PackedFloat64Array:
@@ -2160,13 +2173,13 @@ func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, previ
 	var skills: Dictionary = scenario.get("battle_skills", {})
 	var link: Dictionary = skill.get("impact_followup", {})
 	var label := Label.new()
-	label.text = "着弾後に出す設置技"
+	label.text = "次に出す設置技"
 	grid.add_child(label)
 	var picker := OptionButton.new()
 	picker.name = "SkillImpactFollowup"
 	picker.fit_to_longest_item = false
 	picker.clip_text = true
-	picker.tooltip_text = "追尾弾が命中した場所で発動します。"
+	picker.tooltip_text = "命中地点、または射程を使い切った地点に設置します。"
 	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	picker.add_item("なし")
 	picker.set_item_metadata(0, "")
@@ -2180,8 +2193,20 @@ func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, previ
 			if link.get("skill") == id:
 				picker.select(picker.item_count - 1)
 	grid.add_child(picker)
+	var trigger_label := Label.new()
+	trigger_label.text = "設置技が出る条件"
+	grid.add_child(trigger_label)
+	var trigger := OptionButton.new()
+	trigger.name = "SkillImpactFollowupTrigger"
+	trigger.add_item("命中")
+	trigger.set_item_metadata(0, "hit")
+	trigger.add_item("射程切れ")
+	trigger.set_item_metadata(1, "range_end")
+	trigger.select(int(link.get("trigger", "hit") == "range_end"))
+	trigger.disabled = picker.selected <= 0
+	grid.add_child(trigger)
 	var delay_label := Label.new()
-	delay_label.text = "着弾からの遅れ（秒）"
+	delay_label.text = "条件成立からの遅れ（秒）"
 	grid.add_child(delay_label)
 	var delay := SpinBox.new()
 	delay.name = "SkillImpactFollowupDelay"
@@ -2199,11 +2224,21 @@ func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, previ
 		edited.emit()
 	picker.item_selected.connect(func(index: int):
 		delay.editable = index > 0
+		trigger.disabled = index <= 0
 		if index > 0:
 			skill.impact_followup = {"skill": picker.get_item_metadata(index), "delay": delay.value}
+			if trigger.selected == 1:
+				skill.impact_followup.trigger = trigger.get_selected_metadata()
 		else:
 			skill.erase("impact_followup")
 		update.call())
+	trigger.item_selected.connect(func(index: int):
+		if skill.has("impact_followup"):
+			if index == 0:
+				skill.impact_followup.erase("trigger")
+			else:
+				skill.impact_followup.trigger = trigger.get_item_metadata(index)
+			update.call())
 	delay.value_changed.connect(func(seconds: float):
 		if skill.has("impact_followup"):
 			skill.impact_followup.delay = seconds
@@ -2651,8 +2686,10 @@ func _preview_duration(skill: Dictionary) -> float:
 		if skill.kind == "homing_shot":
 			var followup := Skill.resolve_impact_followup(skill, scenario.get("battle_skills", {}), _effect_catalog)
 			if not followup.is_empty():
-				var hit := int(SkillPreview.homing_flight(skill).hit)
-				var start := SkillPreview.followup_start_frame(hit, followup)
+				var miss: bool = followup.get("trigger", "hit") == "range_end"
+				var path := SkillPreview.homing_flight(skill, miss)
+				var trigger_frame := int(path.get("end", -1)) if miss else int(path.hit)
+				var start := SkillPreview.followup_start_frame(trigger_frame, followup)
 				if start >= 0:
 					flight = maxf(flight, float(start) / PREVIEW_TICK_RATE + float(followup.field.duration) + 0.1)
 		if not skill.has("projectile_volley"):
@@ -2741,8 +2778,12 @@ func _status() -> void:
 		_notice.text += "\nこの環境の戦闘では踏み込みなしの固定点攻撃になります。"
 	if selected.has("impact_splash") and not ClassDB.class_has_method("BattleNative", "get_homing_impact_splashes"):
 		_notice.text += "\nこの環境の戦闘では追尾弾の追加効果が出ません。"
-	if selected.has("impact_followup") and not ClassDB.class_has_method("BattleNative", "set_unit_type_impact_field_effect"):
-		_notice.text += "\nこの環境の戦闘では着弾後の設置技を試せません。"
+	if selected.has("impact_followup"):
+		if not ClassDB.class_has_method("BattleNative", "set_unit_type_impact_field_effect"):
+			_notice.text += "\nこの環境の戦闘では派生先の設置技を試せません。"
+		elif selected.impact_followup.get("trigger", "hit") == "range_end" \
+				and not ClassDB.class_has_method("BattleNative", "supports_range_end_followup"):
+			_notice.text += "\nこの環境の戦闘では射程切れの設置技を試せません。"
 	if selected.has("on_hit_lua") and (not ClassDB.class_exists("LuaAPI")
 			or not ClassDB.class_has_method("BattleNative", "apply_effect")
 			or not ClassDB.class_has_method("BattleNative", "get_fixed_units")

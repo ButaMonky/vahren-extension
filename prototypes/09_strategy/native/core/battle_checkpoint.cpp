@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 2;
+constexpr uint32_t VERSION = 3;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -74,11 +74,16 @@ struct BattleCheckpoint {
 	CHECKPOINT_RECORD_V2(GroundField, (v.source, v.start_tick, v.expire_tick, v.next_tick, v.pulse_index, v.center, v.def),
 			(v.effect_override))
 	CHECKPOINT_RECORD(SummonWave, v.unit_type, v.count, v.alive_cap, v.windup)
-	CHECKPOINT_RECORD_V2(UnitType, (v.fixed_strike, v.homing, v.piercing, v.instant_beam, v.ricochet, v.chain,
-			v.projectile_volley, v.area_burst, v.ground_field, v.summon_wave, v.ally_heal_amount,
-			v.on_hit_effect, v.hp, v.atk, v.def, v.reach, v.cooldown, v.speed, v.radius, v.ranged,
-			v.projectile_muzzle, v.record_projectile_launch, v.fly, v.mt, v.resist, v.tag_applies),
-			(v.impact_field, v.impact_field_delay, v.impact_field_effect))
+	template <class A, class T> static void record_unit_type(A &io, T &v) {
+		io(v.fixed_strike, v.homing, v.piercing, v.instant_beam, v.ricochet, v.chain,
+				v.projectile_volley, v.area_burst, v.ground_field, v.summon_wave, v.ally_heal_amount,
+				v.on_hit_effect, v.hp, v.atk, v.def, v.reach, v.cooldown, v.speed, v.radius, v.ranged,
+				v.projectile_muzzle, v.record_projectile_launch, v.fly, v.mt, v.resist, v.tag_applies);
+		if (io.version >= 2) io(v.impact_field, v.impact_field_delay, v.impact_field_effect);
+		if (io.version >= 3) io(v.impact_field_on_range_end);
+	}
+	template <class A> static void record(A &io, const UnitType &v) { record_unit_type(io, v); }
+	template <class A> static void record(A &io, UnitType &v) { record_unit_type(io, v); }
 	CHECKPOINT_RECORD(MoveLayer, v.max_step, v.walk, v.cost, v.speed)
 	CHECKPOINT_RECORD(Zone, v.shape, v.cx, v.cy, v.r, v.x0, v.y0, v.x1, v.y1,
 			v.effect_bit, v.effect_def, v.stacks)
@@ -348,8 +353,13 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	if (W < 1 || H < 1 || W > 2048 || H > 2048) return {};
 	BattleCheckpoint::Writer writer;
 	// 新しい予約を使わない戦闘は従来の環境でも読み込める版のまま保存する。
-	if (std::none_of(types.begin(), types.end(), [](const UnitType &type) { return type.impact_field.radius > 0; })) {
-		writer.version = 1;
+	writer.version = 1;
+	for (const UnitType &type : types) {
+		if (type.impact_field_on_range_end) {
+			writer.version = 3;
+			break;
+		}
+		if (type.impact_field.radius > 0) writer.version = 2;
 	}
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
