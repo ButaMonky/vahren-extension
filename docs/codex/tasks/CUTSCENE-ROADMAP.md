@@ -1,4 +1,4 @@
-# 演出エディターの作業の順番（TASK-114〜124）
+# 演出エディターの作業の順番（TASK-114〜125）
 作者と決めた方針（#622・#623・#626・#627・#630、資料 claude/cutscene-aviutl-ae-features.md）：
 - 中身は Flash 式（止まる区切り・自分で回る部品・ラベル・ボタン・Lua）。画面は AviUtl・After Effects 方式、1段に帯1本。言葉は AviUtl（AE の呼び名に切り替え可）。
 - まずギャルゲーに出てくる程度の演出が作れること。凝ったスクリプトより基礎の機能。
@@ -20,6 +20,7 @@
 | 9 | TASK-122 | 会話の窓（メッセージ窓・台詞の一括入力・既読・オート・スキップ・履歴） | 114・121 | `scenario_event_view.gd`・`scenario_event_editor.gd`・`data/system/settings.json` |
 | 10 | TASK-123 | 下見で物を直接つかんで動かす（選ぶ・枠とつまみ・スナップ・自動で中間点・軌跡） | 117・119（実際は 122 の後） | `cutscene_camera_guide.gd`、新規 `cutscene_object_guide.gd` |
 | 11 | TASK-124 | 全項目の設定欄、グラフエディター（値・速度）、親子とヌル、軌跡のベジェの取っ手 | 123 | 新規 `cutscene_graph_editor.gd`、`cutscene_object_guide.gd` |
+| 12 | TASK-125 | 遊べる演出：ボタン・ラベルへのジャンプ・目印の動作・変数・演出の Lua・結果をイベントへ返す | 114・115・122・124 | 新規 `cutscene_lua.gd`、`scenario_event.gd`・`scenario_event_editor.gd`・`scenario_event_view.gd`（イベント側の作業の後） |
 
 ## 共通の決まり
 - 古い演出の見た目を変えない（各仕様書の画素の試験）。
@@ -27,6 +28,5 @@
 - 試験は仕様書の「合格の試験」を先に作ってから実装する。報告書に本数と画像。
 
 ## この後に仕様を書く予定（作者と相談しながら）
-- #624 ボタン・ラベル・goto・Lua（Flash 式の遊べる演出）
 - #682 の続き（深度ぼけ）、#683 3D モデル（VRM → MMD、影・トゥーン・自由なシェーダー）
 - Moho 式のボーン（2本のボーンの角度で顔の向き）— Moho を触って比べてから
