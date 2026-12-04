@@ -15,6 +15,7 @@ const WARP := preload("res://shaders/cutscene_filter_warp.gdshader")
 const LIGHT := preload("res://shaders/cutscene_filter_light.gdshader")
 const DISPLACE := preload("res://shaders/cutscene_filter_displace.gdshader")
 const SHAPE := preload("res://shaders/cutscene_filter_shape.gdshader")
+const KEY := preload("res://shaders/cutscene_filter_key.gdshader")
 
 const MAX_FILTERS := 16
 const MAX_PADDING := 512
@@ -61,6 +62,16 @@ const TYPES := {
 	"pattern": {"pattern": "stripes", "spacing": 16.0, "width": 50.0, "angle": 45.0, "color": "#000000ff", "opacity": 100.0, "inside_only": true},
 	"grain_shade": {"angle": 135.0, "depth": 40.0, "strength": 60.0, "grain": 1.0, "shadow": "#000000ff", "highlight": "#ffffffff",
 		"highlight_strength": 0.0, "seed": 0.0},
+	# ここから #795 の段：抜き・切り替え・その他。
+	"chroma_key": {"color": "#00ff00ff", "similarity": 15.0, "softness": 10.0, "spill": 50.0},
+	"color_key": {"color": "#000000ff", "similarity": 5.0, "softness": 2.0},
+	"clip": {"top": 0.0, "bottom": 0.0, "left": 0.0, "right": 0.0},
+	"wipe": {"kind": "circle", "progress": 0.0, "feather": 0.0, "invert": false, "angle": 0.0, "blinds": 8.0, "center_x": 50.0, "center_y": 50.0},
+	"mosaic": {"size": 8.0},
+	"vibrate": {"x": 10.0, "y": 10.0, "rate": 30.0, "seed": 0.0},
+	"rgb_shift": {"distance": 4.0, "angle": 0.0},
+	"invert": {"strength": 100.0},
+	"sharpen": {"strength": 50.0},
 }
 
 # 文字で選ぶ項目の選択肢。
@@ -71,6 +82,7 @@ const CHOICES := {
 	"displacement_map.mode": ["gradient", "luma"],
 	"shape.kind": ["circle", "ring", "sector", "rect", "polygon", "star", "line"],
 	"pattern.pattern": ["stripes", "dots", "halftone"],
+	"wipe.kind": ["circle", "rect", "clock", "horizontal", "diagonal", "blinds"],
 }
 
 # 数値の範囲（検査用）。
@@ -85,6 +97,7 @@ const TYPE_RANGES := {
 	"shockwave.strength": [-1000.0, 1000.0],
 	"shape.aspect": [1.0, 1000.0],
 	"pattern.width": [0.0, 100.0],
+	"invert.strength": [0.0, 100.0],
 }
 
 const RANGES := {
@@ -111,6 +124,8 @@ const RANGES := {
 	"copy_scale": [1.0, 1000.0], "copy_offset_x": [-4000.0, 4000.0], "copy_offset_y": [-4000.0, 4000.0], "copy_opacity": [0.0, 100.0],
 	"anchor_x": [-100.0, 200.0], "anchor_y": [-100.0, 200.0], "spacing": [1.0, 1000.0], "depth": [0.0, 1000.0], "grain": [1.0, 64.0],
 	"highlight_strength": [0.0, 100.0],
+	"similarity": [0.0, 100.0], "spill": [0.0, 100.0], "top": [0.0, 8000.0], "bottom": [0.0, 8000.0], "left": [0.0, 8000.0], "right": [0.0, 8000.0],
+	"progress": [0.0, 100.0], "blinds": [1.0, 200.0], "rate": [0.1, 240.0], "distance": [-500.0, 500.0],
 }
 
 var output: Texture2D
@@ -466,6 +481,55 @@ func _build_filter(index: Dictionary, input: SubViewport) -> SubViewport:
 				m.set_shader_parameter("highlight", v.highlight)
 				m.set_shader_parameter("highlight_strength", float(v.highlight_strength) / 100.0)
 				m.set_shader_parameter("seed", float(v.seed)))
+		"chroma_key", "color_key":
+			var chroma: bool = index.type == "chroma_key"
+			return _step(input, KEY, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				_area(m)
+				m.set_shader_parameter("mode", 0 if chroma else 1)
+				m.set_shader_parameter("key_color", v.color)
+				# クロマキーの色の距離は CbCr で最大およそ 0.7、カラーキーは RGB で最大およそ 1.7。
+				var scale := 0.7 if chroma else 1.73
+				m.set_shader_parameter("similarity", float(v.similarity) / 100.0 * scale)
+				m.set_shader_parameter("softness", float(v.softness) / 100.0 * scale)
+				m.set_shader_parameter("spill", float(v.get("spill", 0.0)) / 100.0))
+		"clip":
+			return _step(input, KEY, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				_area(m)
+				m.set_shader_parameter("mode", 2)
+				m.set_shader_parameter("clip_px", Vector4(float(v.top), float(v.bottom), float(v.left), float(v.right))))
+		"wipe":
+			return _step(input, KEY, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				_area(m)
+				m.set_shader_parameter("mode", 3)
+				m.set_shader_parameter("wipe", maxi(CHOICES["wipe.kind"].find(v.kind), 0))
+				m.set_shader_parameter("progress", float(v.progress) / 100.0)
+				m.set_shader_parameter("feather", float(v.feather))
+				m.set_shader_parameter("invert_wipe", bool(v.invert))
+				m.set_shader_parameter("angle", float(v.angle))
+				m.set_shader_parameter("blinds", float(v.blinds))
+				m.set_shader_parameter("center", Vector2(float(v.center_x), float(v.center_y)) / 100.0))
+		"mosaic":
+			return _step(input, KEY, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				_area(m)
+				m.set_shader_parameter("mode", 4)
+				m.set_shader_parameter("cell", float(v.size)))
+		"vibrate":
+			return _step(input, KEY, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				m.set_shader_parameter("mode", 5)
+				m.set_shader_parameter("amount", Vector2(float(v.x), float(v.y)))
+				m.set_shader_parameter("rate", float(v.rate))
+				m.set_shader_parameter("seed", float(v.seed))
+				m.set_shader_parameter("time", float(v._time)))
+		"rgb_shift":
+			return _step(input, KEY, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				var a := deg_to_rad(float(v.angle))
+				m.set_shader_parameter("mode", 6)
+				m.set_shader_parameter("amount", Vector2(cos(a), sin(a)) * float(v.distance)))
+		"invert", "sharpen":
+			var flip: bool = index.type == "invert"
+			return _step(input, KEY, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				m.set_shader_parameter("mode", 7 if flip else 8)
+				m.set_shader_parameter("strength", float(v.strength) / 100.0))
 	return input
 
 
@@ -556,6 +620,10 @@ static func padding_for(filters: Array) -> int:
 				total += most.call("height")
 			"directional_blur":
 				total += most.call("length") * 0.75
+			"vibrate":
+				total += maxf(most.call("x"), most.call("y"))
+			"rgb_shift":
+				total += most.call("distance")
 	# 広がる物が無ければ余白は付けない（元の絵と同じ大きさのまま）。
 	return 0 if total <= 0.0 else mini(int(ceil(total)) + 2, MAX_PADDING)
 
