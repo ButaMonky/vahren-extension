@@ -2022,6 +2022,7 @@ func draw_patch(canvas: CanvasItem, rect: Rect2, depth: bool) -> void:
 
 func on_step() -> void:
 	batcher.consume_events()
+	_rig_view.on_step(sim)
 	if _beam_layer != null:
 		var beams := _beam_layer.on_step()
 		if _beam_particles != null:
