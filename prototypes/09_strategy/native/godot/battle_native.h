@@ -115,6 +115,10 @@ public:
 	void set_auto_team(int team, bool on);
 
 	// 状態を読む（毎刻みの後に GDScript がまとめて受け取る）
+	void enable_defeated_skills() { battle.enable_defeated_skills(); }
+	void queue_defeated_skill(int caster, int target, Vector2 point, int profile) {
+		battle.queue_defeated_skill(caster, target, {point.x, point.y}, profile);
+	}
 	void queue_person_skill_at(int caster, Vector2 point, int profile) { battle.queue_person_skill_at(caster, {point.x, point.y}, profile); }
 	void queue_person_skill(int caster, int target, int profile) { battle.queue_person_skill(caster, target, profile); }
 	int get_deadline_ticks() const { return battle.deadline_ticks(); }

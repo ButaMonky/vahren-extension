@@ -126,6 +126,7 @@ void Battle::begin(uint64_t seed) {
 	launches.clear();
 	beams.clear();
 	scripted_casts.clear();
+	defeated_skills_enabled = false;
 	squads.clear();
 	events.clear();
 	tick = 0;
@@ -527,6 +528,8 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 			const Vec2 before=u.pos;
 			update_unit(u, casts);
 			if (u.fly && in_map(u.pos) && walk[cidx(u.pos)]==2 && (u.pos-before).length_sq()<1e-12f) u.pos=landing(u.pos,u.mt);
+		} else if (u.defeat_anchor && (u.volley.active() || !scripted_casts.empty())) {
+			update_defeated_skill(u, casts);
 		}
 	}
 	double t3 = now_us();
@@ -938,6 +941,15 @@ void Battle::queue_person_skill_at(int caster, Vec2 point, int profile) {
 	scripted_casts.push_back({caster, -1, point, profile});
 }
 
+// その戦場で倒れた本人だけ。戦場切替で以前の地点を失効させる。
+void Battle::queue_defeated_skill(int caster, int target, Vec2 point, int profile) {
+	if (!defeated_skills_enabled || winner != -1 || caster < 0 || caster >= (int)units.size() ||
+			target < -1 || target >= (int)units.size() || profile < -1 || profile >= (int)types.size() ||
+			!units[caster].defeat_anchor || units[caster].alive || !in_map(units[caster].pos) ||
+			(target < 0 && !in_map(point)) || scripted_cast(caster)) return;
+	scripted_casts.push_back({caster, target, point, profile});
+}
+
 const Battle::ScriptedCast *Battle::scripted_cast(int caster) const {
 	for (const ScriptedCast &order : scripted_casts) {
 		if (order.caster == caster) return &order;
@@ -996,6 +1008,37 @@ void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int pr
 		attack(u, *target, false, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
 	}
 	u.cooldown = t.cooldown * u.m_cooldown;
+}
+
+// 戦闘不能の本人には、命令で新しく始めた技だけを進める。
+void Battle::update_defeated_skill(Unit &source, const SkillCastGate &casts) {
+	if (source.volley.active()) {
+		if (source.volley.recovery_end < 0) {
+			const int profile = source.volley.cast_profile;
+			advance_projectile_volley(source, types[profile < 0 ? source.type : profile]);
+			return;
+		}
+		if (tick < source.volley.recovery_end) return;
+		source.volley = {};
+	}
+	const ScriptedCast *order = scripted_cast(source.id);
+	if (!order || source.area_burst.start_tick >= 0 || source.summon_start >= 0) return;
+	const UnitType &type = types[order->profile < 0 ? source.type : order->profile];
+	const bool projectile = type.homing.speed > 0 || type.piercing.speed > 0 ||
+			type.ricochet.speed > 0 || type.chain.speed > 0;
+	const bool summon = type.summon_wave.unit_type >= 0;
+	if (type.ally_heal_amount > 0 || (!type.ranged && type.fixed_strike.duration > 0) ||
+			(!projectile && !summon && type.instant_beam.width <= 0 &&
+			 type.area_burst.windup <= 0 && type.ground_field.duration <= 0)) return;
+	Unit *target = order->target < 0 ? nullptr : &units[order->target];
+	const Vec2 point = target ? target->pos : order->point;
+	const bool in_reach = target ? target->alive && target->team != source.team &&
+			can_attack(source, *target, 0, false, order->profile)
+			: can_aim_at(source, point, order->profile) || (summon && (point - source.pos).length_sq() == 0);
+	if (!in_reach || !casts.permits(source, target, tick, order->profile)) return;
+	const Vec2 delta = point - source.pos;
+	if (delta.length_sq() > 0) source.facing = delta.normalized();
+	start_attack(source, target, point, 0, order->profile);
 }
 
 // ---- 1体ぶんの行動 ----
@@ -2585,6 +2628,7 @@ void Battle::kill(Unit &o) {
 		o.summon_start = o.summon_due = o.summon_profile = -1;
 		pending_summons--;
 	}
+	if (defeated_skills_enabled && o.alive && !o.fixed) o.defeat_anchor = true;
 	o.alive = false;
 	o.hp = 0.0f;
 	if (o.area_burst.start_tick >= 0) {
@@ -2620,7 +2664,9 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	impacts.clear();
 	launches.clear();
 	beams.clear();
+	scripted_casts.clear();
 	for (Unit &u : units) {
+		u.defeat_anchor = false;
 		if (u.id < (int)positions.size()) {
 			u.pos = landing(positions[u.id],u.mt);
 		}
@@ -3003,6 +3049,7 @@ std::string Battle::checksum() const {
 	}
 	// 従来の戦闘は従来の照合値。指定技が作った状態だけ識別子を足す。
 	for (const Unit &u : units) {
+		if (u.defeat_anchor) { mix(u.id); mix(0xdefea7); }
 		if (u.volley.cast_profile >= 0) { mix(u.id); mix(u.volley.cast_profile); }
 		if (u.strike.cast_profile >= 0) { mix(u.id); mix(u.strike.cast_profile); }
 		if (u.area_burst.cast_profile >= 0) { mix(u.id); mix(u.area_burst.cast_profile); }

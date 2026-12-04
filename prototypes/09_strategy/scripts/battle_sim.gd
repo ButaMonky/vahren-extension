@@ -635,6 +635,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_read_summon_sources = native.has_method("get_summon_sources") and types.any(func(def: Dictionary) -> bool: return def.has("summon_wave"))
 	# 部隊
 	native.begin(p_seed)
+	_enable_defeated_skills(programs)
 	stage_squad_ids.resize(stage["squads"].size())
 	stage_squad_ids.fill(-1)
 	_battle_person_slots.clear()
@@ -802,12 +803,17 @@ func march_person(id: String, destination: Vector2) -> void:
 
 
 # 指名は出撃枠の本人を使う。欠場・重複・戦闘不能なら代わりの隊長を使わない。
-func _living_person_unit(id: String) -> int:
+func _person_unit(id: String) -> int:
 	var squads: Array = _battle_person_slots.get(id, [])
 	if squads.size() != 1:
 		return -1
 	var members: PackedInt32Array = squad_members[squads[0]]
-	return members[0] if not members.is_empty() and alive[members[0]] != 0 else -1
+	return members[0] if not members.is_empty() else -1
+
+
+func _living_person_unit(id: String) -> int:
+	var unit := _person_unit(id)
+	return unit if unit >= 0 and alive[unit] != 0 else -1
 
 
 # 出撃時の本人を起点にする。部隊全員のときも召喚された別部隊は含めない。
@@ -852,6 +858,32 @@ func use_person_skill_at(person: String, point: Vector2, skill_id := "", all_mem
 				native.queue_person_skill_at(caster, point, profile)
 
 
+# この命令がある作品でだけ、戦闘不能となった地点をネイティブ側に記録する。
+func _enable_defeated_skills(programs: Array) -> void:
+	if not native.has_method("enable_defeated_skills"):
+		return
+	for program: Dictionary in programs:
+		for track: Dictionary in program.get("tracks", []):
+			if track.get("type") == "defeated_skill":
+				native.enable_defeated_skills()
+				return
+
+
+# 戦闘不能の本人の地点から、対象か固定地点へ発技を予約する。
+func use_defeated_skill(person: String, target: String, point: Vector2, skill_id: String) -> void:
+	if not native.has_method("queue_defeated_skill"):
+		return
+	var caster := _person_unit(person)
+	if caster < 0 or alive[caster] != 0:
+		return
+	var target_unit := _living_person_unit(target) if not target.is_empty() else -1
+	if not target.is_empty() and target_unit < 0:
+		return
+	var profile: int = _scripted_skill_types.get([utype[caster], skill_id], -1)
+	if skill_id.is_empty() or profile >= 0:
+		native.queue_defeated_skill(caster, target_unit, pos[caster] if point == Vector2.INF else point, profile)
+
+
 # 変身の姿も開始時に登録し、復元側の兵種表と一致させる。
 func _register_awakenings(programs: Array, skills: Dictionary, unit_defs: Dictionary, ids: Dictionary, catalog: Dictionary) -> void:
 	awakening_types.clear()
@@ -894,7 +926,7 @@ func _register_scripted_skills(programs: Array, stage: Dictionary, leaders: Pack
 				var index: int = awakening_types.get([form.unit, form.skill], -1)
 				if index >= 0:
 					forms[[form.person, index, false]] = {"leader": form.unit}
-			if track.get("type") not in ["person_skill", "person_skill_area"]:
+			if track.get("type") not in ["person_skill", "person_skill_area", "defeated_skill"]:
 				continue
 			var skill_id: Variant = track.get("skill", "")
 			var person: Variant = track.get("person", "")
@@ -1509,6 +1541,7 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_pat
 	_select_terrains()
 	_fill_cell_properties(walk, cost, tfx)
 	native.switch_map(map.width, map.height, map.surface_heights(), walk, cost, tfx, positions)
+	_enable_defeated_skills(gimmick_list)
 	_register_kinds()
 	_send_layers()
 	_add_zones()

@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 15;
+constexpr uint32_t VERSION = 16;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -162,6 +162,7 @@ struct BattleCheckpoint {
 		if (io.version >= 9) io(v.terminal_child_occurrences);
 		if (io.version >= 11) io(v.chain_occurrences);
 		if (io.version >= 15) io(v.summon_profile, v.summon_source_profile, v.cast_cursors);
+		if (io.version >= 16) io(v.defeat_anchor);
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
@@ -182,6 +183,7 @@ struct BattleCheckpoint {
 				b.has_fixed_strikes, b.has_ally_healers, b.has_projectile_volleys,
 				b.pending_area_bursts, b.pending_summons);
 		if (io.version >= 13) io(b.deadline_override);
+		if (io.version >= 16) io(b.defeated_skills_enabled);
 	}
 
 	struct Writer {
@@ -417,6 +419,7 @@ struct BattleCheckpoint {
 					|| u.chain_occurrences.size() > b.types[u.type].chain_profiles.size()
 					|| !index(u.mt, b.extra.size() + 2) || !index(u.team, 3)
 					|| (u.alive && !b.in_map(u.pos)) || u.max_hp <= 0 || u.radius < 0
+					|| (u.defeat_anchor && (!b.defeated_skills_enabled || u.alive || u.fixed || !b.in_map(u.pos)))
 					|| !optional_index(u.target, nu) || !optional_index(u.volley.target, nu)
 					|| !optional_index(u.strike.target, nu) || !optional_index(u.summon_source, nu)) return false;
 			const size_t types = b.types.size();
@@ -579,6 +582,7 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 			std::any_of(ricochets.begin(), ricochets.end(), explicit_cast) ||
 			std::any_of(chains.begin(), chains.end(), explicit_cast) ||
 			std::any_of(fields.begin(), fields.end(), explicit_cast))) writer.version = 15;
+	if (defeated_skills_enabled) writer.version = 16;
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};
