@@ -11,6 +11,10 @@ const Composition := preload("cutscene_composition.gd")
 const Cuts := preload("cutscene_sample.gd")
 const StrategyCore := preload("core.gd")
 const Loader := preload("../data_loader.gd")
+const BATTLE_FIELD_CONTROLS := {
+	"base": &"BattleBase", "win": &"BattleWinLink", "lose": &"BattleLoseLink",
+	"retreat": &"BattleRetreatLink", "timeout": &"BattleTimeoutLink",
+}
 const CONDITION_EXAMPLES := [
 	["遊んでいる勢力", "return faction_id() == 'blue'"],
 	["最後に選んだ選択肢", "return choice_value() == 'go'"],
@@ -436,20 +440,16 @@ func _rebuild() -> void:
 			var options := {}
 			for base: Dictionary in scenario.bases:
 				options[base.id] = base.name
-			_picker("出撃先", options, n.base, func(id: String): n.base = id)
+			_picker("出撃先", options, n.get("base", ""), func(id: String): n.base = id).name = BATTLE_FIELD_CONTROLS.base
 			_multiline("出撃前に表示", n.get("text", ""), func(t: String): n.text = t)
 			var objective := _text("出撃待ちの目標", n.get("objective", ""), func(t: String): n.objective = t)
 			objective.name = &"BattleObjective"
 			objective.max_length = Flow.BATTLE_OBJECTIVE_LENGTH
 			objective.placeholder_text = "戦略地図の上に表示（空欄なら非表示）"
-			_link(n, "勝った後", "win")
-			_link(n, "負けた後", "lose")
-			var retreat_options := {"": "負けた後と同じ"}
-			retreat_options.merge(_node_options())
-			_picker("撤退した後", retreat_options, n.get("retreat", ""), _set_optional_battle_link.bind(n, "retreat")).name = &"BattleRetreatLink"
-			var timeout_options := {"": "通常の勝敗に従う"}
-			timeout_options.merge(_node_options())
-			_picker("時間切れの後", timeout_options, n.get("timeout", ""), _set_optional_battle_link.bind(n, "timeout")).name = &"BattleTimeoutLink"
+			_link(n, "勝った後", "win").name = BATTLE_FIELD_CONTROLS.win
+			_link(n, "負けた後", "lose").name = BATTLE_FIELD_CONTROLS.lose
+			_optional_battle_link(n, "retreat", "撤退した後", "負けた後と同じ")
+			_optional_battle_link(n, "timeout", "時間切れの後", "通常の勝敗に従う")
 		"end":
 			_multiline("結末", n.get("text", ""), func(t: String): n.text = t)
 			var endings := {null: "イベント共通の設定を使う", "": "この結末で終える"}
@@ -588,8 +588,30 @@ func _node_options() -> Dictionary:
 	return options
 
 
-func _link(node: Dictionary, title: String, key: String) -> void:
-	_picker(title, _node_options(), node.get(key, ""), func(id: String): node[key] = id)
+func _link(node: Dictionary, title: String, key: String) -> OptionButton:
+	return _picker(title, _node_options(), node.get(key, ""), func(id: String): node[key] = id)
+
+
+# 検査から移った場合に、必要な欄を表示範囲に入れて選ぶ。
+func focus_battle_field(key: String) -> void:
+	if not BATTLE_FIELD_CONTROLS.has(key):
+		return
+	var picker := _fields.get_node_or_null(NodePath(String(BATTLE_FIELD_CONTROLS[key]))) as OptionButton
+	if picker != null:
+		var scroll := _fields.get_parent() as ScrollContainer
+		scroll.ensure_control_visible.call_deferred(picker)
+		picker.grab_focus.call_deferred()
+
+
+# 保存された空文字は無効。未選択にして、修正として既定値を選べるようにする。
+func _optional_battle_link(node: Dictionary, key: String, title: String, fallback: String) -> void:
+	var options := {"": fallback}
+	options.merge(_node_options())
+	var current: Variant = node.get(key, "")
+	if node.has(key) and current == "":
+		current = null
+	var picker := _picker(title, options, current, _set_optional_battle_link.bind(node, key))
+	picker.name = BATTLE_FIELD_CONTROLS[key]
 
 
 # 専用の場面を外した場合は、従来の勝敗分岐へ任せる。

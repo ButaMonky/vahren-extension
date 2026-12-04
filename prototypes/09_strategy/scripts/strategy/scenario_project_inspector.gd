@@ -290,8 +290,9 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 				for warning in Timing.inspect(node.shot, audio_lengths):
 					timing_warnings.append({"route": "event", "severity": "warning", "id": id, "node": node_id, "track": warning.track,
 						"time": warning.time, "message": "%s　%.2f秒　%s" % [scene, warning.time, warning.message]})
-			if node.get("kind") == "battle" and not bases.has(node.get("base")):
-				_add(out, "event", id, scene + "の出撃先が見つかりません。", node_id)
+			if node.get("kind") == "battle":
+				_inspect_battle_links(out, id, scene, node, bases, nodes)
+				continue
 			if node.get("kind") == "end" and (not _chapter_exists(node.get("next_event", ""), events)
 					or node.get("next_event") == id):
 				_add(out, "event", id, scene + "の次章が見つからないか、同じイベントを指しています。", node_id)
@@ -313,6 +314,23 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 			if not events.has(event):
 				_add(out, "event", first, "勢力の開始イベントが見つかりません。正しいイベントを開始に指定してください。")
 	return valid
+
+
+# 戦闘の各欄を分けて案内し、一覧からその選択欄を開けるようにする。
+static func _inspect_battle_links(out: Array[Dictionary], event: String, scene: String,
+		node: Dictionary, bases: Dictionary, nodes: Dictionary) -> void:
+	var fields := {"base": "出撃先", "win": "勝った後", "lose": "負けた後",
+		"retreat": "撤退した後", "timeout": "時間切れの後"}
+	for field: String in fields:
+		if field in ["retreat", "timeout"] and not node.has(field):
+			continue
+		var value: Variant = node.get(field, "")
+		var choices := bases if field == "base" else nodes
+		if value is String and choices.has(value):
+			continue
+		var detail := "が未指定です。" if value == null or value == "" else "「%s」が見つかりません。" % str(value)
+		_add(out, "event", event, scene + "の" + fields[field] + detail, node.id)
+		out[-1]["field"] = field
 
 
 # マスクを使う帯と、修理のために開く場面を知らせる。

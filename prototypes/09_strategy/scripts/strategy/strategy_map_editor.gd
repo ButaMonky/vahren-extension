@@ -1336,7 +1336,9 @@ func _go_to_project_issue(issue: Dictionary) -> void:
 		"skill_definition": _open_combat_skills("", id)
 		"equipment_definition": _open_equipment(id)
 		"person_equipment": _open_equipment("", id)
-		"event": _open_events(id, issue.node, int(issue.get("track", -1)), float(issue.get("time", -1.0)))
+		"event":
+			var events := _open_events(id, issue.node, int(issue.get("track", -1)), float(issue.get("time", -1.0)))
+			events.focus_battle_field(String(issue.get("field", "")))
 
 
 # 演出の使用箇所を開き、元の参照を示す窓で差し替える。
