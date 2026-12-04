@@ -7,7 +7,7 @@ const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択�
 const LUA_SOURCE_LIMIT := 65536
 const BATTLE_OBJECTIVE_LENGTH := 64
 const EVALUATE := r"""
-local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations = ...
+local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months = ...
 local env = {
     faction_id = function() return faction end,
     choice_value = function() return chosen end,
@@ -24,6 +24,11 @@ local env = {
         if not relations or not faction_relations[second] then return nil end
         if first == second then return "same" end
         return relations[second] or "hostile"
+    end,
+    truce_months_remaining = function(from, to)
+        if not faction_relations[from] or not faction_relations[to] then return nil end
+        local stops = timed_truce_months[from]
+        return stops and stops[to] or 0
     end
 }
 local roads = {}
@@ -31,7 +36,15 @@ local towns = {}
 local faction_changes = {}
 local fortress_changes = {}
 local relations = {}
+local timed_truces = {}
 if effect then
+    env.set_timed_truce = function(from, to, months, one_way)
+        if type(from) ~= "string" or type(to) ~= "string" or type(months) ~= "number" or
+            (one_way ~= nil and type(one_way) ~= "boolean") then
+            error("set_timed_truce には勢力IDを二つ、月数、必要なら片方向を指定してください", 2)
+        end
+        timed_truces[#timed_truces + 1] = {from, to, months, one_way == true}
+    end
     env.set_faction_relation = function(first, second, relation)
         if type(first) ~= "string" or type(second) ~= "string" or type(relation) ~= "string" then
             error("set_faction_relation には勢力IDを二つと関係の名前を指定してください", 2)
@@ -90,7 +103,7 @@ limit(function() error("Luaの命令数が多すぎます") end, "", 10000)
 local ok, condition = pcall(script)
 limit()
 if not ok then return tostring(condition) end
-if effect then return {roads = roads, towns = towns, faction_changes = faction_changes, fortress_changes = fortress_changes, relations = relations} end
+if effect then return {roads = roads, towns = towns, faction_changes = faction_changes, fortress_changes = fortress_changes, relations = relations, timed_truces = timed_truces} end
 if type(condition) ~= "boolean" then return "条件は true または false を返してください" end
 return condition
 """
@@ -248,7 +261,7 @@ func resolve_battle(won: bool, withdrew := false, timed_out := false) -> bool:
 
 func _go(id: String) -> bool:
 	var visited := {}
-	var changes := {"roads": [], "towns": [], "faction_changes": [], "fortress_changes": [], "relations": []}
+	var changes := {"roads": [], "towns": [], "faction_changes": [], "fortress_changes": [], "relations": [], "timed_truces": []}
 	var effect_id := ""
 	while true:
 		if visited.has(id):
@@ -260,7 +273,8 @@ func _go(id: String) -> bool:
 		if node.kind not in ["branch", "lua_effect"]:
 			# 自動で進む場面をすべて通過した時点でまとめて反映する。
 			if not changes.roads.is_empty() or not changes.towns.is_empty() or not changes.faction_changes.is_empty() \
-					or not changes.fortress_changes.is_empty() or not changes.relations.is_empty():
+					or not changes.fortress_changes.is_empty() or not changes.relations.is_empty() \
+					or not changes.timed_truces.is_empty():
 				problem = _apply_changes(changes)
 				if not problem.is_empty():
 					current_id = effect_id
@@ -280,6 +294,7 @@ func _go(id: String) -> bool:
 			changes.faction_changes.append_array(effect.faction_changes)
 			changes.fortress_changes.append_array(effect.fortress_changes)
 			changes.relations.append_array(effect.relations)
+			changes.timed_truces.append_array(effect.timed_truces)
 			id = node.next
 		else:
 			var decision = evaluate_condition(node.lua, facts)
@@ -295,13 +310,14 @@ func _apply_changes(changes: Dictionary) -> String:
 	if apply_world_changes.is_valid():
 		return apply_world_changes.call(changes)
 	if changes.towns.is_empty() and changes.faction_changes.is_empty() \
-			and changes.fortress_changes.is_empty() and changes.relations.is_empty() and open_roads.is_valid():
+			and changes.fortress_changes.is_empty() and changes.relations.is_empty() \
+			and changes.timed_truces.is_empty() and open_roads.is_valid():
 		return open_roads.call(changes.roads)
 	return "戦略の変更を反映する先が見つかりません。"
 
 
 # Luaに渡す値だけを取り出し、拠点や人材の辞書自体は渡さない。
-static func world_facts(bases: Array, persons: Array, date: Dictionary, factions: Array = [], relations: Array = []) -> Dictionary:
+static func world_facts(bases: Array, persons: Array, date: Dictionary, factions: Array = [], relations: Array = [], timed_truces: Array = []) -> Dictionary:
 	var owners := {}
 	var locations := {}
 	for base: Dictionary in bases:
@@ -315,8 +331,14 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 		if ties.has(row[0]) and ties.has(row[1]):
 			ties[row[0]][row[1]] = row[2]
 			ties[row[1]][row[0]] = row[2]
+	var stops := {}
+	var current := int(date.get("round", 0))
+	for row: Array in timed_truces:
+		if int(row[2]) > current:
+			var targets: Dictionary = stops.get_or_add(row[0], {})
+			targets[row[1]] = int(row[2]) - current
 	return {"base_owners": owners, "person_bases": locations, "year": date.get("year"), "faction_relations": ties,
-		"month": date.get("month"), "season": date.get("season")}
+		"month": date.get("month"), "season": date.get("season"), "timed_truce_months": stops}
 
 
 # 本番の分岐と作者の下見は同じ関数・制限で実行する。
@@ -337,7 +359,7 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 		String(facts.get("choice", "")), String(facts.get("battle", "")),
 		world.get("base_owners", {}), world.get("person_bases", {}),
 		world.get("year"), world.get("month"), world.get("season"), bool(facts.get("battle_withdrawn", false)),
-		bool(facts.get("battle_timed_out", false)), effect, world.get("faction_relations", {})]
+		bool(facts.get("battle_timed_out", false)), effect, world.get("faction_relations", {}), world.get("timed_truce_months", {})]
 	var result = lua.do_string(EVALUATE, arguments)
 	if effect and result is Dictionary:
 		# Luaの空の表は辞書、要素のある並びは配列で返る。
@@ -345,7 +367,8 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 			"towns": result.towns if result.towns is Array else [],
 			"faction_changes": result.faction_changes if result.faction_changes is Array else [],
 			"fortress_changes": result.fortress_changes if result.fortress_changes is Array else [],
-			"relations": result.relations if result.relations is Array else []}
+			"relations": result.relations if result.relations is Array else [],
+			"timed_truces": result.timed_truces if result.timed_truces is Array else []}
 	if result is bool or result is String:
 		return result
 	return str(result.message) if result is Object and result.get("message") != null else "条件を評価できませんでした。"

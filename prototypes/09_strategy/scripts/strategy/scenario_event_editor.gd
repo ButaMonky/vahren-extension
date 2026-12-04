@@ -73,6 +73,7 @@ var _status: Label
 var _shot: Shot
 var _preview: Player
 var _preview_relations: Array = []
+var _preview_timed_truces: Array = []
 var _preview_strategy: StrategyCore
 
 
@@ -706,6 +707,7 @@ func _play(from_selected := false) -> void:
 		return
 	_shot.pause()
 	_preview_relations.clear()
+	_preview_timed_truces.clear()
 	_preview_strategy = null
 	# 途中登場のある作品の下見は、作品とは別の戦略状態を使って章を進める。
 	if scenario.get("factions", []).any(func(side: Dictionary) -> bool: return side.get("dormant", false)) \
@@ -717,7 +719,7 @@ func _play(from_selected := false) -> void:
 
 
 # 試し書きでも指定された作品の開始値から読める。
-func _initial_condition_world(relations: Array = []) -> Dictionary:
+func _initial_condition_world(relations: Array = [], timed_truces: Array = []) -> Dictionary:
 	var date: Dictionary = scenario.get("start", {})
 	var month: Variant = date.get("month")
 	var season: Variant = null
@@ -728,7 +730,7 @@ func _initial_condition_world(relations: Array = []) -> Dictionary:
 		season = initial.season().id
 	return Flow.world_facts(scenario.get("bases", []), scenario.get("persons", []),
 		{"year": int(date.year) if date.has("year") else null,
-			"month": int(month) if month != null else null, "season": season}, scenario.get("factions", []), relations)
+			"month": int(month) if month != null else null, "season": season}, scenario.get("factions", []), relations, timed_truces)
 
 
 # 実際の物語と同じ次章へ下見をつなぐ。
@@ -748,10 +750,11 @@ func _preview_chapter(event: Dictionary, facts: Dictionary, entry := "") -> void
 # 前の場面で反映した土地・所属を条件から参照する。
 func _preview_condition_world() -> Dictionary:
 	if _preview_strategy == null:
-		return _initial_condition_world(_preview_relations)
+		return _initial_condition_world(_preview_relations, _preview_timed_truces)
 	return Flow.world_facts(_preview_strategy.bases.values(), _preview_strategy.persons.values(),
-		{"year": _preview_strategy.year, "month": _preview_strategy.month, "season": _preview_strategy.season().get("id")},
-		_preview_strategy.factions, _preview_strategy.faction_relations)
+		{"year": _preview_strategy.year, "month": _preview_strategy.month, "season": _preview_strategy.season().get("id"),
+			"round": _preview_strategy.round_no},
+		_preview_strategy.factions, _preview_strategy.faction_relations, _preview_strategy.timed_truces)
 
 
 # 変更を検査して下見に知らせる。作品の拠点や道は書き換えない。
@@ -786,7 +789,14 @@ func _preview_world_changes(changes: Dictionary) -> String:
 	for row: Array in changes.get("relations", []):
 		lines.append("関係変更の下見　%s・%s → %s" % [_world_change_name("factions", row[0]),
 			_world_change_name("factions", row[1]), StrategyCore.RELATION_NAMES[row[2]]])
-	StrategyCore.apply_faction_relations(_preview_relations, changes.get("relations", []))
+	var truces: Array = changes.get("timed_truces", [])
+	for row: Array in truces:
+		var duration := "解除" if row[2] == 0 else "%dか月" % int(row[2])
+		lines.append("期限つき停戦の下見　%s %s %s（%s）" % [_world_change_name("factions", row[0]),
+			"→" if row[3] else "↔", _world_change_name("factions", row[1]), duration])
+	if _preview_strategy == null:
+		StrategyCore.apply_faction_relations(_preview_relations, changes.get("relations", []))
+		StrategyCore.apply_timed_truces(_preview_timed_truces, truces, 0)
 	_preview.world_change_preview = "\n".join(lines)
 	return ""
 

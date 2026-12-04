@@ -32,6 +32,8 @@ var roads := {}               # id → つながった拠点の id の一覧
 var active_road_pairs: Array = []
 var _opened_roads: Array = []
 var faction_relations: Array = []
+var timed_truces: Array = []  # [出撃する勢力, 相手の勢力, 出撃を再開できる月の round_no]
+const MAX_TRUCE_MONTHS := 120
 const RELATION_NAMES := {"hostile": "敵対", "truce": "停戦", "allied": "同盟"}
 var factions: Array = []      # データの順
 var persons := {}             # id → 人材
@@ -85,6 +87,7 @@ func new_game(p_seed: int) -> void:
 		person_order.append(np["id"])
 	_opened_roads.clear()
 	faction_relations.clear()
+	timed_truces.clear()
 	_build_roads()
 	log_lines.clear()
 	game_over = ""
@@ -195,13 +198,15 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 		if not TOWN_APPEARANCES.has(request[2]):
 			return "街「%s」の外観「%s」は使えません。" % [base_id, request[2]]
 	var roster: Array = document.get("persons", []) if current_persons == null else current_persons
+	var groups: Array = document.get("factions", []) if current_factions == null else current_factions
 	if not transfers.is_empty():
-		problem = _faction_change_problem(transfers, current_bases,
-			document.get("factions", []) if current_factions == null else current_factions, roster)
+		problem = _faction_change_problem(transfers, current_bases, groups, roster)
 		if not problem.is_empty():
 			return problem
-	problem = faction_relation_problem(requested.get("relations", []),
-		document.get("factions", []) if current_factions == null else current_factions)
+	problem = faction_relation_problem(requested.get("relations", []), groups)
+	if not problem.is_empty():
+		return problem
+	problem = _timed_truce_problem(requested.get("timed_truces", []), groups)
 	if not problem.is_empty():
 		return problem
 	return _fortress_change_problem(document, fortress_changes, current_bases, roster)
@@ -366,6 +371,60 @@ static func apply_faction_relations(relations: Array, changes: Array) -> void:
 			relations.append(pair + [row[2]])
 
 
+# 章では期間と向き、保存では方向ごとの満了月を検査する。
+static func _timed_truce_problem(rows: Variant, groups: Array, saved_round: int = -1) -> String:
+	if not rows is Array:
+		return "期限付き停戦は一覧で指定してください。"
+	if rows.is_empty():
+		return ""
+	var ids := {}
+	for group: Dictionary in groups:
+		ids[group.id] = true
+	var directions := {}
+	for row: Variant in rows:
+		if not row is Array or row.size() != (3 if saved_round >= 0 else 4):
+			return "期限付き停戦の指定の形式が正しくありません。"
+		if not row[0] is String or not row[1] is String or row[0] == row[1] or not ids.has(row[0]) or not ids.has(row[1]):
+			return "期限付き停戦には異なる二つの勢力IDを指定してください。"
+		if not _whole_number(row[2]):
+			return "期限付き停戦の月は整数で指定してください。"
+		if saved_round >= 0:
+			var direction := [row[0], row[1]]
+			if directions.has(direction) or row[2] <= saved_round or row[2] - saved_round > MAX_TRUCE_MONTHS:
+				return "期限付き停戦の保存記録の向きまたは満了月が正しくありません。"
+			directions[direction] = true
+		elif row[2] < 0 or row[2] > MAX_TRUCE_MONTHS or not row[3] is bool:
+			return "期限付き停戦には0〜120の月数と、片方向かどうかを真偽値で指定してください。"
+	return ""
+
+
+static func _whole_number(value: Variant) -> bool:
+	return value is int or (value is float and is_finite(value) and floorf(value) == value)
+
+
+static func apply_timed_truces(records: Array, changes: Array, at_round: int) -> void:
+	for row: Array in changes:
+		var directions := [[row[0], row[1]]]
+		if not row[3]:
+			directions.append([row[1], row[0]])
+		for pair: Array in directions:
+			var index := records.find_custom(func(entry: Array): return entry[0] == pair[0] and entry[1] == pair[1])
+			if row[2] == 0:
+				if index >= 0:
+					records.remove_at(index)
+			elif index >= 0:
+				records[index][2] = at_round + int(row[2])
+			else:
+				records.append(pair + [at_round + int(row[2])])
+
+
+func truce_months_remaining(first: String, second: String) -> int:
+	for row: Array in timed_truces:
+		if row[0] == first and row[1] == second:
+			return maxi(0, int(row[2]) - round_no)
+	return 0
+
+
 func faction_relation(first: String, second: String) -> String:
 	if first == second:
 		return "same"
@@ -376,7 +435,8 @@ func faction_relation(first: String, second: String) -> String:
 
 
 func can_target_faction(first: String, second: String) -> bool:
-	return first != second and (faction_relations.is_empty() or faction_relation(first, second) == "hostile")
+	return first != second and (timed_truces.is_empty() or truce_months_remaining(first, second) == 0) \
+		and (faction_relations.is_empty() or faction_relation(first, second) == "hostile")
 
 
 # 自動で進む場面の変更は、一つでも誤りがあれば何も反映しない。
@@ -395,6 +455,7 @@ func apply_world_changes(requested: Dictionary) -> String:
 	var changed_factions: Array = requested.get("faction_changes", [])
 	_apply_faction_changes(changed_factions)
 	apply_faction_relations(faction_relations, requested.get("relations", []))
+	apply_timed_truces(timed_truces, requested.get("timed_truces", []), round_no)
 	if changed_factions.any(func(row: Array) -> bool: return row[0] == "activate"):
 		# 直前の戦闘で勝ちになっていても、新勢力の登場後の関係から判定し直す。
 		game_over = ""
@@ -479,6 +540,8 @@ func to_dict() -> Dictionary:
 		result["opened_roads"] = _opened_roads.duplicate(true)
 	if not faction_relations.is_empty():
 		result["faction_relations"] = faction_relations.duplicate(true)
+	if not timed_truces.is_empty():
+		result["timed_truces"] = timed_truces.duplicate(true)
 	return result
 
 
@@ -493,6 +556,19 @@ func from_dict(d: Dictionary) -> String:
 	var relation_problem := faction_relation_problem(saved_relations, d.get("factions", []))
 	if not relation_problem.is_empty():
 		return relation_problem
+	var saved_truces: Variant = d.get("timed_truces", [])
+	if not saved_truces is Array:
+		return "期限付き停戦の保存記録を読み込めません。"
+	if not saved_truces.is_empty():
+		var saved_round: Variant = d.get("round")
+		if not _whole_number(saved_round) or saved_round < 0 or saved_round > 9223372036854775807 - MAX_TRUCE_MONTHS:
+			return "期限付き停戦の保存月が正しくありません。"
+		var truce_problem := _timed_truce_problem(saved_truces, d["factions"], int(saved_round))
+		if not truce_problem.is_empty():
+			return truce_problem
+	timed_truces.clear()
+	for row: Array in saved_truces:
+		timed_truces.append([row[0], row[1], int(row[2])])
 	faction_relations.clear()
 	apply_faction_relations(faction_relations, saved_relations)
 	seed_value = int(d["seed"])
@@ -697,6 +773,9 @@ func add_log(t: String) -> void:
 # 月のはじめ：天気を決め、行動順を決める
 func start_round() -> void:
 	round_no += 1
+	for index in range(timed_truces.size() - 1, -1, -1):
+		if timed_truces[index][2] <= round_no:
+			timed_truces.remove_at(index)
 	var sid := String(season()["id"])
 	weather.clear()
 	for r in regions:
@@ -974,7 +1053,9 @@ func reinforcement_origins(attack: Dictionary, side: String) -> Dictionary:
 		if not person.acted and origin not in [attack.from, attack.to] and neighbors.has(origin) \
 				and is_base_visible(origin) and bases[origin].owner == person.faction \
 				and not String(person.faction).is_empty() and faction_relation(faction_id, person.faction) in ["same", "allied"]:
-			people[id] = origin
+			# 出撃を止められた勢力は、同盟相手の攻め側にも加わらない。
+			if side != "attack" or truce_months_remaining(person.faction, attack.defender) == 0:
+				people[id] = origin
 	return people
 
 
@@ -1029,6 +1110,9 @@ func can_attack(ids: Array, to: String) -> String:
 	if bases[to]["owner"] == fid:
 		return "自分の拠点です（移動を使ってください）"
 	if not can_target_faction(fid, bases[to].owner):
+		var months := truce_months_remaining(fid, bases[to].owner)
+		if months > 0:
+			return "期限付き停戦中のため、この勢力にはあと%dか月出撃できません" % months
 		return "同盟・停戦中の拠点には出撃できません"
 	return ""
 
@@ -1180,6 +1264,11 @@ func _names(ids: Array) -> String:
 	return "・".join(ids.map(func(id): return persons[id]["name"]))
 
 
+# 自分から出撃できなくても、相手から攻められる境目では守備を残す。
+func _is_front_against(first: String, second: String) -> bool:
+	return can_target_faction(first, second) or (not second.is_empty() and can_target_faction(second, first))
+
+
 # ---------- CPU の考え（1回呼ぶごとに1つの行動を返す。なければ {"type":"end"}） ----------
 func cpu_next(fid: String) -> Dictionary:
 	var f := faction(fid)
@@ -1213,7 +1302,7 @@ func cpu_next(fid: String) -> Dictionary:
 		# 前線なら1人は残す
 		var front := false
 		for nb in roads[bid]:
-			if can_target_faction(fid, bases[nb].owner) and bases[nb].owner != "" and not bool(faction(String(bases[nb].owner)).get("neutral", false)):
+			if _is_front_against(fid, bases[nb].owner) and bases[nb].owner != "" and not bool(faction(String(bases[nb].owner)).get("neutral", false)):
 				front = true
 		ready.sort_custom(func(a, b): return person_power(a) > person_power(b))
 		if front and ready.size() == persons_in(bid, fid).size() and ready.size() > 1:
@@ -1242,7 +1331,7 @@ func cpu_next(fid: String) -> Dictionary:
 	for bid in mine:
 		var front := false
 		for nb in roads[bid]:
-			if can_target_faction(fid, bases[nb].owner):
+			if _is_front_against(fid, bases[nb].owner):
 				front = true
 		if front:
 			continue
