@@ -392,7 +392,7 @@ func _receive(folder: String) -> void:
 	_open_settings(editor)
 	if _check(_press(editor, "ParticlePresets"), "新プロフィールでも持参したプリセットを開ける"):
 		var panel := editor.find_child("ParticlePresetWindow", true, false) as Window
-		_press(panel, "ParticlePresetImport")
+		(panel.find_child("ParticlePresetFiles", true, false) as MenuButton).get_popup().id_pressed.emit(0)
 		var dialog := panel.find_child("ParticlePresetFile", true, false) as FileDialog
 		if dialog != null:
 			dialog.hide()
@@ -470,9 +470,14 @@ func _save_preset(editor: Workbench, title: String, path: String) -> bool:
 	if not _press(editor, "ParticlePresets"):
 		return false
 	var panel := editor.find_child("ParticlePresetWindow", true, false) as Window
-	(panel.find_child("ParticlePresetName", true, false) as LineEdit).text = title
 	_press(panel, "ParticlePresetSave")
-	_press(panel, "ParticlePresetExport")
+	var naming := panel.find_child("ParticlePresetNameDialog", true, false) as ConfirmationDialog
+	if naming == null:
+		return false
+	(naming.find_child("ParticlePresetName", true, false) as LineEdit).text = title
+	naming.confirmed.emit()
+	var menu := panel.find_child("ParticlePresetFiles", true, false) as MenuButton
+	menu.get_popup().id_pressed.emit(1)
 	var dialog := panel.find_child("ParticlePresetFile", true, false) as FileDialog
 	if dialog == null:
 		return false
