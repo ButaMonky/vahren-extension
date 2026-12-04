@@ -94,6 +94,11 @@ static func change_sources(shot: Dictionary, change: Callable, depth := 0) -> vo
 			var image: Variant = mask.get("source")
 			if image is String and image.get_extension().to_lower() == "png":
 				mask.source = change.call(image, "image")
+		var clip: Variant = track.get("frame_clip")
+		if track.get("kind") == Cuts.FRAME_CLIP and clip is Dictionary and clip.get("images") is Array:
+			for image: Variant in clip.images:
+				if image is Dictionary and image.get("source") is String:
+					image.source = change.call(image.source, "frame_png")
 		var path: Variant = track.get("source")
 		if not path is String or path.is_empty():
 			continue
@@ -155,15 +160,17 @@ static func resolve_map(map: Dictionary, map_path: String) -> Dictionary:
 			if not compiled.problem.is_empty():
 				result.problem = "戦闘の演出の参照を確認してください。 " + compiled.problem
 				return result
-		change_sources(shot, func(path: String, _kind: String) -> String:
+		change_sources(shot, func(path: String, kind: String) -> String:
 			if not path.begins_with("./"):
+				if kind == "frame_png" and not Cuts.FrameClip.readable_png(Rig.image_path(STRATEGY_SOURCE, path)):
+					result.problem = "戦闘の演出素材が見つかりません：コマ送りの絵 " + path
 				return path
 			result.relative = true
 			var resolved := adjacent_asset_path(map_path, path)
 			if resolved.is_empty():
 				result.problem = "戦闘の演出素材の場所が正しくありません：" + path
 				return ""
-			if not FileAccess.file_exists(resolved):
+			if not FileAccess.file_exists(resolved) or (kind == "frame_png" and not Cuts.FrameClip.readable_png(resolved)):
 				result.problem = "戦闘の演出素材が見つかりません：" + resolved
 			return resolved)
 	return result
