@@ -1,6 +1,8 @@
 # 乗せた所でできる操作に合わせてカーソルの形を変える（#493）：ギミックの台本の時間軸とミニマップ。
 extends SceneTree
 
+const CURSOR_FOR := {"mark": Control.CURSOR_HSIZE, "end": Control.CURSOR_HSIZE, "move": Control.CURSOR_MOVE,
+	"seek": Control.CURSOR_ARROW, "": Control.CURSOR_ARROW}
 var passed := 0
 var failed := 0
 
@@ -50,8 +52,29 @@ func _initialize() -> void:
 	check("操作の説明が帯の移動に変わる", timeline.tooltip_text.contains("帯ごと"))
 	timeline._press(inside)
 	check("帯をつかんでいる間は「つかむ手」", timeline.mouse_default_cursor_shape == Control.CURSOR_DRAG)
-	timeline._release()
-	check("離すと「移動」に戻る", timeline.mouse_default_cursor_shape == Control.CURSOR_MOVE)
+	timeline._release(inside)
+	check("帯の上で離すと「移動」に戻る", timeline.mouse_default_cursor_shape == Control.CURSOR_MOVE)
+	timeline._press(inside)
+	timeline._release(Vector2(timeline.LABEL_W * 0.5, y))
+	check("行の名前の上で離すと、移動のカーソルを残さない", timeline.mouse_default_cursor_shape == Control.CURSOR_ARROW)
+	# 押したときの動作が、乗せたときのカーソルとそろう。
+	for point: Vector2 in [inside, end_edge, outside]:
+		var kind: String = timeline.update_cursor(point)
+		timeline._press(point)
+		var acted: String = timeline._drag
+		timeline._release(point)
+		check("「%s」のカーソルの所を押すと同じ操作になる" % kind, acted == kind)
+	# マウスを止めたまま拡大すると、下の物に合わせてカーソルを直す。
+	timeline.update_cursor(inside)
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel.pressed = true
+	wheel.ctrl_pressed = true
+	wheel.position = Vector2(timeline.LABEL_W + 4, y)
+	for i in 12:
+		timeline._gui_input(wheel)
+	check("拡大・縮小のあと、止めたマウスの下の物でカーソルを合わせ直す",
+		timeline.mouse_default_cursor_shape == CURSOR_FOR[timeline.hit_kind(wheel.position)])
 	timeline.set_display_mode("keys")
 	await process_frame
 	rows = timeline._rows()

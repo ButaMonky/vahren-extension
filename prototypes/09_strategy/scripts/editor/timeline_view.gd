@@ -300,6 +300,9 @@ func _gui_input(event: InputEvent) -> void:
 			else:
 				scroll = maxf(0.0, scroll - d * 60.0 / px_per_sec)
 			queue_redraw()
+			# 拡大・スクロールで下にある物が変わるので、マウスを止めたままでもカーソルを合わせ直す。
+			if _drag == "":
+				update_cursor(mb.position)
 			accept_event()
 			return
 		if mb.button_index != MOUSE_BUTTON_LEFT:
@@ -307,7 +310,7 @@ func _gui_input(event: InputEvent) -> void:
 		if mb.pressed:
 			_press(mb.position)
 		else:
-			_release()
+			_release(mb.position)
 		accept_event()
 	elif event is InputEventMouseMotion and _drag != "":
 		_motion((event as InputEventMouseMotion).position)
@@ -331,89 +334,77 @@ func update_cursor(p: Vector2) -> String:
 	return kind
 
 
-# _press と同じ判定を、何も変えずに行う。
-func hit_kind(p: Vector2) -> String:
+# 押したときと乗せたときで同じ判定を使う。行は1回だけ求める。
+# 返す値：{kind: "mark"/"end"/"move"/"seek"/"", track, mark, row}
+func _hit(p: Vector2) -> Dictionary:
 	if _is_ensemble():
-		return "seek" if p.x >= LABEL_W else ""
+		return {"kind": "seek" if p.x >= LABEL_W else ""}
 	var r := _row_at(p.y)
 	if r == -1:
-		return "seek" if p.x >= LABEL_W else ""
-	if r < 0 or p.x < LABEL_W:
-		return ""
-	var row := _rows()[r]
-	var tr: Dictionary = _tracks()[row[0]]
-	for m in _marks_for(tr, row[1]):
-		if absf(t_to_x(float(m[2])) - p.x) <= 7.0:
-			return "mark"
-	var sp := Schema.span(tr) if String(row[1]).is_empty() else Vector2(-1, -1)
-	if sp.x >= 0.0:
-		var x0 := t_to_x(sp.x)
-		var x1 := t_to_x(sp.y)
-		if absf(p.x - x1) <= 5.0 and tr["type"] in ["flood", "particles", "hazard", "terrain"]:
-			return "end"
-		if p.x >= x0 and p.x <= x1:
-			return "move"
-	return "seek"
-
-
-func _release() -> void:
-	if _drag == "move":
-		mouse_default_cursor_shape = CURSORS.move
-	if _drag_changed:
-		tool.edit_end()
-	_drag = ""
-	_drag_changed = false
-
-
-func _press(p: Vector2) -> void:
-	if _is_ensemble():
-		if p.x >= LABEL_W:
-			_drag = "seek"
-			tool.seek(x_to_t(p.x))
-		elif p.y >= RULER_H:
-			var row := int((p.y - RULER_H) / ROW_H) + scroll_row
-			if row < _row_count():
-				tool.select_event(row)
-		return
-	var r := _row_at(p.y)
-	if r == -1:
-		if p.x >= LABEL_W:
-			_drag = "seek"
-			tool.seek(x_to_t(p.x))
-		return
+		return {"kind": "seek" if p.x >= LABEL_W else ""}
 	if r < 0:
-		return
-	var row := _rows()[r]
+		return {"kind": ""}
+	var row: Array = _rows()[r]
 	var track_index: int = row[0]
 	var property: String = row[1]
-	tool.select(track_index)
 	if p.x < LABEL_W:
-		return
+		return {"kind": "", "track": track_index}
 	var tr: Dictionary = _tracks()[track_index]
-	# ◆ をつかむ
 	for m in _marks_for(tr, property):
 		if absf(t_to_x(float(m[2])) - p.x) <= 7.0:
-			_drag = "mark"
-			_drag_track = track_index
-			_drag_mark = m
-			return
+			return {"kind": "mark", "track": track_index, "mark": m}
 	var sp := Schema.span(tr) if property.is_empty() else Vector2(-1, -1)
 	if sp.x >= 0.0:
 		var x0 := t_to_x(sp.x)
 		var x1 := t_to_x(sp.y)
 		if absf(p.x - x1) <= 5.0 and tr["type"] in ["flood", "particles", "hazard", "terrain"]:
-			_drag = "end"
-			_drag_track = track_index
-			return
+			return {"kind": "end", "track": track_index}
 		if p.x >= x0 and p.x <= x1:
+			return {"kind": "move", "track": track_index}
+	return {"kind": "seek", "track": track_index}
+
+
+func hit_kind(p: Vector2) -> String:
+	return String(_hit(p).kind)
+
+
+func _release(p := Vector2(-1, -1)) -> void:
+	if _drag_changed:
+		tool.edit_end()
+	_drag = ""
+	_drag_changed = false
+	# 離した場所で判定し直す（行の名前や空白の上で離したら、移動のカーソルを残さない）。
+	if p.x >= 0.0:
+		update_cursor(p)
+	else:
+		mouse_default_cursor_shape = Control.CURSOR_ARROW
+
+
+func _press(p: Vector2) -> void:
+	var hit := _hit(p)
+	if hit.has("track") and not _is_ensemble():
+		tool.select(int(hit.track))
+	elif _is_ensemble() and p.x < LABEL_W and p.y >= RULER_H:
+		var row := int((p.y - RULER_H) / ROW_H) + scroll_row
+		if row < _row_count():
+			tool.select_event(row)
+		return
+	match String(hit.kind):
+		"mark":
+			_drag = "mark"
+			_drag_track = int(hit.track)
+			_drag_mark = hit.mark
+		"end":
+			_drag = "end"
+			_drag_track = int(hit.track)
+		"move":
 			_drag = "move"
-			_drag_track = track_index
+			_drag_track = int(hit.track)
 			_drag_t0 = x_to_t(p.x)
 			mouse_default_cursor_shape = Control.CURSOR_DRAG
-			return
-	# 何もない所：再生位置を動かす
-	_drag = "seek"
-	tool.seek(x_to_t(p.x))
+		"seek":
+			_drag = "seek"
+			tool.seek(x_to_t(p.x))
 
 
 func _motion(p: Vector2) -> void:
