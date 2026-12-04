@@ -4,6 +4,7 @@ extends SceneTree
 const Editor := preload("res://scripts/strategy/strategy_map_editor.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
+const Flight := preload("res://scripts/strategy/projectile_volley_preview.gd")
 const FIXTURE_TYPE := "volley_test_archer"
 
 var passed := 0
@@ -80,6 +81,7 @@ func _run() -> void:
 		"目盛りで溜め・連射・硬直・終了をたどり、巻き戻すと元に戻る")
 	await _check_reuse_preview(dialog, timeline, preview, skill)
 	await _check_interruption_preview(dialog, timeline, preview, skill)
+	_check_flight_after_target_change(skill)
 	var path := "user://volley-editor-%d.json" % Time.get_ticks_usec()
 	toggle.button_pressed = false
 	_check(not strip.visible and not skill.has("projectile_volley")
@@ -170,6 +172,44 @@ func _check_reuse_preview(dialog: Node, seek: HSlider, preview: Control, skill: 
 	count.value = original.w
 
 
+# 移動と死亡で弾の行方が変わり、発射と同じ刻みも中断できる。
+func _check_flight_after_target_change(source: Dictionary) -> void:
+	for kind: String in ["homing_shot", "piercing_shot", "ricochet_shot", "chain_shot"]:
+		var data := source.merged({"kind": kind, "reach": 4.0, "speed": 6.0, "distance": 12.0,
+			"hop_range": 3.0, "max_hops": 2, "max_bounces": 2,
+			"projectile_volley": {"windup": 0.2, "shot_count": 3, "shot_interval": 0.4, "recovery": 0.5}}, true)
+		var follows := kind == "homing_shot" or kind == "chain_shot"
+		var moving := Flight.new(data, 7, false, 1)
+		var before := moving.sample(6)
+		var moved := moving.sample(12)
+		var late := moving.sample(19)
+		_check(before.alive and before.target == moving.aim and before.shots.size() == 1
+			and moved.alive and moved.target.y > moving.aim.y + 4.0 and moved.shots.size() == 1
+			and (moved.shots[0].y > moving.aim.y + 0.05) == follows and late.shots.size() == 1,
+			kind + "：射程外で残弾を止め、発射済みの弾だけが飛び続ける")
+		_check(moving.sample(6) == before and moving.sample(12) == moved,
+			kind + "：前後に動かしても同じ位置を読み戻せる")
+		var dying := Flight.new(data, 18, true, 1)
+		var dead := dying.sample(18)
+		var before_death := dying.sample(17)
+		_check(before_death.alive and before_death.shots.size() == 1 and not dead.alive
+			and dead.shots.size() == (0 if follows else 1),
+			kind + "：発射の刻みに倒れると、その刻みの弾は出さず、前の弾は種類どおりに動く")
+		if follows:
+			var exact := Flight.new(data, 18, false, 1)
+			var advancing := exact.sample(18)
+			var previous := exact.sample(17)
+			var expected: Vector2 = previous.shots[0].move_toward(advancing.target, 6.0 / 30.0)
+			_check(is_equal_approx(previous.shots[0].y, exact.aim.y)
+				and advancing.shots[0].is_equal_approx(expected),
+				kind + "：発射と重なる移動でも、指定した刻みから正しい距離だけ向きを変える")
+			var end_frame := ceili((0.2 + Flight.flight_seconds(data)) * 30.0)
+			_check(exact.sample(end_frame).shots.is_empty(), kind + "：延長した終端で弾の飛行が終わる")
+		var no_launch := Flight.new(data, 6, false, 0)
+		_check(no_launch.sample(5).target == no_launch.aim and no_launch.sample(6).shots.is_empty()
+			and no_launch.sample(20).shots.is_empty(), kind + "：最初の発射と同時に射程外なら一発も出ない")
+
+
 func _check_interruption_preview(dialog: Node, seek: HSlider, preview: Control, skill: Dictionary) -> void:
 	var choice := dialog.find_child("SkillVolleyPreviewTarget", true, false) as OptionButton
 	var tick := dialog.find_child("SkillVolleyPreviewTargetTick", true, false) as SpinBox
@@ -204,12 +244,18 @@ func _check_interruption_preview(dialog: Node, seek: HSlider, preview: Control, 
 		seek.value = 0.20
 		_check(preview.call("volley_state").fired == 1 and not preview.call("volley_target_is_invalid"),
 			"巻き戻せば対象が有効だった最初の発射を再現する")
+	seek.value = 0.72
+	var shot: Dictionary = preview.call("volley_flight_frame")
+	_check(shot.get("alive") == false and not shot.get("shots", PackedVector2Array()).is_empty(),
+		"画面の倒れる設定を読むと、標的だけ消え、発射済みの貫通弾は残る")
 	var capture := OS.get_environment("VAHREN_VOLLEY_INTERRUPTION_CAPTURE")
 	if not capture.is_empty() and DisplayServer.get_name() != "headless":
 		seek.value = 0.72
 		await process_frame
 		await RenderingServer.frame_post_draw
 		_check(dialog.get_texture().get_image().save_png(capture) == OK, "中断した連射の画面を保存する")
+	tick.value = 1800
+	_check(seek.max_value >= 60.0, "最後の発射から時間がたった対象の変化も下見できる")
 	tick.value = 6
 	seek.value = 0.20
 	var before_first: Dictionary = preview.call("volley_state")
