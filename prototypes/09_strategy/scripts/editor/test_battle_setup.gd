@@ -3,6 +3,7 @@ extends ConfirmationDialog
 
 const Loader := preload("res://scripts/data_loader.gd")
 const Deploy := preload("res://scripts/deploy.gd")
+const UnitChip := preload("res://scripts/formation_unit_chip.gd")
 const DIR_NAMES := {"west": "西", "east": "東", "north": "北", "south": "南"}
 
 var map
@@ -17,6 +18,7 @@ var _capacities := {}
 var _extra_box: VBoxContainer
 var _extras: Array[Dictionary] = []
 var _add_buttons: Array[Button] = []
+var _unit_chips := UnitChip.new()
 
 # 前回の編成を覚えておく場所（地図には入れない）。
 const REMEMBER := "user://test_battle_setup.cfg"
@@ -29,7 +31,7 @@ func _ready() -> void:
 	cancel_button_text = "キャンセル"
 	exclusive = true
 	var box := VBoxContainer.new()
-	box.custom_minimum_size.x = 590
+	box.custom_minimum_size.x = 650
 	box.add_theme_constant_override("separation", 10)
 	add_child(box)
 	var heading := HBoxContainer.new()
@@ -49,8 +51,8 @@ func _ready() -> void:
 	box.add_child(grid)
 	for caption in ["陣営", "隊長の兵種", "兵の兵種", "兵数（隊長を除く）"]:
 		grid.add_child(_label(caption))
-	_add_team(grid, "攻め", "TrialAttack")
-	_add_team(grid, "守り", "TrialDefend")
+	_add_team(grid, "攻め", "TrialAttack", 0)
+	_add_team(grid, "守り", "TrialDefend", 1)
 	_extra_box = VBoxContainer.new()
 	_extra_box.name = "TrialExtraSquads"
 	box.add_child(_extra_box)
@@ -85,10 +87,11 @@ func _label(caption: String) -> Label:
 	return label
 
 
-func _add_team(grid: GridContainer, side: String, prefix: String) -> void:
+# 先頭の2部隊も、追加部隊と同じ選択肢を使う。
+func _add_team(grid: GridContainer, side: String, prefix: String, team: int) -> void:
 	grid.add_child(_label(side))
-	var leader := _unit_choice(prefix + "Leader")
-	var troop := _unit_choice(prefix + "Troop")
+	var leader := _unit_choice(prefix + "Leader", team)
+	var troop := _unit_choice(prefix + "Troop", team)
 	grid.add_child(leader)
 	grid.add_child(troop)
 	var count := SpinBox.new()
@@ -101,15 +104,20 @@ func _add_team(grid: GridContainer, side: String, prefix: String) -> void:
 	_teams.append({"leader": leader, "troop": troop, "count": count})
 
 
-func _unit_choice(node_name: String) -> OptionButton:
+# 候補に付けた絵は、選択後もボタンに表示される。
+func _unit_choice(node_name: String, team: int) -> OptionButton:
 	var choice := OptionButton.new()
 	choice.name = node_name
 	choice.fit_to_longest_item = false
 	choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	choice.custom_minimum_size.x = 135
+	choice.custom_minimum_size.x = 190
+	choice.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	for id: String in units:
 		var index := choice.item_count
 		choice.add_item(String(units[id].get("name", id)))
+		var icon := _unit_chips.texture(units, id, team)
+		if icon != null:
+			choice.set_item_icon(index, icon)
 		choice.set_item_metadata(index, id)
 		if id == "soldier":
 			choice.select(index)
@@ -145,8 +153,8 @@ func add_squad(team: int, leader := "", troop := "", count := 3) -> void:
 	side.text = "攻め" if team == 0 else "守り"
 	side.custom_minimum_size.x = 40
 	row.add_child(side)
-	var leader_choice := _unit_choice("Leader")
-	var troop_choice := _unit_choice("Troop")
+	var leader_choice := _unit_choice("Leader", team)
+	var troop_choice := _unit_choice("Troop", team)
 	_pick(leader_choice, leader)
 	_pick(troop_choice, troop)
 	row.add_child(leader_choice)
