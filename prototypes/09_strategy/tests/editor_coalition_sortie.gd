@@ -15,6 +15,7 @@ var passed := 0
 var failed := 0
 var work := ""
 var _selected: Array = []
+var delayed_orders := false
 
 
 func _initialize() -> void:
@@ -105,13 +106,15 @@ func _run() -> void:
 	await process_frame
 	await RenderingServer.frame_post_draw
 	print("通常戦闘の最初の描画　%.2f ms" % _ms(begin))
-	if not _check(sim.squad_n == 240 and sim.n == 1920 and sim.alive_count(0) == 960 and sim.alive_count(1) == 960,
-			"攻守120部隊・960人がそれぞれ登場"):
+	var reserve := _id(2, 0) if delayed_orders else ""
+	var blue := 952 if delayed_orders else 960
+	if not _check(sim.squad_n == blue / 8 + 120 and sim.n == blue + 960 and sim.alive_count(0) == blue and sim.alive_count(1) == 960,
+			"編成のうち予備隊を除いた全員が開幕に登場"):
 		_finish()
 		return
-	_check(_membership(sim, bridge.battle_request.stage), "240部隊の人材・兵・所属に欠落や重複がない")
+	_check(_membership(sim, bridge.battle_request.stage, reserve), "開幕の人材・兵・所属に欠落や重複がない")
 	game._select_all()
-	_check(game.view.selected.size() == 120, "通常の部隊選択で青の120部隊を選べる")
+	_check(game.view.selected.size() == blue / 8, "通常の部隊選択で出場済みの青の部隊を選べる")
 	var first: int = sim.stage_squad_ids[0]
 	game.view.selected = {first: true}
 	var position: Vector2 = sim.pos[sim.squad_leader[first]]
@@ -147,9 +150,42 @@ func _run() -> void:
 	print("通常スロットからの再開　%.2f ms" % _ms(begin))
 	_check(sim.checksum() == before and bridge.battle_request.attack.reinforcements.size() == 90,
 		"途中再開で位置・隊列・残り時間と援軍の出発地を維持")
+	if delayed_orders:
+		_check(sim.pending_reserve(reserve) and sim.battle_person_state(reserve) == "absent",
+			"到着前の保存から再開しても予備隊はまだ戦場にいない")
+	var staged_cast := false
+	var arrived_squad := -1
+	var target_slot: int = bridge.battle_request.stage._owners.find(_id(4, 10)) if delayed_orders else -1
+	var target_unit: int = sim.squad_leader[sim.stage_squad_ids[target_slot]] if target_slot >= 0 else -1
+	var resumed_frames := PackedFloat64Array()
 	while sim.winner == -1 and sim.tick < 100:
+		var frame_started := Time.get_ticks_usec()
 		game._process(sim.dt)
+		if delayed_orders:
+			if sim.tick == 50:
+				_check(sim.pending_reserve(reserve) and sim.battle_person_state(reserve) == "absent",
+					"台本の到着時刻の1刻み前まで援軍は未出場")
+			if sim.tick == 51:
+				arrived_squad = int(sim.stage_squad_ids[bridge.battle_request.stage._owners.find(reserve)])
+				_check(arrived_squad >= 0 and sim.battle_person_state(reserve) == "alive"
+					and sim.squad_members[arrived_squad].size() == 8, "台本の時刻に援軍1部隊8人が到着")
+			if sim.tick == 60 and arrived_squad >= 0:
+				var volleys: PackedInt32Array = sim.native.get_projectile_volleys()
+				var source: int = sim.squad_leader[arrived_squad]
+				for index in range(0, volleys.size(), 6):
+					if volleys[index] == source and volleys[index + 1] == target_unit:
+						staged_cast = true
+						break
 		await process_frame
+		if delayed_orders:
+			await RenderingServer.frame_post_draw
+			resumed_frames.append(_ms(frame_started))
+	if delayed_orders:
+		_stats("再開から時間切れまでの描画込み45フレーム", resumed_frames)
+		_check(staged_cast, "台本から指定の相手に向けた技の溜めが始まる")
+		_check(target_unit >= 0 and _marked_units(sim) == [target_unit], "技の印が指定した敵の隊長だけに残る")
+		_check(sim.n == 1920 and arrived_squad == sim.stage_squad_ids[bridge.battle_request.stage._owners.find(reserve)]
+			and _membership(sim, bridge.battle_request.stage), "到着は1回で、全240部隊が所属と人数を保つ")
 	_check(sim.winner == 2 and sim.tick == 90, "3秒で時間切れし、防衛側が勝つ")
 	var result := Battle.collect(sim, bridge.battle_request.stage)
 	_check(result.survivors.size() == 240, "時間切れで出撃した240部隊の帰還を集計")
@@ -176,10 +212,28 @@ func _run() -> void:
 	_finish()
 
 
-func _membership(sim, stage: Dictionary) -> bool:
+func _marked_units(sim) -> Array[int]:
+	var marked: Array[int] = []
+	var mark: int = sim.effect_ids.find("ferry_mark")
+	if mark < 0:
+		return marked
+	for unit in sim.n:
+		var effects: PackedInt32Array = sim.native.get_unit_effects(unit)
+		for index in range(0, effects.size(), 3):
+			if effects[index] == mark:
+				marked.append(unit)
+				break
+	return marked
+
+
+func _membership(sim, stage: Dictionary, reserve := "") -> bool:
 	var seen := {}
 	for slot in 240:
 		var squad: int = sim.stage_squad_ids[slot]
+		if stage._owners[slot] == reserve:
+			if squad >= 0 or not sim.pending_reserve(reserve):
+				return false
+			continue
 		if squad < 0 or seen.has(squad) or sim.squad_team[squad] != int(slot >= 120) \
 				or sim.squad_members[squad].size() != 8 or sim.battle_person_state(stage._owners[slot]) != "alive":
 			return false
@@ -197,6 +251,8 @@ func _scenario() -> Dictionary:
 	field.deploy = [
 		{"role": "attack", "dir": "west", "team": 0, "rect": [[4, 4], [53, 103]]},
 		{"role": "defend", "team": 1, "rect": [[74, 4], [123, 103]]}]
+	if delayed_orders:
+		_add_delayed_orders(raw, field)
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	file.store_string(Map.dict_to_text(field))
 	file.close()
@@ -232,6 +288,20 @@ func _scenario() -> Dictionary:
 	return raw
 
 
+# 同じ編成の1部隊を予備隊にする。既存の灯火の矢を今回の戦場の広さに合わせる。
+func _add_delayed_orders(scenario: Dictionary, field: Dictionary) -> void:
+	var sample: Dictionary = Loader.load_json("res://data/strategy/north_ferry_hold/scenario.json")
+	scenario["effect_defs"] = sample.effect_defs
+	scenario["battle_skills"] = {"ferry_signal": sample.battle_skills.ferry_signal.merged(
+		{"reach": 20.0, "speed": 100.0, "distance": 22.0}, true)}
+	field.areas = {"東の到着口": [[66, 51], [67, 52]]}
+	field.gimmicks = ["east_signal"]
+	field.gimmick_scripts = {"east_signal": {"name": "水門の合図", "tracks": [
+		{"type": "person_arrival", "at": 1.7, "person": _id(2, 0), "area": "東の到着口"},
+		{"type": "person_skill", "at": 2.0, "person": _id(2, 0), "target": _id(4, 10), "skill": "ferry_signal"},
+	]}}
+
+
 func _id(faction: int, slot: int) -> String:
 	return "%s_%03d" % [SOURCES[faction], slot + 1]
 
@@ -256,6 +326,8 @@ func _ms(start: int) -> float:
 
 
 func _stats(label: String, samples: PackedFloat64Array) -> void:
+	if samples.is_empty():
+		return
 	samples.sort()
 	print("%s　中央値 %.2f ms / p95 %.2f ms / 最大 %.2f ms" % [label,
 		samples[samples.size() / 2], samples[ceili(samples.size() * 0.95) - 1], samples[-1]])
@@ -271,5 +343,6 @@ func _check(ok: bool, label: String) -> bool:
 
 
 func _finish() -> void:
-	print("同盟援軍120対120　成功 %d、失敗 %d" % [passed, failed])
+	var detail := "・途中到着と発技" if delayed_orders else ""
+	print("同盟援軍120対120%s　成功 %d、失敗 %d" % [detail, passed, failed])
 	quit(1 if failed else 0)
