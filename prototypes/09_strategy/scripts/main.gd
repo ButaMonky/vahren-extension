@@ -317,14 +317,16 @@ func _process(delta: float) -> void:
 		sim.gimmicks.changed.clear()
 	gimmick_view.update(sim.tick * sim.dt + (0.0 if paused else _acc), delta, not paused)
 	# Tab を押している間は、木・飾りをまとめて網点で薄くする（部隊を見失ったとき）
-	var tab := Input.is_key_pressed(KEY_TAB)
+	var typing := is_instance_valid(_hit_log) and _hit_log.editing_filter()
+	var tab := not typing and Input.is_key_pressed(KEY_TAB)
 	if tab != _tab_fade:
 		_tab_fade = tab
 		view.set_fade_all(0.7 if tab else 0.0)
 	var pan := Vector2(
 		Input.get_axis("ui_left", "ui_right") + float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
 		Input.get_axis("ui_up", "ui_down") + float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
-	camera.position += pan * 600.0 * delta / camera.zoom.x
+	if not typing:
+		camera.position += pan * 600.0 * delta / camera.zoom.x
 	# 画面に映っている範囲（少し広めに）。この外のユニットや木は描かない
 	var vs := get_viewport_rect().size / camera.zoom
 	view.cull_rect = Rect2(camera.position - vs / 2 - Vector2(64, 64), vs + Vector2(128, 200))
@@ -430,6 +432,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_hit_log.hide()
 			else:
 				_start_hit_log()
+			return
+		if is_instance_valid(_hit_log) and _hit_log.editing_filter():
 			return
 		if event.keycode == KEY_F5 and is_instance_valid(_save_status):
 			_save_battle(false)

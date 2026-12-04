@@ -151,6 +151,14 @@ func _observe(game: Node, panel: Control) -> void:
 	panel.record(sim)
 	_check(panel._history.size() == count, "同じ刻みに重複記録しない")
 	var search: LineEdit = panel.find_child("HitLogFilter", true, false)
+	search.grab_focus()
+	var before: Vector2 = game.camera.position
+	Input.action_press("ui_right")
+	game.paused = true
+	game._process(sim.dt)
+	Input.action_release("ui_right")
+	_check(game.camera.position == before, "検索欄で右矢印を使っても戦場のカメラを動かさない")
+	game.paused = false
 	search.text = "水路の連鎖"
 	search.text_changed.emit(search.text)
 	var table: Tree = panel.find_child("HitLogRows", true, false)
@@ -200,17 +208,20 @@ func _check_followup_and_heal(game: Node, panel: Control) -> void:
 	game._restart(651)
 	var sim = game.sim
 	sim.native.add_hazard({"shape": "circle", "center": sim.pos[0], "radius": 0.19,
-			"dps": 100.0, "t0": 1, "t1": 4})
+			"dps": 100.0, "t0": 1, "t1": 9})
 	for tick in 200:
 		game._process(sim.dt)
 	var observed := {}
 	for row: PackedStringArray in panel._history:
+		if row[1] == "危険区域（6刻み換算）" and row[2] == "記録なし":
+			observed.hazard = true
 		if row[2].begins_with("イサ #"):
 			observed[row[1]] = true
 		if row[1] == "手当て" and row[2].begins_with("マレ #") and row[3].begins_with("イサ #") and float(row[4]) > 0:
 			observed.heal = true
 	_check(observed.has("灯火弾") and observed.has("灯火弾（爆風）") and observed.has("灯火弾 → 残り火"),
 			"直接命中・爆風・派生設置に別の技のIDを付けず、着弾からの効果を区別する")
+	_check(observed.has("hazard"), "危険区域の通知は6刻み換算と表示する")
 	_check(observed.has("heal"), "実際の回復で技・回復した人材・対象と増加量が分かる")
 
 

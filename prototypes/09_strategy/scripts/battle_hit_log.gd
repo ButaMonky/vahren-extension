@@ -56,7 +56,7 @@ func _ready() -> void:
 	_table.hide_root = true
 	_table.columns = 5
 	_table.column_titles_visible = true
-	var titles := ["刻み", "技・効果", "発生元", "対象", "増減量"]
+	var titles := ["刻み", "技・効果", "発生元", "対象", "通知量"]
 	var widths := [55, 200, 215, 155, 70]
 	for column in titles.size():
 		_table.set_column_title(column, titles[column])
@@ -105,6 +105,10 @@ func start(sim: RefCounted, stage: Dictionary, core: RefCounted) -> void:
 	_refresh()
 
 
+func editing_filter() -> bool:
+	return visible and _filter.has_focus()
+
+
 func _unit_name(sim: RefCounted, unit: int) -> String:
 	if not _names.has(unit):
 		var kind: Dictionary = sim.types[sim.utype[unit]]
@@ -147,7 +151,7 @@ func record(sim: RefCounted) -> void:
 				if kind == NativeEvent.HIT:
 					value = -value
 			NativeEvent.HAZARD:
-				effect = "地図の危険区域"
+				effect = "危険区域（6刻み換算）"
 				value = -value
 			NativeEvent.EFFECT:
 				# 同じ刻みの全状態効果が合算され、個別の効果名や付与者は通知されない。
