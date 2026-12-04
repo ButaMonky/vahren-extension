@@ -287,6 +287,19 @@ func _show_asset_details(details: VBoxContainer, lib: Dictionary, defs: Dictiona
 		child.queue_free()
 	if not defs.has(selected):
 		return
+	details.add_child(HSeparator.new())
+	var row := HBoxContainer.new()
+	details.add_child(row)
+	var title: Label = editor.make_label(_asset_display_name(defs[selected], selected))
+	title.name = "AssetShelfTitle"
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(title)
+	var copy: Button = editor._button("IDをコピー", _copy_asset_id.bind(selected))
+	copy.name = "AssetShelfCopyID"
+	copy.tooltip_text = selected
+	copy.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	row.add_child(copy)
 	match asset_tab:
 		0: _object_props(details, lib, selected, refresh)
 		1: _animation_props(details, lib, selected)
@@ -294,24 +307,45 @@ func _show_asset_details(details: VBoxContainer, lib: Dictionary, defs: Dictiona
 		3: _tile_props(details, defs[selected], selected, refresh)
 
 
+# 名前がない既存の素材も、従来のIDで見つけられるようにする。
+func _asset_display_name(definition: Dictionary, id: String) -> String:
+	var title := String(definition.get("name", "")).strip_edges()
+	return id if title.is_empty() else title
+
+
+# 別の素材を選び直しても、押したときに表示されていた素材のIDを写す。
+func _copy_asset_id(id: String) -> void:
+	DisplayServer.clipboard_set(id)
+	_show("素材IDをコピーしました")
+
+
+# 同名の判定は一覧全体で行うので、検索で一件になっても見分ける情報は残る。
 func _filter_assets(list: ItemList, count: Label, details: VBoxContainer, defs: Dictionary, query: String, asset_tab: int) -> void:
 	var needle := query.strip_edges().to_lower()
+	var names := {}
+	for id: String in defs:
+		var key := _asset_display_name(defs[id], id).to_lower()
+		names[key] = int(names.get(key, 0)) + 1
 	list.clear()
 	var show_details := false
 	for id: String in defs:
-		var title_text := String(defs[id].get("name", id))
-		if not needle.is_empty() and not title_text.to_lower().contains(needle) and not id.to_lower().contains(needle):
+		var title_text := _asset_display_name(defs[id], id)
+		var key := title_text.to_lower()
+		if not needle.is_empty() and not key.contains(needle) and not id.to_lower().contains(needle):
 			continue
-		var label := id if title_text == id else "%s（%s）" % [title_text, id]
+		var label := "%s（%s）" % [title_text, id] if names[key] > 1 and title_text != id else title_text
 		var icon: Texture2D
 		if asset_tab == 0 and editor.map.object_defs.has(id):
 			icon = editor.object_icon(id)
 		var index := list.add_item(label, icon)
 		list.set_item_metadata(index, id)
-		list.set_item_tooltip(index, label)
+		list.set_item_tooltip(index, "%s\nID：%s" % [title_text, id])
 		if id == selected:
 			list.select(index)
 			show_details = true
+			var title := details.find_child("AssetShelfTitle", true, false) as Label
+			if title != null:
+				title.text = title_text
 	list.visible = list.item_count > 0
 	count.text = "%d / %d 件" % [list.item_count, defs.size()]
 	if list.item_count == 0:
@@ -337,8 +371,6 @@ func _ask_files(filters: Array, cb: Callable) -> void:
 # ---------- 物の画像 ----------
 func _object_props(box: VBoxContainer, lib: Dictionary, id: String, refresh: Callable) -> void:
 	var def: Dictionary = lib["objects"][id]
-	box.add_child(HSeparator.new())
-	box.add_child(editor.make_label("物の設定（id：%s）" % id))
 	var save := func(values: Dictionary) -> bool: return _edit_settings("objects", id, def, values)
 	var add_line := func(label: String, ctrl: Control) -> void:
 		var r := HBoxContainer.new()
@@ -532,8 +564,6 @@ static func _to_text(lib: Dictionary) -> String:
 # ---------- コマ送りの絵 ----------
 func _animation_props(box: VBoxContainer, lib: Dictionary, id: String) -> void:
 	var anim: Dictionary = lib["anims"][id]
-	box.add_child(HSeparator.new())
-	box.add_child(editor.make_label("「%s」の設定（id：%s）" % [String(anim.get("name", id)), id]))
 	var r := HBoxContainer.new()
 	r.add_child(editor.make_label("コマ数"))
 	if anim.has("sequence"):
@@ -645,8 +675,6 @@ func _after_frame_clip(id: String, done: Callable) -> void:
 		editor._select_tool(editor.tool_i)
 
 func _sound_props(box: VBoxContainer, lib: Dictionary, id: String) -> void:
-	box.add_child(HSeparator.new())
-	box.add_child(editor.make_label("「%s」（id：%s）" % [String(lib.sounds[id].get("name", id)), id]))
 	var remove: Button = editor._button("この音を消す", func() -> void:
 		lib["sounds"].erase(id)
 		selected = ""
@@ -775,8 +803,6 @@ func _tile_import_options(box: VBoxContainer) -> void:
 
 
 func _tile_props(box: VBoxContainer, t: Dictionary, id: String, refresh: Callable) -> void:
-	box.add_child(HSeparator.new())
-	box.add_child(editor.make_label("地形タイルの設定（id：%s）" % id))
 	var ne := LineEdit.new()
 	ne.name = "AssetShelfTileName"
 	ne.text = String(t.get("name", id))

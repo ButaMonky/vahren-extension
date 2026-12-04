@@ -20,6 +20,11 @@ func _initialize() -> void:
 func _run() -> void:
 	if DisplayServer.get_name() == "headless":
 		root.size = Vector2i(1920, 1080)
+	else:
+		var viewport := OS.get_environment("VAHREN_ASSET_WINDOW").split("x", false)
+		if viewport.size() == 2:
+			root.mode = Window.MODE_WINDOWED
+			root.size = Vector2i(int(viewport[0]), int(viewport[1]))
 	_fixture()
 	ed = EditorScene.instantiate()
 	root.add_child(ed)
@@ -36,6 +41,10 @@ func _run() -> void:
 		await _finish()
 		return
 	var raw := FileAccess.get_file_as_bytes(folder.path_join("library.json"))
+	var unique_index := _ids().find("obj_other")
+	_check("名前が一つなら一覧は名前だけを表示し、IDは説明で読める",
+		unique_index >= 0 and _list().get_item_text(unique_index) == "別の名前"
+		and _list().get_item_tooltip(unique_index).contains("obj_other"))
 	await _type("同じ名前")
 	_check("名前で同名の物を二つ表示しIDが読める",
 		_ids() == ["obj_alpha", "obj_beta"] and _list().get_item_text(0).contains("obj_alpha")
@@ -45,6 +54,29 @@ func _run() -> void:
 	_check("IDの大文字小文字と前後の空白を吸収する", _ids() == ["obj_beta"])
 	await _choose("obj_beta")
 	_check("絞り込んだ物を正しいIDで選べる", shop.selected == "obj_beta" and _details_visible())
+	_check("同名の素材は検索で一件になっても名前の隣にIDを残す", _list().get_item_text(0).contains("obj_beta"))
+	var heading := _node("AssetShelfTitle") as Label
+	var copy_id := _node("AssetShelfCopyID") as Button
+	_check("設定の見出しは作者がつけた名前、コピーの説明は完全なID", heading != null
+		and heading.text == "同じ名前" and copy_id != null and copy_id.tooltip_text.contains("obj_beta"))
+	if copy_id != null and DisplayServer.get_name() != "headless":
+		var capture := OS.get_environment("VAHREN_ASSET_NAME_SHOT")
+		if not capture.is_empty():
+			_click(_node("AssetShelfClear") as Control)
+			await _settle()
+			var snapshot := root.get_texture().get_image()
+			print("素材画面の寸法 ", snapshot.get_size())
+			_check("素材名とIDの確認画面を記録", snapshot.save_png(capture) == OK)
+		var old_clip := DisplayServer.clipboard_get()
+		var scroll := ed._options.get_parent() as ScrollContainer
+		scroll.ensure_control_visible(copy_id)
+		await _settle()
+		_click(copy_id)
+		await _settle()
+		_check("選んだ素材のIDだけをクリップボードにコピーする", DisplayServer.clipboard_get() == "obj_beta")
+		DisplayServer.clipboard_set(old_clip)
+		scroll.scroll_vertical = 0
+		await _settle()
 	await _type("見つからない")
 	_check("該当なしを表示し、選択外の設定欄を隠す",
 		_ids().is_empty() and _node("AssetShelfSearchStatus").text.contains("該当なし")
