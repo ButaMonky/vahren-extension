@@ -57,6 +57,7 @@ func _run() -> void:
 	_check(defeated.battle_person_state(PERSON) == "defeated" and
 		not defeated.squad_goal[0].is_equal_approx(DESTINATION), "本人の戦闘不能後は後任の隊長を動かさない")
 	_deadline()
+	_scripted_skill()
 	if DisplayServer.get_name() != "headless":
 		await _author()
 	print("戦闘台本の部隊移動　成功 %d、失敗 %d" % [passed, failed])
@@ -97,6 +98,92 @@ func _deadline() -> void:
 		{"type": "deadline_change", "at": 0.2, "seconds": 2}], false, {}, "enemy", 1)
 	_advance(combined, 7)
 	_check(combined.winner == -1 and combined.time_limit_ticks() == 66, "同時刻の複数変更をトラック順に適用")
+
+
+# 予備隊に敵を指名し、着任と同じ刻みに割り当てた技を始める。
+func _scripted_skill() -> void:
+	var order := {"type": "person_skill", "at": 0.2, "person": PERSON, "target": "captain"}
+	var marks := Schema.marks(order)
+	_check(marks.size() == 1 and marks[0][2] == 0.2, "発技命令を◆で表示")
+	var sim := _skill_fixture(order)
+	var resumed := _skill_fixture(order)
+	_check(sim.prepare_checkpoint() and resumed.prepare_checkpoint(), "発技の保存を準備")
+	_advance(sim, 5)
+	_check(sim.pending_reserve(PERSON) and resumed.restore_checkpoint(sim.capture_checkpoint()), "着任・発技の直前から再開")
+	sim.step()
+	resumed.step()
+	var caster_squad: int = sim.stage_squad_ids[0]
+	_check(caster_squad >= 0 and sim.native.get_projectile_volleys().size() > 0
+		and resumed.checksum() == sim.checksum(), "着任と同じ刻みに技の溜めに入る")
+	var winding := _skill_fixture(order)
+	_check(winding.prepare_checkpoint() and winding.restore_checkpoint(sim.capture_checkpoint()), "溜めの途中から再開")
+	_advance(sim, 14)
+	_advance(winding, 14)
+	var in_flight: PackedVector2Array = sim.native.get_homing_shots()
+	_check(not in_flight.is_empty() and sim.checksum() == winding.checksum(), "指定の技が飛翔し、溜めから再開しても一致")
+	var flying := _skill_fixture(order)
+	_check(flying.prepare_checkpoint() and flying.restore_checkpoint(sim.capture_checkpoint()), "飛翔の途中から再開")
+	var decoy: int = sim.squad_members[sim.stage_squad_ids[1]][0]
+	var captain: int = sim.squad_members[sim.stage_squad_ids[2]][0]
+	var first_hit := -1
+	var hits := 0
+	var marked := false
+	for tick in range(14, 55):
+		sim.step()
+		flying.step()
+		var events: PackedFloat32Array = sim.native.get_events()
+		for i in range(0, events.size(), 5):
+			if int(events[i]) == 0 and int(events[i + 1]) == sim.squad_members[caster_squad][0]:
+				if first_hit < 0:
+					first_hit = int(events[i + 2])
+				hits += 1
+		var effect := flying.effect_ids.find("script_mark")
+		var states: PackedInt32Array = flying.native.get_unit_effects(captain)
+		for i in range(0, states.size(), 3):
+			marked = marked or states[i] == effect
+	_check(marked, "飛翔中の保存から再開しても、指定の相手に命中Luaが効く")
+	_check(first_hit == captain and hits == 1 and sim.hp[decoy] == flying.hp[decoy]
+		and sim.checksum() == flying.checksum(), "囮より先に指定相手だけに一度命中し、再開結果も一致")
+	var declined := _skill_fixture(order, "return false")
+	_advance(declined, 20)
+	_check(declined.native.get_homing_shots().is_empty() and declined.native.get_projectile_volleys().is_empty(),
+		"発動条件Luaが偽なら台本からも撃たない")
+	var cooling := _skill_fixture(order, "", 10.0)
+	_advance(cooling, 6)
+	_check(cooling.native.get_projectile_volleys().is_empty(), "再使用待ちの術者へ強制発技しない")
+	var too_far := _skill_fixture(order, "", 0.02, Vector2(36.5, 25.5))
+	_advance(too_far, 6)
+	_check(too_far.native.get_projectile_volleys().is_empty(), "指定相手が射程外なら近くの囮へ発技を差し替えない")
+
+
+func _skill_fixture(order: Dictionary, condition := "", cooldown := 0.02, target_pos := Vector2(5.5, 10.5)) -> Sim:
+	var map := Map.new()
+	var blank := Map.blank_dict(40, 30)
+	blank.areas = {"crossing": [[5, 5], [5, 5]]}
+	map.setup(blank, data.terrains, data.rules, data.objects)
+	var skill := {"name": "渡し守の一射", "kind": "homing_shot", "reach": 9.0, "speed": 7.0, "distance": 10.0,
+		"on_hit_lua": 'apply_status("script_mark")',
+		"projectile_volley": {"shot_count": 1, "windup": 0.2, "shot_interval": 0.1, "recovery": 2.0}}
+	if not condition.is_empty():
+		skill.cast_lua = condition
+	var stage := {"_owners": [PERSON, "decoy", "captain", "lookout"], "squads": [
+		{"team": 0, "leader": "test_bow", "leader_skill": skill, "x": 4.5, "y": 5.5, "facing": [1, 0], "hold": true, "troops": []},
+		{"team": 1, "leader": "test_wall", "x": 7.5, "y": 5.5, "facing": [-1, 0], "hold": true, "troops": []},
+		{"team": 1, "leader": "test_wall", "x": target_pos.x, "y": target_pos.y, "facing": [-1, 0], "hold": true, "troops": []},
+		{"team": 0, "leader": "test_wall", "x": 30.5, "y": 25.5, "facing": [1, 0], "hold": true, "troops": []}]}
+	var definitions: Dictionary = data.units.duplicate()
+	definitions.test_bow = {"move": "walk", "hp": 250, "atk": 14, "def": 0, "radius": 0.35, "speed": 0.0, "range": 1.0, "cooldown": cooldown}
+	definitions.test_wall = {"move": "walk", "hp": 250, "atk": 1, "def": 0, "radius": 0.35, "speed": 0.0, "range": 0.05, "cooldown": 10.0}
+	var effects: Dictionary = data.effects.duplicate()
+	effects.script_mark = {"name": "渡し守の印", "duration_sec": 4.0, "speed_mul": 0.7, "stack": "refresh"}
+	var catalog := {"format": "vahren-effects", "version": 2, "effects": effects}
+	var sim := Sim.new()
+	sim.setup(map, stage, definitions, data.rules, 331,
+		[{"name": "渡し守の合図", "tracks": [{"type": "person_arrival", "at": 0.2, "person": PERSON, "area": "crossing"}, order]}],
+		catalog, data.move_types)
+	sim.set_auto(0, false)
+	sim.set_auto(1, false)
+	return sim
 
 
 func _move(at := 0.2, person := PERSON, area := "crossing") -> Dictionary:
@@ -202,6 +289,40 @@ func _author() -> void:
 	var deadline_shot := OS.get_environment("VAHREN_DEADLINE_CAPTURE")
 	if not deadline_shot.is_empty():
 		root.get_texture().get_image().save_png(deadline_shot)
+	for i in Schema.TYPES.size():
+		if Schema.TYPES[i][0] == "person_skill":
+			tool._add_track.get_popup().id_pressed.emit(i)
+			break
+	var caster_field := tool._props.find_child("GimmickTrack_person", true, false) as LineEdit
+	var target_field := tool._props.find_child("GimmickTrack_target", true, false) as LineEdit
+	if caster_field == null or target_field == null:
+		_check(false, "発技のトラックを画面で追加")
+		editor.queue_free()
+		return
+	caster_field.text = PERSON
+	caster_field.text_submitted.emit(PERSON)
+	target_field.text = "captain"
+	target_field.text_submitted.emit("captain")
+	var time_field: Node
+	for input: Node in tool._props.find_children("*", "SpinBox", true, false):
+		time_field = input
+		break
+	if time_field is SpinBox:
+		(time_field as SpinBox).value = 0.2
+	var skill_track: Dictionary = tool.tracks()[2]
+	_check(skill_track.person == PERSON and skill_track.target == "captain" and is_equal_approx(skill_track.at, 0.2),
+		"真上・斜めの2画面で術者と相手・時刻を設定")
+	await process_frame
+	var scroller: Node = target_field.get_parent()
+	while scroller != null and not scroller is ScrollContainer:
+		scroller = scroller.get_parent()
+	if scroller is ScrollContainer:
+		(scroller as ScrollContainer).ensure_control_visible(target_field)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var skill_shot := OS.get_environment("VAHREN_PERSON_SKILL_CAPTURE")
+	if not skill_shot.is_empty():
+		root.get_texture().get_image().save_png(skill_shot)
 	var saved := "user://person-march-%s.json" % Time.get_ticks_usec()
 	var file := FileAccess.open(saved, FileAccess.WRITE)
 	file.store_string(Map.dict_to_text(editor.map_for_save()))
@@ -216,9 +337,16 @@ func _author() -> void:
 	var scripts := Loader.load_gimmicks(decoded.gimmicks, decoded.gimmick_scripts)
 	_check(not scripts.is_empty() and scripts[0].tracks[0] == track, "命令の時刻と指定を地図から読み直す")
 	if not scripts.is_empty():
-		_check(scripts[0].tracks.size() == 2 and scripts[0].tracks[1] == deadline, "制限時間の変更を地図から読み直す")
+		_check(scripts[0].tracks.size() == 3 and scripts[0].tracks[1] == deadline, "制限時間の変更を地図から読み直す")
 		var sim := _fixture(scripts[0].tracks, false, {}, "enemy", 1)
 		_advance(sim, 6)
 		_check(sim.squad_goal[0].is_equal_approx(DESTINATION), "作者画面で保存した命令を戦闘で適用")
 		_advance(sim, 30)
 		_check(sim.winner == -1 and sim.remaining_seconds() == 2, "作者画面で保存した延長を戦闘で適用")
+
+		var reloaded_skill: Dictionary = scripts[0].tracks[2]
+		_check(reloaded_skill == skill_track, "保存した発技の時刻と人材を開き直す")
+		var scripted := _skill_fixture(reloaded_skill)
+		_advance(scripted, 6)
+		_check(not scripted.native.get_projectile_volleys().is_empty(),
+			"画面で指定して保存した発技を戦闘で実行")

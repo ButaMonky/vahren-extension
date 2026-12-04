@@ -795,6 +795,24 @@ func march_person(id: String, destination: Vector2) -> void:
 	native.order_move(squads[0], destination)
 
 
+# 指名は出撃枠の本人を使う。欠場・重複・戦闘不能なら代わりの隊長を使わない。
+func _living_person_unit(id: String) -> int:
+	var squads: Array = _battle_person_slots.get(id, [])
+	if squads.size() != 1:
+		return -1
+	var members: PackedInt32Array = squad_members[squads[0]]
+	return members[0] if not members.is_empty() and alive[members[0]] != 0 else -1
+
+
+func use_person_skill(person: String, target: String) -> void:
+	if not native.has_method("queue_person_skill"):
+		return
+	var caster_unit := _living_person_unit(person)
+	var target_unit := _living_person_unit(target)
+	if caster_unit >= 0 and target_unit >= 0:
+		native.queue_person_skill(caster_unit, target_unit)
+
+
 # 変身の姿も開始時に登録し、復元側の兵種表と一致させる。
 func _register_awakenings(programs: Array, skills: Dictionary, unit_defs: Dictionary, ids: Dictionary, catalog: Dictionary) -> void:
 	awakening_types.clear()
