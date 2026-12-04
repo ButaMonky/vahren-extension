@@ -9,9 +9,12 @@ const MAX_EFFECTS_PER_TERRAIN := 16
 
 # 作者へ公開する関数は api に登録する。作者の戻り値やテーブルをゲームへ直接渡さない。
 const DRIVER := r"""
-local source, id, run, read, values, next_word, reset_rng, clock, effect_caps, effect_limit = ...
+local source, id, run, read, values, next_word, reset_rng, clock, effect_caps, effect_limit, weather_id = ...
 local messages, effects = {}, {}
 local api = {terrain_id = id}
+function api.battle_weather()
+    return weather_id
+end
 function api.log(message)
     if type(message) ~= "string" and type(message) ~= "number" then
         error("log には文字列か数値を指定してください", 2)
@@ -124,7 +127,7 @@ static func start_context(world: String, game_seed: int, record: Dictionary, roo
 	return Context.new(world, game_seed, record, root)
 
 
-static func _evaluate(source: String, id: String, run: bool, ctx: Context = null, effect_caps := {}) -> Dictionary:
+static func _evaluate(source: String, id: String, run: bool, ctx: Context = null, effect_caps := {}, weather_id := "") -> Dictionary:
 	if source.strip_edges().is_empty(): return {"problem":"", "lines":""}
 	if source.to_utf8_buffer().size() > 65536:
 		return {"problem":"%s: Lua 本文の上限は64 KiBです" % id, "lines":""}
@@ -140,7 +143,7 @@ static func _evaluate(source: String, id: String, run: bool, ctx: Context = null
 		var strategy_seed := int(bridge.core.seed_value) if bridge != null and bridge.core != null else 0
 		ctx = start_context("", strategy_seed, {})
 	var result = vm.do_string(DRIVER,[source,id,run,ctx.read_text,ctx.value_access,ctx.rng.randi,ctx.reset_rng,ctx.input.time,
-		effect_caps, MAX_EFFECTS_PER_TERRAIN])
+		effect_caps, MAX_EFFECTS_PER_TERRAIN, weather_id])
 	if result is Dictionary: return result
 	return {"problem":str(result.message) if result != null else "Lua の実行に失敗しました", "lines":""}
 
@@ -169,9 +172,11 @@ static func battle_start(map, stage := {}, game_seed := 12345, catalog := {}) ->
 	var ctx := start_context(map.world, game_seed, stage, map.terrain_library_root)
 	var caps := {}
 	for effect_id: String in catalog: caps[effect_id] = int(catalog[effect_id].get("max_stacks", 1))
+	# 出撃の天気が空でも指定を優先する。指定が無ければ地図の天気を使う。
+	var weather_id := String(stage.get("weather", map.weather))
 	var added: Array = []
 	for id: String in ids:
-		var result := _evaluate(scripts[id],id,true,ctx,caps)
+		var result := _evaluate(scripts[id],id,true,ctx,caps,weather_id)
 		for line in String(result.lines).split("\n",false):
 			print("[地形Lua:%s] %s" % [id,line])
 		if not String(result.problem).is_empty():
