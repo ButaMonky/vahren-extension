@@ -30,6 +30,9 @@ const PROPS := {"x":"横位置", "y":"縦位置", "zoom":"拡大", "opacity":"�
 	"rotation":"角度", "size":"粒の直径（px）", "text":"文字", "color":"色", "clip":"動作", "facing":"向き", "expression":"表情", "mouth":"口の形", "volume":"音量", "strength":"白黒の強さ（%）", "silhouette":"影絵の強さ（%）",
 	"figure_outline_size":"輪郭の太さ（px）", "figure_outline_color":"輪郭の色",
 	"expression_motion":"表情の動き", "expression_progress":"表情の位置（%）",
+	"gaze_motion":"視線の動き", "gaze_progress":"視線の位置（%）",
+	"blink_motion":"まばたきの動き", "blink_progress":"まばたきの位置（%）",
+	"mouth_open_motion":"口の開きの動き", "mouth_open_progress":"口の開きの位置（%）",
 	"pan":"左右の位置", "speaker":"話者名", "outline_color":"縁取りの色", "mask_x":"マスクの横位置", "mask_y":"マスクの縦位置", "mask_width":"マスクの幅",
 	"mask_height":"マスクの高さ", "mask_feather":"マスクのぼかし"}
 const TRACK_MIN_LENGTH := 0.01
@@ -5498,13 +5501,13 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 			var high := 1.0 if channel == "opacity" else 10000.0
 			_number(title, value, low, high, callback).name = name
 	elif value is String:
-		if channel == "expression_motion":
+		if channel in Cuts.EXPRESSION_MOTION_CHANNELS:
 			var options: Dictionary = _canvas.expression_motion_options(_current().get("source", ""))
 			if not options.has(value):
 				options[value] = value + "（素材にありません）"
 			var selector := _pick(title, options, value, callback)
-			selector.name = "ExpressionMotion" + ("KeyValue" if title == "キーの値" else "BaseValue")
-			selector.tooltip_text = "選んだ動きでキーのある骨だけを「表情の位置」で動かします。"
+			selector.name = channel.to_pascal_case() + ("KeyValue" if title == "キーの値" else "BaseValue")
+			selector.tooltip_text = "対応する「位置（%）」で、選んだ動きにキーのある骨の項目を動かします。"
 		elif channel in ["expression", "mouth"]:
 			var source := String(_current().get("source", ""))
 			var options: Dictionary = _canvas.mouth_options(source) if channel == "mouth" else _canvas.expression_options(source)
@@ -5517,9 +5520,9 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 			_color_input(title, value, callback)
 		else:
 			_text(title, value, callback)
-	elif channel == "expression_progress":
+	elif channel in Cuts.EXPRESSION_PROGRESS_CHANNELS:
 		var field := _number(title, value, 0, 100, callback, 0.1)
-		field.name = "ExpressionProgress" + ("KeyValue" if title == "キーの値" else "BaseValue")
+		field.name = channel.to_pascal_case() + ("KeyValue" if title == "キーの値" else "BaseValue")
 		field.suffix = "%"
 	elif channel == "figure_outline_size":
 		var field := _number(title, value, 0, Cuts.FIGURE_OUTLINE_MAX, callback)
