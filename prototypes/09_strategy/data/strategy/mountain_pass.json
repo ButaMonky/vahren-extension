@@ -1,0 +1,188 @@
+{
+  "format": "vahren-strategy",
+  "version": 1,
+  "name": "雲の切れ間",
+  "map_image": "strategy/world.png",
+  "start": {
+    "year": 1,
+    "month": 5
+  },
+  "bases": [
+    {
+      "id": "cedar_town",
+      "name": "杉谷の町",
+      "x": 450,
+      "y": 615,
+      "kind": "town",
+      "region": "center",
+      "income": 120,
+      "tags": [],
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "owner": "blue"
+    },
+    {
+      "id": "cloud_post",
+      "name": "雲切り台",
+      "x": 840,
+      "y": 330,
+      "kind": "town",
+      "region": "center",
+      "income": 100,
+      "tags": [],
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "owner": "red"
+    },
+    {
+      "id": "lowland_mill",
+      "name": "沢の水車村",
+      "x": 370,
+      "y": 850,
+      "kind": "town",
+      "region": "center",
+      "income": 60,
+      "tags": [],
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "owner": "blue"
+    }
+  ],
+  "roads": [
+    [
+      "cedar_town",
+      "lowland_mill"
+    ],
+    [
+      "cedar_town",
+      "cloud_post"
+    ]
+  ],
+  "closed_roads": [
+    [
+      "cedar_town",
+      "cloud_post"
+    ]
+  ],
+  "factions": [
+    {
+      "id": "blue",
+      "name": "杉谷の見回り隊",
+      "color": "#4279d2",
+      "initiative": 100,
+      "money": 0,
+      "player": true,
+      "capital": "cedar_town"
+    },
+    {
+      "id": "red",
+      "name": "雲切り台の番兵",
+      "color": "#c05242",
+      "initiative": 30,
+      "money": 0,
+      "capital": "cloud_post"
+    }
+  ],
+  "persons": [
+    {
+      "id": "guide",
+      "name": "カヤ",
+      "faction": "blue",
+      "base": "cedar_town",
+      "leader": "knight",
+      "troop": "soldier",
+      "troops": 8,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "guard",
+      "name": "ミネ",
+      "faction": "red",
+      "base": "cloud_post",
+      "leader": "soldier",
+      "troop": "soldier",
+      "troops": 1,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    }
+  ],
+  "intro_events": {
+    "blue": "the_pass"
+  },
+  "events": [
+    {
+      "id": "the_pass",
+      "name": "雲切りの峠",
+      "start": "decision",
+      "nodes": [
+        {
+          "id": "decision",
+          "kind": "choice",
+          "text": "杉谷の上に、落石で途切れた古道がある。案内人が、通り道を探しに行くかと尋ねている。",
+          "options": [
+            {
+              "label": "古道を調べる",
+              "value": "search",
+              "next": "check"
+            },
+            {
+              "label": "今日は引き返す",
+              "value": "retreat",
+              "next": "check"
+            }
+          ]
+        },
+        {
+          "id": "check",
+          "kind": "branch",
+          "lua": "return choice_value() == 'search' and person_base('guide') == 'cedar_town'",
+          "yes": "scout",
+          "no": "blocked"
+        },
+        {
+          "id": "scout",
+          "kind": "shot",
+          "shot": {
+            "duration": 3,
+            "tracks": [
+              {
+                "id": "scout_caption",
+                "kind": "caption",
+                "start": 0.0,
+                "end": 3.0,
+                "properties": {
+                  "text": "風がやみ、がれきの向こうに踏み跡が見えた。",
+                  "x": 960,
+                  "y": 540
+                }
+              }
+            ]
+          },
+          "next": "open"
+        },
+        {
+          "id": "open",
+          "kind": "lua_effect",
+          "lua": "open_road('cedar_town', 'cloud_post')",
+          "next": "opened"
+        },
+        {
+          "id": "opened",
+          "kind": "end",
+          "text": "落石の脇に、人馬が通れる道を見つけた。戦略地図で杉谷の部隊を選べば、雲切り台に出撃できる。"
+        },
+        {
+          "id": "blocked",
+          "kind": "end",
+          "text": "案内人は杉谷へ引き返した。雲切り台への道は閉じたままだ。"
+        }
+      ]
+    }
+  ]
+}

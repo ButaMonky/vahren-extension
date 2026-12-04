@@ -17,7 +17,8 @@ const TerrainData := preload("res://scripts/effect_data.gd")
 const PreviewFootprint := preload("res://scripts/map_footprint.gd")
 const PreviewSurface := preload("res://scripts/map_surface.gd")
 const DEFAULT := "res://data/strategy/scenario.json"
-const ACTIONS := {"select": "選ぶ・動かす", "add": "拠点を足す", "road": "道を引く", "retreat": "退却路を引く"}
+const ACTIONS := {"select": "選ぶ・動かす", "add": "拠点を足す", "road": "道を引く",
+	"closed_road": "開通待ち", "retreat": "退却路を引く"}
 const MAP_HISTORY_LIMIT := 40
 
 var doc := Document.new()
@@ -136,8 +137,11 @@ class MapCanvas extends Control:
 		for link: Array in panel.doc.data.roads:
 			var a: Vector2 = positions[link[0]]
 			var b: Vector2 = positions[link[1]]
-			draw_line(a, b, Color("#26232a"), 6.0, true)
-			draw_line(a, b, Color("#e8ca8f"), 2.5, true)
+			if panel.doc.road_is_closed(link[0], link[1]):
+				draw_dashed_line(a, b, Color("#e8ca8f"), 2.5, 8.0)
+			else:
+				draw_line(a, b, Color("#26232a"), 6.0, true)
+				draw_line(a, b, Color("#e8ca8f"), 2.5, true)
 		for link: Array in panel.doc.data.get("retreat_routes", []):
 			var a: Vector2 = positions[link[0]]
 			var b: Vector2 = positions[link[1]]
@@ -293,6 +297,7 @@ func set_action(value: String) -> void:
 		"select": "拠点をドラッグして動かす　　中ドラッグ：地図を動かす　　ホイール：拡大・縮小",
 		"add": "地図をクリックして拠点を足す",
 		"road": "拠点を順にクリックして双方向の道を足す・外す",
+		"closed_road": "道の両端の拠点をクリックして開通待ち（破線）を切り替える",
 		"retreat": "退却元、退却先の順にクリックして矢印を足す・外す",
 	}[value]
 
@@ -308,15 +313,22 @@ func map_pressed(id: String, point: Vector2) -> void:
 		if not added.is_empty():
 			selected = added
 	elif not id.is_empty():
-		if not selected.is_empty() and selected != id and action in ["road", "retreat"]:
+		if not selected.is_empty() and selected != id and action in ["road", "retreat", "closed_road"]:
 			before = _map_state()
-			var key := "roads" if action == "road" else "retreat_routes"
-			var links: Array = doc.data.get(key, [])
-			var enabled := [selected, id] not in links and (action == "retreat" or [id, selected] not in links)
-			if action == "road":
-				doc.set_road(selected, id, enabled)
+			if action == "closed_road":
+				var closed := not doc.road_is_closed(selected, id)
+				if doc.set_road_closed(selected, id, closed):
+					_status.text = "開通待ちにしました。イベントのLua変更で開けます。" if closed else "最初から通れる道に戻しました。"
+				else:
+					_status.text = "先に、この二つの拠点を結ぶ道を引いてください。"
 			else:
-				doc.set_retreat(selected, id, enabled)
+				var key := "roads" if action == "road" else "retreat_routes"
+				var links: Array = doc.data.get(key, [])
+				var enabled := [selected, id] not in links and (action == "retreat" or [id, selected] not in links)
+				if action == "road":
+					doc.set_road(selected, id, enabled)
+				else:
+					doc.set_retreat(selected, id, enabled)
 		selected = id
 	elif action == "select":
 		selected = ""
@@ -333,13 +345,16 @@ func mark_dirty() -> void:
 func _map_state() -> Dictionary:
 	var state := {"bases": doc.data.get("bases", []).duplicate(true),
 		"roads": doc.data.get("roads", []).duplicate(true), "selected": selected}
-	if doc.data.has("retreat_routes"):
-		state.retreat_routes = doc.data.retreat_routes.duplicate(true)
+	for key in ["retreat_routes", "closed_roads"]:
+		if doc.data.has(key):
+			state[key] = doc.data[key].duplicate(true)
 	return state
 
 
 func _same_geometry(a: Dictionary, b: Dictionary) -> bool:
 	if a.get("roads", []) != b.get("roads", []) or a.get("retreat_routes") != b.get("retreat_routes"):
+		return false
+	if a.get("closed_roads", []) != b.get("closed_roads", []):
 		return false
 	var left: Array = a.get("bases", [])
 	var right: Array = b.get("bases", [])
@@ -419,10 +434,11 @@ func _apply_map_state(state: Dictionary, previous: Dictionary) -> bool:
 		restored.append(base)
 	doc.data.bases = restored
 	doc.data.roads = state.roads.duplicate(true)
-	if state.has("retreat_routes"):
-		doc.data.retreat_routes = state.retreat_routes.duplicate(true)
-	else:
-		doc.data.erase("retreat_routes")
+	for key in ["retreat_routes", "closed_roads"]:
+		if state.has(key):
+			doc.data[key] = state[key].duplicate(true)
+		else:
+			doc.data.erase(key)
 	selected = state.selected
 	_repair_map_slot = "default"
 	return true

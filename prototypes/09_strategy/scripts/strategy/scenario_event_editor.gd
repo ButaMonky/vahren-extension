@@ -341,6 +341,7 @@ func add_node(kind: String) -> void:
 		"dialogue": node.merge({"speaker": "", "text": "", "next": next})
 		"choice": node.merge({"text": "", "options": [{"label":"進む", "value":"go", "next":next}]})
 		"branch": node.merge({"lua": "return true", "yes": next, "no": next})
+		"lua_effect": node.merge({"lua": "-- open_road('拠点ID', '拠点ID')", "next": next})
 		"battle": node.merge({"base": scenario.bases[0].id, "win": next, "lose": next, "text": ""})
 		"end": node["text"] = ""
 	event.nodes.append(node)
@@ -427,6 +428,8 @@ func _rebuild() -> void:
 				_changed())
 		"branch":
 			_condition_editor(n)
+		"lua_effect":
+			_effect_editor(n)
 		"battle":
 			var options := {}
 			for base: Dictionary in scenario.bases:
@@ -442,6 +445,21 @@ func _rebuild() -> void:
 				if not id.is_empty():
 					endings[id] = chapters[id]
 			_picker("この結末の次章", endings, n.get("next_event"), _set_ending_chapter.bind(n)).name = &"EndingNextEvent"
+
+
+# 変更の記述と次の場面を設定する。実データには通常プレイで適用する。
+func _effect_editor(node: Dictionary) -> void:
+	_label(_fields, "開通待ちの道の両端を拠点IDで指定します。")
+	var edit := CodeEdit.new()
+	edit.name = &"ScenarioEffectLua"
+	edit.custom_minimum_size.y = 160
+	edit.gutters_draw_line_numbers = true
+	edit.text = node.lua
+	_fields.add_child(edit)
+	edit.text_changed.connect(func():
+		node.lua = edit.text
+		_changed())
+	_link(node, "変更した後", "next")
 
 
 # 実際の進行と独立した入力で、選んだ場面のLuaだけを試す。
@@ -618,6 +636,8 @@ func _preview_chapter(event: Dictionary, facts: Dictionary, entry := "") -> void
 	_preview.project = scenario
 	_preview.preview = true
 	_preview.flow.world_state = _initial_condition_world
+	_preview.flow.open_roads = func(requests: Array) -> String:
+		return StrategyCore.road_opening_problem(scenario, requests)
 	add_child(_preview)
 	_preview.finished.connect(_continue_preview.bind(event))
 	# 途中開始には再開用の一時状態を渡す。台本の開始点は本番と共有している。
