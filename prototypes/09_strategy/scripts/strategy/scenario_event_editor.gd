@@ -3,6 +3,7 @@ extends Control
 
 signal edited
 signal close_requested
+signal battle_map_requested(base_id: String)
 
 const Flow := preload("scenario_event.gd")
 const Player := preload("scenario_event_view.gd")
@@ -437,10 +438,7 @@ func _rebuild() -> void:
 		"lua_effect":
 			_effect_editor(n)
 		"battle":
-			var options := {}
-			for base: Dictionary in scenario.bases:
-				options[base.id] = base.name
-			_picker("出撃先", options, n.get("base", ""), func(id: String): n.base = id).name = BATTLE_FIELD_CONTROLS.base
+			_battle_destination(n)
 			_multiline("出撃前に表示", n.get("text", ""), func(t: String): n.text = t)
 			var objective := _text("出撃待ちの目標", n.get("objective", ""), func(t: String): n.objective = t)
 			objective.name = &"BattleObjective"
@@ -457,6 +455,29 @@ func _rebuild() -> void:
 				if not id.is_empty():
 					endings[id] = chapters[id]
 			_picker("この結末の次章", endings, n.get("next_event"), _set_ending_chapter.bind(n)).name = &"EndingNextEvent"
+
+
+# 出撃先をIDで選び、その拠点の戦場を戦略地図側で設定する。
+func _battle_destination(node: Dictionary) -> void:
+	var options := {}
+	var name_counts := {}
+	for base: Dictionary in scenario.bases:
+		var label: String = base.get("name", base.id)
+		options[base.id] = label
+		name_counts[label] = int(name_counts.get(label, 0)) + 1
+	for id: String in options:
+		var label: String = options[id]
+		if name_counts[label] > 1:
+			options[id] = "%s（%s）" % [label, id]
+	var settings := Button.new()
+	settings.name = &"BattleMapSettings"
+	settings.text = "出撃先の戦場設定…"
+	settings.disabled = not options.has(node.get("base"))
+	settings.pressed.connect(func(): battle_map_requested.emit(String(node.base)))
+	_picker("出撃先", options, node.get("base", ""), func(id: String):
+		node.base = id
+		settings.disabled = false).name = BATTLE_FIELD_CONTROLS.base
+	_fields.add_child(settings)
 
 
 # 変更の記述と次の場面を設定する。実データには通常プレイで適用する。
@@ -590,6 +611,12 @@ func _node_options() -> Dictionary:
 
 func _link(node: Dictionary, title: String, key: String) -> OptionButton:
 	return _picker(title, _node_options(), node.get(key, ""), func(id: String): node[key] = id)
+
+
+# 地図で変えた拠点名や設定を、同じ場面を開いたまま読み直す。
+func refresh_battle_destination() -> void:
+	_rebuild()
+	focus_battle_field("base")
 
 
 # 検査から移った場合に、必要な欄を表示範囲に入れて選ぶ。
