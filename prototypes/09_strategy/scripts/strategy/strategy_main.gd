@@ -10,6 +10,7 @@ const StoryView := preload("res://scripts/strategy/scenario_event_view.gd")
 const WORKSHOP_STORY := "res://data/strategy/city_workshop.json"
 const WATERGATE_INTRO := "res://data/strategy/watergate_night.json"
 const HARBOR_CAMPAIGN := "res://data/strategy/harbor_field_and_siege.json"
+const RETURNING_TIDE_CAMPAIGN := "res://data/strategy/returning_tide_campaign.json"
 const WORKSHOP_BRIDGE_MAP := "maps/town_workshop_bridge.json"
 const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
@@ -816,7 +817,8 @@ func _open_title() -> void:
 	_button(vb, "水路の街の見本を遊ぶ", _open_city_workshop)
 	_button(vb, "木橋の戦いの見本を遊ぶ", _open_city_workshop.bind(true))
 	_button(vb, "水門の夜の見本を遊ぶ", _open_city_workshop.bind(false, true))
-	_button(vb, "「潮を越えて、石の砦へ」を遊ぶ", _open_harbor_campaign)
+	_button(vb, "「潮を越えて、石の砦へ」を遊ぶ", _open_builtin_story_file.bind(HARBOR_CAMPAIGN))
+	_button(vb, "「返し潮の灯台」を遊ぶ", _open_builtin_story_file.bind(RETURNING_TIDE_CAMPAIGN))
 	if not _workshop_scenario.is_empty():
 		_button(vb, "標準のシナリオへ", func():
 			_workshop_scenario = {}
@@ -850,8 +852,8 @@ func _open_city_workshop(with_bridge := false, with_watergate := false) -> void:
 
 
 # 新作と見本は同じ勢力選択へ渡す。
-func _open_harbor_campaign() -> void:
-	var scenario = DataLoader.load_json(HARBOR_CAMPAIGN)
+func _open_builtin_story_file(path: String) -> void:
+	var scenario = DataLoader.load_json(path)
 	if scenario is Dictionary:
 		_open_builtin_story(scenario)
 
