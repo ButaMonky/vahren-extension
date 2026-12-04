@@ -239,7 +239,8 @@
    "initiative": 30,
    "money": 0,
    "neutral": true,
-   "capital": "salt_store"
+   "capital": "salt_store",
+   "leader_person": "osagi"
   },
   {
    "id": "sill_order",
@@ -404,8 +405,21 @@
   {
    "id": "w_ready",
    "name": "沖の合図",
-   "start": "w_siege_ready",
+   "start": "watch_takeover",
    "nodes": [
+    {
+     "id": "watch_takeover",
+     "kind": "lua_effect",
+     "lua": "set_faction_leader('shore_watch', 'haku')\ntransfer_base('signal_post', 'shore_watch', 'sill_order')\ntransfer_person('ren', 'shore_watch', 'sill_order')",
+     "next": "watch_takeover_scene"
+    },
+    {
+     "id": "watch_takeover_scene",
+     "kind": "dialogue",
+     "speaker": "番頭のオサギ",
+     "text": "塔とレンは潮門衆に渡った。番所はまだ私たちの手にある。塔の新しい合図を、避難の灯と取り違えるな。",
+     "next": "w_siege_ready"
+    },
     {
      "id": "w_siege_ready",
      "kind": "branch",
@@ -429,7 +443,7 @@
     {
      "id": "w_blocked",
      "kind": "end",
-     "text": "制作中の区切りです。番衆の乗っ取りと灯台城の浮上は準備中です。戦略地図に戻り、再開発した街と山道を確認できます。",
+     "text": "制作中の区切りです。合図塔とレンの隊は潮門衆に移りました。戦略地図に戻り、再開発した街、山道、引き継ぎ後の所属を確認できます。灯台城の浮上は準備中です。",
      "next_event": ""
     }
    ]
@@ -684,8 +698,21 @@
   {
    "id": "e_ready",
    "name": "沖の合図",
-   "start": "e_siege_ready",
+   "start": "watch_takeover",
    "nodes": [
+    {
+     "id": "watch_takeover",
+     "kind": "lua_effect",
+     "lua": "set_faction_leader('shore_watch', 'haku')\ntransfer_base('signal_post', 'shore_watch', 'sill_order')\ntransfer_person('ren', 'shore_watch', 'sill_order')",
+     "next": "watch_takeover_scene"
+    },
+    {
+     "id": "watch_takeover_scene",
+     "kind": "dialogue",
+     "speaker": "番頭のオサギ",
+     "text": "塔とレンは潮門衆に渡った。番所はまだ私たちの手にある。塔の新しい合図を、避難の灯と取り違えるな。",
+     "next": "e_siege_ready"
+    },
     {
      "id": "e_siege_ready",
      "kind": "branch",
@@ -709,7 +736,7 @@
     {
      "id": "e_blocked",
      "kind": "end",
-     "text": "制作中の区切りです。番衆の乗っ取りと灯台城の浮上は準備中です。戦略地図に戻り、再開発した街と山道を確認できます。",
+     "text": "制作中の区切りです。合図塔とレンの隊は潮門衆に移りました。戦略地図に戻り、再開発した街、山道、引き継ぎ後の所属を確認できます。灯台城の浮上は準備中です。",
      "next_event": ""
     }
    ]
