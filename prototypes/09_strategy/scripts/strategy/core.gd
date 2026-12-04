@@ -34,6 +34,7 @@ var _opened_roads: Array = []
 var faction_relations: Array = []
 var timed_truces: Array = []  # [出撃する勢力, 相手の勢力, 出撃を再開できる月の round_no]
 const MAX_TRUCE_MONTHS := 120
+const MAX_SCRIPTED_FUNDS := 1000000000
 const RELATION_NAMES := {"hostile": "敵対", "truce": "停戦", "allied": "同盟"}
 var factions: Array = []      # データの順
 var persons := {}             # id → 人材
@@ -174,7 +175,7 @@ func open_roads(requested: Array) -> String:
 
 # 開通、再開発、勢力をそろえて検査する。本番と下見で同じ判断を使う。
 static func world_change_problem(document: Dictionary, current_bases: Array, requested: Dictionary,
-		current_factions = null, current_persons = null) -> String:
+		current_factions = null, current_persons = null, game_rules: Dictionary = {}, game_units: Dictionary = {}) -> String:
 	var openings: Variant = requested.get("roads", [])
 	var towns: Variant = requested.get("towns", [])
 	var transfers: Variant = requested.get("faction_changes", [])
@@ -209,7 +210,48 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 	problem = _timed_truce_problem(requested.get("timed_truces", []), groups)
 	if not problem.is_empty():
 		return problem
+	var economy: Variant = requested.get("economy", [])
+	if not economy is Array:
+		return "資金・雇用の変更は一覧で指定してください。"
+	if not economy.is_empty():
+		var ruleset: Dictionary = game_rules if not game_rules.is_empty() else DataLoader.load_json("res://data/strategy/rules.json")
+		var units: Dictionary = game_units if not game_units.is_empty() else DataLoader.units_for(document)
+		problem = _economy_problem(economy, groups, ruleset, units)
+		if not problem.is_empty():
+			return problem
 	return _fortress_change_problem(document, fortress_changes, current_bases, roster)
+
+
+# 複数の資金変更は、同じ勢力のそれまでの変更額を引き継いで検査する。
+static func _economy_problem(changes: Array, groups: Array, ruleset: Dictionary, units: Dictionary) -> String:
+	var balances := {}
+	for group: Dictionary in groups:
+		balances[group.id] = int(group.get("money", 0))
+	for row: Variant in changes:
+		if not row is Array or row.size() < 2 or not row[1] is String or not balances.has(row[1]):
+			return "資金・雇用を変更する勢力IDを確認してください。"
+		if row[0] == "hire" and row.size() == 4:
+			var problem := _hire_rule_problem(row[2], row[3], ruleset, units)
+			if not problem.is_empty():
+				return problem
+			continue
+		if row[0] not in ["set_money", "add_money"] or row.size() != 3 or not _whole_number(row[2]):
+			return "資金の指定には整数が必要です。"
+		var base: int = balances[row[1]] if row[0] == "add_money" else 0
+		if row[2] < -base or row[2] > MAX_SCRIPTED_FUNDS - base:
+			return "変更後の勢力資金は0〜10億にしてください。"
+		balances[row[1]] = base + int(row[2])
+	return ""
+
+
+static func _hire_rule_problem(unit: Variant, policy: Variant, ruleset: Dictionary, units: Dictionary) -> String:
+	if not unit is String or not units.has(unit):
+		return "雇用を変更する兵種IDを確認してください。"
+	if policy not in ["allow", "block", "standard"]:
+		return "雇用の指定は allow・block・standard のいずれかです。"
+	if policy == "allow" and ruleset.get("troops", {}).get(unit, {}).get("special", false):
+		return "内政専用の兵種を通常の雇用に追加できません。"
+	return ""
 
 
 # 公開先・進軍元・戦場を先に揃え、指定した守備隊も同じ変更で配置できるようにする。
@@ -441,7 +483,7 @@ func can_target_faction(first: String, second: String) -> bool:
 
 # 自動で進む場面の変更は、一つでも誤りがあれば何も反映しない。
 func apply_world_changes(requested: Dictionary) -> String:
-	var problem := world_change_problem(scenario, bases.values(), requested, factions, persons.values())
+	var problem := world_change_problem(scenario, bases.values(), requested, factions, persons.values(), rules, unit_defs)
 	if not problem.is_empty():
 		return problem
 	problem = open_roads(requested.get("roads", []))
@@ -456,6 +498,21 @@ func apply_world_changes(requested: Dictionary) -> String:
 	_apply_faction_changes(changed_factions)
 	apply_faction_relations(faction_relations, requested.get("relations", []))
 	apply_timed_truces(timed_truces, requested.get("timed_truces", []), round_no)
+	for row: Array in requested.get("economy", []):
+		var group := faction(row[1])
+		match row[0]:
+			"set_money": group.money = int(row[2])
+			"add_money": group.money = int(group.money) + int(row[2])
+			"hire":
+				var policies: Dictionary = group.get("hire_rules", {})
+				if row[3] == "standard":
+					policies.erase(row[2])
+				else:
+					policies[row[2]] = row[3]
+				if policies.is_empty():
+					group.erase("hire_rules")
+				else:
+					group.hire_rules = policies
 	if changed_factions.any(func(row: Array) -> bool: return row[0] == "activate"):
 		# 直前の戦闘で勝ちになっていても、新勢力の登場後の関係から判定し直す。
 		game_over = ""
@@ -546,6 +603,15 @@ func to_dict() -> Dictionary:
 
 
 func from_dict(d: Dictionary) -> String:
+	if not d.get("factions") is Array:
+		return "保存した勢力一覧を読み込めません。"
+	for group: Variant in d.factions:
+		if not group is Dictionary or not group.get("id") is String or not group.get("hire_rules", {}) is Dictionary:
+			return "保存した勢力または兵の雇用記録が正しくありません。"
+		for unit: Variant in group.get("hire_rules", {}):
+			var policy: Variant = group.hire_rules[unit]
+			if policy not in ["allow", "block"] or not _hire_rule_problem(unit, policy, rules, unit_defs).is_empty():
+				return "保存した兵の雇用記録を確認してください。"
 	var saved_roads: Variant = d.get("opened_roads", [])
 	if not saved_roads is Array:
 		return "開通した道の保存記録を読み込めません。"
@@ -877,9 +943,29 @@ func refill_cost(p: Dictionary) -> int:
 	return maxi(0, max_troops(p) - int(p["troops"])) * troop_cost(String(p["troop"]))
 
 
+func hire_types(faction_id: String) -> Array[String]:
+	var available: Array[String] = []
+	for unit: String in rules["troops"]:
+		if not rules["troops"][unit].get("special", false):
+			available.append(unit)
+	var policies: Dictionary = faction(faction_id).get("hire_rules", {})
+	for unit: String in policies:
+		if policies[unit] == "allow" and unit_defs.has(unit) and not rules["troops"].has(unit):
+			available.append(unit)
+	available.sort()
+	return available
+
+
 func can_hire_type(p: Dictionary, type: String) -> String:
 	var t: Dictionary = rules["troops"].get(type, {})
-	if t.is_empty() or bool(t.get("special", false)):
+	if t.get("special", false):
+		return "この兵はここでは雇えません（内政の特別な傭兵）"
+	var policy: String = faction(p.get("faction", "")).get("hire_rules", {}).get(type, "standard")
+	if policy == "block":
+		return "この勢力ではこの兵種を雇えません"
+	if policy == "allow" and unit_defs.has(type):
+		return ""
+	if t.is_empty():
 		return "この兵はここでは雇えません（内政の特別な傭兵）"
 	var req := String(t.get("requires_skill", ""))
 	if req != "" and not (p["skills"] as Array).has(req):
@@ -894,10 +980,8 @@ func hire_troops(pid: String, type: String) -> String:
 	var err := can_hire_type(p, type)
 	if err != "":
 		return err
-	if type != p["troop"]:
-		p["troop"] = type
-		p["troops"] = 0
-	var need := maxi(0, max_troops(p) - int(p["troops"]))
+	var current := int(p["troops"]) if type == p["troop"] else 0
+	var need := maxi(0, max_troops(p) - current)
 	if need == 0:
 		return "兵はもう満員です"
 	var per := troop_cost(type)
@@ -905,7 +989,8 @@ func hire_troops(pid: String, type: String) -> String:
 	if can <= 0:
 		return "お金が足りません"
 	f["money"] = int(f["money"]) - can * per
-	p["troops"] = int(p["troops"]) + can
+	p["troop"] = type
+	p["troops"] = current + can
 	add_log("%s が %s を %d 人雇った（%d 金）" % [p["name"], troop_name(type), can, can * per])
 	return ""
 
@@ -1283,6 +1368,15 @@ func cpu_next(fid: String) -> Dictionary:
 	# 2) 兵の補充（お金が残る分だけ）
 	for p in faction_persons(fid):
 		if not is_base_visible(p["base"]):
+			continue
+		if not f.get("hire_rules", {}).is_empty():
+			if int(p.troops) >= max_troops(p) or used_once.has("cpuhire|" + String(p.id)):
+				continue
+			var candidates: Array = [p.troop, "soldier"]
+			candidates.append_array(hire_types(fid))
+			for unit: String in candidates:
+				if int(f.money) >= troop_cost(unit) and can_hire_type(p, unit).is_empty():
+					return {"type": "hire", "person": p.id, "troop": unit}
 			continue
 		if int(p["troops"]) < max_troops(p) and int(f["money"]) >= troop_cost(String(p["troop"])) * 2 and not used_once.has("cpuhire|" + String(p["id"])):
 			var type := String(p["troop"])

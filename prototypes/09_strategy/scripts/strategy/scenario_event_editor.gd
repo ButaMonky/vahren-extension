@@ -709,9 +709,8 @@ func _play(from_selected := false) -> void:
 	_preview_relations.clear()
 	_preview_timed_truces.clear()
 	_preview_strategy = null
-	# 途中登場のある作品の下見は、作品とは別の戦略状態を使って章を進める。
-	if scenario.get("factions", []).any(func(side: Dictionary) -> bool: return side.get("dormant", false)) \
-			and Authoring.validate(scenario, true).is_empty():
+	# 下見の章で変えた資金や条件は、作品と別の戦略状態に保持する。
+	if Authoring.validate(scenario, true).is_empty():
 		_preview_strategy = StrategyData.make_core(scenario)
 		_preview_strategy.new_game(0)
 	var entry: String = _node().id if from_selected else ""
@@ -794,6 +793,17 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		var duration := "解除" if row[2] == 0 else "%dか月" % int(row[2])
 		lines.append("期限つき停戦の下見　%s %s %s（%s）" % [_world_change_name("factions", row[0]),
 			"→" if row[3] else "↔", _world_change_name("factions", row[1]), duration])
+	for row: Array in changes.get("economy", []):
+		var faction_name := _world_change_name("factions", row[1])
+		match row[0]:
+			"set_money":
+				lines.append("資金の下見　%s → %d 金" % [faction_name, int(row[2])])
+			"add_money":
+				lines.append("資金の下見　%s %+d 金" % [faction_name, int(row[2])])
+			"hire":
+				var modes := {"allow": "許可", "block": "禁止", "standard": "標準"}
+				var unit_name := _preview_strategy.troop_name(row[2]) if _preview_strategy != null else String(row[2])
+				lines.append("雇用の下見　%s・%s → %s" % [faction_name, unit_name, modes[row[3]]])
 	if _preview_strategy == null:
 		StrategyCore.apply_faction_relations(_preview_relations, changes.get("relations", []))
 		StrategyCore.apply_timed_truces(_preview_timed_truces, truces, 0)
