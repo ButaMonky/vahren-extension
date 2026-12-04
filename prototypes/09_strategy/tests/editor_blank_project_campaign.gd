@@ -1,5 +1,6 @@
 # 空の戦略作品から実際の戦闘と勝敗の結末まで、両勢力の入口を通す。
 # 一時フォルダーの地図と、空いているセーブ枠だけを使う。
+# resume=send と resume=receive は同じ試験用プロフィールの別起動で通す。
 extends SceneTree
 
 const Loader := preload("res://scripts/data_loader.gd")
@@ -30,6 +31,9 @@ var _people: Array[String] = []
 var _custom := ""
 var _skill := ""
 var _chapters: Array[String] = []
+var _resume_mode := ""
+var _owns_quick_save := false
+var _sent := false
 
 
 func _initialize() -> void:
@@ -40,6 +44,12 @@ func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	node_added.connect(_use_inner_file_dialog)
 	_bridge = root.get_node("Bridge")
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("resume="):
+			_resume_mode = arg.trim_prefix("resume=")
+	if not _resume_mode.is_empty():
+		await _run_resume()
+		return
 	_folder = ProjectSettings.globalize_path("user://blank-campaign-check-%d" % Time.get_ticks_usec())
 	for part: String in ["source", "out"]:
 		DirAccess.make_dir_recursive_absolute(_folder.path_join(part))
@@ -65,6 +75,41 @@ func _run() -> void:
 		DirAccess.remove_absolute(_bridge.save_path(_slot))
 	_remove_tree(_folder)
 	print("空の作品から通常の合戦と結末まで　成功 %d、失敗 %d" % [_passed, _failed])
+	quit(int(_failed != 0))
+
+
+# 保存枠に入った作品と戦闘は同じプロフィールの次の起動に渡す。
+func _run_resume() -> void:
+	_folder = ProjectSettings.globalize_path("user://blank-campaign-resume-check")
+	_bridge.settings["auto_battle_default"] = false
+	var quick: String = _bridge.save_path(0)
+	if _resume_mode == "send":
+		if _check(not FileAccess.file_exists(quick) and not DirAccess.dir_exists_absolute(_folder),
+				"空の試験用プロフィールを使う"):
+			var source := _folder.path_join("source/grassland.json")
+			if _check(DirAccess.make_dir_recursive_absolute(source.get_base_dir()) == OK
+					and DirAccess.make_dir_recursive_absolute(_folder.path_join("out")) == OK, "制作先を用意する") \
+					and await _new_map(source):
+				var moved := await _author_and_move(source)
+				if not moved.is_empty():
+					await _play(moved, 0)
+		_check(_sent, "実戦の途中保存を次の起動に渡した")
+	elif _resume_mode == "receive":
+		for slot in range(1, 6):
+			if not FileAccess.file_exists(_bridge.save_path(slot)):
+				_slot = slot
+				break
+		if _check(_slot > 0, "結末の通常セーブにも空き枠を使う"):
+			await _receive_battle()
+		_check(_played == 1, "再開した作品を決着と再読込まで通した")
+	else:
+		_check(false, "resume=send または resume=receive を指定する")
+	if _owns_save:
+		DirAccess.remove_absolute(_bridge.save_path(_slot))
+	if _played == 1 and _owns_quick_save:
+		DirAccess.remove_absolute(quick)
+		_remove_tree(_folder)
+	print("空の作品の途中再開 %s　成功 %d、失敗 %d" % [_resume_mode, _passed, _failed])
 	quit(int(_failed != 0))
 
 
@@ -332,6 +377,114 @@ func _play(path: String, side: int) -> void:
 	_key(KEY_3)
 	if not _check(sim.auto_teams[0] and battle.speed_i == 2, title + "：通常のキーで自動と戦闘速度を選ぶ"):
 		return
+	if _resume_mode == "send":
+		await _send_battle(battle, leader)
+		return
+	await _finish_play(battle, side)
+
+
+# 作った技が実戦で出た後、決着前の刻みをF5で保存する。
+func _send_battle(battle: Node, original_leader: int) -> void:
+	var sim = battle.sim
+	var deadline := Time.get_ticks_msec() + 45000
+	var saw_skill := false
+	while sim.winner == -1 and Time.get_ticks_msec() < deadline:
+		await process_frame
+		var has_strike: bool = not sim.native.get_fixed_strikes().is_empty()
+		if saw_skill and not has_strike:
+			break
+		saw_skill = saw_skill or has_strike
+	if not _check(saw_skill and sim.winner == -1 and sim.tick > 0, "作った槍突きが発動し、戦闘は決着前"):
+		return
+	_key(KEY_SPACE)
+	_key(KEY_F5)
+	var quick: String = _bridge.save_path(0)
+	var saved: Dictionary = Loader.load_json(quick) if FileAccess.file_exists(quick) else {}
+	var active: Dictionary = saved.get("active_battle", {})
+	var bytes: PackedByteArray = sim.capture_checkpoint()
+	if not _check(battle.paused and int(active.get("tick", -1)) == sim.tick and not bytes.is_empty()
+			and bytes == Marshalls.base64_to_raw(active.get("checkpoint", "")),
+			"F5で現在の刻みと戦闘の記録が保存される"):
+		print(_bridge.save_problem)
+		return
+	var tick: int = sim.tick
+	if not _check(_press(battle, "保存してタイトルへ"), "通常の保存操作でタイトルへ戻る"):
+		return
+	await scene_changed
+	if not _check(_bridge.core == null and _bridge.battle_request.is_empty()
+			and _bridge.battle_result.is_empty(), "タイトルに進行中の戦闘が残らない"):
+		return
+	saved = Loader.load_json(quick)
+	active = saved.get("active_battle", {})
+	if not _check(int(active.get("tick", -1)) == tick and not String(active.get("id", "")).is_empty()
+			and bytes == Marshalls.base64_to_raw(active.get("checkpoint", "")),
+			"タイトルに戻ってもF5と同じ戦闘の記録を保持する"):
+		return
+	var receipt := FileAccess.open(_folder.path_join("resume.json"), FileAccess.WRITE)
+	if not _check(receipt != null, "次の起動で作品と保存枠を照合できる"):
+		return
+	receipt.store_string(JSON.stringify({"pid": OS.get_process_id(), "id": active.id, "tick": tick,
+		"factions": _factions, "bases": _bases, "people": _people, "unit": _custom, "leader": original_leader}))
+	receipt.close()
+	print("制作した作品の保存　%d刻み" % tick)
+	_sent = true
+
+
+# 別プロセスの通常タイトルで保存を開き、元の戦闘の刻みと編成を照合する。
+func _receive_battle() -> void:
+	var receipt_path := _folder.path_join("resume.json")
+	var quick: String = _bridge.save_path(0)
+	if not _check(FileAccess.file_exists(receipt_path) and FileAccess.file_exists(quick),
+			"前のプロセスが渡した記録を読む"):
+		return
+	var receipt: Dictionary = Loader.load_json(receipt_path)
+	var saved: Dictionary = Loader.load_json(quick)
+	var active: Dictionary = saved.get("active_battle", {})
+	if not _check(int(receipt.get("pid", OS.get_process_id())) != OS.get_process_id() and not active.is_empty()
+			and active.id == receipt.get("id") and active.tick == receipt.get("tick"), "別プロセスで同じ戦闘中の枠を使う"):
+		return
+	_owns_quick_save = true
+	_factions.assign(receipt.factions)
+	_bases.assign(receipt.bases)
+	_people.assign(receipt.people)
+	_custom = receipt.unit
+	var game := await _title()
+	if not _check(_bridge.core == null and _press(game.dialog, "続きから（ロード）")
+			and _press(game.dialog, "すばやく 0", true), "空の通常タイトルから戦闘中の枠を選ぶ"):
+		return
+	await process_frame
+	var battle := current_scene
+	if not _check(battle != game and _bridge.load_problem.is_empty(), "通常のロードで戦闘画面に戻る"):
+		print(_bridge.load_problem)
+		return
+	var sim = battle.sim
+	# 戦闘中に隊長が替わっても、出撃時の隊長と技を照合する。
+	var leader := int(receipt.get("leader", -1))
+	var restored: PackedByteArray = sim.capture_checkpoint()
+	var expected := Marshalls.base64_to_raw(active.checkpoint)
+	if not _check(battle.paused and sim.tick == int(receipt.tick)
+			and restored == expected
+			and sim.map.width == 32 and sim.map.height == 24 and sim.map.heights.count(4) == 768
+			and _bridge.battle_request.stage.squads[0].leader == _custom
+			and leader >= 0 and leader < sim.utype.size() and sim.types[sim.utype[leader]].has("fixed_strike"),
+			"同じ刻み、戦闘の記録、作った戦場・人材・技が戻る"):
+		print("刻み %d/%d、記録一致 %s、出撃時の隊長番号 %d" % [
+			sim.tick, int(receipt.tick), restored == expected, leader])
+		return
+	_key(KEY_SPACE)
+	if _check(not battle.paused, "通常操作で戦闘の続きを始める"):
+		await _finish_play(battle, 0)
+
+
+# 通常出撃と途中再開が、同じ画面で決着と結末に進む。
+func _finish_play(battle: Node, side: int) -> void:
+	var sim = battle.sim
+	var title: String = FACTIONS[side]
+	var target := _bases[1 - side]
+	var before_exp: Array[int] = []
+	if _owns_quick_save:
+		for id: String in _people:
+			before_exp.append(int(_bridge.core.persons[id].exp))
 	var deadline := Time.get_ticks_msec() + 45000
 	var saw_skill := false
 	while sim.winner == -1 and Time.get_ticks_msec() < deadline:
@@ -352,11 +505,23 @@ func _play(path: String, side: int) -> void:
 		root.get_texture().get_image().save_png(capture)
 	_key(KEY_ENTER)
 	await scene_changed
-	game = current_scene
+	var game := current_scene
 	var owner: String = game.core.bases[target].owner
 	if not _check(game.core.story.get("battle_won") == won and owner == (_factions[side] if won else _factions[1 - side]),
 			title + "：通常の戦闘終了が勝敗と領地に反映する"):
 		return
+	var settled := {}
+	if _owns_quick_save:
+		settled = _state(game, target)
+		var winning_side := side if won else 1 - side
+		if not _check(int(game.core.persons[_people[winning_side]].exp) == before_exp[winning_side] + 1
+				and int(game.core.persons[_people[1 - winning_side]].exp) == before_exp[1 - winning_side],
+				"勝った側だけに経験値が一度付く"):
+			return
+		var saved: Dictionary = Loader.load_json(_bridge.save_path(0))
+		if not _check(not saved.is_empty() and not saved.has("active_battle"),
+				"決着した戦闘中の枠が結果に進む"):
+			return
 	if not _check(_press(game.dialog, "閉じる [Esc]"), title + "：通常の戦闘結果を閉じる"):
 		return
 	await process_frame
@@ -396,6 +561,20 @@ func _play(path: String, side: int) -> void:
 		return
 	DirAccess.remove_absolute(_bridge.save_path(_slot))
 	_owns_save = false
+	if _owns_quick_save:
+		game = await _title()
+		if not _check(_press(game.dialog, "続きから（ロード）") and _press(game.dialog, "すばやく 0", true)
+				and game.core != null, "決着の枠を通常タイトルで開き直す"):
+			return
+		await process_frame
+		story = game._story_view
+		actual = _state(game, target)
+		actual.erase("story")
+		settled.erase("story")
+		if not _check(actual == settled and story != null and story.flow.current().kind == "end"
+				and story.flow.current().text == selected_ending and story.flow.context.battle == ("win" if won else "lose"),
+				"再読込で領地と経験値が二重に変わらず、同じ自作の結末を開く"):
+			return
 	_played += 1
 
 
