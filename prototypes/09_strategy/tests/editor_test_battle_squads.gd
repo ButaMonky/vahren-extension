@@ -40,11 +40,38 @@ func _run() -> void:
 	var old := Loader.test_battle_stage({"attack_dir": "east", "teams": [
 		{"leader": "soldier", "troop": "soldier", "count": 2}, {"leader": "soldier", "troop": "soldier", "count": 1}]}, units)
 	check("追加の部隊がない従来の指定もそのまま", old.problem.is_empty() and old.squads.size() == 2)
+	var fractional := Loader.test_battle_stage({"attack_dir": "east", "teams": [
+		{"leader": "soldier", "troop": "soldier", "count": 2}, {"leader": "soldier", "troop": "soldier", "count": 1}],
+		"extra_squads": [{"team": 0.5, "leader": "soldier", "troop": "soldier", "count": 4}]}, units)
+	check("陣営が小数なら切り捨てずに知らせる", not fractional.problem.is_empty())
+	# 狭い配置区域（8×1マス）に隊長だけの攻め3部隊：先頭が重なるので始めない。
+	var base := Loader.load_all()
+	var narrow_data := Map.blank_dict(30, 20)
+	narrow_data.deploy = [{"team": 0, "role": "attack", "dir": "west", "name": "", "hold": false, "rect": [[2, 4], [9, 4]]},
+		{"team": 1, "role": "defend", "dir": "any", "name": "", "hold": false, "rect": [[18, 4], [27, 15]]}]
+	var narrow := Map.new()
+	narrow.setup(narrow_data, base.terrains, base.rules, base.objects)
+	var tight := Setup.new()
+	tight.map = narrow
+	tight.units = units
+	tight.launch = func(_setup: Dictionary) -> bool: return true
+	root.add_child(tight)
+	tight.popup_centered()
+	await process_frame
+	tight._direction.select(0)
+	tight._direction.item_selected.emit(0)
+	tight._teams[0].count.value = 0
+	tight.add_squad(0, "soldier", "soldier", 0)
+	tight.add_squad(0, "soldier", "soldier", 0)
+	var tight_status := tight.find_child("TrialRosterStatus", true, false) as Label
+	check("狭い区域で部隊の先頭が重なるなら始めず、広げる・減らす案内を出す", tight.get_ok_button().disabled
+		and tight_status.text.contains("重なります"))
+	tight.queue_free()
+	await process_frame
 	# 画面側。
 	var data := Map.blank_dict(30, 20)
 	data.deploy = [{"team": 0, "role": "attack", "dir": "east", "name": "", "hold": true, "rect": [[20, 4], [27, 15]]},
 		{"team": 1, "role": "defend", "dir": "any", "name": "", "hold": true, "rect": [[2, 4], [9, 15]]}]
-	var base := Loader.load_all()
 	var map := Map.new()
 	map.setup(data, base.terrains, base.rules, base.objects)
 	var launched := []

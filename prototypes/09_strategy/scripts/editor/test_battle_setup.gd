@@ -247,6 +247,12 @@ func _problem(setup: Dictionary) -> String:
 	if not stage.problem.is_empty():
 		return stage.problem
 	var people := _people(setup)
+	# 追加の部隊があるときは、通常戦闘と同じ配置の計算で部隊の先頭の位置を出し、重ならないか確かめる。
+	if not setup.get("extra_squads", []).is_empty():
+		var crowded := _crowded_side(stage)
+		if crowded >= 0:
+			return "%sの配置区域が狭く、部隊の先頭の位置が重なります。配置区域を広げるか、部隊を減らしてください。" % (
+				"攻め" if crowded == 0 else "守り")
 	for team in setup.teams.size():
 		var rows: Array = [setup.teams[team]]
 		for row: Dictionary in setup.get("extra_squads", []):
@@ -263,6 +269,23 @@ func _problem(setup: Dictionary) -> String:
 			return "%sの配置先に空きが足りません（%d人に対して使えるマスは%d）。配置区域か兵数を調整してください。" % [
 				side, needed, capacity]
 	return ""
+
+
+# 重なる陣営（0 か 1）を返す。重ならなければ -1。通常戦闘の配置計算そのものは変えず、写しで計算するだけ。
+func _crowded_side(stage: Dictionary) -> int:
+	var copy := {"sides": stage.sides.duplicate(true), "squads": stage.squads.duplicate(true)}
+	Deploy.place_stage(map, copy, units)
+	for team in 2:
+		var spots: Array[Vector2] = []
+		for squad: Dictionary in copy.squads:
+			if int(squad.team) != team or not squad.has("x"):
+				continue
+			var at := Vector2(float(squad.x), float(squad.y))
+			for other in spots:
+				if other.distance_to(at) < 0.5:
+					return team
+			spots.append(at)
+	return -1
 
 
 # 通常戦闘と同じ配置区域を探す。指定数を置ける最低限の足場を数え、編成の上限で探索を打ち切る。

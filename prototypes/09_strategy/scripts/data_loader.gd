@@ -86,7 +86,7 @@ static func test_battle_stage(setup: Variant, units: Dictionary) -> Dictionary:
 		return {"problem": "追加の部隊は%d部隊までです。" % TEST_BATTLE_MAX_EXTRA}
 	for row: Variant in extra:
 		var team: Variant = row.get("team") if row is Dictionary else null
-		if typeof(team) not in [TYPE_INT, TYPE_FLOAT] or int(team) not in [0, 1]:
+		if typeof(team) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(team)) or float(team) != floorf(float(team)) or int(team) not in [0, 1]:
 			return {"problem": "追加の部隊の陣営を選んでください。"}
 		var side := "攻め" if int(team) == 0 else "守り"
 		if not row.get("leader") is String or not units.has(row.leader):
