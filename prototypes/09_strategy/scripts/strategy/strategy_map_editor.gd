@@ -64,6 +64,7 @@ class MapCanvas extends Control:
 	var drag := ""
 	var drag_offset := Vector2.ZERO
 	var drag_before := {}
+	var hover := Vector2(-1, -1)  # 道を引く時の仮の線の先（画面の座標）
 
 	# 小さい背景でも従来の座標範囲は残し、大きい背景の端まで拠点を編集する。
 	func map_size() -> Vector2:
@@ -94,6 +95,14 @@ class MapCanvas extends Control:
 		return result
 
 	func _gui_input(event: InputEvent) -> void:
+		# 道を引く道具：Esc か右クリックで始点を外す（#851）。
+		if panel.is_linking() and not panel.selected.is_empty():
+			var cancel_key: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE
+			var cancel_click: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT
+			if cancel_key or cancel_click:
+				panel.clear_link_start()
+				accept_event()
+				return
 		if event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed:
 			if event.keycode in [KEY_Z, KEY_Y]:
 				panel._change_map_history(event.keycode == KEY_Y or event.shift_pressed)
@@ -125,6 +134,9 @@ class MapCanvas extends Control:
 					drag = ""
 				accept_event()
 		elif event is InputEventMouseMotion:
+			if panel.is_linking() and not panel.selected.is_empty():
+				hover = event.position
+				queue_redraw()
 			if event.button_mask & MOUSE_BUTTON_MASK_MIDDLE:
 				pan += event.relative
 				queue_redraw()
@@ -161,6 +173,9 @@ class MapCanvas extends Control:
 			var tip := a.lerp(b, 0.7)
 			draw_colored_polygon(PackedVector2Array([tip + v * 9, tip - v * 5 + v.orthogonal() * 5,
 				tip - v * 5 - v.orthogonal() * 5]), RETREAT)
+		# 始点からマウスまで伸びる仮の線。
+		if panel.is_linking() and positions.has(panel.selected) and hover.x >= 0.0:
+			draw_dashed_line(positions[panel.selected], hover, Color(1, 1, 1, 0.75), 2.0, 6.0)
 		var font := get_theme_default_font()
 		var factions := {}
 		for f: Dictionary in panel.doc.data.factions:
@@ -171,6 +186,8 @@ class MapCanvas extends Control:
 			draw_circle(point, 8, factions.get(base.get("owner", ""), Color("#c0c4ce")))
 			if base.id == panel.selected:
 				draw_arc(point, 15, 0, TAU, 28, Color.WHITE, 2.0, true)
+				if panel.is_linking():
+					draw_arc(point, 20, 0, TAU, 32, Color("#ffd75e"), 2.0, true)
 		var labels := label_layout(positions, font)
 		for base: Dictionary in panel.doc.data.bases:
 			if not labels.has(base.id):
@@ -305,13 +322,18 @@ func set_action(value: String) -> void:
 		return
 	action = value
 	_actions[value].set_pressed_no_signal(true)
+	map_canvas.hover = Vector2(-1, -1)
+	map_canvas.queue_redraw()
 	_status.text = {
 		"select": "拠点をドラッグして動かす　　中ドラッグ：地図を動かす　　ホイール：拡大・縮小",
 		"add": "地図をクリックして拠点を足す",
-		"road": "拠点を順にクリックして双方向の道を足す・外す",
-		"closed_road": "道の両端の拠点をクリックして開通待ち（破線）を切り替える",
-		"retreat": "退却元、退却先の順にクリックして矢印を足す・外す",
+		"road": "始点の拠点を押してください（押した次の拠点と道でつなぎ、つないだ先が次の始点になります）",
+		"closed_road": "道の片方の端の拠点を押してください（次に押した拠点との道を開通待ちに切り替えます）",
+		"retreat": "退却元の拠点を押してください（次に押した拠点へ退却の矢印を足す・外す）",
 	}[value]
+	# つなぐ道具に替えた時に選んでいた拠点は、そのまま始点になる（足した拠点からすぐ道を引ける）。
+	if is_linking() and not doc.get_base(selected).is_empty():
+		_status.text = "始点：%s。つなぐ先の拠点を押してください（右クリック・Esc で始点を外す）" % _base_name(selected)
 
 
 func map_pressed(id: String, point: Vector2) -> void:
@@ -326,23 +348,39 @@ func map_pressed(id: String, point: Vector2) -> void:
 			selected = added
 			# 足した直後は名前の欄を選んだ状態にする（#850）。Enter で確定し、そのまま次を足せる。
 			_focus_name_once = true
-	elif not id.is_empty():
-		if not selected.is_empty() and selected != id and action in ["road", "retreat", "closed_road"]:
+	elif is_linking():
+		# 決まり（#851）：始点が無ければ押した拠点が始点。始点があれば、押した拠点とつなぎ（もう一度なら外す）、
+		# つないだ先が次の始点になる。始点をもう一度押しても始点のまま。何も無い所を押すと始点を外す。
+		if id.is_empty():
+			clear_link_start()
+			return
+		if id == selected:
+			_status.text = "始点：%s のままです。つなぐ先の拠点を押してください（右クリック・Esc で始点を外す）" % _base_name(id)
+		elif selected.is_empty():
+			selected = id
+			_status.text = "始点：%s。つなぐ先の拠点を押してください（右クリック・Esc で始点を外す）" % _base_name(id)
+		else:
 			before = _map_state()
+			var from := selected
 			if action == "closed_road":
-				var closed := not doc.road_is_closed(selected, id)
-				if doc.set_road_closed(selected, id, closed):
-					_status.text = "開通待ちにしました。イベントのLua変更で開けます。" if closed else "最初から通れる道に戻しました。"
+				var closed := not doc.road_is_closed(from, id)
+				if doc.set_road_closed(from, id, closed):
+					_status.text = ("開通待ちにしました（イベントのLua変更で開けます）。" if closed else "最初から通れる道に戻しました。")
 				else:
 					_status.text = "先に、この二つの拠点を結ぶ道を引いてください。"
 			else:
 				var key := "roads" if action == "road" else "retreat_routes"
 				var links: Array = doc.data.get(key, [])
-				var enabled := [selected, id] not in links and (action == "retreat" or [id, selected] not in links)
+				var enabled := [from, id] not in links and (action == "retreat" or [id, from] not in links)
 				if action == "road":
-					doc.set_road(selected, id, enabled)
+					doc.set_road(from, id, enabled)
 				else:
-					doc.set_retreat(selected, id, enabled)
+					doc.set_retreat(from, id, enabled)
+				var what := "道" if action == "road" else "退却路"
+				_status.text = "%s–%s の%sを%s。続けて %s からつなげます（右クリック・Esc で終わる）" % [
+					_base_name(from), _base_name(id), what, "足しました" if enabled else "外しました", _base_name(id)]
+			selected = id
+	elif not id.is_empty():
 		selected = id
 	elif action == "select":
 		selected = ""
@@ -360,6 +398,21 @@ func next_base_name() -> String:
 	while used.has("拠点%d" % number):
 		number += 1
 	return "拠点%d" % number
+
+
+func is_linking() -> bool:
+	return action in ["road", "retreat", "closed_road"]
+
+
+# 道を引く道具の始点を外す。
+func clear_link_start() -> void:
+	selected = ""
+	set_action(action)
+	_refresh()
+
+
+func _base_name(id: String) -> String:
+	return String(doc.get_base(id).get("name", id))
 
 
 func mark_dirty() -> void:
