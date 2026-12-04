@@ -67,6 +67,9 @@ func _author(editor, image_copy: String, out: String) -> void:
 	_set_capitals(editor)
 	await process_frame
 	_assert_geography(editor.doc.data, "作成後")
+	if not await _author_additional_content(editor):
+		return
+	_assert_additional_content(editor.doc.data, "作成後")
 	var capture := OS.get_environment("VAHREN_TIDE_GEOGRAPHY_CAPTURE")
 	if not capture.is_empty() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
@@ -82,6 +85,7 @@ func _author(editor, image_copy: String, out: String) -> void:
 	_last_file(editor).file_selected.emit(work)
 	await process_frame
 	_assert_geography(editor.doc.data, "開き直し後")
+	_assert_additional_content(editor.doc.data, "開き直し後")
 	if not _check(_press(editor, "作品を書き出す…"), "同梱の作品を書き出す"):
 		return
 	_last_file(editor).dir_selected.emit(out)
@@ -96,6 +100,7 @@ func _author(editor, image_copy: String, out: String) -> void:
 	var exported_path := received.path_join(SCENARIO_FILE)
 	var exported: Dictionary = Loader.load_json(exported_path)
 	_assert_geography(exported, "別フォルダーの作品")
+	_assert_additional_content(exported, "別フォルダーの作品")
 	var core = Strategy.make_core(exported)
 	core.new_game(760)
 	for faction_id: String in _made_factions:
@@ -113,6 +118,20 @@ func _author(editor, image_copy: String, out: String) -> void:
 		var resolved := received.path_join(path.trim_prefix("./")) if path.begins_with("./assets/") else Loader.battle_map_path(path)
 		_check(FileAccess.file_exists(resolved) and FileAccess.get_sha256(resolved)
 			== FileAccess.get_sha256(Loader.battle_map_path(entry.maps.default)), entry.name + " の戦場参照を移動後も読める")
+	await _verify_exported_play(exported_path)
+
+
+# 地図だけの点検と、同じ地図から人材や章を制作する点検で操作を共有する。
+func _author_additional_content(_editor: Node) -> bool:
+	return true
+
+
+func _assert_additional_content(_data: Dictionary, _stage: String) -> void:
+	pass
+
+
+func _verify_exported_play(_path: String) -> void:
+	pass
 
 
 func _create_factions(editor: Node) -> bool:
