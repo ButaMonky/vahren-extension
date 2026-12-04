@@ -126,11 +126,18 @@ func start(sim: RefCounted, stage: Dictionary, core: RefCounted) -> void:
 			var choices: Array = group.get("names", [])
 			for slot_index in choices.size():
 				_followups[Vector2i(unit, _field_option_key(channel, slot_index))] = choices[slot_index]
+		var terminal: Dictionary = definition.get("homing_terminal_child_names", {})
+		for child_slot: int in terminal:
+			_followups[Vector2i(unit, _child_key(child_slot))] = terminal[child_slot]
 	_refresh()
 
 
 func editing_filter() -> bool:
 	return visible and _filter.has_focus()
+
+static func _child_key(slot: int) -> int:
+	return 4 + slot + (3 * CombatSkill.CHILD_OPTION_LIMIT if slot >= CombatSkill.CHILD_OPTION_LIMIT else 0)
+
 
 static func _field_option_key(channel: int, slot: int) -> int:
 	return 4 + CombatSkill.CHILD_OPTION_LIMIT * (1 + channel) + slot
@@ -171,7 +178,7 @@ func record(sim: RefCounted) -> void:
 				effect = _skills.get(source, "回復" if kind == NativeEvent.HEAL else "通常攻撃")
 				if flags & Sim.HIT_HOMING_CHILD:
 					var slot := Sim.homing_child_slot(flags)
-					effect += " → " + String(_followups.get(Vector2i(source, 4 + slot), "子弾"))
+					effect += " → " + String(_followups.get(Vector2i(source, _child_key(slot)), "子弾"))
 					if flags & Sim.HIT_SECONDARY:
 						effect += "（爆風）"
 				elif flags & Sim.HIT_IMPACT_FIELD:

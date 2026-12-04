@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 8;
+constexpr uint32_t VERSION = 9;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -60,6 +60,7 @@ struct BattleCheckpoint {
 			v.lunge_start, v.lunge_end, v.lunge_hit_start, v.lunge_hit_end, v.lunge_distance)
 	CHECKPOINT_RECORD(HomingDef, v.speed, v.distance, v.impact_radius, v.impact_factor)
 	CHECKPOINT_RECORD(HomingChildOption, v.homing, v.effect)
+	CHECKPOINT_RECORD(TerminalHomingChildren, v.options, v.power, v.mode)
 	template <class A, class T> static void record_homing(A &io, T &v) {
 		io(v.source, v.target, v.launched, v.pos, v.left);
 		if (io.version >= 6) io(v.child_type);
@@ -102,6 +103,7 @@ struct BattleCheckpoint {
 		if (io.version >= 6) io(v.homing_child, v.homing_child_interval, v.homing_child_power, v.homing_child_effect);
 		if (io.version >= 7) io(v.homing_child_options, v.homing_child_mode);
 		if (io.version >= 8) io(v.field_groups);
+		if (io.version >= 9) io(v.terminal_children);
 	}
 	template <class A> static void record(A &io, const UnitType &v) { record_unit_type(io, v); }
 	template <class A> static void record(A &io, UnitType &v) { record_unit_type(io, v); }
@@ -122,6 +124,7 @@ struct BattleCheckpoint {
 			v.hp, v.max_hp, v.cooldown, v.radius, v.alive, v.fly, v.mt, v.fixed, v.auto_target,
 			v.target, v.next_search, v.h, v.effects, v.active, v.m_speed, v.m_atk, v.m_cooldown, v.m_def, v.m_range);
 		if (io.version >= 8) io(v.field_occurrences);
+		if (io.version >= 9) io(v.terminal_child_occurrences);
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
@@ -339,6 +342,17 @@ struct BattleCheckpoint {
 					if (!valid_impact_field(option.def) || !optional_index(option.effect, b.effect_defs.size())) return false;
 				}
 			}
+			for (const TerminalHomingChildren &group : type.terminal_children) {
+				if (group.options.empty()) continue;
+				if (type.homing.speed <= 0 || group.options.size() > HOMING_CHILD_OPTIONS
+						|| !(group.power >= 0.05f && group.power <= 2.0f)
+						|| group.mode < CHILD_ORDERED || group.mode > CHILD_TOGETHER) return false;
+				for (const HomingChildOption &option : group.options) {
+					const auto &def = option.homing;
+					if (!(def.speed >= 0.1f && def.speed <= 120 && def.distance >= 0.1f && def.distance <= 120)
+							|| !optional_index(option.effect, b.effect_defs.size())) return false;
+				}
+			}
 			if (type.homing_child_options.empty()) continue;
 			if (type.homing_child_options.size() > HOMING_CHILD_OPTIONS || type.homing.speed <= 0
 					|| type.homing_child_mode < CHILD_ORDERED || type.homing_child_mode > CHILD_TOGETHER
@@ -376,8 +390,8 @@ struct BattleCheckpoint {
 				if (shot.child_slot != -1) return false;
 			} else {
 				const UnitType &type = b.types[shot.child_type];
-				if (++child_shots > HOMING_CHILD_LIMIT || !optional_index(shot.child_slot, type.homing_child_options.size())
-						|| (shot.child_slot < 0 && type.homing_child.speed <= 0)) return false;
+				if (++child_shots > HOMING_CHILD_LIMIT || (shot.child_slot == -1
+							? type.homing_child.speed <= 0 : type.child_option(shot.child_slot) == nullptr)) return false;
 			}
 		}
 		for (const PiercingShot &shot : b.piercings) {
@@ -439,7 +453,10 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	}
 	for (const UnitType &type : types) {
 		for (const GroundFieldGroup &group : type.field_groups) {
-			if (!group.options.empty()) writer.version = 8;
+			if (!group.options.empty()) writer.version = std::max(writer.version, uint32_t(8));
+		}
+		for (const TerminalHomingChildren &group : type.terminal_children) {
+			if (!group.options.empty()) writer.version = 9;
 		}
 	}
 	writer(MAGIC, writer.version);

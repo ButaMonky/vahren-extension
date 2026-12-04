@@ -74,6 +74,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
 	ClassDB::bind_method(D_METHOD("get_homing_shot_children"), &BattleNative::get_homing_shot_children);
 	ClassDB::bind_method(D_METHOD("get_homing_child_slots"), &BattleNative::get_homing_child_slots);
+	ClassDB::bind_method(D_METHOD("supports_terminal_homing_children"), &BattleNative::supports_terminal_homing_children);
 	ClassDB::bind_method(D_METHOD("set_unit_type_homing_child_slot_effect", "type", "slot", "def"),
 			&BattleNative::set_unit_type_homing_child_slot_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_homing_child_effect", "type", "def"), &BattleNative::set_unit_type_homing_child_effect);
@@ -318,41 +319,55 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			}
 		}
 	}
-	const Variant options_value = t.get("homing_children", Variant());
-	if (u.homing.speed > 0 && options_value.get_type() == Variant::DICTIONARY) {
-		const Dictionary options = options_value;
-		const Variant projectiles_value = options.get("projectiles", Variant());
-		const String mode = options.get("mode", "ordered");
-		const double interval = (double)options.get("interval", 0);
-		const float power = (float)options.get("power", 0);
-		if (projectiles_value.get_type() == Variant::ARRAY && (mode == "ordered" || mode == "random" || mode == "together")
-				&& interval >= 0.1 && interval <= 10 && power >= 0.05f && power <= 2.0f) {
-			const Array projectiles = projectiles_value;
-			std::vector<vx::HomingChildOption> candidates;
-			if (projectiles.size() <= vx::HOMING_CHILD_OPTIONS) {
-				for (int i = 0; i < projectiles.size(); ++i) {
-					if (projectiles[i].get_type() != Variant::DICTIONARY) break;
-					const Dictionary entry = projectiles[i];
-					const float speed = (float)entry.get("speed", 0);
-					const float distance = (float)entry.get("distance", 0);
-					if (!(speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f)) break;
-					vx::HomingDef homing{speed, distance};
-					const float radius = (float)entry.get("splash_radius", 0);
-					const float factor = (float)entry.get("splash_factor", 0);
-					if (radius >= 0.05f && radius <= 8.0f && factor >= 0.01f && factor <= 2.0f) {
-						homing.impact_radius = radius;
-						homing.impact_factor = factor;
-					}
-					candidates.push_back({homing});
-				}
+	const auto read_children = [](const Dictionary &config) -> vx::TerminalHomingChildren {
+		const Variant value = config.get("projectiles", Variant());
+		const String mode = config.get("mode", "ordered");
+		const float power = (float)config.get("power", 0);
+		if (value.get_type() != Variant::ARRAY || !(power >= 0.05f && power <= 2.0f)
+				|| (mode != "ordered" && mode != "random" && mode != "together")) return {};
+		const Array projectiles = value;
+		if (projectiles.is_empty() || projectiles.size() > vx::HOMING_CHILD_OPTIONS) return {};
+		vx::TerminalHomingChildren group;
+		group.power = power;
+		group.mode = mode == "random" ? vx::CHILD_RANDOM : (mode == "together" ? vx::CHILD_TOGETHER : vx::CHILD_ORDERED);
+		for (int slot = 0; slot < projectiles.size(); ++slot) {
+			if (projectiles[slot].get_type() != Variant::DICTIONARY) return {};
+			const Dictionary entry = projectiles[slot];
+			const float speed = (float)entry.get("speed", 0);
+			const float distance = (float)entry.get("distance", 0);
+			if (!(speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f)) return {};
+			vx::HomingDef homing{speed, distance};
+			const float radius = (float)entry.get("splash_radius", 0);
+			const float factor = (float)entry.get("splash_factor", 0);
+			if (radius >= 0.05f && radius <= 8.0f && factor >= 0.01f && factor <= 2.0f) {
+				homing.impact_radius = radius;
+				homing.impact_factor = factor;
 			}
-			if (!candidates.empty() && (int)candidates.size() == projectiles.size()) {
-				u.homing_child_options = std::move(candidates);
+			group.options.push_back({homing});
+		}
+		return group;
+	};
+	const Variant flight_value = t.get("homing_children", Variant());
+	if (u.homing.speed > 0 && flight_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary config = flight_value;
+		const double interval = (double)config.get("interval", 0.0);
+		if (interval >= 0.1 && interval <= 10) {
+			auto group = read_children(config);
+			if (!group.options.empty()) {
+				u.homing_child_options = std::move(group.options);
 				u.homing_child_interval = interval;
-				u.homing_child_power = power;
-				u.homing_child_mode = mode == "random" ? vx::CHILD_RANDOM :
-						(mode == "together" ? vx::CHILD_TOGETHER : vx::CHILD_ORDERED);
+				u.homing_child_power = group.power;
+				u.homing_child_mode = group.mode;
 			}
+		}
+	}
+	const Variant terminal_value = t.get("homing_terminal_children", Variant());
+	if (u.homing.speed > 0 && terminal_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary groups = terminal_value;
+		const char *keys[] = {"impact", "range_end"};
+		for (int channel = 0; channel < 2; ++channel) {
+			const Variant config = groups.get(keys[channel], Variant());
+			if (config.get_type() == Variant::DICTIONARY) u.terminal_children[channel] = read_children(config);
 		}
 	}
 	const Variant piercing_value = t.get("piercing_shot", Variant());

@@ -11,6 +11,7 @@ var _authored_work: Dictionary = {}
 var _parent := ""
 var _projectile_child := ""
 var _alternate_child := ""
+var _terminal_children := OS.get_environment("VAHREN_FOLLOWUP_TERMINAL_CHILD") == "1"
 var _field_options := OS.get_environment("VAHREN_FOLLOWUP_FIELDS") == "1"
 var _child_options := OS.get_environment("VAHREN_FOLLOWUP_CHILD") == "2"
 var _flight_child := _child_options or OS.get_environment("VAHREN_FOLLOWUP_CHILD") == "1"
@@ -101,15 +102,19 @@ func _author() -> void:
 	if not _check(_press(dialog, "技を追加", true) and _press(dialog, "追尾弾を追加"), "着弾させる追尾弾も画面で追加する"):
 		editor.queue_free()
 		return
-	if _flight_child:
+	if _flight_child or _terminal_children:
 		_projectile_child = dialog._active
+		if _terminal_children:
+			_set_field_name(dialog, "潮のつぶて")
 		(dialog.find_child("SkillShotSpeed", true, false) as SpinBox).value = 30.0
 		(dialog.find_child("SkillShotDistance", true, false) as SpinBox).value = 10.0
-		if _child_options:
+		if _child_options or _terminal_children:
 			if not _check(_press(dialog, "複製"), "別速度の子弾候補を作る"):
 				editor.queue_free()
 				return
 			_alternate_child = dialog._active
+			if _terminal_children:
+				_set_field_name(dialog, "砂のつぶて")
 			(dialog.find_child("SkillShotSpeed", true, false) as SpinBox).value = 24.0
 		if not _check(_press(dialog, "技を追加", true) and _press(dialog, "追尾弾を追加"), "子弾とは別に親の追尾弾を作る"):
 			editor.queue_free()
@@ -269,6 +274,41 @@ func _author() -> void:
 				panel = panel.get_parent()
 			if panel is ScrollContainer:
 				panel.ensure_control_visible(options)
+	if _terminal_children:
+		for branch in 2:
+			var prefix: String = ["SkillImpactChild", "SkillRangeEndChild"][branch]
+			var add_picker := dialog.find_child(prefix + "Candidate", true, false) as OptionButton
+			var add_button := dialog.find_child(prefix + "Add", true, false) as Button
+			var mode := dialog.find_child(prefix + "Mode", true, false) as OptionButton
+			var list := dialog.find_child(prefix + "Order", true, false) as ItemList
+			var toggle := mode.get_parent().get_parent().get_child(0) as CheckButton
+			toggle.button_pressed = true
+			for candidate: String in [_projectile_child, _alternate_child]:
+				for index in add_picker.item_count:
+					if add_picker.get_item_metadata(index) == candidate:
+						add_picker.select(index)
+						add_button.pressed.emit()
+						break
+			mode.select(2)
+			mode.item_selected.emit(2)
+			_check(list.item_count == 2, "終点ごとに追尾子弾の候補を画面で登録")
+			example.select(branch)
+			example.item_selected.emit(branch)
+			var observed := false
+			for frame in 40:
+				seek.value = float(frame) / 30.0
+				var snapshot: Dictionary = preview.volley_flight_frame()
+				var first_slot := (branch + 1) * 8
+				if snapshot.get("child_slots") == PackedInt32Array([first_slot, first_slot + 1]):
+					observed = true
+					break
+			_check(observed, "発生条件を切り替えると対応する追尾子弾の下見が出る")
+			var panel: Node = list.get_parent()
+			while panel != null and not panel is ScrollContainer:
+				panel = panel.get_parent()
+			if panel is ScrollContainer:
+				await process_frame
+				panel.ensure_control_visible(list)
 	var capture := OS.get_environment("VAHREN_FOLLOWUP_CAPTURE")
 	if not capture.is_empty():
 		await RenderingServer.frame_post_draw
@@ -317,6 +357,10 @@ func _set_field_name(dialog: Window, title: String) -> void:
 
 func _install_fixture(game: Node) -> bool:
 	var work := _authored_work.duplicate(true)
+	# 出撃画面の試験では行動順のばらつきで先攻が変わらないようにする。
+	for faction: Dictionary in work.factions:
+		if faction.id == "blue":
+			faction.initiative = 100
 	var tile_map := Map.blank_dict(16, 12)
 	tile_map.deploy = [
 		{"name": "西", "role": "attack", "dir": "west", "rect": [[2, 5], [3, 7]]},
@@ -367,7 +411,13 @@ func _install_fixture(game: Node) -> bool:
 	return parent.impact_followup == expected_hit \
 		and parent.range_end_followup == expected_expiry \
 		and (not _flight or parent.flight_followup == {"skill": _expiry_child, "interval": 0.1}) \
-		and (not _flight_child or parent.flight_child_followup == expected_child)
+		and (not _flight_child or parent.flight_child_followup == expected_child) \
+		and (not _terminal_children or (parent.impact_child_followup == _expected_terminal_children() \
+			and parent.range_end_child_followup == _expected_terminal_children()))
+
+
+func _expected_terminal_children() -> Dictionary:
+	return {"skills": [_projectile_child, _alternate_child], "power": 0.5, "mode": "together"}
 
 
 func _begin() -> void:
@@ -415,7 +465,7 @@ func _begin() -> void:
 			saw_trail = saw_trail or 2 in battle.sim.native.get_ground_field_channels()
 		if _range_end:
 			var flying: bool = not battle.sim.native.get_homing_shots().is_empty()
-			if _flight_child:
+			if _flight_child or _terminal_children:
 				flying = 0 in battle.sim.native.get_homing_shot_children()
 			if seen_flight and not flying:
 				_landing = battle.sim.tick
@@ -425,7 +475,7 @@ func _begin() -> void:
 		var events: PackedFloat32Array = battle.sim.native.get_events()
 		for row in range(0, events.size(), 5):
 			if int(events[row]) == 0 and int(events[row + 1]) == battle.sim.squad_leader[0] \
-					and (int(events[row + 3]) & (FollowupSim.HIT_IMPACT_FIELD | FollowupSim.HIT_SECONDARY)) == 0:
+					and (int(events[row + 3]) & (FollowupSim.HIT_IMPACT_FIELD | FollowupSim.HIT_SECONDARY | FollowupSim.HIT_HOMING_CHILD)) == 0:
 				_landing = battle.sim.tick
 				break
 		if _landing >= 0:
@@ -475,7 +525,7 @@ func _resume() -> void:
 		battle.sim.step()
 		battle.view.on_step()
 		reference.step()
-		if _flight_child:
+		if _flight_child or _terminal_children:
 			var events: PackedFloat32Array = battle.sim.native.get_events()
 			for row in range(0, events.size(), 5):
 				if int(events[row]) == 0 and (int(events[row + 3]) & FollowupSim.HIT_HOMING_CHILD) != 0:
@@ -516,6 +566,10 @@ func _resume() -> void:
 		_check(child_hit, "親弾が消えた後、移設先で保存から再開して子弾が命中する")
 	if _child_options:
 		_check(child_slots.has(0) and child_slots.has(1), "出撃と再開後に両方の候補が実際に命中する")
+	if _terminal_children:
+		var first_slot := 16 if _range_end else 8
+		_check(child_slots.has(first_slot) and child_slots.has(first_slot + 1),
+			"通常出撃から保存・再開すると、終点に割り当てた両方の子弾が命中する")
 	_check(same, "描画と粒子の有無で命中と発動順が変わらない")
 
 

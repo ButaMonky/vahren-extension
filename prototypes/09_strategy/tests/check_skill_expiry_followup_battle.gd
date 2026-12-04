@@ -1,6 +1,8 @@
 # 追尾弾が射程を使い切った地点での派生と、標的消失との違いを確かめる。
 extends SceneTree
 
+const Skill := preload("res://scripts/combat_skill.gd")
+const VolleyFlight := preload("res://scripts/strategy/projectile_volley_preview.gd")
 const ORIGIN := Vector2(3.5, 5.5)
 const TARGET := Vector2(7.5, 5.5)
 const EXPIRY := Vector2(4.5, 5.5)
@@ -25,6 +27,7 @@ func _initialize() -> void:
 	_check_child_selection()
 	_check_child_limit()
 	_check_field_options()
+	_check_terminal_children()
 	print("射程切れの派生　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -405,6 +408,124 @@ func _check_field_options() -> void:
 				break
 	_check(exactly_one and chosen.has(0) and chosen.has(1), "抽選は1回につき候補を1種類だけ選ぶ")
 	_check(resumed_same, "飛行中に保存しても再開後の抽選結果は同じ")
+
+
+func _check_terminal_children() -> void:
+	var options := {"power": 0.5, "mode": "together", "projectiles": [
+		{"speed": 12.0, "distance": 8.0}, {"speed": 18.0, "distance": 8.0}]}
+	for hit: bool in [true, false]:
+		var key := "impact" if hit else "range_end"
+		var battle := _fixture(false, hit, false, 0.0, false, "", 83,
+			{"homing_terminal_children": {key: options}, "impact_field": {}})
+		var child_ready := false
+		var expected_slots := PackedInt32Array([8, 9] if hit else [16, 17])
+		var origin := TARGET if hit else EXPIRY
+		for step in 75:
+			battle.step()
+			if battle.get_homing_child_slots() == expected_slots:
+				child_ready = true
+				var shots: PackedVector2Array = battle.get_homing_shots()
+				_check(shots[0].is_equal_approx(origin) and shots[1].is_equal_approx(origin),
+					"命中・射程切れの地点から全候補が出る")
+				break
+		_check(child_ready, "終点で指定した追尾子弾を放つ")
+		if not child_ready:
+			continue
+		var saved: PackedByteArray = battle.capture_checkpoint()
+		var restored: Object = ClassDB.instantiate("BattleNative")
+		var loaded: bool = saved.decode_u32(4) == 9 and restored.restore_checkpoint(saved)
+		_check(loaded, "終点から出た子弾を飛行中の版9から再開できる")
+		if not loaded:
+			continue
+		var same := true
+		var hits := {}
+		for step in 25:
+			battle.step()
+			restored.step()
+			var events: PackedFloat32Array = battle.get_events()
+			for row in range(0, events.size(), 5):
+				var flags := int(events[row + 3])
+				if int(events[row]) == 0 and flags & 128:
+					hits[((flags >> 8) & 31) - 1] = true
+			same = same and events == restored.get_events() and battle.checksum() == restored.checksum()
+		_check(same and hits.has(expected_slots[0]) and hits.has(expected_slots[1]),
+			"再開後も各終点の候補が正しく実命中する")
+
+
+	var ordered := options.duplicate()
+	ordered.mode = "ordered"
+	ordered.power = 0.05
+	var cycling := _fixture(false, true, false, 0.0, false, "", 83,
+		{"homing_terminal_children": {"impact": ordered}, "impact_field": {}, "atk": 5.0})
+	var sequence := PackedInt32Array()
+	var continuation: Object = ClassDB.instantiate("BattleNative")
+	var replaying := false
+	var same_order := true
+	for step in 230:
+		cycling.step()
+		var slots: PackedInt32Array = cycling.get_homing_child_slots()
+		if replaying:
+			continuation.step()
+			same_order = same_order and slots == continuation.get_homing_child_slots()
+		if not slots.is_empty() and slots[0] >= 8:
+			sequence.append(slots[0])
+			if sequence.size() == 1:
+				replaying = continuation.restore_checkpoint(cycling.capture_checkpoint())
+			if sequence.size() == 3:
+				break
+	_check(sequence == PackedInt32Array([8, 9, 8]) and replaying and same_order,
+		"命中を繰り返すと候補が順番に出て、途中保存からも同じ順で続く")
+
+	var lottery := options.duplicate()
+	lottery.mode = "random"
+	var picks := {}
+	var single := true
+	for seed in range(80, 88):
+		var attempt := _fixture(false, false, false, 0.0, false, "", seed,
+			{"homing_terminal_children": {"range_end": lottery}, "impact_field": {}})
+		var chosen := false
+		for step in 80:
+			attempt.step()
+			var slots: PackedInt32Array = attempt.get_homing_child_slots()
+			if 16 in slots or 17 in slots:
+				chosen = true
+				single = single and slots.size() == 1
+				picks[slots[0]] = true
+				break
+		single = single and chosen
+	_check(single and picks.has(16) and picks.has(17), "射程切れの抽選は毎回候補を1種類だけ選ぶ")
+
+	var fallback := options.duplicate()
+	fallback.mode = "ordered"
+	fallback.power = 0.05
+	var setup := {"homing_terminal_children": {"impact": fallback, "range_end": fallback}, "impact_field": {}, "atk": 150.0}
+	var battle := _fixture(false, true, false, 0.0, false, "", 83, setup)
+	var other_hit := false
+	for step in 90:
+		battle.step()
+		var events: PackedFloat32Array = battle.get_events()
+		for row in range(0, events.size(), 5):
+			if int(events[row]) == 0 and int(events[row + 2]) == 2 and int(events[row + 3]) & 128:
+				other_hit = true
+		if other_hit:
+			break
+	_check(battle.get_alive()[1] == 0 and other_hit, "元の標的を倒した場合は近くの生きた敵を追う")
+	var preview := VolleyFlight.new(Skill.homing_shot("予備の敵に当たる子弾"), -1, false, 1)
+	var sample := preview._snapshot(battle)
+	var hits: Array = sample.child_hits
+	_check(hits.size() == 1 and hits[0].slot == 8
+		and hits[0].center == battle.get_positions()[2], "下見は予備の敵の座標に命中ガイドを描く")
+	battle = _fixture(false, true, false, 0.0, false, "", 83, setup)
+	while battle.get_homing_shots().is_empty() and battle.get_tick() < 60:
+		battle.step()
+	var launched: int = battle.get_tick()
+	battle.add_hazard({"shape": "circle", "center": TARGET, "radius": 0.4, "t0": launched + 1, "t1": launched + 2, "dps": 9000.0})
+	var no_child := true
+	for step in 20:
+		battle.step()
+		for slot: int in battle.get_homing_child_slots():
+			no_child = no_child and slot < 0
+	_check(battle.get_alive()[1] == 0 and no_child, "飛行中の標的消失では終点の子弾を出さない")
 
 
 func _check(ok: bool, label: String) -> void:

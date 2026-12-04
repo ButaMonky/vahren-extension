@@ -376,6 +376,14 @@ func _setup_effects(catalog: Dictionary) -> void:
 					var effect_index := effect_ids.find(effect)
 					if effect_index >= 0:
 						native.set_unit_type_homing_child_slot_effect(ti, slot, effect_index)
+		if native.has_method(&"supports_terminal_homing_children"):
+			var terminal: Dictionary = t.get("homing_terminal_child_effects", {})
+			for slot: int in terminal:
+				var status_id: String = terminal[slot]
+				if not status_id.is_empty() and (status_id in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(status_id)):
+					var effect_index := effect_ids.find(status_id)
+					if effect_index >= 0:
+						native.set_unit_type_homing_child_slot_effect(ti, slot, effect_index)
 		if t.get("resist") is Dictionary:
 			var arr := PackedFloat32Array()
 			arr.resize(resist_ids.size())
@@ -1025,6 +1033,12 @@ func _setup_skill_hit_lua() -> void:
 					_skill_hit_sources.append([type_number, body, "field_option", channel, slot])
 					_register_skill_hit_program(type_number, _field_option_lua_channel(channel, slot), body, compiled)
 
+		var terminal: Dictionary = definition.get("homing_terminal_child_lua", {})
+		for slot: int in terminal:
+			var body: String = terminal[slot]
+			_skill_hit_sources.append([type_number, body, "terminal_homing_child", slot])
+			_register_skill_hit_program(type_number, _child_lua_channel(slot), body, compiled)
+
 
 # 作者の技を読めるDLLでだけ、既存の命中イベントにLuaをつなぐ。
 func _has_hit_lua_route(definition: Dictionary) -> bool:
@@ -1073,7 +1087,7 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 		var source_type := utype[source]
 		var channel := int((flags & HIT_IMPACT_FIELD) != 0)
 		if (flags & HIT_HOMING_CHILD) != 0:
-			channel = 5 + homing_child_slot(flags)
+			channel = _child_lua_channel(homing_child_slot(flags))
 		elif (flags & HIT_FLIGHT_FIELD) != 0:
 			channel = 3
 		elif (flags & HIT_RANGE_END_FIELD) != 0:
@@ -1138,6 +1152,7 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 					followup.erase("flight")
 					followup.erase("child")
 					followup.erase("field_choices")
+					followup.erase("child_ends")
 				var range_end: Variant = saved_followup.get("range_end")
 				if range_end is Dictionary and _valid_deployed_followup(range_end, catalog):
 					followup.range_end = range_end
@@ -1154,6 +1169,14 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 				var groups: Variant = saved_followup.get("field_choices")
 				if groups is Dictionary and _valid_deployed_field_choices(groups, catalog):
 					followup.field_choices = groups
+				var child_ends: Variant = saved_followup.get("child_ends")
+				if child_ends is Dictionary:
+					for branch: String in CombatSkill.CHILD_BRANCHES:
+						var group: Variant = child_ends.get(branch)
+						if group is Dictionary and _valid_deployed_child(group, catalog, false):
+							if not followup.has("child_ends"):
+								followup.child_ends = {}
+							followup.child_ends[branch] = group
 		var saved_gear: Variant = squad.get("leader_equipment", [])
 		var gear: Array = saved_gear if saved_gear is Array else []
 		var definition := Equipment.apply(unit_defs[id], gear)
@@ -1177,7 +1200,12 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 
 
 static func homing_child_slot(flags: int) -> int:
-	return ((flags >> HOMING_CHILD_SLOT_SHIFT) & 15) - 1
+	return ((flags >> HOMING_CHILD_SLOT_SHIFT) & 31) - 1
+
+
+static func _child_lua_channel(slot: int) -> int:
+	# 旧子弾は4〜12、設置先の候補は13〜36、終点からの子弾は37〜52。
+	return 5 + slot + (3 * CombatSkill.CHILD_OPTION_LIMIT if slot >= CombatSkill.CHILD_OPTION_LIMIT else 0)
 
 
 static func _field_option_lua_channel(channel: int, slot: int) -> int:
@@ -1204,11 +1232,14 @@ func _valid_deployed_field_choices(groups: Dictionary, catalog: Dictionary) -> b
 	return true
 
 
-func _valid_deployed_child(value: Dictionary, catalog: Dictionary) -> bool:
+func _valid_deployed_child(value: Dictionary, catalog: Dictionary, periodic := true) -> bool:
 	var interval: Variant = value.get("interval")
 	var power: Variant = value.get("power")
-	if not ((interval is int or interval is float) and float(interval) >= 0.1 and float(interval) <= 10.0 \
-			and (power is int or power is float) and float(power) >= 0.05 and float(power) <= 2.0):
+	if not ((power is int or power is float) and float(power) >= 0.05 and float(power) <= 2.0):
+		return false
+	if periodic and not ((interval is int or interval is float) and float(interval) >= 0.1 and float(interval) <= 10.0):
+		return false
+	if not periodic and (not value.has("projectiles") or value.has("interval")):
 		return false
 	var options: Variant = value.get("projectiles", [value.get("projectile")])
 	if not options is Array or options.is_empty() or options.size() > CombatSkill.CHILD_OPTION_LIMIT \

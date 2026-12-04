@@ -137,6 +137,7 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed)
 	u.team = sq.team;
 	u.type = type;
 	u.field_occurrences = {};
+	u.terminal_child_occurrences = {};
 	u.squad = sq.id;
 	u.summon_source = summon_source;
 	u.pos = fixed ? p : landing(p,t.fly ? 1 : t.mt);
@@ -172,6 +173,7 @@ bool Battle::transform_unit(int id, int type) {
 	const float health_fraction = u.hp / u.max_hp;
 	u.type = type;
 	u.field_occurrences = {};
+	u.terminal_child_occurrences = {};
 	u.mt = mt;
 	u.fly = t.fly;
 	u.radius = t.radius;
@@ -1144,6 +1146,13 @@ static bool flight_interval_elapsed(int age, double period) {
 void Battle::advance_homing_shots() {
 	size_t kept = 0;
 	int child_count = -1;
+	const auto count_children = [&]() {
+		if (child_count < 0) {
+			child_count = (int)std::count_if(shots.begin(), shots.end(), [](const HomingShot &entry) {
+				return entry.child_type >= 0;
+			});
+		}
+	};
 	std::vector<HomingShot> children;
 	std::vector<int> victims;
 	for (HomingShot shot : shots) {
@@ -1155,18 +1164,18 @@ void Battle::advance_homing_shots() {
 		if (shot.launched != tick) {
 			const bool child = shot.child_type >= 0;
 			const UnitType &type = types[child ? shot.child_type : source.type];
-			const HomingChildOption *option = child && shot.child_slot >= 0 ? &type.homing_child_options[shot.child_slot] : nullptr;
+			const HomingChildOption *option = child ? type.child_option(shot.child_slot) : nullptr;
 			const HomingDef &def = option ? option->homing : (child ? type.homing_child : type.homing);
 			const Flight result = fly_toward(shot.pos, shot.left, target, def.speed * dt);
 			const Vec2 landing = target.pos;
 			if (child) {
 				if (result == Flight::hit) {
 					const int flags = HIT_HOMING_CHILD | ((shot.child_slot + 1) << HOMING_CHILD_SLOT_SHIFT);
-					attack(source, target, true, type.homing_child_power, flags,
+					attack(source, target, true, type.child_power(shot.child_slot), flags,
 							option ? option->effect : type.homing_child_effect);
 					if (def.impact_radius > 0) {
 						area_victims(source, landing, def.impact_radius, target.id, victims);
-						const float factor = type.homing_child_power * def.impact_factor;
+						const float factor = type.child_power(shot.child_slot) * def.impact_factor;
 						const float power = std::max(1.0f, types[source.type].atk * source.m_atk * factor);
 						impacts.push_back({landing, def.impact_radius, power, -1, true});
 						for (int id : victims) {
@@ -1182,11 +1191,7 @@ void Battle::advance_homing_shots() {
 			const int age = tick - shot.launched;
 			if (result == Flight::moving && (options > 0 || type.homing_child.speed > 0)
 					&& flight_interval_elapsed(age, child_period)) {
-				if (child_count < 0) {
-					child_count = (int)std::count_if(shots.begin(), shots.end(), [](const HomingShot &entry) {
-						return entry.child_type >= 0;
-					});
-				}
+				count_children();
 				if (child_count < HOMING_CHILD_LIMIT) {
 					int first = -1;
 					int last = -1;
@@ -1273,6 +1278,42 @@ void Battle::advance_homing_shots() {
 				impacts.push_back({landing, def.impact_radius, power, -1, true});
 				for (int id : victims) {
 					attack(source, units[id], true, def.impact_factor, HIT_SECONDARY);
+				}
+			}
+			if (channel < 2 && !type.terminal_children[channel].options.empty()) {
+				const TerminalHomingChildren &group = type.terminal_children[channel];
+				const int count = (int)group.options.size();
+				const int needed = group.mode == CHILD_TOGETHER ? count : 1;
+				const uint32_t occurrence = group.mode == CHILD_ORDERED ? source.terminal_child_occurrences[channel]++ : 0;
+				count_children();
+				if (needed <= HOMING_CHILD_LIMIT - child_count) {
+					const int first = group.mode == CHILD_TOGETHER ? 0 : (group.mode == CHILD_RANDOM
+							? (int)((uint64_t(rng.next_u32()) * count) >> 32) : (int)(occurrence % count));
+					const Vec2 center = channel == 0 ? landing : shot.pos;
+					const float target_gap = std::max(0.0f, center.distance_to(target.pos) - target.radius);
+					float fallback_range = 0;
+					for (int slot = first; slot < first + needed; ++slot) {
+						const float distance = group.options[slot].homing.distance;
+						if (!target.alive || target_gap > distance) fallback_range = std::max(fallback_range, distance);
+					}
+					std::pair<float, int> fallback{std::numeric_limits<float>::infinity(), -1};
+					if (fallback_range > 0) {
+						area_victims(source, center, fallback_range, target.id, victims);
+						for (int id : victims) {
+							const Unit &other = units[id];
+							const float gap = std::max(0.0f, center.distance_to(other.pos) - other.radius);
+							fallback = std::min(fallback, {gap, id});
+						}
+					}
+					for (int slot = first; slot < first + needed; ++slot) {
+						const HomingDef &next = group.options[slot].homing;
+						int aim = target.alive && target_gap <= next.distance ? target.id : -1;
+						if (aim < 0 && fallback.first <= next.distance) aim = fallback.second;
+						if (aim < 0) continue;
+						const int encoded = (channel + 1) * HOMING_CHILD_OPTIONS + slot;
+						children.push_back({source.id, aim, tick, center, next.distance, source.type, encoded});
+						++child_count;
+					}
 				}
 			}
 			if (result != Flight::moving) {
@@ -1918,7 +1959,11 @@ bool Battle::set_unit_type_on_hit_effect(int type, int def) {
 
 bool Battle::set_unit_type_homing_child_slot_effect(int type, int slot, int def) {
 	if (type < 0 || type >= (int)types.size() || def < 0 || def >= (int)effect_defs.size()) return false;
-	auto &options = types[type].homing_child_options;
+	auto &info = types[type];
+	if (slot < 0 || slot >= HOMING_CHILD_OPTIONS * 3) return false;
+	const int route = slot / HOMING_CHILD_OPTIONS;
+	auto &options = route == 0 ? info.homing_child_options : info.terminal_children[route - 1].options;
+	slot %= HOMING_CHILD_OPTIONS;
 	if (slot < 0 || slot >= (int)options.size()) return false;
 	options[slot].effect = def;
 	return true;

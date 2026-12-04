@@ -206,8 +206,9 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		return false
 	if value.has("flight_followup") and not _valid_impact_followup(value, "flight_followup"):
 		return false
-	if value.has("flight_child_followup") and not _valid_flight_child(value):
-		return false
+	for key: String in CHILD_LINKS:
+		if value.has(key) and not _valid_child_followup(value, key):
+			return false
 	if value.has("fixed_strike_particles") and (value.get("kind") != "fixed_strike"
 			or not _valid_particles(value.fixed_strike_particles, STRIKE_PARTICLE_PHASES)):
 		return false
@@ -269,6 +270,8 @@ static func _valid_impact_followup(skill: Dictionary, key: String) -> bool:
 
 const CHILD_OPTION_LIMIT := 8
 const CHILD_MODES := ["ordered", "random", "together"]
+const CHILD_LINKS := ["flight_child_followup", "impact_child_followup", "range_end_child_followup"]
+const CHILD_BRANCHES := ["impact", "range_end"]
 const FIELD_OPTION_BRANCHES := ["impact", "range_end", "flight"]
 const FIELD_OPTION_LINKS := ["impact_followup", "range_end_followup", "flight_followup"]
 
@@ -285,12 +288,13 @@ static func child_option_ids(config: Dictionary) -> Array[String]:
 	return ids
 
 
-static func _valid_flight_child(skill: Dictionary) -> bool:
-	var config: Variant = skill.get("flight_child_followup")
+static func _valid_child_followup(skill: Dictionary, key: String) -> bool:
+	var config: Variant = skill.get(key)
 	return skill.get("kind") == "homing_shot" and config is Dictionary \
 		and not child_option_ids(config).is_empty() and config.get("mode", "ordered") in CHILD_MODES \
 		and (not config.has("mode") or config.has("skills")) \
-		and _within(config.get("interval"), 0.1, 10.0) and _within(config.get("power"), 0.05, 2.0)
+		and (not config.has("interval") if key != CHILD_LINKS[0] else _within(config.get("interval"), 0.1, 10.0)) \
+		and _within(config.get("power"), 0.05, 2.0)
 
 
 static func usable_as_child(skill: Dictionary, effects: Dictionary) -> bool:
@@ -314,13 +318,15 @@ static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effec
 				return "派生先の「%s」は有効な設置技である必要があります。" % id
 	if skill.has("range_end_followup") and skill.get("impact_followup", {}).get("trigger", "hit") == "range_end":
 		return "射程切れの設置技が二重に指定されています。"
-	if skill.has("flight_child_followup"):
-		if not _valid_flight_child(skill):
-			return "飛行中に出す追尾弾、0.1秒から10秒の間隔、5%から200%の威力を指定してください。"
-		for id in child_option_ids(skill.flight_child_followup):
+	for key: String in CHILD_LINKS:
+		if not skill.has(key):
+			continue
+		if not _valid_child_followup(skill, key):
+			return "派生先の追尾弾と5%から200%の威力を指定してください。飛行中は0.1秒から10秒の間隔が必要です。"
+		for id in child_option_ids(skill[key]):
 			var child: Variant = skills.get(id)
 			if not child is Dictionary or not usable_as_child(child, effects):
-				return "飛行中に出す追尾弾「%s」が見つからないか無効です。" % id
+				return "派生先の追尾弾「%s」が見つからないか無効です。" % id
 			if is_same(skill, child):
 				return "子弾には別の追尾弾を指定してください。"
 	return ""
@@ -364,6 +370,18 @@ static func resolve_impact_followup(skill: Dictionary, skills: Dictionary, effec
 			resolved.child.projectiles = options
 		else:
 			resolved.child.projectile = skills[link.skill].duplicate(true)
+	for index in CHILD_BRANCHES.size():
+		var link: Dictionary = skill.get(CHILD_LINKS[index + 1], {})
+		if link.is_empty():
+			continue
+		if not resolved.has("child_ends"):
+			resolved.child_ends = {}
+		var projectiles: Array[Dictionary] = []
+		for id: String in child_option_ids(link):
+			projectiles.append(skills[id].duplicate(true))
+		resolved.child_ends[CHILD_BRANCHES[index]] = {
+			"mode": link.get("mode", "ordered"), "power": float(link.power), "projectiles": projectiles}
+
 	return resolved
 
 
@@ -421,6 +439,43 @@ static func apply_homing_followups(definition: Dictionary, followup: Dictionary)
 			definition.homing_child = settings
 			definition.homing_child_effect = "" if skill.has("on_hit_lua") else skill.get("on_hit_effect", "")
 			definition.homing_child_lua = skill.get("on_hit_lua", "")
+
+	if followup.has("child_ends") and ClassDB.class_has_method("BattleNative", "supports_terminal_homing_children"):
+		var groups := {}
+		var effects := {}
+		var lua := {}
+		var names := {}
+		for channel in CHILD_BRANCHES.size():
+			var key: String = CHILD_BRANCHES[channel]
+			var group: Dictionary = followup.child_ends.get(key, {})
+			if group.is_empty():
+				continue
+			var projectiles: Array[Dictionary] = []
+			for skill: Dictionary in group.projectiles:
+				var slot := (channel + 1) * CHILD_OPTION_LIMIT + projectiles.size()
+				projectiles.append(_child_motion(skill))
+				if skill.has("on_hit_lua"):
+					lua[slot] = String(skill.on_hit_lua)
+				elif skill.has("on_hit_effect"):
+					effects[slot] = String(skill.on_hit_effect)
+				names[slot] = String(skill.get("name", "子弾"))
+			groups[key] = {"projectiles": projectiles, "mode": group.mode, "power": group.power}
+		definition.homing_terminal_children = groups
+		definition.homing_terminal_child_effects = effects
+		definition.homing_terminal_child_lua = lua
+		definition.homing_terminal_child_names = names
+
+
+static func resolved_child_projectile(followup: Dictionary, slot: int) -> Dictionary:
+	var group: Dictionary = followup.get("child", {})
+	if slot >= CHILD_OPTION_LIMIT:
+		var channel := (slot / CHILD_OPTION_LIMIT) - 1
+		if channel >= CHILD_BRANCHES.size():
+			return {}
+		group = followup.get("child_ends", {}).get(CHILD_BRANCHES[channel], {})
+		slot %= CHILD_OPTION_LIMIT
+	var options: Array = group.get("projectiles", [])
+	return options[slot] if slot >= 0 and slot < options.size() else group.get("projectile", {})
 
 
 static func _child_motion(skill: Dictionary) -> Dictionary:
