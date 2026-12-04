@@ -50,7 +50,7 @@ func _edit_and_save(editor, work, settings: Dictionary, fields: Dictionary) -> v
 	_press(work, "再生")
 	await process_frame
 	await process_frame
-	_press(work, "一時停止")
+	_press(work, "一時停止", true)
 	var stopped: float = work.time
 	await process_frame
 	_check(not work._playing and stopped > 1.25 and is_equal_approx(stopped, work.time), "再生し、一時停止すると時刻が固定される")

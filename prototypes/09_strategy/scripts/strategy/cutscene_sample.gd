@@ -361,6 +361,7 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 static func _marker_problem(markers: Variant, duration: float) -> String:
 	if not markers is Array:
 		return "演出の目印は一覧で指定してください。"
+	var stops := {}
 	for index: int in markers.size():
 		var marker: Variant = markers[index]
 		if not marker is Dictionary:
@@ -371,6 +372,18 @@ static func _marker_problem(markers: Variant, duration: float) -> String:
 		var time: Variant = marker.get("time")
 		if not _num(time) or float(time) < 0.0 or float(time) > duration:
 			return "目印「%s」の時刻は演出の開始から終了までの範囲で指定してください。" % name
+		match marker.get("kind", "label"):
+			"label":
+				pass
+			"stop":
+				var wait: Variant = marker.get("preview_wait", 1.0)
+				if not _num(wait) or float(wait) < 0.0 or float(wait) > 60.0:
+					return "目印「%s」の下見の待ち時間は0〜60秒で指定してください。" % name
+				if stops.has(float(time)):
+					return "同じ時刻にクリック待ちは1つだけ置けます。"
+				stops[float(time)] = true
+			_:
+				return "目印「%s」の種類は ラベル か クリック待ち を指定してください。" % name
 	return ""
 
 
