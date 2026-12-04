@@ -60,6 +60,7 @@ public:
 	bool set_unit_type_on_hit_effect(int type, int def);
 	bool set_unit_type_impact_field_effect(int type, int def);
 	void apply_effect(int unit, int def, int stacks);
+	bool remove_effect(int unit, int def);
 	// 効果の番号・重なり・残りの刻みを効果ごとに返す。
 	PackedInt32Array get_unit_effects(int unit) const;
 	// 速さ・攻撃・攻撃間隔・守り・射程の補正をこの順で返す。

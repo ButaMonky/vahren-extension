@@ -79,6 +79,9 @@ struct TerrainKind {
 // ユニットにかかっている効果1つ
 struct ActiveEffect {
 	int def = 0, stacks = 0, expire_tick = 0;
+	// 命中通知で付いた直後の効果は、次の通常計算までは能力を変えない。
+	// 途中再開後もLuaの次の命中評価より先に通常計算が通る。
+	bool modifier_applied = true;
 };
 
 struct FixedStrike {
@@ -377,6 +380,7 @@ public:
 	void add_unit_type_tag_apply(int type, int tag, const EffectApply &a) { if (type >= 0 && type < (int)types.size()) types[type].tag_applies.push_back({tag, a}); }
 	bool set_unit_type_on_hit_effect(int type, int def);
 	bool set_unit_type_impact_field_effect(int type, int def);
+	bool remove_effect(int unit, int def);
 	void apply_effect(int unit, int def, int stacks);   // 技などから1回だけかける
 	// ---- 動き方（2 以降を追加する。0 = 歩き・1 = 飛行は今まで通り） ----
 	void set_traversal(const std::vector<uint8_t> &borders, const std::vector<int> &up, const std::vector<int> &down);
