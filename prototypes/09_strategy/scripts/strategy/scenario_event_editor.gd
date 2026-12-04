@@ -779,6 +779,8 @@ func _preview_world_changes(changes: Dictionary) -> String:
 				return "勢力併合を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("economy", []).is_empty():
 		return "資金・雇用の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	if _preview_strategy == null and not changes.get("contracts", []).is_empty():
+		return "傭兵契約を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	var problem := _preview_strategy.apply_world_changes(changes) if _preview_strategy != null \
 		else StrategyCore.world_change_problem(scenario, scenario.get("bases", []), changes)
 	if not problem.is_empty():
@@ -828,6 +830,10 @@ func _preview_world_changes(changes: Dictionary) -> String:
 				var modes := {"allow": "許可", "block": "禁止", "standard": "標準"}
 				var unit_name := _preview_strategy.troop_name(row[2]) if _preview_strategy != null else String(row[2])
 				lines.append("雇用の下見　%s・%s → %s" % [faction_name, unit_name, modes[row[3]]])
+	for row: Array in changes.get("contracts", []):
+		var duration := "解除" if row[2] == 0 else "%dか月" % int(row[2])
+		lines.append("傭兵契約の下見　%s・%s（%s）" % [
+			_world_change_name("persons", row[0]), _world_change_name("factions", row[1]), duration])
 	if _preview_strategy == null:
 		StrategyCore.apply_faction_relations(_preview_relations, changes.get("relations", []))
 		StrategyCore.apply_timed_truces(_preview_timed_truces, truces, 0)
