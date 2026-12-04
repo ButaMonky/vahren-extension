@@ -10,6 +10,14 @@ const Equipment := preload("scenario_equipment.gd")
 const FormationStrip := preload("formation_strip.gd")
 const UnitChips := preload("res://scripts/formation_unit_chip.gd")
 const FORMATION_CHIP_LIMIT := 24
+const BATTLE_MOTION_TITLES := {"idle": "待機", "walk": "歩き", "spear": "槍突き", "hit": "被弾", "defeat": "倒れる"}
+const MISSING_MOTION_NOTES := {
+	"idle": "待機の動きは未設定です。戦闘では骨の基本姿勢で立ちます。",
+	"walk": "歩きの動きは未設定です。戦闘では骨の基本姿勢で移動します。",
+	"spear": "槍突きの動きは未設定です。ボーンの槍突きは発動しません。",
+	"hit": "被弾の動きは未設定です。戦闘ではそれまでの動きを続けます。",
+	"defeat": "倒れる動きは未設定です。戦闘では死亡時にすぐ表示が消えます。",
+}
 const FORMATION_STATS := [
 	["hp", "体力", 1.0],
 	["atk", "攻撃", 1.0],
@@ -42,6 +50,7 @@ var _defs: ItemList
 var _preview: RecruitPreview
 var _preview_facing: OptionButton
 var _preview_motion: OptionButton
+var _preview_replay: Button
 var _preview_note: Label
 var _unit_search: LineEdit
 var _unit_scope: OptionButton
@@ -104,13 +113,14 @@ class RecruitPreview extends Control:
 		facing = direction
 		clip = clip_id
 		seconds = 0.0
+		set_process(not rig.is_empty() and not _defeat_finished())
 		_fit_box = Rect2()
 		missing_part_paths.clear()
 		if not rig.is_empty():
 			var interval: Dictionary = rig.get("clips", {}).get(clip, {})
 			var duration := float(interval.get("duration", 0.0))
 			for fraction: float in [0.0, 0.25, 0.5, 0.75, 0.999]:
-				var pose := MotionRig.sample(rig, clip, duration * fraction, facing)
+				var pose := _sample_at(duration * fraction)
 				for part: Dictionary in pose.parts:
 					var image := _texture(part.image)
 					if image == null:
@@ -127,10 +137,26 @@ class RecruitPreview extends Control:
 	func sample_pose() -> Dictionary:
 		if rig.is_empty():
 			return {}
-		var definition: Dictionary = rig.get("clips", {}).get(clip, {})
-		var duration := float(definition.get("duration", 0.0))
-		var at := fposmod(seconds, duration) if duration > 0.0 else 0.0
-		return MotionRig.sample(rig, clip, at, facing)
+		return _sample_at(seconds)
+
+
+	func _duration(id: String) -> float:
+		return float(rig.get("clips", {}).get(id, {}).get("duration", 0.0))
+
+
+	func _defeat_finished() -> bool:
+		return clip == "defeat" and seconds >= _duration(clip)
+
+
+	func _sample_at(time: float) -> Dictionary:
+		var id := clip
+		var duration := _duration(id)
+		if id == "hit" and time >= duration:
+			time -= duration
+			id = "idle"
+			duration = _duration(id)
+		var at := fposmod(time, duration) if duration > 0.0 and id not in ["hit", "defeat"] else time
+		return MotionRig.sample(rig, id, at, facing)
 
 
 	func _texture(path: String) -> Texture2D:
@@ -142,10 +168,14 @@ class RecruitPreview extends Control:
 	func _process(delta: float) -> void:
 		if is_visible_in_tree():
 			seconds += delta
+			if _defeat_finished():
+				set_process(false)
 			queue_redraw()
 
 
 	func _uses_chip(pose: Dictionary) -> bool:
+		if clip == "defeat":
+			return false
 		if rig.is_empty():
 			return true
 		if pose.get("has_hidden_parts", false):
@@ -160,6 +190,8 @@ class RecruitPreview extends Control:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#19232d"))
 		var origin := Vector2(size.x * 0.5, size.y * 0.76)
 		draw_line(Vector2(14, origin.y), Vector2(size.x - 14, origin.y), Color("#435361"))
+		if _defeat_finished():
+			return
 		var pose := sample_pose()
 		var use_chip := _uses_chip(pose)
 		var fit := _fit_box
@@ -314,6 +346,7 @@ func _build_preview(parent: HBoxContainer) -> void:
 	_preview_facing.item_selected.connect(_restart_preview)
 	_preview_motion = _picker(controls, "動き", &"RosterPreviewMotion")
 	_preview_motion.item_selected.connect(_restart_preview)
+	_preview_replay = _button(controls, "最初から", &"RosterReplayMotion", _restart_preview.bind(0))
 	_preview_note = _label(column, "")
 	_preview_note.name = &"RosterPreviewSources"
 	_preview_note.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -325,9 +358,13 @@ func _refresh_preview(unit: Dictionary) -> void:
 	var previous: Variant = _preview_motion.get_selected_metadata()
 	_preview.configure(unit)
 	var clips := {}
-	var titles := {"idle": "待機", "walk": "歩き", "spear": "槍を突く", "hit": "被弾", "defeat": "倒れる"}
-	for id: String in _preview.rig.get("clips", {}):
-		clips[id] = titles.get(id, id)
+	var authored: Dictionary = _preview.rig.get("clips", {})
+	if not _preview.rig.is_empty():
+		for id: String in BATTLE_MOTION_TITLES:
+			clips[id] = BATTLE_MOTION_TITLES[id] if authored.has(id) else "%s（未設定）" % BATTLE_MOTION_TITLES[id]
+		for id: String in authored:
+			if not clips.has(id):
+				clips[id] = id
 	var active_clip := String(previous) if previous is String and clips.has(previous) else ""
 	if active_clip.is_empty() and not clips.is_empty():
 		active_clip = String(clips.keys()[0])
@@ -339,8 +376,11 @@ func _refresh_preview(unit: Dictionary) -> void:
 
 
 func _restart_preview(_index: int) -> void:
-	var clip_id: Variant = _preview_motion.get_selected_metadata()
-	_preview.play(String(_preview_facing.get_selected_metadata()), String(clip_id) if clip_id is String else "")
+	var selected: Variant = _preview_motion.get_selected_metadata()
+	var clip_id := String(selected) if selected is String else ""
+	var authored: Dictionary = _preview.rig.get("clips", {})
+	_preview_replay.disabled = not authored.has(clip_id)
+	_preview.play(String(_preview_facing.get_selected_metadata()), clip_id)
 	var sources := PackedStringArray()
 	if not _preview.motion_path.is_empty():
 		sources.append("動き: " + _preview.motion_path)
@@ -350,12 +390,22 @@ func _restart_preview(_index: int) -> void:
 	if not _preview.motion_path.is_empty() and _preview.rig.is_empty():
 		_preview_note.text = "動きのファイルを読めません。" + fallback + "。"
 	elif not _preview.missing_part_paths.is_empty():
+		var remaining := "表示が消えます" if clip_id == "defeat" else fallback
 		_preview_note.text = "この向きで読めない部品が %d 件。描ける部品がないときは%s。" % [
-			_preview.missing_part_paths.size(), fallback]
+			_preview.missing_part_paths.size(), remaining]
 		for path: String in _preview.missing_part_paths:
 			sources.append("読めない部品: " + path)
 	elif not _preview.rig.is_empty():
-		_preview_note.text = "選んだ動きを繰り返し表示します。"
+		if not authored.has(clip_id):
+			_preview_note.text = MISSING_MOTION_NOTES.get(clip_id, "")
+		elif clip_id == "spear" and not authored[clip_id].has("spear"):
+			_preview_note.text = "槍先と命中時間が未設定です。下見だけ再生できます。"
+		elif clip_id == "hit":
+			_preview_note.text = "被弾の動きを1回再生し、下見では待機に戻ります。"
+		elif clip_id == "defeat":
+			_preview_note.text = "倒れる動きを1回再生し、終わると表示が消えます。"
+		else:
+			_preview_note.text = "選んだ動きを繰り返し表示します。"
 	elif _preview.chip != null:
 		_preview_note.text = "兵種の画像を表示。ボーン・動きは未指定です。"
 	else:
