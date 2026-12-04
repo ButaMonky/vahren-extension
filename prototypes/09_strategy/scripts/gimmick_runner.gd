@@ -159,6 +159,19 @@ func _activate(data: Dictionary, start: int) -> void:
 				_object_changes.append({"track": tr, "tick": _tick_of(start, float(tr.get("at", 0.0)))})
 
 
+# まだ発火していない台本の差し替え先も先に画像を用意できるようにする。
+func object_change_art_targets() -> Array[String]:
+	var targets: Array[String] = []
+	for entries: Array in [gimmicks, _pending]:
+		for entry: Dictionary in entries:
+			for track: Dictionary in entry.data.get("tracks", []):
+				if track.get("type") == "object_change":
+					var id: Variant = track.get("to", "")
+					if id is String and not id.is_empty():
+						targets.append(id)
+	return targets
+
+
 # 開始済みの台本だけから、未実行の戦闘命令を組み立て直す。
 func restore_person_orders(after_tick: int, base_tick: int) -> void:
 	_person_orders.clear()

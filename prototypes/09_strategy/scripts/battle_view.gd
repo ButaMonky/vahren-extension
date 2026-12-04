@@ -79,6 +79,7 @@ const FULL_SURFACE_LIMIT := 4096
 const SURFACE_ALIGN := 256
 const SURFACE_PAD := 192.0
 var windowed_terrain := false
+var restrict_object_atlas := false
 var _terrain_windowed := false
 var _terrain_window := Rect2()
 var _bg_display: Sprite2D
@@ -1152,9 +1153,40 @@ func projected_scenery(top: bool, top_cell: int, height_revision: int) -> MultiM
 	return cached.mesh
 
 
+# 実戦では置いた物と台本が差し替える物から、燃焼・破損の行き先をたどる。
+func _atlas_object_definitions() -> Dictionary:
+	var definitions: Dictionary = sim.map.object_defs
+	if not restrict_object_atlas:
+		return definitions
+	var pending: Array[String] = sim.gimmicks.object_change_art_targets()
+	for ob: Dictionary in sim.map.objects:
+		pending.append(String(ob.id))
+		if ob.has("_initial_id"):
+			pending.append(String(ob._initial_id))
+	if sim.map.auto_placement != null:
+		pending.append_array(Array(sim.map.auto_placement.type_ids()))
+	var required := {}
+	while not pending.is_empty():
+		var id: String = pending.pop_back()
+		if required.has(id) or not definitions.has(id):
+			continue
+		required[id] = true
+		var transitions: Variant = definitions[id].get("transitions")
+		if transitions is Dictionary:
+			for target: Variant in transitions.values():
+				if target is String:
+					pending.append(target)
+	var result := {}
+	for id: String in definitions:
+		if required.has(id):
+			result[id] = definitions[id]
+	return result
+
+
 func _build_atlas() -> void:
 	# 詰める絵の一覧：[画像, 足元の点]
 	var images: Array = []
+	var object_defs := _atlas_object_definitions()
 	var unit_slot := PackedInt32Array()          # 兵種 × 2 + 陣営 → images の番号
 	for ti in sim.types.size():
 		var chip: Dictionary = sim.types[ti]["chip"]
@@ -1185,9 +1217,15 @@ func _build_atlas() -> void:
 	_obj_foot = {}
 	_loop_sig.clear()
 	_break_clips.clear()
-	for def: Dictionary in sim.map.object_defs.values():
+	var break_ids := {}
+	for def: Dictionary in object_defs.values():
 		var clip_id := String(def.get("break_anim", ""))
-		if clip_id.is_empty() or _break_clips.has(clip_id): continue
+		if not clip_id.is_empty():
+			break_ids[clip_id] = true
+	# 差し替え前の定義が消えた後も、再生中の破壊コマを保持する。
+	for play: Dictionary in _break_plays:
+		break_ids[play.clip_id] = true
+	for clip_id: String in break_ids:
 		var clip := preload("map_anim_clip.gd").get_clip(clip_id)
 		if clip.is_empty(): continue
 		_break_clips[clip_id] = clip
@@ -1199,7 +1237,7 @@ func _build_atlas() -> void:
 			images.append([clip.images[frame],clip.foot])
 	# ループする物（旗・火など：定義の anim）のコマも入れておく
 	_loop_clips.clear()
-	for def: Dictionary in sim.map.object_defs.values():
+	for def: Dictionary in object_defs.values():
 		var loop_id := String(def.get("anim", ""))
 		if loop_id.is_empty() or _loop_clips.has(loop_id): continue
 		var lclip: Dictionary
@@ -1217,8 +1255,8 @@ func _build_atlas() -> void:
 			images.append([lclip.images[frame], lclip.foot])
 	# 置ける物はすべてアトラスに入れておく（エディターで後から置けるように）。
 	# 箱の物（城壁など）は、地図に置かれている高さ・向きの分だけ絵を作る
-	for id in sim.map.object_defs:
-		var def = sim.map.object_defs[id]
+	for id in object_defs:
+		var def = object_defs[id]
 		if typeof(def) != TYPE_DICTIONARY or def.has("block") or def.get("decal", false):
 			continue
 		var key := obj_key(id, def, -1, 0)
@@ -1231,8 +1269,8 @@ func _build_atlas() -> void:
 			_obj_img[key] = img
 			images.append([img, Vector2(def["foot"][0], def["foot"][1])])
 	# 自動配置で選ばれる箱は標準の高さ・向きの素材も用意する。
-	for id: String in sim.map.object_defs:
-		var def: Dictionary = sim.map.object_defs[id]
+	for id: String in object_defs:
+		var def: Dictionary = object_defs[id]
 		if not def.has("block"): continue
 		var ob := {"id":id, "def":def, "h":-1, "dir":0}
 		_register_object_art(ob, obj_slot, images)
@@ -2012,7 +2050,14 @@ func _apply_terrain_changes() -> void:
 	# ユニットの足元の高さ（C++ 側が持っている角の高さ）
 	var corners: PackedFloat32Array = ground_corners(r2)
 	batcher.set_ground_rect(r2.position.x, r2.position.y, r2.size.x, r2.size.y, corners)
-	_add_statics()
+	var object_track_changed: bool = restrict_object_atlas and sim.gimmicks.object_track_changed
+	if object_track_changed:
+		sim.gimmicks.object_track_changed = false
+	if object_track_changed and not batch_has_all_objects():
+		# 台本で箱に変わったとき、設置時の高さ・向きに合う絵を作る。
+		rebuild_batch()
+	else:
+		_add_statics()
 	if minimap != null:
 		minimap.update_cells(r2)
 	if show_grid:
