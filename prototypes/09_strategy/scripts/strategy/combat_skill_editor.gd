@@ -86,7 +86,7 @@ const VOLLEY_FIELDS := [
 	["windup", "SkillVolleyWindup", "発射までの溜め（秒）", 0.0, 10.0, 0.01],
 	["shot_count", "SkillVolleyShotCount", "発射数（発）", 1.0, Skill.VOLLEY_SHOT_COUNT_MAX, 1.0],
 	["shot_interval", "SkillVolleyShotInterval", "発射の間隔（秒）", 0.1, 5.0, 0.01],
-	["recovery", "SkillVolleyRecovery", "最後の弾を撃った後の硬直（秒）", 0.0, 10.0, 0.01],
+	["recovery", "SkillVolleyRecovery", "連射終了後の硬直（秒）", 0.0, 10.0, 0.01],
 ]
 const PREVIEW_TICK_RATE := 30.0
 const WINDOW_SETTINGS := "user://combat-skill-editor.cfg"
@@ -115,6 +115,7 @@ class SkillPreview extends Control:
 	var unit_defs: Dictionary
 	var time := 0.0
 	var show_hit_guide := false
+	var volley_target_invalid_tick := -1
 	var beam_native: Object
 	var _homing_inputs := Vector3.ZERO
 	var _homing_flight: Dictionary
@@ -366,7 +367,7 @@ class SkillPreview extends Control:
 		return ceili((float(data.windup) + index * float(data.shot_interval)) * PREVIEW_TICK_RATE - 1e-7)
 
 	static func volley_recovery_ticks(data: Dictionary) -> int:
-		return ceili(float(data.recovery) * PREVIEW_TICK_RATE)
+		return ceili(float(data.recovery) * PREVIEW_TICK_RATE - 1e-7)
 
 	func volley_shot_times() -> PackedFloat64Array:
 		var times := PackedFloat64Array()
@@ -383,20 +384,34 @@ class SkillPreview extends Control:
 		var data: Dictionary = skill.projectile_volley
 		var count := int(data.shot_count)
 		var latest := volley_release_tick(data, 0)
-		var end := volley_release_tick(data, count - 1) + volley_recovery_ticks(data)
+		var recovery_start := volley_release_tick(data, count - 1)
+		var cancel_tick := -1
 		var frame := floori(time * PREVIEW_TICK_RATE + 0.0001)
-		var phase := "windup"
 		var fired := 0
 		for index in count:
 			var incoming := volley_release_tick(data, index)
-			if incoming > frame:
+			if volley_target_invalid_tick >= 0 and incoming >= volley_target_invalid_tick:
+				cancel_tick = incoming
+				recovery_start = incoming
 				break
-			fired += 1
-			latest = incoming
-		if fired > 0:
-			phase = "burst" if fired < count else ("recovery" if frame < end else "finished")
-		return {"phase": phase, "age": float(frame - latest) / PREVIEW_TICK_RATE,
-			"fired": fired, "recovery_end": float(end) / PREVIEW_TICK_RATE}
+			if incoming <= frame:
+				fired += 1
+				latest = incoming
+		var end := recovery_start + volley_recovery_ticks(data)
+		var canceled := cancel_tick >= 0 and frame >= cancel_tick
+		var phase := "windup" if fired == 0 else "burst"
+		if canceled or fired == count:
+			phase = "recovery" if frame < end else "finished"
+		var age := float(frame - latest) / PREVIEW_TICK_RATE
+		return {"phase": phase, "age": age if fired > 0 else minf(-1.0 / PREVIEW_TICK_RATE, age),
+			"fired": fired, "cancel_tick": cancel_tick, "canceled": canceled,
+			"recovery_start": float(recovery_start) / PREVIEW_TICK_RATE,
+			"recovery_end": float(end) / PREVIEW_TICK_RATE}
+
+
+	func volley_target_is_invalid() -> bool:
+		return (skill.has("projectile_volley") and volley_target_invalid_tick >= 0
+			and floori(time * PREVIEW_TICK_RATE + 0.0001) >= volley_target_invalid_tick)
 
 	func _projectile_age() -> float:
 		return float(volley_state().age)
@@ -874,6 +889,10 @@ class SkillPreview extends Control:
 
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
+		if volley_target_is_invalid():
+			draw_string(get_theme_default_font(), Vector2(12, size.y * 0.5),
+				"対象が変わった後の発射と硬直は、下の帯で確認できます。")
+			return
 		var origin := Vector2(44, size.y * 0.5)
 		match skill.kind:
 			"homing_shot":
@@ -948,7 +967,8 @@ class VolleyTimeline extends Control:
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
 	func _track_end() -> float:
-		return maxf(0.1, float(preview.volley_state().recovery_end) + 0.1)
+		var times := preview.volley_shot_times()
+		return maxf(times[-1] if not times.is_empty() else 0.0, float(preview.volley_state().recovery_end)) + 0.1
 
 	func _track_x(seconds: float, total: float) -> float:
 		return lerpf(AXIS_LEFT, size.x - AXIS_LEFT, clampf(seconds / total, 0.0, 1.0))
@@ -974,12 +994,16 @@ class VolleyTimeline extends Control:
 		var shown := preview.volley_state()
 		var total := _track_end()
 		var first := _track_x(times[0], total)
-		var last := _track_x(times[-1], total)
+		var last := _track_x(shown.recovery_start, total)
 		var end := _track_x(shown.recovery_end, total)
 		var font := get_theme_default_font()
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
-		draw_string(font, Vector2(AXIS_LEFT, 17), "%s　%d／%d 発　軌道は最後に発射した弾" %
-			[PHASE_NAMES[shown.phase], shown.fired, times.size()], HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+		var phase: String = PHASE_NAMES[shown.phase]
+		if shown.canceled:
+			phase = "中断・硬直" if shown.phase == "recovery" else "中断後の硬直は終了"
+		var explanation := "×は取り消す発射" if shown.cancel_tick >= 0 else "軌道は最後に発射した弾"
+		draw_string(font, Vector2(AXIS_LEFT, 17), "%s　%d／%d 発　%s" %
+			[phase, shown.fired, times.size(), explanation], HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
 		draw_line(Vector2(AXIS_LEFT, AXIS_Y), Vector2(size.x - AXIS_LEFT, AXIS_Y), Color("#465364"), 4.0)
 		draw_line(Vector2(AXIS_LEFT, AXIS_Y), Vector2(first, AXIS_Y), Color("#6da6d4"), 4.0)
 		draw_line(Vector2(first, AXIS_Y), Vector2(last, AXIS_Y), Color("#8acdc0"), 4.0)
@@ -987,7 +1011,13 @@ class VolleyTimeline extends Control:
 		for index in times.size():
 			var x := _track_x(times[index], total)
 			var tint := Color("#ffe49b") if index < int(shown.fired) else Color("#a5b2c0")
-			draw_circle(Vector2(x, AXIS_Y), 3.0, tint, true, -1, true)
+			var canceled := int(shown.cancel_tick) >= 0 and times[index] >= float(shown.cancel_tick) / PREVIEW_TICK_RATE
+			if canceled:
+				tint = Color("#eca590")
+				draw_line(Vector2(x - 3, AXIS_Y - 3), Vector2(x + 3, AXIS_Y + 3), tint, 1.5, true)
+				draw_line(Vector2(x + 3, AXIS_Y - 3), Vector2(x - 3, AXIS_Y + 3), tint, 1.5, true)
+			else:
+				draw_circle(Vector2(x, AXIS_Y), 3.0, tint, true, -1, true)
 			if index == 0 or index == times.size() - 1 or x - _track_x(times[index - 1], total) >= 14.0:
 				draw_string(font, Vector2(x - 4.0, 44.0), str(index + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tint)
 		var cursor := _track_x(preview.time, total)
@@ -1804,7 +1834,8 @@ func _show_skill(id: String) -> void:
 		volley_timeline.name = "SkillVolleyTimeline"
 		volley_timeline.preview = preview
 		volley_timeline.visible = skill.has("projectile_volley")
-		_add_volley_settings(skill, seek, volley_timeline)
+		var interruption := _add_volley_interruption_preview(volley_timeline)
+		_add_volley_settings(skill, seek, volley_timeline, interruption)
 		_add_muzzle_settings(skill, seek)
 	if volley_timeline != null:
 		_preview_panel.add_child(volley_timeline)
@@ -2128,7 +2159,41 @@ func _set_skill_particles(index: int, options: OptionButton, skill: Dictionary, 
 	edited.emit()
 
 
-func _add_volley_settings(skill: Dictionary, seek: HSlider, timeline: VolleyTimeline) -> void:
+# この操作は下見の発射予定にだけ作用し、技の保存データを触らない。
+func _add_volley_interruption_preview(timeline: VolleyTimeline) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	_preview_panel.add_child(row)
+	row.visible = timeline.visible
+	var label := Label.new()
+	label.text = "下見の対象"
+	row.add_child(label)
+	var choice := OptionButton.new()
+	choice.name = &"SkillVolleyPreviewTarget"
+	choice.add_item("射程内にいる")
+	choice.add_item("射程外に出る")
+	choice.add_item("倒れる")
+	row.add_child(choice)
+	var frame := SpinBox.new()
+	frame.name = &"SkillVolleyPreviewTargetTick"
+	frame.min_value = 0
+	frame.max_value = 1800
+	frame.step = 1
+	frame.value = 12
+	frame.suffix = "刻み目"
+	frame.editable = false
+	frame.tooltip_text = "溜めの開始から数えた刻み。同じ刻みに予定した発射も中断します。"
+	row.add_child(frame)
+	var refresh := func():
+		frame.editable = choice.selected != 0
+		timeline.preview.volley_target_invalid_tick = int(frame.value) if frame.editable else -1
+		timeline.preview.queue_redraw()
+		timeline.queue_redraw()
+	choice.item_selected.connect(func(_index: int): refresh.call())
+	frame.value_changed.connect(func(_value: float): refresh.call())
+	return row
+
+
+func _add_volley_settings(skill: Dictionary, seek: HSlider, timeline: VolleyTimeline, interruption: Control) -> void:
 	var toggle := CheckButton.new()
 	toggle.name = "SkillVolleyEnabled"
 	toggle.text = "溜め・連射・硬直を設定する"
@@ -2176,6 +2241,7 @@ func _add_volley_settings(skill: Dictionary, seek: HSlider, timeline: VolleyTime
 			skill.erase("projectile_volley")
 		fields.visible = enabled
 		timeline.visible = enabled
+		interruption.visible = enabled
 		refresh.call())
 
 
