@@ -120,7 +120,10 @@ func _recover_backup(work: String) -> void:
 	ed.autosave.capture()
 	while ed.autosave.worker != null:
 		await process_frame
-	var backups := Array(DirAccess.get_files_at(directory)).filter(func(file: String) -> bool: return file.ends_with(".work.json"))
+	# 開いているタブごとに自動保存ができるので、今のタブ（番号 autosave_id で始まる物）を選ぶ（#736）。
+	var current_id: String = ed.docs[ed.doc_i].autosave_id
+	var backups := Array(DirAccess.get_files_at(directory)).filter(func(file: String) -> bool:
+		return file.begins_with(current_id + "-") and file.ends_with(".work.json"))
 	if backups.is_empty() or ed._read_tab(directory.path_join(backups[0]), true) < 0:
 		_check("自動保存から同梱した物を復元できる", false)
 		return
