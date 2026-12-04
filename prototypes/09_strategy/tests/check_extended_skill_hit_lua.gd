@@ -49,6 +49,7 @@ func _run() -> void:
 	_check_child_options_lua()
 	_check_field_options_lua()
 	_check_terminal_children_lua()
+	_check_mixed_followup_lua()
 	print("技の命中Lua拡張　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
 
@@ -360,6 +361,24 @@ func _check_terminal_children_lua() -> void:
 		var first_slot := 8 * (branch + 1)
 		_check(slots.has(first_slot) and slots.has(first_slot + 1) and _has(sim, target, DIRECT) and _has(sim, target, FOLLOWUP),
 			"終点の子弾の条件・候補番号を保ったまま、それぞれの命中Luaを使う")
+
+
+func _check_mixed_followup_lua() -> void:
+	var parent := Skill.homing_shot("混在する派生")
+	var field := Skill.ground_field("設置技")
+	field.on_hit_lua = 'apply_status("first_mark")'
+	var child := Skill.homing_shot("子弾")
+	child.on_hit_lua = 'apply_status("second_mark")'
+	var group := {"entries": [field, child], "mode": "together", "power": 0.25}
+	var sim := _battle(parent, {"mixed": {"impact": group}})
+	var target: int = sim.squad_leader[1]
+	var both := false
+	for frame in 100:
+		sim.step()
+		both = _has(sim, target, DIRECT) and _has(sim, target, FOLLOWUP)
+		if both:
+			break
+	_check(both, "同じ一覧の設置技と子弾が別々の命中Luaを使う")
 
 
 # C++が出したイベントを読み、画面に見える光で命中を推定しない。

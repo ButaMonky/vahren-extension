@@ -206,6 +206,8 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		return false
 	if value.has("flight_followup") and not _valid_impact_followup(value, "flight_followup"):
 		return false
+	if value.has("mixed_followup") and not _valid_mixed_followup(value):
+		return false
 	for key: String in CHILD_LINKS:
 		if value.has(key) and not _valid_child_followup(value, key):
 			return false
@@ -297,6 +299,43 @@ static func _valid_child_followup(skill: Dictionary, key: String) -> bool:
 		and _within(config.get("power"), 0.05, 2.0)
 
 
+static func _valid_mixed_followup(skill: Dictionary) -> bool:
+	var groups: Variant = skill.get("mixed_followup")
+	if skill.get("kind") != "homing_shot" or not groups is Dictionary or groups.is_empty():
+		return false
+	for key: Variant in groups:
+		var group: Variant = groups[key]
+		if key not in FIELD_OPTION_BRANCHES or not group is Dictionary or not group.get("skills") is Array \
+				or child_option_ids(group).is_empty() or not _valid_mixed_settings(key, group):
+			return false
+	return true
+
+
+static func _valid_mixed_settings(key: String, group: Dictionary) -> bool:
+	return group.get("mode") in CHILD_MODES and _within(group.get("power"), 0.05, 2.0) \
+		and (_within(group.get("interval"), 0.1, 10.0) if key == "flight" else not group.has("interval"))
+
+
+static func usable_as_mixed(skill: Variant, effects: Dictionary) -> bool:
+	return skill is Dictionary and skill.get("kind") in ["ground_field", "homing_shot"] and valid(skill, effects)
+
+
+static func valid_resolved_mixed(groups: Variant, effects: Dictionary) -> bool:
+	if not groups is Dictionary or groups.is_empty():
+		return false
+	for key: Variant in groups:
+		var group: Variant = groups[key]
+		if key not in FIELD_OPTION_BRANCHES or not group is Dictionary or not _valid_mixed_settings(key, group):
+			return false
+		var entries: Variant = group.get("entries")
+		if not entries is Array or entries.is_empty() or entries.size() > CHILD_OPTION_LIMIT:
+			return false
+		for entry: Variant in entries:
+			if not usable_as_mixed(entry, effects):
+				return false
+	return true
+
+
 static func usable_as_child(skill: Dictionary, effects: Dictionary) -> bool:
 	return skill.get("kind") == "homing_shot" and valid(skill, effects)
 
@@ -329,6 +368,14 @@ static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effec
 				return "派生先の追尾弾「%s」が見つからないか無効です。" % id
 			if is_same(skill, child):
 				return "子弾には別の追尾弾を指定してください。"
+	if skill.has("mixed_followup"):
+		if not _valid_mixed_followup(skill):
+			return "混在する派生先の一覧、選び方、威力と間隔を確かめてください。"
+		for group: Dictionary in skill.mixed_followup.values():
+			for id: String in child_option_ids(group):
+				var entry: Variant = skills.get(id)
+				if not usable_as_mixed(entry, effects) or is_same(skill, entry):
+					return "派生先「%s」には別の有効な追尾弾か設置技を指定してください。" % id
 	return ""
 
 
@@ -382,13 +429,75 @@ static func resolve_impact_followup(skill: Dictionary, skills: Dictionary, effec
 		resolved.child_ends[CHILD_BRANCHES[index]] = {
 			"mode": link.get("mode", "ordered"), "power": float(link.power), "projectiles": projectiles}
 
+	if skill.has("mixed_followup"):
+		var mixed := {}
+		for key: String in skill.mixed_followup:
+			var group: Dictionary = skill.mixed_followup[key].duplicate()
+			group.entries = []
+			for id: String in group.skills:
+				group.entries.append(skills[id].duplicate(true))
+			group.erase("skills")
+			mixed[key] = group
+		resolved.mixed = mixed
 	return resolved
+
+
+# 並びは共通で選び、使う数値・効果・粒子は既存の2種類の受け渡しを使う。
+static func expand_mixed_followups(followup: Dictionary) -> Dictionary:
+	if not followup.has("mixed") or not ClassDB.class_has_method("BattleNative", "supports_mixed_homing"):
+		return followup
+	var expanded := followup.duplicate()
+	var fields: Dictionary = followup.get("field_choices", {}).duplicate()
+	var endpoints: Dictionary = followup.get("child_ends", {}).duplicate()
+	var native := {}
+	for key: String in followup.mixed:
+		var group: Dictionary = followup.mixed[key]
+		var periodic := key == "flight"
+		var seconds := float(group.get("interval", 0.0))
+		var field_options: Array[Dictionary] = []
+		var projectiles: Array[Dictionary] = []
+		var order: Array[int] = []
+		for entry: Dictionary in group.entries:
+			if entry.kind == "ground_field":
+				field_options.append(entry)
+				order.append(field_options.size())
+			else:
+				projectiles.append(entry)
+				order.append(-projectiles.size())
+		native[key] = {"order": order, "mode": group.mode, "interval": seconds}
+		if field_options.is_empty():
+			fields.erase(key)
+		else:
+			fields[key] = {"fields": field_options, "time": seconds, "mode": group.mode}
+		var child := {"projectiles": projectiles, "mode": group.mode, "power": group.power}
+		if periodic:
+			expanded.erase("child")
+			if not projectiles.is_empty():
+				child.interval = seconds
+				expanded.child = child
+		elif projectiles.is_empty():
+			endpoints.erase(key)
+		else:
+			endpoints[key] = child
+	if fields.is_empty():
+		expanded.erase("field_choices")
+	else:
+		expanded.field_choices = fields
+	if endpoints.is_empty():
+		expanded.erase("child_ends")
+	else:
+		expanded.child_ends = endpoints
+	expanded.mixed_native = native
+	return expanded
 
 
 # 実戦と標的が動く下見で、同じ設置技とタイミングをネイティブへ渡す。
 static func apply_homing_followups(definition: Dictionary, followup: Dictionary) -> void:
 	if followup.is_empty():
 		return
+	followup = expand_mixed_followups(followup)
+	if followup.has("mixed_native"):
+		definition.homing_mixed = followup.mixed_native
 	if followup.has("field") and (followup.get("trigger", "hit") != "range_end"
 			or ClassDB.class_has_method("BattleNative", "supports_range_end_followup")):
 		_apply_followup_field(definition, followup.field, "impact", "ground_particles")
@@ -432,6 +541,11 @@ static func apply_homing_followups(definition: Dictionary, followup: Dictionary)
 					"interval": entry.interval, "power": entry.power}
 				definition.homing_child_option_effects = effects
 				definition.homing_child_option_lua = lua
+				if definition.has("homing_mixed"):
+					var names: Array[String] = []
+					for candidate: Dictionary in entry.projectiles:
+						names.append(String(candidate.get("name", "子弾")))
+					definition.homing_mixed_flight_names = names
 		elif entry.has("projectile"):
 			var skill: Dictionary = entry.projectile
 			var settings := _child_motion(skill)

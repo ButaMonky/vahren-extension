@@ -1153,6 +1153,7 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 					followup.erase("child")
 					followup.erase("field_choices")
 					followup.erase("child_ends")
+					followup.erase("mixed")
 				var range_end: Variant = saved_followup.get("range_end")
 				if range_end is Dictionary and _valid_deployed_followup(range_end, catalog):
 					followup.range_end = range_end
@@ -1177,6 +1178,9 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 							if not followup.has("child_ends"):
 								followup.child_ends = {}
 							followup.child_ends[branch] = group
+				var mixed: Variant = saved_followup.get("mixed")
+				if CombatSkill.valid_resolved_mixed(mixed, catalog):
+					followup.mixed = mixed
 		var saved_gear: Variant = squad.get("leader_equipment", [])
 		var gear: Array = saved_gear if saved_gear is Array else []
 		var definition := Equipment.apply(unit_defs[id], gear)

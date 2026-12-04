@@ -28,6 +28,7 @@ func _initialize() -> void:
 	_check_child_limit()
 	_check_field_options()
 	_check_terminal_children()
+	_check_mixed_followups()
 	print("射程切れの派生　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -526,6 +527,68 @@ func _check_terminal_children() -> void:
 		for slot: int in battle.get_homing_child_slots():
 			no_child = no_child and slot < 0
 	_check(battle.get_alive()[1] == 0 and no_child, "飛行中の標的消失では終点の子弾を出さない")
+
+
+func _check_mixed_followups() -> void:
+	var field := {"radius": 1.25, "duration": 0.2, "interval": 0.15, "atk_factor": 0.1}
+	var child := {"speed": 5.0, "distance": 8.0}
+	var settings := {"impact_field": {}, "homing_shot": {"speed": 5.0, "distance": 8.0},
+		"field_options": {"flight": {"fields": [field], "time": 0.1, "mode": "ordered"}},
+		"homing_children": {"projectiles": [child], "mode": "ordered", "interval": 0.1, "power": 0.1},
+		"homing_mixed": {"flight": {"order": [1, -1], "mode": "ordered", "interval": 0.1}}}
+	var battle := _fixture(false, true, false, 0.0, false, "", 83, settings)
+	while battle.get_homing_shots().is_empty() and battle.get_tick() < 60:
+		battle.step()
+	var saved: PackedByteArray = battle.capture_checkpoint()
+	var continued: Object = ClassDB.instantiate("BattleNative")
+	var loaded: bool = saved.decode_u32(4) == 10 and continued.restore_checkpoint(saved)
+	_check(loaded, "混在する候補つきの戦闘を版10から再開")
+	for frame in 3:
+		battle.step()
+		if loaded:
+			continued.step()
+	_check(battle.get_ground_field_slots() == PackedInt32Array([0])
+		and battle.get_homing_child_slots() == PackedInt32Array([-1]), "混在の順番で最初は設置技だけが出る")
+	for frame in 3:
+		battle.step()
+		if loaded:
+			continued.step()
+	_check(battle.get_ground_field_slots() == PackedInt32Array([0])
+		and battle.get_homing_child_slots() == PackedInt32Array([-1, 0]), "次の周期は既存の設置技を残して子弾だけを出す")
+	_check(loaded and continued.checksum() == battle.checksum()
+		and continued.get_homing_child_slots() == battle.get_homing_child_slots(), "混在する順番は保存再開しても同じ")
+
+
+	settings.field_options.impact = {"fields": [field], "mode": "ordered", "time": 0.0}
+	settings.homing_terminal_children = {"impact": {"projectiles": [child], "mode": "ordered", "power": 0.1}}
+	settings.homing_mixed = {"impact": {"order": [1, -1], "mode": "together"}}
+	settings.erase("homing_children")
+	settings.field_options.erase("flight")
+	battle = _fixture(false, true, false, 0.0, false, "", 83, settings)
+	var together := false
+	for frame in 75:
+		battle.step()
+		if not battle.get_ground_field_slots().is_empty() or 8 in battle.get_homing_child_slots():
+			together = battle.get_ground_field_slots() == PackedInt32Array([0]) and battle.get_homing_child_slots() == PackedInt32Array([8])
+			break
+	_check(together, "同時の条件では設置技と子弾が同じ刻みに出る")
+	settings.homing_mixed.impact.mode = "random"
+	var observed := {}
+	var exactly_one := true
+	for seed in range(80, 88):
+		battle = _fixture(false, true, false, 0.0, false, "", seed, settings)
+		var found := false
+		for frame in 75:
+			battle.step()
+			var has_field: bool = 0 in battle.get_ground_field_slots()
+			var has_child: bool = 8 in battle.get_homing_child_slots()
+			if has_field or has_child:
+				exactly_one = exactly_one and has_field != has_child
+				observed[has_field] = true
+				found = true
+				break
+		exactly_one = exactly_one and found
+	_check(exactly_one and observed.size() == 2, "抽選は種類を混ぜたまま1回につき1候補だけ出す")
 
 
 func _check(ok: bool, label: String) -> void:

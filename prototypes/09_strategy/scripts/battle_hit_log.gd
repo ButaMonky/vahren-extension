@@ -120,6 +120,9 @@ func start(sim: RefCounted, stage: Dictionary, core: RefCounted) -> void:
 					if options[child_index].get("name") is String:
 						_followups[Vector2i(unit, 4 + child_index)] = options[child_index].name
 		var definition: Dictionary = sim.types[sim.utype[unit]]
+		var flight_names: Array = definition.get("homing_mixed_flight_names", [])
+		for child_index in flight_names.size():
+			_followups[Vector2i(unit, _child_key(child_index))] = flight_names[child_index]
 		var groups: Dictionary = definition.get("field_options", {})
 		for channel in CombatSkill.FIELD_OPTION_BRANCHES.size():
 			var group: Dictionary = groups.get(CombatSkill.FIELD_OPTION_BRANCHES[channel], {})

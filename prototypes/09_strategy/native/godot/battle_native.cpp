@@ -74,6 +74,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
 	ClassDB::bind_method(D_METHOD("get_homing_shot_children"), &BattleNative::get_homing_shot_children);
 	ClassDB::bind_method(D_METHOD("get_homing_child_slots"), &BattleNative::get_homing_child_slots);
+	ClassDB::bind_method(D_METHOD("supports_mixed_homing"), &BattleNative::supports_mixed_homing);
 	ClassDB::bind_method(D_METHOD("supports_terminal_homing_children"), &BattleNative::supports_terminal_homing_children);
 	ClassDB::bind_method(D_METHOD("set_unit_type_homing_child_slot_effect", "type", "slot", "def"),
 			&BattleNative::set_unit_type_homing_child_slot_effect);
@@ -519,6 +520,32 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 				group.options.push_back({def});
 			}
 			if ((int)group.options.size() == list.size()) u.field_groups[channel] = std::move(group);
+		}
+	}
+	const Variant mixed_value = t.get("homing_mixed", Variant());
+	if (u.homing.speed > 0 && mixed_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary groups = mixed_value;
+		const char *keys[] = {"impact", "range_end", "flight"};
+		for (int channel = 0; channel < 3; ++channel) {
+			const Variant value = groups.get(keys[channel], Variant());
+			if (value.get_type() != Variant::DICTIONARY) continue;
+			const Dictionary config = value;
+			const Variant order_value = config.get("order", Variant());
+			const String mode = config.get("mode", "ordered");
+			if (order_value.get_type() != Variant::ARRAY ||
+					(mode != "ordered" && mode != "random" && mode != "together")) continue;
+			const Array order = order_value;
+			if (order.is_empty() || order.size() > vx::HOMING_CHILD_OPTIONS) continue;
+			vx::MixedHomingGroup &group = u.mixed_homing[channel];
+			group.interval = (double)config.get("interval", 0.0);
+			group.mode = mode == "random" ? vx::CHILD_RANDOM : (mode == "together" ? vx::CHILD_TOGETHER : vx::CHILD_ORDERED);
+			for (int index = 0; index < order.size(); ++index) {
+				if (order[index].get_type() != Variant::INT) break;
+				const int64_t entry = order[index];
+				if (entry == 0 || entry < -vx::HOMING_CHILD_OPTIONS || entry > vx::HOMING_CHILD_OPTIONS) break;
+				group.order.push_back((int)entry);
+			}
+			if ((int)group.order.size() != order.size() || !u.valid_mixed_homing(channel)) group = {};
 		}
 	}
 	const Variant heal_value = t.get("ally_heal", Variant());

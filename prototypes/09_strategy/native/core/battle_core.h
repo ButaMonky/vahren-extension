@@ -218,6 +218,13 @@ struct GroundFieldGroup {
 constexpr int GROUND_FIELD_SOURCE_EFFECT = -2;
 constexpr int IMPACT_FIELD_LIMIT = 256;
 
+struct MixedHomingGroup {
+	// 正は設置技、負は子弾。絶対値から1を引くと各候補欄の番号になる。
+	std::vector<int> order;
+	double interval = 0;
+	int mode = CHILD_ORDERED;
+};
+
 struct GroundField {
 	int source, start_tick, expire_tick, next_tick, pulse_index;
 	Vec2 center;
@@ -258,6 +265,7 @@ struct UnitType {
 	double range_end_field_delay = 0;
 	int range_end_field_effect = -1;
 	std::array<GroundFieldGroup, 3> field_groups;
+	std::array<MixedHomingGroup, 3> mixed_homing;
 	GroundFieldDef flight_field;
 	double flight_field_interval = 0;
 	int flight_field_effect = -1;
@@ -268,6 +276,24 @@ struct UnitType {
 	std::vector<HomingChildOption> homing_child_options;
 	int homing_child_mode = CHILD_ORDERED;
 	std::array<TerminalHomingChildren, 2> terminal_children;
+
+	bool valid_mixed_homing(int channel) const {
+		const MixedHomingGroup &group = mixed_homing[channel];
+		if (group.order.empty()) return true;
+		if (homing.speed <= 0 || group.order.size() > HOMING_CHILD_OPTIONS
+				|| group.mode < CHILD_ORDERED || group.mode > CHILD_TOGETHER
+				|| !(channel == 2 ? group.interval >= 0.1 && group.interval <= 10 : group.interval == 0)) return false;
+		const int children = (int)(channel == 2 ? homing_child_options.size() : terminal_children[channel].options.size());
+		const int fields = (int)field_groups[channel].options.size();
+		std::array<bool, 2 * HOMING_CHILD_OPTIONS + 1> seen{};
+		for (int entry : group.order) {
+			if (entry == 0 || entry < -children || entry > fields
+					|| entry < -HOMING_CHILD_OPTIONS || entry > HOMING_CHILD_OPTIONS
+					|| seen[entry + HOMING_CHILD_OPTIONS]) return false;
+			seen[entry + HOMING_CHILD_OPTIONS] = true;
+		}
+		return true;
+	}
 
 	const HomingChildOption *child_option(int encoded_slot) const {
 		if (encoded_slot < 0 || encoded_slot >= 3 * HOMING_CHILD_OPTIONS) return nullptr;
@@ -605,6 +631,8 @@ private:
 	void attack(Unit &u, Unit &o, bool impact_only = false, float atk_factor = 1.0f, int extra_flags = 0,
 			int effect_override = GROUND_FIELD_SOURCE_EFFECT);
 	void advance_homing_shots();
+	void emit_mixed_homing(const HomingShot &shot, Vec2 center, int channel, int age,
+			int &child_count, std::vector<HomingShot> &children, std::vector<int> &victims);
 	float prepare_projectile_grid();
 	void area_victims(Unit &source, Vec2 center, float radius, int excluded, std::vector<int> &victims);
 	void advance_piercing_shots();

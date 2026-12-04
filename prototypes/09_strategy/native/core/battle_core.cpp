@@ -1186,10 +1186,12 @@ void Battle::advance_homing_shots() {
 				if (result == Flight::moving) shots[kept++] = shot;
 				continue;  // 子弾は親の派生を繰り返さない。
 			}
+			const int channel = result == Flight::hit ? 0 : (result == Flight::expired ? 1 : 2);
+			const bool mixed = !type.mixed_homing[channel].order.empty();
 			const int options = (int)type.homing_child_options.size();
 			const double child_period = type.homing_child_interval * rules.tick_rate;
 			const int age = tick - shot.launched;
-			if (result == Flight::moving && (options > 0 || type.homing_child.speed > 0)
+			if (!mixed && result == Flight::moving && (options > 0 || type.homing_child.speed > 0)
 					&& flight_interval_elapsed(age, child_period)) {
 				count_children();
 				if (child_count < HOMING_CHILD_LIMIT) {
@@ -1219,9 +1221,8 @@ void Battle::advance_homing_shots() {
 			if (result == Flight::hit) {
 				attack(source, target, true);
 			}
-			const int channel = result == Flight::hit ? 0 : (result == Flight::expired ? 1 : 2);
 			const GroundFieldGroup &group = type.field_groups[channel];
-			if (!group.options.empty()) {
+			if (!mixed && !group.options.empty()) {
 				const double period = std::max(1.0, group.time * rules.tick_rate);
 				if (channel != 2 || flight_interval_elapsed(age, period)) {
 					const int count = (int)group.options.size();
@@ -1245,7 +1246,7 @@ void Battle::advance_homing_shots() {
 						}
 					}
 				}
-			} else {
+			} else if (!mixed) {
 				const bool range_end = result == Flight::expired && type.range_end_field.radius > 0;
 				const bool legacy_trigger = type.impact_field_on_range_end ? result == Flight::expired : result == Flight::hit;
 				bool in_flight = false;
@@ -1280,7 +1281,12 @@ void Battle::advance_homing_shots() {
 					attack(source, units[id], true, def.impact_factor, HIT_SECONDARY);
 				}
 			}
-			if (channel < 2 && !type.terminal_children[channel].options.empty()) {
+			if (mixed) {
+				if (channel != 2 || flight_interval_elapsed(age, std::max(1.0, type.mixed_homing[channel].interval * rules.tick_rate))) {
+					count_children();
+					emit_mixed_homing(shot, channel == 0 ? landing : shot.pos, channel, age, child_count, children, victims);
+				}
+			} else if (channel < 2 && !type.terminal_children[channel].options.empty()) {
 				const TerminalHomingChildren &group = type.terminal_children[channel];
 				const int count = (int)group.options.size();
 				const int needed = group.mode == CHILD_TOGETHER ? count : 1;
@@ -1324,6 +1330,69 @@ void Battle::advance_homing_shots() {
 	}
 	shots.resize(kept);
 	shots.insert(shots.end(), children.begin(), children.end());
+}
+
+void Battle::emit_mixed_homing(const HomingShot &shot, Vec2 center, int channel, int age,
+		int &child_count, std::vector<HomingShot> &children, std::vector<int> &victims) {
+	Unit &source = units[shot.source];
+	const Unit &target = units[shot.target];
+	const UnitType &type = types[source.type];
+	const MixedHomingGroup &group = type.mixed_homing[channel];
+	const int count = (int)group.order.size();
+	const double period = std::max(1.0, group.interval * rules.tick_rate);
+	const uint32_t occurrence = group.mode != CHILD_ORDERED ? 0 : (channel == 2
+			? (uint32_t)std::floor((age + 1e-7) / period) - 1 : source.field_occurrences[channel]++);
+	const int first = group.mode == CHILD_TOGETHER ? 0 : (group.mode == CHILD_RANDOM
+			? (int)((uint64_t(rng.next_u32()) * count) >> 32) : (int)(occurrence % count));
+	const int end = group.mode == CHILD_TOGETHER ? count : first + 1;
+	const int field_count = (int)std::count_if(group.order.begin() + first, group.order.begin() + end, [](int entry) {
+		return entry > 0;
+	});
+	if (end - first - field_count > HOMING_CHILD_LIMIT - child_count) return;
+	if (field_count > 0) {
+		const auto reserved = std::count_if(fields.begin(), fields.end(), [](const GroundField &field) {
+			return field.effect_override != GROUND_FIELD_SOURCE_EFFECT;
+		});
+		if (field_count > IMPACT_FIELD_LIMIT - reserved) return;
+	}
+
+	const int route = channel == 2 ? 0 : channel + 1;
+	const float gap = channel == 2 ? 0 : std::max(0.0f, center.distance_to(target.pos) - target.radius);
+	float fallback_range = 0;
+	if (channel != 2) {
+		for (int index = first; index < end; ++index) {
+			const int entry = group.order[index];
+			if (entry > 0) continue;
+			const int slot = route * HOMING_CHILD_OPTIONS - entry - 1;
+			const float distance = type.child_option(slot)->homing.distance;
+			if (!target.alive || gap > distance) fallback_range = std::max(fallback_range, distance);
+		}
+	}
+	std::pair<float, int> fallback{std::numeric_limits<float>::infinity(), -1};
+	if (fallback_range > 0) {
+		area_victims(source, center, fallback_range, target.id, victims);
+		for (int id : victims) {
+			const Unit &other = units[id];
+			fallback = std::min(fallback, {std::max(0.0f, center.distance_to(other.pos) - other.radius), id});
+		}
+	}
+	for (int index = first; index < end; ++index) {
+		const int entry = group.order[index];
+		if (entry > 0) {
+			const int slot = entry - 1;
+			const GroundFieldOption &option = type.field_groups[channel].options[slot];
+			fields.push_back({source.id, tick, tick + ground_field_ticks(option.def.duration, rules.tick_rate),
+					tick, 0, center, option.def, option.effect, channel == 1, channel == 2, slot});
+		} else {
+			const int slot = route * HOMING_CHILD_OPTIONS - entry - 1;
+			const HomingDef &next = type.child_option(slot)->homing;
+			int aim = target.alive && gap <= next.distance ? target.id : -1;
+			if (aim < 0 && fallback.first <= next.distance) aim = fallback.second;
+			if (aim < 0) continue;
+			children.push_back({source.id, aim, tick, center, next.distance, source.type, slot});
+			++child_count;
+		}
+	}
 }
 
 // 歩く処理の区画と分け、ユニットの高さ・通常の索敵には触れない。
