@@ -91,7 +91,7 @@ static func run_auto(stage: Dictionary) -> Dictionary:
 	sim.setup(m, data["stage"], data["units"], data["rules"], seed_value, data["gimmicks"], data["effects"], data["move_types"])
 	var safety_limit := maxi(MAX_TICKS, sim.time_limit_ticks())
 	sim.process_automatic_awakenings()
-	while sim.winner == -1 and sim.tick < safety_limit:
+	while sim.winner == -1 and (sim.tick < safety_limit or sim.tick < sim.time_limit_ticks()):
 		sim.step()
 		sim.process_automatic_awakenings()
 	return collect(sim, stage)

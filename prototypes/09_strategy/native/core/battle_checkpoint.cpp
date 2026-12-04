@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 12;
+constexpr uint32_t VERSION = 13;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -163,6 +163,7 @@ struct BattleCheckpoint {
 		io(b.units, b.squads, b.shots, b.piercings, b.ricochets, b.chains, b.fields,
 				b.has_fixed_strikes, b.has_ally_healers, b.has_projectile_volleys,
 				b.pending_area_bursts, b.pending_summons);
+		if (io.version >= 13) io(b.deadline_override);
 	}
 
 	struct Writer {
@@ -294,6 +295,7 @@ struct BattleCheckpoint {
 				|| b.tick < 0 || b.tick > std::numeric_limits<int>::max() - 10000
 				|| b.winner < -1 || b.winner > 2 || b.rules.tick_rate < 1
 				|| b.rules.tick_rate > 1000 || b.rules.retarget_interval_ticks < 1
+				|| b.deadline_override < -1 || b.deadline_override > std::max(b.rules.time_limit_ticks, 3600 * b.rules.tick_rate)
 				|| (b.rng.inc & 1) == 0 || b.extra.size() > 6) return false;
 		const size_t cells = static_cast<size_t>(b.W) * b.H;
 		auto grid = [cells](const auto &values) { return values.size() == cells; };
@@ -521,6 +523,7 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 		if (!type.chain_profiles.empty()) writer.version = std::max(writer.version, uint32_t(11));
 		if (type.has_ground_expiry()) writer.version = 12;
 	}
+	if (deadline_override >= 0) writer.version = 13;
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};

@@ -60,6 +60,8 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("order_move", "squad", "p"), &BattleNative::order_move);
 	ClassDB::bind_method(D_METHOD("order_attack", "squad", "target"), &BattleNative::order_attack);
 	ClassDB::bind_method(D_METHOD("set_auto_team", "team", "on"), &BattleNative::set_auto_team);
+	ClassDB::bind_method(D_METHOD("change_deadline", "seconds"), &BattleNative::change_deadline);
+	ClassDB::bind_method(D_METHOD("get_deadline_ticks"), &BattleNative::get_deadline_ticks);
 	ClassDB::bind_method(D_METHOD("get_tick"), &BattleNative::get_tick);
 	ClassDB::bind_method(D_METHOD("get_winner"), &BattleNative::get_winner);
 	ClassDB::bind_method(D_METHOD("alive_count", "team"), &BattleNative::alive_count);

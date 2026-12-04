@@ -115,6 +115,8 @@ public:
 	void set_auto_team(int team, bool on);
 
 	// 状態を読む（毎刻みの後に GDScript がまとめて受け取る）
+	int get_deadline_ticks() const { return battle.deadline_ticks(); }
+	void change_deadline(int seconds) { battle.change_deadline(seconds); }
 	int get_tick() const { return battle.tick; }
 	int get_winner() const { return battle.winner; }
 	int alive_count(int team) const { return battle.alive_count(team); }

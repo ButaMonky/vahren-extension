@@ -563,6 +563,10 @@ public:
 	int summon_cast_count() const { return pending_summons; }
 	const std::vector<AreaImpact> &area_impacts() const { return impacts; }
 	const std::vector<GroundField> &ground_fields() const { return fields; }
+	// 台本で変更した後の絶対期限。従来の初期ルールは変えない。
+	int deadline_override = -1;
+	int deadline_ticks() const { return deadline_override < 0 ? rules.time_limit_ticks : deadline_override; }
+	void change_deadline(int seconds);
 	int tick = 0;
 	int winner = -1;                      // -1:続行中 0:青の勝ち 1:赤の勝ち 2:時間切れ
 	int alive_count(int team) const;

@@ -248,7 +248,15 @@ func rate() -> int:
 
 # エンジンが使う制限時間と同じ刻みに換算する。
 func time_limit_ticks() -> int:
+	if native.has_method("get_deadline_ticks"):
+		return native.get_deadline_ticks()
 	return int(float(rules.get(BattleTime.RULE_FIELD, BattleTime.DEFAULT_SECONDS)) * float(rate()))
+
+
+# 台本の時刻に戦闘側の期限だけを変える。旧DLLではこのトラックを適用しない。
+func change_deadline(seconds: int) -> void:
+	if native.has_method("change_deadline"):
+		native.change_deadline(seconds)
 
 
 # 残り1刻みでも、画面上は戦闘が続いていると分かる秒数を出す。
