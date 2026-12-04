@@ -6,6 +6,8 @@ signal close_requested
 signal battle_map_requested(base_id: String)
 
 const Flow := preload("scenario_event.gd")
+# 行き先を「next」1つだけ持つ場面。選んでいる場面の次に新しい場面を差し込める。
+const SINGLE_NEXT_KINDS := ["shot", "dialogue", "lua_effect"]
 const Player := preload("scenario_event_view.gd")
 const Shot := preload("cutscene_editor.gd")
 const Composition := preload("cutscene_composition.gd")
@@ -193,12 +195,23 @@ func select_node(i: int) -> void:
 	_play_scene_button.disabled = node_index < 0
 	_duplicate_scene_button.disabled = node_index < 0
 	_delete_scene_button.disabled = node_index < 0
+	_fill_node_list()
+	_rebuild()
+
+
+# 場面の一覧を作り直す。最初の場面からたどれない場面には印を付ける（#854）。
+func _fill_node_list() -> void:
+	var nodes: Array = _event().get("nodes", [])
 	_nodes.clear()
+	var reachable := reachable_ids(_event())
 	for node: Dictionary in nodes:
-		_nodes.add_item("%s　%s" % [Flow.NODE_KINDS[node.kind], node.get("title", node.id)])
+		var lost := not reachable.has(node.id)
+		_nodes.add_item("%s%s　%s" % ["⚠ " if lost else "", Flow.NODE_KINDS[node.kind], node.get("title", node.id)])
+		if lost:
+			_nodes.set_item_tooltip(_nodes.item_count - 1, "どの場面からもつながっていないので、遊んでも出てきません。前の場面の行き先をこの場面にしてください。")
+			_nodes.set_item_custom_fg_color(_nodes.item_count - 1, Color(1.0, 0.75, 0.45))
 	if node_index >= 0:
 		_nodes.select(node_index)
-	_rebuild()
 
 
 func add_event() -> void:
@@ -344,6 +357,12 @@ func add_node(kind: String) -> void:
 		if candidate.kind == "end":
 			next = candidate.id
 			break
+	# 選んでいる場面が「次」を1つだけ持つなら、その次に差し込む（#854）。
+	var previous := _node()
+	var insert_at: int = event.nodes.size()
+	if not previous.is_empty() and previous.kind in SINGLE_NEXT_KINDS and String(previous.get("next", "")) != "":
+		next = String(previous.next)
+		insert_at = node_index + 1
 	match kind:
 		"shot": node.merge({"shot": {"duration": 4.0, "tracks": []}, "next": next})
 		"dialogue": node.merge({"speaker": "", "text": "", "next": next})
@@ -352,8 +371,10 @@ func add_node(kind: String) -> void:
 		"lua_effect": node.merge({"lua": "-- open_road('拠点ID', '拠点ID')", "next": next})
 		"battle": node.merge({"base": scenario.bases[0].id, "win": next, "lose": next, "text": ""})
 		"end": node["text"] = ""
-	event.nodes.append(node)
-	select_node(event.nodes.size() - 1)
+	event.nodes.insert(insert_at, node)
+	if insert_at < event.nodes.size() - 1:
+		previous.next = node.id
+	select_node(insert_at)
 	_changed()
 
 
@@ -408,7 +429,7 @@ func _rebuild() -> void:
 	_label(_fields, Flow.NODE_KINDS[n.kind] + "　" + n.id, 20)
 	_text("場面名", n.get("title", n.id), func(t: String):
 		n.title = t
-		_nodes.set_item_text(node_index, Flow.NODE_KINDS[n.kind] + "　" + t))
+		_fill_node_list())
 	match n.kind:
 		"shot":
 			_link(n, "次の場面", "next")
@@ -613,7 +634,9 @@ func _node_options() -> Dictionary:
 
 
 func _link(node: Dictionary, title: String, key: String) -> OptionButton:
-	return _picker(title, _node_options(), node.get(key, ""), func(id: String): node[key] = id)
+	return _picker(title, _node_options(), node.get(key, ""), func(id: String):
+		node[key] = id
+		_fill_node_list())
 
 
 # 地図で変えた拠点名や設定を、同じ場面を開いたまま読み直す。
@@ -880,3 +903,35 @@ func _picker(label: String, values: Dictionary, current: Variant, callback: Call
 		_changed())
 	_fields.add_child(menu)
 	return menu
+
+
+# 最初の場面からたどれる場面の ID。たどれない場面は一覧で知らせる（#854）。
+static func links_of(node: Dictionary) -> Array:
+	match String(node.get("kind", "")):
+		"shot", "dialogue", "lua_effect":
+			return [node.get("next", "")]
+		"choice":
+			return (node.get("options", []) as Array).map(func(option): return option.get("next", "") if option is Dictionary else "")
+		"branch":
+			return [node.get("yes", ""), node.get("no", "")]
+		"battle":
+			return [node.get("win", ""), node.get("lose", ""), node.get("retreat", ""), node.get("timeout", "")]
+	return []
+
+
+static func reachable_ids(event: Dictionary) -> Dictionary:
+	var by_id := {}
+	for node in event.get("nodes", []):
+		if node is Dictionary:
+			by_id[String(node.get("id", ""))] = node
+	var seen := {}
+	var queue: Array = [String(event.get("start", ""))]
+	while not queue.is_empty():
+		var id: String = queue.pop_back()
+		if seen.has(id) or not by_id.has(id):
+			continue
+		seen[id] = true
+		for link in links_of(by_id[id]):
+			if link is String and not link.is_empty():
+				queue.append(link)
+	return seen
