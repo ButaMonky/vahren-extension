@@ -1,7 +1,7 @@
 # 作品を書いたホストと、それを再生するホストを分ける。
 extends "res://tests/editor_returning_tide_authored_siege_results.gd"
 
-const MANIFEST := "検証の対応.json"
+const PACKAGED_MAPS := ["west_reed", "east_flat", "tide_keep"]
 var _output := ""
 
 
@@ -15,24 +15,35 @@ func _run() -> void:
 		await super._run()
 		return
 
-	node_added.connect(_use_inner_file_dialog)
-	_bridge = root.get_node("Bridge")
-	_reference = Loader.load_json(REFERENCE)
-	var manifest: Dictionary = Loader.load_json(received.path_join(MANIFEST))
-	var path := received.path_join(SCENARIO_FILE)
-	var has_ids := ["bases", "factions", "chapters", "nodes"].all(
-		func(key: String) -> bool: return manifest.get(key) is Dictionary)
-	if _check(has_ids and FileAccess.file_exists(path), "受領した配布作品とID対応を開く"):
-		_made_bases = manifest.bases
-		_made_factions = manifest.factions
-		_chapter_ids = manifest.chapters
-		_node_ids = manifest.nodes
-		await super._verify_exported_play(path)
+	await _play_received_package(received)
 	print("別ホストでの作品再生　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
 
 
+# ゲーム本体の地図参照だけで通らないよう、三戦場を外部素材として指定する。
+func _place(editor, entry: Dictionary) -> void:
+	await super._place(editor, entry)
+	if entry.id not in PACKAGED_MAPS:
+		return
+	var source := ProjectSettings.globalize_path(Loader.battle_map_path(entry.maps.default))
+	var copy := _folder.path_join("source").path_join(source.get_file())
+	if not _check(DirAccess.copy_absolute(source, copy) == OK and _press(editor, "ゲーム用の地図を選ぶ…"),
+			entry.name + " の地図を外部素材として選ぶ"):
+		return
+	_last_file(editor).file_selected.emit(copy)
+	await process_frame
+
+
 func _verify_exported_play(path: String) -> void:
+	var scenario: Dictionary = Loader.load_json(path)
+	for id: String in PACKAGED_MAPS:
+		var map: String = _entry(scenario.bases, _made_bases[id]).maps.default
+		if not _check(map.begins_with("./assets/") and FileAccess.file_exists(path.get_base_dir().path_join(map.trim_prefix("./"))),
+				id + "：三戦場のJSONを配布先から読む"):
+			return
+	if _output.is_empty():
+		await super._verify_exported_play(path)
+		return
 	var pack := ZIPPacker.new()
 	if not _check(pack.open(_output) == OK, "検証用の配布アーカイブを開く"):
 		return

@@ -37,13 +37,20 @@ if ($Mode -eq 'Send') {
     Expand-Archive -LiteralPath $archive -DestinationPath $env:VAHREN_CAMPAIGN_RECEIVED
     $successPattern = '別ホストでの作品再生　成功 [1-9][0-9]*、失敗 0'
 }
-$log = Join-Path $env:RUNNER_TEMP "tide-$Mode.log"
-& $godot --headless --path $project --script res://tests/editor_returning_tide_cross_host.gd *> $log
-$exitCode = $LASTEXITCODE
-Get-Content -LiteralPath $log
-if ($exitCode -ne 0 -or -not (Select-String -LiteralPath $log -Pattern $successPattern -Quiet) -or
-    (Select-String -LiteralPath $log -Pattern 'ERROR|NG:|leaked' -Quiet)) {
-    throw "Portable campaign $Mode failed."
+function Invoke-CampaignCheck([string] $test, [string] $pattern) {
+    $log = Join-Path $env:RUNNER_TEMP "$test.log"
+    & $godot --headless --path $project --script "res://tests/$test.gd" *> $log
+    $exitCode = $LASTEXITCODE
+    Get-Content -LiteralPath $log
+    if ($exitCode -ne 0 -or -not (Select-String -LiteralPath $log -Pattern $pattern -Quiet) -or
+        (Select-String -LiteralPath $log -Pattern 'ERROR|NG:|leaked' -Quiet)) {
+        throw "Portable campaign $Mode / $test failed."
+    }
+}
+
+Invoke-CampaignCheck 'editor_returning_tide_cross_host' $successPattern
+if ($Mode -eq 'Receive') {
+    Invoke-CampaignCheck 'editor_returning_tide_authored_field_results' '別ホストでの野戦の分岐　成功 [1-9][0-9]*、失敗 0'
 }
 $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
 if ($Mode -eq 'Send') {

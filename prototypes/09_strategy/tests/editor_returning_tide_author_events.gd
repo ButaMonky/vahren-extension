@@ -3,6 +3,7 @@ extends "res://tests/editor_returning_tide_author_roster.gd"
 
 const Flow := preload("res://scripts/strategy/scenario_event.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
+const MANIFEST := "検証の対応.json"
 const NEXT_LABEL := {"dialogue": "クリック後", "shot": "次の場面", "lua_effect": "変更した後"}
 const RESULT_LABEL := {"win": "勝った後", "lose": "負けた後",
 	"retreat": "撤退した後", "timeout": "時間切れの後"}
@@ -278,6 +279,23 @@ func _shot_values_match(expected: Variant, actual: Variant) -> bool:
 	if expected is float or expected is int:
 		return (actual is float or actual is int) and is_equal_approx(float(expected), float(actual))
 	return expected == actual
+
+
+func _play_received_package(folder: String) -> void:
+	node_added.connect(_use_inner_file_dialog)
+	_bridge = root.get_node("Bridge")
+	_reference = Loader.load_json(REFERENCE)
+	var manifest: Dictionary = Loader.load_json(folder.path_join(MANIFEST))
+	var path := folder.path_join(SCENARIO_FILE)
+	var has_ids := ["bases", "factions", "chapters", "nodes"].all(
+		func(key: String) -> bool: return manifest.get(key) is Dictionary)
+	if not _check(has_ids and FileAccess.file_exists(path), "受領した配布作品とID対応を開く"):
+		return
+	_made_bases = manifest.bases
+	_made_factions = manifest.factions
+	_chapter_ids = manifest.chapters
+	_node_ids = manifest.nodes
+	await _verify_exported_play(path)
 
 
 func _verify_exported_play(path: String) -> void:
