@@ -9,6 +9,9 @@ extends VBoxContainer
 const Library := preload("res://scripts/library.gd")
 const TilesetRes := preload("res://scripts/tileset.gd")
 const FrameClipEditor := preload("frame_clip_editor.gd")
+const Structures := preload("res://scripts/structures.gd")
+const BlockArt := preload("res://scripts/block_art.gd")
+const DecalArt := preload("res://scripts/decal_art.gd")
 const GRID := 6
 
 var editor
@@ -423,7 +426,7 @@ func preview_texture() -> Texture2D:
 	if draft.has("block"):
 		var bkey := "draft|%s|%d|%s" % [selected_id, int(draft.get("height", 6)), str(draft.block)]
 		if not _textures.has(bkey):
-			var made: Array = preload("res://scripts/block_art.gd").make(draft, maxi(1, int(draft.get("height", 6))), 0)
+			var made: Array = BlockArt.make(draft, maxi(1, int(draft.get("height", 6))), 0)
 			_textures[bkey] = ImageTexture.create_from_image(made[0])
 			_block_feet[bkey] = made[1]
 		block_foot = _block_feet.get(bkey, Vector2.ZERO)
@@ -733,10 +736,12 @@ func import_link_image(mask: int, source: String) -> bool:
 	return true
 
 
-# 建物（その場で絵を作る）：色・屋根の形・1階の高さ・ドア・日よけ・煙突・屋上
-# 同じ世界の別素材を、被弾や破壊で差し替える設定。
+# 同じ世界の別素材を、被弾や破壊で差し替える設定と下見。
 func _transition_fields() -> void:
 	_form.add_child(_heading("条件を満たしたときに別の物へ変える"))
+	var conditions: Label = editor.make_note("体力が最大の%d%%未満で壊れかけ、燃える物は%d%%未満で燃え始めます。景観の物は着火でも燃え始めます。体力が0になると壊れます。" % [roundi(Structures.DAMAGED * 100), roundi(Structures.BURNING * 100)])
+	conditions.name = "ObjectMakerTransitionConditions"
+	_form.add_child(conditions)
 	var materials: Array = objects().keys()
 	materials.sort()
 	var transitions: Dictionary = draft.get("transitions", {})
@@ -748,7 +753,7 @@ func _transition_fields() -> void:
 		choice.name = "ObjectMakerTransition_" + state
 		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		choice.clip_text = true
-		choice.add_item("従来の状態変化")
+		choice.add_item("従来の状態変化（差し替えなし）")
 		choice.set_item_metadata(0, "")
 		for id: String in materials:
 			if id == selected_id:
@@ -760,12 +765,61 @@ func _transition_fields() -> void:
 				choice.select(choice.item_count - 1)
 		var current := String(transitions.get(state, ""))
 		if not current.is_empty() and choice.selected == 0:
-			choice.add_item("参照先：" + current)
+			var target: Dictionary = editor.map.object_defs.get(current, {}) if editor.map != null else {}
+			var caption := "参照先が見つかりません（%s）" % current
+			if current == selected_id:
+				caption = "同じ物への差し替えはできません（%s）" % current
+			elif not target.is_empty():
+				caption = "%s（%s）" % [target.get("name", current), current]
+			choice.add_item(caption)
 			choice.set_item_metadata(choice.item_count - 1, current)
 			choice.select(choice.item_count - 1)
-		choice.item_selected.connect(_choose_transition.bind(choice, state))
+		var art := TextureRect.new()
+		art.name = "ObjectMakerTransitionArt_" + state
+		art.custom_minimum_size = Vector2(64, 48)
+		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		art.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_update_transition_art(choice, art)
+		choice.item_selected.connect(func(index: int):
+			_choose_transition(index, choice, state)
+			_update_transition_art(choice, art))
 		row.add_child(choice)
+		row.add_child(art)
 		_form.add_child(row)
+
+
+# 選んだ定義の通常の絵。編集中の世界で読み、別世界を指す既存の設定は地図の定義も見る。
+func _update_transition_art(choice: OptionButton, art: TextureRect) -> void:
+	var id := String(choice.get_item_metadata(choice.selected))
+	var image := _transition_image(id)
+	art.texture = ImageTexture.create_from_image(image) if image != null and not image.is_empty() else null
+	choice.tooltip_text = choice.text
+
+
+func _transition_image(id: String) -> Image:
+	if id.is_empty() or id == selected_id: return null
+	if not objects().has(id):
+		return editor.object_image(id) if editor.map != null and editor.map.object_defs.has(id) else null
+	var def: Dictionary = objects()[id].duplicate()
+	if def.has("block"):
+		return BlockArt.make(def, int(def.get("height", 6)), 0)[0]
+	var folder := root.path_join(world)
+	var image: Image
+	var region = def.get("atlas", [])
+	if region is Array and region.size() == 4 and _library.has("atlas"):
+		var atlas := folder.path_join(String(_library.atlas))
+		if FileAccess.file_exists(atlas):
+			image = TilesetRes.load_png(atlas).get_region(Rect2i(int(region[0]), int(region[1]), int(region[2]), int(region[3])))
+	elif def.has("image"):
+		var path := String(def.image)
+		if not path.begins_with("res://") and not path.is_absolute_path(): path = folder.path_join(path)
+		if FileAccess.file_exists(path): image = TilesetRes.load_png(path)
+	if def.get("decal", false) and (def.has("paint") or image != null):
+		if image != null: def["_img"] = image
+		return DecalArt.preview(def, 0, 0)[0]
+	return image
 
 
 func _choose_transition(index: int, choice: OptionButton, state: String) -> void:
@@ -782,6 +836,7 @@ func _choose_transition(index: int, choice: OptionButton, state: String) -> void
 		_put("transitions", transitions)
 
 
+# 建物（その場で絵を作る）：色・屋根の形・1階の高さ・ドア・日よけ・煙突・屋上
 func _building_fields() -> void:
 	_form.add_child(editor.make_note("建物の絵をその場で作ります。壁の高さは「高さ」、階の数は 高さ ÷ 1階の高さ です。"))
 	var bd: Dictionary = (draft.block as Dictionary).building
