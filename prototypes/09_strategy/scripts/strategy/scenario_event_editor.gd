@@ -97,6 +97,7 @@ func _ready() -> void:
 	_duplicate_event_button.name = &"StoryDuplicateEvent"
 	_delete_event_button = _button(bar, "イベントを削除…", _confirm_delete_event)
 	_delete_event_button.name = &"StoryDeleteEvent"
+	_button(bar, "Lua関数一覧…", func(): add_child(preload("lua_author_reference.gd").new()))
 	_button(bar, "地図に戻る", func(): close_requested.emit())
 	var preview_bar := HBoxContainer.new()
 	layout.add_child(preview_bar)
