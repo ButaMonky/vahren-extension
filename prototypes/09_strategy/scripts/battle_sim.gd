@@ -1203,6 +1203,15 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 				var chain_profiles: Variant = saved_followup.get("chain_profiles")
 				if CombatSkill.valid_chain_profiles(chain_profiles, catalog):
 					followup.chain_profiles = chain_profiles
+		elif custom and skill.kind == "ground_field" and native.has_method(&"supports_ground_expiry_followup"):
+			var saved: Variant = squad.get("leader_impact_followup")
+			if saved is Dictionary:
+				var profiles: Variant = saved.get("chain_profiles")
+				var root_profile: Variant = saved.get("ground_root")
+				if profiles is Array and (root_profile is int or root_profile is float) \
+						and float(root_profile) == floorf(float(root_profile)) and int(root_profile) >= 0 \
+						and int(root_profile) < profiles.size() and CombatSkill.valid_chain_profiles(profiles, catalog, int(root_profile)):
+					followup = {"chain_profiles": profiles, "ground_root": int(root_profile)}
 		var saved_gear: Variant = squad.get("leader_equipment", [])
 		var gear: Array = saved_gear if saved_gear is Array else []
 		var definition := Equipment.apply(unit_defs[id], gear)

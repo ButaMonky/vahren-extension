@@ -11,6 +11,8 @@ var _authored_work: Dictionary = {}
 var _parent := ""
 var _projectile_child := ""
 var _alternate_child := ""
+var _expiry_from_homing := OS.get_environment("VAHREN_FOLLOWUP_GROUND_EXPIRY") == "2"
+var _ground_expiry := _expiry_from_homing or OS.get_environment("VAHREN_FOLLOWUP_GROUND_EXPIRY") == "1"
 var _chain := OS.get_environment("VAHREN_FOLLOWUP_CHAIN") == "1"
 var _mixed := OS.get_environment("VAHREN_FOLLOWUP_MIXED") == "1"
 var _terminal_children := OS.get_environment("VAHREN_FOLLOWUP_TERMINAL_CHILD") == "1"
@@ -101,6 +103,9 @@ func _author() -> void:
 	if _field_options or _mixed:
 		_set_field_name(dialog, "余光の輪")
 	(dialog.find_child("SkillRadius", true, false) as SpinBox).value = _expiry_radius
+	if _ground_expiry:
+		await _author_ground_expiry(editor, dialog)
+		return
 	if not _check(_press(dialog, "技を追加", true) and _press(dialog, "追尾弾を追加"), "着弾させる追尾弾も画面で追加する"):
 		editor.queue_free()
 		return
@@ -423,6 +428,64 @@ func _author() -> void:
 	await process_frame
 
 
+func _author_ground_expiry(editor: Node, dialog: Window) -> void:
+	_set_field_name(dialog, "残り火")
+	if not _check(_press(dialog, "技を追加", true) and _press(dialog, "追尾弾を追加"), "消えた後の追尾弾を画面で追加"):
+		editor.queue_free()
+		return
+	_projectile_child = dialog._active
+	_set_field_name(dialog, "火のつぶて")
+	dialog._active = _child
+	dialog._reload()
+	_parent = _child
+	_set_field_name(dialog, "はじめの焚き火")
+	(dialog.find_child("SkillGroundInterval", true, false) as SpinBox).value = 0.1
+	(dialog.find_child("SkillGroundDuration", true, false) as SpinBox).value = 0.2
+	_select_followup(dialog, "SkillGroundExpiry", _expiry_child)
+	var add := dialog.find_child("SkillGroundExpiryAdd", true, false) as Button
+	var picker := dialog.find_child("SkillGroundExpiryCandidate", true, false) as OptionButton
+	for index in picker.item_count:
+		if picker.get_item_metadata(index) == _projectile_child:
+			picker.select(index)
+			add.pressed.emit()
+			break
+	var mode := dialog.find_child("SkillGroundExpiryMode", true, false) as OptionButton
+	mode.select(2)
+	mode.item_selected.emit(2)
+	if _expiry_from_homing:
+		if not _check(_press(dialog, "技を追加", true) and _press(dialog, "追尾弾を追加"), "設置技を置く追尾弾を作る"):
+			editor.queue_free()
+			return
+		_parent = dialog._active
+		_set_field_name(dialog, "焚き火の種")
+		_select_followup(dialog, "SkillImpactFollowup", _child)
+		var example := dialog.find_child("SkillFollowupPreview", true, false) as OptionButton
+		example.select(0)
+		example.item_selected.emit(0)
+	var preview := dialog.find_child("SkillPreview", true, false)
+	var seek := dialog.find_child("SkillPreviewTime", true, false) as Slider
+	var found := false
+	var shot_seen := false
+	for frame in 90:
+		seek.value = float(frame) / 30.0 + 0.005
+		var snapshot: Dictionary = preview.volley_flight_frame()
+		shot_seen = shot_seen or 1 in snapshot.get("chain_shots", PackedInt32Array())
+		if 0 in snapshot.get("chain_fields", PackedInt32Array()):
+			found = true
+			break
+	_check(found and shot_seen, "下見で最初の設置が消えた後、残り火と追尾弾が出る")
+	var capture := OS.get_environment("VAHREN_FOLLOWUP_CAPTURE")
+	if not capture.is_empty():
+		await RenderingServer.frame_post_draw
+		_check(root.get_texture().get_image().save_png(capture) == OK, "消えたときの候補一覧と下見を撮影")
+	var captain: Dictionary = editor.doc.data.persons.filter(func(person: Dictionary) -> bool: return person.id == "pilot")[0]
+	_check(_press(dialog, "選んだ人材に割り当てる") and captain.get("battle_skill") == _parent,
+		"制作した設置技を出撃する人材に割り当てる")
+	_authored_work = editor.doc.data.duplicate(true)
+	editor.queue_free()
+	await process_frame
+
+
 func _set_field_name(dialog: Window, title: String) -> void:
 	var label := dialog.find_child("SkillName", true, false) as LineEdit
 	label.text = title
@@ -483,6 +546,10 @@ func _install_fixture(game: Node) -> bool:
 	game._workshop_scenario = receiver.data
 	game._workshop_portable_work = BundleAssets.portable_identity(scenario_path)
 	var parent: Dictionary = receiver.data.battle_skills[_parent]
+	if _ground_expiry:
+		var field: Dictionary = receiver.data.battle_skills[_child]
+		return field.get("field_expiry_followup") == {"skills": [_expiry_child, _projectile_child], "mode": "together", "power": 0.5} \
+			and (not _expiry_from_homing or parent.get("impact_followup", {}).get("skill") == _child)
 	var expected_child := {"skill": _projectile_child, "interval": 0.1, "power": 0.5}
 	if _child_options:
 		expected_child = {"skills": [_alternate_child, _projectile_child], "mode": "together", "interval": 0.1, "power": 0.5}
@@ -553,6 +620,9 @@ func _begin() -> void:
 	for step in 280:
 		battle.sim.step()
 		battle.view.on_step()
+		if _ground_expiry and not battle.sim.native.get_ground_fields().is_empty():
+			_landing = battle.sim.tick
+			break
 		if (_mixed or _chain) and not battle.sim.native.get_homing_shots().is_empty():
 			_landing = battle.sim.tick
 			break
@@ -577,10 +647,10 @@ func _begin() -> void:
 			break
 	if _flight:
 		_check(saw_trail, "通常戦闘で飛行中に別の円が出た")
-	if not _check(_landing > 0 and _terminal_fields(battle).is_empty(),
+	if not _check(_landing > 0 and (_ground_expiry or _terminal_fields(battle).is_empty()),
 			"混在候補の親弾が飛行中の刻みを選ぶ" if _mixed or _chain else "通常戦闘で弾が消え、設置技がまだ出ていない刻みを選ぶ"):
 		return
-	if not _flight:
+	if not _flight and not _ground_expiry:
 		_check(battle.view._ground_skill_particles != null and battle.view._ground_skill_particles.plays.is_empty(),
 			"親の直撃で子の粒子を先に出さない")
 	_key(KEY_F5)
@@ -606,6 +676,9 @@ func _resume() -> void:
 	var battle := current_scene
 	var reference: Object = ClassDB.instantiate("BattleNative")
 	if not _check(reference.restore_checkpoint(battle.sim.native.capture_checkpoint()), "同じ予約を描画なしの戦闘にも復元"):
+		return
+	if _ground_expiry:
+		_check_ground_expiry_resume(battle, reference)
 		return
 	if _chain:
 		_check_chain_resume(battle, reference)
@@ -713,6 +786,27 @@ func _check_chain_resume(battle: Node, reference: Object) -> void:
 			break
 	_check(child_seen and grandchild_seen and field_seen, "移設した作品を再開すると子弾、孫弾、設置技の順に出る")
 	_check(same, "実画面と描画なしの戦闘は連鎖を同じ順番で処理する")
+
+
+func _check_ground_expiry_resume(battle: Node, reference: Object) -> void:
+	var next_field := false
+	var shot_seen := false
+	var child_hit := false
+	var same := true
+	for frame in 24:
+		battle.sim.step()
+		battle.view.on_step()
+		reference.step()
+		var native: Object = battle.sim.native
+		next_field = next_field or 0 in native.get_ground_field_chain_slots()
+		shot_seen = shot_seen or 1 in native.get_homing_chain_slots()
+		var events: PackedFloat32Array = native.get_events()
+		for offset in range(0, events.size(), 5):
+			var flags := int(events[offset + 3])
+			child_hit = child_hit or (int(events[offset]) == 0 and FollowupSim.homing_chain_slot(flags) == 1)
+		same = same and reference.checksum() == battle.sim.checksum() and reference.get_events() == events
+	_check(next_field and shot_seen and child_hit, "移設と保存再開の後で設置技と追尾弾が発生し、命中する")
+	_check(same, "描画の有無で自然に消える設置技の派生結果が変わらない")
 
 
 func _terminal_fields(battle: Node) -> PackedFloat32Array:

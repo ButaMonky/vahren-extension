@@ -30,6 +30,7 @@ func _initialize() -> void:
 	_check_terminal_children()
 	_check_mixed_followups()
 	_check_multi_stage_followup()
+	_check_ground_expiration()
 	print("射程切れの派生　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -660,6 +661,76 @@ func _check_multi_stage_followup() -> void:
 				found = channel in battle.get_ground_field_channels()
 				break
 		_check(found, "子弾の射程切れ・飛行中でもそれぞれの派生先を出す")
+
+
+func _check_ground_expiration() -> void:
+	var first_field := {"radius": 1.0, "duration": 0.2, "interval": 0.1, "atk_factor": 0.1, "next_profile": 1}
+	var second_field := {"radius": 2.0, "duration": 0.2, "interval": 0.1, "atk_factor": 0.1, "next_profile": 0}
+	var profiles := [
+		{"range_end": [{"mode": "ordered", "options": [{"projectile": {"speed": 10.0, "distance": 5.0}, "power": 0.1}]}]},
+		{"range_end": [{"mode": "ordered", "options": [{"field": second_field}]}]},
+	]
+	var battle := _fixture(false, false, false, 0.0, false, "", 83, {
+		"homing_shot": {}, "impact_field": {}, "ground_field": first_field, "homing_chain_profiles": profiles})
+	for frame in 75:
+		battle.step()
+		if not battle.get_ground_fields().is_empty():
+			break
+	var placed: int = battle.get_tick()
+	var original: PackedFloat32Array = battle.get_ground_fields()
+	var placed_center := Vector2(original[1], original[2]) if original.size() == 7 else Vector2.INF
+	var saved: PackedByteArray = battle.capture_checkpoint()
+	var continuation: Object = ClassDB.instantiate("BattleNative")
+	var loaded: bool = saved.decode_u32(4) == 12 and continuation.restore_checkpoint(saved)
+	_check(loaded, "設置技の終了前から版12で再開する")
+	var followup_tick := -1
+	var followup_center := Vector2.ZERO
+	var shot_count := 0
+	var same := true
+	for frame in 23:
+		battle.step()
+		if loaded:
+			continuation.step()
+			same = same and continuation.get_events() == battle.get_events() and continuation.checksum() == battle.checksum()
+		if battle.has_method("get_ground_field_chain_slots") and 1 in battle.get_ground_field_chain_slots() and followup_tick < 0:
+			var next: PackedFloat32Array = battle.get_ground_fields()
+			followup_tick = battle.get_tick()
+			followup_center = Vector2(next[1], next[2])
+		if 0 in battle.get_homing_chain_slots():
+			shot_count += 1
+	_check(followup_tick == placed + 7 and placed_center.is_equal_approx(followup_center),
+		"持続終了まで待ち、元の中心に次の設置技を出す")
+	_check(shot_count == 1 and loaded and same, "次の設置技からも子弾が一度だけ出て、保存再開でも同じ")
+
+
+	# 設置だけは、元の敵がいなくなっても固定された地点で発生する。
+	var abandoned := _fixture(false, false, false, 0.0, false, "", 83, {
+		"homing_shot": {}, "impact_field": {}, "ground_field": first_field, "homing_chain_profiles": profiles})
+	for frame in 75:
+		abandoned.step()
+		if not abandoned.get_ground_fields().is_empty():
+			break
+	var cast_tick: int = abandoned.get_tick()
+	abandoned.add_hazard({"shape": "circle", "center": TARGET, "radius": 0.4,
+		"t0": cast_tick + 1, "t1": cast_tick + 2, "dps": 9000.0})
+	var spawned := false
+	for frame in 13:
+		abandoned.step()
+		spawned = spawned or 1 in abandoned.get_ground_field_chain_slots()
+	_check(abandoned.get_alive()[1] == 0 and spawned, "元の対象が消えても次の設置技は終了地点に出る")
+
+	var removed := _fixture(false, false, false, 0.0, false, "", 83, {
+		"homing_shot": {}, "impact_field": {}, "ground_field": first_field, "homing_chain_profiles": profiles})
+	for frame in 75:
+		removed.step()
+		if not removed.get_ground_fields().is_empty():
+			break
+	var transformed: bool = removed.transform_unit(0, 1)
+	var unwanted := false
+	for frame in 15:
+		removed.step()
+		unwanted = unwanted or not removed.get_ground_fields().is_empty() or not removed.get_homing_shots().is_empty()
+	_check(transformed and not unwanted, "変身で消えた設置技は自然終了の派生を出さない")
 
 
 func _check(ok: bool, label: String) -> void:

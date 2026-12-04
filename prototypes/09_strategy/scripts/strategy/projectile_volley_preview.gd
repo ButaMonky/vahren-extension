@@ -31,7 +31,8 @@ var _settled := false
 func _init(skill: Dictionary, change_at: int, defeated: bool, allowed_shots: int, followups := {}, hit_case := false, force_range_end := false) -> void:
 	_skill = skill.duplicate(true)
 	_followups = Skill.expand_mixed_followups(followups.duplicate(true))
-	_field_tail = ceili(followup_tail(_followups) * 30.0)
+	var ground_duration := float(skill.get("duration", 0.0)) if skill.kind == "ground_field" else 0.0
+	_field_tail = ceili((followup_tail(_followups) + ground_duration) * 30.0)
 	_change_at = change_at
 	_defeated = defeated
 	_allowed_shots = allowed_shots
@@ -39,13 +40,14 @@ func _init(skill: Dictionary, change_at: int, defeated: bool, allowed_shots: int
 		_skill.projectile_volley = {"windup": 0.0, "shot_count": 1, "shot_interval": 0.1, "recovery": 0.1}
 	var volley: Dictionary = _skill.projectile_volley
 	_last_release = ceili((float(volley.windup) + float(volley.shot_interval) * maxi(0, allowed_shots - 1)) * 30.0)
-	var reach := minf(float(skill.reach), float(skill.distance)) if hit_case else float(skill.reach)
+	var distance := float(skill.get("distance", skill.reach))
+	var reach := minf(float(skill.reach), distance) if hit_case else float(skill.reach)
 	aim = CASTER + Vector2(maxf(0.5, reach), 0)
-	var flight_end := ceili(CASTER.x + float(skill.distance)) + 2
+	var flight_end := ceili(CASTER.x + distance) + 2
 	var width := ceili(aim.x) + 6 if skill.kind == "ricochet_shot" else maxi(ceili(aim.x) + 6, flight_end)
 	var shift := float(skill.reach) + 2.0
 	if force_range_end:
-		shift = maxf(shift, float(skill.distance) + TARGET_RADIUS + 1.0)
+		shift = maxf(shift, distance + TARGET_RADIUS + 1.0)
 	board = Vector2i(width, ceili(CASTER.y + shift) + 6)
 	_battle = _new_battle()
 	if change_at >= 0:
@@ -73,7 +75,8 @@ func _new_battle() -> Object:
 		"hp": 100, "atk": 10, "radius": 0.25, "speed": 0.0, "cooldown": 0.0}, _skill)
 	# 実戦はハザードより先に発射を判定する。変化の刻み以降の弾を用意しないことで、
 	# 先に出た弾の飛び方を保ちつつ、その刻みの発射だけを止める。
-	caster_def.projectile_volley.shot_count = maxi(1, _allowed_shots)
+	if caster_def.has("projectile_volley"):
+		caster_def.projectile_volley.shot_count = maxi(1, _allowed_shots)
 	Skill.apply_homing_followups(caster_def, _followups)
 	chain_metadata = caster_def.get("homing_chain_metadata", [])
 	var caster: int = battle.add_unit_type(caster_def)
@@ -115,7 +118,7 @@ func sample(frame: int) -> Dictionary:
 func _snapshot(battle: Object) -> Dictionary:
 	var shots := PackedVector2Array()
 	match _skill.kind:
-		"homing_shot":
+		"homing_shot", "ground_field":
 			shots = battle.get_homing_shots()
 		"piercing_shot":
 			shots = _positions(battle.get_piercing_shots(), 4, 0)
@@ -129,7 +132,7 @@ func _snapshot(battle: Object) -> Dictionary:
 	var child_hit_center: Variant = null
 	var child_hit_slots := PackedInt32Array()
 	var child_hits: Array[Dictionary] = []
-	if _skill.kind == "homing_shot":
+	if _skill.kind in ["homing_shot", "ground_field"]:
 		var events: PackedFloat32Array = battle.get_events()
 		for i in range(0, events.size(), EVENT_STRIDE):
 			var flags := int(events[i + 3])
@@ -146,10 +149,10 @@ func _snapshot(battle: Object) -> Dictionary:
 			elif target_id == 1:
 				hit_center = target
 	var children := PackedByteArray()
-	if (_followups.has("child") or _followups.has("child_ends")) and battle.has_method("get_homing_shot_children"):
+	if (_followups.has("child") or _followups.has("child_ends") or not chain_metadata.is_empty()) and battle.has_method("get_homing_shot_children"):
 		children = battle.get_homing_shot_children()
 	var child_slots := PackedInt32Array()
-	if (_followups.has("child") or _followups.has("child_ends")) and battle.has_method("get_homing_child_slots"):
+	if (_followups.has("child") or _followups.has("child_ends") or not chain_metadata.is_empty()) and battle.has_method("get_homing_child_slots"):
 		child_slots = battle.get_homing_child_slots()
 	var fields := PackedFloat32Array()
 	var field_slots := PackedInt32Array()

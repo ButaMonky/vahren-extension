@@ -1029,7 +1029,9 @@ class SkillPreview extends Control:
 		var has_fields: bool = resolved_followups.has("field_choices") and ClassDB.class_has_method("BattleNative", "get_ground_field_slots")
 		var volley: Dictionary = skill.get("projectile_volley", {})
 		var interrupted: bool = volley_target_invalid_tick >= 0 and not volley.is_empty()
-		if (not interrupted and not has_child and not has_fields) or not ClassDB.class_has_method("BattleNative", "step_author_lua"):
+		var supports_chain := "supports_ground_expiry_followup" if skill.kind == "ground_field" else "supports_homing_chain"
+		var has_chain: bool = resolved_followups.has("chain_profiles") and ClassDB.class_has_method("BattleNative", supports_chain)
+		if (not interrupted and not has_child and not has_fields and not has_chain) or not ClassDB.class_has_method("BattleNative", "step_author_lua"):
 			_volley_flight = null
 			_volley_flight_key.clear()
 			return {}
@@ -1122,10 +1124,10 @@ class SkillPreview extends Control:
 				draw_string(font, field.position + shot * scale + Vector2(7, -9 - float(slot % Skill.CHILD_OPTION_LIMIT) * 13),
 					String(projectile.get("name", "子弾")), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
 				named[slot] = true
-		if skill.kind == "homing_shot" and show_hit_guide:
+		if skill.kind in ["homing_shot", "ground_field"] and show_hit_guide:
 			var center: Vector2 = shown.hit_center if shown.hit_center != null else shown.target
 			var splash: Dictionary = skill.get("impact_splash", {})
-			var radius := float(splash.get("radius", VolleyFlight.TARGET_RADIUS))
+			var radius := float(skill.radius) if skill.kind == "ground_field" else float(splash.get("radius", VolleyFlight.TARGET_RADIUS))
 			_draw_hit_guide(caster, field.position + center * scale, radius * scale, true)
 			for child_hit: Dictionary in shown.child_hits:
 				var slot: int = child_hit.slot
@@ -1588,6 +1590,10 @@ func _next_skill_user(id: String) -> String:
 			if link is Dictionary and (link.get("skill") == id or id in Skill.child_option_ids(link)):
 				var label := String(skills[other].get("name", "")).strip_edges()
 				return other if label.is_empty() else label
+		var expiry: Variant = skills[other].get("field_expiry_followup")
+		if expiry is Dictionary and id in Skill.child_option_ids(expiry):
+			var label := String(skills[other].get("name", "")).strip_edges()
+			return other if label.is_empty() else label
 		var groups: Dictionary = skills[other].get("mixed_followup", {})
 		for group: Dictionary in groups.values():
 			if id in Skill.child_option_ids(group):
@@ -2114,6 +2120,8 @@ func _show_skill(id: String) -> void:
 		_preview_panel.add_child(summon_summary)
 		_update_summon_summary(summon_summary, skill)
 	var seek := HSlider.new()
+	if ground:
+		_add_ground_expiry_settings(grid, skill, preview, seek)
 	if skill.kind == "homing_shot":
 		_add_impact_followup_settings(grid, skill, preview, seek)
 	var volley_timeline: VolleyTimeline
@@ -2285,6 +2293,46 @@ func _preview_clock(at: float) -> String:
 
 
 # 命中と射程切れに割り当てる設置技を独立して編集し、下見を切り替える。
+func _add_ground_expiry_settings(grid: GridContainer, skill: Dictionary, preview: SkillPreview, seek: HSlider) -> void:
+	var skills: Dictionary = scenario.get("battle_skills", {})
+	var link: Dictionary = skill.get("field_expiry_followup", {})
+	var candidates: Array[String] = []
+	for id: String in skills:
+		if id != _active and Skill.usable_as_mixed(skills[id], _effect_catalog):
+			candidates.append(id)
+	candidates.sort()
+	var row := _followup_row(grid, "消えたときの最初の候補", "SkillGroundExpiry", link, skills, candidates, false, true, false)
+	row.picker.tooltip_text = "持続が終わった地点で発生します。追尾弾は射程内で一番近い敵を追います。"
+	row.merge(_followup_candidates(grid, "消えたとき", row.picker, link, candidates, skills, false, true))
+	var strength_label := Label.new()
+	strength_label.text = "次の追尾弾の威力（%）"
+	grid.add_child(strength_label)
+	var strength := SpinBox.new()
+	strength.name = "SkillGroundExpiryPower"
+	strength.min_value = 5.0
+	strength.max_value = 200.0
+	strength.value = float(link.get("power", 0.5)) * 100.0
+	grid.add_child(strength)
+	var refresh := func():
+		strength.editable = not row.entries.is_empty()
+		preview.resolved_followups = Skill.resolve_impact_followup(skill, skills, _effect_catalog)
+		seek.max_value = _preview_duration(skill)
+		preview.time = seek.value
+		preview.queue_redraw()
+	var write := func():
+		if row.entries.is_empty():
+			skill.erase("field_expiry_followup")
+		else:
+			skill.field_expiry_followup = {"skills": row.entries.duplicate(), "mode": Skill.CHILD_MODES[row.mode.selected],
+				"power": strength.value / 100.0}
+		refresh.call()
+		_status()
+		edited.emit()
+	row.mode.item_selected.connect(func(_index: int): write.call())
+	strength.value_changed.connect(func(_number: float): write.call())
+	refresh.call()
+
+
 func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, preview: SkillPreview, seek: HSlider) -> void:
 	var skills: Dictionary = scenario.get("battle_skills", {})
 	var legacy: Dictionary = skill.get("impact_followup", {})
@@ -3253,7 +3301,8 @@ func _preview_duration(skill: Dictionary) -> float:
 		var flight := SkillPreview.chain_preview_duration(skill) if skill.kind == "chain_shot" else distance / float(skill.speed) + 0.1
 		if skill.kind == "homing_shot":
 			var followup := Skill.resolve_impact_followup(skill, scenario.get("battle_skills", {}), _effect_catalog)
-			if followup.has("child") or followup.has("child_ends") or followup.has("field_choices") or followup.has("mixed"):
+			if followup.has("child") or followup.has("child_ends") or followup.has("field_choices") \
+					or followup.has("mixed") or followup.has("chain_profiles"):
 				flight = maxf(flight, float(skill.distance) / float(skill.speed) + VolleyFlight.followup_tail(followup) + 0.1)
 			if followup.has("flight"):
 				flight = maxf(flight, float(skill.distance) / float(skill.speed) + float(followup.flight.field.duration) + 0.1)
@@ -3275,7 +3324,8 @@ func _preview_duration(skill: Dictionary) -> float:
 	if skill.kind == "area_burst":
 		return SkillPreview.area_preview_duration(skill)
 	if skill.kind == "ground_field":
-		return SkillPreview.ground_preview_duration(skill)
+		var followup := Skill.resolve_impact_followup(skill, scenario.get("battle_skills", {}), _effect_catalog)
+		return SkillPreview.ground_preview_duration(skill) + VolleyFlight.followup_tail(followup)
 	if skill.kind == "summon_wave":
 		return float(SkillPreview.windup_frame(float(skill.windup))) / PREVIEW_TICK_RATE + 0.25
 	if skill.kind == "ally_heal":
@@ -3379,6 +3429,8 @@ func _status() -> void:
 		_notice.text += "\nこの環境の戦闘では一つの一覧から設置技と子弾を選べません。"
 	if selected.get("continue_homing_chain", false) and not ClassDB.class_has_method("BattleNative", "supports_homing_chain"):
 		_notice.text += "\nこの環境の戦闘では子弾からの連鎖を実行できません。"
+	if selected.has("field_expiry_followup") and not ClassDB.class_has_method("BattleNative", "supports_ground_expiry_followup"):
+		_notice.text += "\nこの環境の戦闘では設置技の終了から次の技を出せません。"
 	if selected.has("on_hit_lua") and (not ClassDB.class_exists("LuaAPI")
 			or not ClassDB.class_has_method("BattleNative", "apply_effect")
 			or not ClassDB.class_has_method("BattleNative", "get_fixed_units")

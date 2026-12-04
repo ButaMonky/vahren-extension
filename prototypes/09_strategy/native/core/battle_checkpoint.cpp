@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 11;
+constexpr uint32_t VERSION = 12;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -84,7 +84,12 @@ struct BattleCheckpoint {
 	CHECKPOINT_RECORD(ProjectileVolleyDef, v.windup, v.interval, v.recovery, v.count)
 	CHECKPOINT_RECORD(ProjectileVolley, v.target, v.start_tick, v.next_shot, v.remaining, v.recovery_end)
 	CHECKPOINT_RECORD(AreaBurstDef, v.radius, v.windup, v.pulse_count, v.pulse_interval)
-	CHECKPOINT_RECORD(GroundFieldDef, v.radius, v.duration, v.interval, v.atk_factor)
+	template <class A, class T> static void record_field_def(A &io, T &v) {
+		io(v.radius, v.duration, v.interval, v.atk_factor);
+		if (io.version >= 12) io(v.next_profile);
+	}
+	template <class A> static void record(A &io, const GroundFieldDef &v) { record_field_def(io, v); }
+	template <class A> static void record(A &io, GroundFieldDef &v) { record_field_def(io, v); }
 	CHECKPOINT_RECORD(GroundFieldOption, v.def, v.effect)
 	CHECKPOINT_RECORD(GroundFieldGroup, v.options, v.time, v.mode)
 	CHECKPOINT_RECORD(MixedHomingGroup, v.order, v.interval, v.mode)
@@ -98,6 +103,7 @@ struct BattleCheckpoint {
 		if (io.version >= 5) io(v.in_flight);
 		if (io.version >= 8) io(v.option_slot);
 		if (io.version >= 11) io(v.chain_option);
+		if (io.version >= 12) io(v.followup_power);
 	}
 	template <class A> static void record(A &io, const GroundField &v) { record_ground_field(io, v); }
 	template <class A> static void record(A &io, GroundField &v) { record_ground_field(io, v); }
@@ -443,14 +449,27 @@ struct BattleCheckpoint {
 				const auto &options = b.types[b.units[field.source].type].field_groups[channel].options;
 				if (!index(field.option_slot, options.size()) || field.effect_override == GROUND_FIELD_SOURCE_EFFECT) return false;
 			}
-			if (field.chain_option < -1) return false;
+			if (field.chain_option < -1 || !optional_index(field.def.next_profile, b.types[b.units[field.source].type].chain_profiles.size())
+					|| !(field.followup_power > 0 && field.followup_power <= 16)) return false;
 			if (field.chain_option >= 0) {
 				const auto &options = b.types[b.units[field.source].type].chain_options;
 				if (!index(field.chain_option, options.size()) || options[field.chain_option].field.radius <= 0
 						|| field.option_slot != -1 || field.effect_override == GROUND_FIELD_SOURCE_EFFECT) return false;
 				const auto &option = options[field.chain_option];
 				if (field.def.radius != option.field.radius || field.def.duration != option.field.duration
-						|| field.def.interval != option.field.interval || field.effect_override != option.effect) return false;
+						|| field.def.interval != option.field.interval || field.def.next_profile != option.field.next_profile
+						|| field.effect_override != option.effect) return false;
+			} else {
+				const UnitType &type = b.types[b.units[field.source].type];
+				const int channel = field.in_flight ? 2 : int(field.range_end);
+				const GroundFieldDef &definition = field.option_slot >= 0 ?
+						type.field_groups[channel].options[field.option_slot].def :
+						(field.effect_override == GROUND_FIELD_SOURCE_EFFECT ? type.ground_field :
+						(channel == 2 ? type.flight_field : (channel == 1 ? type.range_end_field : type.impact_field)));
+				if ((definition.next_profile >= 0 || field.def.next_profile >= 0) &&
+						(field.def.next_profile != definition.next_profile || field.def.radius != definition.radius ||
+						field.def.interval != definition.interval || field.def.duration != definition.duration ||
+						field.def.atk_factor != definition.atk_factor || field.followup_power != 1)) return false;
 			}
 			if (field.effect_override != GROUND_FIELD_SOURCE_EFFECT &&
 					(!optional_index(field.effect_override, b.effect_defs.size()) || (field.chain_option < 0 ? !valid_impact_field(field.def) :
@@ -499,7 +518,8 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 		for (const MixedHomingGroup &group : type.mixed_homing) {
 			if (!group.order.empty()) writer.version = std::max(writer.version, uint32_t(10));
 		}
-		if (!type.chain_profiles.empty()) writer.version = 11;
+		if (!type.chain_profiles.empty()) writer.version = std::max(writer.version, uint32_t(11));
+		if (type.has_ground_expiry()) writer.version = 12;
 	}
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);

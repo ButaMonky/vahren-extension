@@ -130,6 +130,7 @@ public:
 	bool supports_terminal_homing_children() const { return true; }
 	bool supports_mixed_homing() const { return true; }
 	bool supports_homing_chain() const { return true; }
+	bool supports_ground_expiry_followup() const { return true; }
 	bool set_unit_type_chain_effect(int type, int slot, int def);
 	PackedInt32Array get_homing_chain_slots() const;
 	PackedInt32Array get_ground_field_chain_slots() const;

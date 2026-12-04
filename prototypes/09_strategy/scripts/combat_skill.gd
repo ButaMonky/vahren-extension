@@ -206,6 +206,8 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		return false
 	if value.has("flight_followup") and not _valid_impact_followup(value, "flight_followup"):
 		return false
+	if value.has("field_expiry_followup") and not _valid_field_expiry(value):
+		return false
 	if value.has("continue_homing_chain") and (value.get("kind") != "homing_shot"
 			or not value.continue_homing_chain is bool):
 		return false
@@ -305,6 +307,12 @@ static func _valid_child_followup(skill: Dictionary, key: String) -> bool:
 		and _within(config.get("power"), 0.05, 2.0)
 
 
+static func _valid_field_expiry(skill: Dictionary) -> bool:
+	var config: Variant = skill.get("field_expiry_followup")
+	return skill.get("kind") == "ground_field" and config is Dictionary and config.get("skills") is Array \
+		and not child_option_ids(config).is_empty() and _valid_mixed_settings("range_end", config)
+
+
 static func _valid_mixed_followup(skill: Dictionary) -> bool:
 	var groups: Variant = skill.get("mixed_followup")
 	if skill.get("kind") != "homing_shot" or not groups is Dictionary or groups.is_empty():
@@ -382,14 +390,21 @@ static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effec
 				var entry: Variant = skills.get(id)
 				if not usable_as_mixed(entry, effects) or is_same(skill, entry):
 					return "派生先「%s」には別の有効な追尾弾か設置技を指定してください。" % id
-	if check_chain and skill.get("continue_homing_chain", false):
+	if skill.has("field_expiry_followup"):
+		if not _valid_field_expiry(skill):
+			return "消えたときに出す技と選び方を確かめてください。"
+		for id: String in child_option_ids(skill.field_expiry_followup):
+			var entry: Variant = skills.get(id)
+			if not usable_as_mixed(entry, effects) or is_same(skill, entry):
+				return "消えたときの候補「%s」に別の設置技か追尾弾を指定してください。" % id
+	if check_chain and (skill.has("field_expiry_followup") or not _chain_candidate_ids(skill, skills, true).is_empty()):
 		return _plan_homing_chain(skill, skills, effects).problem
 	return ""
 
 
 # 作品の参照と戦闘に渡す値を分け、出撃後は選択先の技に依存させない。
 static func resolve_impact_followup(skill: Dictionary, skills: Dictionary, effects: Dictionary) -> Dictionary:
-	if not skill.get("continue_homing_chain", false):
+	if not skill.has("field_expiry_followup") and _chain_candidate_ids(skill, skills, true).is_empty():
 		return _resolve_shallow_followup(skill, skills, effects)
 	var plan := _plan_homing_chain(skill, skills, effects)
 	if not String(plan.problem).is_empty():
@@ -397,6 +412,8 @@ static func resolve_impact_followup(skill: Dictionary, skills: Dictionary, effec
 	var resolved := _resolve_shallow_followup(skill, skills, effects, plan.indices)
 	if not plan.profiles.is_empty():
 		resolved.chain_profiles = plan.profiles
+	if plan.has("ground_root"):
+		resolved.ground_root = plan.ground_root
 	return resolved
 
 
@@ -416,14 +433,14 @@ static func _resolve_shallow_followup(skill: Dictionary, skills: Dictionary, eff
 		if link.has("skills"):
 			var entries: Array[Dictionary] = []
 			for id: String in child_option_ids(link):
-				entries.append(skills[id].duplicate(true))
+				entries.append(_profiled_child(skills[id], id, indices))
 			field_choices[key] = {"fields": entries, "time": seconds, "mode": link.get("mode", "ordered")}
 		elif index == 0:
-			resolved.merge({"delay": seconds, "field": skills[link.skill].duplicate(true)})
+			resolved.merge({"delay": seconds, "field": _profiled_child(skills[link.skill], link.skill, indices)})
 			if old_expiry:
 				resolved.trigger = "range_end"
 		else:
-			resolved[key] = {"interval" if is_flight else "delay": seconds, "field": skills[link.skill].duplicate(true)}
+			resolved[key] = {"interval" if is_flight else "delay": seconds, "field": _profiled_child(skills[link.skill], link.skill, indices)}
 	if not field_choices.is_empty():
 		resolved.field_choices = field_choices
 	if skill.has("flight_child_followup"):
@@ -459,6 +476,12 @@ static func _resolve_shallow_followup(skill: Dictionary, skills: Dictionary, eff
 			group.erase("skills")
 			mixed[key] = group
 		resolved.mixed = mixed
+	if skill.has("field_expiry_followup"):
+		var config: Dictionary = skill.field_expiry_followup
+		var candidates: Array[Dictionary] = []
+		for id: String in child_option_ids(config):
+			candidates.append(_profiled_child(skills[id], id, indices))
+		resolved.field_expiry = _chain_group(candidates, config.mode, 0.0, config.power)
 	return resolved
 
 
@@ -469,16 +492,40 @@ static func _profiled_child(skill: Dictionary, id: String, indices: Dictionary) 
 	return copy
 
 
-static func _chain_child_ids(skill: Dictionary, skills: Dictionary) -> Array[String]:
-	var mixed: Dictionary = skill.get("mixed_followup", {})
+static func _chain_candidate_ids(skill: Dictionary, skills: Dictionary, root := false) -> Array[String]:
 	var ids: Array[String] = []
+	if skill.get("kind") == "ground_field":
+		var expiry: Variant = skill.get("field_expiry_followup", {})
+		return child_option_ids(expiry) if expiry is Dictionary else ids
+	var mixed: Variant = skill.get("mixed_followup", {})
+	if not mixed is Dictionary:
+		return ids
 	for channel in FIELD_OPTION_BRANCHES.size():
 		var key: String = FIELD_OPTION_BRANCHES[channel]
-		var index := 0 if channel == 2 else channel + 1
-		for id: String in child_option_ids(mixed.get(key, skill.get(CHILD_LINKS[index], {}))):
-			var entry: Variant = skills.get(id)
-			if entry is Dictionary and entry.get("kind") == "homing_shot" and id not in ids:
-				ids.append(id)
+		var links: Array = []
+		if mixed.has(key):
+			links.append(mixed[key])
+		else:
+			for field_key: String in FIELD_OPTION_LINKS:
+				var field_link: Variant = skill.get(field_key)
+				if not field_link is Dictionary:
+					continue
+				var effective_key: String = "range_end" if field_key == "impact_followup" and field_link.get("trigger") == "range_end" \
+					else FIELD_OPTION_BRANCHES[FIELD_OPTION_LINKS.find(field_key)]
+				if effective_key == key:
+					links.append(field_link)
+			var child_index := 0 if channel == 2 else channel + 1
+			links.append(skill.get(CHILD_LINKS[child_index], {}))
+		for link: Variant in links:
+			if not link is Dictionary:
+				continue
+			for id: String in child_option_ids(link):
+				var entry: Variant = skills.get(id)
+				if not entry is Dictionary or id in ids:
+					continue
+				if (entry.get("kind") == "ground_field" and entry.has("field_expiry_followup")) \
+						or (entry.get("kind") == "homing_shot" and (not root or skill.get("continue_homing_chain", false))):
+					ids.append(id)
 	return ids
 
 
@@ -487,10 +534,13 @@ static func _plan_homing_chain(skill: Dictionary, skills: Dictionary, effects: D
 		"indices": {}, "visiting": {}, "heights": {}, "profiles": [], "count": 0}
 	if not String(plan.problem).is_empty():
 		return plan
-	for id: String in _chain_child_ids(skill, skills):
+	for id: String in _chain_candidate_ids(skill, skills, true):
 		_chain_visit(id, skills, effects, plan, 1)
 		if not String(plan.problem).is_empty():
-			break
+			return plan
+	if skill.has("field_expiry_followup"):
+		plan.ground_root = plan.profiles.size()
+		_store_chain_profile(_chain_profile(_resolve_shallow_followup(skill, skills, effects, plan.indices)), plan)
 	return plan
 
 
@@ -516,25 +566,31 @@ static func _chain_visit(id: String, skills: Dictionary, effects: Dictionary, pl
 		return
 	plan.visiting[id] = true
 	var height := 1
-	for next: String in _chain_child_ids(skill, skills):
+	for next: String in _chain_candidate_ids(skill, skills):
 		_chain_visit(next, skills, effects, plan, depth + 1)
 		if not String(plan.problem).is_empty():
 			return
 		height = maxi(height, int(plan.heights[next]) + 1)
 	plan.visiting.erase(id)
 	var profile := _chain_profile(_resolve_shallow_followup(skill, skills, effects, plan.indices))
+	plan.indices[id] = plan.profiles.size()
+	_store_chain_profile(profile, plan)
+	plan.heights[id] = height
+
+
+static func _store_chain_profile(profile: Dictionary, plan: Dictionary) -> void:
 	for groups: Array in profile.values():
 		for group: Dictionary in groups:
 			plan.count += group.options.size()
 	if plan.profiles.size() >= HOMING_CHAIN_PROFILES or plan.count > HOMING_CHAIN_OPTIONS:
 		plan.problem = "連鎖に登録できる派生元は16種類、候補は合計128件までです。"
 		return
-	plan.indices[id] = plan.profiles.size()
 	plan.profiles.append(profile)
-	plan.heights[id] = height
 
 
 static func _chain_profile(followup: Dictionary) -> Dictionary:
+	if followup.has("field_expiry"):
+		return {"range_end": [followup.field_expiry]}
 	var result := {}
 	for key: String in FIELD_OPTION_BRANCHES:
 		var groups: Array[Dictionary] = []
@@ -571,7 +627,7 @@ static func _chain_group(entries: Array, mode: String, interval: float, power: f
 	return {"options": options, "mode": mode, "interval": interval}
 
 
-static func valid_chain_profiles(profiles: Variant, effects: Dictionary) -> bool:
+static func valid_chain_profiles(profiles: Variant, effects: Dictionary, ground_root := -1) -> bool:
 	if not profiles is Array or profiles.is_empty() or profiles.size() > HOMING_CHAIN_PROFILES:
 		return false
 	var count := 0
@@ -600,11 +656,11 @@ static func valid_chain_profiles(profiles: Variant, effects: Dictionary) -> bool
 						return false
 					var next: Variant = option.skill.get("homing_chain_profile", -1)
 					if not _within(next, -1, index - 1) or float(next) != floorf(float(next)) \
-							or (option.skill.kind != "homing_shot" and int(next) != -1):
+							or (option.skill.kind == "ground_field" and int(next) >= 0 and not option.skill.has("field_expiry_followup")):
 						return false
 					if int(next) >= 0:
 						depth = maxi(depth, 1 + depths[int(next)])
-		if depth >= HOMING_CHAIN_DEPTH:
+		if depth > HOMING_CHAIN_DEPTH or (depth == HOMING_CHAIN_DEPTH and index != ground_root):
 			return false
 		depths.append(depth)
 	return count <= HOMING_CHAIN_OPTIONS
@@ -626,7 +682,7 @@ static func _apply_chain_profiles(definition: Dictionary, profiles: Array) -> vo
 					var skill: Dictionary = option.skill
 					var applied := apply({}, skill)
 					if skill.kind == "ground_field":
-						options.append({"field": applied.ground_field, "delay": option.delay})
+						options.append({"field": _profiled_field_definition(applied.ground_field, skill), "delay": option.delay})
 					else:
 						options.append({"projectile": _child_motion(skill), "power": option.power})
 					metadata.append({"name": skill.name, "kind": skill.kind, "effect": applied.get("on_hit_effect", ""),
@@ -694,6 +750,9 @@ static func apply_homing_followups(definition: Dictionary, followup: Dictionary)
 	followup = expand_mixed_followups(followup)
 	if followup.has("chain_profiles") and ClassDB.class_has_method("BattleNative", "supports_homing_chain"):
 		_apply_chain_profiles(definition, followup.chain_profiles)
+		if definition.has("ground_field") and followup.has("ground_root") \
+				and ClassDB.class_has_method("BattleNative", "supports_ground_expiry_followup"):
+			definition.ground_field.next_profile = followup.ground_root
 	if followup.has("mixed_native"):
 		definition.homing_mixed = followup.mixed_native
 	if followup.has("field") and (followup.get("trigger", "hit") != "range_end"
@@ -717,7 +776,7 @@ static func apply_homing_followups(definition: Dictionary, followup: Dictionary)
 				"lua": [], "particles": [], "names": []}
 			for field: Dictionary in group.fields:
 				var applied := apply({}, field)
-				compiled.fields.append(applied.ground_field)
+				compiled.fields.append(_profiled_field_definition(applied.ground_field, field))
 				compiled.effects.append(applied.get("on_hit_effect", ""))
 				compiled.lua.append(applied.get("on_hit_lua", ""))
 				compiled.particles.append(applied.get("ground_particles", {}))
@@ -800,9 +859,15 @@ static func _child_motion(skill: Dictionary) -> Dictionary:
 	return settings
 
 
+static func _profiled_field_definition(definition: Dictionary, skill: Dictionary) -> Dictionary:
+	if skill.has("homing_chain_profile") and ClassDB.class_has_method("BattleNative", "supports_ground_expiry_followup"):
+		definition.next_profile = int(skill.homing_chain_profile)
+	return definition
+
+
 static func _apply_followup_field(definition: Dictionary, field: Dictionary, prefix: String, particles: String) -> void:
 	var applied := apply({}, field)
-	definition[prefix + "_field"] = applied.ground_field
+	definition[prefix + "_field"] = _profiled_field_definition(applied.ground_field, field)
 	definition[prefix + "_field_effect"] = applied.get("on_hit_effect", "")
 	definition[prefix + "_field_lua"] = applied.get("on_hit_lua", "")
 	if applied.has("ground_particles"):

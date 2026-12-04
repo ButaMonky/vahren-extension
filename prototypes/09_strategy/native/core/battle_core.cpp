@@ -1193,8 +1193,8 @@ void Battle::advance_homing_shots() {
 				if (profile >= 0) {
 					count_children();
 					const int channel = result == Flight::hit ? 0 : (result == Flight::expired ? 1 : 2);
-					emit_homing_chain(shot, channel == 0 ? landing : shot.pos, profile, channel, child_power,
-							child_count, children, victims);
+					emit_homing_chain(shot.source, shot.child_type, shot.target, channel == 0 ? landing : shot.pos,
+							profile, channel, tick - shot.launched, child_power, child_count, children, victims);
 				}
 				if (result == Flight::moving) shots[kept++] = shot;
 				continue;  // 子弾は親の派生を繰り返さない。
@@ -1345,10 +1345,24 @@ void Battle::advance_homing_shots() {
 	shots.insert(shots.end(), children.begin(), children.end());
 }
 
+bool UnitType::has_ground_expiry() const {
+	if (ground_field.next_profile >= 0 || impact_field.next_profile >= 0 ||
+			range_end_field.next_profile >= 0 || flight_field.next_profile >= 0) return true;
+	for (const auto &group : field_groups) {
+		for (const auto &option : group.options) if (option.def.next_profile >= 0) return true;
+	}
+	for (const auto &option : chain_options) if (option.field.next_profile >= 0) return true;
+	return false;
+}
+
 bool UnitType::valid_homing_chain() const {
 	if (chain_profiles.size() > HOMING_CHAIN_PROFILE_LIMIT || chain_options.size() > HOMING_CHAIN_OPTION_LIMIT) return false;
 	const auto known = [&](int id) { return id == -1 || (id >= 0 && id < (int)chain_profiles.size()); };
-	if (!known(homing_child_next_profile)) return false;
+	if (!known(homing_child_next_profile) || !known(ground_field.next_profile) ||
+			!known(impact_field.next_profile) || !known(range_end_field.next_profile) || !known(flight_field.next_profile)) return false;
+	for (const auto &group : field_groups) {
+		for (const auto &option : group.options) if (!known(option.def.next_profile)) return false;
+	}
 	for (const auto &option : homing_child_options) if (!known(option.next_profile)) return false;
 	for (const auto &group : terminal_children) {
 		for (const auto &option : group.options) if (!known(option.next_profile)) return false;
@@ -1369,7 +1383,8 @@ bool UnitType::valid_homing_chain() const {
 					if (index < 0 || index >= (int)chain_options.size() || seen[index]) return false;
 					seen[index] = true;
 					const auto &option = chain_options[index];
-					if (option.next_profile < -1 || option.next_profile >= profile ||
+					const int next = option.homing.speed > 0 ? option.next_profile : option.field.next_profile;
+					if (next < -1 || next >= profile ||
 							!(option.delay >= 0 && option.delay <= 10 && (channel != 2 || option.delay == 0))) return false;
 					if (option.homing.speed > 0) {
 						if (!(option.power >= 0.05f && option.power <= 2 && option.homing.speed >= 0.1f && option.homing.speed <= 120
@@ -1381,22 +1396,24 @@ bool UnitType::valid_homing_chain() const {
 							&& option.field.duration <= 20 && option.field.interval >= 0.1 && option.field.interval <= 5
 							&& option.field.interval <= option.field.duration && option.field.atk_factor >= 0.05f
 							&& option.field.atk_factor <= 10 && option.next_profile == -1)) return false;
-					depth[profile] = std::max(depth[profile], option.next_profile < 0 ? 1 : 1 + depth[option.next_profile]);
+					depth[profile] = std::max(depth[profile], next < 0 ? 1 : 1 + depth[next]);
 				}
 			}
 		}
-		if (!has_group || depth[profile] >= HOMING_CHAIN_DEPTH_LIMIT) return false;
+		if (!has_group || depth[profile] > HOMING_CHAIN_DEPTH_LIMIT ||
+				(depth[profile] == HOMING_CHAIN_DEPTH_LIMIT && profile != ground_field.next_profile)) return false;
 	}
 	return std::count(seen.begin(), seen.end(), true) == (int)chain_options.size();
 }
 
-void Battle::emit_homing_chain(const HomingShot &shot, Vec2 center, int profile, int channel, float power,
-		int &child_count, std::vector<HomingShot> &children, std::vector<int> &victims) {
-	Unit &source = units[shot.source];
-	const Unit &target = units[shot.target];
-	const UnitType &type = types[shot.child_type];
+void Battle::emit_homing_chain(int source_id, int type_index, int target_id, Vec2 center,
+		int profile, int channel, int age, float power, int &child_count,
+		std::vector<HomingShot> &children, std::vector<int> &victims) {
+	Unit &source = units[source_id];
+	const Unit *target = target_id >= 0 ? &units[target_id] : nullptr;
+	const bool has_target = target && target->alive && target->team != source.team;
+	const UnitType &type = types[type_index];
 	const auto &groups = type.chain_profiles[profile].groups[channel];
-	const int age = tick - shot.launched;
 	for (int group_index = 0; group_index < (int)groups.size(); ++group_index) {
 		const auto &group = groups[group_index];
 		const double period = std::max(1.0, group.interval * rules.tick_rate);
@@ -1415,11 +1432,11 @@ void Battle::emit_homing_chain(const HomingShot &shot, Vec2 center, int profile,
 		const int end = group.mode == CHILD_TOGETHER ? count : first + 1;
 		int field_count = 0;
 		float fallback_range = 0;
-		const float gap = channel == 2 ? 0 : std::max(0.0f, center.distance_to(target.pos) - target.radius);
+		const float gap = channel == 2 || !has_target ? 0 : std::max(0.0f, center.distance_to(target->pos) - target->radius);
 		for (int index = first; index < end; ++index) {
 			const auto &option = type.chain_options[group.options[index]];
 			if (option.field.radius > 0) ++field_count;
-			else if (!target.alive || gap > option.homing.distance) {
+			else if (!has_target || gap > option.homing.distance) {
 				fallback_range = std::max(fallback_range, option.homing.distance);
 			}
 		}
@@ -1432,7 +1449,7 @@ void Battle::emit_homing_chain(const HomingShot &shot, Vec2 center, int profile,
 		}
 		std::pair<float, int> fallback{std::numeric_limits<float>::infinity(), -1};
 		if (fallback_range > 0) {
-			area_victims(source, center, fallback_range, target.id, victims);
+			area_victims(source, center, fallback_range, target_id, victims);
 			for (int id : victims) {
 				const Unit &other = units[id];
 				fallback = std::min(fallback, {std::max(0.0f, center.distance_to(other.pos) - other.radius), id});
@@ -1444,15 +1461,15 @@ void Battle::emit_homing_chain(const HomingShot &shot, Vec2 center, int profile,
 			if (option.field.radius > 0) {
 				auto def = option.field;
 				def.atk_factor *= power;
-				const int start = tick + (option.delay > 0 ? ground_field_ticks(option.delay, rules.tick_rate) : 0);
-				fields.push_back({shot.source, start, start + ground_field_ticks(def.duration, rules.tick_rate),
-						start, 0, center, def, option.effect, channel == 1, channel == 2, -1, slot});
+				const int start = tick + int(target_id < 0) + (option.delay > 0 ? ground_field_ticks(option.delay, rules.tick_rate) : 0);
+				fields.push_back({source_id, start, start + ground_field_ticks(def.duration, rules.tick_rate),
+						start, 0, center, def, option.effect, channel == 1, channel == 2, -1, slot, power});
 			} else {
-				int aim = target.alive && gap <= option.homing.distance ? target.id : -1;
+				int aim = has_target && gap <= option.homing.distance ? target_id : -1;
 				if (aim < 0 && fallback.first <= option.homing.distance) aim = fallback.second;
 				if (aim < 0) continue;
-				children.push_back({shot.source, aim, tick, center, option.homing.distance,
-						shot.child_type, -1, slot, power * option.power});
+				children.push_back({source_id, aim, tick, center, option.homing.distance,
+						type_index, -1, slot, power * option.power});
 				++child_count;
 			}
 		}
@@ -1943,8 +1960,10 @@ void Battle::area_victims(Unit &source, Vec2 center, float radius, int excluded,
 void Battle::advance_ground_fields() {
 	size_t kept = 0;
 	std::vector<int> victims;
+	std::vector<GroundField> expired;
 	for (GroundField field : fields) {
 		if (tick >= field.expire_tick) {
+			if (field.def.next_profile >= 0) expired.push_back(field);
 			continue;
 		}
 		if (tick == field.next_tick) {
@@ -1967,6 +1986,19 @@ void Battle::advance_ground_fields() {
 		fields[kept++] = field;
 	}
 	fields.resize(kept);
+	if (!expired.empty()) {
+		// 後から足した設置技は次の刻みから判定する。消える技と同じ配列を走査中には変更しない。
+		int child_count = (int)std::count_if(shots.begin(), shots.end(), [](const HomingShot &entry) {
+			return entry.child_type >= 0;
+		});
+		std::vector<HomingShot> children;
+		for (const GroundField &field : expired) {
+			const Unit &source = units[field.source];
+			emit_homing_chain(field.source, source.type, -1, field.center, field.def.next_profile, 1,
+					0, field.followup_power, child_count, children, victims);
+		}
+		shots.insert(shots.end(), children.begin(), children.end());
+	}
 }
 
 // この刻みの攻撃で傷ついた兵も対象にする。治った相手は次の回復者が選び直す。
