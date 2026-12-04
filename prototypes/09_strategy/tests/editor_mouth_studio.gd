@@ -123,7 +123,7 @@ func _variant(maker: Maker, label: String, title: String, file: String) -> bool:
 
 
 func _press_button(container: Control, label: String) -> bool:
-	for node: Node in container.get_children():
+	for node: Node in container.find_children("*", "Button", true, false):
 		if node is Button and node.text == label:
 			node.pressed.emit()
 			return true
