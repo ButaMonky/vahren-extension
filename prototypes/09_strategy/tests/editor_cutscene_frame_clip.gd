@@ -38,6 +38,10 @@ func _run() -> void:
 			if not map.is_empty():
 				_export_box(folder, source, map)
 	if phase != "write" and _fails == 0:
+		# 受け取り側では、書き出しに使った地図画面のカメラを引き継がない。
+		if current_scene != null:
+			unload_current_scene()
+			await process_frame
 		await _play_box(folder)
 	if phase != "write":
 		_remove(folder)
