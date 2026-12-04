@@ -9,6 +9,11 @@ const Player := preload("scenario_event_view.gd")
 const Shot := preload("cutscene_editor.gd")
 const Composition := preload("cutscene_composition.gd")
 const Cuts := preload("cutscene_sample.gd")
+const CONDITION_EXAMPLES := [
+	["遊んでいる勢力", "return faction_id() == 'blue'"],
+	["最後に選んだ選択肢", "return choice_value() == 'go'"],
+	["直前の戦闘の勝敗", "return battle_result() == 'win'"],
+]
 
 # 地図とイベント画面で、一つの作品の保存状態を共有する。
 class EditState:
@@ -86,6 +91,10 @@ func _ready() -> void:
 	_preview_faction = OptionButton.new()
 	_preview_faction.name = &"PreviewFaction"
 	preview_bar.add_child(_preview_faction)
+	_preview_faction.item_selected.connect(func(_index: int):
+		var result := _fields.find_child("ScenarioConditionResult", true, false) as Label
+		if result != null:
+			result.text = "")
 	for faction: Dictionary in scenario.get("factions", []):
 		if not faction.get("neutral", false):
 			_preview_faction.add_item(faction.get("name", faction.id))
@@ -411,9 +420,7 @@ func _rebuild() -> void:
 				_rebuild()
 				_changed())
 		"branch":
-			_multiline("Lua条件", n.lua, func(t: String): n.lua = t)
-			_link(n, "true の行き先", "yes")
-			_link(n, "false の行き先", "no")
+			_condition_editor(n)
 		"battle":
 			var options := {}
 			for base: Dictionary in scenario.bases:
@@ -429,6 +436,87 @@ func _rebuild() -> void:
 				if not id.is_empty():
 					endings[id] = chapters[id]
 			_picker("この結末の次章", endings, n.get("next_event"), _set_ending_chapter.bind(n)).name = &"EndingNextEvent"
+
+
+# 実際の進行と独立した入力で、選んだ場面のLuaだけを試す。
+func _condition_editor(node: Dictionary) -> void:
+	var heading := HBoxContainer.new()
+	_fields.add_child(heading)
+	var title := _label(heading, "Lua条件")
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var examples := MenuButton.new()
+	examples.name = &"ScenarioConditionExamples"
+	examples.text = "関数と用例 ▾"
+	examples.tooltip_text = "選んだ用例をカーソル位置や選択範囲に挿入します。"
+	heading.add_child(examples)
+	var popup := examples.get_popup()
+	for i in CONDITION_EXAMPLES.size():
+		var entry: Array = CONDITION_EXAMPLES[i]
+		popup.add_item(entry[0], i)
+		popup.set_item_tooltip(i, entry[1])
+	var edit := CodeEdit.new()
+	edit.name = &"ScenarioConditionLua"
+	edit.custom_minimum_size.y = 116
+	edit.gutters_draw_line_numbers = true
+	edit.text = node.lua
+	_fields.add_child(edit)
+	popup.id_pressed.connect(func(i: int):
+		edit.insert_text_at_caret(CONDITION_EXAMPLES[i][1])
+		edit.grab_focus())
+	var result := Label.new()
+	result.name = &"ScenarioConditionResult"
+	result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	result.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	result.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var invalidate := func(_value = null): result.text = ""
+	edit.text_changed.connect(func():
+		node.lua = edit.text
+		invalidate.call()
+		_changed())
+	var destinations := _node_options()
+	_picker("成立したとき", destinations, node.yes, func(id: String):
+		node.yes = id
+		invalidate.call())
+	_picker("不成立のとき", destinations, node.no, func(id: String):
+		node.no = id
+		invalidate.call())
+
+	var trial_fields := HBoxContainer.new()
+	_fields.add_child(trial_fields)
+	var choice_field := VBoxContainer.new()
+	trial_fields.add_child(choice_field)
+	choice_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_label(choice_field, "下見の選択肢の値")
+	var choice := LineEdit.new()
+	choice.name = &"ScenarioConditionChoice"
+	choice.placeholder_text = "空欄は選択なし"
+	choice_field.add_child(choice)
+	choice.text_changed.connect(invalidate)
+	var battle_field := VBoxContainer.new()
+	trial_fields.add_child(battle_field)
+	_label(battle_field, "下見の戦闘結果")
+	var battle := OptionButton.new()
+	battle.name = &"ScenarioConditionBattle"
+	battle_field.add_child(battle)
+	battle.add_item("戦闘なし")
+	battle.set_item_metadata(0, "")
+	battle.add_item("勝利（win）")
+	battle.set_item_metadata(1, "win")
+	battle.add_item("敗北（lose）")
+	battle.set_item_metadata(2, "lose")
+	battle.item_selected.connect(invalidate)
+	var trial := HBoxContainer.new()
+	_fields.add_child(trial)
+	_button(trial, "条件を試す", func():
+		var facts := {"faction": _preview_faction.get_selected_metadata(), "choice": choice.text,
+			"battle": battle.get_selected_metadata()}
+		var decision: Variant = Flow.evaluate_condition(edit.text, facts)
+		if decision is bool:
+			var id: String = node.yes if decision else node.no
+			result.text = "%s → %s" % ["成立" if decision else "不成立", destinations.get(id, id)]
+		else:
+			result.text = "Luaのエラー　" + String(decision)).name = &"ScenarioConditionCheck"
+	trial.add_child(result)
 
 
 # 共通を選んだ結末は設定自体を消し、終了を選んだ結末は空の行き先を保存する。

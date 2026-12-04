@@ -155,7 +155,7 @@ func _go(id: String) -> bool:
 		var node := current()
 		if node.kind != "branch":
 			return true
-		var decision = _evaluate(node.lua)
+		var decision = evaluate_condition(node.lua, context)
 		if not decision is bool:
 			problem = str(decision)
 			return false
@@ -163,14 +163,17 @@ func _go(id: String) -> bool:
 	return false
 
 
-func _evaluate(source: String) -> Variant:
+# 本番の分岐と作者の下見は同じ関数・制限で実行する。
+static func evaluate_condition(source: String, facts: Dictionary) -> Variant:
+	if source.to_utf8_buffer().size() > 65536:
+		return "条件のLuaを確認してください（64 KiBまで）。"
 	var lua = ClassDB.instantiate("LuaAPI") if ClassDB.class_exists("LuaAPI") else null
 	if lua == null:
 		return "Lua を起動できませんでした。"
 	lua.memory_limit = 4 * 1024 * 1024
 	lua.bind_libraries(["base", "debug"])
-	var result = lua.do_string(EVALUATE, [source, String(context.get("faction", "")),
-		String(context.get("choice", "")), String(context.get("battle", ""))])
+	var result = lua.do_string(EVALUATE, [source, String(facts.get("faction", "")),
+		String(facts.get("choice", "")), String(facts.get("battle", ""))])
 	if result is bool or result is String:
 		return result
 	return str(result.message) if result is Object and result.get("message") != null else "条件を評価できませんでした。"
