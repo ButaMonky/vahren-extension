@@ -209,7 +209,7 @@ func set_preview_tracks(hidden: Dictionary, muted: Dictionary, solo: String) -> 
 	_preview_solo = solo
 
 
-func seek(time: float, playing := false) -> void:
+func seek(time: float, playing := false, clock := {}) -> void:
 	var at := clampf(time, 0.0, float(shot.get("duration", 0)))
 	var rewind := at < seconds
 	var preview := not _preview_hidden.is_empty() or not _preview_muted.is_empty() or not _preview_solo.is_empty()
@@ -220,15 +220,15 @@ func seek(time: float, playing := false) -> void:
 		document.tracks = shot.get("tracks", []).filter(func(track: Dictionary) -> bool:
 			return track.kind == Cuts.COMPOSITION or not _preview_hidden.has(track.id))
 	var sounds: Array = []
-	var frame := _sample_frame(document, at, [], sounds, playing, true, preview)
+	var frame := _sample_frame(document, at, [], sounds, playing, true, preview, true, clock)
 	_apply_frame(frame, _composition_resolution(frame.count))
 	_sync_audio(sounds, at, rewind)
 
 
 # 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
 func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool,
-		preview := false, allow_trails := true) -> Dictionary:
-	var pose := Cuts.sample(document, at, allow_trails and draw_branch, _bone_origins if draw_branch else null)
+		preview := false, allow_trails := true, clock := {}) -> Dictionary:
+	var pose := Cuts.sample(document, at, allow_trails and draw_branch, _bone_origins if draw_branch else null, clock)
 	if pose.has("has_battle_particles") and not _particle_map_projector.is_valid():
 		pose.particles = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("space") != "battle")
 		pose.erase("has_battle_particles")
@@ -278,8 +278,12 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 		if not play_child and not show_child:
 			continue
 		var child_path := path + [fragment.get("playback_id", fragment.id)] if play_child else []
+		var child_clock := clock
+		if not clock.is_empty():
+			child_clock = clock.duplicate()
+			child_clock.origin = float(clock.get("origin", 0.0)) + at - float(fragment.time)
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child,
-			false, allow_trails)
+			false, allow_trails, child_clock)
 		if show_child:
 			children.append(_composition_frame(fragment, child))
 			count += child.count + 1

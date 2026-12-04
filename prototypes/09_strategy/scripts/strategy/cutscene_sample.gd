@@ -1,6 +1,8 @@
 # 戦略の演出画面とゲームで同じ時刻を使う。再生前の状態は読まず、時刻から全項目を求める。
 extends RefCounted
 
+const Motion := preload("cutscene_motion.gd")
+
 const Keyframes := preload("res://scripts/keyframes.gd")
 const Bursts := preload("cutscene_particle_bursts.gd")
 const Followups := preload("cutscene_particle_followups.gd")
@@ -244,6 +246,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "分割グループ「%s」に種類の異なるトラックがあります。" % group_id
 		group.spans.append([float(start), float(end)])
 		groups[group_id] = group
+		if not track.get("run_during_wait", false) is bool:
+			return "クリック待ちの間の動きはチェックで指定してください。"
 		if track.has("source_clock") and kind not in ["audio", COMPOSITION]:
 			return "トラック「%s」には素材の読み始めを指定できません。" % track.id
 		if kind == "audio" and not _valid_source_in(track):
@@ -340,7 +344,7 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		for prop in key_map:
 			# PNGへ切り替えた間も、形に戻すときのぼかしキーは保持する。
 			var mask_key: bool = track.has("mask") and MASK_CHANNELS.has(prop)
-			if (not schema.has(prop) and not mask_key) or not _keys_match(prop, key_map[prop], schema.get(prop, 0.0), horizon, kind):
+			if (not schema.has(prop) and not mask_key) or not _keys_match(prop, key_map[prop], schema.get(prop, 0.0), horizon, kind, true):
 				return "トラック「%s」のキーを確認してください。" % track.id
 		used[track.id] = true
 	var trails := 0
@@ -592,11 +596,12 @@ static func _value_matches(prop: String, value: Variant, example: Variant, kind:
 	return _num(value)
 
 
-static func _keys_match(prop: String, keys: Variant, example: Variant, duration: float, kind: String) -> bool:
+static func _keys_match(prop: String, keys: Variant, example: Variant, duration: float, kind: String, motion := false) -> bool:
 	if not keys is Array:
 		return false
 	var previous := -1.0
-	for key in keys:
+	for index in keys.size():
+		var key: Variant = keys[index]
 		if not key is Array or key.size() < 2 or key.size() > 4 or not _num(key[0]) or not _value_matches(prop, key[1], example, kind):
 			return false
 		var time := float(key[0])
@@ -604,7 +609,16 @@ static func _keys_match(prop: String, keys: Variant, example: Variant, duration:
 			return false
 		previous = time
 		var ease: Variant = key[2] if key.size() >= 3 else "linear"
-		if ease not in EASINGS or (prop == "reveal_speed" and key.size() >= 3 and ease != "step"):
+		if ease not in EASINGS:
+			if not motion or ease not in Motion.METHODS or is_discrete_channel(prop, example):
+				return false
+			if index == keys.size() - 1 and ease not in Motion.ENDLESS:
+				return false
+			if ease in Motion.ENDLESS and not _num(key[1]):
+				return false
+			if not Motion.valid_settings(ease, key[3] if key.size() == 4 else null).is_empty():
+				return false
+		if prop == "reveal_speed" and key.size() >= 3 and ease != "step":
 			return false
 		if ease == "curve":
 			if key.size() != 4 or not key[3] is Array or key[3].size() != 4:
@@ -623,11 +637,11 @@ static func camera_at(track: Dictionary, at: float) -> Dictionary:
 	for channel: String in track.get("keys", {}):
 		var keys: Array = track.keys[channel]
 		if not keys.is_empty():
-			pose[channel] = Keyframes.sample(keys, key_time)
+			pose[channel] = Motion.sample(keys, key_time, track.get("split_group", track.id))
 	return pose
 
 
-static func sample(shot: Dictionary, time: float, include_trails := true, origins: BoneEmitters.Origins = null) -> Dictionary:
+static func sample(shot: Dictionary, time: float, include_trails := true, origins: BoneEmitters.Origins = null, clock := {}) -> Dictionary:
 	var duration := float(shot.get("duration", 0))
 	var at := clampf(time, 0.0, duration)
 	var result := {"backgrounds": [], "portraits": [], "captions": [], "audio": [], "effects": [],
@@ -641,10 +655,11 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		var kind: String = track.kind
 		if at < start or at > end or (at == end and (end < duration or kind == COMPOSITION)):
 			continue
+		var travel := Motion.key_time(track, at, clock)
 		if kind == "camera":
-			result.camera = camera_at(track, at)
+			result.camera = camera_at(track, travel)
 			continue
-		var key_time := at - key_origin(track)
+		var key_time := travel - key_origin(track)
 		if kind == CAMERA_SHAKE:
 			camera_shake += Shake.offset(track.get("shake", {}), key_time, _key_horizon(track),
 				track.get("split_group", track.id))
@@ -757,7 +772,7 @@ static func _track_pose(track: Dictionary, key_time: float) -> Dictionary:
 				elif prop == "text":
 					caption_onset = float(previous[0])
 		else:
-			pose[prop] = Keyframes.sample(keys, key_time)
+			pose[prop] = Motion.sample(keys, key_time, track.get("split_group", track.id))
 	if pose.get("color") is String:
 		pose["color"] = Color(pose.color)
 	if pose.get("outline_color") is String:
@@ -874,7 +889,7 @@ static func _sample_mask(track: Dictionary, offset: float) -> Dictionary:
 			mask[field] = 0.0
 		else:
 			var keys: Array = key_map.get(channel, [])
-			mask[field] = float(mask[field]) if keys.is_empty() else Keyframes.sample(keys, offset)
+			mask[field] = float(mask[field]) if keys.is_empty() else Motion.sample(keys, offset, track.get("split_group", track.id))
 	return mask
 
 
@@ -1002,6 +1017,7 @@ static func _followup_state(track: Dictionary) -> Dictionary:
 	return {"emitter":emitter, "seed":int(emitter.seed), "origin":key_origin(track),
 		"position":Vector2(base.get("x", CHANNELS.particle.x), base.get("y", CHANNELS.particle.y)),
 		"key_x":keys.get("x", []), "key_y":keys.get("y", []),
+		"track_id":track.get("split_group", track.id),
 		"removes":segments.any(func(segment: Dictionary) -> bool: return segment.response == "remove"),
 		"acceleration":acceleration, "drag":float(emitter.get("drag", 0.0)),
 		"direction":deg_to_rad(float(emitter.angle)) - PI * 0.5, "spread":deg_to_rad(float(emitter.spread)),
@@ -1019,9 +1035,9 @@ static func _followup_birth(state: Dictionary, time: float, ordinal: int, parent
 	if parent_position == null:
 		var at := time - float(state.origin)
 		if not state.key_x.is_empty():
-			point.x = Keyframes.sample(state.key_x, at)
+			point.x = Motion.sample(state.key_x, at, state.track_id)
 		if not state.key_y.is_empty():
-			point.y = Keyframes.sample(state.key_y, at)
+			point.y = Motion.sample(state.key_y, at, state.track_id)
 	if not state.emission.is_empty():
 		point += Emission.offset(state.emission, state.axes, ordinal, seed)
 	var angle := float(state.direction) + (_particle_scatter(ordinal, seed) - 0.5) * float(state.spread)
@@ -1177,9 +1193,9 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 			else:
 				position = origin
 				if not key_x.is_empty():
-					position.x = Keyframes.sample(key_x, birth)
+					position.x = Motion.sample(key_x, birth, track.get("split_group", track.id))
 				if not key_y.is_empty():
-					position.y = Keyframes.sample(key_y, birth)
+					position.y = Motion.sample(key_y, birth, track.get("split_group", track.id))
 			if shaped:
 				position += Emission.offset(emission, axes, i, seed)
 			if capacity > 0:
