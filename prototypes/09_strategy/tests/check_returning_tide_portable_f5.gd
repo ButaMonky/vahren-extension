@@ -159,7 +159,10 @@ func _send_portable() -> void:
 	var title := await _wait_scene(battle, STRATEGY_SCENE)
 	if title == null:
 		return
-	if not _check(DirAccess.copy_absolute(_slot, _transfer.path_join(SLOT_COPY)) == OK, "F5枠を移設用に複製"):
+	var suspended: Dictionary = Loader.load_json(_slot)
+	if not _check(Marshalls.base64_to_raw(suspended.get("active_battle", {}).get("checkpoint", "")) == bytes
+			and DirAccess.copy_absolute(_slot, _transfer.path_join(SLOT_COPY)) == OK,
+			"タイトルに戻った後も同じ戦闘記録のF5枠を複製"):
 		return
 	var receipt := {"project": _project_root(), "profile": OS.get_user_data_dir(), "slot": _slot,
 		"package": package, "tick": tick, "hp": health, "state": state,
