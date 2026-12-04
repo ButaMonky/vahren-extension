@@ -10,6 +10,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -43,6 +44,13 @@ struct Rng {
 };
 
 // 効果の定義（effects.json の1つ分）。時間はすべて刻みに直してある
+// 常に同じ周期処理の位置から、対象1人の値だけをLuaへ渡す。
+struct EffectPulse {
+	int effect, unit, tick, stacks;
+	float hp, max_hp;
+};
+using EffectPulseHandler = std::function<float(const EffectPulse &)>;
+
 struct EffectDef {
 	int stack = 2;                        // 重なり方：0 = add（足す）、1 = max（強い方）、2 = refresh（1重のまま時間を戻す）
 	// 足す方式と強い方を残す方式で許す重なりの上限。
@@ -381,7 +389,8 @@ public:
 	void finish_setup();
 
 	// ---- 進める ----
-	void step();
+	void step(const uint8_t *scripted_effects = nullptr, size_t scripted_count = 0,
+			const EffectPulseHandler &evaluate = {});
 	// 戦闘の途中で地形を変える（氾濫・土砂崩れなど）。cells はマスの番号。
 	// 道の下ごしらえを作り直し、部隊の道を引き直させる
 	// 戦闘の途中で地図そのものを差し替える（マップの切り替え）。positions はユニットごとの新しい位置（id の順）。
@@ -472,7 +481,7 @@ private:
 	// この兵種が持つ対象効果への耐性を返す。未設定はゼロ。
 	float resist_of(const Unit &u, const EffectDef &d) const;
 	void add_stacks(Unit &u, int def, int stacks, bool ground);
-	void update_effects();
+	void update_effects(const uint8_t *scripted_effects, size_t scripted_count, const EffectPulseHandler &evaluate);
 	std::vector<int> region;   // マスごとの歩行区域。歩けないマスは -1。
 	std::vector<int> gate_team;  // 味方だけ通れる門のマス：通れる陣営（-1 = 門ではない）。区域を分ける壁として数え、敵は入れない
 	bool gate_blocks(const Unit &u, int c) const { return !u.fly && c >= 0 && c < (int)gate_team.size() && gate_team[c] >= 0 && gate_team[c] != u.team; }

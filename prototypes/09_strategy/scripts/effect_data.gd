@@ -26,7 +26,7 @@ const STACK_NAMES := ["足す（add）", "強い方（max）", "時間を戻す�
 const EFFECT_DEFAULTS := {
 	"name": "", "color": "#ffffff", "stack": "refresh", "max_stacks": 1, "duration_sec": 0.0, "period_sec": 1.0,
 	"hp_per_period": 0.0, "speed_mul": 1.0, "atk_mul": 1.0, "cooldown_mul": 1.0, "def_add": 0.0, "range_add": 0.0,
-	"resist": "", "fly_immune": false,
+	"resist": "", "fly_immune": false, "period_lua": "",
 }
 
 
@@ -56,6 +56,9 @@ static func private_effect_problem(raw: Variant, stock: Dictionary) -> String:
 			var field: Array = NUMBERS[key]
 			if not (value is float or value is int) or not is_finite(float(value)) or float(value) < field[1] or float(value) > field[2]:
 				return "効果「%s」の「%s」の範囲を確認してください。" % [id, field[0]]
+		var source: Variant = definition.get("period_lua", "")
+		if not source is String or source.to_utf8_buffer().size() > 65536:
+			return "効果「%s」の周期Luaを確認してください（64 KiBまで）。" % id
 		var stacks := float(definition.get("max_stacks", EFFECT_DEFAULTS.max_stacks))
 		if stacks != floorf(stacks):
 			return "効果「%s」の重なりの上限は整数で指定してください。" % id

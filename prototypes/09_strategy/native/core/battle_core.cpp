@@ -405,7 +405,7 @@ uint32_t Battle::effects_at(Vec2 p, bool fly) const {
 }
 
 // ---- 1刻み ----
-void Battle::step() {
+void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const EffectPulseHandler &evaluate) {
 	events.clear();
 	impacts.clear();
 	launches.clear();
@@ -433,7 +433,7 @@ void Battle::step() {
 	double t3 = now_us();
 	separate();
 	apply_hazards();
-	update_effects();
+	update_effects(scripted_effects, scripted_count, evaluate);
 	if (has_fixed_strikes) {
 		for (Unit &u : units) {
 			if (u.alive && u.strike.start_tick >= 0) {
@@ -1789,7 +1789,7 @@ void Battle::apply_effect(int unit, int def, int stacks) {
 }
 
 // 毎刻み：古い効果を消す → 地形・印・効果範囲からかける → 体力の増減 → 数値の計算し直し（ユニットの番号の順）
-void Battle::update_effects() {
+void Battle::update_effects(const uint8_t *scripted_effects, size_t scripted_count, const EffectPulseHandler &evaluate) {
 	if (effect_defs.empty()) {
 		return;
 	}
@@ -1845,7 +1845,10 @@ void Battle::update_effects() {
 		for (const ActiveEffect &a : u.active) {
 			const EffectDef &d = effect_defs[a.def];
 			float f = 1.0f - resist_of(u, d);
-			if (d.hp_per_period != 0.0f && tick % d.period_ticks == 0) {
+			const bool scripted = scripted_effects && (size_t)a.def < scripted_count && scripted_effects[a.def];
+			if (scripted && tick % d.period_ticks == 0) {
+				hp_change += evaluate({a.def, u.id, tick, a.stacks, u.hp, u.max_hp}) * f;
+			} else if (!scripted && d.hp_per_period != 0.0f && tick % d.period_ticks == 0) {
 				hp_change += d.hp_per_period * (float)a.stacks * f;
 			}
 			sp *= 1.0f + (d.speed_mul - 1.0f) * f;

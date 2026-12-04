@@ -7,6 +7,7 @@
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/callable.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
@@ -79,6 +80,7 @@ public:
 
 	// 進める・命令
 	void step();
+	void step_effect_pulses(const PackedByteArray &enabled, const Callable &evaluate);
 	PackedByteArray capture_checkpoint() const;
 	bool restore_checkpoint(const PackedByteArray &data);
 	void set_squad_formation(int squad, int kind) { battle.set_squad_formation(squad, kind); }

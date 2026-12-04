@@ -3,6 +3,7 @@ extends AcceptDialog
 
 const EffectData := preload("res://scripts/effect_data.gd")
 const Loader := preload("res://scripts/data_loader.gd")
+const EffectPeriodLua := preload("res://scripts/effect_period_lua.gd")
 
 signal edited
 
@@ -271,6 +272,96 @@ func _rebuild() -> void:
 	fly.button_pressed = definition.fly_immune
 	fly.toggled.connect(_set_field.bind("fly_immune", id))
 	_add_row("飛行ユニット", fly)
+	var period := Button.new()
+	period.name = &"ScenarioEffectPeriodLua"
+	period.text = "Luaを書く…" if String(definition.period_lua).is_empty() else "Luaを編集…"
+	period.pressed.connect(_open_period_lua.bind(id))
+	_add_row("周期のLua", period)
+
+
+func _open_period_lua(id: String) -> void:
+	var dialog := AcceptDialog.new()
+	dialog.title = "周期のLua"
+	dialog.dialog_hide_on_ok = false
+	dialog.ok_button_text = "保存"
+	dialog.get_ok_button().name = &"ScenarioEffectPeriodSave"
+	dialog.add_cancel_button("キャンセル")
+	dialog.canceled.connect(dialog.queue_free)
+	var body := VBoxContainer.new()
+	body.custom_minimum_size = Vector2(720, 365)
+	dialog.add_child(body)
+	var help := Label.new()
+	help.text = "体力欄に代えてLuaの heal(量) または damage(量) を使います。"
+	body.add_child(help)
+	var reading := Label.new()
+	reading.text = "hp() / max_hp() / effect_stacks() / battle_tick()"
+	body.add_child(reading)
+	var edit := CodeEdit.new()
+	edit.name = &"ScenarioEffectPeriodSource"
+	edit.gutters_draw_line_numbers = true
+	edit.text = _definitions()[id].get("period_lua", "")
+	edit.placeholder_text = "if hp() < max_hp() then heal(3) end"
+	edit.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_child(edit)
+	var sample := HBoxContainer.new()
+	body.add_child(sample)
+	var entries := [
+		_period_sample(sample, "体力", 60, 0, 100000),
+		_period_sample(sample, "最大体力", 100, 1, 100000),
+		_period_sample(sample, "重なり", 1, 1, 100),
+		_period_sample(sample, "刻み", 30, 0, 1000000),
+	]
+	var result := Label.new()
+	result.name = &"ScenarioEffectPeriodResult"
+	result.clip_text = true
+	result.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var run := Button.new()
+	run.name = &"ScenarioEffectPeriodTry"
+	run.text = "試す"
+	run.pressed.connect(func():
+		if entries[0].value > entries[1].value:
+			result.text = "下見の体力は最大体力以下にしてください。"
+			result.tooltip_text = result.text
+			return
+		var runner := EffectPeriodLua.new()
+		var problem := runner.compile(0, edit.text)
+		if not problem.is_empty():
+			result.text = problem
+		else:
+			var trial := runner.evaluate(0, entries[0].value, entries[1].value, int(entries[2].value), int(entries[3].value))
+			var change := float(trial.amount)
+			var sign_text := "+" if change > 0.0 else ""
+			result.text = String(trial.problem) if not String(trial.problem).is_empty() else "体力 %s%.2f" % [sign_text, change]
+		result.tooltip_text = result.text)
+	sample.add_child(run)
+	body.add_child(result)
+	edit.text_changed.connect(func():
+		result.text = ""
+		result.tooltip_text = "")
+	dialog.confirmed.connect(func():
+		if not edit.text.is_empty():
+			var problem := EffectPeriodLua.new().compile(0, edit.text)
+			if not problem.is_empty():
+				result.text = problem
+				result.tooltip_text = problem
+				return
+		_set_field(edit.text, "period_lua", id)
+		dialog.queue_free()
+		_rebuild())
+	add_child(dialog)
+	dialog.popup_centered()
+
+
+func _period_sample(parent: Container, title_text: String, value: float, minimum: float, maximum: float) -> SpinBox:
+	var label := Label.new()
+	label.text = title_text
+	parent.add_child(label)
+	var field := SpinBox.new()
+	field.min_value = minimum
+	field.max_value = maximum
+	field.value = value
+	parent.add_child(field)
+	return field
 
 
 # 保存は今までどおり hp_per_period（負＝ダメージ）。画面では「ダメージ／回復」と正の数で入れる。

@@ -35,6 +35,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_troops", "squad", "types"), &BattleNative::add_troops);
 	ClassDB::bind_method(D_METHOD("finish_setup"), &BattleNative::finish_setup);
 	ClassDB::bind_method(D_METHOD("step"), &BattleNative::step);
+	ClassDB::bind_method(D_METHOD("step_effect_pulses", "enabled", "evaluate"), &BattleNative::step_effect_pulses);
 	ClassDB::bind_method(D_METHOD("set_squad_formation", "squad", "kind"), &BattleNative::set_squad_formation);
 	ClassDB::bind_method(D_METHOD("set_squad_hold", "squad", "on"), &BattleNative::set_squad_hold);
 	ClassDB::bind_method(D_METHOD("release_squad", "squad"), &BattleNative::release_squad);
@@ -448,6 +449,21 @@ void BattleNative::add_troops(int squad, const PackedInt32Array &types) {
 
 void BattleNative::finish_setup() { battle.finish_setup(); }
 void BattleNative::step() { battle.step(); }
+
+void BattleNative::step_effect_pulses(const PackedByteArray &enabled, const Callable &evaluate) {
+	if (enabled.is_empty() || !evaluate.is_valid()) {
+		battle.step();
+		return;
+	}
+	battle.step(enabled.ptr(), (size_t)enabled.size(), [&evaluate](const vx::EffectPulse &pulse) -> float {
+		const Variant value = evaluate.call(pulse.effect, pulse.unit, pulse.tick, pulse.stacks, pulse.hp, pulse.max_hp);
+		if (value.get_type() != Variant::FLOAT && value.get_type() != Variant::INT) {
+			return 0;
+		}
+		const double delta = (double)value;
+		return std::isfinite(delta) && std::abs(delta) <= 9999.0 ? (float)delta : 0.0f;
+	});
+}
 void BattleNative::order_move(int squad, Vector2 p) { battle.order_move(squad, vx::Vec2(p.x, p.y)); }
 void BattleNative::order_attack(int squad, int target) { battle.order_attack(squad, target); }
 
