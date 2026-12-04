@@ -3,13 +3,16 @@ extends ConfirmationDialog
 
 const Loader := preload("res://scripts/data_loader.gd")
 const Deploy := preload("res://scripts/deploy.gd")
+const Document := preload("res://scripts/strategy/scenario_authoring.gd")
 const UnitChip := preload("res://scripts/formation_unit_chip.gd")
 const DIR_NAMES := {"west": "西", "east": "東", "north": "北", "south": "南"}
 
 var map
 var units: Dictionary
 var launch: Callable
+var work := {}
 
+var _work_status: Label
 var _direction: OptionButton
 var _teams: Array[Dictionary] = []
 var _totals: Label
@@ -44,12 +47,25 @@ func _ready() -> void:
 		_direction.set_item_metadata(_direction.item_count - 1, id)
 	heading.add_child(_direction)
 	_direction.item_selected.connect(_choice_changed)
+	var work_gap := Control.new()
+	work_gap.custom_minimum_size.x = 12
+	heading.add_child(work_gap)
+	var choose_work := Button.new()
+	choose_work.name = "TrialChooseWork"
+	choose_work.text = "作品を選ぶ…"
+	choose_work.pressed.connect(_choose_work)
+	heading.add_child(choose_work)
+	_work_status = _label("作品未選択（兵種で編成）")
+	_work_status.name = "TrialWorkStatus"
+	_work_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_work_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	heading.add_child(_work_status)
 	var grid := GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 12)
 	grid.add_theme_constant_override("v_separation", 8)
 	box.add_child(grid)
-	for caption in ["陣営", "隊長の兵種", "兵の兵種", "兵数（隊長を除く）"]:
+	for caption in ["陣営", "隊長", "兵の兵種", "兵数（隊長を除く）"]:
 		grid.add_child(_label(caption))
 	_add_team(grid, "攻め", "TrialAttack", 0)
 	_add_team(grid, "守り", "TrialDefend", 1)
@@ -92,16 +108,17 @@ func _add_team(grid: GridContainer, side: String, prefix: String, team: int) -> 
 	grid.add_child(_label(side))
 	var leader := _unit_choice(prefix + "Leader", team)
 	var troop := _unit_choice(prefix + "Troop", team)
-	grid.add_child(leader)
-	grid.add_child(troop)
 	var count := SpinBox.new()
 	count.name = prefix + "Count"
 	count.max_value = Loader.TEST_BATTLE_MAX_TROOPS
 	count.step = 1
 	count.value = 3
-	grid.add_child(count)
 	count.value_changed.connect(_number_changed)
-	_teams.append({"leader": leader, "troop": troop, "count": count})
+	var entry := {"team": team, "leader": leader, "troop": troop, "count": count}
+	grid.add_child(_leader_controls(entry, prefix))
+	grid.add_child(troop)
+	grid.add_child(count)
+	_teams.append(entry)
 
 
 # 候補に付けた絵は、選択後もボタンに表示される。
@@ -112,6 +129,14 @@ func _unit_choice(node_name: String, team: int) -> OptionButton:
 	choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	choice.custom_minimum_size.x = 190
 	choice.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_fill_units(choice, team)
+	choice.item_selected.connect(_choice_changed)
+	return choice
+
+
+func _fill_units(choice: OptionButton, team: int) -> void:
+	var previous := _selected(choice)
+	choice.clear()
 	for id: String in units:
 		var index := choice.item_count
 		choice.add_item(String(units[id].get("name", id)))
@@ -121,26 +146,128 @@ func _unit_choice(node_name: String, team: int) -> OptionButton:
 		choice.set_item_metadata(index, id)
 		if id == "soldier":
 			choice.select(index)
-	choice.item_selected.connect(_choice_changed)
-	return choice
+	_pick(choice, previous)
+
+
+func _leader_controls(entry: Dictionary, prefix: String) -> HBoxContainer:
+	var box := HBoxContainer.new()
+	var mode := OptionButton.new()
+	mode.name = prefix + "LeaderMode"
+	mode.add_item("兵種")
+	mode.add_item("人材")
+	mode.tooltip_text = "作品を選ぶと、その作品の人材を隊長にできます。"
+	box.add_child(mode)
+	box.add_child(entry.leader)
+	var person := OptionButton.new()
+	person.name = prefix + "Person"
+	person.fit_to_longest_item = false
+	person.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	person.custom_minimum_size.x = entry.leader.custom_minimum_size.x
+	person.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	box.add_child(person)
+	entry["mode"] = mode
+	entry["person"] = person
+	mode.item_selected.connect(func(_index: int):
+		_sync_leader_mode(entry)
+		if mode.selected == 1:
+			_use_person(entry)
+		_refresh())
+	person.item_selected.connect(func(_index: int):
+		_use_person(entry)
+		_refresh())
+	_fill_people(entry)
+	return box
+
+
+func _choose_work() -> void:
+	var picker := FileDialog.new()
+	picker.name = "TrialWorkPicker"
+	picker.title = "試験戦闘で使う作品を開く"
+	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	picker.access = FileDialog.ACCESS_FILESYSTEM
+	picker.filters = PackedStringArray(["*.json ; 作品のJSON"])
+	picker.file_selected.connect(func(path: String):
+		_open_work(path)
+		picker.queue_free())
+	picker.canceled.connect(picker.queue_free)
+	add_child(picker)
+	picker.popup_centered_ratio(0.75)
+
+
+func _open_work(path: String) -> void:
+	var document := Document.new()
+	if document.open(path) != OK:
+		_work_status.text = "作品を開けません：" + document.problem
+		_work_status.tooltip_text = _work_status.text
+		if not work.is_empty():
+			_work_status.text += "（選択中の作品は変更していません）"
+		return
+	work = Loader.test_battle_work(document.data)
+	units = Loader.units_for(work)
+	var count: int = work.get("persons", []).size()
+	_work_status.text = "%s（人材 %d人）" % [document.data.get("name", path.get_file()), count]
+	_work_status.tooltip_text = path
+	for entry: Dictionary in _teams + _extras:
+		_fill_units(entry.leader, entry.team)
+		_fill_units(entry.troop, entry.team)
+		_fill_people(entry)
+	_refresh()
+
+
+func _fill_people(entry: Dictionary) -> void:
+	var choice: OptionButton = entry.person
+	choice.clear()
+	for person: Dictionary in work.get("persons", []):
+		if not units.has(person.get("leader", "")):
+			continue
+		var index := choice.item_count
+		choice.add_item("%s（Lv %d）" % [person.get("name", person.id), person.get("level", 1)])
+		var icon := _unit_chips.texture(units, person.leader, entry.team)
+		if icon != null:
+			choice.set_item_icon(index, icon)
+		choice.set_item_metadata(index, person.id)
+	entry.mode.select(0)
+	entry.mode.set_item_disabled(1, choice.item_count == 0)
+	_sync_leader_mode(entry)
+
+
+func _sync_leader_mode(entry: Dictionary) -> void:
+	entry.leader.visible = entry.mode.selected == 0
+	entry.person.visible = entry.mode.selected == 1
+
+
+func _use_person(entry: Dictionary) -> void:
+	for person: Dictionary in work.get("persons", []):
+		if person.id == _selected(entry.person):
+			_pick(entry.troop, String(person.get("troop", "")))
+			entry.count.set_value_no_signal(clampi(int(person.get("troops", 0)), 0, Loader.TEST_BATTLE_MAX_TROOPS))
+			return
 
 
 func _selected(choice: OptionButton) -> String:
 	return String(choice.get_item_metadata(choice.selected)) if choice.selected >= 0 else ""
 
 
-func _setup() -> Dictionary:
+func _setup(include_people := true) -> Dictionary:
 	var teams: Array[Dictionary] = []
 	for row in _teams:
-		teams.append({"leader": _selected(row.leader), "troop": _selected(row.troop), "count": int(row.count.value)})
+		teams.append(_row_setup(row, include_people))
 	var setup := {"attack_dir": _selected(_direction), "teams": teams}
 	if not _extras.is_empty():
 		var extra: Array[Dictionary] = []
 		for row in _extras:
-			extra.append({"team": row.team, "leader": _selected(row.leader), "troop": _selected(row.troop),
-				"count": int(row.count.value)})
+			var entry := _row_setup(row, include_people)
+			entry["team"] = row.team
+			extra.append(entry)
 		setup.extra_squads = extra
 	return setup
+
+
+func _row_setup(row: Dictionary, include_people: bool) -> Dictionary:
+	var entry := {"leader": _selected(row.leader), "troop": _selected(row.troop), "count": int(row.count.value)}
+	if include_people and row.mode.selected == 1:
+		entry["leader_person"] = _selected(row.person)
+	return entry
 
 
 # 部隊の行を足す。消すときは行の「×」。
@@ -157,16 +284,16 @@ func add_squad(team: int, leader := "", troop := "", count := 3) -> void:
 	var troop_choice := _unit_choice("Troop", team)
 	_pick(leader_choice, leader)
 	_pick(troop_choice, troop)
-	row.add_child(leader_choice)
-	row.add_child(troop_choice)
 	var amount := SpinBox.new()
 	amount.name = "Count"
 	amount.max_value = Loader.TEST_BATTLE_MAX_TROOPS
 	amount.step = 1
 	amount.value = count
 	amount.value_changed.connect(_number_changed)
-	row.add_child(amount)
 	var entry := {"team": team, "leader": leader_choice, "troop": troop_choice, "count": amount, "row": row}
+	row.add_child(_leader_controls(entry, ""))
+	row.add_child(troop_choice)
+	row.add_child(amount)
 	var remove := Button.new()
 	remove.name = "Remove"
 	remove.text = "×"
@@ -251,7 +378,7 @@ func _people(setup: Dictionary) -> Array[int]:
 
 
 func _problem(setup: Dictionary) -> String:
-	var stage := Loader.test_battle_stage(setup, units)
+	var stage := Loader.test_battle_stage(setup, units, work)
 	if not stage.problem.is_empty():
 		return stage.problem
 	var people := _people(setup)
@@ -262,14 +389,13 @@ func _problem(setup: Dictionary) -> String:
 			return "%sの配置区域が狭く、部隊の先頭の位置が重なります。配置区域を広げるか、部隊を減らしてください。" % (
 				"攻め" if crowded == 0 else "守り")
 	for team in setup.teams.size():
-		var rows: Array = [setup.teams[team]]
-		for row: Dictionary in setup.get("extra_squads", []):
-			if int(row.team) == team:
-				rows.append(row)
 		var needs_ground := false
-		for row: Dictionary in rows:
-			needs_ground = needs_ground or units[row.leader].get("move", "foot") != "fly" or (
-				row.count > 0 and units[row.troop].get("move", "foot") != "fly")
+		for squad: Dictionary in stage.squads:
+			if squad.team != team:
+				continue
+			needs_ground = needs_ground or units[squad.leader].get("move", "foot") != "fly"
+			for troop: Dictionary in squad.troops:
+				needs_ground = needs_ground or units[troop.type].get("move", "foot") != "fly"
 		var capacity := _capacity(team, stage.sides[str(team)], needs_ground)
 		var needed: int = people[team]
 		if capacity < needed:
@@ -328,7 +454,7 @@ func _start() -> void:
 	if get_ok_button().disabled:
 		return
 	if launch.call(_setup()):
-		_remember(_setup())
+		_remember(_setup(false))
 		hide()
 		queue_free()
 	else:
