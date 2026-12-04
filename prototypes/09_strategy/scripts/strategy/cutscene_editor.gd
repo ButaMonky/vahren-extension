@@ -6,9 +6,9 @@ signal history_changed
 
 const Cuts := preload("cutscene_sample.gd")
 const Clock := preload("cutscene_clock.gd")
+const Motion := preload("cutscene_motion.gd")
+const Terms := preload("res://scripts/editor/editor_terms.gd")
 const TEXT_MARKER_KIND := "種類"
-const TEXT_LABEL := "ラベル"
-const TEXT_STOP := "クリック待ち"
 const TEXT_PREVIEW_WAIT := "下見で待つ秒数"
 const TEXT_PREVIEW_WAIT_HELP := "下見ではこの秒数で進みます。遊ぶ画面ではクリックするまで止まります。"
 const TEXT_SKIP_WAIT := "クリック待ちを飛ばして再生"
@@ -414,7 +414,7 @@ class Timeline extends Control:
 			if index >= 0:
 				var marker: Dictionary = workbench._markers()[index]
 				if marker.get("kind") == Clock.KIND_STOP:
-					return "%s：%s（%.1f秒）" % [TEXT_STOP, marker.name, marker.get("preview_wait", Clock.DEFAULT_WAIT)]
+					return "%s：%s（%.1f秒）" % [Terms.text("marker.stop"), marker.name, marker.get("preview_wait", Clock.DEFAULT_WAIT)]
 		var hit := _band_hit(point)
 		if hit == BandHit.BODY:
 			return "ドラッグで帯とキーを移動。途中でShiftを押すと目盛りに吸着、Altで吸着なし。"
@@ -668,7 +668,7 @@ class Timeline extends Control:
 			var label_ink := Color("#ffdf9d") if marked else Color.WHITE
 			if marked:
 				draw_rect(Rect2(1, top + 1, LABELS - 3, ROW - 2), Color("#c4934c"), false, 1.0)
-			draw_string(font, Vector2(10, top + 17), "%02d  %s" % [i + 1, workbench._preview_track_label(track)], 0, LABELS - 15, 14, label_ink)
+			draw_string(font, Vector2(10, top + 17), "%02d  %s%s" % [i + 1, "∞ " if track.get("run_during_wait", false) else "", workbench._preview_track_label(track)], 0, LABELS - 15, 14, label_ink)
 			if i == workbench.selected:
 				var origin := Cuts.key_origin(track)
 				for pair: Array in track.get("keys", {}).get(workbench.channel, []):
@@ -766,6 +766,7 @@ class Timeline extends Control:
 
 
 func _ready() -> void:
+	add_to_group("cutscene_terms")
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var bar := HBoxContainer.new()
@@ -1193,7 +1194,9 @@ func _render_time() -> void:
 	_sync_split_button()
 	_sync_marker_navigation()
 	_sync_timeline_transport()
-	_canvas.seek(time, _playing and not _preview_clock.waiting)
+	var clock := {} if _preview_stops.is_empty() else {
+		"e": _preview_clock.e, "stops": _preview_stops, "waits": _preview_clock.waits}
+	_canvas.seek(time, _playing and not _preview_clock.waiting, clock)
 	_sync_preview_bounds()
 	_timeline.queue_redraw()
 
@@ -1269,8 +1272,8 @@ func _make_marker_controls(parent: Control) -> void:
 	waits.add_child(kind_label)
 	_marker_kind = OptionButton.new()
 	_marker_kind.name = &"TimelineMarkerKind"
-	_marker_kind.add_item(TEXT_LABEL)
-	_marker_kind.add_item(TEXT_STOP)
+	_marker_kind.add_item(Terms.text("marker.label"))
+	_marker_kind.add_item(Terms.text("marker.stop"))
 	_marker_kind.item_selected.connect(_change_marker_kind)
 	waits.add_child(_marker_kind)
 	var wait_label := Label.new()
@@ -2122,8 +2125,7 @@ func _rebuild_frame_table() -> void:
 		item.set_text(0, "%.3f" % entry[0])
 		item.set_text(1, _property_title(entry[1], track.kind))
 		item.set_text(2, str(key[1]))
-		item.set_text(3, String({"linear":"等速", "in":"加速", "out":"減速", "inout":"加速減速",
-			"step":"瞬時", "curve":"ベジェ"}.get(key[2] if key.size() > 2 else "linear", "")))
+		item.set_text(3, Terms.text("motion." + String(key[2] if key.size() > 2 else "linear")))
 		item.set_metadata(0, entry)
 		if channel == entry[1] and selected_key == entry[2]:
 			item.select(0)
@@ -2263,6 +2265,7 @@ func _rebuild() -> void:
 		selected_key = int(id)
 		seek(Cuts.key_origin(track) + float(keys[selected_key][0]))
 		_rebuild())
+	key_picker.name = &"StoryKeyList"
 	if Cuts.MASK_CHANNELS.has(prop):
 		_mask_key_picker = key_picker
 	elif track.kind == "caption":
@@ -2294,19 +2297,7 @@ func _rebuild() -> void:
 				key_picker.set_item_text(key_picker.selected, "%.2f 秒　%.2f%%" % [Cuts.key_origin(track) + float(key[0]), v])
 			_changed("キーの値を変更"))
 		if not Cuts.is_discrete_channel(channel, base):
-			var ease := Ease.new()
-			_fields.add_child(ease)
-			for field: SpinBox in ease.find_children("*", "SpinBox", true, false):
-				_watch_spin_edit(field)
-			ease.set_segment(String(key[2]) if key.size() > 2 else "linear", key[3] if key.size() > 3 else [])
-			ease.edit_started.connect(_begin_edit_group)
-			ease.edit_finished.connect(_finish_edit_group)
-			ease.changed.connect(func(kind: String, handles: Array):
-				key.resize(4 if kind == "curve" else 3)
-				key[2] = kind
-				if kind == "curve":
-					key[3] = handles
-				_changed("キーの曲線を変更"))
+			_motion_fields(key, selected_key == keys.size() - 1, Cuts.is_color_channel(channel))
 		_button(_fields, "このキーを消す", func():
 			var before := _edit_view()
 			keys.remove_at(selected_key)
@@ -2328,6 +2319,84 @@ func _rebuild() -> void:
 	elif remove_track.disabled:
 		remove_track.tooltip_text = "元の帯を外す前に、参照している子の粒子帯で連鎖を解除してください。"
 	_sync_preview_bounds()
+
+
+func _motion_fields(key: Array, last: bool, color: bool) -> void:
+	var method := String(key[2]) if key.size() > 2 else "linear"
+	var picker := OptionButton.new()
+	picker.name = &"StoryMotionMethod"
+	_label("移動方法")
+	_fields.add_child(picker)
+	for id: String in Motion.METHODS:
+		var term := "motion." + id
+		picker.add_item(Terms.text(term))
+		var index := picker.item_count - 1
+		picker.set_item_metadata(index, id)
+		var unavailable := (last and id not in Motion.ENDLESS) or (color and id in Motion.ENDLESS)
+		picker.set_item_disabled(index, unavailable)
+		picker.set_item_tooltip(index, "最後の中間点では、続いて動く移動方法だけ選べます。" if last and id not in Motion.ENDLESS else Terms.other_text(term))
+	picker.select(Motion.METHODS.find(method))
+	picker.item_selected.connect(func(index: int):
+		var next: String = Motion.METHODS[index]
+		var before := _edit_view()
+		var defaults: Dictionary = {"rate": {"rate": 90.0, "unit": "second"},
+			"random": {"interval": 0.1, "seed": 7, "range": 0.0}, "repeat": {"period": 1.0, "range": 0.0}}
+		key.resize(4 if next == "curve" or next in Motion.ENDLESS else 3)
+		key[2] = next
+		if next == "curve":
+			key[3] = [0.25, 0.25, 0.75, 0.75]
+		elif next in Motion.ENDLESS:
+			key[3] = defaults[next]
+		_rebuild()
+		_changed("移動方法を変更", before))
+	if method in Motion.ENDLESS:
+		_motion_numbers(key[3], method, last)
+	elif not last and method in ["in", "out", "inout", "curve"]:
+		var ease := Ease.new()
+		_fields.add_child(ease)
+		for field: SpinBox in ease.find_children("*", "SpinBox", true, false):
+			_watch_spin_edit(field)
+		ease.set_segment(method, key[3] if method == "curve" else [])
+		ease.edit_started.connect(_begin_edit_group)
+		ease.edit_finished.connect(_finish_edit_group)
+		ease.changed.connect(func(kind: String, handles: Array):
+			key.resize(4 if kind == "curve" else 3)
+			key[2] = kind
+			if kind == "curve":
+				key[3] = handles
+			picker.select(Motion.METHODS.find(kind))
+			_changed("キーの曲線を変更"))
+
+
+func _motion_numbers(settings: Dictionary, method: String, last: bool) -> void:
+	if method == "rate":
+		_motion_number(settings, "rate", "変化量", 0.0, -100000.0, 100000.0)
+		var units := OptionButton.new()
+		var choices := ["second", "frame"]
+		for id: String in choices:
+			units.add_item(Terms.text("unit." + id))
+		units.select(choices.find(settings.unit))
+		_fields.add_child(units)
+		units.item_selected.connect(func(index: int):
+			var before := _edit_view()
+			settings.unit = choices[index]
+			_changed("時間の単位を変更", before))
+	if method == "random":
+		_motion_number(settings, "interval", "間隔（秒）", 0.1, 0.01, 10.0)
+		_motion_number(settings, "seed", "種", 7.0, 0.0, 2147483647.0, 1.0)
+	if method == "repeat":
+		_motion_number(settings, "period", "周期（秒）", 1.0, 0.02, 60.0)
+	if last and method != "rate":
+		_motion_number(settings, "range", "幅", 0.0, 0.0, 100000.0)
+
+
+func _motion_number(settings: Dictionary, id: String, label: String, fallback: float,
+		low: float, high: float, step := 0.01) -> void:
+	var field := _number(label, float(settings.get(id, fallback)), low, high, func(value: float):
+		var before := _edit_view()
+		settings[id] = int(value) if id == "seed" else value
+		_changed(label + "を変更", before), step)
+	field.name = "StoryMotion_" + id
 
 
 # 長い本文や改行を含むキーでも、時刻と先頭の文字を一覧に収める。
@@ -2363,7 +2432,7 @@ func _insert_keys(props: Array) -> void:
 					if not previous.is_empty():
 						value = previous[1]
 				else:
-					value = Cuts.Keyframes.sample(keys, t)
+					value = Motion.sample(keys, t, track.get("split_group", track.id))
 					if value is Color:
 						value = "#" + value.to_html()
 			var key := [t, value, "step" if discrete else "linear"]
@@ -2403,8 +2472,25 @@ func _set_shot_duration(value: float, field: SpinBox) -> void:
 	_changed("演出の長さを変更")
 
 
+func _refresh_term_style() -> void:
+	_marker_kind.set_item_text(0, Terms.text("marker.label"))
+	_marker_kind.set_item_text(1, Terms.text("marker.stop"))
+	_rebuild()
+	_sync_timeline()
+
+
 func _track_settings(track: Dictionary) -> void:
 	_length_field()
+	var run := CheckBox.new()
+	run.name = &"StoryRunDuringWait"
+	run.text = Terms.text("track.run_during_wait")
+	run.tooltip_text = "炎のゆらめきや回る飾りなど、クリック待ちで止まっている間も動かしたい物に付けます。"
+	run.button_pressed = track.get("run_during_wait", false)
+	_fields.add_child(run)
+	run.toggled.connect(func(value: bool):
+		var before := _edit_view()
+		track.run_during_wait = value
+		_changed(run.text, before))
 	_text("トラック名", String(track.get("title", "" if track.kind == Cuts.COMPOSITION else track.id)), func(v: String):
 		track.title = v
 		_changed("トラック名を変更"))

@@ -68,7 +68,8 @@ func _process(delta: float) -> void:
 
 func _apply_clock() -> void:
 	_clock = _stop_state.t
-	_canvas.seek(_clock, not _stop_state.waiting and not _stop_state.finished)
+	var clock := {} if _stops.is_empty() else {"e": _stop_state.e, "stops": _stops, "waits": _stop_state.waits}
+	_canvas.seek(_clock, not _stop_state.waiting and not _stop_state.finished, clock)
 	if _stop_state.finished:
 		_advance()
 	elif not _stops.is_empty():

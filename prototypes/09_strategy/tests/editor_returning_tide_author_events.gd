@@ -2,7 +2,7 @@
 extends "res://tests/editor_returning_tide_author_roster.gd"
 
 const Flow := preload("res://scripts/strategy/scenario_event.gd")
-const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
+const Terms := preload("res://scripts/editor/editor_terms.gd")
 const MANIFEST := "検証の対応.json"
 const NEXT_LABEL := {"dialogue": "クリック後", "shot": "次の場面", "lua_effect": "変更した後"}
 const RESULT_LABEL := {"win": "勝った後", "lose": "負けた後",
@@ -178,13 +178,35 @@ func _author_shot(shot, sample: Dictionary) -> bool:
 		for property: String in track.get("keys", {}):
 			if not _pick_track_channel(shot, property):
 				return false
-			for key: Array in track.keys[property]:
+			var keys: Array = track.keys[property]
+			var final: Array = keys.back()
+			# 旧データは次の点がないキーにも補間名を保存していた。
+			var temporary_end: bool = final[2] != "linear"
+			var extra_at := float(track.start) + float(final[0]) + 0.05
+			if temporary_end:
+				if extra_at > sample.duration:
+					_field(fields, "演出の長さ").value = extra_at
+				if extra_at > track.end:
+					fields.find_child("StoryTrackEnd", true, false).value = extra_at
+				shot.seek(extra_at)
+				fields.find_child("StoryAddChannelKey", true, false).pressed.emit()
+			for index in range(keys.size() - 1, -1, -1):
+				var key: Array = keys[index]
 				shot.seek(float(track.start) + float(key[0]))
 				fields.find_child("StoryAddChannelKey", true, false).pressed.emit()
 				_set_property(_field(fields, "キーの値"), key[1])
-				var ease := fields.find_child("MotionEasePreset", true, false) as OptionButton
-				if not _pick_text(ease, Ease.NAMES[Ease.KINDS.find(key[2])]):
+				if key[2] != "linear":
+					var method := fields.find_child("StoryMotionMethod", true, false) as OptionButton
+					if not _pick_text(method, Terms.text("motion." + String(key[2]))):
+						return false
+			if temporary_end:
+				shot.seek(extra_at)
+				fields.find_child("StoryAddChannelKey", true, false).pressed.emit()
+				if not _press(fields, "このキーを消す"):
 					return false
+				fields.find_child("StoryTrackEnd", true, false).value = track.end
+				if extra_at > sample.duration:
+					_field(fields, "演出の長さ").value = sample.duration
 	return true
 
 
