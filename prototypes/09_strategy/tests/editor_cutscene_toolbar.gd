@@ -1,0 +1,162 @@
+# 演出の操作帯を開き、再生・キーと追加の操作を同じ窓で確かめる。
+extends SceneTree
+
+const Editor := preload("res://scripts/strategy/cutscene_editor.gd")
+const Loader := preload("res://scripts/data_loader.gd")
+
+var _passed := 0
+var _failed := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var narrow := "--narrow" in OS.get_cmdline_user_args()
+	root.mode = Window.MODE_WINDOWED
+	root.size = Vector2i(1366, 768) if narrow else Vector2i(1920, 1080)
+	var work := Editor.new()
+	root.add_child(work)
+	work.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var project: Dictionary = Loader.load_json("res://data/strategy/city_workshop.json")
+	work.edit_shot(project.events[0].nodes[0].shot, project, "intro", "opening")
+	await _settle()
+	var previous := work.find_child("StoryFramePrevious", true, false) as Button
+	var next := work.find_child("StoryFrameNext", true, false) as Button
+	var add := work.find_child("StoryToolbarAddKey", true, false) as Button
+	var key_toggle := work.find_child("StoryKeyOptions", true, false) as Button
+	var marker_toggle := work.find_child("StoryMarkerOptions", true, false) as Button
+	_check(previous != null and next != null and add != null and key_toggle != null and marker_toggle != null,
+		"コマ送り・キー追加・キーと目印の追加操作は名前から見つかる")
+	if _failed == 0:
+		await _exercise(work, previous, next, add, key_toggle, marker_toggle)
+	work.queue_free()
+	await process_frame
+	print("演出の操作帯　成功 %d、失敗 %d" % [_passed, _failed])
+	quit(int(_failed != 0))
+
+
+# 通常表示と小窓の実際の位置を使い、入力して作品の値を確かめる。
+func _exercise(work, previous: Button, next: Button, add: Button, key_toggle: Button, marker_toggle: Button) -> void:
+	var key_panel := work.find_child("StoryKeyOptionsPopup", true, false) as PopupPanel
+	var marker_panel := work.find_child("StoryMarkerOptionsPopup", true, false) as PopupPanel
+	_check(key_panel != null and marker_panel != null and not key_panel.visible and not marker_panel.visible,
+		"通常の操作帯に目印の編集項目とキーの伸縮欄を広げない")
+	var view_width := root.get_visible_rect().size.x
+	var timeline_bar := marker_toggle.get_parent() as Control
+	_check(timeline_bar.get_global_rect().end.x <= view_width, "操作帯全体が画面の幅内にある")
+	work.seek(0.0)
+	_check(previous.disabled and previous.tooltip_text.contains("先頭"), "先頭で前に進めない理由が見える")
+	_click(next)
+	await _settle()
+	_check(is_equal_approx(work.time, 1.0 / 60.0), "ボタンで1コマだけ先へ")
+	_click(previous)
+	await _settle()
+	_check(is_zero_approx(work.time), "ボタンで1コマだけ戻る")
+	work._timeline.grab_focus()
+	_key(KEY_PAGEDOWN)
+	await _settle()
+	_check(is_equal_approx(work.time, 1.0 / 60.0), "タイムラインのPage Downで1コマ進む")
+	_key(KEY_PAGEUP)
+	await _settle()
+	_check(is_zero_approx(work.time), "タイムラインのPage Upで1コマ戻る")
+	work._select_display(1)
+	await _settle()
+	_check(timeline_bar.get_global_rect().end.x <= view_width, "項目のキー表示でも操作帯全体が画面内にある")
+	work._select_display(0)
+	work.select_track(1)
+	work.seek(0.35)
+	await _settle()
+	_check(not add.disabled, "帯の中でキーを追加できる")
+	var before: int = work.get_edit_history().position
+	_click(add)
+	await _settle()
+	_check(work.get_edit_history().position == before + 1 and work.selected_key >= 0, "操作帯から選んだ項目にキーを打てる")
+	var undo := work.find_child("StoryHistoryUndo", true, false) as Button
+	_click(undo)
+	await _settle()
+	_check(work.get_edit_history().position == before, "再生の隣にある履歴でキー追加を一回戻せる")
+	var copy := work.find_child("StoryKeyCopy", true, false) as Button
+	var paste := work.find_child("StoryKeyPaste", true, false) as Button
+	_check(copy.disabled and copy.tooltip_text.contains("選"), "キーを選ぶ前はコピーの理由を読める")
+	_check(paste.disabled and paste.tooltip_text.contains("コピー"), "コピー前は貼り付けできない理由を読める")
+	_click(add)
+	await _settle()
+	var track: Dictionary = work.shot.tracks[work.selected]
+	var channel: String = work.channel
+	var key: Array = track.keys[channel][work.selected_key]
+	work._select_key_ref([track.id, channel, float(key[0])], false)
+	await _settle()
+	_click(copy)
+	await _settle()
+	var count: int = track.keys[channel].size()
+	work.seek(0.49)
+	_click(paste)
+	await _settle()
+	_check(work.shot.tracks[work.selected].keys[channel].size() == count + 1,
+		"コピーと貼るを同じ操作帯で見つけ、元と同じ項目にキーを貼れる")
+	_click(key_toggle)
+	await _settle()
+	_check(key_panel.visible, "追加のキー操作はボタンから開く")
+	var stretch := work.find_child("StoryKeyStretch", true, false) as Button
+	_check(stretch.is_visible_in_tree() and stretch.disabled and stretch.tooltip_text.contains("2"),
+		"伸縮を開くと必要なキーの個数が分かる")
+	key_panel.hide()
+	await _settle()
+	_click(marker_toggle)
+	await _settle()
+	_check(marker_panel.visible, "目印の操作はボタンから開く")
+	var marker_add := work.find_child("TimelineMarkerAdd", true, false) as Button
+	var marker_count: int = work.shot.get("markers", []).size()
+	_click(marker_add)
+	await _settle()
+	_check(work.shot.get("markers", []).size() == marker_count + 1, "開いた目印の欄から再生位置に追加できる")
+	marker_panel.hide()
+	await _settle()
+	var capture := OS.get_environment("VAHREN_CUTSCENE_TOOLBAR_SHOT")
+	if not capture.is_empty() and DisplayServer.get_name() != "headless":
+		_check(root.get_texture().get_image().save_png(capture) == OK, "操作帯の実画面を記録する")
+
+
+# 画面の座標をルート窓または小窓へ届け、通常のクリックと同じ入力経路を通す。
+func _click(button: Control) -> void:
+	var window := button.get_window()
+	var point := button.get_global_transform_with_canvas() * (button.size * 0.5)
+	if window != root and window.is_embedded():
+		point += Vector2(window.position)
+		window = root
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	window.push_input(motion, true)
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = point
+		event.global_position = point
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+		event.pressed = down
+		window.push_input(event, true)
+
+
+# タイムラインへ届いたキーだけで移動する。
+func _key(code: Key) -> void:
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.pressed = true
+	root.push_input(event, true)
+
+
+func _settle() -> void:
+	for i in 4:
+		await process_frame
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+
+
+func _check(ok: bool, label: String) -> void:
+	if ok:
+		_passed += 1
+	else:
+		_failed += 1
+		print("NG ", label)
