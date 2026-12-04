@@ -31,7 +31,8 @@ func _run() -> void:
 	_simulation()
 	_story()
 	_author()
-	await _scenes()
+	for side in ["attack", "defend"]:
+		await _scenes(side)
 	_finish()
 
 
@@ -212,48 +213,80 @@ func _author() -> void:
 	editor.queue_free()
 
 
-# 戦闘画面から戦略へ戻り、保存し直した戦略でも時間切れ先へ進める。
-func _scenes() -> void:
+# 通常の入力経路へキーの押下と解放を送る。
+func _press_key(code: Key) -> void:
+	for pressed in [true, false]:
+		var key := InputEventKey.new()
+		key.keycode = code
+		key.pressed = pressed
+		root.push_input(key, true)
+
+
+# 画面自身の更新を待つ。時計が止まる不具合も試験の失敗として返す。
+func _wait_for_tick(battle, target: int) -> bool:
+	var deadline := Time.get_ticks_msec() + 10000
+	while battle.sim.tick < target and Time.get_ticks_msec() < deadline:
+		await process_frame
+	return battle.sim.tick >= target
+
+
+# 青が攻める戦いと守る戦いを実時間で進め、Enterで帰ったときの拠点と残存兵を調べる。
+func _scenes(side: String) -> void:
 	var bridge := root.get_node("Bridge")
 	var core = _new_core()
+	var attacking := side == "attack"
+	var commander := "p01" if attacking else "m04"
+	var target := "b15" if attacking else "b01"
+	var attack: Dictionary = core.make_attack([commander], target)
+	var initial_troops: int = core.persons[commander].troops
 	var doc := _story_doc()
+	doc.nodes[0].base = target
 	core.scenario["events"] = [doc]
-	core.story = {"event": doc.id, "node": "front", "waiting": true, "base": "b15", "context": {}}
-	core.bases["b15"]["battle_time_limit_sec"] = 2
+	core.story = {"event": doc.id, "node": "front", "waiting": true, "base": target, "context": {}}
+	core.bases[target]["battle_time_limit_sec"] = 2
 	bridge.core = core
-	var attack: Dictionary = core.make_attack(["p01"], "b15")
-	bridge.battle_request = {"attack": attack, "stage": _quiet_stage(StrategyBattle.build_stage(core, attack, "attack"))}
+	bridge.battle_request = {"attack": attack, "stage": _quiet_stage(StrategyBattle.build_stage(core, attack, side))}
 	change_scene_to_file("res://scenes/main.tscn")
 	await scene_changed
 	var battle := current_scene
-	battle.paused = true
+	_press_key(KEY_SPACE)
 	var stopped: int = battle.sim.tick
 	for i in 3:
 		await process_frame
-	_check(battle.sim.tick == stopped and "残り 0:02" in battle.hud.text, "一時停止中の表示は進まない")
-	for tick in range(stopped, 31):
-		battle.sim.step()
-	battle.speed_i = 2
-	await process_frame
-	await process_frame
-	_check(battle.sim.tick == 31 and "残り 0:01" in battle.hud.text, "速度を変えてもHUDは経過刻みから計算する")
-	await _capture("battle-timeout-hud.png")
-	for tick in range(31, 60):
-		battle.sim.step()
-	await process_frame
-	await process_frame
-	_check(battle.end_label.visible and "守り側の勝ち" in battle.end_label.text, "戦闘画面で時間切れの引き上げを案内する")
-	await _capture("battle-timeout-ended.png")
-	battle._back_to_strategy()
-	await scene_changed
+	_check(battle.paused and battle.sim.tick == stopped and "残り 0:02" in battle.hud.text, "一時停止中の表示は進まない")
+	# 次の刻みに攻め側の兵を1人倒し、元の人数に戻してしまう不具合も検出する。
+	var squad: int = battle.sim.stage_squad_ids[0]
+	_hazard(battle.sim, battle.sim.squad_members[squad][1])
+	_press_key(KEY_SPACE)
+	var halfway: bool = await _wait_for_tick(battle, 30)
+	_check(halfway and "残り 0:01" in battle.hud.text, "再開すると通常速度の戦闘時計で残り1秒になる")
+	if not halfway: return
+	if attacking: await _capture("battle-timeout-hud.png")
+	_press_key(KEY_3)
+	var ended: bool = await _wait_for_tick(battle, 60)
+	_check(ended and battle.speed_i == 2 and battle.sim.tick == 60 and battle.sim.winner == 2
+		and "残り 0:00" in battle.hud.text and battle.end_label.visible and "守り側の勝ち" in battle.end_label.text,
+		"速度を上げても制限ちょうどで止まり、戦闘画面が防衛勝利を案内する")
+	if not ended: return
+	if attacking: await _capture("battle-timeout-ended.png")
+	_press_key(KEY_ENTER)
+	var deadline := Time.get_ticks_msec() + 10000
+	while (current_scene == null or current_scene.scene_file_path != "res://scenes/strategy.tscn") and Time.get_ticks_msec() < deadline:
+		await process_frame
 	var game := current_scene
+	var returned := game != null and game.scene_file_path == "res://scenes/strategy.tscn"
+	_check(returned, "時間切れの画面からEnterで戦略へ戻る")
+	if not returned: return
 	game.set_process(false)
 	for frame in 2:
 		await process_frame
 	var snapshot: Dictionary = JSON.parse_string(JSON.stringify(game.core.to_dict()))
-	_check(snapshot.story.get("battle_timed_out", false) and not snapshot.story.has("battle_withdrew"),
-		"戦略セーブには時間切れだけが残る")
-	await _capture("battle-timeout-return.png")
+	_check(snapshot.story.get("battle_timed_out", false) and not snapshot.story.has("battle_withdrew")
+		and snapshot.story.get("battle_won") == (not attacking), "戦略セーブにプレイヤーから見た勝敗と時間切れが残る")
+	var person: Dictionary = game.core.persons[commander]
+	_check(game.core.bases[target].owner == attack.defender and person.base == attack.from
+		and person.troops == initial_troops - 1 and person.acted, "守備側が拠点を維持し、攻め側の生存兵だけが出撃元に戻る")
+	if attacking: await _capture("battle-timeout-return.png")
 	var restored = _new_core()
 	restored.scenario["events"] = [doc]
 	restored.from_dict(snapshot)
