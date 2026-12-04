@@ -227,7 +227,7 @@ func seek(time: float, playing := false, clock := {}) -> void:
 
 # 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
 func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool,
-		preview := false, allow_trails := true, clock := {}) -> Dictionary:
+		preview := false, allow_trails := true, clock := {}, audio_clock := -1.0) -> Dictionary:
 	var pose := Cuts.sample(document, at, allow_trails and draw_branch, _bone_origins if draw_branch else null, clock)
 	if pose.has("has_battle_particles") and not _particle_map_projector.is_valid():
 		pose.particles = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("space") != "battle")
@@ -241,11 +241,13 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 			if preview and not _preview_audio_enabled(sound.id):
 				continue
 			var playback_id: String = sound.get("playback_id", sound.id)
-			if path.is_empty() and playback_id == sound.id:
+			if path.is_empty() and playback_id == sound.id and audio_clock < 0.0:
 				sounds.append(sound)
 			else:
 				var keyed := sound.duplicate()
 				keyed.id = playback_id if path.is_empty() else path + [playback_id]
+				if audio_clock >= 0.0:
+					keyed.audio_clock = audio_clock
 				sounds.append(keyed)
 	var children: Array[Dictionary] = []
 	var count := 0
@@ -274,16 +276,20 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 				children.append(_composition_frame(ghost, past))
 				count += past.count + 1
 		var show_child := visible_branch and float(fragment.opacity) > 0.0 and _mask_available(mask)
-		var play_child := playing and (not preview or _preview_solo.is_empty())
+		var independent: bool = fragment.get("independent_clock", false)
+		var child_audio_clock := float(clock.e) if independent and not clock.is_empty() else audio_clock
+		var play_during_wait: bool = independent and clock.get("play_loops", false)
+		var play_child := (playing or play_during_wait) and (not preview or _preview_solo.is_empty())
 		if not play_child and not show_child:
 			continue
 		var child_path := path + [fragment.get("playback_id", fragment.id)] if play_child else []
-		var child_clock := clock
-		if not clock.is_empty():
+		# 独立ループでは子の位置に待った時間が含まれる。
+		var child_clock := {} if independent else clock
+		if not child_clock.is_empty():
 			child_clock = clock.duplicate()
 			child_clock.origin = float(clock.get("origin", 0.0)) + at - float(fragment.time)
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child,
-			false, allow_trails, child_clock)
+			false, allow_trails, child_clock, child_audio_clock)
 		if show_child:
 			children.append(_composition_frame(fragment, child))
 			count += child.count + 1
@@ -1888,7 +1894,7 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 		if stream == null:
 			continue
 		var offset: float = frame.offset
-		var origin := offset - at
+		var origin := offset - float(frame.get("audio_clock", at))
 		var source_jumped := absf(float(_audio_origins.get(frame.id, origin)) - origin) > 0.000001
 		active[frame.id] = origin
 		var player: AudioStreamPlayer

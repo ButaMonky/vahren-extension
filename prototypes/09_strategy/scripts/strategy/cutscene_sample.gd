@@ -457,10 +457,19 @@ static func _media_time(track: Dictionary, at: float) -> float:
 static func _composition_problem(track: Dictionary, depth: int, count: Array[int]) -> String:
 	if not _valid_source_in(track):
 		return "入れ子の素材を読み始める時刻を確認してください。"
+	if not track.get("loop", false) is bool:
+		return "入れ子の繰り返しはチェックで指定してください。"
+	if track.has("loop_end") and (not _num(track.loop_end) or float(track.loop_end) <= 0.0):
+		return "入れ子の繰り返しの終点を確認してください。"
 	if track.has("shot") == track.has("shot_ref"):
 		return "入れ子は参照する演出か、埋め込んだ演出の片方を指定してください。"
 	if track.has("shot"):
-		return _validate(track.shot, depth + 1, count)
+		var problem := _validate(track.shot, depth + 1, count)
+		if problem.is_empty() and track.get("loop", false):
+			var length := float(track.shot.duration)
+			if not _valid_composition_loop(track, length):
+				return "入れ子の繰り返し範囲は元の演出の中に指定してください。"
+		return problem
 	var reference: Variant = track.shot_ref
 	if not reference is Dictionary or reference.size() != 2:
 		return "参照するイベントと演出のIDを指定してください。"
@@ -851,18 +860,38 @@ static func _caption_character_limit(track: Dictionary, at: float, onset: float)
 	return floori(count + maxf(at - cursor, 0.0) * speed + 0.0000001)
 
 
-# 子の再生位置は親の帯から直接計算し、子の終わりでは画面から外す。
+# 分割済みの帯でも、繰り返し範囲は元の帯を読み始めた位置から求める。
+static func composition_loop_start(track: Dictionary) -> float:
+	if track.has("source_clock"):
+		return float(track.source_clock[1])
+	return float(track.get("source_in", 0.0))
+
+
+static func _valid_composition_loop(track: Dictionary, length: float) -> bool:
+	var finish := float(track.get("loop_end", length))
+	return finish <= length and finish > composition_loop_start(track)
+
+
+# 子の再生位置は親の帯から直接求める。繰り返す帯は範囲の頭へ戻る。
 static func _sample_composition(track: Dictionary, at: float, key_time: float, pose: Dictionary, output: Array) -> void:
 	var child: Variant = track.get("shot")
 	if track.has("shot_ref") or not child is Dictionary or not _num(child.get("duration")) or not _valid_source_in(track):
 		return
-	var local_time := _media_time(track, at)
-	if local_time >= 0.0 and local_time < float(child.duration):
+	var length := float(child.duration)
+	var looping: bool = track.get("loop", false)
+	var independent: bool = looping and track.get("run_during_wait", false)
+	var local_time := _media_time(track, key_time + key_origin(track) if independent else at)
+	if looping and _valid_composition_loop(track, length):
+		var begin := composition_loop_start(track)
+		local_time = begin + fposmod(local_time - begin, float(track.get("loop_end", length)) - begin)
+	if local_time >= 0.0 and local_time < length:
 		var frame := {"id": track.id, "shot": child, "time": local_time, "opacity": clampf(float(pose.opacity), 0.0, 1.0),
 			"mask": _sample_mask(track, key_time), "blend": track.get("blend", "normal"),
 			"placement": composition_placement(pose)}
 		if track.has("split_group"):
 			frame.playback_id = track.split_group
+		if independent:
+			frame.independent_clock = true
 		output.append(frame)
 
 
