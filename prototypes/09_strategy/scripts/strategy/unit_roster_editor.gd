@@ -6,6 +6,16 @@ const EffectData := preload("res://scripts/effect_data.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
 const Document := preload("scenario_authoring.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
+const Equipment := preload("scenario_equipment.gd")
+const FormationStrip := preload("formation_strip.gd")
+const UnitChips := preload("res://scripts/formation_unit_chip.gd")
+const FORMATION_CHIP_LIMIT := 24
+const FORMATION_STATS := [
+	["hp", "体力", 1.0],
+	["atk", "攻撃", 1.0],
+	["def", "守り", 0.0],
+	["speed", "移動の速さ（マス/秒）", 1.0],
+]
 const WINDOW_SETTINGS := "user://unit-roster-editor.cfg"
 const DEFAULT_WINDOW := Vector2i(1380, 850)
 const MINIMUM_WINDOW := Vector2i(1020, 620)
@@ -47,6 +57,12 @@ var _leader: OptionButton
 var _troop: OptionButton
 var _notice: Label
 var _remove_reason: Label
+var _formation: VBoxContainer
+var _formation_chips: FormationStrip
+var _formation_summary: Label
+var _formation_overrides: Label
+var _formation_values := {}
+var _unit_chips := UnitChips.new()
 
 
 # 兵種に登録されている絵とボーンを、同じ表示位置と足元で下見する。
@@ -225,6 +241,7 @@ func _ready() -> void:
 	_leader.item_selected.connect(_assign.bind("leader", _leader))
 	_troop = _picker(right, "配下の兵種", &"RosterTroop")
 	_troop.item_selected.connect(_assign.bind("troop", _troop))
+	_build_formation(right)
 	_notice = _label(layout, "")
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var people: Array = scenario.get("persons", [])
@@ -352,6 +369,7 @@ func _duplicate_unit() -> void:
 
 # 元の兵種は閲覧だけにして、作品内の複製に変更を記録する。
 func _rebuild_fields() -> void:
+	_refresh_formation(_person())
 	for child: Node in _fields.get_children():
 		_fields.remove_child(child)
 		child.queue_free()
@@ -410,7 +428,8 @@ func _rebuild_fields() -> void:
 	if writable:
 		move.item_selected.connect(func(index: int):
 			unit.move = String(move.get_item_metadata(index))
-			edited.emit())
+			edited.emit()
+			_refresh_formation(_person()))
 	_label(grid, "攻撃")
 	var ranged := CheckButton.new()
 	ranged.name = "UnitRanged"
@@ -520,6 +539,7 @@ func _write_stat(value: float, unit: Dictionary, key: String, result: Label) -> 
 	unit[key] = value
 	_update_delta(result, unit, key)
 	edited.emit()
+	_refresh_formation(_person())
 
 
 # 複製時の値があるときだけ、作者用に差を符号付きで示す。
@@ -664,6 +684,7 @@ func _refresh_assignments() -> void:
 	_set_items(_troop, names, String(person.get("troop", "")))
 	_leader.disabled = person.is_empty()
 	_troop.disabled = person.is_empty()
+	_refresh_formation(person)
 	_update_delete()
 
 
@@ -673,8 +694,108 @@ func _assign(index: int, role: String, picker: OptionButton) -> void:
 		return
 	person[role] = String(picker.get_item_metadata(index))
 	edited.emit()
+	_refresh_formation(person)
 	_update_delete()
 	_notice.text = "配属を変更しました。"
+
+
+# 兵種の編集とは別に、選んだ人材の部隊と装備込みの値を表示する。
+func _build_formation(parent: Container) -> void:
+	_formation = VBoxContainer.new()
+	_formation.name = &"RosterFormation"
+	parent.add_child(_formation)
+	_formation.add_child(HSeparator.new())
+	_label(_formation, "配属した部隊").add_theme_font_size_override("font_size", 18)
+	_formation_summary = _label(_formation, "")
+	_formation_summary.name = &"RosterFormationSummary"
+	_formation_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_formation_chips = FormationStrip.new()
+	_formation_chips.name = &"RosterFormationChips"
+	_formation.add_child(_formation_chips)
+	_formation_overrides = _label(_formation, "")
+	_formation_overrides.name = &"RosterFormationOverrides"
+	_formation_overrides.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var values := GridContainer.new()
+	values.columns = 3
+	values.add_theme_constant_override("h_separation", 12)
+	_formation.add_child(values)
+	for heading: String in ["隊長の能力", "兵種の値", "装備込み"]:
+		_label(values, heading)
+	for stat: Array in FORMATION_STATS:
+		_label(values, stat[1])
+		var base := _label(values, "")
+		base.name = "RosterFormation" + stat[0] + "Base"
+		base.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		var equipped := _label(values, "")
+		equipped.name = "RosterFormation" + stat[0] + "Equipped"
+		equipped.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_formation_values[stat[0]] = [base, equipped]
+
+
+# 戦闘と同じ方法で装備込みの能力を出し、技と動きは作品に書かれた指定を表示する。
+func _refresh_formation(person: Dictionary) -> void:
+	_formation.visible = not person.is_empty()
+	if person.is_empty():
+		return
+	var leader_id: String = person.get("leader", "")
+	var troop_id: String = person.get("troop", "")
+	var leader := _unit_for(leader_id)
+	var troop := _unit_for(troop_id)
+	var leader_name := String(leader.get("name", leader_id))
+	var troop_name := String(troop.get("name", troop_id))
+	var count := maxi(0, int(person.get("troops", 0)))
+	var level := int(person.get("level", 1))
+	var gear := Equipment.resolve(person.get("equipment", {}), scenario.get("equipment_defs", {}))
+	var equipped := Equipment.apply(leader, gear)
+	for stat: Array in FORMATION_STATS:
+		var labels: Array = _formation_values[stat[0]]
+		var base: float = float(leader.get(stat[0], stat[2]))
+		var final_value: float = float(equipped.get(stat[0], stat[2]))
+		labels[0].text = "―" if leader.is_empty() else String.num(base, 2).trim_suffix(".0")
+		labels[1].text = "―" if leader.is_empty() else String.num(final_value, 2).trim_suffix(".0")
+		labels[1].modulate = Color("#abe8ca") if not is_equal_approx(base, final_value) else Color.WHITE
+
+	var faction := _formation_record_name("factions", person.get("faction", ""), "在野")
+	var base_name := _formation_record_name("bases", person.get("base", ""), "未配置")
+	var roster_line := "隊長　%s Lv%d　／　配下　%s %d人" % [leader_name, level, troop_name, count]
+	_formation_summary.text = "所属　%s　／　初期配置　%s\n%s\n移動　隊長 %s　／　配下 %s" % [
+		faction, base_name, roster_line, _formation_move(leader), _formation_move(troop)]
+	if count >= FORMATION_CHIP_LIMIT:
+		_formation_summary.text += "\nチップは先頭%d体を表示" % FORMATION_CHIP_LIMIT
+	var visible_troops := mini(count, FORMATION_CHIP_LIMIT - 1)
+	var captain_chip := _unit_chips.texture({leader_id: leader}, leader_id, 0)
+	var troop_chip := _unit_chips.texture({troop_id: troop}, troop_id, 0) if count > 0 else null
+	_formation_chips.setup(captain_chip, troop_chip, String(person.get("name", "")), leader_name, troop_name, level, visible_troops)
+
+	var skill_id: String = person.get("battle_skill", "")
+	var skill: Dictionary = scenario.get("battle_skills", {}).get(skill_id, {})
+	var skill_label := "兵種の攻撃"
+	if not skill_id.is_empty():
+		skill_label = "兵種の攻撃（%s が見つからない）" % skill_id if skill.is_empty() else "%s（人材指定）" % skill.get("name", skill_id)
+	var default_motion := String(leader.get("motion", ""))
+	var motion: String = person.get("leader_motion", "")
+	var motion_label := "兵種の画像" if default_motion.is_empty() else "兵種の動き（%s）" % default_motion.get_file()
+	if not motion.is_empty():
+		motion_label = "%s（人材指定）／ 既定は%s" % [motion.get_file(), motion_label]
+	var gear_names := PackedStringArray()
+	for item: Dictionary in gear:
+		gear_names.append(item.name)
+	var gear_label := "装備なし" if gear_names.is_empty() else "装備　" + "、".join(gear_names)
+	_formation_overrides.text = "攻撃　%s\n動きの設定　%s\n%s" % [skill_label, motion_label, gear_label]
+
+
+# 作品内の表示名を使い、参照先が残っていない場合はそのIDを表示する。
+func _formation_record_name(group: String, id: String, empty_label: String) -> String:
+	for record: Dictionary in scenario.get(group, []):
+		if record.id == id:
+			return String(record.get("name", id))
+	return empty_label if id.is_empty() else id
+
+
+# 戦場で使う移動の種類の名前を表示する。
+func _formation_move(unit: Dictionary) -> String:
+	var id: String = unit.get("move", "foot")
+	return "―" if unit.is_empty() else String(_move_types.get(id, {}).get("name", id))
 
 
 func _person() -> Dictionary:
