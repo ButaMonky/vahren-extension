@@ -57,7 +57,10 @@ var _undo: Array[Dictionary] = []
 var _redo: Array[Dictionary] = []
 var _before: Dictionary
 var _last_dir := ""
-var _toolbar: HBoxContainer
+var _toolbar: VBoxContainer
+var _undo_button: Button
+var _redo_button: Button
+var _key_button: Button
 var _tree: Tree
 var _part_tabs: TabContainer
 var _part_search: LineEdit
@@ -112,44 +115,54 @@ var _onion_opacity := 0.35
 func setup(editor: Node) -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_toolbar = HBoxContainer.new()
+	_toolbar = VBoxContainer.new()
 	add_child(_toolbar)
+	var file_actions := HBoxContainer.new()
+	file_actions.name = "MotionFileActions"
+	_toolbar.add_child(file_actions)
 	if _scene_copy:
-		_button(_toolbar, "別名保存して戻る…", _choose_save).name = &"MotionSceneSaveCopy"
-		_button(_toolbar, "保存せず演出に戻る", request_scene_return)
+		_button(file_actions, "別名保存して戻る…", _choose_save).name = &"MotionSceneSaveCopy"
+		_button(file_actions, "保存せず演出に戻る", request_scene_return)
 	else:
-		_button(_toolbar, "新規", func(): _discard_then(_new_draft))
-		_button(_toolbar, "開く…", func(): _discard_then(_choose_open))
-		_button(_toolbar, "保存", save_current)
-		_button(_toolbar, "名前を付けて保存…", _choose_save)
-		_button(_toolbar, "見本を開く", func(): _discard_then(_load_draft.bind(Samples, true)))
-		_button(_toolbar, "シート書き出し…", _open_atlas).name = "MotionAtlasOpen"
-
-	_toolbar_divider(&"MotionToolbarFileDivider")
-	_label(_toolbar, "編集")
-	_phase = _choices(_toolbar, {"setup": "組み立て", "motion": "動き"}, "setup", _change_phase)
-	_phase.name = "MotionEditPhase"
-	_phase.tooltip_text = "骨と画像の組み立て、または時間軸で動きを編集します。"
-	_label(_toolbar, "向き")
-	_facing_picker = _choices(_toolbar, {"near": "手前", "far": "奥"}, "near", _change_facing)
-	_facing_picker.name = "MotionFacingPicker"
-	_facing_picker.tooltip_text = "手前向きと奥向きの下見を切り替えます。"
-	_expression_picker = _add_variant_picker("expressions")
-	_expression_picker.name = "MotionExpressionPicker"
-	_mouth_picker = _add_variant_picker("mouths")
-	_mouth_picker.name = "MotionMouthPicker"
-
-	_toolbar_divider(&"MotionToolbarToolDivider")
-	_button(_toolbar, "左右の骨を指定…", _open_mirror_pairs).name = "MotionMirrorPairs"
-	for table: String in IMAGE_VARIANTS:
-		_button(_toolbar, "%sを追加…" % IMAGE_VARIANTS[table], _name_image_variant.bind(table))
+		_button(file_actions, "新規", func(): _discard_then(_new_draft))
+		_button(file_actions, "開く…", func(): _discard_then(_choose_open))
+		_button(file_actions, "保存", save_current).tooltip_text = "この作品を保存（Ctrl+S）"
+		_button(file_actions, "名前を付けて保存…", _choose_save)
+		_button(file_actions, "見本を開く", func(): _discard_then(_load_draft.bind(Samples, true)))
+		_button(file_actions, "シート書き出し…", _open_atlas).name = "MotionAtlasOpen"
+	_toolbar_divider(file_actions, &"MotionToolbarFileDivider")
+	_undo_button = _button(file_actions, "↶ 元に戻す", undo)
+	_undo_button.name = "MotionToolbarUndo"
+	_redo_button = _button(file_actions, "↷ やり直し", redo)
+	_redo_button.name = "MotionToolbarRedo"
 	if editor != null:
-		_button(_toolbar, "試験戦闘で確認", func(): editor._test_motion_battle({"data": draft, "path": document_path}))
+		_button(file_actions, "試験戦闘で確認", func(): editor._test_motion_battle({"data": draft, "path": document_path}))
 	_status = Label.new()
 	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_toolbar.add_child(_status)
+	file_actions.add_child(_status)
+
+	var creation := HBoxContainer.new()
+	creation.name = "MotionCreationActions"
+	_toolbar.add_child(creation)
+	_label(creation, "編集")
+	_phase = _choices(creation, {"setup": "組み立て", "motion": "動き"}, "setup", _change_phase)
+	_phase.name = "MotionEditPhase"
+	_phase.tooltip_text = "骨と画像の組み立て、または時間軸で動きを編集します。"
+	_label(creation, "向き")
+	_facing_picker = _choices(creation, {"near": "手前", "far": "奥"}, "near", _change_facing)
+	_facing_picker.name = "MotionFacingPicker"
+	_facing_picker.tooltip_text = "手前向きと奥向きの下見を切り替えます。"
+	_expression_picker = _add_variant_picker(creation, "expressions")
+	_expression_picker.name = "MotionExpressionPicker"
+	_mouth_picker = _add_variant_picker(creation, "mouths")
+	_mouth_picker.name = "MotionMouthPicker"
+
+	_toolbar_divider(creation, &"MotionToolbarToolDivider")
+	_button(creation, "左右の骨を指定…", _open_mirror_pairs).name = "MotionMirrorPairs"
+	for table: String in IMAGE_VARIANTS:
+		_button(creation, "%sを追加…" % IMAGE_VARIANTS[table], _name_image_variant.bind(table))
 
 	var split := HSplitContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -192,21 +205,37 @@ func setup(editor: Node) -> void:
 
 	_bottom = VBoxContainer.new()
 	add_child(_bottom)
-	var transport := HFlowContainer.new()
-	_bottom.add_child(transport)
+	var primary := HFlowContainer.new()
+	primary.name = "MotionTimelinePrimary"
+	_bottom.add_child(primary)
+	var transport := HBoxContainer.new()
+	primary.add_child(transport)
+	_button(transport, "|◀ 最初", func(): seek(0.0)).tooltip_text = "動きの先頭へ移動"
+	_button(transport, "◀ 1コマ", func(): seek(playhead - 1.0 / 30.0)).tooltip_text = "一コマ前を下見"
+	_play_button = _button(transport, "▶ 再生", _toggle_play)
+	_play_button.name = "MotionToolbarPlay"
+	_play_button.tooltip_text = "再生・一時停止（Space）"
+	var next_frame := _button(transport, "1コマ ▶", func(): seek(playhead + 1.0 / 30.0))
+	next_frame.name = "MotionToolbarNextFrame"
+	next_frame.tooltip_text = "一コマ先を下見"
 	_clip_picker = _choices(transport, CLIPS, clip_id, _select_clip)
 	_clip_picker.name = "MotionClipChoice"
-	_play_button = _button(transport, "▶ 再生", _toggle_play)
-	_button(transport, "最初へ", func(): seek(0.0))
-	_button(transport, "◀ 1コマ", func(): seek(playhead - 1.0 / 30.0))
-	_button(transport, "1コマ ▶", func(): seek(playhead + 1.0 / 30.0))
-	_play_button.tooltip_text = "再生・一時停止（Space）"
+	_clip_picker.fit_to_longest_item = false
+	_clip_picker.custom_minimum_size.x = 94
+	_clip_picker.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_clock = _label(transport, "")
+	_toolbar_divider(transport, &"MotionTimelineEditDivider")
+	_key_button = _button(transport, "◆ キーを追加", _add_key)
+	_key_button.name = "MotionToolbarAddKey"
+	_make_key_batch_controls(primary)
+
+	var view_options := HFlowContainer.new()
+	view_options.name = "MotionTimelineViewControls"
+	_bottom.add_child(view_options)
 	_timeline = Timeline.new()
 	_timeline.maker = self
-	_make_preview_controls(transport)
-	_make_onion_controls(transport)
-	_make_key_batch_controls()
+	_make_preview_controls(view_options)
+	_make_onion_controls(view_options)
 	_bottom.add_child(_timeline)
 	if not _scene_copy:
 		_new_draft()
@@ -507,28 +536,33 @@ func _onion_number(row: Container, title: String, id: String, initial: int, maxi
 
 
 # 一括操作をタイムラインのすぐ上に置き、現在の選択と移動量を確認できるようにする。
-func _make_key_batch_controls() -> void:
+func _make_key_batch_controls(parent: Container) -> void:
 	var row := HBoxContainer.new()
-	_bottom.add_child(row)
-	_label(row, "選択したキー")
+	parent.add_child(row)
+	_label(row, "選択キー")
 	var delta := SpinBox.new()
 	delta.name = "MotionSelectedKeyDelta"
 	delta.min_value = -60.0
 	delta.max_value = 60.0
 	delta.step = 0.001
 	delta.suffix = "秒"
-	delta.custom_minimum_size.x = 118.0
+	delta.custom_minimum_size.x = 94.0
 	delta.tooltip_text = "選んだキーを一緒に動かす時間。負の数で前へ移動します。"
 	row.add_child(delta)
-	var move := _button(row, "時間をずらす", func(): move_selected_keys(delta.value))
+	var move := _button(row, "移動", func(): move_selected_keys(delta.value))
 	move.name = "MotionMoveSelectedKeys"
-	var copy := _button(row, "再生位置へ複製", duplicate_selected_keys)
+	move.tooltip_text = "選んだキーを指定した秒数だけ移動"
+	var copy := _button(row, "複製", duplicate_selected_keys)
 	copy.name = "MotionDuplicateSelectedKeys"
 	copy.tooltip_text = "選んだキーのうち最初の一つを再生位置に合わせて複製します。"
-	var remove := _button(row, "キーをまとめて削除", delete_selected_keys)
+	var remove := _button(row, "削除", delete_selected_keys)
 	remove.name = "MotionDeleteSelectedKeys"
-	var clear := _button(row, "選択を解く", _clear_selected_keys)
+	remove.tooltip_text = "選んだキーをまとめて削除"
+	var clear := _button(row, "解除", _clear_selected_keys)
+	clear.tooltip_text = "選んだキーの選択を解除"
 	_batch_buttons.assign([move, copy, remove, clear])
+	for button: Button in _batch_buttons:
+		button.set_meta(&"action_hint", button.tooltip_text)
 	_batch_status = _label(row, "")
 	_batch_status.name = "MotionSelectedKeyStatus"
 	_batch_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1083,11 +1117,11 @@ func _select_clip(id: String) -> void:
 	_rebuild()
 
 # ファイル操作、下見の選択欄、道具の境目を示す。
-func _toolbar_divider(node_id: StringName) -> void:
+func _toolbar_divider(row: Control, node_id: StringName) -> void:
 	var divider := VSeparator.new()
 	divider.name = node_id
 	divider.custom_minimum_size.x = 10
-	_toolbar.add_child(divider)
+	row.add_child(divider)
 
 func _label(container: Control, caption: String) -> Label:
 	var label := Label.new()
@@ -1119,15 +1153,24 @@ func _refresh() -> void:
 	_update_angle_readout()
 	_clock.text = "%.2f / %.2f 秒  ·  %d コマ" % [playhead, length_seconds(), roundi(playhead * 30.0)]
 	_status.text = str(draft.name) + ("  ● 未保存" if draft != _saved else "")
+	_status.tooltip_text = _status.text
+	_clip_picker.tooltip_text = "編集中の動き：" + _clip_picker.text
+	_undo_button.disabled = _undo.is_empty()
+	_undo_button.tooltip_text = "変更の履歴ができると使えます（Ctrl+Z）" if _undo_button.disabled else "直前の編集を元に戻す（Ctrl+Z）"
+	_redo_button.disabled = _redo.is_empty()
+	_redo_button.tooltip_text = "元に戻した履歴があると使えます（Ctrl+Y）" if _redo_button.disabled else "元に戻した編集をやり直す（Ctrl+Y）"
+	_key_button.disabled = bone_id.is_empty() and property != "extension"
+	_key_button.tooltip_text = "骨を選ぶとキーを追加できます。" if _key_button.disabled else "再生位置に編集中の値のキーを追加"
 	for button: Button in _batch_buttons:
 		button.disabled = _selected_keys.is_empty()
+		button.tooltip_text = "時間の目盛りの下でキーを選ぶと使えます。" if button.disabled else String(button.get_meta(&"action_hint"))
 	if not _batch_problem.is_empty():
 		_batch_status.text = _batch_problem
 	elif _selected_keys.is_empty():
-		_batch_status.text = "Shift＋クリックで追加・解除、Shift＋ドラッグで枠選択"
+		_batch_status.text = "選択なし"
 	else:
 		_batch_status.text = "%d個を選択" % _selected_keys.size()
-	_batch_status.tooltip_text = _batch_status.text
+	_batch_status.tooltip_text = "Shift＋クリックで追加・解除、Shift＋ドラッグで枠選択" if _selected_keys.is_empty() and _batch_problem.is_empty() else _batch_status.text
 	_canvas.queue_redraw()
 	_timeline.queue_redraw()
 
@@ -2570,9 +2613,9 @@ func _write_part_anchor_component(value: float, part: Dictionary, slot: String, 
 
 
 # 表情と口の形は別々の名前で、同じように選んで下見できる。
-func _add_variant_picker(table: String) -> OptionButton:
+func _add_variant_picker(row: Control, table: String) -> OptionButton:
 	var caption: String = IMAGE_VARIANTS[table]
-	_label(_toolbar, caption)
+	_label(row, caption)
 	var picker := OptionButton.new()
 	picker.custom_minimum_size.x = 78
 	picker.fit_to_longest_item = false
@@ -2582,7 +2625,7 @@ func _add_variant_picker(table: String) -> OptionButton:
 		_select_image_variant(table, picker.get_item_metadata(index))
 		_rebuild_fields()
 		_refresh())
-	_toolbar.add_child(picker)
+	row.add_child(picker)
 	return picker
 
 

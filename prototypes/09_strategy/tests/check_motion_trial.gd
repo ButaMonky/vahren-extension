@@ -35,7 +35,7 @@ func _run() -> void:
 	var maker = editor.motion_maker
 	maker.draft.name = UPDATED
 	var button: Button = null
-	for child in maker._toolbar.get_children():
+	for child in maker._toolbar.find_children("*", "Button", true, false):
 		if child is Button and child.text == "試験戦闘で確認":
 			button = child
 			break

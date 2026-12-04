@@ -20,7 +20,7 @@ func _run() -> void:
 	editor.set_mode("motion_maker")
 	var maker = editor.motion_maker
 	maker.select_handle("part", "helmet")
-	for node in maker._toolbar.get_children():
+	for node in maker._toolbar.find_children("*", "Button", true, false):
 		if node is Button and node.text == "表情を追加…":
 			node.pressed.emit()
 			break
@@ -40,7 +40,7 @@ func _run() -> void:
 	name_dialog.get_ok_button().pressed.emit()
 	await process_frame
 	var chooser: FileDialog
-	for node in maker._inspector.get_children():
+	for node in maker._inspector.find_children("*", "Button", true, false):
 		if node is Button and node.text == "表情の PNG を選ぶ…":
 			node.pressed.emit()
 			break

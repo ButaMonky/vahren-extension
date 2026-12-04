@@ -39,7 +39,7 @@ func _ready() -> void:
 	visibility_changed.connect(_reset_gesture)
 	var graph_button := Button.new()
 	graph_button.name = "MotionValueGraphButton"
-	graph_button.text = "値グラフ…"
+	graph_button.text = "グラフ…"
 	graph_button.tooltip_text = "選択した項目の時間と値をグラフで編集します。"
 	graph_button.flat = true
 	graph_button.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
