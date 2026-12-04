@@ -4,6 +4,7 @@ extends AcceptDialog
 const EffectData := preload("res://scripts/effect_data.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const EffectPeriodLua := preload("res://scripts/effect_period_lua.gd")
+const CombatSkill := preload("res://scripts/combat_skill.gd")
 
 signal edited
 
@@ -291,7 +292,7 @@ func _open_period_lua(id: String) -> void:
 	body.custom_minimum_size = Vector2(720, 365)
 	dialog.add_child(body)
 	var help := Label.new()
-	help.text = "体力欄に代えてLuaの heal(量) または damage(量) を使います。"
+	help.text = "heal(量) / damage(量) のどちらかと、apply_status(効果ID) を各1回使えます。\n状態の効果IDは、続く時間が0より大きいものを指定します。"
 	body.add_child(help)
 	var reading := Label.new()
 	reading.text = "hp() / max_hp() / effect_stacks() / battle_tick()"
@@ -315,6 +316,10 @@ func _open_period_lua(id: String) -> void:
 	result.name = &"ScenarioEffectPeriodResult"
 	result.clip_text = true
 	result.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var catalog := Loader.effects_for(scenario)
+	var statuses := {}
+	for status: String in CombatSkill.on_hit_effect_ids(catalog):
+		statuses[status] = catalog[status].get("name", status)
 	var run := Button.new()
 	run.name = &"ScenarioEffectPeriodTry"
 	run.text = "試す"
@@ -328,10 +333,8 @@ func _open_period_lua(id: String) -> void:
 		if not problem.is_empty():
 			result.text = problem
 		else:
-			var trial := runner.evaluate(0, entries[0].value, entries[1].value, int(entries[2].value), int(entries[3].value))
-			var change := float(trial.amount)
-			var sign_text := "+" if change > 0.0 else ""
-			result.text = String(trial.problem) if not String(trial.problem).is_empty() else "体力 %s%.2f" % [sign_text, change]
+			var trial := runner.evaluate(0, entries[0].value, entries[1].value, int(entries[2].value), int(entries[3].value), statuses)
+			result.text = _period_trial_text(trial, statuses)
 		result.tooltip_text = result.text)
 	sample.add_child(run)
 	body.add_child(result)
@@ -350,6 +353,19 @@ func _open_period_lua(id: String) -> void:
 		_rebuild())
 	add_child(dialog)
 	dialog.popup_centered()
+
+
+# 下見は耐性を加える前の要求を、状態の表示名と保存用IDで示す。
+func _period_trial_text(trial: Dictionary, statuses: Dictionary) -> String:
+	if not String(trial.problem).is_empty():
+		return trial.problem
+	var change := float(trial.amount)
+	var sign_text := "+" if change > 0.0 else ""
+	var summary := "体力 %s%.2f" % [sign_text, change]
+	var status: String = trial.get("status", "")
+	if not status.is_empty():
+		summary += "　状態「%s」 （%s）" % [statuses[status], status]
+	return summary
 
 
 func _period_sample(parent: Container, title_text: String, value: float, minimum: float, maximum: float) -> SpinBox:
