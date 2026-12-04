@@ -837,6 +837,7 @@ func _build_author_menu(layout: VBoxContainer) -> void:
 	_author_menu(bar, "StrategyEventMenu", "イベント", [["イベントを作る", _open_events]])
 	_author_menu(bar, "StrategyToolsMenu", "ツール", [
 		["背景画像…", _choose_background], ["作品の検査…", _inspect_project],
+		["Lua関数一覧…", func(): add_child(preload("lua_author_reference.gd").new())],
 	])
 	bar.add_child(VSeparator.new())
 	var save := _button(bar, "保存", _quick_save)

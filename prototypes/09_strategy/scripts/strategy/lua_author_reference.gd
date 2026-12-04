@@ -1,0 +1,134 @@
+# 作者がLuaの呼び出し場所と短い実行例を調べるための一覧。
+extends AcceptDialog
+
+const CONTEXTS := {
+	"": "すべての場所",
+	"condition": "章の条件",
+	"world": "章の変更",
+	"cast": "技の発動",
+	"hit": "技の命中",
+	"terrain": "地形の開始",
+	"gimmick": "ギミックの開始",
+	"period": "周期効果",
+}
+# 利用場所、引数、値の意味、貼り付けて使う本文。
+const EXAMPLES := [
+	["condition", "battle_result()", "直前の結果を文字列 win / lose で返します。章の条件は真偽値を返してください。",
+		'return battle_result() == "win"'],
+	["condition", "battle_timed_out()", "直前の戦闘が時間切れなら true を返します。",
+		"return battle_timed_out()"],
+	["condition", "base_owner(id)", "指定した拠点の勢力IDを返します。存在しないIDは nil です。例の拠点IDは作品に合わせてください。",
+		'return base_owner("west_reed") == faction_id()'],
+	["condition", "season_id()", "現在の季節IDを文字列で返します。",
+		'return season_id() == "winter"'],
+	["world", "open_road(from, to)", "拠点IDを2つ受け、道の開通を要求します。戻り値なし。拠点IDは『返し潮の灯台』の例です。",
+		'open_road("west_reed", "west_slip")'],
+	["world", "reveal_fortress(castle, approach)", "初期非公開の城と攻め口を拠点IDで指定します。戻り値なし。例は『返し潮の灯台』のIDです。",
+		'reveal_fortress("tide_keep", "west_slip")'],
+	["cast", "caster_hp()", "発動するユニットの現在の体力を数値で返します。caster_max_hp() は最大値で、発動条件は真偽値を返します。",
+		"return caster_hp() * 2 <= caster_max_hp()"],
+	["hit", "apply_status(effect_id)", "実際に命中した相手に継続効果を要求します。戻り値なし。hit_damage() は今回のダメージです。slow は登録した効果IDに置き換えられます。",
+		'if hit_damage() >= 8 then\n    apply_status("slow")\nend'],
+	["terrain", "battle_weather()", "戦闘開始時の天気IDを文字列で返します。add_terrain_effect(効果ID, 重数) で登録済みの地形効果を指定します。",
+		'if battle_weather() == "rain" then\n    add_terrain_effect("slow", 1)\nend'],
+	["terrain", "log(message)", "文字列または数値をログに出します。戻り値なし。terrain_id は現在の地形IDです。",
+		"log(terrain_id)"],
+	["gimmick", "units_in_area(team)", "設定した区域にいる人数を返します。0 は青、1 は赤、省略で両方です。判定の本文は真偽値を返します。",
+		"return units_in_area(0) >= 4"],
+	["gimmick", "units_on_object(team)", "指定した物の上の人数を返します。省略で両側を数えます。入れ替えは台本の「物・足場の差し替え」トラックに設定します。",
+		"return units_on_object() >= 20"],
+	["period", "heal(amount)", "継続効果の対象に回復を要求します。戻り値なし。量は正の数で、hp() と max_hp() で現在値と最大値を読めます。",
+		"if hp() < max_hp() then\n    heal(4)\nend"],
+]
+
+var _contexts := OptionButton.new()
+var _search := LineEdit.new()
+var _entries := ItemList.new()
+var _signature := Label.new()
+var _detail := Label.new()
+var _example := TextEdit.new()
+var _copy := Button.new()
+
+
+func _ready() -> void:
+	name = &"LuaAuthorReference"
+	title = "Lua関数一覧"
+	max_size = Vector2i(1280, 650)
+	get_ok_button().text = "閉じる"
+	confirmed.connect(queue_free)
+	canceled.connect(queue_free)
+	var layout := VBoxContainer.new()
+	layout.custom_minimum_size = Vector2(880, 480)
+	add_child(layout)
+	var filter := HBoxContainer.new()
+	layout.add_child(filter)
+	_contexts.name = &"LuaReferenceContext"
+	for key: String in CONTEXTS:
+		_contexts.add_item(CONTEXTS[key])
+		_contexts.set_item_metadata(_contexts.item_count - 1, key)
+	_contexts.item_selected.connect(func(_index: int): _filter())
+	filter.add_child(_contexts)
+	_search.name = &"LuaReferenceSearch"
+	_search.placeholder_text = "関数名・用途を検索"
+	_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_search.text_changed.connect(func(_query: String): _filter())
+	filter.add_child(_search)
+	var parts := HSplitContainer.new()
+	parts.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(parts)
+	_entries.name = &"LuaReferenceEntries"
+	_entries.custom_minimum_size.x = 300
+	_entries.item_selected.connect(_show_example)
+	parts.add_child(_entries)
+	var details := VBoxContainer.new()
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parts.add_child(details)
+	_signature.add_theme_font_size_override("font_size", 23)
+	details.add_child(_signature)
+	_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	details.add_child(_detail)
+	_example.name = &"LuaReferenceExample"
+	_example.editable = false
+	_example.add_theme_color_override("font_readonly_color", Color("#e7edf5"))
+	_example.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	details.add_child(_example)
+	_copy.name = &"LuaReferenceCopy"
+	_copy.text = "例をコピー"
+	_copy.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_copy.pressed.connect(func(): DisplayServer.clipboard_set(_example.text))
+	details.add_child(_copy)
+	_filter()
+	popup_centered.call_deferred(Vector2i(940, 560))
+	_search.grab_focus.call_deferred()
+
+
+# 利用場所と本文にある語を絞り、表示できる例だけを選ぶ。
+func _filter() -> void:
+	var key := String(_contexts.get_selected_metadata())
+	var query := _search.text.strip_edges().to_lower()
+	_entries.clear()
+	for entry: Array in EXAMPLES:
+		if not key.is_empty() and key != entry[0]:
+			continue
+		var text_to_search := "%s %s %s %s" % [CONTEXTS[entry[0]], entry[1], entry[2], entry[3]]
+		if not query.is_empty() and query not in text_to_search.to_lower():
+			continue
+		_entries.add_item(entry[1])
+		_entries.set_item_metadata(_entries.item_count - 1, entry)
+	if _entries.item_count > 0:
+		_entries.select(0)
+		_show_example(0)
+	else:
+		_signature.text = "該当する例がありません"
+		_detail.text = ""
+		_example.clear()
+		_copy.disabled = true
+
+
+# 実行場所と引数の説明を、コピー対象のLua本文と並べて表示する。
+func _show_example(index: int) -> void:
+	var entry: Array = _entries.get_item_metadata(index)
+	_signature.text = entry[1]
+	_detail.text = "%s\n%s" % [CONTEXTS[entry[0]], entry[2]]
+	_example.text = entry[3]
+	_copy.disabled = false
