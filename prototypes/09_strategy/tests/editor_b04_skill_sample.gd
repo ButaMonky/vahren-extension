@@ -82,7 +82,9 @@ func _edit_sample(editor: Control) -> bool:
 	_check(before == 2 and third == 3 and preview.volley_state().phase == "finished", "下見で最後の発射と硬直終了を確認")
 	_close_window(dialog)
 	await process_frame
-	if not _check(_press(editor, "保存") and not editor._dirty, "制作画面の保存ボタンで作品を記録"):
+	var save_button := editor.find_child("StrategyQuickSave", true, false) as Button
+	_click(save_button, save_button.size * 0.5)
+	if not _check(not editor._dirty, "制作画面の保存ボタンをクリックして作品を記録"):
 		return false
 	return _check(_press(editor, "閉じる"), "保存済みの作品を閉じる")
 
@@ -98,7 +100,9 @@ func _reopen_and_fight(path: String) -> void:
 			and editor.doc.data.persons.any(func(p: Dictionary): return p.id == "nagi" and p.battle_skill == _skill),
 			"別の制作画面で回復量・複製した技・効果・使い手を読み戻す"):
 		return
-	if not _check(_press(editor, "試遊") and _press(game.dialog, "渡し守　（", true), "試遊から渡し守で開始"):
+	var play_button := editor.find_child("StrategyPlay", true, false) as Button
+	_click(play_button, play_button.size * 0.5)
+	if not _check(_press(game.dialog, "渡し守　（", true), "試遊ボタンをクリックし、渡し守で開始"):
 		return
 	await process_frame
 	_click(game.overlay, game.base_pos("shed"))
@@ -182,6 +186,17 @@ func _observe_battle(battle: Node) -> void:
 		if row[1].contains(SHOT_NAME) and row[2].contains("ナギ") and row[3].contains("アオ"):
 			named_hits += 1
 	_check(named_hits == 3, "F8の実戦ログに作者が付けた技名・使い手・標的が三回並ぶ")
+	var filter := log_view.find_child("HitLogFilter", true, false) as LineEdit
+	_set_text(filter, "渡し守")
+	var table := log_view.find_child("HitLogRows", true, false) as Tree
+	var visible_hits := 0
+	var visible_heals := 0
+	for item: TreeItem in table.get_root().get_children():
+		if item.get_text(1).begins_with(SHOT_NAME):
+			visible_hits += 1
+		if item.get_text(1).begins_with("渡し守の手当て") and item.get_text(4) == "+8.00":
+			visible_heals += 1
+	_check(visible_hits == 3 and visible_heals > 0, "「渡し守」で絞ると自作の三発と手当てが同じ表に並ぶ")
 	var capture := OS.get_environment("VAHREN_B04_AUTHOR_CAPTURE")
 	if not capture.is_empty() and DisplayServer.get_name() != "headless":
 		await create_timer(0.16).timeout
