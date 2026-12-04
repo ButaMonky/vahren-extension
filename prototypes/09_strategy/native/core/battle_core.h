@@ -547,6 +547,7 @@ public:
 			const std::vector<int> &move_cost, const std::vector<uint32_t> &terrain_effects);
 	void order_move(int squad, Vec2 p);
 	void order_attack(int squad, int target);
+	void queue_person_skill(int caster, int target);
 	bool auto_team[3] = {true, true, false};   // CPU が命令を出す陣営（2 = どちらでもない：建物など）
 
 	// ---- 状態（表示側が読む） ----
@@ -662,6 +663,9 @@ private:
 	void make_path(Squad &sq, const Unit &leader);
 	bool ordered_target(const Unit &u, const Unit &o) const;
 	Vec2 leader_goal(Squad &sq, const Unit &leader);
+	std::vector<std::pair<int, int>> scripted_casts; // 次の刻みの術者・対象。完了時に空にする。
+	int scripted_target(int caster) const;
+	void start_attack(Unit &u, Unit &o, Vec2 direction, float lunge);
 	void update_unit(Unit &u, const SkillCastGate &casts);
 	void resolve_fixed_strike(Unit &u);
 	void advance_lunge(Unit &u, const FixedStrike &def);

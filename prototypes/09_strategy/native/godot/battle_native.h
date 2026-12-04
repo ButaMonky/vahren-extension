@@ -115,6 +115,7 @@ public:
 	void set_auto_team(int team, bool on);
 
 	// 状態を読む（毎刻みの後に GDScript がまとめて受け取る）
+	void queue_person_skill(int caster, int target) { battle.queue_person_skill(caster, target); }
 	int get_deadline_ticks() const { return battle.deadline_ticks(); }
 	void change_deadline(int seconds) { battle.change_deadline(seconds); }
 	int get_tick() const { return battle.tick; }

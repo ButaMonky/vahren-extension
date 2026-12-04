@@ -496,7 +496,7 @@ struct BattleCheckpoint {
 };
 
 std::vector<uint8_t> Battle::capture_checkpoint() const {
-	if (W < 1 || H < 1 || W > 2048 || H > 2048) return {};
+	if (W < 1 || H < 1 || W > 2048 || H > 2048 || !scripted_casts.empty()) return {};
 	BattleCheckpoint::Writer writer;
 	// 新しい予約を使わない戦闘は従来の環境でも読み込める版のまま保存する。
 	writer.version = 1;
