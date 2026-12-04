@@ -145,7 +145,8 @@ class SkillPreview extends Control:
 			if skill.kind == "ground_field":
 				return int(ground_sample().hit) >= 0
 			if skill.kind == "homing_shot":
-				return _homing_hits_now()
+				var flight := volley_flight_frame()
+				return flight.hit_center != null if not flight.is_empty() else _homing_hits_now()
 			if skill.kind == "fixed_strike":
 				var tick := floori(time * PREVIEW_TICK_RATE + 1e-7)
 				var window := strike_frames(skill)
@@ -291,15 +292,16 @@ class SkillPreview extends Control:
 				ink = Color("#9b7658")
 			draw_circle(point, 4.0 if i == hitting else marker_size, ink, true, -1.0, true)
 
-	func _draw_hit_guide(origin: Vector2, center: Vector2, radius: float) -> void:
+	func _draw_hit_guide(origin: Vector2, center: Vector2, radius: float, hit_only := false) -> void:
 		if not show_hit_guide:
 			return
 		var ink := Color("#ffe493") if active else Color("#9ba9bb")
 		draw_circle(origin, 10.0, Color("#94c5fa"), false, 1.5, true)
-		draw_dashed_line(origin, center, Color(ink, 0.65), 1.0, 5.0)
-		draw_circle(center, radius, ink, false, 2.0, true)
-		for axis: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
-			draw_line(center + axis * (radius + 2.0), center + axis * (radius + 7.0), ink, 2.0, true)
+		if not hit_only or active:
+			draw_dashed_line(origin, center, Color(ink, 0.65), 1.0, 5.0)
+			draw_circle(center, radius, ink, false, 2.0, true)
+			for axis: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+				draw_line(center + axis * (radius + 2.0), center + axis * (radius + 7.0), ink, 2.0, true)
 		var label := "このコマに判定あり" if active else "このコマは判定なし"
 		if active and skill.kind == "fixed_strike":
 			label = "判定区間（命中は一度）"
@@ -1012,6 +1014,11 @@ class SkillPreview extends Control:
 		draw_string(font, target + Vector2(9, 4), "標的", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#f4b1a9"))
 		for shot: Vector2 in shown.shots:
 			draw_circle(field.position + shot * scale, 4.0, Color("#ffd482"), true, -1.0, true)
+		if skill.kind == "homing_shot" and show_hit_guide:
+			var center: Vector2 = shown.hit_center if shown.hit_center != null else shown.target
+			var splash: Dictionary = skill.get("impact_splash", {})
+			var radius := float(splash.get("radius", VolleyFlight.TARGET_RADIUS))
+			_draw_hit_guide(caster, field.position + center * scale, radius * scale, true)
 		var status := "射程内"
 		if changed:
 			status = "指定の射程外" if shown.alive else "倒れた"

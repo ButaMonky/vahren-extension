@@ -115,11 +115,76 @@ func _run() -> void:
 		and is_equal_approx(float(reopened.projectile_volley.shot_interval), 0.35)
 		and is_equal_approx(float(reopened.projectile_volley.recovery), 0.6),
 		"四つの設定を保存して開き直せる")
+	await _check_homing_hit_guide(editor, dialog)
 	editor.queue_free()
 	await process_frame
 	if "--author-only" not in OS.get_cmdline_user_args():
 		await _battle(reopened)
 	_finish()
+
+
+
+# 標的が動く実際のコマをたどり、保存に下見の状態を混ぜない。
+func _check_homing_hit_guide(editor: Node, dialog: Node) -> void:
+	if not _check(_press(dialog, "追尾弾を追加"), "判定を調べる追尾弾を作る"):
+		return
+	_toggle(dialog).button_pressed = true
+	_number(dialog, "Windup").value = 0.2
+	_number(dialog, "ShotInterval").value = 0.4
+	dialog.find_child("SkillReach", true, false).value = 4.0
+	dialog.find_child("SkillShotSpeed", true, false).value = 6.0
+	dialog.find_child("SkillShotDistance", true, false).value = 12.0
+	dialog.find_child("SkillImpactSplash", true, false).button_pressed = true
+	dialog.find_child("SkillImpactRadius", true, false).value = 2.0
+	var original: Dictionary = editor.doc.data.duplicate(true)
+	var seek := dialog.find_child("SkillPreviewTime", true, false) as HSlider
+	var preview := dialog.find_child("SkillPreview", true, false) as Control
+	var guide := dialog.find_child("SkillHitGuide", true, false) as CheckButton
+	var choice := dialog.find_child("SkillVolleyPreviewTarget", true, false) as OptionButton
+	var tick := dialog.find_child("SkillVolleyPreviewTargetTick", true, false) as SpinBox
+	var path := "user://volley-hit-guide-%d.json" % Time.get_ticks_usec()
+	_check(editor.doc.save(path) == OK, "下見を始める前の作品を保存できる")
+	var saved := FileAccess.get_file_as_string(path)
+	guide.button_pressed = true
+	choice.select(1)
+	choice.item_selected.emit(1)
+	tick.value = 18
+	var next := dialog.find_child("SkillFrameNext", true, false) as Button
+	var back := dialog.find_child("SkillFrameBack", true, false) as Button
+	var hits: Array[int] = []
+	seek.value = 0.0
+	for frame in range(floori(seek.max_value * 30.0) + 1):
+		if preview.get("active"):
+			hits.append(frame)
+		if not next.disabled:
+			next.pressed.emit()
+	_check(hits == [48], "動いた標的への命中は48コマ目だけ: " + str(hits))
+	if hits == [48]:
+		seek.value = 1.6
+		next.pressed.emit()
+		_check(not preview.get("active"), "命中の翌コマは判定なし")
+		back.pressed.emit()
+		var frame: Dictionary = preview.call("volley_flight_frame")
+		_check(preview.get("active") and frame.get("hit_center") == frame.target and frame.target.y > 26.5,
+			"巻き戻すと実際に動いた標的の位置へ命中を表示する")
+		var capture := OS.get_environment("VAHREN_VOLLEY_HIT_GUIDE_CAPTURE")
+		if not capture.is_empty() and DisplayServer.get_name() != "headless":
+			await process_frame
+			await RenderingServer.frame_post_draw
+			_check(dialog.get_texture().get_image().save_png(capture) == OK, "移動した標的への命中コマを撮影する")
+		guide.button_pressed = false
+		_check(not preview.get("show_hit_guide") and preview.get("active"), "表示だけを切り替えても命中は同じ")
+		guide.button_pressed = true
+	choice.select(2)
+	choice.item_selected.emit(2)
+	seek.value = 18.0 / 30.0
+	var dead: Dictionary = preview.call("volley_flight_frame")
+	_check(not dead.alive and dead.shots.is_empty() and not preview.get("active"), "標的の死亡で弾が消えても命中扱いにしない")
+	seek.value = 25.0 / 30.0
+	_check(not preview.get("active"), "死亡後に固定標的の命中を表示しない")
+	_check(editor.doc.data == original and editor.doc.save(path) == OK and FileAccess.get_file_as_string(path) == saved,
+		"重ね表示と巻き戻しは保存される作品を変えない")
+	DirAccess.remove_absolute(path)
 
 
 func _check_reuse_preview(dialog: Node, seek: HSlider, preview: Control, skill: Dictionary) -> void:
