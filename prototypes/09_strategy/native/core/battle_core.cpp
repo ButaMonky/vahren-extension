@@ -405,7 +405,8 @@ uint32_t Battle::effects_at(Vec2 p, bool fly) const {
 }
 
 // ---- 1刻み ----
-void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const EffectPulseHandler &evaluate) {
+void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const EffectPulseHandler &evaluate,
+		const SkillCastGate &casts) {
 	events.clear();
 	impacts.clear();
 	launches.clear();
@@ -426,7 +427,7 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	for (Unit &u : units) {
 		if (u.alive) {
 			const Vec2 before=u.pos;
-			update_unit(u);
+			update_unit(u, casts);
 			if (u.fly && in_map(u.pos) && walk[cidx(u.pos)]==2 && (u.pos-before).length_sq()<1e-12f) u.pos=landing(u.pos,u.mt);
 		}
 	}
@@ -463,7 +464,7 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 		advance_ground_fields();
 	}
 	if (has_ally_healers) {
-		resolve_ally_heals();
+		resolve_ally_heals(casts);
 	}
 	double t4 = now_us();
 	prof[0] += t1 - t0;
@@ -823,7 +824,7 @@ void Battle::advance_projectile_volley(Unit &source, const UnitType &type) {
 }
 
 // ---- 1体ぶんの行動 ----
-void Battle::update_unit(Unit &u) {
+void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	const UnitType &t = types[u.type];
 	u.cooldown = std::max(0.0f, u.cooldown - dt);
 	if (u.volley.target >= 0) {
@@ -864,6 +865,9 @@ void Battle::update_unit(Unit &u) {
 	if (tgt >= 0) {
 		Unit &o = units[tgt];
 		if (can_attack(u, o, lunge)) {
+			if (u.cooldown <= 0.0f && !casts.permits(u, o, tick)) {
+				return;
+			}
 			Vec2 d = o.pos - u.pos;
 			if (d.length_sq() > 0.0f) {
 				u.facing = d.normalized();
@@ -1537,7 +1541,7 @@ void Battle::advance_ground_fields() {
 }
 
 // この刻みの攻撃で傷ついた兵も対象にする。治った相手は次の回復者が選び直す。
-void Battle::resolve_ally_heals() {
+void Battle::resolve_ally_heals(const SkillCastGate &casts) {
 	std::array<std::vector<Unit *>, 3> wounded;
 	for (Unit &u : units) {
 		if (u.alive && !u.fixed && u.team >= 0 && u.team < (int)wounded.size() && u.hp < u.max_hp) {
@@ -1567,7 +1571,7 @@ void Battle::resolve_ally_heals() {
 			best_loss = loss;
 			best_gap = gap;
 		}
-		if (best == nullptr) {
+		if (best == nullptr || !casts.permits(caster, *best, tick)) {
 			continue;
 		}
 		const float before = best->hp;

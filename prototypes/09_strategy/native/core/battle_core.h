@@ -312,6 +312,19 @@ struct Unit {
 	float m_speed = 1, m_atk = 1, m_cooldown = 1, m_def = 0, m_range = 0;   // 効果で変わった数値
 };
 
+// 設定された兵種だけ、発動直前の術者と対象の情報で作者の条件を調べる。
+struct SkillCastGate {
+	const uint8_t *enabled = nullptr;
+	size_t count = 0;
+	std::function<bool(const Unit &, const Unit &, int)> evaluate;
+
+	bool permits(const Unit &caster, const Unit &target, int tick) const {
+		const size_t type = (size_t)caster.type;
+		return !enabled || type >= count || enabled[type] == 0 ||
+				(evaluate && evaluate(caster, target, tick));
+	}
+};
+
 enum Order { ORDER_NONE = 0, ORDER_MOVE = 1, ORDER_ATTACK = 2 };
 
 struct Squad {
@@ -390,7 +403,7 @@ public:
 
 	// ---- 進める ----
 	void step(const uint8_t *scripted_effects = nullptr, size_t scripted_count = 0,
-			const EffectPulseHandler &evaluate = {});
+			const EffectPulseHandler &evaluate = {}, const SkillCastGate &casts = {});
 	// 戦闘の途中で地形を変える（氾濫・土砂崩れなど）。cells はマスの番号。
 	// 道の下ごしらえを作り直し、部隊の道を引き直させる
 	// 戦闘の途中で地図そのものを差し替える（マップの切り替え）。positions はユニットごとの新しい位置（id の順）。
@@ -512,7 +525,7 @@ private:
 	void make_path(Squad &sq, const Unit &leader);
 	bool ordered_target(const Unit &u, const Unit &o) const;
 	Vec2 leader_goal(Squad &sq, const Unit &leader);
-	void update_unit(Unit &u);
+	void update_unit(Unit &u, const SkillCastGate &casts);
 	void resolve_fixed_strike(Unit &u);
 	void advance_lunge(Unit &u, const FixedStrike &def);
 	bool lunge_path_open(const Unit &u, Vec2 goal) const;
@@ -540,7 +553,7 @@ private:
 	void finish_projectile_volley(Unit &source, const UnitType &type);
 	void advance_area_bursts();
 	void advance_ground_fields();
-	void resolve_ally_heals();
+	void resolve_ally_heals(const SkillCastGate &casts);
 	void resolve_summon_waves();
 	std::vector<Vec2> summon_positions(const Unit &source, const UnitType &child, int count) const;
 	void move_to(Unit &u, Vec2 goal, float mult);
