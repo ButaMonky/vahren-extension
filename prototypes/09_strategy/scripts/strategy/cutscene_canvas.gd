@@ -503,10 +503,13 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 			at += 1
 			var surface: SubViewport = entry.surface
 			if surface != null:
-				_resize_surface(surface, resolution)
 				var opacity := 1.0 if frame.blend == "normal" else clampf(float(frame.pose.opacity), 0.0, 1.0)
 				opacity *= float(frame.get("trail_fade", 1.0))
-				dirty = _apply_output(layer, mask, opacity, frame.blend) or dirty
+				var appearance_changed := _apply_output(layer, mask, opacity, frame.blend)
+				if _sync_portrait_surface(entry, frame, resolution, appearance_changed):
+					entry.painter.queue_redraw()
+					dirty = true
+				dirty = appearance_changed or dirty
 			# マスクの形や位置は元の絵を描く条件に含めない。
 			var local_time: float = 0.0
 			if _portrait_uses_clock(frame):
@@ -526,9 +529,9 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 			var signature := [frame.source, art_pose, frame.get("portrait_frame"), frame.get("frame_clip"),
 				frame.get("frame_tag"), local_time,
 				_pose.camera, _pose.get(Cuts.CAMERA_SHAKE), drawing.get("trail_fade")]
+			entry.frame = drawing
 			if force or entry.get("signature") != signature:
 				entry.signature = signature
-				entry.frame = drawing
 				entry.painter.queue_redraw()
 				if surface != null:
 					surface.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -544,6 +547,91 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 func _needs_portrait_surface(frame: Dictionary) -> bool:
 	return (not frame.get("mask", {}).is_empty() or frame.blend != "normal"
 		or (frame.has("trail_key") and frame.source.ends_with(".json")))
+
+
+# 枠や骨を使わない一枚絵は、回転後の外接矩形と線形補間の余白だけを描く。
+func _portrait_surface_rect(frame: Dictionary, resolution: Vector2i) -> Rect2i:
+	var full := Rect2i(Vector2i.ZERO, resolution)
+	var mask: Dictionary = frame.get("mask", {})
+	if frame.blend != "normal" or mask.is_empty() or frame.has("frame_clip") \
+			or frame.has("trail_key") or frame.get("portrait_frame", {}).get("mode", "none") != "none" \
+			or String(frame.source).get_extension().nocasecmp_to("png") != 0 \
+			or not _portrait_pixels_align(resolution) or not _portrait_mask_edge_is_stable(mask, resolution):
+		return full
+	var image := _texture(frame.source)
+	if image == null:
+		return full
+	var art := Rect2(-image.get_size() * Vector2(0.5, 1), image.get_size())
+	var projected := _portrait_surface_view(resolution) * _portrait_pose_transform(frame.pose, _camera_pose()) * art
+	var covered := projected.grow(2.0).intersection(Rect2(full))
+	if not covered.has_area():
+		return Rect2i(0, 0, 2, 2)
+	var start := Vector2i(covered.position.floor()).min(resolution - Vector2i(2, 2))
+	var end := Vector2i(covered.end.ceil()).max(start + Vector2i(2, 2))
+	return Rect2i(start, end - start)
+
+
+# 端数の拡縮・位置合わせは、従来どおり舞台全体を補間する。
+func _portrait_pixels_align(resolution: Vector2i) -> bool:
+	var view := _stage_view()
+	var canvas := get_global_transform_with_canvas()
+	var origin := canvas * view.origin
+	return not _inside_composition and _camera_overview == null and view.origin == Vector2.ZERO \
+		and FRAME * view.x.x == Vector2(resolution) \
+		and canvas.x == Vector2.RIGHT and canvas.y == Vector2.DOWN and origin == origin.round()
+
+
+# 硬い境界を画素の中心で評価すると、切り出しによる丸めの差で透過が反転しうる。
+func _portrait_mask_edge_is_stable(mask: Dictionary, resolution: Vector2i) -> bool:
+	if mask.kind != "png_alpha" and float(mask.feather) >= 1.0:
+		return true
+	if mask.kind == "ellipse":
+		return false
+	var pixels := Vector2(resolution) / FRAME
+	var first := Vector2(mask.x, mask.y) * pixels
+	var last := Vector2(mask.x + mask.width, mask.y + mask.height) * pixels
+	for edge: float in [first.x, first.y, last.x, last.y]:
+		if absf(edge - floorf(edge) - 0.5) < 0.001:
+			return false
+	return true
+
+
+# 画素の位置とマスクの座標を、切り出す前の舞台に合わせる。
+func _sync_portrait_surface(entry: Dictionary, frame: Dictionary, resolution: Vector2i,
+		appearance_changed := false) -> bool:
+	var rect := _portrait_surface_rect(frame, resolution)
+	var changed: bool = entry.get("rect") != rect or entry.get("resolution") != resolution
+	entry.rect = rect
+	entry.resolution = resolution
+	_resize_surface(entry.surface, rect.size)
+	if changed:
+		_set_portrait_layout(entry)
+	if (changed or appearance_changed) and frame.blend == "normal" and not frame.get("mask", {}).is_empty():
+		var material := entry.layer.material as ShaderMaterial
+		var base := FRAME / Vector2(resolution)
+		var mask: Dictionary = frame.mask
+		var origin := Vector2(mask.x, mask.y) - Vector2(rect.position) * base
+		material.set_shader_parameter("stage_size", FRAME if rect.size == resolution else Vector2(rect.size) * base)
+		material.set_shader_parameter("mask_rect", Vector4(origin.x, origin.y, mask.width, mask.height))
+	return changed
+
+
+# 切り出した描画面を、元の舞台の同じ画素に重ねる。
+func _set_portrait_layout(entry: Dictionary) -> void:
+	var rect: Rect2i = entry.rect
+	if rect.size == entry.resolution:
+		_set_output_layout(entry.layer)
+		return
+	var view := _stage_view()
+	var pixel_size := FRAME * view.x.x / Vector2(entry.resolution)
+	entry.layer.position = view.origin + Vector2(rect.position) * pixel_size
+	entry.layer.size = Vector2(rect.size) * pixel_size
+
+
+# 切り出す前の描画面の倍率を保つ。
+func _portrait_surface_view(resolution: Vector2i) -> Transform2D:
+	var scale_xy := Vector2(resolution) / FRAME
+	return Transform2D(Vector2.RIGHT * scale_xy.x, Vector2.DOWN * scale_xy.y, Vector2.ZERO)
 
 
 func _new_portrait_output(id: Variant, isolated: bool, resolution: Vector2i) -> Dictionary:
@@ -577,8 +665,8 @@ func _draw_portrait_output(id: Variant, painter: Control) -> void:
 	var view := _stage_view()
 	var surface: SubViewport = entry.surface
 	if surface != null:
-		var scale_xy := Vector2(surface.size) / FRAME
-		view = Transform2D(Vector2.RIGHT * scale_xy.x, Vector2.DOWN * scale_xy.y, Vector2.ZERO)
+		view = _portrait_surface_view(entry.resolution)
+		view.origin = -Vector2(entry.rect.position)
 	_draw_portrait(entry.frame, view, _camera_pose(), painter)
 
 
@@ -778,7 +866,8 @@ func _resize_composition_tree(resolution: Vector2i) -> void:
 		_glow_scene.get_child(0)._resize_composition_tree(resolution)
 	for entry: Dictionary in _portrait_outputs.values():
 		if entry.surface != null:
-			_resize_surface(entry.surface, resolution)
+			if _sync_portrait_surface(entry, entry.frame, resolution):
+				entry.painter.queue_redraw()
 	if _particle_layer != null:
 		_particle_resolution = resolution
 		for entry: Dictionary in _particle_outputs.values():
@@ -814,7 +903,7 @@ func _refresh_frame() -> void:
 			if entry.surface == null:
 				entry.painter.queue_redraw()
 			else:
-				_set_output_layout(entry.layer)
+				_set_portrait_layout(entry)
 		for entry: Dictionary in _particle_outputs.values():
 			if entry.surface == null:
 				entry.painter.queue_redraw()
@@ -1074,6 +1163,7 @@ func set_camera_overview(view: Variant) -> void:
 	_camera_overview = view
 	for entry: Dictionary in _portrait_outputs.values():
 		if entry.surface != null:
+			_sync_portrait_surface(entry, entry.frame, entry.resolution)
 			entry.painter.queue_redraw()
 			entry.surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 	if _glow_scene != null:
@@ -1580,9 +1670,14 @@ func _variant_options(source: String, field: String, default_label: String) -> D
 	return options
 
 # 枠は画面に固定する。立ち絵とカメラの動きは枠の中の絵にだけかける。
+# 描画と切り出しで、立ち絵に同じ回転・倍率・位置を使う。
+func _portrait_pose_transform(pose: Dictionary, camera: Transform2D) -> Transform2D:
+	return camera * Transform2D(deg_to_rad(pose.rotation), Vector2.ONE * pose.scale, 0, Vector2(pose.x, pose.y))
+
+
 func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, painter: CanvasItem) -> void:
 	var p: Dictionary = frame.pose
-	var pose_transform := camera * Transform2D(deg_to_rad(p.rotation), Vector2.ONE * p.scale, 0, Vector2(p.x, p.y))
+	var pose_transform := _portrait_pose_transform(p, camera)
 	if frame.has("frame_clip"):
 		var art := _frame_clip_art(frame)
 		if not art.is_empty():
