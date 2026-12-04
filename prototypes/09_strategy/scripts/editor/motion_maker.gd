@@ -10,7 +10,7 @@ const MotionIk := preload("res://scripts/motion_ik.gd")
 const Canvas := preload("res://scripts/editor/motion_rig_canvas.gd")
 const Samples := "res://library/共通/motions/workshop_spearman/motion.json"
 const INSPECTOR_PREFS := "user://motion-maker-inspector.cfg"
-const CLIPS := {"idle": "待機", "walk": "歩き", "spear": "槍突き"}
+const CLIPS := {"idle": "待機", "walk": "歩き", "spear": "槍突き", "hit": "被弾"}
 const MESH_PIN_NAMES := {"0":"左上", "1":"上中央", "2":"右上", "3":"左中央", "4":"中央", "5":"右中央",
 	"6":"左下", "7":"下中央", "8":"右下"}
 const MESH_CORNERS := [0, 2, 8, 6]
@@ -572,7 +572,7 @@ func _make_key_batch_controls(parent: Container) -> void:
 # 編集できる空の骨組みと、3種類の動きの欄を用意する。
 func _new_draft() -> void:
 	var clips := {}
-	for id in CLIPS:
+	for id in ["idle", "walk", "spear"]:
 		clips[id] = {"duration": 1.0, "loop": id != "spear", "tracks": {}}
 	clips.spear.spear = {"bone": "root", "from": [0, 0], "to": [32, -12],
 		"keys": [[0.0, 0.0, "in"], [0.3, 1.0, "out"], [1.0, 0.0]], "hit_start": 0.22, "hit_end": 0.44}
@@ -3036,10 +3036,13 @@ func _motion_fields() -> void:
 	duplicate.disabled = clip.is_empty()
 	_button(reuse, "別の作品から移す…", _choose_clip_source).name = "MotionClipImport"
 	if clip.is_empty():
-		_button(_inspector_group, "動きを作る", _add_clip)
+		_button(_inspector_group, "動きを作る", _add_clip).name = &"MotionCreateClip"
 		return
 	_number("長さ（秒）", length_seconds(), _change_duration, _required_duration(), 60, 0.01).name = "MotionClipDuration"
-	_toggle("くり返し", bool(clip.get("loop", false)), _write.bind(clip, "loop"))
+	if clip_id == "hit":
+		_label(_inspector_group, "実戦では被弾時に1回再生します。槍の動作中は槍が優先されます。")
+	else:
+		_toggle("くり返し", bool(clip.get("loop", false)), _write.bind(clip, "loop"))
 	if clip_id in ["idle", "walk"]:
 		var field := _number("%sへつなぐ時間（秒）" % CLIPS[clip_id], float(clip.get("blend_seconds", 0.0)),
 			_write.bind(clip, "blend_seconds"), 0.0, 1.0, 0.01)
@@ -3653,7 +3656,7 @@ func _assign_spear_art(id: String, spear: Dictionary) -> void:
 
 func _add_clip() -> void:
 	begin_edit()
-	draft.clips[clip_id] = {"duration": 1.0, "loop": clip_id != "spear", "tracks": {}}
+	draft.clips[clip_id] = {"duration": 1.0, "loop": clip_id not in ["spear", "hit"], "tracks": {}}
 	if clip_id == "spear" and not bone_id.is_empty():
 		draft.clips[clip_id].spear = {"bone": bone_id, "from": [0, 0], "to": [32, -12],
 			"keys": [[0.0, 0.0], [0.3, 1.0], [1.0, 0.0]], "hit_start": 0.22, "hit_end": 0.44}

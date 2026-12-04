@@ -325,7 +325,7 @@ func _refresh_preview(unit: Dictionary) -> void:
 	var previous: Variant = _preview_motion.get_selected_metadata()
 	_preview.configure(unit)
 	var clips := {}
-	var titles := {"idle": "待機", "walk": "歩き", "spear": "槍を突く"}
+	var titles := {"idle": "待機", "walk": "歩き", "spear": "槍を突く", "hit": "被弾"}
 	for id: String in _preview.rig.get("clips", {}):
 		clips[id] = titles.get(id, id)
 	var active_clip := String(previous) if previous is String and clips.has(previous) else ""
