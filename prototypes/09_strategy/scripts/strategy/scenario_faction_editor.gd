@@ -9,6 +9,7 @@ var _list: OptionButton
 var _name_field: LineEdit
 var _color: ColorPickerButton
 var _capital: OptionButton
+var _commander: OptionButton
 var _remove: Button
 var _notice: Label
 var _initiative: SpinBox
@@ -52,6 +53,12 @@ func _ready() -> void:
 	_capital.name = "StrategyFactionCapital"
 	_capital.item_selected.connect(_choose_capital)
 	layout.add_child(_capital)
+	_label(layout, "最初の指揮役")
+	_commander = OptionButton.new()
+	_commander.name = "StrategyFactionInitialCommander"
+	_commander.tooltip_text = "ゲーム開始時にこの勢力を指揮する人材です。候補に出すには先に人材をこの勢力に所属させます。"
+	_commander.item_selected.connect(_choose_commander)
+	layout.add_child(_commander)
 	_label(layout, "行動順の値")
 	_initiative = _number("StrategyFactionInitiative", 0, 999, 1, "毎月の行動の順番を決める値。大きいほど先に動きます。毎月、作品の「ばらつき」の分だけ乱数が足されます。", "initiative")
 	layout.add_child(_initiative)
@@ -85,6 +92,7 @@ func _select_faction(index: int) -> void:
 	_list.select(index)
 	var faction := _faction()
 	var editable := not faction.is_empty()
+	_show_commander(faction)
 	_name_field.editable = editable
 	_remove.disabled = not editable
 	_color.disabled = not editable
@@ -112,6 +120,46 @@ func _select_faction(index: int) -> void:
 			if base.id == faction.get("capital", ""):
 				_capital.select(i)
 	_notice.text = "拠点の「持ち主」でこの勢力を選ぶと、本拠地の候補に出ます。" if _capital.item_count == 1 else ""
+
+
+# 過去の指定が見つからなくても表示に残し、選び直すまでデータを保持する。
+func _show_commander(faction: Dictionary) -> void:
+	_commander.clear()
+	_commander.disabled = faction.is_empty()
+	_commander.add_item("指定なし")
+	_commander.set_item_metadata(0, "")
+	_commander.select(0)
+	if faction.is_empty():
+		return
+	var current := str(faction.get("leader_person", ""))
+	for person: Dictionary in document.data.get("persons", []):
+		if person.get("faction", "") != faction.id:
+			continue
+		_commander.add_item("%s（%s）" % [person.get("name", person.id), person.id])
+		var row := _commander.item_count - 1
+		_commander.set_item_metadata(row, person.id)
+		if person.id == current:
+			_commander.select(row)
+	if not current.is_empty() and _commander.selected == 0:
+		_commander.add_item("要確認（%s）" % current)
+		var row := _commander.item_count - 1
+		_commander.set_item_metadata(row, current)
+		_commander.select(row)
+		_commander.set_item_disabled(row, true)
+
+
+# 既存の指揮役の項目だけを書き換える。指定を外す場合は項目を消す。
+func _choose_commander(choice: int) -> void:
+	var faction := _faction()
+	if faction.is_empty() or _commander.is_item_disabled(choice):
+		return
+	var id: String = _commander.get_item_metadata(choice)
+	if id.is_empty():
+		faction.erase("leader_person")
+	else:
+		faction.leader_person = id
+	_show_commander(faction)
+	edited.emit()
 
 
 func _faction() -> Dictionary:
