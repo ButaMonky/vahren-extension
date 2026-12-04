@@ -16,7 +16,13 @@ func _run() -> void:
 		root.size = Vector2i(1920, 1080)
 		await process_frame
 		_check(root.size == Vector2i(1920, 1080), "実画面が1920×1080")
-	await super._run()
+	var received := OS.get_environment("VAHREN_CAMPAIGN_RECEIVED")
+	if received.is_empty():
+		await super._run()
+		return
+	await _play_received_package(received)
+	print("別ホストでの野戦の分岐　成功 %d、失敗 %d" % [_passed, _failed])
+	quit(int(_failed != 0))
 
 
 func _verify_exported_play(path: String) -> void:
