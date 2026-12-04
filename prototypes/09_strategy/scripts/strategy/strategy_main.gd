@@ -1310,15 +1310,11 @@ func _open_hire(pid: String) -> void:
 	var p: Dictionary = core.persons[pid]
 	var vb := _open_dialog("兵を補充：%s" % p["name"])
 	_label(vb, "いまの兵：%s %d / %d　｜　お金 %d" % [core.troop_name(String(p["troop"])), int(p["troops"]), core.max_troops(p), int(core.faction(core.player_faction())["money"])])
-	var types: Array = core.rules["troops"].keys()
-	types.sort()
-	for ty in types:
-		var t: Dictionary = core.rules["troops"][ty]
-		if bool(t.get("special", false)):
-			continue
+	for ty: String in core.hire_types(String(p["faction"])):
 		var err: String = core.can_hire_type(p, ty)
 		var n: int = core.max_troops(p) - (int(p["troops"]) if ty == p["troop"] else 0)
-		var txt := "%s　1人 %d 金　（満員まで %d 人・%d 金）%s" % [core.troop_name(ty), int(t["cost"]), n, n * int(t["cost"]), "" if ty == p["troop"] else "　※いまの兵は解散"]
+		var cost: int = core.troop_cost(ty)
+		var txt := "%s　1人 %d 金　（満員まで %d 人・%d 金）%s" % [core.troop_name(ty), cost, n, n * cost, "" if ty == p["troop"] else "　※いまの兵は解散"]
 		_button(vb, txt + ("　― " + err if err != "" else ""), func():
 			var e := String(core.hire_troops(pid, ty))
 			_say(e)
