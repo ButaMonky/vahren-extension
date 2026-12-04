@@ -41,7 +41,7 @@ func _ready() -> void:
 	grid.add_theme_constant_override("h_separation", 12)
 	grid.add_theme_constant_override("v_separation", 8)
 	box.add_child(grid)
-	for caption in ["陣営", "隊長", "兵種", "兵数（隊長を除く）"]:
+	for caption in ["陣営", "隊長の兵種", "兵の兵種", "兵数（隊長を除く）"]:
 		grid.add_child(_label(caption))
 	_add_team(grid, "攻め", "TrialAttack")
 	_add_team(grid, "守り", "TrialDefend")

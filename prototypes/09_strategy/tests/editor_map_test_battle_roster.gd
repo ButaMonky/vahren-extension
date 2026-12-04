@@ -57,6 +57,11 @@ func _run() -> void:
 
 
 func _open_from_map_menu(editor: TrialEditor) -> ConfirmationDialog:
+	# 起動時に復元の確認が出ていれば「後で」で閉じる（編成の窓は確認に答えてから開くため）。
+	var waiting = editor.autosave.recovery
+	if is_instance_valid(waiting) and waiting.visible:
+		waiting.hide()
+		await process_frame
 	var band: Node = editor.find_child("HeightMenuBar", true, false)
 	if band != null:
 		for node in band.get_children():
