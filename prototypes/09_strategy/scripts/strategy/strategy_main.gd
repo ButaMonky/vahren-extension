@@ -405,13 +405,14 @@ func _refresh_panel() -> void:
 		base_info.text += "\n外観：%s" % StrategyCore.TOWN_APPEARANCES[appearance]
 	for p in core.persons_in(selected_base):
 		var fname: String = "在野" if p["faction"] == "" else core.faction_name(String(p["faction"]))
+		var contract := _mercenary_contract_notice(p)
 		var mark := "　済" if bool(p["acted"]) and p["faction"] == core.player_faction() else ""
 		var txt := "%s%s  Lv%d  %s %d/%d  [%s]" % [p["name"], mark, int(p["level"]), core.troop_name(String(p["troop"])), int(p["troops"]), core.max_troops(p), fname]
 		var team := 0 if p["faction"] == core.player_faction() else 1
 		var troop_id := String(p["troop"]) if int(p["troops"]) > 0 else ""
 		var icon := _unit_chips.pair(core.unit_defs, String(p["leader"]), troop_id, team)
 		var idx := person_list.add_item(txt, icon)
-		person_list.set_item_tooltip(idx, txt)
+		person_list.set_item_tooltip(idx, txt if contract.is_empty() else txt + "\n" + contract)
 		person_list.set_item_metadata(idx, p["id"])
 		if p["faction"] != "":
 			person_list.set_item_custom_fg_color(idx, core.faction_color(String(p["faction"])).lightened(0.35))
@@ -457,6 +458,16 @@ func _clear_formation_preview(rows: VBoxContainer) -> void:
 func _add_person_formation(parent: VBoxContainer, person: Dictionary) -> void:
 	var team := 0 if person["faction"] == core.player_faction() else 1
 	_add_formation(parent, person, String(person["leader"]), String(person["troop"]), int(person["troops"]), team)
+	var contract := _mercenary_contract_notice(person)
+	if not contract.is_empty():
+		_label(parent, contract, 16, Color(0.60, 0.86, 0.80))
+
+
+# 残り期間を、一覧の説明と選んだ部隊の両方に表示する。
+func _mercenary_contract_notice(person: Dictionary) -> String:
+	var contract: Dictionary = person.get("mercenary_contract", {})
+	var remaining := int(contract.get("expires_round", core.round_no)) - int(core.round_no)
+	return "傭兵契約 残り%dか月" % remaining if remaining > 0 else ""
 
 
 func _selected_ids() -> Array:
