@@ -70,6 +70,7 @@ var _fields: VBoxContainer
 var _status: Label
 var _shot: Shot
 var _preview: Player
+var _preview_relations: Array = []
 
 
 func _ready() -> void:
@@ -491,6 +492,7 @@ func _effect_editor(node: Dictionary) -> void:
 	_label(_fields, "部隊移管　transfer_person('人材ID', '元の勢力ID', '移管先ID')")
 	_label(_fields, "城の公開　reveal_fortress('城ID', '進軍元の拠点ID')")
 	_label(_fields, "部隊配置　move_person('人材ID', '配置元ID', '配置先ID')")
+	_label(_fields, "勢力の関係　set_faction_relation('勢力ID', '勢力ID', 'allied')")
 	var edit := CodeEdit.new()
 	edit.name = &"ScenarioEffectLua"
 	edit.custom_minimum_size.y = 160
@@ -700,12 +702,13 @@ func _play(from_selected := false) -> void:
 		_status.text = invalid
 		return
 	_shot.pause()
+	_preview_relations.clear()
 	var entry: String = _node().id if from_selected else ""
 	_preview_chapter(event, {"faction": _preview_faction.get_selected_metadata()}, entry)
 
 
 # 試し書きでも指定された作品の開始値から読める。
-func _initial_condition_world() -> Dictionary:
+func _initial_condition_world(relations: Array = []) -> Dictionary:
 	var date: Dictionary = scenario.get("start", {})
 	var month: Variant = date.get("month")
 	var season: Variant = null
@@ -716,7 +719,7 @@ func _initial_condition_world() -> Dictionary:
 		season = initial.season().id
 	return Flow.world_facts(scenario.get("bases", []), scenario.get("persons", []),
 		{"year": int(date.year) if date.has("year") else null,
-			"month": int(month) if month != null else null, "season": season})
+			"month": int(month) if month != null else null, "season": season}, scenario.get("factions", []), relations)
 
 
 # 実際の物語と同じ次章へ下見をつなぐ。
@@ -724,7 +727,7 @@ func _preview_chapter(event: Dictionary, facts: Dictionary, entry := "") -> void
 	_preview = Player.new()
 	_preview.project = scenario
 	_preview.preview = true
-	_preview.flow.world_state = _initial_condition_world
+	_preview.flow.world_state = _initial_condition_world.bind(_preview_relations)
 	_preview.flow.apply_world_changes = _preview_world_changes
 	add_child(_preview)
 	_preview.finished.connect(_continue_preview.bind(event))
@@ -758,6 +761,10 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		else:
 			lines.append("部隊配置の下見　%s → %s" % [
 				_world_change_name("persons", row[1]), _world_change_name("bases", row[3])])
+	for row: Array in changes.get("relations", []):
+		lines.append("関係変更の下見　%s・%s → %s" % [_world_change_name("factions", row[0]),
+			_world_change_name("factions", row[1]), StrategyCore.RELATION_NAMES[row[2]]])
+	StrategyCore.apply_faction_relations(_preview_relations, changes.get("relations", []))
 	_preview.world_change_preview = "\n".join(lines)
 	return ""
 

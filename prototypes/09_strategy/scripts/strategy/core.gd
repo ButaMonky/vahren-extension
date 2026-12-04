@@ -31,6 +31,8 @@ var base_order: Array[String] = []
 var roads := {}               # id → つながった拠点の id の一覧
 var active_road_pairs: Array = []
 var _opened_roads: Array = []
+var faction_relations: Array = []
+const RELATION_NAMES := {"hostile": "敵対", "truce": "停戦", "allied": "同盟"}
 var factions: Array = []      # データの順
 var persons := {}             # id → 人材
 var person_order: Array[String] = []
@@ -82,6 +84,7 @@ func new_game(p_seed: int) -> void:
 		persons[np["id"]] = np
 		person_order.append(np["id"])
 	_opened_roads.clear()
+	faction_relations.clear()
 	_build_roads()
 	log_lines.clear()
 	game_over = ""
@@ -197,6 +200,10 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 			document.get("factions", []) if current_factions == null else current_factions, roster)
 		if not problem.is_empty():
 			return problem
+	problem = faction_relation_problem(requested.get("relations", []),
+		document.get("factions", []) if current_factions == null else current_factions)
+	if not problem.is_empty():
+		return problem
 	return _fortress_change_problem(document, fortress_changes, current_bases, roster)
 
 
@@ -313,6 +320,50 @@ static func _faction_change_problem(changes: Array, current_bases: Array, curren
 	return ""
 
 
+static func faction_relation_problem(changes: Variant, groups: Array) -> String:
+	if not changes is Array:
+		return "勢力の関係は指定の一覧にしてください。"
+	var ids := {}
+	for group: Dictionary in groups:
+		ids[group.id] = true
+	for row: Variant in changes:
+		if not row is Array or row.size() != 3 or not row.all(func(value): return value is String):
+			return "勢力IDを二つと関係を文字で指定してください。"
+		if row[0] == row[1] or not ids.has(row[0]) or not ids.has(row[1]):
+			return "関係を変える二勢力を確認してください。"
+		if not RELATION_NAMES.has(row[2]):
+			return "勢力の関係は hostile・truce・allied のいずれかです。"
+	return ""
+
+
+# 一組は一件とし、指定を戻したときは既定の敵対に戻る。
+static func apply_faction_relations(relations: Array, changes: Array) -> void:
+	for row: Array in changes:
+		var pair := [row[0], row[1]]
+		pair.sort()
+		var index := relations.find_custom(func(entry: Array): return entry[0] == pair[0] and entry[1] == pair[1])
+		if row[2] == "hostile":
+			if index >= 0:
+				relations.remove_at(index)
+		elif index >= 0:
+			relations[index][2] = row[2]
+		else:
+			relations.append(pair + [row[2]])
+
+
+func faction_relation(first: String, second: String) -> String:
+	if first == second:
+		return "same"
+	for row: Array in faction_relations:
+		if (row[0] == first and row[1] == second) or (row[0] == second and row[1] == first):
+			return row[2]
+	return "hostile"
+
+
+func can_target_faction(first: String, second: String) -> bool:
+	return first != second and (faction_relations.is_empty() or faction_relation(first, second) == "hostile")
+
+
 # 自動で進む場面の変更は、一つでも誤りがあれば何も反映しない。
 func apply_world_changes(requested: Dictionary) -> String:
 	var problem := world_change_problem(scenario, bases.values(), requested, factions, persons.values())
@@ -327,6 +378,7 @@ func apply_world_changes(requested: Dictionary) -> String:
 		base["map_appearance"] = row[2]
 	_apply_fortress_changes(requested.get("fortress_changes", []))
 	_apply_faction_changes(requested.get("faction_changes", []))
+	apply_faction_relations(faction_relations, requested.get("relations", []))
 	return ""
 
 
@@ -399,6 +451,8 @@ func to_dict() -> Dictionary:
 		result["story"] = story
 	if not _opened_roads.is_empty():
 		result["opened_roads"] = _opened_roads.duplicate(true)
+	if not faction_relations.is_empty():
+		result["faction_relations"] = faction_relations.duplicate(true)
 	return result
 
 
@@ -409,6 +463,12 @@ func from_dict(d: Dictionary) -> String:
 	var route_problem := road_opening_problem(scenario, saved_roads)
 	if not route_problem.is_empty():
 		return route_problem
+	var saved_relations: Variant = d.get("faction_relations", [])
+	var relation_problem := faction_relation_problem(saved_relations, d.get("factions", []))
+	if not relation_problem.is_empty():
+		return relation_problem
+	faction_relations.clear()
+	apply_faction_relations(faction_relations, saved_relations)
 	seed_value = int(d["seed"])
 	rng.seed = seed_value
 	rng.state = int(String(d["rng_state"]))
@@ -885,8 +945,9 @@ func reinforcement_origins(attack: Dictionary, side: String) -> Dictionary:
 	for id: String in person_order:
 		var person: Dictionary = persons[id]
 		var origin: String = person.base
-		if person.faction == faction_id and not person.acted and origin not in [attack.from, attack.to] \
-				and neighbors.has(origin) and is_base_visible(origin) and bases[origin].owner == faction_id:
+		if not person.acted and origin not in [attack.from, attack.to] and neighbors.has(origin) \
+				and is_base_visible(origin) and bases[origin].owner == person.faction \
+				and not String(person.faction).is_empty() and faction_relation(faction_id, person.faction) in ["same", "allied"]:
 			people[id] = origin
 	return people
 
@@ -941,6 +1002,8 @@ func can_attack(ids: Array, to: String) -> String:
 		return "道でつながっていません"
 	if bases[to]["owner"] == fid:
 		return "自分の拠点です（移動を使ってください）"
+	if not can_target_faction(fid, bases[to].owner):
+		return "同盟・停戦中の拠点には出撃できません"
 	return ""
 
 
@@ -1079,7 +1142,8 @@ func _check_end() -> void:
 		game_over = "lose"
 		return
 	for f in factions:
-		if f["id"] != pf and f["alive"] and not bool(f.get("neutral", false)):
+		if f["id"] != pf and f["alive"] and not bool(f.get("neutral", false)) \
+				and faction_relation(pf, f.id) != "allied":
 			return
 	game_over = "win"
 
@@ -1121,14 +1185,14 @@ func cpu_next(fid: String) -> Dictionary:
 		# 前線なら1人は残す
 		var front := false
 		for nb in roads[bid]:
-			if bases[nb]["owner"] != fid and bases[nb]["owner"] != "" and not bool(faction(String(bases[nb]["owner"])).get("neutral", false)):
+			if can_target_faction(fid, bases[nb].owner) and bases[nb].owner != "" and not bool(faction(String(bases[nb].owner)).get("neutral", false)):
 				front = true
 		ready.sort_custom(func(a, b): return person_power(a) > person_power(b))
 		if front and ready.size() == persons_in(bid, fid).size() and ready.size() > 1:
 			ready.pop_back()
 		var ap := power_of(ready)
 		for nb in roads[bid]:
-			if bases[nb]["owner"] == fid:
+			if not can_target_faction(fid, bases[nb].owner):
 				continue
 			var dl: Array = persons_in(nb, bases[nb]["owner"]) if bases[nb]["owner"] != "" else []
 			var dp := power_of(dl) * defend_bonus(nb)
@@ -1150,7 +1214,7 @@ func cpu_next(fid: String) -> Dictionary:
 	for bid in mine:
 		var front := false
 		for nb in roads[bid]:
-			if bases[nb]["owner"] != fid:
+			if can_target_faction(fid, bases[nb].owner):
 				front = true
 		if front:
 			continue

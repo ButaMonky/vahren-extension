@@ -75,7 +75,7 @@ static func _valid_attack(core, attack: Variant) -> bool:
 			or attack.from == attack.to or not core.bases.has(attack.from) or not core.bases.has(attack.to) \
 			or not attack.get("attacker") is String or not attack.get("defender") is String \
 			or attack.attacker != core.bases[attack.from].owner or attack.defender != core.bases[attack.to].owner \
-			or attack.attacker == attack.defender or not _whole_number(attack.get("seed"), 0, 0xffffffff):
+			or not core.can_target_faction(attack.attacker, attack.defender) or not _whole_number(attack.get("seed"), 0, 0xffffffff):
 		return false
 	if core.player_faction() not in [attack.attacker, attack.defender] \
 			or not attack.get("attackers") is Array or attack.attackers.is_empty() \
@@ -95,14 +95,12 @@ static func _valid_attack(core, attack: Variant) -> bool:
 			if not id is String or seen.has(id) or not core.persons.has(id):
 				return false
 			var person: Dictionary = core.persons[id]
-			if person.faction != side[1]:
-				return false
 			if support.has(id):
 				if not support[id] is String or not eligible.has(id) or support[id] != eligible[id]:
 					return false
 				sources[support[id]] = true
 				verified_support += 1
-			elif person.base == side[2]:
+			elif person.faction == side[1] and person.base == side[2]:
 				regular += 1
 			else:
 				return false
