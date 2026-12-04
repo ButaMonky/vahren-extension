@@ -596,6 +596,7 @@ public:
 	int deadline_override = -1;
 	int deadline_ticks() const { return deadline_override < 0 ? rules.time_limit_ticks : deadline_override; }
 	void change_deadline(int seconds);
+	void resolve_battle(int team);
 	int tick = 0;
 	int winner = -1;                      // -1:続行中 0:青の勝ち 1:赤の勝ち 2:時間切れ
 	int alive_count(int team) const;
@@ -743,6 +744,7 @@ private:
 	void apply_hazards();
 	void kill(Unit &o);
 	void check_end();
+	void clear_pending_actions();
 	int add_unit(Squad &sq, int type, Vec2 p, int summon_source = -1, bool fixed = false);
 	void heap_push(int64_t v);
 	int64_t heap_pop();

@@ -85,6 +85,16 @@
         10,
         7
       ]
+    ],
+    "抜け道": [
+      [
+        9,
+        2
+      ],
+      [
+        10,
+        3
+      ]
     ]
   },
   "zones": [],
@@ -123,7 +133,8 @@
     }
   ],
   "gimmicks": [
-    "evening"
+    "evening",
+    "escort"
   ],
   "gimmick_scripts": {
     "evening": {
@@ -153,6 +164,19 @@
           "type": "deadline_change",
           "at": 4,
           "seconds": 2
+        }
+      ]
+    },
+    "escort": {
+      "name": "抜け道への護衛",
+      "trigger": {
+        "lua": "return battle_person_in_area(\"nagi\", \"抜け道\")"
+      },
+      "tracks": [
+        {
+          "type": "battle_finish",
+          "at": 0,
+          "side": "attack"
         }
       ]
     }

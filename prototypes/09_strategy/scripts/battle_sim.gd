@@ -129,6 +129,8 @@ var _scripted_skill_types := {} # [術者の現在の兵種番号, 作品の技I
 var _automatic_awakening_map := -1
 var _automatic_awakening_seen := 0
 var _automatic_awakening_pending: Array[Dictionary] = []
+var _attack_team := 0
+var _scripted_winner := -1
 var stage_squad_ids := PackedInt32Array()  # 戦闘設定の並び → 実際の部隊番号。配置できなかった部隊は -1
 
 
@@ -626,7 +628,9 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	structures = Structures.new()
 	structures.sim = self
 	# 地図の物の持ち主は「1 = 守り側」の約束。戦略で守り側が青（0）のときは入れ替える
-	structures.swap_teams = int(stage.get("_attack_team", 0)) == 1
+	_attack_team = int(stage.get("_attack_team", 0))
+	_scripted_winner = -1
+	structures.swap_teams = _attack_team == 1
 	structures.add_types(map, types, type_ids)
 	homing_splash_enabled = native.has_method("get_homing_impact_splashes") and types.any(
 		func(def: Dictionary) -> bool: return def.has("homing_shot") and def.has("impact_splash"))
@@ -814,6 +818,19 @@ func _person_unit(id: String) -> int:
 func _living_person_unit(id: String) -> int:
 	var unit := _person_unit(id)
 	return unit if unit >= 0 and alive[unit] != 0 else -1
+
+
+# 条件Luaでは、部隊の中心や後任隊長ではなく生存している本人を見る。
+func battle_person_in_area(person: String, area: String) -> bool:
+	var unit := _living_person_unit(person)
+	var bounds: Rect2i = map.areas.get(area, Rect2i())
+	return unit >= 0 and bounds.has_point(Vector2i(pos[unit].floor()))
+
+
+# 同じ刻みの勝敗指定は台本順で最初のものを保留する。
+func queue_battle_result(side: String) -> void:
+	if _scripted_winner == -1:
+		_scripted_winner = _attack_team if side == "attack" else 1 - _attack_team
 
 
 # 出撃時の本人を起点にする。部隊全員のときも召喚された別部隊は含めない。
@@ -1024,6 +1041,12 @@ func step() -> void:
 		_flush_effect_period_statuses()
 	else:
 		native.step()
+	if _scripted_winner != -1:
+		if native.has_method("resolve_battle"):
+			native.resolve_battle(_scripted_winner)
+		else:
+			push_warning("この戦闘ライブラリでは台本から勝敗を決められません。")
+		_scripted_winner = -1
 	_pull()
 	if running: siege.step()
 	var broken_cells: Array[Vector2i] = []
@@ -1587,6 +1610,9 @@ func prepare_checkpoint() -> bool:
 		stage_events.events.duplicate(true), stage_events.maps.duplicate(true), stage_events.gimmick_files.duplicate(true),
 		_checkpoint_programs.duplicate(),
 	]
+	if _checkpoint_has_battle_result():
+		_checkpoint_initial.append({"battle_result_attack_team": _attack_team,
+			"battle_result_people": _battle_person_slots.duplicate(true)})
 	if not _reserves.is_empty():
 		_checkpoint_initial.append(_reserves.duplicate(true))
 	# スクリプトがある作品だけ初期照合に加え、別の本文のまま再開できないようにする。
@@ -1607,6 +1633,16 @@ func prepare_checkpoint() -> bool:
 			"terrain_hash": _checkpoint_terrain_hash(), "destinations": _checkpoint_destination_hash(),
 			"gates_closed": map.gates_closed}
 	return true
+
+
+# 切り替え先にだけ勝敗を決める台本が置かれている作品も対象にする。
+func _checkpoint_has_battle_result() -> bool:
+	if GimmickRunner.has_battle_result(_checkpoint_programs):
+		return true
+	for programs: Array in stage_events.gimmick_files.values():
+		if GimmickRunner.has_battle_result(programs):
+			return true
+	return false
 
 
 func _checkpoint_ready() -> bool:
@@ -1877,6 +1913,7 @@ func _checkpoint_candidate(route: Array):
 		return null
 	var candidate = get_script().new()
 	candidate._scripted_skill_types = _scripted_skill_types.duplicate()
+	candidate._attack_team = _attack_team
 	candidate._reserves = _reserves
 	candidate._initial_squad_count = _initial_squad_count
 	candidate.stage_squad_ids = stage_squad_ids.duplicate()

@@ -65,6 +65,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("queue_person_skill_at", "caster", "point", "profile"), &BattleNative::queue_person_skill_at, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("queue_person_skill", "caster", "target", "profile"), &BattleNative::queue_person_skill, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("change_deadline", "seconds"), &BattleNative::change_deadline);
+	ClassDB::bind_method(D_METHOD("resolve_battle", "team"), &BattleNative::resolve_battle);
 	ClassDB::bind_method(D_METHOD("get_deadline_ticks"), &BattleNative::get_deadline_ticks);
 	ClassDB::bind_method(D_METHOD("get_tick"), &BattleNative::get_tick);
 	ClassDB::bind_method(D_METHOD("get_winner"), &BattleNative::get_winner);

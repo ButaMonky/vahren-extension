@@ -24,6 +24,7 @@ const TYPES := [
 	["person_skill", "人材の技を使う", "#efa0a2", "指定した人材に向けて作品の技を使う。技IDが空なら術者に割り当てた技。射程・再使用待ち・発動条件が有効"],
 	["deadline_change", "戦闘の残り時間を変更", "#ffe29a", "正の秒数で延長、負の秒数で短縮。残りが尽きると防衛側が勝利"],
 	["person_arrival", "予備隊を登場させる", "#7edac8", "編成に含む人材を予備隊にし、指定時刻に区域へ登場させる"],
+	["battle_finish", "戦闘の勝敗を決める", "#f7d981", "台本の指定時刻に戦闘を終える。攻め側と守り側のどちらが勝つかを選ぶ"],
 ]
 const EASES := ["linear", "in", "out", "inout", "step"]
 const EASE_NAMES := ["一定", "ゆっくり始まる", "ゆっくり終わる", "両方ゆっくり", "急に変わる"]
@@ -66,6 +67,7 @@ static func make(type: String, t: float, map) -> Dictionary:
 		"person_skill": return {"type": type, "at": t, "person": "", "target": "", "skill": "", "all_members": false}
 		"person_skill_area": return {"type": type, "at": t, "person": "", "area": "", "skill": "", "all_members": false}
 		"deadline_change": return {"type": type, "at": t, "seconds": 30}
+		"battle_finish": return {"type": type, "at": t, "side": "attack"}
 		"person_march", "person_arrival": return {"type": type, "at": t, "person": "", "area": ""}
 		"hazard": return {"type": type, "t0": t, "t1": t + 3, "shape": "rect", "rect": area, "dps": 20, "push": [0, 0]}
 	return {"type": type}
@@ -128,6 +130,8 @@ static func marks(tr: Dictionary) -> Array:
 		return [["object_change_at", 0, float(tr.get("at", 0.0))]]
 	if tr["type"] == "deadline_change":
 		return [["deadline_change_at", 0, float(tr.get("at", 0.0))]]
+	if tr["type"] == "battle_finish":
+		return [["battle_finish_at", 0, float(tr.get("at", 0.0))]]
 	if tr["type"] in ["person_march", "person_arrival", "person_skill", "person_skill_area", "defeated_skill"]:
 		return [["person_march_at", 0, float(tr.get("at", 0.0))]]
 	if tr["type"] == "lightning":
@@ -144,7 +148,7 @@ static func marks(tr: Dictionary) -> Array:
 
 static func set_mark_time(tr: Dictionary, list: String, i: int, t: float) -> void:
 	t = maxf(0.0, snappedf(t, 0.1))
-	if list in ["object_change_at", "person_march_at", "deadline_change_at"]:
+	if list in ["object_change_at", "person_march_at", "deadline_change_at", "battle_finish_at"]:
 		tr["at"] = t
 		return
 	if list == "at":
@@ -217,6 +221,9 @@ static func fields(type: String) -> Array:
 		"deadline_change":
 			return [{"key": "at", "label": "変更する時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
 				{"key": "seconds", "label": "残り時間の増減（秒）", "kind": "number", "min": -3600, "max": 3600, "step": 1}]
+		"battle_finish":
+			return [{"key": "at", "label": "勝敗を決める時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "side", "label": "勝つ側", "kind": "choice", "choices": "battle_sides"}]
 		"person_march", "person_arrival":
 			return [{"key": "at", "label": "時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
 				{"key": "person", "label": "人材ID", "kind": "text"},
@@ -280,6 +287,8 @@ static func fields(type: String) -> Array:
 
 static func choices(name: String, editor) -> Array:
 	match name:
+		"battle_sides":
+			return [["attack", "攻め側の勝ち"], ["defend", "守り側の勝ち"]]
 		"eases":
 			var out: Array = []
 			for i in EASES.size():

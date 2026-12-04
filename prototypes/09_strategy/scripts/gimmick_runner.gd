@@ -167,6 +167,15 @@ func restore_person_orders(after_tick: int, base_tick: int) -> void:
 		_queue_person_orders(entry.data, entry.start, after_tick + 1)
 
 
+# 勝敗を指定する作品だけ、開始時の攻守と人材の対応を保存照合に加える。
+static func has_battle_result(programs: Array) -> bool:
+	for program: Dictionary in programs:
+		for track: Dictionary in program.get("tracks", []):
+			if track.get("type") == "battle_finish":
+				return true
+	return false
+
+
 static func reserve_requests(programs: Array, areas: Dictionary) -> Dictionary:
 	var people := {}
 	for program: Dictionary in programs:
@@ -188,7 +197,12 @@ static func _valid_person_order(track: Dictionary) -> bool:
 
 func _queue_person_orders(data: Dictionary, start: int, earliest: int) -> void:
 	for track: Dictionary in data.get("tracks", []):
-		if track.get("type") == "deadline_change":
+		if track.get("type") == "battle_finish":
+			var time: Variant = track.get("at")
+			if not ((time is float or time is int) and is_finite(float(time)) and time >= 0 and time <= 9999
+				and track.get("side") in ["attack", "defend"]):
+				continue
+		elif track.get("type") == "deadline_change":
 			var time: Variant = track.get("at")
 			var seconds: Variant = track.get("seconds")
 			if not ((time is float or time is int) and is_finite(float(time)) and time >= 0 and time <= 9999
@@ -223,6 +237,9 @@ func _step_person_orders(tick: int) -> void:
 	var orders: Array = _person_orders[tick]
 	_person_orders.erase(tick)
 	for track: Dictionary in orders:
+		if track.type == "battle_finish":
+			sim.queue_battle_result(track.side)
+			continue
 		if track.type == "deadline_change":
 			sim.change_deadline(int(track.seconds))
 			continue
@@ -259,6 +276,7 @@ func _activate_pending(tick: int) -> void:
 	var counts := {}
 	var buildings := {}
 	var person_lookup := Callable(sim, "battle_person_state")
+	var person_area_lookup := Callable(sim, "battle_person_in_area")
 	for structure: Dictionary in sim.structures.list:
 		buildings[structure.unit] = true
 	for entry in _pending:
@@ -275,7 +293,7 @@ func _activate_pending(tick: int) -> void:
 			if not counts.has(key):
 				counts[key] = _count_units(bounds, object, buildings)
 			var count: Array = counts[key]
-			if monitor.evaluate(count[0], count[1], entry.area != "", tick, rate, count[2], person_lookup):
+			if monitor.evaluate(count[0], count[1], entry.area != "", tick, rate, count[2], person_lookup, person_area_lookup):
 				_activate(entry.data, tick + int(entry.delay))
 				continue
 			problem = monitor.problem
