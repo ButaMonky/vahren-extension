@@ -13,6 +13,9 @@ const TARGET_RADIUS := 0.25
 var aim: Vector2
 var board: Vector2i
 var _skill: Dictionary
+var _followups: Dictionary
+var _field_tail := 0
+var _last_flight_frame := -1
 var _change_at: int
 var _defeated: bool
 var _allowed_shots: int
@@ -23,8 +26,10 @@ var _settled := false
 
 
 # 発動開始を0刻みにそろえ、指定の変化を一度だけ起こす。
-func _init(skill: Dictionary, change_at: int, defeated: bool, allowed_shots: int) -> void:
+func _init(skill: Dictionary, change_at: int, defeated: bool, allowed_shots: int, followups := {}) -> void:
 	_skill = skill.duplicate(true)
+	_followups = followups.duplicate(true)
+	_field_tail = ceili(followup_tail(_followups) * 30.0)
 	_change_at = change_at
 	_defeated = defeated
 	_allowed_shots = allowed_shots
@@ -58,6 +63,7 @@ func _new_battle() -> Object:
 	# 実戦はハザードより先に発射を判定する。変化の刻み以降の弾を用意しないことで、
 	# 先に出た弾の飛び方を保ちつつ、その刻みの発射だけを止める。
 	caster_def.projectile_volley.shot_count = maxi(1, _allowed_shots)
+	Skill.apply_homing_followups(caster_def, _followups)
 	var caster: int = battle.add_unit_type(caster_def)
 	var idle: int = battle.add_unit_type({
 		"hp": TARGET_HP, "radius": TARGET_RADIUS, "speed": 0.0, "range": 0.0})
@@ -81,8 +87,11 @@ func sample(frame: int) -> Dictionary:
 	while _history.size() <= frame and not _settled:
 		_battle.step_author_lua(PackedByteArray(), Callable(), _casters, _first_cast)
 		var shown := _snapshot(_battle)
-		# 変化後に弾がなくなれば、以後の座標は動かない。
-		_settled = _history.size() >= _change_at and shown.shots.is_empty()
+		# 弾の終了後に遅れて予約が出る場合は、その表示が終わるまで記録する。
+		if not shown.shots.is_empty():
+			_last_flight_frame = _history.size()
+		_settled = _history.size() >= _change_at and shown.shots.is_empty() and shown.fields.is_empty() \
+			and _history.size() > _last_flight_frame + _field_tail
 		_history.append(shown)
 	if frame < _history.size():
 		return _history[frame]
@@ -112,7 +121,24 @@ func _snapshot(battle: Object) -> Dictionary:
 					and not (flags & (Sim.HIT_SECONDARY | Sim.HIT_IMPACT_FIELD)):
 				hit_center = target
 				break
-	return {"target": target, "alive": battle.get_alive()[1] != 0, "shots": shots, "hit_center": hit_center}
+	var fields := PackedFloat32Array()
+	var channels := PackedByteArray()
+	if not _followups.is_empty() and battle.has_method("get_ground_fields"):
+		fields = battle.get_ground_fields()
+		if battle.has_method("get_ground_field_channels"):
+			channels = battle.get_ground_field_channels()
+		elif battle.has_method("get_ground_field_range_ends"):
+			channels = battle.get_ground_field_range_ends()
+	return {"target": target, "alive": battle.get_alive()[1] != 0, "shots": shots, "hit_center": hit_center,
+		"fields": fields, "field_channels": channels}
+
+
+static func followup_tail(followups: Dictionary) -> float:
+	var tail := 0.0
+	for branch: Dictionary in [followups, followups.get("range_end", {}), followups.get("flight", {})]:
+		if branch.has("field"):
+			tail = maxf(tail, float(branch.get("delay", 0.0)) + float(branch.field.duration))
+	return tail
 
 
 # 弾の種類ごとに異なる位置の欄を、画面共通の座標配列に直す。

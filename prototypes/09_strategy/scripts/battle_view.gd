@@ -843,7 +843,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 				if not _area_particle_pulses:
 					push_warning("範囲技の発動に粒子を表示するには、戦闘用ライブラリの再ビルドが必要です。")
 	if sim.native.has_method("get_ground_fields") and sim.types.any(
-			func(type: Dictionary) -> bool: return type.has("ground_field") or type.has("impact_field") or type.has("range_end_field")):
+			func(type: Dictionary) -> bool: return type.has("ground_field") or type.has("impact_field") or type.has("range_end_field") or type.has("flight_field")):
 		_ground_field_layer = GroundFieldLayer.new()
 		_ground_field_layer.view = self
 		_ground_field_layer.z_index = 3
@@ -851,7 +851,9 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 		if sim.types.any(func(type: Dictionary) -> bool:
 			var hit: Variant = type.get("ground_particles")
 			var expiry: Variant = type.get("range_end_particles")
-			return (hit is Dictionary and not hit.is_empty()) or (expiry is Dictionary and not expiry.is_empty())):
+			var flight: Variant = type.get("flight_particles")
+			return (hit is Dictionary and not hit.is_empty()) or (expiry is Dictionary and not expiry.is_empty()) \
+				or (flight is Dictionary and not flight.is_empty())):
 			_ground_skill_particles = SkillParticles.new()
 			_ground_skill_particles.configure(self, _ground_field_layer._ground, SkillParticles.Mode.GROUND)
 			_ground_skill_particles.z_index = 4
@@ -2057,10 +2059,13 @@ func on_step() -> void:
 		if _ground_skill_particles.wants_start_notifications():
 			_ground_field_layer.refresh()
 			fields = _ground_field_layer.fields
-		var range_ends := PackedByteArray()
-		if not fields.is_empty() and _ground_skill_particles.has_range_end_starts():
-			range_ends = sim.native.get_ground_field_range_ends()
-		_ground_skill_particles.on_step(fields, range_ends)
+		var channels := PackedByteArray()
+		if not fields.is_empty() and _ground_skill_particles.has_derived_starts():
+			if sim.native.has_method(&"get_ground_field_channels"):
+				channels = sim.native.get_ground_field_channels()
+			else:
+				channels = sim.native.get_ground_field_range_ends()
+		_ground_skill_particles.on_step(fields, channels)
 	if _summon_skill_particles != null:
 		var casts := PackedFloat32Array()
 		if _summon_skill_particles.wants_start_notifications():

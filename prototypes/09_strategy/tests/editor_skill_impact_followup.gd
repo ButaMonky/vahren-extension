@@ -2,6 +2,7 @@
 extends "res://tests/editor_active_battle_save.gd"
 
 const Editor := preload("res://scripts/strategy/strategy_map_editor.gd")
+const FollowupSim := preload("res://scripts/battle_sim.gd")
 const Presets := preload("res://scripts/strategy/cutscene_particle_presets.gd")
 const WORK := "user://impact-followup-529-work/"
 const MAP_FILE := "user://impact-followup-529-map.json"
@@ -15,6 +16,7 @@ var _created_preset := ""
 var _expiry_with_hit := OS.get_environment("VAHREN_FOLLOWUP_RANGE_END") == "2"
 var _range_end := _expiry_with_hit or OS.get_environment("VAHREN_FOLLOWUP_RANGE_END") == "1"
 var _expiry_radius := 5.0 if _expiry_with_hit else 1.25
+var _flight := OS.get_environment("VAHREN_FOLLOWUP_FLIGHT") == "1"
 
 
 func _run() -> void:
@@ -143,6 +145,21 @@ func _author() -> void:
 		seek.value = 0.70
 		_check(preview.followup_state() == {"active": 1, "pending": 0}
 			and preview.impact_followup.field.radius != _expiry_radius, "下見を命中へ切り替えると元の設置になる")
+	if _flight:
+		var trail := dialog.find_child("SkillFlightFollowup", true, false) as OptionButton
+		var interval := dialog.find_child("SkillFlightFollowupInterval", true, false) as SpinBox
+		if not _check(trail != null and interval != null and not interval.editable, "飛行中の設置技と間隔を画面で設定できる"):
+			editor.queue_free()
+			return
+		for index in trail.item_count:
+			if trail.get_item_metadata(index) == _expiry_child:
+				trail.select(index)
+				trail.item_selected.emit(index)
+				break
+		interval.value = 0.1
+		seek.value = 0.22
+		_check(interval.editable and preview.flight_followup_centers() == PackedFloat32Array([3, 6]),
+			"3刻みごとに弾が通った位置に円が表示される")
 	var capture := OS.get_environment("VAHREN_FOLLOWUP_CAPTURE")
 	if not capture.is_empty():
 		await RenderingServer.frame_post_draw
@@ -158,6 +175,8 @@ func _author() -> void:
 		"射程より飛距離が短くても、命中する例は弾が届く位置で下見できる")
 	if not _range_end:
 		distance.value = 10.0
+	if _flight:
+		(dialog.find_child("SkillShotSpeed", true, false) as SpinBox).value = 15.0
 	var parent: Dictionary = editor.doc.data.battle_skills[_parent]
 	var label: String = parent.name
 	parent.name = ""
@@ -214,7 +233,8 @@ func _install_fixture(game: Node) -> bool:
 	game._workshop_portable_work = BundleAssets.portable_identity(scenario_path)
 	var parent: Dictionary = receiver.data.battle_skills[_parent]
 	return parent.impact_followup == {"skill": _child, "delay": 0.4} \
-		and parent.range_end_followup == {"skill": _expiry_child, "delay": 0.2}
+		and parent.range_end_followup == {"skill": _expiry_child, "delay": 0.2} \
+		and (not _flight or parent.flight_followup == {"skill": _expiry_child, "interval": 0.1})
 
 
 func _begin() -> void:
@@ -248,9 +268,12 @@ func _begin() -> void:
 	battle.paused = true
 	battle.sim.set_auto(0, true)
 	var seen_flight := false
+	var saw_trail := false
 	for step in 280:
 		battle.sim.step()
 		battle.view.on_step()
+		if _flight:
+			saw_trail = saw_trail or 2 in battle.sim.native.get_ground_field_channels()
 		if _range_end:
 			var flying: bool = not battle.sim.native.get_homing_shots().is_empty()
 			if seen_flight and not flying:
@@ -260,16 +283,20 @@ func _begin() -> void:
 			continue
 		var events: PackedFloat32Array = battle.sim.native.get_events()
 		for row in range(0, events.size(), 5):
-			if int(events[row]) == 0 and int(events[row + 1]) == battle.sim.squad_leader[0]:
+			if int(events[row]) == 0 and int(events[row + 1]) == battle.sim.squad_leader[0] \
+					and (int(events[row + 3]) & (FollowupSim.HIT_IMPACT_FIELD | FollowupSim.HIT_SECONDARY)) == 0:
 				_landing = battle.sim.tick
 				break
 		if _landing >= 0:
 			break
-	if not _check(_landing > 0 and battle.sim.native.get_ground_fields().is_empty(),
+	if _flight:
+		_check(saw_trail, "通常戦闘で飛行中に別の円が出た")
+	if not _check(_landing > 0 and _terminal_fields(battle).is_empty(),
 			"通常戦闘で弾が消え、設置技がまだ出ていない刻みを選ぶ"):
 		return
-	_check(battle.view._ground_skill_particles != null and battle.view._ground_skill_particles.plays.is_empty(),
-		"親の直撃で子の粒子を先に出さない")
+	if not _flight:
+		_check(battle.view._ground_skill_particles != null and battle.view._ground_skill_particles.plays.is_empty(),
+			"親の直撃で子の粒子を先に出さない")
 	_key(KEY_F5)
 	var saved: Dictionary = Loader.load_json(_bridge.save_path(0))
 	_check(int(saved.get("active_battle", {}).get("tick", -1)) == _landing, "飛行終了直後の予約を通常のF5で保存")
@@ -306,7 +333,7 @@ func _resume() -> void:
 		battle.view.on_step()
 		reference.step()
 		same = same and reference.checksum() == battle.sim.checksum() and reference.get_events() == battle.sim.native.get_events()
-		var fields: PackedFloat32Array = battle.sim.native.get_ground_fields()
+		var fields := _terminal_fields(battle)
 		if not fields.is_empty():
 			visible.append(delta)
 			correct = correct and fields.size() == 7 and ((fields[3] == _expiry_radius) == _range_end)
@@ -332,3 +359,15 @@ func _resume() -> void:
 	else:
 		_check(placed_particle and hit_particle, "子の設置技で選んだ粒子が発動とともに出る")
 	_check(same, "描画と粒子の有無で命中と発動順が変わらない")
+
+
+func _terminal_fields(battle: Node) -> PackedFloat32Array:
+	var fields: PackedFloat32Array = battle.sim.native.get_ground_fields()
+	if not _flight:
+		return fields
+	var channels: PackedByteArray = battle.sim.native.get_ground_field_channels()
+	var terminal := PackedFloat32Array()
+	for index in channels.size():
+		if channels[index] != 2:
+			terminal.append_array(fields.slice(index * 7, (index + 1) * 7))
+	return terminal

@@ -204,6 +204,8 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		return false
 	if value.has("range_end_followup") and not _valid_impact_followup(value, "range_end_followup"):
 		return false
+	if value.has("flight_followup") and not _valid_impact_followup(value, "flight_followup"):
+		return false
 	if value.has("fixed_strike_particles") and (value.get("kind") != "fixed_strike"
 			or not _valid_particles(value.fixed_strike_particles, STRIKE_PARTICLE_PHASES)):
 		return false
@@ -256,17 +258,21 @@ static func _valid_impact_followup(skill: Dictionary, key: String) -> bool:
 	var config: Variant = skill.get(key)
 	return skill.get("kind") == "homing_shot" and config is Dictionary \
 		and config.get("skill") is String and not config.skill.strip_edges().is_empty() \
-		and config.skill.strip_edges() == config.skill and _within(config.get("delay"), 0.0, 10.0) \
+		and config.skill.strip_edges() == config.skill \
+		and (_within(config.get("interval"), 0.1, 10.0) if key == "flight_followup"
+			else _within(config.get("delay"), 0.0, 10.0)) \
 		and config.get("trigger", "hit") in ["hit", "range_end"] \
-		and (key != "range_end_followup" or not config.has("trigger"))
+		and (key == "impact_followup" or not config.has("trigger"))
 
 
 # 技の一覧を持つ作品では、参照元と行き先が分かる理由を返す。
 static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effects: Dictionary) -> String:
-	for key: String in ["impact_followup", "range_end_followup"]:
+	for key: String in ["impact_followup", "range_end_followup", "flight_followup"]:
 		if not skill.has(key):
 			continue
 		if not _valid_impact_followup(skill, key):
+			if key == "flight_followup":
+				return "飛行中に出す設置技と、0.1秒から10秒までの間隔を指定してください。"
 			return "追尾弾で次に出す設置技と、0秒から10秒までの遅れを指定してください。"
 		var id: String = skill[key].skill
 		var field: Variant = skills.get(id)
@@ -292,7 +298,36 @@ static func resolve_impact_followup(skill: Dictionary, skills: Dictionary, effec
 	if skill.has("range_end_followup"):
 		var link: Dictionary = skill.range_end_followup
 		resolved.range_end = {"delay": float(link.delay), "field": skills[link.skill].duplicate(true)}
+	if skill.has("flight_followup"):
+		var link: Dictionary = skill.flight_followup
+		resolved.flight = {"interval": float(link.interval), "field": skills[link.skill].duplicate(true)}
 	return resolved
+
+
+# 実戦と標的が動く下見で、同じ設置技とタイミングをネイティブへ渡す。
+static func apply_homing_followups(definition: Dictionary, followup: Dictionary) -> void:
+	if followup.is_empty():
+		return
+	if followup.has("field") and (followup.get("trigger", "hit") != "range_end"
+			or ClassDB.class_has_method("BattleNative", "supports_range_end_followup")):
+		_apply_followup_field(definition, followup.field, "impact", "ground_particles")
+		definition.impact_field_delay = followup.delay
+		definition.impact_field_trigger = followup.get("trigger", "hit")
+	if followup.has("range_end") and ClassDB.class_has_method("BattleNative", "set_unit_type_range_end_field_effect"):
+		_apply_followup_field(definition, followup.range_end.field, "range_end", "range_end_particles")
+		definition.range_end_field_delay = followup.range_end.delay
+	if followup.has("flight") and ClassDB.class_has_method("BattleNative", "set_unit_type_flight_field_effect"):
+		_apply_followup_field(definition, followup.flight.field, "flight", "flight_particles")
+		definition.flight_field_interval = followup.flight.interval
+
+
+static func _apply_followup_field(definition: Dictionary, field: Dictionary, prefix: String, particles: String) -> void:
+	var applied := apply({}, field)
+	definition[prefix + "_field"] = applied.ground_field
+	definition[prefix + "_field_effect"] = applied.get("on_hit_effect", "")
+	definition[prefix + "_field_lua"] = applied.get("on_hit_lua", "")
+	if applied.has("ground_particles"):
+		definition[particles] = applied.ground_particles
 
 
 # 演出の衝突形状は場面の絶対位置を使うので、戦場の発射点・足元に置く粒子には持ち込まない。

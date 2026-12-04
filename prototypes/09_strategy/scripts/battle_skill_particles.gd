@@ -20,12 +20,14 @@ const IMPACT_ONLY := 4
 const SECONDARY_HIT := 8
 const IMPACT_FIELD_HIT := 16
 const RANGE_END_FIELD_HIT := 32
+const FLIGHT_FIELD_HIT := 64
 
 var plays: Array[Dictionary] = []
 var _view
 var _project_launch: Callable
 var _shots := {}
 var _range_end_shots := {}
+var _flight_shots := {}
 var _mode := Mode.BEAM
 var _start_phase := "launch"
 var _has_start := false
@@ -63,7 +65,7 @@ func configure(view, project_launch: Callable, mode := Mode.BEAM) -> void:
 			_start_phase = "activate"
 	for type_index in view.sim.types.size():
 		var type: Dictionary = view.sim.types[type_index]
-		if (mode == Mode.GROUND and not type.has("ground_field") and not type.has("impact_field") and not type.has("range_end_field")) \
+		if (mode == Mode.GROUND and not type.has("ground_field") and not type.has("impact_field") and not type.has("range_end_field") and not type.has("flight_field")) \
 				or (mode == Mode.SUMMON and not type.has("summon_wave")) \
 				or (mode == Mode.STRIKE and not type.has("fixed_strike")) \
 				or (mode == Mode.AREA and not type.has("area_burst")):
@@ -71,6 +73,8 @@ func configure(view, project_launch: Callable, mode := Mode.BEAM) -> void:
 		_configure_phases(type_index, _shots, type.get(field), phases_for_mode)
 		if mode == Mode.GROUND and type.has("range_end_field"):
 			_configure_phases(type_index, _range_end_shots, type.get("range_end_particles"), phases_for_mode)
+		if mode == Mode.GROUND and type.has("flight_field"):
+			_configure_phases(type_index, _flight_shots, type.get("flight_particles"), phases_for_mode)
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	_texture = _particle_texture()
 
@@ -102,12 +106,12 @@ func wants_start_notifications() -> bool:
 	return _has_start
 
 
-func has_range_end_starts() -> bool:
-	return not _range_end_shots.is_empty()
+func has_derived_starts() -> bool:
+	return not _range_end_shots.is_empty() or not _flight_shots.is_empty()
 
 
 # 光線は同じ刻みで照合し、ほかの攻撃技は開始と独立して命中を受け取る。
-func on_step(starts: PackedFloat32Array, range_ends := PackedByteArray()) -> void:
+func on_step(starts: PackedFloat32Array, channels := PackedByteArray()) -> void:
 	var tick: int = _view.sim.tick
 	if tick == _last_tick:
 		return
@@ -132,8 +136,8 @@ func on_step(starts: PackedFloat32Array, range_ends := PackedByteArray()) -> voi
 		if source < 0 or source >= _view.sim.n:
 			continue
 		var type: int = _view.sim.utype[source]
-		var range_end := ground and not range_ends.is_empty() and range_ends[index / GROUND_STRIDE] != 0
-		var bank := _range_end_shots if range_end else _shots
+		var channel := channels[index / GROUND_STRIDE] if ground and not channels.is_empty() else 0
+		var bank := _bank(channel)
 		var shots: Dictionary = bank.get(type, {})
 		if shots.has(_start_phase) and strike:
 			# スナップショットの座標は固定された狙い。構えの粒子は術者の足元に置く。
@@ -163,16 +167,23 @@ func on_step(starts: PackedFloat32Array, range_ends := PackedByteArray()) -> voi
 			var field_hit := (flags & IMPACT_FIELD_HIT) != 0
 			if field_hit and not ground:
 				continue
-			if ground and (_view.sim.types[type].has("impact_field") or _view.sim.types[type].has("range_end_field")) and not field_hit:
+			var definition: Dictionary = _view.sim.types[type]
+			if ground and (definition.has("impact_field") or definition.has("range_end_field") or definition.has("flight_field")) and not field_hit:
 				continue
 			var shot: Dictionary = hit_sources.get(source, {})
 			if separate_hit:
-				var bank := _range_end_shots if (flags & RANGE_END_FIELD_HIT) != 0 else _shots
-				shot = bank.get(type, {}).get("hit", {})
+				var channel := 2 if (flags & FLIGHT_FIELD_HIT) != 0 else int((flags & RANGE_END_FIELD_HIT) != 0)
+				shot = _bank(channel).get(type, {}).get("hit", {})
 			if not shot.is_empty():
 				_play("hit", shot, source, target, _view.foot_of(target))
 	if not plays.is_empty():
 		queue_redraw()
+
+
+func _bank(channel: int) -> Dictionary:
+	if channel == 2:
+		return _flight_shots
+	return _range_end_shots if channel == 1 else _shots
 
 
 # 詠唱は開始の刻みだけ、出現は同期済みの名簿に加わった番号の範囲だけを読む。
