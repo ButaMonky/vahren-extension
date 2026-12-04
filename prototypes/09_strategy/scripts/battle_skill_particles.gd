@@ -21,6 +21,7 @@ const SECONDARY_HIT := 8
 const IMPACT_FIELD_HIT := 16
 const RANGE_END_FIELD_HIT := 32
 const FLIGHT_FIELD_HIT := 64
+const HOMING_CHILD_HIT := 128
 
 var plays: Array[Dictionary] = []
 var _view
@@ -157,7 +158,7 @@ func on_step(starts: PackedFloat32Array, channels := PackedByteArray()) -> void:
 				continue
 			var flags := int(events[index + 3])
 			var matching_hit := (flags & (IMPACT_ONLY | RANGED_HIT)) == 0 if strike else (flags & IMPACT_ONLY) != 0
-			if not matching_hit or (flags & SECONDARY_HIT) != 0:
+			if not matching_hit or (flags & (SECONDARY_HIT | HOMING_CHILD_HIT)) != 0:
 				continue
 			var source := int(events[index + 1])
 			var target := int(events[index + 2])

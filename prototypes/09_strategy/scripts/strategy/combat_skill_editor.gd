@@ -1024,16 +1024,24 @@ class SkillPreview extends Control:
 
 	# 変化の理由・刻み・技が変わった場合だけ、下見の戦場を作り直す。
 	func volley_flight_frame() -> Dictionary:
-		if volley_target_invalid_tick < 0 or not skill.has("projectile_volley") \
-				or not ClassDB.class_has_method("BattleNative", "step_author_lua"):
+		var has_child: bool = resolved_followups.has("child") and ClassDB.class_has_method("BattleNative", "get_homing_shot_children")
+		var volley: Dictionary = skill.get("projectile_volley", {})
+		var interrupted: bool = volley_target_invalid_tick >= 0 and not volley.is_empty()
+		if (not interrupted and not has_child) or not ClassDB.class_has_method("BattleNative", "step_author_lua"):
 			_volley_flight = null
 			_volley_flight_key.clear()
 			return {}
-		var key := [skill, volley_target_invalid_tick, volley_target_defeated, resolved_followups]
+		var change_at := volley_target_invalid_tick if interrupted else -1
+		var force_range_end := not interrupted and followup_preview_range_end
+		if force_range_end:
+			change_at = 1 if volley.is_empty() else volley_release_tick(volley, 0) + 1
+		var defeated := interrupted and volley_target_defeated
+		var allowed := volley_shots_before_change().size() if interrupted else int(volley.get("shot_count", 1))
+		var hit_case := not interrupted and followup_preview_hit
+		var key := [skill, change_at, defeated, resolved_followups, hit_case, force_range_end]
 		if _volley_flight_key != key:
 			_volley_flight_key = key.duplicate(true)
-			_volley_flight = VolleyFlight.new(skill, volley_target_invalid_tick, volley_target_defeated,
-				volley_shots_before_change().size(), resolved_followups)
+			_volley_flight = VolleyFlight.new(skill, change_at, defeated, allowed, resolved_followups, hit_case, force_range_end)
 		return _volley_flight.sample(floori(time * PREVIEW_TICK_RATE + 0.0001))
 
 	# 飛んでいる弾と標的を、時間を移動しても同じ縮尺の地図に描く。
@@ -1047,7 +1055,7 @@ class SkillPreview extends Control:
 		var caster := field.position + VolleyFlight.CASTER * scale
 		var aim := field.position + _volley_flight.aim * scale
 		var target: Vector2 = field.position + shown.target * scale
-		var changed := volley_target_is_invalid()
+		var changed: bool = shown.target_changed
 		draw_line(caster, aim, Color("#56697e"), 1.0, true)
 		draw_circle(caster, 6.0, Color("#70a8e2"), true, -1.0, true)
 		if changed and shown.alive:
@@ -1069,18 +1077,30 @@ class SkillPreview extends Control:
 			var trail := not channels.is_empty() and channels[row / 7] == 2
 			draw_circle(center, radius, Color("#e9b65b35") if trail else Color("#50c7b444"))
 			draw_circle(center, radius, Color("#f4c77d") if trail else Color("#78e4d2"), false, 1.5, true)
-		for shot: Vector2 in shown.shots:
-			draw_circle(field.position + shot * scale, 4.0, Color("#ffd482"), true, -1.0, true)
+		var children: PackedByteArray = shown.children
+		var child_count := 0
+		for index in shown.shots.size():
+			var shot: Vector2 = shown.shots[index]
+			var child: bool = index < children.size() and children[index] != 0
+			child_count += int(child)
+			draw_circle(field.position + shot * scale, 3.0 if child else 4.0,
+				Color("#ffd482") if child or children.is_empty() else Color("#a9fff1"), true, -1.0, true)
 		if skill.kind == "homing_shot" and show_hit_guide:
 			var center: Vector2 = shown.hit_center if shown.hit_center != null else shown.target
 			var splash: Dictionary = skill.get("impact_splash", {})
 			var radius := float(splash.get("radius", VolleyFlight.TARGET_RADIUS))
 			_draw_hit_guide(caster, field.position + center * scale, radius * scale, true)
+			if shown.child_hit_center != null:
+				var projectile: Dictionary = resolved_followups.get("child", {}).get("projectile", {})
+				var child_radius := float(projectile.get("impact_splash", {}).get("radius", VolleyFlight.TARGET_RADIUS))
+				draw_circle(field.position + Vector2(shown.child_hit_center) * scale, child_radius * scale,
+					Color("#ffd482"), false, 1.5, true)
 		var status := "射程内"
 		if changed:
 			status = "指定の射程外" if shown.alive else "倒れた"
+		var children_label := "（うち子弾 %d 発）" % child_count if child_count > 0 else ""
 		draw_string(font, Vector2(16, size.y - 8),
-			"標的：%s　｜　飛行中：%d 発　｜　設置：%d 件" % [status, shown.shots.size(), areas.size() / 7])
+			"標的：%s　｜　飛行中：%d 発%s　｜　設置：%d 件" % [status, shown.shots.size(), children_label, areas.size() / 7])
 
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
@@ -1517,7 +1537,7 @@ func _duplicate_skill() -> void:
 func _next_skill_user(id: String) -> String:
 	var skills: Dictionary = scenario.get("battle_skills", {})
 	for other: String in skills:
-		for key: String in ["impact_followup", "range_end_followup", "flight_followup"]:
+		for key: String in ["impact_followup", "range_end_followup", "flight_followup", "flight_child_followup"]:
 			var link: Variant = skills[other].get(key)
 			if link is Dictionary and link.get("skill") == id:
 				var label := String(skills[other].get("name", "")).strip_edges()
@@ -2231,6 +2251,24 @@ func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, previ
 	var expiry := _followup_row(grid, "射程切れ", "SkillRangeEndFollowup", expiry_link, skills, fields)
 	var flight := _followup_row(grid, "飛行中", "SkillFlightFollowup",
 		skill.get("flight_followup", {}), skills, fields, true)
+	var child_ids: Array[String] = []
+	for id: String in ids:
+		if id != _active and Skill.usable_as_child(skills[id], _effect_catalog):
+			child_ids.append(id)
+	var child_link: Dictionary = skill.get("flight_child_followup", {})
+	var child := _followup_row(grid, "飛行中の子弾", "SkillFlightChild", child_link, skills, child_ids, true, true)
+	child.picker.tooltip_text = "飛行中の弾から、同じ標的を追う別の弾を出します。子弾から続く派生は発動しません。"
+	var power_label := Label.new()
+	power_label.text = "子弾の威力（%）"
+	grid.add_child(power_label)
+	var power := SpinBox.new()
+	power.name = "SkillFlightChildPower"
+	power.min_value = 5
+	power.max_value = 200
+	power.step = 1
+	power.value = float(child_link.get("power", 0.5)) * 100.0
+	power.editable = child.picker.selected > 0
+	grid.add_child(power)
 	var picker := OptionButton.new()
 	picker.name = "SkillFollowupPreview"
 	picker.add_item("命中する例")
@@ -2269,19 +2307,27 @@ func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, previ
 				skill[entry[0]] = {"skill": row.picker.get_selected_metadata(), time_key: row.time.value}
 			else:
 				skill.erase(entry[0])
+		power.editable = child.picker.selected > 0
+		child.time.editable = power.editable
+		if power.editable:
+			skill.flight_child_followup = {"skill": child.picker.get_selected_metadata(),
+				"interval": child.time.value, "power": power.value / 100.0}
+		else:
+			skill.erase("flight_child_followup")
 		show_case.call()
 		_status()
 		edited.emit()
 	picker.item_selected.connect(func(_index: int): show_case.call())
-	for row: Dictionary in [hit, expiry, flight]:
+	power.value_changed.connect(func(_next: float): write.call())
+	for row: Dictionary in [hit, expiry, flight, child]:
 		row.picker.item_selected.connect(func(_index: int): write.call())
 		row.time.value_changed.connect(func(_seconds: float): write.call())
 	show_case.call()
 
 
-func _followup_row(grid: GridContainer, title: String, id: String, link: Dictionary, skills: Dictionary, fields: Array[String], periodic := false) -> Dictionary:
+func _followup_row(grid: GridContainer, title: String, id: String, link: Dictionary, skills: Dictionary, fields: Array[String], periodic := false, projectile := false) -> Dictionary:
 	var label := Label.new()
-	label.text = title + "の設置技"
+	label.text = title if projectile else title + "の設置技"
 	grid.add_child(label)
 	var picker := OptionButton.new()
 	picker.name = id
@@ -2297,7 +2343,7 @@ func _followup_row(grid: GridContainer, title: String, id: String, link: Diction
 			picker.select(picker.item_count - 1)
 	grid.add_child(picker)
 	var delay_label := Label.new()
-	delay_label.text = "飛行中の設置間隔（秒）" if periodic else title + "からの遅れ（秒）"
+	delay_label.text = "子弾の発射間隔（秒）" if projectile else ("飛行中の設置間隔（秒）" if periodic else title + "からの遅れ（秒）")
 	grid.add_child(delay_label)
 	var time := SpinBox.new()
 	time.name = id + ("Interval" if periodic else "Delay")
@@ -2750,6 +2796,8 @@ func _preview_duration(skill: Dictionary) -> float:
 		var flight := SkillPreview.chain_preview_duration(skill) if skill.kind == "chain_shot" else distance / float(skill.speed) + 0.1
 		if skill.kind == "homing_shot":
 			var followup := Skill.resolve_impact_followup(skill, scenario.get("battle_skills", {}), _effect_catalog)
+			if followup.has("child"):
+				flight = maxf(flight, float(skill.distance) / float(skill.speed) + VolleyFlight.followup_tail(followup) + 0.1)
 			if followup.has("flight"):
 				flight = maxf(flight, float(skill.distance) / float(skill.speed) + float(followup.flight.field.duration) + 0.1)
 			for branch: Dictionary in [followup, followup.get("range_end", {})]:
@@ -2857,6 +2905,8 @@ func _status() -> void:
 		_notice.text += "\nこの環境の戦闘では独立した射程切れの設置技を試せません。"
 	if selected.has("flight_followup") and not ClassDB.class_has_method("BattleNative", "set_unit_type_flight_field_effect"):
 		_notice.text += "\nこの環境の戦闘では飛行中の設置技を試せません。"
+	if selected.has("flight_child_followup") and not ClassDB.class_has_method("BattleNative", "get_homing_shot_children"):
+		_notice.text += "\nこの環境の戦闘では子弾を試せません。"
 	if selected.has("on_hit_lua") and (not ClassDB.class_exists("LuaAPI")
 			or not ClassDB.class_has_method("BattleNative", "apply_effect")
 			or not ClassDB.class_has_method("BattleNative", "get_fixed_units")

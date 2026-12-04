@@ -9,6 +9,8 @@ const MAP_FILE := "user://impact-followup-529-map.json"
 const MOVED := "user://impact-followup-moved/"
 var _authored_work: Dictionary = {}
 var _parent := ""
+var _projectile_child := ""
+var _flight_child := OS.get_environment("VAHREN_FOLLOWUP_CHILD") == "1"
 var _child := ""
 var _expiry_child := ""
 var _landing := -1
@@ -92,6 +94,13 @@ func _author() -> void:
 	if not _check(_press(dialog, "技を追加", true) and _press(dialog, "追尾弾を追加"), "着弾させる追尾弾も画面で追加する"):
 		editor.queue_free()
 		return
+	if _flight_child:
+		_projectile_child = dialog._active
+		(dialog.find_child("SkillShotSpeed", true, false) as SpinBox).value = 30.0
+		(dialog.find_child("SkillShotDistance", true, false) as SpinBox).value = 10.0
+		if not _check(_press(dialog, "技を追加", true) and _press(dialog, "追尾弾を追加"), "子弾とは別に親の追尾弾を作る"):
+			editor.queue_free()
+			return
 	_parent = dialog._active
 	var picker := dialog.find_child("SkillImpactFollowup", true, false) as OptionButton
 	var delay := dialog.find_child("SkillImpactFollowupDelay", true, false) as SpinBox
@@ -160,6 +169,27 @@ func _author() -> void:
 		seek.value = 0.22
 		_check(interval.editable and preview.flight_followup_centers() == PackedFloat32Array([3, 6]),
 			"3刻みごとに弾が通った位置に円が表示される")
+	if _flight_child:
+		var child := dialog.find_child("SkillFlightChild", true, false) as OptionButton
+		var interval := dialog.find_child("SkillFlightChildInterval", true, false) as SpinBox
+		var power := dialog.find_child("SkillFlightChildPower", true, false) as SpinBox
+		if not _check(child != null and interval != null and power != null, "子弾の設定が画面にそろう"):
+			editor.queue_free()
+			return
+		for index in child.item_count:
+			if child.get_item_metadata(index) == _projectile_child:
+				child.select(index)
+				child.item_selected.emit(index)
+				break
+		interval.value = 0.1
+		power.value = 50.0
+		(dialog.find_child("SkillShotSpeed", true, false) as SpinBox).value = 15.0
+		seek.value = 0.16
+		var sample: Dictionary = preview.volley_flight_frame()
+		var shots: PackedVector2Array = sample.get("shots", PackedVector2Array())
+		_check(sample.get("children", PackedByteArray()) == PackedByteArray([0, 1])
+			and shots.size() == 2 and shots[0].distance_to(shots[1]) > 0.1,
+			"下見で飛行中の親弾から異なる速さの子弾が出る")
 	var capture := OS.get_environment("VAHREN_FOLLOWUP_CAPTURE")
 	if not capture.is_empty():
 		await RenderingServer.frame_post_draw
@@ -175,7 +205,7 @@ func _author() -> void:
 		"射程より飛距離が短くても、命中する例は弾が届く位置で下見できる")
 	if not _range_end:
 		distance.value = 10.0
-	if _flight:
+	if _flight or _flight_child:
 		(dialog.find_child("SkillShotSpeed", true, false) as SpinBox).value = 15.0
 	var parent: Dictionary = editor.doc.data.battle_skills[_parent]
 	var label: String = parent.name
@@ -234,7 +264,8 @@ func _install_fixture(game: Node) -> bool:
 	var parent: Dictionary = receiver.data.battle_skills[_parent]
 	return parent.impact_followup == {"skill": _child, "delay": 0.4} \
 		and parent.range_end_followup == {"skill": _expiry_child, "delay": 0.2} \
-		and (not _flight or parent.flight_followup == {"skill": _expiry_child, "interval": 0.1})
+		and (not _flight or parent.flight_followup == {"skill": _expiry_child, "interval": 0.1}) \
+		and (not _flight_child or parent.flight_child_followup == {"skill": _projectile_child, "interval": 0.1, "power": 0.5})
 
 
 func _begin() -> void:
@@ -276,6 +307,8 @@ func _begin() -> void:
 			saw_trail = saw_trail or 2 in battle.sim.native.get_ground_field_channels()
 		if _range_end:
 			var flying: bool = not battle.sim.native.get_homing_shots().is_empty()
+			if _flight_child:
+				flying = 0 in battle.sim.native.get_homing_shot_children()
 			if seen_flight and not flying:
 				_landing = battle.sim.tick
 				break
@@ -322,6 +355,7 @@ func _resume() -> void:
 	if not _check(reference.restore_checkpoint(battle.sim.native.capture_checkpoint()), "同じ予約を描画なしの戦闘にも復元"):
 		return
 	var visible := PackedInt32Array()
+	var child_hit := false
 	var correct := true
 	var same := true
 	var placed_particle := false
@@ -332,6 +366,11 @@ func _resume() -> void:
 		battle.sim.step()
 		battle.view.on_step()
 		reference.step()
+		if _flight_child:
+			var events: PackedFloat32Array = battle.sim.native.get_events()
+			for row in range(0, events.size(), 5):
+				if int(events[row]) == 0 and (int(events[row + 3]) & FollowupSim.HIT_HOMING_CHILD) != 0:
+					child_hit = true
 		same = same and reference.checksum() == battle.sim.checksum() and reference.get_events() == battle.sim.native.get_events()
 		var fields := _terminal_fields(battle)
 		if not fields.is_empty():
@@ -358,6 +397,8 @@ func _resume() -> void:
 			"空の場所に設置粒子が出て、命中粒子は出ない")
 	else:
 		_check(placed_particle and hit_particle, "子の設置技で選んだ粒子が発動とともに出る")
+	if _flight_child:
+		_check(child_hit, "親弾が消えた後、移設先で保存から再開して子弾が命中する")
 	_check(same, "描画と粒子の有無で命中と発動順が変わらない")
 
 
