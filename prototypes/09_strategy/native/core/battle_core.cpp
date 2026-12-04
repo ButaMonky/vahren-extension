@@ -582,30 +582,42 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	}
 	check_end();
 	if (winner != -1) {
-		shots.clear();
-		piercings.clear();
-		ricochets.clear();
-		chains.clear();
-		fields.clear();
-		if (has_projectile_volleys) {
-			for (Unit &u : units) {
-				u.volley = {};
-			}
-		}
-		if (pending_area_bursts > 0) {
-			for (Unit &u : units) {
-				u.area_burst = {};
-			}
-			pending_area_bursts = 0;
-		}
-		if (pending_summons > 0) {
-			for (Unit &u : units) {
-				u.summon_start = u.summon_due = u.summon_profile = -1;
-			}
-			pending_summons = 0;
-		}
+		clear_pending_actions();
 	} else if (pending_summons > 0) {
 		resolve_summon_waves();
+	}
+}
+
+// 台本の結果も、全滅・時間切れと同じように未完了の攻撃を取り消す。
+void Battle::resolve_battle(int team) {
+	if (winner == -1 && (team == 0 || team == 1)) {
+		winner = team;
+		clear_pending_actions();
+	}
+}
+
+void Battle::clear_pending_actions() {
+	shots.clear();
+	piercings.clear();
+	ricochets.clear();
+	chains.clear();
+	fields.clear();
+	if (has_projectile_volleys) {
+		for (Unit &u : units) {
+			u.volley = {};
+		}
+	}
+	if (pending_area_bursts > 0) {
+		for (Unit &u : units) {
+			u.area_burst = {};
+		}
+		pending_area_bursts = 0;
+	}
+	if (pending_summons > 0) {
+		for (Unit &u : units) {
+			u.summon_start = u.summon_due = u.summon_profile = -1;
+		}
+		pending_summons = 0;
 	}
 }
 

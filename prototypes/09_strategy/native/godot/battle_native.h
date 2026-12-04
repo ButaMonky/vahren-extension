@@ -123,6 +123,7 @@ public:
 	void queue_person_skill(int caster, int target, int profile) { battle.queue_person_skill(caster, target, profile); }
 	int get_deadline_ticks() const { return battle.deadline_ticks(); }
 	void change_deadline(int seconds) { battle.change_deadline(seconds); }
+	void resolve_battle(int team) { battle.resolve_battle(team); }
 	int get_tick() const { return battle.tick; }
 	int get_winner() const { return battle.winner; }
 	int alive_count(int team) const { return battle.alive_count(team); }

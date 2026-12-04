@@ -53,6 +53,8 @@ const EXAMPLES := [
 		"return battle_seconds() >= 10"],
 	["gimmick", "battle_person_state(person_id)", "作品の人材IDを指定します。生存は alive、戦闘不能は defeated、出撃していなければ absent が返ります。",
 		"return battle_person_state('captain') == 'defeated'"],
+	["gimmick", "battle_person_in_area(person_id, area_id)", "生きている本人が指定した区域内にいれば true です。人材が欠場・戦闘不能・重複の場合や、区域が見つからない場合は false です。護衛の例では地図に「出口」という区域を作り、下の開始条件の captain を護衛する人材のIDに置き換えます。同じ台本に「戦闘の勝敗を決める」を追加し、時刻を0秒、勝つ側を「攻め側の勝ち」にします。",
+		'return battle_person_in_area("captain", "出口")'],
 	["period", "heal(amount)", "継続効果の対象に回復を要求します。戻り値なし。量は正の数で、hp() と max_hp() で現在値と最大値を読めます。",
 		"if hp() < max_hp() then\n    heal(4)\nend"],
 	["period", "damage(amount)", "周期効果の対象にダメージを要求します。量は正の数です。heal と damage は合わせて1回だけ使えます。",

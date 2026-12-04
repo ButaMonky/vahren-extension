@@ -729,7 +729,7 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 			_props.add_child(cb)
 		"choice":
 			var ob := OptionButton.new()
-			if tr.type in ["person_march", "person_arrival", "person_skill_area", "defeated_skill"]:
+			if tr.type in ["person_march", "person_arrival", "person_skill_area", "defeated_skill", "battle_finish"]:
 				ob.name = "GimmickTrack_" + k
 			var cs := Schema.choices(String(f["choices"]), editor)
 			var carried := k == "anim" and GimmickSprites.has_reference(tr)
