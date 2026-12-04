@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 9;
+constexpr uint32_t VERSION = 10;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -81,6 +81,7 @@ struct BattleCheckpoint {
 	CHECKPOINT_RECORD(GroundFieldDef, v.radius, v.duration, v.interval, v.atk_factor)
 	CHECKPOINT_RECORD(GroundFieldOption, v.def, v.effect)
 	CHECKPOINT_RECORD(GroundFieldGroup, v.options, v.time, v.mode)
+	CHECKPOINT_RECORD(MixedHomingGroup, v.order, v.interval, v.mode)
 	template <class A, class T> static void record_ground_field(A &io, T &v) {
 		io(v.source, v.start_tick, v.expire_tick, v.next_tick, v.pulse_index, v.center, v.def);
 		if (io.version >= 2) io(v.effect_override);
@@ -104,6 +105,7 @@ struct BattleCheckpoint {
 		if (io.version >= 7) io(v.homing_child_options, v.homing_child_mode);
 		if (io.version >= 8) io(v.field_groups);
 		if (io.version >= 9) io(v.terminal_children);
+		if (io.version >= 10) io(v.mixed_homing);
 	}
 	template <class A> static void record(A &io, const UnitType &v) { record_unit_type(io, v); }
 	template <class A> static void record(A &io, UnitType &v) { record_unit_type(io, v); }
@@ -332,6 +334,9 @@ struct BattleCheckpoint {
 					|| type.chain.max_hops < 0 || type.chain.max_hops > CHAIN_SHOT_MAX_HOPS) return false;
 		}
 		for (const UnitType &type : b.types) {
+			for (int channel = 0; channel < 3; ++channel) {
+				if (!type.valid_mixed_homing(channel)) return false;
+			}
 			for (size_t channel = 0; channel < type.field_groups.size(); ++channel) {
 				const GroundFieldGroup &group = type.field_groups[channel];
 				if (group.options.empty()) continue;
@@ -456,7 +461,10 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 			if (!group.options.empty()) writer.version = std::max(writer.version, uint32_t(8));
 		}
 		for (const TerminalHomingChildren &group : type.terminal_children) {
-			if (!group.options.empty()) writer.version = 9;
+			if (!group.options.empty()) writer.version = std::max(writer.version, uint32_t(9));
+		}
+		for (const MixedHomingGroup &group : type.mixed_homing) {
+			if (!group.order.empty()) writer.version = 10;
 		}
 	}
 	writer(MAGIC, writer.version);

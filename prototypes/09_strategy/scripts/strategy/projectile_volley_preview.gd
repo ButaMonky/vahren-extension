@@ -29,7 +29,7 @@ var _settled := false
 # 発動開始を0刻みにそろえ、指定の変化を一度だけ起こす。
 func _init(skill: Dictionary, change_at: int, defeated: bool, allowed_shots: int, followups := {}, hit_case := false, force_range_end := false) -> void:
 	_skill = skill.duplicate(true)
-	_followups = followups.duplicate(true)
+	_followups = Skill.expand_mixed_followups(followups.duplicate(true))
 	_field_tail = ceili(followup_tail(_followups) * 30.0)
 	_change_at = change_at
 	_defeated = defeated
@@ -168,6 +168,7 @@ func _snapshot(battle: Object) -> Dictionary:
 
 
 static func followup_tail(followups: Dictionary) -> float:
+	followups = Skill.expand_mixed_followups(followups)
 	var tail := 0.0
 	for branch: Dictionary in [followups, followups.get("range_end", {}), followups.get("flight", {})]:
 		if branch.has("field"):
