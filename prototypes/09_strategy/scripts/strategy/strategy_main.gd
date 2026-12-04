@@ -295,10 +295,9 @@ func _cpu_step() -> bool:
 
 func _on_player_turn_start() -> void:
 	var pf: String = core.player_faction()
-	if selected_base == "" or core.bases[selected_base]["owner"] != pf:
+	if not core.is_base_visible(selected_base) or core.bases[selected_base]["owner"] != pf:
 		var own: Array = core.faction_bases(pf)
-		if not own.is_empty():
-			selected_base = own[0]
+		selected_base = "" if own.is_empty() else own[0]
 	mode = ""
 	picked = []
 
@@ -339,7 +338,8 @@ func _refresh() -> void:
 func _refresh_panel() -> void:
 	var prev := _selected_ids()
 	person_list.clear()
-	if selected_base == "":
+	if not core.is_base_visible(selected_base):
+		selected_base = ""
 		base_title.text = "拠点を選んでください"
 		base_title.tooltip_text = ""
 		base_info.text = "地図の拠点をクリックすると、ここに情報と命令が出ます。"
@@ -500,6 +500,12 @@ func draw_map(c: CanvasItem, t: float) -> void:
 		var b := base_pos(r[1])
 		c.draw_line(a, b, Color(0.25, 0.18, 0.1, 0.9), 7.0)
 		c.draw_line(a, b, Color(0.86, 0.74, 0.5), 3.0)
+		if core.fortress_approach(r[0], r[1]):
+			var direction := (b - a).normalized()
+			var tip := a.lerp(b, 0.58)
+			var side := direction.orthogonal() * 8.0
+			c.draw_colored_polygon(PackedVector2Array([tip, tip - direction * 16 + side,
+				tip - direction * 16 - side]), Color(0.25, 0.18, 0.1))
 	var targets := _targets()
 	# CPU の行動の矢印
 	if not cpu_arrow.is_empty():
@@ -515,6 +521,8 @@ func draw_map(c: CanvasItem, t: float) -> void:
 		c.draw_colored_polygon(PackedVector2Array([tip + dirv * 16, tip - dirv * 6 + side * 12, tip - dirv * 6 - side * 12]), col.lightened(0.2))
 	# 拠点
 	for bid in core.base_order:
+		if not core.is_base_visible(bid):
+			continue
 		var p := base_pos(bid)
 		var b: Dictionary = core.bases[bid]
 		var col: Color = core.faction_color(String(b["owner"]))
@@ -598,7 +606,7 @@ func on_map_click(pos: Vector2, button: int) -> void:
 		return
 	var hit := ""
 	for bid in core.base_order:
-		if base_pos(bid).distance_to(pos) < 30:
+		if core.is_base_visible(bid) and base_pos(bid).distance_to(pos) < 30:
 			hit = bid
 	if hit == "":
 		return
@@ -893,7 +901,7 @@ func _after_load() -> void:
 	picked = []
 	waiting_player = false
 	game_over_shown = false
-	if not core.bases.has(selected_base):
+	if not core.is_base_visible(selected_base):
 		selected_base = ""
 	_close_story()
 	_close_dialog()
@@ -933,6 +941,10 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 	add_child(_story_view)
 	_story_view.changed.connect(func(state: Dictionary): core.story = state)
 	_story_view.battle_requested.connect(func(target: String):
+		if not core.is_base_visible(target):
+			_story_view.flow.problem = "出撃先の拠点「%s」はまだ公開されていません。" % target
+			_story_view._show_current()
+			return
 		core.story["waiting"] = true
 		core.story["base"] = target
 		_close_story()
@@ -1258,7 +1270,7 @@ func _roster_rows(filter: String, column: int, ascending: bool) -> Array[Diction
 	var pf: String = core.player_faction()
 	for id in core.person_order:
 		var p: Dictionary = core.persons[id]
-		if p["base"] == "" or (filter == "mine" and p["faction"] != pf) or (filter == "free" and p["faction"] != ""):
+		if not core.is_base_visible(p["base"]) or (filter == "mine" and p["faction"] != pf) or (filter == "free" and p["faction"] != ""):
 			continue
 		var sk: Array = (p["skills"] as Array).map(func(s): return core.skills.get(s, {}).get("name", s))
 		var cells := [p["name"], "在野" if p["faction"] == "" else core.faction_name(String(p["faction"])), core.bases[p["base"]]["name"],
