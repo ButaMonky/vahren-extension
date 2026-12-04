@@ -2732,13 +2732,20 @@ class EmitterPresetWindow extends Window:
 	var _source: TabBar
 	var _purpose: OptionButton
 	var _search: LineEdit
-	var _name_input: LineEdit
+
 	var _list: ItemList
 	var _preview: ParticlePreview
 	var _last_preview := {}
 	var _apply: Button
-	var _export: Button
-	var _copy: Button
+	enum FileAction { IMPORT, EXPORT }
+	var _files: MenuButton
+	var _thumbnails := {}
+	var _thumbnail_rows := {}
+	var _pending: Array[Dictionary] = []
+	var _thumb_running := false
+	var _thumb_view: SubViewport
+	var _thumb_canvas: ParticlePreview.Canvas
+	var _placeholder: Texture2D
 	var _status: Label
 
 	func _ready() -> void:
@@ -2783,6 +2790,7 @@ class EmitterPresetWindow extends Window:
 		_list = ItemList.new()
 		_list.name = &"ParticlePresetList"
 		_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_list.fixed_icon_size = Vector2i(86, 48)
 		_list.tooltip_text = "選ぶと右に下見が出ます。ダブルクリックで適用します。"
 		_list.item_selected.connect(func(_index: int): _show_selection())
 		_list.item_activated.connect(func(_index: int): _request_apply())
@@ -2792,29 +2800,32 @@ class EmitterPresetWindow extends Window:
 		_preview.size_flags_stretch_ratio = 1.45
 		browser.add_child(_preview)
 
-		var actions := HBoxContainer.new()
-		layout.add_child(actions)
-		_apply = _add_button(actions, &"ParticlePresetApply", "選んだ設定を適用", _request_apply)
-		_add_button(actions, &"ParticlePresetImport", "読み込む…", _choose_file.bind(false))
-		_export = _add_button(actions, &"ParticlePresetExport", "書き出す…", _choose_file.bind(true))
-		_copy = _add_button(actions, &"ParticlePresetCopyExample", "保存した設定に追加", _copy_example)
-		_copy.tooltip_text = "見本を個人用に保存すると、技の粒子にも選べます。"
-		_add_button(actions, &"ParticlePresetClose", "閉じる", queue_free)
-
-		var capture := HBoxContainer.new()
-		layout.add_child(capture)
-		_name_input = LineEdit.new()
-		_name_input.name = &"ParticlePresetName"
-		_name_input.placeholder_text = "現在の設定の保存名"
-		_name_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_name_input.text_submitted.connect(func(_text: String): _capture_preset())
-		capture.add_child(_name_input)
-		_add_button(capture, &"ParticlePresetSave", "名前を付けて保存", _capture_preset)
-
 		_status = Label.new()
 		_status.name = &"ParticlePresetStatus"
 		_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		layout.add_child(_status)
+
+		var actions := HBoxContainer.new()
+		layout.add_child(actions)
+		var save := _add_button(actions, &"ParticlePresetSave", "今の設定を保存…", _open_save)
+		save.tooltip_text = "名前を付けて自分のプリセット一覧へ追加します。"
+		_files = MenuButton.new()
+		_files.name = &"ParticlePresetFiles"
+		_files.text = "…"
+		_files.custom_minimum_size.x = 36.0
+		_files.tooltip_text = "ファイルで設定を受け渡す"
+		_files.get_popup().add_item("ファイルから読み込む…", FileAction.IMPORT)
+		_files.get_popup().add_item("選んだ設定を書き出す…", FileAction.EXPORT)
+		_files.get_popup().id_pressed.connect(_file_action)
+		actions.add_child(_files)
+		actions.add_spacer(false)
+		_add_button(actions, &"ParticlePresetClose", "閉じる", queue_free)
+		_apply = _add_button(actions, &"ParticlePresetApply", "選んだ設定を適用", _request_apply)
+		var normal := _apply.get_theme_stylebox("normal").duplicate() as StyleBoxFlat
+		if normal != null:
+			normal.bg_color = Color("#285872")
+			_apply.add_theme_stylebox_override("normal", normal)
+		_make_thumbnail_view()
 		_set_purposes()
 		_reload()
 
@@ -2859,32 +2870,76 @@ class EmitterPresetWindow extends Window:
 		var purpose: String = _purpose.get_selected_metadata()
 		var entries: Array[Dictionary] = _entries if _source.current_tab == 0 else _examples
 		_list.clear()
+		_pending.clear()
+		_thumbnail_rows.clear()
 		var selected_index := 0
 		for preset: Dictionary in ParticlePresets.search(entries, query):
 			if not purpose.is_empty() and purpose != ParticlePresets.purpose_of(preset):
 				continue
-			_list.add_item(preset.name)
+			var key := [_source.current_tab, preset.name]
+			var cached: Texture2D = _thumbnails.get(key, _placeholder)
+			_thumbnail_rows[preset.name] = _list.item_count
+			_list.add_item(preset.name, cached)
 			_list.set_item_metadata(_list.item_count - 1, preset)
+			if _thumb_view != null and not _thumbnails.has(key):
+				_pending.append({"key": key, "preset": preset})
 			if preset == prior:
 				selected_index = _list.item_count - 1
 		if _list.item_count > 0:
 			_list.select(selected_index)
 		_show_selection()
+		if not _thumb_running and not _pending.is_empty():
+			_thumb_running = true
+			_draw_thumbnails.call_deferred()
+
+	# 一つの小さなキャンバスを使い回して、一覧に出た項目を一画面ずつ描く。
+	func _make_thumbnail_view() -> void:
+		if DisplayServer.get_name() == "headless":
+			return
+		_thumb_view = SubViewport.new()
+		_thumb_view.size = Vector2i(160, 90)
+		_thumb_view.gui_disable_input = true
+		_thumb_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		add_child(_thumb_view)
+		_thumb_canvas = ParticlePreview.Canvas.new()
+		_thumb_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_thumb_view.add_child(_thumb_canvas)
+		var center := Cuts.STAGE_SIZE * 0.5
+		var zoom := 5.8
+		var focus := center + Vector2(0, 62)
+		_thumb_canvas.set_camera_overview(Transform2D(Vector2.RIGHT * zoom, Vector2.DOWN * zoom, center - focus * zoom))
+		var blank := Image.create_empty(160, 90, false, Image.FORMAT_RGB8)
+		blank.fill(Color("#161922"))
+		_placeholder = ImageTexture.create_from_image(blank)
+
+	# 検索中に行番号が変わっても、同じ出所と名前の行だけに絵を貼る。
+	func _draw_thumbnails() -> void:
+		while not _pending.is_empty():
+			var job: Dictionary = _pending.pop_front()
+			if _thumbnails.has(job.key):
+				continue
+			_thumb_canvas.present(ParticlePreview.preview_shot(job.preset))
+			_thumb_canvas.seek(ParticlePreview.thumbnail_time(job.preset))
+			_thumb_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+			await RenderingServer.frame_post_draw
+			if is_queued_for_deletion():
+				return
+			var image := _thumb_view.get_texture().get_image()
+			if image == null or image.is_empty():
+				continue
+			var icon := ImageTexture.create_from_image(image)
+			_thumbnails[job.key] = icon
+			if job.key[0] == _source.current_tab and _thumbnail_rows.has(job.key[1]):
+				_list.set_item_icon(_thumbnail_rows[job.key[1]], icon)
+		_thumb_running = false
 
 	func _show_selection() -> void:
 		var selected := _chosen()
 		_apply.disabled = selected.is_empty()
-		_export.disabled = selected.is_empty()
-		_copy.visible = _source.current_tab == 1
-		_copy.disabled = selected.is_empty()
+		_files.get_popup().set_item_disabled(FileAction.EXPORT, selected.is_empty())
 		if selected != _last_preview:
 			_last_preview = selected
 			_preview.select_preset(selected)
-
-	func _copy_example() -> void:
-		var preset := _chosen()
-		if _source.current_tab == 1 and not preset.is_empty():
-			_save_preset(preset, "見本を保存した設定に追加しました。")
 
 	func _chosen() -> Dictionary:
 		var selected_items := _list.get_selected_items()
@@ -2895,19 +2950,72 @@ class EmitterPresetWindow extends Window:
 		if not preset.is_empty():
 			apply_requested.emit(preset)
 
-	# 名前を付けて、今の発生と見た目を一覧へ保存する。
-	func _capture_preset() -> void:
-		var result := ParticlePresets.capture(_name_input.text, track)
-		if not result.problem.is_empty():
-			feedback(result.problem)
-			return
-		_save_preset(result.preset, "プリセットを保存しました。")
+	# 一つの入力窓で保存元と名前を確定する。見本を選んでいるときだけ候補を出す。
+	func _open_save() -> void:
+		var dialog := ConfirmationDialog.new()
+		dialog.name = &"ParticlePresetNameDialog"
+		dialog.title = "設定を名前付きで保存"
+		dialog.ok_button_text = "保存"
+		dialog.cancel_button_text = "取り消す"
+		dialog.dialog_hide_on_ok = false
+		dialog.transient = true
+		dialog.exclusive = true
+		var fields := VBoxContainer.new()
+		dialog.add_child(fields)
+		var example := _chosen() if _source.current_tab == 1 else {}
+		var source := OptionButton.new()
+		source.name = &"ParticlePresetSaveSource"
+		source.add_item("今の帯の設定")
+		if not example.is_empty():
+			source.add_item("一覧で選んだ見本　" + String(example.name))
+		source.visible = not example.is_empty()
+		fields.add_child(source)
+		var name_field := LineEdit.new()
+		name_field.name = &"ParticlePresetName"
+		name_field.placeholder_text = "新しいプリセット名"
+		fields.add_child(name_field)
+		source.item_selected.connect(_suggest_save_name.bind(name_field, example))
+		var problem := Label.new()
+		problem.name = &"ParticlePresetNameStatus"
+		problem.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		fields.add_child(problem)
+		dialog.confirmed.connect(_capture_named.bind(dialog, name_field, source, example, problem))
+		dialog.register_text_enter(name_field)
+		dialog.canceled.connect(dialog.queue_free)
+		add_child(dialog)
+		dialog.popup_centered(Vector2i(460, 150))
+		name_field.grab_focus()
 
-	func _save_preset(preset: Dictionary, success: String) -> void:
+	# 見本の元の名前を入れ、すぐに変更できるようにしておく。
+	func _suggest_save_name(choice: int, field: LineEdit, example: Dictionary) -> void:
+		if choice == 1 and field.text.strip_edges().is_empty():
+			field.text = String(example.name)
+		elif choice == 0 and field.text == String(example.name):
+			field.clear()
+		field.grab_focus()
+		field.select_all()
+
+	func _capture_named(dialog: ConfirmationDialog, field: LineEdit, source: OptionButton,
+			example: Dictionary, problem: Label) -> void:
+		var preset: Dictionary
+		if source.selected == 1:
+			preset = example.duplicate(true)
+			preset.name = field.text.strip_edges()
+		else:
+			var result := ParticlePresets.capture(field.text, track)
+			if not result.problem.is_empty():
+				problem.text = result.problem
+				return
+			preset = result.preset
+		problem.text = _save_preset(preset, "プリセットを保存しました。")
+		if problem.text.is_empty():
+			dialog.hide()
+			dialog.queue_free()
+
+	func _save_preset(preset: Dictionary, success: String) -> String:
 		var problem := ParticlePresets.save_new(ParticlePresets.DIRECTORY, preset)
 		if not problem.is_empty():
-			feedback(problem)
-			return
+			return problem
 		_source.current_tab = 0
 		_search.clear()
 		_set_purposes()
@@ -2919,6 +3027,10 @@ class EmitterPresetWindow extends Window:
 				_show_selection()
 				break
 		feedback(success if _status.text.is_empty() else success + " " + _status.text)
+		return ""
+
+	func _file_action(id: int) -> void:
+		_choose_file(id == FileAction.EXPORT)
 
 	# プリセット一件をファイルとして受け渡し、他の環境の設定も一覧に足す。
 	func _choose_file(exporting: bool) -> void:
@@ -2941,7 +3053,9 @@ class EmitterPresetWindow extends Window:
 			else:
 				var result := ParticlePresets.read_file(path)
 				if result.problem.is_empty():
-					_save_preset(result.preset, "プリセットを読み込みました。")
+					var problem := _save_preset(result.preset, "プリセットを読み込みました。")
+					if not problem.is_empty():
+						feedback(problem)
 				else:
 					feedback(result.problem)
 			chooser.queue_free())

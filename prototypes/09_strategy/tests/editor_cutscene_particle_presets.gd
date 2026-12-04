@@ -47,17 +47,19 @@ func _author(editor: Workbench, folder: String) -> void:
 	var panel := _open_presets(editor)
 	if not _check(panel != null, "粒子帯の設定からプリセットを開く"):
 		return
-	var name := panel.find_child("ParticlePresetName", true, false) as LineEdit
-	name.text = TITLE
-	_press(panel, "ParticlePresetSave")
+	_save_named(panel, TITLE)
+	await process_frame
 	var list := panel.find_child("ParticlePresetList", true, false) as ItemList
 	_check(list.item_count == 1 and list.get_item_text(0) == TITLE and not editor.can_undo_edit(),
 		"実際の入力欄から名前を付け、帯の履歴と別に保存")
-	_press(panel, "ParticlePresetSave")
-	var status := panel.find_child("ParticlePresetStatus", true, false) as Label
-	_check(status.text.contains("同じ名前") and list.item_count == 1, "同名の保存を画面で拒む")
+	var naming := _save_named(panel, TITLE)
+	var status := naming.find_child("ParticlePresetNameStatus", true, false) as Label
+	_check(naming.visible and status.text.contains("同じ名前") and list.item_count == 1, "同名の保存を画面で拒む")
+	naming.hide()
+	naming.canceled.emit()
+	await process_frame
 	var portable := folder.path_join("fire.json")
-	_press(panel, "ParticlePresetExport")
+	_file_menu(panel, true)
 	_check(_pick_file(panel, portable) and FileAccess.file_exists(portable), "専用JSONをファイル選択欄から書き出す")
 	panel.close_requested.emit()
 	await process_frame
@@ -143,7 +145,7 @@ func _receive(editor: Workbench, folder: String) -> void:
 	var panel := _open_presets(editor)
 	if not _check(panel != null, "別環境でも編集欄からプリセットの読み込みを開く"):
 		return
-	_press(panel, "ParticlePresetImport")
+	_file_menu(panel, false)
 	var list := panel.find_child("ParticlePresetList", true, false) as ItemList
 	_check(_pick_file(panel, folder.path_join("received-fire.json"))
 		and list.item_count == 1 and list.get_item_text(0) == TITLE,
@@ -174,6 +176,30 @@ func _open_presets(editor: Workbench) -> Window:
 	if not _press(editor, "ParticlePresets"):
 		return null
 	return editor.find_child("ParticlePresetWindow", true, false) as Window
+
+
+# 保存元を指定し、作者が名前を確定するまでを通す。
+func _save_named(panel: Window, title: String, example := false) -> ConfirmationDialog:
+	if not _press(panel, "ParticlePresetSave"):
+		return null
+	var dialog := panel.find_child("ParticlePresetNameDialog", true, false) as ConfirmationDialog
+	if dialog == null:
+		return null
+	if example:
+		var source := dialog.find_child("ParticlePresetSaveSource", true, false) as OptionButton
+		source.select(1)
+		source.item_selected.emit(1)
+	var field := dialog.find_child("ParticlePresetName", true, false) as LineEdit
+	if not title.is_empty():
+		field.text = title
+	dialog.confirmed.emit()
+	return dialog
+
+
+# ファイルを受け渡す操作は、一覧のメニュー項目から開く。
+func _file_menu(panel: Window, exporting: bool) -> void:
+	var menu := panel.find_child("ParticlePresetFiles", true, false) as MenuButton
+	menu.get_popup().id_pressed.emit(1 if exporting else 0)
 
 
 func _pick_file(panel: Window, path: String) -> bool:

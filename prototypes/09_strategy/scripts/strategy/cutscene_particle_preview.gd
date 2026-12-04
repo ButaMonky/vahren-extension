@@ -4,6 +4,7 @@ extends VBoxContainer
 const Cuts := preload("cutscene_sample.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const MAGNIFICATION := 1.8
+const Bursts := preload("cutscene_particle_bursts.gd")
 enum Playback { STOPPED, ONCE, LOOP }
 
 var _canvas: Canvas
@@ -58,17 +59,34 @@ func select_preset(preset: Dictionary) -> void:
 	stop()
 	_span = 0.0 if preset.is_empty() else float(preset.span)
 	_cursor.max_value = _span
-	var shot := {}
-	if not preset.is_empty():
-		var track := {"id": "preset_preview", "kind": Cuts.PARTICLE, "start": 0.0, "end": _span,
-			"emitter": preset.emitter.duplicate(true), "properties": preset.properties.duplicate(true),
-			"keys": preset.keys.duplicate(true)}
-		track.properties.x = Cuts.STAGE_SIZE.x * 0.5
-		track.properties.y = Cuts.STAGE_SIZE.y * 0.5 + 95.0
-		shot = {"duration": _span, "tracks": [track]}
-	_canvas.present(shot)
+	_canvas.present(preview_shot(preset))
 	_seek(minf(_span * 0.26, 0.38))
 	_update_controls()
+
+
+# 一覧と右側の下見は、同じ表示用の帯を通常の演出キャンバスへ渡す。
+static func preview_shot(preset: Dictionary) -> Dictionary:
+	if preset.is_empty():
+		return {}
+	var span := float(preset.span)
+	var track := {"id": "preset_preview", "kind": Cuts.PARTICLE, "start": 0.0, "end": span,
+		"emitter": preset.emitter.duplicate(true), "properties": preset.properties.duplicate(true),
+		"keys": preset.keys.duplicate(true)}
+	track.properties.x = Cuts.STAGE_SIZE.x * 0.5
+	track.properties.y = Cuts.STAGE_SIZE.y * 0.5 + 95.0
+	return {"duration": span, "tracks": [track]}
+
+
+# 一斉発生だけの設定は、最初の粒が出た後を小さな絵にする。
+static func thumbnail_time(preset: Dictionary) -> float:
+	var span := float(preset.span)
+	var emitter: Dictionary = preset.emitter
+	var at := minf(span * 0.26, 0.38)
+	var bursts: Array = emitter.get("bursts", [])
+	if not emitter.get("continuous", true) and not bursts.is_empty():
+		var first := float(bursts[0][0]) / Bursts.FPS
+		at = first + minf(minf(float(emitter.lifetime) * 0.4, 0.28), maxf(0, span - first) * 0.5)
+	return clampf(at, 0.0, span)
 
 
 func play_once() -> void:

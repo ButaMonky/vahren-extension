@@ -114,7 +114,7 @@ func _browse() -> Dictionary:
 		"命中には一斉発生が入った別の見本が出る")
 	_check(shot == original and workbench.time == 1.37 and not workbench.can_undo_edit(),
 		"選択・下見・定規は作品の内容も再生位置も履歴も変えない")
-	_check(_press(panel, "ParticlePresetCopyExample") and tabs.current_tab == 0 and list.item_count == 2
+	_check(_save_named(panel, "", true) != null and tabs.current_tab == 0 and list.item_count == 2
 		and Presets.library().presets.any(func(p: Dictionary) -> bool: return p.get("purpose") == "hit"),
 		"既存の技の選択欄でも使える個人用設定へ見本を追加する")
 	_check(shot == original and not workbench.can_undo_edit(), "個人用設定への追加は作品を編集しない")
