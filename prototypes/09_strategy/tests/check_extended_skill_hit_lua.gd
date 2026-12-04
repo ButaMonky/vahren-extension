@@ -1,0 +1,189 @@
+# 実際の命中ごとに、その技のLuaだけが状態を付けることを確かめる。
+extends SceneTree
+
+const Skill := preload("res://scripts/combat_skill.gd")
+const Loader := preload("res://scripts/data_loader.gd")
+const Map := preload("res://scripts/battle_map.gd")
+const Sim := preload("res://scripts/battle_sim.gd")
+const DIRECT := "first_mark"
+const FOLLOWUP := "second_mark"
+const SOURCE := 'if hit_damage() >= 10 and battle_tick() > 0 then apply_status("first_mark") end'
+const FIELD_SOURCE := 'if hit_damage() >= 10 then apply_status("second_mark") end'
+
+var _passed := 0
+var _failed := 0
+
+
+# オートロードの準備後に戦闘を始める。
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+# 各系統の実命中、複数回の発動、派生経路を別々に調べる。
+func _run() -> void:
+	var repeat := Skill.area_burst("群青の波")
+	repeat.merge({"pulse_count": 3, "pulse_interval": 0.25, "windup": 0.25}, true)
+	var field := Skill.ground_field("星の足跡")
+	field.merge({"duration": 1.6, "interval": 0.4}, true)
+	for fixture: Array in [
+		[Skill.piercing_shot("白い針"), 1],
+		[Skill.instant_beam("朝の光"), 1],
+		[Skill.ricochet_shot("石の弾"), 1],
+		[Skill.chain_shot("雷の鎖"), 1],
+		[repeat, 3],
+		[field, 3],
+	]:
+		_check_direct(fixture[0], fixture[1])
+	_check_followup(true)
+	_check_followup(false)
+	_check_resumed_field()
+	print("技の命中Lua拡張　成功 %d、失敗 %d" % [_passed, _failed])
+	quit(int(_failed != 0))
+
+
+# 範囲外の味方・敵を含む盤面で、本当に当たった刻みの状態を数える。
+func _check_direct(skill: Dictionary, expected: int) -> void:
+	skill.merge({"on_hit_lua": SOURCE, "on_hit_effect": "poison"}, true)
+	_check(Skill.valid(skill), "%s のLuaを作品に保存できる" % skill.name)
+	var sim := _battle(skill)
+	var target: int = sim.squad_leader[1]
+	var ally: int = sim.squad_leader[2]
+	var outside: int = sim.squad_leader[3]
+	var hits := 0
+	var marked := true
+	for frame in 90:
+		sim.step()
+		for hit: int in _hit_flags(sim, target):
+			if (hit & 4) == 0:
+				continue
+			hits += 1
+			marked = marked and _has(sim, target, DIRECT)
+	if hits < expected:
+		print("命中数 %s %d/%d" % [skill.kind, hits, expected])
+	_check(hits >= expected and marked, "%s の実命中で毎回Luaの状態が付く" % skill.name)
+	_check(not _has(sim, target, "poison") and not _has(sim, ally, DIRECT)
+		and not _has(sim, outside, DIRECT), "%s の固定状態・味方・範囲外にLuaが漏れない" % skill.name)
+
+
+# 飛沫には本体Luaを継がず、派生の円では円自身のLuaを使う。
+func _check_followup(direct_script: bool) -> void:
+	var shot := Skill.homing_shot("星の弾")
+	shot.impact_splash = {"radius": 2.0, "power": 50.0}
+	if direct_script:
+		shot.on_hit_lua = SOURCE
+	var field := Skill.ground_field("星の跡")
+	field.on_hit_lua = FIELD_SOURCE
+	field.on_hit_effect = "poison"
+	var sim := _battle(shot, {"field": field, "delay": 0.5}, Vector2(6.5, 6.45))
+	var target: int = sim.squad_leader[1]
+	var neighbor: int = sim.squad_leader[3]
+	var saw_splash := false
+	var saw_field := false
+	var primary_matched := false
+	for frame in 100:
+		sim.step()
+		for flag: int in _hit_flags(sim, target):
+			if (flag & 4) != 0 and (flag & 24) == 0:
+				primary_matched = _has(sim, target, DIRECT) == direct_script and not _has(sim, target, FOLLOWUP)
+		for flag: int in _hit_flags(sim, neighbor):
+			if (flag & 8) != 0:
+				saw_splash = not _has(sim, neighbor, DIRECT) and not _has(sim, neighbor, FOLLOWUP)
+			if (flag & 16) != 0:
+				saw_field = _has(sim, neighbor, FOLLOWUP) and not _has(sim, neighbor, DIRECT)
+		if saw_field:
+			break
+	_check(primary_matched and saw_splash and saw_field and not _has(sim, neighbor, "poison"),
+		"飛沫・本体・派生の設置で別々の判定になる（本体Lua %s）" % str(direct_script))
+
+
+# 派生の円が出る前の途中保存から再開し、同じ本文だけで次の命中へ進む。
+func _check_resumed_field() -> void:
+	var shot := Skill.homing_shot("星の弾")
+	var field := Skill.ground_field("星の跡")
+	field.on_hit_lua = FIELD_SOURCE
+	var followup := {"field": field, "delay": 0.5}
+	var start := _battle(shot, followup)
+	if not _check(start.prepare_checkpoint(), "派生する設置がある戦闘を途中保存できる"):
+		return
+	var target: int = start.squad_leader[1]
+	for frame in 48:
+		start.step()
+		if not _hit_flags(start, target).is_empty():
+			break
+	var bytes := start.capture_checkpoint()
+	var altered := followup.duplicate(true)
+	altered.field.on_hit_lua = SOURCE
+	var invalid := _battle(shot, altered)
+	_check(not bytes.is_empty() and invalid.prepare_checkpoint() and not invalid.restore_checkpoint(bytes),
+		"派生技のLuaを変更した戦闘は途中保存を開けない")
+	var resumed := _battle(shot, followup)
+	if not _check(resumed.prepare_checkpoint() and resumed.restore_checkpoint(bytes)
+		and not _has(resumed, target, FOLLOWUP), "派生技の始まる前から同じ本文で再開する"):
+		return
+	for frame in 36:
+		resumed.step()
+		if _has(resumed, target, FOLLOWUP):
+			break
+	_check(_has(resumed, target, FOLLOWUP) and not _has(resumed, target, DIRECT), "再開後の実命中でも派生技のLuaが実行される")
+
+
+# C++が出したイベントを読み、画面に見える光で命中を推定しない。
+func _hit_flags(sim: Sim, target: int) -> Array[int]:
+	var records: PackedFloat32Array = sim.native.get_events()
+	var flags: Array[int] = []
+	for i in range(0, records.size(), 5):
+		if int(records[i]) == 0 and int(records[i + 1]) == sim.squad_leader[0] and int(records[i + 2]) == target:
+			flags.append(int(records[i + 3]))
+	return flags
+
+
+# 効果の番号だけを取り出し、残り時間と重なり数を飛ばす。
+func _has(sim: Sim, unit: int, effect: String) -> bool:
+	var states: PackedInt32Array = sim.native.get_unit_effects(unit)
+	for i in range(0, states.size(), 3):
+		if states[i] == sim.effect_ids.find(effect):
+			return true
+	return false
+
+
+# 作品で割り当てた人材の技と同じ BattleSim.setup の入口を使う。
+func _battle(skill: Dictionary, followup := {}, neighbor := Vector2(9.5, 10.5)) -> Sim:
+	var stage := {"squads": [
+		{"team": 0, "leader": "caster", "x": 3.5, "y": 5.5, "facing": [1, 0], "hold": true,
+			"troops": [], "leader_skill": skill},
+		{"team": 1, "leader": "guard", "x": 6.5, "y": 5.5, "facing": [-1, 0], "hold": true, "troops": []},
+		{"team": 0, "leader": "guard", "x": 6.5, "y": 4.5, "facing": [1, 0], "hold": true, "troops": []},
+		{"team": 1, "leader": "guard", "x": neighbor.x, "y": neighbor.y, "facing": [-1, 0], "hold": true, "troops": []},
+	]}
+	if not followup.is_empty():
+		stage.squads[0].leader_impact_followup = followup
+	var data := Loader.load_all(Loader.load_json("res://data/stage_motion.json"))
+	var stock: Dictionary = data.units
+	var units := {
+		"caster": stock.archer.merged({"hp": 250.0, "atk": 20.0, "def": 0.0, "speed": 0.0,
+			"range": 7.0, "radius": 0.25, "cooldown": 8.0}, true),
+		"guard": stock.soldier.merged({"hp": 250.0, "atk": 0.0, "def": 0.0, "speed": 0.0,
+			"range": 0.01, "radius": 0.25}, true),
+	}
+	var rules: Dictionary = data.rules.duplicate(true)
+	rules.damage_random = 0.0
+	var map := Map.new()
+	map.setup(Map.blank_dict(14, 14), data.terrains, rules, data.objects)
+	var effects: Dictionary = data.effects.duplicate(true)
+	for id: String in [DIRECT, FOLLOWUP]:
+		effects[id] = {"name": id, "duration_sec": 8.0, "period_sec": 1.0}
+	var catalog := {"format": "vahren-effects", "version": 2, "effects": effects}
+	var sim := Sim.new()
+	sim.setup(map, stage, units, rules, 175, [], catalog, data.move_types)
+	sim.set_auto(0, false)
+	sim.set_auto(1, false)
+	return sim
+
+
+func _check(ok: bool, label: String) -> bool:
+	if ok:
+		_passed += 1
+	else:
+		_failed += 1
+		print("NG ", label)
+	return ok

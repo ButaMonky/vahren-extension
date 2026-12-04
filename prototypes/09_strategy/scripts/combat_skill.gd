@@ -129,7 +129,7 @@ static func accepts_on_hit(kind: String) -> bool:
 
 # 戦闘が元の攻撃の実命中を識別できる技だけでLuaを使う。
 static func supports_hit_lua(kind: String) -> bool:
-	return kind == "homing_shot" or kind == "fixed_strike"
+	return accepts_on_hit(kind)
 
 
 # 連射の時刻は弾を飛ばす四つの技で共有する。

@@ -1299,14 +1299,14 @@ func _add_on_hit_picker(grid: GridContainer, skill: Dictionary) -> void:
 func _open_hit_lua(skill: Dictionary) -> void:
 	var dialog := ConfirmationDialog.new()
 	dialog.name = "SkillHitLuaDialog"
-	dialog.title = ("槍突き" if skill.kind == "fixed_strike" else "追尾弾") + "の命中時のLua"
+	dialog.title = String(skill.name) + "の命中時のLua"
 	dialog.ok_button_text = "保存"
 	dialog.cancel_button_text = "キャンセル"
 	dialog.dialog_hide_on_ok = false
 	var fields := VBoxContainer.new()
 	dialog.add_child(fields)
 	var intro := Label.new()
-	intro.text = "実際に命中した敵一人に、apply_status(効果ID) で状態を付けます。\nLuaを空欄で保存すると、固定の状態を使います。"
+	intro.text = "命中ごとに、その敵に apply_status(効果ID) で状態を付けます。\nLuaを空欄で保存すると、固定の状態を使います。"
 	fields.add_child(intro)
 	var source := CodeEdit.new()
 	source.name = "SkillHitLuaSource"
