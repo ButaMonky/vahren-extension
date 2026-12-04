@@ -439,7 +439,7 @@ func _rebuild() -> void:
 			_multiline("出撃前に表示", n.get("text", ""), func(t: String): n.text = t)
 			_link(n, "勝った後", "win")
 			_link(n, "負けた後", "lose")
-			var retreat_options := {"": "従来の勝敗に従う"}
+			var retreat_options := {"": "負けた後と同じ"}
 			retreat_options.merge(_node_options())
 			_picker("撤退した後", retreat_options, n.get("retreat", ""), _set_retreat_link.bind(n)).name = &"BattleRetreatLink"
 		"end":
@@ -571,7 +571,7 @@ func _link(node: Dictionary, title: String, key: String) -> void:
 	_picker(title, _node_options(), node.get(key, ""), func(id: String): node[key] = id)
 
 
-# 撤退専用の場面を指定していない既存台本では、従来の勝敗で指定された場面へ進む。
+# 撤退専用の場面を指定していない既存台本では、敗北に指定された場面へ進む。
 func _set_retreat_link(id: String, node: Dictionary) -> void:
 	if id.is_empty():
 		node.erase("retreat")

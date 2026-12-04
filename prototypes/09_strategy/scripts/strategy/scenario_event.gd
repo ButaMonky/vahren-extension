@@ -166,14 +166,15 @@ func resolve_battle(won: bool, withdrew := false) -> bool:
 	var node := current()
 	if not problem.is_empty() or node.get("kind", "") != "battle":
 		return false
-	context["battle"] = "win" if won else "lose"
+	var won_battle := won and not withdrew
+	context["battle"] = "win" if won_battle else "lose"
 	if withdrew:
 		context["battle_withdrawn"] = true
 	else:
 		context.erase("battle_withdrawn")
 	if withdrew and node.has("retreat"):
 		return _go(node.retreat)
-	return _go(node.win if won else node.lose)
+	return _go(node.win if won_battle else node.lose)
 
 
 func _go(id: String) -> bool:

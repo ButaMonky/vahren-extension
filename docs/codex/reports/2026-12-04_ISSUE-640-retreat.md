@@ -6,7 +6,7 @@
 |---|---|
 | 戦闘場面の撤退先 | できた。従来の勝敗と別に「撤退した後」を設定し、下見でも選べる |
 | 通常戦闘から帰還 | できた。退却を戦略の保存データへ記録し、結果を閉じた後に指定先へ一度進む |
-| 旧作品とLua | できた。既存の battle_result() は従来の勝敗。battle_withdrew() で自分から退却したかを読める。撤退先未設定なら従来の勝敗で分岐する |
+| 旧作品とLua | できた。通常決着時の battle_result() は従来通り。退却時は攻守とも物語では lose を返し、battle_withdrew() で退却を判別できる。撤退先が未設定なら敗北先に進む |
 | 参照確認 | できた。無効な撤退先は台本検証の対象。作成画面で参照先を削除するには、先に撤退の参照を外す |
 | 章全体の目標確認 | 一部。戦闘場面から撤退の行き先までを対象とした。章ごとの目標検査と独自キャンペーンの全経路は #640 と #643 で継続 |
 
@@ -16,13 +16,16 @@
 
 | 試験 | 成功 | 失敗 |
 |---|---:|---:|
-| 撤退分岐専用（headless / 1920×1080の実描画） | 各16 | 0 |
+| 撤退分岐専用（headless） | 18 | 0 |
+| 編集から通常戦闘までの描画試験（1920×1080） | 16 | 0 |
 | 戦略イベント | 10 | 0 |
 | 結末ごとの次章 | 14 | 0 |
 | 戦闘結果の保存と再開 | 20 | 0 |
 | Lua条件の作者画面 | 13 | 0 |
 
-変更前の専用試験は3成功・6失敗。通常戦闘の攻め手で実際に退出し、保存用の辞書に記録されることと、帰還後に指定シーンへ進むことを確認した。撤退フラグを持つセーブをタイトルから読み直す操作と、守備側の退却は未実施。
+変更前の専用試験は3成功・6失敗。通常戦闘の攻め手で実際に退出し、戦略の保存データから復元後に指定シーンへ進むことを確認した。レビューで、守備側が退却すると戦闘の勝敗値が勝利のまま物語に渡ることを確認し、物語の結果を下見と同じ敗北・撤退へそろえた。戦場の勝敗・領地処理はこの作業の範囲外。守備側は分岐の試験で確認し、実際の操作と、タイトル画面のファイル選択からの撤退結果の再開は未実施。
+
+[撤退先を設定する画面](images/chapter-retreat-route-640.png)
 
 ```scope
 allow: prototypes/09_strategy/scripts/strategy/scenario_event.gd
@@ -32,4 +35,5 @@ allow: prototypes/09_strategy/scripts/strategy/scenario_project_inspector.gd
 allow: prototypes/09_strategy/scripts/strategy/strategy_main.gd
 allow: prototypes/09_strategy/tests/check_chapter_retreat_route.gd
 allow: docs/codex/reports/2026-12-04_ISSUE-640-retreat.md
+allow: docs/codex/reports/images/chapter-retreat-route-640.png
 ```

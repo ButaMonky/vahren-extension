@@ -5,6 +5,7 @@ const Flow := preload("res://scripts/strategy/scenario_event.gd")
 const Editor := preload("res://scripts/strategy/scenario_event_editor.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
+const StrategyData := preload("res://scripts/strategy/strategy_data.gd")
 var _failed := 0
 var _passed := 0
 
@@ -42,6 +43,9 @@ func _run() -> void:
 	flow.start(doc)
 	returned = flow.resolve_battle(false, true)
 	_check(returned and flow.current_id == "lost", "従来の台本で撤退すると敗北先")
+	flow.start(doc)
+	_check(flow.resolve_battle(true, true) and flow.current_id == "lost" and flow.context.battle == "lose",
+		"守り側が撤退したときも下見と同じ敗北扱い")
 	flow.start(doc, {"battle_withdrawn": true})
 	flow.resolve_battle(false)
 	predicate = Flow.evaluate_condition("return not battle_withdrew()", flow.context)
@@ -99,8 +103,10 @@ func _check_author_and_battle(doc: Dictionary) -> void:
 	game.set_process(false)
 	var snapshot: Dictionary = game.core.to_dict()
 	_check(snapshot.story.get("battle_withdrew", false), "戦略の保存データに撤退を記録する")
-	game._close_dialog()
-	game._process(0.0)
+	var restored = StrategyData.make_core(scenario)
+	_check(restored.from_dict(snapshot.duplicate(true)).is_empty(), "戦略の保存データから撤退直後を読み直せる")
+	root.get_node("Bridge").core = restored
+	game._after_load()
 	_check(game._story_view != null and game._story_view.flow.current_id == "escape", "帰還後に敗北とは別の撤退先へ進む")
 	_check(not game.core.story.has("battle_withdrew"), "撤退の通知を一度だけ使う")
 	root.get_node("Bridge").core = null
