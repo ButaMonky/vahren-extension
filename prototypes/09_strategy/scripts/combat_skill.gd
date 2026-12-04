@@ -1,6 +1,8 @@
 # 戦略シナリオで使う、制作した戦闘の技。
 extends RefCounted
 
+const HitLua := preload("res://scripts/skill_hit_lua.gd")
+
 const SUMMON_COUNT_MAX := 12
 const SUMMON_ALIVE_MAX := 24
 const PULSE_COUNT_MAX := 8
@@ -153,6 +155,10 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	if not value is Dictionary or not value.get("name") is String or value.name.strip_edges().is_empty():
 		return false
 	if not _within(value.get("reach"), 0.0, 20.0) or float(value.reach) == 0.0:
+		return false
+	var lua: Variant = value.get("on_hit_lua", "")
+	if not lua is String or (value.has("on_hit_lua") and (value.get("kind") != "homing_shot"
+			or lua.strip_edges().is_empty() or lua.to_utf8_buffer().size() > HitLua.SOURCE_LIMIT)):
 		return false
 	var status: Variant = value.get("on_hit_effect", "")
 	if not status is String:
@@ -364,7 +370,11 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 		copy["projectile_muzzle"] = skill.projectile_muzzle.duplicate()
 	copy.erase("ally_heal")
 	copy.erase("on_hit_effect")
-	if accepts_on_hit(skill.kind) and not String(skill.get("on_hit_effect", "")).is_empty():
+	copy.erase("on_hit_lua")
+	# Luaを使う間は固定の状態を型に登録しない。作品側には元の選択が残る。
+	if skill.kind == "homing_shot" and skill.has("on_hit_lua"):
+		copy["on_hit_lua"] = skill.on_hit_lua
+	elif accepts_on_hit(skill.kind) and not String(skill.get("on_hit_effect", "")).is_empty():
 		copy["on_hit_effect"] = skill.on_hit_effect
 	copy.erase("fixed_strike")
 	copy.erase("area_burst")

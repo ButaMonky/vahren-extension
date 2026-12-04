@@ -5,6 +5,7 @@ const Flow := preload("scenario_event.gd")
 const Composition := preload("cutscene_composition.gd")
 const Equipment := preload("scenario_equipment.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
+const SkillHitLua := preload("res://scripts/skill_hit_lua.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const EffectData := preload("res://scripts/effect_data.gd")
 const UNIT_FIELDS := {
@@ -306,6 +307,10 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 			return "戦闘の技「%s」　%s" % [id, followup_problem]
 		if not Skill.valid(skill, effects):
 			return "戦闘の技「%s」の名前・射程・発動条件を確認してください。" % id
+		if skill.has("on_hit_lua") and ClassDB.class_exists("LuaAPI"):
+			var lua_problem := SkillHitLua.new().compile(id, skill.on_hit_lua)
+			if not lua_problem.is_empty():
+				return "戦闘の技「%s」の命中時のLua　%s" % [skill.name, lua_problem]
 		if skill.kind == "summon_wave" and not Skill.summon_unit_exists(skill.unit, unit_defs):
 			return "召喚の技「%s」で選んだ兵種「%s」が見つかりません。" % [skill.name, skill.unit]
 	for person in value.persons:
