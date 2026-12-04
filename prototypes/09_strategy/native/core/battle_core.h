@@ -113,6 +113,12 @@ constexpr int HOMING_CHILD_OPTIONS = 8;
 constexpr int HOMING_CHILD_SLOT_SHIFT = 8;
 enum HomingChildMode { CHILD_ORDERED, CHILD_RANDOM, CHILD_TOGETHER };
 
+struct TerminalHomingChildren {
+	std::vector<HomingChildOption> options;
+	float power = 0;
+	int mode = CHILD_ORDERED;
+};
+
 constexpr int PIERCING_SHOT_MAX_HITS = 32;
 struct PiercingDef {
 	float speed = 0, distance = 0;
@@ -261,6 +267,20 @@ struct UnitType {
 	int homing_child_effect = -1;
 	std::vector<HomingChildOption> homing_child_options;
 	int homing_child_mode = CHILD_ORDERED;
+	std::array<TerminalHomingChildren, 2> terminal_children;
+
+	const HomingChildOption *child_option(int encoded_slot) const {
+		if (encoded_slot < 0 || encoded_slot >= 3 * HOMING_CHILD_OPTIONS) return nullptr;
+		const int route = encoded_slot / HOMING_CHILD_OPTIONS;
+		const auto &options = route == 0 ? homing_child_options : terminal_children[route - 1].options;
+		const int slot = encoded_slot % HOMING_CHILD_OPTIONS;
+		return slot < (int)options.size() ? &options[slot] : nullptr;
+	}
+	float child_power(int encoded_slot) const {
+		return encoded_slot < HOMING_CHILD_OPTIONS ? homing_child_power :
+				terminal_children[encoded_slot / HOMING_CHILD_OPTIONS - 1].power;
+	}
+
 	SummonWave summon_wave;
 	float ally_heal_amount = 0;
 	int on_hit_effect = -1;
@@ -335,7 +355,7 @@ struct AreaBurstState {
 };
 
 struct Unit {
-	std::array<uint32_t, 2> field_occurrences{};
+	std::array<uint32_t, 2> field_occurrences{}, terminal_child_occurrences{};
 	ProjectileVolley volley;
 	StrikeState strike;
 	AreaBurstState area_burst;

@@ -106,7 +106,7 @@ func sample(frame: int) -> Dictionary:
 	if frame < _history.size():
 		return _history[frame]
 	# 最終コマの座標は保つが、そのコマの命中を繰り返さない。
-	return _history.back().merged({"hit_center": null, "child_hit_center": null, "child_hit_slots": PackedInt32Array()}, true)
+	return _history.back().merged({"hit_center": null, "child_hit_center": null, "child_hit_slots": PackedInt32Array(), "child_hits": []}, true)
 
 
 # 戦闘の弾配列から、刻みごとの座標を取り出す。
@@ -121,29 +121,33 @@ func _snapshot(battle: Object) -> Dictionary:
 			shots = _positions(battle.get_ricochet_shots(), 4, 0)
 		"chain_shot":
 			shots = _positions(battle.get_chain_shots(), 6, 2)
-	var target: Vector2 = battle.get_positions()[1]
+	var positions: PackedVector2Array = battle.get_positions()
+	var target := positions[1]
 	var hit_center: Variant = null
 	var child_hit_center: Variant = null
 	var child_hit_slots := PackedInt32Array()
+	var child_hits: Array[Dictionary] = []
 	if _skill.kind == "homing_shot":
 		var events: PackedFloat32Array = battle.get_events()
 		for i in range(0, events.size(), EVENT_STRIDE):
 			var flags := int(events[i + 3])
-			if int(events[i]) != EVENT_HIT or int(events[i + 1]) != 0 or int(events[i + 2]) != 1 \
+			var target_id := int(events[i + 2])
+			if int(events[i]) != EVENT_HIT or int(events[i + 1]) != 0 \
 					or flags & (Sim.HIT_SECONDARY | Sim.HIT_IMPACT_FIELD):
 				continue
 			if flags & Sim.HIT_HOMING_CHILD:
-				child_hit_center = target
+				child_hit_center = positions[target_id]
 				var slot := Sim.homing_child_slot(flags)
+				child_hits.append({"center": child_hit_center, "slot": slot})
 				if slot not in child_hit_slots:
 					child_hit_slots.append(slot)
-			else:
+			elif target_id == 1:
 				hit_center = target
 	var children := PackedByteArray()
-	if _followups.has("child") and battle.has_method("get_homing_shot_children"):
+	if (_followups.has("child") or _followups.has("child_ends")) and battle.has_method("get_homing_shot_children"):
 		children = battle.get_homing_shot_children()
 	var child_slots := PackedInt32Array()
-	if _followups.has("child") and battle.has_method("get_homing_child_slots"):
+	if (_followups.has("child") or _followups.has("child_ends")) and battle.has_method("get_homing_child_slots"):
 		child_slots = battle.get_homing_child_slots()
 	var fields := PackedFloat32Array()
 	var field_slots := PackedInt32Array()
@@ -159,7 +163,7 @@ func _snapshot(battle: Object) -> Dictionary:
 	return {"target": target, "alive": battle.get_alive()[1] != 0,
 		"target_changed": _change_at >= 0 and battle.get_tick() >= _change_at + 1,
 		"shots": shots, "hit_center": hit_center,
-		"child_hit_center": child_hit_center, "child_hit_slots": child_hit_slots,
+		"child_hit_center": child_hit_center, "child_hit_slots": child_hit_slots, "child_hits": child_hits,
 		"fields": fields, "field_channels": channels, "field_slots": field_slots, "children": children, "child_slots": child_slots}
 
 
@@ -174,11 +178,13 @@ static func followup_tail(followups: Dictionary) -> float:
 		var delay := 0.0 if key == "flight" else float(group.time)
 		for field: Dictionary in group.fields:
 			tail = maxf(tail, delay + float(field.duration))
-	var route: Dictionary = followups.get("child", {})
-	var options: Array = route.get("projectiles", [route.get("projectile", {})])
-	for child: Dictionary in options:
-		if not child.is_empty():
-			tail = maxf(tail, float(child.distance) / float(child.speed))
+	var endings: Dictionary = followups.get("child_ends", {})
+	var routes := [followups.get("child", {}), endings.get("impact", {}), endings.get("range_end", {})]
+	for route: Dictionary in routes:
+		var options: Array = route.get("projectiles", [route.get("projectile", {})])
+		for child: Dictionary in options:
+			if not child.is_empty():
+				tail = maxf(tail, float(child.distance) / float(child.speed))
 	return tail
 
 
