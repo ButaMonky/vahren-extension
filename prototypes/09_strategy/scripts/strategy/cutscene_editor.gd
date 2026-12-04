@@ -668,7 +668,8 @@ class Timeline extends Control:
 			var label_ink := Color("#ffdf9d") if marked else Color.WHITE
 			if marked:
 				draw_rect(Rect2(1, top + 1, LABELS - 3, ROW - 2), Color("#c4934c"), false, 1.0)
-			draw_string(font, Vector2(10, top + 17), "%02d  %s%s" % [i + 1, "∞ " if track.get("run_during_wait", false) else "", workbench._preview_track_label(track)], 0, LABELS - 15, 14, label_ink)
+			draw_string(font, Vector2(10, top + 17), "%02d  %s%s%s" % [i + 1, "↻ " if track.get("loop", false) else "",
+				"∞ " if track.get("run_during_wait", false) else "", workbench._preview_track_label(track)], 0, LABELS - 15, 14, label_ink)
 			if i == workbench.selected:
 				var origin := Cuts.key_origin(track)
 				for pair: Array in track.get("keys", {}).get(workbench.channel, []):
@@ -1195,7 +1196,8 @@ func _render_time() -> void:
 	_sync_marker_navigation()
 	_sync_timeline_transport()
 	var clock := {} if _preview_stops.is_empty() else {
-		"e": _preview_clock.e, "stops": _preview_stops, "waits": _preview_clock.waits}
+		"e": _preview_clock.e, "stops": _preview_stops, "waits": _preview_clock.waits,
+		"play_loops": _playing and _preview_clock.waiting}
 	_canvas.seek(time, _playing and not _preview_clock.waiting, clock)
 	_sync_preview_bounds()
 	_timeline.queue_redraw()
@@ -4361,9 +4363,44 @@ func _composition_settings(track: Dictionary) -> void:
 		_label("戦闘へ取り込んだ演出です。元の場面を編集しても、この内容は変わりません。").autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	else:
 		_button(_fields, "参照先を選ぶ…", _choose_composition.bind(track)).name = "StoryCompositionChange"
-	_source_offset_field(track, "元の演出の何秒から使うか", &"StoryCompositionSourceIn")
+	_source_offset_field(track, "元の演出の何秒から使うか", &"StoryCompositionSourceIn",
+		Cuts.composition_loop_start(track) if track.get("loop", false) else -1.0)
+	var loop := CheckBox.new()
+	loop.name = &"StoryCompositionLoop"
+	loop.text = "繰り返す"
+	loop.button_pressed = track.get("loop", false)
+	loop.tooltip_text = "繰り返す範囲は読み始めから終点までです。帯の「クリック待ちの間も動き続ける」を入れると、親が止まっても繰り返します。"
+	_fields.add_child(loop)
+	loop.toggled.connect(func(value: bool):
+		var before := _edit_view()
+		track.loop = value
+		_rebuild()
+		_changed("入れ子の繰り返しを変更", before))
+	if loop.button_pressed:
+		var limit := _composition_source_duration(track)
+		var finish := float(track.get("loop_end", 0.0))
+		var field := _number("繰り返しの終点（0＝元の終わり）", finish, 0.0, maxf(limit, finish), func(value: float):
+			var before := _edit_view()
+			if value == 0.0:
+				track.erase("loop_end")
+			else:
+				track.loop_end = value
+			_changed("繰り返しの終点を変更", before))
+		field.name = &"StoryCompositionLoopEnd"
+		field.suffix = "秒"
 	var note := _label("小窓の位置と回転の支点は窓の中心。拡大率1が原寸です。")
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+# 参照が切れていても入力欄を残し、正しい素材を選び直せるようにする。
+func _composition_source_duration(track: Dictionary) -> float:
+	if track.has("shot"):
+		return float(track.shot.duration)
+	var ref: Dictionary = track.get("shot_ref", {})
+	for choice: Dictionary in _composition_choices:
+		if choice.event == ref.get("event") and choice.node == ref.get("node"):
+			return float(choice.duration)
+	return 600.0
 
 
 # 選んだ音声帯から、曲線や字幕を保ったまま素材が尽きる時刻を見る。
@@ -4400,14 +4437,16 @@ func _refresh_audio_source_end() -> void:
 
 
 # 音と参照演出は、帯の位置を保ったまま元の素材の再生位置を変えられる。
-func _source_offset_field(track: Dictionary, title: String, field_id: StringName) -> void:
-	var offset := float(track.get("source_in", 0.0))
+func _source_offset_field(track: Dictionary, title: String, field_id: StringName, shown_offset := -1.0) -> void:
+	var offset := float(track.get("source_in", 0.0)) if shown_offset < 0.0 else shown_offset
 	var source_in := _number(title, offset, 0.0, maxf(600.0, offset), func(v: float):
-		if v == float(track.get("source_in", 0.0)):
+		var current := Cuts.composition_loop_start(track) if track.get("loop", false) else float(track.get("source_in", 0.0))
+		if v == current:
 			return
+		var before := _edit_view()
 		track.source_in = v
 		track.erase("source_clock")
-		_changed("素材の再生開始位置を変更"))
+		_changed("素材の再生開始位置を変更", before))
 	source_in.name = field_id
 	source_in.suffix = "秒"
 
