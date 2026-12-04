@@ -137,7 +137,7 @@ func _press_text(from: Node, text_: String) -> bool:
 		if button.text == text_:
 			button.pressed.emit()
 			return true
-	return false
+	return preload("res://tests/strategy_menu_test_input.gd").press_item(from, text_)
 
 
 func _check(ok: bool, label: String) -> bool:

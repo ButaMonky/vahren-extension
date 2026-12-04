@@ -88,7 +88,7 @@ func _press(parent: Node, value: String) -> bool:
 		if button.text == value:
 			button.pressed.emit()
 			return true
-	return false
+	return preload("res://tests/strategy_menu_test_input.gd").press_item(parent, value)
 
 
 func _check(ok: bool, title: String) -> bool:

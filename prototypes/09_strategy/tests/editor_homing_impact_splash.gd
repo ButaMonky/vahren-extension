@@ -196,7 +196,7 @@ func _press(parent: Node, label: String) -> bool:
 		if widget.text == label and not widget.disabled:
 			widget.pressed.emit()
 			return true
-	return false
+	return preload("res://tests/strategy_menu_test_input.gd").press_item(parent, label)
 
 
 func _choose(options: OptionButton, label: String) -> bool:

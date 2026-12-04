@@ -106,8 +106,15 @@ func _repair_list(editor: Control) -> ItemList:
 
 # 最初に両方の行を照合し、取り消しても前の編集を失わないことを確かめる。
 func _check_cancel(editor: Control, broken: String) -> bool:
-	if not _check(_press(editor, "新規") and _edit_line(editor._inspector, "シナリオ名", PRIOR_TITLE),
-			"修復前の作品に未保存の編集を残す"):
+	if not _check(_press(editor, "新規") and _menu_item(editor, "ファイル", "作品の設定…"),
+			"修復前の作品の設定を開く"):
+		return false
+	var settings := _last_dialog(editor)
+	var title_field := settings.find_child("StrategyProjectName", true, false) as LineEdit
+	_set_text(title_field, PRIOR_TITLE)
+	settings.get_ok_button().pressed.emit()
+	await process_frame
+	if not _check(editor.doc.data.name == PRIOR_TITLE and editor._dirty, "修復前の作品に未保存の編集を残す"):
 		return false
 	var before: Dictionary = editor.doc.data.duplicate(true)
 	if not await _open_project(editor, broken):

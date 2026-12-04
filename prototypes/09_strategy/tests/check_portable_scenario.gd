@@ -241,7 +241,7 @@ func _press(parent: Node, title: String, prefix := false) -> bool:
 		if button.text.begins_with(title) if prefix else button.text == title:
 			button.pressed.emit()
 			return true
-	return false
+	return preload("res://tests/strategy_menu_test_input.gd").press_item(parent, title, prefix)
 
 
 func _last_dialog(parent: Node) -> FileDialog:

@@ -236,7 +236,7 @@ func _press(parent: Node, title: String, prefix := false) -> bool:
 		if not button.disabled and (button.text == title or (prefix and button.text.begins_with(title))):
 			button.pressed.emit()
 			return true
-	return false
+	return preload("res://tests/strategy_menu_test_input.gd").press_item(parent, title, prefix)
 
 
 func _remove_tree(path: String) -> void:

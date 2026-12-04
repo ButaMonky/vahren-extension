@@ -36,11 +36,10 @@ func _run() -> void:
 	game._open_city_workshop()
 	game._open_strategy_workshop()
 	var workshop: Control = game.get_child(game.get_child_count() - 1)
-	var button := _button_in(workshop, "人材の動き…")
-	if button == null:
+	if not preload("res://tests/strategy_menu_test_input.gd").press_item(workshop, "人材の動き…"):
+		_check(false, "戦略地図のメニューから人材の動きを開く")
 		_finish(folder)
 		return
-	button.pressed.emit()
 	var window: AcceptDialog = workshop.get_child(workshop.get_child_count() - 1)
 	var content: VBoxContainer = window.get_child(0)
 	var pick: OptionButton

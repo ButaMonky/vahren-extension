@@ -155,7 +155,7 @@ func _press(node: Node, caption: String) -> bool:
 		if child.text == caption:
 			child.pressed.emit()
 			return true
-	return false
+	return preload("res://tests/strategy_menu_test_input.gd").press_item(node, caption)
 
 
 func _battle_stage(data: Dictionary) -> Dictionary:
