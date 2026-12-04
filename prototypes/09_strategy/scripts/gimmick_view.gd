@@ -10,6 +10,8 @@
 # 時間は「ギミックが始まってからの秒」。計算の刻みから求めるので、一時停止・倍速にも合う。
 extends Node2D
 
+const CUTSCENE_LAYER := 5
+
 const GroundParticles := preload("gimmick_ground_particles.gd")
 const Keyframes := preload("res://scripts/keyframes.gd")
 const Library := preload("res://scripts/library.gd")
@@ -320,7 +322,7 @@ func _update_cutscene_layers(at: float, play_audio: bool) -> void:
 func _add_cutscene_canvas(transparent: bool) -> CutsceneCanvas:
 	if _cutscene_layer == null:
 		_cutscene_layer = CanvasLayer.new()
-		_cutscene_layer.layer = 5
+		_cutscene_layer.layer = CUTSCENE_LAYER
 		add_child(_cutscene_layer)
 	var canvas := CutsceneCanvas.new()
 	canvas._inside_composition = transparent
