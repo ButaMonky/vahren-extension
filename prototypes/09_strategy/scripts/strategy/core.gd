@@ -323,6 +323,7 @@ static func _faction_change_problem(changes: Array, current_bases: Array, curren
 		current_persons: Array) -> String:
 	var active := {}
 	var dormant := {}
+	var neutral := {}
 	var activated_capitals := {}
 	var leaders := {}
 	var base_owners := {}
@@ -330,6 +331,7 @@ static func _faction_change_problem(changes: Array, current_bases: Array, curren
 	var transfers := {}
 	for entry: Dictionary in current_factions:
 		dormant[entry.id] = bool(entry.get("dormant", false))
+		neutral[entry.id] = bool(entry.get("neutral", false))
 		active[entry.id] = bool(entry.get("alive", not dormant[entry.id]))
 		if not String(entry.get("leader_person", "")).is_empty():
 			leaders[entry.id] = entry.leader_person
@@ -347,7 +349,27 @@ static func _faction_change_problem(changes: Array, current_bases: Array, curren
 			if not base_owners.has(row[2]):
 				return "新しい本拠地「%s」が見つかりません。" % row[2]
 			active[row[1]] = true
+			dormant[row[1]] = false
 			activated_capitals[row[1]] = row[2]
+			continue
+		if row[0] == "union" and row.size() == 3:
+			var survivor: String = row[1]
+			var absorbed: String = row[2]
+			if survivor == absorbed or not active.get(survivor, false) or not active.get(absorbed, false) \
+					or neutral[survivor] or neutral[absorbed]:
+				return "併合する二勢力には、登場済みの異なる非中立勢力を指定してください。"
+			if activated_capitals.has(absorbed) and base_owners[activated_capitals[absorbed]] != absorbed:
+				return "同じ変更で登場した勢力を併合する前に、本拠地を移管してください。"
+			activated_capitals.erase(absorbed)
+			active[absorbed] = false
+			for id: String in base_owners:
+				if base_owners[id] == absorbed:
+					base_owners[id] = survivor
+					transfers.erase("base|" + id)
+			for id: String in person_factions:
+				if person_factions[id] == absorbed:
+					person_factions[id] = survivor
+					transfers.erase("person|" + id)
 			continue
 		if row[0] == "leader" and row.size() == 3:
 			if not active.get(row[1], false):
@@ -513,10 +535,29 @@ func apply_world_changes(requested: Dictionary) -> String:
 					group.erase("hire_rules")
 				else:
 					group.hire_rules = policies
-	if changed_factions.any(func(row: Array) -> bool: return row[0] == "activate"):
-		# 直前の戦闘で勝ちになっていても、新勢力の登場後の関係から判定し直す。
+	var absorbed := {}
+	for row: Array in changed_factions:
+		if row[0] == "union":
+			absorbed[row[2]] = true
+	if not absorbed.is_empty():
+		# 同じ章で追加された外交も含め、退場勢力との約束を他の勢力に引き継がない。
+		for agreements: Array in [faction_relations, timed_truces]:
+			for i in range(agreements.size() - 1, -1, -1):
+				if absorbed.has(agreements[i][0]) or absorbed.has(agreements[i][1]):
+					agreements.remove_at(i)
+	if not absorbed.is_empty() or changed_factions.any(func(row: Array) -> bool: return row[0] == "activate"):
+		# 戦闘直後や同じ章の外交を含む、最終状態の勢力で勝敗を判定する。
 		game_over = ""
 		_check_end()
+	if not absorbed.is_empty():
+		# いったん勝っても次の場面で新勢力が登場し得るので、次の手番は正規に始める。
+		if game_over != "lose" and absorbed.has(current_faction()):
+			end_faction_turn()
+		for i in range(turn_order.size() - 1, -1, -1):
+			if absorbed.has(turn_order[i]):
+				turn_order.remove_at(i)
+				if i < turn_index:
+					turn_index -= 1
 	return ""
 
 
@@ -541,6 +582,19 @@ func _apply_faction_changes(changes: Array) -> void:
 	var old_owners := {}
 	for row: Array in changes:
 		match row[0]:
+			"union":
+				var survivor: String = row[1]
+				var absorbed: String = row[2]
+				for id in base_order:
+					if bases[id].owner == absorbed:
+						bases[id].owner = survivor
+				for id in person_order:
+					if persons[id].faction == absorbed:
+						persons[id].faction = survivor
+				var entry := faction(absorbed)
+				entry.alive = false
+				entry.dormant = false
+				add_log("%s が %s を併合した" % [faction_name(survivor), entry.name])
 			"activate":
 				var entry := faction(row[1])
 				entry.alive = true

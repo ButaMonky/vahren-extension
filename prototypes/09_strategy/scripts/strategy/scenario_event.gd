@@ -7,7 +7,7 @@ const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択�
 const LUA_SOURCE_LIMIT := 65536
 const BATTLE_OBJECTIVE_LENGTH := 64
 const EVALUATE := r"""
-local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules = ...
+local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions = ...
 local env = {
     faction_id = function() return faction end,
     choice_value = function() return chosen end,
@@ -25,6 +25,7 @@ local env = {
         if first == second then return "same" end
         return relations[second] or "hostile"
     end,
+    faction_is_active = function(id) return active_factions[id] end,
     faction_money = function(id) return balances[id] end,
     faction_hire_rule = function(id, unit)
         if balances[id] == nil then return nil end
@@ -83,6 +84,12 @@ if effect then
             error("redevelop_town には拠点ID、表示名、外観を文字で指定してください", 2)
         end
         towns[#towns + 1] = {id, name, appearance}
+    end
+    env.merge_factions = function(survivor, absorbed)
+        if type(survivor) ~= "string" or type(absorbed) ~= "string" then
+            error("merge_factions には存続する勢力と併合される勢力のIDを指定してください", 2)
+        end
+        faction_changes[#faction_changes + 1] = {"union", survivor, absorbed}
     end
     env.activate_faction = function(faction_id, capital_id)
         if type(faction_id) ~= "string" or type(capital_id) ~= "string" then
@@ -349,8 +356,10 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 	var ties := {}
 	var balances := {}
 	var hire_rules := {}
+	var active_factions := {}
 	for faction: Dictionary in factions:
 		ties[faction.id] = {}
+		active_factions[faction.id] = bool(faction.get("alive", not faction.get("dormant", false)))
 		balances[faction.id] = int(faction.get("money", 0))
 		hire_rules[faction.id] = faction.get("hire_rules", {}).duplicate()
 	for row: Array in relations:
@@ -365,7 +374,7 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 			targets[row[1]] = int(row[2]) - current
 	return {"base_owners": owners, "person_bases": locations, "year": date.get("year"), "faction_relations": ties,
 		"month": date.get("month"), "season": date.get("season"), "timed_truce_months": stops,
-		"balances": balances, "hire_rules": hire_rules}
+		"balances": balances, "hire_rules": hire_rules, "active_factions": active_factions}
 
 
 # 本番の分岐と作者の下見は同じ関数・制限で実行する。
@@ -387,7 +396,7 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 		world.get("base_owners", {}), world.get("person_bases", {}),
 		world.get("year"), world.get("month"), world.get("season"), bool(facts.get("battle_withdrawn", false)),
 		bool(facts.get("battle_timed_out", false)), effect, world.get("faction_relations", {}), world.get("timed_truce_months", {}),
-		world.get("balances", {}), world.get("hire_rules", {})]
+		world.get("balances", {}), world.get("hire_rules", {}), world.get("active_factions", {})]
 	var result = lua.do_string(EVALUATE, arguments)
 	if effect and result is Dictionary:
 		# Luaの空の表は辞書、要素のある並びは配列で返る。

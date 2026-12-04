@@ -773,6 +773,10 @@ func _strategy_world(strategy: StrategyCore) -> Dictionary:
 
 # 変更を検査して下見に知らせる。作品の拠点や道は書き換えない。
 func _preview_world_changes(changes: Dictionary) -> String:
+	if _preview_strategy == null:
+		for row: Array in changes.get("faction_changes", []):
+			if row[0] == "union":
+				return "勢力併合を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("economy", []).is_empty():
 		return "資金・雇用の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	var problem := _preview_strategy.apply_world_changes(changes) if _preview_strategy != null \
@@ -785,6 +789,9 @@ func _preview_world_changes(changes: Dictionary) -> String:
 			town[0], town[1].strip_edges(), StrategyCore.TOWN_APPEARANCES[town[2]]])
 	for row: Array in changes.get("faction_changes", []):
 		match row[0]:
+			"union":
+				lines.append("勢力併合の下見　%s → %s" % [
+					_world_change_name("factions", row[2]), _world_change_name("factions", row[1])])
 			"activate":
 				lines.append("勢力登場の下見　%s（本拠地 %s）" % [
 					_world_change_name("factions", row[1]), _world_change_name("bases", row[2])])
