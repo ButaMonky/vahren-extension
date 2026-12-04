@@ -323,8 +323,12 @@ func _refresh() -> void:
 	for i in core.turn_order.size():
 		var nm: String = core.faction_name(core.turn_order[i])
 		order.append(("【%s】" % nm) if i == core.turn_index else nm)
+	var player_label := String(f.get("name", ""))
+	var commander: String = core.faction_leader_name(pf)
+	if not commander.is_empty():
+		player_label += "（指揮 %s）" % commander
 	top_label.text = "%d年%d月（%s）　｜　いまの番：%s　｜　%s　お金 %d（収入 +%d／月）\n行動順：%s" % [
-		core.year, core.month, core.season()["name"], core.faction_name(cur) if cur != "" else "-", f.get("name", ""), int(f.get("money", 0)), core.income_of(pf),
+		core.year, core.month, core.season()["name"], core.faction_name(cur) if cur != "" else "-", player_label, int(f.get("money", 0)), core.income_of(pf),
 		" → ".join(order)]
 	_music()
 	var lines: Array = core.log_lines.slice(maxi(0, core.log_lines.size() - 8))
@@ -350,6 +354,9 @@ func _refresh_panel() -> void:
 		core.faction_name(String(b["owner"])), {"castle": "城", "fort": "砦", "town": "町・村", "forest": "森", "ruin": "遺跡"}.get(String(b["kind"]), b["kind"]),
 		int(b["income"]), core.weather_name(w), {"north": "北", "east": "東", "south": "南", "west": "西", "center": "中央"}.get(String(b["region"]), b["region"]),
 		"、".join(tags) if not tags.is_empty() else "なし"]
+	var commander: String = core.faction_leader_name(String(b["owner"]))
+	if not commander.is_empty():
+		base_info.text += "\n指揮：%s" % commander
 	var appearance: Variant = b.get("map_appearance")
 	if StrategyCore.TOWN_APPEARANCES.has(appearance):
 		base_info.text += "\n外観：%s" % StrategyCore.TOWN_APPEARANCES[appearance]
@@ -943,7 +950,7 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 		_story_view.resolve_battle(outcome, withdrew, timed_out)
 
 
-# 街の表示や道を、台本を閉じる前から最新の状態にそろえる。
+# 勢力・所属、街、道の表示を台本を閉じる前から最新にそろえる。
 func _apply_story_world_changes(changes: Dictionary) -> String:
 	var problem: String = core.apply_world_changes(changes)
 	if problem.is_empty():
