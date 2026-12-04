@@ -36,6 +36,7 @@ var _troops: SpinBox
 var _cost: SpinBox
 var _cost_label: Label
 var _notice: Label
+var _skill_checks := {}
 
 
 func _ready() -> void:
@@ -108,6 +109,7 @@ func _ready() -> void:
 	_cost.suffix = "金"
 	_cost.max_value = 1000000
 	_cost.allow_greater = true
+	_add_initial_skill_fields()
 	var actions := HBoxContainer.new()
 	details.add_child(actions)
 	_apply_button = _button(actions, "追加", &"StrategyPersonApply", _apply)
@@ -264,16 +266,54 @@ func _show_draft() -> void:
 	_id.text = _draft.get("id", "")
 	_id.editable = _index < 0
 	_name_field.text = _draft.get("name", "")
-	var existing_count := int(_draft.get("troops", 0))
-	var enough := {"level": int(_draft.get("level", 1)), "skills": _draft.get("skills", [])}
-	_troops.set_value_no_signal(0)
-	_troops.max_value = maxi(existing_count, _core.max_troops(enough))
-	_troops.set_value_no_signal(existing_count)
+	_update_troop_limit()
+	for id: String in _skill_checks:
+		_skill_checks[id].set_pressed_no_signal(id in _draft.get("skills", []))
 	_cost.set_value_no_signal(float(_draft.get("cost", 0)))
 	_apply_button.text = "追加" if _index < 0 else "適用"
 	_update_base_choices()
 	_loaded_draft = _draft.duplicate(true)
 	_update_state()
+
+
+# 戦略で使う技能を、別の「戦闘の技…」と混同しないように初期設定に並べる。
+func _add_initial_skill_fields() -> void:
+	var catalog: Dictionary = Loader.load_json("res://data/strategy/skills.json")
+	_label(_form, "初期の戦略技能")
+	var row := HFlowContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_form.add_child(row)
+	for id: String in catalog:
+		var definition: Dictionary = catalog[id]
+		var choice := CheckBox.new()
+		choice.name = "StrategyPersonSkill_" + id
+		choice.text = definition.get("name", id)
+		choice.tooltip_text = definition.get("help", "")
+		choice.toggled.connect(_change_initial_skill.bind(id))
+		_skill_checks[id] = choice
+		row.add_child(choice)
+
+
+# 下書きの技能を一つ変え、古い作品に残っている未知の技能IDは保持する。
+func _change_initial_skill(enabled: bool, id: String) -> void:
+	var skills: Array = _draft.get("skills", [])
+	if enabled:
+		if not skills.has(id):
+			skills.append(id)
+	else:
+		skills.erase(id)
+	_draft.skills = skills
+	_update_troop_limit()
+	_update_state()
+
+
+# 統率で兵数の上限を変えても、すでに入力・保存されている人数を勝手に切り捨てない。
+func _update_troop_limit() -> void:
+	var count := int(_draft.get("troops", 0))
+	var enough := {"level": int(_draft.get("level", 1)), "skills": _draft.get("skills", [])}
+	_troops.set_value_no_signal(0)
+	_troops.max_value = maxi(count, _core.max_troops(enough))
+	_troops.set_value_no_signal(count)
 
 
 # 今の拠点が選べるなら保持し、他勢力の拠点になったら選び直してもらう。

@@ -74,13 +74,31 @@ func _run() -> void:
 	_check(mine.id == FIXTURE_ID and mine.name == "霧の案内人" and mine.faction == east.id
 		and mine.base == east_home and mine.troops == 4 and mine.leader == "soldier" and mine.troop == "soldier"
 		and not id.editable, "IDを固定し、指定した拠点・初期兵数と既定の兵種を保存する")
-	mine.skills = ["command"]
-	var people := _find(dialog, "StrategyPersonList") as ItemList
-	people.item_selected.emit(0)
+	mine.skills = ["command", "legacy_author"]
+	dialog.resume_person(FIXTURE_ID)
+	var archery := _find(dialog, "StrategyPersonSkill_archery") as CheckBox
+	var command := _find(dialog, "StrategyPersonSkill_command") as CheckBox
+	_check(archery != null and command != null, "人材の初期設定に戦略技能の欄を表示する")
+	var expected := ["command", "legacy_author"]
+	if archery != null and command != null:
+		_check(command.button_pressed and not archery.button_pressed, "既存の統率をチェックしながら弓術は未選択で開く")
+		var capacity := int(troops.max_value)
+		troops.value = capacity
+		command.button_pressed = false
+		_check(troops.value == capacity, "統率を外しても下書きで入力した初期兵を勝手に減らさない")
+		dialog.resume_person(FIXTURE_ID)
+		archery.button_pressed = true
+		_check(mine.skills == expected, "適用するまで下書きの技能は作品に書かない")
+		expected.append("archery")
 	_text(name_field, "霧の案内役")
 	apply_button.pressed.emit()
-	_check(mine.name == "霧の案内役" and mine.id == FIXTURE_ID and mine.skills == ["command"],
-		"既存の人材の表示名を変えても、参照用のIDと既存の技能を保つ")
+	_check(mine.name == "霧の案内役" and mine.id == FIXTURE_ID and mine.skills == expected,
+		"選んだ弓術を適用し、参照IDと既存の技能を保つ")
+	var skills_capture := OS.get_environment("VAHREN_INITIAL_STRATEGY_SKILLS_CAPTURE")
+	if not skills_capture.is_empty() and DisplayServer.get_name() != "headless":
+		await process_frame
+		await RenderingServer.frame_post_draw
+		_check(dialog.get_texture().get_image().save_png(skills_capture) == OK, "初期技能を選んだ画面を保存する")
 
 	add.pressed.emit()
 	_text(id, FIXTURE_ID)
@@ -113,6 +131,10 @@ func _run() -> void:
 	if _check(saved and restored.data.persons.size() == 2, "作品を保存して新しい人材を開き直す"):
 		var core = Data.make_core(restored.data)
 		core.new_game(413)
+		_check(core.persons[FIXTURE_ID].skills.has("archery")
+			and core.can_hire_type(core.persons[FIXTURE_ID], "archer").is_empty()
+			and not core.can_hire_type(core.persons[neutral.id], "archer").is_empty(),
+			"保存し直した弓術の持ち主だけが通常プレイで弓兵を雇える")
 		_check(core.persons_in(east_home, east.id)[0].id == FIXTURE_ID
 			and core.persons_in(east_home, "")[0].id == neutral.id,
 			"戦略の開始時に二人とも指定した拠点に配置される")
