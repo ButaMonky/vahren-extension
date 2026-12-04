@@ -500,6 +500,7 @@ func _effect_editor(node: Dictionary) -> void:
 	edit.text_changed.connect(func():
 		node.lua = edit.text
 		_changed())
+	preload("res://scripts/strategy/lua_author_reference.gd").add_source_button(_fields, edit, "world")
 	_link(node, "変更した後", "next")
 
 
@@ -525,6 +526,7 @@ func _condition_editor(node: Dictionary) -> void:
 	edit.gutters_draw_line_numbers = true
 	edit.text = node.lua
 	_fields.add_child(edit)
+	preload("res://scripts/strategy/lua_author_reference.gd").add_source_button(heading, edit, "condition")
 	popup.id_pressed.connect(func(i: int):
 		edit.insert_text_at_caret(CONDITION_EXAMPLES[i][1])
 		edit.grab_focus())

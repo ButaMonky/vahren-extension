@@ -1449,6 +1449,7 @@ func _open_cast_lua(skill: Dictionary) -> void:
 	source.placeholder_text = "return target_hp() < target_max_hp() * 0.5"
 	source.text = skill.get("cast_lua", "")
 	fields.add_child(source)
+	preload("res://scripts/strategy/lua_author_reference.gd").add_source_button(fields, source, "cast")
 
 	var sample := GridContainer.new()
 	sample.columns = 4
@@ -1557,6 +1558,7 @@ func _open_hit_lua(skill: Dictionary) -> void:
 	source.placeholder_text = "if hit_damage() >= 12 then\n    apply_status(\"poison\")\nend"
 	source.text = skill.get("on_hit_lua", "")
 	fields.add_child(source)
+	preload("res://scripts/strategy/lua_author_reference.gd").add_source_button(fields, source, "hit")
 	_add_hit_lua_help(fields, source)
 	var trial := HBoxContainer.new()
 	fields.add_child(trial)

@@ -127,6 +127,7 @@ func setup(defs: Dictionary) -> void:
 	lua_source.placeholder_text = '-- 雨の戦闘だけ毒を付ける\nif battle_weather() == "rain" then\n    add_terrain_effect("poison")\nend'
 	lua_source.tooltip_text = "battle_weather() は開始時の天気IDを返します（雨: rain、雪: snow、晴れ: clear）。\nadd_terrain_effect(効果ID, 重数) でこの戦闘だけ地形に効果を足します。重数は省略できます。"
 	add_child(lua_source)
+	preload("res://scripts/strategy/lua_author_reference.gd").add_source_button(self, lua_source, "terrain")
 	lua_source.text_changed.connect(func(): _change("battle_start_lua",lua_source.text))
 	title_field.text_changed.connect(func(value): _change("name",value))
 	category.text_changed.connect(func(value): _change("category",value))
