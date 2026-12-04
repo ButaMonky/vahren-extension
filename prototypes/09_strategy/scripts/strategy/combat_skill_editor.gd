@@ -1316,6 +1316,7 @@ func _open_hit_lua(skill: Dictionary) -> void:
 	source.placeholder_text = "if hit_damage() >= 12 then\n    apply_status(\"poison\")\nend"
 	source.text = skill.get("on_hit_lua", "")
 	fields.add_child(source)
+	_add_hit_lua_help(fields, source)
 	var trial := HBoxContainer.new()
 	fields.add_child(trial)
 	var label := Label.new()
@@ -1342,7 +1343,7 @@ func _open_hit_lua(skill: Dictionary) -> void:
 	problem.size.x = 560
 	problem.max_lines_visible = 3
 	problem.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	problem.text = "hit_damage() はダメージ、battle_tick() は戦闘の刻み。効果IDは「効果を作る」で確認できます。"
+	problem.text = "試すと、指定したダメージと刻みでの結果を表示します。"
 	_button(trial, "試す", _trial_hit_lua.bind(source, damage, tick, problem)).name = "SkillHitLuaTry"
 	fields.add_child(problem)
 	dialog.confirmed.connect(_save_hit_lua.bind(dialog, skill, source, problem))
@@ -1351,6 +1352,65 @@ func _open_hit_lua(skill: Dictionary) -> void:
 	dialog.popup_centered(Vector2i(620, 360))
 	source.grab_focus()
 
+
+# 命中Luaに公開している関数と、試すときと同じ効果候補をその場で示す。
+func _add_hit_lua_help(fields: VBoxContainer, source: CodeEdit) -> void:
+	var toggle := CheckButton.new()
+	toggle.name = "SkillHitLuaHelpToggle"
+	toggle.text = "関数と効果ID"
+	fields.add_child(toggle)
+	var help := VBoxContainer.new()
+	help.name = "SkillHitLuaHelp"
+	fields.add_child(help)
+	help.hide()
+	toggle.toggled.connect(help.set_visible)
+
+	var functions := Label.new()
+	functions.name = "SkillHitLuaFunctions"
+	functions.text = (
+		"hit_damage()  命中で与えたダメージを読む\n"
+		+ "battle_tick()  命中した戦闘の刻みを読む\n"
+		+ "apply_status(effect_id)  効果IDを文字列で渡し、当たった敵に状態を一つ付ける"
+	)
+	help.add_child(functions)
+
+	var row := HBoxContainer.new()
+	help.add_child(row)
+	var effects := OptionButton.new()
+	effects.name = "SkillHitLuaHelpEffect"
+	effects.fit_to_longest_item = false
+	effects.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	effects.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	effects.tooltip_text = "続く時間がある効果を、名前とIDで選びます。"
+	row.add_child(effects)
+	for id: String in _effect_choices:
+		effects.add_item("%s（%s）" % [_effect_catalog[id].name, id])
+		effects.set_item_metadata(effects.item_count - 1, id)
+	var copy := _button(row, "呼び出しをコピー", _copy_hit_effect_call.bind(effects))
+	copy.name = "SkillHitLuaHelpCopy"
+	var insert := _button(row, "カーソル位置に挿入", _insert_hit_effect_call.bind(effects, source))
+	insert.name = "SkillHitLuaHelpInsert"
+	if effects.item_count == 0:
+		effects.add_item("選べる効果がありません")
+		effects.disabled = true
+		copy.disabled = true
+		insert.disabled = true
+
+
+# 効果IDをLuaの文字列にして、コピーと挿入で同じ呼び出しを使う。
+func _hit_effect_call(effects: OptionButton) -> String:
+	return "apply_status(%s)" % JSON.stringify(effects.get_selected_metadata())
+
+
+# 選んだ呼び出しだけをクリップボードに写す。
+func _copy_hit_effect_call(effects: OptionButton) -> void:
+	DisplayServer.clipboard_set(_hit_effect_call(effects))
+
+
+# 本文のカーソル位置に呼び出しを入れ、キーボードで編集を続けられるようにする。
+func _insert_hit_effect_call(effects: OptionButton, source: CodeEdit) -> void:
+	source.insert_text_at_caret(_hit_effect_call(effects))
+	source.grab_focus()
 
 # 実戦と同じLuaで、作者が指定したダメージと刻みの結果を表示する。
 func _trial_hit_lua(source: CodeEdit, damage: SpinBox, tick: SpinBox, notice: Label) -> void:
