@@ -32,6 +32,11 @@ func _run() -> void:
 			await _run_battle()
 			return
 	root.size = Vector2i(1920, 1080)
+	# 前回の編成を覚える機能（#589）の記録を消し、既定の編成から始める。終わったら元に戻す。
+	var remembered := "user://test_battle_setup.cfg"
+	var had_memory := FileAccess.file_exists(remembered)
+	var memory := FileAccess.get_file_as_bytes(remembered) if had_memory else PackedByteArray()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(remembered))
 	var editor := TrialEditor.new()
 	root.add_child(editor)
 	await process_frame
@@ -53,6 +58,11 @@ func _run() -> void:
 	DirAccess.remove_absolute(FIXTURE)
 	editor.queue_free()
 	await process_frame
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(remembered))
+	if had_memory:
+		var stored := FileAccess.open(remembered, FileAccess.WRITE)
+		stored.store_buffer(memory)
+		stored.close()
 	_finish()
 
 

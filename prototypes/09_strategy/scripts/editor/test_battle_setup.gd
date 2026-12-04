@@ -14,6 +14,12 @@ var _teams: Array[Dictionary] = []
 var _totals: Label
 var _status: Label
 var _capacities := {}
+var _extra_box: VBoxContainer
+var _extras: Array[Dictionary] = []
+var _add_buttons: Array[Button] = []
+
+# 前回の編成を覚えておく場所（地図には入れない）。
+const REMEMBER := "user://test_battle_setup.cfg"
 
 
 func _ready() -> void:
@@ -45,6 +51,19 @@ func _ready() -> void:
 		grid.add_child(_label(caption))
 	_add_team(grid, "攻め", "TrialAttack")
 	_add_team(grid, "守り", "TrialDefend")
+	_extra_box = VBoxContainer.new()
+	_extra_box.name = "TrialExtraSquads"
+	box.add_child(_extra_box)
+	var adders := HBoxContainer.new()
+	box.add_child(adders)
+	for team in 2:
+		var add := Button.new()
+		add.name = "TrialAddAttack" if team == 0 else "TrialAddDefend"
+		add.text = "＋ 攻めの部隊を足す" if team == 0 else "＋ 守りの部隊を足す"
+		add.tooltip_text = "試戦にだけ使う部隊を増やします（%d部隊まで）。" % Loader.TEST_BATTLE_MAX_EXTRA
+		add.pressed.connect(func(): add_squad(team))
+		adders.add_child(add)
+		_add_buttons.append(add)
 	_totals = _label("")
 	_totals.name = "TrialRosterTotals"
 	box.add_child(_totals)
@@ -56,6 +75,7 @@ func _ready() -> void:
 	confirmed.connect(_start)
 	canceled.connect(queue_free)
 	close_requested.connect(queue_free)
+	_restore()
 	_refresh()
 
 
@@ -105,7 +125,90 @@ func _setup() -> Dictionary:
 	var teams: Array[Dictionary] = []
 	for row in _teams:
 		teams.append({"leader": _selected(row.leader), "troop": _selected(row.troop), "count": int(row.count.value)})
-	return {"attack_dir": _selected(_direction), "teams": teams}
+	var setup := {"attack_dir": _selected(_direction), "teams": teams}
+	if not _extras.is_empty():
+		var extra: Array[Dictionary] = []
+		for row in _extras:
+			extra.append({"team": row.team, "leader": _selected(row.leader), "troop": _selected(row.troop),
+				"count": int(row.count.value)})
+		setup.extra_squads = extra
+	return setup
+
+
+# 部隊の行を足す。消すときは行の「×」。
+func add_squad(team: int, leader := "", troop := "", count := 3) -> void:
+	if _extras.size() >= Loader.TEST_BATTLE_MAX_EXTRA:
+		return
+	var row := HBoxContainer.new()
+	row.name = "TrialExtra%d" % _extras.size()
+	var side := Label.new()
+	side.text = "攻め" if team == 0 else "守り"
+	side.custom_minimum_size.x = 40
+	row.add_child(side)
+	var leader_choice := _unit_choice("Leader")
+	var troop_choice := _unit_choice("Troop")
+	_pick(leader_choice, leader)
+	_pick(troop_choice, troop)
+	row.add_child(leader_choice)
+	row.add_child(troop_choice)
+	var amount := SpinBox.new()
+	amount.name = "Count"
+	amount.max_value = Loader.TEST_BATTLE_MAX_TROOPS
+	amount.step = 1
+	amount.value = count
+	amount.value_changed.connect(_number_changed)
+	row.add_child(amount)
+	var entry := {"team": team, "leader": leader_choice, "troop": troop_choice, "count": amount, "row": row}
+	var remove := Button.new()
+	remove.name = "Remove"
+	remove.text = "×"
+	remove.tooltip_text = "この部隊を外します"
+	remove.pressed.connect(func():
+		_extras.erase(entry)
+		row.queue_free()
+		_refresh())
+	row.add_child(remove)
+	_extra_box.add_child(row)
+	_extras.append(entry)
+	_refresh()
+
+
+func _pick(choice: OptionButton, id: String) -> void:
+	for i in choice.item_count:
+		if choice.get_item_metadata(i) == id:
+			choice.select(i)
+			return
+
+
+func _remember(setup: Dictionary) -> void:
+	var stored := ConfigFile.new()
+	stored.set_value("last", "setup", setup)
+	stored.save(REMEMBER)
+
+
+# 前回の編成に戻す。使えない兵種が混ざっていたら、その部分は既定のままにする。
+func _restore() -> void:
+	var stored := ConfigFile.new()
+	if stored.load(REMEMBER) != OK:
+		return
+	var last: Variant = stored.get_value("last", "setup", {})
+	if not last is Dictionary:
+		return
+	_pick(_direction, String(last.get("attack_dir", "")))
+	var teams: Variant = last.get("teams", [])
+	if teams is Array:
+		for i in mini(teams.size(), _teams.size()):
+			var row: Variant = teams[i]
+			if row is Dictionary:
+				_pick(_teams[i].leader, String(row.get("leader", "")))
+				_pick(_teams[i].troop, String(row.get("troop", "")))
+				_teams[i].count.set_value_no_signal(clampi(int(row.get("count", 3)), 0, Loader.TEST_BATTLE_MAX_TROOPS))
+	var extra: Variant = last.get("extra_squads", [])
+	if extra is Array:
+		for row: Variant in extra:
+			if row is Dictionary and int(row.get("team", -1)) in [0, 1]:
+				add_squad(int(row.team), String(row.get("leader", "")), String(row.get("troop", "")),
+					clampi(int(row.get("count", 3)), 0, Loader.TEST_BATTLE_MAX_TROOPS))
 
 
 func _choice_changed(_index: int) -> void:
@@ -118,29 +221,71 @@ func _number_changed(_amount: float) -> void:
 
 func _refresh() -> void:
 	var setup := _setup()
-	var attack: int = setup.teams[0].count + 1
-	var defend: int = setup.teams[1].count + 1
+	var people := _people(setup)
+	var attack: int = people[0]
+	var defend: int = people[1]
+	for button in _add_buttons:
+		button.disabled = _extras.size() >= Loader.TEST_BATTLE_MAX_EXTRA
 	_totals.text = "攻め %d人　守り %d人　合計 %d人（隊長込み）" % [attack, defend, attack + defend]
 	var problem: String = _problem(setup)
 	get_ok_button().disabled = not problem.is_empty()
 	_status.text = problem if not problem.is_empty() else "試戦にだけ使う編成です。地図の配置区域を使って開始します。"
 
 
+# 陣営ごとの人数（隊長込み）。
+func _people(setup: Dictionary) -> Array[int]:
+	var people: Array[int] = [0, 0]
+	for team in setup.teams.size():
+		people[team] += int(setup.teams[team].count) + 1
+	for row: Dictionary in setup.get("extra_squads", []):
+		people[int(row.team)] += int(row.count) + 1
+	return people
+
+
 func _problem(setup: Dictionary) -> String:
 	var stage := Loader.test_battle_stage(setup, units)
 	if not stage.problem.is_empty():
 		return stage.problem
+	var people := _people(setup)
+	# 追加の部隊があるときは、通常戦闘と同じ配置の計算で部隊の先頭の位置を出し、重ならないか確かめる。
+	if not setup.get("extra_squads", []).is_empty():
+		var crowded := _crowded_side(stage)
+		if crowded >= 0:
+			return "%sの配置区域が狭く、部隊の先頭の位置が重なります。配置区域を広げるか、部隊を減らしてください。" % (
+				"攻め" if crowded == 0 else "守り")
 	for team in setup.teams.size():
-		var row: Dictionary = setup.teams[team]
-		var needs_ground: bool = units[row.leader].get("move", "foot") != "fly" or (
-			row.count > 0 and units[row.troop].get("move", "foot") != "fly")
+		var rows: Array = [setup.teams[team]]
+		for row: Dictionary in setup.get("extra_squads", []):
+			if int(row.team) == team:
+				rows.append(row)
+		var needs_ground := false
+		for row: Dictionary in rows:
+			needs_ground = needs_ground or units[row.leader].get("move", "foot") != "fly" or (
+				row.count > 0 and units[row.troop].get("move", "foot") != "fly")
 		var capacity := _capacity(team, stage.sides[str(team)], needs_ground)
-		var needed: int = row.count + 1
+		var needed: int = people[team]
 		if capacity < needed:
 			var side := "攻め" if team == 0 else "守り"
 			return "%sの配置先に空きが足りません（%d人に対して使えるマスは%d）。配置区域か兵数を調整してください。" % [
 				side, needed, capacity]
 	return ""
+
+
+# 重なる陣営（0 か 1）を返す。重ならなければ -1。通常戦闘の配置計算そのものは変えず、写しで計算するだけ。
+func _crowded_side(stage: Dictionary) -> int:
+	var copy := {"sides": stage.sides.duplicate(true), "squads": stage.squads.duplicate(true)}
+	Deploy.place_stage(map, copy, units)
+	for team in 2:
+		var spots: Array[Vector2] = []
+		for squad: Dictionary in copy.squads:
+			if int(squad.team) != team or not squad.has("x"):
+				continue
+			var at := Vector2(float(squad.x), float(squad.y))
+			for other in spots:
+				if other.distance_to(at) < 0.5:
+					return team
+			spots.append(at)
+	return -1
 
 
 # 通常戦闘と同じ配置区域を探す。指定数を置ける最低限の足場を数え、編成の上限で探索を打ち切る。
@@ -150,7 +295,7 @@ func _capacity(team: int, side: Dictionary, needs_ground: bool) -> int:
 		return _capacities[key]
 	var usable := {}
 	var bounds := Rect2i(0, 0, map.width, map.height)
-	var limit := Loader.TEST_BATTLE_MAX_TROOPS + 1
+	var limit := (Loader.TEST_BATTLE_MAX_TROOPS + 1) * (Loader.TEST_BATTLE_MAX_EXTRA + 2)
 	for rectangle: Rect2i in Deploy.areas_for(map, team, side):
 		var area := bounds.intersection(rectangle)
 		for y in range(area.position.y, area.end.y):
@@ -175,6 +320,7 @@ func _start() -> void:
 	if get_ok_button().disabled:
 		return
 	if launch.call(_setup()):
+		_remember(_setup())
 		hide()
 		queue_free()
 	else:
