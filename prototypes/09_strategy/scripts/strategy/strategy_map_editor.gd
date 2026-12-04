@@ -12,6 +12,10 @@ const ProjectInspector := preload("scenario_project_inspector.gd")
 const AssetRepairEditor := preload("scenario_asset_repair_editor.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
+const TerrainWorld := preload("res://scripts/terrain_world.gd")
+const TerrainData := preload("res://scripts/effect_data.gd")
+const PreviewFootprint := preload("res://scripts/map_footprint.gd")
+const PreviewSurface := preload("res://scripts/map_surface.gd")
 const DEFAULT := "res://data/strategy/scenario.json"
 const ACTIONS := {"select": "選ぶ・動かす", "add": "拠点を足す", "road": "道を引く", "retreat": "退却路を引く"}
 const MAP_HISTORY_LIMIT := 40
@@ -230,6 +234,12 @@ func _ready() -> void:
 	var bar := HBoxContainer.new()
 	layout.add_child(bar)
 	_label(bar, "戦略地図", 23)
+	var file_menu := MenuButton.new()
+	file_menu.name = "StrategyFileMenu"
+	file_menu.text = "ファイル"
+	file_menu.get_popup().add_item("作品の設定…")
+	file_menu.get_popup().id_pressed.connect(_open_project_settings)
+	bar.add_child(file_menu)
 	_button(bar, "新規", _request_new)
 	_button(bar, "開く…", _choose_file.bind(false))
 	var quick_save := _button(bar, "保存", _quick_save)
@@ -449,10 +459,7 @@ func _refresh() -> void:
 		_inspector.remove_child(child)
 		child.queue_free()
 	var base := doc.get_base(selected)
-	# 作品全体の設定と、選んだ拠点の設定を分けて見せる。
-	_label(_inspector, "作品", 21)
-	_line("シナリオ名", doc.data.get("name", ""), func(value: String): doc.data.name = value)
-	_inspector.add_child(HSeparator.new())
+
 	_label(_inspector, "拠点", 21)
 	if base.is_empty():
 		_label(_inspector, "地図の拠点を選ぶ", 16)
@@ -472,17 +479,136 @@ func _refresh() -> void:
 		owner.name = "StrategyBaseOwner"
 		var battle_map := String(base.get("maps", {}).get(_repair_map_slot, ""))
 		var map_label := "戦う地図" if _repair_map_slot == "default" else "戦う地図（%s）" % _repair_map_slot
-		if _repair_previous.is_empty():
-			_line(map_label, battle_map, _assign_battle_map.bind(base))
-		else:
-			var path_label := _label(_inspector, map_label + "　" + battle_map, 15)
-			path_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_show_battle_map_preview(map_label, battle_map)
 		_battle_map_picker = _button(_inspector, "ゲーム用の地図を選ぶ…",
 			_choose_battle_map.bind(base, battle_map, _repair_map_slot))
 		_battle_map_picker.name = "StrategyBaseMapPicker"
 		_battle_switch_settings(base)
 		_button(_inspector, "この拠点を削除…", _confirm_remove)
 	map_canvas.queue_redraw()
+
+
+# 作品全体の名前を、拠点の設定と独立して変更する。
+func _open_project_settings(_item: int) -> void:
+	var settings := ConfirmationDialog.new()
+	settings.name = "StrategyProjectSettings"
+	settings.title = "作品の設定"
+	settings.ok_button_text = "適用"
+	settings.cancel_button_text = "キャンセル"
+	var form := VBoxContainer.new()
+	settings.add_child(form)
+	_label(form, "シナリオ名", 16)
+	var field := LineEdit.new()
+	field.name = "StrategyProjectName"
+	field.text = String(doc.data.get("name", ""))
+	field.custom_minimum_size.x = 420
+	form.add_child(field)
+	settings.register_text_enter(field)
+	settings.confirmed.connect(_apply_project_name.bind(field, settings))
+	settings.canceled.connect(settings.queue_free)
+	add_child(settings)
+	settings.popup_centered()
+	field.grab_focus()
+	field.select_all()
+
+
+# 適用を選んだときだけ作品名を書き換える。
+func _apply_project_name(field: LineEdit, settings: ConfirmationDialog) -> void:
+	var value := field.text
+	if value != String(doc.data.get("name", "")):
+		doc.data.name = value
+		mark_dirty()
+	settings.queue_free()
+
+
+# ファイル名と地図名を見て、選んだ戦場を判断できるようにする。
+func _show_battle_map_preview(heading: String, reference: String) -> void:
+	_label(_inspector, heading, 15)
+	var caption := _label(_inspector, "未指定", 15)
+	caption.name = "StrategyBaseMapName"
+	caption.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	if reference.is_empty():
+		return
+	var resolved := DataLoader.battle_map_path(reference)
+	caption.text = reference.get_file()
+	caption.tooltip_text = reference
+	var file := FileAccess.open(resolved, FileAccess.READ)
+	if file == null:
+		caption.text += "　見つかりません"
+		return
+	if file.get_length() > 16 * 1024 * 1024:
+		caption.text += "　下見の上限を超えています"
+		return
+	var data: Variant = JSON.parse_string(file.get_as_text())
+	if not _is_exported_map(data):
+		caption.text += "　下見を表示できません"
+		return
+	var image := _battle_map_preview(data)
+	if image == null:
+		caption.text += "　下見を表示できません"
+		return
+	var title := String(data.get("name", "")).strip_edges()
+	if not title.is_empty():
+		var title_label := _label(_inspector, title, 17)
+		title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		title_label.tooltip_text = title
+		_inspector.move_child(title_label, caption.get_index())
+	var preview := TextureRect.new()
+	preview.name = "StrategyBaseMapThumbnail"
+	preview.custom_minimum_size = Vector2(0, 88)
+	preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	preview.texture = ImageTexture.create_from_image(image)
+	_inspector.add_child(preview)
+
+
+# 戦闘を読み込まず、地形行から最大160×96画素だけを真上から描く。
+func _battle_map_preview(data: Dictionary) -> Image:
+	var dimensions: Variant = data.get("size")
+	var rows: Variant = data.get("terrain")
+	var palette: Variant = data.get("terrain_palette")
+	if not dimensions is Array or dimensions.size() != 2 or not rows is Array or not palette is Dictionary:
+		return null
+	if typeof(dimensions[0]) not in [TYPE_INT, TYPE_FLOAT] or typeof(dimensions[1]) not in [TYPE_INT, TYPE_FLOAT]:
+		return null
+	if dimensions[0] < 1 or dimensions[0] > 4096 or dimensions[1] < 1 or dimensions[1] > 4096:
+		return null
+	var size_map := Vector2i(int(dimensions[0]), int(dimensions[1]))
+	if rows.size() != size_map.y:
+		return null
+	var ratio := minf(1.0, minf(160.0 / size_map.x, 96.0 / size_map.y))
+	var thumb := Vector2i(maxi(1, roundi(size_map.x * ratio)), maxi(1, roundi(size_map.y * ratio)))
+	var terrain_defs := TerrainData.terrains_v2(DataLoader.load_json("res://data/terrains.json"))
+	var aliases := {}
+	terrain_defs = TerrainWorld.resolve(terrain_defs, String(data.get("world", "")), preload("res://scripts/library.gd").ROOT, aliases)
+	var colors := {}
+	for id: String in terrain_defs:
+		colors[id] = Color.from_string(String(terrain_defs[id].get("color", "")), Color("#808080"))
+	var cover := PreviewSurface.decode(data.get("cover"), size_map.x * size_map.y)
+	var saved_holes: Variant = data.get("void", [])
+	var holes: Array = []
+	if saved_holes is Array:
+		for span: Variant in saved_holes:
+			if span is Array and span.size() == 2 and typeof(span[0]) in [TYPE_INT, TYPE_FLOAT] \
+					and typeof(span[1]) in [TYPE_INT, TYPE_FLOAT]:
+				holes.append(span)
+	var empty := PreviewFootprint.decode(holes, size_map.x * size_map.y)
+	var image := Image.create_empty(thumb.x, thumb.y, false, Image.FORMAT_RGBA8)
+	for y in thumb.y:
+		var source_y := mini(size_map.y - 1, floori((y + 0.5) * size_map.y / thumb.y))
+		var row: Variant = rows[source_y]
+		if not row is String or row.length() != size_map.x:
+			return null
+		for x in thumb.x:
+			var source_x := mini(size_map.x - 1, floori((x + 0.5) * size_map.x / thumb.x))
+			var cell := source_y * size_map.x + source_x
+			if not empty.is_empty() and empty[cell] != 0:
+				continue
+			var ground: Variant = cover.get(cell, palette.get(row[source_x], ""))
+			var id: String = aliases.get(String(ground), String(ground))
+			image.set_pixel(x, y, colors.get(id, Color("#808080")))
+	return image
 
 
 func _battle_switch_settings(base: Dictionary) -> void:
@@ -1133,11 +1259,6 @@ func _entry_index(rows: Array, id: String) -> int:
 				return i
 	return -1
 
-
-func _assign_battle_map(path: String, base: Dictionary) -> void:
-	var maps: Dictionary = base.get("maps", {})
-	maps["default"] = path
-	base.maps = maps
 
 
 func _choose_battle_map(base: Dictionary, current_path: String, slot := "default") -> void:
