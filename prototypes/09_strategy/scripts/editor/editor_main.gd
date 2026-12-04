@@ -1135,6 +1135,14 @@ func _open_test_battle_setup() -> void:
 	if map == null or doc_i < 0:
 		_message("試験戦闘に使う地図を開いてください")
 		return
+	# 先に出ている確認（復元できる作業など）に答えてから開く。窓を重ねない。
+	var waiting = autosave.recovery
+	if is_instance_valid(waiting) and waiting.visible:
+		_message("先に「%s」に答えてください。答えると試験戦闘の編成を開きます" % waiting.title)
+		waiting.grab_focus()
+		if not waiting.visibility_changed.is_connected(_open_test_battle_setup):
+			waiting.visibility_changed.connect(_open_test_battle_setup, CONNECT_ONE_SHOT)
+		return
 	var dialog := preload("test_battle_setup.gd").new()
 	dialog.name = "TestBattleSetup"
 	dialog.map = map
@@ -2158,6 +2166,14 @@ func deploy_label(d: Dictionary) -> String:
 	return t
 
 
+# 配置区域の札。作者が名前を付けていなければ（空や attack・defend のままなら）役割だけを出す。
+func deploy_caption(d: Dictionary) -> String:
+	var title := String(d.get("name", "")).strip_edges()
+	if title.is_empty() or title in ["attack", "defend", "arrive"]:
+		return deploy_label(d)
+	return "%s（%s）" % [title, deploy_label(d)]
+
+
 func screen_at_ground(p:Vector2) -> Vector2:
 	if split_view.enabled:
 		var pane=split_view.pane(split_view.active)
@@ -2277,7 +2293,7 @@ func draw_markers(node: Node2D) -> void:
 			col = Color(0.95, 0.6, 0.3)
 		var r: Rect2i = d["rect"]
 		draw_ground_rect(node, r, Color(col, 0.95 * k_dep), Color(col, 0.12 * k_dep))
-		_label(node, _g(r.position.x, r.position.y) + Vector2(4, 14), "%s（%s）" % [d["name"], deploy_label(d)], Color(col.lightened(0.3), k_dep))
+		_label(node, _g(r.position.x, r.position.y) + Vector2(4, 14), deploy_caption(d), Color(col.lightened(0.3), k_dep))
 	for n in map.points:
 		var p: Vector2 = map.points[n]
 		var foot := _g(p.x, p.y)
