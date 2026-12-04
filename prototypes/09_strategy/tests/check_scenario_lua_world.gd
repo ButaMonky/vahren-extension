@@ -4,6 +4,7 @@ extends SceneTree
 const Flow := preload("res://scripts/strategy/scenario_event.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const Editor := preload("res://scripts/strategy/scenario_event_editor.gd")
+const Battle := preload("res://scripts/strategy/strategy_battle.gd")
 var passed := 0
 var failed := 0
 
@@ -39,6 +40,20 @@ func _run_campaign() -> void:
 		{"id": "captured", "kind": "end", "text": "砦を確保"},
 		{"id": "waiting", "kind": "end", "text": "砦は敵の手にある"}]}]
 	data.intro_events = {"blue": "gate"}
+	var units: Dictionary = Loader.load_json("res://data/units.json")
+	data.unit_defs = {
+		"world_test_captain": units.archer.merged({"hp": 250, "atk": 60, "range": 10, "cooldown": 0.2}, true),
+		"world_test_guard": units.soldier.merged({"hp": 3, "atk": 0, "speed": 0}, true),
+	}
+	for person: Dictionary in data.persons:
+		if person.id == "pilot":
+			person.leader = "world_test_captain"
+		elif person.id == "keeper":
+			person.leader = "world_test_guard"
+			person.troops = 0
+	for base: Dictionary in data.bases:
+		if base.id == "workshop_city":
+			base.battle_gimmicks = []
 	var editor := Editor.new()
 	editor.scenario = data
 	root.add_child(editor)
@@ -70,20 +85,29 @@ func _run_campaign() -> void:
 	_check(game.core.story.node == "waiting", "戦闘前の通常プレイでは不成立")
 	game._close_story()
 	game._open_story("gate")
-	var attack: Dictionary = game.core.make_attack(["pilot"], "workshop_city")
-	game.core.apply_battle(attack, {"winner": "attack", "survivors": {}})
-	_check(game.core.bases.workshop_city.owner == "blue" and game.core.persons.pilot.base == "workshop_city",
-		"通常の勝敗処理で拠点と人材の居場所が変わる")
 	var bridge := root.get_node("Bridge")
 	var slot := 1600 + OS.get_process_id()
 	while FileAccess.file_exists(bridge.save_path(slot)):
 		slot += 1
 	var path: String = bridge.save_path(slot)
-	var saved: bool = bridge.save_game(slot)
-	var loaded: bool = saved and bridge.load_game(slot)
-	if FileAccess.file_exists(path):
+	var saved_before: bool = bridge.save_game(slot) and bridge.load_game(slot)
+	if not _check(saved_before, "出撃前の戦略セーブを通常の保存枠から読む"):
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+		return
+	game._after_load()
+	var attack: Dictionary = game.core.make_attack(["pilot"], "workshop_city")
+	var stage := Battle.build_stage(game.core, attack, "attack")
+	var outcome := Battle.run_auto(stage)
+	if not _check(outcome.get("winner") == "attack", "再開した作品の通常の自動戦闘で勝つ"):
 		DirAccess.remove_absolute(path)
-	if not _check(loaded, "通常の保存枠を読み戻す"):
+		return
+	game.core.apply_battle(attack, outcome)
+	_check(game.core.bases.workshop_city.owner == "blue" and game.core.persons.pilot.base == "workshop_city",
+		"通常の勝敗処理で拠点と人材の居場所が変わる")
+	var loaded: bool = bridge.save_game(slot) and bridge.load_game(slot)
+	DirAccess.remove_absolute(path)
+	if not _check(loaded, "決着後も通常の保存枠を読み戻す"):
 		return
 	game._after_load()
 	if not _check(game._story_view != null and game.core.story.node == "before"
