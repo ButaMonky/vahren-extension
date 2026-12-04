@@ -555,8 +555,37 @@ func _build_props() -> void:
 		pause.text = "演出中は戦闘を止める"
 		pause.button_pressed = tr.get("pause_battle", false) == true
 		pause.tooltip_text = "演出とクリック送りだけが進み、戦闘と制限時間は演出が終わるまで止まります。"
-		pause.toggled.connect(func(enabled: bool): _set_field(tr, "pause_battle", enabled))
+		pause.toggled.connect(func(enabled: bool):
+			_set_field(tr, "pause_battle", enabled)
+			_build_props())
 		_props.add_child(pause)
+		if pause.button_pressed:
+			var action := FoldableContainer.new()
+			action.title = "演出のあとに人材を変身させる"
+			action.folded = String(tr.get("awakening_person", "")).is_empty()
+			var fields := VBoxContainer.new()
+			action.add_child(fields)
+			_props.add_child(action)
+			for item in [
+				["awakening_person", "変身する人材のID"],
+				["awakening_unit", "変身先の兵種ID"],
+				["awakening_skill", "変身後の技ID（空欄で兵種の技）"],
+			]:
+				var field := LineEdit.new()
+				var key: String = item[0]
+				field.name = key
+				field.placeholder_text = item[1]
+				field.tooltip_text = item[1]
+				field.text = String(tr.get(key, ""))
+				var save := func():
+					var value := field.text.strip_edges()
+					if tr.get(key, "") != value:
+						_set_field(tr, key, value)
+				field.text_submitted.connect(func(_text: String): save.call())
+				field.focus_exited.connect(save)
+				fields.add_child(editor.make_label(item[1]))
+				fields.add_child(field)
+			fields.add_child(editor.make_note("作品の「人材」「兵種」「戦闘の技」で使うIDを指定します。人材と兵種を空欄にすると変身しません。"))
 
 
 # 重ねたい演出だけに順番を保存する。

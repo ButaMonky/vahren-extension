@@ -154,6 +154,64 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed)
 	return u.id;
 }
 
+// 本人の番号と部隊を維持し、能力と攻撃だけを次の姿へ切り替える。
+bool Battle::transform_unit(int id, int type) {
+	if (winner != -1 || id < 0 || id >= (int)units.size() || type < 0 || type >= (int)types.size()) {
+		return false;
+	}
+	Unit &u = units[id];
+	if (!u.alive || u.fixed || u.summon_source >= 0 || u.type == type) {
+		return false;
+	}
+	const UnitType &t = types[type];
+	const int mt = t.fly ? 1 : (layer(t.mt) != nullptr ? t.mt : 0);
+	if (mt != u.mt && (!in_map(u.pos) || !walkable(cidx(u.pos), mt))) {
+		return false;
+	}
+	const float health_fraction = u.hp / u.max_hp;
+	u.type = type;
+	u.mt = mt;
+	u.fly = t.fly;
+	u.radius = t.radius;
+	u.max_hp = t.hp;
+	u.hp = u.max_hp * health_fraction;
+	u.cooldown = 0.0f;
+	u.target = -1;
+	u.next_search = tick;
+	u.strike = {};
+	u.volley = {};
+	if (u.area_burst.start_tick >= 0) {
+		u.area_burst = {};
+		pending_area_bursts--;
+	}
+	if (u.summon_start >= 0) {
+		u.summon_start = u.summon_due = -1;
+		pending_summons--;
+	}
+	// 弾や設置技の計算は発射元の型を参照する。以前の攻撃へ新しい能力値を混ぜない。
+	auto remove_source = [id](auto &attacks) {
+		attacks.erase(std::remove_if(attacks.begin(), attacks.end(),
+				[id](const auto &attack) { return attack.source == id; }), attacks.end());
+	};
+	remove_source(shots);
+	remove_source(piercings);
+	remove_source(beams);
+	remove_source(ricochets);
+	remove_source(chains);
+	remove_source(fields);
+	projectile_grid_tick = -1;
+	Squad &squad = squads[u.squad];
+	if (squad.leader == id) {
+		squad.path.clear();
+		squad.path_i = 0;
+		squad.path_tick = -1000;
+	}
+	has_fixed_strikes |= t.fixed_strike.duration > 0 && !t.ranged;
+	has_ally_healers |= t.ally_heal_amount > 0;
+	has_projectile_volleys |= t.projectile_volley.count > 0;
+	return true;
+}
+
 int Battle::add_squad(int team, int leader_type, Vec2 pos, Vec2 facing) {
 	Squad sq;
 	sq.id = (int)squads.size();

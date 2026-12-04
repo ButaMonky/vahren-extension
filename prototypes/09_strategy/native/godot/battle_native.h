@@ -74,6 +74,7 @@ public:
 	bool set_area_burst_repeat(int type, int count, double interval);
 	void begin(int64_t seed);
 	int add_squad(int team, int leader_type, Vector2 pos, Vector2 facing);
+	bool transform_unit(int unit, int type);
 	int add_fixed_structure(int team, int type, Vector2 pos, bool auto_target);
 	bool retire_fixed_structures(const PackedInt32Array &unit_ids);
 	void add_troops(int squad, const PackedInt32Array &types);

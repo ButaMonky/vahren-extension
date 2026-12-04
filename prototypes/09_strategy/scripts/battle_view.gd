@@ -2020,6 +2020,10 @@ func draw_patch(canvas: CanvasItem, rect: Rect2, depth: bool) -> void:
 	renderer.draw_rect(canvas, rect, off, depth)
 
 
+func on_unit_awakening(unit: int) -> void:
+	_rig_view.unit_transformed(self, unit)
+
+
 func on_step() -> void:
 	batcher.consume_events()
 	_rig_view.on_step(sim)

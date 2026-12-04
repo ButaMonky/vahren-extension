@@ -31,6 +31,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_area_burst_repeat", "type", "count", "interval"), &BattleNative::set_area_burst_repeat);
 	ClassDB::bind_method(D_METHOD("begin", "seed"), &BattleNative::begin);
 	ClassDB::bind_method(D_METHOD("add_squad", "team", "leader_type", "pos", "facing"), &BattleNative::add_squad);
+	ClassDB::bind_method(D_METHOD("transform_unit", "unit", "type"), &BattleNative::transform_unit);
 	ClassDB::bind_method(D_METHOD("add_fixed_structure", "team", "type", "pos", "auto_target"), &BattleNative::add_fixed_structure);
 	ClassDB::bind_method(D_METHOD("retire_fixed_structures", "unit_ids"), &BattleNative::retire_fixed_structures);
 	ClassDB::bind_method(D_METHOD("add_troops", "squad", "types"), &BattleNative::add_troops);
@@ -427,6 +428,10 @@ bool BattleNative::set_area_burst_repeat(int type, int count, double interval) {
 }
 
 void BattleNative::begin(int64_t seed) { battle.begin((uint64_t)seed); }
+
+bool BattleNative::transform_unit(int unit, int type) {
+	return battle.transform_unit(unit, type);
+}
 
 int BattleNative::add_squad(int team, int leader_type, Vector2 pos, Vector2 facing) {
 	return battle.add_squad(team, leader_type, vx::Vec2(pos.x, pos.y), vx::Vec2(facing.x, facing.y));

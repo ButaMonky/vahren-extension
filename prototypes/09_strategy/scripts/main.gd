@@ -112,6 +112,7 @@ func _ready() -> void:
 	add_child(view)
 	add_child(camera)
 	add_child(gimmick_view)
+	gimmick_view.dialogue_ended.connect(_finish_battle_dialogue)
 	var fl := CanvasLayer.new()
 	fl.layer = 1
 	add_child(fl)
@@ -446,6 +447,17 @@ func _start_hit_log() -> void:
 		_hit_log = HitLog.new()
 		hud.get_parent().add_child(_hit_log)
 	_hit_log.start(sim, data.stage, Bridge.core)
+
+
+func _finish_battle_dialogue(track: Dictionary) -> void:
+	var form := DataLoader.BattleCutscene.awakening(track)
+	if form.is_empty():
+		return
+	var unit: int = sim.awaken_person(form)
+	if unit < 0:
+		push_warning("人材「%s」を兵種「%s」に変身できませんでした。" % [form.person, form.unit])
+		return
+	view.on_unit_awakening(unit)
 
 
 func _unhandled_input(event: InputEvent) -> void:
