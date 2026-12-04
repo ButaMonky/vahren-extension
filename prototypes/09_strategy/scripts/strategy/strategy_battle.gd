@@ -75,6 +75,8 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 	var private_effects: Variant = core.scenario.get("effect_defs", {})
 	if private_effects is Dictionary and not private_effects.is_empty():
 		stage["effect_defs"] = private_effects.duplicate(true)
+	if not skills.is_empty():
+		stage["_battle_transform_skills"] = skills.duplicate(true)
 	return stage
 
 
@@ -88,8 +90,10 @@ static func run_auto(stage: Dictionary) -> Dictionary:
 	var sim := BattleSim.new()
 	sim.setup(m, data["stage"], data["units"], data["rules"], seed_value, data["gimmicks"], data["effects"], data["move_types"])
 	var safety_limit := maxi(MAX_TICKS, sim.time_limit_ticks())
-	while sim.winner == -1 and sim.tick < safety_limit:
+	sim.process_automatic_awakenings()
+	while sim.winner == -1 and (sim.tick < safety_limit or sim.tick < sim.time_limit_ticks()):
 		sim.step()
+		sim.process_automatic_awakenings()
 	return collect(sim, stage)
 
 
@@ -98,13 +102,21 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 	var owners: Array = stage["_owners"]
 	var res := {"winner": "attack" if sim.winner == att_team else "defend", "survivors": {}, "ticks": sim.tick}
 	var timed_out: bool = sim.winner == BattleTime.TIMEOUT_WINNER
+	var pending: Array = []
 	if timed_out:
 		res["timeout"] = true
 	# 元の出撃枠だけを集計する。召喚や地図の物に、戦略上の持ち主は割り当てない。
 	for slot in mini(owners.size(), sim.stage_squad_ids.size()):
 		var s: int = sim.stage_squad_ids[slot]
 		if s < 0:
+			if sim.pending_reserve(owners[slot]):
+				pending.append(owners[slot])
 			continue
+		if sim.squad_alive[s] == 0:
+			var withdrawal: PackedInt32Array = sim.squad_withdrawal(s)
+			if not withdrawal.is_empty():
+				res.survivors[owners[slot]] = {"leader": withdrawal[0] != 0, "troops": withdrawal[1], "withdrawn": true}
+				continue
 		var leader: int = sim.squad_leader[s]
 		# 時間切れで引き上げる攻め手は、昇格した兵も帰還兵に含める。
 		# 元の隊長は部隊に先頭で登録され、昇格しても並びはそのまま。
@@ -115,4 +127,6 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 			if u != leader and sim.alive[u] == 1:
 				left += 1
 		res["survivors"][owners[slot]] = {"leader": sim.alive[leader] == 1, "troops": left}
+	if not pending.is_empty():
+		res["undeployed_reserves"] = pending
 	return res

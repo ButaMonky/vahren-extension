@@ -449,8 +449,12 @@ class SkillPreview extends Control:
 		return Vector2(value, 0).x
 
 	# 静止した相手への下見。fly_toward と同じく、各刻みで現在の座標と残距離を更新する。
-	static func homing_flight(data: Dictionary) -> Dictionary:
-		var target := HOMING_ORIGIN + Vector2(float(data.reach), 0)
+	static func homing_flight(data: Dictionary, miss := false, hit_case := false) -> Dictionary:
+		var reach := minf(float(data.reach), float(data.distance)) if hit_case else float(data.reach)
+		if miss:
+			# 発射は射程内で成立し、最初の飛行刻みまでに標的が離れた例。
+			reach = maxf(reach, float(data.distance) + HOMING_TARGET_RADIUS + 1.0)
+		var target := HOMING_ORIGIN + Vector2(reach, 0)
 		var point := HOMING_ORIGIN
 		var left := _single(float(data.distance))
 		var step := _single(_single(float(data.speed)) * _single(1.0 / PREVIEW_TICK_RATE))
@@ -469,12 +473,14 @@ class SkillPreview extends Control:
 			point = next
 			positions.append(point.x - HOMING_ORIGIN.x)
 			left = _single(left - travel)
-		return {"positions": positions, "hit": -1}
+		return {"positions": positions, "hit": -1, "end": positions.size() - 1}
 
 	func _current_homing_flight() -> Dictionary:
-		var inputs := Vector3(float(skill.reach), float(skill.speed), float(skill.distance))
+		var miss: bool = followup_preview_range_end or impact_followup.get("trigger", "hit") == "range_end"
+		var reach := minf(float(skill.reach), float(skill.distance)) if followup_preview_hit else float(skill.reach)
+		var inputs := Vector3(-reach if miss else reach, float(skill.speed), float(skill.distance))
 		if _homing_flight.is_empty() or _homing_inputs != inputs:
-			_homing_flight = homing_flight(skill)
+			_homing_flight = homing_flight(skill, miss, followup_preview_hit)
 			_homing_inputs = inputs
 		return _homing_flight
 
@@ -484,11 +490,17 @@ class SkillPreview extends Control:
 		return hit + (windup_frame(float(followup.delay)) if float(followup.delay) > 0.0 else 0)
 
 	var impact_followup: Dictionary = {}
+	var flight_followup: Dictionary = {}
+	var resolved_followups: Dictionary = {}
+	var followup_preview_range_end := false
+	var followup_preview_hit := false
 
 	func followup_state() -> Dictionary:
 		if impact_followup.is_empty():
 			return {}
-		var first := followup_start_frame(int(_current_homing_flight().hit), impact_followup)
+		var flight := _current_homing_flight()
+		var trigger_frame := int(flight.get("end", -1)) if impact_followup.get("trigger", "hit") == "range_end" else int(flight.hit)
+		var first := followup_start_frame(trigger_frame, impact_followup)
 		if first < 0:
 			return {}
 		var frame := floori(time * PREVIEW_TICK_RATE + 0.0001)
@@ -506,6 +518,27 @@ class SkillPreview extends Control:
 			elif frame < start and frame >= start - delay_frames:
 				pending += 1
 		return {"active": active, "pending": pending}
+
+	# 発射コマと終了コマは周期から除く。各弾の発射コマを起点にする。
+	func flight_followup_centers() -> PackedFloat32Array:
+		var centers := PackedFloat32Array()
+		if flight_followup.is_empty():
+			return centers
+		var path := _current_homing_flight()
+		var positions: PackedFloat32Array = path.positions
+		var interval := float(flight_followup.interval) * PREVIEW_TICK_RATE
+		var duration := windup_frame(float(flight_followup.field.duration))
+		var frame := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		var volley: Dictionary = skill.get("projectile_volley", {})
+		for index in int(volley.get("shot_count", 1)):
+			var release := volley_release_tick(volley, index) if not volley.is_empty() else 0
+			var age := frame - release
+			var first := maxi(1, 1 + floori((age - duration + 1e-7) / interval))
+			var last := floori((mini(positions.size() - 2, age) + 1e-7) / interval)
+			for occurrence in range(first, last + 1):
+				var pulse := ceili(occurrence * interval - 1e-7)
+				centers.append(positions[pulse])
+		return centers
 
 	# 後続の弾を発射した後でも、先に撃った弾の着弾コマは残る。
 	func _homing_hits_now() -> bool:
@@ -528,7 +561,13 @@ class SkillPreview extends Control:
 		var radius := float(splash.get("radius", 0.0))
 		var field: Dictionary = impact_followup.get("field", {})
 		var field_radius := float(field.get("radius", 0.0))
-		var outer_radius := maxf(radius, field_radius)
+		var flight_radius := float(flight_followup.get("field", {}).get("radius", 0.0))
+		var outer_radius := maxf(maxf(radius, field_radius), flight_radius)
+		var miss: bool = followup_preview_range_end or impact_followup.get("trigger", "hit") == "range_end"
+		if miss:
+			reach = maxf(reach, distance + HOMING_TARGET_RADIUS + 1.0)
+		elif followup_preview_hit:
+			reach = minf(reach, distance)
 		var step := (size.x - 88.0) / maxf(4.0, maxf(reach + outer_radius, distance))
 		if outer_radius > 0.0:
 			step = minf(step, (size.y - 38.0) / (2.0 * outer_radius))
@@ -540,6 +579,8 @@ class SkillPreview extends Control:
 		var frames := floori(age * PREVIEW_TICK_RATE + 0.0001)
 		var flight := _current_homing_flight()
 		var positions: PackedFloat32Array = flight.positions
+		if miss and frames <= 0:
+			target.x = origin.x + float(skill.reach) * step
 		var traveled := positions[clampi(frames, 0, positions.size() - 1)]
 		draw_dashed_line(origin, limit, Color("#526579"), 2.0)
 		draw_circle(origin, 6.0, Color("#70a8e2"))
@@ -561,16 +602,24 @@ class SkillPreview extends Control:
 				draw_circle(target, radius * step, Color("#e89d59"), false, 1.5, true)
 				status = "命中・周囲に威力 %.0f%%" % float(splash.power)
 			draw_circle(origin + Vector2(positions[-1] * step, 0), 4.0, Color("#ffe59b"))
+		var trails := flight_followup_centers()
+		for offset in trails:
+			var center := origin + Vector2(offset * step, 0)
+			draw_circle(center, flight_radius * step, Color("#e9b65b35"))
+			draw_circle(center, flight_radius * step, Color("#f4c77d"), false, 1.5, true)
+		if not trails.is_empty():
+			status += "　飛行中の設置 %d 件" % trails.size()
 		var next := followup_state()
 		if int(next.get("active", 0)) > 0:
-			draw_circle(target, field_radius * step, Color("#50c7b444"))
-			draw_circle(target, field_radius * step, Color("#78e4d2"), false, 2.0, true)
+			var field_center := limit if miss else target
+			draw_circle(field_center, field_radius * step, Color("#50c7b444"))
+			draw_circle(field_center, field_radius * step, Color("#78e4d2"), false, 2.0, true)
 			status += "　設置技 %d 件" % int(next.active)
 		if int(next.get("pending", 0)) > 0:
 			status += "　発動待ち %d 件" % int(next.pending)
 		_draw_hit_guide(origin, target, (radius if radius > 0.0 else HOMING_TARGET_RADIUS) * step)
 		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
-			"静止した相手で下見　%.2f 秒　%s" % [time, status])
+			"%s　%.2f 秒　%s" % ["発射後に標的が離れた例" if miss else "静止した相手で下見", time, status])
 
 	# 標的の例を飛距離内に並べる。最初の標的は狙える射程内に置く。
 	func piercing_marks() -> PackedFloat64Array:
@@ -975,16 +1024,28 @@ class SkillPreview extends Control:
 
 	# 変化の理由・刻み・技が変わった場合だけ、下見の戦場を作り直す。
 	func volley_flight_frame() -> Dictionary:
-		if volley_target_invalid_tick < 0 or not skill.has("projectile_volley") \
-				or not ClassDB.class_has_method("BattleNative", "step_author_lua"):
+		var has_child: bool = (resolved_followups.has("child") or resolved_followups.has("child_ends")) \
+			and ClassDB.class_has_method("BattleNative", "get_homing_shot_children")
+		var has_fields: bool = resolved_followups.has("field_choices") and ClassDB.class_has_method("BattleNative", "get_ground_field_slots")
+		var volley: Dictionary = skill.get("projectile_volley", {})
+		var interrupted: bool = volley_target_invalid_tick >= 0 and not volley.is_empty()
+		var supports_chain := "supports_ground_expiry_followup" if skill.kind == "ground_field" else "supports_homing_chain"
+		var has_chain: bool = resolved_followups.has("chain_profiles") and ClassDB.class_has_method("BattleNative", supports_chain)
+		if (not interrupted and not has_child and not has_fields and not has_chain) or not ClassDB.class_has_method("BattleNative", "step_author_lua"):
 			_volley_flight = null
 			_volley_flight_key.clear()
 			return {}
-		var key := [skill, volley_target_invalid_tick, volley_target_defeated]
+		var change_at := volley_target_invalid_tick if interrupted else -1
+		var force_range_end := not interrupted and followup_preview_range_end
+		if force_range_end:
+			change_at = 1 if volley.is_empty() else volley_release_tick(volley, 0) + 1
+		var defeated := interrupted and volley_target_defeated
+		var allowed := volley_shots_before_change().size() if interrupted else int(volley.get("shot_count", 1))
+		var hit_case := not interrupted and followup_preview_hit
+		var key := [skill, change_at, defeated, resolved_followups, hit_case, force_range_end]
 		if _volley_flight_key != key:
 			_volley_flight_key = key.duplicate(true)
-			_volley_flight = VolleyFlight.new(skill, volley_target_invalid_tick, volley_target_defeated,
-				volley_shots_before_change().size())
+			_volley_flight = VolleyFlight.new(skill, change_at, defeated, allowed, resolved_followups, hit_case, force_range_end)
 		return _volley_flight.sample(floori(time * PREVIEW_TICK_RATE + 0.0001))
 
 	# 飛んでいる弾と標的を、時間を移動しても同じ縮尺の地図に描く。
@@ -998,7 +1059,7 @@ class SkillPreview extends Control:
 		var caster := field.position + VolleyFlight.CASTER * scale
 		var aim := field.position + _volley_flight.aim * scale
 		var target: Vector2 = field.position + shown.target * scale
-		var changed := volley_target_is_invalid()
+		var changed: bool = shown.target_changed
 		draw_line(caster, aim, Color("#56697e"), 1.0, true)
 		draw_circle(caster, 6.0, Color("#70a8e2"), true, -1.0, true)
 		if changed and shown.alive:
@@ -1012,18 +1073,82 @@ class SkillPreview extends Control:
 			draw_line(target - Vector2(5, 5), target + Vector2(5, 5), Color("#ee897f"), 2.0, true)
 			draw_line(target - Vector2(5, -5), target + Vector2(5, -5), Color("#ee897f"), 2.0, true)
 		draw_string(font, target + Vector2(9, 4), "標的", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#f4b1a9"))
-		for shot: Vector2 in shown.shots:
-			draw_circle(field.position + shot * scale, 4.0, Color("#ffd482"), true, -1.0, true)
-		if skill.kind == "homing_shot" and show_hit_guide:
+		var chain_fields: PackedInt32Array = shown.chain_fields
+		var chain_shots: PackedInt32Array = shown.chain_shots
+		var chain_meta: Array = _volley_flight.chain_metadata
+		var areas: PackedFloat32Array = shown.fields
+		var channels: PackedByteArray = shown.field_channels
+		var field_slots: PackedInt32Array = shown.field_slots
+		for row in range(0, areas.size(), 7):
+			var center := field.position + Vector2(areas[row + 1], areas[row + 2]) * scale
+			var radius := areas[row + 3] * scale
+			var trail := not channels.is_empty() and channels[row / 7] == 2
+			var index := row / 7
+			var slot := field_slots[index] if index < field_slots.size() else -1
+			var color := _child_preview_color(slot) if slot >= 0 else (Color("#f4c77d") if trail else Color("#78e4d2"))
+			var chain_slot := chain_fields[index] if index < chain_fields.size() else -1
+			if chain_slot >= 0:
+				color = _child_preview_color(chain_slot)
+				draw_string(font, center + Vector2(8, -10), String(chain_meta[chain_slot].name),
+					HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
+			draw_circle(center, radius, Color(color, 0.23))
+			draw_circle(center, radius, color, false, 1.5, true)
+			if slot >= 0:
+				var channel := int(channels[index]) if index < channels.size() else 0
+				var groups: Dictionary = resolved_followups.get("field_choices", {})
+				var branch: Dictionary = groups.get(Skill.FIELD_OPTION_BRANCHES[channel], {})
+				var choices: Array = branch.get("fields", [])
+				if slot < choices.size():
+					draw_string(font, center + Vector2(8, -10 - slot * 15), String(choices[slot].get("name", "設置技")),
+						HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
+		var children: PackedByteArray = shown.children
+		var slots: PackedInt32Array = shown.child_slots
+		var child_count := 0
+		var named := {}
+		for index in shown.shots.size():
+			var shot: Vector2 = shown.shots[index]
+			var child: bool = index < children.size() and children[index] != 0
+			child_count += int(child)
+			var slot := slots[index] if index < slots.size() else -1
+			var color := Color("#a9fff1") if not child and not children.is_empty() else _child_preview_color(slot)
+			var chain_slot := chain_shots[index] if index < chain_shots.size() else -1
+			if chain_slot >= 0:
+				color = _child_preview_color(chain_slot)
+				if not named.has(-chain_slot - 2):
+					draw_string(font, field.position + shot * scale + Vector2(7, -9), String(chain_meta[chain_slot].name),
+						HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
+					named[-chain_slot - 2] = true
+			draw_circle(field.position + shot * scale, 3.0 if child else 4.0, color, true, -1.0, true)
+			if slot >= Skill.CHILD_OPTION_LIMIT and not named.has(slot):
+				var projectile := Skill.resolved_child_projectile(resolved_followups, slot)
+				draw_string(font, field.position + shot * scale + Vector2(7, -9 - float(slot % Skill.CHILD_OPTION_LIMIT) * 13),
+					String(projectile.get("name", "子弾")), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
+				named[slot] = true
+		if skill.kind in ["homing_shot", "ground_field"] and show_hit_guide:
 			var center: Vector2 = shown.hit_center if shown.hit_center != null else shown.target
 			var splash: Dictionary = skill.get("impact_splash", {})
-			var radius := float(splash.get("radius", VolleyFlight.TARGET_RADIUS))
+			var radius := float(skill.radius) if skill.kind == "ground_field" else float(splash.get("radius", VolleyFlight.TARGET_RADIUS))
 			_draw_hit_guide(caster, field.position + center * scale, radius * scale, true)
+			for child_hit: Dictionary in shown.child_hits:
+				var slot: int = child_hit.slot
+				var nested_slot: int = child_hit.chain_slot
+				var projectile := Skill.resolved_child_projectile(resolved_followups, slot)
+				var child_radius := float(projectile.get("impact_splash", {}).get("radius", VolleyFlight.TARGET_RADIUS))
+				if nested_slot >= 0:
+					child_radius = maxf(VolleyFlight.TARGET_RADIUS, float(chain_meta[nested_slot].splash_radius))
+				draw_circle(field.position + Vector2(child_hit.center) * scale, child_radius * scale,
+					_child_preview_color(nested_slot if nested_slot >= 0 else slot), false, 1.5, true)
 		var status := "射程内"
 		if changed:
 			status = "指定の射程外" if shown.alive else "倒れた"
+		var children_label := "（うち子弾 %d 発）" % child_count if child_count > 0 else ""
 		draw_string(font, Vector2(16, size.y - 8),
-			"標的：%s　｜　飛行中：%d 発" % [status, shown.shots.size()])
+			"標的：%s　｜　飛行中：%d 発%s　｜　設置：%d 件" % [status, shown.shots.size(), children_label, areas.size() / 7])
+
+	func _child_preview_color(slot: int) -> Color:
+		if slot < 0:
+			return Color("#ffd482")
+		return Color.from_hsv(fposmod(0.10 + slot * 0.17, 1.0), 0.40, 1.0)
 
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
@@ -1460,10 +1585,20 @@ func _duplicate_skill() -> void:
 func _next_skill_user(id: String) -> String:
 	var skills: Dictionary = scenario.get("battle_skills", {})
 	for other: String in skills:
-		var link: Variant = skills[other].get("impact_followup")
-		if link is Dictionary and link.get("skill") == id:
+		for key: String in Skill.FIELD_OPTION_LINKS + Skill.CHILD_LINKS:
+			var link: Variant = skills[other].get(key)
+			if link is Dictionary and (link.get("skill") == id or id in Skill.child_option_ids(link)):
+				var label := String(skills[other].get("name", "")).strip_edges()
+				return other if label.is_empty() else label
+		var expiry: Variant = skills[other].get("field_expiry_followup")
+		if expiry is Dictionary and id in Skill.child_option_ids(expiry):
 			var label := String(skills[other].get("name", "")).strip_edges()
 			return other if label.is_empty() else label
+		var groups: Dictionary = skills[other].get("mixed_followup", {})
+		for group: Dictionary in groups.values():
+			if id in Skill.child_option_ids(group):
+				var label := String(skills[other].get("name", "")).strip_edges()
+				return other if label.is_empty() else label
 	return ""
 
 
@@ -1985,6 +2120,8 @@ func _show_skill(id: String) -> void:
 		_preview_panel.add_child(summon_summary)
 		_update_summon_summary(summon_summary, skill)
 	var seek := HSlider.new()
+	if ground:
+		_add_ground_expiry_settings(grid, skill, preview, seek)
 	if skill.kind == "homing_shot":
 		_add_impact_followup_settings(grid, skill, preview, seek)
 	var volley_timeline: VolleyTimeline
@@ -2155,60 +2292,573 @@ func _preview_clock(at: float) -> String:
 	return "再生位置　%.2f 秒　%02d コマ" % [at, floori(at * PREVIEW_TICK_RATE + 1e-7)]
 
 
-# 相手に命中した位置から別の設置技を発動できる。
-func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, preview: SkillPreview, seek: HSlider) -> void:
+# 命中と射程切れに割り当てる設置技を独立して編集し、下見を切り替える。
+func _add_ground_expiry_settings(grid: GridContainer, skill: Dictionary, preview: SkillPreview, seek: HSlider) -> void:
 	var skills: Dictionary = scenario.get("battle_skills", {})
-	var link: Dictionary = skill.get("impact_followup", {})
-	var label := Label.new()
-	label.text = "着弾後に出す設置技"
-	grid.add_child(label)
-	var picker := OptionButton.new()
-	picker.name = "SkillImpactFollowup"
-	picker.fit_to_longest_item = false
-	picker.clip_text = true
-	picker.tooltip_text = "追尾弾が命中した場所で発動します。"
-	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	picker.add_item("なし")
-	picker.set_item_metadata(0, "")
-	var ids := skills.keys()
-	ids.sort()
-	for id: String in ids:
-		var child: Dictionary = skills[id]
-		if child.get("kind") == "ground_field" and not child.has("impact_followup") and Skill.valid(child, _effect_catalog):
-			picker.add_item(String(child.get("name", id)))
-			picker.set_item_metadata(picker.item_count - 1, id)
-			if link.get("skill") == id:
-				picker.select(picker.item_count - 1)
-	grid.add_child(picker)
-	var delay_label := Label.new()
-	delay_label.text = "着弾からの遅れ（秒）"
-	grid.add_child(delay_label)
-	var delay := SpinBox.new()
-	delay.name = "SkillImpactFollowupDelay"
-	delay.max_value = 10.0
-	delay.step = 0.01
-	delay.value = float(link.get("delay", 0.0))
-	delay.editable = picker.selected > 0
-	grid.add_child(delay)
-	var update := func():
-		preview.impact_followup = Skill.resolve_impact_followup(skill, skills, _effect_catalog)
+	var link: Dictionary = skill.get("field_expiry_followup", {})
+	var candidates: Array[String] = []
+	for id: String in skills:
+		if id != _active and Skill.usable_as_mixed(skills[id], _effect_catalog):
+			candidates.append(id)
+	candidates.sort()
+	var row := _followup_row(grid, "消えたときの最初の候補", "SkillGroundExpiry", link, skills, candidates, false, true, false)
+	row.picker.tooltip_text = "持続が終わった地点で発生します。追尾弾は射程内で一番近い敵を追います。"
+	row.merge(_followup_candidates(grid, "消えたとき", row.picker, link, candidates, skills, false, true))
+	var strength_label := Label.new()
+	strength_label.text = "次の追尾弾の威力（%）"
+	grid.add_child(strength_label)
+	var strength := SpinBox.new()
+	strength.name = "SkillGroundExpiryPower"
+	strength.min_value = 5.0
+	strength.max_value = 200.0
+	strength.value = float(link.get("power", 0.5)) * 100.0
+	grid.add_child(strength)
+	var refresh := func():
+		strength.editable = not row.entries.is_empty()
+		preview.resolved_followups = Skill.resolve_impact_followup(skill, skills, _effect_catalog)
 		seek.max_value = _preview_duration(skill)
 		preview.time = seek.value
 		preview.queue_redraw()
+	var write := func():
+		if row.entries.is_empty():
+			skill.erase("field_expiry_followup")
+		else:
+			skill.field_expiry_followup = {"skills": row.entries.duplicate(), "mode": Skill.CHILD_MODES[row.mode.selected],
+				"power": strength.value / 100.0}
+		refresh.call()
 		_status()
 		edited.emit()
-	picker.item_selected.connect(func(index: int):
-		delay.editable = index > 0
-		if index > 0:
-			skill.impact_followup = {"skill": picker.get_item_metadata(index), "delay": delay.value}
+	row.mode.item_selected.connect(func(_index: int): write.call())
+	strength.value_changed.connect(func(_number: float): write.call())
+	refresh.call()
+
+
+func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, preview: SkillPreview, seek: HSlider) -> void:
+	var skills: Dictionary = scenario.get("battle_skills", {})
+	var legacy: Dictionary = skill.get("impact_followup", {})
+	var legacy_expiry: bool = legacy.get("trigger", "hit") == "range_end"
+	var hit_link: Dictionary = {} if legacy_expiry else legacy
+	var expiry_link: Dictionary = skill.get("range_end_followup", legacy if legacy_expiry else {})
+	var ids: Array = skills.keys()
+	ids.sort()
+	var fields: Array[String] = []
+	for id: String in ids:
+		var child: Dictionary = skills[id]
+		if child.get("kind") == "ground_field" and Skill.valid(child, _effect_catalog):
+			fields.append(id)
+	var child_ids: Array[String] = []
+	for id: String in ids:
+		if id != _active and Skill.usable_as_child(skills[id], _effect_catalog):
+			child_ids.append(id)
+	var mixed_ids := fields + child_ids
+	mixed_ids.sort()
+	var mixed_rows := _add_mixed_followups(grid, skill, mixed_ids, skills)
+	var field_rows: Array[Dictionary] = []
+	var field_links := [hit_link, expiry_link, skill.get("flight_followup", {})]
+	var field_titles := ["命中時", "射程切れ", "飛行中"]
+	var field_names := ["SkillImpactFollowup", "SkillRangeEndFollowup", "SkillFlightFollowup"]
+	for channel in field_links.size():
+		var link: Dictionary = field_links[channel]
+		var title: String = field_titles[channel]
+		var row := _followup_row(grid, title, field_names[channel], link, skills, fields, channel == 2)
+		row.merge(_followup_candidates(grid, title, row.picker, link, fields, skills))
+		row.time.editable = not row.entries.is_empty()
+		field_rows.append(row)
+	var endings: Array[Dictionary] = []
+	for channel in Skill.CHILD_BRANCHES.size():
+		var route_name: String = ["SkillImpactChild", "SkillRangeEndChild"][channel]
+		var title: String = ["命中時", "射程切れ"][channel]
+		var link: Dictionary = skill.get(Skill.CHILD_LINKS[channel + 1], {})
+		var row := _followup_row(grid, title + "の子弾", route_name, link, skills, child_ids, false, true, false)
+		row.picker.tooltip_text = "終点から発射し、元の標的が無効か射程外なら射程内の最も近い敵を追います。"
+		row.merge(_followup_candidates(grid, title, row.picker, link, child_ids, skills, true))
+		var power_caption := Label.new()
+		power_caption.text = title + "の子弾の威力（%）"
+		grid.add_child(power_caption)
+		var strength := SpinBox.new()
+		strength.name = route_name + "Power"
+		strength.min_value = 5
+		strength.max_value = 200
+		strength.step = 1
+		strength.value = float(link.get("power", 0.5)) * 100.0
+		strength.editable = not row.entries.is_empty()
+		grid.add_child(strength)
+		row.power = strength
+		endings.append(row)
+	var child_link: Dictionary = skill.get("flight_child_followup", {})
+	var child_order := Skill.child_option_ids(child_link)
+	var first_link := child_link.duplicate()
+	if not child_order.is_empty():
+		first_link.skill = child_order[0]
+	var child := _followup_row(grid, "飛行中の子弾", "SkillFlightChild", first_link, skills, child_ids, true, true)
+	child.picker.tooltip_text = "飛行中の弾から、同じ標的を追う別の弾を出します。子弾から続く派生は発動しません。"
+	var power_label := Label.new()
+	power_label.text = "子弾の威力（%）"
+	grid.add_child(power_label)
+	var power := SpinBox.new()
+	power.name = "SkillFlightChildPower"
+	power.min_value = 5
+	power.max_value = 200
+	power.step = 1
+	power.value = float(child_link.get("power", 0.5)) * 100.0
+	power.editable = child.picker.selected > 0
+	grid.add_child(power)
+	var mode_label := Label.new()
+	mode_label.text = "子弾の選び方"
+	grid.add_child(mode_label)
+	var mode := OptionButton.new()
+	mode.name = "SkillFlightChildMode"
+	mode.add_item("順番")
+	mode.add_item("抽選")
+	mode.add_item("同時発射")
+	mode.tooltip_text = "順番は上から繰り返します。抽選は毎回1つを同じ確率で選び、同時発射はすべてを放ちます。"
+	mode.select(maxi(0, Skill.CHILD_MODES.find(child_link.get("mode", "ordered"))))
+	grid.add_child(mode)
+	var order_label := Label.new()
+	order_label.text = "子弾の候補順"
+	grid.add_child(order_label)
+	var candidates := VBoxContainer.new()
+	grid.add_child(candidates)
+	var order := ItemList.new()
+	order.name = "SkillFlightChildOrder"
+	order.custom_minimum_size.y = 72
+	candidates.add_child(order)
+	var buttons := HBoxContainer.new()
+	candidates.add_child(buttons)
+	var add_picker := OptionButton.new()
+	add_picker.name = "SkillFlightChildCandidate"
+	add_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add_picker.fit_to_longest_item = false
+	add_picker.clip_text = true
+	for id: String in child_ids:
+		add_picker.add_item(String(skills[id].get("name", id)))
+		add_picker.set_item_metadata(add_picker.item_count - 1, id)
+	buttons.add_child(add_picker)
+	var append := Button.new()
+	append.name = "SkillFlightChildAdd"
+	append.text = "追加"
+	buttons.add_child(append)
+	var up := Button.new()
+	up.name = "SkillFlightChildUp"
+	up.text = "↑"
+	up.tooltip_text = "選んだ候補を1つ上へ"
+	buttons.add_child(up)
+	var down := Button.new()
+	down.name = "SkillFlightChildDown"
+	down.text = "↓"
+	down.tooltip_text = "選んだ候補を1つ下へ"
+	buttons.add_child(down)
+	var drop := Button.new()
+	drop.name = "SkillFlightChildRemove"
+	drop.text = "削除"
+	buttons.add_child(drop)
+
+	var chain_label := Label.new()
+	chain_label.text = "子弾の先も派生"
+	grid.add_child(chain_label)
+	var chain_toggle := CheckButton.new()
+	chain_toggle.name = "SkillContinueHomingChain"
+	chain_toggle.tooltip_text = "子弾に設定した派生も使います。連鎖は4段までです。"
+	chain_toggle.button_pressed = bool(skill.get("continue_homing_chain", false))
+	grid.add_child(chain_toggle)
+	var picker := OptionButton.new()
+	picker.name = "SkillFollowupPreview"
+	picker.add_item("命中する例")
+	picker.add_item("射程を使い切る例")
+	var mixed_links: Dictionary = skill.get("mixed_followup", {})
+	var has_hit := not hit_link.is_empty() or mixed_links.has("impact") or skill.has("impact_child_followup")
+	var has_expiry := not expiry_link.is_empty() or mixed_links.has("range_end") or skill.has("range_end_child_followup")
+	picker.select(int(not has_hit and has_expiry))
+	if not ClassDB.class_has_method("BattleNative", "get_ground_field_slots"):
+		for row: Dictionary in field_rows:
+			row.mode.tooltip_text += "\n複数候補の実戦には新しい戦闘ライブラリが必要です。"
+	var label := Label.new()
+	label.text = "派生の下見"
+	grid.add_child(label)
+	grid.add_child(picker)
+	var show_case := func():
+		var resolved := Skill.resolve_impact_followup(skill, skills, _effect_catalog)
+		var old_expiry: bool = resolved.get("trigger", "hit") == "range_end"
+		preview.impact_followup = {}
+		preview.resolved_followups = Skill.expand_mixed_followups(resolved)
+		preview.flight_followup = resolved.get("flight", {})
+		if picker.selected == 0 and resolved.has("field") and not old_expiry:
+			preview.impact_followup = resolved
+		elif picker.selected == 1:
+			if resolved.has("range_end"):
+				preview.impact_followup = resolved.range_end.duplicate()
+				preview.impact_followup.trigger = "range_end"
+			elif old_expiry:
+				preview.impact_followup = resolved
+		picker.disabled = resolved.is_empty()
+		preview.followup_preview_range_end = picker.selected == 1 and not picker.disabled
+		preview.followup_preview_hit = picker.selected == 0 and not picker.disabled
+		seek.max_value = _skill_preview_end(skill, _volley_preview)
+		preview.time = seek.value
+		preview.queue_redraw()
+	var refresh_order := func(selected: int):
+		order.clear()
+		for id: String in child_order:
+			var slot := order.item_count
+			order.add_item("%d  %s" % [slot + 1, skills.get(id, {}).get("name", id)])
+			order.set_item_metadata(slot, id)
+		if selected >= 0 and selected < order.item_count:
+			order.select(selected)
+		mode.disabled = child_order.is_empty()
+		order_label.visible = not child_order.is_empty()
+		candidates.visible = order_label.visible
+		append.disabled = add_picker.item_count == 0 or child_order.size() >= Skill.CHILD_OPTION_LIMIT
+		up.disabled = selected <= 0
+		down.disabled = selected < 0 or selected >= child_order.size() - 1
+		drop.disabled = selected < 0
+		child.picker.select(0)
+		if not child_order.is_empty():
+			for index in range(1, child.picker.item_count):
+				if child.picker.get_item_metadata(index) == child_order[0]:
+					child.picker.select(index)
+					break
+	var write := func():
+		for channel in field_rows.size():
+			var row := field_rows[channel]
+			var key: String = Skill.FIELD_OPTION_LINKS[channel]
+			var choices: Array[String] = row.entries
+			row.time.editable = not choices.is_empty()
+			if row.time.editable:
+				var time_key := "interval" if channel == 2 else "delay"
+				var config := {time_key: row.time.value}
+				if choices.size() == 1 and row.mode.selected == 0:
+					config.skill = choices[0]
+				else:
+					config.skills = choices.duplicate()
+					config.mode = Skill.CHILD_MODES[row.mode.selected]
+				skill[key] = config
+			else:
+				skill.erase(key)
+		for channel in endings.size():
+			var row := endings[channel]
+			var key: String = Skill.CHILD_LINKS[channel + 1]
+			row.power.editable = not row.entries.is_empty()
+			if row.power.editable:
+				skill[key] = {"skills": row.entries.duplicate(), "mode": Skill.CHILD_MODES[row.mode.selected],
+					"power": row.power.value / 100.0}
+			else:
+				skill.erase(key)
+		power.editable = not child_order.is_empty()
+		child.time.editable = power.editable
+		if power.editable:
+			var child_config := {"interval": child.time.value, "power": power.value / 100.0}
+			if child_order.size() == 1 and mode.selected == 0:
+				child_config.skill = child_order[0]
+			else:
+				child_config.skills = child_order.duplicate()
+				child_config.mode = Skill.CHILD_MODES[mode.selected]
+			skill.flight_child_followup = child_config
 		else:
-			skill.erase("impact_followup")
-		update.call())
-	delay.value_changed.connect(func(seconds: float):
-		if skill.has("impact_followup"):
-			skill.impact_followup.delay = seconds
-			update.call())
-	preview.impact_followup = Skill.resolve_impact_followup(skill, skills, _effect_catalog)
+			skill.erase("flight_child_followup")
+		var mixed := {}
+		for channel in mixed_rows.size():
+			var row := mixed_rows[channel]
+			var entries: Array[String] = row.entries
+			row.power.editable = not entries.is_empty()
+			if entries.is_empty():
+				continue
+			var mixed_config := {"skills": entries.duplicate(), "mode": Skill.CHILD_MODES[row.mode.selected],
+				"power": row.power.value / 100.0}
+			if channel == 2:
+				mixed_config.interval = row.interval.value
+			mixed[Skill.FIELD_OPTION_BRANCHES[channel]] = mixed_config
+		if mixed.is_empty():
+			skill.erase("mixed_followup")
+		else:
+			skill.mixed_followup = mixed
+		show_case.call()
+		_status()
+		edited.emit()
+	chain_toggle.toggled.connect(func(enabled: bool):
+		if enabled:
+			skill.continue_homing_chain = true
+		else:
+			skill.erase("continue_homing_chain")
+		show_case.call()
+		_status()
+		edited.emit())
+	picker.item_selected.connect(func(_index: int): show_case.call())
+	power.value_changed.connect(func(_next: float): write.call())
+	for row: Dictionary in field_rows:
+		row.mode.item_selected.connect(func(_index: int): write.call())
+		row.time.value_changed.connect(func(_seconds: float): write.call())
+	for row: Dictionary in endings:
+		row.mode.item_selected.connect(func(_index: int): write.call())
+		row.power.value_changed.connect(func(_strength: float): write.call())
+	for row: Dictionary in mixed_rows:
+		row.mode.item_selected.connect(func(_index: int): write.call())
+		row.power.value_changed.connect(func(_strength: float): write.call())
+		if row.has("interval"):
+			row.interval.value_changed.connect(func(_seconds: float): write.call())
+	child.picker.item_selected.connect(func(index: int):
+		if index == 0:
+			child_order.clear()
+		else:
+			var id: String = child.picker.get_item_metadata(index)
+			var old := child_order.find(id)
+			if child_order.is_empty():
+				child_order.append(id)
+			elif old > 0:
+				child_order[old] = child_order[0]
+				child_order[0] = id
+			else:
+				child_order[0] = id
+		refresh_order.call(0 if not child_order.is_empty() else -1)
+		write.call())
+	child.time.value_changed.connect(func(_seconds: float): write.call())
+	mode.item_selected.connect(func(_index: int): write.call())
+	order.item_selected.connect(func(index: int):
+		up.disabled = index == 0
+		down.disabled = index == child_order.size() - 1
+		drop.disabled = false)
+	append.pressed.connect(func():
+		var id: String = add_picker.get_selected_metadata()
+		if id not in child_order and child_order.size() < Skill.CHILD_OPTION_LIMIT:
+			child_order.append(id)
+			refresh_order.call(child_order.size() - 1)
+			write.call())
+	var move := func(delta: int):
+		var selected := order.get_selected_items()
+		if selected.is_empty():
+			return
+		var from := selected[0]
+		var to := from + delta
+		if to >= 0 and to < child_order.size():
+			var id := child_order[from]
+			child_order[from] = child_order[to]
+			child_order[to] = id
+			refresh_order.call(to)
+			write.call()
+	up.pressed.connect(func(): move.call(-1))
+	down.pressed.connect(func(): move.call(1))
+	drop.pressed.connect(func():
+		var selected := order.get_selected_items()
+		if not selected.is_empty():
+			child_order.remove_at(selected[0])
+			refresh_order.call(mini(selected[0], child_order.size() - 1))
+			write.call())
+	refresh_order.call(0 if not child_order.is_empty() else -1)
+	show_case.call()
+
+
+# 条件を選んで、異なる種類の技を一つの候補一覧に置く。
+func _add_mixed_followups(grid: GridContainer, skill: Dictionary, ids: Array[String], skills: Dictionary) -> Array[Dictionary]:
+	var mixed: Dictionary = skill.get("mixed_followup", {})
+	var label := Label.new()
+	label.text = "派生候補を混ぜる"
+	grid.add_child(label)
+	var expand := CheckButton.new()
+	expand.name = "SkillMixedOpen"
+	expand.tooltip_text = "ここに候補がある条件は、下の一覧を使います。別々に設定した子弾・設置技は控えとして残ります。"
+	grid.add_child(expand)
+	var controls := VBoxContainer.new()
+	controls.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var spacer := Label.new()
+	grid.add_child(spacer)
+	grid.add_child(controls)
+	var on := OptionButton.new()
+	on.name = "SkillMixedBranch"
+	controls.add_child(on)
+	var rows: Array[Dictionary] = []
+	var panels: Array[GridContainer] = []
+	for channel in Skill.FIELD_OPTION_BRANCHES.size():
+		var title: String = ["命中時", "射程切れ", "飛行中"][channel]
+		on.add_item(title)
+		var key: String = Skill.FIELD_OPTION_BRANCHES[channel]
+		var link: Dictionary = mixed.get(key, {})
+		var panel := GridContainer.new()
+		panel.columns = 2
+		controls.add_child(panel)
+		panels.append(panel)
+		var identifier: String = "SkillMixed" + ["Impact", "Expiry", "Flight"][channel]
+		var row := _followup_row(panel, "先頭候補", identifier, link, skills, ids, false, true, false)
+		row.merge(_followup_candidates(panel, title, row.picker, link, ids, skills, false, true))
+		var power_label := Label.new()
+		power_label.text = "子弾の威力（%）"
+		panel.add_child(power_label)
+		var power := SpinBox.new()
+		power.min_value = 5
+		power.max_value = 200
+		power.value = float(link.get("power", 0.5)) * 100.0
+		power.editable = not row.entries.is_empty()
+		panel.add_child(power)
+		row.power = power
+		if channel == 2:
+			var interval_label := Label.new()
+			interval_label.text = "間隔（秒）"
+			panel.add_child(interval_label)
+			var interval := SpinBox.new()
+			interval.min_value = 0.1
+			interval.max_value = 10.0
+			interval.step = 0.01
+			interval.value = float(link.get("interval", 0.2))
+			panel.add_child(interval)
+			row.interval = interval
+		rows.append(row)
+	var initial := 0
+	if not mixed.is_empty():
+		initial = maxi(0, Skill.FIELD_OPTION_BRANCHES.find(mixed.keys()[0]))
+	on.select(initial)
+	on.item_selected.connect(func(index: int):
+		for channel in panels.size():
+			panels[channel].visible = channel == index)
+	on.item_selected.emit(initial)
+	expand.toggled.connect(func(is_open: bool):
+		controls.visible = is_open
+		spacer.visible = is_open)
+	expand.button_pressed = not mixed.is_empty()
+	controls.visible = expand.button_pressed
+	spacer.visible = controls.visible
+	return rows
+
+
+# 候補を増やすときだけ一覧と並べ替えを開く。
+func _followup_candidates(grid: GridContainer, title: String, primary: OptionButton, link: Dictionary,
+		ids: Array[String], skills: Dictionary, projectile := false, mixed := false) -> Dictionary:
+	var entries := Skill.child_option_ids(link)
+	var label := Label.new()
+	label.text = title
+	grid.add_child(label)
+	var box := VBoxContainer.new()
+	grid.add_child(box)
+	var expand := CheckButton.new()
+	var caption := "派生先の候補" if mixed else ("子弾の候補" if projectile else "設置技の候補")
+	expand.text = caption
+	box.add_child(expand)
+	var controls := VBoxContainer.new()
+	box.add_child(controls)
+	expand.toggled.connect(func(enabled: bool): controls.visible = enabled)
+	var mode := OptionButton.new()
+	mode.name = String(primary.name) + "Mode"
+	for text: String in ["順番", "抽選", "同時に出す" if mixed else ("同時発射" if projectile else "同時に設置")]:
+		mode.add_item(text)
+	mode.select(maxi(0, Skill.CHILD_MODES.find(link.get("mode", "ordered"))))
+	mode.tooltip_text = "順番は、術者と発生条件ごとに上から繰り返します。" if projectile else \
+		"順番は、命中・射程切れでは術者と条件ごと、飛行中では弾ごとに上から繰り返します。"
+	controls.add_child(mode)
+	var list := ItemList.new()
+	list.name = String(primary.name) + "Order"
+	list.custom_minimum_size.y = 72
+	controls.add_child(list)
+	var buttons := HBoxContainer.new()
+	controls.add_child(buttons)
+	var picker := OptionButton.new()
+	picker.name = String(primary.name) + "Candidate"
+	picker.fit_to_longest_item = false
+	picker.clip_text = true
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var candidate_title := func(id: String) -> String:
+		var skill: Dictionary = skills.get(id, {})
+		var title_text := String(skill.get("name", id))
+		if mixed and not skill.is_empty():
+			return ("設置技・" if skill.kind == "ground_field" else "追尾弾・") + title_text
+		return title_text
+	for id: String in ids:
+		picker.add_item(candidate_title.call(id))
+		picker.set_item_metadata(picker.item_count - 1, id)
+		if mixed:
+			primary.set_item_text(picker.item_count, candidate_title.call(id))
+	buttons.add_child(picker)
+	var refresh := func(selected: int):
+		list.clear()
+		for id: String in entries:
+			list.add_item(candidate_title.call(id))
+		if selected >= 0 and selected < list.item_count:
+			list.select(selected)
+		primary.select(0)
+		if not entries.is_empty():
+			for index in range(1, primary.item_count):
+				if primary.get_item_metadata(index) == entries[0]:
+					primary.select(index)
+					break
+		expand.text = "%s（%d）" % [caption, entries.size()]
+	for actions: Array in [["追加", "Add"], ["↑", "Up"], ["↓", "Down"], ["削除", "Remove"]]:
+		var button := Button.new()
+		button.text = actions[0]
+		var action: String = actions[1]
+		button.name = String(primary.name) + action
+		buttons.add_child(button)
+		button.pressed.connect(func():
+			var selected := list.get_selected_items()
+			var index := selected[0] if not selected.is_empty() else -1
+			if action == "Add":
+				var id: Variant = picker.get_selected_metadata()
+				if not id is String or id in entries or entries.size() >= Skill.CHILD_OPTION_LIMIT:
+					return
+				entries.append(id)
+				index = entries.size() - 1
+			elif index < 0:
+				return
+			elif action == "Remove":
+				entries.remove_at(index)
+				index = mini(index, entries.size() - 1)
+			else:
+				var to := index + (-1 if action == "Up" else 1)
+				if to < 0 or to >= entries.size():
+					return
+				var id := entries[index]
+				entries[index] = entries[to]
+				entries[to] = id
+				index = to
+			refresh.call(index)
+			mode.item_selected.emit(mode.selected))
+	primary.item_selected.connect(func(index: int):
+		if index == 0:
+			entries.clear()
+		else:
+			var id: String = primary.get_item_metadata(index)
+			var previous := entries.find(id)
+			if entries.is_empty():
+				entries.append(id)
+			elif previous > 0:
+				entries[previous] = entries[0]
+				entries[0] = id
+			else:
+				entries[0] = id
+		refresh.call(0)
+		mode.item_selected.emit(mode.selected))
+	expand.button_pressed = mixed or link.has("skills")
+	controls.visible = expand.button_pressed
+	refresh.call(0)
+	return {"entries": entries, "mode": mode}
+
+
+func _followup_row(grid: GridContainer, title: String, id: String, link: Dictionary, skills: Dictionary, fields: Array[String], periodic := false, projectile := false, has_time := true) -> Dictionary:
+	var label := Label.new()
+	label.text = title if projectile else title + "の設置技"
+	grid.add_child(label)
+	var picker := OptionButton.new()
+	picker.name = id
+	picker.fit_to_longest_item = false
+	picker.clip_text = true
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	picker.add_item("なし")
+	picker.set_item_metadata(0, "")
+	for field: String in fields:
+		picker.add_item(String(skills[field].get("name", field)))
+		picker.set_item_metadata(picker.item_count - 1, field)
+		if link.get("skill") == field:
+			picker.select(picker.item_count - 1)
+	grid.add_child(picker)
+	if not has_time:
+		return {"picker": picker}
+	var delay_label := Label.new()
+	delay_label.text = "子弾の発射間隔（秒）" if projectile else ("飛行中の設置間隔（秒）" if periodic else title + "からの遅れ（秒）")
+	grid.add_child(delay_label)
+	var time := SpinBox.new()
+	time.name = id + ("Interval" if periodic else "Delay")
+	time.min_value = 0.1 if periodic else 0.0
+	time.max_value = 10.0
+	time.step = 0.01
+	time.value = float(link.get("interval" if periodic else "delay", 0.2 if periodic else 0.0))
+	time.editable = picker.selected > 0
+	grid.add_child(time)
+	return {"picker": picker, "time": time}
 
 
 # 追尾弾の実命中を起点にする追加効果を設定する。
@@ -2488,7 +3138,8 @@ func _skill_preview_end(skill: Dictionary, timeline: VolleyTimeline) -> float:
 		seconds = maxf(seconds, maxf(change_at, float(timeline.preview.volley_state().reuse_ready_at)) + 0.1)
 		var releases := timeline.preview.volley_shots_before_change()
 		if not releases.is_empty():
-			seconds = maxf(seconds, releases[-1] + VolleyFlight.flight_seconds(skill))
+			seconds = maxf(seconds, releases[-1] + VolleyFlight.flight_seconds(skill)
+				+ VolleyFlight.followup_tail(timeline.preview.resolved_followups))
 	return seconds
 
 
@@ -2650,11 +3301,20 @@ func _preview_duration(skill: Dictionary) -> float:
 		var flight := SkillPreview.chain_preview_duration(skill) if skill.kind == "chain_shot" else distance / float(skill.speed) + 0.1
 		if skill.kind == "homing_shot":
 			var followup := Skill.resolve_impact_followup(skill, scenario.get("battle_skills", {}), _effect_catalog)
-			if not followup.is_empty():
-				var hit := int(SkillPreview.homing_flight(skill).hit)
-				var start := SkillPreview.followup_start_frame(hit, followup)
+			if followup.has("child") or followup.has("child_ends") or followup.has("field_choices") \
+					or followup.has("mixed") or followup.has("chain_profiles"):
+				flight = maxf(flight, float(skill.distance) / float(skill.speed) + VolleyFlight.followup_tail(followup) + 0.1)
+			if followup.has("flight"):
+				flight = maxf(flight, float(skill.distance) / float(skill.speed) + float(followup.flight.field.duration) + 0.1)
+			for branch: Dictionary in [followup, followup.get("range_end", {})]:
+				if not branch.has("field"):
+					continue
+				var miss: bool = branch.get("trigger", "hit") == "range_end" or is_same(branch, followup.get("range_end"))
+				var path := SkillPreview.homing_flight(skill, miss, not miss)
+				var trigger_frame := int(path.get("end", -1)) if miss else int(path.hit)
+				var start := SkillPreview.followup_start_frame(trigger_frame, branch)
 				if start >= 0:
-					flight = maxf(flight, float(start) / PREVIEW_TICK_RATE + float(followup.field.duration) + 0.1)
+					flight = maxf(flight, float(start) / PREVIEW_TICK_RATE + float(branch.field.duration) + 0.1)
 		if not skill.has("projectile_volley"):
 			return flight
 		var data: Dictionary = skill.projectile_volley
@@ -2664,7 +3324,8 @@ func _preview_duration(skill: Dictionary) -> float:
 	if skill.kind == "area_burst":
 		return SkillPreview.area_preview_duration(skill)
 	if skill.kind == "ground_field":
-		return SkillPreview.ground_preview_duration(skill)
+		var followup := Skill.resolve_impact_followup(skill, scenario.get("battle_skills", {}), _effect_catalog)
+		return SkillPreview.ground_preview_duration(skill) + VolleyFlight.followup_tail(followup)
 	if skill.kind == "summon_wave":
 		return float(SkillPreview.windup_frame(float(skill.windup))) / PREVIEW_TICK_RATE + 0.25
 	if skill.kind == "ally_heal":
@@ -2741,8 +3402,35 @@ func _status() -> void:
 		_notice.text += "\nこの環境の戦闘では踏み込みなしの固定点攻撃になります。"
 	if selected.has("impact_splash") and not ClassDB.class_has_method("BattleNative", "get_homing_impact_splashes"):
 		_notice.text += "\nこの環境の戦闘では追尾弾の追加効果が出ません。"
-	if selected.has("impact_followup") and not ClassDB.class_has_method("BattleNative", "set_unit_type_impact_field_effect"):
-		_notice.text += "\nこの環境の戦闘では着弾後の設置技を試せません。"
+	if selected.has("impact_followup"):
+		if not ClassDB.class_has_method("BattleNative", "set_unit_type_impact_field_effect"):
+			_notice.text += "\nこの環境の戦闘では派生先の設置技を試せません。"
+		elif selected.impact_followup.get("trigger", "hit") == "range_end" \
+				and not ClassDB.class_has_method("BattleNative", "supports_range_end_followup"):
+			_notice.text += "\nこの環境の戦闘では射程切れの設置技を試せません。"
+	if selected.has("range_end_followup") and not ClassDB.class_has_method("BattleNative", "set_unit_type_range_end_field_effect"):
+		_notice.text += "\nこの環境の戦闘では独立した射程切れの設置技を試せません。"
+	if selected.has("flight_followup") and not ClassDB.class_has_method("BattleNative", "set_unit_type_flight_field_effect"):
+		_notice.text += "\nこの環境の戦闘では飛行中の設置技を試せません。"
+	if not ClassDB.class_has_method("BattleNative", "get_ground_field_slots"):
+		for key: String in Skill.FIELD_OPTION_LINKS:
+			if selected.get(key, {}).has("skills"):
+				_notice.text += "\nこの環境の戦闘では設置技の候補を切り替えられません。"
+				break
+	if selected.has("flight_child_followup"):
+		if not ClassDB.class_has_method("BattleNative", "get_homing_shot_children"):
+			_notice.text += "\nこの環境の戦闘では子弾を試せません。"
+		elif selected.flight_child_followup.has("skills") and not ClassDB.class_has_method("BattleNative", "get_homing_child_slots"):
+			_notice.text += "\nこの環境の戦闘では子弾の候補を切り替えられません。"
+	if (selected.has("impact_child_followup") or selected.has("range_end_child_followup")) \
+			and not ClassDB.class_has_method("BattleNative", "supports_terminal_homing_children"):
+		_notice.text += "\nこの環境の戦闘では終点から子弾を発射できません。"
+	if selected.has("mixed_followup") and not ClassDB.class_has_method("BattleNative", "supports_mixed_homing"):
+		_notice.text += "\nこの環境の戦闘では一つの一覧から設置技と子弾を選べません。"
+	if selected.get("continue_homing_chain", false) and not ClassDB.class_has_method("BattleNative", "supports_homing_chain"):
+		_notice.text += "\nこの環境の戦闘では子弾からの連鎖を実行できません。"
+	if selected.has("field_expiry_followup") and not ClassDB.class_has_method("BattleNative", "supports_ground_expiry_followup"):
+		_notice.text += "\nこの環境の戦闘では設置技の終了から次の技を出せません。"
 	if selected.has("on_hit_lua") and (not ClassDB.class_exists("LuaAPI")
 			or not ClassDB.class_has_method("BattleNative", "apply_effect")
 			or not ClassDB.class_has_method("BattleNative", "get_fixed_units")

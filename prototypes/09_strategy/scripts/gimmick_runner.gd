@@ -24,6 +24,8 @@ var _floods: Array = []
 var _slides: Array = []
 var _pending: Array[Dictionary] = []
 var _object_changes: Array[Dictionary] = []
+var _person_orders: Dictionary[int, Array] = {}
+var _first_order_tick := 1
 var object_track_changed := false # 下見では物の描画一覧も更新する
 var _preview_floods: Array = []
 var _preview_slides: Array = []
@@ -114,6 +116,8 @@ func _set_preview_intervals() -> void:
 
 
 func _reset_tracks(list: Array, base_tick: int) -> void:
+	_person_orders.clear()
+	_first_order_tick = base_tick + 1
 	gimmicks.clear()
 	_floods.clear()
 	_slides.clear()
@@ -140,6 +144,8 @@ func _reset_tracks(list: Array, base_tick: int) -> void:
 
 func _activate(data: Dictionary, start: int) -> void:
 	gimmicks.append({"data": data, "start": start})
+	if sim != null:
+		_queue_person_orders(data, start, _first_order_tick)
 	for tr in data.get("tracks", []):
 		match String(tr["type"]):
 			"flood":
@@ -153,6 +159,137 @@ func _activate(data: Dictionary, start: int) -> void:
 				_object_changes.append({"track": tr, "tick": _tick_of(start, float(tr.get("at", 0.0)))})
 
 
+# まだ発火していない台本の差し替え先も先に画像を用意できるようにする。
+func object_change_art_targets() -> Array[String]:
+	var targets: Array[String] = []
+	for entries: Array in [gimmicks, _pending]:
+		for entry: Dictionary in entries:
+			for track: Dictionary in entry.data.get("tracks", []):
+				if track.get("type") == "object_change":
+					var id: Variant = track.get("to", "")
+					if id is String and not id.is_empty():
+						targets.append(id)
+	return targets
+
+
+# 開始済みの台本だけから、未実行の戦闘命令を組み立て直す。
+func restore_person_orders(after_tick: int, base_tick: int) -> void:
+	_person_orders.clear()
+	_first_order_tick = base_tick + 1
+	for entry: Dictionary in gimmicks:
+		_queue_person_orders(entry.data, entry.start, after_tick + 1)
+
+
+# 勝敗を指定する作品だけ、開始時の攻守と人材の対応を保存照合に加える。
+static func has_battle_result(programs: Array) -> bool:
+	for program: Dictionary in programs:
+		for track: Dictionary in program.get("tracks", []):
+			if track.get("type") in ["battle_finish", "person_withdraw", "person_follow", "person_release"]:
+				return true
+	return false
+
+
+static func reserve_requests(programs: Array, areas: Dictionary) -> Dictionary:
+	var people := {}
+	for program: Dictionary in programs:
+		for track: Dictionary in program.get("tracks", []):
+			if track.get("type") == "person_arrival" and _valid_person_order(track) and areas.has(track.area):
+				var area: Rect2i = areas[track.area]
+				if area.has_area():
+					people[track.person] = true
+	return people
+
+
+static func _valid_person_order(track: Dictionary) -> bool:
+	var time: Variant = track.get("at")
+	var person: Variant = track.get("person")
+	var area: Variant = track.get("area")
+	return ((time is float or time is int) and is_finite(float(time)) and time >= 0 and time <= 9999
+		and person is String and not person.is_empty() and area is String and not area.is_empty())
+
+
+func _queue_person_orders(data: Dictionary, start: int, earliest: int) -> void:
+	for track: Dictionary in data.get("tracks", []):
+		if track.get("type") == "battle_finish":
+			var time: Variant = track.get("at")
+			if not ((time is float or time is int) and is_finite(float(time)) and time >= 0 and time <= 9999
+				and track.get("side") in ["attack", "defend"]):
+				continue
+		elif track.get("type") == "deadline_change":
+			var time: Variant = track.get("at")
+			var seconds: Variant = track.get("seconds")
+			if not ((time is float or time is int) and is_finite(float(time)) and time >= 0 and time <= 9999
+				and (seconds is float or seconds is int) and is_finite(float(seconds))
+				and absf(float(seconds)) <= 3600 and float(seconds) == floorf(float(seconds))):
+				continue
+		elif track.get("type") in ["person_skill", "defeated_skill", "person_withdraw", "person_follow", "person_release"]:
+			var time: Variant = track.get("at")
+			var person: Variant = track.get("person")
+			var target: Variant = track.get("target", "")
+			if not ((time is float or time is int) and is_finite(float(time)) and time >= 0 and time <= 9999
+				and person is String and not person.is_empty() and target is String):
+				continue
+			if track.type in ["person_skill", "person_follow"] and target.is_empty():
+				continue
+			if track.type == "defeated_skill" and not track.get("area", "") is String:
+				continue
+		elif track.get("type") not in ["person_march", "person_arrival", "person_skill_area"] or not _valid_person_order(track):
+			continue
+		if track.get("type") in ["person_skill", "person_skill_area", "defeated_skill"] and (
+			not track.get("skill", "") is String or not track.get("all_members", false) is bool):
+			continue
+		var due := maxi(_first_order_tick, _tick_of(start, float(track.at)))
+		if due >= earliest:
+			var orders: Array = _person_orders.get_or_add(due, [])
+			orders.append(track)
+
+
+func _step_person_orders(tick: int) -> void:
+	if not _person_orders.has(tick):
+		return
+	var orders: Array = _person_orders[tick]
+	_person_orders.erase(tick)
+	for track: Dictionary in orders:
+		if track.type == "battle_finish":
+			sim.queue_battle_result(track.side)
+			continue
+		if track.type == "person_follow":
+			sim.follow_person(track.person, track.target)
+			continue
+		if track.type == "person_release":
+			sim.stop_following_person(track.person)
+			continue
+		if track.type == "person_withdraw":
+			sim.withdraw_person_squad(track.person)
+			continue
+		if track.type == "deadline_change":
+			sim.change_deadline(int(track.seconds))
+			continue
+		if track.type == "person_skill":
+			sim.use_person_skill(track.person, track.target, track.get("skill", ""), track.get("all_members", false))
+			continue
+		if track.type == "defeated_skill":
+			var target_name: String = track.get("target", "")
+			var area_name: String = track.get("area", "")
+			var point := Vector2.INF
+			if target_name.is_empty() and not area_name.is_empty():
+				var bounds: Rect2i = map.areas.get(area_name, Rect2i())
+				if not bounds.has_area():
+					continue
+				point = Vector2(bounds.position) + Vector2(bounds.size) * 0.5
+			sim.use_defeated_skill(track.person, target_name, point, track.get("skill", ""))
+			continue
+		var area: Rect2i = map.areas.get(track.area, Rect2i())
+		if area.has_area():
+			var destination := Vector2(area.position) + Vector2(area.size) * 0.5
+			if track.type == "person_arrival":
+				sim.deploy_reserve(track.person, destination)
+			elif track.type == "person_skill_area":
+				sim.use_person_skill_at(track.person, destination, track.get("skill", ""), track.get("all_members", false))
+			else:
+				sim.march_person(track.person, destination)
+
+
 # 台本は並び順に1回だけ発動する。対象が同じ待機台本は人数を共有する。
 func _activate_pending(tick: int) -> void:
 	if _pending.is_empty():
@@ -161,6 +298,7 @@ func _activate_pending(tick: int) -> void:
 	var counts := {}
 	var buildings := {}
 	var person_lookup := Callable(sim, "battle_person_state")
+	var person_area_lookup := Callable(sim, "battle_person_in_area")
 	for structure: Dictionary in sim.structures.list:
 		buildings[structure.unit] = true
 	for entry in _pending:
@@ -177,7 +315,7 @@ func _activate_pending(tick: int) -> void:
 			if not counts.has(key):
 				counts[key] = _count_units(bounds, object, buildings)
 			var count: Array = counts[key]
-			if monitor.evaluate(count[0], count[1], entry.area != "", tick, rate, count[2], person_lookup):
+			if monitor.evaluate(count[0], count[1], entry.area != "", tick, rate, count[2], person_lookup, person_area_lookup):
 				_activate(entry.data, tick + int(entry.delay))
 				continue
 			problem = monitor.problem
@@ -489,6 +627,7 @@ func step(tick: int) -> void:
 		if battle != null or (tick >= sl.first and tick <= sl.last):
 			_step_slide(sl, tick, out)
 	if out.is_empty():
+		_step_person_orders(tick)
 		return
 	var keys: Array = out.keys()
 	if battle != null:
@@ -506,3 +645,4 @@ func step(tick: int) -> void:
 			changed.append(Vector2i(i % map.width, i / map.width))
 	if battle != null:
 		battle.update_cell_kinds(cells)
+	_step_person_orders(tick)

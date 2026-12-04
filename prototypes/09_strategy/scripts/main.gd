@@ -109,9 +109,11 @@ func _ready() -> void:
 	_tile_world=String(data.map.get("world",""))
 	view = BattleView.new()
 	view.windowed_terrain = true
+	view.restrict_object_atlas = true
 	add_child(view)
 	add_child(camera)
 	add_child(gimmick_view)
+	gimmick_view.dialogue_ended.connect(_finish_battle_dialogue)
 	var fl := CanvasLayer.new()
 	fl.layer = 1
 	add_child(fl)
@@ -144,7 +146,7 @@ func _ready() -> void:
 	end_label.visible = false
 	layer.add_child(end_label)
 	if not req.is_empty() and Bridge.core != null:
-		_build_battle_save_bar(layer)
+		_build_battle_save_bar()
 	if resumed.is_empty():
 		_restart(seed_value)
 		camera.position = view.map_center()
@@ -196,15 +198,19 @@ func _setup_battle_view() -> void:
 	_acc = 0.0
 
 
-# 戦略から始めた戦闘で、同じクイックセーブ枠へ保存できる。
-func _build_battle_save_bar(layer: CanvasLayer) -> void:
+# 戦略から始めた戦闘は、全面演出中も中断できるよう演出より上に保存操作を置く。
+func _build_battle_save_bar() -> void:
+	var save_layer := CanvasLayer.new()
+	save_layer.name = "BattleSaveLayer"
+	save_layer.layer = GimmickView.CUTSCENE_LAYER + 1
+	add_child(save_layer)
 	var bar := HBoxContainer.new()
 	bar.name = "BattleSaveBar"
 	bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	bar.offset_left = 12
 	bar.offset_top = -54
 	bar.offset_bottom = -12
-	layer.add_child(bar)
+	save_layer.add_child(bar)
 	var save := Button.new()
 	save.text = "戦闘を保存（F5）"
 	save.pressed.connect(_save_battle.bind(false))
@@ -223,6 +229,11 @@ func _build_battle_save_bar(layer: CanvasLayer) -> void:
 func _save_battle(suspend: bool) -> void:
 	if not is_instance_valid(_save_status):
 		return
+	# 保存ボタンに残ったフォーカスで、会話の Enter が保存操作にならないようにする。
+	if gimmick_view.dialogue_active():
+		var focused := get_viewport().gui_get_focus_owner()
+		if focused != null and focused.get_parent() == _save_status.get_parent():
+			focused.release_focus()
 	var at: Vector2 = view.screen_to_map(camera.position)
 	if not Bridge.save_active_battle(sim, seed_value,
 			{"x": at.x, "y": at.y, "zoom": zoom_i, "speed": speed_i,
@@ -446,6 +457,17 @@ func _start_hit_log() -> void:
 		_hit_log = HitLog.new()
 		hud.get_parent().add_child(_hit_log)
 	_hit_log.start(sim, data.stage, Bridge.core)
+
+
+func _finish_battle_dialogue(track: Dictionary) -> void:
+	var form := DataLoader.BattleCutscene.awakening(track)
+	if form.is_empty():
+		return
+	var unit: int = sim.awaken_person(form)
+	if unit < 0:
+		push_warning("人材「%s」を兵種「%s」に変身できませんでした。" % [form.person, form.unit])
+		return
+	view.on_unit_awakening(unit)
 
 
 func _unhandled_input(event: InputEvent) -> void:

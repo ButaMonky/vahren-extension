@@ -7,7 +7,7 @@ const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択�
 const LUA_SOURCE_LIMIT := 65536
 const BATTLE_OBJECTIVE_LENGTH := 64
 const EVALUATE := r"""
-local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect = ...
+local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions = ...
 local env = {
     faction_id = function() return faction end,
     choice_value = function() return chosen end,
@@ -18,13 +18,61 @@ local env = {
     person_base = function(id) return person_bases[id] end,
     year = function() return current_year end,
     month = function() return current_month end,
-    season_id = function() return current_season end
+    season_id = function() return current_season end,
+    faction_relation = function(first, second)
+        local relations = faction_relations[first]
+        if not relations or not faction_relations[second] then return nil end
+        if first == second then return "same" end
+        return relations[second] or "hostile"
+    end,
+    faction_is_active = function(id) return active_factions[id] end,
+    faction_money = function(id) return balances[id] end,
+    faction_hire_rule = function(id, unit)
+        if balances[id] == nil then return nil end
+        local rules = hire_rules[id]
+        return rules and rules[unit] or "standard"
+    end,
+    truce_months_remaining = function(from, to)
+        if not faction_relations[from] or not faction_relations[to] then return nil end
+        local stops = timed_truce_months[from]
+        return stops and stops[to] or 0
+    end
 }
 local roads = {}
 local towns = {}
 local faction_changes = {}
 local fortress_changes = {}
+local relations = {}
+local timed_truces = {}
+local economy = {}
 if effect then
+    local function change_money(kind, id, amount)
+        if type(id) ~= "string" or type(amount) ~= "number" then
+            error("勢力IDと整数の資金を指定してください", 3)
+        end
+        economy[#economy + 1] = {kind, id, amount}
+    end
+    env.set_faction_money = function(id, amount) change_money("set_money", id, amount) end
+    env.add_faction_money = function(id, amount) change_money("add_money", id, amount) end
+    env.set_faction_hire_rule = function(id, unit, mode)
+        if type(id) ~= "string" or type(unit) ~= "string" or type(mode) ~= "string" then
+            error("勢力ID、兵種ID、雇用条件を文字で指定してください", 2)
+        end
+        economy[#economy + 1] = {"hire", id, unit, mode}
+    end
+    env.set_timed_truce = function(from, to, months, one_way)
+        if type(from) ~= "string" or type(to) ~= "string" or type(months) ~= "number" or
+            (one_way ~= nil and type(one_way) ~= "boolean") then
+            error("set_timed_truce には勢力IDを二つ、月数、必要なら片方向を指定してください", 2)
+        end
+        timed_truces[#timed_truces + 1] = {from, to, months, one_way == true}
+    end
+    env.set_faction_relation = function(first, second, relation)
+        if type(first) ~= "string" or type(second) ~= "string" or type(relation) ~= "string" then
+            error("set_faction_relation には勢力IDを二つと関係の名前を指定してください", 2)
+        end
+        relations[#relations + 1] = {first, second, relation}
+    end
     env.open_road = function(from, to)
         if type(from) ~= "string" or type(to) ~= "string" then
             error("open_road には道の両端の拠点IDを文字で指定してください", 2)
@@ -36,6 +84,18 @@ if effect then
             error("redevelop_town には拠点ID、表示名、外観を文字で指定してください", 2)
         end
         towns[#towns + 1] = {id, name, appearance}
+    end
+    env.merge_factions = function(survivor, absorbed)
+        if type(survivor) ~= "string" or type(absorbed) ~= "string" then
+            error("merge_factions には存続する勢力と併合される勢力のIDを指定してください", 2)
+        end
+        faction_changes[#faction_changes + 1] = {"union", survivor, absorbed}
+    end
+    env.activate_faction = function(faction_id, capital_id)
+        if type(faction_id) ~= "string" or type(capital_id) ~= "string" then
+            error("activate_faction には勢力と本拠地のIDを文字で指定してください", 2)
+        end
+        faction_changes[#faction_changes + 1] = {"activate", faction_id, capital_id}
     end
     env.set_faction_leader = function(faction_id, person_id)
         if type(faction_id) ~= "string" or type(person_id) ~= "string" then
@@ -71,7 +131,7 @@ limit(function() error("Luaの命令数が多すぎます") end, "", 10000)
 local ok, condition = pcall(script)
 limit()
 if not ok then return tostring(condition) end
-if effect then return {roads = roads, towns = towns, faction_changes = faction_changes, fortress_changes = fortress_changes} end
+if effect then return {roads = roads, towns = towns, faction_changes = faction_changes, fortress_changes = fortress_changes, relations = relations, timed_truces = timed_truces, economy = economy} end
 if type(condition) ~= "boolean" then return "条件は true または false を返してください" end
 return condition
 """
@@ -229,7 +289,7 @@ func resolve_battle(won: bool, withdrew := false, timed_out := false) -> bool:
 
 func _go(id: String) -> bool:
 	var visited := {}
-	var changes := {"roads": [], "towns": [], "faction_changes": [], "fortress_changes": []}
+	var changes := {"roads": [], "towns": [], "faction_changes": [], "fortress_changes": [], "relations": [], "timed_truces": [], "economy": []}
 	var effect_id := ""
 	while true:
 		if visited.has(id):
@@ -241,7 +301,8 @@ func _go(id: String) -> bool:
 		if node.kind not in ["branch", "lua_effect"]:
 			# 自動で進む場面をすべて通過した時点でまとめて反映する。
 			if not changes.roads.is_empty() or not changes.towns.is_empty() or not changes.faction_changes.is_empty() \
-					or not changes.fortress_changes.is_empty():
+					or not changes.fortress_changes.is_empty() or not changes.relations.is_empty() \
+					or not changes.timed_truces.is_empty() or not changes.economy.is_empty():
 				problem = _apply_changes(changes)
 				if not problem.is_empty():
 					current_id = effect_id
@@ -260,6 +321,9 @@ func _go(id: String) -> bool:
 			changes.towns.append_array(effect.towns)
 			changes.faction_changes.append_array(effect.faction_changes)
 			changes.fortress_changes.append_array(effect.fortress_changes)
+			changes.relations.append_array(effect.relations)
+			changes.timed_truces.append_array(effect.timed_truces)
+			changes.economy.append_array(effect.economy)
 			id = node.next
 		else:
 			var decision = evaluate_condition(node.lua, facts)
@@ -275,21 +339,42 @@ func _apply_changes(changes: Dictionary) -> String:
 	if apply_world_changes.is_valid():
 		return apply_world_changes.call(changes)
 	if changes.towns.is_empty() and changes.faction_changes.is_empty() \
-			and changes.fortress_changes.is_empty() and open_roads.is_valid():
+			and changes.fortress_changes.is_empty() and changes.relations.is_empty() \
+			and changes.timed_truces.is_empty() and changes.economy.is_empty() and open_roads.is_valid():
 		return open_roads.call(changes.roads)
 	return "戦略の変更を反映する先が見つかりません。"
 
 
 # Luaに渡す値だけを取り出し、拠点や人材の辞書自体は渡さない。
-static func world_facts(bases: Array, persons: Array, date: Dictionary) -> Dictionary:
+static func world_facts(bases: Array, persons: Array, date: Dictionary, factions: Array = [], relations: Array = [], timed_truces: Array = []) -> Dictionary:
 	var owners := {}
 	var locations := {}
 	for base: Dictionary in bases:
 		owners[base.id] = base.get("owner", "")
 	for person: Dictionary in persons:
 		locations[person.id] = person.get("base", "")
-	return {"base_owners": owners, "person_bases": locations, "year": date.get("year"),
-		"month": date.get("month"), "season": date.get("season")}
+	var ties := {}
+	var balances := {}
+	var hire_rules := {}
+	var active_factions := {}
+	for faction: Dictionary in factions:
+		ties[faction.id] = {}
+		active_factions[faction.id] = bool(faction.get("alive", not faction.get("dormant", false)))
+		balances[faction.id] = int(faction.get("money", 0))
+		hire_rules[faction.id] = faction.get("hire_rules", {}).duplicate()
+	for row: Array in relations:
+		if ties.has(row[0]) and ties.has(row[1]):
+			ties[row[0]][row[1]] = row[2]
+			ties[row[1]][row[0]] = row[2]
+	var stops := {}
+	var current := int(date.get("round", 0))
+	for row: Array in timed_truces:
+		if int(row[2]) > current:
+			var targets: Dictionary = stops.get_or_add(row[0], {})
+			targets[row[1]] = int(row[2]) - current
+	return {"base_owners": owners, "person_bases": locations, "year": date.get("year"), "faction_relations": ties,
+		"month": date.get("month"), "season": date.get("season"), "timed_truce_months": stops,
+		"balances": balances, "hire_rules": hire_rules, "active_factions": active_factions}
 
 
 # 本番の分岐と作者の下見は同じ関数・制限で実行する。
@@ -310,14 +395,18 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 		String(facts.get("choice", "")), String(facts.get("battle", "")),
 		world.get("base_owners", {}), world.get("person_bases", {}),
 		world.get("year"), world.get("month"), world.get("season"), bool(facts.get("battle_withdrawn", false)),
-		bool(facts.get("battle_timed_out", false)), effect]
+		bool(facts.get("battle_timed_out", false)), effect, world.get("faction_relations", {}), world.get("timed_truce_months", {}),
+		world.get("balances", {}), world.get("hire_rules", {}), world.get("active_factions", {})]
 	var result = lua.do_string(EVALUATE, arguments)
 	if effect and result is Dictionary:
 		# Luaの空の表は辞書、要素のある並びは配列で返る。
 		return {"roads": result.roads if result.roads is Array else [],
 			"towns": result.towns if result.towns is Array else [],
 			"faction_changes": result.faction_changes if result.faction_changes is Array else [],
-			"fortress_changes": result.fortress_changes if result.fortress_changes is Array else []}
+			"fortress_changes": result.fortress_changes if result.fortress_changes is Array else [],
+			"relations": result.relations if result.relations is Array else [],
+			"timed_truces": result.timed_truces if result.timed_truces is Array else [],
+			"economy": result.economy if result.economy is Array else []}
 	if result is bool or result is String:
 		return result
 	return str(result.message) if result is Object and result.get("message") != null else "条件を評価できませんでした。"

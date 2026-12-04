@@ -13,6 +13,11 @@ const TARGET_RADIUS := 0.25
 var aim: Vector2
 var board: Vector2i
 var _skill: Dictionary
+var _followups: Dictionary
+var chain_metadata: Array = []
+var _field_tail := 0
+var _last_flight_frame := -1
+var _last_release := 0
 var _change_at: int
 var _defeated: bool
 var _allowed_shots: int
@@ -23,21 +28,34 @@ var _settled := false
 
 
 # 発動開始を0刻みにそろえ、指定の変化を一度だけ起こす。
-func _init(skill: Dictionary, change_at: int, defeated: bool, allowed_shots: int) -> void:
+func _init(skill: Dictionary, change_at: int, defeated: bool, allowed_shots: int, followups := {}, hit_case := false, force_range_end := false) -> void:
 	_skill = skill.duplicate(true)
+	_followups = Skill.expand_mixed_followups(followups.duplicate(true))
+	var ground_duration := float(skill.get("duration", 0.0)) if skill.kind == "ground_field" else 0.0
+	_field_tail = ceili((followup_tail(_followups) + ground_duration) * 30.0)
 	_change_at = change_at
 	_defeated = defeated
 	_allowed_shots = allowed_shots
-	aim = CASTER + Vector2(maxf(0.5, float(skill.reach)), 0)
-	var flight_end := ceili(CASTER.x + float(skill.distance)) + 2
+	if not _skill.has("projectile_volley"):
+		_skill.projectile_volley = {"windup": 0.0, "shot_count": 1, "shot_interval": 0.1, "recovery": 0.1}
+	var volley: Dictionary = _skill.projectile_volley
+	_last_release = ceili((float(volley.windup) + float(volley.shot_interval) * maxi(0, allowed_shots - 1)) * 30.0)
+	var distance := float(skill.get("distance", skill.reach))
+	var reach := minf(float(skill.reach), distance) if hit_case else float(skill.reach)
+	aim = CASTER + Vector2(maxf(0.5, reach), 0)
+	var flight_end := ceili(CASTER.x + distance) + 2
 	var width := ceili(aim.x) + 6 if skill.kind == "ricochet_shot" else maxi(ceili(aim.x) + 6, flight_end)
-	board = Vector2i(width, ceili(CASTER.y + float(skill.reach)) + 8)
+	var shift := float(skill.reach) + 2.0
+	if force_range_end:
+		shift = maxf(shift, distance + TARGET_RADIUS + 1.0)
+	board = Vector2i(width, ceili(CASTER.y + shift) + 6)
 	_battle = _new_battle()
-	var native_tick := change_at + 1
-	_battle.add_hazard({"shape": "circle", "center": aim, "radius": 0.1,
-		"t0": native_tick, "t1": native_tick + 1,
-		"push": Vector2.ZERO if _defeated else Vector2(0, (float(_skill.reach) + 2.0) * 30.0),
-		"dps": float(TARGET_HP * 60) if _defeated else 0.0})
+	if change_at >= 0:
+		var native_tick := change_at + 1
+		_battle.add_hazard({"shape": "circle", "center": aim, "radius": 0.1,
+			"t0": native_tick, "t1": native_tick + 1,
+			"push": Vector2.ZERO if _defeated else Vector2(0, shift * 30.0),
+			"dps": float(TARGET_HP * 60) if _defeated else 0.0})
 
 
 # 変化の場面で使う戦場。予備の敵は射程外に置き、標的が倒れても弾の処理が続くようにする。
@@ -57,7 +75,10 @@ func _new_battle() -> Object:
 		"hp": 100, "atk": 10, "radius": 0.25, "speed": 0.0, "cooldown": 0.0}, _skill)
 	# 実戦はハザードより先に発射を判定する。変化の刻み以降の弾を用意しないことで、
 	# 先に出た弾の飛び方を保ちつつ、その刻みの発射だけを止める。
-	caster_def.projectile_volley.shot_count = maxi(1, _allowed_shots)
+	if caster_def.has("projectile_volley"):
+		caster_def.projectile_volley.shot_count = maxi(1, _allowed_shots)
+	Skill.apply_homing_followups(caster_def, _followups)
+	chain_metadata = caster_def.get("homing_chain_metadata", [])
 	var caster: int = battle.add_unit_type(caster_def)
 	var idle: int = battle.add_unit_type({
 		"hp": TARGET_HP, "radius": TARGET_RADIUS, "speed": 0.0, "range": 0.0})
@@ -81,20 +102,23 @@ func sample(frame: int) -> Dictionary:
 	while _history.size() <= frame and not _settled:
 		_battle.step_author_lua(PackedByteArray(), Callable(), _casters, _first_cast)
 		var shown := _snapshot(_battle)
-		# 変化後に弾がなくなれば、以後の座標は動かない。
-		_settled = _history.size() >= _change_at and shown.shots.is_empty()
+		# 弾の終了後に遅れて予約が出る場合は、その表示が終わるまで記録する。
+		if not shown.shots.is_empty():
+			_last_flight_frame = _history.size()
+		_settled = _history.size() >= maxi(_change_at, _last_release) and shown.shots.is_empty() and shown.fields.is_empty() \
+			and _history.size() > _last_flight_frame + _field_tail
 		_history.append(shown)
 	if frame < _history.size():
 		return _history[frame]
 	# 最終コマの座標は保つが、そのコマの命中を繰り返さない。
-	return _history.back().merged({"hit_center": null}, true)
+	return _history.back().merged({"hit_center": null, "child_hit_center": null, "child_hit_slots": PackedInt32Array(), "child_hits": []}, true)
 
 
 # 戦闘の弾配列から、刻みごとの座標を取り出す。
 func _snapshot(battle: Object) -> Dictionary:
 	var shots := PackedVector2Array()
 	match _skill.kind:
-		"homing_shot":
+		"homing_shot", "ground_field":
 			shots = battle.get_homing_shots()
 		"piercing_shot":
 			shots = _positions(battle.get_piercing_shots(), 4, 0)
@@ -102,17 +126,93 @@ func _snapshot(battle: Object) -> Dictionary:
 			shots = _positions(battle.get_ricochet_shots(), 4, 0)
 		"chain_shot":
 			shots = _positions(battle.get_chain_shots(), 6, 2)
-	var target: Vector2 = battle.get_positions()[1]
+	var positions: PackedVector2Array = battle.get_positions()
+	var target := positions[1]
 	var hit_center: Variant = null
-	if _skill.kind == "homing_shot":
+	var child_hit_center: Variant = null
+	var child_hit_slots := PackedInt32Array()
+	var child_hits: Array[Dictionary] = []
+	if _skill.kind in ["homing_shot", "ground_field"]:
 		var events: PackedFloat32Array = battle.get_events()
 		for i in range(0, events.size(), EVENT_STRIDE):
 			var flags := int(events[i + 3])
-			if int(events[i]) == EVENT_HIT and int(events[i + 1]) == 0 and int(events[i + 2]) == 1 \
-					and not (flags & (Sim.HIT_SECONDARY | Sim.HIT_IMPACT_FIELD)):
+			var target_id := int(events[i + 2])
+			if int(events[i]) != EVENT_HIT or int(events[i + 1]) != 0 \
+					or flags & (Sim.HIT_SECONDARY | Sim.HIT_IMPACT_FIELD):
+				continue
+			if flags & Sim.HIT_HOMING_CHILD:
+				child_hit_center = positions[target_id]
+				var slot := Sim.homing_child_slot(flags)
+				child_hits.append({"center": child_hit_center, "slot": slot, "chain_slot": Sim.homing_chain_slot(flags)})
+				if slot not in child_hit_slots:
+					child_hit_slots.append(slot)
+			elif target_id == 1:
 				hit_center = target
-				break
-	return {"target": target, "alive": battle.get_alive()[1] != 0, "shots": shots, "hit_center": hit_center}
+	var children := PackedByteArray()
+	if (_followups.has("child") or _followups.has("child_ends") or not chain_metadata.is_empty()) and battle.has_method("get_homing_shot_children"):
+		children = battle.get_homing_shot_children()
+	var child_slots := PackedInt32Array()
+	if (_followups.has("child") or _followups.has("child_ends") or not chain_metadata.is_empty()) and battle.has_method("get_homing_child_slots"):
+		child_slots = battle.get_homing_child_slots()
+	var fields := PackedFloat32Array()
+	var field_slots := PackedInt32Array()
+	var channels := PackedByteArray()
+	if not _followups.is_empty() and battle.has_method("get_ground_fields"):
+		fields = battle.get_ground_fields()
+		if battle.has_method("get_ground_field_slots"):
+			field_slots = battle.get_ground_field_slots()
+		if battle.has_method("get_ground_field_channels"):
+			channels = battle.get_ground_field_channels()
+		elif battle.has_method("get_ground_field_range_ends"):
+			channels = battle.get_ground_field_range_ends()
+	var chain_shots := PackedInt32Array()
+	var chain_fields := PackedInt32Array()
+	if not chain_metadata.is_empty():
+		chain_shots = battle.get_homing_chain_slots()
+		chain_fields = battle.get_ground_field_chain_slots()
+	return {"target": target, "alive": battle.get_alive()[1] != 0,
+		"target_changed": _change_at >= 0 and battle.get_tick() >= _change_at + 1,
+		"shots": shots, "hit_center": hit_center,
+		"child_hit_center": child_hit_center, "child_hit_slots": child_hit_slots, "child_hits": child_hits,
+		"fields": fields, "field_channels": channels, "field_slots": field_slots, "children": children, "child_slots": child_slots,
+		"chain_shots": chain_shots, "chain_fields": chain_fields}
+
+
+static func followup_tail(followups: Dictionary) -> float:
+	followups = Skill.expand_mixed_followups(followups)
+	var tail := 0.0
+	for branch: Dictionary in [followups, followups.get("range_end", {}), followups.get("flight", {})]:
+		if branch.has("field"):
+			tail = maxf(tail, float(branch.get("delay", 0.0)) + float(branch.field.duration))
+	var groups: Dictionary = followups.get("field_choices", {})
+	for key: String in groups:
+		var group: Dictionary = groups[key]
+		var delay := 0.0 if key == "flight" else float(group.time)
+		for field: Dictionary in group.fields:
+			tail = maxf(tail, delay + float(field.duration))
+	var endings: Dictionary = followups.get("child_ends", {})
+	var routes := [followups.get("child", {}), endings.get("impact", {}), endings.get("range_end", {})]
+	for route: Dictionary in routes:
+		var options: Array = route.get("projectiles", [route.get("projectile", {})])
+		for child: Dictionary in options:
+			if not child.is_empty():
+				tail = maxf(tail, float(child.distance) / float(child.speed))
+	var profile_tails: Array[float] = []
+	for profile: Dictionary in followups.get("chain_profiles", []):
+		var longest := 0.0
+		for channel_groups: Array in profile.values():
+			for group: Dictionary in channel_groups:
+				for option: Dictionary in group.options:
+					var skill: Dictionary = option.skill
+					var span := float(skill.duration) + float(option.delay) if skill.kind == "ground_field" else float(skill.distance) / float(skill.speed)
+					var next := int(skill.get("homing_chain_profile", -1))
+					if next >= 0 and next < profile_tails.size():
+						span += profile_tails[next]
+					longest = maxf(longest, span)
+		profile_tails.append(longest)
+	if not profile_tails.is_empty():
+		tail += float(profile_tails.max())
+	return tail
 
 
 # 弾の種類ごとに異なる位置の欄を、画面共通の座標配列に直す。

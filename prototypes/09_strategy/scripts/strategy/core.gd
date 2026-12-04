@@ -31,6 +31,11 @@ var base_order: Array[String] = []
 var roads := {}               # id → つながった拠点の id の一覧
 var active_road_pairs: Array = []
 var _opened_roads: Array = []
+var faction_relations: Array = []
+var timed_truces: Array = []  # [出撃する勢力, 相手の勢力, 出撃を再開できる月の round_no]
+const MAX_TRUCE_MONTHS := 120
+const MAX_SCRIPTED_FUNDS := 1000000000
+const RELATION_NAMES := {"hostile": "敵対", "truce": "停戦", "allied": "同盟"}
 var factions: Array = []      # データの順
 var persons := {}             # id → 人材
 var person_order: Array[String] = []
@@ -70,7 +75,7 @@ func new_game(p_seed: int) -> void:
 	factions = []
 	for f in scenario["factions"]:
 		var nf: Dictionary = f.duplicate(true)
-		nf["alive"] = true
+		nf["alive"] = not bool(nf.get("dormant", false))
 		nf["money"] = int(nf.get("money", 0))
 		factions.append(nf)
 	persons.clear()
@@ -82,6 +87,8 @@ func new_game(p_seed: int) -> void:
 		persons[np["id"]] = np
 		person_order.append(np["id"])
 	_opened_roads.clear()
+	faction_relations.clear()
+	timed_truces.clear()
 	_build_roads()
 	log_lines.clear()
 	game_over = ""
@@ -168,7 +175,7 @@ func open_roads(requested: Array) -> String:
 
 # 開通、再開発、勢力をそろえて検査する。本番と下見で同じ判断を使う。
 static func world_change_problem(document: Dictionary, current_bases: Array, requested: Dictionary,
-		current_factions = null, current_persons = null) -> String:
+		current_factions = null, current_persons = null, game_rules: Dictionary = {}, game_units: Dictionary = {}) -> String:
 	var openings: Variant = requested.get("roads", [])
 	var towns: Variant = requested.get("towns", [])
 	var transfers: Variant = requested.get("faction_changes", [])
@@ -192,12 +199,59 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 		if not TOWN_APPEARANCES.has(request[2]):
 			return "街「%s」の外観「%s」は使えません。" % [base_id, request[2]]
 	var roster: Array = document.get("persons", []) if current_persons == null else current_persons
+	var groups: Array = document.get("factions", []) if current_factions == null else current_factions
 	if not transfers.is_empty():
-		problem = _faction_change_problem(transfers, current_bases,
-			document.get("factions", []) if current_factions == null else current_factions, roster)
+		problem = _faction_change_problem(transfers, current_bases, groups, roster)
+		if not problem.is_empty():
+			return problem
+	problem = faction_relation_problem(requested.get("relations", []), groups)
+	if not problem.is_empty():
+		return problem
+	problem = _timed_truce_problem(requested.get("timed_truces", []), groups)
+	if not problem.is_empty():
+		return problem
+	var economy: Variant = requested.get("economy", [])
+	if not economy is Array:
+		return "資金・雇用の変更は一覧で指定してください。"
+	if not economy.is_empty():
+		var ruleset: Dictionary = game_rules if not game_rules.is_empty() else DataLoader.load_json("res://data/strategy/rules.json")
+		var units: Dictionary = game_units if not game_units.is_empty() else DataLoader.units_for(document)
+		problem = _economy_problem(economy, groups, ruleset, units)
 		if not problem.is_empty():
 			return problem
 	return _fortress_change_problem(document, fortress_changes, current_bases, roster)
+
+
+# 複数の資金変更は、同じ勢力のそれまでの変更額を引き継いで検査する。
+static func _economy_problem(changes: Array, groups: Array, ruleset: Dictionary, units: Dictionary) -> String:
+	var balances := {}
+	for group: Dictionary in groups:
+		balances[group.id] = int(group.get("money", 0))
+	for row: Variant in changes:
+		if not row is Array or row.size() < 2 or not row[1] is String or not balances.has(row[1]):
+			return "資金・雇用を変更する勢力IDを確認してください。"
+		if row[0] == "hire" and row.size() == 4:
+			var problem := _hire_rule_problem(row[2], row[3], ruleset, units)
+			if not problem.is_empty():
+				return problem
+			continue
+		if row[0] not in ["set_money", "add_money"] or row.size() != 3 or not _whole_number(row[2]):
+			return "資金の指定には整数が必要です。"
+		var base: int = balances[row[1]] if row[0] == "add_money" else 0
+		if row[2] < -base or row[2] > MAX_SCRIPTED_FUNDS - base:
+			return "変更後の勢力資金は0〜10億にしてください。"
+		balances[row[1]] = base + int(row[2])
+	return ""
+
+
+static func _hire_rule_problem(unit: Variant, policy: Variant, ruleset: Dictionary, units: Dictionary) -> String:
+	if not unit is String or not units.has(unit):
+		return "雇用を変更する兵種IDを確認してください。"
+	if policy not in ["allow", "block", "standard"]:
+		return "雇用の指定は allow・block・standard のいずれかです。"
+	if policy == "allow" and ruleset.get("troops", {}).get(unit, {}).get("special", false):
+		return "内政専用の兵種を通常の雇用に追加できません。"
+	return ""
 
 
 # 公開先・進軍元・戦場を先に揃え、指定した守備隊も同じ変更で配置できるようにする。
@@ -268,12 +322,17 @@ static func _fortress_map_problem(castle: Dictionary) -> String:
 static func _faction_change_problem(changes: Array, current_bases: Array, current_factions: Array,
 		current_persons: Array) -> String:
 	var active := {}
+	var dormant := {}
+	var neutral := {}
+	var activated_capitals := {}
 	var leaders := {}
 	var base_owners := {}
 	var person_factions := {}
 	var transfers := {}
 	for entry: Dictionary in current_factions:
-		active[entry.id] = bool(entry.get("alive", true))
+		dormant[entry.id] = bool(entry.get("dormant", false))
+		neutral[entry.id] = bool(entry.get("neutral", false))
+		active[entry.id] = bool(entry.get("alive", not dormant[entry.id]))
 		if not String(entry.get("leader_person", "")).is_empty():
 			leaders[entry.id] = entry.leader_person
 	for entry: Dictionary in current_bases:
@@ -284,6 +343,34 @@ static func _faction_change_problem(changes: Array, current_bases: Array, curren
 	for row: Variant in changes:
 		if not row is Array or row.size() < 3 or not row.all(func(value): return value is String):
 			return "勢力の変更にはIDを文字で指定してください。"
+		if row[0] == "activate" and row.size() == 3:
+			if active.get(row[1], false) or not dormant.get(row[1], false):
+				return "勢力「%s」は途中登場の待機中ではありません。" % row[1]
+			if not base_owners.has(row[2]):
+				return "新しい本拠地「%s」が見つかりません。" % row[2]
+			active[row[1]] = true
+			dormant[row[1]] = false
+			activated_capitals[row[1]] = row[2]
+			continue
+		if row[0] == "union" and row.size() == 3:
+			var survivor: String = row[1]
+			var absorbed: String = row[2]
+			if survivor == absorbed or not active.get(survivor, false) or not active.get(absorbed, false) \
+					or neutral[survivor] or neutral[absorbed]:
+				return "併合する二勢力には、登場済みの異なる非中立勢力を指定してください。"
+			if activated_capitals.has(absorbed) and base_owners[activated_capitals[absorbed]] != absorbed:
+				return "同じ変更で登場した勢力を併合する前に、本拠地を移管してください。"
+			activated_capitals.erase(absorbed)
+			active[absorbed] = false
+			for id: String in base_owners:
+				if base_owners[id] == absorbed:
+					base_owners[id] = survivor
+					transfers.erase("base|" + id)
+			for id: String in person_factions:
+				if person_factions[id] == absorbed:
+					person_factions[id] = survivor
+					transfers.erase("person|" + id)
+			continue
 		if row[0] == "leader" and row.size() == 3:
 			if not active.get(row[1], false):
 				return "指揮を変更する勢力「%s」が見つかりません。" % row[1]
@@ -307,15 +394,118 @@ static func _faction_change_problem(changes: Array, current_bases: Array, curren
 			return "「%s」は移管元の勢力「%s」に属していません。" % [id, from]
 		holdings[id] = to
 
+	for id: String in activated_capitals:
+		var capital: String = activated_capitals[id]
+		if base_owners[capital] != id:
+			return "本拠地「%s」を同じ変更で勢力「%s」に移管してください。" % [capital, id]
 	for id: String in leaders:
 		if active[id] and person_factions.get(leaders[id]) != id:
 			return "指揮役「%s」は勢力「%s」の人材にしてください。" % [leaders[id], id]
 	return ""
 
 
+static func faction_relation_problem(changes: Variant, groups: Array) -> String:
+	if not changes is Array:
+		return "勢力の関係は指定の一覧にしてください。"
+	var ids := {}
+	for group: Dictionary in groups:
+		ids[group.id] = true
+	for row: Variant in changes:
+		if not row is Array or row.size() != 3 or not row.all(func(value): return value is String):
+			return "勢力IDを二つと関係を文字で指定してください。"
+		if row[0] == row[1] or not ids.has(row[0]) or not ids.has(row[1]):
+			return "関係を変える二勢力を確認してください。"
+		if not RELATION_NAMES.has(row[2]):
+			return "勢力の関係は hostile・truce・allied のいずれかです。"
+	return ""
+
+
+# 一組は一件とし、指定を戻したときは既定の敵対に戻る。
+static func apply_faction_relations(relations: Array, changes: Array) -> void:
+	for row: Array in changes:
+		var pair := [row[0], row[1]]
+		pair.sort()
+		var index := relations.find_custom(func(entry: Array): return entry[0] == pair[0] and entry[1] == pair[1])
+		if row[2] == "hostile":
+			if index >= 0:
+				relations.remove_at(index)
+		elif index >= 0:
+			relations[index][2] = row[2]
+		else:
+			relations.append(pair + [row[2]])
+
+
+# 章では期間と向き、保存では方向ごとの満了月を検査する。
+static func _timed_truce_problem(rows: Variant, groups: Array, saved_round: int = -1) -> String:
+	if not rows is Array:
+		return "期限付き停戦は一覧で指定してください。"
+	if rows.is_empty():
+		return ""
+	var ids := {}
+	for group: Dictionary in groups:
+		ids[group.id] = true
+	var directions := {}
+	for row: Variant in rows:
+		if not row is Array or row.size() != (3 if saved_round >= 0 else 4):
+			return "期限付き停戦の指定の形式が正しくありません。"
+		if not row[0] is String or not row[1] is String or row[0] == row[1] or not ids.has(row[0]) or not ids.has(row[1]):
+			return "期限付き停戦には異なる二つの勢力IDを指定してください。"
+		if not _whole_number(row[2]):
+			return "期限付き停戦の月は整数で指定してください。"
+		if saved_round >= 0:
+			var direction := [row[0], row[1]]
+			if directions.has(direction) or row[2] <= saved_round or row[2] - saved_round > MAX_TRUCE_MONTHS:
+				return "期限付き停戦の保存記録の向きまたは満了月が正しくありません。"
+			directions[direction] = true
+		elif row[2] < 0 or row[2] > MAX_TRUCE_MONTHS or not row[3] is bool:
+			return "期限付き停戦には0〜120の月数と、片方向かどうかを真偽値で指定してください。"
+	return ""
+
+
+static func _whole_number(value: Variant) -> bool:
+	return value is int or (value is float and is_finite(value) and floorf(value) == value)
+
+
+static func apply_timed_truces(records: Array, changes: Array, at_round: int) -> void:
+	for row: Array in changes:
+		var directions := [[row[0], row[1]]]
+		if not row[3]:
+			directions.append([row[1], row[0]])
+		for pair: Array in directions:
+			var index := records.find_custom(func(entry: Array): return entry[0] == pair[0] and entry[1] == pair[1])
+			if row[2] == 0:
+				if index >= 0:
+					records.remove_at(index)
+			elif index >= 0:
+				records[index][2] = at_round + int(row[2])
+			else:
+				records.append(pair + [at_round + int(row[2])])
+
+
+func truce_months_remaining(first: String, second: String) -> int:
+	for row: Array in timed_truces:
+		if row[0] == first and row[1] == second:
+			return maxi(0, int(row[2]) - round_no)
+	return 0
+
+
+func faction_relation(first: String, second: String) -> String:
+	if first == second:
+		return "same"
+	for row: Array in faction_relations:
+		if (row[0] == first and row[1] == second) or (row[0] == second and row[1] == first):
+			return row[2]
+	return "hostile"
+
+
+func can_target_faction(first: String, second: String) -> bool:
+	return first != second and (timed_truces.is_empty() or truce_months_remaining(first, second) == 0) \
+		and (faction_relations.is_empty() or faction_relation(first, second) == "hostile")
+
+
 # 自動で進む場面の変更は、一つでも誤りがあれば何も反映しない。
 func apply_world_changes(requested: Dictionary) -> String:
-	var problem := world_change_problem(scenario, bases.values(), requested, factions, persons.values())
+	var problem := world_change_problem(scenario, bases.values(), requested, factions, persons.values(), rules, unit_defs)
 	if not problem.is_empty():
 		return problem
 	problem = open_roads(requested.get("roads", []))
@@ -326,7 +516,48 @@ func apply_world_changes(requested: Dictionary) -> String:
 		base["name"] = row[1].strip_edges()
 		base["map_appearance"] = row[2]
 	_apply_fortress_changes(requested.get("fortress_changes", []))
-	_apply_faction_changes(requested.get("faction_changes", []))
+	var changed_factions: Array = requested.get("faction_changes", [])
+	_apply_faction_changes(changed_factions)
+	apply_faction_relations(faction_relations, requested.get("relations", []))
+	apply_timed_truces(timed_truces, requested.get("timed_truces", []), round_no)
+	for row: Array in requested.get("economy", []):
+		var group := faction(row[1])
+		match row[0]:
+			"set_money": group.money = int(row[2])
+			"add_money": group.money = int(group.money) + int(row[2])
+			"hire":
+				var policies: Dictionary = group.get("hire_rules", {})
+				if row[3] == "standard":
+					policies.erase(row[2])
+				else:
+					policies[row[2]] = row[3]
+				if policies.is_empty():
+					group.erase("hire_rules")
+				else:
+					group.hire_rules = policies
+	var absorbed := {}
+	for row: Array in changed_factions:
+		if row[0] == "union":
+			absorbed[row[2]] = true
+	if not absorbed.is_empty():
+		# 同じ章で追加された外交も含め、退場勢力との約束を他の勢力に引き継がない。
+		for agreements: Array in [faction_relations, timed_truces]:
+			for i in range(agreements.size() - 1, -1, -1):
+				if absorbed.has(agreements[i][0]) or absorbed.has(agreements[i][1]):
+					agreements.remove_at(i)
+	if not absorbed.is_empty() or changed_factions.any(func(row: Array) -> bool: return row[0] == "activate"):
+		# 戦闘直後や同じ章の外交を含む、最終状態の勢力で勝敗を判定する。
+		game_over = ""
+		_check_end()
+	if not absorbed.is_empty():
+		# いったん勝っても次の場面で新勢力が登場し得るので、次の手番は正規に始める。
+		if game_over != "lose" and absorbed.has(current_faction()):
+			end_faction_turn()
+		for i in range(turn_order.size() - 1, -1, -1):
+			if absorbed.has(turn_order[i]):
+				turn_order.remove_at(i)
+				if i < turn_index:
+					turn_index -= 1
 	return ""
 
 
@@ -351,6 +582,25 @@ func _apply_faction_changes(changes: Array) -> void:
 	var old_owners := {}
 	for row: Array in changes:
 		match row[0]:
+			"union":
+				var survivor: String = row[1]
+				var absorbed: String = row[2]
+				for id in base_order:
+					if bases[id].owner == absorbed:
+						bases[id].owner = survivor
+				for id in person_order:
+					if persons[id].faction == absorbed:
+						persons[id].faction = survivor
+				var entry := faction(absorbed)
+				entry.alive = false
+				entry.dormant = false
+				add_log("%s が %s を併合した" % [faction_name(survivor), entry.name])
+			"activate":
+				var entry := faction(row[1])
+				entry.alive = true
+				entry.dormant = false
+				entry.capital = row[2]
+				add_log("%s が成立した。本拠地は %s" % [entry.name, bases[row[2]].name])
 			"leader":
 				var entry := faction(row[1])
 				if entry.get("leader_person") != row[2]:
@@ -399,16 +649,48 @@ func to_dict() -> Dictionary:
 		result["story"] = story
 	if not _opened_roads.is_empty():
 		result["opened_roads"] = _opened_roads.duplicate(true)
+	if not faction_relations.is_empty():
+		result["faction_relations"] = faction_relations.duplicate(true)
+	if not timed_truces.is_empty():
+		result["timed_truces"] = timed_truces.duplicate(true)
 	return result
 
 
 func from_dict(d: Dictionary) -> String:
+	if not d.get("factions") is Array:
+		return "保存した勢力一覧を読み込めません。"
+	for group: Variant in d.factions:
+		if not group is Dictionary or not group.get("id") is String or not group.get("hire_rules", {}) is Dictionary:
+			return "保存した勢力または兵の雇用記録が正しくありません。"
+		for unit: Variant in group.get("hire_rules", {}):
+			var policy: Variant = group.hire_rules[unit]
+			if policy not in ["allow", "block"] or not _hire_rule_problem(unit, policy, rules, unit_defs).is_empty():
+				return "保存した兵の雇用記録を確認してください。"
 	var saved_roads: Variant = d.get("opened_roads", [])
 	if not saved_roads is Array:
 		return "開通した道の保存記録を読み込めません。"
 	var route_problem := road_opening_problem(scenario, saved_roads)
 	if not route_problem.is_empty():
 		return route_problem
+	var saved_relations: Variant = d.get("faction_relations", [])
+	var relation_problem := faction_relation_problem(saved_relations, d.get("factions", []))
+	if not relation_problem.is_empty():
+		return relation_problem
+	var saved_truces: Variant = d.get("timed_truces", [])
+	if not saved_truces is Array:
+		return "期限付き停戦の保存記録を読み込めません。"
+	if not saved_truces.is_empty():
+		var saved_round: Variant = d.get("round")
+		if not _whole_number(saved_round) or saved_round < 0 or saved_round > 9223372036854775807 - MAX_TRUCE_MONTHS:
+			return "期限付き停戦の保存月が正しくありません。"
+		var truce_problem := _timed_truce_problem(saved_truces, d["factions"], int(saved_round))
+		if not truce_problem.is_empty():
+			return truce_problem
+	timed_truces.clear()
+	for row: Array in saved_truces:
+		timed_truces.append([row[0], row[1], int(row[2])])
+	faction_relations.clear()
+	apply_faction_relations(faction_relations, saved_relations)
 	seed_value = int(d["seed"])
 	rng.seed = seed_value
 	rng.state = int(String(d["rng_state"]))
@@ -523,7 +805,7 @@ func persons_in(bid: String, fid = null) -> Array:
 		return out
 	for id in person_order:
 		var p: Dictionary = persons[id]
-		if p["base"] == bid and (fid == null or p["faction"] == fid):
+		if p["base"] == bid and (fid == null or p["faction"] == fid) and not faction(p.faction).get("dormant", false):
 			out.append(p)
 	return out
 
@@ -611,6 +893,9 @@ func add_log(t: String) -> void:
 # 月のはじめ：天気を決め、行動順を決める
 func start_round() -> void:
 	round_no += 1
+	for index in range(timed_truces.size() - 1, -1, -1):
+		if timed_truces[index][2] <= round_no:
+			timed_truces.remove_at(index)
 	var sid := String(season()["id"])
 	weather.clear()
 	for r in regions:
@@ -712,9 +997,29 @@ func refill_cost(p: Dictionary) -> int:
 	return maxi(0, max_troops(p) - int(p["troops"])) * troop_cost(String(p["troop"]))
 
 
+func hire_types(faction_id: String) -> Array[String]:
+	var available: Array[String] = []
+	for unit: String in rules["troops"]:
+		if not rules["troops"][unit].get("special", false):
+			available.append(unit)
+	var policies: Dictionary = faction(faction_id).get("hire_rules", {})
+	for unit: String in policies:
+		if policies[unit] == "allow" and unit_defs.has(unit) and not rules["troops"].has(unit):
+			available.append(unit)
+	available.sort()
+	return available
+
+
 func can_hire_type(p: Dictionary, type: String) -> String:
 	var t: Dictionary = rules["troops"].get(type, {})
-	if t.is_empty() or bool(t.get("special", false)):
+	if t.get("special", false):
+		return "この兵はここでは雇えません（内政の特別な傭兵）"
+	var policy: String = faction(p.get("faction", "")).get("hire_rules", {}).get(type, "standard")
+	if policy == "block":
+		return "この勢力ではこの兵種を雇えません"
+	if policy == "allow" and unit_defs.has(type):
+		return ""
+	if t.is_empty():
 		return "この兵はここでは雇えません（内政の特別な傭兵）"
 	var req := String(t.get("requires_skill", ""))
 	if req != "" and not (p["skills"] as Array).has(req):
@@ -729,10 +1034,8 @@ func hire_troops(pid: String, type: String) -> String:
 	var err := can_hire_type(p, type)
 	if err != "":
 		return err
-	if type != p["troop"]:
-		p["troop"] = type
-		p["troops"] = 0
-	var need := maxi(0, max_troops(p) - int(p["troops"]))
+	var current := int(p["troops"]) if type == p["troop"] else 0
+	var need := maxi(0, max_troops(p) - current)
 	if need == 0:
 		return "兵はもう満員です"
 	var per := troop_cost(type)
@@ -740,7 +1043,8 @@ func hire_troops(pid: String, type: String) -> String:
 	if can <= 0:
 		return "お金が足りません"
 	f["money"] = int(f["money"]) - can * per
-	p["troops"] = int(p["troops"]) + can
+	p["troop"] = type
+	p["troops"] = current + can
 	add_log("%s が %s を %d 人雇った（%d 金）" % [p["name"], troop_name(type), can, can * per])
 	return ""
 
@@ -870,6 +1174,63 @@ func _tag_name(t: String) -> String:
 
 
 # ---------- 出撃と戦闘の結果 ----------
+const REINFORCEMENT_BASE_LIMIT := 3
+
+
+# 戦場へ通じる別拠点から、まだ行動していない同勢力の部隊を選ぶ。
+func reinforcement_origins(attack: Dictionary, side: String) -> Dictionary:
+	if side not in ["attack", "defend"]:
+		return {}
+	var faction_id: String = attack.attacker if side == "attack" else attack.defender
+	if faction_id.is_empty():
+		return {}
+	var neighbors: Array = roads.get(attack.to, [])
+	var people := {}
+	for id: String in person_order:
+		var person: Dictionary = persons[id]
+		var origin: String = person.base
+		if not person.acted and origin not in [attack.from, attack.to] and neighbors.has(origin) \
+				and is_base_visible(origin) and bases[origin].owner == person.faction \
+				and not String(person.faction).is_empty() and faction_relation(faction_id, person.faction) in ["same", "allied"]:
+			# 出撃を止められた勢力は、同盟相手の攻め側にも加わらない。
+			if side != "attack" or truce_months_remaining(person.faction, attack.defender) == 0:
+				people[id] = origin
+	return people
+
+
+# 選び直しは自軍の援軍だけを差し替える。出撃の種と相手側の編成を保持する。
+func with_reinforcements(attack: Dictionary, side: String, selected: Array) -> Dictionary:
+	if side not in ["attack", "defend"]:
+		return {}
+	var candidates := reinforcement_origins(attack, side)
+	var origins := {}
+	var added := {}
+	for id: Variant in selected:
+		if not id is String or not candidates.has(id) or added.has(id):
+			return {}
+		var origin: String = candidates[id]
+		origins[origin] = true
+		added[id] = origin
+	if origins.size() > REINFORCEMENT_BASE_LIMIT:
+		return {}
+	var result := attack.duplicate(true)
+	var slots := "attackers" if side == "attack" else "defenders"
+	var previous: Dictionary = result.get("reinforcements", {})
+	var main: Array = []
+	for id: String in result[slots]:
+		if previous.has(id):
+			previous.erase(id)
+		else:
+			main.append(id)
+	result[slots] = main + selected
+	previous.merge(added)
+	if previous.is_empty():
+		result.erase("reinforcements")
+	else:
+		result.reinforcements = previous
+	return result
+
+
 func can_attack(ids: Array, to: String) -> String:
 	if ids.is_empty():
 		return "出撃する人材を選んでください"
@@ -887,6 +1248,11 @@ func can_attack(ids: Array, to: String) -> String:
 		return "道でつながっていません"
 	if bases[to]["owner"] == fid:
 		return "自分の拠点です（移動を使ってください）"
+	if not can_target_faction(fid, bases[to].owner):
+		var months := truce_months_remaining(fid, bases[to].owner)
+		if months > 0:
+			return "期限付き停戦中のため、この勢力にはあと%dか月出撃できません" % months
+		return "同盟・停戦中の拠点には出撃できません"
 	return ""
 
 
@@ -930,27 +1296,34 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 	var attack_wins := String(res["winner"]) == "attack"
 	var timed_out := bool(res.get("timeout", false))
 	var surv: Dictionary = res.get("survivors", {})
+	var waiting: Array = res.get("undeployed_reserves", [])
+	var reinforcements: Dictionary = a.get("reinforcements", {})
 	for id in a["attackers"] + a["defenders"]:
 		var p: Dictionary = persons[id]
 		if surv.has(id):
 			p["troops"] = int(surv[id]["troops"])
-			if not bool(surv[id]["leader"]):
+			if surv[id].get("withdrawn", false):
+				p["fled"] = true
+			elif not bool(surv[id]["leader"]):
 				if not (timed_out and id in a["attackers"]):
 					p["troops"] = 0
 				p["fled"] = true
-	for id in a["attackers"]:
-		persons[id]["acted"] = true
+	for id in a["attackers"] + reinforcements.keys().filter(func(id): return id in a["defenders"]):
+		if id not in waiting:
+			persons[id]["acted"] = true
 	var tname := String(bases[to]["name"])
 	if attack_wins:
 		var old := String(bases[to]["owner"])
 		bases[to]["owner"] = a["attacker"]
 		for id in a["attackers"]:
 			var p: Dictionary = persons[id]
-			if not p.get("fled", false):
-				p["base"] = to
+			if id not in waiting and not p.get("fled", false):
+				if not reinforcements.has(id):
+					p["base"] = to
 				_gain_exp(p)
 		for id in a["defenders"]:
-			_retreat(persons[id], to)
+			if not reinforcements.has(id):
+				_retreat(persons[id], to)
 		# 拠点に残っていた魔物（中立）は消える
 		if old != "" and bool(faction(old).get("neutral", false)):
 			for p in persons_in(to, old):
@@ -960,7 +1333,7 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 		_check_fall(old)
 	else:
 		for id in a["defenders"]:
-			if not persons[id].get("fled", false):
+			if id not in waiting and not persons[id].get("fled", false):
 				_gain_exp(persons[id])
 		if timed_out:
 			add_log("%s は時間切れで %s から引き上げた" % [faction_name(a["attacker"]), tname])
@@ -1020,13 +1393,19 @@ func _check_end() -> void:
 		game_over = "lose"
 		return
 	for f in factions:
-		if f["id"] != pf and f["alive"] and not bool(f.get("neutral", false)):
+		if f["id"] != pf and f["alive"] and not bool(f.get("neutral", false)) \
+				and faction_relation(pf, f.id) != "allied":
 			return
 	game_over = "win"
 
 
 func _names(ids: Array) -> String:
 	return "・".join(ids.map(func(id): return persons[id]["name"]))
+
+
+# 自分から出撃できなくても、相手から攻められる境目では守備を残す。
+func _is_front_against(first: String, second: String) -> bool:
+	return can_target_faction(first, second) or (not second.is_empty() and can_target_faction(second, first))
 
 
 # ---------- CPU の考え（1回呼ぶごとに1つの行動を返す。なければ {"type":"end"}） ----------
@@ -1043,6 +1422,15 @@ func cpu_next(fid: String) -> Dictionary:
 	# 2) 兵の補充（お金が残る分だけ）
 	for p in faction_persons(fid):
 		if not is_base_visible(p["base"]):
+			continue
+		if not f.get("hire_rules", {}).is_empty():
+			if int(p.troops) >= max_troops(p) or used_once.has("cpuhire|" + String(p.id)):
+				continue
+			var candidates: Array = [p.troop, "soldier"]
+			candidates.append_array(hire_types(fid))
+			for unit: String in candidates:
+				if int(f.money) >= troop_cost(unit) and can_hire_type(p, unit).is_empty():
+					return {"type": "hire", "person": p.id, "troop": unit}
 			continue
 		if int(p["troops"]) < max_troops(p) and int(f["money"]) >= troop_cost(String(p["troop"])) * 2 and not used_once.has("cpuhire|" + String(p["id"])):
 			var type := String(p["troop"])
@@ -1062,14 +1450,14 @@ func cpu_next(fid: String) -> Dictionary:
 		# 前線なら1人は残す
 		var front := false
 		for nb in roads[bid]:
-			if bases[nb]["owner"] != fid and bases[nb]["owner"] != "" and not bool(faction(String(bases[nb]["owner"])).get("neutral", false)):
+			if _is_front_against(fid, bases[nb].owner) and bases[nb].owner != "" and not bool(faction(String(bases[nb].owner)).get("neutral", false)):
 				front = true
 		ready.sort_custom(func(a, b): return person_power(a) > person_power(b))
 		if front and ready.size() == persons_in(bid, fid).size() and ready.size() > 1:
 			ready.pop_back()
 		var ap := power_of(ready)
 		for nb in roads[bid]:
-			if bases[nb]["owner"] == fid:
+			if not can_target_faction(fid, bases[nb].owner):
 				continue
 			var dl: Array = persons_in(nb, bases[nb]["owner"]) if bases[nb]["owner"] != "" else []
 			var dp := power_of(dl) * defend_bonus(nb)
@@ -1091,7 +1479,7 @@ func cpu_next(fid: String) -> Dictionary:
 	for bid in mine:
 		var front := false
 		for nb in roads[bid]:
-			if bases[nb]["owner"] != fid:
+			if _is_front_against(fid, bases[nb].owner):
 				front = true
 		if front:
 			continue

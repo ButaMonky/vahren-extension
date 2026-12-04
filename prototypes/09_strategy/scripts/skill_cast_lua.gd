@@ -13,6 +13,7 @@ local api = {}
 function api.battle_tick() return tick end
 function api.caster_hp() return hp end
 function api.caster_max_hp() return maximum end
+function api.has_target() return other_maximum ~= nil end
 function api.target_hp() return other_hp end
 function api.target_max_hp() return other_maximum end
 
@@ -67,7 +68,7 @@ func compile(id: String, source: String) -> String:
 
 
 # 発動を許すのは、Luaを正常に終えて true を返したとき。
-func evaluate(id: String, tick: int, hp: float, maximum: float, other_hp: float, other_maximum: float) -> Dictionary:
+func evaluate(id: String, tick: int, hp: float, maximum: float, other_hp: Variant, other_maximum: Variant) -> Dictionary:
 	if _vm == null:
 		return {"allowed": false, "problem": "発動条件のLuaが登録されていません。"}
 	var result = _vm.call_function("evaluate_skill_cast", [id, tick, hp, maximum, other_hp, other_maximum])

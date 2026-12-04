@@ -93,6 +93,18 @@ func _sync_units(sim) -> void:
 	_seen_units = sim.n
 
 
+func unit_transformed(view, unit: int) -> void:
+	_units.erase(unit)
+	_hit_starts.erase(unit)
+	_defeat_times.erase(unit)
+	_strikes.erase(unit)
+	if view.sim.motion_rigs.has(view.sim.utype[unit]):
+		_units.append(unit)
+		_units.sort()
+	elif _units.is_empty() and view.batcher.has_method("set_motion_parts"):
+		view.batcher.set_motion_parts({})
+
+
 func append_atlas_images(sim, images: Array) -> Dictionary:
 	_image_sizes.clear()
 	_mesh_paths.clear()
@@ -101,6 +113,10 @@ func append_atlas_images(sim, images: Array) -> Dictionary:
 	var used_types := {}
 	for unit: int in _units:
 		used_types[sim.utype[unit]] = true
+	# 演出からの変身と召喚に備え、まだ出ていない兵種も取り込む。
+	for kind: int in sim.awakening_types.values():
+		if sim.motion_rigs.has(kind):
+			used_types[kind] = true
 	# 戦闘中の増員に備え、召喚できる兵種の絵も開始時に取り込む。
 	for definition: Dictionary in sim.types:
 		var wave: Dictionary = definition.get("summon_wave", {})
