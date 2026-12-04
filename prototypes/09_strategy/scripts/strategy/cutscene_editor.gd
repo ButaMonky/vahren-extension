@@ -12,6 +12,7 @@ const CameraGuide := preload("cutscene_camera_guide.gd")
 const ParticleCollisionEditor := preload("cutscene_particle_collision_editor.gd")
 const Waveform := preload("cutscene_waveform.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
+const MotionMaker := preload("res://scripts/editor/motion_maker.gd")
 const ParticlePresets := preload("cutscene_particle_presets.gd")
 const ParticlePreview := preload("cutscene_particle_preview.gd")
 const Ease := preload("res://scripts/editor/motion_ease_editor.gd")
@@ -88,6 +89,7 @@ var _track_picker: OptionButton
 var _track_up: Button
 var _track_down: Button
 var _track_split: Button
+var _motion_edit_button: Button
 var _track_status: Label
 var _preview_mute: CheckButton
 var _preview_solo: CheckButton
@@ -1933,6 +1935,7 @@ func _current() -> Dictionary:
 
 
 func _rebuild() -> void:
+	_motion_edit_button = null
 	_camera_key_field = null
 	_particle_collision.clear_panel()
 	_emission_inputs.clear()
@@ -2180,6 +2183,8 @@ func _track_settings(track: Dictionary) -> void:
 		_audio_group_picker(track)
 		_label("PCM 8/16ビット WAV は帯に波形を表示します。OGG・MP3 は再生できます。")
 	if track.kind == "portrait":
+		_motion_edit_button = _button(_fields, "現在の姿勢をボーン編集…", _open_scene_motion)
+		_motion_edit_button.name = &"StoryEditMotion"
 		_portrait_frame_settings(track)
 	elif track.kind == Cuts.REGION_GRAYSCALE:
 		_grayscale_settings(track)
@@ -2208,6 +2213,62 @@ func _track_settings(track: Dictionary) -> void:
 	if track.kind == "caption":
 		var hint := _label("位置は舞台の左上が起点です。行幅0は手動改行のみ、文字送り0は全文表示です。")
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+# 現在の帯の本体から姿勢を取り、残像は編集に渡さない。
+func _open_scene_motion() -> void:
+	_finish_current_gesture()
+	pause()
+	var track := _current()
+	var frame := {}
+	for portrait: Dictionary in Cuts.sample(shot, time, false).portraits:
+		if portrait.id == track.get("id", ""):
+			frame = portrait
+			break
+	if frame.is_empty():
+		_show_track_status("帯の中へ再生位置を移してください")
+		return
+	var path := Rig.image_path(Canvas.SOURCE_BASE, frame.source)
+	var window := Window.new()
+	window.name = &"StoryMotionEditorWindow"
+	window.title = "立ち絵の動きを編集"
+	window.transient = true
+	window.exclusive = true
+	window.min_size = Vector2i(1040, 580)
+	window.visible = false
+	add_child(window)
+	var maker := MotionMaker.new()
+	maker.name = &"StoryMotionEditorMaker"
+	window.add_child(maker)
+	maker.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if not maker.open_scene_motion(path, frame.pose, frame.pose.get("clip_offset", frame.offset)):
+		window.queue_free()
+		_show_track_status("動きの素材を開けませんでした  " + path.get_file())
+		return
+	window.close_requested.connect(maker.request_scene_return)
+	maker.scene_return_requested.connect(_close_scene_motion.bind(window))
+	maker.scene_copy_saved.connect(_apply_scene_motion_copy.bind(window, shot, track.id, track.source))
+	_show_track_status("")
+	window.popup_centered_ratio(0.92)
+
+
+func _close_scene_motion(window: Window) -> void:
+	window.hide()
+	window.queue_free()
+
+
+# 別名の素材へ選択帯だけを差し替え、演出側の履歴に一度だけ記録する。
+func _apply_scene_motion_copy(path: String, window: Window, opened_shot: Dictionary,
+		track_id: String, old_source: String) -> void:
+	_close_scene_motion(window)
+	var track := _current()
+	if not is_same(shot, opened_shot) or track.get("id") != track_id or track.get("source") != old_source:
+		_show_track_status("動きは保存しました。元の帯が切り替わったため、素材ファイルから選んでください")
+		return
+	var before := _edit_view()
+	track.source = ProjectSettings.localize_path(path)
+	_rebuild()
+	_changed("立ち絵の動きを別名素材に差し替え", before, true)
 
 
 # 過去の姿勢の間隔と濃さは、現在の立ち絵や子画面の値から独立して保存する。
@@ -4076,6 +4137,13 @@ func _sync_preview_bounds() -> void:
 	if _mask_overlay == null or _canvas == null:
 		return
 	var track := _current()
+	if _motion_edit_button != null:
+		_motion_edit_button.visible = str(track.get("source", "")).get_extension().to_lower() == "json"
+		var start := float(track.start)
+		var end := float(track.end)
+		_motion_edit_button.disabled = time < start or time > end or (time == end and end < float(shot.duration))
+		_motion_edit_button.tooltip_text = "帯の中に再生位置を移すと開けます。" if _motion_edit_button.disabled \
+			else "現在の向きと動きを開きます。別名保存すると、この帯だけが新しい素材を使います。"
 	_sync_camera_path(track)
 	if _preview_hidden_ids.has(track.get("id", "")):
 		_particle_collision.sync_preview(false, Transform2D.IDENTITY, Transform2D.IDENTITY)
