@@ -1861,6 +1861,10 @@ func mouth_options(source: String) -> Dictionary:
 	return _variant_options(source, "mouths", "基本／解除")
 
 
+func expression_motion_options(source: String) -> Dictionary:
+	return _variant_options(source, "clips", "指定なし")
+
+
 # 台本の選択欄と再生で同じ動きの文書を参照する。
 func _variant_options(source: String, field: String, default_label: String) -> Dictionary:
 	var options := {"": default_label}
@@ -1913,7 +1917,8 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 	var rig := _rig(frame.source)
 	if rig.is_empty():
 		return
-	var callback := Rig.sample(rig, p.clip, p.get("clip_offset", frame.offset), p.facing, null, p.expression, p.mouth)
+	var callback := Rig.sample(rig, p.clip, p.get("clip_offset", frame.offset), p.facing, null, p.expression, p.mouth, true,
+		{"clip": p.get("expression_motion", ""), "progress": p.get("expression_progress", 0.0)})
 	var rig_path := Rig.image_path(SOURCE_BASE, frame.source)
 	for part: Dictionary in callback.parts:
 		var image := _texture(Rig.image_path(rig_path, part.image))
