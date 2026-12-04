@@ -592,8 +592,11 @@ func _condition_editor(node: Dictionary) -> void:
 		var withdrew := outcome == "retreat"
 		var timed_out := outcome.begins_with("timeout_")
 		var verdict := "lose" if withdrew else outcome.trim_prefix("timeout_")
-		var facts := {"faction": _preview_faction.get_selected_metadata(), "choice": choice.text,
-			"battle": verdict, "battle_withdrawn": withdrew, "battle_timed_out": timed_out, "world": _initial_condition_world()}
+		var faction: String = _preview_faction.get_selected_metadata()
+		var initial := _new_preview_strategy(faction)
+		var world := _strategy_world(initial) if initial != null else _initial_condition_world()
+		var facts := {"faction": faction, "choice": choice.text, "battle": verdict,
+			"battle_withdrawn": withdrew, "battle_timed_out": timed_out, "world": world}
 		var decision: Variant = Flow.evaluate_condition(edit.text, facts)
 		if decision is bool:
 			var id: String = node.yes if decision else node.no
@@ -708,13 +711,21 @@ func _play(from_selected := false) -> void:
 	_shot.pause()
 	_preview_relations.clear()
 	_preview_timed_truces.clear()
-	_preview_strategy = null
-	# 下見の章で変えた資金や条件は、作品と別の戦略状態に保持する。
-	if Authoring.validate(scenario, true).is_empty():
-		_preview_strategy = StrategyData.make_core(scenario)
-		_preview_strategy.new_game(0)
+	var faction: String = _preview_faction.get_selected_metadata()
+	_preview_strategy = _new_preview_strategy(faction)
 	var entry: String = _node().id if from_selected else ""
-	_preview_chapter(event, {"faction": _preview_faction.get_selected_metadata()}, entry)
+	_preview_chapter(event, {"faction": faction}, entry)
+
+
+# 条件の試し書きと章の下見は同じ初月の戦略状態を使う。
+func _new_preview_strategy(faction: String) -> StrategyCore:
+	if not Authoring.validate(scenario, true).is_empty():
+		return null
+	var initial: StrategyCore = StrategyData.make_core(scenario)
+	for side: Dictionary in initial.scenario["factions"]:
+		side["player"] = side["id"] == faction
+	initial.new_game(0)
+	return initial
 
 
 # 試し書きでも指定された作品の開始値から読める。
@@ -750,14 +761,20 @@ func _preview_chapter(event: Dictionary, facts: Dictionary, entry := "") -> void
 func _preview_condition_world() -> Dictionary:
 	if _preview_strategy == null:
 		return _initial_condition_world(_preview_relations, _preview_timed_truces)
-	return Flow.world_facts(_preview_strategy.bases.values(), _preview_strategy.persons.values(),
-		{"year": _preview_strategy.year, "month": _preview_strategy.month, "season": _preview_strategy.season().get("id"),
-			"round": _preview_strategy.round_no},
-		_preview_strategy.factions, _preview_strategy.faction_relations, _preview_strategy.timed_truces)
+	return _strategy_world(_preview_strategy)
+
+
+# 変更を反映した戦略状態のうち、条件から読める情報を取り出す。
+func _strategy_world(strategy: StrategyCore) -> Dictionary:
+	return Flow.world_facts(strategy.bases.values(), strategy.persons.values(),
+		{"year": strategy.year, "month": strategy.month, "season": strategy.season().get("id"), "round": strategy.round_no},
+		strategy.factions, strategy.faction_relations, strategy.timed_truces)
 
 
 # 変更を検査して下見に知らせる。作品の拠点や道は書き換えない。
 func _preview_world_changes(changes: Dictionary) -> String:
+	if _preview_strategy == null and not changes.get("economy", []).is_empty():
+		return "資金・雇用の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	var problem := _preview_strategy.apply_world_changes(changes) if _preview_strategy != null \
 		else StrategyCore.world_change_problem(scenario, scenario.get("bases", []), changes)
 	if not problem.is_empty():

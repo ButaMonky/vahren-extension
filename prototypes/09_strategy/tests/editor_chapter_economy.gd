@@ -19,10 +19,49 @@ func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	var doc := Authoring.new()
 	if _check(doc.open(WORK) == OK, "見本の作品を開く " + doc.problem):
+		await _condition_trial(doc.data)
+		await _incomplete_preview(doc.data)
 		await _preview(doc.data)
 		await _play(doc.data)
 	print("章の資金と雇用の作者画面と実戦 成功 %d、失敗 %d" % [passed, failed])
 	quit(1 if failed else 0)
+
+
+# 初月の収入が入った状態は、条件だけ試した場合も章を流した場合と同じになる。
+func _condition_trial(doc: Dictionary) -> void:
+	var draft := doc.duplicate(true)
+	var chapter: Dictionary = draft.events[0]
+	chapter.nodes[3].lua = 'return faction_money("ferrymen") == 80'
+	var editor := Events.new()
+	editor.scenario = draft
+	root.add_child(editor)
+	editor.select_node(3)
+	await process_frame
+	var button := editor.find_child("ScenarioConditionCheck", true, false) as Button
+	if _check(button != null, "条件を試すボタンを開く"):
+		button.pressed.emit()
+		_check(_has_text(editor, "成立 → 結末　leave") and not _has_text(editor, "不成立 →"),
+			"条件だけ試す場合も初月の収入を含めた残高を読む")
+	editor._play(true)
+	_check(editor._preview != null and editor._preview.flow.current_id == "leave", "同じ条件を章の再生でも満たす")
+	editor.queue_free()
+	await process_frame
+
+
+# 別の設定が足りない下書きには、資金が変わったという下見を出さない。
+func _incomplete_preview(doc: Dictionary) -> void:
+	var draft := doc.duplicate(true)
+	draft.bases[0].x = "unset"
+	var editor := Events.new()
+	editor.scenario = draft
+	root.add_child(editor)
+	editor.select_node(1)
+	await process_frame
+	editor._play(true)
+	_check(editor._preview != null and "作品全体の検査" in editor._preview.flow.problem,
+		"未完成の作品では資金の下見を止める理由を表示する")
+	editor.queue_free()
+	await process_frame
 
 
 # 作者の下見でも、その章の次の場面から更新された条件を読める。
