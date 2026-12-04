@@ -23,6 +23,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_unit_type_tag_effect", "type", "tag", "def", "stacks"), &BattleNative::add_unit_type_tag_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_on_hit_effect", "type", "def"), &BattleNative::set_unit_type_on_hit_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_impact_field_effect", "type", "def"), &BattleNative::set_unit_type_impact_field_effect);
+	ClassDB::bind_method(D_METHOD("supports_range_end_followup"), &BattleNative::supports_range_end_followup);
 	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks"), &BattleNative::apply_effect);
 	ClassDB::bind_method(D_METHOD("remove_effect", "unit", "def"), &BattleNative::remove_effect);
 	ClassDB::bind_method(D_METHOD("get_unit_effects", "unit"), &BattleNative::get_unit_effects);
@@ -398,6 +399,7 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	if (u.homing.speed > 0 && impact_delay >= 0 && impact_delay <= 10) {
 		u.impact_field = read_field(t.get("impact_field", Variant()));
 		u.impact_field_delay = impact_delay;
+		u.impact_field_on_range_end = String(t.get("impact_field_trigger", "hit")) == "range_end";
 	}
 	const Variant heal_value = t.get("ally_heal", Variant());
 	if (u.ranged && heal_value.get_type() == Variant::DICTIONARY) {

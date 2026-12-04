@@ -254,7 +254,8 @@ static func _valid_impact_followup(skill: Dictionary) -> bool:
 	var config: Variant = skill.get("impact_followup")
 	return skill.get("kind") == "homing_shot" and config is Dictionary \
 		and config.get("skill") is String and not config.skill.strip_edges().is_empty() \
-		and config.skill.strip_edges() == config.skill and _within(config.get("delay"), 0.0, 10.0)
+		and config.skill.strip_edges() == config.skill and _within(config.get("delay"), 0.0, 10.0) \
+		and config.get("trigger", "hit") in ["hit", "range_end"]
 
 
 # 技の一覧を持つ作品では、参照元と行き先が分かる理由を返す。
@@ -266,9 +267,9 @@ static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effec
 	var id: String = skill.impact_followup.skill
 	var field: Variant = skills.get(id)
 	if not field is Dictionary:
-		return "着弾後に出す設置技「%s」が見つかりません。" % id
+		return "派生先の設置技「%s」が見つかりません。" % id
 	if field.get("kind") != "ground_field" or not valid(field, effects):
-		return "技「%s」を着弾後に出すには、有効な設置技を選んでください。" % id
+		return "派生先の「%s」は有効な設置技である必要があります。" % id
 	return ""
 
 
@@ -278,7 +279,10 @@ static func resolve_impact_followup(skill: Dictionary, skills: Dictionary, effec
 		return {}
 	var id: String = skill.impact_followup.skill
 	var definition: Dictionary = skills[id]
-	return {"delay": float(skill.impact_followup.delay), "field": definition.duplicate(true)}
+	var resolved := {"delay": float(skill.impact_followup.delay), "field": definition.duplicate(true)}
+	if skill.impact_followup.get("trigger", "hit") == "range_end":
+		resolved.trigger = "range_end"
+	return resolved
 
 
 # 演出の衝突形状は場面の絶対位置を使うので、戦場の発射点・足元に置く粒子には持ち込まない。

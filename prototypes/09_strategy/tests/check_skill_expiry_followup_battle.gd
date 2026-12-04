@@ -1,0 +1,106 @@
+# 追尾弾が射程を使い切った地点での派生と、標的消失との違いを確かめる。
+extends SceneTree
+
+const ORIGIN := Vector2(3.5, 5.5)
+const TARGET := Vector2(7.5, 5.5)
+const EXPIRY := Vector2(4.5, 5.5)
+var failed := 0
+var passed := 0
+
+
+func _initialize() -> void:
+	if not ClassDB.class_exists("BattleNative"):
+		push_error("BattleNative を読み込めない")
+		quit(1)
+		return
+	_check_termination(false, true)
+	_check_termination(false, false)
+	_check_termination(true, true)
+	_check_termination(false, true, true)
+	print("射程切れの派生　成功 %d、失敗 %d" % [passed, failed])
+	quit(int(failed > 0))
+
+
+func _fixture(on_expiry: bool, hit: bool) -> Object:
+	var battle: Object = ClassDB.instantiate("BattleNative")
+	var height_map := PackedInt32Array()
+	var walk := PackedByteArray()
+	var cost := PackedInt32Array()
+	height_map.resize(144)
+	walk.resize(144)
+	cost.resize(144)
+	walk.fill(1)
+	cost.fill(10)
+	battle.set_map(12, 12, height_map, walk, cost, height_map)
+	battle.set_rules({"tick_rate": 30, "damage_random": 0.0})
+	battle.add_unit_type({
+		"hp": 100, "atk": 20, "range": 8.0, "radius": 0.35, "speed": 0.0,
+		"ranged": true, "cooldown": 2.0, "homing_shot": {"speed": 15.0, "distance": 8.0 if hit else 1.0},
+		"impact_field": {"radius": 1.25, "duration": 0.4, "interval": 0.2, "atk_factor": 0.5},
+		"impact_field_delay": 0.4,
+		"impact_field_trigger": "range_end" if on_expiry else "hit",
+	})
+	battle.add_unit_type({"hp": 100, "atk": 0, "range": 0.0, "radius": 0.35,
+		"speed": 0.0, "ranged": true})
+	battle.begin(83)
+	battle.add_squad(0, 0, ORIGIN, Vector2.RIGHT)
+	battle.add_squad(1, 1, TARGET, Vector2.LEFT)
+	battle.add_squad(1, 1, TARGET + Vector2(0.0, 3.0), Vector2.LEFT)
+	battle.finish_setup()
+	battle.set_auto_team(0, false)
+	battle.set_auto_team(1, false)
+	return battle
+
+
+func _check_termination(lose_target: bool, on_expiry: bool, hit := false) -> void:
+	var battle := _fixture(on_expiry, hit)
+	for step in 45:
+		battle.step()
+		if not battle.get_homing_shots().is_empty():
+			break
+	var fired: int = battle.get_tick()
+	_check(not battle.get_homing_shots().is_empty(), "弾が出た")
+	if lose_target:
+		battle.add_hazard({"shape": "circle", "center": TARGET, "radius": 0.4,
+			"t0": fired + 1, "t1": fired + 2, "dps": 9000.0})
+	var bytes: PackedByteArray = battle.capture_checkpoint()
+	_check(bytes.size() >= 8 and bytes.decode_u32(4) == (3 if on_expiry else 2),
+		"新設定を使う戦闘だけ保存の版を上げる")
+	var restored: Object = ClassDB.instantiate("BattleNative")
+	var restored_ok: bool = not bytes.is_empty() and restored.restore_checkpoint(bytes)
+	_check(restored_ok, "弾が飛んでいる途中から再開できる")
+	if not restored_ok:
+		return
+	var start := -1
+	var placement := Vector2.INF
+	var equal := true
+	var pulses := PackedInt32Array()
+	for offset in range(1, 31):
+		battle.step()
+		restored.step()
+		var field: PackedFloat32Array = battle.get_ground_fields()
+		equal = equal and field == restored.get_ground_fields() and battle.checksum() == restored.checksum()
+		if not battle.get_area_impacts().is_empty():
+			pulses.append(battle.get_tick())
+		if start < 0 and field.size() == 7:
+			start = battle.get_tick()
+			placement = Vector2(field[1], field[2])
+	_check(equal, "再開しても同じ時刻と位置で動く")
+	if lose_target:
+		_check(battle.get_hp()[1] == 0.0 and start < 0, "標的消失を射程切れとして扱わない")
+	elif hit:
+		_check(battle.get_hp()[1] < 100.0 and start < 0, "射程切れ設定では命中しても派生しない")
+	elif on_expiry:
+		_check(start == fired + 2 + 12 and placement.is_equal_approx(EXPIRY),
+			"射程を使い切った地点から0.4秒後に発生する")
+		_check(pulses == PackedInt32Array([start, start + 6]), "予約は一度だけで、設置技が二度作用する")
+	else:
+		_check(start < 0, "命中設定では射程切れで発生しない")
+
+
+func _check(ok: bool, label: String) -> void:
+	if ok:
+		passed += 1
+	else:
+		failed += 1
+		print("NG ", label)
