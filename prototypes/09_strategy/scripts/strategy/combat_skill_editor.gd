@@ -1287,7 +1287,7 @@ func _add_on_hit_picker(grid: GridContainer, skill: Dictionary) -> void:
 		options.disabled = true
 		options.tooltip_text = "命中時のLuaが状態を決めます。Luaを消すと、この選択を再び使えます。"
 	grid.add_child(options)
-	if skill.kind == "homing_shot":
+	if Skill.supports_hit_lua(skill.kind):
 		var caption := Label.new()
 		caption.text = "命中時のLua"
 		grid.add_child(caption)
@@ -1299,7 +1299,7 @@ func _add_on_hit_picker(grid: GridContainer, skill: Dictionary) -> void:
 func _open_hit_lua(skill: Dictionary) -> void:
 	var dialog := ConfirmationDialog.new()
 	dialog.name = "SkillHitLuaDialog"
-	dialog.title = "追尾弾の命中時のLua"
+	dialog.title = ("槍突き" if skill.kind == "fixed_strike" else "追尾弾") + "の命中時のLua"
 	dialog.ok_button_text = "保存"
 	dialog.cancel_button_text = "キャンセル"
 	dialog.dialog_hide_on_ok = false
@@ -2058,7 +2058,8 @@ func _status() -> void:
 		_notice.text += "\nこの環境の戦闘では着弾後の設置技を試せません。"
 	if selected.has("on_hit_lua") and (not ClassDB.class_exists("LuaAPI")
 			or not ClassDB.class_has_method("BattleNative", "apply_effect")
-			or not ClassDB.class_has_method("BattleNative", "get_fixed_units")):
+			or not ClassDB.class_has_method("BattleNative", "get_fixed_units")
+			or (selected.kind == "fixed_strike" and not ClassDB.class_has_method("BattleNative", "get_fixed_strikes"))):
 		_notice.text += "\nこの環境の戦闘では命中時のLuaを実行できません。"
 	var on_hit: String = selected.get("on_hit_effect", "")
 	if not on_hit.is_empty() and not selected.has("on_hit_lua"):
