@@ -191,6 +191,13 @@ func record(sim: RefCounted) -> void:
 					effect += " → " + String(_followups.get(key, "派生設置"))
 				elif flags & Sim.HIT_SECONDARY:
 					effect += "（爆風）"
+				var nested := Sim.homing_chain_slot(flags)
+				if nested >= 0:
+					var metadata: Array = sim.types[sim.utype[source]].get("homing_chain_metadata", [])
+					if nested < metadata.size():
+						effect = String(_skills.get(source, "技")) + " → " + String(metadata[nested].name)
+						if flags & Sim.HIT_SECONDARY:
+							effect += "（爆風）"
 				var caster: int = sim.summon_sources[source]
 				if caster >= 0:
 					actor += "（召喚元 %s・%s）" % [_unit_name(sim, caster), _skills.get(caster, "召喚")]

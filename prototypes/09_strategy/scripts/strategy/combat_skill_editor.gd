@@ -1071,6 +1071,9 @@ class SkillPreview extends Control:
 			draw_line(target - Vector2(5, 5), target + Vector2(5, 5), Color("#ee897f"), 2.0, true)
 			draw_line(target - Vector2(5, -5), target + Vector2(5, -5), Color("#ee897f"), 2.0, true)
 		draw_string(font, target + Vector2(9, 4), "標的", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#f4b1a9"))
+		var chain_fields: PackedInt32Array = shown.chain_fields
+		var chain_shots: PackedInt32Array = shown.chain_shots
+		var chain_meta: Array = _volley_flight.chain_metadata
 		var areas: PackedFloat32Array = shown.fields
 		var channels: PackedByteArray = shown.field_channels
 		var field_slots: PackedInt32Array = shown.field_slots
@@ -1081,6 +1084,11 @@ class SkillPreview extends Control:
 			var index := row / 7
 			var slot := field_slots[index] if index < field_slots.size() else -1
 			var color := _child_preview_color(slot) if slot >= 0 else (Color("#f4c77d") if trail else Color("#78e4d2"))
+			var chain_slot := chain_fields[index] if index < chain_fields.size() else -1
+			if chain_slot >= 0:
+				color = _child_preview_color(chain_slot)
+				draw_string(font, center + Vector2(8, -10), String(chain_meta[chain_slot].name),
+					HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
 			draw_circle(center, radius, Color(color, 0.23))
 			draw_circle(center, radius, color, false, 1.5, true)
 			if slot >= 0:
@@ -1101,6 +1109,13 @@ class SkillPreview extends Control:
 			child_count += int(child)
 			var slot := slots[index] if index < slots.size() else -1
 			var color := Color("#a9fff1") if not child and not children.is_empty() else _child_preview_color(slot)
+			var chain_slot := chain_shots[index] if index < chain_shots.size() else -1
+			if chain_slot >= 0:
+				color = _child_preview_color(chain_slot)
+				if not named.has(-chain_slot - 2):
+					draw_string(font, field.position + shot * scale + Vector2(7, -9), String(chain_meta[chain_slot].name),
+						HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
+					named[-chain_slot - 2] = true
 			draw_circle(field.position + shot * scale, 3.0 if child else 4.0, color, true, -1.0, true)
 			if slot >= Skill.CHILD_OPTION_LIMIT and not named.has(slot):
 				var projectile := Skill.resolved_child_projectile(resolved_followups, slot)
@@ -1114,10 +1129,13 @@ class SkillPreview extends Control:
 			_draw_hit_guide(caster, field.position + center * scale, radius * scale, true)
 			for child_hit: Dictionary in shown.child_hits:
 				var slot: int = child_hit.slot
+				var nested_slot: int = child_hit.chain_slot
 				var projectile := Skill.resolved_child_projectile(resolved_followups, slot)
 				var child_radius := float(projectile.get("impact_splash", {}).get("radius", VolleyFlight.TARGET_RADIUS))
+				if nested_slot >= 0:
+					child_radius = maxf(VolleyFlight.TARGET_RADIUS, float(chain_meta[nested_slot].splash_radius))
 				draw_circle(field.position + Vector2(child_hit.center) * scale, child_radius * scale,
-					_child_preview_color(slot), false, 1.5, true)
+					_child_preview_color(nested_slot if nested_slot >= 0 else slot), false, 1.5, true)
 		var status := "射程内"
 		if changed:
 			status = "指定の射程外" if shown.alive else "倒れた"
@@ -2387,6 +2405,14 @@ func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, previ
 	drop.text = "削除"
 	buttons.add_child(drop)
 
+	var chain_label := Label.new()
+	chain_label.text = "子弾の先も派生"
+	grid.add_child(chain_label)
+	var chain_toggle := CheckButton.new()
+	chain_toggle.name = "SkillContinueHomingChain"
+	chain_toggle.tooltip_text = "子弾に設定した派生も使います。連鎖は4段までです。"
+	chain_toggle.button_pressed = bool(skill.get("continue_homing_chain", false))
+	grid.add_child(chain_toggle)
 	var picker := OptionButton.new()
 	picker.name = "SkillFollowupPreview"
 	picker.add_item("命中する例")
@@ -2500,6 +2526,14 @@ func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, previ
 		show_case.call()
 		_status()
 		edited.emit()
+	chain_toggle.toggled.connect(func(enabled: bool):
+		if enabled:
+			skill.continue_homing_chain = true
+		else:
+			skill.erase("continue_homing_chain")
+		show_case.call()
+		_status()
+		edited.emit())
 	picker.item_selected.connect(func(_index: int): show_case.call())
 	power.value_changed.connect(func(_next: float): write.call())
 	for row: Dictionary in field_rows:
@@ -3343,6 +3377,8 @@ func _status() -> void:
 		_notice.text += "\nこの環境の戦闘では終点から子弾を発射できません。"
 	if selected.has("mixed_followup") and not ClassDB.class_has_method("BattleNative", "supports_mixed_homing"):
 		_notice.text += "\nこの環境の戦闘では一つの一覧から設置技と子弾を選べません。"
+	if selected.get("continue_homing_chain", false) and not ClassDB.class_has_method("BattleNative", "supports_homing_chain"):
+		_notice.text += "\nこの環境の戦闘では子弾からの連鎖を実行できません。"
 	if selected.has("on_hit_lua") and (not ClassDB.class_exists("LuaAPI")
 			or not ClassDB.class_has_method("BattleNative", "apply_effect")
 			or not ClassDB.class_has_method("BattleNative", "get_fixed_units")

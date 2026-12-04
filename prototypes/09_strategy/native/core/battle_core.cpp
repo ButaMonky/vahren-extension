@@ -138,6 +138,7 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed)
 	u.type = type;
 	u.field_occurrences = {};
 	u.terminal_child_occurrences = {};
+	u.chain_occurrences.clear();
 	u.squad = sq.id;
 	u.summon_source = summon_source;
 	u.pos = fixed ? p : landing(p,t.fly ? 1 : t.mt);
@@ -174,6 +175,7 @@ bool Battle::transform_unit(int id, int type) {
 	u.type = type;
 	u.field_occurrences = {};
 	u.terminal_child_occurrences = {};
+	u.chain_occurrences.clear();
 	u.mt = mt;
 	u.fly = t.fly;
 	u.radius = t.radius;
@@ -1165,23 +1167,34 @@ void Battle::advance_homing_shots() {
 			const bool child = shot.child_type >= 0;
 			const UnitType &type = types[child ? shot.child_type : source.type];
 			const HomingChildOption *option = child ? type.child_option(shot.child_slot) : nullptr;
-			const HomingDef &def = option ? option->homing : (child ? type.homing_child : type.homing);
+			const HomingChainOption *chain = shot.chain_option >= 0 ? &type.chain_options[shot.chain_option] : nullptr;
+			const HomingDef &def = chain ? chain->homing : (option ? option->homing : (child ? type.homing_child : type.homing));
 			const Flight result = fly_toward(shot.pos, shot.left, target, def.speed * dt);
 			const Vec2 landing = target.pos;
 			if (child) {
+				const float child_power = chain ? shot.chain_scale : type.child_power(shot.child_slot);
+				const int effect = chain ? chain->effect : (option ? option->effect : type.homing_child_effect);
 				if (result == Flight::hit) {
-					const int flags = HIT_HOMING_CHILD | ((shot.child_slot + 1) << HOMING_CHILD_SLOT_SHIFT);
-					attack(source, target, true, type.child_power(shot.child_slot), flags,
-							option ? option->effect : type.homing_child_effect);
+					const int flags = HIT_HOMING_CHILD | ((shot.child_slot + 1) << HOMING_CHILD_SLOT_SHIFT)
+							| ((shot.chain_option + 1) << HOMING_CHAIN_SLOT_SHIFT);
+					attack(source, target, true, child_power, flags, effect);
 					if (def.impact_radius > 0) {
 						area_victims(source, landing, def.impact_radius, target.id, victims);
-						const float factor = type.child_power(shot.child_slot) * def.impact_factor;
+						const float factor = child_power * def.impact_factor;
 						const float power = std::max(1.0f, types[source.type].atk * source.m_atk * factor);
 						impacts.push_back({landing, def.impact_radius, power, -1, true});
 						for (int id : victims) {
 							attack(source, units[id], true, factor, HIT_SECONDARY | flags);
 						}
 					}
+				}
+				const int profile = chain ? chain->next_profile :
+						(option ? option->next_profile : type.homing_child_next_profile);
+				if (profile >= 0) {
+					count_children();
+					const int channel = result == Flight::hit ? 0 : (result == Flight::expired ? 1 : 2);
+					emit_homing_chain(shot, channel == 0 ? landing : shot.pos, profile, channel, child_power,
+							child_count, children, victims);
 				}
 				if (result == Flight::moving) shots[kept++] = shot;
 				continue;  // 子弾は親の派生を繰り返さない。
@@ -1330,6 +1343,120 @@ void Battle::advance_homing_shots() {
 	}
 	shots.resize(kept);
 	shots.insert(shots.end(), children.begin(), children.end());
+}
+
+bool UnitType::valid_homing_chain() const {
+	if (chain_profiles.size() > HOMING_CHAIN_PROFILE_LIMIT || chain_options.size() > HOMING_CHAIN_OPTION_LIMIT) return false;
+	const auto known = [&](int id) { return id == -1 || (id >= 0 && id < (int)chain_profiles.size()); };
+	if (!known(homing_child_next_profile)) return false;
+	for (const auto &option : homing_child_options) if (!known(option.next_profile)) return false;
+	for (const auto &group : terminal_children) {
+		for (const auto &option : group.options) if (!known(option.next_profile)) return false;
+	}
+	std::array<int, HOMING_CHAIN_PROFILE_LIMIT> depth{};
+	std::array<bool, HOMING_CHAIN_OPTION_LIMIT> seen{};
+	for (int profile = 0; profile < (int)chain_profiles.size(); ++profile) {
+		const auto &channels = chain_profiles[profile].groups;
+		bool has_group = false;
+		for (int channel = 0; channel < 3; ++channel) {
+			if (channels[channel].size() > 2) return false;
+			for (const auto &group : channels[channel]) {
+				has_group = true;
+				if (group.options.empty() || group.options.size() > HOMING_CHILD_OPTIONS ||
+						group.mode < CHILD_ORDERED || group.mode > CHILD_TOGETHER ||
+						!(channel == 2 ? group.interval >= 0.1 && group.interval <= 10 : group.interval == 0)) return false;
+				for (int index : group.options) {
+					if (index < 0 || index >= (int)chain_options.size() || seen[index]) return false;
+					seen[index] = true;
+					const auto &option = chain_options[index];
+					if (option.next_profile < -1 || option.next_profile >= profile ||
+							!(option.delay >= 0 && option.delay <= 10 && (channel != 2 || option.delay == 0))) return false;
+					if (option.homing.speed > 0) {
+						if (!(option.power >= 0.05f && option.power <= 2 && option.homing.speed >= 0.1f && option.homing.speed <= 120
+								&& option.homing.distance >= 0.1f && option.homing.distance <= 120 && option.field.radius == 0
+								&& (option.homing.impact_radius == 0 || (option.homing.impact_radius >= 0.05f
+								&& option.homing.impact_radius <= 8 && option.homing.impact_factor >= 0.01f
+								&& option.homing.impact_factor <= 2)))) return false;
+					} else if (!(option.field.radius >= 0.25f && option.field.radius <= 8 && option.field.duration >= 0.1
+							&& option.field.duration <= 20 && option.field.interval >= 0.1 && option.field.interval <= 5
+							&& option.field.interval <= option.field.duration && option.field.atk_factor >= 0.05f
+							&& option.field.atk_factor <= 10 && option.next_profile == -1)) return false;
+					depth[profile] = std::max(depth[profile], option.next_profile < 0 ? 1 : 1 + depth[option.next_profile]);
+				}
+			}
+		}
+		if (!has_group || depth[profile] >= HOMING_CHAIN_DEPTH_LIMIT) return false;
+	}
+	return std::count(seen.begin(), seen.end(), true) == (int)chain_options.size();
+}
+
+void Battle::emit_homing_chain(const HomingShot &shot, Vec2 center, int profile, int channel, float power,
+		int &child_count, std::vector<HomingShot> &children, std::vector<int> &victims) {
+	Unit &source = units[shot.source];
+	const Unit &target = units[shot.target];
+	const UnitType &type = types[shot.child_type];
+	const auto &groups = type.chain_profiles[profile].groups[channel];
+	const int age = tick - shot.launched;
+	for (int group_index = 0; group_index < (int)groups.size(); ++group_index) {
+		const auto &group = groups[group_index];
+		const double period = std::max(1.0, group.interval * rules.tick_rate);
+		if (channel == 2 && !flight_interval_elapsed(age, period)) continue;
+		uint32_t occurrence = 0;
+		if (group.mode == CHILD_ORDERED) {
+			if (channel == 2) occurrence = (uint32_t)std::floor((age + 1e-7) / period) - 1;
+			else {
+				if (source.chain_occurrences.size() <= (size_t)profile) source.chain_occurrences.resize(profile + 1);
+				occurrence = source.chain_occurrences[profile][channel * 2 + group_index]++;
+			}
+		}
+		const int count = (int)group.options.size();
+		const int first = group.mode == CHILD_TOGETHER ? 0 : (group.mode == CHILD_RANDOM
+				? (int)((uint64_t(rng.next_u32()) * count) >> 32) : (int)(occurrence % count));
+		const int end = group.mode == CHILD_TOGETHER ? count : first + 1;
+		int field_count = 0;
+		float fallback_range = 0;
+		const float gap = channel == 2 ? 0 : std::max(0.0f, center.distance_to(target.pos) - target.radius);
+		for (int index = first; index < end; ++index) {
+			const auto &option = type.chain_options[group.options[index]];
+			if (option.field.radius > 0) ++field_count;
+			else if (!target.alive || gap > option.homing.distance) {
+				fallback_range = std::max(fallback_range, option.homing.distance);
+			}
+		}
+		if (end - first - field_count > HOMING_CHILD_LIMIT - child_count) continue;
+		if (field_count > 0) {
+			const auto reserved = std::count_if(fields.begin(), fields.end(), [](const GroundField &field) {
+				return field.effect_override != GROUND_FIELD_SOURCE_EFFECT;
+			});
+			if (field_count > IMPACT_FIELD_LIMIT - reserved) continue;
+		}
+		std::pair<float, int> fallback{std::numeric_limits<float>::infinity(), -1};
+		if (fallback_range > 0) {
+			area_victims(source, center, fallback_range, target.id, victims);
+			for (int id : victims) {
+				const Unit &other = units[id];
+				fallback = std::min(fallback, {std::max(0.0f, center.distance_to(other.pos) - other.radius), id});
+			}
+		}
+		for (int index = first; index < end; ++index) {
+			const int slot = group.options[index];
+			const auto &option = type.chain_options[slot];
+			if (option.field.radius > 0) {
+				auto def = option.field;
+				def.atk_factor *= power;
+				const int start = tick + (option.delay > 0 ? ground_field_ticks(option.delay, rules.tick_rate) : 0);
+				fields.push_back({shot.source, start, start + ground_field_ticks(def.duration, rules.tick_rate),
+						start, 0, center, def, option.effect, channel == 1, channel == 2, -1, slot});
+			} else {
+				int aim = target.alive && gap <= option.homing.distance ? target.id : -1;
+				if (aim < 0 && fallback.first <= option.homing.distance) aim = fallback.second;
+				if (aim < 0) continue;
+				children.push_back({shot.source, aim, tick, center, option.homing.distance,
+						shot.child_type, -1, slot, power * option.power});
+				++child_count;
+			}
+		}
+	}
 }
 
 void Battle::emit_mixed_homing(const HomingShot &shot, Vec2 center, int channel, int age,
@@ -1830,7 +1957,8 @@ void Battle::advance_ground_fields() {
 				const int flags = field.effect_override == GROUND_FIELD_SOURCE_EFFECT ? 0 :
 						HIT_IMPACT_FIELD | (field.range_end ? HIT_RANGE_END_FIELD : 0)
 						| (field.in_flight ? HIT_FLIGHT_FIELD : 0)
-						| ((field.option_slot + 1) << HOMING_CHILD_SLOT_SHIFT);
+						| ((field.option_slot + 1) << HOMING_CHILD_SLOT_SHIFT)
+						| ((field.chain_option + 1) << HOMING_CHAIN_SLOT_SHIFT);
 				attack(source, units[id], true, field.def.atk_factor, flags, field.effect_override);
 			}
 			const double elapsed = ++field.pulse_index * field.def.interval;
@@ -2023,6 +2151,14 @@ bool Battle::set_unit_type_on_hit_effect(int type, int def) {
 		return false;
 	}
 	types[type].on_hit_effect = def;
+	return true;
+}
+
+bool Battle::set_unit_type_chain_effect(int type, int slot, int def) {
+	if (type < 0 || type >= (int)types.size() || def < 0 || def >= (int)effect_defs.size()) return false;
+	auto &options = types[type].chain_options;
+	if (slot < 0 || slot >= (int)options.size()) return false;
+	options[slot].effect = def;
 	return true;
 }
 
@@ -2642,6 +2778,7 @@ std::string Battle::checksum() const {
 		mix((int64_t)std::llround(shot.left * 100000.0));
 		if (shot.child_type >= 0) mix(shot.child_type);
 		if (shot.child_slot >= 0) mix(shot.child_slot);
+		if (shot.chain_option >= 0) mix(shot.chain_option);
 	}
 	for (const PiercingShot &shot : piercings) {
 		mix(shot.source);
@@ -2705,6 +2842,7 @@ std::string Battle::checksum() const {
 		if (field.range_end) mix(HIT_RANGE_END_FIELD);
 		if (field.in_flight) mix(HIT_FLIGHT_FIELD);
 	if (field.option_slot >= 0) mix(field.option_slot);
+	if (field.chain_option >= 0) mix(field.chain_option);
 	}
 	if (pending_area_bursts > 0) {
 		for (const Unit &u : units) {

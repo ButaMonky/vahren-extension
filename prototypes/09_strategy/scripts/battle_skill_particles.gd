@@ -30,6 +30,7 @@ var _shots := {}
 var _range_end_shots := {}
 var _flight_shots := {}
 var _ground_options := {}
+var _chain_fields := {}
 var _mode := Mode.BEAM
 var _start_phase := "launch"
 var _has_start := false
@@ -67,7 +68,7 @@ func configure(view, project_launch: Callable, mode := Mode.BEAM) -> void:
 			_start_phase = "activate"
 	for type_index in view.sim.types.size():
 		var type: Dictionary = view.sim.types[type_index]
-		if (mode == Mode.GROUND and not type.has("ground_field") and not type.has("impact_field") and not type.has("range_end_field") and not type.has("flight_field") and not type.has("field_options")) \
+		if (mode == Mode.GROUND and not type.has("ground_field") and not type.has("impact_field") and not type.has("range_end_field") and not type.has("flight_field") and not type.has("field_options") and not type.has("homing_chain_metadata")) \
 				or (mode == Mode.SUMMON and not type.has("summon_wave")) \
 				or (mode == Mode.STRIKE and not type.has("fixed_strike")) \
 				or (mode == Mode.AREA and not type.has("area_burst")):
@@ -84,6 +85,9 @@ func configure(view, project_launch: Callable, mode := Mode.BEAM) -> void:
 				var candidates: Array = group.get("particles", [])
 				for slot in candidates.size():
 					_configure_phases(Vector3i(type_index, channel, slot), _ground_options, candidates[slot], phases_for_mode)
+			var metadata: Array = type.get("homing_chain_metadata", [])
+			for slot in metadata.size():
+				_configure_phases(Vector2i(type_index, slot), _chain_fields, metadata[slot].particles, phases_for_mode)
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	_texture = _particle_texture()
 
@@ -119,8 +123,12 @@ func has_derived_starts() -> bool:
 	return not _range_end_shots.is_empty() or not _flight_shots.is_empty() or not _ground_options.is_empty()
 
 
+func has_chain_presets() -> bool:
+	return not _chain_fields.is_empty()
+
+
 # 光線は同じ刻みで照合し、ほかの攻撃技は開始と独立して命中を受け取る。
-func on_step(starts: PackedFloat32Array, channels := PackedByteArray(), slots := PackedInt32Array()) -> void:
+func on_step(starts: PackedFloat32Array, channels := PackedByteArray(), slots := PackedInt32Array(), chain_slots := PackedInt32Array()) -> void:
 	var tick: int = _view.sim.tick
 	if tick == _last_tick:
 		return
@@ -147,7 +155,8 @@ func on_step(starts: PackedFloat32Array, channels := PackedByteArray(), slots :=
 		var type: int = _view.sim.utype[source]
 		var channel := channels[index / GROUND_STRIDE] if ground and not channels.is_empty() else 0
 		var slot := slots[index / GROUND_STRIDE] if ground and not slots.is_empty() else -1
-		var shots := _phases(type, channel, slot)
+		var chain_slot := chain_slots[index / GROUND_STRIDE] if ground and not chain_slots.is_empty() else -1
+		var shots := _phases(type, channel, slot, chain_slot)
 		if shots.has(_start_phase) and strike:
 			# スナップショットの座標は固定された狙い。構えの粒子は術者の足元に置く。
 			_play(_start_phase, shots[_start_phase], source, -1, _project_launch.call(source))
@@ -177,20 +186,23 @@ func on_step(starts: PackedFloat32Array, channels := PackedByteArray(), slots :=
 			if field_hit and not ground:
 				continue
 			var definition: Dictionary = _view.sim.types[type]
-			if ground and (definition.has("impact_field") or definition.has("range_end_field") or definition.has("flight_field") or definition.has("field_options")) and not field_hit:
+			if ground and (definition.has("impact_field") or definition.has("range_end_field") or definition.has("flight_field") or definition.has("field_options") or definition.has("homing_chain_metadata")) and not field_hit:
 				continue
 			var shot: Dictionary = hit_sources.get(source, {})
 			if separate_hit:
 				var channel := 2 if (flags & FLIGHT_FIELD_HIT) != 0 else int((flags & RANGE_END_FIELD_HIT) != 0)
 				var slot := ((flags >> 8) & 15) - 1 if ground and field_hit else -1
-				shot = _phases(type, channel, slot).get("hit", {})
+				var chain_slot := (flags >> 13) - 1 if ground and field_hit else -1
+				shot = _phases(type, channel, slot, chain_slot).get("hit", {})
 			if not shot.is_empty():
 				_play("hit", shot, source, target, _view.foot_of(target))
 	if not plays.is_empty():
 		queue_redraw()
 
 
-func _phases(type: int, channel: int, slot: int) -> Dictionary:
+func _phases(type: int, channel: int, slot: int, chain_slot: int) -> Dictionary:
+	if chain_slot >= 0:
+		return _chain_fields.get(Vector2i(type, chain_slot), {})
 	if slot >= 0:
 		return _ground_options.get(Vector3i(type, channel, slot), {})
 	return _bank(channel).get(type, {})
