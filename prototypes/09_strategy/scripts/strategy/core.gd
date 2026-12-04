@@ -136,11 +136,13 @@ func open_roads(requested: Array) -> String:
 	return ""
 
 
-# 名前と外観、開通する道をそろえて検査する。本番と下見で同じ判断を使う。
-static func world_change_problem(document: Dictionary, current_bases: Array, requested: Dictionary) -> String:
+# 開通、再開発、勢力をそろえて検査する。本番と下見で同じ判断を使う。
+static func world_change_problem(document: Dictionary, current_bases: Array, requested: Dictionary,
+		current_factions = null, current_persons = null) -> String:
 	var openings: Variant = requested.get("roads", [])
 	var towns: Variant = requested.get("towns", [])
-	if not openings is Array or not towns is Array:
+	var transfers: Variant = requested.get("faction_changes", [])
+	if not openings is Array or not towns is Array or not transfers is Array:
 		return "戦略を変更する要求の形式が正しくありません。"
 	var problem := road_opening_problem(document, openings)
 	if not problem.is_empty():
@@ -158,12 +160,65 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 			return "街「%s」の名前は改行なしの1〜%d文字で指定してください。" % [base_id, TOWN_NAME_LIMIT]
 		if not TOWN_APPEARANCES.has(request[2]):
 			return "街「%s」の外観「%s」は使えません。" % [base_id, request[2]]
+	if transfers.is_empty():
+		return ""
+	return _faction_change_problem(transfers, current_bases,
+		document.get("factions", []) if current_factions == null else current_factions,
+		document.get("persons", []) if current_persons == null else current_persons)
+
+
+# 所有と所属の仮の一覧で、変更順と最終的な指揮役を検査する。
+static func _faction_change_problem(changes: Array, current_bases: Array, current_factions: Array,
+		current_persons: Array) -> String:
+	var active := {}
+	var leaders := {}
+	var base_owners := {}
+	var person_factions := {}
+	var transfers := {}
+	for entry: Dictionary in current_factions:
+		active[entry.id] = bool(entry.get("alive", true))
+		if not String(entry.get("leader_person", "")).is_empty():
+			leaders[entry.id] = entry.leader_person
+	for entry: Dictionary in current_bases:
+		base_owners[entry.id] = entry.owner
+	for entry: Dictionary in current_persons:
+		person_factions[entry.id] = entry.faction
+
+	for row: Variant in changes:
+		if not row is Array or row.size() < 3 or not row.all(func(value): return value is String):
+			return "勢力の変更にはIDを文字で指定してください。"
+		if row[0] == "leader" and row.size() == 3:
+			if not active.get(row[1], false):
+				return "指揮を変更する勢力「%s」が見つかりません。" % row[1]
+			leaders[row[1]] = row[2]
+			continue
+		if row[0] not in ["base", "person"] or row.size() != 4:
+			return "勢力の変更操作が正しくありません。"
+		var holdings: Dictionary = base_owners if row[0] == "base" else person_factions
+		var id: String = row[1]
+		var from: String = row[2]
+		var to: String = row[3]
+		if not holdings.has(id):
+			return "移管する対象「%s」が見つかりません。" % id
+		if not active.has(from) or not active.get(to, false) or from == to:
+			return "移管する二つの勢力「%s」と「%s」を確認してください。" % [from, to]
+		var key: String = row[0] + "|" + id
+		if transfers.has(key) and transfers[key] != [from, to]:
+			return "「%s」の移管を一度の変更に複数指定できません。" % id
+		transfers[key] = [from, to]
+		if holdings[id] not in [from, to]:
+			return "「%s」は移管元の勢力「%s」に属していません。" % [id, from]
+		holdings[id] = to
+
+	for id: String in leaders:
+		if active[id] and person_factions.get(leaders[id]) != id:
+			return "指揮役「%s」は勢力「%s」の人材にしてください。" % [leaders[id], id]
 	return ""
 
 
 # 自動で進む場面の変更は、一つでも誤りがあれば何も反映しない。
 func apply_world_changes(requested: Dictionary) -> String:
-	var problem := world_change_problem(scenario, bases.values(), requested)
+	var problem := world_change_problem(scenario, bases.values(), requested, factions, persons.values())
 	if not problem.is_empty():
 		return problem
 	problem = open_roads(requested.get("roads", []))
@@ -173,7 +228,40 @@ func apply_world_changes(requested: Dictionary) -> String:
 		var base: Dictionary = bases[row[0]]
 		base["name"] = row[1].strip_edges()
 		base["map_appearance"] = row[2]
+	_apply_faction_changes(requested.get("faction_changes", []))
 	return ""
+
+
+# 指定された記録だけを変える。人材と配下は同じ部隊の記録を使い続ける。
+func _apply_faction_changes(changes: Array) -> void:
+	var old_owners := {}
+	for row: Array in changes:
+		match row[0]:
+			"leader":
+				var entry := faction(row[1])
+				if entry.get("leader_person") != row[2]:
+					entry["leader_person"] = row[2]
+					add_log("%s の指揮を %s が引き継いだ" % [entry.name, persons[row[2]].name])
+			"base":
+				var entry: Dictionary = bases[row[1]]
+				if entry.owner != row[3]:
+					old_owners[entry.owner] = true
+					entry.owner = row[3]
+					add_log("%s は %s へ移管された" % [entry.name, faction_name(row[3])])
+			"person":
+				var entry: Dictionary = persons[row[1]]
+				if entry.faction != row[3]:
+					entry.faction = row[3]
+					add_log("%s の部隊は %s へ移った" % [entry.name, faction_name(row[3])])
+	var ended := false
+	for id: String in old_owners:
+		var entry := faction(id)
+		if entry.alive and not bool(entry.get("neutral", false)) and faction_bases(id).is_empty():
+			entry.alive = false
+			add_log("%s は拠点を失った" % entry.name)
+			ended = true
+	if ended:
+		_check_end()
 
 
 # 古い地図や保存に外観の指定がなければ、これまでの拠点の絵を表示する。
@@ -268,6 +356,13 @@ func faction_name(id: String) -> String:
 	if id == "":
 		return "空き地"
 	return String(faction(id).get("name", id))
+
+
+# 保存された指揮役の名前を返す。指定のない従来の勢力では空欄にする。
+func faction_leader_name(id: String) -> String:
+	var person_id: String = faction(id).get("leader_person", "")
+	var person: Dictionary = persons.get(person_id, {})
+	return String(person.get("name", "")) if person.get("faction") == id else ""
 
 
 func faction_color(id: String) -> Color:
@@ -817,6 +912,8 @@ func _names(ids: Array) -> String:
 # ---------- CPU の考え（1回呼ぶごとに1つの行動を返す。なければ {"type":"end"}） ----------
 func cpu_next(fid: String) -> Dictionary:
 	var f := faction(fid)
+	if not bool(f.get("alive", false)):
+		return {"type": "end"}
 	var mine := faction_bases(fid)
 	# 1) 在野の人材を雇う
 	for bid in mine:

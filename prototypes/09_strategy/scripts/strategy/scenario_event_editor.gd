@@ -460,6 +460,9 @@ func _effect_editor(node: Dictionary) -> void:
 	_label(_fields, "開通　open_road('拠点ID', '拠点ID')")
 	_label(_fields, "再開発　redevelop_town('拠点ID', '新しい表示名', 'city')")
 	_label(_fields, "外観　町 town ／ 市街 city ／ 砦 fort ／ 城 castle ／ 森 forest ／ 遺跡 ruin")
+	_label(_fields, "指揮交代　set_faction_leader('勢力ID', '人材ID')")
+	_label(_fields, "移管　transfer_base('拠点ID', '元の勢力ID', '移管先ID')")
+	_label(_fields, "部隊移管　transfer_person('人材ID', '元の勢力ID', '移管先ID')")
 	var edit := CodeEdit.new()
 	edit.name = &"ScenarioEffectLua"
 	edit.custom_minimum_size.y = 160
@@ -681,8 +684,25 @@ func _preview_world_changes(changes: Dictionary) -> String:
 	for town: Array in changes.towns:
 		lines.append("再開発の下見　%s → %s（%s）" % [
 			town[0], town[1].strip_edges(), StrategyCore.TOWN_APPEARANCES[town[2]]])
+	for row: Array in changes.get("faction_changes", []):
+		match row[0]:
+			"leader":
+				lines.append("指揮交代の下見　%s → %s" % [
+					_world_change_name("factions", row[1]), _world_change_name("persons", row[2])])
+			"base", "person":
+				var group := "bases" if row[0] == "base" else "persons"
+				lines.append("移管の下見　%s → %s" % [
+					_world_change_name(group, row[1]), _world_change_name("factions", row[3])])
 	_preview.world_change_preview = "\n".join(lines)
 	return ""
+
+
+# 下見には指定したIDに対応する作品内の名前を表示する。
+func _world_change_name(group: String, id: String) -> String:
+	for entry: Dictionary in scenario.get(group, []):
+		if entry.id == id:
+			return String(entry.get("name", id))
+	return id
 
 
 func _continue_preview(event: Dictionary) -> void:

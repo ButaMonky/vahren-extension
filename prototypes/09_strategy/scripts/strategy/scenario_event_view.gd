@@ -28,6 +28,7 @@ func _ready() -> void:
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_canvas)
 	_footer_margin = MarginContainer.new()
+	_footer_margin.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	add_child(_footer_margin)
 	_layout_footer(false)
 	for side in ["left", "right", "top", "bottom"]:
@@ -83,7 +84,7 @@ func _show_current() -> void:
 		_button("閉じる", func(): finished.emit())
 		return
 	if preview and not world_change_preview.is_empty():
-		_text(world_change_preview, 16)
+		_show_world_change_preview(world_change_preview)
 		world_change_preview = ""
 	match node.get("kind", ""):
 		"shot":
@@ -134,6 +135,20 @@ func _layout_footer(shot_only: bool) -> void:
 	_footer_margin.offset_top = -108.0 if shot_only else -240.0
 	_footer_margin.offset_right = 0.0
 	_footer_margin.offset_bottom = 0.0
+
+
+# 下見の変更が多い場合も、その下の操作を隠さず一覧だけをスクロールできる。
+func _show_world_change_preview(notice: String) -> void:
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size.y = 26.0 * mini(notice.count("\n") + 1, 4)
+	var label := Label.new()
+	label.text = notice
+	label.add_theme_font_size_override("font_size", 16)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(label)
+	_footer.add_child(scroll)
 
 
 # 下見と実戦からの帰還で、同じ結果の分岐を使う。
