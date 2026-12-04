@@ -25,6 +25,7 @@ const SkillCastLua := preload("res://scripts/skill_cast_lua.gd")
 const HIT_IMPACT_ONLY := 4
 const HIT_SECONDARY := 8
 const HIT_IMPACT_FIELD := 16
+const HIT_RANGE_END_FIELD := 32
 const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
 const CheckpointTrigger := preload("res://scripts/gimmick_trigger.gd")
 const CheckpointTerrainWorld := preload("res://scripts/terrain_world.gd")
@@ -335,6 +336,12 @@ func _setup_effects(catalog: Dictionary) -> void:
 				var field_status_index := effect_ids.find(field_status)
 				if field_status_index >= 0:
 					native.set_unit_type_impact_field_effect(ti, field_status_index)
+		if native.has_method(&"set_unit_type_range_end_field_effect"):
+			var field_status := String(t.get("range_end_field_effect", ""))
+			if not field_status.is_empty() and (field_status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(field_status)):
+				var field_status_index := effect_ids.find(field_status)
+				if field_status_index >= 0:
+					native.set_unit_type_range_end_field_effect(ti, field_status_index)
 		if t.get("resist") is Dictionary:
 			var arr := PackedFloat32Array()
 			arr.resize(resist_ids.size())
@@ -950,11 +957,15 @@ func _setup_skill_hit_lua() -> void:
 		var source: Variant = definition.get("on_hit_lua", "")
 		if source is String and not source.is_empty() and _has_hit_lua_route(definition):
 			_skill_hit_sources.append([type_number, source])
-			_register_skill_hit_program(type_number, false, source, compiled)
+			_register_skill_hit_program(type_number, 0, source, compiled)
 		var followup: Variant = definition.get("impact_field_lua", "")
 		if followup is String and not followup.is_empty() and native.has_method("set_unit_type_impact_field_effect"):
 			_skill_hit_sources.append([type_number, followup, "impact_field"])
-			_register_skill_hit_program(type_number, true, followup, compiled)
+			_register_skill_hit_program(type_number, 1, followup, compiled)
+		var range_end: Variant = definition.get("range_end_field_lua", "")
+		if range_end is String and not range_end.is_empty():
+			_skill_hit_sources.append([type_number, range_end, "range_end_field"])
+			_register_skill_hit_program(type_number, 2, range_end, compiled)
 
 
 # 作者の技を読めるDLLでだけ、既存の命中イベントにLuaをつなぐ。
@@ -970,7 +981,7 @@ func _has_hit_lua_route(definition: Dictionary) -> bool:
 
 
 # 同じ本文は一度だけ組み立て、元の技と派生の設置を書いた場所ごとに結び付ける。
-func _register_skill_hit_program(type_number: int, derived: bool, source: String, compiled: Dictionary) -> void:
+func _register_skill_hit_program(type_number: int, channel: int, source: String, compiled: Dictionary) -> void:
 	if not native.has_method("apply_effect") or not native.has_method("get_fixed_units"):
 		return
 	if _skill_hit_runner == null:
@@ -984,7 +995,7 @@ func _register_skill_hit_program(type_number: int, derived: bool, source: String
 			push_warning("命中時のLua（%s）: %s" % [type_ids[type_number], problem])
 	var program: String = compiled[source]
 	if not program.is_empty():
-		_skill_hit_programs[Vector2i(type_number, int(derived))] = program
+		_skill_hit_programs[Vector2i(type_number, channel)] = program
 
 
 # 実命中を順番に評価する。派生した設置は設置技自身のLuaを使う。
@@ -1002,8 +1013,8 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 		if alive[target] == 0 or team[target] == team[source]:
 			continue
 		var source_type := utype[source]
-		var derived := (flags & HIT_IMPACT_FIELD) != 0
-		var program: String = _skill_hit_programs.get(Vector2i(source_type, int(derived)), "")
+		var channel := 2 if (flags & HIT_RANGE_END_FIELD) != 0 else int((flags & HIT_IMPACT_FIELD) != 0)
+		var program: String = _skill_hit_programs.get(Vector2i(source_type, channel), "")
 		if program.is_empty():
 			continue
 		# 固定点の槍を持つ近接型では、ネイティブの近接命中はその槍の成立からだけ届く。
@@ -1053,10 +1064,12 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 		if custom and skill.kind == "homing_shot" and native.has_method(&"set_unit_type_impact_field_effect"):
 			var saved_followup: Variant = squad.get("leader_impact_followup")
 			if saved_followup is Dictionary:
-				var field: Variant = saved_followup.get("field")
-				var delay: Variant = saved_followup.get("delay")
-				if CombatSkill.valid(field, catalog) and field.kind == "ground_field" and (delay is int or delay is float) and float(delay) >= 0.0 and float(delay) <= 10.0:
-					followup = saved_followup
+				if _valid_deployed_followup(saved_followup, catalog):
+					followup = saved_followup.duplicate()
+					followup.erase("range_end")
+				var range_end: Variant = saved_followup.get("range_end")
+				if range_end is Dictionary and _valid_deployed_followup(range_end, catalog):
+					followup.range_end = range_end
 		var saved_gear: Variant = squad.get("leader_equipment", [])
 		var gear: Array = saved_gear if saved_gear is Array else []
 		var definition := Equipment.apply(unit_defs[id], gear)
@@ -1079,6 +1092,13 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 	return result
 
 
+func _valid_deployed_followup(value: Dictionary, catalog: Dictionary) -> bool:
+	var field: Variant = value.get("field")
+	var delay: Variant = value.get("delay")
+	return CombatSkill.valid(field, catalog) and field.kind == "ground_field" \
+		and (delay is int or delay is float) and float(delay) >= 0.0 and float(delay) <= 10.0
+
+
 func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary, skill := {}, type_index := {}, followup := {}) -> int:
 	var index := types.size()
 	if not rig.is_empty() and MotionRig.validate(rig).is_empty():
@@ -1091,7 +1111,7 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 				"hit_end": config.hit_end, "radius": def.get("motion_hit_radius", 0.3)}
 	if not skill.is_empty():
 		def = CombatSkill.apply(def, skill, type_index)
-	if not followup.is_empty() and (followup.get("trigger", "hit") != "range_end"
+	if followup.has("field") and (followup.get("trigger", "hit") != "range_end"
 			or native.has_method(&"supports_range_end_followup")):
 		var field := CombatSkill.apply({}, followup.field)
 		def["impact_field"] = field.ground_field
@@ -1101,6 +1121,15 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 		def["impact_field_lua"] = field.get("on_hit_lua", "")
 		if field.has("ground_particles"):
 			def["ground_particles"] = field.ground_particles
+	if followup.has("range_end") and native.has_method(&"set_unit_type_range_end_field_effect"):
+		var range_end: Dictionary = followup.range_end
+		var field := CombatSkill.apply({}, range_end.field)
+		def["range_end_field"] = field.ground_field
+		def["range_end_field_delay"] = range_end.delay
+		def["range_end_field_effect"] = field.get("on_hit_effect", "")
+		def["range_end_field_lua"] = field.get("on_hit_lua", "")
+		if field.has("ground_particles"):
+			def["range_end_particles"] = field.ground_particles
 	types.append(def)
 	type_ids.append(id)
 	native.add_unit_type(def)

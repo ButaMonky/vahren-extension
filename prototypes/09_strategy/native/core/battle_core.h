@@ -196,6 +196,7 @@ struct GroundField {
 	Vec2 center;
 	GroundFieldDef def;
 	int effect_override = GROUND_FIELD_SOURCE_EFFECT;
+	bool range_end = false;
 };
 
 struct AreaImpact {
@@ -224,6 +225,9 @@ struct UnitType {
 	double impact_field_delay = 0;
 	int impact_field_effect = -1;
 	bool impact_field_on_range_end = false;
+	GroundFieldDef range_end_field;
+	double range_end_field_delay = 0;
+	int range_end_field_effect = -1;
 	SummonWave summon_wave;
 	float ally_heal_amount = 0;
 	int on_hit_effect = -1;
@@ -346,7 +350,8 @@ struct Squad {
 // 表示側へ渡す「この刻みに起きたこと」
 // 効果による体力増減は EV_EFFECT で通知する。b は対象、value は増減量。
 enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5 };
-constexpr int HIT_IMPACT_FIELD = 16;  // 追尾弾の着弾から出た設置技の命中。
+constexpr int HIT_IMPACT_FIELD = 16;  // 追尾弾から出た設置技の命中。
+constexpr int HIT_RANGE_END_FIELD = 32;  // 射程切れ専用に指定した設置技の命中。
 constexpr int HIT_SECONDARY = 8;  // 元の弾とは別の効果による命中。
 constexpr int HIT_IMPACT_ONLY = 4;  // 追尾弾や範囲技は命中の光だけ出し、攻撃線は描かない。
 struct Event {
@@ -380,7 +385,7 @@ public:
 	// 指定の印がある地形で兵種にかかる効果を追加する。
 	void add_unit_type_tag_apply(int type, int tag, const EffectApply &a) { if (type >= 0 && type < (int)types.size()) types[type].tag_applies.push_back({tag, a}); }
 	bool set_unit_type_on_hit_effect(int type, int def);
-	bool set_unit_type_impact_field_effect(int type, int def);
+	bool set_unit_type_impact_field_effect(int type, int def, bool range_end = false);
 	bool remove_effect(int unit, int def);
 	void apply_effect(int unit, int def, int stacks);   // 技などから1回だけかける
 	// ---- 動き方（2 以降を追加する。0 = 歩き・1 = 飛行は今まで通り） ----

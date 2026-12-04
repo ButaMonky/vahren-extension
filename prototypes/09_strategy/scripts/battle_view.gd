@@ -842,12 +842,16 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 				_area_particle_pulses = sim.native.has_method("get_area_burst_pulses")
 				if not _area_particle_pulses:
 					push_warning("範囲技の発動に粒子を表示するには、戦闘用ライブラリの再ビルドが必要です。")
-	if sim.native.has_method("get_ground_fields") and sim.types.any(func(type: Dictionary) -> bool: return type.has("ground_field") or type.has("impact_field")):
+	if sim.native.has_method("get_ground_fields") and sim.types.any(
+			func(type: Dictionary) -> bool: return type.has("ground_field") or type.has("impact_field") or type.has("range_end_field")):
 		_ground_field_layer = GroundFieldLayer.new()
 		_ground_field_layer.view = self
 		_ground_field_layer.z_index = 3
 		add_child(_ground_field_layer)
-		if sim.types.any(func(type: Dictionary) -> bool: return type.get("ground_particles") is Dictionary and not type.ground_particles.is_empty()):
+		if sim.types.any(func(type: Dictionary) -> bool:
+			var hit: Variant = type.get("ground_particles")
+			var expiry: Variant = type.get("range_end_particles")
+			return (hit is Dictionary and not hit.is_empty()) or (expiry is Dictionary and not expiry.is_empty())):
 			_ground_skill_particles = SkillParticles.new()
 			_ground_skill_particles.configure(self, _ground_field_layer._ground, SkillParticles.Mode.GROUND)
 			_ground_skill_particles.z_index = 4
@@ -2053,7 +2057,10 @@ func on_step() -> void:
 		if _ground_skill_particles.wants_start_notifications():
 			_ground_field_layer.refresh()
 			fields = _ground_field_layer.fields
-		_ground_skill_particles.on_step(fields)
+		var range_ends := PackedByteArray()
+		if not fields.is_empty() and _ground_skill_particles.has_range_end_starts():
+			range_ends = sim.native.get_ground_field_range_ends()
+		_ground_skill_particles.on_step(fields, range_ends)
 	if _summon_skill_particles != null:
 		var casts := PackedFloat32Array()
 		if _summon_skill_particles.wants_start_notifications():
