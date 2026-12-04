@@ -252,7 +252,21 @@ func _fight_and_save() -> void:
 	_check(String(saved_base.battle_map_switch.map).begins_with("./assets/")
 		and saved_base.battle_map_switch.map == saved_doc_base.battle_map_switch.map,
 		"戦略の進行と同梱した作品の双方で、切替先を相対参照として記録する")
-	if not _check(_press(battle, "保存してタイトルへ"), "通常戦闘を中断してタイトルへ戻る"):
+	var suspend: Button
+	for button: Button in battle.find_children("*", "Button", true, false):
+		if button.text == "保存してタイトルへ":
+			suspend = button
+			break
+	await process_frame
+	if not _check(battle.gimmick_view.covers_battle_view() and not battle.view.visible
+			and suspend != null and suspend.is_visible_in_tree(), "全面演出の間も保存してタイトルへ戻るボタンが見える"):
+		return
+	var capture := OS.get_environment("VAHREN_SWITCH_SUSPEND_CAPTURE")
+	if not capture.is_empty() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		_check(root.get_texture().get_image().save_png(capture) == OK, "全面演出中の保存ボタンを画面に記録する")
+	_click(suspend, suspend.size * 0.5)
+	if not _check(_bridge.core == null, "通常のマウス操作で戦闘を保存してタイトルへ戻る"):
 		return
 	await scene_changed
 
