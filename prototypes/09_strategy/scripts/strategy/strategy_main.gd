@@ -818,6 +818,7 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 		core.story = {}
 		return
 	_story_view = StoryView.new()
+	_story_view.flow.world_state = _story_condition_world
 	_story_view.project = core.scenario
 	add_child(_story_view)
 	_story_view.changed.connect(func(state: Dictionary): core.story = state)
@@ -837,6 +838,12 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 	_story_view.begin(event, facts, previous)
 	if outcome is bool:
 		_story_view.resolve_battle(outcome)
+
+
+# 分岐の時点で読むため、出撃前の拠点や人材を再開データに持ち越さない。
+func _story_condition_world() -> Dictionary:
+	return StoryView.Flow.world_facts(core.bases.values(), core.persons.values(),
+		{"year": core.year, "month": core.month, "season": core.season().get("id")})
 
 
 func _close_story() -> void:

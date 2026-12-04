@@ -9,10 +9,16 @@ const Player := preload("scenario_event_view.gd")
 const Shot := preload("cutscene_editor.gd")
 const Composition := preload("cutscene_composition.gd")
 const Cuts := preload("cutscene_sample.gd")
+const StrategyCore := preload("core.gd")
+const Loader := preload("../data_loader.gd")
 const CONDITION_EXAMPLES := [
 	["遊んでいる勢力", "return faction_id() == 'blue'"],
 	["最後に選んだ選択肢", "return choice_value() == 'go'"],
 	["直前の戦闘の勝敗", "return battle_result() == 'win'"],
+	["拠点の持ち主", "return base_owner('base_id') == faction_id()"],
+	["人材の所在地", "return person_base('person_id') == 'base_id'"],
+	["年と月", "return year() == 1 and month() == 4"],
+	["季節", "return season_id() == 'spring'"],
 ]
 
 # 地図とイベント画面で、一つの作品の保存状態を共有する。
@@ -505,11 +511,12 @@ func _condition_editor(node: Dictionary) -> void:
 	battle.add_item("敗北（lose）")
 	battle.set_item_metadata(2, "lose")
 	battle.item_selected.connect(invalidate)
+	_label(_fields, "下見の拠点・人材・時期は作品の開始時の値を使います。", 14)
 	var trial := HBoxContainer.new()
 	_fields.add_child(trial)
 	_button(trial, "条件を試す", func():
 		var facts := {"faction": _preview_faction.get_selected_metadata(), "choice": choice.text,
-			"battle": battle.get_selected_metadata()}
+			"battle": battle.get_selected_metadata(), "world": _initial_condition_world()}
 		var decision: Variant = Flow.evaluate_condition(edit.text, facts)
 		if decision is bool:
 			var id: String = node.yes if decision else node.no
@@ -590,11 +597,27 @@ func _play(from_selected := false) -> void:
 	_preview_chapter(event, {"faction": _preview_faction.get_selected_metadata()}, entry)
 
 
+# 試し書きでも指定された作品の開始値から読める。
+func _initial_condition_world() -> Dictionary:
+	var date: Dictionary = scenario.get("start", {})
+	var month: Variant = date.get("month")
+	var season: Variant = null
+	if month is int or month is float:
+		var initial := StrategyCore.new()
+		initial.rules = Loader.load_json("res://data/strategy/rules.json")
+		initial.month = int(month)
+		season = initial.season().id
+	return Flow.world_facts(scenario.get("bases", []), scenario.get("persons", []),
+		{"year": int(date.year) if date.has("year") else null,
+			"month": int(month) if month != null else null, "season": season})
+
+
 # 実際の物語と同じ次章へ下見をつなぐ。
 func _preview_chapter(event: Dictionary, facts: Dictionary, entry := "") -> void:
 	_preview = Player.new()
 	_preview.project = scenario
 	_preview.preview = true
+	_preview.flow.world_state = _initial_condition_world
 	add_child(_preview)
 	_preview.finished.connect(_continue_preview.bind(event))
 	# 途中開始には再開用の一時状態を渡す。台本の開始点は本番と共有している。

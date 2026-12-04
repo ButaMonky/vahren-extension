@@ -5,11 +5,16 @@ const Cuts := preload("cutscene_sample.gd")
 const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択肢", "branch": "Lua条件",
 	"battle": "戦闘", "end": "結末"}
 const EVALUATE := r"""
-local source, faction, chosen, result = ...
+local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season = ...
 local env = {
     faction_id = function() return faction end,
     choice_value = function() return chosen end,
-    battle_result = function() return result end
+    battle_result = function() return result end,
+    base_owner = function(id) return base_owners[id] end,
+    person_base = function(id) return person_bases[id] end,
+    year = function() return current_year end,
+    month = function() return current_month end,
+    season_id = function() return current_season end
 }
 local script, problem = load(source, "@scenario_condition", "t", env)
 if not script then return problem end
@@ -25,6 +30,7 @@ return condition
 var current_id := ""
 var problem := ""
 var context := {}
+var world_state: Callable
 var _nodes := {}
 
 
@@ -155,12 +161,27 @@ func _go(id: String) -> bool:
 		var node := current()
 		if node.kind != "branch":
 			return true
-		var decision = evaluate_condition(node.lua, context)
+		var facts := context.duplicate()
+		if world_state.is_valid():
+			facts["world"] = world_state.call()
+		var decision = evaluate_condition(node.lua, facts)
 		if not decision is bool:
 			problem = str(decision)
 			return false
 		id = node.yes if decision else node.no
 	return false
+
+
+# Luaに渡す値だけを取り出し、拠点や人材の辞書自体は渡さない。
+static func world_facts(bases: Array, persons: Array, date: Dictionary) -> Dictionary:
+	var owners := {}
+	var locations := {}
+	for base: Dictionary in bases:
+		owners[base.id] = base.get("owner", "")
+	for person: Dictionary in persons:
+		locations[person.id] = person.get("base", "")
+	return {"base_owners": owners, "person_bases": locations, "year": date.get("year"),
+		"month": date.get("month"), "season": date.get("season")}
 
 
 # 本番の分岐と作者の下見は同じ関数・制限で実行する。
@@ -172,8 +193,11 @@ static func evaluate_condition(source: String, facts: Dictionary) -> Variant:
 		return "Lua を起動できませんでした。"
 	lua.memory_limit = 4 * 1024 * 1024
 	lua.bind_libraries(["base", "debug"])
+	var world: Dictionary = facts.get("world", {})
 	var result = lua.do_string(EVALUATE, [source, String(facts.get("faction", "")),
-		String(facts.get("choice", "")), String(facts.get("battle", ""))])
+		String(facts.get("choice", "")), String(facts.get("battle", "")),
+		world.get("base_owners", {}), world.get("person_bases", {}),
+		world.get("year"), world.get("month"), world.get("season")])
 	if result is bool or result is String:
 		return result
 	return str(result.message) if result is Object and result.get("message") != null else "条件を評価できませんでした。"
