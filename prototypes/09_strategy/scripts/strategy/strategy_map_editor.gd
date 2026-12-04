@@ -64,18 +64,23 @@ class MapCanvas extends Control:
 	var drag_offset := Vector2.ZERO
 	var drag_before := {}
 
+	# 小さい背景でも従来の座標範囲は残し、大きい背景の端まで拠点を編集する。
+	func map_size() -> Vector2:
+		return MAP_SIZE if background == null else MAP_SIZE.max(background.get_size())
+
 	func _rect() -> Rect2:
-		var scale := minf(size.x / MAP_SIZE.x, size.y / MAP_SIZE.y) * zoom
-		var extent := MAP_SIZE * maxf(0.01, scale)
+		var bounds := map_size()
+		var scale := minf(size.x / bounds.x, size.y / bounds.y) * zoom
+		var extent := bounds * maxf(0.01, scale)
 		return Rect2((size - extent) * 0.5 + pan, extent)
 
 	func map_to_local(point: Vector2) -> Vector2:
 		var rect := _rect()
-		return rect.position + point * rect.size / MAP_SIZE
+		return rect.position + point * rect.size / map_size()
 
 	func local_to_map(point: Vector2) -> Vector2:
 		var rect := _rect()
-		return (point - rect.position) * MAP_SIZE / rect.size
+		return (point - rect.position) * map_size() / rect.size
 
 	func _at_base(point: Vector2) -> String:
 		var result := ""
@@ -124,7 +129,7 @@ class MapCanvas extends Control:
 				queue_redraw()
 				accept_event()
 			elif not drag.is_empty() and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
-				if panel.doc.move_base(drag, (local_to_map(event.position) - drag_offset).clamp(Vector2.ZERO, MAP_SIZE)):
+				if panel.doc.move_base(drag, (local_to_map(event.position) - drag_offset).clamp(Vector2.ZERO, map_size())):
 					queue_redraw()
 				accept_event()
 
@@ -312,7 +317,7 @@ func map_pressed(id: String, point: Vector2) -> void:
 	_repair_map_slot = "default"
 	var before := {}
 	if action == "add":
-		if not Rect2(Vector2.ZERO, MapCanvas.MAP_SIZE).has_point(point):
+		if not Rect2(Vector2.ZERO, map_canvas.map_size()).has_point(point):
 			return
 		before = _map_state()
 		var added := doc.add_base("新しい拠点", point, "town", "")
@@ -477,6 +482,7 @@ func _refresh() -> void:
 			owners[f.id] = f.name
 		var owner := _options("持ち主", owners, String(base.get("owner", "")), _change_base_owner.bind(base))
 		owner.name = "StrategyBaseOwner"
+		_monthly_income_setting(base)
 		var battle_map := String(base.get("maps", {}).get(_repair_map_slot, ""))
 		var map_label := "戦う地図" if _repair_map_slot == "default" else "戦う地図（%s）" % _repair_map_slot
 		_show_battle_map_preview(map_label, battle_map)
@@ -638,6 +644,25 @@ func _fortress_visibility_setting(base: Dictionary) -> void:
 			base.erase("hidden_until_revealed")
 		mark_dirty())
 	_inspector.add_child(hidden)
+
+
+# この拠点を持つ勢力が毎月受け取る額を、既存の収入の項目に保存する。
+func _monthly_income_setting(base: Dictionary) -> void:
+	_label(_inspector, "月ごとの収入", 15)
+	var income := SpinBox.new()
+	income.name = &"StrategyBaseIncome"
+	income.max_value = 9999999
+	income.step = 1
+	income.allow_lesser = true
+	income.allow_greater = true
+	income.suffix = "金"
+	income.tooltip_text = "この拠点を持つ勢力の毎月の収入です。負の値なら支出になります。"
+	income.editable = _repair_previous.is_empty()
+	income.value = int(base.get("income", 0))
+	income.value_changed.connect(func(value: float):
+		base.income = int(value)
+		mark_dirty())
+	_inspector.add_child(income)
 
 
 # 拠点の戦場で使う制限時間。0なら既存の作品と同じ既定に戻す。
