@@ -50,6 +50,15 @@ func _run() -> void:
 	list.select(2)
 	list.item_selected.emit(2)
 	check("端数のある既存のお金をそのまま出す", money.value == 333)
+	doc.data.factions[2].initiative = 1250
+	doc.data.factions[2].money = 10000001
+	list.select(1)
+	list.item_selected.emit(1)
+	list.select(2)
+	list.item_selected.emit(2)
+	check("欄の上限を超える既存の値も隠さずに出す", initiative.value == 1250 and money.value == 10000001)
+	money.value = 10000005
+	check("上限を超える値も直せる", doc.data.factions[2].money == 10000005)
 	list.select(1)
 	list.item_selected.emit(1)
 	neutral.button_pressed = true

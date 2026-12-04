@@ -156,6 +156,8 @@ func _number(node_name: String, low: float, high: float, step: float, hint: Stri
 	box.name = node_name
 	box.min_value = low
 	box.max_value = high
+	# 既存の作品の値を上限で隠さないよう、上限を超える値もそのまま出し・直せるようにする。
+	box.allow_greater = true
 	box.step = step
 	box.tooltip_text = hint
 	box.value_changed.connect(func(value: float): _set_field(key, int(value)))
