@@ -1,0 +1,12 @@
+{
+ "objects": {
+  "deciduous_tree_candidate": {
+   "name": "広葉樹（比較用）",
+   "category": "自然",
+   "image": "tree.png",
+   "foot": [16, 37],
+   "cells": [[0, 0]],
+   "passable": true
+  }
+ }
+}
