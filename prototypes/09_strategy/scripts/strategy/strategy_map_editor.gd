@@ -1117,6 +1117,7 @@ func _open_people(person_id := "") -> void:
 	var window := preload("scenario_person_editor.gd").new()
 	window.document = doc
 	window.edited.connect(mark_dirty)
+	window.combat_skill_requested.connect(_open_combat_skills.bind(window))
 	add_child(window)
 	var index := _entry_index(doc.data.persons, person_id)
 	if index >= 0:
@@ -1160,7 +1161,8 @@ func _open_effects() -> void:
 	window.popup_centered()
 
 
-func _open_combat_skills(person_id := "", skill_id := "") -> void:
+# 人材から来た場合だけ、技を閉じると元の人材の窓に戻す。
+func _open_combat_skills(person_id := "", skill_id := "", return_to: Window = null) -> void:
 	var window := preload("combat_skill_editor.gd").new()
 	window.unit_defs = DataLoader.units_for(doc.data)
 	window.scenario = doc.data
@@ -1175,7 +1177,17 @@ func _open_combat_skills(person_id := "", skill_id := "") -> void:
 			window._skills.select(i)
 			window._show_skill(skill_id)
 			break
+	if is_instance_valid(return_to):
+		return_to.hide()
+		window.ok_button_text = "人材に戻る"
+		window.tree_exited.connect(_resume_person_after_combat_skill.bind(return_to, person_id), CONNECT_DEFERRED)
 	window.popup_centered()
+
+
+# 技の窓の終了後に、同じ人材の窓へ表示を戻す。
+func _resume_person_after_combat_skill(window: Window, person_id: String) -> void:
+	if is_instance_valid(window) and window.is_inside_tree() and not window.is_queued_for_deletion():
+		window.resume_person(person_id)
 
 
 func _open_person_motion() -> void:

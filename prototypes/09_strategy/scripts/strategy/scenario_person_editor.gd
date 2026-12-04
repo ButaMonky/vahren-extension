@@ -3,6 +3,7 @@
 extends AcceptDialog
 
 signal edited
+signal combat_skill_requested(person_id: String, skill_id: String)
 
 const Author := preload("scenario_authoring.gd")
 const Core := preload("core.gd")
@@ -25,6 +26,7 @@ var _duplicate: Button
 var _discard: Button
 var _restore_index := -1   # 下書きをやめたときに戻る人材
 var _apply_button: Button
+var _combat_skill_button: Button
 var _form: GridContainer
 var _id: LineEdit
 var _name_field: LineEdit
@@ -111,6 +113,7 @@ func _ready() -> void:
 	_apply_button = _button(actions, "追加", &"StrategyPersonApply", _apply)
 	_discard = _button(actions, "下書きをやめる", &"StrategyPersonDiscard", _discard_draft)
 	_discard.tooltip_text = "追加していない下書きを捨て、元の人材の表示に戻ります。"
+	_combat_skill_button = _button(actions, "戦闘の技…", &"StrategyPersonCombatSkill", _leave_draft.bind(_open_current_combat_skill))
 	_notice = _label(details, "")
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_notice.custom_minimum_size.y = 42
@@ -333,6 +336,8 @@ func _has_pending() -> bool:
 func _update_state() -> void:
 	_notice.text = _problem()
 	_apply_button.disabled = not _notice.text.is_empty()
+	_combat_skill_button.disabled = _index < 0
+	_combat_skill_button.tooltip_text = "人材を追加すると技を割り当てられます。" if _index < 0 else "この人材を選んだ状態で戦闘の技を開きます。"
 	if _has_pending():
 		title = "人材　＊未適用"
 		_apply_button.add_theme_color_override("font_color", Color("#ffdf93"))
@@ -344,6 +349,24 @@ func _update_state() -> void:
 		_apply_button.remove_theme_color_override("font_hover_color")
 		_apply_button.tooltip_text = ""
 	_update_duplicate()
+
+
+# 適用か破棄を選んだ後は、下書きではなく作品にある人材と技を使う。
+func _open_current_combat_skill() -> void:
+	if _index < 0:
+		return
+	var person: Dictionary = document.data.persons[_index]
+	combat_skill_requested.emit(person.id, person.get("battle_skill", ""))
+
+
+# 技の割り当てを作品から読み直し、検索と選択を保ったまま窓を戻す。
+func resume_person(person_id: String) -> void:
+	for index in document.data.persons.size():
+		if document.data.persons[index].id == person_id:
+			_switch_person(index)
+			break
+	show()
+	grab_focus()
 
 
 func _request_close() -> void:
@@ -437,7 +460,7 @@ func _apply() -> void:
 	edited.emit()
 	_load_person(_index)
 	_refresh_list()
-	_notice.text = "人材「%s」を反映しました。兵種や技はそれぞれの画面で設定できます。" % _draft.name
+	_notice.text = "人材「%s」を反映しました。" % _draft.name
 
 
 # 選択肢の表示名とは別に保存用のIDを持つ。
