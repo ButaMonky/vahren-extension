@@ -57,6 +57,7 @@ func _probe(canvas: Control) -> void:
 	_check(root.size == Vector2i(1920, 1080), "実画面の計測寸法が1920×1080")
 	var idle := int(OS.get_environment("VAHREN_PROBE_IDLE"))
 	var reads := int(OS.get_environment("VAHREN_PROBE_READS"))
+	var glow_stage := OS.get_environment("VAHREN_PROBE_GLOW_STAGE")
 	var vsync := DisplayServer.window_get_vsync_mode()
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	for frame in idle:
@@ -83,6 +84,8 @@ func _probe(canvas: Control) -> void:
 			await process_frame
 			var started := Time.get_ticks_usec()
 			canvas.call("seek", 0.3 + float(frame % 12) * 0.09, false)
+			if not glow_stage.is_empty():
+				_limit_glow_passes(canvas, int(glow_stage))
 			var after_seek := Time.get_ticks_usec()
 			await RenderingServer.frame_post_draw
 			var ended := Time.get_ticks_usec()
@@ -95,10 +98,31 @@ func _probe(canvas: Control) -> void:
 		for frame in draw.size():
 			if draw[frame] > 16.67:
 				slow.append(frame)
-		print("idle=%d reads=%d read_ms=%.2f block=%d cpu=%s draw=%s pre=%s render=%s draw_slow=%s calls=%d" % [
-			idle, reads, read_ms, block, _probe_stats(cpu), _probe_stats(draw), _probe_stats(gap), _probe_stats(render), slow, calls.max()])
+		print("glow_stage=%s idle=%d reads=%d read_ms=%.2f block=%d cpu=%s draw=%s pre=%s render=%s draw_slow=%s calls=%d" % [
+			glow_stage, idle, reads, read_ms, block, _probe_stats(cpu), _probe_stats(draw), _probe_stats(gap), _probe_stats(render), slow, calls.max()])
 	RenderingServer.frame_pre_draw.disconnect(mark_pre)
 	DisplayServer.window_set_vsync_mode(vsync)
+
+
+# Keep the normal source viewport. Enable only the requested stages of the glow.
+func _limit_glow_passes(canvas: Control, stage: int) -> void:
+	if stage == -1:
+		var source: SubViewport = canvas.get("_glow_scene")
+		if source != null:
+			source.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var glows: Array = canvas.get("_glows")
+	for item: Dictionary in glows:
+		var count := mini(stage, 3)
+		for i in item.passes.size():
+			item.passes[i].visible = i < count
+		var copies := 0
+		for child: Node in item.filter.get_children():
+			if child is BackBufferCopy:
+				copies += 1
+				child.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT if copies < count else BackBufferCopy.COPY_MODE_DISABLED
+		if stage < 4:
+			item.copy.copy_mode = BackBufferCopy.COPY_MODE_DISABLED
+			item.display.hide()
 
 
 func _probe_stats(times: Array[float]) -> String:
