@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Loader := preload("res://scripts/data_loader.gd")
+const TerrainLua := preload("res://scripts/terrain_lua.gd")
 const Map := preload("res://scripts/battle_map.gd")
 const Sim := preload("res://scripts/battle_sim.gd")
 const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
@@ -11,9 +12,18 @@ const MAX_RECORD_CHARS := 179000000
 
 
 # 通常出撃・再開のどちらでも同じ編成と地形から計算部分を作る。
-static func make_sim(data: Dictionary, seed_value: int) -> Sim:
+static func make_sim(data: Dictionary, seed_value: int, live_stage: Variant = null) -> Sim:
 	var map := Map.new()
 	map.setup(data.map, data.terrains, data.rules, data.objects)
+	if live_stage is Dictionary:
+		var added := TerrainLua.battle_start(map, live_stage, seed_value, data.effects)
+		if added.is_empty(): data.erase(TerrainLua.SAVED_EFFECTS)
+		else: data[TerrainLua.SAVED_EFFECTS] = added
+	else:
+		var problem := TerrainLua.apply_effects(map, data.get(TerrainLua.SAVED_EFFECTS, []), data.effects)
+		if not problem.is_empty():
+			data.terrain_lua_problem = problem
+			return null
 	var sim := Sim.new()
 	sim.setup(map, data.stage, data.units, data.rules, seed_value, data.gimmicks, data.effects, data.move_types)
 	return sim
@@ -46,7 +56,11 @@ static func restore(core, saved: Variant) -> Dictionary:
 	var data := Loader.load_all(stage)
 	if data.is_empty():
 		return _failure("戦場を初期化できませんでした。")
+	if saved.has(TerrainLua.SAVED_EFFECTS):
+		data[TerrainLua.SAVED_EFFECTS] = saved[TerrainLua.SAVED_EFFECTS]
 	var sim := make_sim(data, int(saved.seed))
+	if sim == null:
+		return _failure(data.get("terrain_lua_problem", ""))
 	if not sim.prepare_checkpoint() or not sim.restore_checkpoint(checkpoint):
 		return _failure(sim.checkpoint_problem)
 	if sim.tick != int(saved.tick) or sim.winner != -1:

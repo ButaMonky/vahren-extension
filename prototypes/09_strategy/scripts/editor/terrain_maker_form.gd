@@ -124,7 +124,8 @@ func setup(defs: Dictionary) -> void:
 	lua_source.name = "TerrainMakerLua"
 	lua_source.custom_minimum_size.y = 120
 	lua_source.gutters_draw_line_numbers = true
-	lua_source.placeholder_text = 'log("戦闘開始 " .. terrain_id)'
+	lua_source.placeholder_text = '-- 記録する: log(terrain_id)\n-- この地形に毒を付ける: add_terrain_effect("poison")'
+	lua_source.tooltip_text = "add_terrain_effect(効果ID, 重数) でこの戦闘だけ地形に効果を足します。重数は省略できます。"
 	add_child(lua_source)
 	lua_source.text_changed.connect(func(): _change("battle_start_lua",lua_source.text))
 	title_field.text_changed.connect(func(value): _change("name",value))

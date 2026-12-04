@@ -85,7 +85,7 @@ func save_game(slot: int) -> bool:
 
 
 # 戦闘中は戦略の状態と出撃の記録を同じ枠に確定する。
-func save_active_battle(sim, seed_value: int, camera_state: Dictionary) -> bool:
+func save_active_battle(sim, seed_value: int, camera_state: Dictionary, terrain_lua_effects: Array = []) -> bool:
 	save_problem = ""
 	if core == null or battle_request.is_empty() or sim.winner != -1:
 		save_problem = "進行中の戦略戦闘を保存できます。"
@@ -99,6 +99,8 @@ func save_active_battle(sim, seed_value: int, camera_state: Dictionary) -> bool:
 	payload["active_battle"] = {"version": ActiveBattle.VERSION, "id": id,
 		"attack": battle_request.attack, "seed": seed_value, "tick": sim.tick,
 		"checkpoint": Marshalls.raw_to_base64(checkpoint), "view": camera_state}
+	if not terrain_lua_effects.is_empty():
+		payload.active_battle[preload("terrain_lua.gd").SAVED_EFFECTS] = terrain_lua_effects
 	if not _write_slot(0, payload):
 		return false
 	battle_save_id = id
