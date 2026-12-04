@@ -24,11 +24,12 @@ func _initialize() -> void:
 	_check_child_shot()
 	_check_child_selection()
 	_check_child_limit()
+	_check_field_options()
 	print("射程切れの派生　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
 
-func _fixture(on_expiry: bool, hit: bool, independent := false, flight_interval := 0.0, child := false, selection := "", seed := 83) -> Object:
+func _fixture(on_expiry: bool, hit: bool, independent := false, flight_interval := 0.0, child := false, selection := "", seed := 83, field_groups := {}, tick_rate := 30) -> Object:
 	var battle: Object = ClassDB.instantiate("BattleNative")
 	var height_map := PackedInt32Array()
 	var walk := PackedByteArray()
@@ -39,7 +40,7 @@ func _fixture(on_expiry: bool, hit: bool, independent := false, flight_interval 
 	walk.fill(1)
 	cost.fill(10)
 	battle.set_map(12, 12, height_map, walk, cost, height_map)
-	battle.set_rules({"tick_rate": 30, "damage_random": 0.0})
+	battle.set_rules({"tick_rate": tick_rate, "damage_random": 0.0})
 	var shooter := {
 		"hp": 100, "atk": 20, "range": 8.0, "radius": 0.35, "speed": 0.0,
 		"ranged": true, "cooldown": 2.0, "homing_shot": {"speed": 15.0, "distance": 2.0 if child else (8.0 if hit else 1.0)},
@@ -58,6 +59,7 @@ func _fixture(on_expiry: bool, hit: bool, independent := false, flight_interval 
 	if not selection.is_empty():
 		shooter.homing_children = {"mode": selection, "interval": 0.1, "power": 0.5,
 			"projectiles": [{"speed": 30.0, "distance": 0.8}, {"speed": 45.0, "distance": 0.8}]}
+	shooter.merge(field_groups, true)
 	battle.add_unit_type(shooter)
 	battle.add_unit_type({"hp": 100, "atk": 0, "range": 0.0, "radius": 0.35,
 		"speed": 0.0, "ranged": true})
@@ -303,6 +305,106 @@ func _check_child_limit() -> void:
 			counts[slot] += 1
 	_check(counts == PackedInt32Array([85, 85, 85]),
 		"空きが候補数に足りない最後の周期は、同時発射の全候補を見送る")
+
+
+func _check_field_options() -> void:
+	var fields := [{"radius": 1.25, "duration": 0.4, "interval": 0.2, "atk_factor": 0.1},
+		{"radius": 2.25, "duration": 0.4, "interval": 0.2, "atk_factor": 0.1}]
+	var options := {"fields": fields, "mode": "together", "time": 0.2}
+	for hit: bool in [false, true]:
+		var battle := _fixture(false, hit, false, 0.0, false, "", 83,
+			{"field_options": {"impact" if hit else "range_end": options}, "impact_field": {}})
+		if not battle.has_method("get_ground_field_slots"):
+			_check(false, "設置技の候補を実戦で読み出せる")
+			return
+		for step in 75:
+			battle.step()
+			if not battle.get_ground_field_slots().is_empty():
+				break
+		var visible: PackedFloat32Array = battle.get_ground_fields()
+		var center := TARGET if hit else EXPIRY
+		_check(battle.get_ground_field_slots() == PackedInt32Array([0, 1])
+			and visible.size() == 14 and visible[3] == 1.25 and visible[10] == 2.25
+			and Vector2(visible[1], visible[2]).is_equal_approx(center)
+			and Vector2(visible[8], visible[9]).is_equal_approx(center),
+			"命中・射程切れの地点に候補ごとの半径で設置する")
+		var saved: PackedByteArray = battle.capture_checkpoint()
+		_check(saved.decode_u32(4) == 8 and battle.restore_checkpoint(saved),
+			"設置技の候補つき戦闘を保存して再開する")
+		_check(battle.get_ground_field_slots() == PackedInt32Array([0, 1]),
+			"再開しても候補の番号が同じ")
+	var ordered := options.duplicate()
+	ordered.mode = "ordered"
+	var battle := _fixture(false, true, false, 0.0, false, "", 83,
+		{"field_options": {"impact": ordered}, "impact_field": {}})
+	var sequence: Array[int] = []
+	var sequential_save: Object = ClassDB.instantiate("BattleNative")
+	var sequential_loaded := false
+	var sequential_same := true
+	for step in 225:
+		battle.step()
+		var slots: PackedInt32Array = battle.get_ground_field_slots()
+		if sequential_loaded:
+			sequential_save.step()
+			sequential_same = sequential_same and sequential_save.get_ground_field_slots() == slots
+		if not slots.is_empty() and (sequence.is_empty() or sequence.back() != slots[0]):
+			sequence.append(slots[0])
+			if sequence.size() == 1:
+				sequential_loaded = sequential_save.restore_checkpoint(battle.capture_checkpoint())
+	_check(sequential_loaded and sequential_same, "順番の途中から再開しても、次に選ぶ候補を保つ")
+	_check(sequence == [0, 1, 0], "同じ術者が命中を繰り返すと候補を順に選ぶ")
+
+
+	var wind := options.duplicate()
+	wind.time = 0.1
+	wind.mode = "ordered"
+	var distant := {"field_options": {"flight": wind}, "impact_field": {},
+		"homing_shot": {"speed": 4.0, "distance": 8.0}}
+	battle = _fixture(false, true, false, 0.0, false, "", 83, distant)
+	for step in 100:
+		battle.step()
+		if battle.get_ground_field_slots().size() >= 3:
+			break
+	_check(battle.get_ground_field_slots() == PackedInt32Array([0, 1, 0])
+		and battle.get_ground_field_channels() == PackedByteArray([2, 2, 2]),
+		"飛行中の候補は弾ごとに順番を繰り返し、命中用と区別できる")
+	battle = _fixture(false, true, false, 0.0, false, "", 83, distant, 5)
+	var slow_slots: Array[int] = []
+	for step in 80:
+		battle.step()
+		var slots: PackedInt32Array = battle.get_ground_field_slots()
+		if not slots.is_empty() and (slow_slots.is_empty() or slow_slots.back() != slots[-1]):
+			slow_slots.append(slots[-1])
+		if slow_slots.size() == 3:
+			break
+	_check(slow_slots == [0, 1, 0], "設置間隔が1刻み未満でも候補を飛ばさず1刻みごとに選ぶ")
+	var random := options.duplicate()
+	random.mode = "random"
+	var chosen := {}
+	var exactly_one := true
+	var resumed_same := true
+	for seed in range(80, 88):
+		battle = _fixture(false, true, false, 0.0, false, "", seed,
+			{"field_options": {"impact": random}, "impact_field": {}})
+		for step in 55:
+			battle.step()
+			if not battle.get_homing_shots().is_empty():
+				break
+		var resumed: Object = ClassDB.instantiate("BattleNative")
+		if not resumed.restore_checkpoint(battle.capture_checkpoint()):
+			resumed_same = false
+			continue
+		for step in 40:
+			battle.step()
+			resumed.step()
+			var slots: PackedInt32Array = battle.get_ground_field_slots()
+			resumed_same = resumed_same and slots == resumed.get_ground_field_slots()
+			if not slots.is_empty():
+				exactly_one = exactly_one and slots.size() == 1
+				chosen[slots[0]] = true
+				break
+	_check(exactly_one and chosen.has(0) and chosen.has(1), "抽選は1回につき候補を1種類だけ選ぶ")
+	_check(resumed_same, "飛行中に保存しても再開後の抽選結果は同じ")
 
 
 func _check(ok: bool, label: String) -> void:

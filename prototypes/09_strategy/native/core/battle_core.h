@@ -200,6 +200,15 @@ struct GroundFieldDef {
 	float atk_factor = 1;
 };
 
+struct GroundFieldOption {
+	GroundFieldDef def;
+	int effect = -1;
+};
+struct GroundFieldGroup {
+	std::vector<GroundFieldOption> options;
+	double time = 0;
+	int mode = CHILD_ORDERED;
+};
 constexpr int GROUND_FIELD_SOURCE_EFFECT = -2;
 constexpr int IMPACT_FIELD_LIMIT = 256;
 
@@ -210,6 +219,7 @@ struct GroundField {
 	int effect_override = GROUND_FIELD_SOURCE_EFFECT;
 	bool range_end = false;
 	bool in_flight = false;
+	int option_slot = -1;
 };
 
 struct AreaImpact {
@@ -241,6 +251,7 @@ struct UnitType {
 	GroundFieldDef range_end_field;
 	double range_end_field_delay = 0;
 	int range_end_field_effect = -1;
+	std::array<GroundFieldGroup, 3> field_groups;
 	GroundFieldDef flight_field;
 	double flight_field_interval = 0;
 	int flight_field_effect = -1;
@@ -324,6 +335,7 @@ struct AreaBurstState {
 };
 
 struct Unit {
+	std::array<uint32_t, 2> field_occurrences{};
 	ProjectileVolley volley;
 	StrikeState strike;
 	AreaBurstState area_burst;
@@ -409,6 +421,7 @@ public:
 	// 指定の印がある地形で兵種にかかる効果を追加する。
 	void add_unit_type_tag_apply(int type, int tag, const EffectApply &a) { if (type >= 0 && type < (int)types.size()) types[type].tag_applies.push_back({tag, a}); }
 	bool set_unit_type_on_hit_effect(int type, int def);
+	bool set_unit_type_field_option_effect(int type, int channel, int slot, int def);
 	bool set_unit_type_impact_field_effect(int type, int def, int channel = 0);
 	bool set_unit_type_homing_child_effect(int type, int def);
 	bool set_unit_type_homing_child_slot_effect(int type, int slot, int def);

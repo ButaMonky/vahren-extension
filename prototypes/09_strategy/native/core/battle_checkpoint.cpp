@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 7;
+constexpr uint32_t VERSION = 8;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -78,11 +78,14 @@ struct BattleCheckpoint {
 	CHECKPOINT_RECORD(ProjectileVolley, v.target, v.start_tick, v.next_shot, v.remaining, v.recovery_end)
 	CHECKPOINT_RECORD(AreaBurstDef, v.radius, v.windup, v.pulse_count, v.pulse_interval)
 	CHECKPOINT_RECORD(GroundFieldDef, v.radius, v.duration, v.interval, v.atk_factor)
+	CHECKPOINT_RECORD(GroundFieldOption, v.def, v.effect)
+	CHECKPOINT_RECORD(GroundFieldGroup, v.options, v.time, v.mode)
 	template <class A, class T> static void record_ground_field(A &io, T &v) {
 		io(v.source, v.start_tick, v.expire_tick, v.next_tick, v.pulse_index, v.center, v.def);
 		if (io.version >= 2) io(v.effect_override);
 		if (io.version >= 4) io(v.range_end);
 		if (io.version >= 5) io(v.in_flight);
+		if (io.version >= 8) io(v.option_slot);
 	}
 	template <class A> static void record(A &io, const GroundField &v) { record_ground_field(io, v); }
 	template <class A> static void record(A &io, GroundField &v) { record_ground_field(io, v); }
@@ -98,6 +101,7 @@ struct BattleCheckpoint {
 		if (io.version >= 5) io(v.flight_field, v.flight_field_interval, v.flight_field_effect);
 		if (io.version >= 6) io(v.homing_child, v.homing_child_interval, v.homing_child_power, v.homing_child_effect);
 		if (io.version >= 7) io(v.homing_child_options, v.homing_child_mode);
+		if (io.version >= 8) io(v.field_groups);
 	}
 	template <class A> static void record(A &io, const UnitType &v) { record_unit_type(io, v); }
 	template <class A> static void record(A &io, UnitType &v) { record_unit_type(io, v); }
@@ -112,10 +116,15 @@ struct BattleCheckpoint {
 	CHECKPOINT_RECORD(StrikeState, v.start_tick, v.target, v.point, v.hit, v.lunge_origin,
 			v.lunge_offset, v.lunge, v.interrupted)
 	CHECKPOINT_RECORD(AreaBurstState, v.start_tick, v.impact_tick, v.center, v.radius, v.pulse_index)
-	CHECKPOINT_RECORD(Unit, v.volley, v.strike, v.area_burst, v.summon_source, v.summon_alive,
+	template <class A, class T> static void record_unit(A &io, T &v) {
+		io(v.volley, v.strike, v.area_burst, v.summon_source, v.summon_alive,
 			v.summon_start, v.summon_due, v.id, v.team, v.type, v.squad, v.pos, v.facing, v.slot,
 			v.hp, v.max_hp, v.cooldown, v.radius, v.alive, v.fly, v.mt, v.fixed, v.auto_target,
-			v.target, v.next_search, v.h, v.effects, v.active, v.m_speed, v.m_atk, v.m_cooldown, v.m_def, v.m_range)
+			v.target, v.next_search, v.h, v.effects, v.active, v.m_speed, v.m_atk, v.m_cooldown, v.m_def, v.m_range);
+		if (io.version >= 8) io(v.field_occurrences);
+	}
+	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
+	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
 	CHECKPOINT_RECORD(Squad, v.form, v.hold, v.id, v.team, v.leader, v.members,
 			v.facing, v.goal, v.order, v.target_squad, v.path, v.path_i, v.path_tick, v.manual, v.alive)
 	CHECKPOINT_RECORD(Battle::TerrainCell, v.ground, v.cover)
@@ -320,6 +329,16 @@ struct BattleCheckpoint {
 					|| type.chain.max_hops < 0 || type.chain.max_hops > CHAIN_SHOT_MAX_HOPS) return false;
 		}
 		for (const UnitType &type : b.types) {
+			for (size_t channel = 0; channel < type.field_groups.size(); ++channel) {
+				const GroundFieldGroup &group = type.field_groups[channel];
+				if (group.options.empty()) continue;
+				if (type.homing.speed <= 0 || group.options.size() > HOMING_CHILD_OPTIONS
+						|| !(group.time >= (channel == 2 ? 0.1 : 0) && group.time <= 10)
+						|| group.mode < CHILD_ORDERED || group.mode > CHILD_TOGETHER) return false;
+				for (const GroundFieldOption &option : group.options) {
+					if (!valid_impact_field(option.def) || !optional_index(option.effect, b.effect_defs.size())) return false;
+				}
+			}
 			if (type.homing_child_options.empty()) continue;
 			if (type.homing_child_options.size() > HOMING_CHILD_OPTIONS || type.homing.speed <= 0
 					|| type.homing_child_mode < CHILD_ORDERED || type.homing_child_mode > CHILD_TOGETHER
@@ -377,6 +396,11 @@ struct BattleCheckpoint {
 					|| field.pulse_index < 0 || field.expire_tick < field.start_tick
 					|| (field.range_end && field.in_flight)
 					|| ((field.range_end || field.in_flight) && field.effect_override == GROUND_FIELD_SOURCE_EFFECT)) return false;
+			if (field.option_slot != -1) {
+				const int channel = field.in_flight ? 2 : int(field.range_end);
+				const auto &options = b.types[b.units[field.source].type].field_groups[channel].options;
+				if (!index(field.option_slot, options.size()) || field.effect_override == GROUND_FIELD_SOURCE_EFFECT) return false;
+			}
 			if (field.effect_override != GROUND_FIELD_SOURCE_EFFECT &&
 					(!optional_index(field.effect_override, b.effect_defs.size()) || !valid_impact_field(field.def)
 					|| field.start_tick > field.next_tick || !b.in_map(field.center) || ++followups > IMPACT_FIELD_LIMIT)) return false;
@@ -405,14 +429,18 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	writer.version = 1;
 	for (const UnitType &type : types) {
 		if (!type.homing_child_options.empty()) {
-			writer.version = 7;
-			break;
+			writer.version = std::max(writer.version, uint32_t(7));
 		}
-		if (type.homing_child.speed > 0) writer.version = 6;
+		if (type.homing_child.speed > 0) writer.version = std::max(writer.version, uint32_t(6));
 		else if (type.flight_field.radius > 0) writer.version = std::max(writer.version, uint32_t(5));
 		else if (type.range_end_field.radius > 0) writer.version = std::max(writer.version, uint32_t(4));
 		else if (type.impact_field_on_range_end) writer.version = std::max(writer.version, uint32_t(3));
 		else if (type.impact_field.radius > 0) writer.version = std::max(writer.version, uint32_t(2));
+	}
+	for (const UnitType &type : types) {
+		for (const GroundFieldGroup &group : type.field_groups) {
+			if (!group.options.empty()) writer.version = 8;
+		}
 	}
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
