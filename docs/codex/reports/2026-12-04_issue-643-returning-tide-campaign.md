@@ -24,6 +24,8 @@
 
 浮上前と浮上後の背景は、リポジトリの独自の攻城地図を元に OpenAI ImageGen で制作した。第三者のゲーム画像や音声は使っていない。演出は背景のフェードと字幕で表現した。
 
+![1920×1080の実画面で浮上した返し潮の灯台城](images/returning-tide-story-shot.png)
+
 ## 確認
 
 Godot 4.7.2 の専用試験はヘッドレス96件、Windows 1920×1080（Radeon、OpenGL互換描画）98件が成功し、失敗は0件だった。実描画では演出の浮上前後を撮影し、海面、城と桟橋、字幕、右下の「次へ」を確認した。作者画面から作品を読み込み、試遊タイトルで各勢力を選択し、野戦と攻城を「戦う（戦闘画面へ）」から開始した。部隊は通常戦闘の自動指揮で決着させた。
@@ -50,6 +52,7 @@ Godot 4.7.2 の専用試験はヘッドレス96件、Windows 1920×1080（Radeon
 allow: prototypes/09_strategy/data/strategy/returning_tide_campaign.json
 allow: prototypes/09_strategy/tests/check_returning_tide_campaign.gd
 allow: docs/codex/reports/2026-12-04_issue-643-returning-tide-campaign.md
+allow: docs/codex/reports/images/returning-tide-story-shot.png
 allow: prototypes/09_strategy/data/strategy/assets/returning_tide_keep_rise.png
 allow: prototypes/09_strategy/data/strategy/assets/returning_tide_keep_before.png
 ```
