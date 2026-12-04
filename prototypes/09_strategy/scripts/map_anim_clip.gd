@@ -30,13 +30,20 @@ static func from_art(art: Dictionary) -> Dictionary:
 		frames.append(frame)
 		images.append(image.get_region(Rect2i(frame.region)))
 	var foot:Array=art.get("foot",[width/2,image.get_height()-1])
+	var clip := timing(art, count)
+	clip.merge({"frames":frames, "images":images, "foot":Vector2(foot[0],foot[1])})
+	return clip
+
+
+# タイミングだけ使う場面では、画像を展開せずに同じ補間なしの時刻を用意する。
+static func timing(art: Dictionary, count: int) -> Dictionary:
 	var fps:=maxf(0.01,float(art.get("fps",12)))
 	# コマごとの表示時間（秒）。durations_ms が無ければ 1/fps ずつ
 	var times:Array[float]=[]
 	var ms:Array=art.get("durations_ms",[])
 	for i in count:
 		times.append(maxf(0.001,float(ms[i])/1000.0) if i<ms.size() else 1.0/fps)
-	return {"frames":frames,"images":images,"fps":fps,"foot":Vector2(foot[0],foot[1]),"times":times,"tags":art.get("tags",{})}
+	return {"fps":fps,"times":times,"tags":art.get("tags",{})}
 
 
 # 時刻 t（秒）に見せるコマの番号。loop なら繰り返す。tag（区切りの名前）があれば、その範囲だけを使う

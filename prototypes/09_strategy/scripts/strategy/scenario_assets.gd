@@ -30,9 +30,13 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 		_new_asset_prefix = "add-" + Crypto.new().generate_random_bytes(16).hex_encode() + "-"
 	else:
 		payload[WORK_ID] = Crypto.new().generate_random_bytes(16).hex_encode()
-	_update_paths(payload, _pack_external)
-	if not problem.is_empty():
-		return ERR_INVALID_DATA
+	for ref: Dictionary in _references(payload):
+		if ref.kind == "frame_png" and not _exists(_source_path(ref), ref.kind):
+			problem = "%s の画像を開けません：%s" % [ref.label, ref.path]
+			return ERR_INVALID_DATA
+		ref.owner[ref.key] = _pack_external(ref.path, ref.kind)
+		if not problem.is_empty():
+			return ERR_INVALID_DATA
 	if DirAccess.dir_exists_absolute(folder) or FileAccess.file_exists(folder):
 		problem = "同じ名前の作品フォルダーがあるため書き出せません。別の保存先を選んでください。"
 		return ERR_ALREADY_EXISTS
@@ -88,7 +92,19 @@ func _retain_package_assets(source_root: String) -> void:
 
 # 持ち運び用の明示した参照だけを、新しいシナリオの場所から開く。
 func resolve(data: Dictionary, root: String, allow_missing := false, check_map_header := false) -> void:
-	_update_paths(data, _resolve_path.bind(root, allow_missing, check_map_header))
+	for ref: Dictionary in _references(data):
+		var resolved := _resolve_path(ref.path, ref.kind, root, allow_missing, check_map_header)
+		ref.owner[ref.key] = resolved
+		if ref.kind == "frame_png" and ref.path.begins_with(PREFIX) and _embedded_frame_missing(ref, resolved):
+			if allow_missing:
+				has_missing = true
+			else:
+				problem = "%s の画像を開けません：%s" % [ref.label, ref.path]
+
+
+func _embedded_frame_missing(ref: Dictionary, resolved: String) -> bool:
+	var missing_only: bool = problem == "作品のフォルダーに素材が見つかりません：" + ref.path
+	return (problem.is_empty() or missing_only) and not _exists(resolved, ref.kind)
 
 
 # 参照と使用箇所を同時に集め、壊れた親素材と動きの部品を区別する。
@@ -130,6 +146,8 @@ static func _source_path(ref: Dictionary) -> String:
 
 
 static func _exists(path: String, kind: String) -> bool:
+	if kind == "frame_png":
+		return Cuts.FrameClip.readable_png(path)
 	if FileAccess.file_exists(path):
 		return true
 	if kind == "image":
@@ -221,6 +239,7 @@ static func _embedded_fields(path: String, base_ref: Dictionary) -> Array[Dictio
 			var context := {"route": "repair_embedded", "id": base_ref.id, "slot": "%s/%s/%d" % [base_ref.slot, program, index],
 				"map_slot": base_ref.slot, "map_path": path,
 				"label": "%s／地図「%s」／ギミック「%s」の%d番目の演出" % [base_ref.label, path.get_file(), program, index + 1]}
+			context.scene_name = String(track.get("shot_name", ""))
 			_shot_fields(out, track.shot, context)
 	return out
 
@@ -298,7 +317,7 @@ func replacement_problem(kind: String, path: String) -> String:
 	match kind:
 		"map":
 			return replacement_map_problem(path)
-		"image":
+		"image", "frame_png":
 			if not _png_signature(path) or Rig.read_image(path, path) == null:
 				return "開けるPNG画像を選んでください。"
 		"audio":
@@ -511,6 +530,18 @@ static func _shot_fields(out: Array[Dictionary], shot: Dictionary, parent: Dicti
 				_ref(out, track, "source", "rig" if rig else "image", _with_field(context, "source", "立ち絵の動き" if rig else "立ち絵画像"))
 			"audio":
 				_ref(out, track, "source", "audio", _with_field(context, "source", "音声"))
+			Cuts.FRAME_CLIP:
+				var clip: Variant = track.get("frame_clip")
+				if not clip is Dictionary or not clip.get("images") is Array:
+					continue
+				var scene_name := String(context.get("scene_name", ""))
+				if not scene_name.is_empty():
+					context.label = "場面「%s」／%s" % [scene_name, context.label]
+				for order in clip.images.size():
+					var image: Variant = clip.images[order]
+					if image is Dictionary:
+						var label := "コマ送り素材「%s」の画像%d" % [clip.get("name", clip.get("id", "")), order + 1]
+						_ref(out, image, "source", "frame_png", _with_field(context, "frame/%d" % order, label))
 
 
 static func _with_field(context: Dictionary, field: String, label: String) -> Dictionary:
@@ -535,6 +566,9 @@ static func _ref(out: Array[Dictionary], owner: Dictionary, key: Variant, kind: 
 
 # ゲーム本体の相対参照と res:// は別環境にもある。外部ファイルだけをコピーする。
 func _pack_external(path: String, kind: String) -> String:
+	# 台帳付きの素材は本体の res:// にあっても作品へ同梱する。
+	if kind == "frame_png":
+		return _plan_copy(ProjectSettings.globalize_path(Rig.image_path(Canvas.SOURCE_BASE, path)).simplify_path(), "image")
 	if path.begins_with("res://") or (not path.is_absolute_path() and not path.begins_with("user://")):
 		# 本体にある地図は従来の参照を保つ。同梱画像のある自作地図だけ一緒に運ぶ。
 		if kind == "map":
@@ -618,7 +652,7 @@ func _pack_battle_map(path: String, entry: Dictionary) -> void:
 		return
 	var resolved := BattleCutscene.resolve_map(map, path)
 	if not resolved.problem.is_empty():
-		problem = resolved.problem
+		problem = _describe_missing_frame(path, resolved.problem)
 		return
 	for shot: Dictionary in BattleCutscene.map_shots(map):
 		BattleCutscene.change_sources(shot, func(source: String, asset_kind: String) -> String:
@@ -714,7 +748,7 @@ func _check_battle_map(path: String, allow_missing := false, check_header := fal
 	var resolved := BattleCutscene.resolve_map(map, path)
 	if not resolved.problem.is_empty():
 		if not allow_missing or not String(resolved.problem).begins_with("戦闘の演出素材が見つかりません："):
-			problem = resolved.problem
+			problem = _describe_missing_frame(path, resolved.problem)
 			return
 		has_missing = true
 	for shot: Dictionary in BattleCutscene.map_shots(map):
@@ -729,6 +763,18 @@ func _check_battle_map(path: String, allow_missing := false, check_header := fal
 					else:
 						_update_rig_images(rig, _check_rig_image.bind(source, allow_missing))
 			return source)
+
+
+# 埋め込んだ演出のコマが欠けていたら、開けないパスを実際の使用箇所で案内する。
+static func _describe_missing_frame(path: String, fallback: String) -> String:
+	if not fallback.begins_with("戦闘の演出素材が見つかりません："):
+		return fallback
+	for ref: Dictionary in _embedded_fields(path, {"id":"", "slot":"", "label":"戦闘"}):
+		if ref.kind == "frame_png":
+			var absolute := _embedded_source(path, ref.path)
+			if (fallback.ends_with(absolute) or fallback.ends_with(ref.path)) and not _exists(absolute, ref.kind):
+				return "戦闘の演出素材が見つかりません。%s の画像を開けません：%s" % [ref.label, ref.path]
+	return fallback
 
 
 static func _valid_battle_map_header(map: Variant) -> bool:

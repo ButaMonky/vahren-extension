@@ -83,14 +83,17 @@ const TRAIL_INTERVAL_MAX := 1.0
 const LAYER_BLENDS := {"normal": "通常", "add": "加算", "multiply": "乗算", "screen": "スクリーン"}
 const PARTICLE_BLENDS := {"normal": "通常", "add": "加算"}
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
+const FrameClip := preload("cutscene_frame_clip.gd")
+const FRAME_CLIP := "frame_clip"
 const KINDS := {
-	"background": "背景", "portrait": "立ち絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "caption": "字幕",
+	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "caption": "字幕",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
 	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", COMPOSITION: "演出の参照",
 }
 const AUDIO_GROUPS := {"voice": "台詞", "music": "音楽", "sfx": "効果音"}
 const AUDIO_MIX_FIELDS := ["voice", "music", "sfx", "duck_music"]
 const CHANNELS := {
+	FRAME_CLIP: {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0},
 	"background": {"x": 0.0, "y": 0.0, "scale": 1.0, "opacity": 1.0},
 	"portrait": {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0,
 		"clip": "idle", "expression": "", "mouth": "", "facing": "near", "silhouette": 0.0},
@@ -112,7 +115,7 @@ const CAPTION_FIELDS := {
 	"outline_size": ["縁取りの太さ", 0.0, 24.0, 1.0, "px"],
 	"reveal_speed": ["文字送りの速さ", 0.0, 120.0, 1.0, "文字/秒"],
 }
-const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", "caption": "captions",
+const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", FRAME_CLIP: "portraits", "caption": "captions",
 	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions",
 	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles"}
 const CAMERA_ZOOM_MIN := 0.1
@@ -248,6 +251,14 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "トラック「%s」の音の区分を確認してください。" % track.id
 		if not track.get("source", "") is String:
 			return "トラック「%s」の素材名を確認してください。" % track.id
+		if track.has("frame_clip"):
+			var clip: Variant = track.frame_clip
+			var tag: Variant = track.get("frame_tag", "")
+			if kind != FRAME_CLIP or not FrameClip.valid(clip) or not tag is String \
+					or (not tag.is_empty() and not clip.get("tags", {}).has(tag)):
+				return "帯「%s」のコマ送り素材と区間を確認してください。" % track.id
+		elif track.has("frame_tag"):
+			return "帯「%s」の区間を使うコマ送り素材を選んでください。" % track.id
 		if track.has("frame") and (kind != "portrait" or not _valid_portrait_frame(track.frame)):
 			return "トラック「%s」の立ち絵の枠を確認してください。" % track.id
 		if track.has("mask") and (kind not in MASKABLE_KINDS or not _valid_mask(track.mask)):
@@ -631,7 +642,13 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		else:
 			var frame := {"id": track.id, "source": track.get("source", ""),
 				"offset": key_time, "pose": pose, "track": track}
-			if kind == "portrait":
+			if kind == FRAME_CLIP:
+				if not track.has("frame_clip"):
+					continue
+				frame["frame_clip"] = track.frame_clip
+				frame["frame_tag"] = track.get("frame_tag", "")
+				frame["blend"] = "normal"
+			elif kind == "portrait":
 				frame["mask"] = _sample_mask(track, key_time)
 				frame["blend"] = track.get("blend", "normal")
 				# 停止中の編集でも前に描いた枠と比較できるよう、設定を写す。
