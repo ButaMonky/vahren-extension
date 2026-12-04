@@ -316,6 +316,10 @@ func _process(delta: float) -> void:
 		view.terrain_changed(sim.gimmicks.changed)
 		sim.gimmicks.changed.clear()
 	gimmick_view.update(sim.tick * sim.dt + (0.0 if paused else _acc), delta, not paused)
+	# 全面演出が隠す描画だけ省く。戦闘と戦場の更新はそのまま続ける。
+	var show_battle := not gimmick_view.covers_battle_view()
+	view.visible = show_battle
+	(hud.get_parent() as CanvasLayer).visible = show_battle
 	# Tab を押している間は、木・飾りをまとめて網点で薄くする（部隊を見失ったとき）
 	var typing := is_instance_valid(_hit_log) and _hit_log.editing_filter()
 	var tab := not typing and Input.is_key_pressed(KEY_TAB)

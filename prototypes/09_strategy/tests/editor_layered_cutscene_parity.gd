@@ -108,12 +108,29 @@ func _battle(path: String) -> void:
 	battle.paused = false
 	battle._process(0.0)
 	if _check(_matches(view, AT), "受け取った作品の通常戦闘でLuaから演出が始まる"):
+		var world: CanvasItem = battle.view
+		var hud_layer: CanvasLayer = battle.hud.get_parent()
+		_check(not world.visible and not hud_layer.visible, "不透明な全面演出の間は背後を描かない")
+		view._cutscene.set_particle_map_projector(func(_anchor: Dictionary) -> Array: return [])
+		battle._process(0.0)
+		_check(world.visible and hud_layer.visible, "地図上の粒子を使う透過演出では戦場とHUDを描く")
+		view._cutscene.set_particle_map_projector(Callable())
+		battle._process(0.0)
+		_check(not world.visible and not hud_layer.visible, "全面演出に戻ると背後を再び隠す")
 		battle.set_process(false)
 		battle.paused = true
+		if DisplayServer.get_name() != "headless":
+			var covered := await _screen()
+			world.show()
+			hud_layer.show()
+			var complete := await _screen()
+			battle._process(0.0)
+			_check(covered.get_data() == complete.get_data(), "背後の描画を省いても全面演出の画素は一致する")
 		await _audit(view._cutscene, "通常戦闘")
 		_tick_to(battle, 4.0)
 		battle._process(0.0)
 		_check(not _visible(view) and view._cutscene._playing.is_empty(), "演出終了で戦場に戻り音を止める")
+		_check(world.visible and hud_layer.visible, "演出の終了フレームで戦場とHUDの描画を戻す")
 	bridge.battle_request = {}
 	change_scene_to_file("res://scenes/strategy.tscn")
 	await scene_changed

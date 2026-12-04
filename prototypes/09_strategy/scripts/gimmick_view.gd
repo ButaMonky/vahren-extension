@@ -306,6 +306,11 @@ func _add_cutscene_canvas(transparent: bool) -> CutsceneCanvas:
 	return canvas
 
 
+func covers_battle_view() -> bool:
+	return not is_instance_valid(cutscene_preview_space) and is_instance_valid(_cutscene) \
+		and _cutscene.is_visible_in_tree() and _cutscene.draws_opaque_backdrop()
+
+
 # 下見だけは地図編集の区画に収める。通常戦闘は画面全体を使う。
 func _place_cutscene(canvas: CutsceneCanvas) -> void:
 	if is_instance_valid(cutscene_preview_space):

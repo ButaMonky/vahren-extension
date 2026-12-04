@@ -1208,8 +1208,12 @@ func _background_camera(frame: Dictionary, camera: Transform2D) -> Transform2D:
 	return camera
 
 
+func draws_opaque_backdrop() -> bool:
+	return (not _inside_composition or _opaque_glow_source) and not _particle_map_projector.is_valid()
+
+
 func _draw() -> void:
-	if (not _inside_composition or _opaque_glow_source) and not _particle_map_projector.is_valid():
+	if draws_opaque_backdrop():
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#10171f"))
 	if _pose.is_empty() or _glow_scene != null:
 		return
