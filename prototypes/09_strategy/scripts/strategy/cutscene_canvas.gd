@@ -46,6 +46,7 @@ var _grayscale_material: ShaderMaterial
 var _captions: Control
 var _particle_texture: GradientTexture2D
 var _particle_births := {}
+var _bone_origins := Cuts.bone_origins(_rig)
 var _particle_layer: Control
 var _particle_outputs := {}
 var _particle_resolution := Vector2i.ZERO
@@ -133,6 +134,7 @@ func present(document: Dictionary) -> void:
 	shot = document
 	_textures.clear()
 	_rigs.clear()
+	_bone_origins.clear()
 	_sounds.clear()
 	_particle_births.clear()
 	_sprite_tracks.clear()
@@ -223,7 +225,7 @@ func seek(time: float, playing := false) -> void:
 # 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
 func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool,
 		preview := false, allow_trails := true) -> Dictionary:
-	var pose := Cuts.sample(document, at, allow_trails and draw_branch)
+	var pose := Cuts.sample(document, at, allow_trails and draw_branch, _bone_origins if draw_branch else null)
 	if pose.has("has_battle_particles") and not _particle_map_projector.is_valid():
 		pose.particles = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("space") != "battle")
 		pose.erase("has_battle_particles")
@@ -445,7 +447,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 				return true
 			if key == "particles" and (a.offset != b.offset or a.get("blend") != b.get("blend")
 					or a.get("space") != b.get("space") or a.get("anchor") != b.get("anchor")
-					or a.get("followup") != b.get("followup")):
+					or a.get("followup") != b.get("followup") or a.get("bone_origin") != b.get("bone_origin")):
 				return true
 			if key == "captions" and a.visible_characters != b.visible_characters:
 				return true

@@ -695,6 +695,50 @@ static func sample(data: Dictionary, clip_id: String, time: float, facing: Strin
 	return _sample_pose(data, clip, _clip_time(clip, time), facing, locked_target, expression, mouth, corrections)
 
 
+# 一つの骨までの親子の順を前もって取り出す。絵やメッシュはこの計算には要らない。
+static func bone_chain(data: Dictionary, bone_id: String) -> Array[Dictionary]:
+	var definitions := {}
+	for bone: Dictionary in data.get("bones", []):
+		definitions[bone.id] = bone
+	var chain: Array[Dictionary] = []
+	var seen := {}
+	while not bone_id.is_empty():
+		if not definitions.has(bone_id) or seen.has(bone_id):
+			return []
+		seen[bone_id] = true
+		var bone: Dictionary = definitions[bone_id]
+		chain.append(bone)
+		bone_id = bone.get("parent", "")
+	chain.reverse()
+	return chain
+
+
+# クリップの間に動かない骨は、出生時刻ごとに計算し直さず元と同じ順に掛ける。
+static func prepare_bone_transform(data: Dictionary, clip_id: String, chain: Array[Dictionary]) -> Dictionary:
+	var clip: Dictionary = data.get("clips", {}).get(clip_id, {})
+	var tracks: Dictionary = clip.get("tracks", {})
+	var samples := []
+	for bone: Dictionary in chain:
+		var lanes: Dictionary = tracks.get(bone.id, {})
+		if lanes.is_empty():
+			samples.append(_sample_transform(bone, lanes, 0.0))
+		else:
+			samples.append([bone, lanes])
+	return {"clip":clip, "samples":samples}
+
+
+# 姿勢全体の描画と同じ補間・拡大・回転で、親から先端までの変換を積む。
+static func sample_bone_transform(prepared: Dictionary, time: float) -> Transform2D:
+	var elapsed := _clip_time(prepared.clip, time)
+	var transform := Transform2D.IDENTITY
+	for step: Variant in prepared.samples:
+		if step is Transform2D:
+			transform *= step
+		else:
+			transform *= _sample_transform(step[0], step[1], elapsed)
+	return transform
+
+
 # 待機と歩行はそれぞれの長さで進め、骨を親につなぐ前に姿勢を混ぜる。
 static func sample_locomotion(data: Dictionary, time: float, facing: String, walk_weight: float) -> Dictionary:
 	if not is_finite(walk_weight) or walk_weight <= 0.0:

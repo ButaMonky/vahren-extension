@@ -741,6 +741,7 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	_terrain_windowed = windowed_terrain and maxi(bg_size.x, bg_size.y) > FULL_SURFACE_LIMIT
 	_terrain_window = Rect2() if _terrain_windowed else Rect2(Vector2.ZERO, Vector2(bg_size))
 	renderer.windowed_chunks = _terrain_windowed
+	renderer.surface_height_ceiling = maxh
 	renderer.setup(sim.map, ts, int(sim.rules["max_step"]))
 	renderer.collect_waterfalls(off)
 	# 背景は地形や表示範囲が変わったときだけ描き、カメラからは画像として参照する。
@@ -951,8 +952,8 @@ func _update_terrain_window() -> void:
 	var size := (padded.size / SURFACE_ALIGN).ceil() * SURFACE_ALIGN
 	var origin := (padded.get_center() - size * 0.5).floor()
 	_terrain_window = Rect2(origin, size)
-	if renderer.prepare_surface(_terrain_window, off):
-		_add_statics()
+	renderer.prepare_surface(_terrain_window, off)
+	_add_statics()
 	_bg_display.position = origin
 	_bg_full.position = -origin
 	_depth_full.position = -origin
@@ -1023,6 +1024,7 @@ func inherit_batch_assets(previous) -> void:
 	_obj_foot = previous._obj_foot
 	_obj_img = previous._obj_img
 	_break_clips = previous._break_clips
+	_loop_clips = previous._loop_clips.duplicate()
 	_rig_view.inherit_atlas(previous._rig_view)
 
 func _build_batch() -> void:
@@ -1162,6 +1164,11 @@ func _build_atlas() -> void:
 		images.append([ts.decos[id]["image"], ts.decos[id]["foot"]])
 	var obj_slot := _obj_slot
 	obj_slot.clear()
+	# 同じ物やアニメのIDが地図によって別の絵を指すことがある。
+	_obj_tex.clear()
+	_obj_img = {}
+	_obj_foot = {}
+	_loop_sig.clear()
 	_break_clips.clear()
 	for def: Dictionary in sim.map.object_defs.values():
 		var clip_id := String(def.get("break_anim", ""))
@@ -1180,7 +1187,11 @@ func _build_atlas() -> void:
 	for def: Dictionary in sim.map.object_defs.values():
 		var loop_id := String(def.get("anim", ""))
 		if loop_id.is_empty() or _loop_clips.has(loop_id): continue
-		var lclip := preload("map_anim_clip.gd").get_clip(loop_id)
+		var lclip: Dictionary
+		if sim.map.object_loop_clips.has(loop_id):
+			lclip = preload("map_anim_clip.gd").from_art(sim.map.object_loop_clips[loop_id])
+		else:
+			lclip = preload("map_anim_clip.gd").get_clip(loop_id)
 		if lclip.is_empty(): continue
 		_loop_clips[loop_id] = lclip
 		for frame in lclip.images.size():
@@ -1268,9 +1279,18 @@ func _add_statics() -> void:
 	for d in renderer.decos:
 		var info: Dictionary = ts.decos[d["id"]]
 		var p: Vector2 = d["pos"]
-		var at: Vector2 = world(p.x, p.y, renderer.ground_at(p.x, p.y)) - info["foot"]
-		if _terrain_windowed and not _terrain_window.intersects(Rect2(at, Vector2(info.image.get_size()))):
-			continue
+		var at: Vector2
+		if _terrain_windowed:
+			# 地面の角と素材が同じ飾りは、窓が移るたびに投影し直さない。
+			if not d.has("screen_rect"):
+				var top_left: Vector2 = world(p.x, p.y, renderer.ground_at(p.x, p.y)) - info["foot"]
+				d["screen_rect"] = Rect2(top_left, Vector2(info.image.get_size()))
+			var rect: Rect2 = d["screen_rect"]
+			if not _terrain_window.intersects(rect):
+				continue
+			at = rect.position
+		else:
+			at = world(p.x, p.y, renderer.ground_at(p.x, p.y)) - info["foot"]
 		batcher.add_static(_kind_of[_deco_slot[d["id"]]], at, p.x + p.y, 0.3)
 	for ob in sim.map.objects:
 		if ob.def.get("decal", false): continue
@@ -1508,6 +1528,11 @@ func _break_key(clip_id: String, frame: int) -> String:
 	return "@break/%s/%d" % [clip_id,frame]
 
 
+func object_loop_active(ob: Dictionary) -> bool:
+	return ob.def.has("anim") and not ob.def.get("decal", false) \
+		and _loop_clips.has(String(ob.def.anim)) and String(ob.get("state", "")) in ["", "normal"]
+
+
 # ループする物の、いま見せるコマ（物ごとに少しずらして、そろって揺れないようにする）
 func _loop_frame(ob: Dictionary) -> int:
 	var clip: Dictionary = _loop_clips[String(ob.def.anim)]
@@ -1523,7 +1548,7 @@ func ob_key(ob: Dictionary) -> String:
 	if ob.has("_initial_id"):
 		for play in _break_plays:
 			if is_same(play.ob, ob): return _break_key(play.clip_id, play.frame)
-	if ob.def.has("anim") and String(ob.get("state", "")) in ["", "normal"] and _loop_clips.has(String(ob.def.anim)):
+	if ob.has("x") and object_loop_active(ob):
 		return _loop_key(String(ob.def.anim), _loop_frame(ob))
 	if ob.get("state","") == "broken" and ob.def.has("break_anim"):
 		var clip_id := String(ob.def.break_anim)
@@ -1563,8 +1588,11 @@ func _ob_art_plain(ob: Dictionary) -> Array:
 		base = [def["_link_img"][int(ob["link"])], Vector2(def["foot"][0], def["foot"][1])]
 	elif def.has("_img"):
 		base = [def["_img"], Vector2(def["foot"][0], def["foot"][1])]
-	else:
+	elif def.has("image"):
 		base = [TilesetRes.load_png(String(def["image"])), Vector2(def["foot"][0], def["foot"][1])]
+	else:
+		# 欠落は開いた時の案内に出す。画像だけがなくても物の定義は残す。
+		base = [Image.create_empty(1, 1, false, Image.FORMAT_RGBA8), Vector2.ZERO]
 	var st := String(ob.get("state", ""))
 	if st == "" or st == "normal":
 		return base
@@ -1746,6 +1774,8 @@ func rebuild_batch() -> void:
 func ground_corners(r: Rect2i) -> PackedFloat32Array:
 	var c: PackedFloat32Array = renderer.native.corners_rect(r)
 	var m = sim.map
+	if _terrain_windowed and r.get_area() >= 4096 and m.obj_add.count(0) == m.obj_add.size():
+		return c
 	var k := 0
 	for y in range(r.position.y, r.end.y):
 		for x in range(r.position.x, r.end.x):
@@ -1942,6 +1972,9 @@ func _apply_terrain_changes() -> void:
 	var before := renderer.screen_rect(b.grow(2).intersection(all), off)
 	var tq := Time.get_ticks_usec()
 	var r2 := renderer.update_cells(cells)
+	if _terrain_windowed and _terrain_window.has_area():
+		# 新しい高台が窓に届くと、これまでより遠くの色素材が必要になる。
+		renderer.prepare_surface(_terrain_window, off)
 	var t_upd := (Time.get_ticks_usec() - tq) / 1000.0
 	if _area_burst_layer != null:
 		_area_burst_layer.ground_changed(r2)
@@ -2051,7 +2084,7 @@ func _advance_loops() -> bool:
 	if _loop_clips.is_empty(): return false
 	var sig := PackedInt32Array()
 	for ob in sim.map.objects:
-		if ob.def.has("anim") and _loop_clips.has(String(ob.def.anim)) and String(ob.get("state", "")) in ["", "normal"]:
+		if object_loop_active(ob):
 			sig.append(_loop_frame(ob))
 	if sig == _loop_sig: return false
 	_loop_sig = sig

@@ -9,6 +9,13 @@ static func get_clip(id:String) -> Dictionary:
 	if _clips.has(id): return _clips[id]
 	var art:=Library.load_anim(id)
 	if art.is_empty(): return {}
+	_clips[id]=from_art(art)
+	return _clips[id]
+
+
+# 地図固有の画像は世界共通のIDキャッシュに加えない。
+static func from_art(art: Dictionary) -> Dictionary:
+	if art.is_empty(): return {}
 	var image:Image=art._img
 	var atlas:=ImageTexture.create_from_image(image)
 	var count:=int(art.frames)
@@ -29,8 +36,7 @@ static func get_clip(id:String) -> Dictionary:
 	var ms:Array=art.get("durations_ms",[])
 	for i in count:
 		times.append(maxf(0.001,float(ms[i])/1000.0) if i<ms.size() else 1.0/fps)
-	_clips[id]={"frames":frames,"images":images,"fps":fps,"foot":Vector2(foot[0],foot[1]),"times":times,"tags":art.get("tags",{})}
-	return _clips[id]
+	return {"frames":frames,"images":images,"fps":fps,"foot":Vector2(foot[0],foot[1]),"times":times,"tags":art.get("tags",{})}
 
 
 # 時刻 t（秒）に見せるコマの番号。loop なら繰り返す。tag（区切りの名前）があれば、その範囲だけを使う
