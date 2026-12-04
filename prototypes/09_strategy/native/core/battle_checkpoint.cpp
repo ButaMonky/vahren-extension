@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 17;
+constexpr uint32_t VERSION = 18;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -170,6 +170,7 @@ struct BattleCheckpoint {
 		io(v.form, v.hold, v.id, v.team, v.leader, v.members,
 				v.facing, v.goal, v.order, v.target_squad, v.path, v.path_i, v.path_tick, v.manual, v.alive);
 		if (io.version >= 17) io(v.withdrawn);
+		if (io.version >= 18) io(v.follow_person, v.follow_target);
 	}
 	template <class A> static void record(A &io, const Squad &v) { record_squad(io, v); }
 	template <class A> static void record(A &io, Squad &v) { record_squad(io, v); }
@@ -457,6 +458,14 @@ struct BattleCheckpoint {
 			if (sq.id != &sq - b.squads.data() || !index(sq.team, 3) || !index(sq.leader, nu)
 					|| !optional_index(sq.target_squad, ns) || sq.order < ORDER_NONE || sq.order > ORDER_ATTACK
 					|| sq.path_i < 0 || static_cast<size_t>(sq.path_i) > sq.path.size()) return false;
+			if (!optional_index(sq.follow_person, nu) || !optional_index(sq.follow_target, nu)
+					|| (sq.follow_person < 0) != (sq.follow_target < 0)) return false;
+			if (sq.follow_person >= 0) {
+				const Squad &target = b.squads[b.units[sq.follow_target].squad];
+				if (sq.members.empty() || sq.members.front() != sq.follow_person
+						|| target.id == sq.id || target.members.empty() || target.members.front() != sq.follow_target
+						|| !sq.manual || b.units[sq.follow_person].fixed || b.units[sq.follow_target].fixed) return false;
+			}
 			bool evacuated = false;
 			for (int member : sq.members) {
 				if (!index(member, nu) || b.units[member].squad != sq.id) return false;
@@ -597,6 +606,7 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 			std::any_of(fields.begin(), fields.end(), explicit_cast))) writer.version = 15;
 	if (defeated_skills_enabled) writer.version = 16;
 	if (std::any_of(squads.begin(), squads.end(), [](const Squad &sq) { return sq.withdrawn; })) writer.version = 17;
+	if (std::any_of(squads.begin(), squads.end(), [](const Squad &sq) { return sq.follow_target >= 0; })) writer.version = 18;
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};

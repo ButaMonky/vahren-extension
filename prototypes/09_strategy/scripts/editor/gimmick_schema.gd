@@ -26,6 +26,8 @@ const TYPES := [
 	["person_arrival", "予備隊を登場させる", "#7edac8", "編成に含む人材を予備隊にし、指定時刻に区域へ登場させる"],
 	["battle_finish", "戦闘の勝敗を決める", "#f7d981", "台本の指定時刻に戦闘を終える。攻め側と守り側のどちらが勝つかを選ぶ"],
 	["person_withdraw", "人材の部隊を撤退させる", "#a9cbe4", "指定時刻に、人材の部隊の生存者が戦場を離れる。本人が倒れていても後任の隊長と残った兵は帰還する"],
+	["person_follow", "人材の部隊を追従させる", "#98cdb5", "指定した部隊が味方または敵の人材本人を追う。プレイヤーや台本が別の移動を命じたとき、または追従先の本人が倒れるか撤退したときに追従を終える"],
+	["person_release", "部隊の追従を解除する", "#c3cdb5", "指定した部隊の追従を終え、通常の行動に戻す"],
 ]
 const EASES := ["linear", "in", "out", "inout", "step"]
 const EASE_NAMES := ["一定", "ゆっくり始まる", "ゆっくり終わる", "両方ゆっくり", "急に変わる"]
@@ -70,6 +72,8 @@ static func make(type: String, t: float, map) -> Dictionary:
 		"deadline_change": return {"type": type, "at": t, "seconds": 30}
 		"battle_finish": return {"type": type, "at": t, "side": "attack"}
 		"person_withdraw": return {"type": type, "at": t, "person": ""}
+		"person_follow": return {"type": type, "at": t, "person": "", "target": ""}
+		"person_release": return {"type": type, "at": t, "person": ""}
 		"person_march", "person_arrival": return {"type": type, "at": t, "person": "", "area": ""}
 		"hazard": return {"type": type, "t0": t, "t1": t + 3, "shape": "rect", "rect": area, "dps": 20, "push": [0, 0]}
 	return {"type": type}
@@ -134,7 +138,7 @@ static func marks(tr: Dictionary) -> Array:
 		return [["deadline_change_at", 0, float(tr.get("at", 0.0))]]
 	if tr["type"] == "battle_finish":
 		return [["battle_finish_at", 0, float(tr.get("at", 0.0))]]
-	if tr["type"] in ["person_march", "person_arrival", "person_skill", "person_skill_area", "defeated_skill", "person_withdraw"]:
+	if tr["type"] in ["person_march", "person_arrival", "person_skill", "person_skill_area", "defeated_skill", "person_withdraw", "person_follow", "person_release"]:
 		return [["person_march_at", 0, float(tr.get("at", 0.0))]]
 	if tr["type"] == "lightning":
 		for i in tr["at"].size():
@@ -229,6 +233,13 @@ static func fields(type: String) -> Array:
 		"person_withdraw":
 			return [{"key": "at", "label": "撤退する時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
 				{"key": "person", "label": "撤退する部隊の人材ID", "kind": "text"}]
+		"person_follow":
+			return [{"key": "at", "label": "追従を始める時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "person", "label": "追従する部隊の人材ID", "kind": "text"},
+				{"key": "target", "label": "追従先の人材ID（味方・敵）", "kind": "text"}]
+		"person_release":
+			return [{"key": "at", "label": "追従を終える時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "person", "label": "追従を解除する部隊の人材ID", "kind": "text"}]
 		"person_march", "person_arrival":
 			return [{"key": "at", "label": "時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
 				{"key": "person", "label": "人材ID", "kind": "text"},

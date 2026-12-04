@@ -111,6 +111,9 @@ public:
 	void set_cells(const PackedInt32Array &cells, const PackedInt32Array &heights, const PackedByteArray &walk,
 			const PackedInt32Array &move_cost, const PackedInt32Array &terrain_effects);
 	void order_move(int squad, Vector2 p);
+	void order_follow(int person, int target) { battle.order_follow(person, target); }
+	void stop_follow(int person) { battle.stop_follow(person); }
+	PackedInt32Array get_following_squads() const;
 	void order_attack(int squad, int target);
 	void set_auto_team(int team, bool on);
 

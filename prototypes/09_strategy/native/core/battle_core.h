@@ -484,6 +484,7 @@ struct Squad {
 	int path_i = 0, path_tick = -1000;
 	bool manual = false, alive = true;
 	bool withdrawn = false;            // 戦闘不能と区別して生存者を戦略へ返す。
+	int follow_person = -1, follow_target = -1;
 };
 
 // 表示側へ渡す「この刻みに起きたこと」
@@ -557,7 +558,7 @@ public:
 	// 作戦の命令をやめて、CPU のふだんの動き（近くの敵を選ぶ）に戻す
 	// 味方だけ通れる門のマスを丸ごと入れ替える（cells と teams は同じ長さ）
 	void set_gate_cells(const std::vector<int> &cells, const std::vector<int> &teams);
-	void release_squad(int squad) { if (squad >= 0 && squad < (int)squads.size()) { Squad &q = squads[squad]; q.manual = false; q.order = ORDER_NONE; q.target_squad = -1; q.path.clear(); } }
+	void release_squad(int squad);
 	void finish_setup();
 
 	// ---- 進める ----
@@ -572,6 +573,8 @@ public:
 	void set_cells(const std::vector<int> &cells, const std::vector<int> &heights, const std::vector<uint8_t> &walk,
 			const std::vector<int> &move_cost, const std::vector<uint32_t> &terrain_effects);
 	void order_move(int squad, Vec2 p);
+	void order_follow(int person, int target);
+	void stop_follow(int person);
 	void order_attack(int squad, int target);
 	void queue_person_skill(int caster, int target, int profile = -1);
 	void queue_person_skill_at(int caster, Vec2 point, int profile = -1);
@@ -690,6 +693,7 @@ private:
 	void build_grid();
 	int nearest_enemy(const Unit &u, float r) const;
 	void update_squad(Squad &sq);
+	bool update_follow(Squad &sq, const Unit &leader);
 	void promote(Squad &sq);
 	void make_path(Squad &sq, const Unit &leader);
 	bool ordered_target(const Unit &u, const Unit &o) const;

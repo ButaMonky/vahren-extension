@@ -58,6 +58,9 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_hazard", "hazard"), &BattleNative::add_hazard);
 	ClassDB::bind_method(D_METHOD("switch_map", "w", "h", "heights", "walk", "move_cost", "terrain_effects", "positions"), &BattleNative::switch_map);
 	ClassDB::bind_method(D_METHOD("order_move", "squad", "p"), &BattleNative::order_move);
+	ClassDB::bind_method(D_METHOD("order_follow", "person", "target"), &BattleNative::order_follow);
+	ClassDB::bind_method(D_METHOD("stop_follow", "person"), &BattleNative::stop_follow);
+	ClassDB::bind_method(D_METHOD("get_following_squads"), &BattleNative::get_following_squads);
 	ClassDB::bind_method(D_METHOD("order_attack", "squad", "target"), &BattleNative::order_attack);
 	ClassDB::bind_method(D_METHOD("set_auto_team", "team", "on"), &BattleNative::set_auto_team);
 	ClassDB::bind_method(D_METHOD("enable_defeated_skills"), &BattleNative::enable_defeated_skills);
@@ -1213,6 +1216,15 @@ PackedInt32Array BattleNative::get_squad_members(int squad) const {
 		a.set(i, m[i]);
 	}
 	return a;
+}
+
+// 攻城AIが写し替えない部隊番号をまとめて返す。
+PackedInt32Array BattleNative::get_following_squads() const {
+	PackedInt32Array result;
+	for (const auto &sq : battle.squads) {
+		if (sq.alive && sq.follow_target >= 0) result.append(sq.id);
+	}
+	return result;
 }
 
 // 元の隊長が生きて撤退したかと、生き残った兵数を返す。
