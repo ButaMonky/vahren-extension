@@ -101,6 +101,7 @@ const CHANNELS := {
 	"background": {"x": 0.0, "y": 0.0, "scale": 1.0, "opacity": 1.0},
 	"portrait": {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0,
 		"clip": "idle", "expression": "", "mouth": "", "facing": "near", "silhouette": 0.0,
+		"expression_motion": "", "expression_progress": 0.0,
 		"figure_outline_size": 0.0, "figure_outline_color": "#101820ff"},
 	"camera": {"x": 960.0, "y": 540.0, "zoom": 1.0},
 	CAMERA_SHAKE: {},
@@ -629,6 +630,8 @@ static func is_discrete_channel(prop: String, value: Variant) -> bool:
 static func _value_matches(prop: String, value: Variant, example: Variant, kind: String) -> bool:
 	if MASK_CHANNELS.has(prop):
 		return _valid_mask_number(prop, value)
+	if prop == "expression_progress":
+		return _num(value) and value >= 0.0 and value <= 100.0
 	if prop == "figure_outline_size":
 		return _num(value) and value >= 0.0 and value <= FIGURE_OUTLINE_MAX
 	if prop == "figure_outline_color":
