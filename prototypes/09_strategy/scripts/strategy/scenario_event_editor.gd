@@ -15,6 +15,7 @@ const CONDITION_EXAMPLES := [
 	["遊んでいる勢力", "return faction_id() == 'blue'"],
 	["最後に選んだ選択肢", "return choice_value() == 'go'"],
 	["直前の戦闘の勝敗", "return battle_result() == 'win'"],
+	["直前の戦闘で撤退", "return battle_withdrew()"],
 	["拠点の持ち主", "return base_owner('base_id') == faction_id()"],
 	["人材の所在地", "return person_base('person_id') == 'base_id'"],
 	["年と月", "return year() == 1 and month() == 4"],
@@ -438,6 +439,9 @@ func _rebuild() -> void:
 			_multiline("出撃前に表示", n.get("text", ""), func(t: String): n.text = t)
 			_link(n, "勝った後", "win")
 			_link(n, "負けた後", "lose")
+			var retreat_options := {"": "負けた後と同じ"}
+			retreat_options.merge(_node_options())
+			_picker("撤退した後", retreat_options, n.get("retreat", ""), _set_retreat_link.bind(n)).name = &"BattleRetreatLink"
 		"end":
 			_multiline("結末", n.get("text", ""), func(t: String): n.text = t)
 			var endings := {null: "イベント共通の設定を使う", "": "この結末で終える"}
@@ -528,13 +532,17 @@ func _condition_editor(node: Dictionary) -> void:
 	battle.set_item_metadata(1, "win")
 	battle.add_item("敗北（lose）")
 	battle.set_item_metadata(2, "lose")
+	battle.add_item("撤退")
+	battle.set_item_metadata(3, "retreat")
 	battle.item_selected.connect(invalidate)
 	_label(_fields, "下見の拠点・人材・時期は作品の開始時の値を使います。", 14)
 	var trial := HBoxContainer.new()
 	_fields.add_child(trial)
 	_button(trial, "条件を試す", func():
+		var outcome: String = battle.get_selected_metadata()
+		var withdrew := outcome == "retreat"
 		var facts := {"faction": _preview_faction.get_selected_metadata(), "choice": choice.text,
-			"battle": battle.get_selected_metadata(), "world": _initial_condition_world()}
+			"battle": "lose" if withdrew else outcome, "battle_withdrawn": withdrew, "world": _initial_condition_world()}
 		var decision: Variant = Flow.evaluate_condition(edit.text, facts)
 		if decision is bool:
 			var id: String = node.yes if decision else node.no
@@ -563,6 +571,14 @@ func _link(node: Dictionary, title: String, key: String) -> void:
 	_picker(title, _node_options(), node.get(key, ""), func(id: String): node[key] = id)
 
 
+# 撤退専用の場面を指定していない既存台本では、敗北に指定された場面へ進む。
+func _set_retreat_link(id: String, node: Dictionary) -> void:
+	if id.is_empty():
+		node.erase("retreat")
+	else:
+		node["retreat"] = id
+
+
 func _confirm_delete() -> void:
 	var event := _event()
 	var n := _node()
@@ -579,7 +595,7 @@ func _confirm_delete() -> void:
 	for other: Dictionary in event.nodes:
 		if other == n:
 			continue
-		for key in ["next", "yes", "no", "win", "lose"]:
+		for key in ["next", "yes", "no", "win", "lose", "retreat"]:
 			if other.get(key) == n.id:
 				_status.text = "この場面に向かうつながりを変更してから削除してください。"
 				return

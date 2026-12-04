@@ -895,10 +895,12 @@ func _after_load() -> void:
 func _resume_story_battle() -> void:
 	var won: bool = core.story["battle_won"]
 	core.story.erase("battle_won")
-	_open_story(String(core.story.get("event", "")), core.story, won)
+	var withdrew := bool(core.story.get("battle_withdrew", false))
+	core.story.erase("battle_withdrew")
+	_open_story(String(core.story.get("event", "")), core.story, won, {}, withdrew)
 
 
-func _open_story(id: String, previous := {}, outcome: Variant = null, carried := {}) -> void:
+func _open_story(id: String, previous := {}, outcome: Variant = null, carried := {}, withdrew := false) -> void:
 	var event: Dictionary = {}
 	for candidate: Dictionary in core.scenario.get("events", []):
 		if candidate.id == id:
@@ -928,7 +930,7 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 	var facts := carried.merged({"faction": core.player_faction()}, true)
 	_story_view.begin(event, facts, previous)
 	if outcome is bool:
-		_story_view.resolve_battle(outcome)
+		_story_view.resolve_battle(outcome, withdrew)
 
 
 # 分岐の時点で読むため、出撃前の拠点や人材を再開データに持ち越さない。
@@ -1053,7 +1055,7 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 	var player_att: bool = at["attacker"] == pf
 	var won: bool = (String(res["winner"]) == "attack") == player_att
 	if pf == at["attacker"] or pf == at["defender"]:
-		_record_story_battle(at["to"], won)
+		_record_story_battle(at["to"], won, bool(res.get("retreat", false)))
 	if won:
 		Audio.stinger("fanfare", {"sync": "beat"})
 	var vb := _open_dialog(("勝利！" if won else "敗北……") + "　%s の戦い" % core.bases[at["to"]]["name"], 760)
@@ -1069,9 +1071,13 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 
 
 # 出撃待ちの物語へ渡す勝敗を保存に残す。戦闘画面を開かない占領も同じように進める。
-func _record_story_battle(target: String, won: bool) -> void:
+func _record_story_battle(target: String, won: bool, withdrew := false) -> void:
 	if core.story.get("waiting", false) and core.story.get("base") == target:
 		core.story["battle_won"] = won
+		if withdrew:
+			core.story["battle_withdrew"] = true
+		else:
+			core.story.erase("battle_withdrew")
 
 
 func _open_game_over() -> void:
