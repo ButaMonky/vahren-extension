@@ -1,0 +1,318 @@
+{
+  "format": "vahren-motion",
+  "version": 1,
+  "name": "薄明の渡し守・マント",
+  "bones": [
+    {
+      "id": "root",
+      "name": "足元",
+      "parent": ""
+    },
+    {
+      "id": "cape_pin",
+      "name": "肩の留め具",
+      "parent": "root",
+      "x": -3,
+      "y": -51
+    },
+    {
+      "id": "sway_rib",
+      "name": "布の中ほど",
+      "parent": "cape_pin",
+      "x": -23,
+      "y": 10
+    },
+    {
+      "id": "sway_edge",
+      "name": "風を受ける裾",
+      "parent": "sway_rib",
+      "x": -24,
+      "y": 24
+    }
+  ],
+  "parts": [
+    {
+      "id": "cloak",
+      "name": "マント",
+      "bone": "cape_pin",
+      "image": "cloak_near.png",
+      "image_far": "cloak_far.png",
+      "pivot_near": [
+        56,
+        13
+      ],
+      "pivot_far": [
+        55,
+        13
+      ],
+      "order_near": 0,
+      "order_far": 0,
+      "mesh_topology": {
+        "vertices": [
+          {
+            "uv": [
+              0,
+              0
+            ],
+            "bone": "cape_pin",
+            "blend": {
+              "bone": "sway_rib",
+              "weight": 0.85
+            }
+          },
+          {
+            "uv": [
+              0.53,
+              0
+            ],
+            "bone": "cape_pin",
+            "blend": {
+              "bone": "sway_rib",
+              "weight": 0.4
+            }
+          },
+          {
+            "uv": [
+              1,
+              0
+            ],
+            "bone": "cape_pin"
+          },
+          {
+            "uv": [
+              0,
+              0.47
+            ],
+            "bone": "cape_pin",
+            "blend": {
+              "bone": "sway_edge",
+              "weight": 0.75
+            }
+          },
+          {
+            "uv": [
+              0.57,
+              0.47
+            ],
+            "bone": "cape_pin",
+            "blend": {
+              "bone": "sway_rib",
+              "weight": 0.45
+            }
+          },
+          {
+            "uv": [
+              1,
+              0.47
+            ],
+            "bone": "cape_pin"
+          },
+          {
+            "uv": [
+              0,
+              1
+            ],
+            "bone": "cape_pin",
+            "blend": {
+              "bone": "sway_edge",
+              "weight": 0.35
+            }
+          },
+          {
+            "uv": [
+              0.53,
+              1
+            ],
+            "bone": "cape_pin",
+            "blend": {
+              "bone": "sway_rib",
+              "weight": 0.55
+            }
+          },
+          {
+            "uv": [
+              1,
+              1
+            ],
+            "bone": "cape_pin",
+            "blend": {
+              "bone": "sway_rib",
+              "weight": 0.2
+            }
+          },
+          {
+            "uv": [
+              0.17,
+              0.82
+            ],
+            "bone": "cape_pin",
+            "blend": {
+              "bone": "sway_edge",
+              "weight": 0.65
+            }
+          }
+        ],
+        "triangles": [
+          [
+            0,
+            1,
+            4
+          ],
+          [
+            0,
+            4,
+            3
+          ],
+          [
+            1,
+            2,
+            5
+          ],
+          [
+            1,
+            5,
+            4
+          ],
+          [
+            3,
+            4,
+            7
+          ],
+          [
+            3,
+            7,
+            9
+          ],
+          [
+            7,
+            6,
+            9
+          ],
+          [
+            6,
+            3,
+            9
+          ],
+          [
+            4,
+            5,
+            8
+          ],
+          [
+            4,
+            8,
+            7
+          ]
+        ]
+      }
+    },
+    {
+      "id": "guide",
+      "name": "渡し守",
+      "bone": "root",
+      "image": "guide_near.png",
+      "image_far": "guide_far.png",
+      "pivot": [
+        31,
+        83
+      ],
+      "order_near": 1,
+      "order_far": 1
+    }
+  ],
+  "clips": {
+    "idle": {
+      "duration": 1.6,
+      "loop": true,
+      "tracks": {}
+    },
+    "river_wind": {
+      "duration": 1.6,
+      "loop": true,
+      "tracks": {
+        "sway_rib": {
+          "rotation": [
+            [
+              0,
+              0,
+              "inout"
+            ],
+            [
+              0.38,
+              11,
+              "inout"
+            ],
+            [
+              0.79,
+              -16,
+              "inout"
+            ],
+            [
+              1.21,
+              5,
+              "inout"
+            ],
+            [
+              1.6,
+              0
+            ]
+          ]
+        },
+        "sway_edge": {
+          "y": [
+            [
+              0,
+              24,
+              "inout"
+            ],
+            [
+              0.28,
+              32,
+              "inout"
+            ],
+            [
+              0.71,
+              5,
+              "inout"
+            ],
+            [
+              1.15,
+              29,
+              "inout"
+            ],
+            [
+              1.6,
+              24
+            ]
+          ],
+          "rotation": [
+            [
+              0,
+              0,
+              "inout"
+            ],
+            [
+              0.35,
+              13,
+              "inout"
+            ],
+            [
+              0.73,
+              -15,
+              "inout"
+            ],
+            [
+              1.24,
+              6,
+              "inout"
+            ],
+            [
+              1.6,
+              0
+            ]
+          ]
+        }
+      }
+    }
+  }
+}
