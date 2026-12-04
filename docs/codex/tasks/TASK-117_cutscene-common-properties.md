@@ -3,6 +3,7 @@
 - 前提：TASK-116（重ね順を自由に）の取り込み後に着手（`cutscene_canvas.gd` を共に触るため）。
 - 元：`prototypes-02-09`（TASK-116 の取り込み後）。決まりは今まで通り（#228 の流れ）。
 
+- ファイルの場所：`scripts/`・`shaders/`・`data/`・`tests/` は `prototypes/09_strategy/` の中。`docs/` はリポジトリの直下。
 ## 今の作り（調べた結果。`cutscene_sample.gd` の CHANNELS ほか）
 | 種類 | 位置 | 拡大 | 透明度 | 回転 | 合成モード | マスク |
 |---|---|---|---|---|---|---|
@@ -33,6 +34,7 @@
 | `mask`（帯の設定） | マスク | なし | 今の形 | 全部の種類で使える（今は立ち絵とシーンだけ） |
 | `backface_hidden`（帯の設定） | 裏面を表示しない | false | bool | X・Y軸回転で裏を向いたら描かない |
 
+- 検査は `CHANNELS[kind]` にある項目だけを通す作り（`_validate` の properties・keys の確認）なので、新しい項目は必ず `CHANNELS` の各種類に足す。合成モードの検査（今は `kind != PARTICLE and kind not in MASKABLE_KINDS` で弾いている所）も全部の種類で通るように直す。
 - **キーを打てる**のは `x`〜`center_y`（TASK-115 の移動方法がそのまま使える）。
 - 保存の形の例：
 ```json

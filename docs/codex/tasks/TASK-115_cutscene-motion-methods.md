@@ -3,6 +3,7 @@
 - 元：`prototypes-02-09`（TASK-114 の取り込み後）。単独の作業。決まりは今まで通り（#228 の流れ）。
 - 設計：プロジェクト資料 `claude/cutscene-foundation-draft.md`・`claude/cutscene-aviutl-ae-features.md`。
 
+- ファイルの場所：`scripts/`・`shaders/`・`data/`・`tests/` は `prototypes/09_strategy/` の中。`docs/` はリポジトリの直下。
 ## 作者と決めたこと（2026-12-04）
 - 画面の言葉は AviUtl に合わせる。設定で「AviUtl の呼び名／After Effects の呼び名」を切り替えられる。
 - 動き方は AviUtl の「移動方法」の考え方で選ぶ。「開始値→終了値の型（イージング）」と「開始値＋変化量の型（移動量指定。1秒あたり／1フレームあたり）」の両方を用意する。
@@ -38,6 +39,7 @@
 | `repeat` **新** | 反復移動 | このキーの値と次のキーの値を `period` 秒で往復する（なめらかな往復＝cos）。最後のキーなら、このキーの値を中心に ±`range` で往復が続く |
 
 - 設定の範囲：`rate` は -100000〜100000、`interval` は 0.01〜10、`period` は 0.02〜60、`range` は 0〜100000、`seed` は 0〜2147483647 の整数。検査（`cutscene_sample.gd` の `_keys_match` まわり）で、範囲外・型違いはエラーにする（文は日本語、AviUtl の呼び名で）。
+- 今の `_keys_match` はキーの3番目を `EASINGS` で、4番目を curve の取っ手として確かめているので、新しい移動方法の id と辞書の設定を通すように直す（`cutscene_motion.gd` の `METHODS`・`valid_settings` を使う）。`EASINGS` 自体は他でも参照しているので消さない。
 - 文字・表情など切り替えだけの項目（`is_discrete_channel` が真）は今まで通り `step` だけ。
 - 既存の `keyframes.gd` は戦闘・マップギミックでも使うので**変えない**。新しい計算は演出専用の新しい部品に置く（2 章）。
 
