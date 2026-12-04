@@ -489,6 +489,7 @@ func _refresh() -> void:
 		_battle_map_picker = _button(_inspector, "ゲーム用の地図を選ぶ…",
 			_choose_battle_map.bind(base, battle_map, _repair_map_slot))
 		_battle_map_picker.name = "StrategyBaseMapPicker"
+		_chapter_battlefield_settings(base)
 		_battle_time_setting(base)
 		_battle_switch_settings(base)
 		_button(_inspector, "この拠点を削除…", _confirm_remove)
@@ -687,6 +688,55 @@ func _set_battle_time(seconds: float, base: Dictionary) -> void:
 	else:
 		base[BattleTime.BASE_FIELD] = int(seconds)
 	mark_dirty()
+
+
+func _chapter_battlefield_settings(base: Dictionary) -> void:
+	var section := VBoxContainer.new()
+	_inspector.add_child(section)
+	var toggle := CheckButton.new()
+	toggle.text = "次の出撃で使う戦場"
+	toggle.tooltip_text = "ここで戦場を登録し、章のLuaの set_battlefield で切り替えます。"
+	_inspector.add_child(toggle)
+	_inspector.move_child(toggle, section.get_index())
+	var maps: Dictionary = base.get("maps", {})
+	var slots: Array[String] = []
+	for slot: String in maps:
+		if slot.begins_with("chapter:"):
+			slots.append(slot)
+	slots.sort()
+	var target := LineEdit.new()
+	target.name = &"StrategyChapterBattlefieldId"
+	target.placeholder_text = "戦場ID（例 rebuilt）"
+	target.tooltip_text = "英数字と下線を使えます。先頭は英字か下線です。"
+	target.editable = _repair_previous.is_empty()
+	section.add_child(target)
+	var add := _button(section, "戦場を登録…", func():
+		var id := target.text.strip_edges()
+		if not id.is_valid_identifier():
+			_status.text = "戦場IDは英字か下線で始め、英数字と下線で指定してください。"
+			return
+		var slot := "chapter:" + id
+		_choose_battle_map(base, String(maps.get(slot, "")), slot))
+	add.name = &"StrategyChapterBattlefieldAdd"
+	add.disabled = not _repair_previous.is_empty()
+	for slot: String in slots:
+		var id := slot.trim_prefix("chapter:")
+		var path := String(maps[slot])
+		var row := HBoxContainer.new()
+		section.add_child(row)
+		var button := _button(row, id + " を選び直す…", _choose_battle_map.bind(base, path, slot))
+		button.tooltip_text = path
+		var remove := _button(row, "削除", func():
+			maps.erase(slot)
+			mark_dirty()
+			_refresh())
+		remove.disabled = not _repair_previous.is_empty()
+		var label := _label(section, path.get_file(), 14)
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.tooltip_text = path
+	toggle.button_pressed = not slots.is_empty()
+	section.visible = toggle.button_pressed
+	toggle.toggled.connect(func(visible: bool): section.visible = visible)
 
 
 func _battle_switch_settings(base: Dictionary) -> void:
@@ -1494,7 +1544,8 @@ func _apply_battle_map(path: String, base: Dictionary, slot: String) -> void:
 		_refresh()
 		_status.text = "戦闘中の切替先を指定しました　" + path.get_file()
 		return
-	var problem := Document.Assets.exported_battle_map_problem(path)
+	var problem := Document.Assets.new().replacement_map_problem(path) if slot.begins_with("chapter:") \
+		else Document.Assets.exported_battle_map_problem(path)
 	if not problem.is_empty():
 		_status.text = problem
 		return
@@ -1503,7 +1554,7 @@ func _apply_battle_map(path: String, base: Dictionary, slot: String) -> void:
 	base.maps = maps
 	mark_dirty()
 	_refresh()
-	_status.text = "戦う地図を指定しました　" + path.get_file()
+	_status.text = ("章で使う戦場を登録しました　" if slot.begins_with("chapter:") else "戦う地図を指定しました　") + path.get_file()
 
 
 func _is_exported_map(data: Variant) -> bool:

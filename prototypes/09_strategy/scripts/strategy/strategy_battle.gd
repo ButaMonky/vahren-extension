@@ -13,13 +13,20 @@ const SquadAuthoring := preload("squad_authoring.gd")
 const MAX_TICKS := 20000     # 念のための上限（ふつうは戦闘の決まりの時間切れ 300 秒で終わる。時間切れは守り側の勝ち）
 
 
+# 章で選んだ戦場を優先する。指定がない月は季節の地図、次に標準の地図を使う。
+static func map_for_base(base: Dictionary, season: String) -> String:
+	var maps: Dictionary = base.get("maps", {})
+	var variant_id: String = base.get("chapter_battlefield", "")
+	if not variant_id.is_empty():
+		return String(maps["chapter:" + variant_id])
+	return String(maps.get(season, maps.get("default", "maps/st_field.json")))
+
+
 # player_side："attack" / "defend" / ""（プレイヤーが関わらない）。プレイヤー側をいつも青（0）にする
 static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 	var to: Dictionary = core.bases[a["to"]]
 	var from: Dictionary = core.bases[a["from"]]
-	var sid: String = String(core.season()["id"])
-	var maps: Dictionary = to.get("maps", {})
-	var map_path := String(maps.get(sid, maps.get("default", "maps/st_field.json")))
+	var map_path := map_for_base(to, String(core.season()["id"]))
 	var w: String = core.weather_of_base(a["to"])
 	var weather_events: Array = core.rules["weathers"].get(w, {}).get("gimmicks", [])
 	var base_events: Array = to.get("battle_gimmicks", [])

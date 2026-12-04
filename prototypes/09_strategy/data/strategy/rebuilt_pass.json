@@ -1,0 +1,221 @@
+{
+  "format": "vahren-strategy",
+  "version": 1,
+  "name": "柵から城下町へ",
+  "map_image": "strategy/world.png",
+  "start": {
+    "year": 1,
+    "month": 5
+  },
+  "bases": [
+    {
+      "id": "port",
+      "name": "渡し守の港",
+      "x": 485,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 80,
+      "owner": "ferrymen",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "battle_time_limit_sec": 3,
+      "tags": []
+    },
+    {
+      "id": "tower",
+      "name": "北岬の灯台",
+      "x": 755,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 90,
+      "owner": "coast",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "tags": []
+    },
+    {
+      "id": "depot",
+      "name": "港の倉",
+      "x": 480,
+      "y": 375,
+      "kind": "town",
+      "region": "center",
+      "income": 10,
+      "owner": "ferrymen",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "battle_time_limit_sec": 3,
+      "tags": []
+    },
+    {
+      "id": "pass",
+      "name": "迂回路の柵",
+      "x": 700,
+      "y": 380,
+      "kind": "town",
+      "region": "center",
+      "income": 20,
+      "owner": "coast",
+      "maps": {
+        "default": "maps/st_field.json",
+        "chapter:rebuilt": "maps/st_castle.json"
+      },
+      "tags": [],
+      "battle_time_limit_sec": 3
+    }
+  ],
+  "roads": [
+    [
+      "port",
+      "tower"
+    ],
+    [
+      "port",
+      "pass"
+    ],
+    [
+      "port",
+      "depot"
+    ]
+  ],
+  "factions": [
+    {
+      "id": "ferrymen",
+      "name": "渡し守",
+      "capital": "port",
+      "color": "#4389c2",
+      "initiative": 100,
+      "money": 0
+    },
+    {
+      "id": "coast",
+      "name": "北岬の番所",
+      "capital": "tower",
+      "color": "#9b9b8a",
+      "initiative": 20,
+      "money": 0
+    }
+  ],
+  "persons": [
+    {
+      "id": "mio",
+      "name": "ミオ",
+      "faction": "ferrymen",
+      "base": "port",
+      "leader": "soldier",
+      "troop": "soldier",
+      "troops": 5,
+      "level": 1,
+      "cost": 0,
+      "skills": []
+    },
+    {
+      "id": "toki",
+      "name": "トキ",
+      "faction": "coast",
+      "base": "tower",
+      "leader": "knight",
+      "troop": "knight",
+      "troops": 7,
+      "level": 4,
+      "cost": 0,
+      "skills": []
+    },
+    {
+      "id": "suzu",
+      "name": "スズ",
+      "faction": "coast",
+      "base": "pass",
+      "leader": "knight",
+      "troop": "knight",
+      "troops": 2,
+      "level": 4,
+      "cost": 0,
+      "skills": []
+    },
+    {
+      "id": "ren",
+      "name": "レン",
+      "faction": "ferrymen",
+      "base": "port",
+      "leader": "soldier",
+      "troop": "soldier",
+      "troops": 5,
+      "level": 1,
+      "cost": 0,
+      "skills": []
+    }
+  ],
+  "intro_events": {
+    "ferrymen": "rebuild"
+  },
+  "events": [
+    {
+      "id": "rebuild",
+      "name": "柵から城下町へ",
+      "start": "first",
+      "nodes": [
+        {
+          "id": "first",
+          "kind": "battle",
+          "base": "pass",
+          "text": "古い柵へ偵察に出よう。",
+          "win": "work",
+          "lose": "work",
+          "retreat": "work"
+        },
+        {
+          "id": "work",
+          "kind": "lua_effect",
+          "lua": "redevelop_town(\"pass\", \"北岬の新市街\", \"city\")\nset_battlefield(\"pass\", \"rebuilt\")",
+          "next": "ready"
+        },
+        {
+          "id": "ready",
+          "kind": "dialogue",
+          "speaker": "レン",
+          "text": "柵の跡に城下町ができた。今度はわたしが様子を見に行く。",
+          "next": "choose"
+        },
+        {
+          "id": "choose",
+          "kind": "branch",
+          "lua": "return battlefield_variant(\"pass\") == \"rebuilt\"",
+          "yes": "second",
+          "no": "missing"
+        },
+        {
+          "id": "second",
+          "kind": "battle",
+          "base": "pass",
+          "text": "新市街へ向かおう。",
+          "win": "end",
+          "lose": "end",
+          "retreat": "end"
+        },
+        {
+          "id": "end",
+          "kind": "end",
+          "text": "新市街の偵察を終えた。"
+        },
+        {
+          "id": "missing",
+          "kind": "end",
+          "text": "新しい戦場を確認できなかった。"
+        }
+      ]
+    }
+  ],
+  "retreat_routes": [
+    [
+      "tower",
+      "port"
+    ]
+  ],
+  "id": "rebuilt_pass"
+}

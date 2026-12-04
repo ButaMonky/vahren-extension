@@ -793,6 +793,9 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		lines.append("道路の下見　%s・%s（%s）" % [
 			_world_change_name("bases", row[0]), _world_change_name("bases", row[1]),
 			"開通" if row[2] else "封鎖"])
+	for row: Array in changes.get("battlefields", []):
+		var variant: String = "通常の地図" if row[1].is_empty() else row[1]
+		lines.append("戦場の下見　%s → %s" % [_world_change_name("bases", row[0]), variant])
 	for town: Array in changes.towns:
 		lines.append("再開発の下見　%s → %s（%s）" % [
 			town[0], town[1].strip_edges(), StrategyCore.TOWN_APPEARANCES[town[2]]])

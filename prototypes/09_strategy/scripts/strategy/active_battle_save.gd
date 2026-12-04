@@ -45,8 +45,7 @@ static func restore(core, saved: Variant) -> Dictionary:
 	if checkpoint.size() <= 32:
 		return _failure("保存した戦闘の記録が壊れています。")
 	var target: Dictionary = core.bases[attack.to]
-	var maps: Dictionary = target.get("maps", {})
-	var map_path := String(maps.get(String(core.season().id), maps.get("default", "maps/st_field.json")))
+	var map_path := StrategyBattle.map_for_base(target, String(core.season().id))
 	var problem := ScenarioAssets.new().replacement_map_problem(Loader.battle_map_path(map_path))
 	if not problem.is_empty():
 		return _failure(problem)
