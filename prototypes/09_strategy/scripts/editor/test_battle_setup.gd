@@ -78,7 +78,7 @@ func _ready() -> void:
 		var add := Button.new()
 		add.name = "TrialAddAttack" if team == 0 else "TrialAddDefend"
 		add.text = "＋ 攻めの部隊を足す" if team == 0 else "＋ 守りの部隊を足す"
-		add.tooltip_text = "試戦にだけ使う部隊を増やします（%d部隊まで）。" % Loader.TEST_BATTLE_MAX_EXTRA
+		add.tooltip_text = "試験戦闘にだけ使う部隊を増やします（%d部隊まで）。" % Loader.TEST_BATTLE_MAX_EXTRA
 		add.pressed.connect(func(): add_squad(team))
 		adders.add_child(add)
 		_add_buttons.append(add)
@@ -364,7 +364,7 @@ func _refresh() -> void:
 	_totals.text = "攻め %d人　守り %d人　合計 %d人（隊長込み）" % [attack, defend, attack + defend]
 	var problem: String = _problem(setup)
 	get_ok_button().disabled = not problem.is_empty()
-	_status.text = problem if not problem.is_empty() else "試戦にだけ使う編成です。地図の配置区域を使って開始します。"
+	_status.text = problem if not problem.is_empty() else "試験戦闘にだけ使う編成です（地図には保存されません）。地図の配置区域を使って開始します。"
 
 
 # 陣営ごとの人数（隊長込み）。
