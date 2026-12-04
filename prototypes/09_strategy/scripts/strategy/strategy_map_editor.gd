@@ -464,7 +464,9 @@ func _refresh() -> void:
 		_line("名前", base.name, func(value: String): base.name = value)
 		_region_field(base)
 		_options("形", {"castle": "城", "fort": "砦", "town": "町", "village": "村"},
-			String(base.get("kind", "town")), func(value: String): base.kind = value)
+			String(base.get("kind", "town")), _set_base_kind.bind(base))
+		if base.get("kind") == "castle":
+			_fortress_visibility_setting(base)
 		var owners := {"": "なし"}
 		for f: Dictionary in doc.data.factions:
 			owners[f.id] = f.name
@@ -603,6 +605,33 @@ func _battle_map_preview(data: Dictionary) -> Image:
 			var id: String = aliases.get(String(ground), String(ground))
 			image.set_pixel(x, y, colors.get(id, Color("#808080")))
 	return image
+
+
+# 城の公開設定は城の種類にだけ使う。
+func _set_base_kind(kind: String, base: Dictionary) -> void:
+	var was_castle: bool = base.get("kind") == "castle"
+	base.kind = kind
+	if kind != "castle":
+		base.erase("hidden_until_revealed")
+	if was_castle != (kind == "castle"):
+		_refresh()
+
+
+# 作者は非公開の城も配置して、進軍元から道を引ける。
+func _fortress_visibility_setting(base: Dictionary) -> void:
+	var hidden := CheckBox.new()
+	hidden.name = &"StrategyHiddenFortress"
+	hidden.text = "台本で公開するまで隠す"
+	hidden.button_pressed = bool(base.get("hidden_until_revealed", false))
+	hidden.disabled = not _repair_previous.is_empty()
+	hidden.tooltip_text = "最初は城と道が現れません。台本の reveal_fortress で進軍元を一つ選びます。"
+	hidden.toggled.connect(func(value: bool):
+		if value:
+			base["hidden_until_revealed"] = true
+		else:
+			base.erase("hidden_until_revealed")
+		mark_dirty())
+	_inspector.add_child(hidden)
 
 
 # 拠点の戦場で使う制限時間。0なら既存の作品と同じ既定に戻す。

@@ -253,6 +253,9 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 			return "拠点のIDが空か重複しています。"
 		if not base.get("name") is String or not _coordinate(base.get("x")) or not _coordinate(base.get("y")):
 			return "拠点「%s」の名前または座標を確認してください。" % base.id
+		if base.has("hidden_until_revealed") and (not base.hidden_until_revealed is bool \
+				or (base.hidden_until_revealed and base.get("kind") != "castle")):
+			return "拠点「%s」の初期非公開は城にだけ指定できます。" % base.id
 		var switch_problem := battle_switch_problem(base)
 		if not switch_problem.is_empty():
 			return switch_problem

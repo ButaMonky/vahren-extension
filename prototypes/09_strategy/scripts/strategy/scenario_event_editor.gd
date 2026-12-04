@@ -463,6 +463,8 @@ func _effect_editor(node: Dictionary) -> void:
 	_label(_fields, "指揮交代　set_faction_leader('勢力ID', '人材ID')")
 	_label(_fields, "移管　transfer_base('拠点ID', '元の勢力ID', '移管先ID')")
 	_label(_fields, "部隊移管　transfer_person('人材ID', '元の勢力ID', '移管先ID')")
+	_label(_fields, "城の公開　reveal_fortress('城ID', '進軍元の拠点ID')")
+	_label(_fields, "部隊配置　move_person('人材ID', '配置元ID', '配置先ID')")
 	var edit := CodeEdit.new()
 	edit.name = &"ScenarioEffectLua"
 	edit.custom_minimum_size.y = 160
@@ -693,6 +695,13 @@ func _preview_world_changes(changes: Dictionary) -> String:
 				var group := "bases" if row[0] == "base" else "persons"
 				lines.append("移管の下見　%s → %s" % [
 					_world_change_name(group, row[1]), _world_change_name("factions", row[3])])
+	for row: Array in changes.get("fortress_changes", []):
+		if row[0] == "reveal":
+			lines.append("城の公開の下見　%s → %s" % [
+				_world_change_name("bases", row[2]), _world_change_name("bases", row[1])])
+		else:
+			lines.append("部隊配置の下見　%s → %s" % [
+				_world_change_name("persons", row[1]), _world_change_name("bases", row[3])])
 	_preview.world_change_preview = "\n".join(lines)
 	return ""
 

@@ -22,6 +22,7 @@ local env = {
 local roads = {}
 local towns = {}
 local faction_changes = {}
+local fortress_changes = {}
 if effect then
     env.open_road = function(from, to)
         if type(from) ~= "string" or type(to) ~= "string" then
@@ -49,6 +50,18 @@ if effect then
     end
     env.transfer_base = function(id, from, to) transfer("base", id, from, to) end
     env.transfer_person = function(id, from, to) transfer("person", id, from, to) end
+    env.reveal_fortress = function(castle, approach)
+        if type(castle) ~= "string" or type(approach) ~= "string" then
+            error("reveal_fortress には城と攻め口のIDを文字で指定してください", 2)
+        end
+        fortress_changes[#fortress_changes + 1] = {"reveal", castle, approach}
+    end
+    env.move_person = function(id, from, to)
+        if type(id) ~= "string" or type(from) ~= "string" or type(to) ~= "string" then
+            error("move_person には人材・配置元・配置先のIDを文字で指定してください", 2)
+        end
+        fortress_changes[#fortress_changes + 1] = {"move", id, from, to}
+    end
 end
 local script, problem = load(source, effect and "@scenario_effect" or "@scenario_condition", "t", env)
 if not script then return problem end
@@ -57,7 +70,7 @@ limit(function() error("Luaの命令数が多すぎます") end, "", 10000)
 local ok, condition = pcall(script)
 limit()
 if not ok then return tostring(condition) end
-if effect then return {roads = roads, towns = towns, faction_changes = faction_changes} end
+if effect then return {roads = roads, towns = towns, faction_changes = faction_changes, fortress_changes = fortress_changes} end
 if type(condition) ~= "boolean" then return "条件は true または false を返してください" end
 return condition
 """
@@ -212,7 +225,7 @@ func resolve_battle(won: bool, withdrew := false, timed_out := false) -> bool:
 
 func _go(id: String) -> bool:
 	var visited := {}
-	var changes := {"roads": [], "towns": [], "faction_changes": []}
+	var changes := {"roads": [], "towns": [], "faction_changes": [], "fortress_changes": []}
 	var effect_id := ""
 	while true:
 		if visited.has(id):
@@ -223,7 +236,8 @@ func _go(id: String) -> bool:
 		var node := current()
 		if node.kind not in ["branch", "lua_effect"]:
 			# 自動で進む場面をすべて通過した時点でまとめて反映する。
-			if not changes.roads.is_empty() or not changes.towns.is_empty() or not changes.faction_changes.is_empty():
+			if not changes.roads.is_empty() or not changes.towns.is_empty() or not changes.faction_changes.is_empty() \
+					or not changes.fortress_changes.is_empty():
 				problem = _apply_changes(changes)
 				if not problem.is_empty():
 					current_id = effect_id
@@ -241,6 +255,7 @@ func _go(id: String) -> bool:
 			changes.roads.append_array(effect.roads)
 			changes.towns.append_array(effect.towns)
 			changes.faction_changes.append_array(effect.faction_changes)
+			changes.fortress_changes.append_array(effect.fortress_changes)
 			id = node.next
 		else:
 			var decision = evaluate_condition(node.lua, facts)
@@ -255,7 +270,8 @@ func _go(id: String) -> bool:
 func _apply_changes(changes: Dictionary) -> String:
 	if apply_world_changes.is_valid():
 		return apply_world_changes.call(changes)
-	if changes.towns.is_empty() and changes.faction_changes.is_empty() and open_roads.is_valid():
+	if changes.towns.is_empty() and changes.faction_changes.is_empty() \
+			and changes.fortress_changes.is_empty() and open_roads.is_valid():
 		return open_roads.call(changes.roads)
 	return "戦略の変更を反映する先が見つかりません。"
 
@@ -296,7 +312,8 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 		# Luaの空の表は辞書、要素のある並びは配列で返る。
 		return {"roads": result.roads if result.roads is Array else [],
 			"towns": result.towns if result.towns is Array else [],
-			"faction_changes": result.faction_changes if result.faction_changes is Array else []}
+			"faction_changes": result.faction_changes if result.faction_changes is Array else [],
+			"fortress_changes": result.fortress_changes if result.fortress_changes is Array else []}
 	if result is bool or result is String:
 		return result
 	return str(result.message) if result is Object and result.get("message") != null else "条件を評価できませんでした。"
