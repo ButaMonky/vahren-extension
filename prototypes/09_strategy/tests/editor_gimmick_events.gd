@@ -45,7 +45,7 @@ func _initialize() -> void:
 	var reference := source.get_node("LuaAuthorReference")
 	var context := reference.find_child("LuaReferenceContext", true, false) as OptionButton
 	var rows := reference.find_child("LuaReferenceEntries", true, false) as ItemList
-	check("ギミックの入力欄から開始条件の例を開く", context.get_selected_metadata() == "gimmick" and rows.item_count == 5)
+	check("ギミックの入力欄から開始条件の例を開く", context.get_selected_metadata() == "gimmick" and rows.item_count == 6)
 	for index in rows.item_count:
 		if rows.get_item_text(index).begins_with("unit_count("):
 			rows.select(index)
