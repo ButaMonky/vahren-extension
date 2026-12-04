@@ -1547,7 +1547,7 @@ func _open_hit_lua(skill: Dictionary) -> void:
 	var fields := VBoxContainer.new()
 	dialog.add_child(fields)
 	var intro := Label.new()
-	intro.text = "命中ごとに、その敵に apply_status(効果ID) で状態を付けます。\nLuaを空欄で保存すると、固定の状態を使います。"
+	intro.text = "命中した敵の状態を apply_status(効果ID) で付与、remove_status(効果ID) で解除します。\nLuaを空欄で保存すると、固定の状態を使います。"
 	fields.add_child(intro)
 	var source := CodeEdit.new()
 	source.name = "SkillHitLuaSource"
@@ -1611,7 +1611,8 @@ func _add_hit_lua_help(fields: VBoxContainer, source: CodeEdit) -> void:
 	functions.text = (
 		"hit_damage()  命中で与えたダメージを読む\n"
 		+ "battle_tick()  命中した戦闘の刻みを読む\n"
-		+ "apply_status(effect_id)  効果IDを文字列で渡し、当たった敵に状態を一つ付ける"
+		+ "apply_status(effect_id)  当たった敵に指定の状態を付ける\n"
+		+ "remove_status(effect_id)  当たった敵の指定状態を全段解除する（1命中で付与か解除を1件）"
 	)
 	help.add_child(functions)
 
@@ -1663,6 +1664,8 @@ func _trial_hit_lua(source: CodeEdit, damage: SpinBox, tick: SpinBox, notice: La
 	var result := trial.evaluate("試し", damage.value, int(tick.value), _effect_choices)
 	if not String(result.problem).is_empty():
 		notice.text = result.problem
+	elif result.has("remove"):
+		notice.text = "「%s」の解除を要求します。相手に付いていれば全段解除します。" % result.remove
 	elif String(result.effect).is_empty():
 		notice.text = "この条件では状態を付けません。"
 	else:

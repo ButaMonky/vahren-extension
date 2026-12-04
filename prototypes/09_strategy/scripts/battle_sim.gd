@@ -867,10 +867,17 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 		if fixed[target] != 0:
 			continue
 		var result := _skill_hit_runner.evaluate(program, raw[row + 4], tick, _skill_hit_effects)
+		var remove: String = result.get("remove", "")
+		if not remove.is_empty() and not native.has_method("remove_effect"):
+			result.problem = "この戦闘ライブラリでは指定した状態を解除できません。"
 		if not String(result.problem).is_empty() and not _skill_hit_problems.has(program):
 			_skill_hit_problems[program] = true
 			push_warning("命中時のLua（%s）: %s" % [type_ids[source_type], result.problem])
-		if not String(result.effect).is_empty():
+		if not String(result.problem).is_empty():
+			continue
+		if not remove.is_empty():
+			native.remove_effect(target, effect_ids.find(remove))
+		elif not String(result.effect).is_empty():
 			native.apply_effect(target, effect_ids.find(result.effect), 1)
 
 

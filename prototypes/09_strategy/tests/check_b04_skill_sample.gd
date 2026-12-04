@@ -10,7 +10,6 @@ const Editor := preload("res://scripts/strategy/combat_skill_editor.gd")
 const CastLua := preload("res://scripts/skill_cast_lua.gd")
 const HitLua := preload("res://scripts/skill_hit_lua.gd")
 const SAMPLE := "res://data/strategy/b04_skill_sample/scenario.json"
-const PROBE := 'remove_status("b04_guard")'
 const SEED := 650
 
 var _scenario := {}
@@ -31,7 +30,7 @@ func _run() -> void:
 		_healing()
 		_status()
 		_volley()
-		_dispel_gap()
+		_dispel()
 	print("技の稽古：成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
 
@@ -176,32 +175,37 @@ func _volley() -> void:
 		and sim.native.get_projectile_volleys().is_empty(), "発射後9刻みで硬直が終わり、連射や弾が残らない")
 
 
-func _dispel_gap() -> void:
+func _dispel() -> void:
 	var runner := HitLua.new()
-	var compiled := runner.compile("probe", PROBE)
-	var checked := runner.evaluate("probe", 10.0, 1, ["b04_guard"])
-	_check(compiled.is_empty() and checked.effect == "" and "remove_status" in checked.problem,
-		"命中Luaの下見で解除関数が公開されていないことを再現")
+	var skill: Dictionary = _scenario.battle_skills.b04_dispel
+	var compiled := runner.compile("解除", skill.on_hit_lua)
+	var checked := runner.evaluate("解除", 10.0, 1, ["b04_guard"])
+	_check(compiled.is_empty() and checked.get("remove") == "b04_guard" and checked.problem.is_empty(),
+		"作品の命中Luaを下見して守りだけの解除を要求")
 	var probe := _scenario.duplicate(true)
-	probe.battle_skills.b04_mark.on_hit_lua = PROBE
+	for person: Dictionary in probe.persons:
+		if person.id == "suzu":
+			person.battle_skill = "b04_dispel"
 	var sim = _battle(["suzu"], probe)
 	if sim == null:
 		return
 	var source: int = sim.squad_members[sim.stage_squad_ids[0]][0]
 	var target: int = sim.squad_members[sim.stage_squad_ids[1]][0]
 	var buff: int = sim.effect_ids.find("b04_guard")
-	# 効果ありの状態を先に作る。通常の命中Luaからはこの指定解除を呼び出せない。
+	# 両者に同じ強化を付け、出撃した本人の命中で実際の敵からだけ解除する。
 	sim.native.apply_effect(target, buff, 1)
-	var on_hit := -1
-	var expired := -1
-	for step in 105:
+	sim.native.apply_effect(source, buff, 1)
+	var hit_tick := -1
+	var before := 0
+	for step in 90:
+		before = _remaining(sim, target, buff)
 		sim.step()
 		if _hit(sim, source, target):
-			on_hit = _remaining(sim, target, buff)
-		if _remaining(sim, target, buff) <= 0 and expired < 0:
-			expired = sim.tick
-	print("DISPEL_PROBE remaining_on_hit=", on_hit, " normal_expiry=", expired)
-	_check(on_hit > 0 and expired == 90, "通常戦闘でも解除の指定は効かず、強化は元の90刻みで消える")
+			hit_tick = sim.tick
+			break
+	_check(hit_tick > 0 and before > 1 and _remaining(sim, target, buff) < 0
+		and _remaining(sim, source, buff) == before - 1 and sim.native.get_unit_mods(target)[3] == 0.0,
+		"出撃したスズの実命中で敵の守りがその場で解け、術者の守りは続く")
 
 
 func _remaining(sim, unit: int, effect: int) -> int:
