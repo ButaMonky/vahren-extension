@@ -13,6 +13,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	root.size = Vector2i(1920, 1080)
 	var editor := Editor.new()
 	editor.initial_data = Loader.load_json("res://data/strategy/city_workshop.json")
 	root.add_child(editor)
@@ -52,12 +53,12 @@ func _run() -> void:
 	var before: PackedFloat64Array = preview.call("heal_preview_health")
 	seek.value = 0.04
 	var after: PackedFloat64Array = preview.call("heal_preview_health")
-	_check(before == PackedFloat64Array([40.0, 100.0, 40.0])
-		and after == PackedFloat64Array([52.75, 100.0, 40.0]),
+	_check(before == PackedFloat64Array([40.0, 100.0, 40.0, 100.0])
+		and after == PackedFloat64Array([52.75, 100.0, 40.0, 100.0]),
 		"最初の1刻みで傷ついた味方だけが回復し、無傷の味方と敵に変化がない")
 	amount.value = 10000.0
 	var limited: PackedFloat64Array = preview.call("heal_preview_health")
-	_check(limited == PackedFloat64Array([100.0, 100.0, 40.0]),
+	_check(limited == PackedFloat64Array([100.0, 100.0, 40.0, 100.0]),
 		"回復量が大きくても最大体力で止まる")
 	var capture := OS.get_environment("VAHREN_HEAL_EDITOR_CAPTURE")
 	if not capture.is_empty() and DisplayServer.get_name() != "headless":
@@ -67,6 +68,7 @@ func _run() -> void:
 	seek.value = 0.0
 	_check(preview.call("heal_preview_health") == before, "再生位置を戻すと回復前の体力に戻る")
 	amount.value = 12.75
+	await _check_target_selection(dialog, seek, preview, skill)
 	_check(_press(dialog, "選んだ人材に割り当てる")
 		and editor.doc.data.persons[0].get("battle_skill") == id, "作った回復を人材に割り当てる")
 	var path := "user://heal-skill-%d.json" % Time.get_ticks_usec()
@@ -81,6 +83,76 @@ func _run() -> void:
 		_check(dialog.find_child("SkillHealAmount", true, false) == null,
 			"貫通弾の設定に回復量が混ざらない")
 	_finish()
+
+
+func _check_target_selection(dialog: Node, seek: HSlider, preview: Control, skill: Dictionary) -> void:
+	var fold := dialog.find_child("SkillHealPreviewInputs", true, false) as FoldableContainer
+	if not _check(fold != null and fold.folded, "下見の入力は必要な時だけ展開できる"):
+		return
+	fold.folded = false
+	var snapshot := skill.duplicate(true)
+	var caster := _sample(dialog, "Hp3")
+	var ally1 := _sample(dialog, "Hp0")
+	var ally2 := _sample(dialog, "Hp1")
+	var gap1 := _sample(dialog, "Gap0")
+	var gap2 := _sample(dialog, "Gap1")
+	seek.value = 0.04
+	caster.value = 30.0
+	_check(preview.call("heal_preview_target") == 3 and preview.call("heal_preview_health")[3] == 42.75
+		and not _sample(dialog, "Gap3").editable, "一番傷が深い術者自身を距離0で回復できる")
+	var capture := OS.get_environment("VAHREN_HEAL_TARGETS_CAPTURE")
+	if not capture.is_empty() and DisplayServer.get_name() != "headless":
+		await process_frame
+		await RenderingServer.frame_post_draw
+		_check(dialog.get_texture().get_image().save_png(capture) == OK, "術者自身を回復する下見を撮影する")
+	caster.value = 100.0
+	ally1.value = 40.0
+	ally2.value = 40.0
+	gap1.value = 3.0
+	gap2.value = 3.0
+	_check(preview.call("heal_preview_target") == 0, "傷と距離が同じなら先の味方を選ぶ")
+	gap2.value = 2.0
+	_check(preview.call("heal_preview_target") == 1, "負傷量が同じなら体の縁が近い味方を選ぶ")
+	ally1.value = 20.0
+	gap1.value = float(skill.reach)
+	_check(preview.call("heal_preview_target") == 0, "射程と等しい重傷の味方も対象にできる")
+	gap1.value += 0.05
+	_check(preview.call("heal_preview_target") == 1, "射程を超えた重傷の味方を飛ばす")
+	ally2.value = 0.0
+	_check(preview.call("heal_preview_target") == -1, "倒れた味方と傷ついた敵を回復しない")
+	if not _check(_press(dialog, "条件を書く…"), "回復に発動条件を設定できる"):
+		return
+	var lua := dialog.find_child("SkillCastLuaDialog", true, false) as ConfirmationDialog
+	var source := lua.find_child("SkillCastLuaSource", true, false) as CodeEdit
+	var condition := "return target_hp() >= 200 or battle_tick() >= 44"
+	source.text = condition
+	lua.confirmed.emit()
+	await process_frame
+	var current := dialog.find_child("SkillPreview", true, false) as Control
+	var current_seek := dialog.find_child("SkillPreviewTime", true, false) as HSlider
+	current_seek.value = 0.04
+	for i in [0, 1, 3]:
+		_sample(dialog, "Max%d" % i).value = 250
+	_sample(dialog, "Hp0").value = 175
+	_sample(dialog, "Hp1").value = 225
+	_sample(dialog, "Hp3").value = 250
+	var current_amount := dialog.find_child("SkillHealAmount", true, false) as SpinBox
+	current_amount.value = 25.0
+	_sample(dialog, "Tick").value = 43
+	var held: Dictionary = current.call("heal_preview_sample")
+	_check(held.target == 0 and String(held.status).contains("保留")
+		and held.health[0] == 175.0 and held.health[1] == 225.0,
+		"第一候補のLuaが偽なら、条件に通る次点へ回復を移さない")
+	_sample(dialog, "Tick").value = 44
+	_check(current.call("heal_preview_health")[0] == 200.0
+		and current.call("heal_preview_health")[1] == 225.0, "次の刻みに条件が通れば第一候補だけが回復する")
+	current_amount.value = snapshot.amount
+	snapshot["cast_lua"] = condition
+	_check(skill == snapshot, "下見の体力・距離・刻みを作品に保存しない")
+
+
+func _sample(parent: Node, suffix: String) -> SpinBox:
+	return parent.find_child("SkillHealSample" + suffix, true, false) as SpinBox
 
 
 func _press(parent: Node, value: String) -> bool:
