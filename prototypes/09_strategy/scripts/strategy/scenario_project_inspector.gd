@@ -403,7 +403,11 @@ static func _walk_event_links(start: Array, links: Dictionary) -> Dictionary:
 static func _scene_links(node: Dictionary) -> Array:
 	match node.get("kind"):
 		"shot", "dialogue", "lua_effect": return [node.get("next")]
-		"battle": return [node.get("win"), node.get("lose")]
+		"battle":
+			var routes := [node.get("win"), node.get("lose")]
+			if node.has("retreat"):
+				routes.append(node.retreat)
+			return routes
 		"branch": return [node.get("yes"), node.get("no")]
 		"choice":
 			return _records(node.get("options")).map(func(option: Dictionary) -> Variant: return option.get("next"))

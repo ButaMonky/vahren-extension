@@ -111,6 +111,7 @@ func _show_current() -> void:
 			if preview:
 				_button("勝利した場合", resolve_battle.bind(true))
 				_button("敗北した場合", resolve_battle.bind(false))
+				_button("撤退した場合", resolve_battle.bind(false, true))
 			else:
 				_button("戦略地図へ", func(): battle_requested.emit(node.base))
 		"end":
@@ -129,8 +130,9 @@ func _layout_footer(shot_only: bool) -> void:
 	_footer_margin.offset_bottom = 0.0
 
 
-func resolve_battle(won: bool) -> void:
-	flow.resolve_battle(won)
+# 下見と実戦からの帰還で、同じ結果の分岐を使う。
+func resolve_battle(won: bool, withdrew := false) -> void:
+	flow.resolve_battle(won, withdrew)
 	_show_current()
 
 

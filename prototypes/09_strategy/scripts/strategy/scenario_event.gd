@@ -6,11 +6,12 @@ const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択�
 	"lua_effect": "Lua変更", "battle": "戦闘", "end": "結末"}
 const LUA_SOURCE_LIMIT := 65536
 const EVALUATE := r"""
-local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, effect = ...
+local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, effect = ...
 local env = {
     faction_id = function() return faction end,
     choice_value = function() return chosen end,
     battle_result = function() return result end,
+    battle_withdrew = function() return withdrew end,
     base_owner = function(id) return base_owners[id] end,
     person_base = function(id) return person_bases[id] end,
     year = function() return current_year end,
@@ -89,6 +90,8 @@ static func validate(document: Variant) -> String:
 				if not node.get("base") is String or node.base.is_empty():
 					return "戦闘の拠点を指定してください。"
 				links = [node.get("win"), node.get("lose")]
+				if node.has("retreat"):
+					links.append(node.retreat)
 			"end":
 				if not node.get("text", "") is String:
 					return "結末の文章を確認してください。"
@@ -158,11 +161,18 @@ func choose(index: int) -> bool:
 	return _go(option.next)
 
 
-func resolve_battle(won: bool) -> bool:
+# 撤退専用の行き先を指定した台本では、敗北とは別の場面に進む。
+func resolve_battle(won: bool, withdrew := false) -> bool:
 	var node := current()
 	if not problem.is_empty() or node.get("kind", "") != "battle":
 		return false
 	context["battle"] = "win" if won else "lose"
+	if withdrew:
+		context["battle_withdrawn"] = true
+	else:
+		context.erase("battle_withdrawn")
+	if withdrew and node.has("retreat"):
+		return _go(node.retreat)
 	return _go(node.win if won else node.lose)
 
 
@@ -234,7 +244,7 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 	var arguments := [source, String(facts.get("faction", "")),
 		String(facts.get("choice", "")), String(facts.get("battle", "")),
 		world.get("base_owners", {}), world.get("person_bases", {}),
-		world.get("year"), world.get("month"), world.get("season"), effect]
+		world.get("year"), world.get("month"), world.get("season"), bool(facts.get("battle_withdrawn", false)), effect]
 	var result = lua.do_string(EVALUATE, arguments)
 	if effect and result is Dictionary:
 		# Luaの空の表は辞書、要素のある並びは配列で返る。
