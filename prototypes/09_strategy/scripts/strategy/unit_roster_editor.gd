@@ -70,6 +70,8 @@ class RecruitPreview extends Control:
 	var motion_path := ""
 	var rig := {}
 	var chip: Texture2D
+	var chip_path := ""
+	var missing_part_paths := PackedStringArray()
 	var foot := Vector2.ZERO
 	var facing := "near"
 	var clip := ""
@@ -85,10 +87,10 @@ class RecruitPreview extends Control:
 			rig = MotionRig.load_file(motion_path) if not motion_path.is_empty() else {}
 			_art.clear()
 		var source: Dictionary = unit.get("chip", {})
-		var texture_path := String(source.get("image", ""))
-		if "%d" in texture_path:
-			texture_path = texture_path % 0
-		chip = MotionRig.read_image("", texture_path)
+		chip_path = String(source.get("image", ""))
+		if "%d" in chip_path:
+			chip_path = chip_path % 0
+		chip = MotionRig.read_image("", chip_path)
 		foot = Vector2(float(source.get("foot_x", 0)), float(source.get("foot_y", 0)))
 		set_process(not rig.is_empty())
 		queue_redraw()
@@ -103,6 +105,7 @@ class RecruitPreview extends Control:
 		clip = clip_id
 		seconds = 0.0
 		_fit_box = Rect2()
+		missing_part_paths.clear()
 		if not rig.is_empty():
 			var interval: Dictionary = rig.get("clips", {}).get(clip, {})
 			var duration := float(interval.get("duration", 0.0))
@@ -111,6 +114,9 @@ class RecruitPreview extends Control:
 				for part: Dictionary in pose.parts:
 					var image := _texture(part.image)
 					if image == null:
+						var path := MotionRig.image_path(motion_path, part.image)
+						if not missing_part_paths.has(path):
+							missing_part_paths.append(path)
 						continue
 					var geometry := RigArt.part_geometry(part, image.get_size())
 					for point: Vector2 in geometry.points:
@@ -139,25 +145,38 @@ class RecruitPreview extends Control:
 			queue_redraw()
 
 
+	func _uses_chip(pose: Dictionary) -> bool:
+		if rig.is_empty():
+			return true
+		if pose.get("has_hidden_parts", false):
+			return false
+		for part: Dictionary in pose.parts:
+			if _texture(part.image) != null:
+				return false
+		return true
+
+
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#19232d"))
 		var origin := Vector2(size.x * 0.5, size.y * 0.76)
 		draw_line(Vector2(14, origin.y), Vector2(size.x - 14, origin.y), Color("#435361"))
-		var fit := Rect2(-foot, chip.get_size()) if chip != null else Rect2()
-		if not rig.is_empty():
-			fit = _fit_box
+		var pose := sample_pose()
+		var use_chip := _uses_chip(pose)
+		var fit := _fit_box
+		if use_chip:
+			fit = Rect2(-foot, chip.get_size()) if chip != null else Rect2()
 		if not fit.has_area():
 			return
 		var scale := clampf(minf((size.x - 36.0) / fit.size.x, (size.y * 0.68) / fit.size.y), 0.10, 5.0)
 		origin.x -= fit.get_center().x * scale
 		origin.y -= fit.end.y * scale
 		var transform := Transform2D(0.0, Vector2.ONE * scale, 0.0, origin)
-		if rig.is_empty():
+		if use_chip:
 			draw_set_transform_matrix(transform)
 			draw_texture(chip, -foot)
 			draw_set_transform_matrix(Transform2D.IDENTITY)
 			return
-		for part: Dictionary in sample_pose().parts:
+		for part: Dictionary in pose.parts:
 			var image := _texture(part.image)
 			if image != null:
 				RigArt.draw_part(self, part, image, transform)
@@ -296,6 +315,8 @@ func _build_preview(parent: HBoxContainer) -> void:
 	_preview_motion = _picker(controls, "動き", &"RosterPreviewMotion")
 	_preview_motion.item_selected.connect(_restart_preview)
 	_preview_note = _label(column, "")
+	_preview_note.name = &"RosterPreviewSources"
+	_preview_note.mouse_filter = Control.MOUSE_FILTER_PASS
 	_preview_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
@@ -313,18 +334,34 @@ func _refresh_preview(unit: Dictionary) -> void:
 	_set_items(_preview_motion, clips, active_clip)
 	_preview_facing.disabled = _preview.rig.is_empty()
 	_preview_motion.disabled = clips.is_empty()
-	if not _preview.has_visual():
-		_preview_note.text = "一覧で兵種を選ぶと絵が出ます。" if unit.is_empty() else "兵種の絵を読めません。"
-	elif _preview.rig.is_empty():
-		_preview_note.text = "兵種の画像　動きの指定で、歩きや攻撃を下見できます。"
-	else:
-		_preview_note.text = "選んだ動きを繰り返し表示します。"
+
 	_restart_preview(0)
 
 
 func _restart_preview(_index: int) -> void:
 	var clip_id: Variant = _preview_motion.get_selected_metadata()
 	_preview.play(String(_preview_facing.get_selected_metadata()), String(clip_id) if clip_id is String else "")
+	var sources := PackedStringArray()
+	if not _preview.motion_path.is_empty():
+		sources.append("動き: " + _preview.motion_path)
+	if not _preview.chip_path.is_empty():
+		sources.append("兵種の画像: " + _preview.chip_path)
+	var fallback := "兵種の画像を表示" if _preview.chip != null else "代わりの画像もありません"
+	if not _preview.motion_path.is_empty() and _preview.rig.is_empty():
+		_preview_note.text = "動きのファイルを読めません。" + fallback + "。"
+	elif not _preview.missing_part_paths.is_empty():
+		_preview_note.text = "この向きで読めない部品が %d 件。描ける部品がないときは%s。" % [
+			_preview.missing_part_paths.size(), fallback]
+		for path: String in _preview.missing_part_paths:
+			sources.append("読めない部品: " + path)
+	elif not _preview.rig.is_empty():
+		_preview_note.text = "選んだ動きを繰り返し表示します。"
+	elif _preview.chip != null:
+		_preview_note.text = "兵種の画像を表示。ボーン・動きは未指定です。"
+	else:
+		_preview_note.text = "兵種の画像を読めません。" if not _preview.chip_path.is_empty() else "兵種の画像は未指定です。"
+	_preview_note.tooltip_text = "\n".join(sources)
+	_preview_note.mouse_default_cursor_shape = Control.CURSOR_ARROW if sources.is_empty() else Control.CURSOR_HELP
 
 
 func _unit_selected() -> bool:
