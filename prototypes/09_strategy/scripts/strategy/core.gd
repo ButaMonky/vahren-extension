@@ -70,6 +70,7 @@ func new_game(p_seed: int) -> void:
 	regions.clear()
 	for b in scenario["bases"]:
 		var nb: Dictionary = b.duplicate(true)
+		nb.erase("chapter_battlefield")
 		bases[nb["id"]] = nb
 		base_order.append(nb["id"])
 		if not regions.has(String(nb["region"])):
@@ -193,6 +194,37 @@ static func road_access_problem(document: Dictionary, rows: Variant) -> String:
 	return ""
 
 
+# 章から渡すのは戦場のIDだけ。ファイルはこの作品で同じ拠点に登録したものを使う。
+static func _battlefield_problem(document: Dictionary, sites: Array, rows: Variant) -> String:
+	if not rows is Array:
+		return "戦場の変更は一覧で指定してください。"
+	for row: Variant in rows:
+		if not row is Array or row.size() != 2 or not row[0] is String or not row[1] is String:
+			return "戦場を変える拠点IDと戦場IDを指定してください。"
+		var index := sites.find_custom(func(site): return site.id == row[0])
+		if index < 0:
+			return "戦場を変える拠点「%s」が見つかりません。" % row[0]
+		var id: String = row[1]
+		if id.is_empty(): continue
+		if not id.is_valid_identifier():
+			return "戦場ID「%s」の書き方を確認してください。" % id
+		var originals: Array = document.get("bases", [])
+		var source := originals.find_custom(func(site): return site.id == row[0])
+		var key := "chapter:" + id
+		var original_maps: Variant = originals[source].get("maps", {}) if source >= 0 else {}
+		var maps: Variant = sites[index].get("maps", {})
+		var path: Variant = original_maps.get(key) if original_maps is Dictionary else null
+		if not path is String or path.strip_edges().is_empty() or not maps is Dictionary or maps.get(key) != path:
+			return "拠点「%s」に戦場「%s」が登録されていません。" % [row[0], id]
+		var file := DataLoader.battle_map_path(path)
+		var problem := ScenarioAssets.exported_battle_map_problem(file)
+		if problem.is_empty():
+			problem = ScenarioAssets.new().replacement_map_problem(file)
+		if not problem.is_empty():
+			return "拠点「%s」の戦場「%s」を使えません。%s" % [row[0], id, problem]
+	return ""
+
+
 # 地図の道は書き換えず、初期状態から変わった分だけを保存する。
 func _apply_road_access(openings: Array, changes: Array) -> void:
 	if openings.is_empty() and changes.is_empty(): return
@@ -231,6 +263,9 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 	if not problem.is_empty():
 		return problem
 	problem = road_access_problem(document, requested.get("road_access", []))
+	if not problem.is_empty():
+		return problem
+	problem = _battlefield_problem(document, current_bases, requested.get("battlefields", []))
 	if not problem.is_empty():
 		return problem
 	for request: Variant in towns:
@@ -628,6 +663,11 @@ func apply_world_changes(requested: Dictionary) -> String:
 	if not problem.is_empty():
 		return problem
 	_apply_road_access(requested.get("roads", []), requested.get("road_access", []))
+	for row: Array in requested.get("battlefields", []):
+		if row[1] == "":
+			bases[row[0]].erase("chapter_battlefield")
+		else:
+			bases[row[0]].chapter_battlefield = row[1]
 	for row: Array in requested.get("towns", []):
 		var base: Dictionary = bases[row[0]]
 		base["name"] = row[1].strip_edges()
@@ -829,6 +869,18 @@ static func _saved_contract_problem(saved: Dictionary, registered: Array) -> Str
 
 
 func from_dict(d: Dictionary) -> String:
+	if not d.get("bases") is Array:
+		return "保存した拠点一覧を読み込めません。"
+	var selected: Array = []
+	var base_ids := {}
+	for site: Variant in d.bases:
+		if not site is Dictionary or not site.get("id") is String or base_ids.has(site.id):
+			return "保存した拠点のIDを確認してください。"
+		base_ids[site.id] = true
+		if site.has("chapter_battlefield"):
+			selected.append([site.id, site.chapter_battlefield])
+	var map_problem := _battlefield_problem(scenario, d.bases, selected)
+	if not map_problem.is_empty(): return map_problem
 	if not d.get("factions") is Array:
 		return "保存した勢力一覧を読み込めません。"
 	for group: Variant in d.factions:

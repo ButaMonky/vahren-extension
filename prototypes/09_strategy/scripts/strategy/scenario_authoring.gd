@@ -256,6 +256,13 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 		if base.has("hidden_until_revealed") and (not base.hidden_until_revealed is bool \
 				or (base.hidden_until_revealed and base.get("kind") != "castle")):
 			return "拠点「%s」の初期非公開は城にだけ指定できます。" % base.id
+		var maps: Variant = base.get("maps", {})
+		if maps is Dictionary:
+			for slot: String in maps:
+				if slot.begins_with("chapter:"):
+					var path: Variant = maps[slot]
+					if not slot.trim_prefix("chapter:").is_valid_identifier() or not path is String or path.strip_edges().is_empty():
+						return "拠点「%s」の章用の戦場IDか地図を確認してください。" % base.id
 		var switch_problem := battle_switch_problem(base)
 		if not switch_problem.is_empty():
 			return switch_problem
