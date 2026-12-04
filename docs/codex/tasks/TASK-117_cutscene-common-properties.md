@@ -49,7 +49,7 @@
 ## 2. Z と X軸・Y軸回転の描き方（カメラ制御が無いとき）
 - 透視（遠くの物ほど小さく見える）の焦点距離を `F := 1024.0`（定数、`cutscene_sample.gd`）とする。
 - 物の四隅を、中心（基準の点＋center）のまわりで 縦横比 → 拡大 → X軸回転 → Y軸回転 → Z軸回転 の順に 3D で回し、`z` を足してから、画面の中心（960, 540）を消失点として `F / (F + 奥行き)` 倍に縮めて画面に投影する。
-- 投影した四隅で絵を描く：立ち絵・背景・コマ送り・字幕は `draw_polygon`（四角形を三角形2枚、uv つき）で、シーン・マスクありの立ち絵などの出力（TextureRect）は四隅の変形のシェーダー（`cutscene_quad.gdshader`、新規）で描く。
+- 投影した四隅で絵を描く：立ち絵・背景・コマ送り・字幕は `draw_polygon`（四角形を三角形2枚、uv つき）で、シーン・マスクありの立ち絵などの出力（TextureRect）は四隅の変形のシェーダー（`shaders/cutscene_object_quad.gdshader`、新規）で描く。
 - 四隅の奥行きが `-F + 1` 以下（カメラの後ろ）になる物は描かない。
 - `backface_hidden` が true で、投影した四角形が裏向き（四隅の巡る向きが逆）なら描かない。
 - `z`・`rotation_x`・`rotation_y` がすべて 0 のときは今の 2D の描き方のまま（性能と、古い演出の画素を守るため）。
@@ -73,7 +73,7 @@
 | `soft_light` | 陰影 | ソフトライトの式（W3C の式） |
 | `hard_light` | 明暗 | ハードライトの式（オーバーレイの b と s を入れ替えた形） |
 | `difference` | 差分 | |b − s| |
-- 色の計算は 0〜1 で切り詰める。`normal`・`add`・`subtract`・`multiply` は Godot の `CanvasItemMaterial` の合成でよい（今の仕組み）。それ以外は、その段の位置で `BackBufferCopy`（それまでの絵を読む）＋合成のシェーダー（`cutscene_blend.gdshader`、新規）で描く。今の `_apply_output` の「合成する帯だけ直前の色を取得する」をこの13種に広げる形。
+- 色の計算は 0〜1 で切り詰める。`normal`・`add`・`subtract`・`multiply` は Godot の `CanvasItemMaterial` の合成でよい（今の仕組み）。それ以外は、その段の位置で `BackBufferCopy`（それまでの絵を読む）＋今ある合成のシェーダー `shaders/cutscene_layer_blend.gdshader`（今は blend_mode 1＝加算・2＝乗算・3＝スクリーン）に13種を足して描く。今の `_apply_output` の「合成する帯だけ直前の色を取得する」をこの13種に広げる形。blend_mode の番号は今の 1〜3 を変えない。
 - パーティクルも13種を選べる（今は通常・加算）。
 - 名前と式の対応は、AviUtl の中身を使わず一般的な式で作る。作者が AviUtl と比べて違和感があれば直す（報告書の「確認できないこと」）。
 - 言葉の表（TASK-115 の `terms.json`）に 13 種の呼び名を足す（AE 側：通常・加算・減算・乗算・スクリーン・オーバーレイ・比較（明）・比較（暗）・輝度・カラー・ソフトライト・ハードライト・差）。
@@ -91,7 +91,7 @@
 ## さわってよいファイル
 - `scripts/strategy/cutscene_sample.gd`（CHANNELS・検査・`MASKABLE_KINDS`・合成モードの一覧・`project_quad`）
 - `scripts/strategy/cutscene_canvas.gd`（2〜4 章の描き方）
-- 新規：`scripts/strategy/cutscene_quad.gdshader`、`scripts/strategy/cutscene_blend.gdshader`
+- 新規：`shaders/cutscene_object_quad.gdshader`。変更：`shaders/cutscene_layer_blend.gdshader`（合成モードを足す）
 - `scripts/strategy/cutscene_editor.gd`（5 章）
 - `data/system/terms.json`（項目名と合成モードの呼び名を足す）
 - 試験（新規）：`tests/check_cutscene_common_properties.gd`、`tests/cutscene_common_properties_pixels.gd`、`tests/cutscene_blend_modes_pixels.gd`、`tests/editor_cutscene_common_properties.gd`
