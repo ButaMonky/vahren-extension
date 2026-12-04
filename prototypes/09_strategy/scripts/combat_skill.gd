@@ -127,6 +127,11 @@ static func accepts_on_hit(kind: String) -> bool:
 	return kind in ON_HIT_KINDS
 
 
+# 戦闘が元の攻撃の実命中を識別できる技だけでLuaを使う。
+static func supports_hit_lua(kind: String) -> bool:
+	return kind == "homing_shot" or kind == "fixed_strike"
+
+
 # 連射の時刻は弾を飛ばす四つの技で共有する。
 static func supports_volley(kind: String) -> bool:
 	return kind in VOLLEY_KINDS
@@ -157,7 +162,7 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	if not _within(value.get("reach"), 0.0, 20.0) or float(value.reach) == 0.0:
 		return false
 	var lua: Variant = value.get("on_hit_lua", "")
-	if not lua is String or (value.has("on_hit_lua") and (value.get("kind") != "homing_shot"
+	if not lua is String or (value.has("on_hit_lua") and (not supports_hit_lua(String(value.get("kind", "")))
 			or lua.strip_edges().is_empty() or lua.to_utf8_buffer().size() > HitLua.SOURCE_LIMIT)):
 		return false
 	var status: Variant = value.get("on_hit_effect", "")
@@ -372,7 +377,7 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 	copy.erase("on_hit_effect")
 	copy.erase("on_hit_lua")
 	# Luaを使う間は固定の状態を型に登録しない。作品側には元の選択が残る。
-	if skill.kind == "homing_shot" and skill.has("on_hit_lua"):
+	if supports_hit_lua(skill.kind) and skill.has("on_hit_lua"):
 		copy["on_hit_lua"] = skill.on_hit_lua
 	elif accepts_on_hit(skill.kind) and not String(skill.get("on_hit_effect", "")).is_empty():
 		copy["on_hit_effect"] = skill.on_hit_effect

@@ -653,11 +653,19 @@ func _setup_skill_hit_lua() -> void:
 	_skill_hit_effects.clear()
 	var compiled := {}
 	for type_number in types.size():
-		var source: String = types[type_number].get("on_hit_lua", "")
-		if source.is_empty():
+		var definition: Dictionary = types[type_number]
+		var source: Variant = definition.get("on_hit_lua", "")
+		if not source is String or source.is_empty():
+			continue
+		var ranged := bool(definition.get("ranged", false))
+		var strike: Variant = definition.get("fixed_strike")
+		var uses_strike := not ranged and strike is Dictionary and float(strike.get("duration", 0.0)) > 0.0
+		if not uses_strike and not (ranged and definition.has("homing_shot")):
 			continue
 		_skill_hit_sources.append([type_number, source])
 		if not native.has_method("apply_effect") or not native.has_method("get_fixed_units"):
+			continue
+		if uses_strike and not native.has_method("get_fixed_strikes"):
 			continue
 		if _skill_hit_runner == null:
 			_skill_hit_runner = SkillHitLua.new()
@@ -675,12 +683,13 @@ func _setup_skill_hit_lua() -> void:
 
 # 確定した直接命中の順番で一件ずつ評価する。派生する飛沫や設置技は対象外。
 func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
+	const HIT_RANGED := 1
 	var fixed := PackedByteArray()
 	for row in range(0, raw.size(), 5):
 		if int(raw[row]) != 0:
 			continue
 		var flags := int(raw[row + 3])
-		if (flags & HIT_IMPACT_ONLY) == 0 or (flags & (HIT_SECONDARY | HIT_IMPACT_FIELD)) != 0:
+		if (flags & (HIT_SECONDARY | HIT_IMPACT_FIELD)) != 0:
 			continue
 		var source := int(raw[row + 1])
 		var target := int(raw[row + 2])
@@ -689,6 +698,11 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 		var source_type := utype[source]
 		var program: String = _skill_hit_programs.get(source_type, "")
 		if program.is_empty():
+			continue
+		# 固定点の槍を持つ近接型では、ネイティブの近接命中はその槍の成立からだけ届く。
+		var ranged := bool(types[source_type].get("ranged", false))
+		var matches := (flags & HIT_IMPACT_ONLY) != 0 if ranged else (flags & (HIT_IMPACT_ONLY | HIT_RANGED)) == 0
+		if not matches:
 			continue
 		if fixed.is_empty():
 			fixed = native.get_fixed_units()
