@@ -3200,7 +3200,7 @@ func set_mode(id: String, requested_tool := -1) -> void:
 		return
 	var definition: Dictionary = EditorModes.MODES[index]
 	mode = id
-	_top_bar.get_parent().visible = mode not in ["height", "terrain", "object", "motion_maker"]
+	_top_bar.get_parent().visible = mode not in ["height", "terrain", "object", "motion_maker"] + _height_ui.MAP_MENU_MODES
 	_map_tabs.visible = mode != "motion_maker"
 	_status.get_parent().visible = mode != "motion_maker"
 	_top_bar.get_node("TerrainFileMenu").visible = mode=="terrain"
