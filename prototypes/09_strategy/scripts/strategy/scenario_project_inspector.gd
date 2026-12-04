@@ -407,6 +407,8 @@ static func _scene_links(node: Dictionary) -> Array:
 			var routes := [node.get("win"), node.get("lose")]
 			if node.has("retreat"):
 				routes.append(node.retreat)
+			if node.has("timeout"):
+				routes.append(node.timeout)
 			return routes
 		"branch": return [node.get("yes"), node.get("no")]
 		"choice":

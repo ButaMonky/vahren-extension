@@ -9,6 +9,7 @@
 extends RefCounted
 
 const BattleMap := preload("res://scripts/battle_map.gd")
+const BattleTime := preload("res://scripts/battle_time.gd")
 const GimmickRunner := preload("res://scripts/gimmick_runner.gd")
 const EventRunner := preload("res://scripts/event_runner.gd")
 const Deploy := preload("res://scripts/deploy.gd")
@@ -206,6 +207,10 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: 
 		map.freeze_auto_objects()
 		scenery.setup(map)
 	rules = p_rules
+	var limit := BattleTime.authored_seconds(stage.get(BattleTime.RULE_FIELD))
+	if limit > 0:
+		rules = p_rules.duplicate()
+		rules[BattleTime.RULE_FIELD] = limit
 	dt = 1.0 / float(rules["tick_rate"])
 	native = ClassDB.instantiate("BattleNative")
 	if native == null:
@@ -226,6 +231,16 @@ func setup(p_map: BattleMap, stage: Dictionary, unit_defs: Dictionary, p_rules: 
 
 func rate() -> int:
 	return int(rules["tick_rate"])
+
+
+# エンジンが使う制限時間と同じ刻みに換算する。
+func time_limit_ticks() -> int:
+	return int(float(rules.get(BattleTime.RULE_FIELD, BattleTime.DEFAULT_SECONDS)) * float(rate()))
+
+
+# 残り1刻みでも、画面上は戦闘が続いていると分かる秒数を出す。
+func remaining_seconds() -> int:
+	return ceili(float(maxi(0, time_limit_ticks() - tick)) / rate())
 
 
 func _add_zones() -> void:

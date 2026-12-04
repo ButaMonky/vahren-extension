@@ -7,6 +7,7 @@ extends RefCounted
 const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleMap := preload("res://scripts/battle_map.gd")
 const BattleSim := preload("res://scripts/battle_sim.gd")
+const BattleTime := preload("res://scripts/battle_time.gd")
 const Equipment := preload("scenario_equipment.gd")
 const CombatSkill := preload("res://scripts/combat_skill.gd")
 
@@ -73,6 +74,9 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 		"_owners": owners, "_attack_team": att_team, "_seed": int(a["seed"]),
 	}
 	var switch: Variant = to.get("battle_map_switch")
+	var limit := BattleTime.authored_seconds(to.get(BattleTime.BASE_FIELD))
+	if limit > 0:
+		stage[BattleTime.RULE_FIELD] = limit
 	if switch is Dictionary and not String(switch.get("map", "")).is_empty():
 		stage["events"] = [{"when": {"type": "time", "t": switch.after_sec},
 			"do": [{"type": "switch_map", "map": switch.map, "mode": "keep", "resolve_map_assets": true}]}]
@@ -94,7 +98,8 @@ static func run_auto(stage: Dictionary) -> Dictionary:
 	preload("../terrain_lua.gd").battle_start(m, stage, seed_value, data.effects)
 	var sim := BattleSim.new()
 	sim.setup(m, data["stage"], data["units"], data["rules"], seed_value, data["gimmicks"], data["effects"], data["move_types"])
-	while sim.winner == -1 and sim.tick < MAX_TICKS:
+	var safety_limit := maxi(MAX_TICKS, sim.time_limit_ticks())
+	while sim.winner == -1 and sim.tick < safety_limit:
 		sim.step()
 	return collect(sim, stage)
 
@@ -103,12 +108,19 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 	var att_team := int(stage["_attack_team"])
 	var owners: Array = stage["_owners"]
 	var res := {"winner": "attack" if sim.winner == att_team else "defend", "survivors": {}, "ticks": sim.tick}
+	var timed_out: bool = sim.winner == BattleTime.TIMEOUT_WINNER
+	if timed_out:
+		res["timeout"] = true
 	# 元の出撃枠だけを集計する。召喚や地図の物に、戦略上の持ち主は割り当てない。
 	for slot in mini(owners.size(), sim.stage_squad_ids.size()):
 		var s: int = sim.stage_squad_ids[slot]
 		if s < 0:
 			continue
 		var leader: int = sim.squad_leader[s]
+		# 時間切れで引き上げる攻め手は、昇格した兵も帰還兵に含める。
+		# 元の隊長は部隊に先頭で登録され、昇格しても並びはそのまま。
+		if timed_out and sim.squad_team[s] == att_team:
+			leader = sim.squad_members[s][0]
 		var left := 0
 		for u in sim.squad_members[s]:
 			if u != leader and sim.alive[u] == 1:

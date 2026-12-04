@@ -16,6 +16,7 @@ const CONDITION_EXAMPLES := [
 	["最後に選んだ選択肢", "return choice_value() == 'go'"],
 	["直前の戦闘の勝敗", "return battle_result() == 'win'"],
 	["直前の戦闘で撤退", "return battle_withdrew()"],
+	["直前の戦闘が時間切れ", "return battle_timed_out()"],
 	["拠点の持ち主", "return base_owner('base_id') == faction_id()"],
 	["人材の所在地", "return person_base('person_id') == 'base_id'"],
 	["年と月", "return year() == 1 and month() == 4"],
@@ -441,7 +442,10 @@ func _rebuild() -> void:
 			_link(n, "負けた後", "lose")
 			var retreat_options := {"": "負けた後と同じ"}
 			retreat_options.merge(_node_options())
-			_picker("撤退した後", retreat_options, n.get("retreat", ""), _set_retreat_link.bind(n)).name = &"BattleRetreatLink"
+			_picker("撤退した後", retreat_options, n.get("retreat", ""), _set_optional_battle_link.bind(n, "retreat")).name = &"BattleRetreatLink"
+			var timeout_options := {"": "通常の勝敗に従う"}
+			timeout_options.merge(_node_options())
+			_picker("時間切れの後", timeout_options, n.get("timeout", ""), _set_optional_battle_link.bind(n, "timeout")).name = &"BattleTimeoutLink"
 		"end":
 			_multiline("結末", n.get("text", ""), func(t: String): n.text = t)
 			var endings := {null: "イベント共通の設定を使う", "": "この結末で終える"}
@@ -534,6 +538,10 @@ func _condition_editor(node: Dictionary) -> void:
 	battle.set_item_metadata(2, "lose")
 	battle.add_item("撤退")
 	battle.set_item_metadata(3, "retreat")
+	battle.add_item("時間切れ・守り側")
+	battle.set_item_metadata(4, "timeout_win")
+	battle.add_item("時間切れ・攻め側")
+	battle.set_item_metadata(5, "timeout_lose")
 	battle.item_selected.connect(invalidate)
 	_label(_fields, "下見の拠点・人材・時期は作品の開始時の値を使います。", 14)
 	var trial := HBoxContainer.new()
@@ -541,8 +549,10 @@ func _condition_editor(node: Dictionary) -> void:
 	_button(trial, "条件を試す", func():
 		var outcome: String = battle.get_selected_metadata()
 		var withdrew := outcome == "retreat"
+		var timed_out := outcome.begins_with("timeout_")
+		var verdict := "lose" if withdrew else outcome.trim_prefix("timeout_")
 		var facts := {"faction": _preview_faction.get_selected_metadata(), "choice": choice.text,
-			"battle": "lose" if withdrew else outcome, "battle_withdrawn": withdrew, "world": _initial_condition_world()}
+			"battle": verdict, "battle_withdrawn": withdrew, "battle_timed_out": timed_out, "world": _initial_condition_world()}
 		var decision: Variant = Flow.evaluate_condition(edit.text, facts)
 		if decision is bool:
 			var id: String = node.yes if decision else node.no
@@ -571,12 +581,12 @@ func _link(node: Dictionary, title: String, key: String) -> void:
 	_picker(title, _node_options(), node.get(key, ""), func(id: String): node[key] = id)
 
 
-# 撤退専用の場面を指定していない既存台本では、敗北に指定された場面へ進む。
-func _set_retreat_link(id: String, node: Dictionary) -> void:
+# 専用の場面を外した場合は、従来の勝敗分岐へ任せる。
+func _set_optional_battle_link(id: String, node: Dictionary, key: String) -> void:
 	if id.is_empty():
-		node.erase("retreat")
+		node.erase(key)
 	else:
-		node["retreat"] = id
+		node[key] = id
 
 
 func _confirm_delete() -> void:
@@ -595,7 +605,7 @@ func _confirm_delete() -> void:
 	for other: Dictionary in event.nodes:
 		if other == n:
 			continue
-		for key in ["next", "yes", "no", "win", "lose", "retreat"]:
+		for key in ["next", "yes", "no", "win", "lose", "retreat", "timeout"]:
 			if other.get(key) == n.id:
 				_status.text = "この場面に向かうつながりを変更してから削除してください。"
 				return

@@ -665,13 +665,15 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 	var to := String(a["to"])
 	var from := String(a["from"])
 	var attack_wins := String(res["winner"]) == "attack"
+	var timed_out := bool(res.get("timeout", false))
 	var surv: Dictionary = res.get("survivors", {})
 	for id in a["attackers"] + a["defenders"]:
 		var p: Dictionary = persons[id]
 		if surv.has(id):
 			p["troops"] = int(surv[id]["troops"])
 			if not bool(surv[id]["leader"]):
-				p["troops"] = 0
+				if not (timed_out and id in a["attackers"]):
+					p["troops"] = 0
 				p["fled"] = true
 	for id in a["attackers"]:
 		persons[id]["acted"] = true
@@ -697,7 +699,10 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 		for id in a["defenders"]:
 			if not persons[id].get("fled", false):
 				_gain_exp(persons[id])
-		add_log("%s は %s の守りを破れなかった" % [faction_name(a["attacker"]), tname])
+		if timed_out:
+			add_log("%s は時間切れで %s から引き上げた" % [faction_name(a["attacker"]), tname])
+		else:
+			add_log("%s は %s の守りを破れなかった" % [faction_name(a["attacker"]), tname])
 	for id in a["attackers"] + a["defenders"]:
 		persons[id].erase("fled")
 	_check_end()
