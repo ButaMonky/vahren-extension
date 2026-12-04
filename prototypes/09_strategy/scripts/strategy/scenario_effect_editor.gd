@@ -304,6 +304,7 @@ func _open_period_lua(id: String) -> void:
 	edit.placeholder_text = "if hp() < max_hp() then heal(3) end"
 	edit.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_child(edit)
+	preload("lua_author_reference.gd").add_source_button(body, edit, "period")
 	var sample := HBoxContainer.new()
 	body.add_child(sample)
 	var entries := [
