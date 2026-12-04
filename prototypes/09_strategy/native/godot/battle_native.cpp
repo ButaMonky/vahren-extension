@@ -26,6 +26,9 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("supports_range_end_followup"), &BattleNative::supports_range_end_followup);
 	ClassDB::bind_method(D_METHOD("set_unit_type_range_end_field_effect", "type", "def"), &BattleNative::set_unit_type_range_end_field_effect);
 	ClassDB::bind_method(D_METHOD("get_ground_field_range_ends"), &BattleNative::get_ground_field_range_ends);
+	ClassDB::bind_method(D_METHOD("get_ground_field_slots"), &BattleNative::get_ground_field_slots);
+	ClassDB::bind_method(D_METHOD("set_unit_type_field_option_effect", "type", "channel", "slot", "def"),
+			&BattleNative::set_unit_type_field_option_effect);
 	ClassDB::bind_method(D_METHOD("get_ground_field_channels"), &BattleNative::get_ground_field_channels);
 	ClassDB::bind_method(D_METHOD("set_unit_type_flight_field_effect", "type", "def"), &BattleNative::set_unit_type_flight_field_effect);
 	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks"), &BattleNative::apply_effect);
@@ -476,6 +479,32 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	if (u.homing.speed > 0 && flight_interval >= 0.1 && flight_interval <= 10) {
 		u.flight_field = read_field(t.get("flight_field", Variant()));
 		u.flight_field_interval = flight_interval;
+	}
+	const Variant field_options_value = t.get("field_options", Variant());
+	if (u.homing.speed > 0 && field_options_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary groups = field_options_value;
+		const char *keys[] = {"impact", "range_end", "flight"};
+		for (int channel = 0; channel < 3; ++channel) {
+			const Variant value = groups.get(keys[channel], Variant());
+			if (value.get_type() != Variant::DICTIONARY) continue;
+			const Dictionary config = value;
+			const Variant fields = config.get("fields", Variant());
+			const double time = config.get("time", -1.0);
+			const String mode = config.get("mode", "ordered");
+			if (fields.get_type() != Variant::ARRAY || !(time >= (channel == 2 ? 0.1 : 0) && time <= 10)
+					|| (mode != "ordered" && mode != "random" && mode != "together")) continue;
+			const Array list = fields;
+			if (list.is_empty() || list.size() > vx::HOMING_CHILD_OPTIONS) continue;
+			vx::GroundFieldGroup group;
+			group.time = time;
+			group.mode = mode == "random" ? vx::CHILD_RANDOM : (mode == "together" ? vx::CHILD_TOGETHER : vx::CHILD_ORDERED);
+			for (int slot = 0; slot < list.size(); ++slot) {
+				const vx::GroundFieldDef def = read_field(list[slot]);
+				if (def.radius <= 0) break;
+				group.options.push_back({def});
+			}
+			if ((int)group.options.size() == list.size()) u.field_groups[channel] = std::move(group);
+		}
 	}
 	const Variant heal_value = t.get("ally_heal", Variant());
 	if (u.ranged && heal_value.get_type() == Variant::DICTIONARY) {
@@ -1189,6 +1218,18 @@ PackedByteArray BattleNative::get_ground_field_channels() const {
 		if (field.start_tick <= battle.tick) result.push_back(field.in_flight ? 2 : int(field.range_end));
 	}
 	return result;
+}
+
+PackedInt32Array BattleNative::get_ground_field_slots() const {
+	PackedInt32Array result;
+	for (const vx::GroundField &field : battle.ground_fields()) {
+		if (field.start_tick <= battle.tick) result.push_back(field.option_slot);
+	}
+	return result;
+}
+
+bool BattleNative::set_unit_type_field_option_effect(int type, int channel, int slot, int def) {
+	return battle.set_unit_type_field_option_effect(type, channel, slot, def);
 }
 
 bool BattleNative::set_unit_type_range_end_field_effect(int type, int def) {

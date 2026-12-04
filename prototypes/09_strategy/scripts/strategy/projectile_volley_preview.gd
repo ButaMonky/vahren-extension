@@ -146,9 +146,12 @@ func _snapshot(battle: Object) -> Dictionary:
 	if _followups.has("child") and battle.has_method("get_homing_child_slots"):
 		child_slots = battle.get_homing_child_slots()
 	var fields := PackedFloat32Array()
+	var field_slots := PackedInt32Array()
 	var channels := PackedByteArray()
 	if not _followups.is_empty() and battle.has_method("get_ground_fields"):
 		fields = battle.get_ground_fields()
+		if battle.has_method("get_ground_field_slots"):
+			field_slots = battle.get_ground_field_slots()
 		if battle.has_method("get_ground_field_channels"):
 			channels = battle.get_ground_field_channels()
 		elif battle.has_method("get_ground_field_range_ends"):
@@ -157,7 +160,7 @@ func _snapshot(battle: Object) -> Dictionary:
 		"target_changed": _change_at >= 0 and battle.get_tick() >= _change_at + 1,
 		"shots": shots, "hit_center": hit_center,
 		"child_hit_center": child_hit_center, "child_hit_slots": child_hit_slots,
-		"fields": fields, "field_channels": channels, "children": children, "child_slots": child_slots}
+		"fields": fields, "field_channels": channels, "field_slots": field_slots, "children": children, "child_slots": child_slots}
 
 
 static func followup_tail(followups: Dictionary) -> float:
@@ -165,6 +168,12 @@ static func followup_tail(followups: Dictionary) -> float:
 	for branch: Dictionary in [followups, followups.get("range_end", {}), followups.get("flight", {})]:
 		if branch.has("field"):
 			tail = maxf(tail, float(branch.get("delay", 0.0)) + float(branch.field.duration))
+	var groups: Dictionary = followups.get("field_choices", {})
+	for key: String in groups:
+		var group: Dictionary = groups[key]
+		var delay := 0.0 if key == "flight" else float(group.time)
+		for field: Dictionary in group.fields:
+			tail = maxf(tail, delay + float(field.duration))
 	var route: Dictionary = followups.get("child", {})
 	var options: Array = route.get("projectiles", [route.get("projectile", {})])
 	for child: Dictionary in options:

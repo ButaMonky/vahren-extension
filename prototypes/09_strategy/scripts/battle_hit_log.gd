@@ -1,6 +1,7 @@
 # 戦闘エンジンの確定済み通知を読む、作者用の命中ログ。
 extends PanelContainer
 
+const CombatSkill := preload("res://scripts/combat_skill.gd")
 const Sim := preload("res://scripts/battle_sim.gd")
 enum NativeEvent { HIT = 0, HAZARD = 3, EFFECT = 4, HEAL = 5 }
 const LIMIT := 160
@@ -118,11 +119,22 @@ func start(sim: RefCounted, stage: Dictionary, core: RefCounted) -> void:
 				for child_index in options.size():
 					if options[child_index].get("name") is String:
 						_followups[Vector2i(unit, 4 + child_index)] = options[child_index].name
+		var definition: Dictionary = sim.types[sim.utype[unit]]
+		var groups: Dictionary = definition.get("field_options", {})
+		for channel in CombatSkill.FIELD_OPTION_BRANCHES.size():
+			var group: Dictionary = groups.get(CombatSkill.FIELD_OPTION_BRANCHES[channel], {})
+			var choices: Array = group.get("names", [])
+			for slot_index in choices.size():
+				_followups[Vector2i(unit, _field_option_key(channel, slot_index))] = choices[slot_index]
 	_refresh()
 
 
 func editing_filter() -> bool:
 	return visible and _filter.has_focus()
+
+static func _field_option_key(channel: int, slot: int) -> int:
+	return 4 + CombatSkill.CHILD_OPTION_LIMIT * (1 + channel) + slot
+
 
 
 func _unit_name(sim: RefCounted, unit: int) -> String:
@@ -164,7 +176,8 @@ func record(sim: RefCounted) -> void:
 						effect += "（爆風）"
 				elif flags & Sim.HIT_IMPACT_FIELD:
 					var channel := 2 if (flags & Sim.HIT_FLIGHT_FIELD) != 0 else int((flags & Sim.HIT_RANGE_END_FIELD) != 0)
-					var key := Vector2i(source, channel)
+					var slot := Sim.homing_child_slot(flags)
+					var key := Vector2i(source, _field_option_key(channel, slot) if slot >= 0 else channel)
 					effect += " → " + String(_followups.get(key, "派生設置"))
 				elif flags & Sim.HIT_SECONDARY:
 					effect += "（爆風）"

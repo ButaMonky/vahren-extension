@@ -47,6 +47,7 @@ func _run() -> void:
 	_check_child_cancellation_on_transform()
 	_check_child_preview()
 	_check_child_options_lua()
+	_check_field_options_lua()
 	print("技の命中Lua拡張　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
 
@@ -312,6 +313,27 @@ func _check_child_options_lua() -> void:
 			break
 	_check(slots.has(0) and slots.has(1) and _has(sim, target, DIRECT) and _has(sim, target, FOLLOWUP),
 		"同時発射した子弾は候補番号とそれぞれの命中Luaを保つ")
+
+
+func _check_field_options_lua() -> void:
+	var shot := Skill.homing_shot("二種類の設置技")
+	var first := Skill.ground_field("先の印")
+	first.on_hit_lua = 'apply_status("first_mark")'
+	var second := Skill.ground_field("後の印")
+	second.on_hit_lua = 'apply_status("second_mark")'
+	var group := {"fields": [first, second], "mode": "together", "time": 0.15}
+	var sim := _battle(shot, {"field_choices": {"impact": group}})
+	var target: int = sim.squad_leader[1]
+	var hit_slots := {}
+	for frame in 120:
+		sim.step()
+		for flags: int in _hit_flags(sim, target):
+			if flags & Sim.HIT_IMPACT_FIELD:
+				hit_slots[Sim.homing_child_slot(flags)] = true
+		if hit_slots.size() == 2:
+			break
+	_check(hit_slots.has(0) and hit_slots.has(1) and _has(sim, target, DIRECT) and _has(sim, target, FOLLOWUP),
+		"同時に置いた設置技は候補番号とそれぞれの命中Luaを保つ")
 
 
 # C++が出したイベントを読み、画面に見える光で命中を推定しない。

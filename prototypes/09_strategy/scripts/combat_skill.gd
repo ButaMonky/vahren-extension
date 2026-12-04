@@ -259,8 +259,8 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 static func _valid_impact_followup(skill: Dictionary, key: String) -> bool:
 	var config: Variant = skill.get(key)
 	return skill.get("kind") == "homing_shot" and config is Dictionary \
-		and config.get("skill") is String and not config.skill.strip_edges().is_empty() \
-		and config.skill.strip_edges() == config.skill \
+		and not child_option_ids(config).is_empty() and config.get("mode", "ordered") in CHILD_MODES \
+		and (not config.has("mode") or config.has("skills")) \
 		and (_within(config.get("interval"), 0.1, 10.0) if key == "flight_followup"
 			else _within(config.get("delay"), 0.0, 10.0)) \
 		and config.get("trigger", "hit") in ["hit", "range_end"] \
@@ -269,6 +269,8 @@ static func _valid_impact_followup(skill: Dictionary, key: String) -> bool:
 
 const CHILD_OPTION_LIMIT := 8
 const CHILD_MODES := ["ordered", "random", "together"]
+const FIELD_OPTION_BRANCHES := ["impact", "range_end", "flight"]
+const FIELD_OPTION_LINKS := ["impact_followup", "range_end_followup", "flight_followup"]
 
 
 static func child_option_ids(config: Dictionary) -> Array[String]:
@@ -304,12 +306,12 @@ static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effec
 			if key == "flight_followup":
 				return "飛行中に出す設置技と、0.1秒から10秒までの間隔を指定してください。"
 			return "追尾弾で次に出す設置技と、0秒から10秒までの遅れを指定してください。"
-		var id: String = skill[key].skill
-		var field: Variant = skills.get(id)
-		if not field is Dictionary:
-			return "派生先の設置技「%s」が見つかりません。" % id
-		if field.get("kind") != "ground_field" or not valid(field, effects):
-			return "派生先の「%s」は有効な設置技である必要があります。" % id
+		for id: String in child_option_ids(skill[key]):
+			var field: Variant = skills.get(id)
+			if not field is Dictionary:
+				return "派生先の設置技「%s」が見つかりません。" % id
+			if field.get("kind") != "ground_field" or not valid(field, effects):
+				return "派生先の「%s」は有効な設置技である必要があります。" % id
 	if skill.has("range_end_followup") and skill.get("impact_followup", {}).get("trigger", "hit") == "range_end":
 		return "射程切れの設置技が二重に指定されています。"
 	if skill.has("flight_child_followup"):
@@ -329,17 +331,28 @@ static func resolve_impact_followup(skill: Dictionary, skills: Dictionary, effec
 	if not impact_followup_problem(skill, skills, effects).is_empty():
 		return {}
 	var resolved := {}
-	if skill.has("impact_followup"):
-		var link: Dictionary = skill.impact_followup
-		resolved = {"delay": float(link.delay), "field": skills[link.skill].duplicate(true)}
-		if link.get("trigger", "hit") == "range_end":
-			resolved.trigger = "range_end"
-	if skill.has("range_end_followup"):
-		var link: Dictionary = skill.range_end_followup
-		resolved.range_end = {"delay": float(link.delay), "field": skills[link.skill].duplicate(true)}
-	if skill.has("flight_followup"):
-		var link: Dictionary = skill.flight_followup
-		resolved.flight = {"interval": float(link.interval), "field": skills[link.skill].duplicate(true)}
+	var field_choices := {}
+	for index in FIELD_OPTION_LINKS.size():
+		var link: Dictionary = skill.get(FIELD_OPTION_LINKS[index], {})
+		if link.is_empty():
+			continue
+		var is_flight := index == 2
+		var old_expiry: bool = index == 0 and link.get("trigger") == "range_end"
+		var key: String = FIELD_OPTION_BRANCHES[1 if old_expiry else index]
+		var seconds := float(link.interval if is_flight else link.delay)
+		if link.has("skills"):
+			var entries: Array[Dictionary] = []
+			for id: String in child_option_ids(link):
+				entries.append(skills[id].duplicate(true))
+			field_choices[key] = {"fields": entries, "time": seconds, "mode": link.get("mode", "ordered")}
+		elif index == 0:
+			resolved.merge({"delay": seconds, "field": skills[link.skill].duplicate(true)})
+			if old_expiry:
+				resolved.trigger = "range_end"
+		else:
+			resolved[key] = {"interval" if is_flight else "delay": seconds, "field": skills[link.skill].duplicate(true)}
+	if not field_choices.is_empty():
+		resolved.field_choices = field_choices
 	if skill.has("flight_child_followup"):
 		var link: Dictionary = skill.flight_child_followup
 		resolved.child = {"interval": float(link.interval), "power": float(link.power)}
@@ -369,6 +382,23 @@ static func apply_homing_followups(definition: Dictionary, followup: Dictionary)
 	if followup.has("flight") and ClassDB.class_has_method("BattleNative", "set_unit_type_flight_field_effect"):
 		_apply_followup_field(definition, followup.flight.field, "flight", "flight_particles")
 		definition.flight_field_interval = followup.flight.interval
+	if followup.has("field_choices") and ClassDB.class_has_method("BattleNative", "get_ground_field_slots"):
+		var groups := {}
+		for branch: String in FIELD_OPTION_BRANCHES:
+			var group: Dictionary = followup.field_choices.get(branch, {})
+			if group.is_empty():
+				continue
+			var compiled := {"time": group.time, "mode": group.mode, "fields": [], "effects": [],
+				"lua": [], "particles": [], "names": []}
+			for field: Dictionary in group.fields:
+				var applied := apply({}, field)
+				compiled.fields.append(applied.ground_field)
+				compiled.effects.append(applied.get("on_hit_effect", ""))
+				compiled.lua.append(applied.get("on_hit_lua", ""))
+				compiled.particles.append(applied.get("ground_particles", {}))
+				compiled.names.append(field.get("name", "設置技"))
+			groups[branch] = compiled
+		definition.field_options = groups
 	if followup.has("child") and ClassDB.class_has_method("BattleNative", "get_homing_shot_children"):
 		var entry: Dictionary = followup.child
 		if entry.has("projectiles"):

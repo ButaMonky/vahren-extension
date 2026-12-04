@@ -136,6 +136,7 @@ int Battle::add_unit(Squad &sq, int type, Vec2 p, int summon_source, bool fixed)
 	u.id = (int)units.size();
 	u.team = sq.team;
 	u.type = type;
+	u.field_occurrences = {};
 	u.squad = sq.id;
 	u.summon_source = summon_source;
 	u.pos = fixed ? p : landing(p,t.fly ? 1 : t.mt);
@@ -170,6 +171,7 @@ bool Battle::transform_unit(int id, int type) {
 	}
 	const float health_fraction = u.hp / u.max_hp;
 	u.type = type;
+	u.field_occurrences = {};
 	u.mt = mt;
 	u.fly = t.fly;
 	u.radius = t.radius;
@@ -1212,29 +1214,57 @@ void Battle::advance_homing_shots() {
 			if (result == Flight::hit) {
 				attack(source, target, true);
 			}
-			const bool range_end = result == Flight::expired && type.range_end_field.radius > 0;
-			const bool legacy_trigger = type.impact_field_on_range_end ? result == Flight::expired : result == Flight::hit;
-			bool in_flight = false;
-			if (result == Flight::moving && type.flight_field.radius > 0) {
-				const double period = type.flight_field_interval * rules.tick_rate;
-				const int age = tick - shot.launched;
-				in_flight = flight_interval_elapsed(age, period);
-			}
-			const GroundFieldDef &field = in_flight ? type.flight_field :
-					(range_end ? type.range_end_field : type.impact_field);
-			if ((in_flight || range_end || legacy_trigger) && field.radius > 0) {
-				const auto reserved = std::count_if(fields.begin(), fields.end(), [](const GroundField &field) {
-					return field.effect_override != GROUND_FIELD_SOURCE_EFFECT;
-				});
-				if (reserved < IMPACT_FIELD_LIMIT) {
-					const double wait = in_flight ? 0 : (range_end ? type.range_end_field_delay : type.impact_field_delay);
-					const int delay = wait > 0 ? ground_field_ticks(wait, rules.tick_rate) : 0;
-					const int start = tick + delay;
-					const int expiry = start + ground_field_ticks(field.duration, rules.tick_rate);
-					const Vec2 center = result == Flight::hit ? landing : shot.pos;
-					const int effect = in_flight ? type.flight_field_effect :
-							(range_end ? type.range_end_field_effect : type.impact_field_effect);
-					fields.push_back({source.id, start, expiry, start, 0, center, field, effect, range_end, in_flight});
+			const int channel = result == Flight::hit ? 0 : (result == Flight::expired ? 1 : 2);
+			const GroundFieldGroup &group = type.field_groups[channel];
+			if (!group.options.empty()) {
+				const double period = std::max(1.0, group.time * rules.tick_rate);
+				if (channel != 2 || flight_interval_elapsed(age, period)) {
+					const int count = (int)group.options.size();
+					const uint32_t occurrence = channel == 2 ? (uint32_t)std::floor((age + 1e-7) / period) - 1 :
+							source.field_occurrences[channel]++;
+					const auto reserved = std::count_if(fields.begin(), fields.end(), [](const GroundField &field) {
+						return field.effect_override != GROUND_FIELD_SOURCE_EFFECT;
+					});
+					const int needed = group.mode == CHILD_TOGETHER ? count : 1;
+					if (needed <= IMPACT_FIELD_LIMIT - reserved) {
+						const int first = group.mode == CHILD_TOGETHER ? 0 : (group.mode == CHILD_RANDOM
+								? (int)((uint64_t(rng.next_u32()) * count) >> 32) : (int)(occurrence % count));
+						const int start = tick + (channel != 2 && group.time > 0
+								? ground_field_ticks(group.time, rules.tick_rate) : 0);
+						const Vec2 center = channel == 0 ? landing : shot.pos;
+						for (int slot = first; slot < first + needed; ++slot) {
+							const GroundFieldOption &option = group.options[slot];
+							const int expiry = start + ground_field_ticks(option.def.duration, rules.tick_rate);
+							fields.push_back({source.id, start, expiry, start, 0, center, option.def,
+									option.effect, channel == 1, channel == 2, slot});
+						}
+					}
+				}
+			} else {
+				const bool range_end = result == Flight::expired && type.range_end_field.radius > 0;
+				const bool legacy_trigger = type.impact_field_on_range_end ? result == Flight::expired : result == Flight::hit;
+				bool in_flight = false;
+				if (result == Flight::moving && type.flight_field.radius > 0) {
+					const double period = type.flight_field_interval * rules.tick_rate;
+					const int age = tick - shot.launched;
+					in_flight = flight_interval_elapsed(age, period);
+				}
+				const GroundFieldDef &field = in_flight ? type.flight_field :
+						(range_end ? type.range_end_field : type.impact_field);
+				if ((in_flight || range_end || legacy_trigger) && field.radius > 0) {
+					const auto reserved = std::count_if(fields.begin(), fields.end(), [](const GroundField &field) {
+						return field.effect_override != GROUND_FIELD_SOURCE_EFFECT;
+					});
+					if (reserved < IMPACT_FIELD_LIMIT) {
+						const double wait = in_flight ? 0 : (range_end ? type.range_end_field_delay : type.impact_field_delay);
+						const int delay = wait > 0 ? ground_field_ticks(wait, rules.tick_rate) : 0;
+						const int start = tick + delay;
+						const int expiry = start + ground_field_ticks(field.duration, rules.tick_rate);
+						const Vec2 center = result == Flight::hit ? landing : shot.pos;
+						const int effect = in_flight ? type.flight_field_effect :
+								(range_end ? type.range_end_field_effect : type.impact_field_effect);
+						fields.push_back({source.id, start, expiry, start, 0, center, field, effect, range_end, in_flight});
+					}
 				}
 			}
 			if (result == Flight::hit && def.impact_radius > 0) {
@@ -1689,7 +1719,8 @@ void Battle::advance_ground_fields() {
 			for (int id : victims) {
 				const int flags = field.effect_override == GROUND_FIELD_SOURCE_EFFECT ? 0 :
 						HIT_IMPACT_FIELD | (field.range_end ? HIT_RANGE_END_FIELD : 0)
-						| (field.in_flight ? HIT_FLIGHT_FIELD : 0);
+						| (field.in_flight ? HIT_FLIGHT_FIELD : 0)
+						| ((field.option_slot + 1) << HOMING_CHILD_SLOT_SHIFT);
 				attack(source, units[id], true, field.def.atk_factor, flags, field.effect_override);
 			}
 			const double elapsed = ++field.pulse_index * field.def.interval;
@@ -1897,6 +1928,15 @@ bool Battle::set_unit_type_homing_child_effect(int type, int def) {
 	if (type < 0 || type >= (int)types.size() || def < 0 || def >= (int)effect_defs.size()
 			|| types[type].homing_child.speed <= 0) return false;
 	types[type].homing_child_effect = def;
+	return true;
+}
+
+bool Battle::set_unit_type_field_option_effect(int type, int channel, int slot, int def) {
+	if (type < 0 || type >= (int)types.size() || channel < 0 || channel >= 3
+			|| def < 0 || def >= (int)effect_defs.size()) return false;
+	auto &options = types[type].field_groups[channel].options;
+	if (slot < 0 || slot >= (int)options.size()) return false;
+	options[slot].effect = def;
 	return true;
 }
 
@@ -2550,6 +2590,7 @@ std::string Battle::checksum() const {
 		if (field.effect_override != GROUND_FIELD_SOURCE_EFFECT) mix(field.effect_override);
 		if (field.range_end) mix(HIT_RANGE_END_FIELD);
 		if (field.in_flight) mix(HIT_FLIGHT_FIELD);
+	if (field.option_slot >= 0) mix(field.option_slot);
 	}
 	if (pending_area_bursts > 0) {
 		for (const Unit &u : units) {

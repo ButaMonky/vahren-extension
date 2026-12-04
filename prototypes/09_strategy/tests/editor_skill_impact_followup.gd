@@ -11,6 +11,7 @@ var _authored_work: Dictionary = {}
 var _parent := ""
 var _projectile_child := ""
 var _alternate_child := ""
+var _field_options := OS.get_environment("VAHREN_FOLLOWUP_FIELDS") == "1"
 var _child_options := OS.get_environment("VAHREN_FOLLOWUP_CHILD") == "2"
 var _flight_child := _child_options or OS.get_environment("VAHREN_FOLLOWUP_CHILD") == "1"
 var _child := ""
@@ -19,7 +20,7 @@ var _landing := -1
 var _created_preset := ""
 var _expiry_with_hit := OS.get_environment("VAHREN_FOLLOWUP_RANGE_END") == "2"
 var _range_end := _expiry_with_hit or OS.get_environment("VAHREN_FOLLOWUP_RANGE_END") == "1"
-var _expiry_radius := 5.0 if _expiry_with_hit else 1.25
+var _expiry_radius := 5.0 if _expiry_with_hit or _field_options else 1.25
 var _flight := OS.get_environment("VAHREN_FOLLOWUP_FLIGHT") == "1"
 
 
@@ -77,6 +78,8 @@ func _author() -> void:
 		editor.queue_free()
 		return
 	_child = dialog._active
+	if _field_options:
+		_set_field_name(dialog, "灯の円")
 	for key in ["GroundPlaceParticles", "GroundHitParticles"]:
 		var particles := dialog.find_child(key, true, false) as OptionButton
 		var chosen := false
@@ -92,6 +95,8 @@ func _author() -> void:
 		editor.queue_free()
 		return
 	_expiry_child = dialog._active
+	if _field_options:
+		_set_field_name(dialog, "余光の輪")
 	(dialog.find_child("SkillRadius", true, false) as SpinBox).value = _expiry_radius
 	if not _check(_press(dialog, "技を追加", true) and _press(dialog, "追尾弾を追加"), "着弾させる追尾弾も画面で追加する"):
 		editor.queue_free()
@@ -232,23 +237,64 @@ func _author() -> void:
 			_check(sample.get("children", PackedByteArray()) == PackedByteArray([0, 1])
 				and shots.size() == 2 and shots[0].distance_to(shots[1]) > 0.1,
 				"下見で飛行中の親弾から異なる速さの子弾が出る")
+	if _field_options:
+		for branch: Array in [["SkillImpactFollowup", _expiry_child, 0], ["SkillRangeEndFollowup", _child, 1]]:
+			var prefix: String = branch[0]
+			var add_picker := dialog.find_child(prefix + "Candidate", true, false) as OptionButton
+			var add_button := dialog.find_child(prefix + "Add", true, false) as Button
+			var mode := dialog.find_child(prefix + "Mode", true, false) as OptionButton
+			var options := dialog.find_child(prefix + "Order", true, false) as ItemList
+			var toggle := mode.get_parent().get_parent().get_child(0) as CheckButton
+			toggle.button_pressed = true
+			for index in add_picker.item_count:
+				if add_picker.get_item_metadata(index) == branch[1]:
+					add_picker.select(index)
+					break
+			add_button.pressed.emit()
+			mode.select(2)
+			mode.item_selected.emit(2)
+			example.select(branch[2])
+			example.item_selected.emit(branch[2])
+			_check(options.item_count == 2, "発生条件ごとに2種類の設置技を登録")
+			var found := false
+			for frame in 36:
+				seek.value = float(frame) / 30.0
+				var snapshot: Dictionary = preview.volley_flight_frame()
+				if snapshot.get("field_slots") == PackedInt32Array([0, 1]):
+					found = true
+					break
+			_check(found, "選んだ発生条件の下見で全候補が出る")
+			var panel: Node = options.get_parent()
+			while panel != null and not panel is ScrollContainer:
+				panel = panel.get_parent()
+			if panel is ScrollContainer:
+				panel.ensure_control_visible(options)
 	var capture := OS.get_environment("VAHREN_FOLLOWUP_CAPTURE")
 	if not capture.is_empty():
 		await RenderingServer.frame_post_draw
 		_check(root.get_texture().get_image().save_png(capture) == OK, "1920×1080の制作画面を撮影")
 	seek.value = 0.0
-	_check(preview.followup_state() == {"active": 0, "pending": 0}, "下見を戻すと発動状態も戻る")
+	if _field_options:
+		_check(preview.volley_flight_frame().fields.is_empty(), "下見を戻すと設置候補も消える")
+	else:
+		_check(preview.followup_state() == {"active": 0, "pending": 0}, "下見を戻すと発動状態も戻る")
 	var distance := dialog.find_child("SkillShotDistance", true, false) as SpinBox
 	distance.value = 2.0
 	example.select(0)
 	example.item_selected.emit(0)
 	seek.value = 0.60
-	_check(preview.followup_state() == {"active": 1, "pending": 0},
-		"射程より飛距離が短くても、命中する例は弾が届く位置で下見できる")
+	if not _field_options:
+		_check(preview.followup_state() == {"active": 1, "pending": 0},
+			"射程より飛距離が短くても、命中する例は弾が届く位置で下見できる")
 	if not _range_end:
 		distance.value = 10.0
 	if _flight or _flight_child:
 		(dialog.find_child("SkillShotSpeed", true, false) as SpinBox).value = 15.0
+	if _field_options:
+		dialog._reload()
+		var restored_delay := dialog.find_child("SkillImpactFollowupDelay", true, false) as SpinBox
+		var restored_interval := dialog.find_child("SkillRangeEndFollowupDelay", true, false) as SpinBox
+		_check(restored_delay.editable and restored_interval.editable, "候補を登録した技を開き直してすぐに遅れを編集できる")
 	var parent: Dictionary = editor.doc.data.battle_skills[_parent]
 	var label: String = parent.name
 	parent.name = ""
@@ -261,6 +307,12 @@ func _author() -> void:
 	_authored_work = editor.doc.data.duplicate(true)
 	editor.queue_free()
 	await process_frame
+
+
+func _set_field_name(dialog: Window, title: String) -> void:
+	var label := dialog.find_child("SkillName", true, false) as LineEdit
+	label.text = title
+	label.text_changed.emit(title)
 
 
 func _install_fixture(game: Node) -> bool:
@@ -307,8 +359,13 @@ func _install_fixture(game: Node) -> bool:
 	var expected_child := {"skill": _projectile_child, "interval": 0.1, "power": 0.5}
 	if _child_options:
 		expected_child = {"skills": [_alternate_child, _projectile_child], "mode": "together", "interval": 0.1, "power": 0.5}
-	return parent.impact_followup == {"skill": _child, "delay": 0.4} \
-		and parent.range_end_followup == {"skill": _expiry_child, "delay": 0.2} \
+	var expected_hit := {"skill": _child, "delay": 0.4}
+	var expected_expiry := {"skill": _expiry_child, "delay": 0.2}
+	if _field_options:
+		expected_hit = {"skills": [_child, _expiry_child], "delay": 0.4, "mode": "together"}
+		expected_expiry = {"skills": [_expiry_child, _child], "delay": 0.2, "mode": "together"}
+	return parent.impact_followup == expected_hit \
+		and parent.range_end_followup == expected_expiry \
 		and (not _flight or parent.flight_followup == {"skill": _expiry_child, "interval": 0.1}) \
 		and (not _flight_child or parent.flight_child_followup == expected_child)
 
@@ -330,9 +387,15 @@ func _begin() -> void:
 			game.person_list.select(row)
 			game.person_list.item_selected.emit(row)
 			break
-	var launched: bool = game.selected_base == "workshop_west" and _press(game, "出撃")
+	await process_frame
+	var attack: Button = game.buttons["attack"]
+	var launched: bool = game.selected_base == "workshop_west" and not attack.disabled
+	if launched:
+		attack.pressed.emit()
+		launched = game.mode == "attack" and "pilot" in game.picked
 	if not launched:
-		print("出撃直前の状態 ", game.selected_base, " / ", game.picked, " / ", game.mode, " / dialog=", game.dialog != null)
+		print("出撃直前の状態 ", game.selected_base, " / ", game._my_selected(), " / ", game.mode,
+			" / dialog=", game.dialog != null, " / disabled=", attack.disabled)
 	if not _check(launched, "作品で技を使う人材が出撃する"):
 		return
 	game.on_map_click(game.base_pos("workshop_city"), MOUSE_BUTTON_LEFT)
@@ -422,12 +485,17 @@ func _resume() -> void:
 		var fields := _terminal_fields(battle)
 		if not fields.is_empty():
 			visible.append(delta)
-			correct = correct and fields.size() == 7 and ((fields[3] == _expiry_radius) == _range_end)
+			if _field_options:
+				var slots: PackedInt32Array = battle.sim.native.get_ground_field_slots()
+				correct = correct and slots == PackedInt32Array([0, 1]) and fields.size() == 14 \
+					and ((fields[3] == _expiry_radius) == _range_end) and fields[3] != fields[10]
+			else:
+				correct = correct and fields.size() == 7 and ((fields[3] == _expiry_radius) == _range_end)
 		if delta == delay_ticks and battle.view._ground_skill_particles != null:
 			var phases: Array = battle.view._ground_skill_particles.plays.map(func(play: Dictionary) -> String: return play.phase)
 			placed_particle = "place" in phases
 			hit_particle = "hit" in phases
-			if fields.size() == 7:
+			if fields.size() >= 7:
 				var center := Vector2(fields[1], fields[2])
 				var positions: PackedVector2Array = battle.sim.native.get_positions()
 				for index in positions.size():

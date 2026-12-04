@@ -63,6 +63,8 @@ public:
 	bool set_unit_type_range_end_field_effect(int type, int def);
 	PackedByteArray get_ground_field_range_ends() const;
 	PackedByteArray get_ground_field_channels() const;
+	PackedInt32Array get_ground_field_slots() const;
+	bool set_unit_type_field_option_effect(int type, int channel, int slot, int def);
 	bool set_unit_type_flight_field_effect(int type, int def);
 	void apply_effect(int unit, int def, int stacks);
 	bool remove_effect(int unit, int def);

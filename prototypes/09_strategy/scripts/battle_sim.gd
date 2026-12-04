@@ -351,6 +351,17 @@ func _setup_effects(catalog: Dictionary) -> void:
 				var field_status_index := effect_ids.find(field_status)
 				if field_status_index >= 0:
 					native.set_unit_type_flight_field_effect(ti, field_status_index)
+		if native.has_method(&"set_unit_type_field_option_effect"):
+			var groups: Dictionary = t.get("field_options", {})
+			for channel in CombatSkill.FIELD_OPTION_BRANCHES.size():
+				var group: Dictionary = groups.get(CombatSkill.FIELD_OPTION_BRANCHES[channel], {})
+				var options: Array = group.get("effects", [])
+				for slot in options.size():
+					var status_id: String = options[slot]
+					if not status_id.is_empty() and (status_id in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(status_id)):
+						var effect_index := effect_ids.find(status_id)
+						if effect_index >= 0:
+							native.set_unit_type_field_option_effect(ti, channel, slot, effect_index)
 		if native.has_method(&"set_unit_type_homing_child_effect"):
 			var child_status := String(t.get("homing_child_effect", ""))
 			if not child_status.is_empty() and (child_status in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(child_status)):
@@ -1004,6 +1015,16 @@ func _setup_skill_hit_lua() -> void:
 				_skill_hit_sources.append([type_number, body, "homing_child_slot", slot])
 				_register_skill_hit_program(type_number, 5 + slot, body, compiled)
 
+		var groups: Dictionary = definition.get("field_options", {})
+		for channel in CombatSkill.FIELD_OPTION_BRANCHES.size():
+			var group: Dictionary = groups.get(CombatSkill.FIELD_OPTION_BRANCHES[channel], {})
+			var bodies: Array = group.get("lua", [])
+			for slot in bodies.size():
+				var body: String = bodies[slot]
+				if not body.is_empty():
+					_skill_hit_sources.append([type_number, body, "field_option", channel, slot])
+					_register_skill_hit_program(type_number, _field_option_lua_channel(channel, slot), body, compiled)
+
 
 # 作者の技を読めるDLLでだけ、既存の命中イベントにLuaをつなぐ。
 func _has_hit_lua_route(definition: Dictionary) -> bool:
@@ -1057,6 +1078,10 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 			channel = 3
 		elif (flags & HIT_RANGE_END_FIELD) != 0:
 			channel = 2
+		if (flags & HIT_IMPACT_FIELD) != 0:
+			var slot := homing_child_slot(flags)
+			if slot >= 0:
+				channel = _field_option_lua_channel(channel - 1, slot)
 		var program: String = _skill_hit_programs.get(Vector2i(source_type, channel), "")
 		if program.is_empty():
 			continue
@@ -1112,6 +1137,7 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 					followup.erase("range_end")
 					followup.erase("flight")
 					followup.erase("child")
+					followup.erase("field_choices")
 				var range_end: Variant = saved_followup.get("range_end")
 				if range_end is Dictionary and _valid_deployed_followup(range_end, catalog):
 					followup.range_end = range_end
@@ -1125,6 +1151,9 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 				var child: Variant = saved_followup.get("child")
 				if child is Dictionary and _valid_deployed_child(child, catalog):
 					followup.child = child
+				var groups: Variant = saved_followup.get("field_choices")
+				if groups is Dictionary and _valid_deployed_field_choices(groups, catalog):
+					followup.field_choices = groups
 		var saved_gear: Variant = squad.get("leader_equipment", [])
 		var gear: Array = saved_gear if saved_gear is Array else []
 		var definition := Equipment.apply(unit_defs[id], gear)
@@ -1149,6 +1178,30 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 
 static func homing_child_slot(flags: int) -> int:
 	return ((flags >> HOMING_CHILD_SLOT_SHIFT) & 15) - 1
+
+
+static func _field_option_lua_channel(channel: int, slot: int) -> int:
+	return 5 + CombatSkill.CHILD_OPTION_LIMIT * (1 + channel) + slot
+
+
+func _valid_deployed_field_choices(groups: Dictionary, catalog: Dictionary) -> bool:
+	if groups.is_empty():
+		return false
+	for key: Variant in groups:
+		var group: Variant = groups[key]
+		if key not in CombatSkill.FIELD_OPTION_BRANCHES or not group is Dictionary:
+			return false
+		var options: Variant = group.get("fields")
+		var seconds: Variant = group.get("time")
+		var minimum := 0.1 if key == "flight" else 0.0
+		if not options is Array or options.is_empty() or options.size() > CombatSkill.CHILD_OPTION_LIMIT \
+				or group.get("mode") not in CombatSkill.CHILD_MODES \
+				or not ((seconds is int or seconds is float) and float(seconds) >= minimum and float(seconds) <= 10.0):
+			return false
+		for field: Variant in options:
+			if not CombatSkill.valid(field, catalog) or field.kind != "ground_field":
+				return false
+	return true
 
 
 func _valid_deployed_child(value: Dictionary, catalog: Dictionary) -> bool:
