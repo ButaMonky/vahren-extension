@@ -1152,12 +1152,12 @@ func _open_test_battle_setup() -> void:
 		dialog.map = BattleMap.new()
 		dialog.map.setup(tool.preview_map_for_save(), map.common_terrain_defs, map.rules, map.common_object_defs, map.terrain_library_root)
 	dialog.units = DataLoader.units_for({})
-	dialog.launch = func(setup: Dictionary) -> bool: return _test_motion_battle({}, setup)
+	dialog.launch = func(setup: Dictionary) -> bool: return _test_motion_battle({}, setup, dialog.work)
 	add_child(dialog)
 	dialog.popup_centered(Vector2i(620, 290))
 
 
-func _test_motion_battle(motion_preview: Dictionary, test_setup: Dictionary = {}) -> bool:
+func _test_motion_battle(motion_preview: Dictionary, test_setup: Dictionary = {}, trial_work: Dictionary = {}) -> bool:
 	if map == null or doc_i < 0:
 		_message("試験戦闘に使う地図を開いてください")
 		return false
@@ -1176,6 +1176,8 @@ func _test_motion_battle(motion_preview: Dictionary, test_setup: Dictionary = {}
 	var snapshot := map_for_save()
 	if not test_setup.is_empty():
 		snapshot[DataLoader.TEST_BATTLE_SETUP_KEY] = test_setup
+		if not trial_work.is_empty():
+			snapshot[DataLoader.TEST_BATTLE_WORK_KEY] = DataLoader.test_battle_work(trial_work)
 	if motion_preview.is_empty() and test_setup.is_empty() and not DataLoader.ObjectLoops.has_references(snapshot):
 		file.store_string(BattleMap.dict_to_text(snapshot))
 	else:

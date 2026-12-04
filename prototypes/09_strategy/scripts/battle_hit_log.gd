@@ -94,6 +94,8 @@ func start(sim: RefCounted, stage: Dictionary, core: RefCounted) -> void:
 		var person: Dictionary = core.persons.get(owners[slot], {}) if core != null and slot < owners.size() else {}
 		if slot < owners.size():
 			_names[unit] = "%s #%d" % [person.get("name", owners[slot]), unit]
+		elif not String(deployed.get("leader_name", "")).is_empty():
+			_names[unit] = "%s #%d" % [deployed.leader_name, unit]
 		var skill: Variant = deployed.get("leader_skill")
 		if skill is Dictionary and skill.get("name") is String and sim.types[sim.utype[unit]].has(skill.get("kind", "")):
 			var skill_id: String = person.get("battle_skill", "")
