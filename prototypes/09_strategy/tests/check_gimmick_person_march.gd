@@ -62,6 +62,7 @@ func _run() -> void:
 	_explicit_profile()
 	_scripted_other_skill()
 	_scripted_squad_skill()
+	_defeated_skill()
 	if DisplayServer.get_name() != "headless":
 		await _author()
 	print("戦闘台本の部隊移動　成功 %d、失敗 %d" % [passed, failed])
@@ -384,7 +385,73 @@ func _scripted_squad_skill() -> void:
 	_check(malformed.native.get_projectile_volleys().is_empty(), "誤った対象設定では発令しない")
 
 
-func _skill_fixture(order: Dictionary, condition := "", cooldown := 0.02, target_pos := Vector2(5.5, 10.5), chosen_skill := {}, loaded_map := {}, script_catalog := {}, roster := []) -> Sim:
+# 戦闘不能を条件に、本人が倒れた地点へ一度だけ技を出す。
+func _defeated_skill() -> void:
+	var order := {"type": "defeated_skill", "at": 0.0, "person": PERSON, "skill": "last_mark", "target": "", "area": ""}
+	var field := {"name": "最後のしるし", "kind": "ground_field", "reach": 9.0,
+		"radius": 0.5, "duration": 0.8, "interval": 0.2,
+		"cast_lua": "return caster_hp() == 0 and not has_target()"}
+	var skills := {"last_mark": field}
+	var trigger := {"lua": "return battle_person_state('%s') == 'defeated'" % PERSON}
+	var sim := _skill_fixture(order, "return false", 0.02, Vector2(5.5, 10.5), {}, {}, skills, [], trigger)
+	var resumed := _skill_fixture(order, "return false", 0.02, Vector2(5.5, 10.5), {}, {}, skills, [], trigger)
+	_check(sim.prepare_checkpoint() and resumed.prepare_checkpoint(), "戦闘不能時の技を保存準備")
+	_advance(sim, 6)
+	var former: int = sim.squad_members[sim.stage_squad_ids[0]][0]
+	var origin: Vector2 = sim.pos[former]
+	_check(sim.native.get_ground_fields().is_empty() and sim.battle_person_state(PERSON) == "alive",
+		"本人が生きている間は発技しない")
+	sim.native.add_hazard({"shape": "circle", "center": origin, "radius": 0.05, "t0": 7, "t1": 8, "dps": 300000.0})
+	sim.step()
+	_check(sim.battle_person_state(PERSON) == "defeated" and sim.native.get_ground_fields().is_empty(),
+		"戦闘不能を確定する刻みにはまだ発技しない")
+	_check(resumed.restore_checkpoint(sim.capture_checkpoint()), "戦闘不能から発技までの途中で保存・再開")
+	sim.step()
+	resumed.step()
+	var fields: PackedFloat32Array = resumed.native.get_ground_fields()
+	_check(fields.size() == 7 and int(fields[0]) == former and Vector2(fields[1], fields[2]) == origin
+		and resumed.alive[former] == 0 and resumed.checksum() == sim.checksum(),
+		"翌刻みに本人を復活させず、倒れた地点で一度だけ発技")
+	_advance(resumed, 15)
+	_check(resumed.native.get_ground_fields().size() == 7, "成立し続けるLua条件で同じ技を繰り返さない")
+	var switched := _skill_fixture(order, "return false", 0.02, Vector2(5.5, 10.5), {}, {}, skills, [], trigger)
+	_advance(switched, 6)
+	switched.native.add_hazard({"shape": "circle", "center": origin, "radius": 0.05, "t0": 7, "t1": 8, "dps": 300000.0})
+	switched.step()
+	var map := Map.blank_dict(40, 30)
+	switched.switch_map(map, [{"name": "新しい戦場", "tracks": [order]}], "keep")
+	switched.step()
+	_check(switched.native.get_ground_fields().is_empty(), "前の戦場の戦闘不能地点を移動先で使わない")
+	var projectile := {"name": "最後の矢", "kind": "homing_shot", "reach": 10.0, "speed": 12.0, "distance": 12.0,
+		"cast_lua": "return caster_hp() == 0 and has_target()",
+		"projectile_volley": {"shot_count": 1, "windup": 0.2, "shot_interval": 0.1, "recovery": 1.0}}
+	var aimed := order.merged({"target": "captain"}, true)
+	var shot := _skill_fixture(aimed, "return false", 0.02, Vector2(5.5, 10.5), {}, {},
+		{"last_mark": projectile}, [], trigger)
+	var shot_restore := _skill_fixture(aimed, "return false", 0.02, Vector2(5.5, 10.5), {}, {},
+		{"last_mark": projectile}, [], trigger)
+	_check(shot.prepare_checkpoint() and shot_restore.prepare_checkpoint(), "倒れた人材の連射を保存準備")
+	_advance(shot, 6)
+	shot.native.add_hazard({"shape": "circle", "center": origin, "radius": 0.05, "t0": 7, "t1": 8, "dps": 300000.0})
+	_advance(shot, 8)
+	_check(shot.native.get_projectile_volleys().size() == 6,
+		"戦闘不能後に指定した別の技の溜めを始める")
+	_check(shot_restore.restore_checkpoint(shot.capture_checkpoint()), "戦闘不能後に始めた溜めから再開")
+	var captain: int = shot.squad_members[shot.stage_squad_ids[2]][0]
+	var decoy: int = shot.squad_members[shot.stage_squad_ids[1]][0]
+	var launches := 0
+	while shot.tick < 40 and shot.winner == -1:
+		shot.step()
+		shot_restore.step()
+		var signals: PackedFloat32Array = shot_restore.native.get_events()
+		for i in range(0, signals.size(), 5):
+			if int(signals[i]) == 0 and int(signals[i + 1]) == former and int(signals[i + 2]) == captain:
+				launches += 1
+	_check(launches == 1 and shot.hp[decoy] == shot.max_hp[decoy] and shot.checksum() == shot_restore.checksum(),
+		"溜めを再開しても囮に撃たず、指定の人材に一度命中")
+
+
+func _skill_fixture(order: Dictionary, condition := "", cooldown := 0.02, target_pos := Vector2(5.5, 10.5), chosen_skill := {}, loaded_map := {}, script_catalog := {}, roster := [], skill_trigger := {}) -> Sim:
 	var map := Map.new()
 	var blank := Map.blank_dict(40, 30)
 	blank.areas = {"crossing": [[5, 5], [5, 5]], "aim": [[5, 8], [5, 8]]}
@@ -410,9 +477,12 @@ func _skill_fixture(order: Dictionary, condition := "", cooldown := 0.02, target
 	effects.script_mark = {"name": "渡し守の印", "duration_sec": 4.0, "speed_mul": 0.7, "stack": "refresh"}
 	var catalog := {"format": "vahren-effects", "version": 2, "effects": effects}
 	var sim := Sim.new()
-	sim.setup(map, stage, definitions, data.rules, 331,
-		[{"name": "渡し守の合図", "tracks": [{"type": "person_arrival", "at": 0.2, "person": PERSON, "area": "crossing"}, order]}],
-		catalog, data.move_types)
+	var arrival := {"type": "person_arrival", "at": 0.2, "person": PERSON, "area": "crossing"}
+	var programs := [{"name": "渡し守の合図", "tracks": [arrival, order]}]
+	if not skill_trigger.is_empty():
+		programs[0].tracks = [arrival]
+		programs.append({"name": "技の条件", "tracks": [order], "trigger": skill_trigger})
+	sim.setup(map, stage, definitions, data.rules, 331, programs, catalog, data.move_types)
 	sim.set_auto(0, false)
 	sim.set_auto(1, false)
 	return sim
@@ -601,6 +671,34 @@ func _author() -> void:
 	var area_shot := OS.get_environment("VAHREN_AREA_SKILL_CAPTURE")
 	if not area_shot.is_empty():
 		root.get_texture().get_image().save_png(area_shot)
+	for i in Schema.TYPES.size():
+		if Schema.TYPES[i][0] == "defeated_skill":
+			tool._add_track.get_popup().id_pressed.emit(i)
+			break
+	var dead_caster := tool._props.find_child("GimmickTrack_person", true, false) as LineEdit
+	var dead_skill := tool._props.find_child("GimmickTrack_skill", true, false) as LineEdit
+	if dead_caster == null or dead_skill == null or tool.tracks().size() != 5:
+		_check(false, "画面から戦闘不能地点の発技トラックを作る")
+		editor.queue_free()
+		return
+	dead_caster.text = PERSON
+	dead_caster.text_submitted.emit(PERSON)
+	dead_skill.text = "last_mark"
+	dead_skill.text_submitted.emit("last_mark")
+	var defeated_track: Dictionary = tool.tracks()[4]
+	_check(defeated_track.person == PERSON and defeated_track.skill == "last_mark",
+		"2画面で倒れた人材と作品の技を指定")
+	await process_frame
+	scroller = dead_skill.get_parent()
+	while scroller != null and not scroller is ScrollContainer:
+		scroller = scroller.get_parent()
+	if scroller is ScrollContainer:
+		(scroller as ScrollContainer).ensure_control_visible(dead_skill)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var defeated_shot := OS.get_environment("VAHREN_DEFEATED_SKILL_CAPTURE")
+	if not defeated_shot.is_empty():
+		root.get_texture().get_image().save_png(defeated_shot)
 	var saved := "user://person-march-%s.json" % Time.get_ticks_usec()
 	var file := FileAccess.open(saved, FileAccess.WRITE)
 	file.store_string(Map.dict_to_text(editor.map_for_save()))
@@ -615,7 +713,7 @@ func _author() -> void:
 	var scripts := Loader.load_gimmicks(decoded.gimmicks, decoded.gimmick_scripts)
 	_check(not scripts.is_empty() and scripts[0].tracks[0] == track, "命令の時刻と指定を地図から読み直す")
 	if not scripts.is_empty():
-		_check(scripts[0].tracks.size() == 4 and scripts[0].tracks[1] == deadline, "制限時間の変更を地図から読み直す")
+		_check(scripts[0].tracks.size() == 5 and scripts[0].tracks[1] == deadline, "制限時間の変更を地図から読み直す")
 		var sim := _fixture(scripts[0].tracks, false, {}, "enemy", 1)
 		_advance(sim, 6)
 		_check(sim.squad_goal[0].is_equal_approx(DESTINATION), "作者画面で保存した命令を戦闘で適用")
@@ -640,3 +738,16 @@ func _author() -> void:
 		_check(fields.size() == 14 and Vector2(fields[1], fields[2]) == Vector2(20.5, 16.5)
 			and Vector2(fields[8], fields[9]) == Vector2(20.5, 16.5),
 			"画面で設定し保存した区域に隊長と隊員が設置")
+
+		var reread: Dictionary = scripts[0].tracks[4]
+		_check(reread == defeated_track, "戦闘不能地点のトラックを保存して再読込")
+		var death_trigger := {"lua": "return battle_person_state('%s') == 'defeated'" % PERSON}
+		var depleted := _skill_fixture(reread, "return false", 0.02, Vector2(5.5, 10.5), {}, decoded, {"last_mark": field}, [], death_trigger)
+		_advance(depleted, 6)
+		var departed: int = depleted.squad_members[depleted.stage_squad_ids[0]][0]
+		var where: Vector2 = depleted.pos[departed]
+		depleted.native.add_hazard({"shape": "circle", "center": where, "radius": 0.05, "t0": 7, "t1": 8, "dps": 300000.0})
+		_advance(depleted, 8)
+		var from_death: PackedFloat32Array = depleted.native.get_ground_fields()
+		_check(from_death.size() == 7 and Vector2(from_death[1], from_death[2]) == where,
+			"画面で作ったトラックを読み直し、戦闘不能地点へ設置")

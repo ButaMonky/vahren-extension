@@ -729,7 +729,7 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 			_props.add_child(cb)
 		"choice":
 			var ob := OptionButton.new()
-			if tr.type in ["person_march", "person_arrival", "person_skill_area"]:
+			if tr.type in ["person_march", "person_arrival", "person_skill_area", "defeated_skill"]:
 				ob.name = "GimmickTrack_" + k
 			var cs := Schema.choices(String(f["choices"]), editor)
 			var carried := k == "anim" and GimmickSprites.has_reference(tr)
@@ -1029,11 +1029,12 @@ func draw_projected_preview(node: Node2D, surface) -> void:
 				continue
 		var col := Schema.color(String(tr["type"]))
 		var a := 0.9 if sel or (_preview and tr["type"] == "hazard") else 0.3
-		if tr["type"] in ["person_march", "person_arrival", "person_skill_area"] and sel:
+		var aims_at_area: bool = tr.type != "defeated_skill" or String(tr.get("target", "")).is_empty()
+		if aims_at_area and tr["type"] in ["person_march", "person_arrival", "person_skill_area", "defeated_skill"] and sel:
 			var destination: Rect2i = editor.map.areas.get(tr.get("area", ""), Rect2i())
 			if destination.has_area():
 				editor.draw_ground_rect(node, destination, Color(col, a), Color(col, 0.15), surface)
-				if tr.type == "person_skill_area":
+				if tr.type in ["person_skill_area", "defeated_skill"]:
 					var center := Vector2(destination.position) + Vector2(destination.size) * 0.5
 					editor.draw_ground_circle(node, center, 0.4, Color(col, a), Color(col, 0.3), surface)
 		for k in ["area", "rect"]:

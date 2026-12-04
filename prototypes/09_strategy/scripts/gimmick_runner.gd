@@ -195,16 +195,20 @@ func _queue_person_orders(data: Dictionary, start: int, earliest: int) -> void:
 				and (seconds is float or seconds is int) and is_finite(float(seconds))
 				and absf(float(seconds)) <= 3600 and float(seconds) == floorf(float(seconds))):
 				continue
-		elif track.get("type") == "person_skill":
+		elif track.get("type") in ["person_skill", "defeated_skill"]:
 			var time: Variant = track.get("at")
 			var person: Variant = track.get("person")
-			var target: Variant = track.get("target")
+			var target: Variant = track.get("target", "")
 			if not ((time is float or time is int) and is_finite(float(time)) and time >= 0 and time <= 9999
-				and person is String and not person.is_empty() and target is String and not target.is_empty()):
+				and person is String and not person.is_empty() and target is String):
+				continue
+			if track.type == "person_skill" and target.is_empty():
+				continue
+			if track.type == "defeated_skill" and not track.get("area", "") is String:
 				continue
 		elif track.get("type") not in ["person_march", "person_arrival", "person_skill_area"] or not _valid_person_order(track):
 			continue
-		if track.get("type") in ["person_skill", "person_skill_area"] and (
+		if track.get("type") in ["person_skill", "person_skill_area", "defeated_skill"] and (
 			not track.get("skill", "") is String or not track.get("all_members", false) is bool):
 			continue
 		var due := maxi(_first_order_tick, _tick_of(start, float(track.at)))
@@ -224,6 +228,17 @@ func _step_person_orders(tick: int) -> void:
 			continue
 		if track.type == "person_skill":
 			sim.use_person_skill(track.person, track.target, track.get("skill", ""), track.get("all_members", false))
+			continue
+		if track.type == "defeated_skill":
+			var target_name: String = track.get("target", "")
+			var area_name: String = track.get("area", "")
+			var point := Vector2.INF
+			if target_name.is_empty() and not area_name.is_empty():
+				var bounds: Rect2i = map.areas.get(area_name, Rect2i())
+				if not bounds.has_area():
+					continue
+				point = Vector2(bounds.position) + Vector2(bounds.size) * 0.5
+			sim.use_defeated_skill(track.person, target_name, point, track.get("skill", ""))
 			continue
 		var area: Rect2i = map.areas.get(track.area, Rect2i())
 		if area.has_area():

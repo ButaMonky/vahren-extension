@@ -448,6 +448,7 @@ struct Unit {
 	Vec2 pos, facing{1, 0}, slot;         // slot = 隊列の中の位置（x = 前後、y = 左右）
 	float hp = 1, max_hp = 1, cooldown = 0, radius = 0.5f;
 	bool alive = true, fly = false;
+	bool defeat_anchor = false; // この戦場で戦闘不能になった地点が使える。
 	int mt = 0;                           // 動き方の番号（UnitType と同じ）
 	bool fixed = false;                   // 動かない物（城門・家・世界樹など、体力のある建物）。動かず、攻撃もしない
 	bool auto_target = true;              // 敵が自分から狙うか（建物は城門など一部だけ）
@@ -573,6 +574,8 @@ public:
 	void order_attack(int squad, int target);
 	void queue_person_skill(int caster, int target, int profile = -1);
 	void queue_person_skill_at(int caster, Vec2 point, int profile = -1);
+	void enable_defeated_skills() { defeated_skills_enabled = true; }
+	void queue_defeated_skill(int caster, int target, Vec2 point, int profile);
 	bool auto_team[3] = {true, true, false};   // CPU が命令を出す陣営（2 = どちらでもない：建物など）
 
 	// ---- 状態（表示側が読む） ----
@@ -690,6 +693,8 @@ private:
 	Vec2 leader_goal(Squad &sq, const Unit &leader);
 	// 次の刻みの発技予約。対象の番号がないときは地図上の点を狙う。
 	struct ScriptedCast { int caster, target; Vec2 point; int profile; };
+	bool defeated_skills_enabled = false;
+	void update_defeated_skill(Unit &source, const SkillCastGate &casts);
 	std::vector<ScriptedCast> scripted_casts;
 	const ScriptedCast *scripted_cast(int caster) const;
 	bool can_aim_at(const Unit &source, Vec2 point, int profile = -1) const;
