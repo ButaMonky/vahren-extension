@@ -18,6 +18,7 @@ const SiegeAI := preload("res://scripts/siege_ai.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
 const CombatSkill := preload("res://scripts/combat_skill.gd")
 const SkillHitLua := preload("res://scripts/skill_hit_lua.gd")
+const EffectPeriodLua := preload("res://scripts/effect_period_lua.gd")
 const HIT_IMPACT_ONLY := 4
 const HIT_SECONDARY := 8
 const HIT_IMPACT_FIELD := 16
@@ -70,6 +71,11 @@ var move_defs := {}                  # 動き方の名前 → 定義（move_type
 var move_ids: Array[String] = []     # 追加した動き方の名前（C++ の番号 2, 3, … の順。名前の文字の順）
 var order_log: Array = []
 var events: Array = []                # この刻みに起きたこと {"type","from","to","ranged","high"} など（want_events のときだけ作る）
+var _period_lua_runner: EffectPeriodLua
+var _period_lua_mask := PackedByteArray()
+var _period_lua_sources: Array[Array] = []
+var _period_lua_issues := {}
+
 var _skill_hit_runner: SkillHitLua
 var _skill_hit_sources: Array[Array] = []
 var _skill_hit_programs := {}
@@ -237,6 +243,10 @@ func _setup_effects(catalog: Dictionary) -> void:
 	resist_ids.clear()
 	tag_ids.clear()
 	_kind_index.clear()
+	_period_lua_runner = null
+	_period_lua_mask.clear()
+	_period_lua_sources.clear()
+	_period_lua_issues.clear()
 	if effect_defs.is_empty():
 		return
 	effect_ids.assign(effect_defs.keys())
@@ -256,6 +266,7 @@ func _setup_effects(catalog: Dictionary) -> void:
 		var d: Dictionary = effect_defs[id].duplicate()
 		d["resist"] = resist_ids.find(String(d["resist"])) if String(d["resist"]) != "" else -1
 		native.add_effect_def(d)
+	_setup_effect_period_lua()
 	# 印の名前：地形の tags と兵種の on_tags に出てくる名前を、文字の順に（32 個まで）
 	var tset := {}
 	for id in map.terrain_defs:
@@ -618,7 +629,10 @@ func step() -> void:
 	if running:
 		stage_events.step(tick + 1)
 		gimmicks.step(tick + 1)
-	native.step()
+	if not _period_lua_mask.is_empty():
+		native.step_effect_pulses(_period_lua_mask, _evaluate_effect_period_lua)
+	else:
+		native.step()
 	_pull()
 	if running: siege.step()
 	var broken_cells: Array[Vector2i] = []
@@ -642,6 +656,38 @@ func step() -> void:
 			0: events.append({"type": "hit", "from": int(ev[k + 1]), "to": int(ev[k + 2]), "ranged": (flags & 1) != 0, "high": (flags & 2) != 0, "dmg": ev[k + 4]})
 			1: events.append({"type": "death", "id": int(ev[k + 1])})
 			2: events.append({"type": "promote", "squad": int(ev[k + 1]), "id": int(ev[k + 2])})
+
+
+# Luaを書く効果だけマスクに入れ、既存の周期と耐性の計算をそのまま利用する。
+func _setup_effect_period_lua() -> void:
+	for index in effect_ids.size():
+		var source: Variant = effect_defs[effect_ids[index]].get("period_lua", "")
+		if source is String and not source.is_empty():
+			_period_lua_sources.append([index, source])
+	if _period_lua_sources.is_empty():
+		return
+	if not native.has_method("step_effect_pulses"):
+		push_warning("この戦闘ライブラリでは状態効果の周期Luaを使えません。")
+		return
+	_period_lua_runner = EffectPeriodLua.new()
+	_period_lua_mask.resize(effect_ids.size())
+	for entry in _period_lua_sources:
+		var index: int = entry[0]
+		_period_lua_mask[index] = 1
+		var problem := _period_lua_runner.compile(index, entry[1])
+		if not problem.is_empty():
+			_period_lua_issues[index] = true
+			push_warning("周期Lua（%s）: %s" % [effect_ids[index], problem])
+
+
+func _evaluate_effect_period_lua(effect: int, _unit: int, at_tick: int, stacks: int, hp_value: float, maximum: float) -> float:
+	var result := _period_lua_runner.evaluate(effect, hp_value, maximum, stacks, at_tick)
+	if not String(result.problem).is_empty():
+		if not _period_lua_issues.has(effect):
+			_period_lua_issues[effect] = true
+			push_warning("周期Lua（%s）: %s" % [effect_ids[effect], result.problem])
+		return 0.0
+	return float(result.amount)
 
 
 # 同じ本文は戦闘ごとに一度だけ組み立て、命中通知から隊長の型で引く。
@@ -902,6 +948,9 @@ func prepare_checkpoint() -> bool:
 	# スクリプトがある作品だけ初期照合に加え、別の本文のまま再開できないようにする。
 	if not _skill_hit_sources.is_empty():
 		_checkpoint_initial.append(_skill_hit_sources.duplicate(true))
+	if not _period_lua_sources.is_empty():
+		_checkpoint_initial.append({"effect_period_lua": _period_lua_sources.duplicate(true),
+			"supported": not _period_lua_mask.is_empty(), "invalid": _period_lua_issues.keys()})
 	if not stage_events.maps.is_empty():
 		# 宣言済みの地図切替がある戦闘だけ、別の計算候補を作るため初期記録を保持する。
 		_checkpoint_start = {"native": initial, "programs": _checkpoint_programs.duplicate(),
