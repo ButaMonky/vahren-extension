@@ -722,6 +722,7 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 			_props.add_child(_spin(float(tr.get(k, 0)), f["min"], f["max"], f["step"], func(v: float) -> void: _set_field(tr, k, v)))
 		"bool":
 			var cb := CheckBox.new()
+			cb.name = "GimmickTrack_" + k
 			cb.text = "はい"
 			cb.button_pressed = bool(tr.get(k, false))
 			cb.toggled.connect(func(on: bool) -> void: _set_field(tr, k, on))
