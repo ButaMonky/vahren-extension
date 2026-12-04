@@ -64,7 +64,9 @@ func setup(wb) -> void:
 		column.add_child(edge)
 		var grip:=Control.new();grip.name="PanelWidthGrip"
 		grip.size_flags_vertical=Control.SIZE_EXPAND_FILL;grip.mouse_default_cursor_shape=Control.CURSOR_HSIZE
-		grip.tooltip_text="ドラッグでパネルの幅を変える"
+		grip.tooltip_text = "ドラッグでパネルの幅を変える"
+		if side == "right":
+			grip.tooltip_text += "。ダブルクリックで元の幅に戻す。"
 		column.add_child(grip)
 		grip.gui_input.connect(_resize_input.bind(side,grip))
 		grip.draw.connect(func():
@@ -236,12 +238,21 @@ func consume_input(event: InputEvent) -> bool:
 			return true
 	return false
 
-func _resize_input(event:InputEvent,side:String,grip:Control) -> void:
-	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
-		resize_side=side if event.pressed else ""
-		drag_start=event.global_position.x;width_start=_normal[side].size.x
+func _resize_input(event: InputEvent, side: String, grip: Control) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		resize_side = side if event.pressed and (side != "right" or not event.double_click) else ""
+		drag_start = event.global_position.x
+		width_start = _normal[side].size.x
+		if side == "right":
+			if event.double_click:
+				editor.set_inspector_width(editor.INSPECTOR_W)
+			elif not event.pressed:
+				editor.set_inspector_width(_normal[side].custom_minimum_size.x)
 		grip.accept_event()
-	elif event is InputEventMouseMotion and resize_side==side:
-		var delta:float=(event.global_position.x-drag_start)*(1 if side=="left" else -1)
-		_normal[side].custom_minimum_size.x=clampf(width_start+delta,180,editor.get_viewport_rect().size.x*.45)
+	elif event is InputEventMouseMotion and resize_side == side:
+		var delta: float = event.global_position.x - drag_start
+		if side == "right":
+			editor.set_inspector_width(width_start - delta, false)
+		else:
+			_normal[side].custom_minimum_size.x = clampf(width_start + delta, 180, editor.get_viewport_rect().size.x * 0.45)
 		grip.accept_event()
