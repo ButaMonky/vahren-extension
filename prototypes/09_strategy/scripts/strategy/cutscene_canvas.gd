@@ -1511,23 +1511,40 @@ func _draw_lifetime_particles(painter: CanvasItem, frame: Dictionary, world: Tra
 	var ages: Array[float] = []
 	var sizes: Variant = [] if Cuts.particle_variation_range(emitter, "size") != Vector2.ZERO else null
 	var points := Cuts.particle_points(frame, cache, ages, sizes)
+	var sprite: Dictionary = emitter.sprite if not art.is_empty() else {}
+	var texture: Texture2D = _particle_texture
+	var pivot := Vector2(0.5, 0.5)
+	var sprite_aspect := Vector2.ONE
+	var sprite_tint := bool(emitter.get("sprite_tint", false))
+	var lifetime := float(emitter.lifetime)
+	if not sprite.is_empty():
+		var sprite_size: Vector2i = art.size
+		sprite_aspect.y = float(sprite_size.y) / sprite_size.x
+		pivot = Vector2(float(sprite.pivot[0]), float(sprite.pivot[1]))
+	var last_age := -1.0
+	var look := Vector4.ZERO
+	var tint := Color.TRANSPARENT
+	# 一斉発生した粒は、同じ齢で同じ曲線と絵のコマを使う。
 	for index in points.size():
 		var age := ages[index]
-		var look := Cuts.particle_lifetime_look(emitter, age)
-		var tint := color * Cuts.particle_lifetime_tint(emitter, age)
-		tint.a *= look.y
+		if age != last_age:
+			last_age = age
+			look = Cuts.particle_lifetime_look(emitter, age)
+			tint = color * Cuts.particle_lifetime_tint(emitter, age)
+			tint.a *= look.y
+			if not sprite.is_empty():
+				texture = art.textures[Cuts.ParticleSprites.frame_at(sprite, age * lifetime)]
+				if not sprite_tint:
+					tint = Color(1, 1, 1, tint.a)
 		if tint.a <= 0.0 or look.x <= 0.0:
 			continue
-		var point := points[index]
-		var center := world * Vector2(point.x, point.y)
 		var size_factor := 1.0 if sizes == null else float(sizes[index])
 		if size_factor <= 0.0:
 			continue
-		var dimensions := Vector2(1.0, look.w) * (diameter * look.x * size_factor)
-		if art.is_empty():
-			paint_lifetime_particle(painter, _particle_texture, center, dimensions, look.z, tint, stage)
-		else:
-			paint_sprite_particle(painter, art, emitter, age, center, dimensions, look.z, tint, stage)
+		var point := points[index]
+		var center := world * Vector2(point.x, point.y)
+		var dimensions := Vector2(1.0, look.w) * (diameter * look.x * size_factor) * sprite_aspect
+		paint_lifetime_particle(painter, texture, center, dimensions, look.z, tint, stage, pivot)
 
 
 # 大きさは横を基準にし、縦は原画の比率と設定した縦横比を掛ける。
