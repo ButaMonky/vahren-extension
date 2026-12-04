@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 3;
+constexpr uint32_t VERSION = 4;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -71,8 +71,13 @@ struct BattleCheckpoint {
 	CHECKPOINT_RECORD(ProjectileVolley, v.target, v.start_tick, v.next_shot, v.remaining, v.recovery_end)
 	CHECKPOINT_RECORD(AreaBurstDef, v.radius, v.windup, v.pulse_count, v.pulse_interval)
 	CHECKPOINT_RECORD(GroundFieldDef, v.radius, v.duration, v.interval, v.atk_factor)
-	CHECKPOINT_RECORD_V2(GroundField, (v.source, v.start_tick, v.expire_tick, v.next_tick, v.pulse_index, v.center, v.def),
-			(v.effect_override))
+	template <class A, class T> static void record_ground_field(A &io, T &v) {
+		io(v.source, v.start_tick, v.expire_tick, v.next_tick, v.pulse_index, v.center, v.def);
+		if (io.version >= 2) io(v.effect_override);
+		if (io.version >= 4) io(v.range_end);
+	}
+	template <class A> static void record(A &io, const GroundField &v) { record_ground_field(io, v); }
+	template <class A> static void record(A &io, GroundField &v) { record_ground_field(io, v); }
 	CHECKPOINT_RECORD(SummonWave, v.unit_type, v.count, v.alive_cap, v.windup)
 	template <class A, class T> static void record_unit_type(A &io, T &v) {
 		io(v.fixed_strike, v.homing, v.piercing, v.instant_beam, v.ricochet, v.chain,
@@ -81,6 +86,7 @@ struct BattleCheckpoint {
 				v.projectile_muzzle, v.record_projectile_launch, v.fly, v.mt, v.resist, v.tag_applies);
 		if (io.version >= 2) io(v.impact_field, v.impact_field_delay, v.impact_field_effect);
 		if (io.version >= 3) io(v.impact_field_on_range_end);
+		if (io.version >= 4) io(v.range_end_field, v.range_end_field_delay, v.range_end_field_effect);
 	}
 	template <class A> static void record(A &io, const UnitType &v) { record_unit_type(io, v); }
 	template <class A> static void record(A &io, UnitType &v) { record_unit_type(io, v); }
@@ -284,6 +290,9 @@ struct BattleCheckpoint {
 			if (!index(type.mt, b.extra.size() + 2)
 					|| !optional_index(type.summon_wave.unit_type, b.types.size())
 					|| !optional_index(type.on_hit_effect, b.effect_defs.size())
+					|| !optional_index(type.range_end_field_effect, b.effect_defs.size())
+					|| type.range_end_field_delay < 0 || type.range_end_field_delay > 10
+					|| (type.range_end_field.radius != 0 && (type.homing.speed <= 0 || !valid_impact_field(type.range_end_field)))
 					|| !optional_index(type.impact_field_effect, b.effect_defs.size())
 					|| type.impact_field_delay < 0 || type.impact_field_delay > 10
 					|| (type.impact_field.radius != 0 && (type.homing.speed <= 0 || !valid_impact_field(type.impact_field)))
@@ -327,7 +336,8 @@ struct BattleCheckpoint {
 		int followups = 0;
 		for (const GroundField &field : b.fields) {
 			if (!index(field.source, nu) || field.def.interval <= 0.0 || field.def.duration <= 0.0
-					|| field.pulse_index < 0 || field.expire_tick < field.start_tick) return false;
+					|| field.pulse_index < 0 || field.expire_tick < field.start_tick
+					|| (field.range_end && field.effect_override == GROUND_FIELD_SOURCE_EFFECT)) return false;
 			if (field.effect_override != GROUND_FIELD_SOURCE_EFFECT &&
 					(!optional_index(field.effect_override, b.effect_defs.size()) || !valid_impact_field(field.def)
 					|| field.start_tick > field.next_tick || !b.in_map(field.center) || ++followups > IMPACT_FIELD_LIMIT)) return false;
@@ -355,11 +365,12 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	// 新しい予約を使わない戦闘は従来の環境でも読み込める版のまま保存する。
 	writer.version = 1;
 	for (const UnitType &type : types) {
-		if (type.impact_field_on_range_end) {
-			writer.version = 3;
+		if (type.range_end_field.radius > 0) {
+			writer.version = 4;
 			break;
 		}
-		if (type.impact_field.radius > 0) writer.version = 2;
+		if (type.impact_field_on_range_end) writer.version = 3;
+		else if (type.impact_field.radius > 0) writer.version = std::max(writer.version, uint32_t(2));
 	}
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);

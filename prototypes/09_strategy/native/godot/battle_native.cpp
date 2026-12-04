@@ -24,6 +24,8 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_unit_type_on_hit_effect", "type", "def"), &BattleNative::set_unit_type_on_hit_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_impact_field_effect", "type", "def"), &BattleNative::set_unit_type_impact_field_effect);
 	ClassDB::bind_method(D_METHOD("supports_range_end_followup"), &BattleNative::supports_range_end_followup);
+	ClassDB::bind_method(D_METHOD("set_unit_type_range_end_field_effect", "type", "def"), &BattleNative::set_unit_type_range_end_field_effect);
+	ClassDB::bind_method(D_METHOD("get_ground_field_range_ends"), &BattleNative::get_ground_field_range_ends);
 	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks"), &BattleNative::apply_effect);
 	ClassDB::bind_method(D_METHOD("remove_effect", "unit", "def"), &BattleNative::remove_effect);
 	ClassDB::bind_method(D_METHOD("get_unit_effects", "unit"), &BattleNative::get_unit_effects);
@@ -400,6 +402,11 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 		u.impact_field = read_field(t.get("impact_field", Variant()));
 		u.impact_field_delay = impact_delay;
 		u.impact_field_on_range_end = String(t.get("impact_field_trigger", "hit")) == "range_end";
+	}
+	const double range_end_delay = (double)t.get("range_end_field_delay", 0);
+	if (u.homing.speed > 0 && range_end_delay >= 0 && range_end_delay <= 10) {
+		u.range_end_field = read_field(t.get("range_end_field", Variant()));
+		u.range_end_field_delay = range_end_delay;
 	}
 	const Variant heal_value = t.get("ally_heal", Variant());
 	if (u.ranged && heal_value.get_type() == Variant::DICTIONARY) {
@@ -1071,6 +1078,18 @@ void BattleNative::add_unit_type_tag_effect(int type, int tag, int def, int stac
 
 bool BattleNative::set_unit_type_on_hit_effect(int type, int def) {
 	return battle.set_unit_type_on_hit_effect(type, def);
+}
+
+PackedByteArray BattleNative::get_ground_field_range_ends() const {
+	PackedByteArray result;
+	for (const vx::GroundField &field : battle.ground_fields()) {
+		if (field.start_tick <= battle.tick) result.push_back(field.range_end);
+	}
+	return result;
+}
+
+bool BattleNative::set_unit_type_range_end_field_effect(int type, int def) {
+	return battle.set_unit_type_impact_field_effect(type, def, true);
 }
 
 bool BattleNative::set_unit_type_impact_field_effect(int type, int def) {

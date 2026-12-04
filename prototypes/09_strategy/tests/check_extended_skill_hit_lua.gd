@@ -37,6 +37,8 @@ func _run() -> void:
 	_check_followup(true)
 	_check_followup(false)
 	_check_resumed_field()
+	_check_independent_range_end(false)
+	_check_independent_range_end(true)
 	print("技の命中Lua拡張　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
 
@@ -125,6 +127,37 @@ func _check_resumed_field() -> void:
 		if _has(resumed, target, FOLLOWUP):
 			break
 	_check(_has(resumed, target, FOLLOWUP) and not _has(resumed, target, DIRECT), "再開後の実命中でも派生技のLuaが実行される")
+
+
+# 射程切れで残った円の実命中には、その円の効果だけを結び付ける。
+func _check_independent_range_end(use_lua: bool) -> void:
+	var shot := Skill.homing_shot("水滴の弾")
+	shot.distance = 1.0
+	shot.on_hit_lua = SOURCE
+	var hit_field := Skill.ground_field("着弾の円")
+	hit_field.on_hit_lua = SOURCE
+	var expiry_field := Skill.ground_field("飛距離切れの円")
+	expiry_field.radius = 3.0
+	if use_lua:
+		expiry_field.on_hit_lua = FIELD_SOURCE
+	else:
+		expiry_field.on_hit_effect = "chill"
+	var sim := _battle(shot, {"field": hit_field, "delay": 0.4, "range_end": {"field": expiry_field, "delay": 0.2}})
+	var target: int = sim.squad_leader[1]
+	var ally: int = sim.squad_leader[2]
+	var saw_expiry := false
+	var wrong_hit := false
+	for frame in 90:
+		sim.step()
+		for flag: int in _hit_flags(sim, target):
+			saw_expiry = saw_expiry or (flag & Sim.HIT_RANGE_END_FIELD) != 0
+			wrong_hit = wrong_hit or (flag & Sim.HIT_RANGE_END_FIELD) == 0
+		if saw_expiry:
+			break
+	var expected := FOLLOWUP if use_lua else "chill"
+	_check(saw_expiry and not wrong_hit, "射程切れの円の命中を独立したイベントとして識別する")
+	_check(_has(sim, target, expected) and not _has(sim, target, DIRECT) and not _has(sim, ally, expected),
+		"射程切れの円に設定した効果だけが敵に付く（Lua %s）" % str(use_lua))
 
 
 # C++が出したイベントを読み、画面に見える光で命中を推定しない。

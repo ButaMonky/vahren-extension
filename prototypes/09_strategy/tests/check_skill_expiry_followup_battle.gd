@@ -17,11 +17,13 @@ func _initialize() -> void:
 	_check_termination(false, false)
 	_check_termination(true, true)
 	_check_termination(false, true, true)
+	_check_independent(false)
+	_check_independent(true)
 	print("射程切れの派生　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
 
-func _fixture(on_expiry: bool, hit: bool) -> Object:
+func _fixture(on_expiry: bool, hit: bool, independent := false) -> Object:
 	var battle: Object = ClassDB.instantiate("BattleNative")
 	var height_map := PackedInt32Array()
 	var walk := PackedByteArray()
@@ -33,13 +35,17 @@ func _fixture(on_expiry: bool, hit: bool) -> Object:
 	cost.fill(10)
 	battle.set_map(12, 12, height_map, walk, cost, height_map)
 	battle.set_rules({"tick_rate": 30, "damage_random": 0.0})
-	battle.add_unit_type({
+	var shooter := {
 		"hp": 100, "atk": 20, "range": 8.0, "radius": 0.35, "speed": 0.0,
 		"ranged": true, "cooldown": 2.0, "homing_shot": {"speed": 15.0, "distance": 8.0 if hit else 1.0},
 		"impact_field": {"radius": 1.25, "duration": 0.4, "interval": 0.2, "atk_factor": 0.5},
 		"impact_field_delay": 0.4,
 		"impact_field_trigger": "range_end" if on_expiry else "hit",
-	})
+	}
+	if independent:
+		shooter.range_end_field = {"radius": 2.25, "duration": 0.4, "interval": 0.2, "atk_factor": 0.75}
+		shooter.range_end_field_delay = 0.2
+	battle.add_unit_type(shooter)
 	battle.add_unit_type({"hp": 100, "atk": 0, "range": 0.0, "radius": 0.35,
 		"speed": 0.0, "ranged": true})
 	battle.begin(83)
@@ -96,6 +102,39 @@ func _check_termination(lose_target: bool, on_expiry: bool, hit := false) -> voi
 		_check(pulses == PackedInt32Array([start, start + 6]), "予約は一度だけで、設置技が二度作用する")
 	else:
 		_check(start < 0, "命中設定では射程切れで発生しない")
+
+
+func _check_independent(hit: bool) -> void:
+	var battle := _fixture(false, hit, true)
+	for tick in 45:
+		battle.step()
+		if not battle.get_homing_shots().is_empty():
+			break
+	var fired: int = battle.get_tick()
+	var expected_tick := fired + (20 if hit else 8)
+	var expected_center := TARGET if hit else EXPIRY
+	var expected_radius := 1.25 if hit else 2.25
+	var data: PackedByteArray = battle.capture_checkpoint()
+	var restored: Object = ClassDB.instantiate("BattleNative")
+	var loaded: bool = data.size() >= 8 and data.decode_u32(4) == 4 and restored.restore_checkpoint(data)
+	_check(loaded, "2種類の派生を持つ弾を版4の保存から再開できる")
+	if not loaded:
+		return
+	var observed := false
+	var replay_same := true
+	for offset in range(1, 32):
+		battle.step()
+		restored.step()
+		var fields: PackedFloat32Array = battle.get_ground_fields()
+		replay_same = replay_same and fields == restored.get_ground_fields() and battle.checksum() == restored.checksum()
+		if not observed and not fields.is_empty():
+			var channels: PackedByteArray = battle.get_ground_field_range_ends()
+			_check(channels == PackedByteArray([int(not hit)]) and channels == restored.get_ground_field_range_ends(),
+				"発動条件を区別したまま描画へ渡す")
+			observed = fields.size() == 7 and battle.get_tick() == expected_tick \
+				and Vector2(fields[1], fields[2]).is_equal_approx(expected_center) and fields[3] == expected_radius
+	_check(observed, "命中なら命中用、飛距離切れなら別に指定した設置技が所定の地点と刻みで出る")
+	_check(replay_same, "保存して開き直しても選ばれる設置技が同じ")
 
 
 func _check(ok: bool, label: String) -> void:

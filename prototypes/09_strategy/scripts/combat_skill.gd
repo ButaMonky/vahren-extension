@@ -200,7 +200,9 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		return false
 	if value.has("impact_splash") and (value.get("kind") != "homing_shot" or not _valid_impact_splash(value.impact_splash)):
 		return false
-	if value.has("impact_followup") and not _valid_impact_followup(value):
+	if value.has("impact_followup") and not _valid_impact_followup(value, "impact_followup"):
+		return false
+	if value.has("range_end_followup") and not _valid_impact_followup(value, "range_end_followup"):
 		return false
 	if value.has("fixed_strike_particles") and (value.get("kind") != "fixed_strike"
 			or not _valid_particles(value.fixed_strike_particles, STRIKE_PARTICLE_PHASES)):
@@ -250,38 +252,46 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 
 
 # 着弾する親の種類と、実際の予約に使える有限の秒を確かめる。
-static func _valid_impact_followup(skill: Dictionary) -> bool:
-	var config: Variant = skill.get("impact_followup")
+static func _valid_impact_followup(skill: Dictionary, key: String) -> bool:
+	var config: Variant = skill.get(key)
 	return skill.get("kind") == "homing_shot" and config is Dictionary \
 		and config.get("skill") is String and not config.skill.strip_edges().is_empty() \
 		and config.skill.strip_edges() == config.skill and _within(config.get("delay"), 0.0, 10.0) \
-		and config.get("trigger", "hit") in ["hit", "range_end"]
+		and config.get("trigger", "hit") in ["hit", "range_end"] \
+		and (key != "range_end_followup" or not config.has("trigger"))
 
 
 # 技の一覧を持つ作品では、参照元と行き先が分かる理由を返す。
 static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effects: Dictionary) -> String:
-	if not skill.has("impact_followup"):
-		return ""
-	if not _valid_impact_followup(skill):
-		return "追尾弾で次に出す設置技と、0秒から10秒までの遅れを指定してください。"
-	var id: String = skill.impact_followup.skill
-	var field: Variant = skills.get(id)
-	if not field is Dictionary:
-		return "派生先の設置技「%s」が見つかりません。" % id
-	if field.get("kind") != "ground_field" or not valid(field, effects):
-		return "派生先の「%s」は有効な設置技である必要があります。" % id
+	for key: String in ["impact_followup", "range_end_followup"]:
+		if not skill.has(key):
+			continue
+		if not _valid_impact_followup(skill, key):
+			return "追尾弾で次に出す設置技と、0秒から10秒までの遅れを指定してください。"
+		var id: String = skill[key].skill
+		var field: Variant = skills.get(id)
+		if not field is Dictionary:
+			return "派生先の設置技「%s」が見つかりません。" % id
+		if field.get("kind") != "ground_field" or not valid(field, effects):
+			return "派生先の「%s」は有効な設置技である必要があります。" % id
+	if skill.has("range_end_followup") and skill.get("impact_followup", {}).get("trigger", "hit") == "range_end":
+		return "射程切れの設置技が二重に指定されています。"
 	return ""
 
 
 # 作品の参照と戦闘に渡す値を分け、出撃後は選択先の技に依存させない。
 static func resolve_impact_followup(skill: Dictionary, skills: Dictionary, effects: Dictionary) -> Dictionary:
-	if not skill.has("impact_followup") or not impact_followup_problem(skill, skills, effects).is_empty():
+	if not impact_followup_problem(skill, skills, effects).is_empty():
 		return {}
-	var id: String = skill.impact_followup.skill
-	var definition: Dictionary = skills[id]
-	var resolved := {"delay": float(skill.impact_followup.delay), "field": definition.duplicate(true)}
-	if skill.impact_followup.get("trigger", "hit") == "range_end":
-		resolved.trigger = "range_end"
+	var resolved := {}
+	if skill.has("impact_followup"):
+		var link: Dictionary = skill.impact_followup
+		resolved = {"delay": float(link.delay), "field": skills[link.skill].duplicate(true)}
+		if link.get("trigger", "hit") == "range_end":
+			resolved.trigger = "range_end"
+	if skill.has("range_end_followup"):
+		var link: Dictionary = skill.range_end_followup
+		resolved.range_end = {"delay": float(link.delay), "field": skills[link.skill].duplicate(true)}
 	return resolved
 
 

@@ -103,7 +103,11 @@ func start(sim: RefCounted, stage: Dictionary, core: RefCounted) -> void:
 			_skills[unit] = "%s [%s]" % [skill.name, skill_id] if saved_skills.get(skill_id) == skill else String(skill.name)
 			var follow: Variant = deployed.get("leader_impact_followup")
 			if follow is Dictionary and follow.get("field") is Dictionary and follow.field.get("name") is String:
-				_followups[unit] = follow.field.name
+				_followups[Vector2i(unit, 0)] = follow.field.name
+			if follow is Dictionary:
+				var range_end: Dictionary = follow.get("range_end", {}).get("field", {})
+				if range_end.get("name") is String:
+					_followups[Vector2i(unit, 1)] = range_end.name
 	_refresh()
 
 
@@ -144,7 +148,8 @@ func record(sim: RefCounted) -> void:
 				actor = _unit_name(sim, source)
 				effect = _skills.get(source, "回復" if kind == NativeEvent.HEAL else "通常攻撃")
 				if flags & Sim.HIT_IMPACT_FIELD:
-					effect += " → " + String(_followups.get(source, "派生設置"))
+					var key := Vector2i(source, int((flags & Sim.HIT_RANGE_END_FIELD) != 0))
+					effect += " → " + String(_followups.get(key, "派生設置"))
 				elif flags & Sim.HIT_SECONDARY:
 					effect += "（爆風）"
 				var caster: int = sim.summon_sources[source]

@@ -9,9 +9,12 @@ const MOVED := "user://impact-followup-moved/"
 var _authored_work: Dictionary = {}
 var _parent := ""
 var _child := ""
+var _expiry_child := ""
 var _landing := -1
 var _created_preset := ""
-var _range_end := OS.get_environment("VAHREN_FOLLOWUP_RANGE_END") == "1"
+var _expiry_with_hit := OS.get_environment("VAHREN_FOLLOWUP_RANGE_END") == "2"
+var _range_end := _expiry_with_hit or OS.get_environment("VAHREN_FOLLOWUP_RANGE_END") == "1"
+var _expiry_radius := 5.0 if _expiry_with_hit else 1.25
 
 
 func _run() -> void:
@@ -79,6 +82,11 @@ func _author() -> void:
 					chosen = true
 					break
 		_check(chosen, "設置技の設定画面で粒子を選ぶ " + key)
+	if not _check(_press(dialog, "複製"), "射程切れ用の設置技を別に作る"):
+		editor.queue_free()
+		return
+	_expiry_child = dialog._active
+	(dialog.find_child("SkillRadius", true, false) as SpinBox).value = _expiry_radius
 	if not _check(_press(dialog, "技を追加", true) and _press(dialog, "追尾弾を追加"), "着弾させる追尾弾も画面で追加する"):
 		editor.queue_free()
 		return
@@ -108,28 +116,48 @@ func _author() -> void:
 	_check(preview.followup_state() == {"active": 0, "pending": 1}, "命中の後、発動までの待ち時間を下見")
 	seek.value = 0.70
 	_check(preview.followup_state() == {"active": 1, "pending": 0}, "遅れが過ぎると設置技の円を下見")
-	var trigger := dialog.find_child("SkillImpactFollowupTrigger", true, false) as OptionButton
-	_check(trigger != null and not trigger.disabled and trigger.selected == 0, "従来の設置技は命中が初期値")
-	if trigger != null:
-		trigger.select(1)
-		trigger.item_selected.emit(1)
-		seek.value = 0.40
-		_check(preview.followup_state() == {"active": 0, "pending": 1}, "射程切れの後に予約が始まる")
-		seek.value = 0.75
+	var expiry := dialog.find_child("SkillRangeEndFollowup", true, false) as OptionButton
+	var expiry_delay := dialog.find_child("SkillRangeEndFollowupDelay", true, false) as SpinBox
+	var example := dialog.find_child("SkillFollowupPreview", true, false) as OptionButton
+	var expiry_index := -1
+	for index in expiry.item_count:
+		if expiry.get_item_metadata(index) == _expiry_child:
+			expiry_index = index
+	if not _check(expiry_index > 0 and expiry_delay != null and not expiry_delay.editable and example != null,
+			"射程切れ用には別の設置技を選べる"):
+		editor.queue_free()
+		return
+	expiry.select(expiry_index)
+	expiry.item_selected.emit(expiry_index)
+	expiry_delay.value = 0.2
+	example.select(1)
+	example.item_selected.emit(1)
+	seek.value = 0.40
+	_check(preview.followup_state() == {"active": 0, "pending": 1}, "射程切れの後に予約が始まる")
+	seek.value = 0.65
+	_check(preview.followup_state() == {"active": 1, "pending": 0}
+		and preview.impact_followup.field.radius == _expiry_radius, "射程切れの範囲と発動時刻を下見")
+	if not _range_end:
+		example.select(0)
+		example.item_selected.emit(0)
+		seek.value = 0.70
 		_check(preview.followup_state() == {"active": 1, "pending": 0}
-			and preview.impact_followup.trigger == "range_end", "射程切れの設置技を下見")
-		if not _range_end:
-			trigger.select(0)
-			trigger.item_selected.emit(0)
-			seek.value = 0.70
+			and preview.impact_followup.field.radius != _expiry_radius, "下見を命中へ切り替えると元の設置になる")
 	var capture := OS.get_environment("VAHREN_FOLLOWUP_CAPTURE")
 	if not capture.is_empty():
 		await RenderingServer.frame_post_draw
 		_check(root.get_texture().get_image().save_png(capture) == OK, "1920×1080の制作画面を撮影")
 	seek.value = 0.0
 	_check(preview.followup_state() == {"active": 0, "pending": 0}, "下見を戻すと発動状態も戻る")
-	if _range_end:
-		(dialog.find_child("SkillShotDistance", true, false) as SpinBox).value = 2.0
+	var distance := dialog.find_child("SkillShotDistance", true, false) as SpinBox
+	distance.value = 2.0
+	example.select(0)
+	example.item_selected.emit(0)
+	seek.value = 0.60
+	_check(preview.followup_state() == {"active": 1, "pending": 0},
+		"射程より飛距離が短くても、命中する例は弾が届く位置で下見できる")
+	if not _range_end:
+		distance.value = 10.0
 	var parent: Dictionary = editor.doc.data.battle_skills[_parent]
 	var label: String = parent.name
 	parent.name = ""
@@ -184,10 +212,9 @@ func _install_fixture(game: Node) -> bool:
 		return false
 	game._workshop_scenario = receiver.data
 	game._workshop_portable_work = BundleAssets.portable_identity(scenario_path)
-	var expected := {"skill": _child, "delay": 0.4}
-	if _range_end:
-		expected.trigger = "range_end"
-	return receiver.data.battle_skills[_parent].impact_followup == expected
+	var parent: Dictionary = receiver.data.battle_skills[_parent]
+	return parent.impact_followup == {"skill": _child, "delay": 0.4} \
+		and parent.range_end_followup == {"skill": _expiry_child, "delay": 0.2}
 
 
 func _begin() -> void:
@@ -207,8 +234,10 @@ func _begin() -> void:
 			game.person_list.select(row)
 			game.person_list.item_selected.emit(row)
 			break
-	if not _check(game.selected_base == "workshop_west" and _press(game, "出撃"),
-			"作品で技を使う人材が出撃する"):
+	var launched: bool = game.selected_base == "workshop_west" and _press(game, "出撃")
+	if not launched:
+		print("出撃直前の状態 ", game.selected_base, " / ", game.picked, " / ", game.mode, " / dialog=", game.dialog != null)
+	if not _check(launched, "作品で技を使う人材が出撃する"):
 		return
 	game.on_map_click(game.base_pos("workshop_city"), MOUSE_BUTTON_LEFT)
 	await process_frame
@@ -271,7 +300,8 @@ func _resume() -> void:
 	var placed_particle := false
 	var hit_particle := false
 	var enemies_in_field := 0
-	for delta in range(1, 15):
+	var delay_ticks := 6 if _range_end else 12
+	for delta in range(1, delay_ticks + 3):
 		battle.sim.step()
 		battle.view.on_step()
 		reference.step()
@@ -279,8 +309,8 @@ func _resume() -> void:
 		var fields: PackedFloat32Array = battle.sim.native.get_ground_fields()
 		if not fields.is_empty():
 			visible.append(delta)
-			correct = correct and fields.size() == 7
-		if delta == 12 and battle.view._ground_skill_particles != null:
+			correct = correct and fields.size() == 7 and ((fields[3] == _expiry_radius) == _range_end)
+		if delta == delay_ticks and battle.view._ground_skill_particles != null:
 			var phases: Array = battle.view._ground_skill_particles.plays.map(func(play: Dictionary) -> String: return play.phase)
 			placed_particle = "place" in phases
 			hit_particle = "hit" in phases
@@ -291,9 +321,12 @@ func _resume() -> void:
 					if battle.sim.team[index] != battle.sim.team[int(fields[0])] \
 							and positions[index].distance_to(center) <= fields[3] + 0.35:
 						enemies_in_field += 1
-	_check(correct and visible == PackedInt32Array([12, 13, 14]),
-		"12刻み後から円が描かれ、保留分は一度だけ発動する")
-	if _range_end:
+	_check(correct and visible == PackedInt32Array([delay_ticks, delay_ticks + 1, delay_ticks + 2]),
+		"設定した刻みから選んだ円が描かれ、保留分は一度だけ発動する")
+	if _expiry_with_hit:
+		_check(placed_particle and hit_particle and enemies_in_field > 0,
+			"射程切れの円が敵に当たると、設置粒子と命中粒子が出る")
+	elif _range_end:
 		_check(placed_particle and not hit_particle and enemies_in_field == 0,
 			"空の場所に設置粒子が出て、命中粒子は出ない")
 	else:
