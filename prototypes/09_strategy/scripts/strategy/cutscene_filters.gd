@@ -14,6 +14,7 @@ const GENERATE := preload("res://shaders/cutscene_filter_generate.gdshader")
 const WARP := preload("res://shaders/cutscene_filter_warp.gdshader")
 const LIGHT := preload("res://shaders/cutscene_filter_light.gdshader")
 const DISPLACE := preload("res://shaders/cutscene_filter_displace.gdshader")
+const SHAPE := preload("res://shaders/cutscene_filter_shape.gdshader")
 
 const MAX_FILTERS := 16
 const MAX_PADDING := 512
@@ -27,7 +28,7 @@ const TYPES := {
 	"border": {"size": 3.0, "blur": 10.0, "color": "#000000ff"},
 	"shadow": {"x": 20.0, "y": 20.0, "density": 60.0, "diffusion": 10.0, "color": "#000000ff", "shadow_only": false},
 	# ここから第2段（#898）：手順で作るテクスチャ。
-	"fill": {"color": "#ffffffff", "keep_alpha": false},
+	"fill": {"color": "#ffffffff", "keep_alpha": false, "behind": false},
 	"linear_wipe": {"completion": 0.0, "angle": 0.0, "feather": 0.0},
 	"noise": {"size": 64.0, "contrast": 100.0, "brightness": 0.0, "seed": 0.0, "evolution": 0.0, "speed": 0.0, "complexity": 4.0, "multiply": false},
 	"turbulent_displace": {"amount": 20.0, "size": 32.0, "seed": 0.0, "evolution": 0.0, "speed": 0.0, "complexity": 2.0},
@@ -51,6 +52,15 @@ const TYPES := {
 	"shockwave": {"center_x": 50.0, "center_y": 50.0, "radius": 120.0, "width": 40.0, "strength": 20.0, "blur": 50.0,
 		"chroma": 0.0, "brightness": 0.0, "falloff": 0.0},
 	"displacement_map": {"mode": "gradient", "amount_x": 20.0, "amount_y": 20.0, "filters": []},
+	# ここから第4段（#905）：図形・模様・ざらざらの陰影。図形の大きさは px、位置は %。
+	"shape": {"kind": "circle", "center_x": 50.0, "center_y": 50.0, "size": 50.0, "aspect": 100.0, "thickness": 10.0,
+		"stroke": false, "line_width": 4.0, "sides": 5.0, "inner_ratio": 50.0, "start_angle": 0.0, "end_angle": 90.0,
+		"trim_start": 0.0, "trim_end": 100.0, "rotation": 0.0, "corner": 0.0, "color": "#ffffffff", "opacity": 100.0,
+		"copies": 1.0, "copy_rotation": 0.0, "copy_scale": 100.0, "copy_offset_x": 0.0, "copy_offset_y": 0.0, "copy_opacity": 100.0,
+		"anchor_x": 50.0, "anchor_y": 50.0},
+	"pattern": {"pattern": "stripes", "spacing": 16.0, "width": 50.0, "angle": 45.0, "color": "#000000ff", "opacity": 100.0, "inside_only": true},
+	"grain_shade": {"angle": 135.0, "depth": 40.0, "strength": 60.0, "grain": 1.0, "shadow": "#000000ff", "highlight": "#ffffffff",
+		"highlight_strength": 0.0, "seed": 0.0},
 }
 
 # 文字で選ぶ項目の選択肢。
@@ -59,6 +69,8 @@ const CHOICES := {
 	"polar.mode": ["rect_to_polar", "polar_to_rect"],
 	"matte.mode": ["luma", "alpha"],
 	"displacement_map.mode": ["gradient", "luma"],
+	"shape.kind": ["circle", "ring", "sector", "rect", "polygon", "star", "line"],
+	"pattern.pattern": ["stripes", "dots", "halftone"],
 }
 
 # 数値の範囲（検査用）。
@@ -71,6 +83,8 @@ const TYPE_RANGES := {
 	"shockwave.width": [1.0, 4000.0],
 	"shockwave.brightness": [0.0, 100.0],
 	"shockwave.strength": [-1000.0, 1000.0],
+	"shape.aspect": [1.0, 1000.0],
+	"pattern.width": [0.0, 100.0],
 }
 
 const RANGES := {
@@ -91,6 +105,12 @@ const RANGES := {
 	"halo_radius": [0.0, 400.0], "halo_width": [0.0, 200.0], "sparkles": [0.0, 32.0],
 	"radius": [0.0, 8000.0], "chroma": [-200.0, 200.0], "falloff": [0.0, 100.0],
 	"amount_x": [-1000.0, 1000.0], "amount_y": [-1000.0, 1000.0],
+	"thickness": [0.0, 4000.0], "line_width": [0.0, 4000.0], "sides": [3.0, 64.0], "inner_ratio": [1.0, 100.0],
+	"start_angle": [-3600.0, 3600.0], "end_angle": [-3600.0, 3600.0], "trim_start": [0.0, 100.0], "trim_end": [0.0, 100.0],
+	"corner": [0.0, 1000.0], "opacity": [0.0, 100.0], "copies": [1.0, 64.0], "copy_rotation": [-3600.0, 3600.0],
+	"copy_scale": [1.0, 1000.0], "copy_offset_x": [-4000.0, 4000.0], "copy_offset_y": [-4000.0, 4000.0], "copy_opacity": [0.0, 100.0],
+	"anchor_x": [-100.0, 200.0], "anchor_y": [-100.0, 200.0], "spacing": [1.0, 1000.0], "depth": [0.0, 1000.0], "grain": [1.0, 64.0],
+	"highlight_strength": [0.0, 100.0],
 }
 
 var output: Texture2D
@@ -242,7 +262,8 @@ func _build_filter(index: Dictionary, input: SubViewport) -> SubViewport:
 			return _step(input, GENERATE, index, func(m: ShaderMaterial, v: Dictionary) -> void:
 				m.set_shader_parameter("mode", 0)
 				m.set_shader_parameter("fill", v.color)
-				m.set_shader_parameter("keep_alpha", bool(v.keep_alpha)))
+				m.set_shader_parameter("keep_alpha", bool(v.keep_alpha))
+				m.set_shader_parameter("behind", bool(v.behind)))
 		"linear_wipe":
 			return _step(input, GENERATE, index, func(m: ShaderMaterial, v: Dictionary) -> void:
 				m.set_shader_parameter("mode", 1)
@@ -395,7 +416,64 @@ func _build_filter(index: Dictionary, input: SubViewport) -> SubViewport:
 			_passes.back().rect.texture = input.get_texture()
 			_passes.back().material.set_shader_parameter("map", source_map.get_texture())
 			return result
+		"shape":
+			return _step(input, SHAPE, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				_area(m)
+				m.set_shader_parameter("mode", 0)
+				m.set_shader_parameter("fill", v.color)
+				m.set_shader_parameter("opacity", float(v.opacity) / 100.0)
+				m.set_shader_parameter("kind", maxi(CHOICES["shape.kind"].find(v.kind), 0))
+				m.set_shader_parameter("center", Vector2(float(v.center_x), float(v.center_y)) / 100.0)
+				m.set_shader_parameter("size", float(v.size))
+				m.set_shader_parameter("aspect", float(v.aspect) / 100.0)
+				m.set_shader_parameter("thickness", float(v.thickness))
+				m.set_shader_parameter("stroke", bool(v.stroke))
+				m.set_shader_parameter("line_width", float(v.line_width))
+				m.set_shader_parameter("sides", int(v.sides))
+				m.set_shader_parameter("inner_ratio", float(v.inner_ratio) / 100.0)
+				m.set_shader_parameter("start_angle", float(v.start_angle))
+				m.set_shader_parameter("end_angle", float(v.end_angle))
+				m.set_shader_parameter("trim_start", float(v.trim_start) / 100.0)
+				m.set_shader_parameter("trim_end", float(v.trim_end) / 100.0)
+				m.set_shader_parameter("rotation", float(v.rotation))
+				m.set_shader_parameter("corner", float(v.corner))
+				m.set_shader_parameter("copies", int(v.copies))
+				m.set_shader_parameter("copy_rotation", float(v.copy_rotation))
+				m.set_shader_parameter("copy_scale", float(v.copy_scale) / 100.0)
+				m.set_shader_parameter("copy_offset", Vector2(float(v.copy_offset_x), float(v.copy_offset_y)))
+				m.set_shader_parameter("copy_opacity", float(v.copy_opacity) / 100.0)
+				m.set_shader_parameter("copy_anchor", Vector2(float(v.anchor_x), float(v.anchor_y)) / 100.0))
+		"pattern":
+			return _step(input, SHAPE, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				_area(m)
+				m.set_shader_parameter("mode", 1)
+				m.set_shader_parameter("fill", v.color)
+				m.set_shader_parameter("opacity", float(v.opacity) / 100.0)
+				m.set_shader_parameter("pattern", maxi(CHOICES["pattern.pattern"].find(v.pattern), 0))
+				m.set_shader_parameter("spacing", float(v.spacing))
+				m.set_shader_parameter("pattern_width", float(v.width) / 100.0)
+				m.set_shader_parameter("pattern_angle", float(v.angle))
+				m.set_shader_parameter("inside_only", bool(v.inside_only)))
+		"grain_shade":
+			return _step(input, SHAPE, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				_area(m)
+				m.set_shader_parameter("mode", 2)
+				m.set_shader_parameter("shade_angle", float(v.angle))
+				m.set_shader_parameter("depth", float(v.depth))
+				m.set_shader_parameter("strength", float(v.strength) / 100.0)
+				m.set_shader_parameter("grain", float(v.grain))
+				m.set_shader_parameter("shadow", v.shadow)
+				m.set_shader_parameter("highlight", v.highlight)
+				m.set_shader_parameter("highlight_strength", float(v.highlight_strength) / 100.0)
+				m.set_shader_parameter("seed", float(v.seed)))
 	return input
+
+
+# 元の絵の範囲（余白を除いた所）を uv で渡す。
+func _area(m: ShaderMaterial) -> void:
+	var out := Vector2(output_size)
+	var pad := Vector2(padding, padding)
+	m.set_shader_parameter("area", Vector4(pad.x / out.x, pad.y / out.y, (out.x - pad.x * 2.0) / out.x, (out.y - pad.y * 2.0) / out.y))
 
 
 # 生成する光で共通の値（光の位置・強さ・種・時刻・光だけか）。

@@ -6,6 +6,7 @@ render_mode unshaded, blend_disabled;
 uniform int mode = 0;
 uniform vec4 fill : source_color = vec4(1.0);
 uniform bool keep_alpha = false;
+uniform bool behind = false; // 塗りを今の絵の下に敷く
 // リニアワイプ：completion 0〜1 だけ消す。angle は消える向き（度、0 で上から）。feather は境目のぼかし（px）。
 uniform float completion = 0.0;
 uniform float angle = 0.0;
@@ -24,7 +25,12 @@ void fragment() {
 	vec2 size = 1.0 / TEXTURE_PIXEL_SIZE;
 	vec2 pos = UV * size;
 	if (mode == 0) {
-		COLOR = vec4(fill.rgb, keep_alpha ? c.a * fill.a : fill.a);
+		if (behind) {
+			float a = c.a + fill.a * (1.0 - c.a);
+			COLOR = a > 0.0001 ? vec4((c.rgb * c.a + fill.rgb * fill.a * (1.0 - c.a)) / a, a) : vec4(0.0);
+		} else {
+			COLOR = vec4(fill.rgb, keep_alpha ? c.a * fill.a : fill.a);
+		}
 	} else if (mode == 1) {
 		float a = radians(angle);
 		vec2 dir = vec2(sin(a), -cos(a));
