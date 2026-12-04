@@ -75,6 +75,8 @@ var _period_lua_runner: EffectPeriodLua
 var _period_lua_mask := PackedByteArray()
 var _period_lua_sources: Array[Array] = []
 var _period_lua_issues := {}
+var _period_lua_status_ids := {}
+var _period_lua_status_queue: Array[Vector2i] = []
 
 var _skill_hit_runner: SkillHitLua
 var _skill_hit_sources: Array[Array] = []
@@ -247,6 +249,8 @@ func _setup_effects(catalog: Dictionary) -> void:
 	_period_lua_mask.clear()
 	_period_lua_sources.clear()
 	_period_lua_issues.clear()
+	_period_lua_status_ids.clear()
+	_period_lua_status_queue.clear()
 	if effect_defs.is_empty():
 		return
 	effect_ids.assign(effect_defs.keys())
@@ -631,6 +635,7 @@ func step() -> void:
 		gimmicks.step(tick + 1)
 	if not _period_lua_mask.is_empty():
 		native.step_effect_pulses(_period_lua_mask, _evaluate_effect_period_lua)
+		_flush_effect_period_statuses()
 	else:
 		native.step()
 	_pull()
@@ -670,6 +675,8 @@ func _setup_effect_period_lua() -> void:
 		push_warning("この戦闘ライブラリでは状態効果の周期Luaを使えません。")
 		return
 	_period_lua_runner = EffectPeriodLua.new()
+	for id: String in CombatSkill.on_hit_effect_ids(effect_defs):
+		_period_lua_status_ids[id] = effect_ids.find(id)
 	_period_lua_mask.resize(effect_ids.size())
 	for entry in _period_lua_sources:
 		var index: int = entry[0]
@@ -680,14 +687,27 @@ func _setup_effect_period_lua() -> void:
 			push_warning("周期Lua（%s）: %s" % [effect_ids[index], problem])
 
 
-func _evaluate_effect_period_lua(effect: int, _unit: int, at_tick: int, stacks: int, hp_value: float, maximum: float) -> float:
-	var result := _period_lua_runner.evaluate(effect, hp_value, maximum, stacks, at_tick)
+# 今の対象への要求を覚え、ネイティブが効果を走査し終えてから適用する。
+func _evaluate_effect_period_lua(effect: int, unit: int, at_tick: int, stacks: int, hp_value: float, maximum: float) -> float:
+	var result := _period_lua_runner.evaluate(effect, hp_value, maximum, stacks, at_tick, _period_lua_status_ids)
 	if not String(result.problem).is_empty():
 		if not _period_lua_issues.has(effect):
 			_period_lua_issues[effect] = true
 			push_warning("周期Lua（%s）: %s" % [effect_ids[effect], result.problem])
 		return 0.0
+	var status: String = result.get("status", "")
+	if not status.is_empty():
+		_period_lua_status_queue.append(Vector2i(unit, _period_lua_status_ids[status]))
 	return float(result.amount)
+
+
+# 要求順に状態を適用する。倒れた対象はネイティブが除き、能力補正は次の刻みから計算する。
+func _flush_effect_period_statuses() -> void:
+	if _period_lua_status_queue.is_empty():
+		return
+	for request: Vector2i in _period_lua_status_queue:
+		native.apply_effect(request.x, request.y, 1)
+	_period_lua_status_queue.clear()
 
 
 # 同じ本文は戦闘ごとに一度だけ組み立て、命中通知から隊長の型で引く。
