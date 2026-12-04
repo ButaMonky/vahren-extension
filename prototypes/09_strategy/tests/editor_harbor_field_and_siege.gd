@@ -212,9 +212,13 @@ func _battle_round(game: Node, target: String, party: Array, siege: bool, expect
 	var sim = battle.sim
 	var gates := _gates(battle)
 	var foot := _foot_leaders(battle)
+	var requested_map: String = _bridge.battle_request.stage.map
+	var package_path: String = _bridge.core.portable_work.get("path", "")
+	var expected_map := CASTLE_MAP if siege else FIELD_MAP
+	var uses_expected_map := Loader.battle_map_path(requested_map) == expected_map if package_path.is_empty() else requested_map.begins_with(package_path.get_base_dir() + "/assets/")
 	if not _check(not foot.is_empty() and sim.alive_count(0) > 0 and sim.alive_count(1) > 0
-		and String(_bridge.battle_request.stage.map).begins_with(String(_bridge.core.portable_work.path).get_base_dir() + "/assets/"),
-		"持ち運んだ戦場で、選んだ攻守の部隊が配置される"):
+		and uses_expected_map,
+		"予定の戦場で、選んだ攻守の部隊が配置される"):
 		return null
 	if siege and not _check(gates.size() == 3 and floori(sim.pos[foot[0]].x) in range(3, 13)
 		and sim.map.points.get("門") == Vector2(39.5, 26.5) and sim.map.points.get("天守") == Vector2(52.5, 26.5)

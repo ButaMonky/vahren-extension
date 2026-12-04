@@ -820,8 +820,15 @@
           "id": "battle",
           "kind": "battle",
           "base": "west_field",
-          "win": "won",
-          "lose": "lost"
+          "win": "battle_outcome",
+          "lose": "battle_outcome"
+        },
+        {
+          "id": "battle_outcome",
+          "kind": "branch",
+          "lua": "return battle_result() == 'win' and base_owner('west_field') == faction_id()",
+          "yes": "won",
+          "no": "lost"
         },
         {
           "id": "won",
@@ -962,8 +969,15 @@
           "id": "battle",
           "kind": "battle",
           "base": "east_field",
-          "win": "won",
-          "lose": "lost"
+          "win": "battle_outcome",
+          "lose": "battle_outcome"
+        },
+        {
+          "id": "battle_outcome",
+          "kind": "branch",
+          "lua": "return battle_result() == 'win' and base_owner('east_field') == faction_id()",
+          "yes": "won",
+          "no": "lost"
         },
         {
           "id": "won",
