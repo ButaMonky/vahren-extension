@@ -51,6 +51,18 @@
    "name": "戦闘を最初から「おまかせ」にする",
    "type": "toggle",
    "default": false
+  },
+  {
+   "key": "log_collapsed",
+   "name": "戦略画面の記録をたたむ（最新の1行だけ）",
+   "type": "toggle",
+   "default": false
+  },
+  {
+   "key": "log_fade",
+   "name": "しばらく新しい記録がないと、記録の板を薄くする",
+   "type": "toggle",
+   "default": true
   }
  ]
 }

@@ -45,7 +45,7 @@ var game_over_shown := false
 var top_label := Label.new()
 var _top_background := ColorRect.new()
 var _chapter_objective := Label.new()
-var log_label := Label.new()
+var log_panel := preload("strategy_log_panel.gd").new()
 var base_title := Label.new()
 var base_info := Label.new()
 var person_list := ItemList.new()
@@ -137,18 +137,9 @@ func _build_ui() -> void:
 	_chapter_objective.hide()
 	add_child(_chapter_objective)
 	# 下の記録
-	var log_bg := ColorRect.new()
-	log_bg.color = Color(0, 0, 0, 0.5)
-	log_bg.position = Vector2(0, 1080 - 176)
-	log_bg.size = Vector2(760, 176)
-	log_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(log_bg)
-	_outline(log_label, 17)
-	log_label.position = Vector2(10, 1080 - 172)
-	log_label.size = Vector2(740, 168)
-	log_label.clip_text = true
-	log_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(log_label)
+	# 出来事の記録の板（たたむ・薄くなる。後ろの地図はクリックできる）
+	add_child(log_panel)
+	log_panel.setup(1080, _outline)
 	# 右の欄
 	var panel := PanelContainer.new()
 	panel.position = Vector2(MAP_W, 0)
@@ -344,7 +335,7 @@ func _refresh() -> void:
 		" → ".join(order)]
 	_music()
 	var lines: Array = core.log_lines.slice(maxi(0, core.log_lines.size() - 8))
-	log_label.text = "\n".join(lines)
+	log_panel.set_lines(lines)
 	_refresh_panel()
 
 
