@@ -177,6 +177,18 @@ func _author() -> void:
 	var result := editor.find_child("ScenarioEffectPeriodResult", true, false) as Label
 	var trial := editor.find_child("ScenarioEffectPeriodTry", true, false) as Button
 	var save := editor.find_child("ScenarioEffectPeriodSave", true, false) as Button
+	var help := edit.get_window().find_child("LuaSourceReference", true, false) as Button
+	await _use_button(help)
+	await process_frame
+	var reference := edit.get_node("LuaAuthorReference")
+	var context := reference.find_child("LuaReferenceContext", true, false) as OptionButton
+	_check(context.get_selected_metadata() == "period", "周期Luaの欄から周期効果の用例を開く")
+	var insert := reference.find_child("LuaReferenceInsert", true, false) as Button
+	await _use_button(insert)
+	await process_frame
+	await _use_button(trial)
+	_check(edit.text.contains("heal(4)") and result.text.contains("+4.00")
+		and scenario.effect_defs[RULE].period_lua.is_empty(), "挿入した回復の用例を保存前に試せる")
 	edit.text = SOURCE
 	await _use_button(trial)
 	_check(result.text.contains("高揚") and result.text.contains(BUFF) and result.text.contains("-4.00"),

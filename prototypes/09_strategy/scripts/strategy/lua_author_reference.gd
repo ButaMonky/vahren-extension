@@ -39,8 +39,18 @@ const EXAMPLES := [
 		"return units_in_area(0) >= 4"],
 	["gimmick", "units_on_object(team)", "指定した物の上の人数を返します。省略で両側を数えます。入れ替えは台本の「物・足場の差し替え」トラックに設定します。",
 		"return units_on_object() >= 20"],
+	["gimmick", "unit_count(team)", "区域を指定していれば区域内の人数を返し、それ以外では指定した物の上の人数を返します。勢力を省くと両側を数えます。",
+		"return unit_count() >= 20"],
+	["gimmick", "units_on_footing(team)", "「物・足場の差し替え」トラックで指定した足場の上の人数を数えます。勢力を省くと両側を数えます。",
+		"return units_on_footing() >= 20"],
+	["gimmick", "battle_seconds()", "戦闘の経過秒です。battle_tick() はシミュレーションの刻みを返します。発生条件は真偽値を返します。",
+		"return battle_seconds() >= 10"],
 	["period", "heal(amount)", "継続効果の対象に回復を要求します。戻り値なし。量は正の数で、hp() と max_hp() で現在値と最大値を読めます。",
 		"if hp() < max_hp() then\n    heal(4)\nend"],
+	["period", "damage(amount)", "周期効果の対象にダメージを要求します。量は正の数です。heal と damage は合わせて1回だけ使えます。",
+		"damage(2 * effect_stacks())"],
+	["period", "apply_status(effect_id)", "周期効果の対象に、継続時間のある状態を1回だけ付けます。slow は作品にある効果IDに置き換えられます。",
+		'apply_status("slow")'],
 ]
 
 var _contexts := OptionButton.new()

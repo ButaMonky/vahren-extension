@@ -118,6 +118,7 @@ func _build_details(event: Dictionary) -> void:
 	_source.custom_minimum_size.y = 76
 	_source.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	fields.add_child(_source)
+	preload("res://scripts/strategy/lua_author_reference.gd").add_source_button(fields, _source, "gimmick")
 	fields.add_child(_button("GimmickTriggerApply", "条件を適用", _apply_trigger))
 	_notice = tool.editor.make_note("")
 	fields.add_child(_notice)

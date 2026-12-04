@@ -40,6 +40,20 @@ func _initialize() -> void:
 	var target := ed.find_child("GimmickTriggerArea", true, false) as OptionButton
 	target.select(1)
 	var source := ed.find_child("GimmickTriggerLua", true, false) as CodeEdit
+	press(ed, "LuaSourceReference")
+	await process_frame
+	var reference := source.get_node("LuaAuthorReference")
+	var context := reference.find_child("LuaReferenceContext", true, false) as OptionButton
+	var rows := reference.find_child("LuaReferenceEntries", true, false) as ItemList
+	check("ギミックの入力欄から開始条件の例を開く", context.get_selected_metadata() == "gimmick" and rows.item_count == 5)
+	for index in rows.item_count:
+		if rows.get_item_text(index).begins_with("unit_count("):
+			rows.select(index)
+			rows.item_selected.emit(index)
+	press(reference, "LuaReferenceInsert")
+	await process_frame
+	check("用例を挿入しても適用まではイベントの条件を変えない",
+		source.text == "return unit_count() >= 20" and not tool.doc().has("trigger"))
 	source.text = "return ("
 	press(ed, "GimmickTriggerApply")
 	check("文法に問題のある条件を保存しない", not tool.doc().has("trigger"))
