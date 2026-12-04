@@ -2631,7 +2631,8 @@ std::vector<int> Battle::regions_of(int mt) const {
 	return std::vector<int>(W * H, -1);
 }
 
-void Battle::kill(Unit &o) {
+// 死亡と撤退で共通の、まだ発動していない攻撃の取り消し。
+void Battle::deactivate_unit(Unit &o) {
 	o.volley = {};
 	if (o.alive && o.summon_source >= 0) {
 		units[o.summon_source].summon_alive--;
@@ -2640,17 +2641,43 @@ void Battle::kill(Unit &o) {
 		o.summon_start = o.summon_due = o.summon_profile = -1;
 		pending_summons--;
 	}
-	if (defeated_skills_enabled && o.alive && !o.fixed) o.defeat_anchor = true;
 	o.alive = false;
-	o.hp = 0.0f;
 	if (o.area_burst.start_tick >= 0) {
 		o.area_burst = {};
 		pending_area_bursts--;
 	}
+}
+
+void Battle::kill(Unit &o) {
+	if (defeated_skills_enabled && o.alive && !o.fixed) o.defeat_anchor = true;
+	deactivate_unit(o);
+	o.hp = 0.0f;
 	Event d;
 	d.type = EV_DEATH;
 	d.a = o.id;
 	events.push_back(d);
+}
+
+// 配置番号と生存者の体力は維持し、死亡通知を発生させず戦場から外す。
+bool Battle::withdraw_squad(int squad) {
+	if (winner != -1 || squad < 0 || squad >= (int)squads.size()) return false;
+	Squad &sq = squads[squad];
+	if (!sq.alive || sq.withdrawn || sq.team > 1) return false;
+	if (std::any_of(sq.members.begin(), sq.members.end(), [&](int id) { return units[id].fixed; })) return false;
+	bool evacuated = false;
+	for (int id : sq.members) {
+		Unit &unit = units[id];
+		if (!unit.alive) continue;
+		deactivate_unit(unit);
+		unit.strike = {};
+		evacuated = true;
+	}
+	if (!evacuated) return false;
+	release_squad(squad);
+	sq.path_i = 0;
+	sq.alive = false;
+	sq.withdrawn = true;
+	return true;
 }
 
 void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std::vector<uint8_t> &p_walk,
@@ -2953,6 +2980,12 @@ std::string Battle::checksum() const {
 	};
 	mix(tick);
 	mix(winner);
+	for (const Squad &sq : squads) {
+		if (sq.withdrawn) {
+			mix(-1);
+			mix(sq.id);
+		}
+	}
 	for (const Unit &u : units) {
 		mix((int64_t)std::llround(u.pos.x * 100000.0));
 		mix((int64_t)std::llround(u.pos.y * 100000.0));

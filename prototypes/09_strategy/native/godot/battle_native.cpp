@@ -66,6 +66,8 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("queue_person_skill", "caster", "target", "profile"), &BattleNative::queue_person_skill, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("change_deadline", "seconds"), &BattleNative::change_deadline);
 	ClassDB::bind_method(D_METHOD("resolve_battle", "team"), &BattleNative::resolve_battle);
+	ClassDB::bind_method(D_METHOD("withdraw_squad", "squad"), &BattleNative::withdraw_squad);
+	ClassDB::bind_method(D_METHOD("get_squad_withdrawal", "squad"), &BattleNative::get_squad_withdrawal);
 	ClassDB::bind_method(D_METHOD("get_deadline_ticks"), &BattleNative::get_deadline_ticks);
 	ClassDB::bind_method(D_METHOD("get_tick"), &BattleNative::get_tick);
 	ClassDB::bind_method(D_METHOD("get_winner"), &BattleNative::get_winner);
@@ -1211,6 +1213,21 @@ PackedInt32Array BattleNative::get_squad_members(int squad) const {
 		a.set(i, m[i]);
 	}
 	return a;
+}
+
+// 元の隊長が生きて撤退したかと、生き残った兵数を返す。
+PackedInt32Array BattleNative::get_squad_withdrawal(int squad) const {
+	PackedInt32Array result;
+	if (squad < 0 || squad >= (int)battle.squads.size()) return result;
+	const auto &sq = battle.squads[squad];
+	if (!sq.withdrawn || sq.members.empty()) return result;
+	int troops = 0;
+	for (size_t i = 1; i < sq.members.size(); i++) {
+		if (battle.units[sq.members[i]].hp > 0) troops++;
+	}
+	result.append(battle.units[sq.members.front()].hp > 0 ? 1 : 0);
+	result.append(troops);
+	return result;
 }
 
 // get_events と同じ順・行数で、指定した技の型を返す。通常攻撃は -1。

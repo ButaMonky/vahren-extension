@@ -794,8 +794,31 @@ func battle_person_state(id: String) -> String:
 			continue
 		if alive[unit] != 0:
 			return "alive"
-		state = "defeated"
+		if hp[unit] > 0 and not squad_withdrawal(squad).is_empty():
+			state = "withdrawn"
+		else:
+			state = "defeated"
 	return state
+
+
+# 本人が倒れていても、元の出撃枠の生存兵には撤退を指示できる。
+func withdraw_person_squad(person: String) -> void:
+	var squads: Array = _battle_person_slots.get(person, [])
+	if squads.size() != 1:
+		return
+	if not native.has_method("withdraw_squad"):
+		push_warning("この戦闘ライブラリでは部隊を撤退させられません。")
+		return
+	var squad: int = squads[0]
+	if native.withdraw_squad(squad):
+		squad_alive[squad] = 0
+		for unit: int in squad_members[squad]:
+			alive[unit] = 0
+
+
+# 戦闘不能と区別して、元の隊長の生存と帰還できる兵数を読む。
+func squad_withdrawal(squad: int) -> PackedInt32Array:
+	return native.get_squad_withdrawal(squad) if native.has_method("get_squad_withdrawal") else PackedInt32Array()
 
 
 # 台本の命令は戦闘の刻みに発行する。プレイヤーの操作履歴には加えない。

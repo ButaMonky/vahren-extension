@@ -95,6 +95,16 @@
         10,
         3
       ]
+    ],
+    "舟着き場": [
+      [
+        9,
+        12
+      ],
+      [
+        10,
+        13
+      ]
     ]
   },
   "zones": [],
@@ -134,7 +144,8 @@
   ],
   "gimmicks": [
     "evening",
-    "escort"
+    "escort",
+    "withdraw"
   ],
   "gimmick_scripts": {
     "evening": {
@@ -177,6 +188,19 @@
           "type": "battle_finish",
           "at": 0,
           "side": "attack"
+        }
+      ]
+    },
+    "withdraw": {
+      "name": "先発隊を舟へ戻す",
+      "trigger": {
+        "lua": "return battle_person_in_area(\"nagi\", \"舟着き場\")"
+      },
+      "tracks": [
+        {
+          "type": "person_withdraw",
+          "at": 0,
+          "person": "nagi"
         }
       ]
     }

@@ -483,6 +483,7 @@ struct Squad {
 	std::vector<Vec2> path;
 	int path_i = 0, path_tick = -1000;
 	bool manual = false, alive = true;
+	bool withdrawn = false;            // 戦闘不能と区別して生存者を戦略へ返す。
 };
 
 // 表示側へ渡す「この刻みに起きたこと」
@@ -597,6 +598,7 @@ public:
 	int deadline_ticks() const { return deadline_override < 0 ? rules.time_limit_ticks : deadline_override; }
 	void change_deadline(int seconds);
 	void resolve_battle(int team);
+	bool withdraw_squad(int squad);
 	int tick = 0;
 	int winner = -1;                      // -1:続行中 0:青の勝ち 1:赤の勝ち 2:時間切れ
 	int alive_count(int team) const;
@@ -745,6 +747,7 @@ private:
 	void kill(Unit &o);
 	void check_end();
 	void clear_pending_actions();
+	void deactivate_unit(Unit &unit);
 	int add_unit(Squad &sq, int type, Vec2 p, int summon_source = -1, bool fixed = false);
 	void heap_push(int64_t v);
 	int64_t heap_pop();
