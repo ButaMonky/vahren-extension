@@ -19,6 +19,7 @@ const TYPES := [
 	["hazard", "当たり判定", "#ff5f5f", "中にいるユニットにダメージ・押し流し（計算に効く）"],
 	["cutscene", "戦略演出", "#e4a5fb", "戦略イベントで作った演出をここで再生する"],
 	["person_march", "人材の部隊を移動", "#a1dcac", "指定時刻に、戦闘中の人材の部隊へ区域の中央に移動する命令を出す"],
+	["person_skill_area", "区域を狙って技を使う", "#ffaf8c", "区域の中央が照準。設置・範囲・光線・貫通弾・反射弾を使える"],
 	["person_skill", "人材の技を使う", "#efa0a2", "指定した人材に向けて、術者が割り当てられた技を使う。射程・再使用待ち・発動条件が有効"],
 	["deadline_change", "戦闘の残り時間を変更", "#ffe29a", "正の秒数で延長、負の秒数で短縮。残りが尽きると防衛側が勝利"],
 	["person_arrival", "予備隊を登場させる", "#7edac8", "編成に含む人材を予備隊にし、指定時刻に区域へ登場させる"],
@@ -62,7 +63,7 @@ static func make(type: String, t: float, map) -> Dictionary:
 		"cutscene": return {"type": type, "at": t, "shot": {}}
 		"person_skill": return {"type": type, "at": t, "person": "", "target": ""}
 		"deadline_change": return {"type": type, "at": t, "seconds": 30}
-		"person_march", "person_arrival": return {"type": type, "at": t, "person": "", "area": ""}
+		"person_march", "person_arrival", "person_skill_area": return {"type": type, "at": t, "person": "", "area": ""}
 		"hazard": return {"type": type, "t0": t, "t1": t + 3, "shape": "rect", "rect": area, "dps": 20, "push": [0, 0]}
 	return {"type": type}
 
@@ -124,7 +125,7 @@ static func marks(tr: Dictionary) -> Array:
 		return [["object_change_at", 0, float(tr.get("at", 0.0))]]
 	if tr["type"] == "deadline_change":
 		return [["deadline_change_at", 0, float(tr.get("at", 0.0))]]
-	if tr["type"] in ["person_march", "person_arrival", "person_skill"]:
+	if tr["type"] in ["person_march", "person_arrival", "person_skill", "person_skill_area"]:
 		return [["person_march_at", 0, float(tr.get("at", 0.0))]]
 	if tr["type"] == "lightning":
 		for i in tr["at"].size():
@@ -192,6 +193,10 @@ static func fields(type: String) -> Array:
 	match type:
 		"cutscene":
 			return [{"key": "at", "label": "始める時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1}]
+		"person_skill_area":
+			return [{"key": "at", "label": "技を使う時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "person", "label": "技を使う人材ID", "kind": "text"},
+				{"key": "area", "label": "狙う区域", "kind": "choice", "choices": "named_areas"}]
 		"person_skill":
 			return [{"key": "at", "label": "技を使う時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
 				{"key": "person", "label": "技を使う人材ID", "kind": "text"},

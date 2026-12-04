@@ -29,6 +29,8 @@ const EXAMPLES := [
 		'open_road("west_reed", "west_slip")'],
 	["world", "reveal_fortress(castle, approach)", "初期非公開の城と攻め口を拠点IDで指定します。戻り値なし。例は『返し潮の灯台』のIDです。",
 		'reveal_fortress("tide_keep", "west_slip")'],
+	["cast", "has_target()", "人材を狙うと true。区域を狙うと false で、target_hp() と target_max_hp() は nil です。",
+		"return not has_target() or target_hp() * 2 <= target_max_hp()"],
 	["cast", "caster_hp()", "発動するユニットの現在の体力を数値で返します。caster_max_hp() は最大値で、発動条件は真偽値を返します。",
 		"return caster_hp() * 2 <= caster_max_hp()"],
 	["hit", "apply_status(effect_id)", "実際に命中した相手に継続効果を要求します。戻り値なし。hit_damage() は今回のダメージです。slow は登録した効果IDに置き換えられます。",

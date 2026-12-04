@@ -58,6 +58,7 @@ func _run() -> void:
 		not defeated.squad_goal[0].is_equal_approx(DESTINATION), "本人の戦闘不能後は後任の隊長を動かさない")
 	_deadline()
 	_scripted_skill()
+	_scripted_area_skill()
 	if DisplayServer.get_name() != "headless":
 		await _author()
 	print("戦闘台本の部隊移動　成功 %d、失敗 %d" % [passed, failed])
@@ -156,14 +157,80 @@ func _scripted_skill() -> void:
 	_check(too_far.native.get_projectile_volleys().is_empty(), "指定相手が射程外なら近くの囮へ発技を差し替えない")
 
 
-func _skill_fixture(order: Dictionary, condition := "", cooldown := 0.02, target_pos := Vector2(5.5, 10.5)) -> Sim:
+# 空の区域を狙っても人材の有無に左右されない。連射の途中保存も確認する。
+func _scripted_area_skill() -> void:
+	var order := {"type": "person_skill_area", "at": 0.2, "person": PERSON, "area": "aim"}
+	var marks := Schema.marks(order)
+	_check(marks.size() == 1 and marks[0][2] == 0.2, "区域への発技をタイムラインに置く")
+	var field := {"name": "区域の印", "kind": "ground_field", "reach": 9.0, "radius": 0.5,
+		"duration": 0.6, "interval": 0.2, "power": 0.5,
+		"cast_lua": "return not has_target() and target_hp() == nil and target_max_hp() == nil"}
+	var sim := _skill_fixture(order, "", 0.02, Vector2(5.5, 10.5), field)
+	var resumed := _skill_fixture(order, "", 0.02, Vector2(5.5, 10.5), field)
+	_check(sim.prepare_checkpoint() and resumed.prepare_checkpoint(), "区域への設置を保存準備")
+	_advance(sim, 6)
+	var fields: PackedFloat32Array = sim.native.get_ground_fields()
+	_check(fields.size() >= 7 and Vector2(fields[1], fields[2]).is_equal_approx(Vector2(5.5, 8.5)),
+		"敵のいない区域中央へ設置し、対象なしの発動Luaが通る")
+	_check(resumed.restore_checkpoint(sim.capture_checkpoint()), "区域に設置した後の戦闘を再開")
+	_advance(sim, 40)
+	_advance(resumed, 40)
+	_check(sim.checksum() == resumed.checksum(), "設置の再開で同じ場所・同じ残り時間になる")
+	var bolt := {"name": "区域への直射", "kind": "piercing_shot", "reach": 9.0, "speed": 12.0, "distance": 9.0,
+		"projectile_volley": {"shot_count": 2, "windup": 0.2, "shot_interval": 0.2, "recovery": 1.0}}
+	sim = _skill_fixture(order, "", 0.02, Vector2(5.5, 10.5), bolt)
+	resumed = _skill_fixture(order, "", 0.02, Vector2(5.5, 10.5), bolt)
+	_check(sim.prepare_checkpoint() and resumed.prepare_checkpoint(), "区域への連射を保存準備")
+	_advance(sim, 7)
+	var arching: PackedInt32Array = sim.native.get_projectile_volleys()
+	_check(arching.size() == 6 and arching[1] == -1 and arching[4] == 2, "区域への連射が指定時刻に溜めに入る")
+	_check(resumed.restore_checkpoint(sim.capture_checkpoint()), "区域への溜めから再開できる")
+	_advance(sim, 19)
+	_advance(resumed, 19)
+	_check(sim.checksum() == resumed.checksum()
+		and sim.facing[sim.squad_members[sim.stage_squad_ids[0]][0]].is_equal_approx(Vector2.DOWN),
+		"連射中の照準は区域中央のまま復元")
+	var burst := {"name": "区域内の範囲技", "kind": "area_burst", "reach": 7.0, "radius": 0.7, "windup": 0.4}
+	var burst_sim := _skill_fixture(order, "", 0.02, Vector2(5.5, 8.5), burst)
+	_advance(burst_sim, 6)
+	var casting: PackedFloat32Array = burst_sim.native.get_area_bursts()
+	_check(casting.size() == 5 and Vector2(casting[1], casting[2]).is_equal_approx(Vector2(5.5, 8.5)),
+		"範囲技は溜めの中心を区域中央に固定")
+	var beam := {"name": "区域への光線", "kind": "instant_beam", "reach": 7.0, "width": 0.5,
+		"projectile_muzzle": {"forward": 0.0, "side": 0.0}}
+	var beam_sim := _skill_fixture(order, "", 0.02, Vector2(5.5, 10.5), beam)
+	_advance(beam_sim, 6)
+	var beams: PackedFloat32Array = beam_sim.native.get_instant_beams()
+	var on_axis: int = beam_sim.squad_members[beam_sim.stage_squad_ids[2]][0]
+	var off_axis: int = beam_sim.squad_members[beam_sim.stage_squad_ids[1]][0]
+	_check(beams.size() == 6 and is_equal_approx(beams[1], beams[3]) and beams[4] > beams[2]
+		and beam_sim.hp[on_axis] < beam_sim.max_hp[on_axis] and beam_sim.hp[off_axis] == beam_sim.max_hp[off_axis],
+		"光線は区域への向きを保ち、軸上の相手だけに命中")
+	var rebound := {"name": "区域への反射弾", "kind": "ricochet_shot", "reach": 7.0, "speed": 12.0,
+		"distance": 9.0, "max_bounces": 1}
+	var rebound_sim := _skill_fixture(order, "", 0.02, Vector2(5.5, 10.5), rebound)
+	_advance(rebound_sim, 6)
+	var bouncing: PackedFloat32Array = rebound_sim.native.get_ricochet_shots()
+	_check(bouncing.size() == 4 and Vector2(bouncing[2], bouncing[3]).is_equal_approx(Vector2.DOWN),
+		"反射弾は区域へ向けて発射")
+	var blocked := _skill_fixture(order, "return false", 0.02, Vector2(5.5, 10.5), field)
+	_advance(blocked, 6)
+	_check(blocked.native.get_ground_fields().is_empty(), "Luaで拒んだ技を区域にも出さない")
+	var unavailable := _skill_fixture(order, "", 0.02, Vector2(5.5, 10.5))
+	_advance(unavailable, 6)
+	_check(unavailable.native.get_projectile_volleys().is_empty(), "追尾専用の技で区域を指定しても別の人材へ照準を変えない")
+
+
+func _skill_fixture(order: Dictionary, condition := "", cooldown := 0.02, target_pos := Vector2(5.5, 10.5), chosen_skill := {}, loaded_map := {}) -> Sim:
 	var map := Map.new()
 	var blank := Map.blank_dict(40, 30)
-	blank.areas = {"crossing": [[5, 5], [5, 5]]}
-	map.setup(blank, data.terrains, data.rules, data.objects)
+	blank.areas = {"crossing": [[5, 5], [5, 5]], "aim": [[5, 8], [5, 8]]}
+	map.setup(blank if loaded_map.is_empty() else loaded_map, data.terrains, data.rules, data.objects)
 	var skill := {"name": "渡し守の一射", "kind": "homing_shot", "reach": 9.0, "speed": 7.0, "distance": 10.0,
 		"on_hit_lua": 'apply_status("script_mark")',
 		"projectile_volley": {"shot_count": 1, "windup": 0.2, "shot_interval": 0.1, "recovery": 2.0}}
+	if not chosen_skill.is_empty():
+		skill = chosen_skill.duplicate(true)
 	if not condition.is_empty():
 		skill.cast_lua = condition
 	var stage := {"_owners": [PERSON, "decoy", "captain", "lookout"], "squads": [
@@ -230,7 +297,7 @@ func _author() -> void:
 	for i in 4:
 		await process_frame
 	var map := Map.blank_dict(40, 30)
-	map.areas = {"crossing": [[18, 11], [20, 13]]}
+	map.areas = {"crossing": [[18, 11], [20, 13]], "aim": [[19, 15], [21, 17]]}
 	editor._open_dict(map)
 	editor.set_mode("gimmick")
 	editor.split_view.restore({"enabled": true, "active": "iso", "linked": false, "ratio": 0.5,
@@ -323,6 +390,39 @@ func _author() -> void:
 	var skill_shot := OS.get_environment("VAHREN_PERSON_SKILL_CAPTURE")
 	if not skill_shot.is_empty():
 		root.get_texture().get_image().save_png(skill_shot)
+	for i in Schema.TYPES.size():
+		if Schema.TYPES[i][0] == "person_skill_area":
+			tool._add_track.get_popup().id_pressed.emit(i)
+			break
+	var area_caster := tool._props.find_child("GimmickTrack_person", true, false) as LineEdit
+	var area_choice := tool._props.find_child("GimmickTrack_area", true, false) as OptionButton
+	if area_caster == null or area_choice == null:
+		_check(false, "画面で区域へ発技するトラックを追加")
+		editor.queue_free()
+		return
+	area_caster.text = PERSON
+	area_caster.text_submitted.emit(PERSON)
+	for i in area_choice.item_count:
+		if area_choice.get_item_text(i) == "aim":
+			area_choice.select(i)
+			area_choice.item_selected.emit(i)
+			break
+	var area_time := tool._props.find_children("*", "SpinBox", true, false)[0] as SpinBox
+	area_time.value = 0.2
+	var area_track: Dictionary = tool.tracks()[3]
+	_check(area_track.person == PERSON and area_track.area == "aim" and is_equal_approx(area_track.at, 0.2),
+		"2画面で発技する人材と区域・時刻を設定")
+	await process_frame
+	scroller = area_choice.get_parent()
+	while scroller != null and not scroller is ScrollContainer:
+		scroller = scroller.get_parent()
+	if scroller is ScrollContainer:
+		(scroller as ScrollContainer).ensure_control_visible(area_choice)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	var area_shot := OS.get_environment("VAHREN_AREA_SKILL_CAPTURE")
+	if not area_shot.is_empty():
+		root.get_texture().get_image().save_png(area_shot)
 	var saved := "user://person-march-%s.json" % Time.get_ticks_usec()
 	var file := FileAccess.open(saved, FileAccess.WRITE)
 	file.store_string(Map.dict_to_text(editor.map_for_save()))
@@ -337,7 +437,7 @@ func _author() -> void:
 	var scripts := Loader.load_gimmicks(decoded.gimmicks, decoded.gimmick_scripts)
 	_check(not scripts.is_empty() and scripts[0].tracks[0] == track, "命令の時刻と指定を地図から読み直す")
 	if not scripts.is_empty():
-		_check(scripts[0].tracks.size() == 3 and scripts[0].tracks[1] == deadline, "制限時間の変更を地図から読み直す")
+		_check(scripts[0].tracks.size() == 4 and scripts[0].tracks[1] == deadline, "制限時間の変更を地図から読み直す")
 		var sim := _fixture(scripts[0].tracks, false, {}, "enemy", 1)
 		_advance(sim, 6)
 		_check(sim.squad_goal[0].is_equal_approx(DESTINATION), "作者画面で保存した命令を戦闘で適用")
@@ -350,3 +450,13 @@ func _author() -> void:
 		_advance(scripted, 6)
 		_check(not scripted.native.get_projectile_volleys().is_empty(),
 			"画面で指定して保存した発技を戦闘で実行")
+
+		var reloaded_area: Dictionary = scripts[0].tracks[3]
+		_check(reloaded_area == area_track, "保存した区域の発技を読み直す")
+		var field := {"name": "区域の印", "kind": "ground_field", "reach": 9.0, "radius": 0.5,
+			"duration": 0.6, "interval": 0.2}
+		var aimed := _skill_fixture(reloaded_area, "", 0.02, Vector2(5.5, 10.5), field, decoded)
+		_advance(aimed, 6)
+		var fields: PackedFloat32Array = aimed.native.get_ground_fields()
+		_check(fields.size() >= 7 and Vector2(fields[1], fields[2]).is_equal_approx(Vector2(20.5, 16.5)),
+			"保存した区域指定を戦闘の照準に使う")

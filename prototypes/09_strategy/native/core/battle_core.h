@@ -193,6 +193,9 @@ struct ProjectileLaunch {
 
 struct ProjectileVolley {
 	int target = -1, start_tick = -1, next_shot = -1, remaining = 0, recovery_end = -1;
+	Vec2 point{};
+	bool point_aim = false;
+	bool active() const { return target >= 0 || point_aim; }
 };
 
 struct AreaBurstDef {
@@ -438,9 +441,9 @@ struct Unit {
 struct SkillCastGate {
 	const uint8_t *enabled = nullptr;
 	size_t count = 0;
-	std::function<bool(const Unit &, const Unit &, int)> evaluate;
+	std::function<bool(const Unit &, const Unit *, int)> evaluate;
 
-	bool permits(const Unit &caster, const Unit &target, int tick) const {
+	bool permits(const Unit &caster, const Unit *target, int tick) const {
 		const size_t type = (size_t)caster.type;
 		return !enabled || type >= count || enabled[type] == 0 ||
 				(evaluate && evaluate(caster, target, tick));
@@ -548,6 +551,7 @@ public:
 	void order_move(int squad, Vec2 p);
 	void order_attack(int squad, int target);
 	void queue_person_skill(int caster, int target);
+	void queue_person_skill_at(int caster, Vec2 point);
 	bool auto_team[3] = {true, true, false};   // CPU が命令を出す陣営（2 = どちらでもない：建物など）
 
 	// ---- 状態（表示側が読む） ----
@@ -663,9 +667,13 @@ private:
 	void make_path(Squad &sq, const Unit &leader);
 	bool ordered_target(const Unit &u, const Unit &o) const;
 	Vec2 leader_goal(Squad &sq, const Unit &leader);
-	std::vector<std::pair<int, int>> scripted_casts; // 次の刻みの術者・対象。完了時に空にする。
-	int scripted_target(int caster) const;
-	void start_attack(Unit &u, Unit &o, Vec2 direction, float lunge);
+	// 次の刻みの発技予約。対象の番号がないときは地図上の点を狙う。
+	struct ScriptedCast { int caster, target; Vec2 point; };
+	std::vector<ScriptedCast> scripted_casts;
+	const ScriptedCast *scripted_cast(int caster) const;
+	bool can_aim_at(const Unit &source, Vec2 point) const;
+	bool beam_reaches(const Unit &source, Vec2 point, float radius) const;
+	void start_attack(Unit &u, Unit *target, Vec2 point, float lunge);
 	void update_unit(Unit &u, const SkillCastGate &casts);
 	void resolve_fixed_strike(Unit &u);
 	void advance_lunge(Unit &u, const FixedStrike &def);
@@ -694,7 +702,7 @@ private:
 	void advance_ricochet_shots();
 	int next_chain_target(const ChainShot &shot, Vec2 center, float range);
 	void advance_chain_shots();
-	void launch_projectile(const Unit &source, const Unit &target, const UnitType &type);
+	void launch_projectile(const Unit &source, int target, const UnitType &type);
 	void advance_projectile_volley(Unit &source, const UnitType &type);
 	void finish_projectile_volley(Unit &source, const UnitType &type);
 	void advance_area_bursts();

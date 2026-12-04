@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 13;
+constexpr uint32_t VERSION = 14;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -82,7 +82,12 @@ struct BattleCheckpoint {
 	CHECKPOINT_RECORD(ChainDef, v.speed, v.distance, v.hop_range, v.max_hops)
 	CHECKPOINT_RECORD(ChainShot, v.source, v.target, v.launched, v.hop_index, v.pos, v.left, v.hit_ids)
 	CHECKPOINT_RECORD(ProjectileVolleyDef, v.windup, v.interval, v.recovery, v.count)
-	CHECKPOINT_RECORD(ProjectileVolley, v.target, v.start_tick, v.next_shot, v.remaining, v.recovery_end)
+	template <class A, class T> static void record_volley(A &io, T &v) {
+		io(v.target, v.start_tick, v.next_shot, v.remaining, v.recovery_end);
+		if (io.version >= 14) io(v.point, v.point_aim);
+	}
+	template <class A> static void record(A &io, const ProjectileVolley &v) { record_volley(io, v); }
+	template <class A> static void record(A &io, ProjectileVolley &v) { record_volley(io, v); }
 	CHECKPOINT_RECORD(AreaBurstDef, v.radius, v.windup, v.pulse_count, v.pulse_interval)
 	template <class A, class T> static void record_field_def(A &io, T &v) {
 		io(v.radius, v.duration, v.interval, v.atk_factor);
@@ -401,6 +406,16 @@ struct BattleCheckpoint {
 					|| (u.alive && !b.in_map(u.pos)) || u.max_hp <= 0 || u.radius < 0
 					|| !optional_index(u.target, nu) || !optional_index(u.volley.target, nu)
 					|| !optional_index(u.strike.target, nu) || !optional_index(u.summon_source, nu)) return false;
+			if (u.volley.point_aim) {
+				const UnitType &type = b.types[u.type];
+				if (u.volley.target != -1 || !b.in_map(u.volley.point) ||
+						(type.piercing.speed <= 0 && type.ricochet.speed <= 0) ||
+						type.homing.speed > 0 || type.chain.speed > 0 || type.projectile_volley.count < 1 ||
+						u.volley.start_tick < 0 || u.volley.start_tick > b.tick ||
+						u.volley.remaining < 0 || u.volley.remaining > type.projectile_volley.count ||
+						(u.volley.remaining > 0 ? u.volley.next_shot <= b.tick || u.volley.recovery_end != -1
+								: u.volley.recovery_end <= b.tick || u.volley.next_shot != -1)) return false;
+			}
 			for (const ActiveEffect &effect : u.active) {
 				if (!index(effect.def, b.effect_defs.size())) return false;
 			}
@@ -524,6 +539,12 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 		if (type.has_ground_expiry()) writer.version = 12;
 	}
 	if (deadline_override >= 0) writer.version = 13;
+	for (const Unit &u : units) {
+		if (u.volley.point_aim) {
+			writer.version = 14;
+			break;
+		}
+	}
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};

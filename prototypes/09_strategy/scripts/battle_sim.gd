@@ -813,6 +813,15 @@ func use_person_skill(person: String, target: String) -> void:
 		native.queue_person_skill(caster_unit, target_unit)
 
 
+# 区域は戦場上の座標として渡す。発技のためのユニットは作らない。
+func use_person_skill_at(person: String, point: Vector2) -> void:
+	if not native.has_method("queue_person_skill_at"):
+		return
+	var caster := _living_person_unit(person)
+	if caster >= 0:
+		native.queue_person_skill_at(caster, point)
+
+
 # 変身の姿も開始時に登録し、復元側の兵種表と一致させる。
 func _register_awakenings(programs: Array, skills: Dictionary, unit_defs: Dictionary, ids: Dictionary, catalog: Dictionary) -> void:
 	awakening_types.clear()
@@ -1008,7 +1017,7 @@ func _setup_skill_cast_lua() -> void:
 
 
 # 発動直前の値を読む。失敗の警告は同じ本文につき戦闘で一度だけ出す。
-func _evaluate_skill_cast_lua(type_index: int, at_tick: int, hp: float, maximum: float, target_hp: float, target_max: float) -> bool:
+func _evaluate_skill_cast_lua(type_index: int, at_tick: int, hp: float, maximum: float, target_hp: Variant, target_max: Variant) -> bool:
 	var program: String = _cast_lua_programs.get(type_index, "")
 	if program.is_empty():
 		return false
