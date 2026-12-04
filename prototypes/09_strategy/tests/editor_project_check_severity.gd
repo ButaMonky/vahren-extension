@@ -2,6 +2,8 @@
 extends SceneTree
 
 const Inspector := preload("res://scripts/strategy/scenario_project_inspector.gd")
+const Author := preload("res://scripts/strategy/scenario_authoring.gd")
+const Loader := preload("res://scripts/data_loader.gd")
 
 var passed := 0
 var failed := 0
@@ -45,9 +47,35 @@ func _run() -> void:
 	_check(list.item_count == 2, "誤りだけに絞り込める")
 	list.item_activated.emit(1)
 	_check(jumped.size() == 1 and jumped[0].id == "p1", "絞り込んだ一覧でも、ダブルクリックした行の場所へ移る")
+	_check(list.get_item_tooltip(0).contains("ダブルクリック"), "移れる行には移り方を書く")
+	# 実際の作品で：本拠地の指定なしは遊べるので「注意」、見つからない本拠地は「誤り」。
+	var data: Dictionary = Loader.load_json("res://data/strategy/city_workshop.json")
+	var faction: Dictionary = data.factions[0]
+	faction.capital = ""
+	var unset := _faction_issues(Inspector.inspect(data), String(faction.id))
+	_check(Author.validate(data).is_empty(), "本拠地の指定なしでも、試遊の検査は通る")
+	_check(unset.size() == 1 and Inspector.severity_of(unset[0]) == "warning", "本拠地の指定なしは「注意」")
+	faction.capital = "no_such_base"
+	var missing := _faction_issues(Inspector.inspect(data), String(faction.id))
+	_check(missing.size() == 1 and Inspector.severity_of(missing[0]) == "error", "見つからない本拠地は「誤り」")
+	var plain := Inspector.new()
+	plain.issues = [{"route": "", "id": "", "node": "", "severity": "error", "message": "保存・試遊の検査　名前がありません"}] as Array[Dictionary]
+	root.add_child(plain)
+	await process_frame
+	var plain_list := plain.find_child("StrategyProjectIssues", true, false) as ItemList
+	_check(not plain_list.get_item_tooltip(0).contains("ダブルクリック"), "移る先がない行には移り方を書かない")
+	plain.queue_free()
 	await process_frame
 	print("作品の検査の重さと種類　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
+
+
+func _faction_issues(found: Array[Dictionary], id: String) -> Array[Dictionary]:
+	var picked: Array[Dictionary] = []
+	for issue: Dictionary in found:
+		if issue.route == "faction" and issue.id == id:
+			picked.append(issue)
+	return picked
 
 
 func _check(ok: bool, label: String) -> void:

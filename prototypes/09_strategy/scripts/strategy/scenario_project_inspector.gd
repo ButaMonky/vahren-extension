@@ -29,7 +29,9 @@ const ROUTE_NAMES := {"base": "拠点", "new_base": "拠点", "faction": "勢力
 
 
 static func severity_of(issue: Dictionary) -> String:
-	return String(issue.get("severity", "warning" if issue.has("track") else "error"))
+	if issue.has("severity"):
+		return String(issue.severity)
+	return "warning" if issue.has("track") else "error"
 
 
 static func category_of(issue: Dictionary) -> String:
@@ -98,7 +100,8 @@ func _fill() -> void:
 		_list.add_item(text)
 		var index := _list.item_count - 1
 		_list.set_item_metadata(index, issue)
-		_list.set_item_tooltip(index, String(issue.message) + "\nダブルクリックで問題の場所へ")
+		var can_jump := not String(issue.get("route", "")).is_empty()
+		_list.set_item_tooltip(index, String(issue.message) + ("\nダブルクリックで問題の場所へ" if can_jump else ""))
 		if repair_title.is_empty():
 			_list.set_item_custom_fg_color(index, SEVERITY_COLORS[severity])
 	if _list.item_count > 0:
@@ -233,9 +236,11 @@ static func _inspect_factions(out: Array[Dictionary], factions: Dictionary, base
 		if capital != "" and (not bases.has(capital) or bases[capital].get("owner", "") != id):
 			_add(out, "faction", id, label + "の本拠地が見つからないか、別の勢力の持ち物です。")
 		elif human_start and owned.has(id) and capital == "":
-			_add(out, "faction", id, label + "の本拠地を確認してください。")
+			# 本拠地は任意。指定がなくても遊べるので「注意」にする（見つからない本拠地は「誤り」）。
+			_add(out, "faction", id, label + "の本拠地が指定されていません。", "", "warning")
 		elif human_start and not owned.has(id) and not bases.is_empty():
-			_add(out, "faction", id, label + "の拠点を指定してください。")
+			# 拠点を持つ勢力がほかにあれば遊べる。遊べない場合は下の検査で「誤り」になる。
+			_add(out, "faction", id, label + "の拠点を指定してください。", "", "warning")
 	if not playable:
 		var id := ""
 		for candidate: String in factions:
@@ -425,5 +430,5 @@ static func _by_id(values: Array[Dictionary]) -> Dictionary:
 	return rows
 
 
-static func _add(output: Array[Dictionary], route: String, id: String, message: String, node := "") -> void:
-	output.append({"route": route, "id": id, "message": message, "node": node})
+static func _add(output: Array[Dictionary], route: String, id: String, message: String, node := "", severity := "error") -> void:
+	output.append({"route": route, "id": id, "message": message, "node": node, "severity": severity})
