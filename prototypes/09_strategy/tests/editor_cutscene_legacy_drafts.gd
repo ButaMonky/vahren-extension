@@ -75,10 +75,11 @@ func _exercise(author: RefCounted, folder: String, original: String) -> void:
 		"開く・選ぶ・下見をしても元のシナリオと未編集の状態を保つ")
 
 	work.select_track(3)
-	_choose(_field(work._fields, "項目") as OptionButton, "文字")
-	var caption := _field(work._fields, "キーがない場合の値") as LineEdit
+	_choose(_field(work._fields, "項目") as OptionButton, "字幕の本文")
+	var caption := _field(work._fields, "キーがない場合の値") as TextEdit
 	if _check(caption != null and caption.text.is_empty(), "字幕を既定の空欄から編集できる"):
-		caption.text_changed.emit("古い作品の字幕")
+		caption.text = "古い作品の字幕"
+		caption.text_changed.emit()
 	_choose(_field(work._fields, "項目") as OptionButton, "不透明度")
 	work.seek(1.25)
 	var added := _press(work._fields, "再生位置にキーを足す")

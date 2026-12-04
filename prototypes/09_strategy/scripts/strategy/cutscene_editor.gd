@@ -5,6 +5,15 @@ signal edited
 signal history_changed
 
 const Cuts := preload("cutscene_sample.gd")
+const Clock := preload("cutscene_clock.gd")
+const TEXT_MARKER_KIND := "種類"
+const TEXT_LABEL := "ラベル"
+const TEXT_STOP := "クリック待ち"
+const TEXT_PREVIEW_WAIT := "下見で待つ秒数"
+const TEXT_PREVIEW_WAIT_HELP := "下見ではこの秒数で進みます。遊ぶ画面ではクリックするまで止まります。"
+const TEXT_SKIP_WAIT := "クリック待ちを飛ばして再生"
+const TEXT_RESUME_WAIT := "▶ 続ける（クリック待ち）"
+const TEXT_DUPLICATE_STOP := "同じ時刻にクリック待ちは1つだけ置けます。"
 const KeyTools := preload("cutscene_key_tools.gd")
 const Composition := preload("cutscene_composition.gd")
 const Canvas := preload("cutscene_canvas.gd")
@@ -72,6 +81,10 @@ var _group_label := ""
 var _pointer_owner: Control
 var _pointer_gesture := 0
 var _playing := false
+var _preview_clock := Clock.State.new()
+var _preview_stops := PackedFloat64Array()
+var _preview_waits := PackedFloat64Array()
+var _skip_waits: CheckBox
 var _settings_open := false
 var _lifetime_open := false
 var _audio_mix_open := false
@@ -107,6 +120,8 @@ var _preview_muted_ids := {}
 var _preview_solo_id := ""
 var _timeline_scroll: ScrollContainer
 var _marker_list: OptionButton
+var _marker_kind: OptionButton
+var _marker_wait: SpinBox
 var _marker_name: LineEdit
 var _marker_seconds: SpinBox
 var _marker_frames: SpinBox
@@ -394,6 +409,12 @@ class Timeline extends Control:
 
 
 	func _get_tooltip(point: Vector2) -> String:
+		if point.y >= MARKER_TOP and point.y < HEADER:
+			var index := _marker_at(point.x)
+			if index >= 0:
+				var marker: Dictionary = workbench._markers()[index]
+				if marker.get("kind") == Clock.KIND_STOP:
+					return "%s：%s（%.1f秒）" % [TEXT_STOP, marker.name, marker.get("preview_wait", Clock.DEFAULT_WAIT)]
 		var hit := _band_hit(point)
 		if hit == BandHit.BODY:
 			return "ドラッグで帯とキーを移動。途中でShiftを押すと目盛りに吸着、Altで吸着なし。"
@@ -609,10 +630,18 @@ class Timeline extends Control:
 		var x := pixel(at)
 		if x < LABELS or x > size.x:
 			return
-		draw_line(Vector2(x, HEADER), Vector2(x, size.y), Color(ink, 0.24))
-		draw_colored_polygon(PackedVector2Array([
-			Vector2(x - 5, MARKER_TOP + 3), Vector2(x + 5, MARKER_TOP + 3),
-			Vector2(x, MARKER_TOP + 12)]), ink)
+		if marker.get("kind") == Clock.KIND_STOP:
+			ink = ink.lerp(Color("#f29e78"), 0.75)
+			draw_dashed_line(Vector2(x, HEADER), Vector2(x, size.y), Color(ink, 0.54), 1.0, 4.0)
+			var center := Vector2(x, MARKER_TOP + 8)
+			draw_colored_polygon(PackedVector2Array([
+				center + Vector2(-6, 0), center + Vector2(0, -6),
+				center + Vector2(6, 0), center + Vector2(0, 6)]), ink)
+		else:
+			draw_line(Vector2(x, HEADER), Vector2(x, size.y), Color(ink, 0.24))
+			draw_colored_polygon(PackedVector2Array([
+				Vector2(x - 5, MARKER_TOP + 3), Vector2(x + 5, MARKER_TOP + 3),
+				Vector2(x, MARKER_TOP + 12)]), ink)
 		var left := x + 8.0 if x < size.x - 100.0 else maxf(LABELS, x - 96.0)
 		draw_string(font, Vector2(left, HEADER - 5), String(marker.name), HORIZONTAL_ALIGNMENT_LEFT,
 			minf(90.0, size.x - left), 13, ink)
@@ -1147,12 +1176,24 @@ func restore_edit_history_position(position: int) -> bool:
 
 
 func seek(seconds: float) -> void:
-	time = clampf(seconds, 0, float(shot.get("duration", 0)))
+	var duration := float(shot.get("duration", 0))
+	time = clampf(seconds, 0, duration)
+	_preview_stops.clear()
+	_preview_waits.clear()
+	if not _skip_waits.button_pressed:
+		for marker: Dictionary in Clock.stop_markers(shot):
+			_preview_stops.append(float(marker.time))
+			_preview_waits.append(float(marker.get("preview_wait", Clock.DEFAULT_WAIT)))
+	_preview_clock = Clock.preview_at(_preview_stops, _preview_waits, duration, time)
+	_render_time()
+
+
+func _render_time() -> void:
 	_clock_label.text = "%.2f / %.2f 秒" % [time, shot.get("duration", 0)]
 	_sync_split_button()
 	_sync_marker_navigation()
 	_sync_timeline_transport()
-	_canvas.seek(time, _playing)
+	_canvas.seek(time, _playing and not _preview_clock.waiting)
 	_sync_preview_bounds()
 	_timeline.queue_redraw()
 
@@ -1221,6 +1262,29 @@ func _make_marker_controls(parent: Control) -> void:
 	fields.add_child(_marker_frames)
 	_marker_delete = _button(fields, "目印を削除", _delete_marker)
 	_marker_delete.name = &"TimelineMarkerDelete"
+	var waits := HBoxContainer.new()
+	content.add_child(waits)
+	var kind_label := Label.new()
+	kind_label.text = TEXT_MARKER_KIND
+	waits.add_child(kind_label)
+	_marker_kind = OptionButton.new()
+	_marker_kind.name = &"TimelineMarkerKind"
+	_marker_kind.add_item(TEXT_LABEL)
+	_marker_kind.add_item(TEXT_STOP)
+	_marker_kind.item_selected.connect(_change_marker_kind)
+	waits.add_child(_marker_kind)
+	var wait_label := Label.new()
+	wait_label.text = TEXT_PREVIEW_WAIT
+	waits.add_child(wait_label)
+	_marker_wait = _number_input(Clock.DEFAULT_WAIT, 0.0, 60.0, _change_marker_wait, 0.1)
+	_marker_wait.name = &"TimelineMarkerPreviewWait"
+	_marker_wait.tooltip_text = TEXT_PREVIEW_WAIT_HELP
+	waits.add_child(_marker_wait)
+	_skip_waits = CheckBox.new()
+	_skip_waits.name = &"TimelineSkipWaits"
+	_skip_waits.text = TEXT_SKIP_WAIT
+	_skip_waits.toggled.connect(func(_enabled: bool): seek(time))
+	content.add_child(_skip_waits)
 	_refresh_markers()
 
 
@@ -1259,6 +1323,11 @@ func _refresh_markers() -> void:
 	_marker_seconds.max_value = float(shot.get("duration", 0.0))
 	_marker_frames.max_value = floorf(_marker_seconds.max_value * MARKER_FPS + MARKER_TIME_EPSILON)
 	var current: Dictionary = markers[_marker_index] if enabled else {}
+	var is_stop: bool = current.get("kind") == Clock.KIND_STOP
+	_marker_kind.disabled = not enabled
+	_marker_kind.select(1 if is_stop else 0)
+	_marker_wait.editable = is_stop
+	_marker_wait.set_value_no_signal(current.get("preview_wait", Clock.DEFAULT_WAIT))
 	var at := float(current.get("time", 0.0))
 	_marker_name.text = String(current.get("name", ""))
 	_marker_seconds.set_value_no_signal(at)
@@ -1323,6 +1392,39 @@ func _rename_marker(value: String) -> void:
 		_markers_changed("目印の名前を変更", before)
 
 
+func _stop_position_used(at: float, excluded: int) -> bool:
+	var markers := _markers()
+	for index in markers.size():
+		if index != excluded and markers[index].get("kind") == Clock.KIND_STOP and float(markers[index].time) == at:
+			return true
+	return false
+
+
+func _change_marker_kind(index: int) -> void:
+	if _marker_index < 0:
+		return
+	var marker: Dictionary = _markers()[_marker_index]
+	var is_stop := index == 1
+	if is_stop and _stop_position_used(float(marker.time), _marker_index):
+		_refresh_markers()
+		_marker_kind.tooltip_text = TEXT_DUPLICATE_STOP
+		return
+	_marker_kind.tooltip_text = ""
+	var before := _edit_view()
+	marker.kind = Clock.KIND_STOP if is_stop else Clock.KIND_LABEL
+	if not is_stop:
+		marker.erase("preview_wait")
+	_markers_changed(TEXT_MARKER_KIND, before)
+
+
+func _change_marker_wait(seconds: float) -> void:
+	if _marker_index < 0 or not _marker_wait.editable:
+		return
+	var before := _edit_view()
+	_markers()[_marker_index].preview_wait = seconds
+	_markers_changed(TEXT_PREVIEW_WAIT, before)
+
+
 func _move_selected_marker(at: float) -> void:
 	_move_marker(_marker_index, at)
 
@@ -1334,6 +1436,11 @@ func _move_marker(index: int, at: float, before: Dictionary = {}) -> void:
 	if before.is_empty():
 		before = _edit_view()
 	at = clampf(at, 0.0, float(shot.duration))
+	if markers[index].get("kind") == Clock.KIND_STOP and _stop_position_used(at, index):
+		_refresh_markers()
+		_marker_kind.tooltip_text = TEXT_DUPLICATE_STOP
+		return
+	_marker_kind.tooltip_text = ""
 	pause()
 	seek(at)
 	if absf(float(markers[index].time) - at) > MARKER_TIME_EPSILON:
@@ -1356,6 +1463,7 @@ func _delete_marker() -> void:
 # 目印だけでは素材の解析や演出の組み直しを必要としない。
 func _markers_changed(label: String, before: Dictionary) -> void:
 	_refresh_markers()
+	seek(time)
 	_timeline.queue_redraw()
 	_queue_edit(label, before)
 
@@ -1384,25 +1492,42 @@ func _sync_timeline_transport() -> void:
 
 func pause() -> void:
 	if _playing:
-		_toggle()
+		_set_playing(false)
+		_render_time()
 
 
 func _toggle() -> void:
-	_playing = not _playing
-	if _playing and time >= shot.duration:
-		time = 0.0
+	if _playing and _preview_clock.waiting:
+		Clock.release(_preview_clock)
+		_process(0.0)
+		return
+	if not _playing and time >= shot.duration:
+		seek(0.0)
+	_set_playing(not _playing)
+	_render_time()
+
+
+func _set_playing(enabled: bool) -> void:
+	_playing = enabled
 	_play.text = "Ⅱ 一時停止" if _playing else "▶ 再生"
 	_play.tooltip_text = "再生を一時停止します。" if _playing else "演出を再生します。"
 	set_process(_playing)
-	seek(time)
 
 
 func _process(delta: float) -> void:
-	if time + delta >= shot.duration:
-		_toggle()
-		seek(shot.duration)
+	Clock.advance(_preview_clock, _preview_stops, float(shot.duration), delta)
+	time = _preview_clock.t
+	if _preview_clock.waiting and _preview_clock.waits[_preview_clock.next_stop] >= _preview_waits[_preview_clock.next_stop]:
+		Clock.release(_preview_clock)
+	if _preview_clock.finished:
+		_set_playing(false)
+	elif _preview_clock.waiting:
+		_play.text = TEXT_RESUME_WAIT
+		_play.tooltip_text = TEXT_PREVIEW_WAIT_HELP
 	else:
-		seek(time + delta)
+		_play.text = "Ⅱ 一時停止"
+		_play.tooltip_text = "再生を一時停止します。"
+	_render_time()
 
 
 func add_track(kind: String) -> void:
