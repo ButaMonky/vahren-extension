@@ -115,8 +115,15 @@ func _author_and_move(map_path: String) -> String:
 			and editor.doc.data.factions.is_empty() and editor.doc.data.persons.is_empty()
 			and editor.doc.data.events.is_empty(), "見本の内容を持ち込まず、新規の戦略作品を開く"):
 		return ""
-	if not _check(_edit_line(editor._inspector, "シナリオ名", TITLE) and _press(editor, "勢力…"),
-			"作品に名前を付け、勢力を作る"):
+	if not _menu_item(editor, "ファイル", "作品の設定…"):
+		_check(false, "ファイルから作品の設定を開く")
+		return ""
+	var settings := _last_dialog(editor)
+	var title_field := settings.find_child("StrategyProjectName", true, false) as LineEdit
+	_set_text(title_field, TITLE)
+	settings.get_ok_button().pressed.emit()
+	await process_frame
+	if not _check(editor.doc.data.name == TITLE and _press(editor, "勢力…"), "作品に名前を付け、勢力を作る"):
 		return ""
 	var faction_editor := _last_dialog(editor)
 	for label: String in FACTIONS:

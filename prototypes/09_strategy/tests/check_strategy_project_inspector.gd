@@ -74,7 +74,18 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	_check(editor.selected == TARGET_BASE, "問題の行から戦略地図の拠点を選ぶ")
-	_text_after(editor._inspector, "戦う地図", old_map)
+	if not _check(_press(editor, "ゲーム用の地図を選ぶ…"), "問題を見つけた画面から地図の選択を開く"):
+		_finish()
+		return
+	var map_dialog: FileDialog = null
+	for opened: FileDialog in editor.find_children("*", "FileDialog", false, false):
+		if opened.visible:
+			map_dialog = opened
+	if not _check(map_dialog != null, "地図を指定するファイル選択が開く"):
+		_finish()
+		return
+	map_dialog.file_selected.emit(Loader.battle_map_path(old_map))
+	await process_frame
 	_press(editor, "作品の検査…")
 	dialog = _dialog(editor)
 	list = _list(dialog)
@@ -202,12 +213,6 @@ func _after(parent: Node, title: String) -> Control:
 		if nodes[i] is Label and nodes[i].text == title:
 			return nodes[i + 1] as Control
 	return null
-
-
-func _text_after(parent: Node, title: String, value: String) -> void:
-	var field := _after(parent, title) as LineEdit
-	field.text = value
-	field.text_changed.emit(value)
 
 
 func _pick_id(menu: OptionButton, value: String) -> void:

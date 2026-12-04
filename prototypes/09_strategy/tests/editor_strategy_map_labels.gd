@@ -91,8 +91,8 @@ func _run() -> void:
 	var labels: Array[String] = []
 	for label: Label in editor._inspector.find_children("*", "Label", true, false):
 		labels.append(label.text)
-	_check(labels.find("作品") >= 0 and labels.find("作品") < labels.find("シナリオ名")
-		and labels.find("シナリオ名") < labels.find("拠点"), "シナリオ名は「作品」の見出しの下に分ける")
+	_check("拠点" in labels and "シナリオ名" not in labels and "作品" not in labels,
+		"拠点欄には拠点の設定だけを出す")
 	var id_label := editor._inspector.find_child("StrategyBaseId", true, false) as Label
 	_check(id_label != null and id_label.text == "ID：" + String(world.bases[0].id), "IDは見出しを付けて小さく出す")
 	var region := editor._inspector.find_child("StrategyBaseRegion", true, false) as LineEdit
