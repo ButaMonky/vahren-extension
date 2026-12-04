@@ -14,6 +14,8 @@ const GroundParticles := preload("gimmick_ground_particles.gd")
 const Keyframes := preload("res://scripts/keyframes.gd")
 const Library := preload("res://scripts/library.gd")
 const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
+signal dialogue_ended(track: Dictionary)
+
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
 const CutsceneClock := preload("res://scripts/strategy/cutscene_clock.gd")
 const CutsceneCanvas := preload("res://scripts/strategy/cutscene_canvas.gd")
@@ -266,7 +268,7 @@ func _append_active_gimmicks() -> void:
 						var at := maxf(0.0, float(tr.get("at", 0.0)))
 						if battle_dialogue_enabled and tr.get("pause_battle", false) == true:
 							_dialogue_cues.append({"id": "%d/%d" % [_seen_gimmicks - 1, index],
-								"tick": int(g.start) + ceili(at * runner.rate - 0.000001), "track": tr})
+								"tick": BattleCutscene.start_tick(tr, g.start, runner.rate), "track": tr})
 						else:
 							_cutscene_cues.append({"index": _items.size(), "start": start + at,
 								"length": float(tr.shot.duration), "order": BattleCutscene.layer_order(tr)})
@@ -434,6 +436,7 @@ func advance_dialogue(delta: float) -> void:
 		"play_loops": _dialogue_clock.waiting and not _dialogue_clock.finished}
 	_dialogue_canvas.seek(_dialogue_clock.t, not _dialogue_clock.waiting and not _dialogue_clock.finished, clock)
 	if _dialogue_clock.finished:
+		var track: Dictionary = _dialogue.track
 		_dialogue_completed[_dialogue.id] = true
 		_dialogue = {}
 		_pause_cutscene(_dialogue_canvas)
@@ -441,6 +444,7 @@ func advance_dialogue(delta: float) -> void:
 		_dialogue_canvas = null
 		_dialogue_continue = null
 		_dialogue_clock = null
+		dialogue_ended.emit(track)
 	else:
 		_dialogue_continue.visible = _dialogue_clock.waiting
 

@@ -392,6 +392,7 @@ public:
 	bool set_area_burst_repeat(int type, int count, double interval);
 	void begin(uint64_t seed);
 	int add_squad(int team, int leader_type, Vec2 pos, Vec2 facing);
+	bool transform_unit(int unit, int type);
 	int add_fixed_structure(int team, int type, Vec2 pos, bool auto_target);
 	bool retire_fixed_structures(const std::vector<int> &unit_ids);
 	void add_troops(int squad, const std::vector<int> &types);   // 隊列を組んで兵を並べる

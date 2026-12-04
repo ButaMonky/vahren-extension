@@ -207,6 +207,8 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	for key in ["unit_defs", "effect_defs"]:
 		if trial_work.has(key):
 			stage[key] = trial_work[key]
+	if trial_work.has("battle_skills"):
+		stage["_battle_transform_skills"] = trial_work.battle_skills
 	var units := units_for(stage)
 	var effects := effects_for(stage)
 	if has_test_setup:
