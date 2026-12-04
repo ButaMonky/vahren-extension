@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 1;
+constexpr uint32_t VERSION = 2;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -41,6 +41,13 @@ struct BattleCheckpoint {
 #define CHECKPOINT_RECORD(Type, ...) \
 	template <class A> static void record(A &io, const Type &v) { io(__VA_ARGS__); } \
 	template <class A> static void record(A &io, Type &v) { io(__VA_ARGS__); }
+#define CHECKPOINT_RECORD_V2(Type, FIELDS, EXTRA) \
+	template <class A, class T> static void record_##Type(A &io, T &v) { \
+		io FIELDS; \
+		if (io.version >= 2) io EXTRA; \
+	} \
+	template <class A> static void record(A &io, const Type &v) { record_##Type(io, v); } \
+	template <class A> static void record(A &io, Type &v) { record_##Type(io, v); }
 
 	CHECKPOINT_RECORD(Vec2, v.x, v.y)
 	CHECKPOINT_RECORD(Rng, v.state, v.inc)
@@ -64,12 +71,14 @@ struct BattleCheckpoint {
 	CHECKPOINT_RECORD(ProjectileVolley, v.target, v.start_tick, v.next_shot, v.remaining, v.recovery_end)
 	CHECKPOINT_RECORD(AreaBurstDef, v.radius, v.windup, v.pulse_count, v.pulse_interval)
 	CHECKPOINT_RECORD(GroundFieldDef, v.radius, v.duration, v.interval, v.atk_factor)
-	CHECKPOINT_RECORD(GroundField, v.source, v.start_tick, v.expire_tick, v.next_tick, v.pulse_index, v.center, v.def)
+	CHECKPOINT_RECORD_V2(GroundField, (v.source, v.start_tick, v.expire_tick, v.next_tick, v.pulse_index, v.center, v.def),
+			(v.effect_override))
 	CHECKPOINT_RECORD(SummonWave, v.unit_type, v.count, v.alive_cap, v.windup)
-	CHECKPOINT_RECORD(UnitType, v.fixed_strike, v.homing, v.piercing, v.instant_beam, v.ricochet, v.chain,
+	CHECKPOINT_RECORD_V2(UnitType, (v.fixed_strike, v.homing, v.piercing, v.instant_beam, v.ricochet, v.chain,
 			v.projectile_volley, v.area_burst, v.ground_field, v.summon_wave, v.ally_heal_amount,
 			v.on_hit_effect, v.hp, v.atk, v.def, v.reach, v.cooldown, v.speed, v.radius, v.ranged,
-			v.projectile_muzzle, v.record_projectile_launch, v.fly, v.mt, v.resist, v.tag_applies)
+			v.projectile_muzzle, v.record_projectile_launch, v.fly, v.mt, v.resist, v.tag_applies),
+			(v.impact_field, v.impact_field_delay, v.impact_field_effect))
 	CHECKPOINT_RECORD(MoveLayer, v.max_step, v.walk, v.cost, v.speed)
 	CHECKPOINT_RECORD(Zone, v.shape, v.cx, v.cy, v.r, v.x0, v.y0, v.x1, v.y1,
 			v.effect_bit, v.effect_def, v.stacks)
@@ -89,6 +98,7 @@ struct BattleCheckpoint {
 			v.facing, v.goal, v.order, v.target_squad, v.path, v.path_i, v.path_tick, v.manual, v.alive)
 	CHECKPOINT_RECORD(Battle::TerrainCell, v.ground, v.cover)
 #undef CHECKPOINT_RECORD
+#undef CHECKPOINT_RECORD_V2
 
 	template <class A, class B>
 	static void fields(A &io, B &b) {
@@ -104,6 +114,7 @@ struct BattleCheckpoint {
 	struct Writer {
 		std::vector<uint8_t> bytes;
 		bool valid = true;
+		uint32_t version = VERSION;
 
 		template <class... T> void operator()(const T &...values) {
 			(field(values), ...);
@@ -152,6 +163,7 @@ struct BattleCheckpoint {
 		const uint8_t *bytes;
 		size_t remaining;
 		bool valid = true;
+		uint32_t version = VERSION;
 
 		template <class... T> void operator()(T &...values) {
 			(field(values), ...);
@@ -217,6 +229,12 @@ struct BattleCheckpoint {
 		}
 	};
 
+	static bool valid_impact_field(const GroundFieldDef &field) {
+		return field.radius >= 0.25f && field.radius <= 8.0f && field.duration >= 0.1 && field.duration <= 20.0
+				&& field.interval >= 0.1 && field.interval <= 5.0 && field.interval <= field.duration
+				&& field.atk_factor >= 0.05f && field.atk_factor <= 10.0f;
+	}
+
 	static bool validate(const Battle &b) {
 		if (b.W < 1 || b.H < 1 || b.W > 2048 || b.H > 2048
 				|| b.tick < 0 || b.tick > std::numeric_limits<int>::max() - 10000
@@ -261,6 +279,9 @@ struct BattleCheckpoint {
 			if (!index(type.mt, b.extra.size() + 2)
 					|| !optional_index(type.summon_wave.unit_type, b.types.size())
 					|| !optional_index(type.on_hit_effect, b.effect_defs.size())
+					|| !optional_index(type.impact_field_effect, b.effect_defs.size())
+					|| type.impact_field_delay < 0 || type.impact_field_delay > 10
+					|| (type.impact_field.radius != 0 && (type.homing.speed <= 0 || !valid_impact_field(type.impact_field)))
 					|| type.projectile_volley.count < 0 || type.projectile_volley.count > PROJECTILE_VOLLEY_MAX_SHOTS
 					|| type.piercing.max_hits < 1 || type.piercing.max_hits > PIERCING_SHOT_MAX_HITS
 					|| type.chain.max_hops < 0 || type.chain.max_hops > CHAIN_SHOT_MAX_HOPS) return false;
@@ -298,9 +319,13 @@ struct BattleCheckpoint {
 			if (!index(shot.source, nu) || !index(shot.target, nu)
 					|| shot.hop_index < 0 || shot.hop_index > CHAIN_SHOT_MAX_HOPS) return false;
 		}
+		int followups = 0;
 		for (const GroundField &field : b.fields) {
 			if (!index(field.source, nu) || field.def.interval <= 0.0 || field.def.duration <= 0.0
 					|| field.pulse_index < 0 || field.expire_tick < field.start_tick) return false;
+			if (field.effect_override != GROUND_FIELD_SOURCE_EFFECT &&
+					(!optional_index(field.effect_override, b.effect_defs.size()) || !valid_impact_field(field.def)
+					|| field.start_tick > field.next_tick || !b.in_map(field.center) || ++followups > IMPACT_FIELD_LIMIT)) return false;
 		}
 		return b.pending_area_bursts >= 0 && b.pending_summons >= 0
 				&& static_cast<size_t>(b.pending_area_bursts) <= nu && static_cast<size_t>(b.pending_summons) <= nu;
@@ -322,7 +347,11 @@ struct BattleCheckpoint {
 std::vector<uint8_t> Battle::capture_checkpoint() const {
 	if (W < 1 || H < 1 || W > 2048 || H > 2048) return {};
 	BattleCheckpoint::Writer writer;
-	writer(MAGIC, VERSION);
+	// 新しい予約を使わない戦闘は従来の環境でも読み込める版のまま保存する。
+	if (std::none_of(types.begin(), types.end(), [](const UnitType &type) { return type.impact_field.radius > 0; })) {
+		writer.version = 1;
+	}
+	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};
 	writer(checksum_bytes(writer.bytes.data(), writer.bytes.size()));
@@ -339,7 +368,8 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 	BattleCheckpoint::Reader reader{data, payload_size};
 	uint32_t magic = 0, version = 0;
 	reader(magic, version);
-	if (!reader.valid || magic != MAGIC || version != VERSION) return false;
+	if (!reader.valid || magic != MAGIC || version < 1 || version > VERSION) return false;
+	reader.version = version;
 	Battle candidate;
 	BattleCheckpoint::fields(reader, candidate);
 	if (!reader.valid || reader.remaining != 0 || !BattleCheckpoint::validate(candidate)) return false;

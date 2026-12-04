@@ -177,10 +177,14 @@ struct GroundFieldDef {
 	float atk_factor = 1;
 };
 
+constexpr int GROUND_FIELD_SOURCE_EFFECT = -2;
+constexpr int IMPACT_FIELD_LIMIT = 256;
+
 struct GroundField {
 	int source, start_tick, expire_tick, next_tick, pulse_index;
 	Vec2 center;
 	GroundFieldDef def;
+	int effect_override = GROUND_FIELD_SOURCE_EFFECT;
 };
 
 struct AreaImpact {
@@ -205,6 +209,9 @@ struct UnitType {
 	ProjectileVolleyDef projectile_volley;
 	AreaBurstDef area_burst;
 	GroundFieldDef ground_field;
+	GroundFieldDef impact_field;
+	double impact_field_delay = 0;
+	int impact_field_effect = -1;
 	SummonWave summon_wave;
 	float ally_heal_amount = 0;
 	int on_hit_effect = -1;
@@ -314,6 +321,7 @@ struct Squad {
 // 表示側へ渡す「この刻みに起きたこと」
 // 効果による体力増減は EV_EFFECT で通知する。b は対象、value は増減量。
 enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5 };
+constexpr int HIT_IMPACT_FIELD = 16;  // 追尾弾の着弾から出た設置技の命中。
 constexpr int HIT_SECONDARY = 8;  // 元の弾とは別の効果による命中。
 constexpr int HIT_IMPACT_ONLY = 4;  // 追尾弾や範囲技は命中の光だけ出し、攻撃線は描かない。
 struct Event {
@@ -347,6 +355,7 @@ public:
 	// 指定の印がある地形で兵種にかかる効果を追加する。
 	void add_unit_type_tag_apply(int type, int tag, const EffectApply &a) { if (type >= 0 && type < (int)types.size()) types[type].tag_applies.push_back({tag, a}); }
 	bool set_unit_type_on_hit_effect(int type, int def);
+	bool set_unit_type_impact_field_effect(int type, int def);
 	void apply_effect(int unit, int def, int stacks);   // 技などから1回だけかける
 	// ---- 動き方（2 以降を追加する。0 = 歩き・1 = 飛行は今まで通り） ----
 	void set_traversal(const std::vector<uint8_t> &borders, const std::vector<int> &up, const std::vector<int> &down);
@@ -499,7 +508,8 @@ private:
 	void advance_lunge(Unit &u, const FixedStrike &def);
 	bool lunge_path_open(const Unit &u, Vec2 goal) const;
 	bool can_attack(const Unit &u, const Unit &o, float reach_bonus = 0, bool current_height = false) const;
-	void attack(Unit &u, Unit &o, bool impact_only = false, float atk_factor = 1.0f, int extra_flags = 0);
+	void attack(Unit &u, Unit &o, bool impact_only = false, float atk_factor = 1.0f, int extra_flags = 0,
+			int effect_override = GROUND_FIELD_SOURCE_EFFECT);
 	void advance_homing_shots();
 	float prepare_projectile_grid();
 	void area_victims(Unit &source, Vec2 center, float radius, int excluded, std::vector<int> &victims);

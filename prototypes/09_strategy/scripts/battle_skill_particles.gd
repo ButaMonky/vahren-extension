@@ -18,6 +18,7 @@ const HIT_EVENT := 0
 const RANGED_HIT := 1
 const IMPACT_ONLY := 4
 const SECONDARY_HIT := 8
+const IMPACT_FIELD_HIT := 16
 
 var plays: Array[Dictionary] = []
 var _view
@@ -60,7 +61,7 @@ func configure(view, project_launch: Callable, mode := Mode.BEAM) -> void:
 			_start_phase = "activate"
 	for type_index in view.sim.types.size():
 		var type: Dictionary = view.sim.types[type_index]
-		if (mode == Mode.GROUND and not type.has("ground_field")) \
+		if (mode == Mode.GROUND and not type.has("ground_field") and not type.has("impact_field")) \
 				or (mode == Mode.SUMMON and not type.has("summon_wave")) \
 				or (mode == Mode.STRIKE and not type.has("fixed_strike")) \
 				or (mode == Mode.AREA and not type.has("area_burst")):
@@ -145,9 +146,14 @@ func on_step(starts: PackedFloat32Array) -> void:
 			var target := int(events[index + 2])
 			if source < 0 or source >= _view.sim.n or target < 0 or target >= _view.sim.n:
 				continue
+			var type: int = _view.sim.utype[source]
+			var field_hit := (flags & IMPACT_FIELD_HIT) != 0
+			if field_hit and not ground:
+				continue
+			if ground and _view.sim.types[type].has("impact_field") and not field_hit:
+				continue
 			var shot: Dictionary = hit_sources.get(source, {})
 			if separate_hit:
-				var type: int = _view.sim.utype[source]
 				shot = _shots.get(type, {}).get("hit", {})
 			if not shot.is_empty():
 				_play("hit", shot, source, target, _view.foot_of(target))
