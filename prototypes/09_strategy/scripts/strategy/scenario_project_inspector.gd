@@ -18,6 +18,31 @@ var issues: Array[Dictionary] = []
 var repair_title := ""
 var _list: ItemList
 var _jump: Button
+var _filter: OptionButton
+
+# 遊べなくなる「誤り」と、直した方がよい「注意」を分けて見せる（VS Code の問題欄と同じ考え方）。
+const SEVERITY_NAMES := {"error": "誤り", "warning": "注意"}
+const SEVERITY_COLORS := {"error": Color("#ff7b72"), "warning": Color("#e3b341")}
+const ROUTE_NAMES := {"base": "拠点", "new_base": "拠点", "faction": "勢力", "person": "人材",
+	"person_equipment": "人材", "roster": "兵種", "equipment_definition": "装備", "skill": "技",
+	"skill_definition": "技", "event": "イベント", "repair_battle_switch": "地図"}
+
+
+static func severity_of(issue: Dictionary) -> String:
+	if issue.has("severity"):
+		return String(issue.severity)
+	return "warning" if issue.has("track") else "error"
+
+
+static func category_of(issue: Dictionary) -> String:
+	if issue.has("track"):
+		return "演出"
+	return String(ROUTE_NAMES.get(String(issue.get("route", "")), "作品"))
+
+
+static func summary(found: Array[Dictionary]) -> String:
+	var errors := found.filter(func(issue: Dictionary) -> bool: return severity_of(issue) == "error").size()
+	return "誤り %d・注意 %d" % [errors, found.size() - errors]
 
 
 func _ready() -> void:
@@ -29,10 +54,22 @@ func _ready() -> void:
 	layout.custom_minimum_size = Vector2(690, 260)
 	add_child(layout)
 	var note := Label.new()
-	note.text = "確認する項目はありません。" if issues.is_empty() else "確認する項目 %d 件" % issues.size()
+	note.name = "StrategyProjectSummary"
+	note.text = "確認する項目はありません。" if issues.is_empty() else "確認する項目 %d 件（%s）" % [issues.size(), summary(issues)]
 	if not repair_title.is_empty():
 		note.text = "作品「%s」　欠落素材の使用箇所 %d 件" % [repair_title, issues.size()]
-	layout.add_child(note)
+	var top := HBoxContainer.new()
+	layout.add_child(top)
+	note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(note)
+	_filter = OptionButton.new()
+	_filter.name = "StrategyProjectFilter"
+	for caption: String in ["すべて", "誤りだけ", "注意だけ"]:
+		_filter.add_item(caption)
+	_filter.tooltip_text = "誤り＝遊べなくなる所。注意＝遊べるが直した方がよい所。"
+	_filter.item_selected.connect(func(_i: int): _fill())
+	_filter.visible = repair_title.is_empty() and not issues.is_empty()
+	top.add_child(_filter)
 	_list = ItemList.new()
 	_list.name = "StrategyProjectIssues"
 	_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -45,18 +82,38 @@ func _ready() -> void:
 	_jump.pressed.connect(_open_selected)
 	_jump.disabled = true
 	layout.add_child(_jump)
+	_fill()
+
+
+func _fill() -> void:
+	_list.clear()
+	var wanted: String = ["", "error", "warning"][_filter.selected if _filter.selected >= 0 else 0]
 	for issue: Dictionary in issues:
-		_list.add_item(issue.message)
+		var severity := severity_of(issue)
+		if not wanted.is_empty() and severity != wanted:
+			continue
+		var text := String(issue.message)
+		if repair_title.is_empty():
+			# 文が種類の名前で始まるなら、種類は重ねて書かない。
+			var category := category_of(issue)
+			text = "［%s］%s" % [SEVERITY_NAMES[severity], text if text.begins_with(category) else "%s：%s" % [category, text]]
+		_list.add_item(text)
 		var index := _list.item_count - 1
 		_list.set_item_metadata(index, issue)
-		_list.set_item_tooltip(index, issue.message)
-	if not issues.is_empty():
+		var can_jump := not String(issue.get("route", "")).is_empty()
+		_list.set_item_tooltip(index, String(issue.message) + ("\nダブルクリックで問題の場所へ" if can_jump else ""))
+		if repair_title.is_empty():
+			_list.set_item_custom_fg_color(index, SEVERITY_COLORS[severity])
+	if _list.item_count > 0:
 		_list.select(0)
 		_select_issue(0)
+	else:
+		_jump.disabled = true
 
 
 func _select_issue(index: int) -> void:
-	_jump.disabled = String(issues[index].route).is_empty()
+	var issue: Dictionary = _list.get_item_metadata(index)
+	_jump.disabled = String(issue.route).is_empty()
 
 
 func _open_selected() -> void:
@@ -67,7 +124,7 @@ func _open_selected() -> void:
 
 # 先に一覧を閉じ、押した場所を既存の編集画面で開く。
 func _follow(index: int) -> void:
-	var issue: Dictionary = issues[index]
+	var issue: Dictionary = _list.get_item_metadata(index)
 	if String(issue.route).is_empty():
 		return
 	hide()
@@ -91,7 +148,8 @@ static func inspect(data: Dictionary) -> Array[Dictionary]:
 	var valid_events := _inspect_events(result, events, bases, intro, timing_warnings)
 	for issue: Dictionary in Composition.issues(data):
 		_add(result, "event", issue.event, "%s　%s" % [issue.label, issue.problem], issue.node)
-	if result.is_empty():
+	# 詳しい誤りがまだなければ、保存・試遊の検査にも進む（注意だけなら試遊側の誤りを見落とさない）。
+	if not result.any(func(issue: Dictionary) -> bool: return severity_of(issue) == "error"):
 		var first := Author.validate(data)
 		if not first.is_empty():
 			_add(result, "", "", "保存・試遊の検査　" + first)
@@ -179,9 +237,11 @@ static func _inspect_factions(out: Array[Dictionary], factions: Dictionary, base
 		if capital != "" and (not bases.has(capital) or bases[capital].get("owner", "") != id):
 			_add(out, "faction", id, label + "の本拠地が見つからないか、別の勢力の持ち物です。")
 		elif human_start and owned.has(id) and capital == "":
-			_add(out, "faction", id, label + "の本拠地を確認してください。")
+			# 本拠地は任意。指定がなくても遊べるので「注意」にする（見つからない本拠地は「誤り」）。
+			_add(out, "faction", id, label + "の本拠地が指定されていません。", "", "warning")
 		elif human_start and not owned.has(id) and not bases.is_empty():
-			_add(out, "faction", id, label + "の拠点を指定してください。")
+			# 拠点を持つ勢力がほかにあれば遊べる。遊べない場合は下の検査で「誤り」になる。
+			_add(out, "faction", id, label + "の拠点を指定してください。", "", "warning")
 	if not playable:
 		var id := ""
 		for candidate: String in factions:
@@ -228,7 +288,7 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 			if node.get("kind") == "shot" and node.get("shot") is Dictionary:
 				_inspect_mask_files(out, id, node_id, scene, node.shot, 0)
 				for warning in Timing.inspect(node.shot, audio_lengths):
-					timing_warnings.append({"route": "event", "id": id, "node": node_id, "track": warning.track,
+					timing_warnings.append({"route": "event", "severity": "warning", "id": id, "node": node_id, "track": warning.track,
 						"time": warning.time, "message": "%s　%.2f秒　%s" % [scene, warning.time, warning.message]})
 			if node.get("kind") == "battle" and not bases.has(node.get("base")):
 				_add(out, "event", id, scene + "の出撃先が見つかりません。", node_id)
@@ -371,5 +431,5 @@ static func _by_id(values: Array[Dictionary]) -> Dictionary:
 	return rows
 
 
-static func _add(output: Array[Dictionary], route: String, id: String, message: String, node := "") -> void:
-	output.append({"route": route, "id": id, "message": message, "node": node})
+static func _add(output: Array[Dictionary], route: String, id: String, message: String, node := "", severity := "error") -> void:
+	output.append({"route": route, "id": id, "message": message, "node": node, "severity": severity})
