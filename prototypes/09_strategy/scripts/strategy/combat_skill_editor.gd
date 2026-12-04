@@ -1,6 +1,8 @@
 # 戦略シナリオに技を保存し、選んだ人材の攻撃として使う。
 extends AcceptDialog
 
+const HitLua := preload("res://scripts/skill_hit_lua.gd")
+
 const Skill := preload("res://scripts/combat_skill.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const RigArt := preload("res://scripts/motion_rig_art.gd")
@@ -1281,7 +1283,105 @@ func _add_on_hit_picker(grid: GridContainer, skill: Dictionary) -> void:
 		options.select(index)
 		options.set_item_disabled(index, true)
 	options.item_selected.connect(_choose_on_hit.bind(options, skill))
+	if skill.has("on_hit_lua"):
+		options.disabled = true
+		options.tooltip_text = "命中時のLuaが状態を決めます。Luaを消すと、この選択を再び使えます。"
 	grid.add_child(options)
+	if skill.kind == "homing_shot":
+		var caption := Label.new()
+		caption.text = "命中時のLua"
+		grid.add_child(caption)
+		var edit := _button(grid, "Luaを編集…" if skill.has("on_hit_lua") else "Luaを書く…", _open_hit_lua.bind(skill))
+		edit.name = "SkillHitLuaOpen"
+
+
+# 本文を試す欄は保存から分け、試し実行では作品にも戦闘にも変更を加えない。
+func _open_hit_lua(skill: Dictionary) -> void:
+	var dialog := ConfirmationDialog.new()
+	dialog.name = "SkillHitLuaDialog"
+	dialog.title = "追尾弾の命中時のLua"
+	dialog.ok_button_text = "保存"
+	dialog.cancel_button_text = "キャンセル"
+	dialog.dialog_hide_on_ok = false
+	var fields := VBoxContainer.new()
+	dialog.add_child(fields)
+	var intro := Label.new()
+	intro.text = "実際に命中した敵一人に、apply_status(効果ID) で状態を付けます。\nLuaを空欄で保存すると、固定の状態を使います。"
+	fields.add_child(intro)
+	var source := CodeEdit.new()
+	source.name = "SkillHitLuaSource"
+	source.custom_minimum_size = Vector2(560, 170)
+	source.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	source.gutters_draw_line_numbers = true
+	source.placeholder_text = "if hit_damage() >= 12 then\n    apply_status(\"poison\")\nend"
+	source.text = skill.get("on_hit_lua", "")
+	fields.add_child(source)
+	var trial := HBoxContainer.new()
+	fields.add_child(trial)
+	var label := Label.new()
+	label.text = "試しのダメージ"
+	trial.add_child(label)
+	var damage := SpinBox.new()
+	damage.name = "SkillHitLuaDamage"
+	damage.max_value = 10000
+	damage.step = 0.1
+	damage.value = 12
+	trial.add_child(damage)
+	var tick_label := Label.new()
+	tick_label.text = "刻み"
+	trial.add_child(tick_label)
+	var tick := SpinBox.new()
+	tick.name = "SkillHitLuaTick"
+	tick.max_value = 1000000
+	tick.step = 1
+	tick.value = 1
+	trial.add_child(tick)
+	var problem := Label.new()
+	problem.name = "SkillHitLuaProblem"
+	problem.custom_minimum_size = Vector2(560, 60)
+	problem.size.x = 560
+	problem.max_lines_visible = 3
+	problem.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	problem.text = "hit_damage() はダメージ、battle_tick() は戦闘の刻み。効果IDは「効果を作る」で確認できます。"
+	_button(trial, "試す", _trial_hit_lua.bind(source, damage, tick, problem)).name = "SkillHitLuaTry"
+	fields.add_child(problem)
+	dialog.confirmed.connect(_save_hit_lua.bind(dialog, skill, source, problem))
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered(Vector2i(620, 360))
+	source.grab_focus()
+
+
+# 実戦と同じLuaで、作者が指定したダメージと刻みの結果を表示する。
+func _trial_hit_lua(source: CodeEdit, damage: SpinBox, tick: SpinBox, notice: Label) -> void:
+	var trial := HitLua.new()
+	var problem := trial.compile("試し", source.text)
+	if not problem.is_empty():
+		notice.text = problem
+		return
+	var result := trial.evaluate("試し", damage.value, int(tick.value), _effect_choices)
+	if not String(result.problem).is_empty():
+		notice.text = result.problem
+	elif String(result.effect).is_empty():
+		notice.text = "この条件では状態を付けません。"
+	else:
+		notice.text = "「%s」を要求します。通常戦闘では相手の耐性も使います。" % result.effect
+
+
+# 空欄なら固定の設定を復帰し、構文が正しい本文だけを作品へ書く。
+func _save_hit_lua(dialog: ConfirmationDialog, skill: Dictionary, source: CodeEdit, notice: Label) -> void:
+	var text := source.text
+	if text.strip_edges().is_empty():
+		skill.erase("on_hit_lua")
+	else:
+		var problem := HitLua.new().compile("命中時", text)
+		if not problem.is_empty():
+			notice.text = problem
+			return
+		skill.on_hit_lua = text
+	dialog.queue_free()
+	_show_skill(_active)
+	edited.emit()
 
 
 # 保存値は表示名と分け、各言語で同じ状態を使う。
@@ -1956,8 +2056,12 @@ func _status() -> void:
 		_notice.text += "\nこの環境の戦闘では追尾弾の追加効果が出ません。"
 	if selected.has("impact_followup") and not ClassDB.class_has_method("BattleNative", "set_unit_type_impact_field_effect"):
 		_notice.text += "\nこの環境の戦闘では着弾後の設置技を試せません。"
+	if selected.has("on_hit_lua") and (not ClassDB.class_exists("LuaAPI")
+			or not ClassDB.class_has_method("BattleNative", "apply_effect")
+			or not ClassDB.class_has_method("BattleNative", "get_fixed_units")):
+		_notice.text += "\nこの環境の戦闘では命中時のLuaを実行できません。"
 	var on_hit: String = selected.get("on_hit_effect", "")
-	if not on_hit.is_empty():
+	if not on_hit.is_empty() and not selected.has("on_hit_lua"):
 		if on_hit not in _effect_choices:
 			if Skill.ON_HIT_EFFECTS.has(on_hit) and _effect_catalog.has(on_hit):
 				_notice.text += "\n命中時の効果は保存した旧設定を使います。"

@@ -17,6 +17,10 @@ const Scenery := preload("res://scripts/scenery.gd")
 const SiegeAI := preload("res://scripts/siege_ai.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
 const CombatSkill := preload("res://scripts/combat_skill.gd")
+const SkillHitLua := preload("res://scripts/skill_hit_lua.gd")
+const HIT_IMPACT_ONLY := 4
+const HIT_SECONDARY := 8
+const HIT_IMPACT_FIELD := 16
 const Equipment := preload("res://scripts/strategy/scenario_equipment.gd")
 const CheckpointTrigger := preload("res://scripts/gimmick_trigger.gd")
 const CheckpointTerrainWorld := preload("res://scripts/terrain_world.gd")
@@ -66,6 +70,11 @@ var move_defs := {}                  # 動き方の名前 → 定義（move_type
 var move_ids: Array[String] = []     # 追加した動き方の名前（C++ の番号 2, 3, … の順。名前の文字の順）
 var order_log: Array = []
 var events: Array = []                # この刻みに起きたこと {"type","from","to","ranged","high"} など（want_events のときだけ作る）
+var _skill_hit_runner: SkillHitLua
+var _skill_hit_sources: Array[Array] = []
+var _skill_hit_programs := {}
+var _skill_hit_effects: Array[String] = []
+var _skill_hit_problems := {}
 var want_events := false              # 表示の光る・攻撃の線は C++ の SpriteBatcher が直接読むので、ふだんは作らない
 
 var n := 0
@@ -489,6 +498,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	var catalog := EffectData.effects_v2(p_effects)
 	var leader_types := _leader_motion_types(stage["squads"], unit_defs, type_index, catalog)
 	_setup_effects(catalog)
+	_setup_skill_hit_lua()
 	_setup_moves(p_move_types)
 	_add_zones()
 	structures = Structures.new()
@@ -618,15 +628,78 @@ func step() -> void:
 		scenery.step(tick, dt, view_events, broken_cells)
 	structures.step(broken_cells)
 	events.clear()
-	if not want_events:
+	var has_hit_lua := running and not _skill_hit_programs.is_empty()
+	if not want_events and not has_hit_lua:
 		return
 	var ev: PackedFloat32Array = native.get_events()
+	if has_hit_lua:
+		_apply_skill_hit_lua(ev)
+	if not want_events:
+		return
 	for k in range(0, ev.size(), 5):
 		var flags := int(ev[k + 3])
 		match int(ev[k]):
 			0: events.append({"type": "hit", "from": int(ev[k + 1]), "to": int(ev[k + 2]), "ranged": (flags & 1) != 0, "high": (flags & 2) != 0, "dmg": ev[k + 4]})
 			1: events.append({"type": "death", "id": int(ev[k + 1])})
 			2: events.append({"type": "promote", "squad": int(ev[k + 1]), "id": int(ev[k + 2])})
+
+
+# 同じ本文は戦闘ごとに一度だけ組み立て、命中通知から隊長の型で引く。
+func _setup_skill_hit_lua() -> void:
+	_skill_hit_runner = null
+	_skill_hit_programs.clear()
+	_skill_hit_problems.clear()
+	_skill_hit_sources.clear()
+	_skill_hit_effects.clear()
+	var compiled := {}
+	for type_number in types.size():
+		var source: String = types[type_number].get("on_hit_lua", "")
+		if source.is_empty():
+			continue
+		_skill_hit_sources.append([type_number, source])
+		if not native.has_method("apply_effect") or not native.has_method("get_fixed_units"):
+			continue
+		if _skill_hit_runner == null:
+			_skill_hit_runner = SkillHitLua.new()
+			_skill_hit_effects = CombatSkill.on_hit_effect_ids(effect_defs)
+		if not compiled.has(source):
+			var program := str(type_number)
+			var problem := _skill_hit_runner.compile(program, source)
+			compiled[source] = program if problem.is_empty() else ""
+			if not problem.is_empty():
+				push_warning("命中時のLua（%s）: %s" % [type_ids[type_number], problem])
+		var program: String = compiled[source]
+		if not program.is_empty():
+			_skill_hit_programs[type_number] = program
+
+
+# 確定した直接命中の順番で一件ずつ評価する。派生する飛沫や設置技は対象外。
+func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
+	var fixed := PackedByteArray()
+	for row in range(0, raw.size(), 5):
+		if int(raw[row]) != 0:
+			continue
+		var flags := int(raw[row + 3])
+		if (flags & HIT_IMPACT_ONLY) == 0 or (flags & (HIT_SECONDARY | HIT_IMPACT_FIELD)) != 0:
+			continue
+		var source := int(raw[row + 1])
+		var target := int(raw[row + 2])
+		if alive[target] == 0 or team[target] == team[source]:
+			continue
+		var source_type := utype[source]
+		var program: String = _skill_hit_programs.get(source_type, "")
+		if program.is_empty():
+			continue
+		if fixed.is_empty():
+			fixed = native.get_fixed_units()
+		if fixed[target] != 0:
+			continue
+		var result := _skill_hit_runner.evaluate(program, raw[row + 4], tick, _skill_hit_effects)
+		if not String(result.problem).is_empty() and not _skill_hit_problems.has(program):
+			_skill_hit_problems[program] = true
+			push_warning("命中時のLua（%s）: %s" % [type_ids[source_type], result.problem])
+		if not String(result.effect).is_empty():
+			native.apply_effect(target, effect_ids.find(result.effect), 1)
 
 
 # 人材ごとの動き・技・装備は同じ兵種のほかの隊長や一般兵に波及させない。
@@ -812,6 +885,9 @@ func prepare_checkpoint() -> bool:
 		stage_events.events.duplicate(true), stage_events.maps.duplicate(true), stage_events.gimmick_files.duplicate(true),
 		_checkpoint_programs.duplicate(),
 	]
+	# スクリプトがある作品だけ初期照合に加え、別の本文のまま再開できないようにする。
+	if not _skill_hit_sources.is_empty():
+		_checkpoint_initial.append(_skill_hit_sources.duplicate(true))
 	if not stage_events.maps.is_empty():
 		# 宣言済みの地図切替がある戦闘だけ、別の計算候補を作るため初期記録を保持する。
 		_checkpoint_start = {"native": initial, "programs": _checkpoint_programs.duplicate(),
@@ -1117,6 +1193,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	native = candidate.native
 	types = candidate.types
 	type_ids = candidate.type_ids
+	_setup_skill_hit_lua()
 	structures = candidate.structures
 	structures.sim = self
 	gimmicks = candidate.gimmicks
