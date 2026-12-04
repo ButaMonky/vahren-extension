@@ -50,6 +50,12 @@ if effect then
         end
         towns[#towns + 1] = {id, name, appearance}
     end
+    env.activate_faction = function(faction_id, capital_id)
+        if type(faction_id) ~= "string" or type(capital_id) ~= "string" then
+            error("activate_faction には勢力と本拠地のIDを文字で指定してください", 2)
+        end
+        faction_changes[#faction_changes + 1] = {"activate", faction_id, capital_id}
+    end
     env.set_faction_leader = function(faction_id, person_id)
         if type(faction_id) ~= "string" or type(person_id) ~= "string" then
             error("set_faction_leader には勢力と人材のIDを文字で指定してください", 2)

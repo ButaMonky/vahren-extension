@@ -11,6 +11,8 @@ const Shot := preload("cutscene_editor.gd")
 const Composition := preload("cutscene_composition.gd")
 const Cuts := preload("cutscene_sample.gd")
 const StrategyCore := preload("core.gd")
+const StrategyData := preload("strategy_data.gd")
+const Authoring := preload("scenario_authoring.gd")
 const Loader := preload("../data_loader.gd")
 const BATTLE_FIELD_CONTROLS := {
 	"base": &"BattleBase", "win": &"BattleWinLink", "lose": &"BattleLoseLink",
@@ -71,6 +73,7 @@ var _status: Label
 var _shot: Shot
 var _preview: Player
 var _preview_relations: Array = []
+var _preview_strategy: StrategyCore
 
 
 func _ready() -> void:
@@ -111,7 +114,7 @@ func _ready() -> void:
 		if result != null:
 			result.text = "")
 	for faction: Dictionary in scenario.get("factions", []):
-		if not faction.get("neutral", false):
+		if not faction.get("neutral", false) and not faction.get("dormant", false):
 			_preview_faction.add_item(faction.get("name", faction.id))
 			_preview_faction.set_item_metadata(_preview_faction.item_count - 1, faction.id)
 	if _preview_faction.item_count == 0:
@@ -389,7 +392,7 @@ func _rebuild() -> void:
 			chapters[e.id] = e.get("name", e.id)
 	_picker("イベント共通の次章", chapters, event.get("next_event", ""), func(id: String): event.next_event = id)
 	for side: Dictionary in scenario.get("factions", []):
-		if side.get("neutral", false):
+		if side.get("neutral", false) or side.get("dormant", false):
 			continue
 		var enabled := CheckBox.new()
 		enabled.text = "%s で始めたときに開く" % side.name
@@ -703,6 +706,12 @@ func _play(from_selected := false) -> void:
 		return
 	_shot.pause()
 	_preview_relations.clear()
+	_preview_strategy = null
+	# 途中登場のある作品の下見は、作品とは別の戦略状態を使って章を進める。
+	if scenario.get("factions", []).any(func(side: Dictionary) -> bool: return side.get("dormant", false)) \
+			and Authoring.validate(scenario, true).is_empty():
+		_preview_strategy = StrategyData.make_core(scenario)
+		_preview_strategy.new_game(0)
 	var entry: String = _node().id if from_selected else ""
 	_preview_chapter(event, {"faction": _preview_faction.get_selected_metadata()}, entry)
 
@@ -727,7 +736,7 @@ func _preview_chapter(event: Dictionary, facts: Dictionary, entry := "") -> void
 	_preview = Player.new()
 	_preview.project = scenario
 	_preview.preview = true
-	_preview.flow.world_state = _initial_condition_world.bind(_preview_relations)
+	_preview.flow.world_state = _preview_condition_world
 	_preview.flow.apply_world_changes = _preview_world_changes
 	add_child(_preview)
 	_preview.finished.connect(_continue_preview.bind(event))
@@ -736,9 +745,19 @@ func _preview_chapter(event: Dictionary, facts: Dictionary, entry := "") -> void
 	_preview.begin(event, facts, previous)
 
 
+# 前の場面で反映した土地・所属を条件から参照する。
+func _preview_condition_world() -> Dictionary:
+	if _preview_strategy == null:
+		return _initial_condition_world(_preview_relations)
+	return Flow.world_facts(_preview_strategy.bases.values(), _preview_strategy.persons.values(),
+		{"year": _preview_strategy.year, "month": _preview_strategy.month, "season": _preview_strategy.season().get("id")},
+		_preview_strategy.factions, _preview_strategy.faction_relations)
+
+
 # 変更を検査して下見に知らせる。作品の拠点や道は書き換えない。
 func _preview_world_changes(changes: Dictionary) -> String:
-	var problem := StrategyCore.world_change_problem(scenario, scenario.get("bases", []), changes)
+	var problem := _preview_strategy.apply_world_changes(changes) if _preview_strategy != null \
+		else StrategyCore.world_change_problem(scenario, scenario.get("bases", []), changes)
 	if not problem.is_empty():
 		return problem
 	var lines := PackedStringArray()
@@ -747,6 +766,9 @@ func _preview_world_changes(changes: Dictionary) -> String:
 			town[0], town[1].strip_edges(), StrategyCore.TOWN_APPEARANCES[town[2]]])
 	for row: Array in changes.get("faction_changes", []):
 		match row[0]:
+			"activate":
+				lines.append("勢力登場の下見　%s（本拠地 %s）" % [
+					_world_change_name("factions", row[1]), _world_change_name("bases", row[2])])
 			"leader":
 				lines.append("指揮交代の下見　%s → %s" % [
 					_world_change_name("factions", row[1]), _world_change_name("persons", row[2])])

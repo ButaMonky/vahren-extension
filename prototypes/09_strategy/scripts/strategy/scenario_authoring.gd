@@ -281,6 +281,14 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 	for faction in value.factions:
 		if not faction is Dictionary or not _optional_base(faction, "capital", bases):
 			return "勢力の本拠地が見つかりません。"
+		if not faction.get("dormant", false) is bool:
+			return "勢力の休眠には true または false を指定してください。"
+		if faction.get("dormant", false):
+			if faction.get("neutral", false):
+				return "休眠勢力「%s」を中立にはできません。" % faction.get("id", "")
+			for base: Dictionary in value.bases:
+				if base.get("owner", "") == faction.get("id"):
+					return "休眠勢力「%s」は開始時に拠点「%s」を所有できません。" % [faction.id, base.id]
 	var skills: Variant = value.get("battle_skills", {})
 	if not skills is Dictionary:
 		return "戦闘の技の一覧が正しくありません。"

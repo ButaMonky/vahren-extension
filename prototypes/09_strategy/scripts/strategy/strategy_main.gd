@@ -837,7 +837,7 @@ func _open_title() -> void:
 	var tmp = StrategyData.make_core(_workshop_scenario)
 	_label(vb, "%s\nどの勢力で遊びますか？（行動順の値が大きいほど、毎月早く動けます）" % tmp.scenario["name"])
 	for f in tmp.scenario["factions"]:
-		if bool(f.get("neutral", false)):
+		if bool(f.get("neutral", false)) or bool(f.get("dormant", false)):
 			continue
 		var bases: int = 0
 		for b in tmp.scenario["bases"]:
@@ -1426,6 +1426,8 @@ func _build_roster_filters(parent: HBoxContainer, refresh: Callable) -> void:
 	parent.add_child(query)
 	var factions := {"mine": "自分の勢力", "all": "すべて", "free": "在野"}
 	for faction: Dictionary in core.factions:
+		if faction.get("dormant", false):
+			continue
 		factions["faction:" + String(faction.id)] = String(faction.get("name", faction.id))
 	_roster_picker(parent, "勢力", &"RosterFaction", "faction", factions, refresh)
 	var units := {"": "すべて"}
@@ -1521,6 +1523,8 @@ func _roster_rows(filter: String, column: int, ascending: bool, criteria := {}) 
 	var query: String = String(criteria.get("query", "")).strip_edges()
 	for id in core.person_order:
 		var p: Dictionary = core.persons[id]
+		if core.faction(p.faction).get("dormant", false):
+			continue
 		if not core.is_base_visible(p["base"]) or (filter == "mine" and p["faction"] != pf) or (filter == "free" and p["faction"] != ""):
 			continue
 		if filter.begins_with("faction:") and p.faction != filter.trim_prefix("faction:"):

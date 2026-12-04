@@ -25,6 +25,8 @@ const EXAMPLES := [
 		'return season_id() == "winter"'],
 	["world", "set_faction_relation(first, second, relation)", "二勢力の関係を変更します。同盟では援軍を選べ、停戦では出撃を止めます。hostile を指定すると敵対に戻ります。",
 		'set_faction_relation("boat_union", "beacon_watch", "allied")'],
+	["world", "activate_faction(faction_id, capital_id)", "勢力編集で休眠にした勢力を章の途中で登場させ、本拠地を決めます。同じ自動処理内で transfer_base を呼び、本拠地の所有者を新勢力にします。人材も移す場合は transfer_person に元の所属と新しい所属を指定します。例のIDは作品に合わせてください。",
+		'activate_faction("new_order", "tower")\ntransfer_base("tower", "old_order", "new_order")\ntransfer_person("captain", "old_order", "new_order")'],
 	["world", "open_road(from, to)", "拠点IDを2つ受け、道の開通を要求します。戻り値なし。拠点IDは『返し潮の灯台』の例です。",
 		'open_road("west_reed", "west_slip")'],
 	["world", "reveal_fortress(castle, approach)", "初期非公開の城と攻め口を拠点IDで指定します。戻り値なし。例は『返し潮の灯台』のIDです。",
