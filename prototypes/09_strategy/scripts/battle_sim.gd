@@ -810,34 +810,46 @@ func _living_person_unit(id: String) -> int:
 	return members[0] if not members.is_empty() and alive[members[0]] != 0 else -1
 
 
-func use_person_skill(person: String, target: String, skill_id := "") -> void:
+# 出撃時の本人を起点にする。部隊全員のときも召喚された別部隊は含めない。
+func _skill_casters(person: String, all_members: bool) -> PackedInt32Array:
+	var caster := _living_person_unit(person)
+	if caster < 0:
+		return PackedInt32Array()
+	if all_members:
+		return squad_members[_battle_person_slots[person][0]]
+	return PackedInt32Array([caster])
+
+
+func use_person_skill(person: String, target: String, skill_id := "", all_members := false) -> void:
 	if not native.has_method("queue_person_skill"):
 		return
-	var caster_unit := _living_person_unit(person)
 	var target_unit := _living_person_unit(target)
-	if caster_unit < 0 or target_unit < 0:
+	if target_unit < 0:
 		return
-	if skill_id.is_empty():
-		native.queue_person_skill(caster_unit, target_unit)
-	else:
-		var profile: int = _scripted_skill_types.get([utype[caster_unit], skill_id], -1)
-		if profile >= 0:
-			native.queue_person_skill(caster_unit, target_unit, profile)
+	for caster: int in _skill_casters(person, all_members):
+		if alive[caster] == 0:
+			continue
+		if skill_id.is_empty():
+			native.queue_person_skill(caster, target_unit)
+		else:
+			var profile: int = _scripted_skill_types.get([utype[caster], skill_id], -1)
+			if profile >= 0:
+				native.queue_person_skill(caster, target_unit, profile)
 
 
 # 区域は戦場上の座標として渡す。発技のためのユニットは作らない。
-func use_person_skill_at(person: String, point: Vector2, skill_id := "") -> void:
+func use_person_skill_at(person: String, point: Vector2, skill_id := "", all_members := false) -> void:
 	if not native.has_method("queue_person_skill_at"):
 		return
-	var caster := _living_person_unit(person)
-	if caster < 0:
-		return
-	if skill_id.is_empty():
-		native.queue_person_skill_at(caster, point)
-	else:
-		var profile: int = _scripted_skill_types.get([utype[caster], skill_id], -1)
-		if profile >= 0:
-			native.queue_person_skill_at(caster, point, profile)
+	for caster: int in _skill_casters(person, all_members):
+		if alive[caster] == 0:
+			continue
+		if skill_id.is_empty():
+			native.queue_person_skill_at(caster, point)
+		else:
+			var profile: int = _scripted_skill_types.get([utype[caster], skill_id], -1)
+			if profile >= 0:
+				native.queue_person_skill_at(caster, point, profile)
 
 
 # 変身の姿も開始時に登録し、復元側の兵種表と一致させる。
@@ -881,22 +893,35 @@ func _register_scripted_skills(programs: Array, stage: Dictionary, leaders: Pack
 			if not form.is_empty():
 				var index: int = awakening_types.get([form.unit, form.skill], -1)
 				if index >= 0:
-					forms[[form.person, index]] = {"leader": form.unit}
+					forms[[form.person, index, false]] = {"leader": form.unit}
 			if track.get("type") not in ["person_skill", "person_skill_area"]:
 				continue
 			var skill_id: Variant = track.get("skill", "")
 			var person: Variant = track.get("person", "")
-			if skill_id is String and skills.has(skill_id) and person is String and not person.is_empty():
-				requests.get_or_add(person, {})[skill_id] = true
+			var all_members: Variant = track.get("all_members", false)
+			if skill_id is String and skills.has(skill_id) and person is String and not person.is_empty() and all_members is bool:
+				var person_requests: Dictionary = requests.get_or_add(person, {})
+				person_requests[skill_id] = person_requests.get(skill_id, false) or all_members
 	if requests.is_empty():
 		return
 	var owners: Array = stage.get("_owners", [])
 	for i in leaders.size():
 		var squad: Dictionary = stage.squads[i]
-		forms[[_stage_person(owners, squad, i), leaders[i]]] = squad
+		var person := _stage_person(owners, squad, i)
+		if not requests.has(person):
+			continue
+		forms[[person, leaders[i], false]] = squad
+		if not requests[person].values().has(true):
+			continue
+		for troop: Dictionary in squad.troops:
+			if int(troop.count) > 0 and ids.has(troop.type):
+				forms[[person, ids[troop.type], true]] = {"leader": troop.type}
 	var profiles := {}
 	for form: Array in forms:
-		for skill_id: String in requests.get(form[0], {}):
+		var person_requests: Dictionary = requests.get(form[0], {})
+		for skill_id: String in person_requests:
+			if form[2] and not person_requests[skill_id]:
+				continue
 			var key := [form[1], skill_id]
 			var skill: Variant = skills[skill_id]
 			if profiles.has(key) or not _supported_personal_skill(skill, ids, catalog):

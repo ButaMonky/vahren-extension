@@ -61,8 +61,8 @@ static func make(type: String, t: float, map) -> Dictionary:
 		"sprite": return {"type": type, "anim": "boulder", "fps": 14, "playback": "loop", "appearance": {"bounce": 3.0}, "paths": [[[t, cx - 4, cy], [t + 2, cx + 4, cy]]]}
 		"object_change": return {"type": type, "at": t, "object": "", "area": "", "from": "", "to": ""}
 		"cutscene": return {"type": type, "at": t, "shot": {}}
-		"person_skill": return {"type": type, "at": t, "person": "", "target": "", "skill": ""}
-		"person_skill_area": return {"type": type, "at": t, "person": "", "area": "", "skill": ""}
+		"person_skill": return {"type": type, "at": t, "person": "", "target": "", "skill": "", "all_members": false}
+		"person_skill_area": return {"type": type, "at": t, "person": "", "area": "", "skill": "", "all_members": false}
 		"deadline_change": return {"type": type, "at": t, "seconds": 30}
 		"person_march", "person_arrival": return {"type": type, "at": t, "person": "", "area": ""}
 		"hazard": return {"type": type, "t0": t, "t1": t + 3, "shape": "rect", "rect": area, "dps": 20, "push": [0, 0]}
@@ -198,12 +198,14 @@ static func fields(type: String) -> Array:
 			return [{"key": "at", "label": "技を使う時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
 				{"key": "person", "label": "技を使う人材ID", "kind": "text"},
 			{"key": "skill", "label": "作品の技ID（空欄で装備中の技）", "kind": "text"},
-				{"key": "area", "label": "狙う区域", "kind": "choice", "choices": "named_areas"}]
+				{"key": "area", "label": "狙う区域", "kind": "choice", "choices": "named_areas"},
+				{"key": "all_members", "label": "生存している部隊員も技を使う", "kind": "bool"}]
 		"person_skill":
 			return [{"key": "at", "label": "技を使う時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
 				{"key": "person", "label": "技を使う人材ID", "kind": "text"},
 			{"key": "skill", "label": "作品の技ID（空欄で装備中の技）", "kind": "text"},
-				{"key": "target", "label": "狙う人材ID", "kind": "text"}]
+				{"key": "target", "label": "狙う人材ID", "kind": "text"},
+				{"key": "all_members", "label": "生存している部隊員も技を使う", "kind": "bool"}]
 		"deadline_change":
 			return [{"key": "at", "label": "変更する時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
 				{"key": "seconds", "label": "残り時間の増減（秒）", "kind": "number", "min": -3600, "max": 3600, "step": 1}]

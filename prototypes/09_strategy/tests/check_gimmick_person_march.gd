@@ -61,6 +61,7 @@ func _run() -> void:
 	_scripted_area_skill()
 	_explicit_profile()
 	_scripted_other_skill()
+	_scripted_squad_skill()
 	if DisplayServer.get_name() != "headless":
 		await _author()
 	print("戦闘台本の部隊移動　成功 %d、失敗 %d" % [passed, failed])
@@ -330,7 +331,60 @@ func _scripted_other_skill() -> void:
 	_check(bad.native.get_homing_shots().is_empty(), "存在しない技の指定を装備技で埋めない")
 
 
-func _skill_fixture(order: Dictionary, condition := "", cooldown := 0.02, target_pos := Vector2(5.5, 10.5), chosen_skill := {}, loaded_map := {}, script_catalog := {}) -> Sim:
+# 隊員の兵種・発動条件を保ち、指示された刻みだけ部隊で発技する。
+func _scripted_squad_skill() -> void:
+	var order := {"type": "person_skill", "at": 0.2, "person": PERSON, "target": "captain",
+		"skill": "signal", "all_members": true}
+	var shot := {"name": "合図の矢", "kind": "homing_shot", "reach": 10.0, "speed": 13.0, "distance": 12.0,
+		"cast_lua": "return caster_max_hp() > 200",
+		"projectile_volley": {"shot_count": 1, "windup": 0.2, "shot_interval": 0.1, "recovery": 2.0}}
+	var roster := [{"type": "test_wall", "count": 1}, {"type": "test_tired", "count": 1}]
+	var skills := {"signal": shot}
+	var sim := _skill_fixture(order, "return false", 0.02, Vector2(5.5, 10.5), {}, {}, skills, roster)
+	var restored := _skill_fixture(order, "return false", 0.02, Vector2(5.5, 10.5), {}, {}, skills, roster)
+	_check(sim.prepare_checkpoint() and restored.prepare_checkpoint(), "部隊の発技命令を保存準備")
+	_advance(sim, 6)
+	var members: PackedInt32Array = sim.squad_members[sim.stage_squad_ids[0]]
+	var captain: int = sim.squad_members[sim.stage_squad_ids[2]][0]
+	var volleys: PackedInt32Array = sim.native.get_projectile_volleys()
+	_check(members.size() == 3 and volleys.size() == 12 and volleys[0] == members[0]
+		and volleys[6] == members[1] and volleys[1] == captain and volleys[7] == captain,
+		"隊長と条件を満たす隊員だけ、指定した相手への溜めを始める")
+	_check(restored.restore_checkpoint(sim.capture_checkpoint()), "部隊の詠唱中から再開")
+	var hits: Array[int] = []
+	while sim.tick < 50 and sim.winner == -1:
+		sim.step()
+		restored.step()
+		var events: PackedFloat32Array = sim.native.get_events()
+		var profiles: PackedInt32Array = sim.native.get_event_cast_profiles()
+		for row in range(profiles.size()):
+			if profiles[row] >= 0 and int(events[row * 5]) == 0 and int(events[row * 5 + 2]) == captain:
+				hits.append(int(events[row * 5 + 1]))
+	hits.sort()
+	_check(hits == [members[0], members[1]] and sim.checksum() == restored.checksum(),
+		"指定相手に各人が一度ずつ命中し、詠唱から再開しても一致")
+	var field := {"name": "部隊の区域設置", "kind": "ground_field", "reach": 10.0,
+		"radius": 0.5, "duration": 0.6, "interval": 0.2}
+	var area := {"type": "person_skill_area", "at": 0.2, "person": PERSON, "area": "aim",
+		"skill": "signal", "all_members": true}
+	var area_sim := _skill_fixture(area, "return false", 0.02, Vector2(5.5, 10.5), {}, {}, {"signal": field}, roster)
+	_advance(area_sim, 6)
+	var centers: PackedFloat32Array = area_sim.native.get_ground_fields()
+	_check(centers.size() == 21 and Vector2(centers[1], centers[2]) == Vector2(5.5, 8.5)
+		and Vector2(centers[8], centers[9]) == Vector2(5.5, 8.5) and Vector2(centers[15], centers[16]) == Vector2(5.5, 8.5),
+		"部隊の全員が同じ名前付き区域の中央に設置")
+	var legacy_order := order.duplicate()
+	legacy_order.erase("all_members")
+	var legacy := _skill_fixture(legacy_order, "return false", 0.02, Vector2(5.5, 10.5), {}, {}, skills, roster)
+	_advance(legacy, 6)
+	_check(legacy.native.get_projectile_volleys().size() == 6, "設定のない旧地図は本人だけに発令")
+	var malformed := _skill_fixture(order.merged({"all_members": "true"}, true), "return false", 0.02,
+		Vector2(5.5, 10.5), {}, {}, skills, roster)
+	_advance(malformed, 6)
+	_check(malformed.native.get_projectile_volleys().is_empty(), "誤った対象設定では発令しない")
+
+
+func _skill_fixture(order: Dictionary, condition := "", cooldown := 0.02, target_pos := Vector2(5.5, 10.5), chosen_skill := {}, loaded_map := {}, script_catalog := {}, roster := []) -> Sim:
 	var map := Map.new()
 	var blank := Map.blank_dict(40, 30)
 	blank.areas = {"crossing": [[5, 5], [5, 5]], "aim": [[5, 8], [5, 8]]}
@@ -343,13 +397,15 @@ func _skill_fixture(order: Dictionary, condition := "", cooldown := 0.02, target
 	if not condition.is_empty():
 		skill.cast_lua = condition
 	var stage := {"_battle_transform_skills": script_catalog, "_owners": [PERSON, "decoy", "captain", "lookout"], "squads": [
-		{"team": 0, "leader": "test_bow", "leader_skill": skill, "x": 4.5, "y": 5.5, "facing": [1, 0], "hold": true, "troops": []},
+		{"team": 0, "leader": "test_bow", "leader_skill": skill, "x": 4.5, "y": 5.5, "facing": [1, 0], "hold": true, "troops": roster},
 		{"team": 1, "leader": "test_wall", "x": 7.5, "y": 5.5, "facing": [-1, 0], "hold": true, "troops": []},
 		{"team": 1, "leader": "test_wall", "x": target_pos.x, "y": target_pos.y, "facing": [-1, 0], "hold": true, "troops": []},
 		{"team": 0, "leader": "test_wall", "x": 30.5, "y": 25.5, "facing": [1, 0], "hold": true, "troops": []}]}
 	var definitions: Dictionary = data.units.duplicate()
 	definitions.test_bow = {"move": "walk", "hp": 250, "atk": 14, "def": 0, "radius": 0.35, "speed": 0.0, "range": 1.0, "cooldown": cooldown}
 	definitions.test_wall = {"move": "walk", "hp": 250, "atk": 1, "def": 0, "radius": 0.35, "speed": 0.0, "range": 0.05, "cooldown": 10.0}
+	definitions.test_wall.cooldown = 0.02
+	definitions.test_tired = definitions.test_wall.merged({"hp": 100}, true)
 	var effects: Dictionary = data.effects.duplicate()
 	effects.script_mark = {"name": "渡し守の印", "duration_sec": 4.0, "speed_mul": 0.7, "stack": "refresh"}
 	var catalog := {"format": "vahren-effects", "version": 2, "effects": effects}
@@ -523,17 +579,23 @@ func _author() -> void:
 		return
 	selected_skill.text = "salt_wave"
 	selected_skill.text_submitted.emit("salt_wave")
+	var every_member := tool._props.find_child("GimmickTrack_all_members", true, false) as CheckBox
+	if every_member == null:
+		_check(false, "部隊員も使うチェック欄がある")
+		editor.queue_free()
+		return
+	every_member.button_pressed = true
 	var area_time := tool._props.find_children("*", "SpinBox", true, false)[0] as SpinBox
 	area_time.value = 0.2
 	var area_track: Dictionary = tool.tracks()[3]
-	_check(area_track.person == PERSON and area_track.area == "aim" and area_track.skill == "salt_wave" and is_equal_approx(area_track.at, 0.2),
+	_check(area_track.person == PERSON and area_track.area == "aim" and area_track.skill == "salt_wave" and area_track.all_members == true and is_equal_approx(area_track.at, 0.2),
 		"2画面で発技する人材と区域・時刻を設定")
 	await process_frame
-	scroller = selected_skill.get_parent()
+	scroller = every_member.get_parent()
 	while scroller != null and not scroller is ScrollContainer:
 		scroller = scroller.get_parent()
 	if scroller is ScrollContainer:
-		(scroller as ScrollContainer).ensure_control_visible(selected_skill)
+		(scroller as ScrollContainer).ensure_control_visible(every_member)
 	await process_frame
 	await RenderingServer.frame_post_draw
 	var area_shot := OS.get_environment("VAHREN_AREA_SKILL_CAPTURE")
@@ -571,8 +633,10 @@ func _author() -> void:
 		_check(reloaded_area == area_track, "保存した区域の発技を読み直す")
 		var field := {"name": "区域の印", "kind": "ground_field", "reach": 9.0, "radius": 0.5,
 			"duration": 0.6, "interval": 0.2}
-		var aimed := _skill_fixture(reloaded_area, "return false", 0.02, Vector2(5.5, 10.5), {}, decoded, {"salt_wave": field})
+		var aimed := _skill_fixture(reloaded_area, "return false", 0.02, Vector2(5.5, 10.5), {}, decoded, {"salt_wave": field},
+			[{"type": "test_wall", "count": 1}])
 		_advance(aimed, 6)
 		var fields: PackedFloat32Array = aimed.native.get_ground_fields()
-		_check(fields.size() >= 7 and Vector2(fields[1], fields[2]).is_equal_approx(Vector2(20.5, 16.5)),
-			"保存した区域指定を戦闘の照準に使う")
+		_check(fields.size() == 14 and Vector2(fields[1], fields[2]) == Vector2(20.5, 16.5)
+			and Vector2(fields[8], fields[9]) == Vector2(20.5, 16.5),
+			"画面で設定し保存した区域に隊長と隊員が設置")
