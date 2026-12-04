@@ -1030,11 +1030,15 @@ func _open_battle_dialog(at: Dictionary, side: String, auto_on_open := true) -> 
 	var scroll := ScrollContainer.new()
 	scroll.name = "SortieSquads"
 	var tallies := [0, 0]
+	var people := [0, 0]
 	for squad: Dictionary in stage.squads:
 		var team := int(squad["team"])
 		var troops: Array = squad["troops"]
 		var count := int(troops[0]["count"]) if not troops.is_empty() else 0
 		tallies[team] += 58 + int(FormationStrip.CELL.y) * ceili(float(count + 1) / FormationStrip.COLUMNS)
+		people[team] += 1
+		for troop: Dictionary in troops:
+			people[team] += int(troop.count)
 	scroll.custom_minimum_size.y = minf(460, 76 + maxi(tallies[0], tallies[1]))
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	vb.add_child(scroll)
@@ -1051,6 +1055,10 @@ func _open_battle_dialog(at: Dictionary, side: String, auto_on_open := true) -> 
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hb.add_child(col)
 		_label(col, e[0], 20, Color(1, 0.9, 0.6))
+		if not e[1].is_empty():
+			var team: int = stage.squads[slot].team
+			var total := _label(col, "%d 部隊・%d 人" % [e[1].size(), people[team]], 17)
+			total.name = "SortieSideTotal" + str(team)
 		_label(col, "強さの見積もり %.0f" % core.power_of(e[1]), 16, Color(0.7, 0.7, 0.7))
 		for p: Dictionary in e[1]:
 			var origin: String = support.get(p.id, "")
@@ -1108,13 +1116,25 @@ func _open_reinforcements(at: Dictionary, side: String, offered: Dictionary) -> 
 		var ids: Array = offered.keys().filter(func(id): return offered[id] == base)
 		if ids.is_empty():
 			continue
-		_label(list, "%s ／ %s" % [core.faction_name(core.bases[base].owner), core.bases[base].name], 20, Color(1, 0.9, 0.6))
+		var row := HBoxContainer.new()
+		list.add_child(row)
+		var heading := _label(row, "%s ／ %s　%d 部隊" % [core.faction_name(core.bases[base].owner),
+			core.bases[base].name, ids.size()], 20, Color(1, 0.9, 0.6))
+		heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var checks := {}
+		var select_all := _button(row, "拠点の全隊を選ぶ",
+			_select_reinforcement_base.bind(base, checks, selected, update_summary, true))
+		select_all.name = "ReinforcementSelectBase_" + base
+		var clear_all := _button(row, "拠点の選択を解除",
+			_select_reinforcement_base.bind(base, checks, selected, update_summary, false))
+		clear_all.name = "ReinforcementClearBase_" + base
 		for id: String in ids:
 			var person: Dictionary = core.persons[id]
 			var pick := CheckBox.new()
 			pick.name = "Reinforcement_" + id
 			pick.tooltip_text = "この部隊を援軍にする"
 			pick.button_pressed = selected.has(id)
+			checks[id] = pick
 			pick.toggled.connect(func(enabled: bool) -> void:
 				if enabled:
 					selected[id] = base
@@ -1124,6 +1144,19 @@ func _open_reinforcements(at: Dictionary, side: String, offered: Dictionary) -> 
 			_add_formation(list, person, person.leader, person.troop, int(person.troops), 0, pick)
 	update_summary.call()
 	_finish_dialog(vb)
+
+
+# 拠点一括は各ボタンの見た目と選択を揃え、集計を一回だけ更新する。
+func _select_reinforcement_base(base: String, checks: Dictionary, selected: Dictionary,
+		update: Callable, enabled: bool) -> void:
+	for id: String in checks:
+		var pick: CheckBox = checks[id]
+		pick.set_pressed_no_signal(enabled)
+		if enabled:
+			selected[id] = base
+		else:
+			selected.erase(id)
+	update.call()
 
 
 # 出撃確認は戦闘へ実際に渡す隊長・兵種・兵数・陣営を使う。
@@ -1206,16 +1239,27 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 		_label(vb, "守り側が拠点を維持し、攻め側の生存兵は出撃元へ戻りました。", 20, Color(1, 0.85, 0.65))
 	elif res.get("retreat", false):
 		_label(vb, "退却しました", 20, Color(1, 0.7, 0.6))
-	for id in at["attackers"] + at["defenders"]:
+	var participants: Array = at["attackers"] + at["defenders"]
+	var rows := vb
+	if participants.size() > 12:
+		var scroll := ScrollContainer.new()
+		scroll.name = "BattleResultUnits"
+		scroll.custom_minimum_size.y = 450
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		vb.add_child(scroll)
+		rows = VBoxContainer.new()
+		rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(rows)
+	for id in participants:
 		var p: Dictionary = core.persons[id]
 		if id in res.get("undeployed_reserves", []):
-			_label(vb, "%s　未到着" % p.name, 18)
+			_label(rows, "%s　未到着" % p.name, 18)
 			continue
 		var s: Dictionary = res["survivors"].get(id, {"leader": true, "troops": before[id]})
 		var defeated := "　隊長が倒れ、敗走"
 		if timed_out and id in at["attackers"]:
 			defeated = "　隊長が倒れ、生き残った兵は帰還" if int(s["troops"]) > 0 else "　隊長が倒れた"
-		_label(vb, "%s（%s）　兵 %d → %d%s" % [p["name"], core.faction_name(String(p["faction"])) if p["faction"] != "" else "在野", before[id], int(s["troops"]), "" if bool(s["leader"]) else defeated], 18)
+		_label(rows, "%s（%s）　兵 %d → %d%s" % [p["name"], core.faction_name(String(p["faction"])) if p["faction"] != "" else "在野", before[id], int(s["troops"]), "" if bool(s["leader"]) else defeated], 18)
 	_label(vb, "%s の持ち主：%s" % [core.bases[at["to"]]["name"], core.faction_name(String(core.bases[at["to"]]["owner"]))], 20, Color(1, 0.9, 0.6))
 	selected_base = at["to"] if String(core.bases[at["to"]]["owner"]) == pf else at["from"] if core.bases[at["from"]]["owner"] == pf else selected_base
 	_finish_dialog(vb)
