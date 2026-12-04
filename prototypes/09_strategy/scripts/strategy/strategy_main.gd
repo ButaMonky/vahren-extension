@@ -19,6 +19,7 @@ const FormationStrip := preload("res://scripts/strategy/formation_strip.gd")
 const BaseFormationCompare := preload("res://scripts/strategy/base_formation_compare.gd")
 
 const MAP_W := 1500
+const MAP_SIZE := Vector2(MAP_W, 1080)
 const PANEL_W := 420
 const QUICK_SLOT := 0
 const SLOTS := 6
@@ -108,14 +109,14 @@ func _build_ui() -> void:
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 	map_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	map_picture.size = Vector2(MAP_W, 1080)
+	map_picture.size = MAP_SIZE
 	map_picture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	map_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(map_picture)
 	_update_map_picture("strategy/world.png")
 	overlay = MapOverlay.new()
 	overlay.ui = self
-	overlay.size = Vector2(MAP_W, 1080)
+	overlay.size = MAP_SIZE
 	add_child(overlay)
 	# 上の帯
 	_top_background.color = Color(0, 0, 0, 0.55)
@@ -504,9 +505,11 @@ func _refresh_compare_pin() -> void:
 
 
 # ---------- 戦略マップを描く ----------
+# 制作画面と同じ座標範囲を使い、描画とクリックで背景上の同じ位置を指す。
 func base_pos(bid: String) -> Vector2:
 	var b: Dictionary = core.bases[bid]
-	return Vector2(float(b["x"]), float(b["y"]))
+	var world_extent := MAP_SIZE if map_picture.texture == null else MAP_SIZE.max(map_picture.texture.get_size())
+	return Vector2(float(b["x"]), float(b["y"])) * overlay.size / world_extent
 
 
 func _targets() -> Array:
