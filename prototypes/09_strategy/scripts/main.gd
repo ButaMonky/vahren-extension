@@ -85,6 +85,8 @@ var _fps_t := 0.0
 var _fps_frames := 0
 var _fps := 0.0
 var _step_ms := 0.0
+const HitLog := preload("res://scripts/battle_hit_log.gd")
+var _hit_log: HitLog
 var _save_status: Label
 var _save_prepare_ms := 0.0
 
@@ -180,6 +182,8 @@ func _restart(p_seed: int) -> void:
 
 # 復元後は保存された地形と戦闘の計算から画面を組み立てる。
 func _setup_battle_view() -> void:
+	if is_instance_valid(_hit_log) and _hit_log.visible:
+		_start_hit_log()
 	var m = sim.map
 	view.effect_defs = data["effects"]
 	_sync_tiles_for(m.world)
@@ -268,6 +272,8 @@ func _process(delta: float) -> void:
 			_acc -= step_t
 			var t0 := Time.get_ticks_usec()
 			sim.step()
+			if is_instance_valid(_hit_log) and _hit_log.visible:
+				_hit_log.record(sim)
 			_step_ms = _step_ms * 0.9 + (Time.get_ticks_usec() - t0) / 1000.0 * 0.1
 			view.on_step()
 			guard += 1
@@ -311,14 +317,16 @@ func _process(delta: float) -> void:
 		sim.gimmicks.changed.clear()
 	gimmick_view.update(sim.tick * sim.dt + (0.0 if paused else _acc), delta, not paused)
 	# Tab を押している間は、木・飾りをまとめて網点で薄くする（部隊を見失ったとき）
-	var tab := Input.is_key_pressed(KEY_TAB)
+	var typing := is_instance_valid(_hit_log) and _hit_log.editing_filter()
+	var tab := not typing and Input.is_key_pressed(KEY_TAB)
 	if tab != _tab_fade:
 		_tab_fade = tab
 		view.set_fade_all(0.7 if tab else 0.0)
 	var pan := Vector2(
 		Input.get_axis("ui_left", "ui_right") + float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
 		Input.get_axis("ui_up", "ui_down") + float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
-	camera.position += pan * 600.0 * delta / camera.zoom.x
+	if not typing:
+		camera.position += pan * 600.0 * delta / camera.zoom.x
 	# 画面に映っている範囲（少し広めに）。この外のユニットや木は描かない
 	var vs := get_viewport_rect().size / camera.zoom
 	view.cull_rect = Rect2(camera.position - vs / 2 - Vector2(64, 64), vs + Vector2(128, 200))
@@ -398,7 +406,7 @@ func _update_hud() -> void:
 	if not Bridge.battle_request.is_empty():
 		back = "[Enter] 退却して戦略画面へ　" if sim.winner == -1 else "[Enter] 戦略画面へ戻る　"
 	hud.text = ("試作09 %s　｜　%s　｜　残り %d:%02d　｜　経過 %.1f 秒　｜　速さ ×%d　｜　拡大 ×%d　｜　%.0f FPS・計算 %.1f ms・描く準備 %.1f ms・地形の描き直し %.1f ms（%d 回）\n" +
-		"青 %d 体　対　赤 %d 体　｜　選んだ部隊 %d　｜　青の CPU：%s\n" +
+		"青 %d 体　対　赤 %d 体　｜　選んだ部隊 %d　｜　青の CPU：%s　｜　[F8] 命中ログ\n" +
 		"[左クリック/ドラッグ] 部隊を選ぶ　[右クリック] 移動・攻撃　[Ctrl+A] 全部選ぶ　[Esc] やめる　[C] 青の CPU 切替\n" +
 		back + "[Space] 一時停止　[1][2][3] 速さ　[R] やり直し　[N] 別の種　[ホイール] 拡大縮小　[中ドラッグ / WASD] 移動　[G] マス目　[Z] 影響範囲　[Tab 押している間] 木を薄く") % [
 		sim.map.name, state, floori(seconds / 60.0), seconds % 60, sim.tick * sim.dt, SPEEDS[speed_i], ZOOMS[zoom_i], _fps, _step_ms, view.sprite_ms, view.patch_ms, view.patch_count,
@@ -410,8 +418,23 @@ func _apply_zoom() -> void:
 	camera.zoom = Vector2(z, z)
 
 
+func _start_hit_log() -> void:
+	if not is_instance_valid(_hit_log):
+		_hit_log = HitLog.new()
+		hud.get_parent().add_child(_hit_log)
+	_hit_log.start(sim, data.stage, Bridge.core)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F8:
+			if is_instance_valid(_hit_log) and _hit_log.visible:
+				_hit_log.hide()
+			else:
+				_start_hit_log()
+			return
+		if is_instance_valid(_hit_log) and _hit_log.editing_filter():
+			return
 		if event.keycode == KEY_F5 and is_instance_valid(_save_status):
 			_save_battle(false)
 			return
