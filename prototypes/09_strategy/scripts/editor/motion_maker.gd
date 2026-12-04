@@ -1,6 +1,9 @@
 # 骨と画像パーツを組み立て、動きの時間を動かしながら見た目を編集する。
 extends VBoxContainer
 
+signal scene_copy_saved(path: String)
+signal scene_return_requested
+
 const Rig := preload("res://scripts/motion_rig.gd")
 const Retarget := preload("res://scripts/editor/motion_clip_retarget.gd")
 const MotionIk := preload("res://scripts/motion_ik.gd")
@@ -48,6 +51,7 @@ var _batch_buttons: Array[Button] = []
 var _batch_status: Label
 var _playing := false
 var _reference := false
+var _scene_copy := false
 var _saved: Dictionary
 var _undo: Array[Dictionary] = []
 var _redo: Array[Dictionary] = []
@@ -85,6 +89,7 @@ var _mirror_notice: Label
 var _pose_notice: Label
 var _saved_pose_selection := ""
 var _phase: OptionButton
+var _facing_picker: OptionButton
 var _clip_picker: OptionButton
 var _clip_origins := {}
 var _expression_picker: OptionButton
@@ -109,12 +114,16 @@ func setup(editor: Node) -> void:
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_toolbar = HBoxContainer.new()
 	add_child(_toolbar)
-	_button(_toolbar, "新規", func(): _discard_then(_new_draft))
-	_button(_toolbar, "開く…", func(): _discard_then(_choose_open))
-	_button(_toolbar, "保存", save_current)
-	_button(_toolbar, "名前を付けて保存…", _choose_save)
-	_button(_toolbar, "見本を開く", func(): _discard_then(_load_draft.bind(Samples, true)))
-	_button(_toolbar, "シート書き出し…", _open_atlas).name = "MotionAtlasOpen"
+	if _scene_copy:
+		_button(_toolbar, "別名保存して戻る…", _choose_save).name = &"MotionSceneSaveCopy"
+		_button(_toolbar, "保存せず演出に戻る", request_scene_return)
+	else:
+		_button(_toolbar, "新規", func(): _discard_then(_new_draft))
+		_button(_toolbar, "開く…", func(): _discard_then(_choose_open))
+		_button(_toolbar, "保存", save_current)
+		_button(_toolbar, "名前を付けて保存…", _choose_save)
+		_button(_toolbar, "見本を開く", func(): _discard_then(_load_draft.bind(Samples, true)))
+		_button(_toolbar, "シート書き出し…", _open_atlas).name = "MotionAtlasOpen"
 
 	_toolbar_divider(&"MotionToolbarFileDivider")
 	_label(_toolbar, "編集")
@@ -122,9 +131,9 @@ func setup(editor: Node) -> void:
 	_phase.name = "MotionEditPhase"
 	_phase.tooltip_text = "骨と画像の組み立て、または時間軸で動きを編集します。"
 	_label(_toolbar, "向き")
-	var direction := _choices(_toolbar, {"near": "手前", "far": "奥"}, "near", _change_facing)
-	direction.name = "MotionFacingPicker"
-	direction.tooltip_text = "手前向きと奥向きの下見を切り替えます。"
+	_facing_picker = _choices(_toolbar, {"near": "手前", "far": "奥"}, "near", _change_facing)
+	_facing_picker.name = "MotionFacingPicker"
+	_facing_picker.tooltip_text = "手前向きと奥向きの下見を切り替えます。"
 	_expression_picker = _add_variant_picker("expressions")
 	_expression_picker.name = "MotionExpressionPicker"
 	_mouth_picker = _add_variant_picker("mouths")
@@ -134,7 +143,8 @@ func setup(editor: Node) -> void:
 	_button(_toolbar, "左右の骨を指定…", _open_mirror_pairs).name = "MotionMirrorPairs"
 	for table: String in IMAGE_VARIANTS:
 		_button(_toolbar, "%sを追加…" % IMAGE_VARIANTS[table], _name_image_variant.bind(table))
-	_button(_toolbar, "試験戦闘で確認", func(): editor._test_motion_battle({"data": draft, "path": document_path}))
+	if editor != null:
+		_button(_toolbar, "試験戦闘で確認", func(): editor._test_motion_battle({"data": draft, "path": document_path}))
 	_status = Label.new()
 	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -198,9 +208,35 @@ func setup(editor: Node) -> void:
 	_make_onion_controls(transport)
 	_make_key_batch_controls()
 	_bottom.add_child(_timeline)
-	_new_draft()
-	if FileAccess.file_exists(Samples):
-		_load_draft(Samples, true)
+	if not _scene_copy:
+		_new_draft()
+		if FileAccess.file_exists(Samples):
+			_load_draft(Samples, true)
+
+
+# 演出の帯が表示する動きと現地時刻で開き、共有元は読み取りだけにする。
+func open_scene_motion(path: String, pose: Dictionary, seconds: float) -> bool:
+	var data := Rig.load_file(path)
+	if data.is_empty():
+		return false
+	_scene_copy = true
+	setup(null)
+	_last_dir = ProjectSettings.globalize_path(path).get_base_dir()
+	_set_document(data, path, true)
+	facing = pose.facing
+	_facing_picker.select(1 if facing == "far" else 0)
+	expression_id = pose.expression
+	mouth_id = pose.mouth
+	moving = true
+	_phase.select(1)
+	_select_clip(pose.clip)
+	seek(Rig._clip_time(current_clip(), seconds))
+	return true
+
+
+func request_scene_return() -> void:
+	_discard_then(func(): scene_return_requested.emit())
+
 
 # 骨のツリーを保ち、重ね順で絵を探すための一覧を隣に置く。
 func _make_part_layers() -> void:
@@ -568,6 +604,8 @@ func _discard_then(action: Callable) -> void:
 		action.call()
 		return
 	var confirm := ConfirmationDialog.new()
+	if _scene_copy:
+		confirm.name = &"MotionSceneDiscardConfirmation"
 	confirm.title = "動きの編集"
 	confirm.dialog_text = "保存していない変更を破棄して続けますか？"
 	add_child(confirm)
@@ -585,8 +623,11 @@ func _load_draft(path: String, reference := false) -> void:
 	_set_document(data, path, reference)
 
 # ボタンやメニューから OS 上のファイルを選ぶ。
-func _file_dialog(title_text: String, mode: FileDialog.FileMode, filter: String, selected: Callable) -> void:
+func _file_dialog(title_text: String, mode: FileDialog.FileMode, filter: String, selected: Callable,
+		id: StringName = &"") -> void:
 	var dialog := FileDialog.new()
+	if not id.is_empty():
+		dialog.name = id
 	dialog.title = title_text
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
 	dialog.file_mode = mode
@@ -620,7 +661,9 @@ func _choose_open() -> void:
 	_file_dialog("動きの文書を開く", FileDialog.FILE_MODE_OPEN_FILE, "*.json ; 動き", _load_draft)
 
 func _choose_save() -> void:
-	_file_dialog("動きの文書を保存", FileDialog.FILE_MODE_SAVE_FILE, "*.json ; 動き", _save_to)
+	var title := "動きを新しい名前で保存して演出へ戻る" if _scene_copy else "動きの文書を保存"
+	_file_dialog(title, FileDialog.FILE_MODE_SAVE_FILE, "*.json ; 動き", _save_to,
+		&"MotionSceneSaveFile" if _scene_copy else &"")
 
 func _choose_part() -> void:
 	var bone := _record(draft.bones, bone_id)
@@ -655,6 +698,9 @@ func save_current() -> void:
 func _save_to(path: String) -> void:
 	if path.get_extension().to_lower() != "json":
 		path += ".json"
+	if _scene_copy and FileAccess.file_exists(path):
+		_status.text = "この名前は使われています。新しいファイル名を指定してください"
+		return
 	if _reference and ProjectSettings.globalize_path(path).simplify_path() == ProjectSettings.globalize_path(document_path).simplify_path():
 		_status.text = "見本と別の場所に保存してください"
 		return
@@ -697,6 +743,8 @@ func _save_to(path: String) -> void:
 	_saved = draft.duplicate(true)
 	_canvas.reset_textures()
 	_refresh()
+	if _scene_copy:
+		scene_copy_saved.emit(path)
 
 # 画像を上書きせず、文書からたどれる相対パスを返す。
 func _copy_image(target: String, folder: String, image: String, stem: String) -> String:
