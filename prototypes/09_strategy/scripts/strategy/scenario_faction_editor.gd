@@ -13,7 +13,6 @@ var _remove: Button
 var _notice: Label
 var _initiative: SpinBox
 var _money: SpinBox
-var _player: CheckBox
 var _neutral: CheckBox
 
 
@@ -57,14 +56,8 @@ func _ready() -> void:
 	_initiative = _number("StrategyFactionInitiative", 0, 999, 1, "毎月の行動の順番を決める値。大きいほど先に動きます。毎月、作品の「ばらつき」の分だけ乱数が足されます。", "initiative")
 	layout.add_child(_initiative)
 	_label(layout, "初期のお金")
-	_money = _number("StrategyFactionMoney", 0, 9999999, 10, "ゲームを始めたときに持っているお金。", "money")
+	_money = _number("StrategyFactionMoney", 0, 9999999, 1, "ゲームを始めたときに持っているお金。", "money")
 	layout.add_child(_money)
-	_player = CheckBox.new()
-	_player.name = "StrategyFactionPlayer"
-	_player.text = "最初に遊ぶ人が選んでいる勢力"
-	_player.tooltip_text = "勢力を選ぶ画面で最初に選ばれている勢力。1つだけ選べます（ほかの勢力の印は外れます）。"
-	_player.toggled.connect(_set_player)
-	layout.add_child(_player)
 	_neutral = CheckBox.new()
 	_neutral.name = "StrategyFactionNeutral"
 	_neutral.text = "中立（行動しない・遊ぶ人は選べない）"
@@ -98,11 +91,9 @@ func _select_faction(index: int) -> void:
 	_capital.disabled = not editable
 	for control: Control in [_initiative, _money]:
 		(control as SpinBox).editable = editable
-	_player.disabled = not editable
 	_neutral.disabled = not editable
 	_initiative.set_value_no_signal(float(faction.get("initiative", 50)))
 	_money.set_value_no_signal(float(faction.get("money", 0)))
-	_player.set_pressed_no_signal(bool(faction.get("player", false)))
 	_neutral.set_pressed_no_signal(bool(faction.get("neutral", false)))
 	_name_field.text = faction.get("name", "")
 	_color.color = Color(String(faction.get("color", "#4877c9")))
@@ -182,17 +173,6 @@ func _set_field(key: String, value: Variant) -> void:
 	edited.emit()
 
 
-# 遊ぶ人の最初の勢力は1つだけ。
-func _set_player(on: bool) -> void:
-	var faction := _faction()
-	if faction.is_empty():
-		return
-	if on:
-		for other: Dictionary in document.data.factions:
-			other.erase("player")
-	_set_field("player", on)
-
-
 func _choose_capital(choice: int) -> void:
 	var faction := _faction()
 	if faction.is_empty():
@@ -210,7 +190,10 @@ func _request_remove() -> void:
 	warning.title = "勢力を削除"
 	warning.ok_button_text = "削除"
 	warning.cancel_button_text = "やめる"
-	warning.dialog_text = "「%s」を作品から削除しますか？\nこの画面では元に戻せません。" % faction.name
+	var uses := _uses(String(faction.id))
+	var used := "、".join(uses)
+	warning.dialog_text = "「%s」を作品から削除しますか？\n%sこの画面では元に戻せません。" % [faction.name,
+		("使っている所：%s（使われている間は削除できません）\n" % used) if not uses.is_empty() else ""]
 	warning.confirmed.connect(func():
 		if document.remove_faction(faction.id):
 			_refresh()
@@ -221,6 +204,21 @@ func _request_remove() -> void:
 	warning.canceled.connect(warning.queue_free)
 	add_child(warning)
 	warning.popup_centered()
+
+
+# 勢力を使っている所の件数（拠点の持ち主・人材の所属・開始イベント）。
+func _uses(id: String) -> Array[String]:
+	var found: Array[String] = []
+	var bases: int = document.data.get("bases", []).filter(func(base: Dictionary) -> bool: return base.get("owner", "") == id).size()
+	var people: int = document.data.get("persons", []).filter(func(person: Dictionary) -> bool: return person.get("faction", "") == id).size()
+	var intro: Variant = document.data.get("intro_events", {})
+	if bases > 0:
+		found.append("拠点 %d" % bases)
+	if people > 0:
+		found.append("人材 %d" % people)
+	if intro is Dictionary and intro.has(id):
+		found.append("開始イベント 1")
+	return found
 
 
 func _button(parent: Container, text: String, action: Callable) -> Button:

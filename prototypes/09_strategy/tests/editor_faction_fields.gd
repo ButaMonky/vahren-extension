@@ -34,20 +34,24 @@ func _run() -> void:
 	await process_frame
 	var initiative := editor.find_child("StrategyFactionInitiative", true, false) as SpinBox
 	var money := editor.find_child("StrategyFactionMoney", true, false) as SpinBox
-	var player := editor.find_child("StrategyFactionPlayer", true, false) as CheckBox
 	var neutral := editor.find_child("StrategyFactionNeutral", true, false) as CheckBox
 	var list := editor.find_child("StrategyFactionList", true, false) as OptionButton
-	check("行動順の値・初期のお金・最初の勢力・中立の欄がある", initiative != null and money != null and player != null and neutral != null)
-	check("最初の勢力の値を表示する", initiative.value == 70 and money.value == 600 and player.button_pressed and not neutral.button_pressed)
+	check("行動順の値・初期のお金・中立の欄があり、最初の勢力の欄は出さない（動作を決めてから）", initiative != null and money != null
+		and neutral != null and editor.find_child("StrategyFactionPlayer", true, false) == null)
+	check("最初の勢力の値を表示する", initiative.value == 70 and money.value == 600 and not neutral.button_pressed)
 	check("一覧に勢力の色の印が付く", list.get_item_icon(0) != null)
 	initiative.value = 85
-	money.value = 1200
-	check("行動順の値と初期のお金を直せる", doc.data.factions[0].initiative == 85 and doc.data.factions[0].money == 1200)
+	money.value = 1237
+	check("行動順の値と初期のお金を直せ、お金は1単位で丸めない", doc.data.factions[0].initiative == 85 and doc.data.factions[0].money == 1237)
 	list.select(1)
 	list.item_selected.emit(1)
-	check("ほかの勢力に切り替えると、その勢力の値を出す", initiative.value == 61 and not player.button_pressed)
-	player.button_pressed = true
-	check("最初の勢力は1つだけ（前の勢力の印が外れる）", doc.data.factions[1].get("player", false) and not doc.data.factions[0].has("player"))
+	check("ほかの勢力に切り替えると、その勢力の値を出す", initiative.value == 61)
+	doc.data.factions[2].money = 333
+	list.select(2)
+	list.item_selected.emit(2)
+	check("端数のある既存のお金をそのまま出す", money.value == 333)
+	list.select(1)
+	list.item_selected.emit(1)
 	neutral.button_pressed = true
 	check("中立を付けられる", doc.data.factions[1].get("neutral", false))
 	neutral.button_pressed = false
@@ -57,6 +61,17 @@ func _run() -> void:
 		if button.text == "削除…":
 			remove = button
 	check("「外す」ではなく「削除…」のボタン", remove != null and not remove.tooltip_text.is_empty())
+	remove.pressed.emit()
+	await process_frame
+	var confirm: ConfirmationDialog = null
+	for child in editor.get_children():
+		if child is ConfirmationDialog:
+			confirm = child
+	check("削除の確認に、使っている所の件数を出す", confirm != null and confirm.dialog_text.contains("拠点 ")
+		and confirm.dialog_text.contains("使っている所"))
+	if confirm != null:
+		confirm.hide()
+		confirm.canceled.emit()
 	check("変更は作品の未保存として知らせる", edits[0] > 0)
 	var capture := OS.get_environment("VAHREN_FACTION_FIELDS_CAPTURE")
 	if not capture.is_empty() and DisplayServer.get_name() != "headless":
