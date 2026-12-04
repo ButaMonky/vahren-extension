@@ -84,6 +84,38 @@
 		"midpoint": {
 			"aviutl": "中間点",
 			"ae": "キーフレーム"
+		},
+		"layer": {
+			"aviutl": "レイヤー",
+			"ae": "レイヤー"
+		},
+		"layer.show": {
+			"aviutl": "レイヤーの表示",
+			"ae": "ビデオ（目）"
+		},
+		"layer.audio": {
+			"aviutl": "音声の再生",
+			"ae": "オーディオ"
+		},
+		"layer.lock": {
+			"aviutl": "レイヤーのロック",
+			"ae": "ロック"
+		},
+		"layer.solo": {
+			"aviutl": "単独で表示",
+			"ae": "ソロ"
+		},
+		"layer.expand": {
+			"aviutl": "設定項目を開く",
+			"ae": "プロパティを展開"
+		},
+		"layer.to_back": {
+			"aviutl": "一番上のレイヤーへ（奥）",
+			"ae": "最背面へ"
+		},
+		"layer.to_front": {
+			"aviutl": "一番下のレイヤーへ（手前）",
+			"ae": "最前面へ"
 		}
 	}
 }

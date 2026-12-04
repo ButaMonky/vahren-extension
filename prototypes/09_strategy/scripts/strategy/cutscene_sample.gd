@@ -120,6 +120,9 @@ const CAPTION_FIELDS := {
 const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", FRAME_CLIP: "portraits", "caption": "captions",
 	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions",
 	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles"}
+const LEGACY_KIND_RANK := {"background": 0, "portrait": 1, FRAME_CLIP: 1, COMPOSITION: 2,
+	PARTICLE: 3, "effect": 4, REGION_DISTORTION: 5, REGION_GRAYSCALE: 6, REGION_GLOW: 7, "caption": 8}
+
 const BACKGROUND_PAN_FOLLOW_MAX := 2.0
 const CAMERA_ZOOM_MIN := 0.1
 const CAMERA_ZOOM_MAX := 12.0
@@ -196,6 +199,44 @@ static func validate(shot: Variant) -> String:
 
 
 # 全体のトラック数も数え、幅広い枝に分けても上限を超えないようにする。
+# 絵を描く帯だけを旧順位に並べ、音とカメラは元の段に置く。
+static func upgrade_layer_order(shot: Dictionary, depth := 0) -> Dictionary:
+	if depth > COMPOSITION_MAX_DEPTH or not shot.get("tracks") is Array:
+		return shot
+	var tracks: Array = shot.tracks
+	var upgraded := tracks.duplicate()
+	var needs_order := not shot.has("layer_order")
+	if needs_order:
+		var drawing: Array[Dictionary] = []
+		for index in tracks.size():
+			var track: Variant = tracks[index]
+			if track is Dictionary and LEGACY_KIND_RANK.has(track.get("kind")):
+				drawing.append({"index": index, "rank": LEGACY_KIND_RANK[track.kind]})
+		var ranked := drawing.duplicate()
+		ranked.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return a.index < b.index if a.rank == b.rank else a.rank < b.rank)
+		for index in drawing.size():
+			upgraded[drawing[index].index] = tracks[ranked[index].index]
+	var changed := needs_order
+	for index in upgraded.size():
+		var track: Variant = upgraded[index]
+		if not track is Dictionary or track.get("kind") != COMPOSITION or not track.get("shot") is Dictionary:
+			continue
+		var child := upgrade_layer_order(track.shot, depth + 1)
+		if not is_same(track.shot, child):
+			var updated: Dictionary = track.duplicate()
+			updated.shot = child
+			upgraded[index] = updated
+			changed = true
+	if not changed:
+		return shot
+	var result := shot.duplicate()
+	if needs_order:
+		result.layer_order = "free"
+	result.tracks = upgraded
+	return result
+
+
 static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 	if depth > COMPOSITION_MAX_DEPTH:
 		return "演出の入れ子は%d段までです。" % COMPOSITION_MAX_DEPTH
@@ -203,6 +244,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		return "演出の長さを指定してください。"
 	if not shot.get("tracks") is Array:
 		return "演出のトラックがありません。"
+	if shot.get("layer_order", "free") != "free":
+		return "演出のレイヤーの順番を確認してください。"
 	var mix: Variant = shot.get("audio_mix", {})
 	if not mix is Dictionary:
 		return "演出の音量は区分ごとに指定してください。"
@@ -225,6 +268,8 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 	for track in shot.tracks:
 		if not track is Dictionary or not track.get("id") is String or track.id.is_empty() or used.has(track.id):
 			return "トラックのIDが空か重複しています。"
+		if not track.get("locked", false) is bool or not track.get("name", "") is String:
+			return "演出のレイヤーの鍵と名前を確認してください。"
 		var kind: Variant = track.get("kind")
 		var start: Variant = track.get("start")
 		var end: Variant = track.get("end")
@@ -655,7 +700,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	var at := clampf(time, 0.0, duration)
 	var result := {"backgrounds": [], "portraits": [], "captions": [], "audio": [], "effects": [],
 		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "compositions": [],
-		"camera": CHANNELS.camera.duplicate()}
+		"camera": CHANNELS.camera.duplicate(), "order": [], "order_is_free": shot.get("layer_order") == "free"}
 	var camera_shake := Vector2.ZERO
 	var has_followup := false
 	for track: Dictionary in shot.get("tracks", []):
@@ -679,6 +724,8 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		if kind == COMPOSITION:
 			var previous_frames: int = result.compositions.size()
 			_sample_composition(track, at, key_time, pose, result.compositions)
+			if result.compositions.size() > previous_frames:
+				result.order.append({"kind": kind, "slot": previous_frames, "id": track.id})
 			if include_trails and result.compositions.size() > previous_frames and track.has("trail"):
 				_attach_trails(shot, track, at, result.compositions.back())
 		else:
@@ -721,7 +768,10 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				frame.offset = _media_time(track, at)
 				if track.has("split_group"):
 					frame.playback_id = track.split_group
-			result[ARRAY_KEYS[kind]].append(frame)
+			var items: Array = result[ARRAY_KEYS[kind]]
+			if LEGACY_KIND_RANK.has(kind):
+				result.order.append({"kind": kind, "slot": items.size(), "id": track.id})
+			items.append(frame)
 	if has_followup:
 		_sample_followups(shot, at, result, origins)
 	if camera_shake != Vector2.ZERO:

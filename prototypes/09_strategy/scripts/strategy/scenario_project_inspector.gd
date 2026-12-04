@@ -289,7 +289,8 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 			var scene := label + "の「%s」" % node.get("title", node_id)
 			if node.get("kind") == "shot" and node.get("shot") is Dictionary:
 				_inspect_mask_files(out, id, node_id, scene, node.shot, 0)
-				for warning in Timing.inspect(node.shot, audio_lengths):
+				var ordered := Cuts.upgrade_layer_order(node.shot)
+				for warning in Timing.inspect(ordered, audio_lengths):
 					timing_warnings.append({"route": "event", "severity": "warning", "id": id, "node": node_id, "track": warning.track,
 						"time": warning.time, "message": "%s　%.2f秒　%s" % [scene, warning.time, warning.message]})
 			if node.get("kind") == "battle":

@@ -68,6 +68,9 @@ var _foreground: Control
 var _compositions := {}
 var _composition_count := 0
 var _inside_composition := false
+var _draw_depth := {}
+var _ordered_painters := {}
+var _ordered_frames := {}
 
 
 func _ready() -> void:
@@ -133,7 +136,7 @@ func _exit_tree() -> void:
 
 
 func present(document: Dictionary) -> void:
-	shot = document
+	shot = Cuts.upgrade_layer_order(document)
 	_frame_timings.clear()
 	_textures.clear()
 	_rigs.clear()
@@ -330,6 +333,9 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 		births_changed = _sync_particle_births(frame.pose.particles)
 	var sprites_changed := _sync_particle_sprites([] if has_glow else frame.pose.particles)
 	var dirty := force or births_changed or sprites_changed or _visual_changed(frame.pose, frame.time)
+	var depth := _layer_depths(frame.pose)
+	var order_changed := depth != _draw_depth
+	_draw_depth = depth
 	seconds = frame.time
 	_pose = frame.pose
 	var map_particles := _particle_map_projector.is_valid() and _pose.has("has_battle_particles")
@@ -366,24 +372,92 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 			_drop_glow_scene()
 		child_changed = _sync_compositions(frame.children, resolution, force)
 		var portraits: Array = _pose.portraits
-		layered = portraits.any(_needs_portrait_surface)
+		layered = not _draw_depth.is_empty() or portraits.any(_needs_portrait_surface)
 		portrait_changed = _sync_portrait_outputs(portraits, resolution, layered, force)
-		if _pose.has("additive_particle_count"):
-			if dirty or not had_particle_outputs or resolution != _particle_resolution:
-				_sync_particle_outputs(_pose.particles, resolution)
+		if _pose.has("additive_particle_count") or (not _draw_depth.is_empty() and not _pose.particles.is_empty()):
+			if dirty or order_changed or not had_particle_outputs or resolution != _particle_resolution:
+				_sync_particle_outputs(_pose.particles, resolution, not _draw_depth.is_empty())
 		elif had_particle_outputs:
 			_sync_particle_outputs([], resolution)
 	var portrait_layout_changed := _uses_portrait_outputs != layered
 	_uses_portrait_outputs = layered
 	var layout_changed := had_glow != has_glow or portrait_layout_changed or had_particle_outputs != (_particle_layer != null)
-	if dirty or layout_changed:
+	if dirty or layout_changed or order_changed:
+		_sync_layer_order()
 		_refresh_frame()
 	if source_changed:
 		for item: Dictionary in _glows:
 			if item.display.visible:
 				item.filter.render_target_update_mode = SubViewport.UPDATE_ONCE
 	# 描いた子画面が変われば、参照している親のビューポートも描き直す。
-	return dirty or child_changed or portrait_changed or source_changed or layout_changed
+	return dirty or child_changed or portrait_changed or source_changed or layout_changed or order_changed
+
+
+# 順番が旧来と同じ区間は、描画命令をまとめていた経路を使える。
+func _layer_depths(pose: Dictionary) -> Dictionary:
+	if not pose.get("order_is_free", false):
+		return {}
+	var order: Array = pose.get("order", [])
+	var previous := -1
+	for item: Dictionary in order:
+		if item.kind == Cuts.REGION_GLOW:
+			continue
+		var rank: int = Cuts.LEGACY_KIND_RANK[item.kind]
+		if rank < previous:
+			var depths := {}
+			for index in order.size():
+				depths[order[index].id] = index + 1
+			return depths
+		previous = rank
+	return {}
+
+
+# 残像は元の帯の直前に置き、同じ段の中で既存の出力順を使う。
+func _depth_for(id: Variant) -> int:
+	return _draw_depth.get(id[0] if id is Array else id, 0)
+
+
+func _sync_layer_order() -> void:
+	for id: Variant in _portrait_outputs:
+		_portrait_outputs[id].layer.z_index = _depth_for(id)
+	for id: Variant in _composition_outputs:
+		_composition_outputs[id].z_index = _depth_for(id)
+	for id: String in _particle_outputs:
+		_particle_outputs[id].layer.z_index = _depth_for(id)
+	var frames := {}
+	if not _draw_depth.is_empty() and _glow_scene == null:
+		for item: Dictionary in _pose.order:
+			if item.kind not in ["background", "effect", "caption"]:
+				continue
+			var list: Array = _pose[Cuts.ARRAY_KEYS[item.kind]]
+			if int(item.slot) < list.size():
+				frames[item.id] = {"kind": item.kind, "frame": list[item.slot]}
+	_ordered_frames = frames
+	for id: String in _ordered_painters.keys():
+		if not frames.has(id):
+			_remove_output(_ordered_painters[id])
+			_ordered_painters.erase(id)
+	for id: String in frames:
+		if not _ordered_painters.has(id):
+			var painter := Control.new()
+			painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			painter.draw.connect(_draw_ordered_band.bind(id, painter))
+			add_child(painter)
+			_ordered_painters[id] = painter
+		_ordered_painters[id].z_index = _depth_for(id)
+
+
+func _draw_ordered_band(id: String, painter: CanvasItem) -> void:
+	var item: Dictionary = _ordered_frames[id]
+	var frame: Dictionary = item.frame
+	var view := _stage_view()
+	match item.kind:
+		"background":
+			_draw_background(frame, view, _camera_pose(), painter)
+		"effect":
+			_draw_color_effect(frame, Rect2(view.origin, FRAME * view.x.x), painter)
+		"caption":
+			_draw_caption_frames([frame], painter)
 
 
 func _has_glow(frames: Array) -> bool:
@@ -920,6 +994,8 @@ func _refresh_frame() -> void:
 			else:
 				_place_particle_output(entry)
 		_foreground.queue_redraw()
+	for painter: Control in _ordered_painters.values():
+		painter.queue_redraw()
 	if _captions != null:
 		_captions.queue_redraw()
 		_sync_screen_effects()
@@ -974,7 +1050,10 @@ func _sync_ripples() -> void:
 					continue
 				if used == _ripples.size():
 					_ripples.append(_make_screen_region(_ripple_layer, Ripple))
-				_update_ripple(_ripples[used], frame, authored, inside, view, to_pixels, stage_pixels)
+				var item: Dictionary = _ripples[used]
+				item.copy.z_index = _depth_for(frame.id)
+				item.display.z_index = _depth_for(frame.id)
+				_update_ripple(item, frame, authored, inside, view, to_pixels, stage_pixels)
 				used += 1
 	for i in range(used, _ripples.size()):
 		var item: Dictionary = _ripples[i]
@@ -1136,6 +1215,8 @@ func _sync_grayscale() -> void:
 			_grayscale_rect.hide()
 		return
 	var frame: Dictionary = frames[0]
+	_grayscale_buffer.z_index = _depth_for(frame.id)
+	_grayscale_rect.z_index = _depth_for(frame.id)
 	var region: Dictionary = frame.track.region
 	var stage_box := Rect2(Vector2.ZERO, FRAME)
 	var inside := stage_box.intersection(Rect2(region.x, region.y, region.width, region.height))
@@ -1225,26 +1306,30 @@ func draws_opaque_backdrop() -> bool:
 func _draw() -> void:
 	if draws_opaque_backdrop():
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#10171f"))
-	if _pose.is_empty() or _glow_scene != null:
+	if _pose.is_empty() or _glow_scene != null or not _draw_depth.is_empty():
 		return
 	var view := _stage_view()
 	var camera_pose := _camera_pose()
 	for frame: Dictionary in _pose.backgrounds:
-		var image := _texture(frame.source)
-		if image == null:
-			continue
-		var p: Dictionary = frame.pose
-		draw_set_transform_matrix(view * _background_camera(frame, camera_pose))
-		draw_texture_rect(image, Rect2(Vector2(p.x, p.y), FRAME * maxf(0, p.scale)),
-			false, Color(1, 1, 1, clampf(p.opacity, 0, 1)))
+		_draw_background(frame, view, camera_pose, self)
 	# マスクが無い場面は、従来通り一つの描画命令列にまとめる。
 	if not _uses_portrait_outputs:
 		for frame: Dictionary in _pose.portraits:
 			if frame.get("mask", {}).is_empty():
 				_draw_portrait(frame, view, camera_pose, self)
 
+func _draw_background(frame: Dictionary, view: Transform2D, camera_pose: Transform2D, painter: CanvasItem) -> void:
+	var image := _texture(frame.source)
+	if image == null:
+		return
+	var p: Dictionary = frame.pose
+	painter.draw_set_transform_matrix(view * _background_camera(frame, camera_pose))
+	painter.draw_texture_rect(image, Rect2(Vector2(p.x, p.y), FRAME * maxf(0, p.scale)),
+		false, Color(1, 1, 1, clampf(p.opacity, 0, 1)))
+
+
 func _draw_foreground() -> void:
-	if _pose.is_empty():
+	if _pose.is_empty() or not _draw_depth.is_empty():
 		return
 	var view := _stage_view()
 	var stage := Rect2(view.origin, FRAME * view.x.x)
@@ -1253,13 +1338,17 @@ func _draw_foreground() -> void:
 		for frame: Dictionary in _pose.particles:
 			_draw_spaced_particles(_foreground, frame, world, view, stage)
 	for frame: Dictionary in _pose.effects:
-		var color: Color = frame.pose.color
-		color.a *= clampf(frame.pose.opacity, 0, 1)
-		_foreground.draw_rect(stage, color)
+		_draw_color_effect(frame, stage, _foreground)
+
+
+func _draw_color_effect(frame: Dictionary, stage: Rect2, painter: CanvasItem) -> void:
+	var color: Color = frame.pose.color
+	color.a *= clampf(frame.pose.opacity, 0, 1)
+	painter.draw_rect(stage, color)
 
 
 # 通常帯の連続部分をまとめ、加算帯だけ直前の画面と重ねる。
-func _sync_particle_outputs(frames: Array, resolution: Vector2i) -> void:
+func _sync_particle_outputs(frames: Array, resolution: Vector2i, ordered := false) -> void:
 	if frames.is_empty():
 		if _particle_layer != null:
 			for id: String in _particle_outputs.keys():
@@ -1274,12 +1363,15 @@ func _sync_particle_outputs(frames: Array, resolution: Vector2i) -> void:
 		_foreground.add_child(_particle_layer)
 	_particle_resolution = resolution
 	var groups: Array[Dictionary] = []
+	var previous_depth := -1
 	for frame: Dictionary in frames:
 		var additive: bool = frame.get("blend", "normal") == "add"
-		if additive or groups.is_empty() or groups.back().additive:
+		var depth := _depth_for(frame.id)
+		if (ordered and depth != previous_depth + 1) or additive or groups.is_empty() or groups.back().additive:
 			groups.append({"id": frame.id, "additive": additive,
 				"battle": additive and frame.get("space") == "battle", "frames": []})
 		groups.back().frames.append(frame)
+		previous_depth = depth
 	var active := {}
 	for i in groups.size():
 		var group: Dictionary = groups[i]
@@ -1606,14 +1698,18 @@ static func paint_lifetime_particle(node: CanvasItem, texture: Texture2D, center
 
 # 字幕は白黒の処理より後に描き、ゲームと編集のどちらでも上に出す。
 func _draw_captions() -> void:
-	if _pose.is_empty() or _pose.captions.is_empty():
+	if _pose.is_empty() or _pose.captions.is_empty() or (_glow_scene == null and not _draw_depth.is_empty()):
 		return
+	_draw_caption_frames(_pose.captions, _captions)
+
+
+func _draw_caption_frames(frames: Array, painter: CanvasItem) -> void:
 	# 戦略・戦闘・入れ子で同じ字幕書体を使う。
 	if _caption_font == null:
 		_caption_font = SystemFont.new()
 		_caption_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
-	_captions.draw_set_transform_matrix(_stage_view())
-	for frame: Dictionary in _pose.captions:
+	painter.draw_set_transform_matrix(_stage_view())
+	for frame: Dictionary in frames:
 		var p: Dictionary = frame.pose
 		var layout := _caption_layout(frame.id, p.text, roundi(p.line_width))
 		var limit: int = frame.visible_characters
@@ -1637,14 +1733,14 @@ func _draw_captions() -> void:
 				layout.speaker = p.speaker
 				layout.speaker_width = _caption_line_width(p.speaker, CAPTION_SPEAKER_SIZE)
 			var name_pos := Vector2(p.x - float(layout.speaker_width) * 0.5, p.y - 55.0)
-			_draw_caption_line(p.speaker, name_pos, CAPTION_SPEAKER_SIZE, thickness, ink, edge)
+			_draw_caption_line(p.speaker, name_pos, CAPTION_SPEAKER_SIZE, thickness, ink, edge, painter)
 		for i in layout.lines.size():
 			var line: Dictionary = layout.lines[i]
 			if end <= int(line.start):
 				break
 			var visible := String(p.text).substr(int(line.start), mini(int(line.end), end) - int(line.start))
 			var pos := Vector2(p.x - float(line.width) * 0.5, p.y + i * CAPTION_LINE_SPACING)
-			_draw_caption_line(visible, pos, CAPTION_FONT_SIZE, thickness, ink, edge)
+			_draw_caption_line(visible, pos, CAPTION_FONT_SIZE, thickness, ink, edge, painter)
 
 
 # 本文が出そろったときの行位置を先に決め、途中まで表示しても文字が動かないようにする。
@@ -1676,10 +1772,10 @@ func _caption_line_width(line: String, size_px: int) -> float:
 	return _caption_font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x
 
 
-func _draw_caption_line(line: String, pos: Vector2, size_px: int, thickness: int, ink: Color, edge: Color) -> void:
+func _draw_caption_line(line: String, pos: Vector2, size_px: int, thickness: int, ink: Color, edge: Color, painter: CanvasItem) -> void:
 	if thickness > 0 and edge.a > 0.0:
-		_captions.draw_string_outline(_caption_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, thickness, edge)
-	_captions.draw_string(_caption_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, ink)
+		painter.draw_string_outline(_caption_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, thickness, edge)
+	painter.draw_string(_caption_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, ink)
 
 
 # 表情は動きの文書の見本から選ぶ。
