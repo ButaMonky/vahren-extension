@@ -15,6 +15,7 @@ const Keyframes := preload("res://scripts/keyframes.gd")
 const Library := preload("res://scripts/library.gd")
 const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 const BattleCutscene := preload("res://scripts/battle_cutscene.gd")
+const CutsceneClock := preload("res://scripts/strategy/cutscene_clock.gd")
 const CutsceneCanvas := preload("res://scripts/strategy/cutscene_canvas.gd")
 
 var view
@@ -31,6 +32,14 @@ var _cutscene_item := -1
 var _cutscene_layer: CanvasLayer
 var _cutscene_cues: Array[Dictionary] = []
 var _cutscene_overlays: Dictionary = {}
+var battle_dialogue_enabled := false
+var _dialogue_cues: Array[Dictionary] = []
+var _dialogue_completed := {}
+var _dialogue := {}
+var _dialogue_clock: CutsceneClock.State
+var _dialogue_stops := PackedFloat64Array()
+var _dialogue_canvas: CutsceneCanvas
+var _dialogue_continue: Button
 var _layer: CanvasLayer
 var _modulate: CanvasModulate
 var _flash: ColorRect
@@ -108,6 +117,8 @@ func setup(p_view, p_camera: Camera2D, p_runner = null) -> void:
 	sim = view.sim
 	camera = p_camera
 	runner = p_runner if p_runner != null else sim.gimmicks
+	if is_instance_valid(_dialogue_canvas):
+		_pause_cutscene(_dialogue_canvas)
 	if _cutscene != null:
 		_pause_cutscene(_cutscene)
 	for canvas: CutsceneCanvas in _cutscene_overlays.values():
@@ -119,6 +130,12 @@ func setup(p_view, p_camera: Camera2D, p_runner = null) -> void:
 	_cutscene_layer = null
 	_cutscene_cues.clear()
 	_cutscene_overlays.clear()
+	_dialogue_cues.clear()
+	_dialogue_completed.clear()
+	_dialogue = {}
+	_dialogue_clock = null
+	_dialogue_canvas = null
+	_dialogue_continue = null
 	_items.clear()
 	_ground_tracks.clear()
 	_ground_poses = []
@@ -246,8 +263,13 @@ func _append_active_gimmicks() -> void:
 					it["sprites"] = list
 				"cutscene":
 					if BattleCutscene.playable(tr.get("shot")):
-						_cutscene_cues.append({"index": _items.size(), "start": start + maxf(0.0, float(tr.get("at", 0.0))),
-							"length": float(tr.shot.duration), "order": BattleCutscene.layer_order(tr)})
+						var at := maxf(0.0, float(tr.get("at", 0.0)))
+						if battle_dialogue_enabled and tr.get("pause_battle", false) == true:
+							_dialogue_cues.append({"id": "%d/%d" % [_seen_gimmicks - 1, index],
+								"tick": int(g.start) + ceili(at * runner.rate - 0.000001), "track": tr})
+						else:
+							_cutscene_cues.append({"index": _items.size(), "start": start + at,
+								"length": float(tr.shot.duration), "order": BattleCutscene.layer_order(tr)})
 				"flood":
 					if bool(tr.get("splash", true)) and _splash == null:
 						_make_splash()
@@ -307,8 +329,11 @@ func _add_cutscene_canvas(transparent: bool) -> CutsceneCanvas:
 
 
 func covers_battle_view() -> bool:
-	return not is_instance_valid(cutscene_preview_space) and is_instance_valid(_cutscene) \
-		and _cutscene.is_visible_in_tree() and _cutscene.draws_opaque_backdrop()
+	if is_instance_valid(cutscene_preview_space):
+		return false
+	if is_instance_valid(_dialogue_canvas) and _dialogue_canvas.draws_opaque_backdrop():
+		return true
+	return is_instance_valid(_cutscene) and _cutscene.is_visible_in_tree() and _cutscene.draws_opaque_backdrop()
 
 
 # 下見だけは地図編集の区画に収める。通常戦闘は画面全体を使う。
@@ -357,6 +382,122 @@ func _update_cutscene(index: int, local_time: float, play_audio: bool) -> void:
 		_present_cutscene(_cutscene, _items[index].tr.shot)
 	_cutscene.show()
 	_cutscene.seek(local_time, play_audio)
+
+
+func dialogue_active() -> bool:
+	return not _dialogue.is_empty()
+
+
+# 描画の秒ではなく完了した戦闘の刻みで開始する。早送りでも次の刻みに行く前に止まる。
+func begin_due_dialogue(tick: int) -> bool:
+	if dialogue_active():
+		return true
+	if not battle_dialogue_enabled or runner != sim.gimmicks:
+		return false
+	_append_active_gimmicks()
+	var due := {}
+	for cue in _dialogue_cues:
+		if cue.tick <= tick and not _dialogue_completed.has(cue.id) and (due.is_empty() or cue.tick < due.tick):
+			due = cue
+	if due.is_empty():
+		return false
+	_begin_dialogue(due)
+	return true
+
+
+func _begin_dialogue(cue: Dictionary) -> void:
+	_dialogue = cue
+	_dialogue_clock = CutsceneClock.State.new()
+	_dialogue_stops = CutsceneClock.stop_times(cue.track.shot)
+	_dialogue_canvas = _add_cutscene_canvas(BattleCutscene.layer_order(cue.track) != null)
+	_dialogue_canvas.z_index = 1
+	_present_cutscene(_dialogue_canvas, cue.track.shot)
+	_dialogue_continue = Button.new()
+	_dialogue_continue.name = "BattleDialogueContinue"
+	_dialogue_continue.text = "次へ　[Enter]"
+	_dialogue_continue.focus_mode = Control.FOCUS_NONE
+	_dialogue_continue.pressed.connect(continue_dialogue)
+	_dialogue_canvas.add_child(_dialogue_continue)
+	_dialogue_continue.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	_dialogue_continue.offset_left = -152
+	_dialogue_continue.offset_top = -54
+	_dialogue_continue.offset_right = -16
+	_dialogue_continue.offset_bottom = -16
+	advance_dialogue(0.0)
+
+
+func advance_dialogue(delta: float) -> void:
+	if not dialogue_active():
+		return
+	CutsceneClock.advance(_dialogue_clock, _dialogue_stops, float(_dialogue.track.shot.duration), delta)
+	var clock := {"e": _dialogue_clock.e, "stops": _dialogue_stops, "waits": _dialogue_clock.waits,
+		"play_loops": _dialogue_clock.waiting and not _dialogue_clock.finished}
+	_dialogue_canvas.seek(_dialogue_clock.t, not _dialogue_clock.waiting and not _dialogue_clock.finished, clock)
+	if _dialogue_clock.finished:
+		_dialogue_completed[_dialogue.id] = true
+		_dialogue = {}
+		_pause_cutscene(_dialogue_canvas)
+		_dialogue_canvas.queue_free()
+		_dialogue_canvas = null
+		_dialogue_continue = null
+		_dialogue_clock = null
+	else:
+		_dialogue_continue.visible = _dialogue_clock.waiting
+
+
+func continue_dialogue() -> void:
+	if dialogue_active() and _dialogue_clock.waiting:
+		CutsceneClock.release(_dialogue_clock)
+		advance_dialogue(0.0)
+
+
+# 戦闘の記録には描画側の状態として保存し、ループの経過時間とクリック待ちも戻す。
+func dialogue_state() -> Dictionary:
+	var result := {"completed": _dialogue_completed.keys()}
+	if dialogue_active():
+		result["id"] = _dialogue.id
+		result["clock"] = _dialogue_clock.to_dict()
+	return result
+
+
+func restore_dialogue_state(state: Variant, tick: int) -> void:
+	if not state is Dictionary:
+		return
+	var completed: Variant = state.get("completed", [])
+	for cue in _dialogue_cues:
+		if cue.tick > tick:
+			continue
+		if completed is Array and cue.id in completed:
+			_dialogue_completed[cue.id] = true
+		elif cue.id == state.get("id") and not dialogue_active():
+			_begin_dialogue(cue)
+			if not dialogue_active():
+				continue
+			var seconds := float(cue.track.shot.duration)
+			var clock: Variant = state.get("clock")
+			if _valid_dialogue_clock(clock, seconds):
+				_dialogue_clock = CutsceneClock.State.from_dict(clock, seconds)
+				advance_dialogue(0.0)
+
+
+func _valid_dialogue_clock(clock: Variant, duration: float) -> bool:
+	if not clock is Dictionary or not _clock_number(clock.get("t"), duration) \
+			or not _clock_number(clock.get("e"), INF) or not clock.get("waiting") is bool \
+			or clock.get("finished") != false:
+		return false
+	var waits: Variant = clock.get("waits")
+	var next: Variant = clock.get("next_stop")
+	if not waits is Array or waits.size() != _dialogue_stops.size() \
+			or not waits.all(func(value: Variant) -> bool: return _clock_number(value, INF)) \
+			or not _clock_number(next, _dialogue_stops.size()) or next != floorf(next):
+		return false
+	if clock.get("waiting") == true:
+		return int(next) < _dialogue_stops.size() and is_equal_approx(float(clock.t), _dialogue_stops[int(next)])
+	return not clock.get("finished", false)
+
+
+func _clock_number(value: Variant, upper: float) -> bool:
+	return (value is int or value is float) and is_finite(value) and value >= 0.0 and value <= upper
 
 
 # ---------- 毎フレーム ----------

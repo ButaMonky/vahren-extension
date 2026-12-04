@@ -550,6 +550,13 @@ func _build_props() -> void:
 		_props.add_child(editor.make_note(String(tr.get("shot_name", "演出を選んでください。"))))
 		_props.add_child(editor._button("演出を読み込む…", _choose_cutscene_file.bind(tr)))
 		_add_cutscene_order(tr)
+		var pause := CheckBox.new()
+		pause.name = "BattleCutscenePause"
+		pause.text = "演出中は戦闘を止める"
+		pause.button_pressed = tr.get("pause_battle", false) == true
+		pause.tooltip_text = "演出とクリック送りだけが進み、戦闘と制限時間は演出が終わるまで止まります。"
+		pause.toggled.connect(func(enabled: bool): _set_field(tr, "pause_battle", enabled))
+		_props.add_child(pause)
 
 
 # 重ねたい演出だけに順番を保存する。

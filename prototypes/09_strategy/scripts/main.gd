@@ -152,8 +152,8 @@ func _ready() -> void:
 		sim = resumed.sim
 		_setup_battle_view()
 		_restore_battle_view(resumed.view)
-		paused = true
-		_save_status.text = "保存した戦闘を再開しました。Spaceで続けます。"
+		paused = not gimmick_view.dialogue_active()
+		_save_status.text = "保存した戦闘を再開しました。Spaceで続けます。" if paused else ""
 	# 戦闘の曲：城の地図（城門などの持ち主つきの物がある）なら城の曲、ボスがいればボスの曲
 	var boss := false
 	for s in data["stage"]["squads"]:
@@ -191,6 +191,7 @@ func _setup_battle_view() -> void:
 	view.selected = {}
 	minimap.setup(view, camera, m.terrain_defs)
 	view.minimap = minimap
+	gimmick_view.battle_dialogue_enabled = true
 	gimmick_view.setup(view, camera)
 	_acc = 0.0
 
@@ -224,7 +225,8 @@ func _save_battle(suspend: bool) -> void:
 		return
 	var at: Vector2 = view.screen_to_map(camera.position)
 	if not Bridge.save_active_battle(sim, seed_value,
-			{"x": at.x, "y": at.y, "zoom": zoom_i, "speed": speed_i}, data.get(TerrainLua.SAVED_EFFECTS, [])):
+			{"x": at.x, "y": at.y, "zoom": zoom_i, "speed": speed_i,
+				"dialogue": gimmick_view.dialogue_state()}, data.get(TerrainLua.SAVED_EFFECTS, [])):
 		_save_status.text = Bridge.save_problem
 		return
 	_save_status.text = "戦闘をすばやく 0 に保存しました。"
@@ -240,6 +242,7 @@ func _save_battle(suspend: bool) -> void:
 func _restore_battle_view(saved: Variant) -> void:
 	camera.position = view.map_center()
 	if saved is Dictionary:
+		gimmick_view.restore_dialogue_state(saved.get("dialogue"), sim.tick)
 		var x: Variant = saved.get("x")
 		var y: Variant = saved.get("y")
 		if (x is float or x is int) and (y is float or y is int) and is_finite(float(x)) and is_finite(float(y)):
@@ -264,7 +267,10 @@ func _restore_battle_view(saved: Variant) -> void:
 var _tab_fade := false   # Tab を押している間、木などを薄くしている
 
 func _process(delta: float) -> void:
-	if not paused:
+	var in_dialogue := gimmick_view.dialogue_active()
+	if not in_dialogue and not paused and sim.winner == -1:
+		in_dialogue = gimmick_view.begin_due_dialogue(sim.tick)
+	if not paused and not in_dialogue:
 		_acc += delta * SPEEDS[speed_i]
 		var step_t: float = sim.dt
 		var guard := 0
@@ -277,7 +283,10 @@ func _process(delta: float) -> void:
 			_step_ms = _step_ms * 0.9 + (Time.get_ticks_usec() - t0) / 1000.0 * 0.1
 			view.on_step()
 			guard += 1
-		if guard >= 8:
+			if gimmick_view.runner != sim.gimmicks or (sim.winner == -1 and gimmick_view.begin_due_dialogue(sim.tick)):
+				in_dialogue = gimmick_view.dialogue_active()
+				break
+		if in_dialogue or guard >= 8:
 			_acc = 0.0   # 計算が追いつかないときは、遅れを捨てる（ゆっくり進む）
 	# 計算側からの知らせ（マップの切り替え）
 	for ev in sim.view_events:
@@ -315,11 +324,21 @@ func _process(delta: float) -> void:
 	if not sim.gimmicks.changed.is_empty():
 		view.terrain_changed(sim.gimmicks.changed)
 		sim.gimmicks.changed.clear()
-	gimmick_view.update(sim.tick * sim.dt + (0.0 if paused else _acc), delta, not paused)
+	if in_dialogue:
+		_acc = 0.0
+		_left_down = false
+		_panning = false
+		if box.active:
+			box.active = false
+			box.queue_redraw()
+		gimmick_view.advance_dialogue(delta)
+	var battle_delta := 0.0 if in_dialogue else delta
+	gimmick_view.update(sim.tick * sim.dt + (0.0 if paused or in_dialogue else _acc), battle_delta,
+		not paused and not in_dialogue)
 	# 全面演出が隠す描画だけ省く。戦闘と戦場の更新はそのまま続ける。
 	var show_battle := not gimmick_view.covers_battle_view()
 	view.visible = show_battle
-	(hud.get_parent() as CanvasLayer).visible = show_battle
+	(hud.get_parent() as CanvasLayer).visible = show_battle and not in_dialogue
 	# Tab を押している間は、木・飾りをまとめて網点で薄くする（部隊を見失ったとき）
 	var typing := is_instance_valid(_hit_log) and _hit_log.editing_filter()
 	var tab := not typing and Input.is_key_pressed(KEY_TAB)
@@ -329,7 +348,7 @@ func _process(delta: float) -> void:
 	var pan := Vector2(
 		Input.get_axis("ui_left", "ui_right") + float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
 		Input.get_axis("ui_up", "ui_down") + float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
-	if not typing:
+	if not typing and not in_dialogue:
 		camera.position += pan * 600.0 * delta / camera.zoom.x
 	# 画面に映っている範囲（少し広めに）。この外のユニットや木は描かない
 	var vs := get_viewport_rect().size / camera.zoom
@@ -338,7 +357,7 @@ func _process(delta: float) -> void:
 	for sid in view.selected.keys():
 		if sim.squad_alive[sid] == 0:
 			view.selected.erase(sid)
-	view.advance(delta)
+	view.advance(battle_delta)
 	_fps_t += delta
 	_fps_frames += 1
 	if _fps_t >= 0.5:
@@ -430,6 +449,14 @@ func _start_hit_log() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if gimmick_view.dialogue_active():
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F5:
+			_save_battle(false)
+		elif (event.is_action_pressed("ui_accept") and not event.is_echo()) or (
+				event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed):
+			gimmick_view.continue_dialogue()
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F8:
 			if is_instance_valid(_hit_log) and _hit_log.visible:
