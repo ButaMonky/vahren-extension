@@ -3,6 +3,7 @@
 extends "res://tests/check_motion_maker.gd"
 
 const SAMPLE := "res://library/共通/motions/workshop_spearman/motion.json"
+const JSON_FLOAT_TOLERANCE := 1e-15
 
 
 # 制作画面のボタンからグラフを開き、見本の回転と伸びを順に編集する。
@@ -136,8 +137,16 @@ func _round_trip(maker: Maker) -> void:
 	maker._load_draft(path)
 	_select_lane(maker, "rotation")
 	maker.seek(0.25)
+	var after: Dictionary = maker.current_clip()
 	_verify("保存して読み直すと全キーと取っ手、途中の回転角を再現する",
-		maker.current_clip() == before and absf(_angle(maker) - lerpf(-5.0, 25.0, 0.6875)) < 0.03)
+		_matches_saved_clip(before, after) and absf(_angle(maker) - lerpf(-5.0, 25.0, 0.6875)) < 0.03)
+	var edited: Dictionary = before.duplicate(true)
+	var edited_key: Array = edited.tracks.chest.rotation[1]
+	edited_key[3][0] += 1e-10
+	_verify("再読込の比較で取っ手の数値の変化を検出する", not _matches_saved_clip(before, edited))
+	edited_key[3][0] = before.tracks.chest.rotation[1][3][0]
+	edited_key[3].pop_back()
+	_verify("再読込の比較で取っ手の欠落を検出する", not _matches_saved_clip(before, edited))
 	maker.seek(0.32)
 	_verify("保存して読み直した槍先にも64%の伸びが残る", absf(_tip_ratio(maker) - 0.64) < 0.001)
 	var parts := path.get_basename() + "_parts"
@@ -145,6 +154,33 @@ func _round_trip(maker: Maker) -> void:
 		DirAccess.remove_absolute(parts.path_join(file))
 	DirAccess.remove_absolute(parts)
 	DirAccess.remove_absolute(path)
+
+
+# JSON の読み戻しで生じる64ビット浮動小数点の丸めだけを許容する。
+# 辞書のキー、配列の長さと順番、値の型、文字列は完全に一致させる。
+func _matches_saved_clip(before: Variant, after: Variant) -> bool:
+	var value_type := typeof(before)
+	if value_type != typeof(after):
+		return false
+	match value_type:
+		TYPE_DICTIONARY:
+			if before.size() != after.size():
+				return false
+			for key in before:
+				if not after.has(key) or not _matches_saved_clip(before[key], after[key]):
+					return false
+		TYPE_ARRAY:
+			if before.size() != after.size():
+				return false
+			for index in before.size():
+				if not _matches_saved_clip(before[index], after[index]):
+					return false
+		TYPE_FLOAT:
+			var scale := maxf(1.0, maxf(absf(before), absf(after)))
+			return absf(before - after) <= JSON_FLOAT_TOLERANCE * scale
+		_:
+			return before == after
+	return true
 
 
 # まだキーのない帯と、手書き素材の単独キーでも値を変えずに扱える。
