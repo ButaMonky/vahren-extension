@@ -13,6 +13,7 @@ const COMPOSITE := preload("res://shaders/cutscene_filter_composite.gdshader")
 const GENERATE := preload("res://shaders/cutscene_filter_generate.gdshader")
 const WARP := preload("res://shaders/cutscene_filter_warp.gdshader")
 const LIGHT := preload("res://shaders/cutscene_filter_light.gdshader")
+const DISPLACE := preload("res://shaders/cutscene_filter_displace.gdshader")
 
 const MAX_FILTERS := 16
 const MAX_PADDING := 512
@@ -46,6 +47,10 @@ const TYPES := {
 	"lens_flare": {"center_x": 30.0, "center_y": 30.0, "rays": 12.0, "ray_length": 40.0, "ray_width": 0.6, "jitter": 40.0, "rotation": 0.0,
 		"core": 5.0, "streak": 80.0, "ghosts": 6.0, "ghost_size": 8.0, "halo_radius": 35.0, "halo_width": 4.0, "sparkles": 16.0,
 		"color": "#ffd9a0ff", "streak_color": "#9fc8ffff", "intensity": 100.0, "seed": 0.0, "light_only": false},
+	# ここから #868：ずらし。半径・太さ・強さは元の絵の px。
+	"shockwave": {"center_x": 50.0, "center_y": 50.0, "radius": 120.0, "width": 40.0, "strength": 20.0, "blur": 50.0,
+		"chroma": 0.0, "brightness": 0.0, "falloff": 0.0},
+	"displacement_map": {"mode": "gradient", "amount_x": 20.0, "amount_y": 20.0, "filters": []},
 }
 
 # 文字で選ぶ項目の選択肢。
@@ -53,6 +58,7 @@ const CHOICES := {
 	"wave_warp.wave": ["sine", "semicircle", "noise"],
 	"polar.mode": ["rect_to_polar", "polar_to_rect"],
 	"matte.mode": ["luma", "alpha"],
+	"displacement_map.mode": ["gradient", "luma"],
 }
 
 # 数値の範囲（検査用）。
@@ -62,6 +68,9 @@ const TYPE_RANGES := {
 	"radial_streaks.width": [1.0, 400.0],
 	"light_rays.width": [0.0, 100.0],
 	"light_rays.length": [0.0, 400.0],
+	"shockwave.width": [1.0, 4000.0],
+	"shockwave.brightness": [0.0, 100.0],
+	"shockwave.strength": [-1000.0, 1000.0],
 }
 
 const RANGES := {
@@ -80,6 +89,8 @@ const RANGES := {
 	"intensity": [0.0, 1000.0], "rays": [0.0, 32.0], "jitter": [0.0, 100.0], "rotation": [-3600.0, 3600.0], "core": [0.0, 200.0],
 	"ray_length": [0.0, 400.0], "ray_width": [0.0, 100.0], "streak": [0.0, 1000.0], "ghosts": [0.0, 12.0], "ghost_size": [0.0, 200.0],
 	"halo_radius": [0.0, 400.0], "halo_width": [0.0, 200.0], "sparkles": [0.0, 32.0],
+	"radius": [0.0, 8000.0], "chroma": [-200.0, 200.0], "falloff": [0.0, 100.0],
+	"amount_x": [-1000.0, 1000.0], "amount_y": [-1000.0, 1000.0],
 }
 
 var output: Texture2D
@@ -354,6 +365,36 @@ func _build_filter(index: Dictionary, input: SubViewport) -> SubViewport:
 				m.set_shader_parameter("halo_radius", float(v.halo_radius) / 100.0)
 				m.set_shader_parameter("halo_width", float(v.halo_width) / 100.0)
 				m.set_shader_parameter("sparkles", int(v.sparkles)))
+		"shockwave":
+			return _step(input, DISPLACE, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				var out := Vector2(output_size)
+				var pad := Vector2(padding, padding)
+				var inner_size := out - pad * 2.0
+				m.set_shader_parameter("mode", 0)
+				m.set_shader_parameter("area", Vector4(pad.x / out.x, pad.y / out.y, inner_size.x / out.x, inner_size.y / out.y))
+				m.set_shader_parameter("center", Vector2(float(v.center_x), float(v.center_y)) / 100.0)
+				m.set_shader_parameter("radius", float(v.radius))
+				m.set_shader_parameter("ring_width", float(v.width))
+				m.set_shader_parameter("strength", float(v.strength))
+				m.set_shader_parameter("softness", float(v.blur) / 100.0)
+				m.set_shader_parameter("chroma", float(v.chroma))
+				m.set_shader_parameter("brightness", float(v.brightness) / 100.0)
+				m.set_shader_parameter("falloff", float(v.falloff) / 100.0)
+				m.set_shader_parameter("max_radius", inner_size.length() * 0.5))
+		"displacement_map":
+			# matte と同じく、中の手順で透明な画面からずらしの元の絵を作る。
+			var blank := _new_pass(input, null)
+			var source_map: SubViewport = blank.viewport
+			for child: Dictionary in _enabled(index.get("properties", {}).get("filters", [])):
+				source_map = _build_filter(child, source_map)
+			var result := _step(source_map, DISPLACE, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				m.set_shader_parameter("mode", 1)
+				m.set_shader_parameter("map_mode", 1 if v.mode == "luma" else 0)
+				m.set_shader_parameter("amount", Vector2(float(v.amount_x), float(v.amount_y))))
+			# 読む絵は元の絵（input）、ずらしの元は中の手順の絵。
+			_passes.back().rect.texture = input.get_texture()
+			_passes.back().material.set_shader_parameter("map", source_map.get_texture())
+			return result
 	return input
 
 
@@ -437,7 +478,8 @@ static func padding_for(filters: Array) -> int:
 				total += most.call("height")
 			"directional_blur":
 				total += most.call("length") * 0.75
-	return mini(int(ceil(total)) + 2, MAX_PADDING)
+	# 広がる物が無ければ余白は付けない（元の絵と同じ大きさのまま）。
+	return 0 if total <= 0.0 else mini(int(ceil(total)) + 2, MAX_PADDING)
 
 
 # 保存の形の検査。問題が無ければ空の文字。
@@ -457,7 +499,7 @@ static func validate(filters: Variant) -> String:
 			if key == "filters":
 				var inner := validate(value)
 				if not inner.is_empty():
-					return "マットの中：" + inner
+					return ("マットの中：" if filter.type == "matte" else "ずらしの元の中：") + inner
 				continue
 			var choice_key := "%s.%s" % [filter.type, key]
 			if CHOICES.has(choice_key) and not CHOICES[choice_key].has(value):
