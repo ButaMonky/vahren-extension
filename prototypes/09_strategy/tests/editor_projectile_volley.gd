@@ -71,6 +71,7 @@ func _run() -> void:
 		and second.age < first.age and after.phase == "recovery" and after.fired == 3
 		and complete.phase == "finished" and preview.call("volley_state") == before,
 		"目盛りで溜め・連射・硬直・終了をたどり、巻き戻すと元に戻る")
+	await _check_interruption_preview(dialog, timeline, preview, skill)
 	var path := "user://volley-editor-%d.json" % Time.get_ticks_usec()
 	toggle.button_pressed = false
 	_check(not strip.visible and not skill.has("projectile_volley")
@@ -109,6 +110,58 @@ func _run() -> void:
 	if "--author-only" not in OS.get_cmdline_user_args():
 		await _battle(reopened)
 	_finish()
+
+
+func _check_interruption_preview(dialog: Node, seek: HSlider, preview: Control, skill: Dictionary) -> void:
+	var choice := dialog.find_child("SkillVolleyPreviewTarget", true, false) as OptionButton
+	var tick := dialog.find_child("SkillVolleyPreviewTargetTick", true, false) as SpinBox
+	if not _check(choice != null and tick != null and not tick.editable,
+			"連射の下見には対象の変化を指定する欄があり、初期状態では刻み欄を無効にする"):
+		return
+	var windup := _number(dialog, "Windup")
+	var interval := _number(dialog, "ShotInterval")
+	var recovery := _number(dialog, "Recovery")
+	var original := Vector3(windup.value, interval.value, recovery.value)
+	# 実戦試験 check_projectile_volley の中断例と同じ時刻で比べる。
+	windup.value = 0.2
+	interval.value = 0.4
+	recovery.value = 0.5
+	var data := skill.duplicate(true)
+	tick.value = 7
+	for cause in [1, 2]:
+		choice.select(cause)
+		choice.item_selected.emit(cause)
+		seek.value = 0.59
+		var waiting: Dictionary = preview.call("volley_state")
+		seek.value = 0.60
+		var canceled: Dictionary = preview.call("volley_state")
+		_check(waiting.fired == 1 and not waiting.canceled and canceled.fired == 1
+			and canceled.canceled and canceled.cancel_tick == 18 and canceled.phase == "recovery"
+			and is_equal_approx(canceled.age, 12.0 / 30.0) and is_equal_approx(canceled.recovery_end, 33.0 / 30.0),
+			"対象の無効化の後、次の発射で中断し、発射済みの数を保つ: " + choice.text)
+		seek.value = 1.10
+		_check(preview.call("volley_state").phase == "finished", "実戦と同じ33刻み目で硬直が終わる")
+		seek.value = 0.20
+		_check(preview.call("volley_state").fired == 1 and not preview.call("volley_target_is_invalid"),
+			"巻き戻せば対象が有効だった最初の発射を再現する")
+	var capture := OS.get_environment("VAHREN_VOLLEY_INTERRUPTION_CAPTURE")
+	if not capture.is_empty() and DisplayServer.get_name() != "headless":
+		seek.value = 0.72
+		await process_frame
+		await RenderingServer.frame_post_draw
+		_check(dialog.get_texture().get_image().save_png(capture) == OK, "中断した連射の画面を保存する")
+	tick.value = 6
+	seek.value = 0.20
+	var before_first: Dictionary = preview.call("volley_state")
+	_check(before_first.fired == 0 and before_first.canceled and before_first.age < 0.0,
+		"最初の発射と同じ刻みに対象を失っても弾は出ない")
+	choice.select(0)
+	choice.item_selected.emit(0)
+	_check(not tick.editable and preview.call("volley_state").fired == 1 and skill == data,
+		"対象を元に戻せば通常の発射になり、下見の操作では技のデータを変えない")
+	windup.value = original.x
+	interval.value = original.y
+	recovery.value = original.z
 
 
 # 制作して保存した技を通常戦闘で使い、発射した弾の数と硬直を読む。
