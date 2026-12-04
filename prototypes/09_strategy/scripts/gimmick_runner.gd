@@ -24,6 +24,8 @@ var _floods: Array = []
 var _slides: Array = []
 var _pending: Array[Dictionary] = []
 var _object_changes: Array[Dictionary] = []
+var _marches: Dictionary[int, Array] = {}
+var _first_march_tick := 1
 var object_track_changed := false # 下見では物の描画一覧も更新する
 var _preview_floods: Array = []
 var _preview_slides: Array = []
@@ -114,6 +116,8 @@ func _set_preview_intervals() -> void:
 
 
 func _reset_tracks(list: Array, base_tick: int) -> void:
+	_marches.clear()
+	_first_march_tick = base_tick + 1
 	gimmicks.clear()
 	_floods.clear()
 	_slides.clear()
@@ -140,6 +144,8 @@ func _reset_tracks(list: Array, base_tick: int) -> void:
 
 func _activate(data: Dictionary, start: int) -> void:
 	gimmicks.append({"data": data, "start": start})
+	if sim != null:
+		_queue_marches(data, start, _first_march_tick)
 	for tr in data.get("tracks", []):
 		match String(tr["type"]):
 			"flood":
@@ -151,6 +157,42 @@ func _activate(data: Dictionary, start: int) -> void:
 					_add_hazard(tr, start)
 			"object_change":
 				_object_changes.append({"track": tr, "tick": _tick_of(start, float(tr.get("at", 0.0)))})
+
+
+# 開始済みの台本だけから、まだ実行していない移動命令を組み立て直す。
+func restore_marches(after_tick: int, base_tick: int) -> void:
+	_marches.clear()
+	_first_march_tick = base_tick + 1
+	for entry: Dictionary in gimmicks:
+		_queue_marches(entry.data, entry.start, after_tick + 1)
+
+
+func _queue_marches(data: Dictionary, start: int, earliest: int) -> void:
+	for track: Dictionary in data.get("tracks", []):
+		if track.get("type") != "person_march":
+			continue
+		var time: Variant = track.get("at")
+		var person: Variant = track.get("person")
+		var area: Variant = track.get("area")
+		if not (time is float or time is int) or not is_finite(float(time)) or time < 0 or time > 9999:
+			continue
+		if not person is String or person.is_empty() or not area is String or area.is_empty():
+			continue
+		var due := maxi(_first_march_tick, _tick_of(start, float(time)))
+		if due >= earliest:
+			var orders: Array = _marches.get_or_add(due, [])
+			orders.append(track)
+
+
+func _step_marches(tick: int) -> void:
+	if not _marches.has(tick):
+		return
+	var orders: Array = _marches[tick]
+	_marches.erase(tick)
+	for track: Dictionary in orders:
+		var area: Rect2i = map.areas.get(track.area, Rect2i())
+		if area.has_area():
+			sim.march_person(track.person, Vector2(area.position) + Vector2(area.size) * 0.5)
 
 
 # 台本は並び順に1回だけ発動する。対象が同じ待機台本は人数を共有する。
@@ -489,6 +531,7 @@ func step(tick: int) -> void:
 		if battle != null or (tick >= sl.first and tick <= sl.last):
 			_step_slide(sl, tick, out)
 	if out.is_empty():
+		_step_marches(tick)
 		return
 	var keys: Array = out.keys()
 	if battle != null:
@@ -506,3 +549,4 @@ func step(tick: int) -> void:
 			changed.append(Vector2i(i % map.width, i / map.width))
 	if battle != null:
 		battle.update_cell_kinds(cells)
+	_step_marches(tick)

@@ -707,6 +707,17 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 	var kind: String = f["kind"]
 	_props.add_child(editor.make_label(String(f["label"])))
 	match kind:
+		"text":
+			var field := LineEdit.new()
+			field.name = "GimmickTrack_" + k
+			field.text = String(tr.get(k, ""))
+			var save := func() -> void:
+				var value := field.text.strip_edges()
+				if tr.get(k, "") != value:
+					_set_field(tr, k, value)
+			field.text_submitted.connect(func(_text: String) -> void: save.call())
+			field.focus_exited.connect(save)
+			_props.add_child(field)
 		"number":
 			_props.add_child(_spin(float(tr.get(k, 0)), f["min"], f["max"], f["step"], func(v: float) -> void: _set_field(tr, k, v)))
 		"bool":
@@ -717,6 +728,8 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 			_props.add_child(cb)
 		"choice":
 			var ob := OptionButton.new()
+			if tr.type == "person_march":
+				ob.name = "GimmickTrack_" + k
 			var cs := Schema.choices(String(f["choices"]), editor)
 			var carried := k == "anim" and GimmickSprites.has_reference(tr)
 			var id := String(tr.get(k, ""))
@@ -1015,6 +1028,10 @@ func draw_projected_preview(node: Node2D, surface) -> void:
 				continue
 		var col := Schema.color(String(tr["type"]))
 		var a := 0.9 if sel or (_preview and tr["type"] == "hazard") else 0.3
+		if tr["type"] == "person_march" and sel:
+			var destination: Rect2i = editor.map.areas.get(tr.get("area", ""), Rect2i())
+			if destination.has_area():
+				editor.draw_ground_rect(node, destination, Color(col, a), Color(col, 0.15), surface)
 		for k in ["area", "rect"]:
 			if tr.has(k) and tr[k] is Array and tr[k].size() == 2 and tr[k][0] is Array:
 				var r: Array = tr[k]

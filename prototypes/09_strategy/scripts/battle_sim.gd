@@ -683,6 +683,14 @@ func battle_person_state(id: String) -> String:
 	return state
 
 
+# 台本の命令は戦闘の刻みに発行する。プレイヤーの操作履歴には加えない。
+func march_person(id: String, destination: Vector2) -> void:
+	var squads: Array = _battle_person_slots.get(id, [])
+	if squads.size() != 1 or battle_person_state(id) != "alive":
+		return
+	native.order_move(squads[0], destination)
+
+
 # 変身の姿も開始時に登録し、復元側の兵種表と一致させる。
 func _register_awakenings(programs: Array, skills: Dictionary, unit_defs: Dictionary, ids: Dictionary, catalog: Dictionary) -> void:
 	awakening_types.clear()
@@ -1378,6 +1386,8 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	for i in map.terrain.size():
 		_selected[i] = _terrain_numbers[map.cover.get(i, map.terrain[i])]
 	gimmicks.gimmicks = started
+	var base_tick := 0 if _checkpoint_route.is_empty() else int(_checkpoint_route[-1][1])
+	gimmicks.restore_marches(native.get_tick(), base_tick)
 	gimmicks._floods = floods
 	gimmicks._pending = monitors
 	gimmicks._slides = state.slides
