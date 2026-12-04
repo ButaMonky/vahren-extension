@@ -109,6 +109,7 @@ func _ready() -> void:
 	_tile_world=String(data.map.get("world",""))
 	view = BattleView.new()
 	view.windowed_terrain = true
+	view.restrict_object_atlas = true
 	add_child(view)
 	add_child(camera)
 	add_child(gimmick_view)
