@@ -29,6 +29,8 @@ const EXAMPLES := [
 		"return caster_hp() * 2 <= caster_max_hp()"],
 	["hit", "apply_status(effect_id)", "実際に命中した相手に継続効果を要求します。戻り値なし。hit_damage() は今回のダメージです。slow は登録した効果IDに置き換えられます。",
 		'if hit_damage() >= 8 then\n    apply_status("slow")\nend'],
+	["hit", "remove_status(effect_id)", "命中した相手に付いている状態を解除します。b04_guard は登録済みの効果IDに置き換えられます。",
+		'remove_status("b04_guard")'],
 	["terrain", "battle_weather()", "戦闘開始時の天気IDを文字列で返します。add_terrain_effect(効果ID, 重数) で登録済みの地形効果を指定します。",
 		'if battle_weather() == "rain" then\n    add_terrain_effect("slow", 1)\nend'],
 	["terrain", "log(message)", "文字列または数値をログに出します。戻り値なし。terrain_id は現在の地形IDです。",
@@ -48,6 +50,23 @@ var _signature := Label.new()
 var _detail := Label.new()
 var _example := TextEdit.new()
 var _copy := Button.new()
+var _insert: Button
+var _source: TextEdit
+var _initial_context := ""
+
+
+static func add_source_button(parent: Control, source: TextEdit, context: String) -> void:
+	var button := Button.new()
+	button.name = &"LuaSourceReference"
+	button.text = "Lua関数一覧…"
+	button.tooltip_text = "この欄で使える関数を探して、例を挿入できます。"
+	button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	button.pressed.connect(func():
+		var reference := new()
+		reference._source = source
+		reference._initial_context = context
+		source.add_child(reference))
+	parent.add_child(button)
 
 
 func _ready() -> void:
@@ -66,6 +85,8 @@ func _ready() -> void:
 	for key: String in CONTEXTS:
 		_contexts.add_item(CONTEXTS[key])
 		_contexts.set_item_metadata(_contexts.item_count - 1, key)
+		if key == _initial_context:
+			_contexts.select(_contexts.item_count - 1)
 	_contexts.item_selected.connect(func(_index: int): _filter())
 	filter.add_child(_contexts)
 	_search.name = &"LuaReferenceSearch"
@@ -96,7 +117,16 @@ func _ready() -> void:
 	_copy.text = "例をコピー"
 	_copy.size_flags_horizontal = Control.SIZE_SHRINK_END
 	_copy.pressed.connect(func(): DisplayServer.clipboard_set(_example.text))
-	details.add_child(_copy)
+	var actions := HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_END
+	details.add_child(actions)
+	actions.add_child(_copy)
+	if is_instance_valid(_source):
+		_insert = Button.new()
+		_insert.name = &"LuaReferenceInsert"
+		_insert.text = "例を挿入"
+		_insert.pressed.connect(_insert_example)
+		actions.add_child(_insert)
 	_filter()
 	popup_centered.call_deferred(Vector2i(940, 560))
 	_search.grab_focus.call_deferred()
@@ -123,6 +153,8 @@ func _filter() -> void:
 		_detail.text = ""
 		_example.clear()
 		_copy.disabled = true
+		if _insert != null:
+			_insert.disabled = true
 
 
 # 実行場所と引数の説明を、コピー対象のLua本文と並べて表示する。
@@ -132,3 +164,14 @@ func _show_example(index: int) -> void:
 	_detail.text = "%s\n%s" % [CONTEXTS[entry[0]], entry[2]]
 	_example.text = entry[3]
 	_copy.disabled = false
+	if _insert != null:
+		_insert.disabled = not (_source.editable and entry[0] == _initial_context)
+
+
+func _insert_example() -> void:
+	if _insert.disabled or not _source.editable:
+		return
+	_source.insert_text_at_caret(_example.text)
+	hide()
+	_source.grab_focus.call_deferred()
+	queue_free()
