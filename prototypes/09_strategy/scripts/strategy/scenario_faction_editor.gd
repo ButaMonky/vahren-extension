@@ -15,6 +15,7 @@ var _notice: Label
 var _initiative: SpinBox
 var _money: SpinBox
 var _neutral: CheckBox
+var _dormant: CheckBox
 
 
 func _ready() -> void:
@@ -71,6 +72,12 @@ func _ready() -> void:
 	_neutral.tooltip_text = "行動順に入らず、攻めてきません。野盗や留守番の拠点などに使います。"
 	_neutral.toggled.connect(func(on: bool): _set_field("neutral", on))
 	layout.add_child(_neutral)
+	_dormant = CheckBox.new()
+	_dormant.name = "StrategyFactionDormant"
+	_dormant.text = "休眠（開始時は選べず、章の途中で登場する）"
+	_dormant.tooltip_text = "中立ではなく、開始時の拠点を持たない勢力に指定できます。"
+	_dormant.toggled.connect(func(on: bool): _set_field("dormant", on))
+	layout.add_child(_dormant)
 	_notice = _label(layout, "")
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_refresh()
@@ -96,13 +103,16 @@ func _select_faction(index: int) -> void:
 	_name_field.editable = editable
 	_remove.disabled = not editable
 	_color.disabled = not editable
-	_capital.disabled = not editable
+	var dormant := bool(faction.get("dormant", false))
+	_capital.disabled = not editable or dormant
 	for control: Control in [_initiative, _money]:
 		(control as SpinBox).editable = editable
-	_neutral.disabled = not editable
+	_neutral.disabled = not editable or dormant
 	_initiative.set_value_no_signal(float(faction.get("initiative", 50)))
 	_money.set_value_no_signal(float(faction.get("money", 0)))
 	_neutral.set_pressed_no_signal(bool(faction.get("neutral", false)))
+	_dormant.set_pressed_no_signal(dormant)
+	_dormant.disabled = not editable or _neutral.button_pressed
 	_name_field.text = faction.get("name", "")
 	_color.color = Color(String(faction.get("color", "#4877c9")))
 	_capital.clear()
@@ -119,7 +129,11 @@ func _select_faction(index: int) -> void:
 			_capital.set_item_metadata(i, base.id)
 			if base.id == faction.get("capital", ""):
 				_capital.select(i)
-	_notice.text = "拠点の「持ち主」でこの勢力を選ぶと、本拠地の候補に出ます。" if _capital.item_count == 1 else ""
+	if dormant:
+		_notice.text = "章の自動処理で activate_faction(勢力ID, 本拠地ID) を呼び、同じ処理内で transfer_base で本拠地を渡します。所属を変える人材は transfer_person で移します。"
+	else:
+		_dormant.disabled = _dormant.disabled or _capital.item_count > 1
+		_notice.text = "拠点の「持ち主」でこの勢力を選ぶと、本拠地の候補に出ます。" if _capital.item_count == 1 else ""
 
 
 # 過去の指定が見つからなくても表示に残し、選び直すまでデータを保持する。
@@ -220,6 +234,8 @@ func _set_field(key: String, value: Variant) -> void:
 		faction.erase(key)
 	else:
 		faction[key] = value
+	if key in ["neutral", "dormant"]:
+		_select_faction(_active)
 	edited.emit()
 
 

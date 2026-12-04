@@ -72,7 +72,7 @@ func new_game(p_seed: int) -> void:
 	factions = []
 	for f in scenario["factions"]:
 		var nf: Dictionary = f.duplicate(true)
-		nf["alive"] = true
+		nf["alive"] = not bool(nf.get("dormant", false))
 		nf["money"] = int(nf.get("money", 0))
 		factions.append(nf)
 	persons.clear()
@@ -275,12 +275,15 @@ static func _fortress_map_problem(castle: Dictionary) -> String:
 static func _faction_change_problem(changes: Array, current_bases: Array, current_factions: Array,
 		current_persons: Array) -> String:
 	var active := {}
+	var dormant := {}
+	var activated_capitals := {}
 	var leaders := {}
 	var base_owners := {}
 	var person_factions := {}
 	var transfers := {}
 	for entry: Dictionary in current_factions:
-		active[entry.id] = bool(entry.get("alive", true))
+		dormant[entry.id] = bool(entry.get("dormant", false))
+		active[entry.id] = bool(entry.get("alive", not dormant[entry.id]))
 		if not String(entry.get("leader_person", "")).is_empty():
 			leaders[entry.id] = entry.leader_person
 	for entry: Dictionary in current_bases:
@@ -291,6 +294,14 @@ static func _faction_change_problem(changes: Array, current_bases: Array, curren
 	for row: Variant in changes:
 		if not row is Array or row.size() < 3 or not row.all(func(value): return value is String):
 			return "勢力の変更にはIDを文字で指定してください。"
+		if row[0] == "activate" and row.size() == 3:
+			if active.get(row[1], false) or not dormant.get(row[1], false):
+				return "勢力「%s」は途中登場の待機中ではありません。" % row[1]
+			if not base_owners.has(row[2]):
+				return "新しい本拠地「%s」が見つかりません。" % row[2]
+			active[row[1]] = true
+			activated_capitals[row[1]] = row[2]
+			continue
 		if row[0] == "leader" and row.size() == 3:
 			if not active.get(row[1], false):
 				return "指揮を変更する勢力「%s」が見つかりません。" % row[1]
@@ -314,6 +325,10 @@ static func _faction_change_problem(changes: Array, current_bases: Array, curren
 			return "「%s」は移管元の勢力「%s」に属していません。" % [id, from]
 		holdings[id] = to
 
+	for id: String in activated_capitals:
+		var capital: String = activated_capitals[id]
+		if base_owners[capital] != id:
+			return "本拠地「%s」を同じ変更で勢力「%s」に移管してください。" % [capital, id]
 	for id: String in leaders:
 		if active[id] and person_factions.get(leaders[id]) != id:
 			return "指揮役「%s」は勢力「%s」の人材にしてください。" % [leaders[id], id]
@@ -377,8 +392,13 @@ func apply_world_changes(requested: Dictionary) -> String:
 		base["name"] = row[1].strip_edges()
 		base["map_appearance"] = row[2]
 	_apply_fortress_changes(requested.get("fortress_changes", []))
-	_apply_faction_changes(requested.get("faction_changes", []))
+	var changed_factions: Array = requested.get("faction_changes", [])
+	_apply_faction_changes(changed_factions)
 	apply_faction_relations(faction_relations, requested.get("relations", []))
+	if changed_factions.any(func(row: Array) -> bool: return row[0] == "activate"):
+		# 直前の戦闘で勝ちになっていても、新勢力の登場後の関係から判定し直す。
+		game_over = ""
+		_check_end()
 	return ""
 
 
@@ -403,6 +423,12 @@ func _apply_faction_changes(changes: Array) -> void:
 	var old_owners := {}
 	for row: Array in changes:
 		match row[0]:
+			"activate":
+				var entry := faction(row[1])
+				entry.alive = true
+				entry.dormant = false
+				entry.capital = row[2]
+				add_log("%s が成立した。本拠地は %s" % [entry.name, bases[row[2]].name])
 			"leader":
 				var entry := faction(row[1])
 				if entry.get("leader_person") != row[2]:
@@ -583,7 +609,7 @@ func persons_in(bid: String, fid = null) -> Array:
 		return out
 	for id in person_order:
 		var p: Dictionary = persons[id]
-		if p["base"] == bid and (fid == null or p["faction"] == fid):
+		if p["base"] == bid and (fid == null or p["faction"] == fid) and not faction(p.faction).get("dormant", false):
 			out.append(p)
 	return out
 
