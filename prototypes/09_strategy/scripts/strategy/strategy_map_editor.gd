@@ -11,6 +11,7 @@ const FactionEditor := preload("scenario_faction_editor.gd")
 const ProjectInspector := preload("scenario_project_inspector.gd")
 const AssetRepairEditor := preload("scenario_asset_repair_editor.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
+const BattleTime := preload("res://scripts/battle_time.gd")
 const MotionRig := preload("res://scripts/motion_rig.gd")
 const TerrainWorld := preload("res://scripts/terrain_world.gd")
 const TerrainData := preload("res://scripts/effect_data.gd")
@@ -475,6 +476,7 @@ func _refresh() -> void:
 		_battle_map_picker = _button(_inspector, "ゲーム用の地図を選ぶ…",
 			_choose_battle_map.bind(base, battle_map, _repair_map_slot))
 		_battle_map_picker.name = "StrategyBaseMapPicker"
+		_battle_time_setting(base)
 		_battle_switch_settings(base)
 		_button(_inspector, "この拠点を削除…", _confirm_remove)
 	map_canvas.queue_redraw()
@@ -601,6 +603,30 @@ func _battle_map_preview(data: Dictionary) -> Image:
 			var id: String = aliases.get(String(ground), String(ground))
 			image.set_pixel(x, y, colors.get(id, Color("#808080")))
 	return image
+
+
+# 拠点の戦場で使う制限時間。0なら既存の作品と同じ既定に戻す。
+func _battle_time_setting(base: Dictionary) -> void:
+	_label(_inspector, "戦闘の制限時間（0は既定の5分）", 15)
+	var time := SpinBox.new()
+	time.name = &"StrategyBattleTimeLimit"
+	time.min_value = 0
+	time.max_value = BattleTime.MAX_AUTHORED_SECONDS
+	time.step = 1
+	time.suffix = "秒"
+	time.value = BattleTime.authored_seconds(base.get(BattleTime.BASE_FIELD))
+	time.editable = _repair_previous.is_empty()
+	time.value_changed.connect(_set_battle_time.bind(base))
+	_inspector.add_child(time)
+
+
+# 既定値に戻した場合は、拠点に秒数を書き込まない。
+func _set_battle_time(seconds: float, base: Dictionary) -> void:
+	if seconds == 0.0:
+		base.erase(BattleTime.BASE_FIELD)
+	else:
+		base[BattleTime.BASE_FIELD] = int(seconds)
+	mark_dirty()
 
 
 func _battle_switch_settings(base: Dictionary) -> void:

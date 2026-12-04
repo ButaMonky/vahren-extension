@@ -897,10 +897,12 @@ func _resume_story_battle() -> void:
 	core.story.erase("battle_won")
 	var withdrew := bool(core.story.get("battle_withdrew", false))
 	core.story.erase("battle_withdrew")
-	_open_story(String(core.story.get("event", "")), core.story, won, {}, withdrew)
+	var timed_out := bool(core.story.get("battle_timed_out", false))
+	core.story.erase("battle_timed_out")
+	_open_story(String(core.story.get("event", "")), core.story, won, {}, withdrew, timed_out)
 
 
-func _open_story(id: String, previous := {}, outcome: Variant = null, carried := {}, withdrew := false) -> void:
+func _open_story(id: String, previous := {}, outcome: Variant = null, carried := {}, withdrew := false, timed_out := false) -> void:
 	var event: Dictionary = {}
 	for candidate: Dictionary in core.scenario.get("events", []):
 		if candidate.id == id:
@@ -930,7 +932,7 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 	var facts := carried.merged({"faction": core.player_faction()}, true)
 	_story_view.begin(event, facts, previous)
 	if outcome is bool:
-		_story_view.resolve_battle(outcome, withdrew)
+		_story_view.resolve_battle(outcome, withdrew, timed_out)
 
 
 # 分岐の時点で読むため、出撃前の拠点や人材を再開データに持ち越さない。
@@ -1054,30 +1056,43 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 	var pf: String = core.player_faction()
 	var player_att: bool = at["attacker"] == pf
 	var won: bool = (String(res["winner"]) == "attack") == player_att
+	var timed_out := bool(res.get("timeout", false))
 	if pf == at["attacker"] or pf == at["defender"]:
-		_record_story_battle(at["to"], won, bool(res.get("retreat", false)))
+		_record_story_battle(at["to"], won, bool(res.get("retreat", false)), timed_out)
 	if won:
 		Audio.stinger("fanfare", {"sync": "beat"})
-	var vb := _open_dialog(("勝利！" if won else "敗北……") + "　%s の戦い" % core.bases[at["to"]]["name"], 760)
-	if res.get("retreat", false):
+	var verdict := "勝利！" if won else "敗北……"
+	if timed_out:
+		verdict = "時間切れ　防衛成功" if won else "時間切れ　攻め側は引き上げ"
+	var vb := _open_dialog(verdict + "　%s の戦い" % core.bases[at["to"]]["name"], 760)
+	if timed_out:
+		_label(vb, "守り側が拠点を維持し、攻め側の生存兵は出撃元へ戻りました。", 20, Color(1, 0.85, 0.65))
+	elif res.get("retreat", false):
 		_label(vb, "退却しました", 20, Color(1, 0.7, 0.6))
 	for id in at["attackers"] + at["defenders"]:
 		var p: Dictionary = core.persons[id]
 		var s: Dictionary = res["survivors"].get(id, {"leader": true, "troops": before[id]})
-		_label(vb, "%s（%s）　兵 %d → %d%s" % [p["name"], core.faction_name(String(p["faction"])) if p["faction"] != "" else "在野", before[id], int(s["troops"]), "" if bool(s["leader"]) else "　隊長が倒れ、敗走"], 18)
+		var defeated := "　隊長が倒れ、敗走"
+		if timed_out and id in at["attackers"]:
+			defeated = "　隊長が倒れ、生き残った兵は帰還" if int(s["troops"]) > 0 else "　隊長が倒れた"
+		_label(vb, "%s（%s）　兵 %d → %d%s" % [p["name"], core.faction_name(String(p["faction"])) if p["faction"] != "" else "在野", before[id], int(s["troops"]), "" if bool(s["leader"]) else defeated], 18)
 	_label(vb, "%s の持ち主：%s" % [core.bases[at["to"]]["name"], core.faction_name(String(core.bases[at["to"]]["owner"]))], 20, Color(1, 0.9, 0.6))
 	selected_base = at["to"] if String(core.bases[at["to"]]["owner"]) == pf else at["from"] if core.bases[at["from"]]["owner"] == pf else selected_base
 	_finish_dialog(vb)
 
 
 # 出撃待ちの物語へ渡す勝敗を保存に残す。戦闘画面を開かない占領も同じように進める。
-func _record_story_battle(target: String, won: bool, withdrew := false) -> void:
+func _record_story_battle(target: String, won: bool, withdrew := false, timed_out := false) -> void:
 	if core.story.get("waiting", false) and core.story.get("base") == target:
 		core.story["battle_won"] = won
-		if withdrew:
+		if withdrew and not timed_out:
 			core.story["battle_withdrew"] = true
 		else:
 			core.story.erase("battle_withdrew")
+		if timed_out:
+			core.story["battle_timed_out"] = true
+		else:
+			core.story.erase("battle_timed_out")
 
 
 func _open_game_over() -> void:

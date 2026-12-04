@@ -6,12 +6,13 @@ const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択�
 	"lua_effect": "Lua変更", "battle": "戦闘", "end": "結末"}
 const LUA_SOURCE_LIMIT := 65536
 const EVALUATE := r"""
-local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, effect = ...
+local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect = ...
 local env = {
     faction_id = function() return faction end,
     choice_value = function() return chosen end,
     battle_result = function() return result end,
     battle_withdrew = function() return withdrew end,
+    battle_timed_out = function() return timed_out end,
     base_owner = function(id) return base_owners[id] end,
     person_base = function(id) return person_bases[id] end,
     year = function() return current_year end,
@@ -92,6 +93,8 @@ static func validate(document: Variant) -> String:
 				links = [node.get("win"), node.get("lose")]
 				if node.has("retreat"):
 					links.append(node.retreat)
+				if node.has("timeout"):
+					links.append(node.timeout)
 			"end":
 				if not node.get("text", "") is String:
 					return "結末の文章を確認してください。"
@@ -161,18 +164,25 @@ func choose(index: int) -> bool:
 	return _go(option.next)
 
 
-# 撤退専用の行き先を指定した台本では、敗北とは別の場面に進む。
-func resolve_battle(won: bool, withdrew := false) -> bool:
+# 時間切れと手動撤退の専用の行き先を使う。未指定なら勝敗の場面へ進む。
+func resolve_battle(won: bool, withdrew := false, timed_out := false) -> bool:
 	var node := current()
 	if not problem.is_empty() or node.get("kind", "") != "battle":
 		return false
-	var won_battle := won and not withdrew
+	var manual := withdrew and not timed_out
+	var won_battle := won and not manual
 	context["battle"] = "win" if won_battle else "lose"
-	if withdrew:
+	if manual:
 		context["battle_withdrawn"] = true
 	else:
 		context.erase("battle_withdrawn")
-	if withdrew and node.has("retreat"):
+	if timed_out:
+		context["battle_timed_out"] = true
+	else:
+		context.erase("battle_timed_out")
+	if timed_out and node.has("timeout"):
+		return _go(node.timeout)
+	if manual and node.has("retreat"):
 		return _go(node.retreat)
 	return _go(node.win if won_battle else node.lose)
 
@@ -245,7 +255,8 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 	var arguments := [source, String(facts.get("faction", "")),
 		String(facts.get("choice", "")), String(facts.get("battle", "")),
 		world.get("base_owners", {}), world.get("person_bases", {}),
-		world.get("year"), world.get("month"), world.get("season"), bool(facts.get("battle_withdrawn", false)), effect]
+		world.get("year"), world.get("month"), world.get("season"), bool(facts.get("battle_withdrawn", false)),
+		bool(facts.get("battle_timed_out", false)), effect]
 	var result = lua.do_string(EVALUATE, arguments)
 	if effect and result is Dictionary:
 		# Luaの空の表は辞書、要素のある並びは配列で返る。

@@ -15,6 +15,7 @@ const TilesetRes := preload("res://scripts/tileset.gd")
 const Minimap := preload("res://scripts/minimap.gd")
 const GimmickView := preload("res://scripts/gimmick_view.gd")
 const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
+const BattleTime := preload("res://scripts/battle_time.gd")
 
 const ZOOMS := [1, 2, 3, 4]       # ドット絵がにじまないよう、整数倍だけ
 const SPEEDS := [1, 2, 4]
@@ -336,7 +337,10 @@ func _process(delta: float) -> void:
 	if not Bridge.battle_request.is_empty() and sim.winner != -1:
 		var att := int(Bridge.battle_request["stage"]["_attack_team"])
 		var won: bool = (sim.winner == att) == (att == PLAYER_TEAM)
-		end_label.text = ("勝利！" if won else "敗北……") + "\n[Enter] 戦略画面へ戻る"
+		var result := "勝利！" if won else "敗北……"
+		if sim.winner == BattleTime.TIMEOUT_WINNER:
+			result = "時間切れ　守り側の勝ち\n攻め側は出撃元へ引き上げ"
+		end_label.text = result + "\n[Enter] 戦略画面へ戻る"
 		if not end_label.visible:
 			if won:
 				Audio.cue("victory", {"sync": "bar", "fade": 1.0})
@@ -387,13 +391,17 @@ func _update_hud() -> void:
 	match sim.winner:
 		0: state = "青の勝ち"
 		1: state = "赤の勝ち"
-		2: state = "時間切れ"
+		BattleTime.TIMEOUT_WINNER: state = "時間切れ（守り側の勝ち）"
 		_: state = "一時停止中" if paused else "戦闘中"
-	hud.text = ("試作09 %s　｜　%s　｜　経過 %.1f 秒　｜　速さ ×%d　｜　拡大 ×%d　｜　%.0f FPS・計算 %.1f ms・描く準備 %.1f ms・地形の描き直し %.1f ms（%d 回）\n" +
+	var seconds: int = sim.remaining_seconds()
+	var back := ""
+	if not Bridge.battle_request.is_empty():
+		back = "[Enter] 退却して戦略画面へ　" if sim.winner == -1 else "[Enter] 戦略画面へ戻る　"
+	hud.text = ("試作09 %s　｜　%s　｜　残り %d:%02d　｜　経過 %.1f 秒　｜　速さ ×%d　｜　拡大 ×%d　｜　%.0f FPS・計算 %.1f ms・描く準備 %.1f ms・地形の描き直し %.1f ms（%d 回）\n" +
 		"青 %d 体　対　赤 %d 体　｜　選んだ部隊 %d　｜　青の CPU：%s\n" +
 		"[左クリック/ドラッグ] 部隊を選ぶ　[右クリック] 移動・攻撃　[Ctrl+A] 全部選ぶ　[Esc] やめる　[C] 青の CPU 切替\n" +
-		("[Enter] 退却して戦略画面へ　" if not Bridge.battle_request.is_empty() else "") + "[Space] 一時停止　[1][2][3] 速さ　[R] やり直し　[N] 別の種　[ホイール] 拡大縮小　[中ドラッグ / WASD] 移動　[G] マス目　[Z] 影響範囲　[Tab 押している間] 木を薄く") % [
-		sim.map.name, state, sim.tick * sim.dt, SPEEDS[speed_i], ZOOMS[zoom_i], _fps, _step_ms, view.sprite_ms, view.patch_ms, view.patch_count,
+		back + "[Space] 一時停止　[1][2][3] 速さ　[R] やり直し　[N] 別の種　[ホイール] 拡大縮小　[中ドラッグ / WASD] 移動　[G] マス目　[Z] 影響範囲　[Tab 押している間] 木を薄く") % [
+		sim.map.name, state, floori(seconds / 60.0), seconds % 60, sim.tick * sim.dt, SPEEDS[speed_i], ZOOMS[zoom_i], _fps, _step_ms, view.sprite_ms, view.patch_ms, view.patch_count,
 		sim.alive_count(0), sim.alive_count(1), view.selected.size(), "入" if sim.auto_teams[PLAYER_TEAM] else "切"]
 
 
