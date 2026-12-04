@@ -11,6 +11,7 @@ const Composition := preload("cutscene_composition.gd")
 
 var flow := Flow.new()
 var preview := false
+var world_change_preview := ""
 var project: Dictionary = {}
 var _document := {}
 var _canvas: Control
@@ -81,6 +82,9 @@ func _show_current() -> void:
 		_text(flow.problem)
 		_button("閉じる", func(): finished.emit())
 		return
+	if preview and not world_change_preview.is_empty():
+		_text(world_change_preview, 16)
+		world_change_preview = ""
 	match node.get("kind", ""):
 		"shot":
 			var owner := project if not project.is_empty() else {"events": [_document]}

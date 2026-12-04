@@ -457,7 +457,9 @@ func _rebuild() -> void:
 
 # 変更の記述と次の場面を設定する。実データには通常プレイで適用する。
 func _effect_editor(node: Dictionary) -> void:
-	_label(_fields, "開通待ちの道の両端を拠点IDで指定します。")
+	_label(_fields, "開通　open_road('拠点ID', '拠点ID')")
+	_label(_fields, "再開発　redevelop_town('拠点ID', '新しい表示名', 'city')")
+	_label(_fields, "外観　町 town ／ 市街 city ／ 砦 fort ／ 城 castle ／ 森 forest ／ 遺跡 ruin")
 	var edit := CodeEdit.new()
 	edit.name = &"ScenarioEffectLua"
 	edit.custom_minimum_size.y = 160
@@ -662,13 +664,25 @@ func _preview_chapter(event: Dictionary, facts: Dictionary, entry := "") -> void
 	_preview.project = scenario
 	_preview.preview = true
 	_preview.flow.world_state = _initial_condition_world
-	_preview.flow.open_roads = func(requests: Array) -> String:
-		return StrategyCore.road_opening_problem(scenario, requests)
+	_preview.flow.apply_world_changes = _preview_world_changes
 	add_child(_preview)
 	_preview.finished.connect(_continue_preview.bind(event))
 	# 途中開始には再開用の一時状態を渡す。台本の開始点は本番と共有している。
 	var previous := {"node": entry, "context": facts} if not entry.is_empty() else {}
 	_preview.begin(event, facts, previous)
+
+
+# 変更を検査して下見に知らせる。作品の拠点や道は書き換えない。
+func _preview_world_changes(changes: Dictionary) -> String:
+	var problem := StrategyCore.world_change_problem(scenario, scenario.get("bases", []), changes)
+	if not problem.is_empty():
+		return problem
+	var lines := PackedStringArray()
+	for town: Array in changes.towns:
+		lines.append("再開発の下見　%s → %s（%s）" % [
+			town[0], town[1].strip_edges(), StrategyCore.TOWN_APPEARANCES[town[2]]])
+	_preview.world_change_preview = "\n".join(lines)
+	return ""
 
 
 func _continue_preview(event: Dictionary) -> void:
