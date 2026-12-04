@@ -2066,6 +2066,14 @@ func _rebuild() -> void:
 		_build_camera_path_controls()
 	if track.kind == Cuts.PARTICLE:
 		_particle_lifetime_controls(track)
+	if track.kind == "background":
+		var follow := _number("カメラ移動への追従（％）", float(track.get("pan_follow", 1.0)) * 100.0,
+			0.0, Cuts.BACKGROUND_PAN_FOLLOW_MAX * 100.0, func(value: float):
+				var before := _edit_view()
+				track.pan_follow = value / 100.0
+				_changed("背景のカメラ追従を変更", before), 1.0)
+		follow.name = &"StoryBackgroundPanFollow"
+		follow.tooltip_text = "0％は移動しない、100％は通常の移動。遠景は小さく、手前は大きくします。拡大と揺れは共通です。"
 	_button(_fields, ("▾" if _settings_open else "▸") + " 素材と時間", func():
 		_settings_open = not _settings_open
 		_rebuild())

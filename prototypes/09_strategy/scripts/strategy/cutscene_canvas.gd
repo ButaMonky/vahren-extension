@@ -1108,6 +1108,16 @@ func _camera_pose() -> Transform2D:
 	return Transform2D(Vector2.RIGHT * zoom, Vector2.DOWN * zoom, origin)
 
 
+func _background_camera(frame: Dictionary, camera: Transform2D) -> Transform2D:
+	var follow := float(frame.track.get("pan_follow", 1.0))
+	if follow == 1.0 or _camera_overview != null:
+		return camera
+	# 注目点の移動だけを変え、画面中央を基準にした拡大と揺れは共通にする。
+	var focus := Vector2(_pose.camera.x, _pose.camera.y)
+	camera.origin += (MID - focus) * camera.x.x * (follow - 1.0)
+	return camera
+
+
 func _draw() -> void:
 	if (not _inside_composition or _opaque_glow_source) and not _particle_map_projector.is_valid():
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#10171f"))
@@ -1115,13 +1125,12 @@ func _draw() -> void:
 		return
 	var view := _stage_view()
 	var camera_pose := _camera_pose()
-	var world := view * camera_pose
 	for frame: Dictionary in _pose.backgrounds:
 		var image := _texture(frame.source)
 		if image == null:
 			continue
 		var p: Dictionary = frame.pose
-		draw_set_transform_matrix(world)
+		draw_set_transform_matrix(view * _background_camera(frame, camera_pose))
 		draw_texture_rect(image, Rect2(Vector2(p.x, p.y), FRAME * maxf(0, p.scale)),
 			false, Color(1, 1, 1, clampf(p.opacity, 0, 1)))
 	# マスクが無い場面は、従来通り一つの描画命令列にまとめる。
