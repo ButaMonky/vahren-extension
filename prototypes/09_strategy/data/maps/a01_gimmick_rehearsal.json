@@ -1,0 +1,157 @@
+{
+  "format": "vahren-map",
+  "version": 1,
+  "name": "三つの地形変化の稽古場",
+  "size": [
+    24,
+    16
+  ],
+  "terrain_palette": {
+    "g": "grass",
+    "d": "dirt",
+    "w": "shallow"
+  },
+  "terrain": [
+    "gggggggggggggggggggggggg",
+    "gggggggggggggggggggggggg",
+    "gggggggggggggggggggggggg",
+    "gggggggggggggggggggggggg",
+    "gggggggggggggggggggggggg",
+    "gggggggggggggggggggggggg",
+    "gggggggggggggggggggggggg",
+    "gggddddddddddddddddddggg",
+    "gggggggggggggggggggggggg",
+    "gggggggggggggggggggggggg",
+    "ggggwwwgggggggwwwggggggg",
+    "gggggggggggggggggggggggg",
+    "gggggggggggggggggggggggg",
+    "gggggggggggggggggggggggg",
+    "gggggggggggggggggggggggg",
+    "gggggggggggggggggggggggg"
+  ],
+  "height": [
+    "040404040404040404040404040404040404040404040404",
+    "040404040404040404040404040404040404040404040404",
+    "040404040404040404040404040404040404040404040404",
+    "040404040404040404040404040404040404040404040404",
+    "040404040404040404040404040404040404040404040404",
+    "040404040404040404040404040404040404040404040404",
+    "040404040404040404040404040404040404040404040404",
+    "040404040404040404040404040404040404040404040404",
+    "040404040404040404040404040404040404040404040404",
+    "040404040404040404040404040404040404040404040404",
+    "040404040404040404040404040404040404040404040404",
+    "040404040404040404040404040404040404040404040404",
+    "040404040404040404040404040404040404040404040404",
+    "040404040404040404040404040404040404040404040404",
+    "040404040404040404040404040404040404040404040404",
+    "040404040404040404040404040404040404040404040404"
+  ],
+  "edge": [
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000",
+    "000000000000000000000000"
+  ],
+  "objects": [],
+  "points": {},
+  "areas": {},
+  "zones": [],
+  "gimmicks": [
+    "gimmicks/a01_bank.json",
+    "gimmicks/a01_step.json",
+    "gimmicks/a01_shelf.json"
+  ],
+  "gimmick_scripts": {
+    "gimmicks/a01_bank.json": {
+      "format": "vahren-gimmick",
+      "version": 1,
+      "name": "木柵裏の盛り土",
+      "start": {
+        "type": "time",
+        "t": 0
+      },
+      "tracks": [
+        {
+          "type": "terrain",
+          "t0": 0,
+          "duration": 2,
+          "ease": "in",
+          "cells": [
+            [
+              6,
+              5,
+              8,
+              "",
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    "gimmicks/a01_step.json": {
+      "format": "vahren-gimmick",
+      "version": 1,
+      "name": "渡り場の踏み段",
+      "start": {
+        "type": "time",
+        "t": 3
+      },
+      "tracks": [
+        {
+          "type": "terrain",
+          "t0": 0,
+          "duration": 2,
+          "ease": "in",
+          "cells": [
+            [
+              12,
+              8,
+              12,
+              "dirt",
+              0
+            ]
+          ]
+        }
+      ]
+    },
+    "gimmicks/a01_shelf.json": {
+      "format": "vahren-gimmick",
+      "version": 1,
+      "name": "東端の岩棚",
+      "start": {
+        "type": "time",
+        "t": 6
+      },
+      "tracks": [
+        {
+          "type": "terrain",
+          "t0": 0,
+          "duration": 2,
+          "ease": "in",
+          "cells": [
+            [
+              18,
+              11,
+              16,
+              "rock",
+              0
+            ]
+          ]
+        }
+      ]
+    }
+  }
+}
