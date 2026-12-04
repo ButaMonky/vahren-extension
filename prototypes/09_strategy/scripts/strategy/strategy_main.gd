@@ -14,6 +14,7 @@ const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const UnitChip := preload("res://scripts/formation_unit_chip.gd")
 const FormationStrip := preload("res://scripts/strategy/formation_strip.gd")
+const BaseFormationCompare := preload("res://scripts/strategy/base_formation_compare.gd")
 
 const MAP_W := 1500
 const PANEL_W := 420
@@ -46,6 +47,8 @@ var person_list := ItemList.new()
 var _unit_chips := UnitChip.new()
 var _selected_formation: ScrollContainer
 var _selected_formation_rows: VBoxContainer
+var _base_compare := BaseFormationCompare.new()
+var _compare_pin := Button.new()
 var hint := Label.new()
 var buttons := {}
 var dialog_layer := Control.new()
@@ -155,6 +158,11 @@ func _build_ui() -> void:
 	base_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	base_info.add_theme_font_size_override("font_size", 18)
 	vb.add_child(base_info)
+	_compare_pin.name = "CompareBaseToggle"
+	_compare_pin.custom_minimum_size.y = 32
+	_compare_pin.add_theme_font_size_override("font_size", 17)
+	_compare_pin.pressed.connect(_toggle_compare_base)
+	vb.add_child(_compare_pin)
 	var pl := Label.new()
 	pl.text = "この拠点の人材（クリックで選ぶ・複数可）"
 	pl.add_theme_font_size_override("font_size", 16)
@@ -205,6 +213,8 @@ func _build_ui() -> void:
 		buttons[e[0]] = b
 	dialog_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	dialog_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_base_compare)
+	_base_compare.pins_changed.connect(_refresh_compare_pin)
 	add_child(dialog_layer)
 
 
@@ -299,6 +309,7 @@ func _update_map_picture(source: String) -> void:
 
 
 func _refresh() -> void:
+	_base_compare.refresh(core, _add_person_formation)
 	if core == null:
 		top_label.text = ""
 		return
@@ -415,6 +426,7 @@ func _refresh_buttons() -> void:
 	buttons["dom_base"].disabled = not own
 	buttons["end"].disabled = not my
 	buttons["roster"].disabled = core == null
+	_refresh_compare_pin()
 	if core == null:
 		hint.text = ""
 	elif core.game_over != "":
@@ -427,6 +439,25 @@ func _refresh_buttons() -> void:
 		hint.text = "移動先の拠点をクリック（光っている所）。[Esc] やめる"
 	else:
 		hint.text = "あなたの番です。人材を選んで命令しましょう。"
+
+
+# 比較は自軍・他勢力を問わず、いま選んだ拠点を固定する。
+func _toggle_compare_base() -> void:
+	if _base_compare.has_base(selected_base):
+		_base_compare.remove_base(selected_base)
+	else:
+		_base_compare.add_base(selected_base)
+
+
+# 枠が満員でも、すでに固定した拠点はここから外せる。
+func _refresh_compare_pin() -> void:
+	var blocked := core == null or mode != "" or dialog != null
+	var selected: bool = core != null and core.bases.has(selected_base)
+	var pinned := _base_compare.has_base(selected_base)
+	_compare_pin.text = "比較から外す" if pinned else "比較に追加"
+	_compare_pin.disabled = blocked or not selected or (_base_compare.is_full() and not pinned)
+	_compare_pin.tooltip_text = "比較できる拠点は4つまでです。比較欄で拠点を外せます。" if _base_compare.is_full() and not pinned else "地図を見ながら、選んだ拠点の編成を比較します。"
+	_base_compare.set_targeting(blocked)
 
 
 # ---------- 戦略マップを描く ----------
@@ -607,6 +638,7 @@ func _on_button(id: String) -> void:
 			_refresh_buttons()
 			if _targets().is_empty():
 				mode = ""
+				_refresh_compare_pin()
 				_say("道でつながった行き先がありません")
 		"hire":
 			_open_hire(_my_selected()[0])
@@ -822,6 +854,7 @@ func _open_strategy_workshop() -> void:
 
 
 func _start_new(fid: String) -> void:
+	_base_compare.reset()
 	core = StrategyData.make_core(_workshop_scenario)
 	core.portable_work = _workshop_portable_work
 	for f in core.scenario["factions"]:
@@ -839,6 +872,7 @@ func _start_new(fid: String) -> void:
 
 
 func _after_load() -> void:
+	_base_compare.reset()
 	core = Bridge.core
 	mode = ""
 	picked = []
@@ -1220,6 +1254,7 @@ func _system_item(id: String) -> void:
 		"help": _open_help()
 		"sound_test": get_tree().change_scene_to_file("res://scenes/sound_test.tscn")
 		"title":
+			_base_compare.reset()
 			Bridge.core = null
 			core = null
 			_open_title()
