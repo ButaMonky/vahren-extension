@@ -19,6 +19,7 @@ var _skills: ItemList
 var _duplicate_button: Button
 var _delete_button: Button
 var _preview_panel: VBoxContainer
+var _show_hit_guide := false
 var _people: OptionButton
 var _notice: Label
 var _settings: VBoxContainer
@@ -107,11 +108,16 @@ class SkillPreview extends Control:
 	const PIERCING_TARGET_RADIUS := 0.25
 	const BEAM_TARGET_RADIUS := 0.25
 	const BEAM_TARGETS := [Vector2(2, 0), Vector2(4, 0.75), Vector2(6, -1.5), Vector2(9.5, 0)]
+	const HOMING_ORIGIN := Vector2(4.5, 5.5)
+	const HOMING_TARGET_RADIUS := 0.35
 	const BEAM_FIRE_FRAME := 1
 	var skill: Dictionary
 	var unit_defs: Dictionary
 	var time := 0.0
+	var show_hit_guide := false
 	var beam_native: Object
+	var _homing_inputs := Vector3.ZERO
+	var _homing_flight: Dictionary
 	var _piercing_flight := PackedFloat32Array()
 	var _piercing_distances := PackedFloat64Array([0.0])
 	var active: bool:
@@ -122,12 +128,15 @@ class SkillPreview extends Control:
 				return active_pulse >= 0
 			if skill.kind == "summon_wave":
 				return floori(time * PREVIEW_TICK_RATE + 0.0001) == windup_frame(float(skill.windup))
-			if skill.kind == "fixed_strike" and float(skill.get("lunge", {}).get("distance", 0.0)) > 0.0:
+			if skill.kind == "ground_field":
+				return int(ground_sample().hit) >= 0
+			if skill.kind == "homing_shot":
+				return _homing_hits_now()
+			if skill.kind == "fixed_strike":
 				var tick := floori(time * PREVIEW_TICK_RATE + 1e-7)
-				var first := ceili(float(skill.hit_start) * PREVIEW_TICK_RATE - 1e-7)
-				var last := maxi(first, floori(float(skill.hit_end) * PREVIEW_TICK_RATE + 1e-7))
-				return tick >= first and tick <= last
-			return skill.kind == "fixed_strike" and time >= skill.hit_start and time <= skill.hit_end
+				var window := strike_frames(skill)
+				return tick >= window.x and tick <= window.y
+			return false
 	var active_pulse: int:
 		get: return _matching_pulse(0)
 	var recent_pulse: int:
@@ -135,6 +144,16 @@ class SkillPreview extends Control:
 	var piercing_hit_count: int:
 		get:
 			return piercing_sample(piercing_targets()).hits.size()
+
+	# 通常の槍は戦闘側と同じ単精度で刻みに換算する。短い区間にも最低1コマはある。
+	static func strike_frames(data: Dictionary) -> Vector2i:
+		var ticks := Vector2(float(data.hit_start), float(data.hit_end)) * PREVIEW_TICK_RATE
+		var first := ceili(ticks.x)
+		var last := floori(ticks.y)
+		if float(data.get("lunge", {}).get("distance", 0.0)) > 0.0:
+			first = ceili(float(data.hit_start) * PREVIEW_TICK_RATE - 1e-7)
+			last = floori(float(data.hit_end) * PREVIEW_TICK_RATE + 1e-7)
+		return Vector2i(first, maxi(first, last))
 
 	# 判定の印だけがクリックで移動できる。
 	func _get_cursor_shape(at_position: Vector2) -> int:
@@ -258,6 +277,20 @@ class SkillPreview extends Control:
 				ink = Color("#9b7658")
 			draw_circle(point, 4.0 if i == hitting else marker_size, ink, true, -1.0, true)
 
+	func _draw_hit_guide(origin: Vector2, center: Vector2, radius: float) -> void:
+		if not show_hit_guide:
+			return
+		var ink := Color("#ffe493") if active else Color("#9ba9bb")
+		draw_circle(origin, 10.0, Color("#94c5fa"), false, 1.5, true)
+		draw_dashed_line(origin, center, Color(ink, 0.65), 1.0, 5.0)
+		draw_circle(center, radius, ink, false, 2.0, true)
+		for axis: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+			draw_line(center + axis * (radius + 2.0), center + axis * (radius + 7.0), ink, 2.0, true)
+		var label := "このコマに判定あり" if active else "このコマは判定なし"
+		if active and skill.kind == "fixed_strike":
+			label = "判定区間（命中は一度）"
+		draw_string(get_theme_default_font(), Vector2(12.0, 21.0), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, ink)
+
 	# 狙った点と半径は、最初の溜めから最後の発動まで同じ場所に残す。
 	func _draw_area(origin: Vector2) -> void:
 		var reach := float(skill.reach)
@@ -281,6 +314,7 @@ class SkillPreview extends Control:
 		draw_circle(target, radius * scale, ring, false, 2.0, true)
 		draw_line(target - Vector2(4, 0), target + Vector2(4, 0), ring, 1.0)
 		draw_line(target - Vector2(0, 4), target + Vector2(0, 4), ring, 1.0)
+		_draw_hit_guide(origin, target, radius * scale)
 		var label := "判定終了"
 		if hitting >= 0:
 			label = "第%d回　円内の敵に命中" % (hitting + 1)
@@ -316,6 +350,7 @@ class SkillPreview extends Control:
 			draw_circle(center, radius * scale, ink, false, 2.0, true)
 		draw_line(center - Vector2(4, 0), center + Vector2(4, 0), ink, 1.0)
 		draw_line(center - Vector2(0, 4), center + Vector2(0, 4), ink, 1.0)
+		_draw_hit_guide(origin, center, radius * scale)
 		var label := "範囲が消滅"
 		if shown.live and int(shown.hit) >= 0:
 			label = "第%d回　範囲内の敵に判定　残り %.2f 秒" % [int(shown.hit) + 1, shown.left]
@@ -366,20 +401,51 @@ class SkillPreview extends Control:
 	func _projectile_age() -> float:
 		return float(volley_state().age)
 
-	# 静止した相手への下見。実戦では相手が動くたびに弾の向きが変わる。
-	static func followup_start_frame(data: Dictionary, followup: Dictionary) -> int:
-		var contact := maxf(0.0, float(data.reach) - 0.35)
-		if contact > float(data.distance):
+	# 戦闘の単精度の演算結果を次の刻みに渡す。
+	static func _single(value: float) -> float:
+		return Vector2(value, 0).x
+
+	# 静止した相手への下見。fly_toward と同じく、各刻みで現在の座標と残距離を更新する。
+	static func homing_flight(data: Dictionary) -> Dictionary:
+		var target := HOMING_ORIGIN + Vector2(float(data.reach), 0)
+		var point := HOMING_ORIGIN
+		var left := _single(float(data.distance))
+		var step := _single(_single(float(data.speed)) * _single(1.0 / PREVIEW_TICK_RATE))
+		var positions := PackedFloat32Array([0.0])
+		while left > 0.0 and step > 0.0:
+			var direction := target - point
+			var center := direction.length()
+			var gap := maxf(0.0, _single(center - _single(HOMING_TARGET_RADIUS)))
+			var travel := minf(left, step)
+			if gap <= travel:
+				positions.append(point.x - HOMING_ORIGIN.x + gap)
+				return {"positions": positions, "hit": positions.size() - 1}
+			var next := point + direction * (travel / center)
+			if next == point:
+				break
+			point = next
+			positions.append(point.x - HOMING_ORIGIN.x)
+			left = _single(left - travel)
+		return {"positions": positions, "hit": -1}
+
+	func _current_homing_flight() -> Dictionary:
+		var inputs := Vector3(float(skill.reach), float(skill.speed), float(skill.distance))
+		if _homing_flight.is_empty() or _homing_inputs != inputs:
+			_homing_flight = homing_flight(skill)
+			_homing_inputs = inputs
+		return _homing_flight
+
+	static func followup_start_frame(hit: int, followup: Dictionary) -> int:
+		if hit < 0:
 			return -1
-		var travel := maxi(1, ceili(contact / float(data.speed) * PREVIEW_TICK_RATE - 1e-7))
-		return travel + (windup_frame(float(followup.delay)) if float(followup.delay) > 0.0 else 0)
+		return hit + (windup_frame(float(followup.delay)) if float(followup.delay) > 0.0 else 0)
 
 	var impact_followup: Dictionary = {}
 
 	func followup_state() -> Dictionary:
 		if impact_followup.is_empty():
 			return {}
-		var first := followup_start_frame(skill, impact_followup)
+		var first := followup_start_frame(int(_current_homing_flight().hit), impact_followup)
 		if first < 0:
 			return {}
 		var frame := floori(time * PREVIEW_TICK_RATE + 0.0001)
@@ -398,6 +464,20 @@ class SkillPreview extends Control:
 				pending += 1
 		return {"active": active, "pending": pending}
 
+	# 後続の弾を発射した後でも、先に撃った弾の着弾コマは残る。
+	func _homing_hits_now() -> bool:
+		var travel := int(_current_homing_flight().hit)
+		if travel < 0:
+			return false
+		var tick := floori(time * PREVIEW_TICK_RATE + 1e-7)
+		var volley: Dictionary = skill.get("projectile_volley", {})
+		if volley.is_empty():
+			return tick == travel
+		for i in int(volley.shot_count):
+			if tick == volley_release_tick(volley, i) + travel:
+				return true
+		return false
+
 	func _draw_homing(origin: Vector2) -> void:
 		var reach := float(skill.reach)
 		var distance := float(skill.distance)
@@ -415,8 +495,9 @@ class SkillPreview extends Control:
 		# 戦闘で普段使う毎秒30刻みで、下見の弾も1コマずつ進む。
 		var age := _projectile_age()
 		var frames := floori(age * PREVIEW_TICK_RATE + 0.0001)
-		var traveled := float(frames) * float(skill.speed) / PREVIEW_TICK_RATE
-		var contact := maxf(0.0, reach - 0.35)
+		var flight := _current_homing_flight()
+		var positions: PackedFloat32Array = flight.positions
+		var traveled := positions[clampi(frames, 0, positions.size() - 1)]
 		draw_dashed_line(origin, limit, Color("#526579"), 2.0)
 		draw_circle(origin, 6.0, Color("#70a8e2"))
 		draw_circle(target, 7.0, Color("#e89d59"), false, 2.0)
@@ -424,17 +505,19 @@ class SkillPreview extends Control:
 		var status := "発射" if age == 0.0 else "飛行中"
 		if age < 0.0:
 			status = "溜め"
-		elif frames > 0 and traveled >= contact and contact <= distance:
+		elif int(flight.hit) >= 0 and frames >= int(flight.hit):
+			status = "着弾後"
+		elif frames >= positions.size() - 1:
+			status = "飛距離を使い切り消失"
+		else:
+			draw_circle(origin + Vector2(traveled * step, 0), 4.0, Color("#a9fff1"))
+		if active:
 			status = "命中"
 			if radius > 0.0:
 				draw_circle(target, radius * step, Color("#dc855042"))
 				draw_circle(target, radius * step, Color("#e89d59"), false, 1.5, true)
 				status = "命中・周囲に威力 %.0f%%" % float(splash.power)
-			draw_circle(origin + Vector2(contact * step, 0), 4.0, Color("#ffe59b"))
-		elif traveled >= distance:
-			status = "飛距離を使い切り消失"
-		else:
-			draw_circle(origin + Vector2(traveled * step, 0), 4.0, Color("#a9fff1"))
+			draw_circle(origin + Vector2(positions[-1] * step, 0), 4.0, Color("#ffe59b"))
 		var next := followup_state()
 		if int(next.get("active", 0)) > 0:
 			draw_circle(target, field_radius * step, Color("#50c7b444"))
@@ -442,6 +525,7 @@ class SkillPreview extends Control:
 			status += "　設置技 %d 件" % int(next.active)
 		if int(next.get("pending", 0)) > 0:
 			status += "　発動待ち %d 件" % int(next.pending)
+		_draw_hit_guide(origin, target, (radius if radius > 0.0 else HOMING_TARGET_RADIUS) * step)
 		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
 			"静止した相手で下見　%.2f 秒　%s" % [time, status])
 
@@ -831,12 +915,14 @@ class SkillPreview extends Control:
 		draw_circle(target, clampf(float(skill.radius) * scale, 4, size.y * 0.4),
 			Color("#e89d59") if active else Color("#394b62"))
 		draw_circle(target, 3.0, Color.WHITE)
-		var phase := "判定中" if active else ("溜め" if time < skill.hit_start else "硬直")
+		_draw_hit_guide(origin, target, float(skill.radius) * scale)
+		var waiting := floori(time * PREVIEW_TICK_RATE + 1e-7) < strike_frames(skill).x
+		var phase := "判定中" if active else ("溜め" if waiting else "硬直")
 		if distance > 0.0 and not active:
 			var motion: Dictionary = skill.lunge
 			if time >= motion.start and time < motion.end:
 				phase = "踏み込み中"
-			elif time < skill.hit_start:
+			elif waiting:
 				phase = "構え"
 		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
 			"攻撃者　・　最大射程の固定点　・　" + phase)
@@ -1739,6 +1825,8 @@ func _show_skill(id: String) -> void:
 	# 0.01秒のつまみでも、発動する刻みの手前に丸めない。
 	preview.seek_requested.connect(func(seconds: float):
 		seek.value = ceilf(seconds / seek.step - 1e-7) * seek.step)
+	if strike or area or ground or skill.kind == "homing_shot":
+		_add_hit_guide_controls(preview, seek)
 	if strike:
 		_limits(numbers, skill)
 	elif summoning:
@@ -1770,6 +1858,37 @@ func _show_skill(id: String) -> void:
 			if volley_timeline != null:
 				volley_timeline.queue_redraw()
 			edited.emit())
+
+
+# 作品データから独立した表示切替と、現在コマからの前後移動。
+func _add_hit_guide_controls(preview: SkillPreview, seek: HSlider) -> void:
+	var row := HBoxContainer.new()
+	_preview_panel.add_child(row)
+	var shift := func(offset: int):
+		var frame := floori(seek.value * PREVIEW_TICK_RATE + 1e-7) + offset
+		preview.seek_requested.emit(float(frame) / PREVIEW_TICK_RATE)
+	var back := _button(row, "前のコマ", shift.bind(-1))
+	back.name = "SkillFrameBack"
+	var next := _button(row, "次のコマ", shift.bind(1))
+	next.name = "SkillFrameNext"
+	var sync := func():
+		var frame := floori(seek.value * PREVIEW_TICK_RATE + 1e-7)
+		back.disabled = frame == 0
+		next.disabled = frame >= floori(seek.max_value * PREVIEW_TICK_RATE + 1e-7)
+	sync.call()
+	seek.value_changed.connect(func(_value: float): sync.call())
+	seek.changed.connect(sync)
+	var guide := CheckButton.new()
+	guide.name = "SkillHitGuide"
+	guide.text = "判定を重ねる"
+	guide.tooltip_text = "青い丸が始点、十字の輪が判定の範囲です。判定のあるコマでは輪が黄色になります。"
+	preview.show_hit_guide = _show_hit_guide
+	guide.button_pressed = _show_hit_guide
+	guide.toggled.connect(func(enabled: bool):
+		_show_hit_guide = enabled
+		preview.show_hit_guide = enabled
+		preview.queue_redraw())
+	row.add_child(guide)
 
 
 # 秒に加えて、戦闘の1秒30刻みに合うコマ番号を示す。
@@ -2193,7 +2312,8 @@ func _preview_duration(skill: Dictionary) -> float:
 		if skill.kind == "homing_shot":
 			var followup := Skill.resolve_impact_followup(skill, scenario.get("battle_skills", {}), _effect_catalog)
 			if not followup.is_empty():
-				var start := SkillPreview.followup_start_frame(skill, followup)
+				var hit := int(SkillPreview.homing_flight(skill).hit)
+				var start := SkillPreview.followup_start_frame(hit, followup)
 				if start >= 0:
 					flight = maxf(flight, float(start) / PREVIEW_TICK_RATE + float(followup.field.duration) + 0.1)
 		if not skill.has("projectile_volley"):
@@ -2212,7 +2332,9 @@ func _preview_duration(skill: Dictionary) -> float:
 		return 0.35
 	if skill.kind == "instant_beam":
 		return 2.0 / PREVIEW_TICK_RATE
-	return skill.duration
+	# 判定が最終時刻より後の刻みに丸まっても、判定直後まで見られるようにする。
+	var after := float(SkillPreview.strike_frames(skill).y + 1) / PREVIEW_TICK_RATE
+	return maxf(float(skill.duration), ceilf(after * 100.0 - 1e-7) / 100.0)
 
 
 func _limits(fields: Dictionary, skill: Dictionary) -> void:

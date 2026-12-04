@@ -34,7 +34,7 @@ func _run() -> void:
 	var reach := window.find_child("SkillReach", true, false) as SpinBox
 	reach.value = 4.75
 	var seek := window.find_child("SkillPreviewTime", true, false) as Slider
-	seek.value = float(skills[id].hit_start) + 0.01
+	seek.value = float(skills[id].hit_start) + 0.02
 	_check(window.find_child("SkillPreview", true, false).active, "発動区間で判定を下見する")
 	seek.value = 0.0
 	_check(not window.find_child("SkillPreview", true, false).active, "時刻を戻すと溜めに戻る")
