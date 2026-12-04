@@ -212,14 +212,16 @@ static func _inspect_bases(out: Array[Dictionary], bases: Dictionary, factions: 
 			continue
 		for when: Variant in maps:
 			var path: Variant = maps[when]
-			var found := false
+			var problem := "戦場ファイルが見つかりません。"
 			if path is String and not path.strip_edges().is_empty():
-				if not files.has(path):
-					files[path] = FileAccess.file_exists(Loader.battle_map_path(path))
-				found = files[path]
-			if not found:
+				var resolved := Loader.battle_map_path(path)
+				if not files.has(resolved):
+					files[resolved] = Author.Assets.exported_battle_map_problem(resolved)
+				problem = files[resolved]
+			if not problem.is_empty():
 				var season := "標準" if when == "default" else str(when)
-				_add(out, "base", id, "%sで戦う地図（%s）が見つかりません。" % [label, season])
+				_add(out, "base", id, "%sで戦う地図（%s）　%s" % [label, season, problem])
+				out[-1]["map_slot"] = str(when)
 
 
 static func _inspect_factions(out: Array[Dictionary], factions: Dictionary, bases: Dictionary) -> void:
