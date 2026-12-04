@@ -189,6 +189,12 @@ static func describe(file: String) -> Dictionary:
 	return info
 
 
+# 自動保存のファイル名「地図の名前-時刻-番号.work.json」から、地図ごとのまとまりの名前を取り出す。
+static func group_of(file_name: String) -> String:
+	var parts:=file_name.trim_suffix(".work.json").rsplit("-",true,2)
+	return parts[0] if parts.size()==3 else file_name
+
+
 func discard(file: String) -> void:
 	for extension in [".work.json",".png",".meta"]:
 		var path:=file.trim_suffix(".work.json")+String(extension)
@@ -212,19 +218,30 @@ func open_list(after_crash:=false) -> void:
 	list.fixed_icon_size=Vector2i(56,40)
 	box.add_child(list)
 	entries.sort();entries.reverse()
+	# 同じ地図（同じ自動保存の名前）の古い自動保存はまとめ、一番新しいものだけを並べる。
+	var older:={}
+	var newest:=[]
+	for n in entries:
+		var key:=group_of(n)
+		if older.has(key):older[key].append(n)
+		else:older[key]=[];newest.append(n)
+	entries=newest
 	for n in entries:
 		var file:=base.path_join(n)
 		var stem:=file.trim_suffix(".work.json")
 		var info:=describe(file)
 		# 古い形式の絵は高さだけで真っ黒になりやすいので出さず、文で古い版と分かるようにする。
 		var pic:=Image.load_from_file(stem+".png") if FileAccess.file_exists(stem+".png") and not info.legacy else null
-		list.add_item(info.text+("　（古い版のため絵なし）" if info.legacy else ""),ImageTexture.create_from_image(pic) if pic and not pic.is_empty() else null)
+		var extra:int=older[group_of(n)].size()
+		list.add_item(info.text+("　（古い版のため絵なし）" if info.legacy else "")+("　（同じ地図の古い自動保存 %d件）" % extra if extra>0 else ""),ImageTexture.create_from_image(pic) if pic and not pic.is_empty() else null)
 		list.set_item_tooltip(list.item_count-1,info.tooltip)
 	if entries.size():list.select(0)
 	var row:=HBoxContainer.new();box.add_child(row)
-	row.add_child(ed._button("復元",func():
+	var restore:Button=ed._button("復元",func():
 		var chosen:=list.get_selected_items()
-		if chosen.size() and ed._read_tab(base.path_join(entries[chosen[0]]),true)>=0:acknowledge();recovery.hide()))
+		if chosen.size() and ed._read_tab(base.path_join(entries[chosen[0]]),true)>=0:acknowledge();recovery.hide())
+	restore.tooltip_text="名前のない新しいタブとして開きます。元のファイルは変えません。保存するときに保存先を選びます。"
+	row.add_child(restore)
 	var confirm:=ConfirmationDialog.new()
 	confirm.name="RecoveryDiscardConfirm"
 	confirm.title="自動保存を捨てる"
@@ -233,14 +250,39 @@ func open_list(after_crash:=false) -> void:
 	recovery.add_child(confirm)
 	confirm.confirmed.connect(func():
 		var chosen:=list.get_selected_items()
-		if chosen.size():discard(base.path_join(entries[chosen[0]]));entries.remove_at(chosen[0]);list.remove_item(chosen[0])
+		if chosen.size():
+			for old_name in older[group_of(entries[chosen[0]])]:discard(base.path_join(old_name))
+			older[group_of(entries[chosen[0]])]=[]
+			discard(base.path_join(entries[chosen[0]]));entries.remove_at(chosen[0]);list.remove_item(chosen[0])
 		if entries.size():list.select(0)
 		if entries.is_empty():acknowledge();recovery.hide())
 	row.add_child(ed._button("捨てる…",func():
 		var chosen:=list.get_selected_items()
 		if chosen.size():
-			confirm.dialog_text="この自動保存を捨てますか？\n%s\n捨てると元に戻せません。" % list.get_item_text(chosen[0])
+			confirm.dialog_text="この自動保存を捨てますか？（同じ地図の古い自動保存も一緒に捨てます）\n%s\n捨てると元に戻せません。" % list.get_item_text(chosen[0])
 			confirm.popup_centered()))
+	var old_total:=0
+	for key in older:old_total+=older[key].size()
+	var prune_confirm:=ConfirmationDialog.new()
+	prune_confirm.name="RecoveryPruneConfirm"
+	prune_confirm.title="古い自動保存をまとめて捨てる"
+	prune_confirm.ok_button_text="捨てる"
+	prune_confirm.cancel_button_text="やめる"
+	recovery.add_child(prune_confirm)
+	var prune:Button=ed._button("古い自動保存をまとめて捨てる…",func():
+		prune_confirm.dialog_text="各地図の一番新しい自動保存だけを残し、古い自動保存 %d件を捨てますか？\n捨てると元に戻せません。" % old_total
+		prune_confirm.popup_centered())
+	prune.name="RecoveryPrune"
+	prune.disabled=old_total==0
+	prune.tooltip_text="各地図の一番新しい自動保存だけを残します。" if old_total>0 else "古い自動保存はありません。"
+	row.add_child(prune)
+	prune_confirm.confirmed.connect(func():
+		for key in older:
+			for old_name in older[key]:discard(base.path_join(old_name))
+			older[key]=[]
+		for i in list.item_count:
+			list.set_item_text(i,list.get_item_text(i).split("　（同じ地図の古い自動保存")[0])
+		prune.disabled=true)
 	var later_note:=Label.new()
 	later_note.name="RecoveryLaterNote"
 	if after_crash:

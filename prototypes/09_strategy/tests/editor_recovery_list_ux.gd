@@ -74,6 +74,12 @@ func _run() -> void:
 	_write(broken, "{}")
 	_write(broken.trim_suffix(".work.json") + ".meta", "{\"name\": \"途中で切れ")
 	check("壊れた記録でも読み取りを止めない", not Autosave.describe(broken).text.is_empty())
+	# 同じ地図の古い自動保存（doc1 の古い版）。一覧では一番新しいものにまとめる。
+	var older_work := folder.path_join("doc1-0-1.work.json")
+	_write(older_work, "{}")
+	_write(older_work.trim_suffix(".work.json") + ".meta", JSON.stringify({"name": "嵐の谷", "source": source, "size": [16, 12]}))
+	check("ファイル名から地図のまとまりを取り出す", Autosave.group_of("doc1-0-1.work.json") == "doc1"
+		and Autosave.group_of("a-b-12-34.work.json") == "a-b")
 	# 窓：捨てる前に確認。
 	var editor = load("res://scenes/editor.tscn").instantiate()
 	root.add_child(editor)
@@ -88,6 +94,21 @@ func _run() -> void:
 	await process_frame
 	var list := service.recovery.find_child("RecoveryList", true, false) as ItemList
 	check("一覧に6件の作業が並ぶ", list != null and list.item_count == 6)
+	var grouped := -1
+	for i in list.item_count:
+		if list.get_item_text(i).begins_with("嵐の谷"):
+			grouped = i
+	check("同じ地図の古い自動保存は1行にまとめ、件数を出す", grouped >= 0 and list.get_item_text(grouped).contains("古い自動保存 1件"))
+	var prune := service.recovery.find_child("RecoveryPrune", true, false) as Button
+	var prune_confirm := service.recovery.find_child("RecoveryPruneConfirm", true, false) as ConfirmationDialog
+	check("古い自動保存をまとめて捨てるボタンがある", prune != null and not prune.disabled)
+	prune.pressed.emit()
+	await process_frame
+	check("まとめて捨てる前に確認を出す", prune_confirm.visible and FileAccess.file_exists(older_work))
+	prune_confirm.hide()
+	prune_confirm.confirmed.emit()
+	check("確認すると古い自動保存だけ捨て、新しいものは残す", not FileAccess.file_exists(older_work)
+		and FileAccess.file_exists(work) and prune.disabled and not list.get_item_text(grouped).contains("古い自動保存"))
 	var later := service.recovery.find_child("RecoveryLaterNote", true, false) as Label
 	check("手で開いた一覧では、次回の再表示を約束しない", later != null and later.text.contains("自動保存から開く")
 		and not later.text.contains("もう一度聞きます"))
