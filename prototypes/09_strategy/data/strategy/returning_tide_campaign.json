@@ -1,0 +1,1211 @@
+{
+ "format": "vahren-strategy",
+ "version": 1,
+ "name": "返し潮の灯台（制作中）",
+ "map_image": "strategy/assets/returning_tide_chart.png",
+ "start": {
+  "year": 1,
+  "month": 5
+ },
+ "bases": [
+  {
+   "id": "west_quay",
+   "name": "古舟溜",
+   "x": 330,
+   "y": 610,
+   "kind": "town",
+   "owner": "boat_union",
+   "region": "center",
+   "income": 90,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_field.json"
+   }
+  },
+  {
+   "id": "west_reed",
+   "name": "葦の渡り",
+   "x": 500,
+   "y": 465,
+   "kind": "village",
+   "owner": "shore_watch",
+   "region": "center",
+   "income": 45,
+   "tags": [],
+   "maps": {
+    "default": "maps/field_reeds_w.json"
+   },
+   "battle_time_limit_sec": 180
+  },
+  {
+   "id": "west_slip",
+   "name": "水門台",
+   "x": 690,
+   "y": 327,
+   "kind": "fort",
+   "owner": "boat_union",
+   "region": "center",
+   "income": 20,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_field.json"
+   }
+  },
+  {
+   "id": "east_lodge",
+   "name": "消え灯の詰所",
+   "x": 1600,
+   "y": 610,
+   "kind": "town",
+   "owner": "beacon_watch",
+   "region": "center",
+   "income": 90,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_field.json"
+   }
+  },
+  {
+   "id": "east_flat",
+   "name": "火打ち原",
+   "x": 1420,
+   "y": 465,
+   "kind": "village",
+   "owner": "shore_watch",
+   "region": "center",
+   "income": 45,
+   "tags": [],
+   "maps": {
+    "default": "maps/field_flat_e.json"
+   },
+   "battle_time_limit_sec": 180
+  },
+  {
+   "id": "east_slip",
+   "name": "山明かり台",
+   "x": 1205,
+   "y": 327,
+   "kind": "fort",
+   "owner": "beacon_watch",
+   "region": "center",
+   "income": 20,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_field.json"
+   }
+  },
+  {
+   "id": "signal_post",
+   "name": "潮汐の合図塔",
+   "x": 890,
+   "y": 220,
+   "kind": "fort",
+   "owner": "shore_watch",
+   "region": "center",
+   "income": 20,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_field.json"
+   }
+  },
+  {
+   "id": "salt_store",
+   "name": "塩倉番所",
+   "x": 845,
+   "y": 105,
+   "kind": "town",
+   "owner": "shore_watch",
+   "region": "center",
+   "income": 45,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_field.json"
+   }
+  },
+  {
+   "id": "shoal_mooring",
+   "name": "浅瀬の係留所",
+   "x": 1080,
+   "y": 875,
+   "kind": "village",
+   "owner": "sill_order",
+   "region": "center",
+   "income": 15,
+   "tags": [],
+   "maps": {
+    "default": "maps/st_field.json"
+   }
+  },
+  {
+   "id": "tide_keep",
+   "name": "沖の標柱（浮上待ち）",
+   "x": 950,
+   "y": 550,
+   "kind": "ruin",
+   "owner": "",
+   "region": "center",
+   "income": 0,
+   "tags": [],
+   "maps": {
+    "default": "maps/siege_tide_keep.json"
+   },
+   "battle_time_limit_sec": 300
+  }
+ ],
+ "roads": [
+  [
+   "west_quay",
+   "west_reed"
+  ],
+  [
+   "east_lodge",
+   "east_flat"
+  ],
+  [
+   "west_reed",
+   "west_slip"
+  ],
+  [
+   "east_flat",
+   "east_slip"
+  ],
+  [
+   "west_slip",
+   "tide_keep"
+  ],
+  [
+   "east_slip",
+   "tide_keep"
+  ]
+ ],
+ "closed_roads": [
+  [
+   "west_reed",
+   "west_slip"
+  ],
+  [
+   "east_flat",
+   "east_slip"
+  ],
+  [
+   "west_slip",
+   "tide_keep"
+  ],
+  [
+   "east_slip",
+   "tide_keep"
+  ]
+ ],
+ "retreat_routes": [
+  [
+   "west_reed",
+   "west_quay"
+  ],
+  [
+   "east_flat",
+   "east_lodge"
+  ],
+  [
+   "tide_keep",
+   "west_slip"
+  ],
+  [
+   "tide_keep",
+   "east_slip"
+  ]
+ ],
+ "factions": [
+  {
+   "id": "boat_union",
+   "name": "汐杭の舟組",
+   "color": "#367D9E",
+   "initiative": 88,
+   "money": 480,
+   "player": true,
+   "capital": "west_quay"
+  },
+  {
+   "id": "beacon_watch",
+   "name": "岬守の烽火隊",
+   "color": "#B34E47",
+   "initiative": 68,
+   "money": 480,
+   "capital": "east_lodge"
+  },
+  {
+   "id": "shore_watch",
+   "name": "潮見の番衆",
+   "color": "#756244",
+   "initiative": 30,
+   "money": 0,
+   "neutral": true,
+   "capital": "salt_store"
+  },
+  {
+   "id": "sill_order",
+   "name": "潮門衆",
+   "color": "#605773",
+   "initiative": 25,
+   "money": 0,
+   "neutral": true,
+   "capital": "shoal_mooring"
+  }
+ ],
+ "intro_events": {
+  "boat_union": "w_field",
+  "beacon_watch": "e_field"
+ },
+ "events": [
+  {
+   "id": "w_field",
+   "name": "西の野戦",
+   "start": "w_field_opening",
+   "nodes": [
+    {
+     "id": "w_field_opening",
+     "kind": "dialogue",
+     "speaker": "櫂のサヤ",
+     "text": "潮が戻るまでに、葦の渡りを取り返す。舟の列は私が連れていく。",
+     "next": "w_field_sortie"
+    },
+    {
+     "id": "w_field_sortie",
+     "kind": "battle",
+     "base": "west_reed",
+     "text": "葦の渡りを確保する。開始拠点の主力2隊で出撃しよう。",
+     "win": "w_field_won",
+     "lose": "w_field_loss",
+     "retreat": "w_field_retreat",
+     "timeout": "w_field_timeout"
+    },
+    {
+     "id": "w_field_won",
+     "kind": "branch",
+     "lua": "return battle_result() == 'win' and base_owner('west_reed') == faction_id()",
+     "yes": "w_field_win_result",
+     "no": "w_field_ownership_mismatch"
+    },
+    {
+     "id": "w_field_win_result",
+     "kind": "end",
+     "text": "野戦拠点を確保した。",
+     "next_event": "w_works"
+    },
+    {
+     "id": "w_field_ownership_mismatch",
+     "kind": "end",
+     "text": "戦闘の勝利と領有が一致しません。戦闘結果と保存を確認してください。",
+     "next_event": ""
+    },
+    {
+     "id": "w_field_loss",
+     "kind": "dialogue",
+     "speaker": "櫂のサヤ",
+     "text": "舟が戻らない。岸を守る者を呼ぼう。",
+     "next": "w_field_loss_end"
+    },
+    {
+     "id": "w_field_loss_end",
+     "kind": "end",
+     "text": "敗北。生存者は出撃元へ帰還した。",
+     "next_event": ""
+    },
+    {
+     "id": "w_field_retreat",
+     "kind": "dialogue",
+     "speaker": "櫂のサヤ",
+     "text": "先に客舟を逃がす。水路を空けて帰ろう。",
+     "next": "w_field_retreat_end"
+    },
+    {
+     "id": "w_field_retreat_end",
+     "kind": "end",
+     "text": "撤退。生存者は出撃元へ帰還した。",
+     "next_event": ""
+    },
+    {
+     "id": "w_field_timeout",
+     "kind": "dialogue",
+     "speaker": "櫂のサヤ",
+     "text": "満ち潮だ。これ以上は浅瀬に残れない。",
+     "next": "w_field_timeout_end"
+    },
+    {
+     "id": "w_field_timeout_end",
+     "kind": "end",
+     "text": "時間切れ。生存者は出撃元へ帰還した。",
+     "next_event": ""
+    }
+   ]
+  },
+  {
+   "id": "w_works",
+   "name": "海辺の再開発",
+   "start": "w_rebuild",
+   "nodes": [
+    {
+     "id": "w_rebuild",
+     "kind": "lua_effect",
+     "lua": "redevelop_town('west_quay', '返し潮の船渠', 'city')",
+     "next": "w_works_opening"
+    },
+    {
+     "id": "w_works_opening",
+     "kind": "dialogue",
+     "speaker": "縄手のナギ",
+     "text": "捨てるはずの梁を船渠へ回した。山道の杭にも使える。",
+     "next": "w_pass_choice"
+    },
+    {
+     "id": "w_pass_choice",
+     "kind": "choice",
+     "text": "葦の渡りから水門台へ抜ける山道を開こうか。",
+     "options": [
+      {
+       "label": "道を開く",
+       "value": "open",
+       "next": "w_open_pass"
+      },
+      {
+       "label": "地図を見直す",
+       "value": "wait",
+       "next": "w_review_pass"
+      }
+     ]
+    },
+    {
+     "id": "w_review_pass",
+     "kind": "dialogue",
+     "speaker": "縄手のナギ",
+     "text": "山道にはまだ杭がない。海辺を巻く道は大潮で使えない。",
+     "next": "w_pass_choice"
+    },
+    {
+     "id": "w_open_pass",
+     "kind": "lua_effect",
+     "lua": "open_road('west_reed', 'west_slip')",
+     "next": "w_pass_open"
+    },
+    {
+     "id": "w_pass_open",
+     "kind": "dialogue",
+     "speaker": "縄手のナギ",
+     "text": "杭を打った。自軍は葦の渡りから水門台へ進める。",
+     "next": "w_pass_result"
+    },
+    {
+     "id": "w_pass_result",
+     "kind": "end",
+     "text": "山道が開通した。",
+     "next_event": "w_ready"
+    }
+   ]
+  },
+  {
+   "id": "w_ready",
+   "name": "沖の合図",
+   "start": "w_siege_ready",
+   "nodes": [
+    {
+     "id": "w_siege_ready",
+     "kind": "branch",
+     "lua": "return base_owner('signal_post') == 'sill_order' and base_owner('tide_keep') == 'sill_order' and person_base('razu') == 'tide_keep' and person_base('muro') == 'tide_keep'",
+     "yes": "w_siege_link",
+     "no": "w_siege_pending"
+    },
+    {
+     "id": "w_siege_link",
+     "kind": "end",
+     "text": "灯台城の守備隊と出撃路の用意ができた。",
+     "next_event": "w_siege"
+    },
+    {
+     "id": "w_siege_pending",
+     "kind": "dialogue",
+     "speaker": "櫂のサヤ",
+     "text": "沖の標柱が鳴った。灯台が上がるまで、開いた道と避難先を確かめよう。",
+     "next": "w_blocked"
+    },
+    {
+     "id": "w_blocked",
+     "kind": "end",
+     "text": "制作中の区切りです。番衆の乗っ取りと灯台城の浮上は準備中です。戦略地図に戻り、再開発した街と山道を確認できます。",
+     "next_event": ""
+    }
+   ]
+  },
+  {
+   "id": "w_siege",
+   "name": "返し潮の灯台城へ",
+   "start": "w_siege_intro",
+   "nodes": [
+    {
+     "id": "w_siege_intro",
+     "kind": "dialogue",
+     "speaker": "狭潮のラズ",
+     "text": "灯火を頼りに舟を出すなら、その舟の行き先は私が決めよう。",
+     "next": "w_siege_sortie"
+    },
+    {
+     "id": "w_siege_sortie",
+     "kind": "battle",
+     "base": "tide_keep",
+     "text": "水門台から灯台城へ出撃する。桟橋を渡り、城門を壊して中庭へ進む。",
+     "win": "w_siege_won",
+     "lose": "w_siege_loss",
+     "retreat": "w_siege_retreat",
+     "timeout": "w_siege_timeout"
+    },
+    {
+     "id": "w_siege_won",
+     "kind": "branch",
+     "lua": "return battle_result() == 'win' and base_owner('tide_keep') == faction_id()",
+     "yes": "w_siege_win_result",
+     "no": "w_siege_ownership_mismatch"
+    },
+    {
+     "id": "w_siege_win_result",
+     "kind": "end",
+     "text": "灯台城を確保した。",
+     "next_event": "w_end_open"
+    },
+    {
+     "id": "w_siege_ownership_mismatch",
+     "kind": "end",
+     "text": "戦闘の勝利と領有が一致しません。戦闘結果と保存を確認してください。",
+     "next_event": ""
+    },
+    {
+     "id": "w_siege_loss",
+     "kind": "dialogue",
+     "speaker": "櫂のサヤ",
+     "text": "橋板は流された。船渠の灯だけは消すまい。",
+     "next": "w_siege_loss_end"
+    },
+    {
+     "id": "w_siege_loss_end",
+     "kind": "end",
+     "text": "敗北。生存者は出撃元へ帰還した。",
+     "next_event": ""
+    },
+    {
+     "id": "w_siege_retreat",
+     "kind": "dialogue",
+     "speaker": "櫂のサヤ",
+     "text": "水が上がる。足場が残るうちに舟を引け。",
+     "next": "w_siege_retreat_end"
+    },
+    {
+     "id": "w_siege_retreat_end",
+     "kind": "end",
+     "text": "撤退。生存者は出撃元へ帰還した。",
+     "next_event": ""
+    },
+    {
+     "id": "w_siege_timeout",
+     "kind": "dialogue",
+     "speaker": "櫂のサヤ",
+     "text": "合図が三つだった。刻限だ。引き潮を待とう。",
+     "next": "w_siege_timeout_end"
+    },
+    {
+     "id": "w_siege_timeout_end",
+     "kind": "end",
+     "text": "時間切れ。生存者は出撃元へ帰還した。",
+     "next_event": ""
+    }
+   ]
+  },
+  {
+   "id": "w_end_open",
+   "name": "灯を戻す",
+   "start": "final_words",
+   "nodes": [
+    {
+     "id": "final_words",
+     "kind": "dialogue",
+     "speaker": "櫂のサヤ",
+     "text": "灯は岸に置こう。だれが舟を持っていても、夜には同じ光が見える。",
+     "next": "ending"
+    },
+    {
+     "id": "ending",
+     "kind": "end",
+     "text": "返し潮の灯台　終",
+     "next_event": ""
+    }
+   ]
+  },
+  {
+   "id": "e_field",
+   "name": "東の野戦",
+   "start": "e_field_opening",
+   "nodes": [
+    {
+     "id": "e_field_opening",
+     "kind": "dialogue",
+     "speaker": "灯守のトウマ",
+     "text": "火打ち原の煙が途切れた。煙が戻れば、山の向こうの人にも道が見える。",
+     "next": "e_field_sortie"
+    },
+    {
+     "id": "e_field_sortie",
+     "kind": "battle",
+     "base": "east_flat",
+     "text": "火打ち原を確保する。開始拠点の主力2隊で出撃しよう。",
+     "win": "e_field_won",
+     "lose": "e_field_loss",
+     "retreat": "e_field_retreat",
+     "timeout": "e_field_timeout"
+    },
+    {
+     "id": "e_field_won",
+     "kind": "branch",
+     "lua": "return battle_result() == 'win' and base_owner('east_flat') == faction_id()",
+     "yes": "e_field_win_result",
+     "no": "e_field_ownership_mismatch"
+    },
+    {
+     "id": "e_field_win_result",
+     "kind": "end",
+     "text": "野戦拠点を確保した。",
+     "next_event": "e_works"
+    },
+    {
+     "id": "e_field_ownership_mismatch",
+     "kind": "end",
+     "text": "戦闘の勝利と領有が一致しません。戦闘結果と保存を確認してください。",
+     "next_event": ""
+    },
+    {
+     "id": "e_field_loss",
+     "kind": "dialogue",
+     "speaker": "灯守のトウマ",
+     "text": "原の合図が消えた。詰所で待つ人に知らせよう。",
+     "next": "e_field_loss_end"
+    },
+    {
+     "id": "e_field_loss_end",
+     "kind": "end",
+     "text": "敗北。生存者は出撃元へ帰還した。",
+     "next_event": ""
+    },
+    {
+     "id": "e_field_retreat",
+     "kind": "dialogue",
+     "speaker": "灯守のトウマ",
+     "text": "火を渡すのは次だ。今は人が戻れる明かりをつけよう。",
+     "next": "e_field_retreat_end"
+    },
+    {
+     "id": "e_field_retreat_end",
+     "kind": "end",
+     "text": "撤退。生存者は出撃元へ帰還した。",
+     "next_event": ""
+    },
+    {
+     "id": "e_field_timeout",
+     "kind": "dialogue",
+     "speaker": "灯守のトウマ",
+     "text": "霧が降りる前の刻限だ。火打ち原を離れよう。",
+     "next": "e_field_timeout_end"
+    },
+    {
+     "id": "e_field_timeout_end",
+     "kind": "end",
+     "text": "時間切れ。生存者は出撃元へ帰還した。",
+     "next_event": ""
+    }
+   ]
+  },
+  {
+   "id": "e_works",
+   "name": "海辺の再開発",
+   "start": "e_rebuild",
+   "nodes": [
+    {
+     "id": "e_rebuild",
+     "kind": "lua_effect",
+     "lua": "redevelop_town('east_lodge', '三灯の詰所', 'city')",
+     "next": "e_works_opening"
+    },
+    {
+     "id": "e_works_opening",
+     "kind": "dialogue",
+     "speaker": "石切りのイノ",
+     "text": "詰所の三灯がそろった。避難の合図は鳴らせる。あとは尾根に道を戻すだけだ。",
+     "next": "e_pass_choice"
+    },
+    {
+     "id": "e_pass_choice",
+     "kind": "choice",
+     "text": "火打ち原から山明かり台へ抜ける山道を開こうか。",
+     "options": [
+      {
+       "label": "道を開く",
+       "value": "open",
+       "next": "e_open_pass"
+      },
+      {
+       "label": "地図を見直す",
+       "value": "wait",
+       "next": "e_review_pass"
+      }
+     ]
+    },
+    {
+     "id": "e_review_pass",
+     "kind": "dialogue",
+     "speaker": "石切りのイノ",
+     "text": "山道にはまだ杭がない。海辺を巻く道は大潮で使えない。",
+     "next": "e_pass_choice"
+    },
+    {
+     "id": "e_open_pass",
+     "kind": "lua_effect",
+     "lua": "open_road('east_flat', 'east_slip')",
+     "next": "e_pass_open"
+    },
+    {
+     "id": "e_pass_open",
+     "kind": "dialogue",
+     "speaker": "石切りのイノ",
+     "text": "杭を打った。自軍は火打ち原から山明かり台へ進める。",
+     "next": "e_pass_result"
+    },
+    {
+     "id": "e_pass_result",
+     "kind": "end",
+     "text": "山道が開通した。",
+     "next_event": "e_ready"
+    }
+   ]
+  },
+  {
+   "id": "e_ready",
+   "name": "沖の合図",
+   "start": "e_siege_ready",
+   "nodes": [
+    {
+     "id": "e_siege_ready",
+     "kind": "branch",
+     "lua": "return base_owner('signal_post') == 'sill_order' and base_owner('tide_keep') == 'sill_order' and person_base('razu') == 'tide_keep' and person_base('muro') == 'tide_keep'",
+     "yes": "e_siege_link",
+     "no": "e_siege_pending"
+    },
+    {
+     "id": "e_siege_link",
+     "kind": "end",
+     "text": "灯台城の守備隊と出撃路の用意ができた。",
+     "next_event": "e_siege"
+    },
+    {
+     "id": "e_siege_pending",
+     "kind": "dialogue",
+     "speaker": "灯守のトウマ",
+     "text": "沖の標柱が鳴った。灯台が上がるまで、開いた道と避難先を確かめよう。",
+     "next": "e_blocked"
+    },
+    {
+     "id": "e_blocked",
+     "kind": "end",
+     "text": "制作中の区切りです。番衆の乗っ取りと灯台城の浮上は準備中です。戦略地図に戻り、再開発した街と山道を確認できます。",
+     "next_event": ""
+    }
+   ]
+  },
+  {
+   "id": "e_siege",
+   "name": "返し潮の灯台城へ",
+   "start": "e_siege_intro",
+   "nodes": [
+    {
+     "id": "e_siege_intro",
+     "kind": "dialogue",
+     "speaker": "狭潮のラズ",
+     "text": "灯火を頼りに舟を出すなら、その舟の行き先は私が決めよう。",
+     "next": "e_siege_sortie"
+    },
+    {
+     "id": "e_siege_sortie",
+     "kind": "battle",
+     "base": "tide_keep",
+     "text": "山明かり台から灯台城へ出撃する。桟橋を渡り、城門を壊して中庭へ進む。",
+     "win": "e_siege_won",
+     "lose": "e_siege_loss",
+     "retreat": "e_siege_retreat",
+     "timeout": "e_siege_timeout"
+    },
+    {
+     "id": "e_siege_won",
+     "kind": "branch",
+     "lua": "return battle_result() == 'win' and base_owner('tide_keep') == faction_id()",
+     "yes": "e_siege_win_result",
+     "no": "e_siege_ownership_mismatch"
+    },
+    {
+     "id": "e_siege_win_result",
+     "kind": "end",
+     "text": "灯台城を確保した。",
+     "next_event": "e_end_three"
+    },
+    {
+     "id": "e_siege_ownership_mismatch",
+     "kind": "end",
+     "text": "戦闘の勝利と領有が一致しません。戦闘結果と保存を確認してください。",
+     "next_event": ""
+    },
+    {
+     "id": "e_siege_loss",
+     "kind": "dialogue",
+     "speaker": "灯守のトウマ",
+     "text": "城の門は閉じた。山道だけは麓まで守ろう。",
+     "next": "e_siege_loss_end"
+    },
+    {
+     "id": "e_siege_loss_end",
+     "kind": "end",
+     "text": "敗北。生存者は出撃元へ帰還した。",
+     "next_event": ""
+    },
+    {
+     "id": "e_siege_retreat",
+     "kind": "dialogue",
+     "speaker": "灯守のトウマ",
+     "text": "この先は足が届かない。合図を返しながら尾根へ戻れ。",
+     "next": "e_siege_retreat_end"
+    },
+    {
+     "id": "e_siege_retreat_end",
+     "kind": "end",
+     "text": "撤退。生存者は出撃元へ帰還した。",
+     "next_event": ""
+    },
+    {
+     "id": "e_siege_timeout",
+     "kind": "dialogue",
+     "speaker": "灯守のトウマ",
+     "text": "退路の三灯が消える時刻だ。負傷者と一緒に帰る。",
+     "next": "e_siege_timeout_end"
+    },
+    {
+     "id": "e_siege_timeout_end",
+     "kind": "end",
+     "text": "時間切れ。生存者は出撃元へ帰還した。",
+     "next_event": ""
+    }
+   ]
+  },
+  {
+   "id": "e_end_three",
+   "name": "灯を戻す",
+   "start": "final_words",
+   "nodes": [
+    {
+     "id": "final_words",
+     "kind": "dialogue",
+     "speaker": "灯守のトウマ",
+     "text": "三つ目の灯は城に残す。帰る人が、海からも山からも見つけられるように。",
+     "next": "ending"
+    },
+    {
+     "id": "ending",
+     "kind": "end",
+     "text": "返し潮の灯台　終",
+     "next_event": ""
+    }
+   ]
+  }
+ ],
+ "persons": [
+  {
+   "id": "saya",
+   "name": "櫂のサヤ",
+   "faction": "boat_union",
+   "base": "west_quay",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_oar_thrust"
+  },
+  {
+   "id": "nagi",
+   "name": "縄手のナギ",
+   "faction": "boat_union",
+   "base": "west_slip",
+   "leader": "tide_bow",
+   "troop": "archer",
+   "troops": 7,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0,
+   "battle_skill": "tide_rope_line"
+  },
+  {
+   "id": "fumi",
+   "name": "走り舟のフミ",
+   "faction": "boat_union",
+   "base": "west_quay",
+   "leader": "tide_runner",
+   "troop": "soldier",
+   "troops": 0,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_scout_flare"
+  },
+  {
+   "id": "w_line",
+   "name": "西の陣番",
+   "faction": "boat_union",
+   "base": "west_quay",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_brace"
+  },
+  {
+   "id": "w_reserve",
+   "name": "西の予備番",
+   "faction": "boat_union",
+   "base": "west_slip",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_brace"
+  },
+  {
+   "id": "toma",
+   "name": "灯守のトウマ",
+   "faction": "beacon_watch",
+   "base": "east_lodge",
+   "leader": "tide_bow",
+   "troop": "archer",
+   "troops": 7,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0,
+   "battle_skill": "tide_beacon_arrow"
+  },
+  {
+   "id": "ino",
+   "name": "石切りのイノ",
+   "faction": "beacon_watch",
+   "base": "east_slip",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_lamp_mend"
+  },
+  {
+   "id": "sui",
+   "name": "走り火のスイ",
+   "faction": "beacon_watch",
+   "base": "east_lodge",
+   "leader": "tide_runner",
+   "troop": "soldier",
+   "troops": 0,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_scout_flare"
+  },
+  {
+   "id": "e_line",
+   "name": "東の陣番",
+   "faction": "beacon_watch",
+   "base": "east_lodge",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_brace"
+  },
+  {
+   "id": "e_reserve",
+   "name": "東の予備番",
+   "faction": "beacon_watch",
+   "base": "east_slip",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_brace"
+  },
+  {
+   "id": "osagi",
+   "name": "番頭のオサギ",
+   "faction": "shore_watch",
+   "base": "salt_store",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_watch_hook"
+  },
+  {
+   "id": "ren",
+   "name": "副番のレン",
+   "faction": "shore_watch",
+   "base": "signal_post",
+   "leader": "tide_bow",
+   "troop": "archer",
+   "troops": 7,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0,
+   "battle_skill": "tide_watch_signal"
+  },
+  {
+   "id": "w_patrol",
+   "name": "西の見張り役",
+   "faction": "shore_watch",
+   "base": "west_reed",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_watch_hook"
+  },
+  {
+   "id": "e_patrol",
+   "name": "東の見張り役",
+   "faction": "shore_watch",
+   "base": "east_flat",
+   "leader": "tide_bow",
+   "troop": "archer",
+   "troops": 7,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0,
+   "battle_skill": "tide_watch_signal"
+  },
+  {
+   "id": "haku",
+   "name": "引き上げ役のハク",
+   "faction": "shore_watch",
+   "base": "salt_store",
+   "leader": "tide_vanguard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_watch_hook"
+  },
+  {
+   "id": "razu",
+   "name": "狭潮のラズ",
+   "faction": "sill_order",
+   "base": "shoal_mooring",
+   "leader": "tide_keep_guard",
+   "troop": "soldier",
+   "troops": 7,
+   "level": 1,
+   "skills": [],
+   "cost": 0,
+   "battle_skill": "tide_sill_surge"
+  },
+  {
+   "id": "muro",
+   "name": "門守のムロ",
+   "faction": "sill_order",
+   "base": "shoal_mooring",
+   "leader": "tide_bow",
+   "troop": "archer",
+   "troops": 7,
+   "level": 1,
+   "skills": [
+    "archery"
+   ],
+   "cost": 0,
+   "battle_skill": "tide_gate_shot"
+  }
+ ],
+ "unit_defs": {
+  "tide_vanguard": {
+   "name": "入り江の前衛",
+   "hp": 122,
+   "atk": 18,
+   "def": 6,
+   "range": 0.9,
+   "ranged": false,
+   "cooldown": 1.15,
+   "speed": 2.1,
+   "move": "foot",
+   "radius": 0.5,
+   "chip": {
+    "w": 32,
+    "h": 32,
+    "foot_x": 16,
+    "foot_y": 30,
+    "image": "res://assets/chips/knight_%d.png"
+   }
+  },
+  "tide_bow": {
+   "name": "入り江の射手",
+   "hp": 88,
+   "atk": 15,
+   "def": 4,
+   "range": 5.6,
+   "ranged": true,
+   "cooldown": 1.45,
+   "speed": 1.9,
+   "move": "foot",
+   "radius": 0.45,
+   "chip": {
+    "w": 32,
+    "h": 32,
+    "foot_x": 16,
+    "foot_y": 30,
+    "image": "res://assets/chips/archer_%d.png"
+   }
+  },
+  "tide_runner": {
+   "name": "岬の伝令",
+   "hp": 54,
+   "atk": 9,
+   "def": 2,
+   "range": 0.45,
+   "ranged": false,
+   "cooldown": 1.3,
+   "speed": 2.65,
+   "move": "foot",
+   "radius": 0.42,
+   "chip": {
+    "w": 32,
+    "h": 32,
+    "foot_x": 16,
+    "foot_y": 30,
+    "image": "res://assets/chips/soldier_%d.png"
+   }
+  },
+  "tide_keep_guard": {
+   "name": "灯台城の指揮兵",
+   "hp": 155,
+   "atk": 19,
+   "def": 7,
+   "range": 0.55,
+   "ranged": false,
+   "cooldown": 1.9,
+   "speed": 1.55,
+   "move": "foot",
+   "radius": 0.56,
+   "chip": {
+    "w": 32,
+    "h": 32,
+    "foot_x": 16,
+    "foot_y": 30,
+    "image": "res://assets/chips/knight_%d.png"
+   }
+  }
+ },
+ "battle_skills": {
+  "tide_oar_thrust": {
+   "name": "櫂返し",
+   "kind": "fixed_strike",
+   "reach": 2.25,
+   "radius": 0.48,
+   "duration": 0.8,
+   "hit_start": 0.24,
+   "hit_end": 0.38
+  },
+  "tide_rope_line": {
+   "name": "綱渡しの矢",
+   "kind": "piercing_shot",
+   "reach": 5.8,
+   "speed": 11,
+   "distance": 8.5,
+   "max_hits": 2
+  },
+  "tide_scout_flare": {
+   "name": "先触れの火",
+   "kind": "homing_shot",
+   "reach": 4,
+   "speed": 8,
+   "distance": 6
+  },
+  "tide_brace": {
+   "name": "杭番の受け突き",
+   "kind": "fixed_strike",
+   "reach": 1.85,
+   "radius": 0.5,
+   "duration": 0.82,
+   "hit_start": 0.29,
+   "hit_end": 0.46
+  },
+  "tide_beacon_arrow": {
+   "name": "三灯の矢",
+   "kind": "piercing_shot",
+   "reach": 6.4,
+   "speed": 12,
+   "distance": 10,
+   "max_hits": 2
+  },
+  "tide_lamp_mend": {
+   "name": "石積みの手当て",
+   "kind": "ally_heal",
+   "reach": 4.5,
+   "amount": 16
+  },
+  "tide_watch_hook": {
+   "name": "見張り鉤",
+   "kind": "fixed_strike",
+   "reach": 1.9,
+   "radius": 0.5,
+   "duration": 0.9,
+   "hit_start": 0.33,
+   "hit_end": 0.49
+  },
+  "tide_watch_signal": {
+   "name": "潮目の火矢",
+   "kind": "homing_shot",
+   "reach": 5.5,
+   "speed": 8.5,
+   "distance": 8.5
+  },
+  "tide_sill_surge": {
+   "name": "返し潮の波紋",
+   "kind": "area_burst",
+   "reach": 5.4,
+   "radius": 1.35,
+   "windup": 0.65
+  },
+  "tide_gate_shot": {
+   "name": "潮門の迎え矢",
+   "kind": "piercing_shot",
+   "reach": 6.1,
+   "speed": 11,
+   "distance": 8.8,
+   "max_hits": 2
+  }
+ }
+}
