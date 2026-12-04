@@ -148,7 +148,8 @@ static func inspect(data: Dictionary) -> Array[Dictionary]:
 	var valid_events := _inspect_events(result, events, bases, intro, timing_warnings)
 	for issue: Dictionary in Composition.issues(data):
 		_add(result, "event", issue.event, "%s　%s" % [issue.label, issue.problem], issue.node)
-	if result.is_empty():
+	# 詳しい誤りがまだなければ、保存・試遊の検査にも進む（注意だけなら試遊側の誤りを見落とさない）。
+	if not result.any(func(issue: Dictionary) -> bool: return severity_of(issue) == "error"):
 		var first := Author.validate(data)
 		if not first.is_empty():
 			_add(result, "", "", "保存・試遊の検査　" + first)

@@ -55,6 +55,13 @@ func _run() -> void:
 	var unset := _faction_issues(Inspector.inspect(data), String(faction.id))
 	_check(Author.validate(data).is_empty(), "本拠地の指定なしでも、試遊の検査は通る")
 	_check(unset.size() == 1 and Inspector.severity_of(unset[0]) == "warning", "本拠地の指定なしは「注意」")
+	# 本拠地の指定なし（注意）と、二重に登録した道（試遊できない誤り）が同時に出る。
+	data.roads.append(data.roads[0].duplicate())
+	var both := Inspector.inspect(data)
+	_check(not Author.validate(data).is_empty(), "二重の道は試遊の検査で止まる")
+	_check(Inspector.summary(both) == "誤り 1・注意 1" and both.any(func(issue: Dictionary) -> bool:
+		return issue.route == "" and Inspector.severity_of(issue) == "error"), "注意だけのときも保存・試遊の誤りを拾い、両方を出す")
+	data.roads.pop_back()
 	faction.capital = "no_such_base"
 	var missing := _faction_issues(Inspector.inspect(data), String(faction.id))
 	_check(missing.size() == 1 and Inspector.severity_of(missing[0]) == "error", "見つからない本拠地は「誤り」")
