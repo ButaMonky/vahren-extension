@@ -2,6 +2,7 @@
 extends SceneTree
 
 const World := preload("res://scripts/strategy/strategy_map_editor.gd")
+const MotionRig := preload("res://scripts/motion_rig.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const RIG := "res://library/共通/motions/workshop_spearman/motion.json"
 
@@ -64,6 +65,33 @@ func _run() -> void:
 	await process_frame
 	_check(picture.facing == "far" and picture.clip == "walk" and not picture.sample_pose().parts.is_empty(),
 		"奥向き・歩きの姿勢を再生する")
+	var note := editor.find_child("RosterPreviewSources", true, false) as Label
+	var rig_path := "user://roster-broken-far-%d.json" % Time.get_ticks_usec()
+	var rig := MotionRig.load_file(RIG)
+	for part: Dictionary in rig.parts:
+		part.image = MotionRig.image_path(RIG, part.image)
+		part.image_far = "missing-roster-far.png"
+	_check(MotionRig.save_file(rig_path, rig) == OK, "奥向きの部品だけが無い試験用の動きを作る")
+	map.doc.data.unit_defs[new_id].motion = rig_path
+	_pick(list, defaults)
+	_pick(list, _row(list, new_id))
+	_check(note.text.contains("兵種の画像を表示") and note.tooltip_text.contains("missing-roster-far.png")
+		and picture._uses_chip(picture.sample_pose()), "奥向きに欠けた画像の場所と兵種の絵への代替を示す")
+	facing.select(0)
+	facing.item_selected.emit(0)
+	_check(not note.tooltip_text.contains("missing-roster-far.png") and not picture._uses_chip(picture.sample_pose()),
+		"手前向きには欠落の警告を出さず、ボーンの絵を描く")
+	map.doc.data.unit_defs[new_id].motion = "user://missing-roster-rig.json"
+	_pick(list, defaults)
+	_pick(list, _row(list, new_id))
+	_check(note.text.contains("動きのファイルを読めません") and note.tooltip_text.contains("missing-roster-rig.json")
+		and picture._uses_chip(picture.sample_pose()), "動きの未指定と、指定したファイルの欠落を区別する")
+	map.doc.data.unit_defs[new_id].motion = rig_path
+	_pick(list, defaults)
+	_pick(list, _row(list, new_id))
+	facing.select(1)
+	facing.item_selected.emit(1)
+	DirAccess.remove_absolute(rig_path)
 	var capture := OS.get_environment("VAHREN_ROSTER_518_CAPTURE")
 	if not capture.is_empty() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
