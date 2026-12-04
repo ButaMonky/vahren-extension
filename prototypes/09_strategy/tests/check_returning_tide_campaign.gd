@@ -31,23 +31,18 @@ func _run() -> void:
 	_check(doc.persons == roster.persons and doc.unit_defs == roster.unit_defs and doc.battle_skills == roster.battle_skills,
 		"#642 の人材、兵種と技がそのまま作品に入る")
 	_check(_base(doc, "tide_keep").maps.default == SIEGE, "本体担当の攻城地図を参照")
-	var available := FileAccess.file_exists(Loader.battle_map_path(SIEGE))
-	_check_assets(work, available)
+	_check_assets(work)
 	_check_branches(doc)
 	await _play_routes()
 	_finish()
 
 
-# 実作品の検査と、攻城地図を差し替えた確認用の持ち運びを区別する。
-func _check_assets(work: Document, siege_available: bool) -> void:
-	var missing := work.asset_issues()
-	_check(missing.is_empty() if siege_available else (
-		missing.size() == 1 and missing[0].original_path == SIEGE
-	), "欠落は取り込み待ちの攻城地図だけ")
+# 実作品に入った攻城地図と野戦地図を使って持ち運びを検査する。
+func _check_assets(work: Document) -> void:
+	_check(work.asset_issues().is_empty() and FileAccess.file_exists(Loader.battle_map_path(SIEGE)),
+		"新しい攻城地図を含む作品の素材を解決できる")
 	var copy := Document.new()
 	copy.data = work.data.duplicate(true)
-	if not siege_available:
-		_base(copy.data, "tide_keep").maps.default = "maps/st_castle.json"
 	var notices := Inspector.inspect(copy.data)
 	for entry: Dictionary in notices:
 		print("作品検査　", entry.get("message", str(entry)))
@@ -68,7 +63,8 @@ func _check_assets(work: Document, siege_available: bool) -> void:
 		return
 	_check(reopened.data.get("portable_assets") == 1 and reopened.asset_issues().is_empty()
 		and reopened.data.map_image.begins_with(moved) and _base(reopened.data, "east_flat").maps.default.begins_with(moved)
-		and reopened.data.persons == work.data.persons, "移動先で背景、戦場と配属を解決する")
+		and _base(reopened.data, "tide_keep").maps.default.begins_with(moved)
+		and reopened.data.persons == work.data.persons, "移動先で背景、野戦、攻城と配属を解決する")
 	print("移設確認用の作品　", moved)
 
 
@@ -86,12 +82,25 @@ func _check_branches(doc: Dictionary) -> void:
 			_check(routed and flow.current_id == expected, "%s/%s の専用の行き先" % [chapter, result])
 	for side: String in ["w", "e"]:
 		var gate := _event(doc, side + "_ready")
+		var core = Strategy.make_core(doc)
+		core.new_game(643)
 		var flow := Flow.new()
-		_check(flow.start(gate) and flow.current_id == side + "_siege_pending", "%s の攻城は前提成立前に停止" % side)
-		var state := {"world": {"base_owners": {"signal_post": "sill_order", "tide_keep": "sill_order"},
-			"person_bases": {"razu": "tide_keep", "muro": "tide_keep"}}}
-		_check(flow.start(gate, state) and flow.chapter_exit(gate).get("event") == side + "_siege",
-			"%s の前提成立後はその勢力の攻城へ進める" % side)
+		flow.apply_world_changes = core.apply_world_changes
+		flow.world_state = func() -> Dictionary:
+			return Flow.world_facts(core.bases.values(), core.persons.values(), {})
+		if not _check(flow.start(gate) and flow.current_id == "watch_takeover_scene"
+				and core.faction("shore_watch").leader_person == "haku"
+				and core.bases.signal_post.owner == "sill_order" and core.persons.ren.faction == "sill_order",
+				"%s の攻城前の章が実際に指揮交代と移管を行う" % side):
+			continue
+		_check(flow.next() and flow.current_id == side + "_siege_pending", "%s の攻城は浮上前に停止" % side)
+		# #601 が今後適用する浮上後の状態だけを用意する。
+		core.bases.tide_keep.owner = "sill_order"
+		core.persons.razu.base = "tide_keep"
+		core.persons.muro.base = "tide_keep"
+		_check(flow.resume(gate, {"node": "watch_takeover_scene"}) and flow.next()
+			and flow.chapter_exit(gate).get("event") == side + "_siege",
+			"%s の浮上条件が揃った場合はその勢力の攻城へ進める" % side)
 
 
 # 作者画面の読み込みと試遊から勢力を選び、実際の野戦結果を章に戻す。
@@ -127,6 +136,9 @@ func _play_routes() -> void:
 			return
 		_check(not game.core.roads[field].has(slip) and not game.core.roads[slip].has("tide_keep"),
 			"%s の開始時は山道と城への道が閉じている" % prefix)
+		_check(game.core.faction("shore_watch").get("leader_person") == "osagi"
+			and game.core.bases.signal_post.owner == "shore_watch" and game.core.persons.ren.faction == "shore_watch",
+			"%s の開始時はオサギが番衆を率い、合図塔とレンも番衆に属する" % prefix)
 		if not _check(_press(game._story_view, "次へ") and _press(game._story_view, "戦略地図へ")
 				and game.core.story.get("base") == field, "%s の章から野戦の出撃を待つ" % prefix):
 			return
@@ -153,16 +165,45 @@ func _play_routes() -> void:
 		_check(_press(game._story_view, "次へ") and _press(game._story_view, "地図を見直す")
 			and _press(game._story_view, "次へ") and not game.core.roads[field].has(slip),
 			"%s の見直しでは山道が閉じたまま" % prefix)
+		var ren_expected: Dictionary = game.core.persons.ren.duplicate(true)
+		ren_expected.faction = "sill_order"
+		var tower_expected: Dictionary = game.core.bases.signal_post.duplicate(true)
+		tower_expected.owner = "sill_order"
+		var osagi_before: Dictionary = game.core.persons.osagi.duplicate(true)
+		var salt_before: Dictionary = game.core.bases.salt_store.duplicate(true)
 		if not _check(_press(game._story_view, "道を開く") and _press(game._story_view, "次へ")
-				and _press(game._story_view, "閉じる") and _press(game._story_view, "次へ")
-				and game._story_view.flow.current_id == prefix + "_blocked"
-				and _press(game._story_view, "閉じる"), "%s が開通から制作中の区切りを経て戦略地図に戻る" % prefix):
+				and _press(game._story_view, "閉じる")
+				and game._story_view.flow.current_id == "watch_takeover_scene",
+				"%s が開通後に実際の乗っ取りへ進む" % prefix):
 			return
+		_check(game.core.faction("shore_watch").leader_person == "haku"
+			and game.core.persons.ren == ren_expected and game.core.bases.signal_post == tower_expected,
+			"%s の章で指揮を交代し、合図塔とレンの隊だけを移管" % prefix)
+		_check(game.core.persons.osagi == osagi_before and game.core.bases.salt_store == salt_before
+			and game.core.bases[field].owner == faction, "%s の章でオサギ・塩倉番所・野戦の領有を保持" % prefix)
 		var restore = Strategy.make_core(game.core.scenario)
 		var state: Dictionary = JSON.parse_string(JSON.stringify(game.core.to_dict()))
-		_check(restore.from_dict(state).is_empty() and restore.bases[town].name == new_name
-			and restore.roads[field].has(slip) and not restore.roads[other_field].has(other_slip)
-			and not restore.roads[slip].has("tide_keep"), "%s の再開で改名と選んだ側の開通を保持" % prefix)
+		if not _check(restore.from_dict(state).is_empty(), "%s の戦略保存を読み直せる" % prefix):
+			return
+		bridge.core = restore
+		game._after_load()
+		_check(restore.bases[town].name == new_name and restore.roads[field].has(slip)
+			and not restore.roads[other_field].has(other_slip) and not restore.roads[slip].has("tide_keep"),
+			"%s の再開で改名と選んだ側の開通を保持" % prefix)
+		_check(restore.faction("shore_watch").leader_person == "haku"
+			and restore.persons.ren.faction == ren_expected.faction and restore.persons.ren.base == ren_expected.base
+			and int(restore.persons.ren.troops) == int(ren_expected.troops)
+			and restore.persons.ren.battle_skill == ren_expected.battle_skill
+			and restore.bases.signal_post.owner == tower_expected.owner
+			and restore.persons.osagi.faction == osagi_before.faction
+			and restore.bases.salt_store.owner == salt_before.owner, "%s の再開でも指揮と隊・拠点の所属を保持" % prefix)
+		_check(JSON.stringify(restore.log_lines) == JSON.stringify(state.log),
+			"%s の再開で移管や指揮交代の記録を二重に残さない" % prefix)
+		if not _check(game._story_view.flow.current_id == "watch_takeover_scene"
+				and _press(game._story_view, "次へ") and _press(game._story_view, "次へ")
+				and game._story_view.flow.current_id == prefix + "_blocked"
+				and _press(game._story_view, "閉じる"), "%s は浮上前の区切りで戦略地図に戻る" % prefix):
+			return
 		var moving: Array = restore.persons_in(field, faction).map(func(person: Dictionary) -> String:
 			person.acted = false
 			return person.id)
