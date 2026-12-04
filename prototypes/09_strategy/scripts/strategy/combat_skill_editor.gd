@@ -101,10 +101,9 @@ class SkillPreview extends Control:
 	const RICOCHET_MAP := Vector2(8.0, 5.0)
 	const CHAIN_TARGETS := [Vector2(4, 0), Vector2(7, -1), Vector2(10, 1),
 		Vector2(13, -1), Vector2(16, 1), Vector2(19, -1), Vector2(22, 1), Vector2(25, -1), Vector2(28, 0)]
-	const HEAL_PREVIEW_LIMIT := 100.0
-	const HEAL_EXAMPLE_HEALTH := [40.0, 100.0, 40.0]
-	const HEAL_EXAMPLE_LABELS := ["傷ついた味方", "無傷の味方", "敵"]
-	const HEAL_EXAMPLE_COLORS := [Color("#73dca1"), Color("#70a8e2"), Color("#ee897f")]
+	const HEAL_CASTER := 3
+	const HEAL_LABELS := ["味方1", "味方2", "敵", "術者"]
+	const HEAL_COLORS := [Color("#73dca1"), Color("#73dca1"), Color("#ee897f"), Color("#70a8e2")]
 	const PIERCING_TARGET_RADIUS := 0.25
 	const BEAM_TARGET_RADIUS := 0.25
 	const BEAM_TARGETS := [Vector2(2, 0), Vector2(4, 0.75), Vector2(6, -1.5), Vector2(9.5, 0)]
@@ -116,6 +115,13 @@ class SkillPreview extends Control:
 	var time := 0.0
 	var show_hit_guide := false
 	var volley_target_invalid_tick := -1
+	var heal_health := PackedFloat64Array([40, 100, 40, 100])
+	var heal_maxima := PackedFloat64Array([100, 100, 100, 100])
+	var heal_gaps := PackedFloat64Array([2, 3, 2.5, 0])
+	var heal_at_tick := 1
+	var _heal_lua: CastLua
+	var _heal_source := ""
+	var _heal_problem := ""
 	var beam_native: Object
 	var _homing_inputs := Vector3.ZERO
 	var _homing_flight: Dictionary
@@ -818,39 +824,87 @@ class SkillPreview extends Control:
 			status = "区間 %d　残り %.2f マス" % [int(shot.hits) + 1, shot.left]
 		draw_string(font, Vector2(12, size.y - 9), "%.2f 秒　命中 %d 体　%s" % [time, shot.hits, status])
 
-	# 射程内にいる三者の例で、傷ついた味方だけに一回分の回復をかける。
-	func heal_preview_health() -> PackedFloat64Array:
-		var health := PackedFloat64Array(HEAL_EXAMPLE_HEALTH)
-		if time * PREVIEW_TICK_RATE >= 1.0:
-			health[0] = minf(HEAL_PREVIEW_LIMIT, health[0] + float(skill.amount))
-		return health
+	# 実戦と同じ順で、術者を含む生存中の味方から候補を1人選ぶ。
+	func heal_preview_target() -> int:
+		if heal_health[HEAL_CASTER] <= 0:
+			return -1
+		var best := -1
+		var best_loss := 0.0
+		var best_gap := INF
+		var reach := _single(float(skill.reach))
+		for index in [HEAL_CASTER, 0, 1]:
+			var current := _single(heal_health[index])
+			var loss := _single(_single(heal_maxima[index]) - current)
+			var gap := _single(heal_gaps[index])
+			if current <= 0.0 or loss <= 0.0 or gap > reach or loss < best_loss or (loss == best_loss and gap >= best_gap):
+				continue
+			best = index
+			best_loss = loss
+			best_gap = gap
+		return best
 
-	# 射程内でも無傷の味方と敵は回復せず、回復に溜め時間は要らない。
+
+	func _heal_cast_result(index: int) -> Dictionary:
+		var source := String(skill.get("cast_lua", ""))
+		if source.strip_edges().is_empty():
+			return {"allowed": true, "problem": ""}
+		if _heal_lua == null or _heal_source != source:
+			_heal_lua = CastLua.new()
+			_heal_source = source
+			_heal_problem = _heal_lua.compile("回復の下見", source)
+		if not _heal_problem.is_empty():
+			return {"allowed": false, "problem": _heal_problem}
+		return _heal_lua.evaluate("回復の下見", heal_at_tick, _single(heal_health[HEAL_CASTER]),
+			_single(heal_maxima[HEAL_CASTER]), _single(heal_health[index]), _single(heal_maxima[index]))
+
+
+	func heal_preview_sample() -> Dictionary:
+		var health := heal_health.duplicate()
+		var target := heal_preview_target()
+		var status := "射程内に回復の対象がいません"
+		if heal_health[HEAL_CASTER] <= 0.0:
+			status = "術者が倒れているため発動しません"
+		if target >= 0:
+			var cast := _heal_cast_result(target)
+			var caption: String = HEAL_LABELS[target]
+			if not String(cast.problem).is_empty():
+				status = "発動条件Luaでエラー"
+			elif not cast.allowed:
+				status = "%sへの回復を発動条件Luaで保留" % caption
+			elif time * PREVIEW_TICK_RATE < 1.0:
+				status = "回復の対象　" + caption
+			else:
+				health[target] = minf(_single(heal_maxima[target]),
+					_single(_single(health[target]) + _single(float(skill.amount))))
+				status = "%sに ＋%.2f" % [caption, health[target] - heal_health[target]]
+		return {"health": health, "target": target, "status": status}
+
+
+	func heal_preview_health() -> PackedFloat64Array:
+		return heal_preview_sample().health
+
+
 	func _draw_heal() -> void:
-		var origin := Vector2(37, size.y * 0.39)
-		var end := Vector2(size.x - 35, origin.y)
 		var font := get_theme_default_font()
-		var health := heal_preview_health()
-		var healed := health[0] - HEAL_EXAMPLE_HEALTH[0]
-		draw_dashed_line(origin, end, Color("#526579"), 1.5)
-		draw_circle(origin, 6.0, Color("#70a8e2"))
-		draw_line(end - Vector2(0, 11), end + Vector2(0, 11), Color("#70a8e2"), 2.0)
-		draw_string(font, Vector2(12, 19), "左：術者　射程内の例（%.2f マス）" % float(skill.reach))
+		var sample := heal_preview_sample()
+		var health: PackedFloat64Array = sample.health
+		draw_string(font, Vector2(12, 19), "1回分の回復　射程 %.2f マス" % float(skill.reach))
+		var spacing := (size.x - 20.0) / health.size()
 		for i in health.size():
-			var point := origin.lerp(end, (float(i) + 1.0) * 0.26)
-			var tint: Color = HEAL_EXAMPLE_COLORS[i]
+			var point := Vector2(10.0 + (i + 0.5) * spacing, size.y * 0.39)
+			var tint: Color = HEAL_COLORS[i]
 			draw_circle(point, 6.0, tint, true, -1.0, true)
-			if i == 0 and healed > 0.0:
+			if i == int(sample.target):
 				draw_circle(point, 12.0, tint, false, 2.0, true)
-			var bar := Rect2(point + Vector2(-26, 16), Vector2(52, 4))
+			var width := minf(86.0, spacing - 12.0)
+			var bar := Rect2(point + Vector2(-width * 0.5, 16), Vector2(width, 4))
 			draw_rect(bar, Color("#49576b"))
-			draw_rect(Rect2(bar.position, Vector2(bar.size.x * health[i] / HEAL_PREVIEW_LIMIT, bar.size.y)), tint)
-			draw_string(font, point + Vector2(-53, 37), HEAL_EXAMPLE_LABELS[i],
-				HORIZONTAL_ALIGNMENT_CENTER, 106, 14)
-			draw_string(font, point + Vector2(-53, 54), "%.2f／100" % health[i],
-				HORIZONTAL_ALIGNMENT_CENTER, 106, 14)
-		var status := "傷ついた味方1体を回復" if healed == 0.0 else "傷ついた味方に ＋%.2f" % healed
-		draw_string(font, Vector2(12, size.y - 9), "%.2f 秒　%s" % [time, status])
+			draw_rect(Rect2(bar.position, Vector2(bar.size.x * health[i] / heal_maxima[i], 4)), tint)
+			draw_string(font, point + Vector2(-spacing * 0.5, 37), HEAL_LABELS[i],
+				HORIZONTAL_ALIGNMENT_CENTER, spacing, 14)
+			draw_string(font, point + Vector2(-spacing * 0.5, 54), "%.2f／%.0f" % [health[i], heal_maxima[i]],
+				HORIZONTAL_ALIGNMENT_CENTER, spacing, 14)
+		draw_string(font, Vector2(12, size.y - 9), sample.status)
 
 	# 敵を見つける射程と、術者の近くに出る兵の模式図を並べる。
 	func _draw_summon() -> void:
@@ -1816,6 +1870,8 @@ func _show_skill(id: String) -> void:
 	preview.custom_minimum_size.y = 142 if area or ground or beam or summoning else 126 if skill.kind in ["ally_heal", "ricochet_shot", "chain_shot"] else 104
 	preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_preview_panel.add_child(preview)
+	if skill.kind == "ally_heal":
+		_add_heal_preview_inputs(preview)
 	var summon_summary: Label
 	if summoning:
 		summon_summary = Label.new()
@@ -1894,6 +1950,67 @@ func _show_skill(id: String) -> void:
 			if volley_timeline != null:
 				volley_timeline.queue_redraw()
 			edited.emit())
+
+
+# ここで入力した値は、保存される技や人材の設定を変更しない。
+func _add_heal_preview_inputs(preview: SkillPreview) -> void:
+	var fold := FoldableContainer.new()
+	fold.name = &"SkillHealPreviewInputs"
+	fold.title = "下見の体力・距離"
+	fold.folded = true
+	_preview_panel.add_child(fold)
+	var fields := GridContainer.new()
+	fields.columns = 4
+	fold.add_child(fields)
+	for title in ["対象", "現在の体力", "最大体力", "体の縁の間隔（マス）"]:
+		var label := Label.new()
+		label.text = title
+		label.clip_text = true
+		label.tooltip_text = title
+		fields.add_child(label)
+	for i in SkillPreview.HEAL_LABELS.size():
+		var label := Label.new()
+		label.text = SkillPreview.HEAL_LABELS[i]
+		fields.add_child(label)
+		var current_hp := _heal_preview_number(fields, "SkillHealSampleHp%d" % i, preview.heal_health[i],
+			0, preview.heal_maxima[i], 0.1)
+		var maximum := _heal_preview_number(fields, "SkillHealSampleMax%d" % i, preview.heal_maxima[i],
+			1, 10000, 0.1)
+		var gap := _heal_preview_number(fields, "SkillHealSampleGap%d" % i, preview.heal_gaps[i],
+			0, 80, 0.05)
+		gap.editable = i != SkillPreview.HEAL_CASTER
+		current_hp.value_changed.connect(func(value: float):
+			preview.heal_health[i] = value
+			preview.queue_redraw())
+		maximum.value_changed.connect(func(value: float):
+			preview.heal_maxima[i] = value
+			current_hp.max_value = value
+			preview.heal_health[i] = current_hp.value
+			preview.queue_redraw())
+		gap.value_changed.connect(func(value: float):
+			preview.heal_gaps[i] = value
+			preview.queue_redraw())
+	var tick_label := Label.new()
+	tick_label.text = "条件を試す刻み"
+	fields.add_child(tick_label)
+	var tick := _heal_preview_number(fields, "SkillHealSampleTick", preview.heal_at_tick, 0, 1000000, 1)
+	tick.tooltip_text = "発動条件Luaの battle_tick() に渡す値"
+	tick.value_changed.connect(func(value: float):
+		preview.heal_at_tick = int(value)
+		preview.queue_redraw())
+
+
+func _heal_preview_number(parent: Container, id: StringName, value: float, minimum: float,
+		maximum: float, step: float) -> SpinBox:
+	var field := SpinBox.new()
+	field.name = id
+	field.min_value = minimum
+	field.max_value = maximum
+	field.step = step
+	field.value = value
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(field)
+	return field
 
 
 # 作品データから独立した表示切替と、現在コマからの前後移動。
