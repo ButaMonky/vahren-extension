@@ -3,8 +3,12 @@
 extends RefCounted
 
 const Skill := preload("res://scripts/combat_skill.gd")
+const Sim := preload("res://scripts/battle_sim.gd")
+const EVENT_HIT := 0
+const EVENT_STRIDE := 5
 const CASTER := Vector2(18.5, 22.5)
 const TARGET_HP := 1000
+const TARGET_RADIUS := 0.25
 
 var aim: Vector2
 var board: Vector2i
@@ -56,7 +60,7 @@ func _new_battle() -> Object:
 	caster_def.projectile_volley.shot_count = maxi(1, _allowed_shots)
 	var caster: int = battle.add_unit_type(caster_def)
 	var idle: int = battle.add_unit_type({
-		"hp": TARGET_HP, "radius": 0.25, "speed": 0.0, "range": 0.0})
+		"hp": TARGET_HP, "radius": TARGET_RADIUS, "speed": 0.0, "range": 0.0})
 	battle.begin(9017)
 	battle.add_squad(0, caster, CASTER, Vector2.RIGHT)
 	battle.add_squad(1, idle, aim, Vector2.LEFT)
@@ -80,7 +84,10 @@ func sample(frame: int) -> Dictionary:
 		# 変化後に弾がなくなれば、以後の座標は動かない。
 		_settled = _history.size() >= _change_at and shown.shots.is_empty()
 		_history.append(shown)
-	return _history[mini(frame, _history.size() - 1)]
+	if frame < _history.size():
+		return _history[frame]
+	# 最終コマの座標は保つが、そのコマの命中を繰り返さない。
+	return _history.back().merged({"hit_center": null}, true)
 
 
 # 戦闘の弾配列から、刻みごとの座標を取り出す。
@@ -95,7 +102,17 @@ func _snapshot(battle: Object) -> Dictionary:
 			shots = _positions(battle.get_ricochet_shots(), 4, 0)
 		"chain_shot":
 			shots = _positions(battle.get_chain_shots(), 6, 2)
-	return {"target": battle.get_positions()[1], "alive": battle.get_alive()[1] != 0, "shots": shots}
+	var target: Vector2 = battle.get_positions()[1]
+	var hit_center: Variant = null
+	if _skill.kind == "homing_shot":
+		var events: PackedFloat32Array = battle.get_events()
+		for i in range(0, events.size(), EVENT_STRIDE):
+			var flags := int(events[i + 3])
+			if int(events[i]) == EVENT_HIT and int(events[i + 1]) == 0 and int(events[i + 2]) == 1 \
+					and not (flags & (Sim.HIT_SECONDARY | Sim.HIT_IMPACT_FIELD)):
+				hit_center = target
+				break
+	return {"target": target, "alive": battle.get_alive()[1] != 0, "shots": shots, "hit_center": hit_center}
 
 
 # 弾の種類ごとに異なる位置の欄を、画面共通の座標配列に直す。
