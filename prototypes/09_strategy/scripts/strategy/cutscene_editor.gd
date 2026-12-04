@@ -2546,9 +2546,10 @@ func _bone_emitter_settings(track: Dictionary) -> void:
 	var known := {}
 	var choices := {"":"粒子帯の位置を使う"}
 	for other: Dictionary in shot.tracks:
-		if other.kind != "portrait":
+		var source: String = other.get("source", "")
+		if other.kind != "portrait" or not source.ends_with(".json"):
 			continue
-		var rig: Dictionary = _canvas._rig(other.get("source", ""))
+		var rig: Dictionary = _canvas._rig(source)
 		if rig.get("bones", []).is_empty():
 			continue
 		known[other.id] = rig
