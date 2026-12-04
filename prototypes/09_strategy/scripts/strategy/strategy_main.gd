@@ -384,6 +384,14 @@ func _refresh_panel() -> void:
 		core.faction_name(String(b["owner"])), {"castle": "城", "fort": "砦", "town": "町・村", "forest": "森", "ruin": "遺跡"}.get(String(b["kind"]), b["kind"]),
 		int(b["income"]), core.weather_name(w), {"north": "北", "east": "東", "south": "南", "west": "西", "center": "中央"}.get(String(b["region"]), b["region"]),
 		"、".join(tags) if not tags.is_empty() else "なし"]
+	var blocked_names := PackedStringArray()
+	for pair: Array in core.blocked_road_pairs():
+		if selected_base in pair:
+			var neighbor: String = pair[1] if pair[0] == selected_base else pair[0]
+			if core.is_base_visible(neighbor):
+				blocked_names.append(core.bases[neighbor].name)
+	if not blocked_names.is_empty():
+		base_info.text += "\n封鎖中の道　" + "、".join(blocked_names)
 	var player: String = core.player_faction()
 	var relation: String = core.faction_relation(player, b.owner)
 	if relation in ["allied", "truce"]:
@@ -550,6 +558,17 @@ func _targets() -> Array:
 func draw_map(c: CanvasItem, t: float) -> void:
 	if core == null:
 		return
+	# 封鎖された道は破線と通行止めの印で示す。
+	for pair: Array in core.blocked_road_pairs():
+		if not core.is_base_visible(pair[0]) or not core.is_base_visible(pair[1]):
+			continue
+		var start := base_pos(pair[0])
+		var end := base_pos(pair[1])
+		var center := (start + end) * 0.5
+		var warning := Color("#e49a87")
+		c.draw_dashed_line(start, end, warning, 3.0, 8.0, false)
+		c.draw_circle(center, 10.0, Color("#3d2823"))
+		c.draw_line(center + Vector2(-5, 0), center + Vector2(5, 0), warning, 3.0)
 	# 道
 	for r in core.active_road_pairs:
 		var a := base_pos(r[0])
@@ -1031,7 +1050,8 @@ func _apply_story_world_changes(changes: Dictionary) -> String:
 func _story_condition_world() -> Dictionary:
 	return StoryView.Flow.world_facts(core.bases.values(), core.persons.values(),
 		{"year": core.year, "month": core.month, "season": core.season().get("id"), "round": core.round_no},
-		core.factions, core.faction_relations, core.timed_truces)
+		core.factions, core.faction_relations, core.timed_truces,
+		StoryView.Flow.road_facts(core.scenario.roads, core.roads))
 
 
 func _close_story() -> void:

@@ -768,7 +768,8 @@ func _preview_condition_world() -> Dictionary:
 func _strategy_world(strategy: StrategyCore) -> Dictionary:
 	return Flow.world_facts(strategy.bases.values(), strategy.persons.values(),
 		{"year": strategy.year, "month": strategy.month, "season": strategy.season().get("id"), "round": strategy.round_no},
-		strategy.factions, strategy.faction_relations, strategy.timed_truces)
+		strategy.factions, strategy.faction_relations, strategy.timed_truces,
+		Flow.road_facts(strategy.scenario.roads, strategy.roads))
 
 
 # 変更を検査して下見に知らせる。作品の拠点や道は書き換えない。
@@ -781,11 +782,17 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		return "資金・雇用の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("contracts", []).is_empty():
 		return "傭兵契約を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	if _preview_strategy == null and changes.get("road_access", []).size() > changes.get("roads", []).size():
+		return "道の開閉を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	var problem := _preview_strategy.apply_world_changes(changes) if _preview_strategy != null \
 		else StrategyCore.world_change_problem(scenario, scenario.get("bases", []), changes)
 	if not problem.is_empty():
 		return problem
 	var lines := PackedStringArray()
+	for row: Array in changes.get("road_access", []):
+		lines.append("道路の下見　%s・%s（%s）" % [
+			_world_change_name("bases", row[0]), _world_change_name("bases", row[1]),
+			"開通" if row[2] else "封鎖"])
 	for town: Array in changes.towns:
 		lines.append("再開発の下見　%s → %s（%s）" % [
 			town[0], town[1].strip_edges(), StrategyCore.TOWN_APPEARANCES[town[2]]])
