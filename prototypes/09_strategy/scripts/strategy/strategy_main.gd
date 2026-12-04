@@ -394,7 +394,7 @@ func draw_map(c: CanvasItem, t: float) -> void:
 	if core == null:
 		return
 	# 道
-	for r in core.scenario["roads"]:
+	for r in core.active_road_pairs:
 		var a := base_pos(r[0])
 		var b := base_pos(r[1])
 		c.draw_line(a, b, Color(0.25, 0.18, 0.1, 0.9), 7.0)
@@ -819,6 +819,7 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 		return
 	_story_view = StoryView.new()
 	_story_view.flow.world_state = _story_condition_world
+	_story_view.flow.open_roads = core.open_roads
 	_story_view.project = core.scenario
 	add_child(_story_view)
 	_story_view.changed.connect(func(state: Dictionary): core.story = state)

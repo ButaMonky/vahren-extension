@@ -174,7 +174,9 @@ func load_game(slot: int, portable_file := "") -> bool:
 		d = resolved.data
 		scenario = d.scenario
 	var loaded = preload("res://scripts/strategy/strategy_data.gd").make_core(scenario)
-	loaded.from_dict(d)
+	load_problem = loaded.from_dict(d)
+	if not load_problem.is_empty():
+		return false
 	loaded.portable_work = d.get("portable_work", {})
 	var pending := {}
 	if d.has("active_battle"):

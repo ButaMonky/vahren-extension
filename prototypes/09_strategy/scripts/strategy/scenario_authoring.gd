@@ -256,7 +256,7 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 		if not switch_problem.is_empty():
 			return switch_problem
 		bases[base.id] = true
-	for key in ["roads", "retreat_routes"]:
+	for key in ["roads", "retreat_routes", "closed_roads"]:
 		var links: Variant = value.get(key, [])
 		if not links is Array:
 			return "%s の一覧を確認してください。" % key
@@ -265,7 +265,9 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 			if not link is Array or link.size() != 2 or link[0] == link[1] or not bases.has(link[0]) or not bases.has(link[1]):
 				return "道の両端には、異なる拠点を指定してください。"
 			var arc := [link[0], link[1]]
-			if key == "roads":
+			if key == "closed_roads" and arc not in value.roads and [arc[1], arc[0]] not in value.roads:
+				return "すでに引いた道を開通待ちにしてください。"
+			if key != "retreat_routes":
 				arc.sort()
 			if seen.has(arc):
 				return "同じ道が二重に指定されています。"
@@ -440,14 +442,31 @@ func remove_base(id: String) -> bool:
 			if node.kind == "battle" and node.base == id:
 				return false
 	data.bases.erase(base)
-	for key in ["roads", "retreat_routes"]:
+	for key in ["roads", "retreat_routes", "closed_roads"]:
 		if data.has(key):
 			data[key] = data[key].filter(func(link: Array) -> bool: return id not in link)
 	return true
 
 
 func set_road(first: String, second: String, enabled: bool) -> bool:
-	return _set_link("roads", first, second, enabled)
+	if not _set_link("roads", first, second, enabled):
+		return false
+	if not enabled:
+		_set_link("closed_roads", first, second, false)
+	return true
+
+
+# 開通待ちは、既に引いた双方向の道にだけ指定できる。
+func set_road_closed(first: String, second: String, closed: bool) -> bool:
+	var roads: Array = data.roads
+	if [first, second] not in roads and [second, first] not in roads:
+		return false
+	return _set_link("closed_roads", first, second, closed)
+
+
+func road_is_closed(first: String, second: String) -> bool:
+	var closed: Array = data.get("closed_roads", [])
+	return [first, second] in closed or [second, first] in closed
 
 
 func set_retreat(origin: String, destination: String, enabled: bool) -> bool:
@@ -459,7 +478,7 @@ func _set_link(key: String, first: String, second: String, enabled: bool) -> boo
 		return false
 	var links: Array = data.get(key, [])
 	var index := links.find([first, second])
-	if index < 0 and key == "roads":
+	if index < 0 and key != "retreat_routes":
 		index = links.find([second, first])
 	if enabled == (index >= 0):
 		return false

@@ -23,6 +23,8 @@ var round_no := 0
 var bases := {}               # id → 拠点
 var base_order: Array[String] = []
 var roads := {}               # id → つながった拠点の id の一覧
+var active_road_pairs: Array = []
+var _opened_roads: Array = []
 var factions: Array = []      # データの順
 var persons := {}             # id → 人材
 var person_order: Array[String] = []
@@ -73,6 +75,7 @@ func new_game(p_seed: int) -> void:
 		np["exp"] = 0
 		persons[np["id"]] = np
 		person_order.append(np["id"])
+	_opened_roads.clear()
 	_build_roads()
 	log_lines.clear()
 	game_over = ""
@@ -82,13 +85,53 @@ func new_game(p_seed: int) -> void:
 	start_round()
 
 
+# 表示と出撃の両方で、通れる道だけを使う。
 func _build_roads() -> void:
 	roads.clear()
+	active_road_pairs.clear()
+	var closed: Array = scenario.get("closed_roads", [])
 	for id in base_order:
 		roads[id] = []
-	for r in scenario["roads"]:
-		roads[r[0]].append(r[1])
-		roads[r[1]].append(r[0])
+	for pair: Array in scenario["roads"]:
+		var index := _road_index(closed, pair)
+		if index >= 0 and not _opened_roads.has(closed[index]):
+			continue
+		active_road_pairs.append(pair.duplicate())
+		roads[pair[0]].append(pair[1])
+		roads[pair[1]].append(pair[0])
+
+
+# 開通待ちの道を宣言済みの順で返す。逆向きの指定も同じ道を指す。
+static func _road_index(pairs: Array, pair: Array) -> int:
+	var index := pairs.find(pair)
+	return index if index >= 0 else pairs.find([pair[1], pair[0]])
+
+
+# 下見と本番で、同じ開通待ちの道を検証する。
+static func road_opening_problem(document: Dictionary, requested: Array) -> String:
+	var closed: Array = document.get("closed_roads", [])
+	for pair in requested:
+		if not pair is Array or pair.size() != 2 or not pair[0] is String or not pair[1] is String:
+			return "開通する道の両端に拠点IDを指定してください。"
+		if _road_index(closed, pair) < 0:
+			return "拠点「%s」と「%s」を結ぶ開通待ちの道が見つかりません。" % [pair[0], pair[1]]
+	return ""
+
+
+# 要求をすべて検証してから反映する。同じ道を再適用しても増やさない。
+func open_roads(requested: Array) -> String:
+	var problem := road_opening_problem(scenario, requested)
+	if not problem.is_empty():
+		return problem
+	var closed: Array = scenario.get("closed_roads", [])
+	var previous_count := _opened_roads.size()
+	for pair: Array in requested:
+		var declared: Array = closed[_road_index(closed, pair)]
+		if not _opened_roads.has(declared):
+			_opened_roads.append(declared.duplicate())
+	if _opened_roads.size() != previous_count:
+		_build_roads()
+	return ""
 
 
 func to_dict() -> Dictionary:
@@ -104,10 +147,18 @@ func to_dict() -> Dictionary:
 		result["scenario"] = scenario
 	if not story.is_empty():
 		result["story"] = story
+	if not _opened_roads.is_empty():
+		result["opened_roads"] = _opened_roads.duplicate(true)
 	return result
 
 
-func from_dict(d: Dictionary) -> void:
+func from_dict(d: Dictionary) -> String:
+	var saved_roads: Variant = d.get("opened_roads", [])
+	if not saved_roads is Array:
+		return "開通した道の保存記録を読み込めません。"
+	var route_problem := road_opening_problem(scenario, saved_roads)
+	if not route_problem.is_empty():
+		return route_problem
 	seed_value = int(d["seed"])
 	rng.seed = seed_value
 	rng.state = int(String(d["rng_state"]))
@@ -144,7 +195,12 @@ func from_dict(d: Dictionary) -> void:
 	log_lines.assign(d.get("log", []))
 	game_over = String(d.get("game_over", ""))
 	story = d.get("story", {}).duplicate(true)
-	_build_roads()
+	_opened_roads.clear()
+	if saved_roads.is_empty():
+		_build_roads()
+	else:
+		open_roads(saved_roads)
+	return ""
 
 
 func state_hash() -> String:

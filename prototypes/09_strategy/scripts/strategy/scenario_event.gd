@@ -3,9 +3,10 @@ extends RefCounted
 
 const Cuts := preload("cutscene_sample.gd")
 const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択肢", "branch": "Lua条件",
-	"battle": "戦闘", "end": "結末"}
+	"lua_effect": "Lua変更", "battle": "戦闘", "end": "結末"}
+const LUA_SOURCE_LIMIT := 65536
 const EVALUATE := r"""
-local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season = ...
+local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, effect = ...
 local env = {
     faction_id = function() return faction end,
     choice_value = function() return chosen end,
@@ -16,13 +17,23 @@ local env = {
     month = function() return current_month end,
     season_id = function() return current_season end
 }
-local script, problem = load(source, "@scenario_condition", "t", env)
+local roads = {}
+if effect then
+    env.open_road = function(from, to)
+        if type(from) ~= "string" or type(to) ~= "string" then
+            error("open_road には道の両端の拠点IDを文字で指定してください", 2)
+        end
+        roads[#roads + 1] = {from, to}
+    end
+end
+local script, problem = load(source, effect and "@scenario_effect" or "@scenario_condition", "t", env)
 if not script then return problem end
 local limit = debug.sethook
-limit(function() error("条件の命令数が多すぎます") end, "", 10000)
+limit(function() error("Luaの命令数が多すぎます") end, "", 10000)
 local ok, condition = pcall(script)
 limit()
 if not ok then return tostring(condition) end
+if effect then return {roads = roads} end
 if type(condition) ~= "boolean" then return "条件は true または false を返してください" end
 return condition
 """
@@ -31,6 +42,7 @@ var current_id := ""
 var problem := ""
 var context := {}
 var world_state: Callable
+var open_roads: Callable
 var _nodes := {}
 
 
@@ -66,9 +78,13 @@ static func validate(document: Variant) -> String:
 						return "選択肢の文字と値を確認してください。"
 					links.append(option.get("next"))
 			"branch":
-				if not node.get("lua") is String or node.lua.to_utf8_buffer().size() > 65536:
+				if not node.get("lua") is String or node.lua.to_utf8_buffer().size() > LUA_SOURCE_LIMIT:
 					return "条件のLuaを確認してください（64 KiBまで）。"
 				links = [node.get("yes"), node.get("no")]
+			"lua_effect":
+				if not node.get("lua") is String or node.lua.to_utf8_buffer().size() > LUA_SOURCE_LIMIT:
+					return "変更のLuaを確認してください（64 KiBまで）。"
+				links.append(node.get("next"))
 			"battle":
 				if not node.get("base") is String or node.base.is_empty():
 					return "戦闘の拠点を指定してください。"
@@ -152,23 +168,40 @@ func resolve_battle(won: bool) -> bool:
 
 func _go(id: String) -> bool:
 	var visited := {}
+	var openings := []
+	var effect_id := ""
 	while true:
 		if visited.has(id):
-			problem = "クリックを待たない条件どうしが輪になっています。"
+			problem = "クリックを待たない場面どうしが輪になっています。"
 			return false
 		visited[id] = true
 		current_id = id
 		var node := current()
-		if node.kind != "branch":
-			return true
+		if node.kind not in ["branch", "lua_effect"]:
+			# 自動で進む場面をすべて通過した時点でまとめて反映する。
+			if not openings.is_empty():
+				problem = open_roads.call(openings) if open_roads.is_valid() else "道を開通する先が見つかりません。"
+				if not problem.is_empty():
+					current_id = effect_id
+			return problem.is_empty()
 		var facts := context.duplicate()
 		if world_state.is_valid():
 			facts["world"] = world_state.call()
-		var decision = evaluate_condition(node.lua, facts)
-		if not decision is bool:
-			problem = str(decision)
-			return false
-		id = node.yes if decision else node.no
+		if node.kind == "lua_effect":
+			if effect_id.is_empty():
+				effect_id = id
+			var effect = _evaluate_lua(node.lua, facts, true)
+			if effect is String:
+				problem = "Lua変更「%s」: %s" % [id, effect]
+				return false
+			openings.append_array(effect)
+			id = node.next
+		else:
+			var decision = evaluate_condition(node.lua, facts)
+			if not decision is bool:
+				problem = str(decision)
+				return false
+			id = node.yes if decision else node.no
 	return false
 
 
@@ -186,18 +219,26 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary) -> Dicti
 
 # 本番の分岐と作者の下見は同じ関数・制限で実行する。
 static func evaluate_condition(source: String, facts: Dictionary) -> Variant:
-	if source.to_utf8_buffer().size() > 65536:
-		return "条件のLuaを確認してください（64 KiBまで）。"
+	return _evaluate_lua(source, facts)
+
+
+static func _evaluate_lua(source: String, facts: Dictionary, effect := false) -> Variant:
+	if source.to_utf8_buffer().size() > LUA_SOURCE_LIMIT:
+		return "Luaの本文を確認してください（64 KiBまで）。"
 	var lua = ClassDB.instantiate("LuaAPI") if ClassDB.class_exists("LuaAPI") else null
 	if lua == null:
 		return "Lua を起動できませんでした。"
 	lua.memory_limit = 4 * 1024 * 1024
 	lua.bind_libraries(["base", "debug"])
 	var world: Dictionary = facts.get("world", {})
-	var result = lua.do_string(EVALUATE, [source, String(facts.get("faction", "")),
+	var arguments := [source, String(facts.get("faction", "")),
 		String(facts.get("choice", "")), String(facts.get("battle", "")),
 		world.get("base_owners", {}), world.get("person_bases", {}),
-		world.get("year"), world.get("month"), world.get("season")])
+		world.get("year"), world.get("month"), world.get("season"), effect]
+	var result = lua.do_string(EVALUATE, arguments)
+	if effect and result is Dictionary:
+		# Luaの空の表は辞書、要素のある並びは配列で返る。
+		return result.roads if result.roads is Array else []
 	if result is bool or result is String:
 		return result
 	return str(result.message) if result is Object and result.get("message") != null else "条件を評価できませんでした。"
