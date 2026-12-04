@@ -112,6 +112,11 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 			if sim.pending_reserve(owners[slot]):
 				pending.append(owners[slot])
 			continue
+		if sim.squad_alive[s] == 0:
+			var withdrawal: PackedInt32Array = sim.squad_withdrawal(s)
+			if not withdrawal.is_empty():
+				res.survivors[owners[slot]] = {"leader": withdrawal[0] != 0, "troops": withdrawal[1], "withdrawn": true}
+				continue
 		var leader: int = sim.squad_leader[s]
 		# 時間切れで引き上げる攻め手は、昇格した兵も帰還兵に含める。
 		# 元の隊長は部隊に先頭で登録され、昇格しても並びはそのまま。

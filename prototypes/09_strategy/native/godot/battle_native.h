@@ -124,6 +124,8 @@ public:
 	int get_deadline_ticks() const { return battle.deadline_ticks(); }
 	void change_deadline(int seconds) { battle.change_deadline(seconds); }
 	void resolve_battle(int team) { battle.resolve_battle(team); }
+	bool withdraw_squad(int squad) { return battle.withdraw_squad(squad); }
+	PackedInt32Array get_squad_withdrawal(int squad) const;
 	int get_tick() const { return battle.tick; }
 	int get_winner() const { return battle.winner; }
 	int alive_count(int team) const { return battle.alive_count(team); }

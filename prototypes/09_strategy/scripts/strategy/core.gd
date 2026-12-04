@@ -1053,7 +1053,9 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 		var p: Dictionary = persons[id]
 		if surv.has(id):
 			p["troops"] = int(surv[id]["troops"])
-			if not bool(surv[id]["leader"]):
+			if surv[id].get("withdrawn", false):
+				p["fled"] = true
+			elif not bool(surv[id]["leader"]):
 				if not (timed_out and id in a["attackers"]):
 					p["troops"] = 0
 				p["fled"] = true

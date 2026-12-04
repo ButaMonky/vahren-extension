@@ -1256,10 +1256,14 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 			_label(rows, "%s　未到着" % p.name, 18)
 			continue
 		var s: Dictionary = res["survivors"].get(id, {"leader": true, "troops": before[id]})
-		var defeated := "　隊長が倒れ、敗走"
-		if timed_out and id in at["attackers"]:
-			defeated = "　隊長が倒れ、生き残った兵は帰還" if int(s["troops"]) > 0 else "　隊長が倒れた"
-		_label(rows, "%s（%s）　兵 %d → %d%s" % [p["name"], core.faction_name(String(p["faction"])) if p["faction"] != "" else "在野", before[id], int(s["troops"]), "" if bool(s["leader"]) else defeated], 18)
+		var outcome := ""
+		if s.get("withdrawn", false):
+			outcome = "　部隊が撤退" if s["leader"] else "　隊長が倒れ、生存兵が撤退"
+		elif not s["leader"]:
+			outcome = "　隊長が倒れ、敗走"
+			if timed_out and id in at["attackers"]:
+				outcome = "　隊長が倒れ、生き残った兵は帰還" if int(s["troops"]) > 0 else "　隊長が倒れた"
+		_label(rows, "%s（%s）　兵 %d → %d%s" % [p["name"], core.faction_name(String(p["faction"])) if p["faction"] != "" else "在野", before[id], int(s["troops"]), outcome], 18)
 	_label(vb, "%s の持ち主：%s" % [core.bases[at["to"]]["name"], core.faction_name(String(core.bases[at["to"]]["owner"]))], 20, Color(1, 0.9, 0.6))
 	selected_base = at["to"] if String(core.bases[at["to"]]["owner"]) == pf else at["from"] if core.bases[at["from"]]["owner"] == pf else selected_base
 	_finish_dialog(vb)

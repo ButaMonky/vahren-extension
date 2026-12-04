@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 16;
+constexpr uint32_t VERSION = 17;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -166,8 +166,13 @@ struct BattleCheckpoint {
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
-	CHECKPOINT_RECORD(Squad, v.form, v.hold, v.id, v.team, v.leader, v.members,
-			v.facing, v.goal, v.order, v.target_squad, v.path, v.path_i, v.path_tick, v.manual, v.alive)
+	template <class A, class T> static void record_squad(A &io, T &v) {
+		io(v.form, v.hold, v.id, v.team, v.leader, v.members,
+				v.facing, v.goal, v.order, v.target_squad, v.path, v.path_i, v.path_tick, v.manual, v.alive);
+		if (io.version >= 17) io(v.withdrawn);
+	}
+	template <class A> static void record(A &io, const Squad &v) { record_squad(io, v); }
+	template <class A> static void record(A &io, Squad &v) { record_squad(io, v); }
 	CHECKPOINT_RECORD(Battle::TerrainCell, v.ground, v.cover)
 #undef CHECKPOINT_RECORD
 #undef CHECKPOINT_RECORD_V2
@@ -452,9 +457,17 @@ struct BattleCheckpoint {
 			if (sq.id != &sq - b.squads.data() || !index(sq.team, 3) || !index(sq.leader, nu)
 					|| !optional_index(sq.target_squad, ns) || sq.order < ORDER_NONE || sq.order > ORDER_ATTACK
 					|| sq.path_i < 0 || static_cast<size_t>(sq.path_i) > sq.path.size()) return false;
+			bool evacuated = false;
 			for (int member : sq.members) {
 				if (!index(member, nu) || b.units[member].squad != sq.id) return false;
+				if (sq.withdrawn) {
+					const Unit &u = b.units[member];
+					if (u.alive || u.fixed || u.hp < 0 || u.hp > u.max_hp
+							|| (u.hp > 0 && u.defeat_anchor)) return false;
+					evacuated |= u.hp > 0;
+				}
 			}
+			if (sq.withdrawn && (sq.alive || sq.team > 1 || !evacuated)) return false;
 		}
 		int child_shots = 0;
 		for (const HomingShot &shot : b.shots) {
@@ -583,6 +596,7 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 			std::any_of(chains.begin(), chains.end(), explicit_cast) ||
 			std::any_of(fields.begin(), fields.end(), explicit_cast))) writer.version = 15;
 	if (defeated_skills_enabled) writer.version = 16;
+	if (std::any_of(squads.begin(), squads.end(), [](const Squad &sq) { return sq.withdrawn; })) writer.version = 17;
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};
