@@ -160,6 +160,7 @@ func _activate_pending(tick: int) -> void:
 	var remaining: Array[Dictionary] = []
 	var counts := {}
 	var buildings := {}
+	var person_lookup := Callable(sim, "battle_person_state")
 	for structure: Dictionary in sim.structures.list:
 		buildings[structure.unit] = true
 	for entry in _pending:
@@ -176,7 +177,7 @@ func _activate_pending(tick: int) -> void:
 			if not counts.has(key):
 				counts[key] = _count_units(bounds, object, buildings)
 			var count: Array = counts[key]
-			if monitor.evaluate(count[0], count[1], entry.area != "", tick, rate, count[2]):
+			if monitor.evaluate(count[0], count[1], entry.area != "", tick, rate, count[2], person_lookup):
 				_activate(entry.data, tick + int(entry.delay))
 				continue
 			problem = monitor.problem

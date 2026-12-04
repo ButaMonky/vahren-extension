@@ -132,6 +132,7 @@ static func _test_battle_squad(row: Variant, team: int, units: Dictionary, perso
 	var troops := [{"type": troop, "count": int(count)}] if count > 0 else []
 	var squad := {"team": team, "leader": leader, "troops": troops}
 	if not person.is_empty():
+		squad["leader_person"] = person.id
 		squad["leader_name"] = String(person.get("name", person.id))
 		squad["leader_level"] = int(person.get("level", 1))
 		squad["_trial_person"] = person

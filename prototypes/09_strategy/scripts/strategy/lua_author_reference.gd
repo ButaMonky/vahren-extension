@@ -45,6 +45,8 @@ const EXAMPLES := [
 		"return units_on_footing() >= 20"],
 	["gimmick", "battle_seconds()", "戦闘の経過秒です。battle_tick() はシミュレーションの刻みを返します。発生条件は真偽値を返します。",
 		"return battle_seconds() >= 10"],
+	["gimmick", "battle_person_state(person_id)", "作品の人材IDを指定します。生存は alive、戦闘不能は defeated、出撃していなければ absent が返ります。",
+		"return battle_person_state('captain') == 'defeated'"],
 	["period", "heal(amount)", "継続効果の対象に回復を要求します。戻り値なし。量は正の数で、hp() と max_hp() で現在値と最大値を読めます。",
 		"if hp() < max_hp() then\n    heal(4)\nend"],
 	["period", "damage(amount)", "周期効果の対象にダメージを要求します。量は正の数です。heal と damage は合わせて1回だけ使えます。",

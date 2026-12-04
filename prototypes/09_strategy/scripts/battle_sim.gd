@@ -115,6 +115,7 @@ var squad_order := PackedInt32Array()
 var squad_team := PackedInt32Array()
 var squad_goal := PackedVector2Array()
 var squad_members: Array[PackedInt32Array] = []
+var _battle_person_slots := {}
 var stage_squad_ids := PackedInt32Array()  # 戦闘設定の並び → 実際の部隊番号。配置できなかった部隊は -1
 
 
@@ -554,12 +555,21 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	native.begin(p_seed)
 	stage_squad_ids.resize(stage["squads"].size())
 	stage_squad_ids.fill(-1)
+	_battle_person_slots.clear()
+	var owners: Array = stage.get("_owners", [])
 	for squad_i in stage["squads"].size():
 		var s: Dictionary = stage["squads"][squad_i]
 		if not map.void_cells.is_empty() and map.nearest_land(Vector2i(int(s.x),int(s.y)),"fly").x<0: continue
 		var sid: int = native.add_squad(int(s["team"]), leader_types[squad_i],
 			Vector2(float(s["x"]), float(s["y"])), Vector2(float(s["facing"][0]), float(s["facing"][1])))
 		stage_squad_ids[squad_i] = sid
+		var person := String(owners[squad_i]) if squad_i < owners.size() else ""
+		if person.is_empty():
+			person = String(s.get("leader_person", ""))
+		if not person.is_empty():
+			if not _battle_person_slots.has(person):
+				_battle_person_slots[person] = []
+			_battle_person_slots[person].append(sid)
 		var troops := PackedInt32Array()
 		for tr in s["troops"]:
 			for i in int(tr["count"]):
@@ -650,6 +660,21 @@ func _pull() -> void:
 		squad_order[s] = st[s * 4 + 2]
 		squad_team[s] = st[s * 4 + 3]
 	squad_goal = native.get_squad_goals()
+
+
+# 部隊長が昇格しても、出撃時に先頭だった本人を判定する。
+func battle_person_state(id: String) -> String:
+	var state := "absent"
+	for squad: int in _battle_person_slots.get(id, []):
+		if squad >= squad_members.size() or squad_members[squad].is_empty():
+			continue
+		var unit: int = squad_members[squad][0]
+		if unit < 0 or unit >= alive.size():
+			continue
+		if alive[unit] != 0:
+			return "alive"
+		state = "defeated"
+	return state
 
 
 func step() -> void:
