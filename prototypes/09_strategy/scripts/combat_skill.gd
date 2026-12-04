@@ -206,6 +206,9 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		return false
 	if value.has("flight_followup") and not _valid_impact_followup(value, "flight_followup"):
 		return false
+	if value.has("continue_homing_chain") and (value.get("kind") != "homing_shot"
+			or not value.continue_homing_chain is bool):
+		return false
 	if value.has("mixed_followup") and not _valid_mixed_followup(value):
 		return false
 	for key: String in CHILD_LINKS:
@@ -271,6 +274,9 @@ static func _valid_impact_followup(skill: Dictionary, key: String) -> bool:
 
 
 const CHILD_OPTION_LIMIT := 8
+const HOMING_CHAIN_PROFILES := 16
+const HOMING_CHAIN_OPTIONS := 128
+const HOMING_CHAIN_DEPTH := 4
 const CHILD_MODES := ["ordered", "random", "together"]
 const CHILD_LINKS := ["flight_child_followup", "impact_child_followup", "range_end_child_followup"]
 const CHILD_BRANCHES := ["impact", "range_end"]
@@ -341,7 +347,7 @@ static func usable_as_child(skill: Dictionary, effects: Dictionary) -> bool:
 
 
 # 技の一覧を持つ作品では、参照元と行き先が分かる理由を返す。
-static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effects: Dictionary) -> String:
+static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effects: Dictionary, check_chain := true) -> String:
 	for key: String in ["impact_followup", "range_end_followup", "flight_followup"]:
 		if not skill.has(key):
 			continue
@@ -376,12 +382,26 @@ static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effec
 				var entry: Variant = skills.get(id)
 				if not usable_as_mixed(entry, effects) or is_same(skill, entry):
 					return "派生先「%s」には別の有効な追尾弾か設置技を指定してください。" % id
+	if check_chain and skill.get("continue_homing_chain", false):
+		return _plan_homing_chain(skill, skills, effects).problem
 	return ""
 
 
 # 作品の参照と戦闘に渡す値を分け、出撃後は選択先の技に依存させない。
 static func resolve_impact_followup(skill: Dictionary, skills: Dictionary, effects: Dictionary) -> Dictionary:
-	if not impact_followup_problem(skill, skills, effects).is_empty():
+	if not skill.get("continue_homing_chain", false):
+		return _resolve_shallow_followup(skill, skills, effects)
+	var plan := _plan_homing_chain(skill, skills, effects)
+	if not String(plan.problem).is_empty():
+		return {}
+	var resolved := _resolve_shallow_followup(skill, skills, effects, plan.indices)
+	if not plan.profiles.is_empty():
+		resolved.chain_profiles = plan.profiles
+	return resolved
+
+
+static func _resolve_shallow_followup(skill: Dictionary, skills: Dictionary, effects: Dictionary, indices := {}) -> Dictionary:
+	if not impact_followup_problem(skill, skills, effects, false).is_empty():
 		return {}
 	var resolved := {}
 	var field_choices := {}
@@ -413,10 +433,10 @@ static func resolve_impact_followup(skill: Dictionary, skills: Dictionary, effec
 			resolved.child.mode = link.get("mode", "ordered")
 			var options: Array[Dictionary] = []
 			for id in child_option_ids(link):
-				options.append(skills[id].duplicate(true))
+				options.append(_profiled_child(skills[id], id, indices))
 			resolved.child.projectiles = options
 		else:
-			resolved.child.projectile = skills[link.skill].duplicate(true)
+			resolved.child.projectile = _profiled_child(skills[link.skill], link.skill, indices)
 	for index in CHILD_BRANCHES.size():
 		var link: Dictionary = skill.get(CHILD_LINKS[index + 1], {})
 		if link.is_empty():
@@ -425,7 +445,7 @@ static func resolve_impact_followup(skill: Dictionary, skills: Dictionary, effec
 			resolved.child_ends = {}
 		var projectiles: Array[Dictionary] = []
 		for id: String in child_option_ids(link):
-			projectiles.append(skills[id].duplicate(true))
+			projectiles.append(_profiled_child(skills[id], id, indices))
 		resolved.child_ends[CHILD_BRANCHES[index]] = {
 			"mode": link.get("mode", "ordered"), "power": float(link.power), "projectiles": projectiles}
 
@@ -435,11 +455,187 @@ static func resolve_impact_followup(skill: Dictionary, skills: Dictionary, effec
 			var group: Dictionary = skill.mixed_followup[key].duplicate()
 			group.entries = []
 			for id: String in group.skills:
-				group.entries.append(skills[id].duplicate(true))
+				group.entries.append(_profiled_child(skills[id], id, indices))
 			group.erase("skills")
 			mixed[key] = group
 		resolved.mixed = mixed
 	return resolved
+
+
+static func _profiled_child(skill: Dictionary, id: String, indices: Dictionary) -> Dictionary:
+	var copy := skill.duplicate(true)
+	if indices.has(id):
+		copy.homing_chain_profile = indices[id]
+	return copy
+
+
+static func _chain_child_ids(skill: Dictionary, skills: Dictionary) -> Array[String]:
+	var mixed: Dictionary = skill.get("mixed_followup", {})
+	var ids: Array[String] = []
+	for channel in FIELD_OPTION_BRANCHES.size():
+		var key: String = FIELD_OPTION_BRANCHES[channel]
+		var index := 0 if channel == 2 else channel + 1
+		for id: String in child_option_ids(mixed.get(key, skill.get(CHILD_LINKS[index], {}))):
+			var entry: Variant = skills.get(id)
+			if entry is Dictionary and entry.get("kind") == "homing_shot" and id not in ids:
+				ids.append(id)
+	return ids
+
+
+static func _plan_homing_chain(skill: Dictionary, skills: Dictionary, effects: Dictionary) -> Dictionary:
+	var plan := {"problem": impact_followup_problem(skill, skills, effects, false),
+		"indices": {}, "visiting": {}, "heights": {}, "profiles": [], "count": 0}
+	if not String(plan.problem).is_empty():
+		return plan
+	for id: String in _chain_child_ids(skill, skills):
+		_chain_visit(id, skills, effects, plan, 1)
+		if not String(plan.problem).is_empty():
+			break
+	return plan
+
+
+static func _chain_visit(id: String, skills: Dictionary, effects: Dictionary, plan: Dictionary, depth: int) -> void:
+	if plan.visiting.has(id):
+		plan.problem = "子弾の派生が「%s」に戻っています。循環を外してください。" % id
+		return
+	var skill: Dictionary = skills[id]
+	var problem := impact_followup_problem(skill, skills, effects, false)
+	if not problem.is_empty():
+		plan.problem = "%s  %s" % [skill.name, problem]
+		return
+	if plan.heights.has(id):
+		if depth + int(plan.heights[id]) > HOMING_CHAIN_DEPTH:
+			plan.problem = "子弾を出す連鎖は4段までです。"
+		return
+	var shallow := _resolve_shallow_followup(skill, skills, effects)
+	if shallow.is_empty():
+		plan.heights[id] = 0
+		return
+	if depth >= HOMING_CHAIN_DEPTH:
+		plan.problem = "子弾を出す連鎖は4段までです。"
+		return
+	plan.visiting[id] = true
+	var height := 1
+	for next: String in _chain_child_ids(skill, skills):
+		_chain_visit(next, skills, effects, plan, depth + 1)
+		if not String(plan.problem).is_empty():
+			return
+		height = maxi(height, int(plan.heights[next]) + 1)
+	plan.visiting.erase(id)
+	var profile := _chain_profile(_resolve_shallow_followup(skill, skills, effects, plan.indices))
+	for groups: Array in profile.values():
+		for group: Dictionary in groups:
+			plan.count += group.options.size()
+	if plan.profiles.size() >= HOMING_CHAIN_PROFILES or plan.count > HOMING_CHAIN_OPTIONS:
+		plan.problem = "連鎖に登録できる派生元は16種類、候補は合計128件までです。"
+		return
+	plan.indices[id] = plan.profiles.size()
+	plan.profiles.append(profile)
+	plan.heights[id] = height
+
+
+static func _chain_profile(followup: Dictionary) -> Dictionary:
+	var result := {}
+	for key: String in FIELD_OPTION_BRANCHES:
+		var groups: Array[Dictionary] = []
+		var mixed: Dictionary = followup.get("mixed", {}).get(key, {})
+		if not mixed.is_empty():
+			groups.append(_chain_group(mixed.entries, mixed.mode, mixed.get("interval", 0.0), mixed.power))
+		else:
+			var fields: Dictionary = followup.get("field_choices", {}).get(key, {})
+			if not fields.is_empty():
+				var seconds := float(fields.time)
+				groups.append(_chain_group(fields.fields, fields.mode, seconds if key == "flight" else 0.0,
+					1.0, 0.0 if key == "flight" else seconds))
+			else:
+				var legacy := {}
+				if followup.has("field") and key == ("range_end" if followup.get("trigger", "hit") == "range_end" else "impact"):
+					legacy = followup
+				elif key != "impact":
+					legacy = followup.get(key, {})
+				if legacy.has("field"):
+					groups.append(_chain_group([legacy.field], "ordered", legacy.get("interval", 0.0), 1.0, legacy.get("delay", 0.0)))
+			var child: Dictionary = followup.get("child", {}) if key == "flight" else followup.get("child_ends", {}).get(key, {})
+			if not child.is_empty():
+				groups.append(_chain_group(child.get("projectiles", [child.get("projectile")]),
+					child.get("mode", "ordered"), child.get("interval", 0.0), child.power))
+		if not groups.is_empty():
+			result[key] = groups
+	return result
+
+
+static func _chain_group(entries: Array, mode: String, interval: float, power: float, delay := 0.0) -> Dictionary:
+	var options: Array[Dictionary] = []
+	for skill: Dictionary in entries:
+		options.append({"skill": skill, "power": power, "delay": delay if skill.kind == "ground_field" else 0.0})
+	return {"options": options, "mode": mode, "interval": interval}
+
+
+static func valid_chain_profiles(profiles: Variant, effects: Dictionary) -> bool:
+	if not profiles is Array or profiles.is_empty() or profiles.size() > HOMING_CHAIN_PROFILES:
+		return false
+	var count := 0
+	var depths: Array[int] = []
+	for index in profiles.size():
+		var profile: Variant = profiles[index]
+		var depth := 1
+		if not profile is Dictionary or profile.is_empty():
+			return false
+		for key: Variant in profile:
+			var groups: Variant = profile[key]
+			if key not in FIELD_OPTION_BRANCHES or not groups is Array or groups.is_empty() or groups.size() > 2:
+				return false
+			for group: Variant in groups:
+				if not group is Dictionary or group.get("mode") not in CHILD_MODES \
+						or not _within(group.get("interval"), 0.1 if key == "flight" else 0.0, 10.0 if key == "flight" else 0.0):
+					return false
+				var options: Variant = group.get("options")
+				if not options is Array or options.is_empty() or options.size() > CHILD_OPTION_LIMIT:
+					return false
+				count += options.size()
+				for option: Variant in options:
+					if not option is Dictionary or not usable_as_mixed(option.get("skill"), effects) \
+							or not _within(option.get("power"), 0.05, 2.0) \
+							or not _within(option.get("delay"), 0.0, 0.0 if key == "flight" else 10.0):
+						return false
+					var next: Variant = option.skill.get("homing_chain_profile", -1)
+					if not _within(next, -1, index - 1) or float(next) != floorf(float(next)) \
+							or (option.skill.kind != "homing_shot" and int(next) != -1):
+						return false
+					if int(next) >= 0:
+						depth = maxi(depth, 1 + depths[int(next)])
+		if depth >= HOMING_CHAIN_DEPTH:
+			return false
+		depths.append(depth)
+	return count <= HOMING_CHAIN_OPTIONS
+
+
+static func _apply_chain_profiles(definition: Dictionary, profiles: Array) -> void:
+	var compiled: Array[Dictionary] = []
+	var metadata: Array[Dictionary] = []
+	for profile: Dictionary in profiles:
+		var native := {}
+		for key: String in FIELD_OPTION_BRANCHES:
+			var groups: Array = profile.get(key, [])
+			if groups.is_empty():
+				continue
+			native[key] = []
+			for group: Dictionary in groups:
+				var options: Array[Dictionary] = []
+				for option: Dictionary in group.options:
+					var skill: Dictionary = option.skill
+					var applied := apply({}, skill)
+					if skill.kind == "ground_field":
+						options.append({"field": applied.ground_field, "delay": option.delay})
+					else:
+						options.append({"projectile": _child_motion(skill), "power": option.power})
+					metadata.append({"name": skill.name, "kind": skill.kind, "effect": applied.get("on_hit_effect", ""),
+						"lua": applied.get("on_hit_lua", ""), "particles": applied.get("ground_particles", {}),
+						"splash_radius": skill.get("impact_splash", {}).get("radius", 0.0)})
+				native[key].append({"options": options, "interval": group.interval, "mode": group.mode})
+		compiled.append(native)
+	definition.homing_chain_profiles = compiled
+	definition.homing_chain_metadata = metadata
 
 
 # 並びは共通で選び、使う数値・効果・粒子は既存の2種類の受け渡しを使う。
@@ -496,6 +692,8 @@ static func apply_homing_followups(definition: Dictionary, followup: Dictionary)
 	if followup.is_empty():
 		return
 	followup = expand_mixed_followups(followup)
+	if followup.has("chain_profiles") and ClassDB.class_has_method("BattleNative", "supports_homing_chain"):
+		_apply_chain_profiles(definition, followup.chain_profiles)
 	if followup.has("mixed_native"):
 		definition.homing_mixed = followup.mixed_native
 	if followup.has("field") and (followup.get("trigger", "hit") != "range_end"
@@ -594,6 +792,8 @@ static func resolved_child_projectile(followup: Dictionary, slot: int) -> Dictio
 
 static func _child_motion(skill: Dictionary) -> Dictionary:
 	var settings := {"speed": skill.speed, "distance": skill.distance}
+	if skill.has("homing_chain_profile"):
+		settings.next_profile = int(skill.homing_chain_profile)
 	if skill.has("impact_splash"):
 		settings.splash_radius = skill.impact_splash.radius
 		settings.splash_factor = float(skill.impact_splash.power) / 100.0

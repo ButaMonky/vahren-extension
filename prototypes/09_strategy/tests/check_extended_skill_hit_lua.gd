@@ -50,6 +50,7 @@ func _run() -> void:
 	_check_field_options_lua()
 	_check_terminal_children_lua()
 	_check_mixed_followup_lua()
+	_check_multi_stage_lua()
 	print("技の命中Lua拡張　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
 
@@ -379,6 +380,55 @@ func _check_mixed_followup_lua() -> void:
 		if both:
 			break
 	_check(both, "同じ一覧の設置技と子弾が別々の命中Luaを使う")
+
+
+func _check_multi_stage_lua() -> void:
+	var root := Skill.homing_shot("親弾")
+	var child := Skill.homing_shot("子弾")
+	var grandchild := Skill.homing_shot("孫弾")
+	var field := Skill.ground_field("孫弾の設置技")
+	root.distance = 1.0
+	root.continue_homing_chain = true
+	root.range_end_child_followup = {"skill": "child", "power": 0.5}
+	child.impact_child_followup = {"skill": "grandchild", "power": 0.5}
+	grandchild.impact_followup = {"skill": "field", "delay": 0.05}
+	grandchild.on_hit_lua = 'apply_status("first_mark")'
+	field.on_hit_lua = 'apply_status("second_mark")'
+	var skills := {"root": root, "child": child, "grandchild": grandchild, "field": field}
+	var resolved := Skill.resolve_impact_followup(root, skills, {})
+	_check(resolved.get("chain_profiles", []).size() == 2, "作者の参照から孫弾と設置技まで凍結する")
+	var sim := _battle(root, resolved)
+	var target: int = sim.squad_leader[1]
+	var observed := {}
+	for frame in 120:
+		sim.step()
+		for flags: int in _hit_flags(sim, target):
+			var slot := Sim.homing_chain_slot(flags)
+			if slot >= 0:
+				observed[slot] = true
+		if observed.size() == 2 and _has(sim, target, DIRECT) and _has(sim, target, FOLLOWUP):
+			break
+	_check(observed.size() == 2 and _has(sim, target, DIRECT) and _has(sim, target, FOLLOWUP),
+		"孫弾とその設置技は独立した候補番号と命中Luaを使う")
+	grandchild.impact_child_followup = {"skill": "child", "power": 0.5}
+	_check("循環" in Skill.impact_followup_problem(root, skills, {})
+		and Skill.resolve_impact_followup(root, skills, {}).is_empty(),
+		"子弾の連鎖を戻る参照は作者画面の検査で止める")
+
+	root.erase("continue_homing_chain")
+	_check(not Skill.resolve_impact_followup(root, skills, {}).has("chain_profiles"),
+		"連鎖を有効にしていない旧方式では子弾自身から派生しない")
+	root.continue_homing_chain = true
+	grandchild.erase("impact_child_followup")
+	var previous := grandchild
+	for index in 3:
+		var id := "extra_%d" % index
+		var extra := Skill.homing_shot(id)
+		previous.impact_child_followup = {"skill": id, "power": 0.5}
+		skills[id] = extra
+		previous = extra
+	_check("4段" in Skill.impact_followup_problem(root, skills, {}),
+		"4段を超える連鎖を作者画面の検査で止める")
 
 
 # C++が出したイベントを読み、画面に見える光で命中を推定しない。

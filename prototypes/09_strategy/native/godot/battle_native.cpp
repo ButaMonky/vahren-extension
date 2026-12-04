@@ -74,6 +74,10 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
 	ClassDB::bind_method(D_METHOD("get_homing_shot_children"), &BattleNative::get_homing_shot_children);
 	ClassDB::bind_method(D_METHOD("get_homing_child_slots"), &BattleNative::get_homing_child_slots);
+	ClassDB::bind_method(D_METHOD("supports_homing_chain"), &BattleNative::supports_homing_chain);
+	ClassDB::bind_method(D_METHOD("set_unit_type_chain_effect", "type", "slot", "def"), &BattleNative::set_unit_type_chain_effect);
+	ClassDB::bind_method(D_METHOD("get_homing_chain_slots"), &BattleNative::get_homing_chain_slots);
+	ClassDB::bind_method(D_METHOD("get_ground_field_chain_slots"), &BattleNative::get_ground_field_chain_slots);
 	ClassDB::bind_method(D_METHOD("supports_mixed_homing"), &BattleNative::supports_mixed_homing);
 	ClassDB::bind_method(D_METHOD("supports_terminal_homing_children"), &BattleNative::supports_terminal_homing_children);
 	ClassDB::bind_method(D_METHOD("set_unit_type_homing_child_slot_effect", "type", "slot", "def"),
@@ -310,6 +314,7 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 		if (speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f
 				&& power >= 0.05f && power <= 2.0f && interval >= 0.1 && interval <= 10.0) {
 			u.homing_child = {speed, distance};
+			u.homing_child_next_profile = (int)child.get("next_profile", -1);
 			u.homing_child_power = power;
 			u.homing_child_interval = interval;
 			const float radius = (float)child.get("splash_radius", 0);
@@ -344,7 +349,7 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 				homing.impact_radius = radius;
 				homing.impact_factor = factor;
 			}
-			group.options.push_back({homing});
+			group.options.push_back({homing, -1, (int)entry.get("next_profile", -1)});
 		}
 		return group;
 	};
@@ -548,6 +553,72 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			if ((int)group.order.size() != order.size() || !u.valid_mixed_homing(channel)) group = {};
 		}
 	}
+	const auto read_chain = [&](const Variant &value) {
+		if (value.get_type() != Variant::ARRAY) return false;
+		const Array profiles = value;
+		if (profiles.is_empty() || profiles.size() > vx::HOMING_CHAIN_PROFILE_LIMIT) return false;
+		const char *keys[] = {"impact", "range_end", "flight"};
+		for (int index = 0; index < profiles.size(); ++index) {
+			if (profiles[index].get_type() != Variant::DICTIONARY) return false;
+			const Dictionary profile_def = profiles[index];
+			vx::HomingChainProfile profile;
+			for (int channel = 0; channel < 3; ++channel) {
+				const Variant raw = profile_def.get(keys[channel], Variant());
+				if (raw.get_type() == Variant::NIL) continue;
+				if (raw.get_type() != Variant::ARRAY) return false;
+				const Array groups = raw;
+				if (groups.size() > 2) return false;
+				for (int g = 0; g < groups.size(); ++g) {
+					if (groups[g].get_type() != Variant::DICTIONARY) return false;
+					const Dictionary config = groups[g];
+					const String mode = config.get("mode", "ordered");
+					if (mode != "ordered" && mode != "random" && mode != "together") return false;
+					vx::HomingChainGroup group;
+					group.mode = mode == "random" ? vx::CHILD_RANDOM : (mode == "together" ? vx::CHILD_TOGETHER : vx::CHILD_ORDERED);
+					group.interval = (double)config.get("interval", 0.0);
+					const Variant choices = config.get("options", Variant());
+					if (choices.get_type() != Variant::ARRAY) return false;
+					const Array options = choices;
+					if (options.is_empty() || options.size() > vx::HOMING_CHILD_OPTIONS) return false;
+					for (int o = 0; o < options.size(); ++o) {
+						if (options[o].get_type() != Variant::DICTIONARY || u.chain_options.size() >= vx::HOMING_CHAIN_OPTION_LIMIT) return false;
+						const Dictionary item = options[o];
+						vx::HomingChainOption option;
+						if (item.has("field")) {
+							option.field = read_field(item.get("field", Variant()));
+							option.delay = (double)item.get("delay", 0.0);
+							if (option.field.radius <= 0) return false;
+						} else {
+							Dictionary one;
+							Array projectiles;
+							projectiles.push_back(item.get("projectile", Variant()));
+							one["projectiles"] = projectiles;
+							one["power"] = item.get("power", 0.5);
+							const auto child = read_children(one);
+							if (child.options.empty()) return false;
+							option.homing = child.options[0].homing;
+							option.next_profile = child.options[0].next_profile;
+							option.power = child.power;
+						}
+						group.options.push_back((int)u.chain_options.size());
+						u.chain_options.push_back(option);
+					}
+					profile.groups[channel].push_back(std::move(group));
+				}
+			}
+			u.chain_profiles.push_back(std::move(profile));
+		}
+		return true;
+	};
+	if (!read_chain(t.get("homing_chain_profiles", Variant())) || !u.valid_homing_chain()) {
+		u.chain_profiles.clear();
+		u.chain_options.clear();
+		u.homing_child_next_profile = -1;
+		for (auto &option : u.homing_child_options) option.next_profile = -1;
+		for (auto &group : u.terminal_children) {
+			for (auto &option : group.options) option.next_profile = -1;
+		}
+	}
 	const Variant heal_value = t.get("ally_heal", Variant());
 	if (u.ranged && heal_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary heal = heal_value;
@@ -717,6 +788,16 @@ PackedInt32Array BattleNative::get_homing_child_slots() const {
 	int32_t *out = slots.ptrw();
 	for (size_t i = 0; i < shots.size(); ++i) out[i] = shots[i].child_slot;
 	return slots;
+}
+
+PackedInt32Array BattleNative::get_homing_chain_slots() const {
+	PackedInt32Array result;
+	for (const vx::HomingShot &shot : battle.homing_shots()) result.push_back(shot.chain_option);
+	return result;
+}
+
+bool BattleNative::set_unit_type_chain_effect(int type, int slot, int def) {
+	return battle.set_unit_type_chain_effect(type, slot, def);
 }
 
 bool BattleNative::set_unit_type_homing_child_slot_effect(int type, int slot, int def) {
@@ -1258,6 +1339,14 @@ PackedByteArray BattleNative::get_ground_field_channels() const {
 	PackedByteArray result;
 	for (const vx::GroundField &field : battle.ground_fields()) {
 		if (field.start_tick <= battle.tick) result.push_back(field.in_flight ? 2 : int(field.range_end));
+	}
+	return result;
+}
+
+PackedInt32Array BattleNative::get_ground_field_chain_slots() const {
+	PackedInt32Array result;
+	for (const vx::GroundField &field : battle.ground_fields()) {
+		if (field.start_tick <= battle.tick) result.push_back(field.chain_option);
 	}
 	return result;
 }

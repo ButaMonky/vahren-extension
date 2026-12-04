@@ -101,11 +101,13 @@ struct HomingShot {
 	float left = 0;
 	int child_type = -1;  // 派生した時点の兵種から子弾の設定を読む。
 	int child_slot = -1;
+	int chain_option = -1;
+	float chain_scale = 1;
 };
 
 struct HomingChildOption {
 	HomingDef homing;
-	int effect = -1;
+	int effect = -1, next_profile = -1;
 };
 
 constexpr int HOMING_CHILD_LIMIT = 256;
@@ -225,6 +227,29 @@ struct MixedHomingGroup {
 	int mode = CHILD_ORDERED;
 };
 
+constexpr int HOMING_CHAIN_PROFILE_LIMIT = 16;
+constexpr int HOMING_CHAIN_OPTION_LIMIT = 128;
+constexpr int HOMING_CHAIN_DEPTH_LIMIT = 4;
+constexpr int HOMING_CHAIN_SLOT_SHIFT = 13;
+
+struct HomingChainOption {
+	GroundFieldDef field;
+	HomingDef homing;
+	float power = 1;
+	double delay = 0;
+	int effect = -1, next_profile = -1;
+};
+
+struct HomingChainGroup {
+	std::vector<int> options;
+	double interval = 0;
+	int mode = CHILD_ORDERED;
+};
+
+struct HomingChainProfile {
+	std::array<std::vector<HomingChainGroup>, 3> groups;
+};
+
 struct GroundField {
 	int source, start_tick, expire_tick, next_tick, pulse_index;
 	Vec2 center;
@@ -233,6 +258,7 @@ struct GroundField {
 	bool range_end = false;
 	bool in_flight = false;
 	int option_slot = -1;
+	int chain_option = -1;
 };
 
 struct AreaImpact {
@@ -273,9 +299,13 @@ struct UnitType {
 	double homing_child_interval = 0;
 	float homing_child_power = 0;
 	int homing_child_effect = -1;
+	int homing_child_next_profile = -1;
 	std::vector<HomingChildOption> homing_child_options;
 	int homing_child_mode = CHILD_ORDERED;
 	std::array<TerminalHomingChildren, 2> terminal_children;
+	std::vector<HomingChainProfile> chain_profiles;
+	std::vector<HomingChainOption> chain_options;
+	bool valid_homing_chain() const;
 
 	bool valid_mixed_homing(int channel) const {
 		const MixedHomingGroup &group = mixed_homing[channel];
@@ -382,6 +412,7 @@ struct AreaBurstState {
 
 struct Unit {
 	std::array<uint32_t, 2> field_occurrences{}, terminal_child_occurrences{};
+	std::vector<std::array<uint32_t, 4>> chain_occurrences;
 	ProjectileVolley volley;
 	StrikeState strike;
 	AreaBurstState area_burst;
@@ -471,6 +502,7 @@ public:
 	bool set_unit_type_impact_field_effect(int type, int def, int channel = 0);
 	bool set_unit_type_homing_child_effect(int type, int def);
 	bool set_unit_type_homing_child_slot_effect(int type, int slot, int def);
+	bool set_unit_type_chain_effect(int type, int slot, int def);
 	bool remove_effect(int unit, int def);
 	void apply_effect(int unit, int def, int stacks);   // 技などから1回だけかける
 	// ---- 動き方（2 以降を追加する。0 = 歩き・1 = 飛行は今まで通り） ----
@@ -631,6 +663,8 @@ private:
 	void attack(Unit &u, Unit &o, bool impact_only = false, float atk_factor = 1.0f, int extra_flags = 0,
 			int effect_override = GROUND_FIELD_SOURCE_EFFECT);
 	void advance_homing_shots();
+	void emit_homing_chain(const HomingShot &shot, Vec2 center, int profile, int channel, float power,
+			int &child_count, std::vector<HomingShot> &children, std::vector<int> &victims);
 	void emit_mixed_homing(const HomingShot &shot, Vec2 center, int channel, int age,
 			int &child_count, std::vector<HomingShot> &children, std::vector<int> &victims);
 	float prepare_projectile_grid();

@@ -384,6 +384,14 @@ func _setup_effects(catalog: Dictionary) -> void:
 					var effect_index := effect_ids.find(status_id)
 					if effect_index >= 0:
 						native.set_unit_type_homing_child_slot_effect(ti, slot, effect_index)
+		if native.has_method(&"set_unit_type_chain_effect"):
+			var metadata: Array = t.get("homing_chain_metadata", [])
+			for chain_slot in metadata.size():
+				var effect: String = metadata[chain_slot].effect
+				if not effect.is_empty() and (effect in on_hit_ids or CombatSkill.ON_HIT_EFFECTS.has(effect)):
+					var effect_index := effect_ids.find(effect)
+					if effect_index >= 0:
+						native.set_unit_type_chain_effect(ti, chain_slot, effect_index)
 		if t.get("resist") is Dictionary:
 			var arr := PackedFloat32Array()
 			arr.resize(resist_ids.size())
@@ -1039,6 +1047,13 @@ func _setup_skill_hit_lua() -> void:
 			_skill_hit_sources.append([type_number, body, "terminal_homing_child", slot])
 			_register_skill_hit_program(type_number, _child_lua_channel(slot), body, compiled)
 
+		var metadata: Array = definition.get("homing_chain_metadata", [])
+		for chain_slot in metadata.size():
+			var body: String = metadata[chain_slot].lua
+			if not body.is_empty():
+				_skill_hit_sources.append([type_number, body, "homing_chain", chain_slot])
+				_register_skill_hit_program(type_number, 64 + chain_slot, body, compiled)
+
 
 # 作者の技を読めるDLLでだけ、既存の命中イベントにLuaをつなぐ。
 func _has_hit_lua_route(definition: Dictionary) -> bool:
@@ -1096,6 +1111,9 @@ func _apply_skill_hit_lua(raw: PackedFloat32Array) -> void:
 			var slot := homing_child_slot(flags)
 			if slot >= 0:
 				channel = _field_option_lua_channel(channel - 1, slot)
+		var nested := homing_chain_slot(flags)
+		if nested >= 0:
+			channel = 64 + nested
 		var program: String = _skill_hit_programs.get(Vector2i(source_type, channel), "")
 		if program.is_empty():
 			continue
@@ -1154,6 +1172,7 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 					followup.erase("field_choices")
 					followup.erase("child_ends")
 					followup.erase("mixed")
+					followup.erase("chain_profiles")
 				var range_end: Variant = saved_followup.get("range_end")
 				if range_end is Dictionary and _valid_deployed_followup(range_end, catalog):
 					followup.range_end = range_end
@@ -1181,6 +1200,9 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 				var mixed: Variant = saved_followup.get("mixed")
 				if CombatSkill.valid_resolved_mixed(mixed, catalog):
 					followup.mixed = mixed
+				var chain_profiles: Variant = saved_followup.get("chain_profiles")
+				if CombatSkill.valid_chain_profiles(chain_profiles, catalog):
+					followup.chain_profiles = chain_profiles
 		var saved_gear: Variant = squad.get("leader_equipment", [])
 		var gear: Array = saved_gear if saved_gear is Array else []
 		var definition := Equipment.apply(unit_defs[id], gear)
@@ -1201,6 +1223,10 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 			index = overrides[key]
 		result.append(index)
 	return result
+
+
+static func homing_chain_slot(flags: int) -> int:
+	return (flags >> 13) - 1
 
 
 static func homing_child_slot(flags: int) -> int:

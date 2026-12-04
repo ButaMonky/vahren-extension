@@ -14,6 +14,7 @@ var aim: Vector2
 var board: Vector2i
 var _skill: Dictionary
 var _followups: Dictionary
+var chain_metadata: Array = []
 var _field_tail := 0
 var _last_flight_frame := -1
 var _last_release := 0
@@ -74,6 +75,7 @@ func _new_battle() -> Object:
 	# 先に出た弾の飛び方を保ちつつ、その刻みの発射だけを止める。
 	caster_def.projectile_volley.shot_count = maxi(1, _allowed_shots)
 	Skill.apply_homing_followups(caster_def, _followups)
+	chain_metadata = caster_def.get("homing_chain_metadata", [])
 	var caster: int = battle.add_unit_type(caster_def)
 	var idle: int = battle.add_unit_type({
 		"hp": TARGET_HP, "radius": TARGET_RADIUS, "speed": 0.0, "range": 0.0})
@@ -138,7 +140,7 @@ func _snapshot(battle: Object) -> Dictionary:
 			if flags & Sim.HIT_HOMING_CHILD:
 				child_hit_center = positions[target_id]
 				var slot := Sim.homing_child_slot(flags)
-				child_hits.append({"center": child_hit_center, "slot": slot})
+				child_hits.append({"center": child_hit_center, "slot": slot, "chain_slot": Sim.homing_chain_slot(flags)})
 				if slot not in child_hit_slots:
 					child_hit_slots.append(slot)
 			elif target_id == 1:
@@ -160,11 +162,17 @@ func _snapshot(battle: Object) -> Dictionary:
 			channels = battle.get_ground_field_channels()
 		elif battle.has_method("get_ground_field_range_ends"):
 			channels = battle.get_ground_field_range_ends()
+	var chain_shots := PackedInt32Array()
+	var chain_fields := PackedInt32Array()
+	if not chain_metadata.is_empty():
+		chain_shots = battle.get_homing_chain_slots()
+		chain_fields = battle.get_ground_field_chain_slots()
 	return {"target": target, "alive": battle.get_alive()[1] != 0,
 		"target_changed": _change_at >= 0 and battle.get_tick() >= _change_at + 1,
 		"shots": shots, "hit_center": hit_center,
 		"child_hit_center": child_hit_center, "child_hit_slots": child_hit_slots, "child_hits": child_hits,
-		"fields": fields, "field_channels": channels, "field_slots": field_slots, "children": children, "child_slots": child_slots}
+		"fields": fields, "field_channels": channels, "field_slots": field_slots, "children": children, "child_slots": child_slots,
+		"chain_shots": chain_shots, "chain_fields": chain_fields}
 
 
 static func followup_tail(followups: Dictionary) -> float:
@@ -186,6 +194,21 @@ static func followup_tail(followups: Dictionary) -> float:
 		for child: Dictionary in options:
 			if not child.is_empty():
 				tail = maxf(tail, float(child.distance) / float(child.speed))
+	var profile_tails: Array[float] = []
+	for profile: Dictionary in followups.get("chain_profiles", []):
+		var longest := 0.0
+		for channel_groups: Array in profile.values():
+			for group: Dictionary in channel_groups:
+				for option: Dictionary in group.options:
+					var skill: Dictionary = option.skill
+					var span := float(skill.duration) + float(option.delay) if skill.kind == "ground_field" else float(skill.distance) / float(skill.speed)
+					var next := int(skill.get("homing_chain_profile", -1))
+					if next >= 0 and next < profile_tails.size():
+						span += profile_tails[next]
+					longest = maxf(longest, span)
+		profile_tails.append(longest)
+	if not profile_tails.is_empty():
+		tail += float(profile_tails.max())
 	return tail
 
 

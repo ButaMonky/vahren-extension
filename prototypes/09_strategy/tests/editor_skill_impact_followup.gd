@@ -11,6 +11,7 @@ var _authored_work: Dictionary = {}
 var _parent := ""
 var _projectile_child := ""
 var _alternate_child := ""
+var _chain := OS.get_environment("VAHREN_FOLLOWUP_CHAIN") == "1"
 var _mixed := OS.get_environment("VAHREN_FOLLOWUP_MIXED") == "1"
 var _terminal_children := OS.get_environment("VAHREN_FOLLOWUP_TERMINAL_CHILD") == "1"
 var _field_options := OS.get_environment("VAHREN_FOLLOWUP_FIELDS") == "1"
@@ -103,9 +104,9 @@ func _author() -> void:
 	if not _check(_press(dialog, "技を追加", true) and _press(dialog, "追尾弾を追加"), "着弾させる追尾弾も画面で追加する"):
 		editor.queue_free()
 		return
-	if _flight_child or _terminal_children or _mixed:
+	if _flight_child or _terminal_children or _mixed or _chain:
 		_projectile_child = dialog._active
-		if _terminal_children or _mixed:
+		if _terminal_children or _mixed or _chain:
 			_set_field_name(dialog, "潮のつぶて")
 		(dialog.find_child("SkillShotSpeed", true, false) as SpinBox).value = 30.0
 		(dialog.find_child("SkillShotDistance", true, false) as SpinBox).value = 10.0
@@ -117,6 +118,18 @@ func _author() -> void:
 			if _terminal_children:
 				_set_field_name(dialog, "砂のつぶて")
 			(dialog.find_child("SkillShotSpeed", true, false) as SpinBox).value = 24.0
+		if _chain:
+			if not _check(_press(dialog, "複製"), "孫弾を画面で作る"):
+				editor.queue_free()
+				return
+			_alternate_child = dialog._active
+			_set_field_name(dialog, "孫弾の火花")
+			_select_followup(dialog, "SkillImpactFollowup", _child)
+			var field_delay := dialog.find_child("SkillImpactFollowupDelay", true, false) as SpinBox
+			field_delay.value = 0.15
+			dialog._active = _projectile_child
+			dialog._reload()
+			_select_followup(dialog, "SkillImpactChild", _alternate_child)
 		if not _check(_press(dialog, "技を追加", true) and _press(dialog, "追尾弾を追加"), "子弾とは別に親の追尾弾を作る"):
 			editor.queue_free()
 			return
@@ -348,12 +361,34 @@ func _author() -> void:
 			if panel is ScrollContainer:
 				await process_frame
 				panel.ensure_control_visible(options)
+	if _chain:
+		_select_followup(dialog, "SkillRangeEndChild", _projectile_child)
+		var chain_toggle := dialog.find_child("SkillContinueHomingChain", true, false) as CheckButton
+		chain_toggle.button_pressed = true
+		example.select(1)
+		example.item_selected.emit(1)
+		var has_grandchild := false
+		var has_field := false
+		for frame in 70:
+			seek.value = float(frame) / 30.0 + 0.005
+			var snapshot: Dictionary = preview.volley_flight_frame()
+			has_grandchild = has_grandchild or 1 in snapshot.get("chain_shots", PackedInt32Array())
+			has_field = has_field or 0 in snapshot.get("chain_fields", PackedInt32Array())
+			if has_field:
+				break
+		_check(has_grandchild and has_field, "下見で子弾、孫弾、設置技の順に表示する")
+		var panel: Node = chain_toggle.get_parent()
+		while panel != null and not panel is ScrollContainer:
+			panel = panel.get_parent()
+		if panel is ScrollContainer:
+			await process_frame
+			panel.ensure_control_visible(chain_toggle)
 	var capture := OS.get_environment("VAHREN_FOLLOWUP_CAPTURE")
 	if not capture.is_empty():
 		await RenderingServer.frame_post_draw
 		_check(root.get_texture().get_image().save_png(capture) == OK, "1920×1080の制作画面を撮影")
 	seek.value = 0.0
-	if _field_options or _mixed:
+	if _field_options or _mixed or _chain:
 		_check(preview.volley_flight_frame().fields.is_empty(), "下見を戻すと設置候補も消える")
 	else:
 		_check(preview.followup_state() == {"active": 0, "pending": 0}, "下見を戻すと発動状態も戻る")
@@ -362,7 +397,7 @@ func _author() -> void:
 	example.select(0)
 	example.item_selected.emit(0)
 	seek.value = 0.60
-	if not _field_options and not _mixed:
+	if not _field_options and not _mixed and not _chain:
 		_check(preview.followup_state() == {"active": 1, "pending": 0},
 			"射程より飛距離が短くても、命中する例は弾が届く位置で下見できる")
 	if not _range_end:
@@ -392,6 +427,15 @@ func _set_field_name(dialog: Window, title: String) -> void:
 	var label := dialog.find_child("SkillName", true, false) as LineEdit
 	label.text = title
 	label.text_changed.emit(title)
+
+
+func _select_followup(dialog: Window, field: String, id: String) -> void:
+	var choice := dialog.find_child(field, true, false) as OptionButton
+	for index in choice.item_count:
+		if choice.get_item_metadata(index) == id:
+			choice.select(index)
+			choice.item_selected.emit(index)
+			break
 
 
 func _install_fixture(game: Node) -> bool:
@@ -447,6 +491,12 @@ func _install_fixture(game: Node) -> bool:
 	if _field_options:
 		expected_hit = {"skills": [_child, _expiry_child], "delay": 0.4, "mode": "together"}
 		expected_expiry = {"skills": [_expiry_child, _child], "delay": 0.2, "mode": "together"}
+	if _chain:
+		_check(parent.get("continue_homing_chain") == true
+			and parent.range_end_child_followup.skills == [_projectile_child]
+			and receiver.data.battle_skills[_projectile_child].impact_child_followup.skills == [_alternate_child]
+			and receiver.data.battle_skills[_alternate_child].impact_followup.skill == _child,
+			"作品を保存して開き直すと、子弾の先をたどれる")
 	return parent.impact_followup == expected_hit \
 		and parent.range_end_followup == expected_expiry \
 		and (not _flight or parent.flight_followup == {"skill": _expiry_child, "interval": 0.1}) \
@@ -503,7 +553,7 @@ func _begin() -> void:
 	for step in 280:
 		battle.sim.step()
 		battle.view.on_step()
-		if _mixed and not battle.sim.native.get_homing_shots().is_empty():
+		if (_mixed or _chain) and not battle.sim.native.get_homing_shots().is_empty():
 			_landing = battle.sim.tick
 			break
 		if _flight:
@@ -528,14 +578,14 @@ func _begin() -> void:
 	if _flight:
 		_check(saw_trail, "通常戦闘で飛行中に別の円が出た")
 	if not _check(_landing > 0 and _terminal_fields(battle).is_empty(),
-			"混在候補の親弾が飛行中の刻みを選ぶ" if _mixed else "通常戦闘で弾が消え、設置技がまだ出ていない刻みを選ぶ"):
+			"混在候補の親弾が飛行中の刻みを選ぶ" if _mixed or _chain else "通常戦闘で弾が消え、設置技がまだ出ていない刻みを選ぶ"):
 		return
 	if not _flight:
 		_check(battle.view._ground_skill_particles != null and battle.view._ground_skill_particles.plays.is_empty(),
 			"親の直撃で子の粒子を先に出さない")
 	_key(KEY_F5)
 	var saved: Dictionary = Loader.load_json(_bridge.save_path(0))
-	_check(int(saved.get("active_battle", {}).get("tick", -1)) == _landing, "親弾の飛行中に通常のF5で保存" if _mixed else "飛行終了直後の予約を通常のF5で保存")
+	_check(int(saved.get("active_battle", {}).get("tick", -1)) == _landing, "親弾の飛行中に通常のF5で保存" if _mixed or _chain else "飛行終了直後の予約を通常のF5で保存")
 	if not _check(_press(battle, "保存してタイトルへ"), "通常の操作で戦闘を中断する"):
 		return
 	await scene_changed
@@ -556,6 +606,9 @@ func _resume() -> void:
 	var battle := current_scene
 	var reference: Object = ClassDB.instantiate("BattleNative")
 	if not _check(reference.restore_checkpoint(battle.sim.native.capture_checkpoint()), "同じ予約を描画なしの戦闘にも復元"):
+		return
+	if _chain:
+		_check_chain_resume(battle, reference)
 		return
 	if _mixed:
 		_check_mixed_resume(battle, reference)
@@ -640,6 +693,26 @@ func _check_mixed_resume(battle: Node, reference: Object) -> void:
 		same = same and reference.checksum() == battle.sim.checksum() and reference.get_events() == events
 	_check(together and child_hit, "保存・移設後の通常戦闘で設置と子弾が同時に出て、子弾が命中する")
 	_check(same, "描画と粒子の有無で混在候補の発生と結果が変わらない")
+
+
+func _check_chain_resume(battle: Node, reference: Object) -> void:
+	var child_seen := false
+	var grandchild_seen := false
+	var field_seen := false
+	var same := true
+	for frame in 70:
+		battle.sim.step()
+		battle.view.on_step()
+		reference.step()
+		var native: Object = battle.sim.native
+		child_seen = child_seen or 16 in native.get_homing_child_slots()
+		grandchild_seen = grandchild_seen or (child_seen and 1 in native.get_homing_chain_slots())
+		field_seen = field_seen or (grandchild_seen and 0 in native.get_ground_field_chain_slots())
+		same = same and reference.checksum() == battle.sim.checksum() and reference.get_events() == native.get_events()
+		if field_seen:
+			break
+	_check(child_seen and grandchild_seen and field_seen, "移設した作品を再開すると子弾、孫弾、設置技の順に出る")
+	_check(same, "実画面と描画なしの戦闘は連鎖を同じ順番で処理する")
 
 
 func _terminal_fields(battle: Node) -> PackedFloat32Array:

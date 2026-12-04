@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 10;
+constexpr uint32_t VERSION = 11;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -59,12 +59,18 @@ struct BattleCheckpoint {
 	CHECKPOINT_RECORD(FixedStrike, v.duration, v.hit_start, v.hit_end, v.radius,
 			v.lunge_start, v.lunge_end, v.lunge_hit_start, v.lunge_hit_end, v.lunge_distance)
 	CHECKPOINT_RECORD(HomingDef, v.speed, v.distance, v.impact_radius, v.impact_factor)
-	CHECKPOINT_RECORD(HomingChildOption, v.homing, v.effect)
+	template <class A, class T> static void record_child_option(A &io, T &v) {
+		io(v.homing, v.effect);
+		if (io.version >= 11) io(v.next_profile);
+	}
+	template <class A> static void record(A &io, const HomingChildOption &v) { record_child_option(io, v); }
+	template <class A> static void record(A &io, HomingChildOption &v) { record_child_option(io, v); }
 	CHECKPOINT_RECORD(TerminalHomingChildren, v.options, v.power, v.mode)
 	template <class A, class T> static void record_homing(A &io, T &v) {
 		io(v.source, v.target, v.launched, v.pos, v.left);
 		if (io.version >= 6) io(v.child_type);
 		if (io.version >= 7) io(v.child_slot);
+		if (io.version >= 11) io(v.chain_option, v.chain_scale);
 	}
 	template <class A> static void record(A &io, const HomingShot &v) { record_homing(io, v); }
 	template <class A> static void record(A &io, HomingShot &v) { record_homing(io, v); }
@@ -82,12 +88,16 @@ struct BattleCheckpoint {
 	CHECKPOINT_RECORD(GroundFieldOption, v.def, v.effect)
 	CHECKPOINT_RECORD(GroundFieldGroup, v.options, v.time, v.mode)
 	CHECKPOINT_RECORD(MixedHomingGroup, v.order, v.interval, v.mode)
+	CHECKPOINT_RECORD(HomingChainOption, v.field, v.homing, v.power, v.delay, v.effect, v.next_profile)
+	CHECKPOINT_RECORD(HomingChainGroup, v.options, v.interval, v.mode)
+	CHECKPOINT_RECORD(HomingChainProfile, v.groups)
 	template <class A, class T> static void record_ground_field(A &io, T &v) {
 		io(v.source, v.start_tick, v.expire_tick, v.next_tick, v.pulse_index, v.center, v.def);
 		if (io.version >= 2) io(v.effect_override);
 		if (io.version >= 4) io(v.range_end);
 		if (io.version >= 5) io(v.in_flight);
 		if (io.version >= 8) io(v.option_slot);
+		if (io.version >= 11) io(v.chain_option);
 	}
 	template <class A> static void record(A &io, const GroundField &v) { record_ground_field(io, v); }
 	template <class A> static void record(A &io, GroundField &v) { record_ground_field(io, v); }
@@ -106,6 +116,7 @@ struct BattleCheckpoint {
 		if (io.version >= 8) io(v.field_groups);
 		if (io.version >= 9) io(v.terminal_children);
 		if (io.version >= 10) io(v.mixed_homing);
+		if (io.version >= 11) io(v.homing_child_next_profile, v.chain_profiles, v.chain_options);
 	}
 	template <class A> static void record(A &io, const UnitType &v) { record_unit_type(io, v); }
 	template <class A> static void record(A &io, UnitType &v) { record_unit_type(io, v); }
@@ -127,6 +138,7 @@ struct BattleCheckpoint {
 			v.target, v.next_search, v.h, v.effects, v.active, v.m_speed, v.m_atk, v.m_cooldown, v.m_def, v.m_range);
 		if (io.version >= 8) io(v.field_occurrences);
 		if (io.version >= 9) io(v.terminal_child_occurrences);
+		if (io.version >= 11) io(v.chain_occurrences);
 	}
 	template <class A> static void record(A &io, const Unit &v) { record_unit(io, v); }
 	template <class A> static void record(A &io, Unit &v) { record_unit(io, v); }
@@ -334,6 +346,10 @@ struct BattleCheckpoint {
 					|| type.chain.max_hops < 0 || type.chain.max_hops > CHAIN_SHOT_MAX_HOPS) return false;
 		}
 		for (const UnitType &type : b.types) {
+			if (!type.valid_homing_chain()) return false;
+			for (const auto &option : type.chain_options) {
+				if (!optional_index(option.effect, b.effect_defs.size())) return false;
+			}
 			for (int channel = 0; channel < 3; ++channel) {
 				if (!type.valid_mixed_homing(channel)) return false;
 			}
@@ -372,6 +388,7 @@ struct BattleCheckpoint {
 		const size_t ns = b.squads.size();
 		for (const Unit &u : b.units) {
 			if (u.id != &u - b.units.data() || !index(u.type, b.types.size()) || !index(u.squad, ns)
+					|| u.chain_occurrences.size() > b.types[u.type].chain_profiles.size()
 					|| !index(u.mt, b.extra.size() + 2) || !index(u.team, 3)
 					|| (u.alive && !b.in_map(u.pos)) || u.max_hp <= 0 || u.radius < 0
 					|| !optional_index(u.target, nu) || !optional_index(u.volley.target, nu)
@@ -391,8 +408,14 @@ struct BattleCheckpoint {
 		int child_shots = 0;
 		for (const HomingShot &shot : b.shots) {
 			if (!index(shot.source, nu) || !index(shot.target, nu) || !optional_index(shot.child_type, b.types.size())) return false;
+			if (shot.chain_option < -1 || !(shot.chain_scale > 0 && shot.chain_scale <= 16)) return false;
 			if (shot.child_type < 0) {
-				if (shot.child_slot != -1) return false;
+				if (shot.child_slot != -1 || shot.chain_option != -1) return false;
+			} else if (shot.chain_option >= 0) {
+				const auto &options = b.types[shot.child_type].chain_options;
+				if (++child_shots > HOMING_CHILD_LIMIT || !index(shot.chain_option, options.size())
+						|| options[shot.chain_option].homing.speed <= 0 || shot.child_slot != -1
+						|| shot.child_type != b.units[shot.source].type) return false;
 			} else {
 				const UnitType &type = b.types[shot.child_type];
 				if (++child_shots > HOMING_CHILD_LIMIT || (shot.child_slot == -1
@@ -420,8 +443,18 @@ struct BattleCheckpoint {
 				const auto &options = b.types[b.units[field.source].type].field_groups[channel].options;
 				if (!index(field.option_slot, options.size()) || field.effect_override == GROUND_FIELD_SOURCE_EFFECT) return false;
 			}
+			if (field.chain_option < -1) return false;
+			if (field.chain_option >= 0) {
+				const auto &options = b.types[b.units[field.source].type].chain_options;
+				if (!index(field.chain_option, options.size()) || options[field.chain_option].field.radius <= 0
+						|| field.option_slot != -1 || field.effect_override == GROUND_FIELD_SOURCE_EFFECT) return false;
+				const auto &option = options[field.chain_option];
+				if (field.def.radius != option.field.radius || field.def.duration != option.field.duration
+						|| field.def.interval != option.field.interval || field.effect_override != option.effect) return false;
+			}
 			if (field.effect_override != GROUND_FIELD_SOURCE_EFFECT &&
-					(!optional_index(field.effect_override, b.effect_defs.size()) || !valid_impact_field(field.def)
+					(!optional_index(field.effect_override, b.effect_defs.size()) || (field.chain_option < 0 ? !valid_impact_field(field.def) :
+						!(field.def.atk_factor > 0 && field.def.atk_factor <= 160))
 					|| field.start_tick > field.next_tick || !b.in_map(field.center) || ++followups > IMPACT_FIELD_LIMIT)) return false;
 		}
 		return b.pending_area_bursts >= 0 && b.pending_summons >= 0
@@ -464,8 +497,9 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 			if (!group.options.empty()) writer.version = std::max(writer.version, uint32_t(9));
 		}
 		for (const MixedHomingGroup &group : type.mixed_homing) {
-			if (!group.order.empty()) writer.version = 10;
+			if (!group.order.empty()) writer.version = std::max(writer.version, uint32_t(10));
 		}
+		if (!type.chain_profiles.empty()) writer.version = 11;
 	}
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);

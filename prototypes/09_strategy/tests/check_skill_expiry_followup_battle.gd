@@ -29,6 +29,7 @@ func _initialize() -> void:
 	_check_field_options()
 	_check_terminal_children()
 	_check_mixed_followups()
+	_check_multi_stage_followup()
 	print("射程切れの派生　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -589,6 +590,76 @@ func _check_mixed_followups() -> void:
 				break
 		exactly_one = exactly_one and found
 	_check(exactly_one and observed.size() == 2, "抽選は種類を混ぜたまま1回につき1候補だけ出す")
+
+
+func _check_multi_stage_followup() -> void:
+	var field := {"radius": 1.25, "duration": 0.2, "interval": 0.1, "atk_factor": 0.1}
+	var child := {"speed": 5.0, "distance": 8.0, "next_profile": 1}
+	var grandchild := {"speed": 9.0, "distance": 8.0, "next_profile": 0}
+	var profiles := [
+		{"impact": [{"mode": "ordered", "options": [{"field": field, "delay": 0.15}]}]},
+		{"impact": [{"mode": "ordered", "options": [{"projectile": grandchild, "power": 0.5}]}]},
+	]
+	var settings := {"impact_field": {},
+		"homing_terminal_children": {"range_end": {"projectiles": [child], "mode": "ordered", "power": 0.5}},
+		"homing_chain_profiles": profiles}
+	var battle := _fixture(false, false, false, 0.0, false, "", 83, settings)
+	for frame in 75:
+		battle.step()
+		if 16 in battle.get_homing_child_slots():
+			break
+	var saved: PackedByteArray = battle.capture_checkpoint()
+	var continued: Object = ClassDB.instantiate("BattleNative")
+	var loaded: bool = saved.decode_u32(4) == 11 and continued.restore_checkpoint(saved)
+	_check(loaded, "連鎖する子弾が飛行中の版11から再開")
+	var first_hit := false
+	var second_hit := false
+	var third_field := false
+	var same := true
+	var pending: Object = ClassDB.instantiate("BattleNative")
+	var pending_open := false
+	var pending_same := true
+	for frame in 45:
+		battle.step()
+		if loaded:
+			continued.step()
+			same = same and continued.get_events() == battle.get_events() and continued.checksum() == battle.checksum()
+		var events: PackedFloat32Array = battle.get_events()
+		for offset in range(0, events.size(), 5):
+			var flags := int(events[offset + 3])
+			if int(events[offset]) == 0 and flags & 128:
+				first_hit = first_hit or ((flags >> 8) & 31) == 17
+				second_hit = second_hit or (flags >> 13) == 2
+		third_field = third_field or not battle.get_ground_fields().is_empty()
+		if pending_open:
+			pending.step()
+			pending_same = pending_same and pending.get_ground_fields() == battle.get_ground_fields()
+		elif second_hit and not third_field:
+			pending_open = pending.restore_checkpoint(battle.capture_checkpoint())
+	_check(pending_open and pending_same, "孫弾が予約した遅れ付きの設置技も途中保存で保持する")
+	_check(first_hit and second_hit and third_field, "射程切れの子弾から孫弾を出し、孫弾の命中地点に設置技を置く")
+	_check(loaded and same, "保存から再開しても、連鎖の発生順と結果が一致")
+
+
+	var periodic := {"impact_field": {}, "homing_shot": {"speed": 5.0, "distance": 8.0},
+		"homing_children": {"projectiles": [{"speed": 5.0, "distance": 0.5, "next_profile": 0}],
+			"mode": "ordered", "power": 0.5, "interval": 0.1}}
+	for channel: int in [1, 2]:
+		var settings_for_channel := periodic.duplicate(true)
+		var tag := "range_end" if channel == 1 else "flight"
+		var group := {"mode": "ordered", "options": [{"field": field}]}
+		if channel == 2:
+			group.interval = 0.1
+			settings_for_channel.homing_children.projectiles[0].distance = 3.0
+		settings_for_channel.homing_chain_profiles = [{tag: [group]}]
+		battle = _fixture(false, true, false, 0.0, false, "", 83, settings_for_channel)
+		var found := false
+		for frame in 75:
+			battle.step()
+			if 0 in battle.get_ground_field_chain_slots():
+				found = channel in battle.get_ground_field_channels()
+				break
+		_check(found, "子弾の射程切れ・飛行中でもそれぞれの派生先を出す")
 
 
 func _check(ok: bool, label: String) -> void:
