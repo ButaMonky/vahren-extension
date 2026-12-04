@@ -70,8 +70,9 @@ const GROUND_FIELDS := [
 const FIELD_DEFAULTS := {"pulse_count": 1, "pulse_interval": Skill.PULSE_INTERVAL_DEFAULT,
 	"max_hits": Skill.PIERCING_HITS_DEFAULT, "max_bounces": Skill.RICOCHET_BOUNCES_DEFAULT,
 	"max_hops": Skill.CHAIN_HOPS_DEFAULT}
+const SUMMON_REACH_MAX := 20.0
 const SUMMON_FIELDS := [
-	["reach", "SkillReach", "発動を始める射程（マス）", 0.05, 20.0],
+	["reach", "SkillReach", "発動を始める射程（マス）", 0.05, SUMMON_REACH_MAX],
 	["windup", "SkillWindup", "発動までの溜め（秒）", 0.01, 10.0],
 	["count", "SkillSummonCount", "一度に呼ぶ数（体）", 1.0, Skill.SUMMON_COUNT_MAX, 1.0],
 	["alive_cap", "SkillSummonAliveCap", "同時に場に残る上限（体）", 1.0, Skill.SUMMON_ALIVE_MAX, 1.0],
@@ -752,9 +753,28 @@ class SkillPreview extends Control:
 		var status := "傷ついた味方1体を回復" if healed == 0.0 else "傷ついた味方に ＋%.2f" % healed
 		draw_string(font, Vector2(12, size.y - 9), "%.2f 秒　%s" % [time, status])
 
-	# 足場によって位置が変わる召喚は、術者と呼ぶ数の模式図にする。
+	# 敵を見つける射程と、術者の近くに出る兵の模式図を並べる。
 	func _draw_summon() -> void:
-		var center := Vector2(size.x * 0.5, size.y * 0.42)
+		var font := get_theme_default_font()
+		var half_width := size.x * 0.5
+		var center_y := size.y * 0.5
+		var start := Vector2(20.0, center_y)
+		var limit := Vector2(half_width - 20.0, center_y)
+		var reach_end := start.lerp(limit, float(skill.reach) / SUMMON_REACH_MAX)
+		var range_color := Color("#ffc17c")
+		draw_string(font, Vector2(0.0, center_y - 40.0), "詠唱の基本射程",
+			HORIZONTAL_ALIGNMENT_CENTER, half_width, 14)
+		draw_line(start, limit, Color("#567388"), 2.0, true)
+		draw_line(start, reach_end, range_color, 2.0, true)
+		draw_line(reach_end - Vector2(0, 6), reach_end + Vector2(0, 6), range_color, 2.0, true)
+		draw_circle(start, 5.0, Color("#70a8e2"), true, -1.0, true)
+		draw_string(font, start + Vector2(-5.0, 24.0), "0", HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
+		draw_string(font, Vector2(0.0, center_y + 24.0), "%d マス" % int(SUMMON_REACH_MAX),
+			HORIZONTAL_ALIGNMENT_RIGHT, half_width - 16.0, 12)
+
+		var center := Vector2(half_width * 1.5, center_y)
+		draw_string(font, Vector2(half_width, center_y - 40.0), "出現位置の模式図",
+			HORIZONTAL_ALIGNMENT_CENTER, half_width, 14)
 		var waiting := floori(time * PREVIEW_TICK_RATE + 0.0001) < windup_frame(float(skill.windup))
 		var mark := Color("#9de8ba")
 		var count := int(skill.count)
@@ -762,11 +782,11 @@ class SkillPreview extends Control:
 		draw_circle(center, 7.0, Color("#70a8e2"), true, -1.0, true)
 		for i in count:
 			var spot := center + Vector2.from_angle(-PI / 2.0 + TAU * float(i) / count) * 28.0
-			draw_circle(spot, 5.0, Color(mark, 0.45 if waiting else 1.0), not waiting, 2.0, true)
+			draw_circle(spot, 5.0, Color(mark, 0.45 if waiting else 1.0), not waiting, 2.0 if waiting else -1.0, true)
 		var label := "溜め" if waiting else ("召喚" if active else "一時部隊が戦う")
 		var def: Dictionary = unit_defs.get(skill.unit, {})
-		draw_string(get_theme_default_font(), Vector2(12, size.y - 9),
-			"%.2f 秒　%s　%s %d体（足場がある場所へ）" % [time, label, def.get("name", skill.unit), count])
+		draw_string(font, Vector2(12, size.y - 9),
+			"%.2f 秒　%s　%s" % [time, label, def.get("name", skill.unit)])
 
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#171e28"))
@@ -1232,6 +1252,14 @@ func _summon_choices() -> Array[String]:
 	return choices
 
 
+# 発動の条件と、一回の設定数・同時に残れる上限を読み分けられるようにする。
+func _update_summon_summary(summary: Label, skill: Dictionary) -> void:
+	summary.text = ("基本射程 %.2f マス以内の敵を狙って詠唱します。\n" +
+		"一度に最大 %d 体　術者ごとの生存上限 %d 体\n" +
+		"出現位置は空き足場で決まり、足場や生存枠が足りなければ出る数が減ります。") % [
+		skill.reach, skill.count, skill.alive_cap]
+
+
 # 同名の兵種にはIDを補い、空の項目や自由入力を使わせない。
 func _add_summon_picker(grid: GridContainer, skill: Dictionary, preview: Control) -> void:
 	var label := Label.new()
@@ -1658,9 +1686,18 @@ func _show_skill(id: String) -> void:
 		_add_particle_settings(grid, skill, "area_burst_particles")
 	elif beam or Skill.supports_volley(skill.kind):
 		_add_particle_settings(grid, skill, "beam_particles" if beam else "projectile_particles")
-	preview.custom_minimum_size.y = 142 if area or ground or beam else 126 if skill.kind in ["ally_heal", "ricochet_shot", "chain_shot"] else 104
+	preview.custom_minimum_size.y = 142 if area or ground or beam or summoning else 126 if skill.kind in ["ally_heal", "ricochet_shot", "chain_shot"] else 104
 	preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_preview_panel.add_child(preview)
+	var summon_summary: Label
+	if summoning:
+		summon_summary = Label.new()
+		summon_summary.name = "SkillSummonPreviewSummary"
+		# 初回の折り返しにも中央列の幅を使い、窓が縦に広がりすぎないようにする。
+		summon_summary.size.x = _preview_panel.custom_minimum_size.x
+		summon_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_preview_panel.add_child(summon_summary)
+		_update_summon_summary(summon_summary, skill)
 	var seek := HSlider.new()
 	if skill.kind == "homing_shot":
 		_add_impact_followup_settings(grid, skill, preview, seek)
@@ -1714,6 +1751,7 @@ func _show_skill(id: String) -> void:
 				_limits(numbers, skill)
 			elif summoning:
 				_summon_limits(numbers, skill)
+				_update_summon_summary(summon_summary, skill)
 			elif chain:
 				_chain_limits(numbers, skill)
 			elif ground:

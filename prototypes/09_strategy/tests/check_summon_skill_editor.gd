@@ -56,12 +56,35 @@ func _run() -> void:
 	alive_cap.value = 3
 	count.value = 2
 	windup.value = 0.5
+	var summary := dialog.find_child("SkillSummonPreviewSummary", true, false) as Label
+	if _check(summary != null, "召喚の下見で基本射程・一度の数・術者ごとの上限を読める"):
+		_check(summary.text.contains("8.50 マス") and summary.text.contains("一度に最大 2 体")
+			and summary.text.contains("術者ごとの生存上限 3 体"), "設定した射程と二種類の人数が下見に出る")
+		_check(summary.text.contains("空き足場") and summary.text.contains("生存枠"),
+			"実戦の出現位置と人数を決める条件が下見に出る")
+		reach.value = 2.25
+		alive_cap.value = 5
+		count.value = 4
+		_check(summary.text.contains("2.25 マス") and summary.text.contains("一度に最大 4 体")
+			and summary.text.contains("術者ごとの生存上限 5 体"), "射程と人数を編集すると下見の表示がすぐ変わる")
+		reach.value = 8.5
+		count.value = 2
+		alive_cap.value = 3
 	_check(count.max_value == 3 and alive_cap.min_value == 2 and count.step == 1 and alive_cap.step == 1,
 		"個数と生存上限を整数で指定し、互いの上限を超えられない")
 	seek.value = 0.30
 	var preparing: bool = not preview.get("active")
 	seek.value = 0.50
 	var releasing: bool = preview.get("active")
+	var capture := OS.get_environment("VAHREN_SUMMON_PREVIEW_CAPTURE")
+	if not capture.is_empty() and DisplayServer.get_name() != "headless":
+		for frame in 5:
+			await process_frame
+		await RenderingServer.frame_post_draw
+		var parent_size := Vector2i(root.get_visible_rect().size)
+		_check(dialog.size.x <= parent_size.x and dialog.size.y <= parent_size.y,
+			"下見の説明を追加しても技の窓が画面内に収まる")
+		_check(root.get_texture().get_image().save_png(capture) == OK, "召喚の下見を画面写真に保存する")
 	seek.value = 0.0
 	_check(preparing and releasing and not preview.get("active"), "下見の溜め、召喚と巻き戻しが同じ時間軸に出る")
 	_check(_press(dialog, "選んだ人材に割り当てる") and editor.doc.data.persons[0].get("battle_skill") == id
