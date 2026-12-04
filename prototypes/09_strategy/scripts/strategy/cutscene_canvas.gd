@@ -1938,12 +1938,24 @@ func _stop_audio(id: Variant) -> void:
 	_playing.erase(id)
 
 
-# ファイルが欠けたり素材の終わりを過ぎたりした台詞は、音楽の音量を変えない。
-func _audio_frame_stream(frame: Dictionary) -> AudioStream:
-	var path := Rig.image_path(SOURCE_BASE, frame.source)
+# 下見の音と同じ読み込み結果から帯の終点を調べる。
+func audio_source_length(source: String) -> float:
+	var stream := _audio_source_stream(source)
+	return stream.get_length() if stream != null else 0.0
+
+
+func _audio_source_stream(source: String) -> AudioStream:
+	if source.is_empty():
+		return null
+	var path := Rig.image_path(SOURCE_BASE, source)
 	if not _sounds.has(path):
 		_sounds[path] = load_audio(path)
-	var stream: AudioStream = _sounds[path]
+	return _sounds[path]
+
+
+# ファイルが欠けたり素材の終わりを過ぎたりした台詞は、音楽の音量を変えない。
+func _audio_frame_stream(frame: Dictionary) -> AudioStream:
+	var stream := _audio_source_stream(frame.source)
 	if stream == null:
 		return null
 	var length := stream.get_length()

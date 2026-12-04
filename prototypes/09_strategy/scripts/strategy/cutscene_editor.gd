@@ -75,6 +75,9 @@ var _playing := false
 var _settings_open := false
 var _lifetime_open := false
 var _audio_mix_open := false
+var _audio_source_end_info: Label
+var _audio_source_end_jump: Button
+var _audio_source_end_at := -1.0
 var _canvas: Control
 var _timeline: Timeline
 var _fields: VBoxContainer
@@ -316,6 +319,12 @@ class Timeline extends Control:
 
 	func pixel(at: float) -> float:
 		return LABELS + (at - _view_start) * _timeline_width() / _visible_duration()
+
+	func reveal_time(at: float) -> void:
+		var visible := _visible_duration()
+		if at < _view_start or at > _view_start + visible:
+			_view_start = at - visible * 0.5
+			clamp_view()
 
 
 	func reset_view() -> void:
@@ -2037,6 +2046,8 @@ func _current() -> Dictionary:
 
 
 func _rebuild() -> void:
+	_audio_source_end_info = null
+	_audio_source_end_jump = null
 	_motion_edit_button = null
 	_camera_key_field = null
 	_particle_collision.clear_panel()
@@ -2290,6 +2301,7 @@ func _track_settings(track: Dictionary) -> void:
 		_button(_fields, "素材を選ぶ…", _choose_asset.bind(track))
 	if track.kind == "audio":
 		_source_offset_field(track, "元の音の何秒から使うか", &"StoryAudioSourceIn")
+		_build_audio_source_end()
 		_audio_group_picker(track)
 		_label("PCM 8/16ビット WAV は帯に波形を表示します。OGG・MP3 は再生できます。")
 	if track.kind == "portrait":
@@ -4142,6 +4154,39 @@ func _composition_settings(track: Dictionary) -> void:
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
+# 選んだ音声帯から、曲線や字幕を保ったまま素材が尽きる時刻を見る。
+func _build_audio_source_end() -> void:
+	_audio_source_end_info = _label("")
+	_audio_source_end_info.name = &"StoryAudioSourceEndInfo"
+	_audio_source_end_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_audio_source_end_jump = _button(_fields, "音源の終わりへ", func():
+		pause()
+		_timeline.reveal_time(_audio_source_end_at)
+		seek(_audio_source_end_at))
+	_audio_source_end_jump.name = &"StoryAudioSourceEnd"
+	_refresh_audio_source_end()
+
+
+func _refresh_audio_source_end() -> void:
+	if _audio_source_end_info == null:
+		return
+	var track := _current()
+	var length: float = _canvas.audio_source_length(String(track.get("source", "")))
+	_audio_source_end_at = -1.0
+	_audio_source_end_jump.disabled = true
+	if length <= 0.0:
+		_audio_source_end_info.text = "音源の長さを取得できません。"
+		return
+	var start := float(track.start)
+	var at := start + length - Cuts._media_time(track, start)
+	if at <= start or at > float(track.end) + MARKER_TIME_EPSILON:
+		_audio_source_end_info.text = "音源の終わりは帯の範囲外です。"
+		return
+	_audio_source_end_at = minf(at, float(track.end))
+	_audio_source_end_info.text = "音源の終わり　%.3f 秒" % _audio_source_end_at
+	_audio_source_end_jump.disabled = false
+
+
 # 音と参照演出は、帯の位置を保ったまま元の素材の再生位置を変えられる。
 func _source_offset_field(track: Dictionary, title: String, field_id: StringName) -> void:
 	var offset := float(track.get("source_in", 0.0))
@@ -4687,6 +4732,7 @@ func _changed(label: String, before: Dictionary = {}, reload_assets := false) ->
 	else:
 		_canvas.shot = preview
 	_sync_timeline()
+	_refresh_audio_source_end()
 	seek(time)
 	_queue_edit(label, before)
 
