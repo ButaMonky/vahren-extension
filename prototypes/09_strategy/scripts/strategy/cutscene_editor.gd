@@ -84,6 +84,9 @@ var _redo_button: Button
 var _history_menu: MenuButton
 var _history_status: Label
 var _play: Button
+var _frame_previous: Button
+var _frame_next: Button
+var _toolbar_add_key: Button
 var _kinds: OptionButton
 var _display := 0
 var _track_picker: OptionButton
@@ -728,19 +731,35 @@ func _ready() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var bar := HBoxContainer.new()
+	bar.name = &"StoryTransportBar"
 	add_child(bar)
-	_play = _button(bar, "再生", _toggle)
-	_button(bar, "最初へ", seek.bind(0.0))
+	_play = _button(bar, "▶ 再生", _toggle)
+	_play.custom_minimum_size.x = 96
+	_play.tooltip_text = "演出を再生します。"
+	var first := _button(bar, "|‹ 最初", seek.bind(0.0))
+	first.tooltip_text = "演出の最初へ移ります。"
+	_frame_previous = _button(bar, "‹ 1コマ", _step_timeline_frame.bind(-1))
+	_frame_previous.name = &"StoryFramePrevious"
+	_frame_next = _button(bar, "1コマ ›", _step_timeline_frame.bind(1))
+	_frame_next.name = &"StoryFrameNext"
 	_clock_label = Label.new()
+	_clock_label.custom_minimum_size.x = 152
 	bar.add_child(_clock_label)
+	bar.add_child(VSeparator.new())
+	_build_history_controls(bar)
+	var spare := Control.new()
+	spare.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.add_child(spare)
 	_kinds = OptionButton.new()
 	_kinds.name = "StoryTrackKind"
+	_kinds.fit_to_longest_item = false
+	_kinds.custom_minimum_size.x = 122
+	_kinds.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	for kind: String in Cuts.KINDS:
 		_kinds.add_item(Cuts.KINDS[kind])
 		_kinds.set_item_metadata(_kinds.item_count - 1, kind)
 	bar.add_child(_kinds)
 	_button(bar, "トラックを足す", func(): add_track(String(_kinds.get_selected_metadata()))).name = "StoryTrackAdd"
-	_build_history_controls(bar)
 	_composition_status = Label.new()
 	_composition_status.name = "StoryCompositionStatus"
 	_composition_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -802,6 +821,7 @@ func _ready() -> void:
 	_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inspector.add_child(_fields)
 	var views := HBoxContainer.new()
+	views.name = &"StoryTimelineActions"
 	bottom.add_child(views)
 	var pick := OptionButton.new()
 	pick.name = "StoryTimelineDisplay"
@@ -811,7 +831,8 @@ func _ready() -> void:
 	views.add_child(pick)
 	_track_picker = OptionButton.new()
 	_track_picker.fit_to_longest_item = false
-	_track_picker.custom_minimum_size.x = 220
+	_track_picker.custom_minimum_size.x = 140
+	_track_picker.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_track_picker.item_selected.connect(select_track)
 	views.add_child(_track_picker)
 	_track_picker.hide()
@@ -822,18 +843,19 @@ func _ready() -> void:
 	for move_button in [_track_up, _track_down]:
 		move_button.disabled = true
 		move_button.tooltip_text = "選んだトラックを移動します。同じ描画の層では一覧の下の行を後に描きます。背景・立ち絵・字幕など、描画の層の順番は固定です。"
-	_track_split = _button(views, "再生位置で分割", _split_current_track)
+	_track_split = _button(views, "分割", _split_current_track)
 	_track_split.name = &"StoryTrackSplit"
 	_track_split.disabled = true
 	_track_split.tooltip_text = "選んだ帯を再生位置で前後に分けます。左右にそれぞれ0.01秒以上残る位置で使えます。"
 	_build_preview_controls(views)
-	_build_key_controls(bottom)
+	_build_key_controls(views, bottom)
+	_make_marker_controls(views)
 	_track_status = Label.new()
 	_track_status.name = &"StoryTrackStatus"
 	_track_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_track_status.hide()
 	bottom.add_child(_track_status)
-	_make_marker_controls(bottom)
+
 	_timeline_scroll = ScrollContainer.new()
 	_timeline_scroll.custom_minimum_size.y = 175
 	_timeline_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1120,14 +1142,41 @@ func seek(seconds: float) -> void:
 	_clock_label.text = "%.2f / %.2f 秒" % [time, shot.get("duration", 0)]
 	_sync_split_button()
 	_sync_marker_navigation()
+	_sync_timeline_transport()
 	_canvas.seek(time, _playing)
 	_sync_preview_bounds()
 	_timeline.queue_redraw()
 
 
+# 再生と編集を隠さず、数値入力が必要な設定は操作ボタンの上に開く。
+func _toolbar_popup(bar: Control, id: String, title: String, tooltip: String) -> VBoxContainer:
+	var popup := PopupPanel.new()
+	popup.name = id + "Popup"
+	add_child(popup)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 6)
+	popup.add_child(content)
+	var anchor := Button.new()
+	anchor.name = id
+	anchor.text = title
+	bar.add_child(anchor)
+	anchor.tooltip_text = tooltip
+	anchor.pressed.connect(func() -> void:
+		var size_needed := Vector2i(content.get_combined_minimum_size().ceil()) + Vector2i(16, 16)
+		var bounds := anchor.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, anchor.size)
+		var x := clampi(int(bounds.position.x), 0, maxi(0, int(get_viewport_rect().size.x) - size_needed.x))
+		var y := maxi(0, int(bounds.position.y) - size_needed.y)
+		popup.popup_on_parent(Rect2i(Vector2i(x, y), size_needed)))
+	visibility_changed.connect(func() -> void:
+		if not is_visible_in_tree():
+			popup.hide())
+	return content
+
+
 func _make_marker_controls(parent: Control) -> void:
+	var content := _toolbar_popup(parent, "StoryMarkerOptions", "目印…", "目印を足す・移動する・名前を変える。")
 	var bar := HBoxContainer.new()
-	parent.add_child(bar)
+	content.add_child(bar)
 	_button(bar, "再生位置に目印を足す", _add_marker).name = &"TimelineMarkerAdd"
 	_marker_previous = _button(bar, "前の目印", _jump_marker.bind(-1))
 	_marker_previous.name = &"TimelineMarkerPrevious"
@@ -1139,27 +1188,29 @@ func _make_marker_controls(parent: Control) -> void:
 	_marker_list.custom_minimum_size.x = 140
 	_marker_list.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_marker_list.item_selected.connect(func(row: int): _select_marker(int(_marker_list.get_item_metadata(row))))
-	bar.add_child(_marker_list)
+	content.add_child(_marker_list)
+	var fields := HBoxContainer.new()
+	content.add_child(fields)
 	_marker_name = LineEdit.new()
 	_marker_name.name = &"TimelineMarkerName"
 	_marker_name.placeholder_text = "目印の名前"
 	_marker_name.custom_minimum_size.x = 130
 	_marker_name.text_submitted.connect(_rename_marker)
 	_marker_name.focus_exited.connect(func(): _rename_marker(_marker_name.text))
-	bar.add_child(_marker_name)
+	fields.add_child(_marker_name)
 	_marker_seconds = _number_input(0.0, 0.0, 0.0, _move_selected_marker, 0.001)
 	_marker_seconds.name = &"TimelineMarkerSeconds"
 	_marker_seconds.custom_minimum_size.x = 110.0
 	_marker_seconds.suffix = "秒"
-	bar.add_child(_marker_seconds)
+	fields.add_child(_marker_seconds)
 	_marker_frames = _number_input(0.0, 0.0, 0.0,
 		func(frames: float): _move_selected_marker(frames / MARKER_FPS), 1.0)
 	_marker_frames.name = &"TimelineMarkerFrames"
 	_marker_frames.custom_minimum_size.x = 110.0
 	_marker_frames.suffix = "コマ"
 	_marker_frames.tooltip_text = "1秒を60コマとして指定します。"
-	bar.add_child(_marker_frames)
-	_marker_delete = _button(bar, "目印を削除", _delete_marker)
+	fields.add_child(_marker_frames)
+	_marker_delete = _button(fields, "目印を削除", _delete_marker)
 	_marker_delete.name = &"TimelineMarkerDelete"
 	_refresh_markers()
 
@@ -1192,7 +1243,7 @@ func _refresh_markers() -> void:
 	_marker_name.editable = enabled
 	_marker_seconds.editable = enabled
 	_marker_frames.editable = enabled
-	_marker_delete.disabled = not enabled
+	_action_state(_marker_delete, "先に目印を選んでください。" if not enabled else "", "選んだ目印を削除します。")
 	# 入力範囲の更新で値が丸められても、別の編集として扱わない。
 	_marker_seconds.set_block_signals(true)
 	_marker_frames.set_block_signals(true)
@@ -1209,8 +1260,8 @@ func _refresh_markers() -> void:
 
 
 func _sync_marker_navigation() -> void:
-	_marker_previous.disabled = _adjacent_marker(-1) < 0
-	_marker_next.disabled = _adjacent_marker(1) < 0
+	_action_state(_marker_previous, "再生位置より前に目印がありません。" if _adjacent_marker(-1) < 0 else "", "前の目印へ移ります。")
+	_action_state(_marker_next, "再生位置より後ろに目印がありません。" if _adjacent_marker(1) < 0 else "", "次の目印へ移ります。")
 
 
 func _adjacent_marker(direction: int) -> int:
@@ -1300,6 +1351,28 @@ func _markers_changed(label: String, before: Dictionary) -> void:
 	_queue_edit(label, before)
 
 
+# 目印のコマ表示と同じ60コマ/秒を使う。再生中の操作は一時停止してから移動する。
+func _step_timeline_frame(direction: int) -> void:
+	pause()
+	seek(time + float(direction) / MARKER_FPS)
+
+
+# 境界と現在の選択を、その場で読める操作の説明に反映する。
+func _sync_timeline_transport() -> void:
+	var duration := float(shot.get("duration", 0.0))
+	_action_state(_frame_previous, "すでに演出の先頭です。" if time <= 0.0 else "",
+		"1コマ戻ります（Page Up）。1秒は60コマです。")
+	_action_state(_frame_next, "すでに演出の末尾です。" if time >= duration else "",
+		"1コマ進みます（Page Down）。1秒は60コマです。")
+	var track := _current()
+	var reason := ""
+	if track.is_empty() or channel.is_empty():
+		reason = "キーを追加する帯と項目を先に選んでください。"
+	elif not _time_in_track(track, time):
+		reason = "再生位置を選んだ帯の中に移してください。"
+	_action_state(_toolbar_add_key, reason, "選んだ項目のキーを再生位置に追加します。")
+
+
 func pause() -> void:
 	if _playing:
 		_toggle()
@@ -1309,7 +1382,8 @@ func _toggle() -> void:
 	_playing = not _playing
 	if _playing and time >= shot.duration:
 		time = 0.0
-	_play.text = "一時停止" if _playing else "再生"
+	_play.text = "Ⅱ 一時停止" if _playing else "▶ 再生"
+	_play.tooltip_text = "再生を一時停止します。" if _playing else "演出を再生します。"
 	set_process(_playing)
 	seek(time)
 
@@ -1453,8 +1527,12 @@ func _split_current_track() -> void:
 # シーク中はボタンの有効状態だけを更新し、編集欄を作り直さない。
 func _sync_split_button() -> void:
 	var track := _current()
-	_track_split.disabled = track.is_empty() or time < float(track.start) + TRACK_MIN_LENGTH - 0.000001 \
-		or time > float(track.end) - TRACK_MIN_LENGTH + 0.000001
+	var reason := ""
+	if track.is_empty():
+		reason = "先に分割する帯を選んでください。"
+	elif time < float(track.start) + TRACK_MIN_LENGTH - 0.000001 or time > float(track.end) - TRACK_MIN_LENGTH + 0.000001:
+		reason = "再生位置を帯の中に置き、左右に0.01秒以上残してください。"
+	_action_state(_track_split, reason, "選んだ帯を再生位置で前後に分けます。")
 
 
 func _show_track_status(reason: String) -> void:
@@ -1473,8 +1551,11 @@ func _select_display(value: int) -> void:
 func _sync_timeline() -> void:
 	_timeline.clamp_view()
 	var count: int = shot.get("tracks", []).size()
-	_track_up.disabled = selected <= 0
-	_track_down.disabled = selected < 0 or selected >= count - 1
+	var no_track := "先に移動する帯を選んでください。"
+	_action_state(_track_up, no_track if selected < 0 else "すでに一番上の帯です。" if selected == 0 else "",
+		"選んだ帯を一つ上へ移します。描画の層の順番は固定です。")
+	_action_state(_track_down, no_track if selected < 0 else "すでに一番下の帯です。" if selected >= count - 1 else "",
+		"選んだ帯を一つ下へ移します。描画の層の順番は固定です。")
 	_sync_split_button()
 	var rows: int = _current_channels().size() if _display == 1 else count
 	_timeline.custom_minimum_size.y = maxf(175, Timeline.HEADER + Timeline.ROW * rows)
@@ -1530,12 +1611,15 @@ func _sync_preview_controls() -> void:
 	var id := String(track.get("id", ""))
 	var audio: bool = track.get("kind") == "audio"
 	_preview_mute.text = "消音" if audio else "隠す"
-	_preview_mute.tooltip_text = "下見で選んだ音を止めます。" if audio else "下見で選んだ帯の映像を外します。"
-	_preview_mute.disabled = id.is_empty()
+	_action_state(_preview_mute, "先に帯を選んでください。" if id.is_empty() else "",
+		"下見で選んだ音を止めます。" if audio else "下見で選んだ帯の映像を外します。")
 	_preview_mute.set_pressed_no_signal(_preview_muted_ids.has(id) if audio else _preview_hidden_ids.has(id))
-	_preview_solo.disabled = not audio
+	_action_state(_preview_solo, "音の帯を選ぶと使えます。" if not audio else "",
+		"選んだ音だけを聞きます。外すと、それまでの消音に戻ります。")
 	_preview_solo.set_pressed_no_signal(audio and _preview_solo_id == id)
-	_preview_reset.disabled = _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty()
+	var unchanged := _preview_hidden_ids.is_empty() and _preview_muted_ids.is_empty() and _preview_solo_id.is_empty()
+	_action_state(_preview_reset, "解除する下見設定がありません。" if unchanged else "",
+		"下見の非表示・消音・単独試聴を解除します。保存する作品は変わりません。")
 
 
 func _set_track_preview_mute(on: bool) -> void:
@@ -1659,18 +1743,27 @@ func _pick_timeline_key(prop: String, seconds: float, over_time: bool, add := fa
 	return false
 
 
-func _build_key_controls(parent: Control) -> void:
+func _build_key_controls(quick: Control, parent: Control) -> void:
+	quick.add_child(VSeparator.new())
+	_toolbar_add_key = _button(quick, "＋ キー", _add_toolbar_key)
+	_toolbar_add_key.name = &"StoryToolbarAddKey"
+	_key_copy = _button(quick, "コピー", _copy_keys)
+	_key_copy.name = &"StoryKeyCopy"
+	_key_paste = _button(quick, "貼る", _paste_keys.bind(false))
+	_key_paste.name = &"StoryKeyPaste"
+	var content := _toolbar_popup(quick, "StoryKeyOptions", "キー操作…", "選んだキーや帯の移動、伸縮、貼り先を指定します。")
 	var bar := HBoxContainer.new()
-	parent.add_child(bar)
+	content.add_child(bar)
 	_key_count = Label.new()
 	bar.add_child(_key_count)
-	var clear := _button(bar, "解除", func():
+	var clear := _button(bar, "選択を解除", func():
 		_key_selection.clear()
 		_band_selection.clear()
 		_key_status.hide()
 		_sync_timeline())
 	clear.tooltip_text = "キーと帯の複数選択を解除します。"
-	bar.add_child(VSeparator.new())
+	bar = HBoxContainer.new()
+	content.add_child(bar)
 	_key_shift = _number_input(0.0, -600.0, 600.0, func(_value: float): pass, 0.001)
 	_key_shift.name = &"StoryKeyShift"
 	_key_shift.suffix = "秒"
@@ -1679,6 +1772,8 @@ func _build_key_controls(parent: Control) -> void:
 	_key_move = _button(bar, "キーを移動", _retime_selected_keys.bind(false))
 	_key_move.name = &"StoryKeyMove"
 	_key_move.tooltip_text = "選んだキーを左の秒数だけ移動します。負の数で手前へ。"
+	bar = HBoxContainer.new()
+	content.add_child(bar)
 	_key_scale = _number_input(2.0, 0.001, 100.0, func(_value: float): pass, 0.001)
 	_key_scale.name = &"StoryKeyScale"
 	_key_scale.suffix = "倍"
@@ -1690,14 +1785,7 @@ func _build_key_controls(parent: Control) -> void:
 	_key_band_stretch = _button(bar, "帯を伸縮", _stretch_selected_bands)
 	_key_band_stretch.name = &"StoryTrackStretch"
 	_key_band_stretch.tooltip_text = "帯の名前をCtrl＋クリックで複数選択。最初の帯を支点に、開始・終了とキーを伸縮します。音源は等速です。"
-	bar.add_child(VSeparator.new())
-	_key_copy = _button(bar, "キーをコピー", _copy_keys)
-	_key_copy.name = &"StoryKeyCopy"
-	_key_copy.tooltip_text = "Ctrl+C。選んだキーの値、補間、時間間隔をコピーします。"
-	_key_paste = _button(bar, "再生位置に貼る", _paste_keys.bind(false))
-	_key_paste.name = &"StoryKeyPaste"
-	_key_paste.tooltip_text = "Ctrl+V。元の帯・項目へ、先頭のキーを再生位置に合わせて貼ります。"
-	_key_paste_here = _button(bar, "現在の項目に貼る", _paste_keys.bind(true))
+	_key_paste_here = _button(content, "選んでいる項目に貼る", _paste_keys.bind(true))
 	_key_paste_here.name = &"StoryKeyPasteHere"
 	_key_paste_here.tooltip_text = "意味と単位の合う一列のキーを、選んでいる項目に貼ります。"
 	_key_status = Label.new()
@@ -1724,12 +1812,26 @@ func _sync_key_controls() -> void:
 		if KeyTools.track_index(shot, id) < 0:
 			_band_selection.erase(id)
 	_key_count.text = "キー %d 件・帯 %d 本" % [_key_selection.size(), _band_selection.size()]
-	_key_band_stretch.disabled = _band_selection.is_empty()
-	_key_move.disabled = _key_selection.is_empty()
-	_key_stretch.disabled = _key_selection.size() < 2
-	_key_copy.disabled = _key_selection.is_empty()
-	_key_paste.disabled = _key_clipboard.is_empty()
-	_key_paste_here.disabled = _key_clipboard.is_empty() or _current().is_empty() or channel.is_empty()
+	_action_state(_key_band_stretch, "先に伸縮する帯を選んでください。" if _band_selection.is_empty() else "",
+		"最初の帯を支点に、開始・終了とキーを伸縮します。音源は等速です。")
+	var empty_keys := "先にタイムラインでキーを選んでください。" if _key_selection.is_empty() else ""
+	_action_state(_key_move, empty_keys, "選んだキーを左の秒数だけ移動します。負の数で手前へ。")
+	_action_state(_key_stretch, "伸縮するキーを2つ以上選んでください。" if _key_selection.size() < 2 else "",
+		"先頭のキーを固定し、選んだキーの間隔を左の倍率にします。")
+	_action_state(_key_copy, empty_keys, "Ctrl+C。選んだキーの値、補間、時間間隔をコピーします。")
+	var empty_clipboard := "先にキーをコピーしてください。" if _key_clipboard.is_empty() else ""
+	_action_state(_key_paste, empty_clipboard, "Ctrl+V。元の帯・項目へ、先頭のキーを再生位置に合わせて貼ります。")
+	var reason := empty_clipboard
+	if reason.is_empty() and (_current().is_empty() or channel.is_empty()):
+		reason = "先に貼り付ける帯と項目を選んでください。"
+	_action_state(_key_paste_here, reason, "意味と単位の合う一列のキーを、選んでいる項目に貼ります。")
+	_sync_timeline_transport()
+
+
+# 条件を満たした操作は従来の項目別の追加処理を通す。
+func _add_toolbar_key() -> void:
+	if not _toolbar_add_key.disabled:
+		_insert_keys([channel])
 
 
 func _select_band(index: int, add: bool) -> void:
@@ -4620,11 +4722,9 @@ func _sync_history_controls() -> void:
 	var history := get_edit_history()
 	var labels: Array = history.labels
 	var position: int = history.position
-	_undo_button.disabled = not can_undo_edit()
-	_redo_button.disabled = not can_redo_edit()
-	_history_menu.disabled = labels.is_empty()
-	_undo_button.tooltip_text = "元に戻す（Ctrl+Z）"
-	_redo_button.tooltip_text = "やり直す（Ctrl+Shift+Z / Ctrl+Y）"
+	_action_state(_undo_button, "元に戻せる操作がありません。" if not can_undo_edit() else "", "元に戻す（Ctrl+Z）")
+	_action_state(_redo_button, "やり直せる操作がありません。" if not can_redo_edit() else "", "やり直す（Ctrl+Shift+Z / Ctrl+Y）")
+	_action_state(_history_menu, "まだ履歴がありません。" if labels.is_empty() else "", "操作を選ぶと、その直後の状態に戻ります。")
 	if position > 0:
 		_undo_button.tooltip_text += "　" + String(labels[position - 1])
 	if position < labels.size():
@@ -4648,10 +4748,15 @@ func _populate_history_menu() -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not is_visible_in_tree() or not event is InputEventKey or not event.pressed or event.echo:
 		return
-	if not event.is_command_or_control_pressed() or event.alt_pressed:
-		return
 	var focus := get_viewport().gui_get_focus_owner()
 	if focus == null or not is_ancestor_of(focus) or focus is LineEdit or focus is TextEdit:
+		return
+	if focus in [_timeline, _frame_table] and not (event.is_command_or_control_pressed() or event.alt_pressed or event.shift_pressed):
+		if event.keycode in [KEY_PAGEUP, KEY_PAGEDOWN]:
+			_step_timeline_frame(-1 if event.keycode == KEY_PAGEUP else 1)
+			get_viewport().set_input_as_handled()
+			return
+	if not event.is_command_or_control_pressed() or event.alt_pressed:
 		return
 	var handled := false
 	if event.keycode == KEY_Z:
@@ -4667,6 +4772,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			handled = true
 	if handled:
 		get_viewport().set_input_as_handled()
+
+
+# 無効なときは手順を、押せるときは操作の結果を同じ場所で読めるようにする。
+func _action_state(button: BaseButton, reason: String, description: String) -> void:
+	button.disabled = not reason.is_empty()
+	button.tooltip_text = description if reason.is_empty() else reason
 
 
 func _button(parent: Control, title: String, callback: Callable) -> Button:
