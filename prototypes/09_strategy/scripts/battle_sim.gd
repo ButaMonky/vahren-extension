@@ -829,6 +829,20 @@ func march_person(id: String, destination: Vector2) -> void:
 	native.order_move(squads[0], destination)
 
 
+# 追従は本人同士を指定し、攻撃命令と区別する。
+func follow_person(person: String, target: String) -> void:
+	if not native.has_method("order_follow"):
+		push_warning("この戦闘ライブラリでは部隊を追従させられません。")
+		return
+	native.order_follow(_living_person_unit(person), _living_person_unit(target))
+
+
+# 作者の追従を解除し、別の移動命令は維持する。
+func stop_following_person(person: String) -> void:
+	if native.has_method("stop_follow"):
+		native.stop_follow(_person_unit(person))
+
+
 # 指名は出撃枠の本人を使う。欠場・重複・戦闘不能なら代わりの隊長を使わない。
 func _person_unit(id: String) -> int:
 	var squads: Array = _battle_person_slots.get(id, [])

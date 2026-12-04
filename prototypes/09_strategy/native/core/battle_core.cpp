@@ -377,6 +377,7 @@ Vec2 Battle::slot_world(const Squad &sq, Vec2 leader_pos, Vec2 slot) const {
 // ---- 命令 ----
 void Battle::order_move(int squad, Vec2 p) {
 	Squad &sq = squads[squad];
+	sq.follow_person = sq.follow_target = -1;
 	sq.manual = true;
 	sq.order = ORDER_MOVE;
 	sq.goal = landing(p,units[sq.leader].mt);
@@ -386,10 +387,41 @@ void Battle::order_move(int squad, Vec2 p) {
 
 void Battle::order_attack(int squad, int target) {
 	Squad &sq = squads[squad];
+	sq.follow_person = sq.follow_target = -1;
 	sq.manual = true;
 	sq.order = ORDER_ATTACK;
 	sq.target_squad = target;
 	sq.path_tick = -1000;
+}
+
+// 指名した本人同士をつなぐ。後任部隊長への対象変更は行わない。
+void Battle::order_follow(int person, int target) {
+	if (winner != -1 || person < 0 || target < 0 || person >= (int)units.size() || target >= (int)units.size()) return;
+	const Unit &actor = units[person];
+	const Unit &guide = units[target];
+	if (!actor.alive || !guide.alive || actor.fixed || guide.fixed || actor.squad == guide.squad) return;
+	Squad &sq = squads[actor.squad];
+	release_squad(sq.id);
+	sq.manual = true;
+	sq.follow_person = person;
+	sq.follow_target = target;
+}
+
+void Battle::stop_follow(int person) {
+	if (person < 0 || person >= (int)units.size()) return;
+	const int squad = units[person].squad;
+	if (squads[squad].follow_person == person) release_squad(squad);
+}
+
+void Battle::release_squad(int squad) {
+	if (squad < 0 || squad >= (int)squads.size()) return;
+	Squad &sq = squads[squad];
+	sq.manual = false;
+	sq.order = ORDER_NONE;
+	sq.target_squad = -1;
+	sq.follow_person = sq.follow_target = -1;
+	sq.path.clear();
+	sq.path_i = 0;
 }
 
 // ---- 地図の下調べ ----
@@ -744,6 +776,7 @@ void Battle::update_squad(Squad &sq) {
 	if (!units[sq.leader].alive) {
 		promote(sq);
 		if (!sq.alive) {
+			if (sq.follow_target >= 0) release_squad(sq.id);
 			return;
 		}
 	}
@@ -751,6 +784,7 @@ void Battle::update_squad(Squad &sq) {
 	if (leader.fixed) {
 		return;   // 建物の部隊は何もしない
 	}
+	if (sq.follow_target >= 0 && update_follow(sq, leader)) return;
 	// CPU の部隊は、ときどき一番近い敵の部隊を選び直す
 	if (auto_team[sq.team] && !sq.manual && !sq.hold && (tick + sq.id * 7) % 60 == 1) {
 		int best = -1;
@@ -797,6 +831,31 @@ void Battle::update_squad(Squad &sq) {
 			make_path(sq, leader);
 		}
 	}
+}
+
+// 相手の近くでは待ち、十分に進んだときだけ既存の経路探索をやり直す。
+bool Battle::update_follow(Squad &sq, const Unit &leader) {
+	const Unit &guide = units[sq.follow_target];
+	if (!units[sq.follow_person].alive || !guide.alive) {
+		release_squad(sq.id);
+		return false;
+	}
+	const Vec2 offset = guide.pos - leader.pos;
+	const float distance = offset.length();
+	if (distance <= 1.8f) {
+		sq.order = ORDER_NONE;
+		sq.path.clear();
+		sq.path_i = 0;
+		return true;
+	}
+	if (sq.order == ORDER_MOVE && sq.path_tick >= 0 && tick - sq.path_tick < 8) return true;
+	const Vec2 goal = landing(guide.pos - offset * (1.4f / distance), leader.mt);
+	if (sq.order != ORDER_MOVE || sq.path_tick < 0 || sq.goal.distance_to(goal) >= 0.8f) {
+		sq.order = ORDER_MOVE;
+		sq.goal = goal;
+		make_path(sq, leader);
+	}
+	return true;
 }
 
 void Battle::promote(Squad &sq) {
@@ -1123,7 +1182,8 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 			}
 			return;
 		}
-		if (!t.ranged) {
+		// 追従中は射程外の別の敵へ部隊を引っぱらない。
+		if (!t.ranged && sq.follow_target < 0) {
 			if (u.fly || std::abs(u.h - o.h) <= rules.melee_max_height_diff) {
 				move_to(u, o.pos, 1.0f);
 				return;
@@ -2984,6 +3044,11 @@ std::string Battle::checksum() const {
 		if (sq.withdrawn) {
 			mix(-1);
 			mix(sq.id);
+		}
+		if (sq.follow_target >= 0) {
+			mix(-2);
+			mix(sq.follow_person);
+			mix(sq.follow_target);
 		}
 	}
 	for (const Unit &u : units) {

@@ -145,7 +145,8 @@
   "gimmicks": [
     "evening",
     "escort",
-    "withdraw"
+    "withdraw",
+    "follow"
   ],
   "gimmick_scripts": {
     "evening": {
@@ -201,6 +202,22 @@
           "type": "person_withdraw",
           "at": 0,
           "person": "nagi"
+        }
+      ]
+    },
+    "follow": {
+      "name": "渡し守の護衛隊",
+      "tracks": [
+        {
+          "type": "person_follow",
+          "at": 1.3,
+          "person": "suzu",
+          "target": "nagi"
+        },
+        {
+          "type": "person_release",
+          "at": 5,
+          "person": "suzu"
         }
       ]
     }

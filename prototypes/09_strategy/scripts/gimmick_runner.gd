@@ -171,7 +171,7 @@ func restore_person_orders(after_tick: int, base_tick: int) -> void:
 static func has_battle_result(programs: Array) -> bool:
 	for program: Dictionary in programs:
 		for track: Dictionary in program.get("tracks", []):
-			if track.get("type") in ["battle_finish", "person_withdraw"]:
+			if track.get("type") in ["battle_finish", "person_withdraw", "person_follow", "person_release"]:
 				return true
 	return false
 
@@ -209,14 +209,14 @@ func _queue_person_orders(data: Dictionary, start: int, earliest: int) -> void:
 				and (seconds is float or seconds is int) and is_finite(float(seconds))
 				and absf(float(seconds)) <= 3600 and float(seconds) == floorf(float(seconds))):
 				continue
-		elif track.get("type") in ["person_skill", "defeated_skill", "person_withdraw"]:
+		elif track.get("type") in ["person_skill", "defeated_skill", "person_withdraw", "person_follow", "person_release"]:
 			var time: Variant = track.get("at")
 			var person: Variant = track.get("person")
 			var target: Variant = track.get("target", "")
 			if not ((time is float or time is int) and is_finite(float(time)) and time >= 0 and time <= 9999
 				and person is String and not person.is_empty() and target is String):
 				continue
-			if track.type == "person_skill" and target.is_empty():
+			if track.type in ["person_skill", "person_follow"] and target.is_empty():
 				continue
 			if track.type == "defeated_skill" and not track.get("area", "") is String:
 				continue
@@ -239,6 +239,12 @@ func _step_person_orders(tick: int) -> void:
 	for track: Dictionary in orders:
 		if track.type == "battle_finish":
 			sim.queue_battle_result(track.side)
+			continue
+		if track.type == "person_follow":
+			sim.follow_person(track.person, track.target)
+			continue
+		if track.type == "person_release":
+			sim.stop_following_person(track.person)
 			continue
 		if track.type == "person_withdraw":
 			sim.withdraw_person_squad(track.person)

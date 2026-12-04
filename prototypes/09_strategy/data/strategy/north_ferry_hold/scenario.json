@@ -81,7 +81,7 @@
       "name": "スズ",
       "faction": "ferrymen",
       "base": "shed",
-      "leader": "ferry_guard",
+      "leader": "ferry_archer",
       "troop": "soldier",
       "troops": 0,
       "level": 1,
