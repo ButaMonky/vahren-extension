@@ -442,7 +442,7 @@ func _move_mark(t: float) -> void:
 	var tr: Dictionary = _tracks()[_drag_track]
 	var property: String = _drag_mark[0]
 	var index: int = _drag_mark[1]
-	if property in ["at", "object_change_at"]:
+	if property in ["at", "object_change_at", "person_march_at"]:
 		_begin_change()
 		Schema.set_mark_time(tr, property, index, t)
 		tool.changed()

@@ -18,6 +18,7 @@ const TYPES := [
 	["object_change", "物・足場の差し替え", "#e9bc7e", "指定した時刻に物を別の素材へ変える"],
 	["hazard", "当たり判定", "#ff5f5f", "中にいるユニットにダメージ・押し流し（計算に効く）"],
 	["cutscene", "戦略演出", "#e4a5fb", "戦略イベントで作った演出をここで再生する"],
+	["person_march", "人材の部隊を移動", "#a1dcac", "指定時刻に、戦闘中の人材の部隊へ区域の中央に移動する命令を出す"],
 ]
 const EASES := ["linear", "in", "out", "inout", "step"]
 const EASE_NAMES := ["一定", "ゆっくり始まる", "ゆっくり終わる", "両方ゆっくり", "急に変わる"]
@@ -56,6 +57,7 @@ static func make(type: String, t: float, map) -> Dictionary:
 		"sprite": return {"type": type, "anim": "boulder", "fps": 14, "playback": "loop", "appearance": {"bounce": 3.0}, "paths": [[[t, cx - 4, cy], [t + 2, cx + 4, cy]]]}
 		"object_change": return {"type": type, "at": t, "object": "", "area": "", "from": "", "to": ""}
 		"cutscene": return {"type": type, "at": t, "shot": {}}
+		"person_march": return {"type": type, "at": t, "person": "", "area": ""}
 		"hazard": return {"type": type, "t0": t, "t1": t + 3, "shape": "rect", "rect": area, "dps": 20, "push": [0, 0]}
 	return {"type": type}
 
@@ -115,6 +117,8 @@ static func marks(tr: Dictionary) -> Array:
 	var out: Array = []
 	if tr["type"] == "object_change":
 		return [["object_change_at", 0, float(tr.get("at", 0.0))]]
+	if tr["type"] == "person_march":
+		return [["person_march_at", 0, float(tr.get("at", 0.0))]]
 	if tr["type"] == "lightning":
 		for i in tr["at"].size():
 			out.append(["at", i, float(tr["at"][i])])
@@ -129,7 +133,7 @@ static func marks(tr: Dictionary) -> Array:
 
 static func set_mark_time(tr: Dictionary, list: String, i: int, t: float) -> void:
 	t = maxf(0.0, snappedf(t, 0.1))
-	if list == "object_change_at":
+	if list in ["object_change_at", "person_march_at"]:
 		tr["at"] = t
 		return
 	if list == "at":
@@ -181,6 +185,10 @@ static func fields(type: String) -> Array:
 	match type:
 		"cutscene":
 			return [{"key": "at", "label": "始める時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1}]
+		"person_march":
+			return [{"key": "at", "label": "命令を出す時刻（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.1},
+				{"key": "person", "label": "人材ID", "kind": "text"},
+				{"key": "area", "label": "行き先の区域", "kind": "choice", "choices": "named_areas"}]
 		"rain":
 			return [{"key": "keys", "label": "雨の強さ", "kind": "keys", "min": 0, "max": 1, "step": 0.05}]
 		"screen":
