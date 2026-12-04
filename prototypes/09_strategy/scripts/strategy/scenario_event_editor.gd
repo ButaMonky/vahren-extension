@@ -438,6 +438,10 @@ func _rebuild() -> void:
 				options[base.id] = base.name
 			_picker("出撃先", options, n.base, func(id: String): n.base = id)
 			_multiline("出撃前に表示", n.get("text", ""), func(t: String): n.text = t)
+			var objective := _text("出撃待ちの目標", n.get("objective", ""), func(t: String): n.objective = t)
+			objective.name = &"BattleObjective"
+			objective.max_length = Flow.BATTLE_OBJECTIVE_LENGTH
+			objective.placeholder_text = "戦略地図の上に表示（空欄なら非表示）"
 			_link(n, "勝った後", "win")
 			_link(n, "負けた後", "lose")
 			var retreat_options := {"": "負けた後と同じ"}
@@ -789,7 +793,7 @@ func _button(parent: Container, label: String, callback: Callable) -> Button:
 	return button
 
 
-func _text(label: String, value: String, callback: Callable) -> void:
+func _text(label: String, value: String, callback: Callable) -> LineEdit:
 	_label(_fields, label)
 	var edit := LineEdit.new()
 	edit.text = value
@@ -797,6 +801,7 @@ func _text(label: String, value: String, callback: Callable) -> void:
 		callback.call(t)
 		_changed())
 	_fields.add_child(edit)
+	return edit
 
 
 func _multiline(label: String, value: String, callback: Callable) -> void:
