@@ -60,7 +60,8 @@ func capture() -> void:
 				if not ed._original_docs.has(script.path) or ed._original_docs[script.path]!=script.data:model.gimmick_scripts[script.path]=script.data.duplicate(true)
 		var stack=Archive.stack_snapshot(ed.layer_stack,model) if live else Archive.stack_snapshot(doc.layer_stack)
 		var palette_group: String = ed._height_ui.palette.active_group if live else doc.palette_group
-		snapshots.append({"id":doc.autosave_id,"model":model,"stack":stack,"palette_group":palette_group,"guides":doc.guides.duplicate(true),"paths":doc.paths.duplicate(true),"channels":doc.channels.duplicate(true)})
+		var source: String = ed.current_path if live else String(doc.path)
+		snapshots.append({"id":doc.autosave_id,"source":source,"model":model,"stack":stack,"palette_group":palette_group,"guides":doc.guides.duplicate(true),"paths":doc.paths.duplicate(true),"channels":doc.channels.duplicate(true)})
 	last_snapshot_ms=(Time.get_ticks_usec()-start)/1000.0
 	if snapshots.is_empty():return
 	var path:=ProjectSettings.globalize_path(directory)
@@ -95,19 +96,61 @@ func _write(batch: Array,path: String,keep: int) -> bool:
 		var err:=f.get_error();f.close()
 		if err!=OK or DirAccess.rename_absolute(temp,dest)!=OK:
 			DirAccess.remove_absolute(temp);return false
-		var img:=Image.create_empty(56,40,false,Image.FORMAT_RGB8)
-		for y in 40:
-			var row:String=model.height[mini(size.y-1,y*size.y/40)]
-			for x in 56:
-				var v:=row.substr(2*mini(size.x-1,x*size.x/56),2).hex_to_int()/255.0
-				img.set_pixel(x,y,Color(v,v,v))
-		img.save_png(path.path_join(stem+".png"))
+		thumbnail(model,size).save_png(path.path_join(stem+".png"))
 		var info:=FileAccess.open(path.path_join(stem+".meta"),FileAccess.WRITE)
-		if info:info.store_string(model.name);info.close()
+		if info:info.store_string(JSON.stringify({"name":model.name,"source":String(snap.get("source","")),"size":[size.x,size.y]}));info.close()
 		var backups:=Array(DirAccess.get_files_at(path)).filter(func(n):return n.begins_with(snap.id+"-") and n.ends_with(".work.json"))
 		backups.sort()
 		for i in maxi(0,backups.size()-keep):discard(path.path_join(backups[i]))
 	return true
+
+# 一覧の小さな絵。高さを低い所から高い所までの濃淡に広げる（平らな地図でも真っ黒にしない）。
+static func thumbnail(model: Dictionary, size: Vector2i) -> Image:
+	var img:=Image.create_empty(56,40,false,Image.FORMAT_RGB8)
+	var low:=255
+	var high:=0
+	var samples:=[]
+	for y in 40:
+		var row:String=model.height[mini(size.y-1,y*size.y/40)]
+		var line:=[]
+		for x in 56:
+			var v:=row.substr(2*mini(size.x-1,x*size.x/56),2).hex_to_int()
+			low=mini(low,v);high=maxi(high,v)
+			line.append(v)
+		samples.append(line)
+	for y in 40:
+		for x in 56:
+			var k:=0.5 if high==low else float(samples[y][x]-low)/float(high-low)
+			img.set_pixel(x,y,Color(0.24,0.36,0.24).lerp(Color(0.82,0.86,0.7),k))
+	return img
+
+
+# 一覧に出す情報。古い形式（名前だけの .meta）も読む。
+static func describe(file: String) -> Dictionary:
+	var stem:=file.trim_suffix(".work.json")
+	var info:={"name":file.get_file(),"source":"","size":[]}
+	if FileAccess.file_exists(stem+".meta"):
+		var text:=FileAccess.get_file_as_string(stem+".meta")
+		var parsed=JSON.parse_string(text)
+		if parsed is Dictionary:
+			info.merge(parsed,true)
+		else:
+			info.name=text
+	var saved_at:=FileAccess.get_modified_time(file)
+	var label:=String(info.name) if not String(info.name).is_empty() else "名前のない地図"
+	var source:=String(info.source)
+	var parts:=[label]
+	parts.append("元：%s" % source.get_file() if not source.is_empty() else "まだ保存していない地図")
+	if info.size is Array and info.size.size()==2:
+		parts.append("%d×%d マス" % [int(info.size[0]),int(info.size[1])])
+	parts.append(Time.get_datetime_string_from_unix_time(saved_at+int(Time.get_time_zone_from_system().bias)*60,true))
+	var newer:=not source.is_empty() and FileAccess.file_exists(source) and saved_at>FileAccess.get_modified_time(source)
+	if newer:parts.append("保存した版より新しい")
+	info.text="　".join(parts)
+	info.tooltip=("元のファイル：%s" % source) if not source.is_empty() else "一度も保存していない地図の自動保存です"
+	info.newer=newer
+	return info
+
 
 func discard(file: String) -> void:
 	for extension in [".work.json",".png",".meta"]:
@@ -127,25 +170,44 @@ func open_list(after_crash:=false) -> void:
 	var box:=VBoxContainer.new()
 	recovery.add_child(box)
 	var list:=ItemList.new()
-	list.custom_minimum_size=Vector2(500,220)
+	list.name="RecoveryList"
+	list.custom_minimum_size=Vector2(760,260)
+	list.fixed_icon_size=Vector2i(56,40)
 	box.add_child(list)
 	entries.sort();entries.reverse()
 	for n in entries:
 		var file:=base.path_join(n)
 		var stem:=file.trim_suffix(".work.json")
-		var name_text:String=FileAccess.get_file_as_string(stem+".meta") if FileAccess.file_exists(stem+".meta") else n
+		var info:=describe(file)
 		var pic:=Image.load_from_file(stem+".png") if FileAccess.file_exists(stem+".png") else null
-		var time:=Time.get_datetime_string_from_unix_time(FileAccess.get_modified_time(file)+int(Time.get_time_zone_from_system().bias)*60,true)
-		list.add_item(name_text+"　"+time,ImageTexture.create_from_image(pic) if pic and not pic.is_empty() else null)
+		list.add_item(info.text,ImageTexture.create_from_image(pic) if pic and not pic.is_empty() else null)
+		list.set_item_tooltip(list.item_count-1,info.tooltip)
 	if entries.size():list.select(0)
 	var row:=HBoxContainer.new();box.add_child(row)
 	row.add_child(ed._button("復元",func():
 		var chosen:=list.get_selected_items()
 		if chosen.size() and ed._read_tab(base.path_join(entries[chosen[0]]),true)>=0:acknowledge();recovery.hide()))
-	row.add_child(ed._button("捨てる",func():
+	var confirm:=ConfirmationDialog.new()
+	confirm.name="RecoveryDiscardConfirm"
+	confirm.title="自動保存を捨てる"
+	confirm.ok_button_text="捨てる"
+	confirm.cancel_button_text="やめる"
+	recovery.add_child(confirm)
+	confirm.confirmed.connect(func():
 		var chosen:=list.get_selected_items()
 		if chosen.size():discard(base.path_join(entries[chosen[0]]));entries.remove_at(chosen[0]);list.remove_item(chosen[0])
-		if entries.is_empty():acknowledge();recovery.hide()))
+		if entries.size():list.select(0)
+		if entries.is_empty():acknowledge();recovery.hide())
+	row.add_child(ed._button("捨てる…",func():
+		var chosen:=list.get_selected_items()
+		if chosen.size():
+			confirm.dialog_text="この自動保存を捨てますか？\n%s\n捨てると元に戻せません。" % list.get_item_text(chosen[0])
+			confirm.popup_centered()))
+	var later_note:=Label.new()
+	later_note.text="「後で」か×で閉じると、次にエディターを開いたときにもう一度聞きます。"
+	later_note.add_theme_font_size_override("font_size",13)
+	later_note.modulate=Color(1,1,1,0.7)
+	box.add_child(later_note)
 	ed._ui.add_child(recovery)
 	recovery.visibility_changed.connect(func():if is_instance_valid(recovery) and not recovery.visible:recovery.queue_free())
 	recovery.popup_centered()

@@ -1,0 +1,93 @@
+# 復元できる作業の窓の使いやすさ（#610）：名前・元のファイル・大きさ・新しさ・縮小絵・捨てる前の確認。
+extends SceneTree
+
+const Autosave := preload("res://scripts/editor/autosave.gd")
+
+var passed := 0
+var failed := 0
+
+
+func check(label: String, ok: bool) -> void:
+	if ok:
+		passed += 1
+	else:
+		failed += 1
+		print("NG ", label)
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func _run() -> void:
+	var folder := ProjectSettings.globalize_path("user://recovery-ux-%d" % Time.get_ticks_usec())
+	DirAccess.make_dir_recursive_absolute(folder)
+	# 平らな地図の縮小絵が真っ黒にならない。
+	var flat := {"height": ["0000", "0000"]}
+	var picture := Autosave.thumbnail(flat, Vector2i(2, 2))
+	check("平らな地図でも縮小絵は真っ黒にならない", picture.get_pixel(10, 10).get_luminance() > 0.2)
+	var hill := {"height": ["0010", "1020"]}
+	var shaded := Autosave.thumbnail(hill, Vector2i(2, 2))
+	check("高い所ほど明るい", shaded.get_pixel(50, 35).get_luminance() > shaded.get_pixel(2, 2).get_luminance())
+	# 元のファイルより新しい自動保存。
+	var source := folder.path_join("valley.json")
+	_write(source, "{}")
+	OS.delay_msec(1100)
+	var work := folder.path_join("doc1-1-1.work.json")
+	_write(work, "{}")
+	_write(work.trim_suffix(".work.json") + ".meta", JSON.stringify({"name": "嵐の谷", "source": source, "size": [16, 12]}))
+	var info: Dictionary = Autosave.describe(work)
+	check("名前・元のファイル・大きさを出す", info.text.begins_with("嵐の谷") and info.text.contains("元：valley.json")
+		and info.text.contains("16×12 マス"))
+	check("保存した版より新しいと分かる", info.newer and info.text.contains("保存した版より新しい"))
+	check("ツールチップに元のファイルの場所", info.tooltip.contains(source))
+	var old := folder.path_join("doc2-1-1.work.json")
+	_write(old, "{}")
+	_write(old.trim_suffix(".work.json") + ".meta", "古い形式の名前")
+	var legacy: Dictionary = Autosave.describe(old)
+	check("古い形式の名前だけの記録も読める", legacy.text.begins_with("古い形式の名前") and legacy.text.contains("まだ保存していない地図"))
+	# 窓：捨てる前に確認。
+	var editor = load("res://scenes/editor.tscn").instantiate()
+	root.add_child(editor)
+	for i in 3:
+		await process_frame
+	var service = editor.autosave
+	if is_instance_valid(service.recovery):
+		service.recovery.hide()
+		await process_frame
+	service.directory = folder
+	service.open_list(false)
+	await process_frame
+	var list := service.recovery.find_child("RecoveryList", true, false) as ItemList
+	check("一覧に2件の作業が並ぶ", list != null and list.item_count == 2)
+	var discard: Button = null
+	for button: Button in service.recovery.find_children("*", "Button", true, false):
+		if button.text == "捨てる…":
+			discard = button
+	var confirm := service.recovery.find_child("RecoveryDiscardConfirm", true, false) as ConfirmationDialog
+	discard.pressed.emit()
+	await process_frame
+	check("捨てる前に確認を出す", confirm.visible and list.item_count == 2)
+	confirm.hide()
+	confirm.canceled.emit()
+	check("やめると捨てない", list.item_count == 2)
+	discard.pressed.emit()
+	await process_frame
+	confirm.hide()
+	confirm.confirmed.emit()
+	check("捨てるを押すと一覧から消える", list.item_count == 1)
+	service.recovery.hide()
+	await process_frame
+	editor.queue_free()
+	await process_frame
+	for file in DirAccess.get_files_at(folder):
+		DirAccess.remove_absolute(folder.path_join(file))
+	DirAccess.remove_absolute(folder)
+	print("復元できる作業の窓　成功 %d、失敗 %d" % [passed, failed])
+	quit(int(failed > 0))
+
+
+func _write(path: String, text: String) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(text)
+	file.close()
