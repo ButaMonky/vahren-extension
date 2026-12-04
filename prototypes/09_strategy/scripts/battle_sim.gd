@@ -117,6 +117,9 @@ var squad_team := PackedInt32Array()
 var squad_goal := PackedVector2Array()
 var squad_members: Array[PackedInt32Array] = []
 var _battle_person_slots := {}
+var _reserves := {}
+var _arrived_reserves := {}
+var _initial_squad_count := 0
 var awakening_types := {}
 var _automatic_awakening_map := -1
 var _automatic_awakening_seen := 0
@@ -565,23 +568,31 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	stage_squad_ids.fill(-1)
 	_battle_person_slots.clear()
 	var owners: Array = stage.get("_owners", [])
+	_reserves.clear()
+	_arrived_reserves.clear()
+	var requested: Dictionary = GimmickRunner.reserve_requests(p_gimmicks, map.areas) if native.has_method("deploy_reserve") else {}
+	var counts := {}
+	if not requested.is_empty():
+		for i in stage.squads.size():
+			var id := _stage_person(owners, stage.squads[i], i)
+			counts[id] = int(counts.get(id, 0)) + 1
 	for squad_i in stage["squads"].size():
 		var s: Dictionary = stage["squads"][squad_i]
 		if not map.void_cells.is_empty() and map.nearest_land(Vector2i(int(s.x),int(s.y)),"fly").x<0: continue
-		var sid: int = native.add_squad(int(s["team"]), leader_types[squad_i],
-			Vector2(float(s["x"]), float(s["y"])), Vector2(float(s["facing"][0]), float(s["facing"][1])))
-		stage_squad_ids[squad_i] = sid
-		var person := String(owners[squad_i]) if squad_i < owners.size() else ""
-		if person.is_empty():
-			person = String(s.get("leader_person", ""))
-		if not person.is_empty():
-			if not _battle_person_slots.has(person):
-				_battle_person_slots[person] = []
-			_battle_person_slots[person].append(sid)
+		var person := _stage_person(owners, s, squad_i)
 		var troops := PackedInt32Array()
 		for tr in s["troops"]:
 			for i in int(tr["count"]):
 				troops.append(type_index[String(tr["type"])])
+		var facing_vector := Vector2(float(s.facing[0]), float(s.facing[1]))
+		if requested.has(person) and counts[person] == 1:
+			_reserves[person] = {"slot": squad_i, "team": int(s.team), "leader": leader_types[squad_i],
+				"troops": troops, "facing": facing_vector, "form": int(s.get("formation", "") == "line"),
+				"hold": bool(s.get("hold", false))}
+			continue
+		var sid: int = native.add_squad(int(s.team), leader_types[squad_i], Vector2(float(s.x), float(s.y)), facing_vector)
+		stage_squad_ids[squad_i] = sid
+		_record_person(person, sid)
 		if String(s.get("formation", "")) == "line":
 			native.set_squad_formation(sid, 1)
 		if bool(s.get("hold", false)):
@@ -589,6 +600,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 		native.add_troops(sid, troops)
 	structures.add_units(map)
 	native.finish_setup()
+	_initial_squad_count = native.squad_count()
 	send_gates()
 	gimmicks = GimmickRunner.new()
 	gimmicks.setup(self, p_gimmicks)
@@ -602,6 +614,33 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_pull()
 	structures.link_units()
 	siege.setup(self, stage)
+
+
+func _stage_person(owners: Array, squad: Dictionary, slot: int) -> String:
+	var person := String(owners[slot]) if slot < owners.size() else ""
+	return person if not person.is_empty() else String(squad.get("leader_person", ""))
+
+
+func _record_person(person: String, squad: int) -> void:
+	if not person.is_empty():
+		var slots: Array = _battle_person_slots.get_or_add(person, [])
+		slots.append(squad)
+
+
+func deploy_reserve(person: String, destination: Vector2) -> void:
+	if not _reserves.has(person) or _arrived_reserves.has(person):
+		return
+	var row: Dictionary = _reserves[person]
+	var squad: int = native.deploy_reserve(row.team, row.leader, destination, row.facing, row.troops, row.form, row.hold)
+	if squad >= 0:
+		_arrived_reserves[person] = squad
+		stage_squad_ids[row.slot] = squad
+		_record_person(person, squad)
+		_pull()
+
+
+func pending_reserve(person: String) -> bool:
+	return _reserves.has(person) and not _arrived_reserves.has(person)
 
 
 func _effect_bit(name: String) -> int:
@@ -1169,13 +1208,15 @@ func prepare_checkpoint() -> bool:
 	# 初回の保存まで地図の文字列化と照合を保留する。止めていた初期状態だけを使う。
 	_checkpoint_initial = [
 		initial, map.editor_snapshot(), type_ids.duplicate(), effect_ids.duplicate(), tag_ids.duplicate(),
-		move_ids.duplicate(), stage_squad_ids, siege.cfg.duplicate(true), siege.roles.duplicate(true),
+		move_ids.duplicate(), stage_squad_ids.duplicate(), siege.cfg.duplicate(true), siege.roles.duplicate(true),
 		map.rules.duplicate(true), map.terrain_defs.duplicate(true), map.common_terrain_defs.duplicate(true),
 		move_defs.duplicate(true),
 		_checkpoint_object_definitions(),
 		stage_events.events.duplicate(true), stage_events.maps.duplicate(true), stage_events.gimmick_files.duplicate(true),
 		_checkpoint_programs.duplicate(),
 	]
+	if not _reserves.is_empty():
+		_checkpoint_initial.append(_reserves.duplicate(true))
 	# スクリプトがある作品だけ初期照合に加え、別の本文のまま再開できないようにする。
 	if not _skill_hit_sources.is_empty():
 		_checkpoint_initial.append(_skill_hit_sources.duplicate(true))
@@ -1279,7 +1320,7 @@ func capture_checkpoint() -> PackedByteArray:
 	var pending: Array = []
 	for row: Dictionary in gimmicks._pending:
 		pending.append([_checkpoint_programs.find(row.data), int(row.delay)])
-	var bytes := var_to_bytes({
+	var payload := {
 		"version": CHECKPOINT_VERSION, "origin": _checkpoint_origin, "native": core,
 		"route": _checkpoint_route, "effect_names": effect_names,
 		"destinations": _checkpoint_start.get("destinations", PackedByteArray()),
@@ -1289,7 +1330,10 @@ func capture_checkpoint() -> PackedByteArray:
 		"object_changes": gimmicks._object_changes, "fired": stage_events._fired,
 		"scheduled": stage_events._scheduled, "siege_plans": siege.plans,
 		"structures": structures.checkpoint_state(), "scenery": scenery.checkpoint_state(),
-	})
+	}
+	if not _reserves.is_empty():
+		payload.reserve_arrivals = _arrived_reserves.duplicate()
+	var bytes := var_to_bytes(payload)
 	if bytes.size() > CHECKPOINT_LIMIT - 32:
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
 		return PackedByteArray()
@@ -1336,6 +1380,9 @@ func restore_checkpoint(bytes: PackedByteArray) -> bool:
 func _restore_checkpoint_state(state: Dictionary) -> bool:
 	if not _validate_checkpoint(state):
 		return _checkpoint_error("戦闘の地図または予約に不正な参照があります。")
+	var arrivals: Variant = state.get("reserve_arrivals", {})
+	if not arrivals is Dictionary or (_reserves.is_empty() and not arrivals.is_empty()):
+		return _checkpoint_error("保存された予備隊の記録を読めません。")
 	var relink: bool = not _checkpoint_route.is_empty() and _checkpoint_route[-1].size() == 4
 	if state.version == 1:
 		if not structures.list.is_empty() or not scenery.list.is_empty():
@@ -1359,13 +1406,18 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		monitors.append({"data": program, "delay": row[1], "monitor": monitor,
 			"area": String(trigger.get("area", "")), "object": String(trigger.get("object", ""))})
 	# ここまで実行中の地図は変えない。C++ 側も成功した場合だけ状態を入れ替える。
-	if not structures.list.is_empty() or relink:
-		# 保存されたユニットと耐久物の対応も、実行中の計算へ入れる前に確かめる。
+	if not structures.list.is_empty() or relink or not _reserves.is_empty():
+		# 保存された部隊と物の対応も、実行中の戦闘へ入れる前に確かめる。
 		var probe = ClassDB.instantiate("BattleNative")
-		if not probe.restore_checkpoint(state.native) or not structures.checkpoint_matches_units(probe, state.structures):
+		if not probe.restore_checkpoint(state.native):
+			return _checkpoint_error("保存された部隊の状態を読めません。")
+		if (not structures.list.is_empty() or relink) and not structures.checkpoint_matches_units(probe, state.structures):
 			return _checkpoint_error("保存された部隊と耐久物の対応を読めません。")
+		if not _valid_reserve_arrivals(probe, arrivals):
+			return _checkpoint_error("保存された予備隊の対応を読めません。")
 	if not native.restore_checkpoint(state.native):
 		return _checkpoint_error("保存された部隊・移動・技の状態を読めません。")
+	_restore_reserve_arrivals(arrivals)
 	map.heights = state.height
 	map.terrain.assign(state.terrain)
 	map.cover = state.cover
@@ -1387,7 +1439,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		_selected[i] = _terrain_numbers[map.cover.get(i, map.terrain[i])]
 	gimmicks.gimmicks = started
 	var base_tick := 0 if _checkpoint_route.is_empty() else int(_checkpoint_route[-1][1])
-	gimmicks.restore_marches(native.get_tick(), base_tick)
+	gimmicks.restore_person_orders(native.get_tick(), base_tick)
 	gimmicks._floods = floods
 	gimmicks._pending = monitors
 	gimmicks._slides = state.slides
@@ -1403,6 +1455,35 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		effect_names.assign(state.effect_names)
 	_finish_checkpoint_restore()
 	return true
+
+
+func _valid_reserve_arrivals(probe, arrivals: Variant) -> bool:
+	if not arrivals is Dictionary or arrivals.size() > _reserves.size():
+		return false
+	var seen := {}
+	var state: PackedInt32Array = probe.get_squad_state()
+	for person: Variant in arrivals:
+		var squad: Variant = arrivals[person]
+		if not person is String or not _reserves.has(person) or not squad is int \
+				or squad < _initial_squad_count or squad >= state.size() / 4:
+			return false
+		if seen.has(squad) or state[squad * 4 + 3] != _reserves[person].team:
+			return false
+		var members: PackedInt32Array = probe.get_squad_members(squad)
+		if members.size() != _reserves[person].troops.size() + 1:
+			return false
+		seen[squad] = true
+	return true
+
+
+func _restore_reserve_arrivals(arrivals: Dictionary) -> void:
+	_arrived_reserves = arrivals.duplicate()
+	for person: String in _reserves:
+		var squad: int = arrivals.get(person, -1)
+		stage_squad_ids[_reserves[person].slot] = squad
+		_battle_person_slots.erase(person)
+		if squad >= 0:
+			_record_person(person, squad)
 
 
 func _finish_checkpoint_restore() -> void:
@@ -1423,6 +1504,9 @@ func _checkpoint_candidate(route: Array):
 	if _checkpoint_start.is_empty():
 		return null
 	var candidate = get_script().new()
+	candidate._reserves = _reserves
+	candidate._initial_squad_count = _initial_squad_count
+	candidate.stage_squad_ids = stage_squad_ids.duplicate()
 	candidate.native = ClassDB.instantiate("BattleNative")
 	if not candidate.native.restore_checkpoint(_checkpoint_start.native):
 		return null
@@ -1512,6 +1596,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	stage_events._fired = candidate.stage_events._fired
 	stage_events._scheduled = candidate.stage_events._scheduled
 	siege.plans = candidate.siege.plans
+	_restore_reserve_arrivals(candidate._arrived_reserves)
 	_finish_checkpoint_restore()
 
 

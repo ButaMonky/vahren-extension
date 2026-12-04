@@ -212,6 +212,31 @@ bool Battle::transform_unit(int id, int type) {
 	return true;
 }
 
+// 戦闘開始後の部隊には、現在の地図で足場と効果を設定する。
+int Battle::deploy_reserve(int team, int leader, Vec2 pos, Vec2 facing,
+		const std::vector<int> &troops, int form, bool hold) {
+	if (winner != -1 || team < 0 || team > 1 || leader < 0 || leader >= (int)types.size()
+			|| !std::isfinite(pos.x) || !std::isfinite(pos.y) || !in_map(pos)
+			|| !std::isfinite(facing.x) || !std::isfinite(facing.y)) return -1;
+	for (int type : troops) {
+		if (type < 0 || type >= (int)types.size()) return -1;
+	}
+	const UnitType &def = types[leader];
+	if (!walkable(cidx(pos), def.fly ? 1 : def.mt)) return -1;
+	const int first = (int)units.size();
+	const int squad = add_squad(team, leader, pos, facing);
+	squads[squad].form = form;
+	squads[squad].hold = hold;
+	add_troops(squad, troops);
+	for (int i = first; i < (int)units.size(); ++i) {
+		Unit &unit = units[i];
+		unit.h = hts[cidx(unit.pos)];
+		unit.effects = effects_at(unit.pos, unit.fly);
+	}
+	next.resize(units.size(), -1);
+	return squad;
+}
+
 int Battle::add_squad(int team, int leader_type, Vec2 pos, Vec2 facing) {
 	Squad sq;
 	sq.id = (int)squads.size();

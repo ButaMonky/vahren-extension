@@ -930,6 +930,7 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 	var attack_wins := String(res["winner"]) == "attack"
 	var timed_out := bool(res.get("timeout", false))
 	var surv: Dictionary = res.get("survivors", {})
+	var waiting: Array = res.get("undeployed_reserves", [])
 	for id in a["attackers"] + a["defenders"]:
 		var p: Dictionary = persons[id]
 		if surv.has(id):
@@ -939,14 +940,15 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 					p["troops"] = 0
 				p["fled"] = true
 	for id in a["attackers"]:
-		persons[id]["acted"] = true
+		if id not in waiting:
+			persons[id]["acted"] = true
 	var tname := String(bases[to]["name"])
 	if attack_wins:
 		var old := String(bases[to]["owner"])
 		bases[to]["owner"] = a["attacker"]
 		for id in a["attackers"]:
 			var p: Dictionary = persons[id]
-			if not p.get("fled", false):
+			if id not in waiting and not p.get("fled", false):
 				p["base"] = to
 				_gain_exp(p)
 		for id in a["defenders"]:
@@ -960,7 +962,7 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 		_check_fall(old)
 	else:
 		for id in a["defenders"]:
-			if not persons[id].get("fled", false):
+			if id not in waiting and not persons[id].get("fled", false):
 				_gain_exp(persons[id])
 		if timed_out:
 			add_log("%s は時間切れで %s から引き上げた" % [faction_name(a["attacker"]), tname])

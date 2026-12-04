@@ -73,6 +73,8 @@ public:
 	int add_unit_type(const Dictionary &t);
 	bool set_area_burst_repeat(int type, int count, double interval);
 	void begin(int64_t seed);
+	int deploy_reserve(int team, int leader, Vector2 pos, Vector2 facing,
+			const PackedInt32Array &troops, int form, bool hold);
 	int add_squad(int team, int leader_type, Vector2 pos, Vector2 facing);
 	bool transform_unit(int unit, int type);
 	int add_fixed_structure(int team, int type, Vector2 pos, bool auto_target);
