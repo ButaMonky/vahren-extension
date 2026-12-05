@@ -464,14 +464,29 @@ class BrushOverlay extends Node2D:
 			draw_polyline(pts, Color(1, 1, 0.6, 0.9), 1.0)
 
 
+# ボーン・動きはその画面が受け取り、物の素材棚は専用の取り込みに渡す。
+func _on_files_dropped(paths: PackedStringArray) -> void:
+	if EditorModes.is_maker(mode):
+		return
+	var images := preload("image_layer_dialog.gd")
+	if mode == "height":
+		images.drop_images(paths, self)
+		return
+	if mode == "assets":
+		var shelf = tools[_tool_numbers.tool_assets]
+		if shelf.tab == 0 and map != null:
+			var files := preload("image_drop_paths.gd").collect(paths)
+			if not files.is_empty():
+				shelf._import_objects(files)
+			else:
+				_message("取り込めるPNG画像がありませんでした")
+			return
+	if map != null and not paths.is_empty() and paths[0].get_extension().to_lower() in ["png", "jpg", "jpeg", "webp", "bmp"]:
+		images.open_image(paths[0], self, mode == "terrain")
+
+
 func _ready() -> void:
-	get_window().files_dropped.connect(func(paths):
-		var images := preload("image_layer_dialog.gd")
-		if EditorModes.is_maker(mode): return
-		if mode == "height":
-			images.drop_images(paths,self)
-		elif map != null and not paths.is_empty() and paths[0].get_extension().to_lower() in ["png","jpg","jpeg","webp","bmp"]:
-			images.open_image(paths[0],self,mode=="terrain"))
+	get_window().files_dropped.connect(_on_files_dropped)
 	data = {
 		"rules": DataLoader.load_json("res://data/rules.json"),
 		"terrains": EffectData.terrains_v2(DataLoader.load_json("res://data/terrains.json")),
