@@ -496,6 +496,7 @@ func _effect_editor(node: Dictionary) -> void:
 	_label(_fields, "移管　transfer_base('拠点ID', '元の勢力ID', '移管先ID')")
 	_label(_fields, "部隊移管　transfer_person('人材ID', '元の勢力ID', '移管先ID')")
 	_label(_fields, "城の公開　reveal_fortress('城ID', '進軍元の拠点ID')")
+	_label(_fields, "拠点の公開・非公開　set_base_visible('拠点ID', true / false)")
 	_label(_fields, "部隊配置　move_person('人材ID', '配置元ID', '配置先ID')")
 	_label(_fields, "勢力の関係　set_faction_relation('勢力ID', '勢力ID', 'allied')")
 	var edit := CodeEdit.new()
@@ -833,6 +834,9 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		if row[0] == "reveal":
 			lines.append("城の公開の下見　%s → %s" % [
 				_world_change_name("bases", row[2]), _world_change_name("bases", row[1])])
+		elif row[0] in ["show", "hide"]:
+			lines.append("拠点の下見　%s → %s" % [
+				_world_change_name("bases", row[1]), "公開" if row[0] == "show" else "非公開"])
 		else:
 			lines.append("部隊配置の下見　%s → %s" % [
 				_world_change_name("persons", row[1]), _world_change_name("bases", row[3])])
