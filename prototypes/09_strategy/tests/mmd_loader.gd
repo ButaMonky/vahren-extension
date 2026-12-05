@@ -70,6 +70,20 @@ func _run() -> void:
 	var mesh: ArrayMesh = doll.mesh_instance.mesh
 	_check(mesh.get_surface_count() == 4 and mesh.get_blend_shape_count() == 1 and mesh.get_blend_shape_name(0) == "あ", "メッシュ：材質ごとに 4 面、表情「あ」")
 
+	# 面の表裏：Godot の表は「見る側から時計回り」＝外積が法線と逆を向く。すべての三角形がそうなっているか。
+	var wrong := 0
+	var total := 0
+	for si in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(si)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var norms: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var tris: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		for t in range(0, tris.size(), 3):
+			var cross := (verts[tris[t + 1]] - verts[tris[t]]).cross(verts[tris[t + 2]] - verts[tris[t]])
+			total += 1
+			if cross.dot(norms[tris[t]]) >= 0.0:
+				wrong += 1
+	_check(total == 192 and wrong == 0, "面の表が外を向く（裏向きの三角 %d／%d）" % [wrong, total])
 	# 画面に置いて、前から見る。両面描画を切って、表が前を向いているかも確かめる。
 	var vp := SubViewport.new()
 	vp.size = Vector2i(480, 640)
@@ -82,10 +96,11 @@ func _run() -> void:
 	env.environment.background_color = Color("#20242c")
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.environment.ambient_light_color = Color.WHITE
-	env.environment.ambient_light_energy = 0.6
+	env.environment.ambient_light_energy = 0.3
 	vp.add_child(env)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-30, 20, 0)
+	sun.light_energy = 0.5
 	vp.add_child(sun)
 	var cam := Camera3D.new()
 	cam.position = Vector3(0, 0.75, 2.6)

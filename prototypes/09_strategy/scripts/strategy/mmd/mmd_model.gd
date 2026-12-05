@@ -1,7 +1,8 @@
 # 読み込んだ MMD のモデル（mmd_reader.gd の辞書）から、Godot の 3D の物を作る。
 #   Skeleton3D（骨）＋ MeshInstance3D（材質ごとの面、重み、表情＝ブレンドシェイプ）
 # 座標の変換：MMD は左手系（正面が -Z）。Godot は右手系なので Z の向きを反転し、1 単位を scale メートルにする。
-# Z を反転すると面の表裏も逆になるので、三角形の頂点の順番を入れ替える。
+# 面の表裏：MMD の三角形は「外向きの法線と同じ向きに外積が向く」順で並ぶ。Z を反転すると外積の向きも逆になり、
+# ちょうど Godot の表（見る側から時計回り）になるので、頂点の順番はそのままでよい。
 # 骨の動き（付与・IK・固定軸）は段4の MmdBoneSolver で行う。この段では骨は休みの姿勢（rest）のまま。
 extends Node3D
 
@@ -109,8 +110,7 @@ func _build_mesh() -> ArrayMesh:
 		var si := PackedInt32Array()
 		var originals := PackedInt32Array()
 		for k in range(start, mini(start + count, indices.size()), 3):
-			# Z を反転したので、三角形の順番を入れ替えて表を保つ。
-			for idx: int in [indices[k], indices[k + 2], indices[k + 1]]:
+			for idx: int in [indices[k], indices[k + 1], indices[k + 2]]:
 				if not remap.has(idx):
 					remap[idx] = sv.size()
 					originals.append(idx)
@@ -154,7 +154,7 @@ func _build_mesh() -> ArrayMesh:
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, blends)
 		var surface := mesh.get_surface_count() - 1
 		mesh.surface_set_name(surface, String(mat.name))
-		var made := _make_material(mat, base_dir)
+		var made := _make_material(mat, base_dir, mi)
 		_materials[mi] = made
 		_base_colors[mi] = made.albedo_color
 		mesh.surface_set_material(surface, made)
@@ -162,7 +162,7 @@ func _build_mesh() -> ArrayMesh:
 
 
 # 材質（この段は基本の色・透明・両面・絵だけ。トゥーン・スフィア・輪郭は段6の MMD 用の描き方で）。
-func _make_material(mat: Dictionary, base_dir: String) -> StandardMaterial3D:
+func _make_material(mat: Dictionary, base_dir: String, order: int) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	var diffuse: Color = mat.diffuse
 	var ambient: Color = mat.get("ambient", Color.BLACK)
@@ -176,13 +176,52 @@ func _make_material(mat: Dictionary, base_dir: String) -> StandardMaterial3D:
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var tex := int(mat.get("texture", -1))
 	if tex >= 0 and tex < model.textures.size():
-		var image := Image.load_from_file(base_dir.path_join(model.textures[tex]))
-		if image != null and not image.is_empty():
+		var image := _load_texture(base_dir, String(model.textures[tex]))
+		if image != null:
 			m.albedo_texture = ImageTexture.create_from_image(image)
-			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR if diffuse.a >= 0.999 else m.transparency
-			m.alpha_scissor_threshold = 0.5
+			if _has_translucency(image):
+				m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+		# MMD は材質を番号の順に、混ぜながら（奥行きも書きながら）描く。顔の影・頬の赤み・まつ毛などが
+		# 順番どおりに重なるよう、透明な材質は奥行きを書き、描く順を材質の番号で決める。
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_ALWAYS
+		m.render_priority = clampi(order - 128, -128, 127)
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	return m
+
+
+static var _texture_cache := {}
+
+
+# 絵を読む（同じ絵は 1 回だけ）。大文字小文字が違う名前（Windows で作られたモデル）も探す。
+static func _load_texture(base_dir: String, relative: String) -> Image:
+	var path := base_dir.path_join(relative)
+	if _texture_cache.has(path):
+		return _texture_cache[path]
+	var image: Image = null
+	if FileAccess.file_exists(path):
+		image = Image.load_from_file(path)
+	else:
+		var dir := path.get_base_dir()
+		var wanted := path.get_file().to_lower()
+		for file in DirAccess.get_files_at(dir):
+			if file.to_lower() == wanted:
+				image = Image.load_from_file(dir.path_join(file))
+				break
+	if image != null and image.is_empty():
+		image = null
+	if image != null:
+		image.generate_mipmaps()
+	_texture_cache[path] = image
+	return image
+
+
+# 半透明（透明でも不透明でもない）の画素がある絵か。
+static func _has_translucency(image: Image) -> bool:
+	if not image.detect_alpha() == Image.ALPHA_BLEND:
+		return image.detect_alpha() == Image.ALPHA_BIT
+	return true
 
 
 # 表情の重みを決める（頂点の表情・グループ・材質の表情）。骨・UV の表情は段4で。
