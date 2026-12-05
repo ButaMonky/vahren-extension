@@ -587,6 +587,9 @@ func _unit_at(wp: Vector2, tm: int) -> int:
 		if sim.alive[i] == 0 or (tm >= 0 and sim.team[i] != tm):
 			continue
 		var chip: Dictionary = sim.types[sim.utype[i]]["chip"]
+		# 城門などはユニットとして計算されるが、兵のチップは持たない。
+		if chip.is_empty():
+			continue
 		var foot: Vector2 = view.foot_of(i)
 		var r := Rect2(foot - Vector2(float(chip["foot_x"]), float(chip["foot_y"])), Vector2(float(chip["w"]), float(chip["h"]))).grow(2)
 		if r.has_point(wp):
