@@ -10,7 +10,8 @@
 #  "life": 1.5, "life_random": 20, "shape": "glow", "size": 6, "size_over_life": [[0, 1], [1, 0]],
 #  "color_mode": "over_life", "gradient": [[0, "#ffffff"], [0.5, "#ffb040"], [1, "#ff2000"]], "blend": 100,
 #  "gravity": 300, "air_resistance": 0.5, "turbulence": {"position": 40, "scale": 1, "evolution_speed": 1},
-#  "floor": {"mode": "bounce", "y": 200, "bounce": 40}}
+#  "floor": {"mode": "bounce", "y": 200, "bounce": 40},
+#  "walls": {"mode": "bounce", "left": -300, "right": 300}, "meander": {"direction": 90, "speed": 30, "frequency": 1.5}}
 extends Node2D
 
 const Rig := preload("res://scripts/motion_rig.gd")
@@ -32,6 +33,7 @@ const SHAPES := ["square", "circle", "sphere", "glow", "star", "sprite"]
 const COLOR_MODES := ["start", "over_life", "random_gradient", "source_over_life"]
 const FLOOR_MODES := ["none", "bounce", "slide", "stick", "kill"]
 const FOLLOW_MODES := ["trail", "end", "bounce"]
+const WALL_SIDES := ["both", "left", "right"]
 const CHILD_ONLY := ["mode", "rate", "count", "inherit_velocity", "color_from_parent"]
 const MAP_BIRTHS := ["none", "bright_first", "dark_first"]
 
@@ -57,8 +59,8 @@ const DEFAULTS := {
 	"turbulence": {},
 	# ずらし（Displace）
 	"field": {}, "spheres": [], "sphere_feather": 50.0,
-	# 物理（Physics）
-	"floor": {},
+	# 物理（Physics）：床・壁（縦の面）・うろつき（Meander）
+	"floor": {}, "walls": {}, "meander": {},
 	# 子の粒（Emit from Parent）：親の粒から出す。mode：trail（尾）・end（消える時）・bounce（床で跳ねた時）。
 	# 中には rate（尾の 1秒あたりの数）・count（1 回に出す数）・inherit_velocity（親の速さを引き継ぐ %）・
 	# color_from_parent（親の色を混ぜる %）と、粒の項目（life・velocity・shape・gradient など）を書く。
@@ -68,6 +70,10 @@ const TURBULENCE_DEFAULTS := {"position": 0.0, "spin": 0.0, "scale": 1.0, "compl
 	"octave_scale": 2.0, "evolution_speed": 1.0, "evolution_offset": 0.0, "offset_x": 0.0, "offset_y": 0.0, "move_with_wind": 0.0}
 const FIELD_DEFAULTS := {"amount": 0.0, "scale": 1.0, "evolution_speed": 1.0, "affect_size": 0.0, "affect_opacity": 0.0}
 const FLOOR_DEFAULTS := {"mode": "none", "y": 200.0, "bounce": 50.0, "bounce_random": 0.0, "friction": 10.0}
+# 壁：sides で左右のどちらか・両方。当たり方は床と同じ。跳ねる力が尽きたら壁に沿って落ちる。
+const WALL_DEFAULTS := {"mode": "none", "sides": "both", "left": -200.0, "right": 200.0, "bounce": 50.0, "bounce_random": 0.0, "friction": 10.0}
+# うろつき：direction 向きを変える幅（度）、speed 速さを変える幅（%）、frequency 変わる速さ（毎秒）。
+const MEANDER_DEFAULTS := {"direction": 0.0, "speed": 0.0, "frequency": 1.0}
 # 寿命の曲線が無い時の値。
 const CURVE_DEFAULTS := {"size_over_life": 1.0, "opacity_over_life": 1.0, "velocity_over_life": 1.0, "blend_over_life": 0.0, "spin_over_life": 0.0}
 
@@ -238,7 +244,7 @@ static func _quad() -> ArrayMesh:
 static func merged(settings: Dictionary) -> Dictionary:
 	var out := DEFAULTS.duplicate(true)
 	out.merge(settings, true)
-	for pair: Array in [["turbulence", TURBULENCE_DEFAULTS], ["field", FIELD_DEFAULTS], ["floor", FLOOR_DEFAULTS]]:
+	for pair: Array in [["turbulence", TURBULENCE_DEFAULTS], ["field", FIELD_DEFAULTS], ["floor", FLOOR_DEFAULTS], ["walls", WALL_DEFAULTS], ["meander", MEANDER_DEFAULTS]]:
 		var full: Dictionary = pair[1].duplicate(true)
 		full.merge(out[pair[0]] if out[pair[0]] is Dictionary else {}, true)
 		out[pair[0]] = full
@@ -360,6 +366,18 @@ func _apply_uniforms(texture: Texture2D) -> void:
 	m.set_shader_parameter("bounce", float(fl.bounce) / 100.0)
 	m.set_shader_parameter("bounce_random", float(fl.bounce_random) / 100.0)
 	m.set_shader_parameter("friction", float(fl.friction) / 100.0)
+	var w: Dictionary = config.walls
+	m.set_shader_parameter("wall_mode", maxi(FLOOR_MODES.find(w.mode), 0))
+	m.set_shader_parameter("wall_sides", _wall_sides())
+	m.set_shader_parameter("wall_left", float(w.left))
+	m.set_shader_parameter("wall_right", float(w.right))
+	m.set_shader_parameter("wall_bounce", float(w.bounce) / 100.0)
+	m.set_shader_parameter("wall_bounce_random", float(w.bounce_random) / 100.0)
+	m.set_shader_parameter("wall_friction", float(w.friction) / 100.0)
+	var md: Dictionary = config.meander
+	m.set_shader_parameter("meander_direction", float(md.direction))
+	m.set_shader_parameter("meander_speed", float(md.speed) / 100.0)
+	m.set_shader_parameter("meander_frequency", float(md.frequency))
 
 	m.set_shader_parameter("size", float(config.size))
 	m.set_shader_parameter("size_random", float(config.size_random) / 100.0)
@@ -607,7 +625,7 @@ static func _sphere_dir(rng: RandomNumberGenerator) -> Vector2:
 # 子の粒の設定（親の環境の力を引き継ぎ、子の項目で上書きする）。
 func _child_settings(kids: Dictionary) -> Dictionary:
 	var out := {}
-	for key: String in ["gravity", "air_resistance", "wind_angle", "wind", "drift_x", "drift_y", "turbulence", "floor", "seed"]:
+	for key: String in ["gravity", "air_resistance", "wind_angle", "wind", "drift_x", "drift_y", "turbulence", "floor", "walls", "seed"]:
 		out[key] = config[key]
 	out.seed = int(config.seed) + 977
 	for key: String in kids:
@@ -651,8 +669,8 @@ func _child_births(kids: Dictionary) -> Array:
 				if end_age == life:
 					events.append([life, per_event])
 			"bounce":
-				if config.floor.mode == "bounce":
-					for hit: Array in path:
+				for hit: Array in path:
+					if hit[3] != "kill" and (hit[5] if hit.size() > 5 else true):
 						events.append([hit[0], per_event])
 		for event: Array in events:
 			var age := float(event[0])
@@ -676,41 +694,92 @@ func _child_births(kids: Dictionary) -> Array:
 	return out
 
 
-# 接触ごとに、相対時刻・接触位置・反発後の速さ・その先の動きを一度だけ計算する。
+# 接触ごとに、相対時刻・接触位置・反発後の速さ・その先の動き・壁に沿っているか・跳ねたかを一度だけ計算する。
+# シェーダーの collide_motion と同じ手順（一番早く当たる面を順に解く）。
 func _floor_path(parent: Array, index: int) -> Array:
 	var fl: Dictionary = config.floor
+	var wl: Dictionary = config.walls
 	var mode := FLOOR_MODES.find(fl.mode)
+	var wall_mode := FLOOR_MODES.find(wl.mode)
 	var contacts := []
-	if mode <= 0:
+	if mode <= 0 and wall_mode <= 0:
 		return contacts
-	var g := _acceleration()
+	var gravity := _acceleration()
 	var p: Vector2 = parent[0]
 	var v: Vector2 = parent[4]
 	var life := float(parent[3])
 	var floor_y := float(fl.y)
-	var friction := float(fl.friction) / 100.0
-	var elasticity := float(fl.bounce) / 100.0
-	var variation := float(fl.bounce_random) / 100.0
+	var sides := _wall_sides()
+	var left := float(wl.left)
+	var right := float(wl.right)
 	var id := index * 7 + int(config.seed) * 7919
 	var t := 0.0
+	var on_wall := false
 	for i in 12:
-		var hit := _time_to_floor(p, v, g, floor_y)
+		var g := Vector2(0.0 if on_wall else gravity.x, gravity.y)
+		var hit := -1.0
+		var plane := 0
+		if mode > 0:
+			var h := _time_to_plane(p.y - floor_y, v.y, 0.5 * g.y)
+			if h >= 0.0:
+				hit = h
+				plane = 1
+		if wall_mode > 0 and not on_wall:
+			if sides & 1:
+				var h := _time_to_plane(left - p.x, -v.x, -0.5 * g.x)
+				if h >= 0.0 and (hit < 0.0 or h < hit):
+					hit = h
+					plane = 2
+			if sides & 2:
+				var h := _time_to_plane(p.x - right, v.x, 0.5 * g.x)
+				if h >= 0.0 and (hit < 0.0 or h < hit):
+					hit = h
+					plane = 3
 		if hit < 0.0 or t + hit >= life:
 			break
 		t += hit
 		p += v * hit + 0.5 * g * hit * hit
 		v += g * hit
-		p.y = floor_y
-		if mode == 3 or mode == 4:
-			contacts.append([t, p, Vector2.ZERO, "kill" if mode == 4 else "stop"])
-			break
-		var e := 0.0 if mode == 2 else elasticity * (1.0 + variation * (_bounce_hash(id + i * 97) * 2.0 - 1.0))
-		v = Vector2(v.x * (1.0 - friction), -v.y * e)
-		var motion := "slide" if absf(v.y) < 5.0 else ("stop" if i == 11 else "flight")
-		contacts.append([t, p, v, motion])
-		if motion != "flight":
-			break
+		var salt := id + i * 97
+		if plane == 1:
+			p.y = floor_y
+			if mode == 3 or mode == 4:
+				contacts.append([t, p, Vector2.ZERO, "kill" if mode == 4 else "stop", on_wall, false])
+				break
+			var e := 0.0 if mode == 2 else float(fl.bounce) / 100.0 * (1.0 + float(fl.bounce_random) / 100.0 * (_bounce_hash(salt) * 2.0 - 1.0))
+			v = Vector2(v.x * (1.0 - float(fl.friction) / 100.0), -v.y * e)
+			var motion := "slide" if absf(v.y) < 5.0 else ("stop" if i == 11 else "flight")
+			contacts.append([t, p, v, motion, on_wall, mode == 1])
+			if motion != "flight":
+				break
+		else:
+			p.x = left if plane == 2 else right
+			if wall_mode == 3 or wall_mode == 4:
+				contacts.append([t, p, Vector2.ZERO, "kill" if wall_mode == 4 else "stop", on_wall, false])
+				break
+			var e := 0.0 if wall_mode == 2 else float(wl.bounce) / 100.0 * (1.0 + float(wl.bounce_random) / 100.0 * (_bounce_hash(salt + 31) * 2.0 - 1.0))
+			v = Vector2(-v.x * e, v.y * (1.0 - float(wl.friction) / 100.0))
+			if absf(v.x) < 5.0:
+				v.x = 0.0
+				on_wall = true
+			contacts.append([t, p, v, "stop" if i == 11 else "flight", on_wall, wall_mode == 1])
+			if i == 11:
+				break
 	return contacts
+
+
+func _wall_sides() -> int:
+	return [3, 1, 2][maxi(WALL_SIDES.find(String(config.walls.get("sides", "both"))), 0)]
+
+
+func _wall_clamp(x: float) -> float:
+	if FLOOR_MODES.find(config.walls.mode) > 0:
+		var sides := _wall_sides()
+		if sides & 1:
+			x = maxf(x, float(config.walls.left))
+		if sides & 2:
+			x = minf(x, float(config.walls.right))
+	return x
 
 
 # 描画と同じ粒番号と衝突番号を使い、符号なし整数の下位31ビットだけを残す。
@@ -721,10 +790,8 @@ static func _bounce_hash(n: int) -> float:
 	return float((n * inner + 1376312589) & MASK) / 2147483647.0
 
 
-static func _time_to_floor(p: Vector2, v: Vector2, g: Vector2, floor_y: float) -> float:
-	var a := 0.5 * g.y
-	var b := v.y
-	var c := p.y - floor_y
+# 面に着くまでの時間：c + b τ + a τ² = 0（c ≤ 0 の側から面へ向かう）。着かなければ -1。
+static func _time_to_plane(c: float, b: float, a: float) -> float:
 	if c > 0.0:
 		return -1.0
 	if absf(a) > 1e-5:
@@ -738,7 +805,8 @@ static func _time_to_floor(p: Vector2, v: Vector2, g: Vector2, floor_y: float) -
 		var hi := maxf(r1, r2)
 		return lo if lo > 1e-4 else (hi if hi > 1e-4 else -1.0)
 	if absf(b) > 1e-5:
-		return -c / b
+		var r := -c / b
+		return r if r > 1e-4 else -1.0
 	return -1.0
 
 
@@ -757,12 +825,13 @@ func _parent_state(parent: Array, age: float, path: Variant = null,
 	var drag := float(config.air_resistance)
 	var pos: Vector2
 	var vel: Vector2
-	if FLOOR_MODES.find(config.floor.mode) > 0:
+	if FLOOR_MODES.find(config.floor.mode) > 0 or FLOOR_MODES.find(config.walls.mode) > 0:
 		var contacts: Array = _floor_path(parent, maxi(0, _births.find(parent))) if path == null else path
 		var p := p0
 		var v := v0
 		var rest := age
 		var motion := "flight"
+		var on_wall := false
 		for hit: Array in contacts:
 			if float(hit[0]) > age:
 				break
@@ -770,16 +839,19 @@ func _parent_state(parent: Array, age: float, path: Variant = null,
 			p = hit[1]
 			v = hit[2]
 			motion = hit[3]
+			on_wall = hit[4]
 		match motion:
 			"slide":
 				var friction := maxf(float(config.floor.friction) / 100.0, 0.0)
 				var k := friction * 10.0
 				var travel := (1.0 - exp(-k * rest)) / k if k > 0.0 else rest
-				pos = p + Vector2(v.x * travel, 0.0)
-				vel = Vector2(v.x * exp(-k * rest), 0.0)
+				var x := _wall_clamp(p.x + v.x * travel)
+				pos = Vector2(x, p.y)
+				vel = Vector2(v.x * exp(-k * rest) if x == p.x + v.x * travel else 0.0, 0.0)
 			"flight":
-				pos = p + v * rest + 0.5 * g * rest * rest
-				vel = v + g * rest
+				var ge := Vector2(0.0, g.y) if on_wall else g
+				pos = p + v * rest + 0.5 * ge * rest * rest
+				vel = v + ge * rest
 			_:
 				pos = p
 				vel = v
@@ -800,6 +872,14 @@ func _parent_state(parent: Array, age: float, path: Variant = null,
 			travel = (1.0 - exp(-drag * age)) / drag
 		pos = p0 + v0 * travel + 0.5 * g * age * age
 		vel = v0 * exp(-drag * age) + g * age
+	var md: Dictionary = config.meander
+	if float(md.direction) > 0.0 or float(md.speed) > 0.0:
+		var turn := _meander(parent, age, maxi(0, _births.find(parent)), speed_samples)
+		pos += turn[0]
+		vel += turn[1]
+		if FLOOR_MODES.find(config.floor.mode) > 0:
+			pos.y = minf(pos.y, float(config.floor.y))
+		pos.x = _wall_clamp(pos.x)
 	pos += Vector2(float(config.drift_x), float(config.drift_y)) * age
 	var now := float(parent[2]) + age
 	var tb: Dictionary = config.turbulence
@@ -822,6 +902,45 @@ func _parent_state(parent: Array, age: float, path: Variant = null,
 	for sphere: Dictionary in config.spheres:
 		pos += _sphere_push(pos, sphere, float(config.sphere_feather) / 100.0)
 	return [pos, vel]
+
+
+# うろつき（シェーダーの meander_matrix と同じ式）。[位置のずれ, 速さのずれ]。
+func _meander(parent: Array, age: float, index: int, speed_samples: PackedFloat32Array) -> Array:
+	var md: Dictionary = config.meander
+	var v0: Vector2 = parent[4]
+	var life := maxf(float(parent[3]), 0.001)
+	var id := index * 7 + int(config.seed) * 7919
+	var base := float(id % 997) * 1.37
+	var base2 := float(id % 991) * 2.11 + 50.0
+	var turn := deg_to_rad(float(md.direction))
+	var amount := float(md.speed) / 100.0
+	var freq := float(md.frequency)
+	var drag := float(config.air_resistance)
+	if speed_samples.is_empty() and not (config.velocity_over_life as Array).is_empty():
+		speed_samples = _speed_samples()
+	var weight := func(t: float) -> float:
+		var w := exp(-drag * t)
+		if not speed_samples.is_empty():
+			var sample := clampf(t / life, 0.0, 1.0) * (CURVE_WIDTH - 1)
+			var left := floori(sample)
+			var right := mini(left + 1, CURVE_WIDTH - 1)
+			w *= lerpf(speed_samples[left], speed_samples[right], sample - left)
+		return w
+	var sum_c := 0.0
+	var sum_s := 0.0
+	var dt := age / 16.0
+	for i in 16:
+		var t := (i + 0.5) * dt
+		var a := turn * _noise3(Vector3(base, base2, t * freq))
+		var k := maxf(1.0 + amount * _noise3(Vector3(base2, base, t * freq + 13.0)), 0.0)
+		var w: float = weight.call(t) * dt
+		sum_c += (k * cos(a) - 1.0) * w
+		sum_s += k * sin(a) * w
+	var offset := Vector2(sum_c * v0.x - sum_s * v0.y, sum_s * v0.x + sum_c * v0.y)
+	var a_now := turn * _noise3(Vector3(base, base2, age * freq))
+	var k_now := maxf(1.0 + amount * _noise3(Vector3(base2, base, age * freq + 13.0)), 0.0)
+	var turned := v0.rotated(a_now) * k_now
+	return [offset, (turned - v0) * float(weight.call(age))]
 
 
 # 速度はシェーダーに渡した64点と同じ精度、並びにする。
@@ -1033,7 +1152,7 @@ static func validate(settings: Variant) -> String:
 	var problem := _typed_problem(settings, DEFAULTS)
 	if not problem.is_empty():
 		return problem
-	for pair: Array in [["turbulence", TURBULENCE_DEFAULTS], ["field", FIELD_DEFAULTS], ["floor", FLOOR_DEFAULTS]]:
+	for pair: Array in [["turbulence", TURBULENCE_DEFAULTS], ["field", FIELD_DEFAULTS], ["floor", FLOOR_DEFAULTS], ["walls", WALL_DEFAULTS], ["meander", MEANDER_DEFAULTS]]:
 		problem = _typed_problem(settings.get(pair[0], {}), pair[1])
 		if not problem.is_empty():
 			return problem
@@ -1044,8 +1163,14 @@ static func validate(settings: Variant) -> String:
 	for pair: Array in [["behavior", BEHAVIORS], ["direction", DIRECTIONS], ["shape", SHAPES], ["color_mode", COLOR_MODES]]:
 		if not pair[1].has(full[pair[0]]):
 			return "%s は %s のどれかです。" % [pair[0], ", ".join(pair[1])]
-	if not FLOOR_MODES.has(full.floor.mode):
-		return "床の当たり方を選んでください。"
+	if not FLOOR_MODES.has(full.floor.mode) or not FLOOR_MODES.has(full.walls.mode):
+		return "床・壁の当たり方を選んでください。"
+	if not WALL_SIDES.has(full.walls.sides):
+		return "壁の向きは %s のどれかです。" % ", ".join(WALL_SIDES)
+	if not _num(full.walls.left, -100000.0, 100000.0) or not _num(full.walls.right, -100000.0, 100000.0) or float(full.walls.left) >= float(full.walls.right):
+		return "壁は 左 < 右 の位置で指定してください。"
+	if not _num(full.meander.direction, 0.0, 360.0) or not _num(full.meander.speed, 0.0, 100.0) or not _num(full.meander.frequency, 0.0, 30.0):
+		return "うろつきは 向き 0〜360 度、速さ 0〜100%、変わる速さ 0〜30 で指定してください。"
 	if full.spheres.size() > 2:
 		return "球の場は 2 つまでです。"
 	for sphere: Variant in full.spheres:
