@@ -344,6 +344,8 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 	for person in value.persons:
 		if not person is Dictionary or not _optional_base(person, "base", bases):
 			return "人材の拠点が見つかりません。"
+		if not StrategyCore.valid_person_money(person.get("money", 0)):
+			return "人材「%s」の初期所持金は0〜10億の整数にしてください。" % person.get("name", person.get("id", ""))
 		for field: String in ["leader", "troop"]:
 			if person.has(field) and (not person[field] is String or not unit_defs.has(person[field])):
 				var role := "隊長" if field == "leader" else "配下"

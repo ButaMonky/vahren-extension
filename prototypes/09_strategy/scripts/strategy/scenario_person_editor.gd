@@ -34,6 +34,7 @@ var _faction: OptionButton
 var _base: OptionButton
 var _troops: SpinBox
 var _cost: SpinBox
+var _money: SpinBox
 var _cost_label: Label
 var _notice: Label
 var _skill_checks := {}
@@ -109,6 +110,11 @@ func _ready() -> void:
 	_cost.suffix = "金"
 	_cost.max_value = 1000000
 	_cost.allow_greater = true
+	_label(_form, "初期所持金")
+	_money = _number(&"PersonMoneySpin", "money")
+	_money.suffix = "金"
+	_money.max_value = Core.MAX_SCRIPTED_FUNDS
+	_money.tooltip_text = "この人材が最初に持つお金です。所属する勢力の資金とは別に記録します。"
 	_add_initial_skill_fields()
 	var actions := HBoxContainer.new()
 	details.add_child(actions)
@@ -270,6 +276,7 @@ func _show_draft() -> void:
 	for id: String in _skill_checks:
 		_skill_checks[id].set_pressed_no_signal(id in _draft.get("skills", []))
 	_cost.set_value_no_signal(float(_draft.get("cost", 0)))
+	_money.set_value_no_signal(float(_draft.get("money", 0)))
 	_apply_button.text = "追加" if _index < 0 else "適用"
 	_update_base_choices()
 	_loaded_draft = _draft.duplicate(true)
@@ -429,7 +436,7 @@ func _resume_close() -> void:
 
 # 入力欄に残っている数値だけを確定する。値を変えた直後の表示は再読込しない。
 func _commit_number_input() -> void:
-	for field: SpinBox in [_troops, _cost]:
+	for field: SpinBox in [_troops, _cost, _money]:
 		if field.get_line_edit().has_focus():
 			field.apply()
 
