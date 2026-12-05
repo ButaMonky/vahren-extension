@@ -91,6 +91,14 @@ uniform sampler2D sprite : filter_linear, repeat_disable;
 uniform int seed = 0;
 // 動きのぶれ（モーションブラー）：時刻を少しずつずらして blur_samples 回描いて重ねる。1 回分の濃さをここで割る。
 uniform int blur_samples = 1;
+// 粒どうしの重ね方（Transfer Mode）：0 ふつう／加算（add_amount で混ぜる）・1 スクリーン・2 比較（明）。
+// スクリーンと比較（明）は、粒だけの描き先（cutscene_gpu_particles.gd が作る）に描き、最後に色を戻す。
+//   スクリーン：白で塗った描き先に (1 − 色) を掛けていく（掛け算の重ね方。順番に関係なく 1 − Π(1 − 色) になる）。
+//   比較（明）：元の色を LIGHTEN_SCALE 倍して LIGHTEN_POWER 乗し、濃さを掛けて足していく。最後に濃さで割って戻す（いちばん明るい色にほぼ等しい）。
+//              濃さ（3）は別の描き先に、ふつうの重ね方で描く（重なった所は 1 − Π(1 − 濃さ)）。
+uniform int transfer = 0;
+const float LIGHTEN_POWER = 8.0;
+const float LIGHTEN_SCALE = 2.8;
 
 varying vec4 v_color;
 varying float v_add;
@@ -457,6 +465,27 @@ void fragment() {
 		glow_k = 1.0 / n;
 	}
 	vec3 rgb = tint * alpha + v_color.rgb * glow * v_color.a * band_opacity * glow_k;
-	// 加算の割合だけ、後ろを隠す濃さを減らす（0 で完全な加算）。
-	COLOR = vec4(rgb, alpha * (1.0 - v_add));
+	if (transfer == 1) {
+		// 掛け算で重ねるので、ぶれの N 回分は「N 回掛けて元になる」ように割る（色ごと）。
+		vec4 c = clamp(vec4(tint * v_color.a * a * band_opacity + v_color.rgb * glow * v_color.a * band_opacity, v_color.a * a * band_opacity), 0.0, 0.9999);
+		if (blur_samples > 1) {
+			c = 1.0 - pow(1.0 - c, vec4(1.0 / float(blur_samples)));
+		}
+		COLOR = 1.0 - c;
+	} else if (transfer == 2) {
+		// 掛け合わせる前の色（元の色）で比べ、濃さで重みを付けて足す（戻すときに濃さの合計で割る）。
+		float k = v_color.a * a * band_opacity;
+		vec3 c = tint * k + v_color.rgb * glow * v_color.a * band_opacity;
+		vec3 straight = clamp(c / max(k, 1e-4), 0.0, 1.0);
+		COLOR = vec4(k * pow(straight * LIGHTEN_SCALE, vec3(LIGHTEN_POWER)) / float(max(blur_samples, 1)), 0.0);
+	} else if (transfer == 3) {
+		float k = min(v_color.a * a * band_opacity, 0.9999);
+		if (blur_samples > 1) {
+			k = 1.0 - pow(1.0 - k, 1.0 / float(blur_samples));
+		}
+		COLOR = vec4(0.0, 0.0, 0.0, k);
+	} else {
+		// 加算の割合だけ、後ろを隠す濃さを減らす（0 で完全な加算）。
+		COLOR = vec4(rgb, alpha * (1.0 - v_add));
+	}
 }
