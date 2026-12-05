@@ -264,6 +264,8 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 					var path: Variant = maps[slot]
 					if not slot.trim_prefix("chapter:").is_valid_identifier() or not path is String or path.strip_edges().is_empty():
 						return "拠点「%s」の章用の戦場IDか地図を確認してください。" % base.id
+		if not StrategyCore.valid_fortification_percent(base.get("fortification_percent", 100)):
+			return "拠点「%s」の城壁・門の耐久割合を確認してください。" % base.id
 		if not StrategyCore.valid_garrison_capacity(base.get("garrison_capacity", 0)):
 			return "拠点「%s」の駐留上限を指定範囲内の整数で入力してください。" % base.id
 		var switch_problem := battle_switch_problem(base)

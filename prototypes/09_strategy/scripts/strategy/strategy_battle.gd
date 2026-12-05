@@ -69,6 +69,9 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 		"map": map_path, "sides": sides, "squads": squads, "extra_gimmicks": extra, "weather": w,
 		"_owners": owners, "_attack_team": att_team, "_seed": int(a["seed"]),
 	}
+	var fortification := int(to.get("fortification_percent", 100))
+	if fortification != 100:
+		stage["_defender_fortification_percent"] = fortification
 	var switch: Variant = to.get("battle_map_switch")
 	var limit := BattleTime.authored_seconds(to.get(BattleTime.BASE_FIELD))
 	if limit > 0:

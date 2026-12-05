@@ -397,6 +397,9 @@ func _refresh_panel() -> void:
 		var stationed: int = core.garrison_count(selected_base)
 		var status := "（上限超過）" if stationed > capacity else ("（満員）" if stationed == capacity else "")
 		base_info.text += "\n駐留 %d / %d 部隊%s" % [stationed, capacity, status]
+	var fortification: int = int(b.get("fortification_percent", 100))
+	if fortification != 100:
+		base_info.text += "\n城壁・門の耐久 %d%%" % fortification
 	var player: String = core.player_faction()
 	var relation: String = core.faction_relation(player, b.owner)
 	if relation in ["allied", "truce"]:

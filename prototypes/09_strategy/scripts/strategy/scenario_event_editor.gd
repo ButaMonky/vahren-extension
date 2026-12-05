@@ -782,6 +782,8 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		return "資金・雇用の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("base_economy", []).is_empty():
 		return "拠点の収入を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	if _preview_strategy == null and not changes.get("fortifications", []).is_empty():
+		return "城壁・門の耐久を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("garrisons", []).is_empty():
 		return "駐留上限を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("contracts", []).is_empty():
@@ -850,6 +852,12 @@ func _preview_world_changes(changes: Dictionary) -> String:
 	for site: String in income_sites:
 		var base: Dictionary = _preview_strategy.bases[site]
 		lines.append("拠点収入の下見　%s → %+d 金／月" % [base.name, int(base.income)])
+	var fortified_sites := {}
+	for row: Array in changes.get("fortifications", []):
+		fortified_sites[row[0]] = true
+	for site: String in fortified_sites:
+		var base: Dictionary = _preview_strategy.bases[site]
+		lines.append("城壁・門の耐久の下見　%s → %d%%" % [base.name, int(base.get("fortification_percent", 100))])
 	var garrison_sites := {}
 	for row: Array in changes.get("garrisons", []):
 		garrison_sites[row[0]] = true
