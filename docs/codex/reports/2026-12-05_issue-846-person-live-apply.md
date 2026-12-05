@@ -25,3 +25,32 @@
   - `editor_strategy_person_duplicate` 23、`editor_blank_project_campaign` 62、`check_authored_scenario_roundtrip` 54。
   - `check_strategy_project_inspector` 32、`editor_person_start_authoring` 47、`editor_returning_tide_author_roster` 249、`editor_scenario_person_search` 11。
 - `check_strategy_person_editor.gd` は、この変更の前（起点の本線）から 9 件失敗している（「新規」ボタンで始める所から失敗）。この PR では直していない。
+
+## 本線へ取り込む前の再確認（2026-12-06）
+
+#1099 のコミットを保持して、背景選択の試験修正 #1146 を含む状態で検証した。既存人材の改名が作品には入る一方、一覧に旧名が残っていた。名前を保存したときは、同じ窓の検索結果と並び順も更新する。登録済みの名前に末尾の空白を加えただけでも「未適用」になる問題は、確認を新規・複製の下書きに限って解消した。新規と複製は引き続き「追加」まで下書き。
+
+![登録済みの人材を即時編集し、窓内の履歴で戻せる](images/issue-846-person-live.png)
+
+最初の統合では既存試験が従来の「適用」の期待で4件失敗した。試験を作者決定の即時反映・取り消しに合わせた後、同じ窓の一覧と末尾空白を試した時点では、専用試験24件成功・2件失敗。2件を修正し、新規追加の保護、技能と兵数の取り消し、保存、通常戦闘への引き継ぎを維持した。
+
+| Windows・Godot 4.7.2 | 成功 | 失敗 |
+| --- | ---: | ---: |
+| 人材制作と通常戦闘への引き継ぎ | 26 | 0 |
+| 即時反映と下書き、技への移動 | 24／14 | 0 |
+| レベル、戦功と報酬、作品の検査 | 18／23／23 | 0 |
+| 複製、空の作品からの制作、作品の保存 | 23／62／54 | 0 |
+| 作品の検査、人材で開始、独自作品の人材点検、人材検索 | 32／47／249／11 | 0 |
+| 合計13本 | 606 | 0 |
+
+最終本線 `b17470309666853c30ad5787bb2d9fd69e444664` を合わせ、Windows 1920×1080 で人材制作26件、即時反映と下書き24件、新規作品23件を再確認した。失敗0、エラーとリークなし。範囲 OK 9件、NG 0。native と地図の読み書きに変更なし。枝 `codex/person-live-apply-verified`。作業場所 `C:/Users/Saito/AppData/Local/Temp/vahren-1099-person-live-verified`。
+
+```scope
+allow: prototypes/09_strategy/scripts/strategy/scenario_person_editor.gd
+allow: prototypes/09_strategy/tests/check_strategy_person_editor.gd
+allow: prototypes/09_strategy/tests/editor_chapter_person_level.gd
+allow: prototypes/09_strategy/tests/editor_chapter_person_rewards.gd
+allow: prototypes/09_strategy/tests/editor_person_combat_skill_handoff.gd
+allow: prototypes/09_strategy/tests/editor_person_pending_draft.gd
+allow: prototypes/09_strategy/tests/editor_project_check_dock.gd
+```
