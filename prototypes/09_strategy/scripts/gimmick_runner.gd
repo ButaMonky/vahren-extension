@@ -9,6 +9,7 @@ extends RefCounted
 const Keyframes := preload("res://scripts/keyframes.gd")
 const Trigger := preload("res://scripts/gimmick_trigger.gd")
 const ObjectTracks := preload("res://scripts/gimmick_object_tracks.gd")
+const Data := preload("res://scripts/data_loader.gd")
 
 # 計算本体がこの係を所有するので、逆向きの参照では寿命を延ばさない。
 var _sim_ref: WeakRef
@@ -623,6 +624,9 @@ func _step_object_changes(tick: int, out: Dictionary) -> void:
 		object_track_changed = true
 		if sim != null:
 			sim.object_cells_changed.append_array(cells)
+			var signal_id := Data.normalize_gimmick_result_signal(entry.track.get("result_signal"))
+			if not signal_id.is_empty():
+				sim.record_battle_signal(signal_id)
 		for cell in cells:
 			var i: int = map.idx(cell)
 			out[i] = [map.heights[i], ""]
