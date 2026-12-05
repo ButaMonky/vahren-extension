@@ -11,6 +11,7 @@ const TARGET_HP := 1000
 const TARGET_RADIUS := 0.25
 
 var origin := CASTER
+var move_goal := CASTER
 var aim: Vector2
 var board: Vector2i
 var _skill: Dictionary
@@ -23,6 +24,8 @@ var _change_at: int
 var _defeated: bool
 var _allowed_shots: int
 var _has_fan := false
+var _moves := false
+var _interrupt_release := -1
 var _battle: Object
 var _casters := PackedByteArray([1])
 var _history: Array[Dictionary] = []
@@ -42,12 +45,16 @@ func _init(skill: Dictionary, change_at: int, defeated: bool, allowed_shots: int
 		_skill.projectile_volley = {"windup": 0.0, "shot_count": 1, "shot_interval": 0.1, "recovery": 0.1}
 	var volley: Dictionary = _skill.projectile_volley
 	_has_fan = Skill.volley_has_spread(volley)
+	_moves = float(volley.get("move_percent", 0.0)) > 0.0
+	if (_has_fan or _moves) and change_at >= 0 and allowed_shots < int(volley.shot_count):
+		_interrupt_release = ceili((float(volley.windup) + float(volley.shot_interval) * allowed_shots) * 30.0 - 1e-7)
 	_last_release = ceili((float(volley.windup) + float(volley.shot_interval) * maxi(0, allowed_shots - 1)) * 30.0)
 	var distance := float(skill.get("distance", skill.reach))
 	var reach := minf(float(skill.reach), distance) if hit_case else float(skill.reach)
 	var lateral := distance * sin(deg_to_rad(float(volley.get("fan_degrees", 0.0)) * 0.5)) if _has_fan else 0.0
 	origin.y = maxf(CASTER.y, lateral + 4.0)
 	aim = origin + Vector2(maxf(0.5, reach), 0)
+	move_goal = origin + Vector2(2, 1) if _moves else origin
 	var flight_end := ceili(origin.x + distance) + 2
 	var width := ceili(aim.x) + 6 if skill.kind == "ricochet_shot" else maxi(ceili(aim.x) + 6, flight_end)
 	var shift := float(skill.reach) + 2.0
@@ -77,10 +84,10 @@ func _new_battle() -> Object:
 	battle.set_map(board.x, board.y, heights, walk, costs, heights)
 	battle.set_rules({"tick_rate": 30, "time_limit_sec": 1800})
 	var caster_def := Skill.apply({
-		"hp": 100, "atk": 10, "radius": 0.25, "speed": 0.0, "cooldown": 0.0}, _skill)
+		"hp": 100, "atk": 10, "radius": 0.25, "speed": 3.0 if _moves else 0.0, "cooldown": 0.0}, _skill)
 	# 実戦はハザードより先に発射を判定する。変化の刻み以降の弾を用意しないことで、
 	# 先に出た弾の飛び方を保ちつつ、その刻みの発射だけを止める。
-	if caster_def.has("projectile_volley") and not _has_fan:
+	if caster_def.has("projectile_volley") and not (_has_fan or _moves):
 		caster_def.projectile_volley.shot_count = maxi(1, _allowed_shots)
 	Skill.apply_homing_followups(caster_def, _followups)
 	chain_metadata = caster_def.get("homing_chain_metadata", [])
@@ -91,9 +98,14 @@ func _new_battle() -> Object:
 	battle.add_squad(0, caster, origin, Vector2.RIGHT)
 	battle.add_squad(1, idle, aim, Vector2.LEFT)
 	battle.add_squad(1, idle, Vector2(0.5, 0.5), Vector2.LEFT)
+	# 発射と同じ刻みに中断する瞬間にも、弾が飛ぶ間の戦闘を保つ。
+	if _has_fan or _moves:
+		battle.add_squad(0, idle, Vector2(0.5, board.y - 0.5), Vector2.RIGHT)
 	battle.finish_setup()
 	battle.set_auto_team(0, false)
 	battle.set_auto_team(1, false)
+	if _moves and _allowed_shots > 0:
+		battle.order_move(0, move_goal)
 	return battle
 
 
@@ -105,16 +117,20 @@ func _first_cast(_type: int, tick: int, _hp: float, _max_hp: float, _target_hp: 
 # 未来へ進んだときだけ計算し、戻すときは同じ刻みを読み直す。
 func sample(frame: int) -> Dictionary:
 	while _history.size() <= frame and not _settled:
-		# 扇の全弾数を保ち、既に出た弾の向きを変えずに中断する。
-		if _has_fan and _history.size() == _change_at:
+		# 同じ刻みの変化は発射より先という下見の約束に合わせる。
+		var interrupt_now := _history.size() == _change_at and _change_at == _interrupt_release
+		if interrupt_now:
 			_battle.set_unit_flags(0, true, false)
 		_battle.step_author_lua(PackedByteArray(), Callable(), _casters, _first_cast)
+		if interrupt_now:
+			_battle.set_unit_flags(0, false, false)
 		var shown := _snapshot(_battle)
 		# 弾の終了後に遅れて予約が出る場合は、その表示が終わるまで記録する。
 		if not shown.shots.is_empty():
 			_last_flight_frame = _history.size()
+		var still_moving: bool = _moves and not _battle.get_projectile_volleys().is_empty()
 		_settled = _history.size() >= maxi(_change_at, _last_release) and shown.shots.is_empty() and shown.fields.is_empty() \
-			and _history.size() > _last_flight_frame + _field_tail
+			and _history.size() > _last_flight_frame + _field_tail and not still_moving
 		_history.append(shown)
 	if frame < _history.size():
 		return _history[frame]
@@ -178,7 +194,7 @@ func _snapshot(battle: Object) -> Dictionary:
 	if not chain_metadata.is_empty():
 		chain_shots = battle.get_homing_chain_slots()
 		chain_fields = battle.get_ground_field_chain_slots()
-	return {"target": target, "alive": battle.get_alive()[1] != 0,
+	return {"caster": positions[0], "target": target, "alive": battle.get_alive()[1] != 0,
 		"target_changed": _change_at >= 0 and battle.get_tick() >= _change_at + 1,
 		"shots": shots, "hit_center": hit_center,
 		"child_hit_center": child_hit_center, "child_hit_slots": child_hit_slots, "child_hits": child_hits,

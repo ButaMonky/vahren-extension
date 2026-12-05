@@ -1132,11 +1132,18 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	const UnitType &t = types[u.type];
 	u.cooldown = std::max(0.0f, u.cooldown - dt);
 	if (u.volley.active()) {
-		if (u.volley.recovery_end < 0) {
-			advance_projectile_volley(u, types[u.volley.cast_profile < 0 ? u.type : u.volley.cast_profile]);
-			return;
-		}
-		if (tick < u.volley.recovery_end) {
+		const UnitType &cast_type = types[u.volley.cast_profile < 0 ? u.type : u.volley.cast_profile];
+		if (u.volley.recovery_end < 0 || tick < u.volley.recovery_end) {
+			if (u.volley.recovery_end < 0) {
+				advance_projectile_volley(u, cast_type);
+			}
+			Squad &sq = squads[u.squad];
+			const float percent = cast_type.projectile_volley.move_percent;
+			if (percent > 0 && !u.fixed && sq.order == ORDER_MOVE) {
+				const Vec2 aim = u.facing;
+				move_in_formation(u, sq, percent / 100.0f);
+				u.facing = aim;
+			}
 			return;
 		}
 		u.volley = {};
@@ -1148,7 +1155,6 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		return;
 	}
 	Squad &sq = squads[u.squad];
-	bool is_leader = sq.leader == u.id;
 	const float lunge = u.fly || t.ranged ? 0.0f : t.fixed_strike.lunge_distance;
 	const ScriptedCast *order = scripted_casts.empty() ? nullptr : scripted_cast(u.id);
 	if (order) {
@@ -1212,7 +1218,12 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 			}
 		}
 	}
-	if (is_leader) {
+	move_in_formation(u, sq, 1.0f);
+}
+
+// 連射中も、部隊の道順・隊形・地面の通行判定を通常の移動と共用する。
+void Battle::move_in_formation(Unit &u, Squad &sq, float mult) {
+	if (sq.leader == u.id) {
 		if (sq.order == ORDER_NONE) {
 			return;
 		}
@@ -1220,7 +1231,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		if (u.pos.distance_to(g) > 0.3f) {
 			Vec2 dir = (g - u.pos).normalized();
 			sq.facing = (sq.facing * 0.9f + dir * 0.1f).normalized();
-			move_to(u, g, 0.85f);
+			move_to(u, g, 0.85f * mult);
 		} else if (sq.order == ORDER_MOVE && sq.path_i >= (int)sq.path.size()) {
 			sq.order = ORDER_NONE;
 		}
@@ -1229,7 +1240,7 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 		Vec2 slot_pos = slot_world(sq, leader.pos, u.slot);
 		float d = u.pos.distance_to(slot_pos);
 		if (d > 0.25f) {
-			move_to(u, slot_pos, d < 3.0f ? 1.0f : 1.25f);
+			move_to(u, slot_pos, (d < 3.0f ? 1.0f : 1.25f) * mult);
 		}
 	}
 }

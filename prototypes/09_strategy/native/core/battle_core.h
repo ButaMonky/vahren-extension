@@ -189,6 +189,7 @@ struct ProjectileVolleyDef {
 	int count = 0;
 	double fan_degrees = 0;
 	bool fan_random = false;
+	float move_percent = 0;
 };
 
 // 戦闘画面が発射の刻みを拾うための知らせ。弾の衝突や移動には使わない。
@@ -746,6 +747,7 @@ private:
 	void resolve_ally_heals(const SkillCastGate &casts);
 	void resolve_summon_waves();
 	std::vector<Vec2> summon_positions(const Unit &source, const UnitType &child, int count) const;
+	void move_in_formation(Unit &u, Squad &sq, float mult);
 	void move_to(Unit &u, Vec2 goal, float mult);
 	void separate();
 	void push_pair(Unit &a, Unit &b);

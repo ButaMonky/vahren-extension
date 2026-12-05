@@ -488,7 +488,13 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 				}
 				const Variant random = volley.get("fan_random", false);
 				const bool random_fan = degrees > 0 && random.get_type() == Variant::BOOL && (bool)random;
-				u.projectile_volley = {windup, interval, recovery, (int)shots, degrees, random_fan};
+				const Variant move = volley.get("move_percent", 0.0);
+				float move_percent = 0;
+				if ((move.get_type() == Variant::INT || move.get_type() == Variant::FLOAT) &&
+						(double)move >= 0 && (double)move <= 100) {
+					move_percent = (float)move;
+				}
+				u.projectile_volley = {windup, interval, recovery, (int)shots, degrees, random_fan, move_percent};
 			}
 		}
 	}

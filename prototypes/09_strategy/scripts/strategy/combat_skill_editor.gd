@@ -90,6 +90,7 @@ const VOLLEY_FIELDS := [
 	["shot_count", "SkillVolleyShotCount", "発射数（発）", 1.0, Skill.VOLLEY_SHOT_COUNT_MAX, 1.0],
 	["shot_interval", "SkillVolleyShotInterval", "発射の間隔（秒）", 0.1, 5.0, 0.01],
 	["recovery", "SkillVolleyRecovery", "連射終了後の硬直（秒）", 0.0, 10.0, 0.01],
+	["move_percent", "SkillVolleyMovePercent", "発技中の移動速度（%）", 0.0, 100.0, 1.0],
 ]
 const PREVIEW_TICK_RATE := 30.0
 const WINDOW_SETTINGS := "user://combat-skill-editor.cfg"
@@ -1031,8 +1032,8 @@ class SkillPreview extends Control:
 		var interrupted: bool = volley_target_invalid_tick >= 0 and not volley.is_empty()
 		var supports_chain := "supports_ground_expiry_followup" if skill.kind == "ground_field" else "supports_homing_chain"
 		var has_chain: bool = resolved_followups.has("chain_profiles") and ClassDB.class_has_method("BattleNative", supports_chain)
-		var has_fan := Skill.volley_has_spread(volley)
-		if (not interrupted and not has_child and not has_fields and not has_chain and not has_fan) \
+		var has_motion := Skill.volley_has_spread(volley) or float(volley.get("move_percent", 0.0)) > 0.0
+		if (not interrupted and not has_child and not has_fields and not has_chain and not has_motion) \
 				or not ClassDB.class_has_method("BattleNative", "step_author_lua"):
 			_volley_flight = null
 			_volley_flight_key.clear()
@@ -1058,7 +1059,12 @@ class SkillPreview extends Control:
 		var bounds := board_size * scale
 		field = Rect2(field.get_center() - bounds * 0.5, bounds)
 		draw_rect(field, Color("#344658"), false, 1.0)
-		var caster := field.position + _volley_flight.origin * scale
+		var caster := field.position + Vector2(shown.caster) * scale
+		if _volley_flight.move_goal != _volley_flight.origin:
+			var from := field.position + _volley_flight.origin * scale
+			var goal := field.position + _volley_flight.move_goal * scale
+			draw_dashed_line(from, goal, Color("#a7bddd"), 1.0, 3.0)
+			draw_circle(goal, 4.0, Color("#a7bddd"), false, 1.0, true)
 		var aim := field.position + _volley_flight.aim * scale
 		var target: Vector2 = field.position + shown.target * scale
 		var changed: bool = shown.target_changed
@@ -1158,6 +1164,8 @@ class SkillPreview extends Control:
 			status = "指定の射程外" if shown.alive else "倒れた"
 		if random_fan and has_spread:
 			status += "／散布の一例"
+		if _volley_flight.move_goal != _volley_flight.origin:
+			status += "／移動命令の下見"
 		var children_label := "（うち子弾 %d 発）" % child_count if child_count > 0 else ""
 		draw_string(font, Vector2(16, size.y - 8),
 			"標的：%s　｜　飛行中：%d 発%s　｜　設置：%d 件" % [status, shown.shots.size(), children_label, areas.size() / 7])
@@ -3132,6 +3140,8 @@ func _add_volley_settings(skill: Dictionary, timeline: VolleyTimeline, interrupt
 		fields.add_child(field)
 		if key == "shot_interval":
 			field.editable = int(data.shot_count) > 1
+		if key == "move_percent":
+			field.tooltip_text = "移動命令があるときの通常の歩行速度に対する割合です。溜め・連射・硬直の間に効きます。"
 		if key == "fan_degrees":
 			field.editable = bool(data.get("fan_random", false)) or int(data.shot_count) > 1
 			field.tooltip_text = "照準の左右に広げる角度の合計です。60度なら左30度から右30度。0度は全弾正面です。"
