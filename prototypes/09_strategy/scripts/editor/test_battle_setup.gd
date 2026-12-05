@@ -17,6 +17,7 @@ var _direction: OptionButton
 var _teams: Array[Dictionary] = []
 var _totals: Label
 var _status: Label
+var _zone_note: Label
 var _capacities := {}
 var _extra_box: VBoxContainer
 var _extras: Array[Dictionary] = []
@@ -42,8 +43,12 @@ func _ready() -> void:
 	heading.add_child(_label("攻めの方角"))
 	_direction = OptionButton.new()
 	_direction.name = "TrialAttackDirection"
-	for id in Loader.TEST_BATTLE_DIRECTIONS:
-		_direction.add_item(DIR_NAMES[id])
+	# 攻め側の配置区域がある方角を先に並べ、「（区域あり）」と書く（#835）。
+	var zoned := attack_zone_dirs()
+	var ordered: Array = Loader.TEST_BATTLE_DIRECTIONS.filter(func(id: String) -> bool: return id in zoned)
+	ordered += Loader.TEST_BATTLE_DIRECTIONS.filter(func(id: String) -> bool: return id not in zoned)
+	for id: String in ordered:
+		_direction.add_item(DIR_NAMES[id] + ("（区域あり）" if id in zoned else ""))
 		_direction.set_item_metadata(_direction.item_count - 1, id)
 	heading.add_child(_direction)
 	_direction.item_selected.connect(_choice_changed)
@@ -85,6 +90,12 @@ func _ready() -> void:
 	_totals = _label("")
 	_totals.name = "TrialRosterTotals"
 	box.add_child(_totals)
+	_zone_note = _label("")
+	_zone_note.name = "TrialZoneNote"
+	_zone_note.add_theme_color_override("font_color", Color("#ffd27a"))
+	_zone_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_zone_note.custom_minimum_size.x = 540
+	box.add_child(_zone_note)
 	_status = _label("")
 	_status.name = "TrialRosterStatus"
 	_status.custom_minimum_size = Vector2(540, 42)
@@ -94,7 +105,54 @@ func _ready() -> void:
 	canceled.connect(queue_free)
 	close_requested.connect(queue_free)
 	_restore()
+	_prefer_zoned_direction()
 	_refresh()
+
+
+# 地図の攻め側の配置区域がある方角（「どの方角でも」の区域があれば全部）。
+func attack_zone_dirs() -> Array:
+	var dirs := []
+	if map == null:
+		return dirs
+	for zone: Dictionary in map.deploy:
+		if String(zone.get("role", "")) != "attack" or int(zone.get("team", -1)) not in [-1, 0]:
+			continue
+		var dir := String(zone.get("dir", ""))
+		if dir == "any":
+			return Loader.TEST_BATTLE_DIRECTIONS.duplicate()
+		if dir in Loader.TEST_BATTLE_DIRECTIONS and dir not in dirs:
+			dirs.append(dir)
+	return dirs
+
+
+func has_defend_zone() -> bool:
+	if map == null:
+		return false
+	for zone: Dictionary in map.deploy:
+		if String(zone.get("role", "")) == "defend" and int(zone.get("team", -1)) in [-1, 1]:
+			return true
+	return false
+
+
+# 選んでいる方角に区域が無く、ほかの方角にあるなら、区域のある方角にする（前回の方角に区域があればそのまま）。
+func _prefer_zoned_direction() -> void:
+	var zoned := attack_zone_dirs()
+	if zoned.is_empty() or _selected(_direction) in zoned:
+		return
+	_pick(_direction, String(zoned[0]))
+
+
+# 配置区域が無い役割を知らせる。
+func zone_notice() -> String:
+	var lines: Array[String] = []
+	var dir := _selected(_direction)
+	if dir not in attack_zone_dirs():
+		lines.append("この地図に%sの攻め側の配置区域がありません（攻め側は地図の%sの端に並びます）。" % [DIR_NAMES.get(dir, dir), DIR_NAMES.get(dir, dir)])
+	if not has_defend_zone():
+		lines.append("この地図に守り側の配置区域がありません（守り側は地図の真ん中に並びます）。")
+	if not lines.is_empty():
+		lines.append("配置区域は、地図エディターの「配置区域」の道具で引けます。")
+	return "\n".join(lines)
 
 
 func _label(caption: String) -> Label:
@@ -362,6 +420,8 @@ func _refresh() -> void:
 	for button in _add_buttons:
 		button.disabled = _extras.size() >= Loader.TEST_BATTLE_MAX_EXTRA
 	_totals.text = "攻め %d人　守り %d人　合計 %d人（隊長込み）" % [attack, defend, attack + defend]
+	_zone_note.text = zone_notice()
+	_zone_note.visible = not _zone_note.text.is_empty()
 	var problem: String = _problem(setup)
 	get_ok_button().disabled = not problem.is_empty()
 	_status.text = problem if not problem.is_empty() else "試験戦闘にだけ使う編成です（地図には保存されません）。地図の配置区域を使って開始します。"
