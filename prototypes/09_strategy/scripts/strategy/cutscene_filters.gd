@@ -18,6 +18,7 @@ const SHAPE := preload("res://shaders/cutscene_filter_shape.gdshader")
 const KEY := preload("res://shaders/cutscene_filter_key.gdshader")
 const LONG_SHADOW := preload("res://shaders/cutscene_filter_long_shadow.gdshader")
 const HALFTONE := preload("res://shaders/cutscene_filter_halftone.gdshader")
+const PUFFY := preload("res://shaders/cutscene_filter_puffy.gdshader")
 
 const MAX_FILTERS := 16
 const MAX_PADDING := 512
@@ -85,6 +86,10 @@ const TYPES := {
 	"halftone": {"shape": "circle", "source": "luma", "spacing": 12.0, "angle": 0.0, "stagger": 0.0, "offset_x": 0.0, "offset_y": 0.0,
 		"speed_x": 0.0, "speed_y": 0.0, "min_size": 0.0, "max_size": 100.0, "ring_width": 35.0, "contrast": 1.0, "invert": false,
 		"from_x": 50.0, "from_y": 0.0, "to_x": 50.0, "to_y": 100.0, "color": "#000000ff", "back_color": "", "inside_only": true, "over_original": false},
+	# ぷっくり（平面の形をふくらませたように見せる）。size はふくらみの幅（px）。光は light_angle（0＝上、315＝左上）から、
+	# light_height（0＝真横、90＝真上）の高さで当たる。shade_color を空にすると陰は黒っぽく、色を選ぶとその色の陰になる。
+	"puffy": {"size": 20.0, "depth": 100.0, "roundness": 0.0, "light_angle": 315.0, "light_height": 45.0, "ambient": 45.0, "diffuse": 75.0,
+		"shade_color": "", "highlight": "#ffffffff", "highlight_strength": 80.0, "shininess": 40.0, "sharpness": 0.0, "rim": 40.0, "round_corners": true},
 }
 
 # 文字で選ぶ項目の選択肢。
@@ -118,6 +123,8 @@ const TYPE_RANGES := {
 	"long_shadow.softness": [0.0, 100.0],
 	"halftone.spacing": [2.0, 400.0],
 	"halftone.contrast": [0.1, 10.0],
+	"puffy.size": [1.0, 200.0],
+	"puffy.depth": [0.0, 1000.0],
 }
 
 const RANGES := {
@@ -149,7 +156,8 @@ const RANGES := {
 	"fade": [0.0, 100.0],
 	"stagger": [0.0, 100.0], "offset_x": [-100000.0, 100000.0], "offset_y": [-100000.0, 100000.0],
 	"speed_x": [-10000.0, 10000.0], "speed_y": [-10000.0, 10000.0], "min_size": [0.0, 400.0], "max_size": [0.0, 400.0],
-	"ring_width": [1.0, 100.0], "from_x": [-100.0, 200.0], "from_y": [-100.0, 200.0], "to_x": [-100.0, 200.0], "to_y": [-100.0, 200.0],
+	"ring_width": [1.0, 100.0], "roundness": [0.0, 10.0], "light_angle": [-3600.0, 3600.0], "light_height": [0.0, 90.0],
+	"ambient": [0.0, 200.0], "diffuse": [0.0, 400.0], "shininess": [1.0, 1000.0], "sharpness": [0.0, 100.0], "rim": [0.0, 200.0], "from_x": [-100.0, 200.0], "from_y": [-100.0, 200.0], "to_x": [-100.0, 200.0], "to_y": [-100.0, 200.0],
 }
 
 var output: Texture2D
@@ -590,6 +598,31 @@ func _build_filter(index: Dictionary, input: SubViewport) -> SubViewport:
 				m.set_shader_parameter("back_color", v.back_color if v.back_color is Color else Color(0, 0, 0, 0))
 				m.set_shader_parameter("inside_only", bool(v.inside_only))
 				m.set_shader_parameter("over_original", bool(v.over_original)))
+		"puffy":
+			var soft := _blur_pair(input, index, func(v: Dictionary) -> float: return float(v.size))
+			# 高さの元になるぼかしは細かい段（16bit の小数）で持つ。8bit だと傾きが階段になってざらつく。
+			soft.use_hdr_2d = true
+			for child in soft.get_children():
+				if child is SubViewport and child != input:
+					child.use_hdr_2d = true
+			return _composite(soft, input, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				var az := deg_to_rad(float(v.light_angle))
+				var el := deg_to_rad(float(v.light_height))
+				m.set_shader_parameter("size", float(v.size))
+				m.set_shader_parameter("depth", float(v.depth) / 100.0)
+				m.set_shader_parameter("roundness", float(v.roundness))
+				m.set_shader_parameter("light_dir", Vector3(sin(az) * cos(el), -cos(az) * cos(el), sin(el)))
+				m.set_shader_parameter("ambient", float(v.ambient) / 100.0)
+				m.set_shader_parameter("diffuse", float(v.diffuse) / 100.0)
+				m.set_shader_parameter("use_shade_color", v.shade_color is Color)
+				if v.shade_color is Color:
+					m.set_shader_parameter("shade_color", v.shade_color)
+				m.set_shader_parameter("highlight", v.highlight)
+				m.set_shader_parameter("highlight_strength", float(v.highlight_strength) / 100.0)
+				m.set_shader_parameter("shininess", float(v.shininess))
+				m.set_shader_parameter("sharpness", float(v.sharpness) / 100.0)
+				m.set_shader_parameter("rim", float(v.rim) / 100.0)
+				m.set_shader_parameter("round_corners", bool(v.round_corners)), PUFFY)
 	return input
 
 
@@ -623,8 +656,8 @@ func _blur_pair(input: SubViewport, index: Dictionary, radius: Callable) -> SubV
 
 
 # 作った絵（top）と、フィルタをかける前の絵（base）を重ねる段。
-func _composite(top: SubViewport, base: SubViewport, index: Dictionary, apply: Callable) -> SubViewport:
-	var result := _step(top, COMPOSITE, index, apply)
+func _composite(top: SubViewport, base: SubViewport, index: Dictionary, apply: Callable, shader: Shader = COMPOSITE) -> SubViewport:
+	var result := _step(top, shader, index, apply)
 	_passes.back().material.set_shader_parameter("base", base.get_texture())
 	return result
 
@@ -647,7 +680,7 @@ static func values_at(filter: Dictionary, time: float) -> Dictionary:
 	for key: String in values:
 		if values[key] is String and String(values[key]).begins_with("#"):
 			values[key] = Color(values[key])
-		elif (key == "color" or key == "color_end" or key == "back_color") and values[key] is String:
+		elif key in ["color", "color_end", "back_color", "shade_color"] and values[key] is String:
 			values[key] = ""
 	return values
 
