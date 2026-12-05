@@ -328,10 +328,38 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 		problem = _economy_problem(economy, groups, ruleset, units)
 		if not problem.is_empty():
 			return problem
+	var person_economy: Variant = requested.get("person_economy", [])
+	if not person_economy is Array:
+		return "人材の所持金の変更は一覧で指定してください。"
+	if not person_economy.is_empty():
+		var balances := {}
+		for person: Dictionary in roster:
+			balances[person.id] = int(person.get("money", 0))
+		problem = project_person_money(balances, person_economy)
+		if not problem.is_empty():
+			return problem
 	problem = _fortress_change_problem(document, fortress_changes, current_bases, roster)
 	if not problem.is_empty():
 		return problem
 	return _contract_problem(requested.get("contracts", []), roster, groups, current_bases, transfers, fortress_changes, capacities)
+
+
+static func valid_person_money(amount: Variant) -> bool:
+	return _whole_number(amount) and amount >= 0 and amount <= MAX_SCRIPTED_FUNDS
+
+
+# 章の条件と反映前の検査で、同じ順序の所持金を計算する。
+static func project_person_money(balances: Dictionary, changes: Array) -> String:
+	for change: Variant in changes:
+		if not change is Array or change.size() != 3 or not change[1] is String or not balances.has(change[1]):
+			return "所持金を変更する人材IDを確認してください。"
+		if change[0] not in ["set", "add"] or not _whole_number(change[2]):
+			return "人材の所持金は整数で指定してください。"
+		var before: int = balances[change[1]] if change[0] == "add" else 0
+		if change[2] < -before or change[2] > MAX_SCRIPTED_FUNDS - before:
+			return "変更後の人材の所持金は0〜10億にしてください。"
+		balances[change[1]] = before + int(change[2])
+	return ""
 
 
 static func valid_fortification_percent(value: Variant) -> bool:
@@ -797,6 +825,10 @@ func apply_world_changes(requested: Dictionary) -> String:
 			person.mercenary_contract = {"employer": row[1], "expires_round": round_no + int(row[2])}
 			if not renewal: person.acted = false
 			add_log("%s は %s と%dか月の傭兵契約を%s" % [person.name, faction_name(row[1]), int(row[2]), "更新した" if renewal else "結んだ"])
+	for row: Array in requested.get("person_economy", []):
+		var person: Dictionary = persons[row[1]]
+		var before := int(person.get("money", 0)) if row[0] == "add" else 0
+		person.money = before + int(row[2])
 	apply_faction_relations(faction_relations, requested.get("relations", []))
 	apply_timed_truces(timed_truces, requested.get("timed_truces", []), round_no)
 	for row: Array in requested.get("economy", []):
@@ -1009,6 +1041,9 @@ func from_dict(d: Dictionary) -> String:
 	var contract_problem := _saved_contract_problem(d, scenario.get("persons", []))
 	if not contract_problem.is_empty():
 		return contract_problem
+	for person: Dictionary in d.persons:
+		if not valid_person_money(person.get("money", 0)):
+			return "保存した人材「%s」の所持金を確認してください。" % person.id
 	var saved_roads: Variant = d.get("opened_roads", [])
 	if not saved_roads is Array:
 		return "開通した道の保存記録を読み込めません。"
@@ -1067,6 +1102,7 @@ func from_dict(d: Dictionary) -> String:
 	for id in person_order:
 		var p: Dictionary = persons[id]
 		if p.has("mercenary_contract"): p.mercenary_contract.expires_round = int(p.mercenary_contract.expires_round)
+		if p.has("money"): p.money = int(p.money)
 		for k in ["troops", "level", "exp", "cost"]:
 			p[k] = int(p.get(k, 0))
 	for f in factions:

@@ -780,6 +780,8 @@ func _preview_world_changes(changes: Dictionary) -> String:
 				return "勢力併合を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("economy", []).is_empty():
 		return "資金・雇用の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	if _preview_strategy == null and not changes.get("person_economy", []).is_empty():
+		return "人材の所持金の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("base_economy", []).is_empty():
 		return "拠点の収入を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("fortifications", []).is_empty():
@@ -846,6 +848,12 @@ func _preview_world_changes(changes: Dictionary) -> String:
 				var modes := {"allow": "許可", "block": "禁止", "standard": "標準"}
 				var unit_name := _preview_strategy.troop_name(row[2]) if _preview_strategy != null else String(row[2])
 				lines.append("雇用の下見　%s・%s → %s" % [faction_name, unit_name, modes[row[3]]])
+	var paid_people := {}
+	for row: Array in changes.get("person_economy", []):
+		paid_people[row[1]] = true
+	for id: String in paid_people:
+		var person: Dictionary = _preview_strategy.persons[id]
+		lines.append("個人の所持金の下見　%s → %d 金" % [person.name, int(person.money)])
 	var income_sites := {}
 	for row: Array in changes.get("base_economy", []):
 		income_sites[row[1]] = true

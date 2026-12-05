@@ -474,6 +474,9 @@ func _clear_formation_preview(rows: VBoxContainer) -> void:
 func _add_person_formation(parent: VBoxContainer, person: Dictionary) -> void:
 	var team := 0 if person["faction"] == core.player_faction() else 1
 	_add_formation(parent, person, String(person["leader"]), String(person["troop"]), int(person["troops"]), team)
+	if person.has("money"):
+		var wallet := _label(parent, "個人の所持金 %d 金" % int(person.money), 16, Color(1, 0.9, 0.6))
+		wallet.name = &"PersonMoneyBalance"
 	var contract := _mercenary_contract_notice(person)
 	if not contract.is_empty():
 		_label(parent, contract, 16, Color(0.60, 0.86, 0.80))
