@@ -2,6 +2,7 @@
 extends Control
 
 const Catalog := preload("res://scripts/strategy/game_catalog.gd")
+const Registration := preload("res://scripts/strategy/game_registration_editor.gd")
 const StrategyScene := "res://scenes/strategy.tscn"
 const ACCENT := Color("#efd189")
 const TEXT := Color("#f6f2e8")
@@ -10,6 +11,7 @@ const SECONDARY := Color("#d0dce2")
 var _games: Array[Dictionary]
 var _selected := ""
 var _choices := ButtonGroup.new()
+var _game_rows := VBoxContainer.new()
 var _backdrop := TextureRect.new()
 var _title := Label.new()
 var _description := Label.new()
@@ -26,7 +28,6 @@ func _ready() -> void:
 	theme = Theme.new()
 	theme.default_font = text_font
 	theme.default_font_size = 20
-	_games = Catalog.games()
 	_build()
 	_update_clock()
 	var timer := Timer.new()
@@ -34,19 +35,7 @@ func _ready() -> void:
 	timer.autostart = true
 	add_child(timer)
 	timer.timeout.connect(_update_clock)
-	var profile: String = Bridge.game_profile
-	for choice: BaseButton in _choices.get_buttons():
-		if choice.get_meta("game") == profile or (profile.is_empty() and _selected.is_empty()):
-			choice.button_pressed = true
-			_select(choice.get_meta("game"), false)
-			choice.grab_focus()
-			break
-	if _selected.is_empty() and not _games.is_empty():
-		var first := _choices.get_buttons()[0]
-		first.button_pressed = true
-		_select(first.get_meta("game"), false)
-		first.grab_focus()
-	_launch.disabled = _selected.is_empty()
+	_refresh_games(Bridge.game_profile)
 
 
 func _build() -> void:
@@ -78,26 +67,20 @@ func _build() -> void:
 	_text(left, "ゲームを選ぶ", 28, TEXT)
 	var rule := HSeparator.new()
 	left.add_child(rule)
-	for game: Dictionary in _games:
-		var choice := _button(left, String(game.name))
-		choice.name = "GameSelect_" + String(game.id)
-		choice.custom_minimum_size.y = 76
-		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		choice.toggle_mode = true
-		choice.button_group = _choices
-		choice.set_meta("game", game.id)
-		var icon := _texture(String(game.get("icon", "")))
-		if icon != null:
-			choice.icon = icon
-			choice.expand_icon = true
-			choice.add_theme_constant_override("icon_max_width", 48)
-		choice.pressed.connect(_select.bind(String(game.id)))
-		choice.focus_entered.connect(func() -> void:
-			choice.button_pressed = true
-			_select(String(game.id)))
-	var gap := Control.new()
-	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	left.add_child(gap)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	left.add_child(scroll)
+	_game_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_game_rows.add_theme_constant_override("separation", 14)
+	scroll.add_child(_game_rows)
+	var create := _button(left, "ゲームを作って登録…")
+	create.name = "CreateRegisteredGame"
+	create.pressed.connect(_create_game)
+	var import_game := _button(left, "あるゲームを登録…")
+	import_game.name = "RegisterExistingGame"
+	import_game.pressed.connect(_choose_game)
 	_text(left, "制作ツール", 18, SECONDARY)
 	_button(left, "戦略地図を作る").pressed.connect(_open_strategy_author)
 	_button(left, "マップエディター").pressed.connect(_open_map_author)
@@ -121,6 +104,7 @@ func _build() -> void:
 	_description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	right.add_child(_description)
 	_status.name = "GameLaunchStatus"
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.add_theme_color_override("font_color", SECONDARY)
 	right.add_child(_status)
 	_launch = _button(right, "このゲームを起動")
@@ -128,6 +112,78 @@ func _build() -> void:
 	_launch.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_launch.custom_minimum_size = Vector2(250, 58)
 	_launch.pressed.connect(_open_selected)
+
+
+func _refresh_games(preferred: String) -> void:
+	Catalog.refresh_registered()
+	_games = Catalog.games()
+	for node: Node in _game_rows.get_children():
+		_game_rows.remove_child(node)
+		node.queue_free()
+	_choices = ButtonGroup.new()
+	_selected = ""
+	for game: Dictionary in _games:
+		var choice := _button(_game_rows, String(game.name))
+		choice.name = "GameSelect_" + String(game.id)
+		choice.custom_minimum_size.y = 76
+		choice.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		choice.toggle_mode = true
+		choice.button_group = _choices
+		choice.set_meta("game", game.id)
+		var icon := Catalog.picture(String(game.get("icon", "")))
+		if icon != null:
+			choice.icon = icon
+			choice.expand_icon = true
+			choice.add_theme_constant_override("icon_max_width", 48)
+		choice.pressed.connect(_select.bind(String(game.id)))
+		choice.focus_entered.connect(func() -> void:
+			choice.button_pressed = true
+			_select(String(game.id)))
+	var select: BaseButton
+	for choice: BaseButton in _choices.get_buttons():
+		if select == null or choice.get_meta("game") == preferred:
+			select = choice
+	if select != null:
+		_select(String(select.get_meta("game")), false)
+		select.grab_focus()
+	else:
+		_launch.disabled = true
+
+
+func _create_game() -> void:
+	if _loading:
+		return
+	var editor := Registration.new()
+	editor.name = "GameRegistration"
+	editor.registered.connect(_refresh_games)
+	add_child(editor)
+	editor.popup_centered()
+
+
+func _choose_game() -> void:
+	if _loading:
+		return
+	var picker := FileDialog.new()
+	picker.title = "登録するゲームの game.json を選ぶ"
+	picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	picker.access = FileDialog.ACCESS_FILESYSTEM
+	picker.filters = PackedStringArray(["game.json ; ゲームの設定"])
+	picker.file_selected.connect(func(path: String) -> void:
+		_register_game(path)
+		picker.queue_free())
+	picker.canceled.connect(picker.queue_free)
+	add_child(picker)
+	picker.popup_centered_ratio(0.7)
+
+
+func _register_game(path: String) -> bool:
+	var result := Catalog.Portable.register(path)
+	if not result.problem.is_empty():
+		_status.text = result.problem
+		return false
+	_refresh_games(result.game.id)
+	return true
+
 
 
 func _shade(from: Vector2, to: Vector2, colors: Array) -> void:
@@ -187,8 +243,9 @@ func _select(id: String, animate := true) -> void:
 			break
 	_title.text = String(game.name)
 	_description.text = String(game.description)
-	_status.text = ""
-	_backdrop.texture = _texture(String(game.background))
+	_status.text = game.get("problem", "")
+	_launch.disabled = not _status.text.is_empty()
+	_backdrop.texture = Catalog.picture(String(game.get("background", "")))
 	if _fade != null:
 		_fade.kill()
 	if animate:
@@ -196,15 +253,7 @@ func _select(id: String, animate := true) -> void:
 		_fade = create_tween()
 		_fade.tween_property(_backdrop, "modulate:a", 1.0, 0.22).set_trans(Tween.TRANS_QUAD)
 		Audio.se("ui_decide")
-	var cue := String(game.music)
-	if Audio.cues.has(cue):
-		Audio.cue(cue, {"sync": "now", "fade": 0.35})
-	elif Audio.cues.has("strategy"):
-		Audio.cue("strategy", {"sync": "now", "fade": 0.35})
-
-
-func _texture(path: String) -> Texture2D:
-	return load(path) as Texture2D if not path.is_empty() and ResourceLoader.exists(path) else null
+	Catalog.play_menu(game, Audio)
 
 
 func _update_clock() -> void:
@@ -213,7 +262,16 @@ func _update_clock() -> void:
 
 
 func _open_selected() -> void:
-	if _loading or not Bridge.select_game_profile(_selected):
+	if _loading:
+		return
+	Catalog.refresh_registered()
+	var game := Catalog.game(_selected)
+	if not String(game.get("problem", "")).is_empty():
+		_status.text = game.problem
+		_launch.disabled = true
+		return
+	if not Bridge.select_game_profile(_selected):
+		_status.text = "ゲームを開けません。登録元の game.json を確認してください。"
 		return
 	_loading = true
 	_launch.disabled = true
