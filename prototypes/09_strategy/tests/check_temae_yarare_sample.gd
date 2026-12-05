@@ -124,6 +124,8 @@ func _check_battle(stage: Dictionary) -> void:
 		"演出を片付け、戦場を描き続ける")
 	battle.queue_free()
 	await process_frame
+	# 荒天のループ音の解放をオーディオスレッドに渡してから終了する。
+	await create_timer(0.25).timeout
 
 
 func _check(condition: bool, message: String) -> bool:
