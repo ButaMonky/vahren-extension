@@ -1081,8 +1081,23 @@ func _save(path: String) -> bool:
 	if probs.is_empty():
 		_message("保存しました：%s" % path)
 	else:
-		_message("保存しました：%s（地図の検査で注意が %d 件。データ →「この地図」で確かめられます）" % [path, probs.size()])
+		_message("保存しました：%s（地図の検査で注意が %d 件。右下の一覧から、その場所へ飛べます）" % [path, probs.size()])
+	_show_check_problems(probs)
 	return true
+
+
+# 保存の時の地図の検査の注意を、右下の一覧に出す（無ければ閉じる、#823）。
+func _show_check_problems(probs: Array) -> void:
+	var panel = _ui.get_node_or_null("MapCheckProblems") if _ui != null else null
+	if probs.is_empty():
+		if panel != null:
+			panel.hide()
+		return
+	if panel == null:
+		panel = preload("map_check_problems.gd").new()
+		panel.editor = self
+		_ui.add_child(panel)
+	panel.show_results(probs)
 
 
 # 重ねた地図を従来の形式で書き出す。作業ファイルの未保存の印は保つ。
