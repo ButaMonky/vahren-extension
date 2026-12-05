@@ -1873,6 +1873,8 @@ func _push_record(rec: Dictionary, label: String) -> void:
 func _update_history_buttons() -> void:
 	history.byte_limit=_height_ui.settings.history_mb*1048576
 	if is_instance_valid(_height_ui.history_panel): _height_ui.history_panel.refresh()
+	if map != null and tool_i >= 0 and tool_i < tools.size() and tools[tool_i].has_method("refresh_after_history"):
+		tools[tool_i].refresh_after_history()
 	if undo_button == null:
 		return
 	undo_button.disabled = history.undo_count() == 0

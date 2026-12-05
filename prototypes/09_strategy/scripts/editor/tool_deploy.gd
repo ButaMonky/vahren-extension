@@ -11,6 +11,8 @@ var line_formation := false
 var hold_position := false
 var _opt_box: VBoxContainer
 var _blocked_note: Label
+var _preview_revision := -1
+var _preview_by_surface := {}
 const BLOCKED_COLOR := Color(1.0, 0.35, 0.3, 0.95)
 
 
@@ -25,6 +27,7 @@ func build_options(box: VBoxContainer) -> void:
 
 
 func build_item_options(box: VBoxContainer) -> void:
+	_preview_by_surface.clear()
 	_opt_box = VBoxContainer.new()
 	box.add_child(_opt_box)
 	_build_opts()
@@ -176,6 +179,12 @@ func _update_blocked_note() -> void:
 	_blocked_note.show()
 
 
+# 履歴の確定・取り消し・やり直し後に、設定欄と次の描画に反映する。
+func refresh_after_history() -> void:
+	_preview_by_surface.clear()
+	_update_blocked_note()
+
+
 # 区域の枠に重ねて、中の通れないマスに赤い斜線を引く（引いている途中の四角にも）。
 func draw_projected_preview(node: Node2D, surface) -> void:
 	super.draw_projected_preview(node, surface)
@@ -188,22 +197,61 @@ func draw_projected_preview(node: Node2D, surface) -> void:
 		if selected < 0 or selected >= arr.size():
 			return
 		rect = item_rect(arr[selected])
-	rect = rect.intersection(Rect2i(0, 0, editor.map.width, editor.map.height))
-	if not rect.has_area() or rect.get_area() > 4096:
+	rect = rect.intersection(_visible_bounds(surface))
+	if not rect.has_area():
 		return
-	for c in blocked_cells(rect):
-		var quad := _cell_quad(c, surface)
-		node.draw_line(quad[0], quad[2], BLOCKED_COLOR, 1.5)
-		node.draw_line(quad[1], quad[3], BLOCKED_COLOR, 1.5)
-		quad.append(quad[0])
-		node.draw_polyline(quad, Color(BLOCKED_COLOR, 0.6), 1.0)
+	if _preview_revision != editor.revision:
+		_preview_revision = editor.revision
+		_preview_by_surface.clear()
+	var pane: int = surface.get_instance_id()
+	var origin: Vector2 = surface.to_screen(0, 0, 0)
+	var basis := Transform2D(surface.to_screen(1, 0, 0) - origin,
+		surface.to_screen(0, 1, 0) - origin, origin)
+	var preview: Dictionary = _preview_by_surface.get(pane, {})
+	if preview.is_empty() or preview.rect != rect or preview.basis != basis:
+		preview = _preview_lines(rect, surface)
+		preview.rect = rect
+		preview.basis = basis
+		_preview_by_surface[pane] = preview
+	if not preview.crosses.is_empty():
+		node.draw_multiline(preview.crosses, BLOCKED_COLOR, 1.5)
+		node.draw_multiline(preview.edges, Color(BLOCKED_COLOR, 0.6), 1.0)
 
 
+# 動いていない画面では前に求めた線を使い、斜線と外枠をそれぞれまとめて描く。
+func _preview_lines(rect: Rect2i, surface) -> Dictionary:
+	var crosses := PackedVector2Array()
+	var edges := PackedVector2Array()
+	for cell in blocked_cells(rect):
+		var quad := _cell_quad(cell, surface)
+		crosses.append_array(PackedVector2Array([quad[0], quad[2], quad[1], quad[3]]))
+		edges.append_array(PackedVector2Array([quad[0], quad[1], quad[1], quad[2],
+			quad[2], quad[3], quad[3], quad[0]]))
+	return {"crosses": crosses, "edges": edges}
+
+
+# 斜めでは、画面の四隅を高さ0と255の両方で地図に戻し、高い地面も含める。
+func _visible_bounds(surface) -> Rect2i:
+	if surface != editor:
+		return surface.visible_map_bounds()
+	var origin: Vector2 = editor.to_screen(0, 0, 0)
+	var to_map := Transform2D(editor.to_screen(1, 0, 0) - origin,
+		editor.to_screen(0, 1, 0) - origin, origin).affine_inverse()
+	to_map = to_map * editor.get_canvas_transform().affine_inverse()
+	var screen: Rect2 = editor._map_space.get_global_rect()
+	var relief: Vector2 = origin - editor.to_screen(0, 0, 255)
+	var bounds := Rect2(to_map * screen.position, Vector2.ZERO)
+	for point: Vector2 in [screen.position, Vector2(screen.end.x, screen.position.y),
+			screen.end, Vector2(screen.position.x, screen.end.y)]:
+		bounds = bounds.expand(to_map * point)
+		bounds = bounds.expand(to_map * (point + relief * editor.camera.zoom))
+	var first := Vector2i(bounds.position.floor()) - Vector2i.ONE
+	var end := Vector2i(bounds.end.ceil()) + Vector2i.ONE
+	return Rect2i(first, end - first).intersection(Rect2i(0, 0, editor.map.width, editor.map.height))
+
+
+# 地面を描く座標と同じ四隅を使うので、斜線が坂や高所の上に載る。
 func _cell_quad(c: Vector2i, surface) -> PackedVector2Array:
-	if surface == editor and editor.view_mode == "top":
-		var s: Vector2 = editor.TOP_CELL
-		var p := Vector2(c) * s
-		return PackedVector2Array([p, p + Vector2(s.x, 0), p + s, p + Vector2(0, s.y)])
 	var h: PackedFloat32Array = surface.corners(c)
 	return PackedVector2Array([surface.to_screen(c.x, c.y, h[0]), surface.to_screen(c.x + 1, c.y, h[1]),
 		surface.to_screen(c.x + 1, c.y + 1, h[2]), surface.to_screen(c.x, c.y + 1, h[3])])
