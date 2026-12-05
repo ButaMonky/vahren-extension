@@ -31,6 +31,59 @@ class State:
 		return state
 
 
+# 粒が生まれた時刻を変換する。待ちの累計をフレームごとに一度だけ作る。
+class BirthTimeline:
+	var _origin: float
+	var _stops := PackedFloat64Array()
+	var _waits := PackedFloat64Array()
+	var _arrivals := PackedFloat64Array()
+	var _departures := PackedFloat64Array()
+	var _wait_sums := PackedFloat64Array([0.0])
+
+	# 入れ子の台本時刻に対し、親の停止点を含む経過時間を扱う。
+	func _init(clock: Dictionary) -> void:
+		_origin = float(clock.get("origin", 0.0))
+		var stops: PackedFloat64Array = clock.get("stops", PackedFloat64Array())
+		var waits: PackedFloat64Array = clock.get("waits", PackedFloat64Array())
+		var total := 0.0
+		for i in mini(stops.size(), waits.size()):
+			var wait := waits[i]
+			if wait == 0.0:
+				continue
+			var stop := stops[i]
+			_stops.append(stop)
+			_waits.append(wait)
+			_arrivals.append(stop + total)
+			total += wait
+			_departures.append(stop + total)
+			_wait_sums.append(total)
+
+	# 停止点のちょうど上では、クリックを待ち始めた瞬間に変換する。
+	func elapsed_on_arrival(local_time: float) -> float:
+		var parent_time := local_time + _origin
+		return parent_time + _wait_sums[_stops.bsearch(parent_time)]
+
+	# 停止点のちょうど上では、記録されている待ち時間も足す。
+	func elapsed_after_wait(local_time: float) -> float:
+		var parent_time := local_time + _origin
+		return parent_time + _wait_sums[_stops.bsearch(parent_time, false)]
+
+	# 待ちの中の時刻を停止点へ戻す。解除の瞬間も同じ停止点にいる。
+	func local_at_elapsed(elapsed: float) -> float:
+		var prior := _arrivals.bsearch(elapsed, false)
+		if prior > 0 and elapsed <= _departures[prior - 1]:
+			return _stops[prior - 1] - _origin
+		return elapsed - _wait_sums[prior] - _origin
+
+
+	# 同じ台本時刻で再描画を省けるかを、そこで既に終えた待ちと原点で判定する。
+	func completed_wait_signature(local_time: float) -> Array:
+		var prior := _stops.bsearch(local_time + _origin)
+		if prior == 0:
+			return [_origin]
+		return [_origin, _stops.slice(0, prior), _waits.slice(0, prior)]
+
+
 static func stop_markers(shot: Dictionary) -> Array:
 	var markers: Array = shot.get("markers", []).filter(
 		func(marker: Dictionary) -> bool: return marker.get("kind") == KIND_STOP)

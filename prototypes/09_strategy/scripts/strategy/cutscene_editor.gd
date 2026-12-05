@@ -834,7 +834,7 @@ class Timeline extends Control:
 				for x in range(floori(visible_band.position.x), floori(visible_band.end.x) - 6, 8):
 					draw_line(Vector2(x, band.end.y), Vector2(x + 6, band.position.y), Color("#a7a0b285"))
 			draw_string(font, Vector2(103, top + 17), "%02d  %s%s%s" % [i + 1, "↻ " if track.get("loop", false) else "",
-				"∞ " if track.get("run_during_wait", false) else "", workbench._preview_track_label(track)], 0, LABELS - 108, 14, label_ink)
+				"∞ " if workbench._wait_clock_owner(track).get("run_during_wait", false) else "", workbench._preview_track_label(track)], 0, LABELS - 108, 14, label_ink)
 			if i == workbench.selected:
 				var origin := Cuts.key_origin(track)
 				for pair: Array in track.get("keys", {}).get(workbench.channel, []):
@@ -2843,13 +2843,30 @@ func _refresh_term_style() -> void:
 	_sync_timeline()
 
 
+# 子粒の動きは、連鎖を始めた発生器の設定にそろえる。
+func _wait_clock_owner(track: Dictionary) -> Dictionary:
+	var owner := track
+	for _step in Cuts.Followups.MAX_DEPTH:
+		if not owner.has("followup"):
+			break
+		var parent := KeyTools.track_index(shot, owner.followup.parent)
+		if parent < 0:
+			break
+		owner = shot.tracks[parent]
+	return owner
+
+
 func _track_settings(track: Dictionary) -> void:
 	_length_field()
 	var run := CheckBox.new()
 	run.name = &"StoryRunDuringWait"
 	run.text = Terms.text("track.run_during_wait")
 	run.tooltip_text = "炎のゆらめきや回る飾りなど、クリック待ちで止まっている間も動かしたい物に付けます。"
-	run.button_pressed = track.get("run_during_wait", false)
+	var owner := _wait_clock_owner(track)
+	run.button_pressed = owner.get("run_during_wait", false)
+	if track.has("followup"):
+		run.disabled = true
+		run.tooltip_text = "子粒は最初の発生器の設定に従います。待ち中の動きは「%s」で設定します。" % owner.get("title", owner.id)
 	_fields.add_child(run)
 	run.toggled.connect(func(value: bool):
 		var before := _edit_view()
