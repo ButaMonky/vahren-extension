@@ -2186,6 +2186,9 @@ func deploy_caption(d: Dictionary) -> String:
 	var title := String(d.get("name", "")).strip_edges()
 	if title.is_empty() or title in ["attack", "defend", "arrive"]:
 		return deploy_label(d)
+	# 名前に役割の言葉（「西の攻め側」など）が入っていれば、同じ言葉を重ねずに陣営だけ添える（#836）。
+	if title.contains("攻め側") or title.contains("守り側") or title.contains("到着"):
+		return title if int(d["team"]) < 0 else "%s（%s）" % [title, ["青", "赤"][int(d["team"])]]
 	return "%s（%s）" % [title, deploy_label(d)]
 
 
