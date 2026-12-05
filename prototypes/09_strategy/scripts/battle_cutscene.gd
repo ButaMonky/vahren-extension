@@ -9,6 +9,46 @@ const MIN_LAYER_ORDER := -1000
 const MAX_LAYER_ORDER := 1000
 
 
+# 同じ立ち絵を使う帯をまとめて役者に差し替える。必要な動きが足りなければ既定の立ち絵を使う。
+static func cast_shot(shot: Dictionary, slot: String, motion: Dictionary) -> Dictionary:
+	if slot.is_empty() or motion.is_empty():
+		return shot
+	var source := ""
+	for track: Variant in shot.get("tracks", []):
+		if track is Dictionary and track.get("id") == slot and track.get("kind") == "portrait":
+			source = String(track.get("source", ""))
+			break
+	if source.get_extension().to_lower() != "json" or source == motion.path:
+		return shot
+	var indices: Array[int] = []
+	for i: int in shot.tracks.size():
+		var track: Variant = shot.tracks[i]
+		if not track is Dictionary or track.get("kind") != "portrait" or track.get("source") != source:
+			continue
+		if not _actor_has_values(track, "clip", motion.data.clips) \
+				or not _actor_has_values(track, "expression", motion.data.get("expressions", {})):
+			return shot
+		indices.append(i)
+	var cast := shot.duplicate(true)
+	for i: int in indices:
+		cast.tracks[i].source = motion.path
+	return cast
+
+
+# 帯の初期値と途中のキーのどちらでも、役者の素材にある名前を使う。
+static func _actor_has_values(track: Dictionary, field: String, available: Dictionary) -> bool:
+	var value := String(track.get("properties", {}).get(field, ""))
+	if not value.is_empty() and not available.has(value):
+		return false
+	for key: Variant in track.get("keys", {}).get(field, []):
+		if not key is Array or key.size() < 2:
+			continue
+		var name := String(key[1])
+		if not name.is_empty() and not available.has(name):
+			return false
+	return true
+
+
 # 会話の終了後に切り替える人材と形。未入力の草稿や停止なしの演出では何も変えない。
 static func awakening(track: Dictionary) -> Dictionary:
 	if track.get("type") != "cutscene" or track.get("pause_battle") != true:

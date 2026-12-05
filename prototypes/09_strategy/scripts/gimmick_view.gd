@@ -267,6 +267,12 @@ func _append_active_gimmicks() -> void:
 					it["sprites"] = list
 				"cutscene":
 					if BattleCutscene.playable(tr.get("shot")):
+						var person := String(tr.get("cast_person", ""))
+						if not timeline_preview and not person.is_empty():
+							tr = tr.duplicate()
+							tr.shot = BattleCutscene.cast_shot(tr.shot, String(tr.get("cast_portrait", "")),
+								sim.battle_person_motion(person))
+							it.tr = tr
 						var at := maxf(0.0, float(tr.get("at", 0.0)))
 						if battle_dialogue_enabled and tr.get("pause_battle", false) == true:
 							_dialogue_cues.append({"id": "%d/%d" % [_seen_gimmicks - 1, index],

@@ -825,6 +825,12 @@ func battle_person_state(id: String) -> String:
 	return state
 
 
+# 元の人材本人の戦闘用ボーン素材を返す。戦闘不能後の後任隊長は参照しない。
+func battle_person_motion(id: String) -> Dictionary:
+	var unit := _person_unit(id)
+	return motion_rigs.get(utype[unit], {}) if unit >= 0 and unit < utype.size() else {}
+
+
 # 本人が倒れていても、元の出撃枠の生存兵には撤退を指示できる。
 func withdraw_person_squad(person: String) -> void:
 	var squads: Array = _battle_person_slots.get(person, [])

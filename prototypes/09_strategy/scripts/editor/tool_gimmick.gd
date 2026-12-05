@@ -566,6 +566,7 @@ func _build_props() -> void:
 		_props.add_child(editor.make_note(String(tr.get("shot_name", "演出を選んでください。"))))
 		_props.add_child(editor._button("演出を読み込む…", _choose_cutscene_file.bind(tr)))
 		_add_cutscene_order(tr)
+		_add_cutscene_cast(tr)
 		var pause := CheckBox.new()
 		pause.name = "BattleCutscenePause"
 		pause.text = "演出中は戦闘を止める"
@@ -609,6 +610,53 @@ func _build_props() -> void:
 			persistent.tooltip_text = "変身した本人が生きて戻ると、次の出撃でも新しい兵種と技を使います。"
 			persistent.toggled.connect(func(enabled: bool): _set_field(tr, "awakening_persistent", enabled))
 			fields.add_child(persistent)
+
+
+# 台本にあるボーンの立ち絵から差し替える素材を選び、出撃した人材をIDで指定する。
+func _add_cutscene_cast(track: Dictionary) -> void:
+	var cast := FoldableContainer.new()
+	cast.title = "戦闘に出た人材の立ち絵を使う"
+	cast.folded = String(track.get("cast_person", "")).is_empty()
+	var fields := VBoxContainer.new()
+	cast.add_child(fields)
+	_props.add_child(cast)
+	var person := LineEdit.new()
+	person.name = "BattleCutsceneCastPerson"
+	person.placeholder_text = "人材ID（空欄なら台本の立ち絵）"
+	person.text = String(track.get("cast_person", ""))
+	var save := func():
+		var value := person.text.strip_edges()
+		if track.get("cast_person", "") != value:
+			_set_field(track, "cast_person", value)
+	person.text_submitted.connect(func(_text: String): save.call())
+	person.focus_exited.connect(save)
+	fields.add_child(editor.make_label("立ち絵を使う人材"))
+	fields.add_child(person)
+	var choices := OptionButton.new()
+	choices.name = "BattleCutsceneCastPortrait"
+	choices.add_item("台本の立ち絵を差し替えない")
+	choices.set_item_metadata(0, "")
+	var current := String(track.get("cast_portrait", ""))
+	var sources := {}
+	for row: Variant in track.get("shot", {}).get("tracks", []):
+		if not row is Dictionary or not row.get("id") is String:
+			continue
+		var path := String(row.get("source", ""))
+		if row.get("kind") != "portrait" or path.get_extension().to_lower() != "json":
+			continue
+		if not sources.has(path):
+			choices.add_item(String(row.get("name", row.id)) + "（" + path.get_file() + "）")
+			choices.set_item_metadata(choices.item_count - 1, row.id)
+			sources[path] = choices.item_count - 1
+		if row.id == current:
+			choices.select(sources[path])
+	if not current.is_empty() and choices.selected == 0:
+		fields.add_child(editor.make_note("前に選んだ立ち絵の帯が見つかりません。差し替える帯を選び直してください。"))
+	choices.item_selected.connect(func(index: int):
+		_set_field(track, "cast_portrait", choices.get_item_metadata(index)))
+	fields.add_child(editor.make_label("差し替える立ち絵"))
+	fields.add_child(choices)
+	fields.add_child(editor.make_note("同じ素材を使う帯をまとめて差し替えます。人材に必要な動き・表情がなければ台本の立ち絵を使います。"))
 
 
 # 重ねたい演出だけに順番を保存する。
