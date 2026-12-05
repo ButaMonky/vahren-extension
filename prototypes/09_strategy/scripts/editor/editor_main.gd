@@ -1152,9 +1152,20 @@ func _open_test_battle_setup() -> void:
 		dialog.map = BattleMap.new()
 		dialog.map.setup(tool.preview_map_for_save(), map.common_terrain_defs, map.rules, map.common_object_defs, map.terrain_library_root)
 	dialog.units = DataLoader.units_for({})
+	dialog.edit_deployment = _open_trial_deployment_tool
 	dialog.launch = func(setup: Dictionary) -> bool: return _test_motion_battle({}, setup, dialog.work)
 	add_child(dialog)
 	dialog.popup_centered(Vector2i(620, 290))
+
+
+# 編成の案内から、足りない側の配置区域を引く道具へ移る。
+func _open_trial_deployment_tool(role: String, direction: String) -> void:
+	var index: int = _tool_numbers.tool_deploy
+	var tool = tools[index]
+	tool.role = role
+	tool.dir = direction
+	tool.team = -1
+	set_mode("region", index)
 
 
 func _test_motion_battle(motion_preview: Dictionary, test_setup: Dictionary = {}, trial_work: Dictionary = {}) -> bool:

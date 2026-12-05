@@ -41,26 +41,55 @@ func _run() -> void:
 	if _check(dialog != null, "編成の窓を開く"):
 		var direction := dialog.find_child("TrialAttackDirection", true, false) as OptionButton
 		var note := dialog.find_child("TrialZoneNote", true, false) as Label
+		var dots := dialog.find_child("TrialPlacementPreview", true, false) as Control
 		_check(direction.get_item_text(0) == "西（区域あり）", "区域のある方角が先頭に「（区域あり）」で並ぶ")
 		_check(String(direction.get_item_metadata(direction.selected)) == "west", "前回が東でも、区域のある西を選ぶ")
 		_check(note.visible and note.text.contains("守り側の配置区域がありません") and not note.text.contains("攻め側の配置区域がありません"), "守り側の区域が無いことを知らせる")
+		var west := Vector2.ZERO
+		if _check(dots != null and dots.markers.size() == 2, "初期編成の2部隊を小地図に表示する"):
+			west = dots.markers[0].at
+			_check(Rect2i(2, 4, 5, 6).has_point(Vector2i(west.floor())), "攻めの点が指定された西の区域に出る")
 		for i in direction.item_count:
 			if direction.get_item_metadata(i) == "east":
 				direction.select(i)
 				direction.item_selected.emit(i)
 		_check(note.text.contains("東の攻め側の配置区域がありません") and note.text.contains("東の端"), "区域の無い東を選ぶと、東の端に並ぶと知らせる")
-		dialog.get_cancel_button().pressed.emit()
+		if dots != null and dots.markers.size() == 2:
+			_check(dots.markers[0].at.x > west.x and dots.markers[0].team == 0 and dots.markers[1].team == 1,
+				"東を選ぶと攻めの点が東へ移り、攻めと守りを区別する")
+			(dialog.find_child("TrialAddAttack", true, false) as Button).pressed.emit()
+			_check(dots.markers.size() == 3, "攻めの部隊を足すと小地図の点も増える")
+		var jump := dialog.find_child("TrialEditDeployment", true, false) as Button
+		if _check(jump != null and jump.visible, "区域が足りない場合に配置区域の道具へのボタンを出す"):
+			var capture := OS.get_environment("VAHREN_TRIAL_DEPLOY_CAPTURE")
+			if not capture.is_empty() and DisplayServer.get_name() != "headless":
+				await process_frame
+				await RenderingServer.frame_post_draw
+				_check(root.get_texture().get_image().save_png(capture) == OK, "小地図と区域へ移るボタンを画面写真に残す")
+			jump.pressed.emit()
+			await process_frame
+			_check(editor.find_child("TestBattleSetup", true, false) == null and editor.mode == "region"
+				and editor.tool_i == editor._tool_numbers.tool_deploy, "編成窓を閉じて区域・配置の配置区域の道具へ移る")
+		else:
+			dialog.get_cancel_button().pressed.emit()
 		await process_frame
 
 	# 2) 東の攻め側と守り側の区域がそろった地図では、知らせは出ない。
 	_write([_zone(0, "attack", "east", Rect2i(26, 8, 5, 6)), _zone(1, "defend", "any", Rect2i(10, 8, 6, 6))], FIXTURE_FULL)
 	_check(editor.open_tab(FIXTURE_FULL) >= 0, "区域のそろった地図を開く")
+	editor.map.deploy[0].team = -2
+	editor.map.deploy[1].team = -2
+	editor.set_mode("object")
 	await process_frame
 	dialog = await _open_from_map_menu(editor)
 	if _check(dialog != null, "編成の窓をもう一度開く"):
 		var direction := dialog.find_child("TrialAttackDirection", true, false) as OptionButton
 		var note := dialog.find_child("TrialZoneNote", true, false) as Label
-		_check(String(direction.get_item_metadata(direction.selected)) == "east" and not note.visible, "区域がそろっていれば知らせは出ない（%s）" % note.text)
+		var dots := dialog.find_child("TrialPlacementPreview", true, false) as Control
+		_check(String(direction.get_item_metadata(direction.selected)) == "east" and not note.visible, "負の陣営番号も実際の配置どおり両陣営共通の区域として扱う（%s）" % note.text)
+		var jump := dialog.find_child("TrialEditDeployment", true, false) as Button
+		_check(jump != null and not jump.visible and dots != null and dots.markers.size() == 2,
+			"区域がそろっていれば案内を隠し、配置点は表示する")
 		dialog.get_cancel_button().pressed.emit()
 		await process_frame
 	DirAccess.remove_absolute(FIXTURE)
