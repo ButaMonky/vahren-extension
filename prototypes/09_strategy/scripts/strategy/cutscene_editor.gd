@@ -24,6 +24,7 @@ const ParticleCollisionEditor := preload("cutscene_particle_collision_editor.gd"
 const Waveform := preload("cutscene_waveform.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const MotionMaker := preload("res://scripts/editor/motion_maker.gd")
+const DropPaths := preload("res://scripts/editor/image_drop_paths.gd")
 const FrameClip := preload("cutscene_frame_clip.gd")
 const ParticlePresets := preload("cutscene_particle_presets.gd")
 const ParticlePreview := preload("cutscene_particle_preview.gd")
@@ -961,6 +962,7 @@ class Timeline extends Control:
 
 
 func _ready() -> void:
+	get_window().files_dropped.connect(_drop_portraits)
 	add_to_group("cutscene_terms")
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1743,8 +1745,7 @@ func add_track(kind: String, insert_at := -1) -> void:
 	if REGION_EFFECTS.has(kind) and _region_effect_count(kind) >= int(REGION_EFFECTS[kind].limit):
 		return
 	var before := _edit_view()
-	var track := {"id": _id(kind), "kind": kind, "start": 0.0, "end": shot.duration,
-		"source": "", "properties": {}, "keys": {}}
+	var track := _new_track(kind)
 	if kind == Cuts.REGION_GRAYSCALE:
 		track.region = Cuts.GRAYSCALE_DEFAULT_RECT.duplicate()
 		track.enabled = true
@@ -1761,6 +1762,44 @@ func add_track(kind: String, insert_at := -1) -> void:
 	_settings_open = true
 	select_track(index)
 	_changed("トラックを追加（%s）" % Cuts.KINDS[kind], before)
+
+
+# 選んだ場面に、手動の追加と同じ長さ・初期値の帯を作る。
+func _new_track(kind: String, source := "") -> Dictionary:
+	return {"id": _id(kind), "kind": kind, "start": 0.0, "end": shot.duration,
+		"source": source, "properties": {}, "keys": {}}
+
+
+# ドロップ一回の画像を各一枚の立ち絵として追加し、履歴も一件にまとめる。
+func _drop_portraits(paths: PackedStringArray) -> void:
+	if not is_visible_in_tree() or shot.is_empty():
+		return
+	var owner_window := get_window()
+	var exclusive := owner_window.get_last_exclusive_window()
+	if exclusive != null and exclusive != owner_window:
+		return
+	var hovered := get_viewport().gui_get_hovered_control()
+	if not get_global_rect().has_point(get_global_mouse_position()):
+		return
+	if hovered != null and hovered != self and not is_ancestor_of(hovered):
+		return
+	var images := DropPaths.collect(paths)
+	if images.is_empty():
+		return
+	for path in images:
+		if not FrameClip.readable_png(path):
+			_show_track_status("PNGを開けませんでした　" + path.get_file())
+			return
+	_finish_current_gesture()
+	pause()
+	var before := _edit_view()
+	for path in images:
+		var track := _new_track("portrait", ProjectSettings.localize_path(path))
+		track.name = path.get_file().get_basename()
+		shot.tracks.append(track)
+	_settings_open = true
+	select_track(shot.tracks.size() - 1)
+	_changed("画像を立ち絵の帯として追加", before, true)
 
 
 # 画面の読み取り順を一意にするため、一つの場面につき一つに絞る。
@@ -3184,6 +3223,7 @@ func _open_scene_motion() -> void:
 	window.exclusive = true
 	window.min_size = Vector2i(1040, 580)
 	window.visible = false
+	window.force_native = true
 	add_child(window)
 	var maker := MotionMaker.new()
 	maker.name = &"StoryMotionEditorMaker"
