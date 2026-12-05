@@ -32,6 +32,7 @@ var _stop_state := Clock.State.new()
 var _continue: Button
 var _shot_active := false
 var _dialogue_index := 0
+var _dialogue_voice: AudioStreamPlayer
 
 
 func _ready() -> void:
@@ -40,6 +41,12 @@ func _ready() -> void:
 	_canvas = Canvas.new()
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_canvas)
+	_dialogue_voice = AudioStreamPlayer.new()
+	_dialogue_voice.name = &"ScenarioDialogueVoice"
+	add_child(_dialogue_voice)
+	visibility_changed.connect(func():
+		if not is_visible_in_tree():
+			_stop_dialogue_voice())
 	_footer_margin = MarginContainer.new()
 	_footer_margin.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	add_child(_footer_margin)
@@ -56,6 +63,10 @@ func _ready() -> void:
 	_footer = VBoxContainer.new()
 	plate.add_child(_footer)
 	set_process(false)
+
+
+func _exit_tree() -> void:
+	_stop_dialogue_voice()
 
 
 func begin(document: Dictionary, facts: Dictionary, previous := {}) -> bool:
@@ -121,6 +132,7 @@ func _advance() -> void:
 
 
 func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0) -> void:
+	_stop_dialogue_voice()
 	var node := flow.current()
 	var was_playing := _shot_active
 	_shot_active = false
@@ -216,7 +228,35 @@ func _show_dialogue(node: Dictionary, index: Variant) -> void:
 	_text(line.text, 20, &"ScenarioDialogueText", content)
 	var next := _button("次へ", _advance_dialogue.bind(node.id, _dialogue_index), CONNECT_ONE_SHOT, content)
 	next.name = &"ScenarioDialogueNext"
+	_play_dialogue_voice(line.get("voice", ""))
 	_emit_state()
+
+
+func _play_dialogue_voice(source: String) -> void:
+	var stream := load_dialogue_voice(source)
+	if stream != null:
+		_dialogue_voice.stream = stream
+		_dialogue_voice.play()
+
+
+static func load_dialogue_voice(source: String) -> AudioStream:
+	if source.strip_edges().is_empty():
+		return null
+	var stream := Canvas.load_audio(Rig.image_path(Canvas.SOURCE_BASE, source))
+	# 読み込んだ素材のループが有効でも、台詞では一度だけ鳴らす。
+	if stream is AudioStreamWAV and stream.loop_mode != AudioStreamWAV.LOOP_DISABLED:
+		stream = stream.duplicate() as AudioStreamWAV
+		stream.loop_mode = AudioStreamWAV.LOOP_DISABLED
+	elif (stream is AudioStreamOggVorbis or stream is AudioStreamMP3) and stream.loop:
+		stream = stream.duplicate() as AudioStream
+		stream.loop = false
+	return stream
+
+
+func _stop_dialogue_voice() -> void:
+	if is_instance_valid(_dialogue_voice):
+		_dialogue_voice.stop()
+		_dialogue_voice.stream = null
 
 
 # 選んだ表情が欠けているときは、既定の絵が読める場合だけ表示する。

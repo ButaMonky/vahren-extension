@@ -10,6 +10,8 @@ const Flow := preload("scenario_event.gd")
 const SINGLE_NEXT_KINDS := ["shot", "dialogue", "lua_effect"]
 const Player := preload("scenario_event_view.gd")
 const Shot := preload("cutscene_editor.gd")
+const Canvas := preload("cutscene_canvas.gd")
+const MotionRig := preload("res://scripts/motion_rig.gd")
 const Composition := preload("cutscene_composition.gd")
 const Cuts := preload("cutscene_sample.gd")
 const StrategyCore := preload("core.gd")
@@ -63,6 +65,7 @@ var edit_state := EditState.new()
 var event_index := -1
 var node_index := -1
 var _dialogue_index := 0
+var _voice_preview: AudioStreamPlayer
 var _events: OptionButton
 var _nodes: ItemList
 var _new_kind: OptionButton
@@ -211,6 +214,17 @@ func select_node(i: int) -> void:
 	_fill_node_list()
 	_rebuild()
 
+
+func focus_dialogue_line(index: int) -> void:
+	if _node().get("kind") == "dialogue" and index >= 0 and index < Flow.dialogue_lines(_node()).size():
+		_dialogue_index = index
+		_rebuild()
+
+
+func _stop_dialogue_voice() -> void:
+	if _voice_preview != null:
+		_voice_preview.stop()
+		_voice_preview.stream = null
 
 # 場面の一覧を作り直す。最初の場面からたどれない場面には印を付ける（#854）。
 func _fill_node_list() -> void:
@@ -400,6 +414,7 @@ func _new_id(prefix: String, values: Array) -> String:
 
 
 func _rebuild() -> void:
+	_stop_dialogue_voice()
 	for c in _fields.get_children():
 		_fields.remove_child(c)
 		c.queue_free()
@@ -550,6 +565,7 @@ func _dialogue_editor(node: Dictionary) -> void:
 		order.set_item_tooltip(_dialogue_index, value)
 		if not node.has("lines"):
 			node.text = value).name = &"ScenarioDialogueLineText"
+	_dialogue_voice_editor(node, lines, line)
 	var actions := HBoxContainer.new()
 	_fields.add_child(actions)
 	_button(actions, "台詞を足す", func():
@@ -563,6 +579,66 @@ func _dialogue_editor(node: Dictionary) -> void:
 		lines.remove_at(_dialogue_index)
 		_rebuild()
 		_changed()).disabled = lines.size() <= 1
+
+
+# 音声の参照は台詞と一緒に保存し、選んだ行だけを試聴できる。
+func _dialogue_voice_editor(node: Dictionary, lines: Array, line: Dictionary) -> void:
+	var row := HBoxContainer.new()
+	_fields.add_child(row)
+	_label(row, "音声")
+	var source := String(line.get("voice", ""))
+	var file := _label(row, "未設定" if source.is_empty() else source.get_file())
+	file.name = &"ScenarioDialogueVoiceFile"
+	file.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	file.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	file.tooltip_text = source
+	_button(row, "音声を選ぶ…", _choose_dialogue_voice.bind(node, lines, line))
+	_button(row, "試聴", _listen_dialogue_voice.bind(source)).disabled = source.is_empty()
+	_button(row, "解除", func():
+		line.erase("voice")
+		_rebuild()
+		_changed()).disabled = source.is_empty()
+
+
+func _choose_dialogue_voice(node: Dictionary, lines: Array, line: Dictionary) -> void:
+	var dialog := FileDialog.new()
+	dialog.title = "台詞の音声を選ぶ"
+	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.filters = PackedStringArray(["*.wav, *.ogg, *.mp3 ; 音声"])
+	var source := String(line.get("voice", ""))
+	dialog.current_dir = ProjectSettings.globalize_path("res://library/") if source.is_empty() \
+		else ProjectSettings.globalize_path(MotionRig.image_path(Canvas.SOURCE_BASE, source)).get_base_dir()
+	dialog.file_selected.connect(func(path: String):
+		dialog.queue_free()
+		var problem := Authoring.Assets.new().replacement_problem("audio", path)
+		if not problem.is_empty():
+			_status.text = problem
+			return
+		line.voice = ProjectSettings.localize_path(path)
+		node.lines = lines
+		_rebuild()
+		_changed())
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered_ratio(0.65)
+
+
+func _listen_dialogue_voice(source: String) -> void:
+	if _voice_preview != null and _voice_preview.playing:
+		_voice_preview.stop()
+		_voice_preview.stream = null
+		return
+	var sample := Player.load_dialogue_voice(source)
+	if sample == null:
+		_status.text = "この音声を開けません。音声を選び直してください。"
+		return
+	if _voice_preview == null:
+		_voice_preview = AudioStreamPlayer.new()
+		_voice_preview.name = &"ScenarioDialogueVoicePreview"
+		add_child(_voice_preview)
+	_voice_preview.stream = sample
+	_voice_preview.play()
 
 
 # 台詞から人材の顔を参照するので、配布作品にも同じ素材を一つだけ入れる。
@@ -1013,6 +1089,7 @@ func _play(from_selected := false) -> void:
 	if not invalid.is_empty():
 		_status.text = invalid
 		return
+	_stop_dialogue_voice()
 	_shot.pause()
 	_preview_relations.clear()
 	_preview_timed_truces.clear()

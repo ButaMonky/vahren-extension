@@ -1634,6 +1634,8 @@ func _focus_event_issue(events: EventEditor, issue: Dictionary) -> void:
 	if scene < 0:
 		return
 	events.select_node(scene)
+	if issue.has("dialogue_line"):
+		events.focus_dialogue_line(int(issue.dialogue_line))
 	var track: int = issue.get("track", -1)
 	if nodes[scene].kind == "shot" and track >= 0 and track < nodes[scene].shot.get("tracks", []).size():
 		events._shot.select_track(track)
@@ -1718,6 +1720,8 @@ func _open_asset_repair(issue: Dictionary) -> void:
 	var preview: EventEditor = null
 	if issue.has("node") and issue.route != "repair_embedded":
 		preview = _open_events(issue.id, issue.node, int(issue.get("track", -1)))
+		if preview != null and issue.has("dialogue_line"):
+			preview.focus_dialogue_line(int(issue.dialogue_line))
 	var window := AssetRepairEditor.new()
 	window.issue = issue
 	window.apply_replacement = _apply_asset_replacement.bind(issue, preview)
