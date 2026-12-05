@@ -172,7 +172,7 @@ static func change_sources(shot: Dictionary, change: Callable, depth := 0) -> vo
 			for field: Dictionary in Cuts.Gpu.asset_fields(track):
 				var path: Variant = field.owner.get(field.key)
 				if path is String and not path.is_empty():
-					field.owner[field.key] = change.call(path, "image")
+					field.owner[field.key] = change.call(path, field.get("kind", "image"))
 			continue
 		var mask: Variant = track.get("mask")
 		if mask is Dictionary:
@@ -247,18 +247,28 @@ static func resolve_map(map: Dictionary, map_path: String) -> Dictionary:
 				return result
 		change_sources(shot, func(path: String, kind: String) -> String:
 			if not path.begins_with("./"):
-				if kind == "frame_png" and not Cuts.FrameClip.readable_png(Rig.image_path(STRATEGY_SOURCE, path)):
-					result.problem = "戦闘の演出素材が見つかりません：コマ送りの絵 " + path
+				if not _typed_asset_readable(Rig.image_path(STRATEGY_SOURCE, path), kind):
+					var label := "文字の書体 " if kind == "gpu_font" else "コマ送りの絵 "
+					result.problem = "戦闘の演出素材が見つかりません：" + label + path
 				return path
 			result.relative = true
 			var resolved := adjacent_asset_path(map_path, path)
 			if resolved.is_empty():
 				result.problem = "戦闘の演出素材の場所が正しくありません：" + path
 				return ""
-			if not FileAccess.file_exists(resolved) or (kind == "frame_png" and not Cuts.FrameClip.readable_png(resolved)):
+			if not FileAccess.file_exists(resolved) or not _typed_asset_readable(resolved, kind):
 				result.problem = "戦闘の演出素材が見つかりません：" + resolved
 			return resolved)
 	return result
+
+
+# 専用の絵と書体は、名前が合うだけでなく実際に開けることを確かめる。
+static func _typed_asset_readable(path: String, kind: String) -> bool:
+	if kind == "frame_png":
+		return Cuts.FrameClip.readable_png(path)
+	if kind == "gpu_font":
+		return Cuts.Gpu.load_font(path) != null
+	return true
 
 
 # トラックを表示する前に、共通の演出の形式を確かめる。

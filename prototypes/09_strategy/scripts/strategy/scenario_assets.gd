@@ -31,8 +31,8 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 	else:
 		payload[WORK_ID] = Crypto.new().generate_random_bytes(16).hex_encode()
 	for ref: Dictionary in _references(payload):
-		if ref.kind == "frame_png" and not _exists(_source_path(ref), ref.kind):
-			problem = "%s の画像を開けません：%s" % [ref.label, ref.path]
+		if ref.kind in ["frame_png", "gpu_font"] and not _exists(_source_path(ref), ref.kind):
+			problem = "%s の素材を開けません：%s" % [ref.label, ref.path]
 			return ERR_INVALID_DATA
 		ref.owner[ref.key] = _pack_external(ref.path, ref.kind)
 		if not problem.is_empty():
@@ -95,14 +95,14 @@ func resolve(data: Dictionary, root: String, allow_missing := false, check_map_h
 	for ref: Dictionary in _references(data):
 		var resolved := _resolve_path(ref.path, ref.kind, root, allow_missing, check_map_header)
 		ref.owner[ref.key] = resolved
-		if ref.kind == "frame_png" and ref.path.begins_with(PREFIX) and _embedded_frame_missing(ref, resolved):
+		if ref.kind in ["frame_png", "gpu_font"] and ref.path.begins_with(PREFIX) and _embedded_asset_missing(ref, resolved):
 			if allow_missing:
 				has_missing = true
 			else:
-				problem = "%s の画像を開けません：%s" % [ref.label, ref.path]
+				problem = "%s の%sを開けません：%s" % [ref.label, "書体" if ref.kind == "gpu_font" else "画像", ref.path]
 
 
-func _embedded_frame_missing(ref: Dictionary, resolved: String) -> bool:
+func _embedded_asset_missing(ref: Dictionary, resolved: String) -> bool:
 	var missing_only: bool = problem == "作品のフォルダーに素材が見つかりません：" + ref.path
 	return (problem.is_empty() or missing_only) and not _exists(resolved, ref.kind)
 
@@ -148,6 +148,8 @@ static func _source_path(ref: Dictionary) -> String:
 static func _exists(path: String, kind: String) -> bool:
 	if kind == "frame_png":
 		return Cuts.FrameClip.readable_png(path)
+	if kind == "gpu_font":
+		return Cuts.Gpu.load_font(path) != null
 	if FileAccess.file_exists(path):
 		return true
 	if kind == "image":
@@ -364,6 +366,9 @@ func replacement_problem(kind: String, path: String) -> String:
 		"audio":
 			if Canvas.load_audio(path) == null:
 				return "開けるWAV・OGG・MP3の音声を選んでください。"
+		"gpu_font":
+			if Cuts.Gpu.load_font(path) == null:
+				return "開けるTTF・OTF・TTCの書体を選んでください。"
 		"rig":
 			if path.get_extension().to_lower() != "json":
 				return "ボーン・動きから保存したJSONを選んでください。"
@@ -573,7 +578,7 @@ static func _shot_fields(out: Array[Dictionary], shot: Dictionary, parent: Dicti
 				_ref(out, track, "source", "audio", _with_field(context, "source", "音声"))
 			Cuts.GPU_PARTICLE:
 				for field: Dictionary in Cuts.Gpu.asset_fields(track):
-					_ref(out, field.owner, field.key, "image", _with_field(context, field.slot, field.label))
+					_ref(out, field.owner, field.key, field.get("kind", "image"), _with_field(context, field.slot, field.label))
 			Cuts.FRAME_CLIP:
 				var clip: Variant = track.get("frame_clip")
 				if not clip is Dictionary or not clip.get("images") is Array:
@@ -611,8 +616,9 @@ static func _ref(out: Array[Dictionary], owner: Dictionary, key: Variant, kind: 
 # ゲーム本体の相対参照と res:// は別環境にもある。外部ファイルだけをコピーする。
 func _pack_external(path: String, kind: String) -> String:
 	# 台帳付きの素材は本体の res:// にあっても作品へ同梱する。
-	if kind == "frame_png":
-		return _plan_copy(ProjectSettings.globalize_path(Rig.image_path(Canvas.SOURCE_BASE, path)).simplify_path(), "image")
+	if kind in ["frame_png", "gpu_font"]:
+		var source := ProjectSettings.globalize_path(Rig.image_path(Canvas.SOURCE_BASE, path)).simplify_path()
+		return _plan_copy(source, "image" if kind == "frame_png" else kind)
 	if path.begins_with("res://") or (not path.is_absolute_path() and not path.begins_with("user://")):
 		# 本体にある地図は従来の参照を保つ。同梱画像のある自作地図だけ一緒に運ぶ。
 		if kind == "map":

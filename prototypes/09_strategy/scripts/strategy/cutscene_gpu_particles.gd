@@ -14,6 +14,9 @@
 extends Node2D
 
 const Rig := preload("res://scripts/motion_rig.gd")
+const TextSource := preload("cutscene_gpu_text.gd")
+const FONT_EXTENSIONS := ["ttf", "otf", "ttc"]
+const MAX_FONT_BYTES := 64 * 1024 * 1024
 const SHADER := preload("res://shaders/cutscene_gpu_particles.gdshader")
 const MAX_PARTICLES := 200000
 const MAX_SOURCE_SAMPLES := 1000000
@@ -22,7 +25,7 @@ const CURVE_WIDTH := 64
 const DATA_WIDTH := 1024
 
 const BEHAVIORS := ["continuous", "explode"]
-const KINDS := ["point", "box", "ellipse", "line", "grid", "image"]
+const KINDS := ["point", "box", "ellipse", "line", "grid", "image", "text"]
 # sphere：3D の球の全方向へ散ったのを平面に映した形（花火のように中まで詰まって見える）。
 const DIRECTIONS := ["uniform", "directional", "bidirectional", "disc", "outwards", "inwards", "sphere"]
 const SHAPES := ["square", "circle", "sphere", "glow", "star", "sprite"]
@@ -70,6 +73,7 @@ const CURVE_DEFAULTS := {"size_over_life": 1.0, "opacity_over_life": 1.0, "veloc
 
 var config := {}
 var count := 0
+var source_texture: Texture2D
 var _instance: MultiMeshInstance2D
 var _material: ShaderMaterial
 var _wipe_material: ShaderMaterial
@@ -79,14 +83,26 @@ var _children: Node2D
 
 
 # 設定と（絵から出すときは）絵を渡して、粒を作る。原点（0,0）は絵の左上（絵が無いときは発生源の中心）。
-func setup(settings: Dictionary, texture: Texture2D = null, resolver := Callable()) -> String:
+func setup(settings: Dictionary, texture: Texture2D = null, resolver := Callable(),
+		font_resolver := Callable()) -> String:
 	var problem := validate(settings)
 	if not problem.is_empty():
 		return problem
 	var next := merged(settings)
 	var image: Image
 	var map_image: Image
-	if next.emitter.kind == "image":
+	if next.emitter.kind == "text":
+		var options: Dictionary = next.emitter.text
+		var font: Font
+		var font_path := String(options.get("font", ""))
+		if not font_path.is_empty():
+			font = font_resolver.call(font_path) if font_resolver.is_valid() else load_font(font_path)
+			if font == null:
+				return "文字に使う書体を開けません：%s" % font_path
+		texture = TextSource.texture(options, font)
+		if texture == null:
+			return "文字の絵を作れません。文字数と大きさ、書体を確認してください。"
+	if next.emitter.kind in ["image", "text"]:
 		var step := int(next.emitter.get("step", 1))
 		if texture == null:
 			return "発生源のPNGを選んでください。"
@@ -105,6 +121,7 @@ func setup(settings: Dictionary, texture: Texture2D = null, resolver := Callable
 	if (next.shape == "sprite" and sprite == null) or (kids.get("shape") == "sprite" and child_sprite == null):
 		return "粒に使うPNGを読み込めません。"
 	config = next
+	source_texture = texture if image != null else null
 	_image_size = Vector2(image.get_size()) if image != null else Vector2.ZERO
 	_wipe_material = null
 	_births = _make_births(image, map_image)
@@ -471,7 +488,7 @@ func _make_births(image: Image, map_image: Image) -> Array:
 	var emitter: Dictionary = config.emitter
 	var base_color := Color(config.color) if Color.html_is_valid(String(config.color)) else Color.WHITE
 	var points := []  # [位置（発生源の中での）, 色, 生まれた時刻]
-	if emitter.kind == "image":
+	if emitter.kind in ["image", "text"]:
 		points = _image_points(image, map_image, emitter, rng, base_color)
 	else:
 		var times := _birth_times(rng)
@@ -519,7 +536,7 @@ func _make_births(image: Image, map_image: Image) -> Array:
 				if rng.randf() < 0.5:
 					dir = -dir
 			"outwards", "inwards":
-				var away: Vector2 = p[0] - (_image_size * 0.5 if emitter.kind == "image" else Vector2.ZERO)
+				var away: Vector2 = p[0] - (_image_size * 0.5 if emitter.kind in ["image", "text"] else Vector2.ZERO)
 				var base_angle := away.angle() if away.length() > 0.001 else rng.randf() * TAU
 				var a := base_angle + (rng.randf() - 0.5) * spread
 				dir = Vector2(cos(a), sin(a)) * (1.0 if dir_mode == "outwards" else -1.0)
@@ -544,10 +561,13 @@ func _image_points(image: Image, map_image: Image, emitter: Dictionary, rng: Ran
 	var turb_amount := float(maps.get("turbulence", 0.0)) / 100.0
 	var birth_map := String(maps.get("birth", "none"))
 	var invert := bool(maps.get("invert", false))
+	var alpha_cutoff := 0.5
+	if emitter.kind == "text":
+		alpha_cutoff *= Color(emitter.text.get("color", "#ffffffff")).a
 	for y in range(0, image.get_height(), step):
 		for x in range(0, image.get_width(), step):
 			var c := image.get_pixel(x, y)
-			if c.a < 0.5:
+			if c.a <= 0.0 or c.a < alpha_cutoff:
 				continue
 			var along := (Vector2(x, y).dot(dir) - span.x) / maxf(span.y - span.x, 1e-4)
 			# ワイプの材質と同じ揺らぎ（升ごとに決まる）で、出る時刻をずらす。
@@ -914,11 +934,24 @@ static func _valid_keys(points: Array, axes: int, last_time: float, mode: String
 # 発生源の画像と、そこから使う明るさの地図の設定を調べる。
 static func _emitter_problem(emitter: Dictionary) -> String:
 	var problem := _typed_problem(emitter, {"kind": "point", "width": 0.0, "height": 0.0,
-		"x2": 0.0, "y2": 0.0, "columns": 1, "rows": 1, "fill": true, "step": 1, "maps": {}, "wipe": {}})
+		"x2": 0.0, "y2": 0.0, "columns": 1, "rows": 1, "fill": true, "step": 1, "maps": {}, "wipe": {}, "text": {}})
 	if not problem.is_empty():
 		return problem
 	if not KINDS.has(emitter.get("kind", "point")):
 		return "発生源の種類を選んでください。"
+	if emitter.get("kind") == "text":
+		var options: Dictionary = emitter.get("text", {})
+		problem = _typed_problem(options, {"value": "", "size": 96.0, "color": "", "style": "", "font": ""})
+		if not problem.is_empty():
+			return problem
+		var value := String(options.get("value", ""))
+		var size: Variant = options.get("size", 96)
+		if value.strip_edges().is_empty() or value.length() > 256 or value.count("\n") >= 6:
+			return "文字は空白以外を含む256文字・6行以内にしてください。"
+		if not _num(size, 8.0, 256.0) or not Color.html_is_valid(options.get("color", "#ffffffff")):
+			return "文字の大きさ（8〜256）と色を確認してください。"
+		if options.get("style", "regular") not in ["regular", "bold", "mono"] or not font_path_valid(options.get("font", "")):
+			return "標準・太字・等幅か、TTF・OTF・TTCの書体を選んでください。"
 	for field in ["columns", "rows", "step"]:
 		var value: Variant = emitter.get(field, 1)
 		if not _num(value, 1.0, 4096.0) or float(value) != floorf(float(value)):
@@ -930,14 +963,37 @@ static func _emitter_problem(emitter: Dictionary) -> String:
 	if not MAP_BIRTHS.has(maps.get("birth", "none")) or not png_path(maps.get("image", "")):
 		return "明るさの地図にはPNGと有効な出る順を指定してください。"
 	var wipe: Dictionary = emitter.get("wipe", {})
-	if not wipe.is_empty() and emitter.get("kind") != "image":
-		return "元絵を消すには、発生源を「元の絵（PNG）」にしてください。"
+	if not wipe.is_empty() and emitter.get("kind") not in ["image", "text"]:
+		return "元絵を消すには、発生源をPNGか文字にしてください。"
 	problem = _typed_problem(wipe, {"angle": 0.0, "start": 0.0, "duration": 1.0, "feather": 0.0})
 	if not problem.is_empty():
 		return problem
 	if not _num(wipe.get("duration", 1.0), 0.0, 600.0) or not _num(wipe.get("start", 0.0), 0.0, 36000.0):
 		return "ワイプの始まりと長さを確認してください。"
 	return ""
+
+
+# 外部書体は動的フォントを使い、作品の場所から解決したパスだけを開く。
+static func font_path_valid(path: String) -> bool:
+	return path.is_empty() or path.get_extension().to_lower() in FONT_EXTENSIONS
+
+
+static func load_font(path: String) -> FontFile:
+	if path.is_empty() or not font_path_valid(path):
+		return null
+	var input := FileAccess.open(path, FileAccess.READ)
+	if input == null or input.get_length() > MAX_FONT_BYTES:
+		return null
+	var signature := input.get_buffer(4)
+	if (signature != PackedByteArray([0, 1, 0, 0])
+			and signature.get_string_from_ascii() not in ["OTTO", "ttcf", "true"]):
+		return null
+	input = null
+	var font := FontFile.new()
+	if font.load_dynamic_font(path) != OK:
+		return null
+	font.allow_system_fallback = false
+	return font
 
 
 # 台本ではPNGを指す。作品への相対パスの解決は読み込み側に任せる。
@@ -955,6 +1011,9 @@ static func asset_fields(track: Dictionary) -> Array[Dictionary]:
 		{"owner": track, "key": "source", "slot": "source", "label": "粒子の発生源"},
 		{"owner": maps, "key": "image", "slot": "gpu/map", "label": "粒の明るさの地図"},
 	]
+	if emitter.get("kind") == "text":
+		var options := _dictionary_or_empty(emitter.get("text"))
+		fields.append({"owner": options, "key": "font", "slot": "gpu/font", "label": "文字の書体", "kind": "gpu_font"})
 	if gpu.get("sprite") != "source":
 		fields.append({"owner": gpu, "key": "sprite", "slot": "gpu/sprite", "label": "粒の画像"})
 	if children.get("sprite") != "source":

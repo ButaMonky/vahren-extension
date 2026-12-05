@@ -54,6 +54,7 @@ var _bone_origins := Cuts.bone_origins(_rig)
 var _particle_layer: Control
 var _particle_outputs := {}
 var _gpu_bands := {}
+var _gpu_fonts := {}
 var _particle_resolution := Vector2i.ZERO
 var _particle_map_projector: Callable
 var _particle_map_transform: Variant = null
@@ -156,6 +157,7 @@ func present(document: Dictionary) -> void:
 	for entry: Dictionary in _gpu_bands.values():
 		_remove_output(entry.clip)
 	_gpu_bands.clear()
+	_gpu_fonts.clear()
 	_particle_map_views.clear()
 	_pose = {}
 	seek(0.0)
@@ -490,9 +492,9 @@ func _sync_gpu_bands(frames: Array) -> bool:
 		if entry.input != input:
 			entry.input = input.duplicate(true)
 			var texture := _texture(frame.source) if not frame.source.is_empty() else null
-			entry.problem = particles.setup(frame.track.gpu, texture, _texture)
+			entry.problem = particles.setup(frame.track.gpu, texture, _texture, _gpu_font)
 			var wipe: Sprite2D = entry.wipe
-			wipe.texture = texture
+			wipe.texture = particles.source_texture
 			wipe.visible = entry.problem.is_empty() and not particles.config.emitter.get("wipe", {}).is_empty()
 			wipe.material = particles.wipe_material() if wipe.visible else null
 			particles.set_band_opacity(clampf(float(frame.pose.opacity), 0.0, 1.0))
@@ -526,6 +528,13 @@ func _sync_gpu_bands(frames: Array) -> bool:
 			_remove_output(entry.clip)
 			_gpu_bands.erase(id)
 	return dirty
+
+
+# 同じ作品で使う外部書体は、下見を開き直すまで共有する。
+func _gpu_font(path: String) -> Font:
+	if not _gpu_fonts.has(path):
+		_gpu_fonts[path] = Cuts.Gpu.load_font(Rig.image_path(SOURCE_BASE, path))
+	return _gpu_fonts[path]
 
 
 # 下見の警告は帯ごとに出し、他の帯の表示は続ける。

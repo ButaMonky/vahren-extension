@@ -17,6 +17,8 @@ const TEXT_DUPLICATE_STOP := "同じ時刻にクリック待ちは1つだけ置�
 const KeyTools := preload("cutscene_key_tools.gd")
 const Composition := preload("cutscene_composition.gd")
 const Canvas := preload("cutscene_canvas.gd")
+const GpuPresets := preload("cutscene_gpu_presets.gd")
+const GpuCurves := preload("cutscene_gpu_curve_editor.gd")
 const CameraGuide := preload("cutscene_camera_guide.gd")
 const ParticleCollisionEditor := preload("cutscene_particle_collision_editor.gd")
 const Waveform := preload("cutscene_waveform.gd")
@@ -5510,16 +5512,63 @@ func _gpu_particle_settings(track: Dictionary) -> void:
 	var floor_settings: Dictionary = draft.get_or_add("floor", {})
 	var advanced := TextEdit.new()
 	var source := {"path": track.get("source", "")}
+	var selection := {"id": ""}
+	var preset := _pick("粒子の見本", GpuPresets.LABELS, "", _set_gpu_value.bind(selection, "id"))
+	preset.name = &"GpuPreset"
+	var use_preset := _button(_fields, "見本を使う", func():
+		var settings := GpuPresets.make(selection.id)
+		if not settings.is_empty():
+			_apply_gpu_preset(track, settings))
+	use_preset.name = &"GpuPresetApply"
+	use_preset.disabled = true
+	preset.item_selected.connect(func(i: int): use_preset.disabled = i == 0)
 	var apply_slot := _fields.get_child_count()
 	var problem := _label(_canvas.gpu_band_problem(track.id))
 	problem.name = &"GpuProblem"
 	problem.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_pick("発生のしかた", {"continuous": "一定時間出す", "explode": "一度に出す"},
+	var curves := GpuCurves.new()
+	curves.name = &"GpuCurves"
+	var curve_toggle := Button.new()
+	curve_toggle.name = &"GpuCurveToggle"
+	curve_toggle.text = "曲線と色の途中点を開く"
+	_fields.add_child(curve_toggle)
+	curve_toggle.toggle_mode = true
+	curve_toggle.toggled.connect(func(open: bool):
+		curves.visible = open
+		curve_toggle.text = "曲線と色の途中点を閉じる" if open else "曲線と色の途中点を開く"
+		var scroll := _fields.get_parent() as ScrollContainer
+		if open and scroll != null:
+			scroll.ensure_control_visible.call_deferred(curves))
+	_fields.add_child(curves)
+	curves.hide()
+	curves.build(draft, float(draft.get("duration", 1.0)), func():
+		if not problem.text.is_empty():
+			problem.text = "")
+	var behavior := _pick("発生のしかた", {"continuous": "一定時間出す", "explode": "一度に出す"},
 		draft.get("behavior", "continuous"), _set_gpu_value.bind(draft, "behavior"))
-	_pick("発生源", {"point": "点", "box": "四角", "ellipse": "楕円", "line": "線",
-		"grid": "格子", "image": "元の絵（PNG）"}, emitter.get("kind", "point"),
+	behavior.item_selected.connect(func(_index: int): curves.refresh_duration())
+	var source_kinds := {"point": "点", "box": "四角", "ellipse": "楕円", "line": "線",
+		"grid": "格子", "image": "元の絵（PNG）", "text": "文字"}
+	var source_pick := _pick("発生源", source_kinds, emitter.get("kind", "point"),
 		_set_gpu_value.bind(emitter, "kind"))
+	source_pick.name = &"GpuSource"
+	var image_start := _fields.get_child_count()
 	_gpu_png_field("発生源のPNG", source, "path")
+	var text_start := _fields.get_child_count()
+	var text_options: Dictionary = emitter.get_or_add("text", {"value": "星の門", "size": 96.0})
+	_gpu_text_fields(text_options)
+	var source_end := _fields.get_child_count()
+	var image_fields := _fields.get_children().slice(image_start, text_start)
+	var text_fields := _fields.get_children().slice(text_start, source_end)
+	var sync_fields := func(kind: String):
+		for field: Control in image_fields:
+			field.visible = kind == "image"
+		for field: Control in text_fields:
+			field.visible = kind == "text"
+	sync_fields.call(emitter.get("kind", "point"))
+	source_pick.item_selected.connect(func(i: int):
+		sync_fields.call(source_kinds.keys()[i])
+		curves.refresh_duration())
 	_number("発生源の幅（四角・楕円・格子）", emitter.get("width", 120.0), 0.0, 4096.0,
 		_set_gpu_value.bind(emitter, "width"), 1.0)
 	_number("発生源の高さ（四角・楕円・格子）", emitter.get("height", 60.0), 0.0, 4096.0,
@@ -5535,14 +5584,17 @@ func _gpu_particle_settings(track: Dictionary) -> void:
 		["velocity", "初速", 120.0, 0.0, 100000.0, 1.0],
 		["angle", "方向の角度", 0.0, -360.0, 360.0, 1.0],
 		["gravity", "重力", 0.0, -100000.0, 100000.0, 1.0]]:
-		_number(field[1], draft.get(field[0], field[2]), field[3], field[4],
+		var control := _number(field[1], draft.get(field[0], field[2]), field[3], field[4],
 			_set_gpu_value.bind(draft, field[0]), field[5])
+		if field[0] in ["duration", "rate"]:
+			control.value_changed.connect(func(_value: float): curves.refresh_duration())
 	_pick("飛ぶ向き", {"uniform": "全方向", "directional": "角度で指定", "bidirectional": "両方向",
 		"disc": "円盤", "outwards": "外へ", "inwards": "内へ", "sphere": "球状"},
 		draft.get("direction", "uniform"), _set_gpu_value.bind(draft, "direction"))
 	_pick("粒の形", {"square": "四角", "circle": "丸", "sphere": "球", "glow": "光", "star": "星", "sprite": "PNG"},
 		draft.get("shape", "square"), _set_gpu_value.bind(draft, "shape"))
-	_color_input("粒の色", draft.get("color", "#ffffffff"), _set_gpu_value.bind(draft, "color"))
+	var base_color := _color_input("粒の色", draft.get("color", "#ffffffff"), _set_gpu_value.bind(draft, "color"))
+	base_color.color_changed.connect(func(_color: Color): curves.refresh_duration())
 	_gpu_png_field("粒のPNG（元の絵は source）", draft, "sprite")
 	_gpu_png_field("明るさの順や大きさに使うPNG", maps, "image")
 	_pick("画像から粒が出る順", {"none": "指定なし", "bright_first": "明るい所から", "dark_first": "暗い所から"},
@@ -5597,6 +5649,47 @@ func _gpu_particle_settings(track: Dictionary) -> void:
 			advanced.text = JSON.stringify(track.gpu, "\t")
 		advanced.visible = not advanced.visible
 		advanced_apply.visible = advanced.visible)
+
+
+# 見本を帯へ反映する。再選択で設定や素材を戻せるよう、履歴に残す。
+func _apply_gpu_preset(track: Dictionary, settings: Dictionary) -> void:
+	var before := _edit_view()
+	track.gpu = settings
+	track.source = ""
+	_changed("GPU粒子の見本を反映", before)
+	_rebuild.call_deferred()
+
+
+# 入力した文字だけで元絵を作る。外部書体は作品の素材として運べる。
+func _gpu_text_fields(options: Dictionary) -> void:
+	_label("粒にする文字")
+	var input := TextEdit.new()
+	input.name = &"GpuSourceText"
+	input.custom_minimum_size.y = 62.0
+	input.text = options.get("value", "")
+	input.text_changed.connect(func(): options["value"] = input.text)
+	_fields.add_child(input)
+	_pick("書体", {"regular": "標準", "bold": "太字", "mono": "等幅"},
+		options.get("style", "regular"), _set_gpu_value.bind(options, "style")).name = &"GpuFontChoice"
+	_number("文字の大きさ（px）", options.get("size", 96), 8.0, 256.0,
+		_set_gpu_value.bind(options, "size"), 1.0)
+	_color_input("文字の色", options.get("color", "#ffffffff"), _set_gpu_value.bind(options, "color"))
+	var field := _text("外部書体（任意）", options.get("font", ""), _set_gpu_value.bind(options, "font"))
+	field.tooltip_text = "同じ字形を別の端末でも使うには、書体ファイルを選び、作品と一緒に書き出してください。"
+	_button(_fields, "書体ファイルを選ぶ…", func():
+		var chooser := FileDialog.new()
+		chooser.title = "文字の書体"
+		chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+		chooser.access = FileDialog.ACCESS_FILESYSTEM
+		chooser.filters = PackedStringArray(["*.ttf,*.otf,*.ttc ; 書体"])
+		chooser.file_selected.connect(func(path: String):
+			options["font"] = ProjectSettings.localize_path(path)
+			if is_instance_valid(field):
+				field.text = options["font"]
+			chooser.queue_free())
+		chooser.canceled.connect(chooser.queue_free)
+		add_child(chooser)
+		chooser.popup_centered_ratio(0.65))
 
 
 # 値は編集中の写しだけに書く。
