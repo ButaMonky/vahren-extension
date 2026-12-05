@@ -19,9 +19,12 @@ var settings := {}
 var setting_items: Array = []
 var load_problem := ""
 var load_can_choose_work := false
+var game_profile := ""
+var open_strategy_author_requested := false
 
 const SETTINGS_PATH := "user://settings.cfg"
 const SAVE_DIR := "user://saves"
+const EXAMPLES_SAVE_DIR := "user://example_saves"
 
 
 func _ready() -> void:
@@ -74,8 +77,23 @@ func apply_settings() -> void:
 
 
 # ---------- セーブ・ロード ----------
+# 直接起動と標準ゲームで、これまでの保存先を共有する。
+func select_game_profile(id: String) -> bool:
+	if id not in ["", "standard", "examples"]:
+		return false
+	game_profile = id
+	return true
+
+
 func save_path(slot: int) -> String:
-	return "%s/slot_%d.json" % [SAVE_DIR, slot]
+	var directory := EXAMPLES_SAVE_DIR if game_profile == "examples" else SAVE_DIR
+	return directory.path_join("slot_%d.json" % slot)
+
+
+# 従来の記録は標準で読み、見本の記録は保存した区分を確かめる。
+func _matches_game_profile(data: Dictionary) -> bool:
+	var profile: Variant = data.get("game_profile", "")
+	return profile == "examples" if game_profile == "examples" else profile in ["", "standard"]
 
 
 func save_game(slot: int) -> bool:
@@ -113,10 +131,11 @@ func save_active_battle(sim, seed_value: int, camera_state: Dictionary, terrain_
 
 # 戦闘結果を反映したら、その戦闘を保存した枠だけを結果後の記録に進める。
 func finish_battle_slot(id: String) -> bool:
-	if id.is_empty() or not FileAccess.file_exists(save_path(0)):
+	var path := save_path(0)
+	if id.is_empty() or not FileAccess.file_exists(path):
 		return true
-	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(save_path(0)))
-	if not saved is Dictionary or not saved.get("active_battle") is Dictionary \
+	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not saved is Dictionary or not _matches_game_profile(saved) or not saved.get("active_battle") is Dictionary \
 			or saved.active_battle.get("id") != id:
 		return true
 	return save_game(0)
@@ -128,24 +147,28 @@ func _campaign_snapshot() -> Dictionary:
 	if not core.portable_work.is_empty():
 		data["portable_work"] = core.portable_work
 		data = ScenarioAssets.with_relative_save_paths(data)
+	if game_profile == "examples":
+		data["game_profile"] = game_profile
 	data["saved_at"] = Time.get_datetime_string_from_system(false, true)
 	return data
 
 
 # 全内容の書き込みを終えてから同じ保存枠を置き換える。
 func _write_slot(slot: int, payload: Dictionary) -> bool:
-	var err := DirAccess.make_dir_recursive_absolute(SAVE_DIR)
+	var path := ProjectSettings.globalize_path(save_path(slot))
+	var err := DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	if err == OK:
-		err = Authoring._write_document(ProjectSettings.globalize_path(save_path(slot)), payload)
+		err = Authoring._write_document(path, payload)
 	save_problem = "" if err == OK else "保存枠に書き込めませんでした。"
 	return err == OK
 
 
 func save_info(slot: int) -> String:
-	if not FileAccess.file_exists(save_path(slot)):
+	var path := save_path(slot)
+	if not FileAccess.file_exists(path):
 		return "（空き）"
-	var d = DataLoader.load_json(save_path(slot))
-	if not d is Dictionary or not d.get("factions") is Array:
+	var d = DataLoader.load_json(path)
+	if not d is Dictionary or not _matches_game_profile(d) or not d.get("factions") is Array:
 		return "（読めません）"
 	var pf := ""
 	for f in d["factions"]:
@@ -164,10 +187,14 @@ func save_info(slot: int) -> String:
 func load_game(slot: int, portable_file := "") -> bool:
 	load_problem = ""
 	load_can_choose_work = false
-	if not FileAccess.file_exists(save_path(slot)):
+	var path := save_path(slot)
+	if not FileAccess.file_exists(path):
 		return false
-	var d = DataLoader.load_json(save_path(slot))
+	var d = DataLoader.load_json(path)
 	if not d is Dictionary or d.get("format") != "vahren-strategy-save":
+		return false
+	if not _matches_game_profile(d):
+		load_problem = "別のゲーム区分の保存です。"
 		return false
 	var scenario: Variant = d.get("scenario", {})
 	if not scenario is Dictionary or (not scenario.is_empty() and
