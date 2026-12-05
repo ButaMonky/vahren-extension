@@ -1751,6 +1751,8 @@ func add_track(kind: String, insert_at := -1) -> void:
 		track.enabled = true
 	elif kind == Cuts.PARTICLE:
 		track.emitter = Cuts.EMITTER_DEFAULT.duplicate()
+	elif kind == Cuts.GPU_PARTICLE:
+		track.gpu = {"emitter": {"kind": "point"}}
 	var index: int = shot.tracks.size() if insert_at < 0 else clampi(insert_at, 0, shot.tracks.size())
 	shot.tracks.insert(index, track)
 	_update_kind_choice()
@@ -2906,6 +2908,8 @@ func _track_settings(track: Dictionary) -> void:
 		_grayscale_settings(track)
 	elif REGION_EFFECTS.has(track.kind):
 		_region_effect_settings(track)
+	elif track.kind == Cuts.GPU_PARTICLE:
+		_gpu_particle_settings(track)
 	elif track.kind == Cuts.PARTICLE:
 		if not track.has("bone_emitter"):
 			var followup := preload("cutscene_particle_followup_editor.gd").new()
@@ -5494,6 +5498,148 @@ func _drag_mask(original: Rect2, delta: Vector2, mode: String) -> void:
 		_mask_key_picker.set_item_text(_mask_key_picker.selected, "%.2f 秒　%s" % [Cuts.key_origin(track) + float(key[0]), str(key[1])])
 	_sync_mask_inputs(track)
 	_changed("マスクの範囲を変更", before)
+
+
+# 高い発生数でも数値の入力中に粒を作り直さず、「反映」でまとめて更新する。
+func _gpu_particle_settings(track: Dictionary) -> void:
+	var draft: Dictionary = track.gpu.duplicate(true)
+	var emitter: Dictionary = draft.get_or_add("emitter", {})
+	var maps: Dictionary = emitter.get_or_add("maps", {})
+	var wipe: Dictionary = emitter.get("wipe", {}).duplicate()
+	var kids: Dictionary = draft.get("children", {}).duplicate()
+	var floor_settings: Dictionary = draft.get_or_add("floor", {})
+	var advanced := TextEdit.new()
+	var source := {"path": track.get("source", "")}
+	var apply_slot := _fields.get_child_count()
+	var problem := _label(_canvas.gpu_band_problem(track.id))
+	problem.name = &"GpuProblem"
+	problem.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_pick("発生のしかた", {"continuous": "一定時間出す", "explode": "一度に出す"},
+		draft.get("behavior", "continuous"), _set_gpu_value.bind(draft, "behavior"))
+	_pick("発生源", {"point": "点", "box": "四角", "ellipse": "楕円", "line": "線",
+		"grid": "格子", "image": "元の絵（PNG）"}, emitter.get("kind", "point"),
+		_set_gpu_value.bind(emitter, "kind"))
+	_gpu_png_field("発生源のPNG", source, "path")
+	_number("発生源の幅（四角・楕円・格子）", emitter.get("width", 120.0), 0.0, 4096.0,
+		_set_gpu_value.bind(emitter, "width"), 1.0)
+	_number("発生源の高さ（四角・楕円・格子）", emitter.get("height", 60.0), 0.0, 4096.0,
+		_set_gpu_value.bind(emitter, "height"), 1.0)
+	_number("画像を調べる間隔（画素）", emitter.get("step", 1), 1.0, 4096.0,
+		_set_gpu_value.bind(emitter, "step"), 1.0)
+	for field: Array in [
+		["rate", "1秒あたりの数", 100.0, 0.0, 200000.0, 1.0],
+		["count", "一度に出す数", 500.0, 0.0, 200000.0, 1.0],
+		["duration", "発生を続ける秒数", 1.0, 0.0, 600.0, 0.01],
+		["life", "粒が残る秒数", 1.5, 0.01, 120.0, 0.01],
+		["size", "粒の大きさ", 4.0, 0.1, 512.0, 0.1],
+		["velocity", "初速", 120.0, 0.0, 100000.0, 1.0],
+		["angle", "方向の角度", 0.0, -360.0, 360.0, 1.0],
+		["gravity", "重力", 0.0, -100000.0, 100000.0, 1.0]]:
+		_number(field[1], draft.get(field[0], field[2]), field[3], field[4],
+			_set_gpu_value.bind(draft, field[0]), field[5])
+	_pick("飛ぶ向き", {"uniform": "全方向", "directional": "角度で指定", "bidirectional": "両方向",
+		"disc": "円盤", "outwards": "外へ", "inwards": "内へ", "sphere": "球状"},
+		draft.get("direction", "uniform"), _set_gpu_value.bind(draft, "direction"))
+	_pick("粒の形", {"square": "四角", "circle": "丸", "sphere": "球", "glow": "光", "star": "星", "sprite": "PNG"},
+		draft.get("shape", "square"), _set_gpu_value.bind(draft, "shape"))
+	_color_input("粒の色", draft.get("color", "#ffffffff"), _set_gpu_value.bind(draft, "color"))
+	_gpu_png_field("粒のPNG（元の絵は source）", draft, "sprite")
+	_gpu_png_field("明るさの順や大きさに使うPNG", maps, "image")
+	_pick("画像から粒が出る順", {"none": "指定なし", "bright_first": "明るい所から", "dark_first": "暗い所から"},
+		maps.get("birth", "none"), _set_gpu_value.bind(maps, "birth"))
+	_number("明るさによる大きさの変化（%）", maps.get("size", 0.0), 0.0, 100.0,
+		_set_gpu_value.bind(maps, "size"), 1.0)
+	var wipe_on := CheckButton.new()
+	wipe_on.text = "粒が出た所から元絵を消す"
+	wipe_on.button_pressed = not wipe.is_empty()
+	_fields.add_child(wipe_on)
+	_number("消える向き（度）", wipe.get("angle", 90.0), -360.0, 360.0, _set_gpu_value.bind(wipe, "angle"), 1.0)
+	_number("消え終わるまで（秒）", wipe.get("duration", 1.0), 0.0, 600.0, _set_gpu_value.bind(wipe, "duration"))
+	_pick("床での粒の動き", {"none": "床なし", "bounce": "跳ね返る", "slide": "滑る", "stick": "止まる", "kill": "消える"},
+		floor_settings.get("mode", "none"), _set_gpu_value.bind(floor_settings, "mode"))
+	_number("発生位置から床まで（px、下が正）", floor_settings.get("y", 200.0), -4096.0, 4096.0,
+		_set_gpu_value.bind(floor_settings, "y"), 1.0)
+	var child := _pick("子の粒", {"none": "なし", "trail": "尾", "end": "消える時", "bounce": "床で跳ねた時"},
+		kids.get("mode", "none"), _set_gpu_value.bind(kids, "mode"))
+	child.name = &"GpuChildEmission"
+	_number("子の粒の数（尾は1秒あたり）", 20.0 if kids.is_empty() else kids.get("rate" if kids.get("mode") == "trail" else "count", 20.0),
+		1.0, 1000.0, func(value: float): kids.merge({"count": value, "rate": value}, true), 1.0)
+	var apply := _button(_fields, "GPU粒子の設定を反映", func():
+		if wipe_on.button_pressed and wipe.is_empty():
+			wipe["duration"] = 1.0
+		emitter["wipe"] = wipe if wipe_on.button_pressed else {}
+		if emitter.get("kind") in ["box", "ellipse", "grid"]:
+			emitter.get_or_add("width", 120.0)
+			emitter.get_or_add("height", 60.0)
+		draft["children"] = {} if kids.get("mode", "none") == "none" else kids
+		if _apply_gpu_settings(track, draft, source.path, problem) and advanced.visible:
+			advanced.text = JSON.stringify(track.gpu, "\t"))
+	apply.name = &"GpuApply"
+	_fields.move_child(apply, apply_slot)
+	_button(_fields, "画像を読み直す", func():
+		_changed("GPU粒子の画像を読み直す", _edit_view(), true)
+		problem.text = _canvas.gpu_band_problem(track.id))
+	advanced.name = &"GpuAdvancedSettings"
+	advanced.custom_minimum_size.y = 180
+	advanced.hide()
+	_fields.add_child(advanced)
+	var advanced_apply := _button(_fields, "詳細設定を反映", func():
+		var parsed: Variant = JSON.parse_string(advanced.text)
+		if parsed is Dictionary:
+			if _apply_gpu_settings(track, parsed, source.path, problem):
+				_rebuild.call_deferred()
+		else:
+			problem.text = "詳細設定のJSONを読み取れません。")
+	advanced_apply.name = &"GpuAdvancedApply"
+	advanced_apply.hide()
+	_button(_fields, "詳細設定（JSON）を表示", func():
+		if not advanced.visible:
+			advanced.text = JSON.stringify(track.gpu, "\t")
+		advanced.visible = not advanced.visible
+		advanced_apply.visible = advanced.visible)
+
+
+# 値は編集中の写しだけに書く。
+func _set_gpu_value(value: Variant, owner: Dictionary, key: String) -> void:
+	owner[key] = value
+
+
+# 画像は既存の作品の素材確認と同じファイル参照にする。
+func _gpu_png_field(title: String, owner: Dictionary, key: String) -> void:
+	var field := _text(title, owner.get(key, ""), _set_gpu_value.bind(owner, key))
+	_button(_fields, "PNGを選ぶ…", func():
+		var chooser := FileDialog.new()
+		chooser.title = title
+		chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+		chooser.access = FileDialog.ACCESS_FILESYSTEM
+		chooser.filters = PackedStringArray(["*.png ; PNG"])
+		chooser.file_selected.connect(func(path: String):
+			owner[key] = ProjectSettings.localize_path(path)
+			if is_instance_valid(field):
+				field.text = owner[key]
+			chooser.queue_free())
+		chooser.canceled.connect(chooser.queue_free)
+		add_child(chooser)
+		chooser.popup_centered_ratio(0.65))
+
+
+# 間違った設定は現在の帯に書き込まず、理由を欄に残す。
+func _apply_gpu_settings(track: Dictionary, draft: Dictionary, source: String, problem: Label) -> bool:
+	var error := Cuts.Gpu.validate(draft)
+	if error.is_empty() and (not Cuts.Gpu.png_path(source)
+			or (draft.get("emitter", {}).get("kind") == "image" and source.is_empty())):
+		error = "発生源のPNGを選んでください。"
+	if not error.is_empty():
+		problem.text = error
+		return false
+	var before := _edit_view()
+	track.gpu = draft.duplicate(true)
+	track.source = source
+	if time < float(track.start) or time >= float(track.end):
+		time = float(track.start)
+	_changed("GPU粒子の設定を反映", before)
+	problem.text = _canvas.gpu_band_problem(track.id)
+	return true
 
 
 func _choose_asset(track: Dictionary) -> void:

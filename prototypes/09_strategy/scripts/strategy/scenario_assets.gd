@@ -571,6 +571,9 @@ static func _shot_fields(out: Array[Dictionary], shot: Dictionary, parent: Dicti
 				_ref(out, track, "source", "rig" if rig else "image", _with_field(context, "source", "立ち絵の動き" if rig else "立ち絵画像"))
 			"audio":
 				_ref(out, track, "source", "audio", _with_field(context, "source", "音声"))
+			Cuts.GPU_PARTICLE:
+				for field: Dictionary in Cuts.Gpu.asset_fields(track):
+					_ref(out, field.owner, field.key, "image", _with_field(context, field.slot, field.label))
 			Cuts.FRAME_CLIP:
 				var clip: Variant = track.get("frame_clip")
 				if not clip is Dictionary or not clip.get("images") is Array:
