@@ -175,7 +175,7 @@
         {
           "id": "work",
           "kind": "lua_effect",
-          "lua": "redevelop_town(\"pass\", \"北岬の新市街\", \"city\")\nset_battlefield(\"pass\", \"rebuilt\")",
+          "lua": "redevelop_town(\"pass\", \"北岬の新市街\", \"city\")\nset_battlefield(\"pass\", \"rebuilt\")\nadd_base_income(\"pass\", 40)\nadd_base_income(\"port\", 40)\nset_base_income(\"depot\", -15)",
           "next": "ready"
         },
         {
@@ -188,7 +188,7 @@
         {
           "id": "choose",
           "kind": "branch",
-          "lua": "return battlefield_variant(\"pass\") == \"rebuilt\"",
+          "lua": "return battlefield_variant(\"pass\") == \"rebuilt\" and base_income(\"pass\") == 60 and base_income(\"depot\") == -15",
           "yes": "second",
           "no": "missing"
         },
