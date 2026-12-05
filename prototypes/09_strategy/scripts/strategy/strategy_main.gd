@@ -1167,10 +1167,14 @@ func _open_battle_dialog(at: Dictionary, side: String, auto_on_open := true) -> 
 			_add_sortie_squad(col, p, stage.squads[slot])
 			slot += 1
 	vb.add_child(HSeparator.new())
-	var offered: Dictionary = core.reinforcement_origins(at, side)
-	if not offered.is_empty():
-		var select := _button(vb, "援軍を選ぶ…", _open_reinforcements.bind(at, side, offered))
+	var options: Dictionary = core.reinforcement_options(at, side)
+	if not options.is_empty():
+		var can_select := options.values().any(func(option: Dictionary) -> bool: return option.problem.is_empty())
+		var caption := "援軍を選ぶ…" if can_select else "援軍を出せない理由を見る…"
+		var select := _button(vb, caption, _open_reinforcements.bind(at, side, options))
 		select.name = "SortieChooseReinforcements"
+	else:
+		_label(vb, "戦場につながる自勢力・同盟の別拠点に部隊がいません。").name = "SortieNoReinforcements"
 	_button(vb, "戦う（戦闘画面へ）", _fight.bind(at, stage))
 	_button(vb, "おまかせ（画面を出さずに計算で決着）", _auto_battle.bind(at, stage))
 	if side == "attack":
@@ -1181,9 +1185,24 @@ func _open_battle_dialog(at: Dictionary, side: String, auto_on_open := true) -> 
 		_auto_battle(at, stage)
 
 
-func _open_reinforcements(at: Dictionary, side: String, offered: Dictionary) -> void:
-	var vb := _open_dialog("援軍を選ぶ", 840, false)
-	_label(vb, "戦場につながる自勢力・同盟の拠点から選びます。戦闘後は出発地へ戻ります。")
+func _open_reinforcements(at: Dictionary, side: String, options: Dictionary) -> void:
+	var selected := {}
+	var ids_by_origin := {}
+	var available_by_origin := {}
+	var previous: Dictionary = at.get("reinforcements", {})
+	for id: String in options:
+		var option: Dictionary = options[id]
+		var origin: String = option.origin
+		ids_by_origin.get_or_add(origin, []).append(id)
+		if not option.problem.is_empty():
+			continue
+		available_by_origin[origin] = int(available_by_origin.get(origin, 0)) + 1
+		if previous.has(id):
+			selected[id] = origin
+	var can_select := not available_by_origin.is_empty()
+	var vb := _open_dialog("援軍を選ぶ" if can_select else "援軍を出せない理由", 840, false)
+	_label(vb, "戦場につながる自勢力・同盟の拠点から選びます。戦闘後は出発地へ戻ります。" if can_select
+		else "この出撃に参加できる援軍はいません。各部隊の理由を確認できます。")
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size.y = 470
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1191,20 +1210,17 @@ func _open_reinforcements(at: Dictionary, side: String, offered: Dictionary) -> 
 	var list := VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(list)
-	var selected := {}
-	var previous: Dictionary = at.get("reinforcements", {})
-	for id: String in offered:
-		if previous.has(id):
-			selected[id] = offered[id]
 	var summary := _label(vb, "")
 	summary.name = "SortieReinforcementSummary"
 	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	summary.visible = can_select
 	var confirm := _button(vb, "選んだ援軍で戻る", func() -> void:
 		var revised: Dictionary = core.with_reinforcements(at, side, selected.keys())
 		if not revised.is_empty():
 			_open_battle_dialog(revised, side, false))
 	confirm.name = "SortieApplyReinforcements"
-	_button(vb, "変更せずに戻る", _open_battle_dialog.bind(at, side, false))
+	confirm.visible = can_select
+	_button(vb, "変更せずに戻る" if can_select else "戻る", _open_battle_dialog.bind(at, side, false))
 	var origin_limit: int = core.sortie_limit(true)
 	var origin_headings := {}
 	var update_summary := func() -> void:
@@ -1220,13 +1236,14 @@ func _open_reinforcements(at: Dictionary, side: String, offered: Dictionary) -> 
 			var heading: Label = origin_headings[base][0]
 			heading.text = "%s\n選択 %d / %d 部隊" % [origin_headings[base][1], count.get(base, 0), origin_limit]
 	for base: String in core.base_order:
-		var ids: Array = offered.keys().filter(func(id): return offered[id] == base)
+		var ids: Array = ids_by_origin.get(base, [])
 		if ids.is_empty():
 			continue
+		var available: int = available_by_origin.get(base, 0)
 		var row := HBoxContainer.new()
 		list.add_child(row)
-		var heading_text := "%s ／ %s　%d 部隊" % [core.faction_name(core.bases[base].owner),
-			core.bases[base].name, ids.size()]
+		var heading_text := "%s ／ %s　" % [core.faction_name(core.bases[base].owner), core.bases[base].name]
+		heading_text += "%d 部隊" % available if available == ids.size() else "参加できる %d / %d 部隊" % [available, ids.size()]
 		var heading := _label(row, heading_text, 20, Color(1, 0.9, 0.6))
 		heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if origin_limit > 0:
@@ -1234,26 +1251,31 @@ func _open_reinforcements(at: Dictionary, side: String, offered: Dictionary) -> 
 			heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			origin_headings[base] = [heading, heading_text]
 		var checks := {}
-		var select_all := _button(row, "拠点の全隊を選ぶ",
-			_select_reinforcement_base.bind(base, checks, selected, update_summary, true))
-		select_all.name = "ReinforcementSelectBase_" + base
-		var clear_all := _button(row, "拠点の選択を解除",
-			_select_reinforcement_base.bind(base, checks, selected, update_summary, false))
-		clear_all.name = "ReinforcementClearBase_" + base
+		if available > 0:
+			var select_label := "拠点の全隊を選ぶ" if available == ids.size() else "参加できる全隊を選ぶ"
+			var select_all := _button(row, select_label,
+				_select_reinforcement_base.bind(base, checks, selected, update_summary, true))
+			select_all.name = "ReinforcementSelectBase_" + base
+			var clear_all := _button(row, "拠点の選択を解除",
+				_select_reinforcement_base.bind(base, checks, selected, update_summary, false))
+			clear_all.name = "ReinforcementClearBase_" + base
 		for id: String in ids:
 			var person: Dictionary = core.persons[id]
+			var problem: String = options[id].problem
 			var pick := CheckBox.new()
 			pick.name = "Reinforcement_" + id
-			pick.tooltip_text = "この部隊を援軍にする"
-			pick.button_pressed = selected.has(id)
-			checks[id] = pick
-			pick.toggled.connect(func(enabled: bool) -> void:
-				if enabled:
-					selected[id] = base
-				else:
-					selected.erase(id)
-				update_summary.call())
-			_add_formation(list, person, person.leader, person.troop, int(person.troops), 0, pick)
+			pick.disabled = not problem.is_empty()
+			pick.tooltip_text = problem if pick.disabled else "この部隊を援軍にする"
+			if not pick.disabled:
+				pick.button_pressed = selected.has(id)
+				checks[id] = pick
+				pick.toggled.connect(func(enabled: bool) -> void:
+					if enabled:
+						selected[id] = base
+					else:
+						selected.erase(id)
+					update_summary.call())
+			_add_formation(list, person, person.leader, person.troop, int(person.troops), 0, pick, problem)
 	update_summary.call()
 	_finish_dialog(vb)
 
@@ -1282,7 +1304,7 @@ func _add_sortie_squad(col: VBoxContainer, person: Dictionary, squad: Dictionary
 
 # 名前と兵数の下に1人ずつ並べる。チップを指すと誰の絵か分かる。
 func _add_formation(parent: VBoxContainer, person: Dictionary, leader: String, troop: String,
-		troops: int, team: int, pick: CheckBox = null) -> void:
+		troops: int, team: int, pick: CheckBox = null, problem := "") -> void:
 	var troop_name: String = core.troop_name(troop) if troops > 0 else ""
 	var summary := "%s ×%d" % [troop_name, troops] if troops > 0 else "兵 0人"
 	var title := "%s　%s" % [person["name"], summary]
@@ -1290,7 +1312,16 @@ func _add_formation(parent: VBoxContainer, person: Dictionary, leader: String, t
 		_label(parent, title, 17)
 	else:
 		pick.text = title
-		parent.add_child(pick)
+		if problem.is_empty():
+			parent.add_child(pick)
+		else:
+			var row := HBoxContainer.new()
+			parent.add_child(row)
+			row.add_child(pick)
+			var reason := _label(row, problem, 16, Color(1, 0.78, 0.47))
+			reason.name = "ReinforcementReason_" + String(person.id)
+			reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			reason.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var strip := FormationStrip.new()
 	strip.name = "FormationStrip"
 	strip.setup(_unit_chips.texture(core.unit_defs, leader, team),
