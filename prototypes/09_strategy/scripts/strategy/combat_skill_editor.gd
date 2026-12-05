@@ -2532,7 +2532,7 @@ func _show_skill(id: String) -> void:
 	# 0.01秒のつまみでも、発動する刻みの手前に丸めない。
 	preview.seek_requested.connect(func(seconds: float):
 		seek.value = ceilf(seconds / seek.step - 1e-7) * seek.step)
-	if strike or area or ground or skill.kind == "homing_shot":
+	if strike or area or ground or skill.kind in ["homing_shot", "piercing_shot", "ricochet_shot"]:
 		_add_hit_guide_controls(preview, seek)
 	var update_arc_defeat := Callable()
 	if area and skill.has("arc_height"):
@@ -2728,6 +2728,8 @@ func _add_hit_guide_controls(preview: SkillPreview, seek: HSlider) -> void:
 	guide.name = "SkillHitGuide"
 	guide.text = "判定を重ねる"
 	guide.tooltip_text = "青い丸が始点、十字の輪が判定の範囲です。判定のあるコマでは輪が黄色になります。"
+	if preview.skill.kind in ["piercing_shot", "ricochet_shot"]:
+		guide.tooltip_text = "扇・散布の下見で、このコマに命中した標的を黄色い輪で示します。"
 	preview.show_hit_guide = _show_hit_guide
 	guide.button_pressed = _show_hit_guide
 	guide.toggled.connect(func(enabled: bool):
