@@ -497,6 +497,8 @@ func _dialogue_editor(node: Dictionary) -> void:
 	_fields.add_child(toolbar)
 	var order := OptionButton.new()
 	order.name = &"ScenarioDialogueRows"
+	order.fit_to_longest_item = false
+	order.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	order.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for i in lines.size():
 		order.add_item(_dialogue_row_name(lines[i], i))
@@ -525,6 +527,8 @@ func _dialogue_editor(node: Dictionary) -> void:
 		node.lines = lines
 		_rebuild())
 	pick.name = &"ScenarioDialoguePerson"
+	pick.fit_to_longest_item = false
+	pick.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	var person_ids := people.keys()
 	for i in person_ids.size():
 		pick.set_item_metadata(i, person_ids[i])
