@@ -9,9 +9,10 @@ const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
 const STAGE := "res://data/stage_temae_yarare.json"
 const GIMMICK := "battle/cutscenes/temae_yarare_sample.json"
 const ASSETS := "res://library/共通/motions/temae_yarare_sample/"
-const TIMES := [4.9, 5.0, 5.6, 6.8, 7.6, 8.3]
-const CAPTURE_NAMES := {5.0: "temae-yarare-5-0.png", 5.6: "temae-yarare-5-6.png",
-	6.8: "temae-yarare-6-8.png", 7.6: "temae-yarare-7-6.png"}
+const PERSON := "temae_captain"
+const TIMES := [0.0, 0.6, 1.8, 2.6, 3.3]
+const CAPTURE_NAMES := {0.0: "temae-yarare-0-0.png", 0.6: "temae-yarare-0-6.png",
+	1.8: "temae-yarare-1-8.png", 2.6: "temae-yarare-2-6.png"}
 
 var passed := 0
 var failed := 0
@@ -33,11 +34,11 @@ func _run() -> void:
 			"演出ファイルをギミックとして読む"):
 		var track: Dictionary = wrapper.tracks[0]
 		var shot: Variant = track.get("shot")
-		if _check(track.get("type") == "cutscene" and float(track.get("at", -1)) == 5.0
-				and Cinema.playable(shot), "5秒から通常画面で再生できる演出がある"):
+		if _check(track.get("type") == "cutscene" and float(track.get("at", -1)) == 0.0
+				and Cinema.playable(shot), "条件成立からすぐ再生できる演出がある"):
 			_check_shot(shot)
-			if _check(stage is Dictionary and stage.get("extra_gimmicks", []) == [GIMMICK], "見本の戦闘が演出ファイルを参照"):
-				await _check_battle(stage)
+		if _check(stage is Dictionary and stage.get("extra_gimmicks", []) == [GIMMICK], "見本の戦闘が演出ファイルを参照"):
+			await _check_battle(stage)
 	print("手前やられの見本　成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
@@ -99,29 +100,42 @@ func _check_battle(stage: Dictionary) -> void:
 	var rendering := DisplayServer.get_name() != "headless" and not folder.is_empty()
 	if rendering:
 		_check(DirAccess.make_dir_recursive_absolute(folder) == OK, "画面写真の一時フォルダーを作る")
-	var dt: float = battle.sim.dt
-	for time: float in TIMES:
-		var tick := roundi(time / dt)
-		for _step in range(battle.sim.tick, tick):
-			if battle.sim.winner != -1:
-				break
-			battle._process(dt)
-		_check(battle.sim.tick == tick and battle.sim.winner == -1, "通常戦闘を%.1f秒まで進める" % time)
-		var view: Node = battle.gimmick_view
-		var live: Array[Dictionary] = Cinema.active_layers(view._cutscene_cues, time)
-		var is_during := time >= 5.0 and time < 8.15
-		if _check(live.size() == int(is_during), "%.1f秒で演出の有無が正しい" % time) and is_during:
-			var canvas: Control = view._cutscene_overlays.get(live[0].index, view._cutscene)
-			_check(is_instance_valid(canvas) and canvas.is_visible_in_tree() and absf(canvas.seconds - (time - 5.0)) < 0.001,
-				"通常画面の演出が対応する時刻を描く")
-		if rendering and CAPTURE_NAMES.has(time):
-			await process_frame
-			await RenderingServer.frame_post_draw
-			var png := root.get_texture().get_image()
-			_check(png != null and png.get_size() == Vector2i(1920, 1080)
-				and png.save_png(folder.path_join(CAPTURE_NAMES[time])) == OK, "%.1f秒の1920×1080画像を保存" % time)
-	_check(battle.view.visible and battle.gimmick_view._cutscene_overlays.is_empty(),
-		"演出を片付け、戦場を描き続ける")
+	var sim: RefCounted = battle.sim
+	var view: Node = battle.gimmick_view
+	var dt: float = sim.dt
+	_check(sim.battle_person_state(PERSON) == "alive", "見本の人材が生存して出撃")
+	while sim.battle_person_state(PERSON) == "alive" and sim.tick < roundi(20.0 / dt) and sim.winner == -1:
+		battle._process(dt)
+		if sim.battle_person_state(PERSON) == "alive" and not view._cutscene_overlays.is_empty():
+			_check(false, "本人が生存中に演出が始まった")
+			break
+	if _check(sim.battle_person_state(PERSON) == "defeated", "普通の戦闘で本人が戦闘不能になる"):
+		var defeat_tick: int = sim.tick
+		_check(view._cutscene_overlays.is_empty(), "戦闘不能になった刻みまでは待機する")
+		battle._process(dt)
+		var start_tick: int = sim.tick
+		print("戦闘不能: %d 刻み、再生開始: %d 刻み (%.2f 秒)" % [defeat_tick, start_tick, start_tick * dt])
+		_check(start_tick == defeat_tick + 1 and view._cutscene_cues.size() == 1,
+			"次の刻みに演出が1回だけ始まる")
+		for offset: float in TIMES:
+			var tick := start_tick + roundi(offset / dt)
+			for _step in range(sim.tick, tick):
+				battle._process(dt)
+			var time := tick * dt
+			var live: Array[Dictionary] = Cinema.active_layers(view._cutscene_cues, time)
+			var is_during := offset < 3.15
+			if _check(live.size() == int(is_during), "開始%.1f秒後の演出の有無が正しい" % offset) and is_during:
+				var canvas: Control = view._cutscene_overlays.get(live[0].index, view._cutscene)
+				_check(is_instance_valid(canvas) and canvas.is_visible_in_tree() and absf(canvas.seconds - (tick - start_tick) * dt) < 0.001,
+					"通常画面の演出が対応する時刻を描く")
+			if rendering and CAPTURE_NAMES.has(offset):
+				await process_frame
+				await RenderingServer.frame_post_draw
+				var png := root.get_texture().get_image()
+				_check(png != null and png.get_size() == Vector2i(1920, 1080)
+					and png.save_png(folder.path_join(CAPTURE_NAMES[offset])) == OK, "開始%.1f秒後の1920×1080画像を保存" % offset)
+		_check(view._cutscene_cues.size() == 1 and view._cutscene_overlays.is_empty(), "演出を片付け、二重に再生しない")
+		_check(battle.view.visible and sim.winner == -1 and sim.tick == start_tick + roundi(3.3 / dt), "演出後も戦場が進む")
 	battle.queue_free()
 	await process_frame
 	# 荒天のループ音の解放をオーディオスレッドに渡してから終了する。

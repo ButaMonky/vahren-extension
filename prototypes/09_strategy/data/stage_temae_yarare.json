@@ -4,6 +4,8 @@
  "map": "maps/valley.json",
  "extra_gimmicks": ["battle/cutscenes/temae_yarare_sample.json"],
  "squads": [
+  {"team": 0, "leader": "soldier", "leader_person": "temae_captain", "leader_name": "見本の斥候", "troops": [], "x": 22, "y": 32, "facing": [1, 0], "hold": true},
+  {"team": 1, "leader": "archer", "troops": [{"type": "archer", "count": 7}], "x": 26, "y": 32, "facing": [-1, 0], "hold": true},
   {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}], "x": 14, "y": 12.0, "facing": [1, 0]},
   {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}], "x": 14, "y": 17.0, "facing": [1, 0]},
   {"team": 0, "leader": "knight", "troops": [{"type": "soldier", "count": 11}], "x": 14, "y": 22.0, "facing": [1, 0]},
