@@ -660,7 +660,7 @@ func _command(wp: Vector2) -> void:
 		for sid in ids:
 			sim.order_attack(sid, sim.squad_of[enemy])
 		return
-	var p: Vector2 = view.screen_to_map(wp)
+	var p: Vector2 = view.command_ground_at(wp)
 	p = Vector2(clampf(p.x, 0.5, sim.map.width - 0.5), clampf(p.y, 0.5, sim.map.height - 0.5))
 	# 選んだ部隊の重心から見た向きに対して、横に並べる
 	var center := Vector2.ZERO

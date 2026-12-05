@@ -171,12 +171,7 @@ func _compare_motion(game: Node, skill: Dictionary, terrain: String) -> void:
 	var start: Vector2 = sim.pos[0]
 	game.view.selected = {0: true}
 	var screen: Vector2 = game.view.world(DESTINATION.x, DESTINATION.y, game.view.renderer.ground_at(DESTINATION.x, DESTINATION.y))
-	if terrain == "blocked":
-		# 崖越しの画面座標の逆算は別件。地図の座標を同じ移動命令に渡して経路を照合する。
-		print("崖上の移動先 %s、斜め画面の逆算 %s" % [DESTINATION, game.view.screen_to_map(screen)])
-		sim.order_move(0, DESTINATION)
-	else:
-		game._command(screen)
+	game._command(screen)
 	var preview := TerrainPreview.new(skill, -1, false, 3, {}, false, false, terrain)
 	var spent := 0
 	var poses := {}
