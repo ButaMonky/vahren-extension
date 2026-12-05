@@ -239,8 +239,41 @@ def write_pmd(path):
     path.write_bytes(out)
 
 
+def write_vpd(path):
+    """試験用のポーズ（Shift_JIS）。センターを下げ、左腕を下ろし、左足ＩＫを上げて前へ、「あ」を半分。"""
+    a = math.radians(-60)
+    lines = [
+        "Vocaloid Pose Data file",
+        "",
+        "箱人形.osm;\t\t// 親ファイル名",
+        "3;\t\t\t\t// 総ポーズボーン数",
+        "",
+        "Bone0{センター",
+        "  0.000000,-1.000000,0.000000;\t\t\t\t// trans x,y,z",
+        "  0.000000,0.000000,0.000000,1.000000;\t\t// Quaternion x,y,z,w",
+        "}",
+        "",
+        "Bone1{左腕",
+        "  0.000000,0.000000,0.000000;",
+        "  0.000000,0.000000,%.6f,%.6f;" % (math.sin(a / 2), math.cos(a / 2)),
+        "}",
+        "",
+        "Bone2{左足ＩＫ",
+        "  0.000000,3.000000,-2.000000;",
+        "  0.000000,0.000000,0.000000,1.000000;",
+        "}",
+        "",
+        "Morph0{あ",
+        "  0.500000;",
+        "}",
+        "",
+    ]
+    path.write_bytes("\r\n".join(lines).encode("cp932"))
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     v, i = write_pmx(OUT / "box_doll.pmx")
     write_pmd(OUT / "box_doll.pmd")
+    write_vpd(OUT / "box_doll_pose.vpd")
     print("PMX: 頂点 %d、面の番号 %d" % (v, i))

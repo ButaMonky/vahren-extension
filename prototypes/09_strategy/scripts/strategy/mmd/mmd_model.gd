@@ -3,10 +3,12 @@
 # 座標の変換：MMD は左手系（正面が -Z）。Godot は右手系なので Z の向きを反転し、1 単位を scale メートルにする。
 # 面の表裏：MMD の三角形は「外向きの法線と同じ向きに外積が向く」順で並ぶ。Z を反転すると外積の向きも逆になり、
 # ちょうど Godot の表（見る側から時計回り）になるので、頂点の順番はそのままでよい。
-# 骨の動き（付与・IK・固定軸）は段4の MmdBoneSolver で行う。この段では骨は休みの姿勢（rest）のまま。
+# 骨の動き（付与・IK・固定軸・骨の表情）は MmdBoneSolver（mmd_bone_solver.gd）で計算して骨へ書く。
 extends Node3D
 
 const Reader := preload("res://scripts/strategy/mmd/mmd_reader.gd")
+const Solver := preload("res://scripts/strategy/mmd/mmd_bone_solver.gd")
+const Vpd := preload("res://scripts/strategy/mmd/mmd_vpd.gd")
 # MMD の 1 単位はだいたい 8 cm（身長 20 単位前後のモデルが 1.6 m ほどになる）。
 const DEFAULT_SCALE := 0.08
 
@@ -14,6 +16,7 @@ var model: Dictionary = {}
 var skeleton: Skeleton3D
 var mesh_instance: MeshInstance3D
 var scale_factor := DEFAULT_SCALE
+var solver: RefCounted
 var _morph_weights := {}
 var _materials := {}  # 材質の番号 → StandardMaterial3D（面の無い材質は入らない）
 var _base_colors := {}
@@ -49,6 +52,45 @@ func build(data: Dictionary, unit := DEFAULT_SCALE) -> void:
 	mesh_instance.mesh = _build_mesh()
 	mesh_instance.skin = skeleton.create_skin_from_rest_transforms()
 	mesh_instance.skeleton = mesh_instance.get_path_to(skeleton)
+	solver = Solver.new(model)
+	update_pose()
+
+
+# 骨に移動と回転を付ける（MMD の座標と単位）。付けたら update_pose() で反映する。
+func set_bone_pose(bone_name: String, move: Vector3, rotate: Quaternion) -> bool:
+	return solver.set_bone_by_name(bone_name, move, rotate)
+
+
+func clear_pose() -> void:
+	solver.clear_pose()
+
+
+# 付けた姿勢と表情から、MMD の手順で骨を計算して Skeleton3D へ書く。
+func update_pose() -> void:
+	solver.set_morph_weights(_morph_weights)
+	solver.solve()
+	solver.write_to(skeleton, scale_factor)
+
+
+# VPD（ポーズのファイル）を読んで当てる。見つからなかった骨・表情の名前を返す。
+func apply_vpd(path: String) -> Dictionary:
+	var pose := Vpd.load_file(path)
+	if pose.has("problem"):
+		return pose
+	clear_pose()
+	var missing := []
+	for bone_name: String in pose.bones:
+		var entry: Array = pose.bones[bone_name]
+		if not set_bone_pose(bone_name, entry[0], entry[1]):
+			missing.append(bone_name)
+	for morph_name: String in pose.morphs:
+		if model.morphs.any(func(m: Dictionary) -> bool: return m.name == morph_name):
+			_morph_weights[morph_name] = float(pose.morphs[morph_name])
+		else:
+			missing.append(morph_name)
+	_apply_morphs()
+	update_pose()
+	return {"missing": missing, "bones": pose.bones.size(), "morphs": pose.morphs.size()}
 
 
 func _build_bones() -> void:
@@ -228,6 +270,15 @@ static func _has_translucency(image: Image) -> bool:
 func set_morph(morph_name: String, weight: float) -> void:
 	_morph_weights[morph_name] = weight
 	_apply_morphs()
+	if solver != null and _touches_bones(morph_name):
+		update_pose()
+
+
+func _touches_bones(morph_name: String) -> bool:
+	for m: Dictionary in model.morphs:
+		if m.name == morph_name:
+			return m.kind == "bone" or m.kind == "group"
+	return false
 
 
 func morph_names() -> PackedStringArray:
