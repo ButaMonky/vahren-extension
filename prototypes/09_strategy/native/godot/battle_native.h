@@ -12,6 +12,7 @@
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <godot_cpp/variant/string.hpp>
 #include <godot_cpp/variant/vector2.hpp>
 
@@ -163,6 +164,7 @@ public:
 	bool supports_projectile_particle_launches() const { return true; }
 	PackedFloat32Array get_heal_events() const;
 	PackedFloat32Array get_area_bursts() const;
+	PackedVector3Array get_arc_shots() const;
 	PackedFloat32Array get_area_impacts() const;
 	PackedFloat32Array get_area_burst_pulses() const;
 	PackedFloat32Array get_ground_fields() const;

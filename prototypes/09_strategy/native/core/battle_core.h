@@ -216,6 +216,13 @@ struct AreaBurstDef {
 	double windup = 0;
 	int pulse_count = 1;
 	double pulse_interval = 0;
+	float arc_height = 0;
+};
+
+struct ArcShot {
+	int source, type, start_tick, impact_tick;
+	Vec2 origin, landing;
+	int start_height, end_height;
 };
 
 struct GroundFieldDef {
@@ -599,6 +606,8 @@ public:
 	const std::vector<ChainShot> &chain_shots() const { return chains; }
 	const std::vector<ProjectileLaunch> &projectile_launches() const { return launches; }
 	int area_burst_count() const { return pending_area_bursts; }
+	const std::vector<ArcShot> &arc_shots() const { return arcs; }
+	float arc_peak(const ArcShot &shot) const { return types[shot.type].area_burst.arc_height; }
 	int summon_cast_count() const { return pending_summons; }
 	const std::vector<AreaImpact> &area_impacts() const { return impacts; }
 	const std::vector<GroundField> &ground_fields() const { return fields; }
@@ -657,6 +666,7 @@ private:
 	int pending_summons = 0;
 	std::vector<AreaImpact> impacts;
 	std::vector<GroundField> fields;
+	std::vector<ArcShot> arcs;
 
 	// 空間グリッド（1マス = 1区画）
 	std::vector<int> head, next;
@@ -745,6 +755,8 @@ private:
 	void advance_projectile_volley(Unit &source, const UnitType &type);
 	void finish_projectile_volley(Unit &source, const UnitType &type);
 	void advance_area_bursts();
+	void advance_arc_shots();
+	void resolve_area_impact(Unit &source, int profile, Vec2 center, float radius);
 	void advance_ground_fields();
 	void resolve_ally_heals(const SkillCastGate &casts);
 	void resolve_summon_waves();
