@@ -551,7 +551,7 @@ func _dialogue_editor(node: Dictionary) -> void:
 		_dialogue_index = lines.size() - 1
 		_rebuild()
 		_changed()
-		_fields.find_child("ScenarioDialogueLineText", true, false).grab_focus.call_deferred())
+		_fields.find_child("ScenarioDialogueLineText", true, false).grab_focus())
 	_button(actions, "この台詞を外す", func():
 		lines.remove_at(_dialogue_index)
 		_rebuild()
