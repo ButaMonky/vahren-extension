@@ -154,6 +154,7 @@ var _title: Label
 var _brush_label: Label
 var _overlay: BrushOverlay
 var _font: Font
+var deploy_labels := preload("deploy_labels.gd").new()
 var _top_label_bounds: Array[Rect2] = []
 var _hover := Vector2i(-1, -1)
 var _painting := false
@@ -2332,7 +2333,7 @@ func draw_markers(node: Node2D) -> void:
 			col = Color(0.95, 0.6, 0.3)
 		var r: Rect2i = d["rect"]
 		draw_ground_rect(node, r, Color(col, 0.95 * k_dep), Color(col, 0.12 * k_dep))
-		_label(node, _g(r.position.x, r.position.y) + Vector2(4, 14), deploy_caption(d), Color(col.lightened(0.3), k_dep))
+
 	for n in map.points:
 		var p: Vector2 = map.points[n]
 		var foot := _g(p.x, p.y)
@@ -2341,6 +2342,7 @@ func draw_markers(node: Node2D) -> void:
 		node.draw_colored_polygon(PackedVector2Array([foot + Vector2(0, -22), foot + Vector2(12, -18), foot + Vector2(0, -14)]), col)
 		node.draw_circle(foot, 2.5, col)
 		_label(node, foot + Vector2(6, -24), String(n), Color(1, 1, 1, k_pt))
+	deploy_labels.draw(self, self, node)
 
 
 # 地形表示と下書きを現在の内容に合わせる。
