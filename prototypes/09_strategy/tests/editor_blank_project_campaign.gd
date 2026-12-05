@@ -137,10 +137,13 @@ func _new_map(path: String) -> bool:
 	if not _check(editor.map.width == 32 and editor.map.height == 24 and editor.map.heights.count(4) == 768,
 			"32×24の一様な高さの地図を新しいタブで作る"):
 		return false
-	if not _menu_item(editor, "ファイル", "ゲーム用の地図を書き出す"):
-		return _check(false, "地図のファイルメニューにゲーム用の書き出しがある")
+	if not await _author_battlefield(editor):
+		return false
+	if not _press(editor, "ゲーム用に書き出す") and not _menu_item(editor, "ファイル", "ゲーム用の地図を書き出す"):
+		return _check(false, "今のモードからゲーム用の書き出しを選べる")
 	await process_frame
 	var chooser := _window(editor, "ゲーム用の地図を書き出す") as FileDialog
+
 	if not _check(chooser != null, "ゲーム用の地図を書き出す窓を開く"):
 		return false
 	chooser.file_selected.emit(path)
@@ -148,6 +151,11 @@ func _new_map(path: String) -> bool:
 	var exported: Variant = Loader.load_json(path)
 	return _check(exported is Dictionary and exported.get("format") == "vahren-map"
 		and not exported.has("editor_layers"), "通常のゲーム用形式で新しい地図を書き出す")
+
+
+# 派生試験は、新規の戦場を開いた状態で作者操作を足せる。
+func _author_battlefield(_editor: Node) -> bool:
+	return true
 
 
 # 作品のすべての設定は、作者と同じ入口から操作する。
