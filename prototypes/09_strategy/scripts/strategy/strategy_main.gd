@@ -26,6 +26,7 @@ const QUICK_SLOT := 0
 const SLOTS := 6
 
 var _workshop_scenario := {}
+var _automatic_events_pending := false
 var _workshop_portable_work := {}
 var _story_view: StoryView
 var _game_title_backdrop: TextureRect
@@ -276,6 +277,8 @@ func _process(delta: float) -> void:
 			game_over_shown = true
 			_open_game_over()
 		return
+	if _check_automatic_events():
+		return
 	if dialog != null or waiting_player or core.is_player_turn():
 		return
 	cpu_timer -= delta
@@ -291,6 +294,21 @@ func _process(delta: float) -> void:
 			break
 	cpu_timer = wait
 	_refresh()
+
+
+# 操作や世界の変化を表示に反映した後、次に操作できる時点でだけ条件を読む。
+func _check_automatic_events() -> bool:
+	if not _automatic_events_pending or dialog != null or waiting_player or not mode.is_empty() \
+			or not core.is_player_turn() or not core.story.is_empty():
+		return false
+	_automatic_events_pending = false
+	if not core.has_pending_automatic_events():
+		return false
+	var event_id: String = core.next_automatic_event({"faction": core.player_faction(), "world": _story_condition_world()})
+	if event_id.is_empty():
+		return false
+	_open_story(event_id)
+	return true
 
 
 # CPU の行動を1つ。戻り値：続けてよいか
@@ -363,6 +381,7 @@ func _update_map_picture(source: String) -> void:
 
 
 func _refresh() -> void:
+	_automatic_events_pending = core != null
 	_refresh_chapter_objective()
 	_base_compare.refresh(core, _add_person_formation)
 	if core == null:
@@ -1273,6 +1292,8 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 	if event.is_empty():
 		core.story = {}
 		return
+	if previous.is_empty():
+		core.mark_automatic_event_started(event)
 	_story_view = StoryView.new()
 	_story_view.flow.world_state = _story_condition_world
 	_story_view.flow.apply_world_changes = _apply_story_world_changes
