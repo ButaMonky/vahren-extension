@@ -425,6 +425,8 @@ func _commit(keys: Array, merge: String) -> void:
 		if _undo.size() > HISTORY_LIMIT:
 			_undo.pop_front()
 	_redo.clear()
+	if changes.has("name"):
+		_refresh_list()
 	edited.emit()
 
 
@@ -536,9 +538,9 @@ func _problem() -> String:
 	return ""
 
 
-# 画面に読み込んだ値からの差だけを未適用として示す。
+# 新規・複製の下書きだけ、登録する前に別の操作へ進むか確認する。
 func _has_pending() -> bool:
-	return _draft != _loaded_draft
+	return _index < 0 and _draft != _loaded_draft
 
 
 func _update_state() -> void:
