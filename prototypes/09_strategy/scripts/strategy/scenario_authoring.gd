@@ -66,6 +66,12 @@ func remove_faction(id: String) -> bool:
 	for faction: Dictionary in data.factions:
 		if faction.id == id:
 			data.factions.erase(faction)
+			var relations: Array = data.get("faction_relations", [])
+			for index in range(relations.size() - 1, -1, -1):
+				if relations[index][0] == id or relations[index][1] == id:
+					relations.remove_at(index)
+			if relations.is_empty():
+				data.erase("faction_relations")
 			return true
 	return false
 
@@ -293,6 +299,9 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 	for faction in value.factions:
 		if not faction is Dictionary or not _optional_base(faction, "capital", bases):
 			return "勢力の本拠地が見つかりません。"
+		var identity_problem := _faction_identity_problem(faction)
+		if not identity_problem.is_empty():
+			return identity_problem
 		if not faction.get("dormant", false) is bool:
 			return "勢力の休眠には true または false を指定してください。"
 		if faction.get("dormant", false):
@@ -301,6 +310,9 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 			for base: Dictionary in value.bases:
 				if base.get("owner", "") == faction.get("id"):
 					return "休眠勢力「%s」は開始時に拠点「%s」を所有できません。" % [faction.id, base.id]
+	var relation_problem := _initial_faction_relation_problem(value.get("faction_relations", []), value.factions)
+	if not relation_problem.is_empty():
+		return relation_problem
 	var skills: Variant = value.get("battle_skills", {})
 	if not skills is Dictionary:
 		return "戦闘の技の一覧が正しくありません。"
@@ -364,6 +376,34 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 		if not gear_problem.is_empty():
 			return "人材「%s」の初期装備　%s" % [person.get("name", person.get("id", "")), gear_problem]
 	return _validate_events(value, bases, allow_unresolved_refs)
+
+
+# 勢力選択に出す絵と説明は、古い作品では省略できる。
+static func _faction_identity_problem(faction: Dictionary) -> String:
+	var label: Variant = faction.get("name", faction.get("id", ""))
+	for field: String in ["flag", "crest"]:
+		var path: Variant = faction.get(field, "")
+		if not path is String or (not path.is_empty() and path.get_extension().to_lower() != "png"):
+			return "勢力「%s」の%sにはPNGを指定してください。" % [label, "旗" if field == "flag" else "紋章"]
+	var description: Variant = faction.get("description", "")
+	if not description is String or description.length() > 1000:
+		return "勢力「%s」の説明は1,000文字以内の文章にしてください。" % label
+	return ""
+
+
+# 作品の開始時は勢力の組ごとに一件だけ設定できる。
+static func _initial_faction_relation_problem(relations: Variant, factions: Array) -> String:
+	var invalid := StrategyCore.faction_relation_problem(relations, factions)
+	if not invalid.is_empty():
+		return "初期の外交関係：%s" % invalid
+	var seen := {}
+	for row: Array in relations:
+		var pair := [row[0], row[1]]
+		pair.sort()
+		if seen.has(pair):
+			return "初期の外交関係「%s・%s」は一件だけ指定してください。" % [row[0], row[1]]
+		seen[pair] = true
+	return ""
 
 
 # 兵種は元の戦闘定義を複製して作り、絵の差し替えはボーンの動きで指定する。

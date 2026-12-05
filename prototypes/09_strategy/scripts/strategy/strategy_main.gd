@@ -4,6 +4,8 @@
 extends Control
 
 const StrategyData := preload("res://scripts/strategy/strategy_data.gd")
+const FactionArt := preload("res://scripts/motion_rig.gd")
+var _faction_flags := {}
 const StrategyCore := preload("res://scripts/strategy/core.gd")
 const StrategyMapEditor := preload("res://scripts/strategy/strategy_map_editor.gd")
 const StoryView := preload("res://scripts/strategy/scenario_event_view.gd")
@@ -617,6 +619,13 @@ func draw_map(c: CanvasItem, t: float) -> void:
 		if targets.has(bid):
 			c.draw_arc(p, 30, 0, TAU, 32, Color(1, 0.4, 0.2) if mode == "attack" else Color(0.4, 1, 0.5), 5.0 + 2.0 * sin(t * 8.0))
 		_draw_base_icon(c, p, StrategyCore.base_appearance(b), col)
+		var flag := _faction_flag(String(b["owner"]))
+		if flag != null:
+			var bounds := flag.get_size()
+			bounds *= minf(27.0 / bounds.x, 18.0 / bounds.y)
+			var area := Rect2(p + Vector2(-bounds.x * 0.5, -21.0 - bounds.y), bounds)
+			c.draw_rect(area.grow(2.0), Color("#18202a"))
+			c.draw_texture_rect(flag, area, false)
 		# 名前
 		var name := String(b["name"])
 		var fs := 18
@@ -635,6 +644,14 @@ func draw_map(c: CanvasItem, t: float) -> void:
 			c.draw_string_outline(font, p + Vector2(-34, -16), "★", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, 5, Color.BLACK)
 			c.draw_string(font, p + Vector2(-34, -16), "★", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 0.9, 0.3))
 		_draw_weather(c, p + Vector2(-26, 14), core.weather_of_base(bid), t)
+
+
+# 所属が変わったときも、現在の持ち主の旗を返す。
+func _faction_flag(id: String) -> Texture2D:
+	if not _faction_flags.has(id):
+		var path := String(core.faction(id).get("flag", ""))
+		_faction_flags[id] = FactionArt.read_image("res://data/strategy/scenario.json", path)
+	return _faction_flags[id]
 
 
 # 拠点の印（ドット絵を3倍で描く。色は持ち主）
@@ -887,6 +904,15 @@ func _open_title() -> void:
 	var vb := _open_dialog("試作09　戦略画面の雛形", 820, false)
 	var tmp = StrategyData.make_core(_workshop_scenario)
 	_label(vb, "%s\nどの勢力で遊びますか？（行動順の値が大きいほど、毎月早く動けます）" % tmp.scenario["name"])
+	var scroll := ScrollContainer.new()
+	scroll.name = &"FactionStartScroll"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	vb.add_child(scroll)
+	var choices := VBoxContainer.new()
+	choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	choices.add_theme_constant_override("separation", 10)
+	scroll.add_child(choices)
 	for f in tmp.scenario["factions"]:
 		if bool(f.get("neutral", false)) or bool(f.get("dormant", false)):
 			continue
@@ -894,8 +920,23 @@ func _open_title() -> void:
 		for b in tmp.scenario["bases"]:
 			if b["owner"] == f["id"]:
 				bases += 1
-		var b := _button(vb, "%s　（拠点 %d・お金 %d・行動順の値 %d）" % [f["name"], bases, int(f["money"]), int(f["initiative"])], _start_new.bind(String(f["id"])))
+		var b := _button(choices, "%s　（拠点 %d・お金 %d・行動順の値 %d）" % [f["name"], bases, int(f["money"]), int(f["initiative"])], _start_new.bind(String(f["id"])))
+		b.name = "FactionStart_" + String(f["id"])
 		b.add_theme_color_override("font_color", Color(String(f["color"])).lightened(0.4))
+		var icon_path := String(f.get("crest", f.get("flag", "")))
+		if not icon_path.is_empty():
+			b.icon = FactionArt.read_image("res://data/strategy/scenario.json", icon_path)
+			b.expand_icon = true
+			b.add_theme_constant_override("icon_max_width", 44)
+		var description := String(f.get("description", ""))
+		if not description.is_empty():
+			var details := _label(choices, description, 17)
+			details.name = "FactionDescription_" + String(f["id"])
+			details.max_lines_visible = 3
+			details.mouse_filter = Control.MOUSE_FILTER_PASS
+			details.tooltip_text = description
+	scroll.visible = choices.get_child_count() > 0
+	scroll.custom_minimum_size.y = minf(240.0, choices.get_combined_minimum_size().y)
 	vb.add_child(HSeparator.new())
 	_button(vb, "続きから（ロード）", func(): _open_slots(false, true))
 	_button(vb, "戦略地図を作る", _open_strategy_workshop)
@@ -966,6 +1007,7 @@ func _open_strategy_workshop() -> void:
 func _start_new(fid: String) -> void:
 	_base_compare.reset()
 	core = StrategyData.make_core(_workshop_scenario)
+	_faction_flags.clear()
 	core.portable_work = _workshop_portable_work
 	for f in core.scenario["factions"]:
 		f["player"] = f["id"] == fid
@@ -984,6 +1026,7 @@ func _start_new(fid: String) -> void:
 func _after_load() -> void:
 	_base_compare.reset()
 	core = Bridge.core
+	_faction_flags.clear()
 	mode = ""
 	picked = []
 	waiting_player = false

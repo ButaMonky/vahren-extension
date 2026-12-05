@@ -110,6 +110,10 @@ func new_game(p_seed: int) -> void:
 	_added_roads.clear()
 	_retreat_routes = scenario.get("retreat_routes", []).duplicate(true)
 	faction_relations.clear()
+	var initial_relations: Variant = scenario.get("faction_relations", [])
+	if initial_relations is Array and not initial_relations.is_empty() \
+			and faction_relation_problem(initial_relations, factions).is_empty():
+		apply_faction_relations(faction_relations, initial_relations)
 	timed_truces.clear()
 	_build_roads()
 	log_lines.clear()
@@ -929,7 +933,9 @@ static func faction_relation_problem(changes: Variant, groups: Array) -> String:
 		return "勢力の関係は指定の一覧にしてください。"
 	var ids := {}
 	for group: Dictionary in groups:
-		ids[group.id] = true
+		var id: Variant = group.get("id")
+		if id is String and not id.is_empty():
+			ids[id] = true
 	for row: Variant in changes:
 		if not row is Array or row.size() != 3 or not row.all(func(value): return value is String):
 			return "勢力IDを二つと関係を文字で指定してください。"

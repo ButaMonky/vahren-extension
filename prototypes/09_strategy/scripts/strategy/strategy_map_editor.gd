@@ -1490,7 +1490,7 @@ func _go_to_project_issue(issue: Dictionary) -> void:
 					scroll.ensure_control_visible.call_deferred(_battle_switch_picker)
 				elif issue.route == "repair_embedded":
 					_open_asset_repair(issue)
-		"repair_event", "repair_rig", "repair_background":
+		"repair_event", "repair_rig", "repair_background", "repair_faction":
 			_open_asset_repair(issue)
 		"new_base": set_action("add")
 		"faction": _open_factions(id)
