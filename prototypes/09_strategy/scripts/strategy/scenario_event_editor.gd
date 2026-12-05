@@ -499,7 +499,8 @@ func _dialogue_editor(node: Dictionary) -> void:
 	order.name = &"ScenarioDialogueRows"
 	order.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for i in lines.size():
-		order.add_item("台詞 %d / %d" % [i + 1, lines.size()])
+		order.add_item(_dialogue_row_name(lines[i], i))
+		order.set_item_tooltip(i, String(lines[i].text))
 	order.select(_dialogue_index)
 	order.item_selected.connect(func(i: int):
 		_dialogue_index = i
@@ -530,10 +531,12 @@ func _dialogue_editor(node: Dictionary) -> void:
 	if selected.is_empty():
 		_text("話し手", line.get("speaker", ""), func(value: String):
 			line.speaker = value
+			order.set_item_text(_dialogue_index, _dialogue_row_name(line, _dialogue_index))
 			if not node.has("lines"):
 				node.speaker = value).name = &"ScenarioDialogueFreeName"
 	_multiline("会話", line.text, func(value: String):
 		line.text = value
+		order.set_item_tooltip(_dialogue_index, value)
 		if not node.has("lines"):
 			node.text = value).name = &"ScenarioDialogueLineText"
 	var actions := HBoxContainer.new()
@@ -549,6 +552,15 @@ func _dialogue_editor(node: Dictionary) -> void:
 		lines.remove_at(_dialogue_index)
 		_rebuild()
 		_changed()).disabled = lines.size() <= 1
+
+
+func _dialogue_row_name(line: Dictionary, index: int) -> String:
+	var person := Flow.dialogue_person(line, scenario)
+	var speaker := String(person.get("name", line.get("speaker", ""))).strip_edges()
+	if speaker.is_empty():
+		return "台詞 %d" % (index + 1)
+	var short_name := speaker.left(13) + ("…" if speaker.length() > 13 else "")
+	return "%d　%s" % [index + 1, short_name]
 
 
 func _move_dialogue_line(lines: Array, offset: int) -> void:
