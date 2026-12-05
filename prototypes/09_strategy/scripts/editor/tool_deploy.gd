@@ -106,12 +106,7 @@ func _apply_to_selected() -> void:
 	var arr := items()
 	if selected < 0 or selected >= arr.size():
 		return
-	editor.begin_meta_edit()
-	arr[selected]["role"] = role
-	arr[selected]["dir"] = dir
-	arr[selected]["team"] = team
-	editor.end_meta_edit()
-	refresh()
+	choose_role(selected, role, dir)
 
 
 func _sync() -> void:
@@ -135,7 +130,11 @@ func item_label(it) -> String:
 
 
 func make_item(rect: Rect2i, _c: Vector2, _r: float):
-	var item := {"name": "", "role": role, "dir": dir, "team": team, "rect": rect}
+	var new_role := role
+	# 同じ方角の攻め側がもうあって守り側がまだ無いなら、次は守り側を作るつもりと見なす（#836）。
+	if role == "attack" and not _has_role("defend") and _has_attack(dir):
+		new_role = "defend"
+	var item := {"name": "", "role": new_role, "dir": dir, "team": team, "rect": rect}
 	if role != "arrive":
 		if line_formation:
 			item["formation"] = "line"
@@ -144,5 +143,71 @@ func make_item(rect: Rect2i, _c: Vector2, _r: float):
 	return item
 
 
+const DIR_WORDS := {"north": "北", "east": "東", "south": "南", "west": "西"}
+
+
 func default_name() -> String:
-	return {"attack": "攻め側", "defend": "守り側", "arrive": "到着"}[role]
+	var new_role := role
+	if role == "attack" and not _has_role("defend") and _has_attack(dir):
+		new_role = "defend"
+	return name_for(new_role, dir)
+
+
+# 役割と方角から、重なりにくい名前の初期値（「西の攻め側」「守り側」「到着」）。
+static func name_for(zone_role: String, zone_dir: String) -> String:
+	if zone_role == "attack":
+		return DIR_WORDS[zone_dir] + "の攻め側" if DIR_WORDS.has(zone_dir) else "攻め側"
+	return {"defend": "守り側", "arrive": "到着"}.get(zone_role, "配置区域")
+
+
+func _has_role(zone_role: String) -> bool:
+	for zone: Dictionary in items():
+		if String(zone.get("role", "")) == zone_role:
+			return true
+	return false
+
+
+func _has_attack(zone_dir: String) -> bool:
+	for zone: Dictionary in items():
+		if String(zone.get("role", "")) == "attack" and String(zone.get("dir", "")) == zone_dir:
+			return true
+	return false
+
+
+# 引いた直後に、どの役割で作ったかと、変え方を知らせる（右の「役割」で選び直せる）。
+func add_item(it) -> int:
+	var index := super(it)
+	# 右の欄を、作った区域（守り側に変わった時も）に合わせる。
+	selected = index
+	_sync()
+	if editor != null and editor.has_method("_message"):
+		var zone: Dictionary = items()[index]
+		editor._message("配置区域「%s」を作りました（%s）。役割と方角は右の「役割」で変えられます。" % [zone.get("name", ""), editor.deploy_label(zone)])
+	return index
+
+
+# 区域の役割と方角を決め直す。名前が初期値のままなら、名前も合わせて付け替える。
+func choose_role(index: int, zone_role: String, zone_dir: String) -> void:
+	var arr := items()
+	if index < 0 or index >= arr.size():
+		return
+	var zone: Dictionary = arr[index]
+	editor.begin_meta_edit()
+	var old_default := name_for(String(zone.role), String(zone.dir))
+	var renamed := String(zone.get("name", "")).begins_with(old_default)
+	zone["role"] = zone_role
+	zone["dir"] = zone_dir
+	zone["team"] = team
+	if zone_role == "arrive":
+		zone.erase("formation")
+		zone.erase("hold")
+	if renamed:
+		var names: Array = []
+		for i in arr.size():
+			if i != index:
+				names.append(String(arr[i].get("name", "")))
+		zone["name"] = editor.unique_name(name_for(zone_role, zone_dir), names)
+	editor.end_meta_edit()
+	selected = index
+	_sync()
+	refresh()
