@@ -61,7 +61,7 @@ func _run() -> void:
 	_check(cut.parse(bytes.slice(0, bytes.size() / 2)).is_empty() and cut.problem != "", "途中で切れたファイル：理由を返す（%s）" % cut.problem)
 
 	# Godot の物にする。
-	var doll: Node3D = Model.from_file(PMX)
+	var doll: Node3D = Model.from_file(PMX, Model.DEFAULT_SCALE, "standard")
 	_check(doll != null and doll.skeleton.get_bone_count() == 24 and doll.skeleton.find_bone("左足ＩＫ") == 18, "骨を Skeleton3D に（日本語の名前のまま）")
 	var head_global: Transform3D = doll.skeleton.get_bone_global_rest(5)
 	_check(head_global.origin.is_equal_approx(Vector3(0, 16, 0) * Model.DEFAULT_SCALE), "骨の位置：頭は 16 単位 × 0.08 m（%s）" % head_global.origin)
