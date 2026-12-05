@@ -587,6 +587,8 @@ func _dialogue_editor(node: Dictionary) -> void:
 func _offer_dialogue_shot(node: Dictionary) -> void:
 	var dialog := AcceptDialog.new()
 	dialog.title = "会話を演出に複製"
+	dialog.transient = true
+	dialog.exclusive = true
 	dialog.dialog_text = "字幕・立ち絵・音声を編集できる演出を作ります。再生に使うには、前の場面か「最初の場面」からその演出を選んでください。"
 	dialog.ok_button_text = "閉じる"
 	dialog.add_button("顔の絵で複製", true, "face")
