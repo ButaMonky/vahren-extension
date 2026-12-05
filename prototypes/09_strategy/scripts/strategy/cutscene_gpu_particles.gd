@@ -610,29 +610,33 @@ func _child_births(kids: Dictionary) -> Array:
 	var rate := maxf(float(kids.get("rate", 30.0)), 0.0)
 	var base := Color(child.color) if Color.html_is_valid(String(child.color)) else Color.WHITE
 	var out := []
-	for parent: Array in _births:
+	var speed_samples := _speed_samples()
+	for index in _births.size():
 		if out.size() >= MAX_PARTICLES:
 			break
+		var parent: Array = _births[index]
 		var events := []  # [時刻, 数]
 		var birth := float(parent[2])
 		var life := float(parent[3])
-		var path := _parent_path(parent)
-		var end_time: float = path.end
+		var path := _floor_path(parent, index)
+		var end_age := float(path.back()[0]) if not path.is_empty() and path.back()[3] == "kill" else life
 		match mode:
 			"trail":
 				if rate > 0.0:
-					var t := birth + 1.0 / rate
-					while t < end_time and events.size() < MAX_PARTICLES - out.size():
+					var t := 1.0 / rate
+					while t < end_age and events.size() < MAX_PARTICLES - out.size():
 						events.append([t, 1])
 						t += 1.0 / rate
 			"end":
-				if not path.killed:
-					events.append([birth + life, per_event])
+				if end_age == life:
+					events.append([life, per_event])
 			"bounce":
-				for hit: float in path.bounces:
-					events.append([hit, per_event])
+				if config.floor.mode == "bounce":
+					for hit: Array in path:
+						events.append([hit[0], per_event])
 		for event: Array in events:
-			var state := _parent_state(parent, float(event[0]) - birth)
+			var age := float(event[0])
+			var state := _parent_state(parent, age, path, speed_samples)
 			for n in int(event[1]):
 				if out.size() >= MAX_PARTICLES:
 					return out
@@ -648,53 +652,53 @@ func _child_births(kids: Dictionary) -> Array:
 					var a := rng.randf() * TAU
 					dir = Vector2(cos(a), sin(a))
 				var color: Color = base.lerp(parent[1], mix_parent)
-				out.append([state[0], color, float(event[0]), maxf(clife, 0.01), dir * speed + state[1] * inherit])
+				out.append([state[0], color, birth + age, maxf(clife, 0.01), dir * speed + state[1] * inherit])
 	return out
 
 
-# 親の粒の一生：消える時刻、床で消えたか、跳ねた時刻の一覧。
-func _parent_path(parent: Array) -> Dictionary:
-	var birth := float(parent[2])
-	var life := float(parent[3])
+# 接触ごとに、相対時刻・接触位置・反発後の速さ・その先の動きを一度だけ計算する。
+func _floor_path(parent: Array, index: int) -> Array:
 	var fl: Dictionary = config.floor
-	var result := {"end": birth + life, "killed": false, "bounces": []}
 	var mode := FLOOR_MODES.find(fl.mode)
+	var contacts := []
 	if mode <= 0:
-		return result
-	var hits := _floor_hits(parent[0], parent[4], life)
-	for h: float in hits:
-		result.bounces.append(birth + h)
-	if mode == 4 and not hits.is_empty():
-		result.end = birth + hits[0]
-		result.killed = true
-	return result
-
-
-# 床に当たる時刻（生まれてからの秒）。シェーダーの floor_motion と同じ手順。
-func _floor_hits(p0: Vector2, v0: Vector2, life: float) -> Array:
-	var fl: Dictionary = config.floor
+		return contacts
 	var g := _acceleration()
-	var p := p0
-	var v := v0
+	var p: Vector2 = parent[0]
+	var v: Vector2 = parent[4]
+	var life := float(parent[3])
+	var floor_y := float(fl.y)
+	var friction := float(fl.friction) / 100.0
+	var elasticity := float(fl.bounce) / 100.0
+	var variation := float(fl.bounce_random) / 100.0
+	var id := index * 7 + int(config.seed) * 7919
 	var t := 0.0
-	var hits := []
-	var mode := FLOOR_MODES.find(fl.mode)
 	for i in 12:
-		var hit := _time_to_floor(p, v, g, float(fl.y))
+		var hit := _time_to_floor(p, v, g, floor_y)
 		if hit < 0.0 or t + hit >= life:
 			break
 		t += hit
 		p += v * hit + 0.5 * g * hit * hit
 		v += g * hit
-		p.y = float(fl.y)
-		hits.append(t)
+		p.y = floor_y
 		if mode == 3 or mode == 4:
+			contacts.append([t, p, Vector2.ZERO, "kill" if mode == 4 else "stop"])
 			break
-		var e := 0.0 if mode == 2 else float(fl.bounce) / 100.0
-		v = Vector2(v.x * (1.0 - float(fl.friction) / 100.0), -v.y * e)
-		if absf(v.y) < 5.0:
+		var e := 0.0 if mode == 2 else elasticity * (1.0 + variation * (_bounce_hash(id + i * 97) * 2.0 - 1.0))
+		v = Vector2(v.x * (1.0 - friction), -v.y * e)
+		var motion := "slide" if absf(v.y) < 5.0 else ("stop" if i == 11 else "flight")
+		contacts.append([t, p, v, motion])
+		if motion != "flight":
 			break
-	return hits
+	return contacts
+
+
+# 描画と同じ粒番号と衝突番号を使い、符号なし整数の下位31ビットだけを残す。
+static func _bounce_hash(n: int) -> float:
+	const MASK := 0x7fffffff
+	n = ((n << 13) ^ n) & MASK
+	var inner := (((n * n) & MASK) * 15731 + 789221) & MASK
+	return float((n * inner + 1376312589) & MASK) / 2147483647.0
 
 
 static func _time_to_floor(p: Vector2, v: Vector2, g: Vector2, floor_y: float) -> float:
@@ -723,8 +727,9 @@ func _acceleration() -> Vector2:
 	return Vector2(0, float(config.gravity)) + Vector2(sin(wa), -cos(wa)) * float(config.wind)
 
 
-# 親の粒の、生まれてから age 秒の位置と速さ（重力・風・空気抵抗・流し・速さの曲線・床・空気の乱れ）。
-func _parent_state(parent: Array, age: float) -> Array:
+# 親が画面に描かれる位置と、子に引き継ぐ運動の速さを返す。
+func _parent_state(parent: Array, age: float, path: Variant = null,
+		speed_samples: PackedFloat32Array = PackedFloat32Array()) -> Array:
 	var p0: Vector2 = parent[0]
 	var v0: Vector2 = parent[4]
 	var life := float(parent[3])
@@ -733,46 +738,54 @@ func _parent_state(parent: Array, age: float) -> Array:
 	var pos: Vector2
 	var vel: Vector2
 	if FLOOR_MODES.find(config.floor.mode) > 0:
-		var hits := _floor_hits(p0, v0, life)
+		var contacts: Array = _floor_path(parent, maxi(0, _births.find(parent))) if path == null else path
 		var p := p0
 		var v := v0
-		var t0 := 0.0
-		var fl: Dictionary = config.floor
-		for h: float in hits:
-			if h > age:
+		var rest := age
+		var motion := "flight"
+		for hit: Array in contacts:
+			if float(hit[0]) > age:
 				break
-			var dt := h - t0
-			p += v * dt + 0.5 * g * dt * dt
-			v += g * dt
-			p.y = float(fl.y)
-			t0 = h
-			var mode := FLOOR_MODES.find(fl.mode)
-			if mode == 3 or mode == 4:
-				v = Vector2.ZERO
-				g = Vector2.ZERO
-				break
-			v = Vector2(v.x * (1.0 - float(fl.friction) / 100.0), -v.y * (0.0 if mode == 2 else float(fl.bounce) / 100.0))
-		var rest := age - t0
-		pos = p + v * rest + 0.5 * g * rest * rest
-		vel = v + g * rest
+			rest = age - float(hit[0])
+			p = hit[1]
+			v = hit[2]
+			motion = hit[3]
+		match motion:
+			"slide":
+				var friction := maxf(float(config.floor.friction) / 100.0, 0.0)
+				var k := friction * 10.0
+				var travel := (1.0 - exp(-k * rest)) / k if k > 0.0 else rest
+				pos = p + Vector2(v.x * travel, 0.0)
+				vel = Vector2(v.x * exp(-k * rest), 0.0)
+			"flight":
+				pos = p + v * rest + 0.5 * g * rest * rest
+				vel = v + g * rest
+			_:
+				pos = p
+				vel = v
 	else:
 		var travel := age
 		if not (config.velocity_over_life as Array).is_empty():
+			if speed_samples.is_empty():
+				speed_samples = _speed_samples()
 			travel = 0.0
 			var dt := age / 16.0
 			for i in 16:
 				var t := (i + 0.5) * dt
-				travel += curve_at(config.velocity_over_life, t / life, 1.0) * exp(-drag * t) * dt
+				var sample := clampf(t / life, 0.0, 1.0) * (CURVE_WIDTH - 1)
+				var left := floori(sample)
+				var right := mini(left + 1, CURVE_WIDTH - 1)
+				travel += lerpf(speed_samples[left], speed_samples[right], sample - left) * exp(-drag * t) * dt
 		elif drag > 0.0:
 			travel = (1.0 - exp(-drag * age)) / drag
 		pos = p0 + v0 * travel + 0.5 * g * age * age
 		vel = v0 * exp(-drag * age) + g * age
 	pos += Vector2(float(config.drift_x), float(config.drift_y)) * age
+	var now := float(parent[2]) + age
 	var tb: Dictionary = config.turbulence
-	if float(tb.position) > 0.0:
+	if float(tb.position) > 0.0 or float(tb.spin) > 0.0:
 		var wa := deg_to_rad(float(config.wind_angle))
 		var wind := Vector2(sin(wa), -cos(wa)) * float(config.wind) * float(tb.move_with_wind) / 100.0
-		var now := float(parent[2]) + age
 		var xy := (p0 - wind * age + Vector2(float(tb.offset_x), float(tb.offset_y))) * float(tb.scale) / 100.0
 		var q := Vector3(xy.x, xy.y, (now * float(tb.evolution_speed) + float(tb.evolution_offset)) * 0.5)
 		var oct := clampi(int(tb.complexity), 1, 8)
@@ -780,7 +793,41 @@ func _parent_state(parent: Array, age: float) -> Array:
 		var step := float(tb.octave_scale)
 		var push := Vector2(_fractal(q, oct, mult, step), _fractal(q + Vector3(31.7, 47.3, 0.0), oct, mult, step))
 		pos += push * float(tb.position) * minf(age, 1.0) * (float(parent[6]) if parent.size() > 6 else 1.0)
+	var field: Dictionary = config.field
+	var amount := float(field.amount)
+	if amount != 0.0 and (amount > 0.0 or float(field.affect_size) > 0.0 or float(field.affect_opacity) > 0.0):
+		var xy := pos * (float(field.scale) / 100.0)
+		var q := Vector3(xy.x, xy.y, now * float(field.evolution_speed) * 0.5)
+		pos += Vector2(_fractal(q, 3, 0.5, 2.0), _fractal(q + Vector3(19.1, 7.7, 0.0), 3, 0.5, 2.0)) * amount
+	for sphere: Dictionary in config.spheres:
+		pos += _sphere_push(pos, sphere, float(config.sphere_feather) / 100.0)
 	return [pos, vel]
+
+
+# 速度はシェーダーに渡した64点と同じ精度、並びにする。
+func _speed_samples() -> PackedFloat32Array:
+	var samples := PackedFloat32Array()
+	var points: Array = config.velocity_over_life
+	if not points.is_empty():
+		for i in CURVE_WIDTH:
+			samples.append(curve_at(points, float(i) / (CURVE_WIDTH - 1), 1.0))
+	return samples
+
+
+# 球の力を描画と同じ順番で足せるよう、今の座標から押す量を求める。
+static func _sphere_push(pos: Vector2, sphere: Dictionary, feather: float) -> Vector2:
+	var radius := float(sphere.get("radius", 0.0))
+	var strength := float(sphere.get("strength", 0.0))
+	if radius <= 0.0 or strength == 0.0:
+		return Vector2.ZERO
+	var delta := pos - Vector2(float(sphere.get("x", 0.0)), float(sphere.get("y", 0.0)))
+	var distance := delta.length()
+	if distance < 0.001:
+		delta = Vector2.UP
+		distance = 1.0
+	var inner := radius * (1.0 - feather)
+	var weight := 1.0 - smoothstep(inner, radius, distance) if inner < radius else float(distance < radius)
+	return delta / distance * strength * weight
 
 
 # シェーダーと同じ雑音。升目の値は 32bit の整数の計算で決める（GPU と同じ結果になる）。
