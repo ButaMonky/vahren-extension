@@ -603,6 +603,14 @@ static func _shot_fields(out: Array[Dictionary], shot: Dictionary, parent: Dicti
 				_ref(out, track, "source", "rig" if rig else "image", _with_field(context, "source", "立ち絵の動き" if rig else "立ち絵画像"))
 			"audio":
 				_ref(out, track, "source", "audio", _with_field(context, "source", "音声"))
+			Cuts.Message.KIND:
+				for index_line in track.get("lines", []).size():
+					var line: Variant = track.lines[index_line]
+					if line is Dictionary:
+						_ref(out, line, "voice", "audio", _with_field(context, "line/%d/voice" % index_line, "台詞の声"))
+				var settings: Variant = track.get("properties", {})
+				if settings is Dictionary:
+					_ref(out, settings, "image", "image", _with_field(context, "message/image", "メッセージ窓の画像"))
 			Cuts.GPU_PARTICLE:
 				for field: Dictionary in Cuts.Gpu.asset_fields(track):
 					_ref(out, field.owner, field.key, field.get("kind", "image"), _with_field(context, field.slot, field.label))

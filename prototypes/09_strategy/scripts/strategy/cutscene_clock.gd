@@ -1,6 +1,8 @@
 # 演出の再生位置と、待っている間も進む経過時間を計算する。
 extends RefCounted
 
+const Message := preload("cutscene_message.gd")
+
 const KIND_LABEL := "label"
 const KIND_STOP := "stop"
 const DEFAULT_WAIT := 1.0
@@ -91,9 +93,29 @@ static func stop_markers(shot: Dictionary) -> Array:
 	return markers
 
 
+# 作者の目印と台詞の待ちを同じ再生位置にまとめる。台詞から作った印は保存しない。
+static func effective_stops(shot: Dictionary) -> Array:
+	var markers := stop_markers(shot)
+	for track: Dictionary in shot.get("tracks", []):
+		if track.kind != Message.KIND:
+			continue
+		var rows: Array = track.get("lines", [])
+		for index in rows.size():
+			if rows[index].get("wait", "click") == "click":
+				markers.append({"time": Message.stop_time(track, index), "kind": KIND_STOP, "message": track.id})
+	markers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.time < b.time)
+	var unique: Array = []
+	for marker: Dictionary in markers:
+		if unique.is_empty() or absf(float(unique.back().time) - float(marker.time)) > 0.0000001:
+			unique.append(marker)
+		elif not marker.has("message"):
+			unique[-1] = marker
+	return unique
+
+
 static func stop_times(shot: Dictionary) -> PackedFloat64Array:
 	var times := PackedFloat64Array()
-	for marker: Dictionary in stop_markers(shot):
+	for marker: Dictionary in effective_stops(shot):
 		times.append(float(marker.time))
 	return times
 
