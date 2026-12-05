@@ -9,6 +9,7 @@ const ScenarioAssets := preload("scenario_assets.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const HIDDEN_FORTRESS := "hidden_until_revealed"
 const FORTRESS_APPROACH := "revealed_from"
+const CHAPTER_HIDDEN := "chapter_hidden"
 const TOWN_APPEARANCES := {"town": "町・村", "city": "市街", "fort": "砦", "castle": "城", "forest": "森", "ruin": "遺跡"}
 const TOWN_NAME_LIMIT := 32
 
@@ -118,7 +119,7 @@ func _build_roads() -> void:
 	for id in base_order:
 		roads[id] = []
 	for pair: Array in scenario["roads"]:
-		if _blocked_roads.has(pair): continue
+		if _blocked_roads.has(pair) or not is_base_visible(pair[0]) or not is_base_visible(pair[1]): continue
 		var from: String = pair[0]
 		var to: String = pair[1]
 		if bases[from].get(HIDDEN_FORTRESS, false):
@@ -140,7 +141,8 @@ func _build_roads() -> void:
 # 非公開の城に対しては、公開時に決めた攻め口からだけ道を通す。
 func fortress_approach(from: String, to: String) -> bool:
 	var target: Dictionary = bases.get(to, {})
-	return target.get(HIDDEN_FORTRESS, false) and target.get(FORTRESS_APPROACH) == from and is_base_visible(from)
+	return target.get(HIDDEN_FORTRESS, false) and target.get(FORTRESS_APPROACH) == from \
+		and is_base_visible(from) and is_base_visible(to)
 
 
 func is_road_active(from: String, to: String) -> bool:
@@ -159,7 +161,8 @@ func is_base_visible(id: String) -> bool:
 
 # 作者の下見も、同じ条件で城が公開済みかを確かめる。
 static func _base_is_visible(base: Dictionary) -> bool:
-	return not base.get(HIDDEN_FORTRESS, false) or not String(base.get(FORTRESS_APPROACH, "")).is_empty()
+	return not base.get(CHAPTER_HIDDEN, false) \
+		and (not base.get(HIDDEN_FORTRESS, false) or not String(base.get(FORTRESS_APPROACH, "")).is_empty())
 
 
 # 開通待ちの道を宣言済みの順で返す。逆向きの指定も同じ道を指す。
@@ -359,7 +362,7 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 		problem = _person_form_problem(forms, roster, units, document.get("battle_skills", {}))
 		if not problem.is_empty():
 			return problem
-	problem = _fortress_change_problem(document, fortress_changes, current_bases, roster)
+	problem = _fortress_change_problem(document, fortress_changes, current_bases, roster, groups, transfers)
 	if not problem.is_empty():
 		return problem
 	return _contract_problem(requested.get("contracts", []), roster, groups, current_bases, transfers, fortress_changes, capacities)
@@ -525,7 +528,8 @@ static func _contract_problem(rows: Variant, roster: Array, groups: Array, sites
 					or (change[0] == "union" and change[2] == employer) or (change[0] == "base" and change[1] == site.id):
 				return "「%s」の傭兵契約と所属・拠点の移管は別々の場面で指定してください。" % row[0]
 		for change: Array in fortress:
-			if (change[0] == "move" and change[1] == row[0]) or (change[0] == "reveal" and change[1] == site.id):
+			if (change[0] == "move" and change[1] == row[0]) \
+					or (change[0] in ["reveal", "show", "hide"] and change[1] == site.id):
 				return "「%s」の傭兵契約と本人の移動・拠点の公開は別々の場面で指定してください。" % row[0]
 		var former: String = person.get("mercenary_contract", {}).get("employer", "")
 		if not former.is_empty():
@@ -638,12 +642,14 @@ static func _hire_rule_problem(unit: Variant, policy: Variant, ruleset: Dictiona
 
 
 # 公開先・進軍元・戦場を先に揃え、指定した守備隊も同じ変更で配置できるようにする。
-static func _fortress_change_problem(document: Dictionary, changes: Array, current_bases: Array, roster: Array) -> String:
+static func _fortress_change_problem(document: Dictionary, changes: Array, current_bases: Array,
+		roster: Array, groups: Array, transfers: Array) -> String:
 	if changes.is_empty():
 		return ""
 	var by_id := {}
 	var locations := {}
 	var reveals := {}
+	var visibility := {}
 	var moves := {}
 	for base: Dictionary in current_bases:
 		by_id[base.id] = base
@@ -653,6 +659,11 @@ static func _fortress_change_problem(document: Dictionary, changes: Array, curre
 		if not row is Array or row.size() < 3 or not row.all(func(value): return value is String):
 			return "城の公開と部隊の配置にはIDを文字で指定してください。"
 		if row[0] == "move" and row.size() == 4:
+			continue
+		if row[0] in ["show", "hide"] and row.size() == 3 and row[2].is_empty():
+			if not by_id.has(row[1]):
+				return "公開状態を変える拠点「%s」が見つかりません。" % row[1]
+			visibility[row[1]] = row[0] == "show"
 			continue
 		if row[0] != "reveal" or row.size() != 3:
 			return "城の公開操作が正しくありません。"
@@ -671,6 +682,16 @@ static func _fortress_change_problem(document: Dictionary, changes: Array, curre
 			return problem
 		reveals[row[1]] = row[2]
 
+	for id: String in visibility:
+		var site: Dictionary = by_id[id]
+		if visibility[id] and site.get(HIDDEN_FORTRESS, false) \
+				and not reveals.has(id) and String(site.get(FORTRESS_APPROACH, "")).is_empty():
+			return "城「%s」は reveal_fortress で先に攻め口を決めてください。" % id
+	if not visibility.is_empty():
+		var problem := _base_visibility_problem(current_bases, groups, transfers, visibility, reveals)
+		if not problem.is_empty():
+			return problem
+
 	for row: Array in changes:
 		if row[0] != "move":
 			continue
@@ -679,7 +700,7 @@ static func _fortress_change_problem(document: Dictionary, changes: Array, curre
 		var to: String = row[3]
 		if not locations.has(id) or not by_id.has(from) or not by_id.has(to) or from == to:
 			return "部隊「%s」の配置元「%s」と配置先「%s」を確認してください。" % [id, from, to]
-		if not reveals.has(to) and not _base_is_visible(by_id[to]):
+		if not bool(visibility.get(to, _base_is_visible(by_id[to]) or (reveals.has(to) and not by_id[to].get(CHAPTER_HIDDEN, false)))):
 			return "部隊を配置する拠点「%s」はまだ公開されていません。" % to
 		if locations[id] not in [from, to] or (moves.has(id) and moves[id] != [from, to]):
 			return "部隊「%s」の現在地と配置元を確認してください。" % id
@@ -1004,12 +1025,56 @@ func _apply_fortress_changes(changes: Array) -> void:
 			bases[row[1]][FORTRESS_APPROACH] = row[2]
 			add_log("%s が現れ、%s から進めるようになった" % [bases[row[1]].name, bases[row[2]].name])
 			roads_changed = true
+		elif row[0] in ["show", "hide"]:
+			var site: Dictionary = bases[row[1]]
+			var hidden: bool = row[0] == "hide"
+			if bool(site.get(CHAPTER_HIDDEN, false)) != hidden:
+				if hidden:
+					site[CHAPTER_HIDDEN] = true
+				else:
+					site.erase(CHAPTER_HIDDEN)
+				add_log("%s が%sになった" % [site.name, "非公開" if hidden else "公開"])
+				roads_changed = true
 	for row: Array in changes:
 		if row[0] == "move" and persons[row[1]].base != row[3]:
 			persons[row[1]].base = row[3]
 			add_log("%s の部隊は %s に配置された" % [persons[row[1]].name, bases[row[3]].name])
 	if roads_changed:
 		_build_roads()
+
+
+# 最後の公開拠点を隠して通常の手番を失わせない。移管や公開も含めた処理後の地図を調べる。
+static func _base_visibility_problem(sites: Array, groups: Array, transfers: Array, visibility: Dictionary, reveals: Dictionary) -> String:
+	var owners := {}
+	var active := {}
+	for group: Dictionary in groups:
+		active[group.id] = bool(group.get("alive", not group.get("dormant", false))) and not group.get("neutral", false)
+	for site: Dictionary in sites:
+		owners[site.id] = site.get("owner", "")
+	for change: Array in transfers:
+		if change[0] == "base":
+			owners[change[1]] = change[3]
+		elif change[0] == "activate":
+			active[change[1]] = true
+		elif change[0] == "union":
+			active[change[2]] = false
+			for id: String in owners:
+				if owners[id] == change[2]:
+					owners[id] = change[1]
+	var accessible := {}
+	var removed := {}
+	for site: Dictionary in sites:
+		var owner: String = owners[site.id]
+		var before: bool = _base_is_visible(site) or (reveals.has(site.id) and not site.get(CHAPTER_HIDDEN, false))
+		var after: bool = visibility.get(site.id, before)
+		if after:
+			accessible[owner] = true
+		elif before and visibility.has(site.id):
+			removed[owner] = true
+	for group: Dictionary in groups:
+		if active.get(group.id, false) and removed.has(group.id) and not accessible.has(group.id):
+			return "勢力「%s」の最後の公開拠点は非公開にできません。" % group.name
+	return ""
 
 
 # 指定された記録だけを変える。人材と配下は同じ部隊の記録を使い続ける。
@@ -1145,6 +1210,8 @@ func from_dict(d: Dictionary) -> String:
 		if not site is Dictionary or not site.get("id") is String or base_ids.has(site.id):
 			return "保存した拠点のIDを確認してください。"
 		base_ids[site.id] = true
+		if site.has(CHAPTER_HIDDEN) and not site[CHAPTER_HIDDEN] is bool:
+			return "保存した拠点「%s」の公開状態を確認してください。" % site.id
 		if not valid_fortification_percent(site.get("fortification_percent", DEFAULT_FORTIFICATION_PERCENT)):
 			return "保存した拠点の城壁・門の耐久値を確認してください。"
 		if site.has("garrison_capacity") and not valid_garrison_capacity(site.garrison_capacity):
@@ -1582,6 +1649,8 @@ func can_hire_type(p: Dictionary, type: String) -> String:
 # 兵の補充：type を変えると、今の兵は解散して新しい兵を雇う
 func hire_troops(pid: String, type: String) -> String:
 	var p: Dictionary = persons[pid]
+	if not is_base_visible(p.base):
+		return "非公開の拠点にいる部隊は補充できません。"
 	var f := faction(String(p["faction"]))
 	var err := can_hire_type(p, type)
 	if err != "":
@@ -1603,6 +1672,8 @@ func hire_troops(pid: String, type: String) -> String:
 
 func recruit(pid: String, fid: String) -> String:
 	var p: Dictionary = persons[pid]
+	if not is_base_visible(p.base):
+		return "非公開の拠点にいる人材は雇えません。"
 	if p["faction"] != "":
 		return "在野の人材ではありません"
 	if bases[p["base"]]["owner"] != fid:
@@ -1637,6 +1708,8 @@ func domestic_cost(c: Dictionary, p: Dictionary) -> int:
 
 # 条件を満たすか（だめなら理由）。p は人材（拠点のコマンドなら空）
 func domestic_check(c: Dictionary, p: Dictionary, bid: String, fid: String) -> String:
+	if not is_base_visible(bid) or (not p.is_empty() and not is_base_visible(p.get("base", ""))):
+		return "非公開の拠点では内政を行えません。"
 	if not p.is_empty() and bool(c.get("uses_action", true)) and p["acted"]:
 		return "%s はもう行動した" % p["name"]
 	if bool(c.get("once_per_turn", false)) and used_once.has("%s|%s" % [c["id"], bid]):

@@ -9,7 +9,7 @@ const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択�
 const LUA_SOURCE_LIMIT := 65536
 const BATTLE_OBJECTIVE_LENGTH := 64
 const EVALUATE := r"""
-local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions, person_factions, contract_months, road_status, battlefield_variants, base_incomes, garrison_capacities, garrison_counts, fortification_values, person_units, person_economy_facts, person_battle_skills, person_battle_stats, battle_bonus_fields, person_levels = ...
+local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions, person_factions, contract_months, road_status, battlefield_variants, base_incomes, garrison_capacities, garrison_counts, fortification_values, person_units, person_economy_facts, person_battle_skills, person_battle_stats, battle_bonus_fields, person_levels, base_visibility, chapter_hidden = ...
 local env = {
     faction_id = function() return faction end,
     choice_value = function() return chosen end,
@@ -17,6 +17,7 @@ local env = {
     battle_withdrew = function() return withdrew end,
     battle_timed_out = function() return timed_out end,
     base_owner = function(id) return base_owners[id] end,
+    base_is_visible = function(id) return base_visibility[id] end,
     base_income = function(id) return base_incomes[id] end,
     base_fortification = function(id) return fortification_values[id] end,
     garrison_capacity = function(id) return garrison_capacities[id] end,
@@ -233,6 +234,16 @@ if effect then
             error("reveal_fortress には城と攻め口のIDを文字で指定してください", 2)
         end
         fortress_changes[#fortress_changes + 1] = {"reveal", castle, approach}
+        if base_visibility[castle] ~= nil and not chapter_hidden[castle] then base_visibility[castle] = true end
+    end
+    env.set_base_visible = function(id, visible)
+        if type(id) ~= "string" or type(visible) ~= "boolean" then
+            error("set_base_visible には拠点IDと true または false を指定してください", 2)
+        end
+        if base_visibility[id] == nil then error("拠点が見つかりません: " .. id, 2) end
+        fortress_changes[#fortress_changes + 1] = {visible and "show" or "hide", id, ""}
+        chapter_hidden[id] = not visible
+        base_visibility[id] = visible
     end
     env.move_person = function(id, from, to)
         if type(id) ~= "string" or type(from) ~= "string" or type(to) ~= "string" then
@@ -458,6 +469,17 @@ func _go(id: String) -> bool:
 			changes.battlefields.append_array(effect.battlefields)
 			changes.faction_changes.append_array(effect.faction_changes)
 			changes.fortress_changes.append_array(effect.fortress_changes)
+			if world_state.is_valid() and not effect.fortress_changes.is_empty():
+				var visibility: Dictionary = facts.world.get("base_visibility", {}).duplicate()
+				var hidden: Dictionary = facts.world.get("chapter_hidden", {}).duplicate()
+				for row: Array in effect.fortress_changes:
+					if row[0] == "reveal" and not hidden.get(row[1], false):
+						visibility[row[1]] = true
+					elif row[0] in ["show", "hide"]:
+						visibility[row[1]] = row[0] == "show"
+						hidden[row[1]] = row[0] == "hide"
+				projected.base_visibility = visibility
+				projected.chapter_hidden = hidden
 			changes.relations.append_array(effect.relations)
 			changes.timed_truces.append_array(effect.timed_truces)
 			changes.economy.append_array(effect.economy)
@@ -531,6 +553,8 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 	var garrison_counts := {}
 	var fortification_values := {}
 	var battlefield_variants := {}
+	var base_visibility := {}
+	var chapter_hidden := {}
 	var locations := {}
 	var person_units := {}
 	var person_battle_skills := {}
@@ -539,6 +563,8 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 	var current := int(date.get("round", 0))
 	for base: Dictionary in bases:
 		owners[base.id] = base.get("owner", "")
+		base_visibility[base.id] = Core._base_is_visible(base)
+		chapter_hidden[base.id] = bool(base.get(Core.CHAPTER_HIDDEN, false))
 		base_incomes[base.id] = int(base.get("income", 0))
 		garrison_capacities[base.id] = int(base.get("garrison_capacity", 0))
 		garrison_counts[base.id] = 0
@@ -582,6 +608,7 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 		"balances": balances, "hire_rules": hire_rules, "active_factions": active_factions,
 		"person_factions": person_factions, "contract_months": contract_months, "road_status": road_status,
 		"battlefield_variants": battlefield_variants, "base_incomes": base_incomes,
+		"base_visibility": base_visibility, "chapter_hidden": chapter_hidden,
 		"garrison_capacities": garrison_capacities, "garrison_counts": garrison_counts,
 		"fortification_values": fortification_values, "person_units": person_units,
 		"person_economy_facts": Core.person_economy_facts(persons), "person_battle_skills": person_battle_skills,
@@ -624,7 +651,7 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 		world.get("garrison_capacities", {}), world.get("garrison_counts", {}),
 		world.get("fortification_values", {}), world.get("person_units", {}), world.get("person_economy_facts", {"money": {}, "merits": {}, "trust": {}}),
 		world.get("person_battle_skills", {}), world.get("person_battle_bonuses", {}), Equipment.BONUSES,
-		world.get("person_levels", {})]
+		world.get("person_levels", {}), world.get("base_visibility", {}), world.get("chapter_hidden", {})]
 	var result = lua.do_string(EVALUATE, arguments)
 	if effect and result is Dictionary:
 		# Luaの空の表は辞書、要素のある並びは配列で返る。
