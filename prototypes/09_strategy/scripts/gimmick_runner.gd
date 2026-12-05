@@ -184,7 +184,7 @@ func restore_person_orders(after_tick: int, base_tick: int) -> void:
 static func has_battle_result(programs: Array) -> bool:
 	for program: Dictionary in programs:
 		for track: Dictionary in program.get("tracks", []):
-			if track.get("type") in ["battle_finish", "person_withdraw", "person_follow", "person_release", "person_hold"]:
+			if track.get("type") in ["battle_finish", "person_withdraw", "person_follow", "person_release", "person_hold", "person_control"]:
 				return true
 	return false
 
@@ -222,7 +222,7 @@ func _queue_person_orders(data: Dictionary, start: int, earliest: int) -> void:
 				and (seconds is float or seconds is int) and is_finite(float(seconds))
 				and absf(float(seconds)) <= 3600 and float(seconds) == floorf(float(seconds))):
 				continue
-		elif track.get("type") in ["person_skill", "defeated_skill", "person_withdraw", "person_follow", "person_release", "person_hold"]:
+		elif track.get("type") in ["person_skill", "defeated_skill", "person_withdraw", "person_follow", "person_release", "person_hold", "person_control"]:
 			var time: Variant = track.get("at")
 			var person: Variant = track.get("person")
 			var target: Variant = track.get("target", "")
@@ -232,6 +232,8 @@ func _queue_person_orders(data: Dictionary, start: int, earliest: int) -> void:
 			if track.type in ["person_skill", "person_follow"] and target.is_empty():
 				continue
 			if track.type == "person_hold" and not track.get("hold") is bool:
+				continue
+			if track.type == "person_control" and not track.get("allow") is bool:
 				continue
 			if track.type == "defeated_skill" and not track.get("area", "") is String:
 				continue
@@ -263,6 +265,9 @@ func _step_person_orders(tick: int) -> void:
 			continue
 		if track.type == "person_hold":
 			sim.set_person_hold(track.person, track.hold)
+			continue
+		if track.type == "person_control":
+			sim.set_person_control(track.person, track.allow)
 			continue
 		if track.type == "person_withdraw":
 			sim.withdraw_person_squad(track.person)

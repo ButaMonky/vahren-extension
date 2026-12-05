@@ -22,6 +22,18 @@
       "at": 2.6,
       "person": "suzu",
       "hold": true
+    },
+    {
+      "type": "person_control",
+      "at": 0.25,
+      "person": "mio",
+      "allow": false
+    },
+    {
+      "type": "person_control",
+      "at": 1.4,
+      "person": "mio",
+      "allow": true
     }
   ]
 }
