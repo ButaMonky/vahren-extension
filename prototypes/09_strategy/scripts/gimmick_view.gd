@@ -34,6 +34,7 @@ var cutscene_map_projections: Callable
 var _cutscene: CutsceneCanvas
 var _cutscene_item := -1
 var _cutscene_layer: CanvasLayer
+var _cutscene_hosts := {}
 var _cutscene_cues: Array[Dictionary] = []
 var _cutscene_overlays: Dictionary = {}
 var battle_dialogue_enabled := false
@@ -132,6 +133,7 @@ func setup(p_view, p_camera: Camera2D, p_runner = null) -> void:
 	_cutscene = null
 	_cutscene_item = -1
 	_cutscene_layer = null
+	_cutscene_hosts.clear()
 	_cutscene_cues.clear()
 	_cutscene_overlays.clear()
 	_dialogue_cues.clear()
@@ -278,8 +280,11 @@ func _append_active_gimmicks() -> void:
 							_dialogue_cues.append({"id": "%d/%d" % [_seen_gimmicks - 1, index],
 								"tick": BattleCutscene.start_tick(tr, g.start, runner.rate), "track": tr})
 						else:
+							var order: Variant = BattleCutscene.layer_order(tr)
+							if order == null and BattleCutscene.placement(tr) != "top":
+								order = 0
 							_cutscene_cues.append({"index": _items.size(), "start": start + at,
-								"length": float(tr.shot.duration), "order": BattleCutscene.layer_order(tr)})
+								"length": float(tr.shot.duration), "order": order})
 				"flood":
 					if bool(tr.get("splash", true)) and _splash == null:
 						_make_splash()
@@ -304,39 +309,55 @@ func _update_cutscene_layers(at: float, play_audio: bool) -> void:
 		if not wanted.has(index):
 			var canvas: CutsceneCanvas = _cutscene_overlays[index]
 			_pause_cutscene(canvas)
-			_cutscene_layer.remove_child(canvas)
+			canvas.get_parent().remove_child(canvas)
 			canvas.queue_free()
 			_cutscene_overlays.erase(index)
-	var position := 1 if _cutscene != null else 0
+	var positions := {}
 	for cue: Dictionary in active:
 		if cue.order == null:
 			continue
 		var index: int = cue.index
+		var tr: Dictionary = _items[index].tr
 		var canvas: CutsceneCanvas = _cutscene_overlays.get(index)
 		if canvas == null:
-			canvas = _add_cutscene_canvas(true)
-			_present_cutscene(canvas, _items[index].tr.shot)
+			canvas = _add_cutscene_canvas(true, BattleCutscene.placement(tr))
+			_present_cutscene(canvas, tr.shot)
 			_cutscene_overlays[index] = canvas
+		var host := canvas.get_parent()
+		var position: int = positions.get(host, 1 if host == _cutscene_layer and _cutscene != null else 0)
 		if canvas.get_index() != position:
-			_cutscene_layer.move_child(canvas, position)
-		position += 1
-		_place_cutscene(canvas)
-		canvas.seek(at - cue.start, play_audio)
+			host.move_child(canvas, position)
+		positions[host] = position + 1
+		canvas.visible = _place_cutscene(canvas, tr)
+		canvas.seek(at - cue.start, play_audio and canvas.visible)
+
+
+# HUDの下は天気と同じ層へ置き、天気の描画のあとに重ねる。
+func _cutscene_host(placement: String) -> Node:
+	if placement == "top":
+		if _cutscene_layer == null:
+			_cutscene_layer = CanvasLayer.new()
+			_cutscene_layer.layer = CUTSCENE_LAYER
+			add_child(_cutscene_layer)
+		return _cutscene_layer
+	var host: Node2D = _cutscene_hosts.get(placement)
+	if host == null:
+		host = Node2D.new()
+		var parent: Node = _layer if placement == "under_hud" or is_instance_valid(cutscene_preview_space) else self
+		parent.add_child(host)
+		_cutscene_hosts[placement] = host
+	return host
 
 
 # 透過する演出では、入れ子の演出と同じ描き方で下の絵を見せる。
-func _add_cutscene_canvas(transparent: bool) -> CutsceneCanvas:
-	if _cutscene_layer == null:
-		_cutscene_layer = CanvasLayer.new()
-		_cutscene_layer.layer = CUTSCENE_LAYER
-		add_child(_cutscene_layer)
+func _add_cutscene_canvas(transparent: bool, placement := "top") -> CutsceneCanvas:
 	var canvas := CutsceneCanvas.new()
-	canvas._inside_composition = transparent
-	_cutscene_layer.add_child(canvas)
-	if not is_instance_valid(cutscene_preview_space):
+	canvas._inside_composition = transparent or placement != "top"
+	canvas.z_index = 5 if placement == "world" else (1 if placement == "under_hud" else 0)
+	_cutscene_host(placement).add_child(canvas)
+	if placement == "top" and not is_instance_valid(cutscene_preview_space):
 		canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	return canvas
-
 
 func covers_battle_view() -> bool:
 	if is_instance_valid(cutscene_preview_space):
@@ -347,12 +368,32 @@ func covers_battle_view() -> bool:
 
 
 # 下見だけは地図編集の区画に収める。通常戦闘は画面全体を使う。
-func _place_cutscene(canvas: CutsceneCanvas) -> void:
-	if is_instance_valid(cutscene_preview_space):
+func _place_cutscene(canvas: CutsceneCanvas, track := {}) -> bool:
+	var placement := BattleCutscene.placement(track)
+	if placement == "world":
+		var target: Variant = BattleCutscene.world_cell(track, sim.map)
+		if target == null:
+			return false
+		var extent := BattleCutscene.world_size(track)
+		var center: Vector2
+		if is_instance_valid(cutscene_preview_space):
+			var projections: Array[Dictionary] = cutscene_map_projections.call(target) if cutscene_map_projections.is_valid() else []
+			if projections.is_empty():
+				return false
+			var projection := projections.back() as Dictionary
+			center = projection.at
+			extent *= float(projection.zoom)
+		else:
+			center = to_local(view.to_global(_particle_ground(target.x, target.y)))
+		canvas.size = extent
+		canvas.position = center - extent * 0.5
+	elif is_instance_valid(cutscene_preview_space):
 		var bounds := cutscene_preview_space.get_global_rect()
 		canvas.position = bounds.position
 		canvas.size = bounds.size
-
+	elif placement == "under_hud":
+		canvas.size = get_viewport().get_visible_rect().size
+	return true
 
 # 世界の位置がある演出だけ、表示ごとのカメラへ座標を問い合わせる。
 func _present_cutscene(canvas: CutsceneCanvas, shot: Dictionary) -> void:
@@ -419,8 +460,9 @@ func _begin_dialogue(cue: Dictionary) -> void:
 	_dialogue = cue
 	_dialogue_clock = CutsceneClock.State.new()
 	_dialogue_stops = CutsceneClock.stop_times(cue.track.shot)
-	_dialogue_canvas = _add_cutscene_canvas(BattleCutscene.layer_order(cue.track) != null)
-	_dialogue_canvas.z_index = 1
+	_dialogue_canvas = _add_cutscene_canvas(BattleCutscene.layer_order(cue.track) != null,
+		BattleCutscene.placement(cue.track))
+	_dialogue_canvas.z_index += 1
 	_present_cutscene(_dialogue_canvas, cue.track.shot)
 	_dialogue_continue = Button.new()
 	_dialogue_continue.name = "BattleDialogueContinue"
@@ -442,7 +484,8 @@ func advance_dialogue(delta: float) -> void:
 	CutsceneClock.advance(_dialogue_clock, _dialogue_stops, float(_dialogue.track.shot.duration), delta)
 	var clock := {"e": _dialogue_clock.e, "stops": _dialogue_stops, "waits": _dialogue_clock.waits,
 		"play_loops": _dialogue_clock.waiting and not _dialogue_clock.finished}
-	_dialogue_canvas.seek(_dialogue_clock.t, not _dialogue_clock.waiting and not _dialogue_clock.finished, clock)
+	_dialogue_canvas.visible = _place_cutscene(_dialogue_canvas, _dialogue.track)
+	_dialogue_canvas.seek(_dialogue_clock.t, _dialogue_canvas.visible and not _dialogue_clock.waiting and not _dialogue_clock.finished, clock)
 	if _dialogue_clock.finished:
 		var track: Dictionary = _dialogue.track
 		_dialogue_completed[_dialogue.id] = true
