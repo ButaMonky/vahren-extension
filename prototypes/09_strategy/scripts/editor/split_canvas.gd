@@ -614,4 +614,4 @@ func _draw_markers() -> void:
 	for deploy in map.deploy:
 		var outline := _rect_points(deploy.rect)
 		_marks.draw_polyline(outline,Color(.7,.8,1,.8),1.5)
-		_marks.draw_string(_font,outline[0]+Vector2(3,13),deploy.name,HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color(.7,.8,1))
+		_marks.draw_string(_font,outline[0]+Vector2(3,13),editor.deploy_caption(deploy),HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color(.7,.8,1))
