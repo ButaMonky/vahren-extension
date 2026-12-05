@@ -9,6 +9,8 @@ signal battle_requested(base: String)
 
 const Flow := preload("scenario_event.gd")
 const Canvas := preload("cutscene_canvas.gd")
+const WorldMapPreview := preload("scenario_world_map_preview.gd")
+const StrategyData := preload("strategy_data.gd")
 const Composition := preload("cutscene_composition.gd")
 const Clock := preload("cutscene_clock.gd")
 const TEXT_CLICK_WAIT := "クリックで次へ"
@@ -17,6 +19,7 @@ const TEXT_SKIP_SHOT := "演出を飛ばす"
 var flow := Flow.new()
 var preview := false
 var world_change_preview := ""
+var world_change_map := {}
 var project: Dictionary = {}
 var _document := {}
 var _canvas: Control
@@ -134,6 +137,11 @@ func _show_current(resume_clock: Dictionary = {}) -> void:
 	if preview and not world_change_preview.is_empty():
 		_show_world_change_preview(world_change_preview)
 		world_change_preview = ""
+	if preview and not world_change_map.is_empty():
+		var compare := _button("地図で変更前・変更後を比べる…", _open_world_comparison.bind(world_change_map))
+		compare.name = &"ScenarioWorldMapCompare"
+		compare.set_meta("change", world_change_map)
+		world_change_map = {}
 	match node.get("kind", ""):
 		"shot":
 			var owner := project if not project.is_empty() else {"events": [_document]}
@@ -212,6 +220,37 @@ func _show_world_change_preview(notice: String) -> void:
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(label)
 	_footer.add_child(scroll)
+
+
+# 効果の直前と直後を並べる。下見の台本は、窓を閉じてから進める。
+func _open_world_comparison(change: Dictionary) -> void:
+	var window := Window.new()
+	window.name = &"ScenarioWorldCompareWindow"
+	window.title = "戦略地図の変更前・変更後"
+	window.transient = true
+	window.exclusive = true
+	window.min_size = Vector2i(740, 370)
+	window.close_requested.connect(window.queue_free)
+	add_child(window)
+	var body := MarginContainer.new()
+	for side: String in ["left", "top", "right", "bottom"]:
+		body.add_theme_constant_override("margin_" + side, 8)
+	window.add_child(body)
+	body.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var layout := VBoxContainer.new()
+	body.add_child(layout)
+	var map := WorldMapPreview.new()
+	map.name = &"ScenarioWorldCompareMap"
+	map.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(map)
+	var back := Button.new()
+	back.text = "下見に戻る"
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	back.pressed.connect(window.queue_free)
+	layout.add_child(back)
+	map.show_maps(change.before, change.after, StrategyData.map_texture(String(project.get("map_image", "strategy/world.png"))))
+	window.size = Vector2i(1250, 475)
+	window.popup_centered()
 
 
 # 下見と実戦からの帰還で、同じ結果の分岐を使う。
