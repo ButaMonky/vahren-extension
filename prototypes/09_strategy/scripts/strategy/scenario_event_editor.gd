@@ -62,6 +62,7 @@ var scenario := {}
 var edit_state := EditState.new()
 var event_index := -1
 var node_index := -1
+var _dialogue_index := 0
 var _events: OptionButton
 var _nodes: ItemList
 var _new_kind: OptionButton
@@ -198,6 +199,7 @@ func select_event(i: int, scene := 0) -> void:
 
 
 func select_node(i: int) -> void:
+	_dialogue_index = 0
 	var nodes: Array = _event().get("nodes", [])
 	node_index = i if i >= 0 and i < nodes.size() else -1
 	_play_scene_button.disabled = node_index < 0
@@ -444,8 +446,7 @@ func _rebuild() -> void:
 			_shot.show()
 			_shot.edit_shot(n.shot, scenario, event.id, n.id)
 		"dialogue":
-			_text("話し手", n.get("speaker", ""), func(t: String): n.speaker = t)
-			_multiline("会話", n.text, func(t: String): n.text = t)
+			_dialogue_editor(n)
 			_link(n, "クリック後", "next")
 		"choice":
 			_multiline("質問", n.text, func(t: String): n.text = t)
@@ -485,6 +486,79 @@ func _rebuild() -> void:
 				if not id.is_empty():
 					endings[id] = chapters[id]
 			_picker("この結末の次章", endings, n.get("next_event"), _set_ending_chapter.bind(n)).name = &"EndingNextEvent"
+
+
+# 一場面の台詞を順に置き、選んだ一行だけを編集する。
+func _dialogue_editor(node: Dictionary) -> void:
+	var lines := Flow.dialogue_lines(node)
+	_dialogue_index = clampi(_dialogue_index, 0, lines.size() - 1)
+	var line: Dictionary = lines[_dialogue_index]
+	var toolbar := HBoxContainer.new()
+	_fields.add_child(toolbar)
+	var order := OptionButton.new()
+	order.name = &"ScenarioDialogueRows"
+	order.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for i in lines.size():
+		order.add_item("台詞 %d / %d" % [i + 1, lines.size()])
+	order.select(_dialogue_index)
+	order.item_selected.connect(func(i: int):
+		_dialogue_index = i
+		_rebuild())
+	toolbar.add_child(order)
+	_button(toolbar, "上へ", _move_dialogue_line.bind(lines, -1)).disabled = _dialogue_index == 0
+	_button(toolbar, "下へ", _move_dialogue_line.bind(lines, 1)).disabled = _dialogue_index == lines.size() - 1
+	var people := {"": "自由に名前を入力"}
+	for person: Dictionary in scenario.get("persons", []):
+		people[person.id] = "%s（%s）" % [person.get("name", person.id), person.id]
+	var selected := String(line.get("person", ""))
+	if not people.has(selected):
+		people[selected] = "見つからない人材（%s）" % selected
+	var pick := _picker("話し手の選び方", people, selected, func(id: String):
+		if id.is_empty():
+			line.erase("person")
+		else:
+			line.person = id
+			var person := Flow.dialogue_person(line, scenario)
+			if person.has("name"):
+				line.speaker = person.name
+		node.lines = lines
+		_rebuild())
+	pick.name = &"ScenarioDialoguePerson"
+	var person_ids := people.keys()
+	for i in person_ids.size():
+		pick.set_item_metadata(i, person_ids[i])
+	if selected.is_empty():
+		_text("話し手", line.get("speaker", ""), func(value: String):
+			line.speaker = value
+			if not node.has("lines"):
+				node.speaker = value).name = &"ScenarioDialogueFreeName"
+	_multiline("会話", line.text, func(value: String):
+		line.text = value
+		if not node.has("lines"):
+			node.text = value).name = &"ScenarioDialogueLineText"
+	var actions := HBoxContainer.new()
+	_fields.add_child(actions)
+	_button(actions, "台詞を足す", func():
+		lines.append({"speaker": "", "text": ""})
+		node.lines = lines
+		_dialogue_index = lines.size() - 1
+		_rebuild()
+		_changed()
+		_fields.find_child("ScenarioDialogueLineText", true, false).grab_focus.call_deferred())
+	_button(actions, "この台詞を外す", func():
+		lines.remove_at(_dialogue_index)
+		_rebuild()
+		_changed()).disabled = lines.size() <= 1
+
+
+func _move_dialogue_line(lines: Array, offset: int) -> void:
+	var destination := _dialogue_index + offset
+	var line: Dictionary = lines[_dialogue_index]
+	lines.remove_at(_dialogue_index)
+	lines.insert(destination, line)
+	_dialogue_index = destination
+	_rebuild()
+	_changed()
 
 
 # 出撃先をIDで選び、その拠点の戦場を戦略地図側で設定する。
@@ -1165,7 +1239,7 @@ func _text(label: String, value: String, callback: Callable) -> LineEdit:
 	return edit
 
 
-func _multiline(label: String, value: String, callback: Callable) -> void:
+func _multiline(label: String, value: String, callback: Callable) -> TextEdit:
 	_label(_fields, label)
 	var edit := TextEdit.new()
 	edit.custom_minimum_size.y = 108
@@ -1175,6 +1249,7 @@ func _multiline(label: String, value: String, callback: Callable) -> void:
 		callback.call(edit.text)
 		_changed())
 	_fields.add_child(edit)
+	return edit
 
 
 func _picker(label: String, values: Dictionary, current: Variant, callback: Callable) -> OptionButton:
