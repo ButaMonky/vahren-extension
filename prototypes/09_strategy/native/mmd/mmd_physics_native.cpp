@@ -1,4 +1,5 @@
 #include "mmd_physics_native.h"
+#include "mmd_solver_native.h"
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/vector3.hpp>
@@ -106,7 +107,43 @@ Array MmdPhysicsNative::get_transforms() const {
 	return out;
 }
 
+namespace {
+std::vector<vx::mmd::X> unpack(const PackedFloat32Array &p) {
+	std::vector<vx::mmd::X> out;
+	for (int64_t i = 0; i + 12 <= p.size(); i += 12) {
+		const float *q = p.ptr() + i;
+		vx::mmd::M3 b;
+		b.set(q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], q[8]);
+		out.push_back(vx::mmd::X(b, vx::mmd::V3(q[9], q[10], q[11])));
+	}
+	return out;
+}
+} // namespace
+
+void MmdPhysicsNative::bind_rig(const PackedInt32Array &bones, const PackedInt32Array &kinds, const PackedFloat32Array &offsets, const PackedFloat32Array &rest, const PackedInt32Array &driven) {
+	rig = vx::mmd::RigBinding();
+	rig.bones.assign(bones.ptr(), bones.ptr() + bones.size());
+	rig.kinds.assign(kinds.ptr(), kinds.ptr() + kinds.size());
+	rig.offsets = unpack(offsets);
+	rig.rest = unpack(rest);
+	for (const vx::mmd::X &x : rig.offsets) rig.inverse_offsets.push_back(x.affine_inverse());
+	rig.driven.assign(driven.ptr(), driven.ptr() + driven.size());
+	size_t n = rig.bones.size();
+	bound = rig.kinds.size() == n && rig.offsets.size() == n && rig.rest.size() == n && int(n) == physics.body_count();
+}
+
+bool MmdPhysicsNative::step_with_solver(Object *solver, double dt, bool reset) {
+	MmdSolverNative *s = Object::cast_to<MmdSolverNative>(solver);
+	if (s == nullptr || !bound) {
+		return false;
+	}
+	vx::mmd::step_rig(physics, s->core(), rig, float(dt), reset);
+	return true;
+}
+
 void MmdPhysicsNative::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("bind_rig", "bones", "kinds", "offsets", "rest", "driven"), &MmdPhysicsNative::bind_rig);
+	ClassDB::bind_method(D_METHOD("step_with_solver", "solver", "dt", "reset"), &MmdPhysicsNative::step_with_solver);
 	ClassDB::bind_method(D_METHOD("setup", "bodies", "joints", "options"), &MmdPhysicsNative::setup);
 	ClassDB::bind_method(D_METHOD("set_kinematic", "index", "transform"), &MmdPhysicsNative::set_kinematic);
 	ClassDB::bind_method(D_METHOD("reset", "transforms"), &MmdPhysicsNative::reset);

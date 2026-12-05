@@ -12,6 +12,8 @@ var _failed := 0
 
 
 func _initialize() -> void:
+	# MMD_NATIVE=0 で GDScript 版、それ以外は C++ 版（あれば）で骨を計算する。
+	preload("res://scripts/strategy/mmd/mmd_bone_solver.gd").use_native = OS.get_environment("MMD_NATIVE") != "0"
 	var v: RefCounted = Vmd.load_file(VMD)
 	_check(v.problem == "" and v.model_name == "箱人形", "VMD を読める（モデル名 %s）" % v.model_name)
 	_check(v.bones.size() == 3 and v.bones["左腕"].size() == 3 and v.morphs["あ"].size() == 2, "骨のキー（3 本の骨、左腕 3 つ）と表情のキー")

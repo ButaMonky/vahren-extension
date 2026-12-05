@@ -16,6 +16,8 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	# MMD_NATIVE=0 で GDScript 版、それ以外は C++ 版（あれば）で骨を計算する。
+	preload("res://scripts/strategy/mmd/mmd_bone_solver.gd").use_native = OS.get_environment("MMD_NATIVE") != "0"
 	_check(Physics.available(), "C++ の物理（MmdPhysicsNative）が読み込まれている")
 	var doll := _doll()
 	var s: RefCounted = doll.solver

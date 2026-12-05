@@ -12,6 +12,8 @@
 #   ・骨の表情（ボーンモーフ）は、手で付けた移動と回転に重みで足す。
 #   ・物理（段8）：物理の前の骨を計算 → 剛体を動かす → 物理で動く骨をその姿勢にし、子の骨を付け直す → 物理の後の骨。
 # 物理を使わなければ時間で変わる物を覚えないので、同じ入力なら同じ姿勢になる。
+# 計算は C++ 版（native/mmd/mmd_solver_core、MmdSolverNative）があればそちらで行う（同じ手順・同じ式で約 20 倍速い）。
+# 下の GDScript の計算は、C++ 版が無いときと、試験で答えを比べるために残している。
 extends RefCounted
 
 const LIMIT_EPSILON := 1e-4
@@ -26,13 +28,27 @@ var anim_rotate: Array[Quaternion] = []
 var ik_rotate: Array[Quaternion] = []
 var append_move: PackedVector3Array
 var append_rotate: Array[Quaternion] = []
-var local_xf: Array[Transform3D] = []   # 計算した局所の姿勢
-var global_xf: Array[Transform3D] = []  # 計算した全体の姿勢（MMD の座標）
+var local_xf: Array[Transform3D]:      # 計算した局所の姿勢
+	get:
+		_sync()
+		return _local
+var global_xf: Array[Transform3D]:     # 計算した全体の姿勢（MMD の座標）
+	get:
+		_sync()
+		return _global
 var ik_enabled := {}                    # 骨の番号 → IK を使うか（既定はすべて使う）
 var _user_move := {}
 var _user_rotate := {}
 var _morph_weights := {}
 var _children: Array = []
+var _local: Array[Transform3D] = []
+var _global: Array[Transform3D] = []
+# C++ 版（MmdSolverNative、native/mmd/mmd_solver_core）。同じ手順・同じ式で、ずっと速い。無ければ GDScript で計算する。
+static var use_native := true
+var native: RefCounted
+var _dirty := false
+var _names := {}  # 骨の名前 → 番号
+var _morph_ids := PackedInt32Array()  # 骨・グループの表情の番号（C++ 版に重みを渡す）
 
 
 func _init(data: Dictionary) -> void:
@@ -53,8 +69,8 @@ func _init(data: Dictionary) -> void:
 		anim_rotate.append(Quaternion.IDENTITY)
 		ik_rotate.append(Quaternion.IDENTITY)
 		append_rotate.append(Quaternion.IDENTITY)
-		local_xf.append(Transform3D.IDENTITY)
-		global_xf.append(Transform3D.IDENTITY)
+		_local.append(Transform3D.IDENTITY)
+		_global.append(Transform3D.IDENTITY)
 		_children.append([])
 	for i in count:
 		if parents[i] >= 0:
@@ -68,12 +84,30 @@ func _init(data: Dictionary) -> void:
 		var kb := [1 if bb.get("after_physics", false) else 0, int(bb.get("layer", 0)), b]
 		return ka < kb)
 	order = PackedInt32Array(ids)
+	if use_native and ClassDB.class_exists("MmdSolverNative"):
+		native = ClassDB.instantiate("MmdSolverNative")
+		var morphs: Array = data.get("morphs", [])
+		native.setup(bones, morphs)
+		for mi in morphs.size():
+			if morphs[mi].get("kind", "") in ["bone", "group"]:
+				_morph_ids.append(mi)
+
+
+# 骨の設定（付与の割合・変形階層など）を書き換えた後に呼ぶ（C++ 版は骨の設定を写して持っているため）。
+func reload_model() -> void:
+	_names.clear()
+	if native != null:
+		native.setup(model.bones, model.get("morphs", []))
+		for index: int in _user_move:
+			native.set_bone(index, _user_move[index], _user_rotate[index])
 
 
 # ---- 入力 ----
 func clear_pose() -> void:
 	_user_move.clear()
 	_user_rotate.clear()
+	if native != null:
+		native.clear_pose()
 
 
 # 骨に移動と回転を付ける（MMD の座標と単位。VPD・VMD の値そのまま）。
@@ -82,6 +116,8 @@ func set_bone(index: int, move: Vector3, rotate: Quaternion) -> void:
 		return
 	_user_move[index] = move
 	_user_rotate[index] = rotate.normalized()
+	if native != null:
+		native.set_bone(index, move, rotate)
 
 
 func set_bone_by_name(bone_name: String, move: Vector3, rotate: Quaternion) -> bool:
@@ -91,10 +127,10 @@ func set_bone_by_name(bone_name: String, move: Vector3, rotate: Quaternion) -> b
 
 
 func find_bone(bone_name: String) -> int:
-	for i in count:
-		if model.bones[i].name == bone_name:
-			return i
-	return -1
+	if _names.is_empty():
+		for i in range(count - 1, -1, -1):  # 同じ名前が 2 つあれば、番号の小さい方
+			_names[String(model.bones[i].name)] = i
+	return _names.get(bone_name, -1)
 
 
 func set_morph_weights(weights: Dictionary) -> void:
@@ -104,6 +140,9 @@ func set_morph_weights(weights: Dictionary) -> void:
 # ---- 計算 ----
 # physics：mmd_physics.gd（無ければ物理なし）。dt：物理をすすめる秒。reset_physics：剛体を今の骨の姿勢に置き直す。
 func solve(physics: RefCounted = null, dt := 0.0, reset_physics := false) -> void:
+	if native != null:
+		_solve_native(physics, dt, reset_physics)
+		return
 	var bones: Array = model.bones
 	for i in count:
 		anim_move[i] = _user_move.get(i, Vector3.ZERO)
@@ -129,6 +168,55 @@ func solve(physics: RefCounted = null, dt := 0.0, reset_physics := false) -> voi
 		_solve_bone(order[k])
 
 
+func _solve_native(physics: RefCounted, dt: float, reset_physics: bool) -> void:
+	var weights := PackedFloat32Array()
+	weights.resize(model.get("morphs", []).size())
+	for mi in _morph_ids:
+		weights[mi] = float(_morph_weights.get(model.morphs[mi].name, 0.0))
+	native.set_morph_weights(weights)
+	native.clear_ik_enabled()
+	for bone: int in ik_enabled:
+		native.set_ik_enabled(bone, bool(ik_enabled[bone]))
+	native.solve_before_physics()
+	_dirty = true
+	if physics != null and physics.native.step_with_solver(native, dt, reset_physics):
+		pass  # 剛体と骨の受け渡しも C++ の中で済んだ
+	elif physics != null:
+		_sync()
+		if reset_physics:
+			physics.reset(_global)
+		physics.step(_global, dt)
+		physics.write_bones(_global, _local, parents)
+		var ids := PackedInt32Array()
+		var flat := PackedFloat32Array()
+		for bone: int in physics.driven:
+			ids.append(bone)
+			var x: Transform3D = _global[bone]
+			for r in 3:
+				flat.append_array([x.basis[0][r], x.basis[1][r], x.basis[2][r]])
+			flat.append_array([x.origin.x, x.origin.y, x.origin.z])
+		native.apply_physics(ids, flat)
+	native.solve_after_physics()
+	_dirty = true
+
+
+# C++ 版の計算の結果を、local_xf・global_xf として読めるように写す（読まれた時だけ）。
+func _sync() -> void:
+	if not _dirty:
+		return
+	_dirty = false
+	var g: PackedFloat32Array = native.get_globals()
+	var l: PackedFloat32Array = native.get_locals()
+	for i in count:
+		_global[i] = _xf(g, i * 12)
+		_local[i] = _xf(l, i * 12)
+
+
+static func _xf(p: PackedFloat32Array, o: int) -> Transform3D:
+	return Transform3D(Basis(Vector3(p[o], p[o + 3], p[o + 6]), Vector3(p[o + 1], p[o + 4], p[o + 7]), Vector3(p[o + 2], p[o + 5], p[o + 8])),
+		Vector3(p[o + 9], p[o + 10], p[o + 11]))
+
+
 func _solve_bone(i: int) -> void:
 	_update_append(i)
 	_update_local(i)
@@ -141,15 +229,15 @@ func _solve_bone(i: int) -> void:
 # 物理：剛体を骨に合わせて進め、物理で動く骨の姿勢を受け取り、その子の骨を付け直す。
 func _apply_physics(physics: RefCounted, dt: float, split: int, reset_physics: bool) -> void:
 	if reset_physics:
-		physics.reset(global_xf)
-	physics.step(global_xf, dt)
-	physics.write_bones(global_xf, local_xf, parents)
+		physics.reset(_global)
+	physics.step(_global, dt)
+	physics.write_bones(_global, _local, parents)
 	var driven: Dictionary = physics.driven
 	for k in split:
 		var i := order[k]
 		if driven.has(i):
 			var p := parents[i]
-			local_xf[i] = global_xf[p].affine_inverse() * global_xf[i] if p >= 0 else global_xf[i]
+			_local[i] = _global[p].affine_inverse() * _global[i] if p >= 0 else _global[i]
 		else:
 			_update_global(i)
 
@@ -219,12 +307,12 @@ func _update_append(i: int) -> void:
 
 func _update_local(i: int) -> void:
 	var q := ik_rotate[i] * anim_rotate[i] * append_rotate[i]
-	local_xf[i] = Transform3D(Basis(q.normalized()), rest_local[i] + anim_move[i] + append_move[i])
+	_local[i] = Transform3D(Basis(q.normalized()), rest_local[i] + anim_move[i] + append_move[i])
 
 
 func _update_global(i: int) -> void:
 	var p := parents[i]
-	global_xf[i] = global_xf[p] * local_xf[i] if p >= 0 else local_xf[i]
+	_global[i] = _global[p] * _local[i] if p >= 0 else _local[i]
 
 
 # 骨 i とその子孫の全体の姿勢を作り直す（IK で回した後）。
@@ -257,7 +345,7 @@ func _solve_ik(ik_bone: int, ik: Dictionary) -> void:
 	var saved := {}
 	for iteration in loops:
 		_ccd_step(ik_bone, target, links, limit_angle, iteration, plane_angles)
-		var dist := global_xf[ik_bone].origin.distance_to(global_xf[target].origin)
+		var dist := _global[ik_bone].origin.distance_to(_global[target].origin)
 		if dist < best:
 			best = dist
 			for link: Dictionary in links:
@@ -274,7 +362,7 @@ func _solve_ik(ik_bone: int, ik: Dictionary) -> void:
 
 
 func _ccd_step(ik_bone: int, target: int, links: Array, limit_angle: float, iteration: int, plane_angles: Dictionary) -> void:
-	var ik_pos := global_xf[ik_bone].origin
+	var ik_pos := _global[ik_bone].origin
 	for link: Dictionary in links:
 		var li := int(link.bone)
 		if li < 0 or li >= count or li == target:
@@ -283,9 +371,9 @@ func _ccd_step(ik_bone: int, target: int, links: Array, limit_angle: float, iter
 		if axis_only >= 0:
 			_solve_plane(li, target, ik_pos, link, axis_only, limit_angle, iteration, plane_angles)
 			continue
-		var inv := global_xf[li].affine_inverse()
+		var inv := _global[li].affine_inverse()
 		var to_ik := (inv * ik_pos).normalized()
-		var to_target := (inv * global_xf[target].origin).normalized()
+		var to_target := (inv * _global[target].origin).normalized()
 		var dot := clampf(to_target.dot(to_ik), -1.0, 1.0)
 		var angle := minf(acos(dot), limit_angle)
 		if angle < 1e-3:
@@ -318,9 +406,9 @@ func _single_axis(link: Dictionary) -> int:
 func _solve_plane(li: int, target: int, ik_pos: Vector3, link: Dictionary, axis_index: int, limit_angle: float, iteration: int, plane_angles: Dictionary) -> void:
 	var axis := Vector3.ZERO
 	axis[axis_index] = 1.0
-	var inv := global_xf[li].affine_inverse()
+	var inv := _global[li].affine_inverse()
 	var to_ik := (inv * ik_pos).normalized()
-	var to_target := (inv * global_xf[target].origin).normalized()
+	var to_target := (inv * _global[target].origin).normalized()
 	var dot := clampf(to_target.dot(to_ik), -1.0, 1.0)
 	var angle := minf(acos(dot), limit_angle)
 	if angle < 1e-3:
@@ -338,10 +426,10 @@ func _solve_plane(li: int, target: int, ik_pos: Vector3, link: Dictionary, axis_
 			next = current - angle * sign
 		next = clampf(next, lo, hi)
 		var q := Quaternion(axis, next)
-		var test_local := Transform3D(Basis((q * anim_rotate[li] * append_rotate[li]).normalized()), local_xf[li].origin)
+		var test_local := Transform3D(Basis((q * anim_rotate[li] * append_rotate[li]).normalized()), _local[li].origin)
 		var p := parents[li]
-		var test_global := global_xf[p] * test_local if p >= 0 else test_local
-		var tip := test_global * ((global_xf[li].affine_inverse()) * global_xf[target].origin)
+		var test_global := _global[p] * test_local if p >= 0 else test_local
+		var tip := test_global * ((_global[li].affine_inverse()) * _global[target].origin)
 		var d := tip.distance_to(ik_pos)
 		if d < best_dist:
 			best_dist = d
@@ -374,9 +462,12 @@ static func _scale_rotation(q: Quaternion, ratio: float) -> Quaternion:
 # ---- Godot の骨へ書く ----
 # MMD（左手系）→ Godot（右手系）：位置は Z を反転、回転は (x, y, z, w) → (-x, -y, z, w)。
 func write_to(skeleton: Skeleton3D, unit: float) -> void:
+	if native != null:
+		native.write_to(skeleton, unit)
+		return
 	for i in mini(count, skeleton.get_bone_count()):
-		var t := local_xf[i].origin
-		var q := local_xf[i].basis.get_rotation_quaternion()
+		var t := _local[i].origin
+		var q := _local[i].basis.get_rotation_quaternion()
 		skeleton.set_bone_pose_position(i, Vector3(t.x, t.y, -t.z) * unit)
 		skeleton.set_bone_pose_rotation(i, Quaternion(-q.x, -q.y, q.z, q.w))
 
