@@ -127,6 +127,8 @@ var scripted_squad_holds := {}  # 攻城AIにも適用する台本の待機。
 var player_locked_squads := {}
 var _initial_squad_count := 0
 var awakening_types := {}
+var awakening_keeps_bonuses := false
+var _awakening_bonuses_by_person := {}
 var _persistent_awakening_forms := {} # 台本で許可された [人材ID, 兵種ID, 技ID]。
 var _lasting_awakenings := {}         # 人材ID → 最後に成功した引き継ぎ対象の変身。
 var _scripted_skill_types := {} # [術者の現在の兵種番号, 作品の技ID] → 発技だけに使う型。
@@ -622,7 +624,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	for switched: Array in stage_events.gimmick_files.values():
 		programs.append_array(switched)
 	var skills: Dictionary = stage.get("_battle_transform_skills", {})
-	_register_awakenings(programs, skills, unit_defs, type_index, catalog)
+	_register_awakenings(programs, stage, skills, unit_defs, type_index, catalog)
 	_register_scripted_skills(programs, stage, leader_types, skills, unit_defs, type_index, catalog)
 	_setup_effects(catalog)
 	_setup_skill_cast_lua()
@@ -975,8 +977,20 @@ func use_defeated_skill(person: String, target: String, point: Vector2, skill_id
 
 
 # 変身の姿も開始時に登録し、復元側の兵種表と一致させる。
-func _register_awakenings(programs: Array, skills: Dictionary, unit_defs: Dictionary, ids: Dictionary, catalog: Dictionary) -> void:
+func _register_awakenings(programs: Array, stage: Dictionary, skills: Dictionary, unit_defs: Dictionary,
+		ids: Dictionary, catalog: Dictionary) -> void:
 	awakening_types.clear()
+	awakening_keeps_bonuses = false
+	_awakening_bonuses_by_person.clear()
+	if not stage.get("_legacy_awakening_without_bonuses", false):
+		var owners: Array = stage.get("_owners", [])
+		for i: int in stage.squads.size():
+			var squad: Dictionary = stage.squads[i]
+			var person := _stage_person(owners, squad, i)
+			var personal: Variant = squad.get("leader_battle_bonuses", {})
+			if not person.is_empty() and personal is Dictionary and not personal.is_empty() \
+					and Equipment.bonuses_problem(personal).is_empty():
+				_awakening_bonuses_by_person[person] = personal.duplicate()
 	_persistent_awakening_forms.clear()
 	_lasting_awakenings.clear()
 	_automatic_awakening_map = -1
@@ -987,22 +1001,43 @@ func _register_awakenings(programs: Array, skills: Dictionary, unit_defs: Dictio
 			var form := BattleCutscene.awakening(track)
 			if form.is_empty() or not ids.has(form.unit):
 				continue
-			var key: Array = [form.unit, form.skill]
+			var key := _awakening_key(form)
 			if form.get("persistent", false):
 				_persistent_awakening_forms[[form.person, form.unit, form.skill]] = true
 			if awakening_types.has(key):
 				continue
+			var synthetic := _awakening_squad(form)
 			if form.skill.is_empty():
-				awakening_types[key] = ids[form.unit]
-				continue
-			var skill: Variant = skills.get(form.skill)
-			if not CombatSkill.valid(skill, catalog):
-				continue
-			var followup := CombatSkill.resolve_impact_followup(skill, skills, catalog)
-			var synthetic := [{"leader": form.unit, "leader_skill": skill, "leader_impact_followup": followup}]
-			var kind: int = _leader_motion_types(synthetic, unit_defs, ids, catalog)[0]
+				if not synthetic.has("leader_battle_bonuses"):
+					awakening_types[key] = ids[form.unit]
+					continue
+			else:
+				var skill: Variant = skills.get(form.skill)
+				if not _supported_personal_skill(skill, ids, catalog):
+					continue
+				synthetic.leader_skill = skill
+				synthetic.leader_impact_followup = CombatSkill.resolve_impact_followup(skill, skills, catalog)
+			var kind: int = _leader_motion_types([synthetic], unit_defs, ids, catalog)[0]
 			if kind != ids[form.unit]:
 				awakening_types[key] = kind
+				awakening_keeps_bonuses = awakening_keeps_bonuses or synthetic.has("leader_battle_bonuses")
+
+
+# 本人の補正を持つ姿は、同じ兵種や技でも他の人材と別に登録する。
+func _awakening_key(form: Dictionary) -> Array:
+	var person: String = form.get("person", "")
+	var key := [form.get("unit", ""), form.get("skill", "")]
+	if _awakening_bonuses_by_person.has(person):
+		key.append(person)
+	return key
+
+
+# 変身と、変身後に台本が発動させる技の両方に本人の補正を渡す。
+func _awakening_squad(form: Dictionary) -> Dictionary:
+	var squad := {"leader": form.unit}
+	if _awakening_bonuses_by_person.has(form.person):
+		squad.leader_battle_bonuses = _awakening_bonuses_by_person[form.person]
+	return squad
 
 
 # 装備と兵種を保ったまま別の技を発動するため、台本にある組み合わせだけを開始時に用意する。
@@ -1017,9 +1052,9 @@ func _register_scripted_skills(programs: Array, stage: Dictionary, leaders: Pack
 		for track: Dictionary in program.get("tracks", []):
 			var form := BattleCutscene.awakening(track)
 			if not form.is_empty():
-				var index: int = awakening_types.get([form.unit, form.skill], -1)
+				var index: int = awakening_types.get(_awakening_key(form), -1)
 				if index >= 0:
-					forms[[form.person, index, false]] = {"leader": form.unit}
+					forms[[form.person, index, false]] = _awakening_squad(form)
 			if track.get("type") not in ["person_skill", "person_skill_area", "defeated_skill"]:
 				continue
 			var skill_id: Variant = track.get("skill", "")
@@ -1093,7 +1128,7 @@ func process_automatic_awakenings() -> void:
 # 変わったユニット番号を返す。欠場・戦闘不能・対象が重複する試戦などでは -1。
 func awaken_person(form: Dictionary) -> int:
 	var squads: Array = _battle_person_slots.get(form.get("person", ""), [])
-	var kind: int = awakening_types.get([form.get("unit", ""), form.get("skill", "")], -1)
+	var kind: int = awakening_types.get(_awakening_key(form), -1)
 	if squads.size() != 1 or kind < 0 or not native.has_method("transform_unit"):
 		return -1
 	var members: PackedInt32Array = squad_members[squads[0]]
@@ -1122,7 +1157,7 @@ func _valid_lasting_awakenings(records: Variant, arrivals: Dictionary) -> bool:
 		if not person is String or not form is Dictionary or form.size() != 2 \
 				or not form.get("unit") is String or not form.get("skill") is String \
 				or not _persistent_awakening_forms.has([person, form.unit, form.skill]) \
-				or not awakening_types.has([form.unit, form.skill]):
+				or not awakening_types.has(_awakening_key({"person": person, "unit": form.unit, "skill": form.skill})):
 			return false
 		if _reserves.has(person):
 			if not arrivals.has(person):
@@ -2054,6 +2089,8 @@ func _checkpoint_candidate(route: Array):
 	var candidate = get_script().new()
 	candidate._scripted_skill_types = _scripted_skill_types.duplicate()
 	candidate.awakening_types = awakening_types.duplicate()
+	candidate.awakening_keeps_bonuses = awakening_keeps_bonuses
+	candidate._awakening_bonuses_by_person = _awakening_bonuses_by_person
 	candidate._persistent_awakening_forms = _persistent_awakening_forms
 	candidate._battle_person_slots = _battle_person_slots.duplicate(true)
 	candidate._attack_team = _attack_team
