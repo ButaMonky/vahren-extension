@@ -1200,6 +1200,7 @@ func _start_new(fid: String, person_id := "") -> void:
 	if is_instance_valid(_game_title_backdrop):
 		_game_title_backdrop.hide()
 	_base_compare.reset()
+	_unit_chips.reset_portraits()
 	core = StrategyData.make_core(_workshop_scenario)
 	_faction_flags.clear()
 	core.portable_work = _workshop_portable_work
@@ -1228,6 +1229,7 @@ func _after_load() -> void:
 	if is_instance_valid(_game_title_backdrop):
 		_game_title_backdrop.hide()
 	_base_compare.reset()
+	_unit_chips.reset_portraits()
 	core = Bridge.core
 	_faction_flags.clear()
 	mode = ""

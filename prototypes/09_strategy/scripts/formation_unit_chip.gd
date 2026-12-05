@@ -11,6 +11,12 @@ var _portraits := {}
 var _pairs := {}
 
 
+# 別の作品を開始したら、同じファイル名でも変更された顔を読み直す。
+func reset_portraits() -> void:
+	_portraits.clear()
+	_pairs.clear()
+
+
 # 陣営を指定して、候補と選択中に使う1体分のチップを返す。
 func texture(units: Dictionary, id: String, team: int) -> Texture2D:
 	var path := _path(units, id, team)
