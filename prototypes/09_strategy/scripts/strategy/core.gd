@@ -37,6 +37,7 @@ var timed_truces: Array = []  # [出撃する勢力, 相手の勢力, 出撃を�
 const MAX_TRUCE_MONTHS := 120
 const MAX_CONTRACT_MONTHS := 120
 const MAX_SCRIPTED_FUNDS := 1000000000
+const MAX_AUTHORED_PERSON_LEVEL := 999
 const MAX_SCRIPTED_BASE_INCOME := 1000000000
 const DEFAULT_FORTIFICATION_PERCENT := 100
 const MIN_FORTIFICATION_PERCENT := 25
@@ -92,6 +93,7 @@ func new_game(p_seed: int) -> void:
 		var np: Dictionary = p.duplicate(true)
 		np.erase("mercenary_contract")
 		np["acted"] = false
+		np["level"] = int(np.get("level", 1))
 		np["exp"] = 0
 		persons[np["id"]] = np
 		person_order.append(np["id"])
@@ -342,6 +344,13 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 		problem = project_person_battle_bonuses(person_battle_bonuses_facts(roster), battle_bonuses)
 		if not problem.is_empty():
 			return problem
+	var level_changes: Variant = requested.get("person_level_changes", [])
+	if not level_changes is Array:
+		return "人材のレベル変更は一覧で指定してください。"
+	if not level_changes.is_empty():
+		problem = project_person_levels(person_level_facts(roster), level_changes)
+		if not problem.is_empty():
+			return problem
 	var forms: Variant = requested.get("person_forms", [])
 	if not forms is Array:
 		return "人材の昇格は一覧で指定してください。"
@@ -433,6 +442,29 @@ static func project_person_battle_bonuses(values: Dictionary, changes: Array) ->
 			stats.erase(row[1])
 		else:
 			stats[row[1]] = row[2]
+	return ""
+
+
+# 章と作者の下見が読む現在レベル。旧作品では省略した場合を1とする。
+static func person_level_facts(roster: Array) -> Dictionary:
+	var levels := {}
+	for person: Dictionary in roster:
+		levels[person.id] = int(person.get("level", 1))
+	return levels
+
+
+static func valid_person_level(value: Variant) -> bool:
+	return _whole_number(value) and value >= 1 and value <= 9_007_199_254_740_991
+
+
+# 作者による指定だけを上限で制限し、通常の経験値による成長は維持する。
+static func project_person_levels(levels: Dictionary, changes: Array) -> String:
+	for row: Variant in changes:
+		if not row is Array or row.size() != 2 or not row[0] is String or not levels.has(row[0]):
+			return "レベルを変更する人材IDを確認してください。"
+		if not valid_person_level(row[1]) or row[1] > MAX_AUTHORED_PERSON_LEVEL:
+			return "人材のレベルは1〜%dの整数で指定してください。" % MAX_AUTHORED_PERSON_LEVEL
+		levels[row[0]] = int(row[1])
 	return ""
 
 
@@ -910,6 +942,8 @@ func apply_world_changes(requested: Dictionary) -> String:
 			person.erase("battle_bonuses")
 		else:
 			person.battle_bonuses = bonuses
+	for row: Array in requested.get("person_level_changes", []):
+		persons[row[0]].level = int(row[1])
 	for row: Array in requested.get("person_forms", []):
 		var person: Dictionary = persons[row[0]]
 		var skill: String = row[3] if row[2] else person.get("battle_skill", "")
@@ -1132,6 +1166,8 @@ func from_dict(d: Dictionary) -> String:
 	if not contract_problem.is_empty():
 		return contract_problem
 	for person: Dictionary in d.persons:
+		if not valid_person_level(person.get("level", 1)):
+			return "保存した人材「%s」のレベルを確認してください。" % person.id
 		var bonus_error := Equipment.bonuses_problem(person.get("battle_bonuses", {}))
 		if not bonus_error.is_empty():
 			return "保存した人材「%s」：%s" % [person.id, bonus_error]
@@ -1197,7 +1233,8 @@ func from_dict(d: Dictionary) -> String:
 		var p: Dictionary = persons[id]
 		if p.has("mercenary_contract"): p.mercenary_contract.expires_round = int(p.mercenary_contract.expires_round)
 		if p.has("money"): p.money = int(p.money)
-		for k in ["troops", "level", "exp", "cost"]:
+		p.level = int(p.get("level", 1))
+		for k in ["troops", "exp", "cost"]:
 			p[k] = int(p.get(k, 0))
 	for f in factions:
 		f["money"] = int(f.get("money", 0))

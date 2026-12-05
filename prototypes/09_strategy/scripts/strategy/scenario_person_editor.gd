@@ -33,6 +33,7 @@ var _name_field: LineEdit
 var _faction: OptionButton
 var _base: OptionButton
 var _troops: SpinBox
+var _level: SpinBox
 var _cost: SpinBox
 var _money: SpinBox
 var _merits: SpinBox
@@ -104,6 +105,11 @@ func _ready() -> void:
 	_base = _picker(&"StrategyPersonBase")
 	_base.item_selected.connect(_choose_base)
 	_base.tooltip_text = "在野の人材は、配置先の拠点を持つ勢力が登用できます。"
+	_label(_form, "初期レベル")
+	_level = _number(&"StrategyPersonLevel", "level", 1.0)
+	_level.max_value = Core.MAX_AUTHORED_PERSON_LEVEL
+	_level.tooltip_text = "配下の定員と戦略上の戦力に反映されます。章のLuaから変更できます。"
+	_level.value_changed.connect(func(_value: float): _update_troop_limit())
 	_label(_form, "最初の兵数")
 	_troops = _number(&"StrategyPersonTroops", "troops")
 	_troops.suffix = "人"
@@ -282,6 +288,10 @@ func _show_draft() -> void:
 	_id.text = _draft.get("id", "")
 	_id.editable = _index < 0
 	_name_field.text = _draft.get("name", "")
+	var level := int(_draft.get("level", 1))
+	_level.set_value_no_signal(1)
+	_level.max_value = maxi(level, Core.MAX_AUTHORED_PERSON_LEVEL)
+	_level.set_value_no_signal(level)
 	_update_troop_limit()
 	for id: String in _skill_checks:
 		_skill_checks[id].set_pressed_no_signal(id in _draft.get("skills", []))
@@ -448,7 +458,7 @@ func _resume_close() -> void:
 
 # 入力欄に残っている数値だけを確定する。値を変えた直後の表示は再読込しない。
 func _commit_number_input() -> void:
-	for field: SpinBox in [_troops, _cost, _money, _merits, _trust]:
+	for field: SpinBox in [_level, _troops, _cost, _money, _merits, _trust]:
 		if field.get_line_edit().has_focus():
 			field.apply()
 
@@ -545,11 +555,12 @@ func _line(title: String, field_name: StringName, key: String) -> LineEdit:
 	return field
 
 
-func _number(field_name: StringName, key: String) -> SpinBox:
+func _number(field_name: StringName, key: String, minimum := 0.0) -> SpinBox:
 	var field := SpinBox.new()
 	field.name = field_name
 	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	field.step = 1
+	field.min_value = minimum
 	field.value_changed.connect(func(value: float):
 		_draft[key] = int(value)
 		_update_state())

@@ -783,6 +783,8 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		return "資金・雇用の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("person_forms", []).is_empty():
 		return "人材の昇格を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	if _preview_strategy == null and not changes.get("person_level_changes", []).is_empty():
+		return "人材のレベル変更を下見するには、先に作品の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("person_battle_bonuses", []).is_empty():
 		return "人材の能力補正を下見するには、先に作品の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("person_economy", []).is_empty():
@@ -862,6 +864,13 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		var skill: String = person.get("battle_skill", "")
 		var skill_name: String = battle_skills.get(skill, {}).get("name", skill) if not skill.is_empty() else "兵種の既定の技"
 		lines.append("昇格の下見　%s → %s／%s" % [_world_change_name("persons", id), _preview_strategy.troop_name(person.leader), skill_name])
+	var changed_levels := {}
+	for row: Array in changes.get("person_level_changes", []):
+		changed_levels[row[0]] = true
+	for person_id: String in changed_levels:
+		var person: Dictionary = _preview_strategy.persons[person_id]
+		lines.append("レベルの下見　%s → Lv%d（配下の定員 %d人）" % [
+			person.name, int(person.level), _preview_strategy.max_troops(person)])
 	var changed_bonuses := {}
 	for row: Array in changes.get("person_battle_bonuses", []):
 		var stats: Dictionary = changed_bonuses.get_or_add(row[0], {})
