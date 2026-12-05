@@ -7,6 +7,9 @@ const Catalog := preload("res://scripts/strategy/game_catalog.gd")
 const SOURCE := "res://data/strategy/wanderer_snow_trial.json"
 const ART := "res://assets/illustrations/river_gate_twilight.png"
 const MUSIC := "res://data/games/waterways_title.ogg"
+const TRANSFER_GAME := "移設したゲーム"
+const TRANSFER_SAVE := "持ち運ぶ戦闘セーブ.json"
+const TRANSFER_CHECK := "移設確認.json"
 var trial: String
 var bridge: Node
 
@@ -105,45 +108,54 @@ func _create_and_play() -> void:
 	_key(KEY_F5)
 	if not _check("戦闘中" in bridge.save_info(0), "作者ゲーム専用の通常枠に戦闘を途中保存できる"): return
 	var original: String = String(game.manifest_path).get_base_dir()
-	var moved := trial.path_join("移設したゲーム")
+	var moved := trial.path_join(TRANSFER_GAME)
 	if not _check(original.get_base_dir().simplify_path() == trial.simplify_path()
 			and not DirAccess.dir_exists_absolute(moved), "試験用フォルダーの内側だけで作品を移す"): return
 	var saved: String = ProjectSettings.globalize_path(bridge.save_path(0))
-	var exported_save := trial.path_join("持ち運ぶ戦闘セーブ.json")
+	var exported_save := trial.path_join(TRANSFER_SAVE)
 	if not _check(DirAccess.copy_absolute(saved, exported_save) == OK
 			and DirAccess.rename_absolute(original, moved) == OK, "ゲームと戦闘セーブを別の場所へ移す"): return
-	var state := {"id": id, "old": original, "manifest": moved.path_join("game.json"),
-		"save": exported_save, "tick": battle.sim.tick}
-	_check(Doc._write_document(trial.path_join("移設確認.json"), state) == OK, "受け取り側に移動先を受け渡す")
+	var state := {"id": id, "tick": battle.sim.tick}
+	_check(Doc._write_document(trial.path_join(TRANSFER_CHECK), state) == OK, "受け取り側に移動先を受け渡す")
 
 
 func _resume_game() -> void:
-	var state: Variant = Loader.load_json(trial.path_join("移設確認.json"))
-	if not _check(state is Dictionary and not DirAccess.dir_exists_absolute(state.old)
-			and Catalog.game(state.id).is_empty(), "旧フォルダーと登録情報のない別環境から開始"): return
+	var state: Variant = Loader.load_json(trial.path_join(TRANSFER_CHECK))
+	if not _check(state is Dictionary and Catalog.game(state.id).is_empty(), "登録情報のない別環境から開始"): return
+	var manifest := trial.path_join(TRANSFER_GAME).path_join("game.json")
+	var save_path := trial.path_join(TRANSFER_SAVE)
+	var carried: Variant = Loader.load_json(save_path)
+	if not _check(carried is Dictionary and carried.get("game_profile") == state.id
+			and carried.get("active_battle", {}) is Dictionary
+			and not String(carried.get("active_battle", {}).get("id", "")).is_empty()
+			and carried.get("portable_work", {}) is Dictionary
+			and not String(carried.get("portable_work", {}).get("path", "")).is_empty()
+			and not FileAccess.file_exists(String(carried.portable_work.path)),
+			"移したセーブは作者側の作品パスを保持し、受け取り側からその原本は開けない"): return
 	var launcher := current_scene
 	if not _check(_press(launcher, "RegisterExistingGame"), "別環境のゲーム選択から登録を開く"): return
 	var dialogs := launcher.find_children("*", "FileDialog", true, false)
 	if not _check(dialogs.size() == 1, "game.json を選ぶ画面を開く"): return
-	(dialogs[0] as FileDialog).file_selected.emit(state.manifest)
+	(dialogs[0] as FileDialog).file_selected.emit(manifest)
 	var game := Catalog.game(state.id)
-	if not _check(launcher._selected == state.id and game.manifest_path == state.manifest
-			and String(game.music_path).begins_with(String(state.manifest).get_base_dir()),
+	if not _check(launcher._selected == state.id and game.manifest_path == manifest
+			and String(game.music_path).begins_with(String(manifest).get_base_dir()),
 			"登録した後の画像・曲・ゲームIDが移動先を参照する"): return
 	if not _check(_press(launcher, "LaunchSelectedGame"), "移設したゲームのタイトルを開く"): return
 	await scene_changed
 	var board := current_scene
 	var path: String = ProjectSettings.globalize_path(bridge.save_path(0))
 	if not _check(DirAccess.make_dir_recursive_absolute(path.get_base_dir()) == OK
-			and DirAccess.copy_absolute(state.save, path) == OK, "持ち運んだセーブを同じゲームの保存枠に置く"): return
+			and DirAccess.copy_absolute(save_path, path) == OK, "持ち運んだセーブを同じゲームの保存枠に置く"): return
 	if not _check(_press(board, "GameMenuContinue") and _press_text(board.dialog, "すばやく 0", true),
 			"専用タイトルの続きから戦闘を再開"): return
 	await scene_changed
 	var battle := current_scene
 	battle.set_process(false)
-	if not _check(battle.sim.tick >= int(state.tick) and bridge.core.player_person_id == "p01"
+	if not _check(bridge.battle_save_id == carried.active_battle.id
+			and battle.sim.tick >= int(state.tick) and bridge.core.player_person_id == "p01"
 			and bridge.core.player_faction() == "azure" and bridge.game_scenario_id == "scenario_2"
-			and String(bridge.core.portable_work.path).begins_with(String(state.manifest).get_base_dir()),
+			and String(bridge.core.portable_work.path).begins_with(String(manifest).get_base_dir()),
 			"戦闘の刻みと本人の所属・シナリオ・移設した素材を復元"): return
 	battle.paused = false
 	for _step in 180:
