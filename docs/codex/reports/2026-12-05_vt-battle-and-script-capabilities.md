@@ -181,3 +181,33 @@ Windows、Godot 4.7.2、専用プロフィールでヘッドレス実行。上�
 期限つき傭兵契約を章のLuaへ追加した。独自作品「港のひと月契約」で、在野の人材を雇い、作品の下見、保存再開、通常出撃、翌月の在野復帰まで確認した。新規契約は雇い主の公開済み拠点にいる場合に限る。人材個人の資金と、旧作品の別の雇用規則は引き続き比較対象。[傭兵契約の確認](2026-12-05_mercenary-contract.md)
 
 章から既存の通常道を一時封鎖し、修復できるようにした。独自作品「渡し橋の修復」で、地図の表示、保存再開、迂回戦、戦闘後の開通まで確認した。旧作Wikiの `linkSpot` は接続を追加する関数。この見本では作品に引いてある道の通行状態を変える。[道路の封鎖と修復](2026-12-05_chapter-road-access.md)
+
+## 現行本線での確認 — fa3ebb3f
+
+比較単位は作者が作る場面や技。下表はこのコミットで確認した状態で、上の過去の点検から進んだ項目を含む。新約迫真戦記 ver0.67 の画像・音声削除版の `script/` のDAT 590本をUTF-8またはCP932で読み、コメントと引用文字列を除いて、関数名の直後に開き括弧がある箇所を大文字・小文字を区別せず数えた。値はソース上の箇所数で、定義・継承・到達可否・実行頻度は判定していない。Vahren701.zip の `script/` のDATは250本すべて先頭が `01 02 03 04`。この回はZIPとWikiを照合し、参照ゲームの挙動をプレイで再確認していない。[ヴァーレントゥーガ配布元](https://www.freem.ne.jp/win/game/2333) [戦略イベント関数](https://w.atwiki.jp/vahren_ency/pages/696.html) [戦闘イベント関数](https://w.atwiki.jp/vahren_ency/pages/944.html)
+
+| 作者が作るもの | 参照作品で使われる設定・関数 | 本線の制作経路と差 |
+| --- | --- | --- |
+| 会話・選択肢・別の結末 | `chat` 12,628、`choice` 328、`setGameClear` 13 | 会話・選択肢から別の場面へ進み、通常戦闘の結果から異なる結末に進める。見本は別環境に持ち運んで確認済み。キャンペーンをまたぐ実績や解放条件の作者経路は見つからなかった。[見本の確認](2026-12-04_issue-676-remote-all-campaign-results.md) |
+| 街の改名・城の浮上・山道の封鎖と開通・勢力の併合 | `showSpot` 639、`hideSpot` 118、`linkSpot` 765、`linkEscape` 53、`unionPower` 104 | 城の公開、改名、登録済みの道の開閉、実行時に所属する領地・人材の一括併合を確認済み。登録のない任意の道や退却路を章Luaで作成する経路、任意の拠点を再び非公開にする経路は未確認。[地図が変わる見本](2026-12-04_issue-782-returning-tide-authored-endings.md) [道の開閉](2026-12-05_chapter-road-access.md) [併合](2026-12-05_chapter-faction-union.md) [参照の地図関数](https://w.atwiki.jp/vahren_ency/pages/533.html) |
+| 章で隊長を昇格させ、報酬を与える | `changeClass` 402、`setLevel` 507、`addLevel` 497、`addStatus` 148、`addMerits` 11 | 章Luaで兵種・戦闘技・本人の能力補正・戦功・信用・所持金を設定できる。能力補正は定義済みの項目に限る。レベルを直接変更する関数はこの本線に存在せず、別ブランチで作業中。原作相当のレベル操作による能力変化や任意の習得技一覧の操作は確認できていない。[昇格](2026-12-05_chapter-person-promotion.md) [報酬](2026-12-05_chapter-person-rewards.md) [能力補正](2026-12-05_chapter-person-battle-bonuses.md) |
+| 戦闘不能で会話、別人材が覚醒し、戦闘を再開 | `isDead` 439。戦闘不能と台詞の使用が同じ戦闘ブロックにもある | 作者が指定した人材の戦闘不能で戦闘と制限時間を止め、会話後に別人材の兵種と技を変えられる。持ち越しを選ぶと次の出撃でも有効。本人に設定した恒久補正は覚醒後も維持される。[会話と覚醒](2026-12-05_issue-873-battle-awakening.md) [持ち越し](2026-12-05_lasting-awakening.md) [能力補正の維持](2026-12-05_awakening-keeps-person-bonuses.md) |
+| 守備の途中で増援、技の指示、期限延長、撤退 | `addTroop`、`skillTroop`、`addLimit` 82、`retreatTroop` 8 | 指定部隊の途中出場と発技、時間延長、区域到達で決着、部隊単独の撤退を確認済み。全軍規模では1,920体の途中保存と時間切れ後の帰還を確認。即席に生成した部隊の仕様まで同等とは判定していない。[北の渡し場](2026-12-05_issue-915-north-ferry-hold.md) [大規模戦](2026-12-05_coalition-delayed-orders.md) |
+| 飛び道具の連射・散布・移動と反動 | `rush_degree`、`rush_random_degree`、`rush_interval`、`slow_per`、`slide`。参照ZIPの設定行に `rush_interval = -1` 560行・66本、`rush > 8` に該当する整数設定666行・67本 | 貫通弾・跳弾の角度指定、ランダム散布、連射中の移動速度、初弾と同じ刻みの踏み込み・反動は確認済み。現行の連射は最大8発、間隔は最短0.1秒。資料にある同刻発射や扇形とランダム散布を重ねる経路が残る。[扇形](2026-12-05_projectile-volley-fan.md) [散布](2026-12-05_projectile-volley-random.md) [移動](2026-12-05_projectile-volley-move.md) [初弾](2026-12-05_projectile-launch-step.md) [参照の技設定](https://w.atwiki.jp/vahren_ency/pages/378.html) |
+| 弾道が命中位置を変える技と派生 | `movetype` の `arc`・`drop`・`circle`、`next` 系、`hard` | 追尾弾・設置を中心に着弾や射程切れからの派生を確認済み。弧・落下・周回に合わせて実際の命中位置も変わる技や、同じ標的に一定距離ごとに再判定する弾は未確認。作者の下見と通常戦闘で同じ位置・時刻に当たるかを確かめる必要がある。[射程切れ](2026-12-05_issue-893-projectile-range-end.md) [参照の技設定](https://w.atwiki.jp/vahren_ency/pages/378.html) |
+
+最初に差を埋める実例は、同じ刻みに複数発を撃つ技。発射された全弾が下見と通常戦闘で一致し、途中保存から再開しても二重に発射しないところまで確認する。戦略側では、章でレベルを指定したあとの配下定員と実戦の能力、結末をまたぐ解放条件を別々に確認する。
+
+### 本線で再実行した確認
+
+| Windows・Godot 4.7.2 | 成功 | 失敗 |
+| --- | ---: | ---: |
+| `check_chapter_faction_union` | 18 | 0 |
+| `check_chapter_road_access` | 10 | 0 |
+| `check_chapter_person_promotion` | 11 | 0 |
+| `check_chapter_person_rewards` | 12 | 0 |
+| `check_awakening_keeps_person_bonuses` | 11 | 0 |
+| `check_skill_expiry_followup_battle` | 101 | 0 |
+| 合計 | 163 | 0 |
+
+専用プロフィールでヘッドレス実行。制作画面と通常プレイの根拠は表の既存報告へのリンクを参照。今回の変更範囲はこの報告書1ファイルで、製品コード・試験・素材は差分なし。
