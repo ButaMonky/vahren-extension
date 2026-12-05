@@ -14,6 +14,7 @@ const Composition := preload("cutscene_composition.gd")
 const Cuts := preload("cutscene_sample.gd")
 const StrategyCore := preload("core.gd")
 const StrategyData := preload("strategy_data.gd")
+const WorldMapPreview := preload("scenario_world_map_preview.gd")
 const Authoring := preload("scenario_authoring.gd")
 const Equipment := preload("scenario_equipment.gd")
 const Loader := preload("../data_loader.gd")
@@ -511,6 +512,14 @@ func _battle_destination(node: Dictionary) -> void:
 
 # 変更の記述と次の場面を設定する。実データには通常プレイで適用する。
 func _effect_editor(node: Dictionary) -> void:
+	var actions := HBoxContainer.new()
+	_fields.add_child(actions)
+	var pick := Button.new()
+	pick.text = "地図からIDを選ぶ…"
+	actions.add_child(pick)
+	pick.name = &"ScenarioWorldPick"
+	var try_change := _button(actions, "この変更を下見", _play.bind(true))
+	try_change.name = &"ScenarioWorldTry"
 	_label(_fields, "開通　open_road('拠点ID', '拠点ID')")
 	_label(_fields, "道の新設　add_road('拠点ID', '拠点ID')")
 	_label(_fields, "守備敗北時の撤退優先先　set_retreat_route('出発元ID', '撤退先ID', true / false)")
@@ -529,11 +538,81 @@ func _effect_editor(node: Dictionary) -> void:
 	edit.gutters_draw_line_numbers = true
 	edit.text = node.lua
 	_fields.add_child(edit)
+	pick.pressed.connect(_pick_world_reference.bind(edit))
 	edit.text_changed.connect(func():
 		node.lua = edit.text
 		_changed())
 	preload("res://scripts/strategy/lua_author_reference.gd").add_source_button(_fields, edit, "world")
 	_link(node, "変更した後", "next")
+
+
+# 選んだ拠点と道路を文字で示し、作者の操作でLua欄へ挿入する。
+func _pick_world_reference(code: CodeEdit) -> void:
+	var dialog := AcceptDialog.new()
+	dialog.name = &"ScenarioWorldPickerWindow"
+	dialog.title = "拠点・道路のIDを選ぶ"
+	dialog.ok_button_text = "閉じる"
+	var layout := VBoxContainer.new()
+	layout.custom_minimum_size = Vector2(760, 450)
+	dialog.add_child(layout)
+	_label(layout, "拠点は印、道路は線をクリックするとIDが表示されます。")
+	var map := WorldMapPreview.new()
+	map.name = &"ScenarioWorldPickerMap"
+	map.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(map)
+	var field := LineEdit.new()
+	field.name = &"ScenarioWorldReference"
+	field.editable = false
+	field.placeholder_text = "拠点IDまたは道路の両端"
+	layout.add_child(field)
+	var actions := HBoxContainer.new()
+	layout.add_child(actions)
+	var insert := _button(actions, "Luaに挿入", func():
+		if is_instance_valid(code):
+			code.insert_text_at_caret(field.text)
+			code.grab_focus.call_deferred()
+		dialog.queue_free())
+	insert.name = &"ScenarioWorldInsert"
+	var copy := _button(actions, "コピー", func(): DisplayServer.clipboard_set(field.text))
+	insert.disabled = true
+	copy.disabled = true
+	var set_reference := func(value: String):
+		field.text = value
+		insert.disabled = false
+		copy.disabled = false
+	map.base_picked.connect(func(id: String): set_reference.call(JSON.stringify(id)))
+	map.road_picked.connect(func(a: String, b: String):
+		set_reference.call("%s, %s" % [JSON.stringify(a), JSON.stringify(b)]))
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	map.show_maps(_world_map_snapshot(null, true), {},
+		StrategyData.map_texture(String(scenario.get("map_image", "strategy/world.png"))), true)
+	dialog.size = Vector2i(920, 605)
+	dialog.popup_centered()
+
+
+# 絵に必要な値だけを写す。実戦と同じ通行・公開判定を使い、元の地図を変えない。
+func _world_map_snapshot(strategy: StrategyCore, picking := false) -> Dictionary:
+	var result := {"bases": [], "roads": [], "factions": [], "closed_roads": [], "directed_roads": []}
+	var source_bases: Array = scenario.get("bases", []) if strategy == null else strategy.bases.values()
+	for site: Dictionary in source_bases:
+		result.bases.append({"id": site.id, "name": site.get("name", site.id), "owner": site.get("owner", ""),
+			"x": site.get("x", 0), "y": site.get("y", 0), "kind": StrategyCore.base_appearance(site),
+			"visible": StrategyCore._base_is_visible(site)})
+	var source_factions: Array = scenario.get("factions", []) if strategy == null else strategy.factions
+	for faction: Dictionary in source_factions:
+		result.factions.append({"id": faction.id, "name": faction.get("name", faction.id),
+			"color": faction.get("color", "#87939b")})
+	var source_roads: Array = scenario.get("roads", []) if strategy == null else strategy.active_road_pairs
+	for road: Array in source_roads:
+		result.roads.append(road.duplicate())
+		if strategy != null and not strategy.is_road_active(road[1], road[0]):
+			result.directed_roads.append(road.duplicate())
+	if picking:
+		for road: Array in scenario.get("closed_roads", []):
+			result.closed_roads.append(road.duplicate())
+	return result
 
 
 # 実際の進行と独立した入力で、選んだ場面のLuaだけを試す。
@@ -840,6 +919,7 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		return "撤退優先先を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and changes.get("road_access", []).size() > changes.get("roads", []).size():
 		return "道の新設・開閉を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	var before_map := _world_map_snapshot(_preview_strategy) if _preview_strategy != null else {}
 	var declared_roads: Array = _preview_strategy.road_pairs().duplicate() if _preview_strategy != null else []
 	var problem := _preview_strategy.apply_world_changes(changes) if _preview_strategy != null \
 		else StrategyCore.world_change_problem(scenario, scenario.get("bases", []), changes)
@@ -981,6 +1061,13 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		StrategyCore.apply_faction_relations(_preview_relations, changes.get("relations", []))
 		StrategyCore.apply_timed_truces(_preview_timed_truces, truces, 0)
 	_preview.world_change_preview = "\n".join(lines)
+	if not before_map.is_empty():
+		var after_map := _world_map_snapshot(_preview_strategy)
+		var first: Dictionary = _preview.world_change_map.get("before", before_map)
+		if first != after_map:
+			_preview.world_change_map = {"before": first, "after": after_map}
+		else:
+			_preview.world_change_map.clear()
 	return ""
 
 
