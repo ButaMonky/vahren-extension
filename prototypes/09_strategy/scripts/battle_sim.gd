@@ -1482,7 +1482,7 @@ func _supported_personal_skill(skill: Variant, ids: Dictionary, catalog: Diction
 	if not CombatSkill.valid(skill, catalog):
 		return false
 	var pulses := int(skill.get("pulse_count", 1)) if skill.kind == "area_burst" else 1
-	var method := CombatSkill.native_method(String(skill.kind), pulses, skill.has("arc_height"))
+	var method := CombatSkill.native_method(String(skill.kind), pulses, skill.has("arc_height"), skill.get("arc_drop", false))
 	return (method.is_empty() or native.has_method(method)) \
 		and (not skill.has("projectile_volley") or native.has_method(&"get_projectile_volleys")) \
 		and (skill.kind != "summon_wave" or ids.has(skill.get("unit")))

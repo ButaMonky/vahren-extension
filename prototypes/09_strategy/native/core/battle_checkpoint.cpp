@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 23;
+constexpr uint32_t VERSION = 24;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -145,6 +145,7 @@ struct BattleCheckpoint {
 		if (io.version >= 21) io(v.projectile_volley.move_percent);
 		if (io.version >= 22) io(v.projectile_volley.launch_step);
 		if (io.version >= 23) io(v.area_burst.arc_height);
+		if (io.version >= 24) io(v.area_burst.arc_drop);
 	}
 	template <class A> static void record(A &io, const UnitType &v) { record_unit_type(io, v); }
 	template <class A> static void record(A &io, UnitType &v) { record_unit_type(io, v); }
@@ -394,6 +395,7 @@ struct BattleCheckpoint {
 					|| (type.projectile_volley.fan_degrees > 0 && (type.homing.speed > 0
 					|| (type.piercing.speed <= 0 && type.ricochet.speed <= 0)))
 					|| type.area_burst.arc_height < 0 || type.area_burst.arc_height > 64
+					|| (type.area_burst.arc_drop && type.area_burst.arc_height < 1)
 					|| (type.area_burst.arc_height > 0 && (type.area_burst.arc_height < 1
 							|| type.area_burst.windup <= 0 || type.area_burst.windup > 10 || type.area_burst.pulse_count != 1
 							|| type.area_burst.radius <= 0 || type.area_burst.radius > 8))
@@ -505,6 +507,8 @@ struct BattleCheckpoint {
 					|| shot.impact_tick - shot.start_tick > 10 * b.rules.tick_rate
 					|| !b.in_map(shot.origin) || !b.in_map(shot.landing)
 					|| b.types[shot.type].area_burst.arc_height <= 0) return false;
+			if (b.types[shot.type].area_burst.arc_drop && (shot.origin.x != shot.landing.x
+					|| shot.origin.y != shot.landing.y || shot.start_height != shot.end_height)) return false;
 		}
 		int child_shots = 0;
 		for (const HomingShot &shot : b.shots) {
@@ -644,8 +648,12 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 		else if (type.projectile_volley.fan_random) writer.version = std::max(writer.version, uint32_t(20));
 		else if (type.projectile_volley.fan_degrees > 0) writer.version = std::max(writer.version, uint32_t(19));
 	}
-	if (std::any_of(types.begin(), types.end(), [](const UnitType &type) { return type.area_burst.arc_height > 0; })) {
-		writer.version = 23;
+	for (const UnitType &type : types) {
+		if (type.area_burst.arc_drop) {
+			writer.version = 24;
+			break;
+		}
+		if (type.area_burst.arc_height > 0) writer.version = 23;
 	}
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);

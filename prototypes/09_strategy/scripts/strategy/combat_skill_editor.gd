@@ -131,7 +131,7 @@ class SkillPreview extends Control:
 	var volley_target_invalid_tick := -1
 	var volley_target_defeated := false
 	var _arc_battle: Object
-	var _arc_key := Vector4.ZERO
+	var _arc_key: Array = []
 	var _arc_aim := Vector2.ZERO
 	var _arc_history: Array[Dictionary] = []
 	var _volley_flight: VolleyFlight
@@ -356,11 +356,16 @@ class SkillPreview extends Control:
 		_arc_battle.set_auto_team(1, false)
 		_arc_battle.queue_person_skill_at(0, _arc_aim, -1)
 
+	# 古い戦闘ライブラリで落下弾を放物線として下見しない。
+	func _arc_preview_available() -> bool:
+		return ClassDB.class_has_method("BattleNative", "get_arc_shots") and (
+			not skill.get("arc_drop", false) or ClassDB.class_has_method("BattleNative", "supports_arc_drop"))
+
 	# UIの0コマは発射を行う戦闘の1刻目。戻したときは記録した状態を読む。
 	func arc_frame(frame := -1) -> Dictionary:
-		if not skill.has("arc_height") or not ClassDB.class_has_method("BattleNative", "get_arc_shots"):
+		if not skill.has("arc_height") or not _arc_preview_available():
 			return {"shots": PackedVector3Array(), "impacts": PackedFloat32Array()}
-		var key := Vector4(float(skill.reach), float(skill.radius), float(skill.windup), float(skill.arc_height))
+		var key := [skill.reach, skill.radius, skill.windup, skill.arc_height, skill.get("arc_drop", false)]
 		if _arc_battle == null or key != _arc_key:
 			_arc_key = key
 			_arc_history.clear()
@@ -375,8 +380,10 @@ class SkillPreview extends Control:
 		return tick == 1
 
 	func _draw_arc() -> void:
-		if not ClassDB.class_has_method("BattleNative", "get_arc_shots"):
-			draw_string(get_theme_default_font(), Vector2(14, 36), "この戦闘ライブラリでは放物線を下見できません。")
+		var drop: bool = skill.get("arc_drop", false)
+		if not _arc_preview_available():
+			var kind := "落下弾" if drop else "放物線"
+			draw_string(get_theme_default_font(), Vector2(14, 36), "この戦闘ライブラリでは%sを下見できません。" % kind)
 			return
 		var frame := floori(time * PREVIEW_TICK_RATE + 0.0001)
 		var shown := arc_frame(frame)
@@ -407,6 +414,8 @@ class SkillPreview extends Control:
 			if traveled.size() > 1:
 				draw_polyline(traveled, Color("#73d6ea"), 2.0, true)
 		draw_circle(origin, 5.0, Color("#70a8e2"), true, -1.0, true)
+		if drop and not path.is_empty():
+			draw_circle(path[0], 4.0, Color("#73d6ea"), false, 1.5, true)
 		draw_circle(landing, 5.0, Color("#e89d59"), false, 2.0, true)
 		if not shown.shots.is_empty() and frame < path.size():
 			draw_circle(path[frame], 5.0, Color("#a9fff1"), true, -1.0, true)
@@ -416,7 +425,11 @@ class SkillPreview extends Control:
 			var extent := affected * scale_x
 			var edge := Vector2(maxf(16.0, landing.x - extent), floor_y)
 			draw_line(edge, landing + Vector2(extent, 0), Color("#ffc17c") if hitting >= 0 else Color("#819bb6"), 4.0, true)
-		var label := "着弾　半径 %.2f マスに判定" % radius if hitting >= 0 else "弾が飛行中" if not shown.shots.is_empty() else "判定終了"
+		var label := "判定終了"
+		if hitting >= 0:
+			label = "着弾　半径 %.2f マスに判定" % radius
+		elif not shown.shots.is_empty():
+			label = "落下中　着弾地点の真上" if drop else "弾が飛行中"
 		draw_string(get_theme_default_font(), Vector2(14, floor_y + 19), "%.2f 秒　%s" % [time, label])
 		_draw_pulse_track(pulse_times(), area_preview_duration(skill), hitting, recent_pulse)
 
@@ -1638,6 +1651,7 @@ func _add_skill_menu(parent: VBoxContainer) -> void:
 	_button(items, "跳ね返る弾を追加", _add_skill.bind("ricochet", "跳ね返る弾", Skill.ricochet_shot))
 	_button(items, "範囲技を追加", _add_skill.bind("area", "範囲技", Skill.area_burst))
 	_button(items, "放物線の弾を追加", _add_skill.bind("arc", "放物線の弾", _new_arc_skill))
+	_button(items, "落下弾を追加", _add_skill.bind("drop", "落下弾", _new_drop_skill)).name = &"SkillAddDrop"
 	_button(items, "地面に残る技を追加", _add_skill.bind("ground", "地面に残る技", Skill.ground_field))
 	_button(items, "召喚を追加", _add_summon)
 	_button(items, "回復を追加", _add_skill.bind("heal", "回復", Skill.ally_heal))
@@ -1706,6 +1720,11 @@ func _reload() -> void:
 # 放物線は着弾時に一度だけ範囲判定を行う。
 func _new_arc_skill(name: String) -> Dictionary:
 	return Skill.area_burst(name).merged({"arc_height": 12.0})
+
+
+# 着弾地点の真上で発生し、真下へ落ちる弾を作る。
+func _new_drop_skill(name: String) -> Dictionary:
+	return _new_arc_skill(name).merged({"arc_drop": true})
 
 
 # 作った技に、ほかの技と重ならない参照用の名前を付ける。
@@ -2230,7 +2249,7 @@ func _show_skill(id: String) -> void:
 		var key: String = spec[0]
 		var data: Dictionary = skill.projectile_muzzle if beam and key in ["forward", "side"] else skill
 		var label := Label.new()
-		label.text = spec[2]
+		label.text = "落下開始の高さ（段）" if key == "arc_height" and skill.get("arc_drop", false) else spec[2]
 		grid.add_child(label)
 		var field := SpinBox.new()
 		field.name = spec[1]
@@ -3582,9 +3601,11 @@ func _status() -> void:
 	var skill: Dictionary = scenario.get("battle_skills", {}).get(id, {})
 	_notice.text = "現在の攻撃：%s" % skill.get("name", "兵種の既定")
 	var selected: Dictionary = scenario.get("battle_skills", {}).get(_active, {})
-	var method := Skill.native_method(String(selected.get("kind", "")), 1, selected.has("arc_height"))
+	var drop: bool = selected.get("arc_drop", false)
+	var method := Skill.native_method(String(selected.get("kind", "")), 1, selected.has("arc_height"), drop)
 	if not method.is_empty() and not ClassDB.class_has_method("BattleNative", method):
-		_notice.text += "\nこの環境の戦闘機能ではこの技を試せません。"
+		var kind := "落下弾" if drop else "この技"
+		_notice.text += "\nこの環境の戦闘機能では%sを試せません。" % kind
 	if selected.has("lunge") and not ClassDB.class_has_method("BattleNative", "supports_lunge_strike"):
 		_notice.text += "\nこの環境の戦闘では踏み込みなしの固定点攻撃になります。"
 	if selected.has("impact_splash") and not ClassDB.class_has_method("BattleNative", "get_homing_impact_splashes"):

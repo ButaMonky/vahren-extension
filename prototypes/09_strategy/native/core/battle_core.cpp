@@ -1091,8 +1091,10 @@ void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int pr
 		// 小数の丸めで、刻みちょうどの設定が次の刻みにずれないようにする。
 		const int delay = std::max(1, (int)std::ceil(t.area_burst.windup * rules.tick_rate - 1e-7));
 		if (t.area_burst.arc_height > 0) {
-			arcs.push_back({u.id, profile < 0 ? u.type : profile, tick, tick + delay, u.pos, point,
-				hts[cidx(u.pos)], hts[cidx(point)]});
+			// 垂直落下は発動時に確定した着弾点の真上に現れる。
+			const Vec2 origin = t.area_burst.arc_drop ? point : u.pos;
+			arcs.push_back({u.id, profile < 0 ? u.type : profile, tick, tick + delay, origin, point,
+				hts[cidx(origin)], hts[cidx(point)]});
 		} else {
 			u.area_burst = {tick, tick + delay, point, t.area_burst.radius, 0, profile};
 			pending_area_bursts++;

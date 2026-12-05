@@ -109,6 +109,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_heal_events"), &BattleNative::get_heal_events);
 	ClassDB::bind_method(D_METHOD("get_area_bursts"), &BattleNative::get_area_bursts);
 	ClassDB::bind_method(D_METHOD("get_arc_shots"), &BattleNative::get_arc_shots);
+	ClassDB::bind_method(D_METHOD("supports_arc_drop"), &BattleNative::supports_arc_drop);
 	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
 	ClassDB::bind_method(D_METHOD("get_area_burst_pulses"), &BattleNative::get_area_burst_pulses);
 	ClassDB::bind_method(D_METHOD("get_ground_fields"), &BattleNative::get_ground_fields);
@@ -519,6 +520,8 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			if ((arc.get_type() == Variant::INT || arc.get_type() == Variant::FLOAT) &&
 					(double)arc >= 1.0 && (double)arc <= 64.0) {
 				u.area_burst.arc_height = (float)arc;
+				const Variant drop = area.get("arc_drop", false);
+				u.area_burst.arc_drop = drop.get_type() == Variant::BOOL && (bool)drop;
 			}
 		}
 	}
@@ -1041,9 +1044,15 @@ PackedVector3Array BattleNative::get_arc_shots() const {
 	int i = 0;
 	for (const vx::ArcShot &shot : battle.arc_shots()) {
 		const float t = float(battle.tick - shot.start_tick) / float(shot.impact_tick - shot.start_tick);
+		const vx::AreaBurstDef &arc = battle.arc_definition(shot);
+		if (arc.arc_drop) {
+			const float z = (float)shot.end_height + arc.arc_height * (1 - t);
+			result.set(i++, Vector3(shot.landing.x, shot.landing.y, z));
+			continue;
+		}
 		const vx::Vec2 pos = shot.origin + (shot.landing - shot.origin) * t;
 		const float z = (float)shot.start_height * (1 - t) + (float)shot.end_height * t
-				+ 4 * battle.arc_peak(shot) * t * (1 - t);
+				+ 4 * arc.arc_height * t * (1 - t);
 		result.set(i++, Vector3(pos.x, pos.y, z));
 	}
 	return result;

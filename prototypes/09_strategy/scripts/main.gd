@@ -105,7 +105,7 @@ func _ready() -> void:
 		return
 	if not req.is_empty():
 		seed_value = int(req["stage"]["_seed"]) & 0x7fffffff
-		if int(req.stage._attack_team) != PLAYER_TEAM and Bridge.core != null:
+		if Bridge.core != null and int(req.stage.get("_attack_team", PLAYER_TEAM)) != PLAYER_TEAM:
 			var attack: Dictionary = req.attack
 			_can_retreat = not Bridge.core.retreat_destinations(attack.to, attack.defender).is_empty()
 	tileset = TilesetRes.new()
