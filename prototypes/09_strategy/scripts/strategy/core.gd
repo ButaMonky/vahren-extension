@@ -1695,6 +1695,7 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 				if not (timed_out and id in a["attackers"]):
 					p["troops"] = 0
 				p["fled"] = true
+		_apply_lasting_awakening(p, surv.get(id, {}), res.get("awakenings", {}).get(id, {}))
 	for id in a["attackers"] + reinforcements.keys().filter(func(id): return id in a["defenders"]):
 		if id not in waiting:
 			persons[id]["acted"] = true
@@ -1737,6 +1738,23 @@ func _gain_exp(p: Dictionary) -> void:
 		p["exp"] = 0
 		p["level"] = int(p["level"]) + 1
 		add_log("%s のレベルが %d になった" % [p["name"], p["level"]])
+
+
+# 戦果に残った本人の兵種と戦闘技を更新する。
+func _apply_lasting_awakening(person: Dictionary, survival: Dictionary, form: Variant) -> void:
+	if not survival.get("leader", false) or not form is Dictionary:
+		return
+	var unit: Variant = form.get("unit")
+	var skill: Variant = form.get("skill")
+	if not unit is String or not unit_defs.has(unit) or not skill is String:
+		return
+	if not skill.is_empty() and not scenario.get("battle_skills", {}).has(skill):
+		return
+	person.leader = unit
+	if skill.is_empty():
+		person.erase("battle_skill")
+	else:
+		person.battle_skill = skill
 
 
 # 負けた人材は、道でつながった味方の拠点へ逃げる。なければ在野になる

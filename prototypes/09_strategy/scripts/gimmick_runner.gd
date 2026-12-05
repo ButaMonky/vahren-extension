@@ -186,6 +186,8 @@ static func has_battle_result(programs: Array) -> bool:
 		for track: Dictionary in program.get("tracks", []):
 			if track.get("type") in ["battle_finish", "person_withdraw", "person_follow", "person_release", "person_hold", "person_control"]:
 				return true
+			if track.get("awakening_persistent") == true and not preload("battle_cutscene.gd").awakening(track).is_empty():
+				return true
 	return false
 
 

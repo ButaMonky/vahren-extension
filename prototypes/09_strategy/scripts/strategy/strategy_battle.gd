@@ -122,6 +122,9 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 			if sim.pending_reserve(owners[slot]):
 				pending.append(owners[slot])
 			continue
+		var form: Dictionary = sim.returning_awakening(owners[slot])
+		if not form.is_empty():
+			res.get_or_add("awakenings", {})[owners[slot]] = form
 		if sim.squad_alive[s] == 0:
 			var withdrawal: PackedInt32Array = sim.squad_withdrawal(s)
 			if not withdrawal.is_empty():

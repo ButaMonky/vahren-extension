@@ -586,6 +586,13 @@ func _build_props() -> void:
 				fields.add_child(editor.make_label(item[1]))
 				fields.add_child(field)
 			fields.add_child(editor.make_note("作品の「人材」「兵種」「戦闘の技」で使うIDを指定します。人材と兵種を空欄にすると変身しません。"))
+			var persistent := CheckBox.new()
+			persistent.name = &"BattleAwakeningPersistent"
+			persistent.text = "戦闘後も兵種・技を引き継ぐ"
+			persistent.button_pressed = tr.get("awakening_persistent", false) == true
+			persistent.tooltip_text = "変身した本人が生きて戻ると、次の出撃でも新しい兵種と技を使います。"
+			persistent.toggled.connect(func(enabled: bool): _set_field(tr, "awakening_persistent", enabled))
+			fields.add_child(persistent)
 
 
 # 重ねたい演出だけに順番を保存する。

@@ -7,7 +7,7 @@ const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択�
 const LUA_SOURCE_LIMIT := 65536
 const BATTLE_OBJECTIVE_LENGTH := 64
 const EVALUATE := r"""
-local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions, person_factions, contract_months, road_status, battlefield_variants, base_incomes, garrison_capacities, garrison_counts, fortification_values = ...
+local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions, person_factions, contract_months, road_status, battlefield_variants, base_incomes, garrison_capacities, garrison_counts, fortification_values, person_units = ...
 local env = {
     faction_id = function() return faction end,
     choice_value = function() return chosen end,
@@ -21,6 +21,7 @@ local env = {
     garrison_count = function(id) return garrison_counts[id] end,
     battlefield_variant = function(id) return battlefield_variants[id] end,
     person_base = function(id) return person_bases[id] end,
+    person_unit = function(id) return person_units[id] end,
     road_is_open = function(from, to)
         local routes = road_status[from]
         if routes then return routes[to] end
@@ -430,6 +431,7 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 	var fortification_values := {}
 	var battlefield_variants := {}
 	var locations := {}
+	var person_units := {}
 	var person_factions := {}
 	var contract_months := {}
 	var current := int(date.get("round", 0))
@@ -442,6 +444,7 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 		battlefield_variants[base.id] = base.get("chapter_battlefield", "")
 	for person: Dictionary in persons:
 		locations[person.id] = person.get("base", "")
+		person_units[person.id] = person.get("leader", "")
 		person_factions[person.id] = person.get("faction", "")
 		var site: String = locations[person.id]
 		var member: String = person_factions[person.id]
@@ -477,7 +480,7 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 		"person_factions": person_factions, "contract_months": contract_months, "road_status": road_status,
 		"battlefield_variants": battlefield_variants, "base_incomes": base_incomes,
 		"garrison_capacities": garrison_capacities, "garrison_counts": garrison_counts,
-		"fortification_values": fortification_values}
+		"fortification_values": fortification_values, "person_units": person_units}
 
 
 # 宣言済みの道だけを渡す。公開した城への一方通行は方向ごとに読む。
@@ -514,7 +517,7 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 		world.get("person_factions", {}), world.get("contract_months", {}), world.get("road_status", {}),
 		world.get("battlefield_variants", {}), world.get("base_incomes", {}),
 		world.get("garrison_capacities", {}), world.get("garrison_counts", {}),
-		world.get("fortification_values", {})]
+		world.get("fortification_values", {}), world.get("person_units", {})]
 	var result = lua.do_string(EVALUATE, arguments)
 	if effect and result is Dictionary:
 		# Luaの空の表は辞書、要素のある並びは配列で返る。

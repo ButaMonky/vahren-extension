@@ -18,7 +18,10 @@ static func awakening(track: Dictionary) -> Dictionary:
 	var skill: Variant = track.get("awakening_skill", "")
 	if not person is String or person.is_empty() or not unit is String or unit.is_empty() or not skill is String:
 		return {}
-	return {"person": person, "unit": unit, "skill": skill}
+	var form := {"person": person, "unit": unit, "skill": skill}
+	if track.get("awakening_persistent") == true:
+		form.persistent = true
+	return form
 
 
 static func start_tick(track: Dictionary, base: int, rate: int) -> int:

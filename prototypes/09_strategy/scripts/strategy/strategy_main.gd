@@ -1314,6 +1314,9 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 			if timed_out and id in at["attackers"]:
 				outcome = "　隊長が倒れ、生き残った兵は帰還" if int(s["troops"]) > 0 else "　隊長が倒れた"
 		_label(rows, "%s（%s）　兵 %d → %d%s" % [p["name"], core.faction_name(String(p["faction"])) if p["faction"] != "" else "在野", before[id], int(s["troops"]), outcome], 18)
+		var form: Dictionary = res.get("awakenings", {}).get(id, {})
+		if not form.is_empty() and p.leader == form.get("unit") and p.get("battle_skill", "") == form.get("skill"):
+			_label(rows, "　%sの変身を引き継ぐ　%s" % [p.name, core.troop_name(p.leader)], 18, Color(0.65, 0.9, 1.0))
 	_label(vb, "%s の持ち主：%s" % [core.bases[at["to"]]["name"], core.faction_name(String(core.bases[at["to"]]["owner"]))], 20, Color(1, 0.9, 0.6))
 	selected_base = at["to"] if String(core.bases[at["to"]]["owner"]) == pf else at["from"] if core.bases[at["from"]]["owner"] == pf else selected_base
 	_finish_dialog(vb)
