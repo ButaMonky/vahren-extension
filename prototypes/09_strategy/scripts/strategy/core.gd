@@ -38,6 +38,7 @@ const MAX_TRUCE_MONTHS := 120
 const MAX_CONTRACT_MONTHS := 120
 const MAX_SCRIPTED_FUNDS := 1000000000
 const MAX_SCRIPTED_BASE_INCOME := 1000000000
+const MAX_GARRISON_CAPACITY := 1000
 const RELATION_NAMES := {"hostile": "敵対", "truce": "停戦", "allied": "同盟"}
 var factions: Array = []      # データの順
 var persons := {}             # id → 人材
@@ -263,6 +264,16 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 	var problem := road_opening_problem(document, openings)
 	if not problem.is_empty():
 		return problem
+	var garrisons: Variant = requested.get("garrisons", [])
+	if not garrisons is Array:
+		return "駐留上限の変更は一覧で指定してください。"
+	var capacities := {}
+	for row: Variant in garrisons:
+		if not row is Array or row.size() != 2 or not row[0] is String or not valid_garrison_capacity(row[1]):
+			return "駐留上限は拠点IDと0〜%dの整数で指定してください。" % MAX_GARRISON_CAPACITY
+		if not current_bases.any(func(site): return site.id == row[0]):
+			return "駐留上限を変える拠点「%s」が見つかりません。" % row[0]
+		capacities[row[0]] = int(row[1])
 	problem = road_access_problem(document, requested.get("road_access", []))
 	if not problem.is_empty():
 		return problem
@@ -309,7 +320,11 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 	problem = _fortress_change_problem(document, fortress_changes, current_bases, roster)
 	if not problem.is_empty():
 		return problem
-	return _contract_problem(requested.get("contracts", []), roster, groups, current_bases, transfers, fortress_changes)
+	return _contract_problem(requested.get("contracts", []), roster, groups, current_bases, transfers, fortress_changes, capacities)
+
+
+static func valid_garrison_capacity(value: Variant) -> bool:
+	return _whole_number(value) and value >= 0 and value <= MAX_GARRISON_CAPACITY
 
 
 static func _can_employ(group: Dictionary) -> bool:
@@ -318,7 +333,7 @@ static func _can_employ(group: Dictionary) -> bool:
 
 # 所属・配置を変える操作と雇い入れが同じ人を取り合わないよう、実行前に確かめる。
 static func _contract_problem(rows: Variant, roster: Array, groups: Array, sites: Array,
-		transfers: Array, fortress: Array) -> String:
+		transfers: Array, fortress: Array, capacities: Dictionary) -> String:
 	if not rows is Array:
 		return "傭兵契約は一覧で指定してください。"
 	if rows.is_empty():
@@ -341,6 +356,7 @@ static func _contract_problem(rows: Variant, roster: Array, groups: Array, sites
 			for id: String in final_owners:
 				if final_owners[id] == change[2]:
 					final_owners[id] = change[1]
+	var stationed := _contract_garrison_counts(roster, final_owners, transfers, fortress)
 	for row: Variant in rows:
 		if not row is Array or row.size() != 3 or not row[0] is String or not row[1] is String \
 				or not _whole_number(row[2]) or row[2] < 0 or row[2] > MAX_CONTRACT_MONTHS:
@@ -369,12 +385,47 @@ static func _contract_problem(rows: Variant, roster: Array, groups: Array, sites
 		elif row[2] == 0 or person.faction != "" or site.owner != employer or not _base_is_visible(site):
 			return "新しい傭兵契約には、自勢力の公開済み拠点にいる在野の人材を指定してください。"
 		if row[2] == 0:
+			if final_owners[site.id] == person.faction:
+				stationed[site.id] -= 1
 			person.erase("mercenary_contract")
 			person.faction = ""
 		else:
+			if former.is_empty():
+				var limit: int = capacities.get(site.id, site.get("garrison_capacity", 0))
+				if limit > 0 and stationed[site.id] >= limit:
+					return "拠点「%s」の駐留枠に空きがありません。" % site.id
+				stationed[site.id] += 1
 			person.mercenary_contract = {"employer": employer}
 			person.faction = employer
 	return ""
+
+
+# 配置と所属変更は契約より先に反映される。契約の検査でも同じ配置を使う。
+static func _contract_garrison_counts(roster: Array, owners: Dictionary, transfers: Array, fortress: Array) -> Dictionary:
+	var bases_by_person := {}
+	var factions_by_person := {}
+	for person: Dictionary in roster:
+		bases_by_person[person.id] = person.base
+		factions_by_person[person.id] = person.faction
+	for row: Array in fortress:
+		if row[0] == "move":
+			bases_by_person[row[1]] = row[3]
+	for row: Array in transfers:
+		if row[0] == "person":
+			factions_by_person[row[1]] = row[3]
+		elif row[0] == "union":
+			for person_id: String in factions_by_person:
+				if factions_by_person[person_id] == row[2]:
+					factions_by_person[person_id] = row[1]
+	var counts := {}
+	for id: String in owners:
+		counts[id] = 0
+	for person_id: String in bases_by_person:
+		var base_id: String = bases_by_person[person_id]
+		var group: String = factions_by_person[person_id]
+		if not group.is_empty() and owners.get(base_id) == group:
+			counts[base_id] += 1
+	return counts
 
 
 # 複数の資金変更は、同じ勢力のそれまでの変更額を引き継いで検査する。
@@ -695,6 +746,11 @@ func apply_world_changes(requested: Dictionary) -> String:
 	if not problem.is_empty():
 		return problem
 	_apply_road_access(requested.get("roads", []), requested.get("road_access", []))
+	for row: Array in requested.get("garrisons", []):
+		if row[1] == 0:
+			bases[row[0]].erase("garrison_capacity")
+		else:
+			bases[row[0]].garrison_capacity = int(row[1])
 	for row: Array in requested.get("base_economy", []):
 		var site: Dictionary = bases[row[1]]
 		var amount := int(row[2])
@@ -913,6 +969,8 @@ func from_dict(d: Dictionary) -> String:
 		if not site is Dictionary or not site.get("id") is String or base_ids.has(site.id):
 			return "保存した拠点のIDを確認してください。"
 		base_ids[site.id] = true
+		if site.has("garrison_capacity") and not valid_garrison_capacity(site.garrison_capacity):
+			return "保存した拠点「%s」の駐留上限を確認してください。" % site.id
 		if site.has("chapter_battlefield"):
 			selected.append([site.id, site.chapter_battlefield])
 	var map_problem := _battlefield_problem(scenario, d.bases, selected)
@@ -993,6 +1051,8 @@ func from_dict(d: Dictionary) -> String:
 		f["money"] = int(f.get("money", 0))
 	for id in base_order:
 		bases[id]["income"] = int(bases[id]["income"])
+		if bases[id].has("garrison_capacity"):
+			bases[id].garrison_capacity = int(bases[id].garrison_capacity)
 	weather = d["weather"]
 	turn_order.assign(d["turn_order"])
 	turn_index = int(d["turn_index"])
@@ -1105,6 +1165,27 @@ func income_of(fid: String) -> int:
 	for id in faction_bases(fid):
 		s += int(bases[id]["income"])
 	return s
+
+
+func garrison_capacity(base_id: String) -> int:
+	return int(bases.get(base_id, {}).get("garrison_capacity", 0))
+
+
+func garrison_count(base_id: String) -> int:
+	var owner: String = bases.get(base_id, {}).get("owner", "")
+	if owner.is_empty():
+		return 0
+	var count := 0
+	for id: String in person_order:
+		var person: Dictionary = persons[id]
+		if person.base == base_id and person.faction == owner:
+			count += 1
+	return count
+
+
+func garrison_room(base_id: String, extra := 1) -> bool:
+	var limit := garrison_capacity(base_id)
+	return bases.has(base_id) and extra >= 0 and (extra == 0 or limit == 0 or extra <= limit - garrison_count(base_id))
 
 
 func max_troops(p: Dictionary) -> int:
@@ -1257,6 +1338,8 @@ func can_move(ids: Array, to: String) -> String:
 		return "道でつながっていません"
 	if bases[to]["owner"] != fid:
 		return "自分の拠点にだけ移動できます"
+	if not garrison_room(to, ids.size()):
+		return "移動する部隊を受け入れる駐留枠が足りません。"
 	return ""
 
 
@@ -1333,6 +1416,8 @@ func recruit(pid: String, fid: String) -> String:
 		return "在野の人材ではありません"
 	if bases[p["base"]]["owner"] != fid:
 		return "自分の拠点にいる在野の人材だけ雇えます"
+	if not garrison_room(p.base):
+		return "この拠点の駐留枠に空きがありません。"
 	var f := faction(fid)
 	if int(f["money"]) < int(p["cost"]):
 		return "お金が足りません（%d 金）" % int(p["cost"])
@@ -1635,19 +1720,22 @@ func _retreat(p: Dictionary, from: String) -> void:
 	var fid := String(p["faction"])
 	if bool(faction(fid).get("neutral", false)):
 		return
+	var destinations: Array = []
 	# 退却専用の道を台本に書いた順に優先する。
 	for link: Array in scenario.get("retreat_routes", []):
 		var to: String = link[1]
 		if link[0] == from and is_base_visible(to) and bases[to]["owner"] == fid:
-			p["base"] = to
-			return
+			destinations.append(to)
 	for nb in roads[from]:
 		if bases[nb]["owner"] == fid:
-			p["base"] = nb
+			destinations.append(nb)
+	destinations.append_array(faction_bases(fid))
+	for id: String in destinations:
+		if garrison_room(id):
+			p["base"] = id
 			return
-	var own := faction_bases(fid)
-	if not own.is_empty():
-		p["base"] = own[0]
+	if not destinations.is_empty():
+		p["base"] = destinations[0]
 		return
 	p["faction"] = ""
 	p.erase("mercenary_contract")
@@ -1696,6 +1784,8 @@ func cpu_next(fid: String) -> Dictionary:
 	var mine := faction_bases(fid)
 	# 1) 在野の人材を雇う
 	for bid in mine:
+		if not garrison_room(bid):
+			continue
 		for p in persons_in(bid, ""):
 			if int(f["money"]) >= int(p["cost"]) + 100:
 				return {"type": "recruit", "person": p["id"]}
@@ -1767,7 +1857,7 @@ func cpu_next(fid: String) -> Dictionary:
 			if p["acted"]:
 				continue
 			for nb in roads[bid]:
-				if bases[nb]["owner"] == fid:
+				if bases[nb]["owner"] == fid and garrison_room(nb):
 					return {"type": "move", "persons": [p["id"]], "to": nb}
 	return {"type": "end"}
 

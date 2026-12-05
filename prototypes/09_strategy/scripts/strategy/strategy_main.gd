@@ -392,6 +392,11 @@ func _refresh_panel() -> void:
 				blocked_names.append(core.bases[neighbor].name)
 	if not blocked_names.is_empty():
 		base_info.text += "\n封鎖中の道　" + "、".join(blocked_names)
+	var capacity: int = core.garrison_capacity(selected_base)
+	if capacity > 0:
+		var stationed: int = core.garrison_count(selected_base)
+		var status := "（上限超過）" if stationed > capacity else ("（満員）" if stationed == capacity else "")
+		base_info.text += "\n駐留 %d / %d 部隊%s" % [stationed, capacity, status]
 	var player: String = core.player_faction()
 	var relation: String = core.faction_relation(player, b.owner)
 	if relation in ["allied", "truce"]:
@@ -1358,6 +1363,10 @@ func _open_hire(pid: String) -> void:
 
 func _open_recruit() -> void:
 	var vb := _open_dialog("人材登用：%s" % core.bases[selected_base]["name"])
+	if not core.garrison_room(selected_base):
+		_label(vb, "駐留上限に達しているため、人材を登用できません。")
+		_finish_dialog(vb)
+		return
 	for p in core.persons_in(selected_base, ""):
 		var sk: Array = (p["skills"] as Array).map(func(s): return core.skills.get(s, {}).get("name", s))
 		var pid := String(p["id"])

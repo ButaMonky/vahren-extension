@@ -483,6 +483,7 @@ func _refresh() -> void:
 		var owner := _options("持ち主", owners, String(base.get("owner", "")), _change_base_owner.bind(base))
 		owner.name = "StrategyBaseOwner"
 		_monthly_income_setting(base)
+		_garrison_capacity_setting(base)
 		var battle_map := String(base.get("maps", {}).get(_repair_map_slot, ""))
 		var map_label := "戦う地図" if _repair_map_slot == "default" else "戦う地図（%s）" % _repair_map_slot
 		_show_battle_map_preview(map_label, battle_map)
@@ -648,6 +649,25 @@ func _fortress_visibility_setting(base: Dictionary) -> void:
 
 
 # この拠点を持つ勢力が毎月受け取る額を、既存の収入の項目に保存する。
+func _garrison_capacity_setting(base: Dictionary) -> void:
+	_label(_inspector, "駐留上限（0は無制限）", 15)
+	var capacity := SpinBox.new()
+	capacity.name = &"StrategyBaseGarrisonCapacity"
+	capacity.max_value = StrategyData.Core.MAX_GARRISON_CAPACITY
+	capacity.step = 1
+	capacity.suffix = "部隊"
+	capacity.tooltip_text = "移動・登用などで新しく受け入れられる部隊数です。すでにいる部隊は上限を下げても残ります。"
+	capacity.editable = _repair_previous.is_empty()
+	capacity.value = int(base.get("garrison_capacity", 0))
+	capacity.value_changed.connect(func(value: float):
+		if value == 0:
+			base.erase("garrison_capacity")
+		else:
+			base.garrison_capacity = int(value)
+		mark_dirty())
+	_inspector.add_child(capacity)
+
+
 func _monthly_income_setting(base: Dictionary) -> void:
 	_label(_inspector, "月ごとの収入", 15)
 	var income := SpinBox.new()

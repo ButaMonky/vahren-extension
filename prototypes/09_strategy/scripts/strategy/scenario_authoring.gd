@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Flow := preload("scenario_event.gd")
+const StrategyCore := preload("core.gd")
 const Composition := preload("cutscene_composition.gd")
 const Equipment := preload("scenario_equipment.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
@@ -263,6 +264,8 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 					var path: Variant = maps[slot]
 					if not slot.trim_prefix("chapter:").is_valid_identifier() or not path is String or path.strip_edges().is_empty():
 						return "拠点「%s」の章用の戦場IDか地図を確認してください。" % base.id
+		if not StrategyCore.valid_garrison_capacity(base.get("garrison_capacity", 0)):
+			return "拠点「%s」の駐留上限を指定範囲内の整数で入力してください。" % base.id
 		var switch_problem := battle_switch_problem(base)
 		if not switch_problem.is_empty():
 			return switch_problem
