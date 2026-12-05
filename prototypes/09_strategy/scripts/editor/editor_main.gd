@@ -29,6 +29,7 @@ const MapDoc := preload("res://scripts/editor/map_doc.gd")
 const TopView := preload("res://scripts/editor/top_view.gd")
 const SectionView := preload("res://scripts/editor/section_view.gd")
 const MapBrush := preload("map_brush.gd")
+const DeployTool := preload("res://scripts/editor/tool_deploy.gd")
 const TOP_CELL := 16
 
 const TOOLS := [
@@ -41,7 +42,7 @@ const TOOLS := [
 	preload("res://scripts/editor/tool_point.gd"),
 	preload("res://scripts/editor/tool_area.gd"),
 	preload("res://scripts/editor/tool_zone.gd"),
-	preload("res://scripts/editor/tool_deploy.gd"),
+	DeployTool,
 	preload("res://scripts/editor/tool_mask.gd"),
 	preload("res://scripts/editor/tool_shape.gd"),
 	preload("res://scripts/editor/tool_gimmick.gd"),
@@ -2186,8 +2187,11 @@ func deploy_caption(d: Dictionary) -> String:
 	var title := String(d.get("name", "")).strip_edges()
 	if title.is_empty() or title in ["attack", "defend", "arrive"]:
 		return deploy_label(d)
-	# 名前に役割の言葉（「西の攻め側」など）が入っていれば、同じ言葉を重ねずに陣営だけ添える（#836）。
-	if title.contains("攻め側") or title.contains("守り側") or title.contains("到着"):
+	# 旧地図の「攻め側2」も、表示では実際の方角と連番を出す。
+	var default_title := DeployTool.name_for(String(d["role"]), String(d["dir"]))
+	if d["role"] == "attack" and DeployTool.has_default_title(title, "攻め側"):
+		title = default_title + title.substr("攻め側".length())
+	if DeployTool.has_default_title(title, default_title):
 		return title if int(d["team"]) < 0 else "%s（%s）" % [title, ["青", "赤"][int(d["team"])]]
 	return "%s（%s）" % [title, deploy_label(d)]
 
