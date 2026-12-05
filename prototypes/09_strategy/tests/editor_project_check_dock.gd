@@ -16,7 +16,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
-	root.size = Vector2i(1366, 768)
+	root.size = Vector2i(1920, 1080) if OS.has_environment("VAHREN_PROJECT_DOCK_CAPTURE") else Vector2i(1366, 768)
 	var editor := Editor.new()
 	editor.initial_data = Loader.load_json(WORKSHOP)
 	var base: Dictionary = _record(editor.initial_data.bases, BASE)
@@ -26,9 +26,34 @@ func _run() -> void:
 	_record(editor.initial_data.persons, PERSON).base = "missing_base"
 	root.add_child(editor)
 	await _settle()
+	await _check_error_notices(editor)
 	await _exercise(editor, owner_id, owner_name)
 	print("作品の検査を開いたまま直す　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
+
+
+# 保存や試遊を止めた誤りも、作者が地図に戻らず検査欄から開ける。
+func _check_error_notices(editor: Control) -> void:
+	var dock := editor.find_child("StrategyProjectInspectDock", true, false) as Control
+	if dock == null:
+		_check(false, "保存・試遊の誤りを出す検査欄がある")
+		return
+	var path := "user://project-dock-invalid-%d.json" % Time.get_ticks_usec()
+	editor._save(path)
+	await _settle()
+	_check(not FileAccess.file_exists(path) and dock.visible and not editor._status.text.is_empty(),
+		"保存を阻む誤りを検査欄と理由で知らせる")
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+	var close := dock.find_child("StrategyProjectClose", true, false) as Button
+	await _press(close)
+	var requests: Array[Dictionary] = []
+	editor.play_requested.connect(func(work: Dictionary): requests.append(work))
+	var play := editor.find_child("StrategyPlay", true, false) as Button
+	await _press(play)
+	_check(requests.is_empty() and dock.visible and not editor._status.text.is_empty(),
+		"試遊を始められないときも検査欄と理由を表示する")
+	await _press(close)
 
 
 func _exercise(editor: Control, owner_id: String, owner_name: String) -> void:
@@ -67,6 +92,10 @@ func _exercise(editor: Control, owner_id: String, owner_name: String) -> void:
 	_check(severity.get_item_text(severity.selected) == "誤りだけ"
 		and category.get_item_text(category.selected) == "拠点"
 		and _issue_row(issues, "base", BASE, "持ち主") >= 0, "移動後も両方の絞り込みと対象行を保つ")
+	var capture := OS.get_environment("VAHREN_PROJECT_DOCK_CAPTURE")
+	if not capture.is_empty() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png(capture)
 
 	var owner := editor.find_child("StrategyBaseOwner", true, false) as OptionButton
 	if not _check(owner != null and _pick(owner, owner_name), "右欄から拠点の持ち主を指定し直す"):
@@ -90,10 +119,33 @@ func _exercise(editor: Control, owner_id: String, owner_name: String) -> void:
 	if not _check(people != null and people.visible, "一覧の人材から人材の編集窓を開く"):
 		return
 	await _press(people.get_ok_button())
-	_check(is_instance_valid(dock) and dock.is_visible_in_tree()
+	_check(not is_instance_valid(people) and is_instance_valid(dock) and dock.is_visible_in_tree()
 		and category.get_item_text(category.selected) == "人材"
 		and _issue_row(issues, "person", PERSON, "初期配置拠点") >= 0,
 		"人材の窓を閉じても同じ一覧と絞り込みに戻る")
+
+	await _press(jump)
+	person_list = editor.find_child("StrategyPersonList", true, false) as ItemList
+	people = person_list.get_window() as AcceptDialog if person_list != null else null
+	if not _check(people != null and people.visible, "残っていた指摘から同じ人材をもう一度開く"):
+		return
+	var base_picker := people.find_child("StrategyPersonBase", true, false) as OptionButton
+	if not _check(base_picker != null and _pick(base_picker, "%s（%s）" % [editor.doc.get_base(BASE).name, BASE]),
+			"人材画面で初期配置拠点を指定する"):
+		return
+	var apply := _button(people, "適用")
+	if not _check(apply != null and not apply.disabled, "人材の修正を適用できる"):
+		return
+	apply.pressed.emit()
+	await _settle()
+	await _press(people.get_ok_button())
+	if not _check(_issue_row(issues, "person", PERSON, "初期配置拠点") >= 0, "再検査する前は元の行が残る"):
+		return
+	await _press(jump)
+	_check(_issue_row(issues, "person", PERSON, "初期配置拠点") < 0
+		and editor.find_child("StrategyPersonList", true, false) == null
+		and editor._status.text.contains("選び直してください"),
+		"解決済みの行を押しても別の画面へ移らず、一覧を検査し直す")
 
 
 func _record(rows: Array, id: String) -> Dictionary:
@@ -157,7 +209,11 @@ func _press(button: BaseButton) -> void:
 	if DisplayServer.get_name() == "headless":
 		button.pressed.emit()
 	else:
-		_click(button.get_window(), button.get_global_rect().get_center())
+		var window := button.get_window()
+		var point := button.get_global_rect().get_center()
+		if window != root:
+			point += Vector2(window.position)
+		_click(root, point)
 	await _settle()
 
 
