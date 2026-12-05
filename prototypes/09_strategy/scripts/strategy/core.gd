@@ -17,6 +17,7 @@ var scenario := {}
 var custom_scenario := false
 var portable_work := {}
 var story := {}
+var _automatic_events_started := {}
 var rules := {}
 var skills := {}
 var domestic: Array = []
@@ -77,6 +78,7 @@ func setup_data(p_scenario: Dictionary, p_rules: Dictionary, p_skills: Dictionar
 func new_game(p_seed: int, person_id := "") -> void:
 	player_person_id = person_id if person_id in scenario.get("person_starts", []) else ""
 	chapter_values.clear()
+	_automatic_events_started.clear()
 	seed_value = p_seed
 	rng.seed = p_seed
 	year = int(scenario["start"]["year"])
@@ -127,6 +129,56 @@ func new_game(p_seed: int, person_id := "") -> void:
 	used_once.clear()
 	add_log("%d年%d月　%s が始まった" % [year, month, scenario.get("name", "")])
 	start_round()
+
+
+# 条件のない作品や、すべて開始済みの作品では条件用の世界情報を組み立てない。
+func has_pending_automatic_events() -> bool:
+	for event: Variant in scenario.get("events", []):
+		if _pending_automatic_event(event):
+			return true
+	return false
+
+
+# 優先度が同じイベントは、作品の一覧に並ぶ順に調べる。
+func next_automatic_event(facts: Dictionary) -> String:
+	var events: Array = scenario.get("events", [])
+	var pending: Array[int] = []
+	for index in events.size():
+		if _pending_automatic_event(events[index]):
+			pending.append(index)
+	if pending.is_empty():
+		return ""
+	pending.sort_custom(func(a: int, b: int) -> bool:
+		var first := int(events[a].get("trigger_priority", 0))
+		var second := int(events[b].get("trigger_priority", 0))
+		return a < b if first == second else first > second)
+	# イベントの処理も Core を参照するので、必要になってから既存のLua評価を読み込む。
+	var flow: Script = load("res://scripts/strategy/scenario_event.gd")
+	for index in pending:
+		var event: Dictionary = events[index]
+		var result: Variant = flow.evaluate_condition(event.trigger_lua, facts)
+		if result is bool and result:
+			return event.id
+	return ""
+
+
+func mark_automatic_event_started(event: Dictionary) -> void:
+	if _pending_automatic_event(event):
+		_automatic_events_started[event.id] = true
+
+
+func _pending_automatic_event(event: Variant) -> bool:
+	if not event is Dictionary:
+		return false
+	var id: Variant = event.get("id")
+	var source: Variant = event.get("trigger_lua")
+	return id is String and not id.is_empty() and not _automatic_events_started.has(id) \
+		and source is String and not source.strip_edges().is_empty() \
+		and valid_automatic_event_priority(event.get("trigger_priority", 0))
+
+
+static func valid_automatic_event_priority(value: Variant) -> bool:
+	return _whole_number(value) and value >= -1000 and value <= 1000
 
 
 # 表示と出撃の両方で、通れる道だけを使う。
@@ -1299,6 +1351,8 @@ func to_dict() -> Dictionary:
 		result["scenario"] = scenario
 	if not story.is_empty():
 		result["story"] = story
+	if not _automatic_events_started.is_empty():
+		result["automatic_events_started"] = _automatic_events_started.keys()
 	if not _opened_roads.is_empty():
 		result["opened_roads"] = _opened_roads.duplicate(true)
 	if not _blocked_roads.is_empty():
@@ -1348,6 +1402,14 @@ static func _saved_contract_problem(saved: Dictionary, registered: Array) -> Str
 
 
 func from_dict(d: Dictionary) -> String:
+	var saved_events: Variant = d.get("automatic_events_started", [])
+	if not saved_events is Array:
+		return "保存した開始済みイベントの一覧を確認してください。"
+	var opened_events := {}
+	for id: Variant in saved_events:
+		if not id is String or id.is_empty():
+			return "保存した開始済みイベントのIDを確認してください。"
+		opened_events[id] = true
 	var saved_values: Variant = d.get("chapter_values", {})
 	if not saved_values is Dictionary or saved_values.size() > MAX_CHAPTER_VALUES:
 		return "保存した章の記録の形式を確認してください。"
@@ -1457,6 +1519,7 @@ func from_dict(d: Dictionary) -> String:
 	player_person_id = saved_player
 	person_turn = saved_person_turn
 	chapter_values = opened_values
+	_automatic_events_started = opened_events
 	timed_truces.clear()
 	for row: Array in saved_truces:
 		timed_truces.append([row[0], row[1], int(row[2])])

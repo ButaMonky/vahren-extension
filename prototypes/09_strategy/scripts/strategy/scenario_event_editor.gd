@@ -119,7 +119,10 @@ func _ready() -> void:
 	_preview_faction.item_selected.connect(func(_index: int):
 		var result := _fields.find_child("ScenarioConditionResult", true, false) as Label
 		if result != null:
-			result.text = "")
+			result.text = ""
+		var trigger_result := _fields.find_child("ScenarioEventTriggerResult", true, false) as Label
+		if trigger_result != null:
+			trigger_result.text = "")
 	for faction: Dictionary in scenario.get("factions", []):
 		if not faction.get("neutral", false) and not faction.get("dormant", false):
 			_preview_faction.add_item(faction.get("name", faction.id))
@@ -411,6 +414,7 @@ func _rebuild() -> void:
 	_text("イベント名", event.get("name", event.id), func(t: String):
 		event.name = t
 		_events.set_item_text(event_index, t))
+	_automatic_event_editor(event)
 	var start_options := _node_options()
 	_picker("最初の場面", start_options, event.start, func(id: String): event.start = id)
 	var chapters := {"": "なし"}
@@ -734,6 +738,69 @@ func _world_map_snapshot(strategy: StrategyCore, picking := false) -> Dictionary
 		for road: Array in scenario.get("closed_roads", []):
 			result.closed_roads.append(road.duplicate())
 	return result
+
+
+# 開始条件は場面ではなくイベントに属する。空欄の作品には自動起動がない。
+func _automatic_event_editor(event: Dictionary) -> void:
+	var section := FoldableContainer.new()
+	section.name = &"ScenarioEventTrigger"
+	section.title = "開始条件（Lua）"
+	section.folded = String(event.get("trigger_lua", "")).is_empty()
+	_fields.add_child(section)
+	var fields := VBoxContainer.new()
+	section.add_child(fields)
+	_label(fields, "プレイヤーが操作できるときに、一度だけ開始します。空欄なら自動で開始しません。", 14).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var lua := CodeEdit.new()
+	lua.name = &"ScenarioEventTriggerLua"
+	lua.custom_minimum_size.y = 92
+	lua.gutters_draw_line_numbers = true
+	lua.text = event.get("trigger_lua", "")
+	var tools := HBoxContainer.new()
+	fields.add_child(tools)
+	preload("res://scripts/strategy/lua_author_reference.gd").add_source_button(tools, lua, "condition")
+	_button(tools, "月を調べる例を挿入", func(): lua.insert_text_at_caret("return month() >= 6"))
+	fields.add_child(lua)
+	var priorities := HBoxContainer.new()
+	fields.add_child(priorities)
+	var caption := _label(priorities, "優先度")
+	caption.tooltip_text = "複数が成立したら数字の大きい順。同じ数字ならイベント一覧の順です。"
+	var priority := SpinBox.new()
+	priority.name = &"ScenarioEventTriggerPriority"
+	priority.min_value = -1000
+	priority.max_value = 1000
+	priority.step = 1
+	priority.value = float(event.get("trigger_priority", 0))
+	priority.tooltip_text = caption.tooltip_text
+	priorities.add_child(priority)
+	priority.value_changed.connect(func(value: float):
+		if is_zero_approx(value):
+			event.erase("trigger_priority")
+		else:
+			event.trigger_priority = int(value)
+		_changed())
+	var result := Label.new()
+	result.name = &"ScenarioEventTriggerResult"
+	result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lua.text_changed.connect(func():
+		if lua.text.strip_edges().is_empty():
+			event.erase("trigger_lua")
+		else:
+			event.trigger_lua = lua.text
+		result.text = ""
+		_changed())
+	_button(fields, "開始条件を試す", func():
+		if lua.text.strip_edges().is_empty():
+			result.text = "開始条件が空欄です。"
+			return
+		var faction: String = _preview_faction.get_selected_metadata()
+		var initial := _new_preview_strategy(faction)
+		var world := _strategy_world(initial) if initial != null else _initial_condition_world()
+		var decision: Variant = Flow.evaluate_condition(lua.text, {"faction": faction, "world": world})
+		if decision is bool:
+			result.text = "成立（作品の開始時）" if decision else "不成立（作品の開始時）"
+		else:
+			result.text = "Luaのエラー　" + String(decision))
+	fields.add_child(result)
 
 
 # 実際の進行と独立した入力で、選んだ場面のLuaだけを試す。

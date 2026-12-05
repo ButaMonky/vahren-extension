@@ -339,6 +339,11 @@ static func dialogue_person(line: Dictionary, project: Dictionary) -> Dictionary
 static func validate(document: Variant) -> String:
 	if not document is Dictionary or not document.get("start") is String or not document.get("nodes") is Array:
 		return "イベントの開始点と場面を指定してください。"
+	var trigger: Variant = document.get("trigger_lua", "")
+	if not trigger is String or trigger.to_utf8_buffer().size() > LUA_SOURCE_LIMIT:
+		return "イベントのきっかけのLuaを確認してください（64 KiBまで）。"
+	if not Core.valid_automatic_event_priority(document.get("trigger_priority", 0)):
+		return "イベントのきっかけの優先度は -1000〜1000 の整数で指定してください。"
 	var ids := {}
 	for node in document.nodes:
 		if not node is Dictionary or not node.get("id") is String or node.id.is_empty() or ids.has(node.id):
