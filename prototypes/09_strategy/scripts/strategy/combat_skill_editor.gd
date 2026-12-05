@@ -65,6 +65,12 @@ const AREA_FIELDS := [
 	["pulse_count", "SkillPulseCount", "発動回数", 1.0, Skill.PULSE_COUNT_MAX, 1.0],
 	["pulse_interval", "SkillPulseInterval", "発動の間隔（秒）", 0.10, 3.0],
 ]
+const ARC_FIELDS := [
+	AREA_FIELDS[0],
+	AREA_FIELDS[1],
+	["windup", "SkillWindup", "着弾までの飛行時間（秒）", 0.01, 10.0],
+	["arc_height", "SkillArcHeight", "弧の高さ（段）", 1.0, 64.0],
+]
 const GROUND_FIELDS := [
 	["reach", "SkillReach", "対象を決める射程（マス）", 0.05, 20.0],
 	["radius", "SkillRadius", "残る範囲の半径（マス）", 0.25, 8.0],
@@ -115,12 +121,19 @@ class SkillPreview extends Control:
 	const HOMING_ORIGIN := Vector2(4.5, 5.5)
 	const HOMING_TARGET_RADIUS := 0.35
 	const BEAM_FIRE_FRAME := 1
+	const ARC_ORIGIN := Vector2(3.5, 8.5)
+	const ARC_RATE := 30
+	const ARC_CASTERS := [1]
 	var skill: Dictionary
 	var unit_defs: Dictionary
 	var time := 0.0
 	var show_hit_guide := false
 	var volley_target_invalid_tick := -1
 	var volley_target_defeated := false
+	var _arc_battle: Object
+	var _arc_key := Vector4.ZERO
+	var _arc_aim := Vector2.ZERO
+	var _arc_history: Array[Dictionary] = []
 	var _volley_flight: VolleyFlight
 	var _volley_flight_key: Array = []
 	var volley_cooldown_ticks := 0
@@ -201,6 +214,13 @@ class SkillPreview extends Control:
 	# 時刻を前後させても、現在の刻みと発動の時刻だけで強調を決める。
 	func _matching_pulse(lookback: int) -> int:
 		if skill.get("kind") != "area_burst":
+			return -1
+		if skill.has("arc_height"):
+			var frame_now := floori(time * PREVIEW_TICK_RATE + 0.0001)
+			for offset: int in lookback + 1:
+				var ago := frame_now - offset
+				if ago >= 0 and not arc_frame(ago).impacts.is_empty():
+					return 0
 			return -1
 		var frame := floori(time * PREVIEW_TICK_RATE + 0.0001)
 		for i in range(area_count(skill) - 1, -1, -1):
@@ -308,6 +328,97 @@ class SkillPreview extends Control:
 		if active and skill.kind == "fixed_strike":
 			label = "判定区間（命中は一度）"
 		draw_string(get_theme_default_font(), Vector2(12.0, 21.0), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, ink)
+
+	# 本番と同じ地点指定を、平らな小さな戦場で一度だけ実行する。
+	func _start_arc_preview() -> void:
+		_arc_aim = ARC_ORIGIN + Vector2(float(skill.reach), 0)
+		var board := Vector2i(ceili(_arc_aim.x + float(skill.radius)) + 4, 18)
+		var heights := PackedInt32Array()
+		var walk := PackedByteArray()
+		var costs := PackedInt32Array()
+		heights.resize(board.x * board.y)
+		walk.resize(heights.size())
+		costs.resize(heights.size())
+		walk.fill(1)
+		costs.fill(10)
+		_arc_battle = ClassDB.instantiate("BattleNative")
+		_arc_battle.set_map(board.x, board.y, heights, walk, costs, heights)
+		_arc_battle.set_rules({"tick_rate": ARC_RATE, "damage_random": 0.0})
+		var caster: int = _arc_battle.add_unit_type(Skill.apply({
+			"hp": 100, "atk": 10, "radius": 0.1, "speed": 0.0, "cooldown": 0.0}, skill))
+		var idle: int = _arc_battle.add_unit_type({"hp": 100, "radius": 0.1, "speed": 0.0, "range": 0.0})
+		_arc_battle.begin(9017)
+		_arc_battle.add_squad(0, caster, ARC_ORIGIN, Vector2.RIGHT)
+		var target := _arc_aim if float(skill.reach) >= 0.25 else _arc_aim + Vector2(0, 0.3)
+		_arc_battle.add_squad(1, idle, target, Vector2.LEFT)
+		_arc_battle.finish_setup()
+		_arc_battle.set_auto_team(0, false)
+		_arc_battle.set_auto_team(1, false)
+		_arc_battle.queue_person_skill_at(0, _arc_aim, -1)
+
+	# UIの0コマは発射を行う戦闘の1刻目。戻したときは記録した状態を読む。
+	func arc_frame(frame := -1) -> Dictionary:
+		if not skill.has("arc_height") or not ClassDB.class_has_method("BattleNative", "get_arc_shots"):
+			return {"shots": PackedVector3Array(), "impacts": PackedFloat32Array()}
+		var key := Vector4(float(skill.reach), float(skill.radius), float(skill.windup), float(skill.arc_height))
+		if _arc_battle == null or key != _arc_key:
+			_arc_key = key
+			_arc_history.clear()
+			_start_arc_preview()
+		var wanted := frame if frame >= 0 else floori(time * PREVIEW_TICK_RATE + 0.0001)
+		while _arc_history.size() <= wanted:
+			_arc_battle.step_author_lua(PackedByteArray(), Callable(), PackedByteArray(ARC_CASTERS), _allow_arc_once)
+			_arc_history.append({"shots": _arc_battle.get_arc_shots(), "impacts": _arc_battle.get_area_impacts()})
+		return _arc_history[wanted]
+
+	func _allow_arc_once(_type: int, tick: int, _hp: float, _max_hp: float, _target_hp: Variant, _target_max: Variant) -> bool:
+		return tick == 1
+
+	func _draw_arc() -> void:
+		if not ClassDB.class_has_method("BattleNative", "get_arc_shots"):
+			draw_string(get_theme_default_font(), Vector2(14, 36), "この戦闘ライブラリでは放物線を下見できません。")
+			return
+		var frame := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		var shown := arc_frame(frame)
+		var floor_y := size.y - 56.0
+		var origin := Vector2(44, floor_y)
+		var reach := float(skill.reach)
+		var radius := float(skill.radius)
+		var scale_x := maxf(1.0, size.x - 100.0) / (reach + radius + 1.0)
+		# 高さを変えても同じ目盛りで比べる。飛行済みとこれからの区間を分ける。
+		var scale_z := maxf(1.0, floor_y - 26.0) / 64.0
+		var landing := origin + Vector2(reach * scale_x, 0)
+		for height: int in [0, 16, 32, 48, 64]:
+			var y := floor_y - height * scale_z
+			draw_line(Vector2(origin.x, y), Vector2(size.x - 24.0, y), Color("#344658"), 1.0)
+			draw_string(get_theme_default_font(), Vector2(12, y + 4), str(height), HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
+		var arrival := windup_frame(float(skill.windup))
+		arc_frame(arrival)
+		var path := PackedVector2Array()
+		for i in range(arrival + 1):
+			var samples: PackedVector3Array = _arc_history[i].shots
+			if not samples.is_empty():
+				path.append(origin + Vector2((samples[0].x - ARC_ORIGIN.x) * scale_x, -samples[0].z * scale_z))
+			elif not _arc_history[i].impacts.is_empty():
+				path.append(landing)
+		if path.size() > 1:
+			draw_polyline(path, Color("#526b80"), 1.5, true)
+			var traveled := path.slice(0, mini(frame + 1, path.size()))
+			if traveled.size() > 1:
+				draw_polyline(traveled, Color("#73d6ea"), 2.0, true)
+		draw_circle(origin, 5.0, Color("#70a8e2"), true, -1.0, true)
+		draw_circle(landing, 5.0, Color("#e89d59"), false, 2.0, true)
+		if not shown.shots.is_empty() and frame < path.size():
+			draw_circle(path[frame], 5.0, Color("#a9fff1"), true, -1.0, true)
+		var hitting := active_pulse
+		if hitting >= 0 or show_hit_guide:
+			var affected := float(shown.impacts[2]) if hitting >= 0 else radius
+			var extent := affected * scale_x
+			var edge := Vector2(maxf(16.0, landing.x - extent), floor_y)
+			draw_line(edge, landing + Vector2(extent, 0), Color("#ffc17c") if hitting >= 0 else Color("#819bb6"), 4.0, true)
+		var label := "着弾　半径 %.2f マスに判定" % radius if hitting >= 0 else "弾が飛行中" if not shown.shots.is_empty() else "判定終了"
+		draw_string(get_theme_default_font(), Vector2(14, floor_y + 19), "%.2f 秒　%s" % [time, label])
+		_draw_pulse_track(pulse_times(), area_preview_duration(skill), hitting, recent_pulse)
 
 	# 狙った点と半径は、最初の溜めから最後の発動まで同じ場所に残す。
 	func _draw_area(origin: Vector2) -> void:
@@ -1213,7 +1324,10 @@ class SkillPreview extends Control:
 				_draw_chain()
 				return
 			"area_burst":
-				_draw_area(origin)
+				if skill.has("arc_height"):
+					_draw_arc()
+				else:
+					_draw_area(origin)
 				return
 			"ground_field":
 				_draw_ground(origin)
@@ -1523,6 +1637,7 @@ func _add_skill_menu(parent: VBoxContainer) -> void:
 	_button(items, "連鎖弾を追加", _add_skill.bind("chain", "連鎖弾", Skill.chain_shot))
 	_button(items, "跳ね返る弾を追加", _add_skill.bind("ricochet", "跳ね返る弾", Skill.ricochet_shot))
 	_button(items, "範囲技を追加", _add_skill.bind("area", "範囲技", Skill.area_burst))
+	_button(items, "放物線の弾を追加", _add_skill.bind("arc", "放物線の弾", _new_arc_skill))
 	_button(items, "地面に残る技を追加", _add_skill.bind("ground", "地面に残る技", Skill.ground_field))
 	_button(items, "召喚を追加", _add_summon)
 	_button(items, "回復を追加", _add_skill.bind("heal", "回復", Skill.ally_heal))
@@ -1586,6 +1701,11 @@ func _reload() -> void:
 	if not _active.is_empty():
 		_skills.select(skills.keys().find(_active))
 	_show_skill(_active)
+
+
+# 放物線は着弾時に一度だけ範囲判定を行う。
+func _new_arc_skill(name: String) -> Dictionary:
+	return Skill.area_burst(name).merged({"arc_height": 12.0})
 
 
 # 作った技に、ほかの技と重ならない参照用の名前を付ける。
@@ -2090,6 +2210,7 @@ func _show_skill(id: String) -> void:
 	var numbers := {}
 	var strike: bool = skill.kind == "fixed_strike"
 	var area: bool = skill.kind == "area_burst"
+	var repeating_area := area and not skill.has("arc_height")
 	var ground: bool = skill.kind == "ground_field"
 	var summoning: bool = skill.kind == "summon_wave"
 	var chain: bool = skill.kind == "chain_shot"
@@ -2101,7 +2222,7 @@ func _show_skill(id: String) -> void:
 		"instant_beam": fields = BEAM_FIELDS
 		"ricochet_shot": fields = PROJECTILE_FIELDS + [RICOCHET_BOUNCES_FIELD]
 		"chain_shot": fields = CHAIN_FIELDS
-		"area_burst": fields = AREA_FIELDS
+		"area_burst": fields = AREA_FIELDS if repeating_area else ARC_FIELDS
 		"ground_field": fields = GROUND_FIELDS
 		"summon_wave": fields = SUMMON_FIELDS
 		"ally_heal": fields = HEAL_FIELDS
@@ -2207,7 +2328,7 @@ func _show_skill(id: String) -> void:
 		_chain_limits(numbers, skill)
 	elif ground:
 		_ground_limits(numbers, skill)
-	elif area:
+	elif repeating_area:
 		numbers.pulse_interval.editable = SkillPreview.area_count(skill) > 1
 	for key: String in numbers:
 		var data: Dictionary = skill.projectile_muzzle if beam and key in ["forward", "side"] else skill
@@ -2222,7 +2343,7 @@ func _show_skill(id: String) -> void:
 				_chain_limits(numbers, skill)
 			elif ground:
 				_ground_limits(numbers, skill)
-			elif area:
+			elif repeating_area:
 				numbers.pulse_interval.editable = SkillPreview.area_count(skill) > 1
 			seek.max_value = _skill_preview_end(skill, volley_timeline)
 			preview.time = seek.value
@@ -3461,7 +3582,7 @@ func _status() -> void:
 	var skill: Dictionary = scenario.get("battle_skills", {}).get(id, {})
 	_notice.text = "現在の攻撃：%s" % skill.get("name", "兵種の既定")
 	var selected: Dictionary = scenario.get("battle_skills", {}).get(_active, {})
-	var method := Skill.native_method(String(selected.get("kind", "")))
+	var method := Skill.native_method(String(selected.get("kind", "")), 1, selected.has("arc_height"))
 	if not method.is_empty() and not ClassDB.class_has_method("BattleNative", method):
 		_notice.text += "\nこの環境の戦闘機能ではこの技を試せません。"
 	if selected.has("lunge") and not ClassDB.class_has_method("BattleNative", "supports_lunge_strike"):

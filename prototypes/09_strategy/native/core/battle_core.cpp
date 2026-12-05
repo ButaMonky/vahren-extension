@@ -92,7 +92,7 @@ bool Battle::set_area_burst_repeat(int type, int count, double interval) {
 		return false;
 	}
 	AreaBurstDef &def = types[type].area_burst;
-	if (def.windup <= 0) {
+	if (def.windup <= 0 || def.arc_height > 0) {
 		return false;
 	}
 	def.pulse_count = count;
@@ -118,6 +118,7 @@ void Battle::begin(uint64_t seed) {
 	piercings.clear();
 	ricochets.clear();
 	chains.clear();
+	arcs.clear();
 	fields.clear();
 	projectile_grid_tick = -1;
 	pending_area_bursts = 0;
@@ -593,6 +594,9 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	if (pending_area_bursts > 0) {
 		advance_area_bursts();
 	}
+	if (!arcs.empty()) {
+		advance_arc_shots();
+	}
 	if (!fields.empty()) {
 		advance_ground_fields();
 	}
@@ -633,6 +637,7 @@ void Battle::clear_pending_actions() {
 	piercings.clear();
 	ricochets.clear();
 	chains.clear();
+	arcs.clear();
 	fields.clear();
 	if (has_projectile_volleys) {
 		for (Unit &u : units) {
@@ -1085,8 +1090,13 @@ void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int pr
 	} else if (t.area_burst.windup > 0) {
 		// 小数の丸めで、刻みちょうどの設定が次の刻みにずれないようにする。
 		const int delay = std::max(1, (int)std::ceil(t.area_burst.windup * rules.tick_rate - 1e-7));
-		u.area_burst = {tick, tick + delay, point, t.area_burst.radius, 0, profile};
-		pending_area_bursts++;
+		if (t.area_burst.arc_height > 0) {
+			arcs.push_back({u.id, profile < 0 ? u.type : profile, tick, tick + delay, u.pos, point,
+				hts[cidx(u.pos)], hts[cidx(point)]});
+		} else {
+			u.area_burst = {tick, tick + delay, point, t.area_burst.radius, 0, profile};
+			pending_area_bursts++;
+		}
 	} else if (t.ground_field.duration > 0) {
 		const int expiry = tick + ground_field_ticks(t.ground_field.duration, rules.tick_rate);
 		fields.push_back({u.id, tick, expiry, tick, 0, point, t.ground_field,
@@ -2142,17 +2152,33 @@ void Battle::advance_area_bursts() {
 			source.area_burst = {};
 			pending_area_bursts--;
 		}
-		// 景観物へはダメージの基準値を渡す。兵への命中や乱数とは独立。
-		const float damage = std::max(1.0f, type.atk * source.m_atk);
-		impacts.push_back({cast.center, cast.radius, damage, source.id, false, cast.cast_profile});
-		for (Unit &target : units) {
-			if (!target.alive || target.team == source.team) {
-				continue;
-			}
-			const float radius = cast.radius + target.radius;
-			if ((target.pos - cast.center).length_sq() <= radius * radius) {
-				attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, cast.cast_profile);
-			}
+		resolve_area_impact(source, cast.cast_profile, cast.center, cast.radius);
+	}
+}
+
+// 弾は発射時の地点へ飛び、途中では接触せず、穴への着弾は取り消す。
+void Battle::advance_arc_shots() {
+	size_t kept = 0;
+	for (const ArcShot shot : arcs) {
+		if (tick < shot.impact_tick) {
+			arcs[kept++] = shot;
+		} else if (walk[cidx(shot.landing)] != 2) {
+			resolve_area_impact(units[shot.source], shot.type, shot.landing, types[shot.type].area_burst.radius);
+		}
+	}
+	arcs.resize(kept);
+}
+
+// 景観物にはダメージの基準値を渡し、敵への判定は番号順に行う。
+void Battle::resolve_area_impact(Unit &source, int profile, Vec2 center, float radius) {
+	const UnitType &type = types[profile < 0 ? source.type : profile];
+	const float damage = std::max(1.0f, type.atk * source.m_atk);
+	impacts.push_back({center, radius, damage, source.id, false, profile});
+	for (Unit &target : units) {
+		if (!target.alive || target.team == source.team) continue;
+		const float extent = radius + target.radius;
+		if ((target.pos - center).length_sq() <= extent * extent) {
+			attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
 		}
 	}
 }
@@ -2792,6 +2818,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	piercings.clear();
 	ricochets.clear();
 	chains.clear();
+	arcs.clear();
 	fields.clear();
 	projectile_grid_tick = -1;
 	pending_area_bursts = 0;
@@ -3220,6 +3247,18 @@ std::string Battle::checksum() const {
 	mix_profiles(ricochets);
 	mix_profiles(chains);
 	mix_profiles(fields);
+	for (const ArcShot &shot : arcs) {
+		mix(shot.source);
+		mix(shot.type);
+		mix(shot.start_tick);
+		mix(shot.impact_tick);
+		mix((int64_t)std::llround(shot.origin.x * 100000.0));
+		mix((int64_t)std::llround(shot.origin.y * 100000.0));
+		mix((int64_t)std::llround(shot.landing.x * 100000.0));
+		mix((int64_t)std::llround(shot.landing.y * 100000.0));
+		mix(shot.start_height);
+		mix(shot.end_height);
+	}
 	char buf[64];
 	std::snprintf(buf, sizeof(buf), "tick=%d winner=%d hash=%016llx", tick, winner, (unsigned long long)h);
 	return std::string(buf);

@@ -108,6 +108,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("supports_projectile_particle_launches"), &BattleNative::supports_projectile_particle_launches);
 	ClassDB::bind_method(D_METHOD("get_heal_events"), &BattleNative::get_heal_events);
 	ClassDB::bind_method(D_METHOD("get_area_bursts"), &BattleNative::get_area_bursts);
+	ClassDB::bind_method(D_METHOD("get_arc_shots"), &BattleNative::get_arc_shots);
 	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
 	ClassDB::bind_method(D_METHOD("get_area_burst_pulses"), &BattleNative::get_area_burst_pulses);
 	ClassDB::bind_method(D_METHOD("get_ground_fields"), &BattleNative::get_ground_fields);
@@ -514,6 +515,11 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 		const double windup = (double)area.get("windup", 0);
 		if (radius > 0 && radius <= 8 && windup > 0 && windup <= 10) {
 			u.area_burst = { radius, windup };
+			const Variant arc = area.get("arc_height", 0.0);
+			if ((arc.get_type() == Variant::INT || arc.get_type() == Variant::FLOAT) &&
+					(double)arc >= 1.0 && (double)arc <= 64.0) {
+				u.area_burst.arc_height = (float)arc;
+			}
 		}
 	}
 	const auto read_field = [](const Variant &value) -> vx::GroundFieldDef {
@@ -1026,6 +1032,21 @@ PackedFloat32Array BattleNative::get_area_bursts() const {
 		}
 	}
 	return circles;
+}
+
+// 発射から着弾までのワールド座標。地面の高低を含めた弧を返す。
+PackedVector3Array BattleNative::get_arc_shots() const {
+	PackedVector3Array result;
+	result.resize(battle.arc_shots().size());
+	int i = 0;
+	for (const vx::ArcShot &shot : battle.arc_shots()) {
+		const float t = float(battle.tick - shot.start_tick) / float(shot.impact_tick - shot.start_tick);
+		const vx::Vec2 pos = shot.origin + (shot.landing - shot.origin) * t;
+		const float z = (float)shot.start_height * (1 - t) + (float)shot.end_height * t
+				+ 4 * battle.arc_peak(shot) * t * (1 - t);
+		result.set(i++, Vector3(pos.x, pos.y, z));
+	}
+	return result;
 }
 
 // 固定した中心・半径・景観物へのダメージの4つで一件。

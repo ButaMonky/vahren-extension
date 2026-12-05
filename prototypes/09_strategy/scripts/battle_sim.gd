@@ -1466,7 +1466,7 @@ func _supported_personal_skill(skill: Variant, ids: Dictionary, catalog: Diction
 	if not CombatSkill.valid(skill, catalog):
 		return false
 	var pulses := int(skill.get("pulse_count", 1)) if skill.kind == "area_burst" else 1
-	var method := CombatSkill.native_method(String(skill.kind), pulses)
+	var method := CombatSkill.native_method(String(skill.kind), pulses, skill.has("arc_height"))
 	return (method.is_empty() or native.has_method(method)) \
 		and (not skill.has("projectile_volley") or native.has_method(&"get_projectile_volleys")) \
 		and (skill.kind != "summon_wave" or ids.has(skill.get("unit")))
@@ -1637,6 +1637,8 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 	type_ids.append(id)
 	native.add_unit_type(def)
 	var circle: Dictionary = def.get("area_burst", {})
+	if circle.has("arc_height") and native.has_method(&"get_arc_shots"):
+		area_pulses_enabled = true
 	var pulse_count := int(circle.get("pulse_count", 1))
 	if pulse_count > 1 and native.has_method(&"set_area_burst_repeat"):
 		if native.set_area_burst_repeat(index, pulse_count, float(circle.get("pulse_interval", CombatSkill.PULSE_INTERVAL_DEFAULT))):
