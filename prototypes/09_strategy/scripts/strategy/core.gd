@@ -1973,6 +1973,35 @@ func _tag_name(t: String) -> String:
 
 # ---------- 出撃と戦闘の結果 ----------
 const REINFORCEMENT_BASE_LIMIT := 3
+const SORTIE_LIMIT_MAX := 1000
+
+
+static func valid_sortie_limit(value: Variant) -> bool:
+	return _whole_number(value) and value >= 0 and value <= SORTIE_LIMIT_MAX
+
+
+# 省略と0は、従来どおり部隊数に上限を設けない。
+func sortie_limit(reinforcements := false) -> int:
+	var field := "reinforcement_origin_limit" if reinforcements else "main_sortie_limit"
+	return int(scenario.get(field, 0))
+
+
+func main_sortie_problem(count: int) -> String:
+	var limit := sortie_limit()
+	return "本隊は%d部隊まで出撃できます" % limit if limit > 0 and count > limit else ""
+
+
+# 援軍の部隊数は、攻守ごとに実際の派遣元単位で数える。
+func reinforcement_limit_problem(selected: Dictionary) -> String:
+	var counts := {}
+	var limit := sortie_limit(true)
+	for origin: String in selected.values():
+		counts[origin] = int(counts.get(origin, 0)) + 1
+		if limit > 0 and counts[origin] > limit:
+			return "%sの援軍は%d部隊までです" % [bases[origin].name, limit]
+	if counts.size() > REINFORCEMENT_BASE_LIMIT:
+		return "援軍を出す拠点を減らしてください"
+	return ""
 
 
 # 戦場へ通じる別拠点から、未行動の同勢力・同盟の部隊を選ぶ。
@@ -2004,15 +2033,12 @@ func with_reinforcements(attack: Dictionary, side: String, selected: Array) -> D
 	if side not in ["attack", "defend"]:
 		return {}
 	var candidates := reinforcement_origins(attack, side)
-	var origins := {}
 	var added := {}
 	for id: Variant in selected:
 		if not id is String or not candidates.has(id) or added.has(id):
 			return {}
-		var origin: String = candidates[id]
-		origins[origin] = true
-		added[id] = origin
-	if origins.size() > REINFORCEMENT_BASE_LIMIT:
+		added[id] = candidates[id]
+	if not reinforcement_limit_problem(added).is_empty():
 		return {}
 	var result := attack.duplicate(true)
 	var slots := "attackers" if side == "attack" else "defenders"
@@ -2035,6 +2061,9 @@ func with_reinforcements(attack: Dictionary, side: String, selected: Array) -> D
 func can_attack(ids: Array, to: String) -> String:
 	if ids.is_empty():
 		return "出撃する人材を選んでください"
+	var problem := main_sortie_problem(ids.size())
+	if not problem.is_empty():
+		return problem
 	var from := String(persons[ids[0]]["base"])
 	if not is_base_visible(from) or not is_base_visible(to):
 		return "公開されていない拠点へは進めません"
@@ -2305,6 +2334,9 @@ func cpu_next(fid: String) -> Dictionary:
 		ready.sort_custom(func(a, b): return person_power(a) > person_power(b))
 		if front and ready.size() == persons_in(bid, fid).size() and ready.size() > 1:
 			ready.pop_back()
+		var limit := sortie_limit()
+		if limit > 0 and ready.size() > limit:
+			ready.resize(limit)
 		var ap := power_of(ready)
 		for nb in roads[bid]:
 			if not can_target_faction(fid, bases[nb].owner):

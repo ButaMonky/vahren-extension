@@ -31,6 +31,10 @@ func _run() -> void:
 	work = "user://coalition-sortie-%s" % Time.get_ticks_usec()
 	DirAccess.make_dir_recursive_absolute(work)
 	var scenario := _scenario()
+	var configured_limits := "--coalition-limits" in OS.get_cmdline_user_args()
+	if configured_limits:
+		scenario.main_sortie_limit = 30
+		scenario.reinforcement_origin_limit = 30
 	var error := Doc.validate(scenario)
 	if not _check(error.is_empty(), "独自の240部隊シナリオを検証できる: " + error):
 		_finish()
@@ -77,6 +81,9 @@ func _run() -> void:
 			"三勢力から各30部隊を画面上で選べる"):
 		_finish()
 		return
+	if configured_limits:
+		var label := view.dialog.find_child("ReinforcementOriginLimit_" + BASES[1], true, false) as Label
+		_check(label != null and "30 / 30" in label.text, "派遣元ごとの上限と選択数を見ながら90部隊を選べる")
 	print("援軍の拠点一括選択3回と状態確認　%.2f ms" % _ms(begin))
 	var clear := view.dialog.find_child("ReinforcementClearBase_" + BASES[3], true, false) as Button
 	if not _check(clear != null, "拠点単位の解除がある"):
