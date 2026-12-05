@@ -123,6 +123,7 @@ var squad_members: Array[PackedInt32Array] = []
 var _battle_person_slots := {}
 var _reserves := {}
 var _arrived_reserves := {}
+var scripted_squad_holds := {}  # 攻城AIにも適用する台本の待機。
 var _initial_squad_count := 0
 var awakening_types := {}
 var _scripted_skill_types := {} # [術者の現在の兵種番号, 作品の技ID] → 発技だけに使う型。
@@ -646,6 +647,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	var owners: Array = stage.get("_owners", [])
 	_reserves.clear()
 	_arrived_reserves.clear()
+	scripted_squad_holds.clear()
 	var requested: Dictionary = GimmickRunner.reserve_requests(p_gimmicks, map.areas) if native.has_method("deploy_reserve") else {}
 	var counts := {}
 	if not requested.is_empty():
@@ -827,6 +829,21 @@ func march_person(id: String, destination: Vector2) -> void:
 	if squads.size() != 1 or battle_person_state(id) != "alive":
 		return
 	native.order_move(squads[0], destination)
+
+
+# 待機を始めるときだけ、それまでの移動・攻撃・追従を解除する。
+func set_person_hold(person: String, on: bool) -> void:
+	var squads: Array = _battle_person_slots.get(person, [])
+	if squads.size() != 1 or battle_person_state(person) != "alive":
+		return
+	var squad: int = squads[0]
+	if on:
+		native.release_squad(squad)
+		siege.plans.erase(squad)
+		scripted_squad_holds[squad] = true
+	else:
+		scripted_squad_holds.erase(squad)
+	native.set_squad_hold(squad, on)
 
 
 # 追従は本人同士を指定し、攻撃命令と区別する。
@@ -1778,6 +1795,8 @@ func capture_checkpoint() -> PackedByteArray:
 	}
 	if not _reserves.is_empty():
 		payload.reserve_arrivals = _arrived_reserves.duplicate()
+	if not scripted_squad_holds.is_empty():
+		payload.scripted_squad_holds = scripted_squad_holds.keys()
 	var bytes := var_to_bytes(payload)
 	if bytes.size() > CHECKPOINT_LIMIT - 32:
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
@@ -1828,6 +1847,9 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var arrivals: Variant = state.get("reserve_arrivals", {})
 	if not arrivals is Dictionary or (_reserves.is_empty() and not arrivals.is_empty()):
 		return _checkpoint_error("保存された予備隊の記録を読めません。")
+	var held: Variant = state.get("scripted_squad_holds", [])
+	if not held is Array:
+		return _checkpoint_error("保存された部隊の待機状態を読めません。")
 	var relink: bool = not _checkpoint_route.is_empty() and _checkpoint_route[-1].size() == 4
 	if state.version == 1:
 		if not structures.list.is_empty() or not scenery.list.is_empty():
@@ -1851,7 +1873,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		monitors.append({"data": program, "delay": row[1], "monitor": monitor,
 			"area": String(trigger.get("area", "")), "object": String(trigger.get("object", ""))})
 	# ここまで実行中の地図は変えない。C++ 側も成功した場合だけ状態を入れ替える。
-	if not structures.list.is_empty() or relink or not _reserves.is_empty():
+	if not structures.list.is_empty() or relink or not _reserves.is_empty() or not held.is_empty():
 		# 保存された部隊と物の対応も、実行中の戦闘へ入れる前に確かめる。
 		var probe = ClassDB.instantiate("BattleNative")
 		if not probe.restore_checkpoint(state.native):
@@ -1860,8 +1882,15 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 			return _checkpoint_error("保存された部隊と耐久物の対応を読めません。")
 		if not _valid_reserve_arrivals(probe, arrivals):
 			return _checkpoint_error("保存された予備隊の対応を読めません。")
+		var count: int = probe.get_squad_state().size() / 4
+		if held.size() > count or held.any(func(id): return not _checkpoint_index(id, count)):
+			return _checkpoint_error("保存された部隊の待機先を読めません。")
 	if not native.restore_checkpoint(state.native):
 		return _checkpoint_error("保存された部隊・移動・技の状態を読めません。")
+	scripted_squad_holds.clear()
+	for squad: int in held:
+		scripted_squad_holds[squad] = true
+		native.set_squad_hold(squad, true)
 	_restore_reserve_arrivals(arrivals)
 	map.heights = state.height
 	map.terrain.assign(state.terrain)
@@ -2044,6 +2073,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	stage_events._fired = candidate.stage_events._fired
 	stage_events._scheduled = candidate.stage_events._scheduled
 	siege.plans = candidate.siege.plans
+	scripted_squad_holds = candidate.scripted_squad_holds
 	_restore_reserve_arrivals(candidate._arrived_reserves)
 	_finish_checkpoint_restore()
 

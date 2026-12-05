@@ -66,7 +66,10 @@
         "chapter:rebuilt": "maps/st_castle.json"
       },
       "tags": [],
-      "battle_time_limit_sec": 3
+      "battle_time_limit_sec": 3,
+      "battle_gimmicks": [
+        "gimmicks/pass_ambush.json"
+      ]
     }
   ],
   "roads": [
@@ -179,7 +182,7 @@
           "id": "ready",
           "kind": "dialogue",
           "speaker": "レン",
-          "text": "柵の跡に城下町ができた。今度はわたしが様子を見に行く。",
+          "text": "柵の跡に城下町ができた。今度はわたしが様子を見に行く。 番所のスズが合図で部隊を動かす。",
           "next": "choose"
         },
         {
