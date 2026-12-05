@@ -66,7 +66,7 @@ func think() -> void:
 	for st in s.structures.list:
 		struct_by_squad[int(st["squad"])] = st
 	for q in s.squad_n:
-		if following.has(q):
+		if following.has(q) or s.scripted_squad_holds.has(q):
 			plans.erase(q)
 			continue
 		var t: int = s.squad_team[q]

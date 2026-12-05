@@ -1,0 +1,27 @@
+{
+  "name": "番所の伏兵",
+  "start": {
+    "type": "time",
+    "t": 0
+  },
+  "tracks": [
+    {
+      "type": "person_hold",
+      "at": 0,
+      "person": "suzu",
+      "hold": true
+    },
+    {
+      "type": "person_hold",
+      "at": 0.5,
+      "person": "suzu",
+      "hold": false
+    },
+    {
+      "type": "person_hold",
+      "at": 2.6,
+      "person": "suzu",
+      "hold": true
+    }
+  ]
+}
