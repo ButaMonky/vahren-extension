@@ -4,16 +4,15 @@
 extends Control
 
 const StrategyData := preload("res://scripts/strategy/strategy_data.gd")
+const GameCatalog := preload("res://scripts/strategy/game_catalog.gd")
+const GameLauncher := "res://scenes/game_launcher.tscn"
 const FactionArt := preload("res://scripts/motion_rig.gd")
 var _faction_flags := {}
 const StrategyCore := preload("res://scripts/strategy/core.gd")
 const StrategyMapEditor := preload("res://scripts/strategy/strategy_map_editor.gd")
 const StoryView := preload("res://scripts/strategy/scenario_event_view.gd")
-const WORKSHOP_STORY := "res://data/strategy/city_workshop.json"
-const WATERGATE_INTRO := "res://data/strategy/watergate_night.json"
 const HARBOR_CAMPAIGN := "res://data/strategy/harbor_field_and_siege.json"
 const RETURNING_TIDE_CAMPAIGN := "res://data/strategy/returning_tide_campaign.json"
-const WORKSHOP_BRIDGE_MAP := "maps/town_workshop_bridge.json"
 const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const UnitChip := preload("res://scripts/formation_unit_chip.gd")
@@ -29,6 +28,7 @@ const SLOTS := 6
 var _workshop_scenario := {}
 var _workshop_portable_work := {}
 var _story_view: StoryView
+var _game_title_backdrop: TextureRect
 
 var core
 var font := SystemFont.new()
@@ -89,7 +89,10 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(func(): position = ScreenFit.center_offset(self))
 	_build_ui()
 	if Bridge.core == null:
-		_open_title()
+		_open_entry_title()
+		if Bridge.open_strategy_author_requested:
+			Bridge.open_strategy_author_requested = false
+			_open_strategy_workshop(true)
 	else:
 		core = Bridge.core
 		if _personal_campaign():
@@ -102,8 +105,19 @@ func _ready() -> void:
 
 # 場面の曲：戦略画面（冬は冬の曲）。同じ曲なら何もしない
 func _music() -> void:
+	if core == null and not Bridge.game_profile.is_empty():
+		var cue := String(GameCatalog.game(Bridge.game_profile).get("music", "strategy"))
+		if Audio.cues.has(cue):
+			Audio.cue(cue, {"sync": "now", "fade": 0.35})
+			return
 	var winter: bool = core != null and String(core.season()["id"]) == "winter" and Audio.cues.has("strategy_winter")
-	Audio.cue("strategy_winter" if winter else "strategy", {"sync": "bar", "fade": 2.0})
+	var gameplay := "strategy_winter" if winter else "strategy"
+	if Audio.cues.has(gameplay):
+		Audio.cue(gameplay, {"sync": "bar", "fade": 2.0})
+	elif core != null and not Bridge.game_profile.is_empty():
+		var menu_cue := String(GameCatalog.game(Bridge.game_profile).get("music", ""))
+		if Audio.music.get("id", "") == Audio.cues.get(menu_cue, ""):
+			Audio.stop_music({"fade": 0.35})
 
 
 # ---------- 画面の組み立て ----------
@@ -926,7 +940,7 @@ func _close_dialog() -> void:
 	Audio.se("ui_cancel")
 	_remove_dialog()
 	if core == null:
-		_open_title()
+		_open_entry_title()
 
 
 func _remove_dialog() -> void:
@@ -963,7 +977,111 @@ func _button(vb: Container, text: String, cb: Callable, disabled := false, tip :
 
 
 # ---------- タイトル（勢力を選んで始める・続きから） ----------
+func _open_entry_title() -> void:
+	var game := GameCatalog.game(Bridge.game_profile)
+	if game.is_empty() or not _workshop_scenario.is_empty():
+		_open_title()
+		return
+	_show_game_title_background(game)
+	_music()
+	var vb := _open_dialog(String(game.name), 650, false)
+	_button(vb, "はじめから", _open_game_factions.bind(game)).name = "GameMenuNew"
+	_button(vb, "続きから", _open_slots.bind(false, true)).name = "GameMenuContinue"
+	_button(vb, "設定", _open_settings)
+	_button(vb, "ヘルプ", _open_help)
+	_button(vb, "ゲーム選択へ戻る", func(): get_tree().change_scene_to_file(GameLauncher)).name = "GameMenuSelect"
+	_finish_dialog(vb)
+	_focus_game_menu(vb)
+
+
+# 作品のタイトルでは、戦略画面の上にそのゲームの絵を敷く。
+func _show_game_title_background(game: Dictionary) -> void:
+	if _game_title_backdrop == null:
+		_game_title_backdrop = TextureRect.new()
+		_game_title_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_game_title_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		_game_title_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_game_title_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		add_child(_game_title_backdrop)
+		move_child(_game_title_backdrop, dialog_layer.get_index())
+	var path: String = game.background
+	_game_title_backdrop.texture = load(path) as Texture2D if ResourceLoader.exists(path) else null
+	_game_title_backdrop.visible = _game_title_backdrop.texture != null
+
+
+
+func _open_game_factions(game: Dictionary) -> void:
+	var vb := _open_dialog("勢力を選ぶ", 710, false)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	vb.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	var game_id: String = game.id
+	for faction: Dictionary in game.factions:
+		var choices := GameCatalog.choices(game_id, faction.id)
+		if choices.is_empty():
+			continue
+		var button := _button(list, String(faction.name), _open_game_scenarios.bind(game, faction, choices))
+		button.name = "GameFaction_" + String(faction.id)
+		var color: String = faction.get("color", "")
+		if Color.html_is_valid(color):
+			button.add_theme_color_override("font_color", Color.html(color).lightened(0.3))
+	scroll.custom_minimum_size.y = minf(565.0, list.get_combined_minimum_size().y)
+	_button(vb, "戻る", _open_entry_title)
+	_finish_dialog(vb)
+	_focus_game_menu(vb)
+
+
+func _open_game_scenarios(game: Dictionary, faction: Dictionary, choices: Array[Dictionary]) -> void:
+	if choices.size() == 1:
+		_start_catalog_scenario(game.id, choices[0])
+		return
+	var vb := _open_dialog("%sのシナリオを選ぶ" % faction.name, 710, false)
+	for choice: Dictionary in choices:
+		var button := _button(vb, String(choice.name), _start_catalog_scenario.bind(game.id, choice))
+		button.name = "GameScenario_" + String(choice.id)
+	_button(vb, "勢力選びへ戻る", _open_game_factions.bind(game))
+	_finish_dialog(vb)
+	_focus_game_menu(vb)
+
+
+# タイトルの背後にある戦略画面へキーボードの選択を移さない。
+func _focus_game_menu(menu: Container) -> void:
+	var choices: Array[Node] = menu.find_children("*", "Button", true, false)
+	for index: int in choices.size():
+		var button := choices[index] as Button
+		button.focus_next = button.get_path_to(choices[(index + 1) % choices.size()])
+		button.focus_previous = button.get_path_to(choices[posmod(index - 1, choices.size())])
+		button.focus_neighbor_top = button.focus_previous
+		button.focus_neighbor_bottom = button.focus_next
+	if choices.is_empty():
+		return
+	var first := choices[0] as Button
+	await get_tree().process_frame
+	if is_instance_valid(first) and first.is_inside_tree() and first.is_visible_in_tree():
+		first.grab_focus()
+
+
+func _start_catalog_scenario(game_id: String, choice: Dictionary) -> void:
+	var scenario := GameCatalog.load_scenario(game_id, choice.id)
+	if scenario.is_empty():
+		var vb := _open_dialog("シナリオを読み込めません", 640, false)
+		_label(vb, String(choice.name))
+		_button(vb, "タイトルへ戻る", _open_entry_title)
+		_finish_dialog(vb)
+		return
+	# 標準のセーブは元の形式で、標準のシナリオを埋め込まない。
+	_workshop_scenario = {} if game_id == "standard" and choice.id == "standard" else scenario
+	_workshop_portable_work = {}
+	_start_new(String(choice.faction))
+
+
 func _open_title() -> void:
+	if is_instance_valid(_game_title_backdrop):
+		_game_title_backdrop.hide()
 	var vb := _open_dialog("試作09　戦略画面の雛形", 820, false)
 	var tmp = StrategyData.make_core(_workshop_scenario)
 	var person_starts: Array = tmp.scenario.get("person_starts", [])
@@ -1038,24 +1156,10 @@ func _open_title() -> void:
 
 
 func _open_city_workshop(with_bridge := false, with_watergate := false) -> void:
-	var scenario = DataLoader.load_json(WORKSHOP_STORY)
-	if not scenario is Dictionary:
-		return
-	if with_watergate:
-		var intro = DataLoader.load_json(WATERGATE_INTRO)
-		if not intro is Dictionary:
-			return
-		scenario.name = intro.name
-		scenario.events.push_front(intro)
-		for faction: String in scenario.intro_events:
-			scenario.intro_events[faction] = intro.id
-	if with_bridge:
-		scenario.name = String(scenario.name) + "（木橋の戦い）"
-		for base: Dictionary in scenario.bases:
-			if base.id == "workshop_city":
-				base.maps.default = WORKSHOP_BRIDGE_MAP
-				break
-	_open_builtin_story(scenario)
+	var id := "watergate" if with_watergate else ("bridge" if with_bridge else "city")
+	var scenario := GameCatalog.load_scenario("examples", id)
+	if not scenario.is_empty():
+		_open_builtin_story(scenario)
 
 
 # 新作と見本は同じ勢力選択へ渡す。
@@ -1072,11 +1176,14 @@ func _open_builtin_story(scenario: Dictionary) -> void:
 	_open_title()
 
 
-func _open_strategy_workshop() -> void:
+func _open_strategy_workshop(from_launcher := false) -> void:
 	var workshop := StrategyMapEditor.new()
 	workshop.initial_data = _workshop_scenario
 	workshop.initial_portable_work = _workshop_portable_work
-	workshop.close_requested.connect(workshop.queue_free)
+	workshop.close_requested.connect(func() -> void:
+		workshop.queue_free()
+		if from_launcher:
+			get_tree().change_scene_to_file(GameLauncher))
 	workshop.play_requested.connect(func(data: Dictionary):
 		_workshop_scenario = data
 		_workshop_portable_work = workshop.portable_work
@@ -1086,6 +1193,8 @@ func _open_strategy_workshop() -> void:
 
 
 func _start_new(fid: String, person_id := "") -> void:
+	if is_instance_valid(_game_title_backdrop):
+		_game_title_backdrop.hide()
 	_base_compare.reset()
 	core = StrategyData.make_core(_workshop_scenario)
 	_faction_flags.clear()
@@ -1112,6 +1221,8 @@ func _start_new(fid: String, person_id := "") -> void:
 
 
 func _after_load() -> void:
+	if is_instance_valid(_game_title_backdrop):
+		_game_title_backdrop.hide()
 	_base_compare.reset()
 	core = Bridge.core
 	_faction_flags.clear()
@@ -1534,10 +1645,7 @@ func _record_story_battle(target: String, won: bool, withdrew := false, timed_ou
 func _open_game_over() -> void:
 	var vb := _open_dialog("天下統一！" if core.game_over == "win" else "あなたの勢力は滅びました", 700, false)
 	_label(vb, "%d年%d月" % [core.year, core.month])
-	_button(vb, "タイトルへ", func():
-		Bridge.core = null
-		core = null
-		_open_title())
+	_button(vb, "タイトルへ", _system_item.bind("title"))
 	_finish_dialog(vb)
 
 
@@ -1832,7 +1940,10 @@ func _system_item(id: String) -> void:
 			_base_compare.reset()
 			Bridge.core = null
 			core = null
-			_open_title()
+			if not Bridge.game_profile.is_empty():
+				_workshop_scenario = {}
+				_workshop_portable_work = {}
+			_open_entry_title()
 
 
 func _open_slots(saving: bool, from_title := false) -> void:
@@ -1849,8 +1960,9 @@ func _open_slots(saving: bool, from_title := false) -> void:
 			else:
 				_load_slot(slot, from_title), not saving and empty)
 	if from_title:
-		_button(vb, "戻る", _open_title)
+		_button(vb, "戻る", _open_entry_title)
 	_finish_dialog(vb)
+	_focus_game_menu(vb)
 
 
 func _load_slot(slot: int, from_title := false, portable_file := "") -> void:
@@ -1919,8 +2031,9 @@ func _open_settings() -> void:
 			cb.toggled.connect(func(on): Bridge.set_setting(key, on))
 			hb.add_child(cb)
 	if back_to_title:
-		_button(vb, "戻る", _open_title)
+		_button(vb, "戻る", _open_entry_title)
 	_finish_dialog(vb)
+	_focus_game_menu(vb)
 
 
 func _open_help(page := 0) -> void:
@@ -1947,5 +2060,6 @@ func _open_help(page := 0) -> void:
 	text.text = String(pages[page]["text"]) if page < pages.size() else ""
 	hb.add_child(text)
 	if back_to_title:
-		_button(vb, "戻る", _open_title)
+		_button(vb, "戻る", _open_entry_title)
 	_finish_dialog(vb)
+	_focus_game_menu(vb)
