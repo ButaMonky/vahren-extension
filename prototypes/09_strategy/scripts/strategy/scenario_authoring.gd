@@ -379,7 +379,56 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 		var gear_problem := Equipment.loadout_problem(person.get("equipment", {}), equipment)
 		if not gear_problem.is_empty():
 			return "人材「%s」の初期装備　%s" % [person.get("name", person.get("id", "")), gear_problem]
+	if value.has("person_starts"):
+		var starts: Variant = value.person_starts
+		if not starts is Array:
+			return "本人として開始できる人材は、人材IDの一覧で指定してください。"
+		var candidates := person_start_problems(value)
+		var seen := {}
+		for id: Variant in starts:
+			if not id is String or id.strip_edges().is_empty():
+				return "本人として開始できる人材に空のIDや文字以外は指定できません。"
+			if seen.has(id):
+				return "開始人材「%s」が重複しています。" % id
+			var problem: String = candidates.get(id, "人材が見つかりません。")
+			if not problem.is_empty():
+				return "開始人材「%s」：%s" % [id, problem]
+			seen[id] = true
 	return _validate_events(value, bases, allow_unresolved_refs)
+
+
+# 作品の検査と設定画面で、同じ配置・所属を使って開始できる人材を選ぶ。
+static func person_start_problems(scenario: Dictionary) -> Dictionary:
+	var sites := {}
+	for base: Dictionary in scenario.bases:
+		sites[base.get("id")] = base
+	var groups := {}
+	var commanders := {}
+	for faction: Dictionary in scenario.factions:
+		groups[faction.get("id")] = faction
+		if faction.has("leader_person"):
+			commanders[faction.leader_person] = true
+	var problems := {}
+	for person: Dictionary in scenario.persons:
+		var id: Variant = person.get("id")
+		if not id is String or id.strip_edges().is_empty():
+			continue
+		var base: Dictionary = sites.get(person.get("base"), {})
+		var group: Variant = person.get("faction")
+		var faction: Dictionary = groups.get(group, {})
+		var reason := ""
+		if problems.has(id):
+			reason = "同じIDの人材が複数います。"
+		elif base.is_empty() or not StrategyCore._base_is_visible(base):
+			reason = "開始時に公開されている拠点に配置してください。"
+		elif commanders.has(id):
+			reason = "勢力の指揮役は勢力から開始します。"
+		elif not group is String or (group != "" and (faction.is_empty() or faction.get("neutral", false) or faction.get("dormant", false))):
+			reason = "在野か、活動中の中立でない勢力の家臣を選んでください。"
+		elif group != "" and base.get("owner") != group:
+			reason = "家臣を所属勢力の拠点に配置してください。"
+		problems[id] = reason
+	return problems
 
 
 # 勢力選択に出す絵と説明は、古い作品では省略できる。
@@ -461,6 +510,14 @@ static func _validate_events(value: Dictionary, bases: Dictionary, allow_unresol
 	for id: Variant in intro.values():
 		if not ids.has(id):
 			return "勢力ごとの最初のイベントが見つかりません。"
+	var person_intro: Variant = value.get("person_intro_events", {})
+	if not person_intro is Dictionary:
+		return "人材ごとの開始時の章には人材IDとイベントIDを指定してください。"
+	for person_id: Variant in person_intro:
+		if not person_id is String or person_id not in value.get("person_starts", []):
+			return "開始時の章を指定した人材「%s」を、本人として開始できる人材に登録してください。" % str(person_id)
+		if not _optional_base(person_intro, person_id, ids):
+			return "開始人材「%s」の開始時の章が見つかりません。" % person_id
 	if not allow_unresolved_refs:
 		var issues := Composition.issues(value)
 		if not issues.is_empty():

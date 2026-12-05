@@ -518,7 +518,8 @@ func _open_project_settings() -> void:
 			&"StrategyMainSortieLimit", "main_sortie_limit")
 	var support := _sortie_limit_field(form, "援軍の派遣元1拠点あたりの部隊数上限（0は無制限）",
 			&"StrategyReinforcementOriginLimit", "reinforcement_origin_limit")
-	settings.confirmed.connect(_apply_project_settings.bind(field, main, support, settings))
+	var starts := _person_start_fields(form)
+	settings.confirmed.connect(_apply_project_settings.bind(field, main, support, starts, settings))
 	settings.canceled.connect(settings.queue_free)
 	add_child(settings)
 	settings.popup_centered()
@@ -538,8 +539,81 @@ func _sortie_limit_field(form: Container, title: String, node_name: StringName, 
 	return field
 
 
-# 適用時にだけ変更し、元から上限がない作品の保存形式を保つ。
-func _apply_project_settings(field: LineEdit, main: SpinBox, support: SpinBox, settings: ConfirmationDialog) -> void:
+func _person_start_fields(form: Container) -> VBoxContainer:
+	_label(form, "本人として開始できる人材（複数選択）", 16)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	form.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.name = "StrategyPersonStarts"
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	var initial: Array = doc.data.get("person_starts", [])
+	var problems := Document.person_start_problems(doc.data)
+	var people := {}
+	for person: Dictionary in doc.data.persons:
+		people[person.get("id")] = person
+	# 既存の登録を先頭に並べ、元の順序を保つ。削除後も登録を外せる。
+	var ids := initial.duplicate()
+	for id in problems:
+		if problems[id] == "" and id not in initial:
+			ids.append(id)
+	for id in ids:
+		var person: Dictionary = people.get(id, {})
+		var row := HBoxContainer.new()
+		list.add_child(row)
+		var choice := CheckBox.new()
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		choice.set_meta("person_id", id)
+		choice.button_pressed = id in initial
+		var reason: String = problems.get(id, "人材が見つかりません。")
+		var status := "在野" if person.get("faction", "") == "" else "家臣"
+		choice.text = "%s（%s）" % [person.get("name", id), status] if reason.is_empty() else "%s（要確認）" % id
+		choice.tooltip_text = str(id) if reason.is_empty() else reason
+		choice.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		row.add_child(choice)
+		choice.toggled.connect(_show_person_intro.bind(row, id))
+		if choice.button_pressed:
+			_show_person_intro(true, row, id)
+	if ids.is_empty():
+		_label(list, "開始できる人材がいません。", 15)
+	scroll.custom_minimum_size.y = minf(144, list.get_combined_minimum_size().y)
+	return list
+
+
+func _show_person_intro(checked: bool, row: Container, id: String) -> void:
+	var selector := row.get_node_or_null("PersonIntro") as OptionButton
+	if selector != null:
+		selector.visible = checked
+		return
+	if not checked:
+		return
+	selector = OptionButton.new()
+	selector.name = "PersonIntro"
+	selector.tooltip_text = "この人材で遊び始めたときに開く章"
+	selector.fit_to_longest_item = false
+	selector.custom_minimum_size.x = 160
+	selector.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	selector.add_item("開始時の章：なし")
+	selector.set_item_metadata(0, "")
+	var previous: String = doc.data.get("person_intro_events", {}).get(id, "")
+	for event: Dictionary in doc.data.get("events", []):
+		selector.add_item(String(event.get("name", event.id)))
+		var index := selector.item_count - 1
+		selector.set_item_metadata(index, event.id)
+		if event.id == previous:
+			selector.select(index)
+	if not previous.is_empty() and selector.selected == 0:
+		selector.add_item("%s（章が見つかりません）" % previous)
+		var missing := selector.item_count - 1
+		selector.set_item_metadata(missing, previous)
+		selector.select(missing)
+	row.add_child(selector)
+
+
+# 適用時にだけ変更し、省略できる項目を使わない旧作品の保存形式を保つ。
+func _apply_project_settings(field: LineEdit, main: SpinBox, support: SpinBox, starts: VBoxContainer, settings: ConfirmationDialog) -> void:
 	var changed := field.text != String(doc.data.get("name", ""))
 	if changed:
 		doc.data.name = field.text
@@ -554,6 +628,29 @@ func _apply_project_settings(field: LineEdit, main: SpinBox, support: SpinBox, s
 			doc.data.erase(key)
 		else:
 			doc.data[key] = count
+		changed = true
+	var selected_starts: Array[String] = []
+	var intros := {}
+	for choice: CheckBox in starts.find_children("*", "CheckBox", true, false):
+		if not choice.button_pressed:
+			continue
+		var id: String = choice.get_meta("person_id")
+		selected_starts.append(id)
+		var intro := choice.get_parent().get_node("PersonIntro") as OptionButton
+		var event_id: String = intro.get_selected_metadata()
+		if not event_id.is_empty() or doc.data.get("person_intro_events", {}).get(id) == "":
+			intros[id] = event_id
+	if selected_starts != doc.data.get("person_starts", []):
+		if selected_starts.is_empty():
+			doc.data.erase("person_starts")
+		else:
+			doc.data.person_starts = selected_starts
+		changed = true
+	if intros != doc.data.get("person_intro_events", {}):
+		if intros.is_empty():
+			doc.data.erase("person_intro_events")
+		else:
+			doc.data.person_intro_events = intros
 		changed = true
 	if changed:
 		mark_dirty()

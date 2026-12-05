@@ -151,6 +151,12 @@ func save_info(slot: int) -> String:
 	for f in d["factions"]:
 		if bool(f.get("player", false)):
 			pf = String(f["name"])
+	var person_id: Variant = d.get("player_person", "")
+	if person_id is String and not person_id.is_empty() and d.get("persons") is Array:
+		for person: Variant in d.persons:
+			if person is Dictionary and person.get("id") == person_id:
+				pf = String(person.get("name", person_id)) + "（人材）"
+				break
 	var phase := "　戦闘中" if d.has("active_battle") else ""
 	return "%d年%d月　%s%s　（%s）" % [int(d["year"]), int(d["month"]), pf, phase, String(d.get("saved_at", ""))]
 

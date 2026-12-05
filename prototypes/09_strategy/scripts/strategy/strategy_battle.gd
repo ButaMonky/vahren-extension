@@ -69,6 +69,8 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 		"map": map_path, "sides": sides, "squads": squads, "extra_gimmicks": extra, "weather": w,
 		"_owners": owners, "_attack_team": att_team, "_seed": int(a["seed"]),
 	}
+	if not core.player_person_id.is_empty() and not player_side.is_empty():
+		stage["_player_person"] = core.player_person_id
 	if not core.chapter_values.is_empty():
 		stage["_chapter_values"] = core.chapter_values.duplicate()
 	var fortification := int(to.get("fortification_percent", 100))
