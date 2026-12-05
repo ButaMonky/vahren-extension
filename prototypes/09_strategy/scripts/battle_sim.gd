@@ -1501,18 +1501,19 @@ func _leader_motion_types(squads: Array, unit_defs: Dictionary, type_index: Dict
 					followup = {"chain_profiles": profiles, "ground_root": int(root_profile)}
 		var saved_gear: Variant = squad.get("leader_equipment", [])
 		var gear: Array = saved_gear if saved_gear is Array else []
-		var definition := Equipment.apply(unit_defs[id], gear)
-		var equipped := not is_same(definition, unit_defs[id])
-		if not path.is_empty() or custom or equipped:
-			var key := [id, path, skill, gear, followup, squad.get("script_skill_id", "")]
+		var personal: Variant = squad.get("leader_battle_bonuses", {})
+		var definition := Equipment.apply(unit_defs[id], gear, personal)
+		var adjusted := not is_same(definition, unit_defs[id])
+		if not path.is_empty() or custom or adjusted:
+			var key := [id, path, skill, gear, personal, followup, squad.get("script_skill_id", "")]
 			if not overrides.has(key):
 				var rig := MotionRig.load_file(path) if not path.is_empty() else {}
 				var source := path
-				if rig.is_empty() and (custom or equipped):
+				if rig.is_empty() and (custom or adjusted):
 					var base: Dictionary = motion_rigs.get(index, {})
 					rig = base.get("data", {})
 					source = base.get("path", "")
-				if custom or not rig.is_empty() or equipped:
+				if custom or not rig.is_empty() or adjusted:
 					overrides[key] = _add_motion_type(id, definition, source, rig, skill if custom else {}, type_index, followup)
 				else:
 					overrides[key] = index

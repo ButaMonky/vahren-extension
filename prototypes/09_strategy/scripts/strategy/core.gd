@@ -335,6 +335,13 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 		problem = project_person_economy(person_economy_facts(roster), person_economy)
 		if not problem.is_empty():
 			return problem
+	var battle_bonuses: Variant = requested.get("person_battle_bonuses", [])
+	if not battle_bonuses is Array:
+		return "人材の能力補正は一覧で指定してください。"
+	if not battle_bonuses.is_empty():
+		problem = project_person_battle_bonuses(person_battle_bonuses_facts(roster), battle_bonuses)
+		if not problem.is_empty():
+			return problem
 	var forms: Variant = requested.get("person_forms", [])
 	if not forms is Array:
 		return "人材の昇格は一覧で指定してください。"
@@ -399,6 +406,33 @@ static func project_person_economy(fields: Dictionary, changes: Array) -> String
 		if (field == "money" and change[2] < -before) or change[2] > MAX_SCRIPTED_FUNDS - before:
 			return "変更後の人材の%sは0〜10億にしてください。" % label
 		values[change[1]] = before + int(maxf(change[2], -before))
+	return ""
+
+
+# 章には本人の辞書を渡さず、能力補正の値だけを渡す。
+static func person_battle_bonuses_facts(roster: Array) -> Dictionary:
+	var facts := {}
+	for person: Dictionary in roster:
+		var stats: Variant = person.get("battle_bonuses", {})
+		facts[person.id] = stats.duplicate() if Equipment.bonuses_problem(stats).is_empty() else {}
+	return facts
+
+
+# 下見と章の反映前に、同じ能力名と範囲で検査して補正を更新する。
+static func project_person_battle_bonuses(values: Dictionary, changes: Array) -> String:
+	for row: Variant in changes:
+		if not row is Array or row.size() != 3 or not row[0] is String or not values.has(row[0]):
+			return "能力補正を変更する人材IDを確認してください。"
+		if not row[1] is String:
+			return "能力補正の項目を文字列で指定してください。"
+		var problem := Equipment.bonuses_problem({row[1]: row[2]})
+		if not problem.is_empty():
+			return problem
+		var stats: Dictionary = values[row[0]]
+		if row[2] == 0:
+			stats.erase(row[1])
+		else:
+			stats[row[1]] = row[2]
 	return ""
 
 
@@ -865,6 +899,17 @@ func apply_world_changes(requested: Dictionary) -> String:
 			person.mercenary_contract = {"employer": row[1], "expires_round": round_no + int(row[2])}
 			if not renewal: person.acted = false
 			add_log("%s は %s と%dか月の傭兵契約を%s" % [person.name, faction_name(row[1]), int(row[2]), "更新した" if renewal else "結んだ"])
+	for row: Array in requested.get("person_battle_bonuses", []):
+		var person: Dictionary = persons[row[0]]
+		var bonuses: Dictionary = person.get("battle_bonuses", {})
+		if row[2] == 0:
+			bonuses.erase(row[1])
+		else:
+			bonuses[row[1]] = row[2]
+		if bonuses.is_empty():
+			person.erase("battle_bonuses")
+		else:
+			person.battle_bonuses = bonuses
 	for row: Array in requested.get("person_forms", []):
 		var person: Dictionary = persons[row[0]]
 		var skill: String = row[3] if row[2] else person.get("battle_skill", "")
@@ -1087,6 +1132,9 @@ func from_dict(d: Dictionary) -> String:
 	if not contract_problem.is_empty():
 		return contract_problem
 	for person: Dictionary in d.persons:
+		var bonus_error := Equipment.bonuses_problem(person.get("battle_bonuses", {}))
+		if not bonus_error.is_empty():
+			return "保存した人材「%s」：%s" % [person.id, bonus_error]
 		for field: String in PERSON_ECONOMY_LABELS:
 			if not valid_person_money(person.get(field, 0)):
 				return "保存した人材「%s」の%sを確認してください。" % [person.id, PERSON_ECONOMY_LABELS[field]]
@@ -1328,7 +1376,7 @@ func person_power(p: Dictionary) -> float:
 	var leader: Dictionary = unit_defs.get(p["leader"], {})
 	var gear := Equipment.resolve(p.get("equipment", {}), scenario.get("equipment_defs", {}))
 	if not leader.is_empty():
-		leader = Equipment.apply(leader, gear)
+		leader = Equipment.apply(leader, gear, p.get("battle_bonuses", {}))
 	return _unit_strength(leader) * (1.0 + 0.1 * float(p["level"])) + unit_strength(String(p["troop"])) * float(p["troops"])
 
 
