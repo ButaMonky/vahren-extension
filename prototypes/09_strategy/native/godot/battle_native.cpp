@@ -499,12 +499,14 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 				}
 				const Variant random = volley.get("fan_random", false);
 				const bool random_fan = degrees > 0 && random.get_type() == Variant::BOOL && (bool)random;
-				const Variant move = volley.get("move_percent", 0.0);
-				float move_percent = 0;
-				if ((move.get_type() == Variant::INT || move.get_type() == Variant::FLOAT) &&
-						(double)move >= 0 && (double)move <= 100) {
-					move_percent = (float)move;
-				}
+				auto move_rate = [&volley](const char *key, float fallback) {
+					const Variant move = volley.get(key, fallback);
+					if ((move.get_type() == Variant::INT || move.get_type() == Variant::FLOAT) &&
+							(double)move >= 0 && (double)move <= 100) {
+						return (float)move;
+					}
+					return fallback;
+				};
 				const Variant step = volley.get("launch_step", 0.0);
 				float launch_step = 0;
 				if ((step.get_type() == Variant::INT || step.get_type() == Variant::FLOAT) &&
@@ -512,7 +514,9 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 						(double)step <= vx::PROJECTILE_VOLLEY_MAX_LAUNCH_STEP) {
 					launch_step = (float)step;
 				}
-				u.projectile_volley = {windup, interval, recovery, (int)shots, degrees, random_fan, move_percent, launch_step};
+				u.projectile_volley = {windup, interval, recovery, (int)shots, degrees, random_fan,
+					move_rate("move_percent", 0.0f), launch_step,
+					move_rate("windup_move_percent", -1.0f), move_rate("recovery_move_percent", -1.0f)};
 			}
 		}
 	}

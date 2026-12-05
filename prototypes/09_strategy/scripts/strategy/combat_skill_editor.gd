@@ -140,6 +140,7 @@ class SkillPreview extends Control:
 	var show_hit_guide := false
 	var volley_target_invalid_tick := -1
 	var volley_target_defeated := false
+	var volley_preview_terrain := "flat"
 	var arc_caster_defeat_frame := -1
 	var _arc_battle: Object
 	var _arc_key: Array = []
@@ -1338,8 +1339,8 @@ class SkillPreview extends Control:
 		var interrupted: bool = volley_target_invalid_tick >= 0 and not volley.is_empty()
 		var supports_chain := "supports_ground_expiry_followup" if skill.kind == "ground_field" else "supports_homing_chain"
 		var has_chain: bool = resolved_followups.has("chain_profiles") and ClassDB.class_has_method("BattleNative", supports_chain)
-		var has_motion := Skill.volley_has_spread(volley) or float(volley.get("move_percent", 0.0)) > 0.0 \
-			or float(volley.get("launch_step", 0.0)) != 0.0
+		var can_move := Skill.volley_can_move(volley) or float(volley.get("launch_step", 0.0)) != 0.0
+		var has_motion := Skill.volley_has_spread(volley) or can_move
 		var simultaneous := int(volley.get("shot_count", 1)) > 1 and float(volley.get("shot_interval", 0.1)) == 0.0
 		if (not interrupted and not has_child and not has_fields and not has_chain and not has_motion and not simultaneous) \
 				or not ClassDB.class_has_method("BattleNative", "step_author_lua"):
@@ -1353,10 +1354,11 @@ class SkillPreview extends Control:
 		var defeated := interrupted and volley_target_defeated
 		var allowed := volley_shots_before_change().size() if interrupted else int(volley.get("shot_count", 1))
 		var hit_case := not interrupted and followup_preview_hit
-		var key := [skill, change_at, defeated, resolved_followups, hit_case, force_range_end]
+		var terrain := volley_preview_terrain if can_move else "flat"
+		var key := [skill, change_at, defeated, resolved_followups, hit_case, force_range_end, terrain]
 		if _volley_flight_key != key:
 			_volley_flight_key = key.duplicate(true)
-			_volley_flight = VolleyFlight.new(skill, change_at, defeated, allowed, resolved_followups, hit_case, force_range_end)
+			_volley_flight = VolleyFlight.new(skill, change_at, defeated, allowed, resolved_followups, hit_case, force_range_end, terrain)
 		return _volley_flight.sample(floori(time * PREVIEW_TICK_RATE + 0.0001))
 
 	# 飛んでいる弾と標的を、時間を移動しても同じ縮尺の地図に描く。
@@ -1367,6 +1369,15 @@ class SkillPreview extends Control:
 		var bounds := board_size * scale
 		field = Rect2(field.get_center() - bounds * 0.5, bounds)
 		draw_rect(field, Color("#344658"), false, 1.0)
+		var terrain: String = _volley_flight._movement_terrain
+		if terrain != "flat":
+			var slope := terrain == "slope"
+			var edge := field.position + Vector2((floorf(_volley_flight.origin.x) + 1.0) * scale, 0)
+			var tint := Color("#91b38c") if slope else Color("#db9a82")
+			draw_rect(Rect2(edge, field.end - edge), Color(tint, 0.09))
+			draw_line(edge, Vector2(edge.x, field.end.y), tint, 1.0, true)
+			draw_string(get_theme_default_font(), edge + Vector2(6, 16), "斜面" if slope else "通れない段差",
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 12, tint)
 		var caster := field.position + Vector2(shown.caster) * scale
 		if _volley_flight.move_goal != _volley_flight.origin:
 			var from := field.position + _volley_flight.origin * scale
@@ -1575,6 +1586,7 @@ class VolleyTimeline extends Control:
 	var preview: SkillPreview
 	var seek: HSlider
 	var interval: SpinBox
+	var terrain_row: HBoxContainer
 
 	func _ready() -> void:
 		custom_minimum_size.y = 73.0
@@ -2505,6 +2517,7 @@ func _show_skill(id: String) -> void:
 		_volley_preview = volley_timeline
 		volley_timeline.visible = skill.has("projectile_volley")
 		var interruption := _add_volley_interruption_preview(volley_timeline)
+		_add_volley_terrain_preview(volley_timeline)
 		_add_volley_settings(skill, volley_timeline, interruption)
 		_refresh_volley_reuse_from_person()
 		_add_muzzle_settings(skill, seek)
@@ -3534,6 +3547,27 @@ func _add_volley_interruption_preview(timeline: VolleyTimeline) -> HBoxContainer
 	return row
 
 
+# 試験地形は下見だけの操作として、作品を編集済みにしない。
+func _add_volley_terrain_preview(timeline: VolleyTimeline) -> void:
+	var row := HBoxContainer.new()
+	timeline.terrain_row = row
+	_preview_panel.add_child(row)
+	var label := Label.new()
+	label.text = "下見の地形"
+	row.add_child(label)
+	var choice := OptionButton.new()
+	choice.name = &"SkillVolleyPreviewTerrain"
+	choice.add_item("平地")
+	choice.add_item("斜面")
+	choice.add_item("通れない段差")
+	choice.tooltip_text = "移動命令と初弾の踏み込みを試すための地形です。作品には保存しません。"
+	row.add_child(choice)
+	var terrains := ["flat", "slope", "blocked"]
+	choice.item_selected.connect(func(index: int):
+		timeline.preview.volley_preview_terrain = terrains[index]
+		_refresh_volley_preview(timeline))
+
+
 func _add_volley_settings(skill: Dictionary, timeline: VolleyTimeline, interruption: Control) -> void:
 	var toggle := CheckButton.new()
 	toggle.name = "SkillVolleyEnabled"
@@ -3569,7 +3603,7 @@ func _add_volley_settings(skill: Dictionary, timeline: VolleyTimeline, interrupt
 			field.editable = int(data.shot_count) > 1
 			field.tooltip_text = "0秒なら全弾を同時に撃ちます。"
 		if key == "move_percent":
-			field.tooltip_text = "移動命令があるときの通常の歩行速度に対する割合です。溜め・連射・硬直の間に効きます。"
+			field.tooltip_text = "移動命令があるときの通常の歩行速度に対する割合です。段階ごとの設定がなければ溜め・連射・硬直に共通です。"
 		if key == "launch_step":
 			field.tooltip_text = "初弾の後に、正なら狙いへ踏み込み、負なら反動で後退します。一斉射では全弾の後に一度だけ移動します。通れない経路では移動しません。"
 		if key == "fan_degrees":
@@ -3601,15 +3635,70 @@ func _add_volley_settings(skill: Dictionary, timeline: VolleyTimeline, interrupt
 			var fan_field := fields.get_node("SkillVolleyFanDegrees") as SpinBox
 			fan_field.editable = index == 1 or int(data.shot_count) > 1
 			refresh.call())
+	var base_move := fields.get_node("SkillVolleyMovePercent") as SpinBox
+	var movement := _add_volley_move_overrides(data, base_move, refresh)
+	movement.visible = toggle.button_pressed
 	toggle.toggled.connect(func(enabled: bool):
 		if enabled:
 			skill.projectile_volley = data
 		else:
 			skill.erase("projectile_volley")
 		fields.visible = enabled
+		movement.visible = enabled
 		timeline.visible = enabled
 		interruption.visible = enabled
 		refresh.call())
+
+
+func _add_volley_move_overrides(data: Dictionary, base: SpinBox, refresh: Callable) -> Control:
+	var panel := VBoxContainer.new()
+	_settings.add_child(panel)
+	var split := CheckButton.new()
+	split.name = &"SkillVolleySplitMove"
+	split.text = "溜め・硬直の移動率を分ける"
+	split.tooltip_text = "溜めと硬直の移動速度を個別に設定します。連射中は発技中の移動速度を使い、オフでは全段階が同じ速度です。"
+	panel.add_child(split)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	panel.add_child(grid)
+	var fields: Dictionary[String, SpinBox] = {}
+	var specs := [
+		["windup_move_percent", "SkillVolleyWindupMovePercent", "溜め中の移動速度（%）"],
+		["recovery_move_percent", "SkillVolleyRecoveryMovePercent", "硬直中の移動速度（%）"],
+	]
+	for spec: Array in specs:
+		var key: String = spec[0]
+		var label := Label.new()
+		label.text = spec[2]
+		grid.add_child(label)
+		var field := SpinBox.new()
+		field.name = spec[1]
+		field.max_value = 100.0
+		field.step = 1.0
+		field.value = float(data.get(key, base.value))
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		field.tooltip_text = "通常の歩行速度に対する割合です。0%では移動命令があってもこの段階では歩きません。"
+		grid.add_child(field)
+		fields[key] = field
+		field.value_changed.connect(func(value: float):
+			data[key] = value
+			refresh.call())
+	split.button_pressed = data.has("windup_move_percent") or data.has("recovery_move_percent")
+	grid.visible = split.button_pressed
+	base.value_changed.connect(func(value: float):
+		for key: String in fields:
+			if not data.has(key):
+				fields[key].set_value_no_signal(value))
+	split.toggled.connect(func(enabled: bool):
+		grid.visible = enabled
+		for key: String in fields:
+			if enabled:
+				data[key] = fields[key].value
+			else:
+				data.erase(key)
+				fields[key].set_value_no_signal(base.value)
+		refresh.call())
+	return panel
 
 
 func _skill_preview_end(skill: Dictionary, timeline: VolleyTimeline) -> float:
@@ -3625,6 +3714,8 @@ func _skill_preview_end(skill: Dictionary, timeline: VolleyTimeline) -> float:
 
 
 func _refresh_volley_preview(timeline: VolleyTimeline) -> void:
+	var volley: Dictionary = timeline.preview.skill.get("projectile_volley", {})
+	timeline.terrain_row.visible = Skill.volley_can_move(volley) or float(volley.get("launch_step", 0.0)) != 0.0
 	timeline.seek.max_value = _skill_preview_end(timeline.preview.skill, timeline)
 	timeline.preview.time = timeline.seek.value
 	timeline.preview.queue_redraw()
