@@ -106,17 +106,15 @@ func _ready() -> void:
 # 場面の曲：戦略画面（冬は冬の曲）。同じ曲なら何もしない
 func _music() -> void:
 	if core == null and not Bridge.game_profile.is_empty():
-		var cue := String(GameCatalog.game(Bridge.game_profile).get("music", "strategy"))
-		if Audio.cues.has(cue):
-			Audio.cue(cue, {"sync": "now", "fade": 0.35})
-			return
+		GameCatalog.play_menu(GameCatalog.game(Bridge.game_profile), Audio)
+		return
 	var winter: bool = core != null and String(core.season()["id"]) == "winter" and Audio.cues.has("strategy_winter")
 	var gameplay := "strategy_winter" if winter else "strategy"
 	if Audio.cues.has(gameplay):
 		Audio.cue(gameplay, {"sync": "bar", "fade": 2.0})
-	elif core != null and not Bridge.game_profile.is_empty():
-		var menu_cue := String(GameCatalog.game(Bridge.game_profile).get("music", ""))
-		if Audio.music.get("id", "") == Audio.cues.get(menu_cue, ""):
+	elif core != null and not Bridge.game_profile.is_empty() and not Audio.music.is_empty():
+		var track := GameCatalog.menu_track(GameCatalog.game(Bridge.game_profile), Audio)
+		if Audio.music.get("id", "") == track:
 			Audio.stop_music({"fade": 0.35})
 
 
@@ -1005,13 +1003,14 @@ func _show_game_title_background(game: Dictionary) -> void:
 		add_child(_game_title_backdrop)
 		move_child(_game_title_backdrop, dialog_layer.get_index())
 	var path: String = game.background
-	_game_title_backdrop.texture = load(path) as Texture2D if ResourceLoader.exists(path) else null
+	_game_title_backdrop.texture = GameCatalog.picture(path)
 	_game_title_backdrop.visible = _game_title_backdrop.texture != null
 
 
 
 func _open_game_factions(game: Dictionary) -> void:
-	var vb := _open_dialog("勢力を選ぶ", 710, false)
+	var has_people: bool = game.factions.any(func(role: Dictionary): return role.get("kind") == "person")
+	var vb := _open_dialog("勢力・人材を選ぶ" if has_people else "勢力を選ぶ", 710, false)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true
@@ -1024,7 +1023,8 @@ func _open_game_factions(game: Dictionary) -> void:
 		var choices := GameCatalog.choices(game_id, faction.id)
 		if choices.is_empty():
 			continue
-		var button := _button(list, String(faction.name), _open_game_scenarios.bind(game, faction, choices))
+		var caption := String(faction.name) + ("（人材）" if faction.get("kind") == "person" else "")
+		var button := _button(list, caption, _open_game_scenarios.bind(game, faction, choices))
 		button.name = "GameFaction_" + String(faction.id)
 		var color: String = faction.get("color", "")
 		if Color.html_is_valid(color):
@@ -1067,7 +1067,9 @@ func _focus_game_menu(menu: Container) -> void:
 
 func _start_catalog_scenario(game_id: String, choice: Dictionary) -> void:
 	var scenario := GameCatalog.load_scenario(game_id, choice.id)
-	if scenario.is_empty():
+	var registered := GameCatalog.Portable.valid_game_id(game_id)
+	var portable := GameCatalog.work_identity(game_id, choice.id)
+	if scenario.is_empty() or (registered and portable.is_empty()):
 		var vb := _open_dialog("シナリオを読み込めません", 640, false)
 		_label(vb, String(choice.name))
 		_button(vb, "タイトルへ戻る", _open_entry_title)
@@ -1075,8 +1077,9 @@ func _start_catalog_scenario(game_id: String, choice: Dictionary) -> void:
 		return
 	# 標準のセーブは元の形式で、標準のシナリオを埋め込まない。
 	_workshop_scenario = {} if game_id == "standard" and choice.id == "standard" else scenario
-	_workshop_portable_work = {}
-	_start_new(String(choice.faction))
+	_workshop_portable_work = portable
+	Bridge.game_scenario_id = choice.id if registered else ""
+	_start_new(String(choice.faction), String(choice.get("person", "")))
 
 
 func _open_title() -> void:
@@ -1973,7 +1976,14 @@ func _load_slot(slot: int, from_title := false, portable_file := "") -> void:
 			get_tree().change_scene_to_file("res://scenes/main.tscn")
 		return
 	if not Bridge.load_can_choose_work:
-		_say("セーブを読み込めませんでした。" if Bridge.load_problem.is_empty() else Bridge.load_problem)
+		var problem: String = "セーブを読み込めませんでした。" if Bridge.load_problem.is_empty() else Bridge.load_problem
+		if from_title:
+			var failure := _open_dialog("ロードできません", 760, false)
+			_label(failure, problem).name = "LoadSlotProblem"
+			_button(failure, "ロード一覧へ戻る", _open_slots.bind(false, true))
+			_finish_dialog(failure)
+		else:
+			_say(problem)
 		return
 	var vb := _open_dialog("セーブの作品を探す", 760, false)
 	_label(vb, Bridge.load_problem)
