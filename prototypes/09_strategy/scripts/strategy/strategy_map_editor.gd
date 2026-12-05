@@ -498,7 +498,7 @@ func _refresh() -> void:
 	map_canvas.queue_redraw()
 
 
-# 作品全体の名前を、拠点の設定と独立して変更する。
+# 作品全体の名前と出撃上限を、拠点の設定と独立して変更する。
 func _open_project_settings() -> void:
 	var settings := ConfirmationDialog.new()
 	settings.name = "StrategyProjectSettings"
@@ -514,7 +514,11 @@ func _open_project_settings() -> void:
 	field.custom_minimum_size.x = 420
 	form.add_child(field)
 	settings.register_text_enter(field)
-	settings.confirmed.connect(_apply_project_name.bind(field, settings))
+	var main := _sortie_limit_field(form, "出撃する本隊の部隊数上限（0は無制限）",
+			&"StrategyMainSortieLimit", "main_sortie_limit")
+	var support := _sortie_limit_field(form, "援軍の派遣元1拠点あたりの部隊数上限（0は無制限）",
+			&"StrategyReinforcementOriginLimit", "reinforcement_origin_limit")
+	settings.confirmed.connect(_apply_project_settings.bind(field, main, support, settings))
 	settings.canceled.connect(settings.queue_free)
 	add_child(settings)
 	settings.popup_centered()
@@ -522,11 +526,36 @@ func _open_project_settings() -> void:
 	field.select_all()
 
 
-# 適用を選んだときだけ作品名を書き換える。
-func _apply_project_name(field: LineEdit, settings: ConfirmationDialog) -> void:
-	var value := field.text
-	if value != String(doc.data.get("name", "")):
-		doc.data.name = value
+func _sortie_limit_field(form: Container, title: String, node_name: StringName, key: String) -> SpinBox:
+	_label(form, title, 16)
+	var field := SpinBox.new()
+	field.name = node_name
+	field.max_value = StrategyData.Core.SORTIE_LIMIT_MAX
+	field.step = 1
+	field.rounded = true
+	field.value = doc.data.get(key, 0)
+	form.add_child(field)
+	return field
+
+
+# 適用時にだけ変更し、元から上限がない作品の保存形式を保つ。
+func _apply_project_settings(field: LineEdit, main: SpinBox, support: SpinBox, settings: ConfirmationDialog) -> void:
+	var changed := field.text != String(doc.data.get("name", ""))
+	if changed:
+		doc.data.name = field.text
+	var limits := {"main_sortie_limit": main, "reinforcement_origin_limit": support}
+	for key: String in limits:
+		var input: SpinBox = limits[key]
+		input.apply()
+		var count := int(input.value)
+		if count == doc.data.get(key, 0):
+			continue
+		if count == 0:
+			doc.data.erase(key)
+		else:
+			doc.data[key] = count
+		changed = true
+	if changed:
 		mark_dirty()
 	settings.queue_free()
 

@@ -757,6 +757,8 @@ func _on_button(id: String) -> void:
 			for pid in picked:
 				if bool(core.persons[pid]["acted"]):
 					err = "%s はもう行動した" % core.persons[pid]["name"]
+			if err.is_empty() and id == "attack":
+				err = core.main_sortie_problem(picked.size())
 			if err != "":
 				_say(err)
 				return
@@ -1196,29 +1198,41 @@ func _open_reinforcements(at: Dictionary, side: String, offered: Dictionary) -> 
 			selected[id] = offered[id]
 	var summary := _label(vb, "")
 	summary.name = "SortieReinforcementSummary"
+	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var confirm := _button(vb, "選んだ援軍で戻る", func() -> void:
 		var revised: Dictionary = core.with_reinforcements(at, side, selected.keys())
 		if not revised.is_empty():
 			_open_battle_dialog(revised, side, false))
 	confirm.name = "SortieApplyReinforcements"
 	_button(vb, "変更せずに戻る", _open_battle_dialog.bind(at, side, false))
+	var origin_limit: int = core.sortie_limit(true)
+	var origin_headings := {}
 	var update_summary := func() -> void:
 		var count := {}
 		for base: String in selected.values():
-			count[base] = true
-		var limit: int = core.REINFORCEMENT_BASE_LIMIT
-		confirm.disabled = count.size() > limit
-		summary.text = "%d 部隊・%d / %d 拠点%s" % [selected.size(), count.size(), limit,
-			"　援軍を出す拠点を減らしてください" if confirm.disabled else ""]
+			count[base] = int(count.get(base, 0)) + 1
+		var problem: String = core.reinforcement_limit_problem(selected)
+		confirm.disabled = not problem.is_empty()
+		summary.text = "%d 部隊・%d / %d 拠点" % [selected.size(), count.size(), core.REINFORCEMENT_BASE_LIMIT]
+		if confirm.disabled:
+			summary.text += "　" + problem
+		for base: String in origin_headings:
+			var heading: Label = origin_headings[base][0]
+			heading.text = "%s\n選択 %d / %d 部隊" % [origin_headings[base][1], count.get(base, 0), origin_limit]
 	for base: String in core.base_order:
 		var ids: Array = offered.keys().filter(func(id): return offered[id] == base)
 		if ids.is_empty():
 			continue
 		var row := HBoxContainer.new()
 		list.add_child(row)
-		var heading := _label(row, "%s ／ %s　%d 部隊" % [core.faction_name(core.bases[base].owner),
-			core.bases[base].name, ids.size()], 20, Color(1, 0.9, 0.6))
+		var heading_text := "%s ／ %s　%d 部隊" % [core.faction_name(core.bases[base].owner),
+			core.bases[base].name, ids.size()]
+		var heading := _label(row, heading_text, 20, Color(1, 0.9, 0.6))
 		heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if origin_limit > 0:
+			heading.name = "ReinforcementOriginLimit_" + base
+			heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			origin_headings[base] = [heading, heading_text]
 		var checks := {}
 		var select_all := _button(row, "拠点の全隊を選ぶ",
 			_select_reinforcement_base.bind(base, checks, selected, update_summary, true))

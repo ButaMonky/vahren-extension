@@ -96,7 +96,7 @@ static func _valid_attack(core, attack: Variant) -> bool:
 	for side in [[attack.attackers, attack.attacker, attack.from, "attack"],
 			[attack.defenders, attack.defender, attack.to, "defend"]]:
 		var eligible: Dictionary = {} if support.is_empty() else core.reinforcement_origins(attack, side[3])
-		var sources := {}
+		var selected_support := {}
 		var regular := 0
 		for id: Variant in side[0]:
 			if not id is String or seen.has(id) or not core.persons.has(id):
@@ -105,14 +105,15 @@ static func _valid_attack(core, attack: Variant) -> bool:
 			if support.has(id):
 				if not support[id] is String or not eligible.has(id) or support[id] != eligible[id]:
 					return false
-				sources[support[id]] = true
+				selected_support[id] = support[id]
 				verified_support += 1
 			elif person.faction == side[1] and person.base == side[2]:
 				regular += 1
 			else:
 				return false
 			seen[id] = true
-		if regular == 0 or sources.size() > core.REINFORCEMENT_BASE_LIMIT:
+		if regular == 0 or (side[3] == "attack" and not core.main_sortie_problem(regular).is_empty()) \
+				or not core.reinforcement_limit_problem(selected_support).is_empty():
 			return false
 	return verified_support == support.size()
 

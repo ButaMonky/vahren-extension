@@ -254,6 +254,10 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 			return "%s の一覧がありません。" % key
 	if not value.get("name") is String or not value.get("start") is Dictionary:
 		return "シナリオ名または開始年月がありません。"
+	if not StrategyCore.valid_sortie_limit(value.get("main_sortie_limit", 0)):
+		return "出撃する本隊の部隊数上限は0〜%dの整数で指定してください。" % StrategyCore.SORTIE_LIMIT_MAX
+	if not StrategyCore.valid_sortie_limit(value.get("reinforcement_origin_limit", 0)):
+		return "援軍の派遣元1拠点あたりの部隊数上限は0〜%dの整数で指定してください。" % StrategyCore.SORTIE_LIMIT_MAX
 	var bases := {}
 	for base in value.bases:
 		if not base is Dictionary or not base.get("id") is String or base.id.is_empty() or bases.has(base.id):

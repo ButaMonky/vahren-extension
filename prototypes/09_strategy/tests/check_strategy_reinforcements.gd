@@ -56,7 +56,59 @@ func _run() -> void:
 	_check(not core.persons[blue[2]].acted, "未到着の援軍は行動済みにならない")
 	_check_lost_origins()
 	_check_diplomatic_eligibility()
+	_check_sortie_limits()
 	_finish()
+
+
+func _check_sortie_limits() -> void:
+	var core = StrategyData.make_core()
+	core.new_game(980)
+	var attack: Dictionary = core.make_attack(["p01"], "b15")
+	var fixture := _fixture(core, attack)
+	var main: String = fixture.attack[3]
+	core.persons[main].base = attack.from
+	var support: Array = fixture.attack.slice(0, 3)
+	core.persons[support[1]].base = core.persons[support[0]].base
+	var too_many_main: Dictionary = core.make_attack(["p01", main], attack.to)
+	var too_many_support: Dictionary = core.with_reinforcements(attack, "attack", support)
+	_check(core.can_attack(["p01", main], attack.to).is_empty() and Active._valid_attack(core, too_many_support),
+		"設定のない作品では今までどおり出撃して再開できる")
+	core.scenario.main_sortie_limit = 1
+	core.scenario.reinforcement_origin_limit = 1
+	_check(not core.can_attack(["p01", main], attack.to).is_empty()
+		and core.can_attack(["p01"], attack.to).is_empty(), "攻めの本隊にだけ本隊上限を適用する")
+	_check(not Active._valid_attack(core, too_many_main), "戦闘再開時に本隊上限を検査する")
+	_check(core.with_reinforcements(attack, "attack", support).is_empty()
+		and not Active._valid_attack(core, too_many_support), "派遣元の上限を出撃時と再開時に検査する")
+	var separate: Dictionary = core.with_reinforcements(attack, "attack", [support[0], support[2]])
+	_check(not separate.is_empty() and Active._valid_attack(core, separate),
+		"別拠点からの援軍は別々に数え、本隊の上限を消費しない")
+	var defense: String = fixture.defend[0]
+	var another: Dictionary = core.persons[defense].duplicate()
+	another.id = "second_defense_support"
+	core.persons[another.id] = another
+	core.person_order.append(another.id)
+	_check(core.with_reinforcements(attack, "defend", [defense, another.id]).is_empty()
+		and not core.with_reinforcements(attack, "defend", [defense]).is_empty(),
+		"守備の援軍にも派遣元ごとの上限を適用する")
+	another.base = attack.to
+	var defense_main: Dictionary = core.make_attack(["p01"], attack.to)
+	_check(defense_main.defenders.size() > 1 and Active._valid_attack(core, defense_main),
+		"攻めの上限があっても、守備拠点の常駐部隊は全員出る")
+
+	core.bases[attack.to].owner = ""
+	core.roads[attack.from] = [attack.to]
+	core.faction(attack.attacker).money = 0
+	for person: Dictionary in core.faction_persons(attack.attacker):
+		person.acted = person.id not in [main, "p01"]
+	core.persons[main].troops = 7
+	core.persons.p01.troops = 7
+	var limited: Dictionary = core.cpu_next(attack.attacker)
+	core.scenario.erase("main_sortie_limit")
+	var unlimited: Dictionary = core.cpu_next(attack.attacker)
+	_check(limited.get("type") == "attack" and limited.get("persons", []).size() == 1
+		and unlimited.get("type") == "attack" and unlimited.get("persons", []).size() == 2,
+		"CPUも本隊の上限内で出撃し、省略時は従来どおり出撃する")
 
 
 func _check_diplomatic_eligibility() -> void:
