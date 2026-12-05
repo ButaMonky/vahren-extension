@@ -215,8 +215,8 @@ func _show_world_change_preview(notice: String) -> void:
 
 
 # 下見と実戦からの帰還で、同じ結果の分岐を使う。
-func resolve_battle(won: bool, withdrew := false, timed_out := false) -> void:
-	flow.resolve_battle(won, withdrew, timed_out)
+func resolve_battle(won: bool, withdrew := false, timed_out := false, signals: Array = []) -> void:
+	flow.resolve_battle(won, withdrew, timed_out, signals)
 	_show_current()
 
 

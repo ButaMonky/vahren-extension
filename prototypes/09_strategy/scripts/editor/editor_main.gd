@@ -1972,7 +1972,7 @@ func new_gimmick_doc(event_name := "新しいイベント", copied_data: Diction
 
 static func gimmick_to_text(d: Dictionary) -> String:
 	var parts: Array[String] = []
-	for k in ["format", "version", "name", "start", "trigger"]:
+	for k in ["format", "version", "name", "start", "trigger", "result_signal"]:
 		if d.has(k):
 			parts.append(' "%s": %s' % [k, JSON.stringify(d[k])])
 	var rows: Array[String] = []

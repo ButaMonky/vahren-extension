@@ -113,6 +113,9 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 	var att_team := int(stage["_attack_team"])
 	var owners: Array = stage["_owners"]
 	var res := {"winner": "attack" if sim.winner == att_team else "defend", "survivors": {}, "ticks": sim.tick}
+	var signals: Array = sim.battle_signals()
+	if not signals.is_empty():
+		res["battle_signals"] = signals
 	var timed_out: bool = sim.winner == BattleTime.TIMEOUT_WINNER
 	var pending: Array = []
 	if timed_out:

@@ -23,6 +23,7 @@ const CONDITION_EXAMPLES := [
 	["遊んでいる勢力", "return faction_id() == 'blue'"],
 	["最後に選んだ選択肢", "return choice_value() == 'go'"],
 	["直前の戦闘の勝敗", "return battle_result() == 'win'"],
+	["戦闘で起きた合図", "return battle_signal('橋の崩落')"],
 	["直前の戦闘で撤退", "return battle_withdrew()"],
 	["直前の戦闘が時間切れ", "return battle_timed_out()"],
 	["拠点の持ち主", "return base_owner('base_id') == faction_id()"],
@@ -586,6 +587,13 @@ func _condition_editor(node: Dictionary) -> void:
 	battle.add_item("時間切れ・攻め側")
 	battle.set_item_metadata(5, "timeout_lose")
 	battle.item_selected.connect(invalidate)
+	_label(_fields, "下見で起きた合図（1行に1つ）", 14)
+	var signals := TextEdit.new()
+	signals.name = &"ScenarioPreviewBattleSignals"
+	signals.placeholder_text = "橋の崩落\n援軍の到着"
+	signals.custom_minimum_size.y = 60
+	signals.text_changed.connect(invalidate)
+	_fields.add_child(signals)
 	_label(_fields, "下見の拠点・人材・時期は作品の開始時の値を使います。", 14)
 	var trial := HBoxContainer.new()
 	_fields.add_child(trial)
@@ -597,8 +605,11 @@ func _condition_editor(node: Dictionary) -> void:
 		var faction: String = _preview_faction.get_selected_metadata()
 		var initial := _new_preview_strategy(faction)
 		var world := _strategy_world(initial) if initial != null else _initial_condition_world()
+		var recorded: Array = []
+		for id: String in signals.text.split("\n", false):
+			recorded.append(id.strip_edges())
 		var facts := {"faction": faction, "choice": choice.text, "battle": verdict,
-			"battle_withdrawn": withdrew, "battle_timed_out": timed_out, "world": world}
+			"battle_withdrawn": withdrew, "battle_timed_out": timed_out, "battle_signals": recorded, "world": world}
 		var decision: Variant = Flow.evaluate_condition(edit.text, facts)
 		if decision is bool:
 			var id: String = node.yes if decision else node.no
