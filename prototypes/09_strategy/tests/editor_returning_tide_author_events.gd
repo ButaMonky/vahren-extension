@@ -16,7 +16,8 @@ func _author_additional_content(editor: Node) -> bool:
 		return false
 	var events = editor.get_child(editor.get_child_count() - 1)
 	for chapter: Dictionary in _reference.events:
-		_create_chapter(events, chapter)
+		if not _create_chapter(events, chapter):
+			return false
 		await process_frame
 	for i in _reference.events.size():
 		var chapter: Dictionary = _reference.events[i]
@@ -47,22 +48,30 @@ func _author_additional_content(editor: Node) -> bool:
 	return true
 
 
-func _create_chapter(events, chapter: Dictionary) -> void:
-	_press(events, "イベントを足す")
+func _create_chapter(events, chapter: Dictionary) -> bool:
+	if not _press(events, "イベントを足す"):
+		return false
 	_chapter_ids[chapter.id] = events._event().id
 	_edit_line(events._fields, "イベント名", _chapter_label(chapter))
 	var ids := {}
-	var used_defaults := {}
+	# 選択中の直後へ場面を足すと結末の行番号が変わるので、最初からある場面はIDを覚える。
+	var defaults := {}
+	for scene: Dictionary in events._event().nodes:
+		defaults[scene.kind] = scene.id
 	for node: Dictionary in chapter.nodes:
-		if node.kind in ["dialogue", "end"] and not used_defaults.has(node.kind):
-			used_defaults[node.kind] = true
-			events.select_node(0 if node.kind == "dialogue" else 1)
-		else:
-			_pick_id(events._new_kind, node.kind)
-			_press(events, "場面を足す")
-		ids[node.id] = events._node().id
-		_edit_line(events._fields, "場面名", node.get("title", node.id))
+		if defaults.has(node.kind):
+			var original_id: String = defaults[node.kind]
+			var scenes: Array = events._event().nodes
+			events.select_node(scenes.find_custom(func(scene: Dictionary) -> bool: return scene.id == original_id))
+			defaults.erase(node.kind)
+		elif not _pick_id(events._new_kind, node.kind) or not _press(events, "場面を足す"):
+			return false
+		var selected: Dictionary = events._node()
+		if selected.get("kind") != node.kind or not _edit_line(events._fields, "場面名", node.get("title", node.id)):
+			return false
+		ids[node.id] = selected.id
 	_node_ids[chapter.id] = ids
+	return true
 
 
 func _chapter_label(chapter: Dictionary) -> String:

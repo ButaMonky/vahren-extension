@@ -9,6 +9,7 @@ on:
       - '.github/workflows/portable-campaign-windows.yml'
       - 'tools/check_portable_campaign_runner.ps1'
       - 'prototypes/09_strategy/tests/editor_returning_tide_cross_host.gd'
+      - 'prototypes/09_strategy/tests/editor_returning_tide_author_events.gd'
       - 'prototypes/09_strategy/tests/editor_registered_game.gd'
   workflow_dispatch:
     inputs:
