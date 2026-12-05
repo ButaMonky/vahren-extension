@@ -10,6 +10,7 @@ const DIR_NAMES := {"west": "西", "east": "東", "north": "北", "south": "南"
 var map
 var units: Dictionary
 var launch: Callable
+var edit_deployment: Callable
 var work := {}
 
 var _work_status: Label
@@ -19,6 +20,8 @@ var _teams: Array[Dictionary] = []
 var _totals: Label
 var _status: Label
 var _zone_note: Label
+var _edit_zone_button: Button
+var _placement_preview: DeploymentPreview
 var _capacities := {}
 var _extra_box: VBoxContainer
 var _extras: Array[Dictionary] = []
@@ -27,6 +30,49 @@ var _unit_chips := UnitChip.new()
 
 # 前回の編成を覚えておく場所（地図には入れない）。
 const REMEMBER := "user://test_battle_setup.cfg"
+
+
+# 地図の色は窓を開いたときに一度だけ縮小して取り、編成を変えたときは点だけを描き直す。
+class DeploymentPreview extends Control:
+	const TEAM_COLORS := [Color("#77b8ff"), Color("#ff8073")]
+	var markers: Array[Dictionary] = []
+	var _map_size := Vector2.ONE
+	var _terrain: ImageTexture
+
+	func setup(battle_map) -> void:
+		_map_size = Vector2(battle_map.width, battle_map.height)
+		var scale := minf(128.0 / _map_size.x, 96.0 / _map_size.y)
+		var pixels := Vector2i(_map_size * minf(scale, 1.0)).max(Vector2i.ONE)
+		var image := Image.create_empty(pixels.x, pixels.y, false, Image.FORMAT_RGB8)
+		for y in pixels.y:
+			for x in pixels.x:
+				var cell := Vector2i((Vector2(x, y) + Vector2(0.5, 0.5)) * _map_size / Vector2(pixels))
+				var color := Color("#1b2228")
+				if not battle_map.is_void(cell):
+					color = Color(String(battle_map.terrain_def(cell).get("color", "#68766b"))).darkened(0.32)
+				image.set_pixel(x, y, color)
+		_terrain = ImageTexture.create_from_image(image)
+
+	func update_squads(squads: Array) -> void:
+		markers.clear()
+		for squad: Dictionary in squads:
+			if squad.has("x"):
+				markers.append({"team": int(squad.team), "at": Vector2(float(squad.x), float(squad.y))})
+		queue_redraw()
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#171b20"))
+		var available := (size - Vector2(12, 12)) / _map_size
+		var factor := minf(available.x, available.y)
+		var extent := _map_size * factor
+		var bounds := Rect2((size - extent) * 0.5, extent)
+		if _terrain != null:
+			draw_texture_rect(_terrain, bounds, false)
+		draw_rect(bounds, Color("#69727c"), false)
+		for marker: Dictionary in markers:
+			var point: Vector2 = bounds.position + marker.at * factor
+			draw_circle(point, 5.0, Color("#15191e"), true, -1.0, true)
+			draw_circle(point, 3.5, TEAM_COLORS[marker.team], true, -1.0, true)
 
 
 func _ready() -> void:
@@ -38,7 +84,26 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.custom_minimum_size.x = 650
 	box.add_theme_constant_override("separation", 10)
-	add_child(box)
+	var layout := HBoxContainer.new()
+	layout.add_theme_constant_override("separation", 18)
+	add_child(layout)
+	layout.add_child(box)
+	var preview_column := VBoxContainer.new()
+	layout.add_child(preview_column)
+	preview_column.add_child(_label("配置の下見（真上）"))
+	_placement_preview = DeploymentPreview.new()
+	_placement_preview.name = "TrialPlacementPreview"
+	_placement_preview.custom_minimum_size = Vector2(176, 132)
+	_placement_preview.tooltip_text = "各部隊の先頭の位置。青が攻め、赤が守りです。"
+	if map != null:
+		_placement_preview.setup(map)
+	preview_column.add_child(_placement_preview)
+	preview_column.add_child(_label("青：攻め　赤：守り"))
+	_edit_zone_button = Button.new()
+	_edit_zone_button.name = "TrialEditDeployment"
+	_edit_zone_button.text = "配置区域を引く"
+	_edit_zone_button.pressed.connect(_go_to_deployment_tool)
+	preview_column.add_child(_edit_zone_button)
 	var heading := HBoxContainer.new()
 	box.add_child(heading)
 	heading.add_child(_label("攻めの方角"))
@@ -117,27 +182,15 @@ func _ready() -> void:
 # 地図の攻め側の配置区域がある方角（「どの方角でも」の区域があれば全部）。
 func attack_zone_dirs() -> Array:
 	var dirs := []
-	if map == null:
-		return dirs
-	for zone: Dictionary in map.deploy:
-		if String(zone.get("role", "")) != "attack" or int(zone.get("team", -1)) not in [-1, 0]:
-			continue
-		var dir := String(zone.get("dir", ""))
-		if dir == "any":
-			return Loader.TEST_BATTLE_DIRECTIONS.duplicate()
-		if dir in Loader.TEST_BATTLE_DIRECTIONS and dir not in dirs:
-			dirs.append(dir)
+	if map != null:
+		for dir: String in Loader.TEST_BATTLE_DIRECTIONS:
+			if not Deploy.deploy_items_for(map, 0, {"role": "attack", "dir": dir}).is_empty():
+				dirs.append(dir)
 	return dirs
 
 
 func has_defend_zone() -> bool:
-	if map == null:
-		return false
-	for zone: Dictionary in map.deploy:
-		if String(zone.get("role", "")) == "defend" and int(zone.get("team", -1)) in [-1, 1]:
-			return true
-	return false
-
+	return map != null and not Deploy.deploy_items_for(map, 1, {"role": "defend"}).is_empty()
 
 # 選んでいる方角に区域が無く、ほかの方角にあるなら、区域のある方角にする（前回の方角に区域があればそのまま）。
 func _prefer_zoned_direction() -> void:
@@ -155,9 +208,18 @@ func zone_notice() -> String:
 		lines.append("この地図に%sの攻め側の配置区域がありません（攻め側は地図の%sの端に並びます）。" % [DIR_NAMES.get(dir, dir), DIR_NAMES.get(dir, dir)])
 	if not has_defend_zone():
 		lines.append("この地図に守り側の配置区域がありません（守り側は地図の真ん中に並びます）。")
-	if not lines.is_empty():
-		lines.append("配置区域は、地図エディターの「配置区域」の道具で引けます。")
 	return "\n".join(lines)
+
+
+# 編集中の地図を開いたまま、足りない側の区域を引く道具へ移る。
+func _go_to_deployment_tool() -> void:
+	if not edit_deployment.is_valid():
+		return
+	var dir := _selected(_direction)
+	var role := "defend" if dir in attack_zone_dirs() else "attack"
+	hide()
+	edit_deployment.call(role, dir)
+	queue_free()
 
 
 func _label(caption: String) -> Label:
@@ -428,7 +490,12 @@ func _refresh() -> void:
 	_totals.text = "攻め %d人　守り %d人　合計 %d人（隊長込み）" % [attack, defend, attack + defend]
 	_zone_note.text = zone_notice()
 	_zone_note.visible = not _zone_note.text.is_empty()
-	var problem: String = _problem(setup)
+	_edit_zone_button.visible = _zone_note.visible and edit_deployment.is_valid()
+	var stage := Loader.test_battle_stage(setup, units, work)
+	if stage.problem.is_empty():
+		Deploy.place_stage(map, stage, units)
+	_placement_preview.update_squads(stage.get("squads", []))
+	var problem := _problem(setup, stage)
 	get_ok_button().disabled = not problem.is_empty()
 	_status.text = problem if not problem.is_empty() else "試験戦闘にだけ使う編成です（地図には保存されません）。地図の配置区域を使って開始します。"
 
@@ -443,8 +510,7 @@ func _people(setup: Dictionary) -> Array[int]:
 	return people
 
 
-func _problem(setup: Dictionary) -> String:
-	var stage := Loader.test_battle_stage(setup, units, work)
+func _problem(setup: Dictionary, stage: Dictionary) -> String:
 	if not stage.problem.is_empty():
 		return stage.problem
 	var people := _people(setup)
@@ -471,13 +537,11 @@ func _problem(setup: Dictionary) -> String:
 	return ""
 
 
-# 重なる陣営（0 か 1）を返す。重ならなければ -1。通常戦闘の配置計算そのものは変えず、写しで計算するだけ。
+# 下見の配置で、先頭が重なる陣営があればその番号を返す。
 func _crowded_side(stage: Dictionary) -> int:
-	var copy := {"sides": stage.sides.duplicate(true), "squads": stage.squads.duplicate(true)}
-	Deploy.place_stage(map, copy, units)
 	for team in 2:
 		var spots: Array[Vector2] = []
-		for squad: Dictionary in copy.squads:
+		for squad: Dictionary in stage.squads:
 			if int(squad.team) != team or not squad.has("x"):
 				continue
 			var at := Vector2(float(squad.x), float(squad.y))
