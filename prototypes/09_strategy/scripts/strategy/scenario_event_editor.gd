@@ -6,6 +6,7 @@ signal close_requested
 signal battle_map_requested(base_id: String)
 
 const Flow := preload("scenario_event.gd")
+const DialogueShot := preload("scenario_dialogue_shot.gd")
 # 行き先を「next」1つだけ持つ場面。選んでいる場面の次に新しい場面を差し込める。
 const SINGLE_NEXT_KINDS := ["shot", "dialogue", "lua_effect"]
 const Player := preload("scenario_event_view.gd")
@@ -466,6 +467,7 @@ func _rebuild() -> void:
 			_shot.edit_shot(n.shot, scenario, event.id, n.id)
 		"dialogue":
 			_dialogue_editor(n)
+			_button(_fields, "会話を演出に複製…", _offer_dialogue_shot.bind(n))
 			_link(n, "クリック後", "next")
 		"choice":
 			_multiline("質問", n.text, func(t: String): n.text = t)
@@ -579,6 +581,39 @@ func _dialogue_editor(node: Dictionary) -> void:
 		lines.remove_at(_dialogue_index)
 		_rebuild()
 		_changed()).disabled = lines.size() <= 1
+
+
+# 同じ台詞を演出の編集に持ち込めるよう、新しい場面として複製する。
+func _offer_dialogue_shot(node: Dictionary) -> void:
+	var dialog := AcceptDialog.new()
+	dialog.title = "会話を演出に複製"
+	dialog.dialog_text = "字幕・立ち絵・音声を編集できる演出を作ります。再生に使うには、前の場面か「最初の場面」からその演出を選んでください。"
+	dialog.ok_button_text = "閉じる"
+	dialog.add_button("顔の絵で複製", true, "face")
+	dialog.add_button("骨の立ち絵で複製", true, "rig")
+	dialog.custom_action.connect(func(choice: String):
+		dialog.hide()
+		dialog.queue_free()
+		_copy_dialogue_shot(node, choice == "rig"))
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered(Vector2i(660, 0))
+
+
+func _copy_dialogue_shot(node: Dictionary, prefer_rig: bool) -> void:
+	var shot := DialogueShot.from_dialogue(node, scenario, prefer_rig)
+	if shot.is_empty():
+		_status.text = "この会話を演出に複製できません。台詞の数、長さ、参照素材を確認してください。"
+		return
+	var event := _event()
+	var insert_at := node_index + 1
+	var copy := {"id": _new_id("shot", event.nodes), "kind": "shot", "shot": shot,
+		"title": "%s（演出）" % node.get("title", node.id), "next": node.next}
+	event.nodes.insert(insert_at, copy)
+	select_node(insert_at)
+	_changed()
+	_status.text = "演出に複製しました。再生に使うには前の場面からこの演出へつないでください。"
 
 
 # 音声の参照は台詞と一緒に保存し、選んだ行だけを試聴できる。
