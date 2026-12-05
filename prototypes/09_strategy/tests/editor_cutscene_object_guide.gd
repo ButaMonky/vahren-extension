@@ -1,0 +1,303 @@
+# 画面上の立ち絵を直接動かし、見た目・キー・履歴と作品の保存を確認する。
+extends SceneTree
+
+const Workbench := preload("res://scripts/strategy/cutscene_editor.gd")
+const Cuts := preload("res://scripts/strategy/cutscene_sample.gd")
+const Document := preload("res://scripts/strategy/scenario_authoring.gd")
+const Loader := preload("res://scripts/data_loader.gd")
+const PLAYHEAD := 1.25
+const FRONT := "front"
+const REAR := "rear"
+const OTHER := "other"
+
+var _passed := 0
+var _failed := 0
+var _work: Workbench
+var _guide: Control
+var _shot: Dictionary
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	if DisplayServer.get_name() == "headless":
+		push_error("実描画の環境で試験してください。")
+		quit(1)
+		return
+	root.mode = Window.MODE_WINDOWED
+	root.borderless = true
+	root.size = Vector2i(1920, 1080)
+	var folder := ProjectSettings.globalize_path("user://cutscene-object-guide-%d" % Time.get_ticks_usec())
+	var input := folder.path_join("絵")
+	DirAccess.make_dir_recursive_absolute(input)
+	_shot = _fixture(input)
+	_work = Workbench.new()
+	root.add_child(_work)
+	_work.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_work.edit_shot(_shot)
+	_work.select_track(_index(REAR))
+	_work.seek(PLAYHEAD)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	_guide = _work.find_child("StoryObjectGuide", true, false) as Control
+	var mode := _work.find_child("StoryObjectGuideMode", true, false) as BaseButton
+	var snap := _work.find_child("StoryObjectGuideSnap", true, false) as BaseButton
+	var auto_key := _work.find_child("StoryObjectGuideAutoKey", true, false) as BaseButton
+	if not _check(_guide != null and _guide.visible and mode != null and mode.button_pressed
+			and snap != null and snap.button_pressed and auto_key != null and auto_key.button_pressed,
+			"立ち絵のガイド、自動キー、吸着が既定で有効"):
+		await _finish()
+		return
+	var front := _item(FRONT)
+	var rear := _item(REAR)
+	if not _check(not front.is_empty() and not rear.is_empty() and not _item(OTHER).is_empty(),
+			"別の立ち絵も下見の当たり判定にある"):
+		await _finish()
+		return
+	var world := _stage_transform()
+	_check(front.anchor.distance_to(world * _position(FRONT)) < 0.1, "カメラと舞台を通した足元にガイドが合う")
+	var hit := _center(front)
+	if not _check(Geometry2D.is_point_in_polygon(hit, rear.quad), "同じ位置に奥と手前の立ち絵が重なる"):
+		await _finish()
+		return
+	_click(_screen(hit))
+	_check(_selected_id() == FRONT, "重なった立ち絵をクリックすると前の帯を選ぶ")
+	_move_with_key()
+	_without_auto_key(auto_key)
+	_scale_and_rotate()
+	_move_many()
+	_nudge()
+	_save_reopen(folder, input)
+	await _finish()
+
+
+func _fixture(folder: String) -> Dictionary:
+	var front := _portrait(folder, FRONT, Color.CORAL, Vector2(880, 730))
+	front.keys = {"x": [[0.0, 860.0, "linear"], [3.0, 908.0, "linear"]]}
+	return {"duration": 4.0, "tracks": [
+		{"id":"camera", "kind":"camera", "start":0.0, "end":4.0, "properties":{"x":920.0,"y":540.0,"zoom":1.25}},
+		_portrait(folder, REAR, Color.STEEL_BLUE, Vector2(840, 750)), front,
+		_portrait(folder, OTHER, Color.GOLD, Vector2(1230, 725))]}
+
+
+func _portrait(folder: String, id: String, color: Color, point: Vector2) -> Dictionary:
+	var path := folder.path_join(id + ".png")
+	var image := Image.create_empty(64, 72, false, Image.FORMAT_RGBA8)
+	image.fill(color)
+	_check(image.save_png(path) == OK, "%sの画像を用意する" % id)
+	return {"id": id, "kind": "portrait", "start": 0.0, "end": 4.0, "source": path,
+		"properties": {"x":point.x, "y":point.y, "scale":3.0}}
+
+
+func _move_with_key() -> void:
+	var before := _shot.duplicate(true)
+	var changes := _history()
+	var start := _position(FRONT)
+	var at := _center(_item(FRONT))
+	_drag(at, at + _delta(Vector2(87, 31)), true, true)
+	var after := _position(FRONT)
+	_check(after.distance_to(start + Vector2(87, 0)) < 2.0, "Shiftで横だけ動き、Altで吸着せず舞台の距離を保つ")
+	var keys: Array = _shot.tracks[_index(FRONT)].keys.x
+	_check(keys.size() == 3 and is_equal_approx(float(keys[1][0]), PLAYHEAD)
+		and absf(float(keys[1][1]) - after.x) < 0.02, "動きがある横位置に現在の時刻のキーを一つ足す")
+	_check(_history() == changes + 1 and _work.undo_edit() and _shot == before,
+		"複数回動かした一ドラッグが一度だけ履歴に残って元へ戻る")
+
+
+func _without_auto_key(toggle: BaseButton) -> void:
+	_click(toggle.get_global_transform_with_canvas() * (toggle.size * 0.5))
+	_check(not toggle.button_pressed, "自動キーを切り替えられる")
+	var before := _shot.duplicate(true)
+	var changes := _history()
+	var at := _center(_item(FRONT))
+	_drag(at, at + _delta(Vector2(67, 42)), false, true)
+	_check(_shot == before and _history() == changes, "必要なキーが無ければ自動キーを切ったまま一部の座標だけを書き換えない")
+	_click(toggle.get_global_transform_with_canvas() * (toggle.size * 0.5))
+
+
+func _scale_and_rotate() -> void:
+	var at := _center(_item(FRONT))
+	_click(_screen(at))
+	var points: Dictionary = _guide.call("handle_points", FRONT)
+	if not _check(points.has("scale") and points.has("rotate"), "選んだ立ち絵に拡大と回転のつまみがある"):
+		return
+	var scale_at: Vector2 = points.scale
+	var initial := _pose(FRONT)
+	var changes := _history()
+	_drag(scale_at, at + (scale_at - at) * 1.35, false, true)
+	_check(absf(float(_pose(FRONT).scale) - float(initial.scale) * 1.35) < 0.12
+		and _center(_item(FRONT)).distance_to(at) < 2.0 and _history() == changes + 1,
+		"角を引くと中心を保ったまま拡大し、一度の編集になる")
+	points = _guide.call("handle_points", FRONT)
+	if not points.has("rotate"):
+		_check(false, "拡大後も回転のつまみがある")
+		return
+	var rotate_at: Vector2 = points.rotate
+	var center := _center(_item(FRONT))
+	initial = _pose(FRONT)
+	changes = _history()
+	_drag(rotate_at, center + (rotate_at - center).rotated(deg_to_rad(31.0)), false, true)
+	var difference := angle_difference(deg_to_rad(float(initial.rotation)), deg_to_rad(float(_pose(FRONT).rotation)))
+	_check(absf(rad_to_deg(difference) - 31.0) < 2.0
+		and _center(_item(FRONT)).distance_to(center) < 2.0 and _history() == changes + 1,
+		"回転のつまみで中心を保って回り、一度の編集になる")
+
+
+func _move_many() -> void:
+	_click(_screen(_center(_item(FRONT))))
+	_click(_screen(_center(_item(OTHER))), true)
+	var first := _position(FRONT)
+	var second := _position(OTHER)
+	var changes := _history()
+	var moved := Vector2(45, -28)
+	var at := _center(_item(FRONT))
+	_drag(at, at + _delta(moved), false, true)
+	_check(_position(FRONT).distance_to(first + moved) < 2.0
+		and _position(OTHER).distance_to(second + moved) < 2.0 and _history() == changes + 1,
+		"Ctrlで選んだ別の立ち絵も同じ距離を一度の操作で動く")
+
+
+func _nudge() -> void:
+	_click(_screen(_center(_item(FRONT))))
+	var before := _position(FRONT)
+	_key(KEY_RIGHT)
+	_check(_position(FRONT).distance_to(before + Vector2(1, 0)) < 0.05, "右キーで舞台の1pxだけ動く")
+	_key(KEY_UP, true)
+	_check(_position(FRONT).distance_to(before + Vector2(1, -10)) < 0.05, "Shift＋上キーで舞台の10pxだけ動く")
+
+
+func _save_reopen(folder: String, input: String) -> void:
+	var doc := Document.new()
+	if not _check(doc.open("res://data/strategy/city_workshop.json") == OK, "演出を保存する戦略作品を開く"):
+		return
+	doc.data.intro_events = {}
+	doc.data.events = [{"id":"object_guide", "name":"立ち絵の移動", "start":"scene", "nodes":[
+		{"id":"scene", "kind":"shot", "shot":_shot.duplicate(true), "next":"done"},
+		{"id":"done", "kind":"end"}]}]
+	var output := folder.path_join("作品")
+	if not _check(doc.export_portable(output) == OK, "操作後の演出を画像とともに書き出す " + doc.problem):
+		return
+	var expected := _pose(FRONT).duplicate(true)
+	var received := Document.new()
+	_check(DirAccess.rename_absolute(input, folder.path_join("元の絵を移動")) == OK
+		and received.open(output.path_join(Document.Assets.FILE_NAME)) == OK, "元の素材を移して出力した作品を開ける")
+	var restored: Array = received.data.get("events", [])
+	if restored.is_empty():
+		_check(false, "持ち運んだ演出のキーと移動・拡大・回転が一致する")
+		return
+	var scene: Dictionary = restored[0].nodes[0].shot
+	var frames: Array = Cuts.sample(scene, PLAYHEAD).portraits
+	var result: Dictionary = frames.filter(func(frame: Dictionary): return frame.id == FRONT)[0]
+	var saved_front: Dictionary = scene.tracks[_index(FRONT)]
+	_check(result.pose == expected and saved_front.keys == _shot.tracks[_index(FRONT)].keys,
+		"持ち運んだ演出のキーと移動・拡大・回転が一致する")
+
+
+func _item(id: String) -> Dictionary:
+	for row: Dictionary in _guide.get("items"):
+		if row.id == id:
+			return row
+	return {}
+
+
+func _center(row: Dictionary) -> Vector2:
+	return (row.quad[0] + row.quad[2]) * 0.5
+
+
+func _index(id: String) -> int:
+	return Workbench.KeyTools.track_index(_shot, id)
+
+
+func _selected_id() -> String:
+	return String(_shot.tracks[_work.selected].id) if _work.selected >= 0 else ""
+
+
+func _pose(id: String) -> Dictionary:
+	var frames: Array = Cuts.sample(_shot, PLAYHEAD).portraits
+	for frame: Dictionary in frames:
+		if frame.id == id:
+			return frame.pose
+	return {}
+
+
+func _position(id: String) -> Vector2:
+	var pose := _pose(id)
+	return Vector2(pose.x, pose.y)
+
+
+func _history() -> int:
+	return int(_work.get_edit_history().position)
+
+
+func _stage_transform() -> Transform2D:
+	return _work._canvas._stage_view() * _work._canvas._camera_pose()
+
+
+func _delta(world_delta: Vector2) -> Vector2:
+	return _stage_transform().basis_xform(world_delta)
+
+
+func _screen(local: Vector2) -> Vector2:
+	return _guide.get_global_transform_with_canvas() * local
+
+
+func _click(point: Vector2, ctrl := false) -> void:
+	_mouse(point, true, false, false, ctrl)
+	_mouse(point, false, false, false, ctrl)
+
+
+func _drag(first: Vector2, last: Vector2, shift: bool, alt: bool) -> void:
+	var start := _screen(first)
+	var finish := _screen(last)
+	_mouse(start, true, shift, alt, false)
+	var previous := start
+	for fraction in [0.35, 0.65, 1.0]:
+		var motion := InputEventMouseMotion.new()
+		motion.position = start.lerp(finish, fraction)
+		motion.global_position = motion.position
+		motion.relative = motion.position - previous
+		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+		motion.shift_pressed = shift
+		motion.alt_pressed = alt
+		root.push_input(motion, true)
+		previous = motion.position
+	_mouse(finish, false, shift, alt, false)
+
+
+func _mouse(point: Vector2, down: bool, shift: bool, alt: bool, ctrl: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.position = point
+	event.global_position = point
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	event.pressed = down
+	event.shift_pressed = shift
+	event.alt_pressed = alt
+	event.ctrl_pressed = ctrl
+	root.push_input(event, true)
+
+
+func _key(code: Key, shift := false) -> void:
+	for down in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.physical_keycode = code
+		event.pressed = down
+		event.shift_pressed = shift
+		root.push_input(event)
+
+
+func _check(condition: bool, message: String) -> bool:
+	_passed += int(condition)
+	_failed += int(not condition)
+	print("OK " if condition else "NG ", message)
+	return condition
+
+
+func _finish() -> void:
+	_work.queue_free()
+	await process_frame
+	print("立ち絵の直接操作：成功 %d、失敗 %d" % [_passed, _failed])
+	quit(int(_failed > 0))
