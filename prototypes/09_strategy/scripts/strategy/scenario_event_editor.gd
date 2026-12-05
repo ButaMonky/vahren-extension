@@ -491,6 +491,7 @@ func _battle_destination(node: Dictionary) -> void:
 # 変更の記述と次の場面を設定する。実データには通常プレイで適用する。
 func _effect_editor(node: Dictionary) -> void:
 	_label(_fields, "開通　open_road('拠点ID', '拠点ID')")
+	_label(_fields, "守備敗北時の撤退優先先　set_retreat_route('出発元ID', '撤退先ID', true / false)")
 	_label(_fields, "再開発　redevelop_town('拠点ID', '新しい表示名', 'city')")
 	_label(_fields, "外観　町 town ／ 市街 city ／ 砦 fort ／ 城 castle ／ 森 forest ／ 遺跡 ruin")
 	_label(_fields, "指揮交代　set_faction_leader('勢力ID', '人材ID')")
@@ -782,7 +783,7 @@ func _strategy_world(strategy: StrategyCore) -> Dictionary:
 	return Flow.world_facts(strategy.bases.values(), strategy.persons.values(),
 		{"year": strategy.year, "month": strategy.month, "season": strategy.season().get("id"), "round": strategy.round_no},
 		strategy.factions, strategy.faction_relations, strategy.timed_truces,
-		Flow.road_facts(strategy.scenario.roads, strategy.roads), strategy.chapter_values)
+		Flow.road_facts(strategy.scenario.roads, strategy.roads), strategy.chapter_values, strategy.retreat_route_status())
 
 
 # 変更を検査して下見に知らせる。作品の拠点や道は書き換えない。
@@ -811,6 +812,8 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		return "駐留上限を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("contracts", []).is_empty():
 		return "傭兵契約を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	if _preview_strategy == null and not changes.get("retreat_route_changes", []).is_empty():
+		return "撤退優先先を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and changes.get("road_access", []).size() > changes.get("roads", []).size():
 		return "道の開閉を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	var problem := _preview_strategy.apply_world_changes(changes) if _preview_strategy != null \
@@ -822,6 +825,10 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		lines.append("道路の下見　%s・%s（%s）" % [
 			_world_change_name("bases", row[0]), _world_change_name("bases", row[1]),
 			"開通" if row[2] else "封鎖"])
+	for row: Array in changes.get("retreat_route_changes", []):
+		lines.append("撤退優先先の下見　%s → %s（%s）" % [
+			_world_change_name("bases", row[0]), _world_change_name("bases", row[1]),
+			"追加" if row[2] else "解除"])
 	for row: Array in changes.get("battlefields", []):
 		var variant: String = "通常の地図" if row[1].is_empty() else row[1]
 		lines.append("戦場の下見　%s → %s" % [_world_change_name("bases", row[0]), variant])

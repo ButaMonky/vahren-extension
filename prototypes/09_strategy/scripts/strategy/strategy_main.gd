@@ -1064,7 +1064,7 @@ func _story_condition_world() -> Dictionary:
 	return StoryView.Flow.world_facts(core.bases.values(), core.persons.values(),
 		{"year": core.year, "month": core.month, "season": core.season().get("id"), "round": core.round_no},
 		core.factions, core.faction_relations, core.timed_truces,
-		StoryView.Flow.road_facts(core.scenario.roads, core.roads), core.chapter_values)
+		StoryView.Flow.road_facts(core.scenario.roads, core.roads), core.chapter_values, core.retreat_route_status())
 
 
 func _close_story() -> void:
@@ -1295,6 +1295,8 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 	elif res.get("retreat", false):
 		_label(vb, "退却しました", 20, Color(1, 0.7, 0.6))
 	var participants: Array = at["attackers"] + at["defenders"]
+	var displaced: Array = at["defenders"] if res["winner"] == "attack" else []
+	var reserves: Dictionary = at.get("reinforcements", {})
 	var rows := vb
 	if participants.size() > 12:
 		var scroll := ScrollContainer.new()
@@ -1316,6 +1318,11 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 			outcome = "　部隊が撤退" if s["leader"] else "　隊長が倒れ、生存兵が撤退"
 		elif not s["leader"]:
 			outcome = "　隊長が倒れ、生き残った兵は帰還" if int(s["troops"]) > 0 else "　隊長が倒れた"
+		if id in displaced and not reserves.has(id):
+			if p.base == at["to"] and p.faction.is_empty():
+				outcome += "　退却先なし"
+			elif p.base != at["to"] and core.bases.has(p.base):
+				outcome += "　退却先：%s" % core.bases[p.base].name
 		_label(rows, "%s（%s）　兵 %d → %d%s" % [p["name"], core.faction_name(String(p["faction"])) if p["faction"] != "" else "在野", before[id], int(s["troops"]), outcome], 18)
 		var form: Dictionary = res.get("awakenings", {}).get(id, {})
 		if not form.is_empty() and p.leader == form.get("unit") and p.get("battle_skill", "") == form.get("skill"):
