@@ -54,7 +54,55 @@ func _run() -> void:
 	_check(core.persons[red[0]].base == defended_base and core.persons[red[0]].troops == 1 and core.persons[red[0]].acted,
 		"守備側の援軍は敗北時も出発地を保つ")
 	_check(not core.persons[blue[2]].acted, "未到着の援軍は行動済みにならない")
+	_check_lost_origins()
 	_finish()
+
+
+func _check_lost_origins() -> void:
+	for mode: String in ["captured", "closed", "relocated", "waiting"]:
+		var core = StrategyData.make_core()
+		core.new_game(980)
+		var attack: Dictionary = core.make_attack(["p01"], "b15")
+		var fixture := _fixture(core, attack)
+		var id: String = fixture.attack[0]
+		var person: Dictionary = core.persons[id]
+		var origin: String = person.base
+		var refuge: String = core.persons[fixture.attack[1]].base
+		var ready: Dictionary = core.with_reinforcements(attack, "attack", [id])
+		# 戦果を受け取る時点では、章で出撃元の持ち主が変わっている。
+		core.bases[origin].owner = attack.defender
+		if mode == "captured":
+			core.roads[origin] = [refuge]
+		elif mode == "relocated":
+			person.base = refuge
+			core.roads[origin] = []
+		else:
+			core.roads[origin] = []
+		var result := {"winner": "defend", "timeout": true,
+			"survivors": {id: {"leader": true, "troops": 2}}}
+		if mode == "waiting":
+			result.survivors.clear()
+			result.undeployed_reserves = [id]
+		core.apply_battle(ready, result)
+		match mode:
+			"captured":
+				_check(person.base == refuge and person.faction == attack.attacker and person.troops == 2 and person.acted,
+					"出撃元を失った援軍は、つながった自領へ兵を連れて帰る")
+				var loaded = StrategyData.make_core()
+				var problem: String = loaded.from_dict(JSON.parse_string(JSON.stringify(core.to_dict())))
+				var saved_person: Dictionary = loaded.persons.get(id, {})
+				_check(problem.is_empty() and saved_person.get("base") == refuge
+					and saved_person.get("troops") == 2 and saved_person.get("acted", false),
+					"戦闘結果を保存して開き直しても帰還先と兵数が残る")
+			"closed":
+				_check(person.base == origin and person.faction.is_empty() and person.troops == 2,
+					"退却路がなければ遠い自領へ飛ばず、既存の在野扱いになる")
+			"relocated":
+				_check(person.base == refuge and person.faction == attack.attacker,
+					"章で有効な自領へ異動済みなら、その配置を尊重する")
+			"waiting":
+				_check(person.base == origin and person.faction == attack.attacker and not person.acted,
+					"未到着の援軍は戦果で異動させない")
 
 
 func _fixture(core, at: Dictionary) -> Dictionary:

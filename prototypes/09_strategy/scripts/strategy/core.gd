@@ -2137,8 +2137,25 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 		else:
 			add_log("%s は %s の守りを破れなかった" % [faction_name(a["attacker"]), tname])
 	for id in a["attackers"] + a["defenders"]:
-		persons[id].erase("fled")
+		var person: Dictionary = persons[id]
+		if reinforcements.has(id) and id not in waiting:
+			_return_reinforcement(person, reinforcements[id])
+		person.erase("fled")
 	_check_end()
+
+
+# 章で出撃元の持ち主が変わっても、援軍は相手の拠点に所属したままにならない。
+func _return_reinforcement(person: Dictionary, origin: String) -> void:
+	var fid: String = person.faction
+	if fid.is_empty() or not bases.has(origin):
+		return
+	var current: String = person.base
+	if is_base_visible(current) and bases[current].owner == fid:
+		return
+	if is_base_visible(origin) and bases[origin].owner == fid:
+		person.base = origin
+		return
+	_retreat(person, origin)
 
 
 func _gain_exp(p: Dictionary) -> void:
@@ -2178,8 +2195,8 @@ func retreat_destinations(from: String, fid: String) -> Array[String]:
 		var to: String = link[1]
 		if link[0] == from and is_base_visible(to) and bases[to]["owner"] == fid:
 			destinations.append(to)
-	for nb in roads[from]:
-		if bases[nb]["owner"] == fid:
+	for nb in roads.get(from, []):
+		if is_base_visible(nb) and bases[nb]["owner"] == fid:
 			destinations.append(nb)
 	return destinations
 
