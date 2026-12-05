@@ -780,6 +780,8 @@ func _preview_world_changes(changes: Dictionary) -> String:
 				return "勢力併合を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("economy", []).is_empty():
 		return "資金・雇用の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	if _preview_strategy == null and not changes.get("person_forms", []).is_empty():
+		return "人材の昇格を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("person_economy", []).is_empty():
 		return "人材の所持金の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("base_economy", []).is_empty():
@@ -848,6 +850,15 @@ func _preview_world_changes(changes: Dictionary) -> String:
 				var modes := {"allow": "許可", "block": "禁止", "standard": "標準"}
 				var unit_name := _preview_strategy.troop_name(row[2]) if _preview_strategy != null else String(row[2])
 				lines.append("雇用の下見　%s・%s → %s" % [faction_name, unit_name, modes[row[3]]])
+	var promoted_people := {}
+	for row: Array in changes.get("person_forms", []):
+		promoted_people[row[0]] = true
+	var battle_skills: Dictionary = scenario.get("battle_skills", {})
+	for id: String in promoted_people:
+		var person: Dictionary = _preview_strategy.persons[id]
+		var skill: String = person.get("battle_skill", "")
+		var skill_name: String = battle_skills.get(skill, {}).get("name", skill) if not skill.is_empty() else "兵種の既定の技"
+		lines.append("昇格の下見　%s → %s／%s" % [_world_change_name("persons", id), _preview_strategy.troop_name(person.leader), skill_name])
 	var paid_people := {}
 	for row: Array in changes.get("person_economy", []):
 		paid_people[row[1]] = true
