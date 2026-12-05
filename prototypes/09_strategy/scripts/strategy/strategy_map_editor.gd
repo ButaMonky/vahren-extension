@@ -1465,7 +1465,8 @@ func _open_effects() -> void:
 	window.scenario = doc.data
 	window.edited.connect(mark_dirty)
 	add_child(window)
-	window.popup_centered()
+	# 画面の 85% に収める（下の端が見えなくならないように、#842）。
+	window.popup_centered_clamped(Vector2i(820, 620), 0.85)
 
 
 # 人材から来た場合だけ、技を閉じると元の人材の窓に戻す。
