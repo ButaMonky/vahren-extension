@@ -219,7 +219,7 @@ vec2 sphere_push(vec2 p, vec4 s) {
 		dist = 1.0;
 	}
 	float inner = s.z * (1.0 - sphere_feather);
-	float w = 1.0 - smoothstep(inner, s.z, dist);
+	float w = inner < s.z ? 1.0 - smoothstep(inner, s.z, dist) : (dist < s.z ? 1.0 : 0.0);
 	return d / dist * s.w * w;
 }
 
