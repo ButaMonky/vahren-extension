@@ -1,0 +1,102 @@
+{
+  "format": "vahren-gimmick",
+  "version": 1,
+  "name": "手前やられの見本",
+  "start": {"type": "time", "t": 0},
+  "tracks": [
+    {
+      "type": "cutscene",
+      "at": 5,
+      "shot_name": "手前やられ",
+      "cutscene_order": 0,
+      "shot": {
+        "duration": 3.15,
+        "layer_order": "free",
+        "markers": [
+          {"kind": "label", "name": "飛来", "time": 0},
+          {"kind": "label", "name": "衝突", "time": 0.35},
+          {"kind": "label", "name": "ずり落ち", "time": 1.95}
+        ],
+        "tracks": [
+          {
+            "id": "slam",
+            "name": "飛来",
+            "kind": "portrait",
+            "source": "res://library/共通/motions/temae_yarare_sample/motion.json",
+            "start": 0,
+            "end": 0.35,
+            "properties": {"clip": "slam", "expression": "", "facing": "near"},
+            "keys": {
+              "x": [[0, 1460, "in"], [0.19, 1320, "in"], [0.35, 1010]],
+              "y": [[0, 352, "in"], [0.20, 407, "in"], [0.35, 500]],
+              "scale": [[0, 0.105, "in"], [0.18, 0.23, "in"], [0.35, 0.64]]
+            }
+          },
+          {
+            "id": "stuck",
+            "name": "張り付き",
+            "kind": "portrait",
+            "source": "res://library/共通/motions/temae_yarare_sample/motion.json",
+            "start": 0.35,
+            "end": 1.95,
+            "properties": {"x": 1010, "y": 500, "scale": 0.64, "clip": "stuck", "expression": "ouch", "facing": "near"}
+          },
+          {
+            "id": "slide",
+            "name": "ずり落ち",
+            "kind": "portrait",
+            "source": "res://library/共通/motions/temae_yarare_sample/motion.json",
+            "start": 1.95,
+            "end": 3.15,
+            "properties": {"scale": 0.64, "clip": "slide", "expression": "dizzy", "facing": "near"},
+            "keys": {
+              "x": [[0, 1010, "in"], [0.65, 973, "in"], [1.2, 891]],
+              "y": [[0, 500, "in"], [0.65, 669, "in"], [1.2, 1760]],
+              "expression": [[0, "dizzy", "step"], [0.76, "blush", "step"]]
+            }
+          },
+          {
+            "id": "glass_crack",
+            "name": "ガラスのひび",
+            "kind": "portrait",
+            "source": "res://library/共通/motions/temae_yarare_sample/glass_crack.png",
+            "start": 0.35,
+            "end": 3.15,
+            "properties": {"x": 628, "y": 758, "scale": 1.16},
+            "keys": {
+              "opacity": [[0, 0, "out"], [0.06, 0.94], [1.6, 0.94, "inout"], [2.8, 0]]
+            }
+          },
+          {
+            "id": "impact_white",
+            "name": "衝突の白い光",
+            "kind": "effect",
+            "start": 0.35,
+            "end": 0.55,
+            "properties": {"color": "#ffffffff"},
+            "keys": {
+              "opacity": [[0, 0, "out"], [0.06, 1, "out"], [0.2, 0]]
+            }
+          },
+          {
+            "id": "impact_shake",
+            "name": "衝突の揺れ",
+            "kind": "camera_shake",
+            "start": 0.35,
+            "end": 0.71,
+            "shake": {"strength": 36, "frequency": 13, "decay": 82}
+          },
+          {
+            "id": "ko_glass_hit",
+            "name": "ko_glass_hit",
+            "kind": "audio",
+            "start": 0.35,
+            "end": 0.7,
+            "audio_group": "sfx",
+            "source": ""
+          }
+        ]
+      }
+    }
+  ]
+}
