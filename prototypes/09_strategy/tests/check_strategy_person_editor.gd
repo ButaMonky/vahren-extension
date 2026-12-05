@@ -20,7 +20,11 @@ func _run() -> void:
 	var editor := Editor.new()
 	root.add_child(editor)
 	await process_frame
-	_check(_press(editor, "新規") and editor.doc.data.persons.is_empty(), "新規の作品から始める")
+	if not _check(_press(editor, "新規") and preload("res://tests/strategy_menu_test_input.gd").start_blank_world(editor)
+			and editor.doc.data.persons.is_empty(), "背景に白紙を選び、新規の作品から始める"):
+		_finish()
+		return
+	await process_frame
 	if not _check(_press(editor, "人材…"), "戦略地図から人材を作る画面へ入る"):
 		_finish()
 		return
