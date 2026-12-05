@@ -91,6 +91,9 @@ var _preview_stops := PackedFloat64Array()
 var _preview_waits := PackedFloat64Array()
 var _skip_waits: CheckBox
 var _settings_open := false
+var _expression_parameters_open := true
+var _expression_parameter_serial := 0
+var _expression_parameter_clipboard := {}
 var _lifetime_open := false
 var _audio_mix_open := false
 var _audio_source_end_info: Label
@@ -938,7 +941,7 @@ class Timeline extends Control:
 		if pixel(track.end) >= LABELS:
 			draw_line(Vector2(maxf(LABELS, pixel(track.start)), top + 11),
 				Vector2(pixel(track.end), top + 11), Color("#597489"))
-		draw_string(font, Vector2(23, top + 17), workbench._property_title(prop, track.kind), 0, LABELS - 35, 14, Color.WHITE)
+		draw_string(font, Vector2(23, top + 17), workbench._property_title(prop, track.kind, track), 0, LABELS - 35, 14, Color.WHITE)
 		var keys: Array = track.get("keys", {}).get(prop, [])
 		var origin := Cuts.key_origin(track)
 		for index in keys.size():
@@ -2175,7 +2178,12 @@ func _preview_track_label(track: Dictionary) -> String:
 	return kind + " · " + track_title(track)
 
 
-func _property_title(prop: String, kind: String) -> String:
+func _property_title(prop: String, kind: String, track := {}) -> String:
+	if kind == "portrait":
+		var parameter := Cuts.expression_parameter(track, prop)
+		if not parameter.is_empty():
+			var label := "動き" if Cuts.is_expression_motion_channel(prop) else "位置（%）"
+			return "%s・%s" % [parameter.name, label]
 	if REGION_EFFECTS.has(kind):
 		return REGION_EFFECTS[kind].fields[prop][0]
 	if kind == Cuts.COMPOSITION and Cuts.COMPOSITION_FIELDS.has(prop):
@@ -2472,7 +2480,7 @@ func _rebuild_frame_table() -> void:
 		var item := _frame_table.create_item(root)
 		var key: Array = key_map[entry[1]][entry[2]]
 		item.set_text(0, "%.3f" % entry[0])
-		item.set_text(1, _property_title(entry[1], track.kind))
+		item.set_text(1, _property_title(entry[1], track.kind, track))
 		item.set_text(2, str(key[1]))
 		item.set_text(3, Terms.text("motion." + String(key[2] if key.size() > 2 else "linear")))
 		item.set_metadata(0, entry)
@@ -2571,6 +2579,8 @@ func _rebuild() -> void:
 		_rebuild())
 	if _settings_open:
 		_track_settings(track)
+	if track.kind == "portrait":
+		_expression_parameter_settings(track)
 	var names := {}
 	var schema: Dictionary = Cuts.channels_for(track)
 	if schema.is_empty():
@@ -2582,7 +2592,7 @@ func _rebuild() -> void:
 		channel = schema.keys()[0]
 		selected_key = -1
 	for id: String in schema:
-		names[id] = _property_title(id, track.kind)
+		names[id] = _property_title(id, track.kind, track)
 	var channel_picker := _pick("項目", names, channel, func(id: String):
 		channel = id
 		selected_key = -1
@@ -2592,6 +2602,13 @@ func _rebuild() -> void:
 		channel_picker.name = &"StoryAudioChannel"
 	elif track.kind == "caption":
 		channel_picker.name = &"StoryCaptionChannel"
+	elif track.kind == "portrait":
+		channel_picker.name = &"StoryPortraitChannel"
+		channel_picker.fit_to_longest_item = false
+		channel_picker.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		var ids := names.keys()
+		for i in ids.size():
+			channel_picker.set_item_metadata(i, ids[i])
 	# 古い帯では設定が省略される。実際に入力したときだけ帯に書き戻す。
 	var prop := channel
 	var base = _base_value(track, prop, schema[prop])
@@ -2647,7 +2664,7 @@ func _rebuild() -> void:
 				key_picker.set_item_text(key_picker.selected, _caption_key_label(Cuts.key_origin(track) + float(key[0]), prop, v))
 			elif channel == "pan":
 				key_picker.set_item_text(key_picker.selected, "%.2f 秒　%+.1f" % [Cuts.key_origin(track) + float(key[0]), v])
-			elif channel in ["strength", "silhouette"]:
+			elif channel in ["strength", "silhouette"] or Cuts.is_expression_progress_channel(channel):
 				key_picker.set_item_text(key_picker.selected, "%.2f 秒　%.2f%%" % [Cuts.key_origin(track) + float(key[0]), v])
 			_changed("キーの値を変更"))
 		if not Cuts.is_discrete_channel(channel, base):
@@ -2895,6 +2912,173 @@ func _track_settings(track: Dictionary) -> void:
 	if track.kind == "caption":
 		var hint := _label("位置は舞台の左上が起点です。行幅0は手動改行のみ、文字送り0は全文表示です。")
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+# 立ち絵の表情項目を並べ、対応する動きと位置の編集へ移る。
+func _expression_parameter_settings(track: Dictionary) -> void:
+	var toggle := _button(_fields, ("▾" if _expression_parameters_open else "▸") + " 名前付きの表情", func():
+		_expression_parameters_open = not _expression_parameters_open
+		_rebuild())
+	toggle.name = &"StoryExpressionParameters"
+	if not _expression_parameters_open:
+		return
+	var parameters: Array = track.get("expression_parameters", [])
+	for parameter: Dictionary in parameters:
+		var id: String = parameter.id
+		var row := HBoxContainer.new()
+		_fields.add_child(row)
+		var field := LineEdit.new()
+		field.name = "StoryExpressionParameterName_" + id
+		field.text = parameter.name
+		field.max_length = Cuts.EXPRESSION_PARAMETER_NAME_MAX
+		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		field.custom_minimum_size.x = 90
+		field.tooltip_text = "タイムラインの項目名です。Enter または欄を離れると確定します。"
+		row.add_child(field)
+		field.text_submitted.connect(func(_value: String): _rename_expression_parameter(track, parameter, field))
+		field.focus_exited.connect(_rename_expression_parameter.bind(track, parameter, field))
+		var motion := _button(row, "動き", _select_expression_channel.bind(Cuts.expression_motion_channel(id)))
+		motion.name = "StoryExpressionParameterMotion_" + id
+		motion.tooltip_text = "この表情に使う、ボーン素材の動きを選びます。"
+		var progress := _button(row, "位置", _select_expression_channel.bind(Cuts.expression_progress_channel(id)))
+		progress.name = "StoryExpressionParameterProgress_" + id
+		progress.tooltip_text = "動きのどの位置を使うかを 0〜100％ で指定します。"
+		var remove := _button(row, "削除", _remove_expression_parameter.bind(track, id))
+		remove.name = "StoryExpressionParameterRemove_" + id
+		remove.tooltip_text = "この表情と、動き・位置のキーを消します。元に戻せます。"
+	var actions := HBoxContainer.new()
+	_fields.add_child(actions)
+	var add := _button(actions, "＋ 表情項目", _add_expression_parameter.bind(track))
+	add.name = &"StoryExpressionParameterAdd"
+	_action_state(add, "一つの立ち絵に %d 項目までです。" % Cuts.EXPRESSION_PARAMETERS_MAX
+		if parameters.size() >= Cuts.EXPRESSION_PARAMETERS_MAX else "", "眉や頬など、個別に動かす項目を作ります。")
+	var copy := _button(actions, "項目をコピー", _copy_expression_parameters.bind(track))
+	copy.name = &"StoryExpressionParameterCopy"
+	_action_state(copy, "先に表情項目を作ってください。" if parameters.is_empty() else "",
+		"同じボーン素材の別の立ち絵で使うため、名前と基本値をコピーします。")
+	var paste := _button(actions, "取り込む", _paste_expression_parameters.bind(track))
+	paste.name = &"StoryExpressionParameterPaste"
+	_action_state(paste, _expression_paste_problem(track), "名前と基本値を取り込みます。時間上のキーは含みません。")
+
+
+# 名前を変えても、項目の ID とそれに属するキーは残す。
+func _rename_expression_parameter(track: Dictionary, parameter: Dictionary, field: LineEdit) -> void:
+	if not field.is_inside_tree() or not is_same(_current(), track):
+		return
+	var name_text := field.text.strip_edges()
+	if name_text.is_empty() or _expression_name_taken(track.get("expression_parameters", []), name_text, parameter.id):
+		field.text = parameter.name
+		_show_track_status("空欄や、同じ立ち絵ですでに使われている名前は使えません。")
+		return
+	field.text = name_text
+	if parameter.name == name_text:
+		return
+	var before := _edit_view()
+	parameter.name = name_text
+	var picker := _fields.find_child("StoryPortraitChannel", true, false) as OptionButton
+	if picker != null:
+		for i in picker.item_count:
+			var id: String = picker.get_item_metadata(i)
+			picker.set_item_text(i, _property_title(id, track.kind, track))
+	_show_track_status("")
+	_changed("表情項目の名前を変更", before)
+
+
+# 名前は文字の大文字・小文字を区別せず、一つの立ち絵の中で重ねない。
+func _expression_name_taken(parameters: Array, name_text: String, except_id := "") -> bool:
+	for parameter: Dictionary in parameters:
+		if parameter.id != except_id and String(parameter.name).nocasecmp_to(name_text) == 0:
+			return true
+	return false
+
+
+# 追加後は、その表情に使う動きをすぐ選べる。
+func _add_expression_parameter(track: Dictionary) -> void:
+	var parameters: Array = track.get("expression_parameters", [])
+	if parameters.size() >= Cuts.EXPRESSION_PARAMETERS_MAX:
+		return
+	var before := _edit_view()
+	var ids := {}
+	for parameter: Dictionary in parameters:
+		ids[parameter.id] = true
+	_expression_parameter_serial += 1
+	while ids.has("axis_%d" % _expression_parameter_serial):
+		_expression_parameter_serial += 1
+	var id := "axis_%d" % _expression_parameter_serial
+	var number := parameters.size() + 1
+	while _expression_name_taken(parameters, "表情 %d" % number):
+		number += 1
+	parameters.append({"id": id, "name": "表情 %d" % number})
+	track.expression_parameters = parameters
+	_select_expression_channel(Cuts.expression_motion_channel(id))
+	_changed("表情項目を追加", before)
+
+
+# 対応する基本値とキーも消して、存在しない項目を帯に残さない。
+func _remove_expression_parameter(track: Dictionary, id: String) -> void:
+	var before := _edit_view()
+	var parameters: Array = track.expression_parameters.filter(func(parameter: Dictionary): return parameter.id != id)
+	for prop in [Cuts.expression_motion_channel(id), Cuts.expression_progress_channel(id)]:
+		track.get("properties", {}).erase(prop)
+		track.get("keys", {}).erase(prop)
+	if parameters.is_empty():
+		track.erase("expression_parameters")
+	else:
+		track.expression_parameters = parameters
+	_rebuild()
+	_changed("表情項目を削除", before)
+
+
+# 同じ帯の中で、動きまたは位置の項目を選ぶ。
+func _select_expression_channel(prop: String) -> void:
+	channel = prop
+	selected_key = -1
+	_rebuild()
+	_sync_timeline()
+
+
+# コピーはこの編集画面の中だけに保持し、元の帯の時間とキーは持ち込まない。
+func _copy_expression_parameters(track: Dictionary) -> void:
+	var base: Dictionary = track.get("properties", {})
+	var values := {}
+	for parameter: Dictionary in track.expression_parameters:
+		for prop in [Cuts.expression_motion_channel(parameter.id), Cuts.expression_progress_channel(parameter.id)]:
+			if base.has(prop):
+				values[prop] = base[prop]
+	_expression_parameter_clipboard = {"source": _expression_rig_source(track),
+		"parameters": track.expression_parameters.duplicate(true), "values": values}
+	_rebuild()
+	_show_track_status("表情項目をコピーしました。")
+
+
+# 素材の参照先が同じ立ち絵だけに取り込める。
+func _expression_rig_source(track: Dictionary) -> String:
+	var source := String(track.get("source", ""))
+	return Rig.image_path(Canvas.SOURCE_BASE, source).simplify_path() if source.get_extension().to_lower() == "json" else ""
+
+
+func _expression_paste_problem(track: Dictionary) -> String:
+	if _expression_parameter_clipboard.is_empty():
+		return "先に元の立ち絵で表情項目をコピーしてください。"
+	if not track.get("expression_parameters", []).is_empty():
+		return "表情項目のない立ち絵を選んでください。"
+	var source := _expression_rig_source(track)
+	if source.is_empty() or source != _expression_parameter_clipboard.source:
+		return "同じボーン素材を使う立ち絵へ取り込めます。"
+	return ""
+
+
+# 取り込んだ設定は一回の操作で元に戻せる。
+func _paste_expression_parameters(track: Dictionary) -> void:
+	if not _expression_paste_problem(track).is_empty():
+		return
+	var before := _edit_view()
+	track.expression_parameters = _expression_parameter_clipboard.parameters.duplicate(true)
+	var base: Dictionary = track.get("properties", {})
+	base.merge(_expression_parameter_clipboard.values, true)
+	track.properties = base
+	_select_expression_channel(Cuts.expression_motion_channel(track.expression_parameters[0].id))
+	_changed("表情項目を取り込む", before)
 
 
 # 共有素材を選んだ時点のタイミングと、名前付き区間を帯に保存する。
@@ -5501,7 +5685,7 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 			var high := 1.0 if channel == "opacity" else 10000.0
 			_number(title, value, low, high, callback).name = name
 	elif value is String:
-		if channel in Cuts.EXPRESSION_MOTION_CHANNELS:
+		if Cuts.is_expression_motion_channel(channel):
 			var options: Dictionary = _canvas.expression_motion_options(_current().get("source", ""))
 			if not options.has(value):
 				options[value] = value + "（素材にありません）"
@@ -5520,7 +5704,7 @@ func _value(title: String, value: Variant, callback: Callable) -> void:
 			_color_input(title, value, callback)
 		else:
 			_text(title, value, callback)
-	elif channel in Cuts.EXPRESSION_PROGRESS_CHANNELS:
+	elif Cuts.is_expression_progress_channel(channel):
 		var field := _number(title, value, 0, 100, callback, 0.1)
 		field.name = channel.to_pascal_case() + ("KeyValue" if title == "キーの値" else "BaseValue")
 		field.suffix = "%"
