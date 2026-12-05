@@ -9,7 +9,7 @@ const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択�
 const LUA_SOURCE_LIMIT := 65536
 const BATTLE_OBJECTIVE_LENGTH := 64
 const EVALUATE := r"""
-local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions, person_factions, contract_months, road_status, battlefield_variants, base_incomes, garrison_capacities, garrison_counts, fortification_values, person_units, person_economy_facts, person_battle_skills, person_battle_stats, battle_bonus_fields, person_levels, base_visibility, chapter_hidden, chapter_values, battle_signals, retreat_route_status = ...
+local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions, person_factions, contract_months, road_status, battlefield_variants, base_incomes, garrison_capacities, garrison_counts, fortification_values, person_units, person_economy_facts, person_battle_skills, person_battle_stats, battle_bonus_fields, person_levels, base_visibility, chapter_hidden, chapter_values, battle_signals, retreat_route_status, battle_people = ...
 local env = {
     faction_id = function() return faction end,
     choice_value = function() return chosen end,
@@ -17,6 +17,12 @@ local env = {
     battle_withdrew = function() return withdrew end,
     battle_timed_out = function() return timed_out end,
     battle_signal = function(id) return type(id) == "string" and battle_signals[id] == true end,
+    battle_person_state = function(id)
+        if type(id) ~= "string" or id == "" then return "absent" end
+        local state = battle_people[id]
+        if state == "alive" or state == "defeated" or state == "withdrawn" then return state end
+        return "absent"
+    end,
     base_owner = function(id) return base_owners[id] end,
     base_is_visible = function(id) return base_visibility[id] end,
     chapter_value = function(id) return chapter_values[id] end,
@@ -470,7 +476,7 @@ func choose(index: int) -> bool:
 
 
 # 時間切れと手動撤退の専用の行き先を使う。未指定なら勝敗の場面へ進む。
-func resolve_battle(won: bool, withdrew := false, timed_out := false, signals: Array = []) -> bool:
+func resolve_battle(won: bool, withdrew := false, timed_out := false, signals: Array = [], people: Dictionary = {}) -> bool:
 	var node := current()
 	if not problem.is_empty() or node.get("kind", "") != "battle":
 		return false
@@ -481,6 +487,10 @@ func resolve_battle(won: bool, withdrew := false, timed_out := false, signals: A
 		context.erase("battle_signals")
 	else:
 		context["battle_signals"] = signals.duplicate()
+	if people.is_empty():
+		context.erase("battle_people")
+	else:
+		context["battle_people"] = people.duplicate()
 	if manual:
 		context["battle_withdrawn"] = true
 	else:
@@ -757,6 +767,7 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 		for id: Variant in recorded:
 			if id is String:
 				signals[id] = true
+	var people: Variant = facts.get("battle_people", {})
 	var arguments := [source, String(facts.get("faction", "")),
 		String(facts.get("choice", "")), String(facts.get("battle", "")),
 		world.get("base_owners", {}), world.get("person_bases", {}),
@@ -769,7 +780,7 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 		world.get("fortification_values", {}), world.get("person_units", {}), world.get("person_economy_facts", {"money": {}, "merits": {}, "trust": {}}),
 		world.get("person_battle_skills", {}), world.get("person_battle_bonuses", {}), Equipment.BONUSES,
 		world.get("person_levels", {}), world.get("base_visibility", {}), world.get("chapter_hidden", {}), world.get("chapter_values", {}), signals,
-		world.get("retreat_route_status", {})]
+		world.get("retreat_route_status", {}), people if people is Dictionary else {}]
 	var result = lua.do_string(EVALUATE, arguments)
 	if effect and result is Dictionary:
 		# Luaの空の表は辞書、要素のある並びは配列で返る。
