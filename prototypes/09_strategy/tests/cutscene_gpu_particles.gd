@@ -30,10 +30,10 @@ func _run() -> void:
 
 	var word := await _text("RIVE", 160)
 	var opaque := _opaque_count(word.get_image(), 2)
-	var settings := {"source": {"kind": "image", "step": 2, "wipe": {"angle": 90, "start": 0.2, "duration": 1.6, "feather": 0.15}},
-		"lifetime": 1.4, "lifetime_variation": 40, "speed": 260, "speed_variation": 60, "angle": 280, "spread": 30,
-		"gravity": -30, "drag": 0.8, "turbulence": 90, "turbulence_scale": 1.2, "size": 2, "size_end": 1, "stretch": 1.5,
-		"color": "#ffffffff", "use_source_color": false, "fade_out": 60, "seed": 7}
+	var settings := {"emitter": {"kind": "image", "step": 2, "wipe": {"angle": 90, "start": 0.2, "duration": 1.6, "feather": 0.15}},
+		"life": 1.4, "life_random": 40, "velocity": 260, "velocity_random": 60, "direction": "directional", "angle": 280, "spread": 30,
+		"gravity": -30, "air_resistance": 0.8, "turbulence": {"position": 90, "scale": 1.2}, "size": 2, "size_over_life": [[0, 1], [1, 0.5]],
+		"stretch": 1.5, "color": "#ffffffff", "use_source_color": false, "opacity_over_life": [[0, 1], [0.4, 1], [1, 0]], "seed": 7}
 	_check(Particles.validate(settings) == "", "設定の検査が通る")
 	var holder := Node2D.new()
 	holder.position = Vector2(560, 120)
@@ -80,28 +80,172 @@ func _run() -> void:
 	burst.position = Vector2(480, 200)
 	_vp.add_child(burst)
 	var started := Time.get_ticks_msec()
-	burst.setup({"source": {"kind": "point"}, "count": 10000, "duration": 0, "lifetime": 1.2, "speed": 300, "speed_variation": 90,
-		"spread": 360, "gravity": 200, "drag": 1.2, "shape": "circle", "size": 3, "color": "#ffb040ff", "color_end": "#ff2000ff", "blend": "add", "seed": 3})
+	burst.setup({"behavior": "explode", "count": 10000, "life": 1.2, "velocity": 300, "velocity_random": 90,
+		"gravity": 200, "air_resistance": 1.2, "shape": "circle", "size": 3, "color_mode": "over_life",
+		"gradient": [[0, "#ffb040"], [1, "#ff2000"]], "blend": 100, "seed": 3})
 	var built := Time.get_ticks_msec() - started
 	_check(burst.count == 10000, "点から1万粒")
 	var b := await _shot(burst, 0.4)
 	var lit := _bright_count(b, Rect2i(Vector2i.ZERO, VIEW))
 	_check(lit > 2000, "爆発の粒が広がって見える（明るい画素 %d）" % lit)
-	_check(b.get_pixel(480, 200).r > b.get_pixel(480, 200).b, "色は橙から赤へ")
+	var sum := Color(0, 0, 0)
+	for y in range(0, VIEW.y, 4):
+		for x in range(0, VIEW.x, 4):
+			var px := b.get_pixel(x, y)
+			if px.r > 0.3:
+				sum += px
+	_check(sum.r > sum.g * 1.2 and sum.r > sum.b * 1.5, "色は橙から赤へ（赤みが強い）")
 	print("    1万粒を作る時間：%d ms" % built)
 	burst.queue_free()
 	var big := Particles.new()
 	_vp.add_child(big)
 	started = Time.get_ticks_msec()
-	big.setup({"source": {"kind": "rect", "width": 900, "height": 300}, "count": 100000, "duration": 2, "lifetime": 1.0, "speed": 30, "size": 1})
+	big.setup({"emitter": {"kind": "box", "width": 900, "height": 300}, "rate": 50000, "duration": 2, "life": 1.0, "velocity": 30, "size": 1})
 	print("    10万粒を作る時間：%d ms" % (Time.get_ticks_msec() - started))
-	_check(big.count == 100000, "10万粒でも作れる")
+	_check(big.count >= 99990, "10万粒でも作れる（%d 粒）" % big.count)
 	big.queue_free()
-	_check(Particles.validate({"source": {"kind": "spiral"}}) != "", "検査：知らない出どころは弾く")
-	_check(Particles.validate({"count": 999999}) != "", "検査：粒の数の上限")
+	_check(Particles.validate({"emitter": {"kind": "spiral"}}) != "", "検査：知らない発生源は弾く")
+	_check(Particles.validate({"behavior": "explode", "count": 999999}) != "", "検査：粒の数の上限")
+	_check(Particles.validate({"gradient": [[0, "red?"]]}) != "", "検査：グラデーションの色")
+	_check(Particles.validate({"size_over_life": [[2, 1]]}) != "", "検査：曲線の位置は 0〜1")
+	await _ae_features()
 	print("GPU の粒　成功 %d、失敗 %d" % [_passed, _failed])
 	await process_frame
 	quit(0 if _failed == 0 else 1)
+
+
+# AE（Particular）の項目にそろえた機能。
+func _ae_features() -> void:
+	var bg_dark := Color("#1d3a2a")
+	# 1粒だけの爆発で、寿命の曲線（大きさ・濃さ・色）を確かめる。
+	var one := _spawn({"behavior": "explode", "count": 1, "velocity": 0, "life": 1.0, "size": 60,
+		"size_over_life": [[0, 1], [1, 0.2]], "opacity_over_life": [[0, 1], [1, 0.3]],
+		"color_mode": "over_life", "gradient": [[0, "#ff0000"], [1, "#0000ff"]]})
+	var early := await _shot(one, 0.05)
+	var late := await _shot(one, 0.9)
+	_check(_changed(early, bg_dark) > _changed(late, bg_dark) * 3, "大きさの曲線：終わりほど小さい（%d → %d 画素）" % [_changed(early, bg_dark), _changed(late, bg_dark)])
+	var ce := early.get_pixel(480, 200)
+	var cl := late.get_pixel(480, 200)
+	_check(ce.r > 0.8 and cl.b > cl.r, "色の曲線：赤から青へ（%s → %s）" % [ce, cl])
+	_check(absf(cl.b - 0.3 * 1.0 - (1.0 - 0.3) * bg_dark.b) < 0.15, "濃さの曲線：終わりは 30%%（%s）" % cl)
+	one.queue_free()
+	# 加算：重なると明るくなる。
+	var stack := _spawn({"behavior": "explode", "count": 20, "velocity": 0, "life": 1.0, "size": 30, "color": "#402010", "blend": 100})
+	var added := await _shot(stack, 0.5)
+	_check(added.get_pixel(480, 200).r > 0.9, "加算：20 粒重なると明るくなる（%s）" % added.get_pixel(480, 200))
+	stack.queue_free()
+	var normal := _spawn({"behavior": "explode", "count": 20, "velocity": 0, "life": 1.0, "size": 30, "color": "#402010"})
+	var mixed := await _shot(normal, 0.5)
+	_check(absf(mixed.get_pixel(480, 200).r - 0.25) < 0.05, "ふつう：重なっても同じ色")
+	normal.queue_free()
+	# 向き：outwards は中心から外へ。
+	var out := _spawn({"behavior": "explode", "count": 400, "emitter": {"kind": "ellipse", "width": 60, "height": 60},
+		"direction": "outwards", "spread": 0, "velocity": 300, "life": 1.0, "size": 3})
+	var spread_img := await _shot(out, 0.4)
+	_check(_changed(spread_img, bg_dark, Rect2i(440, 160, 80, 80)) < 30 and _changed(spread_img, bg_dark) > 200, "外向き：中心のまわりは空き、外へ広がる")
+	out.queue_free()
+	# 重力と床：床より下へは行かない、跳ね返る。
+	var drop := _spawn({"behavior": "explode", "count": 1, "velocity": 0, "life": 3.0, "size": 10, "gravity": 800,
+		"floor": {"mode": "bounce", "y": 120, "bounce": 60}}, Vector2(480, 60))
+	var lowest := 0
+	var went_up := false
+	var prev_y := -1
+	for f in 30:
+		var img := await _shot(drop, f * 0.05)
+		var y := _particle_y(img, bg_dark)
+		lowest = maxi(lowest, y)
+		if prev_y >= 0 and y < prev_y - 2 and f > 5:
+			went_up = true
+		prev_y = y
+	_check(lowest <= 60 + 120 + 6, "床（y=120）より下へは行かない（いちばん下 %d）" % lowest)
+	_check(went_up, "床で跳ね返る")
+	drop.queue_free()
+	var stick := _spawn({"behavior": "explode", "count": 1, "velocity": 0, "life": 3.0, "size": 10, "gravity": 800,
+		"floor": {"mode": "kill", "y": 120}}, Vector2(480, 60))
+	var gone := await _shot(stick, 1.0)
+	_check(_changed(gone, bg_dark) == 0, "床で消える（kill）")
+	stick.queue_free()
+	# 球の場：中心のまわりの粒を押しのける。
+	var field := _spawn({"behavior": "explode", "count": 3000, "emitter": {"kind": "box", "width": 400, "height": 300},
+		"velocity": 0, "life": 2.0, "size": 3, "spheres": [{"x": 0, "y": 0, "radius": 60, "strength": 80}], "sphere_feather": 10})
+	var pushed := await _shot(field, 0.5)
+	_check(_changed(pushed, bg_dark, Rect2i(460, 180, 40, 40)) < 10 and _changed(pushed, bg_dark, Rect2i(300, 80, 60, 60)) > 50, "球の場：真ん中が空く（%d と %d）" % [_changed(pushed, bg_dark, Rect2i(460, 180, 40, 40)), _changed(pushed, bg_dark, Rect2i(300, 80, 60, 60))])
+	field.queue_free()
+	# 空気の乱れ：形が変わり、同じ時刻なら同じ形。
+	var calm_cfg := {"behavior": "explode", "count": 2000, "emitter": {"kind": "box", "width": 400, "height": 200}, "velocity": 0, "life": 3.0, "size": 2}
+	var calm := _spawn(calm_cfg)
+	var c1 := await _shot(calm, 1.5)
+	calm.queue_free()
+	var stormy_cfg := calm_cfg.duplicate(true)
+	stormy_cfg.turbulence = {"position": 60, "scale": 1, "evolution_speed": 1}
+	var stormy := _spawn(stormy_cfg)
+	var s1 := await _shot(stormy, 1.5)
+	var s0 := await _shot(stormy, 0.2)
+	var s2 := await _shot(stormy, 1.5)
+	_check(not _same(c1, s1) and _same(s1, s2), "空気の乱れ：形が揺れ、同じ時刻なら同じ形")
+	stormy.queue_free()
+	# 発生数のキー：0〜1 秒で 0→200 個/秒 なら、およそ 100 粒。
+	var ramp := Particles.new()
+	_vp.add_child(ramp)
+	ramp.setup({"rate_keys": [[0, 0], [1, 200]], "duration": 1.0})
+	_check(absi(ramp.count - 100) <= 2, "発生数のキーで数が変わる（%d 粒）" % ramp.count)
+	ramp.queue_free()
+	# 発生源が動く：速さを引き継ぐと、粒は発生源の進む向きへ流れる。
+	var centers := []
+	for factor in [0, 50]:
+		var moving := _spawn({"rate": 200, "duration": 1.0, "position_keys": [[0, -300, 0], [1, 300, 0]], "velocity": 0,
+			"velocity_from_motion": factor, "life": 2.0, "size": 4})
+		centers.append(_center_x(await _shot(moving, 1.5), bg_dark))
+		moving.queue_free()
+	_check(centers[1] > centers[0] + 50, "発生源の動きの速さを粒へ引き継ぐ（真ん中 %d → %d）" % centers)
+	# 形：光る丸と星も描ける。
+	for shape: String in ["glow", "star", "sphere"]:
+		var shaped := _spawn({"behavior": "explode", "count": 1, "velocity": 0, "life": 1.0, "size": 40, "shape": shape, "color": "#ffe080"})
+		var img := await _shot(shaped, 0.5)
+		_check(_changed(img, bg_dark) > 100, "形「%s」を描ける" % shape)
+		shaped.queue_free()
+
+
+func _spawn(settings: Dictionary, at := Vector2(480, 200)) -> Node2D:
+	var p := Particles.new()
+	p.position = at
+	_vp.add_child(p)
+	p.setup(settings)
+	return p
+
+
+func _changed(image: Image, bg: Color, rect := Rect2i(0, 0, 960, 400)) -> int:
+	var n := 0
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var c := image.get_pixel(x, y)
+			if absf(c.r - bg.r) + absf(c.g - bg.g) + absf(c.b - bg.b) > 0.06:
+				n += 1
+	return n
+
+
+func _center_x(image: Image, bg: Color) -> int:
+	var sum := 0
+	var n := 0
+	for y in range(0, image.get_height(), 2):
+		for x in range(0, image.get_width(), 2):
+			var c := image.get_pixel(x, y)
+			if absf(c.r - bg.r) + absf(c.g - bg.g) + absf(c.b - bg.b) > 0.06:
+				sum += x
+				n += 1
+	return sum / n if n > 0 else -1
+
+
+func _particle_y(image: Image, bg: Color) -> int:
+	var sum := 0
+	var n := 0
+	for y in image.get_height():
+		for x in range(470, 491):
+			var c := image.get_pixel(x, y)
+			if absf(c.r - bg.r) + absf(c.g - bg.g) + absf(c.b - bg.b) > 0.06:
+				sum += y
+				n += 1
+	return sum / n if n > 0 else -1
 
 
 func _shot(p: Node, t: float) -> Image:
