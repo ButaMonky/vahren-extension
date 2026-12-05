@@ -14,6 +14,9 @@ static func apply_person(squad: Dictionary, person: Dictionary, skills: Dictiona
 		var followup := CombatSkill.resolve_impact_followup(skill, skills, catalog)
 		if not followup.is_empty():
 			squad["leader_impact_followup"] = followup
+	var personal: Variant = person.get("battle_bonuses", {})
+	if personal is Dictionary and not personal.is_empty() and Equipment.bonuses_problem(personal).is_empty():
+		squad["leader_battle_bonuses"] = personal.duplicate()
 	var gear := Equipment.resolve(person.get("equipment", {}), equipment)
 	if not gear.is_empty():
 		squad["leader_equipment"] = gear.duplicate(true)

@@ -344,6 +344,9 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 	for person in value.persons:
 		if not person is Dictionary or not _optional_base(person, "base", bases):
 			return "人材の拠点が見つかりません。"
+		var bonus_error := Equipment.bonuses_problem(person.get("battle_bonuses", {}))
+		if not bonus_error.is_empty():
+			return "人材「%s」：%s" % [person.get("name", person.get("id", "")), bonus_error]
 		for field: String in StrategyCore.PERSON_ECONOMY_LABELS:
 			if not StrategyCore.valid_person_money(person.get(field, 0)):
 				return "人材「%s」の初期%sは0〜10億の整数にしてください。" % [

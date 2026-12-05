@@ -13,6 +13,7 @@ const Cuts := preload("cutscene_sample.gd")
 const StrategyCore := preload("core.gd")
 const StrategyData := preload("strategy_data.gd")
 const Authoring := preload("scenario_authoring.gd")
+const Equipment := preload("scenario_equipment.gd")
 const Loader := preload("../data_loader.gd")
 const BATTLE_FIELD_CONTROLS := {
 	"base": &"BattleBase", "win": &"BattleWinLink", "lose": &"BattleLoseLink",
@@ -782,6 +783,8 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		return "資金・雇用の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("person_forms", []).is_empty():
 		return "人材の昇格を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	if _preview_strategy == null and not changes.get("person_battle_bonuses", []).is_empty():
+		return "人材の能力補正を下見するには、先に作品の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("person_economy", []).is_empty():
 		return "人材の所持金・戦功・信用の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("base_economy", []).is_empty():
@@ -859,6 +862,17 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		var skill: String = person.get("battle_skill", "")
 		var skill_name: String = battle_skills.get(skill, {}).get("name", skill) if not skill.is_empty() else "兵種の既定の技"
 		lines.append("昇格の下見　%s → %s／%s" % [_world_change_name("persons", id), _preview_strategy.troop_name(person.leader), skill_name])
+	var changed_bonuses := {}
+	for row: Array in changes.get("person_battle_bonuses", []):
+		var stats: Dictionary = changed_bonuses.get_or_add(row[0], {})
+		stats[row[1]] = true
+	for person_id: String in changed_bonuses:
+		var person: Dictionary = _preview_strategy.persons[person_id]
+		var stats: Dictionary = person.get("battle_bonuses", {})
+		for stat: String in changed_bonuses[person_id]:
+			var amount := float(stats.get(stat, 0.0))
+			var shown := ("+" if amount > 0 else "") + String.num(amount, 2) if amount != 0 else "補正なし"
+			lines.append("能力補正の下見　%s・%s → %s" % [person.name, Equipment.BONUSES[stat][0], shown])
 	var changed_person_values := {}
 	for row: Array in changes.get("person_economy", []):
 		var field: String = row[3] if row.size() == 4 else "money"
