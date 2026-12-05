@@ -894,6 +894,10 @@ static func _bone_portrait_pose(portrait: Dictionary, at: float) -> Dictionary:
 	var elapsed := at - key_origin(portrait)
 	var pose := _track_pose(portrait, elapsed)
 	pose.offset = elapsed
+	var drivers := expression_axes(pose)
+	if not pose.expression_motion.is_empty():
+		drivers.push_front({"clip": pose.expression_motion, "progress": pose.expression_progress})
+	pose.bone_expression_drivers = drivers
 	return pose
 
 
