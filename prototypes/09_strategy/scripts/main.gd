@@ -89,6 +89,7 @@ const HitLog := preload("res://scripts/battle_hit_log.gd")
 var _hit_log: HitLog
 var _save_status: Label
 var _save_prepare_ms := 0.0
+var _can_retreat := true
 
 
 func _ready() -> void:
@@ -104,6 +105,9 @@ func _ready() -> void:
 		return
 	if not req.is_empty():
 		seed_value = int(req["stage"]["_seed"]) & 0x7fffffff
+		if int(req.stage._attack_team) != PLAYER_TEAM and Bridge.core != null:
+			var attack: Dictionary = req.attack
+			_can_retreat = not Bridge.core.retreat_destinations(attack.to, attack.defender).is_empty()
 	tileset = TilesetRes.new()
 	tileset.setup(data["tileset"])
 	_tile_world=String(data.map.get("world",""))
@@ -417,12 +421,17 @@ func _sync_tiles_for(world:String) -> void:
 	tileset.setup(DataLoader.Library.tileset_with_tiles(DataLoader.load_json("res://data/tileset.json"),layers))
 
 
-# 戦略画面へ戻る。決着がついていなければ「退却」（守り側の勝ち扱い）
+# 戦略画面へ戻る。手動で退却した場合は相手の勝ちとする。
 func _back_to_strategy() -> void:
+	var withdrawing: bool = sim.winner == -1
+	if withdrawing and not _can_retreat:
+		if is_instance_valid(_save_status):
+			_save_status.text = "つながる自領がないため退却できません。"
+		return
 	var stage: Dictionary = Bridge.battle_request["stage"]
 	var res := StrategyBattle.collect(sim, stage)
-	if sim.winner == -1:
-		res["winner"] = "defend"
+	if withdrawing:
+		res["winner"] = "defend" if int(stage._attack_team) == PLAYER_TEAM else "attack"
 		res["retreat"] = true
 	Bridge.battle_result = res
 	get_tree().change_scene_to_file("res://scenes/strategy.tscn")
@@ -438,7 +447,12 @@ func _update_hud() -> void:
 	var seconds: int = sim.remaining_seconds()
 	var back := ""
 	if not Bridge.battle_request.is_empty():
-		back = "[Enter] 退却して戦略画面へ　" if sim.winner == -1 else "[Enter] 戦略画面へ戻る　"
+		if sim.winner != -1:
+			back = "[Enter] 戦略画面へ戻る　"
+		elif _can_retreat:
+			back = "[Enter] 退却して戦略画面へ　"
+		else:
+			back = "退却不可（退却先なし）　"
 	hud.text = ("試作09 %s　｜　%s　｜　残り %d:%02d　｜　経過 %.1f 秒　｜　速さ ×%d　｜　拡大 ×%d　｜　%.0f FPS・計算 %.1f ms・描く準備 %.1f ms・地形の描き直し %.1f ms（%d 回）\n" +
 		"青 %d 体　対　赤 %d 体　｜　選んだ部隊 %d　｜　青の CPU：%s　｜　[F8] 命中ログ\n" +
 		"[左クリック/ドラッグ] 部隊を選ぶ　[右クリック] 移動・攻撃　[Ctrl+A] 全部選ぶ　[Esc] やめる　[C] 青の CPU 切替\n" +

@@ -2102,12 +2102,9 @@ static func _set_person_combat_form(person: Dictionary, unit: String, skill: Str
 		person.battle_skill = skill
 
 
-# 負けた人材は、道でつながった味方の拠点へ逃げる。なければ在野になる
-func _retreat(p: Dictionary, from: String) -> void:
-	var fid := String(p["faction"])
-	if bool(faction(fid).get("neutral", false)):
-		return
-	var destinations: Array = []
+# 手動退却と、敗北時の移動で同じ行き先を使う。
+func retreat_destinations(from: String, fid: String) -> Array[String]:
+	var destinations: Array[String] = []
 	# 退却専用の道を台本に書いた順に優先する。
 	for link: Array in _retreat_routes:
 		var to: String = link[1]
@@ -2116,6 +2113,15 @@ func _retreat(p: Dictionary, from: String) -> void:
 	for nb in roads[from]:
 		if bases[nb]["owner"] == fid:
 			destinations.append(nb)
+	return destinations
+
+
+# 負けた人材は、道でつながった自領へ逃げる。なければその場で在野になる。
+func _retreat(p: Dictionary, from: String) -> void:
+	var fid := String(p["faction"])
+	if bool(faction(fid).get("neutral", false)):
+		return
+	var destinations := retreat_destinations(from, fid)
 	for id: String in destinations:
 		if garrison_room(id):
 			p["base"] = id
