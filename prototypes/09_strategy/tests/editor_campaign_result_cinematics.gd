@@ -75,6 +75,8 @@ func _author_events(editor: Control) -> bool:
 		var entry: String = "%sの道" % FACTIONS[side]
 		if not _check(_pick_text(events._events, entry), "勢力の章「%s」に戻る" % entry):
 			return false
+		if not _author_opening_rules(events, side):
+			return false
 		for outcome: String in Film:
 			if not await _add_result_film(events, outcome, entry):
 				return false
@@ -87,6 +89,25 @@ func _author_events(editor: Control) -> bool:
 	_press(events, "地図に戻る")
 	await process_frame
 	return true
+
+
+# 戦果を指定せず、章のLuaで初期の戦力差と出撃順を作る。
+func _author_opening_rules(events: Control, side: int) -> bool:
+	_selected_row(events._nodes, "会話", "opening")
+	if not _check(_pick_id(events._new_kind, "lua_effect") and _press(events, "場面を足す"),
+			"開始会話に編成の補正と片方向の停戦を差し込む"):
+		return false
+	var code := events._fields.find_child("ScenarioEffectLua", true, false) as CodeEdit
+	if not _check(code != null, "戦闘前のLua欄を開く"):
+		return false
+	code.text = "\n".join([
+		"set_person_battle_bonus('%s','hp',2000)" % _people[0],
+		"set_person_battle_bonus('%s','atk',120)" % _people[0],
+		"set_timed_truce('%s','%s',6,true)" % [_factions[1 - side], _factions[side]],
+	])
+	code.text_changed.emit()
+	return _check(_pick_text(_field(events._fields, "変更した後"), "戦闘　草原への出撃"),
+		"編成の補正と停戦の後は通常の出撃へ進む")
 
 
 func _add_result_film(events: Control, outcome: String, entry: String) -> bool:
@@ -171,7 +192,9 @@ func _run_separate_profile(received: String) -> void:
 		return
 	_passed += int(received_result.passed)
 	for route: Dictionary in received_result.routes:
-		print("%s　%s　%d刻み" % [route.faction, "勝利" if route.outcome == "win" else "敗北", route.ticks])
+		print("%s　%s　%d刻み　勝った側の元隊長：%s、経験値 %d" % [
+			route.faction, "勝利" if route.outcome == "win" else "敗北", route.ticks,
+			"生還" if route.winner_survived else "戦闘不能・撤退", route.winner_exp])
 
 
 func _play_moved(request: String) -> void:
@@ -191,14 +214,12 @@ func _play_moved(request: String) -> void:
 		return
 	for side in FACTIONS.size():
 		await _play(job.path, side)
-	if _played == FACTIONS.size() and (_seen.win == 0 or _seen.lose == 0):
-		# 勝敗は変えず、同じ作品をもう一度最初から遊ぶ。
-		for side in FACTIONS.size():
-			if _seen.win > 0 and _seen.lose > 0:
-				break
-			await _play(job.path, side)
 	print("result-cinematics win=%d lose=%d" % [_seen.win, _seen.lose])
-	_check(_played >= FACTIONS.size(), "両勢力から実際に選ばれた結末と保存再開を確認")
+	_check(_played == FACTIONS.size() and _seen.win == 1 and _seen.lose == 1,
+		"両勢力で通常の勝利・敗北の両経路と保存再開を確認")
+	_check(_journeys.any(func(route: Dictionary) -> bool:
+		return route.winner_survived and int(route.winner_exp) > 0),
+		"勝った側の元隊長が生還し経験値を得る経路を通した")
 	if _failed == 0:
 		print("result-cinematics-profiles=pass")
 
@@ -229,6 +250,14 @@ func _play(path: String, side: int) -> void:
 	if not _check(_click_item(game.person_list, _people[side]) and _press(game, "出撃"),
 			faction + "：隊長を選んで出撃"):
 		return
+	if not _check(game.core.persons[_people[0]].get("battle_bonuses", {}).get("hp") == 2000
+			and game.core.can_target_faction(_factions[side], _factions[1 - side])
+			and not game.core.can_target_faction(_factions[1 - side], _factions[side]),
+			"書き出した章のLuaで戦闘前の補正と片方向の停戦が入る"):
+		return
+	var before := _state(game, target)
+	var exp_per_win := int(game.core.rules.get("exp_per_win", 1))
+	var exp_per_level := int(game.core.rules.get("exp_per_level", 3))
 	_click(game.overlay, game.base_pos(target))
 	await process_frame
 	if not _check(_press(game.dialog, "戦う（戦闘画面へ）"), faction + "：通常の戦闘を開く"):
@@ -249,17 +278,30 @@ func _play(path: String, side: int) -> void:
 	var won: bool = sim.winner == int(_bridge.battle_request.stage._attack_team)
 	var outcome := "win" if won else "lose"
 	var ticks: int = sim.tick
+	var winning_person: String = _people[side if won else 1 - side]
+	var winner_state: String = sim.battle_person_state(winning_person)
+	if not _check(winner_state in ["alive", "defeated", "withdrawn"], "戦場で勝者の元隊長を特定"):
+		return
+	var winner_survived := winner_state == "alive"
 	_key(KEY_ENTER)
 	await scene_changed
 	game = current_scene
 	var result := _state(game, target)
-	var owner: String = result.owner
-	var winning_person: String = _people[side if won else 1 - side]
 	if not _check(game.dialog != null and game.core.story.get("battle_won") == won
-			and owner == (_factions[side] if won else _factions[1 - side])
-			and (int(result[winning_person][2]) > 1 or int(result[winning_person][3]) > 0),
-			"戦闘結果に実際の勝敗・領地・経験値が反映"):
+			and result.owner == _factions[side if won else 1 - side],
+			"戦闘結果に実際の勝敗と領地が反映"):
 		return
+	for id: String in _people:
+		var expected_level: int = before[id][2]
+		var expected_exp: int = before[id][3]
+		if id == winning_person and winner_survived:
+			expected_exp += exp_per_win
+			if expected_exp >= exp_per_level:
+				expected_level += 1
+				expected_exp = 0
+		if not _check(result[id][2] == expected_level and result[id][3] == expected_exp,
+				"隊長の戦場での生還と勝敗に応じて経験値を反映（%s）" % id):
+			return
 	_key(KEY_F5)
 	var saved: Variant = Loader.load_json(_bridge.save_path(0))
 	if not _check(saved is Dictionary and saved.get("story", {}).get("battle_won") == won
@@ -306,7 +348,8 @@ func _play(path: String, side: int) -> void:
 			and game._story_view == null, "章を終えた保存を開いても結果演出を再生しない"):
 		_seen[outcome] += 1
 		_played += 1
-		_journeys.append({"faction": faction, "outcome": outcome, "ticks": ticks})
+		_journeys.append({"faction": faction, "outcome": outcome, "ticks": ticks,
+			"winner_survived": winner_survived, "winner_exp": result[winning_person][3]})
 	DirAccess.remove_absolute(_bridge.save_path(_slot))
 
 
