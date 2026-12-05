@@ -53,8 +53,9 @@ func _edit_initial_level(doc: AuthoringDocument) -> bool:
 		var before := troops.max_value
 		level.get_line_edit().grab_focus()
 		level.get_line_edit().text = "3"
-		ok = _check(_press(dialog, "適用") and doc.data.persons[0].level == 3 and troops.max_value == before + 2,
-			"数値欄から適用し、初期レベルと配下の入力上限を更新")
+		level.apply()  # 数値欄で Enter を押した・欄から離れたのと同じ
+		ok = _check(doc.data.persons[0].level == 3 and troops.max_value == before + 2,
+			"数値欄に打つとその場で初期レベルが入り、配下の入力上限も更新")
 		if DisplayServer.get_name() != "headless":
 			await process_frame
 			await RenderingServer.frame_post_draw
