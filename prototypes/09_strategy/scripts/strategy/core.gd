@@ -338,10 +338,34 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 		problem = project_person_money(balances, person_economy)
 		if not problem.is_empty():
 			return problem
+	var forms: Variant = requested.get("person_forms", [])
+	if not forms is Array:
+		return "人材の昇格は一覧で指定してください。"
+	if not forms.is_empty():
+		var units: Dictionary = game_units if not game_units.is_empty() else DataLoader.units_for(document)
+		problem = _person_form_problem(forms, roster, units, document.get("battle_skills", {}))
+		if not problem.is_empty():
+			return problem
 	problem = _fortress_change_problem(document, fortress_changes, current_bases, roster)
 	if not problem.is_empty():
 		return problem
 	return _contract_problem(requested.get("contracts", []), roster, groups, current_bases, transfers, fortress_changes, capacities)
+
+
+static func _person_form_problem(forms: Array, roster: Array, units: Dictionary, battle_skills: Dictionary) -> String:
+	var person_ids := {}
+	for person: Dictionary in roster:
+		person_ids[person.id] = true
+	for row: Variant in forms:
+		if not row is Array or row.size() != 4 or not row[0] is String or not person_ids.has(row[0]):
+			return "昇格させる人材IDを確認してください。"
+		if not row[1] is String or not units.has(row[1]):
+			return "昇格後の兵種「%s」が見つかりません。" % str(row[1])
+		if not row[2] is bool or not row[3] is String:
+			return "昇格後の技IDを確認してください。"
+		if row[2] and not row[3].is_empty() and not battle_skills.has(row[3]):
+			return "昇格後の戦闘の技「%s」が見つかりません。" % row[3]
+	return ""
 
 
 static func valid_person_money(amount: Variant) -> bool:
@@ -825,6 +849,10 @@ func apply_world_changes(requested: Dictionary) -> String:
 			person.mercenary_contract = {"employer": row[1], "expires_round": round_no + int(row[2])}
 			if not renewal: person.acted = false
 			add_log("%s は %s と%dか月の傭兵契約を%s" % [person.name, faction_name(row[1]), int(row[2]), "更新した" if renewal else "結んだ"])
+	for row: Array in requested.get("person_forms", []):
+		var person: Dictionary = persons[row[0]]
+		var skill: String = row[3] if row[2] else person.get("battle_skill", "")
+		_set_person_combat_form(person, row[1], skill)
 	for row: Array in requested.get("person_economy", []):
 		var person: Dictionary = persons[row[1]]
 		var before := int(person.get("money", 0)) if row[0] == "add" else 0
@@ -1786,6 +1814,10 @@ func _apply_lasting_awakening(person: Dictionary, survival: Dictionary, form: Va
 		return
 	if not skill.is_empty() and not scenario.get("battle_skills", {}).has(skill):
 		return
+	_set_person_combat_form(person, unit, skill)
+
+
+static func _set_person_combat_form(person: Dictionary, unit: String, skill: String) -> void:
 	person.leader = unit
 	if skill.is_empty():
 		person.erase("battle_skill")

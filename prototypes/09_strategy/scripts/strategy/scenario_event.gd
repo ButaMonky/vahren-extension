@@ -8,7 +8,7 @@ const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択�
 const LUA_SOURCE_LIMIT := 65536
 const BATTLE_OBJECTIVE_LENGTH := 64
 const EVALUATE := r"""
-local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions, person_factions, contract_months, road_status, battlefield_variants, base_incomes, garrison_capacities, garrison_counts, fortification_values, person_units, person_balances = ...
+local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions, person_factions, contract_months, road_status, battlefield_variants, base_incomes, garrison_capacities, garrison_counts, fortification_values, person_units, person_balances, person_battle_skills = ...
 local env = {
     faction_id = function() return faction end,
     choice_value = function() return chosen end,
@@ -23,6 +23,7 @@ local env = {
     battlefield_variant = function(id) return battlefield_variants[id] end,
     person_base = function(id) return person_bases[id] end,
     person_unit = function(id) return person_units[id] end,
+    person_battle_skill = function(id) return person_battle_skills[id] end,
     person_money = function(id) return person_balances[id] end,
     road_is_open = function(from, to)
         local routes = road_status[from]
@@ -62,11 +63,22 @@ local relations = {}
 local timed_truces = {}
 local economy = {}
 local person_economy = {}
+local person_forms = {}
 local base_economy = {}
 local garrisons = {}
 local fortifications = {}
 local contracts = {}
 if effect then
+    env.set_person_combat_form = function(id, unit, skill)
+        if type(id) ~= "string" or type(unit) ~= "string" or (skill ~= nil and type(skill) ~= "string") then
+            error("人材ID、兵種ID、必要なら戦闘の技IDを指定してください", 2)
+        end
+        person_forms[#person_forms + 1] = {id, unit, skill ~= nil, skill or ""}
+        if person_units[id] ~= nil then
+            person_units[id] = unit
+            if skill ~= nil then person_battle_skills[id] = skill end
+        end
+    end
     env.set_mercenary_contract = function(person, employer, months)
         if type(person) ~= "string" or type(employer) ~= "string" or type(months) ~= "number" then
             error("set_mercenary_contract には人材ID、雇い主の勢力ID、月数を指定してください", 2)
@@ -207,7 +219,7 @@ if effect then
     return {
         roads = roads, road_access = road_access, towns = towns, battlefields = battlefields,
         faction_changes = faction_changes, fortress_changes = fortress_changes,
-        relations = relations, timed_truces = timed_truces, economy = economy, person_economy = person_economy, base_economy = base_economy,
+        relations = relations, timed_truces = timed_truces, economy = economy, person_economy = person_economy, person_forms = person_forms, base_economy = base_economy,
         garrisons = garrisons, fortifications = fortifications, contracts = contracts
     }
 end
@@ -371,10 +383,10 @@ func _go(id: String) -> bool:
 	var changes := {
 		"roads": [], "road_access": [], "towns": [], "battlefields": [],
 		"faction_changes": [], "fortress_changes": [], "relations": [], "timed_truces": [],
-		"economy": [], "person_economy": [], "base_economy": [], "garrisons": [], "fortifications": [], "contracts": [],
+		"economy": [], "person_economy": [], "person_forms": [], "base_economy": [], "garrisons": [], "fortifications": [], "contracts": [],
 	}
 	var effect_id := ""
-	var projected_wallets: Variant = null
+	var projected := {}
 	while true:
 		if visited.has(id):
 			problem = "クリックを待たない場面どうしが輪になっています。"
@@ -387,7 +399,7 @@ func _go(id: String) -> bool:
 			if not changes.road_access.is_empty() or not changes.towns.is_empty() or not changes.battlefields.is_empty() or not changes.faction_changes.is_empty() \
 					or not changes.fortress_changes.is_empty() or not changes.relations.is_empty() \
 					or not changes.timed_truces.is_empty() or not changes.economy.is_empty() or not changes.base_economy.is_empty() \
-					or not changes.person_economy.is_empty() or not changes.garrisons.is_empty() \
+					or not changes.person_economy.is_empty() or not changes.person_forms.is_empty() or not changes.garrisons.is_empty() \
 					or not changes.fortifications.is_empty() or not changes.contracts.is_empty():
 				problem = _apply_changes(changes)
 				if not problem.is_empty():
@@ -396,10 +408,7 @@ func _go(id: String) -> bool:
 		var facts := context.duplicate()
 		if world_state.is_valid():
 			var world: Dictionary = world_state.call()
-			if projected_wallets != null:
-				world = world.duplicate()
-				world["person_balances"] = projected_wallets
-			facts["world"] = world
+			facts["world"] = world if projected.is_empty() else world.merged(projected, true)
 		if node.kind == "lua_effect":
 			if effect_id.is_empty():
 				effect_id = id
@@ -419,11 +428,22 @@ func _go(id: String) -> bool:
 			if not effect.person_economy.is_empty():
 				changes.person_economy.append_array(effect.person_economy)
 				if world_state.is_valid():
-					projected_wallets = facts.world.get("person_balances", {}).duplicate()
-					problem = Core.project_person_money(projected_wallets, effect.person_economy)
+					projected.person_balances = facts.world.get("person_balances", {}).duplicate()
+					problem = Core.project_person_money(projected.person_balances, effect.person_economy)
 					if not problem.is_empty():
 						current_id = effect_id
 						return false
+			changes.person_forms.append_array(effect.person_forms)
+			if world_state.is_valid() and not effect.person_forms.is_empty():
+				var units: Dictionary = facts.world.get("person_units", {}).duplicate()
+				var skills: Dictionary = facts.world.get("person_battle_skills", {}).duplicate()
+				for row: Array in effect.person_forms:
+					if units.has(row[0]):
+						units[row[0]] = row[1]
+						if row[2]:
+							skills[row[0]] = row[3]
+				projected.person_units = units
+				projected.person_battle_skills = skills
 			changes.base_economy.append_array(effect.base_economy)
 			changes.garrisons.append_array(effect.garrisons)
 			changes.fortifications.append_array(effect.fortifications)
@@ -445,7 +465,7 @@ func _apply_changes(changes: Dictionary) -> String:
 	if changes.towns.is_empty() and changes.battlefields.is_empty() and changes.faction_changes.is_empty() \
 			and changes.fortress_changes.is_empty() and changes.relations.is_empty() \
 			and changes.timed_truces.is_empty() and changes.economy.is_empty() and changes.base_economy.is_empty() and changes.garrisons.is_empty() and changes.fortifications.is_empty() \
-			and changes.person_economy.is_empty() and changes.contracts.is_empty() and changes.road_access.size() == changes.roads.size() \
+			and changes.person_economy.is_empty() and changes.person_forms.is_empty() and changes.contracts.is_empty() and changes.road_access.size() == changes.roads.size() \
 			and open_roads.is_valid():
 		return open_roads.call(changes.roads)
 	return "戦略の変更を反映する先が見つかりません。"
@@ -461,6 +481,7 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 	var battlefield_variants := {}
 	var locations := {}
 	var person_units := {}
+	var person_battle_skills := {}
 	var person_balances := {}
 	var person_factions := {}
 	var contract_months := {}
@@ -475,6 +496,7 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 	for person: Dictionary in persons:
 		locations[person.id] = person.get("base", "")
 		person_units[person.id] = person.get("leader", "")
+		person_battle_skills[person.id] = person.get("battle_skill", "")
 		person_balances[person.id] = int(person.get("money", 0))
 		person_factions[person.id] = person.get("faction", "")
 		var site: String = locations[person.id]
@@ -511,7 +533,8 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 		"person_factions": person_factions, "contract_months": contract_months, "road_status": road_status,
 		"battlefield_variants": battlefield_variants, "base_incomes": base_incomes,
 		"garrison_capacities": garrison_capacities, "garrison_counts": garrison_counts,
-		"fortification_values": fortification_values, "person_units": person_units, "person_balances": person_balances}
+		"fortification_values": fortification_values, "person_units": person_units,
+		"person_balances": person_balances, "person_battle_skills": person_battle_skills}
 
 
 # 宣言済みの道だけを渡す。公開した城への一方通行は方向ごとに読む。
@@ -548,7 +571,8 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 		world.get("person_factions", {}), world.get("contract_months", {}), world.get("road_status", {}),
 		world.get("battlefield_variants", {}), world.get("base_incomes", {}),
 		world.get("garrison_capacities", {}), world.get("garrison_counts", {}),
-		world.get("fortification_values", {}), world.get("person_units", {}), world.get("person_balances", {})]
+		world.get("fortification_values", {}), world.get("person_units", {}), world.get("person_balances", {}),
+		world.get("person_battle_skills", {})]
 	var result = lua.do_string(EVALUATE, arguments)
 	if effect and result is Dictionary:
 		# Luaの空の表は辞書、要素のある並びは配列で返る。
@@ -562,6 +586,7 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 			"timed_truces": result.timed_truces if result.timed_truces is Array else [],
 			"economy": result.economy if result.economy is Array else [],
 			"person_economy": result.person_economy if result.person_economy is Array else [],
+			"person_forms": result.person_forms if result.person_forms is Array else [],
 			"base_economy": result.base_economy if result.base_economy is Array else [],
 			"garrisons": result.garrisons if result.garrisons is Array else [],
 			"fortifications": result.fortifications if result.fortifications is Array else [],
