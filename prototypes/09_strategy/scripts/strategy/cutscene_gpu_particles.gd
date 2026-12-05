@@ -20,10 +20,14 @@ const DATA_WIDTH := 1024
 
 const BEHAVIORS := ["continuous", "explode"]
 const KINDS := ["point", "box", "ellipse", "line", "grid", "image"]
-const DIRECTIONS := ["uniform", "directional", "bidirectional", "disc", "outwards", "inwards"]
+# sphere：3D の球の全方向へ散ったのを平面に映した形（花火のように中まで詰まって見える）。
+const DIRECTIONS := ["uniform", "directional", "bidirectional", "disc", "outwards", "inwards", "sphere"]
 const SHAPES := ["square", "circle", "sphere", "glow", "star", "sprite"]
 const COLOR_MODES := ["start", "over_life", "random_gradient", "source_over_life"]
 const FLOOR_MODES := ["none", "bounce", "slide", "stick", "kill"]
+const FOLLOW_MODES := ["trail", "end", "bounce"]
+const CHILD_ONLY := ["mode", "rate", "count", "inherit_velocity", "color_from_parent"]
+const MAP_BIRTHS := ["none", "bright_first", "dark_first"]
 
 # 寿命の曲線の行（シェーダーと同じ並び）。
 const CURVE_ROWS := {"size_over_life": 0, "opacity_over_life": 1, "velocity_over_life": 2, "gradient": 3, "random_gradient": 4,
@@ -49,6 +53,10 @@ const DEFAULTS := {
 	"field": {}, "spheres": [], "sphere_feather": 50.0,
 	# 物理（Physics）
 	"floor": {},
+	# 子の粒（Emit from Parent）：親の粒から出す。mode：trail（尾）・end（消える時）・bounce（床で跳ねた時）。
+	# 中には rate（尾の 1秒あたりの数）・count（1 回に出す数）・inherit_velocity（親の速さを引き継ぐ %）・
+	# color_from_parent（親の色を混ぜる %）と、粒の項目（life・velocity・shape・gradient など）を書く。
+	"children": {},
 }
 const TURBULENCE_DEFAULTS := {"position": 0.0, "spin": 0.0, "scale": 1.0, "complexity": 3, "octave_multiplier": 50.0,
 	"octave_scale": 2.0, "evolution_speed": 1.0, "evolution_offset": 0.0, "offset_x": 0.0, "offset_y": 0.0, "move_with_wind": 0.0}
@@ -63,14 +71,31 @@ var _instance: MultiMeshInstance2D
 var _material: ShaderMaterial
 var _wipe_material: ShaderMaterial
 var _image_size := Vector2.ZERO
+var _births: Array = []
+var _children: Node2D
 
 
 # 設定と（絵から出すときは）絵を渡して、粒を作る。原点（0,0）は絵の左上（絵が無いときは発生源の中心）。
 func setup(settings: Dictionary, texture: Texture2D = null) -> void:
+	config = merged(settings)
+	_births = _make_births(texture)
+	_build(_births, texture)
+	if _children != null:
+		_children.queue_free()
+		_children = null
+	var kids: Dictionary = config.children
+	if not kids.is_empty() and FOLLOW_MODES.has(kids.get("mode", "trail")):
+		_children = get_script().new()
+		add_child(_children)
+		_children.config = merged(_child_settings(kids))
+		var child_births := _child_births(kids)
+		_children._build(child_births, null)
+
+
+# 粒の一覧から、描く物（複数描画）を作り直す。
+func _build(births: Array, texture: Texture2D) -> void:
 	if _instance != null:
 		_instance.queue_free()
-	config = merged(settings)
-	var births := _make_births(texture)
 	count = births.size()
 	var multimesh := MultiMesh.new()
 	multimesh.transform_format = MultiMesh.TRANSFORM_2D
@@ -95,6 +120,8 @@ func setup(settings: Dictionary, texture: Texture2D = null) -> void:
 		buffer[o + 5] = 1.0
 		data[i * 4] = b[0].x
 		data[i * 4 + 1] = b[0].y
+		data[i * 4 + 2] = b[5] if b.size() > 5 else 1.0  # 大きさの倍率（地図）
+		data[i * 4 + 3] = b[6] if b.size() > 6 else 1.0  # 乱れの倍率（地図）
 		var c: Color = b[1]
 		buffer[o + 8] = c.r
 		buffer[o + 9] = c.g
@@ -148,6 +175,8 @@ static func merged(settings: Dictionary) -> Dictionary:
 func set_time(t: float) -> void:
 	if _material != null:
 		_material.set_shader_parameter("time", t)
+	if _children != null:
+		_children.set_time(t)
 	if _wipe_material != null:
 		_wipe_material.set_shader_parameter("time", t)
 
@@ -414,6 +443,8 @@ func _make_births(texture: Texture2D) -> Array:
 			"uniform", "disc":
 				var a := rng.randf() * TAU
 				dir = Vector2(cos(a), sin(a))
+			"sphere":
+				dir = _sphere_dir(rng)
 			"bidirectional":
 				if rng.randf() < 0.5:
 					dir = -dir
@@ -422,8 +453,8 @@ func _make_births(texture: Texture2D) -> Array:
 				var base_angle := away.angle() if away.length() > 0.001 else rng.randf() * TAU
 				var a := base_angle + (rng.randf() - 0.5) * spread
 				dir = Vector2(cos(a), sin(a)) * (1.0 if dir_mode == "outwards" else -1.0)
-		var v: Vector2 = dir * speed + at[1] * float(config.velocity_from_motion) / 100.0
-		out.append([pos, p[1], birth, maxf(life, 0.01), v])
+		var v: Vector2 = dir * speed * (float(p[4]) if p.size() > 4 else 1.0) + at[1] * float(config.velocity_from_motion) / 100.0
+		out.append([pos, p[1], birth, maxf(life, 0.01), v, float(p[3]) if p.size() > 3 else 1.0, float(p[5]) if p.size() > 5 else 1.0])
 	return out
 
 
@@ -442,6 +473,18 @@ func _image_points(texture: Texture2D, emitter: Dictionary, rng: RandomNumberGen
 	var span := _span(dir)
 	var feather := float(wipe.get("feather", 0.0))
 	var use_source := bool(config.use_source_color)
+	# 地図（Layer Maps）：明るさで、出る時刻・大きさ・初速・乱れの強さを決める。別の絵（map）が無ければ元の絵を使う。
+	var maps: Dictionary = emitter.get("maps", {})
+	var map_image := image
+	if String(maps.get("image", "")) != "" and ResourceLoader.exists(maps.image):
+		map_image = (load(maps.image) as Texture2D).get_image()
+		if map_image.is_compressed():
+			map_image.decompress()
+	var size_amount := float(maps.get("size", 0.0)) / 100.0
+	var velocity_amount := float(maps.get("velocity", 0.0)) / 100.0
+	var turb_amount := float(maps.get("turbulence", 0.0)) / 100.0
+	var birth_map := String(maps.get("birth", "none"))
+	var invert := bool(maps.get("invert", false))
 	for y in range(0, image.get_height(), step):
 		for x in range(0, image.get_width(), step):
 			var c := image.get_pixel(x, y)
@@ -450,7 +493,14 @@ func _image_points(texture: Texture2D, emitter: Dictionary, rng: RandomNumberGen
 			var along := (Vector2(x, y).dot(dir) - span.x) / maxf(span.y - span.x, 1e-4)
 			# ワイプの材質と同じ揺らぎ（升ごとに決まる）で、出る時刻をずらす。
 			along = clampf(along + (_hash2(Vector2(x, y), int(config.seed)) - 0.5) * feather, 0.0, 1.0)
-			points.append([Vector2(x, y) + Vector2.ONE * step * 0.5, c if use_source else base_color, along])
+			var mc := map_image.get_pixel(mini(x * map_image.get_width() / image.get_width(), map_image.get_width() - 1), mini(y * map_image.get_height() / image.get_height(), map_image.get_height() - 1))
+			var lum := mc.get_luminance()
+			if invert:
+				lum = 1.0 - lum
+			if birth_map != "none" and wipe.is_empty():
+				along = clampf((1.0 - lum if birth_map == "bright_first" else lum) + (_hash2(Vector2(x, y), int(config.seed)) - 0.5) * feather, 0.0, 1.0)
+			points.append([Vector2(x, y) + Vector2.ONE * step * 0.5, c if use_source else base_color, along,
+				1.0 - size_amount * (1.0 - lum), 1.0 - velocity_amount * (1.0 - lum), 1.0 - turb_amount * (1.0 - lum)])
 			if points.size() >= MAX_PARTICLES:
 				break
 		if points.size() >= MAX_PARTICLES:
@@ -459,11 +509,253 @@ func _image_points(texture: Texture2D, emitter: Dictionary, rng: RandomNumberGen
 	for p: Array in points:
 		if not wipe.is_empty():
 			p[2] = float(wipe.get("start", 0.0)) + float(p[2]) * float(wipe.get("duration", 1.0))
+		elif birth_map != "none":
+			p[2] = start + float(p[2]) * float(config.duration)
 		elif config.behavior == "explode":
 			p[2] = start
 		else:
 			p[2] = start + rng.randf() * float(config.duration)
 	return points
+
+
+# 球の全方向から1つ選び、平面に映した向き（長さは 0〜1：手前や奥へ向かう粒は短い）。
+static func _sphere_dir(rng: RandomNumberGenerator) -> Vector2:
+	var z := rng.randf() * 2.0 - 1.0
+	var a := rng.randf() * TAU
+	return Vector2(cos(a), sin(a)) * sqrt(1.0 - z * z)
+
+
+# 子の粒の設定（親の環境の力を引き継ぎ、子の項目で上書きする）。
+func _child_settings(kids: Dictionary) -> Dictionary:
+	var out := {}
+	for key: String in ["gravity", "air_resistance", "wind_angle", "wind", "drift_x", "drift_y", "turbulence", "floor", "seed"]:
+		out[key] = config[key]
+	out.seed = int(config.seed) + 977
+	for key: String in kids:
+		if DEFAULTS.has(key) and key != "children" and key != "emitter":
+			out[key] = kids[key]
+	if float(out.get("velocity", -1.0)) < 0.0:
+		out.velocity = 0.0
+	return out
+
+
+# 子の粒の一覧。親の位置と速さは、シェーダーと同じ式を CPU で計算して求める。
+func _child_births(kids: Dictionary) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(config.seed) + 4057
+	var child: Dictionary = _children.config
+	var mode := String(kids.get("mode", "trail"))
+	var inherit := float(kids.get("inherit_velocity", 0.0)) / 100.0
+	var mix_parent := float(kids.get("color_from_parent", 0.0)) / 100.0
+	var per_event := maxi(1, int(kids.get("count", 10)))
+	var rate := maxf(float(kids.get("rate", 30.0)), 0.0)
+	var base := Color(child.color) if Color.html_is_valid(String(child.color)) else Color.WHITE
+	var out := []
+	for parent: Array in _births:
+		var events := []  # [時刻, 数]
+		var birth := float(parent[2])
+		var life := float(parent[3])
+		var path := _parent_path(parent)
+		var end_time: float = path.end
+		match mode:
+			"trail":
+				if rate > 0.0:
+					var t := birth + 1.0 / rate
+					while t < end_time:
+						events.append([t, 1])
+						t += 1.0 / rate
+			"end":
+				if not path.killed:
+					events.append([birth + life, per_event])
+			"bounce":
+				for hit: float in path.bounces:
+					events.append([hit, per_event])
+		for event: Array in events:
+			var state := _parent_state(parent, float(event[0]) - birth)
+			for n in int(event[1]):
+				if out.size() >= MAX_PARTICLES:
+					return out
+				var clife := float(child.life) * (1.0 + (rng.randf() * 2.0 - 1.0) * float(child.life_random) / 100.0)
+				var speed := float(child.velocity) * (1.0 + (rng.randf() * 2.0 - 1.0) * float(child.velocity_random) / 100.0)
+				var dir := Vector2.ZERO
+				if String(child.direction) == "directional":
+					var a := deg_to_rad(float(child.angle) + (rng.randf() - 0.5) * float(child.spread))
+					dir = Vector2(sin(a), -cos(a))
+				elif String(child.direction) == "sphere":
+					dir = _sphere_dir(rng)
+				else:
+					var a := rng.randf() * TAU
+					dir = Vector2(cos(a), sin(a))
+				var color: Color = base.lerp(parent[1], mix_parent)
+				out.append([state[0], color, float(event[0]), maxf(clife, 0.01), dir * speed + state[1] * inherit])
+	return out
+
+
+# 親の粒の一生：消える時刻、床で消えたか、跳ねた時刻の一覧。
+func _parent_path(parent: Array) -> Dictionary:
+	var birth := float(parent[2])
+	var life := float(parent[3])
+	var fl: Dictionary = config.floor
+	var result := {"end": birth + life, "killed": false, "bounces": []}
+	var mode := FLOOR_MODES.find(fl.mode)
+	if mode <= 0:
+		return result
+	var hits := _floor_hits(parent[0], parent[4], life)
+	for h: float in hits:
+		result.bounces.append(birth + h)
+	if mode == 4 and not hits.is_empty():
+		result.end = birth + hits[0]
+		result.killed = true
+	return result
+
+
+# 床に当たる時刻（生まれてからの秒）。シェーダーの floor_motion と同じ手順。
+func _floor_hits(p0: Vector2, v0: Vector2, life: float) -> Array:
+	var fl: Dictionary = config.floor
+	var g := _acceleration()
+	var p := p0
+	var v := v0
+	var t := 0.0
+	var hits := []
+	var mode := FLOOR_MODES.find(fl.mode)
+	for i in 12:
+		var hit := _time_to_floor(p, v, g, float(fl.y))
+		if hit < 0.0 or t + hit >= life:
+			break
+		t += hit
+		p += v * hit + 0.5 * g * hit * hit
+		v += g * hit
+		p.y = float(fl.y)
+		hits.append(t)
+		if mode == 3 or mode == 4:
+			break
+		var e := 0.0 if mode == 2 else float(fl.bounce) / 100.0
+		v = Vector2(v.x * (1.0 - float(fl.friction) / 100.0), -v.y * e)
+		if absf(v.y) < 5.0:
+			break
+	return hits
+
+
+static func _time_to_floor(p: Vector2, v: Vector2, g: Vector2, floor_y: float) -> float:
+	var a := 0.5 * g.y
+	var b := v.y
+	var c := p.y - floor_y
+	if c > 0.0:
+		return -1.0
+	if absf(a) > 1e-5:
+		var d := b * b - 4.0 * a * c
+		if d < 0.0:
+			return -1.0
+		var s := sqrt(d)
+		var r1 := (-b - s) / (2.0 * a)
+		var r2 := (-b + s) / (2.0 * a)
+		var lo := minf(r1, r2)
+		var hi := maxf(r1, r2)
+		return lo if lo > 1e-4 else (hi if hi > 1e-4 else -1.0)
+	if absf(b) > 1e-5:
+		return -c / b
+	return -1.0
+
+
+func _acceleration() -> Vector2:
+	var wa := deg_to_rad(float(config.wind_angle))
+	return Vector2(0, float(config.gravity)) + Vector2(sin(wa), -cos(wa)) * float(config.wind)
+
+
+# 親の粒の、生まれてから age 秒の位置と速さ（重力・風・空気抵抗・流し・速さの曲線・床・空気の乱れ）。
+func _parent_state(parent: Array, age: float) -> Array:
+	var p0: Vector2 = parent[0]
+	var v0: Vector2 = parent[4]
+	var life := float(parent[3])
+	var g := _acceleration()
+	var drag := float(config.air_resistance)
+	var pos: Vector2
+	var vel: Vector2
+	if FLOOR_MODES.find(config.floor.mode) > 0:
+		var hits := _floor_hits(p0, v0, life)
+		var p := p0
+		var v := v0
+		var t0 := 0.0
+		var fl: Dictionary = config.floor
+		for h: float in hits:
+			if h > age:
+				break
+			var dt := h - t0
+			p += v * dt + 0.5 * g * dt * dt
+			v += g * dt
+			p.y = float(fl.y)
+			t0 = h
+			var mode := FLOOR_MODES.find(fl.mode)
+			if mode == 3 or mode == 4:
+				v = Vector2.ZERO
+				g = Vector2.ZERO
+				break
+			v = Vector2(v.x * (1.0 - float(fl.friction) / 100.0), -v.y * (0.0 if mode == 2 else float(fl.bounce) / 100.0))
+		var rest := age - t0
+		pos = p + v * rest + 0.5 * g * rest * rest
+		vel = v + g * rest
+	else:
+		var travel := age
+		if not (config.velocity_over_life as Array).is_empty():
+			travel = 0.0
+			var dt := age / 16.0
+			for i in 16:
+				var t := (i + 0.5) * dt
+				travel += curve_at(config.velocity_over_life, t / life, 1.0) * exp(-drag * t) * dt
+		elif drag > 0.0:
+			travel = (1.0 - exp(-drag * age)) / drag
+		pos = p0 + v0 * travel + 0.5 * g * age * age
+		vel = v0 * exp(-drag * age) + g * age
+	pos += Vector2(float(config.drift_x), float(config.drift_y)) * age
+	var tb: Dictionary = config.turbulence
+	if float(tb.position) > 0.0:
+		var wa := deg_to_rad(float(config.wind_angle))
+		var wind := Vector2(sin(wa), -cos(wa)) * float(config.wind) * float(tb.move_with_wind) / 100.0
+		var now := float(parent[2]) + age
+		var xy := (p0 - wind * age + Vector2(float(tb.offset_x), float(tb.offset_y))) * float(tb.scale) / 100.0
+		var q := Vector3(xy.x, xy.y, (now * float(tb.evolution_speed) + float(tb.evolution_offset)) * 0.5)
+		var oct := clampi(int(tb.complexity), 1, 8)
+		var mult := float(tb.octave_multiplier) / 100.0
+		var step := float(tb.octave_scale)
+		var push := Vector2(_fractal(q, oct, mult, step), _fractal(q + Vector3(31.7, 47.3, 0.0), oct, mult, step))
+		pos += push * float(tb.position) * minf(age, 1.0) * (float(parent[6]) if parent.size() > 6 else 1.0)
+	return [pos, vel]
+
+
+# シェーダーと同じ雑音。升目の値は 32bit の整数の計算で決める（GPU と同じ結果になる）。
+static func _hash3(p: Vector3) -> float:
+	const M := 0xffffffff
+	var x := int(p.x) & M
+	var y := int(p.y) & M
+	var z := int(p.z) & M
+	var h := ((x * 73856093) & M) ^ ((y * 19349663) & M) ^ ((z * 83492791) & M)
+	h = ((h ^ (h >> 16)) * 0x45d9f3b) & M
+	h = ((h ^ (h >> 16)) * 0x45d9f3b) & M
+	h = h ^ (h >> 16)
+	return float(h & 0xffffff) / 16777216.0
+
+
+static func _noise3(p: Vector3) -> float:
+	var i := p.floor()
+	var f := p - i
+	var u := f * f * (Vector3.ONE * 3.0 - 2.0 * f)
+	var x00 := lerpf(_hash3(i), _hash3(i + Vector3(1, 0, 0)), u.x)
+	var x10 := lerpf(_hash3(i + Vector3(0, 1, 0)), _hash3(i + Vector3(1, 1, 0)), u.x)
+	var x01 := lerpf(_hash3(i + Vector3(0, 0, 1)), _hash3(i + Vector3(1, 0, 1)), u.x)
+	var x11 := lerpf(_hash3(i + Vector3(0, 1, 1)), _hash3(i + Vector3(1, 1, 1)), u.x)
+	return lerpf(lerpf(x00, x10, u.y), lerpf(x01, x11, u.y), u.z) * 2.0 - 1.0
+
+
+static func _fractal(p: Vector3, octaves: int, mult: float, scale_step: float) -> float:
+	var sum := 0.0
+	var amp := 1.0
+	var norm := 0.0
+	for i in octaves:
+		sum += _noise3(p) * amp
+		norm += amp
+		amp *= mult
+		p = Vector3(p.x * scale_step, p.y * scale_step, p.z * 1.3) + Vector3(17.3, 9.1, 0.0)
+	return sum / norm if norm > 0.0 else 0.0
 
 
 static func _hash2(p: Vector2, seed_value: int) -> float:
@@ -491,6 +783,18 @@ static func validate(settings: Variant) -> String:
 	for key: String in full.field:
 		if not FIELD_DEFAULTS.has(key):
 			return "ずらしの乱れに %s という項目はありません。" % key
+	var kids: Variant = full.children
+	if not kids is Dictionary:
+		return "子の粒は辞書にしてください。"
+	if not kids.is_empty():
+		if not FOLLOW_MODES.has(kids.get("mode", "trail")):
+			return "子の粒の出し方は %s のどれかです。" % ", ".join(FOLLOW_MODES)
+		for key: String in kids:
+			if not CHILD_ONLY.has(key) and (not DEFAULTS.has(key) or key == "children" or key == "emitter"):
+				return "子の粒に %s という項目は使えません。" % key
+	var maps: Variant = full.emitter.get("maps", {})
+	if not maps is Dictionary or not MAP_BIRTHS.has(maps.get("birth", "none")):
+		return "地図の出る順は %s のどれかです。" % ", ".join(MAP_BIRTHS)
 	if (full.spheres as Array).size() > 2:
 		return "球の場は 2 つまでです。"
 	if float(full.count) > MAX_PARTICLES or float(full.rate) * float(full.duration) > MAX_PARTICLES:

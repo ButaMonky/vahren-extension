@@ -198,12 +198,90 @@ func _ae_features() -> void:
 		centers.append(_center_x(await _shot(moving, 1.5), bg_dark))
 		moving.queue_free()
 	_check(centers[1] > centers[0] + 50, "発生源の動きの速さを粒へ引き継ぐ（真ん中 %d → %d）" % centers)
+	await _maps_and_children(bg_dark)
 	# 形：光る丸と星も描ける。
 	for shape: String in ["glow", "star", "sphere"]:
 		var shaped := _spawn({"behavior": "explode", "count": 1, "velocity": 0, "life": 1.0, "size": 40, "shape": shape, "color": "#ffe080"})
 		var img := await _shot(shaped, 0.5)
 		_check(_changed(img, bg_dark) > 100, "形「%s」を描ける" % shape)
 		shaped.queue_free()
+
+
+# 地図（明るさで出る時刻・大きさ）と子の粒（尾・消える時・跳ねた時）。
+func _maps_and_children(bg_dark: Color) -> void:
+	var halves := Image.create(100, 40, false, Image.FORMAT_RGBA8)
+	halves.fill_rect(Rect2i(0, 0, 50, 40), Color.WHITE)
+	halves.fill_rect(Rect2i(50, 0, 50, 40), Color(0.1, 0.1, 0.1))
+	var tex := ImageTexture.create_from_image(halves)
+	var mapped := Particles.new()
+	_vp.add_child(mapped)
+	mapped.setup({"emitter": {"kind": "image", "step": 2, "maps": {"birth": "bright_first", "size": 100}}, "duration": 2.0, "velocity": 0}, tex)
+	var bright_birth := 0.0
+	var dark_birth := 0.0
+	var bright_size := 0.0
+	var dark_size := 0.0
+	for b: Array in mapped._births:
+		if b[0].x < 50:
+			bright_birth = maxf(bright_birth, b[2])
+			bright_size = b[5]
+		else:
+			dark_birth = maxf(dark_birth, b[2])
+			dark_size = b[5]
+	_check(bright_birth < 0.2 and dark_birth > 1.6, "地図：明るい所から先に出る（明るい所の最後 %.2f 秒、暗い所 %.2f 秒）" % [bright_birth, dark_birth])
+	_check(bright_size > 0.99 and dark_size < 0.2, "地図：暗い所の粒は小さい（%.2f と %.2f）" % [bright_size, dark_size])
+	mapped.queue_free()
+
+	# 尾：右へ進む1粒の後ろに、子の粒が線になって残る。
+	var comet := _spawn({"behavior": "explode", "count": 1, "direction": "directional", "angle": 90, "spread": 0, "velocity": 300,
+		"life": 2.0, "size": 8, "children": {"mode": "trail", "rate": 120, "life": 0.6, "size": 3, "color": "#80c0ff"}}, Vector2(200, 200))
+	_check(absi(comet._children.count - 240) <= 2, "尾：1秒に 120 粒、2 秒で約 240 粒（%d 粒）" % comet._children.count)
+	var c1 := await _shot(comet, 1.0)
+	_check(_changed(c1, bg_dark, Rect2i(380, 196, 100, 8)) > 150 and _changed(c1, bg_dark, Rect2i(220, 196, 100, 8)) < 20, "尾：すぐ後ろに残り、古い所は消えている")
+	comet.queue_free()
+	# 消える時：花火。上へ飛んだ親が消える所で、子が 40 粒ずつ広がる。
+	var fireworks := _spawn({"behavior": "explode", "count": 3, "direction": "directional", "angle": 0, "spread": 40, "velocity": 300,
+		"gravity": 200, "life": 1.0, "size": 4, "children": {"mode": "end", "count": 40, "velocity": 150, "life": 1.0, "size": 3, "color": "#ffd060"}}, Vector2(480, 380))
+	_check(fireworks._children.count == 120, "消える時：3 粒 × 40 = 120 粒（%d 粒）" % fireworks._children.count)
+	var before_end := await _shot(fireworks, 0.9)
+	var after_end := await _shot(fireworks, 1.4)
+	_check(_changed(after_end, bg_dark) > _changed(before_end, bg_dark) * 5, "消える時：親が消えた後に子が広がる（%d → %d 画素）" % [_changed(before_end, bg_dark), _changed(after_end, bg_dark)])
+	fireworks.queue_free()
+	# 跳ねた時：床で跳ねるたびに子を出す。子は床の高さで生まれる。
+	var spark := Particles.new()
+	_vp.add_child(spark)
+	spark.setup({"behavior": "explode", "count": 1, "velocity": 0, "gravity": 800, "life": 3.0, "floor": {"mode": "bounce", "y": 100, "bounce": 50},
+		"children": {"mode": "bounce", "count": 10, "life": 0.3}})
+	_check(spark._children.count >= 20 and spark._children.count % 10 == 0, "跳ねた時：跳ねるたびに 10 粒（%d 粒）" % spark._children.count)
+	_check(spark._children._births.all(func(b: Array) -> bool: return absf(b[0].y - 100.0) < 0.5), "跳ねた時：子は床の高さで生まれる")
+	spark.queue_free()
+	# CPU で求めた親の位置と、GPU が描いた位置が合う（空気の乱れがあっても）。
+	var probe := _spawn({"behavior": "explode", "count": 1, "direction": "directional", "angle": 60, "spread": 0, "velocity": 200,
+		"gravity": 150, "air_resistance": 0.5, "life": 3.0, "size": 6, "turbulence": {"position": 50, "scale": 1}}, Vector2(300, 200))
+	var cpu: Array = probe._parent_state(probe._births[0], 1.2)
+	var gpu := await _shot(probe, 1.2)
+	var found := _blob_center(gpu, bg_dark)
+	_check(found.distance_to(Vector2(300, 200) + cpu[0]) < 3.0, "CPU と GPU の親の位置が合う（%s と %s）" % [found, Vector2(300, 200) + cpu[0]])
+	probe.queue_free()
+	var ball := Particles.new()
+	_vp.add_child(ball)
+	ball.setup({"behavior": "explode", "count": 2000, "direction": "sphere", "velocity": 100, "life": 2.0})
+	var inner := ball._births.filter(func(b: Array) -> bool: return b[4].length() < 50.0).size()
+	_check(inner > 200 and inner < 400, "球の向き：中まで詰まる（初速が半分より遅い粒 %d／2000）" % inner)
+	ball.queue_free()
+	_check(Particles.validate({"children": {"mode": "explode"}}) != "", "検査：子の粒の出し方")
+	_check(Particles.validate({"children": {"mode": "end", "emitter": {}}}) != "", "検査：子の粒に発生源は書けない")
+
+
+func _blob_center(image: Image, bg: Color) -> Vector2:
+	var sum := Vector2.ZERO
+	var n := 0
+	for y in image.get_height():
+		for x in image.get_width():
+			var c := image.get_pixel(x, y)
+			if absf(c.r - bg.r) + absf(c.g - bg.g) + absf(c.b - bg.b) > 0.3:
+				sum += Vector2(x + 0.5, y + 0.5)
+				n += 1
+	return sum / n if n > 0 else Vector2(-1, -1)
 
 
 func _spawn(settings: Dictionary, at := Vector2(480, 200)) -> Node2D:

@@ -17,7 +17,7 @@ const int CURVE_SPIN = 6;
 const float CURVE_ROWS = 8.0;
 
 uniform float time = 0.0;
-uniform sampler2D data : filter_nearest, repeat_disable; // 粒ごとの生まれた場所（R,G）
+uniform sampler2D data : filter_nearest, repeat_disable; // 粒ごとの生まれた場所（R,G）、大きさの倍率（B）、乱れの倍率（A）
 uniform int data_width = 1024;
 // 寿命の曲線（1 行に1つ、横が寿命の 0〜1）。R に値（色は RGBA）。
 uniform sampler2D curves : filter_linear, repeat_disable;
@@ -95,8 +95,14 @@ vec4 curve_color(int row, float k) {
 }
 
 // 3 次元のなめらかな雑音（2 次元の場所＋時間）。-1〜1。
+// 升目の値は整数の計算で決める（sin を使う方法は GPU と CPU で結果がずれるため。子の粒は CPU で親の位置を求める）。
 float hash3(vec3 p) {
-	return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+	uvec3 q = uvec3(ivec3(p));
+	uint h = q.x * 73856093u ^ q.y * 19349663u ^ q.z * 83492791u;
+	h = (h ^ (h >> 16u)) * 0x45d9f3bu;
+	h = (h ^ (h >> 16u)) * 0x45d9f3bu;
+	h = h ^ (h >> 16u);
+	return float(h & 0xffffffu) / 16777216.0;
 }
 
 float noise3(vec3 p) {
@@ -218,7 +224,8 @@ vec2 sphere_push(vec2 p, vec4 s) {
 
 void vertex() {
 	vec2 corner = VERTEX;
-	vec2 origin = texelFetch(data, ivec2(INSTANCE_ID % data_width, INSTANCE_ID / data_width), 0).xy;
+	vec4 own = texelFetch(data, ivec2(INSTANCE_ID % data_width, INSTANCE_ID / data_width), 0);
+	vec2 origin = own.xy;
 	float birth = INSTANCE_CUSTOM.x;
 	float life = max(INSTANCE_CUSTOM.y, 0.001);
 	vec2 v0 = INSTANCE_CUSTOM.zw;
@@ -252,7 +259,7 @@ void vertex() {
 			vec2 push = vec2(fractal(q, turb_complexity, turb_octave_mult, turb_octave_scale),
 				fractal(q + vec3(31.7, 47.3, 0.0), turb_complexity, turb_octave_mult, turb_octave_scale));
 			// 生まれた直後は揺れが小さく、時間とともに大きくなる。
-			pos += push * turb_position * min(age, 1.0);
+			pos += push * turb_position * min(age, 1.0) * own.a;
 			spin_extra = push.x * turb_spin;
 		}
 		if (field_amount > 0.0 || field_size > 0.0 || field_opacity > 0.0) {
@@ -266,7 +273,7 @@ void vertex() {
 		pos += sphere_push(pos, sphere1);
 		pos += sphere_push(pos, sphere2);
 
-		float s = size * curve(CURVE_SIZE, k) * size_k * (1.0 + size_random * (hash(id + 1u) * 2.0 - 1.0));
+		float s = size * own.b * curve(CURVE_SIZE, k) * size_k * (1.0 + size_random * (hash(id + 1u) * 2.0 - 1.0));
 		vec2 local = corner * vec2(s * aspect, s);
 		if (shape == 3) {
 			local *= 1.0 + glow_size;

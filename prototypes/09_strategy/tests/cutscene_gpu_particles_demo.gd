@@ -27,6 +27,15 @@ const PRESETS := [
 		"life": 2.0, "life_random": 50, "shape": "glow", "size": 4, "glow_size": 120,
 		"color_mode": "over_life", "gradient": [[0, "#ffffe0"], [0.2, "#ffc040"], [0.6, "#ff4010"], [1, "#401010"]],
 		"opacity_over_life": [[0, 1], [0.5, 0.8], [1, 0]], "blend": 100, "seed": 5}],
+	["花火（消える時に子の粒）", Vector2(240, 270), {"rate": 2.5, "duration": 2.4, "direction": "directional", "angle": 0, "spread": 50,
+		"velocity": 330, "velocity_random": 15, "gravity": 160, "life": 1.0, "shape": "glow", "size": 3, "color": "#fff0c0ff", "blend": 100,
+		"children": {"mode": "end", "count": 160, "direction": "sphere", "velocity": 150, "velocity_random": 20, "life": 1.3, "life_random": 30, "shape": "glow",
+			"size": 3, "air_resistance": 1.2, "color_mode": "random_gradient", "random_gradient": [[0, "#ff5050"], [0.5, "#ffd040"], [1, "#60c0ff"]],
+			"opacity_over_life": [[0, 1], [0.6, 1], [1, 0]], "blend": 100}, "seed": 9}],
+	["彗星（尾の子の粒）", Vector2(-40, 220), {"behavior": "explode", "count": 3, "direction": "directional", "angle": 70, "spread": 12,
+		"velocity": 260, "velocity_random": 20, "turbulence": {"position": 40, "scale": 0.5}, "life": 3.0, "shape": "glow", "size": 6, "color": "#e0f0ffff", "blend": 100,
+		"children": {"mode": "trail", "rate": 90, "velocity": 20, "life": 0.9, "shape": "sphere", "size": 5, "size_over_life": [[0, 1], [1, 0.2]],
+			"color_mode": "over_life", "gradient": [[0, "#a0d0ff"], [1, "#4020a0"]], "opacity_over_life": [[0, 0.8], [1, 0]], "blend": 100}, "seed": 2}],
 ]
 
 
@@ -37,19 +46,19 @@ func _initialize() -> void:
 func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT))
 	var vp := SubViewport.new()
-	vp.size = PANEL * 2
+	vp.size = Vector2i(PANEL.x * 3, PANEL.y * 2)
 	vp.disable_3d = true
 	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(vp)
 	var systems := []
 	for i in PRESETS.size():
 		var panel := Control.new()
-		panel.position = Vector2((i % 2) * PANEL.x, (i / 2) * PANEL.y)
+		panel.position = Vector2((i % 3) * PANEL.x, (i / 3) * PANEL.y)
 		panel.size = Vector2(PANEL)
 		panel.clip_contents = true
 		vp.add_child(panel)
 		var bg := ColorRect.new()
-		bg.color = [Color("#141820"), Color("#28344a"), Color("#1a1030"), Color("#100c0c")][i]
+		bg.color = [Color("#141820"), Color("#28344a"), Color("#1a1030"), Color("#100c0c"), Color("#06081a"), Color("#0a0a18")][i]
 		bg.size = Vector2(PANEL)
 		panel.add_child(bg)
 		var p := Particles.new()
