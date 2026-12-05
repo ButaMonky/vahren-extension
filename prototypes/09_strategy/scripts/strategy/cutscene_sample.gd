@@ -97,6 +97,8 @@ const AUDIO_MIX_FIELDS := ["voice", "music", "sfx", "duck_music"]
 const FIGURE_OUTLINE_MAX := 24.0
 const EXPRESSION_MOTION_CHANNELS := ["expression_motion", "gaze_motion", "blink_motion", "mouth_open_motion"]
 const EXPRESSION_PROGRESS_CHANNELS := ["expression_progress", "gaze_progress", "blink_progress", "mouth_open_progress"]
+const EXPRESSION_PARAMETERS_MAX := 12
+const EXPRESSION_PARAMETER_NAME_MAX := 32
 const CHANNELS := {
 	FRAME_CLIP: {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0,
 		"figure_outline_size": 0.0, "figure_outline_color": "#101820ff"},
@@ -391,7 +393,9 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		var key_map: Variant = track.get("keys", {})
 		if not props is Dictionary or not key_map is Dictionary:
 			return "トラック「%s」の項目を確認してください。" % track.id
-		var schema: Dictionary = CHANNELS[kind]
+		if track.has("expression_parameters") and (kind != "portrait" or not _valid_expression_parameters(track.expression_parameters)):
+			return "トラック「%s」の表情の項目には、重複しないIDと名前を指定してください。" % track.id
+		var schema := _track_channels(track)
 		for prop in props:
 			if not schema.has(prop) or not _value_matches(prop, props[prop], schema[prop], kind):
 				return "トラック「%s」の値を確認してください。" % track.id
@@ -448,7 +452,7 @@ static func _marker_problem(markers: Variant, duration: float) -> String:
 # 編集欄には、帯の既存の項目に現在のマスクで使える基準値を足す。
 static func channels_for(track: Dictionary) -> Dictionary:
 	var kind: Variant = track.get("kind")
-	var channels: Dictionary = CHANNELS.get(kind, {}).duplicate()
+	var channels := _track_channels(track)
 	if track.has("bone_emitter"):
 		# 解除したときに戻せるよう、座標のキー自体は作品に残す。
 		channels.erase("x")
@@ -462,6 +466,72 @@ static func channels_for(track: Dictionary) -> Dictionary:
 			var field := channel.trim_prefix("mask_")
 			channels[channel] = mask.get(field, MASK_DEFAULTS[field])
 	return channels
+
+
+# 宣言した表情だけをタイムライン・下見・実行の共通の項目に足す。
+static func _track_channels(track: Dictionary) -> Dictionary:
+	var channels: Dictionary = CHANNELS.get(track.get("kind"), {}).duplicate()
+	if track.get("kind") == "portrait":
+		for parameter: Dictionary in track.get("expression_parameters", []):
+			channels[expression_motion_channel(parameter.id)] = ""
+			channels[expression_progress_channel(parameter.id)] = 0.0
+	return channels
+
+
+# 表示名を変えても、動きのキーは同じIDで残る。
+static func expression_motion_channel(id: String) -> String:
+	return "face_%s_motion" % id
+
+
+static func expression_progress_channel(id: String) -> String:
+	return "face_%s_progress" % id
+
+
+static func is_expression_motion_channel(prop: String) -> bool:
+	return prop in EXPRESSION_MOTION_CHANNELS or (prop.begins_with("face_") and prop.ends_with("_motion"))
+
+
+static func is_expression_progress_channel(prop: String) -> bool:
+	return prop in EXPRESSION_PROGRESS_CHANNELS or (prop.begins_with("face_") and prop.ends_with("_progress"))
+
+
+# 指定の動き・位置チャンネルを持つ軸を返す。固定の項目や未宣言の軸は空。
+static func expression_parameter(track: Dictionary, prop: String) -> Dictionary:
+	for parameter: Dictionary in track.get("expression_parameters", []):
+		if prop == expression_motion_channel(parameter.id) or prop == expression_progress_channel(parameter.id):
+			return parameter
+	return {}
+
+
+# IDは英小文字から始まり、英小文字・数字・下線の32文字まで。
+static func _valid_expression_parameter_id(id: Variant) -> bool:
+	if not id is String or id.is_empty() or id.length() > 32:
+		return false
+	for index: int in id.length():
+		var code: int = id.unicode_at(index)
+		if not (code >= 97 and code <= 122) and not (index > 0 and (code == 95 or (code >= 48 and code <= 57))):
+			return false
+	return true
+
+
+# 名前は表に一意に表示する。宣言の並びは描画で重ねる順番。
+static func _valid_expression_parameters(parameters: Variant) -> bool:
+	if not parameters is Array or parameters.size() > EXPRESSION_PARAMETERS_MAX:
+		return false
+	var ids := {}
+	var names := {}
+	for parameter: Variant in parameters:
+		if not parameter is Dictionary or not _valid_expression_parameter_id(parameter.get("id")):
+			return false
+		var name: Variant = parameter.get("name")
+		if not name is String or name.is_empty() or name != name.strip_edges() or name.length() > EXPRESSION_PARAMETER_NAME_MAX:
+			return false
+		var normalized_name: String = name.to_lower()
+		if ids.has(parameter.id) or names.has(normalized_name):
+			return false
+		ids[parameter.id] = true
+		names[normalized_name] = true
+	return true
 
 
 # 有限の舞台座標を使う。PNGを選んだ場合は、透過を読む画像が必要。
@@ -630,6 +700,10 @@ static func expression_axes(pose: Dictionary) -> Array[Dictionary]:
 		var clip: String = pose.get(EXPRESSION_MOTION_CHANNELS[i], "")
 		if not clip.is_empty():
 			result.append({"clip": clip, "progress": pose.get(EXPRESSION_PROGRESS_CHANNELS[i], 0.0)})
+	for parameter: Dictionary in pose.get("expression_parameters", []):
+		var clip: String = pose.get(expression_motion_channel(parameter.id), "")
+		if not clip.is_empty():
+			result.append({"clip": clip, "progress": pose.get(expression_progress_channel(parameter.id), 0.0)})
 	return result
 
 
@@ -644,7 +718,7 @@ static func is_discrete_channel(prop: String, value: Variant) -> bool:
 static func _value_matches(prop: String, value: Variant, example: Variant, kind: String) -> bool:
 	if MASK_CHANNELS.has(prop):
 		return _valid_mask_number(prop, value)
-	if prop in EXPRESSION_PROGRESS_CHANNELS:
+	if is_expression_progress_channel(prop):
 		return _num(value) and value >= 0.0 and value <= 100.0
 	if prop == "figure_outline_size":
 		return _num(value) and value >= 0.0 and value <= FIGURE_OUTLINE_MAX
@@ -838,8 +912,10 @@ static func valid_trail(value: Variant) -> bool:
 # 立ち絵の現在と過去で、動きや表情の切替、補間を共通にする。
 static func _track_pose(track: Dictionary, key_time: float) -> Dictionary:
 	var kind: String = track.kind
-	var pose: Dictionary = CHANNELS[kind].duplicate()
+	var pose := _track_channels(track)
 	pose.merge(track.get("properties", {}), true)
+	if kind == "portrait" and track.has("expression_parameters"):
+		pose.expression_parameters = track.expression_parameters
 	var caption_onset := 0.0
 	for prop: String in track.get("keys", {}):
 		if MASK_CHANNELS.has(prop):
