@@ -31,13 +31,13 @@ func _author_and_play(faces: Array, voices: Array) -> void:
 	doc.data.intro_events = {"ferrymen": "copy_trial"}
 	doc.data.events = [{"id": "copy_trial", "name": "舟の合図", "start": "talk", "nodes": [
 		{"id": "talk", "title": "二人の会話", "kind": "dialogue", "next": "end", "lines": [
-			{"speaker": "門番", "person": "mio", "text": "編集前の台詞", "expression": "緊張", "portrait_side": "left"},
+			{"speaker": "門番", "person": "mio", "text": "編集前の台詞", "expression": "警戒", "portrait_side": "left"},
 			{"speaker": "舟番", "person": "toki", "text": TEXT[1], "voice": voices[1], "portrait_side": "right"}]},
 		{"id": "end", "title": "次の場面", "kind": "end", "text": "舟を出した。"}]}]
 	for person: Dictionary in doc.data.persons:
 		if person.id == "mio":
 			person.name = NAMES[0]
-			person.portraits = {"緊張": faces[0]}
+			person.portraits = {"警戒": faces[0]}
 			person.leader_motion = SPEAR_RIG
 		elif person.id == "toki":
 			person.name = NAMES[1]
@@ -75,6 +75,7 @@ func _author_and_play(faces: Array, voices: Array) -> void:
 		and editor._shot.shot.tracks.size() == face.shot.tracks.size()
 		and DialogueClock.stop_times(editor._shot.shot).size() == TEXT.size(),
 		"演出を選ぶと全ての帯とクリック待ちを時間軸で開ける")
+	await _capture_author_timeline(editor, event.nodes.find(bones))
 	var path := _folder.path_join("舟の合図.json")
 	var reopened := Authoring.new()
 	var saved := _check(doc.save(path) == OK and reopened.open(path) == OK, "原稿と二つの演出を保存していつもの入口で開き直す")
@@ -172,8 +173,6 @@ func _play_timeline(work: Dictionary, event: Dictionary, node: Dictionary) -> vo
 			and not portraits.is_empty(), "%d行目の字幕・立ち絵を表示してクリックを待つ" % (i + 1))
 		view._process(0.25)
 		_check(is_equal_approx(view._clock, stops[i]), "待機中は時間を進めない")
-		if i == 0:
-			await _capture_timeline(node.shot)
 		var input := InputEventAction.new()
 		input.action = "ui_accept"
 		input.pressed = true
@@ -185,14 +184,15 @@ func _play_timeline(work: Dictionary, event: Dictionary, node: Dictionary) -> vo
 	await process_frame
 
 
-func _capture_timeline(shot: Dictionary) -> void:
+func _capture_author_timeline(editor: Control, scene_index: int) -> void:
 	var path := OS.get_environment("VAHREN_DIALOGUE_TIMELINE_CAPTURE")
 	if path.is_empty() or DisplayServer.get_name() == "headless":
 		return
-	if not _tracks(shot, "portrait")[0].source.ends_with(".png"):
-		return
+	editor.select_node(scene_index)
+	await process_frame
+	editor._shot.seek(0.5)
 	await RenderingServer.frame_post_draw
-	_check(root.get_texture().get_image().save_png(path) == OK, "複製した最初の演出の実画面を保存する")
+	_check(root.get_texture().get_image().save_png(path) == OK, "骨の立ち絵で複製した演出と編集できる帯を記録する")
 
 
 func _tracks(shot: Dictionary, kind: String) -> Array:
