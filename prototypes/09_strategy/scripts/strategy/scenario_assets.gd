@@ -553,10 +553,21 @@ static func _references(data: Dictionary) -> Array[Dictionary]:
 					"pack_kind": "frame_png", "label": "人材「%s」／顔の絵「%s」" % [person.get("name", id), label]})
 	for event: Dictionary in data.get("events", []):
 		for node: Dictionary in event.nodes:
+			if node.kind not in ["shot", "dialogue"]:
+				continue
+			var context := {"route": "repair_event", "id": event.id, "node": node.id,
+				"slot": node.id, "label": "イベント「%s」／場面「%s」" % [event.get("name", event.id), node.get("title", node.id)]}
 			if node.kind == "shot":
-				var context := {"route": "repair_event", "id": event.id, "node": node.id,
-					"slot": node.id, "label": "イベント「%s」／場面「%s」" % [event.get("name", event.id), node.get("title", node.id)]}
 				_shot_fields(out, node.shot, context)
+			elif node.get("lines") is Array:
+				for index: int in node.lines.size():
+					var row: Variant = node.lines[index]
+					if row is Dictionary:
+						var use := context.duplicate()
+						use.dialogue_line = index
+						use.slot = "%s/lines/%d" % [node.id, index]
+						use.label = "%s／台詞%d" % [context.label, index + 1]
+						_ref(out, row, "voice", "audio", _with_field(use, "voice", "音声"))
 	return out
 
 
