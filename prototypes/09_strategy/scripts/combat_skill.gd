@@ -916,12 +916,18 @@ static func supports_volley_fan(kind: String) -> bool:
 	return kind in ["piercing_shot", "ricochet_shot"]
 
 
+# ランダム散布は一発でも使える。扇状は二発以上で方向が分かれる。
+static func volley_has_spread(data: Dictionary) -> bool:
+	return float(data.get("fan_degrees", 0.0)) > 0.0 and (data.get("fan_random", false) or int(data.get("shot_count", 1)) > 1)
+
+
 static func _valid_volley(value: Variant, kind: String) -> bool:
 	return value is Dictionary and _within(value.get("windup"), 0.0, 10.0) \
 		and _whole_within(value.get("shot_count"), 1, VOLLEY_SHOT_COUNT_MAX) \
 		and _within(value.get("shot_interval"), 0.1, 5.0) and _within(value.get("recovery"), 0.0, 10.0) \
 		and _within(value.get("fan_degrees", 0.0), 0.0, VOLLEY_FAN_MAX_DEGREES) \
-		and (value.get("fan_degrees", 0.0) == 0.0 or supports_volley_fan(kind))
+		and value.get("fan_random", false) is bool \
+		and ((value.get("fan_degrees", 0.0) == 0.0 and not value.get("fan_random", false)) or supports_volley_fan(kind))
 
 
 # 発射の光を出す骨のIDと、骨の向きに沿ったピクセル単位のずれを保つ。

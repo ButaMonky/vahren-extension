@@ -995,8 +995,13 @@ void Battle::advance_projectile_volley(Unit &source, const UnitType &type) {
 		}
 		// 弾の向きだけを照準の両側へ振る。使用者の向きと射程判定は照準を使う。
 		const int shot = def.count - volley.remaining;
-		const double angle = def.count > 1 ? (double(shot) / (def.count - 1) - 0.5)
-				* def.fan_degrees * (3.14159265358979323846 / 180.0) : 0;
+		double arc = 0;
+		if (def.fan_random) {
+			arc = double(rng.randf()) - 0.5;
+		} else if (def.count > 1) {
+			arc = double(shot) / (def.count - 1) - 0.5;
+		}
+		const double angle = arc * def.fan_degrees * (3.14159265358979323846 / 180.0);
 		launch_projectile(source, volley.target, type, volley.cast_profile, angle);
 		if (--volley.remaining == 0) {
 			finish_projectile_volley(source, type);

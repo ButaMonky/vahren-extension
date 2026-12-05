@@ -1031,7 +1031,7 @@ class SkillPreview extends Control:
 		var interrupted: bool = volley_target_invalid_tick >= 0 and not volley.is_empty()
 		var supports_chain := "supports_ground_expiry_followup" if skill.kind == "ground_field" else "supports_homing_chain"
 		var has_chain: bool = resolved_followups.has("chain_profiles") and ClassDB.class_has_method("BattleNative", supports_chain)
-		var has_fan := float(volley.get("fan_degrees", 0.0)) > 0.0 and int(volley.get("shot_count", 1)) > 1
+		var has_fan := Skill.volley_has_spread(volley)
 		if (not interrupted and not has_child and not has_fields and not has_chain and not has_fan) \
 				or not ClassDB.class_has_method("BattleNative", "step_author_lua"):
 			_volley_flight = null
@@ -1064,9 +1064,11 @@ class SkillPreview extends Control:
 		var changed: bool = shown.target_changed
 		draw_line(caster, aim, Color("#56697e"), 1.0, true)
 		var volley: Dictionary = skill.get("projectile_volley", {})
-		var count := int(volley.get("shot_count", 1))
+		var random_fan: bool = volley.get("fan_random", false)
+		var count := 2 if random_fan else int(volley.get("shot_count", 1))
 		var fan := deg_to_rad(float(volley.get("fan_degrees", 0.0)))
-		if fan > 0.0 and count > 1:
+		var has_spread := Skill.volley_has_spread(volley)
+		if has_spread:
 			var guide := (aim - caster).limit_length(float(skill.distance) * scale)
 			for index: int in count:
 				var angle := (float(index) / (count - 1) - 0.5) * fan
@@ -1154,6 +1156,8 @@ class SkillPreview extends Control:
 		var status := "射程内"
 		if changed:
 			status = "指定の射程外" if shown.alive else "倒れた"
+		if random_fan and has_spread:
+			status += "／散布の一例"
 		var children_label := "（うち子弾 %d 発）" % child_count if child_count > 0 else ""
 		draw_string(font, Vector2(16, size.y - 8),
 			"標的：%s　｜　飛行中：%d 発%s　｜　設置：%d 件" % [status, shown.shots.size(), children_label, areas.size() / 7])
@@ -3110,8 +3114,9 @@ func _add_volley_settings(skill: Dictionary, timeline: VolleyTimeline, interrupt
 		_refresh_volley_preview(timeline)
 		edited.emit()
 	var fields_spec := VOLLEY_FIELDS.duplicate()
-	if Skill.supports_volley_fan(skill.kind):
-		fields_spec.append(["fan_degrees", "SkillVolleyFanDegrees", "扇の全角度（度）", 0.0, Skill.VOLLEY_FAN_MAX_DEGREES, 1.0])
+	var supports_spread := Skill.supports_volley_fan(skill.kind)
+	if supports_spread:
+		fields_spec.append(["fan_degrees", "SkillVolleyFanDegrees", "広がりの全角度（度）", 0.0, Skill.VOLLEY_FAN_MAX_DEGREES, 1.0])
 	for spec: Array in fields_spec:
 		var key: String = spec[0]
 		var label := Label.new()
@@ -3125,10 +3130,11 @@ func _add_volley_settings(skill: Dictionary, timeline: VolleyTimeline, interrupt
 		field.value = float(data.get(key, 0.0))
 		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		fields.add_child(field)
-		if key in ["shot_interval", "fan_degrees"]:
+		if key == "shot_interval":
 			field.editable = int(data.shot_count) > 1
 		if key == "fan_degrees":
-			field.tooltip_text = "照準の左右に広げる角度の合計です。60度・3発なら左30度、正面、右30度。0度は全弾正面です。"
+			field.editable = bool(data.get("fan_random", false)) or int(data.shot_count) > 1
+			field.tooltip_text = "照準の左右に広げる角度の合計です。60度なら左30度から右30度。0度は全弾正面です。"
 		field.value_changed.connect(func(value: float):
 			data[key] = int(value) if key == "shot_count" else value
 			# 値の反映は隠した行からも同じ設定を再使用できるようにする。
@@ -3137,7 +3143,23 @@ func _add_volley_settings(skill: Dictionary, timeline: VolleyTimeline, interrupt
 				interval_field.editable = int(value) > 1
 				var fan_field := fields.get_node_or_null("SkillVolleyFanDegrees") as SpinBox
 				if fan_field != null:
-					fan_field.editable = int(value) > 1
+					fan_field.editable = bool(data.get("fan_random", false)) or int(value) > 1
+			refresh.call())
+	if supports_spread:
+		var label := Label.new()
+		label.text = "発射方向"
+		fields.add_child(label)
+		var pattern := OptionButton.new()
+		pattern.name = &"SkillVolleyDirectionPattern"
+		pattern.add_item("等間隔の扇")
+		pattern.add_item("ランダム散布")
+		pattern.select(int(data.get("fan_random", false)))
+		pattern.tooltip_text = "ランダム散布では各弾の向きを角度の範囲内で選びます。下見では一例を繰り返し再生します。"
+		fields.add_child(pattern)
+		pattern.item_selected.connect(func(index: int):
+			data.fan_random = index == 1
+			var fan_field := fields.get_node("SkillVolleyFanDegrees") as SpinBox
+			fan_field.editable = index == 1 or int(data.shot_count) > 1
 			refresh.call())
 	toggle.toggled.connect(func(enabled: bool):
 		if enabled:

@@ -188,6 +188,7 @@ struct ProjectileVolleyDef {
 	double windup = 0, interval = 0, recovery = 0;
 	int count = 0;
 	double fan_degrees = 0;
+	bool fan_random = false;
 };
 
 // 戦闘画面が発射の刻みを拾うための知らせ。弾の衝突や移動には使わない。

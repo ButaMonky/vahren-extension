@@ -41,7 +41,7 @@ func _init(skill: Dictionary, change_at: int, defeated: bool, allowed_shots: int
 	if not _skill.has("projectile_volley"):
 		_skill.projectile_volley = {"windup": 0.0, "shot_count": 1, "shot_interval": 0.1, "recovery": 0.1}
 	var volley: Dictionary = _skill.projectile_volley
-	_has_fan = float(volley.get("fan_degrees", 0.0)) > 0.0
+	_has_fan = Skill.volley_has_spread(volley)
 	_last_release = ceili((float(volley.windup) + float(volley.shot_interval) * maxi(0, allowed_shots - 1)) * 30.0)
 	var distance := float(skill.get("distance", skill.reach))
 	var reach := minf(float(skill.reach), distance) if hit_case else float(skill.reach)
