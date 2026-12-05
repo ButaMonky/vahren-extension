@@ -46,7 +46,7 @@ func _exercise(viewport: Vector2i) -> void:
 		"ファイルに保存、持ち出し、作品全体の設定がある")
 	_check(_labels(data) == ["勢力…", "人材…", "人材の動き…", "兵種と配属…", "装備…", "技を作る…", "効果を作る…"],
 		"データの一覧に全7種類の制作画面がそろう")
-	_check(_labels(event) == ["イベントを作る"] and _labels(tools) == ["背景画像…", "作品の検査…"],
+	_check(_labels(event) == ["イベントを作る"] and _labels(tools) == ["背景画像…", "作品の検査…", "Lua関数一覧…"],
 		"イベントと地図の道具を見分けられる")
 	var save := bar.get_node("StrategyQuickSave") as Button
 	var play := bar.get_node("StrategyPlay") as Button

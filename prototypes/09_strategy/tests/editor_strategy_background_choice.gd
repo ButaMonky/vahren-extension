@@ -16,7 +16,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	root.mode = Window.MODE_WINDOWED
-	root.size = Vector2i(1366, 768)
+	root.size = Vector2i(1920, 1080)
 	var path := ProjectSettings.globalize_path("user://strategy-background-%d.png" % Time.get_ticks_usec())
 	var image := Image.create(37, 23, false, Image.FORMAT_RGBA8)
 	image.fill(Color.CORNFLOWER_BLUE)
@@ -44,6 +44,10 @@ func _exercise(path: String) -> void:
 	if not _check(choice != null, "破棄確認後に新規の背景選択を開く"):
 		return
 	_check(editor.doc.data == original and editor._dirty, "背景の未選択中は未保存の作品を開いたままにする")
+	var capture := OS.get_environment("VAHREN_STRATEGY_BACKGROUND_CAPTURE")
+	if not capture.is_empty() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png(capture)
 	var pick := _button(choice, "地図の絵を選ぶ…")
 	var sample := _button(choice, "見本の島で始める")
 	var blank := _button(choice, "白紙で始める")
@@ -53,8 +57,7 @@ func _exercise(path: String) -> void:
 	var files := _file_dialog(editor)
 	if not _check(files != null, "新規からPNG選択窓を開ける"):
 		return
-	files.get_cancel_button().pressed.emit()
-	await _settle()
+	await _press(files.get_cancel_button())
 	_check(editor.doc.data == original and editor._dirty, "PNGを選ばず戻っても未保存の作品を保つ")
 
 	choice = _new_choice(editor)
@@ -89,28 +92,28 @@ func _exercise(path: String) -> void:
 	if not _check(files != null, "右欄からもPNGの選択窓を開ける"):
 		return
 	await _select_png(files, path)
-	_check(_has_png(editor), "右欄から選んだPNGがプレビューに表示される")
+	_check(_has_png(editor) and editor._dirty, "右欄のPNGが表示され、未保存の変更になる")
 	var undo := editor.find_child("StrategyMapUndo", true, false) as Button
 	var redo := editor.find_child("StrategyMapRedo", true, false) as Button
 	if not _check(undo != null and not undo.disabled and redo != null, "背景の変更を履歴に記録する"):
 		return
 	await _press(undo)
-	_check(editor.doc.data.map_image == "" and editor.map_canvas.background == null,
-		"一度の元に戻すで白紙に戻る")
+	_check(editor.doc.data.map_image == "" and editor.map_canvas.background == null and not editor._dirty,
+		"一度の元に戻すで白紙と保存前の状態に戻る")
 	_check(not redo.disabled, "背景の変更をやり直せる")
 	await _press(redo)
 	_check(_has_png(editor), "やり直すと背景画像を再表示する")
 
 
 func _start_new(editor: Control, menu: MenuButton) -> AcceptDialog:
+	var popup := menu.get_popup()
 	if DisplayServer.get_name() == "headless":
-		menu.get_popup().id_pressed.emit(menu.get_popup().get_item_id(0))
+		popup.id_pressed.emit(popup.get_item_id(0))
 	else:
 		await _press(menu)
-		var popup := menu.get_popup()
 		if popup.visible:
-			var first_row := Vector2(popup.size.x * 0.5, popup.size.y * 0.5 / popup.item_count)
-			_click(popup, first_row)
+			var row_center := Vector2(popup.size.x * 0.5, popup.size.y * 0.5 / popup.item_count)
+			_click(root, Vector2(popup.position) + row_center)
 	await _settle()
 	for child: Node in editor.get_children():
 		var confirmation := child as ConfirmationDialog
@@ -160,7 +163,11 @@ func _press(button: BaseButton) -> void:
 	if DisplayServer.get_name() == "headless":
 		button.pressed.emit()
 	else:
-		_click(button.get_window(), button.get_global_rect().get_center())
+		var window := button.get_window()
+		var at := button.get_global_rect().get_center()
+		if window != root:
+			at += Vector2(window.position)
+		_click(root, at)
 	await _settle()
 
 

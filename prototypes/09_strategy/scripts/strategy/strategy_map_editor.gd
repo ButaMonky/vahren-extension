@@ -35,7 +35,7 @@ var _actions := {}
 var _path := ""
 var _edit_state := EventEditor.EditState.new()
 var _dirty: bool:
-	get: return _edit_state.is_dirty() or not _same_geometry(doc.data, _map_saved)
+	get: return _edit_state.is_dirty() or not _same_map_state(doc.data, _map_saved)
 var _map_saved := {}
 var _map_undo: Array[Dictionary] = []
 var _map_redo: Array[Dictionary] = []
@@ -356,13 +356,17 @@ func mark_dirty() -> void:
 func _map_state() -> Dictionary:
 	var state := {"bases": doc.data.get("bases", []).duplicate(true),
 		"roads": doc.data.get("roads", []).duplicate(true), "selected": selected}
+	if doc.data.has("map_image"):
+		state["map_image"] = doc.data.map_image
 	for key in ["retreat_routes", "closed_roads"]:
 		if doc.data.has(key):
 			state[key] = doc.data[key].duplicate(true)
 	return state
 
 
-func _same_geometry(a: Dictionary, b: Dictionary) -> bool:
+func _same_map_state(a: Dictionary, b: Dictionary) -> bool:
+	if a.get("map_image") != b.get("map_image"):
+		return false
 	if a.get("roads", []) != b.get("roads", []) or a.get("retreat_routes") != b.get("retreat_routes"):
 		return false
 	if a.get("closed_roads", []) != b.get("closed_roads", []):
@@ -378,7 +382,7 @@ func _same_geometry(a: Dictionary, b: Dictionary) -> bool:
 
 
 func _record_map_edit(before: Dictionary) -> void:
-	if not _repair_previous.is_empty() or _same_geometry(doc.data, before):
+	if not _repair_previous.is_empty() or _same_map_state(doc.data, before):
 		return
 	_map_undo.append({"before": before, "after": _map_state()})
 	if _map_undo.size() > MAP_HISTORY_LIMIT:
@@ -401,8 +405,8 @@ func _change_map_history(forward: bool) -> void:
 	var change: Dictionary = source.back()
 	var expected: Dictionary = change.before if forward else change.after
 	var target: Dictionary = change.after if forward else change.before
-	if not _same_geometry(doc.data, expected):
-		_status.text = "別の操作で拠点の位置や接続が変わったため、履歴を適用できません。"
+	if not _same_map_state(doc.data, expected):
+		_status.text = "別の操作で地図が変わったため、履歴を適用できません。"
 		return
 	if not _apply_map_state(target, expected):
 		_status.text = "本拠地・人材・イベントが使っている拠点を履歴で消すことはできません。"
@@ -450,6 +454,12 @@ func _apply_map_state(state: Dictionary, previous: Dictionary) -> bool:
 			doc.data[key] = state[key].duplicate(true)
 		else:
 			doc.data.erase(key)
+	if state.get("map_image") != previous.get("map_image"):
+		if state.has("map_image"):
+			doc.data.map_image = state.map_image
+		else:
+			doc.data.erase("map_image")
+		map_canvas.background = StrategyData.map_texture(String(state.get("map_image", "")))
 	selected = state.selected
 	_repair_map_slot = "default"
 	return true
@@ -466,6 +476,7 @@ func _refresh() -> void:
 	_label(_inspector, "拠点", 21)
 	if base.is_empty():
 		_label(_inspector, "地図の拠点を選ぶ", 16)
+		_button(_inspector, "地図の絵を替える…", _choose_background)
 	else:
 		var id_label := _label(_inspector, "ID：" + String(base.id), 13)
 		id_label.name = "StrategyBaseId"
@@ -1142,16 +1153,45 @@ func _request_new() -> void:
 		_status.text = "修復を完了するか、修復を取り消してから新規作成してください。"
 		return
 	if _dirty:
-		_confirm("保存していない変更があります。新しい作品を作りますか？", _begin_new)
+		_confirm("保存していない変更があります。新しい作品を作りますか？", _show_new_background)
 	else:
-		_begin_new()
+		_show_new_background()
 
 
-func _begin_new() -> void:
+# 背景が決まるまでは開いている作品を切り替えない。
+func _show_new_background(problem := "") -> void:
+	var dialog := AcceptDialog.new()
+	dialog.name = &"StrategyNewMapBackground"
+	dialog.title = "新しい作品"
+	dialog.ok_button_text = "取り消す"
+	var choices := VBoxContainer.new()
+	choices.custom_minimum_size.x = 360
+	dialog.add_child(choices)
+	_label(choices, "戦略地図の背景を選ぶ" if problem.is_empty() else problem, 17)
+	_button(choices, "地図の絵を選ぶ…", func():
+		dialog.hide()
+		dialog.queue_free()
+		_choose_background(true))
+	_button(choices, "見本の島で始める", _start_new_from_choice.bind(dialog, "strategy/world.png"))
+	_button(choices, "白紙で始める", _start_new_from_choice.bind(dialog, ""))
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered()
+
+
+func _start_new_from_choice(dialog: AcceptDialog, background: String) -> void:
+	dialog.hide()
+	dialog.queue_free()
+	_begin_new(background)
+
+
+func _begin_new(background := "strategy/world.png", texture: Texture2D = null) -> void:
 	doc.begin_new()
-	_set_document("")
+	doc.data.map_image = background
+	_set_document("", texture)
 	set_action("select")
-	_status.text = "新しい作品を開きました。拠点や勢力を足せます。"
+	_status.text = "新しい作品を開きました。「拠点を足す」で地図に最初の拠点を置けます。"
 
 
 func _open_factions(faction_id := "") -> void:
@@ -1287,7 +1327,7 @@ func _finish_repair(refresh := true) -> void:
 		_refresh()
 
 
-func _set_document(path: String) -> void:
+func _set_document(path: String, texture: Texture2D = null) -> void:
 	if is_instance_valid(_battle_map_event):
 		_battle_map_event.queue_free()
 	_battle_map_event = null
@@ -1303,7 +1343,7 @@ func _set_document(path: String) -> void:
 	map_canvas.drag = ""
 	map_canvas.drag_before = {}
 	_refresh_map_history()
-	map_canvas.background = StrategyData.map_texture(String(doc.data.get("map_image", "")))
+	map_canvas.background = texture if texture != null else StrategyData.map_texture(String(doc.data.get("map_image", "")))
 	map_canvas.zoom = 1.0
 	map_canvas.pan = Vector2.ZERO
 	_refresh()
@@ -1731,7 +1771,7 @@ func _is_exported_map(data: Variant) -> bool:
 	return version == 1 or version == 2
 
 
-func _choose_background() -> void:
+func _choose_background(for_new := false) -> void:
 	var dialog := FileDialog.new()
 	dialog.title = "戦略地図の背景を選ぶ"
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
@@ -1740,14 +1780,23 @@ func _choose_background() -> void:
 	dialog.file_selected.connect(func(path: String):
 		var localized := ProjectSettings.localize_path(path)
 		var texture := StrategyData.map_texture(localized)
+		dialog.hide()
+		dialog.queue_free()
 		if texture == null:
-			_status.text = "背景のPNGを開けませんでした。"
-		else:
+			if for_new:
+				_show_new_background("背景のPNGを開けませんでした。")
+			else:
+				_status.text = "背景のPNGを開けませんでした。"
+		elif for_new:
+			_begin_new(localized, texture)
+		elif doc.data.get("map_image") != localized:
+			var before := _map_state()
 			doc.data.map_image = localized
 			map_canvas.background = texture
+			_record_map_edit(before)
 			map_canvas.queue_redraw()
-			mark_dirty()
-		dialog.queue_free())
+			_refresh()
+			_status.text = "地図の絵を替えました。")
 	dialog.canceled.connect(dialog.queue_free)
 	add_child(dialog)
 	dialog.popup_centered_ratio(0.65)
