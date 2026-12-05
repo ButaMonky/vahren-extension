@@ -64,21 +64,16 @@ func _visit(map: Control) -> void:
 	_check(people._draft.id == PERSON, "同名でも別IDの二人目を選ぶ")
 	await _capture("person-skill-person.png")
 
+	# 作った人材の値は打ったその場で作品に入るので、技の画面へは確認なしで移る（#846）。
 	var saved := int(troops.value)
-	troops.value = saved - 1 if saved > 0 else 1
+	var changed := saved - 1 if saved > 0 else 1
+	troops.value = changed
+	_check(int(map.doc.data.persons[1].troops) == changed and not people._has_pending(), "兵数はその場で作品に入り、未適用にならない")
 	handoff.pressed.emit()
-	var prompt := people.find_child("StrategyPersonPending", true, false) as ConfirmationDialog
-	if not _check(prompt != null and people.visible and _skills(map) == null, "移動前に未適用の入力を確認する"):
-		return
-	prompt.canceled.emit()
-	_check(people.visible and people._has_pending() and int(troops.value) != saved, "編集を続けると入力と選択が残る")
-	handoff.pressed.emit()
-	prompt = people.find_child("StrategyPersonPending", true, false) as ConfirmationDialog
-	prompt.custom_action.emit(&"discard")
 	await process_frame
 	await process_frame
 	var skills := _skills(map)
-	if not _check(skills != null and skills.visible and not people.visible, "変更を捨てて技の画面だけを開く"):
+	if not _check(skills != null and skills.visible and not people.visible, "確認なしで技の画面だけを開く"):
 		return
 	_check(skills._people.get_selected_metadata() == PERSON and skills._active == OLD_SKILL
 		and skills._people.get_item_text(0) != skills._people.get_item_text(1), "正しい人材と割当済みの技が選ばれ、同名者を区別できる")
@@ -92,22 +87,12 @@ func _visit(map: Control) -> void:
 	await process_frame
 	await process_frame
 	_check(people.visible and people._draft.id == PERSON and people._draft.battle_skill == NEW_SKILL
-		and search.text == "浜の案内役" and list.is_selected(1) and int(troops.value) == saved,
-		"同じ人材・検索・選択に戻り、捨てた値は残さない")
-
-	var updated := saved - 1 if saved > 0 else 1
-	troops.value = updated
-	handoff.pressed.emit()
-	prompt = people.find_child("StrategyPersonPending", true, false) as ConfirmationDialog
-	prompt.confirmed.emit()
-	await process_frame
-	await process_frame
-	skills = _skills(map)
-	if _check(skills != null and skills._active == NEW_SKILL and int(map.doc.data.persons[1].troops) == updated,
-			"適用して進むと兵数を保存し、更新した技を選ぶ"):
-		skills.confirmed.emit()
-		await process_frame
-		await process_frame
+		and search.text == "浜の案内役" and list.is_selected(1) and int(troops.value) == changed,
+		"同じ人材・検索・選択に戻り、変えた兵数も残る")
+	# 窓の中の「元に戻す」で兵数を戻しても、技の画面で割り当てた技は消さない。
+	_press(people, "元に戻す")
+	_check(int(map.doc.data.persons[1].troops) == saved and map.doc.data.persons[1].battle_skill == NEW_SKILL
+		and int(troops.value) == saved, "元に戻すで兵数だけ戻り、割り当てた技は残る")
 	if not _check(_press(people, "人材を追加") and handoff.disabled, "未保存の新規人材から技の画面へ移さない"):
 		return
 	var name_field := people.find_child("StrategyPersonName", true, false) as LineEdit
