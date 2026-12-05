@@ -39,6 +39,9 @@ const MAX_TRUCE_MONTHS := 120
 const MAX_CONTRACT_MONTHS := 120
 const MAX_SCRIPTED_FUNDS := 1000000000
 const MAX_AUTHORED_PERSON_LEVEL := 999
+const MAX_CHAPTER_VALUES := 128
+const MAX_CHAPTER_KEY_BYTES := 64
+const MAX_CHAPTER_TEXT_BYTES := 256
 const MAX_SCRIPTED_BASE_INCOME := 1000000000
 const DEFAULT_FORTIFICATION_PERCENT := 100
 const MIN_FORTIFICATION_PERCENT := 25
@@ -55,6 +58,7 @@ var turn_index := 0
 var used_once := {}           # 「1ターンに1回」の内政：「コマンド|拠点」→ true
 var log_lines: Array[String] = []
 var game_over := ""           # "" / "win" / "lose"
+var chapter_values := {}      # このプレイの章をまたぐ記録
 
 
 # ---------- 始める・読み込む ----------
@@ -67,6 +71,7 @@ func setup_data(p_scenario: Dictionary, p_rules: Dictionary, p_skills: Dictionar
 
 
 func new_game(p_seed: int) -> void:
+	chapter_values.clear()
 	seed_value = p_seed
 	rng.seed = p_seed
 	year = int(scenario["start"]["year"])
@@ -258,6 +263,35 @@ func _apply_road_access(openings: Array, changes: Array) -> void:
 			if (index < 0 or fortress) and not _blocked_roads.has(pair):
 				_blocked_roads.append(pair.duplicate())
 	_build_roads()
+
+
+# 記録のキーと値は章のLua・保存の両方で検査する。
+static func _chapter_key_valid(key: Variant) -> bool:
+	return key is String and not key.is_empty() and key == key.strip_edges() \
+		and key.to_utf8_buffer().size() <= MAX_CHAPTER_KEY_BYTES
+
+
+static func _chapter_value_valid(value: Variant) -> bool:
+	return value is bool or (value is String and value.to_utf8_buffer().size() <= MAX_CHAPTER_TEXT_BYTES) \
+		or (_whole_number(value) and value >= -MAX_SCRIPTED_FUNDS and value <= MAX_SCRIPTED_FUNDS)
+
+
+# 仮の記録に変更を適用する。呼び出し側は検査が全部通るまで実際の記録と入れ替えない。
+static func project_chapter_values(values: Dictionary, rows: Variant) -> String:
+	if not rows is Array:
+		return "章の記録の変更は一覧で指定してください。"
+	for row: Variant in rows:
+		if not row is Array or row.size() < 2 or not _chapter_key_valid(row[1]):
+			return "記録の名前は両端に空白のない1〜64バイトの文字列にしてください。"
+		if row[0] == "clear" and row.size() == 2:
+			values.erase(row[1])
+		elif row[0] == "set" and row.size() == 3 and _chapter_value_valid(row[2]):
+			if values.size() >= MAX_CHAPTER_VALUES and not values.has(row[1]):
+				return "一つのプレイで記録できる名前は%d件までです。" % MAX_CHAPTER_VALUES
+			values[row[1]] = int(row[2]) if row[2] is float else row[2]
+		else:
+			return "記録する値は真偽値、±10億以内の整数、256バイト以内の文字列を指定してください。"
+	return ""
 
 
 # 開通、再開発、勢力をそろえて検査する。本番と下見で同じ判断を使う。
@@ -915,6 +949,12 @@ func apply_world_changes(requested: Dictionary) -> String:
 	var problem := world_change_problem(scenario, bases.values(), requested, factions, persons.values(), rules, unit_defs)
 	if not problem.is_empty():
 		return problem
+	if requested.has("chapter_value_changes"):
+		var projected := chapter_values.duplicate()
+		problem = project_chapter_values(projected, requested.chapter_value_changes)
+		if not problem.is_empty():
+			return problem
+		chapter_values = projected
 	_apply_road_access(requested.get("roads", []), requested.get("road_access", []))
 	for row: Array in requested.get("fortifications", []):
 		if row[1] == DEFAULT_FORTIFICATION_PERCENT:
@@ -1167,6 +1207,8 @@ func to_dict() -> Dictionary:
 		result["faction_relations"] = faction_relations.duplicate(true)
 	if not timed_truces.is_empty():
 		result["timed_truces"] = timed_truces.duplicate(true)
+	if not chapter_values.is_empty():
+		result["chapter_values"] = chapter_values.duplicate()
 	return result
 
 
@@ -1202,6 +1244,15 @@ static func _saved_contract_problem(saved: Dictionary, registered: Array) -> Str
 
 
 func from_dict(d: Dictionary) -> String:
+	var saved_values: Variant = d.get("chapter_values", {})
+	if not saved_values is Dictionary or saved_values.size() > MAX_CHAPTER_VALUES:
+		return "保存した章の記録の形式を確認してください。"
+	var opened_values := {}
+	for key: Variant in saved_values:
+		var value: Variant = saved_values[key]
+		if not _chapter_key_valid(key) or not _chapter_value_valid(value):
+			return "保存した章の記録に無効な名前や値があります。"
+		opened_values[key] = int(value) if value is float else value
 	if not d.get("bases") is Array:
 		return "保存した拠点一覧を読み込めません。"
 	var selected: Array = []
@@ -1270,6 +1321,7 @@ func from_dict(d: Dictionary) -> String:
 		var truce_problem := _timed_truce_problem(saved_truces, d["factions"], int(saved_round))
 		if not truce_problem.is_empty():
 			return truce_problem
+	chapter_values = opened_values
 	timed_truces.clear()
 	for row: Array in saved_truces:
 		timed_truces.append([row[0], row[1], int(row[2])])
