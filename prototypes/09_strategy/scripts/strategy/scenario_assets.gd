@@ -31,10 +31,11 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 	else:
 		payload[WORK_ID] = Crypto.new().generate_random_bytes(16).hex_encode()
 	for ref: Dictionary in _references(payload):
-		if ref.kind in ["frame_png", "gpu_font"] and not _exists(_source_path(ref), ref.kind):
+		var kind: String = ref.get("pack_kind", ref.kind)
+		if kind in ["frame_png", "gpu_font"] and not _exists(_source_path(ref), kind):
 			problem = "%s の素材を開けません：%s" % [ref.label, ref.path]
 			return ERR_INVALID_DATA
-		ref.owner[ref.key] = _pack_external(ref.path, ref.kind)
+		ref.owner[ref.key] = _pack_external(ref.path, kind)
 		if not problem.is_empty():
 			return ERR_INVALID_DATA
 	if DirAccess.dir_exists_absolute(folder) or FileAccess.file_exists(folder):
@@ -95,16 +96,17 @@ func resolve(data: Dictionary, root: String, allow_missing := false, check_map_h
 	for ref: Dictionary in _references(data):
 		var resolved := _resolve_path(ref.path, ref.kind, root, allow_missing, check_map_header)
 		ref.owner[ref.key] = resolved
-		if ref.kind in ["frame_png", "gpu_font"] and ref.path.begins_with(PREFIX) and _embedded_asset_missing(ref, resolved):
+		var kind: String = ref.get("pack_kind", ref.kind)
+		if kind in ["frame_png", "gpu_font"] and ref.path.begins_with(PREFIX) and _embedded_asset_missing(ref, resolved, kind):
 			if allow_missing:
 				has_missing = true
 			else:
 				problem = "%s の%sを開けません：%s" % [ref.label, "書体" if ref.kind == "gpu_font" else "画像", ref.path]
 
 
-func _embedded_asset_missing(ref: Dictionary, resolved: String) -> bool:
+func _embedded_asset_missing(ref: Dictionary, resolved: String, kind: String) -> bool:
 	var missing_only: bool = problem == "作品のフォルダーに素材が見つかりません：" + ref.path
-	return (problem.is_empty() or missing_only) and not _exists(resolved, ref.kind)
+	return (problem.is_empty() or missing_only) and not _exists(resolved, kind)
 
 
 # 参照と使用箇所を同時に集め、壊れた親素材と動きの部品を区別する。
@@ -112,7 +114,7 @@ static func missing_uses(data: Dictionary, root: String) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for ref: Dictionary in _references(data):
 		var source := _source_path(ref)
-		if not _exists(source, ref.kind):
+		if not _exists(source, ref.get("pack_kind", ref.kind)):
 			_add_missing(result, ref, root)
 		elif ref.kind == "rig":
 			_collect_rig_missing(result, ref, source, root)
@@ -542,6 +544,13 @@ static func _references(data: Dictionary) -> Array[Dictionary]:
 		var id := String(person.get("id", ""))
 		_ref(out, person, "leader_motion", "rig", {"route": "repair_rig", "id": id, "slot": "leader_motion",
 			"label": "人材「%s」／動き" % person.get("name", id)})
+		var portraits: Variant = person.get("portraits")
+		if portraits is Dictionary:
+			for face: String in portraits:
+				var label := "基本" if face == "default" else face
+				# 修復ではほかの画像と同じ欄を使い、作品にはPNG本体を同梱する。
+				_ref(out, portraits, face, "image", {"route": "repair_person_portrait", "id": id, "slot": face,
+					"pack_kind": "frame_png", "label": "人材「%s」／顔の絵「%s」" % [person.get("name", id), label]})
 	for event: Dictionary in data.get("events", []):
 		for node: Dictionary in event.nodes:
 			if node.kind == "shot":

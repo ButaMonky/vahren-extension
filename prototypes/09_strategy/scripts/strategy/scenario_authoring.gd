@@ -360,6 +360,15 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 	for person in value.persons:
 		if not person is Dictionary or not _optional_base(person, "base", bases):
 			return "人材の拠点が見つかりません。"
+		if person.has("portraits"):
+			var portraits: Variant = person.portraits
+			if not portraits is Dictionary:
+				return "人材「%s」の顔の絵を表情名ごとに指定してください。" % person.get("name", person.get("id", ""))
+			for face: Variant in portraits:
+				var picture: Variant = portraits[face]
+				if not face is String or face.strip_edges().is_empty() or not picture is String \
+						or picture.strip_edges().is_empty() or picture.get_extension().to_lower() != "png":
+					return "人材「%s」の顔の絵には表情名とPNG画像を指定してください。" % person.get("name", person.get("id", ""))
 		if not StrategyCore.valid_person_level(person.get("level", 1)):
 			return "人材「%s」の初期レベルを正の整数にしてください。" % person.get("name", person.get("id", ""))
 		var bonus_error := Equipment.bonuses_problem(person.get("battle_bonuses", {}))

@@ -364,6 +364,8 @@ static func validate(document: Variant) -> String:
 						if not line is Dictionary or not line.get("speaker") is String \
 								or not line.get("text") is String or not line.get("person", "") is String:
 							return "会話の話し手、人材ID、台詞を確認してください。"
+						if not line.get("expression", "") is String or line.get("portrait_side", "left") not in ["left", "right"]:
+							return "会話の表情と顔の絵の位置を確認してください。"
 				elif not node.get("text") is String or not node.get("speaker", "") is String:
 					return "会話の名前と文章を確認してください。"
 				links.append(node.get("next"))

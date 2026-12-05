@@ -9,6 +9,7 @@ signal battle_requested(base: String)
 
 const Flow := preload("scenario_event.gd")
 const Canvas := preload("cutscene_canvas.gd")
+const Rig := preload("res://scripts/motion_rig.gd")
 const WorldMapPreview := preload("scenario_world_map_preview.gd")
 const StrategyData := preload("strategy_data.gd")
 const Composition := preload("cutscene_composition.gd")
@@ -208,11 +209,52 @@ func _show_dialogue(node: Dictionary, index: Variant) -> void:
 		_dialogue_index = int(clampf(float(index), 0.0, lines.size() - 1))
 	var line: Dictionary = lines[_dialogue_index]
 	var person := Flow.dialogue_person(line, project)
+	var portrait := _dialogue_portrait(person, line.get("expression", ""))
+	var content := _footer if portrait == null else _layout_dialogue_portrait(portrait, line.get("portrait_side", "left"))
 	var speaker: Variant = person.get("name", "")
-	_text(speaker if speaker is String and not speaker.is_empty() else line.speaker, 23, &"ScenarioDialogueSpeaker")
-	_text(line.text, 20, &"ScenarioDialogueText")
-	_button("次へ", _advance_dialogue.bind(node.id, _dialogue_index), CONNECT_ONE_SHOT).name = &"ScenarioDialogueNext"
+	_text(speaker if speaker is String and not speaker.is_empty() else line.speaker, 23, &"ScenarioDialogueSpeaker", content)
+	_text(line.text, 20, &"ScenarioDialogueText", content)
+	var next := _button("次へ", _advance_dialogue.bind(node.id, _dialogue_index), CONNECT_ONE_SHOT, content)
+	next.name = &"ScenarioDialogueNext"
 	_emit_state()
+
+
+# 選んだ表情が欠けているときは、既定の絵が読める場合だけ表示する。
+func _dialogue_portrait(person: Dictionary, expression: String) -> Texture2D:
+	var portraits: Variant = person.get("portraits", {})
+	if not portraits is Dictionary:
+		return null
+	if not expression.is_empty() and expression != "default":
+		var selected := _read_dialogue_portrait(portraits.get(expression))
+		if selected != null:
+			return selected
+	return _read_dialogue_portrait(portraits.get("default"))
+
+
+func _read_dialogue_portrait(path: Variant) -> Texture2D:
+	return Rig.read_image(Canvas.SOURCE_BASE, path) if path is String else null
+
+
+func _layout_dialogue_portrait(texture: Texture2D, side: String) -> VBoxContainer:
+	var row := HBoxContainer.new()
+	row.name = &"ScenarioDialoguePortraitRow"
+	row.add_theme_constant_override("separation", 16)
+	_footer.add_child(row)
+	var portrait := TextureRect.new()
+	portrait.name = &"ScenarioDialoguePortrait"
+	portrait.texture = texture
+	portrait.custom_minimum_size = Vector2(148.0, 148.0)
+	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	portrait.size_flags_vertical = Control.SIZE_SHRINK_END
+	portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(portrait)
+	var content := VBoxContainer.new()
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(content)
+	if side == "right":
+		row.move_child(portrait, -1)
+	return content
 
 
 func _advance_dialogue(node_id: String, index: int) -> void:
@@ -285,7 +327,7 @@ func resolve_battle(won: bool, withdrew := false, timed_out := false, signals: A
 	_show_current()
 
 
-func _text(value: String, font_size := 20, id: StringName = &"") -> void:
+func _text(value: String, font_size := 20, id: StringName = &"", parent: Container = null) -> void:
 	if value.is_empty() and id.is_empty():
 		return
 	var label := Label.new()
@@ -295,13 +337,15 @@ func _text(value: String, font_size := 20, id: StringName = &"") -> void:
 	label.visible = not value.is_empty()
 	label.add_theme_font_size_override("font_size", font_size)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_footer.add_child(label)
+	var container := _footer if parent == null else parent
+	container.add_child(label)
 
 
-func _button(title: String, callback: Callable, flags := 0) -> Button:
+func _button(title: String, callback: Callable, flags := 0, parent: Container = null) -> Button:
 	var b := Button.new()
 	b.text = title
 	b.custom_minimum_size.y = 36
 	b.pressed.connect(callback, flags)
-	_footer.add_child(b)
+	var container := _footer if parent == null else parent
+	container.add_child(b)
 	return b
