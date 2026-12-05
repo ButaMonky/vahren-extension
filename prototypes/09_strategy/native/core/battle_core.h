@@ -183,9 +183,11 @@ struct ChainShot {
 };
 
 constexpr int PROJECTILE_VOLLEY_MAX_SHOTS = 8;
+constexpr double PROJECTILE_VOLLEY_MAX_FAN_DEGREES = 140.0;
 struct ProjectileVolleyDef {
 	double windup = 0, interval = 0, recovery = 0;
 	int count = 0;
+	double fan_degrees = 0;
 };
 
 // 戦闘画面が発射の刻みを拾うための知らせ。弾の衝突や移動には使わない。
@@ -735,7 +737,7 @@ private:
 	void advance_ricochet_shots();
 	int next_chain_target(const ChainShot &shot, Vec2 center, float range);
 	void advance_chain_shots();
-	void launch_projectile(const Unit &source, int target, const UnitType &type, int profile);
+	void launch_projectile(const Unit &source, int target, const UnitType &type, int profile, double angle = 0);
 	void advance_projectile_volley(Unit &source, const UnitType &type);
 	void finish_projectile_volley(Unit &source, const UnitType &type);
 	void advance_area_bursts();
