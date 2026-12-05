@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 20;
+constexpr uint32_t VERSION = 21;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -140,6 +140,7 @@ struct BattleCheckpoint {
 		if (io.version >= 11) io(v.homing_child_next_profile, v.chain_profiles, v.chain_options);
 		if (io.version >= 19) io(v.projectile_volley.fan_degrees);
 		if (io.version >= 20) io(v.projectile_volley.fan_random);
+		if (io.version >= 21) io(v.projectile_volley.move_percent);
 	}
 	template <class A> static void record(A &io, const UnitType &v) { record_unit_type(io, v); }
 	template <class A> static void record(A &io, UnitType &v) { record_unit_type(io, v); }
@@ -380,6 +381,8 @@ struct BattleCheckpoint {
 					|| type.projectile_volley.count < 0 || type.projectile_volley.count > PROJECTILE_VOLLEY_MAX_SHOTS
 					|| !std::isfinite(type.projectile_volley.fan_degrees) || type.projectile_volley.fan_degrees < 0
 					|| type.projectile_volley.fan_degrees > PROJECTILE_VOLLEY_MAX_FAN_DEGREES
+					|| !std::isfinite(type.projectile_volley.move_percent) || type.projectile_volley.move_percent < 0
+					|| type.projectile_volley.move_percent > 100
 					|| (type.projectile_volley.fan_random && type.projectile_volley.fan_degrees == 0)
 					|| (type.projectile_volley.fan_degrees > 0 && (type.homing.speed > 0
 					|| (type.piercing.speed <= 0 && type.ricochet.speed <= 0)))
@@ -615,11 +618,12 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	if (std::any_of(squads.begin(), squads.end(), [](const Squad &sq) { return sq.withdrawn; })) writer.version = 17;
 	if (std::any_of(squads.begin(), squads.end(), [](const Squad &sq) { return sq.follow_target >= 0; })) writer.version = 18;
 	for (const UnitType &type : types) {
-		if (type.projectile_volley.fan_random) {
-			writer.version = 20;
+		if (type.projectile_volley.move_percent > 0) {
+			writer.version = 21;
 			break;
 		}
-		if (type.projectile_volley.fan_degrees > 0) writer.version = 19;
+		if (type.projectile_volley.fan_random) writer.version = 20;
+		else if (type.projectile_volley.fan_degrees > 0) writer.version = std::max(writer.version, uint32_t(19));
 	}
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
