@@ -950,7 +950,12 @@ void Battle::launch_projectile(const Unit &source, int target, const UnitType &t
 			launch_facing = direction;
 		}
 		if (type.piercing.speed > 0) {
-			piercings.push_back({source.id, tick, source.pos, direction, 0, 0, {}, profile});
+			PiercingShot shot{source.id, tick, source.pos, direction, 0, 0, {}, profile, nullptr};
+			if (type.piercing.rehit_distance > 0) {
+				shot.cast_profile = profile < 0 ? source.type : profile;
+				shot.hit_distances = std::make_unique<std::array<double, PIERCING_SHOT_MAX_HITS>>();
+			}
+			piercings.push_back(std::move(shot));
 			kind = ProjectileLaunchKind::piercing;
 		} else {
 			ricochets.push_back({source.id, tick, type.ricochet.max_bounces, source.pos.x, source.pos.y,
@@ -1843,7 +1848,7 @@ double Battle::straight_projectile_limit(Vec2 origin, Vec2 direction, double dis
 // 貫通弾と光線で候補の絞り込みと接触順を共用する。光線では幅の半分を体の円に足す。
 void Battle::straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 direction, double start,
 		double end, double half_width, float max_radius, const PiercingShot *shot,
-		std::vector<std::pair<double, int>> &contacts) const {
+		std::vector<std::pair<double, int>> &contacts, bool sorted) const {
 	const double dx = direction.x, dy = direction.y;
 	const double x0 = origin.x + dx * start, x1 = origin.x + dx * end;
 	const double y0 = origin.y + dy * start, y1 = origin.y + dy * end;
@@ -1875,7 +1880,7 @@ void Battle::straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 
 			}
 		}
 	}
-	std::sort(contacts.begin(), contacts.end());
+	if (sorted) std::sort(contacts.begin(), contacts.end());
 }
 
 // 発動の可否と命中に同じ地図端の補正を使う。
@@ -1921,9 +1926,10 @@ void Battle::advance_piercing_shots() {
 	size_t kept = 0;
 	float max_radius = -1;
 	std::vector<std::pair<double, int>> contacts;
-	for (PiercingShot shot : piercings) {
+	for (PiercingShot &entry : piercings) {
+		PiercingShot shot = std::move(entry);
 		if (shot.launched == tick) {
-			piercings[kept++] = shot;
+			piercings[kept++] = std::move(shot);
 			continue;
 		}
 		if (max_radius < 0) {
@@ -1933,22 +1939,61 @@ void Battle::advance_piercing_shots() {
 		const PiercingDef &def = types[shot.cast_profile < 0 ? source.type : shot.cast_profile].piercing;
 		const double limit = straight_projectile_limit(shot.origin, shot.direction, def.distance);
 		const double end = std::min(limit, shot.traveled + (double)def.speed / rules.tick_rate);
-		straight_projectile_contacts(source, shot.origin, shot.direction, shot.traveled, end, 0,
-				max_radius, &shot, contacts);
-		for (const auto &entry : contacts) {
-			Unit &target = units[entry.second];
-			attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
-			shot.hit_ids[shot.hit_count++] = target.id;
-			if (shot.hit_count == def.max_hits) {
-				break;
+		if (shot.hit_distances) {
+			resolve_piercing_rehits(shot, source, def, end, max_radius, contacts);
+		} else {
+			straight_projectile_contacts(source, shot.origin, shot.direction, shot.traveled, end, 0,
+					max_radius, &shot, contacts);
+			for (const auto &contact : contacts) {
+				Unit &target = units[contact.second];
+				attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
+				shot.hit_ids[shot.hit_count++] = target.id;
+				if (shot.hit_count == def.max_hits) break;
 			}
 		}
 		if (shot.hit_count < def.max_hits && end < limit) {
 			shot.traveled = end;
-			piercings[kept++] = shot;
+			piercings[kept++] = std::move(shot);
 		}
 	}
 	piercings.resize(kept);
+}
+
+// 各相手について次に当たる位置だけ保持し、手前から同時なら番号順に判定する。
+void Battle::resolve_piercing_rehits(PiercingShot &shot, Unit &source, const PiercingDef &def, double end,
+		float max_radius, std::vector<std::pair<double, int>> &contacts) {
+	straight_projectile_contacts(source, shot.origin, shot.direction, shot.traveled, end, 0,
+			max_radius, nullptr, contacts, false);
+	auto contact_from = [&](const Unit &target, double start) {
+		return projectile_contact(shot.direction, shot.origin.x, shot.origin.y, start, end, target.pos, target.radius);
+	};
+	auto &hit_distances = *shot.hit_distances;
+	for (auto &[contact, target] : contacts) {
+		for (int i = shot.hit_count - 1; i >= 0; --i) {
+			if (shot.hit_ids[i] != target) continue;
+			const double eligible = hit_distances[i] + def.rehit_distance;
+			if (eligible > contact) contact = contact_from(units[target], eligible);
+			break;
+		}
+	}
+	const std::greater<> nearest_first;
+	std::make_heap(contacts.begin(), contacts.end(), nearest_first);
+	while (shot.hit_count < def.max_hits && !contacts.empty() && contacts.front().first <= end) {
+		std::pop_heap(contacts.begin(), contacts.end(), nearest_first);
+		const auto [distance, id] = contacts.back();
+		contacts.pop_back();
+		Unit &target = units[id];
+		if (!target.alive) continue;
+		attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
+		hit_distances[shot.hit_count] = distance;
+		shot.hit_ids[shot.hit_count++] = id;
+		if (!target.alive || shot.hit_count == def.max_hits) continue;
+		const double next = contact_from(target, distance + def.rehit_distance);
+		if (next <= end) {
+			contacts.emplace_back(next, id);
+			std::push_heap(contacts.begin(), contacts.end(), nearest_first);
+		}
+	}
 }
 
 // 線が入ったマスだけを順に調べる。穴や通れないマスは止め、外周の反射とは分ける。
@@ -3156,6 +3201,7 @@ std::string Battle::checksum() const {
 		mix(shot.hit_count);
 		for (int i = 0; i < shot.hit_count; i++) {
 			mix(shot.hit_ids[i]);
+			if (shot.hit_distances) mix((int64_t)std::llround((*shot.hit_distances)[i] * 100000.0));
 		}
 	}
 	for (const RicochetShot &shot : ricochets) {

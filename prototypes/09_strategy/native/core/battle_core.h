@@ -13,6 +13,7 @@
 #include <functional>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -126,6 +127,7 @@ constexpr int PIERCING_SHOT_MAX_HITS = 32;
 struct PiercingDef {
 	float speed = 0, distance = 0;
 	int max_hits = 3;
+	double rehit_distance = 0;
 };
 
 struct PiercingShot {
@@ -135,6 +137,7 @@ struct PiercingShot {
 	int hit_count = 0;
 	std::array<int, PIERCING_SHOT_MAX_HITS> hit_ids{};
 	int cast_profile = -1;
+	std::unique_ptr<std::array<double, PIERCING_SHOT_MAX_HITS>> hit_distances;
 
 	Vec2 position() const { return origin + direction * (float)traveled; }
 };
@@ -752,7 +755,9 @@ private:
 	double straight_projectile_limit(Vec2 origin, Vec2 direction, double distance) const;
 	void straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 direction, double start,
 			double end, double half_width, float max_radius, const PiercingShot *shot,
-			std::vector<std::pair<double, int>> &contacts) const;
+			std::vector<std::pair<double, int>> &contacts, bool sorted = true) const;
+	void resolve_piercing_rehits(PiercingShot &shot, Unit &source, const PiercingDef &def, double end,
+			float max_radius, std::vector<std::pair<double, int>> &contacts);
 	double ricochet_obstacle(const RicochetShot &shot, double limit) const;
 	int first_ricochet_target(const RicochetShot &shot, double travel, double obstacle, float max_radius) const;
 	void advance_ricochet_shots();

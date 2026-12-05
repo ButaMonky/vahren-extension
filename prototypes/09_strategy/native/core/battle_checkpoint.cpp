@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 25;
+constexpr uint32_t VERSION = 26;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -83,7 +83,22 @@ struct BattleCheckpoint {
 	template <class A> static void record(A &io, const HomingShot &v) { record_homing(io, v); }
 	template <class A> static void record(A &io, HomingShot &v) { record_homing(io, v); }
 	CHECKPOINT_RECORD(PiercingDef, v.speed, v.distance, v.max_hits)
-	CHECKPOINT_CAST_RECORD(PiercingShot, v.source, v.launched, v.origin, v.direction, v.traveled, v.hit_count, v.hit_ids)
+	template <class A, class T> static void record_piercing(A &io, T &v) {
+		io(v.source, v.launched, v.origin, v.direction, v.traveled, v.hit_count, v.hit_ids);
+		if (io.version >= 15) io(v.cast_profile);
+		if (io.version < 26) return;
+		bool rehit = bool(v.hit_distances);
+		io(rehit);
+		if (!io.valid || !rehit) return;
+		if (v.hit_count < 0 || v.hit_count > PIERCING_SHOT_MAX_HITS) {
+			io.valid = false;
+			return;
+		}
+		if constexpr (!std::is_const_v<T>) v.hit_distances = std::make_unique<std::array<double, PIERCING_SHOT_MAX_HITS>>();
+		for (int i = 0; i < v.hit_count; ++i) io((*v.hit_distances)[i]);
+	}
+	template <class A> static void record(A &io, const PiercingShot &v) { record_piercing(io, v); }
+	template <class A> static void record(A &io, PiercingShot &v) { record_piercing(io, v); }
 	CHECKPOINT_RECORD(InstantBeamDef, v.width, v.forward, v.side)
 	CHECKPOINT_RECORD(RicochetDef, v.speed, v.distance, v.max_bounces)
 	CHECKPOINT_CAST_RECORD(RicochetShot, v.source, v.launched, v.bounces_left, v.x, v.y, v.distance_left, v.direction)
@@ -148,6 +163,7 @@ struct BattleCheckpoint {
 		if (io.version >= 23) io(v.area_burst.arc_height);
 		if (io.version >= 24) io(v.area_burst.arc_drop);
 		if (io.version >= 25) io(v.ground_field.orbit_radius, v.ground_field.orbit_period);
+		if (io.version >= 26) io(v.piercing.rehit_distance);
 	}
 	template <class A> static void record(A &io, const UnitType &v) { record_unit_type(io, v); }
 	template <class A> static void record(A &io, UnitType &v) { record_unit_type(io, v); }
@@ -408,6 +424,9 @@ struct BattleCheckpoint {
 					|| (type.area_burst.arc_height > 0 && (type.area_burst.arc_height < 1
 							|| type.area_burst.windup <= 0 || type.area_burst.windup > 10 || type.area_burst.pulse_count != 1
 							|| type.area_burst.radius <= 0 || type.area_burst.radius > 8))
+					|| (type.piercing.rehit_distance != 0 && (!type.ranged || type.piercing.rehit_distance < 0.05
+							|| type.piercing.rehit_distance > 20 || type.piercing.speed < 0.1f || type.piercing.speed > 120
+							|| type.piercing.distance < 0.1f || type.piercing.distance > 120))
 					|| type.piercing.max_hits < 1 || type.piercing.max_hits > PIERCING_SHOT_MAX_HITS
 					|| type.chain.max_hops < 0 || type.chain.max_hops > CHAIN_SHOT_MAX_HOPS) return false;
 		}
@@ -539,6 +558,22 @@ struct BattleCheckpoint {
 		}
 		for (const PiercingShot &shot : b.piercings) {
 			if (!index(shot.source, nu) || !optional_index(shot.cast_profile, b.types.size()) || shot.hit_count < 0 || shot.hit_count > PIERCING_SHOT_MAX_HITS) return false;
+			const PiercingDef *def = shot.cast_profile >= 0 ? &b.types[shot.cast_profile].piercing : nullptr;
+			const bool repeated = def && def->rehit_distance > 0;
+			if (repeated != bool(shot.hit_distances)) return false;
+			if (!repeated) continue;
+			if (shot.hit_count >= def->max_hits || shot.traveled < 0 || shot.traveled >= def->distance
+					|| shot.launched < 1 || shot.launched > b.tick || !b.in_map(shot.origin)) return false;
+			const auto &distances = *shot.hit_distances;
+			for (int i = 0; i < shot.hit_count; ++i) {
+				if (!index(shot.hit_ids[i], nu) || shot.hit_ids[i] == shot.source || distances[i] < 0
+						|| distances[i] > shot.traveled || (i > 0 && distances[i] < distances[i - 1])) return false;
+				for (int earlier = i - 1; earlier >= 0; --earlier) {
+					if (shot.hit_ids[earlier] != shot.hit_ids[i]) continue;
+					if (distances[i] < distances[earlier] + def->rehit_distance) return false;
+					break;
+				}
+			}
 		}
 		for (const RicochetShot &shot : b.ricochets) {
 			if (!index(shot.source, nu) || !optional_index(shot.cast_profile, b.types.size()) || shot.bounces_left < 0 || shot.bounces_left > RICOCHET_SHOT_MAX_BOUNCES) return false;
@@ -673,6 +708,9 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	}
 	if (std::any_of(types.begin(), types.end(), [](const UnitType &type) { return type.ground_field.is_orbiting(); })) {
 		writer.version = 25;
+	}
+	if (std::any_of(types.begin(), types.end(), [](const UnitType &type) { return type.piercing.rehit_distance > 0; })) {
+		writer.version = 26;
 	}
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);

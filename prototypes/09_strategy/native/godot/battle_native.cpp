@@ -98,6 +98,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_unit_type_homing_child_effect", "type", "def"), &BattleNative::set_unit_type_homing_child_effect);
 	ClassDB::bind_method(D_METHOD("get_homing_impact_splashes"), &BattleNative::get_homing_impact_splashes);
 	ClassDB::bind_method(D_METHOD("get_piercing_shots"), &BattleNative::get_piercing_shots);
+	ClassDB::bind_method(D_METHOD("supports_piercing_rehit"), &BattleNative::supports_piercing_rehit);
 	ClassDB::bind_method(D_METHOD("get_instant_beams"), &BattleNative::get_instant_beams);
 	ClassDB::bind_method(D_METHOD("preview_beam_hits", "origin", "end", "width", "targets", "target_radius"),
 			&BattleNative::preview_beam_hits);
@@ -413,6 +414,11 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			if (speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f &&
 					max_hits >= 1 && max_hits <= vx::PIERCING_SHOT_MAX_HITS && max_hits == std::floor(max_hits)) {
 				u.piercing = {speed, distance, (int)max_hits};
+				const Variant rehit = piercing.get("rehit_distance", 0.0);
+				if ((rehit.get_type() == Variant::INT || rehit.get_type() == Variant::FLOAT) &&
+						(double)rehit >= 0.05 && (double)rehit <= 20.0) {
+					u.piercing.rehit_distance = (double)rehit;
+				}
 			}
 		}
 	}
