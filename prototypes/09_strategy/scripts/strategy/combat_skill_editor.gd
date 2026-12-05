@@ -1031,7 +1031,9 @@ class SkillPreview extends Control:
 		var interrupted: bool = volley_target_invalid_tick >= 0 and not volley.is_empty()
 		var supports_chain := "supports_ground_expiry_followup" if skill.kind == "ground_field" else "supports_homing_chain"
 		var has_chain: bool = resolved_followups.has("chain_profiles") and ClassDB.class_has_method("BattleNative", supports_chain)
-		if (not interrupted and not has_child and not has_fields and not has_chain) or not ClassDB.class_has_method("BattleNative", "step_author_lua"):
+		var has_fan := float(volley.get("fan_degrees", 0.0)) > 0.0 and int(volley.get("shot_count", 1)) > 1
+		if (not interrupted and not has_child and not has_fields and not has_chain and not has_fan) \
+				or not ClassDB.class_has_method("BattleNative", "step_author_lua"):
 			_volley_flight = null
 			_volley_flight_key.clear()
 			return {}
@@ -1056,11 +1058,19 @@ class SkillPreview extends Control:
 		var bounds := board_size * scale
 		field = Rect2(field.get_center() - bounds * 0.5, bounds)
 		draw_rect(field, Color("#344658"), false, 1.0)
-		var caster := field.position + VolleyFlight.CASTER * scale
+		var caster := field.position + _volley_flight.origin * scale
 		var aim := field.position + _volley_flight.aim * scale
 		var target: Vector2 = field.position + shown.target * scale
 		var changed: bool = shown.target_changed
 		draw_line(caster, aim, Color("#56697e"), 1.0, true)
+		var volley: Dictionary = skill.get("projectile_volley", {})
+		var count := int(volley.get("shot_count", 1))
+		var fan := deg_to_rad(float(volley.get("fan_degrees", 0.0)))
+		if fan > 0.0 and count > 1:
+			var guide := (aim - caster).limit_length(float(skill.distance) * scale)
+			for index: int in count:
+				var angle := (float(index) / (count - 1) - 0.5) * fan
+				draw_dashed_line(caster, caster + guide.rotated(angle), Color("#607688"), 1.0, 5.0)
 		draw_circle(caster, 6.0, Color("#70a8e2"), true, -1.0, true)
 		if changed and shown.alive:
 			draw_dashed_line(aim, target, Color("#819bb6"), 1.0, 4.0)
@@ -1138,6 +1148,9 @@ class SkillPreview extends Control:
 					child_radius = maxf(VolleyFlight.TARGET_RADIUS, float(chain_meta[nested_slot].splash_radius))
 				draw_circle(field.position + Vector2(child_hit.center) * scale, child_radius * scale,
 					_child_preview_color(nested_slot if nested_slot >= 0 else slot), false, 1.5, true)
+		if fan > 0.0 and show_hit_guide and shown.hit_center != null:
+			var hit_at := field.position + Vector2(shown.hit_center) * scale
+			draw_circle(hit_at, VolleyFlight.TARGET_RADIUS * scale + 7.0, Color("#f9c77c"), false, 2.0, true)
 		var status := "射程内"
 		if changed:
 			status = "指定の射程外" if shown.alive else "倒れた"
@@ -3096,8 +3109,10 @@ func _add_volley_settings(skill: Dictionary, timeline: VolleyTimeline, interrupt
 	var refresh := func():
 		_refresh_volley_preview(timeline)
 		edited.emit()
-	var interval: SpinBox
-	for spec: Array in VOLLEY_FIELDS:
+	var fields_spec := VOLLEY_FIELDS.duplicate()
+	if Skill.supports_volley_fan(skill.kind):
+		fields_spec.append(["fan_degrees", "SkillVolleyFanDegrees", "扇の全角度（度）", 0.0, Skill.VOLLEY_FAN_MAX_DEGREES, 1.0])
+	for spec: Array in fields_spec:
 		var key: String = spec[0]
 		var label := Label.new()
 		label.text = spec[2]
@@ -3107,18 +3122,22 @@ func _add_volley_settings(skill: Dictionary, timeline: VolleyTimeline, interrupt
 		field.min_value = spec[3]
 		field.max_value = spec[4]
 		field.step = spec[5]
-		field.value = float(data[key])
+		field.value = float(data.get(key, 0.0))
 		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		fields.add_child(field)
-		if key == "shot_interval":
-			interval = field
-			interval.editable = int(data.shot_count) > 1
+		if key in ["shot_interval", "fan_degrees"]:
+			field.editable = int(data.shot_count) > 1
+		if key == "fan_degrees":
+			field.tooltip_text = "照準の左右に広げる角度の合計です。60度・3発なら左30度、正面、右30度。0度は全弾正面です。"
 		field.value_changed.connect(func(value: float):
 			data[key] = int(value) if key == "shot_count" else value
 			# 値の反映は隠した行からも同じ設定を再使用できるようにする。
 			if key == "shot_count":
 				var interval_field: SpinBox = fields.get_node("SkillVolleyShotInterval")
 				interval_field.editable = int(value) > 1
+				var fan_field := fields.get_node_or_null("SkillVolleyFanDegrees") as SpinBox
+				if fan_field != null:
+					fan_field.editable = int(value) > 1
 			refresh.call())
 	toggle.toggled.connect(func(enabled: bool):
 		if enabled:

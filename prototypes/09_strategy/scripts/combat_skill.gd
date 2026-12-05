@@ -25,6 +25,7 @@ const STRIKE_PARTICLE_PHASES := {"prepare": "構えの粒子", "hit": "命中の
 const AREA_PARTICLE_PHASES := {"activate": "発動の粒子", "hit": "命中の粒子"}
 const ParticlePresets := preload("res://scripts/strategy/cutscene_particle_presets.gd")
 const VOLLEY_SHOT_COUNT_MAX := 8
+const VOLLEY_FAN_MAX_DEGREES := 140.0
 const VOLLEY_DEFAULT := {"windup": 0.35, "shot_count": 3, "shot_interval": 0.20, "recovery": 0.45}
 const VOLLEY_KINDS := ["homing_shot", "piercing_shot", "ricochet_shot", "chain_shot"]
 const ON_HIT_EFFECTS := {"": "なし", "poison": "毒", "chill": "冷え"}
@@ -180,7 +181,7 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		if not ON_HIT_EFFECTS.has(status) and (not effect_defs is Dictionary or not _timed_effect(effect_defs.get(status))):
 			return false
 	if value.has("projectile_volley") and (not supports_volley(String(value.get("kind", ""))) or
-			not _valid_volley(value.projectile_volley)):
+			not _valid_volley(value.projectile_volley, value.kind)):
 		return false
 	if value.get("kind") != "instant_beam" and value.has("projectile_muzzle") and (not supports_volley(String(value.get("kind", ""))) or
 			not _valid_muzzle(value.projectile_muzzle)):
@@ -910,10 +911,17 @@ static func _valid_impact_splash(value: Variant) -> bool:
 		and _within(value.get("power"), 1.0, SPLASH_POWER_MAX)
 
 
-static func _valid_volley(value: Variant) -> bool:
+# 貫通弾と跳弾は、照準に向かう直線の左右へ分かれて進める。
+static func supports_volley_fan(kind: String) -> bool:
+	return kind in ["piercing_shot", "ricochet_shot"]
+
+
+static func _valid_volley(value: Variant, kind: String) -> bool:
 	return value is Dictionary and _within(value.get("windup"), 0.0, 10.0) \
 		and _whole_within(value.get("shot_count"), 1, VOLLEY_SHOT_COUNT_MAX) \
-		and _within(value.get("shot_interval"), 0.1, 5.0) and _within(value.get("recovery"), 0.0, 10.0)
+		and _within(value.get("shot_interval"), 0.1, 5.0) and _within(value.get("recovery"), 0.0, 10.0) \
+		and _within(value.get("fan_degrees", 0.0), 0.0, VOLLEY_FAN_MAX_DEGREES) \
+		and (value.get("fan_degrees", 0.0) == 0.0 or supports_volley_fan(kind))
 
 
 # 発射の光を出す骨のIDと、骨の向きに沿ったピクセル単位のずれを保つ。

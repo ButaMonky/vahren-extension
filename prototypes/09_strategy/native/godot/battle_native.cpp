@@ -479,7 +479,14 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			if (windup >= 0 && windup <= 10 && interval >= 0.1 && interval <= 5 &&
 					recovery >= 0 && recovery <= 10 && shots >= 1 && shots <= vx::PROJECTILE_VOLLEY_MAX_SHOTS &&
 					shots == std::floor(shots)) {
-				u.projectile_volley = {windup, interval, recovery, (int)shots};
+				const Variant fan = volley.get("fan_degrees", 0.0);
+				const bool supports_fan = u.homing.speed <= 0 && (u.piercing.speed > 0 || u.ricochet.speed > 0);
+				double degrees = 0;
+				if (supports_fan && (fan.get_type() == Variant::INT || fan.get_type() == Variant::FLOAT) &&
+						(double)fan >= 0 && (double)fan <= vx::PROJECTILE_VOLLEY_MAX_FAN_DEGREES) {
+					degrees = (double)fan;
+				}
+				u.projectile_volley = {windup, interval, recovery, (int)shots, degrees};
 			}
 		}
 	}

@@ -928,7 +928,8 @@ static int ground_field_ticks(double seconds, int rate) {
 }
 
 // 弾種を選んだあと、単発も連射中の一発も同じ飛び道具を作る。
-void Battle::launch_projectile(const Unit &source, int target, const UnitType &type, int profile) {
+void Battle::launch_projectile(const Unit &source, int target, const UnitType &type, int profile, double angle) {
+	Vec2 launch_facing = source.facing;
 	ProjectileLaunchKind kind;
 	if (type.homing.speed > 0) {
 		shots.push_back({source.id, target, tick, source.pos, type.homing.distance, -1, -1, -1, 1, profile});
@@ -937,6 +938,11 @@ void Battle::launch_projectile(const Unit &source, int target, const UnitType &t
 		Vec2 direction = source.facing.normalized();
 		if (direction.length_sq() == 0.0f) {
 			direction = {1, 0};
+		}
+		if (angle != 0) {
+			const double c = std::cos(angle), s = std::sin(angle);
+			direction = {float(direction.x * c - direction.y * s), float(direction.x * s + direction.y * c)};
+			launch_facing = direction;
 		}
 		if (type.piercing.speed > 0) {
 			piercings.push_back({source.id, tick, source.pos, direction, 0, 0, {}, profile});
@@ -951,7 +957,7 @@ void Battle::launch_projectile(const Unit &source, int target, const UnitType &t
 		kind = ProjectileLaunchKind::chain;
 	}
 	if (type.projectile_muzzle || type.record_projectile_launch) {
-		launches.push_back({source.id, kind, source.pos, source.facing, profile});
+		launches.push_back({source.id, kind, source.pos, launch_facing, profile});
 	}
 }
 
@@ -987,7 +993,11 @@ void Battle::advance_projectile_volley(Unit &source, const UnitType &type) {
 		if (direction.length_sq() > 0.0f) {
 			source.facing = direction.normalized();
 		}
-		launch_projectile(source, volley.target, type, volley.cast_profile);
+		// 弾の向きだけを照準の両側へ振る。使用者の向きと射程判定は照準を使う。
+		const int shot = def.count - volley.remaining;
+		const double angle = def.count > 1 ? (double(shot) / (def.count - 1) - 0.5)
+				* def.fan_degrees * (3.14159265358979323846 / 180.0) : 0;
+		launch_projectile(source, volley.target, type, volley.cast_profile, angle);
 		if (--volley.remaining == 0) {
 			finish_projectile_volley(source, type);
 			return;

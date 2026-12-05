@@ -10,6 +10,7 @@ const CASTER := Vector2(18.5, 22.5)
 const TARGET_HP := 1000
 const TARGET_RADIUS := 0.25
 
+var origin := CASTER
 var aim: Vector2
 var board: Vector2i
 var _skill: Dictionary
@@ -21,6 +22,7 @@ var _last_release := 0
 var _change_at: int
 var _defeated: bool
 var _allowed_shots: int
+var _has_fan := false
 var _battle: Object
 var _casters := PackedByteArray([1])
 var _history: Array[Dictionary] = []
@@ -39,16 +41,19 @@ func _init(skill: Dictionary, change_at: int, defeated: bool, allowed_shots: int
 	if not _skill.has("projectile_volley"):
 		_skill.projectile_volley = {"windup": 0.0, "shot_count": 1, "shot_interval": 0.1, "recovery": 0.1}
 	var volley: Dictionary = _skill.projectile_volley
+	_has_fan = float(volley.get("fan_degrees", 0.0)) > 0.0
 	_last_release = ceili((float(volley.windup) + float(volley.shot_interval) * maxi(0, allowed_shots - 1)) * 30.0)
 	var distance := float(skill.get("distance", skill.reach))
 	var reach := minf(float(skill.reach), distance) if hit_case else float(skill.reach)
-	aim = CASTER + Vector2(maxf(0.5, reach), 0)
-	var flight_end := ceili(CASTER.x + distance) + 2
+	var lateral := distance * sin(deg_to_rad(float(volley.get("fan_degrees", 0.0)) * 0.5)) if _has_fan else 0.0
+	origin.y = maxf(CASTER.y, lateral + 4.0)
+	aim = origin + Vector2(maxf(0.5, reach), 0)
+	var flight_end := ceili(origin.x + distance) + 2
 	var width := ceili(aim.x) + 6 if skill.kind == "ricochet_shot" else maxi(ceili(aim.x) + 6, flight_end)
 	var shift := float(skill.reach) + 2.0
 	if force_range_end:
 		shift = maxf(shift, distance + TARGET_RADIUS + 1.0)
-	board = Vector2i(width, ceili(CASTER.y + shift) + 6)
+	board = Vector2i(width, ceili(origin.y + maxf(shift, lateral)) + 6)
 	_battle = _new_battle()
 	if change_at >= 0:
 		var native_tick := change_at + 1
@@ -75,7 +80,7 @@ func _new_battle() -> Object:
 		"hp": 100, "atk": 10, "radius": 0.25, "speed": 0.0, "cooldown": 0.0}, _skill)
 	# 実戦はハザードより先に発射を判定する。変化の刻み以降の弾を用意しないことで、
 	# 先に出た弾の飛び方を保ちつつ、その刻みの発射だけを止める。
-	if caster_def.has("projectile_volley"):
+	if caster_def.has("projectile_volley") and not _has_fan:
 		caster_def.projectile_volley.shot_count = maxi(1, _allowed_shots)
 	Skill.apply_homing_followups(caster_def, _followups)
 	chain_metadata = caster_def.get("homing_chain_metadata", [])
@@ -83,7 +88,7 @@ func _new_battle() -> Object:
 	var idle: int = battle.add_unit_type({
 		"hp": TARGET_HP, "radius": TARGET_RADIUS, "speed": 0.0, "range": 0.0})
 	battle.begin(9017)
-	battle.add_squad(0, caster, CASTER, Vector2.RIGHT)
+	battle.add_squad(0, caster, origin, Vector2.RIGHT)
 	battle.add_squad(1, idle, aim, Vector2.LEFT)
 	battle.add_squad(1, idle, Vector2(0.5, 0.5), Vector2.LEFT)
 	battle.finish_setup()
@@ -100,6 +105,9 @@ func _first_cast(_type: int, tick: int, _hp: float, _max_hp: float, _target_hp: 
 # 未来へ進んだときだけ計算し、戻すときは同じ刻みを読み直す。
 func sample(frame: int) -> Dictionary:
 	while _history.size() <= frame and not _settled:
+		# 扇の全弾数を保ち、既に出た弾の向きを変えずに中断する。
+		if _has_fan and _history.size() == _change_at:
+			_battle.set_unit_flags(0, true, false)
 		_battle.step_author_lua(PackedByteArray(), Callable(), _casters, _first_cast)
 		var shown := _snapshot(_battle)
 		# 弾の終了後に遅れて予約が出る場合は、その表示が終わるまで記録する。
@@ -132,7 +140,7 @@ func _snapshot(battle: Object) -> Dictionary:
 	var child_hit_center: Variant = null
 	var child_hit_slots := PackedInt32Array()
 	var child_hits: Array[Dictionary] = []
-	if _skill.kind in ["homing_shot", "ground_field"]:
+	if _skill.kind in ["homing_shot", "ground_field"] or _has_fan:
 		var events: PackedFloat32Array = battle.get_events()
 		for i in range(0, events.size(), EVENT_STRIDE):
 			var flags := int(events[i + 3])
