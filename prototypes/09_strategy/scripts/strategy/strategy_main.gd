@@ -199,7 +199,7 @@ func _build_ui() -> void:
 	pl.modulate = Color(0.8, 0.8, 0.75)
 	vb.add_child(pl)
 	var chip_key := Label.new()
-	chip_key.text = "一覧のチップは左から隊長、兵"
+	chip_key.text = "左から 顔（登録済みのみ）・隊長・兵"
 	chip_key.add_theme_font_size_override("font_size", 15)
 	chip_key.modulate = Color(0.8, 0.8, 0.75)
 	vb.add_child(chip_key)
@@ -478,7 +478,8 @@ func _refresh_panel() -> void:
 		var txt := "%s%s  Lv%d  %s %d/%d  [%s]" % [p["name"], mark, int(p["level"]), core.troop_name(String(p["troop"])), int(p["troops"]), core.max_troops(p), fname]
 		var team := 0 if mine else 1
 		var troop_id := String(p["troop"]) if int(p["troops"]) > 0 else ""
-		var icon := _unit_chips.pair(core.unit_defs, String(p["leader"]), troop_id, team)
+		var portrait := String(p.get("portraits", {}).get("default", ""))
+		var icon := _unit_chips.pair(core.unit_defs, String(p["leader"]), troop_id, team, portrait)
 		var idx := person_list.add_item(txt, icon)
 		person_list.set_item_tooltip(idx, txt if contract.is_empty() else txt + "\n" + contract)
 		person_list.set_item_metadata(idx, p["id"])
@@ -1199,6 +1200,7 @@ func _start_new(fid: String, person_id := "") -> void:
 	if is_instance_valid(_game_title_backdrop):
 		_game_title_backdrop.hide()
 	_base_compare.reset()
+	_unit_chips.reset_portraits()
 	core = StrategyData.make_core(_workshop_scenario)
 	_faction_flags.clear()
 	core.portable_work = _workshop_portable_work
@@ -1227,6 +1229,7 @@ func _after_load() -> void:
 	if is_instance_valid(_game_title_backdrop):
 		_game_title_backdrop.hide()
 	_base_compare.reset()
+	_unit_chips.reset_portraits()
 	core = Bridge.core
 	_faction_flags.clear()
 	mode = ""
@@ -1729,7 +1732,7 @@ func _open_roster(filter := "", sort_column := -1, ascending := true) -> void:
 	tree.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	tree.column_titles_visible = true
 	tree.hide_root = true
-	var widths := [190, 158, 160, 54, 102, 97, 175, 102, 175]
+	var widths := [225, 158, 160, 54, 102, 97, 175, 102, 175]
 	for i in ROSTER_COLUMNS.size():
 		tree.set_column_custom_minimum_width(i, widths[i])
 		tree.set_column_expand(i, i == 6)
@@ -1852,7 +1855,8 @@ func _refresh_roster_table(tree: Tree, preview: VBoxContainer, count: Label) -> 
 		it.set_tooltip_text(0, "%s（%s）" % [p.name, p.id])
 		it.set_tooltip_text(8, p.id)
 		var team := 0 if p["faction"] == core.player_faction() else 1
-		it.set_icon(0, _unit_chips.texture(core.unit_defs, String(p["leader"]), team))
+		var portrait := String(p.get("portraits", {}).get("default", ""))
+		it.set_icon(0, _unit_chips.leader_icon(core.unit_defs, String(p["leader"]), team, portrait))
 		if int(p["troops"]) > 0:
 			it.set_icon(4, _unit_chips.texture(core.unit_defs, String(p["troop"]), team))
 		if p["faction"] != "":
