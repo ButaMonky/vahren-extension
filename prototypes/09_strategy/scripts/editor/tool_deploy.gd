@@ -10,6 +10,8 @@ var team := -1
 var line_formation := false
 var hold_position := false
 var _opt_box: VBoxContainer
+var _blocked_note: Label
+const BLOCKED_COLOR := Color(1.0, 0.35, 0.3, 0.95)
 
 
 func _init() -> void:
@@ -46,6 +48,11 @@ func _build_opts() -> void:
 	_choices(["-1", "0", "1"], ["どちらでも", "青", "赤"], str(team), func(v: String) -> void:
 		team = int(v)
 		_apply_to_selected())
+	_blocked_note = editor.make_label("")
+	_blocked_note.name = "DeploymentBlocked"
+	_blocked_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_opt_box.add_child(_blocked_note)
+	_update_blocked_note()
 	if role != "arrive":
 		var line := CheckButton.new()
 		line.name = "DeploymentLine"
@@ -128,6 +135,78 @@ func _sync() -> void:
 
 func items() -> Array:
 	return editor.map.deploy
+
+
+func refresh() -> void:
+	super.refresh()
+	_update_blocked_note()
+
+
+# 区域の中で、部隊が立てないマス（通れない物・自動の物・通れない地形・水・空白）。
+func blocked_cells(rect: Rect2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var map = editor.map
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var c := Vector2i(x, y)
+			if map.in_bounds(c) and not map._open(c):
+				out.append(c)
+	return out
+
+
+# 選んでいる区域の「通れないマス」の数を、設定の欄に出す。
+func _update_blocked_note() -> void:
+	if not is_instance_valid(_blocked_note):
+		return
+	var arr := items()
+	if selected < 0 or selected >= arr.size():
+		_blocked_note.text = ""
+		_blocked_note.hide()
+		return
+	var rect := item_rect(arr[selected]).intersection(Rect2i(0, 0, editor.map.width, editor.map.height))
+	var blocked := blocked_cells(rect).size()
+	var total := rect.get_area()
+	if blocked == 0:
+		_blocked_note.text = "通れないマス：なし（%d マスすべてに並べます）" % total
+	elif blocked >= total:
+		_blocked_note.text = "通れないマス：%d（全部）。ここには部隊を並べられません" % blocked
+	else:
+		_blocked_note.text = "通れないマス：%d（全 %d マス）。部隊はそこを避けて並びます。地図の上の赤い斜線のマスです" % [blocked, total]
+	_blocked_note.add_theme_color_override("font_color", Color("#ff9a8a") if blocked > 0 else Color("#a8c8a0"))
+	_blocked_note.show()
+
+
+# 区域の枠に重ねて、中の通れないマスに赤い斜線を引く（引いている途中の四角にも）。
+func draw_projected_preview(node: Node2D, surface) -> void:
+	super.draw_projected_preview(node, surface)
+	var rect := Rect2i()
+	if _start.x >= 0 and editor._painting and not circle:
+		var first := _start.min(_end)
+		rect = Rect2i(first, _start.max(_end) - first + Vector2i.ONE)
+	else:
+		var arr := items()
+		if selected < 0 or selected >= arr.size():
+			return
+		rect = item_rect(arr[selected])
+	rect = rect.intersection(Rect2i(0, 0, editor.map.width, editor.map.height))
+	if not rect.has_area() or rect.get_area() > 4096:
+		return
+	for c in blocked_cells(rect):
+		var quad := _cell_quad(c, surface)
+		node.draw_line(quad[0], quad[2], BLOCKED_COLOR, 1.5)
+		node.draw_line(quad[1], quad[3], BLOCKED_COLOR, 1.5)
+		quad.append(quad[0])
+		node.draw_polyline(quad, Color(BLOCKED_COLOR, 0.6), 1.0)
+
+
+func _cell_quad(c: Vector2i, surface) -> PackedVector2Array:
+	if surface == editor and editor.view_mode == "top":
+		var s: Vector2 = editor.TOP_CELL
+		var p := Vector2(c) * s
+		return PackedVector2Array([p, p + Vector2(s.x, 0), p + s, p + Vector2(0, s.y)])
+	var h: PackedFloat32Array = surface.corners(c)
+	return PackedVector2Array([surface.to_screen(c.x, c.y, h[0]), surface.to_screen(c.x + 1, c.y, h[1]),
+		surface.to_screen(c.x + 1, c.y + 1, h[2]), surface.to_screen(c.x, c.y + 1, h[3])])
 
 
 func item_label(it) -> String:
