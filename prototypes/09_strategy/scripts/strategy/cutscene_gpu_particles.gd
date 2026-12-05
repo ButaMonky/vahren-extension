@@ -13,8 +13,11 @@
 #  "floor": {"mode": "bounce", "y": 200, "bounce": 40}}
 extends Node2D
 
+const Rig := preload("res://scripts/motion_rig.gd")
 const SHADER := preload("res://shaders/cutscene_gpu_particles.gdshader")
 const MAX_PARTICLES := 200000
+const MAX_SOURCE_SAMPLES := 1000000
+const MAX_KEYS := 256
 const CURVE_WIDTH := 64
 const DATA_WIDTH := 1024
 
@@ -76,25 +79,81 @@ var _children: Node2D
 
 
 # 設定と（絵から出すときは）絵を渡して、粒を作る。原点（0,0）は絵の左上（絵が無いときは発生源の中心）。
-func setup(settings: Dictionary, texture: Texture2D = null) -> void:
-	config = merged(settings)
-	_births = _make_births(texture)
-	_build(_births, texture)
+func setup(settings: Dictionary, texture: Texture2D = null, resolver := Callable()) -> String:
+	var problem := validate(settings)
+	if not problem.is_empty():
+		return problem
+	var next := merged(settings)
+	var image: Image
+	var map_image: Image
+	if next.emitter.kind == "image":
+		var step := int(next.emitter.get("step", 1))
+		if texture == null:
+			return "発生源のPNGを選んでください。"
+		if ceilf(texture.get_width() / float(step)) * ceilf(texture.get_height() / float(step)) > MAX_SOURCE_SAMPLES:
+			return "元絵の調べる画素が多すぎます。画素の間隔を広げてください。"
+		image = _read_source_image(texture)
+		if image == null:
+			return "発生源のPNGを読み込めません。"
+		var map_path := String(next.emitter.get("maps", {}).get("image", ""))
+		map_image = image if map_path.is_empty() else _read_source_image(_png_texture(map_path, resolver))
+		if map_image == null:
+			return "明るさの地図のPNGを読み込めません：%s" % map_path
+	var kids: Dictionary = next.children
+	var sprite := _sprite_texture(next, texture, resolver)
+	var child_sprite := _sprite_texture(kids, texture, resolver)
+	if (next.shape == "sprite" and sprite == null) or (kids.get("shape") == "sprite" and child_sprite == null):
+		return "粒に使うPNGを読み込めません。"
+	config = next
+	_image_size = Vector2(image.get_size()) if image != null else Vector2.ZERO
+	_wipe_material = null
+	_births = _make_births(image, map_image)
+	_build(_births, sprite)
 	if _children != null:
+		_children.hide()
 		_children.queue_free()
 		_children = null
-	var kids: Dictionary = config.children
-	if not kids.is_empty() and FOLLOW_MODES.has(kids.get("mode", "trail")):
+	if not kids.is_empty():
 		_children = get_script().new()
 		add_child(_children)
 		_children.config = merged(_child_settings(kids))
-		var child_births := _child_births(kids)
-		_children._build(child_births, null)
+		_children._build(_child_births(kids), child_sprite)
+	return ""
 
+
+# 作品固有のPNGは呼び出し側が解決する。直接読む場合はゲームとユーザーデータに限定する。
+static func _png_texture(path: String, resolver: Callable) -> Texture2D:
+	if path.is_empty():
+		return null
+	if resolver.is_valid():
+		var found: Variant = resolver.call(path)
+		return found if found is Texture2D else null
+	if (path.begins_with("res://") or path.begins_with("user://")) and ".." not in path.split("/"):
+		return Rig.read_image("", path)
+	return null
+
+
+# 元絵を使う指定は親子とも同じ画像を参照する。
+static func _sprite_texture(settings: Dictionary, texture: Texture2D, resolver: Callable) -> Texture2D:
+	if settings.get("shape") != "sprite":
+		return null
+	var path := String(settings.get("sprite", ""))
+	return texture if path == "source" else _png_texture(path, resolver)
+
+
+# 未読込・破損・巨大なテクスチャを画素の探索に渡さない。
+static func _read_source_image(texture: Texture2D) -> Image:
+	if texture == null or maxi(texture.get_width(), texture.get_height()) > 4096:
+		return null
+	var image := texture.get_image()
+	if image == null or image.is_empty() or (image.is_compressed() and image.decompress() != OK):
+		return null
+	return image
 
 # 粒の一覧から、描く物（複数描画）を作り直す。
 func _build(births: Array, texture: Texture2D) -> void:
 	if _instance != null:
+		_instance.hide()
 		_instance.queue_free()
 	count = births.size()
 	var multimesh := MultiMesh.new()
@@ -293,10 +352,8 @@ func _apply_uniforms(texture: Texture2D) -> void:
 	m.set_shader_parameter("seed", int(config.seed))
 	m.set_shader_parameter("use_speed_curve", not (config.velocity_over_life as Array).is_empty())
 	m.set_shader_parameter("curves", curve_texture(config))
-	if config.shape == "sprite":
-		var sprite: Texture2D = texture if config.sprite == "source" else (load(config.sprite) if String(config.sprite) != "" and ResourceLoader.exists(config.sprite) else null)
-		if sprite != null:
-			m.set_shader_parameter("sprite", sprite)
+	if config.shape == "sprite" and texture != null:
+		m.set_shader_parameter("sprite", texture)
 
 
 # 寿命の曲線とグラデーションを、横 64 × 縦 8 の表（画像）にする。
@@ -380,7 +437,7 @@ func _birth_times(rng: RandomNumberGenerator) -> PackedFloat32Array:
 	var acc := 0.0
 	var t := 0.0
 	while t < duration and times.size() < MAX_PARTICLES:
-		var rate := curve_at(keys.map(func(k: Array) -> Array: return [k[0], k[1]]), t, float(config.rate)) if not keys.is_empty() else float(config.rate)
+		var rate := curve_at(keys, t, float(config.rate)) if not keys.is_empty() else float(config.rate)
 		acc += maxf(rate, 0.0) * step
 		while acc >= 1.0 and times.size() < MAX_PARTICLES:
 			acc -= 1.0
@@ -395,14 +452,14 @@ func _birth_times(rng: RandomNumberGenerator) -> PackedFloat32Array:
 
 
 # 粒ごとに [生まれた場所, 色, 生まれた時刻, 寿命, 初速] を作る。乱数は種で決まるので、同じ設定なら同じ粒になる。
-func _make_births(texture: Texture2D) -> Array:
+func _make_births(image: Image, map_image: Image) -> Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(config.seed)
 	var emitter: Dictionary = config.emitter
 	var base_color := Color(config.color) if Color.html_is_valid(String(config.color)) else Color.WHITE
 	var points := []  # [位置（発生源の中での）, 色, 生まれた時刻]
 	if emitter.kind == "image":
-		points = _image_points(texture, emitter, rng, base_color)
+		points = _image_points(image, map_image, emitter, rng, base_color)
 	else:
 		var times := _birth_times(rng)
 		var w := float(emitter.get("width", 0.0))
@@ -458,14 +515,8 @@ func _make_births(texture: Texture2D) -> Array:
 	return out
 
 
-func _image_points(texture: Texture2D, emitter: Dictionary, rng: RandomNumberGenerator, base_color: Color) -> Array:
+func _image_points(image: Image, map_image: Image, emitter: Dictionary, rng: RandomNumberGenerator, base_color: Color) -> Array:
 	var points := []
-	if texture == null:
-		return points
-	var image := texture.get_image()
-	if image.is_compressed():
-		image.decompress()
-	_image_size = Vector2(image.get_size())
 	var step := maxi(1, int(emitter.get("step", 1)))
 	var wipe: Dictionary = emitter.get("wipe", {})
 	var a := deg_to_rad(float(wipe.get("angle", 90.0)))
@@ -475,11 +526,6 @@ func _image_points(texture: Texture2D, emitter: Dictionary, rng: RandomNumberGen
 	var use_source := bool(config.use_source_color)
 	# 地図（Layer Maps）：明るさで、出る時刻・大きさ・初速・乱れの強さを決める。別の絵（map）が無ければ元の絵を使う。
 	var maps: Dictionary = emitter.get("maps", {})
-	var map_image := image
-	if String(maps.get("image", "")) != "" and ResourceLoader.exists(maps.image):
-		map_image = (load(maps.image) as Texture2D).get_image()
-		if map_image.is_compressed():
-			map_image.decompress()
 	var size_amount := float(maps.get("size", 0.0)) / 100.0
 	var velocity_amount := float(maps.get("velocity", 0.0)) / 100.0
 	var turb_amount := float(maps.get("turbulence", 0.0)) / 100.0
@@ -552,6 +598,8 @@ func _child_births(kids: Dictionary) -> Array:
 	var base := Color(child.color) if Color.html_is_valid(String(child.color)) else Color.WHITE
 	var out := []
 	for parent: Array in _births:
+		if out.size() >= MAX_PARTICLES:
+			break
 		var events := []  # [時刻, 数]
 		var birth := float(parent[2])
 		var life := float(parent[3])
@@ -561,7 +609,7 @@ func _child_births(kids: Dictionary) -> Array:
 			"trail":
 				if rate > 0.0:
 					var t := birth + 1.0 / rate
-					while t < end_time:
+					while t < end_time and events.size() < MAX_PARTICLES - out.size():
 						events.append([t, 1])
 						t += 1.0 / rate
 			"end":
@@ -762,52 +810,139 @@ static func _hash2(p: Vector2, seed_value: int) -> float:
 	return fposmod(sin((p + Vector2.ONE * seed_value).dot(Vector2(12.9898, 78.233))) * 43758.5453, 1.0)
 
 
+# 数値の型をそろえ、描画側が扱える有限な範囲かを先に確かめる。
+static func _num(value: Variant, low: float, high: float) -> bool:
+	return (value is int or value is float) and is_finite(float(value)) and float(value) >= low and float(value) <= high
+
+
+# 既定値の型に従い、誤入力の項目名を返す。
+static func _typed_problem(settings: Dictionary, defaults: Dictionary) -> String:
+	for key: Variant in settings:
+		if not key is String or not defaults.has(key):
+			return "使えない粒子の設定があります：%s" % str(key)
+		var sample: Variant = defaults[key]
+		var value: Variant = settings[key]
+		if sample is int or sample is float:
+			if not _num(value, -2147483647.0, 2147483647.0):
+				return "%s は有限の数値を指定してください。" % key
+		elif typeof(value) != typeof(sample):
+			return "%s の設定の型が違います。" % key
+	return ""
+
+
+# キーの時刻、並び、曲線の値を検査する。
+static func _valid_keys(points: Array, axes: int, last_time: float, mode: String) -> bool:
+	if points.size() > MAX_KEYS:
+		return false
+	var previous := -1.0
+	for row: Variant in points:
+		if not row is Array or row.size() != axes or not _num(row[0], 0.0, last_time) or float(row[0]) <= previous:
+			return false
+		previous = float(row[0])
+		if mode == "color":
+			if not row[1] is String or not Color.html_is_valid(row[1]):
+				return false
+		else:
+			var low := 0.0 if mode == "rate" else -100000.0
+			var high := float(MAX_PARTICLES) if mode == "rate" else 100000.0
+			for axis in range(1, axes):
+				if not _num(row[axis], low, high):
+					return false
+	return true
+
+
+# 発生源の画像と、そこから使う明るさの地図の設定を調べる。
+static func _emitter_problem(emitter: Dictionary) -> String:
+	var problem := _typed_problem(emitter, {"kind": "point", "width": 0.0, "height": 0.0,
+		"x2": 0.0, "y2": 0.0, "columns": 1, "rows": 1, "fill": true, "step": 1, "maps": {}, "wipe": {}})
+	if not problem.is_empty():
+		return problem
+	if not KINDS.has(emitter.get("kind", "point")):
+		return "発生源の種類を選んでください。"
+	for field in ["columns", "rows", "step"]:
+		var value: Variant = emitter.get(field, 1)
+		if not _num(value, 1.0, 4096.0) or float(value) != floorf(float(value)):
+			return "%s は 1〜4096 の整数です。" % field
+	var maps: Dictionary = emitter.get("maps", {})
+	problem = _typed_problem(maps, {"image": "", "birth": "", "size": 0.0, "velocity": 0.0, "turbulence": 0.0, "invert": false})
+	if not problem.is_empty():
+		return problem
+	if not MAP_BIRTHS.has(maps.get("birth", "none")) or not _png_path(maps.get("image", "")):
+		return "明るさの地図にはPNGと有効な出る順を指定してください。"
+	var wipe: Dictionary = emitter.get("wipe", {})
+	problem = _typed_problem(wipe, {"angle": 0.0, "start": 0.0, "duration": 1.0, "feather": 0.0})
+	if not problem.is_empty():
+		return problem
+	if not _num(wipe.get("duration", 1.0), 0.0, 600.0) or not _num(wipe.get("start", 0.0), 0.0, 36000.0):
+		return "ワイプの始まりと長さを確認してください。"
+	return ""
+
+
+# 台本では画像だけを指す。作品への相対パスの解決は読み込み側に任せる。
+static func _png_path(path: String) -> bool:
+	return path.is_empty() or path.get_extension().to_lower() == "png"
+
+
 # 設定の検査。問題が無ければ空の文字。
 static func validate(settings: Variant) -> String:
 	if not settings is Dictionary:
 		return "粒の設定が辞書ではありません。"
-	for key: String in settings:
-		if not DEFAULTS.has(key):
-			return "粒の設定に %s という項目はありません。" % key
+	var problem := _typed_problem(settings, DEFAULTS)
+	if not problem.is_empty():
+		return problem
+	for pair: Array in [["turbulence", TURBULENCE_DEFAULTS], ["field", FIELD_DEFAULTS], ["floor", FLOOR_DEFAULTS]]:
+		problem = _typed_problem(settings.get(pair[0], {}), pair[1])
+		if not problem.is_empty():
+			return problem
+	problem = _emitter_problem(settings.get("emitter", {}))
+	if not problem.is_empty():
+		return problem
 	var full := merged(settings)
 	for pair: Array in [["behavior", BEHAVIORS], ["direction", DIRECTIONS], ["shape", SHAPES], ["color_mode", COLOR_MODES]]:
 		if not pair[1].has(full[pair[0]]):
 			return "%s は %s のどれかです。" % [pair[0], ", ".join(pair[1])]
-	if not KINDS.has(full.emitter.kind):
-		return "発生源の種類は %s のどれかです。" % ", ".join(KINDS)
 	if not FLOOR_MODES.has(full.floor.mode):
-		return "床の当たり方は %s のどれかです。" % ", ".join(FLOOR_MODES)
-	for key: String in full.turbulence:
-		if not TURBULENCE_DEFAULTS.has(key):
-			return "空気の乱れに %s という項目はありません。" % key
-	for key: String in full.field:
-		if not FIELD_DEFAULTS.has(key):
-			return "ずらしの乱れに %s という項目はありません。" % key
-	var kids: Variant = full.children
-	if not kids is Dictionary:
-		return "子の粒は辞書にしてください。"
-	if not kids.is_empty():
-		if not FOLLOW_MODES.has(kids.get("mode", "trail")):
-			return "子の粒の出し方は %s のどれかです。" % ", ".join(FOLLOW_MODES)
-		for key: String in kids:
-			if not CHILD_ONLY.has(key) and (not DEFAULTS.has(key) or key == "children" or key == "emitter"):
-				return "子の粒に %s という項目は使えません。" % key
-	var maps: Variant = full.emitter.get("maps", {})
-	if not maps is Dictionary or not MAP_BIRTHS.has(maps.get("birth", "none")):
-		return "地図の出る順は %s のどれかです。" % ", ".join(MAP_BIRTHS)
-	if (full.spheres as Array).size() > 2:
+		return "床の当たり方を選んでください。"
+	if full.spheres.size() > 2:
 		return "球の場は 2 つまでです。"
-	if float(full.count) > MAX_PARTICLES or float(full.rate) * float(full.duration) > MAX_PARTICLES:
+	for sphere: Variant in full.spheres:
+		if not sphere is Dictionary:
+			return "球の場には座標・半径・強さを指定してください。"
+		problem = _typed_problem(sphere, {"x": 0.0, "y": 0.0, "radius": 0.0, "strength": 0.0})
+		if not problem.is_empty():
+			return problem
+	if not _num(full.start, 0.0, 36000.0) or not _num(full.duration, 0.0, 600.0) or not _num(full.life, 0.001, 120.0):
+		return "発生の時刻・長さか粒の寿命が範囲外です。"
+	if not _num(full.velocity_distribution, -100.0, 100.0):
+		return "初速の偏りは -100〜100% で指定してください。"
+	for key in ["life_random", "velocity_random", "size_random", "opacity_random",
+			"color_random", "periodicity_random"]:
+		if not _num(full[key], 0.0, 100.0):
+			return "%s のばらつきは 0〜100%% で指定してください。" % key
+	if not _num(full.count, 0.0, MAX_PARTICLES) or not _num(full.rate, 0.0, MAX_PARTICLES) or float(full.rate) * float(full.duration) > MAX_PARTICLES:
 		return "粒は %d 個までです。" % MAX_PARTICLES
-	if float(full.life) <= 0.0:
-		return "粒の寿命は 0 より長くしてください。"
+	if not _valid_keys(full.rate_keys, 2, 600.0, "rate") or not _valid_keys(full.position_keys, 3, 36000.0, "position"):
+		return "発生数か位置のキーを、時刻順と値の範囲を確認してください。"
+	if not Color.html_is_valid(full.color) or (full.sprite != "source" and not _png_path(full.sprite)):
+		return "粒の色には色コード、粒の絵にはPNGを指定してください。"
 	for key: String in CURVE_ROWS:
-		var points: Variant = full[key]
-		if not points is Array:
-			return "%s は [[位置, 値], …] の形にしてください。" % key
-		for p: Variant in points:
-			if not p is Array or p.size() < 2 or not (p[0] is float or p[0] is int) or float(p[0]) < 0.0 or float(p[0]) > 1.0:
-				return "%s の点は [0〜1 の位置, 値] にしてください。" % key
-			if (key == "gradient" or key == "random_gradient") and not (p[1] is String and Color.html_is_valid(p[1])):
-				return "%s の色は #rrggbb の形にしてください。" % key
+		var color := key in ["gradient", "random_gradient"]
+		if not _valid_keys(full[key], 2, 1.0, "color" if color else "value"):
+			return "%s の曲線は位置と値を順に指定してください。" % key
+	var kids: Dictionary = full.children
+	if not kids.is_empty():
+		if not FOLLOW_MODES.has(kids.get("mode", "trail")) or not _num(kids.get("rate", 30.0), 0.0, 1000.0) \
+				or not _num(kids.get("count", 10), 1.0, MAX_PARTICLES) \
+				or not _num(kids.get("inherit_velocity", 0.0), 0.0, 100.0) or not _num(kids.get("color_from_parent", 0.0), 0.0, 100.0):
+			return "子の粒の出し方・発生数・引き継ぐ量を確認してください。"
+		var profile := {}
+		for key: Variant in kids:
+			if key in CHILD_ONLY:
+				continue
+			if key in ["children", "emitter"]:
+				return "子の粒には発生源や子の粒を追加できません。"
+			profile[key] = kids[key]
+		problem = validate(profile)
+		if not problem.is_empty():
+			return "子の粒：%s" % problem
 	return ""
