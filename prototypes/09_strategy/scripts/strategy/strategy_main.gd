@@ -1062,7 +1062,7 @@ func _story_condition_world() -> Dictionary:
 	return StoryView.Flow.world_facts(core.bases.values(), core.persons.values(),
 		{"year": core.year, "month": core.month, "season": core.season().get("id"), "round": core.round_no},
 		core.factions, core.faction_relations, core.timed_truces,
-		StoryView.Flow.road_facts(core.scenario.roads, core.roads))
+		StoryView.Flow.road_facts(core.scenario.roads, core.roads), core.chapter_values)
 
 
 func _close_story() -> void:

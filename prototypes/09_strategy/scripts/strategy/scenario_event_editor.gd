@@ -771,7 +771,7 @@ func _strategy_world(strategy: StrategyCore) -> Dictionary:
 	return Flow.world_facts(strategy.bases.values(), strategy.persons.values(),
 		{"year": strategy.year, "month": strategy.month, "season": strategy.season().get("id"), "round": strategy.round_no},
 		strategy.factions, strategy.faction_relations, strategy.timed_truces,
-		Flow.road_facts(strategy.scenario.roads, strategy.roads))
+		Flow.road_facts(strategy.scenario.roads, strategy.roads), strategy.chapter_values)
 
 
 # 変更を検査して下見に知らせる。作品の拠点や道は書き換えない。
@@ -784,6 +784,8 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		return "資金・雇用の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("person_forms", []).is_empty():
 		return "人材の昇格を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	if _preview_strategy == null and not changes.get("chapter_value_changes", []).is_empty():
+		return "章の記録を下見するには、先に作品の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("person_level_changes", []).is_empty():
 		return "人材のレベル変更を下見するには、先に作品の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("person_battle_bonuses", []).is_empty():
@@ -869,6 +871,9 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		var skill_name: String = battle_skills.get(skill, {}).get("name", skill) if not skill.is_empty() else "兵種の既定の技"
 		lines.append("昇格の下見　%s → %s／%s" % [_world_change_name("persons", id), _preview_strategy.troop_name(person.leader), skill_name])
 	var changed_levels := {}
+	for row: Array in changes.get("chapter_value_changes", []):
+		var written := JSON.stringify(row[2]) if row[0] == "set" else "消去"
+		lines.append("章の記録の下見　%s → %s" % [row[1], written])
 	for row: Array in changes.get("person_level_changes", []):
 		changed_levels[row[0]] = true
 	for person_id: String in changed_levels:
