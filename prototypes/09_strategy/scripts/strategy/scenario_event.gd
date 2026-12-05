@@ -319,6 +319,23 @@ var open_roads: Callable
 var _nodes := {}
 
 
+# 一行の旧会話も、表示や編集では同じ形で扱う。
+static func dialogue_lines(node: Dictionary) -> Array:
+	if node.get("lines") is Array and not node.lines.is_empty():
+		return node.lines
+	return [{"speaker": node.get("speaker", ""), "text": node.get("text", "")}]
+
+
+static func dialogue_person(line: Dictionary, project: Dictionary) -> Dictionary:
+	var id: Variant = line.get("person", "")
+	var people: Variant = project.get("persons", [])
+	if id is String and not id.is_empty() and people is Array:
+		for person: Variant in people:
+			if person is Dictionary and person.get("id") == id:
+				return person
+	return {}
+
+
 static func validate(document: Variant) -> String:
 	if not document is Dictionary or not document.get("start") is String or not document.get("nodes") is Array:
 		return "イベントの開始点と場面を指定してください。"
@@ -340,7 +357,14 @@ static func validate(document: Variant) -> String:
 					return invalid
 				links.append(node.get("next"))
 			"dialogue":
-				if not node.get("text") is String or not node.get("speaker", "") is String:
+				if node.has("lines"):
+					if not node.lines is Array or node.lines.is_empty():
+						return "会話の台詞を1行以上指定してください。"
+					for line: Variant in node.lines:
+						if not line is Dictionary or not line.get("speaker") is String \
+								or not line.get("text") is String or not line.get("person", "") is String:
+							return "会話の話し手、人材ID、台詞を確認してください。"
+				elif not node.get("text") is String or not node.get("speaker", "") is String:
 					return "会話の名前と文章を確認してください。"
 				links.append(node.get("next"))
 			"choice":
