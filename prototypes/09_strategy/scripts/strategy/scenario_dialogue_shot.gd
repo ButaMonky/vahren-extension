@@ -6,6 +6,7 @@ const View := preload("scenario_event_view.gd")
 const Cuts := preload("cutscene_sample.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
+const RigArt := preload("res://scripts/motion_rig_art.gd")
 
 # 演出編集の長さ欄は0.01秒刻み、最大600秒。
 const MAX_CENTISECONDS := 60000
@@ -49,8 +50,8 @@ static func from_dialogue(node: Dictionary, project: Dictionary, prefer_rig: boo
 		var prefix := "line_%d_" % (index + 1)
 		var portrait := _portrait(person, line.get("expression", ""), prefer_rig)
 		if not portrait.is_empty():
-			portrait.properties.x = 1510.0 if line.get("portrait_side", "left") == "right" else 410.0
-			portrait.properties.y = 690.0
+			portrait.properties.x = float(portrait.properties.get("x", 0.0)) + (1510.0 if line.get("portrait_side", "left") == "right" else 410.0)
+			portrait.properties.y = float(portrait.properties.get("y", 0.0)) + 690.0
 			portrait.merge({"kind": "portrait", "id": prefix + "portrait", "name": row + "の立ち絵", "start": start, "end": end})
 			shot.tracks.append(portrait)
 		shot.tracks.append({"kind": "caption", "id": prefix + "caption", "name": row + "の字幕", "start": start, "end": end,
@@ -76,7 +77,9 @@ static func _portrait(person: Dictionary, expression: String, prefer_rig: bool) 
 		var rig := Rig.load_file(source)
 		var face := "" if expression == "default" else expression
 		if not rig.is_empty() and (face.is_empty() or rig.get("expressions", {}).has(face)):
-			return {"source": source, "properties": {"expression": face, "scale": 6.0}}
+			var layout := _fit_rig(rig, source, face)
+			if not layout.is_empty():
+				return {"source": source, "properties": layout}
 	var faces: Dictionary = person.get("portraits", {})
 	for key: String in [expression, "default"]:
 		if key.is_empty() or not faces.has(key):
@@ -87,3 +90,22 @@ static func _portrait(person: Dictionary, expression: String, prefer_rig: bool) 
 			return {"source": _asset_source(path), "properties": {
 				"scale": minf(680.0 / image.get_width(), 570.0 / image.get_height())}}
 	return {}
+
+
+# 骨の絵は大きさや原点が人材ごとに違う。最初の姿勢の輪郭を表示枠に合わせる。
+static func _fit_rig(rig: Dictionary, source: String, expression: String) -> Dictionary:
+	var pose := Rig.sample(rig, "idle", 0.0, "near", null, expression)
+	var bounds := Rect2()
+	var has_bounds := false
+	for part: Dictionary in pose.parts:
+		var texture := Rig.read_image(source, part.image)
+		if texture == null:
+			return {}
+		for point: Vector2 in RigArt.part_geometry(part, texture.get_size()).points:
+			bounds = bounds.expand(point) if has_bounds else Rect2(point, Vector2.ZERO)
+			has_bounds = true
+	if not has_bounds or bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
+		return {}
+	var scale := minf(680.0 / bounds.size.x, 570.0 / bounds.size.y)
+	return {"scale": scale, "x": -bounds.get_center().x * scale, "y": -bounds.end.y * scale,
+		"expression": expression}
