@@ -1003,6 +1003,15 @@ void Battle::advance_projectile_volley(Unit &source, const UnitType &type) {
 		}
 		const double angle = arc * def.fan_degrees * (3.14159265358979323846 / 180.0);
 		launch_projectile(source, volley.target, type, volley.cast_profile, angle);
+		// 初弾の発射を済ませてから、照準に沿う一本の経路で使用者を動かす。
+		if (shot == 0 && def.launch_step != 0 && source.alive && direction.length_sq() > 0) {
+			const float clearance = target ? source.radius + target->radius : 0;
+			const float travel = std::min(def.launch_step, std::max(0.0f, direction.length() - clearance));
+			const Vec2 goal = source.pos + source.facing * travel;
+			if (lunge_path_open(source, goal) && walk[cidx(goal)] != 2) {
+				source.pos = goal;
+			}
+		}
 		if (--volley.remaining == 0) {
 			finish_projectile_volley(source, type);
 			return;
