@@ -26,15 +26,29 @@ func texture(units: Dictionary, id: String, team: int) -> Texture2D:
 func pair(units: Dictionary, leader: String, troop: String, team: int, portrait := "") -> Texture2D:
 	var captain := texture(units, leader, team)
 	var recruit := texture(units, troop, team)
-	var face: Texture2D
-	if not portrait.is_empty():
-		if not _portraits.has(portrait):
-			var source := MotionRig.read_image("res://data/strategy/scenario.json", portrait)
-			_portraits[portrait] = _fit(source, true)
-		face = _portraits[portrait]
+	var face := _portrait(portrait)
 	if captain == null and recruit == null and face == null:
 		return null
-	var slots := [captain, recruit] if face == null else [face, captain, recruit]
+	return _compose([captain, recruit] if face == null else [face, captain, recruit])
+
+
+# 人材一覧では、名前の列に顔と隊長、部隊の列に兵のチップを置く。
+func leader_icon(units: Dictionary, leader: String, team: int, portrait: String) -> Texture2D:
+	var captain := texture(units, leader, team)
+	var face := _portrait(portrait)
+	return captain if face == null else _compose([face, captain])
+
+
+func _portrait(path: String) -> Texture2D:
+	if path.is_empty():
+		return null
+	if not _portraits.has(path):
+		var source := MotionRig.read_image("res://data/strategy/scenario.json", path)
+		_portraits[path] = _fit(source, true)
+	return _portraits[path]
+
+
+func _compose(slots: Array) -> Texture2D:
 	if not _pairs.has(slots):
 		var width := slots.size() * (CHIP_SIZE + PAIR_GAP) - PAIR_GAP
 		var canvas := Image.create_empty(width, CHIP_SIZE, false, Image.FORMAT_RGBA8)

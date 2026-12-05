@@ -1730,7 +1730,7 @@ func _open_roster(filter := "", sort_column := -1, ascending := true) -> void:
 	tree.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	tree.column_titles_visible = true
 	tree.hide_root = true
-	var widths := [190, 158, 160, 54, 102, 97, 175, 102, 175]
+	var widths := [225, 158, 160, 54, 102, 97, 175, 102, 175]
 	for i in ROSTER_COLUMNS.size():
 		tree.set_column_custom_minimum_width(i, widths[i])
 		tree.set_column_expand(i, i == 6)
@@ -1853,7 +1853,8 @@ func _refresh_roster_table(tree: Tree, preview: VBoxContainer, count: Label) -> 
 		it.set_tooltip_text(0, "%s（%s）" % [p.name, p.id])
 		it.set_tooltip_text(8, p.id)
 		var team := 0 if p["faction"] == core.player_faction() else 1
-		it.set_icon(0, _unit_chips.texture(core.unit_defs, String(p["leader"]), team))
+		var portrait := String(p.get("portraits", {}).get("default", ""))
+		it.set_icon(0, _unit_chips.leader_icon(core.unit_defs, String(p["leader"]), team, portrait))
 		if int(p["troops"]) > 0:
 			it.set_icon(4, _unit_chips.texture(core.unit_defs, String(p["troop"]), team))
 		if p["faction"] != "":
