@@ -23,6 +23,7 @@ const CAPTION_SPEAKER_SIZE := 30
 static var _caption_font: SystemFont
 var _caption_layouts := {}
 var _message_styles := {}
+var dialogue_hidden := false
 
 var shot := {}
 var seconds := 0.0
@@ -252,6 +253,8 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 	if playing or clock.get("play_loops", false):
 		for sound: Dictionary in pose.audio:
 			if not playing and not sound.get("message_voice", false):
+				continue
+			if sound.get("message_voice", false) and clock.get("skip_voice", {}) == {"message": sound.id, "line": sound.line_id}:
 				continue
 			if preview and not _preview_audio_enabled(sound.id):
 				continue
@@ -1892,6 +1895,8 @@ func _draw_captions() -> void:
 
 
 func _draw_caption_frames(frames: Array, painter: CanvasItem) -> void:
+	if dialogue_hidden:
+		return
 	# 戦略・戦闘・入れ子で同じ字幕書体を使う。
 	if _caption_font == null:
 		_caption_font = SystemFont.new()
@@ -1940,6 +1945,27 @@ func _draw_caption_frames(frames: Array, painter: CanvasItem) -> void:
 				if pos.y > float(message.y) + float(message.height) - 12.0:
 					break
 			_draw_caption_line(visible, pos, CAPTION_FONT_SIZE, thickness, ink, edge, painter)
+
+
+# 会話の窓と字幕だけを隠し、立ち絵や背景は残す。
+func set_dialogue_hidden(hidden: bool) -> void:
+	dialogue_hidden = hidden
+	for painter: Control in _ordered_painters.values():
+		painter.queue_redraw()
+	_captions.queue_redraw()
+
+
+# スキップを入れたフレームで、その行の声だけを消す。
+func stop_message_voice(track: String, row: String) -> void:
+	var id := "%d:%s%s" % [track.length(), track, row]
+	if _playing.has(id):
+		_stop_audio(id)
+
+
+# 履歴を開いている間、演出の音と台詞を同じ時刻で止める。
+func pause_dialogue_audio(paused: bool) -> void:
+	for player: AudioStreamPlayer in _playing.values():
+		player.stream_paused = paused
 
 
 # 編集した窓の色・角丸または画像を、字幕と同じ座標で描く。

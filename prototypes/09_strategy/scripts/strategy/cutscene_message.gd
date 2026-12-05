@@ -97,11 +97,28 @@ static func line_at(track: Dictionary, at: float) -> Dictionary:
 	return {}
 
 
+# 待たない行は、文字送りの設定を遅くしても最後まで表示してから次の行を出す。
+static func reveal_rate(track: Dictionary, row: Dictionary, speed_scale: float) -> float:
+	var authored := float(settings(track).reveal_speed)
+	var scaled := authored * speed_scale
+	if scaled <= 0.0 or speed_scale >= 1.0 or row.get("wait", "click") != "none":
+		return scaled
+	var index: int = track.lines.find(row)
+	var next_at := float(track.lines[index + 1].at) if index + 1 < track.lines.size() else float(track.end) - float(track.start)
+	var revealed := reveal(row.text, authored)
+	var count := String(revealed.text).length()
+	var pauses := float(revealed.duration) - count / authored
+	var available := next_at - float(row.at) - pauses
+	if count == 0 or available <= 0.0:
+		return scaled
+	return maxf(scaled, count / (available - minf(0.05, available * 0.1)))
+
+
 # 次の台詞と時刻が同じ場合も、クリック待ちの画面には前の台詞を残す。
-static func stop_time(track: Dictionary, index: int) -> float:
+static func stop_time(track: Dictionary, index: int, text_speed := 1.0) -> float:
 	var row: Dictionary = track.lines[index]
 	var onset := float(track.start) + float(row.at)
-	var finish := onset + float(reveal(row.text, float(settings(track).reveal_speed)).duration)
+	var finish := onset + float(reveal(row.text, float(settings(track).reveal_speed) * text_speed).duration)
 	var end := float(track.start) + float(track.lines[index + 1].at) if index + 1 < track.lines.size() else float(track.end)
 	return minf(finish, end - minf(0.000001, (end - onset) * 0.5))
 
