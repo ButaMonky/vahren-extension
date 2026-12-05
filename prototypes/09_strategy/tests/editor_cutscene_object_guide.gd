@@ -64,11 +64,20 @@ func _run() -> void:
 		return
 	_click(_screen(hit))
 	_check(_selected_id() == FRONT, "重なった立ち絵をクリックすると前の帯を選ぶ")
+	_click(_screen(hit))
+	_check(_selected_id() == REAR, "同じ場所の再クリックで奥の帯を選ぶ")
+	_click(_screen(hit), false, true)
+	_check(_selected_id() == FRONT, "Altクリックで重なる帯を順に選ぶ")
 	_move_with_key()
+	_snap_and_marquee()
 	_without_auto_key(auto_key)
 	_scale_and_rotate()
 	_move_many()
 	_nudge()
+	var capture := OS.get_environment("VAHREN_OBJECT_GUIDE_CAPTURE")
+	if not capture.is_empty():
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png(capture)
 	_save_reopen(folder, input)
 	await _finish()
 
@@ -101,9 +110,33 @@ func _move_with_key() -> void:
 	_check(after.distance_to(start + Vector2(87, 0)) < 2.0, "Shiftで横だけ動き、Altで吸着せず舞台の距離を保つ")
 	var keys: Array = _shot.tracks[_index(FRONT)].keys.x
 	_check(keys.size() == 3 and is_equal_approx(float(keys[1][0]), PLAYHEAD)
-		and absf(float(keys[1][1]) - after.x) < 0.02, "動きがある横位置に現在の時刻のキーを一つ足す")
+		and absf(float(keys[1][1]) - after.x) < 0.02 and _work.selected_key == 1,
+		"動きがある横位置に現在の時刻のキーを一つ足し、設定欄でも選ぶ")
 	_check(_history() == changes + 1 and _work.undo_edit() and _shot == before,
 		"複数回動かした一ドラッグが一度だけ履歴に残って元へ戻る")
+
+
+func _snap_and_marquee() -> void:
+	var at := _center(_item(FRONT))
+	var stage: Rect2 = _guide.get("_stage")
+	var right: float = _item(FRONT).quad[1].x
+	var delta := stage.end.x - right - 3.0
+	var count := _history()
+	_drag(at, at + Vector2(delta, 0), true, false)
+	_check(absf(_item(FRONT).quad[1].x - stage.end.x) < 1.0 and _history() == count + 1,
+		"3px離れた右端が画面の端へ吸着する")
+	_work.undo_edit()
+
+	var all := Rect2(_item(FRONT).quad[0], Vector2.ZERO)
+	for id in [FRONT, REAR, OTHER]:
+		for point: Vector2 in _item(id).quad:
+			all = all.expand(point)
+	all = all.grow(12)
+	_drag(all.position, all.end, false, false)
+	_check((_guide.get("selected") as PackedStringArray).size() == 3, "空き場所から囲って三つの帯を選ぶ")
+	_key(KEY_ESCAPE)
+	_check(_selected_id() == "" and (_guide.get("selected") as PackedStringArray).is_empty(), "Escで時間軸と下見の選択を解除する")
+	_click(_screen(_center(_item(FRONT))))
 
 
 func _without_auto_key(toggle: BaseButton) -> void:
@@ -243,9 +276,9 @@ func _screen(local: Vector2) -> Vector2:
 	return _guide.get_global_transform_with_canvas() * local
 
 
-func _click(point: Vector2, ctrl := false) -> void:
-	_mouse(point, true, false, false, ctrl)
-	_mouse(point, false, false, false, ctrl)
+func _click(point: Vector2, ctrl := false, alt := false) -> void:
+	_mouse(point, true, false, alt, ctrl)
+	_mouse(point, false, false, alt, ctrl)
 
 
 func _drag(first: Vector2, last: Vector2, shift: bool, alt: bool) -> void:

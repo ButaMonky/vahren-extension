@@ -24,6 +24,8 @@ const ParticleCollisionEditor := preload("cutscene_particle_collision_editor.gd"
 const Waveform := preload("cutscene_waveform.gd")
 const Rig := preload("res://scripts/motion_rig.gd")
 const MotionMaker := preload("res://scripts/editor/motion_maker.gd")
+const ObjectGuide := preload("cutscene_object_guide.gd")
+const ObjectGeometry := preload("cutscene_object_geometry.gd")
 const DropPaths := preload("res://scripts/editor/image_drop_paths.gd")
 const FrameClip := preload("cutscene_frame_clip.gd")
 const ParticlePresets := preload("cutscene_particle_presets.gd")
@@ -152,6 +154,9 @@ var _mask_overlay: BoundsOverlay
 var _particle_collision := ParticleCollisionEditor.new()
 var _emission_guide: EmissionGuide
 var _camera_guide: CameraGuide
+var _object_guide: ObjectGuide
+var _object_guide_mode: CheckButton
+var _object_auto_key := true
 var _camera_editing := false
 var _camera_drag_refresh := false
 var _camera_key_field: SpinBox
@@ -983,6 +988,15 @@ func _ready() -> void:
 	bar.add_child(_clock_label)
 	bar.add_child(VSeparator.new())
 	_build_history_controls(bar)
+	_object_guide_mode = _guide_toggle(bar, "StoryObjectGuideMode", "直接操作", true)
+	_object_guide_mode.tooltip_text = "下見で画像や字幕を選び、移動・拡大・回転します。使える操作は帯の種類で変わります。"
+	_object_guide_mode.toggled.connect(func(_on: bool): _sync_preview_bounds())
+	var snap := _guide_toggle(bar, "StoryObjectGuideSnap", "吸着", true)
+	snap.tooltip_text = "画面や他の物の端・中央に吸着します。Altで一時的に外します。"
+	snap.toggled.connect(func(on: bool): _object_guide.snap_enabled = on)
+	var auto_key := _guide_toggle(bar, "StoryObjectGuideAutoKey", "自動キー", true)
+	auto_key.tooltip_text = "キーのある項目を編集中、今の時刻にキーが無ければ追加します。"
+	auto_key.toggled.connect(func(on: bool): _object_auto_key = on)
 	var spare := Control.new()
 	spare.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(spare)
@@ -1023,6 +1037,14 @@ func _ready() -> void:
 	_canvas = Canvas.new()
 	stage.add_child(_canvas)
 	_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_object_guide = ObjectGuide.new()
+	_object_guide.name = &"StoryObjectGuide"
+	stage.add_child(_object_guide)
+	_object_guide.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_object_guide.selection_changed.connect(_select_preview_objects)
+	_object_guide.edit_started.connect(_begin_edit_group)
+	_object_guide.values_changed.connect(_set_preview_object_values)
+	_object_guide.edit_finished.connect(_finish_preview_object_edit)
 	_mask_overlay = BoundsOverlay.new()
 	_mask_overlay.focus_mode = Control.FOCUS_CLICK
 	_mask_overlay.name = "StoryMaskPreviewBounds"
@@ -1281,6 +1303,8 @@ func _finish_current_gesture() -> void:
 		_emission_guide.finish_drag()
 	if _camera_guide != null:
 		_camera_guide.finish_drag()
+	if _object_guide != null:
+		_object_guide.finish_gesture()
 	_finish_edit_group()
 
 
@@ -5323,6 +5347,7 @@ func _sync_preview_bounds() -> void:
 		_motion_edit_button.tooltip_text = "帯の中に再生位置を移すと開けます。" if _motion_edit_button.disabled \
 			else "現在の向きと動きを開きます。別名保存すると、この帯だけが新しい素材を使います。"
 	_sync_camera_path(track)
+	_sync_object_guide(track)
 	if _preview_hidden_ids.has(track.get("id", "")):
 		_particle_collision.sync_preview(false, Transform2D.IDENTITY, Transform2D.IDENTITY)
 		_emission_guide.hide()
@@ -5337,6 +5362,99 @@ func _sync_preview_bounds() -> void:
 		_sync_region_effect_guide(track)
 	else:
 		_sync_mask_guide(track)
+
+
+# 下見の補助表示だけを切り替え、作品には保存しない。
+func _guide_toggle(parent: Control, id: String, label: String, active: bool) -> CheckButton:
+	var control := CheckButton.new()
+	control.name = id
+	control.text = label
+	control.button_pressed = active
+	parent.add_child(control)
+	return control
+
+
+func _sync_object_guide(track: Dictionary) -> void:
+	if _object_guide == null:
+		return
+	var active := _object_guide_mode.button_pressed and not _playing and not shot.is_empty() and not _camera_guide.visible
+	if not active:
+		_object_guide.finish_gesture()
+		_object_guide.hide()
+		return
+	var view: Transform2D = _canvas._stage_view()
+	var items := ObjectGeometry.items(_canvas, shot)
+	var ids := PackedStringArray()
+	var primary := String(track.get("id", ""))
+	if items.any(func(item: Dictionary) -> bool: return item.id == primary):
+		for item in items:
+			if item.id == primary or _band_selection.has(item.id):
+				ids.append(item.id)
+	_object_guide.present(items, ids, primary, Rect2(view.origin, Canvas.FRAME * view.x.x))
+	_object_guide.show()
+
+
+# 下見の選択をタイムラインと右欄に反映する。
+func _select_preview_objects(ids: PackedStringArray, primary: String) -> void:
+	_band_selection.clear()
+	_key_selection.clear()
+	for id in ids:
+		_band_selection[id] = true
+	var index: int = shot.tracks.find_custom(func(track: Dictionary) -> bool: return track.id == primary)
+	select_track(index)
+
+
+# 変形に必要な項目を先に調べ、自動キーがオフなら一部分だけ書き換えない。
+func _set_preview_object_values(changes: Array[Dictionary]) -> void:
+	var staged: Array[Dictionary] = []
+	for change in changes:
+		var index: int = shot.tracks.find_custom(func(track: Dictionary) -> bool: return track.id == change.id)
+		var shown: int = _object_guide.items.find_custom(func(item: Dictionary) -> bool: return item.id == change.id)
+		if index < 0 or shown < 0:
+			continue
+		var track: Dictionary = shot.tracks[index]
+		if track.get("locked", false) or _preview_hidden_ids.has(track.id):
+			continue
+		var item: Dictionary = _object_guide.items[shown]
+		var at := _key_time(track)
+		for prop: String in change.values:
+			var value: float = change.values[prop]
+			var sampled: float = item.position.x if prop == "x" else (item.position.y if prop == "y" else item[prop])
+			if is_equal_approx(value, sampled):
+				continue
+			var keys: Array = track.get("keys", {}).get(prop, [])
+			var key := _camera_key_at(keys, at)
+			if key < 0 and not keys.is_empty() and not _object_auto_key:
+				_show_track_status("この時刻にはキーがありません。自動キーをオンにするか、キーを追加してください。")
+				return
+			staged.append({"track": track, "prop": prop, "value": value, "at": at, "keys": keys, "key": key})
+	if staged.is_empty():
+		return
+	for edit in staged:
+		var track: Dictionary = edit.track
+		if edit.keys.is_empty():
+			var properties: Dictionary = track.get_or_add("properties", {})
+			properties[edit.prop] = edit.value
+		else:
+			var key_index: int = edit.key
+			if key_index >= 0:
+				edit.keys[key_index][1] = edit.value
+			else:
+				edit.keys.append([edit.at, edit.value, "linear"])
+				edit.keys.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+				key_index = _camera_key_at(edit.keys, edit.at)
+			if track.id == _current().get("id") and edit.prop == channel:
+				selected_key = key_index
+				_key_selection.clear()
+				_key_selection[[track.id, channel, float(edit.keys[key_index][0])]] = true
+	_show_track_status("")
+	_changed("下見で帯の位置・大きさ・向きを調整", _group_view)
+
+
+func _finish_preview_object_edit() -> void:
+	_finish_edit_group()
+	_rebuild()
+	_sync_timeline()
 
 
 # 切替は作品に保存せず、再生中は本番と同じ画角に戻す。
