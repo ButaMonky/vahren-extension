@@ -156,7 +156,7 @@ func _author_and_move(map_path: String) -> String:
 	if not _check(_press(game.dialog, "戦略地図を作る"), "タイトルから戦略地図の制作を開く"):
 		return ""
 	var editor := game.get_child(game.get_child_count() - 1)
-	if not _check(_press(editor, "新規") and editor.doc.data.bases.is_empty()
+	if not _check(_start_strategy_test_work(editor) and editor.doc.data.bases.is_empty()
 			and editor.doc.data.factions.is_empty() and editor.doc.data.persons.is_empty()
 			and editor.doc.data.events.is_empty(), "見本の内容を持ち込まず、新規の戦略作品を開く"):
 		return ""
@@ -723,6 +723,14 @@ func _close_window(window: AcceptDialog) -> void:
 func _use_inner_file_dialog(node: Node) -> void:
 	if node is FileDialog:
 		node.use_native_dialog = false
+
+
+# 新規作成の選択肢を開き、既存試験と同じ見本の背景を選ぶ。
+func _start_strategy_test_work(editor: Control) -> bool:
+	if not _press(editor, "新規"):
+		return false
+	var choice := editor.find_child("StrategyNewMapBackground", false, false)
+	return _press(choice, "見本の島で始める")
 
 
 func _press(parent: Node, title: String, prefix := false) -> bool:
