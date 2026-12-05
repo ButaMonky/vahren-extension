@@ -3,10 +3,11 @@
   "version": 1,
   "name": "手前やられの見本",
   "start": {"type": "time", "t": 0},
+  "trigger": {"lua": "return battle_person_state('temae_captain') == 'defeated'"},
   "tracks": [
     {
       "type": "cutscene",
-      "at": 5,
+      "at": 0,
       "shot_name": "手前やられ",
       "cutscene_order": 0,
       "shot": {
