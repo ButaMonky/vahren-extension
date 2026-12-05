@@ -76,6 +76,36 @@ func _initialize() -> void:
 		worst = maxf(worst, _difference(slow, fast))
 	_check(worst < 1e-5, "モーションを流して同じ（%d コマ、いちばん大きな差 %.6f）" % [mini(last, 600) + 1, worst])
 
+	# VMD の補間（C++ 版 MmdMotionNative）：骨と表情の値が GDScript 版と同じ（半端なフレームも）。
+	var native_motion: RefCounted = ClassDB.instantiate("MmdMotionNative")
+	var names: Array = vmd.bones.keys()
+	var tracks := []
+	for n: String in names:
+		tracks.append(vmd.bones[n])
+	var morph_names: Array = vmd.morphs.keys()
+	var morph_tracks := []
+	for n: String in morph_names:
+		morph_tracks.append(vmd.morphs[n])
+	native_motion.setup(tracks, PackedInt32Array(), morph_tracks)
+	var sample_worst := 0.0
+	var morph_worst := 0.0
+	var fr := -2.0
+	while fr <= mini(last, 600) + 3:
+		for t in names.size():
+			var want: Variant = vmd.sample_bone(names[t], fr)
+			var got: Array = native_motion.sample_bone(t, fr)
+			if want == null:
+				continue
+			sample_worst = maxf(sample_worst, (want[0] as Vector3).distance_to(got[0]))
+			var qa: Quaternion = want[1]
+			var qb: Quaternion = got[1]
+			sample_worst = maxf(sample_worst, Vector4(qa.x - qb.x, qa.y - qb.y, qa.z - qb.z, qa.w - qb.w).length())
+		var w: PackedFloat32Array = native_motion.sample_morphs(fr)
+		for i in morph_names.size():
+			morph_worst = maxf(morph_worst, absf(vmd.sample_morph(morph_names[i], fr) - w[i]))
+		fr += 0.37
+	_check(sample_worst < 1e-5 and morph_worst < 1e-5, "VMD の補間：骨・表情の値が同じ（差 %.7f・%.7f）" % [sample_worst, morph_worst])
+
 	# 物理も一緒に：髪の房の付いた箱人形を、両方の版で同じように動かして同じ揺れになる。
 	var hair: Array = []
 	for use: bool in [false, true]:
