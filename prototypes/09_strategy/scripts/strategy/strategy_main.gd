@@ -1009,10 +1009,12 @@ func _resume_story_battle() -> void:
 	core.story.erase("battle_withdrew")
 	var timed_out := bool(core.story.get("battle_timed_out", false))
 	core.story.erase("battle_timed_out")
-	_open_story(String(core.story.get("event", "")), core.story, won, {}, withdrew, timed_out)
+	var signals: Variant = core.story.get("battle_signals", [])
+	core.story.erase("battle_signals")
+	_open_story(String(core.story.get("event", "")), core.story, won, {}, withdrew, timed_out, signals if signals is Array else [])
 
 
-func _open_story(id: String, previous := {}, outcome: Variant = null, carried := {}, withdrew := false, timed_out := false) -> void:
+func _open_story(id: String, previous := {}, outcome: Variant = null, carried := {}, withdrew := false, timed_out := false, signals: Array = []) -> void:
 	var event: Dictionary = {}
 	for candidate: Dictionary in core.scenario.get("events", []):
 		if candidate.id == id:
@@ -1046,7 +1048,7 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 	var facts := carried.merged({"faction": core.player_faction()}, true)
 	_story_view.begin(event, facts, previous)
 	if outcome is bool:
-		_story_view.resolve_battle(outcome, withdrew, timed_out)
+		_story_view.resolve_battle(outcome, withdrew, timed_out, signals)
 
 
 # 勢力・所属、街、道の表示を台本を閉じる前から最新にそろえる。
@@ -1281,7 +1283,7 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 	var won: bool = (String(res["winner"]) == "attack") == player_att
 	var timed_out := bool(res.get("timeout", false))
 	if pf == at["attacker"] or pf == at["defender"]:
-		_record_story_battle(at["to"], won, bool(res.get("retreat", false)), timed_out)
+		_record_story_battle(at["to"], won, bool(res.get("retreat", false)), timed_out, res.get("battle_signals", []))
 	if won:
 		Audio.stinger("fanfare", {"sync": "beat"})
 	var verdict := "勝利！" if won else "敗北……"
@@ -1324,9 +1326,13 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 
 
 # 出撃待ちの物語へ渡す勝敗を保存に残す。戦闘画面を開かない占領も同じように進める。
-func _record_story_battle(target: String, won: bool, withdrew := false, timed_out := false) -> void:
+func _record_story_battle(target: String, won: bool, withdrew := false, timed_out := false, signals: Array = []) -> void:
 	if core.story.get("waiting", false) and core.story.get("base") == target:
 		core.story["battle_won"] = won
+		if signals.is_empty():
+			core.story.erase("battle_signals")
+		else:
+			core.story["battle_signals"] = signals.duplicate()
 		if withdrew and not timed_out:
 			core.story["battle_withdrew"] = true
 		else:

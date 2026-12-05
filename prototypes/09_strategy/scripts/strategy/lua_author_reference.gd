@@ -17,6 +17,8 @@ const EXAMPLES := [
 		'return battle_result() == "win"'],
 	["condition", "battle_timed_out()", "直前の戦闘が時間切れなら true を返します。",
 		"return battle_timed_out()"],
+	["condition", "battle_signal(id)", "直前の戦闘で、指定した合図を持つギミック台本が開始したときだけ true を返します。",
+		'return battle_signal("橋の崩落")'],
 	["condition", "base_fortification(id)", "拠点の城壁・門の耐久割合を返します。標準は100、存在しない拠点は nil です。",
 		'return base_fortification("pass") >= 160'],
 	["world", "set_base_fortification(id, percent)", "守備側の門と城カテゴリの耐久物の体力を、次の戦闘で25〜400%に設定します。",

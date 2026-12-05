@@ -131,6 +131,7 @@ var awakening_types := {}
 var awakening_keeps_bonuses := false
 var _awakening_bonuses_by_person := {}
 var _persistent_awakening_forms := {} # 台本で許可された [人材ID, 兵種ID, 技ID]。
+var _battle_signals: Dictionary[String, bool] = {}
 var _lasting_awakenings := {}         # 人材ID → 最後に成功した引き継ぎ対象の変身。
 var _scripted_skill_types := {} # [術者の現在の兵種番号, 作品の技ID] → 発技だけに使う型。
 var _automatic_awakening_map := -1
@@ -1007,6 +1008,7 @@ func _register_awakenings(programs: Array, stage: Dictionary, skills: Dictionary
 				_awakening_bonuses_by_person[person] = personal.duplicate()
 	_persistent_awakening_forms.clear()
 	_lasting_awakenings.clear()
+	_battle_signals.clear()
 	_automatic_awakening_map = -1
 	_automatic_awakening_seen = 0
 	_automatic_awakening_pending.clear()
@@ -1747,6 +1749,14 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_pat
 		_checkpoint_route.append(entry)
 		_remember_checkpoint_map()
 
+func record_battle_signal(id: String) -> void:
+	_battle_signals[id] = true
+
+
+func battle_signals() -> Array:
+	return _battle_signals.keys()
+
+
 # ギミック開始時に、出撃時に固定した記録を返す。
 func battle_chapter_value(id: String) -> Variant:
 	return _battle_chapter_values.get(id)
@@ -1921,6 +1931,8 @@ func capture_checkpoint() -> PackedByteArray:
 		payload.player_locked_squads = player_locked_squads.keys()
 	if not _lasting_awakenings.is_empty():
 		payload.awakenings = _lasting_awakenings
+	if not _battle_signals.is_empty():
+		payload.battle_signals = battle_signals()
 	var bytes := var_to_bytes(payload)
 	if bytes.size() > CHECKPOINT_LIMIT - 32:
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
@@ -1974,6 +1986,14 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var awakenings: Variant = state.get("awakenings", {})
 	if not _valid_lasting_awakenings(awakenings, arrivals):
 		return _checkpoint_error("保存された覚醒の人材・兵種・技が戦場の台本と一致しません。")
+	var signals: Variant = state.get("battle_signals", [])
+	if not signals is Array:
+		return _checkpoint_error("戦闘で起きた合図の一覧を読めません。")
+	var restored_signals: Dictionary[String, bool] = {}
+	for id: Variant in signals:
+		if not id is String or id.is_empty() or id != id.strip_edges() or id.to_utf8_buffer().size() > 64 or restored_signals.has(id):
+			return _checkpoint_error("保存された戦闘の合図の名前が正しくありません。")
+		restored_signals[id] = true
 	var held: Variant = state.get("scripted_squad_holds", [])
 	if not held is Array:
 		return _checkpoint_error("保存された部隊の待機状態を読めません。")
@@ -2028,6 +2048,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		native.set_squad_hold(squad, true)
 	player_locked_squads = restored_locks
 	_lasting_awakenings = awakenings.duplicate(true)
+	_battle_signals = restored_signals
 	_restore_reserve_arrivals(arrivals)
 	map.heights = state.height
 	map.terrain.assign(state.terrain)
@@ -2051,6 +2072,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	gimmicks.gimmicks = started
 	var base_tick := 0 if _checkpoint_route.is_empty() else int(_checkpoint_route[-1][1])
 	gimmicks.restore_person_orders(native.get_tick(), base_tick)
+	gimmicks.restore_result_signals(native.get_tick())
 	gimmicks._floods = floods
 	gimmicks._pending = monitors
 	gimmicks._slides = state.slides
@@ -2220,6 +2242,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	scripted_squad_holds = candidate.scripted_squad_holds
 	player_locked_squads = candidate.player_locked_squads
 	_lasting_awakenings = candidate._lasting_awakenings
+	_battle_signals = candidate._battle_signals
 	_restore_reserve_arrivals(candidate._arrived_reserves)
 	_finish_checkpoint_restore()
 

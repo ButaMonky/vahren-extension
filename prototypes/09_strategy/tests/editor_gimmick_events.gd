@@ -45,11 +45,15 @@ func _initialize() -> void:
 	var reference := source.get_node("LuaAuthorReference")
 	var context := reference.find_child("LuaReferenceContext", true, false) as OptionButton
 	var rows := reference.find_child("LuaReferenceEntries", true, false) as ItemList
-	check("ギミックの入力欄から開始条件の例を開く", context.get_selected_metadata() == "gimmick" and rows.item_count == 6)
+	var count_example := -1
 	for index in rows.item_count:
 		if rows.get_item_text(index).begins_with("unit_count("):
-			rows.select(index)
-			rows.item_selected.emit(index)
+			count_example = index
+			break
+	check("ギミックの入力欄から開始条件の例を開く", context.get_selected_metadata() == "gimmick" and count_example >= 0)
+	if count_example >= 0:
+		rows.select(count_example)
+		rows.item_selected.emit(count_example)
 	press(reference, "LuaReferenceInsert")
 	await process_frame
 	check("用例を挿入しても適用まではイベントの条件を変えない",

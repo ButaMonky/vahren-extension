@@ -26,6 +26,7 @@ var _pending: Array[Dictionary] = []
 var _object_changes: Array[Dictionary] = []
 var _person_orders: Dictionary[int, Array] = {}
 var _first_order_tick := 1
+var _result_signals: Dictionary[String, int] = {}
 var object_track_changed := false # 下見では物の描画一覧も更新する
 var _preview_floods: Array = []
 var _preview_slides: Array = []
@@ -119,6 +120,7 @@ func _reset_tracks(list: Array, base_tick: int) -> void:
 	_person_orders.clear()
 	_first_order_tick = base_tick + 1
 	gimmicks.clear()
+	_result_signals.clear()
 	_floods.clear()
 	_slides.clear()
 	_pending.clear()
@@ -146,6 +148,7 @@ func _activate(data: Dictionary, start: int) -> void:
 	gimmicks.append({"data": data, "start": start})
 	if sim != null:
 		_queue_person_orders(data, start, _first_order_tick)
+		_queue_result_signal(data, start)
 	for tr in data.get("tracks", []):
 		match String(tr["type"]):
 			"flood":
@@ -626,10 +629,29 @@ func _step_object_changes(tick: int, out: Dictionary) -> void:
 	_object_changes = remaining
 
 
+# 台本の開始刻みまで合図を保留する。同名なら先に始まる台本の時刻を使う。
+func _queue_result_signal(data: Dictionary, start: int) -> void:
+	var signal_id: String = data.get("result_signal", "")
+	if not signal_id.is_empty():
+		_result_signals[signal_id] = mini(start, _result_signals.get(signal_id, start))
+
+
+func restore_result_signals(after_tick: int) -> void:
+	_result_signals.clear()
+	for entry: Dictionary in gimmicks:
+		if int(entry.start) > after_tick or after_tick == 0:
+			_queue_result_signal(entry.data, entry.start)
+
+
 # ---------- 毎刻み ----------
 # 刻み tick の地形の変化を求めて、地図と C++ の計算の両方に入れる
 func step(tick: int) -> void:
 	_activate_pending(tick)
+	if not _result_signals.is_empty():
+		for signal_id: String in _result_signals.keys():
+			if _result_signals[signal_id] <= tick:
+				sim.record_battle_signal(signal_id)
+				_result_signals.erase(signal_id)
 	var battle = sim
 	var out := {}   # マスの番号 → [高さ, 地形（空なら変えない）]
 	_step_object_changes(tick, out)

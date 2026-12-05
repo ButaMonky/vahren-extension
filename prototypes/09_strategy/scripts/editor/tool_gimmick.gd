@@ -154,6 +154,22 @@ func set_event_start(seconds: float) -> void:
 	editor.end_meta_edit()
 
 
+# 空欄は項目を消し、ほかの台本の編集と同じ履歴に記録する。
+func set_event_result_signal(value: String) -> String:
+	var event := doc()
+	var signal_name: String = editor.DataLoader.normalize_gimmick_result_signal(value)
+	if event.is_empty() or event.get("result_signal", null) == signal_name \
+			or (signal_name.is_empty() and not event.has("result_signal")):
+		return signal_name
+	editor.begin_meta_edit()
+	if signal_name.is_empty():
+		event.erase("result_signal")
+	else:
+		event.result_signal = signal_name
+	editor.end_meta_edit()
+	return signal_name
+
+
 func set_event_trigger(area: String, object_name: String, lua: String) -> void:
 	var event := doc()
 	if lua.strip_edges().is_empty() and area.is_empty() and object_name.is_empty():
