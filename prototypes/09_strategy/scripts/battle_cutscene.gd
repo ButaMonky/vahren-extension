@@ -79,6 +79,26 @@ static func layer_order(track: Dictionary) -> Variant:
 	return int(number)
 
 
+# 古い台本と未知の指定は従来どおりHUDの上へ表示する。
+static func placement(track: Dictionary) -> String:
+	var mode: Variant = track.get("cutscene_placement")
+	return mode if mode in ["under_hud", "world"] else "top"
+
+
+# 戦場の演出はマスの中央を支点に置く。
+static func world_cell(track: Dictionary, map) -> Variant:
+	var cell: Variant = track.get("cutscene_world_cell", [floori(map.width * 0.5), floori(map.height * 0.5)])
+	return particle_anchor_cell({"cell": cell}, map) if cell is Array else null
+
+
+# 台本の縦横比を保ち、ズーム前の戦場上の幅を使う。
+static func world_size(track: Dictionary) -> Vector2:
+	var width: Variant = track.get("cutscene_world_width", 360)
+	if not (width is float or width is int) or not is_finite(float(width)):
+		width = 360
+	return Cuts.STAGE_SIZE * (clampf(float(width), 32.0, 1920.0) / Cuts.STAGE_SIZE.x)
+
+
 # 位置名は作品の素材パスでなく出撃中の地図に対して解決する。
 static func particle_anchor_cell(anchor: Dictionary, map) -> Variant:
 	if not Cuts.valid_particle_anchor(anchor):

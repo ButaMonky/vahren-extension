@@ -565,6 +565,7 @@ func _build_props() -> void:
 			_props.add_child(editor.make_note(problem))
 		_props.add_child(editor.make_note(String(tr.get("shot_name", "演出を選んでください。"))))
 		_props.add_child(editor._button("演出を読み込む…", _choose_cutscene_file.bind(tr)))
+		_add_cutscene_placement(tr)
 		_add_cutscene_order(tr)
 		_add_cutscene_cast(tr)
 		var pause := CheckBox.new()
@@ -610,6 +611,46 @@ func _build_props() -> void:
 			persistent.tooltip_text = "変身した本人が生きて戻ると、次の出撃でも新しい兵種と技を使います。"
 			persistent.toggled.connect(func(enabled: bool): _set_field(tr, "awakening_persistent", enabled))
 			fields.add_child(persistent)
+
+
+# 画面の前後と、戦場内に表示する場合の支点と幅を決める。
+func _add_cutscene_placement(track: Dictionary) -> void:
+	const MODES := ["top", "under_hud", "world"]
+	var picker := OptionButton.new()
+	picker.name = "BattleCutscenePlacement"
+	picker.add_item("操作表示（HUD）の上")
+	picker.add_item("操作表示（HUD）の下・天気の上")
+	picker.add_item("戦場内（マスに固定）")
+	var placement := BattleCutscene.placement(track)
+	picker.select(MODES.find(placement))
+	picker.item_selected.connect(func(index: int):
+		_set_field(track, "cutscene_placement", MODES[index])
+		_build_props())
+	_props.add_child(editor.make_label("演出の表示先"))
+	_props.add_child(picker)
+	if placement != "world":
+		return
+	var middle := [floori(editor.map.width * 0.5), floori(editor.map.height * 0.5)]
+	var cell: Variant = track.get("cutscene_world_cell", middle)
+	if not cell is Array or cell.size() != 2:
+		cell = middle
+	var row := HBoxContainer.new()
+	for axis in 2:
+		var limit: int = editor.map.width if axis == 0 else editor.map.height
+		var coordinate := _spin(float(cell[axis]), 0, limit - 1, 1, func(value: float):
+			cell[axis] = roundi(value)
+			_set_field(track, "cutscene_world_cell", cell.duplicate()))
+		coordinate.name = ["BattleCutsceneWorldX", "BattleCutsceneWorldY"][axis]
+		coordinate.prefix = ["横", "縦"][axis]
+		coordinate.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(coordinate)
+	_props.add_child(row)
+	_props.add_child(editor.make_label("戦場内での幅（px）"))
+	var width := _spin(BattleCutscene.world_size(track).x, 32, 1920, 1,
+		func(value: float): _set_field(track, "cutscene_world_width", value))
+	width.name = "BattleCutsceneWorldWidth"
+	_props.add_child(width)
+	_props.add_child(editor.make_note("マスの中央に置き、戦場と一緒に動きます。地面がないマスには表示されません。"))
 
 
 # 台本にあるボーンの立ち絵から差し替える素材を選び、出撃した人材をIDで指定する。
