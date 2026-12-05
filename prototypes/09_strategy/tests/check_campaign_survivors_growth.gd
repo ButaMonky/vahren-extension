@@ -48,29 +48,62 @@ func _run() -> void:
 	_check(pulled.persons.mio.troops == 2 and pulled.persons.mio.base == old.base and pulled.persons.mio.exp == old.exp,
 		"撤退後の戦略でも生存兵だけが同じ出撃元に帰還する")
 
-	# 通常決着の戦果は調査結果として出す。判明した不具合の修正と合格は別Issueで扱う。
-	_probe_victory(doc, stage, attack)
+	_ordinary_results(doc, stage, attack)
+	_defender_returns(doc)
 	_defend_and_refill(doc)
 	print("戦果の帰還兵と経験の点検 成功 %d、失敗 %d" % [passed, failed])
 	quit(int(failed > 0))
 
 
-func _probe_victory(doc: Dictionary, stage: Dictionary, attack: Dictionary) -> void:
+func _ordinary_results(doc: Dictionary, stage: Dictionary, attack: Dictionary) -> void:
 	var core = _core(doc)
 	var sim := _fixture(stage, [])
 	_kill(sim, sim.squad_members[0][0])
 	_advance(sim, 6)
-	var defender: int = sim.squad_members[1][0]
-	_kill(sim, defender)
+	var before := Battle.collect(sim, stage)
+	_check(sim.winner == -1 and before.survivors.mio == {"leader": false, "troops": 2}, "全軍撤退の戦果でも後任と生存兵を元の隊長から区別する")
+	var retreat = _core(doc)
+	before["retreat"] = true
+	retreat.apply_battle(attack, before)
+	_check(retreat.persons.mio.troops == 2 and retreat.persons.mio.base == attack.from
+		and retreat.persons.mio.exp == 0 and retreat.bases.pass.owner == attack.defender,
+		"全軍撤退では二人とも出撃元へ戻り、経験値と領有は変わらない")
+
+	_kill(sim, sim.squad_members[1][0])
 	_advance(sim, 15)
 	var result := Battle.collect(sim, stage)
 	_check(sim.winner == 0 and sim.battle_person_state("mio") == "defeated"
-		and sim.squad_leader[0] != sim.squad_members[0][0] and _live_count(sim, 0) == 2,
-		"不具合の比較条件として元の隊長が倒れた状態で通常勝利する")
+		and sim.squad_leader[0] != sim.squad_members[0][0] and _live_count(sim, 0) == 2
+		and result.survivors.mio == {"leader": false, "troops": 2},
+		"通常の攻撃勝利でも元の隊長の戦闘不能と兵二人を別々に数える")
 	core.apply_battle(attack, result)
-	print("通常勝利の再現 ", JSON.stringify({"state": sim.battle_person_state("mio"),
-		"live_rank_and_file": _live_count(sim, 0), "reported": result.survivors.mio,
-		"after": {"troops": core.persons.mio.troops, "exp": core.persons.mio.exp, "base": core.persons.mio.base}}))
+	_check(core.bases.pass.owner == attack.attacker and core.persons.mio.troops == 2
+		and core.persons.mio.base == attack.from and core.persons.mio.exp == 0,
+		"占領は成立し、倒れた隊長は経験値を得ず配下二人が出撃元に帰る")
+	var resumed = _core(doc)
+	_check(resumed.from_dict(JSON.parse_string(JSON.stringify(core.to_dict()))).is_empty()
+		and resumed.persons.mio.troops == 2 and resumed.persons.mio.base == attack.from and resumed.persons.mio.exp == 0,
+		"通常勝利の保存再開でも帰還した二人と経験値を維持する")
+
+
+func _defender_returns(doc: Dictionary) -> void:
+	var core = _core(doc)
+	var attack: Dictionary = core.make_attack(["suzu"], "port")
+	var stage := Battle.build_stage(core, attack, "defend")
+	stage.squads[0].troops = []
+	var sim := _fixture(stage, [], true)
+	var captain: int = sim.squad_members[1][0]
+	_kill(sim, captain)
+	_advance(sim, 6)
+	_kill(sim, sim.squad_members[0][0])
+	_advance(sim, 15)
+	var result := Battle.collect(sim, stage)
+	_check(sim.winner == 0 and sim.battle_person_state("mio") == "defeated" and _live_count(sim, 1) == 2
+		and result.survivors.mio == {"leader": false, "troops": 2}, "通常の防衛勝利でも後任と生存兵二人が元の隊長とは別に戻る")
+	core.apply_battle(attack, result)
+	_check(core.bases.port.owner == attack.defender and core.persons.mio.base == attack.to
+		and core.persons.mio.exp == 0 and core.persons.mio.troops == 2 and core.persons.ren.exp == 1,
+		"防衛拠点には二人が残り、戦闘不能の本人は経験値を得ず、もう一人の生存隊長には付く")
 
 
 func _defend_and_refill(doc: Dictionary) -> void:
@@ -130,7 +163,7 @@ func _fixture(stage: Dictionary, programs: Array, keep_defenders := false) -> Si
 	var setup := stage.duplicate(true)
 	setup.time_limit_sec = 3
 	for i in setup.squads.size():
-		setup.squads[i].merge({"x": 8.5 if i == 0 else 39.5, "y": 12.5,
+		setup.squads[i].merge({"x": 8.5 if i == 0 else 39.5, "y": 8.5 + 6.0 * i,
 			"facing": [1, 0] if i == 0 else [-1, 0], "hold": true}, true)
 		if i > 0 and not keep_defenders:
 			setup.squads[i].troops = []

@@ -1736,7 +1736,8 @@ func quick_battle(a: Dictionary) -> Dictionary:
 			var loss := clampf(wl * (0.35 + 0.3 * rng.randf()), 0.05, 0.9) if won else clampf(0.55 + 0.35 * rng.randf(), 0.0, 1.0)
 			var left := int(round(float(p["troops"]) * (1.0 - loss)))
 			var leader_ok := won or rng.randf() > 0.25
-			res["survivors"][id] = {"leader": leader_ok, "troops": left}
+			# 簡易戦闘では従来どおり、隊長が倒れた部隊の兵は散る。
+			res["survivors"][id] = {"leader": leader_ok, "troops": left if leader_ok else 0}
 	return res
 
 
@@ -1753,11 +1754,8 @@ func apply_battle(a: Dictionary, res: Dictionary) -> void:
 		var p: Dictionary = persons[id]
 		if surv.has(id):
 			p["troops"] = int(surv[id]["troops"])
-			if surv[id].get("withdrawn", false):
-				p["fled"] = true
-			elif not bool(surv[id]["leader"]):
-				if not (timed_out and id in a["attackers"]):
-					p["troops"] = 0
+			# 実戦で戻った兵数は、本人の生存や占領・経験値の扱いと別に残す。
+			if surv[id].get("withdrawn", false) or not bool(surv[id]["leader"]):
 				p["fled"] = true
 		_apply_lasting_awakening(p, surv.get(id, {}), res.get("awakenings", {}).get(id, {}))
 	for id in a["attackers"] + reinforcements.keys().filter(func(id): return id in a["defenders"]):
