@@ -920,8 +920,9 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 static func _sample_message(track: Dictionary, row: Dictionary, at: float, clock: Dictionary, result: Dictionary) -> void:
 	var style := Message.settings(track)
 	var local := maxf(0.0, at - float(track.start) - float(row.at))
-	var words := Message.reveal(row.text, float(style.reveal_speed), local)
-	if local + 0.000001 >= float(words.duration):
+	var words := Message.reveal(row.text, Message.reveal_rate(track, row, float(clock.get("text_speed", 1.0))), local)
+	var arrived: bool = clock.get("message_wait", {}) == {"message": track.id, "line": row.id}
+	if arrived or local + 0.000001 >= float(words.duration):
 		words.visible = -1
 	var pose: Dictionary = CHANNELS.caption.duplicate()
 	pose.merge({"text": words.text, "speaker": row.get("speaker", "") if style.show_name else "",
@@ -929,7 +930,7 @@ static func _sample_message(track: Dictionary, row: Dictionary, at: float, clock
 		"color": Color.html(style.text_color), "outline_color": Color.TRANSPARENT, "outline_size": 0.0}, true)
 	result.order.append({"kind": "caption", "slot": result.captions.size(), "id": track.id})
 	result.captions.append({"id": track.id, "source": "", "track": track, "pose": pose, "visible_characters": words.visible, "message": style,
-		"line_id": row.id, "voice": row.get("voice", "")})
+		"line_id": row.id, "voice": row.get("voice", ""), "wait": row.get("wait", "click")})
 	var voice: String = row.get("voice", "")
 	if not voice.is_empty():
 		var elapsed := float(clock.get("e", at))
@@ -939,7 +940,7 @@ static func _sample_message(track: Dictionary, row: Dictionary, at: float, clock
 			offset = maxf(0.0, elapsed - timeline.elapsed_on_arrival(float(track.start) + float(row.at)))
 		result.audio.append({"id": track.id, "playback_id": "%d:%s%s" % [track.id.length(), track.id, row.id],
 			"source": voice, "offset": offset, "audio_clock": elapsed,
-			"message_voice": true, "pose": CHANNELS.audio, "track": {"audio_group": "voice"}})
+			"message_voice": true, "line_id": row.id, "pose": CHANNELS.audio, "track": {"audio_group": "voice"}})
 
 
 # この立ち絵を消すと発生元が失われるため、先に使用中の粒子帯を確認する。

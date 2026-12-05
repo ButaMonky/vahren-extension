@@ -94,7 +94,7 @@ static func stop_markers(shot: Dictionary) -> Array:
 
 
 # 作者の目印と台詞の待ちを同じ再生位置にまとめる。台詞から作った印は保存しない。
-static func effective_stops(shot: Dictionary) -> Array:
+static func effective_stops(shot: Dictionary, text_speed := 1.0) -> Array:
 	var markers := stop_markers(shot)
 	for track: Dictionary in shot.get("tracks", []):
 		if track.kind != Message.KIND:
@@ -102,14 +102,15 @@ static func effective_stops(shot: Dictionary) -> Array:
 		var rows: Array = track.get("lines", [])
 		for index in rows.size():
 			if rows[index].get("wait", "click") == "click":
-				markers.append({"time": Message.stop_time(track, index), "kind": KIND_STOP, "message": track.id})
+				markers.append({"time": Message.stop_time(track, index, text_speed), "kind": KIND_STOP,
+					"message": track.id, "line": rows[index].id})
 	markers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.time < b.time)
 	var unique: Array = []
 	for marker: Dictionary in markers:
 		if unique.is_empty() or float(unique.back().time) != float(marker.time):
 			unique.append(marker)
-		elif not marker.has("message"):
-			unique[-1] = marker
+		else:
+			unique[-1] = unique.back().merged(marker, true)
 	return unique
 
 

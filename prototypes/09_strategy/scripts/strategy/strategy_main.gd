@@ -1304,6 +1304,11 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 	_story_view.flow.world_state = _story_condition_world
 	_story_view.flow.apply_world_changes = _apply_story_world_changes
 	_story_view.project = core.scenario
+	var portable_id: String = core.portable_work.get("id", "")
+	if not portable_id.is_empty():
+		_story_view.dialogue_work_id = "portable:" + portable_id
+	elif not String(core.portable_work.get("sha256", "")).is_empty():
+		_story_view.dialogue_work_id = "package:" + String(core.portable_work.sha256)
 	add_child(_story_view)
 	_story_view.changed.connect(func(state: Dictionary): core.story = state)
 	_story_view.battle_requested.connect(func(target: String):
@@ -2071,9 +2076,10 @@ func _open_settings() -> void:
 			s.value = float(Bridge.setting(key, it["default"]))
 			s.custom_minimum_size = Vector2(260, 30)
 			var v := Label.new()
-			v.text = str(int(s.value))
+			var decimals := int(it.get("decimals", 0))
+			v.text = String.num(s.value, decimals)
 			s.value_changed.connect(func(x):
-				v.text = str(int(x))
+				v.text = String.num(x, decimals)
 				Bridge.set_setting(key, x))
 			hb.add_child(s)
 			hb.add_child(v)

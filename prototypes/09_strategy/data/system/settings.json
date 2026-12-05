@@ -47,6 +47,31 @@
    "default": 250
   },
   {
+   "key": "text_speed",
+   "name": "会話の文字送りの速さ（％）",
+   "type": "slider",
+   "min": 50,
+   "max": 200,
+   "step": 5,
+   "default": 100
+  },
+  {
+   "key": "auto_wait",
+   "name": "会話のオート送りの待ち（秒）",
+   "type": "slider",
+   "min": 0,
+   "max": 5,
+   "step": 0.1,
+   "decimals": 1,
+   "default": 1.5
+  },
+  {
+   "key": "skip_unread",
+   "name": "未読の台詞もスキップする",
+   "type": "toggle",
+   "default": false
+  },
+  {
    "key": "auto_battle_default",
    "name": "戦闘を最初から「おまかせ」にする",
    "type": "toggle",
