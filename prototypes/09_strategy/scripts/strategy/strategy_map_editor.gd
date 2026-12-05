@@ -44,6 +44,7 @@ var _redo_button: Button
 var _edit_menu: PopupMenu
 var _repair_previous: Dictionary = {}
 var _title_label: Label
+var _focus_name_once := false
 var _shown_title := ""
 var _repair_cancel: Button
 var _repair_map_slot := "default"
@@ -328,9 +329,11 @@ func map_pressed(id: String, point: Vector2) -> void:
 		if not Rect2(Vector2.ZERO, map_canvas.map_size()).has_point(point):
 			return
 		before = _map_state()
-		var added := doc.add_base("新しい拠点", point, "town", "")
+		var added := doc.add_base(next_base_name(), point, "town", "")
 		if not added.is_empty():
 			selected = added
+			# 足した直後は名前の欄を選んだ状態にする（#850）。Enter で確定し、そのまま次を足せる。
+			_focus_name_once = true
 	elif not id.is_empty():
 		if not selected.is_empty() and selected != id and action in ["road", "retreat", "closed_road"]:
 			before = _map_state()
@@ -354,6 +357,17 @@ func map_pressed(id: String, point: Vector2) -> void:
 	if not before.is_empty():
 		_record_map_edit(before)
 	_refresh()
+
+
+# 新しい拠点の名前の初期値。「拠点1」「拠点2」…のうち、まだ使っていない一番小さい番号（#850）。
+func next_base_name() -> String:
+	var used := {}
+	for base: Dictionary in doc.data.get("bases", []):
+		used[String(base.get("name", ""))] = true
+	var number := 1
+	while used.has("拠点%d" % number):
+		number += 1
+	return "拠点%d" % number
 
 
 func mark_dirty() -> void:
@@ -490,7 +504,13 @@ func _refresh() -> void:
 		id_label.name = "StrategyBaseId"
 		id_label.modulate = Color(1, 1, 1, 0.55)
 		id_label.tooltip_text = "保存やイベントで使う名前です。表示には使いません。"
-		_line("名前", base.name, func(value: String): base.name = value)
+		var name_field := _line("名前", base.name, func(value: String): base.name = value)
+		name_field.name = "StrategyBaseName"
+		name_field.text_submitted.connect(func(_text: String): name_field.release_focus())
+		if _focus_name_once:
+			_focus_name_once = false
+			name_field.call_deferred("grab_focus")
+			name_field.call_deferred("select_all")
 		_region_field(base)
 		_options("形", {"castle": "城", "fort": "砦", "town": "町", "village": "村"},
 			String(base.get("kind", "town")), _set_base_kind.bind(base))
@@ -1009,7 +1029,7 @@ func _region_field(base: Dictionary) -> void:
 	_inspector.add_child(row)
 
 
-func _line(title: String, value: String, change: Callable) -> void:
+func _line(title: String, value: String, change: Callable) -> LineEdit:
 	_label(_inspector, title, 15)
 	var field := LineEdit.new()
 	field.text = value
@@ -1018,6 +1038,7 @@ func _line(title: String, value: String, change: Callable) -> void:
 		mark_dirty()
 		map_canvas.queue_redraw())
 	_inspector.add_child(field)
+	return field
 
 
 func _options(title: String, items: Dictionary, value: String, change: Callable) -> OptionButton:
