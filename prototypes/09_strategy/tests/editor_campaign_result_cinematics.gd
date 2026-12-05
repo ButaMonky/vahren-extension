@@ -112,10 +112,10 @@ func _add_result_film(events: Control, outcome: String, entry: String) -> bool:
 	_pick_id(work._kinds, "caption")
 	_press(work, "トラックを足す")
 	_pick_text(_field(work._fields, "項目"), "縦位置")
-	var caption_y := _field(work._fields, "キーがない場合の値") as SpinBox
+	var caption_y := _field(work._fields, "基本の値") as SpinBox
 	if caption_y != null:
 		caption_y.value = 510.0
-	if not _check(caption_y != null and _pick_text(_field(work._fields, "項目"), "文字"), "字幕の位置と文字の項目を選ぶ"):
+	if not _check(caption_y != null and _pick_text(_field(work._fields, "項目"), "字幕の本文"), "字幕の位置と文字の項目を選ぶ"):
 		return false
 	await process_frame
 	var expected: Array[String] = [film.before, film.after]
@@ -123,9 +123,13 @@ func _add_result_film(events: Control, outcome: String, entry: String) -> bool:
 		var time := 0.0 if i == 0 else CHANGE_AT
 		var ruler: Control = work._timeline
 		_click(ruler, Vector2(ruler.pixel(time), 10.0))
-		if not is_equal_approx(work.time, time) or not _press(work._fields, "再生位置にキーを足す") \
-				or not _edit_line(work._fields, "キーの値", expected[i]):
+		if not is_equal_approx(work.time, time) or not _press(work._fields, "再生位置にキーを足す"):
 			return _check(false, "字幕の時刻と内容を画面で編集する")
+		var body := _field(work._fields, "キーの値") as TextEdit
+		if body == null:
+			return _check(false, "字幕の時刻と内容を画面で編集する")
+		body.text = expected[i]
+		body.text_changed.emit()
 	var shot: Dictionary = events._node().shot
 	return _check(shot.tracks.size() == 2 and shot.tracks[0].source == _picture_path(outcome)
 		and shot.tracks[1].keys.text.size() == 2, "背景と二時刻の字幕を「%s」に記録" % film.title)

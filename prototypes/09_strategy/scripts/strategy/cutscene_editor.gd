@@ -26,6 +26,7 @@ const Rig := preload("res://scripts/motion_rig.gd")
 const MotionMaker := preload("res://scripts/editor/motion_maker.gd")
 const ObjectGuide := preload("cutscene_object_guide.gd")
 const ObjectGeometry := preload("cutscene_object_geometry.gd")
+const PropertySlider := preload("res://scripts/editor/number_slider.gd")
 const DropPaths := preload("res://scripts/editor/image_drop_paths.gd")
 const FrameClip := preload("cutscene_frame_clip.gd")
 const ParticlePresets := preload("cutscene_particle_presets.gd")
@@ -107,6 +108,9 @@ var _audio_source_end_at := -1.0
 var _canvas: Control
 var _timeline: Timeline
 var _fields: VBoxContainer
+var _property_rows := {}
+var _property_details: Control
+var _property_details_dirty := false
 var _clock_label: Label
 var _undo_button: Button
 var _redo_button: Button
@@ -996,7 +1000,9 @@ func _ready() -> void:
 	snap.toggled.connect(func(on: bool): _object_guide.snap_enabled = on)
 	var auto_key := _guide_toggle(bar, "StoryObjectGuideAutoKey", "自動キー", true)
 	auto_key.tooltip_text = "キーのある項目を編集中、今の時刻にキーが無ければ追加します。"
-	auto_key.toggled.connect(func(on: bool): _object_auto_key = on)
+	auto_key.toggled.connect(func(on: bool):
+		_object_auto_key = on
+		_sync_property_rows())
 	var spare := Control.new()
 	spare.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(spare)
@@ -1072,7 +1078,7 @@ func _ready() -> void:
 	stage.resized.connect(_sync_preview_bounds)
 	var inspector := ScrollContainer.new()
 	inspector.follow_focus = true
-	inspector.custom_minimum_size.x = 330
+	inspector.custom_minimum_size.x = 370
 	inspector.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	split.add_child(inspector)
 	_fields = VBoxContainer.new()
@@ -1270,6 +1276,8 @@ func _finish_edit_group() -> void:
 	_group_label = ""
 	if not label.is_empty():
 		_record_edit(label, before)
+	if _property_details_dirty:
+		_refresh_property_details.call_deferred()
 
 
 # 数値欄や色選びは押してから離すまでまとめる。最後に届く値も同じ操作にする。
@@ -1423,6 +1431,7 @@ func _render_time() -> void:
 		"play_loops": _playing and _preview_clock.waiting}
 	_canvas.seek(time, _playing and not _preview_clock.waiting, clock)
 	_sync_preview_bounds()
+	_sync_property_rows()
 	_timeline.queue_redraw()
 
 
@@ -1880,11 +1889,14 @@ func select_track(i: int) -> void:
 	if i >= 0 and i < shot.tracks.size() and shot.tracks[i].get("locked", false):
 		return
 	_show_track_status("")
+	var previous := selected
 	selected = i if i >= 0 and i < shot.tracks.size() else -1
 	selected_key = -1
 	var channels := _current_channels()
 	channel = channels[0] if not channels.is_empty() else ""
 	_rebuild()
+	if previous != selected:
+		(_fields.get_parent() as ScrollContainer).scroll_vertical = 0
 	_sync_timeline()
 
 
@@ -2597,6 +2609,9 @@ func _current() -> Dictionary:
 
 
 func _rebuild() -> void:
+	_property_details_dirty = false
+	_property_rows.clear()
+	_property_details = null
 	_audio_source_end_info = null
 	_audio_source_end_jump = null
 	_motion_edit_button = null
@@ -2629,6 +2644,8 @@ func _rebuild() -> void:
 		_sync_preview_bounds()
 		return
 	_label(Cuts.KINDS[track.kind] + "　" + track_title(track))
+	var schema: Dictionary = Cuts.channels_for(track)
+	_build_property_rows(track, schema)
 	if track.kind == "camera":
 		_build_camera_path_controls()
 	if track.kind == Cuts.PARTICLE:
@@ -2649,7 +2666,6 @@ func _rebuild() -> void:
 	if track.kind == "portrait":
 		_expression_parameter_settings(track)
 	var names := {}
-	var schema: Dictionary = Cuts.channels_for(track)
 	if schema.is_empty():
 		channel = ""
 		selected_key = -1
@@ -2660,6 +2676,7 @@ func _rebuild() -> void:
 		selected_key = -1
 	for id: String in schema:
 		names[id] = _property_title(id, track.kind, track)
+	_property_details = _label("キーの詳しい設定")
 	var channel_picker := _pick("項目", names, channel, func(id: String):
 		channel = id
 		selected_key = -1
@@ -2679,7 +2696,7 @@ func _rebuild() -> void:
 	# 古い帯では設定が省略される。実際に入力したときだけ帯に書き戻す。
 	var prop := channel
 	var base = _base_value(track, prop, schema[prop])
-	_value("キーがない場合の値", base, func(v: Variant):
+	_value("基本の値", base, func(v: Variant):
 		if Cuts.MASK_CHANNELS.has(prop):
 			_set_mask_base(v, track, prop)
 		else:
@@ -2750,6 +2767,267 @@ func _rebuild() -> void:
 	elif remove_track.disabled:
 		remove_track.tooltip_text = "元の帯を外す前に、参照している子の粒子帯で連鎖を解除してください。"
 	_sync_preview_bounds()
+
+
+# 各項目を同時に出す。文字や色は行で値を確認し、詳細へ移って編集する。
+func _build_property_rows(track: Dictionary, schema: Dictionary) -> void:
+	if schema.is_empty():
+		return
+	var rows := VBoxContainer.new()
+	rows.name = &"StoryPropertyRows"
+	rows.add_theme_constant_override("separation", 2)
+	_fields.add_child(rows)
+	var ordered: Array = ["x", "y", "scale", "rotation", "opacity"].filter(func(prop: String) -> bool:
+		return schema.has(prop))
+	for prop: String in schema:
+		if not ordered.has(prop):
+			ordered.append(prop)
+	for prop: String in ordered:
+		var title := _property_title(prop, track.kind, track)
+		var row := HBoxContainer.new()
+		rows.add_child(row)
+		var label := _button(row, title, _open_property_details.bind(prop))
+		label.name = "StoryPropertyLabel_" + prop
+		label.custom_minimum_size.x = 110.0
+		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		label.clip_text = true
+		label.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		label.flat = true
+		label.tooltip_text = title + "の詳しいキー設定へ"
+		var value = _property_at(track, prop, schema[prop], _property_sample_time(track))
+		var input: Control
+		if value is float or value is int:
+			var slider := PropertySlider.new()
+			var limits := _property_row_range(track, prop, float(value))
+			var range_px := _property_slider_range(prop, limits, float(value))
+			slider.min_value = range_px[0]
+			slider.max_value = range_px[1]
+			slider.allow_lesser = range_px[0] > limits[0]
+			slider.allow_greater = range_px[1] < limits[1]
+			slider.step = limits[2]
+			slider.value = value
+			slider.value_changed.connect(_edit_property_row.bind(String(track.id), prop))
+			# 子の横棒が入力を受けるため、横棒の最初の値より前に履歴を開く。
+			slider.bar.gui_input.connect(_pointer_edit_input.bind(slider))
+			_watch_spin_edit(slider)
+			input = slider
+		else:
+			var display := Button.new()
+			display.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			display.clip_text = true
+			display.pressed.connect(_open_property_details.bind(prop))
+			input = display
+		input.name = "StoryPropertyValue_" + prop
+		input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		input.custom_minimum_size.x = 122.0
+		row.add_child(input)
+		var state := Label.new()
+		state.name = "StoryPropertyKeyState_" + prop
+		state.custom_minimum_size.x = 86.0
+		state.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		state.add_theme_font_size_override("font_size", 12)
+		row.add_child(state)
+		var key := _button(row, "◇", _add_property_row_key.bind(prop))
+		key.name = "StoryPropertyKey_" + prop
+		key.custom_minimum_size.x = 27.0
+		_property_rows[prop] = {"input": input, "state": state, "key": key}
+	_sync_property_rows()
+
+
+# 数値欄は既存の入力範囲を使い、読み込んだ値を表示の都合で丸めない。
+func _property_row_range(track: Dictionary, prop: String, value: float) -> Array[float]:
+	var bounds: Array[float] = [-10000.0, 10000.0, 0.01]
+	var kind: String = track.kind
+	if REGION_EFFECTS.has(kind):
+		var spec: Array = REGION_EFFECTS[kind].fields[prop]
+		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
+	elif prop == "opacity":
+		bounds = [0.0, 1.0, 0.01]
+	elif Cuts.MASK_CHANNELS.has(prop):
+		var spec: Vector2 = Cuts.MASK_CHANNELS[prop]
+		bounds = [spec.x, spec.y, 0.01]
+	elif kind == "caption" and Cuts.CAPTION_FIELDS.has(prop):
+		var spec: Array = Cuts.CAPTION_FIELDS[prop]
+		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
+	elif kind == Cuts.COMPOSITION and Cuts.COMPOSITION_FIELDS.has(prop):
+		var spec: Array = Cuts.COMPOSITION_FIELDS[prop]
+		bounds = [float(spec[1]), float(spec[2]), float(spec[3])]
+	elif kind == "camera" and prop == "zoom":
+		bounds = [Cuts.CAMERA_ZOOM_MIN, Cuts.CAMERA_ZOOM_MAX, 0.001]
+	elif kind == "audio" and prop == "pan":
+		bounds = [-Cuts.AUDIO_PAN_LIMIT, Cuts.AUDIO_PAN_LIMIT, 0.1]
+	elif Cuts.is_expression_progress_channel(prop) or prop in ["silhouette", "strength"]:
+		bounds = [0.0, 100.0, 0.1]
+	elif prop == "figure_outline_size":
+		bounds = [0.0, Cuts.FIGURE_OUTLINE_MAX, 0.01]
+	elif prop == "size":
+		bounds = [Cuts.PARTICLE_SIZE.x, Cuts.PARTICLE_SIZE.y, 0.01]
+	bounds[0] = minf(bounds[0], value)
+	bounds[1] = maxf(bounds[1], value)
+	return bounds
+
+
+# よく使う範囲を横棒に収め、範囲外の値は従来どおり文字から指定できる。
+func _property_slider_range(prop: String, limits: Array[float], value: float) -> Array[float]:
+	var usual := Vector2(limits[0], limits[1])
+	match prop:
+		"x": usual = Vector2(-960, 2880)
+		"y": usual = Vector2(-540, 1620)
+		"scale": usual = Vector2(0, 10)
+		"rotation": usual = Vector2(-180, 180)
+	return [maxf(limits[0], minf(usual.x, value)), minf(limits[1], maxf(usual.y, value))]
+
+
+func _property_sample_time(track: Dictionary) -> float:
+	return clampf(time, float(track.start), float(track.end)) - Cuts.key_origin(track)
+
+
+# 下見と同じ補間で今の値を読み、キー作成にも同じ値を使う。
+func _property_at(track: Dictionary, prop: String, fallback: Variant, at: float) -> Variant:
+	var base = _base_value(track, prop, fallback)
+	var keys: Array = track.get("keys", {}).get(prop, [])
+	if keys.is_empty():
+		return base
+	if Cuts.is_discrete_channel(prop, base):
+		var previous := Cuts.step_key(keys, at)
+		return base if previous.is_empty() else previous[1]
+	var value = Motion.sample(keys, at, track.get("split_group", track.id))
+	return "#" + value.to_html() if value is Color else value
+
+
+# 再生位置や直接操作からの変化を、変更通知を出さずに右欄へ写す。
+func _sync_property_rows() -> void:
+	if _property_rows.is_empty():
+		return
+	var track := _current()
+	if track.is_empty():
+		return
+	var schema: Dictionary = Cuts.channels_for(track)
+	var within := _time_in_track(track, time)
+	var at := _key_time(track)
+	var sample_at := _property_sample_time(track)
+	for prop: String in _property_rows:
+		if not schema.has(prop):
+			continue
+		var entry: Dictionary = _property_rows[prop]
+		var keys: Array = track.get("keys", {}).get(prop, [])
+		var index := _camera_key_at(keys, at) if within else -1
+		var value = _property_at(track, prop, schema[prop], sample_at)
+		var status := "この時刻にキー" if index >= 0 else ("キーあり" if not keys.is_empty() else "基本の値")
+		entry.state.text = status
+		entry.state.tooltip_text = status
+		entry.state.modulate = Color("#8ed9ff") if index >= 0 else (Color("#ffd589") if not keys.is_empty() else Color("#b2bfce"))
+		entry.key.text = "◆" if index >= 0 else "◇"
+		entry.key.disabled = not within
+		entry.key.tooltip_text = "この時刻のキーを選ぶ" if index >= 0 else ("今の時刻にキーを足す" if within else "帯の内側でキーを追加できます。")
+		if entry.input is PropertySlider:
+			var slider: PropertySlider = entry.input
+			if slider.value != float(value):
+				var limits := _property_row_range(track, prop, float(value))
+				slider.set_block_signals(true)
+				if not slider.held:
+					var range_px := _property_slider_range(prop, limits, float(value))
+					slider.min_value = range_px[0]
+					slider.max_value = range_px[1]
+					slider.allow_lesser = range_px[0] > limits[0]
+					slider.allow_greater = range_px[1] < limits[1]
+				slider.set_value_no_signal(float(value))
+				slider.set_block_signals(false)
+				slider.bar.queue_redraw()
+			slider.editable = keys.is_empty() or (within and (index >= 0 or _object_auto_key))
+			slider.modulate.a = 1.0 if slider.editable else 0.55
+			slider.bar.tooltip_text = ("ドラッグで調整、数値をクリックして入力。今の値を編集します。"
+				if slider.editable else "帯の中に移動して、キーを選ぶか自動キーを有効にしてください。")
+		else:
+			var text := str(value)
+			if prop == "facing":
+				text = {"near": "手前", "far": "奥"}.get(text, text)
+			entry.input.text = "（未設定）" if text.is_empty() else text.get_slice("\n", 0)
+			entry.input.tooltip_text = text + "\nクリックして詳しい設定へ"
+
+
+func _open_property_details(prop: String) -> void:
+	_finish_current_gesture()
+	var track := _current()
+	channel = prop
+	selected_key = _camera_key_at(track.get("keys", {}).get(prop, []), _key_time(track)) if _time_in_track(track, time) else -1
+	_rebuild()
+	_timeline.queue_redraw()
+	_show_property_details.call_deferred()
+
+
+func _show_property_details() -> void:
+	var scroll := _fields.get_parent() as ScrollContainer
+	if is_instance_valid(_property_details) and scroll.is_ancestor_of(_property_details):
+		scroll.ensure_control_visible(_property_details)
+
+
+func _add_property_row_key(prop: String) -> void:
+	var track := _current()
+	if track.is_empty() or not _time_in_track(track, time):
+		return
+	_finish_current_gesture()
+	channel = prop
+	var keys: Array = track.get("keys", {}).get(prop, [])
+	var index := _camera_key_at(keys, _key_time(track))
+	if index >= 0:
+		selected_key = index
+		_rebuild()
+		_sync_timeline()
+	else:
+		_insert_keys([prop])
+
+
+# 基本の値、現在のキー、自動キーを下見の直接操作と同じ決まりで調整する。
+func _edit_property_row(value: float, id: String, prop: String) -> void:
+	var track := _current()
+	if track.get("id") != id or not _property_rows.has(prop):
+		return
+	var keys: Array = track.get("keys", {}).get(prop, [])
+	var at := _key_time(track)
+	var index := _camera_key_at(keys, at)
+	if not keys.is_empty() and (not _time_in_track(track, time) or (index < 0 and not _object_auto_key)):
+		_sync_property_rows()
+		return
+	var schema: Dictionary = Cuts.channels_for(track)
+	var sampled: float = _property_at(track, prop, schema[prop], _property_sample_time(track))
+	var limits := _property_row_range(track, prop, sampled)
+	var before := _edit_view() if _group_view.is_empty() else _group_view
+	_write_playhead_number(track, prop, clampf(value, limits[0], limits[1]), at, keys, index)
+	_changed("項目の値を調整", before)
+	if prop == channel:
+		_property_details_dirty = true
+		if _group_view.is_empty():
+			_refresh_property_details.call_deferred()
+
+
+# 入力を終えたら詳細欄も同じキーに追従させる。
+func _refresh_property_details() -> void:
+	if _property_details_dirty and _group_view.is_empty():
+		_rebuild()
+
+
+# 空のキー配列は基準値を使う。キーは時刻と補間を保ったまま、値だけ差し替える。
+func _write_playhead_number(track: Dictionary, prop: String, value: float, at: float, keys: Array, index: int) -> void:
+	if keys.is_empty():
+		if Cuts.MASK_CHANNELS.has(prop):
+			track.mask[prop.trim_prefix("mask_")] = value
+			_sync_mask_inputs(track)
+		else:
+			var properties: Dictionary = track.get_or_add("properties", {})
+			properties[prop] = value
+		return
+	var key_index := index
+	if key_index >= 0:
+		keys[key_index][1] = value
+	else:
+		keys.append([at, value, "step" if Cuts.is_discrete_channel(prop, value) else "linear"])
+		keys.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+		key_index = _camera_key_at(keys, at)
+	if track.id == _current().get("id") and prop == channel:
+		selected_key = key_index
+		_key_selection.clear()
+		_key_selection[[track.id, channel, float(keys[key_index][0])]] = true
 
 
 func _motion_fields(key: Array, last: bool, color: bool) -> void:
@@ -2855,17 +3133,8 @@ func _insert_keys(props: Array) -> void:
 				index = i
 				break
 		if index == -1:
-			var value = _base_value(track, prop, schema[prop])
+			var value = _property_at(track, prop, schema[prop], t)
 			var discrete := Cuts.is_discrete_channel(prop, value)
-			if not keys.is_empty():
-				if discrete:
-					var previous := Cuts.step_key(keys, t)
-					if not previous.is_empty():
-						value = previous[1]
-				else:
-					value = Motion.sample(keys, t, track.get("split_group", track.id))
-					if value is Color:
-						value = "#" + value.to_html()
 			var key := [t, value, "step" if discrete else "linear"]
 			keys.append(key)
 			keys.sort_custom(func(a: Array, b: Array): return a[0] < b[0])
@@ -5431,22 +5700,7 @@ func _set_preview_object_values(changes: Array[Dictionary]) -> void:
 	if staged.is_empty():
 		return
 	for edit in staged:
-		var track: Dictionary = edit.track
-		if edit.keys.is_empty():
-			var properties: Dictionary = track.get_or_add("properties", {})
-			properties[edit.prop] = edit.value
-		else:
-			var key_index: int = edit.key
-			if key_index >= 0:
-				edit.keys[key_index][1] = edit.value
-			else:
-				edit.keys.append([edit.at, edit.value, "linear"])
-				edit.keys.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
-				key_index = _camera_key_at(edit.keys, edit.at)
-			if track.id == _current().get("id") and edit.prop == channel:
-				selected_key = key_index
-				_key_selection.clear()
-				_key_selection[[track.id, channel, float(edit.keys[key_index][0])]] = true
+		_write_playhead_number(edit.track, edit.prop, edit.value, edit.at, edit.keys, edit.key)
 	_show_track_status("")
 	_changed("下見で帯の位置・大きさ・向きを調整", _group_view)
 

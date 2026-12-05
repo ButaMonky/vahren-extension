@@ -16,6 +16,7 @@ func _run() -> void:
 	var folder := ProjectSettings.globalize_path("user://cutscene-property-panel-%d" % Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(folder)
 	var actor := _portrait(folder, FRONT, Color.CORAL, Vector2(880, 730))
+	actor.end = 3.5
 	actor.properties.rotation = 15.0
 	actor.properties.opacity = 0.75
 	actor.keys = {"x": [[0.0, 810.0, "linear"], [KEY_TIME, 850.0, "out"], [3.0, 930.0, "linear"]]}
@@ -43,14 +44,55 @@ func _run() -> void:
 	_work.seek(KEY_TIME)
 	_check(_state("x").contains("この時刻にキー") and is_equal_approx(_number_at("x"), 850.0),
 		"再生位置を移すと既存キーの印と値が追従する")
+	var capture := OS.get_environment("VAHREN_PROPERTY_PANEL_CAPTURE")
+	if not capture.is_empty():
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png(capture)
 	_work.seek(PLAYHEAD)
 	_check(_state("x").contains("キーあり"), "キーの間へ戻すと現在時刻の印は外れる")
 
 	_edit_base_values()
+	await _drag_slider()
+	_outside_band()
 	_row_key_and_details()
 	_edit_animated_values()
 	_edit_in_preview()
+	await _check_property_detail_sync()
+	_check_caption_speed()
 	await _finish()
+
+
+func _check_property_detail_sync() -> void:
+	_work.seek(0.0)
+	_press("StoryPropertyKey_x")
+	_work.seek(PLAYHEAD)
+	_field("x").set("value", 854.0)
+	await process_frame
+	var controls: Array[Node] = _work._fields.get_children()
+	var key_field: SpinBox
+	for i in range(controls.size() - 1):
+		if controls[i] is Label and controls[i].text == "キーの値":
+			key_field = controls[i + 1] as SpinBox
+			break
+	if _check(key_field != null and is_equal_approx(key_field.value, 854.0),
+			"自動キーを足したら、詳しい欄も再生位置のキーを示す"):
+		key_field.value = 857.0
+		_check(is_equal_approx(float(_key_at("x", PLAYHEAD)[1]), 857.0)
+			and is_equal_approx(float(_key_at("x", 0.0)[1]), 810.0),
+			"詳しい欄で直しても古い時刻のキーを変えない")
+
+
+func _check_caption_speed() -> void:
+	var caption := {"id":"caption", "kind":"caption", "start":0.0, "end":4.0,
+		"properties":{"text":"文字送り", "reveal_speed":8.0},
+		"keys":{"reveal_speed":[[0.0, 8.0, "step"], [2.0, 15.0, "step"]]}}
+	_shot.tracks.append(caption)
+	_work.select_track(1)
+	_work.seek(1.0)
+	_field("reveal_speed").set("value", 11.0)
+	var keys: Array = caption.keys.reveal_speed
+	_check(keys.size() == 3 and keys[1] == [1.0, 11.0, "step"],
+		"文字送りの自動キーは保存できる段階補間になる")
 
 
 func _edit_base_values() -> void:
@@ -63,6 +105,38 @@ func _edit_base_values() -> void:
 		and not actor.keys.has("y") and not actor.keys.has("scale"),
 		"異なる二行を編集するとそれぞれの基本の値が変わり、キーは増えない")
 	_check(_history() == changes + 2, "二つの値の変更を一操作ずつ記録する")
+
+
+func _drag_slider() -> void:
+	var slider := _field("y")
+	var bar: Control = slider.get("bar")
+	var start := bar.get_global_rect().position + Vector2(bar.size.x * 0.20, bar.size.y * 0.5)
+	var before := _shot.duplicate(true)
+	var count := _history()
+	_mouse(start, true, false, false, false)
+	var finish := start
+	for fraction in [0.12, 0.24, 0.36]:
+		finish = start + Vector2(bar.size.x * fraction, 0)
+		var motion := InputEventMouseMotion.new()
+		motion.position = finish
+		motion.global_position = finish
+		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+		root.push_input(motion, true)
+	_mouse(finish, false, false, false, false)
+	await process_frame
+	_check(_shot != before and _history() == count + 1 and _work.undo_edit() and _shot == before,
+		"一回のドラッグで何回か値が変わってもUndo一回で戻る")
+
+
+func _outside_band() -> void:
+	_work.seek(3.75)
+	var count := _history()
+	var before := _shot.duplicate(true)
+	var key := _work.find_child("StoryPropertyKey_x", true, false) as Button
+	_check(key.disabled and not bool(_field("x").get("editable")), "帯の外ではキー追加とキー値の編集を無効にする")
+	key.pressed.emit()
+	_check(_shot == before and _history() == count, "帯の外からキー操作を受けても端にキーを書かない")
+	_work.seek(PLAYHEAD)
 
 
 func _row_key_and_details() -> void:
@@ -80,6 +154,8 @@ func _row_key_and_details() -> void:
 	_check(not rotation.is_empty() and is_equal_approx(float(rotation[1]), 15.0)
 		and actor.keys.x == before.tracks[0].keys.x and _state("rotation").contains("この時刻にキー"),
 		"横位置の詳細を開いていても、回転の行は回転のキーだけを足す")
+	_check(_press("StoryPropertyKey_rotation") and _shot.tracks[0].keys.rotation.size() == 1
+		and _history() == changes + 1, "既にある時刻の◆をもう一度押してもキーと履歴は増えない")
 	_check(_history() == changes + 1 and _work.undo_edit() and _shot == before, "行から追加したキーは一度で取り消せる")
 
 	_press("StoryPropertyLabel_x")
