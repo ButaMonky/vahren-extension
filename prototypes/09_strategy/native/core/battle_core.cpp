@@ -824,6 +824,7 @@ void Battle::update_squad(Squad &sq) {
 				sq.manual = false;
 			}
 			sq.path.clear();
+			sq.path_i = 0;
 			return;
 		}
 		Vec2 tgt = units[squads[sq.target_squad].leader].pos;

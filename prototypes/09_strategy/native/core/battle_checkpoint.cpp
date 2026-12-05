@@ -733,7 +733,12 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 	reader.version = version;
 	Battle candidate;
 	BattleCheckpoint::fields(reader, candidate);
-	if (!reader.valid || reader.remaining != 0 || !BattleCheckpoint::validate(candidate)) return false;
+	if (!reader.valid || reader.remaining != 0) return false;
+	// 旧版では攻撃を中止して経路を消した後も、通過した点の番号が残っていた。
+	for (Squad &sq : candidate.squads) {
+		if (sq.order == ORDER_NONE && sq.path.empty() && sq.path_i > 0) sq.path_i = 0;
+	}
+	if (!BattleCheckpoint::validate(candidate)) return false;
 	if (W > 0) {
 		BattleCheckpoint::Writer before, after;
 		before(W, H, rules, types, effect_defs, terrain_kinds);

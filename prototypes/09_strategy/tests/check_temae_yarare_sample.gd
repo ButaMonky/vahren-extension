@@ -180,8 +180,6 @@ func _check_battle(stage: Dictionary) -> void:
 		actor_path = _make_actor_rig(actor_folder)
 		_check(not actor_path.is_empty(), "違う立ち絵の素材を開ける")
 		stage_copy.squads[0].leader_motion = actor_path
-		# 別作品の少人数戦で途中保存を確かめる。起動用の大人数戦は別に通す。
-		stage_copy.squads.resize(4)
 		stage_copy._seed = 12345
 		bridge.battle_request = {"stage": stage_copy}
 	if DisplayServer.get_name() != "headless":
