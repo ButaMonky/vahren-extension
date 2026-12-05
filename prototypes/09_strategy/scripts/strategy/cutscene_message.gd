@@ -50,12 +50,12 @@ static func problem(track: Dictionary) -> String:
 				return "台詞から切り替える立ち絵と表情を確認してください。"
 		var at: Variant = row.get("at")
 		if not (at is float or at is int) or not is_finite(float(at)) or at < 0.0 or at >= duration \
-				or at <= previous_at or float(at) + 0.000001 < previous_end:
+				or at <= previous_at or float(at) < previous_end:
 			return "台詞「%s」の時刻を確認してください。前の台詞の表示中には置けません。" % row.id
 		ids[row.id] = true
 		previous_at = float(at)
 		previous_end = float(at) + reveal(row.text, float(style.reveal_speed)).duration
-		if previous_end > duration + 0.000001:
+		if previous_end > duration:
 			return "台詞「%s」が帯の終わりに収まりません。" % row.id
 	return ""
 
@@ -90,10 +90,9 @@ static func line_at(track: Dictionary, at: float) -> Dictionary:
 	if at < float(track.start) or at >= float(track.end):
 		return {}
 	var lines: Array = track.get("lines", [])
-	var local := at - float(track.start)
 	for index in range(lines.size() - 1, -1, -1):
 		var row: Dictionary = lines[index]
-		if local + 0.00000001 >= float(row.at):
+		if at >= float(track.start) + float(row.at):
 			return row
 	return {}
 
@@ -101,9 +100,10 @@ static func line_at(track: Dictionary, at: float) -> Dictionary:
 # 次の台詞と時刻が同じ場合も、クリック待ちの画面には前の台詞を残す。
 static func stop_time(track: Dictionary, index: int) -> float:
 	var row: Dictionary = track.lines[index]
-	var finish := float(track.start) + float(row.at) + float(reveal(row.text, float(settings(track).reveal_speed)).duration)
+	var onset := float(track.start) + float(row.at)
+	var finish := onset + float(reveal(row.text, float(settings(track).reveal_speed)).duration)
 	var end := float(track.start) + float(track.lines[index + 1].at) if index + 1 < track.lines.size() else float(track.end)
-	return minf(finish, end - 0.000001)
+	return minf(finish, end - minf(0.000001, (end - onset) * 0.5))
 
 
 # @で話し手と表情を切り替え、続く各行に待ち・声・表示時刻を付ける。

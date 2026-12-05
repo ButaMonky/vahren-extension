@@ -106,7 +106,7 @@ static func effective_stops(shot: Dictionary) -> Array:
 	markers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.time < b.time)
 	var unique: Array = []
 	for marker: Dictionary in markers:
-		if unique.is_empty() or absf(float(unique.back().time) - float(marker.time)) > 0.0000001:
+		if unique.is_empty() or float(unique.back().time) != float(marker.time):
 			unique.append(marker)
 		elif not marker.has("message"):
 			unique[-1] = marker

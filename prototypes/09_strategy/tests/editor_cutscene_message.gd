@@ -25,6 +25,7 @@ func _run() -> void:
 		root.borderless = true
 		root.position = DisplayServer.screen_get_position()
 	root.size = Vector2i(1920, 1080)
+	_check_short_rows()
 	var folder := ProjectSettings.globalize_path("user://message-acceptance-%d" % Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(folder)
 	var voice := folder.path_join("幕番.wav")
@@ -36,6 +37,18 @@ func _run() -> void:
 	DirAccess.remove_absolute(folder)
 	print("演出のメッセージ編集と再生　成功 %d、失敗 %d" % [_passed, _failed])
 	quit(int(_failed != 0))
+
+
+# 保存済みデータの非常に短い行でも、待ちを帯の開始より前に置かない。
+func _check_short_rows() -> void:
+	var message := {"id": "message", "kind": Cuts.Message.KIND, "start": 0.0, "end": 2.0,
+		"properties": {"reveal_speed": 0.0}, "lines": [
+			{"id": "first", "at": 0.0, "text": "最初"},
+			{"id": "second", "at": 0.00000001, "text": "次", "wait": "none"}]}
+	var shot := {"duration": 2.0, "tracks": [message]}
+	var stops := Clock.stop_times(shot)
+	_check(Cuts.validate(shot).is_empty() and stops == PackedFloat64Array([0.0])
+		and Cuts.sample(shot, stops[0]).captions[0].line_id == "first", "短い台詞でも正しい台詞で待ち、負の時刻を作らない")
 
 
 func _exercise(voice: String, scenario: String) -> void:
