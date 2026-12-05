@@ -124,6 +124,8 @@ class SkillPreview extends Control:
 	const HEAL_LABELS := ["味方1", "味方2", "敵", "術者"]
 	const HEAL_COLORS := [Color("#73dca1"), Color("#73dca1"), Color("#ee897f"), Color("#70a8e2")]
 	const PIERCING_TARGET_RADIUS := 0.25
+	const PIERCING_REHIT_TARGET_RADIUS := 0.75
+	const PIERCING_REHIT_ORIGIN := Vector2(2.5, 4.5)
 	const BEAM_TARGET_RADIUS := 0.25
 	const BEAM_TARGETS := [Vector2(2, 0), Vector2(4, 0.75), Vector2(6, -1.5), Vector2(9.5, 0)]
 	const HOMING_ORIGIN := Vector2(4.5, 5.5)
@@ -160,6 +162,11 @@ class SkillPreview extends Control:
 	var _homing_flight: Dictionary
 	var _piercing_flight := PackedFloat32Array()
 	var _piercing_distances := PackedFloat64Array([0.0])
+	var _piercing_rehit_key: Array = []
+	var _piercing_rehit_battle: Object
+	var _piercing_rehit_history: Array[Dictionary] = []
+	var _piercing_rehit_hits := PackedInt32Array()
+	var _piercing_rehit_past_target := false
 	var active: bool:
 		get:
 			if skill.kind == "instant_beam":
@@ -357,7 +364,8 @@ class SkillPreview extends Control:
 		_arc_battle = _single_cast_battle(ARC_ORIGIN, target, _arc_aim, board)
 
 	# 飛行と周回の下見で共通の、使用者と静止した相手のいる戦場を作る。
-	func _single_cast_battle(origin: Vector2, target: Vector2, aim: Vector2, board: Vector2i) -> Object:
+	func _single_cast_battle(origin: Vector2, target: Vector2, aim: Vector2, board: Vector2i,
+			cast_skill: Dictionary = {}, target_type: Dictionary = {}) -> Object:
 		var heights := PackedInt32Array()
 		var walk := PackedByteArray()
 		var costs := PackedInt32Array()
@@ -368,10 +376,10 @@ class SkillPreview extends Control:
 		costs.fill(10)
 		var battle: Object = ClassDB.instantiate("BattleNative")
 		battle.set_map(board.x, board.y, heights, walk, costs, heights)
-		battle.set_rules({"tick_rate": ARC_RATE, "damage_random": 0.0})
+		battle.set_rules({"tick_rate": ARC_RATE, "damage_random": 0.0, "time_limit_sec": 1800})
 		var caster: int = battle.add_unit_type(Skill.apply({
-			"hp": 100, "atk": 10, "radius": 0.1, "speed": 0.0, "cooldown": 0.0}, skill))
-		var idle: int = battle.add_unit_type({"hp": 100, "radius": 0.1, "speed": 0.0, "range": 0.0})
+			"hp": 100, "atk": 10, "radius": 0.1, "speed": 0.0, "cooldown": 0.0}, skill if cast_skill.is_empty() else cast_skill))
+		var idle: int = battle.add_unit_type({"hp": 100, "radius": 0.1, "speed": 0.0, "range": 0.0}.merged(target_type, true))
 		battle.begin(9017)
 		battle.add_squad(0, caster, origin, Vector2.RIGHT)
 		battle.add_squad(1, idle, target, Vector2.LEFT)
@@ -845,6 +853,8 @@ class SkillPreview extends Control:
 
 	# 下見に並べる敵は右向きの弾に対して静止し、当たり半径もそろえる。
 	func piercing_targets() -> PackedVector2Array:
+		if skill.has("rehit_distance"):
+			return PackedVector2Array([Vector2(minf(float(skill.reach), float(skill.distance) * 0.35), 0)])
 		var targets := PackedVector2Array()
 		for mark: float in piercing_marks():
 			targets.append(Vector2(mark, 0))
@@ -868,6 +878,8 @@ class SkillPreview extends Control:
 	func piercing_sample(targets: PackedVector2Array) -> Dictionary:
 		var age := _projectile_age()
 		var frame := maxi(0, floori(age * PREVIEW_TICK_RATE + 0.0001))
+		if skill.has("rehit_distance"):
+			return _piercing_rehit_sample(targets[0], age, frame)
 		var traveled := _piercing_traveled(frame)
 		var hits := PackedInt32Array()
 		if frame > 0:
@@ -885,6 +897,52 @@ class SkillPreview extends Control:
 			for i in mini(contacts.size(), int(skill.get("max_hits", Skill.PIERCING_HITS_DEFAULT))):
 				hits.append(contacts[i][1])
 		return {"age": age, "traveled": traveled, "hits": hits}
+
+	# 慣例の標的例とは別に、再命中は一発だけの試戦から本物の命中通知を読む。
+	func _piercing_rehit_sample(target: Vector2, age: float, frame: int) -> Dictionary:
+		if age < 0.0 or not ClassDB.class_has_method("BattleNative", "supports_piercing_rehit"):
+			return {"age": age, "traveled": 0.0, "hits": PackedInt32Array(), "hits_now": PackedInt32Array(), "flying": false}
+		var key := [skill, target]
+		if _piercing_rehit_key != key:
+			_piercing_rehit_key = key.duplicate(true)
+			_piercing_rehit_history.clear()
+			_piercing_rehit_hits.clear()
+			_piercing_rehit_past_target = false
+			var shot := skill.duplicate(true)
+			shot.erase("projectile_volley")
+			var origin := PIERCING_REHIT_ORIGIN
+			var board := Vector2i(ceili(origin.x + float(skill.distance)) + 4, 10)
+			_piercing_rehit_battle = _single_cast_battle(origin, origin + target, origin + target, board, shot,
+				{"hp": 10000, "radius": PIERCING_REHIT_TARGET_RADIUS})
+		var casters := PackedByteArray(ARC_CASTERS)
+		while _piercing_rehit_battle != null and _piercing_rehit_history.size() <= frame:
+			_piercing_rehit_battle.step_author_lua(PackedByteArray(), Callable(), casters, _allow_once)
+			var shots: PackedFloat32Array = _piercing_rehit_battle.get_piercing_shots()
+			var events: PackedFloat32Array = _piercing_rehit_battle.get_events()
+			var hits_now := PackedInt32Array()
+			for i: int in range(0, events.size(), 5):
+				# HIT 通知の種類、使用者、静止した標的を照合する。
+				if int(events[i]) == 0 and int(events[i + 1]) == 0 and int(events[i + 2]) == 1:
+					hits_now.append(0)
+			_piercing_rehit_hits.append_array(hits_now)
+			var flying := not shots.is_empty()
+			var traveled := float(shots[0]) - PIERCING_REHIT_ORIGIN.x if flying else 0.0
+			_piercing_rehit_history.append({"traveled": traveled,
+				"hits": _piercing_rehit_hits.duplicate(), "hits_now": hits_now, "flying": flying})
+			# 唯一の静止標的を抜けたら、その先の飛距離にだけ既存の刻み計算を使う。
+			if flying and traveled > target.x + PIERCING_REHIT_TARGET_RADIUS:
+				var target_x: float = _piercing_rehit_battle.get_positions()[1].x
+				_piercing_rehit_past_target = shots[0] > target_x + PIERCING_REHIT_TARGET_RADIUS + 0.001
+			if not flying or _piercing_rehit_past_target:
+				_piercing_rehit_battle = null
+		var last := _piercing_rehit_history.size() - 1
+		var sample := _piercing_rehit_history[mini(frame, last)].merged({"age": age})
+		if frame > last:
+			sample.hits_now = PackedInt32Array()
+			if _piercing_rehit_past_target:
+				sample.traveled = _piercing_traveled(frame)
+				sample.flying = sample.traveled < _piercing_flight[1]
+		return sample
 
 	# 30刻みで、発動の前・発動・発動後を切り替える。
 	func beam_frame() -> int:
@@ -937,6 +995,10 @@ class SkillPreview extends Control:
 
 	# 射程と飛距離を別の印にし、通った標的は時刻に応じて明るくする。
 	func _draw_piercing(origin: Vector2) -> void:
+		var rehit := skill.has("rehit_distance")
+		if rehit and not ClassDB.class_has_method("BattleNative", "supports_piercing_rehit"):
+			draw_string(get_theme_default_font(), Vector2(14, 36), "この戦闘ライブラリでは貫通弾の再命中を下見できません。")
+			return
 		var reach := float(skill.reach)
 		var distance := float(skill.distance)
 		var step := (size.x - 88.0) / maxf(4.0, maxf(reach, distance))
@@ -947,6 +1009,8 @@ class SkillPreview extends Control:
 		var traveled: float = sample.traveled
 		var hits: PackedInt32Array = sample.hits
 		var radius := clampf((distance - targets[0].x) * step / float(targets.size()) * 0.34, 1.0, 6.0)
+		if rehit:
+			radius = minf(PIERCING_REHIT_TARGET_RADIUS * step, size.y * 0.25)
 		draw_dashed_line(origin, limit, Color("#526579"), 2.0)
 		draw_circle(origin, 6.0, Color("#70a8e2"))
 		draw_line(aim - Vector2(0, 25), aim - Vector2(0, 12), Color("#e89d59"), 2.0)
@@ -954,15 +1018,24 @@ class SkillPreview extends Control:
 		for i in targets.size():
 			var point := origin + targets[i] * step
 			var hit := i in hits
-			draw_circle(point, radius, Color("#ffd78b") if hit else Color("#828e9b"),
-				hit, -1.0 if hit else 1.2, true)
+			if rehit:
+				var hits_now: PackedInt32Array = sample.hits_now
+				var ink := Color("#ffd78b") if i in hits_now else Color("#828e9b")
+				draw_circle(point, radius, ink, false, 1.5, true)
+				if hit:
+					draw_circle(point, radius, Color(ink, 0.24), true, -1.0, true)
+			else:
+				draw_circle(point, radius, Color("#ffd78b") if hit else Color("#828e9b"),
+					hit, -1.0 if hit else 1.2, true)
 		var age: float = sample.age
 		var status := "発射" if age == 0.0 else "直進中"
+		var hit_limit := int(skill.get("max_hits", Skill.PIERCING_HITS_DEFAULT)) if rehit else targets.size()
+		var flying: bool = sample.flying if rehit else traveled < _piercing_flight[1]
 		if age < 0.0:
 			status = "溜め"
-		elif hits.size() == targets.size():
+		elif hits.size() == hit_limit:
 			status = "上限に達して消失"
-		elif traveled >= _piercing_flight[1]:
+		elif not flying:
 			status = "飛距離を使い切り消失"
 		else:
 			var tip := origin + Vector2(traveled * step + 5.0, 0)
@@ -970,9 +1043,12 @@ class SkillPreview extends Control:
 			draw_line(tip - Vector2(5, -4), tip, Color("#a9fff1"), 2.0)
 			draw_line(tip - Vector2(5, 4), tip, Color("#a9fff1"), 2.0)
 		var font := get_theme_default_font()
+		if rehit and not sample.hits_now.is_empty():
+			status += "・このコマに命中"
 		draw_string(font, Vector2(12, 19), "上の印：発射の射程　下の印：飛距離　丸：標的の例")
+		var count_unit := "回" if rehit else "体"
 		draw_string(font, Vector2(12, size.y - 9),
-			"%.2f 秒　命中 %d／%d 体　%s" % [time, hits.size(), targets.size(), status])
+			"%.2f 秒　命中 %d／%d %s　%s" % [time, hits.size(), hit_limit, count_unit, status])
 
 	# 模式図の小さな地図で、残りの距離と回数から折れ線を作る。
 	func ricochet_route() -> PackedVector2Array:
@@ -1235,6 +1311,8 @@ class SkillPreview extends Control:
 
 	# 変化の理由・刻み・技が変わった場合だけ、下見の戦場を作り直す。
 	func volley_flight_frame() -> Dictionary:
+		if skill.has("rehit_distance") and not ClassDB.class_has_method("BattleNative", "supports_piercing_rehit"):
+			return {}
 		if skill.has("orbit_radius") and not ClassDB.class_has_method("BattleNative", "supports_orbiting_field"):
 			return {}
 		var has_child: bool = (resolved_followups.has("child") or resolved_followups.has("child_ends")) \
@@ -2357,10 +2435,14 @@ func _show_skill(id: String) -> void:
 		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		grid.add_child(field)
 		numbers[spec[0]] = field
+		if key == "max_hits":
+			label.name = &"SkillPiercingMaxHitsLabel"
 	var preview := SkillPreview.new()
 	preview.name = "SkillPreview"
 	preview.skill = skill
 	preview.unit_defs = unit_defs
+	if skill.kind == "piercing_shot":
+		_add_piercing_rehit_settings(grid, skill, preview)
 	if summoning:
 		_add_summon_picker(grid, skill, preview)
 	_add_cast_lua_button(grid, skill)
@@ -2466,6 +2548,47 @@ func _show_skill(id: String) -> void:
 			preview.queue_redraw()
 			if volley_timeline != null:
 				volley_timeline.queue_redraw()
+			edited.emit())
+
+
+# 再命中は任意。無効に戻すと保存する項目も取り除く。
+func _add_piercing_rehit_settings(grid: GridContainer, skill: Dictionary, preview: SkillPreview) -> void:
+	var toggle := CheckButton.new()
+	toggle.name = &"SkillPiercingRehit"
+	toggle.text = "同じ相手に再命中"
+	toggle.tooltip_text = "弾が前の命中から指定の距離を進み、同じ相手に触れていると再び当たります。"
+	toggle.button_pressed = skill.has("rehit_distance")
+	grid.add_child(toggle)
+	grid.add_child(Control.new())
+	var label := Label.new()
+	label.text = "再命中までに進む距離（マス）"
+	grid.add_child(label)
+	var distance := SpinBox.new()
+	distance.name = &"SkillRehitDistance"
+	distance.min_value = 0.05
+	distance.max_value = 20.0
+	distance.step = 0.01
+	distance.value = float(skill.get("rehit_distance", 0.25))
+	distance.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_child(distance)
+	var hit_limit := grid.get_node("SkillPiercingMaxHitsLabel") as Label
+	var refresh := func():
+		distance.editable = toggle.button_pressed
+		hit_limit.text = "命中する上限（回）" if toggle.button_pressed else PIERCING_HITS_FIELD[2]
+	refresh.call()
+	toggle.toggled.connect(func(enabled: bool):
+		if enabled:
+			skill["rehit_distance"] = distance.value
+		else:
+			skill.erase("rehit_distance")
+		refresh.call()
+		preview.queue_redraw()
+		_status()
+		edited.emit())
+	distance.value_changed.connect(func(value: float):
+		if toggle.button_pressed:
+			skill["rehit_distance"] = value
+			preview.queue_redraw()
 			edited.emit())
 
 
@@ -3700,9 +3823,10 @@ func _status() -> void:
 	var selected: Dictionary = scenario.get("battle_skills", {}).get(_active, {})
 	var drop: bool = selected.get("arc_drop", false)
 	var orbit := selected.has("orbit_radius")
-	var method := Skill.native_method(String(selected.get("kind", "")), 1, selected.has("arc_height"), drop, orbit)
+	var rehit := selected.has("rehit_distance")
+	var method := Skill.native_method(String(selected.get("kind", "")), 1, selected.has("arc_height"), drop, orbit, rehit)
 	if not method.is_empty() and not ClassDB.class_has_method("BattleNative", method):
-		var kind := "周回する技" if orbit else "落下弾" if drop else "この技"
+		var kind := "貫通弾の再命中" if rehit else "周回する技" if orbit else "落下弾" if drop else "この技"
 		_notice.text += "\nこの環境の戦闘機能では%sを試せません。" % kind
 	if selected.has("lunge") and not ClassDB.class_has_method("BattleNative", "supports_lunge_strike"):
 		_notice.text += "\nこの環境の戦闘では踏み込みなしの固定点攻撃になります。"

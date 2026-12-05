@@ -102,12 +102,12 @@ static func summon_unit_exists(unit_id: String, unit_defs: Dictionary) -> bool:
 
 
 # 古い戦闘機能でも、対応している技は引き続き使う。
-static func native_method(kind: String, pulse_count := 1, arc := false, drop := false, orbit := false) -> StringName:
+static func native_method(kind: String, pulse_count := 1, arc := false, drop := false, orbit := false, rehit := false) -> StringName:
 	match kind:
 		"homing_shot":
 			return &"get_homing_shots"
 		"piercing_shot":
-			return &"get_piercing_shots"
+			return &"supports_piercing_rehit" if rehit else &"get_piercing_shots"
 		"instant_beam":
 			return &"get_instant_beams"
 		"ricochet_shot":
@@ -175,6 +175,9 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		return false
 	if (value.has("orbit_radius") or value.has("orbit_period")) and (value.get("kind") != "ground_field" \
 			or not _within(value.get("orbit_radius"), 0.5, 12.0) or not _within(value.get("orbit_period"), 0.2, 10.0)):
+		return false
+	if value.has("rehit_distance") and (value.get("kind") != "piercing_shot" \
+			or not _within(value.rehit_distance, 0.05, 20.0)):
 		return false
 	var condition: Variant = value.get("cast_lua", "")
 	if not condition is String or (value.has("cast_lua")
@@ -1025,6 +1028,8 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 		"piercing_shot":
 			copy["piercing_shot"] = {"speed": skill.speed, "distance": skill.distance,
 				"max_hits": int(skill.get("max_hits", PIERCING_HITS_DEFAULT))}
+			if skill.has("rehit_distance"):
+				copy.piercing_shot["rehit_distance"] = skill.rehit_distance
 		"instant_beam":
 			copy["instant_beam"] = {"width": skill.width, "forward": skill.projectile_muzzle.forward,
 				"side": skill.projectile_muzzle.side}

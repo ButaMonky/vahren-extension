@@ -153,6 +153,7 @@ public:
 	bool set_unit_type_homing_child_effect(int type, int def);
 	PackedFloat32Array get_homing_impact_splashes() const;
 	PackedFloat32Array get_piercing_shots() const;
+	bool supports_piercing_rehit() const { return true; }
 	PackedFloat32Array get_instant_beams() const;
 	PackedInt32Array preview_beam_hits(Vector2 origin, Vector2 end, float width,
 			const PackedVector2Array &targets, float target_radius) const;
