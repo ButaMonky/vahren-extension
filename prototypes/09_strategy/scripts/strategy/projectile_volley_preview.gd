@@ -23,6 +23,7 @@ var _last_release := 0
 var _change_at: int
 var _defeated: bool
 var _allowed_shots: int
+var _starts_cast := false
 var _has_fan := false
 var _moves := false
 var _interrupt_release := -1
@@ -46,6 +47,7 @@ func _init(skill: Dictionary, change_at: int, defeated: bool, allowed_shots: int
 	var volley: Dictionary = _skill.projectile_volley
 	_has_fan = Skill.volley_has_spread(volley)
 	_moves = float(volley.get("move_percent", 0.0)) > 0.0
+	_starts_cast = allowed_shots > 0 or (_moves and change_at > 0)
 	if (_has_fan or _moves) and change_at >= 0 and allowed_shots < int(volley.shot_count):
 		_interrupt_release = ceili((float(volley.windup) + float(volley.shot_interval) * allowed_shots) * 30.0 - 1e-7)
 	_last_release = ceili((float(volley.windup) + float(volley.shot_interval) * maxi(0, allowed_shots - 1)) * 30.0)
@@ -104,14 +106,14 @@ func _new_battle() -> Object:
 	battle.finish_setup()
 	battle.set_auto_team(0, false)
 	battle.set_auto_team(1, false)
-	if _moves and _allowed_shots > 0:
+	if _moves and _starts_cast:
 		battle.order_move(0, move_goal)
 	return battle
 
 
 # 下見では指定した最初の発動だけを通す。作者のLuaを実行しない。
 func _first_cast(_type: int, tick: int, _hp: float, _max_hp: float, _target_hp: float, _target_max: float) -> bool:
-	return tick == 1 and _allowed_shots > 0
+	return tick == 1 and _starts_cast
 
 
 # 未来へ進んだときだけ計算し、戻すときは同じ刻みを読み直す。

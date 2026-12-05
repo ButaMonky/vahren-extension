@@ -76,6 +76,10 @@ func _initialize() -> void:
 		and initial_shot.shots[0].distance_to(later_shot.shots[0]) > 0.1
 		and later_shot.caster.distance_to(initial_shot.caster) > 0.01,
 		"発射と同じ刻みの中断後も、先の弾が進み使用者は硬直中に歩ける")
+	var before_first := Preview.new(config, 6, true, 0)
+	_check(before_first.sample(4).caster.distance_to(before_first.origin) > 0.01
+		and not before_first.sample(13).alive and before_first.sample(13).shots.is_empty(),
+		"初弾前に標的を失っても、それまでの溜めには移動を反映し発射を止める")
 	config.projectile_volley.move_percent = 101.0
 	_check(not Skill.valid(config), "100%を超える移動速度の指定を拒否する")
 	print("連射中の移動 成功 %d、失敗 %d" % [passed, failed])
