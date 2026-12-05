@@ -32,7 +32,7 @@ func export_folder(folder: String, data: Dictionary, write_scenario: Callable, s
 		payload[WORK_ID] = Crypto.new().generate_random_bytes(16).hex_encode()
 	for ref: Dictionary in _references(payload):
 		var kind: String = ref.get("pack_kind", ref.kind)
-		if kind in ["frame_png", "gpu_font"] and not _exists(_source_path(ref), kind):
+		if kind in ["frame_png", "gpu_font", "dialogue_audio"] and not _exists(_source_path(ref), kind):
 			problem = "%s の素材を開けません：%s" % [ref.label, ref.path]
 			return ERR_INVALID_DATA
 		ref.owner[ref.key] = _pack_external(ref.path, kind)
@@ -97,7 +97,7 @@ func resolve(data: Dictionary, root: String, allow_missing := false, check_map_h
 		var resolved := _resolve_path(ref.path, ref.kind, root, allow_missing, check_map_header)
 		ref.owner[ref.key] = resolved
 		var kind: String = ref.get("pack_kind", ref.kind)
-		if kind in ["frame_png", "gpu_font"] and ref.path.begins_with(PREFIX) and _embedded_asset_missing(ref, resolved, kind):
+		if kind in ["frame_png", "gpu_font", "dialogue_audio"] and ref.path.begins_with(PREFIX) and _embedded_asset_missing(ref, resolved, kind):
 			if allow_missing:
 				has_missing = true
 			else:
@@ -152,6 +152,8 @@ static func _exists(path: String, kind: String) -> bool:
 		return Cuts.FrameClip.readable_png(path)
 	if kind == "gpu_font":
 		return Cuts.Gpu.load_font(path) != null
+	if kind == "dialogue_audio":
+		return Canvas.load_audio(path) != null
 	if FileAccess.file_exists(path):
 		return true
 	if kind == "image":
@@ -565,6 +567,7 @@ static func _references(data: Dictionary) -> Array[Dictionary]:
 					if row is Dictionary:
 						var use := context.duplicate()
 						use.dialogue_line = index
+						use.pack_kind = "dialogue_audio"
 						use.slot = "%s/lines/%d" % [node.id, index]
 						use.label = "%s／台詞%d" % [context.label, index + 1]
 						_ref(out, row, "voice", "audio", _with_field(use, "voice", "音声"))
@@ -640,9 +643,10 @@ static func _ref(out: Array[Dictionary], owner: Dictionary, key: Variant, kind: 
 # ゲーム本体の相対参照と res:// は別環境にもある。外部ファイルだけをコピーする。
 func _pack_external(path: String, kind: String) -> String:
 	# 台帳付きの素材は本体の res:// にあっても作品へ同梱する。
-	if kind in ["frame_png", "gpu_font"]:
+	if kind in ["frame_png", "gpu_font", "dialogue_audio"]:
 		var source := ProjectSettings.globalize_path(Rig.image_path(Canvas.SOURCE_BASE, path)).simplify_path()
-		return _plan_copy(source, "image" if kind == "frame_png" else kind)
+		var copy_kind: String = {"frame_png": "image", "dialogue_audio": "audio"}.get(kind, kind)
+		return _plan_copy(source, copy_kind)
 	if path.begins_with("res://") or (not path.is_absolute_path() and not path.begins_with("user://")):
 		# 本体にある地図は従来の参照を保つ。同梱画像のある自作地図だけ一緒に運ぶ。
 		if kind == "map":

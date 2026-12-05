@@ -47,6 +47,10 @@ func _edit_and_move(first: String, second: String) -> void:
 	editor.doc.data.events = [{"id": "voice_trial", "name": "声の知らせ", "start": "talk", "nodes": [
 		{"id": "talk", "kind": "dialogue", "speaker": "門番", "text": "門を開けます。", "next": "end"},
 		{"id": "end", "kind": "end", "text": "二つの知らせを受け取った。"}]}]
+	editor.doc.data.events.append({"id": "library_audio", "name": "ライブラリの音", "start": "talk", "nodes": [
+		{"id": "talk", "kind": "dialogue", "lines": [{"speaker": "", "text": "雷の音。",
+			"voice": "res://assets/sounds/thunder.wav"}], "next": "end"},
+		{"id": "end", "kind": "end", "text": ""}]})
 	if not await _author_voice(editor, first, second):
 		editor.queue_free()
 		return
@@ -61,6 +65,8 @@ func _edit_and_move(first: String, second: String) -> void:
 	if not _check(doc.open(path) == OK, "移動した作品を通常の読み込みで開く"):
 		editor.queue_free()
 		return
+	var bundled: String = doc.data.events[1].nodes[0].lines[0].voice
+	_check(bundled.begins_with(moved) and FileAccess.file_exists(bundled), "ライブラリから選んだ音声も作品内へ同梱")
 	var lines: Array = doc.data.events[0].nodes[0].lines
 	if not _check(String(lines[0].voice).begins_with(moved) and String(lines[1].voice).begins_with(moved)
 			and lines[0].voice != lines[1].voice, "台詞ごとの音声が別々に移動先へ解決される"):
