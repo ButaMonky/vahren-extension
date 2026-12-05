@@ -93,6 +93,35 @@ func _author_and_play(faces: Array, voices: Array) -> void:
 		return
 	await _play_timeline(reopened.data, event, event.nodes[first])
 	await _play_timeline(reopened.data, event, event.nodes[second])
+	_verify_portable(reopened.data, face.id)
+
+
+func _verify_portable(work: Dictionary, entry_id: String) -> void:
+	var detached := Authoring.new()
+	detached.data = work.duplicate(true)
+	var event: Dictionary = detached.data.events[0]
+	event.start = entry_id
+	event.nodes = event.nodes.filter(func(node: Dictionary) -> bool: return node.kind != "dialogue")
+	for person: Dictionary in detached.data.persons:
+		person.erase("portraits")
+		person.erase("leader_motion")
+	var exported := _folder.path_join("exported")
+	var moved := _folder.path_join("moved")
+	if not _check(detached.export_portable(exported) == OK and DirAccess.rename_absolute(exported, moved) == OK,
+			"元の会話や人材の素材参照を外しても、複製した演出を移設できる"):
+		print(detached.problem)
+		return
+	var reopened := Authoring.new()
+	if not _check(reopened.open(moved.path_join("シナリオ.json")) == OK, "移設先の演出を開き直す"):
+		return
+	var count := 0
+	for node: Dictionary in reopened.data.events[0].nodes:
+		if node.kind != "shot":
+			continue
+		for track: Dictionary in node.shot.tracks:
+			if track.kind in ["portrait", "audio"] and track.source.begins_with(moved) and FileAccess.file_exists(track.source):
+				count += 1
+	_check(count == 8, "顔・骨・音声の全ての帯が移設先のファイルを参照する")
 
 
 func _choose_voice(editor: Control, path: String) -> bool:

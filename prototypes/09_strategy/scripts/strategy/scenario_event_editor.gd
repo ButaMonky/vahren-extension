@@ -610,8 +610,9 @@ func _copy_dialogue_shot(node: Dictionary, prefer_rig: bool) -> void:
 		return
 	var event := _event()
 	var insert_at := node_index + 1
+	var variant := "骨優先" if prefer_rig else "顔の絵"
 	var copy := {"id": _new_id("shot", event.nodes), "kind": "shot", "shot": shot,
-		"title": "%s（演出）" % node.get("title", node.id), "next": node.next}
+		"title": "%s（演出・%s）" % [node.get("title", node.id), variant], "next": node.next}
 	event.nodes.insert(insert_at, copy)
 	select_node(insert_at)
 	_changed()
