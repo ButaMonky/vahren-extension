@@ -30,6 +30,7 @@ var _stops := PackedFloat64Array()
 var _stop_state := Clock.State.new()
 var _continue: Button
 var _shot_active := false
+var _dialogue_index := 0
 
 
 func _ready() -> void:
@@ -59,7 +60,7 @@ func _ready() -> void:
 func begin(document: Dictionary, facts: Dictionary, previous := {}) -> bool:
 	_document = document
 	var ok := flow.resume(document, previous) if not previous.is_empty() else flow.start(document, facts)
-	_show_current(previous.get("shot_clock", {}))
+	_show_current(previous.get("shot_clock", {}), previous.get("dialogue_index", 0))
 	return ok
 
 
@@ -108,6 +109,8 @@ func _emit_state() -> void:
 	var state := {"event": _document.get("id", ""), "node": flow.current_id, "context": flow.context.duplicate(true)}
 	if _shot_active and not _stops.is_empty():
 		state.shot_clock = _stop_state.to_dict()
+	if flow.problem.is_empty() and flow.current().get("kind") == "dialogue":
+		state.dialogue_index = _dialogue_index
 	changed.emit(state)
 
 
@@ -116,7 +119,7 @@ func _advance() -> void:
 	_show_current()
 
 
-func _show_current(resume_clock: Dictionary = {}) -> void:
+func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0) -> void:
 	var node := flow.current()
 	var was_playing := _shot_active
 	_shot_active = false
@@ -128,7 +131,7 @@ func _show_current(resume_clock: Dictionary = {}) -> void:
 		child.queue_free()
 	_layout_footer(false)
 	_continue = null
-	if node.get("kind") != "shot" or not flow.problem.is_empty():
+	if node.get("kind") not in ["shot", "dialogue"] or not flow.problem.is_empty():
 		_emit_state()
 	if not flow.problem.is_empty():
 		_text(flow.problem)
@@ -173,9 +176,7 @@ func _show_current(resume_clock: Dictionary = {}) -> void:
 				_button("次へ", _advance)
 				_emit_state()
 		"dialogue":
-			_text(String(node.get("speaker", "")), 23)
-			_text(node.text)
-			_button("次へ", _advance)
+			_show_dialogue(node, dialogue_index)
 		"choice":
 			_text(node.text)
 			for index in node.options.size():
@@ -197,6 +198,31 @@ func _show_current(resume_clock: Dictionary = {}) -> void:
 			_button("閉じる", func(): finished.emit())
 		_:
 			finished.emit()
+
+
+func _show_dialogue(node: Dictionary, index: Variant) -> void:
+	var lines := Flow.dialogue_lines(node)
+	_dialogue_index = 0
+	# JSONの数値も受け付け、台詞が削られた作品では残っている最後の行まで戻す。
+	if (index is int or index is float) and is_finite(float(index)) and floorf(float(index)) == float(index):
+		_dialogue_index = int(clampf(float(index), 0.0, lines.size() - 1))
+	var line: Dictionary = lines[_dialogue_index]
+	var person := Flow.dialogue_person(line, project)
+	var speaker: Variant = person.get("name", "")
+	_text(speaker if speaker is String and not speaker.is_empty() else line.speaker, 23, &"ScenarioDialogueSpeaker")
+	_text(line.text, 20, &"ScenarioDialogueText")
+	_button("次へ", _advance_dialogue.bind(node.id, _dialogue_index), CONNECT_ONE_SHOT).name = &"ScenarioDialogueNext"
+	_emit_state()
+
+
+func _advance_dialogue(node_id: String, index: int) -> void:
+	var node := flow.current()
+	if not flow.problem.is_empty() or node.get("kind") != "dialogue" or node.id != node_id or index != _dialogue_index:
+		return
+	if index + 1 < Flow.dialogue_lines(node).size():
+		_show_current({}, index + 1)
+	else:
+		_advance()
 
 
 # 演出中は「次へ」だけを右下に置き、舞台の字幕と重なる幅を減らす。
@@ -259,20 +285,23 @@ func resolve_battle(won: bool, withdrew := false, timed_out := false, signals: A
 	_show_current()
 
 
-func _text(value: String, font_size := 20) -> void:
-	if value.is_empty():
+func _text(value: String, font_size := 20, id: StringName = &"") -> void:
+	if value.is_empty() and id.is_empty():
 		return
 	var label := Label.new()
+	if not id.is_empty():
+		label.name = id
 	label.text = value
+	label.visible = not value.is_empty()
 	label.add_theme_font_size_override("font_size", font_size)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_footer.add_child(label)
 
 
-func _button(title: String, callback: Callable) -> Button:
+func _button(title: String, callback: Callable, flags := 0) -> Button:
 	var b := Button.new()
 	b.text = title
 	b.custom_minimum_size.y = 36
-	b.pressed.connect(callback)
+	b.pressed.connect(callback, flags)
 	_footer.add_child(b)
 	return b
