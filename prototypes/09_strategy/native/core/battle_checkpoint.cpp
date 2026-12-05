@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 24;
+constexpr uint32_t VERSION = 25;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -121,6 +121,7 @@ struct BattleCheckpoint {
 		if (io.version >= 11) io(v.chain_option);
 		if (io.version >= 12) io(v.followup_power);
 		if (io.version >= 15) io(v.cast_profile);
+		if (io.version >= 25) io(v.def.orbit_radius, v.def.orbit_period);
 	}
 	template <class A> static void record(A &io, const GroundField &v) { record_ground_field(io, v); }
 	template <class A> static void record(A &io, GroundField &v) { record_ground_field(io, v); }
@@ -146,6 +147,7 @@ struct BattleCheckpoint {
 		if (io.version >= 22) io(v.projectile_volley.launch_step);
 		if (io.version >= 23) io(v.area_burst.arc_height);
 		if (io.version >= 24) io(v.area_burst.arc_drop);
+		if (io.version >= 25) io(v.ground_field.orbit_radius, v.ground_field.orbit_period);
 	}
 	template <class A> static void record(A &io, const UnitType &v) { record_unit_type(io, v); }
 	template <class A> static void record(A &io, UnitType &v) { record_unit_type(io, v); }
@@ -325,6 +327,12 @@ struct BattleCheckpoint {
 				&& field.atk_factor >= 0.05f && field.atk_factor <= 10.0f;
 	}
 
+	static bool valid_orbit(const GroundFieldDef &field) {
+		return (field.orbit_radius == 0 && field.orbit_period == 0) ||
+				(field.orbit_radius >= 0.5f && field.orbit_radius <= 12.0f &&
+						field.orbit_period >= 0.2 && field.orbit_period <= 10.0 && valid_impact_field(field));
+	}
+
 	static bool validate(const Battle &b) {
 		if (b.W < 1 || b.H < 1 || b.W > 2048 || b.H > 2048
 				|| b.tick < 0 || b.tick > std::numeric_limits<int>::max() - 10000
@@ -394,6 +402,7 @@ struct BattleCheckpoint {
 					|| (type.projectile_volley.fan_random && type.projectile_volley.fan_degrees == 0)
 					|| (type.projectile_volley.fan_degrees > 0 && (type.homing.speed > 0
 					|| (type.piercing.speed <= 0 && type.ricochet.speed <= 0)))
+					|| !valid_orbit(type.ground_field) || (type.ground_field.is_orbiting() && !type.ranged)
 					|| type.area_burst.arc_height < 0 || type.area_burst.arc_height > 64
 					|| (type.area_burst.arc_drop && type.area_burst.arc_height < 1)
 					|| (type.area_burst.arc_height > 0 && (type.area_burst.arc_height < 1
@@ -542,6 +551,12 @@ struct BattleCheckpoint {
 		for (const GroundField &field : b.fields) {
 			if (!index(field.source, nu) || !optional_index(field.cast_profile, b.types.size()) || field.def.interval <= 0.0 || field.def.duration <= 0.0
 					|| field.pulse_index < 0 || field.expire_tick < field.start_tick
+					|| !valid_orbit(field.def)
+					|| (field.def.is_orbiting() && (field.cast_profile < 0 || field.option_slot != -1 || field.chain_option != -1
+							|| field.effect_override != GROUND_FIELD_SOURCE_EFFECT || field.start_tick < 1 || field.start_tick > b.tick
+							|| field.expire_tick <= b.tick || field.next_tick <= b.tick
+							|| field.center.x < -field.def.orbit_radius || field.center.x > b.W + field.def.orbit_radius
+							|| field.center.y < -field.def.orbit_radius || field.center.y > b.H + field.def.orbit_radius))
 					|| (field.range_end && field.in_flight)
 					|| ((field.range_end || field.in_flight) && field.effect_override == GROUND_FIELD_SOURCE_EFFECT)) return false;
 			const UnitType &type = b.types[field.cast_profile < 0 ? b.units[field.source].type : field.cast_profile];
@@ -566,7 +581,8 @@ struct BattleCheckpoint {
 						type.field_groups[channel].options[field.option_slot].def :
 						(field.effect_override == GROUND_FIELD_SOURCE_EFFECT ? type.ground_field :
 						(channel == 2 ? type.flight_field : (channel == 1 ? type.range_end_field : type.impact_field)));
-				if ((definition.next_profile >= 0 || field.def.next_profile >= 0) &&
+				if (field.def.orbit_radius != definition.orbit_radius || field.def.orbit_period != definition.orbit_period) return false;
+				if ((definition.next_profile >= 0 || field.def.next_profile >= 0 || field.def.is_orbiting()) &&
 						(field.def.next_profile != definition.next_profile || field.def.radius != definition.radius ||
 						field.def.interval != definition.interval || field.def.duration != definition.duration ||
 						field.def.atk_factor != definition.atk_factor || field.followup_power != 1)) return false;
@@ -654,6 +670,9 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 			break;
 		}
 		if (type.area_burst.arc_height > 0) writer.version = 23;
+	}
+	if (std::any_of(types.begin(), types.end(), [](const UnitType &type) { return type.ground_field.is_orbiting(); })) {
+		writer.version = 25;
 	}
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);

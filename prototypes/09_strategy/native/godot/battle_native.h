@@ -169,6 +169,7 @@ public:
 	PackedFloat32Array get_area_impacts() const;
 	PackedFloat32Array get_area_burst_pulses() const;
 	PackedFloat32Array get_ground_fields() const;
+	bool supports_orbiting_field() const { return true; }
 	PackedInt32Array get_summon_sources() const;
 	PackedFloat32Array get_summon_casts() const;
 	PackedVector2Array get_facings() const;
