@@ -130,11 +130,8 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 			if not withdrawal.is_empty():
 				res.survivors[owners[slot]] = {"leader": withdrawal[0] != 0, "troops": withdrawal[1], "withdrawn": true}
 				continue
-		var leader: int = sim.squad_leader[s]
-		# 時間切れで引き上げる攻め手は、昇格した兵も帰還兵に含める。
-		# 元の隊長は部隊に先頭で登録され、昇格しても並びはそのまま。
-		if timed_out and sim.squad_team[s] == att_team:
-			leader = sim.squad_members[s][0]
+		# 元の隊長は部隊の先頭に登録され、戦闘中に後任が立っても変わらない。
+		var leader: int = sim.squad_members[s][0]
 		var left := 0
 		for u in sim.squad_members[s]:
 			if u != leader and sim.alive[u] == 1:

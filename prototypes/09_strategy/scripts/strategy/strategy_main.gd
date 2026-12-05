@@ -1313,9 +1313,7 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 		if s.get("withdrawn", false):
 			outcome = "　部隊が撤退" if s["leader"] else "　隊長が倒れ、生存兵が撤退"
 		elif not s["leader"]:
-			outcome = "　隊長が倒れ、敗走"
-			if timed_out and id in at["attackers"]:
-				outcome = "　隊長が倒れ、生き残った兵は帰還" if int(s["troops"]) > 0 else "　隊長が倒れた"
+			outcome = "　隊長が倒れ、生き残った兵は帰還" if int(s["troops"]) > 0 else "　隊長が倒れた"
 		_label(rows, "%s（%s）　兵 %d → %d%s" % [p["name"], core.faction_name(String(p["faction"])) if p["faction"] != "" else "在野", before[id], int(s["troops"]), outcome], 18)
 		var form: Dictionary = res.get("awakenings", {}).get(id, {})
 		if not form.is_empty() and p.leader == form.get("unit") and p.get("battle_skill", "") == form.get("skill"):

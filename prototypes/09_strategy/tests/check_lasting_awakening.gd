@@ -89,8 +89,8 @@ func _returning_scenarios(doc: Dictionary, attack: Dictionary, stage: Dictionary
 	for step in 5:
 		lost.step()
 	var promoted := Battle.collect(lost, stage)
-	_check(lost.battle_person_state("mio") == "defeated" and promoted.survivors.mio.leader
-		and not promoted.has("awakenings"), "後任が生き残っても倒れた本人の覚醒を引き継がない")
+	_check(lost.battle_person_state("mio") == "defeated" and promoted.survivors.mio == {"leader": false, "troops": 1}
+		and not promoted.has("awakenings"), "後任の兵は帰還し、倒れた本人の覚醒は引き継がない")
 
 
 func _battle(stage: Dictionary, track: Dictionary, with_guard := false, other_tracks: Array = []) -> Sim:
