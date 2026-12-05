@@ -14,3 +14,20 @@
 ## さわったファイル
 - prototypes/09_strategy/scripts/strategy/strategy_map_editor.gd（拠点を足す処理・名前の欄・_line が欄を返すように）
 - prototypes/09_strategy/tests/strategy_base_default_names.gd（新規）
+
+## 本線へ取り込む前の再確認（2026-12-06）
+
+本線 `e646c23fa1980fd0f249de9ac833617d1e4b76e8` に #874 の元のコミットを合わせ、フォーカスの問題を修正した。名前欄に遅延してフォーカスを当てると、同じフレームに別の拠点を選んだとき、もう表示していない古い欄へフォーカスを当てていた。拠点を足した時点で、その場で新しい名前欄を選んで全選択する。
+
+| Windows 1920×1080、Godot 4.7.2 | 成功 | 失敗 |
+| --- | ---: | ---: |
+| 拠点の初期名・連続操作・入力欄 | 22 | 0 |
+| 新規作品と勢力 | 23 | 0 |
+| 内蔵効果の一覧と複製 | 11 | 0 |
+
+変更前に、同じフレームで切り替える専用試験が21件成功・1件失敗、`grab_focus` エラーあり。修正後にエラー、リークなし。背景選択の回帰試験は #1146 を含む本線で実行した。範囲 OK 3、NG 0。Windowsの試験に使用、native と地図の保存形式に差分なし。
+
+```scope
+allow: prototypes/09_strategy/scripts/strategy/strategy_map_editor.gd
+allow: prototypes/09_strategy/tests/strategy_base_default_names.gd
+```
