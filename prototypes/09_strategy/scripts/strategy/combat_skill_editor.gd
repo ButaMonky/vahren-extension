@@ -88,7 +88,7 @@ const HEAL_FIELDS := [
 const VOLLEY_FIELDS := [
 	["windup", "SkillVolleyWindup", "発射までの溜め（秒）", 0.0, 10.0, 0.01],
 	["shot_count", "SkillVolleyShotCount", "発射数（発）", 1.0, Skill.VOLLEY_SHOT_COUNT_MAX, 1.0],
-	["shot_interval", "SkillVolleyShotInterval", "発射の間隔（秒）", 0.1, 5.0, 0.01],
+	["shot_interval", "SkillVolleyShotInterval", "発射の間隔（秒）", 0.0, 5.0, 0.01],
 	["recovery", "SkillVolleyRecovery", "連射終了後の硬直（秒）", 0.0, 10.0, 0.01],
 	["move_percent", "SkillVolleyMovePercent", "発技中の移動速度（%）", 0.0, 100.0, 1.0],
 	["launch_step", "SkillVolleyLaunchStep", "初弾の踏み込み・反動（マス）", -Skill.VOLLEY_LAUNCH_STEP_MAX, Skill.VOLLEY_LAUNCH_STEP_MAX, 0.1],
@@ -1035,7 +1035,8 @@ class SkillPreview extends Control:
 		var has_chain: bool = resolved_followups.has("chain_profiles") and ClassDB.class_has_method("BattleNative", supports_chain)
 		var has_motion := Skill.volley_has_spread(volley) or float(volley.get("move_percent", 0.0)) > 0.0 \
 			or float(volley.get("launch_step", 0.0)) != 0.0
-		if (not interrupted and not has_child and not has_fields and not has_chain and not has_motion) \
+		var simultaneous := int(volley.get("shot_count", 1)) > 1 and float(volley.get("shot_interval", 0.1)) == 0.0
+		if (not interrupted and not has_child and not has_fields and not has_chain and not has_motion and not simultaneous) \
 				or not ClassDB.class_has_method("BattleNative", "step_author_lua"):
 			_volley_flight = null
 			_volley_flight_key.clear()
@@ -1308,7 +1309,8 @@ class VolleyTimeline extends Control:
 			phase = "中断・硬直" if shown.phase == "recovery" else "中断後の硬直は終了"
 		if shown.waiting_for_reuse:
 			phase = "再使用待ち"
-		var explanation := "×は取り消す発射" if shown.cancel_tick >= 0 else "軌道は最後に発射した弾"
+		var simultaneous := times.size() > 1 and float(preview.skill.projectile_volley.shot_interval) == 0.0
+		var explanation := "×は取り消す発射" if shown.cancel_tick >= 0 else "一斉射" if simultaneous else "軌道は最後に発射した弾"
 		draw_string(font, Vector2(AXIS_LEFT, 17), "%s　%d／%d 発　%s" %
 			[phase, shown.fired, times.size(), explanation], HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
 		draw_line(Vector2(AXIS_LEFT, AXIS_Y), Vector2(size.x - AXIS_LEFT, AXIS_Y), Color("#465364"), 4.0)
@@ -1320,7 +1322,7 @@ class VolleyTimeline extends Control:
 		draw_line(Vector2(ready, AXIS_Y - 6), Vector2(ready, AXIS_Y + 6), Color("#ffe49b"), 2.0)
 		draw_string(font, Vector2(AXIS_LEFT, 64), "硬直終了 %.2f 秒　最短再使用 %.2f 秒（対象・条件が有効な場合）" %
 			[shown.recovery_end, shown.reuse_ready_at], HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
-		for index in times.size():
+		for index in (1 if simultaneous else times.size()):
 			var x := _track_x(times[index], total)
 			var tint := Color("#ffe49b") if index < int(shown.fired) else Color("#a5b2c0")
 			var canceled := int(shown.cancel_tick) >= 0 and times[index] >= float(shown.cancel_tick) / PREVIEW_TICK_RATE
@@ -1331,7 +1333,8 @@ class VolleyTimeline extends Control:
 			else:
 				draw_circle(Vector2(x, AXIS_Y), 3.0, tint, true, -1, true)
 			if index == 0 or index == times.size() - 1 or x - _track_x(times[index - 1], total) >= 14.0:
-				draw_string(font, Vector2(x - 4.0, 44.0), str(index + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tint)
+				var mark := "×%d" % times.size() if simultaneous else str(index + 1)
+				draw_string(font, Vector2(x - 4.0, 44.0), mark, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tint)
 		var cursor := _track_x(preview.time, total)
 		draw_line(Vector2(cursor, AXIS_Y - 8.0), Vector2(cursor, AXIS_Y + 8.0), Color("#f8fafc"), 1.0)
 
@@ -3149,10 +3152,11 @@ func _add_volley_settings(skill: Dictionary, timeline: VolleyTimeline, interrupt
 		fields.add_child(field)
 		if key == "shot_interval":
 			field.editable = int(data.shot_count) > 1
+			field.tooltip_text = "0秒なら全弾を同時に撃ちます。"
 		if key == "move_percent":
 			field.tooltip_text = "移動命令があるときの通常の歩行速度に対する割合です。溜め・連射・硬直の間に効きます。"
 		if key == "launch_step":
-			field.tooltip_text = "最初の一発を撃った直後に、正の値なら狙いへ踏み込み、負の値なら反動で後退します。通れない経路では移動しません。"
+			field.tooltip_text = "初弾の後に、正なら狙いへ踏み込み、負なら反動で後退します。一斉射では全弾の後に一度だけ移動します。通れない経路では移動しません。"
 		if key == "fan_degrees":
 			field.editable = bool(data.get("fan_random", false)) or int(data.shot_count) > 1
 			field.tooltip_text = "照準の左右に広げる角度の合計です。60度なら左30度から右30度。0度は全弾正面です。"

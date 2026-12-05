@@ -471,12 +471,14 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	if (has_projectile && volley_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary volley = volley_value;
 		const double windup = (double)volley.get("windup", 0.0);
-		const double interval = (double)volley.get("shot_interval", 0.1);
+		const Variant interval_value = volley.get("shot_interval", 0.1);
+		const double interval = (interval_value.get_type() == Variant::INT || interval_value.get_type() == Variant::FLOAT)
+				? (double)interval_value : -1;
 		const double recovery = (double)volley.get("recovery", 0.0);
 		const Variant count = volley.get("shot_count", 1);
 		if (count.get_type() == Variant::INT || count.get_type() == Variant::FLOAT) {
 			const double shots = (double)count;
-			if (windup >= 0 && windup <= 10 && interval >= 0.1 && interval <= 5 &&
+			if (windup >= 0 && windup <= 10 && interval >= 0 && interval <= 5 &&
 					recovery >= 0 && recovery <= 10 && shots >= 1 && shots <= vx::PROJECTILE_VOLLEY_MAX_SHOTS &&
 					shots == std::floor(shots)) {
 				const Variant fan = volley.get("fan_degrees", 0.0);

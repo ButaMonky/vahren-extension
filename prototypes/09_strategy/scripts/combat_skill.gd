@@ -925,7 +925,7 @@ static func volley_has_spread(data: Dictionary) -> bool:
 static func _valid_volley(value: Variant, kind: String) -> bool:
 	return value is Dictionary and _within(value.get("windup"), 0.0, 10.0) \
 		and _whole_within(value.get("shot_count"), 1, VOLLEY_SHOT_COUNT_MAX) \
-		and _within(value.get("shot_interval"), 0.1, 5.0) and _within(value.get("recovery"), 0.0, 10.0) \
+		and _within(value.get("shot_interval"), 0.0, 5.0) and _within(value.get("recovery"), 0.0, 10.0) \
 		and _within(value.get("fan_degrees", 0.0), 0.0, VOLLEY_FAN_MAX_DEGREES) \
 		and _within(value.get("move_percent", 0.0), 0.0, 100.0) \
 		and _within(value.get("launch_step", 0.0), -VOLLEY_LAUNCH_STEP_MAX, VOLLEY_LAUNCH_STEP_MAX) \
