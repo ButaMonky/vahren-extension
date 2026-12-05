@@ -9,6 +9,8 @@
       "type": "cutscene",
       "at": 0,
       "shot_name": "手前やられ",
+      "cast_person": "temae_captain",
+      "cast_portrait": "slam",
       "cutscene_order": 0,
       "shot": {
         "duration": 3.15,
