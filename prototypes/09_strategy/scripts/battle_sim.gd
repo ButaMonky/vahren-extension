@@ -633,6 +633,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_attack_team = int(stage.get("_attack_team", 0))
 	_scripted_winner = -1
 	structures.swap_teams = _attack_team == 1
+	structures.configure_fortification(stage.get("_defender_fortification_percent", 100))
 	structures.add_types(map, types, type_ids)
 	homing_splash_enabled = native.has_method("get_homing_impact_splashes") and types.any(
 		func(def: Dictionary) -> bool: return def.has("homing_shot") and def.has("impact_splash"))
@@ -1687,6 +1688,8 @@ func prepare_checkpoint() -> bool:
 	if _checkpoint_has_battle_result():
 		_checkpoint_initial.append({"battle_result_attack_team": _attack_team,
 			"battle_result_people": _battle_person_slots.duplicate(true)})
+	if structures.fortification_percent != 100:
+		_checkpoint_initial.append({"defender_fortification_percent": structures.fortification_percent})
 	if not _reserves.is_empty():
 		_checkpoint_initial.append(_reserves.duplicate(true))
 	# スクリプトがある作品だけ初期照合に加え、別の本文のまま再開できないようにする。
@@ -2031,6 +2034,7 @@ func _checkpoint_candidate(route: Array):
 	candidate.structures = Structures.new()
 	candidate.structures.sim = candidate
 	candidate.structures.swap_teams = structures.swap_teams
+	candidate.structures.fortification_percent = structures.fortification_percent
 	candidate.stage_events = EventRunner.new()
 	candidate.stage_events.sim = candidate
 	candidate.stage_events.events = stage_events.events

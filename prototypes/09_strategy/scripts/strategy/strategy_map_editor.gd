@@ -484,6 +484,7 @@ func _refresh() -> void:
 		owner.name = "StrategyBaseOwner"
 		_monthly_income_setting(base)
 		_garrison_capacity_setting(base)
+		_fortification_setting(base)
 		var battle_map := String(base.get("maps", {}).get(_repair_map_slot, ""))
 		var map_label := "戦う地図" if _repair_map_slot == "default" else "戦う地図（%s）" % _repair_map_slot
 		_show_battle_map_preview(map_label, battle_map)
@@ -649,6 +650,26 @@ func _fortress_visibility_setting(base: Dictionary) -> void:
 
 
 # この拠点を持つ勢力が毎月受け取る額を、既存の収入の項目に保存する。
+func _fortification_setting(base: Dictionary) -> void:
+	_label(_inspector, "城壁・門の耐久（100%が標準）", 15)
+	var value := SpinBox.new()
+	value.name = &"StrategyBaseFortification"
+	value.min_value = StrategyData.Core.MIN_FORTIFICATION_PERCENT
+	value.max_value = StrategyData.Core.MAX_FORTIFICATION_PERCENT
+	value.step = 1
+	value.suffix = "%"
+	value.value = int(base.get("fortification_percent", 100))
+	value.tooltip_text = "守備側が所有する門と城カテゴリの耐久物に適用します。"
+	value.editable = _repair_previous.is_empty()
+	value.value_changed.connect(func(percent: float):
+		if percent == 100:
+			base.erase("fortification_percent")
+		else:
+			base.fortification_percent = int(percent)
+		mark_dirty())
+	_inspector.add_child(value)
+
+
 func _garrison_capacity_setting(base: Dictionary) -> void:
 	_label(_inspector, "駐留上限（0は無制限）", 15)
 	var capacity := SpinBox.new()

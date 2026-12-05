@@ -38,6 +38,9 @@ const MAX_TRUCE_MONTHS := 120
 const MAX_CONTRACT_MONTHS := 120
 const MAX_SCRIPTED_FUNDS := 1000000000
 const MAX_SCRIPTED_BASE_INCOME := 1000000000
+const DEFAULT_FORTIFICATION_PERCENT := 100
+const MIN_FORTIFICATION_PERCENT := 25
+const MAX_FORTIFICATION_PERCENT := 400
 const MAX_GARRISON_CAPACITY := 1000
 const RELATION_NAMES := {"hostile": "敵対", "truce": "停戦", "allied": "同盟"}
 var factions: Array = []      # データの順
@@ -264,6 +267,14 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 	var problem := road_opening_problem(document, openings)
 	if not problem.is_empty():
 		return problem
+	var fortifications: Variant = requested.get("fortifications", [])
+	if not fortifications is Array:
+		return "城壁・門の耐久変更は一覧で指定してください。"
+	for row: Variant in fortifications:
+		if not row is Array or row.size() != 2 or not row[0] is String or not valid_fortification_percent(row[1]):
+			return "城壁・門の耐久は拠点IDと%d〜%d%%の整数で指定してください。" % [MIN_FORTIFICATION_PERCENT, MAX_FORTIFICATION_PERCENT]
+		if not current_bases.any(func(site): return site.id == row[0]):
+			return "城壁・門の耐久を変える拠点「%s」が見つかりません。" % row[0]
 	var garrisons: Variant = requested.get("garrisons", [])
 	if not garrisons is Array:
 		return "駐留上限の変更は一覧で指定してください。"
@@ -321,6 +332,10 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 	if not problem.is_empty():
 		return problem
 	return _contract_problem(requested.get("contracts", []), roster, groups, current_bases, transfers, fortress_changes, capacities)
+
+
+static func valid_fortification_percent(value: Variant) -> bool:
+	return _whole_number(value) and value >= MIN_FORTIFICATION_PERCENT and value <= MAX_FORTIFICATION_PERCENT
 
 
 static func valid_garrison_capacity(value: Variant) -> bool:
@@ -746,6 +761,11 @@ func apply_world_changes(requested: Dictionary) -> String:
 	if not problem.is_empty():
 		return problem
 	_apply_road_access(requested.get("roads", []), requested.get("road_access", []))
+	for row: Array in requested.get("fortifications", []):
+		if row[1] == DEFAULT_FORTIFICATION_PERCENT:
+			bases[row[0]].erase("fortification_percent")
+		else:
+			bases[row[0]].fortification_percent = int(row[1])
 	for row: Array in requested.get("garrisons", []):
 		if row[1] == 0:
 			bases[row[0]].erase("garrison_capacity")
@@ -969,6 +989,8 @@ func from_dict(d: Dictionary) -> String:
 		if not site is Dictionary or not site.get("id") is String or base_ids.has(site.id):
 			return "保存した拠点のIDを確認してください。"
 		base_ids[site.id] = true
+		if not valid_fortification_percent(site.get("fortification_percent", DEFAULT_FORTIFICATION_PERCENT)):
+			return "保存した拠点の城壁・門の耐久値を確認してください。"
 		if site.has("garrison_capacity") and not valid_garrison_capacity(site.garrison_capacity):
 			return "保存した拠点「%s」の駐留上限を確認してください。" % site.id
 		if site.has("chapter_battlefield"):
@@ -1051,6 +1073,8 @@ func from_dict(d: Dictionary) -> String:
 		f["money"] = int(f.get("money", 0))
 	for id in base_order:
 		bases[id]["income"] = int(bases[id]["income"])
+		if bases[id].has("fortification_percent"):
+			bases[id].fortification_percent = int(bases[id].fortification_percent)
 		if bases[id].has("garrison_capacity"):
 			bases[id].garrison_capacity = int(bases[id].garrison_capacity)
 	weather = d["weather"]
