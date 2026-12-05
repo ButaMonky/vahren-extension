@@ -782,6 +782,8 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		return "資金・雇用の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("base_economy", []).is_empty():
 		return "拠点の収入を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	if _preview_strategy == null and not changes.get("garrisons", []).is_empty():
+		return "駐留上限を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("contracts", []).is_empty():
 		return "傭兵契約を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and changes.get("road_access", []).size() > changes.get("roads", []).size():
@@ -848,6 +850,13 @@ func _preview_world_changes(changes: Dictionary) -> String:
 	for site: String in income_sites:
 		var base: Dictionary = _preview_strategy.bases[site]
 		lines.append("拠点収入の下見　%s → %+d 金／月" % [base.name, int(base.income)])
+	var garrison_sites := {}
+	for row: Array in changes.get("garrisons", []):
+		garrison_sites[row[0]] = true
+	for site: String in garrison_sites:
+		var limit := _preview_strategy.garrison_capacity(site)
+		var label := "無制限" if limit == 0 else "%d 部隊" % limit
+		lines.append("駐留上限の下見　%s → %s" % [_preview_strategy.bases[site].name, label])
 	for row: Array in changes.get("contracts", []):
 		var duration := "解除" if row[2] == 0 else "%dか月" % int(row[2])
 		lines.append("傭兵契約の下見　%s・%s（%s）" % [
