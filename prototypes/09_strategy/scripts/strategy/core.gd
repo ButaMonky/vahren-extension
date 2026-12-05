@@ -2004,8 +2004,18 @@ func reinforcement_limit_problem(selected: Dictionary) -> String:
 	return ""
 
 
-# 戦場へ通じる別拠点から、未行動の同勢力・同盟の部隊を選ぶ。
+# 出撃・再開の判定は、画面と同じ候補を使う。
 func reinforcement_origins(attack: Dictionary, side: String) -> Dictionary:
+	var eligible := {}
+	var options := reinforcement_options(attack, side)
+	for id: String in options:
+		if options[id].problem.is_empty():
+			eligible[id] = options[id].origin
+	return eligible
+
+
+# 戦場へ通じる別拠点の同勢力・同盟の部隊と、参加できない理由を返す。
+func reinforcement_options(attack: Dictionary, side: String) -> Dictionary:
 	if side not in ["attack", "defend"]:
 		return {}
 	var is_attacking := side == "attack"
@@ -2014,18 +2024,29 @@ func reinforcement_origins(attack: Dictionary, side: String) -> Dictionary:
 		return {}
 	var opposing_squads: Array = attack.get("defenders" if is_attacking else "attackers", [])
 	var neighbors: Array = roads.get(attack.to, [])
-	var people := {}
+	var options := {}
 	for id: String in person_order:
 		var person: Dictionary = persons[id]
 		var origin: String = person.base
-		if not person.acted and not opposing_squads.has(id) \
-				and origin not in [attack.from, attack.to] and neighbors.has(origin) \
-				and is_base_visible(origin) and bases[origin].owner == person.faction \
-				and not String(person.faction).is_empty() and faction_relation(faction_id, person.faction) in ["same", "allied"]:
-			# 攻めの援軍にも、自軍から出撃するときと同じ外交条件を使う。
-			if not is_attacking or can_target_faction(person.faction, attack.defender):
-				people[id] = origin
-	return people
+		if origin in [attack.from, attack.to] or not neighbors.has(origin) or not is_base_visible(origin) \
+				or String(person.faction).is_empty() or bases[origin].owner != person.faction \
+				or faction_relation(faction_id, person.faction) not in ["same", "allied"]:
+			continue
+		var problem := ""
+		if opposing_squads.has(id):
+			problem = "相手側の編成に参加済み"
+		elif person.acted:
+			problem = "行動済み"
+		elif is_attacking and not can_target_faction(person.faction, attack.defender):
+			var relation := faction_relation(person.faction, attack.defender)
+			if relation == "allied":
+				problem = "攻撃先と同盟中"
+			elif relation == "truce" or truce_months_remaining(person.faction, attack.defender) > 0:
+				problem = "攻撃先と停戦中"
+			else:
+				problem = "攻撃先へ出撃できません"
+		options[id] = {"origin": origin, "problem": problem}
+	return options
 
 
 # 選び直しは自軍の援軍だけを差し替える。出撃の種と相手側の編成を保持する。

@@ -26,6 +26,9 @@ func _run() -> void:
 	var blue: Array = fixture.attack
 	var red: Array = fixture.defend
 	var offered: Dictionary = core.reinforcement_origins(at, "attack")
+	var options: Dictionary = core.reinforcement_options(at, "attack")
+	_check(options.get(fixture.acted, {}).get("problem") == "行動済み", "行動済みの援軍には候補外の理由がある")
+	_check(not options.has(at.attackers[0]) and not options.has(red[0]), "戦場や出撃元と敵勢力の部隊は候補一覧に混ぜない")
 	_check(blue.all(func(id): return offered.has(id)) and not offered.has(fixture.acted), "隣接した同勢力の未行動部隊だけを選べる")
 	var ready: Dictionary = core.with_reinforcements(at, "attack", blue.slice(0, 3))
 	_check(ready.get("reinforcements", {}).size() == 3 and ready.seed == at.seed
@@ -131,11 +134,16 @@ func _check_diplomatic_eligibility() -> void:
 			and core.with_reinforcements(attack, "attack", [id]).is_empty(),
 			"攻撃先と%sの第三勢力は攻めの援軍に参加できない" % relation)
 		_check(not Active._valid_attack(core, valid), "外交上無効になった攻めの援軍を再開検査でも拒否する")
+		var options: Dictionary = core.reinforcement_options(attack, "attack")
+		var reason := "攻撃先と停戦中" if relation == "truce" else "攻撃先と同盟中"
+		_check(options.get(id, {}).get("problem") == reason, "停戦と同盟の候補外理由を区別する")
 	var defense: Dictionary = core.with_reinforcements(attack, "defend", [id])
 	_check(not defense.is_empty() and Active._valid_attack(core, defense), "両陣営と同盟する勢力も守備の援軍には参加して再開できる")
 	_check(not core.reinforcement_origins(valid, "defend").has(id)
 		and core.with_reinforcements(valid, "defend", [id]).is_empty(),
 		"攻め側に登録済みの部隊を守備側に二重登録しない")
+	var options: Dictionary = core.reinforcement_options(valid, "defend")
+	_check(options.get(id, {}).get("problem") == "相手側の編成に参加済み", "相手側で参加済みと分かる")
 
 
 func _check_lost_origins() -> void:
@@ -206,6 +214,7 @@ func _fixture(core, at: Dictionary) -> Dictionary:
 		(attackers if i < 4 else defenders).append(person.id)
 	var acted: Dictionary = core.persons[attackers[0]].duplicate()
 	acted.id = "already_acted"
+	acted.name = "先発隊"
 	acted.acted = true
 	core.persons[acted.id] = acted
 	core.person_order.append(acted.id)
@@ -240,6 +249,10 @@ func _author(core, attack: Dictionary, blue: Array) -> void:
 		bridge.core = null
 		return
 	choose.pressed.emit()
+	var blocked := view.dialog.find_child("Reinforcement_already_acted", true, false) as CheckBox
+	var reason := view.dialog.find_child("ReinforcementReason_already_acted", true, false) as Label
+	_check(blocked != null and blocked.disabled and reason != null and reason.text.contains("行動済み"),
+		"援軍の一覧で行動済みの部隊と理由が見え、その部隊は選べない")
 	var picks: Array[CheckBox] = []
 	for id: String in blue:
 		var item := view.dialog.find_child("Reinforcement_" + id, true, false) as CheckBox
@@ -260,7 +273,14 @@ func _author(core, attack: Dictionary, blue: Array) -> void:
 	await RenderingServer.frame_post_draw
 	var capture := OS.get_environment("VAHREN_STRATEGY_REINFORCEMENT_CAPTURE")
 	if not capture.is_empty():
-		root.get_texture().get_image().save_png(capture)
+		var scroller: Node = reason
+		while scroller != null and not scroller is ScrollContainer:
+			scroller = scroller.get_parent()
+		if scroller is ScrollContainer:
+			scroller.ensure_control_visible(reason)
+			await process_frame
+			await RenderingServer.frame_post_draw
+		_check(root.get_texture().get_image().save_png(capture) == OK, "参加できない理由の画面写真を保存する")
 	apply.pressed.emit()
 	var columns: Node = view.dialog.find_child("SortieSquadColumns", true, false)
 	var badges := 0
@@ -272,6 +292,28 @@ func _author(core, attack: Dictionary, blue: Array) -> void:
 	choose.pressed.emit()
 	var prior := view.dialog.find_child("Reinforcement_" + blue[0], true, false) as CheckBox
 	_check(prior != null and prior.button_pressed, "選び直しで元の援軍を保持")
+	var eligible: Dictionary = core.reinforcement_origins(attack, "attack")
+	for id: String in eligible:
+		core.persons[id].acted = true
+	view._open_battle_dialog(attack, "attack", false)
+	var reasons := view.dialog.find_child("SortieChooseReinforcements", true, false) as Button
+	_check(reasons != null and "理由" in reasons.text, "選べる援軍が0でも出撃確認から理由を開ける")
+	if reasons != null:
+		reasons.pressed.emit()
+		reason = view.dialog.find_child("ReinforcementReason_" + blue[0], true, false) as Label
+		var all: Node = view.dialog.find_child("ReinforcementSelectBase_" + String(core.persons[blue[0]].base), true, false)
+		var apply_without_choices: Control = view.dialog.find_child("SortieApplyReinforcements", true, false)
+		_check(reason != null and reason.text.contains("行動済み") and all == null
+			and (apply_without_choices == null or not apply_without_choices.visible),
+			"候補外だけなら理由を表示し、選択の操作を出さない")
+	for id: String in eligible:
+		core.persons[id].acted = false
+	var neighbors: Array = core.roads[attack.to]
+	core.roads[attack.to] = []
+	view._open_battle_dialog(attack, "attack", false)
+	var empty := view.dialog.find_child("SortieNoReinforcements", true, false) as Label
+	_check(empty != null and empty.text.contains("戦場につながる"), "つながる派遣元がなければ出撃確認に説明が出る")
+	core.roads[attack.to] = neighbors
 	view.queue_free()
 	bridge.core = null
 	await process_frame
