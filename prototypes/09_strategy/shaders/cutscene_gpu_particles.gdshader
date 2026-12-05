@@ -89,6 +89,8 @@ uniform float glow_size = 2.0;          // 光る丸の光の広がり（粒の�
 uniform float glow_opacity = 0.5;
 uniform sampler2D sprite : filter_linear, repeat_disable;
 uniform int seed = 0;
+// 動きのぶれ（モーションブラー）：時刻を少しずつずらして blur_samples 回描いて重ねる。1 回分の濃さをここで割る。
+uniform int blur_samples = 1;
 
 varying vec4 v_color;
 varying float v_add;
@@ -446,7 +448,15 @@ void fragment() {
 		tint *= t.rgb;
 	}
 	float alpha = v_color.a * a * band_opacity;
-	vec3 rgb = tint * alpha + v_color.rgb * glow * v_color.a * band_opacity;
+	float glow_k = 1.0;
+	if (blur_samples > 1) {
+		// 止まっている粒が N 回重なってちょうど元の濃さになるように割る（加算の分はそのまま 1/N）。
+		float n = float(blur_samples);
+		float normal = 1.0 - pow(1.0 - min(alpha, 0.9999), 1.0 / n);
+		alpha = mix(normal, alpha / n, v_add);
+		glow_k = 1.0 / n;
+	}
+	vec3 rgb = tint * alpha + v_color.rgb * glow * v_color.a * band_opacity * glow_k;
 	// 加算の割合だけ、後ろを隠す濃さを減らす（0 で完全な加算）。
 	COLOR = vec4(rgb, alpha * (1.0 - v_add));
 }

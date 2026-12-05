@@ -61,6 +61,8 @@ const DEFAULTS := {
 	"field": {}, "spheres": [], "sphere_feather": 50.0,
 	# 物理（Physics）：床・壁（縦の面）・うろつき（Meander）
 	"floor": {}, "walls": {}, "meander": {},
+	# 描き方（Rendering）：動きのぶれ
+	"motion_blur": {},
 	# 子の粒（Emit from Parent）：親の粒から出す。mode：trail（尾）・end（消える時）・bounce（床で跳ねた時）。
 	# 中には rate（尾の 1秒あたりの数）・count（1 回に出す数）・inherit_velocity（親の速さを引き継ぐ %）・
 	# color_from_parent（親の色を混ぜる %）と、粒の項目（life・velocity・shape・gradient など）を書く。
@@ -74,6 +76,10 @@ const FLOOR_DEFAULTS := {"mode": "none", "y": 200.0, "bounce": 50.0, "bounce_ran
 const WALL_DEFAULTS := {"mode": "none", "sides": "both", "left": -200.0, "right": 200.0, "bounce": 50.0, "bounce_random": 0.0, "friction": 10.0}
 # うろつき：direction 向きを変える幅（度）、speed 速さを変える幅（%）、frequency 変わる速さ（毎秒）。
 const MEANDER_DEFAULTS := {"direction": 0.0, "speed": 0.0, "frequency": 1.0}
+# 動きのぶれ（AE の Motion Blur）：samples 回（1 で切る）、shutter_angle シャッターの開く角度（360 で 1 コマ全部）、
+# shutter_phase 開き始め（-90 と 180 で、そのコマを真ん中に前後へぶれる）、fps 1 秒のコマ数。
+const BLUR_DEFAULTS := {"samples": 1, "shutter_angle": 180.0, "shutter_phase": -90.0, "fps": 30.0}
+const MAX_BLUR_SAMPLES := 16
 # 寿命の曲線が無い時の値。
 const CURVE_DEFAULTS := {"size_over_life": 1.0, "opacity_over_life": 1.0, "velocity_over_life": 1.0, "blend_over_life": 0.0, "spin_over_life": 0.0}
 
@@ -82,6 +88,8 @@ var count := 0
 var source_texture: Texture2D
 var _instance: MultiMeshInstance2D
 var _material: ShaderMaterial
+var _blur: Array[ShaderMaterial] = []  # 動きのぶれの 2 回目以降の描き（同じ粒を時刻をずらして描く）
+var _blur_offsets := PackedFloat32Array()
 var _wipe_material: ShaderMaterial
 var _image_size := Vector2.ZERO
 var _births: Array = []
@@ -225,7 +233,32 @@ func _build(births: Array, texture: Texture2D) -> void:
 	var data_image := Image.create_from_data(DATA_WIDTH, rows, false, Image.FORMAT_RGBAF, data.to_byte_array())
 	_material.set_shader_parameter("data", ImageTexture.create_from_image(data_image))
 	_material.set_shader_parameter("data_width", DATA_WIDTH)
+	_build_blur(multimesh)
 	set_time(0.0)
+
+
+# 動きのぶれ：同じ粒の表を使う描きを足し、それぞれ少しずつずらした時刻で描く。
+func _build_blur(multimesh: MultiMesh) -> void:
+	_blur.clear()
+	_blur_offsets = PackedFloat32Array()
+	var mb: Dictionary = config.get("motion_blur", BLUR_DEFAULTS)
+	var n := clampi(int(mb.get("samples", 1)), 1, MAX_BLUR_SAMPLES)
+	var angle := float(mb.get("shutter_angle", 180.0))
+	var fps := maxf(float(mb.get("fps", 30.0)), 1.0)
+	if n <= 1 or angle <= 0.0:
+		_blur_offsets.append(0.0)
+		return
+	var phase := float(mb.get("shutter_phase", -90.0))
+	for i in n:
+		_blur_offsets.append((phase + angle * (i + 0.5) / n) / 360.0 / fps)
+	_material.set_shader_parameter("blur_samples", n)
+	for i in range(1, n):
+		var extra := MultiMeshInstance2D.new()
+		extra.multimesh = multimesh
+		var m: ShaderMaterial = _material.duplicate()
+		extra.material = m
+		_instance.add_child(extra)
+		_blur.append(m)
 
 
 # 1粒の四角（±0.5）。頂点の位置と UV をそろえて自分で作る。
@@ -244,7 +277,7 @@ static func _quad() -> ArrayMesh:
 static func merged(settings: Dictionary) -> Dictionary:
 	var out := DEFAULTS.duplicate(true)
 	out.merge(settings, true)
-	for pair: Array in [["turbulence", TURBULENCE_DEFAULTS], ["field", FIELD_DEFAULTS], ["floor", FLOOR_DEFAULTS], ["walls", WALL_DEFAULTS], ["meander", MEANDER_DEFAULTS]]:
+	for pair: Array in [["turbulence", TURBULENCE_DEFAULTS], ["field", FIELD_DEFAULTS], ["floor", FLOOR_DEFAULTS], ["walls", WALL_DEFAULTS], ["meander", MEANDER_DEFAULTS], ["motion_blur", BLUR_DEFAULTS]]:
 		var full: Dictionary = pair[1].duplicate(true)
 		full.merge(out[pair[0]] if out[pair[0]] is Dictionary else {}, true)
 		out[pair[0]] = full
@@ -256,7 +289,9 @@ static func merged(settings: Dictionary) -> Dictionary:
 
 func set_time(t: float) -> void:
 	if _material != null:
-		_material.set_shader_parameter("time", t)
+		_material.set_shader_parameter("time", t + (_blur_offsets[0] if not _blur_offsets.is_empty() else 0.0))
+		for i in _blur.size():
+			_blur[i].set_shader_parameter("time", t + _blur_offsets[i + 1])
 	if _children != null:
 		_children.set_time(t)
 	if _wipe_material != null:
@@ -272,6 +307,8 @@ func prepared_count() -> int:
 func set_band_opacity(value: float) -> void:
 	if _material != null:
 		_material.set_shader_parameter("band_opacity", value)
+		for m in _blur:
+			m.set_shader_parameter("band_opacity", value)
 	if _children != null:
 		_children.set_band_opacity(value)
 
@@ -625,7 +662,7 @@ static func _sphere_dir(rng: RandomNumberGenerator) -> Vector2:
 # 子の粒の設定（親の環境の力を引き継ぎ、子の項目で上書きする）。
 func _child_settings(kids: Dictionary) -> Dictionary:
 	var out := {}
-	for key: String in ["gravity", "air_resistance", "wind_angle", "wind", "drift_x", "drift_y", "turbulence", "floor", "walls", "seed"]:
+	for key: String in ["gravity", "air_resistance", "wind_angle", "wind", "drift_x", "drift_y", "turbulence", "floor", "walls", "motion_blur", "seed"]:
 		out[key] = config[key]
 	out.seed = int(config.seed) + 977
 	for key: String in kids:
@@ -1152,7 +1189,7 @@ static func validate(settings: Variant) -> String:
 	var problem := _typed_problem(settings, DEFAULTS)
 	if not problem.is_empty():
 		return problem
-	for pair: Array in [["turbulence", TURBULENCE_DEFAULTS], ["field", FIELD_DEFAULTS], ["floor", FLOOR_DEFAULTS], ["walls", WALL_DEFAULTS], ["meander", MEANDER_DEFAULTS]]:
+	for pair: Array in [["turbulence", TURBULENCE_DEFAULTS], ["field", FIELD_DEFAULTS], ["floor", FLOOR_DEFAULTS], ["walls", WALL_DEFAULTS], ["meander", MEANDER_DEFAULTS], ["motion_blur", BLUR_DEFAULTS]]:
 		problem = _typed_problem(settings.get(pair[0], {}), pair[1])
 		if not problem.is_empty():
 			return problem
@@ -1169,6 +1206,10 @@ static func validate(settings: Variant) -> String:
 		return "壁の向きは %s のどれかです。" % ", ".join(WALL_SIDES)
 	if not _num(full.walls.left, -100000.0, 100000.0) or not _num(full.walls.right, -100000.0, 100000.0) or float(full.walls.left) >= float(full.walls.right):
 		return "壁は 左 < 右 の位置で指定してください。"
+	if not _num(full.motion_blur.samples, 1.0, MAX_BLUR_SAMPLES) or float(full.motion_blur.samples) != floorf(float(full.motion_blur.samples)) \
+			or not _num(full.motion_blur.shutter_angle, 0.0, 720.0) or not _num(full.motion_blur.shutter_phase, -360.0, 360.0) \
+			or not _num(full.motion_blur.fps, 1.0, 240.0):
+		return "動きのぶれは 回数 1〜%d、シャッターの角度 0〜720 度、開き始め -360〜360 度、fps 1〜240 で指定してください。" % MAX_BLUR_SAMPLES
 	if not _num(full.meander.direction, 0.0, 360.0) or not _num(full.meander.speed, 0.0, 100.0) or not _num(full.meander.frequency, 0.0, 30.0):
 		return "うろつきは 向き 0〜360 度、速さ 0〜100%、変わる速さ 0〜30 で指定してください。"
 	if full.spheres.size() > 2:
