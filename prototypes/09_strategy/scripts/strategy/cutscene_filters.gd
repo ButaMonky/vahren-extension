@@ -17,6 +17,7 @@ const DISPLACE := preload("res://shaders/cutscene_filter_displace.gdshader")
 const SHAPE := preload("res://shaders/cutscene_filter_shape.gdshader")
 const KEY := preload("res://shaders/cutscene_filter_key.gdshader")
 const LONG_SHADOW := preload("res://shaders/cutscene_filter_long_shadow.gdshader")
+const HALFTONE := preload("res://shaders/cutscene_filter_halftone.gdshader")
 
 const MAX_FILTERS := 16
 const MAX_PADDING := 512
@@ -79,6 +80,11 @@ const TYPES := {
 	# color_end を空にすると最後まで color のまま。fade は先へ行くほど薄くなる度合い、softness は遠い所のぼけ。
 	"long_shadow": {"mode": "directional", "angle": 135.0, "length": 300.0, "center_x": 50.0, "center_y": -50.0,
 		"color": "#000000ff", "color_end": "", "opacity": 60.0, "fade": 100.0, "softness": 0.0, "shadow_only": false},
+	# ハーフトーン。升ごとの値で点の大きさを変える。color を空にすると升の元の色で塗る。back_color を空にすると後ろは透明。
+	# source：luma（明るい所ほど大きい。invert で逆）・alpha・linear（from→to の直線）・radial（from を中心に to まで）。
+	"halftone": {"shape": "circle", "source": "luma", "spacing": 12.0, "angle": 0.0, "stagger": 0.0, "offset_x": 0.0, "offset_y": 0.0,
+		"speed_x": 0.0, "speed_y": 0.0, "min_size": 0.0, "max_size": 100.0, "ring_width": 35.0, "contrast": 1.0, "invert": false,
+		"from_x": 50.0, "from_y": 0.0, "to_x": 50.0, "to_y": 100.0, "color": "#000000ff", "back_color": "", "inside_only": true, "over_original": false},
 }
 
 # 文字で選ぶ項目の選択肢。
@@ -91,6 +97,8 @@ const CHOICES := {
 	"pattern.pattern": ["stripes", "dots", "halftone"],
 	"wipe.kind": ["circle", "rect", "clock", "horizontal", "diagonal", "blinds"],
 	"long_shadow.mode": ["directional", "radial"],
+	"halftone.shape": ["circle", "square", "diamond", "ring", "line"],
+	"halftone.source": ["luma", "alpha", "linear", "radial"],
 }
 
 # 数値の範囲（検査用）。
@@ -108,6 +116,8 @@ const TYPE_RANGES := {
 	"invert.strength": [0.0, 100.0],
 	"long_shadow.length": [0.0, 4000.0],
 	"long_shadow.softness": [0.0, 100.0],
+	"halftone.spacing": [2.0, 400.0],
+	"halftone.contrast": [0.1, 10.0],
 }
 
 const RANGES := {
@@ -137,6 +147,9 @@ const RANGES := {
 	"similarity": [0.0, 100.0], "spill": [0.0, 100.0], "top": [0.0, 8000.0], "bottom": [0.0, 8000.0], "left": [0.0, 8000.0], "right": [0.0, 8000.0],
 	"progress": [0.0, 100.0], "blinds": [1.0, 200.0], "rate": [0.1, 240.0], "distance": [-500.0, 500.0],
 	"fade": [0.0, 100.0],
+	"stagger": [0.0, 100.0], "offset_x": [-100000.0, 100000.0], "offset_y": [-100000.0, 100000.0],
+	"speed_x": [-10000.0, 10000.0], "speed_y": [-10000.0, 10000.0], "min_size": [0.0, 400.0], "max_size": [0.0, 400.0],
+	"ring_width": [1.0, 100.0], "from_x": [-100.0, 200.0], "from_y": [-100.0, 200.0], "to_x": [-100.0, 200.0], "to_y": [-100.0, 200.0],
 }
 
 var output: Texture2D
@@ -555,6 +568,28 @@ func _build_filter(index: Dictionary, input: SubViewport) -> SubViewport:
 				m.set_shader_parameter("fade", float(v.fade) / 100.0)
 				m.set_shader_parameter("softness", float(v.softness) / 100.0 * 0.5)
 				m.set_shader_parameter("shadow_only", bool(v.shadow_only)))
+		"halftone":
+			return _step(input, HALFTONE, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				_area(m)
+				m.set_shader_parameter("shape", maxi(CHOICES["halftone.shape"].find(v.shape), 0))
+				m.set_shader_parameter("source", maxi(CHOICES["halftone.source"].find(v.source), 0))
+				m.set_shader_parameter("spacing", maxf(float(v.spacing), 2.0))
+				m.set_shader_parameter("angle", float(v.angle))
+				m.set_shader_parameter("stagger", float(v.stagger) / 100.0)
+				m.set_shader_parameter("offset", Vector2(float(v.offset_x) + float(v.speed_x) * float(v._time), float(v.offset_y) + float(v.speed_y) * float(v._time)))
+				m.set_shader_parameter("min_size", float(v.min_size) / 100.0)
+				m.set_shader_parameter("max_size", float(v.max_size) / 100.0)
+				m.set_shader_parameter("ring_width", float(v.ring_width) / 100.0)
+				m.set_shader_parameter("contrast", float(v.contrast))
+				m.set_shader_parameter("invert", bool(v.invert))
+				m.set_shader_parameter("grad_from", Vector2(float(v.from_x), float(v.from_y)) / 100.0)
+				m.set_shader_parameter("grad_to", Vector2(float(v.to_x), float(v.to_y)) / 100.0)
+				m.set_shader_parameter("use_color", v.color is Color)
+				if v.color is Color:
+					m.set_shader_parameter("dot_color", v.color)
+				m.set_shader_parameter("back_color", v.back_color if v.back_color is Color else Color(0, 0, 0, 0))
+				m.set_shader_parameter("inside_only", bool(v.inside_only))
+				m.set_shader_parameter("over_original", bool(v.over_original)))
 	return input
 
 
@@ -612,7 +647,7 @@ static func values_at(filter: Dictionary, time: float) -> Dictionary:
 	for key: String in values:
 		if values[key] is String and String(values[key]).begins_with("#"):
 			values[key] = Color(values[key])
-		elif (key == "color" or key == "color_end") and values[key] is String:
+		elif (key == "color" or key == "color_end" or key == "back_color") and values[key] is String:
 			values[key] = ""
 	return values
 
