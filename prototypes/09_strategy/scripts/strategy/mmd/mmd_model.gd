@@ -72,6 +72,25 @@ func update_pose() -> void:
 	solver.write_to(skeleton, scale_factor)
 
 
+# VMD（動き）の frame（30 フレーム = 1 秒）の姿勢・表情・IK の入り切りを当てる。
+func apply_vmd(vmd: RefCounted, frame: float) -> void:
+	solver.clear_pose()
+	for bone_name: String in vmd.bones:
+		var value: Variant = vmd.sample_bone(bone_name, frame)
+		if value != null:
+			solver.set_bone_by_name(bone_name, value[0], value[1])
+	for morph_name: String in vmd.morphs:
+		_morph_weights[morph_name] = vmd.sample_morph(morph_name, frame)
+	var ik: Dictionary = vmd.sample_ik(frame).ik
+	solver.ik_enabled.clear()
+	for ik_name: String in ik:
+		var index: int = solver.find_bone(ik_name)
+		if index >= 0:
+			solver.ik_enabled[index] = ik[ik_name]
+	_apply_morphs()
+	update_pose()
+
+
 # VPD（ポーズのファイル）を読んで当てる。見つからなかった骨・表情の名前を返す。
 func apply_vpd(path: String) -> Dictionary:
 	var pose := Vpd.load_file(path)
