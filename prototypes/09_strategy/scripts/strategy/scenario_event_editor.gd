@@ -517,6 +517,8 @@ func _dialogue_editor(node: Dictionary) -> void:
 	if not people.has(selected):
 		people[selected] = "見つからない人材（%s）" % selected
 	var pick := _picker("話し手の選び方", people, selected, func(id: String):
+		if id != line.get("person", ""):
+			line.erase("expression")
 		if id.is_empty():
 			line.erase("person")
 		else:
@@ -538,6 +540,7 @@ func _dialogue_editor(node: Dictionary) -> void:
 			order.set_item_text(_dialogue_index, _dialogue_row_name(line, _dialogue_index))
 			if not node.has("lines"):
 				node.speaker = value).name = &"ScenarioDialogueFreeName"
+	_dialogue_portrait(line)
 	_multiline("会話", line.text, func(value: String):
 		line.text = value
 		order.set_item_tooltip(_dialogue_index, value)
@@ -556,6 +559,34 @@ func _dialogue_editor(node: Dictionary) -> void:
 		lines.remove_at(_dialogue_index)
 		_rebuild()
 		_changed()).disabled = lines.size() <= 1
+
+
+# 台詞から人材の顔を参照するので、配布作品にも同じ素材を一つだけ入れる。
+func _dialogue_portrait(line: Dictionary) -> void:
+	var person := Flow.dialogue_person(line, scenario)
+	var portraits: Dictionary = person.get("portraits", {})
+	if portraits.is_empty():
+		return
+	var options := {"": "基本"}
+	var names := portraits.keys()
+	names.sort()
+	for key: String in names:
+		if key != "default":
+			options[key] = key
+	var current := String(line.get("expression", ""))
+	if not options.has(current):
+		options[current] = "%s（未登録）" % current
+	if options.size() > 1:
+		_picker("表情", options, current, func(key: String):
+			if key.is_empty():
+				line.erase("expression")
+			else:
+				line.expression = key).name = &"ScenarioDialogueExpression"
+	_picker("顔の位置", {"left": "左", "right": "右"}, line.get("portrait_side", "left"), func(side: String):
+		if side == "left":
+			line.erase("portrait_side")
+		else:
+			line.portrait_side = side).name = &"ScenarioDialoguePortraitSide"
 
 
 func _dialogue_row_name(line: Dictionary, index: int) -> String:

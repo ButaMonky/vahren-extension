@@ -1091,7 +1091,7 @@ func _build_author_menu(layout: VBoxContainer) -> void:
 		["元に戻す", _change_map_history.bind(false)], ["やり直す", _change_map_history.bind(true)],
 	])
 	_author_menu(bar, "StrategyDataMenu", "データ", [
-		["勢力…", _open_factions], ["人材…", _open_people], ["人材の動き…", _open_person_motion],
+		["勢力…", _open_factions], ["人材…", _open_people], ["人材の動き…", _open_person_motion], ["人材の顔…", _open_person_portraits],
 		["兵種と配属…", _open_unit_roster], ["装備…", _open_equipment],
 		["技を作る…", _open_combat_skills], ["効果を作る…", _open_effects],
 	])
@@ -1497,6 +1497,18 @@ func _resume_person_after_combat_skill(window: Window, person_id: String) -> voi
 		window.resume_person(person_id)
 
 
+func _open_person_portraits() -> void:
+	var people: Array = doc.data.get("persons", [])
+	if people.is_empty():
+		_status.text = "このシナリオには人材がいません。"
+		return
+	var window := preload("scenario_person_portrait_editor.gd").new()
+	window.people = people
+	window.portraits_changed.connect(mark_dirty)
+	add_child(window)
+	window.popup_centered()
+
+
 func _open_person_motion() -> void:
 	var people: Array = doc.data.get("persons", [])
 	if people.is_empty():
@@ -1686,7 +1698,7 @@ func _go_to_project_issue(issue: Dictionary) -> void:
 					scroll.ensure_control_visible.call_deferred(_battle_switch_picker)
 				elif issue.route == "repair_embedded":
 					_open_asset_repair(issue)
-		"repair_event", "repair_rig", "repair_background", "repair_faction":
+		"repair_event", "repair_rig", "repair_background", "repair_faction", "repair_person_portrait":
 			_open_asset_repair(issue)
 		"new_base": set_action("add")
 		"faction": _open_factions(id)
