@@ -13,6 +13,7 @@ var launch: Callable
 var work := {}
 
 var _work_status: Label
+var _leader_heading: Label
 var _direction: OptionButton
 var _teams: Array[Dictionary] = []
 var _totals: Label
@@ -70,8 +71,12 @@ func _ready() -> void:
 	grid.add_theme_constant_override("h_separation", 12)
 	grid.add_theme_constant_override("v_separation", 8)
 	box.add_child(grid)
-	for caption in ["陣営", "隊長", "兵の兵種", "兵数（隊長を除く）"]:
-		grid.add_child(_label(caption))
+	_leader_heading = _label("隊長の兵種")
+	_leader_heading.name = "TrialLeaderHeading"
+	grid.add_child(_label("陣営"))
+	grid.add_child(_leader_heading)
+	grid.add_child(_label("兵の兵種"))
+	grid.add_child(_label("兵数（隊長を除く）"))
 	_add_team(grid, "攻め", "TrialAttack", 0)
 	_add_team(grid, "守り", "TrialDefend", 1)
 	_extra_box = VBoxContainer.new()
@@ -263,6 +268,7 @@ func _open_work(path: String) -> void:
 	work = Loader.test_battle_work(document.data)
 	units = Loader.units_for(work)
 	var count: int = work.get("persons", []).size()
+	_leader_heading.text = "隊長（兵種・人材）" if count > 0 else "隊長の兵種"
 	_work_status.text = "%s（人材 %d人）" % [document.data.get("name", path.get_file()), count]
 	_work_status.tooltip_text = path
 	for entry: Dictionary in _teams + _extras:
