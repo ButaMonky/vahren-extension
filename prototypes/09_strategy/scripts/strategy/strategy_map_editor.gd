@@ -509,8 +509,8 @@ func _refresh() -> void:
 		name_field.text_submitted.connect(func(_text: String): name_field.release_focus())
 		if _focus_name_once:
 			_focus_name_once = false
-			name_field.call_deferred("grab_focus")
-			name_field.call_deferred("select_all")
+			name_field.grab_focus()
+			name_field.select_all()
 		_region_field(base)
 		_options("形", {"castle": "城", "fort": "砦", "town": "町", "village": "村"},
 			String(base.get("kind", "town")), _set_base_kind.bind(base))
