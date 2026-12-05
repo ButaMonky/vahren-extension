@@ -124,6 +124,7 @@ var _battle_person_slots := {}
 var _reserves := {}
 var _arrived_reserves := {}
 var scripted_squad_holds := {}  # 攻城AIにも適用する台本の待機。
+var player_locked_squads := {}
 var _initial_squad_count := 0
 var awakening_types := {}
 var _scripted_skill_types := {} # [術者の現在の兵種番号, 作品の技ID] → 発技だけに使う型。
@@ -648,6 +649,7 @@ func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmic
 	_reserves.clear()
 	_arrived_reserves.clear()
 	scripted_squad_holds.clear()
+	player_locked_squads.clear()
 	var requested: Dictionary = GimmickRunner.reserve_requests(p_gimmicks, map.areas) if native.has_method("deploy_reserve") else {}
 	var counts := {}
 	if not requested.is_empty():
@@ -844,6 +846,20 @@ func set_person_hold(person: String, on: bool) -> void:
 	else:
 		scripted_squad_holds.erase(squad)
 	native.set_squad_hold(squad, on)
+
+
+# 出撃時の人材IDで部隊を指定する。隊長が交代した後も同じ部隊に操作権を戻せる。
+func set_person_control(person: String, allow: bool) -> void:
+	var squads: Array = _battle_person_slots.get(person, [])
+	if squads.size() != 1:
+		return
+	var squad: int = squads[0]
+	if squad >= squad_alive.size() or squad_alive[squad] == 0:
+		return
+	if allow:
+		player_locked_squads.erase(squad)
+	else:
+		player_locked_squads[squad] = true
 
 
 # 追従は本人同士を指定し、攻撃命令と区別する。
@@ -1559,12 +1575,16 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 
 
 func order_move(squad_id: int, p: Vector2) -> void:
+	if player_locked_squads.has(squad_id):
+		return
 	native.order_move(squad_id, p)
 	order_log.append([tick, squad_id, "move", p])
 	_pull()
 
 
 func order_attack(squad_id: int, target: int) -> void:
+	if player_locked_squads.has(squad_id):
+		return
 	native.order_attack(squad_id, target)
 	order_log.append([tick, squad_id, "attack", target])
 	_pull()
@@ -1797,6 +1817,8 @@ func capture_checkpoint() -> PackedByteArray:
 		payload.reserve_arrivals = _arrived_reserves.duplicate()
 	if not scripted_squad_holds.is_empty():
 		payload.scripted_squad_holds = scripted_squad_holds.keys()
+	if not player_locked_squads.is_empty():
+		payload.player_locked_squads = player_locked_squads.keys()
 	var bytes := var_to_bytes(payload)
 	if bytes.size() > CHECKPOINT_LIMIT - 32:
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
@@ -1850,6 +1872,9 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var held: Variant = state.get("scripted_squad_holds", [])
 	if not held is Array:
 		return _checkpoint_error("保存された部隊の待機状態を読めません。")
+	var locked: Variant = state.get("player_locked_squads", [])
+	if not locked is Array:
+		return _checkpoint_error("保存された部隊の操作権を読めません。")
 	var relink: bool = not _checkpoint_route.is_empty() and _checkpoint_route[-1].size() == 4
 	if state.version == 1:
 		if not structures.list.is_empty() or not scenery.list.is_empty():
@@ -1872,8 +1897,9 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 			return _checkpoint_error("待機中の開始条件を読み直せません。")
 		monitors.append({"data": program, "delay": row[1], "monitor": monitor,
 			"area": String(trigger.get("area", "")), "object": String(trigger.get("object", ""))})
+	var restored_locks := {}
 	# ここまで実行中の地図は変えない。C++ 側も成功した場合だけ状態を入れ替える。
-	if not structures.list.is_empty() or relink or not _reserves.is_empty() or not held.is_empty():
+	if not structures.list.is_empty() or relink or not _reserves.is_empty() or not held.is_empty() or not locked.is_empty():
 		# 保存された部隊と物の対応も、実行中の戦闘へ入れる前に確かめる。
 		var probe = ClassDB.instantiate("BattleNative")
 		if not probe.restore_checkpoint(state.native):
@@ -1885,12 +1911,17 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		var count: int = probe.get_squad_state().size() / 4
 		if held.size() > count or held.any(func(id): return not _checkpoint_index(id, count)):
 			return _checkpoint_error("保存された部隊の待機先を読めません。")
+		for squad: Variant in locked:
+			if not _checkpoint_index(squad, count) or restored_locks.has(squad):
+				return _checkpoint_error("保存された操作権の部隊を読めません。")
+			restored_locks[squad] = true
 	if not native.restore_checkpoint(state.native):
 		return _checkpoint_error("保存された部隊・移動・技の状態を読めません。")
 	scripted_squad_holds.clear()
 	for squad: int in held:
 		scripted_squad_holds[squad] = true
 		native.set_squad_hold(squad, true)
+	player_locked_squads = restored_locks
 	_restore_reserve_arrivals(arrivals)
 	map.heights = state.height
 	map.terrain.assign(state.terrain)
@@ -2074,6 +2105,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	stage_events._scheduled = candidate.stage_events._scheduled
 	siege.plans = candidate.siege.plans
 	scripted_squad_holds = candidate.scripted_squad_holds
+	player_locked_squads = candidate.player_locked_squads
 	_restore_reserve_arrivals(candidate._arrived_reserves)
 	_finish_checkpoint_restore()
 

@@ -445,6 +445,15 @@ func _update_hud() -> void:
 		back + "[Space] 一時停止　[1][2][3] 速さ　[R] やり直し　[N] 別の種　[ホイール] 拡大縮小　[中ドラッグ / WASD] 移動　[G] マス目　[Z] 影響範囲　[Tab 押している間] 木を薄く") % [
 		sim.map.name, state, floori(seconds / 60.0), seconds % 60, sim.tick * sim.dt, SPEEDS[speed_i], ZOOMS[zoom_i], _fps, _step_ms, view.sprite_ms, view.patch_ms, view.patch_count,
 		sim.alive_count(0), sim.alive_count(1), view.selected.size(), "入" if sim.auto_teams[PLAYER_TEAM] else "切"]
+	var locked := 0
+	var selected_locked := 0
+	for squad: int in sim.player_locked_squads:
+		if sim.squad_alive[squad] == 1 and sim.squad_team[squad] == PLAYER_TEAM:
+			locked += 1
+			if view.selected.has(squad):
+				selected_locked += 1
+	if locked > 0:
+		hud.text += "\n台本が操作中 %d 部隊（選択中 %d）" % [locked, selected_locked]
 
 
 func _apply_zoom() -> void:
@@ -599,7 +608,13 @@ func _select_all() -> void:
 func _command(wp: Vector2) -> void:
 	if view.selected.is_empty():
 		return
-	var ids: Array = view.selected.keys()
+	var ids: Array = []
+	for squad: int in view.selected:
+		if squad >= 0 and squad < sim.squad_n and sim.squad_alive[squad] == 1 \
+				and sim.squad_team[squad] == PLAYER_TEAM and not sim.player_locked_squads.has(squad):
+			ids.append(squad)
+	if ids.is_empty():
+		return
 	ids.sort()
 	var enemy := _unit_at(wp, 1 - PLAYER_TEAM)
 	if enemy >= 0:
