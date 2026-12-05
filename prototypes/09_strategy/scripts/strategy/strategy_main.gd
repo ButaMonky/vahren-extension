@@ -478,7 +478,8 @@ func _refresh_panel() -> void:
 		var txt := "%s%s  Lv%d  %s %d/%d  [%s]" % [p["name"], mark, int(p["level"]), core.troop_name(String(p["troop"])), int(p["troops"]), core.max_troops(p), fname]
 		var team := 0 if mine else 1
 		var troop_id := String(p["troop"]) if int(p["troops"]) > 0 else ""
-		var icon := _unit_chips.pair(core.unit_defs, String(p["leader"]), troop_id, team)
+		var portrait := String(p.get("portraits", {}).get("default", ""))
+		var icon := _unit_chips.pair(core.unit_defs, String(p["leader"]), troop_id, team, portrait)
 		var idx := person_list.add_item(txt, icon)
 		person_list.set_item_tooltip(idx, txt if contract.is_empty() else txt + "\n" + contract)
 		person_list.set_item_metadata(idx, p["id"])
