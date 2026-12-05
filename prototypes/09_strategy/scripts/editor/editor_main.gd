@@ -695,6 +695,7 @@ func _finish_map_input() -> void:
 
 # 別のタブへ移る直前のカメラ・地図・範囲・履歴をまとめて覚える。
 func _store_active_doc() -> void:
+	_show_check_problems([])
 	if doc_i >= 0:
 		_finish_map_input()
 		docs[doc_i].capture(self)
@@ -759,6 +760,7 @@ func close_tab(i: int, force := false) -> bool:
 
 # 地図・描画・履歴の参照を外し、閉じた地図に道具やパネルから触れない状態にする。
 func _show_empty_workspace() -> void:
+	_show_check_problems([])
 	split_view.reset()
 	doc_i = -1
 	current_path = ""
@@ -1091,7 +1093,7 @@ func _show_check_problems(probs: Array) -> void:
 	var panel = _ui.get_node_or_null("MapCheckProblems") if _ui != null else null
 	if probs.is_empty():
 		if panel != null:
-			panel.hide()
+			panel.clear_results()
 		return
 	if panel == null:
 		panel = preload("map_check_problems.gd").new()

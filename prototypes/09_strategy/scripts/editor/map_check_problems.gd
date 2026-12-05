@@ -31,7 +31,7 @@ func _ready() -> void:
 	close.name = "MapCheckProblemsClose"
 	close.text = "×"
 	close.tooltip_text = "閉じる（データ →「この地図」でもう一度見られます）"
-	close.pressed.connect(hide)
+	close.pressed.connect(clear_results)
 	head.add_child(close)
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(420, 0)
@@ -42,11 +42,21 @@ func _ready() -> void:
 	scroll.add_child(_list)
 
 
-func show_results(found: Array) -> void:
-	results = found
+func _clear_rows() -> void:
 	for child in _list.get_children():
 		_list.remove_child(child)
 		child.queue_free()
+
+
+func clear_results() -> void:
+	results = []
+	_clear_rows()
+	hide()
+
+
+func show_results(found: Array) -> void:
+	_clear_rows()
+	results = found
 	_title.text = "地図の検査：注意 %d 件（押すとその場所へ）" % found.size()
 	for r: Dictionary in found:
 		var row := Button.new()
@@ -69,6 +79,8 @@ func show_results(found: Array) -> void:
 
 # 項目の場所へ地図を動かす。動かし方は「この地図」の検査の結果と同じ。
 func focus(r: Dictionary) -> void:
+	if not visible or not results.has(r):
+		return
 	var mover := MapPanel.new()
 	mover.editor = editor
 	mover.focus(r)
