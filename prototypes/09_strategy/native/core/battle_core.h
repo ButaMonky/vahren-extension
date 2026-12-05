@@ -231,6 +231,9 @@ struct GroundFieldDef {
 	double duration = 0, interval = 0;
 	float atk_factor = 1;
 	int next_profile = -1;
+	float orbit_radius = 0;
+	double orbit_period = 0;
+	bool is_orbiting() const { return orbit_radius > 0; }
 };
 
 struct GroundFieldOption {
@@ -612,6 +615,9 @@ public:
 	int summon_cast_count() const { return pending_summons; }
 	const std::vector<AreaImpact> &area_impacts() const { return impacts; }
 	const std::vector<GroundField> &ground_fields() const { return fields; }
+	bool ground_field_visible(const GroundField &field) const {
+		return field.start_tick <= tick && (!field.def.is_orbiting() || (units[field.source].alive && in_map(field.center)));
+	}
 	// 台本で変更した後の絶対期限。従来の初期ルールは変えない。
 	int deadline_override = -1;
 	int deadline_ticks() const { return deadline_override < 0 ? rules.time_limit_ticks : deadline_override; }

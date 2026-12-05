@@ -113,6 +113,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
 	ClassDB::bind_method(D_METHOD("get_area_burst_pulses"), &BattleNative::get_area_burst_pulses);
 	ClassDB::bind_method(D_METHOD("get_ground_fields"), &BattleNative::get_ground_fields);
+	ClassDB::bind_method(D_METHOD("supports_orbiting_field"), &BattleNative::supports_orbiting_field);
 	ClassDB::bind_method(D_METHOD("get_summon_sources"), &BattleNative::get_summon_sources);
 	ClassDB::bind_method(D_METHOD("get_summon_casts"), &BattleNative::get_summon_casts);
 	ClassDB::bind_method(D_METHOD("get_facings"), &BattleNative::get_facings);
@@ -539,7 +540,20 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 		return {};
 	};
 	if (u.ranged) {
-		u.ground_field = read_field(t.get("ground_field", Variant()));
+		const Variant raw_field = t.get("ground_field", Variant());
+		u.ground_field = read_field(raw_field);
+		if (u.ground_field.duration > 0) {
+			const Dictionary field = raw_field;
+			const Variant orbit_radius = field.get("orbit_radius", 0);
+			const Variant orbit_period = field.get("orbit_period", 0);
+			if ((orbit_radius.get_type() == Variant::INT || orbit_radius.get_type() == Variant::FLOAT) &&
+					(orbit_period.get_type() == Variant::INT || orbit_period.get_type() == Variant::FLOAT) &&
+					(double)orbit_radius >= 0.5 && (double)orbit_radius <= 12 &&
+					(double)orbit_period >= 0.2 && (double)orbit_period <= 10) {
+				u.ground_field.orbit_radius = (float)orbit_radius;
+				u.ground_field.orbit_period = (double)orbit_period;
+			}
+		}
 	}
 	const double impact_delay = (double)t.get("impact_field_delay", 0);
 	if (u.homing.speed > 0 && impact_delay >= 0 && impact_delay <= 10) {
@@ -1102,7 +1116,7 @@ PackedFloat32Array BattleNative::get_area_burst_pulses() const {
 	return result;
 }
 
-// 設置者、固定した中心、半径、経過秒、設置時間、周期の7つで一件。
+// 設置者、現在の中心、半径、経過秒、設置時間、周期の7つで一件。
 PackedFloat32Array BattleNative::get_ground_fields() const {
 	const auto &fields = battle.ground_fields();
 	PackedFloat32Array result;
@@ -1110,7 +1124,7 @@ PackedFloat32Array BattleNative::get_ground_fields() const {
 	float *out = result.ptrw();
 	int visible = 0;
 	for (const vx::GroundField &field : fields) {
-		if (field.start_tick > battle.tick) continue;
+		if (!battle.ground_field_visible(field)) continue;
 		++visible;
 		*out++ = (float)field.source;
 		*out++ = field.center.x;
@@ -1325,7 +1339,7 @@ PackedInt32Array BattleNative::get_projectile_volley_cast_profiles() const {
 PackedInt32Array BattleNative::get_ground_field_cast_profiles() const {
 	PackedInt32Array out;
 	for (const auto &entry : battle.ground_fields()) {
-		if (entry.start_tick <= battle.tick) out.append(entry.cast_profile);
+		if (battle.ground_field_visible(entry)) out.append(entry.cast_profile);
 	}
 	return out;
 }
@@ -1520,7 +1534,7 @@ bool BattleNative::set_unit_type_on_hit_effect(int type, int def) {
 PackedByteArray BattleNative::get_ground_field_range_ends() const {
 	PackedByteArray result;
 	for (const vx::GroundField &field : battle.ground_fields()) {
-		if (field.start_tick <= battle.tick) result.push_back(field.range_end);
+		if (battle.ground_field_visible(field)) result.push_back(field.range_end);
 	}
 	return result;
 }
@@ -1528,7 +1542,7 @@ PackedByteArray BattleNative::get_ground_field_range_ends() const {
 PackedByteArray BattleNative::get_ground_field_channels() const {
 	PackedByteArray result;
 	for (const vx::GroundField &field : battle.ground_fields()) {
-		if (field.start_tick <= battle.tick) result.push_back(field.in_flight ? 2 : int(field.range_end));
+		if (battle.ground_field_visible(field)) result.push_back(field.in_flight ? 2 : int(field.range_end));
 	}
 	return result;
 }
@@ -1536,7 +1550,7 @@ PackedByteArray BattleNative::get_ground_field_channels() const {
 PackedInt32Array BattleNative::get_ground_field_chain_slots() const {
 	PackedInt32Array result;
 	for (const vx::GroundField &field : battle.ground_fields()) {
-		if (field.start_tick <= battle.tick) result.push_back(field.chain_option);
+		if (battle.ground_field_visible(field)) result.push_back(field.chain_option);
 	}
 	return result;
 }
@@ -1544,7 +1558,7 @@ PackedInt32Array BattleNative::get_ground_field_chain_slots() const {
 PackedInt32Array BattleNative::get_ground_field_slots() const {
 	PackedInt32Array result;
 	for (const vx::GroundField &field : battle.ground_fields()) {
-		if (field.start_tick <= battle.tick) result.push_back(field.option_slot);
+		if (battle.ground_field_visible(field)) result.push_back(field.option_slot);
 	}
 	return result;
 }

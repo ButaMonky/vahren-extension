@@ -77,6 +77,14 @@ const GROUND_FIELDS := [
 	["duration", "SkillGroundDuration", "地面に残る時間（秒）", 0.1, 20.0],
 	["interval", "SkillGroundInterval", "判定の間隔（秒）", 0.1, 5.0],
 ]
+const ORBIT_FIELDS := [
+	GROUND_FIELDS[0],
+	["radius", "SkillRadius", "判定範囲の半径（マス）", 0.25, 8.0],
+	["duration", "SkillGroundDuration", "周回する時間（秒）", 0.1, 20.0],
+	GROUND_FIELDS[3],
+	["orbit_radius", "SkillOrbitRadius", "周回の半径（マス）", 0.5, 12.0],
+	["orbit_period", "SkillOrbitPeriod", "一周の時間（秒）", 0.2, 10.0],
+]
 const FIELD_DEFAULTS := {"pulse_count": 1, "pulse_interval": Skill.PULSE_INTERVAL_DEFAULT,
 	"max_hits": Skill.PIERCING_HITS_DEFAULT, "max_bounces": Skill.RICOCHET_BOUNCES_DEFAULT,
 	"max_hops": Skill.CHAIN_HOPS_DEFAULT}
@@ -134,6 +142,9 @@ class SkillPreview extends Control:
 	var _arc_key: Array = []
 	var _arc_aim := Vector2.ZERO
 	var _arc_history: Array[Dictionary] = []
+	var _orbit_key: Array = []
+	var _orbit_history: Array[Dictionary] = []
+	var _orbit_pulse_times := PackedFloat64Array()
 	var _volley_flight: VolleyFlight
 	var _volley_flight_key: Array = []
 	var volley_cooldown_ticks := 0
@@ -244,6 +255,9 @@ class SkillPreview extends Control:
 		return float(windup_frame(float(data.duration))) / PREVIEW_TICK_RATE + 0.25
 
 	func ground_pulse_times() -> PackedFloat64Array:
+		if skill.has("orbit_radius"):
+			_sample_orbit()
+			return _orbit_pulse_times
 		var times := PackedFloat64Array()
 		var expiry := windup_frame(float(skill.duration))
 		var pulse := 0
@@ -257,6 +271,12 @@ class SkillPreview extends Control:
 	# 時刻を戻しても、範囲・今の判定・残り時間は同じ値になる。
 	func ground_sample() -> Dictionary:
 		var tick := floori(time * PREVIEW_TICK_RATE + 0.0001)
+		if skill.has("orbit_radius"):
+			_sample_orbit()
+			if _orbit_history.is_empty():
+				return {"live": false, "hit": -1, "recent": -1, "left": 0.0}
+			var last := _orbit_history.size() - 1
+			return _orbit_history[mini(tick, last)].merged({"left": float(maxi(0, last - tick)) / PREVIEW_TICK_RATE})
 		var expiry := windup_frame(float(skill.duration))
 		var live := tick < expiry
 		var pulse := floori((float(tick) / PREVIEW_TICK_RATE + 1e-7) / float(skill.interval))
@@ -333,6 +353,11 @@ class SkillPreview extends Control:
 	func _start_arc_preview() -> void:
 		_arc_aim = ARC_ORIGIN + Vector2(float(skill.reach), 0)
 		var board := Vector2i(ceili(_arc_aim.x + float(skill.radius)) + 4, 18)
+		var target := _arc_aim if float(skill.reach) >= 0.25 else _arc_aim + Vector2(0, 0.3)
+		_arc_battle = _single_cast_battle(ARC_ORIGIN, target, _arc_aim, board)
+
+	# 飛行と周回の下見で共通の、使用者と静止した相手のいる戦場を作る。
+	func _single_cast_battle(origin: Vector2, target: Vector2, aim: Vector2, board: Vector2i) -> Object:
 		var heights := PackedInt32Array()
 		var walk := PackedByteArray()
 		var costs := PackedInt32Array()
@@ -341,20 +366,20 @@ class SkillPreview extends Control:
 		costs.resize(heights.size())
 		walk.fill(1)
 		costs.fill(10)
-		_arc_battle = ClassDB.instantiate("BattleNative")
-		_arc_battle.set_map(board.x, board.y, heights, walk, costs, heights)
-		_arc_battle.set_rules({"tick_rate": ARC_RATE, "damage_random": 0.0})
-		var caster: int = _arc_battle.add_unit_type(Skill.apply({
+		var battle: Object = ClassDB.instantiate("BattleNative")
+		battle.set_map(board.x, board.y, heights, walk, costs, heights)
+		battle.set_rules({"tick_rate": ARC_RATE, "damage_random": 0.0})
+		var caster: int = battle.add_unit_type(Skill.apply({
 			"hp": 100, "atk": 10, "radius": 0.1, "speed": 0.0, "cooldown": 0.0}, skill))
-		var idle: int = _arc_battle.add_unit_type({"hp": 100, "radius": 0.1, "speed": 0.0, "range": 0.0})
-		_arc_battle.begin(9017)
-		_arc_battle.add_squad(0, caster, ARC_ORIGIN, Vector2.RIGHT)
-		var target := _arc_aim if float(skill.reach) >= 0.25 else _arc_aim + Vector2(0, 0.3)
-		_arc_battle.add_squad(1, idle, target, Vector2.LEFT)
-		_arc_battle.finish_setup()
-		_arc_battle.set_auto_team(0, false)
-		_arc_battle.set_auto_team(1, false)
-		_arc_battle.queue_person_skill_at(0, _arc_aim, -1)
+		var idle: int = battle.add_unit_type({"hp": 100, "radius": 0.1, "speed": 0.0, "range": 0.0})
+		battle.begin(9017)
+		battle.add_squad(0, caster, origin, Vector2.RIGHT)
+		battle.add_squad(1, idle, target, Vector2.LEFT)
+		battle.finish_setup()
+		battle.set_auto_team(0, false)
+		battle.set_auto_team(1, false)
+		battle.queue_person_skill_at(0, aim, -1)
+		return battle
 
 	# 古い戦闘ライブラリで落下弾を放物線として下見しない。
 	func _arc_preview_available() -> bool:
@@ -372,11 +397,11 @@ class SkillPreview extends Control:
 			_start_arc_preview()
 		var wanted := frame if frame >= 0 else floori(time * PREVIEW_TICK_RATE + 0.0001)
 		while _arc_history.size() <= wanted:
-			_arc_battle.step_author_lua(PackedByteArray(), Callable(), PackedByteArray(ARC_CASTERS), _allow_arc_once)
+			_arc_battle.step_author_lua(PackedByteArray(), Callable(), PackedByteArray(ARC_CASTERS), _allow_once)
 			_arc_history.append({"shots": _arc_battle.get_arc_shots(), "impacts": _arc_battle.get_area_impacts()})
 		return _arc_history[wanted]
 
-	func _allow_arc_once(_type: int, tick: int, _hp: float, _max_hp: float, _target_hp: Variant, _target_max: Variant) -> bool:
+	func _allow_once(_type: int, tick: int, _hp: float, _max_hp: float, _target_hp: Variant, _target_max: Variant) -> bool:
 		return tick == 1
 
 	func _draw_arc() -> void:
@@ -432,6 +457,66 @@ class SkillPreview extends Control:
 			label = "落下中　着弾地点の真上" if drop else "弾が飛行中"
 		draw_string(get_theme_default_font(), Vector2(14, floor_y + 19), "%.2f 秒　%s" % [time, label])
 		_draw_pulse_track(pulse_times(), area_preview_duration(skill), hitting, recent_pulse)
+
+	# 設定が変わったときだけ一度発動し、実戦から各コマの中心と判定を読む。
+	func _sample_orbit() -> void:
+		if not ClassDB.class_has_method("BattleNative", "supports_orbiting_field"):
+			return
+		var key := [skill.reach, skill.radius, skill.duration, skill.interval, skill.orbit_radius, skill.orbit_period]
+		if key == _orbit_key:
+			return
+		_orbit_key = key
+		_orbit_history.clear()
+		_orbit_pulse_times.clear()
+		var origin := Vector2(22.5, 22.5)
+		var battle := _single_cast_battle(origin, Vector2(2.5, 2.5), origin, Vector2i(45, 45))
+		var caster_flags := PackedByteArray(ARC_CASTERS)
+		var last_pulse := -PULSE_RECENT_TICKS - 1
+		for frame: int in range(windup_frame(float(skill.duration)) + 2):
+			battle.step_author_lua(PackedByteArray(), Callable(), caster_flags, _allow_once)
+			var fields: PackedFloat32Array = battle.get_ground_fields()
+			var impacts: PackedFloat32Array = battle.get_area_impacts()
+			var live := not fields.is_empty()
+			var hit := -1
+			if live and not impacts.is_empty():
+				hit = _orbit_pulse_times.size()
+				_orbit_pulse_times.append(float(frame) / PREVIEW_TICK_RATE)
+				last_pulse = frame
+			var recent := _orbit_pulse_times.size() - 1 if live and frame - last_pulse <= PULSE_RECENT_TICKS else -1
+			_orbit_history.append({"live": live, "hit": hit, "recent": recent,
+				"origin": battle.get_positions()[0], "center": Vector2(fields[1], fields[2]) if live else origin,
+				"radius": fields[3] if live else 0.0})
+			if not live:
+				break
+
+	# 使用者と動く判定範囲を上から見せ、実戦の判定時刻をコマ送りの帯に重ねる。
+	func _draw_orbit() -> void:
+		if not ClassDB.class_has_method("BattleNative", "supports_orbiting_field"):
+			draw_string(get_theme_default_font(), Vector2(14, 36), "この戦闘ライブラリでは周回する技を下見できません。")
+			return
+		var shown := ground_sample()
+		var height := size.y - PULSE_TRACK_HEIGHT
+		var center := Vector2(size.x * 0.5, (height - 25.0) * 0.5)
+		var radius := float(skill.orbit_radius)
+		var units_to_px := maxf(1.0, minf(size.x - 50.0, height - 60.0)) / (2.0 * (radius + float(skill.radius)))
+		draw_arc(center, radius * units_to_px, 0.0, TAU, 72, Color("#526b80"), 1.5, true)
+		draw_circle(center, 5.0, Color("#70a8e2"), true, -1.0, true)
+		var font := get_theme_default_font()
+		draw_string(font, center + Vector2(8, -8), "使用者", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("#a9ccef"))
+		var label := "周回する範囲が消滅"
+		if shown.live:
+			var field_center := center + (Vector2(shown.center) - Vector2(shown.origin)) * units_to_px
+			var extent := float(shown.radius) * units_to_px
+			var ink := Color("#ffe493") if int(shown.hit) >= 0 else Color("#89d8c3")
+			draw_circle(field_center, extent, Color(ink, 0.24), true, -1.0, true)
+			draw_circle(field_center, extent, ink, false, 2.0, true)
+			draw_circle(field_center, 3.0, ink, true, -1.0, true)
+			_draw_hit_guide(center, field_center, extent)
+			label = "第%d回　判定あり" % (int(shown.hit) + 1) if int(shown.hit) >= 0 else "使用者の周りを移動中"
+			label += "　残り %.2f 秒" % float(shown.left)
+		draw_string(font, Vector2(12, height - 9), "%.2f 秒　%s" % [time, label])
+		var expiry := float(_orbit_history.size() - 1) / PREVIEW_TICK_RATE
+		_draw_pulse_track(_orbit_pulse_times, ground_preview_duration(skill), shown.hit, shown.recent, expiry)
 
 	# 狙った点と半径は、最初の溜めから最後の発動まで同じ場所に残す。
 	func _draw_area(origin: Vector2) -> void:
@@ -1150,6 +1235,8 @@ class SkillPreview extends Control:
 
 	# 変化の理由・刻み・技が変わった場合だけ、下見の戦場を作り直す。
 	func volley_flight_frame() -> Dictionary:
+		if skill.has("orbit_radius") and not ClassDB.class_has_method("BattleNative", "supports_orbiting_field"):
+			return {}
 		var has_child: bool = (resolved_followups.has("child") or resolved_followups.has("child_ends")) \
 			and ClassDB.class_has_method("BattleNative", "get_homing_shot_children")
 		var has_fields: bool = resolved_followups.has("field_choices") and ClassDB.class_has_method("BattleNative", "get_ground_field_slots")
@@ -1343,7 +1430,10 @@ class SkillPreview extends Control:
 					_draw_area(origin)
 				return
 			"ground_field":
-				_draw_ground(origin)
+				if skill.has("orbit_radius"):
+					_draw_orbit()
+				else:
+					_draw_ground(origin)
 				return
 			"summon_wave":
 				_draw_summon()
@@ -1653,6 +1743,7 @@ func _add_skill_menu(parent: VBoxContainer) -> void:
 	_button(items, "放物線の弾を追加", _add_skill.bind("arc", "放物線の弾", _new_arc_skill))
 	_button(items, "落下弾を追加", _add_skill.bind("drop", "落下弾", _new_drop_skill)).name = &"SkillAddDrop"
 	_button(items, "地面に残る技を追加", _add_skill.bind("ground", "地面に残る技", Skill.ground_field))
+	_button(items, "周回する技を追加", _add_skill.bind("orbit", "周回する技", _new_orbit_skill)).name = &"SkillAddOrbit"
 	_button(items, "召喚を追加", _add_summon)
 	_button(items, "回復を追加", _add_skill.bind("heal", "回復", Skill.ally_heal))
 	for choice: Button in items.get_children():
@@ -1725,6 +1816,11 @@ func _new_arc_skill(name: String) -> Dictionary:
 # 着弾地点の真上で発生し、真下へ落ちる弾を作る。
 func _new_drop_skill(name: String) -> Dictionary:
 	return _new_arc_skill(name).merged({"arc_drop": true})
+
+
+# 使用者の周りを移動する周期判定を作る。
+func _new_orbit_skill(name: String) -> Dictionary:
+	return Skill.ground_field(name).merged({"orbit_radius": 3.0, "orbit_period": 2.0})
 
 
 # 作った技に、ほかの技と重ならない参照用の名前を付ける。
@@ -2231,6 +2327,7 @@ func _show_skill(id: String) -> void:
 	var area: bool = skill.kind == "area_burst"
 	var repeating_area := area and not skill.has("arc_height")
 	var ground: bool = skill.kind == "ground_field"
+	var orbit := ground and skill.has("orbit_radius")
 	var summoning: bool = skill.kind == "summon_wave"
 	var chain: bool = skill.kind == "chain_shot"
 	var beam: bool = skill.kind == "instant_beam"
@@ -2242,7 +2339,7 @@ func _show_skill(id: String) -> void:
 		"ricochet_shot": fields = PROJECTILE_FIELDS + [RICOCHET_BOUNCES_FIELD]
 		"chain_shot": fields = CHAIN_FIELDS
 		"area_burst": fields = AREA_FIELDS if repeating_area else ARC_FIELDS
-		"ground_field": fields = GROUND_FIELDS
+		"ground_field": fields = ORBIT_FIELDS if orbit else GROUND_FIELDS
 		"summon_wave": fields = SUMMON_FIELDS
 		"ally_heal": fields = HEAL_FIELDS
 	for spec: Array in fields:
@@ -2521,7 +2618,7 @@ func _add_impact_followup_settings(grid: GridContainer, skill: Dictionary, previ
 	var fields: Array[String] = []
 	for id: String in ids:
 		var child: Dictionary = skills[id]
-		if child.get("kind") == "ground_field" and Skill.valid(child, _effect_catalog):
+		if child.get("kind") == "ground_field" and not child.has("orbit_radius") and Skill.valid(child, _effect_catalog):
 			fields.append(id)
 	var child_ids: Array[String] = []
 	for id: String in ids:
@@ -3602,9 +3699,10 @@ func _status() -> void:
 	_notice.text = "現在の攻撃：%s" % skill.get("name", "兵種の既定")
 	var selected: Dictionary = scenario.get("battle_skills", {}).get(_active, {})
 	var drop: bool = selected.get("arc_drop", false)
-	var method := Skill.native_method(String(selected.get("kind", "")), 1, selected.has("arc_height"), drop)
+	var orbit := selected.has("orbit_radius")
+	var method := Skill.native_method(String(selected.get("kind", "")), 1, selected.has("arc_height"), drop, orbit)
 	if not method.is_empty() and not ClassDB.class_has_method("BattleNative", method):
-		var kind := "落下弾" if drop else "この技"
+		var kind := "周回する技" if orbit else "落下弾" if drop else "この技"
 		_notice.text += "\nこの環境の戦闘機能では%sを試せません。" % kind
 	if selected.has("lunge") and not ClassDB.class_has_method("BattleNative", "supports_lunge_strike"):
 		_notice.text += "\nこの環境の戦闘では踏み込みなしの固定点攻撃になります。"

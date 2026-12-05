@@ -1101,8 +1101,9 @@ void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int pr
 		}
 	} else if (t.ground_field.duration > 0) {
 		const int expiry = tick + ground_field_ticks(t.ground_field.duration, rules.tick_rate);
+		const int cast_type = t.ground_field.is_orbiting() && profile < 0 ? u.type : profile;
 		fields.push_back({u.id, tick, expiry, tick, 0, point, t.ground_field,
-				GROUND_FIELD_SOURCE_EFFECT, false, false, -1, -1, 1, profile});
+				GROUND_FIELD_SOURCE_EFFECT, false, false, -1, -1, 1, cast_type});
 	} else if (t.summon_wave.unit_type >= 0 && u.summon_source < 0) {
 		if (u.summon_alive >= t.summon_wave.alive_cap) {
 			return;
@@ -1135,7 +1136,7 @@ void Battle::update_defeated_skill(Unit &source, const SkillCastGate &casts) {
 	const bool projectile = type.homing.speed > 0 || type.piercing.speed > 0 ||
 			type.ricochet.speed > 0 || type.chain.speed > 0;
 	const bool summon = type.summon_wave.unit_type >= 0;
-	if (type.ally_heal_amount > 0 || (!type.ranged && type.fixed_strike.duration > 0) ||
+	if (type.ally_heal_amount > 0 || type.ground_field.is_orbiting() || (!type.ranged && type.fixed_strike.duration > 0) ||
 			(!projectile && !summon && type.instant_beam.width <= 0 &&
 			 type.area_burst.windup <= 0 && type.ground_field.duration <= 0)) return;
 	Unit *target = order->target < 0 ? nullptr : &units[order->target];
@@ -2211,18 +2212,32 @@ void Battle::area_victims(Unit &source, Vec2 center, float radius, int excluded,
 	std::sort(victims.begin(), victims.end());
 }
 
-// 中心は設置時のまま。周期の刻みだけ、移動後の相手を番号順に判定する。
+// 設置技は中心を固定する。周回技は移動後の術者を基準に、発動からの時間で中心を決める。
 void Battle::advance_ground_fields() {
 	size_t kept = 0;
 	std::vector<int> victims;
 	std::vector<GroundField> expired;
 	for (GroundField field : fields) {
+		Unit &source = units[field.source];
+		const bool orbiting = field.def.is_orbiting();
+		if (orbiting) {
+			if (!source.alive) continue;
+			constexpr double TAU = 6.28318530717958647692;
+			const double angle = TAU * (tick - field.start_tick) / (field.def.orbit_period * rules.tick_rate);
+			const Vec2 offset(static_cast<float>(std::cos(angle)), static_cast<float>(std::sin(angle)));
+			field.center = source.pos + offset * field.def.orbit_radius;
+		}
+		const bool in_bounds = !orbiting || in_map(field.center);
 		if (tick >= field.expire_tick) {
-			if (field.def.next_profile >= 0) expired.push_back(field);
+			if (field.def.next_profile >= 0 && in_bounds) expired.push_back(field);
 			continue;
 		}
-		if (tick == field.next_tick) {
-			Unit &source = units[field.source];
+		const bool pulse = tick == field.next_tick;
+		if (pulse) {
+			const double elapsed = ++field.pulse_index * field.def.interval;
+			field.next_tick = std::max(tick + 1, field.start_tick + ground_field_ticks(elapsed, rules.tick_rate));
+		}
+		if (pulse && in_bounds) {
 			const float radius = field.def.radius;
 			area_victims(source, field.center, radius, -1, victims);
 			const float power = std::max(1.0f, types[field.cast_profile < 0 ? source.type : field.cast_profile].atk * source.m_atk * field.def.atk_factor);
@@ -2235,8 +2250,6 @@ void Battle::advance_ground_fields() {
 						| ((field.chain_option + 1) << HOMING_CHAIN_SLOT_SHIFT);
 				attack(source, units[id], true, field.def.atk_factor, flags, field.effect_override, field.cast_profile);
 			}
-			const double elapsed = ++field.pulse_index * field.def.interval;
-			field.next_tick = std::max(tick + 1, field.start_tick + ground_field_ticks(elapsed, rules.tick_rate));
 		}
 		fields[kept++] = field;
 	}

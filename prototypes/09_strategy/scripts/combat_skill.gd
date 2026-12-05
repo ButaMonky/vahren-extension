@@ -102,7 +102,7 @@ static func summon_unit_exists(unit_id: String, unit_defs: Dictionary) -> bool:
 
 
 # 古い戦闘機能でも、対応している技は引き続き使う。
-static func native_method(kind: String, pulse_count := 1, arc := false, drop := false) -> StringName:
+static func native_method(kind: String, pulse_count := 1, arc := false, drop := false, orbit := false) -> StringName:
 	match kind:
 		"homing_shot":
 			return &"get_homing_shots"
@@ -121,7 +121,7 @@ static func native_method(kind: String, pulse_count := 1, arc := false, drop := 
 				return &"get_arc_shots"
 			return &"set_area_burst_repeat" if pulse_count > 1 else &"get_area_bursts"
 		"ground_field":
-			return &"get_ground_fields"
+			return &"supports_orbiting_field" if orbit else &"get_ground_fields"
 		"summon_wave":
 			return &"get_summon_sources"
 		"ally_heal":
@@ -172,6 +172,9 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 			or not _within(value.arc_height, 1.0, 64.0) or not _whole_within(value.get("pulse_count", 1), 1, 1)):
 		return false
 	if value.has("arc_drop") and (not value.arc_drop is bool or not value.has("arc_height")):
+		return false
+	if (value.has("orbit_radius") or value.has("orbit_period")) and (value.get("kind") != "ground_field" \
+			or not _within(value.get("orbit_radius"), 0.5, 12.0) or not _within(value.get("orbit_period"), 0.2, 10.0)):
 		return false
 	var condition: Variant = value.get("cast_lua", "")
 	if not condition is String or (value.has("cast_lua")
@@ -342,7 +345,8 @@ static func _valid_mixed_settings(key: String, group: Dictionary) -> bool:
 
 
 static func usable_as_mixed(skill: Variant, effects: Dictionary) -> bool:
-	return skill is Dictionary and skill.get("kind") in ["ground_field", "homing_shot"] and valid(skill, effects)
+	return skill is Dictionary and skill.get("kind") in ["ground_field", "homing_shot"] \
+		and not skill.has("orbit_radius") and valid(skill, effects)
 
 
 static func valid_resolved_mixed(groups: Variant, effects: Dictionary) -> bool:
@@ -378,7 +382,7 @@ static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effec
 			var field: Variant = skills.get(id)
 			if not field is Dictionary:
 				return "派生先の設置技「%s」が見つかりません。" % id
-			if field.get("kind") != "ground_field" or not valid(field, effects):
+			if field.get("kind") != "ground_field" or field.has("orbit_radius") or not valid(field, effects):
 				return "派生先の「%s」は有効な設置技である必要があります。" % id
 	if skill.has("range_end_followup") and skill.get("impact_followup", {}).get("trigger", "hit") == "range_end":
 		return "射程切れの設置技が二重に指定されています。"
@@ -1050,6 +1054,9 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 				copy["ground_particles"] = skill.ground_particles.duplicate(true)
 			copy["ground_field"] = {"radius": skill.radius, "duration": skill.duration,
 				"interval": skill.interval}
+			if skill.has("orbit_radius"):
+				copy.ground_field["orbit_radius"] = skill.orbit_radius
+				copy.ground_field["orbit_period"] = skill.orbit_period
 		"ally_heal":
 			copy["ally_heal"] = {"amount": float(skill.amount)}
 		"summon_wave":
