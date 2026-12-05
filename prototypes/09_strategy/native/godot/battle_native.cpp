@@ -486,7 +486,9 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 						(double)fan >= 0 && (double)fan <= vx::PROJECTILE_VOLLEY_MAX_FAN_DEGREES) {
 					degrees = (double)fan;
 				}
-				u.projectile_volley = {windup, interval, recovery, (int)shots, degrees};
+				const Variant random = volley.get("fan_random", false);
+				const bool random_fan = degrees > 0 && random.get_type() == Variant::BOOL && (bool)random;
+				u.projectile_volley = {windup, interval, recovery, (int)shots, degrees, random_fan};
 			}
 		}
 	}
