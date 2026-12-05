@@ -33,6 +33,7 @@ var roads := {}               # id → つながった拠点の id の一覧
 var active_road_pairs: Array = []
 var _opened_roads: Array = []
 var _blocked_roads: Array = []
+var _added_roads: Array = []
 var _retreat_routes: Array = []
 var faction_relations: Array = []
 var timed_truces: Array = []  # [出撃する勢力, 相手の勢力, 出撃を再開できる月の round_no]
@@ -106,6 +107,7 @@ func new_game(p_seed: int) -> void:
 		person_order.append(np["id"])
 	_opened_roads.clear()
 	_blocked_roads.clear()
+	_added_roads.clear()
 	_retreat_routes = scenario.get("retreat_routes", []).duplicate(true)
 	faction_relations.clear()
 	timed_truces.clear()
@@ -125,7 +127,7 @@ func _build_roads() -> void:
 	var closed: Array = scenario.get("closed_roads", [])
 	for id in base_order:
 		roads[id] = []
-	for pair: Array in scenario["roads"]:
+	for pair: Array in road_pairs():
 		if _blocked_roads.has(pair) or not is_base_visible(pair[0]) or not is_base_visible(pair[1]): continue
 		var from: String = pair[0]
 		var to: String = pair[1]
@@ -154,6 +156,11 @@ func fortress_approach(from: String, to: String) -> bool:
 
 func is_road_active(from: String, to: String) -> bool:
 	return roads.get(from, []).has(to)
+
+
+# 初期地図と章で新設した道を、登録順に扱う。
+func road_pairs() -> Array:
+	return scenario["roads"] + _added_roads
 
 
 # 初めから開通待ちの道を除き、章の指定で閉じている道を返す。
@@ -203,11 +210,42 @@ func open_roads(requested: Array) -> String:
 static func road_access_problem(document: Dictionary, rows: Variant) -> String:
 	if not rows is Array:
 		return "道の開閉は一覧で指定してください。"
+	if rows.is_empty():
+		return ""
+	var declared: Array = document.get("roads", []).duplicate()
+	var sites := {}
 	for row: Variant in rows:
-		if not row is Array or row.size() != 3 or not row[2] is bool:
-			return "道の両端の拠点IDと、開通するかの真偽値を指定してください。"
-		if _road_index(document.get("roads", []), [row[0], row[1]]) < 0:
+		if not row is Array or row.size() != 3 or not row[0] is String or not row[1] is String:
+			return "道の両端に異なる拠点IDを指定してください。"
+		var pair := [row[0], row[1]]
+		var index := _road_index(declared, pair)
+		if row[2] is String and row[2] == "create":
+			if sites.is_empty():
+				sites = _road_sites(document)
+			var problem := _new_road_problem(pair, sites)
+			if not problem.is_empty():
+				return problem
+			if index < 0:
+				declared.append(pair)
+		elif not row[2] is bool:
+			return "道を開通するか、真偽値を指定してください。"
+		elif index < 0:
 			return "拠点「%s」と「%s」を結ぶ道が見つかりません。" % [row[0], row[1]]
+	return ""
+
+
+static func _road_sites(document: Dictionary) -> Dictionary:
+	var sites := {}
+	for site: Dictionary in document.get("bases", []):
+		sites[site.id] = site
+	return sites
+
+
+static func _new_road_problem(pair: Variant, sites: Dictionary) -> String:
+	if not pair is Array or pair.size() != 2 or not _route_pair_valid(pair, sites):
+		return "新しい道の両端に、作品内の異なる拠点IDを指定してください。"
+	if sites[pair[0]].get(HIDDEN_FORTRESS, false) or sites[pair[1]].get(HIDDEN_FORTRESS, false):
+		return "出現時に攻め口を選ぶ城の道は、作品の戦略地図に先に登録してください。"
 	return ""
 
 
@@ -219,7 +257,7 @@ func retreat_route_status() -> Dictionary:
 	return status
 
 
-static func _retreat_route_pair_valid(row: Array, base_ids: Dictionary) -> bool:
+static func _route_pair_valid(row: Array, base_ids: Dictionary) -> bool:
 	return row[0] is String and row[1] is String and row[0] != row[1] \
 		and base_ids.has(row[0]) and base_ids.has(row[1])
 
@@ -234,7 +272,7 @@ static func _retreat_route_changes_problem(sites: Array, rows: Variant) -> Strin
 		base_ids[site.id] = true
 	for row: Variant in rows:
 		if not row is Array or row.size() != 3 or not row[2] is bool \
-				or not _retreat_route_pair_valid(row, base_ids):
+				or not _route_pair_valid(row, base_ids):
 			return "退却専用路は異なる二つの拠点IDと、開くかどうかの真偽値を指定してください。"
 	return ""
 
@@ -279,8 +317,16 @@ func _apply_road_access(openings: Array, changes: Array) -> void:
 		if not _opened_roads.has(declared): _opened_roads.append(declared.duplicate())
 		var blocked := _road_index(_blocked_roads, pair)
 		if blocked >= 0: _blocked_roads.remove_at(blocked)
+	var declared := road_pairs()
 	for row: Array in changes:
-		var pair: Array = scenario.roads[_road_index(scenario.roads, [row[0], row[1]])]
+		var pair := [row[0], row[1]]
+		var existing := _road_index(declared, pair)
+		if row[2] is String and row[2] == "create":
+			if existing < 0:
+				_added_roads.append(pair)
+				declared.append(pair)
+			continue
+		pair = declared[existing]
 		var index := _road_index(closed, pair)
 		# 城の道は、開通待ちの登録よりも公開時の攻め口の指定が優先される。
 		var fortress: bool = bases[pair[0]].get(HIDDEN_FORTRESS, false) or bases[pair[1]].get(HIDDEN_FORTRESS, false)
@@ -979,7 +1025,8 @@ func can_target_faction(first: String, second: String) -> bool:
 
 # 自動で進む場面の変更は、一つでも誤りがあれば何も反映しない。
 func apply_world_changes(requested: Dictionary) -> String:
-	var problem := world_change_problem(scenario, bases.values(), requested, factions, persons.values(), rules, unit_defs)
+	var layout := scenario if _added_roads.is_empty() else scenario.merged({"roads": road_pairs()}, true)
+	var problem := world_change_problem(layout, bases.values(), requested, factions, persons.values(), rules, unit_defs)
 	if not problem.is_empty():
 		return problem
 	if requested.has("chapter_value_changes"):
@@ -1242,6 +1289,8 @@ func to_dict() -> Dictionary:
 		result["opened_roads"] = _opened_roads.duplicate(true)
 	if not _blocked_roads.is_empty():
 		result["blocked_roads"] = blocked_road_pairs()
+	if not _added_roads.is_empty():
+		result["added_roads"] = _added_roads.duplicate(true)
 	if _retreat_routes != scenario.get("retreat_routes", []):
 		result["retreat_routes"] = _retreat_routes.duplicate(true)
 	if not faction_relations.is_empty():
@@ -1316,7 +1365,7 @@ func from_dict(d: Dictionary) -> String:
 			return "保存した退却専用路の一覧を読めません。"
 		var links := {}
 		for row: Variant in saved_retreat_routes:
-			if not row is Array or row.size() != 2 or not _retreat_route_pair_valid(row, base_ids) or links.has(row):
+			if not row is Array or row.size() != 2 or not _route_pair_valid(row, base_ids) or links.has(row):
 				return "保存した退却専用路の拠点ID、方向、重複を確認してください。"
 			links[row] = true
 	var map_problem := _battlefield_problem(scenario, d.bases, selected)
@@ -1348,15 +1397,27 @@ func from_dict(d: Dictionary) -> String:
 	var route_problem := road_opening_problem(scenario, saved_roads)
 	if not route_problem.is_empty():
 		return route_problem
+	var saved_added: Variant = d.get("added_roads", [])
+	if not saved_added is Array:
+		return "新設した道の保存記録を読み込めません。"
+	var sites := _road_sites(scenario) if not saved_added.is_empty() else {}
+	var saved_all: Array = scenario.roads.duplicate()
+	for pair: Variant in saved_added:
+		var problem := _new_road_problem(pair, sites)
+		if not problem.is_empty():
+			return problem
+		if not base_ids.has(pair[0]) or not base_ids.has(pair[1]) or _road_index(saved_all, pair) >= 0:
+			return "新設した道の保存記録に、拠点の欠損または重複があります。"
+		saved_all.append(pair)
 	var saved_blocked: Variant = d.get("blocked_roads", [])
 	if not saved_blocked is Array:
 		return "封鎖した道の保存記録を読み込めません。"
 	var blocked: Array = []
 	for pair: Variant in saved_blocked:
-		var index := _road_index(scenario.get("roads", []), pair)
+		var index := _road_index(saved_all, pair)
 		if index < 0 or _road_index(blocked, pair) >= 0 or _road_index(saved_roads, pair) >= 0:
 			return "封鎖した道の保存記録に、未登録・重複・開通との矛盾があります。"
-		blocked.append(scenario.roads[index].duplicate())
+		blocked.append(saved_all[index].duplicate())
 	var saved_relations: Variant = d.get("faction_relations", [])
 	var relation_problem := faction_relation_problem(saved_relations, d.get("factions", []))
 	if not relation_problem.is_empty():
@@ -1422,6 +1483,7 @@ func from_dict(d: Dictionary) -> String:
 	story = d.get("story", {}).duplicate(true)
 	_opened_roads.clear()
 	_blocked_roads = blocked
+	_added_roads = saved_added.duplicate(true)
 	_retreat_routes = saved_retreat_routes.duplicate(true)
 	if saved_roads.is_empty():
 		_build_roads()

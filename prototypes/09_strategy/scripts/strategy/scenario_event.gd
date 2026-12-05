@@ -194,6 +194,12 @@ if effect then
         roads[#roads + 1] = {from, to}
         road_access[#road_access + 1] = {from, to, true}
     end
+    env.add_road = function(from, to)
+        if type(from) ~= "string" or type(to) ~= "string" then
+            error("add_road には道の両端の拠点IDを文字で指定してください", 2)
+        end
+        road_access[#road_access + 1] = {from, to, "create"}
+    end
     env.set_road_open = function(from, to, open)
         if type(from) ~= "string" or type(to) ~= "string" or type(open) ~= "boolean" then
             error("set_road_open には道の両端の拠点IDと true または false を指定してください", 2)
@@ -492,6 +498,9 @@ func _go(id: String) -> bool:
 		if world_state.is_valid():
 			var world: Dictionary = world_state.call()
 			facts["world"] = world if projected.is_empty() else world.merged(projected, true)
+			if not changes.road_access.is_empty():
+				var routes := _project_road_status(world, facts.world.get("base_visibility", {}), changes.road_access)
+				facts.world = facts.world.merged({"road_status": routes}, true)
 		if node.kind == "lua_effect":
 			if effect_id.is_empty():
 				effect_id = id
@@ -605,6 +614,7 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 	var fortification_values := {}
 	var battlefield_variants := {}
 	var base_visibility := {}
+	var special_road_bases := {}
 	var chapter_hidden := {}
 	var locations := {}
 	var person_units := {}
@@ -615,6 +625,8 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 	for base: Dictionary in bases:
 		owners[base.id] = base.get("owner", "")
 		base_visibility[base.id] = Core._base_is_visible(base)
+		if base.get(Core.HIDDEN_FORTRESS, false):
+			special_road_bases[base.id] = true
 		chapter_hidden[base.id] = bool(base.get(Core.CHAPTER_HIDDEN, false))
 		base_incomes[base.id] = int(base.get("income", 0))
 		garrison_capacities[base.id] = int(base.get("garrison_capacity", 0))
@@ -660,13 +672,30 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 		"person_factions": person_factions, "contract_months": contract_months, "road_status": road_status, "retreat_route_status": retreat_route_status,
 		"battlefield_variants": battlefield_variants, "base_incomes": base_incomes,
 		"base_visibility": base_visibility, "chapter_hidden": chapter_hidden, "chapter_values": chapter_values,
+		"special_road_bases": special_road_bases,
 		"garrison_capacities": garrison_capacities, "garrison_counts": garrison_counts,
 		"fortification_values": fortification_values, "person_units": person_units,
 		"person_economy_facts": Core.person_economy_facts(persons), "person_battle_skills": person_battle_skills,
 		"person_battle_bonuses": Core.person_battle_bonuses_facts(persons), "person_levels": Core.person_level_facts(persons)}
 
 
-# 宣言済みの道だけを渡す。公開した城への一方通行は方向ごとに読む。
+# 変更をまとめて反映する前にも、直後の条件から通常道を読めるようにする。
+static func _project_road_status(world: Dictionary, visibility: Dictionary, changes: Array) -> Dictionary:
+	var status: Dictionary = world.get("road_status", {}).duplicate(true)
+	var special: Dictionary = world.get("special_road_bases", {})
+	for row: Array in changes:
+		if special.has(row[0]) or special.has(row[1]):
+			continue
+		var from: Dictionary = status.get_or_add(row[0], {})
+		if row[2] is String and row[2] == "create" and from.has(row[1]):
+			continue
+		var available: bool = (row[2] is String or row[2]) and visibility.get(row[0], false) and visibility.get(row[1], false)
+		from[row[1]] = available
+		status.get_or_add(row[1], {})[row[0]] = available
+	return status
+
+
+# 宣言済みと章で新設した道を渡す。公開した城への一方通行は方向ごとに読む。
 static func road_facts(declared: Array, active: Dictionary) -> Dictionary:
 	var status := {}
 	for pair: Array in declared:

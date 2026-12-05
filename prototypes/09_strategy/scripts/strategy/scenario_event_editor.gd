@@ -491,6 +491,7 @@ func _battle_destination(node: Dictionary) -> void:
 # 変更の記述と次の場面を設定する。実データには通常プレイで適用する。
 func _effect_editor(node: Dictionary) -> void:
 	_label(_fields, "開通　open_road('拠点ID', '拠点ID')")
+	_label(_fields, "道の新設　add_road('拠点ID', '拠点ID')")
 	_label(_fields, "守備敗北時の撤退優先先　set_retreat_route('出発元ID', '撤退先ID', true / false)")
 	_label(_fields, "再開発　redevelop_town('拠点ID', '新しい表示名', 'city')")
 	_label(_fields, "外観　町 town ／ 市街 city ／ 砦 fort ／ 城 castle ／ 森 forest ／ 遺跡 ruin")
@@ -783,7 +784,7 @@ func _strategy_world(strategy: StrategyCore) -> Dictionary:
 	return Flow.world_facts(strategy.bases.values(), strategy.persons.values(),
 		{"year": strategy.year, "month": strategy.month, "season": strategy.season().get("id"), "round": strategy.round_no},
 		strategy.factions, strategy.faction_relations, strategy.timed_truces,
-		Flow.road_facts(strategy.scenario.roads, strategy.roads), strategy.chapter_values, strategy.retreat_route_status())
+		Flow.road_facts(strategy.road_pairs(), strategy.roads), strategy.chapter_values, strategy.retreat_route_status())
 
 
 # 変更を検査して下見に知らせる。作品の拠点や道は書き換えない。
@@ -815,16 +816,26 @@ func _preview_world_changes(changes: Dictionary) -> String:
 	if _preview_strategy == null and not changes.get("retreat_route_changes", []).is_empty():
 		return "撤退優先先を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and changes.get("road_access", []).size() > changes.get("roads", []).size():
-		return "道の開閉を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+		return "道の新設・開閉を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	var declared_roads: Array = _preview_strategy.road_pairs().duplicate() if _preview_strategy != null else []
 	var problem := _preview_strategy.apply_world_changes(changes) if _preview_strategy != null \
 		else StrategyCore.world_change_problem(scenario, scenario.get("bases", []), changes)
 	if not problem.is_empty():
 		return problem
 	var lines := PackedStringArray()
 	for row: Array in changes.get("road_access", []):
+		var operation := ""
+		if row[2] is String and row[2] == "create":
+			var pair := [row[0], row[1]]
+			if declared_roads.has(pair) or declared_roads.has([row[1], row[0]]):
+				operation = "登録済み"
+			else:
+				operation = "新設"
+				declared_roads.append(pair)
+		else:
+			operation = "開通" if row[2] else "封鎖"
 		lines.append("道路の下見　%s・%s（%s）" % [
-			_world_change_name("bases", row[0]), _world_change_name("bases", row[1]),
-			"開通" if row[2] else "封鎖"])
+			_world_change_name("bases", row[0]), _world_change_name("bases", row[1]), operation])
 	for row: Array in changes.get("retreat_route_changes", []):
 		lines.append("撤退優先先の下見　%s → %s（%s）" % [
 			_world_change_name("bases", row[0]), _world_change_name("bases", row[1]),
