@@ -1,6 +1,8 @@
 # 再生する場面と、プレイヤーの操作を待つ場面を同じ演出画面で渡す。
 extends Control
 
+const Cuts := preload("cutscene_sample.gd")
+
 signal changed(state: Dictionary)
 signal finished
 signal battle_requested(base: String)
@@ -8,6 +10,9 @@ signal battle_requested(base: String)
 const Flow := preload("scenario_event.gd")
 const Canvas := preload("cutscene_canvas.gd")
 const Composition := preload("cutscene_composition.gd")
+const Clock := preload("cutscene_clock.gd")
+const TEXT_CLICK_WAIT := "クリックで次へ"
+const TEXT_SKIP_SHOT := "演出を飛ばす"
 
 var flow := Flow.new()
 var preview := false
@@ -18,6 +23,9 @@ var _canvas: Control
 var _footer: VBoxContainer
 var _footer_margin: MarginContainer
 var _clock := 0.0
+var _stops := PackedFloat64Array()
+var _stop_state := Clock.State.new()
+var _continue: Button
 var _shot_active := false
 
 
@@ -48,7 +56,7 @@ func _ready() -> void:
 func begin(document: Dictionary, facts: Dictionary, previous := {}) -> bool:
 	_document = document
 	var ok := flow.resume(document, previous) if not previous.is_empty() else flow.start(document, facts)
-	_show_current()
+	_show_current(previous.get("shot_clock", {}))
 	return ok
 
 
@@ -56,10 +64,48 @@ func _process(delta: float) -> void:
 	if not _shot_active:
 		return
 	var length := float(flow.current().shot.duration)
-	_clock = minf(_clock + delta, length)
-	_canvas.seek(_clock, _clock < length)
-	if _clock >= length:
+	Clock.advance(_stop_state, _stops, length, delta)
+	_apply_clock()
+
+
+func _apply_clock() -> void:
+	_clock = _stop_state.t
+	var clock := {} if _stops.is_empty() else {
+		"e": _stop_state.e, "stops": _stops, "waits": _stop_state.waits,
+		"play_loops": _stop_state.waiting and not _stop_state.finished}
+	_canvas.seek(_clock, not _stop_state.waiting and not _stop_state.finished, clock)
+	if _stop_state.finished:
 		_advance()
+	elif not _stops.is_empty():
+		_continue.visible = _stop_state.waiting
+		_continue.modulate.a = 0.55 + 0.45 * absf(cos(_stop_state.e * TAU))
+		_emit_state()
+
+
+func _continue_shot() -> void:
+	if _shot_active and _stop_state.waiting:
+		Clock.release(_stop_state)
+		_apply_clock()
+
+
+func _input(event: InputEvent) -> void:
+	if _shot_active and _stop_state.waiting and event.is_action_pressed("ui_accept") and not event.is_echo():
+		get_viewport().set_input_as_handled()
+		_continue_shot()
+
+
+func _gui_input(event: InputEvent) -> void:
+	if _shot_active and _stop_state.waiting and event is InputEventMouseButton \
+			and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		accept_event()
+		_continue_shot()
+
+
+func _emit_state() -> void:
+	var state := {"event": _document.get("id", ""), "node": flow.current_id, "context": flow.context.duplicate(true)}
+	if _shot_active and not _stops.is_empty():
+		state.shot_clock = _stop_state.to_dict()
+	changed.emit(state)
 
 
 func _advance() -> void:
@@ -67,7 +113,7 @@ func _advance() -> void:
 	_show_current()
 
 
-func _show_current() -> void:
+func _show_current(resume_clock: Dictionary = {}) -> void:
 	var node := flow.current()
 	var was_playing := _shot_active
 	_shot_active = false
@@ -78,7 +124,9 @@ func _show_current() -> void:
 		_footer.remove_child(child)
 		child.queue_free()
 	_layout_footer(false)
-	changed.emit({"event": _document.get("id", ""), "node": flow.current_id, "context": flow.context.duplicate(true)})
+	_continue = null
+	if node.get("kind") != "shot" or not flow.problem.is_empty():
+		_emit_state()
 	if not flow.problem.is_empty():
 		_text(flow.problem)
 		_button("閉じる", func(): finished.emit())
@@ -92,15 +140,30 @@ func _show_current() -> void:
 			var origin := {"event": _document.get("id", ""), "node": node.id}
 			var resolved := Composition.resolve(node.shot, owner, origin)
 			if not resolved.problem.is_empty():
+				_emit_state()
 				_text(resolved.problem)
 				_button("次へ", _advance)
 				return
-			_canvas.present(resolved.shot)
+			var scene := Cuts.upgrade_layer_order(resolved.shot)
+			_canvas.present(scene)
 			_layout_footer(true)
-			_clock = 0.0
+			_stops = Clock.stop_times(resolved.shot)
+			_stop_state = Clock.State.new() if _stops.is_empty() else Clock.State.from_dict(resume_clock, float(resolved.shot.duration))
+			if _stop_state.next_stop < 0 or _stop_state.next_stop > _stops.size() \
+					or (_stop_state.waiting and _stop_state.next_stop == _stops.size()):
+				_stop_state = Clock.State.new()
 			_shot_active = true
 			set_process(true)
-			_button("次へ", _advance)
+			if not _stops.is_empty():
+				_continue = _button("▼", _continue_shot)
+				_continue.tooltip_text = TEXT_CLICK_WAIT
+				_button(TEXT_SKIP_SHOT, _advance)
+				Clock.advance(_stop_state, _stops, float(resolved.shot.duration), 0.0)
+				_apply_clock()
+			else:
+				_clock = 0.0
+				_button("次へ", _advance)
+				_emit_state()
 		"dialogue":
 			_text(String(node.get("speaker", "")), 23)
 			_text(node.text)
@@ -152,8 +215,8 @@ func _show_world_change_preview(notice: String) -> void:
 
 
 # 下見と実戦からの帰還で、同じ結果の分岐を使う。
-func resolve_battle(won: bool, withdrew := false, timed_out := false) -> void:
-	flow.resolve_battle(won, withdrew, timed_out)
+func resolve_battle(won: bool, withdrew := false, timed_out := false, signals: Array = []) -> void:
+	flow.resolve_battle(won, withdrew, timed_out, signals)
 	_show_current()
 
 
@@ -167,9 +230,10 @@ func _text(value: String, font_size := 20) -> void:
 	_footer.add_child(label)
 
 
-func _button(title: String, callback: Callable) -> void:
+func _button(title: String, callback: Callable) -> Button:
 	var b := Button.new()
 	b.text = title
 	b.custom_minimum_size.y = 36
 	b.pressed.connect(callback)
 	_footer.add_child(b)
+	return b

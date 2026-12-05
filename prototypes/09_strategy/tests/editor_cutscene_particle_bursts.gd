@@ -19,7 +19,7 @@ func _run() -> void:
 	emitter.merge({"speed": 540, "spread": 170, "angle": 30.0, "lifetime": 0.8}, true)
 	var shot := {"duration": 3.0, "tracks": [{"kind": "particle", "id": "bridge", "title": "橋の崩落と鐘",
 		"start": 0.0, "end": 3.0, "emitter": emitter, "properties": {"x": 900.0, "y": 650.0, "size": 44.0}}]}
-	var before := shot.duplicate(true)
+	var before := Cuts.upgrade_layer_order(shot).duplicate(true)
 	work.edit_shot(shot)
 	if not work.find_child("BurstFrame", true, false):
 		_press(work, "素材と時間")

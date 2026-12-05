@@ -126,7 +126,13 @@ func _curve_and_mask_history(workbench) -> void:
 	workbench.redo_edit()
 	_check(workbench._current().keys[curve_channel].size() == 1 and workbench.selected_key == 0,
 		"キーをやり直すと一つだけ復元し、編集欄で選ばれる")
-	var preset := workbench.find_child("MotionEasePreset", true, false) as OptionButton
+	workbench.seek(1.75)
+	_press(workbench._fields, "再生位置にキーを足す")
+	var key_list := workbench.find_child("StoryKeyList", true, false) as OptionButton
+	if key_list != null and key_list.item_count == 2:
+		key_list.select(0)
+		key_list.item_selected.emit(0)
+	var preset := workbench.find_child("StoryMotionMethod", true, false) as OptionButton
 	if not _check(preset != null and _choose(preset, "curve"), "キーの補間をベジェ曲線に変える"):
 		return
 	workbench.undo_edit()

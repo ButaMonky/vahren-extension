@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Flow := preload("scenario_event.gd")
+const StrategyCore := preload("core.gd")
 const Composition := preload("cutscene_composition.gd")
 const Equipment := preload("scenario_equipment.gd")
 const Skill := preload("res://scripts/combat_skill.gd")
@@ -256,6 +257,17 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 		if base.has("hidden_until_revealed") and (not base.hidden_until_revealed is bool \
 				or (base.hidden_until_revealed and base.get("kind") != "castle")):
 			return "拠点「%s」の初期非公開は城にだけ指定できます。" % base.id
+		var maps: Variant = base.get("maps", {})
+		if maps is Dictionary:
+			for slot: String in maps:
+				if slot.begins_with("chapter:"):
+					var path: Variant = maps[slot]
+					if not slot.trim_prefix("chapter:").is_valid_identifier() or not path is String or path.strip_edges().is_empty():
+						return "拠点「%s」の章用の戦場IDか地図を確認してください。" % base.id
+		if not StrategyCore.valid_fortification_percent(base.get("fortification_percent", 100)):
+			return "拠点「%s」の城壁・門の耐久割合を確認してください。" % base.id
+		if not StrategyCore.valid_garrison_capacity(base.get("garrison_capacity", 0)):
+			return "拠点「%s」の駐留上限を指定範囲内の整数で入力してください。" % base.id
 		var switch_problem := battle_switch_problem(base)
 		if not switch_problem.is_empty():
 			return switch_problem
@@ -281,6 +293,14 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 	for faction in value.factions:
 		if not faction is Dictionary or not _optional_base(faction, "capital", bases):
 			return "勢力の本拠地が見つかりません。"
+		if not faction.get("dormant", false) is bool:
+			return "勢力の休眠には true または false を指定してください。"
+		if faction.get("dormant", false):
+			if faction.get("neutral", false):
+				return "休眠勢力「%s」を中立にはできません。" % faction.get("id", "")
+			for base: Dictionary in value.bases:
+				if base.get("owner", "") == faction.get("id"):
+					return "休眠勢力「%s」は開始時に拠点「%s」を所有できません。" % [faction.id, base.id]
 	var skills: Variant = value.get("battle_skills", {})
 	if not skills is Dictionary:
 		return "戦闘の技の一覧が正しくありません。"
@@ -324,6 +344,15 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 	for person in value.persons:
 		if not person is Dictionary or not _optional_base(person, "base", bases):
 			return "人材の拠点が見つかりません。"
+		if not StrategyCore.valid_person_level(person.get("level", 1)):
+			return "人材「%s」の初期レベルを正の整数にしてください。" % person.get("name", person.get("id", ""))
+		var bonus_error := Equipment.bonuses_problem(person.get("battle_bonuses", {}))
+		if not bonus_error.is_empty():
+			return "人材「%s」：%s" % [person.get("name", person.get("id", "")), bonus_error]
+		for field: String in StrategyCore.PERSON_ECONOMY_LABELS:
+			if not StrategyCore.valid_person_money(person.get(field, 0)):
+				return "人材「%s」の初期%sは0〜10億の整数にしてください。" % [
+					person.get("name", person.get("id", "")), StrategyCore.PERSON_ECONOMY_LABELS[field]]
 		for field: String in ["leader", "troop"]:
 			if person.has(field) and (not person[field] is String or not unit_defs.has(person[field])):
 				var role := "隊長" if field == "leader" else "配下"

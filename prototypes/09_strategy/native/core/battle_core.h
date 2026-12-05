@@ -13,6 +13,7 @@
 #include <functional>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -99,12 +100,34 @@ struct HomingShot {
 	int source = 0, target = 0, launched = 0;
 	Vec2 pos;
 	float left = 0;
+	int child_type = -1;  // 派生した時点の兵種から子弾の設定を読む。
+	int child_slot = -1;
+	int chain_option = -1;
+	float chain_scale = 1;
+	int cast_profile = -1;
+};
+
+struct HomingChildOption {
+	HomingDef homing;
+	int effect = -1, next_profile = -1;
+};
+
+constexpr int HOMING_CHILD_LIMIT = 256;
+constexpr int HOMING_CHILD_OPTIONS = 8;
+constexpr int HOMING_CHILD_SLOT_SHIFT = 8;
+enum HomingChildMode { CHILD_ORDERED, CHILD_RANDOM, CHILD_TOGETHER };
+
+struct TerminalHomingChildren {
+	std::vector<HomingChildOption> options;
+	float power = 0;
+	int mode = CHILD_ORDERED;
 };
 
 constexpr int PIERCING_SHOT_MAX_HITS = 32;
 struct PiercingDef {
 	float speed = 0, distance = 0;
 	int max_hits = 3;
+	double rehit_distance = 0;
 };
 
 struct PiercingShot {
@@ -113,6 +136,8 @@ struct PiercingShot {
 	double traveled = 0;
 	int hit_count = 0;
 	std::array<int, PIERCING_SHOT_MAX_HITS> hit_ids{};
+	int cast_profile = -1;
+	std::unique_ptr<std::array<double, PIERCING_SHOT_MAX_HITS>> hit_distances;
 
 	Vec2 position() const { return origin + direction * (float)traveled; }
 };
@@ -126,6 +151,7 @@ struct InstantBeam {
 	Vec2 origin, direction;
 	double distance;
 	float width;
+	int cast_profile = -1;
 };
 
 // 線分と円が最初に触れる距離を返す。接触しなければ end より大きい値を返す。
@@ -142,6 +168,7 @@ struct RicochetShot {
 	int source, launched, bounces_left;
 	double x, y, distance_left;
 	Vec2 direction;
+	int cast_profile = -1;
 };
 
 constexpr int CHAIN_SHOT_MAX_HOPS = 8;
@@ -155,12 +182,19 @@ struct ChainShot {
 	Vec2 pos;
 	float left;
 	std::array<int, CHAIN_SHOT_MAX_HOPS + 1> hit_ids{};
+	int cast_profile = -1;
 };
 
 constexpr int PROJECTILE_VOLLEY_MAX_SHOTS = 8;
+constexpr double PROJECTILE_VOLLEY_MAX_FAN_DEGREES = 140.0;
+constexpr float PROJECTILE_VOLLEY_MAX_LAUNCH_STEP = 3.0f;
 struct ProjectileVolleyDef {
 	double windup = 0, interval = 0, recovery = 0;
 	int count = 0;
+	double fan_degrees = 0;
+	bool fan_random = false;
+	float move_percent = 0;
+	float launch_step = 0;
 };
 
 // 戦闘画面が発射の刻みを拾うための知らせ。弾の衝突や移動には使わない。
@@ -169,10 +203,15 @@ struct ProjectileLaunch {
 	int source;
 	ProjectileLaunchKind kind;
 	Vec2 position, facing;
+	int cast_profile = -1;
 };
 
 struct ProjectileVolley {
 	int target = -1, start_tick = -1, next_shot = -1, remaining = 0, recovery_end = -1;
+	Vec2 point{};
+	bool point_aim = false;
+	int cast_profile = -1;
+	bool active() const { return target >= 0 || point_aim; }
 };
 
 struct AreaBurstDef {
@@ -180,22 +219,79 @@ struct AreaBurstDef {
 	double windup = 0;
 	int pulse_count = 1;
 	double pulse_interval = 0;
+	float arc_height = 0;
+	bool arc_drop = false;
+};
+
+struct ArcShot {
+	int source, type, start_tick, impact_tick;
+	Vec2 origin, landing;
+	int start_height, end_height;
 };
 
 struct GroundFieldDef {
 	float radius = 0;
 	double duration = 0, interval = 0;
 	float atk_factor = 1;
+	int next_profile = -1;
+	float orbit_radius = 0;
+	double orbit_period = 0;
+	bool is_orbiting() const { return orbit_radius > 0; }
 };
 
+struct GroundFieldOption {
+	GroundFieldDef def;
+	int effect = -1;
+};
+struct GroundFieldGroup {
+	std::vector<GroundFieldOption> options;
+	double time = 0;
+	int mode = CHILD_ORDERED;
+};
 constexpr int GROUND_FIELD_SOURCE_EFFECT = -2;
 constexpr int IMPACT_FIELD_LIMIT = 256;
+
+struct MixedHomingGroup {
+	// 正は設置技、負は子弾。絶対値から1を引くと各候補欄の番号になる。
+	std::vector<int> order;
+	double interval = 0;
+	int mode = CHILD_ORDERED;
+};
+
+constexpr int HOMING_CHAIN_PROFILE_LIMIT = 16;
+constexpr int HOMING_CHAIN_OPTION_LIMIT = 128;
+constexpr int HOMING_CHAIN_DEPTH_LIMIT = 4;
+constexpr int HOMING_CHAIN_SLOT_SHIFT = 13;
+
+struct HomingChainOption {
+	GroundFieldDef field;
+	HomingDef homing;
+	float power = 1;
+	double delay = 0;
+	int effect = -1, next_profile = -1;
+};
+
+struct HomingChainGroup {
+	std::vector<int> options;
+	double interval = 0;
+	int mode = CHILD_ORDERED;
+};
+
+struct HomingChainProfile {
+	std::array<std::vector<HomingChainGroup>, 3> groups;
+};
 
 struct GroundField {
 	int source, start_tick, expire_tick, next_tick, pulse_index;
 	Vec2 center;
 	GroundFieldDef def;
 	int effect_override = GROUND_FIELD_SOURCE_EFFECT;
+	bool range_end = false;
+	bool in_flight = false;
+	int option_slot = -1;
+	int chain_option = -1;
+	float followup_power = 1;
+	int cast_profile = -1;
 };
 
 struct AreaImpact {
@@ -203,6 +299,7 @@ struct AreaImpact {
 	float radius = 0, damage = 0;
 	int area_caster = -1;  // 範囲技の術者。それ以外は -1。
 	bool homing_splash = false;
+	int cast_profile = -1;
 };
 
 struct SummonWave {
@@ -223,6 +320,58 @@ struct UnitType {
 	GroundFieldDef impact_field;
 	double impact_field_delay = 0;
 	int impact_field_effect = -1;
+	bool impact_field_on_range_end = false;
+	GroundFieldDef range_end_field;
+	double range_end_field_delay = 0;
+	int range_end_field_effect = -1;
+	std::array<GroundFieldGroup, 3> field_groups;
+	std::array<MixedHomingGroup, 3> mixed_homing;
+	GroundFieldDef flight_field;
+	double flight_field_interval = 0;
+	int flight_field_effect = -1;
+	HomingDef homing_child;
+	double homing_child_interval = 0;
+	float homing_child_power = 0;
+	int homing_child_effect = -1;
+	int homing_child_next_profile = -1;
+	std::vector<HomingChildOption> homing_child_options;
+	int homing_child_mode = CHILD_ORDERED;
+	std::array<TerminalHomingChildren, 2> terminal_children;
+	std::vector<HomingChainProfile> chain_profiles;
+	std::vector<HomingChainOption> chain_options;
+	bool valid_homing_chain() const;
+	bool has_ground_expiry() const;
+
+	bool valid_mixed_homing(int channel) const {
+		const MixedHomingGroup &group = mixed_homing[channel];
+		if (group.order.empty()) return true;
+		if (homing.speed <= 0 || group.order.size() > HOMING_CHILD_OPTIONS
+				|| group.mode < CHILD_ORDERED || group.mode > CHILD_TOGETHER
+				|| !(channel == 2 ? group.interval >= 0.1 && group.interval <= 10 : group.interval == 0)) return false;
+		const int children = (int)(channel == 2 ? homing_child_options.size() : terminal_children[channel].options.size());
+		const int fields = (int)field_groups[channel].options.size();
+		std::array<bool, 2 * HOMING_CHILD_OPTIONS + 1> seen{};
+		for (int entry : group.order) {
+			if (entry == 0 || entry < -children || entry > fields
+					|| entry < -HOMING_CHILD_OPTIONS || entry > HOMING_CHILD_OPTIONS
+					|| seen[entry + HOMING_CHILD_OPTIONS]) return false;
+			seen[entry + HOMING_CHILD_OPTIONS] = true;
+		}
+		return true;
+	}
+
+	const HomingChildOption *child_option(int encoded_slot) const {
+		if (encoded_slot < 0 || encoded_slot >= 3 * HOMING_CHILD_OPTIONS) return nullptr;
+		const int route = encoded_slot / HOMING_CHILD_OPTIONS;
+		const auto &options = route == 0 ? homing_child_options : terminal_children[route - 1].options;
+		const int slot = encoded_slot % HOMING_CHILD_OPTIONS;
+		return slot < (int)options.size() ? &options[slot] : nullptr;
+	}
+	float child_power(int encoded_slot) const {
+		return encoded_slot < HOMING_CHILD_OPTIONS ? homing_child_power :
+				terminal_children[encoded_slot / HOMING_CHILD_OPTIONS - 1].power;
+	}
+
 	SummonWave summon_wave;
 	float ally_heal_amount = 0;
 	int on_hit_effect = -1;
@@ -287,6 +436,7 @@ struct StrikeState {
 	bool hit = false;
 	Vec2 lunge_origin, lunge_offset;
 	bool lunge = false, interrupted = false;
+	int cast_profile = -1;
 };
 
 struct AreaBurstState {
@@ -294,18 +444,31 @@ struct AreaBurstState {
 	Vec2 center;
 	float radius = 0;
 	int pulse_index = 0;
+	int cast_profile = -1;
+};
+
+// 各人材の派生の順番を、普段の技と指定技の間で混ぜない。
+struct CastProfileCursor {
+	int profile = -1;
+	std::array<uint32_t, 2> fields{}, terminals{};
+	std::vector<std::array<uint32_t, 4>> chains;
 };
 
 struct Unit {
+	std::array<uint32_t, 2> field_occurrences{}, terminal_child_occurrences{};
+	std::vector<std::array<uint32_t, 4>> chain_occurrences;
 	ProjectileVolley volley;
 	StrikeState strike;
 	AreaBurstState area_burst;
 	int summon_source = -1, summon_alive = 0;
 	int summon_start = -1, summon_due = -1;
+	int summon_profile = -1, summon_source_profile = -1;
+	std::vector<CastProfileCursor> cast_cursors;
 	int id = 0, team = 0, type = 0, squad = -1;
 	Vec2 pos, facing{1, 0}, slot;         // slot = 隊列の中の位置（x = 前後、y = 左右）
 	float hp = 1, max_hp = 1, cooldown = 0, radius = 0.5f;
 	bool alive = true, fly = false;
+	bool defeat_anchor = false; // この戦場で戦闘不能になった地点が使える。
 	int mt = 0;                           // 動き方の番号（UnitType と同じ）
 	bool fixed = false;                   // 動かない物（城門・家・世界樹など、体力のある建物）。動かず、攻撃もしない
 	bool auto_target = true;              // 敵が自分から狙うか（建物は城門など一部だけ）
@@ -319,12 +482,12 @@ struct Unit {
 struct SkillCastGate {
 	const uint8_t *enabled = nullptr;
 	size_t count = 0;
-	std::function<bool(const Unit &, const Unit &, int)> evaluate;
+	std::function<bool(const Unit &, const Unit *, int, int)> evaluate;
 
-	bool permits(const Unit &caster, const Unit &target, int tick) const {
-		const size_t type = (size_t)caster.type;
+	bool permits(const Unit &caster, const Unit *target, int tick, int profile = -1) const {
+		const size_t type = (size_t)(profile < 0 ? caster.type : profile);
 		return !enabled || type >= count || enabled[type] == 0 ||
-				(evaluate && evaluate(caster, target, tick));
+				(evaluate && evaluate(caster, target, tick, (int)type));
 	}
 };
 
@@ -340,17 +503,23 @@ struct Squad {
 	std::vector<Vec2> path;
 	int path_i = 0, path_tick = -1000;
 	bool manual = false, alive = true;
+	bool withdrawn = false;            // 戦闘不能と区別して生存者を戦略へ返す。
+	int follow_person = -1, follow_target = -1;
 };
 
 // 表示側へ渡す「この刻みに起きたこと」
 // 効果による体力増減は EV_EFFECT で通知する。b は対象、value は増減量。
 enum EventType { EV_HIT = 0, EV_DEATH = 1, EV_PROMOTE = 2, EV_HAZARD = 3, EV_EFFECT = 4, EV_HEAL = 5 };
-constexpr int HIT_IMPACT_FIELD = 16;  // 追尾弾の着弾から出た設置技の命中。
+constexpr int HIT_IMPACT_FIELD = 16;  // 追尾弾から出た設置技の命中。
+constexpr int HIT_HOMING_CHILD = 128;  // 親と別の追尾弾が命中。
+constexpr int HIT_FLIGHT_FIELD = 64;  // 飛行中に置いた設置技の命中。
+constexpr int HIT_RANGE_END_FIELD = 32;  // 射程切れ専用に指定した設置技の命中。
 constexpr int HIT_SECONDARY = 8;  // 元の弾とは別の効果による命中。
 constexpr int HIT_IMPACT_ONLY = 4;  // 追尾弾や範囲技は命中の光だけ出し、攻撃線は描かない。
 struct Event {
 	int type = 0, a = 0, b = 0, flags = 0;   // HIT: a=攻撃した b=された flags=1:飛び道具 2:高所  DEATH: a  PROMOTE: a=部隊 b=新しい隊長  HAZARD: b=受けた value=ダメージ
 	float value = 0;
+	int cast_profile = -1;
 };
 
 class Battle {
@@ -379,7 +548,11 @@ public:
 	// 指定の印がある地形で兵種にかかる効果を追加する。
 	void add_unit_type_tag_apply(int type, int tag, const EffectApply &a) { if (type >= 0 && type < (int)types.size()) types[type].tag_applies.push_back({tag, a}); }
 	bool set_unit_type_on_hit_effect(int type, int def);
-	bool set_unit_type_impact_field_effect(int type, int def);
+	bool set_unit_type_field_option_effect(int type, int channel, int slot, int def);
+	bool set_unit_type_impact_field_effect(int type, int def, int channel = 0);
+	bool set_unit_type_homing_child_effect(int type, int def);
+	bool set_unit_type_homing_child_slot_effect(int type, int slot, int def);
+	bool set_unit_type_chain_effect(int type, int slot, int def);
 	bool remove_effect(int unit, int def);
 	void apply_effect(int unit, int def, int stacks);   // 技などから1回だけかける
 	// ---- 動き方（2 以降を追加する。0 = 歩き・1 = 飛行は今まで通り） ----
@@ -391,7 +564,10 @@ public:
 	int add_unit_type(const UnitType &t);
 	bool set_area_burst_repeat(int type, int count, double interval);
 	void begin(uint64_t seed);
+	int deploy_reserve(int team, int leader, Vec2 pos, Vec2 facing,
+			const std::vector<int> &troops, int form, bool hold);
 	int add_squad(int team, int leader_type, Vec2 pos, Vec2 facing);
+	bool transform_unit(int unit, int type);
 	int add_fixed_structure(int team, int type, Vec2 pos, bool auto_target);
 	bool retire_fixed_structures(const std::vector<int> &unit_ids);
 	void add_troops(int squad, const std::vector<int> &types);   // 隊列を組んで兵を並べる
@@ -402,7 +578,7 @@ public:
 	// 作戦の命令をやめて、CPU のふだんの動き（近くの敵を選ぶ）に戻す
 	// 味方だけ通れる門のマスを丸ごと入れ替える（cells と teams は同じ長さ）
 	void set_gate_cells(const std::vector<int> &cells, const std::vector<int> &teams);
-	void release_squad(int squad) { if (squad >= 0 && squad < (int)squads.size()) { Squad &q = squads[squad]; q.manual = false; q.order = ORDER_NONE; q.target_squad = -1; q.path.clear(); } }
+	void release_squad(int squad);
 	void finish_setup();
 
 	// ---- 進める ----
@@ -417,7 +593,13 @@ public:
 	void set_cells(const std::vector<int> &cells, const std::vector<int> &heights, const std::vector<uint8_t> &walk,
 			const std::vector<int> &move_cost, const std::vector<uint32_t> &terrain_effects);
 	void order_move(int squad, Vec2 p);
+	void order_follow(int person, int target);
+	void stop_follow(int person);
 	void order_attack(int squad, int target);
+	void queue_person_skill(int caster, int target, int profile = -1);
+	void queue_person_skill_at(int caster, Vec2 point, int profile = -1);
+	void enable_defeated_skills() { defeated_skills_enabled = true; }
+	void queue_defeated_skill(int caster, int target, Vec2 point, int profile);
 	bool auto_team[3] = {true, true, false};   // CPU が命令を出す陣営（2 = どちらでもない：建物など）
 
 	// ---- 状態（表示側が読む） ----
@@ -431,9 +613,20 @@ public:
 	const std::vector<ChainShot> &chain_shots() const { return chains; }
 	const std::vector<ProjectileLaunch> &projectile_launches() const { return launches; }
 	int area_burst_count() const { return pending_area_bursts; }
+	const std::vector<ArcShot> &arc_shots() const { return arcs; }
+	const AreaBurstDef &arc_definition(const ArcShot &shot) const { return types[shot.type].area_burst; }
 	int summon_cast_count() const { return pending_summons; }
 	const std::vector<AreaImpact> &area_impacts() const { return impacts; }
 	const std::vector<GroundField> &ground_fields() const { return fields; }
+	bool ground_field_visible(const GroundField &field) const {
+		return field.start_tick <= tick && (!field.def.is_orbiting() || (units[field.source].alive && in_map(field.center)));
+	}
+	// 台本で変更した後の絶対期限。従来の初期ルールは変えない。
+	int deadline_override = -1;
+	int deadline_ticks() const { return deadline_override < 0 ? rules.time_limit_ticks : deadline_override; }
+	void change_deadline(int seconds);
+	void resolve_battle(int team);
+	bool withdraw_squad(int squad);
 	int tick = 0;
 	int winner = -1;                      // -1:続行中 0:青の勝ち 1:赤の勝ち 2:時間切れ
 	int alive_count(int team) const;
@@ -483,6 +676,7 @@ private:
 	int pending_summons = 0;
 	std::vector<AreaImpact> impacts;
 	std::vector<GroundField> fields;
+	std::vector<ArcShot> arcs;
 
 	// 空間グリッド（1マス = 1区画）
 	std::vector<int> head, next;
@@ -525,41 +719,61 @@ private:
 	void build_grid();
 	int nearest_enemy(const Unit &u, float r) const;
 	void update_squad(Squad &sq);
+	bool update_follow(Squad &sq, const Unit &leader);
 	void promote(Squad &sq);
 	void make_path(Squad &sq, const Unit &leader);
 	bool ordered_target(const Unit &u, const Unit &o) const;
 	Vec2 leader_goal(Squad &sq, const Unit &leader);
+	// 次の刻みの発技予約。対象の番号がないときは地図上の点を狙う。
+	struct ScriptedCast { int caster, target; Vec2 point; int profile; };
+	bool defeated_skills_enabled = false;
+	void update_defeated_skill(Unit &source, const SkillCastGate &casts);
+	std::vector<ScriptedCast> scripted_casts;
+	const ScriptedCast *scripted_cast(int caster) const;
+	bool can_aim_at(const Unit &source, Vec2 point, int profile = -1) const;
+	bool beam_reaches(const Unit &source, const UnitType &type, Vec2 point, float radius) const;
+	void start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int profile = -1);
 	void update_unit(Unit &u, const SkillCastGate &casts);
 	void resolve_fixed_strike(Unit &u);
 	void advance_lunge(Unit &u, const FixedStrike &def);
 	bool lunge_path_open(const Unit &u, Vec2 goal) const;
-	bool can_attack(const Unit &u, const Unit &o, float reach_bonus = 0, bool current_height = false) const;
+	bool can_attack(const Unit &u, const Unit &o, float reach_bonus = 0, bool current_height = false, int profile = -1) const;
 	void attack(Unit &u, Unit &o, bool impact_only = false, float atk_factor = 1.0f, int extra_flags = 0,
-			int effect_override = GROUND_FIELD_SOURCE_EFFECT);
+			int effect_override = GROUND_FIELD_SOURCE_EFFECT, int profile = -1);
 	void advance_homing_shots();
+	void emit_homing_chain(int source_id, int type_index, int target_id, Vec2 center,
+			int profile, int channel, int age, float power, int &child_count,
+			std::vector<HomingShot> &children, std::vector<int> &victims, int cast_profile);
+	void emit_mixed_homing(const HomingShot &shot, Vec2 center, int channel, int age,
+			int &child_count, std::vector<HomingShot> &children, std::vector<int> &victims);
 	float prepare_projectile_grid();
 	void area_victims(Unit &source, Vec2 center, float radius, int excluded, std::vector<int> &victims);
 	void advance_piercing_shots();
 	InstantBeam make_instant_beam(const Unit &source, const UnitType &type, Vec2 heading) const;
-	void launch_instant_beam(const Unit &source, const UnitType &type);
+	void launch_instant_beam(const Unit &source, const UnitType &type, int profile);
 	void resolve_instant_beams();
 	double straight_projectile_limit(Vec2 origin, Vec2 direction, double distance) const;
 	void straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 direction, double start,
 			double end, double half_width, float max_radius, const PiercingShot *shot,
-			std::vector<std::pair<double, int>> &contacts) const;
+			std::vector<std::pair<double, int>> &contacts, bool sorted = true) const;
+	void resolve_piercing_rehits(PiercingShot &shot, Unit &source, const PiercingDef &def, double end,
+			float max_radius, std::vector<std::pair<double, int>> &contacts);
 	double ricochet_obstacle(const RicochetShot &shot, double limit) const;
 	int first_ricochet_target(const RicochetShot &shot, double travel, double obstacle, float max_radius) const;
 	void advance_ricochet_shots();
 	int next_chain_target(const ChainShot &shot, Vec2 center, float range);
 	void advance_chain_shots();
-	void launch_projectile(const Unit &source, const Unit &target, const UnitType &type);
+	void launch_projectile(const Unit &source, int target, const UnitType &type, int profile, double angle = 0);
 	void advance_projectile_volley(Unit &source, const UnitType &type);
 	void finish_projectile_volley(Unit &source, const UnitType &type);
 	void advance_area_bursts();
+	void advance_arc_shots();
+	void resolve_area_impact(Unit &source, int profile, Vec2 center, float radius);
 	void advance_ground_fields();
 	void resolve_ally_heals(const SkillCastGate &casts);
 	void resolve_summon_waves();
 	std::vector<Vec2> summon_positions(const Unit &source, const UnitType &child, int count) const;
+	void move_in_formation(Unit &u, Squad &sq, float mult);
 	void move_to(Unit &u, Vec2 goal, float mult);
 	void separate();
 	void push_pair(Unit &a, Unit &b);
@@ -567,6 +781,8 @@ private:
 	void apply_hazards();
 	void kill(Unit &o);
 	void check_end();
+	void clear_pending_actions();
+	void deactivate_unit(Unit &unit);
 	int add_unit(Squad &sq, int type, Vec2 p, int summon_source = -1, bool fixed = false);
 	void heap_push(int64_t v);
 	int64_t heap_pop();

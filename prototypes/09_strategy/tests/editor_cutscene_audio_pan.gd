@@ -73,14 +73,18 @@ func _author_pan(folder: String, media: String) -> String:
 		"音の帯の設定で左端と右端を独立して入力")
 	editor.seek(0.0)
 	var keys := _set_pan_key(editor, 100.0)
-	var ease := editor.find_child("MotionEasePreset", true, false) as OptionButton
-	if keys and ease != null:
+	editor.seek(2.0)
+	keys = keys and _set_pan_key(editor, -100.0)
+	var key_list := editor.find_child("StoryKeyList", true, false) as OptionButton
+	if key_list != null:
+		key_list.select(0)
+		key_list.item_selected.emit(0)
+	var ease := editor.find_child("StoryMotionMethod", true, false) as OptionButton
+	if keys and ease != null and not ease.is_item_disabled(1):
 		ease.select(1)
 		ease.item_selected.emit(1)
 	else:
 		keys = false
-	editor.seek(2.0)
-	keys = keys and _set_pan_key(editor, -100.0)
 	var authored: Array = editor.shot.tracks[2].get("keys", {}).get("pan", []) if editor.shot.tracks.size() == 3 else []
 	if not _check(keys and authored == [[0.0, 100.0, "in"], [2.0, -100.0, "linear"]],
 			"キーの入力と加速イージングを画面で指定 " + str(authored)):

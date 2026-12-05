@@ -64,18 +64,23 @@ class MapCanvas extends Control:
 	var drag_offset := Vector2.ZERO
 	var drag_before := {}
 
+	# 小さい背景でも従来の座標範囲は残し、大きい背景の端まで拠点を編集する。
+	func map_size() -> Vector2:
+		return MAP_SIZE if background == null else MAP_SIZE.max(background.get_size())
+
 	func _rect() -> Rect2:
-		var scale := minf(size.x / MAP_SIZE.x, size.y / MAP_SIZE.y) * zoom
-		var extent := MAP_SIZE * maxf(0.01, scale)
+		var bounds := map_size()
+		var scale := minf(size.x / bounds.x, size.y / bounds.y) * zoom
+		var extent := bounds * maxf(0.01, scale)
 		return Rect2((size - extent) * 0.5 + pan, extent)
 
 	func map_to_local(point: Vector2) -> Vector2:
 		var rect := _rect()
-		return rect.position + point * rect.size / MAP_SIZE
+		return rect.position + point * rect.size / map_size()
 
 	func local_to_map(point: Vector2) -> Vector2:
 		var rect := _rect()
-		return (point - rect.position) * MAP_SIZE / rect.size
+		return (point - rect.position) * map_size() / rect.size
 
 	func _at_base(point: Vector2) -> String:
 		var result := ""
@@ -124,7 +129,7 @@ class MapCanvas extends Control:
 				queue_redraw()
 				accept_event()
 			elif not drag.is_empty() and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
-				if panel.doc.move_base(drag, (local_to_map(event.position) - drag_offset).clamp(Vector2.ZERO, MAP_SIZE)):
+				if panel.doc.move_base(drag, (local_to_map(event.position) - drag_offset).clamp(Vector2.ZERO, map_size())):
 					queue_redraw()
 				accept_event()
 
@@ -312,7 +317,7 @@ func map_pressed(id: String, point: Vector2) -> void:
 	_repair_map_slot = "default"
 	var before := {}
 	if action == "add":
-		if not Rect2(Vector2.ZERO, MapCanvas.MAP_SIZE).has_point(point):
+		if not Rect2(Vector2.ZERO, map_canvas.map_size()).has_point(point):
 			return
 		before = _map_state()
 		var added := doc.add_base("新しい拠点", point, "town", "")
@@ -477,12 +482,16 @@ func _refresh() -> void:
 			owners[f.id] = f.name
 		var owner := _options("持ち主", owners, String(base.get("owner", "")), _change_base_owner.bind(base))
 		owner.name = "StrategyBaseOwner"
+		_monthly_income_setting(base)
+		_garrison_capacity_setting(base)
+		_fortification_setting(base)
 		var battle_map := String(base.get("maps", {}).get(_repair_map_slot, ""))
 		var map_label := "戦う地図" if _repair_map_slot == "default" else "戦う地図（%s）" % _repair_map_slot
 		_show_battle_map_preview(map_label, battle_map)
 		_battle_map_picker = _button(_inspector, "ゲーム用の地図を選ぶ…",
 			_choose_battle_map.bind(base, battle_map, _repair_map_slot))
 		_battle_map_picker.name = "StrategyBaseMapPicker"
+		_chapter_battlefield_settings(base)
 		_battle_time_setting(base)
 		_battle_switch_settings(base)
 		_button(_inspector, "この拠点を削除…", _confirm_remove)
@@ -640,6 +649,64 @@ func _fortress_visibility_setting(base: Dictionary) -> void:
 	_inspector.add_child(hidden)
 
 
+# この拠点を持つ勢力が毎月受け取る額を、既存の収入の項目に保存する。
+func _fortification_setting(base: Dictionary) -> void:
+	_label(_inspector, "城壁・門の耐久（100%が標準）", 15)
+	var value := SpinBox.new()
+	value.name = &"StrategyBaseFortification"
+	value.min_value = StrategyData.Core.MIN_FORTIFICATION_PERCENT
+	value.max_value = StrategyData.Core.MAX_FORTIFICATION_PERCENT
+	value.step = 1
+	value.suffix = "%"
+	value.value = int(base.get("fortification_percent", 100))
+	value.tooltip_text = "守備側が所有する門と城カテゴリの耐久物に適用します。"
+	value.editable = _repair_previous.is_empty()
+	value.value_changed.connect(func(percent: float):
+		if percent == 100:
+			base.erase("fortification_percent")
+		else:
+			base.fortification_percent = int(percent)
+		mark_dirty())
+	_inspector.add_child(value)
+
+
+func _garrison_capacity_setting(base: Dictionary) -> void:
+	_label(_inspector, "駐留上限（0は無制限）", 15)
+	var capacity := SpinBox.new()
+	capacity.name = &"StrategyBaseGarrisonCapacity"
+	capacity.max_value = StrategyData.Core.MAX_GARRISON_CAPACITY
+	capacity.step = 1
+	capacity.suffix = "部隊"
+	capacity.tooltip_text = "移動・登用などで新しく受け入れられる部隊数です。すでにいる部隊は上限を下げても残ります。"
+	capacity.editable = _repair_previous.is_empty()
+	capacity.value = int(base.get("garrison_capacity", 0))
+	capacity.value_changed.connect(func(value: float):
+		if value == 0:
+			base.erase("garrison_capacity")
+		else:
+			base.garrison_capacity = int(value)
+		mark_dirty())
+	_inspector.add_child(capacity)
+
+
+func _monthly_income_setting(base: Dictionary) -> void:
+	_label(_inspector, "月ごとの収入", 15)
+	var income := SpinBox.new()
+	income.name = &"StrategyBaseIncome"
+	income.max_value = 9999999
+	income.step = 1
+	income.allow_lesser = true
+	income.allow_greater = true
+	income.suffix = "金"
+	income.tooltip_text = "この拠点を持つ勢力の毎月の収入です。負の値なら支出になります。"
+	income.editable = _repair_previous.is_empty()
+	income.value = int(base.get("income", 0))
+	income.value_changed.connect(func(value: float):
+		base.income = int(value)
+		mark_dirty())
+	_inspector.add_child(income)
+
+
 # 拠点の戦場で使う制限時間。0なら既存の作品と同じ既定に戻す。
 func _battle_time_setting(base: Dictionary) -> void:
 	_label(_inspector, "戦闘の制限時間（0は既定の5分）", 15)
@@ -662,6 +729,55 @@ func _set_battle_time(seconds: float, base: Dictionary) -> void:
 	else:
 		base[BattleTime.BASE_FIELD] = int(seconds)
 	mark_dirty()
+
+
+func _chapter_battlefield_settings(base: Dictionary) -> void:
+	var section := VBoxContainer.new()
+	_inspector.add_child(section)
+	var toggle := CheckButton.new()
+	toggle.text = "次の出撃で使う戦場"
+	toggle.tooltip_text = "ここで戦場を登録し、章のLuaの set_battlefield で切り替えます。"
+	_inspector.add_child(toggle)
+	_inspector.move_child(toggle, section.get_index())
+	var maps: Dictionary = base.get("maps", {})
+	var slots: Array[String] = []
+	for slot: String in maps:
+		if slot.begins_with("chapter:"):
+			slots.append(slot)
+	slots.sort()
+	var target := LineEdit.new()
+	target.name = &"StrategyChapterBattlefieldId"
+	target.placeholder_text = "戦場ID（例 rebuilt）"
+	target.tooltip_text = "英数字と下線を使えます。先頭は英字か下線です。"
+	target.editable = _repair_previous.is_empty()
+	section.add_child(target)
+	var add := _button(section, "戦場を登録…", func():
+		var id := target.text.strip_edges()
+		if not id.is_valid_identifier():
+			_status.text = "戦場IDは英字か下線で始め、英数字と下線で指定してください。"
+			return
+		var slot := "chapter:" + id
+		_choose_battle_map(base, String(maps.get(slot, "")), slot))
+	add.name = &"StrategyChapterBattlefieldAdd"
+	add.disabled = not _repair_previous.is_empty()
+	for slot: String in slots:
+		var id := slot.trim_prefix("chapter:")
+		var path := String(maps[slot])
+		var row := HBoxContainer.new()
+		section.add_child(row)
+		var button := _button(row, id + " を選び直す…", _choose_battle_map.bind(base, path, slot))
+		button.tooltip_text = path
+		var remove := _button(row, "削除", func():
+			maps.erase(slot)
+			mark_dirty()
+			_refresh())
+		remove.disabled = not _repair_previous.is_empty()
+		var label := _label(section, path.get_file(), 14)
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.tooltip_text = path
+	toggle.button_pressed = not slots.is_empty()
+	section.visible = toggle.button_pressed
+	toggle.toggled.connect(func(visible: bool): section.visible = visible)
 
 
 func _battle_switch_settings(base: Dictionary) -> void:
@@ -1469,7 +1585,8 @@ func _apply_battle_map(path: String, base: Dictionary, slot: String) -> void:
 		_refresh()
 		_status.text = "戦闘中の切替先を指定しました　" + path.get_file()
 		return
-	var problem := Document.Assets.exported_battle_map_problem(path)
+	var problem := Document.Assets.new().replacement_map_problem(path) if slot.begins_with("chapter:") \
+		else Document.Assets.exported_battle_map_problem(path)
 	if not problem.is_empty():
 		_status.text = problem
 		return
@@ -1478,7 +1595,7 @@ func _apply_battle_map(path: String, base: Dictionary, slot: String) -> void:
 	base.maps = maps
 	mark_dirty()
 	_refresh()
-	_status.text = "戦う地図を指定しました　" + path.get_file()
+	_status.text = ("章で使う戦場を登録しました　" if slot.begins_with("chapter:") else "戦う地図を指定しました　") + path.get_file()
 
 
 func _is_exported_map(data: Variant) -> bool:

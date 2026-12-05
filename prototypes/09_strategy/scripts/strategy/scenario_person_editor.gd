@@ -33,9 +33,14 @@ var _name_field: LineEdit
 var _faction: OptionButton
 var _base: OptionButton
 var _troops: SpinBox
+var _level: SpinBox
 var _cost: SpinBox
+var _money: SpinBox
+var _merits: SpinBox
+var _trust: SpinBox
 var _cost_label: Label
 var _notice: Label
+var _skill_checks := {}
 
 
 func _ready() -> void:
@@ -100,6 +105,11 @@ func _ready() -> void:
 	_base = _picker(&"StrategyPersonBase")
 	_base.item_selected.connect(_choose_base)
 	_base.tooltip_text = "在野の人材は、配置先の拠点を持つ勢力が登用できます。"
+	_label(_form, "初期レベル")
+	_level = _number(&"StrategyPersonLevel", "level", 1.0)
+	_level.max_value = Core.MAX_AUTHORED_PERSON_LEVEL
+	_level.tooltip_text = "配下の定員と戦略上の戦力に反映されます。章のLuaから変更できます。"
+	_level.value_changed.connect(func(_value: float): _update_troop_limit())
 	_label(_form, "最初の兵数")
 	_troops = _number(&"StrategyPersonTroops", "troops")
 	_troops.suffix = "人"
@@ -108,6 +118,20 @@ func _ready() -> void:
 	_cost.suffix = "金"
 	_cost.max_value = 1000000
 	_cost.allow_greater = true
+	_label(_form, "初期所持金")
+	_money = _number(&"PersonMoneySpin", "money")
+	_money.suffix = "金"
+	_money.max_value = Core.MAX_SCRIPTED_FUNDS
+	_money.tooltip_text = "この人材が最初に持つお金です。所属する勢力の資金とは別に記録します。"
+	_label(_form, "初期戦功")
+	_merits = _number(&"PersonMeritsSpin", "merits")
+	_merits.max_value = Core.MAX_SCRIPTED_FUNDS
+	_merits.tooltip_text = "章のLuaから person_merits(id) で読めます。"
+	_label(_form, "初期信用")
+	_trust = _number(&"PersonTrustSpin", "trust")
+	_trust.max_value = Core.MAX_SCRIPTED_FUNDS
+	_trust.tooltip_text = "章のLuaから person_trust(id) で読めます。"
+	_add_initial_skill_fields()
 	var actions := HBoxContainer.new()
 	details.add_child(actions)
 	_apply_button = _button(actions, "追加", &"StrategyPersonApply", _apply)
@@ -264,16 +288,61 @@ func _show_draft() -> void:
 	_id.text = _draft.get("id", "")
 	_id.editable = _index < 0
 	_name_field.text = _draft.get("name", "")
-	var existing_count := int(_draft.get("troops", 0))
-	var enough := {"level": int(_draft.get("level", 1)), "skills": _draft.get("skills", [])}
-	_troops.set_value_no_signal(0)
-	_troops.max_value = maxi(existing_count, _core.max_troops(enough))
-	_troops.set_value_no_signal(existing_count)
+	var level := int(_draft.get("level", 1))
+	_level.set_value_no_signal(1)
+	_level.max_value = maxi(level, Core.MAX_AUTHORED_PERSON_LEVEL)
+	_level.set_value_no_signal(level)
+	_update_troop_limit()
+	for id: String in _skill_checks:
+		_skill_checks[id].set_pressed_no_signal(id in _draft.get("skills", []))
 	_cost.set_value_no_signal(float(_draft.get("cost", 0)))
+	_money.set_value_no_signal(float(_draft.get("money", 0)))
+	_merits.set_value_no_signal(float(_draft.get("merits", 0)))
+	_trust.set_value_no_signal(float(_draft.get("trust", 0)))
 	_apply_button.text = "追加" if _index < 0 else "適用"
 	_update_base_choices()
 	_loaded_draft = _draft.duplicate(true)
 	_update_state()
+
+
+# 戦略で使う技能を、別の「戦闘の技…」と混同しないように初期設定に並べる。
+func _add_initial_skill_fields() -> void:
+	var catalog: Dictionary = Loader.load_json("res://data/strategy/skills.json")
+	_label(_form, "初期の戦略技能")
+	var row := HFlowContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_form.add_child(row)
+	for id: String in catalog:
+		var definition: Dictionary = catalog[id]
+		var choice := CheckBox.new()
+		choice.name = "StrategyPersonSkill_" + id
+		choice.text = definition.get("name", id)
+		choice.tooltip_text = definition.get("help", "")
+		choice.toggled.connect(_change_initial_skill.bind(id))
+		_skill_checks[id] = choice
+		row.add_child(choice)
+
+
+# 下書きの技能を一つ変え、古い作品に残っている未知の技能IDは保持する。
+func _change_initial_skill(enabled: bool, id: String) -> void:
+	var skills: Array = _draft.get("skills", [])
+	if enabled:
+		if not skills.has(id):
+			skills.append(id)
+	else:
+		skills.erase(id)
+	_draft.skills = skills
+	_update_troop_limit()
+	_update_state()
+
+
+# 統率で兵数の上限を変えても、すでに入力・保存されている人数を勝手に切り捨てない。
+func _update_troop_limit() -> void:
+	var count := int(_draft.get("troops", 0))
+	var enough := {"level": int(_draft.get("level", 1)), "skills": _draft.get("skills", [])}
+	_troops.set_value_no_signal(0)
+	_troops.max_value = maxi(count, _core.max_troops(enough))
+	_troops.set_value_no_signal(count)
 
 
 # 今の拠点が選べるなら保持し、他勢力の拠点になったら選び直してもらう。
@@ -389,7 +458,7 @@ func _resume_close() -> void:
 
 # 入力欄に残っている数値だけを確定する。値を変えた直後の表示は再読込しない。
 func _commit_number_input() -> void:
-	for field: SpinBox in [_troops, _cost]:
+	for field: SpinBox in [_level, _troops, _cost, _money, _merits, _trust]:
 		if field.get_line_edit().has_focus():
 			field.apply()
 
@@ -486,11 +555,12 @@ func _line(title: String, field_name: StringName, key: String) -> LineEdit:
 	return field
 
 
-func _number(field_name: StringName, key: String) -> SpinBox:
+func _number(field_name: StringName, key: String, minimum := 0.0) -> SpinBox:
 	var field := SpinBox.new()
 	field.name = field_name
 	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	field.step = 1
+	field.min_value = minimum
 	field.value_changed.connect(func(value: float):
 		_draft[key] = int(value)
 		_update_state())

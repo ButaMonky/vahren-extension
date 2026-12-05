@@ -8,19 +8,25 @@ const DataLoader := preload("res://scripts/data_loader.gd")
 const BattleMap := preload("res://scripts/battle_map.gd")
 const BattleSim := preload("res://scripts/battle_sim.gd")
 const BattleTime := preload("res://scripts/battle_time.gd")
-const Equipment := preload("scenario_equipment.gd")
-const CombatSkill := preload("res://scripts/combat_skill.gd")
+const SquadAuthoring := preload("squad_authoring.gd")
 
 const MAX_TICKS := 20000     # 念のための上限（ふつうは戦闘の決まりの時間切れ 300 秒で終わる。時間切れは守り側の勝ち）
+
+
+# 章で選んだ戦場を優先する。指定がない月は季節の地図、次に標準の地図を使う。
+static func map_for_base(base: Dictionary, season: String) -> String:
+	var maps: Dictionary = base.get("maps", {})
+	var variant_id: String = base.get("chapter_battlefield", "")
+	if not variant_id.is_empty():
+		return String(maps["chapter:" + variant_id])
+	return String(maps.get(season, maps.get("default", "maps/st_field.json")))
 
 
 # player_side："attack" / "defend" / ""（プレイヤーが関わらない）。プレイヤー側をいつも青（0）にする
 static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 	var to: Dictionary = core.bases[a["to"]]
 	var from: Dictionary = core.bases[a["from"]]
-	var sid: String = String(core.season()["id"])
-	var maps: Dictionary = to.get("maps", {})
-	var map_path := String(maps.get(sid, maps.get("default", "maps/st_field.json")))
+	var map_path := map_for_base(to, String(core.season()["id"]))
 	var w: String = core.weather_of_base(a["to"])
 	var weather_events: Array = core.rules["weathers"].get(w, {}).get("gimmicks", [])
 	var base_events: Array = to.get("battle_gimmicks", [])
@@ -52,17 +58,7 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 			if int(p["troops"]) > 0:
 				troops.append({"type": String(p["troop"]), "count": int(p["troops"])})
 			var squad := {"team": team, "leader": String(p["leader"]), "troops": troops}
-			if not String(p.get("leader_motion", "")).is_empty():
-				squad["leader_motion"] = p["leader_motion"]
-			var skill: Variant = skills.get(p.get("battle_skill", ""))
-			if CombatSkill.valid(skill, catalog):
-				squad["leader_skill"] = skill
-				var followup := CombatSkill.resolve_impact_followup(skill, skills, catalog)
-				if not followup.is_empty():
-					squad["leader_impact_followup"] = followup
-			var gear := Equipment.resolve(p.get("equipment", {}), equipment)
-			if not gear.is_empty():
-				squad["leader_equipment"] = gear.duplicate(true)
+			SquadAuthoring.apply_person(squad, p, skills, equipment, catalog)
 			squads.append(squad)
 			owners.append(id)
 	var sides := {}
@@ -73,6 +69,11 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 		"map": map_path, "sides": sides, "squads": squads, "extra_gimmicks": extra, "weather": w,
 		"_owners": owners, "_attack_team": att_team, "_seed": int(a["seed"]),
 	}
+	if not core.chapter_values.is_empty():
+		stage["_chapter_values"] = core.chapter_values.duplicate()
+	var fortification := int(to.get("fortification_percent", 100))
+	if fortification != 100:
+		stage["_defender_fortification_percent"] = fortification
 	var switch: Variant = to.get("battle_map_switch")
 	var limit := BattleTime.authored_seconds(to.get(BattleTime.BASE_FIELD))
 	if limit > 0:
@@ -86,6 +87,8 @@ static func build_stage(core, a: Dictionary, player_side: String) -> Dictionary:
 	var private_effects: Variant = core.scenario.get("effect_defs", {})
 	if private_effects is Dictionary and not private_effects.is_empty():
 		stage["effect_defs"] = private_effects.duplicate(true)
+	if not skills.is_empty():
+		stage["_battle_transform_skills"] = skills.duplicate(true)
 	return stage
 
 
@@ -99,8 +102,10 @@ static func run_auto(stage: Dictionary) -> Dictionary:
 	var sim := BattleSim.new()
 	sim.setup(m, data["stage"], data["units"], data["rules"], seed_value, data["gimmicks"], data["effects"], data["move_types"])
 	var safety_limit := maxi(MAX_TICKS, sim.time_limit_ticks())
-	while sim.winner == -1 and sim.tick < safety_limit:
+	sim.process_automatic_awakenings()
+	while sim.winner == -1 and (sim.tick < safety_limit or sim.tick < sim.time_limit_ticks()):
 		sim.step()
+		sim.process_automatic_awakenings()
 	return collect(sim, stage)
 
 
@@ -108,22 +113,35 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 	var att_team := int(stage["_attack_team"])
 	var owners: Array = stage["_owners"]
 	var res := {"winner": "attack" if sim.winner == att_team else "defend", "survivors": {}, "ticks": sim.tick}
+	var signals: Array = sim.battle_signals()
+	if not signals.is_empty():
+		res["battle_signals"] = signals
 	var timed_out: bool = sim.winner == BattleTime.TIMEOUT_WINNER
+	var pending: Array = []
 	if timed_out:
 		res["timeout"] = true
 	# 元の出撃枠だけを集計する。召喚や地図の物に、戦略上の持ち主は割り当てない。
 	for slot in mini(owners.size(), sim.stage_squad_ids.size()):
 		var s: int = sim.stage_squad_ids[slot]
 		if s < 0:
+			if sim.pending_reserve(owners[slot]):
+				pending.append(owners[slot])
 			continue
-		var leader: int = sim.squad_leader[s]
-		# 時間切れで引き上げる攻め手は、昇格した兵も帰還兵に含める。
-		# 元の隊長は部隊に先頭で登録され、昇格しても並びはそのまま。
-		if timed_out and sim.squad_team[s] == att_team:
-			leader = sim.squad_members[s][0]
+		var form: Dictionary = sim.returning_awakening(owners[slot])
+		if not form.is_empty():
+			res.get_or_add("awakenings", {})[owners[slot]] = form
+		if sim.squad_alive[s] == 0:
+			var withdrawal: PackedInt32Array = sim.squad_withdrawal(s)
+			if not withdrawal.is_empty():
+				res.survivors[owners[slot]] = {"leader": withdrawal[0] != 0, "troops": withdrawal[1], "withdrawn": true}
+				continue
+		# 元の隊長は部隊の先頭に登録され、戦闘中に後任が立っても変わらない。
+		var leader: int = sim.squad_members[s][0]
 		var left := 0
 		for u in sim.squad_members[s]:
 			if u != leader and sim.alive[u] == 1:
 				left += 1
 		res["survivors"][owners[slot]] = {"leader": sim.alive[leader] == 1, "troops": left}
+	if not pending.is_empty():
+		res["undeployed_reserves"] = pending
 	return res

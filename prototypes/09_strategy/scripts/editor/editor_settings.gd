@@ -2,7 +2,10 @@
 # 試験では storage_path を一時ファイルに変えてから窓を開く。
 extends AcceptDialog
 
+const Terms := preload("editor_terms.gd")
+
 signal grouping_changed
+signal term_style_changed
 var storage_path := "user://editor_settings.json"
 const THUMB_SIZES := [48,64,96,128]
 signal thumb_changed
@@ -88,6 +91,23 @@ func _ready() -> void:
 	surface_pick.select(SURFACES.find(top_surface))
 	surface_pick.item_selected.connect(func(i): top_surface = SURFACES[i]; _save())
 	surface_row.add_child(surface_pick)
+	var terms_row := HBoxContainer.new()
+	layout.add_child(terms_row)
+	var terms_label := Label.new()
+	terms_label.text = "画面の言葉"
+	terms_row.add_child(terms_label)
+	var terms_pick := OptionButton.new()
+	terms_pick.name = &"EditorTermStyle"
+	terms_row.add_child(terms_pick)
+	var styles := Terms.styles()
+	var style_ids := styles.keys()
+	for id: String in style_ids:
+		terms_pick.add_item(styles[id])
+	terms_pick.select(style_ids.find(Terms.style()))
+	terms_pick.item_selected.connect(func(index: int):
+		Terms.set_style(style_ids[index], storage_path)
+		term_style_changed.emit()
+		get_tree().call_group("cutscene_terms", "_refresh_term_style"))
 	var enabled:=CheckButton.new()
 	enabled.text="自動保存"
 	enabled.button_pressed=autosave_enabled
@@ -141,4 +161,4 @@ func set_palette_rows(key: String, rows: int) -> void:
 func _save() -> void:
 	var file := FileAccess.open(storage_path, FileAccess.WRITE)
 	if file:
-		file.store_string(JSON.stringify({"precision":precision_settings,"tool_cursors":tool_cursors,"autosave_enabled":autosave_enabled,"autosave_minutes":autosave_minutes,"autosave_keep":autosave_keep,"history_mb":history_mb,"thumb_size":thumb_size,"grouped": grouped, "paint_details": paint_details, "top_surface": top_surface, "terrain_height_shading": terrain_height_shading, "left_panel": left_panel, "right_panel_v2":true,"right_panel": right_panel, "palette_heights": palette_heights}))
+		file.store_string(JSON.stringify({"precision":precision_settings,"tool_cursors":tool_cursors,"autosave_enabled":autosave_enabled,"autosave_minutes":autosave_minutes,"autosave_keep":autosave_keep,"history_mb":history_mb,"thumb_size":thumb_size,"grouped": grouped, "paint_details": paint_details, "top_surface": top_surface, "terrain_height_shading": terrain_height_shading, "left_panel": left_panel, "right_panel_v2":true,"right_panel": right_panel, "term_style": Terms.style(), "palette_heights": palette_heights}))

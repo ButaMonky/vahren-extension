@@ -79,6 +79,7 @@ const FULL_SURFACE_LIMIT := 4096
 const SURFACE_ALIGN := 256
 const SURFACE_PAD := 192.0
 var windowed_terrain := false
+var restrict_object_atlas := false
 var _terrain_windowed := false
 var _terrain_window := Rect2()
 var _bg_display: Sprite2D
@@ -280,20 +281,26 @@ class HpLayer extends Node2D:
 class HomingLayer extends Node2D:
 	var view
 	var positions := PackedVector2Array()
+	var children := PackedByteArray()
+	var show_children := false
 
 	func refresh() -> void:
 		var next: PackedVector2Array = view.sim.native.get_homing_shots()
 		if not next.is_empty() or not positions.is_empty():
 			positions = next
+			if show_children:
+				children = view.sim.native.get_homing_shot_children()
 			queue_redraw()
 
 	func _draw() -> void:
-		for p: Vector2 in positions:
+		for index in positions.size():
+			var p := positions[index]
 			var height: float = view.renderer.ground_at(p.x, p.y)
 			var point: Vector2 = view.world(p.x, p.y, height) - Vector2(0, 9)
 			if view.cull_rect.has_point(point):
-				draw_circle(point, 6.0, Color(0.24, 0.87, 1.0, 0.35), true, -1, true)
-				draw_circle(point, 3.0, Color("#b9fff2"), true, -1, true)
+				var child: bool = index < children.size() and children[index] != 0
+				draw_circle(point, 4.5 if child else 6.0, Color("#f7bc6b66") if child else Color(0.24, 0.87, 1.0, 0.35), true, -1, true)
+				draw_circle(point, 2.5 if child else 3.0, Color("#ffd482") if child else Color("#b9fff2"), true, -1, true)
 
 
 # 方向を持つ弾の位置を読み、地図上で進行方向が分かる短い弾を描く。
@@ -466,11 +473,12 @@ class MuzzleLayer extends Node2D:
 		if _tick == tick:
 			return
 		_tick = tick
+		var profiles := SkillParticles.cast_profiles(view.sim, &"get_projectile_launch_cast_profiles", not raw.is_empty())
 		for i in range(0, raw.size(), STRIDE):
 			var source := int(raw[i])
 			if source < 0 or source >= view.sim.n:
 				continue
-			var type: Dictionary = view.sim.types[view.sim.utype[source]]
+			var type: Dictionary = view.sim.types[SkillParticles.cast_type(profiles, i / STRIDE, view.sim.utype[source])]
 			var muzzle: Variant = type.get("projectile_muzzle")
 			if not muzzle is Dictionary:
 				continue
@@ -481,7 +489,7 @@ class MuzzleLayer extends Node2D:
 				continue
 			var tile := Vector2(raw[i + 2], raw[i + 3])
 			var heading := Vector2(raw[i + 4], raw[i + 5])
-			_pending.append({"source": source, "kind": int(raw[i + 1]), "direction": heading,
+			_pending.append({"source": source, "kind": int(raw[i + 1]), "direction": heading, "muzzle": muzzle,
 				"ground_point": view.project_foot(tile, source), "expires": tick + FLASH_TICKS})
 		if not flashes.is_empty() or not _pending.is_empty():
 			queue_redraw()
@@ -498,7 +506,7 @@ class MuzzleLayer extends Node2D:
 			if flash.expires <= view.sim.tick:
 				continue
 			var source: int = flash.source
-			var muzzle: Dictionary = view.sim.types[view.sim.utype[source]].projectile_muzzle
+			var muzzle: Dictionary = flash.muzzle
 			var offset: Variant = view._rig_view.muzzle_offset(view.sim, source, flash.direction, muzzle)
 			flash.facing = RigBattleView.pose_facing(flash.direction)
 			flash.found_bone = offset is Vector2
@@ -591,6 +599,8 @@ class GroundRingLayer extends Node2D:
 class AreaBurstLayer extends GroundRingLayer:
 	const FLASH_TICKS := 4
 	var marks := PackedFloat32Array()
+	var show_arcs := false
+	var arcs := PackedVector3Array()
 	var _tick := -1
 	var _flashes: Array[Vector4] = []
 
@@ -621,6 +631,10 @@ class AreaBurstLayer extends GroundRingLayer:
 					shape_changed = true
 					break
 		marks = next
+		if show_arcs:
+			var positions: PackedVector3Array = view.sim.native.get_arc_shots()
+			shape_changed = shape_changed or positions != arcs
+			arcs = positions
 		if shape_changed:
 			queue_redraw()
 
@@ -646,6 +660,10 @@ class AreaBurstLayer extends GroundRingLayer:
 			_draw_ring(Vector2(marks[i + 1], marks[i + 2]), marks[i + 3], Color("#ffc17c"), 2.0)
 		for flash: Vector4 in _flashes:
 			_draw_ring(Vector2(flash.x, flash.y), flash.z, Color("#fff1a0"), 3.0)
+		for shot: Vector3 in arcs:
+			var point: Vector2 = view.world(shot.x, shot.y, shot.z)
+			draw_circle(point, 6.0, Color("#3c2a20"), true, -1.0, true)
+			draw_circle(point, 4.0, Color("#fff1a0"), true, -1.0, true)
 
 # 設置技が残っている場所を示す。経過時間だけでは円を描き直さない。
 class GroundFieldLayer extends GroundRingLayer:
@@ -803,6 +821,8 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 	add_child(_hp_layer)
 	if sim.types.any(func(type: Dictionary) -> bool: return type.has("homing_shot")) and sim.native.has_method("get_homing_shots"):
 		_homing_layer = HomingLayer.new()
+		_homing_layer.show_children = sim.native.has_method("get_homing_shot_children") and sim.types.any(
+			func(type: Dictionary) -> bool: return type.has("homing_child") or type.has("homing_children") or type.has("homing_terminal_children"))
 		_homing_layer.view = self
 		_homing_layer.z_index = 3
 		add_child(_homing_layer)
@@ -831,6 +851,8 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 			and sim.native.has_method("get_area_bursts"):
 		_area_burst_layer = AreaBurstLayer.new()
 		_area_burst_layer.view = self
+		_area_burst_layer.show_arcs = sim.native.has_method("get_arc_shots") and sim.types.any(
+			func(type: Dictionary) -> bool: return type.get("area_burst", {}).has("arc_height"))
 		_area_burst_layer.z_index = 3
 		add_child(_area_burst_layer)
 		if sim.types.any(func(type: Dictionary) -> bool: return type.has("area_burst") and type.get("area_burst_particles") is Dictionary and not type.area_burst_particles.is_empty()):
@@ -842,12 +864,18 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 				_area_particle_pulses = sim.native.has_method("get_area_burst_pulses")
 				if not _area_particle_pulses:
 					push_warning("範囲技の発動に粒子を表示するには、戦闘用ライブラリの再ビルドが必要です。")
-	if sim.native.has_method("get_ground_fields") and sim.types.any(func(type: Dictionary) -> bool: return type.has("ground_field") or type.has("impact_field")):
+	if sim.native.has_method("get_ground_fields") and sim.types.any(
+			func(type: Dictionary) -> bool: return type.has("ground_field") or type.has("impact_field") or type.has("range_end_field") or type.has("flight_field") or type.has("field_options") or type.has("homing_chain_metadata")):
 		_ground_field_layer = GroundFieldLayer.new()
 		_ground_field_layer.view = self
 		_ground_field_layer.z_index = 3
 		add_child(_ground_field_layer)
-		if sim.types.any(func(type: Dictionary) -> bool: return type.get("ground_particles") is Dictionary and not type.ground_particles.is_empty()):
+		if sim.types.any(func(type: Dictionary) -> bool:
+			var hit: Variant = type.get("ground_particles")
+			var expiry: Variant = type.get("range_end_particles")
+			var flight: Variant = type.get("flight_particles")
+			return (hit is Dictionary and not hit.is_empty()) or (expiry is Dictionary and not expiry.is_empty()) \
+				or (flight is Dictionary and not flight.is_empty()) or type.has("field_options") or type.has("homing_chain_metadata")):
 			_ground_skill_particles = SkillParticles.new()
 			_ground_skill_particles.configure(self, _ground_field_layer._ground, SkillParticles.Mode.GROUND)
 			_ground_skill_particles.z_index = 4
@@ -1137,9 +1165,40 @@ func projected_scenery(top: bool, top_cell: int, height_revision: int) -> MultiM
 	return cached.mesh
 
 
+# 実戦では置いた物と台本が差し替える物から、燃焼・破損の行き先をたどる。
+func _atlas_object_definitions() -> Dictionary:
+	var definitions: Dictionary = sim.map.object_defs
+	if not restrict_object_atlas:
+		return definitions
+	var pending: Array[String] = sim.gimmicks.object_change_art_targets()
+	for ob: Dictionary in sim.map.objects:
+		pending.append(String(ob.id))
+		if ob.has("_initial_id"):
+			pending.append(String(ob._initial_id))
+	if sim.map.auto_placement != null:
+		pending.append_array(Array(sim.map.auto_placement.type_ids()))
+	var required := {}
+	while not pending.is_empty():
+		var id: String = pending.pop_back()
+		if required.has(id) or not definitions.has(id):
+			continue
+		required[id] = true
+		var transitions: Variant = definitions[id].get("transitions")
+		if transitions is Dictionary:
+			for target: Variant in transitions.values():
+				if target is String:
+					pending.append(target)
+	var result := {}
+	for id: String in definitions:
+		if required.has(id):
+			result[id] = definitions[id]
+	return result
+
+
 func _build_atlas() -> void:
 	# 詰める絵の一覧：[画像, 足元の点]
 	var images: Array = []
+	var object_defs := _atlas_object_definitions()
 	var unit_slot := PackedInt32Array()          # 兵種 × 2 + 陣営 → images の番号
 	for ti in sim.types.size():
 		var chip: Dictionary = sim.types[ti]["chip"]
@@ -1170,9 +1229,15 @@ func _build_atlas() -> void:
 	_obj_foot = {}
 	_loop_sig.clear()
 	_break_clips.clear()
-	for def: Dictionary in sim.map.object_defs.values():
+	var break_ids := {}
+	for def: Dictionary in object_defs.values():
 		var clip_id := String(def.get("break_anim", ""))
-		if clip_id.is_empty() or _break_clips.has(clip_id): continue
+		if not clip_id.is_empty():
+			break_ids[clip_id] = true
+	# 差し替え前の定義が消えた後も、再生中の破壊コマを保持する。
+	for play: Dictionary in _break_plays:
+		break_ids[play.clip_id] = true
+	for clip_id: String in break_ids:
 		var clip := preload("map_anim_clip.gd").get_clip(clip_id)
 		if clip.is_empty(): continue
 		_break_clips[clip_id] = clip
@@ -1184,7 +1249,7 @@ func _build_atlas() -> void:
 			images.append([clip.images[frame],clip.foot])
 	# ループする物（旗・火など：定義の anim）のコマも入れておく
 	_loop_clips.clear()
-	for def: Dictionary in sim.map.object_defs.values():
+	for def: Dictionary in object_defs.values():
 		var loop_id := String(def.get("anim", ""))
 		if loop_id.is_empty() or _loop_clips.has(loop_id): continue
 		var lclip: Dictionary
@@ -1202,8 +1267,8 @@ func _build_atlas() -> void:
 			images.append([lclip.images[frame], lclip.foot])
 	# 置ける物はすべてアトラスに入れておく（エディターで後から置けるように）。
 	# 箱の物（城壁など）は、地図に置かれている高さ・向きの分だけ絵を作る
-	for id in sim.map.object_defs:
-		var def = sim.map.object_defs[id]
+	for id in object_defs:
+		var def = object_defs[id]
 		if typeof(def) != TYPE_DICTIONARY or def.has("block") or def.get("decal", false):
 			continue
 		var key := obj_key(id, def, -1, 0)
@@ -1216,8 +1281,8 @@ func _build_atlas() -> void:
 			_obj_img[key] = img
 			images.append([img, Vector2(def["foot"][0], def["foot"][1])])
 	# 自動配置で選ばれる箱は標準の高さ・向きの素材も用意する。
-	for id: String in sim.map.object_defs:
-		var def: Dictionary = sim.map.object_defs[id]
+	for id: String in object_defs:
+		var def: Dictionary = object_defs[id]
 		if not def.has("block"): continue
 		var ob := {"id":id, "def":def, "h":-1, "dir":0}
 		_register_object_art(ob, obj_slot, images)
@@ -1997,7 +2062,14 @@ func _apply_terrain_changes() -> void:
 	# ユニットの足元の高さ（C++ 側が持っている角の高さ）
 	var corners: PackedFloat32Array = ground_corners(r2)
 	batcher.set_ground_rect(r2.position.x, r2.position.y, r2.size.x, r2.size.y, corners)
-	_add_statics()
+	var object_track_changed: bool = restrict_object_atlas and sim.gimmicks.object_track_changed
+	if object_track_changed:
+		sim.gimmicks.object_track_changed = false
+	if object_track_changed and not batch_has_all_objects():
+		# 台本で箱に変わったとき、設置時の高さ・向きに合う絵を作る。
+		rebuild_batch()
+	else:
+		_add_statics()
 	if minimap != null:
 		minimap.update_cells(r2)
 	if show_grid:
@@ -2018,6 +2090,10 @@ func _apply_terrain_changes() -> void:
 # 四角 rect（背景の絵の座標）に重なるマスだけを、全体を描くときと同じ順番（外周 → 地図、奥から手前）で描く（C++）
 func draw_patch(canvas: CanvasItem, rect: Rect2, depth: bool) -> void:
 	renderer.draw_rect(canvas, rect, off, depth)
+
+
+func on_unit_awakening(unit: int) -> void:
+	_rig_view.unit_transformed(self, unit)
 
 
 func on_step() -> void:
@@ -2049,7 +2125,19 @@ func on_step() -> void:
 		if _ground_skill_particles.wants_start_notifications():
 			_ground_field_layer.refresh()
 			fields = _ground_field_layer.fields
-		_ground_skill_particles.on_step(fields)
+		var channels := PackedByteArray()
+		if not fields.is_empty() and _ground_skill_particles.has_derived_starts():
+			if sim.native.has_method(&"get_ground_field_channels"):
+				channels = sim.native.get_ground_field_channels()
+			else:
+				channels = sim.native.get_ground_field_range_ends()
+		var option_slots := PackedInt32Array()
+		if not fields.is_empty() and _ground_skill_particles.has_derived_starts() and sim.native.has_method(&"get_ground_field_slots"):
+			option_slots = sim.native.get_ground_field_slots()
+		var chain_slots := PackedInt32Array()
+		if not fields.is_empty() and _ground_skill_particles.has_chain_presets():
+			chain_slots = sim.native.get_ground_field_chain_slots()
+		_ground_skill_particles.on_step(fields, channels, option_slots, chain_slots)
 	if _summon_skill_particles != null:
 		var casts := PackedFloat32Array()
 		if _summon_skill_particles.wants_start_notifications():

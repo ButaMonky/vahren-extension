@@ -1152,12 +1152,12 @@ func _open_test_battle_setup() -> void:
 		dialog.map = BattleMap.new()
 		dialog.map.setup(tool.preview_map_for_save(), map.common_terrain_defs, map.rules, map.common_object_defs, map.terrain_library_root)
 	dialog.units = DataLoader.units_for({})
-	dialog.launch = func(setup: Dictionary) -> bool: return _test_motion_battle({}, setup)
+	dialog.launch = func(setup: Dictionary) -> bool: return _test_motion_battle({}, setup, dialog.work)
 	add_child(dialog)
 	dialog.popup_centered(Vector2i(620, 290))
 
 
-func _test_motion_battle(motion_preview: Dictionary, test_setup: Dictionary = {}) -> bool:
+func _test_motion_battle(motion_preview: Dictionary, test_setup: Dictionary = {}, trial_work: Dictionary = {}) -> bool:
 	if map == null or doc_i < 0:
 		_message("試験戦闘に使う地図を開いてください")
 		return false
@@ -1176,6 +1176,8 @@ func _test_motion_battle(motion_preview: Dictionary, test_setup: Dictionary = {}
 	var snapshot := map_for_save()
 	if not test_setup.is_empty():
 		snapshot[DataLoader.TEST_BATTLE_SETUP_KEY] = test_setup
+		if not trial_work.is_empty():
+			snapshot[DataLoader.TEST_BATTLE_WORK_KEY] = DataLoader.test_battle_work(trial_work)
 	if motion_preview.is_empty() and test_setup.is_empty() and not DataLoader.ObjectLoops.has_references(snapshot):
 		file.store_string(BattleMap.dict_to_text(snapshot))
 	else:
@@ -1970,7 +1972,7 @@ func new_gimmick_doc(event_name := "新しいイベント", copied_data: Diction
 
 static func gimmick_to_text(d: Dictionary) -> String:
 	var parts: Array[String] = []
-	for k in ["format", "version", "name", "start", "trigger"]:
+	for k in ["format", "version", "name", "start", "trigger", "result_signal"]:
 		if d.has(k):
 			parts.append(' "%s": %s' % [k, JSON.stringify(d[k])])
 	var rows: Array[String] = []
@@ -2477,6 +2479,9 @@ func _update_status() -> void:
 		s = "長さ %.1f マス、角度 %.0f°　" % [Vector2(paint_input.guide - paint_input.anchor).length(), paint_input.angle] + s
 	if Time.get_ticks_msec() < _notice_until:
 		s = _notice + "　｜　" + s
+		_status.tooltip_text = _notice
+	else:
+		_status.tooltip_text = ""
 	if _height_ui.surface_preview.active(self):
 		_height_ui.surface_preview.refresh(self)
 		s += "　｜　崖の面 %d か所" % _height_ui.surface_preview.count
@@ -3447,6 +3452,8 @@ func _build_ui() -> void:
 	bottom.add_theme_stylebox_override("panel", _panel_style(Color(0.10, 0.11, 0.13, 0.96)))
 	layout.add_child(bottom)
 	_status = Label.new()
+	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_status.mouse_filter = Control.MOUSE_FILTER_PASS
 	bottom.add_child(_status)
 	_empty_workspace = EmptyWorkspace.new()
 	_ui.add_child(_empty_workspace)

@@ -25,6 +25,8 @@ const STRIKE_PARTICLE_PHASES := {"prepare": "構えの粒子", "hit": "命中の
 const AREA_PARTICLE_PHASES := {"activate": "発動の粒子", "hit": "命中の粒子"}
 const ParticlePresets := preload("res://scripts/strategy/cutscene_particle_presets.gd")
 const VOLLEY_SHOT_COUNT_MAX := 8
+const VOLLEY_FAN_MAX_DEGREES := 140.0
+const VOLLEY_LAUNCH_STEP_MAX := 3.0
 const VOLLEY_DEFAULT := {"windup": 0.35, "shot_count": 3, "shot_interval": 0.20, "recovery": 0.45}
 const VOLLEY_KINDS := ["homing_shot", "piercing_shot", "ricochet_shot", "chain_shot"]
 const ON_HIT_EFFECTS := {"": "なし", "poison": "毒", "chill": "冷え"}
@@ -100,12 +102,12 @@ static func summon_unit_exists(unit_id: String, unit_defs: Dictionary) -> bool:
 
 
 # 古い戦闘機能でも、対応している技は引き続き使う。
-static func native_method(kind: String, pulse_count := 1) -> StringName:
+static func native_method(kind: String, pulse_count := 1, arc := false, drop := false, orbit := false, rehit := false) -> StringName:
 	match kind:
 		"homing_shot":
 			return &"get_homing_shots"
 		"piercing_shot":
-			return &"get_piercing_shots"
+			return &"supports_piercing_rehit" if rehit else &"get_piercing_shots"
 		"instant_beam":
 			return &"get_instant_beams"
 		"ricochet_shot":
@@ -113,9 +115,13 @@ static func native_method(kind: String, pulse_count := 1) -> StringName:
 		"chain_shot":
 			return &"get_chain_shots"
 		"area_burst":
+			if drop:
+				return &"supports_arc_drop"
+			if arc:
+				return &"get_arc_shots"
 			return &"set_area_burst_repeat" if pulse_count > 1 else &"get_area_bursts"
 		"ground_field":
-			return &"get_ground_fields"
+			return &"supports_orbiting_field" if orbit else &"get_ground_fields"
 		"summon_wave":
 			return &"get_summon_sources"
 		"ally_heal":
@@ -162,6 +168,17 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		return false
 	if not _within(value.get("reach"), 0.0, 20.0) or float(value.reach) == 0.0:
 		return false
+	if value.has("arc_height") and (value.get("kind") != "area_burst"
+			or not _within(value.arc_height, 1.0, 64.0) or not _whole_within(value.get("pulse_count", 1), 1, 1)):
+		return false
+	if value.has("arc_drop") and (not value.arc_drop is bool or not value.has("arc_height")):
+		return false
+	if (value.has("orbit_radius") or value.has("orbit_period")) and (value.get("kind") != "ground_field" \
+			or not _within(value.get("orbit_radius"), 0.5, 12.0) or not _within(value.get("orbit_period"), 0.2, 10.0)):
+		return false
+	if value.has("rehit_distance") and (value.get("kind") != "piercing_shot" \
+			or not _within(value.rehit_distance, 0.05, 20.0)):
+		return false
 	var condition: Variant = value.get("cast_lua", "")
 	if not condition is String or (value.has("cast_lua")
 			and (condition.strip_edges().is_empty() or condition.to_utf8_buffer().size() > CastLua.SOURCE_LIMIT)):
@@ -180,7 +197,7 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		if not ON_HIT_EFFECTS.has(status) and (not effect_defs is Dictionary or not _timed_effect(effect_defs.get(status))):
 			return false
 	if value.has("projectile_volley") and (not supports_volley(String(value.get("kind", ""))) or
-			not _valid_volley(value.projectile_volley)):
+			not _valid_volley(value.projectile_volley, value.kind)):
 		return false
 	if value.get("kind") != "instant_beam" and value.has("projectile_muzzle") and (not supports_volley(String(value.get("kind", ""))) or
 			not _valid_muzzle(value.projectile_muzzle)):
@@ -200,8 +217,22 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		return false
 	if value.has("impact_splash") and (value.get("kind") != "homing_shot" or not _valid_impact_splash(value.impact_splash)):
 		return false
-	if value.has("impact_followup") and not _valid_impact_followup(value):
+	if value.has("impact_followup") and not _valid_impact_followup(value, "impact_followup"):
 		return false
+	if value.has("range_end_followup") and not _valid_impact_followup(value, "range_end_followup"):
+		return false
+	if value.has("flight_followup") and not _valid_impact_followup(value, "flight_followup"):
+		return false
+	if value.has("field_expiry_followup") and not _valid_field_expiry(value):
+		return false
+	if value.has("continue_homing_chain") and (value.get("kind") != "homing_shot"
+			or not value.continue_homing_chain is bool):
+		return false
+	if value.has("mixed_followup") and not _valid_mixed_followup(value):
+		return false
+	for key: String in CHILD_LINKS:
+		if value.has(key) and not _valid_child_followup(value, key):
+			return false
 	if value.has("fixed_strike_particles") and (value.get("kind") != "fixed_strike"
 			or not _valid_particles(value.fixed_strike_particles, STRIKE_PARTICLE_PHASES)):
 		return false
@@ -250,35 +281,615 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 
 
 # 着弾する親の種類と、実際の予約に使える有限の秒を確かめる。
-static func _valid_impact_followup(skill: Dictionary) -> bool:
-	var config: Variant = skill.get("impact_followup")
+static func _valid_impact_followup(skill: Dictionary, key: String) -> bool:
+	var config: Variant = skill.get(key)
 	return skill.get("kind") == "homing_shot" and config is Dictionary \
-		and config.get("skill") is String and not config.skill.strip_edges().is_empty() \
-		and config.skill.strip_edges() == config.skill and _within(config.get("delay"), 0.0, 10.0)
+		and not child_option_ids(config).is_empty() and config.get("mode", "ordered") in CHILD_MODES \
+		and (not config.has("mode") or config.has("skills")) \
+		and (_within(config.get("interval"), 0.1, 10.0) if key == "flight_followup"
+			else _within(config.get("delay"), 0.0, 10.0)) \
+		and config.get("trigger", "hit") in ["hit", "range_end"] \
+		and (key == "impact_followup" or not config.has("trigger"))
+
+
+const CHILD_OPTION_LIMIT := 8
+const HOMING_CHAIN_PROFILES := 16
+const HOMING_CHAIN_OPTIONS := 128
+const HOMING_CHAIN_DEPTH := 4
+const CHILD_MODES := ["ordered", "random", "together"]
+const CHILD_LINKS := ["flight_child_followup", "impact_child_followup", "range_end_child_followup"]
+const CHILD_BRANCHES := ["impact", "range_end"]
+const FIELD_OPTION_BRANCHES := ["impact", "range_end", "flight"]
+const FIELD_OPTION_LINKS := ["impact_followup", "range_end_followup", "flight_followup"]
+
+
+static func child_option_ids(config: Dictionary) -> Array[String]:
+	var ids: Array[String] = []
+	var raw: Variant = config.get("skills", [config.get("skill", "")])
+	if not raw is Array or raw.is_empty() or raw.size() > CHILD_OPTION_LIMIT:
+		return ids
+	for id: Variant in raw:
+		if not id is String or id.is_empty() or id != id.strip_edges() or id in ids:
+			return []
+		ids.append(id)
+	return ids
+
+
+static func _valid_child_followup(skill: Dictionary, key: String) -> bool:
+	var config: Variant = skill.get(key)
+	return skill.get("kind") == "homing_shot" and config is Dictionary \
+		and not child_option_ids(config).is_empty() and config.get("mode", "ordered") in CHILD_MODES \
+		and (not config.has("mode") or config.has("skills")) \
+		and (not config.has("interval") if key != CHILD_LINKS[0] else _within(config.get("interval"), 0.1, 10.0)) \
+		and _within(config.get("power"), 0.05, 2.0)
+
+
+static func _valid_field_expiry(skill: Dictionary) -> bool:
+	var config: Variant = skill.get("field_expiry_followup")
+	return skill.get("kind") == "ground_field" and config is Dictionary and config.get("skills") is Array \
+		and not child_option_ids(config).is_empty() and _valid_mixed_settings("range_end", config)
+
+
+static func _valid_mixed_followup(skill: Dictionary) -> bool:
+	var groups: Variant = skill.get("mixed_followup")
+	if skill.get("kind") != "homing_shot" or not groups is Dictionary or groups.is_empty():
+		return false
+	for key: Variant in groups:
+		var group: Variant = groups[key]
+		if key not in FIELD_OPTION_BRANCHES or not group is Dictionary or not group.get("skills") is Array \
+				or child_option_ids(group).is_empty() or not _valid_mixed_settings(key, group):
+			return false
+	return true
+
+
+static func _valid_mixed_settings(key: String, group: Dictionary) -> bool:
+	return group.get("mode") in CHILD_MODES and _within(group.get("power"), 0.05, 2.0) \
+		and (_within(group.get("interval"), 0.1, 10.0) if key == "flight" else not group.has("interval"))
+
+
+static func usable_as_mixed(skill: Variant, effects: Dictionary) -> bool:
+	return skill is Dictionary and skill.get("kind") in ["ground_field", "homing_shot"] \
+		and not skill.has("orbit_radius") and valid(skill, effects)
+
+
+static func valid_resolved_mixed(groups: Variant, effects: Dictionary) -> bool:
+	if not groups is Dictionary or groups.is_empty():
+		return false
+	for key: Variant in groups:
+		var group: Variant = groups[key]
+		if key not in FIELD_OPTION_BRANCHES or not group is Dictionary or not _valid_mixed_settings(key, group):
+			return false
+		var entries: Variant = group.get("entries")
+		if not entries is Array or entries.is_empty() or entries.size() > CHILD_OPTION_LIMIT:
+			return false
+		for entry: Variant in entries:
+			if not usable_as_mixed(entry, effects):
+				return false
+	return true
+
+
+static func usable_as_child(skill: Dictionary, effects: Dictionary) -> bool:
+	return skill.get("kind") == "homing_shot" and valid(skill, effects)
 
 
 # 技の一覧を持つ作品では、参照元と行き先が分かる理由を返す。
-static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effects: Dictionary) -> String:
-	if not skill.has("impact_followup"):
-		return ""
-	if not _valid_impact_followup(skill):
-		return "追尾弾で次に出す設置技と、0秒から10秒までの遅れを指定してください。"
-	var id: String = skill.impact_followup.skill
-	var field: Variant = skills.get(id)
-	if not field is Dictionary:
-		return "着弾後に出す設置技「%s」が見つかりません。" % id
-	if field.get("kind") != "ground_field" or not valid(field, effects):
-		return "技「%s」を着弾後に出すには、有効な設置技を選んでください。" % id
+static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effects: Dictionary, check_chain := true) -> String:
+	for key: String in ["impact_followup", "range_end_followup", "flight_followup"]:
+		if not skill.has(key):
+			continue
+		if not _valid_impact_followup(skill, key):
+			if key == "flight_followup":
+				return "飛行中に出す設置技と、0.1秒から10秒までの間隔を指定してください。"
+			return "追尾弾で次に出す設置技と、0秒から10秒までの遅れを指定してください。"
+		for id: String in child_option_ids(skill[key]):
+			var field: Variant = skills.get(id)
+			if not field is Dictionary:
+				return "派生先の設置技「%s」が見つかりません。" % id
+			if field.get("kind") != "ground_field" or field.has("orbit_radius") or not valid(field, effects):
+				return "派生先の「%s」は有効な設置技である必要があります。" % id
+	if skill.has("range_end_followup") and skill.get("impact_followup", {}).get("trigger", "hit") == "range_end":
+		return "射程切れの設置技が二重に指定されています。"
+	for key: String in CHILD_LINKS:
+		if not skill.has(key):
+			continue
+		if not _valid_child_followup(skill, key):
+			return "派生先の追尾弾と5%から200%の威力を指定してください。飛行中は0.1秒から10秒の間隔が必要です。"
+		for id in child_option_ids(skill[key]):
+			var child: Variant = skills.get(id)
+			if not child is Dictionary or not usable_as_child(child, effects):
+				return "派生先の追尾弾「%s」が見つからないか無効です。" % id
+			if is_same(skill, child):
+				return "子弾には別の追尾弾を指定してください。"
+	if skill.has("mixed_followup"):
+		if not _valid_mixed_followup(skill):
+			return "混在する派生先の一覧、選び方、威力と間隔を確かめてください。"
+		for group: Dictionary in skill.mixed_followup.values():
+			for id: String in child_option_ids(group):
+				var entry: Variant = skills.get(id)
+				if not usable_as_mixed(entry, effects) or is_same(skill, entry):
+					return "派生先「%s」には別の有効な追尾弾か設置技を指定してください。" % id
+	if skill.has("field_expiry_followup"):
+		if not _valid_field_expiry(skill):
+			return "消えたときに出す技と選び方を確かめてください。"
+		for id: String in child_option_ids(skill.field_expiry_followup):
+			var entry: Variant = skills.get(id)
+			if not usable_as_mixed(entry, effects) or is_same(skill, entry):
+				return "消えたときの候補「%s」に別の設置技か追尾弾を指定してください。" % id
+	if check_chain and (skill.has("field_expiry_followup") or not _chain_candidate_ids(skill, skills, true).is_empty()):
+		return _plan_homing_chain(skill, skills, effects).problem
 	return ""
 
 
 # 作品の参照と戦闘に渡す値を分け、出撃後は選択先の技に依存させない。
 static func resolve_impact_followup(skill: Dictionary, skills: Dictionary, effects: Dictionary) -> Dictionary:
-	if not skill.has("impact_followup") or not impact_followup_problem(skill, skills, effects).is_empty():
+	if not skill.has("field_expiry_followup") and _chain_candidate_ids(skill, skills, true).is_empty():
+		return _resolve_shallow_followup(skill, skills, effects)
+	var plan := _plan_homing_chain(skill, skills, effects)
+	if not String(plan.problem).is_empty():
 		return {}
-	var id: String = skill.impact_followup.skill
-	var definition: Dictionary = skills[id]
-	return {"delay": float(skill.impact_followup.delay), "field": definition.duplicate(true)}
+	var resolved := _resolve_shallow_followup(skill, skills, effects, plan.indices)
+	if not plan.profiles.is_empty():
+		resolved.chain_profiles = plan.profiles
+	if plan.has("ground_root"):
+		resolved.ground_root = plan.ground_root
+	return resolved
+
+
+static func _resolve_shallow_followup(skill: Dictionary, skills: Dictionary, effects: Dictionary, indices := {}) -> Dictionary:
+	if not impact_followup_problem(skill, skills, effects, false).is_empty():
+		return {}
+	var resolved := {}
+	var field_choices := {}
+	for index in FIELD_OPTION_LINKS.size():
+		var link: Dictionary = skill.get(FIELD_OPTION_LINKS[index], {})
+		if link.is_empty():
+			continue
+		var is_flight := index == 2
+		var old_expiry: bool = index == 0 and link.get("trigger") == "range_end"
+		var key: String = FIELD_OPTION_BRANCHES[1 if old_expiry else index]
+		var seconds := float(link.interval if is_flight else link.delay)
+		if link.has("skills"):
+			var entries: Array[Dictionary] = []
+			for id: String in child_option_ids(link):
+				entries.append(_profiled_child(skills[id], id, indices))
+			field_choices[key] = {"fields": entries, "time": seconds, "mode": link.get("mode", "ordered")}
+		elif index == 0:
+			resolved.merge({"delay": seconds, "field": _profiled_child(skills[link.skill], link.skill, indices)})
+			if old_expiry:
+				resolved.trigger = "range_end"
+		else:
+			resolved[key] = {"interval" if is_flight else "delay": seconds, "field": _profiled_child(skills[link.skill], link.skill, indices)}
+	if not field_choices.is_empty():
+		resolved.field_choices = field_choices
+	if skill.has("flight_child_followup"):
+		var link: Dictionary = skill.flight_child_followup
+		resolved.child = {"interval": float(link.interval), "power": float(link.power)}
+		if link.has("skills"):
+			resolved.child.mode = link.get("mode", "ordered")
+			var options: Array[Dictionary] = []
+			for id in child_option_ids(link):
+				options.append(_profiled_child(skills[id], id, indices))
+			resolved.child.projectiles = options
+		else:
+			resolved.child.projectile = _profiled_child(skills[link.skill], link.skill, indices)
+	for index in CHILD_BRANCHES.size():
+		var link: Dictionary = skill.get(CHILD_LINKS[index + 1], {})
+		if link.is_empty():
+			continue
+		if not resolved.has("child_ends"):
+			resolved.child_ends = {}
+		var projectiles: Array[Dictionary] = []
+		for id: String in child_option_ids(link):
+			projectiles.append(_profiled_child(skills[id], id, indices))
+		resolved.child_ends[CHILD_BRANCHES[index]] = {
+			"mode": link.get("mode", "ordered"), "power": float(link.power), "projectiles": projectiles}
+
+	if skill.has("mixed_followup"):
+		var mixed := {}
+		for key: String in skill.mixed_followup:
+			var group: Dictionary = skill.mixed_followup[key].duplicate()
+			group.entries = []
+			for id: String in group.skills:
+				group.entries.append(_profiled_child(skills[id], id, indices))
+			group.erase("skills")
+			mixed[key] = group
+		resolved.mixed = mixed
+	if skill.has("field_expiry_followup"):
+		var config: Dictionary = skill.field_expiry_followup
+		var candidates: Array[Dictionary] = []
+		for id: String in child_option_ids(config):
+			candidates.append(_profiled_child(skills[id], id, indices))
+		resolved.field_expiry = _chain_group(candidates, config.mode, 0.0, config.power)
+	return resolved
+
+
+static func _profiled_child(skill: Dictionary, id: String, indices: Dictionary) -> Dictionary:
+	var copy := skill.duplicate(true)
+	if indices.has(id):
+		copy.homing_chain_profile = indices[id]
+	return copy
+
+
+static func _chain_candidate_ids(skill: Dictionary, skills: Dictionary, root := false) -> Array[String]:
+	var ids: Array[String] = []
+	if skill.get("kind") == "ground_field":
+		var expiry: Variant = skill.get("field_expiry_followup", {})
+		return child_option_ids(expiry) if expiry is Dictionary else ids
+	var mixed: Variant = skill.get("mixed_followup", {})
+	if not mixed is Dictionary:
+		return ids
+	for channel in FIELD_OPTION_BRANCHES.size():
+		var key: String = FIELD_OPTION_BRANCHES[channel]
+		var links: Array = []
+		if mixed.has(key):
+			links.append(mixed[key])
+		else:
+			for field_key: String in FIELD_OPTION_LINKS:
+				var field_link: Variant = skill.get(field_key)
+				if not field_link is Dictionary:
+					continue
+				var effective_key: String = "range_end" if field_key == "impact_followup" and field_link.get("trigger") == "range_end" \
+					else FIELD_OPTION_BRANCHES[FIELD_OPTION_LINKS.find(field_key)]
+				if effective_key == key:
+					links.append(field_link)
+			var child_index := 0 if channel == 2 else channel + 1
+			links.append(skill.get(CHILD_LINKS[child_index], {}))
+		for link: Variant in links:
+			if not link is Dictionary:
+				continue
+			for id: String in child_option_ids(link):
+				var entry: Variant = skills.get(id)
+				if not entry is Dictionary or id in ids:
+					continue
+				if (entry.get("kind") == "ground_field" and entry.has("field_expiry_followup")) \
+						or (entry.get("kind") == "homing_shot" and (not root or skill.get("continue_homing_chain", false))):
+					ids.append(id)
+	return ids
+
+
+static func _plan_homing_chain(skill: Dictionary, skills: Dictionary, effects: Dictionary) -> Dictionary:
+	var plan := {"problem": impact_followup_problem(skill, skills, effects, false),
+		"indices": {}, "visiting": {}, "heights": {}, "profiles": [], "count": 0}
+	if not String(plan.problem).is_empty():
+		return plan
+	for id: String in _chain_candidate_ids(skill, skills, true):
+		_chain_visit(id, skills, effects, plan, 1)
+		if not String(plan.problem).is_empty():
+			return plan
+	if skill.has("field_expiry_followup"):
+		plan.ground_root = plan.profiles.size()
+		_store_chain_profile(_chain_profile(_resolve_shallow_followup(skill, skills, effects, plan.indices)), plan)
+	return plan
+
+
+static func _chain_visit(id: String, skills: Dictionary, effects: Dictionary, plan: Dictionary, depth: int) -> void:
+	if plan.visiting.has(id):
+		plan.problem = "子弾の派生が「%s」に戻っています。循環を外してください。" % id
+		return
+	var skill: Dictionary = skills[id]
+	var problem := impact_followup_problem(skill, skills, effects, false)
+	if not problem.is_empty():
+		plan.problem = "%s  %s" % [skill.name, problem]
+		return
+	if plan.heights.has(id):
+		if depth + int(plan.heights[id]) > HOMING_CHAIN_DEPTH:
+			plan.problem = "子弾を出す連鎖は4段までです。"
+		return
+	var shallow := _resolve_shallow_followup(skill, skills, effects)
+	if shallow.is_empty():
+		plan.heights[id] = 0
+		return
+	if depth >= HOMING_CHAIN_DEPTH:
+		plan.problem = "子弾を出す連鎖は4段までです。"
+		return
+	plan.visiting[id] = true
+	var height := 1
+	for next: String in _chain_candidate_ids(skill, skills):
+		_chain_visit(next, skills, effects, plan, depth + 1)
+		if not String(plan.problem).is_empty():
+			return
+		height = maxi(height, int(plan.heights[next]) + 1)
+	plan.visiting.erase(id)
+	var profile := _chain_profile(_resolve_shallow_followup(skill, skills, effects, plan.indices))
+	plan.indices[id] = plan.profiles.size()
+	_store_chain_profile(profile, plan)
+	plan.heights[id] = height
+
+
+static func _store_chain_profile(profile: Dictionary, plan: Dictionary) -> void:
+	for groups: Array in profile.values():
+		for group: Dictionary in groups:
+			plan.count += group.options.size()
+	if plan.profiles.size() >= HOMING_CHAIN_PROFILES or plan.count > HOMING_CHAIN_OPTIONS:
+		plan.problem = "連鎖に登録できる派生元は16種類、候補は合計128件までです。"
+		return
+	plan.profiles.append(profile)
+
+
+static func _chain_profile(followup: Dictionary) -> Dictionary:
+	if followup.has("field_expiry"):
+		return {"range_end": [followup.field_expiry]}
+	var result := {}
+	for key: String in FIELD_OPTION_BRANCHES:
+		var groups: Array[Dictionary] = []
+		var mixed: Dictionary = followup.get("mixed", {}).get(key, {})
+		if not mixed.is_empty():
+			groups.append(_chain_group(mixed.entries, mixed.mode, mixed.get("interval", 0.0), mixed.power))
+		else:
+			var fields: Dictionary = followup.get("field_choices", {}).get(key, {})
+			if not fields.is_empty():
+				var seconds := float(fields.time)
+				groups.append(_chain_group(fields.fields, fields.mode, seconds if key == "flight" else 0.0,
+					1.0, 0.0 if key == "flight" else seconds))
+			else:
+				var legacy := {}
+				if followup.has("field") and key == ("range_end" if followup.get("trigger", "hit") == "range_end" else "impact"):
+					legacy = followup
+				elif key != "impact":
+					legacy = followup.get(key, {})
+				if legacy.has("field"):
+					groups.append(_chain_group([legacy.field], "ordered", legacy.get("interval", 0.0), 1.0, legacy.get("delay", 0.0)))
+			var child: Dictionary = followup.get("child", {}) if key == "flight" else followup.get("child_ends", {}).get(key, {})
+			if not child.is_empty():
+				groups.append(_chain_group(child.get("projectiles", [child.get("projectile")]),
+					child.get("mode", "ordered"), child.get("interval", 0.0), child.power))
+		if not groups.is_empty():
+			result[key] = groups
+	return result
+
+
+static func _chain_group(entries: Array, mode: String, interval: float, power: float, delay := 0.0) -> Dictionary:
+	var options: Array[Dictionary] = []
+	for skill: Dictionary in entries:
+		options.append({"skill": skill, "power": power, "delay": delay if skill.kind == "ground_field" else 0.0})
+	return {"options": options, "mode": mode, "interval": interval}
+
+
+static func valid_chain_profiles(profiles: Variant, effects: Dictionary, ground_root := -1) -> bool:
+	if not profiles is Array or profiles.is_empty() or profiles.size() > HOMING_CHAIN_PROFILES:
+		return false
+	var count := 0
+	var depths: Array[int] = []
+	for index in profiles.size():
+		var profile: Variant = profiles[index]
+		var depth := 1
+		if not profile is Dictionary or profile.is_empty():
+			return false
+		for key: Variant in profile:
+			var groups: Variant = profile[key]
+			if key not in FIELD_OPTION_BRANCHES or not groups is Array or groups.is_empty() or groups.size() > 2:
+				return false
+			for group: Variant in groups:
+				if not group is Dictionary or group.get("mode") not in CHILD_MODES \
+						or not _within(group.get("interval"), 0.1 if key == "flight" else 0.0, 10.0 if key == "flight" else 0.0):
+					return false
+				var options: Variant = group.get("options")
+				if not options is Array or options.is_empty() or options.size() > CHILD_OPTION_LIMIT:
+					return false
+				count += options.size()
+				for option: Variant in options:
+					if not option is Dictionary or not usable_as_mixed(option.get("skill"), effects) \
+							or not _within(option.get("power"), 0.05, 2.0) \
+							or not _within(option.get("delay"), 0.0, 0.0 if key == "flight" else 10.0):
+						return false
+					var next: Variant = option.skill.get("homing_chain_profile", -1)
+					if not _within(next, -1, index - 1) or float(next) != floorf(float(next)) \
+							or (option.skill.kind == "ground_field" and int(next) >= 0 and not option.skill.has("field_expiry_followup")):
+						return false
+					if int(next) >= 0:
+						depth = maxi(depth, 1 + depths[int(next)])
+		if depth > HOMING_CHAIN_DEPTH or (depth == HOMING_CHAIN_DEPTH and index != ground_root):
+			return false
+		depths.append(depth)
+	return count <= HOMING_CHAIN_OPTIONS
+
+
+static func _apply_chain_profiles(definition: Dictionary, profiles: Array) -> void:
+	var compiled: Array[Dictionary] = []
+	var metadata: Array[Dictionary] = []
+	for profile: Dictionary in profiles:
+		var native := {}
+		for key: String in FIELD_OPTION_BRANCHES:
+			var groups: Array = profile.get(key, [])
+			if groups.is_empty():
+				continue
+			native[key] = []
+			for group: Dictionary in groups:
+				var options: Array[Dictionary] = []
+				for option: Dictionary in group.options:
+					var skill: Dictionary = option.skill
+					var applied := apply({}, skill)
+					if skill.kind == "ground_field":
+						options.append({"field": _profiled_field_definition(applied.ground_field, skill), "delay": option.delay})
+					else:
+						options.append({"projectile": _child_motion(skill), "power": option.power})
+					metadata.append({"name": skill.name, "kind": skill.kind, "effect": applied.get("on_hit_effect", ""),
+						"lua": applied.get("on_hit_lua", ""), "particles": applied.get("ground_particles", {}),
+						"splash_radius": skill.get("impact_splash", {}).get("radius", 0.0)})
+				native[key].append({"options": options, "interval": group.interval, "mode": group.mode})
+		compiled.append(native)
+	definition.homing_chain_profiles = compiled
+	definition.homing_chain_metadata = metadata
+
+
+# 並びは共通で選び、使う数値・効果・粒子は既存の2種類の受け渡しを使う。
+static func expand_mixed_followups(followup: Dictionary) -> Dictionary:
+	if not followup.has("mixed") or not ClassDB.class_has_method("BattleNative", "supports_mixed_homing"):
+		return followup
+	var expanded := followup.duplicate()
+	var fields: Dictionary = followup.get("field_choices", {}).duplicate()
+	var endpoints: Dictionary = followup.get("child_ends", {}).duplicate()
+	var native := {}
+	for key: String in followup.mixed:
+		var group: Dictionary = followup.mixed[key]
+		var periodic := key == "flight"
+		var seconds := float(group.get("interval", 0.0))
+		var field_options: Array[Dictionary] = []
+		var projectiles: Array[Dictionary] = []
+		var order: Array[int] = []
+		for entry: Dictionary in group.entries:
+			if entry.kind == "ground_field":
+				field_options.append(entry)
+				order.append(field_options.size())
+			else:
+				projectiles.append(entry)
+				order.append(-projectiles.size())
+		native[key] = {"order": order, "mode": group.mode, "interval": seconds}
+		if field_options.is_empty():
+			fields.erase(key)
+		else:
+			fields[key] = {"fields": field_options, "time": seconds, "mode": group.mode}
+		var child := {"projectiles": projectiles, "mode": group.mode, "power": group.power}
+		if periodic:
+			expanded.erase("child")
+			if not projectiles.is_empty():
+				child.interval = seconds
+				expanded.child = child
+		elif projectiles.is_empty():
+			endpoints.erase(key)
+		else:
+			endpoints[key] = child
+	if fields.is_empty():
+		expanded.erase("field_choices")
+	else:
+		expanded.field_choices = fields
+	if endpoints.is_empty():
+		expanded.erase("child_ends")
+	else:
+		expanded.child_ends = endpoints
+	expanded.mixed_native = native
+	return expanded
+
+
+# 実戦と標的が動く下見で、同じ設置技とタイミングをネイティブへ渡す。
+static func apply_homing_followups(definition: Dictionary, followup: Dictionary) -> void:
+	if followup.is_empty():
+		return
+	followup = expand_mixed_followups(followup)
+	if followup.has("chain_profiles") and ClassDB.class_has_method("BattleNative", "supports_homing_chain"):
+		_apply_chain_profiles(definition, followup.chain_profiles)
+		if definition.has("ground_field") and followup.has("ground_root") \
+				and ClassDB.class_has_method("BattleNative", "supports_ground_expiry_followup"):
+			definition.ground_field.next_profile = followup.ground_root
+	if followup.has("mixed_native"):
+		definition.homing_mixed = followup.mixed_native
+	if followup.has("field") and (followup.get("trigger", "hit") != "range_end"
+			or ClassDB.class_has_method("BattleNative", "supports_range_end_followup")):
+		_apply_followup_field(definition, followup.field, "impact", "ground_particles")
+		definition.impact_field_delay = followup.delay
+		definition.impact_field_trigger = followup.get("trigger", "hit")
+	if followup.has("range_end") and ClassDB.class_has_method("BattleNative", "set_unit_type_range_end_field_effect"):
+		_apply_followup_field(definition, followup.range_end.field, "range_end", "range_end_particles")
+		definition.range_end_field_delay = followup.range_end.delay
+	if followup.has("flight") and ClassDB.class_has_method("BattleNative", "set_unit_type_flight_field_effect"):
+		_apply_followup_field(definition, followup.flight.field, "flight", "flight_particles")
+		definition.flight_field_interval = followup.flight.interval
+	if followup.has("field_choices") and ClassDB.class_has_method("BattleNative", "get_ground_field_slots"):
+		var groups := {}
+		for branch: String in FIELD_OPTION_BRANCHES:
+			var group: Dictionary = followup.field_choices.get(branch, {})
+			if group.is_empty():
+				continue
+			var compiled := {"time": group.time, "mode": group.mode, "fields": [], "effects": [],
+				"lua": [], "particles": [], "names": []}
+			for field: Dictionary in group.fields:
+				var applied := apply({}, field)
+				compiled.fields.append(_profiled_field_definition(applied.ground_field, field))
+				compiled.effects.append(applied.get("on_hit_effect", ""))
+				compiled.lua.append(applied.get("on_hit_lua", ""))
+				compiled.particles.append(applied.get("ground_particles", {}))
+				compiled.names.append(field.get("name", "設置技"))
+			groups[branch] = compiled
+		definition.field_options = groups
+	if followup.has("child") and ClassDB.class_has_method("BattleNative", "get_homing_shot_children"):
+		var entry: Dictionary = followup.child
+		if entry.has("projectiles"):
+			if ClassDB.class_has_method("BattleNative", "get_homing_child_slots"):
+				var options: Array[Dictionary] = []
+				var effects: Array[String] = []
+				var lua: Array[String] = []
+				for skill: Dictionary in entry.projectiles:
+					options.append(_child_motion(skill))
+					effects.append("" if skill.has("on_hit_lua") else String(skill.get("on_hit_effect", "")))
+					lua.append(String(skill.get("on_hit_lua", "")))
+				definition.homing_children = {"projectiles": options, "mode": entry.mode,
+					"interval": entry.interval, "power": entry.power}
+				definition.homing_child_option_effects = effects
+				definition.homing_child_option_lua = lua
+				if definition.has("homing_mixed"):
+					var names: Array[String] = []
+					for candidate: Dictionary in entry.projectiles:
+						names.append(String(candidate.get("name", "子弾")))
+					definition.homing_mixed_flight_names = names
+		elif entry.has("projectile"):
+			var skill: Dictionary = entry.projectile
+			var settings := _child_motion(skill)
+			settings.merge({"interval": entry.interval, "power": entry.power}, true)
+			definition.homing_child = settings
+			definition.homing_child_effect = "" if skill.has("on_hit_lua") else skill.get("on_hit_effect", "")
+			definition.homing_child_lua = skill.get("on_hit_lua", "")
+
+	if followup.has("child_ends") and ClassDB.class_has_method("BattleNative", "supports_terminal_homing_children"):
+		var groups := {}
+		var effects := {}
+		var lua := {}
+		var names := {}
+		for channel in CHILD_BRANCHES.size():
+			var key: String = CHILD_BRANCHES[channel]
+			var group: Dictionary = followup.child_ends.get(key, {})
+			if group.is_empty():
+				continue
+			var projectiles: Array[Dictionary] = []
+			for skill: Dictionary in group.projectiles:
+				var slot := (channel + 1) * CHILD_OPTION_LIMIT + projectiles.size()
+				projectiles.append(_child_motion(skill))
+				if skill.has("on_hit_lua"):
+					lua[slot] = String(skill.on_hit_lua)
+				elif skill.has("on_hit_effect"):
+					effects[slot] = String(skill.on_hit_effect)
+				names[slot] = String(skill.get("name", "子弾"))
+			groups[key] = {"projectiles": projectiles, "mode": group.mode, "power": group.power}
+		definition.homing_terminal_children = groups
+		definition.homing_terminal_child_effects = effects
+		definition.homing_terminal_child_lua = lua
+		definition.homing_terminal_child_names = names
+
+
+static func resolved_child_projectile(followup: Dictionary, slot: int) -> Dictionary:
+	var group: Dictionary = followup.get("child", {})
+	if slot >= CHILD_OPTION_LIMIT:
+		var channel := (slot / CHILD_OPTION_LIMIT) - 1
+		if channel >= CHILD_BRANCHES.size():
+			return {}
+		group = followup.get("child_ends", {}).get(CHILD_BRANCHES[channel], {})
+		slot %= CHILD_OPTION_LIMIT
+	var options: Array = group.get("projectiles", [])
+	return options[slot] if slot >= 0 and slot < options.size() else group.get("projectile", {})
+
+
+static func _child_motion(skill: Dictionary) -> Dictionary:
+	var settings := {"speed": skill.speed, "distance": skill.distance}
+	if skill.has("homing_chain_profile"):
+		settings.next_profile = int(skill.homing_chain_profile)
+	if skill.has("impact_splash"):
+		settings.splash_radius = skill.impact_splash.radius
+		settings.splash_factor = float(skill.impact_splash.power) / 100.0
+	return settings
+
+
+static func _profiled_field_definition(definition: Dictionary, skill: Dictionary) -> Dictionary:
+	if skill.has("homing_chain_profile") and ClassDB.class_has_method("BattleNative", "supports_ground_expiry_followup"):
+		definition.next_profile = int(skill.homing_chain_profile)
+	return definition
+
+
+static func _apply_followup_field(definition: Dictionary, field: Dictionary, prefix: String, particles: String) -> void:
+	var applied := apply({}, field)
+	definition[prefix + "_field"] = _profiled_field_definition(applied.ground_field, field)
+	definition[prefix + "_field_effect"] = applied.get("on_hit_effect", "")
+	definition[prefix + "_field_lua"] = applied.get("on_hit_lua", "")
+	if applied.has("ground_particles"):
+		definition[particles] = applied.ground_particles
 
 
 # 演出の衝突形状は場面の絶対位置を使うので、戦場の発射点・足元に置く粒子には持ち込まない。
@@ -317,10 +928,25 @@ static func _valid_impact_splash(value: Variant) -> bool:
 		and _within(value.get("power"), 1.0, SPLASH_POWER_MAX)
 
 
-static func _valid_volley(value: Variant) -> bool:
+# 貫通弾と跳弾は、照準に向かう直線の左右へ分かれて進める。
+static func supports_volley_fan(kind: String) -> bool:
+	return kind in ["piercing_shot", "ricochet_shot"]
+
+
+# ランダム散布は一発でも使える。扇状は二発以上で方向が分かれる。
+static func volley_has_spread(data: Dictionary) -> bool:
+	return float(data.get("fan_degrees", 0.0)) > 0.0 and (data.get("fan_random", false) or int(data.get("shot_count", 1)) > 1)
+
+
+static func _valid_volley(value: Variant, kind: String) -> bool:
 	return value is Dictionary and _within(value.get("windup"), 0.0, 10.0) \
 		and _whole_within(value.get("shot_count"), 1, VOLLEY_SHOT_COUNT_MAX) \
-		and _within(value.get("shot_interval"), 0.1, 5.0) and _within(value.get("recovery"), 0.0, 10.0)
+		and _within(value.get("shot_interval"), 0.0, 5.0) and _within(value.get("recovery"), 0.0, 10.0) \
+		and _within(value.get("fan_degrees", 0.0), 0.0, VOLLEY_FAN_MAX_DEGREES) \
+		and _within(value.get("move_percent", 0.0), 0.0, 100.0) \
+		and _within(value.get("launch_step", 0.0), -VOLLEY_LAUNCH_STEP_MAX, VOLLEY_LAUNCH_STEP_MAX) \
+		and value.get("fan_random", false) is bool \
+		and ((value.get("fan_degrees", 0.0) == 0.0 and not value.get("fan_random", false)) or supports_volley_fan(kind))
 
 
 # 発射の光を出す骨のIDと、骨の向きに沿ったピクセル単位のずれを保つ。
@@ -402,6 +1028,8 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 		"piercing_shot":
 			copy["piercing_shot"] = {"speed": skill.speed, "distance": skill.distance,
 				"max_hits": int(skill.get("max_hits", PIERCING_HITS_DEFAULT))}
+			if skill.has("rehit_distance"):
+				copy.piercing_shot["rehit_distance"] = skill.rehit_distance
 		"instant_beam":
 			copy["instant_beam"] = {"width": skill.width, "forward": skill.projectile_muzzle.forward,
 				"side": skill.projectile_muzzle.side}
@@ -415,6 +1043,10 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 				"hop_range": skill.hop_range, "max_hops": int(skill.get("max_hops", CHAIN_HOPS_DEFAULT))}
 		"area_burst":
 			var circle := {"radius": skill.radius, "windup": skill.windup}
+			if skill.has("arc_height"):
+				circle["arc_height"] = skill.arc_height
+				if skill.get("arc_drop", false):
+					circle["arc_drop"] = true
 			var pulse_count := int(skill.get("pulse_count", 1))
 			if pulse_count > 1:
 				circle["pulse_count"] = pulse_count
@@ -427,6 +1059,9 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 				copy["ground_particles"] = skill.ground_particles.duplicate(true)
 			copy["ground_field"] = {"radius": skill.radius, "duration": skill.duration,
 				"interval": skill.interval}
+			if skill.has("orbit_radius"):
+				copy.ground_field["orbit_radius"] = skill.orbit_radius
+				copy.ground_field["orbit_period"] = skill.orbit_period
 		"ally_heal":
 			copy["ally_heal"] = {"amount": float(skill.amount)}
 		"summon_wave":

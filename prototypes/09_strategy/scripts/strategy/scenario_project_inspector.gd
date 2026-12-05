@@ -233,7 +233,7 @@ static func _inspect_factions(out: Array[Dictionary], factions: Dictionary, base
 		var entry: Dictionary = factions[id]
 		var capital: Variant = entry.get("capital", "")
 		var label := "勢力「%s」" % entry.get("name", id)
-		var human_start: bool = not entry.get("neutral", false)
+		var human_start: bool = not entry.get("neutral", false) and not entry.get("dormant", false)
 		if human_start and owned.has(id):
 			playable = true
 		if capital != "" and (not bases.has(capital) or bases[capital].get("owner", "") != id):
@@ -247,7 +247,7 @@ static func _inspect_factions(out: Array[Dictionary], factions: Dictionary, base
 	if not playable:
 		var id := ""
 		for candidate: String in factions:
-			if not factions[candidate].get("neutral", false):
+			if not factions[candidate].get("neutral", false) and not factions[candidate].get("dormant", false):
 				id = candidate
 				break
 		_add(out, "faction", id, "試遊の準備　拠点を持つ、遊べる勢力を一つ以上作ってください。")
@@ -289,7 +289,8 @@ static func _inspect_events(out: Array[Dictionary], events: Dictionary, bases: D
 			var scene := label + "の「%s」" % node.get("title", node_id)
 			if node.get("kind") == "shot" and node.get("shot") is Dictionary:
 				_inspect_mask_files(out, id, node_id, scene, node.shot, 0)
-				for warning in Timing.inspect(node.shot, audio_lengths):
+				var ordered := Cuts.upgrade_layer_order(node.shot)
+				for warning in Timing.inspect(ordered, audio_lengths):
 					timing_warnings.append({"route": "event", "severity": "warning", "id": id, "node": node_id, "track": warning.track,
 						"time": warning.time, "message": "%s　%.2f秒　%s" % [scene, warning.time, warning.message]})
 			if node.get("kind") == "battle":
