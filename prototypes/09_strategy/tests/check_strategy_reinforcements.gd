@@ -55,7 +55,35 @@ func _run() -> void:
 		"守備側の援軍は敗北時も出発地を保つ")
 	_check(not core.persons[blue[2]].acted, "未到着の援軍は行動済みにならない")
 	_check_lost_origins()
+	_check_diplomatic_eligibility()
 	_finish()
+
+
+func _check_diplomatic_eligibility() -> void:
+	var core = StrategyData.make_core()
+	core.new_game(980)
+	var attack: Dictionary = core.make_attack(["p01"], "b15")
+	var fixture := _fixture(core, attack)
+	var id: String = fixture.attack[0]
+	var person: Dictionary = core.persons[id]
+	var ally: String = core.factions.filter(func(f): return f.id not in [attack.attacker, attack.defender] and not f.get("neutral", false))[0].id
+	person.faction = ally
+	core.bases[person.base].owner = ally
+	core.apply_world_changes({"relations": [[ally, attack.attacker, "allied"]]})
+	var valid: Dictionary = core.with_reinforcements(attack, "attack", [id])
+	_check(not valid.is_empty() and Active._valid_attack(core, valid), "攻め手と同盟し、攻撃先と敵対する援軍は出撃して再開できる")
+	_check(not core.with_reinforcements(valid, "attack", [id]).is_empty(), "同じ側で選んだ援軍は選び直せる")
+	for relation: String in ["truce", "allied"]:
+		core.apply_world_changes({"relations": [[ally, attack.defender, relation]]})
+		_check(not core.reinforcement_origins(attack, "attack").has(id)
+			and core.with_reinforcements(attack, "attack", [id]).is_empty(),
+			"攻撃先と%sの第三勢力は攻めの援軍に参加できない" % relation)
+		_check(not Active._valid_attack(core, valid), "外交上無効になった攻めの援軍を再開検査でも拒否する")
+	var defense: Dictionary = core.with_reinforcements(attack, "defend", [id])
+	_check(not defense.is_empty() and Active._valid_attack(core, defense), "両陣営と同盟する勢力も守備の援軍には参加して再開できる")
+	_check(not core.reinforcement_origins(valid, "defend").has(id)
+		and core.with_reinforcements(valid, "defend", [id]).is_empty(),
+		"攻め側に登録済みの部隊を守備側に二重登録しない")
 
 
 func _check_lost_origins() -> void:

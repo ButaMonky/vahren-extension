@@ -1975,23 +1975,26 @@ func _tag_name(t: String) -> String:
 const REINFORCEMENT_BASE_LIMIT := 3
 
 
-# 戦場へ通じる別拠点から、まだ行動していない同勢力の部隊を選ぶ。
+# 戦場へ通じる別拠点から、未行動の同勢力・同盟の部隊を選ぶ。
 func reinforcement_origins(attack: Dictionary, side: String) -> Dictionary:
 	if side not in ["attack", "defend"]:
 		return {}
-	var faction_id: String = attack.attacker if side == "attack" else attack.defender
+	var is_attacking := side == "attack"
+	var faction_id: String = attack.attacker if is_attacking else attack.defender
 	if faction_id.is_empty():
 		return {}
+	var opposing_squads: Array = attack.get("defenders" if is_attacking else "attackers", [])
 	var neighbors: Array = roads.get(attack.to, [])
 	var people := {}
 	for id: String in person_order:
 		var person: Dictionary = persons[id]
 		var origin: String = person.base
-		if not person.acted and origin not in [attack.from, attack.to] and neighbors.has(origin) \
+		if not person.acted and not opposing_squads.has(id) \
+				and origin not in [attack.from, attack.to] and neighbors.has(origin) \
 				and is_base_visible(origin) and bases[origin].owner == person.faction \
 				and not String(person.faction).is_empty() and faction_relation(faction_id, person.faction) in ["same", "allied"]:
-			# 出撃を止められた勢力は、同盟相手の攻め側にも加わらない。
-			if side != "attack" or truce_months_remaining(person.faction, attack.defender) == 0:
+			# 攻めの援軍にも、自軍から出撃するときと同じ外交条件を使う。
+			if not is_attacking or can_target_faction(person.faction, attack.defender):
 				people[id] = origin
 	return people
 
