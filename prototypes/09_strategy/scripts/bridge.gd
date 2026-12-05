@@ -101,6 +101,8 @@ func save_active_battle(sim, seed_value: int, camera_state: Dictionary, terrain_
 		"checkpoint": Marshalls.raw_to_base64(checkpoint), "view": camera_state}
 	if sim.awakening_keeps_bonuses:
 		payload.active_battle["awakening_keeps_bonuses"] = true
+	if sim.has_battle_chapter_values():
+		payload.active_battle[ActiveBattle.CHAPTER_VALUES] = true
 	if not terrain_lua_effects.is_empty():
 		payload.active_battle[preload("terrain_lua.gd").SAVED_EFFECTS] = terrain_lua_effects
 	if not _write_slot(0, payload):

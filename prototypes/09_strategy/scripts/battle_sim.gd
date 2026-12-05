@@ -121,6 +121,7 @@ var squad_team := PackedInt32Array()
 var squad_goal := PackedVector2Array()
 var squad_members: Array[PackedInt32Array] = []
 var _battle_person_slots := {}
+var _battle_chapter_values := {} # 出撃を決めた時点の章の記録
 var _reserves := {}
 var _arrived_reserves := {}
 var scripted_squad_holds := {}  # 攻城AIにも適用する台本の待機。
@@ -599,6 +600,19 @@ func move_cell(d: Dictionary, i: int, terrain_id: String = "") -> Array:
 
 
 func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
+	# 保存した戦略を読み直しても、記録の並び順で初期照合が変わらないようにする。
+	_battle_chapter_values.clear()
+	var chapter_values: Variant = stage.get("_chapter_values")
+	if chapter_values is Dictionary:
+		var keys := PackedStringArray()
+		for id: Variant in chapter_values:
+			if id is String:
+				keys.append(id)
+		keys.sort()
+		for id: String in keys:
+			var value: Variant = chapter_values[id]
+			if value is bool or value is int or value is String:
+				_battle_chapter_values[id] = value
 	# 位置が書かれていない部隊は、配置区域に自動で並べる
 	Deploy.place_stage(map, stage, unit_defs)
 	# 兵種
@@ -1733,6 +1747,16 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_pat
 		_checkpoint_route.append(entry)
 		_remember_checkpoint_map()
 
+# ギミック開始時に、出撃時に固定した記録を返す。
+func battle_chapter_value(id: String) -> Variant:
+	return _battle_chapter_values.get(id)
+
+
+# この戦闘の保存が、出撃時の章の記録を照合に使うか返す。
+func has_battle_chapter_values() -> bool:
+	return not _battle_chapter_values.is_empty()
+
+
 # ---------- 完了した刻みの保存と復元 ----------
 # この入口は内部試験用。通常の出撃に地図全体の照合処理を追加しない。
 func prepare_checkpoint() -> bool:
@@ -1780,6 +1804,8 @@ func prepare_checkpoint() -> bool:
 			"kinds": _kind_index.duplicate(), "effects": effect_names.duplicate(),
 			"terrain_hash": _checkpoint_terrain_hash(), "destinations": _checkpoint_destination_hash(),
 			"gates_closed": map.gates_closed}
+	if not _battle_chapter_values.is_empty():
+		_checkpoint_initial.append({"chapter_values": _battle_chapter_values.duplicate()})
 	return true
 
 
@@ -2095,6 +2121,7 @@ func _checkpoint_candidate(route: Array):
 	candidate._awakening_bonuses_by_person = _awakening_bonuses_by_person
 	candidate._persistent_awakening_forms = _persistent_awakening_forms
 	candidate._battle_person_slots = _battle_person_slots.duplicate(true)
+	candidate._battle_chapter_values = _battle_chapter_values.duplicate()
 	candidate._attack_team = _attack_team
 	candidate._reserves = _reserves
 	candidate._initial_squad_count = _initial_squad_count

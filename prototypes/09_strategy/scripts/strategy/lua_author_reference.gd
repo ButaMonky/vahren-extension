@@ -139,6 +139,8 @@ const EXAMPLES := [
 		"return units_on_footing() >= 20"],
 	["gimmick", "battle_seconds()", "戦闘の経過秒です。battle_tick() はシミュレーションの刻みを返します。発生条件は真偽値を返します。",
 		"return battle_seconds() >= 10"],
+	["gimmick", "chapter_value(id)", "戦略の章で記録した、出撃時点の値を読みます。未記録や戦略を経由しない試験戦闘では nil です。",
+		'return chapter_value("橋の約束") == "守る"'],
 	["gimmick", "battle_person_state(person_id)", "作品の人材IDを指定します。戦場で生存中なら alive、生きて撤退したら withdrawn、戦闘不能なら defeated、出撃していなければ absent です。本人が倒れた後で残った兵が撤退した場合も defeated が返ります。",
 		"return battle_person_state('captain') == 'defeated'"],
 	["gimmick", "battle_person_state(person_id)　撤退後の条件", "区域に着いた部隊を撤退させるには、開始条件に battle_person_in_area('captain', '出口') を return し、同じ台本に「人材の部隊を撤退させる」を追加します。時刻は0秒、人材IDは captain を指定します。IDと区域名は作品のものに置き換えてください。下の例は、本人が撤退したあと別の台本を始める条件です。",
