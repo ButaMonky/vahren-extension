@@ -240,6 +240,19 @@ func set_time(t: float) -> void:
 		_wipe_material.set_shader_parameter("time", t)
 
 
+# 画面に出ていない帯をどこまで覚えておけるか見積もる。
+func prepared_count() -> int:
+	return count + (int(_children.count) if _children != null else 0)
+
+
+# 帯の不透明度は色の作り方や加算に関係なく、親子の両方に効かせる。
+func set_band_opacity(value: float) -> void:
+	if _material != null:
+		_material.set_shader_parameter("band_opacity", value)
+	if _children != null:
+		_children.set_band_opacity(value)
+
+
 # 切り抜き（ワイプ）と同じ時刻で絵を消していく材質。元の絵の TextureRect や Sprite2D に付けると、
 # 粒が飛び出した所から絵が消える。
 func wipe_material() -> ShaderMaterial:
@@ -277,7 +290,7 @@ void fragment() {
 	float along = (dot(p, dir) - span.x) / max(span.y - span.x, 1e-4);
 	float jitter = (hash2(p) - 0.5) * feather;
 	float birth = start + clamp(along + jitter, 0.0, 1.0) * duration;
-	vec4 c = texture(TEXTURE, UV);
+	vec4 c = COLOR;
 	COLOR = time >= birth ? vec4(0.0) : c;
 }
 """
@@ -867,9 +880,11 @@ static func _emitter_problem(emitter: Dictionary) -> String:
 	problem = _typed_problem(maps, {"image": "", "birth": "", "size": 0.0, "velocity": 0.0, "turbulence": 0.0, "invert": false})
 	if not problem.is_empty():
 		return problem
-	if not MAP_BIRTHS.has(maps.get("birth", "none")) or not _png_path(maps.get("image", "")):
+	if not MAP_BIRTHS.has(maps.get("birth", "none")) or not png_path(maps.get("image", "")):
 		return "明るさの地図にはPNGと有効な出る順を指定してください。"
 	var wipe: Dictionary = emitter.get("wipe", {})
+	if not wipe.is_empty() and emitter.get("kind") != "image":
+		return "元絵を消すには、発生源を「元の絵（PNG）」にしてください。"
 	problem = _typed_problem(wipe, {"angle": 0.0, "start": 0.0, "duration": 1.0, "feather": 0.0})
 	if not problem.is_empty():
 		return problem
@@ -878,9 +893,31 @@ static func _emitter_problem(emitter: Dictionary) -> String:
 	return ""
 
 
-# 台本では画像だけを指す。作品への相対パスの解決は読み込み側に任せる。
-static func _png_path(path: String) -> bool:
+# 台本ではPNGを指す。作品への相対パスの解決は読み込み側に任せる。
+static func png_path(path: String) -> bool:
 	return path.is_empty() or path.get_extension().to_lower() == "png"
+
+
+# 作品と戦闘地図で同じPNG参照を収集できるよう、書き換える辞書と項目名を返す。
+static func asset_fields(track: Dictionary) -> Array[Dictionary]:
+	var gpu := _dictionary_or_empty(track.get("gpu"))
+	var emitter := _dictionary_or_empty(gpu.get("emitter"))
+	var maps := _dictionary_or_empty(emitter.get("maps"))
+	var children := _dictionary_or_empty(gpu.get("children"))
+	var fields: Array[Dictionary] = [
+		{"owner": track, "key": "source", "slot": "source", "label": "粒子の発生源"},
+		{"owner": maps, "key": "image", "slot": "gpu/map", "label": "粒の明るさの地図"},
+	]
+	if gpu.get("sprite") != "source":
+		fields.append({"owner": gpu, "key": "sprite", "slot": "gpu/sprite", "label": "粒の画像"})
+	if children.get("sprite") != "source":
+		fields.append({"owner": children, "key": "sprite", "slot": "gpu/child", "label": "子の粒の画像"})
+	return fields
+
+
+# 壊れた台本でも素材の検査を中断せず、読み飛ばす。
+static func _dictionary_or_empty(value: Variant) -> Dictionary:
+	return value if value is Dictionary else {}
 
 
 # 設定の検査。問題が無ければ空の文字。
@@ -923,7 +960,7 @@ static func validate(settings: Variant) -> String:
 		return "粒は %d 個までです。" % MAX_PARTICLES
 	if not _valid_keys(full.rate_keys, 2, 600.0, "rate") or not _valid_keys(full.position_keys, 3, 36000.0, "position"):
 		return "発生数か位置のキーを、時刻順と値の範囲を確認してください。"
-	if not Color.html_is_valid(full.color) or (full.sprite != "source" and not _png_path(full.sprite)):
+	if not Color.html_is_valid(full.color) or (full.sprite != "source" and not png_path(full.sprite)):
 		return "粒の色には色コード、粒の絵にはPNGを指定してください。"
 	for key: String in CURVE_ROWS:
 		var color := key in ["gradient", "random_gradient"]

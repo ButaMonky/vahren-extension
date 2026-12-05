@@ -168,6 +168,12 @@ static func change_sources(shot: Dictionary, change: Callable, depth := 0) -> vo
 			continue
 		if track.get("kind") == Cuts.COMPOSITION and track.get("shot") is Dictionary:
 			change_sources(track.shot, change, depth + 1)
+		if track.get("kind") == Cuts.GPU_PARTICLE:
+			for field: Dictionary in Cuts.Gpu.asset_fields(track):
+				var path: Variant = field.owner.get(field.key)
+				if path is String and not path.is_empty():
+					field.owner[field.key] = change.call(path, "image")
+			continue
 		var mask: Variant = track.get("mask")
 		if mask is Dictionary:
 			var image: Variant = mask.get("source")

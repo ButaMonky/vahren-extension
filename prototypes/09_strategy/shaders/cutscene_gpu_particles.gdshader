@@ -59,6 +59,7 @@ uniform float friction = 0.1;
 uniform float size = 4.0;
 uniform float size_random = 0.0;        // 0〜1
 uniform float aspect = 1.0;
+uniform float band_opacity = 1.0;
 uniform float opacity = 1.0;
 uniform float opacity_random = 0.0;
 uniform float rotation = 0.0;           // 度
@@ -335,8 +336,8 @@ void fragment() {
 		a = t.a;
 		tint *= t.rgb;
 	}
-	float alpha = v_color.a * a;
-	vec3 rgb = tint * alpha + v_color.rgb * glow * v_color.a;
+	float alpha = v_color.a * a * band_opacity;
+	vec3 rgb = tint * alpha + v_color.rgb * glow * v_color.a * band_opacity;
 	// 加算の割合だけ、後ろを隠す濃さを減らす（0 で完全な加算）。
 	COLOR = vec4(rgb, alpha * (1.0 - v_add));
 }

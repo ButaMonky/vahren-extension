@@ -15,6 +15,7 @@ const FRAME := Cuts.STAGE_SIZE
 const MID := FRAME / 2.0
 const FrameTiming := preload("res://scripts/map_anim_clip.gd")
 const SOURCE_BASE := "res://data/strategy/scenario.json"
+const GPU_HIDDEN_PARTICLE_LIMIT := 400000
 
 const CAPTION_FONT_SIZE := 44
 const CAPTION_LINE_SPACING := 50.0
@@ -52,6 +53,7 @@ var _particle_births := {}
 var _bone_origins := Cuts.bone_origins(_rig)
 var _particle_layer: Control
 var _particle_outputs := {}
+var _gpu_bands := {}
 var _particle_resolution := Vector2i.ZERO
 var _particle_map_projector: Callable
 var _particle_map_transform: Variant = null
@@ -151,6 +153,9 @@ func present(document: Dictionary) -> void:
 	_sync_compositions([], Vector2i.ZERO)
 	_sync_portrait_outputs([], Vector2i.ZERO, false)
 	_sync_particle_outputs([], Vector2i.ZERO)
+	for entry: Dictionary in _gpu_bands.values():
+		_remove_output(entry.clip)
+	_gpu_bands.clear()
 	_particle_map_views.clear()
 	_pose = {}
 	seek(0.0)
@@ -345,6 +350,7 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 	set_process(map_particles)
 	if map_particles or not _particle_map_views.is_empty():
 		_refresh_particle_map_views()
+	var gpu_changed := _sync_gpu_bands([] if has_glow else _pose.gpu_particles)
 	_composition_count = frame.count
 	if _particle_texture == null and not _pose.particles.is_empty():
 		_particle_texture = _make_particle_texture()
@@ -393,7 +399,7 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 			if item.display.visible:
 				item.filter.render_target_update_mode = SubViewport.UPDATE_ONCE
 	# 描いた子画面が変われば、参照している親のビューポートも描き直す。
-	return dirty or child_changed or portrait_changed or source_changed or layout_changed or order_changed
+	return dirty or gpu_changed or child_changed or portrait_changed or source_changed or layout_changed or order_changed
 
 
 # 順番が旧来と同じ区間は、描画命令をまとめていた経路を使える。
@@ -401,6 +407,11 @@ func _layer_depths(pose: Dictionary) -> Dictionary:
 	if not pose.get("order_is_free", false):
 		return {}
 	var order: Array = pose.get("order", [])
+	if not pose.gpu_particles.is_empty():
+		var depths := {}
+		for index in order.size():
+			depths[order[index].id] = index + 1
+		return depths
 	var previous := -1
 	for item: Dictionary in order:
 		if item.kind == Cuts.REGION_GLOW:
@@ -421,6 +432,8 @@ func _depth_for(id: Variant) -> int:
 
 
 func _sync_layer_order() -> void:
+	for id: String in _gpu_bands:
+		_gpu_bands[id].clip.z_index = _depth_for(id)
 	for id: Variant in _portrait_outputs:
 		_portrait_outputs[id].layer.z_index = _depth_for(id)
 	for id: Variant in _composition_outputs:
@@ -448,6 +461,78 @@ func _sync_layer_order() -> void:
 			add_child(painter)
 			_ordered_painters[id] = painter
 		_ordered_painters[id].z_index = _depth_for(id)
+
+
+# 再生位置だけが動いたときは、粒ごとのデータを作り直さない。
+func _sync_gpu_bands(frames: Array) -> bool:
+	var dirty := false
+	var active := {}
+	for frame: Dictionary in frames:
+		active[frame.id] = true
+		if not _gpu_bands.has(frame.id):
+			var clip := Control.new()
+			clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			clip.clip_contents = true
+			add_child(clip)
+			move_child(clip, _foreground.get_index())
+			var particles := Cuts.Gpu.new()
+			clip.add_child(particles)
+			var wipe := Sprite2D.new()
+			wipe.centered = false
+			wipe.show_behind_parent = true
+			particles.add_child(wipe)
+			_gpu_bands[frame.id] = {"node": particles, "clip": clip, "wipe": wipe,
+				"input": [], "time": -INF, "problem": "", "last_active": 0}
+		var entry: Dictionary = _gpu_bands[frame.id]
+		entry.last_active = Engine.get_process_frames()
+		var particles: Node2D = entry.node
+		var input := [frame.source, frame.track.gpu]
+		if entry.input != input:
+			entry.input = input.duplicate(true)
+			var texture := _texture(frame.source) if not frame.source.is_empty() else null
+			entry.problem = particles.setup(frame.track.gpu, texture, _texture)
+			var wipe: Sprite2D = entry.wipe
+			wipe.texture = texture
+			wipe.visible = entry.problem.is_empty() and not particles.config.emitter.get("wipe", {}).is_empty()
+			wipe.material = particles.wipe_material() if wipe.visible else null
+			particles.set_band_opacity(clampf(float(frame.pose.opacity), 0.0, 1.0))
+			entry.time = -INF
+			dirty = true
+		var show_band: bool = entry.problem.is_empty()
+		dirty = dirty or entry.clip.visible != show_band
+		entry.clip.visible = show_band
+		if show_band and entry.time != frame.offset:
+			entry.time = frame.offset
+			particles.set_time(frame.offset)
+			dirty = true
+	var inactive: Array[String] = []
+	var remembered := 0
+	for id: String in _gpu_bands:
+		if active.has(id):
+			continue
+		var entry: Dictionary = _gpu_bands[id]
+		dirty = dirty or entry.clip.visible
+		entry.clip.hide()
+		inactive.append(id)
+		remembered += maxi(1000, entry.node.prepared_count())
+	if remembered > GPU_HIDDEN_PARTICLE_LIMIT:
+		inactive.sort_custom(func(a: String, b: String) -> bool:
+			return _gpu_bands[a].last_active < _gpu_bands[b].last_active)
+		for id: String in inactive:
+			if remembered <= GPU_HIDDEN_PARTICLE_LIMIT:
+				break
+			var entry: Dictionary = _gpu_bands[id]
+			remembered -= maxi(1000, entry.node.prepared_count())
+			_remove_output(entry.clip)
+			_gpu_bands.erase(id)
+	return dirty
+
+
+# 下見の警告は帯ごとに出し、他の帯の表示は続ける。
+func gpu_band_problem(id: String) -> String:
+	if _glow_scene != null:
+		return _glow_scene.get_child(0).gpu_band_problem(id)
+	return _gpu_bands.get(id, {}).get("problem", "")
 
 
 func _draw_ordered_band(id: String, painter: CanvasItem) -> void:
@@ -525,7 +610,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 		return true
 	if at != seconds and not pose.particles.is_empty():
 		return true
-	for key: String in ["backgrounds", "portraits", "particles", "effects", "distortion_regions", "grayscale_regions", "glow_regions", "captions"]:
+	for key: String in ["backgrounds", "portraits", "particles", "gpu_particles", "effects", "distortion_regions", "grayscale_regions", "glow_regions", "captions"]:
 		var next: Array = pose[key]
 		var previous: Array = _pose[key]
 		if next.size() != previous.size():
@@ -1043,6 +1128,23 @@ func _on_resize() -> void:
 # 場面を描く順に、画面を読む範囲と字幕も今の時刻にそろえる。
 func _refresh_frame() -> void:
 	queue_redraw()
+	if not _pose.is_empty():
+		var world := _stage_view() * _camera_pose()
+		for frame: Dictionary in _pose.gpu_particles:
+			var entry: Dictionary = _gpu_bands.get(frame.id, {})
+			if entry.is_empty():
+				continue
+			var view := _stage_view()
+			entry.clip.position = view.origin
+			entry.clip.size = FRAME * view.x.x
+			var local := world
+			local.origin -= view.origin
+			var pose: Dictionary = frame.pose
+			entry.node.transform = local * Transform2D(0.0, Vector2.ONE * float(pose.scale),
+				0.0, Vector2(pose.x, pose.y))
+			var opacity := clampf(float(pose.opacity), 0.0, 1.0)
+			entry.node.set_band_opacity(opacity)
+			entry.wipe.modulate.a = opacity
 	if _composition_layer != null:
 		var view := _stage_view()
 		_composition_layer.position = view.origin
