@@ -10,7 +10,8 @@
 #      角度の制限があるつなぎ（ひざなど）は制限の中に収める。1 軸だけの制限は、その軸の回りだけで回す（ひざが横に曲がらない）。
 #   ・固定軸の骨は、手で付けた回転を軸の回りだけにする。
 #   ・骨の表情（ボーンモーフ）は、手で付けた移動と回転に重みで足す。
-# 時間で変わる物を覚えないので、同じ入力なら同じ姿勢になる（物理は段8）。
+#   ・物理（段8）：物理の前の骨を計算 → 剛体を動かす → 物理で動く骨をその姿勢にし、子の骨を付け直す → 物理の後の骨。
+# 物理を使わなければ時間で変わる物を覚えないので、同じ入力なら同じ姿勢になる。
 extends RefCounted
 
 const LIMIT_EPSILON := 1e-4
@@ -101,7 +102,8 @@ func set_morph_weights(weights: Dictionary) -> void:
 
 
 # ---- 計算 ----
-func solve() -> void:
+# physics：mmd_physics.gd（無ければ物理なし）。dt：物理をすすめる秒。reset_physics：剛体を今の骨の姿勢に置き直す。
+func solve(physics: RefCounted = null, dt := 0.0, reset_physics := false) -> void:
 	var bones: Array = model.bones
 	for i in count:
 		anim_move[i] = _user_move.get(i, Vector3.ZERO)
@@ -114,13 +116,42 @@ func solve() -> void:
 		append_rotate[i] = Quaternion.IDENTITY
 		append_move[i] = Vector3.ZERO
 	_apply_bone_morphs()
-	for i in order:
-		_update_append(i)
-		_update_local(i)
-		_update_global(i)
-		var b: Dictionary = bones[i]
-		if b.has("ik") and ik_enabled.get(i, true):
-			_solve_ik(i, b.ik)
+	var split := order.size()
+	for k in order.size():
+		if bones[order[k]].get("after_physics", false):
+			split = k
+			break
+	for k in split:
+		_solve_bone(order[k])
+	if physics != null:
+		_apply_physics(physics, dt, split, reset_physics)
+	for k in range(split, order.size()):
+		_solve_bone(order[k])
+
+
+func _solve_bone(i: int) -> void:
+	_update_append(i)
+	_update_local(i)
+	_update_global(i)
+	var b: Dictionary = model.bones[i]
+	if b.has("ik") and ik_enabled.get(i, true):
+		_solve_ik(i, b.ik)
+
+
+# 物理：剛体を骨に合わせて進め、物理で動く骨の姿勢を受け取り、その子の骨を付け直す。
+func _apply_physics(physics: RefCounted, dt: float, split: int, reset_physics: bool) -> void:
+	if reset_physics:
+		physics.reset(global_xf)
+	physics.step(global_xf, dt)
+	physics.write_bones(global_xf, local_xf, parents)
+	var driven: Dictionary = physics.driven
+	for k in split:
+		var i := order[k]
+		if driven.has(i):
+			var p := parents[i]
+			local_xf[i] = global_xf[p].affine_inverse() * global_xf[i] if p >= 0 else global_xf[i]
+		else:
+			_update_global(i)
 
 
 # 骨の表情：重みに応じて移動を足し、回転を掛ける（グループの表情の中も見る）。
