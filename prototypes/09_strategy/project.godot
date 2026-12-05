@@ -26,9 +26,11 @@ window/stretch/scale_mode="fractional"
 [rendering]
 
 textures/canvas_textures/default_texture_filter=0
-renderer/rendering_method="gl_compatibility"
+renderer/rendering_method="forward_plus"
 renderer/rendering_method.mobile="gl_compatibility"
 2d/snap/snap_2d_transforms_to_pixel=true
+rendering_device/fallback_to_opengl3=true
+rendering_device/fallback_to_d3d12=true
 
 [autoload]
 
