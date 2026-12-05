@@ -79,6 +79,7 @@ func _run() -> void:
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png(capture)
 	_save_reopen(folder, input)
+	_large_scale(folder)
 	await _finish()
 
 
@@ -176,6 +177,10 @@ func _scale_and_rotate() -> void:
 	_check(absf(rad_to_deg(difference) - 31.0) < 2.0
 		and _center(_item(FRONT)).distance_to(center) < 2.0 and _history() == changes + 1,
 		"回転のつまみで中心を保って回り、一度の編集になる")
+	points = _guide.call("handle_points", FRONT)
+	rotate_at = points.rotate
+	_drag(rotate_at, center + (rotate_at - center).rotated(deg_to_rad(11.0)), true, true)
+	_check(absf(float(_pose(FRONT).rotation) - 45.0) < 0.02, "Shift回転は現在の角度を15度刻みに吸着する")
 
 
 func _move_many() -> void:
@@ -226,6 +231,22 @@ func _save_reopen(folder: String, input: String) -> void:
 	var saved_front: Dictionary = scene.tracks[_index(FRONT)]
 	_check(result.pose == expected and saved_front.keys == _shot.tracks[_index(FRONT)].keys,
 		"持ち運んだ演出のキーと移動・拡大・回転が一致する")
+
+
+func _large_scale(folder: String) -> void:
+	var path := folder.path_join("小さな絵.png")
+	var image := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
+	image.fill(Color.SEA_GREEN)
+	image.save_png(path)
+	_shot = {"duration": 4.0, "tracks": [{"id": FRONT, "kind": "portrait", "start": 0.0,
+		"end": 4.0, "source": path, "properties": {"x": 960.0, "y": 650.0, "scale": 30.0}}]}
+	_work.edit_shot(_shot)
+	_work.select_track(0)
+	_work.seek(PLAYHEAD)
+	var center := _center(_item(FRONT))
+	var handle: Vector2 = _guide.call("handle_points", FRONT).scale
+	_drag(handle, center + (handle - center) * 1.1, false, true)
+	_check(absf(float(_pose(FRONT).scale) - 33.0) < 0.3, "保存されていた30倍の絵も角を外へ引くと拡大する")
 
 
 func _item(id: String) -> Dictionary:

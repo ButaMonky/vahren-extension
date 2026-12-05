@@ -236,16 +236,19 @@ func _drag_to(event: InputEventMouse) -> void:
 		var old := from - pivot
 		var next := event.position - pivot
 		var angle := old.angle_to(next)
-		if event.shift_pressed:
-			angle = snappedf(angle, deg_to_rad(15.0))
+		if _drag.mode == "rotate" and event.shift_pressed:
+			var index := group.find_custom(func(item: Dictionary) -> bool: return item.id == _primary)
+			var original := deg_to_rad(float(group[maxi(0, index)].rotation))
+			angle = snappedf(original + angle, deg_to_rad(15.0)) - original
 		var ratio := clampf(next.dot(old) / maxf(old.length_squared(), 0.000001), 0.01, 100.0)
 		for item in group:
 			var offset: Vector2 = item.anchor - pivot
 			var values := {}
 			if _drag.mode == "scale":
-				var new_scale := clampf(float(item.scale) * ratio, 0.01, 20.0)
+				var current_scale := float(item.scale)
+				var new_scale := minf(current_scale * ratio, maxf(10000.0, current_scale))
 				values["scale"] = new_scale
-				offset *= new_scale / maxf(float(item.scale), 0.000001)
+				offset *= new_scale / current_scale
 			else:
 				values["rotation"] = float(item.rotation) + rad_to_deg(angle)
 				offset = offset.rotated(angle)
