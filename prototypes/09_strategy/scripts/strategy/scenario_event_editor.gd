@@ -783,7 +783,7 @@ func _preview_world_changes(changes: Dictionary) -> String:
 	if _preview_strategy == null and not changes.get("person_forms", []).is_empty():
 		return "人材の昇格を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("person_economy", []).is_empty():
-		return "人材の所持金の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+		return "人材の所持金・戦功・信用の変更を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("base_economy", []).is_empty():
 		return "拠点の収入を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and not changes.get("fortifications", []).is_empty():
@@ -859,12 +859,17 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		var skill: String = person.get("battle_skill", "")
 		var skill_name: String = battle_skills.get(skill, {}).get("name", skill) if not skill.is_empty() else "兵種の既定の技"
 		lines.append("昇格の下見　%s → %s／%s" % [_world_change_name("persons", id), _preview_strategy.troop_name(person.leader), skill_name])
-	var paid_people := {}
+	var changed_person_values := {}
 	for row: Array in changes.get("person_economy", []):
-		paid_people[row[1]] = true
-	for id: String in paid_people:
+		var field: String = row[3] if row.size() == 4 else "money"
+		var fields: Dictionary = changed_person_values.get_or_add(row[1], {})
+		fields[field] = true
+	for id: String in changed_person_values:
 		var person: Dictionary = _preview_strategy.persons[id]
-		lines.append("個人の所持金の下見　%s → %d 金" % [person.name, int(person.money)])
+		for field: String in changed_person_values[id]:
+			var label: String = StrategyCore.PERSON_ECONOMY_LABELS[field]
+			var suffix := " 金" if field == "money" else ""
+			lines.append("個人の%sの下見　%s → %d%s" % [label, person.name, int(person[field]), suffix])
 	var income_sites := {}
 	for row: Array in changes.get("base_economy", []):
 		income_sites[row[1]] = true
