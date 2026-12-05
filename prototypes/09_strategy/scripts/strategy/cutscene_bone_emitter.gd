@@ -76,7 +76,8 @@ class Series:
 				if motions.size() >= SERIES_LIMIT:
 					motions.clear()
 				motions[pose.clip] = Rig.prepare_bone_transform(rig, pose.clip, chain)
-			var bone := Rig.sample_bone_transform(motions[pose.clip], pose.get("clip_offset", pose.offset))
+			var bone := Rig.sample_bone_transform(motions[pose.clip], pose.get("clip_offset", pose.offset),
+				rig.get("clips", {}), pose.bone_expression_drivers)
 			var offset := Vector2(float(binding.offset[0]), float(binding.offset[1]))
 			var stage := Transform2D(deg_to_rad(float(pose.rotation)), Vector2.ONE * float(pose.scale), 0.0, Vector2(pose.x, pose.y))
 			var point := stage * (bone * offset)
@@ -131,7 +132,8 @@ class Origins:
 		var rig: Dictionary = found[2]
 		var path: String = source.get("source", "")
 		var signature := [binding, path, source.start, source.end, source.get("key_start"),
-			source.get("properties", {}), source.get("keys", {})]
+			source.get("properties", {}), source.get("keys", {}), source.get("expression_parameters", []),
+			source.get("split_group")]
 		for index in range(_list.size() - 1, -1, -1):
 			var cached: Series = _list[index]
 			if cached.signature == signature and is_same(cached.rig, rig):
