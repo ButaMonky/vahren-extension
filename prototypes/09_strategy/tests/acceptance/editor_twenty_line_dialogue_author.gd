@@ -113,12 +113,15 @@ func _make_sources(setup: Array) -> Dictionary:
 		if not _check(Rig.save_file(path, motion) == OK, SPEAKERS[i] + "の三つの表情を登録する"):
 			return {}
 		actors.append(path)
+	var input_voices := _input_voices(setup)
+	if not _check(input_voices.size() == setup.size(), "入力素材から20行の声の場所を確認する"):
+		return {}
 	var at := 0.0
 	var voices: Array[String] = []
 	var schedule: Array[float] = []
 	for item: Dictionary in setup:
 		var path := source.path_join(item.voice)
-		var copied := DirAccess.copy_absolute(_materials.path_join("voices").path_join(item.voice), path) == OK
+		var copied := DirAccess.copy_absolute(input_voices[voices.size()], path) == OK
 		var audio := Canvas.load_audio(path) if copied else null
 		if not _check(audio != null and audio.get_length() > 0.0, "台詞の音声を確認 " + String(item.voice)):
 			return {}
@@ -126,6 +129,28 @@ func _make_sources(setup: Array) -> Dictionary:
 		schedule.append(at)
 		at += ceilf((maxf(audio.get_length(), String(item.text).length() / 30.0) + 0.25) * 100.0) / 100.0
 	return {"actors": actors, "background": background, "voices": voices, "schedule": schedule, "duration": ceilf(at + 0.2)}
+
+
+# 原本の WAV フォルダーか、配布 ZIP を展開した作品を入力に使う。
+func _input_voices(setup: Array) -> Array[String]:
+	var result: Array[String] = []
+	var manifest: Variant = Loader.load_json(_materials.path_join("game.json")) if FileAccess.file_exists(_materials.path_join("game.json")) else null
+	if manifest == null:
+		for row: Dictionary in setup:
+			result.append(_materials.path_join("voices").path_join(row.voice))
+		return result
+	var scenario_path := _materials.path_join(String(manifest.scenarios[0].source))
+	var document := State.new()
+	if document.open(scenario_path) != OK:
+		return result
+	var packaged: Array = document.data.events[0].nodes[0].shot.tracks.back().lines
+	if packaged.size() != setup.size():
+		return result
+	for i in setup.size():
+		if packaged[i].text != setup[i].text or packaged[i].speaker != setup[i].speaker:
+			return []
+		result.append(packaged[i].voice)
+	return result
 
 
 func _event(duration: float) -> Dictionary:
