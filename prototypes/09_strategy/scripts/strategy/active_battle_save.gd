@@ -36,7 +36,8 @@ static func restore(core, saved: Variant) -> Dictionary:
 	var id: Variant = saved.get("id")
 	var code: Variant = saved.get("checkpoint")
 	var attack: Variant = saved.get("attack")
-	if not id is String or id.length() != 32 or not id.is_valid_hex_number() \
+	var retains_awakened_bonuses: Variant = saved.get("awakening_keeps_bonuses", false)
+	if not retains_awakened_bonuses is bool or not id is String or id.length() != 32 or not id.is_valid_hex_number() \
 			or not code is String or code.is_empty() or code.length() > MAX_RECORD_CHARS \
 			or not _whole_number(saved.get("tick"), 0, 2000000000) \
 			or not _whole_number(saved.get("seed"), 0, 0x7fffffff) or not _valid_attack(core, attack):
@@ -52,6 +53,8 @@ static func restore(core, saved: Variant) -> Dictionary:
 	var is_attack: bool = attack.attacker == core.player_faction()
 	var stage := StrategyBattle.build_stage(core, attack, "attack" if is_attack else "defend")
 	stage._seed = int(saved.seed)
+	if not retains_awakened_bonuses:
+		stage["_legacy_awakening_without_bonuses"] = true
 	var data := Loader.load_all(stage)
 	if data.is_empty():
 		return _failure("戦場を初期化できませんでした。")
