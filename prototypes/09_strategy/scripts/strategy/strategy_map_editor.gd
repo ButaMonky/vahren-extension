@@ -51,6 +51,7 @@ var _battle_map_picker: Button
 var _battle_switch_picker: Button
 var _battle_map_event: EventEditor
 var _battle_map_return: Button
+var _project_issues: ProjectInspector.IssuePanel
 
 
 class MapCanvas extends Control:
@@ -289,6 +290,13 @@ func _ready() -> void:
 	_inspector = VBoxContainer.new()
 	_inspector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(_inspector)
+	_project_issues = ProjectInspector.IssuePanel.new()
+	_project_issues.name = &"StrategyProjectInspectDock"
+	_project_issues.docked = true
+	_project_issues.hide()
+	_project_issues.refresh_requested.connect(_refresh_project_issues)
+	_project_issues.fix_requested.connect(_follow_current_project_issue)
+	layout.add_child(_project_issues)
 	_status = _label(layout, "", 16)
 	if initial_data.is_empty():
 		_load(DEFAULT)
@@ -1328,6 +1336,7 @@ func _finish_repair(refresh := true) -> void:
 
 
 func _set_document(path: String, texture: Texture2D = null) -> void:
+	_project_issues.reset()
 	if is_instance_valid(_battle_map_event):
 		_battle_map_event.queue_free()
 	_battle_map_event = null
@@ -1351,7 +1360,10 @@ func _set_document(path: String, texture: Texture2D = null) -> void:
 
 
 func _save(path: String) -> void:
-	if doc.save(path) != OK:
+	var result := doc.save(path)
+	if result != OK:
+		if result == ERR_INVALID_DATA and _repair_previous.is_empty():
+			_inspect_project()
 		_status.text = doc.problem if not doc.problem.is_empty() else "シナリオを保存できませんでした。"
 		return
 	_path = path
@@ -1373,6 +1385,8 @@ func _play() -> void:
 	if validation.is_empty():
 		validation = doc.validate_switch_maps()
 	if not validation.is_empty():
+		if _repair_previous.is_empty():
+			_inspect_project()
 		_status.text = validation
 		return
 	var owners := {}
@@ -1615,18 +1629,34 @@ func _focus_event_issue(events: EventEditor, issue: Dictionary) -> void:
 			events._shot.seek(issue.time)
 
 
-# 確認のたびに、編集中の作品から新しい一覧を作る。
+# 欠落素材の修復を続ける間だけ、専用の窓を開く。
 func _inspect_project() -> void:
-	var window := ProjectInspector.new()
 	if not _repair_previous.is_empty():
-		window.issues = doc.asset_issues()
-		if not window.issues.is_empty():
+		var missing := doc.asset_issues()
+		if not missing.is_empty():
+			var window := ProjectInspector.new()
+			window.issues = missing
 			window.repair_title = String(doc.data.name)
-	if window.issues.is_empty():
-		window.issues = ProjectInspector.inspect(doc.data)
-	window.fix_requested.connect(_go_to_project_issue, CONNECT_DEFERRED)
-	add_child(window)
-	window.popup_centered(Vector2i(720, 360))
+			window.fix_requested.connect(_go_to_project_issue, CONNECT_DEFERRED)
+			add_child(window)
+			window.popup_centered(Vector2i(720, 360))
+			return
+	_refresh_project_issues()
+	_project_issues.show()
+
+
+func _refresh_project_issues() -> void:
+	_project_issues.replace_issues(ProjectInspector.inspect(doc.data))
+
+
+# 修正や帯の並べ替えで古くなった行から、別の場所へ誤って移らない。
+func _follow_current_project_issue(issue: Dictionary) -> void:
+	var current := ProjectInspector.inspect(doc.data)
+	if not current.has(issue):
+		_project_issues.replace_issues(current)
+		_status.text = "変更を検査に反映しました。一覧から場所を選び直してください。"
+		return
+	_go_to_project_issue(issue)
 
 
 # 一覧にあった場所を、作者が普段使う編集画面で選ぶ。
