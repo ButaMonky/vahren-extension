@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Rig := preload("res://scripts/motion_rig.gd")
+const Clock := preload("cutscene_clock.gd")
 const LIMIT_OFFSET := 2048.0
 const POINT_LIMIT := 768
 const SERIES_LIMIT := 24
@@ -66,31 +67,62 @@ class Series:
 	var order := PackedFloat64Array()
 	var next_slot := 0
 
-	func at(when: float) -> Variant:
-		if points.has(when):
-			return points[when]
+	# 帯の表示は台本の時刻、変形とキャッシュは骨自身の時刻で評価する。
+	func at(when: float, pose_time := NAN) -> Variant:
+		if when < float(source.start) or when >= float(source.end):
+			return null
+		var sample_time := when if is_nan(pose_time) else pose_time
+		if points.has(sample_time):
+			return points[sample_time]
 		var result: Variant = null
-		if when >= float(source.start) and when < float(source.end):
-			var pose: Dictionary = pose_at.call(source, when)
-			if not motions.has(pose.clip):
-				if motions.size() >= SERIES_LIMIT:
-					motions.clear()
-				motions[pose.clip] = Rig.prepare_bone_transform(rig, pose.clip, chain)
-			var bone := Rig.sample_bone_transform(motions[pose.clip], pose.get("clip_offset", pose.offset),
-				rig.get("clips", {}), pose.bone_expression_drivers)
-			var offset := Vector2(float(binding.offset[0]), float(binding.offset[1]))
-			var stage := Transform2D(deg_to_rad(float(pose.rotation)), Vector2.ONE * float(pose.scale), 0.0, Vector2(pose.x, pose.y))
-			var point := stage * (bone * offset)
-			if point.is_finite():
-				result = point
+		var pose: Dictionary = pose_at.call(source, sample_time)
+		if not motions.has(pose.clip):
+			if motions.size() >= SERIES_LIMIT:
+				motions.clear()
+			motions[pose.clip] = Rig.prepare_bone_transform(rig, pose.clip, chain)
+		var bone := Rig.sample_bone_transform(motions[pose.clip], pose.get("clip_offset", pose.offset),
+			rig.get("clips", {}), pose.bone_expression_drivers)
+		var offset := Vector2(float(binding.offset[0]), float(binding.offset[1]))
+		var stage := Transform2D(deg_to_rad(float(pose.rotation)), Vector2.ONE * float(pose.scale), 0.0, Vector2(pose.x, pose.y))
+		var point := stage * (bone * offset)
+		if point.is_finite():
+			result = point
 		if order.size() < POINT_LIMIT:
-			order.append(when)
+			order.append(sample_time)
 		else:
 			points.erase(order[next_slot])
-			order[next_slot] = when
+			order[next_slot] = sample_time
 			next_slot = (next_slot + 1) % POINT_LIMIT
-		points[when] = result
+		points[sample_time] = result
 		return result
+
+
+# 発生器が使う時刻を、骨が使う台本上の時刻と実際の経過秒へ移す。
+class BirthClock:
+	var _timeline: Clock.BirthTimeline
+	var _origin: float
+	var _shift: float
+	var _runs: bool
+
+	func _init(timeline: Clock.BirthTimeline, track: Dictionary) -> void:
+		_timeline = timeline
+		_origin = float(track.get("key_start", track.start))
+		_runs = track.get("run_during_wait", false)
+		_shift = timeline.elapsed_after_wait(_origin) - _origin if _runs else 0.0
+
+	# 連鎖した粒子帯の範囲も、元の発生器と同じ時計で求める。
+	func band_time(when: float) -> float:
+		return _timeline.elapsed_on_arrival(when) - _shift if _runs else when
+
+	# 停止点ちょうどに始まる帯の最初の粒は、到着時に出たものとして扱う。
+	func at(series: Series, birth: float) -> Variant:
+		var elapsed := birth + _shift if _runs and birth != _origin else _timeline.elapsed_on_arrival(birth)
+		var authored := _timeline.local_at_elapsed(elapsed) if _runs else birth
+		if not series.source.get("run_during_wait", false):
+			return series.at(authored)
+		var origin := float(series.source.get("key_start", series.source.start))
+		var pose_time := origin + maxf(0.0, elapsed - _timeline.elapsed_after_wait(origin))
+		return series.at(authored, pose_time)
 
 
 # 素材と帯のキーが同じときだけ、停止や巻き戻しを挟んでも出生位置を再利用する。
@@ -133,7 +165,7 @@ class Origins:
 		var path: String = source.get("source", "")
 		var signature := [binding, path, source.start, source.end, source.get("key_start"),
 			source.get("properties", {}), source.get("keys", {}), source.get("expression_parameters", []),
-			source.get("split_group")]
+			source.get("split_group"), source.get("run_during_wait", false)]
 		for index in range(_list.size() - 1, -1, -1):
 			var cached: Series = _list[index]
 			if cached.signature == signature and is_same(cached.rig, rig):

@@ -537,15 +537,15 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 				return true
 			if key == "particles" and (a.offset != b.offset or a.get("blend") != b.get("blend")
 					or a.get("space") != b.get("space") or a.get("anchor") != b.get("anchor")
-					or a.get("followup") != b.get("followup") or a.get("bone_origin") != b.get("bone_origin")):
+					or a.get("followup") != b.get("followup") or a.get("bone_origin") != b.get("bone_origin")
+					or a.get("bone_wait_history") != b.get("bone_wait_history")):
 				return true
 			if key == "captions" and a.visible_characters != b.visible_characters:
 				return true
 			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
 					or a.get("trail_key") != b.get("trail_key") or a.get("trail_fade") != b.get("trail_fade")
 					or a.get("frame_clip") != b.get("frame_clip") or a.get("frame_tag") != b.get("frame_tag")
-					or (a.has("frame_clip") and a.offset != b.offset)
-					or (at != seconds and _portrait_uses_clock(a))):
+					or (a.offset != b.offset and _portrait_uses_clock(a))):
 				return true
 			if key == "distortion_regions" and a.offset != b.offset and float(a.pose.amount) > 0.0 and float(a.pose.rate) != 0.0:
 				return true

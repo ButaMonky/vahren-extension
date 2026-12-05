@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Motion := preload("cutscene_motion.gd")
+const Clock := preload("cutscene_clock.gd")
 
 const Keyframes := preload("res://scripts/keyframes.gd")
 const Bursts := preload("cutscene_particle_bursts.gd")
@@ -802,6 +803,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		"camera": CHANNELS.camera.duplicate(), "order": [], "order_is_free": shot.get("layer_order") == "free"}
 	var camera_shake := Vector2.ZERO
 	var has_followup := false
+	var timeline := Clock.BirthTimeline.new(clock) if not clock.is_empty() else null
 	for track: Dictionary in shot.get("tracks", []):
 		var start := float(track.start)
 		var end := float(track.end)
@@ -851,7 +853,11 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				pose.erase("caption_characters")
 			elif kind == PARTICLE:
 				if track.has("bone_emitter") and origins != null:
-					frame.bone_origin = origins.resolve(shot, track)
+					var series := origins.resolve(shot, track)
+					frame.bone_origin = series
+					if series != null and timeline != null and (track.get("run_during_wait", false) or series.source.get("run_during_wait", false)):
+						frame.bone_birth_clock = BoneEmitters.BirthClock.new(timeline, track)
+						frame.bone_wait_history = timeline.completed_wait_signature(at)
 				has_followup = has_followup or track.has("followup")
 				if track.get("blend", "normal") == "add":
 					frame.blend = "add"
@@ -872,7 +878,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				result.order.append({"kind": kind, "slot": items.size(), "id": track.id})
 			items.append(frame)
 	if has_followup:
-		_sample_followups(shot, at, result, origins)
+		_sample_followups(shot, at, result, origins, clock, timeline)
 	if camera_shake != Vector2.ZERO:
 		result[CAMERA_SHAKE] = camera_shake
 	return result
@@ -1094,16 +1100,20 @@ static func particle_followup_plan(shot: Dictionary) -> Dictionary:
 
 
 # 他の帯の描画が終わった後でも、子の横縦位置は出生時の親から求める。
-static func _sample_followups(shot: Dictionary, at: float, result: Dictionary, origins: BoneEmitters.Origins) -> void:
+static func _sample_followups(shot: Dictionary, at: float, result: Dictionary, origins: BoneEmitters.Origins,
+		clock: Dictionary, timeline: Clock.BirthTimeline) -> void:
 	var plan := particle_followup_plan(shot)
 	var payloads := {}
 	if plan.problem.is_empty():
-		payloads = _followup_payloads(plan, at, shot, origins)
+		payloads = _followup_payloads(plan, at, shot, origins, clock, timeline)
 	for frame: Dictionary in result.particles:
 		if not frame.track.has("followup"):
 			continue
 		var payload: Dictionary = payloads.get(frame.id, {})
 		frame.followup = payload
+		if payload.has("key_time") and frame.offset != payload.key_time:
+			frame.offset = payload.key_time
+			frame.pose = _track_pose(frame.track, payload.key_time)
 		frame.erase("space")
 		frame.erase("anchor")
 		if payload.get("space", "camera") != "camera":
@@ -1114,19 +1124,29 @@ static func _sample_followups(shot: Dictionary, at: float, result: Dictionary, o
 
 
 # 親の元の出生から追い、表示順とは独立に浅い段から新しい粒を作る。
-static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, origins: BoneEmitters.Origins) -> Dictionary:
+static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, origins: BoneEmitters.Origins,
+		clock: Dictionary, timeline: Clock.BirthTimeline) -> Dictionary:
 	var births := {}
 	var states := {}
+	var clocks := {}
+	var times := {}
 	for root: String in plan.roots:
 		var track: Dictionary = plan.tracks[root]
-		var state := _followup_state(track)
+		var schedule := BoneEmitters.BirthClock.new(timeline, track) if timeline != null else null
+		var now := Motion.key_time(track, at, clock)
+		clocks[root] = schedule
+		times[root] = now
+		var state := _followup_timed_state(track, schedule)
 		states[root] = state
 		var records := []
 		var attached := track.has("bone_emitter")
 		var series: BoneEmitters.Series = origins.resolve(shot, track) if attached and origins != null else null
 		if not attached or series != null:
-			for event: Array in Followups.root_births(track, state.origin, at - float(plan.roots[root]), at):
-				var point: Variant = series.at(event[0]) if attached else null
+			var timed := {"emitter": track.emitter, "start": state.start, "end": state.end}
+			for event: Array in Followups.root_births(timed, state.origin, now - float(plan.roots[root]), now):
+				var point: Variant = null
+				if attached:
+					point = series.at(event[0]) if schedule == null else schedule.at(series, event[0])
 				if not attached or point != null:
 					records.append(_followup_birth(state, event[0], event[1], point))
 		births[root] = records
@@ -1135,10 +1155,12 @@ static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, or
 	for node: Dictionary in plan.ordered:
 		var track: Dictionary = plan.tracks[node.id]
 		var parent: Dictionary = plan.tracks[node.link.parent]
-		var state := _followup_state(track)
+		var schedule: BoneEmitters.BirthClock = clocks[node.root]
+		var now: float = times[node.root]
+		var state := _followup_timed_state(track, schedule, true)
 		states[node.id] = state
 		var children := []
-		var earliest := maxf(float(track.start), at - float(plan.windows[node.id]))
+		var earliest := maxf(state.start, now - float(plan.windows[node.id]))
 		var when_dying: bool = node.link.on == "death"
 		var removals: Dictionary = ends.get(parent.id, {})
 		if when_dying:
@@ -1150,13 +1172,13 @@ static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, or
 				if time + float(record.life) < earliest:
 					continue
 				if not removals.has(record.ordinal):
-					removals[record.ordinal] = _followup_death(states[parent.id], record, minf(float(parent.end), at))
+					removals[record.ordinal] = _followup_death(states[parent.id], record, minf(states[parent.id].end, now))
 				var death: Dictionary = removals[record.ordinal]
-				if death.is_empty() or float(death.time) >= float(parent.end):
+				if death.is_empty() or float(death.time) >= states[parent.id].end:
 					continue
 				time = death.time
 				pos = death.point
-			if time < earliest or time >= float(track.end) or time > at:
+			if time < earliest or time >= state.end or time > now:
 				continue
 			for i in int(node.link.count):
 				children.append(_followup_birth(state, time, Followups.child_ordinal(record.ordinal, i), pos))
@@ -1164,11 +1186,12 @@ static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, or
 		if at < float(track.start) or at > float(track.end):
 			continue
 		var root: Dictionary = plan.tracks[node.root]
-		var payload := {"points":PackedVector3Array(), "ages":[], "sizes":[], "space":root.get("space", "camera")}
+		var payload := {"points":PackedVector3Array(), "ages":[], "sizes":[], "space":root.get("space", "camera"),
+			"key_time":now - float(state.origin)}
 		if payload.space == "battle":
 			payload.anchor = root.anchor.duplicate()
 		for record: Dictionary in children:
-			var elapsed := at - float(record.birth)
+			var elapsed := now - float(record.birth)
 			if elapsed >= float(record.life):
 				continue
 			var pos: Variant = _followup_position(state, record, elapsed)
@@ -1180,6 +1203,16 @@ static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, or
 			payload.sizes.append(record.scale)
 		payloads[node.id] = payload
 	return payloads
+
+
+# 連鎖全体で根の時計を使い、子の帯の開始と終了もその時計に移す。
+static func _followup_timed_state(track: Dictionary, schedule: BoneEmitters.BirthClock, child := false) -> Dictionary:
+	var state := _followup_state(track)
+	state.start = float(track.start) if schedule == null else schedule.band_time(float(track.start))
+	state.end = float(track.end) if schedule == null else schedule.band_time(float(track.end))
+	if child and schedule != null:
+		state.origin = schedule.band_time(state.origin)
+	return state
 
 
 # 消す壁があるときは寿命より早い接触も調べ、同じ元粒の消滅を複数の子で使う。
@@ -1298,6 +1331,7 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 		return points
 	var attached := track.has("bone_emitter")
 	var bone_origin: BoneEmitters.Series = frame.get("bone_origin")
+	var birth_clock: BoneEmitters.BirthClock = frame.get("bone_birth_clock")
 	if attached and bone_origin == null:
 		return PackedVector3Array()
 	var emitter: Dictionary = track.emitter
@@ -1379,7 +1413,8 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 			var angle := direction + (_particle_scatter(i, seed) - 0.5) * spread
 			heading = Vector2.from_angle(angle)
 			if attached:
-				var anchored: Variant = bone_origin.at(born_from + birth)
+				var when := born_from + birth
+				var anchored: Variant = bone_origin.at(when) if birth_clock == null else birth_clock.at(bone_origin, when)
 				if anchored == null:
 					continue
 				position = anchored
