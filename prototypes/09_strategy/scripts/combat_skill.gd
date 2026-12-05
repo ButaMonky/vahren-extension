@@ -102,7 +102,7 @@ static func summon_unit_exists(unit_id: String, unit_defs: Dictionary) -> bool:
 
 
 # 古い戦闘機能でも、対応している技は引き続き使う。
-static func native_method(kind: String, pulse_count := 1, arc := false) -> StringName:
+static func native_method(kind: String, pulse_count := 1, arc := false, drop := false) -> StringName:
 	match kind:
 		"homing_shot":
 			return &"get_homing_shots"
@@ -115,6 +115,8 @@ static func native_method(kind: String, pulse_count := 1, arc := false) -> Strin
 		"chain_shot":
 			return &"get_chain_shots"
 		"area_burst":
+			if drop:
+				return &"supports_arc_drop"
 			if arc:
 				return &"get_arc_shots"
 			return &"set_area_burst_repeat" if pulse_count > 1 else &"get_area_bursts"
@@ -168,6 +170,8 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 		return false
 	if value.has("arc_height") and (value.get("kind") != "area_burst"
 			or not _within(value.arc_height, 1.0, 64.0) or not _whole_within(value.get("pulse_count", 1), 1, 1)):
+		return false
+	if value.has("arc_drop") and (not value.arc_drop is bool or not value.has("arc_height")):
 		return false
 	var condition: Variant = value.get("cast_lua", "")
 	if not condition is String or (value.has("cast_lua")
@@ -1032,6 +1036,8 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 			var circle := {"radius": skill.radius, "windup": skill.windup}
 			if skill.has("arc_height"):
 				circle["arc_height"] = skill.arc_height
+				if skill.get("arc_drop", false):
+					circle["arc_drop"] = true
 			var pulse_count := int(skill.get("pulse_count", 1))
 			if pulse_count > 1:
 				circle["pulse_count"] = pulse_count

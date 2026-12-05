@@ -165,6 +165,7 @@ public:
 	PackedFloat32Array get_heal_events() const;
 	PackedFloat32Array get_area_bursts() const;
 	PackedVector3Array get_arc_shots() const;
+	bool supports_arc_drop() const { return true; }
 	PackedFloat32Array get_area_impacts() const;
 	PackedFloat32Array get_area_burst_pulses() const;
 	PackedFloat32Array get_ground_fields() const;

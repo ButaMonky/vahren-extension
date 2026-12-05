@@ -217,6 +217,7 @@ struct AreaBurstDef {
 	int pulse_count = 1;
 	double pulse_interval = 0;
 	float arc_height = 0;
+	bool arc_drop = false;
 };
 
 struct ArcShot {
@@ -607,7 +608,7 @@ public:
 	const std::vector<ProjectileLaunch> &projectile_launches() const { return launches; }
 	int area_burst_count() const { return pending_area_bursts; }
 	const std::vector<ArcShot> &arc_shots() const { return arcs; }
-	float arc_peak(const ArcShot &shot) const { return types[shot.type].area_burst.arc_height; }
+	const AreaBurstDef &arc_definition(const ArcShot &shot) const { return types[shot.type].area_burst; }
 	int summon_cast_count() const { return pending_summons; }
 	const std::vector<AreaImpact> &area_impacts() const { return impacts; }
 	const std::vector<GroundField> &ground_fields() const { return fields; }
