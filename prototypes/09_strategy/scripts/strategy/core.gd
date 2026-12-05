@@ -330,12 +330,9 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 			return problem
 	var person_economy: Variant = requested.get("person_economy", [])
 	if not person_economy is Array:
-		return "人材の所持金の変更は一覧で指定してください。"
+		return "人材の所持金・戦功・信用の変更は一覧で指定してください。"
 	if not person_economy.is_empty():
-		var balances := {}
-		for person: Dictionary in roster:
-			balances[person.id] = int(person.get("money", 0))
-		problem = project_person_money(balances, person_economy)
+		problem = project_person_economy(person_economy_facts(roster), person_economy)
 		if not problem.is_empty():
 			return problem
 	var forms: Variant = requested.get("person_forms", [])
@@ -372,17 +369,36 @@ static func valid_person_money(amount: Variant) -> bool:
 	return _whole_number(amount) and amount >= 0 and amount <= MAX_SCRIPTED_FUNDS
 
 
-# 章の条件と反映前の検査で、同じ順序の所持金を計算する。
-static func project_person_money(balances: Dictionary, changes: Array) -> String:
+const PERSON_ECONOMY_LABELS := {"money": "所持金", "merits": "戦功", "trust": "信用"}
+
+
+# 作品の初期値・保存値から、章のLuaが読む毎回の状態を作る。
+static func person_economy_facts(roster: Array) -> Dictionary:
+	var fields := {"money": {}, "merits": {}, "trust": {}}
+	for person: Dictionary in roster:
+		for field: String in fields:
+			fields[field][person.id] = int(person.get(field, 0))
+	return fields
+
+
+# 章の分岐と反映前の検査で、同じ順番で本人の値を求める。
+static func project_person_economy(fields: Dictionary, changes: Array) -> String:
 	for change: Variant in changes:
-		if not change is Array or change.size() != 3 or not change[1] is String or not balances.has(change[1]):
-			return "所持金を変更する人材IDを確認してください。"
+		if not change is Array or change.size() not in [3, 4] or not change[1] is String:
+			return "変更する人材IDを確認してください。"
+		var field: Variant = change[3] if change.size() == 4 else "money"
+		if not field is String or not PERSON_ECONOMY_LABELS.has(field):
+			return "人材の所持金・戦功・信用から変更項目を指定してください。"
+		var label: String = PERSON_ECONOMY_LABELS[field]
+		var values: Dictionary = fields.get(field, {})
+		if not values.has(change[1]):
+			return "%sを変更する人材IDを確認してください。" % label
 		if change[0] not in ["set", "add"] or not _whole_number(change[2]):
-			return "人材の所持金は整数で指定してください。"
-		var before: int = balances[change[1]] if change[0] == "add" else 0
-		if change[2] < -before or change[2] > MAX_SCRIPTED_FUNDS - before:
-			return "変更後の人材の所持金は0〜10億にしてください。"
-		balances[change[1]] = before + int(change[2])
+			return "人材の%sは整数で指定してください。" % label
+		var before: int = values[change[1]] if change[0] == "add" else 0
+		if (field == "money" and change[2] < -before) or change[2] > MAX_SCRIPTED_FUNDS - before:
+			return "変更後の人材の%sは0〜10億にしてください。" % label
+		values[change[1]] = before + int(maxf(change[2], -before))
 	return ""
 
 
@@ -855,8 +871,9 @@ func apply_world_changes(requested: Dictionary) -> String:
 		_set_person_combat_form(person, row[1], skill)
 	for row: Array in requested.get("person_economy", []):
 		var person: Dictionary = persons[row[1]]
-		var before := int(person.get("money", 0)) if row[0] == "add" else 0
-		person.money = before + int(row[2])
+		var field: String = row[3] if row.size() == 4 else "money"
+		var before := int(person.get(field, 0)) if row[0] == "add" else 0
+		person[field] = before + int(maxf(row[2], -before))
 	apply_faction_relations(faction_relations, requested.get("relations", []))
 	apply_timed_truces(timed_truces, requested.get("timed_truces", []), round_no)
 	for row: Array in requested.get("economy", []):
@@ -1070,8 +1087,9 @@ func from_dict(d: Dictionary) -> String:
 	if not contract_problem.is_empty():
 		return contract_problem
 	for person: Dictionary in d.persons:
-		if not valid_person_money(person.get("money", 0)):
-			return "保存した人材「%s」の所持金を確認してください。" % person.id
+		for field: String in PERSON_ECONOMY_LABELS:
+			if not valid_person_money(person.get(field, 0)):
+				return "保存した人材「%s」の%sを確認してください。" % [person.id, PERSON_ECONOMY_LABELS[field]]
 	var saved_roads: Variant = d.get("opened_roads", [])
 	if not saved_roads is Array:
 		return "開通した道の保存記録を読み込めません。"

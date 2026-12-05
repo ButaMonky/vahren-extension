@@ -8,7 +8,7 @@ const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択�
 const LUA_SOURCE_LIMIT := 65536
 const BATTLE_OBJECTIVE_LENGTH := 64
 const EVALUATE := r"""
-local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions, person_factions, contract_months, road_status, battlefield_variants, base_incomes, garrison_capacities, garrison_counts, fortification_values, person_units, person_balances, person_battle_skills = ...
+local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions, person_factions, contract_months, road_status, battlefield_variants, base_incomes, garrison_capacities, garrison_counts, fortification_values, person_units, person_economy_facts, person_battle_skills = ...
 local env = {
     faction_id = function() return faction end,
     choice_value = function() return chosen end,
@@ -24,7 +24,9 @@ local env = {
     person_base = function(id) return person_bases[id] end,
     person_unit = function(id) return person_units[id] end,
     person_battle_skill = function(id) return person_battle_skills[id] end,
-    person_money = function(id) return person_balances[id] end,
+    person_money = function(id) return person_economy_facts.money[id] end,
+    person_merits = function(id) return person_economy_facts.merits[id] end,
+    person_trust = function(id) return person_economy_facts.trust[id] end,
     road_is_open = function(from, to)
         local routes = road_status[from]
         if routes then return routes[to] end
@@ -91,18 +93,23 @@ if effect then
         end
         economy[#economy + 1] = {kind, id, amount}
     end
-    local function change_person_money(kind, id, amount)
+    local function change_person_value(field, kind, id, amount)
         if type(id) ~= "string" or type(amount) ~= "number" or amount % 1 ~= 0 then
-            error("人材IDと整数の所持金を指定してください", 3)
+            error("人材IDと整数の値を指定してください", 3)
         end
-        person_economy[#person_economy + 1] = {kind, id, amount}
-        local before = person_balances[id]
+        person_economy[#person_economy + 1] = {kind, id, amount, field}
+        local values = person_economy_facts[field]
+        local before = values[id]
         if before ~= nil then
-            person_balances[id] = kind == "add" and before + amount or amount
+            local after = kind == "add" and before + amount or amount
+            if field ~= "money" and after < 0 then after = 0 end
+            values[id] = after
         end
     end
-    env.set_person_money = function(id, amount) change_person_money("set", id, amount) end
-    env.add_person_money = function(id, amount) change_person_money("add", id, amount) end
+    env.set_person_money = function(id, amount) change_person_value("money", "set", id, amount) end
+    env.add_person_money = function(id, amount) change_person_value("money", "add", id, amount) end
+    env.add_person_merits = function(id, amount) change_person_value("merits", "add", id, amount) end
+    env.add_person_trust = function(id, amount) change_person_value("trust", "add", id, amount) end
     local function change_income(kind, id, amount)
         if type(id) ~= "string" or type(amount) ~= "number" or amount % 1 ~= 0 then
             error("拠点の収入は拠点IDと整数の金額で指定してください", 3)
@@ -428,8 +435,8 @@ func _go(id: String) -> bool:
 			if not effect.person_economy.is_empty():
 				changes.person_economy.append_array(effect.person_economy)
 				if world_state.is_valid():
-					projected.person_balances = facts.world.get("person_balances", {}).duplicate()
-					problem = Core.project_person_money(projected.person_balances, effect.person_economy)
+					projected.person_economy_facts = facts.world.get("person_economy_facts", {}).duplicate(true)
+					problem = Core.project_person_economy(projected.person_economy_facts, effect.person_economy)
 					if not problem.is_empty():
 						current_id = effect_id
 						return false
@@ -482,7 +489,6 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 	var locations := {}
 	var person_units := {}
 	var person_battle_skills := {}
-	var person_balances := {}
 	var person_factions := {}
 	var contract_months := {}
 	var current := int(date.get("round", 0))
@@ -497,7 +503,6 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 		locations[person.id] = person.get("base", "")
 		person_units[person.id] = person.get("leader", "")
 		person_battle_skills[person.id] = person.get("battle_skill", "")
-		person_balances[person.id] = int(person.get("money", 0))
 		person_factions[person.id] = person.get("faction", "")
 		var site: String = locations[person.id]
 		var member: String = person_factions[person.id]
@@ -534,7 +539,7 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 		"battlefield_variants": battlefield_variants, "base_incomes": base_incomes,
 		"garrison_capacities": garrison_capacities, "garrison_counts": garrison_counts,
 		"fortification_values": fortification_values, "person_units": person_units,
-		"person_balances": person_balances, "person_battle_skills": person_battle_skills}
+		"person_economy_facts": Core.person_economy_facts(persons), "person_battle_skills": person_battle_skills}
 
 
 # 宣言済みの道だけを渡す。公開した城への一方通行は方向ごとに読む。
@@ -571,7 +576,7 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 		world.get("person_factions", {}), world.get("contract_months", {}), world.get("road_status", {}),
 		world.get("battlefield_variants", {}), world.get("base_incomes", {}),
 		world.get("garrison_capacities", {}), world.get("garrison_counts", {}),
-		world.get("fortification_values", {}), world.get("person_units", {}), world.get("person_balances", {}),
+		world.get("fortification_values", {}), world.get("person_units", {}), world.get("person_economy_facts", {"money": {}, "merits": {}, "trust": {}}),
 		world.get("person_battle_skills", {})]
 	var result = lua.do_string(EVALUATE, arguments)
 	if effect and result is Dictionary:
