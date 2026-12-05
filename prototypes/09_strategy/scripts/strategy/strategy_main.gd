@@ -199,7 +199,7 @@ func _build_ui() -> void:
 	pl.modulate = Color(0.8, 0.8, 0.75)
 	vb.add_child(pl)
 	var chip_key := Label.new()
-	chip_key.text = "一覧のチップは左から隊長、兵"
+	chip_key.text = "左から 顔（登録済みのみ）・隊長・兵"
 	chip_key.add_theme_font_size_override("font_size", 15)
 	chip_key.modulate = Color(0.8, 0.8, 0.75)
 	vb.add_child(chip_key)
