@@ -37,6 +37,7 @@ var timed_truces: Array = []  # [出撃する勢力, 相手の勢力, 出撃を�
 const MAX_TRUCE_MONTHS := 120
 const MAX_CONTRACT_MONTHS := 120
 const MAX_SCRIPTED_FUNDS := 1000000000
+const MAX_SCRIPTED_BASE_INCOME := 1000000000
 const RELATION_NAMES := {"hostile": "敵対", "truce": "停戦", "allied": "同盟"}
 var factions: Array = []      # データの順
 var persons := {}             # id → 人材
@@ -268,6 +269,9 @@ static func world_change_problem(document: Dictionary, current_bases: Array, req
 	problem = _battlefield_problem(document, current_bases, requested.get("battlefields", []))
 	if not problem.is_empty():
 		return problem
+	problem = _base_economy_problem(current_bases, requested.get("base_economy", []))
+	if not problem.is_empty():
+		return problem
 	for request: Variant in towns:
 		if not request is Array or request.size() != 3 or not request[0] is String \
 				or not request[1] is String or not request[2] is String:
@@ -392,6 +396,34 @@ static func _economy_problem(changes: Array, groups: Array, ruleset: Dictionary,
 		if row[2] < -base or row[2] > MAX_SCRIPTED_FUNDS - base:
 			return "変更後の勢力資金は0〜10億にしてください。"
 		balances[row[1]] = base + int(row[2])
+	return ""
+
+
+# 書き込む前に、同じ拠点への変更を指定順にすべて検査する。
+static func _base_economy_problem(current_bases: Array, changes: Variant) -> String:
+	if not changes is Array:
+		return "拠点の収入変更は一覧で指定してください。"
+	if changes.is_empty():
+		return ""
+	var incomes := {}
+	for site: Dictionary in current_bases:
+		incomes[site.id] = site.get("income", 0)
+	for row: Variant in changes:
+		if not row is Array or row.size() != 3 or row[0] not in ["set_income", "add_income"] \
+				or not row[1] is String or not incomes.has(row[1]):
+			return "収入の変更方法と拠点IDを確認してください。"
+		var amount: Variant = row[2]
+		if not _whole_number(amount) or amount < -MAX_SCRIPTED_BASE_INCOME or amount > MAX_SCRIPTED_BASE_INCOME:
+			return "指定する拠点収入・増減額はマイナス10億から10億までの整数にしてください。"
+		var value := int(amount)
+		if row[0] == "add_income":
+			var previous: Variant = incomes[row[1]]
+			# 古い作品の値が非常に大きくても、加算する前に判定できる。
+			if not _whole_number(previous) or previous < -MAX_SCRIPTED_BASE_INCOME - value \
+					or previous > MAX_SCRIPTED_BASE_INCOME - value:
+				return "変更後の拠点収入はマイナス10億から10億までにしてください。"
+			value += int(previous)
+		incomes[row[1]] = value
 	return ""
 
 
@@ -663,6 +695,10 @@ func apply_world_changes(requested: Dictionary) -> String:
 	if not problem.is_empty():
 		return problem
 	_apply_road_access(requested.get("roads", []), requested.get("road_access", []))
+	for row: Array in requested.get("base_economy", []):
+		var site: Dictionary = bases[row[1]]
+		var amount := int(row[2])
+		site.income = int(site.get("income", 0)) + amount if row[0] == "add_income" else amount
 	for row: Array in requested.get("battlefields", []):
 		if row[1] == "":
 			bases[row[0]].erase("chapter_battlefield")
