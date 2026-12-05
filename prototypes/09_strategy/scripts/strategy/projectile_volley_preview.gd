@@ -57,7 +57,7 @@ func _init(skill: Dictionary, change_at: int, defeated: bool, allowed_shots: int
 	origin.y = maxf(CASTER.y, lateral + 4.0)
 	aim = origin + Vector2(maxf(0.5, reach), 0)
 	move_goal = origin + Vector2(2, 1) if _moves else origin
-	var flight_end := ceili(origin.x + distance) + 2
+	var flight_end := ceili(origin.x + distance + maxf(float(volley.get("launch_step", 0.0)), 0.0)) + 2
 	var width := ceili(aim.x) + 6 if skill.kind == "ricochet_shot" else maxi(ceili(aim.x) + 6, flight_end)
 	var shift := float(skill.reach) + 2.0
 	if force_range_end:

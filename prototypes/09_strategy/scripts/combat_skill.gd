@@ -26,6 +26,7 @@ const AREA_PARTICLE_PHASES := {"activate": "発動の粒子", "hit": "命中の�
 const ParticlePresets := preload("res://scripts/strategy/cutscene_particle_presets.gd")
 const VOLLEY_SHOT_COUNT_MAX := 8
 const VOLLEY_FAN_MAX_DEGREES := 140.0
+const VOLLEY_LAUNCH_STEP_MAX := 3.0
 const VOLLEY_DEFAULT := {"windup": 0.35, "shot_count": 3, "shot_interval": 0.20, "recovery": 0.45}
 const VOLLEY_KINDS := ["homing_shot", "piercing_shot", "ricochet_shot", "chain_shot"]
 const ON_HIT_EFFECTS := {"": "なし", "poison": "毒", "chill": "冷え"}
@@ -927,6 +928,7 @@ static func _valid_volley(value: Variant, kind: String) -> bool:
 		and _within(value.get("shot_interval"), 0.1, 5.0) and _within(value.get("recovery"), 0.0, 10.0) \
 		and _within(value.get("fan_degrees", 0.0), 0.0, VOLLEY_FAN_MAX_DEGREES) \
 		and _within(value.get("move_percent", 0.0), 0.0, 100.0) \
+		and _within(value.get("launch_step", 0.0), -VOLLEY_LAUNCH_STEP_MAX, VOLLEY_LAUNCH_STEP_MAX) \
 		and value.get("fan_random", false) is bool \
 		and ((value.get("fan_degrees", 0.0) == 0.0 and not value.get("fan_random", false)) or supports_volley_fan(kind))
 

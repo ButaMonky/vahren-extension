@@ -184,12 +184,14 @@ struct ChainShot {
 
 constexpr int PROJECTILE_VOLLEY_MAX_SHOTS = 8;
 constexpr double PROJECTILE_VOLLEY_MAX_FAN_DEGREES = 140.0;
+constexpr float PROJECTILE_VOLLEY_MAX_LAUNCH_STEP = 3.0f;
 struct ProjectileVolleyDef {
 	double windup = 0, interval = 0, recovery = 0;
 	int count = 0;
 	double fan_degrees = 0;
 	bool fan_random = false;
 	float move_percent = 0;
+	float launch_step = 0;
 };
 
 // 戦闘画面が発射の刻みを拾うための知らせ。弾の衝突や移動には使わない。

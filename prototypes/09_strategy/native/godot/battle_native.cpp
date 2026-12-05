@@ -494,7 +494,14 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 						(double)move >= 0 && (double)move <= 100) {
 					move_percent = (float)move;
 				}
-				u.projectile_volley = {windup, interval, recovery, (int)shots, degrees, random_fan, move_percent};
+				const Variant step = volley.get("launch_step", 0.0);
+				float launch_step = 0;
+				if ((step.get_type() == Variant::INT || step.get_type() == Variant::FLOAT) &&
+						(double)step >= -vx::PROJECTILE_VOLLEY_MAX_LAUNCH_STEP &&
+						(double)step <= vx::PROJECTILE_VOLLEY_MAX_LAUNCH_STEP) {
+					launch_step = (float)step;
+				}
+				u.projectile_volley = {windup, interval, recovery, (int)shots, degrees, random_fan, move_percent, launch_step};
 			}
 		}
 	}
