@@ -127,6 +127,8 @@ var scripted_squad_holds := {}  # 攻城AIにも適用する台本の待機。
 var player_locked_squads := {}
 var _initial_squad_count := 0
 var awakening_types := {}
+var _persistent_awakening_forms := {} # 台本で許可された [人材ID, 兵種ID, 技ID]。
+var _lasting_awakenings := {}         # 人材ID → 最後に成功した引き継ぎ対象の変身。
 var _scripted_skill_types := {} # [術者の現在の兵種番号, 作品の技ID] → 発技だけに使う型。
 var _automatic_awakening_map := -1
 var _automatic_awakening_seen := 0
@@ -975,6 +977,8 @@ func use_defeated_skill(person: String, target: String, point: Vector2, skill_id
 # 変身の姿も開始時に登録し、復元側の兵種表と一致させる。
 func _register_awakenings(programs: Array, skills: Dictionary, unit_defs: Dictionary, ids: Dictionary, catalog: Dictionary) -> void:
 	awakening_types.clear()
+	_persistent_awakening_forms.clear()
+	_lasting_awakenings.clear()
 	_automatic_awakening_map = -1
 	_automatic_awakening_seen = 0
 	_automatic_awakening_pending.clear()
@@ -984,6 +988,8 @@ func _register_awakenings(programs: Array, skills: Dictionary, unit_defs: Dictio
 			if form.is_empty() or not ids.has(form.unit):
 				continue
 			var key: Array = [form.unit, form.skill]
+			if form.get("persistent", false):
+				_persistent_awakening_forms[[form.person, form.unit, form.skill]] = true
 			if awakening_types.has(key):
 				continue
 			if form.skill.is_empty():
@@ -1093,10 +1099,37 @@ func awaken_person(form: Dictionary) -> int:
 	var members: PackedInt32Array = squad_members[squads[0]]
 	if members.is_empty() or not native.transform_unit(members[0], kind):
 		return -1
+	if form.get("persistent") == true and _persistent_awakening_forms.has([form.person, form.unit, form.skill]):
+		_lasting_awakenings[form.person] = {"unit": form.unit, "skill": form.skill}
 	var unit: int = members[0]
 	_sync_unit_info(unit, n)
 	_pull()
 	return unit
+
+
+# 元の隊長が生存して帰還するときだけ、戦略で登録した兵種IDと技IDを渡す。
+func returning_awakening(person: String) -> Dictionary:
+	if not _lasting_awakenings.has(person) or battle_person_state(person) not in ["alive", "withdrawn"]:
+		return {}
+	return _lasting_awakenings[person].duplicate()
+
+
+func _valid_lasting_awakenings(records: Variant, arrivals: Dictionary) -> bool:
+	if not records is Dictionary or records.size() > _persistent_awakening_forms.size():
+		return false
+	for person: Variant in records:
+		var form: Variant = records[person]
+		if not person is String or not form is Dictionary or form.size() != 2 \
+				or not form.get("unit") is String or not form.get("skill") is String \
+				or not _persistent_awakening_forms.has([person, form.unit, form.skill]) \
+				or not awakening_types.has([form.unit, form.skill]):
+			return false
+		if _reserves.has(person):
+			if not arrivals.has(person):
+				return false
+		elif _battle_person_slots.get(person, []).size() != 1:
+			return false
+	return true
 
 
 func step() -> void:
@@ -1822,6 +1855,8 @@ func capture_checkpoint() -> PackedByteArray:
 		payload.scripted_squad_holds = scripted_squad_holds.keys()
 	if not player_locked_squads.is_empty():
 		payload.player_locked_squads = player_locked_squads.keys()
+	if not _lasting_awakenings.is_empty():
+		payload.awakenings = _lasting_awakenings
 	var bytes := var_to_bytes(payload)
 	if bytes.size() > CHECKPOINT_LIMIT - 32:
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
@@ -1872,6 +1907,9 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var arrivals: Variant = state.get("reserve_arrivals", {})
 	if not arrivals is Dictionary or (_reserves.is_empty() and not arrivals.is_empty()):
 		return _checkpoint_error("保存された予備隊の記録を読めません。")
+	var awakenings: Variant = state.get("awakenings", {})
+	if not _valid_lasting_awakenings(awakenings, arrivals):
+		return _checkpoint_error("保存された覚醒の人材・兵種・技が戦場の台本と一致しません。")
 	var held: Variant = state.get("scripted_squad_holds", [])
 	if not held is Array:
 		return _checkpoint_error("保存された部隊の待機状態を読めません。")
@@ -1925,6 +1963,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		scripted_squad_holds[squad] = true
 		native.set_squad_hold(squad, true)
 	player_locked_squads = restored_locks
+	_lasting_awakenings = awakenings.duplicate(true)
 	_restore_reserve_arrivals(arrivals)
 	map.heights = state.height
 	map.terrain.assign(state.terrain)
@@ -2013,6 +2052,9 @@ func _checkpoint_candidate(route: Array):
 		return null
 	var candidate = get_script().new()
 	candidate._scripted_skill_types = _scripted_skill_types.duplicate()
+	candidate.awakening_types = awakening_types.duplicate()
+	candidate._persistent_awakening_forms = _persistent_awakening_forms
+	candidate._battle_person_slots = _battle_person_slots.duplicate(true)
 	candidate._attack_team = _attack_team
 	candidate._reserves = _reserves
 	candidate._initial_squad_count = _initial_squad_count
@@ -2110,6 +2152,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	siege.plans = candidate.siege.plans
 	scripted_squad_holds = candidate.scripted_squad_holds
 	player_locked_squads = candidate.player_locked_squads
+	_lasting_awakenings = candidate._lasting_awakenings
 	_restore_reserve_arrivals(candidate._arrived_reserves)
 	_finish_checkpoint_restore()
 

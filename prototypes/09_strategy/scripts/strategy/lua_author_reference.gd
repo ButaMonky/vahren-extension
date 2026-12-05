@@ -41,6 +41,8 @@ const EXAMPLES := [
 		'return faction_is_active("coast") == false'],
 	["world", "merge_factions(survivor, absorbed)", "その時点で併合側に属する全拠点・人材を存続側へ移します。存続側の本拠地、指揮、資金は維持します。",
 		'merge_factions("ferrymen", "coast")'],
+	["condition", "person_unit(id)", "人材が指揮するときの兵種IDです。戦闘後も変身を引き継いだ人材は新しい兵種を返します。",
+		'return person_unit("mio") == "archer"'],
 	["condition", "person_faction(id)", "人材の所属勢力IDです。在野は空文字、存在しない人材は nil です。",
 		'return person_faction("nagi") == "ferrymen"'],
 	["condition", "mercenary_contract_months(id)", "人材の傭兵契約の残り月数です。契約がなければ 0、存在しない人材は nil です。",
