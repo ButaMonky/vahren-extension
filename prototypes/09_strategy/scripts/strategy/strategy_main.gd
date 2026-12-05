@@ -304,10 +304,12 @@ func _check_automatic_events() -> bool:
 	_automatic_events_pending = false
 	if not core.has_pending_automatic_events():
 		return false
-	var event_id: String = core.next_automatic_event({"faction": core.player_faction(), "world": _story_condition_world()})
+	var battle: Dictionary = core.last_battle_facts
+	var facts := battle.merged({"faction": core.player_faction(), "world": _story_condition_world()}, true)
+	var event_id: String = core.next_automatic_event(facts)
 	if event_id.is_empty():
 		return false
-	_open_story(event_id)
+	_open_story(event_id, {}, null, battle)
 	return true
 
 
@@ -1280,10 +1282,14 @@ func _resume_story_battle() -> void:
 	core.story.erase("battle_timed_out")
 	var signals: Variant = core.story.get("battle_signals", [])
 	core.story.erase("battle_signals")
-	_open_story(String(core.story.get("event", "")), core.story, won, {}, withdrew, timed_out, signals if signals is Array else [])
+	var people: Variant = core.story.get("battle_people", {})
+	core.story.erase("battle_people")
+	_open_story(String(core.story.get("event", "")), core.story, won, {}, withdrew, timed_out,
+		signals if signals is Array else [], people if people is Dictionary else {})
 
 
-func _open_story(id: String, previous := {}, outcome: Variant = null, carried := {}, withdrew := false, timed_out := false, signals: Array = []) -> void:
+func _open_story(id: String, previous := {}, outcome: Variant = null, carried := {}, withdrew := false,
+		timed_out := false, signals: Array = [], people: Dictionary = {}) -> void:
 	var event: Dictionary = {}
 	for candidate: Dictionary in core.scenario.get("events", []):
 		if candidate.id == id:
@@ -1319,7 +1325,7 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 	var facts := carried.merged({"faction": core.player_faction()}, true)
 	_story_view.begin(event, facts, previous)
 	if outcome is bool:
-		_story_view.resolve_battle(outcome, withdrew, timed_out, signals)
+		_story_view.resolve_battle(outcome, withdrew, timed_out, signals, people)
 
 
 # 勢力・所属、街、道の表示を台本を閉じる前から最新にそろえる。
@@ -1598,7 +1604,13 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 	var won: bool = (String(res["winner"]) == "attack") == player_att
 	var timed_out := bool(res.get("timeout", false))
 	if player_att or _player_in_battle_side(at, false):
-		_record_story_battle(at["to"], won, bool(res.get("retreat", false)), timed_out, res.get("battle_signals", []))
+		var withdrew := bool(res.get("retreat", false)) and not timed_out
+		var signals: Array = res.get("battle_signals", [])
+		var people: Dictionary = res.get("battle_people", {})
+		core.last_battle_facts = {"battle": "win" if won and not withdrew else "lose",
+			"battle_withdrawn": withdrew, "battle_timed_out": timed_out,
+			"battle_signals": signals.duplicate(), "battle_people": people.duplicate()}
+		_record_story_battle(at["to"], won, withdrew, timed_out, signals, people)
 	if won:
 		Audio.stinger("fanfare", {"sync": "beat"})
 	var verdict := "勝利！" if won else "敗北……"
@@ -1651,13 +1663,18 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 
 
 # 出撃待ちの物語へ渡す勝敗を保存に残す。戦闘画面を開かない占領も同じように進める。
-func _record_story_battle(target: String, won: bool, withdrew := false, timed_out := false, signals: Array = []) -> void:
+func _record_story_battle(target: String, won: bool, withdrew := false, timed_out := false,
+		signals: Array = [], people: Dictionary = {}) -> void:
 	if core.story.get("waiting", false) and core.story.get("base") == target:
 		core.story["battle_won"] = won
 		if signals.is_empty():
 			core.story.erase("battle_signals")
 		else:
 			core.story["battle_signals"] = signals.duplicate()
+		if people.is_empty():
+			core.story.erase("battle_people")
+		else:
+			core.story["battle_people"] = people.duplicate()
 		if withdrew and not timed_out:
 			core.story["battle_withdrew"] = true
 		else:

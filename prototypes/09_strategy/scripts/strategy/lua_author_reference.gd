@@ -13,12 +13,14 @@ const CONTEXTS := {
 }
 # 利用場所、引数、値の意味、貼り付けて使う本文。
 const EXAMPLES := [
-	["condition", "battle_result()", "直前の結果を文字列 win / lose で返します。章の条件は真偽値を返してください。",
+	["condition", "battle_result()", "結果を文字列 win / lose で返します。章の開始条件では、プレイヤーが関わった直近の戦闘の結果を読みます。戦闘前は空文字です。",
 		'return battle_result() == "win"'],
-	["condition", "battle_timed_out()", "直前の戦闘が時間切れなら true を返します。",
+	["condition", "battle_timed_out()", "戦闘が時間切れなら true を返します。章の開始条件では、プレイヤーが関わった直近の戦闘を読みます。",
 		"return battle_timed_out()"],
-	["condition", "battle_signal(id)", "直前の戦闘で、指定した合図を持つギミック台本が開始したときだけ true を返します。",
+	["condition", "battle_signal(id)", "指定した合図を持つギミック台本が戦闘で開始したときだけ true を返します。章の開始条件では、プレイヤーが関わった直近の戦闘を読みます。",
 		'return battle_signal("橋の崩落")'],
+	["condition", "battle_person_state(id)", "章の開始条件では、プレイヤーが関わった直近の戦闘に出た本人の状態を返します。生存は alive、戦闘不能は defeated、生きて撤退したなら withdrawn、出撃していない場合や戦闘前は absent です。",
+		'return battle_person_state("captain") == "defeated"'],
 	["condition", "base_fortification(id)", "拠点の城壁・門の耐久割合を返します。標準は100、存在しない拠点は nil です。",
 		'return base_fortification("pass") >= 160'],
 	["world", "set_base_fortification(id, percent)", "守備側の門と城カテゴリの耐久物の体力を、次の戦闘で25〜400%に設定します。",

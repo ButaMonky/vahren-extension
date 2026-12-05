@@ -18,6 +18,7 @@ var custom_scenario := false
 var portable_work := {}
 var story := {}
 var _automatic_events_started := {}
+var last_battle_facts := {}
 var rules := {}
 var skills := {}
 var domestic: Array = []
@@ -79,6 +80,7 @@ func new_game(p_seed: int, person_id := "") -> void:
 	player_person_id = person_id if person_id in scenario.get("person_starts", []) else ""
 	chapter_values.clear()
 	_automatic_events_started.clear()
+	last_battle_facts.clear()
 	seed_value = p_seed
 	rng.seed = p_seed
 	year = int(scenario["start"]["year"])
@@ -1353,6 +1355,8 @@ func to_dict() -> Dictionary:
 		result["story"] = story
 	if not _automatic_events_started.is_empty():
 		result["automatic_events_started"] = _automatic_events_started.keys()
+	if not last_battle_facts.is_empty():
+		result["last_battle_facts"] = last_battle_facts.duplicate(true)
 	if not _opened_roads.is_empty():
 		result["opened_roads"] = _opened_roads.duplicate(true)
 	if not _blocked_roads.is_empty():
@@ -1401,7 +1405,35 @@ static func _saved_contract_problem(saved: Dictionary, registered: Array) -> Str
 	return ""
 
 
+static func _saved_battle_facts_problem(facts: Variant) -> String:
+	if not facts is Dictionary:
+		return "保存した直前の戦闘の記録を確認してください。"
+	if facts.is_empty():
+		return ""
+	var outcome: Variant = facts.get("battle")
+	if not outcome is String or outcome not in ["win", "lose"]:
+		return "保存した直前の戦闘の勝敗を確認してください。"
+	for flag: String in ["battle_withdrawn", "battle_timed_out"]:
+		if not facts.get(flag, false) is bool:
+			return "保存した直前の戦闘の撤退・時間切れの記録を確認してください。"
+	var signals: Variant = facts.get("battle_signals", [])
+	if not signals is Array or not signals.all(func(signal_id: Variant) -> bool: return signal_id is String):
+		return "保存した直前の戦闘の合図を確認してください。"
+	var people: Variant = facts.get("battle_people", {})
+	if not people is Dictionary:
+		return "保存した直前の戦闘の人材一覧を確認してください。"
+	for id: Variant in people:
+		var state: Variant = people[id]
+		if not id is String or id.is_empty() or not state is String or state not in ["alive", "defeated", "withdrawn"]:
+			return "保存した直前の戦闘の人材IDと状態を確認してください。"
+	return ""
+
+
 func from_dict(d: Dictionary) -> String:
+	var saved_battle_facts: Variant = d.get("last_battle_facts", {})
+	var battle_facts_problem := _saved_battle_facts_problem(saved_battle_facts)
+	if not battle_facts_problem.is_empty():
+		return battle_facts_problem
 	var saved_events: Variant = d.get("automatic_events_started", [])
 	if not saved_events is Array:
 		return "保存した開始済みイベントの一覧を確認してください。"
@@ -1520,6 +1552,7 @@ func from_dict(d: Dictionary) -> String:
 	person_turn = saved_person_turn
 	chapter_values = opened_values
 	_automatic_events_started = opened_events
+	last_battle_facts = saved_battle_facts.duplicate(true)
 	timed_truces.clear()
 	for row: Array in saved_truces:
 		timed_truces.append([row[0], row[1], int(row[2])])

@@ -322,8 +322,9 @@ func _open_world_comparison(change: Dictionary) -> void:
 
 
 # 下見と実戦からの帰還で、同じ結果の分岐を使う。
-func resolve_battle(won: bool, withdrew := false, timed_out := false, signals: Array = []) -> void:
-	flow.resolve_battle(won, withdrew, timed_out, signals)
+func resolve_battle(won: bool, withdrew := false, timed_out := false, signals: Array = [],
+		people: Dictionary = {}) -> void:
+	flow.resolve_battle(won, withdrew, timed_out, signals, people)
 	_show_current()
 
 

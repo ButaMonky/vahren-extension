@@ -129,6 +129,9 @@ static func collect(sim, stage: Dictionary) -> Dictionary:
 			if sim.pending_reserve(owners[slot]):
 				pending.append(owners[slot])
 			continue
+		var person_state: String = sim.battle_person_state(owners[slot])
+		if person_state != "absent":
+			res.get_or_add("battle_people", {})[owners[slot]] = person_state
 		var form: Dictionary = sim.returning_awakening(owners[slot])
 		if not form.is_empty():
 			res.get_or_add("awakenings", {})[owners[slot]] = form
