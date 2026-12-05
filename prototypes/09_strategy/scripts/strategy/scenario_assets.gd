@@ -518,6 +518,10 @@ static func _update_paths(data: Dictionary, convert: Callable) -> void:
 static func _references(data: Dictionary) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	_ref(out, data, "map_image", "image", {"route": "repair_background", "id": "", "slot": "map_image", "label": "戦略地図／背景画像"})
+	for faction: Dictionary in data.get("factions", []):
+		for key: String in ["flag", "crest"]:
+			_ref(out, faction, key, "image", {"route": "repair_faction", "id": faction.id,
+				"slot": key, "label": "勢力「%s」／%s" % [faction.name, "旗" if key == "flag" else "紋章"]})
 	for base: Dictionary in data.get("bases", []):
 		var switch: Variant = base.get(BATTLE_SWITCH_SLOT)
 		if switch is Dictionary:
