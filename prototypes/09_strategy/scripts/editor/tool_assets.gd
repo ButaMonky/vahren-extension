@@ -25,6 +25,7 @@ var make_rim := Color(0, 0, 0, 0)
 var make_rim_w := 1
 var preview_under := "grass"
 var last_message := ""
+var last_import_note := ""  # 取り込んだ時に見積もった設定の知らせ
 
 
 func _init() -> void:
@@ -475,6 +476,7 @@ func _object_props(box: VBoxContainer, lib: Dictionary, id: String, refresh: Cal
 
 
 func _import_objects(paths: PackedStringArray) -> void:
+	last_import_note = ""
 	var lib := _lib()
 	var fresh: Array = []
 	for p in paths:
@@ -486,13 +488,38 @@ func _import_objects(paths: PackedStringArray) -> void:
 		if used.size.x > 0:
 			img = img.get_region(used)
 		var id := _unique_id(String(p.get_file().get_basename()), lib["objects"])
-		lib["objects"][id] = {"name": p.get_file().get_basename(), "category": "取り込んだ物",
-			"foot": [img.get_width() / 2, img.get_height() - 4], "cells": [[0, 0]], "passable": true}
+		var def := estimate_object(img.get_size())
+		def.merge({"name": p.get_file().get_basename(), "category": "取り込んだ物"})
+		lib["objects"][id] = def
 		fresh.append([id, img])
 		selected = id
+		var n := int(sqrt(float((def.cells as Array).size())))
+		last_import_note = "「%s」：占めるマス %d×%d・%s にしました（絵の幅から見積もり）。下の欄で直せます。" % [
+			def.name, n, n, "通れる" if def.passable else "通れない"]
 	_save(lib, fresh)
 	editor.reload_library()
 	editor._select_tool(editor.tool_i)
+	if not last_import_note.is_empty():
+		_show(last_import_note)
+
+
+# 取り込んだ絵の大きさから、物の設定の初めの値を見積もる（作者が下の欄で直せる）。
+#  ・占めるマス：絵の幅 ÷ 32px（マスの横幅）を四捨五入した n で、n×n（1〜8）。
+#  ・足元の点：横は真ん中。縦は絵の下から「幅 ÷ 4」上（斜めの見た目で、土台のひし形の下の角から真ん中までの高さ）。
+#    共通の素材（家 68px → 下から 17、世界樹 100px → 26）とほぼ同じになる。
+#  ・置く点（anchor）：占めるマスの真ん中（下の欄で占めるマスを変えた時と同じ決まり）。
+#  ・通れるか：2×2 以上（家・ビルなど）は通れない、1 マスの小物は通れる。
+static func estimate_object(size: Vector2i) -> Dictionary:
+	var n := clampi(roundi(size.x / 32.0), 1, 8)
+	var cells: Array = []
+	for y in n:
+		for x in n:
+			cells.append([x, y])
+	var lift := clampi(roundi(size.x / 4.0), 2, n * 8 + 2)
+	var def := {"foot": [size.x / 2, maxi(size.y - lift, 0)], "cells": cells, "passable": n < 2}
+	if n > 1:
+		def["anchor"] = [n / 2.0, n / 2.0]
+	return def
 
 
 func _unique_id(base: String, used: Dictionary) -> String:
