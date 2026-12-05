@@ -1,6 +1,7 @@
 extends Node
 const Archive:=preload("work_archive.gd")
 const ObjectLoops := preload("res://scripts/object_loop_assets.gd")
+const GimmickSprites := preload("res://scripts/gimmick_sprite_assets.gd")
 var ed
 var directory:="user://autosave"
 var marker:=""
@@ -55,16 +56,19 @@ func capture() -> void:
 		var live:bool=i==ed.doc_i
 		if not (ed.dirty if live else doc.dirty):continue
 		var model=Archive.map_snapshot(ed.map) if live else doc.map_snapshot
-		if live:
-			for script in ed.gimmick_docs:
-				if not ed._original_docs.has(script.path) or ed._original_docs[script.path]!=script.data:model.gimmick_scripts[script.path]=script.data.duplicate(true)
+		var scripts: Array = ed.gimmick_docs if live else doc.gimmick_docs
+		var originals: Dictionary = ed._original_docs if live else doc.original_docs
+		var edits := {}
+		for script in scripts:
+			if originals.get(script.path) != script.data:
+				edits[script.path] = script.data.duplicate(true)
 		var stack=Archive.stack_snapshot(ed.layer_stack,model) if live else Archive.stack_snapshot(doc.layer_stack)
 		var palette_group: String = ed._height_ui.palette.active_group if live else doc.palette_group
 		var source: String = ed.current_path if live else String(doc.path)
 		var colors:={}
 		if ed.map:
 			for terrain_id in ed.map.terrain_defs:colors[terrain_id]=Color(String(ed.map.terrain_defs[terrain_id].get("color","#808080")))
-		snapshots.append({"id":doc.autosave_id,"source":source,"colors":colors,"model":model,"stack":stack,"palette_group":palette_group,"guides":doc.guides.duplicate(true),"paths":doc.paths.duplicate(true),"channels":doc.channels.duplicate(true)})
+		snapshots.append({"id":doc.autosave_id,"source":source,"colors":colors,"model":model,"gimmick_edits":edits,"stack":stack,"palette_group":palette_group,"guides":doc.guides.duplicate(true),"paths":doc.paths.duplicate(true),"channels":doc.channels.duplicate(true)})
 	last_snapshot_ms=(Time.get_ticks_usec()-start)/1000.0
 	if snapshots.is_empty():return
 	var path:=ProjectSettings.globalize_path(directory)
@@ -76,6 +80,10 @@ func capture() -> void:
 func _write(batch: Array,path: String,keep: int) -> bool:
 	for snap in batch:
 		var model:Dictionary=snap.model if snap.model is Dictionary else snap.model.to_dict()
+		if not snap.gimmick_edits.is_empty():
+			var scripts: Dictionary = model.get("gimmick_scripts", {})
+			scripts.merge(snap.gimmick_edits, true)
+			model.gimmick_scripts = scripts
 		model.editor_palette_group = snap.palette_group
 		var size:=Vector2i(model.size[0],model.size[1])
 		for row in snap.stack.layers:
@@ -91,6 +99,12 @@ func _write(batch: Array,path: String,keep: int) -> bool:
 		var stem: String=snap.id+"-"+str(int(Time.get_unix_time_from_system()*1000))+"-"+str(Time.get_ticks_usec())
 		var dest:=path.path_join(stem+".work.json")
 		if ObjectLoops.has_references(model) and not ObjectLoops.preserve_existing(model, dest).is_empty():
+			return false
+		# 同梱画像を先に置き、画像を書けなかった自動保存は復元一覧に出さない。
+		# 復元後は地図の保存先が空になるので、各トラックに記録した画像の起点を使う。
+		# 既に欠けた画像は参照を残し、従来どおり復元時の検査で知らせる。
+		var sprites := GimmickSprites.plan_map(model, "", false, true)
+		if not String(sprites.problem).is_empty() or not GimmickSprites.write_sheets(sprites.sheets, dest).is_empty():
 			return false
 		var temp:=dest+".tmp"
 		var f:=FileAccess.open(temp,FileAccess.WRITE)
@@ -190,6 +204,7 @@ static func describe(file: String) -> Dictionary:
 
 
 func discard(file: String) -> void:
+	# 同じ同梱画像を読む他の自動保存や開いている復元タブがあるため、画像は残す。
 	for extension in [".work.json",".png",".meta"]:
 		var path:=file.trim_suffix(".work.json")+String(extension)
 		if FileAccess.file_exists(path):DirAccess.remove_absolute(path)
