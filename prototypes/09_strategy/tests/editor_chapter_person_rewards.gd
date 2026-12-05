@@ -42,8 +42,8 @@ func _author(doc: Document, path: String) -> bool:
 	if found:
 		money.get_line_edit().text = "12"
 		money.apply()
-		found = _check(_press(dialog, "適用") and doc.data.persons[0].get("money") == 12,
-				"人材編集でミオの初期所持金を12金に適用")
+		found = _check(doc.data.persons[0].get("money") == 12,
+				"人材編集でミオの初期所持金を12金にすると、その場で作品に入る")
 	dialog.queue_free()
 	await process_frame
 	if not found: return false

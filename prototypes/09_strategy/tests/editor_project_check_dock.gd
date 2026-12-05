@@ -133,10 +133,10 @@ func _exercise(editor: Control, owner_id: String, owner_name: String) -> void:
 	if not _check(base_picker != null and _pick(base_picker, "%s（%s）" % [editor.doc.get_base(BASE).name, BASE]),
 			"人材画面で初期配置拠点を指定する"):
 		return
-	var apply := _button(people, "適用")
-	if not _check(apply != null and not apply.disabled, "人材の修正を適用できる"):
+	# 作った人材の修正は、選んだその場で作品に入る（#846。「適用」は押さない）。
+	var fixed: Array = editor.doc.data.persons.filter(func(p: Dictionary) -> bool: return p.id == PERSON)
+	if not _check(fixed.size() == 1 and fixed[0].get("base", "") == BASE, "人材の修正がその場で作品に入る"):
 		return
-	apply.pressed.emit()
 	await _settle()
 	await _press(people.get_ok_button())
 	if not _check(_issue_row(issues, "person", PERSON, "初期配置拠点") >= 0, "再検査する前は元の行が残る"):
