@@ -709,7 +709,10 @@ func _set_field(tr: Dictionary, k: String, v) -> void:
 	if k == "anim" and tr.get(k) != v:
 		tr.erase(GimmickSprites.FIELD)
 		tr.erase(GimmickSprites.ORIGIN)
-	tr[k] = v
+	if k == "result_signal" and v == "":
+		tr.erase(k)
+	else:
+		tr[k] = v
 	editor.end_meta_edit()
 	changed()
 
@@ -730,12 +733,20 @@ func _add_field(tr: Dictionary, f: Dictionary) -> void:
 	var kind: String = f["kind"]
 	_props.add_child(editor.make_label(String(f["label"])))
 	match kind:
-		"text":
+		"text", "result_signal":
 			var field := LineEdit.new()
 			field.name = "GimmickTrack_" + k
 			field.text = String(tr.get(k, ""))
+			if kind == "result_signal":
+				field.placeholder_text = "空欄で合図なし"
+				field.tooltip_text = "差し替えが起きた場合だけ記録します。UTF-8で64バイトまで。"
 			var save := func() -> void:
+				if not field.is_inside_tree():
+					return
 				var value := field.text.strip_edges()
+				if kind == "result_signal":
+					value = editor.DataLoader.normalize_gimmick_result_signal(value)
+					field.text = value
 				if tr.get(k, "") != value:
 					_set_field(tr, k, value)
 			field.text_submitted.connect(func(_text: String) -> void: save.call())
