@@ -5907,12 +5907,17 @@ func _sync_preview_bounds() -> void:
 		return
 	var track := _current()
 	if _motion_edit_button != null:
-		_motion_edit_button.visible = str(track.get("source", "")).get_extension().to_lower() == "json"
-		var start := float(track.start)
-		var end := float(track.end)
-		_motion_edit_button.disabled = time < start or time > end or (time == end and end < float(shot.duration))
-		_motion_edit_button.tooltip_text = "帯の中に再生位置を移すと開けます。" if _motion_edit_button.disabled \
-			else "現在の向きと動きを開きます。別名保存すると、この帯だけが新しい素材を使います。"
+		if track.is_empty():
+			# 地図へ戻る途中のリサイズでは、もう編集する帯がない。
+			_motion_edit_button.hide()
+			_motion_edit_button.disabled = true
+		else:
+			_motion_edit_button.visible = str(track.get("source", "")).get_extension().to_lower() == "json"
+			var start := float(track.start)
+			var end := float(track.end)
+			_motion_edit_button.disabled = time < start or time > end or (time == end and end < float(shot.duration))
+			_motion_edit_button.tooltip_text = "帯の中に再生位置を移すと開けます。" if _motion_edit_button.disabled \
+				else "現在の向きと動きを開きます。別名保存すると、この帯だけが新しい素材を使います。"
 	_sync_camera_path(track)
 	_sync_object_guide(track)
 	if _preview_hidden_ids.has(track.get("id", "")):
