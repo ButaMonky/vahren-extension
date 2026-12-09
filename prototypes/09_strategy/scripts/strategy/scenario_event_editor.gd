@@ -1474,6 +1474,8 @@ func _multiline(label: String, value: String, callback: Callable) -> TextEdit:
 	edit.custom_minimum_size.y = 108
 	edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	edit.text = value
+	# 初期表示を取り消しの対象にせず、入力後の履歴だけを残す。
+	edit.clear_undo_history()
 	edit.text_changed.connect(func():
 		callback.call(edit.text)
 		_changed())
