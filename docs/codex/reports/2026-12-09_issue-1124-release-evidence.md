@@ -42,7 +42,8 @@ Windows / Godot 4.7.2、隔離したユーザープロファイルで画面な�
 
 | 軸 | 最新本線で確認済みの経路 | 未完・対象外 |
 | --- | --- | --- |
-| ② 旧新の台詞 | [#1108：70項目](https://github.com/ButaMonky/vahren-extension/issues/1108#issuecomment-7546723549)。旧単行・音声付き通常会話・旧字幕キー・並べ替えた台詞が混在する作品で、移設先の通常タイトルからF5復帰。同じ台詞でクリックを待ち、結末へ。 | この試験は別PC・実音・別起動を含まない。参照した子の台詞の待ち #1141 は直接台詞とは別。 |
+| ② 旧新の台詞 | [#1108：73項目](https://github.com/ButaMonky/vahren-extension/issues/1108#issuecomment-7548401593)。旧単行・音声付き通常会話・旧字幕キー・並べ替えた台詞が混在する移設作品でF5。Godot完全終了後、同じ隔離プロフィールで通常タイトルから同じ話者と台詞のクリック待ちへ復帰し結末へ。保存SHA不変。 | 同一PCの描画あり、別PC・実音は含まない。参照した子の台詞の待ち #1141 は直接台詞とは別。 |
+| ⑤ 戦闘Luaの修正と旧セーブ | [戦闘中F5：復帰拒否](https://github.com/ButaMonky/vahren-extension/issues/1138#issuecomment-7549044704)。隔離した同一登録作品の戦場Luaを1行変更。対して[戦闘前の戦略F5：27項目合格](https://github.com/ButaMonky/vahren-extension/issues/1138#issuecomment-7549117444)。通常タイトルから再出撃し、修正前から正常な合図と修正した合図が各1、元セーブSHA不変。 | 本体修正ではない。作者UIからの修正版再書き出し・別PC・別プロセス・その他の変更は未確認。戦闘中セーブを復帰可とは判定しない。 |
 | ② 参照・直接の対照 | [#1141：既存5本73項目](https://github.com/ButaMonky/vahren-extension/issues/1141#issuecomment-7547647340)。直接クリック待ち、参照・移設、独立ループ、停止中の動き、戦闘台詞停止。全終了0。 | 子のクリック待ち・既読・履歴は未修正。F5は［直接の成功］と［参照の欠落］を合算しない。 |
 | ③／④ 作品ZIPと再開 | [#681：橋作例17＋21項目](https://github.com/ButaMonky/vahren-extension/issues/681#issuecomment-7547499663)。4ファイルをZIP化・展開・元パスなし、別Godotプロセスで再登録と通常F5。チェックサム一致、援軍・合図は各1回、保存枠SHA不変。 | 同一PCの処理。実行ファイル付き配布版は未作成。過去の別WindowsホストCIは[別SHAの作品転送](https://github.com/ButaMonky/vahren-extension/issues/1140#issuecomment-7547572939)。 |
 | ④ 勝敗と全画面演出 | [#1161：勝利時にも停止画](https://github.com/ButaMonky/vahren-extension/issues/1161#issuecomment-7546884327)。既知の敗戦・時間切れに加え通常勝利でも再現。Enterで戦略へ復帰。 | 23/0は現挙動を再現した診断であり、勝敗分岐の合格ではない。 |
