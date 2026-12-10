@@ -649,10 +649,11 @@ func _read_tab(path: String, backup: bool) -> int:
 
 
 # 指定した幅と高さの地図を新しいタブに開く。
-func new_tab(w: int, h: int) -> int:
+func new_tab(w: int, h: int, map_name := "新しい地図", terrain_id := "grass", level := 4) -> int:
 	if w <= 0 or h <= 0:
 		return -1
-	return _add_tab(BattleMap.blank_dict(w, h), "")
+	if map_name.strip_edges().is_empty(): map_name = "新しい地図"
+	return _add_tab(BattleMap.blank_dict(w, h, map_name.strip_edges(), terrain_id, level), "")
 
 
 # 編集中のタブをしまい、新しい地図の履歴と表示位置を初期化する。
@@ -1088,6 +1089,9 @@ func _save(path: String) -> bool:
 	if other >= 0 and other != doc_i:
 		_message("ほかのタブで開いています：%s" % path)
 		return false
+	# #808：名前を付けていない新しい地図は、保存したファイル名を地図の名前（タブの名前）にする。
+	if map.name.strip_edges().is_empty() or map.name == "新しい地図":
+		map.name = path.get_file().get_basename()
 	var problem: String = files.write_work(path)
 	if not problem.is_empty():
 		_message("保存できませんでした：%s　%s" % [path, problem])
@@ -1308,27 +1312,58 @@ func _open_dialog(backup: bool) -> void:
 func _ask_new() -> void:
 	_new_dialog()
 
-# 新しい地図の寸法を聞く。
+# 新しい地図の名前・大きさ・最初の地形と高さを聞く（#808）。
+const NEW_MAP_TERRAINS := ["grass", "dirt", "sand", "rock", "snow", "forest", "water"]
+
 func _new_dialog() -> void:
 	var d := ConfirmationDialog.new()
 	d.title = "新しい地図"
+	d.name = "NewMapDialog"
 	var box := VBoxContainer.new()
+	var name_field := LineEdit.new()
+	name_field.name = "NewMapName"
+	name_field.placeholder_text = "新しい地図"
+	box.add_child(make_label("地図の名前（タブに出ます。空なら保存したファイル名）"))
+	box.add_child(name_field)
 	var w := _spin(8, 512, 64)
+	w.name = "NewMapWidth"
 	var h := _spin(8, 512, 48)
+	h.name = "NewMapHeight"
 	box.add_child(make_label("横のマス数"))
 	box.add_child(w)
 	box.add_child(make_label("縦のマス数"))
 	box.add_child(h)
-	box.add_child(make_note("新しいタブに、全部「草地・高さ4」の地図を作ります"))
+	var terrain := OptionButton.new()
+	terrain.name = "NewMapTerrain"
+	var defs: Dictionary = DataLoader.load_json("res://data/terrains.json")
+	for id in NEW_MAP_TERRAINS:
+		terrain.add_item(String(defs.get(id, {}).get("name", id)) if defs.get(id) is Dictionary else id)
+	box.add_child(make_label("最初の地形"))
+	box.add_child(terrain)
+	var level := _spin(0, 255, 4)
+	level.name = "NewMapLevel"
+	box.add_child(make_label("最初の高さ（海面は 64）"))
+	box.add_child(level)
+	var note := make_note("")
+	note.name = "NewMapNote"
+	box.add_child(note)
+	var describe := func(_i := 0) -> void:
+		var id: String = NEW_MAP_TERRAINS[terrain.selected]
+		var auto: bool = defs.get(id) is Dictionary and defs[id].has("auto_objects")
+		note.text = "新しいタブに、全部「%s・高さ%d」の地図を作ります。" % [terrain.get_item_text(terrain.selected), int(level.value)]
+		if auto: note.text += "\nこの地形には「自動の物」（木など）が決まっているので、最初から少し生えます。物モードの「自動の物」の欄で選んで消したり、固定したりできます。"
+	terrain.item_selected.connect(describe)
+	level.value_changed.connect(func(_v: float) -> void: describe.call())
+	describe.call()
 	d.add_child(box)
 	d.ok_button_text = "作る"
 	d.cancel_button_text = "やめる"
 	d.confirmed.connect(func() -> void:
-		new_tab(int(w.value), int(h.value))
+		new_tab(int(w.value), int(h.value), name_field.text, NEW_MAP_TERRAINS[terrain.selected], int(level.value))
 		d.queue_free())
 	d.canceled.connect(d.queue_free)
 	_ui.add_child(d)
-	d.popup_centered(Vector2i(360, 280))
+	d.popup_centered(Vector2i(460, 480))
 
 
 # ---------- 道具から呼ぶもの ----------
