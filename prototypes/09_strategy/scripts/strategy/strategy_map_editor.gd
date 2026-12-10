@@ -66,6 +66,11 @@ class MapCanvas extends Control:
 	var drag_offset := Vector2.ZERO
 	var drag_before := {}
 	var hover := Vector2(-1, -1)  # 道を引く時の仮の線の先（画面の座標）
+	var show_regions := false     # #852：拠点のまわりを地方ごとの色で薄く塗る
+
+	# 地方の名前から決まった色を作る（同じ名前はいつも同じ色）。
+	static func region_color(region: String) -> Color:
+		return Color.from_hsv(float(hash(region) & 0xffff) / 65536.0, 0.55, 0.95, 0.30)
 
 	# 小さい背景でも従来の座標範囲は残し、大きい背景の端まで拠点を編集する。
 	func map_size() -> Vector2:
@@ -177,6 +182,11 @@ class MapCanvas extends Control:
 		# 始点からマウスまで伸びる仮の線。
 		if panel.is_linking() and positions.has(panel.selected) and hover.x >= 0.0:
 			draw_dashed_line(positions[panel.selected], hover, Color(1, 1, 1, 0.75), 2.0, 6.0)
+		if show_regions:
+			for base: Dictionary in panel.doc.data.bases:
+				var region := String(base.get("region", "")).strip_edges()
+				if not region.is_empty():
+					draw_circle(positions[base.id], 46.0, region_color(region))
 		var font := get_theme_default_font()
 		var factions := {}
 		for f: Dictionary in panel.doc.data.factions:
@@ -1080,6 +1090,18 @@ func _region_field(base: Dictionary) -> void:
 		mark_dirty())
 	row.add_child(picker)
 	_inspector.add_child(row)
+	# #852：地方が何に使われるかを書き、地図の上で地方ごとに色分けして見られるようにする。
+	var help := _label(_inspector, "同じ地方の拠点は、毎月の天気が同じになります（天気は戦闘の天気のマップギミックにも効きます）。center・north・east・south・west は、ゲームの画面では中央・北・東・南・西と出ます。", 13)
+	help.name = "StrategyBaseRegionHelp"
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var tint := CheckBox.new()
+	tint.name = "StrategyRegionTint"
+	tint.text = "地図で地方を色分けする"
+	tint.button_pressed = map_canvas.show_regions
+	tint.toggled.connect(func(on: bool):
+		map_canvas.show_regions = on
+		map_canvas.queue_redraw())
+	_inspector.add_child(tint)
 
 
 func _line(title: String, value: String, change: Callable) -> LineEdit:
