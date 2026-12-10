@@ -328,9 +328,12 @@ const HINTS := {"mark": "ドラッグで◆の時間を動かします", "end": 
 
 
 func update_cursor(p: Vector2) -> String:
-	var kind := hit_kind(p)
+	var hit := _hit(p)
+	var kind := String(hit.kind)
 	mouse_default_cursor_shape = CURSORS[kind]
 	tooltip_text = HINTS[kind]
+	if kind in ["move", "end"] and _tracks()[int(hit.track)].type == "hazard":
+		tooltip_text = "ドラッグで当たり判定の時間を調整します（戦闘の1刻み単位）"
 	return kind
 
 
@@ -358,7 +361,8 @@ func _hit(p: Vector2) -> Dictionary:
 	if sp.x >= 0.0:
 		var x0 := t_to_x(sp.x)
 		var x1 := t_to_x(sp.y)
-		if absf(p.x - x1) <= 5.0 and tr["type"] in ["flood", "particles", "hazard", "terrain"]:
+		var end_margin := minf(5.0, (x1 - x0) * 0.5) if tr.type == "hazard" else 5.0
+		if absf(p.x - x1) <= end_margin and tr["type"] in ["flood", "particles", "hazard", "terrain"]:
 			return {"kind": "end", "track": track_index}
 		if p.x >= x0 and p.x <= x1:
 			return {"kind": "move", "track": track_index}
@@ -416,15 +420,18 @@ func _motion(p: Vector2) -> void:
 		"seek":
 			tool.seek(t)
 		"move":
-			var dt := snappedf(t - _drag_t0, 0.1)
-			if absf(dt) >= 0.1:
+			var track: Dictionary = _tracks()[_drag_track]
+			var rate: int = tool.battle_tick_rate()
+			var step := 1.0 / rate if track.type == "hazard" else 0.1
+			var dt := snappedf(t - _drag_t0, step)
+			if not is_zero_approx(dt):
 				_begin_change()
-				Schema.shift(_tracks()[_drag_track], dt)
+				Schema.shift(track, dt, rate)
 				_drag_t0 += dt
 				tool.changed()
 		"end":
 			_begin_change()
-			Schema.set_end(_tracks()[_drag_track], t)
+			Schema.set_end(_tracks()[_drag_track], t, tool.battle_tick_rate())
 			tool.changed()
 		"mark":
 			_move_mark(t)
@@ -435,7 +442,7 @@ func _move_mark(t: float) -> void:
 	var tr: Dictionary = _tracks()[_drag_track]
 	var property: String = _drag_mark[0]
 	var index: int = _drag_mark[1]
-	if property in ["at", "object_change_at"]:
+	if property in ["at", "object_change_at", "person_march_at", "deadline_change_at"]:
 		_begin_change()
 		Schema.set_mark_time(tr, property, index, t)
 		tool.changed()

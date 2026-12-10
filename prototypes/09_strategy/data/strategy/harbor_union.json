@@ -1,0 +1,216 @@
+{
+  "format": "vahren-strategy",
+  "version": 1,
+  "name": "潮路の盟約",
+  "map_image": "strategy/world.png",
+  "start": {
+    "year": 1,
+    "month": 5
+  },
+  "bases": [
+    {
+      "id": "port",
+      "name": "渡し守の港",
+      "x": 485,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 80,
+      "owner": "ferrymen",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "battle_time_limit_sec": 3,
+      "tags": []
+    },
+    {
+      "id": "tower",
+      "name": "北岬の灯台",
+      "x": 755,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 90,
+      "owner": "coast",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "tags": []
+    },
+    {
+      "id": "warehouse",
+      "name": "潮路の倉",
+      "x": 615,
+      "y": 620,
+      "kind": "town",
+      "region": "center",
+      "income": 10,
+      "owner": "ridge",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "battle_time_limit_sec": 3,
+      "tags": []
+    },
+    {
+      "id": "ridge_keep",
+      "name": "峰の柵",
+      "x": 970,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 60,
+      "owner": "ridge",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "battle_time_limit_sec": 3,
+      "tags": []
+    }
+  ],
+  "roads": [
+    [
+      "port",
+      "tower"
+    ],
+    [
+      "tower",
+      "ridge_keep"
+    ],
+    [
+      "port",
+      "warehouse"
+    ],
+    [
+      "warehouse",
+      "ridge_keep"
+    ]
+  ],
+  "factions": [
+    {
+      "id": "ferrymen",
+      "name": "渡し守",
+      "capital": "port",
+      "color": "#4389c2",
+      "initiative": 100,
+      "money": 0,
+      "leader_person": "mio"
+    },
+    {
+      "id": "coast",
+      "name": "北岬の番所",
+      "capital": "tower",
+      "color": "#9b9b8a",
+      "initiative": 20,
+      "money": 0,
+      "leader_person": "toki"
+    },
+    {
+      "id": "ridge",
+      "name": "峰の守備隊",
+      "capital": "ridge_keep",
+      "color": "#855165",
+      "initiative": 10,
+      "money": 20
+    }
+  ],
+  "persons": [
+    {
+      "id": "mio",
+      "name": "ミオ",
+      "faction": "ferrymen",
+      "base": "port",
+      "leader": "soldier",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "cost": 0,
+      "skills": []
+    },
+    {
+      "id": "toki",
+      "name": "トキ",
+      "faction": "coast",
+      "base": "tower",
+      "leader": "knight",
+      "troop": "knight",
+      "troops": 7,
+      "level": 4,
+      "cost": 0,
+      "skills": []
+    },
+    {
+      "id": "suzu",
+      "name": "スズ",
+      "faction": "ridge",
+      "base": "warehouse",
+      "leader": "soldier",
+      "troop": "soldier",
+      "troops": 3,
+      "level": 1,
+      "cost": 0,
+      "skills": []
+    },
+    {
+      "id": "nagi",
+      "name": "ナギ",
+      "faction": "coast",
+      "base": "port",
+      "leader": "soldier",
+      "troop": "soldier",
+      "troops": 4,
+      "level": 1,
+      "cost": 0,
+      "skills": []
+    }
+  ],
+  "intro_events": {
+    "ferrymen": "harbor_union"
+  },
+  "events": [
+    {
+      "id": "harbor_union",
+      "name": "潮路の盟約",
+      "start": "meeting",
+      "nodes": [
+        {
+          "id": "meeting",
+          "kind": "dialogue",
+          "speaker": "ミオ",
+          "text": "潮路の倉の引き渡しを終えたら、北岬の番所を渡し守へ迎えよう。",
+          "next": "union"
+        },
+        {
+          "id": "union",
+          "kind": "lua_effect",
+          "lua": "transfer_base(\"warehouse\", \"ridge\", \"coast\")\ntransfer_person(\"suzu\", \"ridge\", \"coast\")\nmerge_factions(\"ferrymen\", \"coast\")",
+          "next": "signed"
+        },
+        {
+          "id": "signed",
+          "kind": "dialogue",
+          "speaker": "ミオ",
+          "text": "北岬の仲間を迎えた。峰の柵はまだ私たちの手にはない。",
+          "next": "verify"
+        },
+        {
+          "id": "verify",
+          "kind": "branch",
+          "lua": "return faction_is_active(\"coast\") == false and faction_is_active(\"ferrymen\") and base_owner(\"warehouse\") == \"ferrymen\"",
+          "yes": "ready",
+          "no": "unexpected"
+        },
+        {
+          "id": "ready",
+          "kind": "end",
+          "text": "北岬の部隊も遠征に加われる。"
+        },
+        {
+          "id": "unexpected",
+          "kind": "end",
+          "text": "引き継ぎを完了できなかった。"
+        }
+      ]
+    }
+  ]
+}

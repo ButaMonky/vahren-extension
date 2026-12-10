@@ -58,10 +58,17 @@ func step() -> void:
 func think() -> void:
 	var s = sim
 	var regions_cache := {}
+	var following := {}
+	if s.native.has_method("get_following_squads"):
+		for squad: int in s.native.get_following_squads():
+			following[squad] = true
 	var struct_by_squad := {}
 	for st in s.structures.list:
 		struct_by_squad[int(st["squad"])] = st
 	for q in s.squad_n:
+		if following.has(q) or s.scripted_squad_holds.has(q):
+			plans.erase(q)
+			continue
 		var t: int = s.squad_team[q]
 		if s.squad_alive[q] == 0 or t > 1 or not s.auto_teams[t] or struct_by_squad.has(q):
 			continue

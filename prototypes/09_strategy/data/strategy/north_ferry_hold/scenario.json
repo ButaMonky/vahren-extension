@@ -1,0 +1,194 @@
+{
+  "format": "vahren-strategy",
+  "version": 1,
+  "portable_assets": 1,
+  "name": "北の渡し場・夕暮れの退却",
+  "map_image": "strategy/world.png",
+  "start": {
+    "year": 1,
+    "month": 5
+  },
+  "bases": [
+    {
+      "id": "shed",
+      "name": "舟小屋",
+      "x": 500,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 80,
+      "tags": [],
+      "maps": {
+        "default": "./assets/ferry.json"
+      },
+      "owner": "ferrymen"
+    },
+    {
+      "id": "yard",
+      "name": "北の渡し場",
+      "x": 780,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 80,
+      "tags": [],
+      "maps": {
+        "default": "./assets/ferry.json"
+      },
+      "owner": "partners",
+      "battle_time_limit_sec": 5
+    }
+  ],
+  "roads": [
+    [
+      "shed",
+      "yard"
+    ]
+  ],
+  "factions": [
+    {
+      "id": "ferrymen",
+      "name": "渡し守",
+      "color": "#4389c2",
+      "initiative": 100,
+      "money": 0,
+      "capital": "shed"
+    },
+    {
+      "id": "partners",
+      "name": "北岸の守備隊",
+      "color": "#ad6557",
+      "initiative": 30,
+      "money": 0,
+      "capital": "yard"
+    }
+  ],
+  "persons": [
+    {
+      "id": "mio",
+      "name": "ミオ",
+      "faction": "ferrymen",
+      "base": "shed",
+      "leader": "ferry_guard",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "suzu",
+      "name": "スズ",
+      "faction": "ferrymen",
+      "base": "shed",
+      "leader": "ferry_archer",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "nagi",
+      "name": "ナギ",
+      "faction": "ferrymen",
+      "base": "shed",
+      "leader": "ferry_archer",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "ao",
+      "name": "アオ",
+      "faction": "partners",
+      "base": "yard",
+      "leader": "ferry_guard",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    },
+    {
+      "id": "kai",
+      "name": "カイ",
+      "faction": "partners",
+      "base": "yard",
+      "leader": "ferry_guard",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "skills": [],
+      "cost": 0
+    }
+  ],
+  "unit_defs": {
+    "ferry_archer": {
+      "name": "渡し場の射手",
+      "hp": 130,
+      "atk": 12,
+      "def": 0,
+      "range": 0.1,
+      "ranged": true,
+      "cooldown": 0.05,
+      "speed": 4,
+      "move": "foot",
+      "radius": 0.45,
+      "chip": {
+        "w": 32,
+        "h": 32,
+        "foot_x": 16,
+        "foot_y": 30,
+        "image": "res://assets/chips/archer_%d.png"
+      }
+    },
+    "ferry_guard": {
+      "name": "渡し場の番兵",
+      "hp": 500,
+      "atk": 0,
+      "def": 0,
+      "range": 0.1,
+      "ranged": true,
+      "cooldown": 1.2,
+      "speed": 0,
+      "move": "foot",
+      "radius": 0.45,
+      "chip": {
+        "w": 32,
+        "h": 32,
+        "foot_x": 16,
+        "foot_y": 30,
+        "image": "res://assets/chips/knight_%d.png"
+      }
+    }
+  },
+  "effect_defs": {
+    "ferry_mark": {
+      "name": "合図の印",
+      "color": "#7ed6e5",
+      "stack": "refresh",
+      "max_stacks": 1,
+      "duration_sec": 8,
+      "speed_mul": 0.5
+    }
+  },
+  "battle_skills": {
+    "ferry_signal": {
+      "name": "灯火の矢",
+      "kind": "homing_shot",
+      "reach": 12,
+      "speed": 6,
+      "distance": 14,
+      "on_hit_lua": "apply_status(\"ferry_mark\")",
+      "projectile_volley": {
+        "windup": 0.3,
+        "shot_count": 1,
+        "shot_interval": 0.2,
+        "recovery": 0.3
+      }
+    }
+  }
+}

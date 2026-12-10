@@ -2,6 +2,7 @@
 extends SceneTree
 
 const World := preload("res://scripts/strategy/strategy_map_editor.gd")
+const MotionRig := preload("res://scripts/motion_rig.gd")
 const Loader := preload("res://scripts/data_loader.gd")
 const RIG := "res://library/共通/motions/workshop_spearman/motion.json"
 
@@ -64,6 +65,83 @@ func _run() -> void:
 	await process_frame
 	_check(picture.facing == "far" and picture.clip == "walk" and not picture.sample_pose().parts.is_empty(),
 		"奥向き・歩きの姿勢を再生する")
+	var note := editor.find_child("RosterPreviewSources", true, false) as Label
+	var replay := editor.find_child("RosterReplayMotion", true, false) as Button
+	motion.select(4)
+	motion.item_selected.emit(4)
+	_check(motion.text == "倒れる（未設定）" and note.text.contains("すぐ表示が消えます")
+		and picture._defeat_finished() and replay.disabled, "未設定の動きを選ぶと実戦でどう表示されるか分かる")
+	motion.select(3)
+	motion.item_selected.emit(3)
+	_check(motion.text == "被弾（未設定）" and note.text.contains("それまでの動き") and replay.disabled,
+		"被弾の動きが無い場合も、ほかのファイルの不足と区別できる")
+	motion.select(1)
+	motion.item_selected.emit(1)
+	var rig_path := "user://roster-broken-far-%d.json" % Time.get_ticks_usec()
+	var rig := MotionRig.load_file(RIG)
+	for part: Dictionary in rig.parts:
+		part.image = MotionRig.image_path(RIG, part.image)
+		part.image_far = "missing-roster-far.png"
+	_check(MotionRig.save_file(rig_path, rig) == OK, "奥向きの部品だけが無い試験用の動きを作る")
+	map.doc.data.unit_defs[new_id].motion = rig_path
+	_pick(list, defaults)
+	_pick(list, _row(list, new_id))
+	_check(note.text.contains("兵種の画像を表示") and note.tooltip_text.contains("missing-roster-far.png")
+		and picture._uses_chip(picture.sample_pose()), "奥向きに欠けた画像の場所と兵種の絵への代替を示す")
+	facing.select(0)
+	facing.item_selected.emit(0)
+	_check(not note.tooltip_text.contains("missing-roster-far.png") and not picture._uses_chip(picture.sample_pose()),
+		"手前向きには欠落の警告を出さず、ボーンの絵を描く")
+	map.doc.data.unit_defs[new_id].motion = "user://missing-roster-rig.json"
+	_pick(list, defaults)
+	_pick(list, _row(list, new_id))
+	_check(note.text.contains("動きのファイルを読めません") and note.tooltip_text.contains("missing-roster-rig.json")
+		and picture._uses_chip(picture.sample_pose()), "動きの未指定と、指定したファイルの欠落を区別する")
+	map.doc.data.unit_defs[new_id].motion = rig_path
+	_pick(list, defaults)
+	_pick(list, _row(list, new_id))
+	facing.select(1)
+	facing.item_selected.emit(1)
+	DirAccess.remove_absolute(rig_path)
+
+	var ready_path := "user://roster-reactions-%d.json" % Time.get_ticks_usec()
+	var ready_rig := MotionRig.load_file(RIG)
+	for part: Dictionary in ready_rig.parts:
+		for key in ["image", "image_far"]:
+			if not String(part.get(key, "")).is_empty():
+				part[key] = MotionRig.image_path(RIG, part[key])
+	var bone: String = ready_rig.bones[0].id
+	ready_rig.clips["hit"] = {"duration": 0.25, "loop": false, "tracks": {}}
+	ready_rig.clips["hit"].tracks[bone] = {"rotation": [[0.0, -20.0], [0.25, 0.0]]}
+	ready_rig.clips["defeat"] = {"duration": 0.4, "loop": false, "tracks": {}}
+	ready_rig.clips["defeat"].tracks[bone] = {"rotation": [[0.0, 0.0], [0.4, -85.0]]}
+	var problem := MotionRig.validate(ready_rig)
+	if not _check(problem.is_empty() and MotionRig.save_file(ready_path, ready_rig) == OK,
+			"被弾と倒れる動きを持つ試験用のファイルを作る " + problem):
+		map.queue_free()
+		await process_frame
+		_finish()
+		return
+	map.doc.data.unit_defs[new_id].motion = ready_path
+	_pick(list, defaults)
+	_pick(list, _row(list, new_id))
+	motion.select(3)
+	motion.item_selected.emit(3)
+	var first: Dictionary = picture.sample_pose()
+	picture.seconds = 0.29
+	_check(first.bones != picture.sample_pose().bones and note.text.contains("待機に戻ります"),
+		"被弾は繰り返さずに下見の待機へ戻る")
+	motion.select(4)
+	motion.item_selected.emit(4)
+	var initial_pose: Dictionary = picture.sample_pose()
+	picture._process(0.45)
+	_check(picture._defeat_finished() and not picture.is_processing() and not replay.disabled,
+		"倒れる動きは1回だけ再生して表示を消す")
+	replay.pressed.emit()
+	_check(not picture._defeat_finished() and picture.is_processing() and picture.sample_pose() == initial_pose,
+		"最初からを押すと倒れる前の姿勢に戻る")
+	picture._process(0.19)
+	DirAccess.remove_absolute(ready_path)
 	var capture := OS.get_environment("VAHREN_ROSTER_518_CAPTURE")
 	if not capture.is_empty() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw

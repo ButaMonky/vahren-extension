@@ -116,11 +116,13 @@ func _recover_backup(work: String) -> void:
 	var directory := work.path_join("自動保存")
 	DirAccess.make_dir_recursive_absolute(directory)
 	ed.autosave.directory = directory
+	var prefix := String(ed.docs[ed.doc_i].autosave_id) + "-"
 	ed.dirty = true
 	ed.autosave.capture()
 	while ed.autosave.worker != null:
 		await process_frame
-	var backups := Array(DirAccess.get_files_at(directory)).filter(func(file: String) -> bool: return file.ends_with(".work.json"))
+	var backups := Array(DirAccess.get_files_at(directory)).filter(func(file: String) -> bool:
+		return file.begins_with(prefix) and file.ends_with(".work.json"))
 	if backups.is_empty() or ed._read_tab(directory.path_join(backups[0]), true) < 0:
 		_check("自動保存から同梱した物を復元できる", false)
 		return
@@ -191,7 +193,13 @@ func _view_journey(path: String, battle_path: String) -> void:
 		return
 	ed.set_mode("object")
 	ed.split_view.set_enabled(true)
+	var notice := "書き出し先：" + "長いフォルダー名/".repeat(32) + "合図の旗.json"
+	ed._message(notice)
 	await _settle()
+	var visible_area := root.get_visible_rect()
+	_check("長い通知の全文を確認でき、真上と斜めの両画面が表示範囲に収まる",
+		ed._status.tooltip_text == notice and ed._status.mouse_filter != Control.MOUSE_FILTER_IGNORE
+		and visible_area.encloses(ed.split_view.area("top")) and visible_area.encloses(ed.split_view.area("iso")))
 	_check("別の場所の地図を真上と斜めへ開ける", ed.split_view.pane("top").is_visible_in_tree()
 		and ed.split_view.pane("iso").is_visible_in_tree())
 	if DisplayServer.get_name() != "headless":

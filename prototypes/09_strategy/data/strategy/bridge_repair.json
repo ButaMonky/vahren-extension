@@ -1,0 +1,224 @@
+{
+  "format": "vahren-strategy",
+  "version": 1,
+  "name": "渡し橋の修復",
+  "map_image": "strategy/world.png",
+  "start": {
+    "year": 1,
+    "month": 5
+  },
+  "bases": [
+    {
+      "id": "port",
+      "name": "渡し守の港",
+      "x": 485,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 80,
+      "owner": "ferrymen",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "battle_time_limit_sec": 3,
+      "tags": []
+    },
+    {
+      "id": "tower",
+      "name": "北岬の灯台",
+      "x": 755,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 90,
+      "owner": "coast",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "tags": []
+    },
+    {
+      "id": "depot",
+      "name": "港の倉",
+      "x": 480,
+      "y": 375,
+      "kind": "town",
+      "region": "center",
+      "income": 10,
+      "owner": "ferrymen",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "battle_time_limit_sec": 3,
+      "tags": []
+    },
+    {
+      "id": "pass",
+      "name": "迂回路の柵",
+      "x": 700,
+      "y": 380,
+      "kind": "town",
+      "region": "center",
+      "income": 20,
+      "owner": "coast",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "tags": [],
+      "battle_time_limit_sec": 3
+    }
+  ],
+  "roads": [
+    [
+      "port",
+      "tower"
+    ],
+    [
+      "port",
+      "pass"
+    ],
+    [
+      "port",
+      "depot"
+    ]
+  ],
+  "factions": [
+    {
+      "id": "ferrymen",
+      "name": "渡し守",
+      "capital": "port",
+      "color": "#4389c2",
+      "initiative": 100,
+      "money": 0
+    },
+    {
+      "id": "coast",
+      "name": "北岬の番所",
+      "capital": "tower",
+      "color": "#9b9b8a",
+      "initiative": 20,
+      "money": 0
+    }
+  ],
+  "persons": [
+    {
+      "id": "mio",
+      "name": "ミオ",
+      "faction": "ferrymen",
+      "base": "port",
+      "leader": "soldier",
+      "troop": "soldier",
+      "troops": 5,
+      "level": 1,
+      "cost": 0,
+      "skills": []
+    },
+    {
+      "id": "toki",
+      "name": "トキ",
+      "faction": "coast",
+      "base": "tower",
+      "leader": "knight",
+      "troop": "knight",
+      "troops": 7,
+      "level": 4,
+      "cost": 0,
+      "skills": []
+    },
+    {
+      "id": "suzu",
+      "name": "スズ",
+      "faction": "coast",
+      "base": "pass",
+      "leader": "knight",
+      "troop": "knight",
+      "troops": 2,
+      "level": 4,
+      "cost": 0,
+      "skills": []
+    }
+  ],
+  "intro_events": {
+    "ferrymen": "bridge_work"
+  },
+  "events": [
+    {
+      "id": "bridge_work",
+      "name": "渡し橋の修復",
+      "start": "meeting",
+      "nodes": [
+        {
+          "id": "meeting",
+          "kind": "dialogue",
+          "speaker": "ミオ",
+          "text": "渡し橋が崩れた。橋を通る道を閉じ、柵へ向かう迂回路から工事隊を迎えよう。",
+          "next": "close"
+        },
+        {
+          "id": "close",
+          "kind": "lua_effect",
+          "lua": "set_road_open(\"port\", \"tower\", false)",
+          "next": "detour"
+        },
+        {
+          "id": "detour",
+          "kind": "dialogue",
+          "speaker": "ミオ",
+          "text": "橋は工事中だ。左手の迂回路から柵へ進もう。",
+          "next": "closed_check"
+        },
+        {
+          "id": "closed_check",
+          "kind": "branch",
+          "lua": "return road_is_open(\"tower\", \"port\") == false and road_is_open(\"port\", \"pass\")",
+          "yes": "defend",
+          "no": "invalid"
+        },
+        {
+          "id": "defend",
+          "kind": "battle",
+          "base": "pass",
+          "win": "repair",
+          "lose": "repair",
+          "retreat": "repair"
+        },
+        {
+          "id": "repair",
+          "kind": "lua_effect",
+          "lua": "set_road_open(\"tower\", \"port\", true)",
+          "next": "ready"
+        },
+        {
+          "id": "ready",
+          "kind": "dialogue",
+          "speaker": "ミオ",
+          "text": "工事が終わった。北岬の灯台へ向かう道はまた通れる。",
+          "next": "open_check"
+        },
+        {
+          "id": "open_check",
+          "kind": "branch",
+          "lua": "return road_is_open(\"port\", \"tower\")",
+          "yes": "end",
+          "no": "invalid"
+        },
+        {
+          "id": "end",
+          "kind": "end",
+          "text": "渡し橋の開通。"
+        },
+        {
+          "id": "invalid",
+          "kind": "end",
+          "text": "道の状態を確認できなかった。"
+        }
+      ]
+    }
+  ],
+  "retreat_routes": [
+    [
+      "tower",
+      "port"
+    ]
+  ]
+}

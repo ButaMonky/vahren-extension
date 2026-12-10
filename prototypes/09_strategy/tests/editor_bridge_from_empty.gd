@@ -192,15 +192,23 @@ func _make_event() -> bool:
 	_number(tool, "差し替える時刻（秒）", 1.0)
 	if not _pick(_field(tool, "区域（物の指定が空のとき）"), AREA) 			or not _pick(_field(tool, "変更前の素材で絞る"), "木の橋") 			or not _pick(_field(tool, "変更後の素材"), "崩落した橋の板"):
 		return false
-	for phase: Array in [[1.0, 1.1, PHASE_ONE], [1.1, 1.2, PHASE_TWO]]:
-		_add_track(tool, "hazard")
-		_number(tool, "始まり（秒）", phase[0])
-		_number(tool, "終わり（秒）", phase[1])
+	for phase: Array in [[4, PHASE_ONE], [6, PHASE_TWO]]:
+		tool.select(0)
+		tool._set_timeline_view(2)
+		tool._frame_sheet.choose_frame(int(phase[0]))
+		var count: int = tool.tracks().size()
+		_emit_button(tool._frame_sheet, "表示中のコマに当たり判定を追加")
+		if tool.tracks().size() != count + 1:
+			check("追加できるコマ %d: time=%s order=%s path=%s" % [phase[0], tool.time,
+				tool._frame_sheet.current_order(), tool._frame_sheet._selected_path(tool.tracks()[0])], false)
+			return false
 		_number(tool, "1秒あたりのダメージ", 100.0)
 		_emit_button(_field(tool, "範囲"), "地図で引く")
-		var rect: Rect2i = phase[2]
+		var rect: Rect2i = phase[1]
 		await _map_drag(rect.position, rect.end - Vector2i.ONE)
-	check("差し替え1本と、別の時刻・範囲を持つ判定2本を追加", _tracks_are_set(tool))
+	check("絵のコマの時間から別の戦闘刻みへ、判定2本を追加", _tracks_are_set(tool)
+		and is_equal_approx(tool.tracks()[2].t0 * 30.0, 30.0) and is_equal_approx(tool.tracks()[2].t1 * 30.0, 32.0)
+		and is_equal_approx(tool.tracks()[3].t0 * 30.0, 34.0) and is_equal_approx(tool.tracks()[3].t1 * 30.0, 36.0))
 	return tool.tracks().size() == 4
 
 
@@ -245,7 +253,7 @@ func _preview() -> void:
 	var first := await view_bytes()
 	check("崩落の最初で足場が消え、先の範囲だけが当たる",
 		_object_count("bridge_debris") == 30 and not ed.map.can_step(LAST, FIRST, "foot") and _active(tool) == [PHASE_ONE])
-	await scrub(tool, 1.13)
+	await scrub(tool, 1.14)
 	var second := await view_bytes()
 	check("真上と斜めで崩落と二つの判定の違いを確認",
 		first[0] != before[0] and first[1] != before[1] and first[0] != second[0]
@@ -337,6 +345,7 @@ func _battle(path: String) -> void:
 	var maximum := 0
 	var first_threshold := -1
 	var fired := 0
+	var visual_without_hazard := false
 	while sim.winner == -1 and sim.tick < 9200:
 		var footing: Vector2i = sim.gimmicks._count_units(DECK, named, buildings)[2]
 		maximum = maxi(maximum, footing.x + footing.y)
@@ -348,6 +357,12 @@ func _battle(path: String) -> void:
 				start = cue.start
 				teams = footing
 				fired += 1
+		if start >= 0 and sim.tick == start + 31:
+			battle.gimmick_view.update(sim.tick * sim.dt, 0.0, false)
+			var items: Array = battle.gimmick_view._items
+			visual_without_hazard = items.any(func(item): return item.tr.get("anim") == "bridge_collapse") \
+				and not items.any(func(item): return item.tr.get("type") == "hazard")
+	check("通常戦闘では崩落の絵を登録し、判定の囲いを描画しない", visual_without_hazard)
 	check("通常戦闘で攻守が橋に乗り、20人以上の最初の刻みに一度だけ発動", fired == 1 and start == first_threshold
 		and teams.x > 0 and teams.y > 0 and teams.x + teams.y >= 20)
 	check("通常戦闘で橋の歩ける足場が消え、戦いが決着", named.get("id") == "bridge_debris"

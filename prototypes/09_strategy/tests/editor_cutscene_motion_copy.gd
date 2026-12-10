@@ -41,7 +41,7 @@ func _author_motion(source: String) -> bool:
 	other.id = "guard"
 	other.properties.x = 1370.0
 	shot.tracks.append(other)
-	var old_shot := shot.duplicate(true)
+	var old_shot := Cuts.upgrade_layer_order(shot).duplicate(true)
 	var original_bytes := FileAccess.get_file_as_bytes(original)
 	var edit := Workbench.new()
 	root.add_child(edit)

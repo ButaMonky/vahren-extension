@@ -71,6 +71,13 @@ func _play(units: Array, expected_winner: bool) -> void:
 	var won: bool = sim.winner == 0
 	_check(won == expected_winner, "the selected formation reaches its expected battle outcome")
 	print("battle result: ", "victory" if won else "defeat", ", tick ", sim.tick)
+	var result := Battle.collect(sim, stage)
+	var expected_leaders: Array = ["escort"] if expected_winner else []
+	var surviving_leaders: Array = []
+	for id: String in attack.attackers + attack.defenders:
+		if result.survivors[id].leader:
+			surviving_leaders.append(id)
+	_check(surviving_leaders == expected_leaders, "battle records which original captains survived")
 	battle._back_to_strategy()
 	await scene_changed
 	game = current_scene
@@ -80,10 +87,13 @@ func _play(units: Array, expected_winner: bool) -> void:
 	var after: Control = game._story_view
 	_check(after != null and after.flow.current().id == ("return_home" if won else "rain_loss"),
 		"battle result advances to the authored cinematic")
-	var expected := "blue" if won else "wild"
-	var survivor: Dictionary = core.persons.pilot if won else core.persons.keeper
-	_check(core.bases.workshop_city.owner == expected and (survivor.exp > 0 or survivor.level > 1),
-		"winning survivor gains experience and ownership is reflected on the strategy map")
+	var expected_owner := "blue" if expected_winner else "wild"
+	_check(core.bases.workshop_city.owner == expected_owner, "ownership is reflected on the strategy map")
+	for id: String in attack.attackers + attack.defenders:
+		var person: Dictionary = core.persons[id]
+		var expected_exp := 1 if id in expected_leaders else 0
+		_check(person.exp == expected_exp and person.level == 1,
+			"%s receives %d experience after battle" % [id, expected_exp])
 	if after != null:
 		after._advance()
 		_check(after.flow.current().kind == "end", "story playable through its ending")

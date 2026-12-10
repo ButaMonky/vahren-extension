@@ -1,6 +1,7 @@
 # 同じコマ送りトラックを、絵の並びと再生位置で編集する。
 extends VBoxContainer
 
+const SpriteAssets := preload("res://scripts/gimmick_sprite_assets.gd")
 const Clips := preload("res://scripts/map_anim_clip.gd")
 const Playback := preload("res://scripts/gimmick_view.gd")
 const Schema := preload("res://scripts/editor/gimmick_schema.gd")
@@ -11,6 +12,8 @@ var tool
 var _picker := OptionButton.new()
 var _frames := ItemList.new()
 var _source := OptionButton.new()
+var _paths := OptionButton.new()
+var _hazard: Button
 var _speed := SpinBox.new()
 var _mode := OptionButton.new()
 var _empty := Label.new()
@@ -21,7 +24,8 @@ var _remove: Button
 var _textures: Array = []
 var _signature: Array = []
 var _menu_labels: Array = [null]
-var _asset := ""
+var _asset: Array = []
+var _portable_images := {}
 var _selected_frame := 0
 var _current_frame := -1
 var _slot := -1
@@ -53,6 +57,17 @@ func _ready() -> void:
 		_mode.add_item(label)
 	_mode.item_selected.connect(func(index: int): _set_field("playback", MODES[index]))
 	controls.add_child(_mode)
+	var hazard_controls := HBoxContainer.new()
+	_content.add_child(hazard_controls)
+	var path_label := Label.new()
+	path_label.text = "道筋"
+	hazard_controls.add_child(path_label)
+	_paths.name = &"GimmickFramePath"
+	_paths.item_selected.connect(func(_index: int): _highlight_current(_track()))
+	hazard_controls.add_child(_paths)
+	_hazard = _button(hazard_controls, "表示中のコマに当たり判定を追加", _add_frame_hazard)
+	_hazard.name = &"GimmickAddFrameHazard"
+	_hazard.tooltip_text = "選んだ道筋の現在のコマが映る時間と位置を、当たり判定の帯に写します。"
 	_frames.name = "FrameThumbnails"
 	_frames.icon_mode = ItemList.ICON_MODE_TOP
 	_frames.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -110,35 +125,57 @@ func sync() -> void:
 		return
 	var tr: Dictionary = tracks[selected]
 	var asset := String(tr.get("anim", "boulder"))
-	if _slot != selected:
+	var new_track := _slot != selected
+	if new_track:
 		_slot = selected
 		_selected_frame = 0
-	if _asset != asset or _textures.is_empty():
-		_asset = asset
-		_build_textures(asset)
-	var signature := [selected, asset, tr.get("frames", []), tr.get("fps", 12), tr.get("playback", "loop")]
+	var paths: Array = tr.get("paths", [])
+	if new_track or _paths.item_count != paths.size():
+		var path_index := 0 if new_track else _paths.selected
+		_paths.clear()
+		for i in paths.size():
+			_paths.add_item("道筋 %d" % (i + 1))
+		if not paths.is_empty():
+			_paths.select(clampi(path_index, 0, paths.size() - 1))
+	_hazard.disabled = paths.is_empty()
+	var asset_key := [asset, tr.get(SpriteAssets.FIELD), tr.get(SpriteAssets.ORIGIN)]
+	if _asset != asset_key or _textures.is_empty():
+		_asset = asset_key
+		_build_textures(tr, asset)
+	var signature := [selected, asset_key, tr.get("frames", []), tr.get("fps", 12), tr.get("playback", "loop")]
 	if signature != _signature:
 		_signature = signature
 		_build_entries(tr)
 	_highlight_current(tr)
 
 
-func _build_textures(asset: String) -> void:
-	_textures = Clips.get_clip(asset).get("frames", [])
+func _build_textures(tr: Dictionary, asset: String) -> void:
+	_textures = []
+	if SpriteAssets.has_reference(tr):
+		var art := SpriteAssets.read_sheet(tr, _portable_images)
+		if not art.has("error"):
+			_slice_sheet(art.image, art.frames)
+	else:
+		_textures = Clips.get_clip(asset).get("frames", [])
 	if _textures.is_empty():
 		var generator := Playback.new()
 		var sheet := generator._boulder_sheet()
 		generator.free()
-		var atlas := ImageTexture.create_from_image(sheet)
-		var width: float = float(sheet.get_width()) / 8.0
-		for i in 8:
-			var tile := AtlasTexture.new()
-			tile.atlas = atlas
-			tile.region = Rect2(i * width, 0, width, sheet.get_height())
-			_textures.append(tile)
+		_slice_sheet(sheet, 8)
+
 	_source.clear()
 	for i in _textures.size():
 		_source.add_icon_item(_textures[i], "絵 %d" % (i + 1))
+
+
+func _slice_sheet(sheet: Image, count: int) -> void:
+	var atlas := ImageTexture.create_from_image(sheet)
+	var width := float(sheet.get_width()) / count
+	for i in count:
+		var tile := AtlasTexture.new()
+		tile.atlas = atlas
+		tile.region = Rect2(i * width, 0, width, sheet.get_height())
+		_textures.append(tile)
 
 
 func _build_entries(tr: Dictionary) -> void:
@@ -171,14 +208,17 @@ func _track() -> Dictionary:
 	return tracks[_slot]
 
 
+func _selected_path(tr: Dictionary) -> Array:
+	var paths: Array = tr.get("paths", [])
+	return paths[_paths.selected] if _paths.selected >= 0 and _paths.selected < paths.size() else []
+
+
 func _highlight_current(tr: Dictionary) -> void:
-	var extent := Schema.span(tr)
-	var t: float = tool.time
-	var fps := float(tr.get("fps", 12.0))
-	var mode := String(tr.get("playback", "loop"))
+	var pose := Playback.sample_sprite(_selected_path(tr), tool.time, tr, 0.0)
 	var index := -1
-	if extent.x >= 0.0 and t >= extent.x and t <= extent.y:
-		index = Playback.frame_at({"fps": fps, "playback": mode}, t - extent.x, _frames.item_count)
+	if not pose.is_empty():
+		index = Playback.frame_at({"fps": tr.get("fps", 12.0), "playback": tr.get("playback", "loop")},
+			pose.frame_time, _frames.item_count)
 	if index == _current_frame:
 		return
 	if _current_frame >= 0 and _current_frame < _frames.item_count:
@@ -194,7 +234,7 @@ func _update_buttons() -> void:
 	_remove.disabled = _frames.item_count < 2
 
 
-# 先頭の道筋を基準に、クリックしたコマへ再生位置を移す。
+# 選んだ道筋の、クリックした絵が最初に現れる時刻に移動する。
 func choose_frame(index: int) -> void:
 	var tr := _track()
 	if tr.is_empty() or index < 0 or index >= _frames.item_count:
@@ -202,11 +242,49 @@ func choose_frame(index: int) -> void:
 	_selected_frame = index
 	_frames.select(index)
 	_update_buttons()
-	var extent := Schema.span(tr)
-	if extent.x >= 0.0:
-		if tool.playing:
-			tool.toggle_play()
-		tool.seek(extent.x + index / maxf(1.0, float(tr.get("fps", 12.0))))
+	var path := _selected_path(tr)
+	if path.is_empty():
+		return
+	if tool.playing:
+		tool.toggle_play()
+	var fps := maxf(1.0, float(tr.get("fps", 12.0)))
+	var start := float(path[0][0])
+	if tr.has("playback") or tr.has("frames"):
+		tool.seek(start + index / fps)
+	else:
+		var first := floori(start * fps + 0.000001)
+		var cycle := maxi(0, ceili(float(first - index) / _frames.item_count))
+		tool.seek(maxf(start, (index + cycle * _frames.item_count) / fps))
+
+
+func _add_frame_hazard() -> void:
+	var tr := _track()
+	var path := _selected_path(tr)
+	var pose := Playback.sample_sprite(path, tool.time, tr, 0.0)
+	if pose.is_empty() or pose.fade <= 0.0:
+		tool.editor._message("選んだ道筋で絵が表示されている時刻へ移動してください")
+		return
+	var cell := Vector2i(floorf(pose.point.x), floorf(pose.point.y))
+	if not tool.editor.map.in_bounds(cell):
+		tool.editor._message("現在の絵は地図の外にあります")
+		return
+	var fps := maxf(1.0, float(tr.get("fps", 12.0)))
+	var offset := float(tool.time) - float(pose.frame_time)
+	var slot := floori(float(pose.frame_time) * fps + 0.000001)
+	var start := offset + slot / fps
+	var tail := maxf(0.0, float(tr.get("appearance", {}).get("fade", 0.4)))
+	var finish := float(path.back()[0]) + tail
+	if tr.get("playback", "loop") == "once" and slot >= _frames.item_count - 1:
+		start = offset + (_frames.item_count - 1) / fps
+	else:
+		finish = minf(finish, offset + (slot + 1) / fps)
+	var rate: int = tool.battle_tick_rate()
+	var first_tick := ceili(maxf(start, float(path[0][0])) * rate - 0.000001)
+	var end_tick := ceili(finish * rate - 0.000001)
+	if end_tick <= first_tick:
+		tool.editor._message("このコマには戦闘の刻みがありません。絵の速度か道筋の長さを調整してください")
+		return
+	tool.add_frame_hazard(first_tick, end_tick, cell)
 
 
 func move_frame(direction: int) -> void:

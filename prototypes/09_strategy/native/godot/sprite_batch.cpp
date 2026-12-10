@@ -471,7 +471,8 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 	py_.resize(n);
 	for (size_t i = 0; i < n; i++) {
 		const vx::Unit &u = b.units[i];
-		if (!u.alive) {
+		// 倒れる動きの部品が届いている間だけ、死亡したユニットも奥行き順に描く。
+		if (!u.alive && motion_parts.find((int)i) == motion_parts.end()) {
 			continue;
 		}
 		float gh = ground_at(u.pos.x, u.pos.y);
@@ -514,7 +515,7 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		const Kind &k = ki >= 0 ? kinds[ki] : empty;
 		float gx = px_[ui], gy = py_[ui];
 		// 足元の影（戦場で占める広さに合わせただ円）
-		if (shadow_kind >= 0) {
+		if (u.alive && shadow_kind >= 0) {
 			const Kind &sk = kinds[shadow_kind];
 			float sw = u.radius * hw * 2.0f * 1.41f;
 			float sh = u.radius * hh * 2.0f * 1.41f;
@@ -525,7 +526,7 @@ PackedInt32Array SpriteBatcher::update(Rect2 cull, float delta, RID sprites, RID
 		float footy = gy - (u.fly ? 14.0f : 0.0f);
 		auto motion = motion_parts.find((int)ui);
 		if (motion != motion_parts.end()) {
-			pack(col, depth, 0, u.team & 1, flash[ui] > 0.0f, 0.5f);
+			pack(col, depth, 0, u.team & 1, u.alive && flash[ui] > 0.0f, 0.5f);
 			const PackedFloat32Array &parts = motion->second;
 			const float *p = parts.ptr();
 			for (int j = 0; j < parts.size(); j += MOTION_PART_STRIDE) {
