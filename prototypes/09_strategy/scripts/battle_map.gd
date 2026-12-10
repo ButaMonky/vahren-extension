@@ -1257,15 +1257,15 @@ static func dict_to_text(m: Dictionary) -> String:
 	return "{\n" + ",\n".join(parts) + "\n}\n"
 
 
-# 新しい地図（全部 草地・高さ4）
-static func blank_dict(w: int, h: int) -> Dictionary:
+# 新しい地図（既定は全部 草地・高さ4）。#808：名前・最初の地形・高さも選べる。
+static func blank_dict(w: int, h: int, map_name := "新しい地図", terrain_id := "grass", level := 4) -> Dictionary:
 	var t_rows: Array[String] = []
 	var h_rows: Array[String] = []
 	var e_rows: Array[String] = []
 	for y in h:
 		t_rows.append("g".repeat(w))
-		h_rows.append("04".repeat(w))
+		h_rows.append(("%02x" % clampi(level, 0, 255)).repeat(w))
 		e_rows.append("0".repeat(w))
-	return {"format": FORMAT, "version": VERSION, "name": "新しい地図", "size": [w, h],
-		"terrain_palette": {"g": "grass"}, "terrain": t_rows, "height": h_rows, "edge": e_rows,
+	return {"format": FORMAT, "version": VERSION, "name": map_name, "size": [w, h],
+		"terrain_palette": {"g": terrain_id}, "terrain": t_rows, "height": h_rows, "edge": e_rows,
 		"objects": [], "points": {}, "areas": {}, "zones": []}
