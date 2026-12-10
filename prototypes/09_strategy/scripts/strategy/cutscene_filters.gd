@@ -19,6 +19,8 @@ const KEY := preload("res://shaders/cutscene_filter_key.gdshader")
 const LONG_SHADOW := preload("res://shaders/cutscene_filter_long_shadow.gdshader")
 const HALFTONE := preload("res://shaders/cutscene_filter_halftone.gdshader")
 const PUFFY := preload("res://shaders/cutscene_filter_puffy.gdshader")
+const PIXELATE := preload("res://shaders/cutscene_filter_pixelate.gdshader")
+const Palette := preload("res://scripts/strategy/pixel_palette.gd")
 
 const MAX_FILTERS := 16
 const MAX_PADDING := 512
@@ -90,6 +92,10 @@ const TYPES := {
 	# light_height（0＝真横、90＝真上）の高さで当たる。shade_color を空にすると陰は黒っぽく、色を選ぶとその色の陰になる。
 	"puffy": {"size": 20.0, "depth": 100.0, "roundness": 0.0, "light_angle": 315.0, "light_height": 45.0, "ambient": 45.0, "diffuse": 75.0,
 		"shade_color": "", "highlight": "#ffffffff", "highlight_strength": 80.0, "shininess": 40.0, "sharpness": 0.0, "rim": 40.0, "round_corners": true},
+	# ドット絵化。pixel_size の升ごとに1色。palette：auto（元の絵から colors 色を作る）・プリセット名・custom（custom_colors の一覧）・none（色は減らさない）。
+	# outline を空にすると縁取りなし。dither は 0〜100（ベイヤー、dither_size は 4 か 8）。
+	"pixelate": {"pixel_size": 4.0, "palette": "auto", "colors": 16.0, "custom_colors": [], "dither": 0.0, "dither_size": 4.0,
+		"alpha_threshold": 50.0, "outline": "", "match": "color"},
 }
 
 # 文字で選ぶ項目の選択肢。
@@ -104,6 +110,8 @@ const CHOICES := {
 	"long_shadow.mode": ["directional", "radial"],
 	"halftone.shape": ["circle", "square", "diamond", "ring", "line"],
 	"halftone.source": ["luma", "alpha", "linear", "radial"],
+	"pixelate.match": ["color", "brightness"],
+	"pixelate.palette": ["auto", "none", "custom", "pico8", "gameboy", "mono", "sepia"],
 }
 
 # 数値の範囲（検査用）。
@@ -125,6 +133,9 @@ const TYPE_RANGES := {
 	"halftone.contrast": [0.1, 10.0],
 	"puffy.size": [1.0, 200.0],
 	"puffy.depth": [0.0, 1000.0],
+	"pixelate.colors": [2.0, 64.0],
+	"pixelate.dither": [0.0, 100.0],
+	"pixelate.alpha_threshold": [0.0, 100.0],
 }
 
 const RANGES := {
@@ -156,7 +167,7 @@ const RANGES := {
 	"fade": [0.0, 100.0],
 	"stagger": [0.0, 100.0], "offset_x": [-100000.0, 100000.0], "offset_y": [-100000.0, 100000.0],
 	"speed_x": [-10000.0, 10000.0], "speed_y": [-10000.0, 10000.0], "min_size": [0.0, 400.0], "max_size": [0.0, 400.0],
-	"ring_width": [1.0, 100.0], "roundness": [0.0, 10.0], "light_angle": [-3600.0, 3600.0], "light_height": [0.0, 90.0],
+	"ring_width": [1.0, 100.0], "pixel_size": [1.0, 256.0], "dither_size": [4.0, 8.0], "roundness": [0.0, 10.0], "light_angle": [-3600.0, 3600.0], "light_height": [0.0, 90.0],
 	"ambient": [0.0, 200.0], "diffuse": [0.0, 400.0], "shininess": [1.0, 1000.0], "sharpness": [0.0, 100.0], "rim": [0.0, 200.0], "from_x": [-100.0, 200.0], "from_y": [-100.0, 200.0], "to_x": [-100.0, 200.0], "to_y": [-100.0, 200.0],
 }
 
@@ -623,7 +634,48 @@ func _build_filter(index: Dictionary, input: SubViewport) -> SubViewport:
 				m.set_shader_parameter("sharpness", float(v.sharpness) / 100.0)
 				m.set_shader_parameter("rim", float(v.rim) / 100.0)
 				m.set_shader_parameter("round_corners", bool(v.round_corners)), PUFFY)
+		"pixelate":
+			var palette_cache := {}
+			return _step(input, PIXELATE, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				var pad := float(padding)
+				m.set_shader_parameter("pixel_size", maxf(float(v.pixel_size), 1.0))
+				m.set_shader_parameter("origin", Vector2(pad, pad))
+				m.set_shader_parameter("dither", float(v.dither) / 100.0)
+				m.set_shader_parameter("bayer8", float(v.dither_size) >= 8.0)
+				m.set_shader_parameter("alpha_threshold", float(v.alpha_threshold) / 100.0)
+				m.set_shader_parameter("by_brightness", v.match == "brightness")
+				m.set_shader_parameter("use_outline", v.outline is Color)
+				if v.outline is Color:
+					m.set_shader_parameter("outline_color", v.outline)
+				var key := "%s|%d|%s" % [v.palette, int(v.colors), str(v.custom_colors)]
+				if not palette_cache.has(key):
+					palette_cache[key] = _pixel_palette(v)
+				var colors: Array = palette_cache[key]
+				var rgb := PackedVector3Array()
+				var lab := PackedVector3Array()
+				for c: Color in colors:
+					rgb.append(Vector3(c.r, c.g, c.b))
+					lab.append(Palette.to_oklab(c))
+				rgb.resize(Palette.MAX_COLORS)
+				lab.resize(Palette.MAX_COLORS)
+				m.set_shader_parameter("palette_size", colors.size())
+				m.set_shader_parameter("palette_rgb", rgb)
+				m.set_shader_parameter("palette_lab", lab))
 	return input
+
+
+# ドット絵化のパレット。auto は元の絵（フィルタをかける前の絵）の色から作る。
+func _pixel_palette(v: Dictionary) -> Array:
+	match String(v.palette):
+		"none":
+			return []
+		"custom":
+			return Palette.palette_from(v.custom_colors)
+		"auto":
+			if _source == null:
+				return Palette.palette_from("pico8")
+			return Palette.make_palette(_source.get_image(), int(v.colors), float(v.alpha_threshold) / 100.0)
+	return Palette.palette_from(String(v.palette))
 
 
 # 元の絵の範囲（余白を除いた所）を uv で渡す。
@@ -680,7 +732,7 @@ static func values_at(filter: Dictionary, time: float) -> Dictionary:
 	for key: String in values:
 		if values[key] is String and String(values[key]).begins_with("#"):
 			values[key] = Color(values[key])
-		elif key in ["color", "color_end", "back_color", "shade_color"] and values[key] is String:
+		elif key in ["color", "color_end", "back_color", "shade_color", "outline"] and values[key] is String:
 			values[key] = ""
 	return values
 
@@ -718,6 +770,9 @@ static func padding_for(filters: Array) -> int:
 				total += maxf(most.call("x"), most.call("y"))
 			"rgb_shift":
 				total += most.call("distance")
+			"pixelate":
+				if filter.get("properties", {}).get("outline", "") != "":
+					total += most.call("pixel_size") + 1.0
 			"long_shadow":
 				total += most.call("length") * (1.0 + most.call("softness") / 200.0)
 				long_cap = MAX_LONG_PADDING
@@ -739,6 +794,10 @@ static func validate(filters: Variant) -> String:
 			if not known.has(key):
 				return "%s に %s という項目はありません。" % [filter.type, key]
 			var value: Variant = filter.properties[key]
+			if key == "custom_colors":
+				if not value is Array or value.size() > Palette.MAX_COLORS or not value.all(func(c: Variant) -> bool: return c is String and Color.html_is_valid(c)):
+					return "ドット絵化の色の一覧は、#rrggbb の色を %d 個までです。" % Palette.MAX_COLORS
+				continue
 			if key == "filters":
 				var inner := validate(value)
 				if not inner.is_empty():
