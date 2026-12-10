@@ -30,6 +30,8 @@ var _automatic_events_pending := false
 var _workshop_portable_work := {}
 var _workshop_session := {}  # 試遊前の保存先・未保存の印（#1183）。_workshop_scenario と一緒に捨てる
 var _story_view: StoryView
+var _save_notice_layer: CanvasLayer
+var _save_notice_timer: Timer
 var _game_title_backdrop: TextureRect
 
 var core
@@ -821,6 +823,44 @@ func _cancel_mode() -> void:
 	_refresh()
 
 
+# #1264：保存に失敗したことを、イベント表示より前の層に数秒だけ出す（入力は受け取らない）。
+func _show_save_failure() -> void:
+	var text := "保存できませんでした。これまでのセーブは残っています。"
+	if not Bridge.save_problem.is_empty():
+		text += "\n" + Bridge.save_problem
+	if not is_instance_valid(_save_notice_layer):
+		_save_notice_layer = CanvasLayer.new()
+		_save_notice_layer.name = "SaveFailureLayer"
+		_save_notice_layer.layer = 128
+		add_child(_save_notice_layer)
+		var panel := PanelContainer.new()
+		panel.name = "SaveFailurePanel"
+		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 24)
+		panel.custom_minimum_size = Vector2(760, 0)
+		_save_notice_layer.add_child(panel)
+		var label := Label.new()
+		label.name = "Message"
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.add_theme_font_size_override("font_size", 22)
+		label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.5))
+		panel.add_child(label)
+		_save_notice_timer = Timer.new()
+		_save_notice_timer.one_shot = true
+		_save_notice_timer.timeout.connect(_hide_save_failure)
+		_save_notice_layer.add_child(_save_notice_timer)
+	_save_notice_layer.visible = true
+	var message: Label = _save_notice_layer.get_node("SaveFailurePanel/Message")
+	message.text = text
+	_save_notice_timer.start(5.0)
+
+
+func _hide_save_failure() -> void:
+	if is_instance_valid(_save_notice_layer):
+		_save_notice_layer.visible = false
+
+
 func _say(err: String) -> void:
 	if err != "":
 		hint.text = err
@@ -889,10 +929,14 @@ func _unhandled_input(e: InputEvent) -> void:
 			if dialog == null:
 				_on_button("end")
 		KEY_F5:
-			if core != null and Bridge.save_game(QUICK_SLOT):
-				core.add_log(("（試遊用の枠にすばやくセーブしました：スロット %d。通常プレイのセーブは変わりません）" if Bridge.trial_play
-					else "（すばやくセーブしました：スロット %d）") % QUICK_SLOT)
-				_refresh()
+			if core != null:
+				if Bridge.save_game(QUICK_SLOT):
+					_hide_save_failure()
+					core.add_log(("（試遊用の枠にすばやくセーブしました：スロット %d。通常プレイのセーブは変わりません）" if Bridge.trial_play
+						else "（すばやくセーブしました：スロット %d）") % QUICK_SLOT)
+					_refresh()
+				else:
+					_show_save_failure()
 		KEY_F9:
 			if core != null and FileAccess.file_exists(Bridge.save_path(QUICK_SLOT)):
 				_load_slot(QUICK_SLOT)
@@ -2070,9 +2114,12 @@ func _open_slots(saving: bool, from_title := false) -> void:
 		var empty := info.begins_with("（")
 		_button(vb, "%s %d：%s" % ["すばやく" if i == QUICK_SLOT else "スロット", i, info], func():
 			if saving:
-				Bridge.save_game(slot)
-				core.add_log("（スロット %d にセーブしました）" % slot)
-				_close_dialog()
+				if Bridge.save_game(slot):
+					_hide_save_failure()
+					core.add_log("（スロット %d にセーブしました）" % slot)
+					_close_dialog()
+				else:
+					_show_save_failure()
 			else:
 				_load_slot(slot, from_title), not saving and empty)
 	if from_title:

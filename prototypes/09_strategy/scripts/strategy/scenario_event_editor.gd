@@ -1114,7 +1114,7 @@ func _confirm_delete() -> void:
 	var ask := ConfirmationDialog.new()
 	ask.name = "EventDeleteNodeConfirm"
 	ask.title = "場面を削除"
-	ask.dialog_text = "次の場面を削除しますか？\n\n%s「%s」\nID：%s\n\nCtrl+Z で元に戻せます。" % [
+	ask.dialog_text = "次の場面を削除しますか？\n\n%s「%s」\nID：%s\n\nこの削除は Ctrl+Z では元に戻せません。保存する前なら、保存せずに作品を読み込み直すと戻ります。保存すると場面は消えます。" % [
 		Flow.NODE_KINDS.get(n.kind, n.kind), String(n.get("title", n.id)), n.id]
 	ask.ok_button_text = "削除する"
 	ask.cancel_button_text = "やめる"

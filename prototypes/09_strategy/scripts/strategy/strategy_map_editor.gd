@@ -17,6 +17,7 @@ const TerrainWorld := preload("res://scripts/terrain_world.gd")
 const TerrainData := preload("res://scripts/effect_data.gd")
 const PreviewFootprint := preload("res://scripts/map_footprint.gd")
 const PreviewSurface := preload("res://scripts/map_surface.gd")
+const BundledPath := preload("res://scripts/strategy/bundled_path.gd")
 const DEFAULT := "res://data/strategy/scenario.json"
 const ACTIONS := {"select": "選ぶ・動かす", "add": "拠点を足す", "road": "道を引く",
 	"closed_road": "開通待ち", "retreat": "退却路を引く"}
@@ -35,6 +36,9 @@ var _inspector: VBoxContainer
 var _status: Label
 var _actions := {}
 var _path := ""
+# 開いた／最後に保存した時点の保存先ファイルの指紋。空なら比較しない（#1267）。
+var _disk_hash := ""
+var _conflict_dialog: ConfirmationDialog
 var _edit_state := EventEditor.EditState.new()
 var _dirty: bool:
 	get: return _edit_state.is_dirty() or not _same_map_state(doc.data, _map_saved)
@@ -345,7 +349,7 @@ func _ready() -> void:
 # 試遊へ出る前の作業状態。戻った時に保存先と未保存の印を元へ戻すために使う。
 func work_session() -> Dictionary:
 	return {"path": _path, "map_saved": _map_saved.duplicate(true), "dirty": _dirty,
-		"portable_work": portable_work.duplicate(true)}
+		"portable_work": portable_work.duplicate(true), "disk_hash": _disk_hash}
 
 
 func _restore_session(session: Dictionary) -> void:
@@ -353,6 +357,7 @@ func _restore_session(session: Dictionary) -> void:
 		return
 	_path = String(session.get("path", _path))
 	_map_saved = session.get("map_saved", _map_saved).duplicate(true)
+	_disk_hash = String(session.get("disk_hash", ""))
 	portable_work = session.get("portable_work", portable_work).duplicate(true)
 	# 演出の取り消し履歴は戻さないが、未保存の印は失わない。
 	if bool(session.get("dirty", false)):
@@ -1168,7 +1173,13 @@ func _commit_focused_number() -> void:
 
 func _quick_save() -> void:
 	_commit_focused_number()
-	if _path.is_empty() or _path.begins_with("res://") or not _repair_previous.is_empty():
+	_save_in_place()
+
+
+# 通常保存（保存先＝いま開いているファイル）。同梱の見本は上書きせず別名保存へ回す。
+# 利用者がファイル窓で明示した別名保存は _save(path, true) を使い、ここを通らない。
+func _save_in_place() -> void:
+	if _path.is_empty() or BundledPath.is_bundled(_path) or not _repair_previous.is_empty():
 		_show_file(true)
 		return
 	_save(_path)
@@ -1376,7 +1387,7 @@ func _show_file(save: bool) -> void:
 		dialog.hide()
 		dialog.queue_free()
 		if save:
-			_save(path)
+			_save(path, true)
 		else:
 			_load(path))
 	dialog.canceled.connect(dialog.queue_free)
@@ -1422,7 +1433,7 @@ func _load(path: String) -> void:
 		_repair_previous = {"doc": doc, "path": _path, "edit_state": _edit_state,
 			"selected": selected, "action": action, "zoom": map_canvas.zoom, "pan": map_canvas.pan,
 			"status": _status.text, "map_saved": _map_saved, "map_undo": _map_undo, "map_redo": _map_redo,
-			"portable_work": portable_work}
+			"portable_work": portable_work, "disk_hash": _disk_hash}
 		_repair_cancel.show()
 	doc = candidate
 	_set_document(path)
@@ -1443,6 +1454,7 @@ func _cancel_repair() -> void:
 	_finish_repair(false)
 	doc = previous.doc
 	_set_document(previous.path)
+	_disk_hash = String(previous.get("disk_hash", ""))
 	portable_work = previous.portable_work
 	_edit_state = previous.edit_state
 	_map_saved = previous.map_saved
@@ -1475,6 +1487,7 @@ func _set_document(path: String, texture: Texture2D = null) -> void:
 	_battle_map_event = null
 	_battle_map_return.hide()
 	_path = path
+	_disk_hash = _file_hash(path)
 	portable_work = Document.Assets.portable_identity(path) if doc.data.get("portable_assets") == 1 else {}
 	_edit_state = EventEditor.EditState.new()
 	selected = ""
@@ -1492,7 +1505,52 @@ func _set_document(path: String, texture: Texture2D = null) -> void:
 	_status.text = "開きました　" + path
 
 
-func _save(path: String) -> void:
+# ファイルの指紋。無ければ空文字。
+func _file_hash(path: String) -> String:
+	if path.is_empty() or not FileAccess.file_exists(path):
+		return ""
+	return FileAccess.get_sha256(path)
+
+
+# 開いた／前回保存した後に、保存先が別の経路で変わっていたら確認する（#1267）。
+func _save(path: String, explicit: bool = false) -> void:
+	if path == _path and not _disk_hash.is_empty() and _file_hash(path) != _disk_hash:
+		_show_save_conflict(path, explicit)
+		return
+	_write_save(path)
+
+
+func _show_save_conflict(path: String, explicit: bool = false) -> void:
+	if is_instance_valid(_conflict_dialog):
+		return
+	var dialog := ConfirmationDialog.new()
+	dialog.name = "StrategySaveConflict"
+	dialog.exclusive = false
+	dialog.dialog_text = "このファイルは、開いた後に別の方法で変更されたか、なくなっています。\nそのまま上書きすると、先に保存された変更が失われます。\n（別名で保存すれば、どちらも残ります）"
+	dialog.ok_button_text = "別名で保存…"
+	dialog.cancel_button_text = "やめる"
+	dialog.add_button("このまま上書き", false, "overwrite")
+	dialog.confirmed.connect(_show_file.bind(true))
+	dialog.custom_action.connect(_conflict_overwrite.bind(dialog, path, explicit))
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	_conflict_dialog = dialog
+	add_child(dialog)
+	dialog.popup_centered()
+
+
+func _conflict_overwrite(action_name: StringName, dialog: ConfirmationDialog, path: String, explicit: bool = false) -> void:
+	if action_name != &"overwrite":
+		return
+	dialog.hide()
+	dialog.queue_free()
+	if not explicit and BundledPath.is_bundled(path):
+		_show_file(true)  # 同梱の見本は上書きしない
+		return
+	_write_save(path)
+
+
+func _write_save(path: String) -> void:
 	var result := doc.save(path)
 	if result != OK:
 		if result == ERR_INVALID_DATA and _repair_previous.is_empty():
@@ -1500,6 +1558,7 @@ func _save(path: String) -> void:
 		_status.text = doc.problem if not doc.problem.is_empty() else "シナリオを保存できませんでした。"
 		return
 	_path = path
+	_disk_hash = _file_hash(path)
 	portable_work = Document.Assets.portable_identity(path) if doc.data.get("portable_assets") == 1 else {}
 	_edit_state.mark_saved()
 	_map_saved = _map_state()
@@ -1601,6 +1660,12 @@ func _show_quit_confirm() -> void:
 
 func _quit_custom_action(action_name: StringName, dialog: ConfirmationDialog) -> void:
 	if action_name != &"save":
+		return
+	if BundledPath.is_bundled(_path):
+		# 同梱の見本は上書きしない。確認窓は閉じて別名保存へ（保存できても終了はしない）
+		dialog.hide()
+		dialog.queue_free()
+		_show_file(true)
 		return
 	_save(_path)
 	if _needs_quit_confirm():
