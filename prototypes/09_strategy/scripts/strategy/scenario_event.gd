@@ -9,7 +9,7 @@ const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択�
 const LUA_SOURCE_LIMIT := 65536
 const BATTLE_OBJECTIVE_LENGTH := 64
 const EVALUATE := r"""
-local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions, person_factions, contract_months, road_status, battlefield_variants, base_incomes, garrison_capacities, garrison_counts, fortification_values, person_units, person_economy_facts, person_battle_skills, person_battle_stats, battle_bonus_fields, person_levels, base_visibility, chapter_hidden, chapter_values, battle_signals, retreat_route_status = ...
+local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions, person_factions, contract_months, road_status, battlefield_variants, base_incomes, garrison_capacities, garrison_counts, fortification_values, person_units, person_economy_facts, person_battle_skills, person_battle_stats, battle_bonus_fields, person_levels, base_visibility, chapter_hidden, chapter_values, battle_signals, retreat_route_status, battle_people = ...
 local env = {
     faction_id = function() return faction end,
     choice_value = function() return chosen end,
@@ -17,6 +17,12 @@ local env = {
     battle_withdrew = function() return withdrew end,
     battle_timed_out = function() return timed_out end,
     battle_signal = function(id) return type(id) == "string" and battle_signals[id] == true end,
+    battle_person_state = function(id)
+        if type(id) ~= "string" or id == "" then return "absent" end
+        local state = battle_people[id]
+        if state == "alive" or state == "defeated" or state == "withdrawn" then return state end
+        return "absent"
+    end,
     base_owner = function(id) return base_owners[id] end,
     base_is_visible = function(id) return base_visibility[id] end,
     chapter_value = function(id) return chapter_values[id] end,
@@ -319,9 +325,31 @@ var open_roads: Callable
 var _nodes := {}
 
 
+# 一行の旧会話も、表示や編集では同じ形で扱う。
+static func dialogue_lines(node: Dictionary) -> Array:
+	if node.get("lines") is Array and not node.lines.is_empty():
+		return node.lines
+	return [{"speaker": node.get("speaker", ""), "text": node.get("text", "")}]
+
+
+static func dialogue_person(line: Dictionary, project: Dictionary) -> Dictionary:
+	var id: Variant = line.get("person", "")
+	var people: Variant = project.get("persons", [])
+	if id is String and not id.is_empty() and people is Array:
+		for person: Variant in people:
+			if person is Dictionary and person.get("id") == id:
+				return person
+	return {}
+
+
 static func validate(document: Variant) -> String:
 	if not document is Dictionary or not document.get("start") is String or not document.get("nodes") is Array:
 		return "イベントの開始点と場面を指定してください。"
+	var trigger: Variant = document.get("trigger_lua", "")
+	if not trigger is String or trigger.to_utf8_buffer().size() > LUA_SOURCE_LIMIT:
+		return "イベントのきっかけのLuaを確認してください（64 KiBまで）。"
+	if not Core.valid_automatic_event_priority(document.get("trigger_priority", 0)):
+		return "イベントのきっかけの優先度は -1000〜1000 の整数で指定してください。"
 	var ids := {}
 	for node in document.nodes:
 		if not node is Dictionary or not node.get("id") is String or node.id.is_empty() or ids.has(node.id):
@@ -340,7 +368,18 @@ static func validate(document: Variant) -> String:
 					return invalid
 				links.append(node.get("next"))
 			"dialogue":
-				if not node.get("text") is String or not node.get("speaker", "") is String:
+				if node.has("lines"):
+					if not node.lines is Array or node.lines.is_empty():
+						return "会話の台詞を1行以上指定してください。"
+					for line: Variant in node.lines:
+						if not line is Dictionary or not line.get("speaker") is String \
+								or not line.get("text") is String or not line.get("person", "") is String:
+							return "会話の話し手、人材ID、台詞を確認してください。"
+						if not line.get("expression", "") is String or line.get("portrait_side", "left") not in ["left", "right"]:
+							return "会話の表情と顔の絵の位置を確認してください。"
+						if not line.get("voice", "") is String:
+							return "会話の音声ファイルを確認してください。"
+				elif not node.get("text") is String or not node.get("speaker", "") is String:
 					return "会話の名前と文章を確認してください。"
 				links.append(node.get("next"))
 			"choice":
@@ -439,7 +478,7 @@ func choose(index: int) -> bool:
 
 
 # 時間切れと手動撤退の専用の行き先を使う。未指定なら勝敗の場面へ進む。
-func resolve_battle(won: bool, withdrew := false, timed_out := false, signals: Array = []) -> bool:
+func resolve_battle(won: bool, withdrew := false, timed_out := false, signals: Array = [], people: Dictionary = {}) -> bool:
 	var node := current()
 	if not problem.is_empty() or node.get("kind", "") != "battle":
 		return false
@@ -450,6 +489,10 @@ func resolve_battle(won: bool, withdrew := false, timed_out := false, signals: A
 		context.erase("battle_signals")
 	else:
 		context["battle_signals"] = signals.duplicate()
+	if people.is_empty():
+		context.erase("battle_people")
+	else:
+		context["battle_people"] = people.duplicate()
 	if manual:
 		context["battle_withdrawn"] = true
 	else:
@@ -726,6 +769,7 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 		for id: Variant in recorded:
 			if id is String:
 				signals[id] = true
+	var people: Variant = facts.get("battle_people", {})
 	var arguments := [source, String(facts.get("faction", "")),
 		String(facts.get("choice", "")), String(facts.get("battle", "")),
 		world.get("base_owners", {}), world.get("person_bases", {}),
@@ -738,7 +782,7 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 		world.get("fortification_values", {}), world.get("person_units", {}), world.get("person_economy_facts", {"money": {}, "merits": {}, "trust": {}}),
 		world.get("person_battle_skills", {}), world.get("person_battle_bonuses", {}), Equipment.BONUSES,
 		world.get("person_levels", {}), world.get("base_visibility", {}), world.get("chapter_hidden", {}), world.get("chapter_values", {}), signals,
-		world.get("retreat_route_status", {})]
+		world.get("retreat_route_status", {}), people if people is Dictionary else {}]
 	var result = lua.do_string(EVALUATE, arguments)
 	if effect and result is Dictionary:
 		# Luaの空の表は辞書、要素のある並びは配列で返る。

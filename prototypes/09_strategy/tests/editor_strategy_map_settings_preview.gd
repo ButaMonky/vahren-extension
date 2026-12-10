@@ -50,6 +50,7 @@ func _run() -> void:
 	_click_button(settings, settings.get_ok_button())
 	await process_frame
 	_check(editor.doc.data.name == "海辺の新しい作品" and editor._dirty, "適用すると作品名だけ変わって未保存になる")
+	await _check_sortie_limits(editor, menu, index)
 	var canvas = editor.map_canvas
 	var loc: Vector2 = canvas.map_to_local(Vector2(first.x, first.y))
 	if DisplayServer.get_name() == "headless":
@@ -85,6 +86,70 @@ func _run() -> void:
 	editor.queue_free()
 	await process_frame
 	_finish()
+
+
+func _check_sortie_limits(editor: Editor, menu: MenuButton, index: int) -> void:
+	var data := editor.doc.data
+	var settings := await _open_settings(editor, menu, index)
+	var main := settings.find_child("StrategyMainSortieLimit", true, false) as SpinBox
+	var support := settings.find_child("StrategyReinforcementOriginLimit", true, false) as SpinBox
+	if not _check(main != null and support != null, "作品の設定に本隊と援軍の派遣元ごとの上限がある"):
+		_click_button(settings, settings.get_cancel_button())
+		await process_frame
+		return
+	_check(main.value == 0 and support.value == 0 and main.max_value == 1000 and support.max_value == 1000,
+			"既存作品では両上限とも無制限で、最大1000部隊まで入力できる")
+	main.value = 3
+	support.value = 6
+	_click_button(settings, settings.get_cancel_button())
+	await process_frame
+	_check(not data.has("main_sortie_limit") and not data.has("reinforcement_origin_limit"), "取消では既存作品に上限を追加しない")
+	settings = await _open_settings(editor, menu, index)
+	main = settings.find_child("StrategyMainSortieLimit", true, false)
+	support = settings.find_child("StrategyReinforcementOriginLimit", true, false)
+	main.get_line_edit().grab_focus()
+	main.get_line_edit().text = "2"
+	support.get_line_edit().grab_focus()
+	support.get_line_edit().text = "5"
+	_click_button(settings, settings.get_ok_button())
+	await process_frame
+	print("適用した上限：本隊 ", data.get("main_sortie_limit"), "、援軍元 ", data.get("reinforcement_origin_limit"))
+	_check(data.get("main_sortie_limit") == 2 and data.get("reinforcement_origin_limit") == 5,
+			"適用で本隊2部隊・援軍は1拠点5部隊を別々に保存")
+	var path := "user://sortie-limits-%d.json" % OS.get_process_id()
+	var reopened := Editor.Document.new()
+	_check(editor.doc.save(path) == OK and reopened.open(path) == OK and reopened.data.get("main_sortie_limit") == 2
+			and reopened.data.get("reinforcement_origin_limit") == 5, "JSONを保存して開き直すと両方の上限が戻る")
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	settings = await _open_settings(editor, menu, index)
+	main = settings.find_child("StrategyMainSortieLimit", true, false)
+	support = settings.find_child("StrategyReinforcementOriginLimit", true, false)
+	_check(main.value == 2 and support.value == 5, "設定を開き直すと両方の入力欄に保存値が出る")
+	var capture := OS.get_environment("VAHREN_SORTIE_LIMITS_SCREENSHOT")
+	if not capture.is_empty() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		_check(root.get_texture().get_image().save_png(capture) == OK, "入力した二つの上限が見える設定画面を撮る")
+	main.get_line_edit().grab_focus()
+	main.get_line_edit().text = "0"
+	_click_button(settings, settings.get_ok_button())
+	await process_frame
+	_check(not data.has("main_sortie_limit") and data.get("reinforcement_origin_limit") == 5,
+			"本隊だけ無制限にするとその項目だけを省略")
+	data.reinforcement_origin_limit = 0
+	settings = await _open_settings(editor, menu, index)
+	_click_button(settings, settings.get_ok_button())
+	await process_frame
+	_check(not data.has("main_sortie_limit") and data.has("reinforcement_origin_limit") and data.reinforcement_origin_limit == 0,
+			"変更なしで適用すると、省略と明示的な0がそれぞれ元のまま")
+	for key: String in ["main_sortie_limit", "reinforcement_origin_limit"]:
+		var draft := data.duplicate(true)
+		for valid in [0, 1, 1000, 1000.0]:
+			draft[key] = valid
+			_check(Editor.Document.validate(draft).is_empty(), "%s の整数 %s を作品検査で受理" % [key, valid])
+		for invalid in [-1, 0.5, 1001, "2", true, null]:
+			draft[key] = invalid
+			_check(not Editor.Document.validate(draft).is_empty(), "%s の不正値 %s を作品検査で拒否" % [key, invalid])
 
 
 func _open_settings(editor: Editor, menu: MenuButton, index: int) -> ConfirmationDialog:

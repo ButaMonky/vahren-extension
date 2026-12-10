@@ -1,5 +1,7 @@
 # 戦略作品に人材を追加し、開始時の所属・配置・兵数を決める。
-# 入力中は下書きに保持し、適用した項目だけが作品に入る。
+# 作った人材は、ほかの窓（勢力・兵種）と同じく、打ったその場で作品に入る（#846）。
+# 窓の中の「元に戻す／やり直す」（Ctrl+Z／Ctrl+Y）で戻せる。
+# 新しい人材だけは、IDと名前を決めて「追加」を押すまで下書きのまま。
 extends AcceptDialog
 
 signal edited
@@ -41,6 +43,12 @@ var _trust: SpinBox
 var _cost_label: Label
 var _notice: Label
 var _skill_checks := {}
+var _undo_button: Button
+var _redo_button: Button
+# 窓の中の履歴。{"id", "changes": {項目: [前, 後]}, "merge": 続けて打った時にまとめる項目} か {"kind": "add", "person", "index"}
+var _undo: Array = []
+var _redo: Array = []
+const HISTORY_LIMIT := 100
 
 
 func _ready() -> void:
@@ -138,6 +146,10 @@ func _ready() -> void:
 	_discard = _button(actions, "下書きをやめる", &"StrategyPersonDiscard", _discard_draft)
 	_discard.tooltip_text = "追加していない下書きを捨て、元の人材の表示に戻ります。"
 	_combat_skill_button = _button(actions, "戦闘の技…", &"StrategyPersonCombatSkill", _leave_draft.bind(_open_current_combat_skill))
+	_undo_button = _button(actions, "元に戻す", &"StrategyPersonUndo", _change_history.bind(false))
+	_undo_button.tooltip_text = "この窓で変えた人材の項目を、ひとつ前に戻します（Ctrl+Z）。"
+	_redo_button = _button(actions, "やり直す", &"StrategyPersonRedo", _change_history.bind(true))
+	_redo_button.tooltip_text = "元に戻した変更をやり直します（Ctrl+Y）。"
 	_notice = _label(details, "")
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_notice.custom_minimum_size.y = 42
@@ -273,7 +285,7 @@ func _refresh_filter_message() -> void:
 # 旧作の初期兵数が通常の補充上限を超えていても、開いて減らさない。
 func _show_draft() -> void:
 	_form.visible = not _draft.is_empty()
-	_apply_button.visible = _form.visible
+	_apply_button.visible = _form.visible and _index < 0
 	if _draft.is_empty():
 		_loaded_draft.clear()
 		_update_state()
@@ -333,6 +345,7 @@ func _change_initial_skill(enabled: bool, id: String) -> void:
 		skills.erase(id)
 	_draft.skills = skills
 	_update_troop_limit()
+	_commit(["skills"], "")
 	_update_state()
 
 
@@ -359,15 +372,143 @@ func _update_base_choices() -> void:
 	_cost_label.visible = _cost.visible
 
 
+# 作った人材の勢力を変えた時は、今の拠点がその勢力の物でなければ、その勢力の最初の拠点へ移す
+# （すぐ作品に入るので、拠点が空のままにならないようにする）。拠点の無い勢力は選べない。
 func _choose_faction(index: int) -> void:
-	_draft.faction = _faction.get_item_metadata(index)
+	var faction: String = _faction.get_item_metadata(index)
+	if _index >= 0 and not faction.is_empty():
+		var choices: Array = document.data.bases.filter(func(b: Dictionary) -> bool: return b.get("owner", "") == faction)
+		if choices.is_empty():
+			_show_draft()
+			_notice.text = "その勢力には拠点がありません。戦略地図で拠点に持ち主を指定してから選んでください。"
+			return
+		if not choices.any(func(b: Dictionary) -> bool: return b.id == _draft.get("base", "")):
+			_draft.base = choices[0].id
+	_draft.faction = faction
 	_update_base_choices()
+	_commit(["faction", "base"], "")
 	_update_state()
 
 
 func _choose_base(index: int) -> void:
 	_draft.base = _base.get_item_metadata(index)
+	_commit(["base"], "")
 	_update_state()
+
+
+# 作った人材なら、変えた項目をすぐ作品に入れて履歴に残す。下書き（新しい人材）では何もしない。
+# merge が前の変更と同じ項目なら、続けて打った文字や数字を 1 つの変更にまとめる。
+func _commit(keys: Array, merge: String) -> void:
+	if _index < 0 or _index >= document.data.persons.size():
+		return
+	var saved: Dictionary = document.data.persons[_index]
+	var changes := {}
+	for key: String in keys:
+		var after: Variant = _draft.get(key)
+		if key == "name":
+			if String(after).strip_edges().is_empty():
+				continue  # 空の名前は作品に入れない（入力欄の下で知らせる）
+			after = String(after).strip_edges()
+		var before: Variant = saved.get(key)
+		if before == after:
+			continue
+		changes[key] = [_copy(before), _copy(after)]
+		_set_key(saved, key, after)
+		_loaded_draft[key] = _copy(_draft.get(key))
+	if changes.is_empty():
+		return
+	var last: Dictionary = _undo.back() if not _undo.is_empty() else {}
+	if not merge.is_empty() and last.get("merge", "") == merge and last.get("id", "") == saved.id and changes.size() == 1 and changes.has(merge):
+		last.changes[merge][1] = changes[merge][1]
+	else:
+		_undo.append({"id": saved.id, "changes": changes, "merge": merge})
+		if _undo.size() > HISTORY_LIMIT:
+			_undo.pop_front()
+	_redo.clear()
+	if changes.has("name"):
+		_refresh_list()
+	edited.emit()
+
+
+# 入力欄から離れたら、次に同じ欄へ打った物は別の変更にする。
+func _end_merge() -> void:
+	if not _undo.is_empty():
+		_undo.back().merge = ""
+
+
+static func _copy(value: Variant) -> Variant:
+	return value.duplicate(true) if value is Array or value is Dictionary else value
+
+
+static func _set_key(person: Dictionary, key: String, value: Variant) -> void:
+	if value == null:
+		person.erase(key)
+	else:
+		person[key] = _copy(value)
+
+
+func _person_index(id: String) -> int:
+	for i in document.data.persons.size():
+		if document.data.persons[i].get("id", "") == id:
+			return i
+	return -1
+
+
+# 元に戻す（forward = false）・やり直す（true）。下書きを書いている間は使わない。
+func _change_history(forward: bool) -> void:
+	var source := _redo if forward else _undo
+	if source.is_empty():
+		return
+	if _index < 0 and not _draft.is_empty():
+		_notice.text = "新しい人材の下書きを「追加」するか「下書きをやめる」と、元に戻すが使えます。"
+		return
+	var entry: Dictionary = source.back()
+	var show_index := -1
+	if entry.get("kind", "") == "add":
+		var at := int(entry.index)
+		if forward:
+			if _person_index(String(entry.person.id)) >= 0:
+				_notice.text = "同じIDの人材がいるため、やり直せません。"
+				return
+			at = mini(at, document.data.persons.size())
+			document.data.persons.insert(at, _copy(entry.person))
+			show_index = at
+		else:
+			if at >= document.data.persons.size() or document.data.persons[at].get("id", "") != entry.person.id:
+				_notice.text = "追加した人材が見つからないため、元に戻せません。"
+				return
+			entry.person = _copy(document.data.persons[at])
+			document.data.persons.remove_at(at)
+			show_index = mini(at, document.data.persons.size() - 1)
+	else:
+		var at := _person_index(String(entry.id))
+		if at < 0:
+			_notice.text = "その人材が見つからないため、元に戻せません。"
+			return
+		var person: Dictionary = document.data.persons[at]
+		for key: String in entry.changes:
+			_set_key(person, key, entry.changes[key][1 if forward else 0])
+		show_index = at
+	source.pop_back()
+	entry.merge = ""
+	(_undo if forward else _redo).append(entry)
+	edited.emit()
+	_load_person(show_index)
+	_refresh_list()
+	_notice.text = "やり直しました。" if forward else "元に戻しました。"
+
+
+func _input(event: InputEvent) -> void:
+	if not visible or not (event is InputEventKey) or not event.pressed or event.echo or not event.is_command_or_control_pressed():
+		return
+	if event.keycode not in [KEY_Z, KEY_Y]:
+		return
+	# 文字を打っている欄では、その欄の取り消しを使う（打ち直した文字はすぐ作品に入る）。
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus is LineEdit or focus is TextEdit:
+		return
+	_change_history(event.keycode == KEY_Y or event.shift_pressed)
+	get_viewport().set_input_as_handled()
 
 
 func _id_exists(candidate: String) -> bool:
@@ -397,9 +538,9 @@ func _problem() -> String:
 	return ""
 
 
-# 画面に読み込んだ値からの差だけを未適用として示す。
+# 新規・複製の下書きだけ、登録する前に別の操作へ進むか確認する。
 func _has_pending() -> bool:
-	return _draft != _loaded_draft
+	return _index < 0 and _draft != _loaded_draft
 
 
 func _update_state() -> void:
@@ -407,6 +548,8 @@ func _update_state() -> void:
 	_apply_button.disabled = not _notice.text.is_empty()
 	_combat_skill_button.disabled = _index < 0
 	_combat_skill_button.tooltip_text = "人材を追加すると技を割り当てられます。" if _index < 0 else "この人材を選んだ状態で戦闘の技を開きます。"
+	_undo_button.disabled = _undo.is_empty()
+	_redo_button.disabled = _redo.is_empty()
 	if _has_pending():
 		title = "人材　＊未適用"
 		_apply_button.add_theme_color_override("font_color", Color("#ffdf93"))
@@ -520,6 +663,8 @@ func _apply() -> void:
 		_index = document.data.persons.size()
 		document.data.persons.append(_draft.duplicate(true))
 		_restore_index = -1
+		_undo.append({"kind": "add", "person": _draft.duplicate(true), "index": _index, "merge": ""})
+		_redo.clear()
 	else:
 		# 技や装備など、別の制作画面が変えた値を以前の写しで戻さない。
 		var saved: Dictionary = document.data.persons[_index]
@@ -550,7 +695,9 @@ func _line(title: String, field_name: StringName, key: String) -> LineEdit:
 	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	field.text_changed.connect(func(value: String):
 		_draft[key] = value
+		_commit([key], key)
 		_update_state())
+	field.focus_exited.connect(_end_merge)
 	_form.add_child(field)
 	return field
 
@@ -563,7 +710,9 @@ func _number(field_name: StringName, key: String, minimum := 0.0) -> SpinBox:
 	field.min_value = minimum
 	field.value_changed.connect(func(value: float):
 		_draft[key] = int(value)
+		_commit([key], key)
 		_update_state())
+	field.get_line_edit().focus_exited.connect(_end_merge)
 	_form.add_child(field)
 	return field
 

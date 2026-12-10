@@ -22,10 +22,11 @@ func _run() -> void:
 	root.add_child(editor)
 	await process_frame
 	_press(editor, "新規")
+	_press(editor, "見本の島で始める")
 	if not _check(_press(editor, "作品の検査…"), "戦略地図から作品の検査を開く"):
 		_finish()
 		return
-	var dialog := _dialog(editor)
+	var dialog := _inspection(editor)
 	var list := _list(dialog)
 	_check(list.item_count > 0 and editor.doc.data.bases.is_empty(), "空の作品では試遊に必要な作業を案内する")
 	_close(dialog)
@@ -56,7 +57,7 @@ func _run() -> void:
 	await process_frame
 	var original := JSON.stringify(editor.doc.data)
 	_press(editor, "作品の検査…")
-	dialog = _dialog(editor)
+	dialog = _inspection(editor)
 	list = _list(dialog)
 	_check(_issue(list, "base", TARGET_BASE) >= 0 and _issue(list, "faction", "red") >= 0
 		and _issue(list, "person", "escort") >= 0 and _issue(list, "event", story.id, battle_id) >= 0,
@@ -66,7 +67,7 @@ func _run() -> void:
 	if not capture.is_empty() and DisplayServer.get_name() != "headless":
 		await process_frame
 		await RenderingServer.frame_post_draw
-		dialog.get_texture().get_image().save_png(capture)
+		root.get_texture().get_image().save_png(capture)
 
 	if not _jump(dialog, _issue(list, "base", TARGET_BASE)):
 		_finish()
@@ -87,7 +88,7 @@ func _run() -> void:
 	map_dialog.file_selected.emit(Loader.battle_map_path(old_map))
 	await process_frame
 	_press(editor, "作品の検査…")
-	dialog = _dialog(editor)
+	dialog = _inspection(editor)
 	list = _list(dialog)
 	_check(_issue(list, "base", TARGET_BASE) < 0, "地図の場所を修正すると、再検査でその項目が消える")
 	if not _jump(dialog, _issue(list, "faction", "red")):
@@ -102,7 +103,7 @@ func _run() -> void:
 	_close(faction_editor)
 	await process_frame
 	_press(editor, "作品の検査…")
-	dialog = _dialog(editor)
+	dialog = _inspection(editor)
 	list = _list(dialog)
 	_check(_issue(list, "faction", "red") < 0, "本拠地を直すと問題が消える")
 	if not _jump(dialog, _issue(list, "person", "escort")):
@@ -118,7 +119,7 @@ func _run() -> void:
 	_close(people)
 	await process_frame
 	_press(editor, "作品の検査…")
-	dialog = _dialog(editor)
+	dialog = _inspection(editor)
 	list = _list(dialog)
 	_check(_issue(list, "person", "escort") < 0, "初期配置を直すと問題が消える")
 	if not _jump(dialog, _issue(list, "roster", "escort")):
@@ -133,7 +134,7 @@ func _run() -> void:
 	_close(roster)
 	await process_frame
 	_press(editor, "作品の検査…")
-	dialog = _dialog(editor)
+	dialog = _inspection(editor)
 	list = _list(dialog)
 	_check(_issue(list, "roster", "escort") < 0, "配属を直すと問題が消える")
 	if not _jump(dialog, _issue(list, "skill", "escort")):
@@ -146,7 +147,7 @@ func _run() -> void:
 	_close(skill)
 	await process_frame
 	_press(editor, "作品の検査…")
-	dialog = _dialog(editor)
+	dialog = _inspection(editor)
 	list = _list(dialog)
 	_check(_issue(list, "skill", "escort") < 0, "技の割り当てを直すと問題が消える")
 	if not _jump(dialog, _issue(list, "event", story.id, battle_id)):
@@ -162,7 +163,7 @@ func _run() -> void:
 	_press(event_editor, "地図に戻る")
 	await process_frame
 	_press(editor, "作品の検査…")
-	dialog = _dialog(editor)
+	dialog = _inspection(editor)
 	list = _list(dialog)
 	_check(list.item_count == 0, "該当する参照を直すと検査の一覧が空になる")
 	_close(dialog)
@@ -179,7 +180,11 @@ func _dialog(parent: Node) -> AcceptDialog:
 	return parent.get_child(parent.get_child_count() - 1) as AcceptDialog
 
 
-func _list(dialog: AcceptDialog) -> ItemList:
+func _inspection(editor: Control) -> Control:
+	return editor.find_child("StrategyProjectInspectDock", true, false) as Control
+
+
+func _list(dialog: Node) -> ItemList:
 	return dialog.find_child("StrategyProjectIssues", true, false) as ItemList
 
 
@@ -198,7 +203,7 @@ func _issue(list: ItemList, route: String, id: String, node := "") -> int:
 	return -1
 
 
-func _jump(dialog: AcceptDialog, index: int) -> bool:
+func _jump(dialog: Node, index: int) -> bool:
 	if not _check(index >= 0, "修正先の行がある"):
 		return false
 	var list := _list(dialog)
@@ -239,8 +244,11 @@ func _press(parent: Node, title: String) -> bool:
 	return preload("res://tests/strategy_menu_test_input.gd").press_item(parent, title)
 
 
-func _close(dialog: AcceptDialog) -> void:
-	dialog.get_ok_button().pressed.emit()
+func _close(dialog: Node) -> void:
+	if dialog is AcceptDialog:
+		dialog.get_ok_button().pressed.emit()
+	else:
+		_press(dialog, "閉じる")
 
 
 func _check(ok: bool, title: String) -> bool:
