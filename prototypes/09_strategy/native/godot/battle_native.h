@@ -12,6 +12,7 @@
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <godot_cpp/variant/string.hpp>
 #include <godot_cpp/variant/vector2.hpp>
 
@@ -152,6 +153,7 @@ public:
 	bool set_unit_type_homing_child_effect(int type, int def);
 	PackedFloat32Array get_homing_impact_splashes() const;
 	PackedFloat32Array get_piercing_shots() const;
+	bool supports_piercing_rehit() const { return true; }
 	PackedFloat32Array get_instant_beams() const;
 	PackedInt32Array preview_beam_hits(Vector2 origin, Vector2 end, float width,
 			const PackedVector2Array &targets, float target_radius) const;
@@ -163,9 +165,12 @@ public:
 	bool supports_projectile_particle_launches() const { return true; }
 	PackedFloat32Array get_heal_events() const;
 	PackedFloat32Array get_area_bursts() const;
+	PackedVector3Array get_arc_shots() const;
+	bool supports_arc_drop() const { return true; }
 	PackedFloat32Array get_area_impacts() const;
 	PackedFloat32Array get_area_burst_pulses() const;
 	PackedFloat32Array get_ground_fields() const;
+	bool supports_orbiting_field() const { return true; }
 	PackedInt32Array get_summon_sources() const;
 	PackedFloat32Array get_summon_casts() const;
 	PackedVector2Array get_facings() const;

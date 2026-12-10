@@ -21,3 +21,15 @@ static func press_item(editor: Node, caption: String, prefix := false) -> bool:
 				popup.id_pressed.emit(popup.get_item_id(index))
 				return true
 	return false
+
+
+# 「新規」の背景選択を押す。作品が切り替わる前の排他窓を残さない。
+static func start_blank_world(editor: Node) -> bool:
+	var dialog := editor.find_child("StrategyNewMapBackground", true, false) as AcceptDialog
+	if dialog == null or not dialog.visible:
+		return false
+	for button: Button in dialog.find_children("*", "Button", true, false):
+		if button.text == "白紙で始める" and not button.disabled and button.is_visible_in_tree():
+			button.pressed.emit()
+			return true
+	return false

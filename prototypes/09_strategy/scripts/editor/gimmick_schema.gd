@@ -302,7 +302,8 @@ static func fields(type: String) -> Array:
 				{"key": "object", "label": "名前付きの物（個別に変える場合）", "kind": "choice", "choices": "named_objects"},
 				{"key": "area", "label": "区域（物の指定が空のとき）", "kind": "choice", "choices": "named_areas"},
 				{"key": "from", "label": "変更前の素材で絞る", "kind": "choice", "choices": "object_materials"},
-				{"key": "to", "label": "変更後の素材", "kind": "choice", "choices": "object_materials"}]
+				{"key": "to", "label": "変更後の素材", "kind": "choice", "choices": "object_materials"},
+				{"key": "result_signal", "label": "差し替え成功時に章へ返す合図", "kind": "result_signal"}]
 		"hazard":
 			return [{"key": "t0", "label": "始まり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.0333333333333333},
 				{"key": "t1", "label": "終わり（秒）", "kind": "number", "min": 0, "max": 9999, "step": 0.0333333333333333},

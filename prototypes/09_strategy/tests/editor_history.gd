@@ -42,13 +42,13 @@ func _initialize() -> void:
 	check("記録が1件", ed.history.undo_count(), 1)
 	check("記録の名前は道具の名前", ed.history.undo_label(), ed.tools[1].title)
 	check("元に戻すボタンが押せる", ed.undo_button.disabled, false)
-	check("元に戻すボタンの説明", ed.undo_button.tooltip_text, "元に戻す：" + ed.tools[1].title)
+	check("元に戻すボタンの説明", ed.undo_button.tooltip_text, "元に戻す：" + ed.tools[1].title + "（Ctrl+Z）")
 	check("保存していない印", ed.dirty, true)
 
 	# 元に戻す・やり直し（ed.undo() / ed.redo()）
 	ed.undo()
 	check("元に戻すと高さが戻る", ed.map.heights[i], h0)
-	check("やり直しボタンの説明", ed.redo_button.tooltip_text, "やり直し：" + ed.tools[1].title)
+	check("やり直しボタンの説明", ed.redo_button.tooltip_text, "やり直し：" + ed.tools[1].title + "（Ctrl+Y）")
 	ed.redo()
 	check("やり直すと高さが戻る", ed.map.heights[i], h1)
 
