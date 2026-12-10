@@ -57,6 +57,7 @@ var _battle_map_return: Button
 var _project_issues: ProjectInspector.IssuePanel
 # 終了の呼び出し。試験で差し替える（空なら get_tree().quit()）。
 var quit_action := Callable()
+const CONFIRM_GROUP := &"strategy_confirm_dialog"
 var _quit_dialog: ConfirmationDialog
 
 
@@ -1537,10 +1538,22 @@ func _notification(what: int) -> void:
 func _request_quit() -> void:
 	if is_instance_valid(_quit_dialog):
 		return
-	if _dirty or not _repair_previous.is_empty():
+	if _needs_quit_confirm():
 		_show_quit_confirm()
 	else:
 		_quit_app()
+
+
+func _needs_quit_confirm() -> bool:
+	return _dirty or not _repair_previous.is_empty() or _has_pending_person_draft()
+
+
+# 人材窓の、まだ作品へ入れていない下書き（新規・複製）。窓の判定を再利用する。
+func _has_pending_person_draft() -> bool:
+	for child in get_children():
+		if child.has_method("_has_pending") and not child.is_queued_for_deletion() and child._has_pending():
+			return true
+	return false
 
 
 func _quit_app() -> void:
@@ -1551,8 +1564,15 @@ func _quit_app() -> void:
 
 
 func _show_quit_confirm() -> void:
+	# 開いている［閉じる］等の確認窓は、この確認に一本化する（二重に出さない）。
+	for child in get_children():
+		if child.is_in_group(CONFIRM_GROUP):
+			child.hide()
+			child.queue_free()
 	var dialog := ConfirmationDialog.new()
 	dialog.name = "StrategyQuitConfirm"
+	# 人材窓など別の exclusive な窓が開いていても出せるよう、非 exclusive にする。
+	dialog.exclusive = false
 	dialog.dialog_text = "保存していない変更があります。終了しますか？"
 	dialog.ok_button_text = "捨てて終了"
 	dialog.cancel_button_text = "やめる"
@@ -1571,8 +1591,8 @@ func _quit_custom_action(action_name: StringName, dialog: ConfirmationDialog) ->
 	if action_name != &"save":
 		return
 	_save(_path)
-	if _dirty or not _repair_previous.is_empty():
-		return  # 保存できなかった時は終了せず、確認を閉じて状況を見せる
+	if _needs_quit_confirm():
+		return  # 保存できなかった時（や人材の下書きが残る時）は終了せず、確認窓は開いたまま。再度選べる
 	dialog.queue_free()
 	_quit_app()
 
@@ -1589,6 +1609,7 @@ func _close() -> void:
 
 func _confirm(title: String, callback: Callable) -> void:
 	var dialog := ConfirmationDialog.new()
+	dialog.add_to_group(CONFIRM_GROUP)
 	dialog.dialog_text = title
 	dialog.confirmed.connect(callback)
 	dialog.confirmed.connect(dialog.queue_free)

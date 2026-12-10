@@ -78,6 +78,57 @@ func _run() -> void:
 	_dialog(editor).canceled.emit()
 	await process_frame
 	_check(events.edit_state.is_dirty() and is_instance_valid(events), "取り消しでイベント編集も保持")
+	events.edit_state.other_dirty = false
+	# 保存して終了が失敗（書けない場所）: 終了せず、確認窓は開いたまま
+	var good_path: String = editor._path
+	editor._path = "user://no_such_dir/x.json"
+	editor.mark_dirty()
+	before = quits
+	editor.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	await process_frame
+	_dialog(editor).custom_action.emit(&"save")
+	await process_frame
+	_check(quits == before and _dialog(editor) != null and _dialog(editor).visible and editor._dirty, "保存失敗なら終了せず確認窓は開いたまま")
+	_dialog(editor).canceled.emit()
+	await process_frame
+	editor._path = good_path
+	# 人材窓が開いたまま（exclusive）でも確認が操作できる
+	editor._save(good_path)
+	editor._open_people()
+	await process_frame
+	var people_win := editor.get_children().filter(func(c): return c.has_method("_has_pending"))[0] as Window
+	_check(people_win.visible and people_win.exclusive, "人材窓は exclusive で開く")
+	editor.mark_dirty()
+	editor.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	await process_frame
+	var qd := _dialog(editor)
+	_check(qd != null and qd.visible and not qd.exclusive and people_win.visible and quits == before, "人材窓が開いていても確認が出る（人材窓は閉じない）")
+	qd.canceled.emit()
+	await process_frame
+	# 人材の下書き（未反映）: 保存済みでも確認
+	editor._save(good_path)
+	people_win._begin_draft()
+	people_win._draft.name = "下書き中"
+	await process_frame
+	_check(not editor._dirty and people_win._has_pending(), "下書きあり・保存済み")
+	editor.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	await process_frame
+	_check(quits == before and _dialog(editor) != null, "人材の下書きがあれば確認が出る")
+	_dialog(editor).canceled.emit()
+	await process_frame
+	people_win.hide()
+	people_win.queue_free()
+	await process_frame
+	# [閉じる]の確認中に閉じる要求: 確認は一本化
+	editor.mark_dirty()
+	editor._close()
+	await process_frame
+	var closes: Array = editor.get_children().filter(func(c): return c is ConfirmationDialog and c.is_in_group("strategy_confirm_dialog") and not c.is_queued_for_deletion())
+	_check(closes.size() == 1, "閉じる確認が出る")
+	editor.notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	await process_frame
+	closes = editor.get_children().filter(func(c): return c is ConfirmationDialog and not c.is_queued_for_deletion())
+	_check(closes.size() == 1 and closes[0].name == "StrategyQuitConfirm", "閉じる確認中の終了要求は終了確認に一本化")
 	editor.queue_free()
 	await process_frame
 	_check(auto_accept_quit, "エディターが消えたら自動終了へ戻る")
