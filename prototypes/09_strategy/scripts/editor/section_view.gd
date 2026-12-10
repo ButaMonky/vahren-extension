@@ -128,6 +128,7 @@ var _padding_label := Label.new()
 var _point_slider:=preload("number_slider.gd").new()
 var _point_input := _point_slider.formatted_input()
 var _input_cell := UNSET
+var _cursor_pos := Vector2(-1, -1)
 
 
 # 押したボタンが、そのまま今の断面の向きを示す。
@@ -331,6 +332,7 @@ func handle_section_key(key: InputEventKey, cell: Vector2i) -> bool:
 func _choose_grip(next: String) -> void:
 	finish_drag()
 	grip = next
+	update_cursor()
 	queue_redraw()
 
 
@@ -765,6 +767,40 @@ func _notification(what: int) -> void:
 
 # 断面の上だけでホイールを受け取り、地図の倍率はそのまま保つ。
 func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouse:
+		_cursor_pos = event.position
+	_gui_input_body(event)
+	if event is InputEventMouse:
+		update_cursor()
+
+
+# 乗せた所と今の道具で、押したら何が起きるかをカーソルの形で見せる（docs/editor-cursor-rules.md）。
+# 押したときの判定（_occupied_plot_index・範囲の中か）と同じ関数を使う。
+func cursor_shape_at(pos: Vector2) -> Control.CursorShape:
+	if _panning_plot:
+		return Control.CURSOR_DRAG
+	if _dragging:
+		return Control.CURSOR_CROSS if _action == "draw" else Control.CURSOR_DRAG
+	var k := _occupied_plot_index(pos)
+	if k < 0:
+		return Control.CURSOR_ARROW
+	match grip:
+		"draw":
+			return Control.CURSOR_CROSS
+		"pull":
+			return Control.CURSOR_VSIZE
+		"range":
+			if _selected.x >= 0 and k >= _selected.x and k <= _selected.y:
+				return Control.CURSOR_VSIZE
+			return Control.CURSOR_HSIZE
+	return Control.CURSOR_ARROW
+
+
+func update_cursor() -> void:
+	mouse_default_cursor_shape = cursor_shape_at(_cursor_pos)
+
+
+func _gui_input_body(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_MIDDLE:
 			if event.pressed:
@@ -939,6 +975,7 @@ func finish_drag() -> void:
 		_close_edit("断面で動かす")
 		_action = ""
 		queue_redraw()
+	update_cursor()
 
 
 # つかんだ位置か、下見を表示する位置を断面の番号で返す。

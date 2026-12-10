@@ -1,0 +1,39 @@
+{
+	"format": "vahren-texture",
+	"version": 1,
+	"name": "アニメ風のフレア",
+	"note": "虹の輪とキラキラ、光芒。",
+	"size": [
+		960,
+		540
+	],
+	"filters": [
+		{
+			"type": "fill",
+			"properties": {
+				"color": "#3a5a78ff"
+			}
+		},
+		{
+			"type": "lens_flare",
+			"properties": {
+				"center_x": 55,
+				"center_y": 40,
+				"rays": 14,
+				"ray_length": 45,
+				"ray_width": 0.7,
+				"core": 10,
+				"streak": 90,
+				"ghosts": 3,
+				"ghost_size": 7,
+				"halo_radius": 48,
+				"halo_width": 9,
+				"sparkles": 24,
+				"color": "#fff8e0ff",
+				"streak_color": "#ffffffff",
+				"intensity": 130,
+				"seed": 4
+			}
+		}
+	]
+}
