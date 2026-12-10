@@ -17,6 +17,14 @@ func setup(workbench, maker_page = null) -> void:
 	set_model(workbench.object_palette)
 
 
+func palette_key() -> String:
+	return "object"
+
+
+func tile_height() -> float:
+	return OBJECT_TILE.y
+
+
 func _definitions() -> Dictionary:
 	if maker != null: return maker._definitions
 	return wb.editor.map.object_defs if wb.editor.map != null else {}
