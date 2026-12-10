@@ -40,11 +40,17 @@ static func is_inside(path: String, root: String, ignore_case: bool) -> bool:
 	return p == r or p.begins_with(r + "/")
 
 
-static func is_bundled(path: String) -> bool:
+# exported=true（書き出し版）では globalize_path("res://") が exe のフォルダー等を返しうるので、
+# res:// 表記だけを同梱とみなし、絶対パスの判定はしない。
+# 限界：シンボリックリンク経由の別名は判定しない（対象外）。
+static func is_bundled(path: String, exported: bool = not OS.has_feature("editor")) -> bool:
 	if path.is_empty() or path.strip_edges().begins_with("user://"):
 		return false
+	var text := path.strip_edges().replace("\\", "/")
+	if exported:
+		return text.begins_with("res://")
 	var ignore_case := OS.get_name() == "Windows" or OS.get_name() == "macOS"
 	var absolute := path.strip_edges()
-	if absolute.replace("\\", "/").begins_with("res://"):
-		absolute = ProjectSettings.globalize_path(absolute.replace("\\", "/"))
+	if text.begins_with("res://"):
+		absolute = ProjectSettings.globalize_path(text)
 	return is_inside(absolute, ProjectSettings.globalize_path("res://"), ignore_case)

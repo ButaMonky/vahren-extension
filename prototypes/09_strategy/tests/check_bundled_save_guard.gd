@@ -39,6 +39,92 @@ func _guarded(editor: Node, path: String, label: String) -> void:
 	_check(editor._dirty, "%s: 未保存のまま" % label)
 
 
+func _file_dialog_shown(editor: Node) -> bool:
+	var shown := false
+	for child in editor.get_children():
+		if child is FileDialog and child.visible:
+			shown = true
+			child.hide()
+			child.queue_free()
+	return shown
+
+
+var quits := 0
+
+
+func _count_quit() -> void:
+	quits += 1
+
+
+func _quit_dialog(editor: Node) -> ConfirmationDialog:
+	return editor.get_node_or_null("StrategyQuitConfirm") as ConfirmationDialog
+
+
+# 保存競合を起こす：開いた後に外部でファイルを書き換える。
+func _external_update(path: String) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(FileAccess.get_file_as_string(path) + "\n")
+	f.close()
+
+
+func _quit_and_conflict(editor: Node) -> void:
+	editor.quit_action = _count_quit
+	var before := FileAccess.get_sha256(SAMPLE)
+	# (a) 同梱見本で［保存して終了］
+	editor._set_document(SAMPLE)
+	editor.doc.data.bases[0].name = "終了試験"
+	editor.mark_dirty()
+	editor._request_quit()
+	await process_frame
+	_check(_quit_dialog(editor) != null, "見本: 終了確認が出る")
+	editor._quit_custom_action(&"save", _quit_dialog(editor))
+	await process_frame
+	_check(_file_dialog_shown(editor), "(a) 見本の保存して終了は別名保存へ")
+	_check(quits == 0, "(a) 終了しない")
+	_check(FileAccess.get_sha256(SAMPLE) == before, "(a) 見本ハッシュ不変")
+	# (b) 同梱見本で保存競合 → このまま上書き
+	editor._set_document(SAMPLE)
+	editor._disk_hash = "stale"
+	editor.doc.data.bases[0].name = "競合試験"
+	editor.mark_dirty()
+	editor._save(SAMPLE)
+	await process_frame
+	var conflict := editor.get_node_or_null("StrategySaveConflict") as ConfirmationDialog
+	_check(conflict != null, "(b) 競合確認が出る")
+	if conflict != null:
+		editor._conflict_overwrite(&"overwrite", conflict, SAMPLE)
+		await process_frame
+	_check(_file_dialog_shown(editor), "(b) 見本の上書きは別名保存へ")
+	_check(FileAccess.get_sha256(SAMPLE) == before, "(b) 見本ハッシュ不変")
+	# 利用者が明示した別名保存（同名）は従来どおり競合確認から上書きできる
+	# (c) ユーザー作品：保存して終了／競合で上書き
+	var data_doc = Doc.new()
+	data_doc.open(SAMPLE)
+	data_doc.save(USER_PATH)
+	editor._conflict_dialog = null
+	editor._set_document(USER_PATH)
+	editor.doc.data.bases[0].name = "作品終了"
+	editor.mark_dirty()
+	editor._request_quit()
+	await process_frame
+	editor._quit_custom_action(&"save", _quit_dialog(editor))
+	await process_frame
+	_check(quits == 1 and not editor._dirty, "(c) 作品は保存して終了")
+	var again = Doc.new()
+	again.open(USER_PATH)
+	_check(again.data.bases[0].name == "作品終了", "(c) 作品が保存された")
+	_external_update(USER_PATH)
+	editor.doc.data.bases[0].name = "作品競合"
+	editor.mark_dirty()
+	editor._save(USER_PATH)
+	await process_frame
+	conflict = editor.get_node_or_null("StrategySaveConflict") as ConfirmationDialog
+	_check(conflict != null, "(c) 作品でも競合確認")
+	if conflict != null:
+		editor._conflict_overwrite(&"overwrite", conflict, USER_PATH)
+	_check(not editor._dirty and not _file_dialog_shown(editor), "(c) 作品は競合でも上書き可")
+
+
 func _run() -> void:
 	# 関数単体（Windows 表記は Linux でも文字列として試験）
 	var win_root := "C:\\Work\\Proj\\prototypes\\09_strategy\\"
@@ -89,6 +175,13 @@ func _run() -> void:
 	editor._quick_save()
 	await process_frame
 	_check(not editor._dirty, "別名保存後は通常保存")
+	await _quit_and_conflict(editor)
+	# (d) 書き出し版想定：res:// 表記のみ同梱。絶対パスは判定しない
+	_check(Guard.is_bundled(SAMPLE, true), "書き出し版: res:// は同梱")
+	_check(Guard.is_bundled("res:\\data\\x.json".replace("res:\\", "res://").replace("\\", "/"), true), "書き出し版: res:// 変換後")
+	_check(not Guard.is_bundled(abs_sample, true), "書き出し版: 絶対パスは判定しない")
+	_check(not Guard.is_bundled(USER_PATH, true), "書き出し版: user:// は対象外")
+	_check(Guard.is_bundled(abs_sample, false), "編集版: 絶対パスも同梱")
 	DirAccess.remove_absolute(TMP_PATH)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(USER_PATH))
 	print("結果: 成功 %d / 失敗 %d" % [passed, failed])

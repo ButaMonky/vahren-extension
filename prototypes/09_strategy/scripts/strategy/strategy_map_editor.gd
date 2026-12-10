@@ -1173,6 +1173,12 @@ func _commit_focused_number() -> void:
 
 func _quick_save() -> void:
 	_commit_focused_number()
+	_save_in_place()
+
+
+# 通常保存（保存先＝いま開いているファイル）。同梱の見本は上書きせず別名保存へ回す。
+# 利用者がファイル窓で明示した別名保存は _save(path, true) を使い、ここを通らない。
+func _save_in_place() -> void:
 	if _path.is_empty() or BundledPath.is_bundled(_path) or not _repair_previous.is_empty():
 		_show_file(true)
 		return
@@ -1381,7 +1387,7 @@ func _show_file(save: bool) -> void:
 		dialog.hide()
 		dialog.queue_free()
 		if save:
-			_save(path)
+			_save(path, true)
 		else:
 			_load(path))
 	dialog.canceled.connect(dialog.queue_free)
@@ -1507,14 +1513,14 @@ func _file_hash(path: String) -> String:
 
 
 # 開いた／前回保存した後に、保存先が別の経路で変わっていたら確認する（#1267）。
-func _save(path: String) -> void:
+func _save(path: String, explicit: bool = false) -> void:
 	if path == _path and not _disk_hash.is_empty() and _file_hash(path) != _disk_hash:
-		_show_save_conflict(path)
+		_show_save_conflict(path, explicit)
 		return
 	_write_save(path)
 
 
-func _show_save_conflict(path: String) -> void:
+func _show_save_conflict(path: String, explicit: bool = false) -> void:
 	if is_instance_valid(_conflict_dialog):
 		return
 	var dialog := ConfirmationDialog.new()
@@ -1525,7 +1531,7 @@ func _show_save_conflict(path: String) -> void:
 	dialog.cancel_button_text = "やめる"
 	dialog.add_button("このまま上書き", false, "overwrite")
 	dialog.confirmed.connect(_show_file.bind(true))
-	dialog.custom_action.connect(_conflict_overwrite.bind(dialog, path))
+	dialog.custom_action.connect(_conflict_overwrite.bind(dialog, path, explicit))
 	dialog.confirmed.connect(dialog.queue_free)
 	dialog.canceled.connect(dialog.queue_free)
 	_conflict_dialog = dialog
@@ -1533,11 +1539,14 @@ func _show_save_conflict(path: String) -> void:
 	dialog.popup_centered()
 
 
-func _conflict_overwrite(action_name: StringName, dialog: ConfirmationDialog, path: String) -> void:
+func _conflict_overwrite(action_name: StringName, dialog: ConfirmationDialog, path: String, explicit: bool = false) -> void:
 	if action_name != &"overwrite":
 		return
 	dialog.hide()
 	dialog.queue_free()
+	if not explicit and BundledPath.is_bundled(path):
+		_show_file(true)  # 同梱の見本は上書きしない
+		return
 	_write_save(path)
 
 
@@ -1651,6 +1660,12 @@ func _show_quit_confirm() -> void:
 
 func _quit_custom_action(action_name: StringName, dialog: ConfirmationDialog) -> void:
 	if action_name != &"save":
+		return
+	if BundledPath.is_bundled(_path):
+		# 同梱の見本は上書きしない。確認窓は閉じて別名保存へ（保存できても終了はしない）
+		dialog.hide()
+		dialog.queue_free()
+		_show_file(true)
 		return
 	_save(_path)
 	if _needs_quit_confirm():
