@@ -271,9 +271,63 @@ def write_vpd(path):
     path.write_bytes("\r\n".join(lines).encode("cp932"))
 
 
+def write_vmd(path):
+    """試験用の動き：左腕を 0→30 フレームで下ろす（0〜15 はまっすぐ、15〜30 はゆっくり始まる曲線）、
+    センターを 0→30 で上へ、表情「あ」0→1、20 フレームで左足ＩＫを切る、カメラ 2 つと光 2 つ。"""
+    def sj(s, n):
+        b = s.encode("cp932")[:n]
+        return b + b"\x00" * (n - len(b))
+
+    def interp(curves):
+        # curves: [(x1,y1,x2,y2)] × 4（X, Y, Z, 回転）。最初の 16 バイトに 4 バイトおき、残りは 0。
+        raw = bytearray(64)
+        for c, (x1, y1, x2, y2) in enumerate(curves):
+            raw[c], raw[4 + c], raw[8 + c], raw[12 + c] = x1, y1, x2, y2
+        return bytes(raw)
+
+    linear = [(20, 20, 107, 107)] * 4
+    ease_in = [(127, 0, 127, 127)] * 4  # ゆっくり始まる
+    a = math.radians(-60)
+    q_down = (0, 0, math.sin(a / 2), math.cos(a / 2))
+    q_half = (0, 0, math.sin(a / 4), math.cos(a / 4))
+    bones = [
+        ("左腕", 0, (0, 0, 0), (0, 0, 0, 1), linear),
+        ("左腕", 15, (0, 0, 0), q_half, linear),
+        ("左腕", 30, (0, 0, 0), q_down, ease_in),
+        ("センター", 0, (0, 0, 0), (0, 0, 0, 1), linear),
+        ("センター", 30, (0, 3, 0), (0, 0, 0, 1), linear),
+        ("左足ＩＫ", 0, (0, 2, -1), (0, 0, 0, 1), linear),
+    ]
+    out = bytearray(b"Vocaloid Motion Data 0002".ljust(30, b"\x00")) + sj("箱人形", 20)
+    out += struct.pack("<I", len(bones))
+    for name, frame, pos, rot, curves in bones:
+        out += sj(name, 15) + struct.pack("<I3f4f", frame, *pos, *rot) + interp(curves)
+    morphs = [("あ", 0, 0.0), ("あ", 30, 1.0)]
+    out += struct.pack("<I", len(morphs))
+    for name, frame, w in morphs:
+        out += sj(name, 15) + struct.pack("<If", frame, w)
+    cams = [(0, -30.0, (0, 10, 0), (0, 0, 0), 30), (30, -30.0, (0, 10, 0), (0, math.radians(90), 0), 40)]
+    out += struct.pack("<I", len(cams))
+    for frame, dist, interest, rot, fov in cams:
+        out += struct.pack("<If3f3f", frame, dist, *interest, *rot) + bytes([20, 107, 20, 107] * 6) + struct.pack("<IB", fov, 0)
+    lights = [(0, (0.6, 0.6, 0.6), (-0.5, -1.0, 0.5)), (30, (1.0, 0.4, 0.2), (0.5, -1.0, 0.5))]
+    out += struct.pack("<I", len(lights))
+    for frame, color, direction in lights:
+        out += struct.pack("<I3f3f", frame, *color, *direction)
+    out += struct.pack("<I", 0)  # セルフ影
+    iks = [(0, 1, [("左足ＩＫ", 1), ("右足ＩＫ", 1)]), (20, 1, [("左足ＩＫ", 0)])]
+    out += struct.pack("<I", len(iks))
+    for frame, show, entries in iks:
+        out += struct.pack("<IBI", frame, show, len(entries))
+        for name, on in entries:
+            out += sj(name, 20) + struct.pack("<B", on)
+    path.write_bytes(out)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     v, i = write_pmx(OUT / "box_doll.pmx")
     write_pmd(OUT / "box_doll.pmd")
     write_vpd(OUT / "box_doll_pose.vpd")
+    write_vmd(OUT / "box_doll_motion.vmd")
     print("PMX: 頂点 %d、面の番号 %d" % (v, i))
