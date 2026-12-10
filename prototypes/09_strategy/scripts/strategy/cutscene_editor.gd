@@ -1605,8 +1605,11 @@ func _refresh_markers() -> void:
 	_marker_list.clear()
 	for index: int in order:
 		var marker: Dictionary = markers[index]
-		_marker_list.add_item("%.3f秒　%s" % [float(marker.time), marker.name])
+		# #1203：止まるクリック待ちと、通り過ぎる目印を文字で見分ける（色だけに頼らない）。
+		var stop: bool = marker.get("kind") == Clock.KIND_STOP
+		_marker_list.add_item("%.3f秒　%s　%s" % [float(marker.time), "［止まる・クリック待ち］" if stop else "［通過］", marker.name])
 		var row := _marker_list.item_count - 1
+		_marker_list.set_item_tooltip(row, "再生がここで止まり、クリックを待ちます。" if stop else "再生は止まらずに通り過ぎます（目印だけ）。")
 		_marker_list.set_item_metadata(row, index)
 		if index == _marker_index:
 			_marker_list.select(row)
