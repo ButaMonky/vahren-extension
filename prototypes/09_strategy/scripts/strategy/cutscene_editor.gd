@@ -129,6 +129,7 @@ var _track_picker: OptionButton
 var _track_up: Button
 var _track_down: Button
 var _track_split: Button
+var _reveal_band: Button  # #1220
 var _trim_start: Button   # #1221：選んだ帯の開始を再生位置へ
 var _trim_end: Button     # #1221：選んだ帯の終了を再生位置へ
 var _motion_edit_button: Button
@@ -1062,9 +1063,9 @@ func _ready() -> void:
 	bar.add_child(_kinds)
 	_button(bar, "トラックを足す", func(): add_track(String(_kinds.get_selected_metadata()))).name = "StoryTrackAdd"
 	# #1213：再生位置から短い字幕を足す（普通の「トラックを足す」は全尺のまま）。
-	var short := _button(bar, "＋ ここから字幕", add_short_caption)
+	var short := _button(bar, "＋字幕", add_short_caption)
 	short.name = "StoryShortCaptionAdd"
-	short.tooltip_text = "再生位置から%.0f秒の字幕の帯を足します（場面の最後を越える分は短くします）。" % SHORT_CAPTION_LENGTH
+	short.tooltip_text = "＋ ここから字幕：再生位置から%.0f秒の字幕の帯を足します（場面の最後を越える分は短くします）。" % SHORT_CAPTION_LENGTH
 	_composition_status = Label.new()
 	_composition_status.name = "StoryCompositionStatus"
 	_composition_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1173,6 +1174,10 @@ func _ready() -> void:
 	var fit := _button(views, "全体", func() -> void: _timeline.fit_view())
 	fit.name = &"StoryTimelineFit"
 	fit.tooltip_text = "時間軸の横の表示を、場面の最初から最後までに戻します。再生位置・選択・編集は変わりません。"
+	# #1220：選んでいる帯の行が縦のスクロールの外にあるときだけ、その行が見える所まで送る。
+	_reveal_band = _button(views, "選択へ", reveal_selected_band)
+	_reveal_band.name = &"StoryRevealSelected"
+	_reveal_band.tooltip_text = "選んでいる帯の行が見えるところまで、タイムラインを縦に送ります。選択・再生位置・編集は変わりません。"
 	_track_status = Label.new()
 	_track_status.name = &"StoryTrackStatus"
 	_track_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1891,6 +1896,29 @@ func add_track(kind: String, insert_at := -1) -> void:
 	_changed("トラックを追加（%s）" % Cuts.KINDS[kind], before)
 
 
+# #1220：選んでいる帯（主選択）の行を、タイムラインの縦の表示範囲に入れる。見えていれば動かさない。
+func reveal_selected_band() -> bool:
+	if _display != 0 or selected < 0 or selected >= shot.get("tracks", []).size():
+		return false
+	var row := -1
+	for i in _timeline.rows.size():
+		var item: Dictionary = _timeline.rows[i]
+		if int(item.track) == selected and String(item.prop).is_empty():
+			row = i
+			break
+	if row < 0:
+		return false
+	var top: float = _timeline.HEADER + row * _timeline.ROW
+	var bottom: float = top + _timeline.ROW
+	var view := float(_timeline_scroll.scroll_vertical)
+	var height := _timeline_scroll.size.y
+	if top < view + _timeline.HEADER:
+		_timeline_scroll.scroll_vertical = int(maxf(0.0, top - _timeline.HEADER))
+	elif bottom > view + height:
+		_timeline_scroll.scroll_vertical = int(ceilf(bottom - height))
+	return true
+
+
 # #1213：再生位置から既定の長さ（最後を越えるなら最後まで）の字幕を足し、選ぶ。再生位置は動かさない。
 func add_short_caption() -> void:
 	if shot.is_empty():
@@ -2239,6 +2267,8 @@ func _sync_split_button() -> void:
 	elif time < float(track.start) + TRACK_MIN_LENGTH - 0.000001 or time > float(track.end) - TRACK_MIN_LENGTH + 0.000001:
 		reason = "再生位置を帯の中に置き、左右に0.01秒以上残してください。"
 	_action_state(_track_split, reason, "選んだ帯を再生位置で前後に分けます。")
+	if _reveal_band != null:
+		_reveal_band.disabled = track.is_empty() or _display != 0
 	var trim_reason := reason
 	if trim_reason.is_empty() and track.get("locked", false):
 		trim_reason = "鍵をかけた帯は切り詰められません。"
