@@ -300,17 +300,24 @@ func build_options(box: VBoxContainer) -> void:
 		lr.add_child(lift_on)
 		var lift_val = preload("number_slider.gd").new()
 		lift_val.name = "ObjectLift"
-		lift_val.min_value = 1
+		lift_val.min_value = 0
 		lift_val.max_value = 200
-		lift_val.value = editor.place_lift if editor.place_lift > 0 else (def_lift if def_lift > 0 else 30)
-		lift_val.suffix = "（%d px）" % int(lift_val.value * 2)
+		# 浮かせない時は 0 と「地面に置く」を出す（使わない値を見せて浮くと思わせない、#814）。
+		lift_val.value = (editor.place_lift if editor.place_lift > 0 else def_lift) if lift_on.button_pressed else 0
 		lift_val.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		lift_val.editable = lift_on.button_pressed
 		lr.add_child(lift_val)
+		var show_suffix := func() -> void:
+			lift_val.suffix = "（%d px）" % int(lift_val.value * 2) if lift_on.button_pressed else "（地面に置く）"
+		show_suffix.call()
 		var apply_lift := func() -> void:
+			if lift_on.button_pressed and lift_val.value < 1:
+				lift_val.set_value_no_signal(def_lift if def_lift > 0 else 30)
+			elif not lift_on.button_pressed:
+				lift_val.set_value_no_signal(0)
 			editor.place_lift = int(lift_val.value) if lift_on.button_pressed else 0
 			lift_val.editable = lift_on.button_pressed
-			lift_val.suffix = "（%d px）" % int(lift_val.value * 2)
+			show_suffix.call()
 		lift_on.toggled.connect(func(_on: bool) -> void: apply_lift.call())
 		lift_val.value_changed.connect(func(_v: float) -> void: apply_lift.call())
 		box.add_child(lr)

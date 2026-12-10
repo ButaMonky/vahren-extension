@@ -593,6 +593,9 @@ func _draw_section() -> void:
 	if map.in_bounds(marker): _marks.draw_polyline(_rect_points(Rect2i(marker,Vector2i.ONE)),Color.WHITE,2)
 
 
+var deploy_labels := preload("deploy_labels.gd").new()
+
+
 func _draw_markers() -> void:
 	for place in map.points:
 		var p := project_ground(map.points[place])
@@ -614,4 +617,4 @@ func _draw_markers() -> void:
 	for deploy in map.deploy:
 		var outline := _rect_points(deploy.rect)
 		_marks.draw_polyline(outline,Color(.7,.8,1,.8),1.5)
-		_marks.draw_string(_font,outline[0]+Vector2(3,13),deploy.name,HORIZONTAL_ALIGNMENT_LEFT,-1,13,Color(.7,.8,1))
+	deploy_labels.draw(editor, self, _marks)

@@ -106,7 +106,7 @@ func _repair_list(editor: Control) -> ItemList:
 
 # 最初に両方の行を照合し、取り消しても前の編集を失わないことを確かめる。
 func _check_cancel(editor: Control, broken: String) -> bool:
-	if not _check(_press(editor, "新規") and _menu_item(editor, "ファイル", "作品の設定…"),
+	if not _check(_start_strategy_test_work(editor) and _menu_item(editor, "ファイル", "作品の設定…"),
 			"修復前の作品の設定を開く"):
 		return false
 	var settings := _last_dialog(editor)

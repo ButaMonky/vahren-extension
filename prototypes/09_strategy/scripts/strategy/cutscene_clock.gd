@@ -1,6 +1,8 @@
 # 演出の再生位置と、待っている間も進む経過時間を計算する。
 extends RefCounted
 
+const Message := preload("cutscene_message.gd")
+
 const KIND_LABEL := "label"
 const KIND_STOP := "stop"
 const DEFAULT_WAIT := 1.0
@@ -31,6 +33,59 @@ class State:
 		return state
 
 
+# 粒が生まれた時刻を変換する。待ちの累計をフレームごとに一度だけ作る。
+class BirthTimeline:
+	var _origin: float
+	var _stops := PackedFloat64Array()
+	var _waits := PackedFloat64Array()
+	var _arrivals := PackedFloat64Array()
+	var _departures := PackedFloat64Array()
+	var _wait_sums := PackedFloat64Array([0.0])
+
+	# 入れ子の台本時刻に対し、親の停止点を含む経過時間を扱う。
+	func _init(clock: Dictionary) -> void:
+		_origin = float(clock.get("origin", 0.0))
+		var stops: PackedFloat64Array = clock.get("stops", PackedFloat64Array())
+		var waits: PackedFloat64Array = clock.get("waits", PackedFloat64Array())
+		var total := 0.0
+		for i in mini(stops.size(), waits.size()):
+			var wait := waits[i]
+			if wait == 0.0:
+				continue
+			var stop := stops[i]
+			_stops.append(stop)
+			_waits.append(wait)
+			_arrivals.append(stop + total)
+			total += wait
+			_departures.append(stop + total)
+			_wait_sums.append(total)
+
+	# 停止点のちょうど上では、クリックを待ち始めた瞬間に変換する。
+	func elapsed_on_arrival(local_time: float) -> float:
+		var parent_time := local_time + _origin
+		return parent_time + _wait_sums[_stops.bsearch(parent_time)]
+
+	# 停止点のちょうど上では、記録されている待ち時間も足す。
+	func elapsed_after_wait(local_time: float) -> float:
+		var parent_time := local_time + _origin
+		return parent_time + _wait_sums[_stops.bsearch(parent_time, false)]
+
+	# 待ちの中の時刻を停止点へ戻す。解除の瞬間も同じ停止点にいる。
+	func local_at_elapsed(elapsed: float) -> float:
+		var prior := _arrivals.bsearch(elapsed, false)
+		if prior > 0 and elapsed <= _departures[prior - 1]:
+			return _stops[prior - 1] - _origin
+		return elapsed - _wait_sums[prior] - _origin
+
+
+	# 同じ台本時刻で再描画を省けるかを、そこで既に終えた待ちと原点で判定する。
+	func completed_wait_signature(local_time: float) -> Array:
+		var prior := _stops.bsearch(local_time + _origin)
+		if prior == 0:
+			return [_origin]
+		return [_origin, _stops.slice(0, prior), _waits.slice(0, prior)]
+
+
 static func stop_markers(shot: Dictionary) -> Array:
 	var markers: Array = shot.get("markers", []).filter(
 		func(marker: Dictionary) -> bool: return marker.get("kind") == KIND_STOP)
@@ -38,9 +93,30 @@ static func stop_markers(shot: Dictionary) -> Array:
 	return markers
 
 
+# 作者の目印と台詞の待ちを同じ再生位置にまとめる。台詞から作った印は保存しない。
+static func effective_stops(shot: Dictionary, text_speed := 1.0) -> Array:
+	var markers := stop_markers(shot)
+	for track: Dictionary in shot.get("tracks", []):
+		if track.kind != Message.KIND:
+			continue
+		var rows: Array = track.get("lines", [])
+		for index in rows.size():
+			if rows[index].get("wait", "click") == "click":
+				markers.append({"time": Message.stop_time(track, index, text_speed), "kind": KIND_STOP,
+					"message": track.id, "line": rows[index].id})
+	markers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.time < b.time)
+	var unique: Array = []
+	for marker: Dictionary in markers:
+		if unique.is_empty() or float(unique.back().time) != float(marker.time):
+			unique.append(marker)
+		else:
+			unique[-1] = unique.back().merged(marker, true)
+	return unique
+
+
 static func stop_times(shot: Dictionary) -> PackedFloat64Array:
 	var times := PackedFloat64Array()
-	for marker: Dictionary in stop_markers(shot):
+	for marker: Dictionary in effective_stops(shot):
 		times.append(float(marker.time))
 	return times
 
