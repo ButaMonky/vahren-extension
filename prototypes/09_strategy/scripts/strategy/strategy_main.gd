@@ -889,7 +889,8 @@ func _unhandled_input(e: InputEvent) -> void:
 				_on_button("end")
 		KEY_F5:
 			if core != null and Bridge.save_game(QUICK_SLOT):
-				core.add_log("（すばやくセーブしました：スロット %d）" % QUICK_SLOT)
+				core.add_log(("（試遊用の枠にすばやくセーブしました：スロット %d。通常プレイのセーブは変わりません）" if Bridge.trial_play
+					else "（すばやくセーブしました：スロット %d）") % QUICK_SLOT)
 				_refresh()
 		KEY_F9:
 			if core != null and FileAccess.file_exists(Bridge.save_path(QUICK_SLOT)):
@@ -1088,7 +1089,8 @@ func _start_catalog_scenario(game_id: String, choice: Dictionary) -> void:
 		_button(vb, "タイトルへ戻る", _open_entry_title)
 		_finish_dialog(vb)
 		return
-	# 標準のセーブは元の形式で、標準のシナリオを埋め込まない。
+	# 標準のセーブは元の形式で、標準のシナリオを埋め込まない。ゲームの一覧から選んだ作品は試遊ではない。
+	Bridge.trial_play = false
 	_workshop_scenario = {} if game_id == "standard" and choice.id == "standard" else scenario
 	_workshop_portable_work = portable
 	Bridge.game_scenario_id = choice.id if registered else ""
@@ -1162,6 +1164,7 @@ func _open_title() -> void:
 	_button(vb, "「返し潮の灯台」を遊ぶ", _open_builtin_story_file.bind(RETURNING_TIDE_CAMPAIGN))
 	if not _workshop_scenario.is_empty():
 		_button(vb, "標準のシナリオへ", func():
+			Bridge.trial_play = false
 			_workshop_scenario = {}
 			_workshop_portable_work = {}
 			_open_title())
@@ -1187,6 +1190,7 @@ func _open_builtin_story_file(path: String) -> void:
 
 # ゲームに入っている作品に、直前に開いた持ち運び情報を引き継がない。
 func _open_builtin_story(scenario: Dictionary) -> void:
+	Bridge.trial_play = false
 	_workshop_scenario = scenario
 	_workshop_portable_work = {}
 	_open_title()
@@ -1203,6 +1207,7 @@ func _open_strategy_workshop(from_launcher := false) -> void:
 	workshop.play_requested.connect(func(data: Dictionary):
 		_workshop_scenario = data
 		_workshop_portable_work = workshop.portable_work
+		Bridge.trial_play = true  # #1275：試遊の保存は試遊用の枠へ
 		workshop.queue_free()
 		_open_title())
 	add_child(workshop)
@@ -1989,6 +1994,8 @@ func _system_item(id: String) -> void:
 
 func _open_slots(saving: bool, from_title := false) -> void:
 	var vb := _open_dialog("セーブ" if saving else "ロード", 900, true)
+	if Bridge.trial_play:
+		_label(vb, "試遊用の保存枠です。通常プレイのセーブとは別に置かれます。", 16, Color(0.95, 0.8, 0.45)).name = "TrialSaveNote"
 	for i in SLOTS:
 		var slot := i
 		var info: String = Bridge.save_info(i)

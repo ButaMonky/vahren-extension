@@ -29,6 +29,9 @@ const SETTINGS_PATH := "user://settings.cfg"
 const SAVE_DIR := "user://saves"
 const EXAMPLES_SAVE_DIR := "user://example_saves"
 const REGISTERED_SAVE_DIR := "user://game_saves"
+# #1275：制作の「試遊」で保存した記録は、通常プレイの枠と分けて置く。
+const TRIAL_SAVE_DIR := "user://trial_saves"
+var trial_play := false
 
 
 func _ready() -> void:
@@ -91,6 +94,7 @@ func select_game_profile(id: String) -> bool:
 			return false
 	if game_profile != id:
 		game_scenario_id = ""
+	trial_play = false
 	game_profile = id
 	return true
 
@@ -99,6 +103,8 @@ func save_path(slot: int) -> String:
 	var directory := EXAMPLES_SAVE_DIR if game_profile == "examples" else SAVE_DIR
 	if GameCatalog.Portable.valid_game_id(game_profile):
 		directory = REGISTERED_SAVE_DIR.path_join(game_profile)
+	if trial_play:
+		directory = TRIAL_SAVE_DIR.path_join("standard" if game_profile.is_empty() else game_profile)
 	return directory.path_join("slot_%d.json" % slot)
 
 
