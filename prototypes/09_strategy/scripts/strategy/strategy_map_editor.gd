@@ -1132,7 +1132,17 @@ func _options(title: String, items: Dictionary, value: String, change: Callable)
 
 
 # 上書き保存。保存先がない・同梱の見本（res://）・修復中は、名前を付けて保存にする。
+# 入力中（Enter前）の数値欄を確定してから保存する。画面に見えている値と保存内容を合わせる（#1271）。
+# 数式として読めない文字は SpinBox が値を変えないので、不正値は確定されない。
+func _commit_focused_number() -> void:
+	var owner := get_viewport().gui_get_focus_owner() if is_inside_tree() else null
+	var field := owner.get_parent() as SpinBox if owner is LineEdit else null
+	if field != null and field.get_line_edit() == owner:
+		field.apply()
+
+
 func _quick_save() -> void:
+	_commit_focused_number()
 	if _path.is_empty() or _path.begins_with("res://") or not _repair_previous.is_empty():
 		_show_file(true)
 		return
@@ -1145,6 +1155,7 @@ func _shortcut_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key != null and key.pressed and not key.echo and key.ctrl_pressed and key.keycode == KEY_S:
 		if key.shift_pressed:
+			_commit_focused_number()
 			_choose_file(true)
 		else:
 			_quick_save()
