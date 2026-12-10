@@ -3672,7 +3672,7 @@ func _message(s: String) -> void:
 func open_data_window(tab := -1) -> void:
 	if is_instance_valid(data_window):
 		if tab >= 0: data_window.get_node("Tabs").current_tab = tab
-		data_window.popup_centered()
+		_popup_data_window()
 		return
 	data_window = AcceptDialog.new()
 	data_window.title = "データ"
@@ -3684,13 +3684,29 @@ func open_data_window(tab := -1) -> void:
 		var panel = panel_script.new()
 		panel.editor = self
 		if panel_script == PANELS[0]: _map_panel = panel
+		# 中身が長いタブはタブの中でスクロールし、窓の高さを中身に合わせて伸ばさない（#772）。
+		var scroll := ScrollContainer.new()
+		scroll.name = panel.title
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		tabs.add_child(scroll)
 		var box := VBoxContainer.new()
-		box.name = panel.title
-		tabs.add_child(box)
+		box.name = "Content"
+		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(box)
 		panel.build(box)
 	_ui.add_child(data_window)
 	if tab >= 0: tabs.current_tab = tab
-	data_window.popup_centered()
+	_popup_data_window()
+
+
+# 画面の 85% までの大きさで真ん中に開く。OK ボタンが画面の外に出ないようにする（#772）。
+func _popup_data_window() -> void:
+	var screen := get_viewport().get_visible_rect().size
+	var limit := Vector2i((screen * 0.85).floor())
+	data_window.max_size = limit
+	data_window.popup_centered_clamped(Vector2i(960, 720), 0.85)
+	data_window.size = data_window.size.min(limit)
+	data_window.position = Vector2i(((screen - Vector2(data_window.size)) * 0.5).floor())
 
 
 # 高さモードのメニューとショートカットを同じ操作に結び付ける。
