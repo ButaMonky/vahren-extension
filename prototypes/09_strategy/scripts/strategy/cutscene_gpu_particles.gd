@@ -53,7 +53,7 @@ const DEFAULTS := {
 	"opacity": 100.0, "opacity_random": 0.0, "opacity_over_life": [],
 	"rotation": 0.0, "rotation_random": 0.0, "spin": 0.0, "spin_random": 0.0, "spin_over_life": [],
 	"color_mode": "start", "color": "#ffffffff", "color_random": 0.0, "gradient": [], "random_gradient": [], "use_source_color": true,
-	"blend": 0.0, "blend_over_life": [], "stretch": 0.0,
+	"blend": 0.0, "blend_over_life": [], "stretch": 0.0, "transfer": "normal",
 	# 環境の力（Environment）
 	"gravity": 0.0, "air_resistance": 0.0, "wind_angle": 90.0, "wind": 0.0, "drift_x": 0.0, "drift_y": 0.0,
 	"turbulence": {},
@@ -80,6 +80,25 @@ const MEANDER_DEFAULTS := {"direction": 0.0, "speed": 0.0, "frequency": 1.0}
 # shutter_phase 開き始め（-90 と 180 で、そのコマを真ん中に前後へぶれる）、fps 1 秒のコマ数。
 const BLUR_DEFAULTS := {"samples": 1, "shutter_angle": 180.0, "shutter_phase": -90.0, "fps": 30.0}
 const MAX_BLUR_SAMPLES := 16
+# 粒どうしの重ね方（AE の Transfer Mode）。normal はふつう／加算（blend で混ぜる）。
+const TRANSFERS := ["normal", "screen", "lighten"]
+# 粒だけの描き先から色を戻す（スクリーン：1 − 掛けた値、比較（明）：足した値 ÷ 濃さ の 1/8 乗 ÷ 2.8、濃さは別の描き先）。
+const RESOLVE_CODE := """
+shader_type canvas_item;
+render_mode blend_premul_alpha;
+uniform int transfer = 1;
+uniform sampler2D coverage : filter_nearest;
+void fragment() {
+	vec4 b = texture(TEXTURE, UV);
+	if (transfer == 1) {
+		COLOR = clamp(1.0 - b, 0.0, 1.0);
+	} else {
+		float a = texture(coverage, UV).a;
+		vec3 c = clamp(pow(max(b.rgb, vec3(0.0)) / max(a, 1e-4), vec3(1.0 / 8.0)) / 2.8, 0.0, 1.0);
+		COLOR = vec4(c * a, a);
+	}
+}
+"""
 # 寿命の曲線が無い時の値。
 const CURVE_DEFAULTS := {"size_over_life": 1.0, "opacity_over_life": 1.0, "velocity_over_life": 1.0, "blend_over_life": 0.0, "spin_over_life": 0.0}
 
@@ -90,6 +109,12 @@ var _instance: MultiMeshInstance2D
 var _material: ShaderMaterial
 var _blur: Array[ShaderMaterial] = []  # 動きのぶれの 2 回目以降の描き（同じ粒を時刻をずらして描く）
 var _blur_offsets := PackedFloat32Array()
+var _surface: SubViewport  # スクリーン・比較（明）のときの、粒だけの描き先
+var _coverage: SubViewport  # 比較（明）のときの、濃さだけの描き先
+var _coverage_mats: Array[ShaderMaterial] = []
+var _resolve: Sprite2D
+static var _screen_shader: Shader
+static var _resolve_shader: Shader
 var _wipe_material: ShaderMaterial
 var _image_size := Vector2.ZERO
 var _births: Array = []
@@ -226,15 +251,116 @@ func _build(births: Array, texture: Texture2D) -> void:
 	_instance = MultiMeshInstance2D.new()
 	_instance.multimesh = multimesh
 	_material = ShaderMaterial.new()
-	_material.shader = SHADER
+	var transfer := maxi(TRANSFERS.find(String(config.get("transfer", "normal"))), 0)
+	_material.shader = _screen_variant() if transfer == 1 else SHADER
+	_material.set_shader_parameter("transfer", transfer)
 	_instance.material = _material
-	add_child(_instance)
+	_build_surface(transfer)
+	if _surface != null:
+		_surface.add_child(_instance)
+	else:
+		add_child(_instance)
 	_apply_uniforms(texture)
 	var data_image := Image.create_from_data(DATA_WIDTH, rows, false, Image.FORMAT_RGBAF, data.to_byte_array())
 	_material.set_shader_parameter("data", ImageTexture.create_from_image(data_image))
 	_material.set_shader_parameter("data_width", DATA_WIDTH)
 	_build_blur(multimesh)
+	if _coverage != null:
+		# 比較（明）の濃さ：同じ粒を、ずらした時刻ごとに濃さだけの描き先へも描く。
+		for m: ShaderMaterial in [_material] + _blur:
+			var pass_instance := MultiMeshInstance2D.new()
+			pass_instance.multimesh = multimesh
+			var cm: ShaderMaterial = m.duplicate()
+			cm.set_shader_parameter("transfer", 3)
+			pass_instance.material = cm
+			_coverage.add_child(pass_instance)
+			_coverage_mats.append(cm)
 	set_time(0.0)
+
+
+# スクリーンは掛け算で重ねる形のシェーダー（ほかは同じ）。
+static func _screen_variant() -> Shader:
+	if _screen_shader == null:
+		_screen_shader = Shader.new()
+		_screen_shader.code = SHADER.code.replace("render_mode blend_premul_alpha;", "render_mode blend_mul;")
+	return _screen_shader
+
+
+# スクリーン・比較（明）：粒だけを別の描き先に描き、色を戻して元の場所へ重ねる。
+func _build_surface(transfer: int) -> void:
+	if _surface != null:
+		_surface.queue_free()
+		_surface = null
+	if _resolve != null:
+		_resolve.queue_free()
+		_resolve = null
+	if _coverage != null:
+		_coverage.queue_free()
+		_coverage = null
+	_coverage_mats.clear()
+	if transfer == 0:
+		return
+	_surface = SubViewport.new()
+	_surface.name = "TransferSurface"
+	_surface.transparent_bg = true
+	_surface.use_hdr_2d = true  # 比較（明）は 8 乗した小さな値を足すので、細かい数で持つ
+	_surface.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(_surface)
+	if transfer == 1:
+		var white := ColorRect.new()
+		white.color = Color.WHITE
+		white.position = Vector2(-1, -1)
+		white.size = Vector2(1, 1)
+		white.name = "White"
+		var paper := CanvasLayer.new()  # 描き先の動かし方に関係なく、全体を白にする
+		paper.layer = -1
+		paper.add_child(white)
+		_surface.add_child(paper)
+	if _resolve_shader == null:
+		_resolve_shader = Shader.new()
+		_resolve_shader.code = RESOLVE_CODE
+	_resolve = Sprite2D.new()
+	_resolve.name = "TransferResolve"
+	_resolve.centered = false
+	_resolve.texture = _surface.get_texture()
+	var m := ShaderMaterial.new()
+	m.shader = _resolve_shader
+	m.set_shader_parameter("transfer", transfer)
+	if transfer == 2:
+		_coverage = SubViewport.new()
+		_coverage.name = "CoverageSurface"
+		_coverage.transparent_bg = true
+		_coverage.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		add_child(_coverage)
+		m.set_shader_parameter("coverage", _coverage.get_texture())
+	_resolve.material = m
+	add_child(_resolve)
+	set_notify_transform(true)
+	_fit_surface()
+
+
+# 描き先を、今描いている画面と同じ大きさ・同じ動かし方にそろえる（粒の位置がずれないように）。
+func _fit_surface() -> void:
+	if _surface == null or not is_inside_tree():
+		return
+	var size := Vector2i(get_viewport().get_visible_rect().size)
+	if _surface.size != size:
+		_surface.size = size
+	for child in _surface.get_children():
+		if child is CanvasLayer and child.get_child_count() > 0:
+			(child.get_child(0) as ColorRect).size = Vector2(size) + Vector2(2, 2)
+	var xf := get_global_transform_with_canvas()
+	_surface.canvas_transform = xf
+	if _coverage != null:
+		if _coverage.size != size:
+			_coverage.size = size
+		_coverage.canvas_transform = xf
+	_resolve.transform = xf.affine_inverse()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_ENTER_TREE or what == NOTIFICATION_TRANSFORM_CHANGED:
+		_fit_surface()
 
 
 # 動きのぶれ：同じ粒の表を使う描きを足し、それぞれ少しずつずらした時刻で描く。
@@ -288,10 +414,13 @@ static func merged(settings: Dictionary) -> Dictionary:
 
 
 func set_time(t: float) -> void:
+	_fit_surface()
 	if _material != null:
 		_material.set_shader_parameter("time", t + (_blur_offsets[0] if not _blur_offsets.is_empty() else 0.0))
 		for i in _blur.size():
 			_blur[i].set_shader_parameter("time", t + _blur_offsets[i + 1])
+		for i in _coverage_mats.size():
+			_coverage_mats[i].set_shader_parameter("time", t + _blur_offsets[i])
 	if _children != null:
 		_children.set_time(t)
 	if _wipe_material != null:
@@ -307,7 +436,7 @@ func prepared_count() -> int:
 func set_band_opacity(value: float) -> void:
 	if _material != null:
 		_material.set_shader_parameter("band_opacity", value)
-		for m in _blur:
+		for m in _blur + _coverage_mats:
 			m.set_shader_parameter("band_opacity", value)
 	if _children != null:
 		_children.set_band_opacity(value)
@@ -1206,6 +1335,8 @@ static func validate(settings: Variant) -> String:
 		return "壁の向きは %s のどれかです。" % ", ".join(WALL_SIDES)
 	if not _num(full.walls.left, -100000.0, 100000.0) or not _num(full.walls.right, -100000.0, 100000.0) or float(full.walls.left) >= float(full.walls.right):
 		return "壁は 左 < 右 の位置で指定してください。"
+	if not TRANSFERS.has(full.transfer):
+		return "粒どうしの重ね方は %s のどれかです。" % ", ".join(TRANSFERS)
 	if not _num(full.motion_blur.samples, 1.0, MAX_BLUR_SAMPLES) or float(full.motion_blur.samples) != floorf(float(full.motion_blur.samples)) \
 			or not _num(full.motion_blur.shutter_angle, 0.0, 720.0) or not _num(full.motion_blur.shutter_phase, -360.0, 360.0) \
 			or not _num(full.motion_blur.fps, 1.0, 240.0):
