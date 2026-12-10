@@ -54,6 +54,18 @@ uniform float floor_y = 0.0;
 uniform float bounce = 0.5;
 uniform float bounce_random = 0.0;
 uniform float friction = 0.1;
+// 壁（局所の x、縦の面）。mode は床と同じ。sides：1 左・2 右・3 両方。
+uniform int wall_mode = 0;
+uniform int wall_sides = 3;
+uniform float wall_left = -200.0;
+uniform float wall_right = 200.0;
+uniform float wall_bounce = 0.5;
+uniform float wall_bounce_random = 0.0;
+uniform float wall_friction = 0.1;
+// うろつき（Meander）：粒ごとに進む向きと速さを雑音で気ままに変える。時刻を戻しても同じ形（生まれてからの時間の式）。
+uniform float meander_direction = 0.0;  // 向きを変える幅（度）
+uniform float meander_speed = 0.0;      // 速さを変える幅（0〜1）
+uniform float meander_frequency = 1.0;  // 変わる速さ（毎秒）
 
 // 見た目
 uniform float size = 4.0;
@@ -156,56 +168,142 @@ float travelled(float age, float life) {
 	return sum;
 }
 
-// 床で跳ねる（重力が下向きで、空気抵抗が無い時は式で解ける）。返すのは [位置, 速さ, 消えたか]。
-vec4 floor_motion(vec2 p0, vec2 v0, float age, uint id, out bool dead) {
+// 面に着くまでの時間：c + b τ + a τ² = 0（c ≤ 0 の側から面へ向かう）。着かなければ -1。
+float time_to_plane(float c, float b, float a) {
+	if (c > 0.0) {
+		return -1.0;
+	}
+	if (abs(a) > 1e-5) {
+		float d = b * b - 4.0 * a * c;
+		if (d < 0.0) {
+			return -1.0;
+		}
+		float s = sqrt(d);
+		float r1 = (-b - s) / (2.0 * a);
+		float r2 = (-b + s) / (2.0 * a);
+		float lo = min(r1, r2);
+		float hi = max(r1, r2);
+		return lo > 1e-4 ? lo : (hi > 1e-4 ? hi : -1.0);
+	}
+	if (abs(b) > 1e-5) {
+		float r = -c / b;
+		return r > 1e-4 ? r : -1.0;
+	}
+	return -1.0;
+}
+
+float wall_clamp(float x) {
+	if (wall_mode > 0) {
+		if ((wall_sides & 1) != 0) {
+			x = max(x, wall_left);
+		}
+		if ((wall_sides & 2) != 0) {
+			x = min(x, wall_right);
+		}
+	}
+	return x;
+}
+
+// 床と壁で跳ねる（空気抵抗が無い時は式で解ける）。一番早く当たる面を順に解く。返すのは [位置, 速さ]。
+// 壁にすべる・跳ねる力が尽きた後は、壁に沿って落ちる（横の力を受けない）。
+vec4 collide_motion(vec2 p0, vec2 v0, float age, uint id, out bool dead) {
 	dead = false;
-	vec2 g = gravity;
 	vec2 p = p0;
 	vec2 v = v0;
 	float t = age;
+	bool on_wall = false;
 	for (int i = 0; i < 12; i++) {
-		// 床に着くまでの時間：p.y + v.y τ + ½ g.y τ² = floor_y
-		float a = 0.5 * g.y;
-		float b = v.y;
-		float c = p.y - floor_y;
+		vec2 g = vec2(on_wall ? 0.0 : gravity.x, gravity.y);
 		float hit = -1.0;
-		if (abs(a) > 1e-5) {
-			float d = b * b - 4.0 * a * c;
-			if (d >= 0.0) {
-				float s = sqrt(d);
-				float r1 = (-b - s) / (2.0 * a);
-				float r2 = (-b + s) / (2.0 * a);
-				float lo = min(r1, r2);
-				float hi = max(r1, r2);
-				hit = lo > 1e-4 ? lo : (hi > 1e-4 ? hi : -1.0);
+		int plane = 0;  // 1 床・2 左の壁・3 右の壁
+		if (floor_mode > 0) {
+			float h = time_to_plane(p.y - floor_y, v.y, 0.5 * g.y);
+			if (h >= 0.0) {
+				hit = h;
+				plane = 1;
 			}
-		} else if (abs(b) > 1e-5) {
-			hit = -c / b;
 		}
-		if (hit < 0.0 || hit >= t || c > 0.0) {
+		if (wall_mode > 0 && !on_wall) {
+			if ((wall_sides & 1) != 0) {
+				float h = time_to_plane(wall_left - p.x, -v.x, -0.5 * g.x);
+				if (h >= 0.0 && (hit < 0.0 || h < hit)) {
+					hit = h;
+					plane = 2;
+				}
+			}
+			if ((wall_sides & 2) != 0) {
+				float h = time_to_plane(p.x - wall_right, v.x, 0.5 * g.x);
+				if (h >= 0.0 && (hit < 0.0 || h < hit)) {
+					hit = h;
+					plane = 3;
+				}
+			}
+		}
+		if (hit < 0.0 || hit >= t) {
 			return vec4(p + v * t + 0.5 * g * t * t, v + g * t);
 		}
 		p += v * hit + 0.5 * g * hit * hit;
 		v += g * hit;
 		t -= hit;
-		p.y = floor_y;
-		if (floor_mode == 4) {
-			dead = true;
-			return vec4(p, 0.0, 0.0);
-		}
-		if (floor_mode == 3) {
-			return vec4(p, 0.0, 0.0);
-		}
-		float e = floor_mode == 2 ? 0.0 : bounce * (1.0 + bounce_random * (hash(id + uint(i) * 97u) * 2.0 - 1.0));
-		v = vec2(v.x * (1.0 - friction), -v.y * e);
-		if (abs(v.y) < 5.0) {
-			// 跳ねる力が小さくなったら、床をすべる（摩擦でだんだん止まる）。
-			float k = friction > 0.0 ? friction * 10.0 : 0.0;
-			float travel = k > 0.0 ? (1.0 - exp(-k * t)) / k : t;
-			return vec4(p.x + v.x * travel, floor_y, v.x * exp(-k * t), 0.0);
+		uint salt = id + uint(i) * 97u;
+		if (plane == 1) {
+			p.y = floor_y;
+			if (floor_mode == 4) {
+				dead = true;
+				return vec4(p, 0.0, 0.0);
+			}
+			if (floor_mode == 3) {
+				return vec4(p, 0.0, 0.0);
+			}
+			float e = floor_mode == 2 ? 0.0 : bounce * (1.0 + bounce_random * (hash(salt) * 2.0 - 1.0));
+			v = vec2(v.x * (1.0 - friction), -v.y * e);
+			if (abs(v.y) < 5.0) {
+				// 跳ねる力が小さくなったら、床をすべる（摩擦でだんだん止まる。壁があればそこで止まる）。
+				float k = friction > 0.0 ? friction * 10.0 : 0.0;
+				float travel = k > 0.0 ? (1.0 - exp(-k * t)) / k : t;
+				float x = wall_clamp(p.x + v.x * travel);
+				return vec4(x, floor_y, x == p.x + v.x * travel ? v.x * exp(-k * t) : 0.0, 0.0);
+			}
+		} else {
+			p.x = plane == 2 ? wall_left : wall_right;
+			if (wall_mode == 4) {
+				dead = true;
+				return vec4(p, 0.0, 0.0);
+			}
+			if (wall_mode == 3) {
+				return vec4(p, 0.0, 0.0);
+			}
+			float e = wall_mode == 2 ? 0.0 : wall_bounce * (1.0 + wall_bounce_random * (hash(salt + 31u) * 2.0 - 1.0));
+			v = vec2(-v.x * e, v.y * (1.0 - wall_friction));
+			if (abs(v.x) < 5.0) {
+				v.x = 0.0;
+				on_wall = true;
+			}
 		}
 	}
 	return vec4(p, v);
+}
+
+// うろつき：生まれてからの時間を 16 に分けて足し合わせる（時刻を戻しても同じ）。
+// 返すのは、初速に掛ける「ずれ」の行列 [a, b; c, d] を (a, c, b, d) に並べた物と、今の向きと速さの倍率。
+vec4 meander_matrix(float age, float life, uint id, out vec3 now) {
+	float base = float(id % 997u) * 1.37;
+	float base2 = float(id % 991u) * 2.11 + 50.0;
+	float sum_c = 0.0;
+	float sum_s = 0.0;
+	float dt = age / 16.0;
+	for (int i = 0; i < 16; i++) {
+		float t = (float(i) + 0.5) * dt;
+		float w = (use_speed_curve ? curve(CURVE_SPEED, t / life) : 1.0) * exp(-drag * t) * dt;
+		float a = radians(meander_direction) * noise3(vec3(base, base2, t * meander_frequency));
+		float k = max(1.0 + meander_speed * noise3(vec3(base2, base, t * meander_frequency + 13.0)), 0.0);
+		sum_c += (k * cos(a) - 1.0) * w;
+		sum_s += k * sin(a) * w;
+	}
+	float a_now = radians(meander_direction) * noise3(vec3(base, base2, age * meander_frequency));
+	float k_now = max(1.0 + meander_speed * noise3(vec3(base2, base, age * meander_frequency + 13.0)), 0.0);
+	now = vec3(a_now, k_now, (use_speed_curve ? curve(CURVE_SPEED, age / life) : 1.0) * exp(-drag * age));
+	return vec4(sum_c, sum_s, -sum_s, sum_c);
 }
 
 vec2 sphere_push(vec2 p, vec4 s) {
@@ -236,13 +334,24 @@ void vertex() {
 	vec2 pos = origin;
 	vec2 vel = v0;
 	if (!dead) {
-		if (floor_mode > 0) {
-			vec4 m = floor_motion(origin, v0, age, id, dead);
+		if (floor_mode > 0 || wall_mode > 0) {
+			vec4 m = collide_motion(origin, v0, age, id, dead);
 			pos = m.xy;
 			vel = m.zw;
 		} else {
 			pos = origin + v0 * travelled(age, life) + 0.5 * gravity * age * age;
 			vel = v0 * exp(-drag * age) + gravity * age;
+		}
+		if (!dead && (meander_direction > 0.0 || meander_speed > 0.0)) {
+			vec3 now;
+			vec4 mm = meander_matrix(age, life, id, now);
+			pos += vec2(mm.x * v0.x + mm.z * v0.y, mm.y * v0.x + mm.w * v0.y);
+			vec2 turned = vec2(cos(now.x) * v0.x - sin(now.x) * v0.y, sin(now.x) * v0.x + cos(now.x) * v0.y) * now.y;
+			vel += (turned - v0) * now.z;
+			if (floor_mode > 0) {
+				pos.y = min(pos.y, floor_y);
+			}
+			pos.x = wall_clamp(pos.x);
 		}
 		pos += drift * age;
 	}
