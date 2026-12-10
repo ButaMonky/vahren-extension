@@ -17,6 +17,7 @@ const TerrainWorld := preload("res://scripts/terrain_world.gd")
 const TerrainData := preload("res://scripts/effect_data.gd")
 const PreviewFootprint := preload("res://scripts/map_footprint.gd")
 const PreviewSurface := preload("res://scripts/map_surface.gd")
+const BundledPath := preload("res://scripts/strategy/bundled_path.gd")
 const DEFAULT := "res://data/strategy/scenario.json"
 const ACTIONS := {"select": "選ぶ・動かす", "add": "拠点を足す", "road": "道を引く",
 	"closed_road": "開通待ち", "retreat": "退却路を引く"}
@@ -1172,7 +1173,7 @@ func _commit_focused_number() -> void:
 
 func _quick_save() -> void:
 	_commit_focused_number()
-	if _path.is_empty() or _path.begins_with("res://") or not _repair_previous.is_empty():
+	if _path.is_empty() or BundledPath.is_bundled(_path) or not _repair_previous.is_empty():
 		_show_file(true)
 		return
 	_save(_path)
