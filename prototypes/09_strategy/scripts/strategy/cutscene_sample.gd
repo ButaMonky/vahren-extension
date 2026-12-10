@@ -918,7 +918,7 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 
 # 台詞の帯の重なり順を保ち、声は通常の台詞バスへ送る。
 static func _sample_message(track: Dictionary, row: Dictionary, at: float, clock: Dictionary, result: Dictionary) -> void:
-	var style := Message.settings(track)
+	var style := Message.line_settings(track, row)
 	var local := maxf(0.0, at - float(track.start) - float(row.at))
 	var words := Message.reveal(row.text, Message.reveal_rate(track, row, float(clock.get("text_speed", 1.0))), local)
 	var arrived: bool = clock.get("message_wait", {}) == {"message": track.id, "line": row.id}
