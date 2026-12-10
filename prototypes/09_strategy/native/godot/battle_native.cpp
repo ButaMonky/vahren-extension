@@ -23,13 +23,24 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_unit_type_tag_effect", "type", "tag", "def", "stacks"), &BattleNative::add_unit_type_tag_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_on_hit_effect", "type", "def"), &BattleNative::set_unit_type_on_hit_effect);
 	ClassDB::bind_method(D_METHOD("set_unit_type_impact_field_effect", "type", "def"), &BattleNative::set_unit_type_impact_field_effect);
+	ClassDB::bind_method(D_METHOD("supports_range_end_followup"), &BattleNative::supports_range_end_followup);
+	ClassDB::bind_method(D_METHOD("set_unit_type_range_end_field_effect", "type", "def"), &BattleNative::set_unit_type_range_end_field_effect);
+	ClassDB::bind_method(D_METHOD("get_ground_field_range_ends"), &BattleNative::get_ground_field_range_ends);
+	ClassDB::bind_method(D_METHOD("get_ground_field_slots"), &BattleNative::get_ground_field_slots);
+	ClassDB::bind_method(D_METHOD("set_unit_type_field_option_effect", "type", "channel", "slot", "def"),
+			&BattleNative::set_unit_type_field_option_effect);
+	ClassDB::bind_method(D_METHOD("get_ground_field_channels"), &BattleNative::get_ground_field_channels);
+	ClassDB::bind_method(D_METHOD("set_unit_type_flight_field_effect", "type", "def"), &BattleNative::set_unit_type_flight_field_effect);
 	ClassDB::bind_method(D_METHOD("apply_effect", "unit", "def", "stacks"), &BattleNative::apply_effect);
+	ClassDB::bind_method(D_METHOD("remove_effect", "unit", "def"), &BattleNative::remove_effect);
 	ClassDB::bind_method(D_METHOD("get_unit_effects", "unit"), &BattleNative::get_unit_effects);
 	ClassDB::bind_method(D_METHOD("get_unit_mods", "unit"), &BattleNative::get_unit_mods);
 	ClassDB::bind_method(D_METHOD("add_unit_type", "def"), &BattleNative::add_unit_type);
 	ClassDB::bind_method(D_METHOD("set_area_burst_repeat", "type", "count", "interval"), &BattleNative::set_area_burst_repeat);
 	ClassDB::bind_method(D_METHOD("begin", "seed"), &BattleNative::begin);
+	ClassDB::bind_method(D_METHOD("deploy_reserve", "team", "leader", "pos", "facing", "troops", "form", "hold"), &BattleNative::deploy_reserve);
 	ClassDB::bind_method(D_METHOD("add_squad", "team", "leader_type", "pos", "facing"), &BattleNative::add_squad);
+	ClassDB::bind_method(D_METHOD("transform_unit", "unit", "type"), &BattleNative::transform_unit);
 	ClassDB::bind_method(D_METHOD("add_fixed_structure", "team", "type", "pos", "auto_target"), &BattleNative::add_fixed_structure);
 	ClassDB::bind_method(D_METHOD("retire_fixed_structures", "unit_ids"), &BattleNative::retire_fixed_structures);
 	ClassDB::bind_method(D_METHOD("add_troops", "squad", "types"), &BattleNative::add_troops);
@@ -47,8 +58,20 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_hazard", "hazard"), &BattleNative::add_hazard);
 	ClassDB::bind_method(D_METHOD("switch_map", "w", "h", "heights", "walk", "move_cost", "terrain_effects", "positions"), &BattleNative::switch_map);
 	ClassDB::bind_method(D_METHOD("order_move", "squad", "p"), &BattleNative::order_move);
+	ClassDB::bind_method(D_METHOD("order_follow", "person", "target"), &BattleNative::order_follow);
+	ClassDB::bind_method(D_METHOD("stop_follow", "person"), &BattleNative::stop_follow);
+	ClassDB::bind_method(D_METHOD("get_following_squads"), &BattleNative::get_following_squads);
 	ClassDB::bind_method(D_METHOD("order_attack", "squad", "target"), &BattleNative::order_attack);
 	ClassDB::bind_method(D_METHOD("set_auto_team", "team", "on"), &BattleNative::set_auto_team);
+	ClassDB::bind_method(D_METHOD("enable_defeated_skills"), &BattleNative::enable_defeated_skills);
+	ClassDB::bind_method(D_METHOD("queue_defeated_skill", "caster", "target", "point", "profile"), &BattleNative::queue_defeated_skill);
+	ClassDB::bind_method(D_METHOD("queue_person_skill_at", "caster", "point", "profile"), &BattleNative::queue_person_skill_at, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("queue_person_skill", "caster", "target", "profile"), &BattleNative::queue_person_skill, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("change_deadline", "seconds"), &BattleNative::change_deadline);
+	ClassDB::bind_method(D_METHOD("resolve_battle", "team"), &BattleNative::resolve_battle);
+	ClassDB::bind_method(D_METHOD("withdraw_squad", "squad"), &BattleNative::withdraw_squad);
+	ClassDB::bind_method(D_METHOD("get_squad_withdrawal", "squad"), &BattleNative::get_squad_withdrawal);
+	ClassDB::bind_method(D_METHOD("get_deadline_ticks"), &BattleNative::get_deadline_ticks);
 	ClassDB::bind_method(D_METHOD("get_tick"), &BattleNative::get_tick);
 	ClassDB::bind_method(D_METHOD("get_winner"), &BattleNative::get_winner);
 	ClassDB::bind_method(D_METHOD("alive_count", "team"), &BattleNative::alive_count);
@@ -61,8 +84,21 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_fixed_strikes"), &BattleNative::get_fixed_strikes);
 	ClassDB::bind_method(D_METHOD("supports_lunge_strike"), &BattleNative::supports_lunge_strike);
 	ClassDB::bind_method(D_METHOD("get_homing_shots"), &BattleNative::get_homing_shots);
+	ClassDB::bind_method(D_METHOD("get_homing_shot_children"), &BattleNative::get_homing_shot_children);
+	ClassDB::bind_method(D_METHOD("get_homing_child_slots"), &BattleNative::get_homing_child_slots);
+	ClassDB::bind_method(D_METHOD("supports_ground_expiry_followup"), &BattleNative::supports_ground_expiry_followup);
+	ClassDB::bind_method(D_METHOD("supports_homing_chain"), &BattleNative::supports_homing_chain);
+	ClassDB::bind_method(D_METHOD("set_unit_type_chain_effect", "type", "slot", "def"), &BattleNative::set_unit_type_chain_effect);
+	ClassDB::bind_method(D_METHOD("get_homing_chain_slots"), &BattleNative::get_homing_chain_slots);
+	ClassDB::bind_method(D_METHOD("get_ground_field_chain_slots"), &BattleNative::get_ground_field_chain_slots);
+	ClassDB::bind_method(D_METHOD("supports_mixed_homing"), &BattleNative::supports_mixed_homing);
+	ClassDB::bind_method(D_METHOD("supports_terminal_homing_children"), &BattleNative::supports_terminal_homing_children);
+	ClassDB::bind_method(D_METHOD("set_unit_type_homing_child_slot_effect", "type", "slot", "def"),
+			&BattleNative::set_unit_type_homing_child_slot_effect);
+	ClassDB::bind_method(D_METHOD("set_unit_type_homing_child_effect", "type", "def"), &BattleNative::set_unit_type_homing_child_effect);
 	ClassDB::bind_method(D_METHOD("get_homing_impact_splashes"), &BattleNative::get_homing_impact_splashes);
 	ClassDB::bind_method(D_METHOD("get_piercing_shots"), &BattleNative::get_piercing_shots);
+	ClassDB::bind_method(D_METHOD("supports_piercing_rehit"), &BattleNative::supports_piercing_rehit);
 	ClassDB::bind_method(D_METHOD("get_instant_beams"), &BattleNative::get_instant_beams);
 	ClassDB::bind_method(D_METHOD("preview_beam_hits", "origin", "end", "width", "targets", "target_radius"),
 			&BattleNative::preview_beam_hits);
@@ -73,9 +109,12 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("supports_projectile_particle_launches"), &BattleNative::supports_projectile_particle_launches);
 	ClassDB::bind_method(D_METHOD("get_heal_events"), &BattleNative::get_heal_events);
 	ClassDB::bind_method(D_METHOD("get_area_bursts"), &BattleNative::get_area_bursts);
+	ClassDB::bind_method(D_METHOD("get_arc_shots"), &BattleNative::get_arc_shots);
+	ClassDB::bind_method(D_METHOD("supports_arc_drop"), &BattleNative::supports_arc_drop);
 	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
 	ClassDB::bind_method(D_METHOD("get_area_burst_pulses"), &BattleNative::get_area_burst_pulses);
 	ClassDB::bind_method(D_METHOD("get_ground_fields"), &BattleNative::get_ground_fields);
+	ClassDB::bind_method(D_METHOD("supports_orbiting_field"), &BattleNative::supports_orbiting_field);
 	ClassDB::bind_method(D_METHOD("get_summon_sources"), &BattleNative::get_summon_sources);
 	ClassDB::bind_method(D_METHOD("get_summon_casts"), &BattleNative::get_summon_casts);
 	ClassDB::bind_method(D_METHOD("get_facings"), &BattleNative::get_facings);
@@ -94,6 +133,16 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_squad_state"), &BattleNative::get_squad_state);
 	ClassDB::bind_method(D_METHOD("get_squad_goals"), &BattleNative::get_squad_goals);
 	ClassDB::bind_method(D_METHOD("get_squad_members", "squad"), &BattleNative::get_squad_members);
+	ClassDB::bind_method(D_METHOD("get_event_cast_profiles"), &BattleNative::get_event_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_projectile_launch_cast_profiles"), &BattleNative::get_projectile_launch_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_projectile_volley_cast_profiles"), &BattleNative::get_projectile_volley_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_ground_field_cast_profiles"), &BattleNative::get_ground_field_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_instant_beam_cast_profiles"), &BattleNative::get_instant_beam_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_area_burst_cast_profiles"), &BattleNative::get_area_burst_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_area_burst_pulse_cast_profiles"), &BattleNative::get_area_burst_pulse_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_fixed_strike_cast_profiles"), &BattleNative::get_fixed_strike_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_summon_cast_profiles"), &BattleNative::get_summon_cast_profiles);
+	ClassDB::bind_method(D_METHOD("get_summon_source_cast_profiles"), &BattleNative::get_summon_source_cast_profiles);
 	ClassDB::bind_method(D_METHOD("get_events"), &BattleNative::get_events);
 	ClassDB::bind_method(D_METHOD("get_profile"), &BattleNative::get_profile);
 	ClassDB::bind_method(D_METHOD("find_path", "start", "goal", "fly"), &BattleNative::find_path);
@@ -282,6 +331,78 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			}
 		}
 	}
+	const Variant child_value = t.get("homing_child", Variant());
+	if (u.homing.speed > 0 && child_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary child = child_value;
+		const float speed = (float)child.get("speed", 0);
+		const float distance = (float)child.get("distance", 0);
+		const float power = (float)child.get("power", 0);
+		const double interval = (double)child.get("interval", 0);
+		if (speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f
+				&& power >= 0.05f && power <= 2.0f && interval >= 0.1 && interval <= 10.0) {
+			u.homing_child = {speed, distance};
+			u.homing_child_next_profile = (int)child.get("next_profile", -1);
+			u.homing_child_power = power;
+			u.homing_child_interval = interval;
+			const float radius = (float)child.get("splash_radius", 0);
+			const float factor = (float)child.get("splash_factor", 0);
+			if (radius >= 0.05f && radius <= 8.0f && factor >= 0.01f && factor <= 2.0f) {
+				u.homing_child.impact_radius = radius;
+				u.homing_child.impact_factor = factor;
+			}
+		}
+	}
+	const auto read_children = [](const Dictionary &config) -> vx::TerminalHomingChildren {
+		const Variant value = config.get("projectiles", Variant());
+		const String mode = config.get("mode", "ordered");
+		const float power = (float)config.get("power", 0);
+		if (value.get_type() != Variant::ARRAY || !(power >= 0.05f && power <= 2.0f)
+				|| (mode != "ordered" && mode != "random" && mode != "together")) return {};
+		const Array projectiles = value;
+		if (projectiles.is_empty() || projectiles.size() > vx::HOMING_CHILD_OPTIONS) return {};
+		vx::TerminalHomingChildren group;
+		group.power = power;
+		group.mode = mode == "random" ? vx::CHILD_RANDOM : (mode == "together" ? vx::CHILD_TOGETHER : vx::CHILD_ORDERED);
+		for (int slot = 0; slot < projectiles.size(); ++slot) {
+			if (projectiles[slot].get_type() != Variant::DICTIONARY) return {};
+			const Dictionary entry = projectiles[slot];
+			const float speed = (float)entry.get("speed", 0);
+			const float distance = (float)entry.get("distance", 0);
+			if (!(speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f)) return {};
+			vx::HomingDef homing{speed, distance};
+			const float radius = (float)entry.get("splash_radius", 0);
+			const float factor = (float)entry.get("splash_factor", 0);
+			if (radius >= 0.05f && radius <= 8.0f && factor >= 0.01f && factor <= 2.0f) {
+				homing.impact_radius = radius;
+				homing.impact_factor = factor;
+			}
+			group.options.push_back({homing, -1, (int)entry.get("next_profile", -1)});
+		}
+		return group;
+	};
+	const Variant flight_value = t.get("homing_children", Variant());
+	if (u.homing.speed > 0 && flight_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary config = flight_value;
+		const double interval = (double)config.get("interval", 0.0);
+		if (interval >= 0.1 && interval <= 10) {
+			auto group = read_children(config);
+			if (!group.options.empty()) {
+				u.homing_child_options = std::move(group.options);
+				u.homing_child_interval = interval;
+				u.homing_child_power = group.power;
+				u.homing_child_mode = group.mode;
+			}
+		}
+	}
+	const Variant terminal_value = t.get("homing_terminal_children", Variant());
+	if (u.homing.speed > 0 && terminal_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary groups = terminal_value;
+		const char *keys[] = {"impact", "range_end"};
+		for (int channel = 0; channel < 2; ++channel) {
+			const Variant config = groups.get(keys[channel], Variant());
+			if (config.get_type() == Variant::DICTIONARY) u.terminal_children[channel] = read_children(config);
+		}
+	}
 	const Variant piercing_value = t.get("piercing_shot", Variant());
 	if (u.ranged && piercing_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary piercing = piercing_value;
@@ -293,6 +414,11 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			if (speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f &&
 					max_hits >= 1 && max_hits <= vx::PIERCING_SHOT_MAX_HITS && max_hits == std::floor(max_hits)) {
 				u.piercing = {speed, distance, (int)max_hits};
+				const Variant rehit = piercing.get("rehit_distance", 0.0);
+				if ((rehit.get_type() == Variant::INT || rehit.get_type() == Variant::FLOAT) &&
+						(double)rehit >= 0.05 && (double)rehit <= 20.0) {
+					u.piercing.rehit_distance = (double)rehit;
+				}
 			}
 		}
 	}
@@ -354,15 +480,43 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	if (has_projectile && volley_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary volley = volley_value;
 		const double windup = (double)volley.get("windup", 0.0);
-		const double interval = (double)volley.get("shot_interval", 0.1);
+		const Variant interval_value = volley.get("shot_interval", 0.1);
+		const double interval = (interval_value.get_type() == Variant::INT || interval_value.get_type() == Variant::FLOAT)
+				? (double)interval_value : -1;
 		const double recovery = (double)volley.get("recovery", 0.0);
 		const Variant count = volley.get("shot_count", 1);
 		if (count.get_type() == Variant::INT || count.get_type() == Variant::FLOAT) {
 			const double shots = (double)count;
-			if (windup >= 0 && windup <= 10 && interval >= 0.1 && interval <= 5 &&
+			if (windup >= 0 && windup <= 10 && interval >= 0 && interval <= 5 &&
 					recovery >= 0 && recovery <= 10 && shots >= 1 && shots <= vx::PROJECTILE_VOLLEY_MAX_SHOTS &&
 					shots == std::floor(shots)) {
-				u.projectile_volley = {windup, interval, recovery, (int)shots};
+				const Variant fan = volley.get("fan_degrees", 0.0);
+				const bool supports_fan = u.homing.speed <= 0 && (u.piercing.speed > 0 || u.ricochet.speed > 0);
+				double degrees = 0;
+				if (supports_fan && (fan.get_type() == Variant::INT || fan.get_type() == Variant::FLOAT) &&
+						(double)fan >= 0 && (double)fan <= vx::PROJECTILE_VOLLEY_MAX_FAN_DEGREES) {
+					degrees = (double)fan;
+				}
+				const Variant random = volley.get("fan_random", false);
+				const bool random_fan = degrees > 0 && random.get_type() == Variant::BOOL && (bool)random;
+				auto move_rate = [&volley](const char *key, float fallback) {
+					const Variant move = volley.get(key, fallback);
+					if ((move.get_type() == Variant::INT || move.get_type() == Variant::FLOAT) &&
+							(double)move >= 0 && (double)move <= 100) {
+						return (float)move;
+					}
+					return fallback;
+				};
+				const Variant step = volley.get("launch_step", 0.0);
+				float launch_step = 0;
+				if ((step.get_type() == Variant::INT || step.get_type() == Variant::FLOAT) &&
+						(double)step >= -vx::PROJECTILE_VOLLEY_MAX_LAUNCH_STEP &&
+						(double)step <= vx::PROJECTILE_VOLLEY_MAX_LAUNCH_STEP) {
+					launch_step = (float)step;
+				}
+				u.projectile_volley = {windup, interval, recovery, (int)shots, degrees, random_fan,
+					move_rate("move_percent", 0.0f), launch_step,
+					move_rate("windup_move_percent", -1.0f), move_rate("recovery_move_percent", -1.0f)};
 			}
 		}
 	}
@@ -373,6 +527,13 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 		const double windup = (double)area.get("windup", 0);
 		if (radius > 0 && radius <= 8 && windup > 0 && windup <= 10) {
 			u.area_burst = { radius, windup };
+			const Variant arc = area.get("arc_height", 0.0);
+			if ((arc.get_type() == Variant::INT || arc.get_type() == Variant::FLOAT) &&
+					(double)arc >= 1.0 && (double)arc <= 64.0) {
+				u.area_burst.arc_height = (float)arc;
+				const Variant drop = area.get("arc_drop", false);
+				u.area_burst.arc_drop = drop.get_type() == Variant::BOOL && (bool)drop;
+			}
 		}
 	}
 	const auto read_field = [](const Variant &value) -> vx::GroundFieldDef {
@@ -384,17 +545,164 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 		const float atk_factor = (float)field.get("atk_factor", 1.0);
 		if (radius >= 0.25f && radius <= 8.0f && duration >= 0.1 && duration <= 20.0 &&
 				interval >= 0.1 && interval <= 5.0 && interval <= duration && atk_factor >= 0.05f && atk_factor <= 10.0f) {
-			return {radius, duration, interval, atk_factor};
+			return {radius, duration, interval, atk_factor, (int)field.get("next_profile", -1)};
 		}
 		return {};
 	};
 	if (u.ranged) {
-		u.ground_field = read_field(t.get("ground_field", Variant()));
+		const Variant raw_field = t.get("ground_field", Variant());
+		u.ground_field = read_field(raw_field);
+		if (u.ground_field.duration > 0) {
+			const Dictionary field = raw_field;
+			const Variant orbit_radius = field.get("orbit_radius", 0);
+			const Variant orbit_period = field.get("orbit_period", 0);
+			if ((orbit_radius.get_type() == Variant::INT || orbit_radius.get_type() == Variant::FLOAT) &&
+					(orbit_period.get_type() == Variant::INT || orbit_period.get_type() == Variant::FLOAT) &&
+					(double)orbit_radius >= 0.5 && (double)orbit_radius <= 12 &&
+					(double)orbit_period >= 0.2 && (double)orbit_period <= 10) {
+				u.ground_field.orbit_radius = (float)orbit_radius;
+				u.ground_field.orbit_period = (double)orbit_period;
+			}
+		}
 	}
 	const double impact_delay = (double)t.get("impact_field_delay", 0);
 	if (u.homing.speed > 0 && impact_delay >= 0 && impact_delay <= 10) {
 		u.impact_field = read_field(t.get("impact_field", Variant()));
 		u.impact_field_delay = impact_delay;
+		u.impact_field_on_range_end = String(t.get("impact_field_trigger", "hit")) == "range_end";
+	}
+	const double range_end_delay = (double)t.get("range_end_field_delay", 0);
+	if (u.homing.speed > 0 && range_end_delay >= 0 && range_end_delay <= 10) {
+		u.range_end_field = read_field(t.get("range_end_field", Variant()));
+		u.range_end_field_delay = range_end_delay;
+	}
+	const double flight_interval = (double)t.get("flight_field_interval", 0);
+	if (u.homing.speed > 0 && flight_interval >= 0.1 && flight_interval <= 10) {
+		u.flight_field = read_field(t.get("flight_field", Variant()));
+		u.flight_field_interval = flight_interval;
+	}
+	const Variant field_options_value = t.get("field_options", Variant());
+	if (u.homing.speed > 0 && field_options_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary groups = field_options_value;
+		const char *keys[] = {"impact", "range_end", "flight"};
+		for (int channel = 0; channel < 3; ++channel) {
+			const Variant value = groups.get(keys[channel], Variant());
+			if (value.get_type() != Variant::DICTIONARY) continue;
+			const Dictionary config = value;
+			const Variant fields = config.get("fields", Variant());
+			const double time = config.get("time", -1.0);
+			const String mode = config.get("mode", "ordered");
+			if (fields.get_type() != Variant::ARRAY || !(time >= (channel == 2 ? 0.1 : 0) && time <= 10)
+					|| (mode != "ordered" && mode != "random" && mode != "together")) continue;
+			const Array list = fields;
+			if (list.is_empty() || list.size() > vx::HOMING_CHILD_OPTIONS) continue;
+			vx::GroundFieldGroup group;
+			group.time = time;
+			group.mode = mode == "random" ? vx::CHILD_RANDOM : (mode == "together" ? vx::CHILD_TOGETHER : vx::CHILD_ORDERED);
+			for (int slot = 0; slot < list.size(); ++slot) {
+				const vx::GroundFieldDef def = read_field(list[slot]);
+				if (def.radius <= 0) break;
+				group.options.push_back({def});
+			}
+			if ((int)group.options.size() == list.size()) u.field_groups[channel] = std::move(group);
+		}
+	}
+	const Variant mixed_value = t.get("homing_mixed", Variant());
+	if (u.homing.speed > 0 && mixed_value.get_type() == Variant::DICTIONARY) {
+		const Dictionary groups = mixed_value;
+		const char *keys[] = {"impact", "range_end", "flight"};
+		for (int channel = 0; channel < 3; ++channel) {
+			const Variant value = groups.get(keys[channel], Variant());
+			if (value.get_type() != Variant::DICTIONARY) continue;
+			const Dictionary config = value;
+			const Variant order_value = config.get("order", Variant());
+			const String mode = config.get("mode", "ordered");
+			if (order_value.get_type() != Variant::ARRAY ||
+					(mode != "ordered" && mode != "random" && mode != "together")) continue;
+			const Array order = order_value;
+			if (order.is_empty() || order.size() > vx::HOMING_CHILD_OPTIONS) continue;
+			vx::MixedHomingGroup &group = u.mixed_homing[channel];
+			group.interval = (double)config.get("interval", 0.0);
+			group.mode = mode == "random" ? vx::CHILD_RANDOM : (mode == "together" ? vx::CHILD_TOGETHER : vx::CHILD_ORDERED);
+			for (int index = 0; index < order.size(); ++index) {
+				if (order[index].get_type() != Variant::INT) break;
+				const int64_t entry = order[index];
+				if (entry == 0 || entry < -vx::HOMING_CHILD_OPTIONS || entry > vx::HOMING_CHILD_OPTIONS) break;
+				group.order.push_back((int)entry);
+			}
+			if ((int)group.order.size() != order.size() || !u.valid_mixed_homing(channel)) group = {};
+		}
+	}
+	const auto read_chain = [&](const Variant &value) {
+		if (value.get_type() != Variant::ARRAY) return false;
+		const Array profiles = value;
+		if (profiles.is_empty() || profiles.size() > vx::HOMING_CHAIN_PROFILE_LIMIT) return false;
+		const char *keys[] = {"impact", "range_end", "flight"};
+		for (int index = 0; index < profiles.size(); ++index) {
+			if (profiles[index].get_type() != Variant::DICTIONARY) return false;
+			const Dictionary profile_def = profiles[index];
+			vx::HomingChainProfile profile;
+			for (int channel = 0; channel < 3; ++channel) {
+				const Variant raw = profile_def.get(keys[channel], Variant());
+				if (raw.get_type() == Variant::NIL) continue;
+				if (raw.get_type() != Variant::ARRAY) return false;
+				const Array groups = raw;
+				if (groups.size() > 2) return false;
+				for (int g = 0; g < groups.size(); ++g) {
+					if (groups[g].get_type() != Variant::DICTIONARY) return false;
+					const Dictionary config = groups[g];
+					const String mode = config.get("mode", "ordered");
+					if (mode != "ordered" && mode != "random" && mode != "together") return false;
+					vx::HomingChainGroup group;
+					group.mode = mode == "random" ? vx::CHILD_RANDOM : (mode == "together" ? vx::CHILD_TOGETHER : vx::CHILD_ORDERED);
+					group.interval = (double)config.get("interval", 0.0);
+					const Variant choices = config.get("options", Variant());
+					if (choices.get_type() != Variant::ARRAY) return false;
+					const Array options = choices;
+					if (options.is_empty() || options.size() > vx::HOMING_CHILD_OPTIONS) return false;
+					for (int o = 0; o < options.size(); ++o) {
+						if (options[o].get_type() != Variant::DICTIONARY || u.chain_options.size() >= vx::HOMING_CHAIN_OPTION_LIMIT) return false;
+						const Dictionary item = options[o];
+						vx::HomingChainOption option;
+						if (item.has("field")) {
+							option.field = read_field(item.get("field", Variant()));
+							option.delay = (double)item.get("delay", 0.0);
+							if (option.field.radius <= 0) return false;
+						} else {
+							Dictionary one;
+							Array projectiles;
+							projectiles.push_back(item.get("projectile", Variant()));
+							one["projectiles"] = projectiles;
+							one["power"] = item.get("power", 0.5);
+							const auto child = read_children(one);
+							if (child.options.empty()) return false;
+							option.homing = child.options[0].homing;
+							option.next_profile = child.options[0].next_profile;
+							option.power = child.power;
+						}
+						group.options.push_back((int)u.chain_options.size());
+						u.chain_options.push_back(option);
+					}
+					profile.groups[channel].push_back(std::move(group));
+				}
+			}
+			u.chain_profiles.push_back(std::move(profile));
+		}
+		return true;
+	};
+	if (!read_chain(t.get("homing_chain_profiles", Variant())) || !u.valid_homing_chain()) {
+		u.chain_profiles.clear();
+		u.chain_options.clear();
+		u.homing_child_next_profile = -1;
+		u.ground_field.next_profile = u.impact_field.next_profile = -1;
+		u.range_end_field.next_profile = u.flight_field.next_profile = -1;
+		for (auto &group : u.field_groups) {
+			for (auto &option : group.options) option.def.next_profile = -1;
+		}
+		for (auto &option : u.homing_child_options) option.next_profile = -1;
+		for (auto &group : u.terminal_children) {
+			for (auto &option : group.options) option.next_profile = -1;
+		}
 	}
 	const Variant heal_value = t.get("ally_heal", Variant());
 	if (u.ranged && heal_value.get_type() == Variant::DICTIONARY) {
@@ -426,6 +734,20 @@ bool BattleNative::set_area_burst_repeat(int type, int count, double interval) {
 }
 
 void BattleNative::begin(int64_t seed) { battle.begin((uint64_t)seed); }
+
+bool BattleNative::transform_unit(int unit, int type) {
+	return battle.transform_unit(unit, type);
+}
+
+int BattleNative::deploy_reserve(int team, int leader, Vector2 pos, Vector2 facing,
+		const PackedInt32Array &troops, int form, bool hold) {
+	std::vector<int> types;
+	types.reserve(troops.size());
+	for (int i = 0; i < troops.size(); ++i) {
+		types.push_back(troops[i]);
+	}
+	return battle.deploy_reserve(team, leader, vx::Vec2(pos.x, pos.y), vx::Vec2(facing.x, facing.y), types, form, hold);
+}
 
 int BattleNative::add_squad(int team, int leader_type, Vector2 pos, Vector2 facing) {
 	return battle.add_squad(team, leader_type, vx::Vec2(pos.x, pos.y), vx::Vec2(facing.x, facing.y));
@@ -478,8 +800,10 @@ void BattleNative::step_author_lua(const PackedByteArray &effect_mask, const Cal
 		casts.enabled = cast_mask.ptr();
 		casts.count = (size_t)cast_mask.size();
 		if (cast_eval.is_valid()) {
-			casts.evaluate = [&cast_eval](const vx::Unit &caster, const vx::Unit &target, int tick) {
-				const Variant value = cast_eval.call(caster.type, tick, caster.hp, caster.max_hp, target.hp, target.max_hp);
+			casts.evaluate = [&cast_eval](const vx::Unit &caster, const vx::Unit *target, int tick, int profile) {
+				const Variant hp = target ? Variant(target->hp) : Variant();
+				const Variant max_hp = target ? Variant(target->max_hp) : Variant();
+				const Variant value = cast_eval.call(profile, tick, caster.hp, caster.max_hp, hp, max_hp);
 				return value.get_type() == Variant::BOOL && (bool)value;
 			};
 		}
@@ -533,6 +857,42 @@ PackedVector2Array BattleNative::get_homing_shots() const {
 		out[i] = Vector2(shots[i].pos.x, shots[i].pos.y);
 	}
 	return positions;
+}
+
+PackedByteArray BattleNative::get_homing_shot_children() const {
+	const auto &shots = battle.homing_shots();
+	PackedByteArray children;
+	children.resize(shots.size());
+	uint8_t *out = children.ptrw();
+	for (size_t i = 0; i < shots.size(); ++i) out[i] = shots[i].child_type >= 0;
+	return children;
+}
+
+PackedInt32Array BattleNative::get_homing_child_slots() const {
+	const auto &shots = battle.homing_shots();
+	PackedInt32Array slots;
+	slots.resize(shots.size());
+	int32_t *out = slots.ptrw();
+	for (size_t i = 0; i < shots.size(); ++i) out[i] = shots[i].child_slot;
+	return slots;
+}
+
+PackedInt32Array BattleNative::get_homing_chain_slots() const {
+	PackedInt32Array result;
+	for (const vx::HomingShot &shot : battle.homing_shots()) result.push_back(shot.chain_option);
+	return result;
+}
+
+bool BattleNative::set_unit_type_chain_effect(int type, int slot, int def) {
+	return battle.set_unit_type_chain_effect(type, slot, def);
+}
+
+bool BattleNative::set_unit_type_homing_child_slot_effect(int type, int slot, int def) {
+	return battle.set_unit_type_homing_child_slot_effect(type, slot, def);
+}
+
+bool BattleNative::set_unit_type_homing_child_effect(int type, int def) {
+	return battle.set_unit_type_homing_child_effect(type, def);
 }
 
 // 現在位置と、発射時に固定した向きの4つで一件。
@@ -636,7 +996,7 @@ PackedInt32Array BattleNative::get_projectile_volleys() const {
 	PackedInt32Array result;
 	for (const vx::Unit &unit : battle.units) {
 		const vx::ProjectileVolley &volley = unit.volley;
-		if (volley.target < 0) {
+		if (!volley.active()) {
 			continue;
 		}
 		result.append(unit.id);
@@ -701,6 +1061,27 @@ PackedFloat32Array BattleNative::get_area_bursts() const {
 	return circles;
 }
 
+// 発射から着弾までのワールド座標。地面の高低を含めた弧を返す。
+PackedVector3Array BattleNative::get_arc_shots() const {
+	PackedVector3Array result;
+	result.resize(battle.arc_shots().size());
+	int i = 0;
+	for (const vx::ArcShot &shot : battle.arc_shots()) {
+		const float t = float(battle.tick - shot.start_tick) / float(shot.impact_tick - shot.start_tick);
+		const vx::AreaBurstDef &arc = battle.arc_definition(shot);
+		if (arc.arc_drop) {
+			const float z = (float)shot.end_height + arc.arc_height * (1 - t);
+			result.set(i++, Vector3(shot.landing.x, shot.landing.y, z));
+			continue;
+		}
+		const vx::Vec2 pos = shot.origin + (shot.landing - shot.origin) * t;
+		const float z = (float)shot.start_height * (1 - t) + (float)shot.end_height * t
+				+ 4 * arc.arc_height * t * (1 - t);
+		result.set(i++, Vector3(pos.x, pos.y, z));
+	}
+	return result;
+}
+
 // 固定した中心・半径・景観物へのダメージの4つで一件。
 PackedFloat32Array BattleNative::get_area_impacts() const {
 	const auto &impacts = battle.area_impacts();
@@ -745,7 +1126,7 @@ PackedFloat32Array BattleNative::get_area_burst_pulses() const {
 	return result;
 }
 
-// 設置者、固定した中心、半径、経過秒、設置時間、周期の7つで一件。
+// 設置者、現在の中心、半径、経過秒、設置時間、周期の7つで一件。
 PackedFloat32Array BattleNative::get_ground_fields() const {
 	const auto &fields = battle.ground_fields();
 	PackedFloat32Array result;
@@ -753,7 +1134,7 @@ PackedFloat32Array BattleNative::get_ground_fields() const {
 	float *out = result.ptrw();
 	int visible = 0;
 	for (const vx::GroundField &field : fields) {
-		if (field.start_tick > battle.tick) continue;
+		if (!battle.ground_field_visible(field)) continue;
 		++visible;
 		*out++ = (float)field.source;
 		*out++ = field.center.x;
@@ -915,6 +1296,112 @@ PackedInt32Array BattleNative::get_squad_members(int squad) const {
 	return a;
 }
 
+// 攻城AIが写し替えない部隊番号をまとめて返す。
+PackedInt32Array BattleNative::get_following_squads() const {
+	PackedInt32Array result;
+	for (const auto &sq : battle.squads) {
+		if (sq.alive && sq.follow_target >= 0) result.append(sq.id);
+	}
+	return result;
+}
+
+// 元の隊長が生きて撤退したかと、生き残った兵数を返す。
+PackedInt32Array BattleNative::get_squad_withdrawal(int squad) const {
+	PackedInt32Array result;
+	if (squad < 0 || squad >= (int)battle.squads.size()) return result;
+	const auto &sq = battle.squads[squad];
+	if (!sq.withdrawn || sq.members.empty()) return result;
+	int troops = 0;
+	for (size_t i = 1; i < sq.members.size(); i++) {
+		if (battle.units[sq.members[i]].hp > 0) troops++;
+	}
+	result.append(battle.units[sq.members.front()].hp > 0 ? 1 : 0);
+	result.append(troops);
+	return result;
+}
+
+// get_events と同じ順・行数で、指定した技の型を返す。通常攻撃は -1。
+PackedInt32Array BattleNative::get_event_cast_profiles() const {
+	PackedInt32Array out;
+	out.resize(battle.events.size());
+	int32_t *data = out.ptrw();
+	for (const auto &event : battle.events) *data++ = event.cast_profile;
+	return out;
+}
+
+// 元の表示データと同じ順番・同じ行数で技の型を渡す。
+PackedInt32Array BattleNative::get_projectile_launch_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.projectile_launches()) {
+		out.append(entry.cast_profile);
+	}
+	return out;
+}
+
+PackedInt32Array BattleNative::get_projectile_volley_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.units) {
+		if (entry.volley.active()) out.append(entry.volley.cast_profile);
+	}
+	return out;
+}
+
+PackedInt32Array BattleNative::get_ground_field_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.ground_fields()) {
+		if (battle.ground_field_visible(entry)) out.append(entry.cast_profile);
+	}
+	return out;
+}
+
+PackedInt32Array BattleNative::get_instant_beam_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.instant_beams()) {
+		out.append(entry.cast_profile);
+	}
+	return out;
+}
+
+PackedInt32Array BattleNative::get_area_burst_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.units) {
+		if (entry.area_burst.start_tick >= 0) out.append(entry.area_burst.cast_profile);
+	}
+	return out;
+}
+
+PackedInt32Array BattleNative::get_area_burst_pulse_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.area_impacts()) {
+		if (entry.area_caster >= 0) out.append(entry.cast_profile);
+	}
+	return out;
+}
+
+PackedInt32Array BattleNative::get_fixed_strike_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.units) {
+		if (entry.alive && entry.strike.start_tick >= 0 && !entry.strike.interrupted && (!entry.strike.lunge || battle.winner < 0)) out.append(entry.strike.cast_profile);
+	}
+	return out;
+}
+
+PackedInt32Array BattleNative::get_summon_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.units) {
+		if (entry.summon_start >= 0) out.append(entry.summon_profile);
+	}
+	return out;
+}
+
+PackedInt32Array BattleNative::get_summon_source_cast_profiles() const {
+	PackedInt32Array out;
+	for (const auto &entry : battle.units) {
+		out.append(entry.summon_source_profile);
+	}
+	return out;
+}
+
 PackedFloat32Array BattleNative::get_events() const {
 	PackedFloat32Array a;
 	a.resize(battle.events.size() * 5);
@@ -1054,12 +1541,60 @@ bool BattleNative::set_unit_type_on_hit_effect(int type, int def) {
 	return battle.set_unit_type_on_hit_effect(type, def);
 }
 
+PackedByteArray BattleNative::get_ground_field_range_ends() const {
+	PackedByteArray result;
+	for (const vx::GroundField &field : battle.ground_fields()) {
+		if (battle.ground_field_visible(field)) result.push_back(field.range_end);
+	}
+	return result;
+}
+
+PackedByteArray BattleNative::get_ground_field_channels() const {
+	PackedByteArray result;
+	for (const vx::GroundField &field : battle.ground_fields()) {
+		if (battle.ground_field_visible(field)) result.push_back(field.in_flight ? 2 : int(field.range_end));
+	}
+	return result;
+}
+
+PackedInt32Array BattleNative::get_ground_field_chain_slots() const {
+	PackedInt32Array result;
+	for (const vx::GroundField &field : battle.ground_fields()) {
+		if (battle.ground_field_visible(field)) result.push_back(field.chain_option);
+	}
+	return result;
+}
+
+PackedInt32Array BattleNative::get_ground_field_slots() const {
+	PackedInt32Array result;
+	for (const vx::GroundField &field : battle.ground_fields()) {
+		if (battle.ground_field_visible(field)) result.push_back(field.option_slot);
+	}
+	return result;
+}
+
+bool BattleNative::set_unit_type_field_option_effect(int type, int channel, int slot, int def) {
+	return battle.set_unit_type_field_option_effect(type, channel, slot, def);
+}
+
+bool BattleNative::set_unit_type_range_end_field_effect(int type, int def) {
+	return battle.set_unit_type_impact_field_effect(type, def, 1);
+}
+
+bool BattleNative::set_unit_type_flight_field_effect(int type, int def) {
+	return battle.set_unit_type_impact_field_effect(type, def, 2);
+}
+
 bool BattleNative::set_unit_type_impact_field_effect(int type, int def) {
 	return battle.set_unit_type_impact_field_effect(type, def);
 }
 
 void BattleNative::apply_effect(int unit, int def, int stacks) {
 	battle.apply_effect(unit, def, stacks);
+}
+
+bool BattleNative::remove_effect(int unit, int def) {
+	return battle.remove_effect(unit, def);
 }
 
 PackedInt32Array BattleNative::get_unit_effects(int unit) const {

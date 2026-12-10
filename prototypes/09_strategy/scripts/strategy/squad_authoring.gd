@@ -1,0 +1,23 @@
+extends RefCounted
+
+const Equipment := preload("scenario_equipment.gd")
+const CombatSkill := preload("res://scripts/combat_skill.gd")
+
+
+# 通常戦闘と試験戦闘で、人材の戦闘設定を同じ方法で部隊に渡す。
+static func apply_person(squad: Dictionary, person: Dictionary, skills: Dictionary, equipment: Dictionary, catalog: Dictionary) -> void:
+	squad["leader_level"] = int(person.get("level", 1))
+	if not String(person.get("leader_motion", "")).is_empty():
+		squad["leader_motion"] = person["leader_motion"]
+	var skill: Variant = skills.get(person.get("battle_skill", ""))
+	if CombatSkill.valid(skill, catalog):
+		squad["leader_skill"] = skill
+		var followup := CombatSkill.resolve_impact_followup(skill, skills, catalog)
+		if not followup.is_empty():
+			squad["leader_impact_followup"] = followup
+	var personal: Variant = person.get("battle_bonuses", {})
+	if personal is Dictionary and not personal.is_empty() and Equipment.bonuses_problem(personal).is_empty():
+		squad["leader_battle_bonuses"] = personal.duplicate()
+	var gear := Equipment.resolve(person.get("equipment", {}), equipment)
+	if not gear.is_empty():
+		squad["leader_equipment"] = gear.duplicate(true)

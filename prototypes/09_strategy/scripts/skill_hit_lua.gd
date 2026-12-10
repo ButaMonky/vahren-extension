@@ -7,20 +7,22 @@ const DRIVER := r"""
 local limit = debug.sethook
 local set_environment = debug.setupvalue
 local scripts = {}
-local damage, tick, requested
+local damage, tick, requested, removing
 local api = {}
 
 function api.hit_damage() return damage end
 function api.battle_tick() return tick end
-function api.apply_status(id)
+local function request_status(id, remove)
     if type(id) ~= "string" or #id == 0 then
         error("効果のIDを文字で指定してください", 2)
     end
     if requested ~= nil then
         error("一度の命中で指定できる状態は一つです", 2)
     end
-    requested = id
+    requested, removing = id, remove
 end
+function api.apply_status(id) request_status(id, false) end
+function api.remove_status(id) request_status(id, true) end
 
 local environment = setmetatable({}, {
     __index = api,
@@ -38,12 +40,13 @@ end
 function evaluate_skill_hit(id, hit_damage, battle_tick)
     local chunk = scripts[id]
     if not chunk then return {effect = "", problem = "命中時のLuaが登録されていません"} end
-    damage, tick, requested = hit_damage, battle_tick, nil
+    damage, tick, requested, removing = hit_damage, battle_tick, nil, false
     set_environment(chunk, 1, environment)
     limit(function() error("命中時のLuaの命令数が多すぎます") end, "", 10000)
     local ok, reason = pcall(chunk)
     limit()
     if not ok then return {effect = "", problem = tostring(reason)} end
+    if removing then return {effect = "", remove = requested, problem = ""} end
     return {effect = requested or "", problem = ""}
 end
 """
@@ -76,7 +79,7 @@ func evaluate(id: String, damage: float, tick: int, effects: Array) -> Dictionar
 	var result = _vm.call_function("evaluate_skill_hit", [id, damage, tick])
 	if not result is Dictionary:
 		return {"effect": "", "problem": _problem(result)}
-	var effect: String = result.get("effect", "")
+	var effect: String = result.get("remove", result.get("effect", ""))
 	if not effect.is_empty() and effect not in effects:
 		return {"effect": "", "problem": "続く時間のある効果「%s」が見つかりません。" % effect.left(120)}
 	return result

@@ -94,6 +94,22 @@ func _build_details(event: Dictionary) -> void:
 	time_row.add_child(start)
 	_details.add_child(time_row)
 
+	var signal_row := HBoxContainer.new()
+	signal_row.add_child(tool.editor.make_label("章に返す合図"))
+	var result_signal := LineEdit.new()
+	result_signal.name = &"GimmickResultSignal"
+	result_signal.text = String(event.get("result_signal", ""))
+	result_signal.placeholder_text = "空欄で合図なし"
+	result_signal.tooltip_text = "任意。UTF-8で64バイトまで。Enterを押すか入力欄を離れると確定します。"
+	result_signal.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var commit_signal := func():
+		if result_signal.is_inside_tree() and is_same(event, tool.doc()):
+			result_signal.text = tool.set_event_result_signal(result_signal.text)
+	result_signal.text_submitted.connect(func(_value: String): commit_signal.call())
+	result_signal.focus_exited.connect(commit_signal)
+	signal_row.add_child(result_signal)
+	_details.add_child(signal_row)
+
 	var trigger := FoldableContainer.new()
 	trigger.title = "発生条件（Lua）"
 	var source: Variant = event.get("trigger", {})
@@ -118,6 +134,7 @@ func _build_details(event: Dictionary) -> void:
 	_source.custom_minimum_size.y = 76
 	_source.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	fields.add_child(_source)
+	preload("res://scripts/strategy/lua_author_reference.gd").add_source_button(fields, _source, "gimmick")
 	fields.add_child(_button("GimmickTriggerApply", "条件を適用", _apply_trigger))
 	_notice = tool.editor.make_note("")
 	fields.add_child(_notice)

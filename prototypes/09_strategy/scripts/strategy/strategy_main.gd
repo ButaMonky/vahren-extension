@@ -4,14 +4,15 @@
 extends Control
 
 const StrategyData := preload("res://scripts/strategy/strategy_data.gd")
+const GameCatalog := preload("res://scripts/strategy/game_catalog.gd")
+const GameLauncher := "res://scenes/game_launcher.tscn"
+const FactionArt := preload("res://scripts/motion_rig.gd")
+var _faction_flags := {}
 const StrategyCore := preload("res://scripts/strategy/core.gd")
 const StrategyMapEditor := preload("res://scripts/strategy/strategy_map_editor.gd")
 const StoryView := preload("res://scripts/strategy/scenario_event_view.gd")
-const WORKSHOP_STORY := "res://data/strategy/city_workshop.json"
-const WATERGATE_INTRO := "res://data/strategy/watergate_night.json"
 const HARBOR_CAMPAIGN := "res://data/strategy/harbor_field_and_siege.json"
 const RETURNING_TIDE_CAMPAIGN := "res://data/strategy/returning_tide_campaign.json"
-const WORKSHOP_BRIDGE_MAP := "maps/town_workshop_bridge.json"
 const StrategyBattle := preload("res://scripts/strategy/strategy_battle.gd")
 const DataLoader := preload("res://scripts/data_loader.gd")
 const UnitChip := preload("res://scripts/formation_unit_chip.gd")
@@ -19,13 +20,16 @@ const FormationStrip := preload("res://scripts/strategy/formation_strip.gd")
 const BaseFormationCompare := preload("res://scripts/strategy/base_formation_compare.gd")
 
 const MAP_W := 1500
+const MAP_SIZE := Vector2(MAP_W, 1080)
 const PANEL_W := 420
 const QUICK_SLOT := 0
 const SLOTS := 6
 
 var _workshop_scenario := {}
+var _automatic_events_pending := false
 var _workshop_portable_work := {}
 var _story_view: StoryView
+var _game_title_backdrop: TextureRect
 
 var core
 var font := SystemFont.new()
@@ -44,7 +48,7 @@ var game_over_shown := false
 var top_label := Label.new()
 var _top_background := ColorRect.new()
 var _chapter_objective := Label.new()
-var log_label := Label.new()
+var log_panel := preload("strategy_log_panel.gd").new()
 var base_title := Label.new()
 var base_info := Label.new()
 var person_list := ItemList.new()
@@ -86,9 +90,14 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(func(): position = ScreenFit.center_offset(self))
 	_build_ui()
 	if Bridge.core == null:
-		_open_title()
+		_open_entry_title()
+		if Bridge.open_strategy_author_requested:
+			Bridge.open_strategy_author_requested = false
+			_open_strategy_workshop(true)
 	else:
 		core = Bridge.core
+		if _personal_campaign():
+			_focus_player_person()
 		if not Bridge.battle_result.is_empty():
 			_apply_returned_battle()
 	_refresh()
@@ -97,8 +106,17 @@ func _ready() -> void:
 
 # 場面の曲：戦略画面（冬は冬の曲）。同じ曲なら何もしない
 func _music() -> void:
+	if core == null and not Bridge.game_profile.is_empty():
+		GameCatalog.play_menu(GameCatalog.game(Bridge.game_profile), Audio)
+		return
 	var winter: bool = core != null and String(core.season()["id"]) == "winter" and Audio.cues.has("strategy_winter")
-	Audio.cue("strategy_winter" if winter else "strategy", {"sync": "bar", "fade": 2.0})
+	var gameplay := "strategy_winter" if winter else "strategy"
+	if Audio.cues.has(gameplay):
+		Audio.cue(gameplay, {"sync": "bar", "fade": 2.0})
+	elif core != null and not Bridge.game_profile.is_empty() and not Audio.music.is_empty():
+		var track := GameCatalog.menu_track(GameCatalog.game(Bridge.game_profile), Audio)
+		if Audio.music.get("id", "") == track:
+			Audio.stop_music({"fade": 0.35})
 
 
 # ---------- 画面の組み立て ----------
@@ -108,14 +126,14 @@ func _build_ui() -> void:
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 	map_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	map_picture.size = Vector2(MAP_W, 1080)
+	map_picture.size = MAP_SIZE
 	map_picture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	map_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(map_picture)
 	_update_map_picture("strategy/world.png")
 	overlay = MapOverlay.new()
 	overlay.ui = self
-	overlay.size = Vector2(MAP_W, 1080)
+	overlay.size = MAP_SIZE
 	add_child(overlay)
 	# 上の帯
 	_top_background.color = Color(0, 0, 0, 0.55)
@@ -136,18 +154,9 @@ func _build_ui() -> void:
 	_chapter_objective.hide()
 	add_child(_chapter_objective)
 	# 下の記録
-	var log_bg := ColorRect.new()
-	log_bg.color = Color(0, 0, 0, 0.5)
-	log_bg.position = Vector2(0, 1080 - 176)
-	log_bg.size = Vector2(760, 176)
-	log_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(log_bg)
-	_outline(log_label, 17)
-	log_label.position = Vector2(10, 1080 - 172)
-	log_label.size = Vector2(740, 168)
-	log_label.clip_text = true
-	log_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(log_label)
+	# 出来事の記録の板（たたむ・薄くなる。後ろの地図はクリックできる）
+	add_child(log_panel)
+	log_panel.setup(1080, _outline)
 	# 右の欄
 	var panel := PanelContainer.new()
 	panel.position = Vector2(MAP_W, 0)
@@ -182,7 +191,7 @@ func _build_ui() -> void:
 	pl.modulate = Color(0.8, 0.8, 0.75)
 	vb.add_child(pl)
 	var chip_key := Label.new()
-	chip_key.text = "一覧のチップは左から隊長、兵"
+	chip_key.text = "左から 顔（登録済みのみ）・隊長・兵"
 	chip_key.add_theme_font_size_override("font_size", 15)
 	chip_key.modulate = Color(0.8, 0.8, 0.75)
 	vb.add_child(chip_key)
@@ -208,6 +217,11 @@ func _build_ui() -> void:
 		b.pressed.connect(_on_button.bind(e[0]))
 		grid.add_child(b)
 		buttons[e[0]] = b
+	var join := _button(grid, "仕官", _on_button.bind("join"))
+	join.name = "PersonJoinFaction"
+	join.custom_minimum_size = Vector2(190, 46)
+	join.hide()
+	buttons["join"] = join
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.add_theme_font_size_override("font_size", 17)
 	hint.modulate = Color(1.0, 0.9, 0.6)
@@ -254,6 +268,8 @@ func _process(delta: float) -> void:
 			game_over_shown = true
 			_open_game_over()
 		return
+	if _check_automatic_events():
+		return
 	if dialog != null or waiting_player or core.is_player_turn():
 		return
 	cpu_timer -= delta
@@ -271,6 +287,23 @@ func _process(delta: float) -> void:
 	_refresh()
 
 
+# 操作や世界の変化を表示に反映した後、次に操作できる時点でだけ条件を読む。
+func _check_automatic_events() -> bool:
+	if not _automatic_events_pending or dialog != null or waiting_player or not mode.is_empty() \
+			or not core.is_player_turn() or not core.story.is_empty():
+		return false
+	_automatic_events_pending = false
+	if not core.has_pending_automatic_events():
+		return false
+	var battle: Dictionary = core.last_battle_facts
+	var facts := battle.merged({"faction": core.player_faction(), "world": _story_condition_world()}, true)
+	var event_id: String = core.next_automatic_event(facts)
+	if event_id.is_empty():
+		return false
+	_open_story(event_id, {}, null, battle)
+	return true
+
+
 # CPU の行動を1つ。戻り値：続けてよいか
 func _cpu_step() -> bool:
 	var fid: String = core.current_faction()
@@ -286,7 +319,7 @@ func _cpu_step() -> bool:
 			cpu_arrow = {"from": at["from"], "to": at["to"], "color": core.faction_color(fid), "t": 1.2, "attack": true}
 			if at["defenders"].is_empty():
 				core.apply_battle(at, {"winner": "attack", "survivors": {}})
-			elif at["defender"] == core.player_faction():
+			elif _player_in_battle_side(at, false):
 				# プレイヤーの拠点が攻められた：戦うか、おまかせか
 				selected_base = at["to"]
 				waiting_player = true
@@ -304,11 +337,31 @@ func _cpu_step() -> bool:
 			return true
 
 
+func _personal_campaign() -> bool:
+	return core != null and not core.player_person_id.is_empty()
+
+
+# 本人が参戦する戦闘だけを、本人の戦いとして扱う。
+func _player_in_battle_side(attack: Dictionary, attacking: bool) -> bool:
+	if _personal_campaign():
+		return core.player_person_id in attack["attackers" if attacking else "defenders"]
+	return attack["attacker" if attacking else "defender"] == core.player_faction()
+
+
+func _focus_player_person() -> void:
+	var person: Dictionary = core.player_person()
+	var location: String = person.get("base", "")
+	selected_base = location if core.is_base_visible(location) else ""
+
+
 func _on_player_turn_start() -> void:
-	var pf: String = core.player_faction()
-	if not core.is_base_visible(selected_base) or core.bases[selected_base]["owner"] != pf:
-		var own: Array = core.faction_bases(pf)
-		selected_base = "" if own.is_empty() else own[0]
+	if _personal_campaign():
+		_focus_player_person()
+	else:
+		var pf: String = core.player_faction()
+		if not core.is_base_visible(selected_base) or core.bases[selected_base]["owner"] != pf:
+			var own: Array = core.faction_bases(pf)
+			selected_base = "" if own.is_empty() else own[0]
 	mode = ""
 	picked = []
 
@@ -321,6 +374,7 @@ func _update_map_picture(source: String) -> void:
 
 
 func _refresh() -> void:
+	_automatic_events_pending = core != null
 	_refresh_chapter_objective()
 	_base_compare.refresh(core, _add_person_formation)
 	if core == null:
@@ -334,16 +388,24 @@ func _refresh() -> void:
 	for i in core.turn_order.size():
 		var nm: String = core.faction_name(core.turn_order[i])
 		order.append(("【%s】" % nm) if i == core.turn_index else nm)
-	var player_label := String(f.get("name", ""))
-	var commander: String = core.faction_leader_name(pf)
-	if not commander.is_empty():
-		player_label += "（指揮 %s）" % commander
-	top_label.text = "%d年%d月（%s）　｜　いまの番：%s　｜　%s　お金 %d（収入 +%d／月）\n行動順：%s" % [
-		core.year, core.month, core.season()["name"], core.faction_name(cur) if cur != "" else "-", player_label, int(f.get("money", 0)), core.income_of(pf),
-		" → ".join(order)]
+	if _personal_campaign():
+		var person: Dictionary = core.player_person()
+		var allegiance: String = "在野" if pf.is_empty() else core.faction_name(pf)
+		var turn: String = "本人" if core.person_turn else (core.faction_name(cur) if not cur.is_empty() else "-")
+		top_label.text = "%d年%d月（%s）　｜　いまの番：%s　｜　%s（%s）　所持金 %d　戦功 %d\n勢力の行動順：%s" % [
+			core.year, core.month, core.season()["name"], turn, person.get("name", core.player_person_id),
+			allegiance, int(person.get("money", 0)), int(person.get("merits", 0)), " → ".join(order)]
+	else:
+		var player_label := String(f.get("name", ""))
+		var commander: String = core.faction_leader_name(pf)
+		if not commander.is_empty():
+			player_label += "（指揮 %s）" % commander
+		top_label.text = "%d年%d月（%s）　｜　いまの番：%s　｜　%s　お金 %d（収入 +%d／月）\n行動順：%s" % [
+			core.year, core.month, core.season()["name"], core.faction_name(cur) if cur != "" else "-", player_label, int(f.get("money", 0)), core.income_of(pf),
+			" → ".join(order)]
 	_music()
 	var lines: Array = core.log_lines.slice(maxi(0, core.log_lines.size() - 8))
-	log_label.text = "\n".join(lines)
+	log_panel.set_lines(lines)
 	_refresh_panel()
 
 
@@ -366,7 +428,9 @@ func _refresh_chapter_objective() -> void:
 
 func _refresh_panel() -> void:
 	var prev := _selected_ids()
+	var personal := _personal_campaign()
 	person_list.clear()
+	person_list.select_mode = ItemList.SELECT_SINGLE if personal else ItemList.SELECT_MULTI
 	if not core.is_base_visible(selected_base):
 		selected_base = ""
 		base_title.text = "拠点を選んでください"
@@ -383,6 +447,35 @@ func _refresh_panel() -> void:
 		core.faction_name(String(b["owner"])), {"castle": "城", "fort": "砦", "town": "町・村", "forest": "森", "ruin": "遺跡"}.get(String(b["kind"]), b["kind"]),
 		int(b["income"]), core.weather_name(w), {"north": "北", "east": "東", "south": "南", "west": "西", "center": "中央"}.get(String(b["region"]), b["region"]),
 		"、".join(tags) if not tags.is_empty() else "なし"]
+	var blocked_names := PackedStringArray()
+	for pair: Array in core.blocked_road_pairs():
+		if selected_base in pair:
+			var neighbor: String = pair[1] if pair[0] == selected_base else pair[0]
+			if core.is_base_visible(neighbor):
+				blocked_names.append(core.bases[neighbor].name)
+	if not blocked_names.is_empty():
+		base_info.text += "\n封鎖中の道　" + "、".join(blocked_names)
+	var capacity: int = core.garrison_capacity(selected_base)
+	if capacity > 0:
+		var stationed: int = core.garrison_count(selected_base)
+		var status := "（上限超過）" if stationed > capacity else ("（満員）" if stationed == capacity else "")
+		base_info.text += "\n駐留 %d / %d 部隊%s" % [stationed, capacity, status]
+	var fortification: int = int(b.get("fortification_percent", 100))
+	if fortification != 100:
+		base_info.text += "\n城壁・門の耐久 %d%%" % fortification
+	var player: String = core.player_faction()
+	var relation: String = core.faction_relation(player, b.owner)
+	if relation in ["allied", "truce"]:
+		base_info.text += "\n関係　" + StrategyCore.RELATION_NAMES[relation]
+	var outgoing: int = core.truce_months_remaining(player, b.owner)
+	var incoming: int = core.truce_months_remaining(b.owner, player)
+	if outgoing > 0 and outgoing == incoming:
+		base_info.text += "\n停戦　双方の出撃不可（残り%dか月）" % outgoing
+	else:
+		if outgoing > 0:
+			base_info.text += "\n停戦　こちらの出撃不可（残り%dか月）" % outgoing
+		if incoming > 0:
+			base_info.text += "\n停戦　相手の出撃不可（残り%dか月）" % incoming
 	var commander: String = core.faction_leader_name(String(b["owner"]))
 	if not commander.is_empty():
 		base_info.text += "\n指揮：%s" % commander
@@ -391,17 +484,24 @@ func _refresh_panel() -> void:
 		base_info.text += "\n外観：%s" % StrategyCore.TOWN_APPEARANCES[appearance]
 	for p in core.persons_in(selected_base):
 		var fname: String = "在野" if p["faction"] == "" else core.faction_name(String(p["faction"]))
-		var mark := "　済" if bool(p["acted"]) and p["faction"] == core.player_faction() else ""
+		var contract := _mercenary_contract_notice(p)
+		var mine: bool = p["id"] == core.player_person_id if personal else p["faction"] == player
+		var mark := "　済" if bool(p["acted"]) and mine else ""
 		var txt := "%s%s  Lv%d  %s %d/%d  [%s]" % [p["name"], mark, int(p["level"]), core.troop_name(String(p["troop"])), int(p["troops"]), core.max_troops(p), fname]
-		var team := 0 if p["faction"] == core.player_faction() else 1
+		var team := 0 if mine else 1
 		var troop_id := String(p["troop"]) if int(p["troops"]) > 0 else ""
-		var icon := _unit_chips.pair(core.unit_defs, String(p["leader"]), troop_id, team)
+		var portrait := String(p.get("portraits", {}).get("default", ""))
+		var icon := _unit_chips.pair(core.unit_defs, String(p["leader"]), troop_id, team, portrait)
 		var idx := person_list.add_item(txt, icon)
-		person_list.set_item_tooltip(idx, txt)
+		person_list.set_item_tooltip(idx, txt if contract.is_empty() else txt + "\n" + contract)
 		person_list.set_item_metadata(idx, p["id"])
 		if p["faction"] != "":
 			person_list.set_item_custom_fg_color(idx, core.faction_color(String(p["faction"])).lightened(0.35))
-		if prev.has(p["id"]):
+		if personal:
+			person_list.set_item_selectable(idx, mine)
+			if mine:
+				person_list.select(idx)
+		elif prev.has(p["id"]):
 			person_list.select(idx, false)
 	_refresh_formation_selection()
 
@@ -443,6 +543,19 @@ func _clear_formation_preview(rows: VBoxContainer) -> void:
 func _add_person_formation(parent: VBoxContainer, person: Dictionary) -> void:
 	var team := 0 if person["faction"] == core.player_faction() else 1
 	_add_formation(parent, person, String(person["leader"]), String(person["troop"]), int(person["troops"]), team)
+	if person.has("money"):
+		var wallet := _label(parent, "個人の所持金 %d 金" % int(person.money), 16, Color(1, 0.9, 0.6))
+		wallet.name = &"PersonMoneyBalance"
+	var contract := _mercenary_contract_notice(person)
+	if not contract.is_empty():
+		_label(parent, contract, 16, Color(0.60, 0.86, 0.80))
+
+
+# 残り期間を、一覧の説明と選んだ部隊の両方に表示する。
+func _mercenary_contract_notice(person: Dictionary) -> String:
+	var contract: Dictionary = person.get("mercenary_contract", {})
+	var remaining := int(contract.get("expires_round", core.round_no)) - int(core.round_no)
+	return "傭兵契約 残り%dか月" % remaining if remaining > 0 else ""
 
 
 func _selected_ids() -> Array:
@@ -453,6 +566,8 @@ func _selected_ids() -> Array:
 
 
 func _my_selected() -> Array:
+	if _personal_campaign():
+		return _selected_ids().filter(func(id): return id == core.player_person_id)
 	var pf: String = core.player_faction()
 	return _selected_ids().filter(func(id): return core.persons[id]["faction"] == pf)
 
@@ -461,12 +576,19 @@ func _refresh_buttons() -> void:
 	var my: bool = core != null and core.is_player_turn() and dialog == null
 	var own: bool = my and selected_base != "" and core.bases[selected_base]["owner"] == core.player_faction()
 	var sel: Array = _my_selected() if core != null else []
-	buttons["attack"].disabled = not own or sel.is_empty()
-	buttons["move"].disabled = not own or sel.is_empty()
-	buttons["hire"].disabled = not own or sel.size() != 1
-	buttons["recruit"].disabled = not own or core.persons_in(selected_base, "").is_empty()
-	buttons["dom_person"].disabled = not own or sel.size() != 1
-	buttons["dom_base"].disabled = not own
+	var personal := _personal_campaign()
+	var person: Dictionary = core.player_person() if personal else {}
+	var at_person: bool = personal and selected_base != "" and selected_base == person.get("base", "")
+	var unaffiliated: bool = personal and person.get("faction", "") == ""
+	var can_order := my and (at_person if personal else own) and not sel.is_empty()
+	buttons["attack"].disabled = not can_order or unaffiliated
+	buttons["move"].disabled = not can_order
+	buttons["hire"].disabled = personal or not own or sel.size() != 1
+	buttons["recruit"].disabled = personal or not own or core.persons_in(selected_base, "").is_empty()
+	buttons["dom_person"].disabled = personal or not own or sel.size() != 1
+	buttons["dom_base"].disabled = personal or not own
+	buttons["join"].visible = unaffiliated
+	buttons["join"].disabled = not my or not at_person
 	buttons["end"].disabled = not my
 	buttons["roster"].disabled = core == null
 	_refresh_compare_pin()
@@ -480,6 +602,8 @@ func _refresh_buttons() -> void:
 		hint.text = "出撃先の拠点をクリック（光っている所）。[Esc] やめる"
 	elif mode == "move":
 		hint.text = "移動先の拠点をクリック（光っている所）。[Esc] やめる"
+	elif personal:
+		hint.text = "本人のいる拠点で仕官するか、移動先を選べます。" if unaffiliated else "本人のいる拠点で、自分の部隊に命令できます。"
 	else:
 		hint.text = "あなたの番です。人材を選んで命令しましょう。"
 
@@ -504,9 +628,11 @@ func _refresh_compare_pin() -> void:
 
 
 # ---------- 戦略マップを描く ----------
+# 制作画面と同じ座標範囲を使い、描画とクリックで背景上の同じ位置を指す。
 func base_pos(bid: String) -> Vector2:
 	var b: Dictionary = core.bases[bid]
-	return Vector2(float(b["x"]), float(b["y"]))
+	var world_extent := MAP_SIZE if map_picture.texture == null else MAP_SIZE.max(map_picture.texture.get_size())
+	return Vector2(float(b["x"]), float(b["y"])) * overlay.size / world_extent
 
 
 func _targets() -> Array:
@@ -523,6 +649,17 @@ func _targets() -> Array:
 func draw_map(c: CanvasItem, t: float) -> void:
 	if core == null:
 		return
+	# 封鎖された道は破線と通行止めの印で示す。
+	for pair: Array in core.blocked_road_pairs():
+		if not core.is_base_visible(pair[0]) or not core.is_base_visible(pair[1]):
+			continue
+		var start := base_pos(pair[0])
+		var end := base_pos(pair[1])
+		var center := (start + end) * 0.5
+		var warning := Color("#e49a87")
+		c.draw_dashed_line(start, end, warning, 3.0, 8.0, false)
+		c.draw_circle(center, 10.0, Color("#3d2823"))
+		c.draw_line(center + Vector2(-5, 0), center + Vector2(5, 0), warning, 3.0)
 	# 道
 	for r in core.active_road_pairs:
 		var a := base_pos(r[0])
@@ -560,6 +697,13 @@ func draw_map(c: CanvasItem, t: float) -> void:
 		if targets.has(bid):
 			c.draw_arc(p, 30, 0, TAU, 32, Color(1, 0.4, 0.2) if mode == "attack" else Color(0.4, 1, 0.5), 5.0 + 2.0 * sin(t * 8.0))
 		_draw_base_icon(c, p, StrategyCore.base_appearance(b), col)
+		var flag := _faction_flag(String(b["owner"]))
+		if flag != null:
+			var bounds := flag.get_size()
+			bounds *= minf(27.0 / bounds.x, 18.0 / bounds.y)
+			var area := Rect2(p + Vector2(-bounds.x * 0.5, -21.0 - bounds.y), bounds)
+			c.draw_rect(area.grow(2.0), Color("#18202a"))
+			c.draw_texture_rect(flag, area, false)
 		# 名前
 		var name := String(b["name"])
 		var fs := 18
@@ -578,6 +722,14 @@ func draw_map(c: CanvasItem, t: float) -> void:
 			c.draw_string_outline(font, p + Vector2(-34, -16), "★", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, 5, Color.BLACK)
 			c.draw_string(font, p + Vector2(-34, -16), "★", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 0.9, 0.3))
 		_draw_weather(c, p + Vector2(-26, 14), core.weather_of_base(bid), t)
+
+
+# 所属が変わったときも、現在の持ち主の旗を返す。
+func _faction_flag(id: String) -> Texture2D:
+	if not _faction_flags.has(id):
+		var path := String(core.faction(id).get("flag", ""))
+		_faction_flags[id] = FactionArt.read_image("res://data/strategy/scenario.json", path)
+	return _faction_flags[id]
 
 
 # 拠点の印（ドット絵を3倍で描く。色は持ち主）
@@ -676,6 +828,8 @@ func _say(err: String) -> void:
 func _on_button(id: String) -> void:
 	if core == null:
 		return
+	if _personal_campaign() and id in ["hire", "recruit", "dom_person", "dom_base"]:
+		return
 	match id:
 		"attack", "move":
 			picked = _my_selected()
@@ -683,6 +837,8 @@ func _on_button(id: String) -> void:
 			for pid in picked:
 				if bool(core.persons[pid]["acted"]):
 					err = "%s はもう行動した" % core.persons[pid]["name"]
+			if err.is_empty() and id == "attack":
+				err = core.main_sortie_problem(picked.size())
 			if err != "":
 				_say(err)
 				return
@@ -692,6 +848,12 @@ func _on_button(id: String) -> void:
 				mode = ""
 				_refresh_compare_pin()
 				_say("道でつながった行き先がありません")
+		"join":
+			if not _personal_campaign() or buttons["join"].disabled:
+				return
+			var problem: String = core.join_as_player()
+			_refresh()
+			_say(problem)
 		"hire":
 			_open_hire(_my_selected()[0])
 		"recruit":
@@ -708,7 +870,7 @@ func _on_button(id: String) -> void:
 			if core.is_player_turn() and dialog == null:
 				mode = ""
 				picked = []
-				core.end_faction_turn()
+				core.end_player_turn()
 				cpu_timer = 0.2
 				_refresh()
 
@@ -789,7 +951,7 @@ func _close_dialog() -> void:
 	Audio.se("ui_cancel")
 	_remove_dialog()
 	if core == null:
-		_open_title()
+		_open_entry_title()
 
 
 func _remove_dialog() -> void:
@@ -826,19 +988,170 @@ func _button(vb: Container, text: String, cb: Callable, disabled := false, tip :
 
 
 # ---------- タイトル（勢力を選んで始める・続きから） ----------
+func _open_entry_title() -> void:
+	var game := GameCatalog.game(Bridge.game_profile)
+	if game.is_empty() or not _workshop_scenario.is_empty():
+		_open_title()
+		return
+	_show_game_title_background(game)
+	_music()
+	var vb := _open_dialog(String(game.name), 650, false)
+	_button(vb, "はじめから", _open_game_factions.bind(game)).name = "GameMenuNew"
+	_button(vb, "続きから", _open_slots.bind(false, true)).name = "GameMenuContinue"
+	_button(vb, "設定", _open_settings)
+	_button(vb, "ヘルプ", _open_help)
+	_button(vb, "ゲーム選択へ戻る", func(): get_tree().change_scene_to_file(GameLauncher)).name = "GameMenuSelect"
+	_finish_dialog(vb)
+	_focus_game_menu(vb)
+
+
+# 作品のタイトルでは、戦略画面の上にそのゲームの絵を敷く。
+func _show_game_title_background(game: Dictionary) -> void:
+	if _game_title_backdrop == null:
+		_game_title_backdrop = TextureRect.new()
+		_game_title_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_game_title_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		_game_title_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_game_title_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		add_child(_game_title_backdrop)
+		move_child(_game_title_backdrop, dialog_layer.get_index())
+	var path: String = game.background
+	_game_title_backdrop.texture = GameCatalog.picture(path)
+	_game_title_backdrop.visible = _game_title_backdrop.texture != null
+
+
+
+func _open_game_factions(game: Dictionary) -> void:
+	var has_people: bool = game.factions.any(func(role: Dictionary): return role.get("kind") == "person")
+	var vb := _open_dialog("勢力・人材を選ぶ" if has_people else "勢力を選ぶ", 710, false)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	vb.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	var game_id: String = game.id
+	for faction: Dictionary in game.factions:
+		var choices := GameCatalog.choices(game_id, faction.id)
+		if choices.is_empty():
+			continue
+		var caption := String(faction.name) + ("（人材）" if faction.get("kind") == "person" else "")
+		var button := _button(list, caption, _open_game_scenarios.bind(game, faction, choices))
+		button.name = "GameFaction_" + String(faction.id)
+		var color: String = faction.get("color", "")
+		if Color.html_is_valid(color):
+			button.add_theme_color_override("font_color", Color.html(color).lightened(0.3))
+	scroll.custom_minimum_size.y = minf(565.0, list.get_combined_minimum_size().y)
+	_button(vb, "戻る", _open_entry_title)
+	_finish_dialog(vb)
+	_focus_game_menu(vb)
+
+
+func _open_game_scenarios(game: Dictionary, faction: Dictionary, choices: Array[Dictionary]) -> void:
+	if choices.size() == 1:
+		_start_catalog_scenario(game.id, choices[0])
+		return
+	var vb := _open_dialog("%sのシナリオを選ぶ" % faction.name, 710, false)
+	for choice: Dictionary in choices:
+		var button := _button(vb, String(choice.name), _start_catalog_scenario.bind(game.id, choice))
+		button.name = "GameScenario_" + String(choice.id)
+	_button(vb, "勢力選びへ戻る", _open_game_factions.bind(game))
+	_finish_dialog(vb)
+	_focus_game_menu(vb)
+
+
+# タイトルの背後にある戦略画面へキーボードの選択を移さない。
+func _focus_game_menu(menu: Container) -> void:
+	var choices: Array[Node] = menu.find_children("*", "Button", true, false)
+	for index: int in choices.size():
+		var button := choices[index] as Button
+		button.focus_next = button.get_path_to(choices[(index + 1) % choices.size()])
+		button.focus_previous = button.get_path_to(choices[posmod(index - 1, choices.size())])
+		button.focus_neighbor_top = button.focus_previous
+		button.focus_neighbor_bottom = button.focus_next
+	if choices.is_empty():
+		return
+	var first := choices[0] as Button
+	await get_tree().process_frame
+	if is_instance_valid(first) and first.is_inside_tree() and first.is_visible_in_tree():
+		first.grab_focus()
+
+
+func _start_catalog_scenario(game_id: String, choice: Dictionary) -> void:
+	var scenario := GameCatalog.load_scenario(game_id, choice.id)
+	var registered := GameCatalog.Portable.valid_game_id(game_id)
+	var portable := GameCatalog.work_identity(game_id, choice.id)
+	if scenario.is_empty() or (registered and portable.is_empty()):
+		var vb := _open_dialog("シナリオを読み込めません", 640, false)
+		_label(vb, String(choice.name))
+		_button(vb, "タイトルへ戻る", _open_entry_title)
+		_finish_dialog(vb)
+		return
+	# 標準のセーブは元の形式で、標準のシナリオを埋め込まない。
+	_workshop_scenario = {} if game_id == "standard" and choice.id == "standard" else scenario
+	_workshop_portable_work = portable
+	Bridge.game_scenario_id = choice.id if registered else ""
+	_start_new(String(choice.faction), String(choice.get("person", "")))
+
+
 func _open_title() -> void:
+	if is_instance_valid(_game_title_backdrop):
+		_game_title_backdrop.hide()
 	var vb := _open_dialog("試作09　戦略画面の雛形", 820, false)
 	var tmp = StrategyData.make_core(_workshop_scenario)
-	_label(vb, "%s\nどの勢力で遊びますか？（行動順の値が大きいほど、毎月早く動けます）" % tmp.scenario["name"])
+	var person_starts: Array = tmp.scenario.get("person_starts", [])
+	var prompt := "どの勢力で遊びますか？（行動順の値が大きいほど、毎月早く動けます）" if person_starts.is_empty() else "遊ぶ勢力または人材を選んでください。"
+	_label(vb, "%s\n%s" % [tmp.scenario["name"], prompt])
+	var scroll := ScrollContainer.new()
+	scroll.name = &"FactionStartScroll"
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	vb.add_child(scroll)
+	var choices := VBoxContainer.new()
+	choices.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	choices.add_theme_constant_override("separation", 10)
+	scroll.add_child(choices)
 	for f in tmp.scenario["factions"]:
-		if bool(f.get("neutral", false)):
+		if bool(f.get("neutral", false)) or bool(f.get("dormant", false)):
 			continue
 		var bases: int = 0
 		for b in tmp.scenario["bases"]:
 			if b["owner"] == f["id"]:
 				bases += 1
-		var b := _button(vb, "%s　（拠点 %d・お金 %d・行動順の値 %d）" % [f["name"], bases, int(f["money"]), int(f["initiative"])], _start_new.bind(String(f["id"])))
+		var b := _button(choices, "%s　（拠点 %d・お金 %d・行動順の値 %d）" % [f["name"], bases, int(f["money"]), int(f["initiative"])], _start_new.bind(String(f["id"])))
+		b.name = "FactionStart_" + String(f["id"])
 		b.add_theme_color_override("font_color", Color(String(f["color"])).lightened(0.4))
+		var icon_path := String(f.get("crest", f.get("flag", "")))
+		if not icon_path.is_empty():
+			b.icon = FactionArt.read_image("res://data/strategy/scenario.json", icon_path)
+			b.expand_icon = true
+			b.add_theme_constant_override("icon_max_width", 44)
+		var description := String(f.get("description", ""))
+		if not description.is_empty():
+			var details := _label(choices, description, 17)
+			details.name = "FactionDescription_" + String(f["id"])
+			details.max_lines_visible = 3
+			details.mouse_filter = Control.MOUSE_FILTER_PASS
+			details.tooltip_text = description
+	if not person_starts.is_empty():
+		choices.add_child(HSeparator.new())
+		_label(choices, "人材本人で遊ぶ", 19)
+		var people := {}
+		for person: Dictionary in tmp.scenario["persons"]:
+			people[person.id] = person
+		var factions := {}
+		for f: Dictionary in tmp.scenario["factions"]:
+			factions[f.id] = f.name
+		for id: String in person_starts:
+			var person: Dictionary = people.get(id, {})
+			if person.is_empty():
+				continue
+			var allegiance: String = factions.get(person.get("faction", ""), "在野")
+			var start_button := _button(choices, "%s　（%s）" % [person.name, allegiance], _start_new.bind("", id))
+			start_button.name = "PersonStart_" + id
+	scroll.visible = choices.get_child_count() > 0
+	scroll.custom_minimum_size.y = minf(240.0, choices.get_combined_minimum_size().y)
 	vb.add_child(HSeparator.new())
 	_button(vb, "続きから（ロード）", func(): _open_slots(false, true))
 	_button(vb, "戦略地図を作る", _open_strategy_workshop)
@@ -859,24 +1172,10 @@ func _open_title() -> void:
 
 
 func _open_city_workshop(with_bridge := false, with_watergate := false) -> void:
-	var scenario = DataLoader.load_json(WORKSHOP_STORY)
-	if not scenario is Dictionary:
-		return
-	if with_watergate:
-		var intro = DataLoader.load_json(WATERGATE_INTRO)
-		if not intro is Dictionary:
-			return
-		scenario.name = intro.name
-		scenario.events.push_front(intro)
-		for faction: String in scenario.intro_events:
-			scenario.intro_events[faction] = intro.id
-	if with_bridge:
-		scenario.name = String(scenario.name) + "（木橋の戦い）"
-		for base: Dictionary in scenario.bases:
-			if base.id == "workshop_city":
-				base.maps.default = WORKSHOP_BRIDGE_MAP
-				break
-	_open_builtin_story(scenario)
+	var id := "watergate" if with_watergate else ("bridge" if with_bridge else "city")
+	var scenario := GameCatalog.load_scenario("examples", id)
+	if not scenario.is_empty():
+		_open_builtin_story(scenario)
 
 
 # 新作と見本は同じ勢力選択へ渡す。
@@ -893,11 +1192,14 @@ func _open_builtin_story(scenario: Dictionary) -> void:
 	_open_title()
 
 
-func _open_strategy_workshop() -> void:
+func _open_strategy_workshop(from_launcher := false) -> void:
 	var workshop := StrategyMapEditor.new()
 	workshop.initial_data = _workshop_scenario
 	workshop.initial_portable_work = _workshop_portable_work
-	workshop.close_requested.connect(workshop.queue_free)
+	workshop.close_requested.connect(func() -> void:
+		workshop.queue_free()
+		if from_launcher:
+			get_tree().change_scene_to_file(GameLauncher))
 	workshop.play_requested.connect(func(data: Dictionary):
 		_workshop_scenario = data
 		_workshop_portable_work = workshop.portable_work
@@ -906,32 +1208,49 @@ func _open_strategy_workshop() -> void:
 	add_child(workshop)
 
 
-func _start_new(fid: String) -> void:
+func _start_new(fid: String, person_id := "") -> void:
+	if is_instance_valid(_game_title_backdrop):
+		_game_title_backdrop.hide()
 	_base_compare.reset()
+	_unit_chips.reset_portraits()
 	core = StrategyData.make_core(_workshop_scenario)
+	_faction_flags.clear()
 	core.portable_work = _workshop_portable_work
 	for f in core.scenario["factions"]:
-		f["player"] = f["id"] == fid
-	core.new_game(int(Time.get_unix_time_from_system()) % 1000000)
+		f["player"] = person_id.is_empty() and f["id"] == fid
+	core.new_game(int(Time.get_unix_time_from_system()) % 1000000, person_id)
 	Bridge.core = core
-	selected_base = String(core.faction(fid).get("capital", ""))
+	if _personal_campaign():
+		_focus_player_person()
+	else:
+		selected_base = String(core.faction(fid).get("capital", ""))
 	game_over_shown = false
 	_close_dialog()
 	if core.is_player_turn():
 		_on_player_turn_start()
-	var intro: String = core.scenario.get("intro_events", {}).get(fid, "")
+	var intro: String
+	if person_id.is_empty():
+		intro = core.scenario.get("intro_events", {}).get(fid, "")
+	else:
+		intro = core.scenario.get("person_intro_events", {}).get(person_id, "")
 	if not intro.is_empty():
 		_open_story(intro)
 
 
 func _after_load() -> void:
+	if is_instance_valid(_game_title_backdrop):
+		_game_title_backdrop.hide()
 	_base_compare.reset()
+	_unit_chips.reset_portraits()
 	core = Bridge.core
+	_faction_flags.clear()
 	mode = ""
 	picked = []
 	waiting_player = false
 	game_over_shown = false
-	if not core.is_base_visible(selected_base):
+	if _personal_campaign():
+		_focus_player_person()
+	elif not core.is_base_visible(selected_base):
 		selected_base = ""
 	_close_story()
 	_close_dialog()
@@ -952,10 +1271,16 @@ func _resume_story_battle() -> void:
 	core.story.erase("battle_withdrew")
 	var timed_out := bool(core.story.get("battle_timed_out", false))
 	core.story.erase("battle_timed_out")
-	_open_story(String(core.story.get("event", "")), core.story, won, {}, withdrew, timed_out)
+	var signals: Variant = core.story.get("battle_signals", [])
+	core.story.erase("battle_signals")
+	var people: Variant = core.story.get("battle_people", {})
+	core.story.erase("battle_people")
+	_open_story(String(core.story.get("event", "")), core.story, won, {}, withdrew, timed_out,
+		signals if signals is Array else [], people if people is Dictionary else {})
 
 
-func _open_story(id: String, previous := {}, outcome: Variant = null, carried := {}, withdrew := false, timed_out := false) -> void:
+func _open_story(id: String, previous := {}, outcome: Variant = null, carried := {}, withdrew := false,
+		timed_out := false, signals: Array = [], people: Dictionary = {}) -> void:
 	var event: Dictionary = {}
 	for candidate: Dictionary in core.scenario.get("events", []):
 		if candidate.id == id:
@@ -964,10 +1289,17 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 	if event.is_empty():
 		core.story = {}
 		return
+	if previous.is_empty():
+		core.mark_automatic_event_started(event)
 	_story_view = StoryView.new()
 	_story_view.flow.world_state = _story_condition_world
 	_story_view.flow.apply_world_changes = _apply_story_world_changes
 	_story_view.project = core.scenario
+	var portable_id: String = core.portable_work.get("id", "")
+	if not portable_id.is_empty():
+		_story_view.dialogue_work_id = "portable:" + portable_id
+	elif not String(core.portable_work.get("sha256", "")).is_empty():
+		_story_view.dialogue_work_id = "package:" + String(core.portable_work.sha256)
 	add_child(_story_view)
 	_story_view.changed.connect(func(state: Dictionary): core.story = state)
 	_story_view.battle_requested.connect(func(target: String):
@@ -989,7 +1321,7 @@ func _open_story(id: String, previous := {}, outcome: Variant = null, carried :=
 	var facts := carried.merged({"faction": core.player_faction()}, true)
 	_story_view.begin(event, facts, previous)
 	if outcome is bool:
-		_story_view.resolve_battle(outcome, withdrew, timed_out)
+		_story_view.resolve_battle(outcome, withdrew, timed_out, signals, people)
 
 
 # 勢力・所属、街、道の表示を台本を閉じる前から最新にそろえる。
@@ -1003,7 +1335,9 @@ func _apply_story_world_changes(changes: Dictionary) -> String:
 # 分岐の時点で読むため、出撃前の拠点や人材を再開データに持ち越さない。
 func _story_condition_world() -> Dictionary:
 	return StoryView.Flow.world_facts(core.bases.values(), core.persons.values(),
-		{"year": core.year, "month": core.month, "season": core.season().get("id")})
+		{"year": core.year, "month": core.month, "season": core.season().get("id"), "round": core.round_no},
+		core.factions, core.faction_relations, core.timed_truces,
+		StoryView.Flow.road_facts(core.road_pairs(), core.roads), core.chapter_values, core.retreat_route_status())
 
 
 func _close_story() -> void:
@@ -1014,7 +1348,7 @@ func _close_story() -> void:
 
 
 # ---------- 戦闘 ----------
-func _open_battle_dialog(at: Dictionary, side: String) -> void:
+func _open_battle_dialog(at: Dictionary, side: String, auto_on_open := true) -> void:
 	var vb := _open_dialog("戦闘：%s" % core.bases[at["to"]]["name"], 860, false)
 	var stage := StrategyBattle.build_stage(core, at, side)
 	var att: Array = at["attackers"].map(func(id): return core.persons[id])
@@ -1024,11 +1358,15 @@ func _open_battle_dialog(at: Dictionary, side: String) -> void:
 	var scroll := ScrollContainer.new()
 	scroll.name = "SortieSquads"
 	var tallies := [0, 0]
+	var people := [0, 0]
 	for squad: Dictionary in stage.squads:
 		var team := int(squad["team"])
 		var troops: Array = squad["troops"]
 		var count := int(troops[0]["count"]) if not troops.is_empty() else 0
 		tallies[team] += 58 + int(FormationStrip.CELL.y) * ceili(float(count + 1) / FormationStrip.COLUMNS)
+		people[team] += 1
+		for troop: Dictionary in troops:
+			people[team] += int(troop.count)
 	scroll.custom_minimum_size.y = minf(460, 76 + maxi(tallies[0], tallies[1]))
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	vb.add_child(scroll)
@@ -1038,25 +1376,150 @@ func _open_battle_dialog(at: Dictionary, side: String) -> void:
 	hb.add_theme_constant_override("separation", 24)
 	scroll.add_child(hb)
 	var slot := 0
+	var support: Dictionary = at.get("reinforcements", {})
 	for e in [["攻め：" + core.faction_name(at["attacker"]), att], ["守り：" + core.faction_name(at["defender"]), dfn]]:
 		var col := VBoxContainer.new()
 		col.custom_minimum_size.x = 380
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hb.add_child(col)
 		_label(col, e[0], 20, Color(1, 0.9, 0.6))
+		if not e[1].is_empty():
+			var team: int = stage.squads[slot].team
+			var total := _label(col, "%d 部隊・%d 人" % [e[1].size(), people[team]], 17)
+			total.name = "SortieSideTotal" + str(team)
 		_label(col, "強さの見積もり %.0f" % core.power_of(e[1]), 16, Color(0.7, 0.7, 0.7))
 		for p: Dictionary in e[1]:
+			var origin: String = support.get(p.id, "")
+			if not origin.is_empty():
+				_label(col, "援軍　" + String(core.bases[origin].name), 16, Color(0.60, 0.86, 0.80))
 			_add_sortie_squad(col, p, stage.squads[slot])
 			slot += 1
 	vb.add_child(HSeparator.new())
+	if not _personal_campaign():
+		var options: Dictionary = core.reinforcement_options(at, side)
+		if not options.is_empty():
+			var can_select := options.values().any(func(option: Dictionary) -> bool: return option.problem.is_empty())
+			var caption := "援軍を選ぶ…" if can_select else "援軍を出せない理由を見る…"
+			var select := _button(vb, caption, _open_reinforcements.bind(at, side, options))
+			select.name = "SortieChooseReinforcements"
+		else:
+			_label(vb, "戦場につながる自勢力・同盟の別拠点に部隊がいません。").name = "SortieNoReinforcements"
 	_button(vb, "戦う（戦闘画面へ）", _fight.bind(at, stage))
 	_button(vb, "おまかせ（画面を出さずに計算で決着）", _auto_battle.bind(at, stage))
 	if side == "attack":
 		_button(vb, "やめる", func():
 			_close_dialog())
 	_finish_dialog(vb)
-	if bool(Bridge.setting("auto_battle_default", false)):
+	if auto_on_open and bool(Bridge.setting("auto_battle_default", false)):
 		_auto_battle(at, stage)
+
+
+func _open_reinforcements(at: Dictionary, side: String, options: Dictionary) -> void:
+	var selected := {}
+	var ids_by_origin := {}
+	var available_by_origin := {}
+	var previous: Dictionary = at.get("reinforcements", {})
+	for id: String in options:
+		var option: Dictionary = options[id]
+		var origin: String = option.origin
+		ids_by_origin.get_or_add(origin, []).append(id)
+		if not option.problem.is_empty():
+			continue
+		available_by_origin[origin] = int(available_by_origin.get(origin, 0)) + 1
+		if previous.has(id):
+			selected[id] = origin
+	var can_select := not available_by_origin.is_empty()
+	var vb := _open_dialog("援軍を選ぶ" if can_select else "援軍を出せない理由", 840, false)
+	_label(vb, "戦場につながる自勢力・同盟の拠点から選びます。戦闘後は出発地へ戻ります。" if can_select
+		else "この出撃に参加できる援軍はいません。各部隊の理由を確認できます。")
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 470
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	var summary := _label(vb, "")
+	summary.name = "SortieReinforcementSummary"
+	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	summary.visible = can_select
+	var confirm := _button(vb, "選んだ援軍で戻る", func() -> void:
+		var revised: Dictionary = core.with_reinforcements(at, side, selected.keys())
+		if not revised.is_empty():
+			_open_battle_dialog(revised, side, false))
+	confirm.name = "SortieApplyReinforcements"
+	confirm.visible = can_select
+	_button(vb, "変更せずに戻る" if can_select else "戻る", _open_battle_dialog.bind(at, side, false))
+	var origin_limit: int = core.sortie_limit(true)
+	var origin_headings := {}
+	var update_summary := func() -> void:
+		var count := {}
+		for base: String in selected.values():
+			count[base] = int(count.get(base, 0)) + 1
+		var problem: String = core.reinforcement_limit_problem(selected)
+		confirm.disabled = not problem.is_empty()
+		summary.text = "%d 部隊・%d / %d 拠点" % [selected.size(), count.size(), core.REINFORCEMENT_BASE_LIMIT]
+		if confirm.disabled:
+			summary.text += "　" + problem
+		for base: String in origin_headings:
+			var heading: Label = origin_headings[base][0]
+			heading.text = "%s\n選択 %d / %d 部隊" % [origin_headings[base][1], count.get(base, 0), origin_limit]
+	for base: String in core.base_order:
+		var ids: Array = ids_by_origin.get(base, [])
+		if ids.is_empty():
+			continue
+		var available: int = available_by_origin.get(base, 0)
+		var row := HBoxContainer.new()
+		list.add_child(row)
+		var heading_text := "%s ／ %s　" % [core.faction_name(core.bases[base].owner), core.bases[base].name]
+		heading_text += "%d 部隊" % available if available == ids.size() else "参加できる %d / %d 部隊" % [available, ids.size()]
+		var heading := _label(row, heading_text, 20, Color(1, 0.9, 0.6))
+		heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if origin_limit > 0:
+			heading.name = "ReinforcementOriginLimit_" + base
+			heading.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			origin_headings[base] = [heading, heading_text]
+		var checks := {}
+		if available > 0:
+			var select_label := "拠点の全隊を選ぶ" if available == ids.size() else "参加できる全隊を選ぶ"
+			var select_all := _button(row, select_label,
+				_select_reinforcement_base.bind(base, checks, selected, update_summary, true))
+			select_all.name = "ReinforcementSelectBase_" + base
+			var clear_all := _button(row, "拠点の選択を解除",
+				_select_reinforcement_base.bind(base, checks, selected, update_summary, false))
+			clear_all.name = "ReinforcementClearBase_" + base
+		for id: String in ids:
+			var person: Dictionary = core.persons[id]
+			var problem: String = options[id].problem
+			var pick := CheckBox.new()
+			pick.name = "Reinforcement_" + id
+			pick.disabled = not problem.is_empty()
+			pick.tooltip_text = problem if pick.disabled else "この部隊を援軍にする"
+			if not pick.disabled:
+				pick.button_pressed = selected.has(id)
+				checks[id] = pick
+				pick.toggled.connect(func(enabled: bool) -> void:
+					if enabled:
+						selected[id] = base
+					else:
+						selected.erase(id)
+					update_summary.call())
+			_add_formation(list, person, person.leader, person.troop, int(person.troops), 0, pick, problem)
+	update_summary.call()
+	_finish_dialog(vb)
+
+
+# 拠点一括は各ボタンの見た目と選択を揃え、集計を一回だけ更新する。
+func _select_reinforcement_base(base: String, checks: Dictionary, selected: Dictionary,
+		update: Callable, enabled: bool) -> void:
+	for id: String in checks:
+		var pick: CheckBox = checks[id]
+		pick.set_pressed_no_signal(enabled)
+		if enabled:
+			selected[id] = base
+		else:
+			selected.erase(id)
+	update.call()
 
 
 # 出撃確認は戦闘へ実際に渡す隊長・兵種・兵数・陣営を使う。
@@ -1070,10 +1533,24 @@ func _add_sortie_squad(col: VBoxContainer, person: Dictionary, squad: Dictionary
 
 # 名前と兵数の下に1人ずつ並べる。チップを指すと誰の絵か分かる。
 func _add_formation(parent: VBoxContainer, person: Dictionary, leader: String, troop: String,
-		troops: int, team: int) -> void:
+		troops: int, team: int, pick: CheckBox = null, problem := "") -> void:
 	var troop_name: String = core.troop_name(troop) if troops > 0 else ""
 	var summary := "%s ×%d" % [troop_name, troops] if troops > 0 else "兵 0人"
-	_label(parent, "%s　%s" % [person["name"], summary], 17)
+	var title := "%s　%s" % [person["name"], summary]
+	if pick == null:
+		_label(parent, title, 17)
+	else:
+		pick.text = title
+		if problem.is_empty():
+			parent.add_child(pick)
+		else:
+			var row := HBoxContainer.new()
+			parent.add_child(row)
+			row.add_child(pick)
+			var reason := _label(row, problem, 16, Color(1, 0.78, 0.47))
+			reason.name = "ReinforcementReason_" + String(person.id)
+			reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			reason.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var strip := FormationStrip.new()
 	strip.name = "FormationStrip"
 	strip.setup(_unit_chips.texture(core.unit_defs, leader, team),
@@ -1119,11 +1596,17 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 	core.apply_battle(at, res)
 	waiting_player = false
 	var pf: String = core.player_faction()
-	var player_att: bool = at["attacker"] == pf
+	var player_att := _player_in_battle_side(at, true)
 	var won: bool = (String(res["winner"]) == "attack") == player_att
 	var timed_out := bool(res.get("timeout", false))
-	if pf == at["attacker"] or pf == at["defender"]:
-		_record_story_battle(at["to"], won, bool(res.get("retreat", false)), timed_out)
+	if player_att or _player_in_battle_side(at, false):
+		var withdrew := bool(res.get("retreat", false)) and not timed_out
+		var signals: Array = res.get("battle_signals", [])
+		var people: Dictionary = res.get("battle_people", {})
+		core.last_battle_facts = {"battle": "win" if won and not withdrew else "lose",
+			"battle_withdrawn": withdrew, "battle_timed_out": timed_out,
+			"battle_signals": signals.duplicate(), "battle_people": people.duplicate()}
+		_record_story_battle(at["to"], won, withdrew, timed_out, signals, people)
 	if won:
 		Audio.stinger("fanfare", {"sync": "beat"})
 	var verdict := "勝利！" if won else "敗北……"
@@ -1134,22 +1617,60 @@ func _show_result(at: Dictionary, res: Dictionary) -> void:
 		_label(vb, "守り側が拠点を維持し、攻め側の生存兵は出撃元へ戻りました。", 20, Color(1, 0.85, 0.65))
 	elif res.get("retreat", false):
 		_label(vb, "退却しました", 20, Color(1, 0.7, 0.6))
-	for id in at["attackers"] + at["defenders"]:
+	var participants: Array = at["attackers"] + at["defenders"]
+	var displaced: Array = at["defenders"] if res["winner"] == "attack" else []
+	var reserves: Dictionary = at.get("reinforcements", {})
+	var rows := vb
+	if participants.size() > 12:
+		var scroll := ScrollContainer.new()
+		scroll.name = "BattleResultUnits"
+		scroll.custom_minimum_size.y = 450
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		vb.add_child(scroll)
+		rows = VBoxContainer.new()
+		rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(rows)
+	for id in participants:
 		var p: Dictionary = core.persons[id]
+		if id in res.get("undeployed_reserves", []):
+			_label(rows, "%s　未到着" % p.name, 18)
+			continue
 		var s: Dictionary = res["survivors"].get(id, {"leader": true, "troops": before[id]})
-		var defeated := "　隊長が倒れ、敗走"
-		if timed_out and id in at["attackers"]:
-			defeated = "　隊長が倒れ、生き残った兵は帰還" if int(s["troops"]) > 0 else "　隊長が倒れた"
-		_label(vb, "%s（%s）　兵 %d → %d%s" % [p["name"], core.faction_name(String(p["faction"])) if p["faction"] != "" else "在野", before[id], int(s["troops"]), "" if bool(s["leader"]) else defeated], 18)
+		var outcome := ""
+		if s.get("withdrawn", false):
+			outcome = "　部隊が撤退" if s["leader"] else "　隊長が倒れ、生存兵が撤退"
+		elif not s["leader"]:
+			outcome = "　隊長が倒れ、生き残った兵は帰還" if int(s["troops"]) > 0 else "　隊長が倒れた"
+		if id in displaced and not reserves.has(id):
+			if p.base == at["to"] and p.faction.is_empty():
+				outcome += "　退却先なし"
+			elif p.base != at["to"] and core.bases.has(p.base):
+				outcome += "　退却先：%s" % core.bases[p.base].name
+		_label(rows, "%s（%s）　兵 %d → %d%s" % [p["name"], core.faction_name(String(p["faction"])) if p["faction"] != "" else "在野", before[id], int(s["troops"]), outcome], 18)
+		var form: Dictionary = res.get("awakenings", {}).get(id, {})
+		if not form.is_empty() and p.leader == form.get("unit") and p.get("battle_skill", "") == form.get("skill"):
+			_label(rows, "　%sの変身を引き継ぐ　%s" % [p.name, core.troop_name(p.leader)], 18, Color(0.65, 0.9, 1.0))
 	_label(vb, "%s の持ち主：%s" % [core.bases[at["to"]]["name"], core.faction_name(String(core.bases[at["to"]]["owner"]))], 20, Color(1, 0.9, 0.6))
-	selected_base = at["to"] if String(core.bases[at["to"]]["owner"]) == pf else at["from"] if core.bases[at["from"]]["owner"] == pf else selected_base
+	if _personal_campaign():
+		_focus_player_person()
+	else:
+		selected_base = at["to"] if String(core.bases[at["to"]]["owner"]) == pf else at["from"] if core.bases[at["from"]]["owner"] == pf else selected_base
 	_finish_dialog(vb)
 
 
 # 出撃待ちの物語へ渡す勝敗を保存に残す。戦闘画面を開かない占領も同じように進める。
-func _record_story_battle(target: String, won: bool, withdrew := false, timed_out := false) -> void:
+func _record_story_battle(target: String, won: bool, withdrew := false, timed_out := false,
+		signals: Array = [], people: Dictionary = {}) -> void:
 	if core.story.get("waiting", false) and core.story.get("base") == target:
 		core.story["battle_won"] = won
+		if signals.is_empty():
+			core.story.erase("battle_signals")
+		else:
+			core.story["battle_signals"] = signals.duplicate()
+		if people.is_empty():
+			core.story.erase("battle_people")
+		else:
+			core.story["battle_people"] = people.duplicate()
 		if withdrew and not timed_out:
 			core.story["battle_withdrew"] = true
 		else:
@@ -1164,10 +1685,7 @@ func _record_story_battle(target: String, won: bool, withdrew := false, timed_ou
 func _open_game_over() -> void:
 	var vb := _open_dialog("天下統一！" if core.game_over == "win" else "あなたの勢力は滅びました", 700, false)
 	_label(vb, "%d年%d月" % [core.year, core.month])
-	_button(vb, "タイトルへ", func():
-		Bridge.core = null
-		core = null
-		_open_title())
+	_button(vb, "タイトルへ", _system_item.bind("title"))
 	_finish_dialog(vb)
 
 
@@ -1176,15 +1694,11 @@ func _open_hire(pid: String) -> void:
 	var p: Dictionary = core.persons[pid]
 	var vb := _open_dialog("兵を補充：%s" % p["name"])
 	_label(vb, "いまの兵：%s %d / %d　｜　お金 %d" % [core.troop_name(String(p["troop"])), int(p["troops"]), core.max_troops(p), int(core.faction(core.player_faction())["money"])])
-	var types: Array = core.rules["troops"].keys()
-	types.sort()
-	for ty in types:
-		var t: Dictionary = core.rules["troops"][ty]
-		if bool(t.get("special", false)):
-			continue
+	for ty: String in core.hire_types(String(p["faction"])):
 		var err: String = core.can_hire_type(p, ty)
 		var n: int = core.max_troops(p) - (int(p["troops"]) if ty == p["troop"] else 0)
-		var txt := "%s　1人 %d 金　（満員まで %d 人・%d 金）%s" % [core.troop_name(ty), int(t["cost"]), n, n * int(t["cost"]), "" if ty == p["troop"] else "　※いまの兵は解散"]
+		var cost: int = core.troop_cost(ty)
+		var txt := "%s　1人 %d 金　（満員まで %d 人・%d 金）%s" % [core.troop_name(ty), cost, n, n * cost, "" if ty == p["troop"] else "　※いまの兵は解散"]
 		_button(vb, txt + ("　― " + err if err != "" else ""), func():
 			var e := String(core.hire_troops(pid, ty))
 			_say(e)
@@ -1197,6 +1711,10 @@ func _open_hire(pid: String) -> void:
 
 func _open_recruit() -> void:
 	var vb := _open_dialog("人材登用：%s" % core.bases[selected_base]["name"])
+	if not core.garrison_room(selected_base):
+		_label(vb, "駐留上限に達しているため、人材を登用できません。")
+		_finish_dialog(vb)
+		return
 	for p in core.persons_in(selected_base, ""):
 		var sk: Array = (p["skills"] as Array).map(func(s): return core.skills.get(s, {}).get("name", s))
 		var pid := String(p["id"])
@@ -1223,51 +1741,52 @@ func _open_domestic(target: String, pid: String) -> void:
 
 
 # ---------- 人材一覧 ----------
-func _open_roster(filter := "mine", sort_column := -1, ascending := true) -> void:
+const ROSTER_COLUMNS := ["名前", "勢力", "いる拠点", "Lv", "兵", "兵の数", "技", "状態", "ID"]
+const ROSTER_SESSION := &"roster_display"
+var _roster_display := {}
+
+
+func _open_roster(filter := "", sort_column := -1, ascending := true) -> void:
+	if not core.has_meta(ROSTER_SESSION):
+		core.set_meta(ROSTER_SESSION, {"faction": "mine", "query": "", "unit": "", "level": 0,
+			"status": "all", "column": -1, "ascending": true, "person": ""})
+	_roster_display = core.get_meta(ROSTER_SESSION)
+	if not filter.is_empty():
+		_roster_display.faction = filter
+		_roster_display.column = sort_column
+		_roster_display.ascending = ascending
 	var vb := _open_dialog("人材一覧", 1300)
-	var hb := HBoxContainer.new()
-	vb.add_child(hb)
-	for e in [["mine", "自分の勢力"], ["all", "すべて"], ["free", "在野"]]:
-		var b := Button.new()
-		b.text = e[1]
-		b.toggle_mode = true
-		b.button_pressed = filter == e[0]
-		b.pressed.connect(_open_roster.bind(e[0], sort_column, ascending))
-		hb.add_child(b)
+	var filters := HBoxContainer.new()
+	filters.name = &"RosterFilters"
+	vb.add_child(filters)
 	var tree := Tree.new()
-	tree.name = "RosterTable"
+	tree.name = &"RosterTable"
 	tree.custom_minimum_size = Vector2(1260, 505)
-	tree.columns = 8
+	tree.columns = ROSTER_COLUMNS.size()
 	tree.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	tree.column_titles_visible = true
 	tree.hide_root = true
-	var heads := ["名前", "勢力", "いる拠点", "Lv", "兵", "兵の数", "技", "状態"]
-	var widths := [200, 180, 180, 60, 120, 110, 260, 120]
-	for i in heads.size():
-		var mark := (" ▲" if ascending else " ▼") if sort_column == i else ""
-		tree.set_column_title(i, heads[i] + mark)
+	var widths := [225, 158, 160, 54, 102, 97, 175, 102, 175]
+	for i in ROSTER_COLUMNS.size():
 		tree.set_column_custom_minimum_width(i, widths[i])
 		tree.set_column_expand(i, i == 6)
-	var root := tree.create_item()
-	for row: Dictionary in _roster_rows(filter, sort_column, ascending):
-		var p: Dictionary = row.person
-		var it := tree.create_item(root)
-		for i in row.cells.size():
-			it.set_text(i, String(row.cells[i]))
-		var team := 0 if p["faction"] == core.player_faction() else 1
-		it.set_icon(0, _unit_chips.texture(core.unit_defs, String(p["leader"]), team))
-		if int(p["troops"]) > 0:
-			it.set_icon(4, _unit_chips.texture(core.unit_defs, String(p["troop"]), team))
-		if p["faction"] != "":
-			it.set_custom_color(0, core.faction_color(String(p["faction"])).lightened(0.4))
-		it.set_metadata(0, p["id"])
-	tree.column_title_clicked.connect(func(column: int, button: int):
-		if button == MOUSE_BUTTON_LEFT:
-			_open_roster(filter, column, not ascending if column == sort_column else true))
 	vb.add_child(tree)
 	var preview := _formation_preview(vb, "RosterFormation", 115)
-	tree.item_selected.connect(_refresh_roster_formation.bind(tree, preview))
-	_refresh_roster_formation(tree, preview)
+	var count := Label.new()
+	count.name = &"RosterCount"
+	var refresh := _refresh_roster_table.bind(tree, preview, count)
+	_build_roster_filters(filters, refresh)
+	filters.add_child(count)
+	tree.column_title_clicked.connect(func(column: int, button: int):
+		if button == MOUSE_BUTTON_LEFT:
+			_roster_display.ascending = not _roster_display.ascending if column == _roster_display.column else true
+			_roster_display.column = column
+			refresh.call())
+	tree.item_selected.connect(func():
+		var item := tree.get_selected()
+		if item != null:
+			_roster_display.person = String(item.get_metadata(0))
+		_refresh_roster_formation(tree, preview))
 	tree.item_activated.connect(func():
 		var it := tree.get_selected()
 		if it == null:
@@ -1282,33 +1801,138 @@ func _open_roster(filter := "mine", sort_column := -1, ascending := true) -> voi
 				person_list.ensure_current_is_visible()
 				break
 		_refresh_formation_selection())
+	refresh.call()
 	_label(vb, "列名をクリックして並べ替え。行をダブルクリックして、その人材を選びます。", 16, Color(0.7, 0.7, 0.7))
 	_finish_dialog(vb)
+
+
+# 絞り込みと並べ替えは、選び直すたびに一覧の中身だけに反映する。
+func _build_roster_filters(parent: HBoxContainer, refresh: Callable) -> void:
+	var query := LineEdit.new()
+	query.name = &"RosterSearch"
+	query.placeholder_text = "人材名・IDで検索"
+	query.text = _roster_display.query
+	query.clear_button_enabled = true
+	query.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	query.custom_minimum_size.x = 195
+	query.text_changed.connect(func(value: String):
+		_roster_display.query = value
+		refresh.call())
+	parent.add_child(query)
+	var factions := {"mine": "自分の勢力", "all": "すべて", "free": "在野"}
+	for faction: Dictionary in core.factions:
+		if faction.get("dormant", false):
+			continue
+		factions["faction:" + String(faction.id)] = String(faction.get("name", faction.id))
+	_roster_picker(parent, "勢力", &"RosterFaction", "faction", factions, refresh)
+	var units := {"": "すべて"}
+	for id: String in core.unit_defs:
+		units[id] = core.troop_name(id)
+	var unit := _roster_picker(parent, "兵種", &"RosterUnit", "unit", units, refresh)
+	unit.tooltip_text = "隊長または配下に指定した兵種で探します。"
+	_label(parent, "Lv以上", 16).autowrap_mode = TextServer.AUTOWRAP_OFF
+	var level := SpinBox.new()
+	level.name = &"RosterMinLevel"
+	level.min_value = 0
+	level.max_value = 999
+	level.step = 1
+	level.allow_greater = true
+	level.value = int(_roster_display.level)
+	level.custom_minimum_size.x = 85
+	level.tooltip_text = "指定したレベル以上を表示します。0なら指定なしです。"
+	level.value_changed.connect(func(value: float):
+		_roster_display.level = int(value)
+		refresh.call())
+	parent.add_child(level)
+	_roster_picker(parent, "状態", &"RosterStatus", "status",
+		{"all": "すべて", "ready": "行動前", "acted": "行動済み"}, refresh)
+
+
+# 選択肢の表示名が変わっても、作品のIDを絞り込みに使う。
+func _roster_picker(parent: Container, caption: String, node_name: StringName, key: String,
+		options: Dictionary, refresh: Callable) -> OptionButton:
+	_label(parent, caption, 16).autowrap_mode = TextServer.AUTOWRAP_OFF
+	var picker := OptionButton.new()
+	picker.name = node_name
+	picker.fit_to_longest_item = false
+	picker.clip_text = true
+	picker.custom_minimum_size.x = 143
+	for id: String in options:
+		picker.add_item(options[id])
+		var index := picker.item_count - 1
+		picker.set_item_metadata(index, id)
+		if id == _roster_display[key]:
+			picker.select(index)
+	picker.item_selected.connect(func(index: int):
+		_roster_display[key] = picker.get_item_metadata(index)
+		refresh.call())
+	parent.add_child(picker)
+	return picker
+
+
+# 一覧の再表示後も、人材IDで選択を見つけ直す。
+func _refresh_roster_table(tree: Tree, preview: VBoxContainer, count: Label) -> void:
+	tree.clear()
+	var root := tree.create_item()
+	var column: int = _roster_display.column
+	var ascending: bool = _roster_display.ascending
+	for i in ROSTER_COLUMNS.size():
+		var mark := (" ▲" if ascending else " ▼") if column == i else ""
+		tree.set_column_title(i, ROSTER_COLUMNS[i] + mark)
+	var rows := _roster_rows(_roster_display.faction, column, ascending, _roster_display)
+	count.text = "%d人" % rows.size()
+	for row: Dictionary in rows:
+		var p: Dictionary = row.person
+		var it := tree.create_item(root)
+		for i in row.cells.size():
+			it.set_text(i, String(row.cells[i]))
+		it.set_tooltip_text(0, "%s（%s）" % [p.name, p.id])
+		it.set_tooltip_text(8, p.id)
+		var team := 0 if p["faction"] == core.player_faction() else 1
+		var portrait := String(p.get("portraits", {}).get("default", ""))
+		it.set_icon(0, _unit_chips.leader_icon(core.unit_defs, String(p["leader"]), team, portrait))
+		if int(p["troops"]) > 0:
+			it.set_icon(4, _unit_chips.texture(core.unit_defs, String(p["troop"]), team))
+		if p["faction"] != "":
+			it.set_custom_color(0, core.faction_color(String(p["faction"])).lightened(0.4))
+		it.set_metadata(0, p["id"])
+		if p.id == _roster_display.person:
+			it.select(0)
+	if tree.get_selected() != null:
+		tree.ensure_cursor_is_visible.call_deferred()
+	_refresh_roster_formation(tree, preview)
 
 
 # 人材一覧では、選択中の行の部隊を下に展開する。
 func _refresh_roster_formation(tree: Tree, preview: VBoxContainer) -> void:
 	_clear_formation_preview(preview)
 	var item := tree.get_selected()
-	if item == null:
+	if item == null and _roster_display.person.is_empty():
 		item = tree.get_root().get_first_child()
 	if item != null:
 		_add_person_formation(preview, core.persons[item.get_metadata(0)])
 
 
-func _roster_rows(filter: String, column: int, ascending: bool) -> Array[Dictionary]:
+func _roster_rows(filter: String, column: int, ascending: bool, criteria := {}) -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	var pf: String = core.player_faction()
+	var query: String = String(criteria.get("query", "")).strip_edges()
 	for id in core.person_order:
 		var p: Dictionary = core.persons[id]
+		if core.faction(p.faction).get("dormant", false):
+			continue
 		if not core.is_base_visible(p["base"]) or (filter == "mine" and p["faction"] != pf) or (filter == "free" and p["faction"] != ""):
+			continue
+		if filter.begins_with("faction:") and p.faction != filter.trim_prefix("faction:"):
+			continue
+		if not _roster_matches(p, query, criteria):
 			continue
 		var sk: Array = (p["skills"] as Array).map(func(s): return core.skills.get(s, {}).get("name", s))
 		var cells := [p["name"], "在野" if p["faction"] == "" else core.faction_name(String(p["faction"])), core.bases[p["base"]]["name"],
 			str(int(p["level"])), core.troop_name(String(p["troop"])), "%d / %d" % [int(p["troops"]), core.max_troops(p)],
-			"、".join(sk), "行動済み" if bool(p["acted"]) else ""]
+			"、".join(sk), "行動済み" if bool(p["acted"]) else "", p.id]
 		rows.append({"person": p, "cells": cells, "sequence": rows.size()})
-	if column >= 0 and column < 8:
+	if column >= 0 and column < ROSTER_COLUMNS.size():
 		rows.sort_custom(func(a: Dictionary, b: Dictionary):
 			var cmp: int
 			if column == 3 or column == 5:
@@ -1320,6 +1944,19 @@ func _roster_rows(filter: String, column: int, ascending: bool) -> Array[Diction
 				return a.sequence < b.sequence
 			return cmp < 0 if ascending else cmp > 0)
 	return rows
+
+
+# 入力された条件をすべて満たす人材だけを表示する。
+func _roster_matches(person: Dictionary, query: String, criteria: Dictionary) -> bool:
+	if not query.is_empty() and not String(person.name).containsn(query) and not String(person.id).containsn(query):
+		return false
+	var unit: String = criteria.get("unit", "")
+	if not unit.is_empty() and unit not in [person.leader, person.troop]:
+		return false
+	if int(person.level) < int(criteria.get("level", 0)):
+		return false
+	var status: String = criteria.get("status", "all")
+	return status == "all" or bool(person.acted) == (status == "acted")
 
 
 # ---------- システム（セーブ・ロード・設定・ヘルプ）。項目は SYSTEM_ITEMS に足せる ----------
@@ -1344,7 +1981,10 @@ func _system_item(id: String) -> void:
 			_base_compare.reset()
 			Bridge.core = null
 			core = null
-			_open_title()
+			if not Bridge.game_profile.is_empty():
+				_workshop_scenario = {}
+				_workshop_portable_work = {}
+			_open_entry_title()
 
 
 func _open_slots(saving: bool, from_title := false) -> void:
@@ -1361,8 +2001,9 @@ func _open_slots(saving: bool, from_title := false) -> void:
 			else:
 				_load_slot(slot, from_title), not saving and empty)
 	if from_title:
-		_button(vb, "戻る", _open_title)
+		_button(vb, "戻る", _open_entry_title)
 	_finish_dialog(vb)
+	_focus_game_menu(vb)
 
 
 func _load_slot(slot: int, from_title := false, portable_file := "") -> void:
@@ -1373,7 +2014,14 @@ func _load_slot(slot: int, from_title := false, portable_file := "") -> void:
 			get_tree().change_scene_to_file("res://scenes/main.tscn")
 		return
 	if not Bridge.load_can_choose_work:
-		_say("セーブを読み込めませんでした。" if Bridge.load_problem.is_empty() else Bridge.load_problem)
+		var problem: String = "セーブを読み込めませんでした。" if Bridge.load_problem.is_empty() else Bridge.load_problem
+		if from_title:
+			var failure := _open_dialog("ロードできません", 760, false)
+			_label(failure, problem).name = "LoadSlotProblem"
+			_button(failure, "ロード一覧へ戻る", _open_slots.bind(false, true))
+			_finish_dialog(failure)
+		else:
+			_say(problem)
 		return
 	var vb := _open_dialog("セーブの作品を探す", 760, false)
 	_label(vb, Bridge.load_problem)
@@ -1419,9 +2067,10 @@ func _open_settings() -> void:
 			s.value = float(Bridge.setting(key, it["default"]))
 			s.custom_minimum_size = Vector2(260, 30)
 			var v := Label.new()
-			v.text = str(int(s.value))
+			var decimals := int(it.get("decimals", 0))
+			v.text = String.num(s.value, decimals)
 			s.value_changed.connect(func(x):
-				v.text = str(int(x))
+				v.text = String.num(x, decimals)
 				Bridge.set_setting(key, x))
 			hb.add_child(s)
 			hb.add_child(v)
@@ -1431,8 +2080,9 @@ func _open_settings() -> void:
 			cb.toggled.connect(func(on): Bridge.set_setting(key, on))
 			hb.add_child(cb)
 	if back_to_title:
-		_button(vb, "戻る", _open_title)
+		_button(vb, "戻る", _open_entry_title)
 	_finish_dialog(vb)
+	_focus_game_menu(vb)
 
 
 func _open_help(page := 0) -> void:
@@ -1459,5 +2109,6 @@ func _open_help(page := 0) -> void:
 	text.text = String(pages[page]["text"]) if page < pages.size() else ""
 	hb.add_child(text)
 	if back_to_title:
-		_button(vb, "戻る", _open_title)
+		_button(vb, "戻る", _open_entry_title)
 	_finish_dialog(vb)
+	_focus_game_menu(vb)

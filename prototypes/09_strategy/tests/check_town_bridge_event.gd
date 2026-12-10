@@ -84,6 +84,12 @@ func check_real_damage(data: Dictionary) -> void:
 	for tick in 5:
 		battle.step()
 	check("広い判定へ切り替わり、区域外の兵には効かない", battle.hp[0] < 500.0 and is_equal_approx(battle.hp[20], 500.0))
+	for tick in 20:
+		battle.step()
+	var after: PackedFloat32Array = battle.hp.duplicate()
+	for tick in 20:
+		battle.step()
+	check("判定の終了後は中央も外側も追加のダメージを受けない", battle.hp == after)
 
 
 # 同じマスの過去の変化を、後から始まった別の台本に書き戻さない。

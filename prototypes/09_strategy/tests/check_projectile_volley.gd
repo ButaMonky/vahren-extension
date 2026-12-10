@@ -23,6 +23,7 @@ func _initialize() -> void:
 		for kind: String in SKILLS:
 			_check_shots(kind)
 		_check_cooldown()
+		_check_exact_reuse()
 		_check_movement_lock()
 		_check_interruption(false)
 		_check_interruption(true)
@@ -66,6 +67,26 @@ func _check_cooldown() -> void:
 	var next := _wait_for_volley(battle)
 	_check(released and quiet and next >= started + 63 and next <= started + 67,
 		"硬直の終了後も、最終発射から通常の攻撃間隔を待つ")
+
+
+func _check_exact_reuse() -> void:
+	for example: Array in [[0.5, 0.4, 45, 49], [0.25, 0.6, 51, 51]]:
+		var battle := _setup("homing_shot", VOLLEY.merged({"recovery": example[1]}, true), example[0])
+		var started := _wait_for_volley(battle)
+		var recovery_end := -1
+		var next := -1
+		for elapsed in range(1, int(example[3]) + 3):
+			battle.step()
+			var state: PackedInt32Array = battle.get_projectile_volleys()
+			if state.size() < 6:
+				continue
+			if state[2] != started:
+				next = int(state[2]) - started
+				break
+			if state[5] >= 0:
+				recovery_end = int(state[5]) - started
+		_check(started > 0 and recovery_end == example[2] and next == example[3],
+			"攻撃間隔 %.2f 秒・硬直 %.2f 秒は、指定の刻みに次の溜めを始める" % [example[0], example[1]])
 
 
 func _check_movement_lock() -> void:
@@ -160,13 +181,13 @@ func _check_legacy() -> void:
 			"%s：旧設定と溜め0秒の一発が、同じ刻みに即時発射する" % kind)
 
 
-func _setup(kind: String, volley: Dictionary) -> Object:
+func _setup(kind: String, volley: Dictionary, cooldown := 1.0) -> Object:
 	var battle: Object = ClassDB.instantiate("BattleNative")
 	var ground := _ground()
 	battle.set_map(SIZE.x, SIZE.y, ground.heights, ground.walk, ground.cost, ground.heights)
 	battle.set_rules({"tick_rate": 30, "damage_random": 0.1})
 	var def := {"hp": 100, "atk": 20, "range": 4, "radius": 0.25,
-		"cooldown": 1.0, "ranged": true, kind: SKILLS[kind]}
+		"cooldown": cooldown, "ranged": true, kind: SKILLS[kind]}
 	if not volley.is_empty():
 		def["projectile_volley"] = volley
 	var caster: int = battle.add_unit_type(def)

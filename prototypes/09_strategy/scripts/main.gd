@@ -89,6 +89,8 @@ const HitLog := preload("res://scripts/battle_hit_log.gd")
 var _hit_log: HitLog
 var _save_status: Label
 var _save_prepare_ms := 0.0
+var _can_retreat := true
+var _personal_defense := false
 
 
 func _ready() -> void:
@@ -104,14 +106,20 @@ func _ready() -> void:
 		return
 	if not req.is_empty():
 		seed_value = int(req["stage"]["_seed"]) & 0x7fffffff
+		if Bridge.core != null and int(req.stage.get("_attack_team", PLAYER_TEAM)) != PLAYER_TEAM:
+			var attack: Dictionary = req.attack
+			_personal_defense = not String(req.stage.get("_player_person", "")).is_empty() and attack.defenders.size() > 1
+			_can_retreat = not _personal_defense and not Bridge.core.retreat_destinations(attack.to, attack.defender).is_empty()
 	tileset = TilesetRes.new()
 	tileset.setup(data["tileset"])
 	_tile_world=String(data.map.get("world",""))
 	view = BattleView.new()
 	view.windowed_terrain = true
+	view.restrict_object_atlas = true
 	add_child(view)
 	add_child(camera)
 	add_child(gimmick_view)
+	gimmick_view.dialogue_ended.connect(_finish_battle_dialogue)
 	var fl := CanvasLayer.new()
 	fl.layer = 1
 	add_child(fl)
@@ -144,7 +152,7 @@ func _ready() -> void:
 	end_label.visible = false
 	layer.add_child(end_label)
 	if not req.is_empty() and Bridge.core != null:
-		_build_battle_save_bar(layer)
+		_build_battle_save_bar()
 	if resumed.is_empty():
 		_restart(seed_value)
 		camera.position = view.map_center()
@@ -152,8 +160,8 @@ func _ready() -> void:
 		sim = resumed.sim
 		_setup_battle_view()
 		_restore_battle_view(resumed.view)
-		paused = true
-		_save_status.text = "保存した戦闘を再開しました。Spaceで続けます。"
+		paused = not gimmick_view.dialogue_active()
+		_save_status.text = "保存した戦闘を再開しました。Spaceで続けます。" if paused else ""
 	# 戦闘の曲：城の地図（城門などの持ち主つきの物がある）なら城の曲、ボスがいればボスの曲
 	var boss := false
 	for s in data["stage"]["squads"]:
@@ -191,19 +199,24 @@ func _setup_battle_view() -> void:
 	view.selected = {}
 	minimap.setup(view, camera, m.terrain_defs)
 	view.minimap = minimap
+	gimmick_view.battle_dialogue_enabled = true
 	gimmick_view.setup(view, camera)
 	_acc = 0.0
 
 
-# 戦略から始めた戦闘で、同じクイックセーブ枠へ保存できる。
-func _build_battle_save_bar(layer: CanvasLayer) -> void:
+# 戦略から始めた戦闘は、全面演出中も中断できるよう演出より上に保存操作を置く。
+func _build_battle_save_bar() -> void:
+	var save_layer := CanvasLayer.new()
+	save_layer.name = "BattleSaveLayer"
+	save_layer.layer = GimmickView.CUTSCENE_LAYER + 1
+	add_child(save_layer)
 	var bar := HBoxContainer.new()
 	bar.name = "BattleSaveBar"
 	bar.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	bar.offset_left = 12
 	bar.offset_top = -54
 	bar.offset_bottom = -12
-	layer.add_child(bar)
+	save_layer.add_child(bar)
 	var save := Button.new()
 	save.text = "戦闘を保存（F5）"
 	save.pressed.connect(_save_battle.bind(false))
@@ -222,9 +235,15 @@ func _build_battle_save_bar(layer: CanvasLayer) -> void:
 func _save_battle(suspend: bool) -> void:
 	if not is_instance_valid(_save_status):
 		return
+	# 保存ボタンに残ったフォーカスで、会話の Enter が保存操作にならないようにする。
+	if gimmick_view.dialogue_active():
+		var focused := get_viewport().gui_get_focus_owner()
+		if focused != null and focused.get_parent() == _save_status.get_parent():
+			focused.release_focus()
 	var at: Vector2 = view.screen_to_map(camera.position)
 	if not Bridge.save_active_battle(sim, seed_value,
-			{"x": at.x, "y": at.y, "zoom": zoom_i, "speed": speed_i}, data.get(TerrainLua.SAVED_EFFECTS, [])):
+			{"x": at.x, "y": at.y, "zoom": zoom_i, "speed": speed_i,
+				"dialogue": gimmick_view.dialogue_state()}, data.get(TerrainLua.SAVED_EFFECTS, [])):
 		_save_status.text = Bridge.save_problem
 		return
 	_save_status.text = "戦闘をすばやく 0 に保存しました。"
@@ -240,6 +259,7 @@ func _save_battle(suspend: bool) -> void:
 func _restore_battle_view(saved: Variant) -> void:
 	camera.position = view.map_center()
 	if saved is Dictionary:
+		gimmick_view.restore_dialogue_state(saved.get("dialogue"), sim.tick)
 		var x: Variant = saved.get("x")
 		var y: Variant = saved.get("y")
 		if (x is float or x is int) and (y is float or y is int) and is_finite(float(x)) and is_finite(float(y)):
@@ -264,7 +284,10 @@ func _restore_battle_view(saved: Variant) -> void:
 var _tab_fade := false   # Tab を押している間、木などを薄くしている
 
 func _process(delta: float) -> void:
-	if not paused:
+	var in_dialogue := gimmick_view.dialogue_active()
+	if not in_dialogue and not paused and sim.winner == -1:
+		in_dialogue = gimmick_view.begin_due_dialogue(sim.tick)
+	if not paused and not in_dialogue:
 		_acc += delta * SPEEDS[speed_i]
 		var step_t: float = sim.dt
 		var guard := 0
@@ -277,7 +300,10 @@ func _process(delta: float) -> void:
 			_step_ms = _step_ms * 0.9 + (Time.get_ticks_usec() - t0) / 1000.0 * 0.1
 			view.on_step()
 			guard += 1
-		if guard >= 8:
+			if gimmick_view.runner != sim.gimmicks or (sim.winner == -1 and gimmick_view.begin_due_dialogue(sim.tick)):
+				in_dialogue = gimmick_view.dialogue_active()
+				break
+		if in_dialogue or guard >= 8:
 			_acc = 0.0   # 計算が追いつかないときは、遅れを捨てる（ゆっくり進む）
 	# 計算側からの知らせ（マップの切り替え）
 	for ev in sim.view_events:
@@ -315,7 +341,21 @@ func _process(delta: float) -> void:
 	if not sim.gimmicks.changed.is_empty():
 		view.terrain_changed(sim.gimmicks.changed)
 		sim.gimmicks.changed.clear()
-	gimmick_view.update(sim.tick * sim.dt + (0.0 if paused else _acc), delta, not paused)
+	if in_dialogue:
+		_acc = 0.0
+		_left_down = false
+		_panning = false
+		if box.active:
+			box.active = false
+			box.queue_redraw()
+		gimmick_view.advance_dialogue(delta)
+	var battle_delta := 0.0 if in_dialogue else delta
+	gimmick_view.update(sim.tick * sim.dt + (0.0 if paused or in_dialogue else _acc), battle_delta,
+		not paused and not in_dialogue)
+	# 全面演出が隠す描画だけ省く。戦闘と戦場の更新はそのまま続ける。
+	var show_battle := not gimmick_view.covers_battle_view()
+	view.visible = show_battle
+	(hud.get_parent() as CanvasLayer).visible = show_battle and not in_dialogue
 	# Tab を押している間は、木・飾りをまとめて網点で薄くする（部隊を見失ったとき）
 	var typing := is_instance_valid(_hit_log) and _hit_log.editing_filter()
 	var tab := not typing and Input.is_key_pressed(KEY_TAB)
@@ -325,7 +365,7 @@ func _process(delta: float) -> void:
 	var pan := Vector2(
 		Input.get_axis("ui_left", "ui_right") + float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
 		Input.get_axis("ui_up", "ui_down") + float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
-	if not typing:
+	if not typing and not in_dialogue:
 		camera.position += pan * 600.0 * delta / camera.zoom.x
 	# 画面に映っている範囲（少し広めに）。この外のユニットや木は描かない
 	var vs := get_viewport_rect().size / camera.zoom
@@ -334,7 +374,7 @@ func _process(delta: float) -> void:
 	for sid in view.selected.keys():
 		if sim.squad_alive[sid] == 0:
 			view.selected.erase(sid)
-	view.advance(delta)
+	view.advance(battle_delta)
 	_fps_t += delta
 	_fps_frames += 1
 	if _fps_t >= 0.5:
@@ -383,12 +423,17 @@ func _sync_tiles_for(world:String) -> void:
 	tileset.setup(DataLoader.Library.tileset_with_tiles(DataLoader.load_json("res://data/tileset.json"),layers))
 
 
-# 戦略画面へ戻る。決着がついていなければ「退却」（守り側の勝ち扱い）
+# 戦略画面へ戻る。手動で退却した場合は相手の勝ちとする。
 func _back_to_strategy() -> void:
+	var withdrawing: bool = sim.winner == -1
+	if withdrawing and not _can_retreat:
+		if is_instance_valid(_save_status):
+			_save_status.text = "本人の命令では味方全体を退却させられません。" if _personal_defense else "つながる自領がないため退却できません。"
+		return
 	var stage: Dictionary = Bridge.battle_request["stage"]
 	var res := StrategyBattle.collect(sim, stage)
-	if sim.winner == -1:
-		res["winner"] = "defend"
+	if withdrawing:
+		res["winner"] = "defend" if int(stage._attack_team) == PLAYER_TEAM else "attack"
 		res["retreat"] = true
 	Bridge.battle_result = res
 	get_tree().change_scene_to_file("res://scenes/strategy.tscn")
@@ -404,13 +449,32 @@ func _update_hud() -> void:
 	var seconds: int = sim.remaining_seconds()
 	var back := ""
 	if not Bridge.battle_request.is_empty():
-		back = "[Enter] 退却して戦略画面へ　" if sim.winner == -1 else "[Enter] 戦略画面へ戻る　"
+		if sim.winner != -1:
+			back = "[Enter] 戦略画面へ戻る　"
+		elif _can_retreat:
+			back = "[Enter] 退却して戦略画面へ　"
+		elif _personal_defense:
+			back = "味方全体の退却は指示できません　"
+		else:
+			back = "退却不可（退却先なし）　"
 	hud.text = ("試作09 %s　｜　%s　｜　残り %d:%02d　｜　経過 %.1f 秒　｜　速さ ×%d　｜　拡大 ×%d　｜　%.0f FPS・計算 %.1f ms・描く準備 %.1f ms・地形の描き直し %.1f ms（%d 回）\n" +
 		"青 %d 体　対　赤 %d 体　｜　選んだ部隊 %d　｜　青の CPU：%s　｜　[F8] 命中ログ\n" +
 		"[左クリック/ドラッグ] 部隊を選ぶ　[右クリック] 移動・攻撃　[Ctrl+A] 全部選ぶ　[Esc] やめる　[C] 青の CPU 切替\n" +
 		back + "[Space] 一時停止　[1][2][3] 速さ　[R] やり直し　[N] 別の種　[ホイール] 拡大縮小　[中ドラッグ / WASD] 移動　[G] マス目　[Z] 影響範囲　[Tab 押している間] 木を薄く") % [
 		sim.map.name, state, floori(seconds / 60.0), seconds % 60, sim.tick * sim.dt, SPEEDS[speed_i], ZOOMS[zoom_i], _fps, _step_ms, view.sprite_ms, view.patch_ms, view.patch_count,
 		sim.alive_count(0), sim.alive_count(1), view.selected.size(), "入" if sim.auto_teams[PLAYER_TEAM] else "切"]
+	var locked := 0
+	var selected_locked := 0
+	for squad: int in sim.player_locked_squads:
+		if sim.squad_alive[squad] == 1 and sim.squad_team[squad] == PLAYER_TEAM:
+			locked += 1
+			if view.selected.has(squad):
+				selected_locked += 1
+	if _personal_defense:
+		hud.text = hud.text.replace("　[C] 青の CPU 切替", "")
+	if locked > 0:
+		var label := "指揮対象外" if _personal_defense else "台本が操作中"
+		hud.text += "\n%s %d 部隊（選択中 %d）" % [label, locked, selected_locked]
 
 
 func _apply_zoom() -> void:
@@ -425,7 +489,26 @@ func _start_hit_log() -> void:
 	_hit_log.start(sim, data.stage, Bridge.core)
 
 
+func _finish_battle_dialogue(track: Dictionary) -> void:
+	var form := DataLoader.BattleCutscene.awakening(track)
+	if form.is_empty():
+		return
+	var unit: int = sim.awaken_person(form)
+	if unit < 0:
+		push_warning("人材「%s」を兵種「%s」に変身できませんでした。" % [form.person, form.unit])
+		return
+	view.on_unit_awakening(unit)
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if gimmick_view.dialogue_active():
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F5:
+			_save_battle(false)
+		elif (event.is_action_pressed("ui_accept") and not event.is_echo()) or (
+				event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed):
+			gimmick_view.continue_dialogue()
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_F8:
 			if is_instance_valid(_hit_log) and _hit_log.visible:
@@ -453,7 +536,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_N: _restart(randi() % 100000)
 			KEY_G: view.set_grid(not view.show_grid)
 			KEY_Z: view.set_zones(not view.show_zones)
-			KEY_C: sim.set_auto(PLAYER_TEAM, not sim.auto_teams[PLAYER_TEAM])
+			KEY_C:
+				if not _personal_defense:
+					sim.set_auto(PLAYER_TEAM, not sim.auto_teams[PLAYER_TEAM])
 			KEY_ESCAPE: view.selected = {}
 			KEY_A:
 				if event.ctrl_pressed:
@@ -502,6 +587,9 @@ func _unit_at(wp: Vector2, tm: int) -> int:
 		if sim.alive[i] == 0 or (tm >= 0 and sim.team[i] != tm):
 			continue
 		var chip: Dictionary = sim.types[sim.utype[i]]["chip"]
+		# 城門などはユニットとして計算されるが、兵のチップは持たない。
+		if chip.is_empty():
+			continue
 		var foot: Vector2 = view.foot_of(i)
 		var r := Rect2(foot - Vector2(float(chip["foot_x"]), float(chip["foot_y"])), Vector2(float(chip["w"]), float(chip["h"]))).grow(2)
 		if r.has_point(wp):
@@ -512,11 +600,24 @@ func _unit_at(wp: Vector2, tm: int) -> int:
 	return best
 
 
+# 人材プレイでは、台本が操作権を変更しても本人の部隊に限定する。
+func _player_owns_squad(squad: int) -> bool:
+	return _personal_squad_is_owned(data.stage, sim.stage_squad_ids, squad)
+
+
+static func _personal_squad_is_owned(stage: Dictionary, squad_ids: PackedInt32Array, squad: int) -> bool:
+	var person: String = stage.get("_player_person", "")
+	if person.is_empty():
+		return true
+	var slot: int = stage.get("_owners", []).find(person)
+	return squad >= 0 and slot >= 0 and slot < squad_ids.size() and squad_ids[slot] == squad
+
+
 func _click_select(wp: Vector2, add: bool) -> void:
 	var u := _unit_at(wp, PLAYER_TEAM)
 	if not add:
 		view.selected = {}
-	if u >= 0:
+	if u >= 0 and _player_owns_squad(sim.squad_of[u]):
 		view.selected[sim.squad_of[u]] = true
 
 
@@ -527,7 +628,7 @@ func _box_select(a: Vector2, b: Vector2, add: bool) -> void:
 	var inv := get_viewport().get_canvas_transform().affine_inverse()
 	var r := Rect2(inv * a, Vector2.ZERO).expand(inv * b)
 	for s in sim.squad_n:
-		if sim.squad_alive[s] == 0 or sim.squad_team[s] != PLAYER_TEAM:
+		if sim.squad_alive[s] == 0 or sim.squad_team[s] != PLAYER_TEAM or not _player_owns_squad(s):
 			continue
 		for id in sim.squad_members[s]:
 			if sim.alive[id] == 1 and r.has_point(view.foot_of(id)):
@@ -538,7 +639,7 @@ func _box_select(a: Vector2, b: Vector2, add: bool) -> void:
 func _select_all() -> void:
 	view.selected = {}
 	for s in sim.squad_n:
-		if sim.squad_alive[s] == 1 and sim.squad_team[s] == PLAYER_TEAM:
+		if sim.squad_alive[s] == 1 and sim.squad_team[s] == PLAYER_TEAM and _player_owns_squad(s):
 			view.selected[s] = true
 
 
@@ -546,14 +647,20 @@ func _select_all() -> void:
 func _command(wp: Vector2) -> void:
 	if view.selected.is_empty():
 		return
-	var ids: Array = view.selected.keys()
+	var ids: Array = []
+	for squad: int in view.selected:
+		if squad >= 0 and squad < sim.squad_n and sim.squad_alive[squad] == 1 \
+				and sim.squad_team[squad] == PLAYER_TEAM and _player_owns_squad(squad) and not sim.player_locked_squads.has(squad):
+			ids.append(squad)
+	if ids.is_empty():
+		return
 	ids.sort()
 	var enemy := _unit_at(wp, 1 - PLAYER_TEAM)
 	if enemy >= 0:
 		for sid in ids:
 			sim.order_attack(sid, sim.squad_of[enemy])
 		return
-	var p: Vector2 = view.screen_to_map(wp)
+	var p: Vector2 = view.command_ground_at(wp)
 	p = Vector2(clampf(p.x, 0.5, sim.map.width - 0.5), clampf(p.y, 0.5, sim.map.height - 0.5))
 	# 選んだ部隊の重心から見た向きに対して、横に並べる
 	var center := Vector2.ZERO

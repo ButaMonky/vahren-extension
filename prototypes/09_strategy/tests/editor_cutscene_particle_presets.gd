@@ -41,8 +41,8 @@ func _run() -> void:
 func _author(editor: Workbench, folder: String) -> void:
 	var source := _shot("embers", 0.0, 390.0, true)
 	var ending := _shot("evening", 1.0, 880.0, false)
-	var original := source.duplicate(true)
-	var destination := ending.duplicate(true)
+	var original := Cuts.upgrade_layer_order(source).duplicate(true)
+	var destination := Cuts.upgrade_layer_order(ending).duplicate(true)
 	editor.edit_shot(source)
 	var panel := _open_presets(editor)
 	if not _check(panel != null, "粒子帯の設定からプリセットを開く"):
