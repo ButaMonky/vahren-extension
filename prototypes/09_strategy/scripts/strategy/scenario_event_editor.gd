@@ -473,7 +473,13 @@ func _rebuild() -> void:
 			_multiline("質問", n.text, func(t: String): n.text = t)
 			for i in n.options.size():
 				var option: Dictionary = n.options[i]
-				_text("選択肢 %d" % (i + 1), option.label, func(t: String): option.label = t)
+				var label_edit := _text("選択肢 %d" % (i + 1), option.label, func(t: String): option.label = t)
+				label_edit.name = "EventChoiceLabel%d" % (i + 1)
+				label_edit.placeholder_text = "プレイヤーに見せる文字（必須）"
+				if String(option.label).strip_edges().is_empty():
+					var warn := _label(_fields, "⚠ この選択肢の文字が空です。空のままでは下見・書き出しができません。")
+					warn.name = "EventChoiceEmpty%d" % (i + 1)
+					warn.add_theme_color_override("font_color", Color("#f0b54a"))
 				_text("Luaで使う値", option.value, func(t: String): option.value = t)
 				_link(option, "選んだ先", "next")
 				if n.options.size() > 1:
@@ -1142,6 +1148,13 @@ func _play(from_selected := false) -> void:
 	var invalid := Flow.validate(event)
 	if not invalid.is_empty():
 		_status.text = invalid
+		return
+	var empty := Flow.empty_choice_rows(event)
+	if not empty.is_empty():
+		for i in event.nodes.size():
+			if event.nodes[i].id == empty[0][0]:
+				select_node(i)
+		_status.text = "選択肢の場面「%s」の %d 行目の文字が空です。入力するか、その行を外してから下見してください。" % [empty[0][0], empty[0][1]]
 		return
 	_stop_dialogue_voice()
 	_shot.pause()

@@ -312,6 +312,9 @@ func _show_current(resume_clock: Dictionary = {}, dialogue_index: Variant = 0) -
 		"choice":
 			_text(node.text)
 			for index in node.options.size():
+				# #1223：文字が空の選択肢は、空白のボタンとしてプレイヤーに押させない。
+				if String(node.options[index].label).strip_edges().is_empty():
+					continue
 				_button(node.options[index].label, func():
 					flow.choose(index)
 					_show_current())
