@@ -1081,6 +1081,10 @@ func _focus_game_menu(menu: Container) -> void:
 
 
 func _start_catalog_scenario(game_id: String, choice: Dictionary) -> void:
+	_guard_discard(_start_catalog_scenario_now.bind(game_id, choice))
+
+
+func _start_catalog_scenario_now(game_id: String, choice: Dictionary) -> void:
 	var scenario := GameCatalog.load_scenario(game_id, choice.id)
 	var registered := GameCatalog.Portable.valid_game_id(game_id)
 	var portable := GameCatalog.work_identity(game_id, choice.id)
@@ -1174,15 +1178,28 @@ func _open_title() -> void:
 
 # 未保存の作品を試遊中に持っているときは、捨てる前に確かめる。
 func _request_standard_scenario() -> void:
+	_guard_discard(_discard_workshop_scenario)
+
+
+# 引き継ぎ（試遊中の作品）を捨てる処理の共通の入口。未保存なら確認し、そうでなければそのまま続ける。
+func _guard_discard(next: Callable) -> void:
 	if not bool(_workshop_session.get("dirty", false)):
-		_discard_workshop_scenario()
+		next.call()
 		return
-	var vb := _open_dialog("標準のシナリオへ", 640, false)
-	var message := _label(vb, "保存していない変更があります。捨てて標準のシナリオへ戻りますか？")
+	var vb := _open_dialog("保存していない変更", 640, false)
+	var message := _label(vb, "保存していない変更があります。捨てて進みますか？")
 	message.name = "DiscardMessage"
-	_button(vb, "戻る", _discard_workshop_scenario).name = "DiscardConfirm"
-	_button(vb, "やめる", _open_title).name = "DiscardCancel"
+	_button(vb, "捨てて進む", next).name = "DiscardConfirm"
+	_button(vb, "このまま残す", _cancel_discard).name = "DiscardCancel"
 	_finish_dialog(vb)
+
+
+# 取り消し：何も変えず、確認の前の画面へ戻る。
+func _cancel_discard() -> void:
+	if core == null:
+		_open_entry_title()
+	else:
+		_remove_dialog()
 
 
 func _discard_workshop_scenario() -> void:
@@ -1194,21 +1211,33 @@ func _discard_workshop_scenario() -> void:
 
 
 func _open_city_workshop(with_bridge := false, with_watergate := false) -> void:
+	_guard_discard(_open_city_workshop_now.bind(with_bridge, with_watergate))
+
+
+func _open_city_workshop_now(with_bridge: bool, with_watergate: bool) -> void:
 	var id := "watergate" if with_watergate else ("bridge" if with_bridge else "city")
 	var scenario := GameCatalog.load_scenario("examples", id)
 	if not scenario.is_empty():
-		_open_builtin_story(scenario)
+		_open_builtin_story_now(scenario)
 
 
 # 新作と見本は同じ勢力選択へ渡す。
 func _open_builtin_story_file(path: String) -> void:
+	_guard_discard(_open_builtin_story_file_now.bind(path))
+
+
+func _open_builtin_story_file_now(path: String) -> void:
 	var scenario = DataLoader.load_json(path)
 	if scenario is Dictionary:
-		_open_builtin_story(scenario)
+		_open_builtin_story_now(scenario)
 
 
 # ゲームに入っている作品に、直前に開いた持ち運び情報を引き継がない。
 func _open_builtin_story(scenario: Dictionary) -> void:
+	_guard_discard(_open_builtin_story_now.bind(scenario))
+
+
+func _open_builtin_story_now(scenario: Dictionary) -> void:
 	Bridge.trial_play = false
 	_workshop_scenario = scenario
 	_workshop_portable_work = {}
@@ -1221,10 +1250,7 @@ func _open_strategy_workshop(from_launcher := false) -> void:
 	workshop.initial_data = _workshop_scenario
 	workshop.initial_portable_work = _workshop_portable_work
 	workshop.initial_session = _workshop_session
-	workshop.close_requested.connect(func() -> void:
-		workshop.queue_free()
-		if from_launcher:
-			get_tree().change_scene_to_file(GameLauncher))
+	workshop.close_requested.connect(_on_workshop_closed.bind(workshop, from_launcher))
 	workshop.play_requested.connect(func(data: Dictionary):
 		_workshop_scenario = data
 		_workshop_portable_work = workshop.portable_work
@@ -1233,6 +1259,17 @@ func _open_strategy_workshop(from_launcher := false) -> void:
 		workshop.queue_free()
 		_open_title())
 	add_child(workshop)
+
+
+# 制作画面を閉じる。保存済みで閉じたときは、引き継ぎを最新の保存内容へ更新する（古い未保存の印を残さない）。
+func _on_workshop_closed(workshop: Control, from_launcher: bool) -> void:
+	if not _workshop_session.is_empty() and not bool(workshop.work_session().get("dirty", true)):
+		_workshop_scenario = workshop.doc.data.duplicate(true)
+		_workshop_portable_work = workshop.portable_work.duplicate(true)
+		_workshop_session = workshop.work_session()
+	workshop.queue_free()
+	if from_launcher:
+		get_tree().change_scene_to_file(GameLauncher)
 
 
 func _start_new(fid: String, person_id := "") -> void:
@@ -2005,14 +2042,22 @@ func _system_item(id: String) -> void:
 		"help": _open_help()
 		"sound_test": get_tree().change_scene_to_file("res://scenes/sound_test.tscn")
 		"title":
-			_base_compare.reset()
-			Bridge.core = null
-			core = null
-			if not Bridge.game_profile.is_empty():
-				_workshop_scenario = {}
-				_workshop_portable_work = {}
-				_workshop_session = {}
-			_open_entry_title()
+			if Bridge.game_profile.is_empty():
+				_back_to_title(false)
+			else:
+				_guard_discard(_back_to_title.bind(true))
+
+
+# システムメニューからタイトルへ。ゲームの作品では試遊の引き継ぎも捨てる。
+func _back_to_title(discard: bool) -> void:
+	_base_compare.reset()
+	Bridge.core = null
+	core = null
+	if discard:
+		_workshop_scenario = {}
+		_workshop_portable_work = {}
+		_workshop_session = {}
+	_open_entry_title()
 
 
 func _open_slots(saving: bool, from_title := false) -> void:
