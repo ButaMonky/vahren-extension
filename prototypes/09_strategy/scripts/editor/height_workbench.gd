@@ -360,13 +360,53 @@ func _refresh_display(popup: PopupMenu) -> void:
 # 最近使った順に、ファイル名と対応する番号を並べる。
 func _refresh_recent(popup: PopupMenu) -> void:
 	popup.clear()
-	for i in mini(9, editor.files.paths.size()):
-		var path: String = editor.files.paths[i]
-		popup.add_item(path.get_file(), i)
+	var shown: Array = editor.files.paths.slice(0, mini(9, editor.files.paths.size()))
+	var labels := recent_labels(shown)
+	for i in shown.size():
+		var path: String = shown[i]
+		popup.add_item(labels[i], i)
 		Catalog.menu_hint(popup, i, KEY_MASK_CTRL | (KEY_1 + i), ProjectSettings.globalize_path(path))
 	if popup.item_count > 0:
 		popup.add_separator()
 	popup.add_item("バックアップを開く…", 100)
+
+
+# #1181：同じファイル名が複数あるときだけ、見分けがつくまで上のフォルダー名を足して表示する。
+static func recent_labels(paths: Array) -> Array[String]:
+	var labels: Array[String] = []
+	var parts: Array = []
+	for path: String in paths:
+		var folders := ProjectSettings.globalize_path(path).replace("\\", "/").get_base_dir().split("/", false)
+		folders.reverse()
+		parts.append(folders)
+		labels.append(path.get_file())
+	for i in paths.size():
+		var name: String = String(paths[i]).get_file()
+		var same: Array[int] = []
+		for j in paths.size():
+			if String(paths[j]).get_file() == name: same.append(j)
+		if same.size() < 2:
+			continue
+		var depth := 1
+		while depth < 6:
+			var tails := {}
+			for j in same:
+				var folders: PackedStringArray = parts[j]
+				tails["/".join(_reversed(folders.slice(0, depth)))] = true
+			if tails.size() == same.size():
+				break
+			depth += 1
+		var mine: PackedStringArray = parts[i]
+		var tail := "/".join(_reversed(mine.slice(0, depth)))
+		if mine.size() > depth: tail = "…/" + tail
+		labels[i] = "%s　（%s）" % [name, tail]
+	return labels
+
+
+static func _reversed(items: PackedStringArray) -> PackedStringArray:
+	var out := items.duplicate()
+	out.reverse()
+	return out
 
 
 # 最近のファイルを開く操作とバックアップ復元を同じ入口に送る。
