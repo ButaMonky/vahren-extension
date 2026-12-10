@@ -11,6 +11,20 @@ uniform float saturation = 100.0;
 uniform vec4 mono_color : source_color = vec4(1.0);
 uniform float strength = 100.0;
 uniform bool keep_luminance = true;
+// mode 2：レベル補正（0〜1 の値）。mode 3：ルミナンスキー（暗い所を透明に）。mode 4：グラデーションマップで着色。
+uniform float input_black = 0.0;
+uniform float input_white = 1.0;
+uniform float gamma = 1.0;
+uniform float output_black = 0.0;
+uniform float output_white = 1.0;
+uniform bool levels_alpha = false;
+uniform float key_level = 0.5;
+uniform float key_softness = 0.1;
+uniform bool key_invert = false;
+uniform vec4 color_dark : source_color = vec4(0.0, 0.0, 0.0, 1.0);
+uniform vec4 color_mid : source_color = vec4(0.5, 0.5, 0.5, 1.0);
+uniform vec4 color_bright : source_color = vec4(1.0);
+uniform bool map_alpha = false;
 
 const vec3 LUMA = vec3(0.299, 0.587, 0.114);
 
@@ -37,6 +51,22 @@ void fragment() {
 		}
 		float gray = dot(rgb, LUMA);
 		rgb = mix(vec3(gray), rgb, saturation / 100.0);
+	} else if (mode == 2) {
+		vec3 v = clamp((rgb - input_black) / max(input_white - input_black, 0.0001), 0.0, 1.0);
+		v = pow(v, vec3(1.0 / max(gamma, 0.01)));
+		rgb = mix(vec3(output_black), vec3(output_white), v);
+		if (levels_alpha) {
+			float a = clamp((c.a - input_black) / max(input_white - input_black, 0.0001), 0.0, 1.0);
+			c.a = mix(output_black, output_white, pow(a, 1.0 / max(gamma, 0.01)));
+		}
+	} else if (mode == 3) {
+		float lum = dot(rgb, LUMA);
+		float k = smoothstep(key_level - key_softness, key_level + key_softness, lum);
+		c.a *= key_invert ? 1.0 - k : k;
+	} else if (mode == 4) {
+		// 明るさ（map_alpha なら 明るさ×透明度）を、暗→中→明の3色に当てる。
+		float t = dot(rgb, LUMA) * (map_alpha ? c.a : 1.0);
+		rgb = t < 0.5 ? mix(color_dark.rgb, color_mid.rgb, t * 2.0) : mix(color_mid.rgb, color_bright.rgb, t * 2.0 - 1.0);
 	} else {
 		float lum = dot(rgb, LUMA);
 		vec3 target = mono_color.rgb;
