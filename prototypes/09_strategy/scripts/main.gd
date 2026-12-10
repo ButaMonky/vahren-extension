@@ -351,7 +351,7 @@ func _process(delta: float) -> void:
 		gimmick_view.advance_dialogue(delta)
 	var battle_delta := 0.0 if in_dialogue else delta
 	gimmick_view.update(sim.tick * sim.dt + (0.0 if paused or in_dialogue else _acc), battle_delta,
-		not paused and not in_dialogue)
+		not paused and not in_dialogue, 1.0, sim.winner != -1 and not Bridge.battle_request.is_empty())
 	# 全面演出が隠す描画だけ省く。戦闘と戦場の更新はそのまま続ける。
 	var show_battle := not gimmick_view.covers_battle_view()
 	view.visible = show_battle

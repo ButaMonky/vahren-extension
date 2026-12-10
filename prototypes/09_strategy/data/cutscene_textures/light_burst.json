@@ -1,0 +1,47 @@
+{
+	"format": "vahren-texture",
+	"version": 1,
+	"name": "光の爆発",
+	"note": "光芒（長さのばらつく光の筋）と芯の光。",
+	"size": [
+		512,
+		512
+	],
+	"filters": [
+		{
+			"type": "fill",
+			"properties": {
+				"color": "#140e04ff"
+			}
+		},
+		{
+			"type": "light_rays",
+			"properties": {
+				"rays": 12,
+				"length": 95,
+				"width": 5,
+				"jitter": 60,
+				"rotation": 8,
+				"core": 14,
+				"color": "#e8b040ff",
+				"core_color": "#fff6d0ff",
+				"intensity": 130,
+				"seed": 5
+			}
+		},
+		{
+			"type": "blur",
+			"properties": {
+				"range": 2
+			}
+		},
+		{
+			"type": "glow",
+			"properties": {
+				"strength": 60,
+				"range": 18,
+				"threshold": 40
+			}
+		}
+	]
+}
