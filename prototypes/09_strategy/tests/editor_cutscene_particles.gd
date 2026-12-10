@@ -128,9 +128,9 @@ func _check_authoring() -> void:
 		entered = is_equal_approx(float(saved_values.get(key, -9999)), float(values[key])) and entered
 	_check(entered and track.kind == "particle", "発生数・寿命・方向・広がり・速さ・重力・種を画面で設定する")
 
-	var keys_ok := _channel(work, "x") and _set_number(work, "キーがない場合の値", 960)
-	keys_ok = _channel(work, "y") and _set_number(work, "キーがない場合の値", 490) and keys_ok
-	keys_ok = _channel(work, "opacity") and _set_number(work, "キーがない場合の値", 1.0) and keys_ok
+	var keys_ok := _channel(work, "x") and _set_number(work, "基本の値", 960)
+	keys_ok = _channel(work, "y") and _set_number(work, "基本の値", 490) and keys_ok
+	keys_ok = _channel(work, "opacity") and _set_number(work, "基本の値", 1.0) and keys_ok
 	keys_ok = _channel(work, "size") and keys_ok
 	for pair: Array in [[0.0, 16.0], [1.0, 48.0]]:
 		work.seek(pair[0])

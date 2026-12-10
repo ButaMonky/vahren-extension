@@ -261,6 +261,9 @@ func _close_during_drag(events, map, path: String) -> void:
 # 保存した場面を変更してから削除し、新しい場面が同じIDを使っても古い基準を適用しない。
 func _reuse_removed_id(events, map, path: String) -> void:
 	events.add_event()
+	# 自動で「次」につながらないよう、追加前に終端の場面を選ぶ。
+	var ending: int = events._event().nodes.find_custom(func(scene: Dictionary) -> bool: return scene.kind == "end")
+	events.select_node(ending)
 	events.add_node("shot")
 	var id: String = events._node().id
 	events._shot.add_track("caption")

@@ -15,12 +15,15 @@ const FRAME := Cuts.STAGE_SIZE
 const MID := FRAME / 2.0
 const FrameTiming := preload("res://scripts/map_anim_clip.gd")
 const SOURCE_BASE := "res://data/strategy/scenario.json"
+const GPU_HIDDEN_PARTICLE_LIMIT := 400000
 
 const CAPTION_FONT_SIZE := 44
 const CAPTION_LINE_SPACING := 50.0
 const CAPTION_SPEAKER_SIZE := 30
 static var _caption_font: SystemFont
 var _caption_layouts := {}
+var _message_styles := {}
+var dialogue_hidden := false
 
 var shot := {}
 var seconds := 0.0
@@ -52,6 +55,8 @@ var _particle_births := {}
 var _bone_origins := Cuts.bone_origins(_rig)
 var _particle_layer: Control
 var _particle_outputs := {}
+var _gpu_bands := {}
+var _gpu_fonts := {}
 var _particle_resolution := Vector2i.ZERO
 var _particle_map_projector: Callable
 var _particle_map_transform: Variant = null
@@ -147,10 +152,15 @@ func present(document: Dictionary) -> void:
 	_sprite_tracks.clear()
 	_sprite_bank.clear()
 	_caption_layouts.clear()
+	_message_styles.clear()
 	_drop_glow_scene()
 	_sync_compositions([], Vector2i.ZERO)
 	_sync_portrait_outputs([], Vector2i.ZERO, false)
 	_sync_particle_outputs([], Vector2i.ZERO)
+	for entry: Dictionary in _gpu_bands.values():
+		_remove_output(entry.clip)
+	_gpu_bands.clear()
+	_gpu_fonts.clear()
 	_particle_map_views.clear()
 	_pose = {}
 	seek(0.0)
@@ -240,8 +250,12 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 			pose.additive_particle_count = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("blend") == "add").size()
 			if pose.additive_particle_count == 0:
 				pose.erase("additive_particle_count")
-	if playing:
+	if playing or clock.get("play_loops", false):
 		for sound: Dictionary in pose.audio:
+			if not playing and not sound.get("message_voice", false):
+				continue
+			if sound.get("message_voice", false) and clock.get("skip_voice", {}) == {"message": sound.id, "line": sound.line_id}:
+				continue
 			if preview and not _preview_audio_enabled(sound.id):
 				continue
 			var playback_id: String = sound.get("playback_id", sound.id)
@@ -345,6 +359,7 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 	set_process(map_particles)
 	if map_particles or not _particle_map_views.is_empty():
 		_refresh_particle_map_views()
+	var gpu_changed := _sync_gpu_bands([] if has_glow else _pose.gpu_particles)
 	_composition_count = frame.count
 	if _particle_texture == null and not _pose.particles.is_empty():
 		_particle_texture = _make_particle_texture()
@@ -393,7 +408,7 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 			if item.display.visible:
 				item.filter.render_target_update_mode = SubViewport.UPDATE_ONCE
 	# 描いた子画面が変われば、参照している親のビューポートも描き直す。
-	return dirty or child_changed or portrait_changed or source_changed or layout_changed or order_changed
+	return dirty or gpu_changed or child_changed or portrait_changed or source_changed or layout_changed or order_changed
 
 
 # 順番が旧来と同じ区間は、描画命令をまとめていた経路を使える。
@@ -401,6 +416,11 @@ func _layer_depths(pose: Dictionary) -> Dictionary:
 	if not pose.get("order_is_free", false):
 		return {}
 	var order: Array = pose.get("order", [])
+	if not pose.gpu_particles.is_empty():
+		var depths := {}
+		for index in order.size():
+			depths[order[index].id] = index + 1
+		return depths
 	var previous := -1
 	for item: Dictionary in order:
 		if item.kind == Cuts.REGION_GLOW:
@@ -421,6 +441,8 @@ func _depth_for(id: Variant) -> int:
 
 
 func _sync_layer_order() -> void:
+	for id: String in _gpu_bands:
+		_gpu_bands[id].clip.z_index = _depth_for(id)
 	for id: Variant in _portrait_outputs:
 		_portrait_outputs[id].layer.z_index = _depth_for(id)
 	for id: Variant in _composition_outputs:
@@ -448,6 +470,85 @@ func _sync_layer_order() -> void:
 			add_child(painter)
 			_ordered_painters[id] = painter
 		_ordered_painters[id].z_index = _depth_for(id)
+
+
+# 再生位置だけが動いたときは、粒ごとのデータを作り直さない。
+func _sync_gpu_bands(frames: Array) -> bool:
+	var dirty := false
+	var active := {}
+	for frame: Dictionary in frames:
+		active[frame.id] = true
+		if not _gpu_bands.has(frame.id):
+			var clip := Control.new()
+			clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			clip.clip_contents = true
+			add_child(clip)
+			move_child(clip, _foreground.get_index())
+			var particles := Cuts.Gpu.new()
+			clip.add_child(particles)
+			var wipe := Sprite2D.new()
+			wipe.centered = false
+			wipe.show_behind_parent = true
+			particles.add_child(wipe)
+			_gpu_bands[frame.id] = {"node": particles, "clip": clip, "wipe": wipe,
+				"input": [], "time": -INF, "problem": "", "last_active": 0}
+		var entry: Dictionary = _gpu_bands[frame.id]
+		entry.last_active = Engine.get_process_frames()
+		var particles: Node2D = entry.node
+		var input := [frame.source, frame.track.gpu]
+		if entry.input != input:
+			entry.input = input.duplicate(true)
+			var texture := _texture(frame.source) if not frame.source.is_empty() else null
+			entry.problem = particles.setup(frame.track.gpu, texture, _texture, _gpu_font)
+			var wipe: Sprite2D = entry.wipe
+			wipe.texture = particles.source_texture
+			wipe.visible = entry.problem.is_empty() and not particles.config.emitter.get("wipe", {}).is_empty()
+			wipe.material = particles.wipe_material() if wipe.visible else null
+			particles.set_band_opacity(clampf(float(frame.pose.opacity), 0.0, 1.0))
+			entry.time = -INF
+			dirty = true
+		var show_band: bool = entry.problem.is_empty()
+		dirty = dirty or entry.clip.visible != show_band
+		entry.clip.visible = show_band
+		if show_band and entry.time != frame.offset:
+			entry.time = frame.offset
+			particles.set_time(frame.offset)
+			dirty = true
+	var inactive: Array[String] = []
+	var remembered := 0
+	for id: String in _gpu_bands:
+		if active.has(id):
+			continue
+		var entry: Dictionary = _gpu_bands[id]
+		dirty = dirty or entry.clip.visible
+		entry.clip.hide()
+		inactive.append(id)
+		remembered += maxi(1000, entry.node.prepared_count())
+	if remembered > GPU_HIDDEN_PARTICLE_LIMIT:
+		inactive.sort_custom(func(a: String, b: String) -> bool:
+			return _gpu_bands[a].last_active < _gpu_bands[b].last_active)
+		for id: String in inactive:
+			if remembered <= GPU_HIDDEN_PARTICLE_LIMIT:
+				break
+			var entry: Dictionary = _gpu_bands[id]
+			remembered -= maxi(1000, entry.node.prepared_count())
+			_remove_output(entry.clip)
+			_gpu_bands.erase(id)
+	return dirty
+
+
+# 同じ作品で使う外部書体は、下見を開き直すまで共有する。
+func _gpu_font(path: String) -> Font:
+	if not _gpu_fonts.has(path):
+		_gpu_fonts[path] = Cuts.Gpu.load_font(Rig.image_path(SOURCE_BASE, path))
+	return _gpu_fonts[path]
+
+
+# 下見の警告は帯ごとに出し、他の帯の表示は続ける。
+func gpu_band_problem(id: String) -> String:
+	if _glow_scene != null:
+		return _glow_scene.get_child(0).gpu_band_problem(id)
+	return _gpu_bands.get(id, {}).get("problem", "")
 
 
 func _draw_ordered_band(id: String, painter: CanvasItem) -> void:
@@ -525,7 +626,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 		return true
 	if at != seconds and not pose.particles.is_empty():
 		return true
-	for key: String in ["backgrounds", "portraits", "particles", "effects", "distortion_regions", "grayscale_regions", "glow_regions", "captions"]:
+	for key: String in ["backgrounds", "portraits", "particles", "gpu_particles", "effects", "distortion_regions", "grayscale_regions", "glow_regions", "captions"]:
 		var next: Array = pose[key]
 		var previous: Array = _pose[key]
 		if next.size() != previous.size():
@@ -540,7 +641,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 					or a.get("followup") != b.get("followup") or a.get("bone_origin") != b.get("bone_origin")
 					or a.get("bone_wait_history") != b.get("bone_wait_history")):
 				return true
-			if key == "captions" and a.visible_characters != b.visible_characters:
+			if key == "captions" and (a.visible_characters != b.visible_characters or a.get("message") != b.get("message")):
 				return true
 			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
 					or a.get("trail_key") != b.get("trail_key") or a.get("trail_fade") != b.get("trail_fade")
@@ -1043,6 +1144,23 @@ func _on_resize() -> void:
 # 場面を描く順に、画面を読む範囲と字幕も今の時刻にそろえる。
 func _refresh_frame() -> void:
 	queue_redraw()
+	if not _pose.is_empty():
+		var world := _stage_view() * _camera_pose()
+		for frame: Dictionary in _pose.gpu_particles:
+			var entry: Dictionary = _gpu_bands.get(frame.id, {})
+			if entry.is_empty():
+				continue
+			var view := _stage_view()
+			entry.clip.position = view.origin
+			entry.clip.size = FRAME * view.x.x
+			var local := world
+			local.origin -= view.origin
+			var pose: Dictionary = frame.pose
+			entry.node.transform = local * Transform2D(0.0, Vector2.ONE * float(pose.scale),
+				0.0, Vector2(pose.x, pose.y))
+			var opacity := clampf(float(pose.opacity), 0.0, 1.0)
+			entry.node.set_band_opacity(opacity)
+			entry.wipe.modulate.a = opacity
 	if _composition_layer != null:
 		var view := _stage_view()
 		_composition_layer.position = view.origin
@@ -1777,6 +1895,8 @@ func _draw_captions() -> void:
 
 
 func _draw_caption_frames(frames: Array, painter: CanvasItem) -> void:
+	if dialogue_hidden:
+		return
 	# 戦略・戦闘・入れ子で同じ字幕書体を使う。
 	if _caption_font == null:
 		_caption_font = SystemFont.new()
@@ -1784,6 +1904,9 @@ func _draw_caption_frames(frames: Array, painter: CanvasItem) -> void:
 	painter.draw_set_transform_matrix(_stage_view())
 	for frame: Dictionary in frames:
 		var p: Dictionary = frame.pose
+		var message: Dictionary = frame.get("message", {})
+		if not message.is_empty():
+			_draw_message_window(message, painter)
 		var layout := _caption_layout(frame.id, p.text, roundi(p.line_width))
 		var limit: int = frame.visible_characters
 		var end := String(p.text).length()
@@ -1806,6 +1929,10 @@ func _draw_caption_frames(frames: Array, painter: CanvasItem) -> void:
 				layout.speaker = p.speaker
 				layout.speaker_width = _caption_line_width(p.speaker, CAPTION_SPEAKER_SIZE)
 			var name_pos := Vector2(p.x - float(layout.speaker_width) * 0.5, p.y - 55.0)
+			if not message.is_empty():
+				var name_box := Rect2(p.x, float(message.y) - 43.0, minf(float(layout.speaker_width) + 36.0, float(message.width) - 2.0 * float(message.padding)), 46.0)
+				painter.draw_rect(name_box, Color.html(message.name_color))
+				name_pos = name_box.position + Vector2(18.0, 33.0)
 			_draw_caption_line(p.speaker, name_pos, CAPTION_SPEAKER_SIZE, thickness, ink, edge, painter)
 		for i in layout.lines.size():
 			var line: Dictionary = layout.lines[i]
@@ -1813,7 +1940,55 @@ func _draw_caption_frames(frames: Array, painter: CanvasItem) -> void:
 				break
 			var visible := String(p.text).substr(int(line.start), mini(int(line.end), end) - int(line.start))
 			var pos := Vector2(p.x - float(line.width) * 0.5, p.y + i * CAPTION_LINE_SPACING)
+			if not message.is_empty():
+				pos.x = p.x
+				if pos.y > float(message.y) + float(message.height) - 12.0:
+					break
 			_draw_caption_line(visible, pos, CAPTION_FONT_SIZE, thickness, ink, edge, painter)
+
+
+# 会話の窓と字幕だけを隠し、立ち絵や背景は残す。
+func set_dialogue_hidden(hidden: bool) -> void:
+	dialogue_hidden = hidden
+	for painter: Control in _ordered_painters.values():
+		painter.queue_redraw()
+	_captions.queue_redraw()
+
+
+# スキップを入れたフレームで、その行の声だけを消す。
+func stop_message_voice(track: String, row: String) -> void:
+	var id := "%d:%s%s" % [track.length(), track, row]
+	if _playing.has(id):
+		_stop_audio(id)
+
+
+# 履歴を開いている間、演出の音と台詞を同じ時刻で止める。
+func pause_dialogue_audio(paused: bool) -> void:
+	for player: AudioStreamPlayer in _playing.values():
+		player.stream_paused = paused
+
+
+# 編集した窓の色・角丸または画像を、字幕と同じ座標で描く。
+func _draw_message_window(style: Dictionary, painter: CanvasItem) -> void:
+	var key := str(style)
+	if not _message_styles.has(key):
+		var image: Texture2D = _texture(style.image) if not String(style.image).is_empty() else null
+		var box: StyleBox
+		if image != null:
+			var skin := StyleBoxTexture.new()
+			skin.texture = image
+			for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+				skin.set_texture_margin(side, minf(float(style.slice), (minf(image.get_width(), image.get_height()) - 1.0) * 0.5))
+			box = skin
+		else:
+			var shape := StyleBoxFlat.new()
+			shape.bg_color = Color.html(style.color)
+			shape.border_color = Color.html(style.border_color)
+			shape.set_border_width_all(3)
+			shape.set_corner_radius_all(roundi(style.radius))
+			box = shape
+		_message_styles[key] = box
+	painter.draw_style_box(_message_styles[key], Rect2(style.x, style.y, style.width, style.height))
 
 
 # 本文が出そろったときの行位置を先に決め、途中まで表示しても文字が動かないようにする。
@@ -2068,6 +2243,8 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 		if stream == null:
 			continue
 		var offset: float = frame.offset
+		if frame.get("message_voice", false) and offset >= stream.get_length():
+			continue
 		var origin := offset - float(frame.get("audio_clock", at))
 		var source_jumped := absf(float(_audio_origins.get(frame.id, origin)) - origin) > 0.000001
 		active[frame.id] = origin

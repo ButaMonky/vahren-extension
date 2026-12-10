@@ -53,6 +53,7 @@ func _run() -> void:
 	_check(preview.call("arc_frame").impacts.is_empty(), "次の時刻に着弾を繰り返さない")
 	seek.value = 0.2
 	_check(preview.call("arc_frame") == crest, "再生位置を戻すと実際の弾が同じコマに戻る")
+	await _check_caster_defeat_preview(dialog, preview, seek, flight, skill)
 	var capture := OS.get_environment("VAHREN_PROJECTILE_ARC_CAPTURE")
 	if not capture.is_empty() and DisplayServer.get_name() != "headless":
 		await process_frame
@@ -88,6 +89,7 @@ func _normal_battle(skill: Dictionary) -> void:
 	stage.squads[0].leader_skill = skill
 	stage.squads[0].hold = true
 	stage.squads[1].hold = true
+	_add_arc_test_reserve(stage)
 	var bridge := root.get_node("Bridge")
 	bridge.battle_request = {"stage": stage}
 	if not _check(change_scene_to_file("res://scenes/main.tscn") == OK, "保存した技で通常の戦闘画面に出撃"):
@@ -107,6 +109,7 @@ func _normal_battle(skill: Dictionary) -> void:
 	var checkpoint := PackedByteArray()
 	var saved_shots := PackedVector3Array()
 	var saved_tick := -1
+	var defeat_tick := -1
 	var impact_at := -1
 	var damage := PackedFloat32Array()
 	var start_hp: PackedFloat32Array = sim.native.get_hp()
@@ -120,7 +123,9 @@ func _normal_battle(skill: Dictionary) -> void:
 		var shots: PackedVector3Array = sim.native.get_arc_shots()
 		for shot: Vector3 in shots:
 			highest = maxf(highest, shot.z)
-		if saved_tick < 0 and highest > 0 and not shots.is_empty():
+		if defeat_tick < 0 and not shots.is_empty():
+			defeat_tick = _defeat_arc_test_caster(sim)
+		if saved_tick < 0 and defeat_tick >= 0 and sim.tick >= defeat_tick and not shots.is_empty():
 			saved_tick = sim.tick
 			saved_shots = shots
 			checkpoint = sim.capture_checkpoint()
@@ -131,6 +136,8 @@ func _normal_battle(skill: Dictionary) -> void:
 			landed = is_equal_approx(impacts[2], 1.75) and damage[1] < start_hp[1]
 			break
 	_check(on_screen, "戦闘画面の描画に飛行中の弾が渡る")
+	_check(defeat_tick >= 0 and saved_tick >= defeat_tick and sim.native.get_alive()[0] == 0
+		and sim.winner == -1, "通常戦闘で術者が倒れた後も、飛行と戦闘が続く")
 	_check(highest >= 18.0 and landed, "通常戦闘でも弧を描き、着弾した刻みに敵へ実際に命中する")
 	if _check(not checkpoint.is_empty(), "通常戦闘で飛行中に保存できる" + String(sim.checkpoint_problem)):
 		if _check(sim.restore_checkpoint(checkpoint) and sim.tick == saved_tick
@@ -147,6 +154,57 @@ func _normal_battle(skill: Dictionary) -> void:
 	await create_timer(0.2).timeout
 	game.queue_free()
 	await process_frame
+
+
+# 両方の弾で、設定の有無が弾の飛行と着弾を変えないことを調べる。
+func _check_caster_defeat_preview(dialog: AcceptDialog, preview: Control, seek: HSlider,
+		flight: SpinBox, skill: Dictionary) -> void:
+	var toggle := dialog.find_child("SkillArcPreviewCasterDefeat", true, false) as CheckButton
+	var field := dialog.find_child("SkillArcPreviewCasterDefeatTick", true, false) as SpinBox
+	if not _check(toggle != null and field != null and not field.editable, "下見に術者の戦闘不能と刻みを指定できる"):
+		return
+	var before := skill.duplicate(true)
+	var baseline_flight: Dictionary = preview.call("arc_frame", 6)
+	var baseline_impact: Dictionary = preview.call("arc_frame", 12)
+	toggle.button_pressed = true
+	field.value = 4
+	seek.value = 0.2
+	var after: Dictionary = preview.call("arc_frame")
+	_check(field.editable and preview.call("arc_frame", 3).caster_alive
+		and not preview.call("arc_frame", 4).caster_alive and not after.caster_alive,
+		"発射後の指定した刻みで術者だけが戦闘不能になる")
+	_check(after.shots == baseline_flight.shots and preview.call("arc_frame", 12).impacts == baseline_impact.impacts
+		and not baseline_impact.impacts.is_empty() and preview.call("arc_frame", 13).impacts.is_empty(),
+		"飛行中の弾が残り、元の位置と時刻で一度だけ着弾する")
+	seek.value = 0.0
+	_check(preview.call("arc_frame").caster_alive and preview.call("arc_frame", 6) == after,
+		"巻き戻すと術者の生死が各コマの状態に戻る")
+	seek.value = 0.2
+	var capture := OS.get_environment("VAHREN_ARC_CASTER_DEFEAT_CAPTURE")
+	if not capture.is_empty() and not skill.get("arc_drop", false) and DisplayServer.get_name() != "headless":
+		await process_frame
+		await RenderingServer.frame_post_draw
+		_check(dialog.get_texture().get_image().save_png(capture) == OK, "術者が倒れて飛行中の弾が残る画面を撮る")
+	flight.value = 0.01
+	_check(toggle.disabled and not field.editable and preview.call("arc_frame", 0).caster_alive,
+		"着弾が次の刻みのときは、飛行中の戦闘不能を設定できない")
+	toggle.button_pressed = false
+	flight.value = float(before.windup)
+	_check(preview.call("arc_frame", 6) == baseline_flight and skill == before,
+		"下見を解除すると元の結果に戻り、技の保存データに設定を残さない")
+
+
+# 術者とは離して一隊残し、戦闘が決着しない状態で飛行を確かめる。
+func _add_arc_test_reserve(stage: Dictionary) -> void:
+	stage.squads.append({"team": 0, "leader": "soldier", "x": 3.5, "y": 12.5,
+		"facing": [1, 0], "troops": [], "hold": true})
+
+
+func _defeat_arc_test_caster(sim) -> int:
+	var tick: int = sim.tick + 1
+	sim.native.add_hazard({"shape": "circle", "center": sim.pos[0], "radius": 0.04,
+		"t0": tick, "t1": tick + 1, "dps": 90000.0})
+	return tick
 
 
 func _area_number(parent: Node, suffix: String) -> SpinBox:

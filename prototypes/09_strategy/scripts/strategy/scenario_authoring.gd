@@ -66,6 +66,12 @@ func remove_faction(id: String) -> bool:
 	for faction: Dictionary in data.factions:
 		if faction.id == id:
 			data.factions.erase(faction)
+			var relations: Array = data.get("faction_relations", [])
+			for index in range(relations.size() - 1, -1, -1):
+				if relations[index][0] == id or relations[index][1] == id:
+					relations.remove_at(index)
+			if relations.is_empty():
+				data.erase("faction_relations")
 			return true
 	return false
 
@@ -248,6 +254,10 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 			return "%s の一覧がありません。" % key
 	if not value.get("name") is String or not value.get("start") is Dictionary:
 		return "シナリオ名または開始年月がありません。"
+	if not StrategyCore.valid_sortie_limit(value.get("main_sortie_limit", 0)):
+		return "出撃する本隊の部隊数上限は0〜%dの整数で指定してください。" % StrategyCore.SORTIE_LIMIT_MAX
+	if not StrategyCore.valid_sortie_limit(value.get("reinforcement_origin_limit", 0)):
+		return "援軍の派遣元1拠点あたりの部隊数上限は0〜%dの整数で指定してください。" % StrategyCore.SORTIE_LIMIT_MAX
 	var bases := {}
 	for base in value.bases:
 		if not base is Dictionary or not base.get("id") is String or base.id.is_empty() or bases.has(base.id):
@@ -293,6 +303,9 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 	for faction in value.factions:
 		if not faction is Dictionary or not _optional_base(faction, "capital", bases):
 			return "勢力の本拠地が見つかりません。"
+		var identity_problem := _faction_identity_problem(faction)
+		if not identity_problem.is_empty():
+			return identity_problem
 		if not faction.get("dormant", false) is bool:
 			return "勢力の休眠には true または false を指定してください。"
 		if faction.get("dormant", false):
@@ -301,6 +314,9 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 			for base: Dictionary in value.bases:
 				if base.get("owner", "") == faction.get("id"):
 					return "休眠勢力「%s」は開始時に拠点「%s」を所有できません。" % [faction.id, base.id]
+	var relation_problem := _initial_faction_relation_problem(value.get("faction_relations", []), value.factions)
+	if not relation_problem.is_empty():
+		return relation_problem
 	var skills: Variant = value.get("battle_skills", {})
 	if not skills is Dictionary:
 		return "戦闘の技の一覧が正しくありません。"
@@ -344,6 +360,15 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 	for person in value.persons:
 		if not person is Dictionary or not _optional_base(person, "base", bases):
 			return "人材の拠点が見つかりません。"
+		if person.has("portraits"):
+			var portraits: Variant = person.portraits
+			if not portraits is Dictionary:
+				return "人材「%s」の顔の絵を表情名ごとに指定してください。" % person.get("name", person.get("id", ""))
+			for face: Variant in portraits:
+				var picture: Variant = portraits[face]
+				if not face is String or face.strip_edges().is_empty() or not picture is String \
+						or picture.strip_edges().is_empty() or picture.get_extension().to_lower() != "png":
+					return "人材「%s」の顔の絵には表情名とPNG画像を指定してください。" % person.get("name", person.get("id", ""))
 		if not StrategyCore.valid_person_level(person.get("level", 1)):
 			return "人材「%s」の初期レベルを正の整数にしてください。" % person.get("name", person.get("id", ""))
 		var bonus_error := Equipment.bonuses_problem(person.get("battle_bonuses", {}))
@@ -363,7 +388,84 @@ static func validate(value: Variant, allow_unresolved_refs := false) -> String:
 		var gear_problem := Equipment.loadout_problem(person.get("equipment", {}), equipment)
 		if not gear_problem.is_empty():
 			return "人材「%s」の初期装備　%s" % [person.get("name", person.get("id", "")), gear_problem]
+	if value.has("person_starts"):
+		var starts: Variant = value.person_starts
+		if not starts is Array:
+			return "本人として開始できる人材は、人材IDの一覧で指定してください。"
+		var candidates := person_start_problems(value)
+		var seen := {}
+		for id: Variant in starts:
+			if not id is String or id.strip_edges().is_empty():
+				return "本人として開始できる人材に空のIDや文字以外は指定できません。"
+			if seen.has(id):
+				return "開始人材「%s」が重複しています。" % id
+			var problem: String = candidates.get(id, "人材が見つかりません。")
+			if not problem.is_empty():
+				return "開始人材「%s」：%s" % [id, problem]
+			seen[id] = true
 	return _validate_events(value, bases, allow_unresolved_refs)
+
+
+# 作品の検査と設定画面で、同じ配置・所属を使って開始できる人材を選ぶ。
+static func person_start_problems(scenario: Dictionary) -> Dictionary:
+	var sites := {}
+	for base: Dictionary in scenario.bases:
+		sites[base.get("id")] = base
+	var groups := {}
+	var commanders := {}
+	for faction: Dictionary in scenario.factions:
+		groups[faction.get("id")] = faction
+		if faction.has("leader_person"):
+			commanders[faction.leader_person] = true
+	var problems := {}
+	for person: Dictionary in scenario.persons:
+		var id: Variant = person.get("id")
+		if not id is String or id.strip_edges().is_empty():
+			continue
+		var base: Dictionary = sites.get(person.get("base"), {})
+		var group: Variant = person.get("faction")
+		var faction: Dictionary = groups.get(group, {})
+		var reason := ""
+		if problems.has(id):
+			reason = "同じIDの人材が複数います。"
+		elif base.is_empty() or not StrategyCore._base_is_visible(base):
+			reason = "開始時に公開されている拠点に配置してください。"
+		elif commanders.has(id):
+			reason = "勢力の指揮役は勢力から開始します。"
+		elif not group is String or (group != "" and (faction.is_empty() or faction.get("neutral", false) or faction.get("dormant", false))):
+			reason = "在野か、活動中の中立でない勢力の家臣を選んでください。"
+		elif group != "" and base.get("owner") != group:
+			reason = "家臣を所属勢力の拠点に配置してください。"
+		problems[id] = reason
+	return problems
+
+
+# 勢力選択に出す絵と説明は、古い作品では省略できる。
+static func _faction_identity_problem(faction: Dictionary) -> String:
+	var label: Variant = faction.get("name", faction.get("id", ""))
+	for field: String in ["flag", "crest"]:
+		var path: Variant = faction.get(field, "")
+		if not path is String or (not path.is_empty() and path.get_extension().to_lower() != "png"):
+			return "勢力「%s」の%sにはPNGを指定してください。" % [label, "旗" if field == "flag" else "紋章"]
+	var description: Variant = faction.get("description", "")
+	if not description is String or description.length() > 1000:
+		return "勢力「%s」の説明は1,000文字以内の文章にしてください。" % label
+	return ""
+
+
+# 作品の開始時は勢力の組ごとに一件だけ設定できる。
+static func _initial_faction_relation_problem(relations: Variant, factions: Array) -> String:
+	var invalid := StrategyCore.faction_relation_problem(relations, factions)
+	if not invalid.is_empty():
+		return "初期の外交関係：%s" % invalid
+	var seen := {}
+	for row: Array in relations:
+		var pair := [row[0], row[1]]
+		pair.sort()
+		if seen.has(pair):
+			return "初期の外交関係「%s・%s」は一件だけ指定してください。" % [row[0], row[1]]
+		seen[pair] = true
+	return ""
 
 
 # 兵種は元の戦闘定義を複製して作り、絵の差し替えはボーンの動きで指定する。
@@ -417,6 +519,14 @@ static func _validate_events(value: Dictionary, bases: Dictionary, allow_unresol
 	for id: Variant in intro.values():
 		if not ids.has(id):
 			return "勢力ごとの最初のイベントが見つかりません。"
+	var person_intro: Variant = value.get("person_intro_events", {})
+	if not person_intro is Dictionary:
+		return "人材ごとの開始時の章には人材IDとイベントIDを指定してください。"
+	for person_id: Variant in person_intro:
+		if not person_id is String or person_id not in value.get("person_starts", []):
+			return "開始時の章を指定した人材「%s」を、本人として開始できる人材に登録してください。" % str(person_id)
+		if not _optional_base(person_intro, person_id, ids):
+			return "開始人材「%s」の開始時の章が見つかりません。" % person_id
 	if not allow_unresolved_refs:
 		var issues := Composition.issues(value)
 		if not issues.is_empty():

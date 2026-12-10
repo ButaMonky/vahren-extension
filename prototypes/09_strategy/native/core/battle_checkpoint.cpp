@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 26;
+constexpr uint32_t VERSION = 27;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -164,6 +164,7 @@ struct BattleCheckpoint {
 		if (io.version >= 24) io(v.area_burst.arc_drop);
 		if (io.version >= 25) io(v.ground_field.orbit_radius, v.ground_field.orbit_period);
 		if (io.version >= 26) io(v.piercing.rehit_distance);
+		if (io.version >= 27) io(v.projectile_volley.windup_move_percent, v.projectile_volley.recovery_move_percent);
 	}
 	template <class A> static void record(A &io, const UnitType &v) { record_unit_type(io, v); }
 	template <class A> static void record(A &io, UnitType &v) { record_unit_type(io, v); }
@@ -390,6 +391,9 @@ struct BattleCheckpoint {
 		for (const auto &cell : b.terrain_cells) {
 			if (!optional_index(cell.ground, kinds) || !optional_index(cell.cover, kinds)) return false;
 		}
+		auto valid_move_override = [](float percent) {
+			return percent == -1.0f || (percent >= 0.0f && percent <= 100.0f);
+		};
 		for (const UnitType &type : b.types) {
 			if (!index(type.mt, b.extra.size() + 2)
 					|| !optional_index(type.summon_wave.unit_type, b.types.size())
@@ -413,6 +417,8 @@ struct BattleCheckpoint {
 					|| type.projectile_volley.fan_degrees > PROJECTILE_VOLLEY_MAX_FAN_DEGREES
 					|| !std::isfinite(type.projectile_volley.move_percent) || type.projectile_volley.move_percent < 0
 					|| type.projectile_volley.move_percent > 100
+					|| !valid_move_override(type.projectile_volley.windup_move_percent)
+					|| !valid_move_override(type.projectile_volley.recovery_move_percent)
 					|| !std::isfinite(type.projectile_volley.launch_step)
 					|| std::abs(type.projectile_volley.launch_step) > PROJECTILE_VOLLEY_MAX_LAUNCH_STEP
 					|| (type.projectile_volley.fan_random && type.projectile_volley.fan_degrees == 0)
@@ -711,6 +717,11 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	}
 	if (std::any_of(types.begin(), types.end(), [](const UnitType &type) { return type.piercing.rehit_distance > 0; })) {
 		writer.version = 26;
+	}
+	if (std::any_of(types.begin(), types.end(), [](const UnitType &type) {
+			return type.projectile_volley.windup_move_percent >= 0 || type.projectile_volley.recovery_move_percent >= 0;
+		})) {
+		writer.version = 27;
 	}
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);

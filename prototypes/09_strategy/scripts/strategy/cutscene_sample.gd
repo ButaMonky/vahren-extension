@@ -31,6 +31,8 @@ const DISTORTION_FIELDS := {
 	"feather": ["縁のぼかし", 0.0, 256.0, 1.0],
 }
 const PARTICLE := "particle"
+const GPU_PARTICLE := "gpu_particle"
+const Gpu := preload("cutscene_gpu_particles.gd")
 const PARTICLE_SPACES := {"camera": "演出カメラ", "screen": "画面に固定", "battle": "戦場の地点・マス"}
 const CAMERA_SHAKE := "camera_shake"
 const EMITTER_DEFAULT := {"rate": 18, "lifetime": 1.25, "angle": 0.0, "spread": 54.0,
@@ -88,10 +90,11 @@ const PARTICLE_BLENDS := {"normal": "通常", "add": "加算"}
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FrameClip := preload("cutscene_frame_clip.gd")
 const FRAME_CLIP := "frame_clip"
+const Message := preload("cutscene_message.gd")
 const KINDS := {
-	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "caption": "字幕",
+	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "caption": "字幕", Message.KIND: "メッセージ窓",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
-	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", COMPOSITION: "演出の参照",
+	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", GPU_PARTICLE: "GPU粒子", COMPOSITION: "演出の参照",
 }
 const AUDIO_GROUPS := {"voice": "台詞", "music": "音楽", "sfx": "効果音"}
 const AUDIO_MIX_FIELDS := ["voice", "music", "sfx", "duck_music"]
@@ -122,6 +125,7 @@ const CHANNELS := {
 	REGION_GRAYSCALE: {"strength": 100.0},
 	REGION_DISTORTION: {"amount": 12.0, "wavelength": 80.0, "rate": 0.7, "angle": 0.0, "feather": 24.0},
 	REGION_GLOW: {"strength": 100.0, "radius": 24.0, "threshold": 65.0, "feather": 16.0},
+	GPU_PARTICLE: {"x": 960.0, "y": 540.0, "scale": 1.0, "opacity": 1.0},
 	PARTICLE: {"x": 960.0, "y": 780.0, "size": 36.0, "opacity": 1.0, "color": "#ffd285ff"},
 }
 const CAPTION_FIELDS := {
@@ -131,9 +135,9 @@ const CAPTION_FIELDS := {
 }
 const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", FRAME_CLIP: "portraits", "caption": "captions",
 	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions",
-	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles"}
+	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles", GPU_PARTICLE: "gpu_particles"}
 const LEGACY_KIND_RANK := {"background": 0, "portrait": 1, FRAME_CLIP: 1, COMPOSITION: 2,
-	PARTICLE: 3, "effect": 4, REGION_DISTORTION: 5, REGION_GRAYSCALE: 6, REGION_GLOW: 7, "caption": 8}
+	PARTICLE: 3, GPU_PARTICLE: 3, "effect": 4, REGION_DISTORTION: 5, REGION_GRAYSCALE: 6, REGION_GLOW: 7, "caption": 8, Message.KIND: 8}
 
 const BACKGROUND_PAN_FOLLOW_MAX := 2.0
 const CAMERA_ZOOM_MIN := 0.1
@@ -313,6 +317,13 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "トラック「%s」の音の区分を確認してください。" % track.id
 		if not track.get("source", "") is String:
 			return "トラック「%s」の素材名を確認してください。" % track.id
+		if kind == GPU_PARTICLE:
+			var problem := Gpu.validate(track.get("gpu"))
+			if not problem.is_empty():
+				return "帯「%s」：%s" % [track.id, problem]
+			var source := String(track.get("source", ""))
+			if not Gpu.png_path(source) or (track.gpu.get("emitter", {}).get("kind") == "image" and source.is_empty()):
+				return "帯「%s」の発生源にPNGを指定してください。" % track.id
 		if track.has("pan_follow"):
 			var follow: Variant = track.pan_follow
 			if kind != "background" or not _num(follow) or follow < 0.0 or follow > BACKGROUND_PAN_FOLLOW_MAX:
@@ -396,6 +407,12 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "トラック「%s」の項目を確認してください。" % track.id
 		if track.has("expression_parameters") and (kind != "portrait" or not _valid_expression_parameters(track.expression_parameters)):
 			return "トラック「%s」の表情の項目には、重複しないIDと名前を指定してください。" % track.id
+		if kind == Message.KIND:
+			var message_problem := Message.problem(track)
+			if not message_problem.is_empty() or not key_map.is_empty():
+				return "帯「%s」：%s" % [track.id, message_problem if not message_problem.is_empty() else "台詞は行の設定で編集してください。"]
+			used[track.id] = true
+			continue
 		var schema := _track_channels(track)
 		for prop in props:
 			if not schema.has(prop) or not _value_matches(prop, props[prop], schema[prop], kind):
@@ -799,16 +816,29 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	var duration := float(shot.get("duration", 0))
 	var at := clampf(time, 0.0, duration)
 	var result := {"backgrounds": [], "portraits": [], "captions": [], "audio": [], "effects": [],
-		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "compositions": [],
+		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "gpu_particles": [], "compositions": [],
 		"camera": CHANNELS.camera.duplicate(), "order": [], "order_is_free": shot.get("layer_order") == "free"}
 	var camera_shake := Vector2.ZERO
 	var has_followup := false
 	var timeline := Clock.BirthTimeline.new(clock) if not clock.is_empty() else null
+	var dialogue := {}
+	var expressions := {}
+	for track: Dictionary in shot.get("tracks", []):
+		if track.kind != Message.KIND:
+			continue
+		var row := Message.line_at(track, at)
+		if not row.is_empty():
+			dialogue[track.id] = row
+			expressions.merge(row.get("expressions", {}), true)
 	for track: Dictionary in shot.get("tracks", []):
 		var start := float(track.start)
 		var end := float(track.end)
 		var kind: String = track.kind
 		if at < start or at > end or (at == end and (end < duration or kind == COMPOSITION)):
+			continue
+		if kind == Message.KIND:
+			if dialogue.has(track.id):
+				_sample_message(track, dialogue[track.id], at, clock, result)
 			continue
 		var travel := Motion.key_time(track, at, clock)
 		if kind == "camera":
@@ -822,6 +852,8 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		if kind in [REGION_GRAYSCALE, REGION_DISTORTION, REGION_GLOW] and not track.get("enabled", true):
 			continue
 		var pose := _track_pose(track, key_time)
+		if kind == "portrait" and expressions.has(track.id):
+			pose.expression = expressions[track.id]
 		if kind == COMPOSITION:
 			var previous_frames: int = result.compositions.size()
 			_sample_composition(track, at, key_time, pose, result.compositions)
@@ -882,6 +914,33 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	if camera_shake != Vector2.ZERO:
 		result[CAMERA_SHAKE] = camera_shake
 	return result
+
+
+# 台詞の帯の重なり順を保ち、声は通常の台詞バスへ送る。
+static func _sample_message(track: Dictionary, row: Dictionary, at: float, clock: Dictionary, result: Dictionary) -> void:
+	var style := Message.settings(track)
+	var local := maxf(0.0, at - float(track.start) - float(row.at))
+	var words := Message.reveal(row.text, Message.reveal_rate(track, row, float(clock.get("text_speed", 1.0))), local)
+	var arrived: bool = clock.get("message_wait", {}) == {"message": track.id, "line": row.id}
+	if arrived or local + 0.000001 >= float(words.duration):
+		words.visible = -1
+	var pose: Dictionary = CHANNELS.caption.duplicate()
+	pose.merge({"text": words.text, "speaker": row.get("speaker", "") if style.show_name else "",
+		"x": style.x + style.padding, "y": style.y + style.padding + 40.0, "line_width": style.width - 2.0 * style.padding,
+		"color": Color.html(style.text_color), "outline_color": Color.TRANSPARENT, "outline_size": 0.0}, true)
+	result.order.append({"kind": "caption", "slot": result.captions.size(), "id": track.id})
+	result.captions.append({"id": track.id, "source": "", "track": track, "pose": pose, "visible_characters": words.visible, "message": style,
+		"line_id": row.id, "voice": row.get("voice", ""), "wait": row.get("wait", "click")})
+	var voice: String = row.get("voice", "")
+	if not voice.is_empty():
+		var elapsed := float(clock.get("e", at))
+		var offset := local
+		if clock.has("e"):
+			var timeline := Clock.BirthTimeline.new(clock)
+			offset = maxf(0.0, elapsed - timeline.elapsed_on_arrival(float(track.start) + float(row.at)))
+		result.audio.append({"id": track.id, "playback_id": "%d:%s%s" % [track.id.length(), track.id, row.id],
+			"source": voice, "offset": offset, "audio_clock": elapsed,
+			"message_voice": true, "line_id": row.id, "pose": CHANNELS.audio, "track": {"audio_group": "voice"}})
 
 
 # この立ち絵を消すと発生元が失われるため、先に使用中の粒子帯を確認する。
