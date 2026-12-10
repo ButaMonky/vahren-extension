@@ -1155,7 +1155,6 @@ func _shortcut_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key != null and key.pressed and not key.echo and key.ctrl_pressed and key.keycode == KEY_S:
 		if key.shift_pressed:
-			_commit_focused_number()
 			_choose_file(true)
 		else:
 			_quick_save()
@@ -1328,6 +1327,8 @@ func _change_base_owner(owner: String, base: Dictionary) -> void:
 
 
 func _choose_file(save: bool) -> void:
+	if save:
+		_commit_focused_number()
 	if not save and not _repair_previous.is_empty():
 		_status.text = "修復を完了するか、修復を取り消してから別の作品を開いてください。"
 		return
