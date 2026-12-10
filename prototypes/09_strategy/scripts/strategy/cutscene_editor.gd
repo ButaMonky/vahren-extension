@@ -1022,6 +1022,16 @@ func _ready() -> void:
 	_clock_label = Label.new()
 	_clock_label.custom_minimum_size.x = 152
 	bar.add_child(_clock_label)
+	# #1216：秒・コマ番号を打って、その位置へ移る。
+	var go := LineEdit.new()
+	go.name = &"StorySeekField"
+	go.custom_minimum_size.x = 120
+	go.placeholder_text = "移動：秒 / 757f"
+	go.tooltip_text = "入力して Enter で再生位置を移します。\n12.5 … 12.5秒　757f … 先頭から757コマ目（60コマ＝1秒、先頭は0）　12:37 … 12秒と37コマ"
+	go.text_submitted.connect(func(text: String) -> void:
+		if seek_text(text):
+			go.clear())
+	bar.add_child(go)
 	bar.add_child(VSeparator.new())
 	_build_history_controls(bar)
 	_object_guide_mode = _guide_toggle(bar, "StoryObjectGuideMode", "直接操作", true)
@@ -1761,6 +1771,39 @@ func _sync_timeline_transport() -> void:
 	elif not _time_in_track(track, time):
 		reason = "再生位置を選んだ帯の中に移してください。"
 	_action_state(_toolbar_add_key, reason, "選んだ項目のキーを再生位置に追加します。")
+
+
+# 秒・コマ番号・「秒:コマ」を読み、場面の中なら一時停止してそこへ移る。読めない・場面の外なら理由を出して動かさない。
+func seek_text(text: String) -> bool:
+	var value := text.strip_edges().replace("　", "").replace("秒", "")
+	var seconds := -1.0
+	var frame_rx := RegEx.create_from_string("^(\\d+)(f|コマ)$")
+	var pair_rx := RegEx.create_from_string("^(\\d+):(\\d+)$")
+	var hit := frame_rx.search(value)
+	if hit != null:
+		seconds = int(hit.get_string(1)) / 60.0
+	else:
+		hit = pair_rx.search(value)
+		if hit != null:
+			if int(hit.get_string(2)) >= 60:
+				_show_track_status("「秒:コマ」のコマは 0〜59 で入力してください。")
+				return false
+			seconds = int(hit.get_string(1)) + int(hit.get_string(2)) / 60.0
+		elif value.is_valid_float():
+			seconds = value.to_float()
+	if seconds < 0.0:
+		_show_track_status("移動先は 12.5（秒）・757f（コマ）・12:37（秒:コマ）の形で入力してください。")
+		return false
+	var duration := float(shot.get("duration", 0.0))
+	if seconds > duration + 0.000001:
+		_show_track_status("場面の長さ（%.2f 秒）より後には移れません。" % duration)
+		return false
+	pause()
+	seek(seconds)
+	_timeline.reveal_time(seconds)
+	_timeline.queue_redraw()
+	_show_track_status("")
+	return true
 
 
 func pause() -> void:
