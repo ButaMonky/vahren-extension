@@ -121,6 +121,7 @@ var squad_team := PackedInt32Array()
 var squad_goal := PackedVector2Array()
 var squad_members: Array[PackedInt32Array] = []
 var _battle_person_slots := {}
+var _battle_chapter_values := {} # 出撃を決めた時点の章の記録
 var _reserves := {}
 var _arrived_reserves := {}
 var scripted_squad_holds := {}  # 攻城AIにも適用する台本の待機。
@@ -130,6 +131,7 @@ var awakening_types := {}
 var awakening_keeps_bonuses := false
 var _awakening_bonuses_by_person := {}
 var _persistent_awakening_forms := {} # 台本で許可された [人材ID, 兵種ID, 技ID]。
+var _battle_signals: Dictionary[String, bool] = {}
 var _lasting_awakenings := {}         # 人材ID → 最後に成功した引き継ぎ対象の変身。
 var _scripted_skill_types := {} # [術者の現在の兵種番号, 作品の技ID] → 発技だけに使う型。
 var _automatic_awakening_map := -1
@@ -599,6 +601,19 @@ func move_cell(d: Dictionary, i: int, terrain_id: String = "") -> Array:
 
 
 func _setup_rest(stage: Dictionary, unit_defs: Dictionary, p_seed: int, p_gimmicks: Array, p_effects: Dictionary = {}, p_move_types: Dictionary = {}) -> void:
+	# 保存した戦略を読み直しても、記録の並び順で初期照合が変わらないようにする。
+	_battle_chapter_values.clear()
+	var chapter_values: Variant = stage.get("_chapter_values")
+	if chapter_values is Dictionary:
+		var keys := PackedStringArray()
+		for id: Variant in chapter_values:
+			if id is String:
+				keys.append(id)
+		keys.sort()
+		for id: String in keys:
+			var value: Variant = chapter_values[id]
+			if value is bool or value is int or value is String:
+				_battle_chapter_values[id] = value
 	# 位置が書かれていない部隊は、配置区域に自動で並べる
 	Deploy.place_stage(map, stage, unit_defs)
 	# 兵種
@@ -810,6 +825,12 @@ func battle_person_state(id: String) -> String:
 	return state
 
 
+# 元の人材本人の戦闘用ボーン素材を返す。戦闘不能後の後任隊長は参照しない。
+func battle_person_motion(id: String) -> Dictionary:
+	var unit := _person_unit(id)
+	return motion_rigs.get(utype[unit], {}) if unit >= 0 and unit < utype.size() else {}
+
+
 # 本人が倒れていても、元の出撃枠の生存兵には撤退を指示できる。
 func withdraw_person_squad(person: String) -> void:
 	var squads: Array = _battle_person_slots.get(person, [])
@@ -993,6 +1014,7 @@ func _register_awakenings(programs: Array, stage: Dictionary, skills: Dictionary
 				_awakening_bonuses_by_person[person] = personal.duplicate()
 	_persistent_awakening_forms.clear()
 	_lasting_awakenings.clear()
+	_battle_signals.clear()
 	_automatic_awakening_map = -1
 	_automatic_awakening_seen = 0
 	_automatic_awakening_pending.clear()
@@ -1466,7 +1488,8 @@ func _supported_personal_skill(skill: Variant, ids: Dictionary, catalog: Diction
 	if not CombatSkill.valid(skill, catalog):
 		return false
 	var pulses := int(skill.get("pulse_count", 1)) if skill.kind == "area_burst" else 1
-	var method := CombatSkill.native_method(String(skill.kind), pulses)
+	var method := CombatSkill.native_method(String(skill.kind), pulses, skill.has("arc_height"),
+		skill.get("arc_drop", false), skill.has("orbit_radius"), skill.has("rehit_distance"))
 	return (method.is_empty() or native.has_method(method)) \
 		and (not skill.has("projectile_volley") or native.has_method(&"get_projectile_volleys")) \
 		and (skill.kind != "summon_wave" or ids.has(skill.get("unit")))
@@ -1637,6 +1660,8 @@ func _add_motion_type(id: String, def: Dictionary, path: String, rig: Dictionary
 	type_ids.append(id)
 	native.add_unit_type(def)
 	var circle: Dictionary = def.get("area_burst", {})
+	if circle.has("arc_height") and native.has_method(&"get_arc_shots"):
+		area_pulses_enabled = true
 	var pulse_count := int(circle.get("pulse_count", 1))
 	if pulse_count > 1 and native.has_method(&"set_area_burst_repeat"):
 		if native.set_area_burst_repeat(index, pulse_count, float(circle.get("pulse_interval", CombatSkill.PULSE_INTERVAL_DEFAULT))):
@@ -1731,6 +1756,24 @@ func switch_map(m: Dictionary, gimmick_list: Array, mode: String, checkpoint_pat
 		_checkpoint_route.append(entry)
 		_remember_checkpoint_map()
 
+func record_battle_signal(id: String) -> void:
+	_battle_signals[id] = true
+
+
+func battle_signals() -> Array:
+	return _battle_signals.keys()
+
+
+# ギミック開始時に、出撃時に固定した記録を返す。
+func battle_chapter_value(id: String) -> Variant:
+	return _battle_chapter_values.get(id)
+
+
+# この戦闘の保存が、出撃時の章の記録を照合に使うか返す。
+func has_battle_chapter_values() -> bool:
+	return not _battle_chapter_values.is_empty()
+
+
 # ---------- 完了した刻みの保存と復元 ----------
 # この入口は内部試験用。通常の出撃に地図全体の照合処理を追加しない。
 func prepare_checkpoint() -> bool:
@@ -1778,6 +1821,8 @@ func prepare_checkpoint() -> bool:
 			"kinds": _kind_index.duplicate(), "effects": effect_names.duplicate(),
 			"terrain_hash": _checkpoint_terrain_hash(), "destinations": _checkpoint_destination_hash(),
 			"gates_closed": map.gates_closed}
+	if not _battle_chapter_values.is_empty():
+		_checkpoint_initial.append({"chapter_values": _battle_chapter_values.duplicate()})
 	return true
 
 
@@ -1893,6 +1938,8 @@ func capture_checkpoint() -> PackedByteArray:
 		payload.player_locked_squads = player_locked_squads.keys()
 	if not _lasting_awakenings.is_empty():
 		payload.awakenings = _lasting_awakenings
+	if not _battle_signals.is_empty():
+		payload.battle_signals = battle_signals()
 	var bytes := var_to_bytes(payload)
 	if bytes.size() > CHECKPOINT_LIMIT - 32:
 		_checkpoint_error("戦闘の状態が保存できる大きさを超えています。")
@@ -1946,6 +1993,14 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	var awakenings: Variant = state.get("awakenings", {})
 	if not _valid_lasting_awakenings(awakenings, arrivals):
 		return _checkpoint_error("保存された覚醒の人材・兵種・技が戦場の台本と一致しません。")
+	var signals: Variant = state.get("battle_signals", [])
+	if not signals is Array:
+		return _checkpoint_error("戦闘で起きた合図の一覧を読めません。")
+	var restored_signals: Dictionary[String, bool] = {}
+	for id: Variant in signals:
+		if not id is String or id.is_empty() or id != id.strip_edges() or id.to_utf8_buffer().size() > 64 or restored_signals.has(id):
+			return _checkpoint_error("保存された戦闘の合図の名前が正しくありません。")
+		restored_signals[id] = true
 	var held: Variant = state.get("scripted_squad_holds", [])
 	if not held is Array:
 		return _checkpoint_error("保存された部隊の待機状態を読めません。")
@@ -2000,6 +2055,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 		native.set_squad_hold(squad, true)
 	player_locked_squads = restored_locks
 	_lasting_awakenings = awakenings.duplicate(true)
+	_battle_signals = restored_signals
 	_restore_reserve_arrivals(arrivals)
 	map.heights = state.height
 	map.terrain.assign(state.terrain)
@@ -2023,6 +2079,7 @@ func _restore_checkpoint_state(state: Dictionary) -> bool:
 	gimmicks.gimmicks = started
 	var base_tick := 0 if _checkpoint_route.is_empty() else int(_checkpoint_route[-1][1])
 	gimmicks.restore_person_orders(native.get_tick(), base_tick)
+	gimmicks.restore_result_signals(native.get_tick())
 	gimmicks._floods = floods
 	gimmicks._pending = monitors
 	gimmicks._slides = state.slides
@@ -2093,6 +2150,7 @@ func _checkpoint_candidate(route: Array):
 	candidate._awakening_bonuses_by_person = _awakening_bonuses_by_person
 	candidate._persistent_awakening_forms = _persistent_awakening_forms
 	candidate._battle_person_slots = _battle_person_slots.duplicate(true)
+	candidate._battle_chapter_values = _battle_chapter_values.duplicate()
 	candidate._attack_team = _attack_team
 	candidate._reserves = _reserves
 	candidate._initial_squad_count = _initial_squad_count
@@ -2191,6 +2249,7 @@ func _install_checkpoint_candidate(candidate) -> void:
 	scripted_squad_holds = candidate.scripted_squad_holds
 	player_locked_squads = candidate.player_locked_squads
 	_lasting_awakenings = candidate._lasting_awakenings
+	_battle_signals = candidate._battle_signals
 	_restore_reserve_arrivals(candidate._arrived_reserves)
 	_finish_checkpoint_restore()
 

@@ -2,6 +2,7 @@
 extends RefCounted
 
 const Motion := preload("cutscene_motion.gd")
+const Clock := preload("cutscene_clock.gd")
 
 const Keyframes := preload("res://scripts/keyframes.gd")
 const Bursts := preload("cutscene_particle_bursts.gd")
@@ -30,6 +31,8 @@ const DISTORTION_FIELDS := {
 	"feather": ["縁のぼかし", 0.0, 256.0, 1.0],
 }
 const PARTICLE := "particle"
+const GPU_PARTICLE := "gpu_particle"
+const Gpu := preload("cutscene_gpu_particles.gd")
 const PARTICLE_SPACES := {"camera": "演出カメラ", "screen": "画面に固定", "battle": "戦場の地点・マス"}
 const CAMERA_SHAKE := "camera_shake"
 const EMITTER_DEFAULT := {"rate": 18, "lifetime": 1.25, "angle": 0.0, "spread": 54.0,
@@ -87,16 +90,19 @@ const PARTICLE_BLENDS := {"normal": "通常", "add": "加算"}
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FrameClip := preload("cutscene_frame_clip.gd")
 const FRAME_CLIP := "frame_clip"
+const Message := preload("cutscene_message.gd")
 const KINDS := {
-	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "caption": "字幕",
+	"background": "背景", "portrait": "立ち絵", FRAME_CLIP: "コマ送りの絵", "camera": "カメラ", CAMERA_SHAKE: "カメラの揺れ", "caption": "字幕", Message.KIND: "メッセージ窓",
 	"audio": "音", "effect": "画面の色", REGION_GRAYSCALE: "一部を白黒にする",
-	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", COMPOSITION: "演出の参照",
+	REGION_DISTORTION: "ゆがみ", REGION_GLOW: "発光", PARTICLE: "粒子", GPU_PARTICLE: "GPU粒子", COMPOSITION: "演出の参照",
 }
 const AUDIO_GROUPS := {"voice": "台詞", "music": "音楽", "sfx": "効果音"}
 const AUDIO_MIX_FIELDS := ["voice", "music", "sfx", "duck_music"]
 const FIGURE_OUTLINE_MAX := 24.0
 const EXPRESSION_MOTION_CHANNELS := ["expression_motion", "gaze_motion", "blink_motion", "mouth_open_motion"]
 const EXPRESSION_PROGRESS_CHANNELS := ["expression_progress", "gaze_progress", "blink_progress", "mouth_open_progress"]
+const EXPRESSION_PARAMETERS_MAX := 12
+const EXPRESSION_PARAMETER_NAME_MAX := 32
 const CHANNELS := {
 	FRAME_CLIP: {"x": 960.0, "y": 900.0, "scale": 6.0, "opacity": 1.0, "rotation": 0.0,
 		"figure_outline_size": 0.0, "figure_outline_color": "#101820ff"},
@@ -119,6 +125,7 @@ const CHANNELS := {
 	REGION_GRAYSCALE: {"strength": 100.0},
 	REGION_DISTORTION: {"amount": 12.0, "wavelength": 80.0, "rate": 0.7, "angle": 0.0, "feather": 24.0},
 	REGION_GLOW: {"strength": 100.0, "radius": 24.0, "threshold": 65.0, "feather": 16.0},
+	GPU_PARTICLE: {"x": 960.0, "y": 540.0, "scale": 1.0, "opacity": 1.0},
 	PARTICLE: {"x": 960.0, "y": 780.0, "size": 36.0, "opacity": 1.0, "color": "#ffd285ff"},
 }
 const CAPTION_FIELDS := {
@@ -128,9 +135,9 @@ const CAPTION_FIELDS := {
 }
 const ARRAY_KEYS := {"background": "backgrounds", "portrait": "portraits", FRAME_CLIP: "portraits", "caption": "captions",
 	"audio": "audio", "effect": "effects", REGION_GRAYSCALE: "grayscale_regions",
-	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles"}
+	REGION_DISTORTION: "distortion_regions", REGION_GLOW: "glow_regions", PARTICLE: "particles", GPU_PARTICLE: "gpu_particles"}
 const LEGACY_KIND_RANK := {"background": 0, "portrait": 1, FRAME_CLIP: 1, COMPOSITION: 2,
-	PARTICLE: 3, "effect": 4, REGION_DISTORTION: 5, REGION_GRAYSCALE: 6, REGION_GLOW: 7, "caption": 8}
+	PARTICLE: 3, GPU_PARTICLE: 3, "effect": 4, REGION_DISTORTION: 5, REGION_GRAYSCALE: 6, REGION_GLOW: 7, "caption": 8, Message.KIND: 8}
 
 const BACKGROUND_PAN_FOLLOW_MAX := 2.0
 const CAMERA_ZOOM_MIN := 0.1
@@ -310,6 +317,13 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 			return "トラック「%s」の音の区分を確認してください。" % track.id
 		if not track.get("source", "") is String:
 			return "トラック「%s」の素材名を確認してください。" % track.id
+		if kind == GPU_PARTICLE:
+			var problem := Gpu.validate(track.get("gpu"))
+			if not problem.is_empty():
+				return "帯「%s」：%s" % [track.id, problem]
+			var source := String(track.get("source", ""))
+			if not Gpu.png_path(source) or (track.gpu.get("emitter", {}).get("kind") == "image" and source.is_empty()):
+				return "帯「%s」の発生源にPNGを指定してください。" % track.id
 		if track.has("pan_follow"):
 			var follow: Variant = track.pan_follow
 			if kind != "background" or not _num(follow) or follow < 0.0 or follow > BACKGROUND_PAN_FOLLOW_MAX:
@@ -391,7 +405,15 @@ static func _validate(shot: Variant, depth: int, count: Array[int]) -> String:
 		var key_map: Variant = track.get("keys", {})
 		if not props is Dictionary or not key_map is Dictionary:
 			return "トラック「%s」の項目を確認してください。" % track.id
-		var schema: Dictionary = CHANNELS[kind]
+		if track.has("expression_parameters") and (kind != "portrait" or not _valid_expression_parameters(track.expression_parameters)):
+			return "トラック「%s」の表情の項目には、重複しないIDと名前を指定してください。" % track.id
+		if kind == Message.KIND:
+			var message_problem := Message.problem(track)
+			if not message_problem.is_empty() or not key_map.is_empty():
+				return "帯「%s」：%s" % [track.id, message_problem if not message_problem.is_empty() else "台詞は行の設定で編集してください。"]
+			used[track.id] = true
+			continue
+		var schema := _track_channels(track)
 		for prop in props:
 			if not schema.has(prop) or not _value_matches(prop, props[prop], schema[prop], kind):
 				return "トラック「%s」の値を確認してください。" % track.id
@@ -448,7 +470,7 @@ static func _marker_problem(markers: Variant, duration: float) -> String:
 # 編集欄には、帯の既存の項目に現在のマスクで使える基準値を足す。
 static func channels_for(track: Dictionary) -> Dictionary:
 	var kind: Variant = track.get("kind")
-	var channels: Dictionary = CHANNELS.get(kind, {}).duplicate()
+	var channels := _track_channels(track)
 	if track.has("bone_emitter"):
 		# 解除したときに戻せるよう、座標のキー自体は作品に残す。
 		channels.erase("x")
@@ -462,6 +484,72 @@ static func channels_for(track: Dictionary) -> Dictionary:
 			var field := channel.trim_prefix("mask_")
 			channels[channel] = mask.get(field, MASK_DEFAULTS[field])
 	return channels
+
+
+# 宣言した表情だけをタイムライン・下見・実行の共通の項目に足す。
+static func _track_channels(track: Dictionary) -> Dictionary:
+	var channels: Dictionary = CHANNELS.get(track.get("kind"), {}).duplicate()
+	if track.get("kind") == "portrait":
+		for parameter: Dictionary in track.get("expression_parameters", []):
+			channels[expression_motion_channel(parameter.id)] = ""
+			channels[expression_progress_channel(parameter.id)] = 0.0
+	return channels
+
+
+# 表示名を変えても、動きのキーは同じIDで残る。
+static func expression_motion_channel(id: String) -> String:
+	return "face_%s_motion" % id
+
+
+static func expression_progress_channel(id: String) -> String:
+	return "face_%s_progress" % id
+
+
+static func is_expression_motion_channel(prop: String) -> bool:
+	return prop in EXPRESSION_MOTION_CHANNELS or (prop.begins_with("face_") and prop.ends_with("_motion"))
+
+
+static func is_expression_progress_channel(prop: String) -> bool:
+	return prop in EXPRESSION_PROGRESS_CHANNELS or (prop.begins_with("face_") and prop.ends_with("_progress"))
+
+
+# 指定の動き・位置チャンネルを持つ軸を返す。固定の項目や未宣言の軸は空。
+static func expression_parameter(track: Dictionary, prop: String) -> Dictionary:
+	for parameter: Dictionary in track.get("expression_parameters", []):
+		if prop == expression_motion_channel(parameter.id) or prop == expression_progress_channel(parameter.id):
+			return parameter
+	return {}
+
+
+# IDは英小文字から始まり、英小文字・数字・下線の32文字まで。
+static func _valid_expression_parameter_id(id: Variant) -> bool:
+	if not id is String or id.is_empty() or id.length() > 32:
+		return false
+	for index: int in id.length():
+		var code: int = id.unicode_at(index)
+		if not (code >= 97 and code <= 122) and not (index > 0 and (code == 95 or (code >= 48 and code <= 57))):
+			return false
+	return true
+
+
+# 名前は表に一意に表示する。宣言の並びは描画で重ねる順番。
+static func _valid_expression_parameters(parameters: Variant) -> bool:
+	if not parameters is Array or parameters.size() > EXPRESSION_PARAMETERS_MAX:
+		return false
+	var ids := {}
+	var names := {}
+	for parameter: Variant in parameters:
+		if not parameter is Dictionary or not _valid_expression_parameter_id(parameter.get("id")):
+			return false
+		var name: Variant = parameter.get("name")
+		if not name is String or name.is_empty() or name != name.strip_edges() or name.length() > EXPRESSION_PARAMETER_NAME_MAX:
+			return false
+		var normalized_name: String = name.to_lower()
+		if ids.has(parameter.id) or names.has(normalized_name):
+			return false
+		ids[parameter.id] = true
+		names[normalized_name] = true
+	return true
 
 
 # 有限の舞台座標を使う。PNGを選んだ場合は、透過を読む画像が必要。
@@ -630,6 +718,10 @@ static func expression_axes(pose: Dictionary) -> Array[Dictionary]:
 		var clip: String = pose.get(EXPRESSION_MOTION_CHANNELS[i], "")
 		if not clip.is_empty():
 			result.append({"clip": clip, "progress": pose.get(EXPRESSION_PROGRESS_CHANNELS[i], 0.0)})
+	for parameter: Dictionary in pose.get("expression_parameters", []):
+		var clip: String = pose.get(expression_motion_channel(parameter.id), "")
+		if not clip.is_empty():
+			result.append({"clip": clip, "progress": pose.get(expression_progress_channel(parameter.id), 0.0)})
 	return result
 
 
@@ -644,7 +736,7 @@ static func is_discrete_channel(prop: String, value: Variant) -> bool:
 static func _value_matches(prop: String, value: Variant, example: Variant, kind: String) -> bool:
 	if MASK_CHANNELS.has(prop):
 		return _valid_mask_number(prop, value)
-	if prop in EXPRESSION_PROGRESS_CHANNELS:
+	if is_expression_progress_channel(prop):
 		return _num(value) and value >= 0.0 and value <= 100.0
 	if prop == "figure_outline_size":
 		return _num(value) and value >= 0.0 and value <= FIGURE_OUTLINE_MAX
@@ -724,15 +816,29 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 	var duration := float(shot.get("duration", 0))
 	var at := clampf(time, 0.0, duration)
 	var result := {"backgrounds": [], "portraits": [], "captions": [], "audio": [], "effects": [],
-		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "compositions": [],
+		"grayscale_regions": [], "distortion_regions": [], "glow_regions": [], "particles": [], "gpu_particles": [], "compositions": [],
 		"camera": CHANNELS.camera.duplicate(), "order": [], "order_is_free": shot.get("layer_order") == "free"}
 	var camera_shake := Vector2.ZERO
 	var has_followup := false
+	var timeline := Clock.BirthTimeline.new(clock) if not clock.is_empty() else null
+	var dialogue := {}
+	var expressions := {}
+	for track: Dictionary in shot.get("tracks", []):
+		if track.kind != Message.KIND:
+			continue
+		var row := Message.line_at(track, at)
+		if not row.is_empty():
+			dialogue[track.id] = row
+			expressions.merge(row.get("expressions", {}), true)
 	for track: Dictionary in shot.get("tracks", []):
 		var start := float(track.start)
 		var end := float(track.end)
 		var kind: String = track.kind
 		if at < start or at > end or (at == end and (end < duration or kind == COMPOSITION)):
+			continue
+		if kind == Message.KIND:
+			if dialogue.has(track.id):
+				_sample_message(track, dialogue[track.id], at, clock, result)
 			continue
 		var travel := Motion.key_time(track, at, clock)
 		if kind == "camera":
@@ -746,6 +852,8 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 		if kind in [REGION_GRAYSCALE, REGION_DISTORTION, REGION_GLOW] and not track.get("enabled", true):
 			continue
 		var pose := _track_pose(track, key_time)
+		if kind == "portrait" and expressions.has(track.id):
+			pose.expression = expressions[track.id]
 		if kind == COMPOSITION:
 			var previous_frames: int = result.compositions.size()
 			_sample_composition(track, at, key_time, pose, result.compositions)
@@ -777,7 +885,11 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				pose.erase("caption_characters")
 			elif kind == PARTICLE:
 				if track.has("bone_emitter") and origins != null:
-					frame.bone_origin = origins.resolve(shot, track)
+					var series := origins.resolve(shot, track)
+					frame.bone_origin = series
+					if series != null and timeline != null and (track.get("run_during_wait", false) or series.source.get("run_during_wait", false)):
+						frame.bone_birth_clock = BoneEmitters.BirthClock.new(timeline, track)
+						frame.bone_wait_history = timeline.completed_wait_signature(at)
 				has_followup = has_followup or track.has("followup")
 				if track.get("blend", "normal") == "add":
 					frame.blend = "add"
@@ -798,10 +910,37 @@ static func sample(shot: Dictionary, time: float, include_trails := true, origin
 				result.order.append({"kind": kind, "slot": items.size(), "id": track.id})
 			items.append(frame)
 	if has_followup:
-		_sample_followups(shot, at, result, origins)
+		_sample_followups(shot, at, result, origins, clock, timeline)
 	if camera_shake != Vector2.ZERO:
 		result[CAMERA_SHAKE] = camera_shake
 	return result
+
+
+# 台詞の帯の重なり順を保ち、声は通常の台詞バスへ送る。
+static func _sample_message(track: Dictionary, row: Dictionary, at: float, clock: Dictionary, result: Dictionary) -> void:
+	var style := Message.settings(track)
+	var local := maxf(0.0, at - float(track.start) - float(row.at))
+	var words := Message.reveal(row.text, Message.reveal_rate(track, row, float(clock.get("text_speed", 1.0))), local)
+	var arrived: bool = clock.get("message_wait", {}) == {"message": track.id, "line": row.id}
+	if arrived or local + 0.000001 >= float(words.duration):
+		words.visible = -1
+	var pose: Dictionary = CHANNELS.caption.duplicate()
+	pose.merge({"text": words.text, "speaker": row.get("speaker", "") if style.show_name else "",
+		"x": style.x + style.padding, "y": style.y + style.padding + 40.0, "line_width": style.width - 2.0 * style.padding,
+		"color": Color.html(style.text_color), "outline_color": Color.TRANSPARENT, "outline_size": 0.0}, true)
+	result.order.append({"kind": "caption", "slot": result.captions.size(), "id": track.id})
+	result.captions.append({"id": track.id, "source": "", "track": track, "pose": pose, "visible_characters": words.visible, "message": style,
+		"line_id": row.id, "voice": row.get("voice", ""), "wait": row.get("wait", "click")})
+	var voice: String = row.get("voice", "")
+	if not voice.is_empty():
+		var elapsed := float(clock.get("e", at))
+		var offset := local
+		if clock.has("e"):
+			var timeline := Clock.BirthTimeline.new(clock)
+			offset = maxf(0.0, elapsed - timeline.elapsed_on_arrival(float(track.start) + float(row.at)))
+		result.audio.append({"id": track.id, "playback_id": "%d:%s%s" % [track.id.length(), track.id, row.id],
+			"source": voice, "offset": offset, "audio_clock": elapsed,
+			"message_voice": true, "line_id": row.id, "pose": CHANNELS.audio, "track": {"audio_group": "voice"}})
 
 
 # この立ち絵を消すと発生元が失われるため、先に使用中の粒子帯を確認する。
@@ -820,6 +959,10 @@ static func _bone_portrait_pose(portrait: Dictionary, at: float) -> Dictionary:
 	var elapsed := at - key_origin(portrait)
 	var pose := _track_pose(portrait, elapsed)
 	pose.offset = elapsed
+	var drivers := expression_axes(pose)
+	if not pose.expression_motion.is_empty():
+		drivers.push_front({"clip": pose.expression_motion, "progress": pose.expression_progress})
+	pose.bone_expression_drivers = drivers
 	return pose
 
 
@@ -838,8 +981,10 @@ static func valid_trail(value: Variant) -> bool:
 # 立ち絵の現在と過去で、動きや表情の切替、補間を共通にする。
 static func _track_pose(track: Dictionary, key_time: float) -> Dictionary:
 	var kind: String = track.kind
-	var pose: Dictionary = CHANNELS[kind].duplicate()
+	var pose := _track_channels(track)
 	pose.merge(track.get("properties", {}), true)
+	if kind == "portrait" and track.has("expression_parameters"):
+		pose.expression_parameters = track.expression_parameters
 	var caption_onset := 0.0
 	for prop: String in track.get("keys", {}):
 		if MASK_CHANNELS.has(prop):
@@ -1014,16 +1159,20 @@ static func particle_followup_plan(shot: Dictionary) -> Dictionary:
 
 
 # 他の帯の描画が終わった後でも、子の横縦位置は出生時の親から求める。
-static func _sample_followups(shot: Dictionary, at: float, result: Dictionary, origins: BoneEmitters.Origins) -> void:
+static func _sample_followups(shot: Dictionary, at: float, result: Dictionary, origins: BoneEmitters.Origins,
+		clock: Dictionary, timeline: Clock.BirthTimeline) -> void:
 	var plan := particle_followup_plan(shot)
 	var payloads := {}
 	if plan.problem.is_empty():
-		payloads = _followup_payloads(plan, at, shot, origins)
+		payloads = _followup_payloads(plan, at, shot, origins, clock, timeline)
 	for frame: Dictionary in result.particles:
 		if not frame.track.has("followup"):
 			continue
 		var payload: Dictionary = payloads.get(frame.id, {})
 		frame.followup = payload
+		if payload.has("key_time") and frame.offset != payload.key_time:
+			frame.offset = payload.key_time
+			frame.pose = _track_pose(frame.track, payload.key_time)
 		frame.erase("space")
 		frame.erase("anchor")
 		if payload.get("space", "camera") != "camera":
@@ -1034,19 +1183,29 @@ static func _sample_followups(shot: Dictionary, at: float, result: Dictionary, o
 
 
 # 親の元の出生から追い、表示順とは独立に浅い段から新しい粒を作る。
-static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, origins: BoneEmitters.Origins) -> Dictionary:
+static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, origins: BoneEmitters.Origins,
+		clock: Dictionary, timeline: Clock.BirthTimeline) -> Dictionary:
 	var births := {}
 	var states := {}
+	var clocks := {}
+	var times := {}
 	for root: String in plan.roots:
 		var track: Dictionary = plan.tracks[root]
-		var state := _followup_state(track)
+		var schedule := BoneEmitters.BirthClock.new(timeline, track) if timeline != null else null
+		var now := Motion.key_time(track, at, clock)
+		clocks[root] = schedule
+		times[root] = now
+		var state := _followup_timed_state(track, schedule)
 		states[root] = state
 		var records := []
 		var attached := track.has("bone_emitter")
 		var series: BoneEmitters.Series = origins.resolve(shot, track) if attached and origins != null else null
 		if not attached or series != null:
-			for event: Array in Followups.root_births(track, state.origin, at - float(plan.roots[root]), at):
-				var point: Variant = series.at(event[0]) if attached else null
+			var timed := {"emitter": track.emitter, "start": state.start, "end": state.end}
+			for event: Array in Followups.root_births(timed, state.origin, now - float(plan.roots[root]), now):
+				var point: Variant = null
+				if attached:
+					point = series.at(event[0]) if schedule == null else schedule.at(series, event[0])
 				if not attached or point != null:
 					records.append(_followup_birth(state, event[0], event[1], point))
 		births[root] = records
@@ -1055,10 +1214,12 @@ static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, or
 	for node: Dictionary in plan.ordered:
 		var track: Dictionary = plan.tracks[node.id]
 		var parent: Dictionary = plan.tracks[node.link.parent]
-		var state := _followup_state(track)
+		var schedule: BoneEmitters.BirthClock = clocks[node.root]
+		var now: float = times[node.root]
+		var state := _followup_timed_state(track, schedule, true)
 		states[node.id] = state
 		var children := []
-		var earliest := maxf(float(track.start), at - float(plan.windows[node.id]))
+		var earliest := maxf(state.start, now - float(plan.windows[node.id]))
 		var when_dying: bool = node.link.on == "death"
 		var removals: Dictionary = ends.get(parent.id, {})
 		if when_dying:
@@ -1070,13 +1231,13 @@ static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, or
 				if time + float(record.life) < earliest:
 					continue
 				if not removals.has(record.ordinal):
-					removals[record.ordinal] = _followup_death(states[parent.id], record, minf(float(parent.end), at))
+					removals[record.ordinal] = _followup_death(states[parent.id], record, minf(states[parent.id].end, now))
 				var death: Dictionary = removals[record.ordinal]
-				if death.is_empty() or float(death.time) >= float(parent.end):
+				if death.is_empty() or float(death.time) >= states[parent.id].end:
 					continue
 				time = death.time
 				pos = death.point
-			if time < earliest or time >= float(track.end) or time > at:
+			if time < earliest or time >= state.end or time > now:
 				continue
 			for i in int(node.link.count):
 				children.append(_followup_birth(state, time, Followups.child_ordinal(record.ordinal, i), pos))
@@ -1084,11 +1245,12 @@ static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, or
 		if at < float(track.start) or at > float(track.end):
 			continue
 		var root: Dictionary = plan.tracks[node.root]
-		var payload := {"points":PackedVector3Array(), "ages":[], "sizes":[], "space":root.get("space", "camera")}
+		var payload := {"points":PackedVector3Array(), "ages":[], "sizes":[], "space":root.get("space", "camera"),
+			"key_time":now - float(state.origin)}
 		if payload.space == "battle":
 			payload.anchor = root.anchor.duplicate()
 		for record: Dictionary in children:
-			var elapsed := at - float(record.birth)
+			var elapsed := now - float(record.birth)
 			if elapsed >= float(record.life):
 				continue
 			var pos: Variant = _followup_position(state, record, elapsed)
@@ -1100,6 +1262,16 @@ static func _followup_payloads(plan: Dictionary, at: float, shot: Dictionary, or
 			payload.sizes.append(record.scale)
 		payloads[node.id] = payload
 	return payloads
+
+
+# 連鎖全体で根の時計を使い、子の帯の開始と終了もその時計に移す。
+static func _followup_timed_state(track: Dictionary, schedule: BoneEmitters.BirthClock, child := false) -> Dictionary:
+	var state := _followup_state(track)
+	state.start = float(track.start) if schedule == null else schedule.band_time(float(track.start))
+	state.end = float(track.end) if schedule == null else schedule.band_time(float(track.end))
+	if child and schedule != null:
+		state.origin = schedule.band_time(state.origin)
+	return state
 
 
 # 消す壁があるときは寿命より早い接触も調べ、同じ元粒の消滅を複数の子で使う。
@@ -1218,6 +1390,7 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 		return points
 	var attached := track.has("bone_emitter")
 	var bone_origin: BoneEmitters.Series = frame.get("bone_origin")
+	var birth_clock: BoneEmitters.BirthClock = frame.get("bone_birth_clock")
 	if attached and bone_origin == null:
 		return PackedVector3Array()
 	var emitter: Dictionary = track.emitter
@@ -1299,7 +1472,8 @@ static func particle_points(frame: Dictionary, cache: ParticleBirths = null, age
 			var angle := direction + (_particle_scatter(i, seed) - 0.5) * spread
 			heading = Vector2.from_angle(angle)
 			if attached:
-				var anchored: Variant = bone_origin.at(born_from + birth)
+				var when := born_from + birth
+				var anchored: Variant = bone_origin.at(when) if birth_clock == null else birth_clock.at(bone_origin, when)
 				if anchored == null:
 					continue
 				position = anchored

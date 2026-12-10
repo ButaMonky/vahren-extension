@@ -599,6 +599,8 @@ class GroundRingLayer extends Node2D:
 class AreaBurstLayer extends GroundRingLayer:
 	const FLASH_TICKS := 4
 	var marks := PackedFloat32Array()
+	var show_arcs := false
+	var arcs := PackedVector3Array()
 	var _tick := -1
 	var _flashes: Array[Vector4] = []
 
@@ -629,6 +631,10 @@ class AreaBurstLayer extends GroundRingLayer:
 					shape_changed = true
 					break
 		marks = next
+		if show_arcs:
+			var positions: PackedVector3Array = view.sim.native.get_arc_shots()
+			shape_changed = shape_changed or positions != arcs
+			arcs = positions
 		if shape_changed:
 			queue_redraw()
 
@@ -654,6 +660,10 @@ class AreaBurstLayer extends GroundRingLayer:
 			_draw_ring(Vector2(marks[i + 1], marks[i + 2]), marks[i + 3], Color("#ffc17c"), 2.0)
 		for flash: Vector4 in _flashes:
 			_draw_ring(Vector2(flash.x, flash.y), flash.z, Color("#fff1a0"), 3.0)
+		for shot: Vector3 in arcs:
+			var point: Vector2 = view.world(shot.x, shot.y, shot.z)
+			draw_circle(point, 6.0, Color("#3c2a20"), true, -1.0, true)
+			draw_circle(point, 4.0, Color("#fff1a0"), true, -1.0, true)
 
 # 設置技が残っている場所を示す。経過時間だけでは円を描き直さない。
 class GroundFieldLayer extends GroundRingLayer:
@@ -841,6 +851,8 @@ func setup(p_sim, p_ts: TilesetRes) -> void:
 			and sim.native.has_method("get_area_bursts"):
 		_area_burst_layer = AreaBurstLayer.new()
 		_area_burst_layer.view = self
+		_area_burst_layer.show_arcs = sim.native.has_method("get_arc_shots") and sim.types.any(
+			func(type: Dictionary) -> bool: return type.get("area_burst", {}).has("arc_height"))
 		_area_burst_layer.z_index = 3
 		add_child(_area_burst_layer)
 		if sim.types.any(func(type: Dictionary) -> bool: return type.has("area_burst") and type.get("area_burst_particles") is Dictionary and not type.area_burst_particles.is_empty()):
@@ -1898,7 +1910,13 @@ func world(cx: float, cy: float, h: float) -> Vector2:
 	return renderer.proj(cx, cy, h) + off
 
 
-# 画面（背景画像の中）の位置 → 地図の位置。高さがあるので、地面の高さを見ながら数回合わせ込む
+# 移動命令は最前面の地形を使い、地形の外では従来どおり地図端に寄せられる座標を返す。
+func command_ground_at(wp: Vector2) -> Vector2:
+	var visible_ground := renderer.visible_ground(wp - off)
+	return visible_ground if visible_ground.is_finite() else screen_to_map(wp)
+
+
+# カメラと編集画面は、地面の高さを見ながら繰り返す従来の座標変換を使う。
 func screen_to_map(wp: Vector2) -> Vector2:
 	var h := 0.0
 	var p := Vector2.ZERO
