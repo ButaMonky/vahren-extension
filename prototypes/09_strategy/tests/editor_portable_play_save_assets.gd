@@ -56,9 +56,9 @@ func _record_saves() -> void:
 		return
 	var game := await _title()
 	_check(_press(game.dialog, "続きから（ロード）") and _press(game.dialog, "すばやく 0", true)
-			and game.core != null and game.core.scenario.bases.size() == before and game.map_picture.texture != null
-			and game.core.story == recorded.story and _harbor_state(game) == _saved_state(recorded),
-			"作者が元の場所で保存し直した後も、同じ場所の通常ロードで旧進行から再開")
+			and game.core != null and game.core.scenario.bases.size() == before + 1 and game.map_picture.texture != null
+			and _bridge.load_notice.contains("新しい版") and game.core.story == recorded.story and _harbor_state(game) == _saved_state(recorded),
+			"作者が元の場所で保存し直した後は、同じ進行のまま新しい版の台本で続け、知らせる（#1130 作者の決定）")
 	if _check(FileAccess.file_exists(repacked.path_join(SCENARIO_FILE)), "移すための再書き出し先を確認"):
 		_remove_tree(source)
 		_check(DirAccess.rename_absolute(repacked, source) == OK, "元の作品を外し、別プロフィールに再書き出し版を渡す")

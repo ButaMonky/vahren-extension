@@ -2010,6 +2010,8 @@ func _load_slot(slot: int, from_title := false, portable_file := "") -> void:
 	if Bridge.load_game(slot, portable_file):
 		if Bridge.restored_battle.is_empty():
 			_after_load()
+			if not Bridge.load_notice.is_empty():
+				_say(Bridge.load_notice)  # #1130：新しい版で続けた／前の版のまま続けた
 		else:
 			get_tree().change_scene_to_file("res://scenes/main.tscn")
 		return

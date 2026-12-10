@@ -20,6 +20,7 @@ var settings := {}
 var setting_items: Array = []
 var load_problem := ""
 var load_can_choose_work := false
+var load_notice := ""  # #1130：作品の新しい版で続けた・前の版のまま続けた、の知らせ
 var game_profile := ""
 var game_scenario_id := ""
 var open_strategy_author_requested := false
@@ -226,29 +227,68 @@ func load_game(slot: int, portable_file := "") -> bool:
 			load_problem = "ゲームのシナリオが見つかりません。ゲーム選択で game.json を登録し直してください。"
 			return false
 		portable_file = identity.path
+	load_notice = ""
 	if d.has("portable_work"):
 		if scenario.is_empty() or not d.get("bases") is Array or not d.get("persons") is Array:
 			return false
+		# #1130（作者の決定 12/11）：同じ作品の新しい版が登録されていたら、新しい版の台本で続ける。
+		# 新しい版で読めない（消えた拠点・人材・止めていた場面など）ときは、前の版のまま続けて理由を知らせる。
+		var current := ScenarioAssets.resolve_portable_save(d, portable_file, true)
+		if current.problem.is_empty() and current.updated:
+			var invalid: String = Authoring.validate(current.data.scenario)
+			var tried := _restore(current.data) if invalid.is_empty() else {"problem": invalid}
+			if tried.problem.is_empty():
+				load_notice = "作品が新しい版に更新されていたので、新しい版の台本で続けます。"
+				return _accept_restored(tried, current.data, registered, saved_scenario)
+			load_notice = "作品の新しい版と合わない所があるため、このセーブは前の版のまま続けます（%s）。新しい版は「はじめから」で遊べます。" % tried.problem
 		var resolved := ScenarioAssets.resolve_portable_save(d, portable_file)
 		if not resolved.problem.is_empty():
+			load_notice = ""
 			load_problem = resolved.problem
 			load_can_choose_work = resolved.choose and not registered
 			if registered:
 				load_problem += "　ゲーム選択で登録元を確認してください。"
 			return false
 		d = resolved.data
-		scenario = d.scenario
-	var loaded = preload("res://scripts/strategy/strategy_data.gd").make_core(scenario)
-	load_problem = loaded.from_dict(d)
-	if not load_problem.is_empty():
+	var restored := _restore(d)
+	if not restored.problem.is_empty():
+		load_notice = ""
+		load_problem = restored.problem
 		return false
+	return _accept_restored(restored, d, registered, saved_scenario)
+
+
+# セーブの中身を作品の台本で読み直す。止めていた物語の場面が台本にあることも確かめる。
+func _restore(d: Dictionary) -> Dictionary:
+	var loaded = preload("res://scripts/strategy/strategy_data.gd").make_core(d.scenario if d.has("scenario") and not d.scenario.is_empty() else {})
+	var problem: String = loaded.from_dict(d)
+	if not problem.is_empty():
+		return {"problem": problem}
+	if not loaded.story.is_empty() and not _story_fits(loaded):
+		return {"problem": "止めていた物語の場面が見つかりません"}
 	loaded.portable_work = d.get("portable_work", {})
 	var pending := {}
 	if d.has("active_battle"):
 		pending = ActiveBattle.restore(loaded, d.active_battle)
 		if not pending.problem.is_empty():
-			load_problem = pending.problem
-			return false
+			return {"problem": pending.problem}
+	return {"problem": "", "core": loaded, "pending": pending}
+
+
+static func _story_fits(loaded) -> bool:
+	var event_id := String(loaded.story.get("event", ""))
+	for event: Variant in loaded.scenario.get("events", []):
+		if event is Dictionary and event.get("id") == event_id:
+			var node: Variant = loaded.story.get("node", "")
+			if not node is String or node.is_empty():
+				return true
+			return event.get("nodes", []).any(func(n: Variant) -> bool: return n is Dictionary and n.get("id") == node)
+	return false
+
+
+func _accept_restored(restored: Dictionary, d: Dictionary, registered: bool, saved_scenario: Variant) -> bool:
+	var loaded = restored.core
+	var pending: Dictionary = restored.pending
 	# 検証を終えた状態だけを、場面をまたぐ受け渡しに入れる。
 	core = loaded
 	game_scenario_id = String(saved_scenario) if registered else ""
