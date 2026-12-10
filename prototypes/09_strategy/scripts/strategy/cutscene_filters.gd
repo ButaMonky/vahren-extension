@@ -16,9 +16,12 @@ const LIGHT := preload("res://shaders/cutscene_filter_light.gdshader")
 const DISPLACE := preload("res://shaders/cutscene_filter_displace.gdshader")
 const SHAPE := preload("res://shaders/cutscene_filter_shape.gdshader")
 const KEY := preload("res://shaders/cutscene_filter_key.gdshader")
+const LONG_SHADOW := preload("res://shaders/cutscene_filter_long_shadow.gdshader")
 
 const MAX_FILTERS := 16
 const MAX_PADDING := 512
+# ロングシャドウがあるときだけ、余白をここまで広げてよい（長い影が切れないように）。
+const MAX_LONG_PADDING := 1200
 
 # 種類ごとの項目と既定値（AviUtl の呼び名は言葉の表で引く。ここは保存の名前）。
 const TYPES := {
@@ -72,6 +75,10 @@ const TYPES := {
 	"rgb_shift": {"distance": 4.0, "angle": 0.0},
 	"invert": {"strength": 100.0},
 	"sharpen": {"strength": 50.0},
+	# ロングシャドウ。angle は影が伸びる向き（0＝上、90＝右、135＝右下）。放射は光の位置（%）から外へ伸びる。
+	# color_end を空にすると最後まで color のまま。fade は先へ行くほど薄くなる度合い、softness は遠い所のぼけ。
+	"long_shadow": {"mode": "directional", "angle": 135.0, "length": 300.0, "center_x": 50.0, "center_y": -50.0,
+		"color": "#000000ff", "color_end": "", "opacity": 60.0, "fade": 100.0, "softness": 0.0, "shadow_only": false},
 }
 
 # 文字で選ぶ項目の選択肢。
@@ -83,6 +90,7 @@ const CHOICES := {
 	"shape.kind": ["circle", "ring", "sector", "rect", "polygon", "star", "line"],
 	"pattern.pattern": ["stripes", "dots", "halftone"],
 	"wipe.kind": ["circle", "rect", "clock", "horizontal", "diagonal", "blinds"],
+	"long_shadow.mode": ["directional", "radial"],
 }
 
 # 数値の範囲（検査用）。
@@ -98,6 +106,8 @@ const TYPE_RANGES := {
 	"shape.aspect": [1.0, 1000.0],
 	"pattern.width": [0.0, 100.0],
 	"invert.strength": [0.0, 100.0],
+	"long_shadow.length": [0.0, 4000.0],
+	"long_shadow.softness": [0.0, 100.0],
 }
 
 const RANGES := {
@@ -126,6 +136,7 @@ const RANGES := {
 	"highlight_strength": [0.0, 100.0],
 	"similarity": [0.0, 100.0], "spill": [0.0, 100.0], "top": [0.0, 8000.0], "bottom": [0.0, 8000.0], "left": [0.0, 8000.0], "right": [0.0, 8000.0],
 	"progress": [0.0, 100.0], "blinds": [1.0, 200.0], "rate": [0.1, 240.0], "distance": [-500.0, 500.0],
+	"fade": [0.0, 100.0],
 }
 
 var output: Texture2D
@@ -530,6 +541,20 @@ func _build_filter(index: Dictionary, input: SubViewport) -> SubViewport:
 			return _step(input, KEY, index, func(m: ShaderMaterial, v: Dictionary) -> void:
 				m.set_shader_parameter("mode", 7 if flip else 8)
 				m.set_shader_parameter("strength", float(v.strength) / 100.0))
+		"long_shadow":
+			return _step(input, LONG_SHADOW, index, func(m: ShaderMaterial, v: Dictionary) -> void:
+				var a := deg_to_rad(float(v.angle))
+				var inner_size := Vector2(output_size - Vector2i(padding, padding) * 2)
+				m.set_shader_parameter("mode", 1 if v.mode == "radial" else 0)
+				m.set_shader_parameter("direction", Vector2(sin(a), -cos(a)))
+				m.set_shader_parameter("center_px", Vector2(padding, padding) + inner_size * Vector2(float(v.center_x), float(v.center_y)) / 100.0)
+				m.set_shader_parameter("shadow_length", float(v.length))
+				m.set_shader_parameter("color_start", v.color)
+				m.set_shader_parameter("color_end", v.color_end if v.color_end is Color else v.color)
+				m.set_shader_parameter("opacity", float(v.opacity) / 100.0)
+				m.set_shader_parameter("fade", float(v.fade) / 100.0)
+				m.set_shader_parameter("softness", float(v.softness) / 100.0 * 0.5)
+				m.set_shader_parameter("shadow_only", bool(v.shadow_only)))
 	return input
 
 
@@ -587,7 +612,7 @@ static func values_at(filter: Dictionary, time: float) -> Dictionary:
 	for key: String in values:
 		if values[key] is String and String(values[key]).begins_with("#"):
 			values[key] = Color(values[key])
-		elif key == "color" and values[key] is String:
+		elif (key == "color" or key == "color_end") and values[key] is String:
 			values[key] = ""
 	return values
 
@@ -595,6 +620,7 @@ static func values_at(filter: Dictionary, time: float) -> Dictionary:
 # 絵の外へ広がる分の余白（ぼかし・グロー・縁取り・シャドー）。キーで一番大きくなる時も含める。
 static func padding_for(filters: Array) -> int:
 	var total := 0.0
+	var long_cap := MAX_PADDING
 	for filter: Dictionary in filters:
 		if not filter.get("enabled", true):
 			continue
@@ -624,8 +650,11 @@ static func padding_for(filters: Array) -> int:
 				total += maxf(most.call("x"), most.call("y"))
 			"rgb_shift":
 				total += most.call("distance")
+			"long_shadow":
+				total += most.call("length") * (1.0 + most.call("softness") / 200.0)
+				long_cap = MAX_LONG_PADDING
 	# 広がる物が無ければ余白は付けない（元の絵と同じ大きさのまま）。
-	return 0 if total <= 0.0 else mini(int(ceil(total)) + 2, MAX_PADDING)
+	return 0 if total <= 0.0 else mini(int(ceil(total)) + 2, long_cap)
 
 
 # 保存の形の検査。問題が無ければ空の文字。
