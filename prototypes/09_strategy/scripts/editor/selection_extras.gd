@@ -233,6 +233,7 @@ func quick_paint(event,c: Vector2i) -> bool:
 			previous_bounds=mask_gpu.bounds()
 			before=ed.selection_mask.copy()
 			var config:Dictionary=ed._height_ui.paint_options().duplicate()
+			config.step_limit=0.0  # クイックマスクの濃さは一筆で決めた濃さにする（#809 の量の制限は高さだけ）
 			config.target=ed.layer_stack.groups.background if ed._height_ui.selected_id=="eraser" else ed.layer_stack.groups.foreground
 			config.tool="brush"
 			brush=ClassDB.instantiate("PaintNative")
