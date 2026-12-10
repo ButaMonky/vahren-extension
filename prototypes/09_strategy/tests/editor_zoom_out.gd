@@ -18,6 +18,9 @@ func _initialize() -> void:
 	DirAccess.make_dir_recursive_absolute(temp_dir)
 	node_added.connect(intercept_dialog)
 	await start_editor()
+	ed.section_open = true  # #813：断面の窓は閉じて始まる。この試験は開いた窓を使う
+	ed._select_tool(ed.tool_i)
+	await settle()
 	await key(KEY_P)
 	await zoom_limits()
 	await peak_fit()

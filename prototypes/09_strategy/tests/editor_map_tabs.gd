@@ -46,6 +46,7 @@ func _initialize() -> void:
 	save_path = prefix + "_save.json"
 	no_name_path = prefix + "_no_name.json"
 	ed = load("res://scenes/editor.tscn").instantiate()
+	ed.section_open = true  # #813：断面の窓は閉じて始まる。この試験は開いた窓を使う
 	ed.files.recent_path = recent_path
 	root.add_child(ed)
 	await settle()

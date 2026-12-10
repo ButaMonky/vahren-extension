@@ -207,7 +207,11 @@ func test_modes() -> void:
 		if IDS[i] in ["terrain", "object", "region", "assets"]:
 			check(NAMES[i] + "では下の窓を隠す", dock.is_visible_in_tree(), false)
 		elif IDS[i] == "height":
-			check("高さで下の窓を表示", dock.is_visible_in_tree(), true)
+			check("高さでは断面の窓を閉じて始める（#813）", dock.is_visible_in_tree(), false)
+			ed.section_open = true
+			ed._select_tool(ed.tool_i)
+			await settle()
+			check("断面の窓を開くと高さで下の窓を表示", dock.is_visible_in_tree(), true)
 			var found := false
 			for button: Button in dock.find_children("*", "Button", true, false):
 				if button.is_visible_in_tree() and button.text == "幅・ぼかし・高さ":

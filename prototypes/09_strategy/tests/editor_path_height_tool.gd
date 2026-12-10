@@ -8,6 +8,9 @@ func launch() -> void:
 	temp_dir=OS.get_temp_dir().path_join("batch-ui-%d"%OS.get_process_id())
 	DirAccess.make_dir_recursive_absolute(temp_dir)
 	await start_editor()
+	ed.section_open = true  # #813：断面の窓は閉じて始まる。この試験は開いた窓を使う
+	ed._select_tool(ed.tool_i)
+	await settle()
 	await fresh_map()
 
 func pixel(c:Vector2i,kind:String) -> Vector2:

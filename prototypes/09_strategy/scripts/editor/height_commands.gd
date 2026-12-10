@@ -64,7 +64,11 @@ static func run(ed, action: String, value = null) -> void:
 		"battle": ed._test_battle()
 		"section":
 			ed._section.finish_drag()
-			ed.set_bottom_panel(null if ed._section.is_visible_in_tree() else ed._section)
+			ed.section_open = not ed._section.is_visible_in_tree()
+			# 初めて開くときは、筆で触っていた列（行）を見せる。
+			if ed.section_open and not ed._section.opened_once and ed.map.in_bounds(ed._hover): ed._section.move_through(ed._hover)
+			if ed.section_open: ed._section.opened_once = true
+			ed.set_bottom_panel(ed._section if ed.section_open else null)
 		"minimap": ed.minimap.visible = not ed.minimap.visible
 		"panels": ed._height_ui.panels.toggle_temporary()
 		"help": ed._help()

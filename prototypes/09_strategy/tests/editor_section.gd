@@ -33,6 +33,7 @@ func find_section():
 
 func _initialize() -> void:
 	ed = load("res://scenes/editor.tscn").instantiate()
+	ed.section_open = true  # #813：断面の窓は閉じて始まる。この試験は開いた窓を使う
 	root.add_child(ed)
 	await settle()
 	root.mode = Window.MODE_WINDOWED
