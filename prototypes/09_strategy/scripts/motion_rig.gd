@@ -690,9 +690,49 @@ static func _saved_poses_problem(poses: Variant) -> String:
 # 描く位置は transform に、画像の支点は pivot に返す。向きは絵と重ね順で表す。
 # locked_target は呼び出し側が技の開始時に固定した、リグ原点からの位置。
 static func sample(data: Dictionary, clip_id: String, time: float, facing: String = "near", locked_target: Variant = null, expression := "", mouth := "",
-		corrections := true) -> Dictionary:
-	var clip: Dictionary = data.get("clips", {}).get(clip_id, {}) if not clip_id.is_empty() else {}
-	return _sample_pose(data, clip, _clip_time(clip, time), facing, locked_target, expression, mouth, corrections)
+		corrections := true, expression_driver: Dictionary = {}, expression_axes: Array[Dictionary] = []) -> Dictionary:
+	var clips: Dictionary = data.get("clips", {})
+	var clip: Dictionary = clips.get(clip_id, {}) if not clip_id.is_empty() else {}
+	var elapsed := _clip_time(clip, time)
+	if not expression_driver.get("clip", "").is_empty() or not expression_axes.is_empty():
+		var drivers: Array[Dictionary] = [expression_driver]
+		drivers.append_array(expression_axes)
+		clip = _overlay_expression(clip, clips, drivers)
+	return _sample_pose(data, clip, elapsed, facing, locked_target, expression, mouth, corrections)
+
+
+# 同じ骨でも、別々の項目であれば複数の表情の動きを同時に使える。
+static func _overlay_expression(body: Dictionary, clips: Dictionary, drivers: Array[Dictionary]) -> Dictionary:
+	var overrides := _expression_overrides(clips, drivers)
+	if overrides.is_empty():
+		return body
+	var result := body.duplicate()
+	var tracks: Dictionary = body.get("tracks", {}).duplicate()
+	for id: String in overrides:
+		var lanes: Dictionary = tracks.get(id, {}).duplicate()
+		lanes.merge(overrides[id], true)
+		tracks[id] = lanes
+	result.tracks = tracks
+	return result
+
+
+# 出生点だけを読む場合は、発生器の骨とその親の動きだけを調べる。
+static func _expression_overrides(clips: Dictionary, drivers: Array[Dictionary], bone_ids: Array[String] = []) -> Dictionary:
+	var overrides := {}
+	for driver: Dictionary in drivers:
+		var motion: Dictionary = clips.get(driver.get("clip", ""), {})
+		var time := float(motion.get("duration", 0.0)) * clampf(driver.get("progress", 0.0), 0.0, 100.0) / 100.0
+		var motion_tracks: Dictionary = motion.get("tracks", {})
+		var affected: Array = motion_tracks.keys() if bone_ids.is_empty() else bone_ids
+		for id: String in affected:
+			if not motion_tracks.has(id):
+				continue
+			var lanes: Dictionary = overrides.get_or_add(id, {})
+			for channel: String in motion_tracks[id]:
+				var keys: Array = motion_tracks[id][channel]
+				if not keys.is_empty():
+					lanes[channel] = [[0.0, Keyframes.sample(keys, time)]]
+	return overrides
 
 
 # 一つの骨までの親子の順を前もって取り出す。絵やメッシュはこの計算には要らない。
@@ -718,24 +758,43 @@ static func prepare_bone_transform(data: Dictionary, clip_id: String, chain: Arr
 	var clip: Dictionary = data.get("clips", {}).get(clip_id, {})
 	var tracks: Dictionary = clip.get("tracks", {})
 	var samples := []
+	var bone_ids: Array[String] = []
 	for bone: Dictionary in chain:
+		bone_ids.append(bone.id)
 		var lanes: Dictionary = tracks.get(bone.id, {})
 		if lanes.is_empty():
 			samples.append(_sample_transform(bone, lanes, 0.0))
 		else:
 			samples.append([bone, lanes])
-	return {"clip":clip, "samples":samples}
+	return {"clip":clip, "samples":samples, "chain":chain, "bone_ids":bone_ids}
 
 
 # 姿勢全体の描画と同じ補間・拡大・回転で、親から先端までの変換を積む。
-static func sample_bone_transform(prepared: Dictionary, time: float) -> Transform2D:
+static func sample_bone_transform(prepared: Dictionary, time: float, clips: Dictionary = {},
+		drivers: Array[Dictionary] = []) -> Transform2D:
 	var elapsed := _clip_time(prepared.clip, time)
+	if not drivers.is_empty():
+		var overrides := _expression_overrides(clips, drivers, prepared.bone_ids)
+		if not overrides.is_empty():
+			return _sample_expression_chain(prepared, elapsed, overrides)
 	var transform := Transform2D.IDENTITY
 	for step: Variant in prepared.samples:
 		if step is Transform2D:
 			transform *= step
 		else:
 			transform *= _sample_transform(step[0], step[1], elapsed)
+	return transform
+
+
+# 表情が当たった項目を上書きし、体の残りの動きを同じ時刻で評価する。
+static func _sample_expression_chain(prepared: Dictionary, time: float, overrides: Dictionary) -> Transform2D:
+	var transform := Transform2D.IDENTITY
+	var tracks: Dictionary = prepared.clip.get("tracks", {})
+	for bone: Dictionary in prepared.chain:
+		var lanes: Dictionary = tracks.get(bone.id, {})
+		if overrides.has(bone.id):
+			lanes = lanes.merged(overrides[bone.id], true)
+		transform *= _sample_transform(bone, lanes, time)
 	return transform
 
 

@@ -20,7 +20,10 @@
   "far": [{"type": "lpf", "cutoff": 1400}, {"type": "reverb", "room": 0.5, "wet": 0.35}, {"type": "gain", "db": -6}]
  },
  "roots": {},
- "tracks": {},
+ "tracks": {
+  "menu_four_lands": {"file": "res://data/games/four_lands_title.ogg", "bpm": 96, "loop": true, "volume": 0.55},
+  "menu_waterways": {"file": "res://data/games/waterways_title.ogg", "bpm": 84, "loop": true, "volume": 0.55}
+ },
  "sounds": {},
- "cues": {}
+ "cues": {"menu_four_lands": "menu_four_lands", "menu_waterways": "menu_waterways"}
 }

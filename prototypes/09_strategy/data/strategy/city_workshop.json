@@ -352,10 +352,25 @@
      "id": "siege",
      "kind": "battle",
      "base": "workshop_city",
-     "win": "return_home",
+     "win": "bridge_return_check",
      "lose": "rain_loss",
      "text": "戦略地図へ戻ります。人材を選んで、「水路と時計塔の街」に出撃してください。",
      "title": "街に出撃"
+    },
+    {
+     "id": "bridge_return_check",
+     "kind": "branch",
+     "title": "木橋が崩れたか",
+     "lua": "return battle_signal('水路の木橋が崩落')",
+     "yes": "bridge_collapse_return",
+     "no": "return_home"
+    },
+    {
+     "id": "bridge_collapse_return",
+     "kind": "dialogue",
+     "speaker": "水路の見張り",
+     "text": "橋板が水路に落ちました。荷車は東の道へ回しましょう。明朝、橋を架け直す人を集めます。",
+     "next": "return_home"
     },
     {
      "id": "return_home",

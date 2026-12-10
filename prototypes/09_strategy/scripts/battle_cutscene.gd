@@ -9,6 +9,65 @@ const MIN_LAYER_ORDER := -1000
 const MAX_LAYER_ORDER := 1000
 
 
+# 同じ立ち絵を使う帯をまとめて役者に差し替える。必要な動きが足りなければ既定の立ち絵を使う。
+static func cast_shot(shot: Dictionary, slot: String, motion: Dictionary) -> Dictionary:
+	if slot.is_empty() or motion.is_empty():
+		return shot
+	var source := ""
+	for track: Variant in shot.get("tracks", []):
+		if track is Dictionary and track.get("id") == slot and track.get("kind") == "portrait":
+			source = String(track.get("source", ""))
+			break
+	if source.get_extension().to_lower() != "json" or source == motion.path:
+		return shot
+	var indices: Array[int] = []
+	for i: int in shot.tracks.size():
+		var track: Variant = shot.tracks[i]
+		if not track is Dictionary or track.get("kind") != "portrait" or track.get("source") != source:
+			continue
+		if not _actor_has_values(track, "clip", motion.data.clips) \
+				or not _actor_has_values(track, "expression", motion.data.get("expressions", {})):
+			return shot
+		indices.append(i)
+	var cast := shot.duplicate(true)
+	for i: int in indices:
+		cast.tracks[i].source = motion.path
+	return cast
+
+
+# 帯の初期値と途中のキーのどちらでも、役者の素材にある名前を使う。
+static func _actor_has_values(track: Dictionary, field: String, available: Dictionary) -> bool:
+	var value := String(track.get("properties", {}).get(field, ""))
+	if not value.is_empty() and not available.has(value):
+		return false
+	for key: Variant in track.get("keys", {}).get(field, []):
+		if not key is Array or key.size() < 2:
+			continue
+		var name := String(key[1])
+		if not name.is_empty() and not available.has(name):
+			return false
+	return true
+
+
+# 会話の終了後に切り替える人材と形。未入力の草稿や停止なしの演出では何も変えない。
+static func awakening(track: Dictionary) -> Dictionary:
+	if track.get("type") != "cutscene" or track.get("pause_battle") != true:
+		return {}
+	var person: Variant = track.get("awakening_person")
+	var unit: Variant = track.get("awakening_unit")
+	var skill: Variant = track.get("awakening_skill", "")
+	if not person is String or person.is_empty() or not unit is String or unit.is_empty() or not skill is String:
+		return {}
+	var form := {"person": person, "unit": unit, "skill": skill}
+	if track.get("awakening_persistent") == true:
+		form.persistent = true
+	return form
+
+
+static func start_tick(track: Dictionary, base: int, rate: int) -> int:
+	return base + ceili(maxf(0.0, float(track.get("at", 0.0))) * rate - 0.000001)
+
+
 # 順番を省いた演出は、重なっても従来どおり一件だけ表示する。
 static func layer_order(track: Dictionary) -> Variant:
 	var value: Variant = track.get("cutscene_order")
@@ -18,6 +77,26 @@ static func layer_order(track: Dictionary) -> Variant:
 	if not is_finite(number) or number < MIN_LAYER_ORDER or number > MAX_LAYER_ORDER or number != floorf(number):
 		return null
 	return int(number)
+
+
+# 古い台本と未知の指定は従来どおりHUDの上へ表示する。
+static func placement(track: Dictionary) -> String:
+	var mode: Variant = track.get("cutscene_placement")
+	return mode if mode in ["under_hud", "world"] else "top"
+
+
+# 戦場の演出はマスの中央を支点に置く。
+static func world_cell(track: Dictionary, map) -> Variant:
+	var cell: Variant = track.get("cutscene_world_cell", [floori(map.width * 0.5), floori(map.height * 0.5)])
+	return particle_anchor_cell({"cell": cell}, map) if cell is Array else null
+
+
+# 台本の縦横比を保ち、ズーム前の戦場上の幅を使う。
+static func world_size(track: Dictionary) -> Vector2:
+	var width: Variant = track.get("cutscene_world_width", 360)
+	if not (width is float or width is int) or not is_finite(float(width)):
+		width = 360
+	return Cuts.STAGE_SIZE * (clampf(float(width), 32.0, 1920.0) / Cuts.STAGE_SIZE.x)
 
 
 # 位置名は作品の素材パスでなく出撃中の地図に対して解決する。
@@ -89,6 +168,12 @@ static func change_sources(shot: Dictionary, change: Callable, depth := 0) -> vo
 			continue
 		if track.get("kind") == Cuts.COMPOSITION and track.get("shot") is Dictionary:
 			change_sources(track.shot, change, depth + 1)
+		if track.get("kind") == Cuts.GPU_PARTICLE:
+			for field: Dictionary in Cuts.Gpu.asset_fields(track):
+				var path: Variant = field.owner.get(field.key)
+				if path is String and not path.is_empty():
+					field.owner[field.key] = change.call(path, field.get("kind", "image"))
+			continue
 		var mask: Variant = track.get("mask")
 		if mask is Dictionary:
 			var image: Variant = mask.get("source")
@@ -162,18 +247,28 @@ static func resolve_map(map: Dictionary, map_path: String) -> Dictionary:
 				return result
 		change_sources(shot, func(path: String, kind: String) -> String:
 			if not path.begins_with("./"):
-				if kind == "frame_png" and not Cuts.FrameClip.readable_png(Rig.image_path(STRATEGY_SOURCE, path)):
-					result.problem = "戦闘の演出素材が見つかりません：コマ送りの絵 " + path
+				if not _typed_asset_readable(Rig.image_path(STRATEGY_SOURCE, path), kind):
+					var label := "文字の書体 " if kind == "gpu_font" else "コマ送りの絵 "
+					result.problem = "戦闘の演出素材が見つかりません：" + label + path
 				return path
 			result.relative = true
 			var resolved := adjacent_asset_path(map_path, path)
 			if resolved.is_empty():
 				result.problem = "戦闘の演出素材の場所が正しくありません：" + path
 				return ""
-			if not FileAccess.file_exists(resolved) or (kind == "frame_png" and not Cuts.FrameClip.readable_png(resolved)):
+			if not FileAccess.file_exists(resolved) or not _typed_asset_readable(resolved, kind):
 				result.problem = "戦闘の演出素材が見つかりません：" + resolved
 			return resolved)
 	return result
+
+
+# 専用の絵と書体は、名前が合うだけでなく実際に開けることを確かめる。
+static func _typed_asset_readable(path: String, kind: String) -> bool:
+	if kind == "frame_png":
+		return Cuts.FrameClip.readable_png(path)
+	if kind == "gpu_font":
+		return Cuts.Gpu.load_font(path) != null
+	return true
 
 
 # トラックを表示する前に、共通の演出の形式を確かめる。

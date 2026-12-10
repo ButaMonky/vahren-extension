@@ -59,7 +59,7 @@ static func plan(tracks: Array, longest_lifetime: Callable) -> Dictionary:
 	for id: String in result.roots:
 		var track: Dictionary = result.tracks[id]
 		var lifetime: float = longest_lifetime.call(track.emitter)
-		var span := minf(lifetime, float(track.end) - float(track.start))
+		var span := _active_span(track, lifetime)
 		# 寿命ちょうどの古い粒は、次の粒が生まれる時点で残っていない。
 		var live_window := float(maxi(0, ceili(span * Bursts.FPS - 1e-7) - 1)) / Bursts.FPS
 		if _max_burst_births(track.emitter, live_window) > Bursts.LIMIT:
@@ -81,8 +81,13 @@ static func plan(tracks: Array, longest_lifetime: Callable) -> Dictionary:
 	return result
 
 
+# クリック待ちが続く間、台本の短い帯でも寿命ぶんの粒が生まれる。
+static func _active_span(track: Dictionary, window: float) -> float:
+	return window if track.get("run_during_wait", false) else minf(window, float(track.end) - float(track.start))
+
+
 static func _max_births(track: Dictionary, window: float) -> int:
-	var span := minf(window, float(track.end) - float(track.start))
+	var span := _active_span(track, window)
 	var emitter: Dictionary = track.emitter
 	var regular := floori(span * float(emitter.rate) + 1e-7) + 1 if emitter.get("continuous", true) else 0
 	return regular + _max_burst_births(emitter, span)

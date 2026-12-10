@@ -8,18 +8,22 @@ const Glow := preload("res://shaders/cutscene_region_glow.gdshader")
 const Ripple := preload("res://shaders/cutscene_region_ripple.gdshader")
 const Grayscale := preload("res://shaders/cutscene_region_grayscale.gdshader")
 const LayerMask := preload("res://shaders/cutscene_layer_mask.gdshader")
+const OutlineHorizontal := preload("res://shaders/cutscene_outline_horizontal.gdshader")
 const LayerBlend := preload("res://shaders/cutscene_layer_blend.gdshader")
 const MASK_KINDS := ["rectangle", "ellipse", "png_alpha"]
 const FRAME := Cuts.STAGE_SIZE
 const MID := FRAME / 2.0
 const FrameTiming := preload("res://scripts/map_anim_clip.gd")
 const SOURCE_BASE := "res://data/strategy/scenario.json"
+const GPU_HIDDEN_PARTICLE_LIMIT := 400000
 
 const CAPTION_FONT_SIZE := 44
 const CAPTION_LINE_SPACING := 50.0
 const CAPTION_SPEAKER_SIZE := 30
 static var _caption_font: SystemFont
 var _caption_layouts := {}
+var _message_styles := {}
+var dialogue_hidden := false
 
 var shot := {}
 var seconds := 0.0
@@ -51,6 +55,8 @@ var _particle_births := {}
 var _bone_origins := Cuts.bone_origins(_rig)
 var _particle_layer: Control
 var _particle_outputs := {}
+var _gpu_bands := {}
+var _gpu_fonts := {}
 var _particle_resolution := Vector2i.ZERO
 var _particle_map_projector: Callable
 var _particle_map_transform: Variant = null
@@ -68,6 +74,9 @@ var _foreground: Control
 var _compositions := {}
 var _composition_count := 0
 var _inside_composition := false
+var _draw_depth := {}
+var _ordered_painters := {}
+var _ordered_frames := {}
 
 
 func _ready() -> void:
@@ -133,7 +142,7 @@ func _exit_tree() -> void:
 
 
 func present(document: Dictionary) -> void:
-	shot = document
+	shot = Cuts.upgrade_layer_order(document)
 	_frame_timings.clear()
 	_textures.clear()
 	_rigs.clear()
@@ -143,10 +152,15 @@ func present(document: Dictionary) -> void:
 	_sprite_tracks.clear()
 	_sprite_bank.clear()
 	_caption_layouts.clear()
+	_message_styles.clear()
 	_drop_glow_scene()
 	_sync_compositions([], Vector2i.ZERO)
 	_sync_portrait_outputs([], Vector2i.ZERO, false)
 	_sync_particle_outputs([], Vector2i.ZERO)
+	for entry: Dictionary in _gpu_bands.values():
+		_remove_output(entry.clip)
+	_gpu_bands.clear()
+	_gpu_fonts.clear()
 	_particle_map_views.clear()
 	_pose = {}
 	seek(0.0)
@@ -209,7 +223,7 @@ func set_preview_tracks(hidden: Dictionary, muted: Dictionary, solo: String) -> 
 	_preview_solo = solo
 
 
-func seek(time: float, playing := false) -> void:
+func seek(time: float, playing := false, clock := {}) -> void:
 	var at := clampf(time, 0.0, float(shot.get("duration", 0)))
 	var rewind := at < seconds
 	var preview := not _preview_hidden.is_empty() or not _preview_muted.is_empty() or not _preview_solo.is_empty()
@@ -220,15 +234,15 @@ func seek(time: float, playing := false) -> void:
 		document.tracks = shot.get("tracks", []).filter(func(track: Dictionary) -> bool:
 			return track.kind == Cuts.COMPOSITION or not _preview_hidden.has(track.id))
 	var sounds: Array = []
-	var frame := _sample_frame(document, at, [], sounds, playing, true, preview)
+	var frame := _sample_frame(document, at, [], sounds, playing, true, preview, true, clock)
 	_apply_frame(frame, _composition_resolution(frame.count))
 	_sync_audio(sounds, at, rewind)
 
 
 # 見える子画面を数え、音だけ必要な透明な子も、同じ現地時刻から音を集める。
 func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, playing: bool, draw_branch: bool,
-		preview := false, allow_trails := true) -> Dictionary:
-	var pose := Cuts.sample(document, at, allow_trails and draw_branch, _bone_origins if draw_branch else null)
+		preview := false, allow_trails := true, clock := {}, audio_clock := -1.0) -> Dictionary:
+	var pose := Cuts.sample(document, at, allow_trails and draw_branch, _bone_origins if draw_branch else null, clock)
 	if pose.has("has_battle_particles") and not _particle_map_projector.is_valid():
 		pose.particles = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("space") != "battle")
 		pose.erase("has_battle_particles")
@@ -236,16 +250,22 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 			pose.additive_particle_count = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("blend") == "add").size()
 			if pose.additive_particle_count == 0:
 				pose.erase("additive_particle_count")
-	if playing:
+	if playing or clock.get("play_loops", false):
 		for sound: Dictionary in pose.audio:
+			if not playing and not sound.get("message_voice", false):
+				continue
+			if sound.get("message_voice", false) and clock.get("skip_voice", {}) == {"message": sound.id, "line": sound.line_id}:
+				continue
 			if preview and not _preview_audio_enabled(sound.id):
 				continue
 			var playback_id: String = sound.get("playback_id", sound.id)
-			if path.is_empty() and playback_id == sound.id:
+			if path.is_empty() and playback_id == sound.id and audio_clock < 0.0:
 				sounds.append(sound)
 			else:
 				var keyed := sound.duplicate()
 				keyed.id = playback_id if path.is_empty() else path + [playback_id]
+				if audio_clock >= 0.0:
+					keyed.audio_clock = audio_clock
 				sounds.append(keyed)
 	var children: Array[Dictionary] = []
 	var count := 0
@@ -261,7 +281,8 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 				portraits.append(portrait)
 			pose.portraits = portraits
 		for portrait: Dictionary in pose.portraits:
-			count += int(_visible_portrait_surface(portrait))
+			if _visible_portrait_surface(portrait):
+				count += 1 + int(not Cuts.figure_outline(portrait.pose).is_empty())
 	for fragment: Dictionary in pose.get("compositions", []):
 		var mask: Dictionary = fragment.get("mask", {})
 		var visible_branch := draw_branch and (not preview or not _preview_hidden.has(fragment.id))
@@ -272,24 +293,33 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 				# 残像の音と、残像の中にある残像は重複させない。
 				var past := _sample_frame(ghost.shot, ghost.time, [], sounds, false, true, false, false)
 				children.append(_composition_frame(ghost, past))
-				count += past.count + 1
+				count += past.count + 1 + int(not ghost.get("outline", {}).is_empty())
 		var show_child := visible_branch and float(fragment.opacity) > 0.0 and _mask_available(mask)
-		var play_child := playing and (not preview or _preview_solo.is_empty())
+		var independent: bool = fragment.get("independent_clock", false)
+		var child_audio_clock := float(clock.e) if independent and not clock.is_empty() else audio_clock
+		var play_during_wait: bool = independent and clock.get("play_loops", false)
+		var play_child := (playing or play_during_wait) and (not preview or _preview_solo.is_empty())
 		if not play_child and not show_child:
 			continue
 		var child_path := path + [fragment.get("playback_id", fragment.id)] if play_child else []
+		# 独立ループでは子の位置に待った時間が含まれる。
+		var child_clock := {} if independent else clock
+		if not child_clock.is_empty():
+			child_clock = clock.duplicate()
+			child_clock.origin = float(clock.get("origin", 0.0)) + at - float(fragment.time)
 		var child := _sample_frame(fragment.shot, fragment.time, child_path, sounds, play_child, show_child,
-			false, allow_trails)
+			false, allow_trails, child_clock, child_audio_clock)
 		if show_child:
 			children.append(_composition_frame(fragment, child))
-			count += child.count + 1
+			count += child.count + 1 + int(not fragment.get("outline", {}).is_empty())
 	return {"pose": pose, "children": children, "time": at, "count": count}
 
 
 # 残像には通常の帯と衝突しないキーを使う。
 func _composition_frame(fragment: Dictionary, child: Dictionary) -> Dictionary:
 	return {"id":fragment.get("trail_key", fragment.id), "shot":fragment.shot, "frame":child,
-		"mask":fragment.mask, "opacity":fragment.opacity, "placement":fragment.placement, "blend":fragment.blend}
+		"mask":fragment.mask, "opacity":fragment.opacity, "placement":fragment.placement, "blend":fragment.blend,
+		"outline":fragment.get("outline", {})}
 
 
 func _visible_portrait_surface(frame: Dictionary) -> bool:
@@ -320,12 +350,16 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 		births_changed = _sync_particle_births(frame.pose.particles)
 	var sprites_changed := _sync_particle_sprites([] if has_glow else frame.pose.particles)
 	var dirty := force or births_changed or sprites_changed or _visual_changed(frame.pose, frame.time)
+	var depth := _layer_depths(frame.pose)
+	var order_changed := depth != _draw_depth
+	_draw_depth = depth
 	seconds = frame.time
 	_pose = frame.pose
 	var map_particles := _particle_map_projector.is_valid() and _pose.has("has_battle_particles")
 	set_process(map_particles)
 	if map_particles or not _particle_map_views.is_empty():
 		_refresh_particle_map_views()
+	var gpu_changed := _sync_gpu_bands([] if has_glow else _pose.gpu_particles)
 	_composition_count = frame.count
 	if _particle_texture == null and not _pose.particles.is_empty():
 		_particle_texture = _make_particle_texture()
@@ -356,24 +390,178 @@ func _apply_frame(frame: Dictionary, resolution: Vector2i, force := false) -> bo
 			_drop_glow_scene()
 		child_changed = _sync_compositions(frame.children, resolution, force)
 		var portraits: Array = _pose.portraits
-		layered = portraits.any(_needs_portrait_surface)
+		layered = not _draw_depth.is_empty() or portraits.any(_needs_portrait_surface)
 		portrait_changed = _sync_portrait_outputs(portraits, resolution, layered, force)
-		if _pose.has("additive_particle_count"):
-			if dirty or not had_particle_outputs or resolution != _particle_resolution:
-				_sync_particle_outputs(_pose.particles, resolution)
+		if _pose.has("additive_particle_count") or (not _draw_depth.is_empty() and not _pose.particles.is_empty()):
+			if dirty or order_changed or not had_particle_outputs or resolution != _particle_resolution:
+				_sync_particle_outputs(_pose.particles, resolution, not _draw_depth.is_empty())
 		elif had_particle_outputs:
 			_sync_particle_outputs([], resolution)
 	var portrait_layout_changed := _uses_portrait_outputs != layered
 	_uses_portrait_outputs = layered
 	var layout_changed := had_glow != has_glow or portrait_layout_changed or had_particle_outputs != (_particle_layer != null)
-	if dirty or layout_changed:
+	if dirty or layout_changed or order_changed:
+		_sync_layer_order()
 		_refresh_frame()
 	if source_changed:
 		for item: Dictionary in _glows:
 			if item.display.visible:
 				item.filter.render_target_update_mode = SubViewport.UPDATE_ONCE
 	# 描いた子画面が変われば、参照している親のビューポートも描き直す。
-	return dirty or child_changed or portrait_changed or source_changed or layout_changed
+	return dirty or gpu_changed or child_changed or portrait_changed or source_changed or layout_changed or order_changed
+
+
+# 順番が旧来と同じ区間は、描画命令をまとめていた経路を使える。
+func _layer_depths(pose: Dictionary) -> Dictionary:
+	if not pose.get("order_is_free", false):
+		return {}
+	var order: Array = pose.get("order", [])
+	if not pose.gpu_particles.is_empty():
+		var depths := {}
+		for index in order.size():
+			depths[order[index].id] = index + 1
+		return depths
+	var previous := -1
+	for item: Dictionary in order:
+		if item.kind == Cuts.REGION_GLOW:
+			continue
+		var rank: int = Cuts.LEGACY_KIND_RANK[item.kind]
+		if rank < previous:
+			var depths := {}
+			for index in order.size():
+				depths[order[index].id] = index + 1
+			return depths
+		previous = rank
+	return {}
+
+
+# 残像は元の帯の直前に置き、同じ段の中で既存の出力順を使う。
+func _depth_for(id: Variant) -> int:
+	return _draw_depth.get(id[0] if id is Array else id, 0)
+
+
+func _sync_layer_order() -> void:
+	for id: String in _gpu_bands:
+		_gpu_bands[id].clip.z_index = _depth_for(id)
+	for id: Variant in _portrait_outputs:
+		_portrait_outputs[id].layer.z_index = _depth_for(id)
+	for id: Variant in _composition_outputs:
+		_composition_outputs[id].z_index = _depth_for(id)
+	for id: String in _particle_outputs:
+		_particle_outputs[id].layer.z_index = _depth_for(id)
+	var frames := {}
+	if not _draw_depth.is_empty() and _glow_scene == null:
+		for item: Dictionary in _pose.order:
+			if item.kind not in ["background", "effect", "caption"]:
+				continue
+			var list: Array = _pose[Cuts.ARRAY_KEYS[item.kind]]
+			if int(item.slot) < list.size():
+				frames[item.id] = {"kind": item.kind, "frame": list[item.slot]}
+	_ordered_frames = frames
+	for id: String in _ordered_painters.keys():
+		if not frames.has(id):
+			_remove_output(_ordered_painters[id])
+			_ordered_painters.erase(id)
+	for id: String in frames:
+		if not _ordered_painters.has(id):
+			var painter := Control.new()
+			painter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			painter.draw.connect(_draw_ordered_band.bind(id, painter))
+			add_child(painter)
+			_ordered_painters[id] = painter
+		_ordered_painters[id].z_index = _depth_for(id)
+
+
+# 再生位置だけが動いたときは、粒ごとのデータを作り直さない。
+func _sync_gpu_bands(frames: Array) -> bool:
+	var dirty := false
+	var active := {}
+	for frame: Dictionary in frames:
+		active[frame.id] = true
+		if not _gpu_bands.has(frame.id):
+			var clip := Control.new()
+			clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			clip.clip_contents = true
+			add_child(clip)
+			move_child(clip, _foreground.get_index())
+			var particles := Cuts.Gpu.new()
+			clip.add_child(particles)
+			var wipe := Sprite2D.new()
+			wipe.centered = false
+			wipe.show_behind_parent = true
+			particles.add_child(wipe)
+			_gpu_bands[frame.id] = {"node": particles, "clip": clip, "wipe": wipe,
+				"input": [], "time": -INF, "problem": "", "last_active": 0}
+		var entry: Dictionary = _gpu_bands[frame.id]
+		entry.last_active = Engine.get_process_frames()
+		var particles: Node2D = entry.node
+		var input := [frame.source, frame.track.gpu]
+		if entry.input != input:
+			entry.input = input.duplicate(true)
+			var texture := _texture(frame.source) if not frame.source.is_empty() else null
+			entry.problem = particles.setup(frame.track.gpu, texture, _texture, _gpu_font)
+			var wipe: Sprite2D = entry.wipe
+			wipe.texture = particles.source_texture
+			wipe.visible = entry.problem.is_empty() and not particles.config.emitter.get("wipe", {}).is_empty()
+			wipe.material = particles.wipe_material() if wipe.visible else null
+			particles.set_band_opacity(clampf(float(frame.pose.opacity), 0.0, 1.0))
+			entry.time = -INF
+			dirty = true
+		var show_band: bool = entry.problem.is_empty()
+		dirty = dirty or entry.clip.visible != show_band
+		entry.clip.visible = show_band
+		if show_band and entry.time != frame.offset:
+			entry.time = frame.offset
+			particles.set_time(frame.offset)
+			dirty = true
+	var inactive: Array[String] = []
+	var remembered := 0
+	for id: String in _gpu_bands:
+		if active.has(id):
+			continue
+		var entry: Dictionary = _gpu_bands[id]
+		dirty = dirty or entry.clip.visible
+		entry.clip.hide()
+		inactive.append(id)
+		remembered += maxi(1000, entry.node.prepared_count())
+	if remembered > GPU_HIDDEN_PARTICLE_LIMIT:
+		inactive.sort_custom(func(a: String, b: String) -> bool:
+			return _gpu_bands[a].last_active < _gpu_bands[b].last_active)
+		for id: String in inactive:
+			if remembered <= GPU_HIDDEN_PARTICLE_LIMIT:
+				break
+			var entry: Dictionary = _gpu_bands[id]
+			remembered -= maxi(1000, entry.node.prepared_count())
+			_remove_output(entry.clip)
+			_gpu_bands.erase(id)
+	return dirty
+
+
+# 同じ作品で使う外部書体は、下見を開き直すまで共有する。
+func _gpu_font(path: String) -> Font:
+	if not _gpu_fonts.has(path):
+		_gpu_fonts[path] = Cuts.Gpu.load_font(Rig.image_path(SOURCE_BASE, path))
+	return _gpu_fonts[path]
+
+
+# 下見の警告は帯ごとに出し、他の帯の表示は続ける。
+func gpu_band_problem(id: String) -> String:
+	if _glow_scene != null:
+		return _glow_scene.get_child(0).gpu_band_problem(id)
+	return _gpu_bands.get(id, {}).get("problem", "")
+
+
+func _draw_ordered_band(id: String, painter: CanvasItem) -> void:
+	var item: Dictionary = _ordered_frames[id]
+	var frame: Dictionary = item.frame
+	var view := _stage_view()
+	match item.kind:
+		"background":
+			_draw_background(frame, view, _camera_pose(), painter)
+		"effect":
+			_draw_color_effect(frame, Rect2(view.origin, FRAME * view.x.x), painter)
+		"caption":
+			_draw_caption_frames([frame], painter)
 
 
 func _has_glow(frames: Array) -> bool:
@@ -438,7 +626,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 		return true
 	if at != seconds and not pose.particles.is_empty():
 		return true
-	for key: String in ["backgrounds", "portraits", "particles", "effects", "distortion_regions", "grayscale_regions", "glow_regions", "captions"]:
+	for key: String in ["backgrounds", "portraits", "particles", "gpu_particles", "effects", "distortion_regions", "grayscale_regions", "glow_regions", "captions"]:
 		var next: Array = pose[key]
 		var previous: Array = _pose[key]
 		if next.size() != previous.size():
@@ -450,15 +638,15 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 				return true
 			if key == "particles" and (a.offset != b.offset or a.get("blend") != b.get("blend")
 					or a.get("space") != b.get("space") or a.get("anchor") != b.get("anchor")
-					or a.get("followup") != b.get("followup") or a.get("bone_origin") != b.get("bone_origin")):
+					or a.get("followup") != b.get("followup") or a.get("bone_origin") != b.get("bone_origin")
+					or a.get("bone_wait_history") != b.get("bone_wait_history")):
 				return true
-			if key == "captions" and a.visible_characters != b.visible_characters:
+			if key == "captions" and (a.visible_characters != b.visible_characters or a.get("message") != b.get("message")):
 				return true
 			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
 					or a.get("trail_key") != b.get("trail_key") or a.get("trail_fade") != b.get("trail_fade")
 					or a.get("frame_clip") != b.get("frame_clip") or a.get("frame_tag") != b.get("frame_tag")
-					or (a.has("frame_clip") and a.offset != b.offset)
-					or (at != seconds and _portrait_uses_clock(a))):
+					or (a.offset != b.offset and _portrait_uses_clock(a))):
 				return true
 			if key == "distortion_regions" and a.offset != b.offset and float(a.pose.amount) > 0.0 and float(a.pose.rate) != 0.0:
 				return true
@@ -502,10 +690,17 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 			dirty = _order_layer(layer, at) or dirty
 			at += 1
 			var surface: SubViewport = entry.surface
+			var stroke := Cuts.figure_outline(frame.pose)
+			var combined_opacity: bool = frame.blend != "normal" or not stroke.is_empty()
 			if surface != null:
-				var opacity := 1.0 if frame.blend == "normal" else clampf(float(frame.pose.opacity), 0.0, 1.0)
+				var filter := texture_filter if stroke.is_empty() else CanvasItem.TEXTURE_FILTER_NEAREST
+				if entry.painter.texture_filter != filter:
+					entry.painter.texture_filter = filter
+					surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+				var opacity := clampf(float(frame.pose.opacity), 0.0, 1.0) if combined_opacity else 1.0
 				opacity *= float(frame.get("trail_fade", 1.0))
-				var appearance_changed := _apply_output(layer, mask, opacity, frame.blend)
+				var appearance_changed := _apply_output(layer, mask, opacity, frame.blend, not stroke.is_empty())
+				layer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if not stroke.is_empty() else CanvasItem.TEXTURE_FILTER_LINEAR
 				if _sync_portrait_surface(entry, frame, resolution, appearance_changed):
 					entry.painter.queue_redraw()
 					dirty = true
@@ -516,16 +711,20 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				local_time = frame.pose.get("clip_offset", frame.offset)
 			var drawing := frame
 			# 合成する立ち絵は部品を描き終えてから、全体の不透明度を一回だけ掛ける。
-			if frame.blend != "normal" or (surface != null and frame.has("trail_fade")):
+			if frame.blend != "normal" or (surface != null and (frame.has("trail_fade") or not stroke.is_empty())):
 				drawing = frame.duplicate()
 				drawing.erase("trail_fade")
-				if frame.blend != "normal":
+				if combined_opacity:
 					drawing.pose = frame.pose.duplicate()
 					drawing.pose.opacity = 1.0
 			var art_pose: Dictionary = drawing.pose
 			if art_pose.has("clip_offset"):
 				art_pose = art_pose.duplicate()
 				art_pose.erase("clip_offset")
+			if art_pose.has("figure_outline_size"):
+				art_pose = art_pose.duplicate()
+				art_pose.erase("figure_outline_size")
+				art_pose.erase("figure_outline_color")
 			var signature := [frame.source, art_pose, frame.get("portrait_frame"), frame.get("frame_clip"),
 				frame.get("frame_tag"), local_time,
 				_pose.camera, _pose.get(Cuts.CAMERA_SHAKE), drawing.get("trail_fade")]
@@ -536,6 +735,8 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 				if surface != null:
 					surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 				dirty = true
+			if surface != null:
+				_sync_outline(layer, surface, resolution, stroke)
 	for id: Variant in _portrait_outputs.keys():
 		if not active.has(id):
 			_drop_portrait_output(id)
@@ -546,24 +747,26 @@ func _sync_portrait_outputs(frames: Array, resolution: Vector2i, layered: bool, 
 # マスクも合成も、骨で動く部品を先に一枚へ描いてから掛ける。
 func _needs_portrait_surface(frame: Dictionary) -> bool:
 	return (not frame.get("mask", {}).is_empty() or frame.blend != "normal"
-		or (frame.has("trail_key") and frame.source.ends_with(".json")))
+		or (frame.has("trail_key") and frame.source.ends_with(".json")) or not Cuts.figure_outline(frame.pose).is_empty())
 
 
 # 枠や骨を使わない一枚絵は、回転後の外接矩形と線形補間の余白だけを描く。
 func _portrait_surface_rect(frame: Dictionary, resolution: Vector2i) -> Rect2i:
 	var full := Rect2i(Vector2i.ZERO, resolution)
 	var mask: Dictionary = frame.get("mask", {})
-	if frame.blend != "normal" or mask.is_empty() or frame.has("frame_clip") \
+	var stroke := Cuts.figure_outline(frame.pose)
+	if frame.blend != "normal" or (mask.is_empty() and stroke.is_empty()) or frame.has("frame_clip") \
 			or frame.has("trail_key") or frame.get("portrait_frame", {}).get("mode", "none") != "none" \
 			or String(frame.source).get_extension().nocasecmp_to("png") != 0 \
-			or not _portrait_pixels_align(resolution) or not _portrait_mask_edge_is_stable(mask, resolution):
+			or not _portrait_pixels_align(resolution) or (not mask.is_empty() and not _portrait_mask_edge_is_stable(mask, resolution)):
 		return full
 	var image := _texture(frame.source)
 	if image == null:
 		return full
 	var art := Rect2(-image.get_size() * Vector2(0.5, 1), image.get_size())
 	var projected := _portrait_surface_view(resolution) * _portrait_pose_transform(frame.pose, _camera_pose()) * art
-	var covered := projected.grow(2.0).intersection(Rect2(full))
+	var padding := 2.0 + ceilf(float(stroke.get("width", 0.0)) * maxf(resolution.x / FRAME.x, resolution.y / FRAME.y))
+	var covered := projected.grow(padding).intersection(Rect2(full))
 	if not covered.has_area():
 		return Rect2i(0, 0, 2, 2)
 	var start := Vector2i(covered.position.floor()).min(resolution - Vector2i(2, 2))
@@ -683,13 +886,13 @@ func _new_output(surface: SubViewport, container: Control) -> TextureRect:
 
 
 # 通常の帯は背後を読み取らずに描き、合成する帯だけ直前の色を取得する。
-func _apply_output(output: TextureRect, mask: Dictionary, opacity: float, mode: String) -> bool:
+func _apply_output(output: TextureRect, mask: Dictionary, opacity: float, mode: String, outlined := false) -> bool:
 	var tint := Color(opacity, opacity, opacity, opacity)
 	var changed := output.self_modulate != tint
 	if changed:
 		output.self_modulate = tint
-	var signature := [mask, mode]
-	if output.get_meta(&"appearance", [{}, "normal"]) == signature:
+	var signature := [mask, mode, outlined]
+	if output.get_meta(&"appearance", [{}, "normal", false]) == signature:
 		return changed
 	output.set_meta(&"appearance", signature)
 	var copy := output.get_node_or_null("BlendBackdrop") as BackBufferCopy
@@ -703,7 +906,7 @@ func _apply_output(output: TextureRect, mask: Dictionary, opacity: float, mode: 
 			copy.show_behind_parent = true
 			copy.copy_mode = BackBufferCopy.COPY_MODE_VIEWPORT
 			output.add_child(copy)
-	if mask.is_empty() and mode == "normal":
+	if mask.is_empty() and mode == "normal" and not outlined:
 		output.material = _premultiplied
 		return true
 	var shader := LayerMask if mode == "normal" else LayerBlend
@@ -714,7 +917,8 @@ func _apply_output(output: TextureRect, mask: Dictionary, opacity: float, mode: 
 		output.material = material
 	if mode != "normal":
 		material.set_shader_parameter("blend_mode", Cuts.LAYER_BLENDS.keys().find(mode))
-		material.set_shader_parameter("mask_enabled", not mask.is_empty())
+	material.set_shader_parameter("mask_enabled", not mask.is_empty())
+	material.set_shader_parameter("outline_enabled", outlined)
 	if not mask.is_empty():
 		var kind := MASK_KINDS.find(mask.kind)
 		material.set_shader_parameter("mask_kind", kind)
@@ -725,6 +929,53 @@ func _apply_output(output: TextureRect, mask: Dictionary, opacity: float, mode: 
 	else:
 		material.set_shader_parameter("mask_image", null)
 	return true
+
+
+# 横方向に透過を広げ、表示時に縦方向へ広げる。元の絵は一枚へ合成済み。
+func _sync_outline(output: TextureRect, source: SubViewport, resolution: Vector2i, stroke: Dictionary) -> void:
+	var horizontal := output.get_node_or_null("OutlineHorizontal") as SubViewport
+	if stroke.is_empty():
+		if horizontal != null:
+			source.reparent(self)
+			_remove_output(horizontal)
+			output.remove_meta(&"outline")
+			output.remove_meta(&"outline_parameters")
+		return
+	output.set_meta(&"outline", stroke)
+	if horizontal == null:
+		horizontal = _new_surface(source.size)
+		horizontal.name = "OutlineHorizontal"
+		output.add_child(horizontal)
+		var plate := TextureRect.new()
+		plate.texture = source.get_texture()
+		plate.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		horizontal.add_child(plate)
+		var material := ShaderMaterial.new()
+		material.shader = OutlineHorizontal
+		plate.material = material
+		source.reparent(horizontal)
+		horizontal.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var plate := horizontal.get_child(0) as TextureRect
+	var radius: Vector2 = float(stroke.width) * Vector2(resolution) / FRAME
+	if horizontal.size != source.size:
+		horizontal.size = source.size
+		horizontal.render_target_update_mode = SubViewport.UPDATE_ONCE
+	plate.size = horizontal.size
+	var horizontal_material := plate.material as ShaderMaterial
+	if horizontal_material.get_shader_parameter("radius") != radius.x:
+		horizontal_material.set_shader_parameter("radius", radius.x)
+		horizontal.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if source.render_target_update_mode == SubViewport.UPDATE_ONCE:
+		horizontal.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var output_material := output.material as ShaderMaterial
+	var parameters := [stroke.color, radius.y, output.self_modulate.a, output_material.get_instance_id()]
+	if output.get_meta(&"outline_parameters", []) != parameters:
+		output.set_meta(&"outline_parameters", parameters)
+		output_material.set_shader_parameter("outline_alpha", horizontal.get_texture())
+		output_material.set_shader_parameter("outline_radius_y", radius.y)
+		output_material.set_shader_parameter("outline_color", stroke.color)
+		output_material.set_shader_parameter("outline_opacity", output.self_modulate.a)
 
 
 func _mask_available(mask: Dictionary) -> bool:
@@ -802,7 +1053,8 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 		var surface: SubViewport = _compositions[id]
 		var output: TextureRect = _composition_outputs[id]
 		dirty = _order_layer(output, i) or dirty
-		dirty = _apply_output(output, item.mask, item.opacity, item.blend) or dirty
+		var stroke: Dictionary = item.get("outline", {})
+		dirty = _apply_output(output, item.mask, item.opacity, item.blend, not stroke.is_empty()) or dirty
 		output.set_meta(&"placement", item.placement)
 		dirty = _set_composition_layout(output, item.placement) or dirty
 		var resized_now := surface.size != resolution
@@ -816,6 +1068,7 @@ func _sync_compositions(frames: Array[Dictionary], resolution: Vector2i, force :
 		if canvas._apply_frame(item.frame, resolution, force or rebound or source_changed or resized_now):
 			surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 			dirty = true
+		_sync_outline(output, surface, resolution, stroke)
 	for id in retiring:
 		_drop_composition(id)
 	return dirty
@@ -868,14 +1121,18 @@ func _resize_composition_tree(resolution: Vector2i) -> void:
 		if entry.surface != null:
 			if _sync_portrait_surface(entry, entry.frame, resolution):
 				entry.painter.queue_redraw()
+			_sync_outline(entry.layer, entry.surface, resolution, Cuts.figure_outline(entry.frame.pose))
 	if _particle_layer != null:
 		_particle_resolution = resolution
 		for entry: Dictionary in _particle_outputs.values():
 			if entry.surface != null:
 				_resize_surface(entry.surface, _particle_output_resolution(resolution, entry.battle))
-	for surface: SubViewport in _compositions.values():
+	for id: Variant in _compositions:
+		var surface: SubViewport = _compositions[id]
+		var output: TextureRect = _composition_outputs[id]
 		_resize_surface(surface, resolution)
 		surface.get_child(0)._resize_composition_tree(resolution)
+		_sync_outline(output, surface, resolution, output.get_meta(&"outline", {}))
 
 
 func _on_resize() -> void:
@@ -887,6 +1144,23 @@ func _on_resize() -> void:
 # 場面を描く順に、画面を読む範囲と字幕も今の時刻にそろえる。
 func _refresh_frame() -> void:
 	queue_redraw()
+	if not _pose.is_empty():
+		var world := _stage_view() * _camera_pose()
+		for frame: Dictionary in _pose.gpu_particles:
+			var entry: Dictionary = _gpu_bands.get(frame.id, {})
+			if entry.is_empty():
+				continue
+			var view := _stage_view()
+			entry.clip.position = view.origin
+			entry.clip.size = FRAME * view.x.x
+			var local := world
+			local.origin -= view.origin
+			var pose: Dictionary = frame.pose
+			entry.node.transform = local * Transform2D(0.0, Vector2.ONE * float(pose.scale),
+				0.0, Vector2(pose.x, pose.y))
+			var opacity := clampf(float(pose.opacity), 0.0, 1.0)
+			entry.node.set_band_opacity(opacity)
+			entry.wipe.modulate.a = opacity
 	if _composition_layer != null:
 		var view := _stage_view()
 		_composition_layer.position = view.origin
@@ -910,6 +1184,8 @@ func _refresh_frame() -> void:
 			else:
 				_place_particle_output(entry)
 		_foreground.queue_redraw()
+	for painter: Control in _ordered_painters.values():
+		painter.queue_redraw()
 	if _captions != null:
 		_captions.queue_redraw()
 		_sync_screen_effects()
@@ -964,7 +1240,10 @@ func _sync_ripples() -> void:
 					continue
 				if used == _ripples.size():
 					_ripples.append(_make_screen_region(_ripple_layer, Ripple))
-				_update_ripple(_ripples[used], frame, authored, inside, view, to_pixels, stage_pixels)
+				var item: Dictionary = _ripples[used]
+				item.copy.z_index = _depth_for(frame.id)
+				item.display.z_index = _depth_for(frame.id)
+				_update_ripple(item, frame, authored, inside, view, to_pixels, stage_pixels)
 				used += 1
 	for i in range(used, _ripples.size()):
 		var item: Dictionary = _ripples[i]
@@ -1126,6 +1405,8 @@ func _sync_grayscale() -> void:
 			_grayscale_rect.hide()
 		return
 	var frame: Dictionary = frames[0]
+	_grayscale_buffer.z_index = _depth_for(frame.id)
+	_grayscale_rect.z_index = _depth_for(frame.id)
 	var region: Dictionary = frame.track.region
 	var stage_box := Rect2(Vector2.ZERO, FRAME)
 	var inside := stage_box.intersection(Rect2(region.x, region.y, region.width, region.height))
@@ -1166,6 +1447,7 @@ func set_camera_overview(view: Variant) -> void:
 			_sync_portrait_surface(entry, entry.frame, entry.resolution)
 			entry.painter.queue_redraw()
 			entry.surface.render_target_update_mode = SubViewport.UPDATE_ONCE
+			_sync_outline(entry.layer, entry.surface, entry.resolution, Cuts.figure_outline(entry.frame.pose))
 	if _glow_scene != null:
 		var painter = _glow_scene.get_child(0)
 		painter.set_camera_overview(view)
@@ -1208,29 +1490,37 @@ func _background_camera(frame: Dictionary, camera: Transform2D) -> Transform2D:
 	return camera
 
 
+func draws_opaque_backdrop() -> bool:
+	return (not _inside_composition or _opaque_glow_source) and not _particle_map_projector.is_valid()
+
+
 func _draw() -> void:
-	if (not _inside_composition or _opaque_glow_source) and not _particle_map_projector.is_valid():
+	if draws_opaque_backdrop():
 		draw_rect(Rect2(Vector2.ZERO, size), Color("#10171f"))
-	if _pose.is_empty() or _glow_scene != null:
+	if _pose.is_empty() or _glow_scene != null or not _draw_depth.is_empty():
 		return
 	var view := _stage_view()
 	var camera_pose := _camera_pose()
 	for frame: Dictionary in _pose.backgrounds:
-		var image := _texture(frame.source)
-		if image == null:
-			continue
-		var p: Dictionary = frame.pose
-		draw_set_transform_matrix(view * _background_camera(frame, camera_pose))
-		draw_texture_rect(image, Rect2(Vector2(p.x, p.y), FRAME * maxf(0, p.scale)),
-			false, Color(1, 1, 1, clampf(p.opacity, 0, 1)))
+		_draw_background(frame, view, camera_pose, self)
 	# マスクが無い場面は、従来通り一つの描画命令列にまとめる。
 	if not _uses_portrait_outputs:
 		for frame: Dictionary in _pose.portraits:
 			if frame.get("mask", {}).is_empty():
 				_draw_portrait(frame, view, camera_pose, self)
 
+func _draw_background(frame: Dictionary, view: Transform2D, camera_pose: Transform2D, painter: CanvasItem) -> void:
+	var image := _texture(frame.source)
+	if image == null:
+		return
+	var p: Dictionary = frame.pose
+	painter.draw_set_transform_matrix(view * _background_camera(frame, camera_pose))
+	painter.draw_texture_rect(image, Rect2(Vector2(p.x, p.y), FRAME * maxf(0, p.scale)),
+		false, Color(1, 1, 1, clampf(p.opacity, 0, 1)))
+
+
 func _draw_foreground() -> void:
-	if _pose.is_empty():
+	if _pose.is_empty() or not _draw_depth.is_empty():
 		return
 	var view := _stage_view()
 	var stage := Rect2(view.origin, FRAME * view.x.x)
@@ -1239,13 +1529,17 @@ func _draw_foreground() -> void:
 		for frame: Dictionary in _pose.particles:
 			_draw_spaced_particles(_foreground, frame, world, view, stage)
 	for frame: Dictionary in _pose.effects:
-		var color: Color = frame.pose.color
-		color.a *= clampf(frame.pose.opacity, 0, 1)
-		_foreground.draw_rect(stage, color)
+		_draw_color_effect(frame, stage, _foreground)
+
+
+func _draw_color_effect(frame: Dictionary, stage: Rect2, painter: CanvasItem) -> void:
+	var color: Color = frame.pose.color
+	color.a *= clampf(frame.pose.opacity, 0, 1)
+	painter.draw_rect(stage, color)
 
 
 # 通常帯の連続部分をまとめ、加算帯だけ直前の画面と重ねる。
-func _sync_particle_outputs(frames: Array, resolution: Vector2i) -> void:
+func _sync_particle_outputs(frames: Array, resolution: Vector2i, ordered := false) -> void:
 	if frames.is_empty():
 		if _particle_layer != null:
 			for id: String in _particle_outputs.keys():
@@ -1260,12 +1554,15 @@ func _sync_particle_outputs(frames: Array, resolution: Vector2i) -> void:
 		_foreground.add_child(_particle_layer)
 	_particle_resolution = resolution
 	var groups: Array[Dictionary] = []
+	var previous_depth := -1
 	for frame: Dictionary in frames:
 		var additive: bool = frame.get("blend", "normal") == "add"
-		if additive or groups.is_empty() or groups.back().additive:
+		var depth := _depth_for(frame.id)
+		if (ordered and depth != previous_depth + 1) or additive or groups.is_empty() or groups.back().additive:
 			groups.append({"id": frame.id, "additive": additive,
 				"battle": additive and frame.get("space") == "battle", "frames": []})
 		groups.back().frames.append(frame)
+		previous_depth = depth
 	var active := {}
 	for i in groups.size():
 		var group: Dictionary = groups[i]
@@ -1507,23 +1804,40 @@ func _draw_lifetime_particles(painter: CanvasItem, frame: Dictionary, world: Tra
 	var ages: Array[float] = []
 	var sizes: Variant = [] if Cuts.particle_variation_range(emitter, "size") != Vector2.ZERO else null
 	var points := Cuts.particle_points(frame, cache, ages, sizes)
+	var sprite: Dictionary = emitter.sprite if not art.is_empty() else {}
+	var texture: Texture2D = _particle_texture
+	var pivot := Vector2(0.5, 0.5)
+	var sprite_aspect := Vector2.ONE
+	var sprite_tint := bool(emitter.get("sprite_tint", false))
+	var lifetime := float(emitter.lifetime)
+	if not sprite.is_empty():
+		var sprite_size: Vector2i = art.size
+		sprite_aspect.y = float(sprite_size.y) / sprite_size.x
+		pivot = Vector2(float(sprite.pivot[0]), float(sprite.pivot[1]))
+	var last_age := -1.0
+	var look := Vector4.ZERO
+	var tint := Color.TRANSPARENT
+	# 一斉発生した粒は、同じ齢で同じ曲線と絵のコマを使う。
 	for index in points.size():
 		var age := ages[index]
-		var look := Cuts.particle_lifetime_look(emitter, age)
-		var tint := color * Cuts.particle_lifetime_tint(emitter, age)
-		tint.a *= look.y
+		if age != last_age:
+			last_age = age
+			look = Cuts.particle_lifetime_look(emitter, age)
+			tint = color * Cuts.particle_lifetime_tint(emitter, age)
+			tint.a *= look.y
+			if not sprite.is_empty():
+				texture = art.textures[Cuts.ParticleSprites.frame_at(sprite, age * lifetime)]
+				if not sprite_tint:
+					tint = Color(1, 1, 1, tint.a)
 		if tint.a <= 0.0 or look.x <= 0.0:
 			continue
-		var point := points[index]
-		var center := world * Vector2(point.x, point.y)
 		var size_factor := 1.0 if sizes == null else float(sizes[index])
 		if size_factor <= 0.0:
 			continue
-		var dimensions := Vector2(1.0, look.w) * (diameter * look.x * size_factor)
-		if art.is_empty():
-			paint_lifetime_particle(painter, _particle_texture, center, dimensions, look.z, tint, stage)
-		else:
-			paint_sprite_particle(painter, art, emitter, age, center, dimensions, look.z, tint, stage)
+		var point := points[index]
+		var center := world * Vector2(point.x, point.y)
+		var dimensions := Vector2(1.0, look.w) * (diameter * look.x * size_factor) * sprite_aspect
+		paint_lifetime_particle(painter, texture, center, dimensions, look.z, tint, stage, pivot)
 
 
 # 大きさは横を基準にし、縦は原画の比率と設定した縦横比を掛ける。
@@ -1575,15 +1889,24 @@ static func paint_lifetime_particle(node: CanvasItem, texture: Texture2D, center
 
 # 字幕は白黒の処理より後に描き、ゲームと編集のどちらでも上に出す。
 func _draw_captions() -> void:
-	if _pose.is_empty() or _pose.captions.is_empty():
+	if _pose.is_empty() or _pose.captions.is_empty() or (_glow_scene == null and not _draw_depth.is_empty()):
+		return
+	_draw_caption_frames(_pose.captions, _captions)
+
+
+func _draw_caption_frames(frames: Array, painter: CanvasItem) -> void:
+	if dialogue_hidden:
 		return
 	# 戦略・戦闘・入れ子で同じ字幕書体を使う。
 	if _caption_font == null:
 		_caption_font = SystemFont.new()
 		_caption_font.font_names = PackedStringArray(["Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "sans-serif"])
-	_captions.draw_set_transform_matrix(_stage_view())
-	for frame: Dictionary in _pose.captions:
+	painter.draw_set_transform_matrix(_stage_view())
+	for frame: Dictionary in frames:
 		var p: Dictionary = frame.pose
+		var message: Dictionary = frame.get("message", {})
+		if not message.is_empty():
+			_draw_message_window(message, painter)
 		var layout := _caption_layout(frame.id, p.text, roundi(p.line_width))
 		var limit: int = frame.visible_characters
 		var end := String(p.text).length()
@@ -1606,14 +1929,66 @@ func _draw_captions() -> void:
 				layout.speaker = p.speaker
 				layout.speaker_width = _caption_line_width(p.speaker, CAPTION_SPEAKER_SIZE)
 			var name_pos := Vector2(p.x - float(layout.speaker_width) * 0.5, p.y - 55.0)
-			_draw_caption_line(p.speaker, name_pos, CAPTION_SPEAKER_SIZE, thickness, ink, edge)
+			if not message.is_empty():
+				var name_box := Rect2(p.x, float(message.y) - 43.0, minf(float(layout.speaker_width) + 36.0, float(message.width) - 2.0 * float(message.padding)), 46.0)
+				painter.draw_rect(name_box, Color.html(message.name_color))
+				name_pos = name_box.position + Vector2(18.0, 33.0)
+			_draw_caption_line(p.speaker, name_pos, CAPTION_SPEAKER_SIZE, thickness, ink, edge, painter)
 		for i in layout.lines.size():
 			var line: Dictionary = layout.lines[i]
 			if end <= int(line.start):
 				break
 			var visible := String(p.text).substr(int(line.start), mini(int(line.end), end) - int(line.start))
 			var pos := Vector2(p.x - float(line.width) * 0.5, p.y + i * CAPTION_LINE_SPACING)
-			_draw_caption_line(visible, pos, CAPTION_FONT_SIZE, thickness, ink, edge)
+			if not message.is_empty():
+				pos.x = p.x
+				if pos.y > float(message.y) + float(message.height) - 12.0:
+					break
+			_draw_caption_line(visible, pos, CAPTION_FONT_SIZE, thickness, ink, edge, painter)
+
+
+# 会話の窓と字幕だけを隠し、立ち絵や背景は残す。
+func set_dialogue_hidden(hidden: bool) -> void:
+	dialogue_hidden = hidden
+	for painter: Control in _ordered_painters.values():
+		painter.queue_redraw()
+	_captions.queue_redraw()
+
+
+# スキップを入れたフレームで、その行の声だけを消す。
+func stop_message_voice(track: String, row: String) -> void:
+	var id := "%d:%s%s" % [track.length(), track, row]
+	if _playing.has(id):
+		_stop_audio(id)
+
+
+# 履歴を開いている間、演出の音と台詞を同じ時刻で止める。
+func pause_dialogue_audio(paused: bool) -> void:
+	for player: AudioStreamPlayer in _playing.values():
+		player.stream_paused = paused
+
+
+# 編集した窓の色・角丸または画像を、字幕と同じ座標で描く。
+func _draw_message_window(style: Dictionary, painter: CanvasItem) -> void:
+	var key := str(style)
+	if not _message_styles.has(key):
+		var image: Texture2D = _texture(style.image) if not String(style.image).is_empty() else null
+		var box: StyleBox
+		if image != null:
+			var skin := StyleBoxTexture.new()
+			skin.texture = image
+			for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+				skin.set_texture_margin(side, minf(float(style.slice), (minf(image.get_width(), image.get_height()) - 1.0) * 0.5))
+			box = skin
+		else:
+			var shape := StyleBoxFlat.new()
+			shape.bg_color = Color.html(style.color)
+			shape.border_color = Color.html(style.border_color)
+			shape.set_border_width_all(3)
+			shape.set_corner_radius_all(roundi(style.radius))
+			box = shape
+		_message_styles[key] = box
+	painter.draw_style_box(_message_styles[key], Rect2(style.x, style.y, style.width, style.height))
 
 
 # 本文が出そろったときの行位置を先に決め、途中まで表示しても文字が動かないようにする。
@@ -1645,10 +2020,10 @@ func _caption_line_width(line: String, size_px: int) -> float:
 	return _caption_font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x
 
 
-func _draw_caption_line(line: String, pos: Vector2, size_px: int, thickness: int, ink: Color, edge: Color) -> void:
+func _draw_caption_line(line: String, pos: Vector2, size_px: int, thickness: int, ink: Color, edge: Color, painter: CanvasItem) -> void:
 	if thickness > 0 and edge.a > 0.0:
-		_captions.draw_string_outline(_caption_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, thickness, edge)
-	_captions.draw_string(_caption_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, ink)
+		painter.draw_string_outline(_caption_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, thickness, edge)
+	painter.draw_string(_caption_font, pos, line, HORIZONTAL_ALIGNMENT_LEFT, -1, size_px, ink)
 
 
 # 表情は動きの文書の見本から選ぶ。
@@ -1659,6 +2034,10 @@ func expression_options(source: String) -> Dictionary:
 # 口の指定を解除すると元の表情へ戻る。
 func mouth_options(source: String) -> Dictionary:
 	return _variant_options(source, "mouths", "基本／解除")
+
+
+func expression_motion_options(source: String) -> Dictionary:
+	return _variant_options(source, "clips", "指定なし")
 
 
 # 台本の選択欄と再生で同じ動きの文書を参照する。
@@ -1713,7 +2092,8 @@ func _draw_portrait(frame: Dictionary, view: Transform2D, camera: Transform2D, p
 	var rig := _rig(frame.source)
 	if rig.is_empty():
 		return
-	var callback := Rig.sample(rig, p.clip, p.get("clip_offset", frame.offset), p.facing, null, p.expression, p.mouth)
+	var callback := Rig.sample(rig, p.clip, p.get("clip_offset", frame.offset), p.facing, null, p.expression, p.mouth, true,
+		{"clip": p.get("expression_motion", ""), "progress": p.get("expression_progress", 0.0)}, Cuts.expression_axes(p))
 	var rig_path := Rig.image_path(SOURCE_BASE, frame.source)
 	for part: Dictionary in callback.parts:
 		var image := _texture(Rig.image_path(rig_path, part.image))
@@ -1863,7 +2243,9 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 		if stream == null:
 			continue
 		var offset: float = frame.offset
-		var origin := offset - at
+		if frame.get("message_voice", false) and offset >= stream.get_length():
+			continue
+		var origin := offset - float(frame.get("audio_clock", at))
 		var source_jumped := absf(float(_audio_origins.get(frame.id, origin)) - origin) > 0.000001
 		active[frame.id] = origin
 		var player: AudioStreamPlayer

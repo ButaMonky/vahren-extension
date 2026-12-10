@@ -15,11 +15,11 @@ func _run() -> void:
 			"speed":230.0, "gravity":80.0, "seed":13},
 		"properties":{"x":850.0, "y":740.0, "size":24.0, "color":"#ffbb56"}})
 	editor.initial_data.events[0].nodes[0].shot = shot
-	var before_open := shot.duplicate(true)
+	var before_open := Cuts.upgrade_layer_order(shot).duplicate(true)
 	root.add_child(editor)
 	var events = editor._open_events()
 	var work = events._shot
-	work.select_track(2)
+	work.select_track(Workbench.KeyTools.track_index(work.shot, "embers"))
 	_press(work._fields, "素材と時間", true)
 	await process_frame
 	var settings := {"wind_angle":90.0, "wind_strength":420.0, "drag":1.5}
@@ -50,7 +50,7 @@ func _edit_and_save(editor, work, settings: Dictionary, fields: Dictionary) -> v
 	_press(work, "再生")
 	await process_frame
 	await process_frame
-	_press(work, "一時停止")
+	_press(work, "一時停止", true)
 	var stopped: float = work.time
 	await process_frame
 	_check(not work._playing and stopped > 1.25 and is_equal_approx(stopped, work.time), "再生し、一時停止すると時刻が固定される")
@@ -66,7 +66,7 @@ func _edit_and_save(editor, work, settings: Dictionary, fields: Dictionary) -> v
 	var reopened := Author.new()
 	if _check(editor.doc.save(path) == OK and reopened.open(path) == OK, "入力した作品を保存して開き直せる"):
 		var loaded: Dictionary = reopened.data.events[0].nodes[0].shot
-		var emitter: Dictionary = loaded.tracks[2].emitter
+		var emitter: Dictionary = loaded.tracks[Workbench.KeyTools.track_index(loaded, "embers")].emitter
 		_check(is_equal_approx(emitter.wind_angle, settings.wind_angle)
 			and is_equal_approx(emitter.wind_strength, settings.wind_strength)
 			and is_equal_approx(emitter.drag, settings.drag) and _points(loaded, 1.25) == windy,
