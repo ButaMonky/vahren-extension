@@ -1,0 +1,339 @@
+# シナリオを作品としてまとめ、ゲーム選択から開ける形で登録する。
+extends ConfirmationDialog
+
+signal registered(game_id: String)
+
+const Author := preload("scenario_authoring.gd")
+const Package := preload("portable_game.gd")
+
+var _title_field: LineEdit
+var _description: TextEdit
+var _assets := {}
+var _scenario_path: LineEdit
+var _scenario_picker: OptionButton
+var _remove_button: Button
+var _scenario_fields: VBoxContainer
+var _scenario_id: LineEdit
+var _scenario_name: LineEdit
+var _role_rows: VBoxContainer
+var _problem: Label
+var _destination: LineEdit
+var _scenarios: Array[Dictionary] = []
+var _selected := -1
+var _role_inputs: Array[Dictionary] = []
+var _exported_path := ""
+var _exported_input := []
+
+
+func _ready() -> void:
+	title = "ゲームを登録"
+	ok_button_text = "書き出して登録"
+	cancel_button_text = "閉じる"
+	dialog_hide_on_ok = false
+	get_ok_button().name = "GameRegistrationSubmit"
+	confirmed.connect(func(): submit(_destination.text))
+	var layout := VBoxContainer.new()
+	layout.custom_minimum_size.x = 800
+	add_child(layout)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 510
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	layout.add_child(scroll)
+	var form := VBoxContainer.new()
+	form.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	form.add_theme_constant_override("separation", 6)
+	scroll.add_child(form)
+	_title_field = _text_field(form, "ゲーム名", "GameRegistrationName")
+	_label(form, "ゲーム選択に表示する説明")
+	_description = TextEdit.new()
+	_description.name = "GameRegistrationDescription"
+	_description.custom_minimum_size.y = 66
+	_description.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	form.add_child(_description)
+	_assets["background"] = _path_field(form, "ゲーム選択の背景（任意）", "GameRegistrationBackground",
+		PackedStringArray(["*.png ; PNG"]))
+	_assets["icon"] = _path_field(form, "ゲーム選択のアイコン（任意）", "GameRegistrationIcon",
+		PackedStringArray(["*.png ; PNG"]))
+	_assets["music_path"] = _path_field(form, "タイトルBGM（任意）", "GameRegistrationMusic",
+		PackedStringArray(["*.wav,*.ogg,*.mp3 ; 音声"]))
+	form.add_child(HSeparator.new())
+	_scenario_path = _path_field(form, "追加する戦略シナリオ", "GameRegistrationScenarioPath",
+		PackedStringArray(["*.json ; JSON"]))
+	var add := _button(form, "シナリオを追加", "GameRegistrationAddScenario")
+	add.pressed.connect(func(): _problem.text = add_scenario(_scenario_path.text))
+	_scenario_path.text_submitted.connect(func(path: String): _problem.text = add_scenario(path))
+	var selection := HBoxContainer.new()
+	form.add_child(selection)
+	_scenario_picker = OptionButton.new()
+	_scenario_picker.name = "GameRegistrationScenarios"
+	_scenario_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scenario_picker.item_selected.connect(select_scenario)
+	selection.add_child(_scenario_picker)
+	_remove_button = _button(selection, "選んだシナリオを外す", "GameRegistrationRemoveScenario")
+	_remove_button.pressed.connect(_remove_scenario)
+	_scenario_fields = VBoxContainer.new()
+	form.add_child(_scenario_fields)
+	_scenario_id = _text_field(_scenario_fields, "シナリオID", "GameRegistrationScenarioId")
+	_scenario_name = _text_field(_scenario_fields, "シナリオの表示名", "GameRegistrationScenarioName")
+	_label(_scenario_fields, "遊べる勢力・人材だけに役割IDを付けます。別のシナリオと同じ役割にするには、同じIDを入力してください。")
+	_role_rows = VBoxContainer.new()
+	_scenario_fields.add_child(_role_rows)
+	layout.add_child(HSeparator.new())
+	_destination = _path_field(layout, "書き出す先の親フォルダー", "GameRegistrationDestination", PackedStringArray(), true)
+	_problem = _label(layout, "")
+	_problem.name = "GameRegistrationProblem"
+	_problem.add_theme_color_override("font_color", Color("#ffd29b"))
+	_refresh_scenarios(-1)
+
+
+# 作った戦略シナリオを開き、作品で開始できる勢力と人材だけを役割の候補にする。
+func add_scenario(path: String) -> String:
+	var source := _absolute_path(path)
+	if source.is_empty():
+		return "シナリオのJSONファイルを選ぶか、絶対パスを入力してください。"
+	if _scenarios.any(func(scenario: Dictionary) -> bool: return scenario.source == source):
+		return "このシナリオは既に追加されています。"
+	var document := Author.new()
+	if document.open(source) != OK:
+		var detail := "ファイルを開けません。" if document.problem.is_empty() else document.problem
+		return "%s\n%s" % [source, detail]
+	var rows: Array[Dictionary] = []
+	for faction: Dictionary in document.data.factions:
+		if not faction.get("neutral", false) and not faction.get("dormant", false):
+			rows.append(_local_role(faction, "faction"))
+	for person: Dictionary in document.data.persons:
+		if person.id in document.data.get("person_starts", []):
+			rows.append(_local_role(person, "person"))
+	_store_scenario()
+	var sequence := _scenarios.size() + 1
+	while _scenarios.any(func(scenario: Dictionary) -> bool: return scenario.id == "scenario_%d" % sequence):
+		sequence += 1
+	_scenarios.append({"id": "scenario_%d" % sequence, "name": document.data.name, "source": source, "rows": rows})
+	_scenario_path.clear()
+	_refresh_scenarios(_scenarios.size() - 1)
+	return ""
+
+
+func _local_role(person_or_faction: Dictionary, kind: String) -> Dictionary:
+	return {"local_id": person_or_faction.id, "local_name": person_or_faction.name,
+		"kind": kind, "role_id": "", "role_name": ""}
+
+
+# 選択を変える前に入力欄の値を保持する。
+func _store_scenario() -> void:
+	if _selected < 0:
+		return
+	var scenario: Dictionary = _scenarios[_selected]
+	scenario.id = _scenario_id.text.strip_edges()
+	scenario.name = _scenario_name.text.strip_edges()
+	_scenario_picker.set_item_text(_selected, _scenario_caption(scenario))
+	for entry: Dictionary in _role_inputs:
+		entry.row.role_id = entry.id_field.text.strip_edges()
+		entry.row.role_name = entry.name_field.text.strip_edges()
+
+
+func select_scenario(index: int) -> void:
+	_store_scenario()
+	_show_scenario(index)
+
+
+func _remove_scenario() -> void:
+	if _selected < 0:
+		return
+	var replacement := mini(_selected, _scenarios.size() - 2)
+	_scenarios.remove_at(_selected)
+	_refresh_scenarios(replacement)
+	_problem.text = ""
+
+
+func _refresh_scenarios(index: int) -> void:
+	_scenario_picker.clear()
+	for scenario: Dictionary in _scenarios:
+		_scenario_picker.add_item(_scenario_caption(scenario))
+	_show_scenario(index)
+
+
+func _scenario_caption(scenario: Dictionary) -> String:
+	return "%s（%s）" % [scenario.name, scenario.id] if not scenario.name.is_empty() else scenario.source.get_file()
+
+
+func _show_scenario(index: int) -> void:
+	_selected = index
+	_remove_button.disabled = index < 0
+	_scenario_picker.disabled = index < 0
+	_scenario_fields.visible = index >= 0
+	_role_inputs.clear()
+	for child: Node in _role_rows.get_children():
+		_role_rows.remove_child(child)
+		child.queue_free()
+	if index < 0:
+		return
+	_scenario_picker.select(index)
+	var scenario: Dictionary = _scenarios[index]
+	_scenario_id.text = scenario.id
+	_scenario_name.text = scenario.name
+	for entry: Dictionary in scenario.rows:
+		var row := HBoxContainer.new()
+		_role_rows.add_child(row)
+		var caption := "勢力" if entry.kind == "faction" else "人材"
+		var local := _label(row, "%s　%s（%s）" % [caption, entry.local_name, entry.local_id])
+		local.custom_minimum_size.x = 235
+		local.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var id_field := _line_edit(row, "GameRegistrationRole_%s_%s" % [entry.kind, entry.local_id])
+		id_field.placeholder_text = "役割ID（任意）"
+		id_field.text = entry.role_id
+		var name_field := _line_edit(row, "GameRegistrationRoleName_%s_%s" % [entry.kind, entry.local_id])
+		name_field.placeholder_text = "役割の表示名（任意）"
+		name_field.text = entry.role_name
+		_role_inputs.append({"row": entry, "id_field": id_field, "name_field": name_field})
+
+
+# 役割を明示的に指定した項目だけをゲームの下書きに含める。
+func build_draft() -> Dictionary:
+	_store_scenario()
+	var game_name := _title_field.text.strip_edges()
+	if game_name.is_empty():
+		return _draft_problem("ゲーム名を入力してください。")
+	if _scenarios.is_empty():
+		return _draft_problem("シナリオを1つ以上追加してください。")
+	var draft := {"name": game_name, "description": _description.text.strip_edges(), "scenarios": []}
+	for key: String in _assets:
+		var field: LineEdit = _assets[key]
+		var text := field.text.strip_edges()
+		draft[key] = _absolute_path(text)
+		if not text.is_empty() and draft[key].is_empty():
+			return _draft_problem("%sの場所は絶対パスで入力してください。" % field.tooltip_text)
+	var roles := {}
+	var explicit_names := {}
+	var scenario_ids := {}
+	for scenario: Dictionary in _scenarios:
+		if scenario.id.is_empty() or scenario.name.is_empty():
+			return _draft_problem("シナリオごとにIDと表示名を入力してください。")
+		if scenario_ids.has(scenario.id):
+			return _draft_problem("シナリオID「%s」が重複しています。" % scenario.id)
+		scenario_ids[scenario.id] = true
+		var mapped := {"id": scenario.id, "name": scenario.name, "source": scenario.source, "factions": {}, "persons": {}}
+		var used := {}
+		for row: Dictionary in scenario.rows:
+			var id: String = row.role_id
+			if id.is_empty():
+				continue
+			if used.has(id):
+				return _draft_problem("シナリオ「%s」で役割ID「%s」が重複しています。" % [scenario.name, id])
+			used[id] = true
+			if roles.has(id) and roles[id].kind != row.kind:
+				return _draft_problem("役割ID「%s」は勢力と人材の両方には使えません。" % id)
+			var role: Dictionary = roles.get_or_add(id, {"id": id, "name": row.local_name, "kind": row.kind})
+			if not row.role_name.is_empty():
+				if explicit_names.has(id) and explicit_names[id] != row.role_name:
+					return _draft_problem("役割ID「%s」の表示名をシナリオ間でそろえてください。" % id)
+				explicit_names[id] = row.role_name
+				role.name = row.role_name
+			mapped["factions" if row.kind == "faction" else "persons"][id] = row.local_id
+		if used.is_empty():
+			return _draft_problem("シナリオ「%s」で遊べる勢力か人材に役割IDを付けてください。" % scenario.name)
+		draft.scenarios.append(mapped)
+	draft["factions"] = roles.values()
+	return {"problem": "", "draft": draft}
+
+
+func _draft_problem(message: String) -> Dictionary:
+	return {"problem": message, "draft": {}}
+
+
+# 登録に失敗した場合は書き出したファイルを残し、設定が同じなら再登録する。
+func submit(parent: String) -> bool:
+	var result := build_draft()
+	if not result.problem.is_empty():
+		_problem.text = result.problem
+		return false
+	var directory := _absolute_path(parent)
+	if directory.is_empty():
+		_problem.text = "書き出す先の親フォルダーを選んでください。"
+		return false
+	var input := [directory, result.draft]
+	if _exported_path.is_empty() or _exported_input != input:
+		var exported: Dictionary = Package.export_game(directory, result.draft)
+		if not exported.problem.is_empty():
+			_problem.text = exported.problem
+			return false
+		_exported_path = exported.path
+		_exported_input = input
+	var installed: Dictionary = Package.register(_exported_path)
+	if not installed.problem.is_empty():
+		_problem.text = "%s\n書き出し先：%s" % [installed.problem, _exported_path]
+		return false
+	_problem.text = ""
+	hide()
+	registered.emit(String(installed.game.id))
+	return true
+
+
+func _absolute_path(path: String) -> String:
+	path = path.strip_edges()
+	return ProjectSettings.globalize_path(path).simplify_path() if path.is_absolute_path() else ""
+
+
+func _label(parent: Container, text: String) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	parent.add_child(label)
+	return label
+
+
+func _line_edit(parent: Container, node_name: String) -> LineEdit:
+	var field := LineEdit.new()
+	field.name = node_name
+	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(field)
+	return field
+
+
+func _text_field(parent: Container, caption: String, node_name: String) -> LineEdit:
+	_label(parent, caption)
+	return _line_edit(parent, node_name)
+
+
+func _button(parent: Container, text: String, node_name: String) -> Button:
+	var button := Button.new()
+	button.name = node_name
+	button.text = text
+	parent.add_child(button)
+	return button
+
+
+func _path_field(parent: Container, caption: String, node_name: String, filters: PackedStringArray,
+		folder := false) -> LineEdit:
+	_label(parent, caption)
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	var field := _line_edit(row, node_name)
+	field.placeholder_text = "絶対パス"
+	field.tooltip_text = caption
+	var choose := _button(row, "選ぶ…", node_name + "Browse")
+	choose.pressed.connect(_pick_path.bind(field, filters, folder))
+	return field
+
+
+func _pick_path(field: LineEdit, filters: PackedStringArray, folder: bool) -> void:
+	var picker := FileDialog.new()
+	picker.title = field.tooltip_text
+	picker.access = FileDialog.ACCESS_FILESYSTEM
+	picker.file_mode = FileDialog.FILE_MODE_OPEN_DIR if folder else FileDialog.FILE_MODE_OPEN_FILE
+	picker.filters = filters
+	var current := _absolute_path(field.text)
+	if not current.is_empty():
+		picker.current_dir = current if folder else current.get_base_dir()
+	var selected := func(path: String) -> void:
+		field.text = path
+		picker.queue_free()
+	if folder:
+		picker.dir_selected.connect(selected)
+	else:
+		picker.file_selected.connect(selected)
+	picker.canceled.connect(picker.queue_free)
+	add_child(picker)
+	picker.popup_centered_ratio(0.68)

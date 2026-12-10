@@ -1,0 +1,88 @@
+{
+	"format": "vahren-texture",
+	"version": 1,
+	"name": "ざらざらの陰影",
+	"note": "平らな形に、右下の側から粒の影を付けた見本（フラットイラスト風）。",
+	"size": [
+		640,
+		360
+	],
+	"filters": [
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "circle",
+				"size": 90,
+				"center_x": 50,
+				"center_y": 46,
+				"color": "#f6efe2ff"
+			}
+		},
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "rect",
+				"size": 70,
+				"aspect": 120,
+				"center_x": 20,
+				"center_y": 62,
+				"corner": 18,
+				"color": "#1f6f68ff"
+			}
+		},
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "polygon",
+				"sides": 3,
+				"size": 90,
+				"center_x": 82,
+				"center_y": 58,
+				"color": "#f2a019ff"
+			}
+		},
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "circle",
+				"size": 32,
+				"center_x": 32,
+				"center_y": 24,
+				"color": "#d9532bff"
+			}
+		},
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "star",
+				"sides": 5,
+				"size": 40,
+				"inner_ratio": 45,
+				"corner": 3,
+				"center_x": 68,
+				"center_y": 20,
+				"color": "#1d2a4aff"
+			}
+		},
+		{
+			"type": "grain_shade",
+			"properties": {
+				"angle": 135,
+				"depth": 45,
+				"strength": 75,
+				"grain": 2,
+				"shadow": "#2a1e3aff",
+				"highlight": "#ffffffff",
+				"highlight_strength": 20,
+				"seed": 1
+			}
+		},
+		{
+			"type": "fill",
+			"properties": {
+				"color": "#fbf6eeff",
+				"behind": true
+			}
+		}
+	]
+}

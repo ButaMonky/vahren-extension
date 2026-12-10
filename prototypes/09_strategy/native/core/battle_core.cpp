@@ -92,7 +92,7 @@ bool Battle::set_area_burst_repeat(int type, int count, double interval) {
 		return false;
 	}
 	AreaBurstDef &def = types[type].area_burst;
-	if (def.windup <= 0) {
+	if (def.windup <= 0 || def.arc_height > 0) {
 		return false;
 	}
 	def.pulse_count = count;
@@ -118,6 +118,7 @@ void Battle::begin(uint64_t seed) {
 	piercings.clear();
 	ricochets.clear();
 	chains.clear();
+	arcs.clear();
 	fields.clear();
 	projectile_grid_tick = -1;
 	pending_area_bursts = 0;
@@ -593,6 +594,9 @@ void Battle::step(const uint8_t *scripted_effects, size_t scripted_count, const 
 	if (pending_area_bursts > 0) {
 		advance_area_bursts();
 	}
+	if (!arcs.empty()) {
+		advance_arc_shots();
+	}
 	if (!fields.empty()) {
 		advance_ground_fields();
 	}
@@ -633,6 +637,7 @@ void Battle::clear_pending_actions() {
 	piercings.clear();
 	ricochets.clear();
 	chains.clear();
+	arcs.clear();
 	fields.clear();
 	if (has_projectile_volleys) {
 		for (Unit &u : units) {
@@ -819,6 +824,7 @@ void Battle::update_squad(Squad &sq) {
 				sq.manual = false;
 			}
 			sq.path.clear();
+			sq.path_i = 0;
 			return;
 		}
 		Vec2 tgt = units[squads[sq.target_squad].leader].pos;
@@ -945,7 +951,12 @@ void Battle::launch_projectile(const Unit &source, int target, const UnitType &t
 			launch_facing = direction;
 		}
 		if (type.piercing.speed > 0) {
-			piercings.push_back({source.id, tick, source.pos, direction, 0, 0, {}, profile});
+			PiercingShot shot{source.id, tick, source.pos, direction, 0, 0, {}, profile, nullptr};
+			if (type.piercing.rehit_distance > 0) {
+				shot.cast_profile = profile < 0 ? source.type : profile;
+				shot.hit_distances = std::make_unique<std::array<double, PIERCING_SHOT_MAX_HITS>>();
+			}
+			piercings.push_back(std::move(shot));
 			kind = ProjectileLaunchKind::piercing;
 		} else {
 			ricochets.push_back({source.id, tick, type.ricochet.max_bounces, source.pos.x, source.pos.y,
@@ -1003,8 +1014,9 @@ void Battle::advance_projectile_volley(Unit &source, const UnitType &type) {
 		}
 		const double angle = arc * def.fan_degrees * (3.14159265358979323846 / 180.0);
 		launch_projectile(source, volley.target, type, volley.cast_profile, angle);
-		// 初弾の発射を済ませてから、照準に沿う一本の経路で使用者を動かす。
-		if (shot == 0 && def.launch_step != 0 && source.alive && direction.length_sq() > 0) {
+		// 時間差では初弾の後、一斉射では全弾が同じ発射点から出た後に動かす。
+		const bool step_after_shot = def.interval == 0 ? volley.remaining == 1 : shot == 0;
+		if (step_after_shot && def.launch_step != 0 && source.alive && direction.length_sq() > 0) {
 			const float clearance = target ? source.radius + target->radius : 0;
 			const float travel = std::min(def.launch_step, std::max(0.0f, direction.length() - clearance));
 			const Vec2 goal = source.pos + source.facing * travel;
@@ -1084,12 +1096,20 @@ void Battle::start_attack(Unit &u, Unit *target, Vec2 point, float lunge, int pr
 	} else if (t.area_burst.windup > 0) {
 		// 小数の丸めで、刻みちょうどの設定が次の刻みにずれないようにする。
 		const int delay = std::max(1, (int)std::ceil(t.area_burst.windup * rules.tick_rate - 1e-7));
-		u.area_burst = {tick, tick + delay, point, t.area_burst.radius, 0, profile};
-		pending_area_bursts++;
+		if (t.area_burst.arc_height > 0) {
+			// 垂直落下は発動時に確定した着弾点の真上に現れる。
+			const Vec2 origin = t.area_burst.arc_drop ? point : u.pos;
+			arcs.push_back({u.id, profile < 0 ? u.type : profile, tick, tick + delay, origin, point,
+				hts[cidx(origin)], hts[cidx(point)]});
+		} else {
+			u.area_burst = {tick, tick + delay, point, t.area_burst.radius, 0, profile};
+			pending_area_bursts++;
+		}
 	} else if (t.ground_field.duration > 0) {
 		const int expiry = tick + ground_field_ticks(t.ground_field.duration, rules.tick_rate);
+		const int cast_type = t.ground_field.is_orbiting() && profile < 0 ? u.type : profile;
 		fields.push_back({u.id, tick, expiry, tick, 0, point, t.ground_field,
-				GROUND_FIELD_SOURCE_EFFECT, false, false, -1, -1, 1, profile});
+				GROUND_FIELD_SOURCE_EFFECT, false, false, -1, -1, 1, cast_type});
 	} else if (t.summon_wave.unit_type >= 0 && u.summon_source < 0) {
 		if (u.summon_alive >= t.summon_wave.alive_cap) {
 			return;
@@ -1122,7 +1142,7 @@ void Battle::update_defeated_skill(Unit &source, const SkillCastGate &casts) {
 	const bool projectile = type.homing.speed > 0 || type.piercing.speed > 0 ||
 			type.ricochet.speed > 0 || type.chain.speed > 0;
 	const bool summon = type.summon_wave.unit_type >= 0;
-	if (type.ally_heal_amount > 0 || (!type.ranged && type.fixed_strike.duration > 0) ||
+	if (type.ally_heal_amount > 0 || type.ground_field.is_orbiting() || (!type.ranged && type.fixed_strike.duration > 0) ||
 			(!projectile && !summon && type.instant_beam.width <= 0 &&
 			 type.area_burst.windup <= 0 && type.ground_field.duration <= 0)) return;
 	Unit *target = order->target < 0 ? nullptr : &units[order->target];
@@ -1143,11 +1163,16 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	if (u.volley.active()) {
 		const UnitType &cast_type = types[u.volley.cast_profile < 0 ? u.type : u.volley.cast_profile];
 		if (u.volley.recovery_end < 0 || tick < u.volley.recovery_end) {
+			const ProjectileVolleyDef &def = cast_type.projectile_volley;
+			const bool winding_up = u.volley.remaining == def.count && tick < u.volley.next_shot;
 			if (u.volley.recovery_end < 0) {
 				advance_projectile_volley(u, cast_type);
 			}
+			// 最終弾または中断で硬直に入った刻みから、硬直中の移動率を使う。
+			const float phase_percent = u.volley.recovery_end >= 0 ? def.recovery_move_percent
+					: winding_up ? def.windup_move_percent : -1.0f;
+			const float percent = phase_percent >= 0.0f ? phase_percent : def.move_percent;
 			Squad &sq = squads[u.squad];
-			const float percent = cast_type.projectile_volley.move_percent;
 			if (percent > 0 && !u.fixed && sq.order == ORDER_MOVE) {
 				const Vec2 aim = u.facing;
 				move_in_formation(u, sq, percent / 100.0f);
@@ -1829,7 +1854,7 @@ double Battle::straight_projectile_limit(Vec2 origin, Vec2 direction, double dis
 // 貫通弾と光線で候補の絞り込みと接触順を共用する。光線では幅の半分を体の円に足す。
 void Battle::straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 direction, double start,
 		double end, double half_width, float max_radius, const PiercingShot *shot,
-		std::vector<std::pair<double, int>> &contacts) const {
+		std::vector<std::pair<double, int>> &contacts, bool sorted) const {
 	const double dx = direction.x, dy = direction.y;
 	const double x0 = origin.x + dx * start, x1 = origin.x + dx * end;
 	const double y0 = origin.y + dy * start, y1 = origin.y + dy * end;
@@ -1861,7 +1886,7 @@ void Battle::straight_projectile_contacts(const Unit &source, Vec2 origin, Vec2 
 			}
 		}
 	}
-	std::sort(contacts.begin(), contacts.end());
+	if (sorted) std::sort(contacts.begin(), contacts.end());
 }
 
 // 発動の可否と命中に同じ地図端の補正を使う。
@@ -1907,9 +1932,10 @@ void Battle::advance_piercing_shots() {
 	size_t kept = 0;
 	float max_radius = -1;
 	std::vector<std::pair<double, int>> contacts;
-	for (PiercingShot shot : piercings) {
+	for (PiercingShot &entry : piercings) {
+		PiercingShot shot = std::move(entry);
 		if (shot.launched == tick) {
-			piercings[kept++] = shot;
+			piercings[kept++] = std::move(shot);
 			continue;
 		}
 		if (max_radius < 0) {
@@ -1919,22 +1945,61 @@ void Battle::advance_piercing_shots() {
 		const PiercingDef &def = types[shot.cast_profile < 0 ? source.type : shot.cast_profile].piercing;
 		const double limit = straight_projectile_limit(shot.origin, shot.direction, def.distance);
 		const double end = std::min(limit, shot.traveled + (double)def.speed / rules.tick_rate);
-		straight_projectile_contacts(source, shot.origin, shot.direction, shot.traveled, end, 0,
-				max_radius, &shot, contacts);
-		for (const auto &entry : contacts) {
-			Unit &target = units[entry.second];
-			attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
-			shot.hit_ids[shot.hit_count++] = target.id;
-			if (shot.hit_count == def.max_hits) {
-				break;
+		if (shot.hit_distances) {
+			resolve_piercing_rehits(shot, source, def, end, max_radius, contacts);
+		} else {
+			straight_projectile_contacts(source, shot.origin, shot.direction, shot.traveled, end, 0,
+					max_radius, &shot, contacts);
+			for (const auto &contact : contacts) {
+				Unit &target = units[contact.second];
+				attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
+				shot.hit_ids[shot.hit_count++] = target.id;
+				if (shot.hit_count == def.max_hits) break;
 			}
 		}
 		if (shot.hit_count < def.max_hits && end < limit) {
 			shot.traveled = end;
-			piercings[kept++] = shot;
+			piercings[kept++] = std::move(shot);
 		}
 	}
 	piercings.resize(kept);
+}
+
+// 各相手について次に当たる位置だけ保持し、手前から同時なら番号順に判定する。
+void Battle::resolve_piercing_rehits(PiercingShot &shot, Unit &source, const PiercingDef &def, double end,
+		float max_radius, std::vector<std::pair<double, int>> &contacts) {
+	straight_projectile_contacts(source, shot.origin, shot.direction, shot.traveled, end, 0,
+			max_radius, nullptr, contacts, false);
+	auto contact_from = [&](const Unit &target, double start) {
+		return projectile_contact(shot.direction, shot.origin.x, shot.origin.y, start, end, target.pos, target.radius);
+	};
+	auto &hit_distances = *shot.hit_distances;
+	for (auto &[contact, target] : contacts) {
+		for (int i = shot.hit_count - 1; i >= 0; --i) {
+			if (shot.hit_ids[i] != target) continue;
+			const double eligible = hit_distances[i] + def.rehit_distance;
+			if (eligible > contact) contact = contact_from(units[target], eligible);
+			break;
+		}
+	}
+	const std::greater<> nearest_first;
+	std::make_heap(contacts.begin(), contacts.end(), nearest_first);
+	while (shot.hit_count < def.max_hits && !contacts.empty() && contacts.front().first <= end) {
+		std::pop_heap(contacts.begin(), contacts.end(), nearest_first);
+		const auto [distance, id] = contacts.back();
+		contacts.pop_back();
+		Unit &target = units[id];
+		if (!target.alive) continue;
+		attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, shot.cast_profile);
+		hit_distances[shot.hit_count] = distance;
+		shot.hit_ids[shot.hit_count++] = id;
+		if (!target.alive || shot.hit_count == def.max_hits) continue;
+		const double next = contact_from(target, distance + def.rehit_distance);
+		if (next <= end) {
+			contacts.emplace_back(next, id);
+			std::push_heap(contacts.begin(), contacts.end(), nearest_first);
+		}
+	}
 }
 
 // 線が入ったマスだけを順に調べる。穴や通れないマスは止め、外周の反射とは分ける。
@@ -2141,17 +2206,33 @@ void Battle::advance_area_bursts() {
 			source.area_burst = {};
 			pending_area_bursts--;
 		}
-		// 景観物へはダメージの基準値を渡す。兵への命中や乱数とは独立。
-		const float damage = std::max(1.0f, type.atk * source.m_atk);
-		impacts.push_back({cast.center, cast.radius, damage, source.id, false, cast.cast_profile});
-		for (Unit &target : units) {
-			if (!target.alive || target.team == source.team) {
-				continue;
-			}
-			const float radius = cast.radius + target.radius;
-			if ((target.pos - cast.center).length_sq() <= radius * radius) {
-				attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, cast.cast_profile);
-			}
+		resolve_area_impact(source, cast.cast_profile, cast.center, cast.radius);
+	}
+}
+
+// 弾は発射時の地点へ飛び、途中では接触せず、穴への着弾は取り消す。
+void Battle::advance_arc_shots() {
+	size_t kept = 0;
+	for (const ArcShot shot : arcs) {
+		if (tick < shot.impact_tick) {
+			arcs[kept++] = shot;
+		} else if (walk[cidx(shot.landing)] != 2) {
+			resolve_area_impact(units[shot.source], shot.type, shot.landing, types[shot.type].area_burst.radius);
+		}
+	}
+	arcs.resize(kept);
+}
+
+// 景観物にはダメージの基準値を渡し、敵への判定は番号順に行う。
+void Battle::resolve_area_impact(Unit &source, int profile, Vec2 center, float radius) {
+	const UnitType &type = types[profile < 0 ? source.type : profile];
+	const float damage = std::max(1.0f, type.atk * source.m_atk);
+	impacts.push_back({center, radius, damage, source.id, false, profile});
+	for (Unit &target : units) {
+		if (!target.alive || target.team == source.team) continue;
+		const float extent = radius + target.radius;
+		if ((target.pos - center).length_sq() <= extent * extent) {
+			attack(source, target, true, 1, 0, GROUND_FIELD_SOURCE_EFFECT, profile);
 		}
 	}
 }
@@ -2182,18 +2263,32 @@ void Battle::area_victims(Unit &source, Vec2 center, float radius, int excluded,
 	std::sort(victims.begin(), victims.end());
 }
 
-// 中心は設置時のまま。周期の刻みだけ、移動後の相手を番号順に判定する。
+// 設置技は中心を固定する。周回技は移動後の術者を基準に、発動からの時間で中心を決める。
 void Battle::advance_ground_fields() {
 	size_t kept = 0;
 	std::vector<int> victims;
 	std::vector<GroundField> expired;
 	for (GroundField field : fields) {
+		Unit &source = units[field.source];
+		const bool orbiting = field.def.is_orbiting();
+		if (orbiting) {
+			if (!source.alive) continue;
+			constexpr double TAU = 6.28318530717958647692;
+			const double angle = TAU * (tick - field.start_tick) / (field.def.orbit_period * rules.tick_rate);
+			const Vec2 offset(static_cast<float>(std::cos(angle)), static_cast<float>(std::sin(angle)));
+			field.center = source.pos + offset * field.def.orbit_radius;
+		}
+		const bool in_bounds = !orbiting || in_map(field.center);
 		if (tick >= field.expire_tick) {
-			if (field.def.next_profile >= 0) expired.push_back(field);
+			if (field.def.next_profile >= 0 && in_bounds) expired.push_back(field);
 			continue;
 		}
-		if (tick == field.next_tick) {
-			Unit &source = units[field.source];
+		const bool pulse = tick == field.next_tick;
+		if (pulse) {
+			const double elapsed = ++field.pulse_index * field.def.interval;
+			field.next_tick = std::max(tick + 1, field.start_tick + ground_field_ticks(elapsed, rules.tick_rate));
+		}
+		if (pulse && in_bounds) {
 			const float radius = field.def.radius;
 			area_victims(source, field.center, radius, -1, victims);
 			const float power = std::max(1.0f, types[field.cast_profile < 0 ? source.type : field.cast_profile].atk * source.m_atk * field.def.atk_factor);
@@ -2206,8 +2301,6 @@ void Battle::advance_ground_fields() {
 						| ((field.chain_option + 1) << HOMING_CHAIN_SLOT_SHIFT);
 				attack(source, units[id], true, field.def.atk_factor, flags, field.effect_override, field.cast_profile);
 			}
-			const double elapsed = ++field.pulse_index * field.def.interval;
-			field.next_tick = std::max(tick + 1, field.start_tick + ground_field_ticks(elapsed, rules.tick_rate));
 		}
 		fields[kept++] = field;
 	}
@@ -2791,6 +2884,7 @@ void Battle::switch_map(int w, int h, const std::vector<int> &heights, const std
 	piercings.clear();
 	ricochets.clear();
 	chains.clear();
+	arcs.clear();
 	fields.clear();
 	projectile_grid_tick = -1;
 	pending_area_bursts = 0;
@@ -3113,6 +3207,7 @@ std::string Battle::checksum() const {
 		mix(shot.hit_count);
 		for (int i = 0; i < shot.hit_count; i++) {
 			mix(shot.hit_ids[i]);
+			if (shot.hit_distances) mix((int64_t)std::llround((*shot.hit_distances)[i] * 100000.0));
 		}
 	}
 	for (const RicochetShot &shot : ricochets) {
@@ -3219,6 +3314,18 @@ std::string Battle::checksum() const {
 	mix_profiles(ricochets);
 	mix_profiles(chains);
 	mix_profiles(fields);
+	for (const ArcShot &shot : arcs) {
+		mix(shot.source);
+		mix(shot.type);
+		mix(shot.start_tick);
+		mix(shot.impact_tick);
+		mix((int64_t)std::llround(shot.origin.x * 100000.0));
+		mix((int64_t)std::llround(shot.origin.y * 100000.0));
+		mix((int64_t)std::llround(shot.landing.x * 100000.0));
+		mix((int64_t)std::llround(shot.landing.y * 100000.0));
+		mix(shot.start_height);
+		mix(shot.end_height);
+	}
 	char buf[64];
 	std::snprintf(buf, sizeof(buf), "tick=%d winner=%d hash=%016llx", tick, winner, (unsigned long long)h);
 	return std::string(buf);
