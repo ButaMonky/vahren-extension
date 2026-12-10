@@ -20,7 +20,7 @@ var start := Vector2i(-1,-1)
 func _init() -> void:
 	title = "砦を作る"
 	key = KEY_K
-	hint = "ドラッグで砦の対角を指定　右クリック・Escで下書きを取消"
+	hint = "ドラッグで砦の対角を指定（敷地はマスの向きに沿った四角。斜め画面では画面の左右にドラッグすると正方形に近くなる）　右クリック・Escで下書きを取消"
 
 
 func uses_shape() -> bool:
@@ -125,6 +125,19 @@ func _size_error(r: Rect2i) -> String:
 	return ""
 
 
+# ドラッグしている所に出す短い知らせ：大きさと、足りない向き（#822）。
+func size_hint(r: Rect2i) -> String:
+	var dims := _dimensions(r)
+	var need := Vector2i(maxi(5,gate_width+4),maxi(5,_steps()+4))
+	var lacking: Array[String] = []
+	if dims.x < need.x: lacking.append("門に沿ってあと%dマス" % (need.x-dims.x))
+	if dims.y < need.y: lacking.append("奥行きあと%dマス" % (need.y-dims.y))
+	var text := "%d×%dマス" % [r.size.x,r.size.y]
+	if not lacking.is_empty():
+		text += "　足りません：" + "・".join(lacking)
+	return text
+
+
 func status_text() -> String:
 	if start.x < 0 or not editor.map.in_bounds(editor._hover): return ""
 	if mode == Mode.WALL_LINE: return "城壁 %dマス" % _wall_run(editor._hover).get_area()
@@ -140,6 +153,8 @@ func draw_preview(node: Node2D) -> void:
 	var r := _bounds(editor._hover)
 	var valid := _size_error(r).is_empty()
 	editor.draw_ground_rect(node,r,Color.LIGHT_GREEN if valid else Color.SALMON,Color(0.4,0.8,0.4,0.12))
+	# 大きさと足りない向きを、ドラッグしているマスのそばに出す。
+	editor._label(node,editor._g(editor._hover.x+1.0,editor._hover.y+1.0)+Vector2(10,6),size_hint(r),Color.LIGHT_GREEN if valid else Color("#ff9d8a"))
 	if valid:
 		var dims := _dimensions(r)
 		var first := (dims.x-gate_width)/2

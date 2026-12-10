@@ -20,7 +20,10 @@ func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	var bridge := root.get_node("Bridge")
 	var capture := OS.get_environment("VAHREN_TIDE_TITLE_CAPTURE")
-	var take_capture := not capture.is_empty() and DisplayServer.get_name() != "headless"
+	var map_capture := OS.get_environment("VAHREN_TIDE_MAP_CAPTURE")
+	var rendered := DisplayServer.get_name() != "headless"
+	var take_capture := rendered and not capture.is_empty()
+	var take_map_capture := rendered and not map_capture.is_empty()
 	for label: String in PLAYERS:
 		bridge.core = null
 		change_scene_to_file("res://scenes/strategy.tscn")
@@ -81,10 +84,46 @@ func _run() -> void:
 		leave.pressed.emit()
 		_check(game.core.story.get("base") == expected[2] and not game.core.is_base_visible("tide_keep"),
 			label + "の正しい野戦を待ち、未公開の灯台城を隠している")
+		# 東西の背景上の位置を実際にクリックする。ゲーム側の座標変換は使わない。
+		await process_frame
+		if label == "汐杭の舟組":
+			_click_map(game.overlay, Vector2(1250, 610))
+			_check(game.selected_base == "east_lodge", "東の消え灯の詰所をクリックできる")
+			if take_map_capture:
+				await RenderingServer.frame_post_draw
+				var screenshot := root.get_texture().get_image()
+				_check(screenshot.get_size() == Vector2i(1920, 1080) and screenshot.save_png(map_capture) == OK,
+					"東の拠点を選んだ地図を1920×1080で保存する")
+		else:
+			_click_map(game.overlay, Vector2(258, 610))
+			_check(game.selected_base == "west_quay", "西の古舟溜をクリックできる")
+	bridge.core = null
+	change_scene_to_file("res://scenes/strategy.tscn")
+	await scene_changed
+	var standard_game := current_scene
+	var standard_player := _button(standard_game.dialog, "アルデン王国　", true)
+	if _check(standard_player != null, "通常のタイトルから標準のシナリオを開始できる"):
+		standard_player.pressed.emit()
+		await process_frame
+		_click_map(standard_game.overlay, Vector2(160, 380))
+		_check(standard_game.selected_base == "b02", "標準の地図ではノルト村を従来の位置でクリックできる")
 	bridge.core = null
 	await process_frame
 	print("返し潮の灯台のタイトル　成功 %d、失敗 %d" % [_passed, _failed])
-	quit(int(_failed > 0 or _passed != 28 + int(take_capture)))
+	quit(int(_failed > 0 or _passed != 32 + int(take_capture) + int(take_map_capture)))
+
+
+# マウス入力をビューポートに送り、地図の通常の選択処理を通す。
+func _click_map(overlay: Control, at: Vector2) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.position = overlay.get_global_transform_with_canvas() * at
+	event.global_position = event.position
+	event.pressed = true
+	root.push_input(event, true)
+	event = event.duplicate()
+	event.pressed = false
+	root.push_input(event, true)
 
 
 func _fits(control: Control) -> bool:

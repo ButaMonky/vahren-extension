@@ -1,0 +1,161 @@
+{
+  "format": "vahren-strategy",
+  "version": 1,
+  "name": "港の番兵",
+  "map_image": "strategy/world.png",
+  "start": {
+    "year": 1,
+    "month": 5
+  },
+  "bases": [
+    {
+      "id": "port",
+      "name": "渡し守の港",
+      "x": 485,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 80,
+      "owner": "ferrymen",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "battle_time_limit_sec": 3,
+      "tags": []
+    },
+    {
+      "id": "tower",
+      "name": "北岬の灯台",
+      "x": 755,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 90,
+      "owner": "coast",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "tags": []
+    }
+  ],
+  "roads": [
+    [
+      "port",
+      "tower"
+    ]
+  ],
+  "factions": [
+    {
+      "id": "ferrymen",
+      "name": "渡し守",
+      "capital": "port",
+      "color": "#4389c2",
+      "initiative": 100,
+      "money": 0
+    },
+    {
+      "id": "coast",
+      "name": "北岬の番所",
+      "capital": "tower",
+      "color": "#9b9b8a",
+      "initiative": 20,
+      "money": 0
+    }
+  ],
+  "persons": [
+    {
+      "id": "mio",
+      "name": "ミオ",
+      "faction": "ferrymen",
+      "base": "port",
+      "leader": "soldier",
+      "troop": "soldier",
+      "troops": 2,
+      "level": 1,
+      "cost": 0,
+      "skills": []
+    },
+    {
+      "id": "toki",
+      "name": "トキ",
+      "faction": "coast",
+      "base": "tower",
+      "leader": "knight",
+      "troop": "knight",
+      "troops": 7,
+      "level": 4,
+      "cost": 0,
+      "skills": []
+    }
+  ],
+  "intro_events": {
+    "ferrymen": "harbor_supply"
+  },
+  "events": [
+    {
+      "id": "harbor_supply",
+      "name": "渡し守の補給",
+      "start": "meeting",
+      "nodes": [
+        {
+          "id": "meeting",
+          "kind": "dialogue",
+          "speaker": "ミオ",
+          "text": "港を守ってくれたお礼に、商人たちが支度金を出してくれた。",
+          "next": "supply"
+        },
+        {
+          "id": "supply",
+          "kind": "lua_effect",
+          "lua": "set_faction_money(\"ferrymen\", 120)\nadd_faction_money(\"ferrymen\", 30)\nset_faction_hire_rule(\"ferrymen\", \"harbor_watch\", \"allow\")\nset_faction_hire_rule(\"ferrymen\", \"soldier\", \"block\")",
+          "next": "ready"
+        },
+        {
+          "id": "ready",
+          "kind": "dialogue",
+          "speaker": "ミオ",
+          "text": "港の番兵を雇えるようになった。出発前に編成を見直そう。",
+          "next": "verify"
+        },
+        {
+          "id": "verify",
+          "kind": "branch",
+          "lua": "return faction_money(\"ferrymen\") == 150 and faction_hire_rule(\"ferrymen\", \"harbor_watch\") == \"allow\"",
+          "yes": "leave",
+          "no": "invalid"
+        },
+        {
+          "id": "leave",
+          "kind": "end",
+          "text": "港から次の戦場へ。"
+        },
+        {
+          "id": "invalid",
+          "kind": "end",
+          "text": "港の補給を確認できなかった。"
+        }
+      ]
+    }
+  ],
+  "unit_defs": {
+    "harbor_watch": {
+      "name": "港の番兵",
+      "hp": 60,
+      "atk": 14,
+      "def": 4,
+      "range": 0.3,
+      "ranged": false,
+      "cooldown": 1.0,
+      "speed": 2.0,
+      "move": "foot",
+      "radius": 0.5,
+      "chip": {
+        "w": 32,
+        "h": 32,
+        "foot_x": 16,
+        "foot_y": 30,
+        "image": "res://assets/chips/soldier_%d.png"
+      }
+    }
+  }
+}

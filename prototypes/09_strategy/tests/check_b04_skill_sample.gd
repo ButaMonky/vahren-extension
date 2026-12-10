@@ -47,7 +47,8 @@ func _preview() -> void:
 	var before: PackedFloat64Array = preview.heal_preview_health()
 	preview.time = 0.1
 	var after: PackedFloat64Array = preview.heal_preview_health()
-	_check(after == PackedFloat64Array([58.0, before[1], before[2]]), "回復の下見で傷ついた味方だけが18回復")
+	_check(before == PackedFloat64Array([40.0, 100.0, 40.0, 100.0])
+		and after == PackedFloat64Array([58.0, 100.0, 40.0, 100.0]), "回復の下見で術者を含む4枠のうち傷ついた味方だけが18回復")
 	preview.skill = _scenario.battle_skills.b04_volley
 	preview.time = 0.59
 	var burst: Dictionary = preview.volley_state()

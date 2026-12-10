@@ -29,6 +29,7 @@ const MapDoc := preload("res://scripts/editor/map_doc.gd")
 const TopView := preload("res://scripts/editor/top_view.gd")
 const SectionView := preload("res://scripts/editor/section_view.gd")
 const MapBrush := preload("map_brush.gd")
+const DeployTool := preload("res://scripts/editor/tool_deploy.gd")
 const TOP_CELL := 16
 
 const TOOLS := [
@@ -41,7 +42,7 @@ const TOOLS := [
 	preload("res://scripts/editor/tool_point.gd"),
 	preload("res://scripts/editor/tool_area.gd"),
 	preload("res://scripts/editor/tool_zone.gd"),
-	preload("res://scripts/editor/tool_deploy.gd"),
+	DeployTool,
 	preload("res://scripts/editor/tool_mask.gd"),
 	preload("res://scripts/editor/tool_shape.gd"),
 	preload("res://scripts/editor/tool_gimmick.gd"),
@@ -153,6 +154,7 @@ var _title: Label
 var _brush_label: Label
 var _overlay: BrushOverlay
 var _font: Font
+var deploy_labels := preload("deploy_labels.gd").new()
 var _top_label_bounds: Array[Rect2] = []
 var _hover := Vector2i(-1, -1)
 var _painting := false
@@ -462,14 +464,29 @@ class BrushOverlay extends Node2D:
 			draw_polyline(pts, Color(1, 1, 0.6, 0.9), 1.0)
 
 
+# ボーン・動きはその画面が受け取り、物の素材棚は専用の取り込みに渡す。
+func _on_files_dropped(paths: PackedStringArray) -> void:
+	if EditorModes.is_maker(mode):
+		return
+	var images := preload("image_layer_dialog.gd")
+	if mode == "height":
+		images.drop_images(paths, self)
+		return
+	if mode == "assets":
+		var shelf = tools[_tool_numbers.tool_assets]
+		if shelf.tab == 0 and map != null:
+			var files := preload("image_drop_paths.gd").collect(paths)
+			if not files.is_empty():
+				shelf._import_objects(files)
+			else:
+				_message("取り込めるPNG画像がありませんでした")
+			return
+	if map != null and not paths.is_empty() and paths[0].get_extension().to_lower() in ["png", "jpg", "jpeg", "webp", "bmp"]:
+		images.open_image(paths[0], self, mode == "terrain")
+
+
 func _ready() -> void:
-	get_window().files_dropped.connect(func(paths):
-		var images := preload("image_layer_dialog.gd")
-		if EditorModes.is_maker(mode): return
-		if mode == "height":
-			images.drop_images(paths,self)
-		elif map != null and not paths.is_empty() and paths[0].get_extension().to_lower() in ["png","jpg","jpeg","webp","bmp"]:
-			images.open_image(paths[0],self,mode=="terrain"))
+	get_window().files_dropped.connect(_on_files_dropped)
 	data = {
 		"rules": DataLoader.load_json("res://data/rules.json"),
 		"terrains": EffectData.terrains_v2(DataLoader.load_json("res://data/terrains.json")),
@@ -695,6 +712,7 @@ func _finish_map_input() -> void:
 
 # 別のタブへ移る直前のカメラ・地図・範囲・履歴をまとめて覚える。
 func _store_active_doc() -> void:
+	_show_check_problems([])
 	if doc_i >= 0:
 		_finish_map_input()
 		docs[doc_i].capture(self)
@@ -759,6 +777,7 @@ func close_tab(i: int, force := false) -> bool:
 
 # 地図・描画・履歴の参照を外し、閉じた地図に道具やパネルから触れない状態にする。
 func _show_empty_workspace() -> void:
+	_show_check_problems([])
 	split_view.reset()
 	doc_i = -1
 	current_path = ""
@@ -1081,8 +1100,23 @@ func _save(path: String) -> bool:
 	if probs.is_empty():
 		_message("保存しました：%s" % path)
 	else:
-		_message("保存しました：%s（地図の検査で注意が %d 件。データ →「この地図」で確かめられます）" % [path, probs.size()])
+		_message("保存しました：%s（地図の検査で注意が %d 件。右下の一覧から、その場所へ飛べます）" % [path, probs.size()])
+	_show_check_problems(probs)
 	return true
+
+
+# 保存の時の地図の検査の注意を、右下の一覧に出す（無ければ閉じる、#823）。
+func _show_check_problems(probs: Array) -> void:
+	var panel = _ui.get_node_or_null("MapCheckProblems") if _ui != null else null
+	if probs.is_empty():
+		if panel != null:
+			panel.clear_results()
+		return
+	if panel == null:
+		panel = preload("map_check_problems.gd").new()
+		panel.editor = self
+		_ui.add_child(panel)
+	panel.show_results(probs)
 
 
 # 重ねた地図を従来の形式で書き出す。作業ファイルの未保存の印は保つ。
@@ -1152,12 +1186,23 @@ func _open_test_battle_setup() -> void:
 		dialog.map = BattleMap.new()
 		dialog.map.setup(tool.preview_map_for_save(), map.common_terrain_defs, map.rules, map.common_object_defs, map.terrain_library_root)
 	dialog.units = DataLoader.units_for({})
-	dialog.launch = func(setup: Dictionary) -> bool: return _test_motion_battle({}, setup)
+	dialog.edit_deployment = _open_trial_deployment_tool
+	dialog.launch = func(setup: Dictionary) -> bool: return _test_motion_battle({}, setup, dialog.work)
 	add_child(dialog)
 	dialog.popup_centered(Vector2i(620, 290))
 
 
-func _test_motion_battle(motion_preview: Dictionary, test_setup: Dictionary = {}) -> bool:
+# 編成の案内から、足りない側の配置区域を引く道具へ移る。
+func _open_trial_deployment_tool(role: String, direction: String) -> void:
+	var index: int = _tool_numbers.tool_deploy
+	var tool = tools[index]
+	tool.role = role
+	tool.dir = direction
+	tool.team = -1
+	set_mode("region", index)
+
+
+func _test_motion_battle(motion_preview: Dictionary, test_setup: Dictionary = {}, trial_work: Dictionary = {}) -> bool:
 	if map == null or doc_i < 0:
 		_message("試験戦闘に使う地図を開いてください")
 		return false
@@ -1176,6 +1221,8 @@ func _test_motion_battle(motion_preview: Dictionary, test_setup: Dictionary = {}
 	var snapshot := map_for_save()
 	if not test_setup.is_empty():
 		snapshot[DataLoader.TEST_BATTLE_SETUP_KEY] = test_setup
+		if not trial_work.is_empty():
+			snapshot[DataLoader.TEST_BATTLE_WORK_KEY] = DataLoader.test_battle_work(trial_work)
 	if motion_preview.is_empty() and test_setup.is_empty() and not DataLoader.ObjectLoops.has_references(snapshot):
 		file.store_string(BattleMap.dict_to_text(snapshot))
 	else:
@@ -1860,6 +1907,8 @@ func _push_record(rec: Dictionary, label: String) -> void:
 func _update_history_buttons() -> void:
 	history.byte_limit=_height_ui.settings.history_mb*1048576
 	if is_instance_valid(_height_ui.history_panel): _height_ui.history_panel.refresh()
+	if map != null and tool_i >= 0 and tool_i < tools.size() and tools[tool_i].has_method("refresh_after_history"):
+		tools[tool_i].refresh_after_history()
 	if undo_button == null:
 		return
 	undo_button.disabled = history.undo_count() == 0
@@ -1970,7 +2019,7 @@ func new_gimmick_doc(event_name := "新しいイベント", copied_data: Diction
 
 static func gimmick_to_text(d: Dictionary) -> String:
 	var parts: Array[String] = []
-	for k in ["format", "version", "name", "start", "trigger"]:
+	for k in ["format", "version", "name", "start", "trigger", "result_signal"]:
 		if d.has(k):
 			parts.append(' "%s": %s' % [k, JSON.stringify(d[k])])
 	var rows: Array[String] = []
@@ -2171,6 +2220,12 @@ func deploy_caption(d: Dictionary) -> String:
 	var title := String(d.get("name", "")).strip_edges()
 	if title.is_empty() or title in ["attack", "defend", "arrive"]:
 		return deploy_label(d)
+	# 旧地図の「攻め側2」も、表示では実際の方角と連番を出す。
+	var default_title := DeployTool.name_for(String(d["role"]), String(d["dir"]))
+	if d["role"] == "attack" and DeployTool.has_default_title(title, "攻め側"):
+		title = default_title + title.substr("攻め側".length())
+	if DeployTool.has_default_title(title, default_title):
+		return title if int(d["team"]) < 0 else "%s（%s）" % [title, ["青", "赤"][int(d["team"])]]
 	return "%s（%s）" % [title, deploy_label(d)]
 
 
@@ -2293,7 +2348,7 @@ func draw_markers(node: Node2D) -> void:
 			col = Color(0.95, 0.6, 0.3)
 		var r: Rect2i = d["rect"]
 		draw_ground_rect(node, r, Color(col, 0.95 * k_dep), Color(col, 0.12 * k_dep))
-		_label(node, _g(r.position.x, r.position.y) + Vector2(4, 14), deploy_caption(d), Color(col.lightened(0.3), k_dep))
+
 	for n in map.points:
 		var p: Vector2 = map.points[n]
 		var foot := _g(p.x, p.y)
@@ -2302,6 +2357,7 @@ func draw_markers(node: Node2D) -> void:
 		node.draw_colored_polygon(PackedVector2Array([foot + Vector2(0, -22), foot + Vector2(12, -18), foot + Vector2(0, -14)]), col)
 		node.draw_circle(foot, 2.5, col)
 		_label(node, foot + Vector2(6, -24), String(n), Color(1, 1, 1, k_pt))
+	deploy_labels.draw(self, self, node)
 
 
 # 地形表示と下書きを現在の内容に合わせる。
@@ -2477,6 +2533,9 @@ func _update_status() -> void:
 		s = "長さ %.1f マス、角度 %.0f°　" % [Vector2(paint_input.guide - paint_input.anchor).length(), paint_input.angle] + s
 	if Time.get_ticks_msec() < _notice_until:
 		s = _notice + "　｜　" + s
+		_status.tooltip_text = _notice
+	else:
+		_status.tooltip_text = ""
 	if _height_ui.surface_preview.active(self):
 		_height_ui.surface_preview.refresh(self)
 		s += "　｜　崖の面 %d か所" % _height_ui.surface_preview.count
@@ -3449,6 +3508,8 @@ func _build_ui() -> void:
 	bottom.add_theme_stylebox_override("panel", _panel_style(Color(0.10, 0.11, 0.13)))
 	layout.add_child(bottom)
 	_status = Label.new()
+	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_status.mouse_filter = Control.MOUSE_FILTER_PASS
 	bottom.add_child(_status)
 	_empty_workspace = EmptyWorkspace.new()
 	_ui.add_child(_empty_workspace)
@@ -3611,7 +3672,7 @@ func _message(s: String) -> void:
 func open_data_window(tab := -1) -> void:
 	if is_instance_valid(data_window):
 		if tab >= 0: data_window.get_node("Tabs").current_tab = tab
-		data_window.popup_centered()
+		_popup_data_window()
 		return
 	data_window = AcceptDialog.new()
 	data_window.title = "データ"
@@ -3623,13 +3684,29 @@ func open_data_window(tab := -1) -> void:
 		var panel = panel_script.new()
 		panel.editor = self
 		if panel_script == PANELS[0]: _map_panel = panel
+		# 中身が長いタブはタブの中でスクロールし、窓の高さを中身に合わせて伸ばさない（#772）。
+		var scroll := ScrollContainer.new()
+		scroll.name = panel.title
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		tabs.add_child(scroll)
 		var box := VBoxContainer.new()
-		box.name = panel.title
-		tabs.add_child(box)
+		box.name = "Content"
+		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(box)
 		panel.build(box)
 	_ui.add_child(data_window)
 	if tab >= 0: tabs.current_tab = tab
-	data_window.popup_centered()
+	_popup_data_window()
+
+
+# 画面の 85% までの大きさで真ん中に開く。OK ボタンが画面の外に出ないようにする（#772）。
+func _popup_data_window() -> void:
+	var screen := get_viewport().get_visible_rect().size
+	var limit := Vector2i((screen * 0.85).floor())
+	data_window.max_size = limit
+	data_window.popup_centered_clamped(Vector2i(960, 720), 0.85)
+	data_window.size = data_window.size.min(limit)
+	data_window.position = Vector2i(((screen - Vector2(data_window.size)) * 0.5).floor())
 
 
 # 高さモードのメニューとショートカットを同じ操作に結び付ける。

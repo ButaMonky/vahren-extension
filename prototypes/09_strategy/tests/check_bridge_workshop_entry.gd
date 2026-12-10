@@ -53,8 +53,11 @@ func _run() -> void:
 	game._close_dialog()
 	game._process(0.0)
 	var after: Control = game._story_view
-	_check(after != null and after.flow.current().id == "return_home", "勝利後の演出に進む")
-	if after != null:
+	_check(after != null and after.flow.current().id == "bridge_collapse_return",
+		"同じ勝利でも橋が崩れたときは復旧の会話へ進む")
+	if after != null and after.flow.current().id == "bridge_collapse_return":
+		after._advance()
+		_check(after.flow.current().id == "return_home", "復旧の会話のあとに帰還の演出へ進む")
 		after._advance()
 		_check(after.flow.current().kind == "end", "結末へ進む")
 	root.get_node("Bridge").core = null

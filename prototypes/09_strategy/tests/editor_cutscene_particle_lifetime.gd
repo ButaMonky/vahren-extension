@@ -97,7 +97,8 @@ func _author_smoke() -> void:
 	root.add_child(workshop)
 	workshop._open_events()
 	var work = workshop.get_child(workshop.get_child_count() - 1)._shot
-	work.select_track(2)
+	var smoke_index := Workbench.KeyTools.track_index(work.shot, "smoke")
+	work.select_track(smoke_index)
 	if work.find_child("ParticleLifetimeOpen", true, false) == null:
 		_press(work._fields, "素材と時間", true)
 	await process_frame
@@ -134,8 +135,8 @@ func _author_smoke() -> void:
 	var ease_picked := _select(ease._preset, "ベジェ曲線")
 	shot = work.shot
 	_check(ease_picked and work.get_edit_history().position == history + 1
-		and shot.tracks[2].emitter.lifetime_curves.size[0][2] == "curve", "区間のベジェを画面で設定し一回の履歴に残す")
-	_check(shot.tracks[2].emitter.lifetime_curves.size() == 4 and Cuts.validate(shot).is_empty(),
+		and shot.tracks[smoke_index].emitter.lifetime_curves.size[0][2] == "curve", "区間のベジェを画面で設定し一回の履歴に残す")
+	_check(shot.tracks[smoke_index].emitter.lifetime_curves.size() == 4 and Cuts.validate(shot).is_empty(),
 		"大きさ・色・不透明度・回転を作者の操作で設定")
 	work.seek(1.0)
 	var refresh := work.find_child("ParticleLifetimeRefreshBirths", true, false) as Button
@@ -164,7 +165,7 @@ func _author_smoke() -> void:
 	var saved := Author.new()
 	if _check(workshop.doc.save(path) == OK and saved.open(path) == OK, "作者の操作で作った寿命曲線を保存・再読込"):
 		var loaded: Dictionary = saved.data.events[0].nodes[0].shot
-		_check(loaded.tracks[2].emitter == JSON.parse_string(JSON.stringify(shot.tracks[2].emitter)),
+		_check(loaded.tracks[smoke_index].emitter == JSON.parse_string(JSON.stringify(shot.tracks[smoke_index].emitter)),
 			"四つの曲線と粒の形が全て残る")
 		var game := Player.new()
 		root.add_child(game)

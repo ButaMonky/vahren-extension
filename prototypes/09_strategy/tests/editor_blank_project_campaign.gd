@@ -137,10 +137,13 @@ func _new_map(path: String) -> bool:
 	if not _check(editor.map.width == 32 and editor.map.height == 24 and editor.map.heights.count(4) == 768,
 			"32×24の一様な高さの地図を新しいタブで作る"):
 		return false
-	if not _menu_item(editor, "ファイル", "ゲーム用の地図を書き出す"):
-		return _check(false, "地図のファイルメニューにゲーム用の書き出しがある")
+	if not await _author_battlefield(editor):
+		return false
+	if not _press(editor, "ゲーム用に書き出す") and not _menu_item(editor, "ファイル", "ゲーム用の地図を書き出す"):
+		return _check(false, "今のモードからゲーム用の書き出しを選べる")
 	await process_frame
 	var chooser := _window(editor, "ゲーム用の地図を書き出す") as FileDialog
+
 	if not _check(chooser != null, "ゲーム用の地図を書き出す窓を開く"):
 		return false
 	chooser.file_selected.emit(path)
@@ -150,13 +153,18 @@ func _new_map(path: String) -> bool:
 		and not exported.has("editor_layers"), "通常のゲーム用形式で新しい地図を書き出す")
 
 
+# 派生試験は、新規の戦場を開いた状態で作者操作を足せる。
+func _author_battlefield(_editor: Node) -> bool:
+	return true
+
+
 # 作品のすべての設定は、作者と同じ入口から操作する。
 func _author_and_move(map_path: String) -> String:
 	var game := await _title()
 	if not _check(_press(game.dialog, "戦略地図を作る"), "タイトルから戦略地図の制作を開く"):
 		return ""
 	var editor := game.get_child(game.get_child_count() - 1)
-	if not _check(_press(editor, "新規") and editor.doc.data.bases.is_empty()
+	if not _check(_start_strategy_test_work(editor) and editor.doc.data.bases.is_empty()
 			and editor.doc.data.factions.is_empty() and editor.doc.data.persons.is_empty()
 			and editor.doc.data.events.is_empty(), "見本の内容を持ち込まず、新規の戦略作品を開く"):
 		return ""
@@ -723,6 +731,14 @@ func _close_window(window: AcceptDialog) -> void:
 func _use_inner_file_dialog(node: Node) -> void:
 	if node is FileDialog:
 		node.use_native_dialog = false
+
+
+# 新規作成の選択肢を開き、既存試験と同じ見本の背景を選ぶ。
+func _start_strategy_test_work(editor: Control) -> bool:
+	if not _press(editor, "新規"):
+		return false
+	var choice := editor.find_child("StrategyNewMapBackground", false, false)
+	return _press(choice, "見本の島で始める")
 
 
 func _press(parent: Node, title: String, prefix := false) -> bool:

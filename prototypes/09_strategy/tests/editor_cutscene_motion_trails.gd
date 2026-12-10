@@ -76,15 +76,15 @@ func _author_trails(source: String) -> bool:
 	edit.edit_shot(shot)
 	edit.seek(AT_TRAIL)
 	var legacy := await _pixels()
-	if not _check(_trail_controls(edit, 4, 3, 0.2, 65), "制作画面で立ち絵の本数・間隔・濃さを設定する"):
+	if not _check(_trail_controls(edit, "target", 3, 0.2, 65), "制作画面で立ち絵の本数・間隔・濃さを設定する"):
 		edit.queue_free()
 		await process_frame
 		return false
-	var authored: Dictionary = edit.shot.tracks[4].trail
+	var authored: Dictionary = edit._current().trail
 	_check(int(authored.count) == 3 and is_equal_approx(authored.interval, 0.2)
 		and is_equal_approx(authored.opacity, 0.65), "残像の時刻設定だけが作品に追加される")
-	_check(_trail_controls(edit, 6, 2, 0.12, 45), "槍の帯にも過去の姿勢を設定")
-	_check(_trail_controls(edit, 7, 2, 0.18, 55), "跳ぶ魔物は入れ子の残像を設定")
+	_check(_trail_controls(edit, "spear", 2, 0.12, 45), "槍の帯にも過去の姿勢を設定")
+	_check(_trail_controls(edit, "jump", 2, 0.18, 55), "跳ぶ魔物は入れ子の残像を設定")
 	await process_frame
 	edit._canvas.seek(AT_TRAIL, true)
 	_check(edit._canvas._playing.size() == 2, "現在の音だけ鳴り、子の残像へ音を複製しない")
@@ -113,11 +113,12 @@ func _author_trails(source: String) -> bool:
 	edit.queue_free()
 	await process_frame
 	return _check(saved and doc.open(source.path_join(SOURCE)) == OK
-		and int(doc.data.events[0].nodes[0].shot.tracks[7].trail.count) == 2, "保存して開き直すと入れ子の設定も復元する")
+		and doc.data.events[0].nodes[0].shot.tracks.any(func(track: Dictionary) -> bool:
+			return track.id == "jump" and int(track.get("trail", {}).get("count", 0)) == 2), "保存して開き直すと入れ子の設定も復元する")
 
 
-func _trail_controls(edit: Control, index: int, count: int, interval: float, opacity: float) -> bool:
-	edit.select_track(index)
+func _trail_controls(edit: Control, id: String, count: int, interval: float, opacity: float) -> bool:
+	edit.select_track(Workbench.KeyTools.track_index(edit.shot, id))
 	var field := edit.find_child("StoryTrailCount", true, false) as SpinBox
 	if field == null:
 		for button: Button in edit._fields.find_children("*", "Button", true, false):

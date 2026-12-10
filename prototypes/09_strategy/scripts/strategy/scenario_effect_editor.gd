@@ -18,6 +18,7 @@ var _remove_button: Button
 var _confirm: ConfirmationDialog
 var _status: Label
 var _stock: Dictionary
+const STOCK_PREFIX := "stock:"
 
 
 func _ready() -> void:
@@ -67,6 +68,8 @@ func _ready() -> void:
 	_status = Label.new()
 	_status.name = "ScenarioEffectStatus"
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	# 折り返す文字の欄は、最初の幅が 0 だと高さを大きく見積もり、窓が画面の下まで伸びる（#842）。幅を決めておく。
+	_status.custom_minimum_size.x = 700
 	body.add_child(_status)
 	var split := HSplitContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -201,15 +204,31 @@ func _refresh_list() -> void:
 	_list.clear()
 	if _active.is_empty() and not ids.is_empty():
 		_active = String(ids[0])
+	if _active.is_empty() and not _stock.is_empty():
+		_active = STOCK_PREFIX + String(_stock.keys()[0])
 	for id: String in ids:
 		var index := _list.add_item("%s（%s）" % [definitions[id].get("name", id), id])
 		_list.set_item_metadata(index, id)
 		if id == _active:
 			_list.select(index)
+	# 内蔵の効果も見せる（読むだけ。複製して作れる、#842）。
+	var header := _list.add_item("― 内蔵の効果（読むだけ）―")
+	_list.set_item_disabled(header, true)
+	_list.set_item_selectable(header, false)
+	_list.set_item_metadata(header, "")
+	for id: String in _stock:
+		var index := _list.add_item("%s（%s）" % [_stock[id].get("name", id), id])
+		_list.set_item_metadata(index, STOCK_PREFIX + id)
+		_list.set_item_custom_fg_color(index, Color("#a9b4c2"))
+		if STOCK_PREFIX + id == _active:
+			_list.select(index)
 
 
 func _select_effect(index: int) -> void:
-	_active = String(_list.get_item_metadata(index))
+	var picked := String(_list.get_item_metadata(index))
+	if picked.is_empty():
+		return
+	_active = picked
 	_rebuild()
 
 
@@ -217,9 +236,12 @@ func _rebuild() -> void:
 	for child: Node in _form.get_children():
 		_form.remove_child(child)
 		child.queue_free()
-	_remove_button.disabled = _active.is_empty()
+	_remove_button.disabled = _active.is_empty() or _active.begins_with(STOCK_PREFIX)
 	_status.text = "作品と一緒に保存します。命中時に付ける効果は続く秒を 0 より大きくしてください。"
 	if _active.is_empty():
+		return
+	if _active.begins_with(STOCK_PREFIX):
+		_show_stock(_active.trim_prefix(STOCK_PREFIX))
 		return
 	var id := _active
 	var definition: Dictionary = EffectData.effects_v2({id: _definitions()[id]})[id]
@@ -278,6 +300,49 @@ func _rebuild() -> void:
 	period.text = "Luaを書く…" if String(definition.period_lua).is_empty() else "Luaを編集…"
 	period.pressed.connect(_open_period_lua.bind(id))
 	_add_row("周期のLua", period)
+
+
+# 内蔵の効果を読むだけで見せ、［複製して作る］で作品の効果として写す。
+func _show_stock(id: String) -> void:
+	var definition: Dictionary = _stock.get(id, {})
+	_status.text = "内蔵の効果は読むだけです。［複製して作る］で、この作品の効果として写して直せます。"
+	var copy := Button.new()
+	copy.name = &"ScenarioEffectCopyStock"
+	copy.text = "複製して作る"
+	copy.tooltip_text = "この効果の値を写した、新しい作品の効果を作ります。"
+	copy.pressed.connect(copy_stock.bind(id))
+	_add_row("内蔵の効果「%s」" % definition.get("name", id), copy)
+	for key: String in ["name", "resist", "color", "stack"]:
+		_add_row(key, _read_only(str(definition.get(key, ""))))
+	for key: String in EffectData.NUMBERS:
+		var settings: Array = EffectData.NUMBERS[key]
+		_add_row(settings[0], _read_only(str(definition.get(key, ""))))
+
+
+func _read_only(text: String) -> Label:
+	var label := Label.new()
+	label.text = text if not text.is_empty() else "（なし）"
+	label.modulate = Color(0.8, 0.84, 0.9)
+	return label
+
+
+# 内蔵の効果を写して、作品の効果として足す。名前は「〜の写し」、IDは空いている名前。
+func copy_stock(id: String) -> String:
+	var source: Dictionary = _stock.get(id, {})
+	if source.is_empty():
+		return ""
+	var new_id := suggest_id(id)
+	var definition := source.duplicate(true)
+	definition.name = "%sの写し" % source.get("name", id)
+	var definitions := _definitions()
+	definitions[new_id] = definition
+	scenario["effect_defs"] = definitions
+	_active = new_id
+	_refresh_list()
+	_rebuild()
+	_status.text = "内蔵の「%s」を写して「%s（%s）」を作りました。" % [source.get("name", id), definition.name, new_id]
+	edited.emit()
+	return new_id
 
 
 func _open_period_lua(id: String) -> void:

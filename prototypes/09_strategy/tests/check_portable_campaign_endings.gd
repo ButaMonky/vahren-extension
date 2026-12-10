@@ -131,7 +131,8 @@ func _play(received: String, faction: String, won: bool) -> void:
 			marker + "：作者の会話・選択肢・条件から出撃へ進む"):
 		return
 
-	_quick_save(game)
+	if not _check(_quick_save(game), marker + "：出撃前のF5保存を書き込む"):
+		return
 	game = await _load_quick_save()
 	if not _check(game.core != null and game.core.player_faction() == faction
 			and game.core.story.get("waiting", false) and game.core.story.context.choice == "go"
@@ -148,8 +149,8 @@ func _play(received: String, faction: String, won: bool) -> void:
 		return
 	attack.seed = 41902
 	core.weather["center"] = "clear"
-	var winner: String = units[0] if won else "keeper"
-	var before := _person_state(core, winner)
+	var participants: Array = attack.attackers + attack.defenders
+	var original := _company_states(core, participants)
 	game._open_battle_dialog(attack, "attack")
 	if not _check(_press(game.dialog, "戦う（戦闘画面へ）"), marker + "：通常の戦闘を開く"):
 		return
@@ -163,17 +164,41 @@ func _play(received: String, faction: String, won: bool) -> void:
 	if not _check(sim.winner == (0 if won else 1), marker + "：戦闘で予定の勝敗が決まる（結果 %s）" % sim.winner):
 		return
 	battle._back_to_strategy()
+	# 画面の「戦略へ戻る」が渡す戦果を、戦略画面が使う前に確認する。
+	var result: Dictionary = _bridge.battle_result.duplicate(true)
+	var expected_survivors := {
+		units[0]: {"leader": false, "troops": 3 if won else 0},
+		"keeper": {"leader": false, "troops": 0 if won else 10},
+	}
+	if won:
+		expected_survivors[units[1]] = {"leader": true, "troops": 10}
+	_check(result.get("winner") == ("attack" if won else "defend")
+		and result.get("survivors") == expected_survivors,
+		marker + "：戦果は元の隊長と配下を区別する（%s）" % result.get("survivors", {}))
 	await scene_changed
 	game = current_scene
 	game.set_process(false)
 	var owner: String = game.core.bases.workshop_city.owner
-	var after := _person_state(game.core, winner)
-	_check(game.dialog != null and owner == (faction if won else "wild")
-		and (after.x > before.x or after.y > before.y), marker + "：結果に領地と経験値を反映する")
-	_quick_save(game)
+	_check(game.dialog != null and owner == (faction if won else "wild"),
+		marker + "：勝敗に応じて領有を更新する")
+	var after := _company_states(game.core, participants)
+	var expected_base := {units[0]: route.capital, "keeper": "" if won else "workshop_city"}
+	if won:
+		expected_base[units[1]] = "workshop_city"
+	for id: String in participants:
+		_check(after[id].base == expected_base[id] and after[id].troops == expected_survivors[id].troops,
+			marker + "：%s の配下の帰還先と人数を反映する（%s）" % [id, after[id]])
+		var experience := 1 if won and id == units[1] else 0
+		_check(after[id].progress == original[id].progress + Vector2i(0, experience),
+			marker + "：%s が経験値 %d を受け取る（%s）" % [id, experience, after[id].progress])
+	print("%s　刻み %d、領有 %s、戦果 %s、帰還 %s" % [marker, result.get("ticks", -1),
+		owner, result.get("survivors", {}), after])
+	if not _check(_quick_save(game), marker + "：戦果反映後のF5保存を書き込む"):
+		return
 	game = await _load_quick_save()
 	if not _check(game.core != null and game.core.bases.workshop_city.owner == owner
-			and _person_state(game.core, winner) == after, marker + "：読み直しても領地と経験値が変わらない"):
+			and _company_states(game.core, participants) == after,
+			marker + "：読み直しても領有・各隊の帰還先・兵数・経験値が変わらない"):
 		return
 	story = game._story_view
 	if not _check(story != null and game.core.story.event == _chapter(faction)
@@ -205,16 +230,22 @@ func _open_title() -> Node:
 	return game
 
 
-func _quick_save(game: Node) -> void:
+func _quick_save(game: Node) -> bool:
 	var key := InputEventKey.new()
 	key.keycode = KEY_F5
 	key.pressed = true
 	game._unhandled_input(key)
+	return _bridge.save_problem.is_empty() and FileAccess.file_exists(_bridge.save_path(0))
 
 
-func _person_state(core: RefCounted, id: String) -> Vector2i:
-	var person: Dictionary = core.persons[id]
-	return Vector2i(person.level, person.exp)
+# 経験値だけでなく、配下の帰還先と人数も比べられる形で取り出す。
+func _company_states(core: RefCounted, ids: Array) -> Dictionary:
+	var result := {}
+	for id: String in ids:
+		var person: Dictionary = core.persons[id]
+		result[id] = {"base": person.base, "troops": person.troops,
+			"progress": Vector2i(person.level, person.exp), "faction": person.faction, "acted": person.acted}
+	return result
 
 
 func _chapter(faction: String) -> String:
