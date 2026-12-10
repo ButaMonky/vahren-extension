@@ -59,7 +59,7 @@ func is_full() -> bool:
 
 # 拠点の現在の編成を読み、1枚だけ比較に追加する。
 func add_base(bid: String) -> void:
-	if _core == null or not _core.bases.has(bid) or has_base(bid) or is_full():
+	if _core == null or not _core.is_base_visible(bid) or has_base(bid) or is_full():
 		return
 	_cards[bid] = _make_card(bid)
 	_update_card(bid)
@@ -106,7 +106,7 @@ func refresh(core, draw_person: Callable) -> void:
 	if _core == null:
 		return
 	for bid: String in _cards.keys():
-		if not _core.bases.has(bid):
+		if not _core.is_base_visible(bid):
 			remove_base(bid)
 		else:
 			_update_card(bid)

@@ -115,6 +115,11 @@ func _play_authored(path: String, route: Dictionary) -> void:
 		and game.core.story.is_empty(), side_name + "：固有の結末を最後まで読む")
 
 
+# 西門が開いたら3隊を分け、ムロ、それからラズへ狙いを切り替える。
+const WEST_APPROACH := {"nagi": Vector2(25.5, 21.5), "w_line": Vector2(25.5, 25.5),
+	"w_reserve": Vector2(26.5, 20.5)}
+
+
 func _battle(game: Node, army: Array, target: String, direction: String, siege: bool) -> Node:
 	if not _check(game.core.can_attack(army, target).is_empty(), "作者の道と編成で有効な出撃を作る"):
 		return null
@@ -135,17 +140,37 @@ func _battle(game: Node, army: Array, target: String, direction: String, siege: 
 	var broke_gate := -1
 	var entered_court := -1
 	var gate_x := 22 if direction == "west" else 46
+	var manual_west := siege and direction == "west"
+	var squads := {}
+	var focus := -1
+	if manual_west:
+		for i in stage._owners.size():
+			squads[stage._owners[i]] = sim.stage_squad_ids[i]
+		if not _check(squads.has_all(["nagi", "w_line", "w_reserve", "muro", "razu"]),
+				"西側の手動指揮に使う部隊が出撃する"):
+			return null
 	while sim.winner == -1 and sim.tick < 9000:
 		sim.step()
 		if siege and broke_gate < 0:
 			for row: Dictionary in sim.structures.list:
 				if row.ob.id == "gate_wood" and floori(sim.pos[row.unit].x) == gate_x and row.state == "broken":
 					broke_gate = sim.tick
+					if manual_west and not _check(_spread_west_squads(battle, squads),
+							"西門を破った後、戦闘画面で自動指揮を解除し、3隊を別々に動かす"):
+						return null
+					break
 		if siege and entered_court < 0:
 			for i in army.size():
 				var leader: int = sim.squad_leader[sim.stage_squad_ids[i]]
 				if sim.alive[leader] == 1 and COURT.has_point(sim.pos[leader]):
 					entered_court = sim.tick
+		if manual_west and broke_gate >= 0 and sim.winner == -1 and sim.tick >= broke_gate + 120:
+			var next: int = squads.muro if sim.squad_alive[squads.muro] else squads.razu
+			if next != focus:
+				focus = next
+				if not _check(_focus_west_squads(battle, focus),
+						"戦闘画面で%sへ集中攻撃を指示する" % ("ムロ隊" if focus == squads.muro else "ラズ隊")):
+					return null
 	var played := "%sの%s：勝者%d、決着%d、門破壊%d、入城%d" % [
 		direction, "攻城" if siege else "野戦", sim.winner, sim.tick, broke_gate, entered_court]
 	print(played)
@@ -157,6 +182,67 @@ func _battle(game: Node, army: Array, target: String, direction: String, siege: 
 	returned._close_dialog()
 	returned._process(0.0)
 	return returned
+
+
+# キーと地面への右クリックを処理する戦闘画面の経路に命令を渡す。
+func _spread_west_squads(battle: Node, squads: Dictionary) -> bool:
+	var toggle := InputEventKey.new()
+	toggle.keycode = KEY_C
+	toggle.pressed = true
+	battle._unhandled_input(toggle)
+	var sim = battle.sim
+	if sim.auto_teams[0]:
+		return false
+	for person: String in WEST_APPROACH:
+		var sid: int = squads[person]
+		var point: Vector2 = WEST_APPROACH[person]
+		var chip := _squad_chip(battle, sid, 0)
+		if not chip.is_finite():
+			return false
+		battle._click_select(chip, false)
+		if battle.view.selected.size() != 1 or not battle.view.selected.has(sid):
+			return false
+		var height: float = battle.view.renderer.ground_at(point.x, point.y)
+		var before: int = sim.order_log.size()
+		battle._command(battle.view.world(point.x, point.y, height))
+		if sim.order_log.size() != before + 1:
+			return false
+		var order: Array = sim.order_log[-1]
+		if order[1] != sid or order[2] != "move" or not order[3].is_equal_approx(point):
+			return false
+	return true
+
+
+# 敵隊のチップを指し、味方をまとめて選んで右クリックする。
+func _focus_west_squads(battle: Node, target: int) -> bool:
+	var pixel := _squad_chip(battle, target, 1)
+	if not pixel.is_finite():
+		return false
+	var sim = battle.sim
+	battle._select_all()
+	var before: int = sim.order_log.size()
+	var selected: int = battle.view.selected.size()
+	battle._command(pixel)
+	if selected == 0 or sim.order_log.size() != before + selected:
+		return false
+	for i in range(before, sim.order_log.size()):
+		var order: Array = sim.order_log[i]
+		if order[2] != "attack" or order[3] != target:
+			return false
+	return true
+
+
+# 絵が重なったときは、手前の別部隊を誤って指さない位置を使う。
+func _squad_chip(battle: Node, squad: int, team: int) -> Vector2:
+	var sim = battle.sim
+	for unit: int in sim.squad_members[squad]:
+		if sim.alive[unit] == 0:
+			continue
+		var pixel: Vector2 = battle.view.foot_of(unit) - Vector2(0, 3)
+		var hit: int = battle._unit_at(pixel, team)
+		if hit >= 0 and sim.squad_of[hit] == squad:
+			return pixel
+	return Vector2.INF
 
 
 func _next_turn(core) -> bool:

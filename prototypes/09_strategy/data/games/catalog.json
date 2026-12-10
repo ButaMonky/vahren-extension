@@ -1,0 +1,66 @@
+[
+  {
+    "id": "standard",
+    "name": "試作：四つの国",
+    "description": "四つの勢力が領地を争う戦略シナリオ。",
+    "background": "res://data/strategy/world.png",
+    "icon": "res://data/strategy/world.png",
+    "music": "menu_four_lands",
+    "factions": [
+      {"id": "blue", "name": "アルデン王国", "color": "#3b6fd8"},
+      {"id": "red", "name": "カルム帝国", "color": "#d84a3b"},
+      {"id": "green", "name": "リーフ同盟", "color": "#3fa64a"},
+      {"id": "purple", "name": "夜霧の国", "color": "#8a4fc8"}
+    ],
+    "scenarios": [
+      {
+        "id": "standard", "name": "試作：四つの国",
+        "source": "res://data/strategy/scenario.json",
+        "factions": {"blue": "blue", "red": "red", "green": "green", "purple": "purple"}
+      }
+    ]
+  },
+  {
+    "id": "examples",
+    "name": "水路と海の物語",
+    "description": "水路の街で鐘を守り、岬の戦いで灯台をめざす見本作品集。",
+    "background": "res://assets/illustrations/river_gate_twilight.png",
+    "icon": "res://assets/illustrations/river_gate_twilight.png",
+    "music": "menu_waterways",
+    "factions": [
+      {"id": "ferry_council", "name": "渡し場の評議会", "color": "#4279d2"},
+      {"id": "road_guard", "name": "街道の守備隊", "color": "#c05242"},
+      {"id": "boat_union", "name": "汐杭の舟組", "color": "#367D9E"},
+      {"id": "beacon_watch", "name": "岬守の烽火隊", "color": "#B34E47"}
+    ],
+    "scenarios": [
+      {
+        "id": "city", "name": "鐘が鳴る前に",
+        "source": "res://data/strategy/city_workshop.json",
+        "factions": {"ferry_council": "blue", "road_guard": "red"}
+      },
+      {
+        "id": "bridge", "name": "鐘が鳴る前に（木橋の戦い）",
+        "source": "res://data/strategy/city_workshop.json",
+        "base_maps": {"workshop_city": "maps/town_workshop_bridge.json"},
+        "factions": {"ferry_council": "blue", "road_guard": "red"}
+      },
+      {
+        "id": "watergate", "name": "水門の夜",
+        "source": "res://data/strategy/city_workshop.json",
+        "intro": "res://data/strategy/watergate_night.json",
+        "factions": {"ferry_council": "blue", "road_guard": "red"}
+      },
+      {
+        "id": "harbor", "name": "潮を越えて、石の砦へ",
+        "source": "res://data/strategy/harbor_field_and_siege.json",
+        "factions": {"boat_union": "blue", "beacon_watch": "red"}
+      },
+      {
+        "id": "returning", "name": "返し潮の灯台",
+        "source": "res://data/strategy/returning_tide_campaign.json",
+        "factions": {"boat_union": "boat_union", "beacon_watch": "beacon_watch"}
+      }
+    ]
+  }
+]

@@ -54,7 +54,10 @@ func setup(workbench, maker_page = null) -> void:
 		group_menu.get_popup().add_item(label)
 	group_menu.get_popup().id_pressed.connect(_group_command)
 	scroll.name = "PaletteScroll"
-	scroll.custom_minimum_size.y = 64 if maker == null else 98
+	scroll.custom_minimum_size.y = rows_height(_remembered_rows()) if maker == null else 98
+	# 設定がまだ読み込まれていなければ、読み込んだ後に覚えた高さへ合わせる。
+	if maker == null and wb != null and wb.get("settings") != null and not wb.settings.is_node_ready():
+		wb.settings.ready.connect(func(): scroll.custom_minimum_size.y = rows_height(_remembered_rows()), CONNECT_ONE_SHOT)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(scroll)
 	grid.name = "PaletteGrid"
@@ -74,10 +77,10 @@ func setup(workbench, maker_page = null) -> void:
 		target.set_drag_forwarding(Callable(), _can_drop, _drop.bind(""))
 	var handle := HSeparator.new()
 	handle.name = "PaletteResize"
-	handle.custom_minimum_size.y = 9
+	handle.custom_minimum_size.y = 11
 	handle.mouse_filter = Control.MOUSE_FILTER_STOP
 	handle.mouse_default_cursor_shape = Control.CURSOR_VSIZE
-	handle.tooltip_text = "ドラッグでパレットの高さを変更"
+	handle.tooltip_text = "ドラッグでパレットの高さを変更（1段ずつ。次に開いても同じ高さ）"
 	handle.gui_input.connect(_resize_input.bind(handle))
 	add_child(handle)
 	_build_catalog()
@@ -299,16 +302,48 @@ func _drop(point: Vector2, payload: Variant, target_id: String) -> void:
 
 
 # パレットだけの高さを変え、道具の設定を操作する場所を残す。
+# 高さは1段ずつ変わり、段の途中で絵が切れない（#746）。離した時の段の数を覚える。
 func _resize_input(event: InputEvent, handle: Control) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		_resizing = event.pressed
-		_resize_y = handle.get_global_mouse_position().y
+		_resize_y = event.global_position.y
 		_resize_height = scroll.custom_minimum_size.y
+		if not event.pressed and maker == null and wb != null and wb.get("settings") != null:
+			wb.settings.set_palette_rows(palette_key(), rows_for_height(scroll.custom_minimum_size.y))
 		handle.accept_event()
 	elif event is InputEventMouseMotion and _resizing:
-		var limit := maxf(64, get_viewport_rect().size.y * 0.45)
-		scroll.custom_minimum_size.y = clampf(_resize_height + handle.get_global_mouse_position().y - _resize_y, TILE_SIZE.y, limit)
+		var limit := maxf(rows_height(1), get_viewport_rect().size.y * 0.45)
+		var wanted := clampf(_resize_height + event.global_position.y - _resize_y, rows_height(1), limit)
+		scroll.custom_minimum_size.y = rows_height(rows_for_height(wanted))
 		handle.accept_event()
+
+
+const DEFAULT_ROWS := 2
+const ROW_GAP := 3.0
+
+
+# 覚える時の名前。物のパレットは "object" に替える。
+func palette_key() -> String:
+	return "terrain"
+
+
+func tile_height() -> float:
+	return TILE_SIZE.y
+
+
+# n 段がまるごと見える高さ（段と段のすき間を含む）。
+func rows_height(rows: int) -> float:
+	var n := maxi(1, rows)
+	return n * tile_height() + (n - 1) * ROW_GAP
+
+
+func rows_for_height(height: float) -> int:
+	return maxi(1, roundi((height + ROW_GAP) / (tile_height() + ROW_GAP)))
+
+
+func _remembered_rows() -> int:
+	if wb == null or wb.get("settings") == null: return DEFAULT_ROWS
+	return int(wb.settings.palette_heights.get(palette_key(), DEFAULT_ROWS))
 
 
 # 組を新しく作る・複製・改名は同じ名前入力を使う。

@@ -9,14 +9,23 @@ const NODE_KINDS := {"shot": "演出", "dialogue": "会話", "choice": "選択�
 const LUA_SOURCE_LIMIT := 65536
 const BATTLE_OBJECTIVE_LENGTH := 64
 const EVALUATE := r"""
-local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions, person_factions, contract_months, road_status, battlefield_variants, base_incomes, garrison_capacities, garrison_counts, fortification_values, person_units, person_economy_facts, person_battle_skills, person_battle_stats, battle_bonus_fields = ...
+local source, faction, chosen, result, base_owners, person_bases, current_year, current_month, current_season, withdrew, timed_out, effect, faction_relations, timed_truce_months, balances, hire_rules, active_factions, person_factions, contract_months, road_status, battlefield_variants, base_incomes, garrison_capacities, garrison_counts, fortification_values, person_units, person_economy_facts, person_battle_skills, person_battle_stats, battle_bonus_fields, person_levels, base_visibility, chapter_hidden, chapter_values, battle_signals, retreat_route_status, battle_people = ...
 local env = {
     faction_id = function() return faction end,
     choice_value = function() return chosen end,
     battle_result = function() return result end,
     battle_withdrew = function() return withdrew end,
     battle_timed_out = function() return timed_out end,
+    battle_signal = function(id) return type(id) == "string" and battle_signals[id] == true end,
+    battle_person_state = function(id)
+        if type(id) ~= "string" or id == "" then return "absent" end
+        local state = battle_people[id]
+        if state == "alive" or state == "defeated" or state == "withdrawn" then return state end
+        return "absent"
+    end,
     base_owner = function(id) return base_owners[id] end,
+    base_is_visible = function(id) return base_visibility[id] end,
+    chapter_value = function(id) return chapter_values[id] end,
     base_income = function(id) return base_incomes[id] end,
     base_fortification = function(id) return fortification_values[id] end,
     garrison_capacity = function(id) return garrison_capacities[id] end,
@@ -25,6 +34,7 @@ local env = {
     person_base = function(id) return person_bases[id] end,
     person_unit = function(id) return person_units[id] end,
     person_battle_skill = function(id) return person_battle_skills[id] end,
+    person_level = function(id) return person_levels[id] end,
     person_battle_bonus = function(id, stat)
         local stats = person_battle_stats[id]
         if stats == nil or battle_bonus_fields[stat] == nil then return nil end
@@ -36,6 +46,11 @@ local env = {
     road_is_open = function(from, to)
         local routes = road_status[from]
         if routes then return routes[to] end
+    end,
+    retreat_route_exists = function(from, to)
+        if type(from) ~= "string" or type(to) ~= "string" then return false end
+        local routes = retreat_route_status[from]
+        return routes ~= nil and routes[to] == true
     end,
     person_faction = function(id) return person_factions[id] end,
     mercenary_contract_months = function(id) return contract_months[id] end,
@@ -63,6 +78,7 @@ local env = {
 }
 local roads = {}
 local road_access = {}
+local retreat_route_changes = {}
 local towns = {}
 local battlefields = {}
 local faction_changes = {}
@@ -72,12 +88,21 @@ local timed_truces = {}
 local economy = {}
 local person_economy = {}
 local person_forms = {}
+local person_level_changes = {}
+local chapter_value_changes = {}
 local person_battle_bonuses = {}
 local base_economy = {}
 local garrisons = {}
 local fortifications = {}
 local contracts = {}
 if effect then
+    env.set_person_level = function(id, amount)
+        if type(id) ~= "string" or type(amount) ~= "number" then
+            error("人材IDとレベルを指定してください", 2)
+        end
+        person_level_changes[#person_level_changes + 1] = {id, amount}
+        if person_levels[id] ~= nil then person_levels[id] = amount end
+    end
     env.set_person_battle_bonus = function(id, stat, amount)
         if type(id) ~= "string" or type(stat) ~= "string" or type(amount) ~= "number" then
             error("人材ID、能力名、数値の補正を指定してください", 2)
@@ -175,11 +200,26 @@ if effect then
         roads[#roads + 1] = {from, to}
         road_access[#road_access + 1] = {from, to, true}
     end
+    env.add_road = function(from, to)
+        if type(from) ~= "string" or type(to) ~= "string" then
+            error("add_road には道の両端の拠点IDを文字で指定してください", 2)
+        end
+        road_access[#road_access + 1] = {from, to, "create"}
+    end
     env.set_road_open = function(from, to, open)
         if type(from) ~= "string" or type(to) ~= "string" or type(open) ~= "boolean" then
             error("set_road_open には道の両端の拠点IDと true または false を指定してください", 2)
         end
         road_access[#road_access + 1] = {from, to, open}
+    end
+    env.set_retreat_route = function(from, to, enabled)
+        if type(from) ~= "string" or type(to) ~= "string" or type(enabled) ~= "boolean" then
+            error("set_retreat_route には出発・到着の拠点IDと true または false を指定してください", 2)
+        end
+        retreat_route_changes[#retreat_route_changes + 1] = {from, to, enabled}
+        local routes = retreat_route_status[from] or {}
+        routes[to] = enabled
+        retreat_route_status[from] = routes
     end
     env.set_battlefield = function(base, variant)
         if type(base) ~= "string" or type(variant) ~= "string" then
@@ -224,6 +264,29 @@ if effect then
             error("reveal_fortress には城と攻め口のIDを文字で指定してください", 2)
         end
         fortress_changes[#fortress_changes + 1] = {"reveal", castle, approach}
+        if base_visibility[castle] ~= nil and not chapter_hidden[castle] then base_visibility[castle] = true end
+    end
+    env.set_chapter_value = function(id, value)
+        local kind = type(value)
+        if type(id) ~= "string" or (kind ~= "string" and kind ~= "boolean" and kind ~= "number") then
+            error("set_chapter_value には記録の名前と真偽値・整数・文字列を指定してください", 2)
+        end
+        chapter_value_changes[#chapter_value_changes + 1] = {"set", id, value}
+        chapter_values[id] = value
+    end
+    env.clear_chapter_value = function(id)
+        if type(id) ~= "string" then error("clear_chapter_value には記録の名前を指定してください", 2) end
+        chapter_value_changes[#chapter_value_changes + 1] = {"clear", id}
+        chapter_values[id] = nil
+    end
+    env.set_base_visible = function(id, visible)
+        if type(id) ~= "string" or type(visible) ~= "boolean" then
+            error("set_base_visible には拠点IDと true または false を指定してください", 2)
+        end
+        if base_visibility[id] == nil then error("拠点が見つかりません: " .. id, 2) end
+        fortress_changes[#fortress_changes + 1] = {visible and "show" or "hide", id, ""}
+        chapter_hidden[id] = not visible
+        base_visibility[id] = visible
     end
     env.move_person = function(id, from, to)
         if type(id) ~= "string" or type(from) ~= "string" or type(to) ~= "string" then
@@ -241,10 +304,11 @@ limit()
 if not ok then return tostring(condition) end
 if effect then
     return {
-        roads = roads, road_access = road_access, towns = towns, battlefields = battlefields,
+        roads = roads, road_access = road_access, retreat_route_changes = retreat_route_changes, towns = towns, battlefields = battlefields,
         faction_changes = faction_changes, fortress_changes = fortress_changes,
         relations = relations, timed_truces = timed_truces, economy = economy, person_economy = person_economy,
-        person_forms = person_forms, person_battle_bonuses = person_battle_bonuses, base_economy = base_economy,
+        person_forms = person_forms, person_battle_bonuses = person_battle_bonuses,
+        person_level_changes = person_level_changes, chapter_value_changes = chapter_value_changes, base_economy = base_economy,
         garrisons = garrisons, fortifications = fortifications, contracts = contracts
     }
 end
@@ -261,9 +325,31 @@ var open_roads: Callable
 var _nodes := {}
 
 
+# 一行の旧会話も、表示や編集では同じ形で扱う。
+static func dialogue_lines(node: Dictionary) -> Array:
+	if node.get("lines") is Array and not node.lines.is_empty():
+		return node.lines
+	return [{"speaker": node.get("speaker", ""), "text": node.get("text", "")}]
+
+
+static func dialogue_person(line: Dictionary, project: Dictionary) -> Dictionary:
+	var id: Variant = line.get("person", "")
+	var people: Variant = project.get("persons", [])
+	if id is String and not id.is_empty() and people is Array:
+		for person: Variant in people:
+			if person is Dictionary and person.get("id") == id:
+				return person
+	return {}
+
+
 static func validate(document: Variant) -> String:
 	if not document is Dictionary or not document.get("start") is String or not document.get("nodes") is Array:
 		return "イベントの開始点と場面を指定してください。"
+	var trigger: Variant = document.get("trigger_lua", "")
+	if not trigger is String or trigger.to_utf8_buffer().size() > LUA_SOURCE_LIMIT:
+		return "イベントのきっかけのLuaを確認してください（64 KiBまで）。"
+	if not Core.valid_automatic_event_priority(document.get("trigger_priority", 0)):
+		return "イベントのきっかけの優先度は -1000〜1000 の整数で指定してください。"
 	var ids := {}
 	for node in document.nodes:
 		if not node is Dictionary or not node.get("id") is String or node.id.is_empty() or ids.has(node.id):
@@ -282,7 +368,18 @@ static func validate(document: Variant) -> String:
 					return invalid
 				links.append(node.get("next"))
 			"dialogue":
-				if not node.get("text") is String or not node.get("speaker", "") is String:
+				if node.has("lines"):
+					if not node.lines is Array or node.lines.is_empty():
+						return "会話の台詞を1行以上指定してください。"
+					for line: Variant in node.lines:
+						if not line is Dictionary or not line.get("speaker") is String \
+								or not line.get("text") is String or not line.get("person", "") is String:
+							return "会話の話し手、人材ID、台詞を確認してください。"
+						if not line.get("expression", "") is String or line.get("portrait_side", "left") not in ["left", "right"]:
+							return "会話の表情と顔の絵の位置を確認してください。"
+						if not line.get("voice", "") is String:
+							return "会話の音声ファイルを確認してください。"
+				elif not node.get("text") is String or not node.get("speaker", "") is String:
 					return "会話の名前と文章を確認してください。"
 				links.append(node.get("next"))
 			"choice":
@@ -381,13 +478,21 @@ func choose(index: int) -> bool:
 
 
 # 時間切れと手動撤退の専用の行き先を使う。未指定なら勝敗の場面へ進む。
-func resolve_battle(won: bool, withdrew := false, timed_out := false) -> bool:
+func resolve_battle(won: bool, withdrew := false, timed_out := false, signals: Array = [], people: Dictionary = {}) -> bool:
 	var node := current()
 	if not problem.is_empty() or node.get("kind", "") != "battle":
 		return false
 	var manual := withdrew and not timed_out
 	var won_battle := won and not manual
 	context["battle"] = "win" if won_battle else "lose"
+	if signals.is_empty():
+		context.erase("battle_signals")
+	else:
+		context["battle_signals"] = signals.duplicate()
+	if people.is_empty():
+		context.erase("battle_people")
+	else:
+		context["battle_people"] = people.duplicate()
 	if manual:
 		context["battle_withdrawn"] = true
 	else:
@@ -406,9 +511,9 @@ func resolve_battle(won: bool, withdrew := false, timed_out := false) -> bool:
 func _go(id: String) -> bool:
 	var visited := {}
 	var changes := {
-		"roads": [], "road_access": [], "towns": [], "battlefields": [],
+		"roads": [], "road_access": [], "retreat_route_changes": [], "towns": [], "battlefields": [],
 		"faction_changes": [], "fortress_changes": [], "relations": [], "timed_truces": [],
-		"economy": [], "person_economy": [], "person_forms": [], "person_battle_bonuses": [], "base_economy": [], "garrisons": [], "fortifications": [], "contracts": [],
+		"economy": [], "person_economy": [], "person_forms": [], "person_battle_bonuses": [], "person_level_changes": [], "chapter_value_changes": [], "base_economy": [], "garrisons": [], "fortifications": [], "contracts": [],
 	}
 	var effect_id := ""
 	var projected := {}
@@ -421,12 +526,13 @@ func _go(id: String) -> bool:
 		var node := current()
 		if node.kind not in ["branch", "lua_effect"]:
 			# 自動で進む場面をすべて通過した時点でまとめて反映する。
-			if not changes.road_access.is_empty() or not changes.towns.is_empty() or not changes.battlefields.is_empty() or not changes.faction_changes.is_empty() \
+			if not changes.retreat_route_changes.is_empty() or not changes.road_access.is_empty() or not changes.towns.is_empty() or not changes.battlefields.is_empty() or not changes.faction_changes.is_empty() \
 					or not changes.fortress_changes.is_empty() or not changes.relations.is_empty() \
 					or not changes.timed_truces.is_empty() or not changes.economy.is_empty() or not changes.base_economy.is_empty() \
 					or not changes.person_economy.is_empty() or not changes.person_forms.is_empty() or not changes.garrisons.is_empty() \
 					or not changes.fortifications.is_empty() or not changes.contracts.is_empty() \
-					or not changes.person_battle_bonuses.is_empty():
+					or not changes.person_battle_bonuses.is_empty() or not changes.person_level_changes.is_empty() \
+					or not changes.chapter_value_changes.is_empty():
 				problem = _apply_changes(changes)
 				if not problem.is_empty():
 					current_id = effect_id
@@ -435,6 +541,9 @@ func _go(id: String) -> bool:
 		if world_state.is_valid():
 			var world: Dictionary = world_state.call()
 			facts["world"] = world if projected.is_empty() else world.merged(projected, true)
+			if not changes.road_access.is_empty():
+				var routes := _project_road_status(world, facts.world.get("base_visibility", {}), changes.road_access)
+				facts.world = facts.world.merged({"road_status": routes}, true)
 		if node.kind == "lua_effect":
 			if effect_id.is_empty():
 				effect_id = id
@@ -444,10 +553,27 @@ func _go(id: String) -> bool:
 				return false
 			changes.roads.append_array(effect.roads)
 			changes.road_access.append_array(effect.road_access)
+			changes.retreat_route_changes.append_array(effect.retreat_route_changes)
+			if world_state.is_valid() and not effect.retreat_route_changes.is_empty():
+				var status: Dictionary = facts.world.get("retreat_route_status", {}).duplicate(true)
+				for row: Array in effect.retreat_route_changes:
+					status.get_or_add(row[0], {})[row[1]] = row[2]
+				projected.retreat_route_status = status
 			changes.towns.append_array(effect.towns)
 			changes.battlefields.append_array(effect.battlefields)
 			changes.faction_changes.append_array(effect.faction_changes)
 			changes.fortress_changes.append_array(effect.fortress_changes)
+			if world_state.is_valid() and not effect.fortress_changes.is_empty():
+				var visibility: Dictionary = facts.world.get("base_visibility", {}).duplicate()
+				var hidden: Dictionary = facts.world.get("chapter_hidden", {}).duplicate()
+				for row: Array in effect.fortress_changes:
+					if row[0] == "reveal" and not hidden.get(row[1], false):
+						visibility[row[1]] = true
+					elif row[0] in ["show", "hide"]:
+						visibility[row[1]] = row[0] == "show"
+						hidden[row[1]] = row[0] == "hide"
+				projected.base_visibility = visibility
+				projected.chapter_hidden = hidden
 			changes.relations.append_array(effect.relations)
 			changes.timed_truces.append_array(effect.timed_truces)
 			changes.economy.append_array(effect.economy)
@@ -456,6 +582,22 @@ func _go(id: String) -> bool:
 				if world_state.is_valid():
 					projected.person_economy_facts = facts.world.get("person_economy_facts", {}).duplicate(true)
 					problem = Core.project_person_economy(projected.person_economy_facts, effect.person_economy)
+					if not problem.is_empty():
+						current_id = effect_id
+						return false
+			if not effect.chapter_value_changes.is_empty():
+				changes.chapter_value_changes.append_array(effect.chapter_value_changes)
+				if world_state.is_valid():
+					projected.chapter_values = facts.world.get("chapter_values", {}).duplicate()
+					problem = Core.project_chapter_values(projected.chapter_values, effect.chapter_value_changes)
+					if not problem.is_empty():
+						current_id = effect_id
+						return false
+			if not effect.person_level_changes.is_empty():
+				changes.person_level_changes.append_array(effect.person_level_changes)
+				if world_state.is_valid():
+					projected.person_levels = facts.world.get("person_levels", {}).duplicate()
+					problem = Core.project_person_levels(projected.person_levels, effect.person_level_changes)
 					if not problem.is_empty():
 						current_id = effect_id
 						return false
@@ -496,23 +638,27 @@ func _go(id: String) -> bool:
 func _apply_changes(changes: Dictionary) -> String:
 	if apply_world_changes.is_valid():
 		return apply_world_changes.call(changes)
-	if changes.towns.is_empty() and changes.battlefields.is_empty() and changes.faction_changes.is_empty() \
+	if changes.retreat_route_changes.is_empty() and changes.towns.is_empty() and changes.battlefields.is_empty() and changes.faction_changes.is_empty() \
 			and changes.fortress_changes.is_empty() and changes.relations.is_empty() \
 			and changes.timed_truces.is_empty() and changes.economy.is_empty() and changes.base_economy.is_empty() and changes.garrisons.is_empty() and changes.fortifications.is_empty() \
 			and changes.person_economy.is_empty() and changes.person_forms.is_empty() and changes.contracts.is_empty() and changes.road_access.size() == changes.roads.size() \
-			and changes.person_battle_bonuses.is_empty() and open_roads.is_valid():
+			and changes.person_battle_bonuses.is_empty() and changes.person_level_changes.is_empty() \
+			and changes.chapter_value_changes.is_empty() and open_roads.is_valid():
 		return open_roads.call(changes.roads)
 	return "戦略の変更を反映する先が見つかりません。"
 
 
 # Luaに渡す値だけを取り出し、拠点や人材の辞書自体は渡さない。
-static func world_facts(bases: Array, persons: Array, date: Dictionary, factions: Array = [], relations: Array = [], timed_truces: Array = [], road_status: Dictionary = {}) -> Dictionary:
+static func world_facts(bases: Array, persons: Array, date: Dictionary, factions: Array = [], relations: Array = [], timed_truces: Array = [], road_status: Dictionary = {}, chapter_values: Dictionary = {}, retreat_route_status: Dictionary = {}) -> Dictionary:
 	var owners := {}
 	var base_incomes := {}
 	var garrison_capacities := {}
 	var garrison_counts := {}
 	var fortification_values := {}
 	var battlefield_variants := {}
+	var base_visibility := {}
+	var special_road_bases := {}
+	var chapter_hidden := {}
 	var locations := {}
 	var person_units := {}
 	var person_battle_skills := {}
@@ -521,6 +667,10 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 	var current := int(date.get("round", 0))
 	for base: Dictionary in bases:
 		owners[base.id] = base.get("owner", "")
+		base_visibility[base.id] = Core._base_is_visible(base)
+		if base.get(Core.HIDDEN_FORTRESS, false):
+			special_road_bases[base.id] = true
+		chapter_hidden[base.id] = bool(base.get(Core.CHAPTER_HIDDEN, false))
 		base_incomes[base.id] = int(base.get("income", 0))
 		garrison_capacities[base.id] = int(base.get("garrison_capacity", 0))
 		garrison_counts[base.id] = 0
@@ -562,15 +712,33 @@ static func world_facts(bases: Array, persons: Array, date: Dictionary, factions
 	return {"base_owners": owners, "person_bases": locations, "year": date.get("year"), "faction_relations": ties,
 		"month": date.get("month"), "season": date.get("season"), "timed_truce_months": stops,
 		"balances": balances, "hire_rules": hire_rules, "active_factions": active_factions,
-		"person_factions": person_factions, "contract_months": contract_months, "road_status": road_status,
+		"person_factions": person_factions, "contract_months": contract_months, "road_status": road_status, "retreat_route_status": retreat_route_status,
 		"battlefield_variants": battlefield_variants, "base_incomes": base_incomes,
+		"base_visibility": base_visibility, "chapter_hidden": chapter_hidden, "chapter_values": chapter_values,
+		"special_road_bases": special_road_bases,
 		"garrison_capacities": garrison_capacities, "garrison_counts": garrison_counts,
 		"fortification_values": fortification_values, "person_units": person_units,
 		"person_economy_facts": Core.person_economy_facts(persons), "person_battle_skills": person_battle_skills,
-		"person_battle_bonuses": Core.person_battle_bonuses_facts(persons)}
+		"person_battle_bonuses": Core.person_battle_bonuses_facts(persons), "person_levels": Core.person_level_facts(persons)}
 
 
-# 宣言済みの道だけを渡す。公開した城への一方通行は方向ごとに読む。
+# 変更をまとめて反映する前にも、直後の条件から通常道を読めるようにする。
+static func _project_road_status(world: Dictionary, visibility: Dictionary, changes: Array) -> Dictionary:
+	var status: Dictionary = world.get("road_status", {}).duplicate(true)
+	var special: Dictionary = world.get("special_road_bases", {})
+	for row: Array in changes:
+		if special.has(row[0]) or special.has(row[1]):
+			continue
+		var from: Dictionary = status.get_or_add(row[0], {})
+		if row[2] is String and row[2] == "create" and from.has(row[1]):
+			continue
+		var available: bool = (row[2] is String or row[2]) and visibility.get(row[0], false) and visibility.get(row[1], false)
+		from[row[1]] = available
+		status.get_or_add(row[1], {})[row[0]] = available
+	return status
+
+
+# 宣言済みと章で新設した道を渡す。公開した城への一方通行は方向ごとに読む。
 static func road_facts(declared: Array, active: Dictionary) -> Dictionary:
 	var status := {}
 	for pair: Array in declared:
@@ -595,6 +763,13 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 	lua.memory_limit = 4 * 1024 * 1024
 	lua.bind_libraries(["base", "debug"])
 	var world: Dictionary = facts.get("world", {})
+	var signals := {}
+	var recorded: Variant = facts.get("battle_signals", [])
+	if recorded is Array:
+		for id: Variant in recorded:
+			if id is String:
+				signals[id] = true
+	var people: Variant = facts.get("battle_people", {})
 	var arguments := [source, String(facts.get("faction", "")),
 		String(facts.get("choice", "")), String(facts.get("battle", "")),
 		world.get("base_owners", {}), world.get("person_bases", {}),
@@ -605,12 +780,15 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 		world.get("battlefield_variants", {}), world.get("base_incomes", {}),
 		world.get("garrison_capacities", {}), world.get("garrison_counts", {}),
 		world.get("fortification_values", {}), world.get("person_units", {}), world.get("person_economy_facts", {"money": {}, "merits": {}, "trust": {}}),
-		world.get("person_battle_skills", {}), world.get("person_battle_bonuses", {}), Equipment.BONUSES]
+		world.get("person_battle_skills", {}), world.get("person_battle_bonuses", {}), Equipment.BONUSES,
+		world.get("person_levels", {}), world.get("base_visibility", {}), world.get("chapter_hidden", {}), world.get("chapter_values", {}), signals,
+		world.get("retreat_route_status", {}), people if people is Dictionary else {}]
 	var result = lua.do_string(EVALUATE, arguments)
 	if effect and result is Dictionary:
 		# Luaの空の表は辞書、要素のある並びは配列で返る。
 		return {"roads": result.roads if result.roads is Array else [],
 			"road_access": result.road_access if result.road_access is Array else [],
+			"retreat_route_changes": result.retreat_route_changes if result.retreat_route_changes is Array else [],
 			"towns": result.towns if result.towns is Array else [],
 			"battlefields": result.battlefields if result.battlefields is Array else [],
 			"faction_changes": result.faction_changes if result.faction_changes is Array else [],
@@ -620,6 +798,8 @@ static func _evaluate_lua(source: String, facts: Dictionary, effect := false) ->
 			"economy": result.economy if result.economy is Array else [],
 			"person_economy": result.person_economy if result.person_economy is Array else [],
 			"person_forms": result.person_forms if result.person_forms is Array else [],
+			"person_level_changes": result.person_level_changes if result.person_level_changes is Array else [],
+			"chapter_value_changes": result.chapter_value_changes if result.chapter_value_changes is Array else [],
 			"person_battle_bonuses": result.person_battle_bonuses if result.person_battle_bonuses is Array else [],
 			"base_economy": result.base_economy if result.base_economy is Array else [],
 			"garrisons": result.garrisons if result.garrisons is Array else [],

@@ -240,6 +240,16 @@ static func load_all(stage_override: Dictionary = {}) -> Dictionary:
 	}
 
 
+# 合図を前後の空白なしの文字列にそろえ、途中の文字を壊さず64バイトまでに収める。
+static func normalize_gimmick_result_signal(value: Variant) -> String:
+	if not value is String:
+		return ""
+	var signal_name: String = value.strip_edges().left(64)
+	while signal_name.to_utf8_buffer().size() > 64:
+		signal_name = signal_name.left(-1)
+	return signal_name.strip_edges()
+
+
 # 天気・戦略など複数世界で共有する台本は、読み込む世界の地形IDに解決する。
 static func load_gimmicks(paths: Array, embedded: Dictionary = {}, aliases: Dictionary = {}) -> Array:
 	var out: Array = []
@@ -248,6 +258,12 @@ static func load_gimmicks(paths: Array, embedded: Dictionary = {}, aliases: Dict
 		if gd != null:
 			for old_id: String in aliases:
 				gd = TerrainScriptRefs.rewrite_script(gd, old_id, aliases[old_id]).data
+			if gd is Dictionary and gd.has("result_signal"):
+				var signal_name := normalize_gimmick_result_signal(gd.result_signal)
+				if signal_name.is_empty():
+					gd.erase("result_signal")
+				else:
+					gd.result_signal = signal_name
 			out.append(gd)
 	return out
 

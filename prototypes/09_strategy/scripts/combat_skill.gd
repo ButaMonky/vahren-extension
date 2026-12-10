@@ -102,12 +102,12 @@ static func summon_unit_exists(unit_id: String, unit_defs: Dictionary) -> bool:
 
 
 # 古い戦闘機能でも、対応している技は引き続き使う。
-static func native_method(kind: String, pulse_count := 1) -> StringName:
+static func native_method(kind: String, pulse_count := 1, arc := false, drop := false, orbit := false, rehit := false) -> StringName:
 	match kind:
 		"homing_shot":
 			return &"get_homing_shots"
 		"piercing_shot":
-			return &"get_piercing_shots"
+			return &"supports_piercing_rehit" if rehit else &"get_piercing_shots"
 		"instant_beam":
 			return &"get_instant_beams"
 		"ricochet_shot":
@@ -115,9 +115,13 @@ static func native_method(kind: String, pulse_count := 1) -> StringName:
 		"chain_shot":
 			return &"get_chain_shots"
 		"area_burst":
+			if drop:
+				return &"supports_arc_drop"
+			if arc:
+				return &"get_arc_shots"
 			return &"set_area_burst_repeat" if pulse_count > 1 else &"get_area_bursts"
 		"ground_field":
-			return &"get_ground_fields"
+			return &"supports_orbiting_field" if orbit else &"get_ground_fields"
 		"summon_wave":
 			return &"get_summon_sources"
 		"ally_heal":
@@ -163,6 +167,17 @@ static func valid(value: Variant, effect_defs: Variant = null) -> bool:
 	if not value is Dictionary or not value.get("name") is String or value.name.strip_edges().is_empty():
 		return false
 	if not _within(value.get("reach"), 0.0, 20.0) or float(value.reach) == 0.0:
+		return false
+	if value.has("arc_height") and (value.get("kind") != "area_burst"
+			or not _within(value.arc_height, 1.0, 64.0) or not _whole_within(value.get("pulse_count", 1), 1, 1)):
+		return false
+	if value.has("arc_drop") and (not value.arc_drop is bool or not value.has("arc_height")):
+		return false
+	if (value.has("orbit_radius") or value.has("orbit_period")) and (value.get("kind") != "ground_field" \
+			or not _within(value.get("orbit_radius"), 0.5, 12.0) or not _within(value.get("orbit_period"), 0.2, 10.0)):
+		return false
+	if value.has("rehit_distance") and (value.get("kind") != "piercing_shot" \
+			or not _within(value.rehit_distance, 0.05, 20.0)):
 		return false
 	var condition: Variant = value.get("cast_lua", "")
 	if not condition is String or (value.has("cast_lua")
@@ -333,7 +348,8 @@ static func _valid_mixed_settings(key: String, group: Dictionary) -> bool:
 
 
 static func usable_as_mixed(skill: Variant, effects: Dictionary) -> bool:
-	return skill is Dictionary and skill.get("kind") in ["ground_field", "homing_shot"] and valid(skill, effects)
+	return skill is Dictionary and skill.get("kind") in ["ground_field", "homing_shot"] \
+		and not skill.has("orbit_radius") and valid(skill, effects)
 
 
 static func valid_resolved_mixed(groups: Variant, effects: Dictionary) -> bool:
@@ -369,7 +385,7 @@ static func impact_followup_problem(skill: Dictionary, skills: Dictionary, effec
 			var field: Variant = skills.get(id)
 			if not field is Dictionary:
 				return "派生先の設置技「%s」が見つかりません。" % id
-			if field.get("kind") != "ground_field" or not valid(field, effects):
+			if field.get("kind") != "ground_field" or field.has("orbit_radius") or not valid(field, effects):
 				return "派生先の「%s」は有効な設置技である必要があります。" % id
 	if skill.has("range_end_followup") and skill.get("impact_followup", {}).get("trigger", "hit") == "range_end":
 		return "射程切れの設置技が二重に指定されています。"
@@ -922,12 +938,21 @@ static func volley_has_spread(data: Dictionary) -> bool:
 	return float(data.get("fan_degrees", 0.0)) > 0.0 and (data.get("fan_random", false) or int(data.get("shot_count", 1)) > 1)
 
 
+# どれかの段階で移動命令に従う場合に、実戦と同じ下見を使う。
+static func volley_can_move(data: Dictionary) -> bool:
+	var base := float(data.get("move_percent", 0.0))
+	return base > 0.0 or float(data.get("windup_move_percent", base)) > 0.0 \
+		or float(data.get("recovery_move_percent", base)) > 0.0
+
+
 static func _valid_volley(value: Variant, kind: String) -> bool:
 	return value is Dictionary and _within(value.get("windup"), 0.0, 10.0) \
 		and _whole_within(value.get("shot_count"), 1, VOLLEY_SHOT_COUNT_MAX) \
-		and _within(value.get("shot_interval"), 0.1, 5.0) and _within(value.get("recovery"), 0.0, 10.0) \
+		and _within(value.get("shot_interval"), 0.0, 5.0) and _within(value.get("recovery"), 0.0, 10.0) \
 		and _within(value.get("fan_degrees", 0.0), 0.0, VOLLEY_FAN_MAX_DEGREES) \
 		and _within(value.get("move_percent", 0.0), 0.0, 100.0) \
+		and _within(value.get("windup_move_percent", 0.0), 0.0, 100.0) \
+		and _within(value.get("recovery_move_percent", 0.0), 0.0, 100.0) \
 		and _within(value.get("launch_step", 0.0), -VOLLEY_LAUNCH_STEP_MAX, VOLLEY_LAUNCH_STEP_MAX) \
 		and value.get("fan_random", false) is bool \
 		and ((value.get("fan_degrees", 0.0) == 0.0 and not value.get("fan_random", false)) or supports_volley_fan(kind))
@@ -1012,6 +1037,8 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 		"piercing_shot":
 			copy["piercing_shot"] = {"speed": skill.speed, "distance": skill.distance,
 				"max_hits": int(skill.get("max_hits", PIERCING_HITS_DEFAULT))}
+			if skill.has("rehit_distance"):
+				copy.piercing_shot["rehit_distance"] = skill.rehit_distance
 		"instant_beam":
 			copy["instant_beam"] = {"width": skill.width, "forward": skill.projectile_muzzle.forward,
 				"side": skill.projectile_muzzle.side}
@@ -1025,6 +1052,10 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 				"hop_range": skill.hop_range, "max_hops": int(skill.get("max_hops", CHAIN_HOPS_DEFAULT))}
 		"area_burst":
 			var circle := {"radius": skill.radius, "windup": skill.windup}
+			if skill.has("arc_height"):
+				circle["arc_height"] = skill.arc_height
+				if skill.get("arc_drop", false):
+					circle["arc_drop"] = true
 			var pulse_count := int(skill.get("pulse_count", 1))
 			if pulse_count > 1:
 				circle["pulse_count"] = pulse_count
@@ -1037,6 +1068,9 @@ static func apply(unit: Dictionary, skill: Dictionary, type_index := {}) -> Dict
 				copy["ground_particles"] = skill.ground_particles.duplicate(true)
 			copy["ground_field"] = {"radius": skill.radius, "duration": skill.duration,
 				"interval": skill.interval}
+			if skill.has("orbit_radius"):
+				copy.ground_field["orbit_radius"] = skill.orbit_radius
+				copy.ground_field["orbit_period"] = skill.orbit_period
 		"ally_heal":
 			copy["ally_heal"] = {"amount": float(skill.amount)}
 		"summon_wave":

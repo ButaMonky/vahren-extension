@@ -1,0 +1,95 @@
+{
+	"format": "vahren-texture",
+	"version": 1,
+	"name": "扇形が回る切り替え",
+	"note": "扇形の帯が4枚、回りながら開く（影つき）。",
+	"size": [
+		640,
+		360
+	],
+	"filters": [
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "sector",
+				"size": 150,
+				"thickness": 70,
+				"start_angle": 0,
+				"end_angle": 70,
+				"copies": 4,
+				"copy_rotation": 90,
+				"color": "#df6b77ff"
+			},
+			"keys": {
+				"rotation": [
+					[
+						0.0,
+						-120,
+						"out"
+					],
+					[
+						1.0,
+						0,
+						"linear"
+					]
+				],
+				"size": [
+					[
+						0.0,
+						40,
+						"out"
+					],
+					[
+						1.0,
+						170,
+						"linear"
+					]
+				]
+			}
+		},
+		{
+			"type": "shape",
+			"properties": {
+				"kind": "sector",
+				"size": 90,
+				"thickness": 40,
+				"start_angle": 40,
+				"end_angle": 110,
+				"copies": 3,
+				"copy_rotation": 120,
+				"color": "#fff4e2ff"
+			},
+			"keys": {
+				"rotation": [
+					[
+						0.0,
+						200,
+						"out"
+					],
+					[
+						1.0,
+						0,
+						"linear"
+					]
+				]
+			}
+		},
+		{
+			"type": "shadow",
+			"properties": {
+				"x": 10,
+				"y": 12,
+				"density": 30,
+				"diffusion": 8,
+				"color": "#2b6b66ff"
+			}
+		},
+		{
+			"type": "fill",
+			"properties": {
+				"color": "#a0e2daff",
+				"behind": true
+			}
+		}
+	]
+}
