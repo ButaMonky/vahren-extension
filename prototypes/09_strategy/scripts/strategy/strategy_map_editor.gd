@@ -35,6 +35,9 @@ var _inspector: VBoxContainer
 var _status: Label
 var _actions := {}
 var _path := ""
+# 開いた／最後に保存した時点の保存先ファイルの指紋。空なら比較しない（#1267）。
+var _disk_hash := ""
+var _conflict_dialog: ConfirmationDialog
 var _edit_state := EventEditor.EditState.new()
 var _dirty: bool:
 	get: return _edit_state.is_dirty() or not _same_map_state(doc.data, _map_saved)
@@ -345,7 +348,7 @@ func _ready() -> void:
 # 試遊へ出る前の作業状態。戻った時に保存先と未保存の印を元へ戻すために使う。
 func work_session() -> Dictionary:
 	return {"path": _path, "map_saved": _map_saved.duplicate(true), "dirty": _dirty,
-		"portable_work": portable_work.duplicate(true)}
+		"portable_work": portable_work.duplicate(true), "disk_hash": _disk_hash}
 
 
 func _restore_session(session: Dictionary) -> void:
@@ -353,6 +356,7 @@ func _restore_session(session: Dictionary) -> void:
 		return
 	_path = String(session.get("path", _path))
 	_map_saved = session.get("map_saved", _map_saved).duplicate(true)
+	_disk_hash = String(session.get("disk_hash", ""))
 	portable_work = session.get("portable_work", portable_work).duplicate(true)
 	# 演出の取り消し履歴は戻さないが、未保存の印は失わない。
 	if bool(session.get("dirty", false)):
@@ -1410,7 +1414,7 @@ func _load(path: String) -> void:
 		_repair_previous = {"doc": doc, "path": _path, "edit_state": _edit_state,
 			"selected": selected, "action": action, "zoom": map_canvas.zoom, "pan": map_canvas.pan,
 			"status": _status.text, "map_saved": _map_saved, "map_undo": _map_undo, "map_redo": _map_redo,
-			"portable_work": portable_work}
+			"portable_work": portable_work, "disk_hash": _disk_hash}
 		_repair_cancel.show()
 	doc = candidate
 	_set_document(path)
@@ -1431,6 +1435,7 @@ func _cancel_repair() -> void:
 	_finish_repair(false)
 	doc = previous.doc
 	_set_document(previous.path)
+	_disk_hash = String(previous.get("disk_hash", ""))
 	portable_work = previous.portable_work
 	_edit_state = previous.edit_state
 	_map_saved = previous.map_saved
@@ -1463,6 +1468,7 @@ func _set_document(path: String, texture: Texture2D = null) -> void:
 	_battle_map_event = null
 	_battle_map_return.hide()
 	_path = path
+	_disk_hash = _file_hash(path)
 	portable_work = Document.Assets.portable_identity(path) if doc.data.get("portable_assets") == 1 else {}
 	_edit_state = EventEditor.EditState.new()
 	selected = ""
@@ -1480,7 +1486,49 @@ func _set_document(path: String, texture: Texture2D = null) -> void:
 	_status.text = "開きました　" + path
 
 
+# ファイルの指紋。無ければ空文字。
+func _file_hash(path: String) -> String:
+	if path.is_empty() or not FileAccess.file_exists(path):
+		return ""
+	return FileAccess.get_sha256(path)
+
+
+# 開いた／前回保存した後に、保存先が別の経路で変わっていたら確認する（#1267）。
 func _save(path: String) -> void:
+	if path == _path and not _disk_hash.is_empty() and _file_hash(path) != _disk_hash:
+		_show_save_conflict(path)
+		return
+	_write_save(path)
+
+
+func _show_save_conflict(path: String) -> void:
+	if is_instance_valid(_conflict_dialog):
+		return
+	var dialog := ConfirmationDialog.new()
+	dialog.name = "StrategySaveConflict"
+	dialog.exclusive = false
+	dialog.dialog_text = "このファイルは、開いた後に別の方法で変更されたか、なくなっています。\nそのまま上書きすると、先に保存された変更が失われます。\n（別名で保存すれば、どちらも残ります）"
+	dialog.ok_button_text = "別名で保存…"
+	dialog.cancel_button_text = "やめる"
+	dialog.add_button("このまま上書き", false, "overwrite")
+	dialog.confirmed.connect(_show_file.bind(true))
+	dialog.custom_action.connect(_conflict_overwrite.bind(dialog, path))
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	_conflict_dialog = dialog
+	add_child(dialog)
+	dialog.popup_centered()
+
+
+func _conflict_overwrite(action_name: StringName, dialog: ConfirmationDialog, path: String) -> void:
+	if action_name != &"overwrite":
+		return
+	dialog.hide()
+	dialog.queue_free()
+	_write_save(path)
+
+
+func _write_save(path: String) -> void:
 	var result := doc.save(path)
 	if result != OK:
 		if result == ERR_INVALID_DATA and _repair_previous.is_empty():
@@ -1488,6 +1536,7 @@ func _save(path: String) -> void:
 		_status.text = doc.problem if not doc.problem.is_empty() else "シナリオを保存できませんでした。"
 		return
 	_path = path
+	_disk_hash = _file_hash(path)
 	portable_work = Document.Assets.portable_identity(path) if doc.data.get("portable_assets") == 1 else {}
 	_edit_state.mark_saved()
 	_map_saved = _map_state()
