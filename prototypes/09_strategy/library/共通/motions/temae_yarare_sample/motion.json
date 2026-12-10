@@ -1,0 +1,677 @@
+{
+  "format": "vahren-motion",
+  "version": 1,
+  "name": "翠衣の伝令・手前やられ",
+  "bones": [
+    {
+      "id": "root",
+      "x": 0,
+      "y": 0,
+      "rotation": 0
+    },
+    {
+      "id": "body",
+      "x": 0,
+      "y": 0,
+      "rotation": 0,
+      "parent": "root"
+    },
+    {
+      "id": "neck",
+      "x": 0,
+      "y": 112,
+      "rotation": 0,
+      "parent": "body"
+    },
+    {
+      "id": "head",
+      "x": 0,
+      "y": -384,
+      "rotation": 0,
+      "parent": "neck"
+    },
+    {
+      "id": "hair_back",
+      "x": 0,
+      "y": 0,
+      "rotation": 0,
+      "parent": "head"
+    },
+    {
+      "id": "hair_front",
+      "x": 0,
+      "y": 0,
+      "rotation": 0,
+      "parent": "head"
+    },
+    {
+      "id": "arm_upper",
+      "x": -295,
+      "y": 225,
+      "rotation": 0,
+      "parent": "body"
+    },
+    {
+      "id": "arm_lower",
+      "x": -222,
+      "y": 350,
+      "rotation": 143,
+      "parent": "arm_upper"
+    },
+    {
+      "id": "hand",
+      "x": -207,
+      "y": 364,
+      "rotation": -143,
+      "parent": "arm_lower"
+    }
+  ],
+  "parts": [
+    {
+      "id": "hair_back",
+      "bone": "hair_back",
+      "image": "hair_back.png",
+      "pivot": [
+        482,
+        484
+      ],
+      "order_near": 0,
+      "order_far": 0
+    },
+    {
+      "id": "neck",
+      "bone": "neck",
+      "image": "neck.png",
+      "pivot": [
+        155,
+        45
+      ],
+      "order_near": 1,
+      "order_far": 1
+    },
+    {
+      "id": "arm_upper",
+      "bone": "arm_upper",
+      "image": "arm_upper.png",
+      "pivot": [
+        307,
+        94
+      ],
+      "order_near": 2,
+      "order_far": 2
+    },
+    {
+      "id": "body",
+      "bone": "body",
+      "image": "body.png",
+      "pivot": [
+        520,
+        -147
+      ],
+      "order_near": 3,
+      "order_far": 3
+    },
+    {
+      "id": "head",
+      "bone": "head",
+      "image": "head.png",
+      "pivot": [
+        325,
+        441
+      ],
+      "order_near": 4,
+      "order_far": 4
+    },
+    {
+      "id": "hair_front",
+      "bone": "hair_front",
+      "image": "hair_front.png",
+      "pivot": [
+        437,
+        507
+      ],
+      "order_near": 5,
+      "order_far": 5
+    },
+    {
+      "id": "arm_lower",
+      "bone": "arm_lower",
+      "image": "arm_lower.png",
+      "pivot": [
+        260,
+        56
+      ],
+      "order_near": 6,
+      "order_far": 6
+    },
+    {
+      "id": "hand_pressed",
+      "bone": "hand",
+      "image": "hand_pressed.png",
+      "pivot": [
+        221,
+        531
+      ],
+      "order_near": 7,
+      "order_far": 7
+    }
+  ],
+  "expressions": {
+    "ouch": {
+      "head": "face_ouch.png"
+    },
+    "dizzy": {
+      "head": "face_dizzy.png"
+    },
+    "blush": {
+      "head": "face_blush.png"
+    }
+  },
+  "clips": {
+    "slam": {
+      "duration": 0.35,
+      "loop": false,
+      "tracks": {
+        "body": {
+          "rotation": [
+            [
+              0,
+              -24,
+              "out"
+            ],
+            [
+              0.18,
+              9,
+              "inout"
+            ],
+            [
+              0.35,
+              0
+            ]
+          ],
+          "scale_x": [
+            [
+              0,
+              0.95
+            ],
+            [
+              0.35,
+              1.1
+            ]
+          ],
+          "scale_y": [
+            [
+              0,
+              1.04
+            ],
+            [
+              0.35,
+              0.9
+            ]
+          ]
+        },
+        "head": {
+          "rotation": [
+            [
+              0,
+              15
+            ],
+            [
+              0.16,
+              -8,
+              "out"
+            ],
+            [
+              0.35,
+              0
+            ]
+          ]
+        },
+        "arm_upper": {
+          "rotation": [
+            [
+              0,
+              -34,
+              "in"
+            ],
+            [
+              0.2,
+              -17,
+              "out"
+            ],
+            [
+              0.35,
+              0
+            ]
+          ]
+        },
+        "arm_lower": {
+          "rotation": [
+            [
+              0,
+              123,
+              "out"
+            ],
+            [
+              0.35,
+              143
+            ]
+          ]
+        },
+        "hand": {
+          "rotation": [
+            [
+              0,
+              -112
+            ],
+            [
+              0.35,
+              -143
+            ]
+          ],
+          "scale_x": [
+            [
+              0,
+              0.75,
+              "in"
+            ],
+            [
+              0.35,
+              1.0
+            ]
+          ]
+        },
+        "hair_front": {
+          "rotation": [
+            [
+              0,
+              19
+            ],
+            [
+              0.22,
+              -10,
+              "out"
+            ],
+            [
+              0.35,
+              8
+            ]
+          ]
+        },
+        "hair_back": {
+          "rotation": [
+            [
+              0,
+              22
+            ],
+            [
+              0.22,
+              -14,
+              "out"
+            ],
+            [
+              0.35,
+              12
+            ]
+          ]
+        }
+      }
+    },
+    "stuck": {
+      "duration": 1.6,
+      "loop": false,
+      "tracks": {
+        "body": {
+          "scale_x": [
+            [
+              0,
+              1.1,
+              "out"
+            ],
+            [
+              0.12,
+              1.0
+            ]
+          ],
+          "scale_y": [
+            [
+              0,
+              0.9,
+              "out"
+            ],
+            [
+              0.12,
+              1.0
+            ]
+          ],
+          "rotation": [
+            [
+              0,
+              0
+            ],
+            [
+              0.065,
+              -1.9
+            ],
+            [
+              0.13,
+              1.35
+            ],
+            [
+              0.21,
+              -0.95
+            ],
+            [
+              0.3,
+              0.6
+            ],
+            [
+              0.44,
+              -0.28
+            ],
+            [
+              0.58,
+              0
+            ],
+            [
+              1.6,
+              0
+            ]
+          ],
+          "y": [
+            [
+              0,
+              0
+            ],
+            [
+              0.1,
+              9
+            ],
+            [
+              0.29,
+              -3
+            ],
+            [
+              0.48,
+              0
+            ],
+            [
+              1.6,
+              0
+            ]
+          ]
+        },
+        "head": {
+          "rotation": [
+            [
+              0,
+              0
+            ],
+            [
+              0.12,
+              -2.2,
+              "out"
+            ],
+            [
+              0.31,
+              1.65,
+              "out"
+            ],
+            [
+              0.61,
+              0.0
+            ],
+            [
+              1.6,
+              0
+            ]
+          ]
+        },
+        "hair_front": {
+          "rotation": [
+            [
+              0,
+              8
+            ],
+            [
+              0.13,
+              -12.5,
+              "out"
+            ],
+            [
+              0.31,
+              7.0,
+              "out"
+            ],
+            [
+              0.65,
+              -2.6,
+              "out"
+            ],
+            [
+              1.15,
+              0
+            ]
+          ]
+        },
+        "hair_back": {
+          "rotation": [
+            [
+              0,
+              12
+            ],
+            [
+              0.16,
+              -14.0,
+              "out"
+            ],
+            [
+              0.38,
+              8.0,
+              "out"
+            ],
+            [
+              0.78,
+              -3.1,
+              "out"
+            ],
+            [
+              1.22,
+              0
+            ]
+          ]
+        },
+        "hand": {
+          "scale_x": [
+            [
+              0,
+              1.0
+            ],
+            [
+              0.07,
+              1.045,
+              "out"
+            ],
+            [
+              0.33,
+              1.0
+            ]
+          ],
+          "scale_y": [
+            [
+              0,
+              1.0
+            ],
+            [
+              0.07,
+              0.98,
+              "out"
+            ],
+            [
+              0.33,
+              1.0
+            ]
+          ]
+        }
+      }
+    },
+    "slide": {
+      "duration": 1.2,
+      "loop": false,
+      "tracks": {
+        "body": {
+          "rotation": [
+            [
+              0,
+              0,
+              "in"
+            ],
+            [
+              0.46,
+              6,
+              "in"
+            ],
+            [
+              1.2,
+              17
+            ]
+          ]
+        },
+        "head": {
+          "rotation": [
+            [
+              0,
+              0,
+              "inout"
+            ],
+            [
+              0.44,
+              -11,
+              "out"
+            ],
+            [
+              1.2,
+              -14
+            ]
+          ]
+        },
+        "hair_back": {
+          "rotation": [
+            [
+              0,
+              0
+            ],
+            [
+              0.4,
+              -6,
+              "inout"
+            ],
+            [
+              0.79,
+              5,
+              "out"
+            ],
+            [
+              1.2,
+              14
+            ]
+          ]
+        },
+        "hair_front": {
+          "rotation": [
+            [
+              0,
+              0
+            ],
+            [
+              0.39,
+              -5,
+              "inout"
+            ],
+            [
+              0.84,
+              8,
+              "out"
+            ],
+            [
+              1.2,
+              13
+            ]
+          ]
+        },
+        "arm_upper": {
+          "rotation": [
+            [
+              0,
+              0,
+              "in"
+            ],
+            [
+              0.45,
+              -4
+            ],
+            [
+              0.9,
+              -9
+            ],
+            [
+              1.2,
+              -13
+            ]
+          ]
+        },
+        "arm_lower": {
+          "rotation": [
+            [
+              0,
+              143
+            ],
+            [
+              0.4,
+              140,
+              "in"
+            ],
+            [
+              1.2,
+              126
+            ]
+          ]
+        },
+        "hand": {
+          "x": [
+            [
+              0,
+              -207,
+              "in"
+            ],
+            [
+              1.2,
+              -165
+            ]
+          ],
+          "y": [
+            [
+              0,
+              364,
+              "in"
+            ],
+            [
+              1.2,
+              439
+            ]
+          ],
+          "rotation": [
+            [
+              0,
+              -143
+            ],
+            [
+              1.2,
+              -124
+            ]
+          ]
+        }
+      }
+    }
+  }
+}

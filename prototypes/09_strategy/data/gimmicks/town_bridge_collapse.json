@@ -92,7 +92,8 @@
    "object": "",
    "area": "木橋",
    "from": "bridge_wood",
-   "to": "bridge_debris"
+   "to": "bridge_debris",
+   "result_signal": "水路の木橋が崩落"
   },
   {
    "type": "hazard",

@@ -32,8 +32,12 @@ static func capture(shot: Dictionary, selection: Array) -> Array[Dictionary]:
 		if key < 0 or not Cuts.channels_for(track).has(prop) or at < float(track.start) - TIME_EPSILON \
 				or at > float(track.end) + TIME_EPSILON:
 			continue
-		entries.append({"ref": ref.duplicate(), "key": track.keys[prop][key].duplicate(true),
-			"at": at, "kind": track.kind, "source": track.get("source", "")})
+		var entry := {"ref": ref.duplicate(), "key": track.keys[prop][key].duplicate(true),
+			"at": at, "kind": track.kind, "source": track.get("source", "")}
+		var control := Cuts.expression_parameter(track, prop)
+		if not control.is_empty():
+			entry.expression_name = control.name
+		entries.append(entry)
 	return entries
 
 
@@ -163,7 +167,12 @@ static func _compatible(entry: Dictionary, track: Dictionary, prop: String) -> b
 	if entry.ref[1] != prop or not Cuts.channels_for(track).has(prop):
 		return false
 	if entry.kind == track.kind:
-		return prop not in PORTRAIT_ASSET_CHANNELS or entry.source == track.get("source", "")
+		if entry.has("expression_name"):
+			var control := Cuts.expression_parameter(track, prop)
+			# 別の立ち絵帯で同じIDが作られても、素材と項目名が一致するときだけ使う。
+			return entry.source == track.get("source", "") and control.get("name", "") == entry.expression_name
+		return (prop not in PORTRAIT_ASSET_CHANNELS and not Cuts.is_expression_motion_channel(prop)
+			or entry.source == track.get("source", ""))
 	if prop == "opacity":
 		return true
 	return prop in ["x", "y"] and entry.kind in ["portrait", "caption"] and track.kind in ["portrait", "caption"]

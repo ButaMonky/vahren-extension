@@ -356,8 +356,7 @@ func update_cells(cells: Array) -> Rect2i:
 		var height: int = _map.heights[i]
 		idx.append(i)
 		hs.append(height)
-		if windowed_chunks:
-			surface_height_ceiling = maxi(surface_height_ceiling, height)
+		surface_height_ceiling = maxi(surface_height_ceiling, height)
 		var layer := _ts.layer_of(_map.effective_terrain_at(c))
 		ls.append(layer)
 		if not _shore_images_needed and _ts.layer_liquid[layer]:
@@ -402,6 +401,49 @@ func corners_of(c: Vector2i) -> PackedFloat32Array:
 # 地図の中の好きな位置の地面の高さ（角の高さを混ぜる）。ユニットや飾りを斜面に沿わせるのに使う
 func ground_at(cx: float, cy: float) -> float:
 	return native.ground_at(cx, cy)
+
+
+# 描いた面の手前から、クリックを通る高さ方向の線と地形の交点を探す。
+# 崖側面を押したときは、面を描いた高いマスの上辺に寄せる。
+func visible_ground(local_px: Vector2) -> Vector2:
+	var diagonal := local_px.x / _hw
+	var depth := local_px.y / _hh
+	var floor_point := Vector2((depth + diagonal) * 0.5, (depth - diagonal) * 0.5)
+	var rise := _px / (2.0 * _hh)
+	var bounds := Vector2i(_map.width, _map.height)
+	var back_limit := maxf(BASE_H * rise, maxf(-floor_point.x, -floor_point.y))
+	var front := minf(surface_height_ceiling * rise, minf(bounds.x - floor_point.x, bounds.y - floor_point.y))
+	if front < back_limit:
+		return Vector2.INF
+	var start := floor_point + Vector2.ONE * front
+	var cell := Vector2i(ceili(start.x) - 1, ceili(start.y) - 1).clamp(Vector2i.ZERO, bounds - Vector2i.ONE)
+	var inset := Vector2(0.0001, 0.0001)
+	while cell.x >= 0 and cell.y >= 0:
+		var from := Vector2(cell) - floor_point
+		var back := maxf(back_limit, maxf(from.x, from.y))
+		if _map.void_cells.is_empty() or _map.void_cells[cell.y * bounds.x + cell.x] == 0:
+			var heights := corners_of(cell)
+			# 線に沿ってマス内の x-y は一定なので、描画と同じ二つの三角形の片側だけを通る。
+			var gradient := Vector2(heights[1] - heights[0], heights[2] - heights[1]) if from.x <= from.y \
+				else Vector2(heights[2] - heights[3], heights[3] - heights[0])
+			var slope := (gradient.x + gradient.y) * rise - 1.0
+			var offset := (heights[0] - gradient.dot(from)) * rise
+			var front_gap := offset + slope * front
+			var back_gap := offset + slope * back
+			if front_gap >= 0.0 or back_gap >= 0.0:
+				var contact := front if front_gap >= 0.0 else lerpf(back, front, back_gap / (back_gap - front_gap))
+				var at := floor_point + Vector2.ONE * contact
+				return at.clamp(Vector2(cell), Vector2(cell + Vector2i.ONE) - inset)
+		if back <= back_limit:
+			break
+		if from.x >= back:
+			cell.x -= 1
+		if from.y >= back:
+			cell.y -= 1
+		front = back
+	return Vector2.INF
+
+
 
 
 # ---------- 描く（CanvasItem の _draw() の中から呼ぶ） ----------

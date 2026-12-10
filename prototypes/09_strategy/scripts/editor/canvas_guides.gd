@@ -226,4 +226,17 @@ func draw_projected(node:CanvasItem,project:Callable,area:Rect2i,zoom:float) -> 
 				if not area.has_point(Vector2i(cell)):continue
 				var pos:Vector2=project.call(cell)
 				node.draw_line(pos,pos+Vector2(0,-4),Color.SILVER,1)
-				node.draw_string(ThemeDB.fallback_font,pos+Vector2(2,-5),str(int(cell[axis_id])),HORIZONTAL_ALIGNMENT_LEFT,-1,10,Color.WHITE)
+				# 数字は、今さわっているマスの座標だけを「x 22」「y 15」と軸の名前つきで出す（#812）。
+				# 前は前後のマスの番号も並べていて、何の数字か分からず筆の丸の上でちらついた。
+				if k==0:
+					var at:=pos+(Vector2(16,-18) if axis_id==0 else Vector2(16,-5))
+					var text:=projected_label(axis_id,int(cell[axis_id]))
+					node.draw_string_outline(ThemeDB.fallback_font,at,text,HORIZONTAL_ALIGNMENT_LEFT,-1,11,3,Color(0,0,0,0.8))
+					node.draw_string(ThemeDB.fallback_font,at,text,HORIZONTAL_ALIGNMENT_LEFT,-1,11,AXIS_COLORS[axis_id])
+
+
+const AXIS_COLORS:=[Color("#ff9e8a"),Color("#8fd0ff")]
+
+# 斜め画面の定規の数字：どちらの軸の何マス目か。
+static func projected_label(axis_id:int,value:int) -> String:
+	return "%s %d"%["x" if axis_id==0 else "y",value]

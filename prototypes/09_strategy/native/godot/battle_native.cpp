@@ -98,6 +98,7 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_unit_type_homing_child_effect", "type", "def"), &BattleNative::set_unit_type_homing_child_effect);
 	ClassDB::bind_method(D_METHOD("get_homing_impact_splashes"), &BattleNative::get_homing_impact_splashes);
 	ClassDB::bind_method(D_METHOD("get_piercing_shots"), &BattleNative::get_piercing_shots);
+	ClassDB::bind_method(D_METHOD("supports_piercing_rehit"), &BattleNative::supports_piercing_rehit);
 	ClassDB::bind_method(D_METHOD("get_instant_beams"), &BattleNative::get_instant_beams);
 	ClassDB::bind_method(D_METHOD("preview_beam_hits", "origin", "end", "width", "targets", "target_radius"),
 			&BattleNative::preview_beam_hits);
@@ -108,9 +109,12 @@ void BattleNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("supports_projectile_particle_launches"), &BattleNative::supports_projectile_particle_launches);
 	ClassDB::bind_method(D_METHOD("get_heal_events"), &BattleNative::get_heal_events);
 	ClassDB::bind_method(D_METHOD("get_area_bursts"), &BattleNative::get_area_bursts);
+	ClassDB::bind_method(D_METHOD("get_arc_shots"), &BattleNative::get_arc_shots);
+	ClassDB::bind_method(D_METHOD("supports_arc_drop"), &BattleNative::supports_arc_drop);
 	ClassDB::bind_method(D_METHOD("get_area_impacts"), &BattleNative::get_area_impacts);
 	ClassDB::bind_method(D_METHOD("get_area_burst_pulses"), &BattleNative::get_area_burst_pulses);
 	ClassDB::bind_method(D_METHOD("get_ground_fields"), &BattleNative::get_ground_fields);
+	ClassDB::bind_method(D_METHOD("supports_orbiting_field"), &BattleNative::supports_orbiting_field);
 	ClassDB::bind_method(D_METHOD("get_summon_sources"), &BattleNative::get_summon_sources);
 	ClassDB::bind_method(D_METHOD("get_summon_casts"), &BattleNative::get_summon_casts);
 	ClassDB::bind_method(D_METHOD("get_facings"), &BattleNative::get_facings);
@@ -410,6 +414,11 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 			if (speed >= 0.1f && speed <= 120.0f && distance >= 0.1f && distance <= 120.0f &&
 					max_hits >= 1 && max_hits <= vx::PIERCING_SHOT_MAX_HITS && max_hits == std::floor(max_hits)) {
 				u.piercing = {speed, distance, (int)max_hits};
+				const Variant rehit = piercing.get("rehit_distance", 0.0);
+				if ((rehit.get_type() == Variant::INT || rehit.get_type() == Variant::FLOAT) &&
+						(double)rehit >= 0.05 && (double)rehit <= 20.0) {
+					u.piercing.rehit_distance = (double)rehit;
+				}
 			}
 		}
 	}
@@ -471,15 +480,43 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 	if (has_projectile && volley_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary volley = volley_value;
 		const double windup = (double)volley.get("windup", 0.0);
-		const double interval = (double)volley.get("shot_interval", 0.1);
+		const Variant interval_value = volley.get("shot_interval", 0.1);
+		const double interval = (interval_value.get_type() == Variant::INT || interval_value.get_type() == Variant::FLOAT)
+				? (double)interval_value : -1;
 		const double recovery = (double)volley.get("recovery", 0.0);
 		const Variant count = volley.get("shot_count", 1);
 		if (count.get_type() == Variant::INT || count.get_type() == Variant::FLOAT) {
 			const double shots = (double)count;
-			if (windup >= 0 && windup <= 10 && interval >= 0.1 && interval <= 5 &&
+			if (windup >= 0 && windup <= 10 && interval >= 0 && interval <= 5 &&
 					recovery >= 0 && recovery <= 10 && shots >= 1 && shots <= vx::PROJECTILE_VOLLEY_MAX_SHOTS &&
 					shots == std::floor(shots)) {
-				u.projectile_volley = {windup, interval, recovery, (int)shots};
+				const Variant fan = volley.get("fan_degrees", 0.0);
+				const bool supports_fan = u.homing.speed <= 0 && (u.piercing.speed > 0 || u.ricochet.speed > 0);
+				double degrees = 0;
+				if (supports_fan && (fan.get_type() == Variant::INT || fan.get_type() == Variant::FLOAT) &&
+						(double)fan >= 0 && (double)fan <= vx::PROJECTILE_VOLLEY_MAX_FAN_DEGREES) {
+					degrees = (double)fan;
+				}
+				const Variant random = volley.get("fan_random", false);
+				const bool random_fan = degrees > 0 && random.get_type() == Variant::BOOL && (bool)random;
+				auto move_rate = [&volley](const char *key, float fallback) {
+					const Variant move = volley.get(key, fallback);
+					if ((move.get_type() == Variant::INT || move.get_type() == Variant::FLOAT) &&
+							(double)move >= 0 && (double)move <= 100) {
+						return (float)move;
+					}
+					return fallback;
+				};
+				const Variant step = volley.get("launch_step", 0.0);
+				float launch_step = 0;
+				if ((step.get_type() == Variant::INT || step.get_type() == Variant::FLOAT) &&
+						(double)step >= -vx::PROJECTILE_VOLLEY_MAX_LAUNCH_STEP &&
+						(double)step <= vx::PROJECTILE_VOLLEY_MAX_LAUNCH_STEP) {
+					launch_step = (float)step;
+				}
+				u.projectile_volley = {windup, interval, recovery, (int)shots, degrees, random_fan,
+					move_rate("move_percent", 0.0f), launch_step,
+					move_rate("windup_move_percent", -1.0f), move_rate("recovery_move_percent", -1.0f)};
 			}
 		}
 	}
@@ -490,6 +527,13 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 		const double windup = (double)area.get("windup", 0);
 		if (radius > 0 && radius <= 8 && windup > 0 && windup <= 10) {
 			u.area_burst = { radius, windup };
+			const Variant arc = area.get("arc_height", 0.0);
+			if ((arc.get_type() == Variant::INT || arc.get_type() == Variant::FLOAT) &&
+					(double)arc >= 1.0 && (double)arc <= 64.0) {
+				u.area_burst.arc_height = (float)arc;
+				const Variant drop = area.get("arc_drop", false);
+				u.area_burst.arc_drop = drop.get_type() == Variant::BOOL && (bool)drop;
+			}
 		}
 	}
 	const auto read_field = [](const Variant &value) -> vx::GroundFieldDef {
@@ -506,7 +550,20 @@ int BattleNative::add_unit_type(const Dictionary &t) {
 		return {};
 	};
 	if (u.ranged) {
-		u.ground_field = read_field(t.get("ground_field", Variant()));
+		const Variant raw_field = t.get("ground_field", Variant());
+		u.ground_field = read_field(raw_field);
+		if (u.ground_field.duration > 0) {
+			const Dictionary field = raw_field;
+			const Variant orbit_radius = field.get("orbit_radius", 0);
+			const Variant orbit_period = field.get("orbit_period", 0);
+			if ((orbit_radius.get_type() == Variant::INT || orbit_radius.get_type() == Variant::FLOAT) &&
+					(orbit_period.get_type() == Variant::INT || orbit_period.get_type() == Variant::FLOAT) &&
+					(double)orbit_radius >= 0.5 && (double)orbit_radius <= 12 &&
+					(double)orbit_period >= 0.2 && (double)orbit_period <= 10) {
+				u.ground_field.orbit_radius = (float)orbit_radius;
+				u.ground_field.orbit_period = (double)orbit_period;
+			}
+		}
 	}
 	const double impact_delay = (double)t.get("impact_field_delay", 0);
 	if (u.homing.speed > 0 && impact_delay >= 0 && impact_delay <= 10) {
@@ -1004,6 +1061,27 @@ PackedFloat32Array BattleNative::get_area_bursts() const {
 	return circles;
 }
 
+// 発射から着弾までのワールド座標。地面の高低を含めた弧を返す。
+PackedVector3Array BattleNative::get_arc_shots() const {
+	PackedVector3Array result;
+	result.resize(battle.arc_shots().size());
+	int i = 0;
+	for (const vx::ArcShot &shot : battle.arc_shots()) {
+		const float t = float(battle.tick - shot.start_tick) / float(shot.impact_tick - shot.start_tick);
+		const vx::AreaBurstDef &arc = battle.arc_definition(shot);
+		if (arc.arc_drop) {
+			const float z = (float)shot.end_height + arc.arc_height * (1 - t);
+			result.set(i++, Vector3(shot.landing.x, shot.landing.y, z));
+			continue;
+		}
+		const vx::Vec2 pos = shot.origin + (shot.landing - shot.origin) * t;
+		const float z = (float)shot.start_height * (1 - t) + (float)shot.end_height * t
+				+ 4 * arc.arc_height * t * (1 - t);
+		result.set(i++, Vector3(pos.x, pos.y, z));
+	}
+	return result;
+}
+
 // 固定した中心・半径・景観物へのダメージの4つで一件。
 PackedFloat32Array BattleNative::get_area_impacts() const {
 	const auto &impacts = battle.area_impacts();
@@ -1048,7 +1126,7 @@ PackedFloat32Array BattleNative::get_area_burst_pulses() const {
 	return result;
 }
 
-// 設置者、固定した中心、半径、経過秒、設置時間、周期の7つで一件。
+// 設置者、現在の中心、半径、経過秒、設置時間、周期の7つで一件。
 PackedFloat32Array BattleNative::get_ground_fields() const {
 	const auto &fields = battle.ground_fields();
 	PackedFloat32Array result;
@@ -1056,7 +1134,7 @@ PackedFloat32Array BattleNative::get_ground_fields() const {
 	float *out = result.ptrw();
 	int visible = 0;
 	for (const vx::GroundField &field : fields) {
-		if (field.start_tick > battle.tick) continue;
+		if (!battle.ground_field_visible(field)) continue;
 		++visible;
 		*out++ = (float)field.source;
 		*out++ = field.center.x;
@@ -1271,7 +1349,7 @@ PackedInt32Array BattleNative::get_projectile_volley_cast_profiles() const {
 PackedInt32Array BattleNative::get_ground_field_cast_profiles() const {
 	PackedInt32Array out;
 	for (const auto &entry : battle.ground_fields()) {
-		if (entry.start_tick <= battle.tick) out.append(entry.cast_profile);
+		if (battle.ground_field_visible(entry)) out.append(entry.cast_profile);
 	}
 	return out;
 }
@@ -1466,7 +1544,7 @@ bool BattleNative::set_unit_type_on_hit_effect(int type, int def) {
 PackedByteArray BattleNative::get_ground_field_range_ends() const {
 	PackedByteArray result;
 	for (const vx::GroundField &field : battle.ground_fields()) {
-		if (field.start_tick <= battle.tick) result.push_back(field.range_end);
+		if (battle.ground_field_visible(field)) result.push_back(field.range_end);
 	}
 	return result;
 }
@@ -1474,7 +1552,7 @@ PackedByteArray BattleNative::get_ground_field_range_ends() const {
 PackedByteArray BattleNative::get_ground_field_channels() const {
 	PackedByteArray result;
 	for (const vx::GroundField &field : battle.ground_fields()) {
-		if (field.start_tick <= battle.tick) result.push_back(field.in_flight ? 2 : int(field.range_end));
+		if (battle.ground_field_visible(field)) result.push_back(field.in_flight ? 2 : int(field.range_end));
 	}
 	return result;
 }
@@ -1482,7 +1560,7 @@ PackedByteArray BattleNative::get_ground_field_channels() const {
 PackedInt32Array BattleNative::get_ground_field_chain_slots() const {
 	PackedInt32Array result;
 	for (const vx::GroundField &field : battle.ground_fields()) {
-		if (field.start_tick <= battle.tick) result.push_back(field.chain_option);
+		if (battle.ground_field_visible(field)) result.push_back(field.chain_option);
 	}
 	return result;
 }
@@ -1490,7 +1568,7 @@ PackedInt32Array BattleNative::get_ground_field_chain_slots() const {
 PackedInt32Array BattleNative::get_ground_field_slots() const {
 	PackedInt32Array result;
 	for (const vx::GroundField &field : battle.ground_fields()) {
-		if (field.start_tick <= battle.tick) result.push_back(field.option_slot);
+		if (battle.ground_field_visible(field)) result.push_back(field.option_slot);
 	}
 	return result;
 }

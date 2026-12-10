@@ -11,7 +11,7 @@
 namespace vx {
 namespace {
 constexpr uint32_t MAGIC = 0x56584243;
-constexpr uint32_t VERSION = 18;
+constexpr uint32_t VERSION = 27;
 constexpr size_t MAX_BYTES = 128 * 1024 * 1024;
 constexpr size_t MAX_ITEMS = 2048 * 2048;
 
@@ -83,7 +83,22 @@ struct BattleCheckpoint {
 	template <class A> static void record(A &io, const HomingShot &v) { record_homing(io, v); }
 	template <class A> static void record(A &io, HomingShot &v) { record_homing(io, v); }
 	CHECKPOINT_RECORD(PiercingDef, v.speed, v.distance, v.max_hits)
-	CHECKPOINT_CAST_RECORD(PiercingShot, v.source, v.launched, v.origin, v.direction, v.traveled, v.hit_count, v.hit_ids)
+	template <class A, class T> static void record_piercing(A &io, T &v) {
+		io(v.source, v.launched, v.origin, v.direction, v.traveled, v.hit_count, v.hit_ids);
+		if (io.version >= 15) io(v.cast_profile);
+		if (io.version < 26) return;
+		bool rehit = bool(v.hit_distances);
+		io(rehit);
+		if (!io.valid || !rehit) return;
+		if (v.hit_count < 0 || v.hit_count > PIERCING_SHOT_MAX_HITS) {
+			io.valid = false;
+			return;
+		}
+		if constexpr (!std::is_const_v<T>) v.hit_distances = std::make_unique<std::array<double, PIERCING_SHOT_MAX_HITS>>();
+		for (int i = 0; i < v.hit_count; ++i) io((*v.hit_distances)[i]);
+	}
+	template <class A> static void record(A &io, const PiercingShot &v) { record_piercing(io, v); }
+	template <class A> static void record(A &io, PiercingShot &v) { record_piercing(io, v); }
 	CHECKPOINT_RECORD(InstantBeamDef, v.width, v.forward, v.side)
 	CHECKPOINT_RECORD(RicochetDef, v.speed, v.distance, v.max_bounces)
 	CHECKPOINT_CAST_RECORD(RicochetShot, v.source, v.launched, v.bounces_left, v.x, v.y, v.distance_left, v.direction)
@@ -98,6 +113,8 @@ struct BattleCheckpoint {
 	template <class A> static void record(A &io, const ProjectileVolley &v) { record_volley(io, v); }
 	template <class A> static void record(A &io, ProjectileVolley &v) { record_volley(io, v); }
 	CHECKPOINT_RECORD(AreaBurstDef, v.radius, v.windup, v.pulse_count, v.pulse_interval)
+	CHECKPOINT_RECORD(ArcShot, v.source, v.type, v.start_tick, v.impact_tick, v.origin, v.landing,
+			v.start_height, v.end_height)
 	template <class A, class T> static void record_field_def(A &io, T &v) {
 		io(v.radius, v.duration, v.interval, v.atk_factor);
 		if (io.version >= 12) io(v.next_profile);
@@ -119,6 +136,7 @@ struct BattleCheckpoint {
 		if (io.version >= 11) io(v.chain_option);
 		if (io.version >= 12) io(v.followup_power);
 		if (io.version >= 15) io(v.cast_profile);
+		if (io.version >= 25) io(v.def.orbit_radius, v.def.orbit_period);
 	}
 	template <class A> static void record(A &io, const GroundField &v) { record_ground_field(io, v); }
 	template <class A> static void record(A &io, GroundField &v) { record_ground_field(io, v); }
@@ -138,6 +156,15 @@ struct BattleCheckpoint {
 		if (io.version >= 9) io(v.terminal_children);
 		if (io.version >= 10) io(v.mixed_homing);
 		if (io.version >= 11) io(v.homing_child_next_profile, v.chain_profiles, v.chain_options);
+		if (io.version >= 19) io(v.projectile_volley.fan_degrees);
+		if (io.version >= 20) io(v.projectile_volley.fan_random);
+		if (io.version >= 21) io(v.projectile_volley.move_percent);
+		if (io.version >= 22) io(v.projectile_volley.launch_step);
+		if (io.version >= 23) io(v.area_burst.arc_height);
+		if (io.version >= 24) io(v.area_burst.arc_drop);
+		if (io.version >= 25) io(v.ground_field.orbit_radius, v.ground_field.orbit_period);
+		if (io.version >= 26) io(v.piercing.rehit_distance);
+		if (io.version >= 27) io(v.projectile_volley.windup_move_percent, v.projectile_volley.recovery_move_percent);
 	}
 	template <class A> static void record(A &io, const UnitType &v) { record_unit_type(io, v); }
 	template <class A> static void record(A &io, UnitType &v) { record_unit_type(io, v); }
@@ -190,6 +217,7 @@ struct BattleCheckpoint {
 				b.pending_area_bursts, b.pending_summons);
 		if (io.version >= 13) io(b.deadline_override);
 		if (io.version >= 16) io(b.defeated_skills_enabled);
+		if (io.version >= 23) io(b.arcs);
 	}
 
 	struct Writer {
@@ -316,6 +344,12 @@ struct BattleCheckpoint {
 				&& field.atk_factor >= 0.05f && field.atk_factor <= 10.0f;
 	}
 
+	static bool valid_orbit(const GroundFieldDef &field) {
+		return (field.orbit_radius == 0 && field.orbit_period == 0) ||
+				(field.orbit_radius >= 0.5f && field.orbit_radius <= 12.0f &&
+						field.orbit_period >= 0.2 && field.orbit_period <= 10.0 && valid_impact_field(field));
+	}
+
 	static bool validate(const Battle &b) {
 		if (b.W < 1 || b.H < 1 || b.W > 2048 || b.H > 2048
 				|| b.tick < 0 || b.tick > std::numeric_limits<int>::max() - 10000
@@ -357,6 +391,9 @@ struct BattleCheckpoint {
 		for (const auto &cell : b.terrain_cells) {
 			if (!optional_index(cell.ground, kinds) || !optional_index(cell.cover, kinds)) return false;
 		}
+		auto valid_move_override = [](float percent) {
+			return percent == -1.0f || (percent >= 0.0f && percent <= 100.0f);
+		};
 		for (const UnitType &type : b.types) {
 			if (!index(type.mt, b.extra.size() + 2)
 					|| !optional_index(type.summon_wave.unit_type, b.types.size())
@@ -376,6 +413,26 @@ struct BattleCheckpoint {
 					|| type.impact_field_delay < 0 || type.impact_field_delay > 10
 					|| (type.impact_field.radius != 0 && (type.homing.speed <= 0 || !valid_impact_field(type.impact_field)))
 					|| type.projectile_volley.count < 0 || type.projectile_volley.count > PROJECTILE_VOLLEY_MAX_SHOTS
+					|| !std::isfinite(type.projectile_volley.fan_degrees) || type.projectile_volley.fan_degrees < 0
+					|| type.projectile_volley.fan_degrees > PROJECTILE_VOLLEY_MAX_FAN_DEGREES
+					|| !std::isfinite(type.projectile_volley.move_percent) || type.projectile_volley.move_percent < 0
+					|| type.projectile_volley.move_percent > 100
+					|| !valid_move_override(type.projectile_volley.windup_move_percent)
+					|| !valid_move_override(type.projectile_volley.recovery_move_percent)
+					|| !std::isfinite(type.projectile_volley.launch_step)
+					|| std::abs(type.projectile_volley.launch_step) > PROJECTILE_VOLLEY_MAX_LAUNCH_STEP
+					|| (type.projectile_volley.fan_random && type.projectile_volley.fan_degrees == 0)
+					|| (type.projectile_volley.fan_degrees > 0 && (type.homing.speed > 0
+					|| (type.piercing.speed <= 0 && type.ricochet.speed <= 0)))
+					|| !valid_orbit(type.ground_field) || (type.ground_field.is_orbiting() && !type.ranged)
+					|| type.area_burst.arc_height < 0 || type.area_burst.arc_height > 64
+					|| (type.area_burst.arc_drop && type.area_burst.arc_height < 1)
+					|| (type.area_burst.arc_height > 0 && (type.area_burst.arc_height < 1
+							|| type.area_burst.windup <= 0 || type.area_burst.windup > 10 || type.area_burst.pulse_count != 1
+							|| type.area_burst.radius <= 0 || type.area_burst.radius > 8))
+					|| (type.piercing.rehit_distance != 0 && (!type.ranged || type.piercing.rehit_distance < 0.05
+							|| type.piercing.rehit_distance > 20 || type.piercing.speed < 0.1f || type.piercing.speed > 120
+							|| type.piercing.distance < 0.1f || type.piercing.distance > 120))
 					|| type.piercing.max_hits < 1 || type.piercing.max_hits > PIERCING_SHOT_MAX_HITS
 					|| type.chain.max_hops < 0 || type.chain.max_hops > CHAIN_SHOT_MAX_HOPS) return false;
 		}
@@ -478,6 +535,15 @@ struct BattleCheckpoint {
 			}
 			if (sq.withdrawn && (sq.alive || sq.team > 1 || !evacuated)) return false;
 		}
+		for (const ArcShot &shot : b.arcs) {
+			if (!index(shot.source, nu) || !index(shot.type, b.types.size()) || shot.start_tick < 1
+					|| shot.start_tick > b.tick || shot.impact_tick <= b.tick
+					|| shot.impact_tick - shot.start_tick > 10 * b.rules.tick_rate
+					|| !b.in_map(shot.origin) || !b.in_map(shot.landing)
+					|| b.types[shot.type].area_burst.arc_height <= 0) return false;
+			if (b.types[shot.type].area_burst.arc_drop && (shot.origin.x != shot.landing.x
+					|| shot.origin.y != shot.landing.y || shot.start_height != shot.end_height)) return false;
+		}
 		int child_shots = 0;
 		for (const HomingShot &shot : b.shots) {
 			if (!index(shot.source, nu) || !index(shot.target, nu) || !optional_index(shot.child_type, b.types.size())
@@ -498,6 +564,22 @@ struct BattleCheckpoint {
 		}
 		for (const PiercingShot &shot : b.piercings) {
 			if (!index(shot.source, nu) || !optional_index(shot.cast_profile, b.types.size()) || shot.hit_count < 0 || shot.hit_count > PIERCING_SHOT_MAX_HITS) return false;
+			const PiercingDef *def = shot.cast_profile >= 0 ? &b.types[shot.cast_profile].piercing : nullptr;
+			const bool repeated = def && def->rehit_distance > 0;
+			if (repeated != bool(shot.hit_distances)) return false;
+			if (!repeated) continue;
+			if (shot.hit_count >= def->max_hits || shot.traveled < 0 || shot.traveled >= def->distance
+					|| shot.launched < 1 || shot.launched > b.tick || !b.in_map(shot.origin)) return false;
+			const auto &distances = *shot.hit_distances;
+			for (int i = 0; i < shot.hit_count; ++i) {
+				if (!index(shot.hit_ids[i], nu) || shot.hit_ids[i] == shot.source || distances[i] < 0
+						|| distances[i] > shot.traveled || (i > 0 && distances[i] < distances[i - 1])) return false;
+				for (int earlier = i - 1; earlier >= 0; --earlier) {
+					if (shot.hit_ids[earlier] != shot.hit_ids[i]) continue;
+					if (distances[i] < distances[earlier] + def->rehit_distance) return false;
+					break;
+				}
+			}
 		}
 		for (const RicochetShot &shot : b.ricochets) {
 			if (!index(shot.source, nu) || !optional_index(shot.cast_profile, b.types.size()) || shot.bounces_left < 0 || shot.bounces_left > RICOCHET_SHOT_MAX_BOUNCES) return false;
@@ -510,6 +592,12 @@ struct BattleCheckpoint {
 		for (const GroundField &field : b.fields) {
 			if (!index(field.source, nu) || !optional_index(field.cast_profile, b.types.size()) || field.def.interval <= 0.0 || field.def.duration <= 0.0
 					|| field.pulse_index < 0 || field.expire_tick < field.start_tick
+					|| !valid_orbit(field.def)
+					|| (field.def.is_orbiting() && (field.cast_profile < 0 || field.option_slot != -1 || field.chain_option != -1
+							|| field.effect_override != GROUND_FIELD_SOURCE_EFFECT || field.start_tick < 1 || field.start_tick > b.tick
+							|| field.expire_tick <= b.tick || field.next_tick <= b.tick
+							|| field.center.x < -field.def.orbit_radius || field.center.x > b.W + field.def.orbit_radius
+							|| field.center.y < -field.def.orbit_radius || field.center.y > b.H + field.def.orbit_radius))
 					|| (field.range_end && field.in_flight)
 					|| ((field.range_end || field.in_flight) && field.effect_override == GROUND_FIELD_SOURCE_EFFECT)) return false;
 			const UnitType &type = b.types[field.cast_profile < 0 ? b.units[field.source].type : field.cast_profile];
@@ -534,7 +622,8 @@ struct BattleCheckpoint {
 						type.field_groups[channel].options[field.option_slot].def :
 						(field.effect_override == GROUND_FIELD_SOURCE_EFFECT ? type.ground_field :
 						(channel == 2 ? type.flight_field : (channel == 1 ? type.range_end_field : type.impact_field)));
-				if ((definition.next_profile >= 0 || field.def.next_profile >= 0) &&
+				if (field.def.orbit_radius != definition.orbit_radius || field.def.orbit_period != definition.orbit_period) return false;
+				if ((definition.next_profile >= 0 || field.def.next_profile >= 0 || field.def.is_orbiting()) &&
 						(field.def.next_profile != definition.next_profile || field.def.radius != definition.radius ||
 						field.def.interval != definition.interval || field.def.duration != definition.duration ||
 						field.def.atk_factor != definition.atk_factor || field.followup_power != 1)) return false;
@@ -607,6 +696,33 @@ std::vector<uint8_t> Battle::capture_checkpoint() const {
 	if (defeated_skills_enabled) writer.version = 16;
 	if (std::any_of(squads.begin(), squads.end(), [](const Squad &sq) { return sq.withdrawn; })) writer.version = 17;
 	if (std::any_of(squads.begin(), squads.end(), [](const Squad &sq) { return sq.follow_target >= 0; })) writer.version = 18;
+	for (const UnitType &type : types) {
+		if (type.projectile_volley.launch_step != 0) {
+			writer.version = 22;
+			break;
+		}
+		if (type.projectile_volley.move_percent > 0) writer.version = 21;
+		else if (type.projectile_volley.fan_random) writer.version = std::max(writer.version, uint32_t(20));
+		else if (type.projectile_volley.fan_degrees > 0) writer.version = std::max(writer.version, uint32_t(19));
+	}
+	for (const UnitType &type : types) {
+		if (type.area_burst.arc_drop) {
+			writer.version = 24;
+			break;
+		}
+		if (type.area_burst.arc_height > 0) writer.version = 23;
+	}
+	if (std::any_of(types.begin(), types.end(), [](const UnitType &type) { return type.ground_field.is_orbiting(); })) {
+		writer.version = 25;
+	}
+	if (std::any_of(types.begin(), types.end(), [](const UnitType &type) { return type.piercing.rehit_distance > 0; })) {
+		writer.version = 26;
+	}
+	if (std::any_of(types.begin(), types.end(), [](const UnitType &type) {
+			return type.projectile_volley.windup_move_percent >= 0 || type.projectile_volley.recovery_move_percent >= 0;
+		})) {
+		writer.version = 27;
+	}
 	writer(MAGIC, writer.version);
 	BattleCheckpoint::fields(writer, *this);
 	if (!writer.valid) return {};
@@ -628,7 +744,12 @@ bool Battle::restore_checkpoint(const uint8_t *data, size_t size) {
 	reader.version = version;
 	Battle candidate;
 	BattleCheckpoint::fields(reader, candidate);
-	if (!reader.valid || reader.remaining != 0 || !BattleCheckpoint::validate(candidate)) return false;
+	if (!reader.valid || reader.remaining != 0) return false;
+	// 旧版では攻撃を中止して経路を消した後も、通過した点の番号が残っていた。
+	for (Squad &sq : candidate.squads) {
+		if (sq.order == ORDER_NONE && sq.path.empty() && sq.path_i > 0) sq.path_i = 0;
+	}
+	if (!BattleCheckpoint::validate(candidate)) return false;
 	if (W > 0) {
 		BattleCheckpoint::Writer before, after;
 		before(W, H, rules, types, effect_defs, terrain_kinds);
