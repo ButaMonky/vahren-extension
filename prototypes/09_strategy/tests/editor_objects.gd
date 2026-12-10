@@ -53,7 +53,8 @@ func _initialize() -> void:
 	var ai: int = ed._tool_numbers.tool_assets
 	ed._select_tool(ai)
 	var at = ed.tools[ai]
-	at.world = "テスト用"
+	var test_world := "__objects_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	at.world = test_world
 	at._import_objects(PackedStringArray([ProjectSettings.globalize_path("res://assets/deco/rock.png")]))
 	print("取り込んだ物が使える：", "はい" if ed.map.object_defs.has("rock") else "いいえ")
 	# 画面
@@ -68,8 +69,8 @@ func _initialize() -> void:
 		await process_frame
 	root.get_viewport().get_texture().get_image().save_png("user://editor_objects.png")
 	# テスト用の世界を片付ける
-	var d := ProjectSettings.globalize_path("res://library/テスト用")
-	for f in ["library.json", "atlas.png"]:
-		DirAccess.remove_absolute(d + "/" + f)
+	var d := ProjectSettings.globalize_path("res://library".path_join(test_world))
+	for f in DirAccess.get_files_at(d):
+		DirAccess.remove_absolute(d.path_join(f))
 	DirAccess.remove_absolute(d)
 	quit()

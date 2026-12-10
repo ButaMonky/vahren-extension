@@ -1,2 +1,51 @@
+# 改行のきまり（#487）。Windows の PC と作業用の環境で同じ中身になるよう、文字のファイルは LF にそろえる。
+# 説明と手順は docs/git-line-endings.md。
+
 # パッチ（差分）のファイルは改行を変えない（git apply で当てるため）
 *.diff -text
+
+# Godot のファイル（Godot は Windows でも LF で書く。.import・.uid の揺れを止める）
+*.gd            text eol=lf
+*.gdshader      text eol=lf
+*.gdshaderinc   text eol=lf
+*.tscn          text eol=lf
+*.tres          text eol=lf
+*.godot         text eol=lf
+*.import        text eol=lf
+*.uid           text eol=lf
+*.gdextension   text eol=lf
+*.cfg           text eol=lf
+
+# データ・文書・コード
+*.json          text eol=lf
+*.md            text eol=lf
+*.txt           text eol=lf
+*.py            text eol=lf
+*.sh            text eol=lf
+*.c             text eol=lf
+*.h             text eol=lf
+*.cpp           text eol=lf
+*.svg           text eol=lf
+*.html          text eol=lf
+.gitignore      text eol=lf
+.gitattributes  text eol=lf
+
+# Windows でしか使わないもの（今の改行のまま、git が変えない）
+*.bat           -text
+*.ps1           text
+
+# 絵・音・組み立て済みのもの（中身をいじらない）
+*.png           binary
+*.jpg           binary
+*.jpeg          binary
+*.webp          binary
+*.wav           binary
+*.ogg           binary
+*.mp3           binary
+*.ttf           binary
+*.otf           binary
+*.dll           binary
+*.so            binary
+*.dylib         binary
+*.zip           binary
+*.efkefc        binary

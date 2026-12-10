@@ -78,6 +78,7 @@ func _run() -> void:
 	_check(preview.call("arc_frame").impacts.is_empty(), "翌刻みには着弾判定を繰り返さない")
 	seek.value = 0.2
 	_check(preview.call("arc_frame") == descending, "前のコマに戻すと落下中の弾を再現する")
+	await _check_caster_defeat_preview(dialog, preview, seek, flight, skill)
 	var author_persons: Array = editor.doc.data.persons
 	var pilot_index := author_persons.find_custom(func(person): return person.id == "pilot")
 	var assign := dialog.find_child("SkillAssignmentPerson", true, false) as OptionButton
@@ -125,6 +126,7 @@ func _drop_battle(skill: Dictionary) -> void:
 	stage.squads[0].leader_skill = skill
 	stage.squads[0].hold = true
 	stage.squads[1].hold = true
+	_add_arc_test_reserve(stage)
 	var bridge := root.get_node("Bridge")
 	bridge.battle_request = {"stage": stage}
 	if not _check(change_scene_to_file("res://scenes/main.tscn") == OK, "持ち出した落下弾で通常戦闘へ出撃"):
@@ -146,6 +148,8 @@ func _drop_battle(skill: Dictionary) -> void:
 	var checkpoint := PackedByteArray()
 	var saved_shots := PackedVector3Array()
 	var launch_tick := -1
+	var saved_tick := -1
+	var defeat_tick := -1
 	var impact_at := -1
 	var damage := PackedFloat32Array()
 	var start_hp: PackedFloat32Array = sim.native.get_hp()
@@ -161,6 +165,9 @@ func _drop_battle(skill: Dictionary) -> void:
 			if launch_tick < 0:
 				launch_tick = sim.tick
 				launch = shots[0]
+				defeat_tick = _defeat_arc_test_caster(sim)
+			if saved_tick < 0 and sim.tick >= defeat_tick:
+				saved_tick = sim.tick
 				saved_shots = shots
 				checkpoint = sim.capture_checkpoint()
 			var current := shots[0]
@@ -175,10 +182,12 @@ func _drop_battle(skill: Dictionary) -> void:
 			break
 	_check(rendered and vertical and launch_tick >= 0 and impact_at - launch_tick == 12
 		and not damage.is_empty() and damage[1] < start_hp[1], "通常戦闘でも真下へ等速で落ち、12刻みで命中する")
-	if _check(not checkpoint.is_empty() and sim.restore_checkpoint(checkpoint) and sim.tick == launch_tick
+	_check(defeat_tick >= 0 and saved_tick >= defeat_tick and sim.native.get_alive()[0] == 0
+		and sim.winner == -1, "通常戦闘で術者が戦闘不能になっても落下が続く")
+	if _check(not checkpoint.is_empty() and sim.restore_checkpoint(checkpoint) and sim.tick == saved_tick
 			and sim.native.get_arc_shots() == saved_shots, "途中保存から落下弾を同じ位置に戻す"):
 		var landings := 0
-		for step in range(launch_tick, impact_at + 1):
+		for step in range(saved_tick, impact_at + 1):
 			sim.step()
 			landings += sim.native.get_area_impacts().size() / 4
 		_check(landings == 1 and sim.native.get_hp() == damage, "戦闘を再開しても着弾と命中を一度だけ適用する")

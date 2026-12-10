@@ -36,8 +36,8 @@ func _run() -> void:
 	var filter := dialog.find_child("StrategyProjectFilter", true, false) as OptionButton
 	var note := dialog.find_child("StrategyProjectSummary", true, false) as Label
 	_check(note.text.contains("誤り 2・注意 1"), "見出しに誤りと注意の件数を出す")
-	_check(list.item_count == 3 and list.get_item_text(0).begins_with("［誤り］拠点「水路」")
-		and list.get_item_text(2).begins_with("［注意］演出："), "各行に重さと種類を出す（文が種類で始まるなら重ねない）")
+	_check(list.item_count == 3 and list.get_item_text(0).begins_with("● ［誤り］拠点「水路」")
+		and list.get_item_text(2).begins_with("▲ ［注意］演出："), "各行に重さと種類を出す（文が種類で始まるなら重ねない）")
 	_check(list.get_item_custom_fg_color(0) != list.get_item_custom_fg_color(2), "誤りと注意で色を変える")
 	filter.select(2)
 	filter.item_selected.emit(2)

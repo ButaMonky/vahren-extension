@@ -6,14 +6,18 @@ signal close_requested
 signal battle_map_requested(base_id: String)
 
 const Flow := preload("scenario_event.gd")
+const DialogueShot := preload("scenario_dialogue_shot.gd")
 # 行き先を「next」1つだけ持つ場面。選んでいる場面の次に新しい場面を差し込める。
 const SINGLE_NEXT_KINDS := ["shot", "dialogue", "lua_effect"]
 const Player := preload("scenario_event_view.gd")
 const Shot := preload("cutscene_editor.gd")
+const Canvas := preload("cutscene_canvas.gd")
+const MotionRig := preload("res://scripts/motion_rig.gd")
 const Composition := preload("cutscene_composition.gd")
 const Cuts := preload("cutscene_sample.gd")
 const StrategyCore := preload("core.gd")
 const StrategyData := preload("strategy_data.gd")
+const WorldMapPreview := preload("scenario_world_map_preview.gd")
 const Authoring := preload("scenario_authoring.gd")
 const Equipment := preload("scenario_equipment.gd")
 const Loader := preload("../data_loader.gd")
@@ -61,6 +65,8 @@ var scenario := {}
 var edit_state := EditState.new()
 var event_index := -1
 var node_index := -1
+var _dialogue_index := 0
+var _voice_preview: AudioStreamPlayer
 var _events: OptionButton
 var _nodes: ItemList
 var _new_kind: OptionButton
@@ -117,7 +123,10 @@ func _ready() -> void:
 	_preview_faction.item_selected.connect(func(_index: int):
 		var result := _fields.find_child("ScenarioConditionResult", true, false) as Label
 		if result != null:
-			result.text = "")
+			result.text = ""
+		var trigger_result := _fields.find_child("ScenarioEventTriggerResult", true, false) as Label
+		if trigger_result != null:
+			trigger_result.text = "")
 	for faction: Dictionary in scenario.get("factions", []):
 		if not faction.get("neutral", false) and not faction.get("dormant", false):
 			_preview_faction.add_item(faction.get("name", faction.id))
@@ -197,6 +206,7 @@ func select_event(i: int, scene := 0) -> void:
 
 
 func select_node(i: int) -> void:
+	_dialogue_index = 0
 	var nodes: Array = _event().get("nodes", [])
 	node_index = i if i >= 0 and i < nodes.size() else -1
 	_play_scene_button.disabled = node_index < 0
@@ -205,6 +215,17 @@ func select_node(i: int) -> void:
 	_fill_node_list()
 	_rebuild()
 
+
+func focus_dialogue_line(index: int) -> void:
+	if _node().get("kind") == "dialogue" and index >= 0 and index < Flow.dialogue_lines(_node()).size():
+		_dialogue_index = index
+		_rebuild()
+
+
+func _stop_dialogue_voice() -> void:
+	if _voice_preview != null:
+		_voice_preview.stop()
+		_voice_preview.stream = null
 
 # 場面の一覧を作り直す。最初の場面からたどれない場面には印を付ける（#854）。
 func _fill_node_list() -> void:
@@ -394,6 +415,7 @@ func _new_id(prefix: String, values: Array) -> String:
 
 
 func _rebuild() -> void:
+	_stop_dialogue_voice()
 	for c in _fields.get_children():
 		_fields.remove_child(c)
 		c.queue_free()
@@ -408,6 +430,7 @@ func _rebuild() -> void:
 	_text("イベント名", event.get("name", event.id), func(t: String):
 		event.name = t
 		_events.set_item_text(event_index, t))
+	_automatic_event_editor(event)
 	var start_options := _node_options()
 	_picker("最初の場面", start_options, event.start, func(id: String): event.start = id)
 	var chapters := {"": "なし"}
@@ -443,8 +466,8 @@ func _rebuild() -> void:
 			_shot.show()
 			_shot.edit_shot(n.shot, scenario, event.id, n.id)
 		"dialogue":
-			_text("話し手", n.get("speaker", ""), func(t: String): n.speaker = t)
-			_multiline("会話", n.text, func(t: String): n.text = t)
+			_dialogue_editor(n)
+			_button(_fields, "会話を演出に複製…", _offer_dialogue_shot.bind(n))
 			_link(n, "クリック後", "next")
 		"choice":
 			_multiline("質問", n.text, func(t: String): n.text = t)
@@ -486,6 +509,223 @@ func _rebuild() -> void:
 			_picker("この結末の次章", endings, n.get("next_event"), _set_ending_chapter.bind(n)).name = &"EndingNextEvent"
 
 
+# 一場面の台詞を順に置き、選んだ一行だけを編集する。
+func _dialogue_editor(node: Dictionary) -> void:
+	var lines := Flow.dialogue_lines(node)
+	_dialogue_index = clampi(_dialogue_index, 0, lines.size() - 1)
+	var line: Dictionary = lines[_dialogue_index]
+	var toolbar := HBoxContainer.new()
+	_fields.add_child(toolbar)
+	var order := OptionButton.new()
+	order.name = &"ScenarioDialogueRows"
+	order.fit_to_longest_item = false
+	order.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	order.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for i in lines.size():
+		order.add_item(_dialogue_row_name(lines[i], i))
+		order.set_item_tooltip(i, String(lines[i].text))
+	order.select(_dialogue_index)
+	order.item_selected.connect(func(i: int):
+		_dialogue_index = i
+		_rebuild())
+	toolbar.add_child(order)
+	_button(toolbar, "上へ", _move_dialogue_line.bind(lines, -1)).disabled = _dialogue_index == 0
+	_button(toolbar, "下へ", _move_dialogue_line.bind(lines, 1)).disabled = _dialogue_index == lines.size() - 1
+	var people := {"": "自由に名前を入力"}
+	for person: Dictionary in scenario.get("persons", []):
+		people[person.id] = "%s（%s）" % [person.get("name", person.id), person.id]
+	var selected := String(line.get("person", ""))
+	if not people.has(selected):
+		people[selected] = "見つからない人材（%s）" % selected
+	var pick := _picker("話し手の選び方", people, selected, func(id: String):
+		if id != line.get("person", ""):
+			line.erase("expression")
+		if id.is_empty():
+			line.erase("person")
+		else:
+			line.person = id
+			var person := Flow.dialogue_person(line, scenario)
+			if person.has("name"):
+				line.speaker = person.name
+		node.lines = lines
+		_rebuild())
+	pick.name = &"ScenarioDialoguePerson"
+	pick.fit_to_longest_item = false
+	pick.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var person_ids := people.keys()
+	for i in person_ids.size():
+		pick.set_item_metadata(i, person_ids[i])
+	if selected.is_empty():
+		_text("話し手", line.get("speaker", ""), func(value: String):
+			line.speaker = value
+			order.set_item_text(_dialogue_index, _dialogue_row_name(line, _dialogue_index))
+			if not node.has("lines"):
+				node.speaker = value).name = &"ScenarioDialogueFreeName"
+	_dialogue_portrait(line)
+	_multiline("会話", line.text, func(value: String):
+		line.text = value
+		order.set_item_tooltip(_dialogue_index, value)
+		if not node.has("lines"):
+			node.text = value).name = &"ScenarioDialogueLineText"
+	_dialogue_voice_editor(node, lines, line)
+	var actions := HBoxContainer.new()
+	_fields.add_child(actions)
+	_button(actions, "台詞を足す", func():
+		lines.append({"speaker": "", "text": ""})
+		node.lines = lines
+		_dialogue_index = lines.size() - 1
+		_rebuild()
+		_changed()
+		_fields.find_child("ScenarioDialogueLineText", true, false).grab_focus())
+	_button(actions, "この台詞を外す", func():
+		lines.remove_at(_dialogue_index)
+		_rebuild()
+		_changed()).disabled = lines.size() <= 1
+
+
+# 同じ台詞を演出の編集に持ち込めるよう、新しい場面として複製する。
+func _offer_dialogue_shot(node: Dictionary) -> void:
+	var dialog := AcceptDialog.new()
+	dialog.title = "会話を演出に複製"
+	dialog.transient = true
+	dialog.exclusive = true
+	dialog.dialog_text = "字幕・立ち絵・音声を編集できる演出を作ります。再生に使うには、前の場面か「最初の場面」からその演出を選んでください。"
+	dialog.ok_button_text = "閉じる"
+	dialog.add_button("顔の絵で複製", true, "face")
+	dialog.add_button("骨の立ち絵で複製", true, "rig")
+	dialog.custom_action.connect(func(choice: String):
+		dialog.hide()
+		dialog.queue_free()
+		_copy_dialogue_shot(node, choice == "rig"))
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered(Vector2i(660, 0))
+
+
+func _copy_dialogue_shot(node: Dictionary, prefer_rig: bool) -> void:
+	var shot := DialogueShot.from_dialogue(node, scenario, prefer_rig)
+	if shot.is_empty():
+		_status.text = "この会話を演出に複製できません。台詞の数、長さ、参照素材を確認してください。"
+		return
+	var event := _event()
+	var insert_at := node_index + 1
+	var variant := "骨優先" if prefer_rig else "顔の絵"
+	var copy := {"id": _new_id("shot", event.nodes), "kind": "shot", "shot": shot,
+		"title": "%s（演出・%s）" % [node.get("title", node.id), variant], "next": node.next}
+	event.nodes.insert(insert_at, copy)
+	select_node(insert_at)
+	_changed()
+	_status.text = "演出に複製しました。再生に使うには前の場面からこの演出へつないでください。"
+
+
+# 音声の参照は台詞と一緒に保存し、選んだ行だけを試聴できる。
+func _dialogue_voice_editor(node: Dictionary, lines: Array, line: Dictionary) -> void:
+	var row := HBoxContainer.new()
+	_fields.add_child(row)
+	_label(row, "音声")
+	var source := String(line.get("voice", ""))
+	var file := _label(row, "未設定" if source.is_empty() else source.get_file())
+	file.name = &"ScenarioDialogueVoiceFile"
+	file.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	file.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	file.tooltip_text = source
+	_button(row, "音声を選ぶ…", _choose_dialogue_voice.bind(node, lines, line))
+	_button(row, "試聴", _listen_dialogue_voice.bind(source)).disabled = source.is_empty()
+	_button(row, "解除", func():
+		line.erase("voice")
+		_rebuild()
+		_changed()).disabled = source.is_empty()
+
+
+func _choose_dialogue_voice(node: Dictionary, lines: Array, line: Dictionary) -> void:
+	var dialog := FileDialog.new()
+	dialog.title = "台詞の音声を選ぶ"
+	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.filters = PackedStringArray(["*.wav, *.ogg, *.mp3 ; 音声"])
+	var source := String(line.get("voice", ""))
+	dialog.current_dir = ProjectSettings.globalize_path("res://library/") if source.is_empty() \
+		else ProjectSettings.globalize_path(MotionRig.image_path(Canvas.SOURCE_BASE, source)).get_base_dir()
+	dialog.file_selected.connect(func(path: String):
+		dialog.queue_free()
+		var problem := Authoring.Assets.new().replacement_problem("audio", path)
+		if not problem.is_empty():
+			_status.text = problem
+			return
+		line.voice = ProjectSettings.localize_path(path)
+		node.lines = lines
+		_rebuild()
+		_changed())
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered_ratio(0.65)
+
+
+func _listen_dialogue_voice(source: String) -> void:
+	if _voice_preview != null and _voice_preview.playing:
+		_voice_preview.stop()
+		_voice_preview.stream = null
+		return
+	var sample := Player.load_dialogue_voice(source)
+	if sample == null:
+		_status.text = "この音声を開けません。音声を選び直してください。"
+		return
+	if _voice_preview == null:
+		_voice_preview = AudioStreamPlayer.new()
+		_voice_preview.name = &"ScenarioDialogueVoicePreview"
+		add_child(_voice_preview)
+	_voice_preview.stream = sample
+	_voice_preview.play()
+
+
+# 台詞から人材の顔を参照するので、配布作品にも同じ素材を一つだけ入れる。
+func _dialogue_portrait(line: Dictionary) -> void:
+	var person := Flow.dialogue_person(line, scenario)
+	var portraits: Dictionary = person.get("portraits", {})
+	if portraits.is_empty():
+		return
+	var options := {"": "基本"}
+	var names := portraits.keys()
+	names.sort()
+	for key: String in names:
+		if key != "default":
+			options[key] = key
+	var current := String(line.get("expression", ""))
+	if not options.has(current):
+		options[current] = "%s（未登録）" % current
+	if options.size() > 1:
+		_picker("表情", options, current, func(key: String):
+			if key.is_empty():
+				line.erase("expression")
+			else:
+				line.expression = key).name = &"ScenarioDialogueExpression"
+	_picker("顔の位置", {"left": "左", "right": "右"}, line.get("portrait_side", "left"), func(side: String):
+		if side == "left":
+			line.erase("portrait_side")
+		else:
+			line.portrait_side = side).name = &"ScenarioDialoguePortraitSide"
+
+
+func _dialogue_row_name(line: Dictionary, index: int) -> String:
+	var person := Flow.dialogue_person(line, scenario)
+	var speaker := String(person.get("name", line.get("speaker", ""))).strip_edges()
+	if speaker.is_empty():
+		return "台詞 %d" % (index + 1)
+	var short_name := speaker.left(13) + ("…" if speaker.length() > 13 else "")
+	return "%d　%s" % [index + 1, short_name]
+
+
+func _move_dialogue_line(lines: Array, offset: int) -> void:
+	var destination := _dialogue_index + offset
+	var line: Dictionary = lines[_dialogue_index]
+	lines.remove_at(_dialogue_index)
+	lines.insert(destination, line)
+	_dialogue_index = destination
+	_rebuild()
+	_changed()
+
+
 # 出撃先をIDで選び、その拠点の戦場を戦略地図側で設定する。
 func _battle_destination(node: Dictionary) -> void:
 	var options := {}
@@ -511,6 +751,14 @@ func _battle_destination(node: Dictionary) -> void:
 
 # 変更の記述と次の場面を設定する。実データには通常プレイで適用する。
 func _effect_editor(node: Dictionary) -> void:
+	var actions := HBoxContainer.new()
+	_fields.add_child(actions)
+	var pick := Button.new()
+	pick.text = "地図からIDを選ぶ…"
+	actions.add_child(pick)
+	pick.name = &"ScenarioWorldPick"
+	var try_change := _button(actions, "この変更を下見", _play.bind(true))
+	try_change.name = &"ScenarioWorldTry"
 	_label(_fields, "開通　open_road('拠点ID', '拠点ID')")
 	_label(_fields, "道の新設　add_road('拠点ID', '拠点ID')")
 	_label(_fields, "守備敗北時の撤退優先先　set_retreat_route('出発元ID', '撤退先ID', true / false)")
@@ -529,11 +777,144 @@ func _effect_editor(node: Dictionary) -> void:
 	edit.gutters_draw_line_numbers = true
 	edit.text = node.lua
 	_fields.add_child(edit)
+	pick.pressed.connect(_pick_world_reference.bind(edit))
 	edit.text_changed.connect(func():
 		node.lua = edit.text
 		_changed())
 	preload("res://scripts/strategy/lua_author_reference.gd").add_source_button(_fields, edit, "world")
 	_link(node, "変更した後", "next")
+
+
+# 選んだ拠点と道路を文字で示し、作者の操作でLua欄へ挿入する。
+func _pick_world_reference(code: CodeEdit) -> void:
+	var dialog := AcceptDialog.new()
+	dialog.name = &"ScenarioWorldPickerWindow"
+	dialog.title = "拠点・道路のIDを選ぶ"
+	dialog.ok_button_text = "閉じる"
+	var layout := VBoxContainer.new()
+	layout.custom_minimum_size = Vector2(760, 450)
+	dialog.add_child(layout)
+	_label(layout, "拠点は印、道路は線をクリックするとIDが表示されます。")
+	var map := WorldMapPreview.new()
+	map.name = &"ScenarioWorldPickerMap"
+	map.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(map)
+	var field := LineEdit.new()
+	field.name = &"ScenarioWorldReference"
+	field.editable = false
+	field.placeholder_text = "拠点IDまたは道路の両端"
+	layout.add_child(field)
+	var actions := HBoxContainer.new()
+	layout.add_child(actions)
+	var insert := _button(actions, "Luaに挿入", func():
+		if is_instance_valid(code):
+			code.insert_text_at_caret(field.text)
+			code.grab_focus.call_deferred()
+		dialog.queue_free())
+	insert.name = &"ScenarioWorldInsert"
+	var copy := _button(actions, "コピー", func(): DisplayServer.clipboard_set(field.text))
+	insert.disabled = true
+	copy.disabled = true
+	var set_reference := func(value: String):
+		field.text = value
+		insert.disabled = false
+		copy.disabled = false
+	map.base_picked.connect(func(id: String): set_reference.call(JSON.stringify(id)))
+	map.road_picked.connect(func(a: String, b: String):
+		set_reference.call("%s, %s" % [JSON.stringify(a), JSON.stringify(b)]))
+	dialog.confirmed.connect(dialog.queue_free)
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	map.show_maps(_world_map_snapshot(null, true), {},
+		StrategyData.map_texture(String(scenario.get("map_image", "strategy/world.png"))), true)
+	dialog.size = Vector2i(920, 605)
+	dialog.popup_centered()
+
+
+# 絵に必要な値だけを写す。実戦と同じ通行・公開判定を使い、元の地図を変えない。
+func _world_map_snapshot(strategy: StrategyCore, picking := false) -> Dictionary:
+	var result := {"bases": [], "roads": [], "factions": [], "closed_roads": [], "directed_roads": []}
+	var source_bases: Array = scenario.get("bases", []) if strategy == null else strategy.bases.values()
+	for site: Dictionary in source_bases:
+		result.bases.append({"id": site.id, "name": site.get("name", site.id), "owner": site.get("owner", ""),
+			"x": site.get("x", 0), "y": site.get("y", 0), "kind": StrategyCore.base_appearance(site),
+			"visible": StrategyCore._base_is_visible(site)})
+	var source_factions: Array = scenario.get("factions", []) if strategy == null else strategy.factions
+	for faction: Dictionary in source_factions:
+		result.factions.append({"id": faction.id, "name": faction.get("name", faction.id),
+			"color": faction.get("color", "#87939b")})
+	var source_roads: Array = scenario.get("roads", []) if strategy == null else strategy.active_road_pairs
+	for road: Array in source_roads:
+		result.roads.append(road.duplicate())
+		if strategy != null and not strategy.is_road_active(road[1], road[0]):
+			result.directed_roads.append(road.duplicate())
+	if picking:
+		for road: Array in scenario.get("closed_roads", []):
+			result.closed_roads.append(road.duplicate())
+	return result
+
+
+# 開始条件は場面ではなくイベントに属する。空欄の作品には自動起動がない。
+func _automatic_event_editor(event: Dictionary) -> void:
+	var section := FoldableContainer.new()
+	section.name = &"ScenarioEventTrigger"
+	section.title = "開始条件（Lua）"
+	section.folded = String(event.get("trigger_lua", "")).is_empty()
+	_fields.add_child(section)
+	var fields := VBoxContainer.new()
+	section.add_child(fields)
+	_label(fields, "プレイヤーが操作できるときに、一度だけ開始します。空欄なら自動で開始しません。", 14).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var lua := CodeEdit.new()
+	lua.name = &"ScenarioEventTriggerLua"
+	lua.custom_minimum_size.y = 92
+	lua.gutters_draw_line_numbers = true
+	lua.text = event.get("trigger_lua", "")
+	var tools := HBoxContainer.new()
+	fields.add_child(tools)
+	preload("res://scripts/strategy/lua_author_reference.gd").add_source_button(tools, lua, "condition")
+	_button(tools, "月を調べる例を挿入", func(): lua.insert_text_at_caret("return month() >= 6"))
+	fields.add_child(lua)
+	var priorities := HBoxContainer.new()
+	fields.add_child(priorities)
+	var caption := _label(priorities, "優先度")
+	caption.tooltip_text = "複数が成立したら数字の大きい順。同じ数字ならイベント一覧の順です。"
+	var priority := SpinBox.new()
+	priority.name = &"ScenarioEventTriggerPriority"
+	priority.min_value = -1000
+	priority.max_value = 1000
+	priority.step = 1
+	priority.value = float(event.get("trigger_priority", 0))
+	priority.tooltip_text = caption.tooltip_text
+	priorities.add_child(priority)
+	priority.value_changed.connect(func(value: float):
+		if is_zero_approx(value):
+			event.erase("trigger_priority")
+		else:
+			event.trigger_priority = int(value)
+		_changed())
+	var result := Label.new()
+	result.name = &"ScenarioEventTriggerResult"
+	result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lua.text_changed.connect(func():
+		if lua.text.strip_edges().is_empty():
+			event.erase("trigger_lua")
+		else:
+			event.trigger_lua = lua.text
+		result.text = ""
+		_changed())
+	_button(fields, "開始条件を試す", func():
+		if lua.text.strip_edges().is_empty():
+			result.text = "開始条件が空欄です。"
+			return
+		var faction: String = _preview_faction.get_selected_metadata()
+		var initial := _new_preview_strategy(faction)
+		var world := _strategy_world(initial) if initial != null else _initial_condition_world()
+		var decision: Variant = Flow.evaluate_condition(lua.text, {"faction": faction, "world": world})
+		if decision is bool:
+			result.text = "成立（作品の開始時）" if decision else "不成立（作品の開始時）"
+		else:
+			result.text = "Luaのエラー　" + String(decision))
+	fields.add_child(result)
 
 
 # 実際の進行と独立した入力で、選んだ場面のLuaだけを試す。
@@ -746,6 +1127,7 @@ func _play(from_selected := false) -> void:
 	if not invalid.is_empty():
 		_status.text = invalid
 		return
+	_stop_dialogue_voice()
 	_shot.pause()
 	_preview_relations.clear()
 	_preview_timed_truces.clear()
@@ -840,6 +1222,7 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		return "撤退優先先を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
 	if _preview_strategy == null and changes.get("road_access", []).size() > changes.get("roads", []).size():
 		return "道の新設・開閉を下見するには、先に作品全体の検査で指摘された箇所を直してください。"
+	var before_map := _world_map_snapshot(_preview_strategy) if _preview_strategy != null else {}
 	var declared_roads: Array = _preview_strategy.road_pairs().duplicate() if _preview_strategy != null else []
 	var problem := _preview_strategy.apply_world_changes(changes) if _preview_strategy != null \
 		else StrategyCore.world_change_problem(scenario, scenario.get("bases", []), changes)
@@ -981,6 +1364,13 @@ func _preview_world_changes(changes: Dictionary) -> String:
 		StrategyCore.apply_faction_relations(_preview_relations, changes.get("relations", []))
 		StrategyCore.apply_timed_truces(_preview_timed_truces, truces, 0)
 	_preview.world_change_preview = "\n".join(lines)
+	if not before_map.is_empty():
+		var after_map := _world_map_snapshot(_preview_strategy)
+		var first: Dictionary = _preview.world_change_map.get("before", before_map)
+		if first != after_map:
+			_preview.world_change_map = {"before": first, "after": after_map}
+		else:
+			_preview.world_change_map.clear()
 	return ""
 
 
@@ -1078,7 +1468,7 @@ func _text(label: String, value: String, callback: Callable) -> LineEdit:
 	return edit
 
 
-func _multiline(label: String, value: String, callback: Callable) -> void:
+func _multiline(label: String, value: String, callback: Callable) -> TextEdit:
 	_label(_fields, label)
 	var edit := TextEdit.new()
 	edit.custom_minimum_size.y = 108
@@ -1088,6 +1478,7 @@ func _multiline(label: String, value: String, callback: Callable) -> void:
 		callback.call(edit.text)
 		_changed())
 	_fields.add_child(edit)
+	return edit
 
 
 func _picker(label: String, values: Dictionary, current: Variant, callback: Callable) -> OptionButton:

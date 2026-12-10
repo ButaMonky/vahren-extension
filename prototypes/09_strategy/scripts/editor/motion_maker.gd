@@ -5,6 +5,7 @@ signal scene_copy_saved(path: String)
 signal scene_return_requested
 
 const Rig := preload("res://scripts/motion_rig.gd")
+const ImageDropPaths := preload("image_drop_paths.gd")
 const Retarget := preload("res://scripts/editor/motion_clip_retarget.gd")
 const MotionIk := preload("res://scripts/motion_ik.gd")
 const Canvas := preload("res://scripts/editor/motion_rig_canvas.gd")
@@ -241,6 +242,19 @@ func setup(editor: Node) -> void:
 		_new_draft()
 		if FileAccess.file_exists(Samples):
 			_load_draft(Samples, true)
+	var drop_window := get_window()
+	drop_window.files_dropped.connect(_on_files_dropped.bind(drop_window))
+
+
+# この制作画面が見えているときだけ、所属する窓の画像ドロップを取り込む。
+func _on_files_dropped(paths: PackedStringArray, drop_window: Window) -> void:
+	if not is_visible_in_tree() or not drop_window.visible or get_window() != drop_window:
+		return
+	var images := ImageDropPaths.collect(paths)
+	if images.is_empty():
+		_status.text = "取り込める PNG がありません"
+		return
+	_add_parts(images, bone_id)
 
 
 # 演出の帯が表示する動きと現地時刻で開き、共有元は読み取りだけにする。

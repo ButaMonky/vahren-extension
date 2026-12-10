@@ -1163,11 +1163,16 @@ void Battle::update_unit(Unit &u, const SkillCastGate &casts) {
 	if (u.volley.active()) {
 		const UnitType &cast_type = types[u.volley.cast_profile < 0 ? u.type : u.volley.cast_profile];
 		if (u.volley.recovery_end < 0 || tick < u.volley.recovery_end) {
+			const ProjectileVolleyDef &def = cast_type.projectile_volley;
+			const bool winding_up = u.volley.remaining == def.count && tick < u.volley.next_shot;
 			if (u.volley.recovery_end < 0) {
 				advance_projectile_volley(u, cast_type);
 			}
+			// 最終弾または中断で硬直に入った刻みから、硬直中の移動率を使う。
+			const float phase_percent = u.volley.recovery_end >= 0 ? def.recovery_move_percent
+					: winding_up ? def.windup_move_percent : -1.0f;
+			const float percent = phase_percent >= 0.0f ? phase_percent : def.move_percent;
 			Squad &sq = squads[u.squad];
-			const float percent = cast_type.projectile_volley.move_percent;
 			if (percent > 0 && !u.fixed && sq.order == ORDER_MOVE) {
 				const Vec2 aim = u.facing;
 				move_in_formation(u, sq, percent / 100.0f);

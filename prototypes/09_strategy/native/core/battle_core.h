@@ -195,6 +195,8 @@ struct ProjectileVolleyDef {
 	bool fan_random = false;
 	float move_percent = 0;
 	float launch_step = 0;
+	// -1 は従来の発技中の移動率を使う。明示した 0 は停止。
+	float windup_move_percent = -1, recovery_move_percent = -1;
 };
 
 // 戦闘画面が発射の刻みを拾うための知らせ。弾の衝突や移動には使わない。
