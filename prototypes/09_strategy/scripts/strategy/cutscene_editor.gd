@@ -525,6 +525,12 @@ class Timeline extends Control:
 	func _gui_input(event: InputEvent) -> void:
 		if workbench.shot.is_empty():
 			return
+		# #1222：帯を動かしている・伸ばしている途中の Esc は、仮のガイドを消すだけで台本も履歴も変えない。
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE and _band_row >= 0:
+			_band_row = -1
+			queue_redraw()
+			accept_event()
+			return
 		if event is InputEventKey and event.pressed and not event.echo and event.is_command_or_control_pressed() \
 				and not event.shift_pressed and not event.alt_pressed and event.keycode in [KEY_UP, KEY_DOWN]:
 			workbench._move_selected_track(-1 if event.keycode == KEY_UP else 1)
