@@ -467,9 +467,11 @@ static func with_relative_save_paths(saved: Dictionary) -> Dictionary:
 	return copy
 
 
-static func resolve_portable_save(saved: Dictionary, selected := "") -> Dictionary:
+# use_current：同じ作品ID の新しい版が登録されていたら、その版の台本で続ける（#1130 作者の決定 12/11）。
+# そのとき result.updated が true になる。合わなければ呼ぶ側が use_current=false で読み直す。
+static func resolve_portable_save(saved: Dictionary, selected := "", use_current := false) -> Dictionary:
 	var portable: Variant = saved.get("portable_work")
-	var result := {"problem": "", "data": {}, "choose": false}
+	var result := {"problem": "", "data": {}, "choose": false, "updated": false}
 	if not portable is Dictionary or not portable.get("path") is String \
 			or not portable.get("sha256") is String or portable.sha256.length() != 64 \
 			or not portable.path.is_absolute_path() \
@@ -490,6 +492,12 @@ static func resolve_portable_save(saved: Dictionary, selected := "") -> Dictiona
 		result.problem = "セーブの作品と異なるシナリオです。このセーブは書き出したときと同じ版の作品を選んでください。"
 		return result
 	var copy := saved.duplicate(true)
+	if use_current and portable.has("id") and actual.get("sha256") != portable.sha256:
+		var current: Variant = JSON.parse_string(FileAccess.get_file_as_string(actual.path))
+		if current is Dictionary:
+			copy.scenario = current
+			copy.portable_work.sha256 = actual.sha256
+			result.updated = true
 	var root := String(actual.path).get_base_dir()
 	var assets = new()
 	for scope: Dictionary in [copy.scenario, copy]:
@@ -501,7 +509,7 @@ static func resolve_portable_save(saved: Dictionary, selected := "") -> Dictiona
 		if not missing.is_empty():
 			result.problem = "作品に必要な素材が見つかりません。 " + String(missing[0].message)
 			return result
-	# 進行は初回の作品版から続ける。移設によって変えるのは素材を探す場所だけ。
+	# 進行は初回の作品版から続ける（use_current で新しい版を選んだときを除く）。移設によって変えるのは素材を探す場所だけ。
 	copy.portable_work.path = actual.path
 	result.data = copy
 	return result
