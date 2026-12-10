@@ -29,6 +29,7 @@ PaintTip::PaintTip(PaintOptions p) : options(p) {
 	options.opacity = std::clamp(p.opacity, 0.0, 1.0);
 	options.flow = std::clamp(p.flow, 0.0, 1.0);
 	options.factor = std::clamp(p.factor, 0.0, 4.0);
+	options.step_limit = std::max(0.0, p.step_limit);
 	options.aspect = std::clamp(p.aspect, 0.01, 100.0);
 	const double radians = p.angle * (3.14159265358979323846 / 180.0);
 	cos_angle = std::cos(radians);
@@ -71,7 +72,10 @@ int PaintTip::blend(int original, int sea, double coverage, double selection) co
 
 double PaintTip::blend_height(double original, int sea, double a) const {
 	const double target = options.tool == PaintTool::Eraser ? 0.0 : options.target;
-	const double normal = original + (target - original) * a;
+	double toward = target - original;
+	if (options.tool != PaintTool::Eraser && options.step_limit > 0.0)
+		toward = std::clamp(toward, -options.step_limit, options.step_limit);
+	const double normal = original + toward * a;
 	double result = normal;
 	switch (options.tool == PaintTool::Eraser ? PaintMode::Normal : options.mode) {
 		case PaintMode::Lighten: result = std::max(double(original), normal); break;

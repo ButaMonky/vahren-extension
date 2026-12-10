@@ -57,7 +57,7 @@ var _current: Array[String] = []
 var _title: Label
 var _paint := {
 	"mode": "normal", "opacity": 1.0, "hardness": 1.0, "aspect": 1.0, "angle": 0.0,
-	"air_incremental": true, "spacing": 10.0, "incremental": false, "factor": 0.5, "smoothing": false, "smooth_strength": 0.5,
+	"air_incremental": true, "spacing": 10.0, "step_limit": 2.0, "incremental": false, "factor": 0.5, "smoothing": false, "smooth_strength": 0.5,
 }
 var gradient_curve := preload("repeat_curve.gd").new()
 var gradient_curved := false
@@ -780,6 +780,8 @@ func _selection_options(id: String) -> void:
 
 
 # 道具固有の固定値も含め、筆を始めたときとポインターの予測で同じ値を渡す。
+const STEP_TOOLS := ["brush", "airbrush", "ink"]
+
 func paint_options() -> Dictionary:
 	var opts := _paint.duplicate()
 	opts.tool = selected_id
@@ -788,6 +790,8 @@ func paint_options() -> Dictionary:
 	if selected_id=="pencil": opts.hardness=1.0
 	elif selected_id=="ink" and opts.hardness<1: opts.tool="brush"
 	if selected_id == "eraser": opts.mode = "normal"
+	# 一筆の量の上限は、なぞって少しずつ盛る筆だけに効かせる（#809）。鉛筆・塗りつぶし・グラデーションはちょうど描画の高さにする。
+	if selected_id not in STEP_TOOLS: opts.step_limit = 0.0
 	return opts
 
 
@@ -851,6 +855,13 @@ func _paint_mode() -> void:
 			_paint.mode = Catalog.MODE_IDS[i]
 			factor.get_parent().visible = _paint.mode == "multiply")
 	_paint_number(_preview, "不透明度", "PaintOpacity", "opacity", 0, 100, 1, "%", 100)
+	if selected_id in STEP_TOOLS:
+		var step := _paint_number(_preview, "一筆で変える高さ", "PaintStepLimit", "step_limit", 0, 255, 1)
+		step.tooltip_text = "一回なぞるごとに、描画の高さへ向けてこの量まで近づけます。\n描画の高さより高く（低く）はなりません。0 にすると一気に描画の高さまで変えます。"
+		step.get_parent().visible = _paint.mode in ["normal", "lighten", "darken"]
+		if mode_picker:
+			mode_picker.item_selected.connect(func(_i: int) -> void:
+				step.get_parent().visible = _paint.mode in ["normal", "lighten", "darken"])
 
 
 func _paint_tip() -> void:

@@ -23,6 +23,8 @@ struct PaintOptions {
 	PaintTool tool = PaintTool::Brush;
 	double target = 80.0, factor = 0.5, diameter = 1.0;
 	double opacity = 1.0, flow = 1.0, hardness = 1.0, aspect = 1.0, angle = 0.0, spacing = 10.0;
+	// 標準・比較（明/暗）で、一筆で変わる高さの上限。0 は制限なし（描画の高さまで一気に変える）。
+	double step_limit = 0.0;
 	bool incremental = false, mirror_x = false, mirror_y = false;
 	double center_x = 0.0, center_y = 0.0;
 };
