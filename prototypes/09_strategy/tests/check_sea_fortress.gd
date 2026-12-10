@@ -154,6 +154,8 @@ func _author(fixture: Dictionary) -> void:
 	root.add_child(author)
 	author.select_node(0)
 	await process_frame
+	# 演出を選ぶと旧レイヤー順が更新されるため、下見の直前を比較元にする。
+	var before_preview := author.scenario.duplicate(true)
 	author._play(true)
 	var preview := author._preview
 	_check(preview != null and preview.flow.current_id == "arrival", "作者の下見は城を公開する前に演出を開く")
@@ -161,7 +163,8 @@ func _author(fixture: Dictionary) -> void:
 		_check(_press(preview, "次へ") and preview.flow.current_id == "siege"
 			and _contains_text(preview, "城の公開の下見") and _contains_text(preview, "門守のムロ"),
 			"演出をスキップしても公開予定と守備隊配置を確認できる")
-	_check(author.scenario == fixture, "下見を進めても作品の拠点と人材はそのまま")
+	_check(author.scenario == before_preview and author.scenario.bases == fixture.bases
+		and author.scenario.persons == fixture.persons, "下見を進めても作品の拠点と人材はそのまま")
 	author.queue_free()
 	await process_frame
 

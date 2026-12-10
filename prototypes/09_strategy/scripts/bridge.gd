@@ -8,6 +8,7 @@ const DataLoader := preload("res://scripts/data_loader.gd")
 const ScenarioAssets := preload("res://scripts/strategy/scenario_assets.gd")
 const Authoring := preload("res://scripts/strategy/scenario_authoring.gd")
 const ActiveBattle := preload("res://scripts/strategy/active_battle_save.gd")
+const GameCatalog := preload("res://scripts/strategy/game_catalog.gd")
 
 var core = null
 var battle_request := {}      # {"attack": 出撃の中身, "stage": 戦闘の設定}
@@ -19,9 +20,14 @@ var settings := {}
 var setting_items: Array = []
 var load_problem := ""
 var load_can_choose_work := false
+var game_profile := ""
+var game_scenario_id := ""
+var open_strategy_author_requested := false
 
 const SETTINGS_PATH := "user://settings.cfg"
 const SAVE_DIR := "user://saves"
+const EXAMPLES_SAVE_DIR := "user://example_saves"
+const REGISTERED_SAVE_DIR := "user://game_saves"
 
 
 func _ready() -> void:
@@ -74,8 +80,31 @@ func apply_settings() -> void:
 
 
 # ---------- セーブ・ロード ----------
+# 直接起動と標準ゲームで、これまでの保存先を共有する。
+func select_game_profile(id: String) -> bool:
+	if id not in ["", "standard", "examples"]:
+		if not GameCatalog.Portable.valid_game_id(id):
+			return false
+		var game := GameCatalog.game(id)
+		if game.is_empty() or not String(game.get("problem", "")).is_empty():
+			return false
+	if game_profile != id:
+		game_scenario_id = ""
+	game_profile = id
+	return true
+
+
 func save_path(slot: int) -> String:
-	return "%s/slot_%d.json" % [SAVE_DIR, slot]
+	var directory := EXAMPLES_SAVE_DIR if game_profile == "examples" else SAVE_DIR
+	if GameCatalog.Portable.valid_game_id(game_profile):
+		directory = REGISTERED_SAVE_DIR.path_join(game_profile)
+	return directory.path_join("slot_%d.json" % slot)
+
+
+# 従来の記録は標準で読み、見本の記録は保存した区分を確かめる。
+func _matches_game_profile(data: Dictionary) -> bool:
+	var profile: Variant = data.get("game_profile", "")
+	return profile in ["", "standard"] if game_profile in ["", "standard"] else profile == game_profile
 
 
 func save_game(slot: int) -> bool:
@@ -99,6 +128,10 @@ func save_active_battle(sim, seed_value: int, camera_state: Dictionary, terrain_
 	payload["active_battle"] = {"version": ActiveBattle.VERSION, "id": id,
 		"attack": battle_request.attack, "seed": seed_value, "tick": sim.tick,
 		"checkpoint": Marshalls.raw_to_base64(checkpoint), "view": camera_state}
+	if sim.awakening_keeps_bonuses:
+		payload.active_battle["awakening_keeps_bonuses"] = true
+	if sim.has_battle_chapter_values():
+		payload.active_battle[ActiveBattle.CHAPTER_VALUES] = true
 	if not terrain_lua_effects.is_empty():
 		payload.active_battle[preload("terrain_lua.gd").SAVED_EFFECTS] = terrain_lua_effects
 	if not _write_slot(0, payload):
@@ -109,10 +142,11 @@ func save_active_battle(sim, seed_value: int, camera_state: Dictionary, terrain_
 
 # 戦闘結果を反映したら、その戦闘を保存した枠だけを結果後の記録に進める。
 func finish_battle_slot(id: String) -> bool:
-	if id.is_empty() or not FileAccess.file_exists(save_path(0)):
+	var path := save_path(0)
+	if id.is_empty() or not FileAccess.file_exists(path):
 		return true
-	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(save_path(0)))
-	if not saved is Dictionary or not saved.get("active_battle") is Dictionary \
+	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not saved is Dictionary or not _matches_game_profile(saved) or not saved.get("active_battle") is Dictionary \
 			or saved.active_battle.get("id") != id:
 		return true
 	return save_game(0)
@@ -124,29 +158,46 @@ func _campaign_snapshot() -> Dictionary:
 	if not core.portable_work.is_empty():
 		data["portable_work"] = core.portable_work
 		data = ScenarioAssets.with_relative_save_paths(data)
+	if game_profile not in ["", "standard"]:
+		data["game_profile"] = game_profile
+	if GameCatalog.Portable.valid_game_id(game_profile):
+		data["game_scenario"] = game_scenario_id
 	data["saved_at"] = Time.get_datetime_string_from_system(false, true)
 	return data
 
 
 # 全内容の書き込みを終えてから同じ保存枠を置き換える。
 func _write_slot(slot: int, payload: Dictionary) -> bool:
-	var err := DirAccess.make_dir_recursive_absolute(SAVE_DIR)
+	if GameCatalog.Portable.valid_game_id(game_profile) and (game_scenario_id.is_empty() or not payload.has("portable_work")):
+		save_problem = "登録したゲームのシナリオを開いてから保存してください。"
+		return false
+	var path := ProjectSettings.globalize_path(save_path(slot))
+	var err := DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	if err == OK:
-		err = Authoring._write_document(ProjectSettings.globalize_path(save_path(slot)), payload)
+		err = Authoring._write_document(path, payload)
 	save_problem = "" if err == OK else "保存枠に書き込めませんでした。"
 	return err == OK
 
 
 func save_info(slot: int) -> String:
-	if not FileAccess.file_exists(save_path(slot)):
+	var path := save_path(slot)
+	if not FileAccess.file_exists(path):
 		return "（空き）"
-	var d = DataLoader.load_json(save_path(slot))
-	if not d is Dictionary or not d.get("factions") is Array:
+	var d = DataLoader.load_json(path)
+	if not d is Dictionary or not _matches_game_profile(d) or not d.get("factions") is Array:
 		return "（読めません）"
 	var pf := ""
 	for f in d["factions"]:
 		if bool(f.get("player", false)):
 			pf = String(f["name"])
+	var person_id: Variant = d.get("player_person", "")
+	if person_id is String and not person_id.is_empty() and d.get("persons") is Array:
+		for person: Variant in d.persons:
+			if person is Dictionary and person.get("id") == person_id:
+				pf = String(person.get("name", person_id)) + "（人材）"
+				break
+	if d.has("game_scenario"):
+		pf = "%s　%s" % [d.get("scenario_name", ""), pf]
 	var phase := "　戦闘中" if d.has("active_battle") else ""
 	return "%d年%d月　%s%s　（%s）" % [int(d["year"]), int(d["month"]), pf, phase, String(d.get("saved_at", ""))]
 
@@ -154,22 +205,36 @@ func save_info(slot: int) -> String:
 func load_game(slot: int, portable_file := "") -> bool:
 	load_problem = ""
 	load_can_choose_work = false
-	if not FileAccess.file_exists(save_path(slot)):
+	var path := save_path(slot)
+	if not FileAccess.file_exists(path):
 		return false
-	var d = DataLoader.load_json(save_path(slot))
+	var d = DataLoader.load_json(path)
 	if not d is Dictionary or d.get("format") != "vahren-strategy-save":
+		return false
+	if not _matches_game_profile(d):
+		load_problem = "別のゲーム区分の保存です。"
 		return false
 	var scenario: Variant = d.get("scenario", {})
 	if not scenario is Dictionary or (not scenario.is_empty() and
 			not Authoring.validate(scenario).is_empty()):
 		return false
+	var registered := GameCatalog.Portable.valid_game_id(game_profile)
+	var saved_scenario: Variant = d.get("game_scenario", "")
+	if registered:
+		var identity := GameCatalog.work_identity(game_profile, saved_scenario) if saved_scenario is String else {}
+		if identity.is_empty() or not d.has("portable_work"):
+			load_problem = "ゲームのシナリオが見つかりません。ゲーム選択で game.json を登録し直してください。"
+			return false
+		portable_file = identity.path
 	if d.has("portable_work"):
 		if scenario.is_empty() or not d.get("bases") is Array or not d.get("persons") is Array:
 			return false
 		var resolved := ScenarioAssets.resolve_portable_save(d, portable_file)
 		if not resolved.problem.is_empty():
 			load_problem = resolved.problem
-			load_can_choose_work = resolved.choose
+			load_can_choose_work = resolved.choose and not registered
+			if registered:
+				load_problem += "　ゲーム選択で登録元を確認してください。"
 			return false
 		d = resolved.data
 		scenario = d.scenario
@@ -186,6 +251,7 @@ func load_game(slot: int, portable_file := "") -> bool:
 			return false
 	# 検証を終えた状態だけを、場面をまたぐ受け渡しに入れる。
 	core = loaded
+	game_scenario_id = String(saved_scenario) if registered else ""
 	battle_request = pending.get("request", {})
 	battle_result = {}
 	restored_battle = pending

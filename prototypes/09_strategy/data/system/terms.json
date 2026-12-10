@@ -1,0 +1,121 @@
+{
+	"comment": "演出エディターの画面の言葉。styles の順で選べる。足りない言葉は aviutl の呼び名を使う。",
+	"styles": {
+		"aviutl": "AviUtl の呼び名",
+		"ae": "After Effects の呼び名"
+	},
+	"terms": {
+		"motion.linear": {
+			"aviutl": "直線移動",
+			"ae": "リニア"
+		},
+		"motion.in": {
+			"aviutl": "加速移動",
+			"ae": "イーズイン"
+		},
+		"motion.out": {
+			"aviutl": "減速移動",
+			"ae": "イーズアウト"
+		},
+		"motion.inout": {
+			"aviutl": "加減速移動",
+			"ae": "イージーイーズ"
+		},
+		"motion.curve": {
+			"aviutl": "ベジェ移動",
+			"ae": "ベジェ（速度グラフ）"
+		},
+		"motion.step": {
+			"aviutl": "瞬間移動",
+			"ae": "停止（ホールド）"
+		},
+		"motion.spline": {
+			"aviutl": "曲線移動",
+			"ae": "自動ベジェ"
+		},
+		"motion.ignore_mid": {
+			"aviutl": "中間点無視",
+			"ae": "時間ロービング"
+		},
+		"motion.rate": {
+			"aviutl": "移動量指定",
+			"ae": "エクスプレッション：time×速さ"
+		},
+		"motion.random": {
+			"aviutl": "ランダム移動",
+			"ae": "エクスプレッション：wiggle"
+		},
+		"motion.repeat": {
+			"aviutl": "反復移動",
+			"ae": "エクスプレッション：ループ（往復）"
+		},
+		"track.run_during_wait": {
+			"aviutl": "クリック待ちの間も動き続ける",
+			"ae": "クリック待ちの間も動き続ける"
+		},
+		"marker.stop": {
+			"aviutl": "クリック待ち",
+			"ae": "クリック待ち（停止マーカー）"
+		},
+		"marker.label": {
+			"aviutl": "ラベル",
+			"ae": "コンポジションマーカー"
+		},
+		"unit.second": {
+			"aviutl": "1秒あたり",
+			"ae": "1秒あたり"
+		},
+		"unit.frame": {
+			"aviutl": "1フレームあたり",
+			"ae": "1フレームあたり"
+		},
+		"object": {
+			"aviutl": "オブジェクト",
+			"ae": "レイヤー"
+		},
+		"group_control": {
+			"aviutl": "グループ制御",
+			"ae": "親とリンク（ヌル）"
+		},
+		"scene": {
+			"aviutl": "シーン",
+			"ae": "プリコンポジション"
+		},
+		"midpoint": {
+			"aviutl": "中間点",
+			"ae": "キーフレーム"
+		},
+		"layer": {
+			"aviutl": "レイヤー",
+			"ae": "レイヤー"
+		},
+		"layer.show": {
+			"aviutl": "レイヤーの表示",
+			"ae": "ビデオ（目）"
+		},
+		"layer.audio": {
+			"aviutl": "音声の再生",
+			"ae": "オーディオ"
+		},
+		"layer.lock": {
+			"aviutl": "レイヤーのロック",
+			"ae": "ロック"
+		},
+		"layer.solo": {
+			"aviutl": "単独で表示",
+			"ae": "ソロ"
+		},
+		"layer.expand": {
+			"aviutl": "設定項目を開く",
+			"ae": "プロパティを展開"
+		},
+		"layer.to_back": {
+			"aviutl": "一番上のレイヤーへ（奥）",
+			"ae": "最背面へ"
+		},
+		"layer.to_front": {
+			"aviutl": "一番下のレイヤーへ（手前）",
+			"ae": "最前面へ"
+		}
+	}
+}

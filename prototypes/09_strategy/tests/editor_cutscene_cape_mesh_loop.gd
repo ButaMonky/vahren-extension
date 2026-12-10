@@ -72,7 +72,7 @@ func _edit_cape(source: String) -> bool:
 		edit.queue_free()
 		await process_frame
 		return false
-	edit.select_track(3)
+	edit.select_track(Workbench.KeyTools.track_index(edit.shot, "far"))
 	if not edit._settings_open:
 		_open_motion_settings(edit)
 	await process_frame
@@ -88,7 +88,7 @@ func _edit_cape(source: String) -> bool:
 	_press(far_maker, "保存せず演出に戻る")
 	await process_frame
 
-	edit.select_track(2)
+	edit.select_track(Workbench.KeyTools.track_index(edit.shot, "near"))
 	await process_frame
 	if not _check(_open_window(edit, _headed()), "手前の立ち絵を同じ演出時刻から開く"):
 		edit.queue_free()
@@ -137,7 +137,7 @@ func _edit_cape(source: String) -> bool:
 		_check(_crop(edited_image, edit._canvas, NEAR_AREA) == _crop(returned, edit._canvas, NEAR_AREA)
 			and _crop(edited_image, edit._canvas, FAR_AREA) == _crop(returned, edit._canvas, FAR_AREA),
 			"逆シークで手前・奥の領域が画素一致")
-	_check(FileAccess.get_file_as_bytes(old) == bytes and shot.tracks[3].source == old,
+	_check(FileAccess.get_file_as_bytes(old) == bytes and shot.tracks[Workbench.KeyTools.track_index(shot, "far")].source == old,
 		"元のリグと奥の参照を保つ")
 	_check(edit.undo_edit() and _same_mesh(_mesh_stamp(edit._canvas), before)
 		and edit.redo_edit() and _same_mesh(_mesh_stamp(edit._canvas), after), "帯の差し替えを一回で取り消し、やり直す")
@@ -146,7 +146,8 @@ func _edit_cape(source: String) -> bool:
 	await process_frame
 	var reopened := Editor.Document.new()
 	return _check(write == OK and reopened.open(path) == OK and
-		reopened.data.events[0].nodes[0].shot.tracks[2].source == saved, "新しい動きを割り当てた演出を保存し直して開く")
+		reopened.data.events[0].nodes[0].shot.tracks.any(func(track: Dictionary) -> bool:
+			return track.id == "near" and track.source == saved), "新しい動きを割り当てた演出を保存し直して開く")
 
 
 func _weight_hem(maker: Control, original: PackedVector2Array) -> PackedVector2Array:

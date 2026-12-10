@@ -3,6 +3,12 @@ extends AcceptDialog
 
 signal edited
 
+const Core := preload("core.gd")
+const Assets := preload("scenario_assets.gd")
+const Rig := preload("res://scripts/motion_rig.gd")
+const RELATIONS := {"hostile": "敵対", "truce": "停戦", "allied": "同盟"}
+const ART := {"flag": ["旗", "Flag"], "crest": ["紋章", "Crest"]}
+
 var document
 var _active := 0
 var _list: OptionButton
@@ -15,6 +21,13 @@ var _notice: Label
 var _initiative: SpinBox
 var _money: SpinBox
 var _neutral: CheckBox
+var _dormant: CheckBox
+var _description: TextEdit
+var _description_count: Label
+var _art_fields := {}
+var _relation_target: OptionButton
+var _relation: OptionButton
+var _showing_identity := false
 
 
 func _ready() -> void:
@@ -22,9 +35,13 @@ func _ready() -> void:
 	ok_button_text = "閉じる"
 	confirmed.connect(queue_free)
 	canceled.connect(queue_free)
+	var columns := HBoxContainer.new()
+	columns.custom_minimum_size = Vector2(860, 470)
+	columns.add_theme_constant_override("separation", 16)
+	add_child(columns)
 	var layout := VBoxContainer.new()
-	layout.custom_minimum_size = Vector2(560, 420)
-	add_child(layout)
+	layout.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	columns.add_child(layout)
 	var row := HBoxContainer.new()
 	layout.add_child(row)
 	_list = OptionButton.new()
@@ -71,8 +88,20 @@ func _ready() -> void:
 	_neutral.tooltip_text = "行動順に入らず、攻めてきません。野盗や留守番の拠点などに使います。"
 	_neutral.toggled.connect(func(on: bool): _set_field("neutral", on))
 	layout.add_child(_neutral)
+	_dormant = CheckBox.new()
+	_dormant.name = "StrategyFactionDormant"
+	_dormant.text = "休眠（開始時は選べず、章の途中で登場する）"
+	_dormant.tooltip_text = "中立ではなく、開始時の拠点を持たない勢力に指定できます。"
+	_dormant.toggled.connect(func(on: bool): _set_field("dormant", on))
+	layout.add_child(_dormant)
 	_notice = _label(layout, "")
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	columns.add_child(VSeparator.new())
+	var identity := VBoxContainer.new()
+	identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	identity.custom_minimum_size.x = 350.0
+	columns.add_child(identity)
+	_build_identity(identity)
 	_refresh()
 
 
@@ -92,17 +121,21 @@ func _select_faction(index: int) -> void:
 	_list.select(index)
 	var faction := _faction()
 	var editable := not faction.is_empty()
+	_show_identity(faction)
 	_show_commander(faction)
 	_name_field.editable = editable
 	_remove.disabled = not editable
 	_color.disabled = not editable
-	_capital.disabled = not editable
+	var dormant := bool(faction.get("dormant", false))
+	_capital.disabled = not editable or dormant
 	for control: Control in [_initiative, _money]:
 		(control as SpinBox).editable = editable
-	_neutral.disabled = not editable
+	_neutral.disabled = not editable or dormant
 	_initiative.set_value_no_signal(float(faction.get("initiative", 50)))
 	_money.set_value_no_signal(float(faction.get("money", 0)))
 	_neutral.set_pressed_no_signal(bool(faction.get("neutral", false)))
+	_dormant.set_pressed_no_signal(dormant)
+	_dormant.disabled = not editable or _neutral.button_pressed
 	_name_field.text = faction.get("name", "")
 	_color.color = Color(String(faction.get("color", "#4877c9")))
 	_capital.clear()
@@ -119,7 +152,176 @@ func _select_faction(index: int) -> void:
 			_capital.set_item_metadata(i, base.id)
 			if base.id == faction.get("capital", ""):
 				_capital.select(i)
-	_notice.text = "拠点の「持ち主」でこの勢力を選ぶと、本拠地の候補に出ます。" if _capital.item_count == 1 else ""
+	if dormant:
+		_notice.text = "章の自動処理で activate_faction(勢力ID, 本拠地ID) を呼び、同じ処理内で transfer_base で本拠地を渡します。所属を変える人材は transfer_person で移します。"
+	else:
+		_dormant.disabled = _dormant.disabled or _capital.item_count > 1
+		_notice.text = "拠点の「持ち主」でこの勢力を選ぶと、本拠地の候補に出ます。" if _capital.item_count == 1 else ""
+
+
+# 勢力を選ぶ場面と戦略地図に出す情報を、同じ窓で確認する。
+func _build_identity(layout: VBoxContainer) -> void:
+	_label(layout, "旗と紋章")
+	for key: String in ART:
+		var spec: Array = ART[key]
+		var row := HBoxContainer.new()
+		layout.add_child(row)
+		var preview := TextureRect.new()
+		preview.custom_minimum_size = Vector2(56, 46)
+		preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		row.add_child(preview)
+		var details := VBoxContainer.new()
+		details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(details)
+		var name_label := _label(details, spec[0])
+		name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		var buttons := HBoxContainer.new()
+		details.add_child(buttons)
+		var pick := _button(buttons, "PNGを選ぶ…", _choose_art.bind(key))
+		pick.name = "StrategyFaction%sPick" % spec[1]
+		var clear := _button(buttons, "指定を外す", _set_art.bind("", key))
+		_art_fields[key] = {"preview": preview, "name": name_label, "pick": pick, "clear": clear}
+	layout.add_child(HSeparator.new())
+	_label(layout, "説明（勢力を選ぶ画面に出す）")
+	_description = TextEdit.new()
+	_description.name = &"StrategyFactionDescription"
+	_description.custom_minimum_size.y = 98.0
+	_description.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_description.text_changed.connect(_write_description)
+	layout.add_child(_description)
+	_description_count = _label(layout, "")
+	layout.add_child(HSeparator.new())
+	_label(layout, "ゲーム開始時の関係")
+	_relation_target = OptionButton.new()
+	_relation_target.name = &"StrategyFactionRelationTarget"
+	_relation_target.item_selected.connect(func(_index: int): _show_relation())
+	layout.add_child(_relation_target)
+	_relation = OptionButton.new()
+	_relation.name = &"StrategyFactionRelation"
+	_relation.tooltip_text = "相手と共通の関係です。同盟では援軍を出せ、停戦では攻め込めません。"
+	for key: String in RELATIONS:
+		_relation.add_item(RELATIONS[key])
+		_relation.set_item_metadata(_relation.item_count - 1, key)
+	_relation.item_selected.connect(_choose_relation)
+	layout.add_child(_relation)
+
+
+# 選択を変えるだけで、空の資料や関係を台本に書き足さない。
+func _show_identity(faction: Dictionary) -> void:
+	_showing_identity = true
+	_description.editable = not faction.is_empty()
+	_description.text = String(faction.get("description", ""))
+	_description_count.text = "%d / 1000文字" % _description.text.length()
+	_showing_identity = false
+	_show_art(faction)
+	var prior: Variant = _relation_target.get_selected_metadata() if _relation_target.selected >= 0 else ""
+	_relation_target.clear()
+	if not faction.is_empty():
+		for other: Dictionary in document.data.factions:
+			if other.id == faction.id:
+				continue
+			_relation_target.add_item(other.name)
+			var index := _relation_target.item_count - 1
+			_relation_target.set_item_metadata(index, other.id)
+			if other.id == prior:
+				_relation_target.select(index)
+	_relation_target.disabled = _relation_target.item_count == 0
+	_show_relation()
+
+
+func _write_description() -> void:
+	if _showing_identity:
+		return
+	var faction := _faction()
+	if faction.is_empty():
+		return
+	var value := _description.text
+	var too_long := value.length() > 1000
+	if too_long:
+		value = value.left(1000)
+		_showing_identity = true
+		_description.text = value
+		_description.set_caret_line(_description.get_line_count() - 1)
+		_description.set_caret_column(_description.get_line(_description.get_line_count() - 1).length())
+		_showing_identity = false
+	_description_count.text = "%d / 1000文字" % value.length()
+	if too_long:
+		_description_count.text += "　先頭の1000文字を残しました。"
+	if value.is_empty():
+		faction.erase("description")
+	else:
+		faction["description"] = value
+	edited.emit()
+
+
+func _show_art(faction: Dictionary) -> void:
+	for key: String in ART:
+		var path := String(faction.get(key, ""))
+		var fields: Dictionary = _art_fields[key]
+		fields.name.text = "%s　%s" % [ART[key][0], "未設定" if path.is_empty() else path.get_file()]
+		fields.name.tooltip_text = path
+		fields.preview.texture = Rig.read_image("res://data/strategy/scenario.json", path)
+		fields.pick.disabled = faction.is_empty()
+		fields.clear.disabled = faction.is_empty() or path.is_empty()
+
+
+func _choose_art(key: String) -> void:
+	var chooser := FileDialog.new()
+	chooser.name = &"StrategyFactionArtFile"
+	chooser.title = "%sのPNGを選ぶ" % ART[key][0]
+	chooser.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	chooser.access = FileDialog.ACCESS_FILESYSTEM
+	chooser.filters = PackedStringArray(["*.png ; PNG"])
+	chooser.file_selected.connect(func(path: String):
+		chooser.queue_free()
+		_set_art(ProjectSettings.localize_path(path), key))
+	chooser.canceled.connect(chooser.queue_free)
+	add_child(chooser)
+	chooser.popup_centered_ratio(0.65)
+
+
+func _set_art(path: String, key: String) -> void:
+	var faction := _faction()
+	if faction.is_empty():
+		return
+	if path.is_empty():
+		faction.erase(key)
+	else:
+		var problem := Assets.new().replacement_problem("image", path)
+		if not problem.is_empty():
+			_notice.text = problem
+			return
+		faction[key] = path
+	_show_art(faction)
+	_notice.text = ""
+	edited.emit()
+
+
+func _show_relation() -> void:
+	var faction := _faction()
+	var target := String(_relation_target.get_selected_metadata()) if _relation_target.selected >= 0 else ""
+	_relation.disabled = target.is_empty()
+	var status := "hostile"
+	for row: Array in document.data.get("faction_relations", []):
+		if (row[0] == faction.get("id") and row[1] == target) or (row[1] == faction.get("id") and row[0] == target):
+			status = row[2]
+			break
+	_relation.select(RELATIONS.keys().find(status))
+
+
+func _choose_relation(index: int) -> void:
+	var faction := _faction()
+	if faction.is_empty() or _relation_target.selected < 0:
+		return
+	var relations: Array = document.data.get("faction_relations", [])
+	Core.apply_faction_relations(relations, [[faction.id, _relation_target.get_selected_metadata(), _relation.get_item_metadata(index)]])
+	if relations.is_empty():
+		document.data.erase("faction_relations")
+	else:
+		document.data["faction_relations"] = relations
+	edited.emit()
 
 
 # 過去の指定が見つからなくても表示に残し、選び直すまでデータを保持する。
@@ -220,6 +422,8 @@ func _set_field(key: String, value: Variant) -> void:
 		faction.erase(key)
 	else:
 		faction[key] = value
+	if key in ["neutral", "dormant"]:
+		_select_faction(_active)
 	edited.emit()
 
 

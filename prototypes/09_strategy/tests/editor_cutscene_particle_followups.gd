@@ -46,7 +46,9 @@ func _make_smoke(source: String) -> bool:
 	root.add_child(edit)
 	edit.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	edit.edit_shot(shot)
-	edit.select_track(5)
+	var smoke_index := Workbench.KeyTools.track_index(edit.shot, "smoke")
+	var spark_index := Workbench.KeyTools.track_index(edit.shot, "spark")
+	edit.select_track(smoke_index)
 	_open_settings(edit)
 	if not _check(_select_source(edit, "spark") and _select_trigger(edit, "death"), "煙の元を火花にし、消えた時を選ぶ"):
 		edit.queue_free()
@@ -63,19 +65,19 @@ func _make_smoke(source: String) -> bool:
 	_check("1段" in status.text and "1536" in status.text and not smoke.has("followup"),
 		"候補の段数と粒の計算上限を表示し、適用前は保存を変えない")
 	action.pressed.emit()
-	_check(edit.shot.tracks[5].get("followup") == LINK, "適用で連鎖を保存し、種類も残す")
-	_check(edit.undo_edit() and not edit.shot.tracks[5].has("followup"), "一回で連鎖の操作を元に戻す")
-	_check(edit.redo_edit() and edit.shot.tracks[5].get("followup") == LINK, "やり直しで同じ帯と数に戻る")
-	edit.select_track(4)
+	_check(edit.shot.tracks[smoke_index].get("followup") == LINK, "適用で連鎖を保存し、種類も残す")
+	_check(edit.undo_edit() and not edit.shot.tracks[smoke_index].has("followup"), "一回で連鎖の操作を元に戻す")
+	_check(edit.redo_edit() and edit.shot.tracks[smoke_index].get("followup") == LINK, "やり直しで同じ帯と数に戻る")
+	edit.select_track(spark_index)
 	_open_settings(edit)
 	_check(_select_source(edit, "smoke"), "火花を逆につなぐ循環候補を検査できる")
 	status = edit.find_child("ParticleFollowupStatus", true, false) as Label
 	action = edit.find_child("ParticleFollowupApply", true, false) as Button
-	_check(action.disabled and "循環" in status.text and not edit.shot.tracks[4].has("followup"),
+	_check(action.disabled and "循環" in status.text and not edit.shot.tracks[spark_index].has("followup"),
 		"循環を適用前に表示し、元の帯を変えない")
 	var drop := edit.find_child("StoryTrackRemove", true, false) as Button
 	_check(drop != null and drop.disabled, "煙が参照している火花を外せない")
-	edit.select_track(5)
+	edit.select_track(smoke_index)
 	edit.seek(0.25)
 	var early := await _pixels()
 	edit.seek(SHOT_TIME)
@@ -94,14 +96,14 @@ func _make_smoke(source: String) -> bool:
 	if _headed():
 		var smoke_at := _stage_at(edit._canvas, SMOKE)
 		_check(_at(late, smoke_at) == _at(restored, smoke_at), "同じ制作画面の時刻へ戻ると煙の画素が一致")
-	edit.shot.tracks[4].properties.x += 90.0
+	edit.shot.tracks[spark_index].properties.x += 90.0
 	edit._changed("火花の位置を変更")
 	var updated := await _pixels()
 	_check(not _smoke_at(edit._canvas), "親が消えた後も、同じ時刻の親の編集が子の位置に反映")
 	if _headed():
 		_check(not _purple(_at(updated, _stage_at(edit._canvas, SMOKE)))
 			and _purple(_at(updated, _stage_at(edit._canvas, SMOKE + Vector2(90, 0)))), "停止中に煙の描画も更新")
-	edit.shot.tracks[4].properties.x -= 90.0
+	edit.shot.tracks[spark_index].properties.x -= 90.0
 	edit._changed("火花の位置を戻す")
 	restored = await _pixels()
 	var capture := OS.get_environment("VAHREN_PARTICLE_FOLLOWUP_CAPTURE")
@@ -112,7 +114,7 @@ func _make_smoke(source: String) -> bool:
 	edit.queue_free()
 	await process_frame
 	var opened := doc.open(source.path_join(SOURCE)) == OK if saved else false
-	var reloaded: Dictionary = doc.data.events[0].nodes[0].shot.tracks[5].get("followup", {}) if opened else {}
+	var reloaded: Dictionary = doc.data.events[0].nodes[0].shot.tracks[smoke_index].get("followup", {}) if opened else {}
 	return _check(saved and opened and reloaded.get("parent") == LINK.parent and reloaded.get("on") == LINK.on
 		and int(reloaded.get("count", 0)) == LINK.count, "作業の保存と再読込を通る " + doc.problem)
 

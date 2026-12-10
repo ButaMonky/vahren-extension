@@ -7,9 +7,10 @@ uniform int blend_mode = 1;
 uniform bool mask_enabled = false;
 
 #include "res://shaders/cutscene_mask_alpha.gdshaderinc"
+#include "res://shaders/cutscene_outline_alpha.gdshaderinc"
 
 void fragment() {
-	vec4 front = COLOR;
+	vec4 front = apply_figure_outline(COLOR, UV, TEXTURE_PIXEL_SIZE.y);
 	if (mask_enabled) {
 		front *= layer_mask_alpha(UV);
 	}
