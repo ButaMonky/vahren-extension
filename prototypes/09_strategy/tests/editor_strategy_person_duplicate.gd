@@ -20,6 +20,7 @@ func _run() -> void:
 	root.add_child(editor)
 	await process_frame
 	_press(editor, "新規")
+	_press(editor, "見本の島で始める")
 	var faction: Dictionary = editor.doc.data.factions[editor.doc.add_faction()]
 	faction.name = "潮道の一行"
 	var home: String = editor.doc.add_base("船着場", Vector2(300, 250), "town", faction.id)

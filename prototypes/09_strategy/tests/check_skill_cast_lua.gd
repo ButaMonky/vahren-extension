@@ -52,6 +52,7 @@ func _run() -> void:
 		_check(no_cast and failed_cast.hp[target] == failed_cast.max_hp[target], "真偽値以外・命令上限では発動しない")
 	_check_wounded_enemy(spell)
 	_check_heal()
+	_check_rejected_heal_target()
 	_check_period_and_cast(spell)
 	_check_invalid_period_callable(spell)
 	_check_checkpoint(spell)
@@ -102,6 +103,23 @@ func _check_heal() -> void:
 		"傷が最大の味方で回復条件を評価し、成立すると一度だけ回復する")
 	_check(is_equal_approx(sim.hp[ally], 200.0) and is_equal_approx(sim.hp[sim.squad_leader[3]], 225.0),
 		"選ばれなかった味方を回復せず、回復で閾値を超えた味方は再発動しない")
+
+
+func _check_rejected_heal_target() -> void:
+	var heal := Skill.ally_heal("傷を包む光")
+	heal.cast_lua = "return target_hp() >= 200 or battle_tick() >= 44"
+	var sim := _make_battle(heal, true, true)
+	_injure(sim.native, Vector2(5.0, 5.5), 75.0, 40)
+	_injure(sim.native, Vector2(4.5, 3.5), 25.0, 40)
+	for step in 43:
+		sim.step()
+	var first: int = sim.squad_leader[2]
+	var second: int = sim.squad_leader[3]
+	_check(sim.hp[first] == 175.0 and sim.hp[second] == 225.0 and sim.native.get_heal_events().is_empty(),
+		"第一候補が条件で弾かれたら、条件に通る次点を回復しない")
+	sim.step()
+	_check(sim.hp[first] == 200.0 and sim.hp[second] == 225.0 and sim.native.get_heal_events().size() == 3,
+		"条件が真へ変わった最初の刻みに、第一候補を回復する")
 
 
 # 周期Luaが減らした体力を、次の刻みに発動条件Luaで読み取る。

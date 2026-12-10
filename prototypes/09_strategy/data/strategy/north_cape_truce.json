@@ -1,0 +1,140 @@
+{
+  "format": "vahren-strategy",
+  "version": 1,
+  "name": "北岬の一か月",
+  "map_image": "strategy/world.png",
+  "start": {
+    "year": 1,
+    "month": 5
+  },
+  "bases": [
+    {
+      "id": "port",
+      "name": "渡し守の港",
+      "x": 485,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 80,
+      "owner": "ferrymen",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "battle_time_limit_sec": 3,
+      "tags": []
+    },
+    {
+      "id": "tower",
+      "name": "北岬の灯台",
+      "x": 755,
+      "y": 520,
+      "kind": "town",
+      "region": "center",
+      "income": 90,
+      "owner": "coast",
+      "maps": {
+        "default": "maps/st_field.json"
+      },
+      "tags": []
+    }
+  ],
+  "roads": [
+    [
+      "port",
+      "tower"
+    ]
+  ],
+  "factions": [
+    {
+      "id": "ferrymen",
+      "name": "渡し守",
+      "capital": "port",
+      "color": "#4389c2",
+      "initiative": 100,
+      "money": 0
+    },
+    {
+      "id": "coast",
+      "name": "北岬の番所",
+      "capital": "tower",
+      "color": "#9b9b8a",
+      "initiative": 20,
+      "money": 0
+    }
+  ],
+  "persons": [
+    {
+      "id": "mio",
+      "name": "ミオ",
+      "faction": "ferrymen",
+      "base": "port",
+      "leader": "soldier",
+      "troop": "soldier",
+      "troops": 0,
+      "level": 1,
+      "cost": 0,
+      "skills": []
+    },
+    {
+      "id": "toki",
+      "name": "トキ",
+      "faction": "coast",
+      "base": "tower",
+      "leader": "knight",
+      "troop": "knight",
+      "troops": 7,
+      "level": 4,
+      "cost": 0,
+      "skills": []
+    }
+  ],
+  "intro_events": {
+    "ferrymen": "short_treaty"
+  },
+  "events": [
+    {
+      "id": "short_treaty",
+      "name": "渡し守の出撃をひと月止める",
+      "start": "meeting",
+      "nodes": [
+        {
+          "id": "meeting",
+          "kind": "dialogue",
+          "speaker": "ミオ",
+          "text": "渡し守は、今月だけ北岬には出撃しないと約束した。",
+          "next": "treaty"
+        },
+        {
+          "id": "treaty",
+          "kind": "lua_effect",
+          "lua": "set_timed_truce(\"ferrymen\", \"coast\", 1, true)",
+          "next": "signed"
+        },
+        {
+          "id": "signed",
+          "kind": "dialogue",
+          "speaker": "ミオ",
+          "text": "北岬の行動は今までどおり。こちらは港で次の月を待とう。",
+          "next": "verify"
+        },
+        {
+          "id": "verify",
+          "kind": "branch",
+          "lua": "return truce_months_remaining(\"ferrymen\", \"coast\") == 1 and truce_months_remaining(\"coast\", \"ferrymen\") == 0",
+          "yes": "leave",
+          "no": "invalid"
+        },
+        {
+          "id": "leave",
+          "kind": "end",
+          "text": "停戦の約束が確認できた。"
+        },
+        {
+          "id": "invalid",
+          "kind": "end",
+          "text": "方向か月数を確認しよう。"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,301 @@
+# 作者がLuaの呼び出し場所と短い実行例を調べるための一覧。
+extends AcceptDialog
+
+const CONTEXTS := {
+	"": "すべての場所",
+	"condition": "章の条件",
+	"world": "章の変更",
+	"cast": "技の発動",
+	"hit": "技の命中",
+	"terrain": "地形の開始",
+	"gimmick": "ギミックの開始",
+	"period": "周期効果",
+}
+# 利用場所、引数、値の意味、貼り付けて使う本文。
+const EXAMPLES := [
+	["condition", "battle_result()", "結果を文字列 win / lose で返します。章の開始条件では、プレイヤーが関わった直近の戦闘の結果を読みます。戦闘前は空文字です。",
+		'return battle_result() == "win"'],
+	["condition", "battle_timed_out()", "戦闘が時間切れなら true を返します。章の開始条件では、プレイヤーが関わった直近の戦闘を読みます。",
+		"return battle_timed_out()"],
+	["condition", "battle_signal(id)", "指定した合図を持つギミック台本が戦闘で開始したときだけ true を返します。章の開始条件では、プレイヤーが関わった直近の戦闘を読みます。",
+		'return battle_signal("橋の崩落")'],
+	["condition", "battle_person_state(id)", "章の開始条件では、プレイヤーが関わった直近の戦闘に出た本人の状態を返します。生存は alive、戦闘不能は defeated、生きて撤退したなら withdrawn、出撃していない場合や戦闘前は absent です。",
+		'return battle_person_state("captain") == "defeated"'],
+	["condition", "base_fortification(id)", "拠点の城壁・門の耐久割合を返します。標準は100、存在しない拠点は nil です。",
+		'return base_fortification("pass") >= 160'],
+	["world", "set_base_fortification(id, percent)", "守備側の門と城カテゴリの耐久物の体力を、次の戦闘で25〜400%に設定します。",
+		'set_base_fortification("pass", 160)'],
+	["condition", "garrison_capacity(id)", "駐留できる部隊数を返します。無制限は0、存在しない拠点は nil です。",
+		'return garrison_capacity("depot") == 2'],
+	["condition", "garrison_count(id)", "拠点の所有勢力に属する駐留部隊数を返します。",
+		'return garrison_count("depot") >= 2'],
+	["world", "set_garrison_capacity(id, limit)", "拠点の駐留上限を0〜1000の整数で設定します。0は無制限。縮小しても今いる部隊は残ります。",
+		'set_garrison_capacity("depot", 2)'],
+	["condition", "base_income(id)", "拠点の月収を返します。負の値は維持費です。存在しないIDは nil です。",
+		'return base_income("port") >= 120'],
+	["world", "set_base_income(id, amount)", "拠点の月収を設定します。−10億から10億までの整数で指定し、現在の領有勢力の手番開始時に反映します。",
+		'set_base_income("port", 120)'],
+	["world", "add_base_income(id, amount)", "拠点の月収を増減します。結果は−10億から10億までです。",
+		'add_base_income("port", -15)'],
+	["condition", "base_owner(id)", "指定した拠点の勢力IDを返します。存在しないIDは nil です。例の拠点IDは作品に合わせてください。",
+		'return base_owner("west_reed") == faction_id()'],
+	["condition", "faction_relation(first, second)", "二勢力の現在の関係を allied（同盟）、truce（停戦）、hostile（敵対）で返します。同じ勢力なら same、存在しないIDは nil です。",
+		'return faction_relation(faction_id(), "beacon_watch") == "allied"'],
+	["condition", "faction_is_active(id)", "活動中は true、休眠中または消滅済みは false、存在しない勢力は nil です。",
+		'return faction_is_active("coast") == false'],
+	["world", "merge_factions(survivor, absorbed)", "その時点で併合側に属する全拠点・人材を存続側へ移します。存続側の本拠地、指揮、資金は維持します。",
+		'merge_factions("ferrymen", "coast")'],
+	["world", "set_person_combat_form(id, unit, skill)", "隊長本人の兵種と戦闘の技を変更します。技を省略すると維持し、空文字なら兵種の既定に戻します。",
+		'set_person_combat_form("mio", "archer", "new_arrow")'],
+	["condition", "person_battle_skill(id)", "人材本人の戦闘技IDを読みます。兵種の既定を使うときは空文字、未登録の人材は nil です。",
+		'return person_battle_skill("mio") == "new_arrow"'],
+	["condition", "person_unit(id)", "隊長本人の現在の兵種IDを読みます。昇格や帰還後の覚醒を反映します。",
+		'return person_unit("mio") == "archer"'],
+	["condition", "person_faction(id)", "人材の所属勢力IDです。在野は空文字、存在しない人材は nil です。",
+		'return person_faction("nagi") == "ferrymen"'],
+	["condition", "mercenary_contract_months(id)", "人材の傭兵契約の残り月数です。契約がなければ 0、存在しない人材は nil です。",
+		'return mercenary_contract_months("nagi") == 1'],
+	["world", "set_mercenary_contract(person, employer, months)", "雇い主の領内にいる在野の人材を、1〜120か月だけ雇います。同じ雇い主は更新でき、0で契約を解除します。契約料を払う場面では資金を別に指定します。",
+		'set_mercenary_contract("nagi", "ferrymen", 1)'],
+	["condition", "person_level(id)", "人材の現在レベルを読みます。存在しない人材なら nil です。",
+		"return person_level('mio') >= 4"],
+	["world", "set_person_level(id, level)", "人材のレベルを1〜999の整数に設定します。経験値と、すでにいる兵はそのままです。",
+		"set_person_level('mio', person_level('mio') + 1)"],
+	["condition", "person_battle_bonus(id, stat)", "本人に付けた戦闘の能力補正を読みます。装備の補正は含みません。未設定なら0、不明な人材や能力はnilです。",
+		"return person_battle_bonus('mio', 'hp') >= 15"],
+	["world", "set_person_battle_bonus(id, stat, amount)", "本人の能力補正を設定します。0で解除。hpは体力、atkは攻撃、defは守り、speedは移動速度、rangeは通常攻撃の射程、cooldownは攻撃間隔です。",
+		"set_person_battle_bonus('mio', 'hp', 15)"],
+	["condition", "person_merits(id)", "人材本人の戦功を読みます。未設定なら 0、存在しない人材なら nil です。",
+		"return person_merits('scout') >= 10"],
+	["condition", "person_trust(id)", "人材本人の信用を読みます。未設定なら 0、存在しない人材なら nil です。",
+		"return person_trust('scout') >= 5"],
+	["world", "add_person_merits(id, amount)", "人材本人の戦功を整数で増減します。下限は 0、上限は 10 億です。",
+		"add_person_merits('scout', 3)"],
+	["world", "add_person_trust(id, amount)", "人材本人の信用を整数で増減します。下限は 0、上限は 10 億です。",
+		"add_person_trust('scout', -1)"],
+	["condition", "person_money(id)", "人材本人の所持金を読みます。未設定なら 0、存在しない人材なら nil です。",
+		'return person_money("mio") >= 50'],
+	["world", "set_person_money(id, amount)", "人材本人の所持金を 0〜10 億の整数に設定します。",
+		'set_person_money("mio", 50)'],
+	["world", "add_person_money(id, amount)", "人材本人の所持金を増減します。勢力の資金には影響しません。",
+		'add_person_money("mio", 30)'],
+	["condition", "faction_money(id)", "勢力の現在の資金を読みます。存在しない勢力は nil です。",
+		'return faction_money("ferrymen") >= 150'],
+	["condition", "faction_hire_rule(id, unit)", "指定した兵種の特別な雇用条件を allow・block・standard で返します。存在しない勢力は nil です。",
+		'return faction_hire_rule("ferrymen", "harbor_watch") == "allow"'],
+	["world", "set_faction_money(id, amount)", "勢力の資金を 0〜10 億の整数に設定します。",
+		'set_faction_money("ferrymen", 120)'],
+	["world", "add_faction_money(id, amount)", "勢力の資金を増減します。引いた後の資金は 0 以上です。",
+		'add_faction_money("ferrymen", 30)'],
+	["world", "set_faction_hire_rule(id, unit, mode)", "兵種を allow で許可、block で禁止し、standard で標準条件に戻します。特別な傭兵は追加できません。",
+		'set_faction_hire_rule("ferrymen", "harbor_watch", "allow")'],
+	["condition", "truce_months_remaining(from, to)", "from から to への期限つき停戦の残り月数です。期限つきの設定がなければ 0、存在しない勢力は nil です。",
+		'return truce_months_remaining("boat_union", "beacon_watch") > 0'],
+	["condition", "season_id()", "現在の季節IDを文字列で返します。",
+		'return season_id() == "winter"'],
+	["world", "set_faction_relation(first, second, relation)", "二勢力の関係を変更します。同盟では援軍を選べ、停戦では出撃を止めます。hostile を指定すると敵対に戻ります。",
+		'set_faction_relation("boat_union", "beacon_watch", "allied")'],
+	["world", "set_timed_truce(from, to, months, one_way)", "指定月数だけ出撃を止めます。片方向なら最後の引数を true にします。省略または false は双方。月数 0 は期限つき停戦だけを解除します。",
+		'set_timed_truce("boat_union", "beacon_watch", 2, true)'],
+	["world", "activate_faction(faction_id, capital_id)", "勢力編集で休眠にした勢力を章の途中で登場させ、本拠地を決めます。同じ自動処理内で transfer_base を呼び、本拠地の所有者を新勢力にします。人材も移す場合は transfer_person に元の所属と新しい所属を指定します。例のIDは作品に合わせてください。",
+		'activate_faction("new_order", "tower")\ntransfer_base("tower", "old_order", "new_order")\ntransfer_person("captain", "old_order", "new_order")'],
+	["condition", "battlefield_variant(id)", "拠点の戦場IDを返します。通常の地図なら空文字、拠点がなければ nil です。",
+		'return battlefield_variant("town") == "rebuilt"'],
+	["world", "set_battlefield(base, variant)", "拠点の「次の出撃で使う戦場」に登録した戦場IDを選びます。空文字で通常の季節別の地図に戻します。",
+		'set_battlefield("town", "rebuilt")'],
+	["condition", "road_is_open(from, to)", "拠点から隣の拠点へ通れるなら true、封鎖中なら false、道が作品にない場合は nil です。",
+		'return road_is_open("port", "tower") == false'],
+	["world", "add_road(from, to)", "拠点IDを2つ指定し、両方向の通常の道を登録します。登録済みの道はそのままです。封鎖を解くには set_road_open を使います。通常の非公開拠点も指定でき、両端が公開されると通れます。隠し城はどちらの端にも指定できません。攻め口は作品の設定で先に指定してください。",
+		'add_road("tower", "depot")'],
+	["world", "set_road_open(from, to, open)", "登録済みの道を false で封鎖、true で開通します。通常の道は両方向に効きます。",
+		'set_road_open("port", "tower", false)'],
+	["world", "open_road(from, to)", "拠点IDを2つ受け、道の開通を要求します。戻り値なし。拠点IDは『返し潮の灯台』の例です。",
+		'open_road("west_reed", "west_slip")'],
+	["world", "set_retreat_route(from, to, enabled)", "拠点IDを2つ指定し、守備側が敗れたときの片方向の撤退優先先を true で追加、false で解除します。通常の道とは別の接続です。公開されている自勢力の拠点で、駐留に空きがある先を追加した順に探します。通常の道でも条件を満たす隣の拠点へ撤退でき、接続先がなければ撤退できません。",
+		'set_retreat_route("port", "depot", true)\n-- 解除: set_retreat_route("port", "depot", false)'],
+	["condition", "retreat_route_exists(from, to)", "指定した向きの撤退優先先が設定されていれば true です。実際に撤退できるかは、撤退先の領有・公開・駐留の状況で決まります。",
+		'return retreat_route_exists("port", "depot")'],
+	["condition", "chapter_value(id)", "このプレイで章に記録した真偽値・整数・文字列を返します。まだ記録していなければ nil です。",
+		'return chapter_value("約束") == "北岬"'],
+	["world", "set_chapter_value(id, value)", "記録は章と戦略の保存をまたぎます。真偽値、±10億の範囲の整数、256バイトまでの文字列を指定。名前は64バイトまでで、128件まで持てます。",
+		'set_chapter_value("約束", "北岬")'],
+	["world", "clear_chapter_value(id)", "指定した記録を消し、以後の chapter_value で nil にします。",
+		'clear_chapter_value("約束")'],
+	["condition", "base_is_visible(id)", "公開中なら true、非公開なら false、存在しない拠点は nil です。",
+		'return base_is_visible("depot") == false'],
+	["world", "set_base_visible(id, visible)", "拠点を公開または非公開にします。領有と駐留は残ります。最後の公開拠点は隠せません。",
+		'set_base_visible("depot", false)'],
+	["world", "reveal_fortress(castle, approach)", "初期非公開の城と攻め口を拠点IDで指定します。戻り値なし。例は『返し潮の灯台』のIDです。",
+		'reveal_fortress("tide_keep", "west_slip")'],
+	["cast", "has_target()", "人材を狙うと true。区域を狙うと false で、target_hp() と target_max_hp() は nil です。",
+		"return not has_target() or target_hp() * 2 <= target_max_hp()"],
+	["cast", "caster_hp()", "発動するユニットの現在の体力を数値で返します。caster_max_hp() は最大値で、発動条件は真偽値を返します。",
+		"return caster_hp() * 2 <= caster_max_hp()"],
+	["hit", "apply_status(effect_id)", "実際に命中した相手に継続効果を要求します。戻り値なし。hit_damage() は今回のダメージです。slow は登録した効果IDに置き換えられます。",
+		'if hit_damage() >= 8 then\n    apply_status("slow")\nend'],
+	["hit", "remove_status(effect_id)", "命中した相手に付いている状態を解除します。b04_guard は登録済みの効果IDに置き換えられます。",
+		'remove_status("b04_guard")'],
+	["terrain", "battle_weather()", "戦闘開始時の天気IDを文字列で返します。add_terrain_effect(効果ID, 重数) で登録済みの地形効果を指定します。",
+		'if battle_weather() == "rain" then\n    add_terrain_effect("slow", 1)\nend'],
+	["terrain", "log(message)", "文字列または数値をログに出します。戻り値なし。terrain_id は現在の地形IDです。",
+		"log(terrain_id)"],
+	["gimmick", "units_in_area(team)", "設定した区域にいる人数を返します。0 は青、1 は赤、省略で両方です。判定の本文は真偽値を返します。",
+		"return units_in_area(0) >= 4"],
+	["gimmick", "units_on_object(team)", "指定した物の上の人数を返します。省略で両側を数えます。入れ替えは台本の「物・足場の差し替え」トラックに設定します。",
+		"return units_on_object() >= 20"],
+	["gimmick", "unit_count(team)", "区域を指定していれば区域内の人数を返し、それ以外では指定した物の上の人数を返します。勢力を省くと両側を数えます。",
+		"return unit_count() >= 20"],
+	["gimmick", "units_on_footing(team)", "「物・足場の差し替え」トラックで指定した足場の上の人数を数えます。勢力を省くと両側を数えます。",
+		"return units_on_footing() >= 20"],
+	["gimmick", "battle_seconds()", "戦闘の経過秒です。battle_tick() はシミュレーションの刻みを返します。発生条件は真偽値を返します。",
+		"return battle_seconds() >= 10"],
+	["gimmick", "chapter_value(id)", "戦略の章で記録した、出撃時点の値を読みます。未記録や戦略を経由しない試験戦闘では nil です。",
+		'return chapter_value("橋の約束") == "守る"'],
+	["gimmick", "battle_person_state(person_id)", "作品の人材IDを指定します。戦場で生存中なら alive、生きて撤退したら withdrawn、戦闘不能なら defeated、出撃していなければ absent です。本人が倒れた後で残った兵が撤退した場合も defeated が返ります。",
+		"return battle_person_state('captain') == 'defeated'"],
+	["gimmick", "battle_person_state(person_id)　撤退後の条件", "区域に着いた部隊を撤退させるには、開始条件に battle_person_in_area('captain', '出口') を return し、同じ台本に「人材の部隊を撤退させる」を追加します。時刻は0秒、人材IDは captain を指定します。IDと区域名は作品のものに置き換えてください。下の例は、本人が撤退したあと別の台本を始める条件です。",
+		"return battle_person_state('captain') == 'withdrawn'"],
+	["gimmick", "battle_person_in_area(person_id, area_id)", "生きている本人が指定した区域内にいれば true です。人材が欠場・戦闘不能・重複の場合や、区域が見つからない場合は false です。護衛の例では地図に「出口」という区域を作り、下の開始条件の captain を護衛する人材のIDに置き換えます。同じ台本に「戦闘の勝敗を決める」を追加し、時刻を0秒、勝つ側を「攻め側の勝ち」にします。",
+		'return battle_person_in_area("captain", "出口")'],
+	["gimmick", "battle_person_in_area(person_id, area_id)　護衛の追従を解除", "護衛の例では「人材の部隊を追従させる」の部隊に guard、追従先に captain を指定します。別の台本に下の開始条件を入れ、「部隊の追従を解除する」を0秒、部隊を guard にすると、captain が出口に着いたときに護衛が通常の行動に戻ります。人材IDと区域名は作品のものに置き換えてください。",
+		'return battle_person_in_area("captain", "出口")'],
+	["period", "heal(amount)", "継続効果の対象に回復を要求します。戻り値なし。量は正の数で、hp() と max_hp() で現在値と最大値を読めます。",
+		"if hp() < max_hp() then\n    heal(4)\nend"],
+	["period", "damage(amount)", "周期効果の対象にダメージを要求します。量は正の数です。heal と damage は合わせて1回だけ使えます。",
+		"damage(2 * effect_stacks())"],
+	["period", "apply_status(effect_id)", "周期効果の対象に、継続時間のある状態を1回だけ付けます。slow は作品にある効果IDに置き換えられます。",
+		'apply_status("slow")'],
+]
+
+var _contexts := OptionButton.new()
+var _search := LineEdit.new()
+var _entries := ItemList.new()
+var _signature := Label.new()
+var _detail := Label.new()
+var _example := TextEdit.new()
+var _copy := Button.new()
+var _insert: Button
+var _source: TextEdit
+var _initial_context := ""
+
+
+static func add_source_button(parent: Control, source: TextEdit, context: String) -> void:
+	var button := Button.new()
+	button.name = &"LuaSourceReference"
+	button.text = "Lua関数一覧…"
+	button.tooltip_text = "この欄で使える関数を探して、例を挿入できます。"
+	button.size_flags_horizontal = Control.SIZE_SHRINK_END
+	button.pressed.connect(func():
+		var reference := new()
+		reference._source = source
+		reference._initial_context = context
+		source.add_child(reference))
+	parent.add_child(button)
+
+
+func _ready() -> void:
+	name = &"LuaAuthorReference"
+	title = "Lua関数一覧"
+	max_size = Vector2i(1280, 650)
+	get_ok_button().text = "閉じる"
+	confirmed.connect(queue_free)
+	canceled.connect(queue_free)
+	var layout := VBoxContainer.new()
+	layout.custom_minimum_size = Vector2(880, 480)
+	add_child(layout)
+	var filter := HBoxContainer.new()
+	layout.add_child(filter)
+	_contexts.name = &"LuaReferenceContext"
+	for key: String in CONTEXTS:
+		_contexts.add_item(CONTEXTS[key])
+		_contexts.set_item_metadata(_contexts.item_count - 1, key)
+		if key == _initial_context:
+			_contexts.select(_contexts.item_count - 1)
+	_contexts.item_selected.connect(func(_index: int): _filter())
+	filter.add_child(_contexts)
+	_search.name = &"LuaReferenceSearch"
+	_search.placeholder_text = "関数名・用途を検索"
+	_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_search.text_changed.connect(func(_query: String): _filter())
+	filter.add_child(_search)
+	var parts := HSplitContainer.new()
+	parts.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	layout.add_child(parts)
+	_entries.name = &"LuaReferenceEntries"
+	_entries.custom_minimum_size.x = 300
+	_entries.item_selected.connect(_show_example)
+	parts.add_child(_entries)
+	var details := VBoxContainer.new()
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parts.add_child(details)
+	_signature.add_theme_font_size_override("font_size", 23)
+	details.add_child(_signature)
+	_detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	details.add_child(_detail)
+	_example.name = &"LuaReferenceExample"
+	_example.editable = false
+	_example.add_theme_color_override("font_readonly_color", Color("#e7edf5"))
+	_example.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	details.add_child(_example)
+	_copy.name = &"LuaReferenceCopy"
+	_copy.text = "例をコピー"
+	_copy.size_flags_horizontal = Control.SIZE_SHRINK_END
+	_copy.pressed.connect(func(): DisplayServer.clipboard_set(_example.text))
+	var actions := HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_END
+	details.add_child(actions)
+	actions.add_child(_copy)
+	if is_instance_valid(_source):
+		_insert = Button.new()
+		_insert.name = &"LuaReferenceInsert"
+		_insert.text = "例を挿入"
+		_insert.pressed.connect(_insert_example)
+		actions.add_child(_insert)
+	_filter()
+	popup_centered.call_deferred(Vector2i(940, 560))
+	_search.grab_focus.call_deferred()
+
+
+# 利用場所と本文にある語を絞り、表示できる例だけを選ぶ。
+func _filter() -> void:
+	var key := String(_contexts.get_selected_metadata())
+	var query := _search.text.strip_edges().to_lower()
+	_entries.clear()
+	for entry: Array in EXAMPLES:
+		if not key.is_empty() and key != entry[0]:
+			continue
+		var text_to_search := "%s %s %s %s" % [CONTEXTS[entry[0]], entry[1], entry[2], entry[3]]
+		if not query.is_empty() and query not in text_to_search.to_lower():
+			continue
+		_entries.add_item(entry[1])
+		_entries.set_item_metadata(_entries.item_count - 1, entry)
+	if _entries.item_count > 0:
+		_entries.select(0)
+		_show_example(0)
+	else:
+		_signature.text = "該当する例がありません"
+		_detail.text = ""
+		_example.clear()
+		_copy.disabled = true
+		if _insert != null:
+			_insert.disabled = true
+
+
+# 実行場所と引数の説明を、コピー対象のLua本文と並べて表示する。
+func _show_example(index: int) -> void:
+	var entry: Array = _entries.get_item_metadata(index)
+	_signature.text = entry[1]
+	_detail.text = "%s\n%s" % [CONTEXTS[entry[0]], entry[2]]
+	_example.text = entry[3]
+	_copy.disabled = false
+	if _insert != null:
+		_insert.disabled = not (_source.editable and entry[0] == _initial_context)
+
+
+func _insert_example() -> void:
+	if _insert.disabled or not _source.editable:
+		return
+	_source.insert_text_at_caret(_example.text)
+	hide()
+	_source.grab_focus.call_deferred()
+	queue_free()

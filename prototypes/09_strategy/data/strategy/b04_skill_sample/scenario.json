@@ -228,6 +228,15 @@
       "cast_lua": "return battle_tick() <= 60",
       "on_hit_lua": "if hit_damage() >= 1 then apply_status(\"b04_damp\") end"
     },
+    "b04_dispel": {
+      "name": "守りをほどく鈴",
+      "kind": "homing_shot",
+      "reach": 7,
+      "speed": 14,
+      "distance": 12,
+      "cast_lua": "return battle_tick() <= 60",
+      "on_hit_lua": "if hit_damage() >= 1 then remove_status(\"b04_guard\") end"
+    },
     "b04_volley": {
       "name": "鈴の三連射",
       "kind": "homing_shot",
