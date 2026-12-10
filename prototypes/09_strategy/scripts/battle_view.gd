@@ -1910,7 +1910,13 @@ func world(cx: float, cy: float, h: float) -> Vector2:
 	return renderer.proj(cx, cy, h) + off
 
 
-# 画面（背景画像の中）の位置 → 地図の位置。高さがあるので、地面の高さを見ながら数回合わせ込む
+# 移動命令は最前面の地形を使い、地形の外では従来どおり地図端に寄せられる座標を返す。
+func command_ground_at(wp: Vector2) -> Vector2:
+	var visible_ground := renderer.visible_ground(wp - off)
+	return visible_ground if visible_ground.is_finite() else screen_to_map(wp)
+
+
+# カメラと編集画面は、地面の高さを見ながら繰り返す従来の座標変換を使う。
 func screen_to_map(wp: Vector2) -> Vector2:
 	var h := 0.0
 	var p := Vector2.ZERO

@@ -116,6 +116,11 @@ static func run(map) -> Array:
 		if open_cells.is_empty():
 			out.append({"level": "error", "kind": "deploy_blocked", "cells": cells,
 				"message": "配置区域「%s」に歩けるマスがありません" % String(d["name"])})
+		else:
+			var stuck := cells.filter(func(c: Vector2i) -> bool: return not map._open(c) and not map.is_void(c))
+			if not stuck.is_empty():
+				out.append({"level": "warn", "kind": "deploy_partly_blocked", "cells": stuck,
+					"message": "配置区域「%s」の中に通れないマスが %d あります（木・岩・水など。部隊はそこを避けて並びます）" % [String(d["name"]), stuck.size()]})
 	if not has_side:
 		out.append({"level": "warn", "kind": "no_deploy", "cells": [],
 			"message": "攻め側・守り側の配置区域がありません（戦闘で部隊を置けません）"})

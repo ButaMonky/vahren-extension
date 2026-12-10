@@ -27,6 +27,12 @@ static func make_sim(data: Dictionary, seed_value: int, live_stage: Variant = nu
 			return null
 	var sim := Sim.new()
 	sim.setup(map, data.stage, data.units, data.rules, seed_value, data.gimmicks, data.effects, data.move_types)
+	var person: String = data.stage.get("_player_person", "")
+	if not person.is_empty():
+		for squad: int in data.stage.get("_owners", []).size():
+			var owner: String = data.stage._owners[squad]
+			if owner != person and data.stage.squads[squad].team == 0:
+				sim.set_person_control(owner, false)
 	return sim
 
 
@@ -91,12 +97,19 @@ static func _valid_attack(core, attack: Variant) -> bool:
 	var support: Variant = attack.get("reinforcements", {})
 	if not support is Dictionary:
 		return false
+	var player: String = core.player_person_id
+	if not player.is_empty():
+		if attack.attacker == core.player_faction():
+			if attack.attackers != [player] or support.has(player):
+				return false
+		elif player not in attack.defenders or support.has(player):
+			return false
 	var seen := {}
 	var verified_support := 0
 	for side in [[attack.attackers, attack.attacker, attack.from, "attack"],
 			[attack.defenders, attack.defender, attack.to, "defend"]]:
 		var eligible: Dictionary = {} if support.is_empty() else core.reinforcement_origins(attack, side[3])
-		var sources := {}
+		var selected_support := {}
 		var regular := 0
 		for id: Variant in side[0]:
 			if not id is String or seen.has(id) or not core.persons.has(id):
@@ -105,14 +118,15 @@ static func _valid_attack(core, attack: Variant) -> bool:
 			if support.has(id):
 				if not support[id] is String or not eligible.has(id) or support[id] != eligible[id]:
 					return false
-				sources[support[id]] = true
+				selected_support[id] = support[id]
 				verified_support += 1
 			elif person.faction == side[1] and person.base == side[2]:
 				regular += 1
 			else:
 				return false
 			seen[id] = true
-		if regular == 0 or sources.size() > core.REINFORCEMENT_BASE_LIMIT:
+		if regular == 0 or (side[3] == "attack" and not core.main_sortie_problem(regular).is_empty()) \
+				or not core.reinforcement_limit_problem(selected_support).is_empty():
 			return false
 	return verified_support == support.size()
 

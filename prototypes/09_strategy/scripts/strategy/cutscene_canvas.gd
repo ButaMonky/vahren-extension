@@ -22,6 +22,8 @@ const CAPTION_LINE_SPACING := 50.0
 const CAPTION_SPEAKER_SIZE := 30
 static var _caption_font: SystemFont
 var _caption_layouts := {}
+var _message_styles := {}
+var dialogue_hidden := false
 
 var shot := {}
 var seconds := 0.0
@@ -150,6 +152,7 @@ func present(document: Dictionary) -> void:
 	_sprite_tracks.clear()
 	_sprite_bank.clear()
 	_caption_layouts.clear()
+	_message_styles.clear()
 	_drop_glow_scene()
 	_sync_compositions([], Vector2i.ZERO)
 	_sync_portrait_outputs([], Vector2i.ZERO, false)
@@ -247,8 +250,12 @@ func _sample_frame(document: Dictionary, at: float, path: Array, sounds: Array, 
 			pose.additive_particle_count = pose.particles.filter(func(particle: Dictionary) -> bool: return particle.get("blend") == "add").size()
 			if pose.additive_particle_count == 0:
 				pose.erase("additive_particle_count")
-	if playing:
+	if playing or clock.get("play_loops", false):
 		for sound: Dictionary in pose.audio:
+			if not playing and not sound.get("message_voice", false):
+				continue
+			if sound.get("message_voice", false) and clock.get("skip_voice", {}) == {"message": sound.id, "line": sound.line_id}:
+				continue
 			if preview and not _preview_audio_enabled(sound.id):
 				continue
 			var playback_id: String = sound.get("playback_id", sound.id)
@@ -634,7 +641,7 @@ func _visual_changed(pose: Dictionary, at: float) -> bool:
 					or a.get("followup") != b.get("followup") or a.get("bone_origin") != b.get("bone_origin")
 					or a.get("bone_wait_history") != b.get("bone_wait_history")):
 				return true
-			if key == "captions" and a.visible_characters != b.visible_characters:
+			if key == "captions" and (a.visible_characters != b.visible_characters or a.get("message") != b.get("message")):
 				return true
 			if key == "portraits" and (a.get("portrait_frame") != b.get("portrait_frame")
 					or a.get("trail_key") != b.get("trail_key") or a.get("trail_fade") != b.get("trail_fade")
@@ -1888,6 +1895,8 @@ func _draw_captions() -> void:
 
 
 func _draw_caption_frames(frames: Array, painter: CanvasItem) -> void:
+	if dialogue_hidden:
+		return
 	# 戦略・戦闘・入れ子で同じ字幕書体を使う。
 	if _caption_font == null:
 		_caption_font = SystemFont.new()
@@ -1895,6 +1904,9 @@ func _draw_caption_frames(frames: Array, painter: CanvasItem) -> void:
 	painter.draw_set_transform_matrix(_stage_view())
 	for frame: Dictionary in frames:
 		var p: Dictionary = frame.pose
+		var message: Dictionary = frame.get("message", {})
+		if not message.is_empty():
+			_draw_message_window(message, painter)
 		var layout := _caption_layout(frame.id, p.text, roundi(p.line_width))
 		var limit: int = frame.visible_characters
 		var end := String(p.text).length()
@@ -1917,6 +1929,10 @@ func _draw_caption_frames(frames: Array, painter: CanvasItem) -> void:
 				layout.speaker = p.speaker
 				layout.speaker_width = _caption_line_width(p.speaker, CAPTION_SPEAKER_SIZE)
 			var name_pos := Vector2(p.x - float(layout.speaker_width) * 0.5, p.y - 55.0)
+			if not message.is_empty():
+				var name_box := Rect2(p.x, float(message.y) - 43.0, minf(float(layout.speaker_width) + 36.0, float(message.width) - 2.0 * float(message.padding)), 46.0)
+				painter.draw_rect(name_box, Color.html(message.name_color))
+				name_pos = name_box.position + Vector2(18.0, 33.0)
 			_draw_caption_line(p.speaker, name_pos, CAPTION_SPEAKER_SIZE, thickness, ink, edge, painter)
 		for i in layout.lines.size():
 			var line: Dictionary = layout.lines[i]
@@ -1924,7 +1940,55 @@ func _draw_caption_frames(frames: Array, painter: CanvasItem) -> void:
 				break
 			var visible := String(p.text).substr(int(line.start), mini(int(line.end), end) - int(line.start))
 			var pos := Vector2(p.x - float(line.width) * 0.5, p.y + i * CAPTION_LINE_SPACING)
+			if not message.is_empty():
+				pos.x = p.x
+				if pos.y > float(message.y) + float(message.height) - 12.0:
+					break
 			_draw_caption_line(visible, pos, CAPTION_FONT_SIZE, thickness, ink, edge, painter)
+
+
+# 会話の窓と字幕だけを隠し、立ち絵や背景は残す。
+func set_dialogue_hidden(hidden: bool) -> void:
+	dialogue_hidden = hidden
+	for painter: Control in _ordered_painters.values():
+		painter.queue_redraw()
+	_captions.queue_redraw()
+
+
+# スキップを入れたフレームで、その行の声だけを消す。
+func stop_message_voice(track: String, row: String) -> void:
+	var id := "%d:%s%s" % [track.length(), track, row]
+	if _playing.has(id):
+		_stop_audio(id)
+
+
+# 履歴を開いている間、演出の音と台詞を同じ時刻で止める。
+func pause_dialogue_audio(paused: bool) -> void:
+	for player: AudioStreamPlayer in _playing.values():
+		player.stream_paused = paused
+
+
+# 編集した窓の色・角丸または画像を、字幕と同じ座標で描く。
+func _draw_message_window(style: Dictionary, painter: CanvasItem) -> void:
+	var key := str(style)
+	if not _message_styles.has(key):
+		var image: Texture2D = _texture(style.image) if not String(style.image).is_empty() else null
+		var box: StyleBox
+		if image != null:
+			var skin := StyleBoxTexture.new()
+			skin.texture = image
+			for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+				skin.set_texture_margin(side, minf(float(style.slice), (minf(image.get_width(), image.get_height()) - 1.0) * 0.5))
+			box = skin
+		else:
+			var shape := StyleBoxFlat.new()
+			shape.bg_color = Color.html(style.color)
+			shape.border_color = Color.html(style.border_color)
+			shape.set_border_width_all(3)
+			shape.set_corner_radius_all(roundi(style.radius))
+			box = shape
+		_message_styles[key] = box
+	painter.draw_style_box(_message_styles[key], Rect2(style.x, style.y, style.width, style.height))
 
 
 # 本文が出そろったときの行位置を先に決め、途中まで表示しても文字が動かないようにする。
@@ -2179,6 +2243,8 @@ func _sync_audio(frames: Array, at: float, rewind := false) -> void:
 		if stream == null:
 			continue
 		var offset: float = frame.offset
+		if frame.get("message_voice", false) and offset >= stream.get_length():
+			continue
 		var origin := offset - float(frame.get("audio_clock", at))
 		var source_jumped := absf(float(_audio_origins.get(frame.id, origin)) - origin) > 0.000001
 		active[frame.id] = origin

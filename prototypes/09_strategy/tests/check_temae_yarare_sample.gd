@@ -216,6 +216,7 @@ func _check_battle(stage: Dictionary) -> void:
 		print("戦闘不能: %d 刻み、再生開始: %d 刻み (%.2f 秒)" % [defeat_tick, start_tick, start_tick * dt])
 		_check(start_tick == defeat_tick + 1 and view._cutscene_cues.size() == 1,
 			"次の刻みに演出が1回だけ始まる")
+		var start_positions: PackedVector2Array = sim.pos.duplicate()
 		for offset: float in TIMES:
 			var tick := start_tick + roundi(offset / dt)
 			for _step in range(sim.tick, tick):
@@ -232,6 +233,28 @@ func _check_battle(stage: Dictionary) -> void:
 				var canvas: Control = view._cutscene_overlays.get(live[0].index)
 				_check(is_instance_valid(canvas) and canvas.shot.tracks[0].source == actor_path,
 					"通常戦闘の再生に人材本人の立ち絵が入る")
+			if offset == 0.6:
+				_check(not battle.paused and battle.speed_i == 0 and not view.dialogue_active(),
+					"演出中も等速・非停止で、会話待ちに入らない")
+				var moved := false
+				for id in sim.pos.size():
+					if sim.alive[id] == 1 and start_positions[id].distance_to(sim.pos[id]) > 0.1:
+						moved = true
+						break
+				_check(moved, "演出を表示している間に生存ユニットが実際に移動する")
+				var select_key := InputEventKey.new()
+				select_key.keycode = KEY_A
+				select_key.pressed = true
+				select_key.ctrl_pressed = true
+				root.push_input(select_key, true)
+				_check(not battle.view.selected.is_empty(), "演出中のCtrl+Aで味方部隊を選択できる")
+				var zoom_before: int = battle.zoom_i
+				var wheel := InputEventMouseButton.new()
+				wheel.position = root.get_visible_rect().size * 0.5
+				wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+				wheel.pressed = true
+				root.push_input(wheel, true)
+				_check(battle.zoom_i == zoom_before + 1, "演出の上に送ったホイール入力で戦場を拡大できる")
 			if checkpoint_ready and offset == 0.6:
 				var bytes: PackedByteArray = sim.capture_checkpoint()
 				var restored := ActiveBattle.make_sim(battle.data, battle.seed_value)
